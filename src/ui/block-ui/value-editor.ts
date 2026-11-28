@@ -602,6 +602,7 @@ export function makeCellEditor(
           btn.dataset.tip = t('ui.props.assetEmptyHint')
           renderIcon(btn, 'lucide:image-plus', 'image-plus', 'sm')
           const label = document.createElement('span')
+          label.className = 'ui-ellipsis'
           label.textContent = t('ui.props.assetEmpty')
           btn.appendChild(label)
           return btn

@@ -32199,6 +32199,9 @@ await check('T312c 表格资产格：读态只有缩略图/上传位；来源弹
       cellText: now?.innerText ?? '',
       focusInCell: Boolean(now && document.activeElement instanceof HTMLElement && now.contains(document.activeElement)),
     }
+    // 点这一格（地址行空白）也不许把地址框/id 亮出来
+    now?.querySelector('.prop-asset-address')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    afterPaste.clickHidden = now?.querySelector('input.prop-asset-input')?.hidden ?? false
     window.__qua.__editor.undoStep()
     await new Promise((r) => setTimeout(r, 250))
     const undoneCell = document.querySelector(`.tv-row .tv-cell[data-prop="${propId}"]`)
@@ -32218,12 +32221,11 @@ await check('T312c 表格资产格：读态只有缩略图/上传位；来源弹
   assert(pasted.ref === pasted.value, '这一格要立刻画出刚贴的图，不等失焦/重画：' + JSON.stringify(pasted))
   assert(pasted.preview, '缩略图容器应当场出现：' + JSON.stringify(pasted))
   assert(pasted.inputHidden, '有值后地址框应收起，不能把 64 位 id 摆在缩略图旁边：' + JSON.stringify(pasted))
+  assert(pasted.clickHidden, '点击聚焦也不能把地址框/id 亮出来：' + JSON.stringify(pasted))
   assert(!pasted.cellText.includes(pasted.value), '格子里不能露出那串 hash：' + JSON.stringify(pasted.cellText))
-  assert(
-    pasted.focusInCell && !pasted.focusIsInput,
-    '粘贴完成后焦点要留在格内（选文件键／控件本身），下一次 ⌘V 仍落回这一格：' + JSON.stringify(pasted),
-  )
   assert(pasted.promptHidden, '有值后上传投放区应收起：' + JSON.stringify(pasted))
+  assert(!pasted.pickHidden, '有值后右侧来源键应出现：' + JSON.stringify(pasted))
+  assert(pasted.focusInCell, '粘贴完成后焦点要留在格内，下一次 ⌘V 仍落回这一格：' + JSON.stringify(pasted))
   assert(pasted.undone.value === null, '撤销应把这一格的值退回空：' + JSON.stringify(pasted.undone))
   assert(!pasted.undone.promptHidden, '撤销回空后上传投放区应回来：' + JSON.stringify(pasted.undone))
   assert(pasted.undone.inputHidden && pasted.undone.pickHidden, '空态不露地址框/来源键：' + JSON.stringify(pasted.undone))
@@ -32237,6 +32239,22 @@ await check('T312c 表格资产格：读态只有缩略图/上传位；来源弹
     placeholder: document.querySelector('.popover.asset-source .popover-anchor-input')?.placeholder ?? '',
   }))
   assert(linkUI.upload && linkUI.placeholder !== '', '来源弹窗应有上传与链接两条来源：' + JSON.stringify(linkUI))
+  await page.fill('.popover.asset-source .popover-anchor-input', 'not-a-link')
+  await page.click('.popover.asset-source button[type="submit"]')
+  await page.waitForTimeout(120)
+  const invalid = await page.evaluate((propId) => {
+    const pop = document.querySelector('.popover.asset-source')
+    const err = pop?.querySelector('.asset-source-error')
+    const cell = document.querySelector(`.tv-row .tv-cell[data-prop="${propId}"]`)
+    const row = cell?.closest('.tv-row')?.dataset.blockId
+    return {
+      open: Boolean(pop),
+      errorVisible: Boolean(err && !err.hidden && err.textContent),
+      model: row ? window.__qua.__editor.store.find(row)?.props?.[propId] ?? null : null,
+    }
+  }, ids.propId)
+  assert(invalid.open && invalid.errorVisible, '坏链接应留在弹窗并给出错误：' + JSON.stringify(invalid))
+  assert(invalid.model === null, '坏链接不能写进模型：' + JSON.stringify(invalid))
   await page.fill('.popover.asset-source .popover-anchor-input', 'https://example.com/table-cover.png')
   await page.click('.popover.asset-source button[type="submit"]')
   await page.waitForFunction(
@@ -32248,11 +32266,83 @@ await check('T312c 表格资产格：读态只有缩略图/上传位；来源弹
     { propId: ids.propId },
     { timeout: 5000 },
   )
-  assert(pasted.undone.inputVisible, '撤销回空后应回到地址输入框：' + JSON.stringify(pasted.undone))
+  const linked = await page.evaluate((propId) => {
+    const cell = document.querySelector(`.tv-row .tv-cell[data-prop="${propId}"]`)
+    return {
+      open: Boolean(document.querySelector('.popover.asset-source')),
+      ref: cell?.querySelector('[data-asset-ref]')?.dataset.assetRef ?? '',
+      promptHidden: cell?.querySelector('[data-asset-empty]')?.hidden ?? false,
+      pickHidden: cell?.querySelector('.prop-asset-pick')?.hidden ?? true,
+    }
+  }, ids.propId)
+  assert(linked.ref === 'https://example.com/table-cover.png', '链接应写进这一格：' + JSON.stringify(linked))
   assert(!linked.open && linked.promptHidden && !linked.pickHidden, '链接写完后弹窗收起、格子换成来源键：' + JSON.stringify(linked))
 
+  // 来源弹窗：有值时右侧键 → 上传（走同一套 pickAsset）
+  await page.click(`.tv-row .tv-cell[data-prop="${ids.propId}"] .prop-asset-pick`)
+  await page.waitForSelector('.popover.asset-source .asset-source-upload', { timeout: 4000 })
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 5000 }),
+    page.click('.popover.asset-source .asset-source-upload'),
+  ])
+  await chooser.setFiles({ name: '表格弹窗上传.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') })
+  await page.waitForFunction(
+    ({ propId }) => {
+      const cell = document.querySelector(`.tv-row .tv-cell[data-prop="${propId}"]`)
+      const row = cell?.closest('.tv-row')?.dataset.blockId
+      const v = row ? window.__qua.__editor.store.find(row)?.props?.[propId] : ''
+      return typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)
+    },
+    { propId: ids.propId },
+    { timeout: 6000 },
+  )
+  const uploaded = await page.evaluate((propId) => {
+    const cell = document.querySelector(`.tv-row .tv-cell[data-prop="${propId}"]`)
+    return {
+      ref: cell?.querySelector('[data-asset-ref]')?.dataset.assetRef ?? '',
+      promptHidden: cell?.querySelector('[data-asset-empty]')?.hidden ?? false,
+      pickHidden: cell?.querySelector('.prop-asset-pick')?.hidden ?? true,
+    }
+  }, ids.propId)
+  assert(/^[0-9a-f]{64}$/.test(uploaded.ref ?? ''), '弹窗上传应写成内容 hash：' + JSON.stringify(uploaded))
   assert(uploaded.promptHidden && !uploaded.pickHidden, '上传后格子换成缩略图＋来源键：' + JSON.stringify(uploaded))
+
+  // 拖入：另一条空行直接 drop 一个文件
+  const dropped = await page.evaluate(async ({ b64, propId }) => {
+    const bin = atob(b64)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    const cells = [...document.querySelectorAll(`.tv-row .tv-cell[data-prop="${propId}"]`)]
+    const cell = cells.find((c) => !c.querySelector('[data-asset-ref]'))
+    if (!cell) return { error: 'no empty row' }
+    const rowId = cell.closest('.tv-row').dataset.blockId
+    const box = cell.querySelector('[data-asset-editor]')
+    const dt = new DataTransfer()
+    dt.items.add(new File([bytes], '拖入表格.png', { type: 'image/png' }))
+    box.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }))
+    const dropState = box.dataset.drop
+    box.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
+    for (let i = 0; i < 100; i++) {
+      const v = window.__qua.__editor.store.find(rowId)?.props?.[propId]
+      if (typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)) break
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    const now = document.querySelector(`.tv-row[data-block-id="${rowId}"] .tv-cell[data-prop="${propId}"]`)
+    return {
+      dropState,
+      value: window.__qua.__editor.store.find(rowId)?.props?.[propId] ?? null,
+      ref: now?.querySelector('[data-asset-ref]')?.dataset.assetRef ?? '',
+      preview: Boolean(now?.querySelector('.prop-asset-preview')),
+      promptHidden: now?.querySelector('[data-asset-empty]')?.hidden ?? false,
+      pickHidden: now?.querySelector('.prop-asset-pick')?.hidden ?? true,
+    }
+  }, { b64, propId: ids.propId })
+  assert(!dropped.error, '应有一行空资产格可测拖入：' + JSON.stringify(dropped))
+  assert(dropped.dropState === '1', '拖入文件时应点亮投放态：' + JSON.stringify(dropped))
+  assert(/^[0-9a-f]{64}$/.test(dropped.value ?? ''), 'drop 应把内容 hash 写进这一格：' + JSON.stringify(dropped))
+  assert(dropped.ref === dropped.value && dropped.preview, 'drop 后这一格应画出缩略图：' + JSON.stringify(dropped))
   assert(dropped.promptHidden && !dropped.pickHidden, 'drop 后投放区收起、来源键出现：' + JSON.stringify(dropped))
+
   await ctx.close()
   return `空态上传位；粘贴/链接/上传/拖入四路都写同一格；有值只留缩略图＋右侧来源键`
 })
