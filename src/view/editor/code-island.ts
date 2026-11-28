@@ -126,6 +126,8 @@ const LEGACY_LOADERS: Readonly<Partial<Record<CodeLang, () => Promise<StreamPars
   verilog: async () => (await import('@codemirror/legacy-modes/mode/verilog')).verilog,
   vhdl: async () => (await import('@codemirror/legacy-modes/mode/vhdl')).vhdl,
   wast: async () => (await import('@codemirror/legacy-modes/mode/wast')).wast,
+  // 图表语言：写态只有注释高亮（见 mermaid-lang 的取舍）；读态是渲染结果，不在这里
+  mermaid: async () => (await import('./code-projections/mermaid-lang.ts')).mermaidParser,
 }
 
 /** 这一门语言此刻有没有语法：没有就按纯文本画（`plain` 本来就没有） */
@@ -213,6 +215,8 @@ export interface CodeIslandMount {
 
 export interface CodeIslandHandle {
   root: HTMLElement
+  /** 壳进写态时用：焦点给 CM6（挂载发生在行 DOM 组装期，由壳负责等到进了文档） */
+  focus(): void
   dispose(): void
 }
 
@@ -221,7 +225,9 @@ export function mountCodeIsland({ getEd, blockId, into, onCopyBlock, onCutBlock,
   const initial = ed.store.find(blockId)
   const lang = canonicalLang(initial ? prop<string>(initial, '_lang') : undefined)
   const root = document.createElement('div')
-  root.className = 'blk-code-body'
+  // 盒子（背景/描边/圆角/高度上限）住在壳的 `.blk-code-body` 上；写态岛只是壳里
+  // 那份「正在编辑」的内容，不再自带第二个盒
+  root.className = 'blk-code-edit'
   root.setAttribute(CODE_ISLAND_ATTR, '1')
   root.contentEditable = 'false'
   root.dataset.codeLang = lang
@@ -417,6 +423,9 @@ export function mountCodeIsland({ getEd, blockId, into, onCopyBlock, onCutBlock,
 
   return {
     root,
+    focus() {
+      view.focus()
+    },
     dispose() {
       if (disposed) return
       disposed = true

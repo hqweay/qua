@@ -74,3 +74,12 @@ test('别名不打架：同一个写法不许指向两门语言', () => {
     assert.equal(canonicalLang(id), id, `${id} 的 id 被别的别名抢走了`)
   }
 })
+
+test('图表语言：在表内、有加载点、写回不吞名（粘贴围栏要能落成图表块）', () => {
+  assert.ok(CODE_LANGS.includes('mermaid'), '语言表里要有 mermaid')
+  assert.equal(codeLangHasLoader('mermaid'), true, 'mermaid 的写态加载点必须真实存在')
+  assert.equal(canonicalLang('mermaid'), 'mermaid')
+  assert.equal(normalizeStoredLang('mermaid'), 'mermaid', '粘贴 ```mermaid 围栏要落规范名')
+  // 加在末尾：既有菜单的相对次序不动
+  assert.equal(CODE_LANGS[CODE_LANGS.length - 1], 'mermaid')
+})

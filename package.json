@@ -113,6 +113,7 @@
     "@codemirror/view": "^6.43.15",
     "@lezer/highlight": "^1.2.5",
     "jieba-wasm": "2.4.0",
+    "pele": "1.13.0",
     "pinyin-pro": "3.29.5"
   }
 }

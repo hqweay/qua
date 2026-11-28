@@ -1288,6 +1288,18 @@ export const MSG = {
   'ui.code.lang.plain': '纯文本',
   // 徽章的悬停提示：说的是「它是什么 ＋ 点它干什么」——只报语言名等于没说它可点
   'ui.code.langTip': '代码语言：{label}（点击切换）',
+  // 代码身体默认是读态：空身体的占位就是一句可点的话（点击进写态）
+  'ui.code.clickToEdit': '点击编辑',
+  // 图表块的呈现名：插入入口、静态面兜底名读同一个词（界面上不出现第三个叫法）
+  'ui.code.diagram.name': 'Mermaid 图表',
+  /* 图表渲染失败：按渲染器的错误种类映射；行列号来自解析器，原始英文只进控制台 */
+  'ui.code.diagram.errUnsupported': '没有识别出图表类型',
+  'ui.code.diagram.errSyntax': '图表语法有误（第 {line} 行第 {column} 列）',
+  'ui.code.diagram.errSemantic': '图表无法绘制（第 {line} 行第 {column} 列）',
+  'ui.code.diagram.errLimit': '图表太大，已停止渲染',
+  'ui.code.diagram.errGeneric': '图表无法渲染，请检查源码',
+  // 图里的内部链接按名字找目标；名字落空时不能「点了没反应」
+  'ui.code.diagram.linkMissing': '没找到「{name}」',
   /* 引述块的类型（一个 `_callout` 系统属性的值域；类型是记录表，不是七个块类型） */
   'ui.callout.quote': '引述',
   'ui.callout.info': '信息',
@@ -1406,6 +1418,7 @@ export const MSG = {
   'menu.kw.automation': '自动化',
   'menu.kw.embed': '露面',
   'menu.kw.view': '看法',
+  'menu.kw.mermaid': '图表 流程图',
 
   /* ---------------------------------------------------------------- 浮层标题 */
   'menu.title.palette': '命令面板 · 一切命令可搜、可无绑定执行',

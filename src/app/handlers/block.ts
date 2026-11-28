@@ -11,6 +11,7 @@ import { MISSING_ASSET_HASH, SEED_ASSET_HASH } from '../../core/fixtures/assets.
 import type { App, Handler } from '../../core/infra/ports.ts'
 import { buildCopyHtml } from '../../view/editor/clipboard-flavor.ts'
 import { copySourceIdOf } from '../../view/editor/copy-text.ts'
+import { requestCodeEdit } from '../../view/editor/code-body.ts'
 import { curBlock, S, targetBlock } from './shared.ts'
 
 /**
@@ -188,7 +189,12 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     }
     if (type === 'code') {
       const lang = S(a.lang, '') || undefined
-      return app.ed.insert.insertEditableTypeAfter(id, CODE_TYPE, lang) !== null
+      // `text` 对代码块是**身体的初始文档**（图表插入的模板走这里），不是标题
+      const template = S(a.text, '')
+      const created = app.ed.insert.insertEditableTypeAfter(id, CODE_TYPE, lang, template === '' ? undefined : template)
+      // 插入带着「要写」的显式意图：落块即进写态并聚焦（挂载一律读态的唯一例外）
+      if (created) requestCodeEdit(created)
+      return created !== null
     }
     /**
      * 只认这两种写正文的类型。**未知类型不降级成段落**：命令面的 `enum` 只是元数据，

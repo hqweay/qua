@@ -141,6 +141,26 @@ export const PROP_LINE_H = 20
 export const MANAGE_ROW_H = 36
 
 /**
+ * **代码身体读态一行**的估高（近似值，只给虚拟化的占位滚动条用）。
+ *
+ * 代码身体默认读态，读/写两态同一份度量（字号与行距来自同两组 token），
+ * 所以一个数两态都成立。与 `ALIAS_HEAD_H` 同一条纪律：视觉走 token，虚拟化走这个数。
+ */
+export const CODE_BODY_LINE_H = 20
+/** 代码身体估高的纵向余量（身体的上下内边距） */
+export const CODE_BODY_PAD_H = 12
+/**
+ * 代码身体估高的上限：真实高度受 `--ui-code-max-h` 封顶——估**超过**封顶
+ * 只会让窗口外的占位虚胖，滚动条偏长同样是一种失真。
+ */
+export const CODE_BODY_MAX_H = 560
+/**
+ * **图表身体**的离屏估高：不是内容高（图的高度由源决定），是「一张图」的常态占位；
+ * 挂载后由实测覆盖。宁可高估留白，也别低估让滚动条系统性偏短。
+ */
+export const DIAGRAM_BODY_H = 240
+
+/**
  * 行下身体**内联在本行**的那三种：自动化块的三段式定义体／定义块与标签的属性投影／
  * 查询或 children 源的视图。
  *
@@ -232,12 +252,20 @@ export function visibleRowHeight(
   viewBody = false,
   propRows = 0,
   manageRows = 0,
+  /** 代码身体看得见（两层折叠位都开）：占高按语言估——图表一张图的高度，代码按行数 */
+  codeBody = false,
 ): number {
   const aliasHead = aliasesOf(b).length > 0 && prop<string>(b, DISPLAY_PROP) !== 'text' ? 1 : 0
   const extra = viewBody ? VIEW_BODY_H + VIEW_BODY_GAP + VIEW_BODY_INSET : 0
+  const codeExtra = codeBody
+    ? canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid'
+      ? DIAGRAM_BODY_H
+      : Math.min(codeTextOf(b).split('\n').length * CODE_BODY_LINE_H + CODE_BODY_PAD_H, CODE_BODY_MAX_H)
+    : 0
   return (
     LINE_H +
     extra +
+    codeExtra +
     (aliasHead + extraHeads) * ALIAS_HEAD_H +
     propRows * PROP_LINE_H +
     manageRows * MANAGE_ROW_H

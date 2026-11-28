@@ -138,6 +138,16 @@ test('blockLabel：主名叶子 > 正文；`_display` 不影响引用；journal 
   assert.notEqual(blockLabel(day), '无标题')
 })
 
+test('blockLabel：没写标题的图表块兜底「Mermaid 图表」，普通代码块仍退回「无标题」', () => {
+  const diagram = b('d1', '', { props: { _type: 'core/code', _lang: 'mermaid', _code: 'flowchart LR\n  A --> B' } })
+  assert.equal(blockLabel(diagram), 'Mermaid 图表')
+  const plainCode = b('c1', '', { props: { _type: 'core/code', _lang: 'ts', _code: 'const x = 1' } })
+  assert.equal(blockLabel(plainCode), '无标题')
+  // 写了标题的图表块：标题优先，兜底只在空标题时出面
+  const titled = b('d2', '登录流程', { props: { _type: 'core/code', _lang: 'mermaid' } })
+  assert.equal(blockLabel(titled), '登录流程')
+})
+
 test('resolveRefs：按 atomId 返回（不是按位置，顺序变了也不会张冠李戴）', () => {
   const forest = [named('p1', '甲'), named('p2', '乙')]
   const find = finder(forest)

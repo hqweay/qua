@@ -1,0 +1,289 @@
+/**
+ * 代码身体的**统一壳**：读态投影默认、写态 CM6 按需、失焦即卸。
+ *
+ * 一条规则管所有代码块：挂载一律读态（空身体也读，占位就是「点击编辑」）；
+ * 单击读态（未拖选、不落在链接上）才进写态；失焦／Esc 卸 CM6 回读态。
+ * **插入命令**是唯一例外：它带着显式的「要写」意图——`requestCodeEdit` 把这个
+ * 意图交给随后挂载的那份壳，落块即进写态并聚焦。编辑态是瞬态 UI，不落库：
+ * 重开一律读态，「重开零 CM6」因此没有例外。
+ *
+ * 壳的 root 是**持久元素**：行身体缓存搬家时整棵挪走的是它，投影与 CM6 岛
+ * 都画在它里面。新增一种可渲染的身体＝新增一个投影（`CodeProjection`），
+ * 不改壳、不加身体种类、不改数据形状——投影按语言挑（纯判据，单测钉住）。
+ *
+ * 同一时刻最多一台 CM6：进写态前先退掉当前活动的那份（模块级注册表）；
+ * 焦点是唯一裁决。失焦的卸载**延迟一拍**再执行：岛内 ⌘↵ 这类「命令引发的
+ * 焦点丢失」会在同一拍里把焦点还回来，不能当成「用户去别处了」。
+ */
+import { canonicalLang, LANG_PROP, prop, type Block } from '../../core/index.ts'
+import { mountCodeIsland, type CodeIslandHandle } from './code-island.ts'
+import { mountCodeTextProjection, projectionIdFor, type CodeProjection } from './code-projections/code-text.ts'
+import { mountMermaidProjection } from './code-projections/mermaid.ts'
+import type { BlockEditor } from './editor.ts'
+
+/** 单击进写态的位移阈值：位移到不了这里的是拖选，读态的原生划选照常工作 */
+export const CLICK_EDIT_MAX_DRAG = 4
+
+/** 点击判据（纯函数）：位移小于阈值才算「点了一下」，否则是拖选 */
+export function isClickEditGesture(dx: number, dy: number): boolean {
+  return Math.hypot(dx, dy) < CLICK_EDIT_MAX_DRAG
+}
+
+/** 链接优先（纯判据）：落点在链接上时，点击归链接，不进写态 */
+export function isLinkTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('a[data-href], a[href]') !== null
+}
+
+/* ---- 「要写」意图（插入命令 → 随后挂载的那份壳） ---- */
+
+let pendingEditId: string | null = null
+
+/** 插入命令的落块意图：随后挂载的那份壳据此直接进写态并聚焦（挂载即读态的唯一例外） */
+export function requestCodeEdit(blockId: string): void {
+  pendingEditId = blockId
+}
+
+function takePendingEdit(blockId: string): boolean {
+  if (pendingEditId !== blockId) return false
+  pendingEditId = null
+  return true
+}
+
+/**
+ * 键盘导航进身体：这一行的 ↓ 从标题边缘进来，要落到**写态**（读态不是落光标的地方，
+ * 键盘不能「读」——导航进身体就是要编辑）。表面要认对：同一块可能同时在正文与
+ * 镜像里各有一份壳，进的是发键这台编辑器自己的那一份。
+ */
+export function enterCodeBody(blockId: string, ed: BlockEditor): boolean {
+  for (const body of liveBodies) {
+    if (body.blockId !== blockId) continue
+    if (!body.belongsTo(ed)) continue
+    body.enterEdit(true)
+    return true
+  }
+  return false
+}
+
+/* ---- 活动写态注册表：全应用同一时刻最多一台 CM6 ---- */
+
+let activeBody: CodeBodyHandle | null = null
+
+/** 正挂着的那几份壳（按块 id 找实例）：键盘导航进身体要用它 */
+const liveBodies = new Set<CodeBodyHandle>()
+
+export interface CodeBodyOptions {
+  getEd: () => BlockEditor
+  blockId: string
+  into: HTMLElement
+  /** 空选区 ⌘C／⌘X／⌘⇧C：块级剪贴板语义，写态岛内转发 */
+  onCopyBlock?: () => void
+  onCutBlock?: () => void
+  onCopyBlockText?: () => void
+  onContextMenu?: (anchor: DOMRect) => void
+  onToggleTask?: () => void
+  onExit?: (dir: -1 | 1) => boolean
+  /** 图表里的内部链接（值是名字不是地址）：按名字找目标、打开目标，由装配层接 */
+  onInternalLink?: (name: string) => void
+  /** 图表里的外部链接：交给系统浏览器（与正文外链同一扇门） */
+  onExternalLink?: (url: string) => void
+  /** 读/写切换的那一刻（高度实测作废走这里；壳不认识高度缓存） */
+  onModeChange?: (editing: boolean) => void
+}
+
+export interface CodeBodyHandle {
+  readonly blockId: string
+  /** 壳的持久 root（行身体缓存搬家挪的是它） */
+  readonly root: HTMLElement
+  isEditing(): boolean
+  /** 这份壳是不是属于这台编辑器（同一块可能在镜像里另有一份） */
+  belongsTo(ed: BlockEditor): boolean
+  enterEdit(focus?: boolean): void
+  exitEdit(refocusRead?: boolean): void
+  /** 行身体缓存的搬家钩子：搬完按此刻的模型重画读态（写态由岛自己跟模型） */
+  refresh(): void
+  dispose(): void
+}
+
+export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
+  const { getEd, blockId, into } = opts
+  let disposed = false
+  let editing = false
+  let proj: CodeProjection | null = null
+  let island: CodeIslandHandle | null = null
+  let exitTimer: number | null = null
+  /** 拖选判据的起点（mousedown 记下，mouseup 算位移） */
+  let downAt: { x: number; y: number } | null = null
+
+  const block = (): Block | undefined => getEd().store.find(blockId)
+
+  /** 壳的持久 root：行身体缓存搬家挪的是它，投影与岛都住在里面 */
+  const root = document.createElement('div')
+  root.className = 'blk-code-body'
+
+  const mountRead = () => {
+    proj?.dispose()
+    proj = null
+    const b = block()
+    if (!b) return
+    const lang = canonicalLang(prop<string>(b, LANG_PROP))
+    root.dataset.codeLang = lang
+    proj =
+      projectionIdFor(lang) === 'mermaid'
+        ? mountMermaidProjection(b, {
+            onInternalLink: opts.onInternalLink,
+            onExternalLink: opts.onExternalLink,
+          })
+        : mountCodeTextProjection(b)
+    root.appendChild(proj.el)
+  }
+
+  /* ---- 读态手势：单击进写态；拖选是划选；链接归链接 ---- */
+
+  const onReadMouseDown = (e: MouseEvent) => {
+    if (e.button !== 0) return
+    downAt = { x: e.clientX, y: e.clientY }
+  }
+  const onReadMouseUp = (e: MouseEvent) => {
+    if (!downAt || e.button !== 0) return
+    const dx = e.clientX - downAt.x
+    const dy = e.clientY - downAt.y
+    downAt = null
+    if (!isClickEditGesture(dx, dy)) return // 拖选：划选照常，不进写态
+    if (isLinkTarget(e.target)) return // 链接优先
+    enterEdit(true)
+  }
+
+  /* ---- 写态监听：Esc 回读态；失焦延迟一拍卸 CM6 ---- */
+
+  const onIslandKey = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || disposed) return
+    e.stopPropagation()
+    exitEdit(true)
+  }
+  const onIslandFocusOut = () => {
+    if (exitTimer !== null) return
+    // 延迟一拍：命令引发的焦点丢失（⌘↵ 的重画、行搬家）会在同一拍把焦点还回来
+    exitTimer = window.setTimeout(() => {
+      exitTimer = null
+      if (disposed || !editing) return
+      const active = document.activeElement
+      const scope = island?.root ?? into
+      if (active instanceof Node && scope.contains(active)) return
+      exitEdit()
+    }, 0)
+  }
+
+  const focusIsland = () => {
+    // 挂载发生在行 DOM 组装期：此刻可能还不在文档里，焦点落空等于「点了没反应」；
+    // 等进了文档再给（几帧内还没进就放弃——那一次挂载多半已被下一轮重画换掉）
+    let tries = 0
+    const tryFocus = () => {
+      if (disposed || !editing) return
+      if (island?.root.isConnected) {
+        island.focus()
+        return
+      }
+      if (tries++ > 10) return
+      requestAnimationFrame(tryFocus)
+    }
+    if (island?.root.isConnected) island.focus()
+    else requestAnimationFrame(tryFocus)
+  }
+
+  const enterEdit = (focus = true) => {
+    if (disposed || editing) return
+    if (activeBody && activeBody !== handle) activeBody.exitEdit()
+    activeBody = handle
+    editing = true
+    proj?.dispose()
+    proj = null
+    island = mountCodeIsland({
+      getEd: opts.getEd,
+      blockId,
+      into: root,
+      onCopyBlock: opts.onCopyBlock,
+      onCutBlock: opts.onCutBlock,
+      onCopyBlockText: opts.onCopyBlockText,
+      onContextMenu: opts.onContextMenu,
+      onToggleTask: opts.onToggleTask,
+      onExit: opts.onExit,
+    })
+    island.root.addEventListener('keydown', onIslandKey, true)
+    island.root.addEventListener('focusout', onIslandFocusOut)
+    if (focus) focusIsland()
+    opts.onModeChange?.(true)
+  }
+
+  const exitEdit = (refocusRead = false) => {
+    if (!editing || disposed) return
+    editing = false
+    if (exitTimer !== null) {
+      clearTimeout(exitTimer)
+      exitTimer = null
+    }
+    if (activeBody === handle) activeBody = null
+    if (island) {
+      island.root.removeEventListener('keydown', onIslandKey, true)
+      island.root.removeEventListener('focusout', onIslandFocusOut)
+      island.dispose()
+      island = null
+    }
+    mountRead()
+    opts.onModeChange?.(false)
+    if (refocusRead) proj?.el.focus()
+  }
+
+  /* ---- 模型跟随：读态由壳重画；写态由岛自己回灌（它有自己的订阅） ---- */
+
+  const unsubscribe = getEd().store.subscribe((_source, ids) => {
+    if (disposed || editing) return
+    if (ids && !ids.includes(blockId)) return
+    const b = block()
+    if (!b) return
+    // 语言变了要**换投影**（文本 ⇄ 图表），不只是重画：按 root 上的语言认
+    if (!proj || root.dataset.codeLang !== canonicalLang(prop<string>(b, LANG_PROP))) {
+      mountRead()
+      return
+    }
+    proj.update(b)
+  })
+
+  into.appendChild(root)
+  mountRead()
+
+  root.addEventListener('mousedown', onReadMouseDown)
+  root.addEventListener('mouseup', onReadMouseUp)
+
+  const handle: CodeBodyHandle = {
+    blockId,
+    root,
+    isEditing: () => editing,
+    belongsTo: (ed) => opts.getEd() === ed,
+    enterEdit,
+    exitEdit,
+    refresh() {
+      if (disposed || editing) return
+      const b = block()
+      if (b) proj?.update(b)
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      liveBodies.delete(handle)
+      exitEdit()
+      unsubscribe()
+      root.removeEventListener('mousedown', onReadMouseDown)
+      root.removeEventListener('mouseup', onReadMouseUp)
+      proj?.dispose()
+      proj = null
+      root.remove()
+    },
+  }
+
+  liveBodies.add(handle)
+
+  // 插入命令的「要写」意图：挂载即进写态并聚焦（挂载一律读态的唯一例外）
+  if (takePendingEdit(blockId)) enterEdit(true)
+
+  return handle
+}

@@ -8,6 +8,7 @@
 import { flatten, hasBody, isJournalBlock, isPropDefBlock, locate, plainLen, walkForest, type Block, type Located } from '../../core/index.ts'
 import type { BlockEditor } from './editor.ts'
 import { copyTextOfBlock } from './copy-text.ts'
+import { enterCodeBody } from './code-body.ts'
 
 /**
  * 一行能不能成为整块操作的对象，与它能不能落光标是两件事。
@@ -228,6 +229,9 @@ export class BlockSelection {
         const loc = locate(this.ed.doc, s.aBlock)
         if (!loc || !selectable(loc.block)) return false
         if (!this.caretOnEdge(s.aBlock, dir)) return false
+        // ↓ 走到代码行的标题边缘：进身体的**写态**（读态不是落光标的地方——
+        // 键盘不能「读」，导航进身体就是要编辑）。不是代码行／身体没挂 ⇒ 落回下一行。
+        if (dir > 0 && enterCodeBody(s.aBlock, this.ed)) return true
       }
     }
     const ids = this.visibleIds()

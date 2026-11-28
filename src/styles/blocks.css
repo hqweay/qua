@@ -4129,6 +4129,83 @@ button.blk-auto-chip {
   border-radius: var(--ui-radius-md);
 }
 /*
+ * **代码身体的读态**（默认态）：与写态同一份度量（字号/行距/字体来自同两组 token），
+ * 换态不跳字。读态不是 contenteditable，但可聚焦（⇥ 序列里是一站）——
+ * 单击进写态、拖选是划选、链接归链接，手势判据在 `code-body`。
+ */
+.blk-code-read {
+  margin: 0;
+  padding: var(--ui-gap-3) var(--ui-gap-4);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-sm);
+  line-height: var(--ui-lh-tight);
+  color: var(--ui-text);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  cursor: text;
+  outline: none;
+}
+/* 空身体的占位：走 data-ph 契约（与标题行同一条），占位不是内容，进不了拖选 */
+.blk-code-read[data-empty='1'] {
+  cursor: pointer;
+}
+.blk-code-read[data-empty='1']::before {
+  content: attr(data-ph);
+  color: var(--ui-text-tertiary);
+}
+/* 写态岛是壳里的内容层：盒子在壳上，岛自己只吃满宽度 */
+.blk-code-edit {
+  width: 100%;
+}
+/*
+ * **图表身体的读态**：源渲染成 SVG；图跟主题走（下面的变量映射），亮/暗切换不重渲染。
+ * 高度上限与代码盒同档；超出的图在盒内滚动，不把整页撑开。
+ */
+.blk-diagram-read {
+  padding: var(--ui-gap-3);
+  max-height: var(--ui-diagram-max-h);
+  overflow: auto;
+  cursor: default;
+  outline: none;
+}
+.blk-diagram-svg svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.blk-diagram-error {
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-warn);
+  cursor: pointer;
+}
+/*
+ * **图表的主题映射**：渲染器的颜色/字体全走自己的变量，这里把它们钉到 Qua 的
+ * token 上——亮/暗切换只换 CSS，SVG 不重渲染；渲染时的字宽测量也读同一份字体。
+ */
+.blk-code-body[data-code-lang='mermaid'] {
+  --pele-bg: transparent;
+  --pele-fg: var(--ui-text);
+  --pele-muted: var(--ui-text-tertiary);
+  --pele-line: var(--ui-border);
+  --pele-surface: var(--ui-code-bg);
+  --pele-surface-alt: var(--ui-code-bg);
+  --pele-border: var(--ui-border);
+  --pele-accent: var(--ui-accent);
+  --pele-critical: var(--ui-danger);
+  --pele-font: var(--ui-font-body);
+  --pele-font-mono: var(--ui-font-mono);
+  --pele-radius: var(--ui-radius-sm);
+  --pele-series-1: var(--ui-ink-blue);
+  --pele-series-2: var(--ui-ink-orange);
+  --pele-series-3: var(--ui-ink-green);
+  --pele-series-4: var(--ui-ink-red);
+  --pele-series-5: var(--ui-ink-violet);
+  --pele-series-6: var(--ui-ink-yellow);
+  --pele-series-7: var(--ui-ink-gray);
+  --pele-series-8: var(--ui-accent);
+}
+/*
  * **图片块**：行是说明，身体是那张图。
  *
  * 几何与代码块同一条（宿主顶进 marker 槽之后、可与子块并存），但**没有盒子**：

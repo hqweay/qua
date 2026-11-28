@@ -10,6 +10,7 @@ import {
   ASSET_TYPE,
   QUOTE_TYPE,
   CALLOUT_PROP,
+  CODE_TEXT_PROP,
   CODE_TYPE,
   DIVIDER_TYPE,
   EMBED_PROP,
@@ -202,10 +203,17 @@ export class InsertOps {
    *
    * 与只读组件的 `insertTypedAfter` 不同，这里不再留一个额外空光标位：代码块自己就是正文。
    * 空块原地换骨架，撤销一次回到空行；有正文则在下面新建，一次动作一笔事务。
+   *
+   * `initialCode` 是代码身体的**初始文档**（图表插入的模板走这里）：标题行不动，
+   * 模板住 `_code` —— 块的第一行仍然是名字，不是代码。
    */
-  insertEditableTypeAfter(id: string, typeId: string, lang?: string): string | null {
+  insertEditableTypeAfter(id: string, typeId: string, lang?: string, initialCode?: string): string | null {
     return this.insertEditableTypedAfter(id, typeId, (b) => {
-      if (typeId === CODE_TYPE && lang) b.props = { ...(b.props ?? {}), [LANG_PROP]: lang }
+      if (typeId !== CODE_TYPE) return
+      if (lang) b.props = { ...(b.props ?? {}), [LANG_PROP]: lang }
+      if (initialCode && initialCode !== '') {
+        b.props = { ...(b.props ?? {}), [CODE_TEXT_PROP]: initialCode }
+      }
     })
   }
 

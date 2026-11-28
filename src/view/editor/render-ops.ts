@@ -42,6 +42,7 @@ import {
   type VisibleRow,
   blockTypeOf,
   CALLOUT_PROP,
+  CODE_TYPE,
   QUOTE_TYPE,
   prop,
 } from '../../core/index.ts'
@@ -1515,6 +1516,10 @@ export class RenderOps {
       manage > 0 ? 0 : propsRows(r.block.id, below?.get(r.block.id)),
       // 主体根行的那一档取代块下行（同一格的两个角色，装配层只给一个）
       manage,
+      // 代码身体看得见才占高（挂载一律读态；两层折叠位都要看——与上面身体同一条判据）
+      blockTypeOf(r.block) === CODE_TYPE &&
+        Boolean(this.ed.events.codeBody) &&
+        bodyVisible(this.ed.doc, r.block.id),
       ),
     )
   }

@@ -96,10 +96,19 @@ const LANG_TABLE = [
   { id: 'verilog', label: 'Verilog', aliases: ['sv'] },
   { id: 'vhdl', label: 'VHDL' },
   { id: 'wast', label: 'WebAssembly', aliases: ['wat', 'wasm'] },
+  // 图表语言放末尾（不动既有菜单的相对次序）；它的读态不是高亮文本而是渲染结果，
+  // 投影的选择在 view 层按语言挑——这张表只声明「存在这门语言」
+  { id: 'mermaid', label: 'Mermaid', aliases: ['mermaidjs'] },
 ] as const satisfies readonly LangRow[]
 
 export type CodeLang = (typeof LANG_TABLE)[number]['id']
 export type CodeLangDecl = LangRow & { readonly id: CodeLang }
+
+/**
+ * 图表插入的最小模板：落进身体（`_code`），标题行留给用户。
+ * 语言中立（不带示例文字），插入命令的 `text` 参数把它带进身体。
+ */
+export const MERMAID_TEMPLATE = 'flowchart LR\n  A --> B'
 
 /** 语言清单（菜单与徽章的**唯一来源**）；`plain` 恒在首位 */
 export const CODE_LANG_DECLS: readonly CodeLangDecl[] = LANG_TABLE

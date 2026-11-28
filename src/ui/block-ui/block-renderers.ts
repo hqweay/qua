@@ -18,7 +18,8 @@
  * ⚠️ 这不是「视图类型系统」（29 那套要独立布局状态才升格）。它只是**最小的渲染分派**，
  * 目的是让「槽里是块、块由渲染器画」这个形状现在就在，而不是等视图系统落地才做。
  */
-import { blockTypeOf, CALLOUT_PROP, calloutTypeOf, calloutTypesOf, CODE_TYPE, DEFAULT_BLOCK_TYPE, DIVIDER_TYPE, QUOTE_TYPE, plainText, blockLabel, isJournal, journalDate, journalDateLabel, openActionOf, prop, type Block, type FindBlock, type OpenAction } from '../../core/index.ts'
+import { blockTypeOf, CALLOUT_PROP, calloutTypeOf, calloutTypesOf, canonicalLang, CODE_TYPE, DEFAULT_BLOCK_TYPE, DIVIDER_TYPE, LANG_PROP, QUOTE_TYPE, plainText, blockLabel, isJournal, journalDate, journalDateLabel, openActionOf, prop, type Block, type FindBlock, type OpenAction } from '../../core/index.ts'
+import { t } from '../../core/infra/msg.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 
 /** 渲染一个块时能拿到的东西（后续会加：上下文键、命令执行、订阅） */
@@ -136,8 +137,9 @@ const dividerRenderer: BlockRenderer = {
 /**
  * 引文/代码块的静态投影：卡片、表格、搜索结果等面只画首行，不起第二台编辑器。
  * 截断交给 `ui-ellipsis`（CSS），全文留作 tip —— 不在这里手写省略号。
+ * `fallbackTitle` 给「标题行是空的」的块一个可认的名字（否则这块在列表里消失）。
  */
-const staticTypedRenderer = (type: string, icon: IconName): BlockRenderer => ({
+const staticTypedRenderer = (type: string, icon: IconName, fallbackTitle?: string): BlockRenderer => ({
   match: (b) => blockTypeOf(b) === type,
   render: (b, ctx) => {
     const row = document.createElement('button')
@@ -151,7 +153,7 @@ const staticTypedRenderer = (type: string, icon: IconName): BlockRenderer => ({
     title.className = 'p-title ui-ellipsis ui-ellipsis-grow'
     const full = plainText(b.content)
     const first = full.split(/\r?\n/, 1)[0] ?? ''
-    title.textContent = first
+    title.textContent = first !== '' ? first : fallbackTitle ?? ''
     title.dataset.tip = full
     row.append(ico, title)
     bindRowClick(row, b, ctx)
@@ -186,6 +188,15 @@ const quoteRenderer: BlockRenderer = {
   },
 }
 const codeRenderer = staticTypedRenderer(CODE_TYPE, 'code')
+const mermaidRenderer = staticTypedRenderer(CODE_TYPE, 'workflow', t('ui.code.diagram.name'))
+/** 代码块的静态面按语言分派：图表语言给图表的脸（自己的图标＋兜底名），其余给代码的脸 */
+const codeStaticRenderer: BlockRenderer = {
+  match: (b) => blockTypeOf(b) === CODE_TYPE,
+  render: (b, ctx) =>
+    canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid'
+      ? mermaidRenderer.render(b, ctx)
+      : codeRenderer.render(b, ctx),
+}
 
 /** 兜底：任何块都能画一行纯文本（保证「不认识的块」不会消失） */
 const fallbackRenderer: BlockRenderer = {
@@ -221,7 +232,7 @@ const TYPE_RENDERERS: Record<string, BlockRenderer> = {
   [DEFAULT_BLOCK_TYPE]: outlineRenderer,
   [DIVIDER_TYPE]: dividerRenderer,
   [QUOTE_TYPE]: quoteRenderer,
-  [CODE_TYPE]: codeRenderer,
+  [CODE_TYPE]: codeStaticRenderer,
 }
 
 /**

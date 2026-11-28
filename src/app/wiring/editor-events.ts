@@ -8,7 +8,7 @@
  * 这是装配层的单槽语义，不是本片的状态。
  */
 import { createRowBodyCache } from '../../app/wiring/row-bodies.ts'
-import { mountCodeIsland } from '../../view/editor/code-island.ts'
+import { mountCodeBody } from '../../view/editor/code-body.ts'
 import { drawAssetBody } from '../../view/editor/asset-body.ts'
 import { mountEmbedBody } from '../../ui/block-ui/embed-body.ts'
 import type { BlockEditor, ViewEvents } from '../../view/editor/editor.ts'
@@ -28,6 +28,7 @@ import {
   canonicalLang,
   codeLangLabel,
   embedBodyOf,
+  findByAlias,
   iconOf,
   isDeleted,
   isFolded,
@@ -153,9 +154,13 @@ function viewEvents(
     return { root: vh.root, dispose: () => { vh.dispose(); vh.root.remove() } }
   })
   /** 代码岛的实例缓存：同一块跨行重画不重建；语言变了才换实例（高亮要跟着换） */
+  /**
+   * **代码身体的实例缓存**：同一块跨行重画不重建；语言变了才换实例（投影要跟着换）。
+   * 壳管读/写两态（默认读态、点开才有一台 CM6），这里只管实例生命周期与装配回调。
+   */
   const codeBodies = createRowBodyCache(
-    (block, into) =>
-      mountCodeIsland({
+    (block, into) => {
+      const body = mountCodeBody({
         getEd: active,
         blockId: block.id,
         into,
@@ -189,7 +194,19 @@ function viewEvents(
           getApp().toggleClosure(block.id)
         },
         onExit: (dir) => getApp().leaveCodeIsland(dir),
-      }),
+        // 图里的内部链接按名字找目标：找不到给一句话，不「点了没反应」
+        onInternalLink: (name) => {
+          const target = findByAlias(active().store.blocks, name)
+          if (target) void getRegistry().invoke('core.block/focus-block', { blockId: target.id }, via)
+          else getApp().toast(t('ui.code.diagram.linkMissing', { name }), 'warn')
+        },
+        // 外部链接与正文外链同一扇门（壳在窗口那一头只放行白名单协议）
+        onExternalLink: (url) => getApp().openExternal(url),
+        // 读/写两态的高度不同：切换那一刻作废实测，虚拟化按新形状重估
+        onModeChange: () => active().render.heights.forget(block.id),
+      })
+      return { root: body.root, dispose: () => body.dispose() }
+    },
     (block) => `${block.id}\u0000${prop<string>(block, LANG_PROP) ?? ''}`,
   )
   /**

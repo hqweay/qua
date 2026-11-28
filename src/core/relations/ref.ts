@@ -21,11 +21,12 @@
  *    —— 编辑器、popover、测试各自把「怎么找块」递进来，解析逻辑只有一份。
  */
 import { t } from '../infra/msg.ts'
+import { canonicalLang } from '../infra/code-lang.ts'
 import { aliasLeaf, primaryAliasOf } from '../identity/alias.ts'
 import { colorOfByFind, faceOfByFind } from '../identity/faces.ts'
 import { isJournal, journalDate, journalDateLabel } from '../identity/journal.ts'
-import { CALLOUT_PROP, hasList, prop, type Block } from '../model/model.ts'
-import { isQuoteContainer } from '../model/types.ts'
+import { blockTypeOf, CALLOUT_PROP, hasList, LANG_PROP, prop, type Block } from '../model/model.ts'
+import { CODE_TYPE, isQuoteContainer } from '../model/types.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
 import { tagIdsOf } from '../identity/tags.ts'
 import type { Content } from '../model/runs.ts'
@@ -174,6 +175,11 @@ export function blockLabel(b: Block, find?: FindBlock, budget = 2): string {
   // 引述容器正文为空（行在子块里）：它的名字就是类型名（信息/警告…或用户自定义），
   // 不是「无标题」——面包屑、引用 chip 读同一份答案（类型表由同一个查找器给）。
   if (isQuoteContainer(b)) return calloutLabel(prop<string>(b, CALLOUT_PROP), calloutTypesOf(find))
+  // 图表块没写标题：它的名字就是图表本身的叫法，不是「无标题」——
+  // 卡片、搜索、引用 chip 靠这个名字认出这一块（空串会让「这块存在」消失）。
+  if (blockTypeOf(b) === CODE_TYPE && canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid') {
+    return t('ui.code.diagram.name')
+  }
   return t('ui.page.untitled')
 }
 

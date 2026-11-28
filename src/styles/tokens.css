@@ -109,6 +109,8 @@
   --ui-ok: var(--c-ok);
   --ui-code-bg: var(--c-code);
   --ui-code-max-h: 60vh;
+  /* 图表身体的高度上限：与代码盒同一档，但图不该被压扁——超出给滚动 */
+  --ui-diagram-max-h: 60vh;
   --ui-code-keyword: var(--c-violet);
   --ui-code-string: var(--c-green);
   --ui-code-comment: var(--c-gray);
