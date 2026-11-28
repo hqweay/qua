@@ -982,19 +982,29 @@ export class ViewCards {
   }
 
   /**
-   * 画廊封面：有图才画，没有/文件坏就不占位（卡片回文字形）。
+   * 画廊封面：**只要这一张视图开着封面，就占住封面位**。
    *
-   * 取哪张图是 `coverAssetOf` 的判据（`none`／缺图都在这里落成「没有封面」）；
-   * 比例四档：`native` 用资产索引的像素尺寸夹 [1/2, 12/5]，缺尺寸落回 16:9。
+   * 有图＝图；没图/文件坏/钉的栏为空＝一个空的封面框，不把卡片缩回文字形。
+   * 判据是扫一眼：同一批卡标题基线一致比每张按自己的内容长更重要；空位读作
+   * 「这张没图」，而不是「这张卡坏了」。`cover:'none'` 才是纯文字卡（不占位）。
+   *
+   * 取哪张图是 `coverAssetOf` 的判据；比例四档：`native` 用资产索引的像素尺寸
+   * 夹 [1/2, 12/5]，缺尺寸落回 16:9（空位同样按这一档占高）。
    */
   private galleryCover(r: ViewRecord, g?: CardsGalleryConfig): HTMLElement | null {
     if (g?.cover === 'none') return null
-    const ref = coverAssetOf(r.block, g?.coverProp)
-    if (ref === '') return null
-    const asset = assetRefView(ref)
-    if (asset.state !== 'ready' || !asset.url) return null
     const box = document.createElement('div')
     box.className = 'vcard-cover'
+    const ref = coverAssetOf(r.block, g?.coverProp)
+    if (ref === '') {
+      box.classList.add('vcard-cover-empty')
+      return box
+    }
+    const asset = assetRefView(ref)
+    if (asset.state !== 'ready' || !asset.url) {
+      box.classList.add('vcard-cover-empty')
+      return box
+    }
     if ((g?.coverRatio ?? '16:9') === 'native') {
       const ratio = nativeRatioOf(asset.w, asset.h)
       if (ratio !== '') box.style.aspectRatio = ratio
@@ -1004,14 +1014,15 @@ export class ViewCards {
     img.alt = ''
     img.src = asset.url
     /**
-     * 字节不在由 `<img>` 回答：内态上锁后 `onAssetChange` 重画这一张（封面消失、
-     * 卡片回到文字形）；外链只撤掉这一格，不留一个破图框。
+     * 字节不在由 `<img>` 回答：内态上锁后 `onAssetChange` 重画这一张；这一格
+     * 仍留着（封面位是版式的一部分），只把破图摘掉——不把整张卡缩回文字形。
      */
     img.addEventListener(
       'error',
       () => {
         if (assetRefKindOf(ref) === 'internal') markAssetMissing(ref)
-        box.remove()
+        img.remove()
+        box.classList.add('vcard-cover-empty')
       },
       { once: true },
     )

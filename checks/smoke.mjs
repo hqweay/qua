@@ -36597,6 +36597,7 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
     return {
       preset: cards?.dataset.preset ?? '',
       count: document.querySelectorAll('.vcard-gallery').length,
+      covers: document.querySelectorAll('.vcard-gallery > .vcard-cover').length,
       rows: document.querySelectorAll('.vcard-gallery .block-rows').length,
       editor: document.querySelectorAll('.vcard-gallery .inline-editor').length,
       cover: Boolean(image?.querySelector('.vcard-cover-img')),
@@ -36608,6 +36609,7 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   assert(face.count > 0, `画廊要画出卡：${JSON.stringify(face)}`)
   assert(face.rows === 0 && face.editor === 0, `画廊卡不画块的行、不挂编辑器：${JSON.stringify(face)}`)
   assert(face.cover && face.src !== '', `图片块的脸＝身体那张图（封面）：${JSON.stringify(face)}`)
+  assert(face.covers === face.count, `开着封面时每张卡都占住封面位（没有图也不塌）：${JSON.stringify(face)}`)
   assert(face.title !== '', `画廊卡要画名字：${JSON.stringify(face)}`)
 
   /**
@@ -36664,18 +36666,33 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   }, imgId)
   assert(props.lines === 1 && props.text.includes('卡上只读值'), `画廊卡只显示选定属性：${JSON.stringify(props)}`)
 
-  // 钉一栏而那一栏是空的 ⇒ 不退回自动取图（不画封面）
+  // 钉一栏而那一栏是空的 ⇒ 不退回自动取图；封面位仍占着，只把图换成空位
   await page.evaluate(
     ({ ownerId, viewId }) =>
       window.__qua.invoke('core.view/set-cover-prop', { owner: { kind: 'block', blockId: ownerId }, viewId, propId: 'p-missing' }),
     { ownerId: anchor.pageId, viewId: added },
   )
   await page.waitForTimeout(450)
-  const pinned = await page.evaluate(
-    (id) => Boolean(document.querySelector(`.vcard-gallery[data-block-id="${id}"] .vcard-cover`)),
-    imgId,
+  const pinned = await page.evaluate((id) => {
+    const card = document.querySelector(`.vcard-gallery[data-block-id="${id}"]`)
+    const cover = card?.querySelector('.vcard-cover')
+    return {
+      slot: Boolean(cover),
+      empty: cover?.classList.contains('vcard-cover-empty') ?? false,
+      img: Boolean(cover?.querySelector('.vcard-cover-img')),
+    }
+  }, imgId)
+  assert(pinned.slot && pinned.empty && !pinned.img, `钉的栏空了：不退回自动，但封面位要空出来：${JSON.stringify(pinned)}`)
+
+  // 「不要封面」才是纯文字卡：连空位都不留
+  await page.evaluate(
+    ({ ownerId, viewId }) =>
+      window.__qua.invoke('core.view/set-cover', { owner: { kind: 'block', blockId: ownerId }, viewId, cover: 'none' }),
+    { ownerId: anchor.pageId, viewId: added },
   )
-  assert(!pinned, '钉的栏空了就没有封面（不退回自动）')
+  await page.waitForTimeout(450)
+  const noCover = await page.evaluate(() => document.querySelectorAll('.vcard-gallery > .vcard-cover').length)
+  assert(noCover === 0, `不要封面＝纯文字卡（不留空位）：${noCover}`)
 
   // 点卡＝打开那一块，不起新的就地编辑器
   const card = page.locator(`.vcard-gallery[data-block-id="${imgId}"]`)
@@ -36689,7 +36706,7 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   assert(opened.editor === 0, `画廊卡不挂 inline 编辑器：${JSON.stringify(opened)}`)
 
   await ctx.close()
-  return '画廊卡：封面/标题/选定属性只读；点卡打开不挂编辑器；pin 空栏不回归自动'
+  return '画廊卡：封面位恒定（缺图留空）、标题/选定属性只读；点卡打开不挂编辑器；不要封面才是纯文字卡'
 })
 
 const known = results.filter((r) => !r.ok && r.known)
