@@ -36240,6 +36240,58 @@ await check('T383 卡片的脸：图片块画的是那张图（不是只画说�
   assert(face.line.includes('卡片脸'), `说明行仍是这一行（行与身体都在）：${JSON.stringify(face)}`)
   assert(!face.cover, `卡里不再有独立的封面位（脸＝身体）：${JSON.stringify(face)}`)
 
+  // 点说明行进编辑：岛里**第一帧**就要画出身体（不靠某次重画才「变出来」）
+  const rowBox = await page.locator(`.vcard[data-block-id="${imgId}"] .block-rows > .blk[data-block-id="${imgId}"] .tx`).boundingBox()
+  assert(rowBox, '前置：说明行要有可点的盒子')
+  await page.mouse.click(rowBox.x + 4, rowBox.y + 4)
+  await page.waitForTimeout(400)
+  const island = await page.evaluate((id) => {
+    const card = document.querySelector(`.vcard[data-block-id="${id}"]`)
+    const img = card?.querySelector('.inline-editor .blk-asset-body img')
+    return {
+      editor: Boolean(card?.querySelector('.inline-editor')),
+      src: img?.getAttribute('src') ?? '',
+      fold: Boolean(card?.querySelector('.inline-editor [data-block-act="body-fold"]')),
+    }
+  }, imgId)
+  assert(island.editor, `点说明行要在这张卡里开编辑器：${JSON.stringify(island)}`)
+  assert(island.src !== '', `进编辑第一帧就要画身体那张图（不靠重画）：${JSON.stringify(island)}`)
+  assert(island.fold, `图片块的身体要有折叠入口：${JSON.stringify(island)}`)
+
+  // 折起身体 ⇒ 图收；退出到读态 ⇒ 读态按折起画；再进编辑 ⇒ 折态带回来
+  await page.locator(`.vcard[data-block-id="${imgId}"] .inline-editor [data-block-act="body-fold"]`).first().click()
+  await page.waitForTimeout(300)
+  const foldedNow = await page.evaluate((id) =>
+    Boolean(document.querySelector(`.vcard[data-block-id="${id}"] .inline-editor .blk-asset-body img`)), imgId)
+  assert(!foldedNow, '折起身体后岛里不该再有那张图')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(450)
+  const readFolded = await page.evaluate((id) => {
+    const card = document.querySelector(`.vcard[data-block-id="${id}"]`)
+    return {
+      editor: Boolean(card?.querySelector('.inline-editor')),
+      img: Boolean(card?.querySelector('.asset-block-img')),
+      line: card?.querySelector(`.blk[data-block-id="${id}"] .tx`)?.textContent ?? '',
+    }
+  }, imgId)
+  assert(!readFolded.editor, `Esc 后要回读态：${JSON.stringify(readFolded)}`)
+  assert(!readFolded.img, `编辑里折起的身体，读态也要按折起画：${JSON.stringify(readFolded)}`)
+  assert(readFolded.line.includes('卡片脸'), `折身体不动说明行：${JSON.stringify(readFolded)}`)
+
+  const rowBox2 = await page.locator(`.vcard[data-block-id="${imgId}"] .block-rows > .blk[data-block-id="${imgId}"] .tx`).boundingBox()
+  await page.mouse.click(rowBox2.x + 4, rowBox2.y + 4)
+  await page.waitForTimeout(350)
+  const reentered = await page.evaluate((id) => {
+    const card = document.querySelector(`.vcard[data-block-id="${id}"]`)
+    return {
+      editor: Boolean(card?.querySelector('.inline-editor')),
+      img: Boolean(card?.querySelector('.inline-editor .blk-asset-body img')),
+    }
+  }, imgId)
+  assert(reentered.editor && !reentered.img, `再进编辑时折态要带回来：${JSON.stringify(reentered)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+
   await ctx.close()
   return '图片块的面孔：卡里画的是身体那张图（同一份行渲染器），没有独立的封面位'
 })

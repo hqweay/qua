@@ -29,6 +29,7 @@ import {
   type Block,
   type FindBlock,
   type BlockStore,
+  type FoldState,
   type OpenAction,
   type StructureGroup,
   type ViewConfig,
@@ -123,6 +124,11 @@ export class ViewCards {
    * 占位。只重画引用了这个 hash 的卡（与装配层那份判据同形）。
    */
   private readonly offAsset: () => void
+  /**
+   * **每张卡「只收身体」的那张表**（`Doc.bodyFolded` 的快照）：读态与编辑态是同一张卡
+   * 的两个面，编辑里折起的图片身体退出后读态也要按它画。键＝卡的根块 id。
+   */
+  private readonly folds = new Map<string, FoldState>()
 
   constructor(deps: ViewCardsDeps) {
     this.deps = deps
@@ -299,8 +305,11 @@ export class ViewCards {
    * 一次就地编辑结束：**只重画那一张**（整片重排会丢滚动与 hover，也会把刚提交的卡换掉）。
    * 记录掉出结果集时退回整片重画（分桶与计数都得重算）。
    */
-  afterEdit(blockId: string): void {
+  afterEdit(blockId: string, bodyFolded?: FoldState): void {
     const view = this.deps.view()
+    // 折叠是这一张卡的视图状态：收起图片身体之后退出编辑，读态按同一张表画
+    if (bodyFolded !== undefined) this.folds.set(blockId, bodyFolded)
+    else this.folds.delete(blockId)
     this.refreshBelow([this.deps.store.find(blockId)].filter((b): b is Block => b !== undefined))
     const r = this.deps.records().find((x) => x.block.id === blockId)
     const el = this.root.querySelector<HTMLElement>(`.vcard[data-block-id="${blockId}"]`)
@@ -626,6 +635,7 @@ export class ViewCards {
         find: this.kbFind,
         below: (id) => this.below.get(id),
         propsLine: (b, data, into) => this.renderProps(b, data, into),
+        ...(this.folds.has(r.block.id) ? { bodyFolded: this.folds.get(r.block.id) } : {}),
       }),
     )
     /**
@@ -644,7 +654,14 @@ export class ViewCards {
       // 修饰键仍是「打开」（Shift＝右槽、⌘＝新页签）：不因为正文可编辑就吞掉
       if (e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return
       e.stopPropagation()
-      this.deps.cell.handleTreeClick(r.block.id, target, clickModsOf(e), { x: e.clientX, y: e.clientY }, body)
+      this.deps.cell.handleTreeClick(
+        r.block.id,
+        target,
+        clickModsOf(e),
+        { x: e.clientX, y: e.clientY },
+        body,
+        this.folds.get(r.block.id),
+      )
     })
     card.appendChild(body)
 

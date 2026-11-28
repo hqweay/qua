@@ -16,7 +16,7 @@
  * 不接的件就是「静态面没有的东西」：折叠三角（`static`）、代码岛、露体、拖拽。
  * 块标照画（它只是「这一行是谁」，行为归宿主）；图片块的身体照画（身体是块的一部分）。
  */
-import { visibleRows, type BelowFields, type Block, type FindBlock } from '../../core/index.ts'
+import { visibleRows, type BelowFields, type Block, type FindBlock, type FoldState } from '../../core/index.ts'
 import { EDIT_ISLAND_ATTR, makeBlockEl } from '../../view/editor/block-dom.ts'
 import { t } from '../../core/infra/msg.ts'
 
@@ -33,6 +33,8 @@ export interface BlockRowsDeps {
   /** 块下属性行（只给这一份装载的根：子行暂不派生） */
   below: (blockId: string) => BelowFields | undefined
   propsLine: (block: Block, data: BelowFields, into: HTMLElement) => void
+  /** 「只收身体」的那张表（卡片把编辑期折起的身体带回读态；缺省＝全展开） */
+  bodyFolded?: FoldState
 }
 
 export function renderBlockRows(block: Block, deps: BlockRowsDeps): HTMLElement {
@@ -50,6 +52,7 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): HTMLElement 
         single: false,
         find: deps.find,
         assetBody: deps.assetBody,
+        ...(deps.bodyFolded !== undefined ? { bodyFolded: deps.bodyFolded } : {}),
         ...(below ? { below, propsLine: deps.propsLine } : {}),
       }),
     )

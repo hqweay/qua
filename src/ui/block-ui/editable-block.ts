@@ -16,7 +16,7 @@
  * （换 DOM 会打断正在发生的事）；冻结欠下的那次在离开之后补上。
  * 「装什么」归消费者（`load`）：挂载区＝重查一栏、查询视图＝解冻结果、窗口＝按 id 重取。
  */
-import { type Block, type BlockStore, isOwnEdit } from '../../core/index.ts'
+import { type Block, type BlockStore, type FoldState, isOwnEdit } from '../../core/index.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
 import { bindPressFreeze } from '../../view/editor/editor-events.ts'
 import { inputSession } from '../../view/editor/input-session.ts'
@@ -41,6 +41,13 @@ export interface EditableBlockDeps {
    * 在浮层里再画一遍既超出格子的语义，也会让 Enter 拆出一块看不见的块。
    */
   viewRootId?: string
+  /**
+   * **初始「只收身体」的那张表**（`Doc.bodyFolded`）：卡片把上一次编辑里折起的身体带回来。
+   *
+   * 折叠是视图私有状态，但同一张卡的读态与编辑态是同一个视图——读态按这张表画
+   * （图片块折了就只剩说明行），进编辑时原样交还给岛。
+   */
+  initialBodyFolded?: FoldState
   /**
    * **这一份装载的显示白名单**（默认看法的 `_defaultDisplayProps`；见 `Doc.displayProps`）。
    *
@@ -240,6 +247,9 @@ export class EditableBlock {
       doc: {
         roots: [...(this.deps.initialRoots ?? [])],
         folded: {},
+        ...(this.deps.initialBodyFolded !== undefined
+          ? { bodyFolded: { ...this.deps.initialBodyFolded } }
+          : {}),
         ...(this.deps.viewRootId ? { viewRootId: this.deps.viewRootId } : {}),
         ...(this.deps.displayProps !== undefined ? { displayProps: [...this.deps.displayProps] } : {}),
       },
@@ -255,6 +265,13 @@ export class EditableBlock {
       // `load` 是装载自己的回声，不是编辑；落盘该跳过它
       if (kind !== 'load') this.deps.onChange(kind)
     })
+    /**
+     * **首帧在 `wire` 之前就画完了**（`BlockEditor` 构造函数末尾 `renderAll()`），
+     * 而身体回调（图片/代码/露面）住在 `ed.events` 里 ⇒ 不补这一拍，岛里的图片块
+     * 只剩说明行，直到某次重画才出现（实测：折叠一下身体才「变出来」）。
+     * 岛是**按需**建的（一格/一张卡一台），多画一帧不改变量级。
+     */
+    ed.renderAll()
     this.host.addEventListener('focusin', () => {
       inputSession.start(ed)
       this.deps.onFocus(ed)

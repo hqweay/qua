@@ -663,10 +663,10 @@ export class ViewHost {
       ...(deps.onAtomClick ? { onAtomClick: deps.onAtomClick } : {}),
       area: this.els.root,
       // 编辑结束：让正在画那一格的渲染器把投影放回去（只有它在场时才做）
-      onClose: (blockId) => {
+      onClose: (blockId, bodyFolded) => {
         this.table?.afterEdit(blockId)
         this.listTable?.afterEdit(blockId)
-        this.cards?.afterEdit(blockId)
+        this.cards?.afterEdit(blockId, bodyFolded)
       },
     })
     /**

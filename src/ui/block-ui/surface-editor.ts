@@ -14,7 +14,7 @@
  *   · **Esc 要把打开那一刻的内容写回去**：编辑器是边打边写模型的，取消只能显式写回；
  *   · **组合期不提交**：输入法的 ↵ 是选词。
  */
-import { flatten, writeBlockContent, type Block, type BlockStore, type ClickMods } from '../../core/index.ts'
+import { flatten, writeBlockContent, type Block, type BlockStore, type ClickMods, type FoldState } from '../../core/index.ts'
 import { plainLen } from '../../core/model/runs.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { BlockEditor, Run } from '../../view/editor/editor.ts'
@@ -53,8 +53,13 @@ export interface SurfaceEditorDeps {
    * 与 `EditableBlock` 的 `area` 是同一个东西（换 DOM 会打断正在发生的事）。
    */
   area: HTMLElement
-  /** 这一次编辑结束（提交或取消）之后：调用方把那一格还原成投影 */
-  onClose: (blockId: string) => void
+  /**
+   * 这一次编辑结束（提交或取消）之后：调用方把那一格还原成投影。
+   *
+   * 第二个参数是**编辑期间折起的身体**（`Doc.bodyFolded` 的快照）：卡片把读态与编辑态
+   * 当同一个视图，收起图片身体之后退出编辑，读态也要按同一张表画。
+   */
+  onClose: (blockId: string, bodyFolded?: FoldState) => void
 }
 
 export class SurfaceEditor {
@@ -140,6 +145,7 @@ export class SurfaceEditor {
     mods: CellClickMods,
     point?: { x: number; y: number },
     slot?: HTMLElement | null,
+    bodyFolded?: FoldState,
   ): void {
     const hit = routeCellClick(target)
     if (hit.kind === 'ref') {
@@ -152,10 +158,15 @@ export class SurfaceEditor {
     }
     if (!slot) return
     const rowId = target.closest<HTMLElement>('.blk[data-block-id]')?.dataset.blockId ?? rootId
-    this.editSubtree(rootId, slot, {
-      blockId: rowId,
-      ...(point !== undefined ? { point } : {}),
-    })
+    this.editSubtree(
+      rootId,
+      slot,
+      {
+        blockId: rowId,
+        ...(point !== undefined ? { point } : {}),
+      },
+      bodyFolded,
+    )
   }
 
   /**
@@ -222,7 +233,12 @@ export class SurfaceEditor {
    *
    * `at` 是点击落点：`blockId` 定位到哪一行，`point` 定位到那一行的哪个字。
    */
-  editSubtree(rootId: string, slot: HTMLElement, at?: { blockId?: string; point?: { x: number; y: number } }): void {
+  editSubtree(
+    rootId: string,
+    slot: HTMLElement,
+    at?: { blockId?: string; point?: { x: number; y: number } },
+    bodyFolded?: FoldState,
+  ): void {
     if (this.cur?.mode === 'subtree' && this.cur.blockId === rootId && this.cur.slot === slot && slot.isConnected) return
     this.commit()
     const root = this.deps.store.find(rootId)
@@ -235,6 +251,8 @@ export class SurfaceEditor {
       write: this.deps.write,
       // 这一格装的是「这一块的树」：子块照画（与 `edit` 的唯一实质差别）
       initialRoots: [root],
+      // 读态折起的身体原样带进来（同一张卡的两个态是同一个视图）
+      ...(bodyFolded !== undefined ? { initialBodyFolded: bodyFolded } : {}),
       structuralScope: 'roots',
       // 岛与块 id 绑定：删根＝岛失去对象，删除显式关——收尾由卡片层决定
       allowRootRemove: false,
@@ -358,12 +376,15 @@ export class SurfaceEditor {
     const cur = this.cur
     if (!cur) return
     this.cur = null
+    // 折叠是这一张卡的视图状态：岛要拆了，先把「哪些身体收着」这份快照取出来交给调用方
+    const folded = cur.island.ed?.doc.bodyFolded
+    const bodyFolded = folded && Object.keys(folded).length > 0 ? { ...folded } : undefined
     delete cur.slot.dataset.editing
     const row = cur.slot.closest<HTMLElement>('.tv-row')
     if (row) delete row.dataset.editing
     cur.island.dispose()
     cur.island.root.remove()
-    this.deps.onClose(cur.blockId)
+    this.deps.onClose(cur.blockId, bodyFolded)
   }
 }
 
