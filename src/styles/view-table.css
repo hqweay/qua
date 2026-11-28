@@ -1233,6 +1233,13 @@ button.queryview-chip:hover {
 .vc-daycols { position: relative; display: grid; grid-template-columns: repeat(var(--vc-days, 7), minmax(0, 1fr)); }
 .vc-daycol { position: relative; min-width: 0; border-left: 1px solid var(--ui-border-subtle); }
 .vc-dot { position: absolute; left: 50%; width: 6px; height: 6px; margin-left: -3px; padding: 0; border: 0; border-radius: 50%; background: var(--ui-accent); cursor: pointer; }
+.vc-dot[data-stack='1'] { transform: translateY(4px); }
+.vc-dot[data-stack='2'] { transform: translateY(8px); }
+.vc-dot[data-stack='3'] { transform: translateY(12px); }
+.vc-dot[data-stack='4'] { transform: translateY(-4px); }
+.vc-dot[data-stack='5'] { transform: translateY(-8px); }
+.vc-dot[data-stack='6'] { transform: translateY(16px); }
+.vc-dot[data-stack='7'] { transform: translateY(-12px); }
 .vc-bar { position: absolute; left: 2px; width: calc(100% - 4px); border: 0; border-radius: var(--ui-radius-sm); background: var(--ui-accent-soft); cursor: pointer; }
 .vc-lane-more { position: absolute; right: 2px; bottom: 2px; }
 

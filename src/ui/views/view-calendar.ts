@@ -300,13 +300,24 @@ export class ViewCalendar {
       col.className = 'vc-daycol'
       col.dataset.date = day
       const items = (byDay.get(day) ?? []).filter((it) => !isAllDay(it.span))
-      for (const item of items.slice(0, CAP)) {
-        col.appendChild(this.timeMark(day, item))
+      const spans = items.filter((it) => it.span.end && it.span.invalidEnd !== true)
+      const points = items.filter((it) => !it.span.end || it.span.invalidEnd === true)
+      // 点就是点：没有结束列时不折叠。同一分钟的点按层错开，仍逐枚可点
+      const groups = new Map<number, DayItem[]>()
+      for (const item of points) {
+        const minute = Math.round(minuteOfDay(item.span.start.at))
+        const group = groups.get(minute)
+        if (group) group.push(item)
+        else groups.set(minute, [item])
       }
-      if (items.length > CAP) {
+      for (const item of spans.slice(0, CAP)) col.appendChild(this.timeMark(day, item))
+      for (const group of groups.values()) {
+        group.forEach((item, i) => col.appendChild(this.timeMark(day, item, i)))
+      }
+      if (spans.length > CAP) {
         const more = document.createElement('span')
         more.className = 'vc-more vc-lane-more'
-        more.textContent = t('ui.calendar.more', { n: String(items.length - CAP) })
+        more.textContent = t('ui.calendar.more', { n: String(spans.length - CAP) })
         col.appendChild(more)
       }
       cols.appendChild(col)
@@ -318,7 +329,7 @@ export class ViewCalendar {
   }
 
   /** 一条时刻记录在某一日车道上的点或条（跨日的段按天裁切） */
-  private timeMark(day: string, item: DayItem): HTMLElement {
+  private timeMark(day: string, item: DayItem, stack = 0): HTMLElement {
     const from = Math.max(item.span.start.at, dayStartMs(day))
     const to = Math.min(item.span.end?.at ?? item.span.start.at + 60_000, dayStartMs(shiftISO(day, 1)))
     const top = (minuteOfDay(from) / 1440) * 100
@@ -326,6 +337,7 @@ export class ViewCalendar {
     const el = document.createElement('button')
     el.type = 'button'
     el.className = item.span.end ? 'vc-bar' : 'vc-dot'
+    if (!item.span.end) el.dataset.stack = String(stack % 8)
     el.style.top = `${top}%`
     if (item.span.end) el.style.height = `${Math.max(height, 0.5)}%`
     el.dataset.tip = this.tipOf(item)
