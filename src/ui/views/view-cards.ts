@@ -298,7 +298,7 @@ export class ViewCards {
    * 也会把滚动位置与 hover 一起丢掉 —— 与表格的 `patchRow` 同一条口径。
    * 记录掉出结果集时退回整片重画：分桶计数与列成员都得重算。
    */
-  sync(ids: readonly string[]): void {
+  sync(ids: readonly string[], structural = false): void {
     if (ids.length === 0) return
     const view = this.deps.view()
     /**
@@ -334,6 +334,25 @@ export class ViewCards {
           const p = parentOf.get(cur)
           if (!p) break
           cur = p
+        }
+      }
+    }
+    /**
+     * **搬走的块不会出现在新父的祖先链上**：通知只带被搬的块自己（它的 `parentOf`
+     * 已经是新父），旧卡却仍画着那一行。结构变化时按**当前 DOM** 找回旧卡，
+     * 把卡根一起记进待修——这比在命令层猜旧父更稳：拖拽、命令、删除、
+     * 从别的视图搬入都走同一条。
+     *
+     * 只找**读态直接行**（`.vcard-body > .block-rows`）：编辑中的岛自己跟随 store，
+     * 嵌套身体的同名行也不该在外层卡上再修一次。
+     */
+    if (structural) {
+      for (const id of ids) {
+        for (const row of this.root.querySelectorAll<HTMLElement>(
+          `.vcard > .vcard-body > .block-rows .blk[data-block-id="${id}"]`,
+        )) {
+          const rootId = row.closest<HTMLElement>('.vcard')?.dataset.blockId
+          if (rootId !== undefined) wanted.add(rootId)
         }
       }
     }

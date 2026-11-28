@@ -792,7 +792,7 @@ export class ViewHost {
 
     // ⚠️ 只点亮 stale，不重排列表（「不自动重算」）。
     // 拿不到「动过哪些块」就先不点亮：宁可少提示，也不要因为刷新顺带的重渲染误报。
-    this.offStale = deps.store.subscribe((source, ids) => {
+    this.offStale = deps.store.subscribe((source, ids, structural) => {
       /**
        * **自己的编辑器发起的编辑**：正文行已经局部重画，这里不再整片重排。
        *
@@ -859,7 +859,7 @@ export class ViewHost {
         if (this.listTable) this.listTable.render(ids)
         // 卡片按 blockId 局部修补：整片重画会把正在编辑的那张卡的锚点摘掉
         if (this.cards) {
-          this.cards.sync(ids)
+          this.cards.sync(ids, structural === true)
           // 卡的子块增减会改变「收起」有没有可见效果（首个子块／删到空）：按钮要跟着出现/消失
           this.syncFoldAll()
         }
