@@ -233,6 +233,31 @@ const BODY_MOUNT = {
 } as const satisfies Record<BodyKind, string>
 
 /**
+ * **隐藏一个身体时，卸不卸**：`unmount` ＝ 收起态不挂身体（代码岛不留第二台 CM6、
+ * 一张长截图不留一棵已解码的位图），重画这一行才回来；`keep` ＝ 只藏不卸，
+ * CSS 按 `data-folded` 藏，DOM 与冻结结果都还在。
+ *
+ * 这是折叠快慢路的唯一分流判据：`unmount` 的种类走「重画这一行」，`keep` 的走
+ * 只改属性的快路。表住在种类定义旁边、用 `satisfies` 穷举——**加一种身体时
+ * typecheck 会逼着答这一题**，不答编译不过。这根轴一度没有家：答案以
+ * `dataset.code === '1'` 这类字面量分住在调用点，第六种身体进场时快路静默漏接。
+ * 轴跟着种类清单走，不跟着调用点走。
+ */
+export const BODY_HIDDEN_LIFECYCLE = {
+  view: 'keep',
+  automation: 'keep',
+  def: 'keep',
+  embed: 'keep',
+  code: 'unmount',
+  asset: 'unmount',
+} as const satisfies Record<BodyKind, 'keep' | 'unmount'>
+
+/** 全部身体宿主的 `:scope >` 选择器，从 `BODY_HOST` 派生——按 class 找身体格的地方用它，别再手抄一份壳清单 */
+export const BODY_HOST_SELECTOR = [...new Set(Object.values(BODY_HOST).map((h) => h.className))]
+  .map((c) => `:scope > .${c}`)
+  .join(', ')
+
+/**
  * 这一行在虚拟化里占多高：有别名头（且不是显示文本）或面包屑就是两行以上。
  *
  * ⚠️ **定义身体（查询体／露面体／自动化体／定义值配置／字段声明）要算进来**：
@@ -920,8 +945,8 @@ export function makeBlockEl(
    *
    * `BODY_MOUNT` 把种类映到 opts 上的回调键：有没有那个回调，就是「这一屏接没接它」。
    * 从前这里是**三张手抄的清单**（`foldable`／`bodyRow`／`wantBodyFold` 各列一遍），
-   * 加图片块时三张全漏了它 —— 症状与 367 记过的那次同型：身体画出来了，
-   * 却没有折叠入口（那边是按钮画了按不动）。源清单只有 `bodyKindOf` 一份，
+   * 加图片块时三张全漏了它 —— 身体画出来了，却没有折叠入口（那边是按钮画了按不动）。
+   * 源清单只有 `bodyKindOf` 一份，
    * 「接没接」只有这一份派生，别再列第三张。
    *
    * 露面的两种身体共用一台宿主回调，但只有**投影**是一块可折的面板：

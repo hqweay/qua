@@ -137,7 +137,7 @@ import { AliasClaimError } from '../../core/kb/unsupported.ts'
 import { ensureTaskStatusInTx } from '../../core/kb/ensure-task.ts'
 // 用户可见文案一律走 t
 import { t } from '../../core/infra/msg.ts'
-import { ALLOWED_ROW_CHILDREN, EDIT_ISLAND_ATTR, inTitleGap, isReadonlyBlock, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
+import { ALLOWED_ROW_CHILDREN, BODY_HIDDEN_LIFECYCLE, BODY_HOST_SELECTOR, EDIT_ISLAND_ATTR, inTitleGap, isReadonlyBlock, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
 import { ReloadPolicy } from './reload-policy.ts'
 import { spanAt, type PlainSpan } from './hit-paint.ts'
 import { AnnoHover, type AnnoHitSpan } from './anno-hover.ts'
@@ -2783,24 +2783,20 @@ export class BlockEditor {
      *    身体随子块一起藏；只折子块的入口是导轨／`toggleChildrenCollapsed`。
      */
     if (bodyOnly) {
-      const el = this.blockEl(id)
       /**
-       * 代码块的身体是 CM6：收起要**真卸掉**（折叠态不挂第二编辑器），展开再重画
-       * 这一行把它挂回来。查询体／投影体不同：它们只藏不卸，冻结结果与滚动还在。
-       *
-       * ⚠️ 判据看**两层**（`bodyHidden`）：身体可能是被行头那颗「只折身体」收起来的，
-       *    只看 `folded` 会把它当成「还开着」，于是收起分支不卸 CM6、展开分支不挂回来。
+       * 分流判据只有一份：`BODY_HIDDEN_LIFECYCLE`（住在种类定义处）。
+       * `unmount` 的种类收起态不挂身体，两个方向都要重画这一行——折了要真卸
+       * （不留已解码的图／第二台编辑器），展开要真挂（身体在收起态渲染时是空的，
+       * 光删 data-folded 还是空白）。`keep` 的种类只藏不卸，快路改属性就够。
        */
-      if (el?.dataset.asset === '1') {
+      const kind = bodyKindOf(loc.block)
+      if (kind !== null && BODY_HIDDEN_LIFECYCLE[kind] === 'unmount') {
         /**
-         * 图片块与代码块同一条口径：收起态不挂身体（block-dom 的 asset 支）。
-         * paintFold 只管「只藏不卸」的查询体／投影体 —— 图片身体两个方向都得
-         * 重画：折了要真卸（不留一棵已解码的图），展开要真挂（身体在收起态
-         * 渲染时是空的，光删 data-folded 还是空白）。
+         * 代码块收起方向的例外只关乎**机制**（CM6 实例有注册表可卸）：行 DOM 留着、
+         * paintFold 照写（它的壳在 `BODY_HOST_SELECTOR` 里）、实例卸掉；展开再重画。
+         * 图片块没有可卸的实例，重画本身就是卸。
          */
-        this.renderBlock(id)
-      } else if (el?.dataset.code === '1') {
-        if (!bodyVisible(this.doc, id)) {
+        if (kind === 'code' && !bodyVisible(this.doc, id)) {
           this.paintFold(id)
           this.embeds.disposeRow(id)
         } else {
@@ -2839,14 +2835,11 @@ export class BlockEditor {
      * **身体收起不重排整屏**：可见行集合没变（只藏身体那一格），重排会重建 ViewHost
      * （冻结结果与滚动位置都丢）。
      *
-     * 代码块例外：身体是 CM6，收起要**真卸掉**（折叠态不挂第二编辑器），
-     * 展开再重画这一行把它挂回来 —— 与 `toggleCollapse` 的代码块支同一条口径。
-     * 图片块同一条口径（收起态不挂身体，见 block-dom 的 asset 支）：paintFold 的
-     * 「只改 data-folded」对它两个方向都不成立 —— 折了图还挂着（没生效），
-     * 展开时身体是渲染时就空着的（图不见了）。重画这一行，两个方向都对。
+     * 分流判据只有一份（`BODY_HIDDEN_LIFECYCLE`，住在种类定义处）：`unmount` 的种类
+     * 收起态不挂身体，两个方向都重画这一行；`keep` 的只藏不卸，快路改属性就够。
      */
-    const el = this.blockEl(id)
-    if (el?.dataset.code === '1' || el?.dataset.asset === '1') this.renderBlock(id)
+    const kind = bodyKindOf(loc.block)
+    if (kind !== null && BODY_HIDDEN_LIFECYCLE[kind] === 'unmount') this.renderBlock(id)
     else this.paintFold(id)
     this.emitChange('view')
   }
@@ -2872,7 +2865,8 @@ export class BlockEditor {
     if (fold) fold.dataset.tip = folded ? t('ui.block.foldExpand') : t('ui.block.foldCollapse')
     const act = el.querySelector<HTMLElement>(':scope > .blk-acts > [data-block-act="body-fold"]')
     if (act) act.dataset.tip = bodyHidden ? t('ui.block.foldExpand') : t('ui.block.foldBody')
-    const body = el.querySelector<HTMLElement>(':scope > .blk-view-body, :scope > .blk-embed-body, :scope > .blk-code-host')
+    // 身体壳清单住在 `BODY_HOST`（种类定义处），这里从它派生——手抄一份会在加种类时静默漏接
+    const body = el.querySelector<HTMLElement>(BODY_HOST_SELECTOR)
     if (body) {
       if (bodyHidden) body.dataset.folded = '1'
       else delete body.dataset.folded
