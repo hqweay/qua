@@ -1079,6 +1079,7 @@ export const MSG = {
   'ui.calendar.noDated': '这一段没有可落点的记录；没有日期的列在下面',
   'ui.calendar.undated': '没有日期的',
   'ui.calendar.more': '还有 {n} 条',
+  'ui.calendar.moreTip': '点开看这一天的全部',
   'ui.calendar.prev': '上个月',
   'ui.calendar.next': '下个月',
   /* 思维导图：只接子树（命中集合不是树） */

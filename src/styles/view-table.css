@@ -1193,6 +1193,8 @@ button.queryview-chip:hover {
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-2xs);
 }
+.vc-more[data-jump='1'] { padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.vc-more[data-jump='1']:hover { color: var(--ui-accent); }
 .vc-undated {
   display: flex;
   flex-wrap: wrap;

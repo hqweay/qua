@@ -64,6 +64,7 @@ export const EN3 = {
   'ui.calendar.weekDay': 'Day {n}',
   'ui.calendar.noDated': 'Nothing with a usable date in this range; undated records are listed below',
   'ui.calendar.undated': 'No date',
+  'ui.calendar.moreTip': 'Open this day to see all records',
   'ui.calendar.more': '{n} more',
   'ui.calendar.prev': 'Previous month',
   'ui.calendar.next': 'Next month',

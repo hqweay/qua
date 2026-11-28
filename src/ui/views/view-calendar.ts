@@ -178,9 +178,17 @@ export class ViewCalendar {
         const items = byDay.get(day) ?? []
         items.slice(0, CAP).forEach((item) => box.appendChild(this.itemChip(item.record, below, item.span)))
         if (items.length > CAP) {
-          const more = document.createElement('span')
+          const more = document.createElement('button')
+          more.type = 'button'
           more.className = 'vc-more'
+          more.dataset.jump = '1'
           more.textContent = t('ui.calendar.more', { n: String(items.length - CAP) })
+          more.dataset.tip = t('ui.calendar.moreTip')
+          more.setAttribute('aria-label', t('ui.calendar.moreTip'))
+          more.addEventListener('click', () => {
+            this.anchor = day
+            this.deps.setMode('day')
+          })
           box.appendChild(more)
         }
         grid.appendChild(box)
