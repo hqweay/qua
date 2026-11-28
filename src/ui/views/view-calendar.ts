@@ -1,27 +1,32 @@
 /**
- * **日历**：按某一列的日期把记录落进月网格。
+ * **日历**：把一个集合投影到时间轴。四种粒度共用同一份记录分桶，只有摆法不同。
  *
- * 三条判据：
- *   · **一天一格，不是一条一卡**：同一天的多条挤在格子里并显示「还有 N 条」——
- *     日历回答的是「这一段时间里有什么」，不是「逐条列一遍」。
- *   · **今天有描边**：在一个没有「当前」的网格里，用户第一眼要找的就是今天。
- *   · **没有日期的条目仍然列出来**：藏起来等于告诉用户「这些不存在」。
- *     它们在网格下方一列（`showUndated`），而「有日期但不在这个月」的条目完全不画
- *     —— 那是「翻到那个月」的事，不是「这一格装不下」。
+ * 判据：
+ *   · 一条记录先经 `spanOf` 得到点或段；没有显式结束就不补时长。
+ *   · 点是一枚标记，段覆盖它经过的每一天；同一天多条仍按格内上限折叠。
+ *   · 没有日期的记录列在网格下方——藏起来等于告诉用户「这些不存在」。
+ *   · 只有起始日没有时刻的值走全天行；硬塞进小时轴会让它假装发生在零点。
  */
 import {
   belowFieldsFor,
   blockLabel,
   constrainBelowFields,
+  dayKeyOf,
+  dayStartMs,
   displayRowPropIds,
-  isJournalDate,
+  minuteOfDay,
   openActionOf,
+  shiftISO,
   sortRecords,
+  spanOf,
+  timeOfKey,
   todayISO,
   type BelowFields,
   type Block,
   type BlockStore,
+  type CalendarMode,
   type OpenAction,
+  type TimeSpan,
   type ViewConfig,
   type ViewRecord,
 } from '../../core/index.ts'
@@ -35,19 +40,28 @@ export interface ViewCalendarDeps {
   view: () => ViewConfig | null
   projectTitle: (record: ViewRecord, into: HTMLElement) => void
   openBlock: (blockId: string, place?: OpenAction) => void
+  /** 热力格里点一天 → 落锚并切到日视图（配置写口在装配层） */
+  setMode: (mode: CalendarMode) => void
   /** 今天（本地日 `YYYY-MM-DD`）；由装配层给，测试与截图才钉得住 */
   today: () => string
   /** `ref` 值的显示名（显式 displayProps 时，日格里的属性值要翻名字） */
   refLabel: (targetId: string) => string
 }
 
+interface DayItem {
+  record: ViewRecord
+  span: TimeSpan
+}
+
 const WEEK = 7
+const CAP = 3
+
 
 export class ViewCalendar {
   readonly root: HTMLElement
   private readonly deps: ViewCalendarDeps
-  /** 当前显示的月份（`YYYY-MM`）；首次渲染落在「今天」那个月 */
-  private month = ''
+  /** 统一的锚日，四种尺度共用；切尺度不换锚点 */
+  private anchor = ''
 
   constructor(deps: ViewCalendarDeps) {
     this.deps = deps
@@ -59,88 +73,43 @@ export class ViewCalendar {
 
   render(): void {
     const view = this.deps.view()
-    const key = view?.calendar?.dateBy ?? ''
+    const cfg = view?.calendar
     this.root.replaceChildren()
-    if (key === '') {
+    if (!cfg || cfg.dateBy === '') {
       this.root.appendChild(viewNote(t('ui.calendar.needsDate')))
       return
     }
 
     const today = this.deps.today()
-    if (this.month === '') this.month = today.slice(0, 7)
+    if (this.anchor === '') this.anchor = today
+    const mode: CalendarMode = cfg.mode ?? 'month'
+    const days = daysFor(mode, this.anchor)
     const records = sortRecords(this.deps.records(), view?.sort)
     const below = this.propsOf(view, records)
 
-    /** 按日期分格；没有日期的单独一列（不静默消失） */
-    const byDay = new Map<string, ViewRecord[]>()
+    const byDay = new Map<string, DayItem[]>()
     const undated: ViewRecord[] = []
     for (const r of records) {
-      const date = dateOf(r, key)
-      if (date === '') {
+      const span = spanOf(r, cfg)
+      if (!span) {
         undated.push(r)
         continue
       }
-      const list = byDay.get(date)
-      if (list) list.push(r)
-      else byDay.set(date, [r])
-    }
-
-    const head = document.createElement('div')
-    head.className = 'vc-head'
-    const prev = document.createElement('button')
-    prev.type = 'button'
-    prev.className = 'vc-nav'
-    prev.textContent = '‹'
-    prev.dataset.tip = t('ui.calendar.prev')
-    prev.addEventListener('click', () => {
-      this.month = shiftMonth(this.month, -1)
-      this.render()
-    })
-    const title = document.createElement('span')
-    title.className = 'vc-title'
-    title.textContent = this.month
-    const next = document.createElement('button')
-    next.type = 'button'
-    next.className = 'vc-nav'
-    next.textContent = '›'
-    next.dataset.tip = t('ui.calendar.next')
-    next.addEventListener('click', () => {
-      this.month = shiftMonth(this.month, 1)
-      this.render()
-    })
-    head.append(prev, title, next)
-    this.root.appendChild(head)
-
-    const grid = document.createElement('div')
-    grid.className = 'vc-grid'
-    for (const cells of monthCells(this.month)) {
-      for (const cell of cells) {
-        const box = document.createElement('div')
-        box.className = 'vc-day'
-        box.dataset.date = cell
-        if (!cell.startsWith(this.month)) box.dataset.other = '1'
-        if (cell === today) box.dataset.today = '1'
-        const num = document.createElement('span')
-        num.className = 'vc-day-num'
-        num.textContent = String(Number(cell.slice(8, 10)))
-        box.appendChild(num)
-
-        const dayRows = byDay.get(cell) ?? []
-        dayRows.slice(0, 3).forEach((r) => {
-          box.appendChild(this.itemChip(r, below))
-        })
-        if (dayRows.length > 3) {
-          const more = document.createElement('span')
-          more.className = 'vc-more'
-          more.textContent = t('ui.calendar.more', { n: String(dayRows.length - 3) })
-          box.appendChild(more)
-        }
-        grid.appendChild(box)
+      const { from, to } = spanDayRange(span)
+      for (const day of days) {
+        if (day < from || day > to) continue
+        const list = byDay.get(day)
+        if (list) list.push({ record: r, span })
+        else byDay.set(day, [{ record: r, span }])
       }
     }
-    this.root.appendChild(grid)
 
-    if (undated.length > 0 && view?.calendar?.showUndated !== false) {
+    this.root.appendChild(this.head(mode))
+    if (mode === 'month') this.renderMonth(days, byDay, below)
+    else if (mode === 'year') this.renderYear(days, byDay)
+    else this.renderLanes(days, mode, byDay)
+
+    if (undated.length > 0 && cfg.showUndated !== false) {
       const box = document.createElement('div')
       box.className = 'vc-undated'
       const label = document.createElement('div')
@@ -152,11 +121,208 @@ export class ViewCalendar {
     }
   }
 
+  private head(mode: CalendarMode): HTMLElement {
+    const head = document.createElement('div')
+    head.className = 'vc-head'
+    const prev = document.createElement('button')
+    prev.type = 'button'
+    prev.className = 'vc-nav'
+    prev.textContent = '‹'
+    prev.dataset.tip = t('ui.calendar.prev')
+    prev.addEventListener('click', () => {
+      this.anchor = shiftAnchor(this.anchor, mode, -1)
+      this.render()
+    })
+    const title = document.createElement('span')
+    title.className = 'vc-title'
+    title.textContent =
+      mode === 'year' ? this.anchor.slice(0, 4)
+        : mode === 'month' ? this.anchor.slice(0, 7)
+          : mode === 'week' ? `${weekStartOf(this.anchor)} ~ ${shiftISO(weekStartOf(this.anchor), 6)}`
+            : this.anchor
+    const next = document.createElement('button')
+    next.type = 'button'
+    next.className = 'vc-nav'
+    next.textContent = '›'
+    next.dataset.tip = t('ui.calendar.next')
+    next.addEventListener('click', () => {
+      this.anchor = shiftAnchor(this.anchor, mode, 1)
+      this.render()
+    })
+    head.append(prev, title, next)
+    return head
+  }
+
+  private renderMonth(days: readonly string[], byDay: ReadonlyMap<string, DayItem[]>, below: ReadonlyMap<string, BelowFields>): void {
+    const grid = document.createElement('div')
+    grid.className = 'vc-grid'
+    const month = this.anchor.slice(0, 7)
+    for (let i = 0; i < days.length; i += WEEK) {
+      for (const day of days.slice(i, i + WEEK)) {
+        const box = document.createElement('div')
+        box.className = 'vc-day'
+        box.dataset.date = day
+        if (!day.startsWith(month)) box.dataset.other = '1'
+        if (day === this.deps.today()) box.dataset.today = '1'
+        const num = document.createElement('span')
+        num.className = 'vc-day-num'
+        num.textContent = String(Number(day.slice(8, 10)))
+        box.appendChild(num)
+        const items = byDay.get(day) ?? []
+        items.slice(0, CAP).forEach((item) => box.appendChild(this.itemChip(item.record, below, item.span)))
+        if (items.length > CAP) {
+          const more = document.createElement('span')
+          more.className = 'vc-more'
+          more.textContent = t('ui.calendar.more', { n: String(items.length - CAP) })
+          box.appendChild(more)
+        }
+        grid.appendChild(box)
+      }
+    }
+    this.root.appendChild(grid)
+  }
+
+  /** 年＝12 行 × 31 列的热力格；点一天落锚并切到日视图 */
+  private renderYear(days: readonly string[], byDay: ReadonlyMap<string, DayItem[]>): void {
+
+    const wrap = document.createElement('div')
+    wrap.className = 'vc-years'
+    for (let m = 1; m <= 12; m++) {
+      const row = document.createElement('div')
+      row.className = 'vc-year-row'
+      const label = document.createElement('span')
+      label.className = 'vc-year-month'
+      label.textContent = String(m)
+      row.appendChild(label)
+      for (const day of days.filter((d) => Number(d.slice(5, 7)) === m)) {
+        const n = byDay.get(day)?.length ?? 0
+        const cell = document.createElement('button')
+        cell.type = 'button'
+        cell.className = 'vc-year-day'
+        cell.dataset.date = day
+        cell.dataset.level = String(n === 0 ? 0 : n <= 2 ? 1 : n <= 5 ? 2 : n <= 10 ? 3 : 4)
+        if (day === this.deps.today()) cell.dataset.today = '1'
+        cell.dataset.tip = `${day} · ${n}`
+        cell.setAttribute('aria-label', cell.dataset.tip)
+        cell.addEventListener('click', () => {
+          this.anchor = day
+          this.deps.setMode('day')
+        })
+        row.appendChild(cell)
+      }
+      wrap.appendChild(row)
+    }
+    this.root.appendChild(wrap)
+  }
+
+  /** 周/日＝全天行 ＋ 小时双车道；日粒度值与时刻值不混在同一条轴上 */
+  private renderLanes(days: readonly string[], mode: CalendarMode, byDay: ReadonlyMap<string, DayItem[]>): void {
+    const wrap = document.createElement('div')
+    wrap.className = 'vc-lanes'
+    wrap.style.setProperty('--vc-days', String(days.length))
+    const heads = document.createElement('div')
+    heads.className = 'vc-lane-heads'
+    for (const day of days) {
+      const head = document.createElement('div')
+      head.className = 'vc-lane-day'
+      head.textContent = mode === 'week' ? t('ui.calendar.weekDay', { n: String(Number(day.slice(8, 10))) }) : day
+      if (day === this.deps.today()) head.dataset.today = '1'
+      heads.appendChild(head)
+    }
+    wrap.appendChild(heads)
+
+    const allDay = document.createElement('div')
+    allDay.className = 'vc-allday'
+    allDay.style.setProperty('--vc-days', String(days.length))
+    for (const day of days) {
+      const col = document.createElement('div')
+      col.className = 'vc-allday-col'
+      col.dataset.date = day
+      allDay.appendChild(col)
+    }
+    const allItems = [...byDay.values()].flat().filter((it) => isAllDay(it.span))
+    const seenAll = new Set<string>()
+    for (const item of allItems) {
+      if (seenAll.has(item.record.block.id)) continue
+      seenAll.add(item.record.block.id)
+      const { from, to } = spanDayRange(item.span)
+      const first = Math.max(0, days.findIndex((d) => d >= from))
+      const last = Math.max(first, days.findIndex((d) => d > to) - 1)
+      if (first >= days.length || last < first) continue
+      if (allDay.querySelectorAll('.vc-allday-bar').length >= days.length * CAP) break
+      const bar = document.createElement('button')
+      bar.type = 'button'
+      bar.className = 'vc-allday-bar ui-ellipsis'
+      bar.style.left = `${(first / days.length) * 100}%`
+      bar.style.width = `${((last - first + 1) / days.length) * 100}%`
+      bar.dataset.tip = this.tipOf(item)
+      bar.textContent = blockLabel(item.record.block, (id) => this.deps.store.find(id))
+      bar.addEventListener('click', (e) => this.deps.openBlock(item.record.block.id, openActionOf(e)))
+      allDay.appendChild(bar)
+    }
+    wrap.appendChild(allDay)
+
+    const grid = document.createElement('div')
+    grid.className = 'vc-timegrid'
+    const hours = document.createElement('div')
+    hours.className = 'vc-hours'
+    for (let h = 0; h < 24; h++) {
+      const label = document.createElement('div')
+      label.className = 'vc-hour'
+      label.textContent = `${String(h).padStart(2, '0')}:00`
+      hours.appendChild(label)
+    }
+    const cols = document.createElement('div')
+    cols.className = 'vc-daycols'
+    cols.style.setProperty('--vc-days', String(days.length))
+    for (const day of days) {
+      const col = document.createElement('div')
+      col.className = 'vc-daycol'
+      col.dataset.date = day
+      const items = (byDay.get(day) ?? []).filter((it) => !isAllDay(it.span))
+      for (const item of items.slice(0, CAP)) {
+        col.appendChild(this.timeMark(day, item))
+      }
+      if (items.length > CAP) {
+        const more = document.createElement('span')
+        more.className = 'vc-more vc-lane-more'
+        more.textContent = t('ui.calendar.more', { n: String(items.length - CAP) })
+        col.appendChild(more)
+      }
+      cols.appendChild(col)
+    }
+    grid.append(hours, cols)
+    wrap.appendChild(grid)
+
+    this.root.appendChild(wrap)
+  }
+
+  /** 一条时刻记录在某一日车道上的点或条（跨日的段按天裁切） */
+  private timeMark(day: string, item: DayItem): HTMLElement {
+    const from = Math.max(item.span.start.at, dayStartMs(day))
+    const to = Math.min(item.span.end?.at ?? item.span.start.at + 60_000, dayStartMs(shiftISO(day, 1)))
+    const top = (minuteOfDay(from) / 1440) * 100
+    const height = Math.min(100 - top, ((to - from) / 86_400) * 100)
+    const el = document.createElement('button')
+    el.type = 'button'
+    el.className = item.span.end ? 'vc-bar' : 'vc-dot'
+    el.style.top = `${top}%`
+    if (item.span.end) el.style.height = `${Math.max(height, 0.5)}%`
+    el.dataset.tip = this.tipOf(item)
+    el.setAttribute('aria-label', blockLabel(item.record.block, (id) => this.deps.store.find(id)))
+    el.addEventListener('click', (e) => this.deps.openBlock(item.record.block.id, openActionOf(e)))
+    return el
+  }
+
+  private tipOf(item: DayItem): string {
+    const title = blockLabel(item.record.block, (id) => this.deps.store.find(id))
+    if (!item.span.end) return title
+    const tail = item.span.invalidEnd === true ? ` · ${t('ui.calendar.invalidEnd')}` : ''
+    return `${title}${tail}`
+  }
+
   /**
    * 日格里的**属性行**：只有显式 `displayProps` 才加——缺省是只标题（日格是紧凑面）。
-   *
-   * 与卡片同一份口径：白名单在场＝唯一权威（行集与待填计数一起收窄）；
-   * 日历没有块标与 gutter ⇒ 归 `block-left` 的属性并进这一行（否则勾了看不见）。
    */
   private propsOf(view: ViewConfig | null, records: readonly ViewRecord[]): ReadonlyMap<string, BelowFields> {
     const allowed = displayRowPropIds(view?.displayProps)
@@ -175,13 +341,8 @@ export class ViewCalendar {
     return constrainBelowFields(below, allowed)
   }
 
-  /**
-   * 一条记录在日格里的样子：标题 ＋（显式白名单时）一行属性。
-   *
-   * 属性行是**一行省略文本**而不是块下属性行的控件：日格只有一格宽，
-   * 点它仍然是打开这一块（读值，不在日历里改值）。
-   */
-  private itemChip(r: ViewRecord, below: ReadonlyMap<string, BelowFields>): HTMLButtonElement {
+  /** 一条记录在日格里的样子：标题 ＋（显式白名单时）一行属性 */
+  private itemChip(r: ViewRecord, below: ReadonlyMap<string, BelowFields>, span?: TimeSpan): HTMLButtonElement {
     const chip = document.createElement('button')
     chip.type = 'button'
     chip.className = 'vc-item'
@@ -197,7 +358,10 @@ export class ViewCalendar {
       props.className = 'vc-item-props ui-ellipsis'
       props.textContent = rows.map((row) => `${row.label} ${fieldRowText(row, this.deps.refLabel)}`).join(' · ')
       chip.appendChild(props)
-      chip.dataset.tip = `${title}\n${props.textContent}`
+    }
+    if (span?.end) {
+      const { from, to } = spanDayRange(span)
+      chip.dataset.tip = from === to ? `${title}\n${from}` : `${title}\n${from} → ${to}`
     }
     chip.addEventListener('click', (e) => this.deps.openBlock(r.block.id, openActionOf(e)))
     return chip
@@ -206,10 +370,8 @@ export class ViewCalendar {
 
 /** 这一条落在哪一天（`YYYY-MM-DD`）；没有／不是日期形状 ⇒ 空串 */
 export function dateOf(r: ViewRecord, key: string): string {
-  const v = key === '_date' ? r.block.props?._date : r.values[key]
-  if (typeof v !== 'string') return ''
-  const s = v.slice(0, 10)
-  return isJournalDate(s) ? s : ''
+  const v = timeOfKey(r, key)
+  return v ? dayKeyOf(v.at) : ''
 }
 
 /** 一个月的格子（含前后补白，六行封顶）：`YYYY-MM` → 周 × 7 个 `YYYY-MM-DD` */
@@ -217,7 +379,6 @@ export function monthCells(month: string): string[][] {
   const [y, m] = month.split('-').map(Number)
   if (!y || !m) return []
   const first = new Date(y, m - 1, 1)
-  // 周一开头（中文日历的习惯）：`getDay()` 的 0 是周日
   const lead = (first.getDay() + 6) % WEEK
   const start = new Date(y, m - 1, 1 - lead)
   const out: string[][] = []
@@ -237,4 +398,53 @@ export function shiftMonth(month: string, delta: number): string {
   const [y, m] = month.split('-').map(Number)
   const d = new Date(y!, (m ?? 1) - 1 + delta, 1)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+/** 段覆盖的本地日范围（含端点）；结束是半开区间，所以减 1ms 拿最后一天 */
+export function spanDayRange(span: TimeSpan): { from: string; to: string } {
+  const from = dayKeyOf(span.start.at)
+  const to = span.end ? dayKeyOf(span.end.at - 1) : from
+  return { from, to: to < from ? from : to }
+}
+
+function isAllDay(span: TimeSpan): boolean {
+  return span.start.dayOnly || span.end?.dayOnly === true
+}
+
+/** 周一为周首（与月网格同一习惯） */
+export function weekStartOf(day: string): string {
+  const [y, m, d] = day.split('-').map(Number)
+  const date = new Date(y!, m! - 1, d!)
+  return shiftISO(day, -((date.getDay() + 6) % WEEK))
+}
+
+export function weekDays(anchor: string): string[] {
+  const first = weekStartOf(anchor)
+  return Array.from({ length: WEEK }, (_, i) => shiftISO(first, i))
+}
+
+export function yearDays(year: string): string[] {
+  const out: string[] = []
+  for (let m = 1; m <= 12; m++) {
+    for (let d = 1; d <= 31; d++) {
+      const date = new Date(Number(year), m - 1, d)
+      if (date.getMonth() !== m - 1) break
+      out.push(todayISO(date))
+    }
+  }
+  return out
+}
+
+export function shiftAnchor(day: string, mode: CalendarMode, delta: number): string {
+  if (mode === 'day') return shiftISO(day, delta)
+  if (mode === 'week') return shiftISO(day, delta * WEEK)
+  if (mode === 'year') return `${Number(day.slice(0, 4)) + delta}-01-01`
+  return `${shiftMonth(day.slice(0, 7), delta)}-01`
+}
+
+function daysFor(mode: CalendarMode, anchor: string): string[] {
+  if (mode === 'day') return [anchor]
+  if (mode === 'week') return weekDays(anchor)
+  if (mode === 'year') return yearDays(anchor.slice(0, 4))
+  return monthCells(anchor.slice(0, 7)).flat()
 }

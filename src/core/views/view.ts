@@ -123,8 +123,10 @@ export const STORED_KINDS_BY_SOURCE: Record<Source['kind'], readonly StoredViewK
   children: ['table', 'list-table', 'cards', 'calendar', 'mindmap', 'tabs'],
 }
 
+export type CalendarMode = 'month' | 'year' | 'week' | 'day'
+
 /** 四个共用轴：一个看法支持哪些位，由这一份矩阵回答 */
-export type ViewAxis = 'filter' | 'sort' | 'group' | 'display' | 'paths'
+export type ViewAxis = 'filter' | 'sort' | 'group' | 'display' | 'paths' | 'time'
 
 /**
  * **轴 × 看法矩阵（唯一一份）**：哪种看法支持哪个位。
@@ -147,7 +149,7 @@ const AXES_BY_KIND: Record<Source['kind'], Record<ViewKind, readonly ViewAxis[]>
     table: ['filter', 'sort', 'group', 'display'],
     'list-table': [],
     cards: ['filter', 'sort', 'group', 'display'],
-    calendar: ['filter', 'display'],
+    calendar: ['filter', 'display', 'time'],
     mindmap: [],
     tabs: [],
   },
@@ -156,7 +158,7 @@ const AXES_BY_KIND: Record<Source['kind'], Record<ViewKind, readonly ViewAxis[]>
     table: ['filter', 'sort', 'group', 'display'],
     'list-table': ['sort'],
     cards: ['filter', 'sort', 'group', 'display'],
-    calendar: ['filter', 'display'],
+    calendar: ['filter', 'display', 'time'],
     mindmap: [],
     tabs: ['filter'],
   },
@@ -319,7 +321,7 @@ export interface ViewConfig {
   cards?: CardsConfig
   /** 页签（一次只看一个子块；激活项是视图实例状态，不进这里） */
   tabs?: TabsConfig
-  calendar?: { dateBy: string; showUndated?: boolean }
+  calendar?: { dateBy: string; endBy?: string; mode?: CalendarMode; showUndated?: boolean }
   mindmap?: { direction?: 'both' | 'right' }
 }
 
@@ -598,7 +600,13 @@ export function canonicalViews(raw: unknown, source: Source): ViewConfig[] {
     } else if (kind === 'calendar') {
       const c = v.calendar
       if (!c || typeof c !== 'object' || !isStr(c.dateBy)) continue
-      view.calendar = { dateBy: c.dateBy, ...(c.showUndated === true ? { showUndated: true } : {}) }
+      const mode = c.mode === 'year' || c.mode === 'week' || c.mode === 'day' || c.mode === 'month' ? c.mode : undefined
+      view.calendar = {
+        dateBy: c.dateBy,
+        ...(isStr(c.endBy) && c.endBy !== '' ? { endBy: c.endBy } : {}),
+        ...(mode ? { mode } : {}),
+        ...(c.showUndated === true ? { showUndated: true } : {}),
+      }
     } else {
       const m = v.mindmap
       view.mindmap = { direction: m?.direction === 'right' ? 'right' : 'both' }
@@ -824,6 +832,7 @@ function cloneView(v: ViewConfig): ViewConfig {
     out.cards = { ...v.cards }
     if (v.cards.gallery) out.cards.gallery = { ...v.cards.gallery }
   }
+  if (v.calendar) out.calendar = { ...v.calendar }
   return out
 }
 
@@ -873,6 +882,23 @@ export function withDisplay(view: ViewConfig, props: readonly string[] | null | 
     return next
   }
   next.displayProps = [...props]
+  return next
+}
+
+/**
+ * 写日历的时间轴：起点必有，终点与粒度用 `null` 清掉回缺省。
+ * 配置位只有一份，视图菜单与命令层都经这里，免得两处对「空值」写法不一致。
+ */
+export function withCalendar(
+  view: ViewConfig,
+  cfg: { dateBy: string; endBy: string | null; mode: CalendarMode | null },
+): ViewConfig {
+  const next = cloneView(view)
+  const calendar: NonNullable<ViewConfig['calendar']> = { dateBy: cfg.dateBy }
+  if (cfg.endBy) calendar.endBy = cfg.endBy
+  if (cfg.mode) calendar.mode = cfg.mode
+  if (view.calendar?.showUndated) calendar.showUndated = true
+  next.calendar = calendar
   return next
 }
 

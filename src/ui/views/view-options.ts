@@ -120,6 +120,7 @@ export class ViewOptionsPanel {
     this.renderSort(axes, source, view)
     this.renderGroup(axes, source, view, pathsGrouped === true)
     this.renderCards(view)
+    this.renderTime(view)
     this.renderPaths(axes, pathsHidden === true)
     this.renderDisplay(axes, source, view, display)
   }
@@ -405,18 +406,6 @@ export class ViewOptionsPanel {
     body.append(sourceSeg)
     if (!coverOn) return
 
-    /** 图标说明这一格是什么；可见值只留字段名/比例本身 */
-    const fieldRow = (icon: string, label: string, control: HTMLElement): HTMLElement => {
-      const row = document.createElement('div')
-      row.className = 'vopt-row'
-      const ico = document.createElement('span')
-      ico.className = 'vopt-field-ico'
-      ico.dataset.tip = label
-      ico.setAttribute('aria-label', label)
-      renderIcon(ico, icon, 'circle-help', 'sm')
-      row.append(ico, control)
-      return row
-    }
 
     const assets = this.deps.fields().filter((f) => f.kind === 'asset')
     const pin = document.createElement('select')
@@ -442,7 +431,7 @@ export class ViewOptionsPanel {
       })
       this.refresh()
     }
-    body.append(fieldRow('lucide:image', t('ui.view.opt.coverField'), pin))
+    body.append(this.fieldRow('lucide:image', t('ui.view.opt.coverField'), pin))
 
     const ratio = document.createElement('select')
     ratio.className = 'ui-input vopt-field'
@@ -467,8 +456,84 @@ export class ViewOptionsPanel {
       })
       this.refresh()
     }
-    body.append(fieldRow('lucide:ratio', t('ui.view.opt.coverRatio'), ratio))
+    body.append(this.fieldRow('lucide:ratio', t('ui.view.opt.coverRatio'), ratio))
   }
+
+  /** 日历的时间轴：粒度四档 ＋ 起止两列。与封面同一套行控件，不另起抬头下拉 */
+  private renderTime(view: ViewConfig | null): void {
+    if (!view || view.kind !== 'calendar') return
+    const cfg = view.calendar
+    const dateBy = cfg?.dateBy ?? ''
+    if (dateBy === '') return
+    const mode = cfg?.mode ?? 'month'
+    const body = this.section(t('ui.calendar.mode'), undefined, 'lucide:calendar-clock')
+
+    const seg = document.createElement('div')
+    seg.className = 'vopt-seg'
+    for (const value of ['month', 'year', 'week', 'day'] as const) {
+      const b = this.iconBtn('lucide:calendar', t(`ui.calendar.mode.${value}`), () => {
+        this.deps.invoke('core.view/set-calendar', {
+          owner: this.deps.owner,
+          viewId: this.deps.viewId(),
+          dateBy,
+          endBy: cfg?.endBy ?? null,
+          mode: value,
+        })
+        this.refresh()
+      }, 'vopt-seg-btn')
+      if (mode === value) b.dataset.active = '1'
+      seg.append(b)
+    }
+    body.append(seg)
+
+    /** 候选与排序下拉同源：保留的引擎列＋属性定义里的日期栏 */
+    const options = [
+      { id: 'created', label: t('ui.query.sortKey.created') },
+      { id: 'modified', label: t('ui.query.sortKey.modified') },
+      ...this.deps.fields().filter((f) => f.kind === 'date').map((f) => ({ id: f.id, label: f.label })),
+    ]
+    const makeSelect = (withNone: boolean): HTMLSelectElement => {
+      const sel = document.createElement('select')
+      sel.className = 'ui-input vopt-field'
+      if (withNone) {
+        const none = document.createElement('option')
+        none.value = ''
+        none.textContent = t('ui.calendar.endNone')
+        sel.append(none)
+      }
+      for (const o of options) {
+        const el = document.createElement('option')
+        el.value = o.id
+        el.textContent = o.label
+        sel.append(el)
+      }
+      return sel
+    }
+    const apply = (endBy: string | null, nextDateBy?: string): void => {
+      this.deps.invoke('core.view/set-calendar', {
+        owner: this.deps.owner,
+        viewId: this.deps.viewId(),
+        dateBy: nextDateBy ?? dateBy,
+        endBy,
+        mode,
+      })
+      this.refresh()
+    }
+
+    const start = makeSelect(false)
+    start.setAttribute('aria-label', t('ui.calendar.start'))
+    start.value = dateBy
+    if (![...start.options].some((o) => o.value === start.value) && start.options.length > 0) start.value = start.options[0]!.value
+    start.onchange = () => apply(cfg?.endBy ?? null, start.value)
+    body.append(this.fieldRow('lucide:calendar-clock', t('ui.calendar.start'), start))
+
+    const end = makeSelect(true)
+    end.setAttribute('aria-label', t('ui.calendar.end'))
+    end.value = cfg?.endBy ?? ''
+    end.onchange = () => apply(end.value === '' ? null : end.value)
+    body.append(this.fieldRow('lucide:calendar-arrow-right', t('ui.calendar.end'), end))
+  }
+
 
   /* ---------------------------------------------------------- 显示（三态） */
 
@@ -560,6 +625,19 @@ export class ViewOptionsPanel {
   }
 
   /** 图标按钮：话在 tip 里（悬停/键盘聚焦出），可见的只有图标 */
+  /** 图标说明这一格是什么；可见值只留字段名/粒度本身 */
+  private fieldRow(icon: string, label: string, control: HTMLElement): HTMLElement {
+    const row = document.createElement('div')
+    row.className = 'vopt-row'
+    const ico = document.createElement('span')
+    ico.className = 'vopt-field-ico'
+    ico.dataset.tip = label
+    ico.setAttribute('aria-label', label)
+    renderIcon(ico, icon, 'circle-help', 'sm')
+    row.append(ico, control)
+    return row
+  }
+
   private iconBtn(icon: string, label: string, onClick: () => void, cls = ''): HTMLButtonElement {
     const b = document.createElement('button')
     b.type = 'button'

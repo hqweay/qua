@@ -23,7 +23,7 @@ import type { Cardinality, ChoiceScope, UiPosition } from '../props/props.ts'
 import type { RefDomain } from '../props/ref-domain.ts'
 import type { SecLayout } from '../query/feed.ts'
 import type { DerivedSource, MountHost } from '../views/mount.ts'
-import type { CardsPreset, CoverRatio, TabsDirection, ViewConfig } from '../views/view.ts'
+import type { CalendarMode, CardsPreset, CoverRatio, TabsDirection, ViewConfig } from '../views/view.ts'
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
 
@@ -893,6 +893,15 @@ export interface App {
    * 只认矩阵上支持 display 的看法。
    */
   viewSetDisplay(owner: ViewOwnerRef, viewId: string, props: unknown): boolean
+
+  /** 写日历的时间轴：`endBy`/`mode` 传 null 清掉；只对日历看法放行。 */
+  viewSetCalendar(
+    owner: ViewOwnerRef,
+    viewId: string,
+    dateBy: string,
+    endBy: string | null,
+    mode: CalendarMode | null,
+  ): boolean
   /**
    * 写**分组键**（记录视图共用的顶层配置位）：`groupBy === ''` ＝ 清掉。
    *

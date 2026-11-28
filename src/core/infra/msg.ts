@@ -244,6 +244,7 @@ export const MSG = {
    * 三个词分工，别混：
    *   · 属性 —— 那个全局定义（有名字、有 kind、可被多处引用）；
    *   · 标签属性 —— 某个标签声明了哪些属性；
+
    *   · 块属性 —— 这个块自己有哪些属性的值。
    */
   'ui.props.title': '块属性',
@@ -1065,6 +1066,16 @@ export const MSG = {
   'ui.board.noDerivedGroup': '「所在页」是住处的推论，不能拖卡改值（挪块回大纲做）',
   /* 日历：按日期落在月网格里 */
   'ui.calendar.needsDate': '日历要选一列日期（视图菜单里挑一列）',
+  'ui.calendar.mode': '粒度',
+  'ui.calendar.mode.month': '月',
+  'ui.calendar.mode.year': '年',
+  'ui.calendar.mode.week': '周',
+  'ui.calendar.mode.day': '日',
+  'ui.calendar.start': '起始时间',
+  'ui.calendar.end': '结束时间',
+  'ui.calendar.endNone': '无（只画点）',
+  'ui.calendar.invalidEnd': '结束不晚于开始，按点显示',
+  'ui.calendar.weekDay': '{n} 日',
   'ui.calendar.undated': '没有日期的',
   'ui.calendar.more': '还有 {n} 条',
   'ui.calendar.prev': '上个月',
@@ -1252,6 +1263,7 @@ export const MSG = {
   'cmd.view.rename': '重命名视图',
   'cmd.view.set-sort': '按列排序',
   'cmd.view.set-display': '设置显示属性',
+  'cmd.view.set-calendar': '设置日历时间轴',
   'cmd.view.set-width': '设置列宽',
   'cmd.view.set-group': '设置分组',
   'cmd.view.set-tabs-direction': '切换页签方向',

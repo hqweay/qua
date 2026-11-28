@@ -8,15 +8,22 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   CREATED_COLUMN,
+  MODIFIED_COLUMN,
+  dayKeyOf,
+  dayStartMs,
   fieldTextOf,
   mkBlock,
   sortRecords,
+
+  spanOf,
+  spanTouchesDay,
+  timeValueOf,
   TAGS_COLUMN,
   TITLE_COLUMN,
   type Block,
   type ViewRecord,
 } from '../src/core/index.ts'
-import { dateOf, monthCells } from '../src/ui/views/view-calendar.ts'
+import { dateOf, monthCells, shiftAnchor, spanDayRange, weekDays, yearDays } from '../src/ui/views/view-calendar.ts'
 
 const rec = (b: Block, values: Record<string, unknown> = {}): ViewRecord => ({
   block: b,
@@ -45,19 +52,62 @@ test('monthCells：跨年也对（12 月 → 次年 1 月的补白）', () => {
   assert.ok(flat.some((d) => d.startsWith('2027-01')), '12 月的网格尾部会伸进次年 1 月')
 })
 
-test('dateOf：只认 `YYYY-MM-DD` 形状；没有／不是日期 ⇒ 空串（落到「没有日期的」那一列）', () => {
+test('dateOf：按值形状读时刻，本地日投影；坏值落「没有日期的」一列', () => {
   const b = mkBlock('x')
+  const ms = Date.parse('2026-10-05T12:00:00Z')
   assert.equal(dateOf(rec(b, { d: '2026-10-05' }), 'd'), '2026-10-05')
-  // 带时间的 ISO 串取前 10 位（导出／自建数据常见）
-  assert.equal(dateOf(rec(b, { d: '2026-10-05T12:00:00Z' }), 'd'), '2026-10-05')
+  assert.equal(dateOf(rec(b, { d: '2026-10-05T12:00:00Z' }), 'd'), dayKeyOf(ms))
   assert.equal(dateOf(rec(b, { d: '不是日期' }), 'd'), '')
   assert.equal(dateOf(rec(b, {}), 'd'), '')
   assert.equal(dateOf(rec(b, { d: 20261005 }), 'd'), '')
 })
 
-test('dateOf：`_date` 是系统槽 ⇒ 从块的属性袋读，不要求进 `values`', () => {
+test('dateOf：`_date` 沿祖先链读所属那一天，与显示排序同一口径', () => {
   const day = { ...mkBlock(''), props: { _date: '2026-10-26' } }
+  const child = mkBlock('x')
   assert.equal(dateOf(rec(day), '_date'), '2026-10-26')
+  assert.equal(dateOf({ ...rec(child), path: [day] }, '_date'), '2026-10-26')
+})
+
+test('timeValueOf：日粒度与时刻分开，带时区的串按绝对毫秒', () => {
+  assert.deepEqual(timeValueOf('2026-10-05'), { at: dayStartMs('2026-10-05'), dayOnly: true })
+  assert.equal(timeValueOf('2026-10-05T14:30')?.at, new Date(2026, 9, 5, 14, 30).getTime())
+  assert.equal(timeValueOf('2026-10-05T14:30')?.dayOnly, false)
+  assert.equal(timeValueOf('2026-10-05T12:00:00Z')?.at, Date.parse('2026-10-05T12:00:00Z'))
+  assert.equal(timeValueOf('不是日期'), null)
+  assert.equal(timeValueOf(20261005), null)
+})
+
+test('timeOfKey：创建/修改走引擎毫秒，不往属性袋里找', () => {
+  const at = Date.parse('2026-10-01T10:00:00+08:00')
+  const b = { ...mkBlock('x'), created: at, modified: at + 1000 }
+  const r = rec(b)
+  assert.equal(dateOf(r, CREATED_COLUMN), dayKeyOf(at))
+  assert.equal(dateOf(r, MODIFIED_COLUMN), dayKeyOf(at + 1000))
+})
+
+test('spanOf：没有终点是点；反向终点退化为点且可见；跨午夜的段盖住两侧', () => {
+  const b = mkBlock('x')
+  const start = '2026-10-05T23:00'
+  const end = '2026-10-06T01:00'
+  const r = rec(b, { start, end })
+  assert.equal(spanOf(r, { dateBy: 'start' })?.end, undefined, '没选结束列就不补时长')
+  assert.equal(spanOf(r, { dateBy: 'start', endBy: 'start' })?.invalidEnd, true)
+  const span = spanOf(r, { dateBy: 'start', endBy: 'end' })
+  assert.deepEqual(spanDayRange(span!), { from: '2026-10-05', to: '2026-10-06' })
+  assert.equal(spanTouchesDay(span!, '2026-10-05'), true)
+  assert.equal(spanTouchesDay(span!, '2026-10-06'), true)
+  assert.equal(spanTouchesDay(span!, '2026-10-07'), false)
+})
+
+test('年/周网格与锚点平移：周一为周首，切尺度不换锚日', () => {
+  assert.equal(weekDays('2026-10-07')[0], '2026-10-05')
+  assert.equal(weekDays('2026-10-07').length, 7)
+  assert.equal(yearDays('2026').length, 365)
+  assert.equal(yearDays('2028').length, 366)
+  assert.equal(shiftAnchor('2026-10-07', 'week', 1), '2026-10-14')
+  assert.equal(shiftAnchor('2026-10-07', 'month', 1), '2026-11-01')
+  assert.equal(shiftAnchor('2026-10-07', 'year', 1), '2027-01-01')
 })
 
 test('fieldTextOf：标题／标签／子块数／时刻各按各的口径，值不是字符串也能显示', () => {

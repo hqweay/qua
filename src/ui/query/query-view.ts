@@ -2353,6 +2353,17 @@ export class ViewHost {
           openBlock: (id, place) => this.deps.openBlock(id, place),
           today: () => this.deps.today?.() ?? todayISO(),
           refLabel: (id) => this.deps.refLabel(id),
+          setMode: (mode) => {
+            const cfg = this.view?.calendar
+            if (!cfg) return
+            this.deps.invoke('core.view/set-calendar', {
+              owner: this.writeOwner,
+              viewId: this.view?.id ?? '',
+              dateBy: cfg.dateBy,
+              endBy: cfg.endBy ?? null,
+              mode,
+            })
+          },
         })
         this.els.table.replaceChildren(this.calendar.root)
       }

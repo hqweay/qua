@@ -18,6 +18,7 @@ import {
   VIEWS_PROP,
   activeView,
   activeViewId,
+  axesFor,
   canonicalViews,
   cardLayoutOf,
   childrenRecords,
@@ -346,6 +347,15 @@ test('canonicalViews：轴按矩阵收——不认那一轴的看法，写进来
   assert.deepEqual(cal!.displayProps, ['p1'])
   assert.equal(cal!.sort, undefined, '日历不排序')
   assert.equal(cal!.groupBy, undefined, '日历不分组')
+  assert.ok(axesFor(query, 'calendar').includes('time'), '日历认时间轴')
+  const [cal2] = canonicalViews(
+    [{ id: 'f', kind: 'calendar', calendar: { dateBy: '_date', endBy: 'p2', mode: 'week', showUndated: true } }],
+    query,
+  )
+  assert.equal(cal2!.calendar?.endBy, 'p2', '结束列落盘')
+  assert.equal(cal2!.calendar?.mode, 'week', '粒度落盘')
+  const [cal3] = canonicalViews([{ id: 'g', kind: 'calendar', calendar: { dateBy: '_date', mode: 'nope' } }], query)
+  assert.equal(cal3!.calendar?.mode, undefined, '坏粒度丢掉，不画未知尺度')
 })
 
 test('保留列 path／refCount／matched／sharedTags：文本与排序值都认它们', () => {

@@ -40,6 +40,7 @@ import {
   sortKeysOfRaw,
   withSort,
   withDisplay,
+  withCalendar,
   withWidth,
   displayPropsOfRaw,
   withStructureGroup,
@@ -118,6 +119,7 @@ export function viewConfigCommands(
   | 'viewDeleteRow'
   | 'viewSetSort'
   | 'viewSetDisplay'
+  | 'viewSetCalendar'
   | 'viewSetListSort'
   | 'viewSetWidth'
   | 'viewSetGroup'
@@ -428,6 +430,25 @@ export function viewConfigCommands(
         return false
       }
       d.owners.write(owner, { views: upsertView(data.views, withDisplay(view, next)) })
+      after()
+      return true
+    },
+
+    /**
+     * 写日历的时间轴（time 轴）：起点必有；结束列与粒度用 `null` 清掉。
+     * 只动视图配置，不重查、不改成员；矩阵不认 time 当场拒绝。
+     */
+    viewSetCalendar: (owner, viewId, dateBy, endBy, mode) => {
+      const data = d.owners.read(owner)
+      if (!data || typeof dateBy !== 'string' || dateBy === '') return false
+      const view = resolveView(data, viewId)
+      const source = sourceOfRef(d, owner)
+      if (!view || !source || view.kind !== 'calendar') return false
+      if (!axesFor(source, view.kind).includes('time')) {
+        d.toast(t('ui.view.axisNotSupported'), 'warn')
+        return false
+      }
+      d.owners.write(owner, { views: upsertView(data.views, withCalendar(view, { dateBy, endBy, mode })) })
       after()
       return true
     },
