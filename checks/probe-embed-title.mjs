@@ -5,7 +5,7 @@
  * 并量三件肉眼判不准的事：
  *   ① 抬头里的正文起点是否与「条数」那一格同一条基线（不是被块的 gutter 顶出去）；
  *   ② 抬头里没有块标、没有多余缩进（`padding-left: 0` 生效）；
- *   ③ 空名字时显示占位句「未命名查询」，一有字就消失。
+ *   ③ 空名字时显示占位句「添加名称」（源是查询），一有字就消失。
  *
  * 用法：pnpm build:electron 后 `node checks/probe-embed-title.mjs`
  * ⚠️ 诊断探针，不进 gate。结论要写「实测」。
@@ -157,7 +157,7 @@ const compare = await page.evaluate((qid) => {
 }, fx.qid)
 log('对照:', JSON.stringify(compare, null, 2))
 
-/** 空名字：占位句（把源的名字清掉，抬头那一行应当变成「未命名查询」） */
+/** 空名字：占位句（把源的名字清掉，抬头那一行应当变成「添加名称」） */
 /**
  * ⚠️ 查询块的正文**只能由「直接打字」写**（`canWriteText` 挡住程序化整段替换，
  *    见 `core/kb/diff.ts` 的 `directEdit` 那一条）——所以这里走真实按键，不调 `editBlock`。
@@ -175,7 +175,7 @@ log('空名字:', JSON.stringify(emptyGeom))
 /**
  * 失焦之后再看一眼：占位符是 `data-ph` 的 `::before`，而「光标所在行不显示占位」
  * 是一条既有口径（`.blk[data-caret='1'] .tx[data-ph]::before { content: none }`）。
- * ⇒ 空名字**且没人在这**时才是「未命名查询」那句话该出现的时候。
+ * ⇒ 空名字**且没人在这**时才是「添加名称」那句话该出现的时候。
  */
 await page.evaluate(() => window.__qua.focusBlock(window.__qua.__editor.doc.roots[0].id, 0))
 await sleep(350)
