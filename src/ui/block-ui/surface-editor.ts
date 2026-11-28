@@ -36,7 +36,7 @@ export interface AtomHit {
 export type CellClickMods = ClickMods
 
 /**
- * 网格给格子的几何与落点：只回答「当前格在哪、有多大、下一格去哪、怎么清值」。
+ * 网格给格子的几何与落点：只问「当前格在哪、下一格去哪」。清值是属性格自己的行为，不塞进几何契约。
  * 卡片不提供——那里没有行列，键盘仍归编辑器自己（现状不变）。
  */
 export interface CellNav {
@@ -50,11 +50,12 @@ export interface CellNav {
   browse(row: number, col: number): void
   /** 末尾建一行并聚焦其标题格；建不了返回 false */
   appendRow(): boolean
-  /** 清掉当前格的值（属性格走 clear-value） */
-  clear(): void
 }
 
-/** 浏览态只问坐标与落点：没有编辑契约的面不该为了借这一段按键逻辑去实现整份 `CellNav` */
+/** 提交后挪格：↵/Tab 只要坐标、大小和落点，不要「清值」 */
+export type CellCommitNav = Pick<CellNav, 'at' | 'size' | 'move' | 'appendRow'>
+
+/** 浏览态只要坐标与落点：方向键绑定不依赖提交/清值能力 */
 export type CellBrowseNav = Pick<CellNav, 'at' | 'size' | 'browse'>
 
 /** 一份键盘契约喂两态：表格标题岛与属性格共用，别在格子层各写一套 */
@@ -62,6 +63,8 @@ export interface CellKeyHooks {
   commit(): void
   revert(): void
   composing(): boolean
+  /** 只有「格是值」的面提供；块格没有清格语义，缺它时 Backspace/Delete 归原生 */
+  clear?(): void
 }
 
 /** 文本控件保留原生退格逐字删；只有没有逐字删除语义的控件才接管为「清格」 */
@@ -74,9 +77,9 @@ function isTextEntry(target: EventTarget | null): boolean {
 
 /**
  * 格内键盘契约（capture ＋ stopPropagation：按键表挂在 document 上，不拦就会拆根块）。
- * ↵ 提交并下移、⇧↵ 换行、Tab/⇧Tab 横移（行末跨行、末格建行）、Esc 还原、Backspace/Delete 清格。
+ * ↵ 提交并下移、⇧↵ 换行、Tab/⇧Tab 横移（行末跨行、末格追加）、Esc 还原、Backspace/Delete 清值（仅提供 clear 的面）。
  */
-export function bindCellKeys(root: HTMLElement, nav: CellNav, hooks: CellKeyHooks): () => void {
+export function bindCellKeys(root: HTMLElement, nav: CellCommitNav, hooks: CellKeyHooks): () => void {
   const handler = (e: KeyboardEvent): void => {
     // 组合期是输入法的选词那一下，任何一格都不许把中间态提交出去
     if (e.isComposing || hooks.composing()) return
@@ -111,10 +114,10 @@ export function bindCellKeys(root: HTMLElement, nav: CellNav, hooks: CellKeyHook
       return
     }
     if (e.key === 'Backspace' || e.key === 'Delete') {
-      if (isTextEntry(e.target)) return
+      if (isTextEntry(e.target) || !hooks.clear) return
       e.preventDefault()
       e.stopPropagation()
-      nav.clear()
+      hooks.clear()
     }
   }
   root.addEventListener('keydown', handler, true)
@@ -253,7 +256,7 @@ export class SurfaceEditor {
     mods: CellClickMods,
     point?: { x: number; y: number },
     slot?: HTMLElement | null,
-    nav?: CellNav,
+    nav?: CellCommitNav,
   ): void {
     const hit = routeCellClick(target)
     if (hit.kind === 'ref') {
@@ -310,7 +313,7 @@ export class SurfaceEditor {
    * 打开＝把投影换成编辑器（同一个盒子、同一个位置），关掉＝把编辑器摘掉、
    * 由调用方重画投影。编辑器会自己 `focus`。
    */
-  edit(blockId: string, slot: HTMLElement, point?: { x: number; y: number }, nav?: CellNav): void {
+  edit(blockId: string, slot: HTMLElement, point?: { x: number; y: number }, nav?: CellCommitNav): void {
     if (this.cur?.blockId === blockId && this.cur.slot === slot && slot.isConnected) return
     this.commit()
     const block = this.deps.store.find(blockId)
@@ -345,7 +348,7 @@ export class SurfaceEditor {
     this.cur = { island, blockId, slot, mode: 'cell', content: block.content, modified: block.modified }
     // 槽位与它所在的行进入「编辑期」：行高让给内容（密度是阅读期的约束）
     slot.dataset.editing = '1'
-    const row = slot.closest<HTMLElement>('.tv-row')
+    const row = slot.closest<HTMLElement>('.tv-row, .lt-row')
     if (row) row.dataset.editing = '1'
     this.bindKeys(island.root, ed, blockId, 'cell', nav)
     /**
@@ -477,7 +480,7 @@ export class SurfaceEditor {
    *    不拦的话 Enter 会命中「拆块」命令——在格子里拆出一块**看不见**的块。
    *    ⚠️ 但子树里的 Esc 不能抢代码岛的那一档：焦点在 CM6 里时让编辑器自己收。
    */
-  private bindKeys(root: HTMLElement, ed: BlockEditor, blockId: string, mode: 'cell' | 'subtree', nav?: CellNav): void {
+  private bindKeys(root: HTMLElement, ed: BlockEditor, blockId: string, mode: 'cell' | 'subtree', nav?: CellCommitNav): void {
     if (mode === 'cell' && nav) {
       this.cur?.unbindKeys?.()
       const unbind = bindCellKeys(root, nav, {
@@ -541,7 +544,7 @@ export class SurfaceEditor {
           }
         : undefined
     delete cur.slot.dataset.editing
-    const row = cur.slot.closest<HTMLElement>('.tv-row')
+    const row = cur.slot.closest<HTMLElement>('.tv-row, .lt-row')
     if (row) delete row.dataset.editing
     cur.island.dispose()
     cur.island.root.remove()

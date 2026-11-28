@@ -37614,6 +37614,39 @@ await check('T393 直接编辑零模式：编辑盒＝投影盒、无 UA 焦点�
   }, fx.cells.c32)
   assert(restored.more === 'visible' && restored.editors === 0, `Esc 后浏览态 chrome 回来：${JSON.stringify(restored)}`)
 
+  // 同一份 ↵ 契约：提交并下移一格（标题列 → 下一列同排）
+  await page.locator(`.lt-cell[data-block-id="${fx.cells.c11}"] .lt-body`).click()
+  await page.waitForTimeout(150)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(200)
+  const moved = await page.evaluate(
+    ({ from, to }) => ({
+      editors: document.querySelectorAll('.inline-editor').length,
+      from: Boolean(document.querySelector(`.lt-cell[data-block-id="${from}"] .inline-editor`)),
+      to: Boolean(document.querySelector(`.lt-cell[data-block-id="${to}"] .inline-editor`)),
+    }),
+    { from: fx.cells.c11, to: fx.cells.c12 },
+  )
+  assert(moved.editors === 1 && moved.to && !moved.from, `↵ 提交并下移一格：${JSON.stringify(moved)}`)
+
+  // 平表共用同一条编辑期 chrome 让位规则
+  const { ctx: flatCtx, page: flatPage } = await freshPage(browser, base)
+  await flatPage.evaluate(() => window.__qua.quiet(true))
+  const flatFx = await buildListTree(flatPage)
+  await flatPage.evaluate((rid) => window.__qua.invoke('core.view/add', { blockId: rid, kind: 'table' }), flatFx.root)
+  await flatPage.waitForTimeout(450)
+  const delVis = () => flatPage.evaluate(() => getComputedStyle(document.querySelector('.tv-del')).visibility)
+  const beforeDel = await delVis()
+  await flatPage.locator('.tv-title-text').first().click()
+  await flatPage.waitForTimeout(200)
+  const duringDel = await delVis()
+  assert(beforeDel !== 'hidden' && duringDel === 'hidden', `平表编辑期行尾删除键也让位：${JSON.stringify({ beforeDel, duringDel })}`)
+  await flatPage.keyboard.press('Escape')
+  await flatPage.waitForTimeout(150)
+  const afterDel = await delVis()
+  assert(afterDel !== 'hidden', `Esc 后行尾删除键回来：${afterDel}`)
+  await flatCtx.close()
+
   await ctx.close()
   return '编辑盒＝投影盒；零 UA 焦点框；＋N/块操作让位；子项原位；Esc 复原'
 })

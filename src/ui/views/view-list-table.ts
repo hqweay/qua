@@ -31,7 +31,7 @@ import {
 } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
-import { bindCellBrowseKeys, type CellBrowseNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
+import { bindCellBrowseKeys, type CellNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { buildMarker } from '../../view/editor/marker.ts'
 
 export interface ViewListTableDeps {
@@ -286,7 +286,7 @@ export class ViewListTable {
       const open = this.expanded.has(item.block.id)
       const more = document.createElement('button')
       more.type = 'button'
-      more.className = 'lt-more'
+      more.className = 'lt-more edit-secondary'
       more.dataset.tip = t('ui.view.moreItemsTitle')
       more.textContent = open ? t('ui.view.fewerItems') : t('ui.view.moreItems', { count: String(item.children.length) })
       more.addEventListener('click', (e) => {
@@ -338,7 +338,7 @@ export class ViewListTable {
    */
   private chrome(block: Block, opts: { insertItem: boolean }): HTMLElement {
     const box = document.createElement('div')
-    box.className = 'lt-chrome'
+    box.className = 'lt-chrome edit-secondary'
 
     if (opts.insertItem) {
       const add = document.createElement('button')
@@ -381,7 +381,7 @@ export class ViewListTable {
       const target = e.target as HTMLElement | null
       if (!target) return
       const slot = target.closest<HTMLElement>('.lt-body')
-      this.deps.cell.handleClick(blockId, target, clickModsOf(e), { x: e.clientX, y: e.clientY }, slot)
+      this.deps.cell.handleClick(blockId, target, clickModsOf(e), { x: e.clientX, y: e.clientY }, slot, slot ? this.navFor(slot) : undefined)
     })
   }
 
@@ -390,23 +390,44 @@ export class ViewListTable {
    * 不按 blockId 反查 `this.rows` —— 空列那几格根本没有块，按块找会跳过它们，
    * ↓/→ 就落不到「这一列没有第 j 项」那一格上。
    */
-  private navFor(cell: HTMLElement): CellBrowseNav {
+  private navFor(cell: HTMLElement): CellNav {
     const rowOf = (): HTMLElement[] =>
       [...this.grid.children].filter(
         (el): el is HTMLElement => el instanceof HTMLElement && el.classList.contains('lt-row'),
       )
     const at = (): { row: number; col: number } | null => {
       const row = rowOf().indexOf(cell.closest<HTMLElement>('.lt-row') ?? cell)
-      const col = Number(cell.dataset.col)
+      // 编辑器槽是 `.lt-body`，列写在它所在格上
+      const col = Number(cell.closest<HTMLElement>('.lt-cell')?.dataset.col ?? cell.dataset.col)
       if (!Number.isInteger(col) || col < 0 || col >= this.columns.length) return null
       return row < 0 ? null : { row, col }
     }
+    const cellAt = (row: number, col: number): HTMLElement | undefined =>
+      rowOf()[row]?.querySelector<HTMLElement>(`.lt-cell[data-col="${col}"]`) ?? undefined
     return {
       at,
       size: () => ({ rows: rowOf().length, cols: this.columns.length }),
+      move: (row, col) => {
+        const target = cellAt(row, col)
+        const blockId = target?.dataset.blockId
+        const body = target?.querySelector<HTMLElement>('.lt-body')
+        if (!blockId || !body) {
+          target?.focus()
+          return
+        }
+        // 提交后接着写：与平表标题格同一条语义，落点是格里的块
+        this.deps.cell.edit(blockId, body, undefined, this.navFor(body))
+      },
       browse: (row, col) => {
-        const target = rowOf()[row]?.querySelector<HTMLElement>(`.lt-cell[data-col="${col}"]`)
-        if (target) target.focus()
+        cellAt(row, col)?.focus()
+      },
+      appendRow: () => {
+        // 大纲表格没有「行」这个实体：末格再往下＝给当前列加一项
+        const pos = at()
+        const column = pos ? this.columns[pos.col] : undefined
+        if (!column) return false
+        this.deps.insertItem(column.id)
+        return true
       },
     }
   }

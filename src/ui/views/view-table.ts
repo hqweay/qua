@@ -332,11 +332,6 @@ export class ViewTable {
         this.addRow()
         return true
       },
-      clear: () => {
-        const rowId = rowIdOf()
-        const colKey = colKeyOf()
-        if (colKey !== TITLE_COLUMN) this.deps.clearValue(rowId, colKey)
-      },
     }
   }
 
@@ -857,6 +852,11 @@ export class ViewTable {
             const active = document.activeElement
             if (active instanceof HTMLElement && active !== cell) this.revertCell(active)
           },
+          clear: () => {
+            const rowId = cell.closest<HTMLElement>('.tv-row')?.dataset.blockId ?? ''
+            const colKey = cell.dataset.col ?? ''
+            if (colKey !== TITLE_COLUMN) this.deps.clearValue(rowId, colKey)
+          },
           composing: () => false,
         })
       }
@@ -868,7 +868,7 @@ export class ViewTable {
     actions.className = 'tv-cell tv-actions'
     const del = document.createElement('button')
     del.type = 'button'
-    del.className = 'tv-del'
+    del.className = 'tv-del edit-secondary'
     del.dataset.tip = t('ui.view.deleteRow')
     del.textContent = '×'
     del.addEventListener('click', (e) => {

@@ -594,9 +594,8 @@
 .lt-more:hover {
   color: var(--ui-text);
 }
-/* 编辑期这一格只做一件事：浏览态的次级 chrome 让位（保留占位，不跳几何） */
-.lt-body[data-editing='1'] ~ .lt-chrome,
-.lt-body[data-editing='1'] ~ .lt-more {
+/* 编辑期次级 chrome 让位：两表共用一条状态规则，新面挂 class 即生效（占位保留，不跳几何） */
+[data-editing='1'] .edit-secondary {
   visibility: hidden;
 }
 .lt-sub {
