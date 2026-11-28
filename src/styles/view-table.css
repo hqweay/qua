@@ -518,6 +518,11 @@
   border-right: 1px solid var(--ui-border-subtle);
   font-size: var(--ui-fs-md);
 }
+/* 方向键只挪焦点：格本身要看得见落点（与平表同一条焦点语言） */
+.lt-cell:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
+}
 .lt-cell:last-child {
   border-right: 0;
 }

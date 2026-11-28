@@ -32,7 +32,7 @@ import {
 } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
-import type { SurfaceEditor } from '../block-ui/surface-editor.ts'
+import { bindCellBrowseKeys, type CellBrowseNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
 
 export interface ViewListTableDeps {
   store: BlockStore
@@ -247,6 +247,8 @@ export class ViewListTable {
     this.columns.forEach((block, col) => {
       const cell = document.createElement('div')
       cell.className = 'lt-cell lt-cell--head'
+      cell.tabIndex = -1
+      bindCellBrowseKeys(cell, this.navFor(cell))
       cell.dataset.col = String(col)
       cell.dataset.blockId = block.id
       cell.appendChild(this.bodyOf(block))
@@ -272,6 +274,8 @@ export class ViewListTable {
   private makeItemCell(item: ListTableItem, col: number): HTMLElement {
     const el = document.createElement('div')
     el.className = 'lt-cell'
+    el.tabIndex = -1
+    bindCellBrowseKeys(el, this.navFor(el))
     el.dataset.col = String(col)
     el.dataset.blockId = item.block.id
     el.appendChild(this.bodyOf(item.block))
@@ -299,6 +303,8 @@ export class ViewListTable {
 
   private makeEmptyCell(col: number): HTMLElement {
     const el = document.createElement('div')
+    el.tabIndex = -1
+    bindCellBrowseKeys(el, this.navFor(el))
     el.className = 'lt-cell lt-cell--empty'
     el.dataset.col = String(col)
     return el
@@ -379,6 +385,32 @@ export class ViewListTable {
       const slot = target.closest<HTMLElement>('.lt-body')
       this.deps.cell.handleClick(blockId, target, clickModsOf(e), { x: e.clientX, y: e.clientY }, slot)
     })
+  }
+
+  /**
+   * 浏览坐标按**格子在网格里的位置**算：表头是第 0 行，空着的格也是一格。
+   * 不按 blockId 反查 `this.rows` —— 空列那几格根本没有块，按块找会跳过它们，
+   * ↓/→ 就落不到「这一列没有第 j 项」那一格上。
+   */
+  private navFor(cell: HTMLElement): CellBrowseNav {
+    const rowOf = (): HTMLElement[] =>
+      [...this.grid.children].filter(
+        (el): el is HTMLElement => el instanceof HTMLElement && el.classList.contains('lt-row'),
+      )
+    const at = (): { row: number; col: number } | null => {
+      const row = rowOf().indexOf(cell.closest<HTMLElement>('.lt-row') ?? cell)
+      const col = Number(cell.dataset.col)
+      if (!Number.isInteger(col) || col < 0 || col >= this.columns.length) return null
+      return row < 0 ? null : { row, col }
+    }
+    return {
+      at,
+      size: () => ({ rows: rowOf().length, cols: this.columns.length }),
+      browse: (row, col) => {
+        const target = rowOf()[row]?.querySelector<HTMLElement>(`.lt-cell[data-col="${col}"]`)
+        if (target) target.focus()
+      },
+    }
   }
 
   /** 一次就地编辑结束：只重画那一格 */

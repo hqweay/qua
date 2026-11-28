@@ -54,6 +54,9 @@ export interface CellNav {
   clear(): void
 }
 
+/** 浏览态只问坐标与落点：没有编辑契约的面不该为了借这一段按键逻辑去实现整份 `CellNav` */
+export type CellBrowseNav = Pick<CellNav, 'at' | 'size' | 'browse'>
+
 /** 一份键盘契约喂两态：表格标题岛与属性格共用，别在格子层各写一套 */
 export interface CellKeyHooks {
   commit(): void
@@ -119,7 +122,7 @@ export function bindCellKeys(root: HTMLElement, nav: CellNav, hooks: CellKeyHook
 }
 
 /** 不可编辑的格子里，方向键只挪焦点；输入框／按钮里的方向键归控件自己 */
-export function bindCellBrowseKeys(root: HTMLElement, nav: CellNav): () => void {
+export function bindCellBrowseKeys(root: HTMLElement, nav: CellBrowseNav): () => void {
   const handler = (e: KeyboardEvent): void => {
     if (e.isComposing) return
     const target = e.target

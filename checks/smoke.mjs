@@ -37193,6 +37193,75 @@ await check('T389 大纲表格正确性：假排序入口收起、排序就地�
   return '假排序入口收起；排序就地不重装；三级增删实时；悬空把手退场；越界列被拒'
 })
 
+/**
+ * **T391：大纲表格的方向键浏览按格子位置走。**
+ *
+ * 表头是第 0 行，空列那一格也算一格 —— 坐标不按 blockId 反查（那样会跳过空格）。
+ * 方向键只挪焦点：不打开编辑器、不写库。
+ */
+await check('T391 大纲表格方向键浏览：按列位置挪格（含空格）、只挪焦点不开编辑器', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const fx = await buildListTree(page)
+  const before = await listModel(page, fx.root)
+  await page.evaluate((rid) => window.__qua.invoke('core.view/add', { blockId: rid, kind: 'list-table' }), fx.root)
+  await page.waitForTimeout(450)
+
+  const focusAt = () =>
+    page.evaluate(() => {
+      const rows = [...document.querySelectorAll('.lt-row')]
+      const cell = document.activeElement?.closest?.('.lt-cell') ?? null
+      const row = cell?.closest('.lt-row')
+      return {
+        col: cell?.dataset.col ?? '',
+        row: row ? rows.indexOf(row) : -1,
+        empty: Boolean(cell?.classList.contains('lt-cell--empty')),
+        editors: document.querySelectorAll('.inline-editor').length,
+      }
+    })
+  const focusCell = (row, col) =>
+    page.evaluate(
+      ({ row, col }) => document.querySelectorAll('.lt-row')[row]?.querySelector(`.lt-cell[data-col="${col}"]`)?.focus(),
+      { row, col },
+    )
+
+  // 表头第 0 列 → → 第 1 列；↓ 穿过表头落到第二数据行（那一列只有一项，这里是空格）
+  await focusCell(0, 0)
+  await page.keyboard.press('ArrowRight')
+  await page.waitForTimeout(120)
+  const right = await focusAt()
+  assert(right.col === '1' && right.row === 0 && right.editors === 0, `表头横移按列位置：${JSON.stringify(right)}`)
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(120)
+  const empty = await focusAt()
+  assert(
+    empty.col === '1' && empty.row === 2 && empty.empty && empty.editors === 0,
+    `空格也是一格，↓ 要落得上：${JSON.stringify(empty)}`,
+  )
+
+  // 空格左右都有格：→ 到第三列、← 回空格、↑ 回第一数据行
+  await page.keyboard.press('ArrowRight')
+  await page.waitForTimeout(100)
+  const last = await focusAt()
+  assert(last.col === '2' && !last.empty, `→ 跨过空格到第三列：${JSON.stringify(last)}`)
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(100)
+  const back = await focusAt()
+  assert(back.row === 1 && back.col === '1' && !back.empty, `←/↑ 回到上一行同列：${JSON.stringify(back)}`)
+
+  const after = await listModel(page, fx.root)
+  assert(
+    JSON.stringify(after.children) === JSON.stringify(before.children) &&
+      JSON.stringify(after.rows.map((r) => r.kids)) === JSON.stringify(before.rows.map((r) => r.kids)),
+    `浏览不写库：${JSON.stringify({ before: before.rows.map((r) => r.kids), after: after.rows.map((r) => r.kids) })}`,
+  )
+
+  await ctx.close()
+  return '表头/数据行/空格都按列位置挪格；只挪焦点不开编辑器、不写库'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
