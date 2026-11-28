@@ -40,6 +40,8 @@ export interface AssetsDeps {
   turnBlankIntoImageBlock: (blockId: string, hash: string) => boolean
   /** 显式「插入图片块」：空白行原地变身，有字则在下面新建（返回新块 id） */
   insertImageBlockAfter: (blockId: string, hash: string) => string | null
+  /** **一次粘贴／一次选择里的所有图片，共用一笔撤销**（⌘Z 回到按下之前） */
+  runGroup: <T>(fn: () => T) => T
 }
 
 export function setupAssets(deps: AssetsDeps) {
@@ -73,33 +75,60 @@ export function setupAssets(deps: AssetsDeps) {
     }
   }
 
-  async function insertAssetBlob(
-    blob: Blob,
-    label: string,
+  /**
+   * **一次粘贴里的所有图片**：首张按落点放（空行变身／否则行内），其余接在后面。
+   *
+   * 为什么是复数：剪贴板里常常是几张图。从前只取 `files[0]`，其余静默丢掉——
+   * 没有报错、没有提示，用户只看到「少了两张」。
+   *
+   * 整批**一笔撤销**（`runGroup`）：用户按的是一次粘贴，⌘Z 该回到按下之前，
+   * 而不是先撤最后一张、再撤倒数第二张。
+   */
+  async function insertAssetBlobs(
+    files: File[],
     point?: { blockId: string; offset: number },
   ): Promise<boolean> {
+    if (files.length === 0) return false
     const where = point ?? deps.getEd().insert.caretPoint()
     if (!where) {
       deps.toast(t('ui.asset.needCaret'), 'warn')
       return false
     }
-    const meta = await putAssetBlob(blob)
-    if (!meta) return false
-    /**
-     * **空行 ⇒ 原地变图片块**：空行只表示「这里可以放一块」，贴一张图正是最直白的
-     * 「放一块」；有字的行仍插行内原子（图在句子里，不掉进第二个块）。
-     *
-     * 先判这一条再插 run：两个落点写在不同的事务里，顺序反了会先留一枚原子再变身。
-     */
-    if (deps.turnBlankIntoImageBlock(where.blockId, meta.hash)) return true
-    // 尺寸不进 run：它是那份字节的属性，从索引里读（见 `AssetRun`）
-    const runId = deps.getEd().insert.insertAssetAt(where.blockId, where.offset, meta.hash, { label })
-    if (!runId) {
-      // 块在入库期间被删 / 光标越界：字节已经落库（孤儿，无害），引用不落
-      deps.toast(t('ui.asset.caretGone'), 'warn')
-      return false
+    // 先把字节全部入库（任何一张失败都只是少一张，不影响其它）
+    const metas: { hash: string; label: string }[] = []
+    for (const f of files) {
+      const meta = await putAssetBlob(f)
+      if (meta) metas.push({ hash: meta.hash, label: f.name || t('ui.asset.pastedName') })
     }
-    return true
+    if (metas.length === 0) return false
+    let placed = 0
+    deps.runGroup(() => {
+      const first = metas[0]!
+      /**
+       * **空行 ⇒ 原地变图片块**：空行只表示「这里可以放一块」，贴一张图正是最直白的
+       * 「放一块」；有字的行仍插行内原子（图在句子里，不掉进第二个块）。
+       */
+      if (deps.turnBlankIntoImageBlock(where.blockId, first.hash)) {
+        placed = 1
+        let tail = where.blockId
+        for (const m of metas.slice(1)) {
+          const id = deps.insertImageBlockAfter(tail, m.hash)
+          if (!id) break
+          tail = id
+          placed++
+        }
+        return
+      }
+      // 有字的行：全部当行内原子，依次插在同一行（偏移递增）
+      let off = where.offset
+      for (const m of metas) {
+        if (deps.getEd().insert.insertAssetAt(where.blockId, off, m.hash, { label: m.label }) === null) break
+        off += 1
+        placed++
+      }
+    })
+    if (placed < metas.length) deps.toast(t('ui.asset.caretGone'), 'warn')
+    return placed > 0
   }
 
   /**
@@ -225,5 +254,5 @@ export function setupAssets(deps: AssetsDeps) {
     deps.scheduleBadge()
   })
 
-  return { putAssetBlob, insertAssetBlob, pickAssetValue, pickImageViaFileInput, pickImageBlock, openExternalUrl }
+  return { putAssetBlob, insertAssetBlobs, pickAssetValue, pickImageViaFileInput, pickImageBlock, openExternalUrl }
 }

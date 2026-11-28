@@ -10,7 +10,7 @@
  */
 import type { Block } from '../model/model.ts'
 import { blockTypeOf, hasList, hasLiveChildren, isPropDefBlock, isQueryBlock } from '../model/model.ts'
-import { canConvertBlockType, CODE_TYPE, typeDeclOf } from '../model/types.ts'
+import { ASSET_TYPE, canConvertBlockType, CODE_TYPE, typeDeclOf } from '../model/types.ts'
 import type { CtxKeys } from '../model/undo.ts'
 import { isJournal, journalDate, todayISO } from './journal.ts'
 import { isEmbedBlock } from '../views/embed.ts'
@@ -74,5 +74,7 @@ export function blockMenuCtxOf(
     blockCanConvertType: canConvertBlockType(b),
     /** 代码块才有语言一格：菜单不给别的类型挂一个点不动的语言入口 */
     blockIsCode: blockTypeOf(b) === CODE_TYPE,
+    /** 图片块才有尺寸/对齐：这两个值只对它有读者（换走骨架会清掉） */
+    blockIsImage: blockTypeOf(b) === ASSET_TYPE,
   }
 }

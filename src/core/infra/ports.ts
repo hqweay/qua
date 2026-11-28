@@ -377,6 +377,13 @@ export interface App {
    */
   insertImageBlock(blockId?: string): void
   /**
+   * **图片块的显示宽度**（占文本列的比例，`1` ＝ 铺满）：拖把手松手时写一次。
+   * 只写这一块的 `_w`——同一张图两处露面可以不同大小。
+   */
+  setAssetWidth(blockId: string, width: number): boolean
+  /** **图片块的对齐**（`l`／`c`／`r`）：只在窄于铺满时看得出来，缺键＝左 */
+  setAssetAlign(blockId: string, align: 'l' | 'c' | 'r'): boolean
+  /**
    * **给 `asset` 属性值选一份本地资源**：只入库，把内容 hash 交给回调写值。
    *
    * 与 `pickImage` 的分界只有一条：那条路最终往正文插 `AssetRun`（要先有光标落点），
@@ -386,15 +393,19 @@ export interface App {
    */
   pickAssetValue(onPick: (hash: string) => void): void
   /**
-   * 把一份字节入库并按**捕获到的落点**插一枚资产 run。
+   * 把**一次粘贴里的所有图片**入库，并按**捕获到的落点**放下。
    *
-   * `point` 是用户按下那一刻的光标位置：入库期间光标会动、块甚至会被删，
-   * 所以不能「插到当前光标」——那会把图插到用户后来移到的地方。
-   * 省略 `point` ⇒ 现取当前光标（粘贴路径在事件里已经先捕获，正常都会传）。
+   * 为什么收复数：剪贴板里常常是几张图（截图列表、Finder 多选）。从前只取第一张，
+   * 其余静默丢掉——用户看不到任何报错，只看到「少了两张」。
    *
-   * @returns 真的插入了才 `true`；块没了／越界／字节不合法 ⇒ `false`（一个字节都不写）
+   * 落点规则与单张一致：目标行是**空行** ⇒ 首张把它变成图片块、其余依次在下新建；
+   * 否则全部作为行内原子插进这一行。
+   *
+   * `point` 是用户按下那一刻的光标位置（入库期间光标会动，不能等回来再取）。
+   *
+   * @returns 至少放下了一张才 `true`；块没了／全部不合法 ⇒ `false`（一个字节都不写）
    */
-  insertAssetBlob(blob: Blob, label: string, point?: { blockId: string; offset: number }): Promise<boolean>
+  insertAssetBlobs(files: File[], point?: { blockId: string; offset: number }): Promise<boolean>
   /**
    * **打标签**＝给当前块加一格分类（`props._tags`；`ensureTag` 找不到标签块就先建）。
    *

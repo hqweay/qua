@@ -78,6 +78,7 @@ export const EN4 = {
   'ui.asset.blockMissing': 'Image missing (no bytes for this asset)',
   'ui.asset.blockUnavailable': 'Asset store unavailable — the image cannot be shown',
   'ui.asset.blockNoHash': 'This block points at no asset',
+  'ui.asset.resizeHint': 'Drag to resize (double-click for full width)',
   'ui.block.foldLine': 'Collapse / expand child blocks (click)',
   'cmd.editor.toggle-children-collapse': 'Collapse / expand child blocks',
   'ui.block.focusHint': 'Click to focus this block · Shift+click to open in the right pane · ⌘/Ctrl+click to open in a new tab · ⌘/Ctrl+Shift+click to open in a new tab in wide mode · ⌥+click to view properties · Drag to move · Right-click to open the menu',

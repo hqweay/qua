@@ -239,6 +239,15 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-block', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-structure', order: 48, args: { type: 'paragraph', reuseBlank: false }, layer: 'core', label: t('menu.label.insertBelow') },
   { command: 'core.editor/insert-block-before', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-structure', order: 49, args: { reuseBlank: false }, layer: 'core', label: t('menu.label.insertAbove') },
   { submenu: 'blockKind/', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'block/2-structure', order: 13, layer: 'core', label: t('menu.label.turnInto'), actsOn: 'block' },
+  /** 图片块才有尺寸/对齐：拖把手是主路径，菜单给「对不准」的那几档 */
+  { submenu: 'blockImage/', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'block/2-structure', order: 14, layer: 'core', label: t('menu.label.imageSize'), actsOn: 'block' },
+  { command: 'core.block/set-asset-width', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/1', order: 10, layer: 'core', args: { width: 1 }, label: t('menu.label.imageFull'), actsOn: 'block' },
+  { command: 'core.block/set-asset-width', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/1', order: 20, layer: 'core', args: { width: 0.75 }, label: t('menu.label.imageW75'), actsOn: 'block' },
+  { command: 'core.block/set-asset-width', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/1', order: 30, layer: 'core', args: { width: 0.5 }, label: t('menu.label.imageW50'), actsOn: 'block' },
+  { command: 'core.block/set-asset-width', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/1', order: 40, layer: 'core', args: { width: 0.25 }, label: t('menu.label.imageW25'), actsOn: 'block' },
+  { command: 'core.block/set-asset-align', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/2', order: 10, layer: 'core', args: { align: 'l' }, label: t('menu.label.alignLeft'), actsOn: 'block' },
+  { command: 'core.block/set-asset-align', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/2', order: 20, layer: 'core', args: { align: 'c' }, label: t('menu.label.alignCenter'), actsOn: 'block' },
+  { command: 'core.block/set-asset-align', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/2', order: 30, layer: 'core', args: { align: 'r' }, label: t('menu.label.alignRight'), actsOn: 'block' },
   { command: 'core.editor/indent-block', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-structure', order: 50, layer: 'core' },
   { command: 'core.editor/outdent-block', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-structure', order: 60, layer: 'core' },
   /**

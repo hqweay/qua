@@ -451,7 +451,7 @@ export interface ViewEvents {
    *
    * ⚠️ 未接 ⇒ 粘贴图片**什么都不做**，不退化成「把图当文本贴」——后者是另一种静默失败。
    */
-  onPasteImage?: (file: File, point: { blockId: string; offset: number } | null) => Promise<void>
+  onPasteImage?: (files: File[], point: { blockId: string; offset: number } | null) => Promise<void>
   /**
    * **复制报告**：`ids` 是这次复制涉及的块，`text` 是剪贴板里那段纯文本。
    * 「粘贴为…」用它把「刚才复制的是哪一块」找回来（自定义剪贴板 MIME 在 Chromium 不可靠）。
@@ -3729,9 +3729,9 @@ export class BlockEditor {
       copySelectionText: () => this.copySelectionText(),
       annoHitAt: (x, y) => this.annoHitAt(x, y),
       onAnnoMenu: (hit, rect) => this.events.annoMenu?.(hit, rect),
-      onPasteImage: async (file, point) => {
+      onPasteImage: async (files, point) => {
         this.commitLeavingLine()
-        await this.events.onPasteImage?.(file, point)
+        await this.events.onPasteImage?.(files, point)
       },
       onDropFilesRejected: () => this.events.onDropFilesRejected?.(),
       acceptDrag: (id) => {

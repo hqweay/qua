@@ -8,16 +8,40 @@
  * 为什么这里没有编辑器：图片没有可编辑的身体。编辑的是**行**（说明）与它的尺寸/对齐
  * （属性），身体只是一次渲染 —— 与代码块不同，不需要 CM6 岛、不需要回收表。
  *
+ * ## 宽度与对齐
+ *
+ * 宽度是**占文本列的比例**（`_w`，缺键＝铺满），住块上不住资产：同一张图两处露面
+ * 可以不同大小（资产的 w/h 说的是字节本身的像素尺寸）。
+ * 拖右边缘那颗把手改宽度：拖的过程只改内联样式（不写库、不进撤销栈），
+ * 松手才写一次 —— 否则一次拖拽会攒出几十格撤销。
+ *
  * ⚠️ 宽高按索引里的像素尺寸先占位（`aspect-ratio` 由 width/height 属性推出）：
  *    字节还没解码时行高不塌，虚拟化的离屏量也量得准。
  */
 import { t } from '../../core/infra/msg.ts'
-import { assetOf, plainText, type Block } from '../../core/index.ts'
+import {
+  MIN_ASSET_WIDTH,
+  assetAlignOf,
+  assetOf,
+  assetWidthOf,
+  plainText,
+  type Block,
+} from '../../core/index.ts'
 import { assetViewOf, markAssetMissing } from '../asset-views.ts'
 import { createIcon } from '../icons.ts'
 
-export function drawAssetBody(b: Block, into: HTMLElement): void {
+export interface AssetBodyHooks {
+  /**
+   * 拖拽结束：把新宽度交回装配层写库（比例，`(0,1]`；`1` ＝ 铺满）。
+   * 不接 ⇒ 不画把手（静态投影里没有可拖的东西）。
+   */
+  onResize?: (w: number) => void
+}
+
+export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks = {}): void {
   into.textContent = ''
+  const w = assetWidthOf(b)
+  into.style.setProperty('--asset-w', String(w))
   const hash = assetOf(b)
   if (hash === '') {
     into.appendChild(placeholder('image-off', t('ui.asset.blockNoHash')))
@@ -38,6 +62,14 @@ export function drawAssetBody(b: Block, into: HTMLElement): void {
     into.appendChild(placeholder(view.state === 'ready' ? 'file' : 'image-off', text))
     return
   }
+  const fig = document.createElement('span')
+  fig.className = 'asset-figure'
+  fig.dataset.assetAlign = assetAlignOf(b)
+  /**
+   * 上界＝**这张图的像素宽**：默认铺满列宽，但不把小图拉大（放大 64px 图标只会更模糊）。
+   * 拖窄时按比例缩（`--asset-w` 在宿主上，figure 用百分比读它）。
+   */
+  if (view.w !== undefined) fig.style.maxWidth = `${view.w}px`
   const img = document.createElement('img')
   img.className = 'asset-block-img'
   img.src = view.url
@@ -58,7 +90,74 @@ export function drawAssetBody(b: Block, into: HTMLElement): void {
    * 否则同一次失败会被画两遍。
    */
   img.addEventListener('error', () => markAssetMissing(hash), { once: true })
-  into.appendChild(img)
+  fig.appendChild(img)
+  if (hooks.onResize) {
+    // 拖不过这张图自己的像素宽：再宽也只是把一个分数写进库，屏幕上什么都不变
+    const cap = view.w !== undefined ? view.w : Infinity
+    fig.appendChild(resizeGrip(into, w, cap, hooks.onResize))
+  }
+  into.appendChild(fig)
+}
+
+/**
+ * 右边缘那颗拖拽把手。
+ *
+ * 为什么指针事件挂在把手上、移动监听到 `window`：拖出图外还要继续跟手，
+ * 只挂在把手上会因为指针离开而断。`pointercancel` 与 `pointerup` 同一收口
+ * （拖到窗口外松手不该留下一个只改了样式的半成品）。
+ */
+function resizeGrip(
+  host: HTMLElement,
+  startW: number,
+  naturalW: number,
+  onResize: (w: number) => void,
+): HTMLElement {
+  const grip = document.createElement('span')
+  grip.className = 'asset-resize'
+  grip.dataset.assetResize = ''
+  grip.contentEditable = 'false'
+  grip.dataset.tip = t('ui.asset.resizeHint')
+  grip.setAttribute('aria-label', t('ui.asset.resizeHint'))
+
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    /**
+     * 文本列宽＝**宿主**的宽（宿主恒为整列；图的宽是列宽 × `--asset-w`）。
+     * 上界＝图的像素宽 ÷ 列宽：拖到自然尺寸为止，再拖也不写一个看不见的分数。
+     */
+    const col = host.getBoundingClientRect().width
+    if (col <= 0) return
+    const maxW = Math.min(1, naturalW / col)
+    const startX = e.clientX
+    let next = startW
+    const move = (ev: PointerEvent): void => {
+      next = Math.min(maxW, Math.max(MIN_ASSET_WIDTH, startW + (ev.clientX - startX) / col))
+      host.style.setProperty('--asset-w', String(next))
+    }
+    const finish = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', finish)
+      // 回到「库里那个值」：比例没变时不留一个只改了样式的偏差
+      if (Math.abs(next - startW) < 0.005) host.style.setProperty('--asset-w', String(startW))
+      else onResize(next)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
+  })
+  /** 双击把手＝铺满（拖到最宽也行，但不用对准） */
+  grip.addEventListener('dblclick', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (Math.abs(startW - 1) > 0.005) onResize(1)
+  })
+  // 把手是 chrome：按下不该把光标送进正文，也不该起拖块
+  grip.addEventListener('pointerup', (e) => e.stopPropagation())
+  grip.addEventListener('click', (e) => e.stopPropagation())
+  return grip
 }
 
 function placeholder(icon: 'image-off' | 'file', text: string): HTMLElement {

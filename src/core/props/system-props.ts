@@ -26,7 +26,9 @@
 import {
   ACTIVE_VIEW_PROP,
   ALIASES_PROP,
+  ASSET_ALIGN_PROP,
   ASSET_PROP,
+  ASSET_W_PROP,
   CALLOUT_PROP,
   CALLOUT_TYPES_PROP,
   CODE_TEXT_PROP,
@@ -43,7 +45,7 @@ import {
   VIEWS_PROP,
 } from '../model/model.ts'
 import { isAliasesValue } from '../identity/alias.ts'
-import { isAssetSlotValue, isCodeTextValue, isColorValue, isDisplayValue, isIconValue, isListsValue } from '../model/model.ts'
+import { isAssetAlignValue, isAssetSlotValue, isAssetWidthValue, isCodeTextValue, isColorValue, isDisplayValue, isIconValue, isListsValue } from '../model/model.ts'
 import { TAGS_PROP, isTagRefList } from '../identity/tags.ts'
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
 import { ANNOTATES_PROP, isAnnotatesPairs } from '../relations/annotates.ts'
@@ -105,6 +107,9 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [CODE_TEXT_PROP]: isCodeTextValue,
   // 图片块的身体：资产 hash（非空字符串）。字节在资产库，这里只有地址
   [ASSET_PROP]: isAssetSlotValue,
+  // 图片块的显示：宽度比例（0,1] 与对齐（l/c/r）——只影响这一块，不动资产
+  [ASSET_W_PROP]: isAssetWidthValue,
+  [ASSET_ALIGN_PROP]: isAssetAlignValue,
   [ICON_PROP]: isIconValue,
   [COLOR_PROP]: isColorValue, // 身份色：色板封闭集（identity/faces.ts 的链只认封闭集内的值）
   _date: isJournalDate,

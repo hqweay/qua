@@ -96,6 +96,8 @@ export const EN1 = {
   'cmd.block.as-page': 'Mark as page',
   'cmd.block.set-type': 'Set block type',
   'cmd.block.set-lang': 'Set code language',
+  'cmd.block.setAssetWidth': 'Set image width',
+  'cmd.block.setAssetAlign': 'Set image alignment',
   'cmd.block.set-callout': 'Set callout type',
   'cmd.callout.add-type': 'New callout type',
   'cmd.callout.rename-type': 'Rename callout type',

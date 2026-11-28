@@ -1187,6 +1187,8 @@ const {
   convertToQuote,
   removeBlockRole,
   applyBlockType,
+  setAssetWidth,
+  setAssetAlign,
   refLabelOf,
   propsLineModeOf,
   managePendingOpenOf,
@@ -1229,6 +1231,8 @@ const assets = setupAssets({
   turnBlankIntoImageBlock: (blockId, hash) => ed.insert.turnBlankIntoAssetBlock(blockId, hash),
   /** 显式「插入图片块」：空行原地变身，有字则在下面新建一块 */
   insertImageBlockAfter: (blockId, hash) => ed.insert.insertAssetBlockAfter(blockId, hash),
+  /** 一次粘贴里的几张图共用一个撤销条目 */
+  runGroup: <T,>(fn: () => T): T => app.runGroup(fn),
 })
 
 
@@ -1972,7 +1976,7 @@ const app: App = {
   /** 插入**图片块**（图独占一块）：与 `pickImage` 共用校验与入库，落点不同 */
   insertImageBlock: (blockId) => assets.pickImageBlock(blockId),
   pickAssetValue: (onPick) => assets.pickAssetValue(onPick),
-  insertAssetBlob: (blob, label, point) => assets.insertAssetBlob(blob, label, point),
+  insertAssetBlobs: (files, point) => assets.insertAssetBlobs(files, point),
 
   /**
    * **打开外链**：协议白名单一过，就把地址交给壳。
@@ -1994,6 +1998,8 @@ const app: App = {
   /** 按名字落页（同名地址复用）：新建页候选的新建行与搜索面的「创建」同一条判据 */
   openOrCreatePage: (name) => openOrCreatePage(name),
   setBlockType: (blockId, typeId, lang) => applyBlockType(blockId, typeId, lang),
+  setAssetWidth: (blockId, width) => setAssetWidth(blockId, width),
+  setAssetAlign: (blockId, align) => setAssetAlign(blockId, align),
   setCalloutVariant: (blockId, variant) => setCalloutVariant(blockId, variant),
   convertToQuote: (blockId, variant) => convertToQuote(blockId, variant),
   /** 复制一块到它自己后面；正文里沿用编辑器（落点结构判据），记录面走库级插入。 */

@@ -5,12 +5,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  ASSET_ALIGN_PROP,
   ASSET_PROP,
   ASSET_TYPE,
+  ASSET_W_PROP,
   CODE_TEXT_PROP,
   CODE_TYPE,
   LANG_PROP,
+  assetAlignOf,
   assetOf,
+  assetWidthOf,
   blockLabel,
   codeTextOf,
   QUOTE_TYPE,
@@ -105,4 +109,26 @@ test('图片块：身体是资产 hash（`_asset`），行是说明；换走骨�
   assert.equal(prop(plain, ASSET_PROP), undefined, '换回普通骨架清掉资产指针（留着就是没人读的旧解释）')
   // 两侧都没 hash 时读口径是空串，调用点不用各自判 undefined
   assert.equal(assetOf(mkBlock('')), '')
+})
+
+test('图片块：宽度是占文本列的比例（缺键＝铺满），对齐缺键＝左；换走骨架两个槽都清', () => {
+  const HASH = 'b'.repeat(64)
+  const img = mkBlock('图', { props: { _type: ASSET_TYPE, [ASSET_PROP]: HASH } })
+  // 缺键：铺满 + 左 —— 读路径给默认值，写路径不落「说了等于没说」的值
+  assert.equal(assetWidthOf(img), 1)
+  assert.equal(assetAlignOf(img), 'l')
+  assert.equal(systemPropViolation(ASSET_W_PROP, 0.5), null)
+  assert.equal(systemPropViolation(ASSET_W_PROP, 1), null, '1 ＝ 铺满，合法（只是写侧不落）')
+  assert.equal(systemPropViolation(ASSET_W_PROP, 0), 'invalid value for system prop "_w"', '宽度不会是 0')
+  assert.equal(systemPropViolation(ASSET_W_PROP, 1.5), 'invalid value for system prop "_w"', '不会超过列宽')
+  assert.equal(systemPropViolation(ASSET_W_PROP, Number.NaN), 'invalid value for system prop "_w"')
+  assert.equal(systemPropViolation(ASSET_ALIGN_PROP, 'c'), null)
+  assert.equal(systemPropViolation(ASSET_ALIGN_PROP, 'x'), 'invalid value for system prop "_align"')
+  const narrowed = { ...img, props: { ...img.props, [ASSET_W_PROP]: 0.5, [ASSET_ALIGN_PROP]: 'r' } }
+  assert.equal(assetWidthOf(narrowed), 0.5)
+  assert.equal(assetAlignOf(narrowed), 'r')
+  const back = { ...narrowed, props: { ...narrowed.props } }
+  assert.equal(setBlockType(back, 'outline'), true)
+  assert.equal(prop(back, ASSET_W_PROP), undefined, '换走骨架：宽度没有读者了')
+  assert.equal(prop(back, ASSET_ALIGN_PROP), undefined, '换走骨架：对齐同理')
 })

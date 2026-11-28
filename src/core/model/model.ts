@@ -193,6 +193,52 @@ export function assetOf(b: Block): string {
 }
 
 /**
+ * **图片块的显示宽度**（`_w`）：占文本列宽的比例，`0 < w ≤ 1`；缺键＝铺满。
+ *
+ * 为什么是比例不是像素：列宽随窗口与槽宽变，存像素在换屏之后要么太小要么溢出；
+ * 比例是「占多宽」这件事唯一稳定的说法（与 `--ui-*` 的长度 token 同一个思路）。
+ * ⚠️ 它只影响**这一块**：同一张图两处露面可以不同宽度（资产的 w/h 说的是字节本身）。
+ */
+export const ASSET_W_PROP = '_w' as const
+
+/** `_w` 的形状判据：`(0, 1]` 的有限数；`1` 与缺键等价（写侧不落它） */
+export function isAssetWidthValue(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1
+}
+
+/**
+ * 图片块宽度比例的**下限**（拖拽与写侧共用这一份）：
+ * 再窄下去图就读不出内容了——不是随手拍的 UI 数，是「还看得见」的下限。
+ */
+export const MIN_ASSET_WIDTH = 0.1
+
+/** 图片块的显示宽度比例：缺键＝1（铺满文本列） */
+export function assetWidthOf(b: Block): number {
+  const v = prop<number>(b, ASSET_W_PROP)
+  return isAssetWidthValue(v) ? v : 1
+}
+
+/**
+ * **图片块的对齐**（`_align`）：`l`／`c`／`r`，缺键＝左。
+ *
+ * 只在宽度小于铺满时看得出来——铺满时三种对齐画出来是同一张图，
+ * 所以它是「窄了以后往哪靠」，不是「这块的对齐属性」。
+ */
+export const ASSET_ALIGN_PROP = '_align' as const
+
+export type AssetAlign = 'l' | 'c' | 'r'
+
+export function isAssetAlignValue(v: unknown): boolean {
+  return v === 'l' || v === 'c' || v === 'r'
+}
+
+/** 图片块的对齐：缺键＝左 */
+export function assetAlignOf(b: Block): AssetAlign {
+  const v = prop<string>(b, ASSET_ALIGN_PROP)
+  return v === 'c' || v === 'r' ? v : 'l'
+}
+
+/**
  * **视图配置**（`ViewConfig[]`，见 `core/view.ts`）：
  * 「这一块怎么看」——列、序、行高、分组、封面。
  *
@@ -320,6 +366,9 @@ export type SystemPropId =
   | typeof CODE_TEXT_PROP
   // 图片块的身体：指向的资产 hash（字节在资产库，正文里只有地址）
   | typeof ASSET_PROP
+  // 图片块的显示：宽度比例与对齐（同一张图两处露面可以不同）
+  | typeof ASSET_W_PROP
+  | typeof ASSET_ALIGN_PROP
   | typeof ICON_PROP
   | typeof COLOR_PROP
   | '_date'

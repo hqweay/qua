@@ -10,7 +10,13 @@
  * `getEd`/`getMainEd`/三个 app 委托同为闭包——运行期才会调。
  */
 import {
+  ASSET_ALIGN_PROP,
   ASSET_TYPE,
+  ASSET_W_PROP,
+  MIN_ASSET_WIDTH,
+  assetAlignOf,
+  assetWidthOf,
+  type AssetAlign,
   CALLOUT_PROP,
   mkBlock,
   descendants,
@@ -296,6 +302,44 @@ function removeBlockRole(blockId: string, role: 'page' | 'tag'): boolean {
 }
 
 /**
+ * **图片块的显示宽度**（`_w`）：拖把手松手时写一次，或由「铺满」恢复。
+ *
+ * `≥ 0.99` 当作铺满 ⇒ **摘键**（缺键＝铺满）：不落一个「说了等于没说」的值，
+ * 与「换语言选纯文本＝摘 `_lang`」同一条口径。步进取整到千分位，
+ * 免得一次拖拽写出 0.7319999999 这种噪声值。
+ */
+function setAssetWidth(blockId: string, w: number): boolean {
+  const b = findInForest(ws.blocks, blockId)
+  if (!b || blockTypeOf(b) !== ASSET_TYPE) return false
+  if (!Number.isFinite(w)) return false
+  const next = Math.min(1, Math.max(MIN_ASSET_WIDTH, w))
+  if (Math.abs(next - assetWidthOf(b)) < 0.005) return false
+  writeProps(blockId, () => {
+    const props = { ...(b.props ?? {}) }
+    if (next >= 0.99) delete props[ASSET_W_PROP]
+    else props[ASSET_W_PROP] = Math.round(next * 1000) / 1000
+    if (Object.keys(props).length === 0) delete b.props
+    else b.props = props
+  })
+  return true
+}
+
+/** **图片块的对齐**（`_align`）：只在窄于铺满时看得出来，所以缺键＝左、不落 `l` */
+function setAssetAlign(blockId: string, align: AssetAlign): boolean {
+  const b = findInForest(ws.blocks, blockId)
+  if (!b || blockTypeOf(b) !== ASSET_TYPE) return false
+  if (assetAlignOf(b) === align) return false
+  writeProps(blockId, () => {
+    const props = { ...(b.props ?? {}) }
+    if (align === 'l') delete props[ASSET_ALIGN_PROP]
+    else props[ASSET_ALIGN_PROP] = align
+    if (Object.keys(props).length === 0) delete b.props
+    else b.props = props
+  })
+  return true
+}
+
+/**
  * 写块的类型（`_type`）。
  *
  * 一次属性写入就够：类型值住在块的属性袋里，撤销、落盘、重画都走同一条路。
@@ -475,6 +519,8 @@ const openPropsLineMenu = (blockId: string, anchor: DOMRect): void => {
     setCalloutVariant,
     removeBlockRole,
     applyBlockType,
+    setAssetWidth,
+    setAssetAlign,
     convertToQuote,
     refLabelOf,
     propsLineModeOf,

@@ -71,6 +71,20 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     if (!id || !lang) return false
     return app.setBlockType(id, CODE_TYPE, lang === 'plain' ? undefined : lang)
   },
+  /** 图片块的显示宽度（比例，`1`＝铺满）：拖把手松手写一次，块菜单也有几档 */
+  'core.block/set-asset-width': (a, app) => {
+    const id = S(a.blockId) || curBlock(app)
+    const w = typeof a.width === 'number' ? a.width : Number(S(a.width, ''))
+    if (!id || !Number.isFinite(w)) return false
+    return app.setAssetWidth(id, w)
+  },
+  /** 图片块的对齐（`l`／`c`／`r`）：只在窄于铺满时看得出来 */
+  'core.block/set-asset-align': (a, app) => {
+    const id = S(a.blockId) || curBlock(app)
+    const align = S(a.align, '')
+    if (!id || (align !== 'l' && align !== 'c' && align !== 'r')) return false
+    return app.setAssetAlign(id, align)
+  },
   /**
    * **块级标签的两个入口**（属性面板用）。
    *

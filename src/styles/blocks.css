@@ -4141,6 +4141,8 @@ button.blk-auto-chip {
 }
 .blk[data-asset='1'] > .blk-asset-body {
   flex: 0 0 auto;
+  /** 宿主永远是**整列**宽：占多宽是图的属性（`--asset-w` 在下面的 figure 上生效），
+   *  宿主缩了就没法把图往右/居中放（对齐要有余量才看得出来）。 */
   width: calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
   margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
   min-width: 0;
@@ -4149,11 +4151,61 @@ button.blk-auto-chip {
 .blk-asset-body[data-folded='1'] {
   display: none;
 }
+/**
+ * 图与把手共一个定位盒：宽度＝文本列的 `--asset-w`（缺键＝铺满）。
+ * 比例住块上（`_w`），不是像素：换屏/换槽宽之后「占多宽」这个意图不该变。
+ * ⚠️ 上界是**这张图的像素宽**（行内 `max-width`）：不把小图拉大——
+ *    放大一张 64px 图标只会得到一团模糊，而不是「大图」。
+ */
+.asset-figure {
+  position: relative;
+  display: block;
+  width: calc(100% * var(--asset-w, 1));
+  max-width: 100%;
+}
+/* 窄于铺满时才看得出对齐：三档就是 `margin-inline` 的三种分法 */
+.asset-figure[data-asset-align='c'] {
+  margin-inline: auto;
+}
+.asset-figure[data-asset-align='r'] {
+  margin-inline-start: auto;
+  margin-inline-end: 0;
+}
 .asset-block-img {
   display: block;
-  max-width: 100%;
+  width: 100%;
   height: auto;
   border-radius: var(--ui-radius-md);
+}
+/**
+ * **拖宽度的把手**：贴右边缘的一条细带，hover 才现身（与块标同一档鼠标 chrome）。
+ * 只负责命中区，不画成一条可见的线——图自己的边就是那条线。
+ */
+.asset-resize {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  width: 10px;
+  height: 44px;
+  transform: translate(50%, -50%);
+  cursor: ew-resize;
+  opacity: 0;
+  transition: opacity var(--ui-dur-1) ease;
+}
+.asset-figure:hover > .asset-resize,
+.asset-resize:focus-visible {
+  opacity: 1;
+}
+.asset-resize::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 4px;
+  height: 24px;
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-bg-hover);
+  box-shadow: 0 0 0 1px var(--ui-border-subtle);
 }
 /*
  * 两种失败态的占位：`missing`（库里没有这份字节）与 `unavailable`（库打不开）

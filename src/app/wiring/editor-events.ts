@@ -621,11 +621,12 @@ function viewEvents(
       clipboard.remember({ ids: [...ids], text })
     },
     /**
-     * 粘贴图片：落点在事件里已经捕获，这里只管校验 → 入库 → 插 run。
+     * 粘贴图片：落点在事件里已经捕获，这里只管校验 → 入库 → 放下。
      * 失败一律有文案（用户刚按了粘贴，「什么都没发生」是最糟的反馈）。
+     * 一次粘贴的**每一张**都放（从前只取第一张，其余静默丢）。
      */
-    onPasteImage: async (file, point) => {
-      await getApp().insertAssetBlob(file, file.name || t('ui.asset.pastedName'), point ?? undefined)
+    onPasteImage: async (files, point) => {
+      await getApp().insertAssetBlobs(files, point ?? undefined)
     },
     /** 拖入文件：v1 不做，但必须给一句明确的话（而不是「拖进来什么都没发生」） */
     onDropFilesRejected: () => getApp().toast(t('ui.asset.dropUnsupported'), 'warn'),
@@ -642,8 +643,12 @@ function viewEvents(
     /**
      * **图片块的身体**（那张图）：没有实例、没有编辑器，所以不进缓存表；
      * 与代码块同一条门（块的真实位置与结果行都画——图不是另一台编辑器，没有递归面）。
+     * 宽度把手松手时写一次 `_w`（`≥ 0.99` 视为铺满，写侧摘键）。
      */
-    assetBody: (block, into) => drawAssetBody(block, into),
+    assetBody: (block, into) =>
+      drawAssetBody(block, into, {
+        onResize: (w) => void getRegistry().invoke('core.block/set-asset-width', { blockId: block.id, width: w }, 'menu'),
+      }),
     /**
      * **正文里的查询体**：与段尾宿主同一台 `ViewHost`，只是贴在查询块那一行下面。
      *

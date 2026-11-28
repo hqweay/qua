@@ -214,7 +214,7 @@ export interface EditorBridge {
    * `point` 由事件层**在入库之前**捕获：入库是异步的，按「入库回来时的光标」插
    * 会把图插到用户后来移到的地方。
    */
-  onPasteImage: (file: File, point: { blockId: string; offset: number } | null) => Promise<void>
+  onPasteImage: (files: File[], point: { blockId: string; offset: number } | null) => Promise<void>
   /** 复制事件报告「复制了哪几块、那段文本是什么」（给同会话的「粘贴为…」用） */
   onCopy?: (ids: readonly string[], text: string) => void
   /**
@@ -829,9 +829,12 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const files = clipboardImageFiles(e.clipboardData)
     if (files.length > 0) {
       const point = br.caretPoint()
-      const file = files[0]!
-      // 事件层只报「有这么一份字节、落在哪」，入库与插 run 是装配层的事
-      void br.onPasteImage(file, point)
+      /**
+       * 事件层只报「有这几份字节、落在哪」，入库与落点是装配层的事。
+       * ⚠️ 一次粘贴里的**每一张**都要报上去：只取第一张会让其余静默消失
+       *    （用户看不到报错，只看到「少了几张」）。
+       */
+      void br.onPasteImage(files, point)
       return
     }
     const text = e.clipboardData?.getData('text/plain') ?? ''

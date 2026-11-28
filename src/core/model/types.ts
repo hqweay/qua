@@ -14,7 +14,9 @@
  *    反过来 import 会成环（`blockTypeOf` 与 `DEFAULT_BLOCK_TYPE` 留在那里）。
  */
 import {
+  ASSET_ALIGN_PROP,
   ASSET_PROP,
+  ASSET_W_PROP,
   CALLOUT_PROP,
   DEFAULT_BLOCK_TYPE,
   blockTypeOf,
@@ -194,6 +196,11 @@ export function setBlockType(b: Block, typeId: string): boolean {
   if (typeId !== CODE_TYPE) delete props._code
   // 图片块的身体同理：换走以后那份 hash 没有落点，留着就是一份没人读的旧解释
   if (typeId !== ASSET_TYPE) delete props[ASSET_PROP]
+  // 尺寸/对齐只对图片块有意义：换走之后它们不再有读者
+  if (typeId !== ASSET_TYPE) {
+    delete props[ASSET_W_PROP]
+    delete props[ASSET_ALIGN_PROP]
+  }
   // 引述变体同理：转回正文后它只是一份没人读的旧解释
   if (typeId !== QUOTE_TYPE) delete props[CALLOUT_PROP]
   // 属性袋也不留空壳：`{}` 与「没有属性」在快照比较里是两种东西
