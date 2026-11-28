@@ -15,6 +15,7 @@ import { markDescriptors, plainText } from '../../core/model/runs.ts'
 import { ALL_COMMANDS } from '../../core/commands/index.ts'
 import { BINDINGS, keyLabel, keymapRows, referencedKeys } from '../../core/infra/bindings.ts'
 import { assetMetaOf, assetViewOf } from '../../view/asset-views.ts'
+import { clipboardImageFiles } from '../../view/clipboard-files.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { CommandDecl, PanelKind } from '../../core/infra/ports.ts'
 import { makeFieldRow, type FieldRowDeps } from '../block-ui/properties.ts'
@@ -409,6 +410,8 @@ export interface AssetSourceDeps {
   hasValue: boolean
   pick?: (onPick: (hash: string) => void) => void
   onAdd: (ref: string) => void
+  /** 弹窗里直接粘贴/拖入的图片（值控件做单值/多值裁量） */
+  onFiles?: (files: File[]) => void
   close: () => void
 }
 
@@ -472,6 +475,38 @@ export function renderAssetSource(host: HTMLElement, deps: AssetSourceDeps): voi
   hint.className = 'popover-note'
   hint.textContent = t('ui.props.assetSourceHint')
   host.append(form, hint, error)
+  /**
+   * 弹窗里也接图片粘贴/拖入：用户点开「上传图片」后最自然的动作仍是 ⌘V；
+   * 链接输入框只接文本，图片走同一条入库路径，弹窗随即收起。
+   */
+  if (deps.onFiles) {
+    const onFiles = deps.onFiles
+    host.addEventListener('paste', (e) => {
+      const files = clipboardImageFiles(e.clipboardData)
+      if (files.length === 0) return
+      e.preventDefault()
+      e.stopPropagation()
+      deps.close()
+      onFiles(files)
+    })
+    host.addEventListener('dragover', (e) => {
+      if (!Array.from(e.dataTransfer?.types ?? []).includes('Files')) return
+      e.preventDefault()
+      e.stopPropagation()
+      host.dataset.drop = '1'
+    })
+    host.addEventListener('dragleave', () => delete host.dataset.drop)
+    host.addEventListener('drop', (e) => {
+      if (!Array.from(e.dataTransfer?.types ?? []).includes('Files')) return
+      e.preventDefault()
+      e.stopPropagation()
+      delete host.dataset.drop
+      const files = Array.from(e.dataTransfer?.files ?? [])
+      if (files.length === 0) return
+      deps.close()
+      onFiles(files)
+    })
+  }
   queueMicrotask(() => {
     if (!input.isConnected) return
     input.focus()

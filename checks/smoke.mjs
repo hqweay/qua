@@ -32196,6 +32196,7 @@ await check('T312c 表格资产格：读态只有缩略图/上传位；来源弹
       inputHidden: nowInput?.hidden ?? false,
       promptHidden: now?.querySelector('[data-asset-empty]')?.hidden ?? false,
       pickHidden: now?.querySelector('.prop-asset-pick')?.hidden ?? true,
+      thumbOpen: now?.querySelector('[data-asset-ref]')?.getAttribute('data-asset-open') ?? '',
       cellText: now?.innerText ?? '',
       focusInCell: Boolean(now && document.activeElement instanceof HTMLElement && now.contains(document.activeElement)),
     }
@@ -32220,6 +32221,7 @@ await check('T312c 表格资产格：读态只有缩略图/上传位；来源弹
   assert(/^[0-9a-f]{64}$/.test(pasted.value ?? ''), '粘贴应把内容 hash 写进这一格：' + JSON.stringify(pasted))
   assert(pasted.ref === pasted.value, '这一格要立刻画出刚贴的图，不等失焦/重画：' + JSON.stringify(pasted))
   assert(pasted.preview, '缩略图容器应当场出现：' + JSON.stringify(pasted))
+  assert(pasted.thumbOpen === '1', '缩略图应可点击看大图：' + JSON.stringify(pasted))
   assert(pasted.inputHidden, '有值后地址框应收起，不能把 64 位 id 摆在缩略图旁边：' + JSON.stringify(pasted))
   assert(pasted.clickHidden, '点击聚焦也不能把地址框/id 亮出来：' + JSON.stringify(pasted))
   assert(!pasted.cellText.includes(pasted.value), '格子里不能露出那串 hash：' + JSON.stringify(pasted.cellText))

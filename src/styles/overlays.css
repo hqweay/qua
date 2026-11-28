@@ -672,6 +672,10 @@
 .asset-source .asset-source-error {
   color: var(--ui-danger);
 }
+.asset-source[data-drop='1'] {
+  border-color: var(--ui-accent);
+  box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
+}
 
 /* ------------------------------------------------ 引述类型管理（一张表）
  *

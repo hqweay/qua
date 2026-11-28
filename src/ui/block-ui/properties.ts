@@ -67,6 +67,18 @@ export interface AssetSourceRequest {
   pick?: (onPick: (hash: string) => void) => void
   /** 选好的引用（hash 或 http(s)） */
   onAdd: (ref: string) => void
+  /** 弹窗里直接粘贴/拖入的图片：值与单值/多值的裁量都归值控件 */
+  onFiles?: (files: File[]) => void
+}
+
+/** 后果性操作的确认框（资产移除等）；装配层接 `Layers.confirm` */
+export interface ConfirmRequest {
+  title: string
+  body?: string
+  confirmLabel: string
+  cancelLabel?: string
+  danger?: boolean
+  onConfirm: () => void
 }
 
 export interface PropertiesDeps {
@@ -140,6 +152,8 @@ export interface PropertiesDeps {
    * 单值替换还是多值追加由值控件裁量（它知道这一格的基数）。
    */
   openAssetSource?: (o: AssetSourceRequest) => void
+  /** 移除资产前的确认框（省略 ⇒ 直接移除） */
+  confirm?: (o: ConfirmRequest) => void
   /** 把已有属性加进**这一块自己的值槽**（`_ownProps`） */
   addOwnProp: (b: Block, propId: string) => void
   /** 新建一条定义并加进**这一块自己的值槽**（`mode: 'new'` ＝ 同名也新建；`format` ＝ text 格式轴） */
@@ -252,7 +266,7 @@ export interface PropertiesDeps {
  * **属性值段**（行渲染器与其最小能力包）住 `./fields-section.ts`。
  * 本文件从那里再导出，**对外的符号名不变**（表格格子、行内浮层照旧 import 这里）。
  */
-export { makeCellEditor, syncAssetCell } from './value-editor.ts'
+export { makeCellEditor, pasteAssetFiles, syncAssetCell } from './value-editor.ts'
 export { makeFieldRow, type FieldRowDeps } from './fields-section.ts'
 export type { CellEditorDeps, CellEditorSurface, RefIslandDeps } from './value-editor.ts'
 import { disposeRefIslandsIn, ensureRefIslandsIn } from './value-editor.ts'
@@ -344,6 +358,7 @@ export class PropertiesPanel {
       pickAsset: this.deps.pickAsset,
       ingestAssetFiles: this.deps.ingestAssetFiles,
       openAssetSource: this.deps.openAssetSource,
+      confirm: this.deps.confirm,
       toast: this.deps.toast,
       tagName: this.deps.tagName,
       openRef: this.deps.openRef,

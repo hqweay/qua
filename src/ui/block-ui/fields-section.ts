@@ -36,6 +36,8 @@ export type FieldRowDeps = Pick<PropertiesDeps, 'shortId' | 'setValue' | 'clearV
   ingestAssetFiles?: PropertiesDeps['ingestAssetFiles']
   /** 资产来源弹窗（省略 ⇒ 表格格没有来源菜单，退回直接选文件） */
   openAssetSource?: PropertiesDeps['openAssetSource']
+  /** 移除资产前的确认框（省略 ⇒ 直接移除） */
+  confirm?: PropertiesDeps['confirm']
   /** 单值格收到多张图时的提示（省略 ⇒ 静默取第一张） */
   toast?: PropertiesDeps['toast']
   /** 标签名解析（选项显示名的 `#名`）；缺省显示短 id */

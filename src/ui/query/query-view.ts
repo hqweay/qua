@@ -116,7 +116,7 @@ import { renderIcon } from '../../view/icons.ts'
 import { SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { EditableBlock } from '../block-ui/editable-block.ts'
 import { mountTitleEditor, type TitleEditor } from '../block-ui/title-editor.ts'
-import type { AssetSourceRequest } from '../block-ui/properties.ts'
+import type { AssetSourceRequest, ConfirmRequest } from '../block-ui/properties.ts'
 import { queryChips } from './query-builder.ts'
 import { QueryTree, treeSummary } from './query-tree.ts'
 import { scrollParentOf } from '../scroll.ts'
@@ -340,6 +340,10 @@ export interface ViewHostDeps {
   ingestAssetFiles?: (files: File[], onPick: (hashes: string[]) => void) => void
   /** `asset` 值的来源弹窗（上传/链接；省略 ⇒ 退回直接选文件） */
   openAssetSource?: (o: AssetSourceRequest) => void
+  /** 值里的资产点一下：图→lightbox／外链→浏览器／其余→一句详情 */
+  activateAsset?: (ref: string, label: string) => void
+  /** 移除资产前的确认框（省略 ⇒ 直接移除） */
+  confirm?: (o: ConfirmRequest) => void
   refLabel: (targetId: string) => string
   /** 把外态地址交给系统浏览器（卡上的块下属性行里，链接与外态资产要能开） */
   openUrl: (url: string) => void
@@ -2455,6 +2459,8 @@ export class ViewHost {
       ...(this.deps.pickAsset ? { pickAsset: this.deps.pickAsset } : {}),
       ...(this.deps.ingestAssetFiles ? { ingestAssetFiles: this.deps.ingestAssetFiles } : {}),
       ...(this.deps.openAssetSource ? { openAssetSource: this.deps.openAssetSource } : {}),
+      ...(this.deps.activateAsset ? { activateAsset: this.deps.activateAsset } : {}),
+      ...(this.deps.confirm ? { confirm: this.deps.confirm } : {}),
       ...(this.deps.toast ? { toast: this.deps.toast } : {}),
       refLabel: this.deps.refLabel,
       ...(this.deps.tagName ? { tagName: this.deps.tagName } : {}),

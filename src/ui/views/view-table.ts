@@ -38,8 +38,9 @@ import { t } from '../../core/infra/msg.ts'
 import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
 import { bindCellBrowseKeys, bindCellKeys, type CellNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { buildMarker } from '../../view/editor/marker.ts'
-import { makeCellEditor, syncAssetCell } from '../block-ui/properties.ts'
-import type { AssetSourceRequest } from '../block-ui/properties.ts'
+import { clipboardImageFiles } from '../../view/clipboard-files.ts'
+import { makeCellEditor, pasteAssetFiles, syncAssetCell } from '../block-ui/properties.ts'
+import type { AssetSourceRequest, ConfirmRequest } from '../block-ui/properties.ts'
 import { mentionDerivedOf, renderMentionField } from './mention-field.ts'
 import {
   CHILDREN_COLUMN,
@@ -136,6 +137,10 @@ export interface ViewTableDeps {
   ingestAssetFiles?: (files: File[], onPick: (hashes: string[]) => void) => void
   /** `asset` 值的来源弹窗（上传/链接；省略 ⇒ 退回直接选文件） */
   openAssetSource?: (o: AssetSourceRequest) => void
+  /** 值里的资产点一下：图→lightbox／外链→浏览器／其余→一句详情 */
+  activateAsset?: (ref: string, label: string) => void
+  /** 移除资产前的确认框（省略 ⇒ 直接移除） */
+  confirm?: (o: ConfirmRequest) => void
   /** 单值格收到多张图时的提示（省略 ⇒ 静默取第一张） */
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
   refLabel: (targetId: string) => string
@@ -224,6 +229,11 @@ export class ViewTable {
     this.root.addEventListener(
       'paste',
       (e: ClipboardEvent) => {
+        /**
+         * 图片粘贴归资产格：表格根只接管表形文本，别把一张图的空 text/plain
+         * 当成普通粘贴吞掉（格子的委托监听在冒泡阶段接）。
+         */
+        if (clipboardImageFiles(e.clipboardData).length > 0) return
         const el = e.target
         if (!(el instanceof HTMLElement)) return
         const cell = el.closest<HTMLElement>('.tv-cell[data-col]')
@@ -862,6 +872,17 @@ export class ViewTable {
           },
           composing: () => false,
         })
+        /**
+         * 焦点可能在整格（`tabindex=-1`）而不是 .prop-asset：图片粘贴在这里
+         * 委托给格里的资产控件；文本/表格粘贴仍归根上的 TSV 处理。
+         */
+        cell.addEventListener('paste', (e) => {
+          const files = clipboardImageFiles(e.clipboardData)
+          if (files.length === 0) return
+          if (!pasteAssetFiles(cell, files)) return
+          e.preventDefault()
+          e.stopPropagation()
+        })
       }
       cells.set(col.key, cell)
       row.appendChild(cell)
@@ -974,6 +995,8 @@ export class ViewTable {
       pickAsset: this.deps.pickAsset,
       ingestAssetFiles: this.deps.ingestAssetFiles,
       openAssetSource: this.deps.openAssetSource,
+      activateAsset: this.deps.activateAsset,
+      confirm: this.deps.confirm,
       toast: this.deps.toast,
       refLabel: this.deps.refLabel,
       tagName: this.deps.tagName,

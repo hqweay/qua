@@ -221,12 +221,22 @@ export function setupPanels(deps: PanelsDeps) {
           hasValue: o.hasValue,
           ...(o.pick ? { pick: o.pick } : {}),
           onAdd: o.onAdd,
+          ...(o.onFiles ? { onFiles: o.onFiles } : {}),
           close: () => layers.closePopover(),
         }),
       o.anchor,
       undefined,
       { el: o.trigger },
     )
+  }
+
+  /** 值里的资产：默认动作按指向分派（图→lightbox／外链→浏览器／其余→一句详情） */
+  const activateAssetValue = (ref: string, label: string): void => {
+    activateAssetRef(ref, {
+      label,
+      openUrl: (url) => app.openExternal(url),
+      onDetails: () => app.toast(t('ui.props.assetNoPreview'), 'info'),
+    })
   }
 
   /* 挂载区（每段一个）：装配在文件末尾的 renderMounts 里 —— 它要按段根建实例，
@@ -757,12 +767,9 @@ export function setupPanels(deps: PanelsDeps) {
       // 属性区里的标签名也是「指向标签块的一处露面」，与正文 chip 同一条口径
       openRef: (to, mods) => refClick({ to }, { ...mods, altKey: false }),
       /** 值里的资产：默认动作按指向分派（图→lightbox／外链→浏览器／其余→一句详情） */
-      activateAsset: (ref, label) =>
-        activateAssetRef(ref, {
-          label,
-          openUrl: (url) => app.openExternal(url),
-          onDetails: () => app.toast(t('ui.props.assetNoPreview'), 'info'),
-        }),
+      activateAsset: activateAssetValue,
+      /** 移除资产前先问一次（字节仍在资产库，可撤销） */
+      confirm: (o) => layers.confirm(o),
       /** 引用值的脸：显式 `_icon` 优先，缺省回落角色图标（页/标签/定义各有自己的形） */
       refIcon: (id) => {
         const b = kb.get(id)
@@ -1317,6 +1324,8 @@ export function setupPanels(deps: PanelsDeps) {
       pickAsset: (onPick) => app.pickAssetValue(onPick),
       ingestAssetFiles: (files, onPick) => app.ingestAssetFiles(files, onPick),
       openAssetSource: openAssetSourceMenu,
+      activateAsset: activateAssetValue,
+      confirm: (o) => layers.confirm(o),
       pickTag: pickTagValue,
       tagLabel,
       refLabel: refLabelOf,
