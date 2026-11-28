@@ -413,10 +413,17 @@ export class ViewListTable {
     }
   }
 
-  /** 一次就地编辑结束：只重画那一格 */
+  /** 一次就地编辑结束：只重画那一格，并把焦点交回它（方向键从这里接着浏览） */
   afterEdit(blockId: string): void {
     const body = this.bodies.get(blockId)
     if (body) this.patchBody(blockId, body)
+    // 延后一帧：点另一格或按钮接手了焦点就不抢；只有焦点掉回 body 才领回来。
+    window.setTimeout(() => {
+      const active = document.activeElement
+      if (active && active !== document.body) return
+      const cell = this.grid.querySelector<HTMLElement>(`.lt-cell[data-block-id="${blockId}"]`)
+      if (cell?.isConnected) cell.focus()
+    }, 0)
   }
 
   /** 三级起：在那一格**里面**摊开（不进主表列） */

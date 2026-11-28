@@ -37258,6 +37258,21 @@ await check('T391 大纲表格方向键浏览：按列位置挪格（含空格�
     `浏览不写库：${JSON.stringify({ before: before.rows.map((r) => r.kids), after: after.rows.map((r) => r.kids) })}`,
   )
 
+  // 真实入口：点格进编辑 → Esc 收尾 ⇒ 焦点回到那一格，方向键接着浏览
+  await page.locator(`.lt-cell[data-block-id="${fx.cells.c11}"] .tv-title-inner`).click()
+  await page.waitForTimeout(150)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+  const afterEsc = await focusAt()
+  assert(
+    afterEsc.row === 1 && afterEsc.col === '0' && afterEsc.editors === 0,
+    `Esc 收尾应把焦点交回那一格：${JSON.stringify(afterEsc)}`,
+  )
+  await page.keyboard.press('ArrowRight')
+  await page.waitForTimeout(100)
+  const fromEdit = await focusAt()
+  assert(fromEdit.col === '1' && fromEdit.editors === 0, `接着按 → 挪到下一列：${JSON.stringify(fromEdit)}`)
+
   await ctx.close()
   return '表头/数据行/空格都按列位置挪格；只挪焦点不开编辑器、不写库'
 })
