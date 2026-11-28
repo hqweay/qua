@@ -37299,29 +37299,20 @@ await check('T390 块选区整组上移/下移 + 正文薄片拖拽 + 点薄片�
   assert(n3 === 3, `前置：A..C 应选中 3 块，实际 ${n3}`)
   const sheets = await page.evaluate(() => document.querySelectorAll('.blk[data-blocksel="1"] > .blocksel-sheet').length)
   assert(sheets === 3, `选区里每个已挂载行都该有正文薄片，实际 ${sheets}`)
-  const dropped = await page.evaluate((a) => {
-    const el = (id) => document.querySelector(`.blk[data-block-id="${id}"]`)
-    const sheet = el(a.b).querySelector(':scope > .blocksel-sheet')
-    const tgt = el(a.d)
-    const r = tgt.getBoundingClientRect()
-    const dt = new DataTransfer()
-    const mk = (type) =>
-      new DragEvent(type, {
-        bubbles: true,
-        cancelable: true,
-        dataTransfer: dt,
-        clientX: r.left + 40,
-        clientY: r.bottom - 2,
-      })
-    sheet.dispatchEvent(mk('dragstart'))
-    tgt.dispatchEvent(mk('dragover'))
-    tgt.dispatchEvent(mk('drop'))
-    sheet.dispatchEvent(mk('dragend'))
-    return window.__qua.blocks().map((b) => b.text).filter((t) => t.startsWith('GRUN-'))
-  }, ids)
+  /**
+   * **必须是真实鼠标拖拽，不能合成 DragEvent**：合成事件从 `dragstart` 开始，
+   * 绕过了 mousedown → `selectionchange` → `reclaimCaret` 那一段——薄片没登记进
+   * `ALLOWED_ROW_CHILDREN` 时，真实手势在这一段就被删掉，合成用例却照样绿（实测）。
+   */
+  const [sheetB, sheetD] = await Promise.all([rect(ids.b), rect(ids.d)])
+  await page.mouse.move(sheetB.x + 80, sheetB.y)
+  await page.mouse.down()
+  await page.mouse.move(sheetD.x + 40, sheetD.y + 10, { steps: 14 })
+  await page.mouse.up()
+  await page.waitForTimeout(150)
   assert(
-    JSON.stringify(dropped) === JSON.stringify(['GRUN-D', 'GRUN-A', 'GRUN-B', 'GRUN-C']),
-    `从正文薄片起拖也应整组按原序落到 D 之后：${JSON.stringify(dropped)}`,
+    JSON.stringify(await order()) === JSON.stringify(['GRUN-D', 'GRUN-A', 'GRUN-B', 'GRUN-C']),
+    `从正文薄片起拖也应整组按原序落到 D 之后：${JSON.stringify(await order())}`,
   )
   await page.keyboard.press(kbd('mod+z'))
   await page.waitForTimeout(150)
