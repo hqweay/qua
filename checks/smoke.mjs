@@ -37656,7 +37656,7 @@ await check('T393 直接编辑零模式：编辑盒＝投影盒、无 UA 焦点�
       const inner = document.querySelector('.tv-row .tv-title-inner')
       const r = inner.getBoundingClientRect()
       const cs = getComputedStyle(inner)
-      return { x: +r.x.toFixed(1), y: +r.y.toFixed(1), w: +r.width.toFixed(1), shadow: cs.boxShadow, outline: cs.outlineStyle }
+      return { x: +r.x.toFixed(1), y: +r.y.toFixed(1), w: +r.width.toFixed(1), radius: cs.borderRadius, shadow: cs.boxShadow, outline: cs.outlineStyle }
     })
   await flatPage.mouse.move(point.x, point.y)
   await flatPage.mouse.down()
@@ -37665,9 +37665,21 @@ await check('T393 直接编辑零模式：编辑盒＝投影盒、无 UA 焦点�
   await flatPage.waitForTimeout(200)
   const editRing = await ringAt()
   assert(
-    focusRing.x === editRing.x && focusRing.y === editRing.y && focusRing.w === editRing.w && focusRing.shadow !== 'none' &&
+    focusRing.x === editRing.x && focusRing.y === editRing.y && focusRing.w === editRing.w &&
+      focusRing.radius === editRing.radius && focusRing.shadow !== 'none' &&
       editRing.shadow === focusRing.shadow && editRing.outline === 'none',
-    `焦点框与编辑框同一槽位、不位移：${JSON.stringify({ focusRing, editRing })}`,
+    `焦点框与编辑框同一槽位、同形状、不位移：${JSON.stringify({ focusRing, editRing })}`,
+  )
+  const gutterFit = await flatPage.evaluate(() => {
+    const row = document.querySelector('.tv-row[data-editing="1"]') ?? document.querySelector('.tv-row')
+    const gutter = row.querySelector('.tv-gutter')
+    const a = row.getBoundingClientRect()
+    const b = gutter.getBoundingClientRect()
+    return { rowY: +a.y.toFixed(1), rowH: +a.height.toFixed(1), gutterY: +b.y.toFixed(1), gutterH: +b.height.toFixed(1) }
+  })
+  assert(
+    gutterFit.gutterY === gutterFit.rowY && Math.abs(gutterFit.gutterH - gutterFit.rowH) <= 1,
+    `块标槽铺满行轨道（差 1px 为行边框）：${JSON.stringify(gutterFit)}`,
   )
   const duringDel = await delVis()
   assert(beforeDel !== 'hidden' && duringDel === 'hidden', `平表编辑期行尾删除键也让位：${JSON.stringify({ beforeDel, duringDel })}`)

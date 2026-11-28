@@ -253,6 +253,8 @@
   padding: 0;
   display: flex;
   align-items: center;
+  /* 灰底属于整行轨道，不该只包住内容高度（否则块标上下留白） */
+  align-self: stretch;
 }
 .tv-row:hover > .tv-gutter {
   background: var(--ui-surface-sunken);
@@ -356,7 +358,6 @@
 }
 /* 只钉平表的固定行高编辑格；描边由上面的 focus-within 给，这里只管高度与滚动 */
 .tv-row .tv-title-inner[data-editing='1'] {
-  border-radius: var(--ui-radius-sm);
   max-height: 40vh;
   overflow-y: auto;
   /* 编辑格嵌在表滚动里：滚到边界不把滚动传给外层 */
