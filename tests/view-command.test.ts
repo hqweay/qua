@@ -181,19 +181,36 @@ function revealDeps(opts: {
   queryBody?: boolean
   /** true ＝ q 不挂在当前屏的根下（创建路径落森林顶层的形状） */
   detached?: boolean
+  /** children 源且**已激活视图**（身体替换子块行）；切回大纲时身体卸掉、子块行回来 */
+  childrenView?: boolean
 }): { d: ViewConfigDeps; calls: string[] } {
   const page = mkBlock('页')
   page.id = 'page'
   const q = mkBlock('')
   q.id = 'q'
   if (opts.queryBody !== false) q.props = { _query: { where: { any: [] } } }
+  if (opts.childrenView) q.props = { _views: [{ id: 'v1', kind: 'table' }], _activeView: 'v1' }
   // 挂在另一棵树下：块真实存在，只是不在当前屏（roots）上
   const other = mkBlock('别页')
   other.id = 'other'
   if (opts.detached) other.children = [q]
   else page.children = [q]
   const { kb } = kbOf([page, other])
-  const { owners } = fakeOwners()
+  /**
+   * 判据读的是**块上的 `_activeView`**：模拟这一格的写入，切回大纲才真的卸掉身体
+   * （只记录写入的假拥有者会让「切回大纲」仍读到旧激活视图，测不到要测的那条路）。
+   */
+  const owners: OwnerStore = {
+    read: () => ({ views: [] }),
+    write: (_owner, patch) => {
+      if (patch.activeView !== undefined) q.props = { ...(q.props ?? {}), _activeView: patch.activeView }
+    },
+    readBinding: () => null,
+    setBindingView: () => {},
+    entriesOf: () => [],
+    writeEntries: () => {},
+    entryOf: () => undefined,
+  }
   const calls: string[] = []
   const d: ViewConfigDeps = {
     kb,
@@ -228,8 +245,16 @@ test('setActiveView：身体会就地画、还没挂上 ⇒ 同样只重画（�
   assert.deepEqual(calls, ['reload'], `就地画 ⇒ 重画这一屏，不打开：${JSON.stringify(calls)}`)
 })
 
-test('setActiveView：没有行内体、也没有表面画它 ⇒ 打开它（不打开就永远看不到结果）', () => {
-  const { d, calls } = revealDeps({ roots: ['page'], shown: false, queryBody: false })
+test('setActiveView：children 源切回大纲（身体卸掉、子块行回来）⇒ 只重画这一屏，不打开', () => {
+  // 判据不能问「现在还画不画身体」：写完配置身体已经卸掉，那一问会被拽去整屏
+  const { d, calls } = revealDeps({ roots: ['page'], shown: false, queryBody: false, childrenView: true })
+  const app = viewConfigCommands(d)
+  assert.equal(app.setActiveView({ kind: 'block', blockId: 'q' }, ''), true)
+  assert.deepEqual(calls, ['reload'], `切回大纲 = 原地重画，不 zoom in：${JSON.stringify(calls)}`)
+})
+
+test('setActiveView：块不在当前屏上、也没有表面画它 ⇒ 打开它（不打开就永远看不到结果）', () => {
+  const { d, calls } = revealDeps({ roots: ['page'], shown: false, queryBody: false, detached: true })
   const app = viewConfigCommands(d)
   assert.equal(app.setActiveView({ kind: 'block', blockId: 'q' }, ''), true)
   assert.deepEqual(calls, ['open:q'], `没有表面在画它 ⇒ 打开它：${JSON.stringify(calls)}`)
@@ -243,8 +268,8 @@ test('setActiveView：身体会就地画但块不在当前屏上 ⇒ 打开它�
   assert.deepEqual(calls, ['open:q'], `屏外的就地画块 ⇒ 打开它：${JSON.stringify(calls)}`)
 })
 
-test('setActiveView：没有行内体、已有表面画着 ⇒ 什么都不做（宿主自己订阅了配置）', () => {
-  const { d, calls } = revealDeps({ roots: ['page'], shown: true, queryBody: false })
+test('setActiveView：屏上没有它的行、已有表面画着 ⇒ 什么都不做（宿主自己订阅了配置）', () => {
+  const { d, calls } = revealDeps({ roots: ['page'], shown: true, queryBody: false, detached: true })
   const app = viewConfigCommands(d)
   assert.equal(app.setActiveView({ kind: 'block', blockId: 'q' }, ''), true)
   assert.deepEqual(calls, [], `有表面在画它就不该换屏／打开：${JSON.stringify(calls)}`)

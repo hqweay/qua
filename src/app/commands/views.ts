@@ -169,9 +169,13 @@ export function viewConfigCommands(
       return
     }
     /**
-     * **它的身体会就地画**（查询源／children 源激活视图）：重画之后身体自己出现在
-     * 这一行下面——不换屏、不动光标。首次激活时身体还没挂上（`viewShown` 看不到），
-     * 所以这条要走在 `viewShown` 前面，否则会把用户拽去整屏。
+     * **这一块的行由主编辑器画着**（是当前屏某个根的后代，且中间没有行内体截走它的行）
+     * ⇒ 重画这一屏就够——不换屏、不动光标。
+     *
+     * 三种看法走同一条：查询源（身体常驻行下）、children 源激活了视图（身体替换子块行）、
+     * **切回大纲**（身体让位、子块行回来）。**切回大纲不能用「现在还画不画身体」判断**：
+     * 配置写完时身体已经卸掉，再问身体就只剩「没有表面在画它」⇒ 被拽去整屏。
+     * 加视图与丢视图是同一个手势，屏幕跟上也该同一条路（见下面两个前提）。
      *
      * 两个前提，缺一个就退回「打开它」：
      *  · **树在当前屏上**（是某个根的后代）——不在屏上的块重画多少遍都看不见，
@@ -186,7 +190,7 @@ export function viewConfigCommands(
     const inBodyIsland = path.some(
       (p) => p.id !== owner.blockId && (hasQueryBody(p) || hasChildrenViewBody(p)),
     )
-    if (b && onScreen && !inBodyIsland && (hasQueryBody(b) || hasChildrenViewBody(b))) {
+    if (b && onScreen && !inBodyIsland) {
       // 轻重画（编辑器自己重读 roots＋重画＋恢复选区），不走整页装载——那会清掉光标
       d.rerenderEditor()
       return
