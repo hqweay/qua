@@ -25,6 +25,7 @@ import {
   displayNameOf,
   enginePropDefs,
   evaluateQuerySpec,
+  allPropDefs,
   fieldCoverageOf,
   filterOfSpec,
   hasList,
@@ -275,23 +276,57 @@ function openViewMenu(owner: ViewOwnerRef, dropdownAnchor?: DOMRect | null, trig
    */
   if (active) {
     /**
-     * **卡片的封面**：两档——「有图才显示」与「无」。
+     * **卡片的封面**：三态——无／自动取图／钉一栏，外加盒子比例。
      *
-     * 不是新视图：画廊与块卡共用同一副身体，只差这一格配置。
+     * 不是新视图：画廊与块卡共用同一副身体，只差这一格配置。三态是**完整状态**：
+     * 「自动」会清掉钉的栏（用户选的就是自动），所以不出现「无 → 自动」回到旧栏这种事。
+     *
+     * 钉一栏只列**声明成 `asset` 的字段**——图书馆／电影库的封面就住在一栏里。
+     * 没有这样的字段就不出现：列一条点了也没有封面可用的行，等于让用户自己发现这一点。
+     * 封面关着时钉的栏与比例都没有消费者，一并收起来（不出现点了没反应的行）。
      */
     if (active.kind === 'cards') {
-      const cover = active.cards?.cover === 'none' ? 'none' : 'first-asset'
+      const cards = active.cards
+      const cover = cards?.cover === 'none' ? 'none' : 'first-asset'
+      const pin = cards?.coverProp ?? ''
       for (const [value, label, icon] of [
-        ['first-asset', t('ui.view.cover.first'), 'lucide:image'],
         ['none', t('ui.view.cover.none'), 'lucide:image-off'],
+        ['first-asset', t('ui.view.cover.first'), 'lucide:image'],
       ] as const) {
         rows.push({
           id: `view/cover/${value}`,
           label,
           icon,
           group: 'view/7-manage',
-          ...(cover === value ? { keyHint: t('ui.view.current') } : {}),
+          ...(cover === value && (value === 'none' || pin === '') ? { keyHint: t('ui.view.current') } : {}),
         })
+      }
+      if (cover !== 'none') {
+        for (const def of allPropDefs(blocks.blocks)) {
+          if (propKindOf(def) !== 'asset') continue
+          rows.push({
+            id: `view/cover-prop/${def.id}`,
+            label: t('ui.view.cover.prop', { name: propLabel(def) }),
+            icon: 'lucide:image',
+            group: 'view/7-manage',
+            ...(pin === def.id ? { keyHint: t('ui.view.current') } : {}),
+          })
+        }
+        const ratio = cards?.coverRatio ?? '16:9'
+        for (const [value, key, icon] of [
+          ['16:9', 'ui.view.coverRatio.169', 'lucide:rectangle-horizontal'],
+          ['4:3', 'ui.view.coverRatio.43', 'lucide:rectangle-horizontal'],
+          ['1:1', 'ui.view.coverRatio.11', 'lucide:square'],
+          ['native', 'ui.view.coverRatio.native', 'lucide:image'],
+        ] as const) {
+          rows.push({
+            id: `view/cover-ratio/${value}`,
+            label: t(key),
+            icon,
+            group: 'view/6-layout',
+            ...(ratio === value ? { keyHint: t('ui.view.current') } : {}),
+          })
+        }
       }
     }
     /**
@@ -403,6 +438,18 @@ function openViewMenu(owner: ViewOwnerRef, dropdownAnchor?: DOMRect | null, trig
         void getRegistry().invoke(
           'core.view/set-cover',
           { owner, viewId: active.id, cover: id.slice('view/cover/'.length) },
+          'menu',
+        )
+      } else if (id.startsWith('view/cover-prop/') && active) {
+        void getRegistry().invoke(
+          'core.view/set-cover-prop',
+          { owner, viewId: active.id, propId: id.slice('view/cover-prop/'.length) },
+          'menu',
+        )
+      } else if (id.startsWith('view/cover-ratio/') && active) {
+        void getRegistry().invoke(
+          'core.view/set-cover-ratio',
+          { owner, viewId: active.id, ratio: id.slice('view/cover-ratio/'.length) },
           'menu',
         )
       } else if (id.startsWith('view/tabs-dir/') && active) {

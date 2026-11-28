@@ -61,6 +61,8 @@ import {
   viewNameOf,
   visibleRows,
   withCover,
+  withCoverProp,
+  withCoverRatio,
   withDisplay,
   withFilter,
   withGroup,
@@ -972,4 +974,40 @@ test('withCover：只动 cards.cover，其余配置原样（封面是配置，�
   assert.equal(none.groupBy, 'p1', '布局键不动')
   assert.equal(v.cards?.cover, 'first-asset', '不改原视图')
   assert.equal(withCover(none, 'first-asset').cards?.cover, 'first-asset', '往返')
+})
+
+test('卡片的脸：钉一栏／盒子比例原样往返；封面关了钉的栏丢掉', () => {
+  const [v] = canonicalViews(
+    [{ id: 'c', kind: 'cards', cards: { cover: 'first-asset', coverProp: 'p-cover', coverRatio: 'native' } }],
+    { kind: 'children', blockId: 'x' },
+  )
+  assert.deepEqual(
+    v!.cards,
+    { cover: 'first-asset', coverProp: 'p-cover', coverRatio: 'native' },
+    '写进去的必须能原样读回来',
+  )
+
+  const [off] = canonicalViews(
+    [{ id: 'c', kind: 'cards', cards: { cover: 'none', coverProp: 'p-cover', coverRatio: '1:1' } }],
+    { kind: 'children', blockId: 'x' },
+  )
+  assert.equal(off!.cards?.coverProp, undefined, '封面关了，钉的栏不是「这一张怎么看」的一部分')
+  assert.equal(off!.cards?.coverRatio, '1:1', '比例留着：关封面不等于重置盒子')
+
+  const [bad] = canonicalViews(
+    [{ id: 'c', kind: 'cards', cards: { coverRatio: '21:9' } }],
+    { kind: 'children', blockId: 'x' },
+  )
+  assert.equal(bad!.cards?.coverRatio, undefined, '不认识的档位丢掉，不抛')
+})
+
+test('withCoverProp／withCoverRatio：三态各是一位，钉一栏隐含要封面', () => {
+  const v: ViewConfig = { id: 'c', kind: 'cards', cards: { cover: 'none' } }
+  const pinned = withCoverProp(v, 'p1')
+  assert.deepEqual(pinned.cards, { cover: 'first-asset', coverProp: 'p1' }, '钉一栏＝要封面')
+  assert.equal(withCoverProp(pinned, '').cards?.coverProp, undefined, '空串＝回到自动')
+  assert.equal(withCover(pinned, 'first-asset').cards?.coverProp, undefined, '选自动会清掉钉的栏')
+
+  assert.equal(withCoverRatio(v, '4:3').cards?.coverRatio, '4:3')
+  assert.equal(withCoverRatio(withCoverRatio(v, '4:3'), '16:9').cards?.coverRatio, undefined, '缺省删键')
 })

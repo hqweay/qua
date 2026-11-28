@@ -20239,15 +20239,35 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   )
   assert(cardLook.clamp === '3', `卡片正文最多三行、超出省略：${JSON.stringify(cardLook)}`)
 
-  // 封面是**配置**（两档），不是新视图
+  // 封面是**配置**（无／自动／钉一栏 × 盒子比例），不是新视图
   await page.locator('.queryview .qv-view-current').first().click()
   await page.waitForTimeout(220)
   const coverMenu = await layerRows(page)
   assert(
-    coverMenu.some((r) => r.label === '封面：正文首图') && coverMenu.some((r) => r.label === '封面：无'),
-    `卡片视图菜单要有封面两档：${JSON.stringify(coverMenu.map((r) => r.label))}`,
+    coverMenu.some((r) => r.label === '封面：自动取图') && coverMenu.some((r) => r.label === '封面：无'),
+    `卡片视图菜单要有封面三态里的两档：${JSON.stringify(coverMenu.map((r) => r.label))}`,
   )
-  const noneAt = coverMenu.findIndex((r) => r.label === '封面：无')
+  assert(
+    ['比例：16:9', '比例：4:3', '比例：1:1', '比例：原图'].every((l) => coverMenu.some((r) => r.label === l)),
+    `封面开着要有四档比例：${JSON.stringify(coverMenu.map((r) => r.label))}`,
+  )
+  // 比例：写进配置，并挂到容器上（CSS 按 dataset 选 aspect-ratio；只写配置不挂就是「点了没变」）
+  const ratioAt = coverMenu.findIndex((r) => r.label === '比例：4:3')
+  await page.locator(`.layer-item[data-index="${ratioAt}"]`).click()
+  await page.waitForTimeout(350)
+  const ratioState = await page.evaluate((id) => {
+    const b = window.__qua.__editor.store.find(id)
+    const v = (b?.props?._views ?? []).find((x) => x.kind === 'cards')
+    return { cfg: v?.cards?.coverRatio ?? '', dom: document.querySelector('.vcards')?.dataset.coverRatio ?? '' }
+  }, qid)
+  assert(
+    ratioState.cfg === '4:3' && ratioState.dom === '4:3',
+    `比例要写进配置并挂到容器：${JSON.stringify(ratioState)}`,
+  )
+  await page.locator('.queryview .qv-view-current').first().click()
+  await page.waitForTimeout(220)
+  const coverMenu2 = await layerRows(page)
+  const noneAt = coverMenu2.findIndex((r) => r.label === '封面：无')
   await page.locator(`.layer-item[data-index="${noneAt}"]`).click()
   await page.waitForTimeout(350)
   const coverCfg = await page.evaluate((id) => {
@@ -36073,6 +36093,71 @@ await check('T379 单行正文块末尾 ↑ 也能选中上方查询块（按可
 
   await ctx.close()
   return '单行正文块末尾 ↑ 按可见行判边界，一次选中上方查询块'
+})
+
+/**
+ * **卡片的脸**：图片块的脸是身体槽里那张图，不是它的说明行。
+ *
+ * 单测钉了判据（`core/views/cover.ts`）；这里钉**渲染真的用了它**——曾经脸只扫
+ * 正文里的行内图：图片块明明有图，卡片却只画一行说明（画廊就没意义了）。
+ */
+await check('T383 卡片的脸：图片块画的是那张图（不是只画说明行）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const anchor = await page.evaluate(() => {
+    const q = window.__qua
+    const root = q.__editor.doc.roots[0]
+    const first = root?.children?.[0]
+    return first ? { blockId: first.id, pageId: root.id } : null
+  })
+  assert(anchor, '前置：这一屏有一页可写')
+
+  // 真入口插一块图：选文件 → 入库 → 落成一块（与用户动作同一条路）
+  const b64 =
+    'iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMElEQVR4nO3NQQkAAAgEsItjHGMbyxKCn8H+y3S9iFgsFovFYrFYLBaLxWKxWHxnAY8m0GozORegAAAAAElFTkSuQmCC'
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 5000 }),
+    page.evaluate(
+      (blockId) => window.__qua.invoke('core.editor/insert-image-block', { blockId }),
+      anchor.blockId,
+    ),
+  ])
+  await chooser.setFiles({ name: '卡片脸.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') })
+
+  let imgId = ''
+  for (let i = 0; i < 40 && imgId === ''; i++) {
+    imgId = await page.evaluate(
+      ({ parentId, anchorId }) => {
+        const kids = window.__qua.__editor.store.find(parentId)?.children ?? []
+        return kids.find((b) => b.id !== anchorId && typeof b.props?._asset === 'string')?.id ?? ''
+      },
+      { parentId: anchor.pageId, anchorId: anchor.blockId },
+    )
+    if (imgId === '') await page.waitForTimeout(100)
+  }
+  assert(imgId !== '', '前置：图片块落在这一页下（行是文件名、身体是 hash）')
+
+  await page.evaluate(
+    (id) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'cards' }),
+    anchor.pageId,
+  )
+  await page.waitForTimeout(700)
+  const face = await page.evaluate((id) => {
+    const card = document.querySelector(`.vcard[data-block-id="${id}"]`)
+    return {
+      card: Boolean(card),
+      src: card?.querySelector('.vcard-cover img')?.getAttribute('src') ?? '',
+      title: card?.querySelector('.surface-text')?.textContent ?? '',
+      ratio: document.querySelector('.vcards')?.dataset.coverRatio ?? '',
+    }
+  }, imgId)
+  assert(face.card, `图片块应有自己的卡：${JSON.stringify(face)}`)
+  assert(face.src !== '', `图片块的卡要画那张图：${JSON.stringify(face)}`)
+  assert(face.title.includes('卡片脸'), `说明行仍在卡里（行是说明，脸是图）：${JSON.stringify(face)}`)
+  assert(face.ratio === '16:9', `封面盒子默认 16:9：${JSON.stringify(face)}`)
+
+  await ctx.close()
+  return '图片块的面孔：卡片画身体槽那张图，说明行仍可读'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

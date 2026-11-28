@@ -899,12 +899,24 @@ button.queryview-chip:hover {
   border-color: var(--ui-accent);
   box-shadow: var(--ui-shadow-mid);
 }
-/* 封面贴着卡片边缘（圆角由卡片裁）：不是卡片里再套一个小方块 */
+/* 封面贴着卡片边缘（圆角由卡片裁）：不是卡片里再套一个小方块。
+   16:9 是缺省；另外三档由容器上的 `data-cover-ratio` 选（与 `data-size` 同一条
+   「调用点不写 px」的纪律）。`native` 不在这里定：每张卡按资产索引的像素尺寸写内联比例。 */
 .vcard-cover {
   width: 100%;
   aspect-ratio: 16 / 9;
   overflow: hidden;
   background: var(--ui-surface-sunken);
+}
+.vcards[data-cover-ratio='4:3'] .vcard-cover {
+  aspect-ratio: 4 / 3;
+}
+.vcards[data-cover-ratio='1:1'] .vcard-cover {
+  aspect-ratio: 1 / 1;
+}
+/* 原比例＝每张卡自己的高度：网格跟着变成参差（这正是它要的效果，不是没对齐） */
+.vcards[data-layout='grid'][data-cover-ratio='native'] {
+  align-items: start;
 }
 .vcard-cover-img {
   width: 100%;

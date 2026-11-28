@@ -50,15 +50,35 @@ export type CardLayout = 'grid' | 'columns'
 /** 卡片视图的配置（**一份**，两副面孔共用：切布局不丢封面/尺寸） */
 export interface CardsConfig {
   /**
-   * 封面：取这张卡**正文里的第一张图**（派生的，不存「我选了哪张」）。
-   * `none` ＝ 不画封面位（纯文字卡）。缺省是 `first-asset`：卡片默认就是画廊。
+   * 封面：**画不画图**。`none` ＝ 不画封面位（纯文字卡）。
+   *
+   * 画图时取哪一张由判据决定（`coverAssetOf`）：身体槽（图片块）→ 行内首图；
+   * 钉了 `coverProp` 就只认那一栏。封面仍是**派生的**——不存「我选了哪张图」。
    */
   cover?: 'first-asset' | 'none'
+  /**
+   * **钉一栏当封面**（`asset` 值的属性 id）：图书馆这类「封面就住在一个字段里」的库。
+   * 空/缺省 ＝ 按判据自动取。钉的栏这一块没值 ⇒ 没有封面，**不退回自动**
+   * （退回会把「我的封面字段空了」画成「它选了另一张图」）。
+   */
+  coverProp?: string
+  /**
+   * 封面盒子的形状：`16:9`（缺省，不落键）／`4:3`／`1:1`／`native`（按图自己的比例，
+   * 用资产索引的像素尺寸，不裁不跳版）。
+   */
+  coverRatio?: CoverRatio
   /** 网格布局的卡宽档位（列布局不看它：列宽由容器定） */
   size?: 's' | 'm' | 'l'
   /** 列布局：把声明过、但这一批里没出现的值也画成空列（「把这个状态的东西挪走」要有落点） */
   showEmpty?: boolean
 }
+
+/** 封面盒子的非缺省形状（缺省的 16:9 不落键：与「没配」只有一种写法） */
+export type CoverRatio = '4:3' | '1:1' | 'native'
+
+/** 封面盒子的形状（含缺省那一档；渲染器与菜单共用，免得两处各写一遍默认值） */
+export type CoverRatioOf = CoverRatio | '16:9'
+
 
 /** 可落盘的视图种类（`outline` 不在其中） */
 export type StoredViewKind = Exclude<ViewKind, 'outline'>
@@ -457,15 +477,18 @@ function listSortOf(raw: unknown): ListSort | undefined {
 /**
  * 卡片配置的**形状**（两边共用一份：写进去的必须能原样读回来）。
  *
- * 三种缺省都由这里定，不在渲染器里各判一遍：
+ * 缺省都由这里定，不在渲染器里各判一遍：
  *   · `cover` 缺省 = `first-asset`（卡片默认尝试取图；想要纯文字卡就显式写 `none`）；
- *   · `size` 只在合法档位里留（网格布局才看它）；
- *   · 空 `fields` 删键（「没配」与「配了空」必须只有一种写法）。
+ *   · `coverProp` 只在封面开着时留（封面关了，那一栏就不是「这一张怎么看」的一部分）；
+ *   · `coverRatio` 只留三档非缺省值（`16:9` 与「没配」同义）；
+ *   · `size` 只在合法档位里留（网格布局才看它）。
  */
 function cardsOf(raw: unknown): CardsConfig | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const c = raw as Partial<CardsConfig>
   const out: CardsConfig = { cover: c.cover === 'none' ? 'none' : 'first-asset' }
+  if (out.cover !== 'none' && typeof c.coverProp === 'string' && c.coverProp !== '') out.coverProp = c.coverProp
+  if (c.coverRatio === '4:3' || c.coverRatio === '1:1' || c.coverRatio === 'native') out.coverRatio = c.coverRatio
   if (c.size === 's' || c.size === 'm' || c.size === 'l') out.size = c.size
   if (c.showEmpty === true) out.showEmpty = true
   return out
@@ -854,11 +877,42 @@ export function withWidth(view: ViewConfig, key: string, width: number | null): 
  * 写卡片封面：`first-asset`（有图才显示）／`none`（纯文字卡）。
  *
  * 只动 `cards.cover`，其余配置原样：封面是「这一张怎么看」，不是新的视图种类。
+ * 两档都是**完整状态**：写 `first-asset` 就清掉钉的栏（用户选的是「自动」），
+ * 否则「无 → 自动」会悄悄回到上次钉的那一栏。
  */
 export function withCover(view: ViewConfig, cover: 'first-asset' | 'none'): ViewConfig {
   const next = cloneView(view)
   const cards: CardsConfig = { ...(next.cards ?? {}) }
+  delete cards.coverProp
   cards.cover = cover === 'none' ? 'none' : 'first-asset'
+  next.cards = cards
+  return next
+}
+
+/**
+ * 钉一栏当封面（`''` ＝ 清掉，回到自动取图）。
+ *
+ * 钉某栏隐含「要封面」：封面关着时钉它，两格在同一笔里写开，否则写进去的 pin
+ * 会被形状判据丢掉（读了不生效，用户只看到「点了没反应」）。
+ */
+export function withCoverProp(view: ViewConfig, propId: string): ViewConfig {
+  const next = cloneView(view)
+  const cards: CardsConfig = { ...(next.cards ?? {}) }
+  if (propId === '') delete cards.coverProp
+  else {
+    cards.cover = 'first-asset'
+    cards.coverProp = propId
+  }
+  next.cards = cards
+  return next
+}
+
+/** 写封面盒子的形状；`16:9` ＝ 缺省，删键（与「没配」只有一种写法） */
+export function withCoverRatio(view: ViewConfig, ratio: CoverRatioOf): ViewConfig {
+  const next = cloneView(view)
+  const cards: CardsConfig = { ...(next.cards ?? {}) }
+  if (ratio === '16:9') delete cards.coverRatio
+  else cards.coverRatio = ratio
   next.cards = cards
   return next
 }

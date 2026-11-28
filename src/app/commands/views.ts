@@ -31,6 +31,8 @@ import {
   viewNameOf,
   withFilter,
   withCover,
+  withCoverProp,
+  withCoverRatio,
   withGroup,
   withTabsDirection,
   withListSort,
@@ -115,6 +117,8 @@ export function viewConfigCommands(
   | 'viewSetWidth'
   | 'viewSetGroup'
   | 'viewSetCover'
+  | 'viewSetCoverProp'
+  | 'viewSetCoverRatio'
   | 'viewSetTabsDirection'
   | 'setViewFilter'
   | 'setViewPaths'
@@ -424,6 +428,32 @@ export function viewConfigCommands(
       const view = resolveView(data, viewId)
       if (!view || view.kind !== 'cards') return false
       d.owners.write(owner, { views: upsertView(data.views, withCover(view, cover)) })
+      reveal(owner)
+      return true
+    },
+
+    /**
+     * 写**卡片的脸取哪一栏**（`''` ＝ 回到自动取图）。
+     *
+     * 只认卡片视图；改的是「这一张怎么看」，一个字节记录都不碰。
+     */
+    viewSetCoverProp: (owner, viewId, propId) => {
+      const data = d.owners.read(owner)
+      if (!data) return false
+      const view = resolveView(data, viewId)
+      if (!view || view.kind !== 'cards') return false
+      d.owners.write(owner, { views: upsertView(data.views, withCoverProp(view, propId)) })
+      reveal(owner)
+      return true
+    },
+
+    /** 写**封面盒子的形状**（`16:9` ＝ 缺省，删键）；只认卡片视图 */
+    viewSetCoverRatio: (owner, viewId, ratio) => {
+      const data = d.owners.read(owner)
+      if (!data) return false
+      const view = resolveView(data, viewId)
+      if (!view || view.kind !== 'cards') return false
+      d.owners.write(owner, { views: upsertView(data.views, withCoverRatio(view, ratio)) })
       reveal(owner)
       return true
     },

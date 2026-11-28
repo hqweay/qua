@@ -23,7 +23,7 @@ import type { Cardinality, ChoiceScope, UiPosition } from '../props/props.ts'
 import type { RefDomain } from '../props/ref-domain.ts'
 import type { SecLayout } from '../query/feed.ts'
 import type { DerivedSource, MountHost } from '../views/mount.ts'
-import type { TabsDirection, ViewConfig } from '../views/view.ts'
+import type { CoverRatioOf, TabsDirection, ViewConfig } from '../views/view.ts'
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
 
@@ -901,6 +901,10 @@ export interface App {
   ): boolean
   /** 卡片的封面：`first-asset`（有图才显示）／`none`（纯文字卡） */
   viewSetCover(owner: ViewOwnerRef, viewId: string, cover: 'first-asset' | 'none'): boolean
+  /** 卡片的**脸取哪一栏**（`''` ＝ 回到自动取图；钉的栏隐含「要封面」） */
+  viewSetCoverProp(owner: ViewOwnerRef, viewId: string, propId: string): boolean
+  /** 封面盒子的形状：`16:9`（缺省）／`4:3`／`1:1`／`native`（按图自己的比例） */
+  viewSetCoverRatio(owner: ViewOwnerRef, viewId: string, ratio: CoverRatioOf): boolean
   /**
    * 页签的**切换条方向**：`horizontal`（横排，缺省）／`vertical`（纵排）。
    * 只对页签视图有意义；别的 kind 当场拒绝。

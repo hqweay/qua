@@ -16,6 +16,7 @@ import {
   belowFieldsFor,
   cardLayoutOf,
   clickModsOf,
+  coverAssetOf,
   blockLabel,
   constrainBelowFields,
   displayRowPropIds,
@@ -28,6 +29,7 @@ import {
   type Block,
   type FindBlock,
   type BlockStore,
+  type CoverRatioOf,
   type OpenAction,
   type StructureGroup,
   type ViewConfig,
@@ -37,7 +39,7 @@ import type { SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { renderPropsLine } from '../block-ui/props-line.ts'
 import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
 import { t } from '../../core/infra/msg.ts'
-import { assetViewOf } from '../../view/asset-views.ts'
+import { assetRefView } from '../../view/asset-views.ts'
 import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, GROUP_UNSET, type BucketizeOptions, type GroupBucket } from './grouping.ts'
 import { viewNote } from './view-note.ts'
 import { flip } from '../motion.ts'
@@ -120,16 +122,24 @@ export class ViewCards {
 
   dispose(): void {}
 
-  /** 一次整片画的形状签名：布局 ＋ 每张卡在哪一列（**不含显示排序**） */
+  /**
+   * 一次整片画的形状签名：**脸**（开关／钉的栏／比例）＋ 布局 ＋ 每张卡在哪一列
+   * （**不含显示排序**）。
+   *
+   * 脸也进签名：改封面配置时不能走「就地搬节点」那条路——卡片的封面位与盒子比例
+   * 是造卡时定的，搬一遍节点就不会重算。
+   */
   private shapeOf(view: ViewConfig | null): string {
     const layout = cardLayoutOf(view)
+    const c = view?.cards
+    const face = `face:${c?.cover ?? 'first-asset'}:${c?.coverProp ?? ''}:${c?.coverRatio ?? '16:9'}`
     const key = view?.groupBy ?? ''
     if (layout !== 'columns' || key === '' || groupsByStructure(view)) {
-      return `${layout}|${this.deps.records().map((r) => r.block.id).join(',')}`
+      return `${face}|${layout}|${this.deps.records().map((r) => r.block.id).join(',')}`
     }
     const o = this.bucketOpts(view)
     const { buckets } = bucketize(this.deps.records(), key, o)
-    return `${layout}|${key}|` + buckets
+    return `${face}|${layout}|${key}|` + buckets
       .map((b) => `${b.id}:${b.records.map((r) => r.block.id).join(',')}`)
       .sort()
       .join('|')
@@ -181,11 +191,14 @@ export class ViewCards {
     this.deps.cell.commit()
     const view = this.deps.view()
     const layout = cardLayoutOf(view)
+    // 盒子的比例挂在容器上（CSS 按它选 aspect-ratio）；先写再判早退——
+    // 只改比例时这一屏仍要跟上，哪怕节点一棵都不重造
+    this.root.dataset.layout = layout
+    this.root.dataset.coverRatio = view?.cards?.coverRatio ?? '16:9'
     const shape = this.shapeOf(view)
     // 形状没变（只有显示排序变了）⇒ 就地搬节点成新序，不拆卡
     if (shape === this.shapeSig && this.reorderInPlace(view)) return
     this.shapeSig = shape
-    this.root.dataset.layout = layout
     this.refreshBelow(this.deps.records().map((r) => r.block))
     this.root.replaceChildren()
     if (layout === 'columns') this.renderColumns(view)
@@ -289,10 +302,13 @@ export class ViewCards {
     el.replaceWith(this.card(r, this.cardOpts(view)))
   }
 
-  /** 这一屏卡片的样子（封面／可拖）——两副面孔共用一份 */
-  private cardOpts(view: ViewConfig | null): { cover: boolean; draggable: boolean } {
+  /** 这一屏卡片的样子（脸／可拖）——两副面孔共用一份 */
+  private cardOpts(view: ViewConfig | null): CardFace {
+    const c = view?.cards
     return {
-      cover: view?.cards?.cover !== 'none',
+      cover: c?.cover !== 'none',
+      pin: c?.coverProp ?? '',
+      ratio: c?.coverRatio ?? '16:9',
       // 只有列布局能拖：拖进某列＝写那格的值，网格里没有落点
       draggable: cardLayoutOf(view) === 'columns' && !this.multi,
     }
@@ -405,7 +421,7 @@ export class ViewCards {
     }
   }
 
-  private column(b: GroupBucket, propId: string, view: ViewConfig | null, card: { cover: boolean }): HTMLElement {
+  private column(b: GroupBucket, propId: string, view: ViewConfig | null, card: CardFace): HTMLElement {
     const id = b.id
     const col = document.createElement('div')
     col.className = 'vcol'
@@ -508,7 +524,7 @@ export class ViewCards {
     for (const g of groups) this.root.appendChild(this.structureColumn(g, o))
   }
 
-  private structureColumn(g: StructureGroup, card: { cover: boolean }): HTMLElement {
+  private structureColumn(g: StructureGroup, card: CardFace): HTMLElement {
     const col = document.createElement('div')
     col.className = 'vcol'
     // 组＝一个真实子块：用它的块 id（不是 `groupBy` 的合成值键）
@@ -587,14 +603,14 @@ export class ViewCards {
   }
 
 
-  private card(r: ViewRecord, o: { cover: boolean; draggable: boolean }): HTMLElement {
+  private card(r: ViewRecord, o: CardFace): HTMLElement {
     const card = document.createElement('article')
     card.className = 'vcard'
     card.dataset.blockId = r.block.id
 
     // 封面是**派生**的：有图才有横幅，没图就不占位（不拿首字充数）
     if (o.cover) {
-      const cover = this.cover(r)
+      const cover = this.cover(r, o)
       if (cover) card.appendChild(cover)
     }
 
@@ -702,28 +718,49 @@ export class ViewCards {
   }
 
   /**
-   * 封面：这一块正文里的**第一枚图**。
+   * 封面：这一块的**脸**。取哪张图是判据（`coverAssetOf`）的事——身体槽（图片块）→
+   * 行内首图；钉了栏就只认那一栏。这里只管怎么画。
    *
-   * **没有图就没有封面位**——不拿首字占位充数：一个 4:3 的空框会让「一张文字卡」
+   * **没有图就没有封面位**——不拿首字占位充数：一个空框会让「一张文字卡」
    * 看起来像「一张坏掉的图卡」。文件丢了也不留框（移除元素，卡片回到文字卡的形状）。
+   *
+   * `native` 用资产索引里的像素尺寸定比例（不裁、不跳版）；索引没给尺寸
+   * （外链，或字节还没登记）就落回 16:9——一个会自己塌掉的盒子比裁一刀更难看。
    */
-  private cover(r: ViewRecord): HTMLElement | null {
-    const hash = firstAssetOf(r)
-    if (hash === '') return null
+  private cover(r: ViewRecord, face: CardFace): HTMLElement | null {
+    const ref = coverAssetOf(r.block, face.pin)
+    if (ref === '') return null
+    const view = assetRefView(ref)
     const box = document.createElement('div')
     box.className = 'vcard-cover'
+    if (face.ratio === 'native') {
+      const ratio = nativeRatioOf(view.w, view.h)
+      if (ratio !== '') box.style.aspectRatio = ratio
+    }
     const img = document.createElement('img')
     img.className = 'vcard-cover-img'
     img.alt = ''
-    img.src = assetViewOf(hash).url ?? ''
+    img.src = view.url ?? ''
     img.addEventListener('error', () => box.remove())
     box.appendChild(img)
     return box
   }
 }
 
-/** 这张卡正文里的**第一枚**资产 run（封面是派生的：不存「我选了哪张」） */
-function firstAssetOf(r: ViewRecord): string {
-  for (const run of r.block.content) if (run.t === 'asset') return run.asset
-  return ''
+/** 这张卡的脸长什么样（两副面孔共用；`pin` 空 ＝ 自动取图） */
+interface CardFace {
+  cover: boolean
+  pin: string
+  ratio: CoverRatioOf
+  draggable: boolean
+}
+
+/**
+ * 原比例（`native`）：像素尺寸定比例，夹在 [1/2, 12/5]——一张长横幅或一张竖长图
+ * 不该把整个网格拉歪。尺寸缺一 ⇒ 空串（调用方落回 16:9）。
+ */
+function nativeRatioOf(w?: number, h?: number): string {
+  if (w === undefined || h === undefined || w <= 0 || h <= 0) return ''
+  const r = Math.min(2.4, Math.max(0.5, w / h))
+  return String(Math.round(r * 1000) / 1000)
 }
