@@ -21562,6 +21562,69 @@ await check('T381 代码身体默认读态：加载零 CM6，点进写态，失�
   return '代码身体默认读态：零 CM6、读态有编辑器同一份语法色（kw/str/com）'
 })
 
+await check('T382 点击映射：读态点哪一行，进写态光标就落在哪；行上还有 hover 编辑图标', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  // 两行源：第二行的 let 起点在源码偏移 12（'const a = 1' 11 字 ＋ 换行）
+  await page.evaluate(() => {
+    const q = window.__qua
+    q.invoke('core.page/create')
+    const ed = q.__editor
+    q.focusBlock(ed.doc.roots[0].children[0].id, 0)
+    q.invoke('core.editor/insert-block', { type: 'code', lang: 'ts' })
+  })
+  await page.waitForTimeout(400)
+  await page.keyboard.type('const a = 1')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('let b = 2')
+  await page.waitForTimeout(150)
+  // 点标题行把焦点带出岛：失焦即卸 → 读态
+  const title = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const el = document.querySelector(`.blk[data-block-id="${ed.sel?.aBlock}"] > .tx`)
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { x: r.left + 4, y: r.top + r.height / 2 }
+  })
+  await page.mouse.click(title.x, title.y)
+  await page.waitForTimeout(400)
+  // 编辑图标在行上（读态才画；hover 由 CSS 揭示，这里只认在场与文案）
+  const chip = await page.evaluate(() => {
+    const row = document.querySelector('.blk[data-code="1"]')
+    const el = row?.querySelector(':scope > .blk-code-edit')
+    return el ? { tip: el.dataset.tip ?? '' } : null
+  })
+  assert(chip && chip.tip !== '', `读态行应挂 hover 编辑图标（带界面文案）：${JSON.stringify(chip)}`)
+  // 点第二行 let 关键字的左缘：光标应落在源码偏移 12
+  const spot = await page.evaluate(() => {
+    const spans = [...document.querySelectorAll('.blk-code-read span')]
+    const kw = spans.find((s) => s.textContent === 'let' && s.className.includes('tok-kw'))
+    if (!kw) return null
+    const r = kw.getBoundingClientRect()
+    return { x: r.left + 3, y: r.top + r.height / 2 }
+  })
+  assert(spot, '读态应有 let 关键字的语法色 span')
+  await page.mouse.click(spot.x, spot.y)
+  await page.waitForTimeout(300)
+  const caret = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    return {
+      cm: document.querySelectorAll('.cm-editor').length,
+      off: ed.sel?.aOff ?? null,
+      block: ed.sel?.aBlock ?? null,
+    }
+  })
+  assert(caret.cm === 1, `点击读态应进写态（恰好一台 CM6）：${JSON.stringify(caret)}`)
+  assert(
+    caret.off === 12,
+    `光标应落在 let 的源码偏移 12（实际 ${caret.off}）——点哪落哪`,
+  )
+  assert(Boolean(caret.block), '模型光标应记在这一块上')
+
+  await ctx.close()
+  return '点击映射：读态点第二行 let，进写态光标落在偏移 12；行上有 hover 编辑图标'
+})
+
 await check('T201 岛界：点镜像行的折叠三角只折这一次露面（岛内），不折源；再点可逆', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))

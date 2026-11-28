@@ -289,6 +289,7 @@ export const EN3 = {
   'ui.code.untitled': 'Untitled code',
   'ui.code.langTip': 'Code language: {label} (click to change)',
   'ui.code.clickToEdit': 'Click to edit',
+  'ui.code.editTip': 'Edit code',
   'ui.code.diagram.name': 'Mermaid diagram',
   'ui.code.diagram.errUnsupported': 'Diagram type not recognized',
   'ui.code.diagram.errSyntax': 'Diagram syntax error (line {line}, column {column})',

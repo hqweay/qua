@@ -475,6 +475,12 @@ export interface ViewEvents {
    */
   blockAction?: (act: BlockAction, blockId: string, owner: BlockEditor) => void
   /**
+   * **代码身体的 hover 编辑图标**：进写态。用**画这一行的那台**编辑器（owner）——
+   * 同一块可能在正文与镜像里各有一份壳，进的是这一行自己的那份。
+   * ⚠️ 未接 ⇒ 图标不画（静态投影面没有可编辑的身体）。
+   */
+  codeBodyEdit?: (blockId: string, owner: BlockEditor) => void
+  /**
    * **点 gutter 上一条普通 `select` 图标**：装配层开选项菜单。
    *
    * 视图只报「点了谁的哪条属性」，选值与写值走命令（`core.props/set-value`）——

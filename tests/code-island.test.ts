@@ -12,7 +12,7 @@ import {
   normalizeStoredLang,
 } from '../src/core/infra/code-lang.ts'
 import { appKeyWhileCodeFocused } from '../src/core/infra/dispatch.ts'
-import { isBlockClipboardGesture } from '../src/view/editor/code-island.ts'
+import { clampCaretOffset, isBlockClipboardGesture } from '../src/view/editor/code-island.ts'
 
 test('语言别名收成规范名，不认识的语言按纯文本画但仍原文照存', () => {
   assert.equal(canonicalLang('js'), 'javascript')
@@ -63,4 +63,13 @@ test('块剪贴板手势只在「单光标塌缩」时成立：划选与多光�
   assert.equal(isBlockClipboardGesture(1, false, true), false, 'CM6 状态非空就不接管')
   assert.equal(isBlockClipboardGesture(1, true, false), false, 'DOM 选区没塌缩不接管')
   assert.equal(isBlockClipboardGesture(2, true, true), false, '多光标留给行语义')
+})
+
+test('点击映射来的落点收进文档范围：合法给光标，越界/非法回退 CM6 默认（开头）', () => {
+  assert.equal(clampCaretOffset(0, 10)?.main.head, 0)
+  assert.equal(clampCaretOffset(5, 10)?.main.head, 5)
+  assert.equal(clampCaretOffset(10, 10)?.main.head, 10, '边界＝文档长（尾随换行差一格的点）也合法')
+  assert.equal(clampCaretOffset(-1, 10), undefined)
+  assert.equal(clampCaretOffset(11, 10), undefined, '超出文档长不硬塞，回 CM6 默认')
+  assert.equal(clampCaretOffset(Number.NaN, 10), undefined)
 })

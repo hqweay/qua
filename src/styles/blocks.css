@@ -4374,3 +4374,44 @@ button.blk-auto-chip {
   margin-inline-start: var(--ui-gap-2);
 }
 
+/*
+ * **代码身体的 hover 编辑图标**（语言徽章之后、折叠键之前）：与折叠键同一档
+ * 鼠标 chrome——hover 才显、不进 tab 序（读态身体自己是 tab 一站，Enter 进写态）。
+ * 与语言徽章同一套行盒（`--blk-lh` ＋ 同档 padding），两枚件贴着不跳行。
+ * 写态里没有「进编辑」这件事可暗示：身体在编辑时就地隐藏。
+ */
+.blk[data-code='1'] > .blk-code-edit {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--blk-lh);
+  padding-inline: var(--ui-gap-2);
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+  border-radius: var(--ui-radius-sm);
+  opacity: 0;
+  transition: opacity var(--ui-dur-1) ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.blk:hover > .blk-code-edit {
+  opacity: var(--ui-soft);
+}
+.blk-code-edit:hover {
+  color: var(--ui-text);
+  background: var(--ui-bg-hover);
+  opacity: 1;
+}
+.blk:has(.blk-code-body[data-editing='1']) > .blk-code-edit,
+.blk[data-body-collapsed='1'] > .blk-code-edit,
+.blk[data-collapsed='1'] > .blk-code-edit {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .blk[data-code='1'] > .blk-code-edit {
+    transition: none;
+  }
+}
+

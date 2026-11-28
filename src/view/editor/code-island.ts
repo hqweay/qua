@@ -7,7 +7,7 @@
  * 外层 contenteditable 隔开；文档仍是块的内容，每次事务经编辑器写通道落模型，
  * 撤销只有应用栈一套。语言加载点（native ＋ legacy）与读态 parser 共用这里的分派。
  */
-import { Compartment, EditorState, type Extension } from '@codemirror/state'
+import { Compartment, EditorSelection, EditorState, type Extension } from '@codemirror/state'
 import {
   EditorView,
   drawSelection,
@@ -224,18 +224,32 @@ export interface CodeIslandMount {
   onToggleTask?: () => void
   /** 纵向越界交回外层；没有相邻行时返回 false，让光标停在原地 */
   onExit?: (dir: -1 | 1) => boolean
+  /** 进写态时主光标的落点（源码偏移）：点击映射给一个点，图标／键盘走壳的兜底链 */
+  initialOffset?: number
+}
+
+/**
+ * 点击映射来的落点收进文档范围：越界／非法一律给 undefined——调用方不传 selection，
+ * CM6 自己回到默认（开头）。读态点数的偏移与 CM6 的文档是同一份文本，正常只差尾随换行这类边角。
+ */
+export function clampCaretOffset(offset: number, length: number): EditorSelection | undefined {
+  if (!Number.isFinite(offset) || offset < 0 || offset > length) return undefined
+  return EditorSelection.create([EditorSelection.cursor(offset)])
 }
 
 export interface CodeIslandHandle {
   root: HTMLElement
   /** 壳进写态时用：焦点给 CM6（挂载发生在行 DOM 组装期，由壳负责等到进了文档） */
   focus(): void
+  /** 当前主光标的源码偏移：壳在退写态那一刻记下，作下一次的「上次位置」 */
+  caretOffset(): number
   dispose(): void
 }
 
-export function mountCodeIsland({ getEd, blockId, into, onCopyBlock, onCutBlock, onCopyBlockText, onContextMenu, onToggleTask, onExit }: CodeIslandMount): CodeIslandHandle {
+export function mountCodeIsland({ getEd, blockId, into, onCopyBlock, onCutBlock, onCopyBlockText, onContextMenu, onToggleTask, onExit, initialOffset }: CodeIslandMount): CodeIslandHandle {
   const ed = getEd()
   const initial = ed.store.find(blockId)
+  const doc = initial ? codeTextOf(initial) : ''
   const lang = canonicalLang(initial ? prop<string>(initial, '_lang') : undefined)
   const root = document.createElement('div')
   // 盒子（背景/描边/圆角/高度上限）住在壳的 `.blk-code-body` 上；写态岛只是壳里
@@ -276,7 +290,9 @@ export function mountCodeIsland({ getEd, blockId, into, onCopyBlock, onCutBlock,
   const view = new EditorView({
     parent: root,
     state: EditorState.create({
-      doc: initial ? codeTextOf(initial) : '',
+      doc,
+      // 点击映射给的落点：越界由 clamp 挡（回 CM6 默认＝开头），合法就落在点的那个字前
+      selection: initialOffset !== undefined ? clampCaretOffset(initialOffset, doc.length) : undefined,
       extensions: [
         lineNumbers(),
         highlightActiveLineGutter(),
@@ -438,6 +454,9 @@ export function mountCodeIsland({ getEd, blockId, into, onCopyBlock, onCutBlock,
     root,
     focus() {
       view.focus()
+    },
+    caretOffset() {
+      return view.state.selection.main.head
     },
     dispose() {
       if (disposed) return

@@ -5,7 +5,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { CLICK_EDIT_MAX_DRAG, isClickEditGesture } from '../src/view/editor/code-body.ts'
+import { CLICK_EDIT_MAX_DRAG, isClickEditGesture, resolveEditOffset } from '../src/view/editor/code-body.ts'
 import { projectionIdFor } from '../src/view/editor/code-projections/code-text.ts'
 import { MERMAID_TEMPLATE } from '../src/core/index.ts'
 
@@ -28,6 +28,13 @@ test('投影选择：图表语言给图表，其余（含未知与空）一律�
   assert.equal(projectionIdFor('plain'), 'text')
   assert.equal(projectionIdFor(''), 'text')
   assert.equal(projectionIdFor('brainfuck'), 'text', '不认识的语言按代码文本画，不炸')
+})
+
+test('进写态的焦点落点：点哪用哪；点不出的（图标/键盘/图表）用上次位置；从没编辑过从开头开始', () => {
+  assert.equal(resolveEditOffset(12, 30), 12, '点击映射给的点位优先')
+  assert.equal(resolveEditOffset(undefined, 30), 30, '没有点位落上次位置')
+  assert.equal(resolveEditOffset(undefined, undefined), 0, '从没编辑过从开头开始')
+  assert.equal(resolveEditOffset(undefined, 0), 0, '上次位置是开头也是合法落点')
 })
 
 test('图表插入模板：非空、多行（流程图源至少两行），落身体不落标题', () => {

@@ -34,6 +34,51 @@ export function isLinkTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest('a[data-href], a[href]') !== null
 }
 
+/**
+ * 进写态的**焦点落点规则**（纯判据）：点击映射给点位就用点位；图标／键盘／图表
+ * 点不出点位，用**上次位置**；从没编辑过，从开头开始。一条链管所有进门方式，
+ * Mermaid 不用特判——它的点击天然产不出点位，自然落到兜底两档。
+ */
+export function resolveEditOffset(mapped: number | undefined, last: number | undefined): number {
+  return mapped ?? last ?? 0
+}
+
+/** 浏览器「这个屏幕坐标落在哪个字前」的两种形状：新 API 的 caretPosition 与旧的 caretRange */
+type DomCaret = { node: Node; offset: number }
+
+function domCaretAt(x: number, y: number): DomCaret | null {
+  const doc = document as Document & {
+    caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node | null; offset: number } | null
+    caretRangeFromPoint?: (x: number, y: number) => Range | null
+  }
+  if (doc.caretPositionFromPoint) {
+    const p = doc.caretPositionFromPoint(x, y)
+    return p && p.offsetNode ? { node: p.offsetNode, offset: p.offset } : null
+  }
+  const r = doc.caretRangeFromPoint?.(x, y)
+  return r ? { node: r.startContainer, offset: r.startOffset } : null
+}
+
+/**
+ * 点击位置 → 读态文本里的**源码偏移**：屏幕坐标交给浏览器找落点，再用一个 Range
+ * 数出「从投影开头到落点」的文本长度——读态画的字与源是同一份，长度就是偏移。
+ * 点在 padding／行尾空白时落点是元素节点带「第几个孩子」，Range 同样答得对；
+ * 找不到落点（坐标在投影外）返回 undefined，交给落点规则兜底。
+ */
+export function readCaretOffsetAt(el: HTMLElement | null, x: number, y: number): number | undefined {
+  if (!el || !el.isConnected) return undefined
+  const at = domCaretAt(x, y)
+  if (!at || !el.contains(at.node)) return undefined
+  const r = document.createRange()
+  r.setStart(el, 0)
+  try {
+    r.setEnd(at.node, at.offset)
+  } catch {
+    return undefined
+  }
+  return r.toString().length
+}
+
 /* ---- 「要写」意图（插入命令 → 随后挂载的那份壳） ---- */
 
 let pendingEditId: string | null = null
@@ -113,6 +158,10 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
   let exitTimer: number | null = null
   /** 拖选判据的起点（mousedown 记下，mouseup 算位移） */
   let downAt: { x: number; y: number } | null = null
+  /** 上次写态的主光标位置（瞬态，不落库）：图标／键盘／图表点击的落点兜底 */
+  let lastOffset: number | undefined
+  /** 现挂的投影是不是文本：点击映射只对它有意义（SVG 里没有可数的字） */
+  let projIsText = false
 
   const block = (): Block | undefined => getEd().store.find(blockId)
 
@@ -127,6 +176,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
     if (!b) return
     const lang = canonicalLang(prop<string>(b, LANG_PROP))
     root.dataset.codeLang = lang
+    projIsText = projectionIdFor(lang) === 'text'
     proj =
       projectionIdFor(lang) === 'mermaid'
         ? mountMermaidProjection(b, {
@@ -150,10 +200,25 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
     downAt = null
     if (!isClickEditGesture(dx, dy)) return // 拖选：划选照常，不进写态
     if (isLinkTarget(e.target)) return // 链接优先
-    enterEdit(true)
+    // 点哪落哪：只有文本投影有「可数的字」可映射；图表/映射失败走落点规则的兜底
+    const mapped = projIsText ? readCaretOffsetAt(proj?.el ?? null, e.clientX, e.clientY) : undefined
+    enterEdit(true, mapped)
   }
 
   /* ---- 写态监听：Esc 回读态；失焦延迟一拍卸 CM6 ---- */
+
+  /**
+   * 读态是 tab 一站（投影自己 `tabIndex=0`）：键盘用户 Tab 到这里，Enter 就该
+   * 进写态——读态不是落光标的地方，键盘不能「读」。capture 收下并拦住，别让
+   * 外层编辑器把它当标题行的结构键（拆块／换行）做掉。
+   */
+  const onReadKey = (e: KeyboardEvent) => {
+    if (editing || disposed) return
+    if (e.key !== 'Enter' || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    e.preventDefault()
+    e.stopPropagation()
+    enterEdit(true)
+  }
 
   const onIslandKey = (e: KeyboardEvent) => {
     if (e.key !== 'Escape' || disposed) return
@@ -190,7 +255,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
     else requestAnimationFrame(tryFocus)
   }
 
-  const enterEdit = (focus = true) => {
+  const enterEdit = (focus = true, initialOffset?: number) => {
     if (disposed) return
     if (editing) {
       // 失焦卸载延迟一拍裁决：窗口里来了「回写态」的意图 ⇒ 取消卸载、焦点跟上。
@@ -205,6 +270,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
     if (activeBody && activeBody !== handle) activeBody.exitEdit()
     activeBody = handle
     editing = true
+    root.dataset.editing = '1'
     proj?.dispose()
     proj = null
     island = mountCodeIsland({
@@ -217,6 +283,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
       onContextMenu: opts.onContextMenu,
       onToggleTask: opts.onToggleTask,
       onExit: opts.onExit,
+      initialOffset: resolveEditOffset(initialOffset, lastOffset),
     })
     island.root.addEventListener('keydown', onIslandKey, true)
     island.root.addEventListener('focusout', onIslandFocusOut)
@@ -227,12 +294,15 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
   const exitEdit = (refocusRead = false) => {
     if (!editing || disposed) return
     editing = false
+    delete root.dataset.editing
     if (exitTimer !== null) {
       clearTimeout(exitTimer)
       exitTimer = null
     }
     if (activeBody === handle) activeBody = null
     if (island) {
+      // 卸之前记下主光标：下次「图标／键盘／图表」进门落这里，不从头再来
+      lastOffset = island.caretOffset()
       island.root.removeEventListener('keydown', onIslandKey, true)
       island.root.removeEventListener('focusout', onIslandFocusOut)
       island.dispose()
@@ -263,6 +333,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
 
   root.addEventListener('mousedown', onReadMouseDown)
   root.addEventListener('mouseup', onReadMouseUp)
+  root.addEventListener('keydown', onReadKey, true)
 
   const handle: CodeBodyHandle = {
     blockId,
@@ -284,6 +355,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
       unsubscribe()
       root.removeEventListener('mousedown', onReadMouseDown)
       root.removeEventListener('mouseup', onReadMouseUp)
+      root.removeEventListener('keydown', onReadKey, true)
       proj?.dispose()
       proj = null
       root.remove()
