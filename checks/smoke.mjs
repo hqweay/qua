@@ -36156,8 +36156,36 @@ await check('T383 卡片的脸：图片块画的是那张图（不是只画说�
   assert(face.title.includes('卡片脸'), `说明行仍在卡里（行是说明，脸是图）：${JSON.stringify(face)}`)
   assert(face.ratio === '16:9', `封面盒子默认 16:9：${JSON.stringify(face)}`)
 
+  // 首行可藏：有脸的卡不画那一行；没有脸也没有字段的卡仍画（可辨认是不变量）
+  await page.locator('.qv-view-current').first().click()
+  await page.waitForTimeout(250)
+  const menu = await layerRows(page)
+  const hideAt = menu.findIndex((r) => r.label === '首行：隐藏')
+  assert(hideAt >= 0, `卡片菜单要有首行显隐：${JSON.stringify(menu.map((r) => r.label))}`)
+  await page.locator(`.layer-item[data-index="${hideAt}"]`).click()
+  await page.waitForTimeout(500)
+  const faces = await page.evaluate(() =>
+    [...document.querySelectorAll('.vcard[data-block-id]')].map((c) => ({
+      id: c.dataset.blockId,
+      cover: Boolean(c.querySelector('.vcard-cover')),
+      meta: Boolean(c.querySelector('.vcard-meta')),
+      line: Boolean(c.querySelector('.surface-text')),
+    })),
+  )
+  const imgFace = faces.find((c) => c.id === imgId)
+  assert(imgFace && imgFace.cover && !imgFace.line, `图片块的卡藏首行但留图：${JSON.stringify(imgFace)}`)
+  assert(
+    faces.every((c) => c.line || c.cover || c.meta),
+    `每张卡至少留一处身份投影（没脸没字段的卡回收画首行）：${JSON.stringify(faces)}`,
+  )
+  const titleCfg = await page.evaluate((pid) => {
+    const b = window.__qua.__editor.store.find(pid)
+    return (b?.props?._views ?? []).find((v) => v.kind === 'cards')?.cards?.title ?? ''
+  }, anchor.pageId)
+  assert(titleCfg === 'none', `菜单点「首行：隐藏」要写进配置：${titleCfg}`)
+
   await ctx.close()
-  return '图片块的面孔：卡片画身体槽那张图，说明行仍可读'
+  return '图片块的面孔：卡片画身体槽那张图；首行可藏，无脸无字段的卡仍画'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

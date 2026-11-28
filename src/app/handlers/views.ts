@@ -85,6 +85,15 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
     if (ratio !== '16:9' && ratio !== '4:3' && ratio !== '1:1' && ratio !== 'native') return false
     return app.viewSetCoverRatio(owner, viewId, ratio)
   },
+  /** 卡片的首行：`line`（缺省）／`none`（藏；没有别的身份投影可读的卡仍画） */
+  'core.view/set-card-title': (a, app) => {
+    const owner = ownerOrCur(a, app)
+    const viewId = S(a.viewId)
+    const title = S(a.title)
+    if (!owner || !viewId) return false
+    if (title !== 'line' && title !== 'none') return false
+    return app.viewSetCardTitle(owner, viewId, title)
+  },
   /** 页签方向：横向／纵向（只认这两档；是不是页签视图由命令层判） */
   'core.view/set-tabs-direction': (a, app) => {
     const owner = ownerOrCur(a, app)

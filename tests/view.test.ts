@@ -63,6 +63,7 @@ import {
   withCover,
   withCoverProp,
   withCoverRatio,
+  withCardTitle,
   withDisplay,
   withFilter,
   withGroup,
@@ -1010,4 +1011,23 @@ test('withCoverProp／withCoverRatio：三态各是一位，钉一栏隐含要�
 
   assert.equal(withCoverRatio(v, '4:3').cards?.coverRatio, '4:3')
   assert.equal(withCoverRatio(withCoverRatio(v, '4:3'), '16:9').cards?.coverRatio, undefined, '缺省删键')
+})
+
+test('卡片首行：hidden 原样往返；缺省不落键（显示）；写回显示删键', () => {
+  const [off] = canonicalViews(
+    [{ id: 'c', kind: 'cards', cards: { cover: 'first-asset', title: 'none' } }],
+    { kind: 'children', blockId: 'x' },
+  )
+  assert.deepEqual(off!.cards, { cover: 'first-asset', title: 'none' }, '藏首行要能原样读回来')
+
+  const [bad] = canonicalViews(
+    [{ id: 'c', kind: 'cards', cards: { title: 'whatever' } }],
+    { kind: 'children', blockId: 'x' },
+  )
+  assert.equal(bad!.cards?.title, undefined, '不认识的取值丢掉，不抛')
+
+  const v: ViewConfig = { id: 'c', kind: 'cards', cards: { cover: 'first-asset' } }
+  assert.equal(withCardTitle(v, 'none').cards?.title, 'none')
+  assert.equal(withCardTitle(withCardTitle(v, 'none'), 'line').cards?.title, undefined, '显示＝删键')
+  assert.equal(v.cards?.title, undefined, '不改原视图')
 })

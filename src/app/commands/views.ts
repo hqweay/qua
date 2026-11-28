@@ -33,6 +33,7 @@ import {
   withCover,
   withCoverProp,
   withCoverRatio,
+  withCardTitle,
   withGroup,
   withTabsDirection,
   withListSort,
@@ -119,6 +120,7 @@ export function viewConfigCommands(
   | 'viewSetCover'
   | 'viewSetCoverProp'
   | 'viewSetCoverRatio'
+  | 'viewSetCardTitle'
   | 'viewSetTabsDirection'
   | 'setViewFilter'
   | 'setViewPaths'
@@ -454,6 +456,17 @@ export function viewConfigCommands(
       const view = resolveView(data, viewId)
       if (!view || view.kind !== 'cards') return false
       d.owners.write(owner, { views: upsertView(data.views, withCoverRatio(view, ratio)) })
+      reveal(owner)
+      return true
+    },
+
+    /** 写**卡片的首行**（`line` ＝ 显示，删键）；只认卡片视图 */
+    viewSetCardTitle: (owner, viewId, title) => {
+      const data = d.owners.read(owner)
+      if (!data) return false
+      const view = resolveView(data, viewId)
+      if (!view || view.kind !== 'cards') return false
+      d.owners.write(owner, { views: upsertView(data.views, withCardTitle(view, title)) })
       reveal(owner)
       return true
     },

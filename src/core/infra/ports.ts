@@ -905,6 +905,8 @@ export interface App {
   viewSetCoverProp(owner: ViewOwnerRef, viewId: string, propId: string): boolean
   /** 封面盒子的形状：`16:9`（缺省）／`4:3`／`1:1`／`native`（按图自己的比例） */
   viewSetCoverRatio(owner: ViewOwnerRef, viewId: string, ratio: CoverRatioOf): boolean
+  /** 卡片的**首行**：`line`（缺省）／`none`（藏；没有别的身份投影可读的卡仍画） */
+  viewSetCardTitle(owner: ViewOwnerRef, viewId: string, title: 'line' | 'none'): boolean
   /**
    * 页签的**切换条方向**：`horizontal`（横排，缺省）／`vertical`（纵排）。
    * 只对页签视图有意义；别的 kind 当场拒绝。

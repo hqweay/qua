@@ -69,6 +69,14 @@ export interface CardsConfig {
   coverRatio?: CoverRatio
   /** 网格布局的卡宽档位（列布局不看它：列宽由容器定） */
   size?: 's' | 'm' | 'l'
+  /**
+   * **卡片的首行**（那一块的 `content` 投影，也是就地编辑的入口）：缺省画；`none` ＝ 藏。
+   *
+   * 藏的是**版面**，不是身份：这一块还有脸（封面）、属性行或标签时就不画首行；
+   * 都没有 ⇒ **回落仍画**——一张认不出是哪一块的卡不是卡片，只是一个点击区。
+   * 同理它不进 `displayProps`：那份白名单问的是属性，身份不是一条可选属性。
+   */
+  title?: 'none'
   /** 列布局：把声明过、但这一批里没出现的值也画成空列（「把这个状态的东西挪走」要有落点） */
   showEmpty?: boolean
 }
@@ -489,6 +497,7 @@ function cardsOf(raw: unknown): CardsConfig | undefined {
   const out: CardsConfig = { cover: c.cover === 'none' ? 'none' : 'first-asset' }
   if (out.cover !== 'none' && typeof c.coverProp === 'string' && c.coverProp !== '') out.coverProp = c.coverProp
   if (c.coverRatio === '4:3' || c.coverRatio === '1:1' || c.coverRatio === 'native') out.coverRatio = c.coverRatio
+  if (c.title === 'none') out.title = 'none'
   if (c.size === 's' || c.size === 'm' || c.size === 'l') out.size = c.size
   if (c.showEmpty === true) out.showEmpty = true
   return out
@@ -913,6 +922,21 @@ export function withCoverRatio(view: ViewConfig, ratio: CoverRatioOf): ViewConfi
   const cards: CardsConfig = { ...(next.cards ?? {}) }
   if (ratio === '16:9') delete cards.coverRatio
   else cards.coverRatio = ratio
+  next.cards = cards
+  return next
+}
+
+/**
+ * 写**卡片的首行**（`line` ＝ 显示，删键；`none` ＝ 藏）。
+ *
+ * 藏只影响「有别的身份投影可读」的那些卡——没有脸、没有属性行、没有标签时渲染层仍画
+ * （判据在 `ViewCards`，不在这里）。这一格改的是版面，记录一个字节不动。
+ */
+export function withCardTitle(view: ViewConfig, title: 'line' | 'none'): ViewConfig {
+  const next = cloneView(view)
+  const cards: CardsConfig = { ...(next.cards ?? {}) }
+  if (title === 'none') cards.title = 'none'
+  else delete cards.title
   next.cards = cards
   return next
 }

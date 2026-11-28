@@ -132,7 +132,7 @@ export class ViewCards {
   private shapeOf(view: ViewConfig | null): string {
     const layout = cardLayoutOf(view)
     const c = view?.cards
-    const face = `face:${c?.cover ?? 'first-asset'}:${c?.coverProp ?? ''}:${c?.coverRatio ?? '16:9'}`
+    const face = `face:${c?.cover ?? 'first-asset'}:${c?.coverProp ?? ''}:${c?.coverRatio ?? '16:9'}:${c?.title ?? 'line'}`
     const key = view?.groupBy ?? ''
     if (layout !== 'columns' || key === '' || groupsByStructure(view)) {
       return `${face}|${layout}|${this.deps.records().map((r) => r.block.id).join(',')}`
@@ -309,6 +309,7 @@ export class ViewCards {
       cover: c?.cover !== 'none',
       pin: c?.coverProp ?? '',
       ratio: c?.coverRatio ?? '16:9',
+      title: c?.title !== 'none',
       // 只有列布局能拖：拖进某列＝写那格的值，网格里没有落点
       draggable: cardLayoutOf(view) === 'columns' && !this.multi,
     }
@@ -609,20 +610,17 @@ export class ViewCards {
     card.dataset.blockId = r.block.id
 
     // 封面是**派生**的：有图才有横幅，没图就不占位（不拿首字充数）
-    if (o.cover) {
-      const cover = this.cover(r, o)
-      if (cover) card.appendChild(cover)
-    }
+    const cover = o.cover ? this.cover(r, o) : null
+    if (cover) card.appendChild(cover)
 
     /**
-     * **卡片的身体就是这一块的投影**：正文（run）＋ 块下属性行（有值的、未上 gutter 的）。
+     * **卡片的身体就是这一块的投影**：首行（run）＋ 块下属性行（有值的、未上 gutter 的）。
      *
      * 编辑时整格换成编辑器 —— 编辑器自己会画同一块与同一行属性，所以「所见即所编」，
      * 属性也顺手可改；不再有「卡片专用字段列表」这第二份格式。
      */
     const body = document.createElement('div')
     body.className = 'vcard-body'
-    this.deps.cell.render(r.block, body)
     /**
      * 卡片的**元信息**贴在卡底：标签 chips ＋ 属性行。
      *
@@ -659,8 +657,20 @@ export class ViewCards {
       })
       meta.appendChild(line)
     }
+    /**
+     * **首行显不显**：视图说「藏」，但这一张既没有脸、也没有元信息 ⇒ **仍画**。
+     *
+     * 藏的是版面，不是身份。一张认不出是哪一块的卡不是卡片，只是一个点击区；
+     * 冲突时不变量（可辨认）赢——与「文件丢了就收掉封面」同一条：偏好让位于事实。
+     */
+    const showLine = o.title || (cover === null && meta.childNodes.length === 0)
+    if (showLine) this.deps.cell.render(r.block, body)
     if (meta.childNodes.length > 0) body.appendChild(meta)
-    body.addEventListener('click', (e) => {
+    /**
+     * 就地编辑挂在首行那一格上：藏了它，这张卡上就没有「改这一行」的落点
+     * （点卡＝打开块）。不给隐藏行留一层看不见的可点区——那等于假隐藏。
+     */
+    if (showLine) body.addEventListener('click', (e) => {
       const target = e.target as HTMLElement | null
       if (!target) return
       /**
@@ -752,6 +762,8 @@ interface CardFace {
   cover: boolean
   pin: string
   ratio: CoverRatioOf
+  /** 画不画首行（视图说藏，但这一张没别的身份投影可读时仍画，判据在 `card()`） */
+  title: boolean
   draggable: boolean
 }
 

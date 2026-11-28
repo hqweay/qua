@@ -328,6 +328,24 @@ function openViewMenu(owner: ViewOwnerRef, dropdownAnchor?: DOMRect | null, trig
           })
         }
       }
+      /**
+       * **首行显隐**：藏的是版面，不是身份——没有脸、没有字段的卡仍画（渲染层的兜底）。
+       * 与封面无关（只有字段的卡也可能不想要那一行），所以放在封面开关外面。
+       */
+      const line = cards?.title === 'none' ? 'none' : 'line'
+      for (const [value, label, hint] of [
+        ['line', t('ui.view.cardTitle.line'), ''],
+        ['none', t('ui.view.cardTitle.none'), t('ui.view.cardTitle.noneHint')],
+      ] as const) {
+        rows.push({
+          id: `view/card-title/${value}`,
+          label,
+          icon: 'lucide:type',
+          group: 'view/7-manage',
+          ...(hint === '' ? {} : { hint }),
+          ...(line === value ? { keyHint: t('ui.view.current') } : {}),
+        })
+      }
     }
     /**
      * **页签的方向**：横向（缺省）／纵向。纯渲染差异 ⇒ 配置位，
@@ -450,6 +468,12 @@ function openViewMenu(owner: ViewOwnerRef, dropdownAnchor?: DOMRect | null, trig
         void getRegistry().invoke(
           'core.view/set-cover-ratio',
           { owner, viewId: active.id, ratio: id.slice('view/cover-ratio/'.length) },
+          'menu',
+        )
+      } else if (id.startsWith('view/card-title/') && active) {
+        void getRegistry().invoke(
+          'core.view/set-card-title',
+          { owner, viewId: active.id, title: id.slice('view/card-title/'.length) },
           'menu',
         )
       } else if (id.startsWith('view/tabs-dir/') && active) {
