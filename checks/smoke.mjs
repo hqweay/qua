@@ -1552,8 +1552,31 @@ await check(
     }, bodySel)
     assert(expanded.hasImg && expanded.visible, '展开后 <img> 应重新挂出来')
 
+    // 真实手势：光标落进说明行（行尾）→ Enter——块尾无子块 ⇒ 兄弟块（tree 的 split 分派）。
+    // 相邻结构变化会重画这一行；行的 DOM 契约清单若没登记身体壳，收光标会把它当游离内容删掉。
+    await page.evaluate((bid) => window.__qua.focusBlock(bid, 9999), id)
+    await page.waitForTimeout(100)
+    await page.keyboard.press('Enter')
+    await page.waitForTimeout(150)
+    const siblingMade = await page.evaluate((bid) => window.__qua.__editor.store.find(bid).children.length === 0 &&
+      window.__qua.snapshot().totalBlocks > 0, id)
+    assert(siblingMade, '前置：Enter 应在图片下建出兄弟块')
+    const afterSibling = await page.evaluate((sel) => {
+      const img = document.querySelector(`${sel} img`)
+      return { hasImg: !!img, visible: !!img && img.offsetParent !== null }
+    }, bodySel)
+    assert(afterSibling.hasImg && afterSibling.visible, '建兄弟块后图应仍在')
+    // 诊断口再建一个子块：父行 hasChildren 翻转（rail/三角换形），重画后图也必须在
+    await page.evaluate((tid) => window.__qua.__editor.insert.insertChild(tid), id)
+    await page.waitForTimeout(150)
+    const afterChild = await page.evaluate((sel) => {
+      const img = document.querySelector(`${sel} img`)
+      return { hasImg: !!img, visible: !!img && img.offsetParent !== null }
+    }, bodySel)
+    assert(afterChild.hasImg && afterChild.visible, '建子块后图应仍在（身体壳不是游离内容）')
+
     await ctx.close()
-    return `折 → data-folded=1 且图看不见；展开 → <img> 挂回（hash ${hash.slice(0, 8)}…）`
+    return `折 → data-folded=1 且图看不见；展开 → <img> 挂回；Enter 建兄弟/诊断建子块后图仍在（hash ${hash.slice(0, 8)}…）`
   },
 )
 

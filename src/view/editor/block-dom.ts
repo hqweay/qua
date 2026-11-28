@@ -610,13 +610,13 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
   'blk-kind',
   'blk-callout-label',
   'blk-tags',
-  'blk-embed-body',
-  'blk-view-body',
-  'blk-code-host',
   'blk-code-lang',
   'blk-props-line',
   'blk-props-manage',
   'blk-acts',
+  // 身体宿主的壳类从 BODY_HOST 派生，不在此手抄——白名单自己的契约就是「漏登记＝
+  // 第一次收光标被当游离内容删掉」，加身体种类时这里静默漏接一个，等于给那句话埋一次真雷。
+  ...Object.values(BODY_HOST).map((h) => h.className),
 ])
 
 /**
