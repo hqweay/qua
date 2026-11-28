@@ -32749,7 +32749,7 @@ await check('T321 管理档的引用值：点名字跳目标，尾键换目标',
  * 「去这一块」靠修饰键——⇧ 开右槽、⌘ 开页签、⌥ 开属性。卡片不加块标、不加打开键：
  * 那块面积的主任务是写字，把「查看」抬成一颗常驻/悬停按钮，比修饰键更抢注意力。
  */
-await check('T325 卡片不造打开入口：点正文进编辑，⇧+点开右槽（中心不动）', async () => {
+await check('T325 卡片是块的容器：行用正文那一份渲染器；点正文进编辑，⇧+点开右槽（中心不动）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const qid = await page.evaluate(() => {
