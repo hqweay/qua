@@ -1218,17 +1218,18 @@ button.queryview-chip:hover {
 .vc-year-day[data-today='1'] { outline: 1px solid var(--ui-accent); }
 
 /* 周/日：全天行与小时轴分开，日粒度值不假装发生在零点 */
-.vc-lanes { display: flex; flex-direction: column; gap: var(--ui-gap-1); }
-.vc-lane-heads, .vc-allday, .vc-daycols { display: grid; grid-template-columns: repeat(var(--vc-days, 7), minmax(0, 1fr)); }
+.vc-lanes { --vc-gutter: 2.75rem; display: flex; flex-direction: column; gap: var(--ui-gap-1); }
+/* 表头、全天行、小时轴共用左侧时刻栏，三者的日列才落在同一条竖线上 */
+.vc-lane-heads, .vc-allday, .vc-timegrid { display: grid; grid-template-columns: var(--vc-gutter) minmax(0, 1fr); }
+.vc-alldays { position: relative; display: grid; grid-template-columns: repeat(var(--vc-days, 7), minmax(0, 1fr)); min-height: 2rem; border-bottom: 1px solid var(--ui-border-subtle); }
 .vc-lane-day { color: var(--ui-text-tertiary); font-size: var(--ui-fs-xs); text-align: center; font-variant-numeric: tabular-nums; }
 .vc-lane-day[data-today='1'] { color: var(--ui-accent); }
-.vc-allday { position: relative; min-height: 2rem; border-bottom: 1px solid var(--ui-border-subtle); }
 .vc-allday-col { min-width: 0; border-left: 1px solid var(--ui-border-subtle); }
 .vc-allday-bar { position: absolute; top: 2px; height: calc(100% - 4px); padding: 0 var(--ui-gap-1); border: 0; border-radius: var(--ui-radius-sm); background: var(--ui-accent-soft); color: var(--ui-text); font-size: var(--ui-fs-2xs); text-align: left; cursor: pointer; }
-.vc-timegrid { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr); height: min(24rem, 65vh); overflow-y: auto; }
+.vc-timegrid { display: grid; grid-template-columns: var(--vc-gutter) minmax(0, 1fr); }
 .vc-hours { display: flex; flex-direction: column; }
 .vc-hour { flex: 1; color: var(--ui-text-tertiary); font-size: var(--ui-fs-2xs); border-top: 1px solid var(--ui-border-subtle); }
-.vc-daycols { position: relative; }
+.vc-daycols { position: relative; display: grid; grid-template-columns: repeat(var(--vc-days, 7), minmax(0, 1fr)); }
 .vc-daycol { position: relative; min-width: 0; border-left: 1px solid var(--ui-border-subtle); }
 .vc-dot { position: absolute; left: 50%; width: 6px; height: 6px; margin-left: -3px; padding: 0; border: 0; border-radius: 50%; background: var(--ui-accent); cursor: pointer; }
 .vc-bar { position: absolute; left: 2px; width: calc(100% - 4px); border: 0; border-radius: var(--ui-radius-sm); background: var(--ui-accent-soft); cursor: pointer; }

@@ -229,6 +229,9 @@ export class ViewCalendar {
     wrap.style.setProperty('--vc-days', String(days.length))
     const heads = document.createElement('div')
     heads.className = 'vc-lane-heads'
+    const headGutter = document.createElement('div')
+    headGutter.className = 'vc-gutter'
+    heads.appendChild(headGutter)
     for (const day of days) {
       const head = document.createElement('div')
       head.className = 'vc-lane-day'
@@ -240,12 +243,17 @@ export class ViewCalendar {
 
     const allDay = document.createElement('div')
     allDay.className = 'vc-allday'
-    allDay.style.setProperty('--vc-days', String(days.length))
+    const allGutter = document.createElement('div')
+    allGutter.className = 'vc-gutter'
+    allDay.appendChild(allGutter)
+    const alldays = document.createElement('div')
+    alldays.className = 'vc-alldays'
+    alldays.style.setProperty('--vc-days', String(days.length))
     for (const day of days) {
       const col = document.createElement('div')
       col.className = 'vc-allday-col'
       col.dataset.date = day
-      allDay.appendChild(col)
+      alldays.appendChild(col)
     }
     const allItems = [...byDay.values()].flat().filter((it) => isAllDay(it.span))
     const seenAll = new Set<string>()
@@ -256,7 +264,7 @@ export class ViewCalendar {
       const first = Math.max(0, days.findIndex((d) => d >= from))
       const last = Math.max(first, days.findIndex((d) => d > to) - 1)
       if (first >= days.length || last < first) continue
-      if (allDay.querySelectorAll('.vc-allday-bar').length >= days.length * CAP) break
+      if (alldays.querySelectorAll('.vc-allday-bar').length >= days.length * CAP) break
       const bar = document.createElement('button')
       bar.type = 'button'
       bar.className = 'vc-allday-bar ui-ellipsis'
@@ -265,8 +273,9 @@ export class ViewCalendar {
       bar.dataset.tip = this.tipOf(item)
       bar.textContent = blockLabel(item.record.block, (id) => this.deps.store.find(id))
       bar.addEventListener('click', (e) => this.deps.openBlock(item.record.block.id, openActionOf(e)))
-      allDay.appendChild(bar)
+      alldays.appendChild(bar)
     }
+    allDay.appendChild(alldays)
     wrap.appendChild(allDay)
 
     const grid = document.createElement('div')
