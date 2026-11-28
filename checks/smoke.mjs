@@ -1955,7 +1955,6 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
    * 斜杠菜单里的「图片」是**真入口**：它开一个文件选择器（选真图 → 入库 → 插 run）。
    * 断言就验这条接线本身：菜单项选中 ⇒ 弹出 filechooser（而不是「插一枚假资产」）。
    */
-  const beforeAtoms = (await page.evaluate(() => window.__qua.atoms())).length
   // filechooser 类用例是并发敏感的（多浏览器上下文争焦点，事件迟到的形态在负载下放大过多次）
   // ⇒ 这条等待给自己放宽到 20s，而不是让整片门禁为一条时序抖动买单。
   const [chooser] = await Promise.all([
@@ -21126,7 +21125,6 @@ await check('T197 全部收起／全部展开：一个按钮、文案随状态�
    * ⇒ 先给命中块造一个子块，再回到查询块刷新，才谈得上断言这个按钮。
    */
   assert(!before.btnVisible, `前置：命中还没有子块 ⇒ 按钮这时应当隐藏：${JSON.stringify(before)}`)
-  const hit = before.rows[0] ?? ''
   /**
    * 前置造子块走**真实用户路径**（点查询视图里那一行 → ↵ → 打字 → Tab）：
    * 诊断口的 `focusBlock` 是主编辑器的 `placeCaret`，主编辑器按岛判据寻址——
