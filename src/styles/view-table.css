@@ -182,8 +182,12 @@
   /* 双向都滚：容器比表窄时靠这条出横向滚动条（列宽固定 px，不会被压碎）——
      窄槽里仍是同一张表，不换形态、不挂提示文案 */
   overflow: auto;
-  /* 表嵌在页滚动里：滚到边界不把滚动传给外层 */
-  overscroll-behavior: contain;
+  /*
+   * 纵向滚到边界要把滚动交还给页面：表在正文里常是自然高（没有内部纵向溢出），
+   * 对一只不能滚的滚动盒写 `overscroll-behavior: contain` 会让滚轮整个失效。
+   * 横向仍留在表里：触控板的横向 overscroll 会触发浏览器前进/后退。
+   */
+  overscroll-behavior-x: contain;
   /* 表自己滚：不这样，长表会把整页拉长，而页面滚动时窗口化的账算不准 */
   max-height: min(60vh, 640px);
   border: 1px solid var(--ui-border-subtle);
@@ -451,8 +455,8 @@
 }
 .lt-scroll {
   overflow: auto;
-  /* 表嵌在页滚动里：滚到边界不把滚动传给外层 */
-  overscroll-behavior: contain;
+  /* 与平表同一条：纵向滚轮要能交还给页面；横向留在表里防浏览器前进/后退 */
+  overscroll-behavior-x: contain;
   /* 表自己滚：长表不把整页拉长，横向滚动也只发生在表里 */
   max-height: min(70vh, 720px);
   border: 1px solid var(--ui-border-subtle);

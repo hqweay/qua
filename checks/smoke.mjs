@@ -32131,6 +32131,72 @@ await check('T312b asset 属性值：粘贴图片直接入库写 hash，默认�
   return `粘贴入库 ${pasted.rows} 条；值写 hash；摘要「${pasted.summary}」、输入框默认收起、点开仍是完整地址`
 })
 
+await check('T312c 表格格贴图：持焦时值一落库这一格就出现缩略图，不等失焦或重画', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const b64 =
+    'iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMElEQVR4nO3NQQkAAAgEsItjHGMbyxKCn8H+y3S9iFgsFovFYrFYLBaLxWKxWHxnAY8m0GozORegAAAAAElFTkSuQmCC'
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const ids = await page.evaluate(() => {
+    const host = window.__qua.pages()[0].id
+    window.__qua.invoke('core.props/create-def', { blockId: host, label: '表格封面', kind: 'asset', target: 'own' })
+    const def = window.__qua.propDefs().find((d) => d.label === '表格封面')
+    window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: host }, kind: 'table' })
+    const pv = window.__qua.allBlocks().find((b) => b.id === host)
+    const view = pv.props._views.find((v) => v.kind === 'table')
+    window.__qua.invoke('core.view/set-display', {
+      owner: { kind: 'block', blockId: host },
+      viewId: view.id,
+      props: [def.id],
+    })
+    return { host, propId: def.id }
+  })
+  await page.evaluate((host) => window.__qua.invoke('core.page/open', { pageId: host }), ids.host)
+  await page.waitForSelector(`.tv-row .tv-cell[data-prop="${ids.propId}"]`, { timeout: 5000 })
+
+  const pasted = await page.evaluate(async ({ b64, propId }) => {
+    const bin = atob(b64)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    const cell = document.querySelector(`.tv-row .tv-cell[data-prop="${propId}"]`)
+    const rowId = cell.closest('.tv-row').dataset.blockId
+    const input = cell.querySelector('input.prop-asset-input')
+    input.focus()
+    const focused = document.activeElement === input
+    const dt = new DataTransfer()
+    dt.items.add(new File([bytes], '表格贴图.png', { type: 'image/png' }))
+    cell
+      .querySelector('[data-asset-editor]')
+      .dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+    for (let i = 0; i < 100; i++) {
+      const v = window.__qua.__editor.store.find(rowId)?.props?.[propId]
+      const ref = cell.querySelector('[data-asset-ref]')?.dataset.assetRef ?? ''
+      if (typeof v === 'string' && /^[0-9a-f]{64}$/.test(v) && ref === v) break
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    const now = document.querySelector(`.tv-row .tv-cell[data-prop="${propId}"]`)
+    const nowInput = now?.querySelector('input.prop-asset-input')
+    return {
+      focused,
+      value: window.__qua.__editor.store.find(rowId)?.props?.[propId] ?? null,
+      ref: now?.querySelector('[data-asset-ref]')?.dataset.assetRef ?? '',
+      preview: Boolean(now?.querySelector('.prop-asset-preview')),
+      input: nowInput?.value ?? '',
+      stillFocused: document.activeElement === nowInput,
+    }
+  }, { b64, propId: ids.propId })
+
+  assert(pasted.focused, '前置：粘贴前地址输入框持焦：' + JSON.stringify(pasted))
+  assert(/^[0-9a-f]{64}$/.test(pasted.value ?? ''), '粘贴应把内容 hash 写进这一格：' + JSON.stringify(pasted))
+  assert(pasted.ref === pasted.value, '持焦这一格也要立刻画出刚贴的图，不等失焦/重画：' + JSON.stringify(pasted))
+  assert(pasted.preview, '缩略图容器应当场出现：' + JSON.stringify(pasted))
+  assert(pasted.input === pasted.value, '地址输入框也要跟上同一个值：' + JSON.stringify(pasted))
+  assert(pasted.stillFocused, '粘贴完成后仍停在这一格（不该靠夺焦换来重画）：' + JSON.stringify(pasted))
+
+  await ctx.close()
+  return `表格格持焦贴图：模型 ${pasted.value.slice(0, 6)}…、缩略图与输入框当场一致，焦点未丢`
+})
+
 await check('T313 asset 多值：值控件不把数组压成字符串，摘除一项仍是数组', async () => {
   const { ctx, page } = await freshPage(browser, base)
   const first = 'a'.repeat(64)

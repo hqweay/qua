@@ -543,59 +543,12 @@ export function makeCellEditor(
    *    基数开关在定义页的通用段（`def-config-section.ts`，asset 在注册表里 `many: true`）。
    */
   if (kind === 'asset') {
-    const refs = assetRefsOf(row.value)
+    let refs = assetRefsOf(row.value)
     const box = document.createElement('div')
     box.className = 'prop-asset'
     box.dataset.assetEditor = '1'
     box.dataset.assetMany = many ? '1' : '0'
     box.dataset.assetSurface = surface
-
-    if (refs.length > 0) {
-      const preview = document.createElement('div')
-      preview.className = 'prop-asset-preview'
-      if (refs.length > 1) {
-        preview.dataset.tip = t('ui.props.assetScrollHint', { n: refs.length })
-        const count = document.createElement('span')
-        count.className = 'prop-asset-count'
-        count.textContent = t('ui.props.assetCount', { n: refs.length })
-        count.dataset.tip = t('ui.props.assetScrollHint', { n: refs.length })
-        preview.appendChild(count)
-      }
-      const thumbs = document.createElement('div')
-      thumbs.className = 'prop-asset-thumbs'
-      if (refs.length > 1) {
-        // 多值才需要滚：容器可聚焦，方向键能滚；计数徽标在右上角说明「还有」
-        thumbs.tabIndex = 0
-        thumbs.setAttribute('aria-label', t('ui.props.assetScrollHint', { n: refs.length }))
-      }
-      for (const ref of refs) {
-        const thumb = makeAssetThumb(ref, {
-          onRemove: () => {
-            // 多值摘一项仍写数组；摘空了就是「没有这一格」（与 chips 一条口径）
-            const next = refs.filter((x) => x !== ref)
-            send(many ? (next.length === 0 ? undefined : next) : undefined)
-          },
-        })
-        if (deps?.activateAsset) {
-          thumb.dataset.assetOpen = '1'
-          thumb.addEventListener('click', (e) => {
-            e.stopPropagation()
-            deps.activateAsset!(ref, row.label)
-          })
-        }
-        thumbs.appendChild(thumb)
-      }
-      preview.appendChild(thumbs)
-      box.appendChild(preview)
-
-      // 溢出是「此刻的几何」，不是值的性质：首帧、图片解码后各量一次
-      const syncOverflow = (): void => {
-        preview.dataset.overflow = thumbs.scrollWidth > thumbs.clientWidth + 1 ? '1' : '0'
-      }
-      requestAnimationFrame(syncOverflow)
-      thumbs.addEventListener('scroll', syncOverflow, { passive: true })
-      for (const img of thumbs.querySelectorAll('img')) img.addEventListener('load', syncOverflow, { once: true })
-    }
 
     const address = document.createElement('div')
     address.className = 'prop-asset-address'
@@ -656,6 +609,86 @@ export function makeCellEditor(
       input.select()
     }
 
+    /**
+     * 预览是这一格自己的反馈：粘贴／选文件是**异步**的，回来时表格会跳过
+     * 「正在打字的格子」（保护 IME 的既有判据），这一格必须自己跟上——
+     * 否则值已写进模型，屏幕上还是空的，要等下一次重画才出现。
+     */
+    const paintPreview = (): void => {
+      box.querySelector<HTMLElement>('.prop-asset-preview')?.remove()
+      if (refs.length === 0) return
+      const preview = document.createElement('div')
+      preview.className = 'prop-asset-preview'
+      if (refs.length > 1) {
+        preview.dataset.tip = t('ui.props.assetScrollHint', { n: refs.length })
+        const count = document.createElement('span')
+        count.className = 'prop-asset-count'
+        count.textContent = t('ui.props.assetCount', { n: refs.length })
+        count.dataset.tip = t('ui.props.assetScrollHint', { n: refs.length })
+        preview.appendChild(count)
+      }
+      const thumbs = document.createElement('div')
+      thumbs.className = 'prop-asset-thumbs'
+      if (refs.length > 1) {
+        // 多值才需要滚：容器可聚焦，方向键能滚；计数徽标在右上角说明「还有」
+        thumbs.tabIndex = 0
+        thumbs.setAttribute('aria-label', t('ui.props.assetScrollHint', { n: refs.length }))
+      }
+      for (const ref of refs) {
+        const thumb = makeAssetThumb(ref, {
+          onRemove: () => {
+            // 多值摘一项仍写数组；摘空了就是「没有这一格」（与 chips 一条口径）
+            const next = refs.filter((x) => x !== ref)
+            apply(many ? (next.length === 0 ? undefined : next) : undefined)
+          },
+        })
+        if (deps?.activateAsset) {
+          thumb.dataset.assetOpen = '1'
+          thumb.addEventListener('click', (e) => {
+            e.stopPropagation()
+            deps.activateAsset!(ref, row.label)
+          })
+        }
+        thumbs.appendChild(thumb)
+      }
+      preview.appendChild(thumbs)
+      box.insertBefore(preview, address)
+
+      // 溢出是「此刻的几何」，不是值的性质：首帧、图片解码后各量一次
+      const syncOverflow = (): void => {
+        preview.dataset.overflow = thumbs.scrollWidth > thumbs.clientWidth + 1 ? '1' : '0'
+      }
+      requestAnimationFrame(syncOverflow)
+      thumbs.addEventListener('scroll', syncOverflow, { passive: true })
+      for (const img of thumbs.querySelectorAll('img')) img.addEventListener('load', syncOverflow, { once: true })
+    }
+
+    /**
+     * 写这一格：先让控件自己跟上，再落库。
+     * 表格的局部修补会跳过持焦的格子（为了不打断 IME），所以异步回来的值
+     * 不能只指望那次重画——粘贴／选文件／摘除都必须当场可见。
+     */
+    const apply = (value: string | string[] | undefined): void => {
+      const next = assetRefsOf(value)
+      /**
+       * 空值＝合法清空；已知形状合法才更新本地。
+       * 手填的坏地址交给写路径 toast —— 控件不能先假装它成了值。
+       */
+      if (value === undefined || value === '' || next.length > 0) {
+        refs = next
+        paintPreview()
+        renderIcon(
+          lead,
+          refs[0] && assetRefKindOf(refs[0]) === 'internal' ? 'lucide:file' : 'lucide:link',
+          'link',
+          'sm',
+        )
+        if (!many) input.value = refs[0] ?? ''
+        if (summary) summary.textContent = assetRefSummary(refs[0] ?? '')
+      }
+      send(value)
+    }
+
     if (summary) {
       input.hidden = true
       address.appendChild(summary)
@@ -663,11 +696,11 @@ export function makeCellEditor(
     input.addEventListener('change', () => {
       const next = input.value.trim()
       if (next === '') {
-        if (!many) send(undefined)
+        if (!many) apply(undefined)
         showSummary()
         return
       }
-      send(many ? [...refs, next] : next)
+      apply(many ? [...refs, next] : next)
       showSummary()
     })
     if (surface === 'panel') {
@@ -708,8 +741,8 @@ export function makeCellEditor(
           if (many) {
             const next = [...refs]
             for (const hash of hashes) if (!next.includes(hash)) next.push(hash)
-            send(next)
-          } else send(hashes[0])
+            apply(next)
+          } else apply(hashes[0])
         })
       })
     }
@@ -727,13 +760,14 @@ export function makeCellEditor(
       btn.addEventListener('click', () =>
         pick((hash) => {
           if (many) {
-            if (!refs.includes(hash)) send([...refs, hash])
-          } else send(hash)
+            if (!refs.includes(hash)) apply([...refs, hash])
+          } else apply(hash)
         }),
       )
       address.appendChild(btn)
     }
     box.appendChild(address)
+    paintPreview()
     return box
   }
   /**
