@@ -771,6 +771,8 @@ export function setupPanels(deps: PanelsDeps) {
       pickRef: pickRefValue,
       /** `asset` 值选本地文件：只入库拿 hash，写值仍走 `core.props/set-value` */
       pickAsset: (onPick) => app.pickAssetValue(onPick),
+      /** `asset` 值直接粘贴图片：同一条入库路径，值控件按单值／多值裁量 */
+      ingestAssetFiles: (files, onPick) => app.ingestAssetFiles(files, onPick),
       /** 多值 select：整份数组写回（每次勾选一次撤销） */
       pickChoice: (b, propId, current, onPick, anchor, trigger) => pickChoiceValue(b, propId, current, onPick, anchor, trigger),
       /** 选项图标：同一份 catalog 现画成网格（可搜索、⊘、最近使用） */
@@ -1292,6 +1294,7 @@ export function setupPanels(deps: PanelsDeps) {
       pickRef: (b, propId, current, onPick, anchor, trigger, opts) => pickRefValue(b, propId, current, onPick, anchor, trigger, opts),
       pickChoice: (b, propId, current, onPick, anchor, trigger) => pickChoiceValue(b, propId, current, onPick, anchor, trigger),
       pickAsset: (onPick) => app.pickAssetValue(onPick),
+      ingestAssetFiles: (files, onPick) => app.ingestAssetFiles(files, onPick),
       pickTag: pickTagValue,
       tagLabel,
       refLabel: refLabelOf,

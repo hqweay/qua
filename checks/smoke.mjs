@@ -32016,12 +32016,16 @@ await check('T312 asset 属性值：外链渲染成真图、块下投影同形�
       found: Boolean(box),
       img: box?.querySelector('img')?.getAttribute('src') ?? '',
       input: Boolean(box?.querySelector('.prop-asset-input')),
+      inputHidden: box?.querySelector('.prop-asset-input')?.hidden ?? false,
+      summary: box?.querySelector('[data-asset-summary]')?.textContent ?? '',
       pick: Boolean(box?.querySelector('[data-asset-pick]')),
     }
   }, ids.propId)
   assert(editor.found, 'asset 控件落在这一栏上：' + JSON.stringify(editor))
   assert(editor.img === url, '编辑面也画同一张图：' + JSON.stringify(editor))
   assert(editor.input, '保留手填链接入口：' + JSON.stringify(editor))
+  assert(editor.inputHidden, '地址输入框默认收起：' + JSON.stringify(editor))
+  assert(editor.summary.includes('example.com'), '默认显示人话摘要而不是完整 URL：' + JSON.stringify(editor))
   assert(editor.pick, '给选本地文件入口：' + JSON.stringify(editor))
 
   // ③ 选本地文件：写进这一格的是内容 hash，不是文件名／链接；地址就绪后这一格变真图
@@ -32066,6 +32070,70 @@ await check('T312 asset 属性值：外链渲染成真图、块下投影同形�
   return '外链图片在块下投影与属性抽屉都渲染成真图；编辑面保留手填，选本地文件写 hash 并当场变真图'
 })
 
+await check('T312b asset 属性值：粘贴图片直接入库写 hash，默认显示人话摘要而不是 64 位 id', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const b64 =
+    'iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMElEQVR4nO3NQQkAAAgEsItjHGMbyxKCn8H+y3S9iFgsFovFYrFYLBaLxWKxWHxnAY8m0GozORegAAAAAElFTkSuQmCC'
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+
+  const ids = await page.evaluate(() => {
+    const host = window.__qua.blocks().find((b) => b.roles.length === 0 && b.text.length > 2)
+    window.__qua.invoke('core.props/create-def', { blockId: host.id, label: '封面', kind: 'asset', target: 'own' })
+    const def = window.__qua.propDefs().find((d) => d.label === '封面')
+    return { host: host.id, propId: def.id }
+  })
+  await page.evaluate((host) => window.__qua.invoke('core.block/inspect', { blockId: host }), ids.host)
+  await page.waitForSelector('.props-drawer [data-asset-editor]', { timeout: 4000 })
+  const before = await page.evaluate(() => window.__qua.snapshot().assets.rows)
+
+  const pasted = await page.evaluate(async ({ b64, host, propId }) => {
+    const bin = atob(b64)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    const dt = new DataTransfer()
+    dt.items.add(new File([bytes], '粘贴封面.png', { type: 'image/png' }))
+    const box = document.querySelector('.props-drawer [data-asset-editor]')
+    box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+    for (let i = 0; i < 80; i++) {
+      const v = window.__qua.__editor.store.find(host)?.props?.[propId]
+      if (typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)) break
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    for (let i = 0; i < 80; i++) {
+      const img = document.querySelector('.props-drawer [data-asset-editor] img')
+      if (img && img.naturalWidth > 0) break
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    const now = document.querySelector('.props-drawer [data-asset-editor]')
+    return {
+      value: window.__qua.__editor.store.find(host)?.props?.[propId],
+      rows: window.__qua.snapshot().assets.rows,
+      summary: now?.querySelector('[data-asset-summary]')?.textContent ?? '',
+      inputHidden: now?.querySelector('.prop-asset-input')?.hidden ?? false,
+      img: now?.querySelector('img')?.naturalWidth ?? 0,
+    }
+  }, { b64, host: ids.host, propId: ids.propId })
+
+  assert(/^[0-9a-f]{64}$/.test(pasted.value ?? ''), '粘贴应把内容 hash 写进属性值：' + JSON.stringify(pasted))
+  assert(pasted.rows > before, '粘贴应真的入库：' + JSON.stringify({ before, pasted }))
+  assert(pasted.img > 0, '这一格应画出刚贴的图：' + JSON.stringify(pasted))
+  assert(pasted.inputHidden, '默认不显示地址输入框：' + JSON.stringify(pasted))
+  assert(pasted.summary.includes('PNG') && pasted.summary.includes('×'), '摘要应是类型与尺寸：' + JSON.stringify(pasted))
+  assert(!pasted.summary.includes(pasted.value), '摘要不露完整 hash：' + JSON.stringify(pasted))
+
+  // 完整地址仍可拿回来：点摘要 ⇒ 输入框展开，值就是那个 hash
+  await page.click('.props-drawer [data-asset-summary]')
+  const edit = await page.evaluate(() => {
+    const input = document.querySelector('.props-drawer [data-asset-editor] .prop-asset-input')
+    return { hidden: input?.hidden ?? true, value: input?.value ?? '' }
+  })
+  assert(!edit.hidden && edit.value === pasted.value, '点摘要应展开完整地址：' + JSON.stringify(edit))
+
+  await ctx.close()
+  return `粘贴入库 ${pasted.rows} 条；值写 hash；摘要「${pasted.summary}」、输入框默认收起、点开仍是完整地址`
+})
+
 await check('T313 asset 多值：值控件不把数组压成字符串，摘除一项仍是数组', async () => {
   const { ctx, page } = await freshPage(browser, base)
   const first = 'a'.repeat(64)
@@ -32108,9 +32176,43 @@ await check('T313 asset 多值：值控件不把数组压成字符串，摘除�
   const after = await read()
   assert(Array.isArray(after.value) && after.value.length === 1, '摘除后仍是数组：' + JSON.stringify(after))
   assert(after.value[0] === second, '摘掉的是第一项，第二项不动：' + JSON.stringify(after))
+  // 抽屉重画是延后的：先等 DOM 只剩一枚，再验粘贴追加（否则测的是旧 refs 快照）
+  await page.waitForFunction(
+    () => document.querySelectorAll('.props-drawer [data-asset-editor] [data-asset-ref]').length === 1,
+    null,
+    { timeout: 5000 },
+  )
+
+  // 多值格粘贴图片 ⇒ 追加到数组（不是替换整格，也不把数组压成字符串）
+  const appended = await page.evaluate(async ({ b64, host, propId }) => {
+    const bin = atob(b64)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    const dt = new DataTransfer()
+    dt.items.add(new File([bytes], '追加的图.png', { type: 'image/png' }))
+    document
+      .querySelector('.props-drawer [data-asset-editor]')
+      .dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+    for (let i = 0; i < 80; i++) {
+      const v = window.__qua.__editor.store.find(host)?.props?.[propId]
+      const thumbs = document.querySelectorAll('.props-drawer [data-asset-editor] [data-asset-ref]').length
+      if (Array.isArray(v) && v.length === 2 && thumbs === 2) break
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    return {
+      value: window.__qua.__editor.store.find(host)?.props?.[propId],
+      thumbs: document.querySelectorAll('.props-drawer [data-asset-editor] [data-asset-ref]').length,
+      input: document.querySelector('.props-drawer [data-asset-editor] .prop-asset-input')?.value ?? '',
+    }
+  }, { b64, host: ids.host, propId: ids.propId })
+  assert(Array.isArray(appended.value) && appended.value.length === 2, '粘贴应追加成两项数组：' + JSON.stringify(appended))
+  assert(appended.value[0] === second, '粘贴不替换已有项：' + JSON.stringify(appended))
+  assert(/^[0-9a-f]{64}$/.test(appended.value[1] ?? ''), '追加的是内容 hash：' + JSON.stringify(appended))
+  assert(appended.thumbs === 2, '追加后应有两枚缩略图：' + JSON.stringify(appended))
+  assert(appended.input === '', '多值的追加输入框仍留空：' + JSON.stringify(appended))
 
   await ctx.close()
-  return '多值 asset：两枚缩略图、输入框留空；摘除一项后仍是数组，List 形状没被压坏'
+  return '多值 asset：两枚缩略图、输入框留空；摘除一项仍是数组；粘贴追加一项仍是数组'
 })
 
 await check(

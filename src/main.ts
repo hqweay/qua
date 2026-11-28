@@ -1977,6 +1977,7 @@ const app: App = {
   /** 插入**图片块**（图独占一块）：与 `pickImage` 共用校验与入库，落点不同 */
   insertImageBlock: (blockId) => assets.pickImageBlock(blockId),
   pickAssetValue: (onPick) => assets.pickAssetValue(onPick),
+  ingestAssetFiles: (files, onPick) => assets.ingestAssetFiles(files, onPick),
   insertAssetBlobs: (files, point) => assets.insertAssetBlobs(files, point),
 
   /**
@@ -2658,6 +2659,8 @@ objFieldDeps = {
   pickRef: pickRefValue,
   pickChoice: pickChoiceValue,
   pickAsset: (onPick) => app.pickAssetValue(onPick),
+  ingestAssetFiles: (files, onPick) => app.ingestAssetFiles(files, onPick),
+  toast: (text, kind) => app.toast(text, kind),
   refLabel: (targetId) => {
     const b = kb.get(targetId)
     return b ? blockName(b) : t('ui.props.refMissing', { id: shortId(targetId) })

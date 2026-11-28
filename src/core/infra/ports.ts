@@ -393,6 +393,13 @@ export interface App {
    */
   pickAssetValue(onPick: (hash: string) => void): void
   /**
+   * **属性值粘贴图片**：把一次粘贴里的图片全部入库，把内容 hash 列表交给回调。
+   *
+   * 与 `pickAssetValue` 同一条校验／去重／登记路径，只是字节从剪贴板来；
+   * 单值／多值的裁量在值控件（它知道这一格是不是多值），这里只管字节。
+   */
+  ingestAssetFiles(files: File[], onPick: (hashes: string[]) => void): void
+  /**
    * 把**一次粘贴里的所有图片**入库，并按**捕获到的落点**放下。
    *
    * 为什么收复数：剪贴板里常常是几张图（截图列表、Finder 多选）。从前只取第一张，

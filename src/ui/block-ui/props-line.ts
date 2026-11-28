@@ -22,7 +22,7 @@
 import { t } from '../../core/infra/msg.ts'
 import { assetRefsOf, enginePropText, isEngineProp, propValueText, valueItemsOf, valueListOf } from '../../core/index.ts'
 import type { BelowFields, FieldRow, PropsLineDensity } from '../../core/index.ts'
-import { activateAssetRef, makeAssetThumb } from './asset-value.ts'
+import { activateAssetRef, assetRefSummary, makeAssetThumb } from './asset-value.ts'
 
 export interface PropsLineDeps {
   /** 点一项（或 `+N`）⇒ 打开属性面板；给了 `propId` 就聚焦那一栏 */
@@ -333,7 +333,7 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps, pendingText
         box.appendChild(thumb)
       }
       value.appendChild(box)
-      value.dataset.tip = refs.join('、')
+      value.dataset.tip = refs.map((ref) => assetRefSummary(ref)).join('、')
       if (refs.length > shown.length) appendValueCount(value, refs.length)
     } else value.textContent = fieldRowText(row, deps.refLabel)
   } else if (manyChips) {

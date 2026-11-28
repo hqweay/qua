@@ -94,6 +94,10 @@ export interface ObjFieldDeps {
   pickChoice?: FieldRowDeps['pickChoice']
   /** `asset` 值选本地文件（与属性卡共用；省略 ⇒ 只渲染缩略图与手填链接） */
   pickAsset?: FieldRowDeps['pickAsset']
+  /** `asset` 值直接粘贴图片（与属性卡共用；省略 ⇒ 只能选文件／手填地址） */
+  ingestAssetFiles?: FieldRowDeps['ingestAssetFiles']
+  /** 单值格收到多张图时的提示（省略 ⇒ 静默取第一张） */
+  toast?: FieldRowDeps['toast']
   refLabel: FieldRowDeps['refLabel']
   /** 标签名解析（选项显示名的 `#名`）；省略时显示短 id */
   tagName?: FieldRowDeps['tagName']
@@ -166,6 +170,8 @@ function renderFieldPanel(
         pickRef: fields.pickRef,
         ...(fields.pickChoice ? { pickChoice: fields.pickChoice } : {}),
         ...(fields.pickAsset ? { pickAsset: fields.pickAsset } : {}),
+        ...(fields.ingestAssetFiles ? { ingestAssetFiles: fields.ingestAssetFiles } : {}),
+        ...(fields.toast ? { toast: fields.toast } : {}),
         refLabel: fields.refLabel,
         ...(fields.tagName ? { tagName: fields.tagName } : {}),
       }

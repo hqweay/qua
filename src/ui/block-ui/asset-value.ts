@@ -13,7 +13,7 @@
  */
 import { assetRefKindOf } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import { assetClickActionOf, assetRefView, markAssetMissing } from '../../view/asset-views.ts'
+import { assetClickActionOf, assetMetaOf, assetRefView, formatBytesOf, markAssetMissing } from '../../view/asset-views.ts'
 import { openImageLightbox } from '../overlay/lightbox.ts'
 import { renderIcon } from '../../view/icons.ts'
 
@@ -33,10 +33,14 @@ function failedChip(state: 'missing' | 'unavailable'): HTMLElement {
   return chip
 }
 
+/** 类型的人话标签：`image/png` → PNG。是数据不是文案，不占翻译表。 */
+function mimeLabelOf(mime: string): string {
+  return (mime.split('/')[1] ?? '').toUpperCase()
+}
+
 /**
  * **文件 chip**：内态但索引说不是图片（pdf／音视频…）。画 `<img>` 只会 error，
  * 然后「图片不可用」——字节明明在库里，这句就是谎话。
- * 文本给 mime 的子类型（`image/png` → PNG），是数据不是文案，不占翻译表。
  */
 function fileChip(mime: string): HTMLElement {
   const chip = document.createElement('span')
@@ -46,9 +50,38 @@ function fileChip(mime: string): HTMLElement {
   renderIcon(icon, undefined, 'file-text', 'sm')
   const text = document.createElement('span')
   text.className = 'prop-asset-chip-text'
-  text.textContent = (mime.split('/')[1] ?? '').toUpperCase()
+  text.textContent = mimeLabelOf(mime)
   chip.append(icon, text)
   return chip
+}
+
+/**
+ * **一格里那份资产的人话摘要**：地址是身份，不是给人读的名字。
+ *
+ * 内态从索引现算「类型 · 尺寸 · 字节」，外态只说「哪个站点的哪条路径」；
+ * 缺失与不可用分开说（前者等同步／找回，后者修存储）。完整 hash／URL
+ * 留在地址编辑框里——默认视图不把主键当成值。
+ */
+export function assetRefSummary(ref: string): string {
+  if (ref === '') return ''
+  if (assetRefKindOf(ref) === 'external') {
+    try {
+      const u = new URL(ref)
+      return `${u.host}${u.pathname === '/' ? '' : u.pathname}`
+    } catch {
+      // 写路径已经挡过坏 URL；这里只兜底一个不会抛的投影
+      return ref
+    }
+  }
+  const view = assetRefView(ref)
+  if (view.state === 'unavailable') return t('ui.props.assetUnavailable')
+  if (view.state === 'missing') return `${t('ui.props.assetMissing')} · ${ref.slice(0, 8)}…`
+  const parts: string[] = []
+  if (view.mime !== undefined) parts.push(mimeLabelOf(view.mime))
+  if (view.w !== undefined && view.h !== undefined) parts.push(`${view.w}×${view.h}`)
+  const meta = assetMetaOf(ref)
+  if (meta) parts.push(formatBytesOf(meta.size))
+  return parts.length > 0 ? parts.join(' · ') : `${ref.slice(0, 8)}…`
 }
 
 function removeButton(onRemove: () => void): HTMLElement {
@@ -81,7 +114,8 @@ export function makeAssetThumb(ref: string, opts: AssetThumbOptions = {}): HTMLE
   const wrap = document.createElement('span')
   wrap.className = `prop-asset-thumb prop-asset-thumb--${size}`
   wrap.dataset.assetRef = ref
-  wrap.dataset.tip = ref
+  // tooltip 也说话人话：原值留在 `data-asset-ref`（诊断与冒烟认这一格）
+  wrap.dataset.tip = assetRefSummary(ref)
   const view = assetRefView(ref)
   if (view.state === 'ready' && view.url) {
     // 内态非图（文件）画不出图：给文件 chip，不画一个注定 error 的假 <img>

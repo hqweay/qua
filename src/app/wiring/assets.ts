@@ -162,6 +162,24 @@ export function setupAssets(deps: AssetsDeps) {
   }
 
   /**
+   * **属性值的粘贴入口**：与选文件同一条校验／去重／登记路径，只是字节从剪贴板来。
+   *
+   * 一次粘贴里的图片全部入库，但**写值只发生一次**（调用方拿到数组后按单值／多值
+   * 自己裁量），所以一次粘贴仍然是一笔撤销。任何一张失败都只是少一张，由
+   * `putAssetBlob` 给 toast，不影响其它张。
+   */
+  function ingestAssetFiles(files: File[], onPick: (hashes: string[]) => void): void {
+    void (async () => {
+      const hashes: string[] = []
+      for (const file of files) {
+        const meta = await putAssetBlob(file)
+        if (meta) hashes.push(meta.hash)
+      }
+      if (hashes.length > 0) onPick(hashes)
+    })()
+  }
+
+  /**
    * **正文的选文件入口**（行内原子）：先捕获光标落点，入库期间光标会动，不能等到写完再取。
    *
    * 「空行变图片块」只在粘贴路径生效：从菜单显式「插入图片」时用户要的是行内那一枚。
@@ -254,5 +272,5 @@ export function setupAssets(deps: AssetsDeps) {
     deps.scheduleBadge()
   })
 
-  return { putAssetBlob, insertAssetBlobs, pickAssetValue, pickImageViaFileInput, pickImageBlock, openExternalUrl }
+  return { putAssetBlob, insertAssetBlobs, pickAssetValue, ingestAssetFiles, pickImageViaFileInput, pickImageBlock, openExternalUrl }
 }

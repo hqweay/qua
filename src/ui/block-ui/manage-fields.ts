@@ -62,6 +62,8 @@ export class ManageFieldsSection {
       pickRef: deps.pickRef,
       pickChoice: deps.pickChoice,
       pickAsset: deps.pickAsset,
+      ingestAssetFiles: deps.ingestAssetFiles,
+      toast: deps.toast,
       refLabel: deps.refLabel,
       tagName: deps.tagName,
       openRef: deps.openRef,

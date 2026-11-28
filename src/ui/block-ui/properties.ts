@@ -113,6 +113,13 @@ export interface PropertiesDeps {
    * 所以能力落在装配层，组件只接一个「选好了」的 hash。
    */
   pickAsset?: (onPick: (hash: string) => void) => void
+  /**
+   * **`asset` 值直接粘贴图片**：只入库，把内容 hash 列表交给值控件。
+   *
+   * 与 `pickAsset` 同一条入库路径，只是字节从剪贴板来；单值／多值的裁量在
+   * 值控件（它知道这一格是不是多值），这里不做。省略 ⇒ 该面不接粘贴。
+   */
+  ingestAssetFiles?: (files: File[], onPick: (hashes: string[]) => void) => void
   /** 把已有属性加进**这一块自己的值槽**（`_ownProps`） */
   addOwnProp: (b: Block, propId: string) => void
   /** 新建一条定义并加进**这一块自己的值槽**（`mode: 'new'` ＝ 同名也新建；`format` ＝ text 格式轴） */
@@ -315,6 +322,8 @@ export class PropertiesPanel {
       refIsland: this.inlineRefIsland ? this.deps.refIsland : undefined,
       pickChoice: this.deps.pickChoice,
       pickAsset: this.deps.pickAsset,
+      ingestAssetFiles: this.deps.ingestAssetFiles,
+      toast: this.deps.toast,
       tagName: this.deps.tagName,
       openRef: this.deps.openRef,
       activateAsset: this.deps.activateAsset,

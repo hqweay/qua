@@ -32,6 +32,10 @@ export type FieldRowDeps = Pick<PropertiesDeps, 'shortId' | 'setValue' | 'clearV
   pickChoice?: PropertiesDeps['pickChoice']
   /** 本地资源入库（省略 ⇒ asset 值只显示缩略图与手填链接，不给选文件按钮） */
   pickAsset?: PropertiesDeps['pickAsset']
+  /** `asset` 值直接粘贴图片（省略 ⇒ 只能选文件／手填地址） */
+  ingestAssetFiles?: PropertiesDeps['ingestAssetFiles']
+  /** 单值格收到多张图时的提示（省略 ⇒ 静默取第一张） */
+  toast?: PropertiesDeps['toast']
   /** 标签名解析（选项显示名的 `#名`）；缺省显示短 id */
   tagName?: (id: string) => string
   /** 打开属性定义块（普通块的属性名可点：改选项去定义页，不在块上再开一个编辑面） */

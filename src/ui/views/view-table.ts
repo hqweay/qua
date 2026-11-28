@@ -130,6 +130,10 @@ export interface ViewTableDeps {
   ) => void
   /** `asset` 值选本地文件（与属性卡共用；省略 ⇒ asset 格不给选文件按钮） */
   pickAsset?: (onPick: (hash: string) => void) => void
+  /** `asset` 值直接粘贴图片（与属性卡共用；省略 ⇒ asset 格不接粘贴） */
+  ingestAssetFiles?: (files: File[], onPick: (hashes: string[]) => void) => void
+  /** 单值格收到多张图时的提示（省略 ⇒ 静默取第一张） */
+  toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
   refLabel: (targetId: string) => string
   /** 标签名解析（`select` 选项显示名里的 `#名`）；省略时显示短 id */
   tagName?: (id: string) => string
@@ -971,6 +975,8 @@ export class ViewTable {
       pickRef: this.deps.pickRef,
       pickChoice: this.deps.pickChoice,
       pickAsset: this.deps.pickAsset,
+      ingestAssetFiles: this.deps.ingestAssetFiles,
+      toast: this.deps.toast,
       refLabel: this.deps.refLabel,
       tagName: this.deps.tagName,
     }

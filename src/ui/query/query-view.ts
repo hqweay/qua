@@ -334,6 +334,8 @@ export interface ViewHostDeps {
   ) => void
   /** `asset` 值选本地文件（与属性卡共用；省略 ⇒ 表格里的 asset 格只渲染、不给选文件按钮） */
   pickAsset?: (onPick: (hash: string) => void) => void
+  /** `asset` 值直接粘贴图片（与属性卡共用；省略 ⇒ 表格里的 asset 格不接粘贴） */
+  ingestAssetFiles?: (files: File[], onPick: (hashes: string[]) => void) => void
   refLabel: (targetId: string) => string
   /** 把外态地址交给系统浏览器（卡上的块下属性行里，链接与外态资产要能开） */
   openUrl: (url: string) => void
@@ -2426,6 +2428,8 @@ export class ViewHost {
       cell: this.cell,
       ...(this.deps.pickRef ? { pickRef: this.deps.pickRef } : {}),
       ...(this.deps.pickAsset ? { pickAsset: this.deps.pickAsset } : {}),
+      ...(this.deps.ingestAssetFiles ? { ingestAssetFiles: this.deps.ingestAssetFiles } : {}),
+      ...(this.deps.toast ? { toast: this.deps.toast } : {}),
       refLabel: this.deps.refLabel,
       ...(this.deps.tagName ? { tagName: this.deps.tagName } : {}),
     })

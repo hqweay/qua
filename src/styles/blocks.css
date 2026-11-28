@@ -1203,6 +1203,29 @@
   flex: 0 0 auto;
   color: var(--ui-text-tertiary);
 }
+/*
+  **地址带的默认脸是人话摘要，不是 hash**：类型 · 尺寸 · 字节。
+  点摘要才换成地址输入框——完整地址仍可读可改，但不占默认视图。
+  省略与占满由 `.ui-ellipsis` / `.ui-ellipsis-grow` 原语给，这里只做按钮复位；
+  `hidden` 必须显式压回 `display: none`（作者样式里的 `display: block`
+  会盖掉 UA 的 `[hidden]`）。
+*/
+.prop-asset-summary {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ui-text-secondary);
+  font: inherit;
+  text-align: start;
+  cursor: text;
+}
+.prop-asset-summary[hidden] { display: none; }
+.prop-asset-summary:hover { color: var(--ui-text); }
+.prop-asset-summary:focus-visible {
+  outline: none;
+  color: var(--ui-text);
+}
 .prop-asset-preview {
   position: relative;
   min-width: 0;
@@ -1329,6 +1352,7 @@
   background: none;
   text-overflow: ellipsis;
 }
+.prop-asset-input[hidden] { display: none; }
 .prop-asset-input:focus {
   outline: none;
   border: 0;

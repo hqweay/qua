@@ -30,12 +30,13 @@ import {
 } from '../../core/index.ts'
 import type { BlockEditor, Run } from '../../view/editor/editor.ts'
 import { t } from '../../core/infra/msg.ts'
+import { clipboardImageFiles } from '../../view/clipboard-files.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { EditableBlock } from './editable-block.ts'
 import { chipDel } from './config-sections.ts'
 import { onCommitKeys } from './keys.ts'
-import { makeAssetThumb } from './asset-value.ts'
+import { assetRefSummary, makeAssetThumb } from './asset-value.ts'
 import type { FieldRowDeps } from './properties.ts'
 
 
@@ -48,7 +49,7 @@ import type { FieldRowDeps } from './properties.ts'
 export type CellEditorDeps = Partial<
   Pick<
     FieldRowDeps,
-    'pickRef' | 'pickChoice' | 'pickAsset' | 'refLabel' | 'tagName' | 'openRef' | 'activateAsset' | 'refIcon'
+    'pickRef' | 'pickChoice' | 'pickAsset' | 'ingestAssetFiles' | 'toast' | 'refLabel' | 'tagName' | 'openRef' | 'activateAsset' | 'refIcon'
   >
 > & {
   /** ref 值 inline 岛的装配（缺省 ⇒ 该面永远画 chip）；见 `RefIslandDeps` */
@@ -522,20 +523,20 @@ export function makeCellEditor(
     return wrap
   }
   /**
-   * `asset`：**预览在上、地址在下**（表格格仍收成一行）。
+   * `asset`：**预览在上、人话摘要在下**（表格格仍收成一行）。
    *
-   * 值只有一份，图与地址是它的两种投影：图是「它是什么」，地址是「它从哪来」。
-   * 两件事放在同一条带上，读者分不出哪部分可点、哪部分可改；分开之后：
-   *   · 预览带是值的舞台（点图＝默认动作：lightbox／外链／详情）；
-   *   · 地址带是唯一的编辑入口（手填链接／选文件），也是唯一吸收收缩量的格。
+   * 值只有一份：图是「它是什么」，摘要（`PNG · 1038×584 · 245 KB`）是它的名字，
+   * 地址（hash／http(s)）只是身份与来源。默认视图不把地址当值展示——那是主键，
+   * 不是人读的东西；摘要可以点开成地址输入框，供手填链接或核对 hash。
    *
    * 多值预览横向滚动，但滚动本身要**看得出来**：计数徽标 ＋ 细滚动条 ＋
    * 右缘渐隐（只在真的溢出时出现，`data-overflow` 现算），容器可聚焦用方向键滚。
    *
-   * 两态值（hash／http(s)）在 `asset-value.ts` 现算成地址，这里只管读写：
+   * 两态值（hash／http(s)）在 `asset-value.ts` 现算成摘要，这里只管读写：
    *   · 已有值画成露面（内态缺失／外链腐烂时自己退化成一句实话，值不动）；
-   *   · 手填仍可写外链或资产 id，写路径按 kind＋`isAssetRef` 校验；
-   *   · 选文件走装配层入库，拿到 hash 再写这一格 —— 组件不碰文件对话框与资产库。
+   *   · 摘要点开仍可写外链或资产 id，写路径按 kind＋`isAssetRef` 校验；
+   *   · 选文件走装配层入库，拿到 hash 再写这一格 —— 组件不碰文件对话框与资产库；
+   *   · **粘贴图片走同一条入库**：字节从剪贴板来，落点仍写 `props[propId]`。
    *
    * ⚠️ **单值／多值都从 `assetRefsOf` 读**：定义切成 `many` 后值是数组，
    *    这里追加／摘除都保持数组形状，绝不 `String(value)`（那会把 `a,b` 写回成一个字符串）。
@@ -612,15 +613,106 @@ export function makeCellEditor(
     input.placeholder = t(many ? 'ui.props.assetAddPlaceholder' : 'ui.props.assetPlaceholder')
     input.setAttribute('aria-label', t('ui.props.assetAddress'))
     input.value = many ? '' : (refs[0] ?? '')
+
+    /**
+     * **抽屉/面板里的单值默认只给人话摘要**，地址输入框退到「点摘要才出现」。
+     * 输入框仍在 DOM 里（隐藏）：写入、冒烟与键盘路径都还是同一份控件，
+     * 只是默认不把 64 位 hash 当成这一格的脸。
+     *
+     * ⚠️ **表格格不套摘要**：格子本身只有进入编辑态才挂出来（`surface: 'cell'`），
+     *    点格子就是为了改地址；再藏一层输入框会把「一次点击」变成两次。
+     *    读态的表格行/卡片画的是缩略图，不露地址。
+     */
+    const summary =
+      surface === 'cell' || many || refs[0] === undefined
+        ? null
+        : (() => {
+            const btn = document.createElement('button')
+            btn.type = 'button'
+            btn.className = 'prop-asset-summary ui-ellipsis ui-ellipsis-grow'
+            btn.dataset.assetSummary = '1'
+            btn.dataset.tip = t('ui.props.assetEditAddress')
+            btn.textContent = assetRefSummary(refs[0]!)
+            btn.addEventListener('click', (e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              showEditor()
+            })
+            return btn
+          })()
+
+    const showSummary = (): void => {
+      if (!summary) return
+      input.hidden = true
+      summary.hidden = false
+      summary.textContent = assetRefSummary(refs[0] ?? '')
+    }
+    const showEditor = (): void => {
+      if (!summary) return
+      summary.hidden = true
+      input.hidden = false
+      input.value = refs[0] ?? ''
+      input.focus()
+      input.select()
+    }
+
+    if (summary) {
+      input.hidden = true
+      address.appendChild(summary)
+    }
     input.addEventListener('change', () => {
       const next = input.value.trim()
       if (next === '') {
         if (!many) send(undefined)
+        showSummary()
         return
       }
       send(many ? [...refs, next] : next)
+      showSummary()
+    })
+    if (surface === 'panel') {
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          // 有改动时 blur 会触发 change；没改动时也要收回摘要
+          input.blur()
+        } else if (e.key === 'Escape') {
+          e.preventDefault()
+          input.value = refs[0] ?? ''
+          showSummary()
+        }
+      })
+    }
+    // 只点进来看一眼、没改：change 不派发，blur 把输入框收回摘要
+    input.addEventListener('blur', () => {
+      if (summary && !input.hidden) showSummary()
     })
     address.appendChild(input)
+
+    /**
+     * **粘贴图片＝这一格的另一种录入**：与选文件共用入库端口；单值取第一张，
+     * 多值追加（同一张不重复）。监听挂在 box 上：摘要按钮／输入框都在这条带里，
+     * ⌘V 会冒泡到这里；只有剪贴板里真有图片时才拦默认行为，文本粘贴不受影响。
+     */
+    if (deps?.ingestAssetFiles) {
+      const ingest = deps.ingestAssetFiles
+      box.addEventListener('paste', (e) => {
+        const files = clipboardImageFiles(e.clipboardData)
+        if (files.length === 0) return
+        e.preventDefault()
+        e.stopPropagation()
+        const picked = many ? files : files.slice(0, 1)
+        if (!many && files.length > 1) deps.toast?.(t('ui.props.assetSingleOnly'), 'info')
+        ingest(picked, (hashes) => {
+          if (hashes.length === 0) return
+          if (many) {
+            const next = [...refs]
+            for (const hash of hashes) if (!next.includes(hash)) next.push(hash)
+            send(next)
+          } else send(hashes[0])
+        })
+      })
+    }
     if (deps?.pickAsset) {
       const pick = deps.pickAsset
       const btn = document.createElement('button')
