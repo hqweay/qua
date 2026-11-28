@@ -28665,6 +28665,22 @@ await check('T281 快速筛选：新建查询默认不查询；查询块的漏�
   assert(filtered.caretShown, '正在编辑的那一块不许被筛掉')
   assert(filtered.active === '1', '中心漏斗显示「已筛」态')
 
+  // 已选 chip 的 `⋯` 是二级菜单：主手势仍是点 chip 摘除，菜单承接「移到排除／移除」
+  await page.locator('#center-filter-panel .quick-filter-col[data-col="include"] .quick-filter-chip-more').first().click()
+  await page.waitForSelector('.layer', { timeout: 3000 })
+  const chipMenu = await layerRows(page)
+  assert(
+    chipMenu.some((r) => r.label.includes('移到排除')) && chipMenu.some((r) => r.label.includes('移除')),
+    `已选 chip 的菜单要有两条从属动作：${JSON.stringify(chipMenu.map((r) => r.label))}`,
+  )
+  await page.locator('.layer-item', { hasText: '移到排除' }).click()
+  await page.waitForTimeout(450)
+  const moved = await page.evaluate(() => ({
+    include: document.querySelectorAll('#center-filter-panel .quick-filter-col[data-col="include"] .quick-filter-chip').length,
+    remove: document.querySelectorAll('#center-filter-panel .quick-filter-col[data-col="remove"] .quick-filter-chip').length,
+  }))
+  assert(moved.include === 0 && moved.remove === 1, `菜单「移到排除」要把 chip 挪列：${JSON.stringify(moved)}`)
+
   await page.locator('#center-filter-panel .quick-filter-clear').click()
   await page.waitForTimeout(450)
   const restored = await page.evaluate(() => ({

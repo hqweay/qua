@@ -31,6 +31,14 @@ export interface QuickFilterDeps {
   /** 清空两列（有筛选时才有这颗按钮） */
   onClear?: () => void
   /**
+   * 已选 chip 的二级动作（移到另一列／移除）。
+   *
+   * 只在宿主能安全叠菜单时给（中心筛选是就地面板，不是浮层）；不给 ⇒ 不画 `⋯`，
+   * 保留原来的 click／Shift+click 手势。菜单只收**这一颗对象**的从属动作，
+   * 主手势（点 chip 摘除）仍留在 chip 本身上。
+   */
+  onChipMenu?: (atom: QuickFilterAtom, side: 'include' | 'remove', anchor: HTMLElement) => void
+  /**
    * 候选多了要能找：给输入框（词只筛候选，不筛已选）。
    * 只在候选可能成百的面（查询结果／整页大纲）打开；窄栏不加，省一行。
    */
@@ -145,7 +153,11 @@ function filterCol(col: 'include' | 'remove', title: MsgId, atoms: readonly Quic
     col === 'include'
       ? { click: (a: QuickFilterAtom) => deps.onDrop(a), shift: (a: QuickFilterAtom) => deps.onAdd(a, 'remove'), hint: 'ui.filter.activeHint' as MsgId }
       : { click: (a: QuickFilterAtom) => deps.onDrop(a), shift: () => {}, hint: 'ui.filter.chipHintRemove' as MsgId }
-  for (const a of atoms) el.appendChild(chip(a, deps.labelOf(a), undefined, gestures))
+  for (const a of atoms) {
+    el.appendChild(
+      chip(a, deps.labelOf(a), undefined, gestures, deps.onChipMenu ? (anchor) => deps.onChipMenu!(a, col, anchor) : undefined),
+    )
+  }
   return el
 }
 
@@ -160,7 +172,13 @@ interface ChipGestures {
  * 一颗 chip。候选带计数徽标（数＝这批记录里命中行数）；已选的不带——
  * 那颗数字在筛选生效后就说不清是「总命中」还是「剩余」，两说都错，干脆不说。
  */
-function chip(atom: QuickFilterAtom, label: string, count: number | undefined, gestures: ChipGestures): HTMLButtonElement {
+function chip(
+  atom: QuickFilterAtom,
+  label: string,
+  count: number | undefined,
+  gestures: ChipGestures,
+  menu?: (anchor: HTMLElement) => void,
+): HTMLElement {
   const btn = document.createElement('button')
   btn.type = 'button'
   btn.className = 'quick-filter-chip'
@@ -180,5 +198,24 @@ function chip(atom: QuickFilterAtom, label: string, count: number | undefined, g
     if (e.shiftKey) gestures.shift(atom)
     else gestures.click(atom)
   })
-  return btn
+  if (!menu) return btn
+  /**
+   * 二级动作只给已选 chip：点 chip 仍是主手势（摘除），`⋯` 承接「移到另一列／移除」。
+   * 包一层只为让两颗按钮并排；主 chip 的 class 与手势不动，既有调用点照常按它找。
+   */
+  const wrap = document.createElement('span')
+  wrap.className = 'quick-filter-chip-wrap'
+  wrap.appendChild(btn)
+  const more = document.createElement('button')
+  more.type = 'button'
+  more.className = 'quick-filter-chip-more'
+  more.dataset.tip = t('ui.filter.chipMenu')
+  more.setAttribute('aria-label', t('ui.filter.chipMenu'))
+  renderIcon(more, 'lucide:ellipsis', 'ellipsis', 'sm')
+  more.addEventListener('click', (e) => {
+    e.stopPropagation()
+    menu(more)
+  })
+  wrap.appendChild(more)
+  return wrap
 }

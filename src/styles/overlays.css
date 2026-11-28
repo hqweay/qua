@@ -1087,6 +1087,28 @@
 .quick-filter-chip-n {
   color: var(--ui-text-tertiary);
 }
+/* 已选 chip 的二级动作：主 chip 仍是主手势，`⋯` 只承接这一颗的从属动作 */
+.quick-filter-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.quick-filter-chip-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  padding: 0 var(--ui-gap-1);
+  background: none;
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+}
+.quick-filter-chip-more:hover {
+  color: var(--ui-text);
+  background: var(--ui-bg-hover);
+}
 .quick-filter-candidates {
   display: flex;
   flex-direction: column;

@@ -2388,6 +2388,7 @@ if (worksetBoot && worksetBoot.pending.length > 0 && libraryClient && workset) {
 outlineFilter = setupOutlineFilter({
   chrome: () => chrome,
   kb,
+  layers,
   activeId: () => ws.activeId,
   editor: () => mainEd,
   surfaceShown: () => surface.showing() !== null,

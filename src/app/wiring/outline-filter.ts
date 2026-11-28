@@ -34,11 +34,14 @@ import { renderIcon } from '../../view/icons.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 import { renderQuickFilter } from '../../ui/chrome/quick-filter.ts'
+import type { Layers } from '../../ui/overlay/layers.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 
 export interface OutlineFilterDeps {
   chrome: () => Chrome
   kb: MemoryKb
+  /** 二级动作菜单（已选 chip 的「移到另一列／移除」）；中心筛选是就地面板，可安全叠菜单 */
+  layers: Layers
   /** 当前打开的对象（中心槽的 `activeId`） */
   activeId: () => string
   /** 主编辑器（大纲）——只有它有行筛选接缝 */
@@ -132,6 +135,31 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
       onAdd: (atom, to) => api.set(quickFilterAdd(activeState(), atom, to)),
       onDrop: (atom) => api.set(quickFilterDrop(activeState(), atom)),
       onClear: () => api.clear(),
+      /**
+       * 已选 chip 的 `⋯`：只收「这一颗」从属的两条动作。主手势（点 chip 摘除）
+       * 仍留在 chip 上；候选列表仍是常驻的——连续点候选是这面板的主用法，
+       * 不能为了收进菜单把「连点几颗」变成每颗都要重开一次菜单。
+       */
+      onChipMenu: (atom, side, anchor) => {
+        const other: 'include' | 'remove' = side === 'include' ? 'remove' : 'include'
+        deps.layers.openMenu({
+          rows: [
+            {
+              id: 'move',
+              label: t(side === 'include' ? 'ui.filter.moveToRemove' : 'ui.filter.moveToInclude'),
+              icon: side === 'include' ? 'lucide:minus' : 'lucide:plus',
+            },
+            { id: 'remove', label: t('ui.filter.removeChip'), icon: 'lucide:x' },
+          ],
+          anchor: anchor.getBoundingClientRect(),
+          title: t('ui.filter.chipMenu'),
+          searchable: false,
+          onPick: (row) => {
+            if (row.id === 'move') api.set(quickFilterAdd(activeState(), atom, other))
+            else if (row.id === 'remove') api.set(quickFilterDrop(activeState(), atom))
+          },
+        })
+      },
       search: true,
       emptyText: 'ui.filter.emptyCenter',
     })
