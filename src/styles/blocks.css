@@ -4165,6 +4165,29 @@ button.blk-auto-chip {
   content: attr(data-ph);
   color: var(--ui-text-tertiary);
 }
+/*
+ * **语法 token 的唯一一处颜色**：类名来自共享高亮表（`code-highlight.ts`），编辑器
+ * 与读态画的是同一批 class——这里定义一份，两边跟着走；值全是 `--ui-code-*`，
+ * 主题切换不用碰代码。
+ */
+.tok-kw {
+  color: var(--ui-code-keyword);
+}
+.tok-str {
+  color: var(--ui-code-string);
+}
+.tok-com {
+  color: var(--ui-code-comment);
+}
+.tok-num {
+  color: var(--ui-code-number);
+}
+.tok-fn {
+  color: var(--ui-code-function);
+}
+.tok-type {
+  color: var(--ui-code-type);
+}
 /* 写态岛是壳里的内容层：盒子在壳上，岛自己只吃满宽度 */
 .blk-code-edit {
   width: 100%;

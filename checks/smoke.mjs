@@ -21516,6 +21516,52 @@ await check('T380 镜像块标＝虚线圆＋源的脸：代码块镜像显示�
   return '代码块镜像的岛首行块标：16px 虚线圆 ＋ 代码尖括号（无字母）'
 })
 
+await check('T381 代码身体默认读态：加载零 CM6，点进写态，失焦回读态且读态有同一份语法色', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  // 插入命令进写态并聚焦；打一段带关键字/字符串/注释的源
+  await page.evaluate(() => {
+    const q = window.__qua
+    q.invoke('core.page/create')
+    const ed = q.__editor
+    q.focusBlock(ed.doc.roots[0].children[0].id, 0)
+    q.invoke('core.editor/insert-block', { type: 'code', lang: 'ts' })
+  })
+  await page.waitForTimeout(400)
+  await page.keyboard.type('const a = "x" // 注释')
+  await page.waitForTimeout(150)
+  const editing = await page.evaluate(() => ({
+    cm: document.querySelectorAll('.cm-editor').length,
+    code: document.querySelector('.cm-content')?.textContent ?? '',
+  }))
+  assert(editing.cm === 1 && editing.code.includes('const'), `写态应恰好一台 CM6 且源已入：${JSON.stringify(editing)}`)
+  // 点标题行把焦点带出岛：失焦即卸 → 读态补色（语言包异步 chunk，等一拍）
+  const rect = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const id = ed.sel?.aBlock
+    const el = document.querySelector(`.blk[data-block-id="${id}"] > .tx`)
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { x: r.left + 4, y: r.top + r.height / 2 }
+  })
+  await page.mouse.click(rect.x, rect.y)
+  await page.waitForTimeout(400)
+  const read = await page.evaluate(() => ({
+    cm: document.querySelectorAll('.cm-editor').length,
+    hasRead: Boolean(document.querySelector('.blk-code-read')),
+    kw: document.querySelector('.blk-code-read span.tok-kw')?.textContent ?? null,
+    str: document.querySelector('.blk-code-read span.tok-str')?.textContent ?? null,
+    com: document.querySelector('.blk-code-read span.tok-com')?.textContent ?? null,
+  }))
+  assert(
+    read.cm === 0 && read.hasRead && read.kw === 'const' && read.str === '"x"' && read.com === '// 注释',
+    `失焦应回读态且带同一份语法色（kw/str/com）：${JSON.stringify(read)}`,
+  )
+
+  await ctx.close()
+  return '代码身体默认读态：零 CM6、读态有编辑器同一份语法色（kw/str/com）'
+})
+
 await check('T201 岛界：点镜像行的折叠三角只折这一次露面（岛内），不折源；再点可逆', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))

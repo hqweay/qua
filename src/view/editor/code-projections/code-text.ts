@@ -1,13 +1,17 @@
 /**
- * 代码身体的**读态投影**（接口 ＋ 纯文本投影）。
+ * 代码身体的**读态投影**（接口 ＋ 代码文本投影）。
  *
  * 源是事实、投影是呈现：`_code` 永不因读态而改写；投影只有 mount/update/dispose
  * 三个动作——新增一种可渲染的身体（图表、公式……）＝新增一个投影实现，不改壳。
- * 纯文本不是「另一套机制」，是高亮缺席时同一投影的形状；静态高亮落地后这里
- * 只换画法，接口与壳都不动。
+ *
+ * 语法色是**补色不是第二套机制**：先按纯文本画（语言包是异步 chunk，不能为色卡
+ * 卡住挂载），parser 到位后按此刻的源重画一次；换语言重取 parser。没有 parser
+ * 的语言与超长源保持纯文本——同一投影的降级，颜色与编辑器共用一份（`code-highlight`）。
  */
 import { t } from '../../../core/infra/msg.ts'
-import { canonicalLang, codeTextOf, LANG_PROP, prop, type Block } from '../../../core/index.ts'
+import { canonicalLang, codeTextOf, LANG_PROP, prop, type Block, type CodeLang } from '../../../core/index.ts'
+import { loadCodeParser } from '../code-island.ts'
+import { paintHighlightedCode, shouldHighlight, type CodeParser } from '../code-highlight.ts'
 
 export interface CodeProjection {
   /** 投影自己的 DOM（读态焦点件：可聚焦、可拖选；壳不往里画东西） */
@@ -37,18 +41,56 @@ export function mountCodeTextProjection(block: Block): CodeProjection {
   pre.tabIndex = 0
   pre.dataset.ph = t('ui.code.clickToEdit')
 
+  let disposed = false
+  /** `undefined`＝加载中；`null`＝这门语言没有 parser（纯文本）；其余＝可补色 */
+  let parser: CodeParser | null | undefined
+  let parserLang: CodeLang | '' = ''
+  // paint 一定先于 ensureParser 跑，这里的初值只是让类型不引空串分支
+  let lastLang: CodeLang = 'plain'
+  let lastText: string | null = null
+
   const paint = (b: Block) => {
-    pre.dataset.codeLang = canonicalLang(prop<string>(b, LANG_PROP))
+    const lang = canonicalLang(prop<string>(b, LANG_PROP))
+    lastLang = lang
+    pre.dataset.codeLang = lang
     const text = codeTextOf(b)
+    lastText = text
     paintEmptyBody(pre, text === '')
-    pre.textContent = text
+    if (text === '') {
+      pre.textContent = ''
+      return
+    }
+    if (parser && shouldHighlight(text)) paintHighlightedCode(pre, text, parser)
+    else pre.textContent = text
   }
+
+  const ensureParser = (lang: CodeLang) => {
+    // 同一门语言（无论加载中还是已就绪）不重复发车；换语言才重取
+    if (parserLang === lang) return
+    parserLang = lang
+    parser = undefined
+    void loadCodeParser(lang).then((p) => {
+      if (disposed || parserLang !== lang) return
+      parser = p
+      // 到位后按**此刻**的源补色：只重画投影，不碰模型
+      if (lastText !== null && lastLang === lang && p && shouldHighlight(lastText)) {
+        paintHighlightedCode(pre, lastText, p)
+      }
+    })
+  }
+
   paint(block)
+  ensureParser(lastLang)
 
   return {
     el: pre,
-    update: paint,
+    update(b: Block) {
+      if (disposed) return
+      paint(b)
+      ensureParser(lastLang)
+    },
     dispose() {
+      disposed = true
       pre.remove()
     },
   }

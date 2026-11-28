@@ -191,7 +191,17 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
   }
 
   const enterEdit = (focus = true) => {
-    if (disposed || editing) return
+    if (disposed) return
+    if (editing) {
+      // 失焦卸载延迟一拍裁决：窗口里来了「回写态」的意图 ⇒ 取消卸载、焦点跟上。
+      // 焦点是唯一裁决，**最后的意图算数**——不然「点标题再按 ↓」会在卸载定时器
+      // 与导航之间输掉（实测：写态里点标题、立刻 ↓，岛被定时器拆掉，↓ 落空）。
+      if (exitTimer === null) return
+      clearTimeout(exitTimer)
+      exitTimer = null
+      if (focus) focusIsland()
+      return
+    }
     if (activeBody && activeBody !== handle) activeBody.exitEdit()
     activeBody = handle
     editing = true

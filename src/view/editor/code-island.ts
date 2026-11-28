@@ -1,9 +1,11 @@
 /**
- * 代码块的第二编辑宿主：CM6 岛。
+ * 代码块的写态宿主：CM6 岛。
  *
- * 只挂在主编辑面的可编辑行里；表格/卡片/搜索结果等静态面走纯投影，不起第二台编辑器。
- * 岛外层的 `data-edit-island` 把焦点、事件与外层 contenteditable 隔开；文档仍是块的内容，
- * 每次事务经编辑器写通道落模型，撤销只有应用栈一套。
+ * 身体默认读态投影（`code-body.ts` 壳），进写态才建这台编辑器、失焦即卸——
+ * 这里只管「正在编辑」那一面：只挂在主编辑面的可编辑行里；表格/卡片/搜索结果等
+ * 静态面走纯投影，不起第二台编辑器。岛外层的 `data-edit-island` 把焦点、事件与
+ * 外层 contenteditable 隔开；文档仍是块的内容，每次事务经编辑器写通道落模型，
+ * 撤销只有应用栈一套。语言加载点（native ＋ legacy）与读态 parser 共用这里的分派。
  */
 import { Compartment, EditorState, type Extension } from '@codemirror/state'
 import {
@@ -15,17 +17,17 @@ import {
 } from '@codemirror/view'
 import { defaultKeymap, indentWithTab } from '@codemirror/commands'
 import {
-  HighlightStyle,
   StreamLanguage,
   bracketMatching,
   foldGutter,
   foldKeymap,
   indentOnInput,
   syntaxHighlighting,
+  type LanguageSupport,
 } from '@codemirror/language'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { search, searchKeymap } from '@codemirror/search'
-import { tags } from '@lezer/highlight'
+import { codeHighlightStyle, type CodeParser } from './code-highlight.ts'
 import {
   CODE_ISLAND_ATTR,
   CODE_LANG_DECLS,
@@ -55,7 +57,7 @@ type StreamParserAny = Parameters<typeof StreamLanguage.define>[0]
  * 语言包按块上的语言运行时选择并异步取：全集静态引入会把几十种语言塞进首屏包。
  * 这里不是运行时拼出来的模块名，而是静态可分析的 `import()` —— 每门语言一个独立 chunk。
  */
-async function loadNative(family: NativeLang, lang: CodeLang): Promise<Extension> {
+async function loadNative(family: NativeLang, lang: CodeLang): Promise<LanguageSupport> {
   switch (family) {
     case 'javascript': {
       const { javascript } = await import('@codemirror/lang-javascript')
@@ -145,16 +147,27 @@ export async function loadCodeLanguage(lang: CodeLang): Promise<Extension> {
   return load ? StreamLanguage.define(await load()) : []
 }
 
+/**
+ * 读态投影用的 **Lezer parser**（语言按需取，一次一门；与 `loadCodeLanguage` 同一条分派）。
+ * `plain` 与没有加载点的语言给 `null`——读态按纯文本画，是同一投影的降级，不是第二套机制。
+ * StreamLanguage 的解析器同样产出带 tag 的 Lezer 树，读态与编辑器共用一份高亮表。
+ */
+const parserCache = new Map<CodeLang, Promise<CodeParser | null>>()
 
-/** 语法色只引语义 token；色值在 token 段定义，主题切换不用改这里 */
-const syntaxColors = HighlightStyle.define([
-  { tag: [tags.keyword, tags.operatorKeyword, tags.modifier], color: 'var(--ui-code-keyword)' },
-  { tag: [tags.string, tags.special(tags.string)], color: 'var(--ui-code-string)' },
-  { tag: [tags.lineComment, tags.blockComment, tags.docComment], color: 'var(--ui-code-comment)' },
-  { tag: [tags.number, tags.bool, tags.null], color: 'var(--ui-code-number)' },
-  { tag: [tags.definition(tags.variableName), tags.function(tags.variableName)], color: 'var(--ui-code-function)' },
-  { tag: [tags.typeName, tags.className, tags.namespace], color: 'var(--ui-code-type)' },
-])
+export function loadCodeParser(lang: CodeLang): Promise<CodeParser | null> {
+  let p = parserCache.get(lang)
+  if (!p) {
+    p = (async () => {
+      const decl = DECL_OF.get(lang)
+      if (!decl) return null
+      if (decl.native) return (await loadNative(decl.native, lang)).language.parser
+      const load = LEGACY_LOADERS[lang]
+      return load ? StreamLanguage.define(await load()).parser : null
+    })()
+    parserCache.set(lang, p)
+  }
+  return p
+}
 
 const islandTheme = EditorView.theme({
   '&': {
@@ -272,7 +285,7 @@ export function mountCodeIsland({ getEd, blockId, into, onCopyBlock, onCutBlock,
         bracketMatching(),
         indentOnInput(),
         closeBrackets(),
-        syntaxHighlighting(syntaxColors),
+        syntaxHighlighting(codeHighlightStyle),
         search({ top: true }),
         keymap.of([
           // 纵向边界：只在空光标走到岛首/岛尾时交回外层；无目标就停住，不建块也不回标题
