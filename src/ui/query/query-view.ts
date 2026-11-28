@@ -22,6 +22,7 @@
  * ⚠️ 大纲分支的 DOM 类名（`.queryview-editor` 里一列 `.blk`）是既有断言的契约，不要改。
  */
 import {
+  openActionOf,
   childrenRecords,
   evaluateQuerySpec,
   blockLabel,
@@ -637,6 +638,7 @@ export class ViewHost {
   private readonly offStale: () => void
   /** 记录面的块菜单委托（右键一行/一张卡；拆台时摘掉） */
   private readonly offContextMenu: () => void
+  private readonly offMarkerClick: () => void
   /** 条件树（查询源；懒建，收起只隐藏不清空草稿） */
   private treeUi: QueryTree | null = null
   /** chips 面板开着没有（就地展开；与排序面板同一种寿命） */
@@ -711,6 +713,10 @@ export class ViewHost {
     const onContextMenu = (e: MouseEvent): void => this.openRecordMenu(e)
     this.els.root.addEventListener('contextmenu', onContextMenu)
     this.offContextMenu = () => this.els.root.removeEventListener('contextmenu', onContextMenu)
+    /** 表格格里的块标：一份点击委托收在宿主根，五个渲染器零改动；拆台时摘掉 */
+    const onMarkerClick = (e: MouseEvent): void => this.onTableMarkerClick(e)
+    this.els.root.addEventListener('click', onMarkerClick, true)
+    this.offMarkerClick = () => this.els.root.removeEventListener('click', onMarkerClick, true)
     /**
      * 这一台宿主画的是**哪个拥有者**的身体。
      *
@@ -912,7 +918,7 @@ export class ViewHost {
   private openRecordMenu(e: MouseEvent): void {
     if (!this.deps.blockMenu) return
     const target = e.target
-    if (!(target instanceof HTMLElement)) return
+    if (!(target instanceof Element)) return
     if (target.closest('input, textarea, select')) return
     if (target.closest('[data-atom-id], [data-tag-id], [data-ref-to], [data-prop-id]')) return
     if (inForeignIsland(e, this.els.root)) return
@@ -922,8 +928,24 @@ export class ViewHost {
     this.deps.blockMenu(el.dataset.blockId, new DOMRect(e.clientX, e.clientY, 0, 0), el)
   }
 
+  /** 表格/展开区里的块标：同一份 `buildMarker`，打开走与块标/卡片同一条落点路由 */
+  private onTableMarkerClick(e: MouseEvent): void {
+    const target = e.target
+    if (!(target instanceof Element)) return
+    const marker = target.closest<HTMLElement>('[data-focus-for]')
+    const blockId = marker?.dataset.focusFor
+    const surface = marker?.closest<HTMLElement>('.tv-row, .lt-cell, .lt-sub-item')
+    if (!marker || !blockId || !surface || !this.els.root.contains(surface)) return
+    // 格子的点击处理会把这一下当成「点正文进编辑」；捕获阶段先拦掉
+    e.preventDefault()
+    e.stopPropagation()
+    this.cell.commit()
+    this.deps.openBlock(blockId, openActionOf(e))
+  }
+
   dispose(): void {
     this.offContextMenu()
+    this.offMarkerClick()
     this.offStale()
     // 这一台宿主拆了，镜头浮层不能还挂着一份旧面板（关层会回调 onClose 清引用）
     if (this.optionsHost?.isConnected) this.deps.closeLens?.()

@@ -21,7 +21,7 @@
  * 标题列钉在左侧（CSS），滚到多右都知道这一行是谁。不替用户换视图——他在选择器里点的是「表格」。
  */
 import type { Block, BlockStore, OpenAction, ViewConfig, ViewRecord } from '../../core/index.ts'
-import { clickModsOf, openActionOf } from '../../core/index.ts'
+import { clickModsOf } from '../../core/index.ts'
 import {
   cardinalityOf,
   choicesOf,
@@ -37,6 +37,7 @@ import { choiceCells, ChoiceLookupIndex, type ChoiceLookup, type FieldRow } from
 import { t } from '../../core/infra/msg.ts'
 import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
 import { bindCellBrowseKeys, bindCellKeys, type CellNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
+import { buildMarker } from '../../view/editor/marker.ts'
 import { makeCellEditor } from '../block-ui/properties.ts'
 import { mentionDerivedOf, renderMentionField } from './mention-field.ts'
 import {
@@ -624,13 +625,13 @@ export class ViewTable {
     this.applyDragLock()
   }
 
-  /** 有显示排序时行序不归我：把手收起来，免得拖完又被视图排序摆回去 */
+  /** 有显示排序时行序不归我：块标不再可拖（点击打开照旧），免得拖完又被视图排序摆回去 */
   private applyDragLock(): void {
     const locked = !this.deps.canMoveRow?.() || (this.deps.view().sort?.length ?? 0) > 0
     this.root.dataset.rowDrag = locked ? '0' : '1'
     for (const els of this.rendered.values()) {
-      const grip = els.row.querySelector<HTMLElement>('.tv-grip')
-      if (grip) grip.hidden = locked
+      const marker = els.row.querySelector<HTMLElement>('.cell-left .marker')
+      if (marker) marker.draggable = !locked
     }
   }
 
@@ -786,23 +787,16 @@ export class ViewTable {
 
     const gutter = document.createElement('div')
     gutter.className = 'tv-cell tv-gutter'
-    const marker = document.createElement('button')
-    marker.type = 'button'
-    marker.className = 'tv-marker'
-    marker.dataset.tip = t('ui.view.openBlock')
-    marker.setAttribute('aria-label', t('ui.view.openBlock'))
-    marker.addEventListener('click', (e) => {
-      e.preventDefault()
-      this.deps.openBlock(r.block.id, openActionOf(e))
+    const left = document.createElement('span')
+    left.className = 'cell-left'
+    // 平表的块标兼行把手：左键打开／右键菜单／拖动搬这一行，与大纲行同一颗 `buildMarker`
+    const marker = buildMarker(r.block, {
+      targetId: r.block.id,
+      find: (id) => this.deps.store.find(id),
+      handle: true,
     })
-    gutter.appendChild(marker)
-    const grip = document.createElement('div')
-    grip.className = 'tv-grip'
-    grip.draggable = true
-    grip.dataset.tip = t('ui.view.table.dragRow')
-    grip.setAttribute('aria-label', t('ui.view.table.dragRow'))
-    grip.textContent = '⠿'
-    grip.addEventListener('dragstart', (e) => {
+    marker.addEventListener('dragstart', (e) => {
+      if (this.root.dataset.rowDrag !== '1') return
       e.stopPropagation()
       this.draggingRow = r.block.id
       if (e.dataTransfer) {
@@ -810,12 +804,12 @@ export class ViewTable {
         e.dataTransfer.effectAllowed = 'move'
       }
     })
-    grip.addEventListener('dragend', () => {
+    marker.addEventListener('dragend', () => {
       this.draggingRow = ''
       this.clearDropMarks()
     })
-    grip.addEventListener('click', (e) => e.stopPropagation())
-    gutter.appendChild(grip)
+    left.appendChild(marker)
+    gutter.appendChild(left)
     row.appendChild(gutter)
     row.addEventListener('dragover', (e) => {
       if (!this.draggingRow || this.root.dataset.rowDrag !== '1') return

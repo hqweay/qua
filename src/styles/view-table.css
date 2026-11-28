@@ -246,10 +246,9 @@
   left: 0;
   z-index: var(--ui-z-sticky-cell);
   background: var(--ui-surface);
-  padding: 0 var(--ui-gap-1);
+  padding: 0;
   display: flex;
   align-items: center;
-  gap: 2px;
 }
 .tv-row:hover > .tv-gutter {
   background: var(--ui-surface-sunken);
@@ -270,32 +269,6 @@
 }
 .tv-sort {
   margin-left: var(--ui-gap-2);
-}
-/* 行首块标：点它＝打开这一块（与正文里点块标同一条命令） */
-.tv-marker {
-  width: var(--ui-caret-size);
-  height: var(--ui-caret-size);
-  padding: 0;
-  border: 0;
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-border);
-  cursor: pointer;
-}
-.tv-marker:hover {
-  background: var(--ui-text-tertiary);
-}
-.tv-grip {
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-sm);
-  line-height: 1;
-  cursor: grab;
-  user-select: none;
-}
-.tv-grip[hidden] {
-  display: none;
-}
-.tv-grip:active {
-  cursor: grabbing;
 }
 .tv-row[data-drop='before'] {
   box-shadow: inset 0 2px 0 var(--ui-accent);
@@ -518,6 +491,23 @@
   border-right: 1px solid var(--ui-border-subtle);
   font-size: var(--ui-fs-md);
 }
+/* 表格里的身份槽：与大纲行同一颗块标、同一档 20px 槽，只是宿主从 `.blk > .left` 换成格 */
+.cell-left {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-marker-slot);
+  height: 1lh;
+}
+.lt-cell[data-block-id] {
+  padding-left: calc(var(--ui-gap-4) + var(--ui-marker-slot));
+}
+.lt-cell[data-block-id] > .cell-left {
+  position: absolute;
+  left: calc(var(--ui-gap-4) - var(--ui-marker-slot) / 2);
+  top: var(--ui-gap-2);
+}
 /* 方向键只挪焦点：格本身要看得见落点（与平表同一条焦点语言） */
 .lt-cell:focus {
   outline: none;
@@ -559,19 +549,6 @@
   gap: var(--ui-gap-1);
   /* 隐藏的按钮不该吃掉正文上的点击（它浮在格子右上角） */
   pointer-events: none;
-}
-.lt-marker {
-  flex: none;
-  width: var(--ui-caret-size);
-  height: var(--ui-caret-size);
-  padding: 0;
-  border: 0;
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-border);
-  cursor: pointer;
-}
-.lt-marker:hover {
-  background: var(--ui-text-tertiary);
 }
 .lt-add,
 .lt-del {
@@ -1365,21 +1342,14 @@ button.queryview-chip:hover {
    · 隐藏时连 `pointer-events` 一起关掉：这两枚按钮浮在文字上方，看不见却可点是误触
      （`pointer-events` 会继承，`.lt-chrome` 上那一层也是为同一个原因）。
    不加入场动画：这是每天见上百次的 hover 件（频率表里那一档是「不动画」）。 */
-.tv-marker,
 .tv-del,
-.lt-marker,
 .lt-del {
   opacity: 0;
   pointer-events: none;
 }
-.tv-row:hover .tv-marker,
 .tv-row:hover .tv-del,
-.tv-title-inner[data-editing='1'] .tv-marker,
-.lt-cell:hover .lt-marker,
 .lt-cell:hover .lt-del,
-.tv-marker:focus-visible,
 .tv-del:focus-visible,
-.lt-marker:focus-visible,
 .lt-del:focus-visible {
   opacity: 1;
   pointer-events: auto;

@@ -16513,9 +16513,9 @@ await check('T156 窄容器：表格不降级（横向滚动可用、标题列�
   assert(scrolled > 0, `横向滚动应生效：scrollLeft=${scrolled}`)
 
   const target = await page.locator('.tv-row').first().getAttribute('data-block-id')
-  // 块标悬停才显形可点（防误触）：先把指针放进行里再点
+  // 块标常驻（与大纲同一颗），点它＝打开这一块
   await page.locator('.tv-row').first().hover()
-  await page.locator('.tv-row .tv-marker').first().click()
+  await page.locator('.tv-row .cell-left .marker').first().click()
   await page.waitForTimeout(400)
   const opened = await page.evaluate(() => window.__qua.snapshot().activeId)
   assert(opened === target, `点行首应打开那一块：${target} → ${opened}`)
@@ -17123,10 +17123,10 @@ await check('T163 大纲表格：改格子⇒写回那一块（表头格写直�
   )
   await page.waitForTimeout(450)
 
-  // 表头块标：打开那一列的直接子块（换中心）。块标悬停才现身（藏起来时也不吃正文的点击）
+  // 表头块标：打开那一列的直接子块（换中心）；块标常驻（与大纲同一颗）
   const headCell = page.locator(`.lt-cell--head[data-block-id="${fx.rows[1]}"]`)
   await headCell.hover()
-  await headCell.locator('.lt-marker').click()
+  await headCell.locator('.cell-left .marker').click()
   await page.waitForTimeout(400)
   const active = await page.evaluate(() => window.__qua.snapshot().activeId)
   assert(active === fx.rows[1], `点表头块标＝打开那个一级子块：${active} vs ${fx.rows[1]}`)
@@ -22883,9 +22883,9 @@ await check('T215 Shift+点日历／查询各看法的打开入口 ⇒ 右槽窗
   await page.waitForTimeout(450)
   await shiftOpen('.vcards[data-layout="columns"] .vcard[data-block-id]', '卡片（列）')
   await addView('table')
-  // 块标平时藏着（悬停或键盘聚焦才现身）；真鼠标是先移过去再点，这里同样先悬停那一行
+  // 块标常驻（与大纲同一颗）；shift+点走同一条落点路由，这里同样先悬停那一行
   await page.locator('.tv-row').first().hover()
-  await shiftOpen('.tv-marker', '表格块标', '.tv-row')
+  await shiftOpen('.tv-row .cell-left .marker', '表格块标', '.tv-row')
 
   // ④ 普通点仍回中心（默认没有分叉）
   const beforePlain = await state()
@@ -37081,7 +37081,7 @@ await check('T388 平表 P1：表头建列／列头改名／行把手拖动／�
     }), id)
   const before = await order()
   assert(before.dom.length >= 2, '前置：至少两行可拖')
-  const grip = await page.locator('.tv-row .tv-grip').first().boundingBox()
+  const grip = await page.locator('.tv-row .cell-left .marker').first().boundingBox()
   const target = await page.locator('.tv-row').nth(1).boundingBox()
   assert(grip && target, '前置：行把手与目标行可见')
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
@@ -37099,7 +37099,7 @@ await check('T388 平表 P1：表头建列／列头改名／行把手拖动／�
   await page.waitForTimeout(400)
   const locked = await page.evaluate(() => ({
     locked: document.querySelector('.tv')?.dataset.rowDrag,
-    grips: document.querySelectorAll('.tv-grip:not([hidden])').length,
+    grips: document.querySelectorAll('.tv-row .cell-left .marker[draggable="true"]').length,
   }))
   assert(locked.locked === '0' && locked.grips === 0, `有显示排序时禁拖：${JSON.stringify(locked)}`)
 
@@ -37422,6 +37422,57 @@ await check('T391 大纲表格方向键浏览：按列位置挪格（含空格�
 
   await ctx.close()
   return '表头/数据行/空格都按列位置挪格；只挪焦点不开编辑器、不写库'
+})
+
+/** 表格里的块标与大纲/卡片同一份：每格一颗、点它打开、专属按钮退场。 */
+await check('T392 表格块标统一：格子画同一颗 buildMarker、点它打开、专属按钮退场', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const fx = await buildListTree(page)
+  await page.evaluate((rid) => window.__qua.invoke('core.view/add', { blockId: rid, kind: 'list-table' }), fx.root)
+  await page.waitForTimeout(450)
+  const outline = await page.evaluate(() => ({
+    cells: document.querySelectorAll('.lt-cell[data-block-id]').length,
+    markers: document.querySelectorAll('.lt-cell .cell-left .marker[data-focus-for]').length,
+    legacy: document.querySelectorAll('.lt-marker, .lt-sub-marker').length,
+  }))
+  assert(
+    outline.cells > 0 && outline.markers === outline.cells && outline.legacy === 0,
+    `大纲表格每格同一颗块标、旧按钮退场：${JSON.stringify(outline)}`,
+  )
+  await page.locator(`.lt-cell[data-block-id="${fx.cells.c11}"] .marker`).click()
+  await page.waitForTimeout(250)
+  const opened = await page.evaluate(() => ({
+    active: window.__qua.snapshot().activeId,
+    editors: document.querySelectorAll('.inline-editor').length,
+  }))
+  assert(
+    opened.active === fx.cells.c11 && opened.editors === 0,
+    `点格内块标＝打开这一块而不是进编辑：${JSON.stringify({ want: fx.cells.c11, got: opened })}`,
+  )
+  await ctx.close()
+
+  const { ctx: flatCtx, page: flatPage } = await freshPage(browser, base)
+  await flatPage.evaluate(() => window.__qua.quiet(true))
+  const flatFx = await buildListTree(flatPage)
+  await flatPage.evaluate((rid) => window.__qua.invoke('core.view/add', { blockId: rid, kind: 'table' }), flatFx.root)
+  await flatPage.waitForTimeout(450)
+  const flat = await flatPage.evaluate(() => ({
+    rows: document.querySelectorAll('.tv-row[data-block-id]').length,
+    markers: document.querySelectorAll('.tv-row .cell-left .marker[data-focus-for]').length,
+    legacy: document.querySelectorAll('.tv-marker, .tv-grip').length,
+  }))
+  assert(
+    flat.rows > 0 && flat.markers === flat.rows && flat.legacy === 0,
+    `平表每行同一颗块标（兼把手）、旧按钮退场：${JSON.stringify(flat)}`,
+  )
+  await flatPage.locator(`.tv-row[data-block-id="${flatFx.rows[0]}"] .marker`).click()
+  await flatPage.waitForTimeout(250)
+  const flatOpened = await flatPage.evaluate(() => window.__qua.snapshot().activeId)
+  assert(flatOpened === flatFx.rows[0], `点行内块标打开这一行：${JSON.stringify({ want: flatFx.rows[0], got: flatOpened })}`)
+
+  await flatCtx.close()
+  return '两表每格/每行一颗 buildMarker（大纲不拖、平表兼把手）；点它打开；专属按钮退场'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

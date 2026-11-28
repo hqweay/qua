@@ -21,7 +21,6 @@
 import {
   listTableOf,
   clickModsOf,
-  openActionOf,
   sortListRows,
   type Block,
   type BlockStore,
@@ -33,6 +32,7 @@ import {
 import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import { bindCellBrowseKeys, type CellBrowseNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
+import { buildMarker } from '../../view/editor/marker.ts'
 
 export interface ViewListTableDeps {
   store: BlockStore
@@ -251,6 +251,7 @@ export class ViewListTable {
       bindCellBrowseKeys(cell, this.navFor(cell))
       cell.dataset.col = String(col)
       cell.dataset.blockId = block.id
+      cell.appendChild(this.markerOf(block))
       cell.appendChild(this.bodyOf(block))
       cell.appendChild(this.chrome(block, { insertItem: true }))
       this.wireClick(cell, block.id)
@@ -278,6 +279,7 @@ export class ViewListTable {
     bindCellBrowseKeys(el, this.navFor(el))
     el.dataset.col = String(col)
     el.dataset.blockId = item.block.id
+    el.appendChild(this.markerOf(item.block))
     el.appendChild(this.bodyOf(item.block))
     el.appendChild(this.chrome(item.block, { insertItem: false }))
     if (item.children.length > 0) {
@@ -320,8 +322,16 @@ export class ViewListTable {
     return body
   }
 
+  /** 身份件归格：与大纲/卡片同一颗 `buildMarker`，行为由宿主根上的委托接 */
+  private markerOf(block: Block): HTMLElement {
+    const left = document.createElement('span')
+    left.className = 'cell-left'
+    left.appendChild(buildMarker(block, { targetId: block.id, find: (id) => this.deps.kb.get(id) }))
+    return left
+  }
+
   /**
-   * 悬停才出现的块操作：打开／加一项（仅表头）／删除。
+   * 悬停才出现的块操作：加一项（仅表头）／删除；块标本身常驻在格首（同一份 `buildMarker`）。
    *
    * 为什么在格子里而不是行首槽：这张表的「行」是位置元组，没有自己的块可打开；
    * 有身份的只有**格里的块**（表头块与项），所以操作跟着格走。
@@ -329,18 +339,6 @@ export class ViewListTable {
   private chrome(block: Block, opts: { insertItem: boolean }): HTMLElement {
     const box = document.createElement('div')
     box.className = 'lt-chrome'
-
-    const open = document.createElement('button')
-    open.type = 'button'
-    open.className = 'lt-marker'
-    open.dataset.tip = t('ui.view.openBlock')
-    open.setAttribute('aria-label', t('ui.view.openBlock'))
-    open.addEventListener('click', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      this.deps.openBlock(block.id, openActionOf(e))
-    })
-    box.appendChild(open)
 
     if (opts.insertItem) {
       const add = document.createElement('button')
@@ -434,15 +432,7 @@ export class ViewListTable {
       const row = document.createElement('div')
       row.className = 'lt-sub-item'
       row.dataset.blockId = child.id
-      const marker = document.createElement('button')
-      marker.type = 'button'
-      marker.className = 'lt-sub-marker'
-      marker.dataset.tip = t('ui.view.openBlock')
-      marker.addEventListener('click', (e) => {
-        e.preventDefault()
-        e.stopPropagation()
-        this.deps.openBlock(child.id, openActionOf(e))
-      })
+      const left = this.markerOf(child)
       const body = document.createElement('div')
       body.className = 'lt-sub-body'
       this.deps.cell.render(child, body)
@@ -458,7 +448,7 @@ export class ViewListTable {
         e.stopPropagation()
         this.deps.cell.handleClick(child.id, target, clickModsOf(e), { x: e.clientX, y: e.clientY }, body)
       })
-      row.append(marker, body)
+      row.append(left, body)
       box.appendChild(row)
     }
     return box
