@@ -21,12 +21,15 @@ import {
   checkNextOf,
   constrainBelowFields,
   displayRowPropIds,
+  dropMove,
+  dropRefused,
   flatten,
   groupsByStructure,
   gutterFieldsFor,
   hasLiveChildren,
   rowDeriveOf,
   toggleChildrenCollapsed,
+  typeDeclOf,
   blockLabel,
   isDerivedGroupKey,
   openActionOf,
@@ -48,6 +51,7 @@ import type { RowFoldSnapshot, SurfaceEditor } from '../block-ui/surface-editor.
 import { renderBlockRows } from '../block-ui/block-rows.ts'
 import { renderPropsLine } from '../block-ui/props-line.ts'
 import { rowActFrom, type RowAct } from '../../view/editor/row-acts.ts'
+import { bindDropTarget, clearDragBlock, dropZone, isRefDrag, setDragBlock, zoneHint } from '../../view/dnd.ts'
 import { onAssetChange } from '../../view/asset-views.ts'
 import { t } from '../../core/infra/msg.ts'
 import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, GROUP_UNSET, type BucketizeOptions, type GroupBucket } from './grouping.ts'
@@ -107,6 +111,12 @@ export interface ViewCardsDeps {
   toggleClosure: (blockId: string, propId?: string) => void
   /** 这一屏的折态变了（抬头按钮的文案/可见性跟着翻） */
   onFoldChange?: () => void
+  /** 块标普通点击＝聚焦/打开（与编辑器同一条命令） */
+  focusBlock: (blockId: string) => void
+  /** 块标右键＝这一块的菜单（与编辑器同一个浮层；省略 ⇒ 不接） */
+  blockMenu?: (blockId: string, anchor: DOMRect, trigger?: HTMLElement) => void
+  /** 行级拖拽的落手：parentId 为 null ＝ 顶层；index 是落点下标（core 的 dropMove 计划） */
+  moveRow: (blockId: string, parentId: string | null, index: number) => void
   /** `ref` 值的显示名（块下属性行用） */
   refLabel: (targetId: string) => string
   /** 把外态地址交给系统浏览器（块下属性行里的链接／外态资产） */
@@ -136,6 +146,8 @@ export class ViewCards {
   readonly root: HTMLElement
   private readonly deps: ViewCardsDeps
   private dragging = ''
+  /** 读态正在拖的那一行（块标起拖；`null` ＝ 没有） */
+  private draggingRow: HTMLElement | null = null
   /** 本次 render 的键是不是多值（决定拖拽面：多值键禁拖，写路径只有单值有唯一动作） */
   private multi = false
   /** 这一批记录各自的块下属性行（一次算一批，逐卡只查表） */
@@ -441,6 +453,29 @@ export class ViewCards {
       return
     }
     this.deps.pickGutter(act.blockId, act.propId, act.el.getBoundingClientRect())
+  }
+
+  /** 拖拽落点判定读的是整片森林（卡片里的记录在真实树里有真实父子位） */
+  private forestDoc(): Doc {
+    return { roots: this.deps.store.blocks }
+  }
+
+  /** 落到「里面」：把目标从所有卡的折表里展开（否则搬进去的块被折着看不见） */
+  private unfoldEverywhere(blockId: string): void {
+    for (const [cardId, fold] of [...this.treeFolds]) {
+      if (fold[blockId] !== true) continue
+      const next = { ...fold }
+      delete next[blockId]
+      if (Object.keys(next).length > 0) this.treeFolds.set(cardId, next)
+      else this.treeFolds.delete(cardId)
+    }
+    this.deps.onFoldChange?.()
+  }
+
+  private endRowDrag(): void {
+    this.draggingRow?.classList.remove('drag-src')
+    this.draggingRow = null
+    clearDragBlock()
   }
 
   /**
@@ -884,6 +919,20 @@ export class ViewCards {
         return
       }
       /**
+       * **块标左键＝聚焦/打开**（与正文编辑器同一个手势与同一条命令）：
+       * 普通点＝聚焦；⇧＝右槽、⌘＝新页签（`openActionOf` 唯一取法）。
+       * 不再落进下面的「点行＝进编辑」——块标不是正文。
+       */
+      const marker = target.closest<HTMLElement>('[data-focus-for]')
+      if (marker?.dataset.focusFor && rows.el.contains(marker)) {
+        e.preventDefault()
+        e.stopPropagation()
+        const place = openActionOf(e)
+        if (place === 'center') this.deps.focusBlock(marker.dataset.focusFor)
+        else this.deps.openBlock(marker.dataset.focusFor, place)
+        return
+      }
+      /**
        * **行 chrome 先在读态兑现**：折叠三角／关闭态／勾选／取值图标与编辑器同一份
        * `data-*` 契约（`rowActFrom` 解析）。只认**本卡自己的行**——嵌套身体的
        * 交互面归它自己，不能在这里被外层卡拦下。
@@ -934,12 +983,84 @@ export class ViewCards {
     body.addEventListener('contextmenu', (e) => {
       const target = e.target as HTMLElement | null
       if (!target) return
+      // 块标右键＝这一块的菜单（与编辑器同一个手势）
+      const marker = target.closest<HTMLElement>('[data-focus-for]')
+      if (marker?.dataset.focusFor && rows.el.contains(marker)) {
+        e.preventDefault()
+        e.stopPropagation()
+        this.deps.blockMenu?.(marker.dataset.focusFor, marker.getBoundingClientRect(), marker)
+        return
+      }
       const act = rowActFrom(target)
       if (!act || !rows.el.contains(act.el)) return
       if ((act.kind !== 'pick' && act.kind !== 'closure') || !act.propId) return
       e.preventDefault()
       e.stopPropagation()
       this.deps.pickGutter(act.blockId, act.propId, act.el.getBoundingClientRect())
+    })
+    /**
+     * **块标也是这一行的把手**（与正文编辑器同一颗、同一套 `data-drag-for`）：
+     * 起拖只报块 id；落在本卡/别卡的某一行＝core 的 `dropMove` 三区计划。
+     * 卡片右上角的 grip 仍是「卡」的把手（看板写值/搬组），两者载荷相同、语义不同。
+     */
+    const rowOf = (e: DragEvent): HTMLElement | null => {
+      const el = (e.target as HTMLElement | null)?.closest<HTMLElement>('.blk[data-block-id]')
+      return el && rows.el.contains(el) ? el : null
+    }
+    const zoneAt = (e: DragEvent): { el: HTMLElement; id: string; zone: 'before' | 'after' | 'inside' } | null => {
+      const el = rowOf(e)
+      const id = el?.dataset.blockId
+      if (!el || !id) return null
+      let zone = dropZone(el, e.clientY)
+      const target = this.deps.store.find(id)
+      // 「里面」只给允许有子块的类型；其余折成 after（与编辑器 zoneAt 同一条）
+      if (zone === 'inside' && target && typeDeclOf(target).children === 'none') zone = 'after'
+      return { el, id, zone }
+    }
+    const clearMarks = (): void => {
+      for (const el of body.querySelectorAll<HTMLElement>('[data-drop]')) delete el.dataset.drop
+    }
+    body.addEventListener('dragstart', (e) => {
+      const handle = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-drag-for]')
+      if (!handle?.dataset.dragFor || !rows.el.contains(handle)) return
+      e.stopPropagation()
+      this.draggingRow = handle.closest<HTMLElement>('.blk')
+      this.draggingRow?.classList.add('drag-src')
+      setDragBlock(e.dataTransfer, handle.dataset.dragFor, false)
+    })
+    body.addEventListener('dragend', () => this.endRowDrag())
+    bindDropTarget(body, {
+      targetId: (e) => zoneAt(e)?.id ?? null,
+      accept: (id, e) => {
+        const at = zoneAt(e)
+        // 卡片只接「移动」：⌥ 引用式拖拽的落手是插一枚引用，这里没有那条写路径，
+        // 就不亮提示（编辑器那边照旧接）
+        if (isRefDrag()) return false
+        if (!at || at.id === id || !this.deps.store.find(id)) return false
+        return !dropRefused(this.forestDoc(), id, at.id, at.zone)
+      },
+      hint: (_id, e) => {
+        const at = zoneAt(e)
+        return at ? zoneHint(at.zone) : ''
+      },
+      effect: 'move',
+      mark: (_id, e) => {
+        clearMarks()
+        const at = zoneAt(e)
+        if (at) at.el.dataset.drop = at.zone
+      },
+      unmark: clearMarks,
+      onDrop: (id, targetId, e) => {
+        const at = zoneAt(e)
+        clearMarks()
+        if (!at || !targetId) return
+        const plan = dropMove(this.forestDoc(), id, targetId, at.zone)
+        if (!plan) return
+        // 搬进折着的目标 ⇒ 先展开（否则新子块看不见）；落点读的是同一份 zone
+        if (at.zone === 'inside') this.unfoldEverywhere(targetId)
+        this.endRowDrag()
+        this.deps.moveRow(id, plan.parentId, plan.index)
+      },
     })
     card.appendChild(body)
 

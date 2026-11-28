@@ -13,7 +13,7 @@
  *   1. **组合期（IME composing）不重渲染该块**——否则会打断输入法，`compositionend` 后才补渲染；
  *   2. **键位一个都不在这里处理**——全部交给绑定表，这里只碰「输入与拖拽」。
  */
-import { bindDropTarget, isRefDrag, noteDragRef, setDragBlock, zoneHint, zoneRefHint } from '../dnd.ts'
+import { bindDropTarget, isRefDrag, noteDragRef, setDragBlock, zoneHint, zoneRefHint, dropZone } from '../dnd.ts'
 import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland, inTitleGap } from './block-dom.ts'
 import { refsFromHtml } from './clipboard-flavor.ts'
 import type { ClipboardRefs } from './clipboard-flavor.ts'
@@ -454,15 +454,6 @@ export interface EditorBridge {
   armFlush: () => void
   /** 指针按下/抬起（按下期间不重排：重排会把 `click` 从按钮上弄丢，见绑定处） */
   setPointerDown: (down: boolean) => void
-}
-
-/** 拖拽时的目标区域判定：竖直三分（上 1/4 before、下 1/4 after、中间 inside）*/
-function dropZone(el: HTMLElement, y: number): 'before' | 'after' | 'inside' {
-  const r = el.getBoundingClientRect()
-  const q = r.height / 4
-  if (y < r.top + q) return 'before'
-  if (y > r.bottom - q) return 'after'
-  return 'inside'
 }
 
 /**
@@ -1522,8 +1513,6 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     off.length = 0
   }
 }
-
-export { dropZone }
 
 /** 事件落在哪一行（`.blk`；没有就是拖在空白处） */
 function rowOf(e: DragEvent): HTMLElement | null {

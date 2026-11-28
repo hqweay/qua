@@ -2183,6 +2183,10 @@ export class ViewHost {
             this.deps.invoke('core.editor/toggle-closure', { blockId, ...(propId ? { propId } : {}) })
           },
           onFoldChange: () => this.syncFoldAll(),
+          focusBlock: (blockId) => this.deps.invoke('core.block/focus-block', { blockId }),
+          ...(this.deps.blockMenu ? { blockMenu: this.deps.blockMenu } : {}),
+          moveRow: (blockId, parentId, index) =>
+            this.deps.invoke('core.tree/move', { blockId, parentId: parentId ?? '', position: index }),
           refLabel: (id: string) => this.deps.refLabel(id),
           openUrl: (u) => this.deps.openUrl(u),
           choices: (id) => (id === '_tags' ? this.tagChoices() : this.deps.choices?.(id) ?? []),

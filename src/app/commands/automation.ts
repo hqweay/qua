@@ -207,6 +207,8 @@ export function automationCommands(d: AutomationDeps) {
     const idx = position === undefined || !Number.isFinite(position) || position < 0 ? Number.MAX_SAFE_INTEGER : position
     d.tx((tx) => {
       tx.move(blockId, parentId, idx)
+      // 换位置也是一次改动：只搬树不碰时刻会让块停在旧时间（与编辑器的结构移动同一条）
+      tx.patch(blockId, (b) => (b.modified = Date.now()))
     })
     d.repaintBlocks([blockId, ...(parentId !== null ? [parentId] : [])])
     return true

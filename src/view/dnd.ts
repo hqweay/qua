@@ -362,6 +362,15 @@ if (typeof document !== 'undefined') {
   document.addEventListener('drop', () => hideHint(), true)
 }
 
+/** 拖拽时的目标区域判定：竖直三分（上 1/4 before、下 1/4 after、中间 inside） */
+export function dropZone(el: HTMLElement, y: number): 'before' | 'after' | 'inside' {
+  const r = el.getBoundingClientRect()
+  const q = r.height / 4
+  if (y < r.top + q) return 'before'
+  if (y > r.bottom - q) return 'after'
+  return 'inside'
+}
+
 /** 编辑器三区的提示文案（落点自己要说的那句话，集中在这里免得三种写法） */
 export function zoneHint(zone: 'before' | 'after' | 'inside'): string {
   if (zone === 'before') return t('ui.dnd.moveBefore')

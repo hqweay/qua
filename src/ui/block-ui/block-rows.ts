@@ -17,8 +17,8 @@
  *    当成自己的行（同屏两份 DOM 按 id 撞车），重建时把它们摘走/换掉。
  *    标岛之后，外层的 `queryBlockEl`／`scanRowEls` 一律按 `closest(岛)` 排除它。
  *
- * 不接的件就是「这张面没有的东西」：拖拽；折叠三角与 gutter 件**照画**，
- * 点击由宿主接（`data-fold-for`／`data-closure-for` 是契约）。
+ * 不接的件就是「这张面没有的东西」：折叠三角与 gutter 件**照画**，点击由宿主接
+ * （`data-fold-for`／`data-closure-for` 是契约）；块标也是把手，起拖/落点归卡片层。
  * 块标照画（它只是「这一行是谁」，行为归宿主）；身体照画（身体是块的一部分）。
  */
 import { visibleRows, type BelowFields, type Block, type FindBlock, type FoldState, type GutterField } from '../../core/index.ts'
