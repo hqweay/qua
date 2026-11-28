@@ -94,6 +94,18 @@ export interface ViewCardsDeps {
   openUrl: (url: string) => void
   /** **列头的值名解析**（ref 等值是块 id 的字段）：列头不露裸 id（判据见 grouping.ts） */
   valueLabel?: (propId: string, raw: unknown) => string | undefined
+  /**
+   * **身体回调（读态＝编辑态的同一批）**：只读代码壳＋查询/自动化/定义体＋语言徽章。
+   *
+   * 与卡片岛吃**同一份面级缓存**（宿主装配注入）：跨「进编辑／退编辑」身体是
+   * 搬家收养不是重建。可返回回收函数——卡片把它们记进回收袋，换 DOM 前调。
+   */
+  codeBody?: (block: Block, into: HTMLElement) => (() => void) | void
+  viewBody?: (block: Block, into: HTMLElement) => (() => void) | void
+  automationBody?: (block: Block, into: HTMLElement) => (() => void) | void
+  defBody?: (block: Block, into: HTMLElement) => (() => void) | void
+  /** 语言徽章（活的：点它换语言，与岛内同一扇门） */
+  codeLangMenu?: (blockId: string, anchor: DOMRect, trigger: HTMLElement) => void
 }
 
 /** 「未设置」这一列的内部键与分桶口径都住在 `grouping.ts`（表格的分组共用） */
@@ -215,9 +227,23 @@ export class ViewCards {
     if (shape === this.shapeSig && this.reorderInPlace(view)) return
     this.shapeSig = shape
     this.refreshBelow(this.deps.records().map((r) => r.block))
+    // 旧卡的身体先回收（缓存「延后一拍」真拆）：新画的卡重新 open 同一块的身体
+    // 会取消拆卸——查询体/代码壳的冻结与滚动因此跨整片重画活下来
+    for (const el of [...this.root.querySelectorAll<HTMLElement>('.vcard')]) this.discardCardBodies(el)
     this.root.replaceChildren()
     if (layout === 'columns') this.renderColumns(view)
     else this.renderGrid(view)
+  }
+
+  /**
+   * **每张卡的身体的回收袋**：换 DOM 前调一次。回收是「延后一拍」的（缓存语义），
+   * 同一任务里新卡重新 open 同一块的身体会取消拆卸——身体实例因此跨重画活下来。
+   */
+  private readonly bodyBags = new WeakMap<HTMLElement, () => void>()
+
+  private discardCardBodies(el: HTMLElement): void {
+    this.bodyBags.get(el)?.()
+    this.bodyBags.delete(el)
   }
 
   /**
@@ -245,6 +271,27 @@ export class ViewCards {
       return
     }
     const wanted = new Set(ids)
+    /**
+     * **子块的改动也要修到它的卡**：卡画的是记录的整棵子树，别处改了子块
+     * （另一扇窗、命令层），按裸 id 修补只会命中「记录自己」⇒ 卡停在旧答案。
+     * 改动 id 沿 parentOf 走到这一屏的某张卡为止，把它记成待修。
+     */
+    {
+      const recordIds = new Set(this.deps.records().map((r) => r.block.id))
+      const parentOf = this.deps.store.index.parentOf
+      for (const id of ids) {
+        let cur = id
+        for (let hop = 0; hop < 64; hop++) {
+          if (recordIds.has(cur)) {
+            wanted.add(cur)
+            break
+          }
+          const p = parentOf.get(cur)
+          if (!p) break
+          cur = p
+        }
+      }
+    }
     /**
      * 结构分组：组块自己变了（改名）或结构变了（增删组／卡）⇒ 整片重画。
      * 卡的**内容**变化仍走下面的局部修补（那是高频路径）。
@@ -296,6 +343,8 @@ export class ViewCards {
         lost = true
         break
       }
+      // 旧卡的身体先回收再换：新卡重新 open 同一块的身体会取消拆卸（收养不重建）
+      this.discardCardBodies(el)
       el.replaceWith(this.card(r, this.cardOpts(view)))
     }
     if (lost) this.render()
@@ -317,6 +366,9 @@ export class ViewCards {
       this.render()
       return
     }
+    // 旧卡的身体先回收再换：新卡重新 open 同一块的身体会取消拆卸（收养不重建）——
+    // 这一笔与岛 teardown 同任务（onClose 同步触发），是「编辑→读」回程的时序缝
+    this.discardCardBodies(el)
     el.replaceWith(this.card(r, this.cardOpts(view)))
   }
 
@@ -625,19 +677,35 @@ export class ViewCards {
     /**
      * **卡片的身体就是这一块**：行、身体、子块、块下属性行，全由正文那一份行渲染器画
      * （`renderBlockRows`）——读态与编辑态因此是**同一份行**，点下去字不挪位。
+     * 身体回调与岛吃同一份面级缓存：进编辑＝收养，退编辑＝搬回来。
      */
     const body = document.createElement('div')
     body.className = 'vcard-body'
-    body.appendChild(
-      renderBlockRows(r.block, {
-        project: (b, into) => this.deps.project(b, into),
-        assetBody: (b, into) => this.deps.assetBody(b, into),
-        find: this.kbFind,
-        below: (id) => this.below.get(id),
-        propsLine: (b, data, into) => this.renderProps(b, data, into),
-        ...(this.folds.has(r.block.id) ? { bodyFolded: this.folds.get(r.block.id) } : {}),
-      }),
-    )
+    const rows = renderBlockRows(r.block, {
+      project: (b, into) => this.deps.project(b, into),
+      assetBody: (b, into) => this.deps.assetBody(b, into),
+      find: this.kbFind,
+      below: (id) => this.below.get(id),
+      propsLine: (b, data, into) => this.renderProps(b, data, into),
+      ...(this.folds.has(r.block.id) ? { bodyFolded: this.folds.get(r.block.id) } : {}),
+      codeBody: (b, into) => this.deps.codeBody?.(b, into),
+      viewBody: (b, into) => this.deps.viewBody?.(b, into),
+      automationBody: (b, into) => this.deps.automationBody?.(b, into),
+      defBody: (b, into) => this.deps.defBody?.(b, into),
+      ...(this.deps.codeLangMenu ? { codeLangMenu: this.deps.codeLangMenu } : {}),
+      /** 读态的折叠钮必须活：翻**这一张卡**的折表（与编辑期同一张），不进编辑器 */
+      bodyAction: (act, blockId) => {
+        if (act !== 'body-fold') return
+        const cur = this.folds.get(r.block.id)
+        const next: FoldState = { ...(cur ?? {}) }
+        if (next[blockId]) delete next[blockId]
+        else next[blockId] = true
+        this.afterEdit(r.block.id, Object.keys(next).length > 0 ? next : undefined)
+      },
+    })
+    // 换 DOM 前回收这一卡挂过的身体（缓存「延后一拍」真拆，重新 open 会取消）
+    this.bodyBags.set(card, rows.dispose)
+    body.appendChild(rows.el)
     /**
      * 就地编辑：点这一张卡里的**任意一行**都进同一台**子树编辑器**。
      * 已被编辑器接管的那张卡（正在写）里，点击属于编辑器自己——必须 stopPropagation。
@@ -651,6 +719,11 @@ export class ViewCards {
       }
       // 属性行自己开面板（那是它的点击语义）；卡片那一层也认这一格、不会打开块
       if (target.closest('.blk-props-line')) return
+      // 查询/自动化/定义的身体是**自己的交互面**（它自己的行、表单、按钮）：
+      // 点击归它，不进这张卡的子树岛。⚠️ 判据是「点在身体里」而不是
+      // `closest('.blk-view-body')`——卡片视图自己可能就长在别处的
+      // `.blk-view-body` 里（行内查询体），那一层不能拦截本卡的点击。
+      if (target.closest('.blk-view-body') && !target.closest('.block-rows')) return
       // 修饰键仍是「打开」（Shift＝右槽、⌘＝新页签）：不因为正文可编辑就吞掉
       if (e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return
       e.stopPropagation()

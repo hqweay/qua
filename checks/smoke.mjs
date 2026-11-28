@@ -20373,7 +20373,7 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
    */
   const editedId = await page.evaluate(() => document.querySelector('.vcard[data-block-id]')?.dataset.blockId ?? '')
   assert(editedId !== '', '前置：应有一张卡')
-  const titleBox = await page.locator(`.vcard[data-block-id="${editedId}"] .vcard-body`).first().boundingBox()
+  const titleBox = await page.locator(`.vcard[data-block-id="${editedId}"] .block-rows > .blk[data-block-id="${editedId}"] .tx`).first().boundingBox()
   assert(titleBox, '前置：卡片标题要有可点的盒子')
   await page.mouse.click(titleBox.x + 6, titleBox.y + titleBox.height / 2)
   await page.waitForTimeout(250)
@@ -20423,7 +20423,7 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   assert(committed.editorGone, `Esc 结束编辑后要还原成投影：${JSON.stringify(committed)}`)
 
   // Esc 不是回滚：子树编辑已经边打边写，结束之后那几个字仍在
-  const titleBox2 = await page.locator(`.vcard[data-block-id="${editedId}"] .vcard-body`).first().boundingBox()
+  const titleBox2 = await page.locator(`.vcard[data-block-id="${editedId}"] .block-rows > .blk[data-block-id="${editedId}"] .tx`).first().boundingBox()
   await page.mouse.click(titleBox2.x + 6, titleBox2.y + titleBox2.height / 2)
   await page.waitForTimeout(200)
   await page.keyboard.type('结束仍留下')
@@ -36421,6 +36421,125 @@ await check('T384 卡片里的子树：读态画子块，点一行就地写（�
 
   await ctx.close()
   return '卡片里的子树：读态三行（父、子、孙），点一行开一台岛，Esc 收回'
+})
+
+await check('T385 卡片读态＝编辑态的身体：代码面、折叠钮、语言徽章在读态全是活的', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const ids = await page.evaluate(() => {
+    const q = window.__qua
+    const root = q.__editor.doc.roots[0]
+    // 记录＝页的直接子块 ⇒ 代码块自己就是一张卡（塞在别的卡里读不到它的脸）
+    const code = q.__editor.insert.insertBlockAfter(root.children?.[0]?.id ?? root.id, '代码块')
+    q.invoke('core.block/set-type', { blockId: code, type: 'core/code', lang: 'ts' })
+    // 代码文档写进 _code（身体槽）：与正文行（标题）是两份字
+    q.invoke('core.props/set-value', { blockId: code, propId: '_code', value: 'const a = 1' })
+    return { pageId: root.id, codeId: code }
+  })
+  await page.waitForTimeout(250)
+  await page.evaluate(
+    (id) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'cards' }),
+    ids.pageId,
+  )
+  await page.waitForTimeout(650)
+
+  // ① 读态直接画代码面（不用点进编辑器）；语言徽章在场
+  const read = await page.evaluate((codeId) => {
+    const card = document.querySelector(`.vcard[data-block-id="${codeId}"]`)
+    const row = card?.querySelector(`.block-rows .blk[data-block-id="${codeId}"]`)
+    const b = window.__qua.__editor.store.find(codeId)
+    return {
+      card: Boolean(card),
+      row: Boolean(row),
+      type: b?.props?._type ?? '',
+      codeProp: b?.props?._code ?? '',
+      body: row?.querySelector('.blk-code-host .blk-code-read')?.textContent ?? '',
+      badge: Boolean(row?.querySelector('.blk-code-lang')),
+      foldBtn: Boolean(row?.querySelector('[data-block-act="body-fold"]')),
+    }
+  }, ids.codeId)
+  assert(read.card, `前置：代码块要有卡：${JSON.stringify(read)}`)
+  assert(read.body.includes('const a = 1'), `读态要直接画代码面（不用点进编辑）：${JSON.stringify(read)}`)
+  assert(read.badge, `读态要有语言徽章：${JSON.stringify(read)}`)
+  assert(read.foldBtn, `读态要有身体折叠钮：${JSON.stringify(read)}`)
+
+  // ② 折叠钮在读态就是活的：点它收起代码面（不进编辑器），再点展开
+  await page.locator(`.vcard[data-block-id="${ids.codeId}"] [data-block-act="body-fold"]`).first().click()
+  await page.waitForTimeout(350)
+  const folded = await page.evaluate((codeId) => {
+    const card = document.querySelector(`.vcard[data-block-id="${codeId}"]`)
+    return {
+      editor: Boolean(card?.querySelector('.inline-editor')),
+      body: Boolean(card?.querySelector('.blk-code-read')),
+    }
+  }, ids.codeId)
+  assert(!folded.editor, `点读态折叠钮不该进编辑器：${JSON.stringify(folded)}`)
+  assert(!folded.body, `读态折起身体后代码面要收起：${JSON.stringify(folded)}`)
+  await page.locator(`.vcard[data-block-id="${ids.codeId}"] [data-block-act="body-fold"]`).first().click()
+  await page.waitForTimeout(350)
+  const unfolded = await page.evaluate((codeId) => {
+    const card = document.querySelector(`.vcard[data-block-id="${codeId}"]`)
+    return { body: Boolean(card?.querySelector('.blk-code-read')) }
+  }, ids.codeId)
+  assert(unfolded.body, `再点折叠钮代码面要展开回来：${JSON.stringify(unfolded)}`)
+
+  // ③ 折态跨读编：进编辑仍折着，Esc 回读态还折着（卡的那张表是唯一权威）
+  await page.locator(`.vcard[data-block-id="${ids.codeId}"] [data-block-act="body-fold"]`).first().click()
+  await page.waitForTimeout(300)
+  const tx = await page.locator(`.vcard[data-block-id="${ids.codeId}"] .block-rows .blk[data-block-id="${ids.codeId}"] .tx`).boundingBox()
+  await page.mouse.click(tx.x + 6, tx.y + 6)
+  await page.waitForTimeout(400)
+  const inEdit = await page.evaluate((codeId) => {
+    const card = document.querySelector(`.vcard[data-block-id="${codeId}"]`)
+    return {
+      editor: Boolean(card?.querySelector('.inline-editor')),
+      body: Boolean(card?.querySelector('.inline-editor .blk-code-read')),
+    }
+  }, ids.codeId)
+  assert(inEdit.editor, `前置：点标题行要进编辑器：${JSON.stringify(inEdit)}`)
+  assert(!inEdit.body, `卡里折起的身体，进编辑也折着（同一张表）：${JSON.stringify(inEdit)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(400)
+  const back = await page.evaluate((codeId) => {
+    const card = document.querySelector(`.vcard[data-block-id="${codeId}"]`)
+    return {
+      editor: Boolean(card?.querySelector('.inline-editor')),
+      body: Boolean(card?.querySelector('.blk-code-read')),
+    }
+  }, ids.codeId)
+  assert(!back.editor, `Esc 回读态：${JSON.stringify(back)}`)
+  assert(!back.body, `Esc 后读态仍按折起画：${JSON.stringify(back)}`)
+  // 收尾展开，不给后续用例留折态
+  await page.locator(`.vcard[data-block-id="${ids.codeId}"] [data-block-act="body-fold"]`).first().click()
+  await page.waitForTimeout(300)
+
+  // ④ 进编辑后代码面仍是同一个门：岛里点代码面进写态（CM6），Esc 回读态不丢面
+  // （身体此刻是展开的：折态带进岛的话，读态投影不在场，没有可点的门）
+  const txBox = await page.locator(`.vcard[data-block-id="${ids.codeId}"] .block-rows .blk[data-block-id="${ids.codeId}"] .tx`).boundingBox()
+  assert(txBox, '前置：标题行要有盒子')
+  await page.mouse.click(txBox.x + 6, txBox.y + 6)
+  await page.waitForTimeout(400)
+  const preEdit = await page.evaluate((codeId) => {
+    const card = document.querySelector(`.vcard[data-block-id="${codeId}"]`)
+    return { editor: Boolean(card?.querySelector('.inline-editor')) }
+  }, ids.codeId)
+  assert(preEdit.editor, `前置：进编辑要成功：${JSON.stringify(preEdit)}`)
+  await page.locator(`.vcard[data-block-id="${ids.codeId}"] .inline-editor .blk-code-read`).first().click()
+  await page.waitForTimeout(400)
+  const writing = await page.evaluate((codeId) => {
+    const card = document.querySelector(`.vcard[data-block-id="${codeId}"]`)
+    return {
+      cm: Boolean(card?.querySelector('.inline-editor .cm-editor')),
+    }
+  }, ids.codeId)
+  assert(writing.cm, `岛里点代码面要进写态（CM6）：${JSON.stringify(writing)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+
+  await ctx.close()
+  return '卡片读态＝编辑态：代码面直画、折叠钮活、徽章在场、折态跨读编、写态仍归岛'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

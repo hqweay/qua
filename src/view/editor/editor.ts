@@ -385,6 +385,23 @@ export interface ViewOpts {
   layout?: SecLayout
 }
 
+/**
+ * **行身体的覆写接线**：一台编辑岛可以不自己的缓存、改用**宿主面**的那一份。
+ *
+ * 为什么要它：卡片读态与卡片里的岛是**同一张卡的两个面**，查询体这类有状态
+ * 的身体（冻结成员／stale／滚动）跨面必须活——岛用宿主面的缓存，身体实例
+ * 就是「搬家收养」，不是重建。省略的键回落到编辑器自己的缓存（大纲/窗口照旧）。
+ *
+ * `codeBody` 不在这一组：写态必须经一台编辑器（`ed.write` ＋撤销条目），
+ * 所以代码壳永远由「画它的那台编辑器」出——静态面拿到的代码壳是宿主面
+ * 自己养的**只读**份（`interactive:false`），岛里点代码进 CM6 的路径不变。
+ */
+export interface RowBodyOverrides {
+  viewBody?: (block: Block, into: HTMLElement) => (() => void) | void
+  automationBody?: (block: Block, into: HTMLElement) => (() => void) | void
+  defBody?: (block: Block, into: HTMLElement) => (() => void) | void
+}
+
 export interface ViewEvents {
   /** 任何模型变化（持久化 + 角标刷新）。格式/原子改动也是内容改动 ⇒ 归 `text` */
   change?: (kind: 'text' | 'struct' | 'view' | 'load') => void

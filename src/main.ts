@@ -1545,7 +1545,7 @@ const viewMenus = setupViewMenus({
   blockName,
 })
 
-const { viewEvents, wireViewEditor } = createEditorEvents({
+const { viewEvents, wireViewEditor, rowBodyMounts } = createEditorEvents({
   getRegistry: () => registry,
   layers,
   blocks,
@@ -2591,8 +2591,10 @@ const {
     }),
   atomClick: (atom, el, mods) => popovers.handleAtomClick(atom, el, mods, 'table'),
   // 挂载区/查询结果接的是**同一份**事件表（差别只在「装载谁」）
-  wireEditor: (editor, change, via, inlineViewBodies, owner) =>
-    wireViewEditor(editor, change, via, inlineViewBodies, owner),
+  wireEditor: (editor, change, via, inlineViewBodies, owner, bodies) =>
+    wireViewEditor(editor, change, via, inlineViewBodies, owner, bodies),
+  // 面级身体的编辑器无关挂载（卡片读态与岛共用实例；语言菜单按面绑 via）
+  rowBodyMounts,
   getWs: () => ws,
   getEd: () => ed,
   setEd: (next) => {

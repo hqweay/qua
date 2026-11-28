@@ -1,5 +1,5 @@
 /**
- * **行身体实例缓存**（`app/wiring/row-bodies.ts`）的纯逻辑单测。
+ * **行身体实例缓存**（`view/editor/row-bodies.ts`）的纯逻辑单测。
  *
  * 它守的是「行重画不重建 ViewHost」这条判据：外来编辑（右槽敲字…）会让整屏行
  * 重建，行内查询体若随之销毁重建，冻结成员被静默重算、stale 清零、滚动丢失。
@@ -8,7 +8,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkBlock } from '../src/core/index.ts'
-import { createRowBodyCache } from '../src/app/wiring/row-bodies.ts'
+import { createRowBodyCache } from '../src/view/editor/row-bodies.ts'
 
 /** 假容器：只记 appendChild 收到过哪些 root */
 const fakeInto = (): { appendChild: (r: unknown) => void; got: unknown[] } => {

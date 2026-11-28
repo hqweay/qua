@@ -64,6 +64,9 @@ import {
   mkBlock,
   setValue,
   todayISO,
+  findByAlias,
+  prop,
+  LANG_PROP,
   slicedSpec,
   maskIdsOf,
   structureGroupsOf,
@@ -96,7 +99,9 @@ import {
 } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
-import { BlockEditor, type Run } from '../../view/editor/editor.ts'
+import { BlockEditor, type RowBodyOverrides, type Run } from '../../view/editor/editor.ts'
+import { createRowBodyCache } from '../../view/editor/row-bodies.ts'
+import { mountCodeBody } from '../../view/editor/code-body.ts'
 import { inForeignIsland } from '../../view/editor/block-dom.ts'
 import { DeferredFlush } from '../../view/editor/deferred-flush.ts'
 import { renderIcon } from '../../view/icons.ts'
@@ -229,8 +234,8 @@ export interface ViewHostDeps {
   onChange: () => void
   /** 焦点进来 ⇒ 装配层把「活动编辑器」切过来（键位走命令层） */
   onFocus: (editor: BlockEditor) => void
-  /** 接上与正文同一套事件（引用跳转、右键菜单、`#` 补全） */
-  wire: (editor: BlockEditor, change: (kind: string) => void) => void
+  /** 接上与正文同一套事件（引用跳转、右键菜单、`#` 补全）；第三参递面级身体覆写 */
+  wire: (editor: BlockEditor, change: (kind: string) => void, bodies?: RowBodyOverrides) => void
   /** 提示（刷新失败、丢了几条、配置坏了） */
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
   /** 命令面（切视图、排序、增删行、写一格的属性都走它：撤销/落盘只有一条路） */
@@ -271,6 +276,17 @@ export interface ViewHostDeps {
   project: (block: Block, into: HTMLElement) => void
   /** 图片块的身体（装配层给：查地址、画 `<img>`／缺字节的占位）——卡片读态用它 */
   assetBody: (block: Block, into: HTMLElement) => void
+  /**
+   * **面级身体的挂载**（实例归这一台 ViewHost，读态与岛共用）：
+   * 查询体＝嵌一台 ViewHost（`source` 解析「当前编辑器」，取得到就给）；
+   * 自动化体／定义体＝编辑器无关的挂载（装配层从同一份工厂给）。
+   * 可返回回收函数（缓存按「延后一拍」收尾）。
+   */
+  mountViewBody?: (block: Block, into: HTMLElement, source: () => BlockEditor | undefined) => (() => void) | void
+  mountAutomationBody?: (block: Block, into: HTMLElement) => (() => void) | void
+  mountDefBody?: (block: Block, into: HTMLElement) => (() => void) | void
+  /** 代码块语言徽章的菜单（与岛内同一扇门；via 归这一面） */
+  codeLangMenu?: (blockId: string, anchor: DOMRect, trigger: HTMLElement) => void
   /** 点标题里的引用/原子（与正文同一条口径） */
   refClick: (hit: { to: string; runId?: string }, el: HTMLElement, mods: ClickMods) => void
   onAtomClick?: (atom: { runId: string; kind: string; hash?: string }, el: HTMLElement, mods: ClickMods) => void
@@ -522,6 +538,74 @@ export class ViewHost {
   /** **一台就地编辑器**（卡片标题格、表格标题格、大纲表格的格共用） */
   private readonly cell: SurfaceEditor
   /**
+   * **面级身体缓存**（读态与岛**同一批实例**；跨「进编辑／退编辑」是搬家收养）。
+   *
+   * 卡片的读态行与卡片里开的岛都会为同一块请求身体：缓存按块 id 收着，
+   * 后请求的把已挂的 root 整棵搬走（冻结成员／stale／滚动／写态光标都活着）。
+   * 代码壳由这一面养**只读**份（写态必须经一台编辑器——岛里的代码壳
+   * 归那台编辑器自己的缓存，键位不混）。
+   */
+  private readonly viewBodiesCache = createRowBodyCache((block, into) => {
+    const body = this.deps.mountViewBody?.(block, into, () => this.currentEditor())
+    // 没接挂载时覆写不会包含这一支（见 rowBodies）；这里的空壳只是类型兜底
+    if (!body) {
+      const empty = document.createElement('div')
+      into.appendChild(empty)
+      return { root: empty, dispose: () => empty.remove() }
+    }
+    return typeof body === 'function' ? { root: into, dispose: body } : body
+  })
+  private readonly automationBodiesCache = createRowBodyCache((block, into) => {
+    const body = this.deps.mountAutomationBody?.(block, into)
+    if (!body) {
+      const empty = document.createElement('div')
+      into.appendChild(empty)
+      return { root: empty, dispose: () => empty.remove() }
+    }
+    return typeof body === 'function' ? { root: into, dispose: body } : body
+  })
+  private readonly defBodiesCache = createRowBodyCache((block, into) => {
+    const body = this.deps.mountDefBody?.(block, into)
+    if (!body) {
+      const empty = document.createElement('div')
+      into.appendChild(empty)
+      return { root: empty, dispose: () => empty.remove() }
+    }
+    return typeof body === 'function' ? { root: into, dispose: body } : body
+  })
+  private readonly codeBodiesCache = createRowBodyCache(
+    (block, into) =>
+      mountCodeBody({
+        store: this.deps.store,
+        blockId: block.id,
+        into,
+        // 静态面纯读：写态必须经一台编辑器（岛里的代码壳才接写态手势）
+        interactive: false,
+        // 图里的内部链接按名字找目标：找不到给一句话，不「点了没反应」
+        onInternalLink: (name) => {
+          const target = findByAlias(this.deps.store.blocks, name)
+          if (target) this.deps.invoke('core.block/focus-block', { blockId: target.id })
+          else this.deps.toast?.(t('ui.code.diagram.linkMissing', { name }), 'warn')
+        },
+        onExternalLink: (url) => this.deps.openUrl(url),
+      }),
+    (b) => `${b.id}\u0000${prop<string>(b, LANG_PROP) ?? ''}`,
+  )
+
+  /** **宿主面的身体覆写**（只收装配层真给了挂载的那几支；岛与静态行共用） */
+  private get rowBodies(): RowBodyOverrides {
+    const out: RowBodyOverrides = {}
+    if (this.deps.mountViewBody) out.viewBody = (b, into) => this.viewBodiesCache(b, into)
+    if (this.deps.mountAutomationBody) out.automationBody = (b, into) => this.automationBodiesCache(b, into)
+    if (this.deps.mountDefBody) out.defBody = (b, into) => this.defBodiesCache(b, into)
+    return out
+  }
+
+  /** 这一面上「活着的编辑器」：面级身体的 `source` 按此刻真相解析（取不到＝无） */
+  private currentEditor(): BlockEditor | undefined {
+    return this.cell.ed ?? this.outline?.ed ?? undefined
+  }
+  /**
    * **投影抬头的常驻编辑器**（只有 `surface === 'embed'` 才有）。
    *
    * 它与 `cell` 是两种「改名字」的画法，各有各的落点：表格/卡片按需开、装进那一格；
@@ -656,6 +740,8 @@ export class ViewHost {
       store: deps.store,
       write: deps.write,
       wire: (ed, change) => deps.wire(ed, change),
+      // 卡片/大纲的岛吃这一面的身体缓存：读态与编辑态是同一批实例（收养不重建）
+      rowBodies: this.rowBodies,
       onFocus: (ed) => deps.onFocus(ed),
       onChange: () => deps.onChange(),
       project: (b, into) => deps.project(b, into),
@@ -829,6 +915,11 @@ export class ViewHost {
     this.title?.dispose()
     this.title = null
     this.cell.dispose()
+    // 面拆了，面级身体缓存跟着拆（延后一拍：同一任务里被别的面重新 open 的会幸存）
+    this.viewBodiesCache.dispose()
+    this.automationBodiesCache.dispose()
+    this.defBodiesCache.dispose()
+    this.codeBodiesCache.dispose()
   }
 
   /**
@@ -1961,6 +2052,8 @@ export class ViewHost {
           this.render()
         },
         wire: (editor, change) => this.deps.wire(editor, change),
+        // 大纲吃这一面的身体缓存：行内查询体跨刷新/切视图活下来（与读态同一批实例）
+        rowBodies: this.rowBodies,
         onChange: (kind) => {
           if (kind === 'struct') this.structureDirty = true
           this.deps.onChange()
@@ -2064,6 +2157,12 @@ export class ViewHost {
           assetBody: (b, into) => this.deps.assetBody(b, into),
           records: () => this.records(),
           view: () => this.view ?? view,
+          // 读态的身体＝岛的同一批面级实例（收养不重建）；代码壳是这一面养的只读份
+          codeBody: (b, into) => this.codeBodiesCache(b, into),
+          viewBody: (b, into) => this.viewBodiesCache(b, into),
+          automationBody: (b, into) => this.automationBodiesCache(b, into),
+          defBody: (b, into) => this.defBodiesCache(b, into),
+          ...(this.deps.codeLangMenu ? { codeLangMenu: this.deps.codeLangMenu } : {}),
           inspect: (blockId, propId) =>
             this.deps.invoke('core.block/inspect', { blockId, ...(propId ? { propId } : {}) }),
           refLabel: (id: string) => this.deps.refLabel(id),

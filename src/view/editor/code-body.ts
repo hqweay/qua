@@ -15,7 +15,7 @@
  * 焦点是唯一裁决。失焦的卸载**延迟一拍**再执行：岛内 ⌘↵ 这类「命令引发的
  * 焦点丢失」会在同一拍里把焦点还回来，不能当成「用户去别处了」。
  */
-import { canonicalLang, LANG_PROP, prop, type Block } from '../../core/index.ts'
+import { canonicalLang, LANG_PROP, prop, type Block, type BlockStore } from '../../core/index.ts'
 import { mountCodeIsland, type CodeIslandHandle } from './code-island.ts'
 import { mountCodeTextProjection, projectionIdFor, type CodeProjection } from './code-projections/code-text.ts'
 import { mountMermaidProjection } from './code-projections/mermaid.ts'
@@ -117,7 +117,21 @@ let activeBody: CodeBodyHandle | null = null
 const liveBodies = new Set<CodeBodyHandle>()
 
 export interface CodeBodyOptions {
-  getEd: () => BlockEditor
+  /**
+   * **写态协调者**（interactive 时必填）：CM6 岛的写事务与模型光标都走它。
+   * 只读壳（`interactive:false`）没有编辑器可协调，给 `store` 取块即可。
+   */
+  getEd?: () => BlockEditor
+  /** 只读壳的取块门面（无编辑器的表面——卡片读态——给这个） */
+  store?: BlockStore
+  /**
+   * **这只壳接不接写态手势**（缺省＝接）。
+   *
+   * 静态面（卡片读态）的壳是**纯读**：点击归所在行（进那台的子树岛），壳自己
+   * 不进写态——写态必须经一台编辑器（`ed.write`＋撤销条目），读态面上没有。
+   * 不接 ⇒ 不注册手势监听、不进「活动写态」注册表（键盘导航不会进一只死壳）。
+   */
+  interactive?: boolean
   blockId: string
   into: HTMLElement
   /** 空选区 ⌘C／⌘X／⌘⇧C：块级剪贴板语义，写态岛内转发 */
@@ -150,7 +164,7 @@ export interface CodeBodyHandle {
 }
 
 export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
-  const { getEd, blockId, into } = opts
+  const { blockId, into } = opts
   let disposed = false
   let editing = false
   let proj: CodeProjection | null = null
@@ -163,7 +177,9 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
   /** 现挂的投影是不是文本：点击映射只对它有意义（SVG 里没有可数的字） */
   let projIsText = false
 
-  const block = (): Block | undefined => getEd().store.find(blockId)
+  const block = (): Block | undefined => (opts.store ?? opts.getEd!().store).find(blockId)
+  /** 只读壳没有编辑器可协调：订阅与取块走 store 门面，写态入口显式不存在 */
+  const readOnly = opts.interactive === false
 
   /** 壳的持久 root：行身体缓存搬家挪的是它，投影与岛都住在里面 */
   const root = document.createElement('div')
@@ -256,7 +272,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
   }
 
   const enterEdit = (focus = true, initialOffset?: number) => {
-    if (disposed) return
+    if (disposed || readOnly || !opts.getEd) return
     if (editing) {
       // 失焦卸载延迟一拍裁决：窗口里来了「回写态」的意图 ⇒ 取消卸载、焦点跟上。
       // 焦点是唯一裁决，**最后的意图算数**——不然「点标题再按 ↓」会在卸载定时器
@@ -313,7 +329,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
 
   /* ---- 模型跟随：读态由壳重画；写态由岛自己回灌（它有自己的订阅） ---- */
 
-  const unsubscribe = getEd().store.subscribe((_source, ids) => {
+  const unsubscribe = (opts.store ?? opts.getEd!().store).subscribe((_source, ids) => {
     if (disposed || editing) return
     if (ids && !ids.includes(blockId)) return
     const b = block()
@@ -329,15 +345,18 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
   into.appendChild(root)
   mountRead()
 
-  root.addEventListener('mousedown', onReadMouseDown)
-  root.addEventListener('mouseup', onReadMouseUp)
-  root.addEventListener('keydown', onReadKey, true)
+  // 只读壳不接手势：点击穿透到所在行（进那台的子树岛），写态入口不存在
+  if (!readOnly) {
+    root.addEventListener('mousedown', onReadMouseDown)
+    root.addEventListener('mouseup', onReadMouseUp)
+    root.addEventListener('keydown', onReadKey, true)
+  }
 
   const handle: CodeBodyHandle = {
     blockId,
     root,
     isEditing: () => editing,
-    belongsTo: (ed) => opts.getEd() === ed,
+    belongsTo: (ed) => !readOnly && opts.getEd?.() === ed,
     enterEdit,
     exitEdit,
     refresh() {
@@ -360,10 +379,11 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
     },
   }
 
-  liveBodies.add(handle)
+  // 只读壳不进「活动写态」注册表：键盘导航不能进一只永远进不了写态的壳
+  if (!readOnly) liveBodies.add(handle)
 
   // 插入命令的「要写」意图：挂载即进写态并聚焦（挂载一律读态的唯一例外）
-  if (takePendingEdit(blockId)) enterEdit(true)
+  if (!readOnly && takePendingEdit(blockId)) enterEdit(true)
 
   return handle
 }

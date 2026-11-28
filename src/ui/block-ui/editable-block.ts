@@ -21,7 +21,7 @@ import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
 import { bindPressFreeze } from '../../view/editor/editor-events.ts'
 import { inputSession } from '../../view/editor/input-session.ts'
 import { ReloadPolicy } from '../../view/editor/reload-policy.ts'
-import { BlockEditor, type Run } from '../../view/editor/editor.ts'
+import { BlockEditor, type RowBodyOverrides, type Run } from '../../view/editor/editor.ts'
 
 /** 外部变化到重载的默认防抖窗口 */
 const DEBOUNCE_MS = 120
@@ -64,8 +64,18 @@ export interface EditableBlockDeps {
   /**
    * **与正文同一份事件表**（装配层的 `viewEvents`）。必给，不是可选：
    * 各接一半的漏接不报错——点引用不跳、右键没菜单、`#` 不弹补全。
+   * 第三参是**宿主面的身体覆写**（见 `rowBodies`），组件原样递过去。
    */
-  wire: (ed: BlockEditor, change: (kind: string) => void) => void
+  wire: (ed: BlockEditor, change: (kind: string) => void, bodies?: RowBodyOverrides) => void
+  /**
+   * **宿主面的身体覆写**（查询/自动化/定义体用宿主面的缓存）。
+   *
+   * 卡片读态与卡片里的岛是同一张卡的两个面：岛拿宿主面的缓存，身体实例跨
+   * 「进编辑／退编辑」是**搬家收养**不是重建（冻结成员／stale／滚动都活着）。
+   * 不给 ＝ 用编辑器自己的缓存（大纲、窗口照旧）。`codeBody` 不在这一组——
+   * 写态必须经一台编辑器，代码壳永远由画它的那台编辑器自己养。
+   */
+  rowBodies?: RowBodyOverrides
   /** 编辑器里的编辑（`kind !== 'load'`）：落盘、刷角标 */
   onChange: (kind: string) => void
   /** 获得焦点：装配层把「活动编辑器」切过来（键位走命令层，认的是它） */
@@ -261,10 +271,14 @@ export class EditableBlock {
       onContextBack: this.deps.onContextBack,
       onGroupToggle: this.deps.onGroupToggle,
     })
-    this.deps.wire(ed, (kind) => {
-      // `load` 是装载自己的回声，不是编辑；落盘该跳过它
-      if (kind !== 'load') this.deps.onChange(kind)
-    })
+    this.deps.wire(
+      ed,
+      (kind) => {
+        // `load` 是装载自己的回声，不是编辑；落盘该跳过它
+        if (kind !== 'load') this.deps.onChange(kind)
+      },
+      this.deps.rowBodies,
+    )
     /**
      * **首帧在 `wire` 之前就画完了**（`BlockEditor` 构造函数末尾 `renderAll()`），
      * 而身体回调（图片/代码/露面）住在 `ed.events` 里 ⇒ 不补这一拍，岛里的图片块

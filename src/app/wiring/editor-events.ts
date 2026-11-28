@@ -7,11 +7,11 @@
  * 本片闭包经 deps 注入——`setEd` 之所以存在：露面体里获得焦点的编辑器成为「活动编辑器」，
  * 这是装配层的单槽语义，不是本片的状态。
  */
-import { createRowBodyCache } from '../../app/wiring/row-bodies.ts'
+import { createRowBodyCache, type RowBody } from '../../view/editor/row-bodies.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
 import { drawAssetBody } from '../../view/editor/asset-body.ts'
 import { mountEmbedBody } from '../../ui/block-ui/embed-body.ts'
-import type { BlockEditor, ViewEvents } from '../../view/editor/editor.ts'
+import type { BlockEditor, RowBodyOverrides, ViewEvents } from '../../view/editor/editor.ts'
 import { assetClickActionOf, assetViewOf } from '../../view/asset-views.ts'
 import {
   CALLOUT_PROP,
@@ -107,108 +107,8 @@ export interface EditorEventsDeps {
 export function createEditorEvents(deps: EditorEventsDeps) {
   const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, shortId, prefs, setEd, openTrigger, refreshSelectionBar, triggers, isFocusRoot } = deps
 
-/**
- * **一台视图编辑器的完整事件表**：正文、挂载区、查询结果**共用这一份**。
- *
- * 为什么收成一个函数：这些编辑器是同一种东西（`BlockEditor` ＋ 一份 roots），
- * 差别只在「装载谁」。三处各接一半 ⇒ 面板里点引用不跳、右键没有块菜单、「#」不弹补全，
- * 而这些漏接都不报错。改一处就该三处一起变。
- *
- * `change` 由调用方给：各自要刷的集合不同（正文还要刷空态提示与侧槽卡片）。
- * `editor` 传一个取值函数而不是实例：`ed` 是 `let`（焦点切走时会变）。
- */
-function viewEvents(
-  editor: () => BlockEditor,
-  change: ViewEvents['change'],
-  via: string,
-  /** 这一面是不是「块的真实位置」（正文/侧槽窗口）：只有它把查询结果画在自己行下 */
-  inlineViewBodies = false,
-  /**
-   * **装载这台编辑器的外层编辑器**（只有编辑岛有）：露面身体里的岛，壳却住在外层
-   * 的装载里。菜单两条「在上下建块」要打在壳上 ⇒ 必须知道壳在哪台编辑器的 doc 里。
-   */
-  owner?: BlockEditor,
-): ViewEvents {
-  const active = () => editor()
-  /**
-   * **把「当前编辑器」切到这一台**。
-   *
-   * `App.ed` 原本只由**焦点**驱动（`onFocus` → `setEd`），而右键块标**不产生焦点**——
-   * 于是菜单里每一条位置命令（新建/上移/缩进/折叠）都落到**外层**那台上：
-   * 它看不见镜像里那一块（源不在这一屏的装载里）⇒ 每条命令各自 `return null`，
-   * 菜单照开、点了没反应。而「删除」因为单独写过分支是好的 ⇒ 半个菜单好用。
-   *
-   * 判据：**菜单开在谁身上，命令就作用于谁**。开菜单是一次显式意图，
-   * 与点进去拿走焦点同等强度，所以这里主动切，而不是等焦点自己过来。
-   */
-  const adoptEditor = (): void => {
-    if (editor() !== getApp().ed) setEd(editor())
-  }
-  /**
-   * **行身体的实例缓存**（一台编辑器一份）：外来编辑会让整屏行重建，
-   * 行内查询体不能随之销毁重建 —— 冻结/stale/滚动都要跨重画活下来。
-   * 判据与实现见 `app/wiring/row-bodies.ts`。
-   */
-  const viewBodies = createRowBodyCache((block, into) => {
-    const vh = getPanels().mountBlockView(block, into, active, 'inline')
-    return { root: vh.root, dispose: () => { vh.dispose(); vh.root.remove() } }
-  })
-  /** 代码岛的实例缓存：同一块跨行重画不重建；语言变了才换实例（高亮要跟着换） */
-  /**
-   * **代码身体的实例缓存**：同一块跨行重画不重建；语言变了才换实例（投影要跟着换）。
-   * 壳管读/写两态（默认读态、点开才有一台 CM6），这里只管实例生命周期与装配回调。
-   */
-  const codeBodies = createRowBodyCache(
-    (block, into) => {
-      const body = mountCodeBody({
-        getEd: active,
-        blockId: block.id,
-        into,
-        /**
-         * **空选区归容器（块语义）**：岛内 capture 已经拦下 copy/cut，这里只把动作
-         * 交回同一条命令——显式带 blockId，岛所在的编辑器不一定就是当前活动编辑器。
-         */
-        onCopyBlock: () => {
-          void getRegistry().invoke('core.editor/copy-block', { blockId: block.id }, via)
-        },
-        onCutBlock: () => {
-          void getRegistry().invoke('core.editor/cut-blocks', { blockId: block.id }, via)
-        },
-        onCopyBlockText: () => {
-          void getRegistry().invoke('core.editor/copy-block-text', { blockId: block.id }, via)
-        },
-        // 岛里没有外层编辑器的菜单委托：右键回到同一张块菜单，目标显式进请求
-        onContextMenu: (rect) => {
-          const ed = active()
-          ed.bsel.clearBlockSelection()
-          showMenu({
-            kind: 'menu',
-            prefix: 'block/',
-            anchor: rect,
-            target: { blockId: block.id, surface: 'editor' },
-            title: t('menu.title.block'),
-          })
-        },
-        // ⌘↵：与正文同一条命令（岛内接管，避免 CM6 默认插行）
-        onToggleTask: () => {
-          getApp().toggleClosure(block.id)
-        },
-        onExit: (dir) => getApp().leaveCodeIsland(dir),
-        // 图里的内部链接按名字找目标：找不到给一句话，不「点了没反应」
-        onInternalLink: (name) => {
-          const target = findByAlias(active().store.blocks, name)
-          if (target) void getRegistry().invoke('core.block/focus-block', { blockId: target.id }, via)
-          else getApp().toast(t('ui.code.diagram.linkMissing', { name }), 'warn')
-        },
-        // 外部链接与正文外链同一扇门（壳在窗口那一头只放行白名单协议）
-        onExternalLink: (url) => getApp().openExternal(url),
-        // 读/写两态的高度不同：切换那一刻作废实测，虚拟化按新形状重估
-        onModeChange: () => active().render.heights.forget(block.id),
-      })
-      return { root: body.root, dispose: () => body.dispose() }
-    },
-    (block) => `${block.id}\u0000${prop<string>(block, LANG_PROP) ?? ''}`,
-  )
+  /* ---- 编辑器无关的身体挂载（升到面级：静态面与各编辑岛共用同一批实例） ---- */
+
   /**
    * **自动化身体的运行选择器**（运行按钮的落点）：打开的就是**「如果」的命中集**——
    * 有条件 ⇒ 第一行「全部运行 · N」（补收存量），下面列每一块命中（单跑其中一块）；
@@ -279,11 +179,13 @@ function viewEvents(
       },
     })
   }
+
   /**
-   * **自动化身体的实例缓存**（与查询体同一条判据）：定义编辑是**多次小写**，
-   * 行重画（外来编辑/撤销）不能把它重建一次——输入焦点与展开的行内输入框都要活下来。
+   * **自动化身体的挂载**（编辑器无关，缓存归调用方）：定义编辑是**多次小写**，
+   * 调用方必须用行身体缓存装它——行重画（外来编辑/撤销）不能把它重建一次，
+   * 输入焦点与展开的行内输入框都要活下来。
    */
-  const automationBodies = createRowBodyCache((block, into) => {
+  const mountAutomationBody = (block: Block, into: HTMLElement): RowBody => {
     const body = createAutomationBody({
       blockId: block.id,
       getBlock: () => kb.get(block.id),
@@ -322,7 +224,246 @@ function viewEvents(
     })
     into.appendChild(body.root)
     return { root: body.root, dispose: () => body.dispose() }
+  }
+
+  /**
+   * **定义块／标签正文的挂载**（编辑器无关，缓存归调用方）：把「它是什么」的定义
+   * 拿掉只剩名字 ⇒ 名字下面画定义——定义块挂值配置段（格式／基数／候选域／选项），
+   * 标签挂字段声明段（非空才画，行判据不画就没身体）。
+   *
+   * 内容**每次模型变化后现画**：段组件的 render() 返回新鲜元素，与抽屉同一条
+   * 新鲜度契约（面板也是每次 store 变化整卡重建）。订阅**不按 id 过滤**：段的
+   * 内容读跨块派生（选项是定义块的子块、chip 名字与选项名是别的块的投影），
+   * 只认本块 id 会漏外部改动 ⇒ 防抖到与抽屉同一档（60ms）再画。
+   * 能力包（picker／命令接线）与面板同源（`panels.propDeps`）。
+   */
+  const mountDefBody = (block: Block, into: HTMLElement): RowBody => {
+    const caps = getPanels().propDeps(() => kb.get(block.id) ?? undefined)
+    const holder = document.createElement('div')
+    holder.className = 'blk-def-body'
+    into.appendChild(holder)
+    const section: { render(): HTMLElement | null } = isPropDef(block)
+      ? new DefConfigSection({
+          def: () => kb.get(block.id) ?? undefined,
+          repaint: () => render(),
+          choices: caps.choices,
+          setFormat: caps.setFormat,
+          setRefDomain: caps.setRefDomain,
+          pickRefTag: caps.pickRefTag,
+          pickRefAnchor: caps.pickRefAnchor,
+          pickRefQuery: caps.pickRefQuery,
+          blockById: (id) => kb.get(id),
+          shortId: caps.shortId,
+          openRef: caps.openRef,
+          tags: () => [...kb.tags()],
+          tagName: caps.tagName,
+          pickIcon: caps.pickIcon,
+          recentColors: caps.recentColors,
+        })
+      : (() => {
+          const declared = new DeclaredFieldsSection({
+            owner: () => kb.get(block.id) ?? undefined,
+            repaint: () => render(),
+            // 投影宿主没有「这一块自己的值」段，草稿行互斥不存在 ⇒ 一具身体一份开合状态
+            draft: new PropsDraftState(),
+            declaredFields: caps.declaredFields,
+            undeclareField: caps.undeclareField,
+            declareProp: caps.declareProp,
+            createDeclaredDef: caps.createDeclaredDef,
+            form: {
+              defs: caps.defs,
+              rows: caps.rows,
+              tags: caps.tags,
+              fieldDeclarations: caps.fieldDeclarations,
+              toast: caps.toast,
+            },
+            openRef: caps.openRef,
+            choices: caps.choices,
+            blockById: (id) => kb.get(id),
+            tags: () => [...kb.tags()],
+            tagName: caps.tagName,
+            pickIcon: caps.pickIcon,
+            recentColors: caps.recentColors,
+          })
+          return { render: () => declared.render(caps.propLabels()) }
+        })()
+    const render = (): void => {
+      const el = section.render()
+      holder.replaceChildren()
+      if (el) holder.appendChild(el)
+      // 声明清空的一拍：身体还没被行重画摘掉，先藏自己（不留一个空壳）
+      holder.hidden = el === null
+    }
+    let timer: number | null = null
+    const off = blocks.subscribe(() => {
+      if (timer !== null) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        timer = null
+        render()
+      }, 60)
+    })
+    render()
+    return {
+      root: holder,
+      dispose: () => {
+        off()
+        if (timer !== null) window.clearTimeout(timer)
+        timer = null
+      },
+    }
+  }
+
+  /**
+   * **代码块语言徽章的菜单**（编辑器无关，via 归调用面）：点开一张语言单子，
+   * 选中即写 `_lang`。行由 `core/infra/code-lang.ts` 那张表生成（与块菜单里
+   * 那一族行同源），当前语言打勾。单子可搜索：语言表是几十行，按名字过滤
+   * 比滚动快一个数量级。
+   */
+  const codeLangMenuOf =
+    (via: string) =>
+    (blockId: string, anchor: DOMRect, trigger: HTMLElement): void => {
+      const b = kb.get(blockId)
+      const current = canonicalLang(b ? prop<string>(b, LANG_PROP) : undefined)
+      layers.openMenu({
+        rows: CODE_LANG_DECLS.map((d) => ({
+          id: `lang/${d.id}`,
+          label: codeLangLabel(d.id),
+          // 勾选态是「这一块此刻是什么」：同一张单子既能读也能改。
+          // 未选中的行给空串（占位不留 `·`）：一列 `·` 只是噪声，勾只该出现在一行上
+          icon: d.id === current ? 'lucide:check' : '',
+          group: 'codeLang/1',
+        })),
+        anchor,
+        trigger,
+        title: t('menu.label.language'),
+        width: 260,
+        searchable: true,
+        onPick: (row) => {
+          const lang = row.id.slice('lang/'.length)
+          void getRegistry().invoke('core.block/set-lang', { blockId, lang }, via)
+        },
+      })
+    }
+
+/**
+ * **一台视图编辑器的完整事件表**：正文、挂载区、查询结果**共用这一份**。
+ *
+ * 为什么收成一个函数：这些编辑器是同一种东西（`BlockEditor` ＋ 一份 roots），
+ * 差别只在「装载谁」。三处各接一半 ⇒ 面板里点引用不跳、右键没有块菜单、「#」不弹补全，
+ * 而这些漏接都不报错。改一处就该三处一起变。
+ *
+ * `change` 由调用方给：各自要刷的集合不同（正文还要刷空态提示与侧槽卡片）。
+ * `editor` 传一个取值函数而不是实例：`ed` 是 `let`（焦点切走时会变）。
+ */
+function viewEvents(
+  editor: () => BlockEditor,
+  change: ViewEvents['change'],
+  via: string,
+  /** 这一面是不是「块的真实位置」（正文/侧槽窗口）：只有它把查询结果画在自己行下 */
+  inlineViewBodies = false,
+  /**
+   * **装载这台编辑器的外层编辑器**（只有编辑岛有）：露面身体里的岛，壳却住在外层
+   * 的装载里。菜单两条「在上下建块」要打在壳上 ⇒ 必须知道壳在哪台编辑器的 doc 里。
+   */
+  owner?: BlockEditor,
+  /**
+   * **宿主面的身体覆写**（卡片读态与岛共用一份缓存才有「收养不重建」）：
+   * 给了就用它，没给的键回落到下面的自有缓存／扇门。见 `RowBodyOverrides`。
+   */
+  bodies?: RowBodyOverrides,
+): ViewEvents {
+  const active = () => editor()
+  /**
+   * **把「当前编辑器」切到这一台**。
+   *
+   * `App.ed` 原本只由**焦点**驱动（`onFocus` → `setEd`），而右键块标**不产生焦点**——
+   * 于是菜单里每一条位置命令（新建/上移/缩进/折叠）都落到**外层**那台上：
+   * 它看不见镜像里那一块（源不在这一屏的装载里）⇒ 每条命令各自 `return null`，
+   * 菜单照开、点了没反应。而「删除」因为单独写过分支是好的 ⇒ 半个菜单好用。
+   *
+   * 判据：**菜单开在谁身上，命令就作用于谁**。开菜单是一次显式意图，
+   * 与点进去拿走焦点同等强度，所以这里主动切，而不是等焦点自己过来。
+   */
+  const adoptEditor = (): void => {
+    if (editor() !== getApp().ed) setEd(editor())
+  }
+  /**
+   * **行身体的实例缓存**（一台编辑器一份）：外来编辑会让整屏行重建，
+   * 行内查询体不能随之销毁重建 —— 冻结/stale/滚动都要跨重画活下来。
+   * 判据与实现见 `view/editor/row-bodies.ts`。
+   */
+  const viewBodies = createRowBodyCache((block, into) => {
+    const vh = getPanels().mountBlockView(block, into, active, 'inline')
+    return { root: vh.root, dispose: () => { vh.dispose(); vh.root.remove() } }
   })
+  /** 代码岛的实例缓存：同一块跨行重画不重建；语言变了才换实例（高亮要跟着换） */
+  /**
+   * **代码身体的实例缓存**：同一块跨行重画不重建；语言变了才换实例（投影要跟着换）。
+   * 壳管读/写两态（默认读态、点开才有一台 CM6），这里只管实例生命周期与装配回调。
+   */
+  const codeBodies = createRowBodyCache(
+    (block, into) => {
+      const body = mountCodeBody({
+        getEd: active,
+        blockId: block.id,
+        into,
+        /**
+         * **空选区归容器（块语义）**：岛内 capture 已经拦下 copy/cut，这里只把动作
+         * 交回同一条命令——显式带 blockId，岛所在的编辑器不一定就是当前活动编辑器。
+         */
+        onCopyBlock: () => {
+          void getRegistry().invoke('core.editor/copy-block', { blockId: block.id }, via)
+        },
+        onCutBlock: () => {
+          void getRegistry().invoke('core.editor/cut-blocks', { blockId: block.id }, via)
+        },
+        onCopyBlockText: () => {
+          void getRegistry().invoke('core.editor/copy-block-text', { blockId: block.id }, via)
+        },
+        // 岛里没有外层编辑器的菜单委托：右键回到同一张块菜单，目标显式进请求
+        onContextMenu: (rect) => {
+          const ed = active()
+          ed.bsel.clearBlockSelection()
+          showMenu({
+            kind: 'menu',
+            prefix: 'block/',
+            anchor: rect,
+            target: { blockId: block.id, surface: 'editor' },
+            title: t('menu.title.block'),
+          })
+        },
+        // ⌘↵：与正文同一条命令（岛内接管，避免 CM6 默认插行）
+        onToggleTask: () => {
+          getApp().toggleClosure(block.id)
+        },
+        onExit: (dir) => getApp().leaveCodeIsland(dir),
+        // 图里的内部链接按名字找目标：找不到给一句话，不「点了没反应」
+        onInternalLink: (name) => {
+          const target = findByAlias(active().store.blocks, name)
+          if (target) void getRegistry().invoke('core.block/focus-block', { blockId: target.id }, via)
+          else getApp().toast(t('ui.code.diagram.linkMissing', { name }), 'warn')
+        },
+        // 外部链接与正文外链同一扇门（壳在窗口那一头只放行白名单协议）
+        onExternalLink: (url) => getApp().openExternal(url),
+        // 读/写两态的高度不同：切换那一刻作废实测，虚拟化按新形状重估
+        onModeChange: () => active().render.heights.forget(block.id),
+      })
+      return { root: body.root, dispose: () => body.dispose() }
+    },
+    (block) => `${block.id}\u0000${prop<string>(block, LANG_PROP) ?? ''}`,
+  )
+  /**
+   * **自动化身体的运行选择器**（运行按钮的落点）：打开的就是**「如果」的命中集**——
+   * 有条件 ⇒ 第一行「全部运行 · N」（补收存量），下面列每一块命中（单跑其中一块）；
+   * 没条件 ⇒ 每块都算数，全库可搜（同「关联到…」一族），没有「全部」（那是全库）。
+   * 单跑与批跑从两颗按钮统一成一个面：规则的候选从来就是条件的命中。
+   */
+  /**
+   * **自动化身体的实例缓存**（与查询体同一条判据）：定义编辑是**多次小写**，
+   * 行重画（外来编辑/撤销）不能把它重建一次——输入焦点与展开的行内输入框都要活下来。
+   * 挂载本身编辑器无关（已升到面级，卡片静态面与岛共用实例），缓存归各编辑器。
+   */
+  const automationBodies = createRowBodyCache(mountAutomationBody)
   /**
    * **定义块／标签的正文投影**（与查询体／自动化体同一条判据）：
    * 把「它是什么」的定义拿掉只剩名字 ⇒ 名字下面画定义——定义块挂值配置段
@@ -335,85 +476,7 @@ function viewEvents(
    * 抽屉同一档（60ms）再画。能力包（picker／命令接线）与面板同源
    * （`panels.propDeps`），写完重画跟着身体自己的块走。
    */
-  const defBodies = createRowBodyCache(
-    (block, into) => {
-      // 缓存键编形状（定义块／标签）：判据翻转 ⇒ 新键 ⇒ 拆旧挂新（露面体的镜像⇄投影同一条纪律）
-      const caps = getPanels().propDeps(() => kb.get(block.id) ?? undefined)
-      const holder = document.createElement('div')
-      holder.className = 'blk-def-body'
-      into.appendChild(holder)
-      const section: { render(): HTMLElement | null } = isPropDef(block)
-        ? new DefConfigSection({
-            def: () => kb.get(block.id) ?? undefined,
-            repaint: () => render(),
-            choices: caps.choices,
-            setFormat: caps.setFormat,
-            setRefDomain: caps.setRefDomain,
-            pickRefTag: caps.pickRefTag,
-            pickRefAnchor: caps.pickRefAnchor,
-            pickRefQuery: caps.pickRefQuery,
-            blockById: (id) => kb.get(id),
-            shortId: caps.shortId,
-            openRef: caps.openRef,
-            tags: () => [...kb.tags()],
-            tagName: caps.tagName,
-            pickIcon: caps.pickIcon,
-            recentColors: caps.recentColors,
-          })
-        : (() => {
-            const declared = new DeclaredFieldsSection({
-              owner: () => kb.get(block.id) ?? undefined,
-              repaint: () => render(),
-              // 投影宿主没有「这一块自己的值」段，草稿行互斥不存在 ⇒ 一具身体一份开合状态
-              draft: new PropsDraftState(),
-              declaredFields: caps.declaredFields,
-              undeclareField: caps.undeclareField,
-              declareProp: caps.declareProp,
-              createDeclaredDef: caps.createDeclaredDef,
-              form: {
-                defs: caps.defs,
-                rows: caps.rows,
-                tags: caps.tags,
-                fieldDeclarations: caps.fieldDeclarations,
-                toast: caps.toast,
-              },
-              openRef: caps.openRef,
-              choices: caps.choices,
-              blockById: (id) => kb.get(id),
-              tags: () => [...kb.tags()],
-              tagName: caps.tagName,
-              pickIcon: caps.pickIcon,
-              recentColors: caps.recentColors,
-            })
-            return { render: () => declared.render(caps.propLabels()) }
-          })()
-      const render = (): void => {
-        const el = section.render()
-        holder.replaceChildren()
-        if (el) holder.appendChild(el)
-        // 声明清空的一拍：身体还没被行重画摘掉，先藏自己（不留一个空壳）
-        holder.hidden = el === null
-      }
-      let timer: number | null = null
-      const off = blocks.subscribe(() => {
-        if (timer !== null) window.clearTimeout(timer)
-        timer = window.setTimeout(() => {
-          timer = null
-          render()
-        }, 60)
-      })
-      render()
-      return {
-        root: holder,
-        dispose: () => {
-          off()
-          if (timer !== null) window.clearTimeout(timer)
-          timer = null
-        },
-      }
-    },
-    (b) => `${b.id}\u0000${isPropDef(b) ? 'def' : 'declared'}`,
-  )
+  const defBodies = createRowBodyCache(mountDefBody, (b) => `${b.id}\u0000${isPropDef(b) ? 'def' : 'declared'}`)
   /**
    * **主体行下管理档**（单主体屏的根行下面那一档：值段 ＋ 声明段）。
    *
@@ -683,13 +746,13 @@ function viewEvents(
      * 不是结果行自己的位置。深度 1 由**有没有这个回调**在构造上固定，
      * 不是运行时用 visited 集合拦。
      */
-    ...(inlineViewBodies
+    ...(inlineViewBodies || bodies
       ? {
-          viewBody: (block: Block, into: HTMLElement) => viewBodies(block, into),
+          viewBody: bodies?.viewBody ?? ((block: Block, into: HTMLElement) => viewBodies(block, into)),
           /** **自动化块的三段式身体**：与查询体同一扇门（只给「块的真实位置」），同一缓存纪律 */
-          automationBody: (block: Block, into: HTMLElement) => automationBodies(block, into),
+          automationBody: bodies?.automationBody ?? ((block: Block, into: HTMLElement) => automationBodies(block, into)),
           /** **定义块／标签的正文投影**：与查询体同一扇门、同一缓存纪律（见上面 `defBodies`） */
-          defBody: (block: Block, into: HTMLElement) => defBodies(block, into),
+          defBody: bodies?.defBody ?? ((block: Block, into: HTMLElement) => defBodies(block, into)),
           /**
            * **主体行下的管理档**：与上面三支**同一扇门**——只有「块的真实位置」挂它，
            * 镜像／查询结果／挂载区／单元格在构造上就没有这条回调（不是运行时判 visited）。
@@ -810,30 +873,9 @@ function viewEvents(
      * 徽章在标题行尾，点它不保证光标已经落进这一块。
      *
      * 单子可搜索：语言表是几十行，按名字过滤比滚动快一个数量级。
+     * （挂载编辑器无关，升在面级；这里按本面的 via 绑定。）
      */
-    codeLangMenu: (blockId, anchor, trigger) => {
-      const b = kb.get(blockId)
-      const current = canonicalLang(b ? prop<string>(b, LANG_PROP) : undefined)
-      layers.openMenu({
-        rows: CODE_LANG_DECLS.map((d) => ({
-          id: `lang/${d.id}`,
-          label: codeLangLabel(d.id),
-          // 勾选态是「这一块此刻是什么」：同一张单子既能读也能改。
-          // 未选中的行给空串（占位不留 `·`）：一列 `·` 只是噪声，勾只该出现在一行上
-          icon: d.id === current ? 'lucide:check' : '',
-          group: 'codeLang/1',
-        })),
-        anchor,
-        trigger,
-        title: t('menu.label.language'),
-        width: 260,
-        searchable: true,
-        onPick: (row) => {
-          const lang = row.id.slice('lang/'.length)
-          void getRegistry().invoke('core.block/set-lang', { blockId, lang }, via)
-        },
-      })
-    },
+    codeLangMenu: codeLangMenuOf(via),
     /**
      * **引述块的类型徽章**：点开类型单，选中即写 `_callout`；末尾两行是
      * 「新建类型…」（建好并应用到**这一块**，一笔撤销）与「管理类型…」。
@@ -1068,10 +1110,23 @@ function wireViewEditor(
   inlineViewBodies = false,
   /** 编辑岛的装载者（壳在它那台 doc 里）；非岛的表面不传 */
   owner?: BlockEditor,
+  /** 宿主面的身体覆写（卡片岛用宿主面的缓存：读编两态同一批实例） */
+  bodies?: RowBodyOverrides,
 ): void {
-  editor.events = viewEvents(() => editor, change, via, inlineViewBodies, owner)
+  editor.events = viewEvents(() => editor, change, via, inlineViewBodies, owner, bodies)
 }
 
-
-  return { viewEvents, wireViewEditor }
+  /**
+   * **面级身体挂载的出口**：面板/宿主给静态面（卡片读态）养身体用的同一批挂载。
+   * 缓存归调用方（一个面一份实例），挂载本身编辑器无关。
+   */
+  return {
+    viewEvents,
+    wireViewEditor,
+    rowBodyMounts: {
+      automationBody: mountAutomationBody,
+      defBody: mountDefBody,
+      codeLangMenu: codeLangMenuOf,
+    },
+  }
 }

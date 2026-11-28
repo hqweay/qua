@@ -17,7 +17,7 @@
 import { flatten, writeBlockContent, type Block, type BlockStore, type ClickMods, type FoldState } from '../../core/index.ts'
 import { plainLen } from '../../core/model/runs.ts'
 import { t } from '../../core/infra/msg.ts'
-import type { BlockEditor, Run } from '../../view/editor/editor.ts'
+import type { BlockEditor, RowBodyOverrides, Run } from '../../view/editor/editor.ts'
 import { offsetIn } from '../../view/editor/dom-text.ts'
 import { EditableBlock } from './editable-block.ts'
 
@@ -39,8 +39,14 @@ export interface SurfaceEditorDeps {
   store: BlockStore
   /** 写入事务入口（撤销条目与落盘归装配层） */
   write: Run
-  /** 与正文**同一份**事件表（引用跳转、右键菜单、`#` 补全都在里面） */
-  wire: (ed: BlockEditor, change: (kind: string) => void) => void
+  /** 与正文**同一份**事件表（引用跳转、右键菜单、`#` 补全都在里面）；第三参递宿主面的身体覆写 */
+  wire: (ed: BlockEditor, change: (kind: string) => void, bodies?: RowBodyOverrides) => void
+  /**
+   * **宿主面的身体覆写**（查询/自动化/定义体用宿主面的缓存）：只跟**子树编辑**
+   * （卡片/大纲的记录面）——单格编辑（`edit`）是一格一块，身体画在别处，
+   * 格子里长出查询体是错的。
+   */
+  rowBodies?: RowBodyOverrides
   onFocus: (ed: BlockEditor) => void
   onChange: (kind: string) => void
   /** 投影：把一块的正文画进一个容器（装配层注入，`ui` 不拿整片森林） */
@@ -85,6 +91,11 @@ export class SurfaceEditor {
   /** 现在编辑的是哪一块（`null` ＝ 没在编辑） */
   get editingId(): string | null {
     return this.cur?.blockId ?? null
+  }
+
+  /** 这台面上**活着的编辑器**（`null` ＝ 没在编辑）：宿主面解析「当前编辑器」用它 */
+  get ed(): BlockEditor | null {
+    return this.cur?.island.ed ?? null
   }
 
   /**
@@ -202,6 +213,7 @@ export class SurfaceEditor {
       onChange: (kind) => this.deps.onChange(kind),
       onFocus: (ed) => this.deps.onFocus(ed),
       area: this.deps.area,
+      // 单格＝一块：查询/自动化/定义身体画在别处，格子里不接宿主面的身体
     })
     // 先把岛根接进文档再建编辑器：编辑器构造时会量 DOM
     slot.replaceChildren(island.root)
@@ -265,6 +277,8 @@ export class SurfaceEditor {
         ed.reloadFromStore()
       },
       wire: (ed, change) => this.deps.wire(ed, change),
+      // 子树面接宿主面的身体缓存：读态与编辑态是同一批实例（收养不重建）
+      ...(this.deps.rowBodies ? { rowBodies: this.deps.rowBodies } : {}),
       onChange: (kind) => this.deps.onChange(kind),
       onFocus: (ed) => this.deps.onFocus(ed),
       area: this.deps.area,

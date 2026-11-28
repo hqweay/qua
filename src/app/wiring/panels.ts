@@ -88,7 +88,7 @@ import type { DerivedMode } from '../../ui/query/query-view.ts'
 import { createViewHostEls, openQueryTreeFor, ViewHost } from '../../ui/query/query-view.ts'
 
 import type { Chrome } from '../../ui/chrome/chrome.ts'
-import type { BlockEditor } from '../../view/editor/editor.ts'
+import type { BlockEditor, RowBodyOverrides } from '../../view/editor/editor.ts'
 import { editorRun } from '../../view/editor/editor-run.ts'
 import { renderNamePrompt } from '../../ui/overlay/panels.ts'
 import type { OwnerStore } from './owners.ts'
@@ -125,7 +125,18 @@ export type PanelsDeps = {
     inlineViewBodies?: boolean,
     /** 编辑岛的装载者（壳在它那台 doc 里）；投影抬头里的名字编辑器会用到 */
     owner?: BlockEditor,
+    /** 宿主面的身体覆写（卡片读态与岛共用一份缓存） */
+    bodies?: RowBodyOverrides,
   ) => void
+  /**
+   * **面级身体的编辑器无关挂载**（`editor-events` 那一份工厂的出口）：
+   * ViewHost 给静态面养身体用——卡片读态与岛吃同一批实例。
+   */
+  rowBodyMounts: {
+    automationBody: (block: Block, into: HTMLElement) => { root: HTMLElement; dispose(): void }
+    defBody: (block: Block, into: HTMLElement) => { root: HTMLElement; dispose(): void }
+    codeLangMenu: (via: string) => (blockId: string, anchor: DOMRect, trigger: HTMLElement) => void
+  }
   /**
    * **「指向某块的露面」被点**（行内引用 / 行尾标签 chip 共用同一条口径）。
    * 由装配层注入，本层不认识「去哪」的语义；`el` 只是浮层锚点，可省。
@@ -1180,6 +1191,21 @@ export function setupPanels(deps: PanelsDeps) {
       openChildProps: (blockId) => app.showChildPropsPicker(blockId),
       project: (b, into) => deps.project(b, into),
       assetBody: (b, into) => deps.assetBody(b, into),
+      // 行内查询体＝嵌一台 ViewHost（与正文行内体同一扇门；source 按此刻解析）
+      mountViewBody: (b, into, source) => {
+        const vh = mountBlockView(b, into, source, 'inline')
+        return () => vh.dispose()
+      },
+      // 面级身体：编辑器无关的挂载直给；查询体在这台 ViewHost 内嵌（source 按此刻解析）
+      mountAutomationBody: (b, into) => {
+        const body = deps.rowBodyMounts.automationBody(b, into)
+        return () => body.dispose()
+      },
+      mountDefBody: (b, into) => {
+        const body = deps.rowBodyMounts.defBody(b, into)
+        return () => body.dispose()
+      },
+      codeLangMenu: deps.rowBodyMounts.codeLangMenu('query'),
       refClick: (hit, el, mods) => deps.refClick(hit, mods, el),
       ...(deps.atomClick ? { onAtomClick: (atom, el, mods) => deps.atomClick!(atom, el, mods) } : {}),
       openBlock: (id, place) => deps.openBlock(id, place),

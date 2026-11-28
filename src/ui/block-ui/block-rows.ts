@@ -5,23 +5,30 @@
  * （`data-depth`／`.left`／`--depth`／身体回调）。第二套行渲染器的下场实测过两次——
  * 图片块的身体画不出来（只填了行），点进编辑时字号/行高/缩进全跳一档。
  *
- * 读态与编辑态用**同一份行**：这里给静态投影，焦点进来时由宿主把同一块交给
- * 那台岛（`SurfaceEditor.editSubtree`）——两态同构是「不跳」的构造性保证。
+ * **读态与编辑态是同一份行、同一批身体**：这里给静态投影，焦点进来时由宿主把
+ * 同一块交给那台岛（`SurfaceEditor.editSubtree`）——两态同构是「不跳」的构造性
+ * 保证。身体回调与岛吃**同一份面级缓存**（查询/自动化/定义体），跨「进编辑／
+ * 退编辑」是搬家收养不是重建；代码壳由宿主面养**只读**份（写态必须经一台
+ * 编辑器，岛里的代码壳才接写态）。凡画出来的件都必须是活的：折叠钮翻宿主的
+ * 折表、语言徽章点开语言单——不给点了没反应的件。
  *
  * ⚠️ 这一层是**外来岛**（`data-edit-island`）：卡片长在外层编辑器的 DOM 里，
  *    行又带 `data-block-id`；不标岛的话，外层编辑器按 id 找行时会把这些只读行
  *    当成自己的行（同屏两份 DOM 按 id 撞车），重建时把它们摘走/换掉。
  *    标岛之后，外层的 `queryBlockEl`／`scanRowEls` 一律按 `closest(岛)` 排除它。
  *
- * 不接的件就是「静态面没有的东西」：折叠三角（`static`）、代码岛、露体、拖拽。
- * 块标照画（它只是「这一行是谁」，行为归宿主）；图片块的身体照画（身体是块的一部分）。
+ * 不接的件就是「静态面没有的东西」：折叠三角（`static`）、拖拽。
+ * 块标照画（它只是「这一行是谁」，行为归宿主）；身体照画（身体是块的一部分）。
  */
 import { visibleRows, type BelowFields, type Block, type FindBlock, type FoldState } from '../../core/index.ts'
 import { EDIT_ISLAND_ATTR, makeBlockEl } from '../../view/editor/block-dom.ts'
 import { t } from '../../core/infra/msg.ts'
 
-/** 一张卡最多画几行：读态是「扫一眼」，不是整页编辑器（超出的收成一句实话） */
+/** 一张卡最多画几行：行数上限是卡高策略（身体照画，超出收成一句实话） */
 const ROWS_CAP = 40
+
+/** 会挂身体的回调：可返回回收函数（缓存型身体用它登记「延后一拍」的拆卸） */
+type BodyMount = (block: Block, into: HTMLElement) => (() => void) | void
 
 export interface BlockRowsDeps {
   /** 一行正文的投影（run/marks/引用/行内图）：与正文同一条路 */
@@ -35,15 +42,47 @@ export interface BlockRowsDeps {
   propsLine: (block: Block, data: BelowFields, into: HTMLElement) => void
   /** 「只收身体」的那张表（卡片把编辑期折起的身体带回读态；缺省＝全展开） */
   bodyFolded?: FoldState
+  /** 只读代码壳（宿主面养；点击归所在行——写态只存在于岛里） */
+  codeBody?: BodyMount
+  /** 查询体／自动化体／定义体：与岛**同一份面级缓存**（收养不重建） */
+  viewBody?: BodyMount
+  automationBody?: BodyMount
+  defBody?: BodyMount
+  /** 语言徽章（活的：点它换语言，同一条命令） */
+  codeLangMenu?: (blockId: string, anchor: DOMRect, trigger: HTMLElement) => void
+  /** 身体折叠钮（读态的件必须活）：点击归宿主——卡片翻自己的折表 */
+  bodyAction?: (act: 'body-fold', blockId: string) => void
 }
 
-export function renderBlockRows(block: Block, deps: BlockRowsDeps): HTMLElement {
+export interface BlockRows {
+  el: HTMLElement
+  /**
+   * 这一屏挂过的身体的回收函数：**换 DOM 前调用方调一次**。缓存按「延后一拍」
+   * 真拆，同一任务里被下一屏重新 open 的会取消拆卸——读态与岛共用实例由此成立。
+   */
+  dispose: () => void
+}
+
+export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
   const rows = visibleRows({ roots: [block] })
   const shown = rows.slice(0, ROWS_CAP)
   const box = document.createElement('div')
   box.className = 'block-rows'
   // 外来岛：外层编辑器不许把这些只读行当成自己的行（见文件头）
   box.setAttribute(EDIT_ISLAND_ATTR, '1')
+  // 挂载回调的回收函数收进袋子：与编辑器 `EmbedBodies` 同一条纪律
+  const bag: Array<() => void> = []
+  const collect = (mount: BodyMount | undefined): BodyMount | undefined =>
+    mount
+      ? (b, into) => {
+          const d = mount(b, into)
+          if (d) bag.push(d)
+        }
+      : undefined
+  const codeBody = collect(deps.codeBody)
+  const viewBody = collect(deps.viewBody)
+  const automationBody = collect(deps.automationBody)
+  const defBody = collect(deps.defBody)
   for (const r of shown) {
     const below = deps.below(r.block.id)
     box.appendChild(
@@ -54,6 +93,12 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): HTMLElement 
         assetBody: deps.assetBody,
         ...(deps.bodyFolded !== undefined ? { bodyFolded: deps.bodyFolded } : {}),
         ...(below ? { below, propsLine: deps.propsLine } : {}),
+        ...(codeBody ? { codeBody } : {}),
+        ...(viewBody ? { viewBody } : {}),
+        ...(automationBody ? { automationBody } : {}),
+        ...(defBody ? { defBody } : {}),
+        ...(deps.codeLangMenu ? { codeLangMenu: deps.codeLangMenu } : {}),
+        ...(deps.bodyAction ? { bodyAction: deps.bodyAction } : {}),
       }),
     )
   }
@@ -63,5 +108,11 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): HTMLElement 
     more.textContent = t('ui.block.rowsMore', { n: rows.length - shown.length })
     box.appendChild(more)
   }
-  return box
+  return {
+    el: box,
+    dispose: () => {
+      for (const d of bag) d()
+      bag.length = 0
+    },
+  }
 }
