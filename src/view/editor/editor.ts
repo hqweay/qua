@@ -3813,6 +3813,17 @@ export class BlockEditor {
       beginDrag: (id) => this.drag.begin(id),
       showDropTarget: (el, zone) => this.drag.showDropTarget(el, zone),
       clearDropTarget: () => this.drag.clearDropTarget(),
+      rowNeighbors: (id) => {
+        const rows = this.rows()
+        const i = this.rowPosition(id)
+        const prev = i !== undefined && i > 0 ? rows[i - 1] : undefined
+        const next = i !== undefined ? rows[i + 1] : undefined
+        return {
+          prev: prev ? { id: prev.block.id, depth: prev.depth } : null,
+          next: next ? { id: next.block.id, depth: next.depth } : null,
+        }
+      },
+      rowEl: (id) => this.blockEl(id),
       /**
        * 落点报上来的块 id 是**载荷里那一个**（不是「我认得刚才那次拖拽」）——
        * 这样从侧槽／面板／任何组件拖过来的块都能落进正文。

@@ -37618,6 +37618,149 @@ await check('T393 直接编辑零模式：编辑盒＝投影盒、无 UA 焦点�
   return '编辑盒＝投影盒；零 UA 焦点框；＋N/块操作让位；子项原位；Esc 复原'
 })
 
+/**
+ * **T394：拖拽缝隙的落点语义。**
+ *
+ * 钉四件事：
+ *   ① 同层缝隙只有一个落点：上一行底边改写成「下一行前面」，提示「移到此处」；
+ *   ② 父→首子同理；「上一行后面」不再出现在子行上方（那会落到整棵子树之后）；
+ *   ③ 降层保留两侧：上一行底边＝「和上一行同层」，下一行顶边＝「和下一行同层」；
+ *   ④ 父→首子的真实落手是「作为第一个子块」，不是「父块后面」。
+ */
+await check('T394 拖拽缝隙：同层/父子合并成一条线；降层按层提示；父→首子落在第一个子块', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.waitForTimeout(150)
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const root = ed.doc.roots[0].id
+    const a = ed.insert.insertBlockAfter(root, 'DND-A')
+    const b = ed.insert.insertBlockAfter(a, 'DND-B')
+    const c = ed.insert.insertBlockAfter(b, 'DND-C')
+    const b1 = ed.insert.insertBlockAfter(b, 'DND-B1')
+    ed.struct.indent(b1)
+    return { a, b, c, b1 }
+  })
+  assert(ids.a && ids.b && ids.c && ids.b1, `前置：四个块都要建出来：${JSON.stringify(ids)}`)
+  await page.waitForTimeout(200)
+  // 页面里还有种子内容 ⇒ 「末尾」要按真实最后一行量，别假设 C 就是最后
+  const lastId = await page.evaluate(() => window.__qua.__editor.rows().at(-1)?.block.id ?? '')
+  assert(lastId, '前置：当前屏至少有一行')
+
+  // 起拖一次，后面只换悬停落点（载荷/记忆由同一份 dnd 状态持有）
+  await page.evaluate((src) => {
+    const handle = document.querySelector(`.blk[data-block-id="${src}"] .handle`)
+    window.__dt = new DataTransfer()
+    handle.dispatchEvent(
+      new DragEvent('dragstart', {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: window.__dt,
+        clientX: 10,
+        clientY: 10,
+      }),
+    )
+  }, ids.a)
+
+  const hover = (id, edge) =>
+    page.evaluate(({ id, edge }) => {
+      const el = document.querySelector(`.blk[data-block-id="${id}"]`)
+      const r = el.getBoundingClientRect()
+      const init = {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: window.__dt,
+        clientX: r.left + 40,
+        clientY: edge === 'top' ? r.top + 2 : r.bottom - 2,
+      }
+      el.dispatchEvent(new DragEvent('dragover', init))
+      return {
+        drops: [...document.querySelectorAll('.blk[data-drop]')].map((n) => ({
+          id: n.dataset.blockId,
+          drop: n.dataset.drop,
+        })),
+        hint: document.querySelector('.dnd-hint')?.textContent ?? '',
+      }
+    }, { id, edge })
+
+  const same = await hover(ids.a, 'bottom')
+  assert(
+    same.drops.length === 1 && same.drops[0].id === ids.b && same.drops[0].drop === 'before',
+    `同层缝隙只该亮「B 前面」一条线：${JSON.stringify(same)}`,
+  )
+  assert(same.hint === '移到此处', `同层缝隙的提示应说「移到此处」：${JSON.stringify(same)}`)
+
+  const parentChild = await hover(ids.b, 'bottom')
+  assert(
+    parentChild.drops.length === 1 &&
+      parentChild.drops[0].id === ids.b1 &&
+      parentChild.drops[0].drop === 'before',
+    `父→首子只该亮「B1 前面」一条线（不是 B 后面）：${JSON.stringify(parentChild)}`,
+  )
+  assert(parentChild.hint === '移到此处', `父→首子的提示应说「移到此处」：${JSON.stringify(parentChild)}`)
+
+  const levelUp = await hover(ids.b1, 'bottom')
+  assert(
+    levelUp.drops.length === 1 && levelUp.drops[0].id === ids.b1 && levelUp.drops[0].drop === 'after',
+    `降层深层侧应亮「B1 后面」：${JSON.stringify(levelUp)}`,
+  )
+  assert(levelUp.hint === '和上一行同层', `降层深层侧提示应说「和上一行同层」：${JSON.stringify(levelUp)}`)
+
+  const levelDown = await hover(ids.c, 'top')
+  assert(
+    levelDown.drops.length === 1 && levelDown.drops[0].id === ids.c && levelDown.drops[0].drop === 'before',
+    `降层浅层侧应亮「C 前面」：${JSON.stringify(levelDown)}`,
+  )
+  assert(levelDown.hint === '和下一行同层', `降层浅层侧提示应说「和下一行同层」：${JSON.stringify(levelDown)}`)
+
+  const end = await hover(lastId, 'bottom')
+  assert(
+    end.drops.length === 1 && end.drops[0].id === lastId && end.drops[0].drop === 'after' && end.hint === '移到末尾',
+    `最后一行的底边应说「移到末尾」：${JSON.stringify(end)}`,
+  )
+
+  // 父→首子的真实落手：A 应成为 B 的第一个孩子（在 B1 前面），不是「B 后面」
+  await page.evaluate(({ b }) => {
+    const el = document.querySelector(`.blk[data-block-id="${b}"]`)
+    const r = el.getBoundingClientRect()
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      dataTransfer: window.__dt,
+      clientX: r.left + 40,
+      clientY: r.bottom - 2,
+    }
+    el.dispatchEvent(new DragEvent('dragover', init))
+    el.dispatchEvent(new DragEvent('drop', init))
+  }, { b: ids.b })
+  await page.waitForTimeout(150)
+  const dropped = await page.evaluate(({ b, a, b1 }) => {
+    const plain = (x) => x.content.map((r) => r.v ?? '').join('')
+    const host = window.__qua.__editor.store.find(b)
+    return { children: host.children.map((x) => (x.id === a ? 'A' : x.id === b1 ? 'B1' : plain(x))) }
+  }, ids)
+  assert(
+    JSON.stringify(dropped.children) === JSON.stringify(['A', 'B1']),
+    `父→首子应落到 B 的第一个子块：${JSON.stringify(dropped)}`,
+  )
+
+  await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+  await page.waitForTimeout(150)
+  const restored = await page.evaluate(() => ({
+    order: window.__qua
+      .blocks()
+      .map((x) => x.text)
+      .filter((t) => t.startsWith('DND-')),
+  }))
+  assert(
+    JSON.stringify(restored.order) === JSON.stringify(['DND-A', 'DND-B', 'DND-B1', 'DND-C']),
+    `一次 ⌘Z 应复原：${JSON.stringify(restored)}`,
+  )
+
+  await ctx.close()
+  return '同层/父子合并成一条线「移到此处」；降层两侧说层；父→首子落第一个子块；末尾说「移到末尾」'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

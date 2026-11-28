@@ -13,7 +13,7 @@
  *   1. **组合期（IME composing）不重渲染该块**——否则会打断输入法，`compositionend` 后才补渲染；
  *   2. **键位一个都不在这里处理**——全部交给绑定表，这里只碰「输入与拖拽」。
  */
-import { bindDropTarget, isRefDrag, noteDragRef, setDragBlock, zoneHint, zoneRefHint, dropZone } from '../dnd.ts'
+import { bindDropTarget, dropHint, dropZone, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, type DropPlace } from '../dnd.ts'
 import { clipboardImageFiles } from '../clipboard-files.ts'
 import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland, inTitleGap } from './block-dom.ts'
 import { refsFromHtml } from './clipboard-flavor.ts'
@@ -235,6 +235,18 @@ export interface EditorBridge {
    * 是**承诺**；悬停被拒绝（落手必被守卫拒）时只能收、不能再许。
    */
   clearDropTarget: () => void
+  /**
+   * 这一行**前后的可见行**（拖拽的「同层 / 降层」判据读 depth）。
+   *
+   * 为什么不读 DOM 的 `nextElementSibling`：行是扁平的，但段（`.sec`）与虚拟化窗口会把
+   * 「下一行」从 DOM 邻居里拆开；`rows()` 才是这一屏的真实次序。
+   */
+  rowNeighbors: (id: string) => {
+    prev: { id: string; depth: number } | null
+    next: { id: string; depth: number } | null
+  }
+  /** 这一块此刻挂着的行元素（落点改写到下一行时，高亮线画在**下一行**上） */
+  rowEl: (id: string) => HTMLElement | null
   /** 开始拖某块（编辑器负责加 `.drag-src`）*/
   beginDrag: (id: string) => void
   /**
@@ -1408,11 +1420,28 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    *    只在落手改就会出现「提示说移进、松手却按后面处理」；只在落手拒绝就会出现
    *    「提示说移进、松手什么都不发生」——后者是本轮真踩到的（⌥ 拖到露面行上没反应）。
    */
-  const zoneAt = (e: DragEvent): 'before' | 'after' | 'inside' => {
+  type DropAt = { targetId: string | null; zone: 'before' | 'after' | 'inside'; place: DropPlace }
+  /**
+   * **一次解析出落点**：目标行、三区、用户语言里的位置。
+   *
+   * 为什么不能只看「指针在哪一行、在行的上/下四分之一」：视觉缝隙不等于一个落点。
+   * 同层兄弟与父→首子的缝隙只有一个位置（「下一行前面」）；上一行更深时（降层）才有两个
+   * ——「和上一行同层」与「和下一行同层」。判据在 `resolveDropPlace`（纯函数），这里只负责
+   * 把「要不要换成下一行」落到具体 id 与行元素上。
+   */
+  const dropAt = (e: DragEvent): DropAt => {
     const el = rowOf(e)
-    if (!el) return 'after'
-    const z = dropZone(el, e.clientY)
-    return z === 'inside' && !br.acceptsChildren(el.dataset.blockId ?? '') ? 'after' : z
+    if (!el) return { targetId: null, zone: 'after', place: 'end' }
+    const id = el.dataset.blockId ?? ''
+    const { prev, next } = br.rowNeighbors(id)
+    const res = resolveDropPlace({
+      zone: dropZone(el, e.clientY),
+      depth: Number(el.dataset.depth ?? 0),
+      prev,
+      next,
+      acceptsChildren: br.acceptsChildren(id),
+    })
+    return { targetId: res.useNext ? (next?.id ?? id) : id, zone: res.zone, place: res.place }
   }
 
   // 拖源只报「我是谁」；载荷形状与悬停记忆在 `view/dnd.ts`（跨组件共用的那一份）
@@ -1465,35 +1494,35 @@ export function bindEditorEvents(br: EditorBridge): () => void {
          * 悬停期就拒绝「落手必被拒」的落点：守卫拒绝是静默的，而提示与高亮已经
          * 许诺出去了——「拖到自己／自己的子树上」「段根的前后」这些格子曾经
          * 提示照说、松手什么都没发生。判据与落手同源（`dropRefused`），不另写第二份。
+         * `dropAt` 已经把「后面」改写成下一行的「前面」，这里读的是改写后的同一份。
          */
-        return !br.dropRefused(id, rowOf(e)?.dataset.blockId ?? null, zoneAt(e))
+        const at = dropAt(e)
+        return !br.dropRefused(id, at.targetId, at.zone)
       },
-      targetId: (e) => rowOf(e)?.dataset.blockId ?? null,
-      hint: (_id, e) => {
-        const zone = zoneAt(e)
-        return isRefDrag() ? zoneRefHint(zone) : zoneHint(zone)
-      },
-      // 三区各有各的高亮线：由编辑器自己画（模块不认识 CSS 类名）
+      targetId: (e) => dropAt(e).targetId,
+      hint: (_id, e) => dropHint(dropAt(e).place, isRefDrag()),
+      // 高亮线由编辑器自己画（模块不认识 CSS 类名）；重定向到下一行时线画在那一行上
       mark: (_id, e) => {
-        const el = rowOf(e)
-        if (el) br.showDropTarget(el, zoneAt(e))
+        const at = dropAt(e)
+        const el = at.targetId ? br.rowEl(at.targetId) : null
+        if (el) br.showDropTarget(el, at.zone)
         else br.showDropTarget(null, null)
       },
       unmark: () => br.clearDropTarget(),
-      onDrop: (draggedId, targetId, e) => {
-        const zone = zoneAt(e)
+      onDrop: (draggedId, _targetId, e) => {
+        const at = dropAt(e)
         /**
-         * 三区**原样**交给编辑器：悬停时说「移进这一行（作为子块）」的落点，松手就必须
+         * 落点**原样**交给编辑器：悬停时说「移进这一行（作为子块）」的落点，松手就必须
          * 真的成为它的子块。曾经把「目标是叶子」的 inside 静默折成 after —— 提示说移进、
          * 结果只是挪到旁边，看起来像「拖了没反应」（目标本来就在它上面时完全没变化）。
          *
          * ⚠️ 只有**类型声明不许有子块**的目标（分割线／露面）没有「里面」这一区：
-         *    它在 `zoneAt` 里就折算成 after（提示与高亮一起折），不在这里偷偷改。
+         *    它在 `resolveDropPlace` 里就折算成 after（提示与高亮一起折），不在这里偷偷改。
          */
         br.dropDrag(
           draggedId,
-          targetId,
-          zone,
+          at.targetId,
+          at.zone,
           // 读**最后一次悬停**刷新下来的那一份：提示说的什么，落手就做什么
           isRefDrag(),
         )

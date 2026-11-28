@@ -8,7 +8,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BLOCK_MIME, clearDragBlock, currentDraggedId, draggedBlockId, hasBlockPayload, isBlockId, setDragBlock } from '../src/view/dnd.ts'
+import { BLOCK_MIME, clearDragBlock, currentDraggedId, draggedBlockId, hasBlockPayload, isBlockId, resolveDropPlace, setDragBlock } from '../src/view/dnd.ts'
 
 const ID = '0123456789abcdef0123456789abcdef'
 
@@ -65,4 +65,51 @@ test('isBlockId：32 位十六进制（块 id 的形状，不查库）', () => {
   assert.equal(isBlockId(`${ID}0`), false)
   assert.equal(isBlockId(''), false)
   assert.equal(isBlockId(null), false)
+})
+
+test('落点语义：同层与父→首子合并成「下一行前面」，一条提示一个落点', () => {
+  // 同层兄弟：下一行 depth 相同 ⇒ 改写成 before next
+  assert.deepEqual(
+    resolveDropPlace({ zone: 'after', depth: 1, prev: null, next: { depth: 1 }, acceptsChildren: true }),
+    { zone: 'before', place: 'between', useNext: true },
+  )
+  // 父→首子：下一行更深一层 ⇒ 同一格，也改写；不再出「上一行后面」那条假线
+  assert.deepEqual(
+    resolveDropPlace({ zone: 'after', depth: 1, prev: null, next: { depth: 2 }, acceptsChildren: true }),
+    { zone: 'before', place: 'between', useNext: true },
+  )
+  // 正常的「下一行前面」：上一行不比它深 ⇒ 单格
+  assert.deepEqual(
+    resolveDropPlace({ zone: 'before', depth: 1, prev: { depth: 1 }, next: null, acceptsChildren: true }),
+    { zone: 'before', place: 'between', useNext: false },
+  )
+})
+
+test('落点语义：降层保留两侧，提示按「层」说而不是按「前/后」', () => {
+  // 上一行更深 ⇒ 上一行底边是深层这一侧
+  assert.deepEqual(
+    resolveDropPlace({ zone: 'after', depth: 2, prev: null, next: { depth: 1 }, acceptsChildren: true }),
+    { zone: 'after', place: 'levelUp', useNext: false },
+  )
+  // 下一行更浅 ⇒ 下一行顶边是浅层这一侧
+  assert.deepEqual(
+    resolveDropPlace({ zone: 'before', depth: 1, prev: { depth: 2 }, next: null, acceptsChildren: true }),
+    { zone: 'before', place: 'levelDown', useNext: false },
+  )
+})
+
+test('落点语义：inside / 末尾 / 不许有子块的目标', () => {
+  assert.deepEqual(
+    resolveDropPlace({ zone: 'inside', depth: 1, prev: null, next: null, acceptsChildren: true }),
+    { zone: 'inside', place: 'inside', useNext: false },
+  )
+  assert.deepEqual(
+    resolveDropPlace({ zone: 'after', depth: 1, prev: null, next: null, acceptsChildren: true }),
+    { zone: 'after', place: 'end', useNext: false },
+  )
+  // 分割线／露面：中间没有「里面」这一区 ⇒ 折算成 after，再按同层规则重定向
+  assert.deepEqual(
+    resolveDropPlace({ zone: 'inside', depth: 1, prev: null, next: { depth: 1 }, acceptsChildren: false }),
+    { zone: 'before', place: 'between', useNext: true },
+  )
 })

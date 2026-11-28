@@ -378,6 +378,57 @@ export function zoneHint(zone: 'before' | 'after' | 'inside'): string {
   return t('ui.dnd.moveInto')
 }
 
+/** 落点在用户语言里是哪一种（提示文案按它分派，不再只说「前/后」） */
+export type DropPlace = 'between' | 'levelUp' | 'levelDown' | 'inside' | 'end'
+
+/**
+ * **把「行的上/下四分之一」翻译成真正的落点语义**。
+ *
+ * 视觉缝隙不等于一个落点：
+ *   · 同层兄弟之间、父→首子之间：缝隙只有一个位置 ⇒ `between`（「移到此处」）；
+ *     「上一行后面」与「下一行前面」在这里是同一格，前者在父行上还会落到整棵子树之后（假线）。
+ *   · 上一行比下一行深（降层）：缝隙里有两个位置（留在深层 / 升到浅层）⇒ 两条提示按层说，
+ *     不能合并——它们不是重复。
+ *   · 行中间：`inside`（作为子块）。
+ *   · 没有下一行：`end`（末尾）。
+ *
+ * 纯函数：只回答「落在哪一层 / 要不要把 targetId 换成下一行」，不碰 DOM、不查 id。
+ */
+export function resolveDropPlace(o: {
+  zone: 'before' | 'after' | 'inside'
+  depth: number
+  prev: { depth: number } | null
+  next: { depth: number } | null
+  acceptsChildren: boolean
+}): { zone: 'before' | 'after' | 'inside'; place: DropPlace; useNext: boolean } {
+  const zone = o.zone === 'inside' && !o.acceptsChildren ? 'after' : o.zone
+  if (zone === 'inside') return { zone, place: 'inside', useNext: false }
+  if (zone === 'before') {
+    // 上一行更深 ⇒ 这是降层的浅侧（「和下一行同层」）；否则缝隙只有一个位置
+    return { zone, place: o.prev && o.prev.depth > o.depth ? 'levelDown' : 'between', useNext: false }
+  }
+  // after：同层或子行 ⇒ 缝隙就是「下一行前面」；更深（降层）才保留深层这一侧
+  if (o.next && o.next.depth >= o.depth) return { zone: 'before', place: 'between', useNext: true }
+  if (o.next) return { zone: 'after', place: 'levelUp', useNext: false }
+  return { zone: 'after', place: 'end', useNext: false }
+}
+
+/** 落点提示（移动 / ⌥ 引用两种动作各一套，按 `DropPlace` 分派）。 */
+export function dropHint(place: DropPlace, asRef = false): string {
+  if (asRef) {
+    if (place === 'between') return t('ui.dnd.refHere')
+    if (place === 'levelUp') return t('ui.dnd.refLevelUp')
+    if (place === 'levelDown') return t('ui.dnd.refLevelDown')
+    if (place === 'end') return t('ui.dnd.refEnd')
+    return t('ui.dnd.refInto')
+  }
+  if (place === 'between') return t('ui.dnd.moveHere')
+  if (place === 'levelUp') return t('ui.dnd.levelUp')
+  if (place === 'levelDown') return t('ui.dnd.levelDown')
+  if (place === 'end') return t('ui.dnd.moveEnd')
+  return t('ui.dnd.moveInto')
+}
+
 /**
  * 同一个三区、**引用式**拖拽的提示。
  *
