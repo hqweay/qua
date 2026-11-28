@@ -32,7 +32,7 @@
  * ⚠️ 本文件零 DOM、零持久化：它只读森林，所以能直接单测。
  */
 import { walkForest } from '../model/walk.ts'
-import type { Block } from '../model/model.ts'
+import { isPropDefBlock, type Block } from '../model/model.ts'
 import { canWriteText } from '../model/types.ts'
 import { systemPropViolation } from '../props/system-props.ts'
 import type { Op, ForestLookup } from './types.ts'
@@ -118,9 +118,13 @@ export function validate(forest: readonly Block[], ops: readonly Op[], lookup?: 
           /**
            * **收端没有来源信息**：一条正文 op 到不了结构写路径（写侧 `canWriteText` 已经挡住），
            * 能到达这里的查询块正文 op 只能是「直接改名」⇒ 按直接编辑放行。
-           * 其余受保护块（日记／字段定义／只读类型）照旧拒绝。
+           * 其余受保护块（日记／只读类型）照旧拒绝；字段定义改名有专用路径，见下。
            */
-          if (pre && !canWriteText(pre)) {
+          /**
+           * 字段定义的整行改名由 `tx.renameDef` 发（写侧唯一路径）：正文就是名字，
+           * 收端按整行改名放行；普通打字/粘贴仍被 `canWriteText` 挡在写侧。
+           */
+          if (pre && !canWriteText(pre) && !isPropDefBlock(pre)) {
             out.push({ index: i, blockId: op.id, reason: 'content is protected (journal/prop-def/query/readonly text)' })
           }
         }

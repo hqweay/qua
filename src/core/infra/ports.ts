@@ -465,6 +465,8 @@ export interface App {
     /** text 格式轴的一等入口（新建时就定格式，不用建完再进配置）；不在允许集 ⇒ 忽略 */
     format?: string,
   ): string
+  /** 字段定义改名：名字＝定义块正文，值按 id 存 ⇒ 零值迁移 */
+  renamePropDef(defId: string, label: string): boolean
   /**
    * 把已有定义挂到块上：`own` ＝ 这一块自己的值槽，`declared` ＝ 声明给成员。
    *

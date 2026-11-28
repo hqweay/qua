@@ -42,6 +42,12 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     const format = S(a.format)
     return app.createPropDef(blockId, label, kind, target, mode, format || undefined) !== ''
   },
+  'core.props/rename-def': (a, app) => {
+    const defId = S(a.defId)
+    const label = S(a.label)
+    if (!defId || !label) return false
+    return app.renamePropDef(defId, label)
+  },
   'core.props/add-field': (a, app) => {
     const blockId = S(a.blockId)
     const propId = S(a.propId)

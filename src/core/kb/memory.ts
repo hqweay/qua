@@ -18,7 +18,7 @@
  */
 import { backrefBlocks, backrefsOf, type BackrefBlock, type BackrefSource } from '../relations/backrefs.ts'
 import type { RelationEdge } from '../relations/relations.ts'
-import { aliasesOf, DELETED_AT_PROP, isDeleted, type Block } from '../model/model.ts'
+import { aliasesOf, DELETED_AT_PROP, isDeleted, isPropDefBlock, writeBlockContent, type Block } from '../model/model.ts'
 import { findInForest } from '../model/tree.ts'
 import { walkForest } from '../model/walk.ts'
 import { findTagByName, tagsOf as tagsOfBlock } from '../identity/tags.ts'
@@ -40,7 +40,7 @@ import { applyOps, cellsOf, diffTouched, type BeforeBlock, type Placement, type 
 import { captureOf } from './scoped.ts'
 import type { UndoCapture } from './scoped.ts'
 import type { AliasState, KbClient, Op, PathEntry, Tx, TxOpts, TxResult } from './types.ts'
-import type { Anno } from '../model/runs.ts'
+import { textRuns, type Anno } from '../model/runs.ts'
 
 /** 按含**被删块**的遍历找块（可见遍历看不见它们；恢复路径用） */
 function findIncludingDeleted(forest: readonly Block[], id: string): Block | undefined {
@@ -555,6 +555,15 @@ export class MemoryKb implements KbClient {
         if (b.created !== before.cells.created) {
           throw new Error(`kb: patch("${id}") changed created — it is immutable`)
         }
+      },
+
+      renameDef(id, label) {
+        const b = require(id)
+        if (!isPropDefBlock(b)) throw new Error(`kb: renameDef("${id}") — not a property definition`)
+        const t = touch(b)
+        t.renameDef = true
+        writeBlockContent(b, textRuns(label))
+        b.modified = Date.now()
       },
 
       insert(block, parentId, index) {

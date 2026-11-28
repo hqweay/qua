@@ -36904,6 +36904,110 @@ await check('T387 表格：选项面板勾显示栏，列与格实时出现（�
   return '表格显示栏：选项面板勾选 ⇒ 表头/格实时更新（增量修补先对列签名）'
 })
 
+/* ---------------------------------------------------------------- T388 */
+
+await check('T388 平表 P1：表头建列／列头改名／行把手拖动／方向键浏览', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const id = await pageByTitle(page, '写作示范')
+  await page.waitForTimeout(300)
+  await page.evaluate(
+    (pid) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: pid }, kind: 'table' }),
+    id,
+  )
+  await page.waitForTimeout(400)
+  const viewId = await page.evaluate((pid) => window.__qua.__editor.store.find(pid)?.props?._activeView ?? '', id)
+  assert(viewId !== '', '前置：应建出表格视图')
+
+  // ① 表头「＋」建列：名字浮层 → 定义 ＋ 显示白名单，表头当场出现
+  await page.locator('.tv-add-col').first().click()
+  await page.waitForSelector('[data-name-prompt]', { timeout: 4000 })
+  await page.locator('[data-name-prompt]').fill('负责人探针')
+  await page.locator('.popover button[type="submit"]').first().click()
+  await page.waitForTimeout(500)
+  const made = await page.evaluate((pid) => {
+    const def = window.__qua.propDefs().find((d) => d.label === '负责人探针')
+    const block = window.__qua.__editor.store.find(pid)
+    const view = (block?.props?._views ?? []).find((v) => v.id === block?.props?._activeView)
+    return {
+      id: def?.id ?? '',
+      head: def ? Boolean(document.querySelector(`.tv-head [data-col="${def.id}"]`)) : false,
+      shown: Boolean(view?.displayProps?.includes(def?.id ?? '')),
+    }
+  }, id)
+  assert(made.id !== '' && made.head && made.shown, `表头＋建列：${JSON.stringify(made)}`)
+
+  // ② 列头改名：定义正文改了，表头文案跟着动，列键不动
+  await page.locator(`.tv-head [data-col="${made.id}"] .tv-rename`).click()
+  await page.waitForSelector('[data-name-prompt]', { timeout: 4000 })
+  const prefilled = await page.locator('[data-name-prompt]').inputValue()
+  assert(prefilled === '负责人探针', `改名浮层预填当前列名：${prefilled}`)
+  await page.locator('[data-name-prompt]').fill('主人探针')
+  await page.locator('.popover button[type="submit"]').first().click()
+  await page.waitForTimeout(500)
+  const renamed = await page.evaluate((propId) => ({
+    label: window.__qua.propDefs().find((d) => d.id === propId)?.label ?? '',
+    head: document.querySelector(`.tv-head [data-col="${propId}"]`)?.textContent ?? '',
+  }), made.id)
+  assert(renamed.label === '主人探针' && renamed.head.includes('主人探针'), `列头改名：${JSON.stringify(renamed)}`)
+
+  // ③ 方向键浏览：焦点只挪格，不打开编辑器
+  const nextCol = await page.evaluate(() => [...document.querySelectorAll('.tv-head [data-col]')][1]?.dataset.col ?? '')
+  await page.evaluate(() => document.querySelector('.tv-row .tv-cell[data-col="title"]')?.focus())
+  await page.keyboard.press('ArrowRight')
+  await page.waitForTimeout(150)
+  const browsed = await page.evaluate(() => ({
+    col: document.activeElement?.dataset?.col ?? '',
+    row: [...document.querySelectorAll('.tv-row')].findIndex((r) => r.contains(document.activeElement)),
+    editors: document.querySelectorAll('.inline-editor').length,
+  }))
+  assert(
+    nextCol !== '' && browsed.col === nextCol && browsed.row === 0 && browsed.editors === 0,
+    `方向键浏览：${JSON.stringify({ nextCol, browsed })}`,
+  )
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(150)
+  const down = await page.evaluate(() =>
+    [...document.querySelectorAll('.tv-row')].findIndex((r) => r.contains(document.activeElement)),
+  )
+  assert(down === 1, `↓ 下移一行：${down}`)
+
+  // ④ 行把手拖动：children 顺序跟着换；有显示排序时把手收起
+  const order = () =>
+    page.evaluate((pid) => ({
+      dom: [...document.querySelectorAll('.tv-row')].map((r) => r.dataset.blockId ?? ''),
+      kids: (window.__qua.__editor.store.find(pid)?.children ?? [])
+        .filter((b) => !b.props?._deletedAt)
+        .map((b) => b.id),
+    }), id)
+  const before = await order()
+  assert(before.dom.length >= 2, '前置：至少两行可拖')
+  const grip = await page.locator('.tv-row .tv-grip').first().boundingBox()
+  const target = await page.locator('.tv-row').nth(1).boundingBox()
+  assert(grip && target, '前置：行把手与目标行可见')
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height - 2, { steps: 10 })
+  await page.mouse.up()
+  await page.waitForTimeout(500)
+  const after = await order()
+  assert(
+    after.dom[0] === before.dom[1] && after.kids[0] === before.kids[1],
+    `拖第一行到第二行后面：${JSON.stringify({ before, after })}`,
+  )
+
+  await page.locator('.tv-head [data-col="title"]').click()
+  await page.waitForTimeout(400)
+  const locked = await page.evaluate(() => ({
+    locked: document.querySelector('.tv')?.dataset.rowDrag,
+    grips: document.querySelectorAll('.tv-grip:not([hidden])').length,
+  }))
+  assert(locked.locked === '0' && locked.grips === 0, `有显示排序时禁拖：${JSON.stringify(locked)}`)
+
+  await ctx.close()
+  return '建列/改名/方向键浏览/行把手拖动；排序态禁拖'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

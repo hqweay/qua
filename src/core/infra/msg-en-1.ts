@@ -67,6 +67,7 @@ export const EN1 = {
   'cmd.props.set-value': 'Set property value',
   'cmd.props.clear-value': 'Clear property value',
   'cmd.props.create-def': 'New property',
+  'cmd.props.rename-def': 'Rename property',
   'cmd.props.add-field': 'Add block property',
   'cmd.props.undeclare': 'Remove tag property declaration',
   'cmd.props.add-choice': 'Add choice',

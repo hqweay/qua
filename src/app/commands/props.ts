@@ -103,6 +103,7 @@ export function propsCommands(
   App,
   | 'setPropValue'
   | 'clearPropValue'
+  | 'renamePropDef'
   | 'createPropDef'
   | 'addProp'
   | 'undeclareProp'
@@ -369,6 +370,17 @@ export function propsCommands(
       }
       if (blockId && existing) addProp(blockId, propId, target)
       return propId
+    },
+
+    /**
+     * 字段定义改名：名字就是定义块的正文（唯一的显示名），值与查询都按 id 走 ⇒ 零值迁移。
+     */
+    renamePropDef: (defId, label) => {
+      const name = label.trim()
+      const def = d.kb.propDefs().find((x) => x.id === defId)
+      if (!def || name === '' || propLabel(def) === name) return false
+      d.run((tx) => tx.renameDef(defId, name))
+      return true
     },
 
     addProp,

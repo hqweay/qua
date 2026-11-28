@@ -72,6 +72,8 @@ export interface TouchedBlock {
   before: BeforeBlock | null
   beforePlacement?: Placement
   afterPlacement?: Placement
+  /** `tx.renameDef` 专用：字段定义的正文就是名字，允许整组替换这一条命名路径 */
+  renameDef?: boolean
 }
 
 export function cellsOf(b: Block): BlockCells {
@@ -214,7 +216,7 @@ export function newBlockOps(block: Block, placement: Placement): Op[] {
 }
 
 /** 已有块：位置（若动） ＋ 存在（若变） ＋ created/content/modified ＋ 属性 ＋ annos */
-export function existingBlockOps(old: BlockCells, block: Block, placement?: Placement): Op[] {
+export function existingBlockOps(old: BlockCells, block: Block, placement?: Placement, renameDef = false): Op[] {
   const out: Op[] = []
   if (placement) out.push(positionOp(block, placement))
 
@@ -241,7 +243,7 @@ export function existingBlockOps(old: BlockCells, block: Block, placement?: Plac
      * 新块不走这里（`newBlockOps`——`mkBlock` 造出来的块还没有身份）。
      *
      */
-    if (!canWriteText({ ...block, props: old.props })) {
+    if (!renameDef && !canWriteText({ ...block, props: old.props })) {
       throw new Error(`kb: block "${block.id}": content is protected (journal/prop-def/query/readonly text)`)
     }
     out.push({
@@ -370,7 +372,7 @@ export function diffTouched(touched: Iterable<TouchedBlock>): Op[] {
       t.beforePlacement !== undefined &&
       t.afterPlacement !== undefined &&
       (t.beforePlacement.parent !== t.afterPlacement.parent || t.beforePlacement.prev !== t.afterPlacement.prev)
-    ops.push(...existingBlockOps(t.before.cells, t.block, moved ? t.afterPlacement : undefined))
+    ops.push(...existingBlockOps(t.before.cells, t.block, moved ? t.afterPlacement : undefined, t.renameDef === true))
   }
   return ops
 }

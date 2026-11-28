@@ -124,7 +124,7 @@ import { ViewTabs } from '../views/view-tabs.ts'
 import { ViewCalendar } from '../views/view-calendar.ts'
 import { ViewMindmap } from '../views/view-mindmap.ts'
 import { ViewListTable } from '../views/view-list-table.ts'
-import { ViewTable, type TablePasteRequest } from '../views/view-table.ts'
+import { ViewTable, type TableNamePrompt, type TablePasteRequest } from '../views/view-table.ts'
 import { ViewGrouped } from '../views/view-grouped.ts'
 
 /**
@@ -249,6 +249,10 @@ export interface ViewHostDeps {
   invoke: (name: string, args: Record<string, unknown>) => void
   /** 一批写合一步撤销：装配层给同一台编辑器的分组写入口 */
   batch: (fn: (ed: BlockEditor) => void) => void
+  /**
+   * **单行名字浮层**（表头建列／改名共用一台）：锚点是被点的按钮，确认后把名字交回这一层。
+   */
+  promptName?: (req: TableNamePrompt) => void
   /**
    * **打开「视图…」菜单**（下拉的落点）。
    *
@@ -2368,6 +2372,10 @@ export class ViewHost {
 
   /** 粘贴新建的列：这一屏的显示叠加，不写进视图配置（撤销后定义消失，列跟着消失） */
   private pastedProps: string[] = []
+  /** 只有能写这一组行的源才给列/行结构动作；查询命中与派生栏只是投影 */
+  private canWriteRows(): boolean {
+    return this.source.kind !== 'query' && this.deps.derived === undefined
+  }
   /** 表格的装配（同上：records 可换成某一组的；其余依赖与直连完全一致） */
   private buildTable(records: () => ViewRecord[], view: ViewConfig): ViewTable {
     return new ViewTable({
@@ -2407,6 +2415,11 @@ export class ViewHost {
       insertRow: () => this.deps.invoke('core.view/new-row', { owner: this.writeOwner }),
       canInsertRow: () => this.source.kind !== 'query' && this.deps.derived === undefined,
       pasteCells: (req) => this.pasteCells(req),
+      ...(this.deps.promptName ? { promptName: this.deps.promptName } : {}),
+      createColumn: this.canWriteRows() ? (label) => this.addColumn(label) : undefined,
+      renameColumn: this.canWriteRows() ? (key, label) => this.renameColumn(key, label) : undefined,
+      moveRow: this.canWriteRows() ? (rowId, position) => this.moveRow(rowId, position) : undefined,
+      canMoveRow: () => this.canWriteRows(),
       deleteRow: (rowId) => this.deps.invoke('core.view/delete-row', { rowId }),
       openBlock: (id, place) => this.deps.openBlock(id, place),
       convertMention: (blockId, spot) => this.convertMention(blockId, spot),
@@ -2500,6 +2513,37 @@ export class ViewHost {
       this.grouped?.render()
     }
     this.deps.onChange()
+  }
+
+  /** 表头「＋」：建定义 + 写显示白名单，一笔撤销（同名复用时不建新定义） */
+  private addColumn(label: string): void {
+    if (!this.canWriteRows()) return
+    const before = new Set(this.deps.kb.propDefs().map((d) => d.id))
+    this.deps.batch(() => {
+      this.deps.invoke('core.props/create-def', { blockId: this.writeOwner, label, kind: 'text', target: 'own' })
+      const def =
+        this.deps.kb.propDefs().find((d) => !before.has(d.id)) ??
+        this.deps.kb.propDefs().find((d) => propLabel(d) === label)
+      if (!def) return
+      const props = [...new Set([...this.displayKeys(), def.id])]
+      this.deps.invoke('core.view/set-display', { owner: this.writeOwner, viewId: this.view?.id ?? '', props })
+    })
+  }
+
+  private renameColumn(key: string, label: string): void {
+    if (!this.canWriteRows()) return
+    this.deps.invoke('core.props/rename-def', { defId: key, label })
+  }
+
+  private moveRow(rowId: string, position: number): void {
+    if (!this.canWriteRows()) return
+    this.deps.invoke('core.tree/move', { blockId: rowId, parentId: this.deps.host().id, position })
+  }
+
+  private displayKeys(): string[] {
+    return this.view?.displayProps
+      ? [...this.view.displayProps]
+      : defaultDisplayPropsFor(this.source, this.deps.kb, { hits: this.frozen?.hits ?? [] })
   }
 
   /** 类型与数据形状先就位，渲染器随后（卡片/日历/导图）；这里给一句实话而不是空屏 */

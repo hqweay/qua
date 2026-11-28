@@ -1225,6 +1225,26 @@ export function setupPanels(deps: PanelsDeps) {
           ed.endUndoGroup('other')
         }
       },
+      // 表头建列/改名：同一台单行名字浮层，贴着被点的按钮弹
+      promptName: ({ anchor, trigger, title, value, placeholder, submitText, cancelText, onSubmit }) =>
+        layers.openPopover(
+          (box) =>
+            renderNamePrompt(box, {
+              title,
+              value,
+              placeholder,
+              submitText,
+              cancelText,
+              onSubmit: (name) => {
+                layers.closePopover()
+                onSubmit(name)
+              },
+              onCancel: () => layers.closePopover(),
+            }),
+          anchor,
+          () => {},
+          trigger ? { el: trigger } : undefined,
+        ),
       // 视图切换是下拉：贴着按钮弹「视图…」菜单（行仍由装配层现画）
       openViewMenu: (owner, anchor, trigger) => app.openViewMenu(owner, anchor, trigger),
       openSlice: (owner, viewId, anchor) => app.openViewSlice(owner, viewId, anchor),

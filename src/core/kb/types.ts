@@ -189,6 +189,9 @@ export interface Tx {
   /** 单块 patch（迁移期覆盖现有的 `write(id, mutate)`）：只允许动正文与属性 */
   patch(id: string, fn: (b: Block) => void): void
 
+  /** 字段定义改名：正文就是名字，这是唯一允许绕过 `canWriteText` 的整行命名路径 */
+  renameDef(id: string, label: string): void
+
   /** 插入一棵子树（`block` 自带 children）；`index` 超出范围按末尾处理 */
   insert(block: Block, parentId: string | null, index: number): void
   /** 移动整棵子树（**自己不能移进自己的子树**） */

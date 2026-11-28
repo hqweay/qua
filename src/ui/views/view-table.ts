@@ -36,7 +36,7 @@ import {
 import { choiceCells, ChoiceLookupIndex, type ChoiceLookup, type FieldRow } from '../../core/props/props.ts'
 import { t } from '../../core/infra/msg.ts'
 import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
-import { bindCellKeys, type CellNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
+import { bindCellBrowseKeys, bindCellKeys, type CellNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { makeCellEditor } from '../block-ui/properties.ts'
 import { mentionDerivedOf, renderMentionField } from './mention-field.ts'
 import {
@@ -66,6 +66,18 @@ export interface TablePasteRequest {
   cols: readonly string[]
   matrix: readonly (readonly string[])[]
 }
+
+/** 表头建列／改名要的名字：浮层由装配层给，这一层只说要什么 */
+export interface TableNamePrompt {
+  anchor: DOMRect
+  trigger?: HTMLElement
+  title: string
+  value: string
+  placeholder: string
+  submitText: string
+  cancelText: string
+  onSubmit: (name: string) => void
+}
 export interface ViewTableDeps {
   store: BlockStore
   /** 容器块（活引用）：行是它的直接子块（查询源则由装配层给命中） */
@@ -92,6 +104,15 @@ export interface ViewTableDeps {
   /** 本次粘贴新建、尚未写进显示白名单的列（撤销后随定义消失） */
   extraCols?: () => readonly string[]
   deleteRow: (rowId: string) => void
+  /** 表头「＋」建列：建定义 ＋ 写显示白名单，一笔撤销；查询源／派生栏不给 */
+  createColumn?: (label: string) => void
+  /** 列头改名：改的是定义块的正文，值存 id ⇒ 零值迁移 */
+  renameColumn?: (key: string, label: string) => void
+  /** 名字浮层（建列／改名共用一台输入框） */
+  promptName?: (req: TableNamePrompt) => void
+  /** 行把手拖动：有显示排序时禁拖，查询源／派生栏不给 */
+  moveRow?: (rowId: string, position: number) => void
+  canMoveRow?: () => boolean
   openBlock: (blockId: string, place?: OpenAction) => void
   /** 提及栏片段行的「转成引用」（命中列有候选片段时用；省略 ⇒ 命中列只读） */
   convertMention?: (blockId: string, spot: { start: number; end: number }) => void
@@ -154,6 +175,8 @@ export class ViewTable {
   /** 表头排序状态的形状（点第三次取消，所以要记住当前是升还是降） */
   private sortSig = ''
   private footSig = ''
+  /** 正被拖的行：拖完这一下才写一次结构 op */
+  private draggingRow = ''
   /**
    * `select` 列的排序键：`propId → (choiceId → 兄弟顺序下标)`。
    *
@@ -249,14 +272,22 @@ export class ViewTable {
     window.setTimeout(() => this.focusCell(added.id, TITLE_COLUMN), 0)
   }
 
-  /** 焦点落到某一行某一格：标题格开就地编辑器，属性格直接聚焦控件 */
-  private focusCell(blockId: string, colKey: string): void {
+  /**
+   * 焦点落到某一行某一格。`browse` ＝ 方向键的浏览态（不打开编辑器），
+   * 缺省仍是提交后落点：标题格开就地编辑器，属性格直接聚焦控件。
+   */
+  private focusCell(blockId: string, colKey: string, browse = false): void {
     if (!this.rendered.has(blockId)) {
       this.scroll.scrollTop = this.scroll.scrollHeight
       this.renderWindow(true)
     }
     const cell = this.rendered.get(blockId)?.cells.get(colKey)
     if (!cell) return
+    cell.tabIndex = -1
+    if (browse) {
+      cell.focus()
+      return
+    }
     if (colKey === TITLE_COLUMN) {
       const inner = cell.querySelector<HTMLElement>('.tv-title-inner')
       if (inner) this.deps.cell.edit(blockId, inner, undefined, this.navFor(inner))
@@ -266,7 +297,6 @@ export class ViewTable {
     if (input) input.focus()
     else {
       // 只读列也要接得住焦点：它是 Tab 轴上的一格，也是粘贴的落点
-      cell.tabIndex = -1
       cell.focus()
     }
   }
@@ -287,6 +317,11 @@ export class ViewTable {
         const target = this.rows[row]
         const key = this.cols[col]?.key
         if (target && key) this.focusCell(target.block.id, key)
+      },
+      browse: (row, col) => {
+        const target = this.rows[row]
+        const key = this.cols[col]?.key
+        if (target && key) this.focusCell(target.block.id, key, true)
       },
       appendRow: () => {
         this.addRow()
@@ -385,6 +420,13 @@ export class ViewTable {
   /** 只按 blockId 修补动过的那几行（内容/属性变化走这条） */
   sync(ids?: readonly string[]): void {
     const view = this.deps.view()
+    // 列头文案是定义块正文的投影：改名只动块内容，列键没变 ⇒ 增量修补不会碰表头
+    const labels = propDisplayLabels(this.deps.store.blocks)
+    const labelSig = (m: ReadonlyMap<string, string>): string => JSON.stringify([...m.entries()].sort())
+    if (labelSig(labels) !== labelSig(this.propLabels)) {
+      this.propLabels = labels
+      this.buildHead()
+    }
     /**
      * **视图配置变了也可能带着 ids**：显示白名单写的是拥有者块，通知里的 id 就是它——
      * 不能因为「有 id 可修补」就跳过列检查。列/行高与上次不同 ⇒ 整表重排
@@ -440,7 +482,7 @@ export class ViewTable {
     // 300 行以上才让浏览器跳过屏幕外的行；窗口化那档不用它（DOM 里根本没有屏外的行）
     this.root.dataset.cv = !this.virtual && this.rows.length >= 300 ? '1' : '0'
     this.root.style.setProperty('--tv-row-h', CSS.px(this.rowH).toString())
-    this.root.style.setProperty('--tv-gutter-w', CSS.px(22).toString())
+    this.root.style.setProperty('--tv-gutter-w', CSS.px(36).toString())
     const widths = this.cols.map((c) => CSS.px(c.width))
     this.root.style.setProperty('--qv-cols', widths.join(' ') || CSS.px(240).toString())
   }
@@ -550,10 +592,15 @@ export class ViewTable {
         mark.textContent = dir === 'desc' ? '↓' : '↑'
         el.appendChild(mark)
       }
+      if (!title && this.deps.renameColumn && this.deps.promptName && this.deps.defs().some((d) => d.id === col.key)) {
+        el.appendChild(this.renameHandle(col))
+      }
       if (this.deps.setWidth) el.appendChild(this.resizeHandle(col))
       this.head.appendChild(el)
     }
-    this.head.appendChild(cell('tv-actions'))
+    const actions = cell('tv-actions')
+    if (this.deps.createColumn && this.deps.promptName) actions.appendChild(this.addColumnButton())
+    this.head.appendChild(actions)
     this.sortSig = this.sortSignature(this.deps.view())
   }
 
@@ -570,6 +617,21 @@ export class ViewTable {
       mark.textContent = dir === 'desc' ? '↓' : '↑'
       el.appendChild(mark)
     }
+    this.applyDragLock()
+  }
+
+  /** 有显示排序时行序不归我：把手收起来，免得拖完又被视图排序摆回去 */
+  private applyDragLock(): void {
+    const locked = !this.deps.canMoveRow?.() || (this.deps.view().sort?.length ?? 0) > 0
+    this.root.dataset.rowDrag = locked ? '0' : '1'
+    for (const els of this.rendered.values()) {
+      const grip = els.row.querySelector<HTMLElement>('.tv-grip')
+      if (grip) grip.hidden = locked
+    }
+  }
+
+  private clearDropMarks(): void {
+    for (const el of this.body.querySelectorAll<HTMLElement>('[data-drop]')) delete el.dataset.drop
   }
 
   /** 点表头：升 → 降 → 取消（第三次点击回到「原样」） */
@@ -606,6 +668,56 @@ export class ViewTable {
       window.addEventListener('pointerup', onUp)
     })
     return handle
+  }
+
+  /** 列头改名：名字是定义块自己的正文，不是排序键；独立按钮免得和点表头排序抢单击 */
+  private renameHandle(col: TableCol): HTMLElement {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'tv-rename'
+    btn.textContent = '✎'
+    btn.dataset.tip = t('ui.view.table.renameField')
+    btn.setAttribute('aria-label', t('ui.view.table.renameField'))
+    btn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      this.deps.promptName?.({
+        anchor: btn.getBoundingClientRect(),
+        trigger: btn,
+        title: t('ui.view.table.renameFieldTitle'),
+        value: this.labelOf(col.key),
+        placeholder: t('ui.view.table.fieldPlaceholder'),
+        submitText: t('ui.view.renameApply'),
+        cancelText: t('ui.view.renameCancel'),
+        onSubmit: (name) => this.deps.renameColumn?.(col.key, name),
+      })
+    })
+    return btn
+  }
+
+  /** 表头「＋」：建定义并把这一列写进显示白名单，名字走与改名同一台浮层 */
+  private addColumnButton(): HTMLElement {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'tv-add-col'
+    btn.textContent = '＋'
+    btn.dataset.tip = t('ui.view.table.addField')
+    btn.setAttribute('aria-label', t('ui.view.table.addField'))
+    btn.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      this.deps.promptName?.({
+        anchor: btn.getBoundingClientRect(),
+        trigger: btn,
+        title: t('ui.view.table.addFieldTitle'),
+        value: '',
+        placeholder: t('ui.view.table.fieldPlaceholder'),
+        submitText: t('ui.view.table.addFieldApply'),
+        cancelText: t('ui.view.table.addFieldCancel'),
+        onSubmit: (name) => this.deps.createColumn?.(name),
+      })
+    })
+    return btn
   }
 
   private labelOf(key: string): string {
@@ -659,6 +771,7 @@ export class ViewTable {
       this.body.appendChild(tail)
     }
     this.renderFoot()
+    this.applyDragLock()
   }
 
   private makeRow(r: ViewRecord): HTMLElement {
@@ -679,7 +792,49 @@ export class ViewTable {
       this.deps.openBlock(r.block.id, openActionOf(e))
     })
     gutter.appendChild(marker)
+    const grip = document.createElement('div')
+    grip.className = 'tv-grip'
+    grip.draggable = true
+    grip.dataset.tip = t('ui.view.table.dragRow')
+    grip.setAttribute('aria-label', t('ui.view.table.dragRow'))
+    grip.textContent = '⠿'
+    grip.addEventListener('dragstart', (e) => {
+      e.stopPropagation()
+      this.draggingRow = r.block.id
+      if (e.dataTransfer) {
+        e.dataTransfer.setData('text/plain', r.block.id)
+        e.dataTransfer.effectAllowed = 'move'
+      }
+    })
+    grip.addEventListener('dragend', () => {
+      this.draggingRow = ''
+      this.clearDropMarks()
+    })
+    grip.addEventListener('click', (e) => e.stopPropagation())
+    gutter.appendChild(grip)
     row.appendChild(gutter)
+    row.addEventListener('dragover', (e) => {
+      if (!this.draggingRow || this.root.dataset.rowDrag !== '1') return
+      e.preventDefault()
+      const rect = row.getBoundingClientRect()
+      this.clearDropMarks()
+      row.dataset.drop = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+    })
+    row.addEventListener('dragleave', () => {
+      if (row.dataset.drop) delete row.dataset.drop
+    })
+    row.addEventListener('drop', (e) => {
+      if (!this.draggingRow || this.root.dataset.rowDrag !== '1') return
+      e.preventDefault()
+      const place = row.dataset.drop ?? 'after'
+      const from = this.draggingRow
+      this.draggingRow = ''
+      this.clearDropMarks()
+      if (!from || from === r.block.id) return
+      const index = this.deps.host().children.findIndex((c) => c.id === r.block.id)
+      if (index < 0) return
+      this.deps.moveRow?.(from, index + (place === 'after' ? 1 : 0))
+    })
 
     const cells = new Map<string, HTMLElement>()
     for (const col of this.cols) {
@@ -688,6 +843,8 @@ export class ViewTable {
       cell.className = `tv-cell ${col.key === TITLE_COLUMN ? 'tv-title' : 'tv-prop ui-ellipsis'}`
       cell.dataset.col = col.key
       if (col.key !== TITLE_COLUMN) cell.dataset.prop = col.key
+      cell.tabIndex = -1
+      bindCellBrowseKeys(cell, this.navFor(cell))
       cell.appendChild(col.key === TITLE_COLUMN ? this.titleInner(r) : this.cellContent(r, col.key))
       if (col.key !== TITLE_COLUMN) {
         // 契约绑在**整格**（不只是 .tv-editor）：只读列也是 Tab 轴上的一格

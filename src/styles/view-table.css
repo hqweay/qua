@@ -246,7 +246,10 @@
   left: 0;
   z-index: var(--ui-z-sticky-cell);
   background: var(--ui-surface);
-  padding: 0 var(--ui-gap-2);
+  padding: 0 var(--ui-gap-1);
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 .tv-row:hover > .tv-gutter {
   background: var(--ui-surface-sunken);
@@ -280,6 +283,48 @@
 }
 .tv-marker:hover {
   background: var(--ui-text-tertiary);
+}
+.tv-grip {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+  line-height: 1;
+  cursor: grab;
+  user-select: none;
+}
+.tv-grip[hidden] {
+  display: none;
+}
+.tv-grip:active {
+  cursor: grabbing;
+}
+.tv-row[data-drop='before'] {
+  box-shadow: inset 0 2px 0 var(--ui-accent);
+}
+.tv-row[data-drop='after'] {
+  box-shadow: inset 0 -2px 0 var(--ui-accent);
+}
+.tv-cell:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
+}
+.tv-rename,
+.tv-add-col {
+  border: 0;
+  background: none;
+  padding: 0 var(--ui-gap-1);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+  opacity: var(--ui-quiet);
+}
+.tv-rename:hover,
+.tv-add-col:hover {
+  opacity: 1;
+  color: var(--ui-text);
+}
+.tv-rename {
+  margin-left: var(--ui-gap-1);
 }
 .tv-del {
   border: 0;

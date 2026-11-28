@@ -46,6 +46,8 @@ export interface CellNav {
   size(): { rows: number; cols: number }
   /** 提交之后把焦点落到指定格；末行由 `appendRow` 先建 */
   move(row: number, col: number): void
+  /** 方向键浏览：只把焦点移到那一格，不打开编辑器（与 `move` 的「提交后接着写」分开） */
+  browse(row: number, col: number): void
   /** 末尾建一行并聚焦其标题格；建不了返回 false */
   appendRow(): boolean
   /** 清掉当前格的值（属性格走 clear-value） */
@@ -114,6 +116,30 @@ export function bindCellKeys(root: HTMLElement, nav: CellNav, hooks: CellKeyHook
   }
   root.addEventListener('keydown', handler, true)
   return () => root.removeEventListener('keydown', handler, true)
+}
+
+/** 不可编辑的格子里，方向键只挪焦点；输入框／按钮里的方向键归控件自己 */
+export function bindCellBrowseKeys(root: HTMLElement, nav: CellNav): () => void {
+  const handler = (e: KeyboardEvent): void => {
+    if (e.isComposing) return
+    const target = e.target
+    if (isTextEntry(target) || target instanceof HTMLButtonElement || target instanceof HTMLSelectElement) return
+    const pos = nav.at()
+    if (!pos) return
+    const { rows, cols } = nav.size()
+    let { row, col } = pos
+    if (e.key === 'ArrowUp') row = Math.max(0, row - 1)
+    else if (e.key === 'ArrowDown') row = Math.min(rows - 1, row + 1)
+    else if (e.key === 'ArrowLeft') col = Math.max(0, col - 1)
+    else if (e.key === 'ArrowRight') col = Math.min(cols - 1, col + 1)
+    else return
+    if (row === pos.row && col === pos.col) return
+    e.preventDefault()
+    e.stopPropagation()
+    nav.browse(row, col)
+  }
+  root.addEventListener('keydown', handler)
+  return () => root.removeEventListener('keydown', handler)
 }
 
 /**
