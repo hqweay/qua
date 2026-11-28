@@ -1022,10 +1022,11 @@ export class ViewTable {
        * `×`、下拉）不算：那种焦点本来就随控件一起消失，而把它算进来会让
        * 「刚摘掉一项、格子还画着旧项」变成一次静默的无反应。
        *
-       * 资产格例外一半：值可能被**异步入库**或撤销从外部改掉，控件自己会
-       * 「值没变就不动」；这里原地同步、不重建，焦点照旧。
+       * 资产格例外：焦点在它的任何一件上（地址框／摘要／选文件）都原地同步、不重建。
+       * 粘贴回来时输入框收成摘要、摘要把焦点交给摘要按钮——下一次 ⌘V 还得落在这格；
+       * 重建会把那个按钮换掉，焦点掉到 body，第二次粘贴就进不来了。
        */
-      if (isTypingIn(cell)) {
+      if (isTypingIn(cell) || isAssetControlFocused(cell)) {
         syncAssetCell(cell, r.block.props?.[key])
         continue
       }
@@ -1039,6 +1040,12 @@ function isTypingIn(cell: HTMLElement): boolean {
   const el = document.activeElement
   if (!(el instanceof HTMLElement) || !cell.contains(el)) return false
   return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.isContentEditable
+}
+
+/** 焦点在资产控件的任何一件上（地址框／摘要／选文件）：这一格只能原地同步，不能重建 */
+function isAssetControlFocused(cell: HTMLElement): boolean {
+  const el = document.activeElement
+  return el instanceof HTMLElement && cell.contains(el) && el.closest('.prop-asset') !== null
 }
 
 /** 只认表形文本：TSV（有制表符）或带分隔行的 markdown 表；普通句子不抢粘贴 */

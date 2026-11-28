@@ -586,37 +586,48 @@ export function makeCellEditor(
     input.value = many ? '' : (refs[0] ?? '')
 
     /**
-     * **抽屉/面板里的单值默认只给人话摘要**，地址输入框退到「点摘要才出现」。
+     * **单值默认只给人话摘要**，地址输入框退到「点摘要才出现」。
      * 输入框仍在 DOM 里（隐藏）：写入、冒烟与键盘路径都还是同一份控件，
      * 只是默认不把 64 位 hash 当成这一格的脸。
      *
-     * ⚠️ **表格格不套摘要**：格子本身只有进入编辑态才挂出来（`surface: 'cell'`），
-     *    点格子就是为了改地址；再藏一层输入框会把「一次点击」变成两次。
-     *    读态的表格行/卡片画的是缩略图，不露地址。
+     * 表格格同样套摘要：控件在**读态也是挂着的**（不是只在进入编辑态才出现），
+     * 缩略图旁边再露一段截断的 hash 只是噪声；点摘要才展开地址，一次点击仍到编辑。
+     *
+     * 摘要对**空值**也建，只是藏起来：粘贴是异步入库，值回来时这一格还持着焦，
+     * 要能当场从「地址输入框」翻成「摘要」，而不是等下一次重建。
      */
-    const summary =
-      surface === 'cell' || many || refs[0] === undefined
-        ? null
-        : (() => {
-            const btn = document.createElement('button')
-            btn.type = 'button'
-            btn.className = 'prop-asset-summary ui-ellipsis ui-ellipsis-grow'
-            btn.dataset.assetSummary = '1'
-            btn.dataset.tip = t('ui.props.assetEditAddress')
-            btn.textContent = assetRefSummary(refs[0]!)
-            btn.addEventListener('click', (e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              showEditor()
-            })
-            return btn
-          })()
+    const summary = many
+      ? null
+      : (() => {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = 'prop-asset-summary ui-ellipsis ui-ellipsis-grow'
+          btn.dataset.assetSummary = '1'
+          btn.dataset.tip = t('ui.props.assetEditAddress')
+          btn.textContent = refs[0] === undefined ? '' : assetRefSummary(refs[0])
+          btn.addEventListener('click', (e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            showEditor()
+          })
+          return btn
+        })()
 
-    const showSummary = (): void => {
+    /**
+     * 显示摘要（有值时）或地址输入框（没值时）。
+     *
+     * `focusSummary` 只给「粘贴回来」这一条：输入框刚被自己藏起来，焦点若掉到
+     * body，下一次 ⌘V 就落不到这一格；把焦点交给摘要按钮，滚轮/再次粘贴都还在格内。
+     * 手填地址失焦那条不走它——用户已经点去别处，不能把焦点抢回来。
+     */
+    const showSummary = (focusSummary = false): void => {
       if (!summary) return
-      input.hidden = true
-      summary.hidden = false
+      const has = refs[0] !== undefined
       summary.textContent = assetRefSummary(refs[0] ?? '')
+      summary.hidden = !has
+      input.hidden = has
+      if (!has) input.value = ''
+      if (has && focusSummary) summary.focus()
     }
     const showEditor = (): void => {
       if (!summary) return
@@ -688,7 +699,7 @@ export function makeCellEditor(
      */
     const sameRefs = (a: readonly string[], b: readonly string[]): boolean =>
       a.length === b.length && a.every((x, i) => x === b[i])
-    const syncFromModel = (value: unknown): void => {
+    const syncFromModel = (value: unknown, focusSummary = false): void => {
       const next = assetRefsOf(value)
       // 值没变 ⇒ 不动控件：这条修补也会因同一块的**别的**属性变化被叫到，
       // 不能让一次无关通知清掉正在手填的地址
@@ -701,33 +712,36 @@ export function makeCellEditor(
         'link',
         'sm',
       )
-      if (!many) input.value = refs[0] ?? ''
-      if (summary) summary.textContent = assetRefSummary(refs[0] ?? '')
+      if (!many) {
+        input.value = refs[0] ?? ''
+        showSummary(focusSummary)
+      }
     }
     ASSET_CELL_SYNCS.set(box, syncFromModel)
 
-    const apply = (value: string | string[] | undefined): void => {
+    const apply = (value: string | string[] | undefined, opts?: { focusSummary?: boolean }): void => {
       /**
        * 空值＝合法清空；已知形状合法才更新本地。
        * 手填的坏地址交给写路径 toast —— 控件不能先假装它成了值。
        */
-      if (value === undefined || value === '' || assetRefsOf(value).length > 0) syncFromModel(value)
+      if (value === undefined || value === '' || assetRefsOf(value).length > 0) {
+        syncFromModel(value, opts?.focusSummary === true)
+      }
       send(value)
     }
 
     if (summary) {
-      input.hidden = true
+      summary.hidden = refs[0] === undefined
+      input.hidden = refs[0] !== undefined
       address.appendChild(summary)
     }
     input.addEventListener('change', () => {
       const next = input.value.trim()
       if (next === '') {
         if (!many) apply(undefined)
-        showSummary()
         return
       }
       apply(many ? [...refs, next] : next)
-      showSummary()
     })
     if (surface === 'panel') {
       input.addEventListener('keydown', (e) => {
@@ -768,7 +782,7 @@ export function makeCellEditor(
             const next = [...refs]
             for (const hash of hashes) if (!next.includes(hash)) next.push(hash)
             apply(next)
-          } else apply(hashes[0])
+          } else apply(hashes[0], { focusSummary: true })
         })
       })
     }
