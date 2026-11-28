@@ -36,7 +36,7 @@ import {
 import { choiceCells, ChoiceLookupIndex, type ChoiceLookup, type FieldRow } from '../../core/props/props.ts'
 import { t } from '../../core/infra/msg.ts'
 import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
-import type { SurfaceEditor } from '../block-ui/surface-editor.ts'
+import { bindCellKeys, type CellNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { makeCellEditor } from '../block-ui/properties.ts'
 import { mentionDerivedOf, renderMentionField } from './mention-field.ts'
 import {
@@ -58,6 +58,14 @@ import {
   sortValueOf,
 } from '../../core/views/view.ts'
 
+
+/** 一次表格粘贴的载荷：落点、当前列键、首行表头＋数据行 */
+export interface TablePasteRequest {
+  row: number
+  col: number
+  cols: readonly string[]
+  matrix: readonly (readonly string[])[]
+}
 export interface ViewTableDeps {
   store: BlockStore
   /** 容器块（活引用）：行是它的直接子块（查询源则由装配层给命中） */
@@ -77,6 +85,12 @@ export interface ViewTableDeps {
   /** 列宽拖完的一次写（布局元数据 `table.widths`）；省略 ＝ 不给拖（派生栏没有可写配置） */
   setWidth?: (key: string, width: number | null) => void
   insertRow: () => void
+  /** 查询源／派生栏没有可写容器 ⇒ 不给表尾＋行 */
+  canInsertRow?: () => boolean
+  /** 一批写、一条撤销：建列／建行／写值都归装配层 */
+  pasteCells?: (req: TablePasteRequest) => void
+  /** 本次粘贴新建、尚未写进显示白名单的列（撤销后随定义消失） */
+  extraCols?: () => readonly string[]
   deleteRow: (rowId: string) => void
   openBlock: (blockId: string, place?: OpenAction) => void
   /** 提及栏片段行的「转成引用」（命中列有候选片段时用；省略 ⇒ 命中列只读） */
@@ -124,6 +138,7 @@ export class ViewTable {
   private readonly scroll: HTMLElement
   private readonly head: HTMLElement
   private readonly body: HTMLElement
+  private readonly foot: HTMLElement
   private readonly deps: ViewTableDeps
   /** 当前列（标题列恒在第一位；其余按显示白名单／计算缺省） */
   private cols: TableCol[] = []
@@ -138,6 +153,7 @@ export class ViewTable {
   private winTo = -1
   /** 表头排序状态的形状（点第三次取消，所以要记住当前是升还是降） */
   private sortSig = ''
+  private footSig = ''
   /**
    * `select` 列的排序键：`propId → (choiceId → 兄弟顺序下标)`。
    *
@@ -166,43 +182,37 @@ export class ViewTable {
     this.head.className = 'tv-head'
     this.body = document.createElement('div')
     this.body.className = 'tv-rows'
-    this.scroll.append(this.head, this.body)
+    this.foot = document.createElement('div')
+    this.foot.className = 'tv-foot'
+    this.scroll.append(this.head, this.body, this.foot)
     this.root.appendChild(this.scroll)
     /**
-     * **单元格里的 Enter / Esc 不许冒到命令层**。
-     *
-     * 表格嵌在 `#editor` 里 ⇒ `editorTextFocus` 为真 ⇒ 不拦的话 Enter 会命中「拆块」命令，
-     * 把**根块**拆成两段（用户看到的是「改个数字，页面被拆了」）；而 Esc 也没有退路。
-     * 所以在这里拦：Enter ＝ 提交并失焦，Esc ＝ 还原成模型里的值再失焦。
+     * 表格粘贴只接管**表形文本**（TSV／带分隔行的 markdown 表）：普通句子照常交给
+     * 输入框或块编辑器。建列／建行／写值在装配层一批完成，一次 ⌘Z 整体回退。
      */
     this.root.addEventListener(
-      'keydown',
-      (e) => {
+      'paste',
+      (e: ClipboardEvent) => {
         const el = e.target
-        if (!(el instanceof HTMLElement) || !el.closest('.tv-editor')) return
-        if (e.key !== 'Enter' && e.key !== 'Escape') return
+        if (!(el instanceof HTMLElement)) return
+        const cell = el.closest<HTMLElement>('.tv-cell[data-col]')
+        if (!cell || !cell.closest('.tv-row')) return
+        const text = e.clipboardData?.getData('text/plain') ?? ''
+        const matrix = gridTextOf(text)
+        if (!matrix) return
         e.preventDefault()
         e.stopPropagation()
-        if (e.key === 'Escape') {
-          this.revertCell(el)
-          el.blur()
-          return
+        const pos = this.navFor(cell).at()
+        if (pos) {
+          this.deps.pasteCells?.({ row: pos.row, col: pos.col, cols: this.cols.map((c) => c.key), matrix })
         }
-        /**
-         * **Enter ＝ 提交**：显式派一次 `change` 再失焦。
-         *
-         * 只靠「失焦时浏览器自己发 change」是不够的——那条路只在**真按键改过值**时才走；
-         * 而「改完按 Enter」是用户最常走的那一下，它必须在两条路上都成立。
-         * （值没变时这次提交产出 0 条 op，所以多派一次是安全的。）
-         */
-        el.dispatchEvent(new Event('change', { bubbles: true }))
-        el.blur()
       },
       true,
     )
   }
 
   dispose(): void {
+    this.foot.remove()
     this.scroll.removeEventListener('scroll', this.onScroll)
     this.root.remove()
   }
@@ -226,6 +236,92 @@ export class ViewTable {
     } else if (el instanceof HTMLSelectElement) {
       el.value = text
     }
+  }
+
+  /** 表尾/空表的 ＋ 行：走既有命令，新行落点并聚焦标题格 */
+  private addRow(): void {
+    this.deps.cell.commit()
+    const before = new Set(liveChildren(this.deps.host()).map((b) => b.id))
+    this.deps.insertRow()
+    const added = liveChildren(this.deps.host()).find((b) => !before.has(b.id))
+    if (!added) return
+    // 命令的 store 通知同步重排过表；焦点等这一帧 DOM 就位再落
+    window.setTimeout(() => this.focusCell(added.id, TITLE_COLUMN), 0)
+  }
+
+  /** 焦点落到某一行某一格：标题格开就地编辑器，属性格直接聚焦控件 */
+  private focusCell(blockId: string, colKey: string): void {
+    if (!this.rendered.has(blockId)) {
+      this.scroll.scrollTop = this.scroll.scrollHeight
+      this.renderWindow(true)
+    }
+    const cell = this.rendered.get(blockId)?.cells.get(colKey)
+    if (!cell) return
+    if (colKey === TITLE_COLUMN) {
+      const inner = cell.querySelector<HTMLElement>('.tv-title-inner')
+      if (inner) this.deps.cell.edit(blockId, inner, undefined, this.navFor(inner))
+      return
+    }
+    const input = cell.querySelector<HTMLElement>('.prop-input, select, textarea, [contenteditable="true"]')
+    if (input) input.focus()
+    else {
+      // 只读列也要接得住焦点：它是 Tab 轴上的一格，也是粘贴的落点
+      cell.tabIndex = -1
+      cell.focus()
+    }
+  }
+
+  /** 一份几何喂两态：坐标在按键那一刻现算（属性格绑监听时还没挂进行） */
+  private navFor(el: HTMLElement): CellNav {
+    const rowIdOf = (): string => el.closest<HTMLElement>('.tv-row')?.dataset.blockId ?? ''
+    const colKeyOf = (): string => el.closest<HTMLElement>('.tv-cell[data-col]')?.dataset.col ?? ''
+    const at = (): { row: number; col: number } | null => {
+      const row = this.rows.findIndex((r) => r.block.id === rowIdOf())
+      const col = this.cols.findIndex((c) => c.key === colKeyOf())
+      return row < 0 || col < 0 ? null : { row, col }
+    }
+    return {
+      at,
+      size: () => ({ rows: this.rows.length, cols: this.cols.length }),
+      move: (row, col) => {
+        const target = this.rows[row]
+        const key = this.cols[col]?.key
+        if (target && key) this.focusCell(target.block.id, key)
+      },
+      appendRow: () => {
+        this.addRow()
+        return true
+      },
+      clear: () => {
+        const rowId = rowIdOf()
+        const colKey = colKeyOf()
+        if (colKey !== TITLE_COLUMN) this.deps.clearValue(rowId, colKey)
+      },
+    }
+  }
+
+  /** 表尾 ＋ 行：空表时连「怎么开始」一起给；标记只在形态变化时重建 */
+  private renderFoot(): void {
+    const canInsert = this.deps.canInsertRow?.() ?? true
+    const sig = `${this.rows.length === 0}|${canInsert}`
+    if (sig === this.footSig) return
+    this.footSig = sig
+    this.foot.replaceChildren()
+    this.foot.hidden = !canInsert && this.rows.length > 0
+    if (this.rows.length === 0) {
+      const hint = document.createElement('div')
+      hint.className = 'tv-empty'
+      hint.textContent = t(canInsert ? 'ui.view.emptyHint' : 'ui.view.emptyQuery')
+      this.foot.appendChild(hint)
+    }
+    if (!canInsert) return
+    const add = document.createElement('button')
+    add.type = 'button'
+    add.className = 'tv-add-row'
+    add.textContent = `＋ ${t('ui.view.newRow')}`
+    add.dataset.tip = t('ui.view.newRowTitle')
+    add.addEventListener('click', () => this.addRow())
+    this.foot.appendChild(add)
   }
 
   /** 整表渲染：列/行成员/窗口形态变了就重排；只有显示排序变了就就地搬节点成新序 */
@@ -360,7 +456,7 @@ export class ViewTable {
    */
   private colsOf(view: ViewConfig): TableCol[] {
     const widths = view.table?.widths ?? {}
-    const keys = view.displayProps ?? this.deps.defaults()
+    const keys = [...new Set([...(view.displayProps ?? this.deps.defaults()), ...(this.deps.extraCols?.() ?? [])])]
     return [
       { key: TITLE_COLUMN, width: widths[TITLE_COLUMN] ?? defaultWidthOf(TITLE_COLUMN) },
       ...keys.map((key) => ({ key, width: widths[key] ?? defaultWidthOf(key) })),
@@ -562,6 +658,7 @@ export class ViewTable {
       tail.style.height = CSS.px((total - to) * this.rowH).toString()
       this.body.appendChild(tail)
     }
+    this.renderFoot()
   }
 
   private makeRow(r: ViewRecord): HTMLElement {
@@ -592,6 +689,22 @@ export class ViewTable {
       cell.dataset.col = col.key
       if (col.key !== TITLE_COLUMN) cell.dataset.prop = col.key
       cell.appendChild(col.key === TITLE_COLUMN ? this.titleInner(r) : this.cellContent(r, col.key))
+      if (col.key !== TITLE_COLUMN) {
+        // 契约绑在**整格**（不只是 .tv-editor）：只读列也是 Tab 轴上的一格
+        bindCellKeys(cell, this.navFor(cell), {
+          commit: () => {
+            const active = document.activeElement
+            if (active instanceof HTMLElement && active !== cell && cell.contains(active)) {
+              active.dispatchEvent(new Event('change', { bubbles: true }))
+            }
+          },
+          revert: () => {
+            const active = document.activeElement
+            if (active instanceof HTMLElement && active !== cell) this.revertCell(active)
+          },
+          composing: () => false,
+        })
+      }
       cells.set(col.key, cell)
       row.appendChild(cell)
     }
@@ -624,7 +737,7 @@ export class ViewTable {
       // 引用/原子先导航：只认「点到的是谁」，不认「点在格子里」——否则点 `[[某页]]` 会进编辑
       const target = e.target as HTMLElement | null
       if (!target) return
-      this.deps.cell.handleClick(r.block.id, target, clickModsOf(e), { x: e.clientX, y: e.clientY }, box)
+      this.deps.cell.handleClick(r.block.id, target, clickModsOf(e), { x: e.clientX, y: e.clientY }, box, this.navFor(box))
     })
     return box
   }
@@ -763,6 +876,32 @@ function isTypingIn(cell: HTMLElement): boolean {
   const el = document.activeElement
   if (!(el instanceof HTMLElement) || !cell.contains(el)) return false
   return el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.isContentEditable
+}
+
+/** 只认表形文本：TSV（有制表符）或带分隔行的 markdown 表；普通句子不抢粘贴 */
+function gridTextOf(text: string): string[][] | null {
+  const lines = text.replace(/\r/g, '').split('\n').filter((l) => l.trim() !== '')
+  if (lines.length === 0) return null
+  let rows: string[][]
+  if (lines.every((l) => l.trim().startsWith('|'))) {
+    const cells = (l: string): string[] =>
+      l
+        .trim()
+        .replace(/^\|/, '')
+        .replace(/\|$/, '')
+        .split('|')
+        .map((s) => s.trim())
+    const head = cells(lines[0]!)
+    const second = lines.length > 1 ? cells(lines[1]!) : []
+    if (second.length !== head.length || !second.every((s) => /^:?-{2,}:?$/.test(s))) return null
+    rows = [head, ...lines.slice(2).map(cells)]
+  } else {
+    if (!lines[0]!.includes('\t')) return null
+    rows = lines.map((l) => l.split('\t'))
+  }
+  const width = Math.max(...rows.map((r) => r.length))
+  if (width < 2) return null
+  return rows.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? ''))
 }
 
 /** 一格属性需要的 `FieldRow`（派生不落库；与属性区同一份形状，只少来源与顺序） */

@@ -387,6 +387,35 @@
 .tv-tail {
   pointer-events: none;
 }
+
+/* 表尾 ＋ 行：ghost 按钮常显但压低；空表时上面一句实话说明为什么没有行 */
+.tv-foot {
+  min-width: min-content;
+  padding: var(--ui-gap-2) var(--ui-gap-4);
+  border-top: 1px solid var(--ui-border-subtle);
+}
+.tv-foot[hidden] {
+  display: none;
+}
+.tv-empty {
+  margin-bottom: var(--ui-gap-2);
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
+.tv-add-row {
+  border: 0;
+  background: none;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  font: inherit;
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+  opacity: var(--ui-quiet);
+  border-radius: var(--ui-radius-sm);
+}
+.tv-add-row:hover {
+  opacity: 1;
+  color: var(--ui-text);
+}
 .tv-unsupported {
   margin: var(--ui-gap-4) 0;
   font-size: var(--ui-fs-sm);

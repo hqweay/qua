@@ -46,8 +46,12 @@ import {
   journalDateLabel,
   isJournal,
   defaultDisplayPropsFor,
+  liveChildren,
+  propLabel,
   TAGS_COLUMN,
   CHILDREN_COLUMN,
+  TITLE_COLUMN,
+  writeBlockContent,
   PAGE_COLUMN,
   pageGroupsOf,
   mergeContextPlans,
@@ -97,6 +101,9 @@ import {
   type ViewSurface,
   type PropKind,
 } from '../../core/index.ts'
+import { textRuns } from '../../core/model/runs.ts'
+import { mkPropDef, declareOwnProp } from '../../core/props/props.ts'
+import { normalizeAlias } from '../../core/identity/address-key.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import { BlockEditor, type RowBodyOverrides, type Run } from '../../view/editor/editor.ts'
@@ -117,7 +124,7 @@ import { ViewTabs } from '../views/view-tabs.ts'
 import { ViewCalendar } from '../views/view-calendar.ts'
 import { ViewMindmap } from '../views/view-mindmap.ts'
 import { ViewListTable } from '../views/view-list-table.ts'
-import { ViewTable } from '../views/view-table.ts'
+import { ViewTable, type TablePasteRequest } from '../views/view-table.ts'
 import { ViewGrouped } from '../views/view-grouped.ts'
 
 /**
@@ -240,6 +247,8 @@ export interface ViewHostDeps {
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
   /** 命令面（切视图、排序、增删行、写一格的属性都走它：撤销/落盘只有一条路） */
   invoke: (name: string, args: Record<string, unknown>) => void
+  /** 一批写合一步撤销：装配层给同一台编辑器的分组写入口 */
+  batch: (fn: (ed: BlockEditor) => void) => void
   /**
    * **打开「视图…」菜单**（下拉的落点）。
    *
@@ -793,6 +802,10 @@ export class ViewHost {
     // ⚠️ 只点亮 stale，不重排列表（「不自动重算」）。
     // 拿不到「动过哪些块」就先不点亮：宁可少提示，也不要因为刷新顺带的重渲染误报。
     this.offStale = deps.store.subscribe((source, ids, structural) => {
+      // 粘贴叠加的列跟着定义走：撤销摘掉定义后，这一屏的列也当场消失
+      if (this.pastedProps.length > 0) {
+        this.pastedProps = this.pastedProps.filter((id) => deps.kb.propDefs().some((d) => d.id === id))
+      }
       /**
        * **自己的编辑器发起的编辑**：正文行已经局部重画，这里不再整片重排。
        *
@@ -2353,6 +2366,8 @@ export class ViewHost {
     this.table.render()
   }
 
+  /** 粘贴新建的列：这一屏的显示叠加，不写进视图配置（撤销后定义消失，列跟着消失） */
+  private pastedProps: string[] = []
   /** 表格的装配（同上：records 可换成某一组的；其余依赖与直连完全一致） */
   private buildTable(records: () => ViewRecord[], view: ViewConfig): ViewTable {
     return new ViewTable({
@@ -2366,6 +2381,7 @@ export class ViewHost {
         defaultDisplayPropsFor(this.source, this.deps.kb, {
           hits: this.frozen?.hits ?? [],
         }),
+      extraCols: () => this.pastedProps,
       setValue: (blockId, propId, value) => this.deps.invoke('core.props/set-value', { blockId, propId, value }),
       clearValue: (blockId, propId) => this.deps.invoke('core.props/clear-value', { blockId, propId }),
       // 列宽是布局元数据（`table.widths`）：拖完一次写、一条撤销；派生栏没有可写配置 ⇒ 不给拖
@@ -2389,6 +2405,8 @@ export class ViewHost {
         })
       },
       insertRow: () => this.deps.invoke('core.view/new-row', { owner: this.writeOwner }),
+      canInsertRow: () => this.source.kind !== 'query' && this.deps.derived === undefined,
+      pasteCells: (req) => this.pasteCells(req),
       deleteRow: (rowId) => this.deps.invoke('core.view/delete-row', { rowId }),
       openBlock: (id, place) => this.deps.openBlock(id, place),
       convertMention: (blockId, spot) => this.convertMention(blockId, spot),
@@ -2398,6 +2416,90 @@ export class ViewHost {
       refLabel: this.deps.refLabel,
       ...(this.deps.tagName ? { tagName: this.deps.tagName } : {}),
     })
+  }
+
+  /**
+   * 粘贴 TSV/markdown 表：一次按键 = **一笔事务、一条撤销**。
+   * 首行给列名；缺列按名字建定义（同名复用），缺行建行；标题列写正文，其余写属性值。
+   * 新列挂在这一批的第一行 ⇒ 没有显示白名单时缺省列会自己跟上。
+   */
+  private pasteCells(req: TablePasteRequest): void {
+    if (req.matrix.length < 2) return
+    const header = req.matrix[0]!
+    const data = req.matrix.slice(1)
+    const props = [...req.cols.slice(1)]
+    const defs = this.deps.kb.propDefs()
+    const defIds = new Set(defs.map((d) => d.id))
+    // 查询源／派生栏的命中不是「这里能长出块」的容器：只改已有行，不建行列
+    const containerId = this.deps.derived || this.source.kind === 'query' ? '' : this.source.blockId
+    const container = containerId ? this.deps.store.find(containerId) : undefined
+    const existing = container ? liveChildren(container) : []
+    const added: Block[] = []
+    while (container && existing.length + added.length < req.row + data.length) added.push(mkBlock(''))
+    const rows = [...existing, ...added]
+    const first = rows[req.row]
+    const made: string[] = []
+    let created = false
+
+    this.deps.batch((ed) => {
+      ed.write((tx) => {
+        const apply = (b: Block, values: readonly string[]): void => {
+          for (let j = 0; j < values.length; j++) {
+            const target = req.col + j
+            const value = values[j]!
+            if (req.cols[target] === TITLE_COLUMN) {
+              if (value !== '') writeBlockContent(b, textRuns(value))
+            } else {
+              const propId = props[target - 1]
+              // 派生列（路径／标签／时间…）不是属性槽，写进去只会产出零 op
+              if (propId && defIds.has(propId)) setValue(b, propId, value)
+            }
+          }
+        }
+        // 缺列：按首行名字建定义；新块不能在同一笔 tx 里 patch ⇒ 先把定义建好
+        for (let j = 0; j < header.length; j++) {
+          const target = req.col + j
+          if (req.cols[target] === TITLE_COLUMN) continue
+          while (props.length < target - 1) props.push('')
+          if (props[target - 1]) continue
+          const label = header[j]!.trim()
+          if (label === '') continue
+          const same = defs.find(
+            (d) => normalizeAlias(propLabel(d)) === normalizeAlias(label) && propKindOf(d) === 'text',
+          )
+          if (same) {
+            props[target - 1] = same.id
+            continue
+          }
+          const def = mkPropDef(label)
+          tx.insert(def, null, this.deps.store.blocks.length)
+          props[target - 1] = def.id
+          made.push(def.id)
+          defIds.add(def.id)
+          created = true
+          if (first) {
+            if (added.includes(first)) declareOwnProp(first, def.id)
+            else tx.patch(first.id, (b) => void declareOwnProp(b, def.id))
+          }
+        }
+        for (let i = 0; i < data.length; i++) {
+          const row = rows[req.row + i]
+          if (!row) break
+          if (added.includes(row)) apply(row, data[i]!)
+          else tx.patch(row.id, (b) => apply(b, data[i]!))
+        }
+        if (container) {
+          const at = container.children.length
+          added.forEach((row, i) => tx.insert(row, container.id, at + i))
+        }
+      })
+    })
+    if (created) {
+      this.pastedProps.push(...made)
+      this.table?.render()
+      this.grouped?.render()
+    }
+    this.deps.onChange()
   }
 
   /** 类型与数据形状先就位，渲染器随后（卡片/日历/导图）；这里给一句实话而不是空屏 */

@@ -36,6 +36,87 @@ export interface AtomHit {
 export type CellClickMods = ClickMods
 
 /**
+ * 网格给格子的几何与落点：只回答「当前格在哪、有多大、下一格去哪、怎么清值」。
+ * 卡片不提供——那里没有行列，键盘仍归编辑器自己（现状不变）。
+ */
+export interface CellNav {
+  /** 当前格的行列（0 起；标题列是 0）；格子已经不在表里就返回 null */
+  at(): { row: number; col: number } | null
+  /** 这一屏的行列数（列含标题列） */
+  size(): { rows: number; cols: number }
+  /** 提交之后把焦点落到指定格；末行由 `appendRow` 先建 */
+  move(row: number, col: number): void
+  /** 末尾建一行并聚焦其标题格；建不了返回 false */
+  appendRow(): boolean
+  /** 清掉当前格的值（属性格走 clear-value） */
+  clear(): void
+}
+
+/** 一份键盘契约喂两态：表格标题岛与属性格共用，别在格子层各写一套 */
+export interface CellKeyHooks {
+  commit(): void
+  revert(): void
+  composing(): boolean
+}
+
+/** 文本控件保留原生退格逐字删；只有没有逐字删除语义的控件才接管为「清格」 */
+function isTextEntry(target: EventTarget | null): boolean {
+  if (target instanceof HTMLInputElement) {
+    return !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color'].includes(target.type)
+  }
+  return target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable)
+}
+
+/**
+ * 格内键盘契约（capture ＋ stopPropagation：按键表挂在 document 上，不拦就会拆根块）。
+ * ↵ 提交并下移、⇧↵ 换行、Tab/⇧Tab 横移（行末跨行、末格建行）、Esc 还原、Backspace/Delete 清格。
+ */
+export function bindCellKeys(root: HTMLElement, nav: CellNav, hooks: CellKeyHooks): () => void {
+  const handler = (e: KeyboardEvent): void => {
+    // 组合期是输入法的选词那一下，任何一格都不许把中间态提交出去
+    if (e.isComposing || hooks.composing()) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      hooks.revert()
+      return
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      if (e.key === 'Enter' && e.shiftKey) return
+      const pos = nav.at()
+      if (!pos) return
+      e.preventDefault()
+      e.stopPropagation()
+      hooks.commit()
+      const { rows, cols } = nav.size()
+      if (e.key === 'Enter') {
+        if (pos.row + 1 < rows) nav.move(pos.row + 1, pos.col)
+        else nav.appendRow()
+        return
+      }
+      const next = e.shiftKey ? pos.col - 1 : pos.col + 1
+      if (!e.shiftKey && next >= cols) {
+        if (pos.row + 1 < rows) nav.move(pos.row + 1, 0)
+        else nav.appendRow()
+      } else if (e.shiftKey && next < 0) {
+        nav.move(pos.row > 0 ? pos.row - 1 : 0, pos.row > 0 ? cols - 1 : 0)
+      } else {
+        nav.move(pos.row, next)
+      }
+      return
+    }
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      if (isTextEntry(e.target)) return
+      e.preventDefault()
+      e.stopPropagation()
+      nav.clear()
+    }
+  }
+  root.addEventListener('keydown', handler, true)
+  return () => root.removeEventListener('keydown', handler, true)
+}
+
+/**
  * 一次子树编辑结束交回的**视图状态快照**（两张折表）。
  *
  * 卡片把读态与编辑态当同一个视图：读态按它画，进编辑原样交给岛，退出再收回来。
@@ -93,6 +174,8 @@ export class SurfaceEditor {
     /** 打开那一刻的样子：Esc 取消要写回它（只对 `cell` 成立） */
     content: readonly unknown[]
     modified: number
+    /** 网格键盘契约的监听（`close` 时收掉，别让旧岛抢下一格的按键） */
+    unbindKeys?: () => void
   } | null = null
 
   constructor(deps: SurfaceEditorDeps) {
@@ -141,6 +224,7 @@ export class SurfaceEditor {
     mods: CellClickMods,
     point?: { x: number; y: number },
     slot?: HTMLElement | null,
+    nav?: CellNav,
   ): void {
     const hit = routeCellClick(target)
     if (hit.kind === 'ref') {
@@ -152,7 +236,7 @@ export class SurfaceEditor {
       return
     }
     if (!slot) return
-    this.edit(blockId, slot, point)
+    this.edit(blockId, slot, point, nav)
   }
 
   /**
@@ -197,7 +281,7 @@ export class SurfaceEditor {
    * 打开＝把投影换成编辑器（同一个盒子、同一个位置），关掉＝把编辑器摘掉、
    * 由调用方重画投影。编辑器会自己 `focus`。
    */
-  edit(blockId: string, slot: HTMLElement, point?: { x: number; y: number }): void {
+  edit(blockId: string, slot: HTMLElement, point?: { x: number; y: number }, nav?: CellNav): void {
     if (this.cur?.blockId === blockId && this.cur.slot === slot && slot.isConnected) return
     this.commit()
     const block = this.deps.store.find(blockId)
@@ -234,7 +318,7 @@ export class SurfaceEditor {
     slot.dataset.editing = '1'
     const row = slot.closest<HTMLElement>('.tv-row')
     if (row) row.dataset.editing = '1'
-    this.bindKeys(island.root, ed, blockId, 'cell')
+    this.bindKeys(island.root, ed, blockId, 'cell', nav)
     /**
      * **焦点必须落到里层的可编辑宿主上**：只调 `placeCaret` 不会搬焦点，
      * 键盘事件仍打在原来那个编辑器上（实测：浮层开着，字母进了正文那一行）。
@@ -351,6 +435,7 @@ export class SurfaceEditor {
   dispose(): void {
     const cur = this.cur
     if (!cur) return
+    cur.unbindKeys?.()
     this.cur = null
     cur.island.dispose()
     cur.island.root.remove()
@@ -363,10 +448,21 @@ export class SurfaceEditor {
    *    不拦的话 Enter 会命中「拆块」命令——在格子里拆出一块**看不见**的块。
    *    ⚠️ 但子树里的 Esc 不能抢代码岛的那一档：焦点在 CM6 里时让编辑器自己收。
    */
-  private bindKeys(root: HTMLElement, ed: BlockEditor, blockId: string, mode: 'cell' | 'subtree'): void {
+  private bindKeys(root: HTMLElement, ed: BlockEditor, blockId: string, mode: 'cell' | 'subtree', nav?: CellNav): void {
+    if (mode === 'cell' && nav) {
+      this.cur?.unbindKeys?.()
+      const unbind = bindCellKeys(root, nav, {
+        commit: () => this.commit(),
+        revert: () => this.cancel(),
+        composing: () => ed.probe.isComposing,
+      })
+      if (this.cur) this.cur.unbindKeys = unbind
+      else unbind()
+    }
     root.addEventListener(
       'keydown',
       (e) => {
+        if (mode === 'cell' && nav) return
         if (e.key === 'Escape') {
           if (mode === 'subtree' && (e.target as HTMLElement | null)?.closest?.('.cm-editor')) return
           e.preventDefault()
@@ -401,6 +497,7 @@ export class SurfaceEditor {
   private close(): void {
     const cur = this.cur
     if (!cur) return
+    cur.unbindKeys?.()
     this.cur = null
     // 折态是这一张卡的视图状态：岛要拆了，先把两张表取出来交给调用方
     const tree = cur.island.ed?.doc.folded

@@ -1215,6 +1215,16 @@ export function setupPanels(deps: PanelsDeps) {
         deps.wireEditor(editor, change, 'query', false, opts?.source?.() ?? edOfMount(hostId)),
       toast: (text, kind) => app.toast(text, kind),
       invoke: (name, args) => void deps.getRegistry().invoke(name, args, 'queryview'),
+      /** 表粘贴等一批写：同一台编辑器开组、走它的 write 捕获，⌘Z 一步回 */
+      batch: (fn) => {
+        const ed = opts?.source?.() ?? edOfMount(hostId) ?? deps.getEd()
+        ed.beginUndoGroup()
+        try {
+          fn(ed)
+        } finally {
+          ed.endUndoGroup('other')
+        }
+      },
       // 视图切换是下拉：贴着按钮弹「视图…」菜单（行仍由装配层现画）
       openViewMenu: (owner, anchor, trigger) => app.openViewMenu(owner, anchor, trigger),
       openSlice: (owner, viewId, anchor) => app.openViewSlice(owner, viewId, anchor),

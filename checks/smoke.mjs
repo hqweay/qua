@@ -16142,8 +16142,19 @@ await check('T152 标题列＝块本身：点文字就地进单块编辑器；En
 
   await page.keyboard.press('Enter')
   await page.waitForTimeout(250)
-  const committed = await page.evaluate(() => ({ overlay: Boolean(document.querySelector('.inline-editor')), activeTag: document.activeElement?.tagName }))
-  assert(!committed.overlay, `Enter 提交后浮层应关掉：${JSON.stringify(committed)}`)
+  /** ↵ 提交并下移：关掉的是这一行的岛，下一行立刻开台新的（末行才建行） */
+  const committed = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('.tv-row')]
+    const box = document.querySelector('.inline-editor')
+    return {
+      editing: document.querySelector('.tv-row[data-editing="1"]')?.dataset.blockId ?? '',
+      next: rows[1]?.dataset.blockId ?? '',
+      editors: document.querySelectorAll('.inline-editor').length,
+      focusInside: Boolean(box?.contains(document.activeElement)),
+    }
+  })
+  assert(committed.editing === committed.next && committed.next !== '', `Enter 提交并下移一格：${JSON.stringify(committed)}`)
+  assert(committed.editors === 1 && committed.focusInside, `下移后焦点落在下一格：${JSON.stringify(committed)}`)
   const afterCommit = await rowText()
   assert(afterCommit.text.includes('Q'), '提交后内容留在模型里')
   assert(afterCommit.modified > first.modified, `提交是一次改动边界（修改时间要动）：${first.modified} → ${afterCommit.modified}`)
