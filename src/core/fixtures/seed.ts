@@ -31,6 +31,8 @@ import {
   ACTIVE_VIEW_PROP,
   appendEdge,
   ALIASES_PROP,
+  ASSET_PROP,
+  ASSET_TYPE,
   builtinCalloutTypes,
   CHILD_PROPS_PROP,
   CODE_TEXT_PROP,
@@ -71,6 +73,7 @@ import { DEFAULT_DOCK, type DockPrefs } from '../storage/prefs.ts'
 import type { DockEntry } from '../views/dock.ts'
 import { forest, longParagraph, LONG_EN, mkJournal, mkPage, resolveRefs, resolveSeedTags, SEED_AT } from './build.ts'
 import type { SeedBlock } from './inline.ts'
+import { SEED_ASSET_HASH } from './assets.ts'
 import { SEED_EN, SEED_EN_LONG_PARAGRAPH } from './seed-en.ts'
 
 /* ------------------------------------------------------- 种子文案的 locale 分派 */
@@ -337,6 +340,15 @@ export function seedWorkspace(): Workspace {
     },
     { text: '这一页引用了 [[欢迎使用相]]——那一页右槽的「反链」里，来源就是这一页。' },
     { text: '一行里混着引用与图片也能继续打字：[[欢迎使用相]] ![[写作-第二张.png]]' },
+    /**
+     * **图片块**：行是说明、身体是那张图（资产就是种子里那一份字节）。
+     * 示范页里放一行，让这种身体在演示库与冒烟里都有样本——
+     * 没有样本的身体种类，「折叠入口漏接」这类错测不出来（实测踩过一次）。
+     */
+    {
+      text: '图片块：行是说明、身体是图；行头那颗箭头能把它折起来。',
+      props: { _type: ASSET_TYPE, [ASSET_PROP]: SEED_ASSET_HASH },
+    },
     { text: s('降级样本 · 超长块：') + (getLocale() === 'en' ? SEED_EN_LONG_PARAGRAPH : longParagraph()) },
     { text: s('降级样本 · 全英文长行（不该溢出容器）：') + LONG_EN },
     // 归属是**块级**的一格：正文里不出现 `#写作`，chip 仍在行尾——删字不摘标签

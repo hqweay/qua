@@ -886,12 +886,23 @@ export function makeBlockEl(
    * 有身体的行可折（折的是身体这一格），没有回调的表面构造上不画。
    */
   const inlineBody = Boolean(opts.viewBody || opts.automationBody || opts.defBody) && rowHasInlineViewBody(r)
-  const embedBodyFoldable = Boolean(opts.embedBody) && embedKind === 'view'
-  /** 代码块的身体（CM6）只在真的接了这个表面时可折；收起态由题注行顶替 */
-  const codeBodyFoldable = Boolean(opts.codeBody) && blockTypeOf(b) === CODE_TYPE
-  /** 图片块的身体同理：图能在这一屏画出来，折叠位才有意义 */
-  const assetBodyFoldable = Boolean(opts.assetBody) && blockTypeOf(b) === ASSET_TYPE
-  const foldable = r.hasChildren || inlineBody || embedBodyFoldable || codeBodyFoldable || assetBodyFoldable
+  /**
+   * **这一块的身体在这一屏归谁画**（种类 × 表面接线）——一个判据，三个读者
+   * （整片折叠准入、导轨段、行头那颗按钮）。
+   *
+   * `BODY_MOUNT` 把种类映到 opts 上的回调键：有没有那个回调，就是「这一屏接没接它」。
+   * 从前这里是**三张手抄的清单**（`foldable`／`bodyRow`／`wantBodyFold` 各列一遍），
+   * 加图片块时三张全漏了它 —— 症状与 367 记过的那次同型：身体画出来了，
+   * 却没有折叠入口（那边是按钮画了按不动）。源清单只有 `bodyKindOf` 一份，
+   * 「接没接」只有这一份派生，别再列第三张。
+   *
+   * 露面的两种身体共用一台宿主回调，但只有**投影**是一块可折的面板：
+   * 镜像的身体是源那棵子树（折它在岛内源行），给它折叠位＝屏幕上没有可藏的下一层。
+   */
+  const bodyKind = bodyKindOf(b)
+  const bodyFoldable =
+    bodyKind !== null && Boolean(opts[BODY_MOUNT[bodyKind]]) && (bodyKind !== 'embed' || embedKind === 'view')
+  const foldable = r.hasChildren || bodyFoldable
   /**
    * gutter 上那个**关闭态开关**：只认 `_use: 'closure'` 的字段（＋合法 `_check`）。
    *
@@ -1195,7 +1206,7 @@ export function makeBlockEl(
    * ⚠️ 纵向范围由 CSS 定（`top: 块标中心 ＋ gap`、`bottom: 0`），不在这里算像素：
    *    `1lh` 与 `--ui-bullet-size` 是 token，DOM 层不该知道它们的数值。
    */
-  const bodyRow = !r.hasChildren && (inlineBody || embedBodyFoldable || codeBodyFoldable)
+  const bodyRow = !r.hasChildren && bodyFoldable
   if ((r.hasChildren || bodyRow) && (!folded || bodyRow)) {
     const self = document.createElement('span')
     self.className = 'rail-self'
@@ -1593,7 +1604,7 @@ export function makeBlockEl(
    * ⚠️ **代码块走 `embedBodyEl` 那一支**（它的身体也是 `.blk-code-host`），
    *    但它的 `.tx` 是**可见的标题行**，所以按钮照画。
    */
-  const wantBodyFold = Boolean(opts.bodyAction) && (inlineBody || codeBodyFoldable || embedBodyFoldable)
+  const wantBodyFold = Boolean(opts.bodyAction) && bodyFoldable
   /**
    * 这一行的 `.tx` 撑不撑得住靠右的按钮：露面行的 `.tx` 是 `display:none`，
    * 其余（含代码块）都是可见的正文／标题行。判据按「`.tx` 可见」，
