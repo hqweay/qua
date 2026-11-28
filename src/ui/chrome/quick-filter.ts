@@ -14,6 +14,7 @@
  * 重画就是再调一次 `renderQuickFilter`，没有第二份渲染路径。
  */
 import { t, type MsgId } from '../../core/infra/msg.ts'
+import { renderIcon } from '../../view/icons.ts'
 import { quickFilterActive, quickFilterCandidates, type QuickFilterAtom, type QuickFilterState, type QuickFilterRow } from '../../core/index.ts'
 
 export interface QuickFilterDeps {
@@ -77,7 +78,9 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     if (pages.length === 0 && tags.length === 0) {
       const p = document.createElement('p')
       p.className = 'quick-filter-empty'
-      p.textContent = t(deps.emptyText ?? 'ui.filter.empty')
+      p.dataset.tip = t(deps.emptyText ?? 'ui.filter.empty')
+      p.setAttribute('aria-label', t(deps.emptyText ?? 'ui.filter.empty'))
+      renderIcon(p, 'lucide:filter-x', 'filter-x', 'sm')
       lists.appendChild(p)
       return
     }
@@ -93,7 +96,8 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     g.className = `quick-filter-group ${cls}`
     const h = document.createElement('span')
     h.className = 'quick-filter-group-title'
-    h.textContent = t(title)
+    renderIcon(h, cls.includes('pages') ? 'lucide:file' : 'lucide:tag', 'tag', 'sm')
+    h.append(document.createTextNode(t(title)))
     g.appendChild(h)
     for (const c of items) {
       g.appendChild(
@@ -116,7 +120,8 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     clear.type = 'button'
     clear.className = 'quick-filter-clear'
     clear.dataset.filterClear = '1'
-    clear.textContent = t('ui.filter.clear')
+    renderIcon(clear, 'lucide:x', 'x', 'sm')
+    clear.append(document.createTextNode(t('ui.filter.clear')))
     clear.addEventListener('click', (e) => {
       e.stopPropagation()
       deps.onClear?.()
@@ -132,7 +137,9 @@ function filterCol(col: 'include' | 'remove', title: MsgId, atoms: readonly Quic
   el.dataset.col = col
   const h = document.createElement('span')
   h.className = 'quick-filter-col-title'
-  h.textContent = t(title)
+  h.dataset.col = col
+  renderIcon(h, col === 'include' ? 'lucide:plus' : 'lucide:minus', col === 'include' ? 'plus' : 'minus', 'sm')
+  h.append(document.createTextNode(t(title)))
   el.appendChild(h)
   const gestures =
     col === 'include'

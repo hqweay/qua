@@ -7,12 +7,25 @@
  * 这里只管编辑交互；空草稿也照常应用（＝不排序，调用方自己决定怎么清）。
  */
 import { t } from '../../core/infra/msg.ts'
+import { renderIcon } from '../../view/icons.ts'
 import type { SortKey } from '../../core/index.ts'
 
 /** 一行候选：排序键 ＋ 显示名 */
 export interface SortRowField {
   id: string
   label: string
+}
+
+/** 图标按钮：可见只有图标，名字在 tip / aria-label 里 */
+function iconButton(icon: string, label: string, disabled: boolean, onClick: () => void): HTMLButtonElement {
+  const b = document.createElement('button')
+  b.type = 'button'
+  b.dataset.tip = label
+  b.setAttribute('aria-label', label)
+  b.disabled = disabled
+  renderIcon(b, icon, 'circle-help', 'sm')
+  b.addEventListener('click', onClick)
+  return b
 }
 
 export function paintSortRows(
@@ -60,26 +73,24 @@ export function paintSortRows(
     }
     const ops = document.createElement('span')
     ops.className = 'qsp-ops'
-    for (const [label, disabled, act] of [
-      ['↑', i === 0, (): void => {
+    const actions = [
+      ['lucide:arrow-up', t('ui.props.choice.moveUp'), i === 0, (): void => {
         ;[draft[i - 1], draft[i]] = [draft[i]!, draft[i - 1]!]
       }],
-      ['↓', i === draft.length - 1, (): void => {
+      ['lucide:arrow-down', t('ui.props.choice.moveDown'), i === draft.length - 1, (): void => {
         ;[draft[i + 1], draft[i]] = [draft[i]!, draft[i + 1]!]
       }],
-      ['×', false, (): void => {
+      ['lucide:x', t('ui.view.opt.sortRemove'), false, (): void => {
         draft.splice(i, 1)
       }],
-    ] as const) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.textContent = label
-      b.disabled = disabled
-      b.addEventListener('click', () => {
-        act()
-        repaint()
-      })
-      ops.append(b)
+    ] as const
+    for (const [icon, label, disabled, act] of actions) {
+      ops.append(
+        iconButton(icon, label, disabled, () => {
+          act()
+          repaint()
+        }),
+      )
     }
     row.append(col, dir, ops)
     body.append(row)
@@ -108,7 +119,9 @@ export function paintSortRows(
   const applyBtn = document.createElement('button')
   applyBtn.type = 'button'
   applyBtn.className = 'qsp-apply ui-btn'
-  applyBtn.textContent = t('ui.query.builder.apply')
+  applyBtn.dataset.tip = t('ui.view.opt.sortApply')
+  applyBtn.setAttribute('aria-label', t('ui.view.opt.sortApply'))
+  renderIcon(applyBtn, 'lucide:check', 'check', 'sm')
   applyBtn.addEventListener('click', () => apply(draft))
   body.append(applyBtn)
 }

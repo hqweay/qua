@@ -489,13 +489,30 @@ select.qt-value {
   font-weight: 600;
   color: var(--ui-text-secondary);
 }
+.vopt-title-ico {
+  display: flex;
+  color: var(--ui-text-tertiary);
+}
+.vopt .vopt-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.vopt-field-ico {
+  display: flex;
+  flex: 0 0 auto;
+  color: var(--ui-text-tertiary);
+  cursor: help;
+}
+.vopt-field {
+  flex: 1;
+  min-width: 0;
+}
 .vopt-body {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-2);
-}
-.vopt-note {
-  color: var(--ui-text-tertiary);
 }
 /* 分段按钮（跟随默认／编辑默认／自定义／看法切换）：容器只管排布；
    按钮挂 `.ui-btn` 原语——几何/悬停/选中态都归它，切换类按钮亮起来的样子只有一种 */

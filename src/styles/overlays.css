@@ -1053,8 +1053,17 @@
 }
 .quick-filter-col-title,
 .quick-filter-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
+}
+.quick-filter-col-title[data-col='include'] .ico {
+  color: var(--ui-accent);
+}
+.quick-filter-col-title[data-col='remove'] .ico {
+  color: var(--ui-warn);
 }
 .quick-filter-chip {
   display: inline-flex;
@@ -1092,9 +1101,12 @@
   gap: var(--ui-gap-1);
 }
 .quick-filter-empty {
+  display: flex;
+  align-items: center;
   margin: 0;
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
+  cursor: help;
 }
 /* 候选多了要能找：词只筛候选，不筛已选那两列（被搜索藏掉就会「有条件却看不见」） */
 .quick-filter-search {
@@ -1113,7 +1125,10 @@
 }
 /* 清除筛选：一颗退回到「没有条件」，不必逐颗摘 */
 .quick-filter-clear {
+  display: inline-flex;
+  align-items: center;
   align-self: flex-start;
+  gap: var(--ui-gap-1);
   background: none;
   border: 0;
   padding: 0;

@@ -36673,6 +36673,22 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
    */
   await page.locator('.queryview-options').first().click()
   await page.waitForSelector('.queryview-optionspanel .vopt-props', { timeout: 4000 })
+  const chrome = await page.evaluate(() => {
+    const panel = document.querySelector('.queryview-optionspanel')
+    return {
+      notes: panel?.querySelectorAll('.vopt-note').length ?? -1,
+      infos: panel?.querySelectorAll('.vopt-title .ui-info').length ?? -1,
+      colIcons: panel?.querySelectorAll('.quick-filter-col-title .ico').length ?? -1,
+      iconOnly: [...(panel?.querySelectorAll('.vopt-seg .ui-btn') ?? [])].filter((b) => (b.textContent ?? '').trim() === '').length,
+      applyText: panel?.querySelector('.qsp-apply')?.textContent?.trim() ?? '',
+      applyLabel: panel?.querySelector('.qsp-apply')?.getAttribute('aria-label') ?? '',
+    }
+  })
+  assert(chrome.notes === 0, `选项面板不再摆说明段落：${JSON.stringify(chrome)}`)
+  assert(chrome.infos > 0, `必要的解释收进段头 ⓘ：${JSON.stringify(chrome)}`)
+  assert(chrome.colIcons === 2, `包含/排除用图标＋颜色分列：${JSON.stringify(chrome)}`)
+  assert(chrome.iconOnly > 0, `卡片形式/封面来源是图标分段：${JSON.stringify(chrome)}`)
+  assert(chrome.applyText === '' && chrome.applyLabel !== '', `排序的提交是一颗图标按钮（话在 tip 里）：${JSON.stringify(chrome)}`)
   const propCheck = page.locator('.queryview-optionspanel .qcp-row', { hasText: '画廊属性探针' }).locator('input[type="checkbox"]')
   await propCheck.click()
   await page.waitForTimeout(500)

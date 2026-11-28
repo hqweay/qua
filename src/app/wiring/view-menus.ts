@@ -358,20 +358,8 @@ function openViewMenu(owner: ViewOwnerRef, dropdownAnchor?: DOMRect | null, trig
     })
   }
   /**
-   * **画廊不是新 kind**：同一张卡片看法换卡面。菜单仍要两个入口，因为「新建一张卡片」
-   * 与「新建一张画廊」是两个意图；落盘都是 `kind:'cards'`，后者带 `preset:'gallery'`。
-   */
-  if (storedKindsFor(source).includes('cards')) {
-    rows.push({
-      id: 'view/add/gallery',
-      label: t('ui.view.addGallery'),
-      icon: 'lucide:image',
-      group: 'view/9-add',
-    })
-  }
-  /**
-   * 下拉（来自抬头那颗「当前看法」按钮）自带锚点；块菜单那条入口没有，
-   * 退回「聚焦块的块标」——两条路打开的是同一份菜单。
+   * **画廊不是新 kind**：同一张卡片看法换卡面。入口只在视图选项的「卡片」段里，
+   * 不在「添加视图」菜单再开一条预设——那会让「卡片／画廊是两种东西」的印象回来。
    */
   const anchor =
     dropdownAnchor ??
@@ -425,8 +413,6 @@ function openViewMenu(owner: ViewOwnerRef, dropdownAnchor?: DOMRect | null, trig
         void getRegistry().invoke('core.view/set-filter', { owner, viewId: active.id, filter: null }, 'menu')
       } else if (id === 'view/remove' && active) {
         void getRegistry().invoke('core.view/remove', { owner, viewId: active.id }, 'menu')
-      } else if (id === 'view/add/gallery') {
-        void getRegistry().invoke('core.view/add', { owner, kind: 'cards', preset: 'gallery' }, 'menu')
       } else if (id.startsWith('view/add/')) void getRegistry().invoke('core.view/add', { owner, kind: id.slice('view/add/'.length) }, 'menu')
     },
   })

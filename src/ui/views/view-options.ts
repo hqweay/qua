@@ -18,6 +18,7 @@
  */
 import { t } from '../../core/infra/msg.ts'
 import { sectionInfo } from '../../view/info.ts'
+import { renderIcon } from '../../view/icons.ts'
 import type { ViewConfig, ViewOwnerRef, ViewRecord } from '../../core/index.ts'
 import type { QueryNode } from '../../core/query/query.ts'
 import type { Source, ViewAxis } from '../../core/views/view.ts'
@@ -125,12 +126,18 @@ export class ViewOptionsPanel {
 
   /* ---------------------------------------------------------- 通用件 */
 
-  private section(title: string, tip?: string): HTMLElement {
+  private section(title: string, tip?: string, icon?: string): HTMLElement {
     const box = document.createElement('div')
     box.className = 'vopt-section'
     const head = document.createElement('div')
     head.className = 'vopt-title'
-    head.textContent = title
+    if (icon) {
+      const ico = document.createElement('span')
+      ico.className = 'vopt-title-ico'
+      renderIcon(ico, icon, 'sliders-horizontal', 'sm')
+      head.append(ico)
+    }
+    head.append(document.createTextNode(title))
     // 这一段的语义解释退到段头 ⓘ：解释没有操作权，不占正文行的宽度
     if (tip) head.append(sectionInfo(tip))
     const body = document.createElement('div')
@@ -138,13 +145,6 @@ export class ViewOptionsPanel {
     box.append(head, body)
     this.root.append(box)
     return body
-  }
-
-  private note(text: string): HTMLElement {
-    const el = document.createElement('div')
-    el.className = 'vopt-note'
-    el.textContent = text
-    return el
   }
 
   private refresh(): void {
@@ -156,16 +156,22 @@ export class ViewOptionsPanel {
 
   private renderFilter(axes: readonly ViewAxis[], source: Source, filter: QueryNode | null): void {
     if (!axes.includes('filter')) return
-    const body = this.section(t('ui.view.opt.filter'))
+    const tip = [
+      t('ui.view.opt.filterHint'),
+      ...(source.kind === 'children' ? [t('ui.view.opt.maskHint')] : []),
+    ].join(' ')
+    const body = this.section(t('ui.view.opt.filter'), tip, 'lucide:filter')
     const chips = chipsOfFilter(filter)
     if (!chips) {
       // 认不出 chips 的形状（嵌套树／正文条件）：不假装能编辑，交给条件构建器
       if (source.kind === 'query' && this.deps.openBuilder) {
-        body.append(this.note(t('ui.view.opt.filterComplex')))
         const edit = document.createElement('button')
         edit.type = 'button'
         edit.className = 'ui-btn vopt-apply'
-        edit.textContent = t('ui.view.opt.filterEdit')
+        edit.dataset.tip = t('ui.view.opt.filterComplex')
+        edit.setAttribute('aria-label', t('ui.view.opt.filterEdit'))
+        renderIcon(edit, 'lucide:sliders-horizontal', 'sliders-horizontal', 'sm')
+        edit.append(document.createTextNode(t('ui.view.opt.filterEdit')))
         edit.addEventListener('click', () => {
           this.deps.openBuilder?.()
           this.deps.onClose?.()
@@ -190,10 +196,6 @@ export class ViewOptionsPanel {
       },
       search: true,
     })
-    if (source.kind === 'children') {
-      // 掩码语义要说清：筛掉的行不是删除，清除就回来
-      body.append(this.note(t('ui.view.opt.maskHint')))
-    }
   }
 
   private writeFilter(next: QuickFilterState | null): void {
@@ -213,23 +215,19 @@ export class ViewOptionsPanel {
    */
   private renderPaths(axes: readonly ViewAxis[], hidden: boolean): void {
     if (!axes.includes('paths')) return
-    const body = this.section(t('ui.view.opt.paths'))
+    const body = this.section(t('ui.view.opt.paths'), undefined, 'lucide:eye')
     const seg = document.createElement('div')
     seg.className = 'vopt-seg'
-    for (const [on, label] of [
-      [true, 'ui.view.opt.pathsShow'],
-      [false, 'ui.view.opt.pathsHide'],
+    for (const [on, label, icon] of [
+      [true, 'ui.view.opt.pathsShow', 'lucide:eye'],
+      [false, 'ui.view.opt.pathsHide', 'lucide:eye-off'],
     ] as const) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'ui-btn vopt-seg-btn'
-      if (on === !hidden) b.dataset.active = '1'
-      b.textContent = t(label)
-      b.addEventListener('click', () => {
+      const b = this.iconBtn(icon, t(label), () => {
         if (on === !hidden) return
         this.deps.invoke('core.view/set-paths', { owner: this.deps.owner, showPaths: on ? null : false })
         this.refresh()
       })
+      if (on === !hidden) b.dataset.active = '1'
       seg.appendChild(b)
     }
     body.appendChild(seg)
@@ -251,7 +249,7 @@ export class ViewOptionsPanel {
 
   private renderSort(axes: readonly ViewAxis[], source: Source, view: ViewConfig | null): void {
     if (axes.includes('sort') && view !== null) {
-      const body = this.section(t('ui.view.opt.sort'))
+      const body = this.section(t('ui.view.opt.sort'), t('ui.view.opt.sortHint'), 'lucide:arrow-up-down')
       paintSortRows(body, this.sortKeys(), (view.sort ?? []).map((s) => ({ ...s })), (draft) => {
         this.deps.invoke('core.view/set-sort', { owner: this.deps.owner, viewId: this.deps.viewId(), sort: draft })
         this.refresh()
@@ -261,7 +259,7 @@ export class ViewOptionsPanel {
     // 默认大纲（query 源）：没有显示序可写；成员顺序（取哪些、按什么序）仍是查询的一部分
     if (view === null && source.kind === 'query') {
       const spec = source.spec
-      const body = this.section(t('ui.view.opt.memberSort'), t('ui.view.opt.memberSortHint'))
+      const body = this.section(t('ui.view.opt.memberSort'), t('ui.view.opt.memberSortHint'), 'lucide:arrow-up-down')
       paintSortRows(body, this.sortKeys(), (spec.sort ?? []).map((s) => ({ ...s })), (draft) => {
         const next = { ...spec }
         if (draft.length > 0) next.sort = draft.map((s) => ({ ...s }))
@@ -281,7 +279,7 @@ export class ViewOptionsPanel {
     // 只有「所在页」一档有面——分段＝投影重排，与记录看法的全量候选是两回事
     if (view === null) {
       if (source.kind !== 'query') return
-      const body = this.section(t('ui.view.opt.group'))
+      const body = this.section(t('ui.view.opt.group'), undefined, 'lucide:columns-3')
       const select = document.createElement('select')
       select.className = 'ui-input vopt-group'
       for (const [value, label] of [
@@ -305,7 +303,7 @@ export class ViewOptionsPanel {
       body.append(select)
       return
     }
-    const body = this.section(t('ui.view.opt.group'))
+    const body = this.section(t('ui.view.opt.group'), undefined, 'lucide:columns-3')
     const cards = view.kind === 'cards'
     // 「按一级子块」只对 children 源的卡片成立：组是容器的直接子块（query 命中是平的）
     const structureOk = cards && source.kind === 'children'
@@ -360,25 +358,25 @@ export class ViewOptionsPanel {
    */
   private renderCards(view: ViewConfig | null): void {
     if (!view || view.kind !== 'cards') return
-    const body = this.section(t('ui.view.opt.cards'))
+    const body = this.section(t('ui.view.opt.cards'), undefined, 'lucide:layout-grid')
     const preset = view.cards?.preset === 'gallery' ? 'gallery' : 'block'
     const seg = document.createElement('div')
     seg.className = 'vopt-seg'
-    for (const [value, label] of [
-      ['block', 'ui.view.opt.cardsBlock'],
-      ['gallery', 'ui.view.opt.cardsGallery'],
+    for (const [value, label, icon] of [
+      ['block', 'ui.view.opt.cardsBlock', 'lucide:layout-list'],
+      ['gallery', 'ui.view.opt.cardsGallery', 'lucide:layout-grid'],
     ] as const) {
-      seg.append(
-        this.segBtn(t(label), preset === value, () => {
-          if (preset === value) return
-          this.deps.invoke('core.view/set-cards-preset', {
-            owner: this.deps.owner,
-            viewId: this.deps.viewId(),
-            preset: value,
-          })
-          this.refresh()
-        }),
-      )
+      const b = this.iconBtn(icon, t(label), () => {
+        if (preset === value) return
+        this.deps.invoke('core.view/set-cards-preset', {
+          owner: this.deps.owner,
+          viewId: this.deps.viewId(),
+          preset: value,
+        })
+        this.refresh()
+      }, 'vopt-seg-btn')
+      if (preset === value) b.dataset.active = '1'
+      seg.append(b)
     }
     body.append(seg)
     if (preset !== 'gallery') return
@@ -387,28 +385,42 @@ export class ViewOptionsPanel {
     const coverOn = gallery?.cover !== 'none'
     const sourceSeg = document.createElement('div')
     sourceSeg.className = 'vopt-seg'
-    for (const [value, label] of [
-      ['own', 'ui.view.opt.coverOwn'],
-      ['none', 'ui.view.opt.coverNone'],
+    for (const [value, label, icon] of [
+      ['own', 'ui.view.opt.coverOwn', 'lucide:image'],
+      ['none', 'ui.view.opt.coverNone', 'lucide:image-off'],
     ] as const) {
-      sourceSeg.append(
-        this.segBtn(t(label), coverOn === (value === 'own'), () => {
-          if (coverOn === (value === 'own')) return
-          this.deps.invoke('core.view/set-cover', {
-            owner: this.deps.owner,
-            viewId: this.deps.viewId(),
-            cover: value,
-          })
-          this.refresh()
-        }),
-      )
+      const b = this.iconBtn(icon, t(label), () => {
+        if (coverOn === (value === 'own')) return
+        this.deps.invoke('core.view/set-cover', {
+          owner: this.deps.owner,
+          viewId: this.deps.viewId(),
+          cover: value,
+        })
+        this.refresh()
+      }, 'vopt-seg-btn')
+      if (coverOn === (value === 'own')) b.dataset.active = '1'
+      sourceSeg.append(b)
     }
     body.append(sourceSeg)
     if (!coverOn) return
 
+    /** 图标说明这一格是什么；可见值只留字段名/比例本身 */
+    const fieldRow = (icon: string, label: string, control: HTMLElement): HTMLElement => {
+      const row = document.createElement('div')
+      row.className = 'vopt-row'
+      const ico = document.createElement('span')
+      ico.className = 'vopt-field-ico'
+      ico.dataset.tip = label
+      ico.setAttribute('aria-label', label)
+      renderIcon(ico, icon, 'circle-help', 'sm')
+      row.append(ico, control)
+      return row
+    }
+
     const assets = this.deps.fields().filter((f) => f.kind === 'asset')
     const pin = document.createElement('select')
-    pin.className = 'ui-input vopt-group'
+    pin.className = 'ui-input vopt-field'
+    pin.setAttribute('aria-label', t('ui.view.opt.coverField'))
     const auto = document.createElement('option')
     auto.value = ''
     auto.textContent = t('ui.view.opt.coverAuto')
@@ -429,10 +441,11 @@ export class ViewOptionsPanel {
       })
       this.refresh()
     }
-    body.append(pin)
+    body.append(fieldRow('lucide:image', t('ui.view.opt.coverField'), pin))
 
     const ratio = document.createElement('select')
-    ratio.className = 'ui-input vopt-group'
+    ratio.className = 'ui-input vopt-field'
+    ratio.setAttribute('aria-label', t('ui.view.opt.coverRatio'))
     for (const [value, label] of [
       ['16:9', 'ui.view.opt.ratioWide'],
       ['4:3', 'ui.view.opt.ratioFourThree'],
@@ -453,14 +466,15 @@ export class ViewOptionsPanel {
       })
       this.refresh()
     }
-    body.append(ratio)
+    body.append(fieldRow('lucide:ratio', t('ui.view.opt.coverRatio'), ratio))
   }
 
   /* ---------------------------------------------------------- 显示（三态） */
 
   private renderDisplay(axes: readonly ViewAxis[], source: Source, view: ViewConfig | null, display?: string[]): void {
     if (!axes.includes('display')) return
-    const body = this.section(t('ui.view.opt.display'), t('ui.view.opt.defaultHint'))
+    const tip = `${t('ui.view.opt.defaultHint')} ${t('ui.view.opt.emptyIsTitle')}`
+    const body = this.section(t('ui.view.opt.display'), tip, 'lucide:list-tree')
     const whitelist = display
     const custom = whitelist !== undefined
     // 两态是**视图层**的选择：不覆写（按记录自己的声明）／本视图白名单。
@@ -468,25 +482,27 @@ export class ViewOptionsPanel {
     const seg = document.createElement('div')
     seg.className = 'vopt-seg'
     const editing = custom || this.displayEditing
-    const followBtn = this.segBtn(t('ui.view.opt.followDecl'), !editing, () => {
+    const followBtn = this.textIconBtn(t('ui.view.opt.followDecl'), 'lucide:list-tree', () => {
       this.displayEditing = false
       if (custom) {
         this.deps.invoke('core.view/set-display', { owner: this.deps.owner, viewId: this.deps.viewId(), props: null })
       }
       this.refresh()
-    })
+    }, 'vopt-seg-btn')
     followBtn.dataset.tip = t('ui.view.opt.followDeclHint')
+    if (!editing) followBtn.dataset.active = '1'
     seg.append(followBtn)
     // 进入自定义**不写盘**：勾选清单按当前生效显示预选，首次勾选才落白名单——
     // 「点开看看」不该让显示跳变（配置写一条撤销，但没动过的配置不该产生撤销）。
     // 选中态跟 `editing` 走：意图已选，即使还没写第一格，也不能两个都不亮。
-    const customBtn = this.segBtn(t('ui.view.opt.customView'), editing, () => {
+    const customBtn = this.textIconBtn(t('ui.view.opt.customView'), 'lucide:sliders-horizontal', () => {
       if (!editing) {
         this.displayEditing = true
         this.render()
       }
-    })
+    }, 'vopt-seg-btn')
     customBtn.dataset.tip = t('ui.view.opt.customViewHint')
+    if (editing) customBtn.dataset.active = '1'
     seg.append(customBtn)
     body.append(seg)
 
@@ -503,12 +519,13 @@ export class ViewOptionsPanel {
     const owner = this.deps.owner
     if (declarationApplies && this.deps.openChildProps && owner.kind === 'block' && !editing) {
       const blockId = owner.blockId
-      const editBtn = document.createElement('button')
-      editBtn.type = 'button'
-      editBtn.className = 'ui-btn vopt-decl'
-      editBtn.textContent = t('ui.view.opt.editDecl')
+      const editBtn = this.textIconBtn(
+        t('ui.view.opt.editDecl'),
+        'lucide:pencil',
+        () => this.deps.openChildProps?.(blockId),
+        'vopt-decl',
+      )
       editBtn.dataset.tip = t('ui.view.opt.editDeclHint')
-      editBtn.addEventListener('click', () => this.deps.openChildProps?.(blockId))
       body.append(editBtn)
     }
 
@@ -539,15 +556,27 @@ export class ViewOptionsPanel {
       list.append(row)
     }
     body.append(list)
-    body.append(this.note(t('ui.view.opt.emptyIsTitle')))
   }
 
-  private segBtn(label: string, active: boolean, onClick: () => void): HTMLButtonElement {
+  /** 图标按钮：话在 tip 里（悬停/键盘聚焦出），可见的只有图标 */
+  private iconBtn(icon: string, label: string, onClick: () => void, cls = ''): HTMLButtonElement {
     const b = document.createElement('button')
     b.type = 'button'
-    b.className = 'ui-btn vopt-seg-btn'
-    b.textContent = label
-    if (active) b.dataset.active = '1'
+    b.className = `ui-btn${cls ? ` ${cls}` : ''}`
+    b.dataset.tip = label
+    b.setAttribute('aria-label', label)
+    renderIcon(b, icon, 'circle-help', 'sm')
+    b.addEventListener('click', onClick)
+    return b
+  }
+
+  /** 图标 ＋ 短标签：标签承担选择项的名字，图标承担扫一眼的形状 */
+  private textIconBtn(label: string, icon: string, onClick: () => void, cls = ''): HTMLButtonElement {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = `ui-btn${cls ? ` ${cls}` : ''}`
+    renderIcon(b, icon, 'circle-help', 'sm')
+    b.append(document.createTextNode(label))
     b.addEventListener('click', onClick)
     return b
   }
