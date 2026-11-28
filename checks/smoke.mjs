@@ -4750,14 +4750,8 @@ await check('T35 跨块拖拽选块 / Shift+拖拽选文本 / 多块菜单删除
   assert(menu.items.some((x) => x.includes('删除选中的块')), `多块菜单应有删除：${JSON.stringify(menu)}`)
 
   // ④ 菜单删除 → 三块消失；一次 ⌘Z 复原
-  const del = await page.evaluate(() => {
-    const items = [...document.querySelectorAll('.layer-item')]
-    const btn = items.find((e) => e.textContent?.includes('删除选中的块'))
-    if (!btn) throw new Error(`多块菜单里没有删除项：${items.map((e) => e.textContent).join(' | ')}`)
-    const r = btn.getBoundingClientRect()
-    return { x: r.left + 10, y: r.top + r.height / 2 }
-  })
-  await page.mouse.click(del.x, del.y)
+  //    用 locator（会先滚进可视区）：多选菜单比单块菜单长，删除压轴可能在 44vh 的滚动区外。
+  await page.locator('.layer-item').filter({ hasText: '删除选中的块' }).click()
   const gone = await state()
   assert(!gone.texts.includes('AAAA') && !gone.texts.includes('BBBB') && !gone.texts.includes('CCCC'), `删除后三块应消失：${JSON.stringify(gone.texts)}`)
   await page.keyboard.press(kbd('mod+z'))
@@ -5001,6 +4995,8 @@ await check('T35b 多选块拖拽：拖组里任一行的块标，整组按原�
   )
 
   // ② 反向：选 B..D，拖到 A 之前 ⇒ 整组 [B,C,D] 应到 A 前面；一次 ⌘Z 回原序
+  //    先清旧选区：选区态下正文盖着拖拽薄片（从选区内起拖是**搬整组**，不是重选）。
+  await page.evaluate(() => window.__qua.invoke('core.selection/clear'))
   await page.waitForTimeout(150)
   const [rb2, rd2] = await Promise.all([rect(ids.b), rect(ids.d)])
   await page.mouse.move(rb2.x, rb2.y)
@@ -5051,6 +5047,7 @@ await check('T35b 多选块拖拽：拖组里任一行的块标，整组按原�
     ed.struct.indent(e)
     return e
   }, ids.d)
+  await page.evaluate(() => window.__qua.invoke('core.selection/clear'))
   await page.waitForTimeout(200)
   const [ra3, rc3] = await Promise.all([rect(ids.a), rect(ids.c)])
   await page.mouse.move(ra3.x, ra3.y)
@@ -37191,6 +37188,165 @@ await check('T389 大纲表格正确性：假排序入口收起、排序就地�
 
   await ctx.close()
   return '假排序入口收起；排序就地不重装；三级增删实时；悬空把手退场；越界列被拒'
+})
+
+/**
+ * **T390：块选区的两条「整组」出口。**
+ *
+ * 钉四件事：
+ *   ① 选区态下 `Mod+Shift+↑/↓` 搬的是**整组**（同层相邻 run），不是屏幕第一行；
+ *   ② 搬完整组仍保持原序，一次 ⌘Z 回原序；
+ *   ③ 选区态正文上盖着 `blocksel-sheet`，从它起拖同样搬整组（拖拽落点还是同一条管道）；
+ *   ④ 点薄片＝退出选区并落光标（薄片不能把「点一下继续编辑」吃掉）。
+ */
+await check('T390 块选区整组上移/下移 + 正文薄片拖拽 + 点薄片退出选区', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.waitForTimeout(150)
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const a = ed.insert.insertBlockAfter(rootId, 'GRUN-A')
+    const b = ed.insert.insertBlockAfter(a, 'GRUN-B')
+    const c = ed.insert.insertBlockAfter(b, 'GRUN-C')
+    const d = ed.insert.insertBlockAfter(c, 'GRUN-D')
+    return { a, b, c, d }
+  })
+  assert(ids.a && ids.b && ids.c && ids.d, `前置：四个块都要建出来：${JSON.stringify(ids)}`)
+  await page.waitForTimeout(150)
+
+  const order = () =>
+    page.evaluate(() => window.__qua.blocks().map((b) => b.text).filter((t) => t.startsWith('GRUN-')))
+  const rect = async (id) =>
+    page.evaluate((id) => {
+      const el = document.querySelector(`.blk[data-block-id="${id}"] .tx`)
+      const r = el.getBoundingClientRect()
+      return { x: r.left + 2, y: r.top + r.height / 2 }
+    }, id)
+  const select = async (from, to) => {
+    // 上一次搬完选区还在；不清掉就从选区内部起拖（薄片会接住，变成拖而不是重选）
+    await page.evaluate(() => window.__qua.invoke('core.selection/clear'))
+    await page.waitForTimeout(50)
+    const [rf, rt] = await Promise.all([rect(from), rect(to)])
+    await page.mouse.move(rf.x, rf.y)
+    await page.mouse.down()
+    await page.mouse.move(rt.x, rt.y, { steps: 8 })
+    await page.mouse.up()
+    return page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  }
+
+  // ① 选区 B..C ⇒ 整组上移一格：B,C,A,D
+  const n1 = await select(ids.b, ids.c)
+  assert(n1 === 2, `前置：B..C 应选中 2 块，实际 ${n1}`)
+  await page.keyboard.press(kbd('mod+shift+ArrowUp'))
+  await page.waitForTimeout(150)
+  assert(
+    JSON.stringify(await order()) === JSON.stringify(['GRUN-B', 'GRUN-C', 'GRUN-A', 'GRUN-D']),
+    `整组上移一格应得到 B,C,A,D：${JSON.stringify(await order())}`,
+  )
+  assert(
+    (await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)) === 2,
+    '搬完选区应仍在（还是这 2 块）',
+  )
+  await page.keyboard.press(kbd('mod+z'))
+  await page.waitForTimeout(150)
+  assert(
+    JSON.stringify(await order()) === JSON.stringify(['GRUN-A', 'GRUN-B', 'GRUN-C', 'GRUN-D']),
+    `一次 ⌘Z 应回原序：${JSON.stringify(await order())}`,
+  )
+
+  // ② 反向：选区 A..B 下移一格 ⇒ C,A,B,D（组整体跨过 C，原序不变）
+  const n2 = await select(ids.a, ids.b)
+  assert(n2 === 2, `前置：A..B 应选中 2 块，实际 ${n2}`)
+  await page.keyboard.press(kbd('mod+shift+ArrowDown'))
+  await page.waitForTimeout(150)
+  assert(
+    JSON.stringify(await order()) === JSON.stringify(['GRUN-C', 'GRUN-A', 'GRUN-B', 'GRUN-D']),
+    `整组下移一格应得到 C,A,B,D：${JSON.stringify(await order())}`,
+  )
+  await page.keyboard.press(kbd('mod+z'))
+  await page.waitForTimeout(150)
+  assert(
+    JSON.stringify(await order()) === JSON.stringify(['GRUN-A', 'GRUN-B', 'GRUN-C', 'GRUN-D']),
+    `下移也应一次 ⌘Z 回原序：${JSON.stringify(await order())}`,
+  )
+
+  // ②b 多选菜单：右键选区里的一块，菜单里那行「块上移」也应作用整组
+  //     （菜单会给命令灌被右键的 blockId——判据是「目标在不在选区里」，不是「有没有显式目标」）
+  const n2b = await select(ids.b, ids.c)
+  assert(n2b === 2, `前置：B..C 应选中 2 块，实际 ${n2b}`)
+  const rb = await rect(ids.b)
+  await page.evaluate(({ x, y }) => {
+    const tx = document.querySelector('.blk[data-blocksel="1"] > .tx')
+    tx.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }))
+  }, rb)
+  await page.waitForSelector('.layer .layer-item')
+  await page.locator('.layer .layer-item').filter({ hasText: '块上移' }).click()
+  await page.waitForTimeout(150)
+  assert(
+    JSON.stringify(await order()) === JSON.stringify(['GRUN-B', 'GRUN-C', 'GRUN-A', 'GRUN-D']),
+    `多选菜单的「块上移」应搬整组：${JSON.stringify(await order())}`,
+  )
+  await page.keyboard.press(kbd('mod+z'))
+  await page.waitForTimeout(150)
+  assert(
+    JSON.stringify(await order()) === JSON.stringify(['GRUN-A', 'GRUN-B', 'GRUN-C', 'GRUN-D']),
+    `菜单搬整组也应一次 ⌘Z 回原序：${JSON.stringify(await order())}`,
+  )
+
+  // ③ 选区 A..C，正文薄片在场；从 B 的薄片起拖到 D 之后 ⇒ 整组按原序落到 D 后
+  const n3 = await select(ids.a, ids.c)
+  assert(n3 === 3, `前置：A..C 应选中 3 块，实际 ${n3}`)
+  const sheets = await page.evaluate(() => document.querySelectorAll('.blk[data-blocksel="1"] > .blocksel-sheet').length)
+  assert(sheets === 3, `选区里每个已挂载行都该有正文薄片，实际 ${sheets}`)
+  const dropped = await page.evaluate((a) => {
+    const el = (id) => document.querySelector(`.blk[data-block-id="${id}"]`)
+    const sheet = el(a.b).querySelector(':scope > .blocksel-sheet')
+    const tgt = el(a.d)
+    const r = tgt.getBoundingClientRect()
+    const dt = new DataTransfer()
+    const mk = (type) =>
+      new DragEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        dataTransfer: dt,
+        clientX: r.left + 40,
+        clientY: r.bottom - 2,
+      })
+    sheet.dispatchEvent(mk('dragstart'))
+    tgt.dispatchEvent(mk('dragover'))
+    tgt.dispatchEvent(mk('drop'))
+    sheet.dispatchEvent(mk('dragend'))
+    return window.__qua.blocks().map((b) => b.text).filter((t) => t.startsWith('GRUN-'))
+  }, ids)
+  assert(
+    JSON.stringify(dropped) === JSON.stringify(['GRUN-D', 'GRUN-A', 'GRUN-B', 'GRUN-C']),
+    `从正文薄片起拖也应整组按原序落到 D 之后：${JSON.stringify(dropped)}`,
+  )
+  await page.keyboard.press(kbd('mod+z'))
+  await page.waitForTimeout(150)
+  assert(
+    JSON.stringify(await order()) === JSON.stringify(['GRUN-A', 'GRUN-B', 'GRUN-C', 'GRUN-D']),
+    `薄片拖拽也应一次 ⌘Z 回原序：${JSON.stringify(await order())}`,
+  )
+
+  // ④ 点薄片：退出选区、光标落到点到的字上（薄片不能吃掉这一下）
+  const n4 = await select(ids.a, ids.b)
+  assert(n4 === 2, `前置：A..B 应选中 2 块，实际 ${n4}`)
+  const at = await rect(ids.b)
+  await page.mouse.click(at.x - 1, at.y)
+  await page.waitForTimeout(150)
+  const afterClick = await page.evaluate(() => ({
+    count: window.__qua.snapshot().blockSelectionCount,
+    sel: window.__qua.activeEditor()?.sel?.aBlock ?? null,
+    sheets: document.querySelectorAll('.blocksel-sheet').length,
+  }))
+  assert(afterClick.count === 0, `点薄片应退出块选区：${JSON.stringify(afterClick)}`)
+  assert(afterClick.sel === ids.b, `点薄片应把光标落到那一块：${JSON.stringify(afterClick)}`)
+  assert(afterClick.sheets === 0, `退出选区后薄片应摘掉：${JSON.stringify(afterClick)}`)
+
+  await ctx.close()
+  return '整组上移/下移各一次撤销回原序；正文薄片起拖整组落位；点薄片退出选区并把光标落到该块'
 })
 
 /**

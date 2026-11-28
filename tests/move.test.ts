@@ -22,6 +22,7 @@ import {
   locate,
   moveStaysInside,
   outdentMove,
+  runShiftTarget,
   siblingMove,
   type MovePlan,
 } from '../src/core/model/tree.ts'
@@ -85,6 +86,34 @@ test('上下换位：同层相邻兄弟；到边界拒绝', () => {
 
   assert.equal(siblingMove(doc, 'c1', -1), null, '首块不能再上移')
   assert.deepEqual(siblingMove(doc, 'p', 1), { parentId: null, index: 1 }, '根层也能换位（doc.roots 里）')
+})
+
+test('整组换位：同层相邻兄弟是一个 run，落点是前/后邻块；顺序无关、边界拒绝', () => {
+  const doc = fixture()
+  // [c2,c3] 上移 ⇒ 落到 c1 之前
+  assert.deepEqual(runShiftTarget(doc, ['c2', 'c3'], -1), { targetId: 'c1', zone: 'before' })
+  // [c1,c2] 下移 ⇒ 落到 c3 之后
+  assert.deepEqual(runShiftTarget(doc, ['c1', 'c2'], 1), { targetId: 'c3', zone: 'after' })
+  // 传入顺序不参与判定（选区是集合，文档序由本函数归一）
+  assert.deepEqual(runShiftTarget(doc, ['c3', 'c2'], -1), { targetId: 'c1', zone: 'before' })
+  // 单个块也走同一条判据
+  assert.deepEqual(runShiftTarget(doc, ['c2'], -1), { targetId: 'c1', zone: 'before' })
+  // 已经到顶/到底 ⇒ 没有邻块
+  assert.equal(runShiftTarget(doc, ['c1', 'c2'], -1), null)
+  assert.equal(runShiftTarget(doc, ['c2', 'c3'], 1), null)
+})
+
+test('整组换位只吃「同父且连续」的 run：跨父、跳号、段根都拒绝', () => {
+  const doc = fixture()
+  assert.equal(runShiftTarget(doc, ['c1', 'g1'], -1), null, '不同父 ⇒ 没有共同的上一格')
+  assert.equal(runShiftTarget(doc, ['c1', 'c3'], 1), null, '兄弟下标不连续 ⇒ 不是一组')
+  assert.equal(runShiftTarget(doc, ['p'], 1), null, '段根不参与兄弟序')
+  assert.equal(runShiftTarget(doc, ['c2', '不在'], 1), null, '未知 id 不猜')
+  assert.deepEqual(
+    doc.roots[0]!.children.map((b) => b.id),
+    ['c1', 'c2', 'c3'],
+    '只算落点，不动树',
+  )
 })
 
 test('拖拽 before/after：同列表里「自己排在目标前面」时下标要减一（摘掉自己后目标前移）', () => {

@@ -31,6 +31,16 @@ const atEmbedIslandTop = (app: App): boolean => {
   const s = app.ed.sel
   return Boolean(app.ed.embedHostId && s && s.aBlock === s.hBlock && s.aOff === s.hOff && s.aOff === 0)
 }
+/**
+ * 位置命令该作用在**整组选区**上吗：没有显式目标（键位），或显式目标就在选区里
+ * （多选菜单会把被右键的那一块灌进来——它命中的是选区）。
+ * 显式目标在选区外 ⇒ 单块菜单（打开菜单时选区已被清掉，这条兜底不会误吞）。
+ */
+const selectionOwns = (a: Record<string, unknown>, app: App): boolean => {
+  if (!app.ed.bsel.hasBlockSelection()) return false
+  const explicit = S(a.blockId)
+  return explicit === '' || app.ed.bsel.inBlockSelection(explicit)
+}
 
 export const STRUCT_HANDLERS: Record<string, Handler> = {
   /* ---- 结构 ---- */
@@ -59,13 +69,20 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     app.ed.struct.outdent(id)
     return true
   },
+  /**
+   * 上移/下移：有**显式目标**（块菜单灌进来的那一块）就只搬它；否则块选区在场时
+   * 搬整组。少了这条，选区态下 `caretBlock()` 是 null，`targetBlock` 会退到
+   * `rows()[0]`——一次「移选区」变成动屏幕第一行（安静的错目标）。
+   */
   'core.editor/move-block-up': (a, app) => {
+    if (selectionOwns(a, app)) return app.ed.bsel.moveSelectedBlocks(-1)
     const id = targetBlock(a, app)
     if (!id) return false
     app.ed.struct.move(id, -1)
     return true
   },
   'core.editor/move-block-down': (a, app) => {
+    if (selectionOwns(a, app)) return app.ed.bsel.moveSelectedBlocks(1)
     const id = targetBlock(a, app)
     if (!id) return false
     app.ed.struct.move(id, 1)

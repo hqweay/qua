@@ -3212,6 +3212,20 @@
   background: var(--ui-accent-soft);
   border-radius: var(--ui-radius-sm, 4px);
 }
+/*
+ * **选区态的行内拖拽面**：透明薄片盖住正文那一行，自己 draggable。
+ * 为什么不在 `.tx` 上设 draggable：contenteditable 里的原生文本选择优先，浏览器不起拖（实测）。
+ * 只盖正文列，不压 gutter —— 块标／折叠／属性图标照常点。
+ */
+.blk > .blocksel-sheet {
+  position: absolute;
+  z-index: var(--ui-z-rail);
+  cursor: grab;
+  border-radius: var(--ui-radius-sm, 4px);
+}
+.blk > .blocksel-sheet:active {
+  cursor: grabbing;
+}
 .blocksel-drag,
 .blocksel-drag .tx {
   user-select: none;

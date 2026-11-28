@@ -1171,6 +1171,42 @@ export function moveSibling(doc: Doc, id: string, delta: -1 | 1): boolean {
 }
 
 /**
+ * **一组同层相邻兄弟**整体上/下移一格时的落点邻块。
+ *
+ * 「上移/下移」只对兄弟序有定义：跨父的一批块没有共同的「上一格」，
+ * 猜一个父会把它们从各自的家里拽出来——那是拖拽的语义，不是挪一格的语义。
+ * ⇒ 只有「同一个父 ＋ 兄弟下标连续」才算一个 run；段根（没有父）不参与。
+ *
+ * 返回的是**落点**（邻块 ＋ before/after），搬移仍走 `moveBlocksTo` 那条 run 管道：
+ * 同一份落点算法，不在这里发明第二套下标。
+ */
+export function runShiftTarget(
+  doc: Doc,
+  ids: readonly string[],
+  dir: -1 | 1,
+): { targetId: string; zone: 'before' | 'after' } | null {
+  const uniq = [...new Set(ids)]
+  if (uniq.length === 0) return null
+  const locs = uniq.map((id) => locate(doc, id))
+  if (locs.some((l) => !l)) return null
+  const parent = locs[0]!.parent
+  if (!parent) return null
+  const pid = parent.id
+  if (!locs.every((l) => l!.parent?.id === pid)) return null
+  const list = siblingsOf(doc, parent)
+  const indices = locs.map((l) => l!.index).sort((a, b) => a - b)
+  for (let i = 1; i < indices.length; i++) {
+    if (indices[i] !== indices[i - 1]! + 1) return null
+  }
+  if (dir < 0) {
+    const prev = list[indices[0]! - 1]
+    return prev ? { targetId: prev.id, zone: 'before' } : null
+  }
+  const next = list[indices[indices.length - 1]! + 1]
+  return next ? { targetId: next.id, zone: 'after' } : null
+}
+
+/**
  * 结构移动的落点是否还在**这一份装载的文档**之内。
  *
  * 查询结果/镜像的 `doc.roots` 是**结果集**（命中／源块），不是整片森林：

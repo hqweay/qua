@@ -5,10 +5,11 @@
  * 其余一律经 `ed`（doc／模型选区／渲染／事务）——它没有自己的不变量，
  * 「只选可见行」「删只删最上层根」都是编辑器口径的投影，不另立第二份。
  */
-import { flatten, hasBody, isJournalBlock, isPropDefBlock, locate, pathTo, plainLen, walkForest, type Block } from '../../core/index.ts'
+import { flatten, hasBody, isJournalBlock, isPropDefBlock, locate, pathTo, plainLen, runShiftTarget, walkForest, type Block } from '../../core/index.ts'
 import type { BlockEditor } from './editor.ts'
 import { copyTextOfBlock } from './copy-text.ts'
 import { enterCodeBody } from './code-body.ts'
+import { offsetAtPoint } from './hit-paint.ts'
 
 /**
  * 一行能不能成为整块操作的对象，与它能不能落光标是两件事。
@@ -511,6 +512,20 @@ export class BlockSelection {
     return flatten(this.ed.doc).filter((b) => targetIds.has(b.id))
   }
 
+  /**
+   * 整组上移/下移一格：选区里的根必须是**同层相邻兄弟**（任务清单的常见形状）。
+   * 跨父或不相邻的选区没有共同的「上一格」，拒绝而不是猜一个父——那会把块从各自的
+   * 家里拽出来，是拖拽的语义。搬移复用 `moveBlocksTo` 的 run 管道（一笔事务、一次撤销）。
+   */
+  moveSelectedBlocks(dir: -1 | 1): boolean {
+    const roots = this.blockSelRoots()
+    if (roots.length === 0) return false
+    const ids = roots.map((b) => b.id)
+    const target = runShiftTarget(this.ed.doc, ids, dir)
+    if (!target) return false
+    return this.ed.struct.moveBlocksTo(ids, target.targetId, target.zone)
+  }
+
   /** 批量缩进（Tab）：只动最上层根，子树随块走；一笔撤销；选区保持 */
   indentSelectedBlocks(): boolean {
     const ok = this.ed.struct.indentMany(this.blockSelRoots().map((b) => b.id))
@@ -547,10 +562,81 @@ export class BlockSelection {
   /** 编辑器在每次重排收尾都要重染（渲染归编辑器，漆层归这里） */
   paintBlockSel(): void {
     const sel = new Set(this.blockSel?.ids ?? [])
+    /** 先只盖章、摘旧片（写），再统一量几何（读），最后建片（写）——避免逐行读写交替触发重排 */
+    const picks: { blk: HTMLElement; id: string; tx: HTMLElement }[] = []
     for (const el of this.ed.container.querySelectorAll<HTMLElement>('.blk')) {
       const id = el.dataset.blockId
-      if (id && sel.has(id)) el.dataset.blocksel = '1'
-      else delete el.dataset.blocksel
+      if (id && sel.has(id)) {
+        el.dataset.blocksel = '1'
+        const tx = el.querySelector<HTMLElement>(':scope > .tx')
+        if (tx) picks.push({ blk: el, id, tx })
+        else el.querySelector(':scope > .blocksel-sheet')?.remove()
+      } else {
+        delete el.dataset.blocksel
+        el.querySelector(':scope > .blocksel-sheet')?.remove()
+      }
     }
+    const boxes = picks.map(({ tx }) => ({
+      left: tx.offsetLeft,
+      top: tx.offsetTop,
+      width: tx.offsetWidth,
+      height: tx.offsetHeight,
+    }))
+    picks.forEach((p, i) => this.paintSheet(p.blk, p.id, boxes[i]!))
+  }
+
+  /**
+   * **选区态的行内拖拽面**：正文那一行盖一片透明的 `draggable` 薄片。
+   *
+   * 为什么不是「把 `.tx` 自己设成 draggable」：contenteditable 里的原生文本选择优先，
+   * 浏览器根本不会起拖（实测）。薄片是普通元素，能走现有的块标拖拽管线（同一份落点、
+   * 同一份整组语义、原生 DnD 的跨容器与自动滚动）。
+   *
+   * 代价是点击也被它接住 ⇒ `click` 时自己把光标落回点到的位置（`caretFromSheet`）。
+   * 只盖 `.tx`（正文），不盖 gutter：块标、折叠三角、属性图标照常可用。
+   */
+  private paintSheet(
+    blk: HTMLElement,
+    id: string,
+    box: { left: number; top: number; width: number; height: number },
+  ): void {
+    const old = blk.querySelector<HTMLElement>(':scope > .blocksel-sheet')
+    if (box.width === 0 || box.height === 0) {
+      old?.remove()
+      return
+    }
+    let sheet = old
+    if (!sheet) {
+      sheet = document.createElement('div')
+      sheet.className = 'blocksel-sheet'
+      sheet.draggable = true
+      sheet.addEventListener('click', (e) => {
+        const el = e.currentTarget as HTMLElement
+        const cur = el.dataset.dragFor
+        if (cur) this.caretFromSheet(e, cur, el)
+      })
+      blk.appendChild(sheet)
+    }
+    sheet.dataset.dragFor = id
+    sheet.style.left = `${box.left}px`
+    sheet.style.top = `${box.top}px`
+    sheet.style.width = `${box.width}px`
+    sheet.style.height = `${box.height}px`
+  }
+
+  /** 点选区薄片 ＝ 退出整块选区、把光标落到点到的字上（与点正文同一效果） */
+  private caretFromSheet(e: MouseEvent, id: string, sheet: HTMLElement): void {
+    // 用**被点的那一片**所属的行量坐标（镜像里也点得到）；光标仍落在本编辑器的那一块。
+    const tx = sheet.closest<HTMLElement>('.blk')?.querySelector<HTMLElement>(':scope > .tx')
+    if (!tx) return
+    e.preventDefault()
+    e.stopPropagation()
+    // 先收选区（薄片随之摘掉），再问坐标下的字——薄片还在时会问回它自己
+    this.clearBlockSelection()
+    const loc = locate(this.ed.doc, id)
+    const off = offsetAtPoint(tx, e.clientX, e.clientY) ?? (loc ? plainLen(loc.block.content) : 0)
+    tx.focus()
+    this.ed.placeCaret(id, off)
+    this.ed.events.selChange?.()
   }
 }

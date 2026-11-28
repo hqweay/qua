@@ -1428,6 +1428,17 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * 它根本不派发 `dragstart` ⇒ ⌥ 的引用语义碰不到它。
      */
     setDragBlock(e.dataTransfer, handle.dataset.dragFor, clickModsOf(e).altKey)
+    /**
+     * 选区薄片本身是透明的：不换拖影，用户手里看不到任何东西。
+     * 用这一行的正文做拖影（与块标起拖同一份「拖的是这一行」的反馈）。
+     */
+    if (handle.classList.contains('blocksel-sheet') && e.dataTransfer) {
+      const tx = handle.closest<HTMLElement>('.blk')?.querySelector<HTMLElement>(':scope > .tx')
+      if (tx) {
+        const r = tx.getBoundingClientRect()
+        e.dataTransfer.setDragImage(tx, e.clientX - r.left, e.clientY - r.top)
+      }
+    }
     br.beginDrag(handle.dataset.dragFor)
   })
 

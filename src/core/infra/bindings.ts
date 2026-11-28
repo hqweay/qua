@@ -360,6 +360,9 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/indent-selected-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 15, layer: 'core', keywords: ['tab', t('menu.kw.indent')] },
   { command: 'core.editor/outdent-selected-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 16, layer: 'core', keywords: ['shift tab', t('menu.kw.outdent')] },
   { command: 'core.editor/toggle-closure-selected-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 17, layer: 'core', keywords: ['todo', 'task'] },
+  // 整组上移/下移：同一对位置命令，键位与菜单共用；选区态下它们作用在整组上
+  { command: 'core.editor/move-block-up', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 18, layer: 'core' },
+  { command: 'core.editor/move-block-down', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 19, layer: 'core' },
   // 跨块备注：块选区整段锚，一条备注带走全部（空块锚不出来，自动跳过）
   { command: 'core.notes/create', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 25, layer: 'core', icon: 'lucide:message-circle', label: t('menu.label.writeNote') },
   { command: 'core.editor/copy-selected-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 20, layer: 'core' },
