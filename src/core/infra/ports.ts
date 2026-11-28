@@ -370,6 +370,13 @@ export interface App {
    */
   pickImage(): void
   /**
+   * **插入一个图片块**（一张图独占一块）：空行原地变身，有字则在下面新建一块。
+   *
+   * 与 `pickImage` 的分界：那条路把图放进**这一行**（行内原子，可以夹在句子里），
+   * 这条路把图变成**一块**（自己的说明、尺寸与折叠）。两条共用同一份校验与入库。
+   */
+  insertImageBlock(blockId?: string): void
+  /**
    * **给 `asset` 属性值选一份本地资源**：只入库，把内容 hash 交给回调写值。
    *
    * 与 `pickImage` 的分界只有一条：那条路最终往正文插 `AssetRun`（要先有光标落点），

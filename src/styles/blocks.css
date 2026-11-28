@@ -4129,6 +4129,47 @@ button.blk-auto-chip {
   border-radius: var(--ui-radius-md);
 }
 /*
+ * **图片块**：行是说明，身体是那张图。
+ *
+ * 几何与代码块同一条（宿主顶进 marker 槽之后、可与子块并存），但**没有盒子**：
+ * 图自己就是内容，再套背景与描边会把它读成一张卡（而它不是容器，是一份字节的露面）。
+ * 宽度吃满文本列、高度按宽高比（`height:auto` ＋ `max-width:100%`）。
+ */
+.blk[data-asset='1'] {
+  flex-wrap: wrap;
+  row-gap: var(--ui-gap-1);
+}
+.blk[data-asset='1'] > .blk-asset-body {
+  flex: 0 0 auto;
+  width: calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
+  margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
+  min-width: 0;
+}
+/* 收起态只藏身体（行与说明留着）——与代码块「折起由标题行顶替」同一条读法 */
+.blk-asset-body[data-folded='1'] {
+  display: none;
+}
+.asset-block-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--ui-radius-md);
+}
+/*
+ * 两种失败态的占位：`missing`（库里没有这份字节）与 `unavailable`（库打不开）
+ * 共用一枚中性块，靠**文字**分家——它们给用户的动作不同，只靠灰度分不出来。
+ */
+.asset-block-placeholder {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  border: 1px dashed var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+}
+/*
  * **代码语言徽章**（标题行尾、折叠键之前）：这一块是什么语言，点一下换。
  *
  * 为什么贴在标题行的行尾而不是浮在代码面上：代码面是一台可横向滚动的编辑器，

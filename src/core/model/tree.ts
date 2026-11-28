@@ -35,7 +35,7 @@ import { walkForest } from './walk.ts'
 import { cloneMountEntries, MOUNTS_PROP } from '../views/mount.ts'
 import { isEmbedBlock } from '../views/embed.ts'
 import { hasChildrenViewBody, hasQueryBody } from '../views/view.ts'
-import { CODE_TYPE } from './types.ts'
+import { ASSET_TYPE, CODE_TYPE } from './types.ts'
 import { hasDeclaredFields, splitPropsForEnter } from '../props/props.ts'
 
 /**
@@ -677,7 +677,7 @@ export type InsertSite =
  *   · 视图身体的冻结／stale／刷新（渲染器自己的生命周期）；
  *   · `folded` 与 `bodyFolded` 两位折叠态（视图实例态，不进库内容）。
  */
-export const BODY_KINDS = ['view', 'automation', 'def', 'embed', 'code'] as const
+export const BODY_KINDS = ['view', 'automation', 'def', 'embed', 'code', 'asset'] as const
 export type BodyKind = (typeof BODY_KINDS)[number]
 
 /**
@@ -685,6 +685,7 @@ export type BodyKind = (typeof BODY_KINDS)[number]
  *
  *   · 露面在行里自带宿主，先认它；
  *   · 代码块的行是标题、身体是代码文档；
+ *   · 图片块的行是说明、身体是那张图（资产的 hash 在 `_asset`）；
  *   · 自动化块的三段式定义体；
  *   · **激活的 children 看法优先于属性投影**：看法已经让正文的子块行让位，
  *     身体若改画属性投影，子块与看法两样都落空；
@@ -694,6 +695,7 @@ export type BodyKind = (typeof BODY_KINDS)[number]
 export function bodyKindOf(b: Block): BodyKind | null {
   if (isEmbedBlock(b)) return 'embed'
   if (blockTypeOf(b) === CODE_TYPE) return 'code'
+  if (blockTypeOf(b) === ASSET_TYPE) return 'asset'
   if (isAutomationBlock(b)) return 'automation'
   if (hasChildrenViewBody(b)) return 'view'
   if (isPropDefBlock(b) || hasDeclaredFields(b)) return 'def'

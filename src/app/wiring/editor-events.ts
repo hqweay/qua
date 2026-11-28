@@ -9,6 +9,7 @@
  */
 import { createRowBodyCache } from '../../app/wiring/row-bodies.ts'
 import { mountCodeIsland } from '../../view/editor/code-island.ts'
+import { drawAssetBody } from '../../view/editor/asset-body.ts'
 import { mountEmbedBody } from '../../ui/block-ui/embed-body.ts'
 import type { BlockEditor, ViewEvents } from '../../view/editor/editor.ts'
 import { assetViewOf } from '../../view/asset-views.ts'
@@ -638,6 +639,11 @@ function viewEvents(
     embedBody: (block, into) => embedBodyCache(block, into),
     /** 代码块的 CM6 岛（实例缓存同上；静态投影面不接这条回调） */
     codeBody: (block, into) => codeBodies(block, into),
+    /**
+     * **图片块的身体**（那张图）：没有实例、没有编辑器，所以不进缓存表；
+     * 与代码块同一条门（块的真实位置与结果行都画——图不是另一台编辑器，没有递归面）。
+     */
+    assetBody: (block, into) => drawAssetBody(block, into),
     /**
      * **正文里的查询体**：与段尾宿主同一台 `ViewHost`，只是贴在查询块那一行下面。
      *

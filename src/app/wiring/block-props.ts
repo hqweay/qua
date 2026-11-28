@@ -10,6 +10,7 @@
  * `getEd`/`getMainEd`/三个 app 委托同为闭包——运行期才会调。
  */
 import {
+  ASSET_TYPE,
   CALLOUT_PROP,
   mkBlock,
   descendants,
@@ -21,6 +22,8 @@ import {
   CODE_TYPE,
   CODE_TEXT_PROP,
   codeTextOf,
+  assetOf,
+  uuidv7Hex,
   claimAlias,
   declaredFieldIds,
   DISPLAY_PROP,
@@ -305,13 +308,29 @@ function applyBlockType(blockId: string, typeId: string, lang?: string): boolean
   if (blockTypeOf(b) === typeId && prop<string>(b, LANG_PROP) === nextLang) return false
   const wasCode = blockTypeOf(b) === CODE_TYPE
   const willCode = typeId === CODE_TYPE
+  const wasAsset = blockTypeOf(b) === ASSET_TYPE
+  const willAsset = typeId === ASSET_TYPE
+  /**
+   * **变不成图片块**：`_type` 换不出字节 —— 没有 hash 就没有图。
+   * 入口只有「贴图／选文件」（它们自己带 hash），命令面不该凭空造一个空图片块。
+   */
+  if (willAsset && assetOf(b) === '') return false
   writeProps(blockId, () => {
     /**
-     * **行文本与代码文档换家**（判定见 `CODE_TEXT_PROP`）：转成代码 ⇒ 这一行的字
-     * 变成代码文档、标题留空；转回普通骨架 ⇒ 代码文档回到行上。
-     * 不搬的话，两个方向各丢一次用户的字（正文留在被隐藏的槽里 / 文档留在没人读的属性里）。
+     * **图回到行里**：图片块换走骨架时把它变回一枚行内原子（与「空行贴图变图片块」
+     * 互为逆动作）。不搬的话，用户从块菜单选「正文」＝那张图静默消失，
+     * 而撤销一次才能救回来 —— 那是「换骨架」不该有的代价。
      */
-    if (!wasCode && willCode) {
+    if (wasAsset && !willAsset) {
+      const hash = assetOf(b)
+      setBlockType(b, typeId)
+      if (hash !== '') writeBlockContent(b, [...b.content, { id: uuidv7Hex(), t: 'asset', asset: hash }])
+    } else if (!wasCode && willCode) {
+      /**
+       * **行文本与代码文档换家**（判定见 `CODE_TEXT_PROP`）：转成代码 ⇒ 这一行的字
+       * 变成代码文档、标题留空；转回普通骨架 ⇒ 代码文档回到行上。
+       * 不搬的话，两个方向各丢一次用户的字（正文留在被隐藏的槽里 / 文档留在没人读的属性里）。
+       */
       const line = plainText(b.content)
       setBlockType(b, typeId)
       if (line !== '') {

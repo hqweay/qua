@@ -166,6 +166,33 @@ export const CALLOUT_TYPES_PROP = '_calloutTypes'
 export const CODE_TEXT_PROP = '_code' as const
 
 /**
+ * **图片块指向的那份资产**（`core/asset` 块的身体）：值是内容 hash（SHA-256 小写 hex）。
+ *
+ * 与 `_code` 同族——**行是字，身体是值**：
+ *   · 行（`content`）是这一块的说明／标题，走普通正文写路径；
+ *   · 身体由资产库按 hash 取地址（`qua-asset://<hash>`），字节不进库、不进正文。
+ *
+ * 为什么不是把 hash 放进正文当一枚 `asset` run：**块级图与行内图是两种露面**。
+ * 行内那枚占 1 格、跟着文字流走；块级这一块自己有尺寸/对齐/折叠，正文里再放一枚
+ * 就等于同一件事有两个答案（且「正文恰好一枚图片原子」不能当判据——那会让
+ * 「一行里只贴了一张图」的普通块静默变成另一种东西）。
+ *
+ * ⚠️ 尺寸与对齐**不在资产上**：同一张图两处露面可以不同大小，资产只说「字节是什么」。
+ */
+export const ASSET_PROP = '_asset' as const
+
+/** `_asset` 的形状判据：非空字符串（哈希）；读路径查不到这份字节时按 `missing` 画 */
+export function isAssetSlotValue(v: unknown): boolean {
+  return typeof v === 'string' && v.trim() !== ''
+}
+
+/** 图片块指向的资产 hash：缺键＝空串（调用点不再各自判 undefined） */
+export function assetOf(b: Block): string {
+  const v = prop<string>(b, ASSET_PROP)
+  return typeof v === 'string' ? v : ''
+}
+
+/**
  * **视图配置**（`ViewConfig[]`，见 `core/view.ts`）：
  * 「这一块怎么看」——列、序、行高、分组、封面。
  *
@@ -291,6 +318,8 @@ export type SystemPropId =
   // 引述类型表（隐藏单例块上的记录域；读路径回退内置表）
   | typeof CALLOUT_TYPES_PROP
   | typeof CODE_TEXT_PROP
+  // 图片块的身体：指向的资产 hash（字节在资产库，正文里只有地址）
+  | typeof ASSET_PROP
   | typeof ICON_PROP
   | typeof COLOR_PROP
   | '_date'

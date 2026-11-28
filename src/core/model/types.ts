@@ -14,6 +14,7 @@
  *    反过来 import 会成环（`blockTypeOf` 与 `DEFAULT_BLOCK_TYPE` 留在那里）。
  */
 import {
+  ASSET_PROP,
   CALLOUT_PROP,
   DEFAULT_BLOCK_TYPE,
   blockTypeOf,
@@ -84,6 +85,15 @@ export function isQuoteContainer(b: Block): boolean {
 export const CODE_TYPE = 'core/code'
 
 /**
+ * **图片块**的类型 id：一张图独占一块（资产的**块级露面**）。
+ *
+ * 与行内图片原子（`AssetRun`）是同一份资产的两种露面：原子占正文 1 格、跟着字走；
+ * 这一块有自己的说明行、尺寸与折叠。资产本身仍是独立对象（内容寻址、字节在资产库），
+ * 这一块只存它的 hash（`_asset`）。
+ */
+export const ASSET_TYPE = 'core/asset'
+
+/**
  * 类型声明表。
  *
  * `outline` 是默认类型（没有 `_type` 的块都是它），所以它必须有一条声明 ——
@@ -103,6 +113,13 @@ export const TYPE_DECLS: Record<string, TypeDecl> = {
   /** 引述是**行容器**：抬头只画变体徽章，正文住在子块里，每行一个块（可单独引用）。抬头正文只读，不会在徽章后面打字。 */
   [QUOTE_TYPE]: { id: QUOTE_TYPE, children: 'content', text: 'readonly' },
   [CODE_TYPE]: { id: CODE_TYPE, children: 'content', text: 'editable', multiline: true },
+  /**
+   * **图片块**：行是说明（可空），身体是图。
+   *
+   * 正文可写（366：`content` 恒等于这一行说的话）；`multiline: false`——
+   * 说明是一行，长文该另起子块，不要在同一条说明里换行。
+   */
+  [ASSET_TYPE]: { id: ASSET_TYPE, children: 'content', text: 'editable' },
 }
 
 /**
@@ -175,6 +192,8 @@ export function setBlockType(b: Block, typeId: string): boolean {
   if (typeId !== CODE_TYPE) delete props._lang
   // 代码文档只对代码骨架有意义；换回普通骨架后它就成了看不见的旧解释
   if (typeId !== CODE_TYPE) delete props._code
+  // 图片块的身体同理：换走以后那份 hash 没有落点，留着就是一份没人读的旧解释
+  if (typeId !== ASSET_TYPE) delete props[ASSET_PROP]
   // 引述变体同理：转回正文后它只是一份没人读的旧解释
   if (typeId !== QUOTE_TYPE) delete props[CALLOUT_PROP]
   // 属性袋也不留空壳：`{}` 与「没有属性」在快照比较里是两种东西

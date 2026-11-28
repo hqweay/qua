@@ -56,6 +56,7 @@ export const EN1 = {
   'cmd.editor.insert-page-ref': 'Insert inline ref',
   'cmd.editor.insert-date-ref': 'Insert date ref',
   'cmd.editor.insert-image': 'Insert image',
+  'cmd.editor.insert-image-block': 'Insert image block',
   'cmd.editor.insert-link': 'Insert link',
   'cmd.link.open': 'Open this link',
   'cmd.editor.remove-atom': 'Remove inline atom',

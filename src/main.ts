@@ -1222,6 +1222,13 @@ const assets = setupAssets({
   toast: (text, kind) => app.toast(text, kind),
   blocks,
   repaintBlock,
+  /**
+   * **空行 ⇒ 图片块**（贴图的原地变身）：判据（是不是空行）与写路径（`_type` ＋ `_asset`
+   * 一笔事务）都在编辑器那一侧，资产这片只把「字节已经落库」这个事实交给它。
+   */
+  turnBlankIntoImageBlock: (blockId, hash) => ed.insert.turnBlankIntoAssetBlock(blockId, hash),
+  /** 显式「插入图片块」：空行原地变身，有字则在下面新建一块 */
+  insertImageBlockAfter: (blockId, hash) => ed.insert.insertAssetBlockAfter(blockId, hash),
 })
 
 
@@ -1962,6 +1969,8 @@ const app: App = {
    * 原生对话框只在主进程有，而这条路浏览器里也能走通，没必要分两套。
    */
   pickImage: () => assets.pickImageViaFileInput(),
+  /** 插入**图片块**（图独占一块）：与 `pickImage` 共用校验与入库，落点不同 */
+  insertImageBlock: (blockId) => assets.pickImageBlock(blockId),
   pickAssetValue: (onPick) => assets.pickAssetValue(onPick),
   insertAssetBlob: (blob, label, point) => assets.insertAssetBlob(blob, label, point),
 

@@ -90,6 +90,11 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.editor/insert-date-ref', title: t('cmd.editor.insert-date-ref'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { date: { type: 'string' } }, keywords: ['date', 'day', 'journal', t('menu.kw.date')] },
   // `preset` 只是验收/演示用的旁路（`ready` / `missing`）；不传 ⇒ 选一张真图入库
   { name: 'core.editor/insert-image', title: t('cmd.editor.insert-image'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { preset: { type: 'string', enum: ['ready', 'missing'] } }, keywords: ['image', 'asset', t('menu.kw.image')] },
+  /**
+   * 插入**图片块**（图独占一块）：与 `insert-image` 共用校验与入库，落点不同
+   * —— 前者把图放进这一行，这条把图变成一块。`blockId` 由块菜单灌（右键的那一行）。
+   */
+  { name: 'core.editor/insert-image-block', title: t('cmd.editor.insert-image-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['image', 'block', 'asset', t('menu.kw.image')] },
   // 外链：`url` 必填（协议白名单在 `core/link.ts`）、`text` 是这个链接显示的字（省略 ⇒ 显示地址）
   { name: 'core.editor/insert-link', title: t('cmd.editor.insert-link'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { url: { type: 'string' }, text: { type: 'string' } }, keywords: ['link', 'url', t('menu.kw.link')], expose: { http: { description: t('menu.expose.insertLink') } } },
   // 打开一枚外链：点与 ⌥ 浮层的「打开」共用这一条（`atomId` ⇒ 去正文里读它此刻的 url）

@@ -475,6 +475,18 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   },
 
   /**
+   * **插入图片块**（图独占一块）：选文件 → 校验 → 入库 → 落成一块。
+   *
+   * 与 `insert-image` 的分别是**落点形状**：那条把图放进当前这一行（行内原子），
+   * 这条让图成为一块（自己的说明、尺寸与折叠）。`blockId` 由块菜单灌（右键的那一行）；
+   * 没灌就按光标所在块。入库是异步的，所以这条同样只能交给门面。
+   */
+  'core.editor/insert-image-block': (a, app) => {
+    app.insertImageBlock(a.blockId === undefined ? undefined : S(a.blockId))
+    return true
+  },
+
+  /**
    * 外链：给 `url` ⇒ 直接插（机器接口与验收走这一条）；不给 ⇒ 开输入框（人走的入口）。
    *
    * ⚠️ 协议白名单在这里**先判一次**：插入与打开是外链仅有的两个出口，

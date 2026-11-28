@@ -74,6 +74,7 @@ export const MSG = {
   'cmd.editor.insert-page-ref': '插入行内引用',
   'cmd.editor.insert-date-ref': '插入日期引用',
   'cmd.editor.insert-image': '插入图片',
+  'cmd.editor.insert-image-block': '插入图片块',
   'cmd.editor.insert-link': '插入外链',
   'cmd.link.open': '打开这个外链',
   'cmd.editor.remove-atom': '删除行内原子',
@@ -1321,6 +1322,7 @@ export const MSG = {
   'menu.label.pageRef': '行内引用',
   'menu.label.dateRef': '日期',
   'menu.label.image': '图片',
+  'menu.label.imageBlock': '图片块',
   'menu.label.tag': '标签',
   'menu.label.insertView': '插入看法…',
   'menu.label.duplicate': '复制块',
@@ -1576,6 +1578,12 @@ export const MSG = {
   'ui.block.foldLine': '折叠 / 展开子块（点击）',
   'ui.block.caption': '标题',
   'ui.block.captionAdd': '添加标题',
+  /** 图片块的行是「说明」不是「标题」：它说的是这张图，不是这一块叫什么 */
+  'ui.block.captionAddImage': '添加说明',
+  /** 图片块身体的三态占位（与行内原子同一套口径：missing 与 unavailable 给的动作不同） */
+  'ui.asset.blockMissing': '图片缺失（资产库里没有这份字节）',
+  'ui.asset.blockUnavailable': '资产库打不开，图片暂时看不了',
+  'ui.asset.blockNoHash': '这一块没有指向任何资产',
   'cmd.editor.toggle-children-collapse': '折叠 / 展开子块',
   'ui.block.focusHint': '点击聚焦到此块 · Shift+点击在右槽打开 · ⌘/Ctrl+点击在新页签打开 · ⌘/Ctrl+Shift+点击在宽屏新页签打开 · ⌥+点击看属性 · 拖动移动 · 右键打开菜单',
   'ui.block.schemaHint': '属性定义（正文是定义名，不能在行内改）· 点击聚焦 · 拖动移动 · 右键打开菜单',

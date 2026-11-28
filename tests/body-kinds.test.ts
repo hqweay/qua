@@ -33,6 +33,8 @@ const def = (): Block => mkBlock('状态', { props: { _kind: 'select' } })
 const tagged = (props: Record<string, unknown> = {}): Block => mkBlock('任务', { props: { _lists: ['tag'], ...props } })
 const embed = (): Block => mkBlock('露面', { props: { _embed: { block: 'somewhere-else', view: '' } } })
 const code = (): Block => mkBlock('标题', { props: { _type: 'core/code', _code: 'x = 1' } })
+/** 图片块：行是说明、身体是那张图（`_asset` 只是 hash，测试不碰字节） */
+const asset = (): Block => mkBlock('', { props: { _type: 'core/asset', _asset: 'a'.repeat(64) } })
 const plain = (): Block => mkBlock('一句话')
 
 /** 每种身体一个准入样本（`def` 有两例：定义块与声明了字段的标签） */
@@ -42,11 +44,12 @@ const SAMPLES: Record<BodyKind, () => Block> = {
   def,
   embed,
   code,
+  asset,
 }
 
 const docOf = (b: Block): Doc => ({ roots: [b], folded: {}, bodyFolded: {} })
 
-test('种类表覆盖五种身体：每一种都答得出自己的 kind，普通块答 null', () => {
+test('种类表覆盖六种身体：每一种都答得出自己的 kind，普通块答 null', () => {
   for (const kind of BODY_KINDS) {
     const b = SAMPLES[kind]()
     assert.equal(bodyKindOf(b), kind, `${kind} 的准入判据`)

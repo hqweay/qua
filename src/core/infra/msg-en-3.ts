@@ -321,6 +321,7 @@ export const EN3 = {
   'menu.label.pageRef': 'Inline reference',
   'menu.label.dateRef': 'Date',
   'menu.label.image': 'Image',
+  'menu.label.imageBlock': 'Image block',
   'menu.label.tag': 'Tag',
   'menu.label.insertView': 'Insert view...',
   'menu.label.duplicate': 'Duplicate block',

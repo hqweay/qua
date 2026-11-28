@@ -430,7 +430,7 @@ export class RenderOps {
   private renderedWithEvents = false
   private eventsPresent(): boolean {
     const ev = this.ed.events
-    return Boolean(ev && (ev.viewBody || ev.automationBody || ev.embedBody || ev.codeBody || ev.propsLine || ev.assetView))
+    return Boolean(ev && (ev.viewBody || ev.automationBody || ev.embedBody || ev.codeBody || ev.assetBody || ev.propsLine || ev.assetView))
   }
 
   /**
@@ -1250,8 +1250,14 @@ export class RenderOps {
         contextBack: Boolean(this.ed.onContextBack) && r.depth === 0 && (this.ed.doc.expandedRoots?.has(r.block.id) ?? false),
         // 露面块的身体：这一层只认「有没有展开」；画什么由装配层给（见 `ViewEvents.embedBody`）
         embedBody: (b, into) => this.ed.embeds.attach(b, into),
-        // 代码块的 CM6 岛：与露面身体共用同一张登记/回收表
-        codeBody: (b, into) => this.ed.embeds.attachCodeBody(b, into),
+      // 代码块的 CM6 岛：与露面身体共用同一张登记/回收表
+      codeBody: (b, into) => this.ed.embeds.attachCodeBody(b, into),
+      /**
+       * 图片块的身体：没有实例要回收（一张 `<img>` 随行换），直接转给装配层。
+       * 装配层没接就不画身体（静态投影面不接，不会为每一格查一次资产索引）。
+       */
+      assetBody: (b, into) => this.ed.events.assetBody?.(b, into),
+
         // 身体块行头的三颗动作：行级 chrome 的点击 → 装配层同一个桥（不新增命令入口）
         bodyAction: (act, blockId) => this.ed.events.blockAction?.(act, blockId, this.ed),
         // 代码块的语言徽章：装配层没接「换语言」就不画（静态投影面不接）

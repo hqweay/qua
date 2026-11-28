@@ -5,9 +5,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  ASSET_PROP,
+  ASSET_TYPE,
   CODE_TEXT_PROP,
   CODE_TYPE,
   LANG_PROP,
+  assetOf,
   blockLabel,
   codeTextOf,
   QUOTE_TYPE,
@@ -86,4 +89,20 @@ test('代码正文住 `_code`（身体），行文本是标题；换回普通骨
   const plain = { ...code, props: { ...code.props } }
   assert.equal(setBlockType(plain, 'outline'), true)
   assert.equal(prop(plain, CODE_TEXT_PROP), undefined, '换回普通骨架清掉代码文档')
+})
+
+test('图片块：身体是资产 hash（`_asset`），行是说明；换走骨架时清掉那个槽', () => {
+  const HASH = 'a'.repeat(64)
+  const img = mkBlock('一张图', { props: { _type: ASSET_TYPE, [ASSET_PROP]: HASH } })
+  assert.equal(assetOf(img), HASH)
+  // 名字读的是行上那句说明，不是 hash —— 与代码块同一条（行＝字，身体＝值）
+  assert.equal(blockLabel(img), '一张图')
+  assert.equal(systemPropViolation(ASSET_PROP, HASH), null)
+  assert.equal(systemPropViolation(ASSET_PROP, ''), 'invalid value for system prop "_asset"', '空串不是一份资产')
+  assert.equal(systemPropViolation(ASSET_PROP, 42), 'invalid value for system prop "_asset"')
+  const plain = { ...img, props: { ...img.props } }
+  assert.equal(setBlockType(plain, 'outline'), true)
+  assert.equal(prop(plain, ASSET_PROP), undefined, '换回普通骨架清掉资产指针（留着就是没人读的旧解释）')
+  // 两侧都没 hash 时读口径是空串，调用点不用各自判 undefined
+  assert.equal(assetOf(mkBlock('')), '')
 })

@@ -14,6 +14,7 @@
  *   3. gutter（块标/箭头/导轨）**不混进 `.tx`**：读回模型时会把它当成字。
  */
 import {
+  ASSET_TYPE,
   CODE_TYPE,
   CLOSURE_USE,
   CALLOUT_PROP,
@@ -181,12 +182,13 @@ export function rowHasInlineViewBody(r: VisibleRow): boolean {
  * 而不是在构造函数里再分一次支。类名**暂不动**：三个壳各有自己的几何，改一处类名
  * 要连带改几十条 CSS 与按类名选行的断言，那是另一件事。
  */
-const BODY_HOST: Record<BodyKind, { className: string; forKey: 'viewBodyFor' | 'embedBodyFor' | 'codeBodyFor' }> = {
+const BODY_HOST: Record<BodyKind, { className: string; forKey: 'viewBodyFor' | 'embedBodyFor' | 'codeBodyFor' | 'assetBodyFor' }> = {
   view: { className: 'blk-view-body', forKey: 'viewBodyFor' },
   automation: { className: 'blk-view-body', forKey: 'viewBodyFor' },
   def: { className: 'blk-view-body', forKey: 'viewBodyFor' },
   embed: { className: 'blk-embed-body', forKey: 'embedBodyFor' },
   code: { className: 'blk-code-host', forKey: 'codeBodyFor' },
+  asset: { className: 'blk-asset-body', forKey: 'assetBodyFor' },
 }
 
 /** 造一个身体宿主：类名与归属键查 `BODY_HOST`，岛标记对五种身体一样 */
@@ -207,6 +209,7 @@ const BODY_MOUNT = {
   def: 'defBody',
   embed: 'embedBody',
   code: 'codeBody',
+  asset: 'assetBody',
 } as const satisfies Record<BodyKind, string>
 
 /**
@@ -774,6 +777,14 @@ export function makeBlockEl(
      */
     codeBody?: (b: Block, into: HTMLElement) => void
     /**
+     * **图片块的身体**（那张图本身）：`view` 只给格子，画法在装配层。
+     *
+     * 与 `codeBody` 同一条分工，但这里没有编辑器：装配层按 `_asset` 查地址、
+     * 画 `<img>`（或缺失／不可用两种占位）、接 `<img>` 的 error 回调。
+     * 不接 ⇒ 身体留空（静态投影不接，就不会为每一格查一次资产索引）。
+     */
+    assetBody?: (b: Block, into: HTMLElement) => void
+    /**
      * **代码块语言徽章的落点**（点它换语言）。
      *
      * 与 `codeBody` 同一条分工：`view` 只画「这一行是什么语言」，
@@ -878,7 +889,9 @@ export function makeBlockEl(
   const embedBodyFoldable = Boolean(opts.embedBody) && embedKind === 'view'
   /** 代码块的身体（CM6）只在真的接了这个表面时可折；收起态由题注行顶替 */
   const codeBodyFoldable = Boolean(opts.codeBody) && blockTypeOf(b) === CODE_TYPE
-  const foldable = r.hasChildren || inlineBody || embedBodyFoldable || codeBodyFoldable
+  /** 图片块的身体同理：图能在这一屏画出来，折叠位才有意义 */
+  const assetBodyFoldable = Boolean(opts.assetBody) && blockTypeOf(b) === ASSET_TYPE
+  const foldable = r.hasChildren || inlineBody || embedBodyFoldable || codeBodyFoldable || assetBodyFoldable
   /**
    * gutter 上那个**关闭态开关**：只认 `_use: 'closure'` 的字段（＋合法 `_check`）。
    *
@@ -1470,6 +1483,23 @@ export function makeBlockEl(
     embedMount = bodyHidden || !mount ? null : () => mount(b, body)
     // 语言徽章：**收起态也画**（那时标题行就是整块的脸，更需要知道它是什么语言）
     if (opts.codeLangMenu) codeLangChip = makeCodeLangChip(b, opts.codeLangMenu)
+  } else if (blockTypeOf(b) === ASSET_TYPE) {
+    /**
+     * **图片块**：行是说明，身体是那张图（`_asset` 指向资产）。
+     *
+     * 与代码块同一条形状（行＝字、身体＝值），区别只在身体**没有编辑器**：
+     * 装配层按 hash 拿地址画 `<img>` 或缺失占位，`view` 只给格子与折叠态。
+     * ⚠️ 收起态**照样不挂身体**（与代码块同一条口径）：折叠是阅读态，
+     *    一张长截图不该为一行说明留一棵已解码的图。
+     */
+    el.dataset.asset = '1'
+    if (isEmptyContent(b.content)) tx.dataset.ph = t('ui.block.captionAddImage')
+    fill(tx)
+    const body = makeBodyHost('asset', b.id)
+    if (bodyHidden) body.dataset.folded = '1'
+    embedBodyEl = body
+    const mount = opts[BODY_MOUNT.asset]
+    embedMount = bodyHidden || !mount ? null : () => mount(b, body)
   } else if (blockTypeOf(b) === DIVIDER_TYPE) {
     const rule = document.createElement('span')
     rule.className = 'divider-rule'

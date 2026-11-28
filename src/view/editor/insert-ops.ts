@@ -6,6 +6,8 @@
  * 撤销粒度的口径：用户按的是**一次**插入，同一个动作里造出的多个块共用一个撤销条目。
  */
 import {
+  ASSET_PROP,
+  ASSET_TYPE,
   QUOTE_TYPE,
   CALLOUT_PROP,
   CODE_TYPE,
@@ -202,11 +204,56 @@ export class InsertOps {
    * 空块原地换骨架，撤销一次回到空行；有正文则在下面新建，一次动作一笔事务。
    */
   insertEditableTypeAfter(id: string, typeId: string, lang?: string): string | null {
+    return this.insertEditableTypedAfter(id, typeId, (b) => {
+      if (typeId === CODE_TYPE && lang) b.props = { ...(b.props ?? {}), [LANG_PROP]: lang }
+    })
+  }
+
+  /**
+   * 插入一个**图片块**（行是说明、身体是那张图）：空行原地变身，有字则在下面新建。
+   *
+   * 与 `insertEditableTypeAfter` 同一条落点与撤销纪律，差别只在身带上 `_asset` ——
+   * 身体的值槽（hash）就是这一块与行内原子唯一的不同。
+   */
+  insertAssetBlockAfter(id: string, hash: string): string | null {
+    return this.insertEditableTypedAfter(id, ASSET_TYPE, (b) => {
+      b.props = { ...(b.props ?? {}), [ASSET_PROP]: hash }
+    })
+  }
+
+  /**
+   * **只把空白行变成图片块**（贴图走的这一条）：非空白行不动，返回 `false`
+   * 让调用方退回「行内原子」——图在句子里，不另开一块。
+   */
+  turnBlankIntoAssetBlock(id: string, hash: string): boolean {
+    const loc = locate(this.ed.doc, id)
+    if (!loc || !isBlankPlaceholder(loc.block)) return false
+    this.ed.beginUndoEntry()
+    const ok = this.ed.write((tx) => {
+      tx.patch(loc.block.id, (b) => {
+        setBlockType(b, ASSET_TYPE)
+        b.props = { ...(b.props ?? {}), [ASSET_PROP]: hash }
+      })
+      return true
+    })
+    if (!ok) {
+      this.ed.abortUndoEntry()
+      return false
+    }
+    this.ed.structTail(null, [loc.block.id])
+    return true
+  }
+
+  /**
+   * 带类型的可编辑块：落点（空行原地／下方新建）、一笔撤销、光标收尾全在这里。
+   * 差异只有 `decorate`（类型自己的参数），别再各写一份落点判据。
+   */
+  private insertEditableTypedAfter(id: string, typeId: string, decorateExtra: (b: Block) => void): string | null {
     const loc = locate(this.ed.doc, id)
     if (!loc) return null
     const decorate = (b: Block) => {
       setBlockType(b, typeId)
-      if (typeId === CODE_TYPE && lang) b.props = { ...(b.props ?? {}), [LANG_PROP]: lang }
+      decorateExtra(b)
     }
     this.ed.beginUndoEntry()
     if (isBlankPlaceholder(loc.block)) {

@@ -210,6 +210,8 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/pick-tag', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 10, layer: 'core' },
   { command: 'core.editor/insert-page-ref', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 20, layer: 'core' },
   { command: 'core.editor/insert-image', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 30, layer: 'core' },
+  /* 图片块：图独占一块（与上一行的行内图片是两种露面，落点不同） */
+  { command: 'core.editor/insert-image-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 31, layer: 'core' },
   { command: 'core.editor/insert-link', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 40, layer: 'core' },
   /* 换骨架：正文/引文/代码块是「这一块是什么」，不是外观开关 */
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 10, args: { type: 'outline' }, layer: 'core', label: t('ui.query.type.outline'), actsOn: 'block' },
@@ -390,6 +392,9 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-date-ref', kind: 'slash', when: 'editorTextFocus', group: 'slash/2-inline', order: 15, layer: 'core', label: t('menu.label.dateRef'), keywords: ['date', 'day', 'journal', t('menu.kw.date')], icon: 'lucide:calendar' },
   // 斜杠菜单的「图片」是**真入口**（选文件）；不带 preset 才走 `App.pickImage()`
   { command: 'core.editor/insert-image', kind: 'slash', when: 'editorTextFocus', group: 'slash/2-inline', order: 20, layer: 'core', label: t('menu.label.image'), keywords: ['image', 'asset', t('menu.kw.image')], icon: 'lucide:image' },
+  // 图片**块**（图独占一块）：与上一行是两种露面——这一条把图变成一块，不放进句子里。
+  // 归「结构」轴：它答的是「这一行变成什么」（与代码块/引文同一组），不是「往行里放什么」。
+  { command: 'core.editor/insert-image-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19, layer: 'core', label: t('menu.label.imageBlock'), keywords: ['image', 'block', 'asset', t('menu.kw.image')], icon: 'lucide:image-plus' },
   // 外链：不带 `url` ⇒ 命令打开输入框（`App.showLinkComposer`）；带了 ⇒ 直接插
   { command: 'core.editor/insert-link', kind: 'slash', when: 'editorTextFocus', group: 'slash/2-inline', order: 25, layer: 'core', label: t('menu.label.link'), keywords: ['link', 'url', t('menu.kw.link')], icon: 'lucide:link' },
   // 「标签」开选择器现挑，不插固定名字的标签——哪一个是用户的事，不是菜单的事

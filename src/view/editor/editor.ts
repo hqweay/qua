@@ -525,6 +525,11 @@ export interface ViewEvents {
    */
   codeBody?: (block: Block, into: HTMLElement) => (() => void) | void
   /**
+   * **图片块的身体**（那张图）：与 `codeBody` 同一条分工，但没有编辑器可释放 ——
+   * 装配层按 `_asset` 拿地址画 `<img>`／失败占位，换 DOM 时不需要 dispose。
+   */
+  assetBody?: (block: Block, into: HTMLElement) => void
+  /**
    * **代码块语言徽章的落点**：点它换语言（`anchor` 是徽章自己的矩形）。
    *
    * `view` 只画「这一行是什么语言」；换语言是一次写 `_lang` 的命令，由装配层接。
@@ -2893,6 +2898,7 @@ export class BlockEditor {
       def: e.defBody !== undefined,
       embed: e.embedBody !== undefined,
       code: e.codeBody !== undefined,
+      asset: e.assetBody !== undefined,
     }
   }
 

@@ -31,6 +31,15 @@ export interface AssetsDeps {
   blocks: BlockStore
   /** 单行重画（装配层自有）：只重画引用了这个 hash 的块，不整页重排 */
   repaintBlock: (blockId: string) => void
+  /**
+   * **光标所在的空白行原地变成图片块**：返回 `true` 表示变身了（调用方不再插行内原子）。
+   *
+   * 为什么由装配层给：判据（是不是空行）与写路径（`_type` ＋ `_asset` 一笔事务）
+   * 都在编辑器那一侧；资产这片只管「字节落库了没有」。
+   */
+  turnBlankIntoImageBlock: (blockId: string, hash: string) => boolean
+  /** 显式「插入图片块」：空白行原地变身，有字则在下面新建（返回新块 id） */
+  insertImageBlockAfter: (blockId: string, hash: string) => string | null
 }
 
 export function setupAssets(deps: AssetsDeps) {
@@ -76,6 +85,13 @@ export function setupAssets(deps: AssetsDeps) {
     }
     const meta = await putAssetBlob(blob)
     if (!meta) return false
+    /**
+     * **空行 ⇒ 原地变图片块**：空行只表示「这里可以放一块」，贴一张图正是最直白的
+     * 「放一块」；有字的行仍插行内原子（图在句子里，不掉进第二个块）。
+     *
+     * 先判这一条再插 run：两个落点写在不同的事务里，顺序反了会先留一枚原子再变身。
+     */
+    if (deps.turnBlankIntoImageBlock(where.blockId, meta.hash)) return true
     // 尺寸不进 run：它是那份字节的属性，从索引里读（见 `AssetRun`）
     const runId = deps.getEd().insert.insertAssetAt(where.blockId, where.offset, meta.hash, { label })
     if (!runId) {
@@ -116,7 +132,11 @@ export function setupAssets(deps: AssetsDeps) {
     })
   }
 
-  /** 正文的选文件入口：先捕获光标落点，入库期间光标会动，不能等到写完再取 */
+  /**
+   * **正文的选文件入口**（行内原子）：先捕获光标落点，入库期间光标会动，不能等到写完再取。
+   *
+   * 「空行变图片块」只在粘贴路径生效：从菜单显式「插入图片」时用户要的是行内那一枚。
+   */
   function pickImageViaFileInput(): void {
     const point = deps.getEd().insert.caretPoint()
     if (!point) {
@@ -124,7 +144,39 @@ export function setupAssets(deps: AssetsDeps) {
       return
     }
     openImageFileInput((file) => {
-      void insertAssetBlob(file, file.name, point)
+      void (async () => {
+        const meta = await putAssetBlob(file)
+        if (!meta) return
+        // 显式插入图片块走另一条命令；这里与粘贴同一条口径（空行变身、有字行内）
+        if (deps.turnBlankIntoImageBlock(point.blockId, meta.hash)) return
+        const runId = deps.getEd().insert.insertAssetAt(point.blockId, point.offset, meta.hash, { label: file.name })
+        if (!runId) deps.toast(t('ui.asset.caretGone'), 'warn')
+      })()
+    })
+  }
+
+  /**
+   * **「插入图片块」入口**：空行原地变身，有字则在下面新建一块（与代码块同一条落点）。
+   *
+   * `blockId` 由块菜单灌进来（用户右键的那一行）；没有就从光标取 —— 两条都是显式目标，
+   * 不把「当前打开的那一屏」当成落点。
+   */
+  function pickImageBlock(blockId?: string): void {
+    const at = blockId
+      ? { blockId, offset: 0 }
+      : deps.getEd().insert.caretPoint()
+    if (!at) {
+      deps.toast(t('ui.asset.needCaret'), 'warn')
+      return
+    }
+    openImageFileInput((file) => {
+      void (async () => {
+        const meta = await putAssetBlob(file)
+        if (!meta) return
+        if (deps.insertImageBlockAfter(at.blockId, meta.hash) === null) {
+          deps.toast(t('ui.asset.caretGone'), 'warn')
+        }
+      })()
     })
   }
 
@@ -173,5 +225,5 @@ export function setupAssets(deps: AssetsDeps) {
     deps.scheduleBadge()
   })
 
-  return { putAssetBlob, insertAssetBlob, pickAssetValue, pickImageViaFileInput, openExternalUrl }
+  return { putAssetBlob, insertAssetBlob, pickAssetValue, pickImageViaFileInput, pickImageBlock, openExternalUrl }
 }
