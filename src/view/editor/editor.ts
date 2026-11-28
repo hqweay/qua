@@ -2791,7 +2791,15 @@ export class BlockEditor {
        * ⚠️ 判据看**两层**（`bodyHidden`）：身体可能是被行头那颗「只折身体」收起来的，
        *    只看 `folded` 会把它当成「还开着」，于是收起分支不卸 CM6、展开分支不挂回来。
        */
-      if (el?.dataset.code === '1') {
+      if (el?.dataset.asset === '1') {
+        /**
+         * 图片块与代码块同一条口径：收起态不挂身体（block-dom 的 asset 支）。
+         * paintFold 只管「只藏不卸」的查询体／投影体 —— 图片身体两个方向都得
+         * 重画：折了要真卸（不留一棵已解码的图），展开要真挂（身体在收起态
+         * 渲染时是空的，光删 data-folded 还是空白）。
+         */
+        this.renderBlock(id)
+      } else if (el?.dataset.code === '1') {
         if (!bodyVisible(this.doc, id)) {
           this.paintFold(id)
           this.embeds.disposeRow(id)
@@ -2833,9 +2841,12 @@ export class BlockEditor {
      *
      * 代码块例外：身体是 CM6，收起要**真卸掉**（折叠态不挂第二编辑器），
      * 展开再重画这一行把它挂回来 —— 与 `toggleCollapse` 的代码块支同一条口径。
+     * 图片块同一条口径（收起态不挂身体，见 block-dom 的 asset 支）：paintFold 的
+     * 「只改 data-folded」对它两个方向都不成立 —— 折了图还挂着（没生效），
+     * 展开时身体是渲染时就空着的（图不见了）。重画这一行，两个方向都对。
      */
     const el = this.blockEl(id)
-    if (el?.dataset.code === '1') this.renderBlock(id)
+    if (el?.dataset.code === '1' || el?.dataset.asset === '1') this.renderBlock(id)
     else this.paintFold(id)
     this.emitChange('view')
   }

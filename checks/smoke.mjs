@@ -1480,6 +1480,83 @@ await check('T6 折叠/展开：子树不挂 DOM，模型里 collapsed=true（DO
   return `DOM 块 ${before.domBlocks} → ${after.domBlocks}（块数仍 ${after.blocks}）→ ${back.domBlocks}`
 })
 
+await check(
+  'T6a 图片块折身体：折 → 图看不见（收起态不挂身体）；展开 → 图挂回来（快路对 asset 身体两个方向都要重画）',
+  async () => {
+    const { ctx, page } = await freshPage(browser, base)
+    // 打开含样本资产的页（与 T5b 同一条路）：hash 从页面上的资产原子借
+    await page.evaluate(() => {
+      const p = window.__qua.pages().find((x) => x.title.includes('写作示范')) ?? window.__qua.pages()[1]
+      window.__qua.invoke('core.page/open', { pageId: p.id })
+    })
+    await page.waitForTimeout(500)
+    // 前置：借一枚种子资产的 hash 造一个图片块（setup 不参与断言）。
+    // 收起态快路（paintFold）只认查询体/投影体那几个壳，图片身体不重画就会：
+    // 折了图还挂着；而收起态渲染时身体是空的，展开只删 data-folded 恢复不出图。
+    const hash = await page.evaluate(() => document.querySelector('#editor .atom-asset')?.dataset.assetHash ?? '')
+    assert(hash && hash.length === 64, `种子页里应有资产原子可借 hash：${hash}`)
+    // pickLeaf 定义在本文件后段，这里就地挑一片有正文的叶子（setup 不参与断言）
+    const leaf = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const stack = [...ed.doc.roots]
+      while (stack.length) {
+        const b = stack.shift()
+        const plain = (b.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
+        if (!(b.children ?? []).length && plain.length >= 6) return { id: b.id }
+        stack.unshift(...(b.children ?? []))
+      }
+      return null
+    })
+    assert(leaf, '种子页里应有可编辑的内容块')
+    const id = await page.evaluate((tid) => window.__qua.__editor.insert.insertBlockAfter(tid, ''), leaf.id)
+    assert(id, '前置：空块应建出来')
+    await page.waitForTimeout(120)
+    await page.evaluate(
+      ({ id, hash }) => {
+        const ed = window.__qua.__editor
+        const b = ed.store.find(id)
+        if (!b) throw new Error(`store.find(${id}) 找不到`)
+        b.props = { ...(b.props ?? {}), _type: 'core/asset', _asset: hash }
+        ed.store.revision++
+        ed.render.renderAll()
+      },
+      { id, hash },
+    )
+    await page.waitForTimeout(150)
+    const rowSel = `#editor .blk[data-block-id="${id}"]`
+    assert(await page.locator(`${rowSel}[data-asset='1']`).count() === 1, '图片块应画出来（行带 data-asset）')
+    const bodySel = `${rowSel} > .blk-asset-body`
+    const initial = await page.evaluate((sel) => {
+      const img = document.querySelector(`${sel} img`)
+      return { hasImg: !!img, visible: !!img && img.offsetParent !== null }
+    }, bodySel)
+    assert(initial.hasImg && initial.visible, '展开态应挂着可见的 <img>')
+
+    // 折身体（行头按钮）⇒ 图要看不见
+    await page.locator(`${rowSel} > .blk-acts [data-block-act="body-fold"]`).click({ force: true })
+    await page.waitForTimeout(120)
+    const folded = await page.evaluate((sel) => {
+      const body = document.querySelector(sel)
+      const img = body?.querySelector('img')
+      return { folded: body?.dataset.folded === '1', imgVisible: !!img && img.offsetParent !== null }
+    }, bodySel)
+    assert(folded.folded, '折后身体应带 data-folded（CSS 按它藏）')
+    assert(!folded.imgVisible, '折后图应看不见')
+
+    // 展开 ⇒ 图要挂回来（收起态渲染时身体是空的，光删 data-folded 恢复不出图）
+    await page.locator(`${rowSel} > .blk-acts [data-block-act="body-fold"]`).click({ force: true })
+    await page.waitForTimeout(120)
+    const expanded = await page.evaluate((sel) => {
+      const img = document.querySelector(`${sel} img`)
+      return { hasImg: !!img, visible: !!img && img.offsetParent !== null }
+    }, bodySel)
+    assert(expanded.hasImg && expanded.visible, '展开后 <img> 应重新挂出来')
+
+    await ctx.close()
+    return `折 → data-folded=1 且图看不见；展开 → <img> 挂回（hash ${hash.slice(0, 8)}…）`
+  },
+)
+
 /* ------------------------------------------------- ：块标 / 折叠 / 导轨 */
 
 await check('T23 gutter 三件：块标与把手合并、三角悬停才现、折叠态浮底盘＋三角常驻', async () => {
