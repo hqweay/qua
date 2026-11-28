@@ -270,7 +270,6 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
     if (activeBody && activeBody !== handle) activeBody.exitEdit()
     activeBody = handle
     editing = true
-    root.dataset.editing = '1'
     proj?.dispose()
     proj = null
     island = mountCodeIsland({
@@ -294,7 +293,6 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
   const exitEdit = (refocusRead = false) => {
     if (!editing || disposed) return
     editing = false
-    delete root.dataset.editing
     if (exitTimer !== null) {
       clearTimeout(exitTimer)
       exitTimer = null

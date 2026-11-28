@@ -8,7 +8,7 @@
  * 这是装配层的单槽语义，不是本片的状态。
  */
 import { createRowBodyCache } from '../../app/wiring/row-bodies.ts'
-import { enterCodeBody, mountCodeBody } from '../../view/editor/code-body.ts'
+import { mountCodeBody } from '../../view/editor/code-body.ts'
 import { drawAssetBody } from '../../view/editor/asset-body.ts'
 import { mountEmbedBody } from '../../ui/block-ui/embed-body.ts'
 import type { BlockEditor, ViewEvents } from '../../view/editor/editor.ts'
@@ -833,14 +833,6 @@ function viewEvents(
           void getRegistry().invoke('core.block/set-lang', { blockId, lang }, via)
         },
       })
-    },
-    /**
-     * **代码身体的 hover 编辑图标**：与折叠动作同一条 owner 纪律——用画这一行的
-     * 那台编辑器找壳，同一块的多份露面各进各的。壳不在线（身体没挂，比如刚被
-     * 折叠或已换行）就当没点，图标本身也只在身体看得见时才画。
-     */
-    codeBodyEdit: (blockId, owner) => {
-      enterCodeBody(blockId, owner)
     },
     /**
      * **引述块的类型徽章**：点开类型单，选中即写 `_callout`；末尾两行是

@@ -589,7 +589,6 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
   'blk-view-body',
   'blk-code-host',
   'blk-code-lang',
-  'blk-code-edit',
   'blk-props-line',
   'blk-props-manage',
   'blk-acts',
@@ -677,31 +676,6 @@ function makeCodeLangChip(b: Block, onOpen: (blockId: string, anchor: DOMRect, t
     e.preventDefault()
     e.stopPropagation()
     onOpen(b.id, el.getBoundingClientRect(), el)
-  })
-  return el
-}
-
-/**
- * **代码身体的 hover 编辑图标**（标题行尾、语言徽章之后、折叠键之前）。
- *
- * 为什么住标题行而不是浮在代码面上：与语言徽章同一条理由——代码面是一台可横向
- * 滚动的编辑器，浮件要么盖住第一行尾部的字，要么随滚动跑位；标题行是这一块的盒面。
- * 图标不是唯一的门（读态身体整块可点进写态），是「这里能写」的显式暗示 ⇒ 与折叠键
- * 同一档 hover 才显的鼠标 chrome，不进 tab 序（读态身体自己是 tab 一站，Enter 进写态）。
- */
-function makeCodeEditChip(blockId: string, onEdit: (blockId: string) => void): HTMLElement {
-  const el = document.createElement('span')
-  el.className = 'blk-code-edit'
-  el.contentEditable = 'false'
-  el.setAttribute('role', 'button')
-  const tip = t('ui.code.editTip')
-  el.dataset.tip = tip
-  el.setAttribute('aria-label', tip)
-  el.appendChild(createIcon('edit-2', 'sm'))
-  el.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    onEdit(blockId)
   })
   return el
 }
@@ -846,14 +820,6 @@ export function makeBlockEl(
      * 不接 ⇒ 不画徽章（静态投影没有可切换的东西，也不该多一颗死按钮）。
      */
     codeLangMenu?: (blockId: string, anchor: DOMRect, trigger: HTMLElement) => void
-  /**
-   * **代码身体的 hover 编辑入口**（标题行尾、语言徽章之后）。
-   *
-   * 读态的可编辑性是隐藏属性，图标是它的显式暗示；真正的进门路是「点读态本身」，
-   * 这颗只是把「这里能写」画出来。不接 ⇒ 不画（静态投影没有可编辑的身体）；
-   * 身体收起（`bodyHidden`）也不画——那时没有身体可进。
-   */
-  codeBodyEdit?: (blockId: string) => void
     /**
      * **引述块变体徽章的落点**（点它换引述/信息/警告…）。
      * 与 `codeLangMenu` 同一条分工：`view` 只画当前变体，「换变体」是命令（写 `_callout`）。
@@ -1479,8 +1445,6 @@ export function makeBlockEl(
   let embedMount: (() => void) | null = null
   /** 代码块的语言徽章（行尾，标题行右侧）：装配层接了「换语言」才画 */
   let codeLangChip: HTMLElement | null = null
-  /** 代码身体的 hover 编辑图标（语言徽章之后、折叠键之前）：装配层接了才画，身体收起不画 */
-  let codeEditChip: HTMLElement | null = null
   /** 引述变体：图标进 gutter 的属性图标格、标签进正文列（装配层接了「换变体」才画） */
   let calloutIcon: HTMLElement | null = null
   let calloutLabel: HTMLElement | null = null
@@ -1560,8 +1524,6 @@ export function makeBlockEl(
     embedMount = bodyHidden || !mount ? null : () => mount(b, body)
     // 语言徽章：**收起态也画**（那时标题行就是整块的脸，更需要知道它是什么语言）
     if (opts.codeLangMenu) codeLangChip = makeCodeLangChip(b, opts.codeLangMenu)
-    // 编辑图标：只在身体看得见时画（收起态没有身体可进；语言徽章常显的理由不适用它）
-    if (!bodyHidden && opts.codeBodyEdit) codeEditChip = makeCodeEditChip(b.id, opts.codeBodyEdit)
   } else if (blockTypeOf(b) === ASSET_TYPE) {
     /**
      * **图片块**：行是说明，身体是那张图（`_asset` 指向资产）。
@@ -1732,9 +1694,8 @@ export function makeBlockEl(
      */
     if (left) el.append(left, tx)
     else el.append(tx)
-    // 语言徽章在标题行尾、折叠键之前（信息件靠内，鼠标 chrome 靠外）；编辑图标紧随其后
+    // 语言徽章在标题行尾、折叠键之前（信息件靠内，鼠标 chrome 靠外）
     if (codeLangChip) el.appendChild(codeLangChip)
-    if (codeEditChip) el.appendChild(codeEditChip)
     if (embedKind === 'view') {
       /**
        * 投影没有宿主标题行：身体里的源名字行才是这一行的第一行 ⇒ 身体先占位，

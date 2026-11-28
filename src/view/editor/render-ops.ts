@@ -1268,10 +1268,6 @@ export class RenderOps {
                 this.ed.events.codeLangMenu!(blockId, anchor, trigger),
             }
           : {}),
-        // 代码身体的 hover 编辑图标：装配层没接就不画；owner 带「画这一行的那台」
-        ...(this.ed.events.codeBodyEdit
-          ? { codeBodyEdit: (blockId: string) => this.ed.events.codeBodyEdit!(blockId, this.ed) }
-          : {}),
         // 引述徽章：装配层没接「换变体」就不画（静态投影面不接）
         ...(this.ed.events.calloutMenu
           ? {

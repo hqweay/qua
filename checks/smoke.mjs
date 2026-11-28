@@ -21562,7 +21562,7 @@ await check('T381 代码身体默认读态：加载零 CM6，点进写态，失�
   return '代码身体默认读态：零 CM6、读态有编辑器同一份语法色（kw/str/com）'
 })
 
-await check('T382 点击映射：读态点哪一行，进写态光标就落在哪；行上还有 hover 编辑图标', async () => {
+await check('T382 点击映射：读态点哪一行，进写态光标就落在哪', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   // 两行源：第二行的 let 起点在源码偏移 12（'const a = 1' 11 字 ＋ 换行）
@@ -21588,13 +21588,6 @@ await check('T382 点击映射：读态点哪一行，进写态光标就落在�
   })
   await page.mouse.click(title.x, title.y)
   await page.waitForTimeout(400)
-  // 编辑图标在行上（读态才画；hover 由 CSS 揭示，这里只认在场与文案）
-  const chip = await page.evaluate(() => {
-    const row = document.querySelector('.blk[data-code="1"]')
-    const el = row?.querySelector(':scope > .blk-code-edit')
-    return el ? { tip: el.dataset.tip ?? '' } : null
-  })
-  assert(chip && chip.tip !== '', `读态行应挂 hover 编辑图标（带界面文案）：${JSON.stringify(chip)}`)
   // 点第二行 let 关键字的左缘：光标应落在源码偏移 12
   const spot = await page.evaluate(() => {
     const spans = [...document.querySelectorAll('.blk-code-read span')]
@@ -21622,7 +21615,7 @@ await check('T382 点击映射：读态点哪一行，进写态光标就落在�
   assert(Boolean(caret.block), '模型光标应记在这一块上')
 
   await ctx.close()
-  return '点击映射：读态点第二行 let，进写态光标落在偏移 12；行上有 hover 编辑图标'
+  return '点击映射：读态点第二行 let，进写态光标落在偏移 12'
 })
 
 await check('T201 岛界：点镜像行的折叠三角只折这一次露面（岛内），不折源；再点可逆', async () => {
