@@ -224,11 +224,20 @@ export class ViewCards {
       .join('|')
   }
 
-  /** 卡面签名：块卡 / 画廊卡 ＋ 画廊的脸（来源／钉栏／比例）——配置变了必须整片重画 */
+  /**
+   * 卡面签名：preset、卡宽/空列开关、画廊的脸、**显示白名单**。
+   *
+   * 显示白名单不是排序：它改变每张卡里画什么（`below`），所以必须进形状签名。
+   * 只放进 `sortSignature` 那一类「顺序」会走到 `reorderInPlace` 早退——配置写了、
+   * 卡还是旧字段。旧库/其它 kind 的无关键不进来，免得一次无关配置把整片卡拆掉。
+   */
   private faceSigOf(view: ViewConfig | null): string {
-    if (!this.isGallery(view)) return 'block'
+    const display = JSON.stringify(view?.displayProps ?? null)
+    if (!this.isGallery(view)) {
+      return `block:${view?.cards?.size ?? 'm'}:${view?.cards?.showEmpty === true}:${display}`
+    }
     const g = view?.cards?.gallery
-    return `gallery:${g?.cover ?? 'own'}:${g?.coverProp ?? ''}:${g?.coverRatio ?? '16:9'}`
+    return `gallery:${g?.cover ?? 'own'}:${g?.coverProp ?? ''}:${g?.coverRatio ?? '16:9'}:${display}`
   }
 
   /** 这一张看法画的是画廊卡吗（缺省＝块卡） */

@@ -36666,6 +36666,34 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   }, imgId)
   assert(props.lines === 1 && props.text.includes('卡上只读值'), `画廊卡只显示选定属性：${JSON.stringify(props)}`)
 
+  /**
+   * **选项面板里勾/去勾显示栏要实时落到卡上**（不是关掉面板/重开才生效）。
+   * 这是「配置写了、屏幕不动」的同一条缝：通知里带着拥有者 id，增量修补只看形状，
+   * 显示白名单必须进形状签名。
+   */
+  await page.locator('.queryview-options').first().click()
+  await page.waitForSelector('.queryview-optionspanel .vopt-props', { timeout: 4000 })
+  const propCheck = page.locator('.queryview-optionspanel .qcp-row', { hasText: '画廊属性探针' }).locator('input[type="checkbox"]')
+  await propCheck.click()
+  await page.waitForTimeout(500)
+  const hiddenNow = await page.evaluate((id) => ({
+    props: document.querySelectorAll(`.vcard-gallery[data-block-id="${id}"] .vcard-prop`).length,
+  }), imgId)
+  assert(hiddenNow.props === 0, `在选项面板去勾显示栏，卡要当场少这一行：${JSON.stringify(hiddenNow)}`)
+  await page.evaluate(
+    ({ ownerId, viewId, propId }) =>
+      window.__qua.invoke('core.view/set-display', { owner: { kind: 'block', blockId: ownerId }, viewId, props: [propId] }),
+    { ownerId: anchor.pageId, viewId: added, propId: pid },
+  )
+  await page.waitForTimeout(500)
+  const shownAgain = await page.evaluate(
+    (id) => document.querySelectorAll(`.vcard-gallery[data-block-id="${id}"] .vcard-prop`).length,
+    imgId,
+  )
+  assert(shownAgain === 1, `勾回来也要实时出现：${shownAgain}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+
   // 钉一栏而那一栏是空的 ⇒ 不退回自动取图；封面位仍占着，只把图换成空位
   await page.evaluate(
     ({ ownerId, viewId }) =>
@@ -36732,6 +36760,65 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
 
   await ctx.close()
   return '画廊卡：封面位恒定（缺图留空）、标题/选定属性只读；点卡打开不挂编辑器；不要封面才是纯文字卡'
+})
+
+/**
+ * 同一类缝在表格上：显示白名单写的是拥有者块，通知带着它的 id ⇒ 增量修补不能
+ * 因为「有 id」就跳过列检查。选项面板勾一栏，表头/格要当场出现。
+ */
+await check('T387 表格：选项面板勾显示栏，列与格实时出现（不靠重开）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const anchor = await page.evaluate(() => {
+    const root = window.__qua.__editor.doc.roots[0]
+    const first = root?.children?.[0]
+    return first ? { blockId: first.id, pageId: root.id } : null
+  })
+  assert(anchor, '前置：这一屏有一页可写')
+
+  const pid = await page.evaluate((id) => {
+    window.__qua.invoke('core.props/create-def', { blockId: id, label: '表格显示探针', kind: 'text', target: 'own' })
+    return window.__qua.propDefs().find((d) => d.label === '表格显示探针')?.id ?? ''
+  }, anchor.blockId)
+  assert(pid !== '', '前置：应能建一个属性定义')
+  await page.evaluate(
+    ({ id, propId }) => window.__qua.invoke('core.props/set-value', { blockId: id, propId, value: '表格里可见' }),
+    { id: anchor.blockId, propId: pid },
+  )
+
+  const viewId = await page.evaluate((id) => {
+    window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'table' })
+    return window.__qua.__editor.store.find(id)?.props?._activeView ?? ''
+  }, anchor.pageId)
+  assert(viewId !== '', '前置：应建出一张表格视图')
+  await page.evaluate(
+    ({ ownerId, vid }) =>
+      window.__qua.invoke('core.view/set-display', { owner: { kind: 'block', blockId: ownerId }, viewId: vid, props: [] }),
+    { ownerId: anchor.pageId, vid: viewId },
+  )
+  await page.waitForTimeout(500)
+  const initial = await page.evaluate((propId) => ({
+    rows: document.querySelectorAll('.tv-row').length,
+    col: Boolean(document.querySelector(`.tv-head [data-col="${propId}"]`)),
+  }), pid)
+  assert(initial.rows > 0 && !initial.col, `前置：自定义成「只标题」后没有这一列：${JSON.stringify(initial)}`)
+
+  await page.locator('.queryview-options').first().click()
+  await page.waitForSelector('.queryview-optionspanel .vopt-props', { timeout: 4000 })
+  await page.locator('.queryview-optionspanel .qcp-row', { hasText: '表格显示探针' }).locator('input[type="checkbox"]').click()
+  await page.waitForTimeout(500)
+  const live = await page.evaluate((propId) => ({
+    col: Boolean(document.querySelector(`.tv-head [data-col="${propId}"]`)),
+    cells: [...document.querySelectorAll(`.tv-row [data-col="${propId}"]`)].map((e) => {
+      const input = e.querySelector('input, textarea')
+      return input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement ? input.value : (e.textContent ?? '')
+    }),
+  }), pid)
+  assert(live.col, `勾上显示栏，表头要当场出现：${JSON.stringify(live)}`)
+  assert(live.cells.some((t) => t.includes('表格里可见')), `格子也要当场画出值：${JSON.stringify(live)}`)
+
+  await ctx.close()
+  return '表格显示栏：选项面板勾选 ⇒ 表头/格实时更新（增量修补先对列签名）'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

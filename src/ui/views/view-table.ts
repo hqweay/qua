@@ -290,18 +290,22 @@ export class ViewTable {
   sync(ids?: readonly string[]): void {
     const view = this.deps.view()
     /**
+     * **视图配置变了也可能带着 ids**：显示白名单写的是拥有者块，通知里的 id 就是它——
+     * 不能因为「有 id 可修补」就跳过列检查。列/行高与上次不同 ⇒ 整表重排
+     * （否则 `patchAll` 会拿旧 `this.cols` 补出一张旧表：配置已写、屏幕不动）。
+     * 这条检查与 id 集无关，必须走在增量修补前面。
+     */
+    const cols = this.colsOf(view)
+    const rowH = ROW_H[view.table?.rowHeight ?? 'cozy'] ?? ROW_H.cozy
+    if (JSON.stringify([cols, rowH]) !== JSON.stringify([this.cols, this.rowH])) {
+      this.render()
+      return
+    }
+    /**
      * 查找表按**增量**修补：块的 id 稳定、对象是活引用 ⇒ 内容/删除都原地可见。
      * 整库扫只在「没有 ids 的整批修补」与整表重排时做 —— 逐键重扫会把打字变成 O(整库)。
      */
     if (ids === undefined || ids.length === 0) {
-      // **显示清单变了**（显示面板勾选）：行序没变但列变了，patchAll 会拿旧 `this.cols`
-      // 补出一张旧表（配置已写、屏幕不动）——列/行高与上次不同就整表重排
-      const cols = this.colsOf(view)
-      const rowH = ROW_H[view.table?.rowHeight ?? 'cozy'] ?? ROW_H.cozy
-      if (JSON.stringify([cols, rowH]) !== JSON.stringify([this.cols, this.rowH])) {
-        this.render()
-        return
-      }
       this.rebuildChoiceRanks()
       this.rebuildLookups()
     } else {
