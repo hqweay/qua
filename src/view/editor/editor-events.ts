@@ -190,7 +190,7 @@ export interface EditorBridge {
    * 事件层在 `input` 里先调它，否则「选中多块再打字」只会删掉 DOM 里的字，
    * 模型里那些块一块都没少。
    */
-  collapseSelection: () => string | null
+  collapseSelection: (inputType?: string) => string | null
   /** 把某个块的 DOM 文本同步回模型；`reRender` 为 false 时不重渲染（组合期专用）*/
   syncFromDom: (id: string, reRender: boolean) => void
   /** 光标前是不是在敲一个触发词（`/`／`#`／`@`）——由装配层决定弹不弹浮层 */
@@ -568,6 +568,21 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   // 焦点离开编辑区时也要把选区同步一次：否则"最后一次点的地方"会丢
   on(c, 'beforeinput', (e: InputEvent) => {
     /**
+     * **跨块文本选区上的删除：在原生动手之前收进模型**。
+     *
+     * 原生跨块删除先改 DOM、再派发 `input`；等 `input` 时 `selectionchange` 已经把
+     * 模型选区缩成光标，`collapseSelection` 读不到那个跨块范围（实测：屏幕删了、
+     * 模型一块没少、刷新全回来）。`beforeinput` 这一刻模型还读得到完整选区 ⇒
+     * 先 `syncSel` 再从模型收拢，`preventDefault` 挡掉原生。
+     */
+    if (!br.composing() && e.inputType.startsWith('delete')) {
+      br.syncSel()
+      if (br.collapseSelection(e.inputType)) {
+        e.preventDefault()
+        return
+      }
+    }
+    /**
      * ⚠️ **插入点不在可写正文槽里就不许输入**（`reclaimCaret` 的入口守卫）。
      *
      * 场景：行首按 `←` 会把插入点挤出 `.tx`（落到行容器 `.blk` 里），接着打字，字就
@@ -725,7 +740,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      *    ⇒ 不收的话重渲染时它们又全回来了（看起来像「删除没生效」）。
      * 收拢之后光标落在拼接块里，下面照常同步这一块的文本。
      */
-    const collapsed = br.collapseSelection()
+    const collapsed = br.collapseSelection(e.inputType)
     if (collapsed) {
       br.syncFromDom(collapsed, true)
       if (!br.composing()) br.emitTrigger(collapsed)

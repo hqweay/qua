@@ -713,32 +713,31 @@ await check('E5 ⌘A 与 ⌘P／⌘K 的当前行为（①② 的 Electron 现�
   await page.keyboard.press('Escape')
   await new Promise((r) => setTimeout(r, 120))
 
-  // ⌘A
+  // ⌘A（三档渐进的第一档：当前块正文）
   await page.evaluate(() => window.__qua.focus())
+  const logBeforeA = await page.evaluate(() => window.__qua.commandLog().length)
   await page.keyboard.press('Meta+a')
   await new Promise((r) => setTimeout(r, 250))
   const afterA = await page.evaluate(() => {
     const s = window.getSelection()
     const domBlocks = s && s.rangeCount ? [...document.querySelectorAll('.blk')].filter((el) => s.containsNode(el, true)).length : 0
+    const m = window.__qua.snapshot().selection
     return {
       rangeCount: s?.rangeCount ?? 0,
       domBlocksSpanned: domBlocks,
       domTextLen: s?.toString().length ?? 0,
       anchorInEditor: Boolean(document.getElementById('editor')?.contains(s?.anchorNode ?? null)),
       // 模型自己持有的选区（块集合选区由模型持有）
-      modelSel: window.__qua.snapshot().selection,
-      modelStillOneBlock: (() => {
-        const m = window.__qua.snapshot().selection
-        return m.aBlock === m.hBlock
-      })(),
+      modelSel: m,
+      modelStillOneBlock: Boolean(m) && m.aBlock === m.hBlock,
       logDelta: window.__qua.commandLog().length,
     }
   })
 
   log(`      ⌘P：命令日志增量=${afterP.logDelta}（1＝走 core.command-palette/show）、面板=${afterP.paletteOpen}、DOM 选区="${afterP.domSel}"`)
   log(`      ⌘K：命令日志增量=${afterK.logDelta}（1＝走 core.search/open）、搜索浮层=${afterK.searchOpen}`)
-  log(`      ⌘A：DOM rangeCount=${afterA.rangeCount}、跨 ${afterA.domBlocksSpanned} 个 .blk、DOM 文本长 ${afterA.domTextLen}、锚点在 #editor 内=${afterA.anchorInEditor}`)
-  log(`      ⌘A：模型选区=${JSON.stringify(afterA.modelSel)}（仍是单块=${afterA.modelStillOneBlock}）、命令日志增量=${afterA.logDelta}`)
+  log(`      ⌘A：命令日志增量=${afterA.logDelta - logBeforeA}、DOM 跨 ${afterA.domBlocksSpanned} 个 .blk、DOM 文本长 ${afterA.domTextLen}、锚点在 #editor 内=${afterA.anchorInEditor}`)
+  log(`      ⌘A：模型选区=${JSON.stringify(afterA.modelSel)}（仍是单块=${afterA.modelStillOneBlock}）`)
   log(`      起始状态：块数=${snapBefore.blocks}、虚拟化=${snapBefore.virtualize}、已挂 DOM=${snapBefore.domNodes} 节点`)
 
   // 在**独立的干净实例**里看「⌘A 之后直接打字」会发生什么（这是真正要回答的问题）
@@ -754,7 +753,7 @@ await check('E5 ⌘A 与 ⌘P／⌘K 的当前行为（①② 的 Electron 现�
     firstTexts: window.__qua.text().slice(0, 3),
     hasStorage: window.__qua.snapshot().hasLocalStorage,
   }))
-  // 再来一次：⌘A 之后直接按 **Backspace**（「全选删除」——里最该回答的那个操作）
+  // 再来一次：⌘A 之后直接按 **Backspace**（第一档＝清当前块正文，不是整篇）
   await page2.evaluate(() => window.__qua.loadState('seed'))
   const n1 = await page2.evaluate(() => window.__qua.blocks().length)
   await page2.evaluate(() => window.__qua.focus())
@@ -769,21 +768,24 @@ await check('E5 ⌘A 与 ⌘P／⌘K 的当前行为（①② 的 Electron 现�
   await app2.close()
   await app.close()
   log(`      ⌘A → 直接打字「X」：块数 ${n0} → ${destroyed.blocks}；前 3 块文本=${JSON.stringify(destroyed.firstTexts)}`)
-  const wiped = destroyed.blocks === 1
-  log(`      ⇒ ${wiped ? '整篇被替换成一个块（DOM 全选把模型也带走了）' : '只影响被 DOM 选区覆盖的那一块（模型选区仍是单块）'}`)
+  log(`      ⇒ ${destroyed.blocks === n0 ? '只替换当前块正文（块数不变，模型没有丢块）' : `块数变了：${n0} → ${destroyed.blocks}`}`)
   log(`      ⌘A → Backspace：块数 ${n1} → ${deleted.blocks}；DOM 里还剩 ${deleted.domBlocks} 个 .blk`)
   log(`      ⌘A → Backspace 后前 3 块文本=${JSON.stringify(deleted.texts.slice(0, 3))}`)
   log(
-    `      ⇒ ${deleted.blocks === n1 && deleted.texts.filter((t) => t === '').length === 0 ? '**「全选删除」几乎没生效**：16 块的 DOM 删除被模型丢弃，只剩锚点块被同步' : `模型变成 ${deleted.blocks} 块`}`,
+    `      ⇒ ${deleted.blocks === n1 ? '当前块正文清空，其余块都在（不是整篇被删）' : `模型变成 ${deleted.blocks} 块`}`,
   )
 
   assert(afterP.logDelta - logBeforeF === 1, '⌘P 应当走 core.command-palette/show（恰好一条命令）')
   assert(afterP.paletteOpen, '⌘P 应当打开命令面板（原生菜单没有抢走）')
   assert(afterK.logDelta - logBeforeK === 1, '⌘K 应当走 core.search/open（恰好一条命令）')
   assert(afterK.searchOpen, '⌘K 应当打开搜索浮层（原生菜单没有抢走）')
-  assert(afterA.rangeCount >= 1 && afterA.domBlocksSpanned > 1, '⌘A 应当产生跨块的 DOM 选区')
-  return `⌘P＝命令面板；⌘K＝core.search/open（搜索浮层打开、无系统查找 UI）；⌘A＝原生全选（DOM 跨 ${afterA.domBlocksSpanned} 块 / ${afterA.domTextLen} 字），模型选区不变（仍单块）；紧接打字${
-    wiped ? '**整篇被覆盖成 1 块**' : '只动被覆盖的那一块'
+  assert(afterA.logDelta - logBeforeA === 1, '⌘A 应当走 core.editor/select-all（恰好一条命令，不漏给浏览器）')
+  assert(afterA.rangeCount >= 1 && afterA.domBlocksSpanned === 1, '⌘A 第一档应当只选当前块正文（DOM 不跨块）')
+  assert(afterA.modelStillOneBlock && afterA.modelSel.aOff === 0, `⌘A 模型选区应是当前块 0 位起：${JSON.stringify(afterA.modelSel)}`)
+  assert(destroyed.blocks === n0, '⌘A 后打字只替换当前块正文，块数不变')
+  assert(deleted.blocks === n1, '⌘A 后退格只清当前块正文，块数不变')
+  return `⌘P＝命令面板；⌘K＝core.search/open（搜索浮层打开、无系统查找 UI）；⌘A＝三档渐进的第一档（当前块正文，DOM 跨 ${afterA.domBlocksSpanned} 块 / ${afterA.domTextLen} 字，走命令层）；紧接打字${
+    destroyed.blocks === n0 ? '只替换当前块（块数不变）' : `块数 ${n0} → ${destroyed.blocks}`
   }`
 })
 

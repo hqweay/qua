@@ -9,6 +9,19 @@
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-md);
   background: var(--ui-surface);
+  /*
+   * 条件树是表单：说明句（note／empty／jsonhint）与行标签是 chrome，
+   * 不参与正文选区。输入控件与只读 JSON 例外——那是用户要编辑/复制的字节。
+   */
+  user-select: none;
+  -webkit-user-select: none;
+}
+.queryview-tree input,
+.queryview-tree textarea,
+.queryview-tree select,
+.queryview-tree .qt-json {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .qt {

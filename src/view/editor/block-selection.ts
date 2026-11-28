@@ -5,7 +5,7 @@
  * 其余一律经 `ed`（doc／模型选区／渲染／事务）——它没有自己的不变量，
  * 「只选可见行」「删只删最上层根」都是编辑器口径的投影，不另立第二份。
  */
-import { flatten, hasBody, isJournalBlock, isPropDefBlock, locate, plainLen, walkForest, type Block, type Located } from '../../core/index.ts'
+import { flatten, hasBody, isJournalBlock, isPropDefBlock, locate, pathTo, plainLen, walkForest, type Block } from '../../core/index.ts'
 import type { BlockEditor } from './editor.ts'
 import { copyTextOfBlock } from './copy-text.ts'
 import { enterCodeBody } from './code-body.ts'
@@ -69,6 +69,115 @@ export class BlockSelection {
     if (i < 0 || j < 0) return []
     const [lo, hi] = i <= j ? [i, j] : [j, i]
     return ids.slice(lo, hi + 1)
+  }
+
+  /**
+   * **⌘A 的块档阶梯**：每次向上一层——父块（连同它的整棵可见子树）→ 祖父……
+   * → 这一屏的全部可见行。
+   *
+   * 为什么是整棵子树：块就是「这一行 ＋ 它下面的内容」。只染父块那一行时，
+   * 画出来的选区比删除／复制实际作用到的范围小——用户以为只选中了一行，
+   * 一按删除却连子块一起没了。选区必须把爆炸半径画全。
+   *
+   * 为什么按包含关系升，而不是一次全选整屏：全选的爆炸半径必须由用户按出来的次数
+   * 决定。选区里已经有一个祖先时（拖选可能同时框住父与子），升到它的**父块**——
+   * 否则「选中父块」会把选区缩回它自己。
+   *
+   * @returns 是否真的升了一层；已经在整屏档 ⇒ false（调用方仍应吞掉原生 ⌘A）
+   */
+  expandSelection(): boolean {
+    const sel = this.blockSel
+    if (!sel || sel.ids.length === 0) return false
+    const visible = this.visibleIds()
+    const selected = new Set(sel.ids)
+    if (visible.length > 0 && sel.ids.length === visible.length && visible.every((id) => selected.has(id))) return false
+    /**
+     * 选区的最近公共祖先＝所有选中块路径的公共前缀末端。
+     * 单选时它暂时是块自己，下面的循环会越过「已选中」的那一层。
+     */
+    let common: Block[] = []
+    for (const id of sel.ids) {
+      const p = pathTo(this.ed.doc, id)
+      if (!p) continue
+      if (common.length === 0) {
+        common = p
+        continue
+      }
+      let i = 0
+      while (i < common.length && i < p.length && common[i]!.id === p[i]!.id) i++
+      common = common.slice(0, i)
+    }
+    let level = common.length
+    const visibleSet = new Set(visible)
+    while (level > 0) {
+      const id = common[level - 1]!.id
+      if (!selected.has(id) && visibleSet.has(id)) break
+      level--
+    }
+    if (level === 0) return this.selectAllBlocks()
+    return this.selectSubtree(common[level - 1]!.id)
+  }
+
+  /**
+   * 把 `id` 的**父块（连同整棵可见子树）**选成块选区：⌘A 从「当前块的正文」升上来的那一档。
+   * 中间层不可选（日记日期／字段定义）就继续往上；没有可选的祖先 ⇒ false。
+   */
+  selectParentOf(id: string): boolean {
+    const visible = new Set(this.visibleIds())
+    let p = locate(this.ed.doc, id)?.parent ?? null
+    while (p) {
+      if (visible.has(p.id)) return this.selectSubtree(p.id)
+      p = locate(this.ed.doc, p.id)?.parent ?? null
+    }
+    return false
+  }
+
+  /** 把可见行区间 a..b 建成块选区：⌘A 遇到已有的跨块文本选区时升级到这一档 */
+  selectRowRange(a: string, b: string): boolean {
+    const ids = this.rowsBetween(a, b)
+    if (ids.length === 0) return false
+    return this.selectIds(ids, a)
+  }
+
+  /**
+   * 可见行区间 a..b 里**能整块操作**的那一段。
+   * 端点本身可能不可操作（日记日期／字段定义）：它在区间里，但不进选区；
+   * 浏览器仍可能从那一段起选文字（只读行也是可选文本），删除时要能算出覆盖的内容行。
+   */
+  private rowsBetween(a: string, b: string): string[] {
+    const rows = this.ed.rows()
+    const i = rows.findIndex((r) => r.block.id === a)
+    const j = rows.findIndex((r) => r.block.id === b)
+    if (i < 0 || j < 0) return []
+    const [lo, hi] = i <= j ? [i, j] : [j, i]
+    return rows
+      .slice(lo, hi + 1)
+      .filter((r) => selectable(r.block))
+      .map((r) => r.block.id)
+  }
+
+  /**
+   * 选中 `id` 与它**整棵可见子树**（文档序里紧接着的一段）。
+   * 折叠的子块不产可见行 ⇒ 不染也不删——块选区是「这一屏看得见的行」的区间。
+   */
+  private selectSubtree(id: string): boolean {
+    const rows = this.ed.rows()
+    const at = rows.findIndex((r) => r.block.id === id)
+    if (at < 0) return false
+    const base = rows[at]!.depth
+    const ids = [id]
+    for (let i = at + 1; i < rows.length; i++) {
+      const r = rows[i]!
+      if (r.depth <= base) break
+      if (selectable(r.block)) ids.push(r.block.id)
+    }
+    this.blockSel = { ids, anchor: id }
+    this.ed.sel = null
+    document.getSelection()?.removeAllRanges()
+    this.ed.markCaret()
+    this.paintBlockSel()
+    this.ed.events.selChange?.()
+    return true
   }
 
   /** 全选块：与键盘、拖选共用同一份对象判据，只有不可操作投影不参与 */
@@ -328,19 +437,33 @@ export class BlockSelection {
 
   /** 删除选中的块（一次撤销；子树随块走；section 根不删） */
   deleteSelectedBlocks(): boolean {
-    const roots = this.blockSelRoots().filter((b) => locate(this.ed.doc, b.id)?.parent !== null)
-    if (roots.length === 0) return false
-    this.ed.beginUndoEntry()
+    return this.deleteBlocks(this.blockSel?.ids ?? [])
+  }
+
+  /**
+   * 跨块文本选区**拼不起来**时（跨父块／首块是段根）的回落：
+   * 按覆盖的可见行删——那一段本来就是要没掉的，但删除必须走模型。
+   */
+  deleteCoveredRows(a: string, b: string): boolean {
+    return this.deleteBlocks(this.rowsBetween(a, b))
+  }
+
+  /**
+   * 按「被选中的行」删除。
+   *
+   * **段根不删自己，只删它被选中的内容**：⌘A 升到整屏档时选区里含装载根，
+   * 若照旧把根过滤掉再算最上层，整笔会落空（用户看到「全选 + 删除 = 没反应」）。
+   * 其余最上层选中块连子树一起退场。
+   */
+  private deleteBlocks(ids: readonly string[]): boolean {
+    const targets = this.deletionTargets(ids)
+    if (targets.length === 0) return false
     const flat = flatten(this.ed.doc)
-    const firstIdx = Math.min(...roots.map((b) => flat.findIndex((x) => x.id === b.id)))
-    // 落点先算好再动手：删除进行中再 locate，读的是一棵已经少了几块的树
-    const targets = [...roots]
-      .reverse()
-      .map((b) => locate(this.ed.doc, b.id))
-      .filter((l): l is Located & { parent: Block } => Boolean(l && l.parent !== null))
+    const firstIdx = Math.min(...targets.map((b) => flat.findIndex((x) => x.id === b.id)))
+    this.ed.beginUndoEntry()
     // 每棵子树逐块 `block.delete`（级联是落库实现的事，op 序列要说得清删了哪些块）
     this.ed.write((tx) => {
-      for (const loc of targets) tx.remove(loc.block.id)
+      for (const b of [...targets].reverse()) tx.remove(b.id)
     })
     this.ed.finishUndoEntry('structural')
     this.blockSel = null
@@ -353,6 +476,39 @@ export class BlockSelection {
     if (caret) this.ed.placeCaret(caret.id, 0)
     this.ed.emitChange('struct')
     return true
+  }
+
+  /**
+   * 删除目标：选区里的最上层块；装载根换成「它被选中的直接孩子」。
+   *
+   * 一趟 `walkForest` 结算，不再逐块 `locate`（⌘A 整屏档在万块文档上会把
+   * 「每个选中块各爬一次父链」放大成 O(n²)）。判据只看**最近的在选区里的祖先**：
+   *   · 没有 ⇒ 自己就是最上层（普通块进目标；装载根不进，交给它的孩子）；
+   *   · 最近的是装载根 ⇒ 目标是根下面那一支的直接孩子；
+   *   · 最近的是普通块 ⇒ 随那个祖先一起退场，不单列。
+   */
+  private deletionTargets(ids: readonly string[]): Block[] {
+    const selected = new Set(ids)
+    if (selected.size === 0) return []
+    const targetIds = new Set<string>()
+    walkForest(this.ed.doc.roots, (b, ctx) => {
+      if (!selected.has(b.id)) return
+      // `ctx.path` 含自己：只看自己之前的祖先
+      let nearest = -1
+      for (let i = 0; i < ctx.path.length - 1; i++) {
+        if (selected.has(ctx.path[i]!.id)) nearest = i
+      }
+      if (nearest === -1) {
+        if (ctx.parent !== null) targetIds.add(b.id)
+        return
+      }
+      // 最近祖先就是装载根 ⇒ 删根下面那一支的直接孩子（根自己不删）
+      if (nearest === 0) {
+        const child = ctx.path[1]
+        if (child) targetIds.add(child.id)
+      }
+    })
+    return flatten(this.ed.doc).filter((b) => targetIds.has(b.id))
   }
 
   /** 批量缩进（Tab）：只动最上层根，子树随块走；一笔撤销；选区保持 */

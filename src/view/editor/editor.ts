@@ -2161,60 +2161,69 @@ export class BlockEditor {
   }
 
   /**
-   * **⌘A：全选这一屏的块**（要求的「必须接管」之一，2026-10-20 落地）。
+   * **⌘A：按包含关系渐进选中**（2026-11-28 改写）。
    *
-   * 为什么必须自己接管、而不是留给浏览器：
-   *   Chrome 在「编辑区里含 `contenteditable=false` 子树」时，**原生全选会退化成空选区**
-   *   ——实测：journal 行标成只读后，⌘A 从「231 字／4 块」变成「0 字／1 块」；
-   *   把那一行改回可编辑立刻恢复（115 字／4 块）。这不是我们的 bug，但**后果落在用户身上**。
-   * ⇒ 自己拼一个跨块 Range（首块块首 → 末块块尾），并同步模型选区（`aBlock`≠`hBlock`）。
+   * 阶梯：当前块正文 → 父块 → 祖父…… → 这一屏的全部可见行。
+   * 为什么不是一次全选整屏：全选的爆炸半径必须由**按出来的次数**决定。
+   * 旧实现第一次就把整屏交给浏览器（跨块文本选区），而跨块文本删除在第 1 期
+   * 不支持 ⇒ 按删除只改 DOM、模型一块没少，刷新全回来（实测）。
    *
-   * ⚠️ 跨块选区在模型里是合法的（`Sel` 有 `aBlock`/`hBlock`），但**跨块编辑**（删除/替换）
-   * 第 1 期仍不支持块集合选区（属后续内核工作）；这里只负责「选得上」。
+   * 为什么仍必须自己接管：编辑区含 `contenteditable=false` 子树时，
+   * Chrome 原生全选会**退化成空选区**（实测：journal 只读后 231 字／4 块 → 0 字／1 块）。
+   *
+   * 每一档都必须是**模型能执行的选区**：文本档限于单块（原生删除会走 input 同步）；
+   * 再往上全部是块选区（删除走 `BlockSelection.deleteBlocks`）。这样没有任何一档
+   * 把「跨块文本删除」这种 DOM 先改、模型不动的状态交出去。
    */
   selectAll(): boolean {
-    this.bsel.clearBlockSelection()
-    /**
-     * ⚠️ **起选点必须避开只读行**：Chrome 会把「起点在 `contenteditable=false`
-     *    子树里」的选区**钳成空选区**（实测：起点在容器／只读行 ⇒ 0 字 1 块；
-     *    起点在第一行普通文本 ⇒ 88 字 3 块）。所以从**第一个可编辑行**起选。
-     */
-    /**
-     * 嵌入宿主行不在文本跨度里：它自己没有正文宿主（`.tx` 落到岛内源行的头上），
-     * 模型偏移与 DOM 对不上——第一次 ⌘A 之后 syncSel 读回的 hOff 会偏离 plainLen，
-     * 第二次 ⌘A 的「已全选 ⇒ 升级块选区」判据就永远差着一截。岛是独立编辑域，
-     * 文本选区本来就不跨进去（块选区仍含嵌入行：块粒度是行的归属，不是文本）。
-     */
-    const rows = this.rows().filter((r) => !isReadonlyBlock(r.block) && !isEmbedBlock(r.block))
-    if (rows.length === 0) return false
-    const first = rows[0]!.block
-    const last = rows[rows.length - 1]!.block
-    /**
-     * **⌘A 两次升级**：第一次文本全选；当整屏可编辑文本已经全选时，
-     * 再按一次 ⌘A ⇒ 升级成**块选区**。
-     */
-    const endOff = plainLen(last.content)
-    if (
-      this.sel &&
-      this.sel.aBlock === first.id &&
-      this.sel.aOff === 0 &&
-      this.sel.hBlock === last.id &&
-      this.sel.hOff === endOff &&
-      this.bsel.blockSel === null
-    ) {
-      return this.bsel.selectAllBlocks()
+    // 块选区：升一层（父 → 祖父 → 整屏）。已在整屏 ⇒ 不动，但仍要吞掉原生 ⌘A。
+    if (this.bsel.blockSel) {
+      this.bsel.expandSelection()
+      return true
     }
-    const a = this.posAt(first.id, 0)
-    const b = this.posAt(last.id, endOff)
-    if (!a || !b) return false
+    const s = this.sel
+    /**
+     * 已有的**跨块文本选区**（Shift+拖）：⌘A 把它升级成覆盖行的块选区——
+     * 文本档在这里已经到顶，再往上是块粒度；删除也才走得了模型。
+     */
+    if (s && s.aBlock !== s.hBlock) {
+      if (!this.bsel.selectRowRange(s.aBlock, s.hBlock)) this.bsel.selectAllBlocks()
+      return true
+    }
+    const id = s?.aBlock ?? this.caretBlock()
+    const loc = id ? locate(this.doc, id) : null
+    if (!loc) {
+      this.bsel.selectAllBlocks()
+      return true
+    }
+    const len = plainLen(loc.block.content)
+    /**
+     * 这一块已经整段选中 ⇒ 下一档：父块（没有可选的祖先 ⇒ 整屏）。
+     * ⚠️ 必须先判「有正文」，否则空块的折叠光标（0/0）会被当成「整段已选中」，
+     *    第一次 ⌘A 就直接跳到父块。
+     */
+    if (len > 0 && s && s.aBlock === id && s.hBlock === id && s.aOff === 0 && s.hOff === len) {
+      if (!this.bsel.selectParentOf(id!)) this.bsel.selectAllBlocks()
+      return true
+    }
+    /**
+     * 第一档：**当前块的正文**。没有正文可选的块（空块／不可写／嵌入宿主）选它自己那一行，
+     * 至少按删除能整块退场，不会把一整屏交给浏览器。
+     */
+    if (len === 0 || !canWriteText(loc.block) || isEmbedBlock(loc.block) || isReadonlyBlock(loc.block)) {
+      if (!this.bsel.selectIds([id!])) this.bsel.selectAllBlocks()
+      return true
+    }
+    const a = this.posAt(id!, 0)
+    const b = this.posAt(id!, len)
+    const sel = document.getSelection()
+    if (!a || !b || !sel) return true
     const r = document.createRange()
     r.setStart(a.node, a.off)
     r.setEnd(b.node, b.off)
-    const s = document.getSelection()
-    if (!s) return false
-    s.removeAllRanges()
-    s.addRange(r)
-    this.sel = { aBlock: first.id, aOff: 0, hBlock: last.id, hOff: endOff }
+    sel.removeAllRanges()
+    sel.addRange(r)
+    this.sel = { aBlock: id!, aOff: 0, hBlock: id!, hOff: len }
     this.markCaret()
     this.events.selChange?.()
     return true
@@ -2406,15 +2415,27 @@ export class BlockEditor {
    * 跨块选区上按删除/打字时，浏览器会把整段内容一起删掉，
    * 但模型里那些块**一个都没少** ⇒ 重渲染后它们又全回来了（看着像删除没生效）。
    *
+   * @param inputType 触发这次收拢的 inputType（`deleteContent*`／`deleteByCut` 时走块档回落）
    * @returns 收拢之后光标应落到的块 id；`null` ＝ 这不是一个该在模型里收的选区
    */
-  collapseSelection(): string | null {
+  collapseSelection(inputType?: string): string | null {
     const s = this.sel
     if (!s) return null
     const r = normSel(this.doc, s)
     if (r.startBlock === r.endBlock) return null
     const plan = blockSpanPlan(this.doc, r.startBlock, r.startOff, r.endBlock, r.endOff)
-    if (!plan) return null
+    if (!plan) {
+      /**
+       * **拼不起来也要删干净**：跨父块（比如从页名选到孙块）或不许改正文的段根
+       * 拼不出「首块前半 ＋ 末块后半」，但浏览器已经把 DOM 删了。
+       * 按覆盖的可见行删——那一段本来就是要没掉的，只是必须经模型（否则刷新回来）。
+       * 只在删除语义下回落：打字覆盖的输入类型不在这里猜，别把整行连同新字一起丢掉。
+       */
+      if (inputType?.startsWith('delete') && this.bsel.deleteCoveredRows(r.startBlock, r.endBlock)) {
+        return this.sel?.aBlock ?? null
+      }
+      return null
+    }
     const caretId = plan.headId
     this.beginUndoEntry()
     /**
@@ -3696,7 +3717,7 @@ export class BlockEditor {
       commitEdit: (id) => {
         this.commitEdit(id)
       },
-      collapseSelection: () => this.collapseSelection(),
+      collapseSelection: (inputType) => this.collapseSelection(inputType),
       syncFromDom: (id, re) => this.syncFromDom(id, re),
       caretAtAtomEdge: (blockId, tx, x, y) => this.caretAtAtomEdge(blockId, tx, x, y),
       caretInsideAtom: (blockId, tx, x, y) => this.caretInsideAtom(blockId, tx, x, y),

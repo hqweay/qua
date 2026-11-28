@@ -1893,6 +1893,18 @@
   margin-bottom: var(--ui-gap-2);
   font-size: var(--ui-fs-sm);
   color: var(--ui-text-secondary);
+  /*
+   * 条数／条件摘要／过期提示是 chrome，不是正文：划选或 ⌘A 穿过身体时
+   * 不该把它们带进复制载荷。名字（`.queryview-title`）是这一行唯一的可写落点，
+   * 必须留着可选——它是被 `user-select` 继承困住的例外。
+   */
+  user-select: none;
+  -webkit-user-select: none;
+}
+.queryview-title,
+.queryview-title * {
+  user-select: text;
+  -webkit-user-select: text;
 }
 /* 抬头收窄时，收缩量由能省略的两格（标题、条件摘要）吃掉；
    其余件一律不换行不收缩——「0 条结果」「不分组」被压成竖排字

@@ -3589,7 +3589,7 @@ await check('T238 查询块标题的行内编辑与普通块同档：划选加�
       return (b?.content ?? []).map((r) => ({ t: r.t, marks: r.marks ?? null, label: r.label ?? '', v: (r.v ?? '').slice(0, 6) }))
     }, fx.qid)
   const hasBold = (runs) => runs.some((r) => r.marks?.bold)
-  /** 点进一行的正文并双击选一个词（⌘A 是整屏选区，不是这一行的） */
+  /** 点进一行的正文并双击选一个词（⌘A 现在只选当前块，不是整屏） */
   const dblclickRow = async (sel, offset = 60) => {
     const box = await page.locator(sel).first().boundingBox()
     await page.mouse.dblclick(box.x + Math.min(offset, box.width / 2), box.y + box.height / 2)
@@ -4732,21 +4732,90 @@ await check('T35 跨块拖拽选块 / Shift+拖拽选文本 / 多块菜单删除
   assert(inner.count === 0, `文本内部 Shift+↓ 不应起块选区：${JSON.stringify(inner)}`)
   assert(inner.textSel.length > 0, `文本内部 Shift+↓ 应是原生文本选区：${JSON.stringify(inner.textSel)}`)
 
-  // ⑧ ⌘A 两次：第一次文本全选；已全选时再按升级为全选块
-  await page.keyboard.press('Escape')
-  await page.evaluate((id) => window.__qua.focusBlock(id, 0), ids.a)
+  // ⑧ ⌘A 渐进：当前块正文 → 父块（连整棵可见子树）→ 整屏可见行
+  const kid = await page.evaluate((b) => {
+    const ed = window.__qua.__editor
+    const now = Date.now()
+    const kid = { id: 'rung-kid', content: [{ t: 'text', v: '子块甲' }], children: [], created: now, modified: now }
+    ed.write((tx) => {
+      tx.insert(kid, b, 0)
+    })
+    ed.renderAll()
+    return kid.id
+  }, ids.b)
+  await page.waitForSelector(`.blk[data-block-id="${kid}"] .tx`, { timeout: 3000 })
+  await page.evaluate(() => window.__qua.__editor.bsel.clearBlockSelection())
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), kid)
   await page.keyboard.press(kbd('mod+a'))
-  const textAll = await page.evaluate(() => ({
+  const textCurrent = await page.evaluate(() => ({
     count: window.__qua.snapshot().blockSelectionCount,
     sel: window.__qua.snapshot().selection,
   }))
-  assert(textAll.count === 0, `第一次 ⌘A 应是文本全选：${JSON.stringify(textAll)}`)
+  assert(textCurrent.count === 0, `第一次 ⌘A 应只选当前块正文（不是整屏）：${JSON.stringify(textCurrent)}`)
+  assert(
+    textCurrent.sel?.aBlock === kid &&
+      textCurrent.sel?.aOff === 0 &&
+      textCurrent.sel?.hBlock === kid &&
+      textCurrent.sel?.hOff === 3,
+    `第一次 ⌘A 应选中「子块甲」整段：${JSON.stringify(textCurrent.sel)}`,
+  )
+  await page.keyboard.press(kbd('mod+a'))
+  const parentSel = await page.evaluate(({ b, kid, a }) => ({
+    count: window.__qua.snapshot().blockSelectionCount,
+    bPainted: document.querySelector(`.blk[data-block-id="${b}"]`)?.dataset.blocksel === '1',
+    kidPainted: document.querySelector(`.blk[data-block-id="${kid}"]`)?.dataset.blocksel === '1',
+    aPainted: document.querySelector(`.blk[data-block-id="${a}"]`)?.dataset.blocksel === '1',
+  }), { b: ids.b, kid, a: ids.a })
+  assert(
+    parentSel.count === 2 && parentSel.bPainted && parentSel.kidPainted,
+    `第二次 ⌘A 应选中父块**连整棵子树**（B＋子块）：${JSON.stringify(parentSel)}`,
+  )
+  assert(!parentSel.aPainted, `父块子树以外的行不应被选中：${JSON.stringify(parentSel)}`)
   await page.keyboard.press(kbd('mod+a'))
   const blockAll = await state()
-  assert(blockAll.count > 0, `第二次 ⌘A 应升级为块选区：${JSON.stringify(blockAll)}`)
+  assert(blockAll.count > parentSel.count, `第三次 ⌘A 应升到整屏可见行：${JSON.stringify(blockAll)}`)
 
-  await ctx.close()
-  return `单块内拖=文本；A→C=3 块；右键多块菜单删除 + 一次撤销；Shift+拖=跨块文本；Mod+Shift+A 全选块；Enter 清选区；Esc 选中当前块；Shift+↓ 边界规则；⌘A 两次升级`
+  /**
+   * 顶档删除：选区里含装载根（页）⇒ 根不删自己，删它被选中的内容。
+   * 断言必须读**模型**：旧实现里浏览器只改 DOM，模型一块没少，刷新就回来。
+   */
+  await page.keyboard.press('Backspace')
+  await page.waitForTimeout(200)
+  const wiped = await page.evaluate(() => ({
+    texts: window.__qua.blocks().map((b) => b.text),
+    sel: window.__qua.snapshot().selection,
+  }))
+  assert(
+    !wiped.texts.includes('AAAA') &&
+      !wiped.texts.includes('BBBB') &&
+      !wiped.texts.includes('CCCC') &&
+      !wiped.texts.includes('子块甲'),
+    `整屏档删除要落进模型（根不删）：${JSON.stringify(wiped.texts)}`,
+  )
+  await page.keyboard.press(kbd('mod+z'))
+  await page.waitForTimeout(200)
+  const restored = await state()
+  assert(
+    restored.texts.includes('AAAA') && restored.texts.includes('BBBB') && restored.texts.includes('CCCC'),
+    `一次撤销应复原整屏档删除：${JSON.stringify(restored.texts)}`,
+  )
+
+  // 再删一次并**真的关页重开**：模型删掉的块不能在重开后回来（用户报的那条）
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), ids.b)
+  await page.keyboard.press(kbd('mod+a'))
+  await page.keyboard.press(kbd('mod+a'))
+  await page.keyboard.press('Backspace')
+  await page.waitForTimeout(700)
+  const reopened = await reopenPage(browser, ctx, base, page)
+  await openFirstPage(reopened.page)
+  await reopened.page.waitForSelector('#editor .blk[data-block-id]', { timeout: 5000 })
+  const persisted = await reopened.page.evaluate(() => window.__qua.blocks().map((b) => b.text))
+  assert(
+    !persisted.includes('AAAA') && !persisted.includes('BBBB') && !persisted.includes('CCCC') && !persisted.includes('子块甲'),
+    `重开后被删的块不能回来：${JSON.stringify(persisted)}`,
+  )
+  await reopened.ctx.close()
+  return `单块内拖=文本；A→C=3 块；右键多块菜单删除 + 一次撤销；Shift+拖=跨块文本；Mod+Shift+A 全选块；Enter 清选区；Esc 选中当前块；Shift+↓ 边界规则；⌘A 三档（当前块→父块连子树→整屏）、整屏删除落模型且重开不回来`
 })
 
 /**
@@ -5687,8 +5756,48 @@ await check('T60 跨块选区收拢 ⇒ 首尾拼成一块、中间块（连子�
   assert(back.total === before.total, '一次撤销应复原块数：' + JSON.stringify({ before, back }))
   assert(back.texts.includes('AAAA') && back.texts.includes('子块不该留'), '撤销后文字与子树都应回来：' + JSON.stringify(back.texts))
 
+  /**
+   * 跨父块（a → b 的子块）拼不起来 ⇒ 回落按覆盖的可见行删。
+   * 用**真实按键**走 input（回落只对删除型 inputType 生效）；断言仍读模型。
+   */
+  const crossed = await page.evaluate(({ a, b }) => {
+    const ed = window.__qua.__editor
+    // 先把焦点给编辑容器：程序化 addRange 不会替我们聚焦，Delete 会落到 body 上
+    ed.container.focus()
+    const start = document.querySelector(`#editor .blk[data-block-id="${a}"] .tx`)
+    const end = document.querySelector(`#editor .blk[data-block-id="kid-${b}"] .tx`)
+    if (!start || !end) throw new Error('前置：首行与子块都要挂载')
+    const r = document.createRange()
+    r.setStart(start.firstChild, 1)
+    r.setEnd(end.firstChild, 1)
+    const s = document.getSelection()
+    s.removeAllRanges()
+    s.addRange(r)
+    return r.toString()
+  }, { a: before.a, b: before.b })
+  assert(crossed.length > 0, '前置：跨父块文本选区已建立')
+  await page.waitForFunction(
+    ({ a, b }) => {
+      const s = window.__qua.snapshot().selection
+      return s?.aBlock === a && s?.hBlock === `kid-${b}`
+    },
+    { a: before.a, b: before.b },
+    { timeout: 3000 },
+  )
+  await page.keyboard.press('Delete')
+  await page.waitForTimeout(300)
+  const fallback = await page.evaluate(() => ({
+    texts: window.__qua.blocks().map((x) => x.text),
+    total: window.__qua.snapshot().totalBlocks,
+  }))
+  assert(
+    !fallback.texts.includes('AAAA') && !fallback.texts.includes('BBBB') && !fallback.texts.includes('子块不该留'),
+    `跨父块删除回落必须落进模型：${JSON.stringify(fallback)}`,
+  )
+  assert(fallback.total === before.total - 3, `回落删的是覆盖的整行（A、B 与子块）：${JSON.stringify({ before, fallback })}`)
+
   await ctx.close()
-  return `跨块收拢：块数 ${before.total}→${after.total}、拼成「AABB」，一次撤销连子树一起复原`
+  return `跨块收拢：块数 ${before.total}→${after.total}、拼成「AABB」，一次撤销连子树一起复原；跨父块拼不起来 ⇒ 回落按覆盖行删（模型真少块）`
 })
 
 await check('T27 空块就是空行（不挂占位）、journal 日期不可聚焦、折叠图标贴自己的块标', async () => {
@@ -26587,8 +26696,18 @@ await check('T263 选区转引用：同名地址复用、没有就新建页、�
   )
 
   // ③ 跨块选区：气泡照常出现，但没有「转为引用」这一颗
-  await page.evaluate(() => window.__qua.focusBlock('selection-ref-c', 3))
-  await page.keyboard.press('Meta+a')
+  //    ⌘A 现在只选当前块，跨块文本由 Shift+拖/显式 Range 构造（这里用后者，省掉鼠标几何）
+  await page.evaluate(() => {
+    const start = document.querySelector('#editor .blk[data-block-id="selection-ref-c"] .tx')
+    const end = document.querySelector('#editor .blk[data-block-id="selection-ref-d"] .tx')
+    if (!start || !end) throw new Error('前置：c/d 两行都要挂载')
+    const r = document.createRange()
+    r.setStart(start.firstChild, 1)
+    r.setEnd(end.firstChild, 2)
+    const s = document.getSelection()
+    s.removeAllRanges()
+    s.addRange(r)
+  })
   await page.waitForFunction(() => document.querySelectorAll('.selbar').length === 1, null, { timeout: 3000 })
   const cross = await page.evaluate(() => ({
     sel: window.__qua.snapshot().selection,
