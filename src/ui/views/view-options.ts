@@ -248,7 +248,8 @@ export class ViewOptionsPanel {
   }
 
   private renderSort(axes: readonly ViewAxis[], source: Source, view: ViewConfig | null): void {
-    if (axes.includes('sort') && view !== null) {
+    // 结构映射表的排序键是「第几列」，正确入口在视图…菜单；这里按属性键画出来点了只会被命令层拒。
+    if (axes.includes('sort') && view !== null && view.kind !== 'list-table') {
       const body = this.section(t('ui.view.opt.sort'), t('ui.view.opt.sortHint'), 'lucide:arrow-up-down')
       paintSortRows(body, this.sortKeys(), (view.sort ?? []).map((s) => ({ ...s })), (draft) => {
         this.deps.invoke('core.view/set-sort', { owner: this.deps.owner, viewId: this.deps.viewId(), sort: draft })

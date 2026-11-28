@@ -37110,6 +37110,89 @@ await check('T388 平表 P1：表头建列／列头改名／行把手拖动／�
   return '建列/改名/方向键浏览/行把手拖动；排序态禁拖'
 })
 
+/* ---------------------------------------------------------------- T389 */
+
+await check('T389 大纲表格正确性：假排序入口收起、排序就地、三级子块增删实时、悬空把手退场', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const fx = await buildListTree(page)
+  await page.evaluate((rid) => window.__qua.invoke('core.view/add', { blockId: rid, kind: 'list-table' }), fx.root)
+  await page.waitForTimeout(450)
+
+  // ① 选项面板不再画「按属性键排序」：列是位置，正确入口在视图…菜单
+  await page.locator('.queryview-options').first().click()
+  await page.waitForSelector('.queryview-optionspanel', { timeout: 4000 })
+  const opt = await page.evaluate(() => {
+    const sections = [...(document.querySelector('.queryview-optionspanel')?.querySelectorAll('.vopt-section') ?? [])].map(
+      (s) => (s.textContent ?? '').trim(),
+    )
+    return { sort: sections.some((s) => s.startsWith('排序')), sections }
+  })
+  assert(!opt.sort, `大纲表格不该有按属性键排序的假入口：${JSON.stringify(opt)}`)
+  await page.locator('.queryview-options').first().click()
+
+  // ② 三级子块增删 ⇒「＋N 项」与展开区当场跟着变
+  const cellOf = (state, id) => state.rows.flatMap((r) => r.cells).find((c) => c.block === id)
+  await page.locator(`.lt-cell[data-block-id="${fx.cells.c32}"] .lt-more`).click()
+  await page.waitForTimeout(250)
+  const subBefore = cellOf(await listState(page), fx.cells.c32)
+  assert(subBefore && subBefore.subs === 1, `前置：展开区有 1 个三级子块：${JSON.stringify(subBefore)}`)
+  await page.evaluate(
+    ({ rid, parent }) =>
+      window.__qua.invoke('core.view/new-row', { owner: { kind: 'block', blockId: rid }, blockId: parent }),
+    { rid: fx.root, parent: fx.cells.c32 },
+  )
+  await page.waitForTimeout(450)
+  const subAfter = cellOf(await listState(page), fx.cells.c32)
+  assert(subAfter && subAfter.subs === 2, `加三级子块后展开区要当场多一行：${JSON.stringify(subAfter)}`)
+  const dangling = await page.evaluate(() => document.querySelectorAll('.lt-sub-item [data-drag-for]').length)
+  assert(dangling === 0, `三级格的把手不能悬空：${dangling}`)
+  await page.locator(`.lt-cell[data-block-id="${fx.cells.c32}"] .lt-more`).click()
+  await page.waitForTimeout(200)
+  const collapsed = cellOf(await listState(page), fx.cells.c32)
+  assert(collapsed.more.includes('2'), `收起时「＋N 项」要报新计数：${JSON.stringify(collapsed)}`)
+
+  // ③ 排序就地：表头节点盖章，排序后还是同一个节点（不走整页重装）
+  await page.evaluate(() => {
+    const el = document.querySelector('.lt-cell--head')
+    if (el) el.__ltProbe = 'keep'
+  })
+  await page.evaluate(
+    (rid) => window.__qua.invoke('core.view/set-sort', { owner: { kind: 'block', blockId: rid }, by: '0', dir: 'asc' }),
+    fx.root,
+  )
+  await page.waitForTimeout(450)
+  const probed = await page.evaluate(() => document.querySelector('.lt-cell--head')?.__ltProbe ?? '')
+  assert(probed === 'keep', `排序只换显示序，不重装整页：${probed}`)
+
+  // ④ 越界排序列被拒：配置不动，也不静默排成原序
+  const sortCfg = () =>
+    page.evaluate((rid) => {
+      const walk = (list) => {
+        for (const b of list) {
+          if (b.id === rid) return b
+          const hit = walk(b.children ?? [])
+          if (hit) return hit
+        }
+        return null
+      }
+      const host = walk(window.__qua.__editor.store.blocks)
+      const active = (host?.props?._views ?? []).find((v) => v.id === host?.props?._activeView)
+      return active?.listTable?.sort ?? null
+    }, fx.root)
+  const cfgBefore = await sortCfg()
+  const bad = await page.evaluate(
+    (rid) => window.__qua.invoke('core.view/set-sort', { owner: { kind: 'block', blockId: rid }, by: '99', dir: 'asc' }),
+    fx.root,
+  )
+  const cfgAfter = await sortCfg()
+  assert(bad.handled === false, `越界列应被命令层拒绝：${JSON.stringify(bad)}`)
+  assert(JSON.stringify(cfgBefore) === JSON.stringify(cfgAfter), `拒绝时配置不变：${JSON.stringify({ cfgBefore, cfgAfter })}`)
+
+  await ctx.close()
+  return '假排序入口收起；排序就地不重装；三级增删实时；悬空把手退场；越界列被拒'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

@@ -14,6 +14,7 @@
  */
 import {
   canonicalSpec,
+  isDeleted,
   isQueryBlock,
   isQueryNode,
   mkBlock,
@@ -372,10 +373,14 @@ export function viewConfigCommands(
       if (!view || view.kind !== 'list-table') return false
       const position = Number(col)
       if (!Number.isInteger(position) || position < 0) return false
+      if (owner.kind === 'block') {
+        const cols = d.kb.children(owner.blockId).filter((b) => !isDeleted(b))
+        if (position >= cols.length) return false
+      }
       const direction = dir === 'desc' ? 'desc' : dir === 'asc' ? 'asc' : ''
       const next: ListSort | undefined = direction === '' ? undefined : { col: position, dir: direction }
       d.owners.write(owner, { views: upsertView(data.views, withListSort(view, next)) })
-      after()
+      reveal(owner)
       return true
     },
 

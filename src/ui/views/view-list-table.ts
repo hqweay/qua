@@ -67,6 +67,8 @@ export class ViewListTable {
   private shape = ''
   /** 上一次重搭/换格时展开的项：用来只换受影响那一格，而不是拆整表 */
   private renderedExpanded = new Set<string>()
+  /** 每一格的三级子块 id 序列：格上的「＋N 项」与展开区靠它发现增删 */
+  private subKeys = new Map<string, string>()
 
   constructor(deps: ViewListTableDeps) {
     this.deps = deps
@@ -93,7 +95,10 @@ export class ViewListTable {
    */
   render(ids?: readonly string[]): void {
     const table = listTableOf(this.deps.host().id, this.deps.kb)
-    const rows = sortListRows(table.rows, this.deps.view().listTable?.sort)
+    const rawSort = this.deps.view().listTable?.sort
+    // 列是位置元组：插/删列后旧 col 可能越界；读路径夹到列数内，别拿空列静默排成原序
+    const sort = rawSort !== undefined && rawSort.col < table.columns.length ? rawSort : undefined
+    const rows = sortListRows(table.rows, sort)
     // 展开集只留还在表里的项：块被删/搬走之后，那一格不再是「同一格」
     const live = new Set<string>()
     for (const r of rows) for (const c of r.cells) if (c) live.add(c.block.id)
@@ -102,13 +107,33 @@ export class ViewListTable {
     const shape = this.shapeOf(rows, table.columns)
     this.rows = rows
     this.columns = table.columns
+    const subKeys = new Map<string, string>()
+    for (const r of rows) for (const c of r.cells) if (c) subKeys.set(c.block.id, c.children.map((x) => x.id).join(','))
 
     if (shape !== this.shape) {
       // 列或行成员真的变了：只有这时才整表重搭
       this.shape = shape
+      this.subKeys = subKeys
       this.buildAll()
       return
     }
+    /**
+     * 三级子块增删只换那一格：「＋N 项」的计数与展开区都从 `item.children` 来，
+     * 但它们不在整表形状签名里（否则加一个孙块就拆整表、打断 IME）。
+     */
+    if (this.subKeys.size > 0 || subKeys.size > 0) {
+      const changed = new Set<string>()
+      for (const [id, key] of subKeys) if (this.subKeys.get(id) !== key) changed.add(id)
+      for (const id of this.subKeys.keys()) if (!subKeys.has(id)) changed.add(id)
+      if (changed.size > 0) {
+        const editing = this.deps.cell.editingId
+        const ready = new Set([...changed].filter((id) => id !== editing))
+        if (ready.size > 0) this.refreshExpandedCells(ready)
+        // 正在编辑的那格留旧键：退出编辑后的下一次 render 再补刷
+        if (editing !== null && changed.has(editing)) subKeys.set(editing, this.subKeys.get(editing) ?? '')
+      }
+    }
+    this.subKeys = subKeys
 
     // 展开/收起：只换受影响那一格，别的格（可能在编辑）不动
     const changed = new Set<string>()
@@ -374,7 +399,6 @@ export class ViewListTable {
       marker.type = 'button'
       marker.className = 'lt-sub-marker'
       marker.dataset.tip = t('ui.view.openBlock')
-      marker.dataset.dragFor = child.id
       marker.addEventListener('click', (e) => {
         e.preventDefault()
         e.stopPropagation()
@@ -428,6 +452,7 @@ export class ViewListTable {
   /** 展开/收起只换那一格：旧格连同展开区里登记的投影体一起退掉，再用 `makeItemCell` 建新格 */
   private refreshExpandedCells(ids: ReadonlySet<string>): void {
     for (const id of ids) {
+      if (this.deps.cell.editingId === id) continue
       const cells = [...this.grid.querySelectorAll<HTMLElement>('.lt-cell')].filter(
         (c) => !c.classList.contains('lt-cell--head') && c.dataset.blockId === id,
       )
