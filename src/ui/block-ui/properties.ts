@@ -232,7 +232,7 @@ export interface PropertiesDeps {
  * **属性值段**（行渲染器与其最小能力包）住 `./fields-section.ts`。
  * 本文件从那里再导出，**对外的符号名不变**（表格格子、行内浮层照旧 import 这里）。
  */
-export { makeCellEditor } from './value-editor.ts'
+export { makeCellEditor, syncAssetCell } from './value-editor.ts'
 export { makeFieldRow, type FieldRowDeps } from './fields-section.ts'
 export type { CellEditorDeps, CellEditorSurface, RefIslandDeps } from './value-editor.ts'
 import { disposeRefIslandsIn, ensureRefIslandsIn } from './value-editor.ts'

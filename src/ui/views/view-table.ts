@@ -38,7 +38,7 @@ import { t } from '../../core/infra/msg.ts'
 import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
 import { bindCellBrowseKeys, bindCellKeys, type CellNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { buildMarker } from '../../view/editor/marker.ts'
-import { makeCellEditor } from '../block-ui/properties.ts'
+import { makeCellEditor, syncAssetCell } from '../block-ui/properties.ts'
 import { mentionDerivedOf, renderMentionField } from './mention-field.ts'
 import {
   CHILDREN_COLUMN,
@@ -1021,8 +1021,14 @@ export class ViewTable {
        * 判据收窄到「焦点在输入框／可编辑区里」——只是按过格子里的按钮（多值 chips 的
        * `×`、下拉）不算：那种焦点本来就随控件一起消失，而把它算进来会让
        * 「刚摘掉一项、格子还画着旧项」变成一次静默的无反应。
+       *
+       * 资产格例外一半：值可能被**异步入库**或撤销从外部改掉，控件自己会
+       * 「值没变就不动」；这里原地同步、不重建，焦点照旧。
        */
-      if (isTypingIn(cell)) continue
+      if (isTypingIn(cell)) {
+        syncAssetCell(cell, r.block.props?.[key])
+        continue
+      }
       cell.replaceChildren(this.cellContent(r, key))
     }
   }

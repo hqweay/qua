@@ -86,6 +86,12 @@ export interface RefIslandDeps {
 const REF_ISLANDS = new WeakMap<HTMLElement, { ensure: () => void; dispose: () => void }>()
 
 /**
+ * 表格格的资产控件：模型值从**外部**变了（撤销／另一面写入）而这一格仍持焦时，
+ * 原地刷新控件。查询 `syncAssetCell`；不重建格子，焦点与 IME 都不动。
+ */
+const ASSET_CELL_SYNCS = new WeakMap<HTMLElement, (value: unknown) => void>()
+
+/**
  * ref 值行装目标块的正文（深度 1 的 inline 岛）。
  *
  * 三个口径都写在参数里：
@@ -219,6 +225,18 @@ function chipAddButton(title: string, onClick: (anchor: DOMRect) => void): HTMLB
 
 /** 值控件画在哪：面板/抽屉给整宽富控件，表格格只给一行（格子定高，不被预览撑破） */
 export type CellEditorSurface = 'panel' | 'cell'
+
+/**
+ * 表格修补用：这一格是资产控件 ⇒ 用模型值原地刷新它（不重建、不夺焦）。
+ * 返回 false 表示不是资产格，调用方按原来的「正在打字不碰」处理。
+ */
+export function syncAssetCell(cell: HTMLElement, value: unknown): boolean {
+  const box = cell.querySelector<HTMLElement>('.prop-asset')
+  const sync = box ? ASSET_CELL_SYNCS.get(box) : undefined
+  if (!sync) return false
+  sync(value)
+  return true
+}
 
 /**
  * 一行值的编辑器（按 kind）。返回控件元素。
@@ -668,24 +686,32 @@ export function makeCellEditor(
      * 表格的局部修补会跳过持焦的格子（为了不打断 IME），所以异步回来的值
      * 不能只指望那次重画——粘贴／选文件／摘除都必须当场可见。
      */
-    const apply = (value: string | string[] | undefined): void => {
+    const sameRefs = (a: readonly string[], b: readonly string[]): boolean =>
+      a.length === b.length && a.every((x, i) => x === b[i])
+    const syncFromModel = (value: unknown): void => {
       const next = assetRefsOf(value)
+      // 值没变 ⇒ 不动控件：这条修补也会因同一块的**别的**属性变化被叫到，
+      // 不能让一次无关通知清掉正在手填的地址
+      if (sameRefs(next, refs)) return
+      refs = next
+      paintPreview()
+      renderIcon(
+        lead,
+        refs[0] && assetRefKindOf(refs[0]) === 'internal' ? 'lucide:file' : 'lucide:link',
+        'link',
+        'sm',
+      )
+      if (!many) input.value = refs[0] ?? ''
+      if (summary) summary.textContent = assetRefSummary(refs[0] ?? '')
+    }
+    ASSET_CELL_SYNCS.set(box, syncFromModel)
+
+    const apply = (value: string | string[] | undefined): void => {
       /**
        * 空值＝合法清空；已知形状合法才更新本地。
        * 手填的坏地址交给写路径 toast —— 控件不能先假装它成了值。
        */
-      if (value === undefined || value === '' || next.length > 0) {
-        refs = next
-        paintPreview()
-        renderIcon(
-          lead,
-          refs[0] && assetRefKindOf(refs[0]) === 'internal' ? 'lucide:file' : 'lucide:link',
-          'link',
-          'sm',
-        )
-        if (!many) input.value = refs[0] ?? ''
-        if (summary) summary.textContent = assetRefSummary(refs[0] ?? '')
-      }
+      if (value === undefined || value === '' || assetRefsOf(value).length > 0) syncFromModel(value)
       send(value)
     }
 
