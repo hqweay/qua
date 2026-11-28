@@ -350,6 +350,8 @@ export class SurfaceEditor {
     slot.dataset.editing = '1'
     const row = slot.closest<HTMLElement>('.tv-row, .lt-row')
     if (row) row.dataset.editing = '1'
+    const cell = slot.closest<HTMLElement>('.tv-cell')
+    if (cell) cell.dataset.editing = '1'
     this.bindKeys(island.root, ed, blockId, 'cell', nav)
     /**
      * **焦点必须落到里层的可编辑宿主上**：只调 `placeCaret` 不会搬焦点，
@@ -546,6 +548,8 @@ export class SurfaceEditor {
     delete cur.slot.dataset.editing
     const row = cur.slot.closest<HTMLElement>('.tv-row, .lt-row')
     if (row) delete row.dataset.editing
+    const cell = cur.slot.closest<HTMLElement>('.tv-cell')
+    if (cell) delete cell.dataset.editing
     cur.island.dispose()
     cur.island.root.remove()
     this.deps.onClose(cur.blockId, fold)

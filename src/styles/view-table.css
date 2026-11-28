@@ -338,17 +338,21 @@
   text-decoration: line-through;
   text-decoration-color: var(--ui-text-tertiary);
 }
-/* 编辑期：那一行把高度让给内容。密度是阅读期的约束，不是书写期的 —— 
-   固定行高是虚拟化的前提，但「正在写的那一行」可以临时不是固定高度。 */
+/* 编辑期：只有**正在写那一格**让高度给内容；行仍保持居中口径，邻格文字不跟着挪 */
 .tv-row[data-editing='1'] {
   height: auto;
   min-height: var(--tv-row-h);
-  align-items: stretch;
   background: var(--ui-surface);
 }
-.tv-row[data-editing='1'] > .tv-cell {
+.tv-cell[data-editing='1'] {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
   overflow: visible;
   white-space: normal;
+}
+.tv-cell[data-editing='1'] > .tv-title-inner {
+  flex: 1 1 auto;
 }
 /* 只钉平表的固定行高编辑格；描边由上面的 focus-within 给，这里只管高度与滚动 */
 .tv-row .tv-title-inner[data-editing='1'] {
