@@ -255,9 +255,11 @@ function openViewMenu(owner: ViewOwnerRef, dropdownAnchor?: DOMRect | null, trig
         v.kind === 'list-table'
           ? 'lucide:table-properties'
           : v.kind === 'cards'
-            ? cardLayout === 'columns'
-              ? 'lucide:columns-3'
-              : 'lucide:layout-grid'
+            ? v.cards?.preset === 'gallery'
+              ? 'lucide:image'
+              : cardLayout === 'columns'
+                ? 'lucide:columns-3'
+                : 'lucide:layout-grid'
             : v.kind === 'tabs'
               ? v.tabs?.direction === 'vertical'
                 ? 'lucide:panel-left'
@@ -356,6 +358,18 @@ function openViewMenu(owner: ViewOwnerRef, dropdownAnchor?: DOMRect | null, trig
     })
   }
   /**
+   * **画廊不是新 kind**：同一张卡片看法换卡面。菜单仍要两个入口，因为「新建一张卡片」
+   * 与「新建一张画廊」是两个意图；落盘都是 `kind:'cards'`，后者带 `preset:'gallery'`。
+   */
+  if (storedKindsFor(source).includes('cards')) {
+    rows.push({
+      id: 'view/add/gallery',
+      label: t('ui.view.addGallery'),
+      icon: 'lucide:image',
+      group: 'view/9-add',
+    })
+  }
+  /**
    * 下拉（来自抬头那颗「当前看法」按钮）自带锚点；块菜单那条入口没有，
    * 退回「聚焦块的块标」——两条路打开的是同一份菜单。
    */
@@ -411,6 +425,8 @@ function openViewMenu(owner: ViewOwnerRef, dropdownAnchor?: DOMRect | null, trig
         void getRegistry().invoke('core.view/set-filter', { owner, viewId: active.id, filter: null }, 'menu')
       } else if (id === 'view/remove' && active) {
         void getRegistry().invoke('core.view/remove', { owner, viewId: active.id }, 'menu')
+      } else if (id === 'view/add/gallery') {
+        void getRegistry().invoke('core.view/add', { owner, kind: 'cards', preset: 'gallery' }, 'menu')
       } else if (id.startsWith('view/add/')) void getRegistry().invoke('core.view/add', { owner, kind: id.slice('view/add/'.length) }, 'menu')
     },
   })

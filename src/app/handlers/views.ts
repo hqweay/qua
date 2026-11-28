@@ -13,7 +13,8 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
   'core.view/add': (a, app) => {
     const owner = ownerOrCur(a, app)
     if (!owner) return false
-    return app.addView(owner, S(a.kind, 'table')) !== ''
+    const preset = a.preset === 'gallery' ? 'gallery' : undefined
+    return app.addView(owner, S(a.kind, 'table'), preset) !== ''
   },
   'core.view/set-active': (a, app) => {
     const owner = ownerOrCur(a, app)
@@ -62,6 +63,40 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
     if (!owner || !viewId) return false
     if (direction !== 'horizontal' && direction !== 'vertical') return false
     return app.viewSetTabsDirection(owner, viewId, direction)
+  },
+  /** 卡片的呈现 preset：块卡／画廊卡（不是新 kind；只换卡面） */
+  'core.view/set-cards-preset': (a, app) => {
+    const owner = ownerOrCur(a, app)
+    const viewId = S(a.viewId)
+    const preset = S(a.preset)
+    if (!owner || !viewId) return false
+    if (preset !== 'block' && preset !== 'gallery') return false
+    return app.viewSetCardsPreset(owner, viewId, preset)
+  },
+  /** 画廊封面来源：`own` 自动取图／`none` 纯文字卡 */
+  'core.view/set-cover': (a, app) => {
+    const owner = ownerOrCur(a, app)
+    const viewId = S(a.viewId)
+    const cover = S(a.cover)
+    if (!owner || !viewId) return false
+    if (cover !== 'own' && cover !== 'none') return false
+    return app.viewSetGalleryCover(owner, viewId, cover)
+  },
+  /** 画廊封面钉在哪一栏（`''` ＝ 自动取图） */
+  'core.view/set-cover-prop': (a, app) => {
+    const owner = ownerOrCur(a, app)
+    const viewId = S(a.viewId)
+    if (!owner || !viewId) return false
+    return app.viewSetGalleryCoverProp(owner, viewId, S(a.propId))
+  },
+  /** 画廊封面比例：16:9（缺省）／4:3／1:1／native */
+  'core.view/set-cover-ratio': (a, app) => {
+    const owner = ownerOrCur(a, app)
+    const viewId = S(a.viewId)
+    const ratio = S(a.ratio)
+    if (!owner || !viewId) return false
+    if (ratio !== '16:9' && ratio !== '4:3' && ratio !== '1:1' && ratio !== 'native') return false
+    return app.viewSetGalleryCoverRatio(owner, viewId, ratio)
   },
   /**
    * 写分组键；`groupBy:''` ＝ 清掉（与 set-sort 的空串清掉同一约定）。

@@ -23,7 +23,7 @@ import type { Cardinality, ChoiceScope, UiPosition } from '../props/props.ts'
 import type { RefDomain } from '../props/ref-domain.ts'
 import type { SecLayout } from '../query/feed.ts'
 import type { DerivedSource, MountHost } from '../views/mount.ts'
-import type { TabsDirection, ViewConfig } from '../views/view.ts'
+import type { CardsPreset, CoverRatio, TabsDirection, ViewConfig } from '../views/view.ts'
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
 
@@ -847,7 +847,7 @@ export interface App {
    * 表格的列在这里算**一次**并写进配置：算完就不随结果漂移（否则列宽/列序会自己动）。
    * `owner` 可以是块，也可以是 local tab —— 「配置住哪」由拥有者回答。
    */
-  addView(owner: ViewOwnerRef, kind: string): string
+  addView(owner: ViewOwnerRef, kind: string, preset?: CardsPreset): string
   /** 切换激活视图（`''` ＝ 这一份源的默认看法，删掉 `_activeView` 而不是存一个 outline） */
   setActiveView(owner: ViewOwnerRef, viewId: string): boolean
   /** 删一个视图：只动配置，记录一个字节不碰；删的是激活那个就去相邻项 */
@@ -904,6 +904,17 @@ export interface App {
    * 只对页签视图有意义；别的 kind 当场拒绝。
    */
   viewSetTabsDirection(owner: ViewOwnerRef, viewId: string, direction: TabsDirection): boolean
+  /**
+   * 卡片的**呈现 preset**：块卡（缺省）／画廊卡。
+   * 只对 cards 视图有意义：切换卡面不换记录、不换分组。
+   */
+  viewSetCardsPreset(owner: ViewOwnerRef, viewId: string, preset: CardsPreset): boolean
+  /** 画廊封面的来源（`own` 缺省自动取图／`none` 纯文字卡）。只对 cards 视图有意义 */
+  viewSetGalleryCover(owner: ViewOwnerRef, viewId: string, cover: 'own' | 'none'): boolean
+  /** 画廊封面钉在哪一栏（`''` ＝ 自动取图）。只对 cards 视图有意义 */
+  viewSetGalleryCoverProp(owner: ViewOwnerRef, viewId: string, propId: string): boolean
+  /** 画廊封面比例（`16:9` 缺省／`4:3`／`1:1`／`native`）。只对 cards 视图有意义 */
+  viewSetGalleryCoverRatio(owner: ViewOwnerRef, viewId: string, ratio: CoverRatio): boolean
   /**
    * 写一张视图的**切片**：与源的基础条件 AND 叠加（不替换），`null` ＝ 清掉。
    *

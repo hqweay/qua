@@ -72,8 +72,8 @@ export interface ViewOptionsDeps {
     /** 默认大纲的分段键是不是「所在页」（与 `group` 轴配套；其它键对大纲不生效） */
     pathsGrouped?: boolean
   }
-  /** 属性定义（排序键与显示清单的候选主体） */
-  fields: () => readonly { id: string; label: string }[]
+  /** 属性定义（排序键与显示清单的候选主体；`kind` 让画廊封面能只列 asset 栏） */
+  fields: () => readonly { id: string; label: string; kind?: string }[]
   /** 记录（分组候选的覆盖率分母） */
   records: () => readonly ViewRecord[]
   /** 未筛结果（快速筛选的候选：用它当候选源，「摘一颗一切回来」才有参照） */
@@ -118,6 +118,7 @@ export class ViewOptionsPanel {
     this.renderFilter(axes, source, filter)
     this.renderSort(axes, source, view)
     this.renderGroup(axes, source, view, pathsGrouped === true)
+    this.renderCards(view)
     this.renderPaths(axes, pathsHidden === true)
     this.renderDisplay(axes, source, view, display)
   }
@@ -347,6 +348,112 @@ export class ViewOptionsPanel {
       this.refresh()
     }
     body.append(select)
+  }
+
+  /* ---------------------------------------------------------- 卡片形式（cards 专用） */
+
+  /**
+   * 卡片的两副面孔：块卡（这一块的行）／画廊卡（封面＋名字＋选定属性）。
+   *
+   * 不是新 kind：数据、分组、`displayProps` 同源，只换投影。封面三格只在画廊卡下出现
+   * （块卡不读 `cards.gallery`——给了也是死配置）。
+   */
+  private renderCards(view: ViewConfig | null): void {
+    if (!view || view.kind !== 'cards') return
+    const body = this.section(t('ui.view.opt.cards'))
+    const preset = view.cards?.preset === 'gallery' ? 'gallery' : 'block'
+    const seg = document.createElement('div')
+    seg.className = 'vopt-seg'
+    for (const [value, label] of [
+      ['block', 'ui.view.opt.cardsBlock'],
+      ['gallery', 'ui.view.opt.cardsGallery'],
+    ] as const) {
+      seg.append(
+        this.segBtn(t(label), preset === value, () => {
+          if (preset === value) return
+          this.deps.invoke('core.view/set-cards-preset', {
+            owner: this.deps.owner,
+            viewId: this.deps.viewId(),
+            preset: value,
+          })
+          this.refresh()
+        }),
+      )
+    }
+    body.append(seg)
+    if (preset !== 'gallery') return
+
+    const gallery = view.cards?.gallery
+    const coverOn = gallery?.cover !== 'none'
+    const sourceSeg = document.createElement('div')
+    sourceSeg.className = 'vopt-seg'
+    for (const [value, label] of [
+      ['own', 'ui.view.opt.coverOwn'],
+      ['none', 'ui.view.opt.coverNone'],
+    ] as const) {
+      sourceSeg.append(
+        this.segBtn(t(label), coverOn === (value === 'own'), () => {
+          if (coverOn === (value === 'own')) return
+          this.deps.invoke('core.view/set-cover', {
+            owner: this.deps.owner,
+            viewId: this.deps.viewId(),
+            cover: value,
+          })
+          this.refresh()
+        }),
+      )
+    }
+    body.append(sourceSeg)
+    if (!coverOn) return
+
+    const assets = this.deps.fields().filter((f) => f.kind === 'asset')
+    const pin = document.createElement('select')
+    pin.className = 'ui-input vopt-group'
+    const auto = document.createElement('option')
+    auto.value = ''
+    auto.textContent = t('ui.view.opt.coverAuto')
+    pin.append(auto)
+    for (const f of assets) {
+      const o = document.createElement('option')
+      o.value = f.id
+      o.textContent = f.label
+      pin.append(o)
+    }
+    pin.value = gallery?.coverProp ?? ''
+    if (![...pin.options].some((o) => o.value === pin.value)) pin.value = ''
+    pin.onchange = () => {
+      this.deps.invoke('core.view/set-cover-prop', {
+        owner: this.deps.owner,
+        viewId: this.deps.viewId(),
+        propId: pin.value,
+      })
+      this.refresh()
+    }
+    body.append(pin)
+
+    const ratio = document.createElement('select')
+    ratio.className = 'ui-input vopt-group'
+    for (const [value, label] of [
+      ['16:9', 'ui.view.opt.ratioWide'],
+      ['4:3', 'ui.view.opt.ratioFourThree'],
+      ['1:1', 'ui.view.opt.ratioSquare'],
+      ['native', 'ui.view.opt.ratioNative'],
+    ] as const) {
+      const o = document.createElement('option')
+      o.value = value
+      o.textContent = t(label)
+      ratio.append(o)
+    }
+    ratio.value = gallery?.coverRatio ?? '16:9'
+    ratio.onchange = () => {
+      this.deps.invoke('core.view/set-cover-ratio', {
+        owner: this.deps.owner,
+        viewId: this.deps.viewId(),
+        ratio: ratio.value,
+      })
+      this.refresh()
+    }
+    body.append(ratio)
   }
 
   /* ---------------------------------------------------------- 显示（三态） */

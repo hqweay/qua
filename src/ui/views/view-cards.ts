@@ -15,11 +15,13 @@
  */
 import {
   ASSET_PROP,
+  assetRefKindOf,
   belowFieldsFor,
   cardLayoutOf,
   clickModsOf,
   checkNextOf,
   constrainBelowFields,
+  coverAssetOf,
   displayRowPropIds,
   dropMove,
   dropRefused,
@@ -36,6 +38,7 @@ import {
   sortRecords,
   type BelowFields,
   type Block,
+  type CardsGalleryConfig,
   type FindBlock,
   type BlockStore,
   type Doc,
@@ -49,10 +52,10 @@ import {
 } from '../../core/index.ts'
 import type { RowFoldSnapshot, SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { renderBlockRows } from '../block-ui/block-rows.ts'
-import { renderPropsLine } from '../block-ui/props-line.ts'
+import { fieldRowText, renderPropsLine } from '../block-ui/props-line.ts'
 import { rowActFrom, type RowAct } from '../../view/editor/row-acts.ts'
 import { bindDropTarget, clearDragBlock, dropZone, isRefDrag, setDragBlock, zoneHint } from '../../view/dnd.ts'
-import { onAssetChange } from '../../view/asset-views.ts'
+import { assetRefView, markAssetMissing, onAssetChange } from '../../view/asset-views.ts'
 import { t } from '../../core/infra/msg.ts'
 import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, GROUP_UNSET, type BucketizeOptions, type GroupBucket } from './grouping.ts'
 import { viewNote } from './view-note.ts'
@@ -205,19 +208,37 @@ export class ViewCards {
     this.offAsset()
   }
 
-  /** 一次整片画的形状签名：布局 ＋ 每张卡在哪一列（**不含显示排序**） */
+  /** 一次整片画的形状签名：卡面（preset/封面）＋ 布局 ＋ 每张卡在哪一列（**不含显示排序**） */
   private shapeOf(view: ViewConfig | null): string {
     const layout = cardLayoutOf(view)
+    const face = this.faceSigOf(view)
     const key = view?.groupBy ?? ''
     if (layout !== 'columns' || key === '' || groupsByStructure(view)) {
-      return `${layout}|${this.deps.records().map((r) => r.block.id).join(',')}`
+      return `${face}|${layout}|${this.deps.records().map((r) => r.block.id).join(',')}`
     }
     const o = this.bucketOpts(view)
     const { buckets } = bucketize(this.deps.records(), key, o)
-    return `${layout}|${key}|` + buckets
+    return `${face}|${layout}|${key}|` + buckets
       .map((b) => `${b.id}:${b.records.map((r) => r.block.id).join(',')}`)
       .sort()
       .join('|')
+  }
+
+  /** 卡面签名：块卡 / 画廊卡 ＋ 画廊的脸（来源／钉栏／比例）——配置变了必须整片重画 */
+  private faceSigOf(view: ViewConfig | null): string {
+    if (!this.isGallery(view)) return 'block'
+    const g = view?.cards?.gallery
+    return `gallery:${g?.cover ?? 'own'}:${g?.coverProp ?? ''}:${g?.coverRatio ?? '16:9'}`
+  }
+
+  /** 这一张看法画的是画廊卡吗（缺省＝块卡） */
+  private isGallery(view: ViewConfig | null = this.deps.view()): boolean {
+    return view?.kind === 'cards' && view.cards?.preset === 'gallery'
+  }
+
+  /** 画廊封面比例（缺省 16:9；由根上的 data 交给 CSS） */
+  private coverRatioOf(view: ViewConfig | null): string {
+    return view?.cards?.gallery?.coverRatio ?? '16:9'
   }
 
   /**
@@ -267,6 +288,8 @@ export class ViewCards {
     const view = this.deps.view()
     const layout = cardLayoutOf(view)
     this.root.dataset.layout = layout
+    this.root.dataset.preset = this.isGallery(view) ? 'gallery' : 'block'
+    this.root.dataset.coverRatio = this.coverRatioOf(view)
     const shape = this.shapeOf(view)
     // 形状没变（只有显示排序变了）⇒ 就地搬节点成新序，不拆卡
     if (shape === this.shapeSig && this.reorderInPlace(view)) return
@@ -603,7 +626,13 @@ export class ViewCards {
   private refreshRowFields(blocks: readonly Block[]): void {
     if (blocks.length === 0) return
     const scope = new Map<string, Block>()
-    for (const b of flatten({ roots: [...blocks] })) scope.set(b.id, b)
+    if (this.isGallery()) {
+      // 画廊卡只画记录自己那一块（没有行、没有子树）：属性行按记录现算
+      const recordIds = new Set(this.deps.records().map((r) => r.block.id))
+      for (const b of blocks) if (recordIds.has(b.id)) scope.set(b.id, b)
+    } else {
+      for (const b of flatten({ roots: [...blocks] })) scope.set(b.id, b)
+    }
     if (scope.size === 0) return
     const rows = [...scope.values()]
     const derive = this.rowDerive()
@@ -888,6 +917,112 @@ export class ViewCards {
 
 
   private card(r: ViewRecord, o: { draggable: boolean }): HTMLElement {
+    return this.isGallery() ? this.galleryCard(r, o) : this.blockCard(r, o)
+  }
+
+  /**
+   * **画廊卡**：扫一眼、点哪一个。封面＋名字＋`displayProps` 的只读值。
+   *
+   * 它不是块的行：不画子树/身体/gutter，不挂 inline 编辑器；点卡＝打开/聚焦那一块。
+   * 所以它不违反「读编同一份行」——那条只约束块卡（`blockCard`）。
+   */
+  private galleryCard(r: ViewRecord, o: { draggable: boolean }): HTMLElement {
+    const card = document.createElement('article')
+    card.className = 'vcard vcard-gallery'
+    card.dataset.blockId = r.block.id
+
+    const view = this.deps.view()
+    const cover = this.galleryCover(r, view?.cards?.gallery)
+    if (cover) card.appendChild(cover)
+
+    const summary = document.createElement('div')
+    summary.className = 'vcard-summary'
+    const title = document.createElement('div')
+    title.className = 'vcard-title'
+    title.textContent = blockLabel(r.block, this.kbFind)
+    summary.appendChild(title)
+
+    /**
+     * 属性只读：值走 `fieldRowText`（与块下属性行同一个格式化点），不给编辑入口。
+     * `below` 已按视图 `displayProps` 白名单约束过（空数组＝只标题）。
+     */
+    const props = document.createElement('div')
+    props.className = 'vcard-props'
+    for (const row of this.below.get(r.block.id)?.rows ?? []) {
+      const text = fieldRowText(row, (id) => this.deps.refLabel(id))
+      if (text === '') continue
+      const line = document.createElement('div')
+      line.className = 'vcard-prop'
+      const name = document.createElement('span')
+      name.className = 'vcard-prop-name ui-ellipsis'
+      name.textContent = row.label
+      const value = document.createElement('span')
+      value.className = 'vcard-prop-value ui-ellipsis'
+      value.textContent = text
+      line.append(name, value)
+      props.appendChild(line)
+    }
+    if (props.childElementCount > 0) summary.appendChild(props)
+    card.appendChild(summary)
+
+    if (o.draggable) card.appendChild(this.grip(r))
+
+    /**
+     * 点卡＝打开/聚焦那一块（普通中心／⇧ 右槽／⌘ 新页签）。
+     * 卡上没有内联编辑器，也没有行 chrome——一次点击只有一个动作。
+     */
+    card.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest('.vcard-grip')) return
+      e.preventDefault()
+      e.stopPropagation()
+      this.deps.openBlock(r.block.id, openActionOf(e))
+    })
+    return card
+  }
+
+  /**
+   * 画廊封面：有图才画，没有/文件坏就不占位（卡片回文字形）。
+   *
+   * 取哪张图是 `coverAssetOf` 的判据（`none`／缺图都在这里落成「没有封面」）；
+   * 比例四档：`native` 用资产索引的像素尺寸夹 [1/2, 12/5]，缺尺寸落回 16:9。
+   */
+  private galleryCover(r: ViewRecord, g?: CardsGalleryConfig): HTMLElement | null {
+    if (g?.cover === 'none') return null
+    const ref = coverAssetOf(r.block, g?.coverProp)
+    if (ref === '') return null
+    const asset = assetRefView(ref)
+    if (asset.state !== 'ready' || !asset.url) return null
+    const box = document.createElement('div')
+    box.className = 'vcard-cover'
+    if ((g?.coverRatio ?? '16:9') === 'native') {
+      const ratio = nativeRatioOf(asset.w, asset.h)
+      if (ratio !== '') box.style.aspectRatio = ratio
+    }
+    const img = document.createElement('img')
+    img.className = 'vcard-cover-img'
+    img.alt = ''
+    img.src = asset.url
+    /**
+     * 字节不在由 `<img>` 回答：内态上锁后 `onAssetChange` 重画这一张（封面消失、
+     * 卡片回到文字形）；外链只撤掉这一格，不留一个破图框。
+     */
+    img.addEventListener(
+      'error',
+      () => {
+        if (assetRefKindOf(ref) === 'internal') markAssetMissing(ref)
+        box.remove()
+      },
+      { once: true },
+    )
+    box.appendChild(img)
+    return box
+  }
+
+  /**
+   * **块卡**：这一块的行（读态与编辑态同一份），点一行进子树编辑器。
+   */
+  private blockCard(r: ViewRecord, o: { draggable: boolean }): HTMLElement {
     const card = document.createElement('article')
     card.className = 'vcard'
     card.dataset.blockId = r.block.id
@@ -1130,6 +1265,16 @@ export class ViewCards {
     grip.addEventListener('click', (e) => e.stopPropagation())
     return grip
   }
+}
+
+/**
+ * 原比例（`native`）：像素尺寸定比例，夹在 [1/2, 12/5]——一张长横幅或一张竖长图
+ * 不该把整个网格拉歪。尺寸缺一 ⇒ 空串（调用方落回 16:9）。
+ */
+function nativeRatioOf(w?: number, h?: number): string {
+  if (w === undefined || h === undefined || w <= 0 || h <= 0) return ''
+  const r = Math.min(2.4, Math.max(0.5, w / h))
+  return String(Math.round(r * 1000) / 1000)
 }
 
 /** 这一块是否引用了这份资产（正文 run／`_asset` 身体槽／属性值）——与装配层重画判据同形 */

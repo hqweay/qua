@@ -945,6 +945,78 @@ button.queryview-chip:hover {
   cursor: grabbing;
 }
 
+/* ---------------------------------------------------------------- 画廊卡
+   同一张看法、同一个分组容器，只是卡面换成「封面＋名字＋选定属性」。
+   它不是块的行：没有正文/子树/gutter，点卡打开那一块（`preset:'gallery'`）。 */
+.vcard-gallery {
+  cursor: pointer;
+}
+.vcard-gallery .vcard-cover {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--ui-surface-sunken);
+  flex: none;
+}
+.vcards[data-cover-ratio='4:3'] .vcard-gallery .vcard-cover {
+  aspect-ratio: 4 / 3;
+}
+.vcards[data-cover-ratio='1:1'] .vcard-gallery .vcard-cover {
+  aspect-ratio: 1 / 1;
+}
+/* 原比例＝每张卡自己的高度：网格跟着变成参差（这正是它要的效果，不是没对齐） */
+.vcards[data-layout='grid'][data-cover-ratio='native'] {
+  align-items: start;
+}
+.vcard-gallery .vcard-cover-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.vcard-gallery .vcard-summary {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  padding: var(--ui-gap-3);
+}
+.vcard-gallery .vcard-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--ui-text);
+  font-size: var(--ui-fs-md);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+  word-break: break-word;
+}
+.vcard-gallery .vcard-props {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+}
+.vcard-gallery .vcard-prop {
+  display: flex;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+}
+.vcard-gallery .vcard-prop-name {
+  flex: 0 0 auto;
+  max-width: 45%;
+  color: var(--ui-text-tertiary);
+}
+.vcard-gallery .vcard-prop-value {
+  flex: 1;
+  min-width: 0;
+  color: var(--ui-text);
+}
+
 /* ---------------------------------------------------------------- 日历 */
 .vc {
   display: flex;

@@ -42,7 +42,12 @@ import {
   withWidth,
   displayPropsOfRaw,
   withStructureGroup,
+  withCardsPreset,
+  withGalleryCover,
+  withGalleryCoverProp,
+  withGalleryCoverRatio,
   type Block,
+  type CardsPreset,
   type ListSort,
   type Source,
   type StoredViewKind,
@@ -76,6 +81,7 @@ export function buildFreshView(
   source: Source,
   kind: StoredViewKind,
   existing: readonly ViewConfig[] = [],
+  preset?: CardsPreset,
 ): ViewConfig | null {
   if (!storedKindsFor(source).includes(kind)) return null
   const view: ViewConfig = { id: mkViewId(), kind }
@@ -84,10 +90,14 @@ export function buildFreshView(
     view.calendar = { dateBy: kb.propDefs().find((def) => def.props?._kind === 'date')?.id ?? '_date' }
   } else if (kind === 'mindmap') {
     view.mindmap = { direction: 'both' }
+  } else if (kind === 'cards' && preset === 'gallery') {
+    // 同一张看法换卡面：不是新 kind，只带一个 preset（缺省块卡不落盘）
+    view.cards = { preset: 'gallery' }
   }
-  // 建视图就给默认名（kind 显示名，撞名加序号）：同 kind 多张在菜单里才分得开
+  // 建视图就给默认名（kind 显示名，撞名加序号）：同 kind 多张在菜单里才分得开。
+  // 画廊是 cards 的呈现 preset，但用户眼里是另一种卡面：默认名用「画廊」。
   const taken = new Set(existing.map((v) => viewNameOf(v, (k) => t(`ui.view.kind.${k}`))))
-  const base = t(`ui.view.kind.${kind}`)
+  const base = kind === 'cards' && preset === 'gallery' ? t('ui.view.galleryName') : t(`ui.view.kind.${kind}`)
   let name = base
   for (let n = 2; taken.has(name); n++) name = `${base} ${n}`
   view.name = name
@@ -111,6 +121,10 @@ export function viewConfigCommands(
   | 'viewSetWidth'
   | 'viewSetGroup'
   | 'viewSetTabsDirection'
+  | 'viewSetCardsPreset'
+  | 'viewSetGalleryCover'
+  | 'viewSetGalleryCoverProp'
+  | 'viewSetGalleryCoverRatio'
   | 'setViewFilter'
   | 'setViewPaths'
   | 'setQuerySpec'
@@ -191,11 +205,11 @@ export function viewConfigCommands(
     /**
      * 新建一个视图并设为激活。兜底配置与默认名收在 `buildFreshView`（与斜杠「插入看法」共用）。
      */
-    addView: (owner, kindRaw) => {
+    addView: (owner, kindRaw, preset) => {
       const source = sourceOfRef(d, owner)
       if (!source) return ''
       const data = d.owners.read(owner)
-      const view = buildFreshView(d.kb, source, kindRaw as StoredViewKind, data?.views ?? [])
+      const view = buildFreshView(d.kb, source, kindRaw as StoredViewKind, data?.views ?? [], preset)
       if (!view) {
         d.toast(t('ui.view.unknownKind'), 'warn')
         return ''
@@ -423,6 +437,58 @@ export function viewConfigCommands(
       if (direction !== 'horizontal' && direction !== 'vertical') return false
       d.owners.write(owner, { views: upsertView(data.views, withTabsDirection(view, direction)) })
       after()
+      return true
+    },
+
+    /**
+     * 写**卡片的呈现 preset**：块卡 ↔ 画廊卡。
+     *
+     * 只换卡面，不换记录、不换分组（同一批数据、同一张看法）；已有的表面自己订阅
+     * 拥有者配置就地重画。别的 kind 当场拒绝（写了也会被 `cardsOf` 丢掉）。
+     */
+    viewSetCardsPreset: (owner, viewId, preset) => {
+      if (preset !== 'block' && preset !== 'gallery') return false
+      const data = d.owners.read(owner)
+      if (!data) return false
+      const view = resolveView(data, viewId)
+      if (!view || view.kind !== 'cards') return false
+      d.owners.write(owner, { views: upsertView(data.views, withCardsPreset(view, preset)) })
+      reveal(owner)
+      return true
+    },
+
+    /** 画廊封面来源：`own`（缺省自动取图）／`none`（纯文字卡） */
+    viewSetGalleryCover: (owner, viewId, cover) => {
+      if (cover !== 'own' && cover !== 'none') return false
+      const data = d.owners.read(owner)
+      if (!data) return false
+      const view = resolveView(data, viewId)
+      if (!view || view.kind !== 'cards') return false
+      d.owners.write(owner, { views: upsertView(data.views, withGalleryCover(view, cover)) })
+      reveal(owner)
+      return true
+    },
+
+    /** 画廊封面钉在哪一栏（`''` ＝ 自动取图）；只认 cards 视图 */
+    viewSetGalleryCoverProp: (owner, viewId, propId) => {
+      const data = d.owners.read(owner)
+      if (!data) return false
+      const view = resolveView(data, viewId)
+      if (!view || view.kind !== 'cards') return false
+      d.owners.write(owner, { views: upsertView(data.views, withGalleryCoverProp(view, propId)) })
+      reveal(owner)
+      return true
+    },
+
+    /** 画廊封面比例：四档（`16:9` 是缺省，写它＝删键） */
+    viewSetGalleryCoverRatio: (owner, viewId, ratio) => {
+      if (ratio !== '16:9' && ratio !== '4:3' && ratio !== '1:1' && ratio !== 'native') return false
+      const data = d.owners.read(owner)
+      if (!data) return false
+      const view = resolveView(data, viewId)
+      if (!view || view.kind !== 'cards') return false
+      d.owners.write(owner, { views: upsertView(data.views, withGalleryCoverRatio(view, ratio)) })
+      reveal(owner)
       return true
     },
 

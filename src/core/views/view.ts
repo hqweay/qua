@@ -47,12 +47,40 @@ export type ViewKind = 'outline' | 'table' | 'list-table' | 'cards' | 'calendar'
  */
 export type CardLayout = 'grid' | 'columns'
 
+/**
+ * 卡片的**呈现 preset**：同一批记录、同一张看法，两个卡面。
+ *
+ * `block`（缺省）＝这一块的行：正文、身体、子树、块下属性行，读编同一份（同一个编辑器落点）。
+ * `gallery` ＝扫一眼的卡：封面 ＋ 名字 ＋ 选定属性，纯展示，点卡打开那一块。
+ *
+ * 为什么不新增 kind：数据/查询/分组/`displayProps` 完全同源，差的只是投影；
+ * 新 kind 会把这批接线复制一遍，不增加模型能力。
+ */
+export type CardsPreset = 'block' | 'gallery'
+
+/** 画廊封面的比例；`native` 用资产索引的像素尺寸（索引没给就落回 16:9） */
+export type CoverRatio = '16:9' | '4:3' | '1:1' | 'native'
+
+/** 画廊卡自己的脸（块卡不读它） */
+export interface CardsGalleryConfig {
+  /** 缺省 `own`；`none` ＝ 纯文字卡（没有任何封面位） */
+  cover?: 'own' | 'none'
+  /** 钉一栏（asset 字段）；`''` ＝ 自动取图。空的栏不退回自动 */
+  coverProp?: string
+  /** 缺省 `16:9` */
+  coverRatio?: CoverRatio
+}
+
 /** 卡片视图的配置（**一份**，两副面孔共用：切布局不丢尺寸） */
 export interface CardsConfig {
-  /** 网格布局的卡宽档位（列布局不看它：列宽由容器定） */
+  /** 呈现：块卡（缺省，不落盘）／画廊卡 */
+  preset?: CardsPreset
+  /** 网格布局的卡宽档位（列布局不看它：列宽由容器定；画廊卡也不读它） */
   size?: 's' | 'm' | 'l'
   /** 列布局：把声明过、但这一批里没出现的值也画成空列（「把这个状态的东西挪走」要有落点） */
   showEmpty?: boolean
+  /** 画廊卡的封面来源／比例（块卡不读；缺省值不落盘） */
+  gallery?: CardsGalleryConfig
 }
 
 /** 可落盘的视图种类（`outline` 不在其中） */
@@ -452,16 +480,32 @@ function listSortOf(raw: unknown): ListSort | undefined {
 /**
  * 卡片配置的**形状**（两边共用一份：写进去的必须能原样读回来）。
  *
- * 只剩两格：`size` 只在合法档位里留（网格布局才看它）、`showEmpty` 只留显式的 true。
- * 卡片长什么样由**块自己**决定（同一份行渲染器），配置里不再有「封面/首行」这类
- * 第二套身体——那些键读进来直接丢掉，不再有死配置。
+ * 三个位：呈现 preset（缺省 `block` 不落盘）、`size`／`showEmpty`（块卡用）、
+ * `gallery`（画廊卡的脸：来源／钉栏／比例，缺省值不落盘）。
+ *
+ * 旧库里的 `cover`／`coverProp`／`coverRatio`／`title`（卡片没画身体时的补偿）
+ * 留在这一层是**不认识的键**：直接丢掉，不迁移、不留死配置。
  */
 function cardsOf(raw: unknown): CardsConfig | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const c = raw as Partial<CardsConfig>
   const out: CardsConfig = {}
+  if (c.preset === 'gallery') out.preset = 'gallery'
   if (c.size === 's' || c.size === 'm' || c.size === 'l') out.size = c.size
   if (c.showEmpty === true) out.showEmpty = true
+  const gallery = galleryOf(c.gallery)
+  if (gallery) out.gallery = gallery
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/** 画廊配置：只留合法值与非缺省值（`own`／`16:9` 与「没配」同义） */
+function galleryOf(raw: unknown): CardsGalleryConfig | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const g = raw as Partial<CardsGalleryConfig>
+  const out: CardsGalleryConfig = {}
+  if (g.cover === 'none') out.cover = 'none'
+  if (typeof g.coverProp === 'string' && g.coverProp !== '') out.coverProp = g.coverProp
+  if (g.coverRatio === '4:3' || g.coverRatio === '1:1' || g.coverRatio === 'native') out.coverRatio = g.coverRatio
   return Object.keys(out).length > 0 ? out : undefined
 }
 
@@ -776,7 +820,10 @@ function cloneView(v: ViewConfig): ViewConfig {
     out.table = table
   }
   if (v.listTable) out.listTable = v.listTable.sort ? { sort: { ...v.listTable.sort } } : {}
-  if (v.cards) out.cards = { ...v.cards }
+  if (v.cards) {
+    out.cards = { ...v.cards }
+    if (v.cards.gallery) out.cards.gallery = { ...v.cards.gallery }
+  }
   return out
 }
 
@@ -845,11 +892,64 @@ export function withWidth(view: ViewConfig, key: string, width: number | null): 
 }
 
 /**
- * 写**摆法**（`columns` ＝ 回到缺省，删键；不写 `grid`）。
+ * 写**卡片的呈现 preset**（`block` ＝ 回到缺省，删键）。
  *
- * 只动 `cards.layout`，卡片本体与分组键都不搬。
- * 没有分组时布局没有消费者——命令面先挡，`canonicalViews` 再丢一次。
+ * 只动 `cards.preset`：分组键、尺寸、画廊的脸都不搬——切卡面不换这一批记录。
+ * `gallery` 子配置在切回块卡时**保留**（那是这一张视图的脸，不是块卡的配置；
+ * 留着才能来回切），但块卡渲染器不读它。
  */
+export function withCardsPreset(view: ViewConfig, preset: CardsPreset): ViewConfig {
+  const next = cloneView(view)
+  const cards: CardsConfig = { ...(next.cards ?? {}) }
+  if (preset === 'gallery') cards.preset = 'gallery'
+  else delete cards.preset
+  setCardsOf(next, cards)
+  return next
+}
+
+/** 写**画廊封面来源**（`own` ＝ 回到缺省，删键） */
+export function withGalleryCover(view: ViewConfig, cover: 'own' | 'none'): ViewConfig {
+  const next = cloneView(view)
+  const cards: CardsConfig = { ...(next.cards ?? {}) }
+  const gallery: CardsGalleryConfig = { ...(cards.gallery ?? {}) }
+  if (cover === 'none') gallery.cover = 'none'
+  else delete gallery.cover
+  cards.gallery = gallery
+  setCardsOf(next, cards)
+  return next
+}
+
+/** 写**画廊封面钉在哪一栏**（`''` ＝ 自动取图，删键） */
+export function withGalleryCoverProp(view: ViewConfig, propId: string): ViewConfig {
+  const next = cloneView(view)
+  const cards: CardsConfig = { ...(next.cards ?? {}) }
+  const gallery: CardsGalleryConfig = { ...(cards.gallery ?? {}) }
+  if (propId !== '') gallery.coverProp = propId
+  else delete gallery.coverProp
+  cards.gallery = gallery
+  setCardsOf(next, cards)
+  return next
+}
+
+/** 写**画廊封面比例**（`16:9` ＝ 回到缺省，删键） */
+export function withGalleryCoverRatio(view: ViewConfig, ratio: CoverRatio): ViewConfig {
+  const next = cloneView(view)
+  const cards: CardsConfig = { ...(next.cards ?? {}) }
+  const gallery: CardsGalleryConfig = { ...(cards.gallery ?? {}) }
+  if (ratio === '16:9') delete gallery.coverRatio
+  else gallery.coverRatio = ratio
+  cards.gallery = gallery
+  setCardsOf(next, cards)
+  return next
+}
+
+/** 空配置不留痕迹：没有可留的键就把 `cards` 整份删掉（与 `canonicalViews` 同一条） */
+function setCardsOf(view: ViewConfig, cards: CardsConfig): void {
+  if (cards.gallery && Object.keys(cards.gallery).length === 0) delete cards.gallery
+  if (Object.keys(cards).length > 0) view.cards = cards
+  else delete view.cards
+}
+
 /**
  * 写**页签的切换条方向**（`'horizontal'` ＝ 回到缺省，删键）。
  *

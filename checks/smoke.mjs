@@ -36542,6 +36542,156 @@ await check('T385 卡片读态＝编辑态的身体：代码面、折叠钮、�
   return '卡片读态＝编辑态：代码面直画、折叠钮活、徽章在场、折态跨读编、写态仍归岛'
 })
 
+/**
+ * **画廊卡**：同一张 cards 看法换一个呈现 preset（不是新 kind）。
+ * 判据：封面＋名字＋选定属性；点卡打开那一块，不挂 inline 编辑器；分组仍走列。
+ */
+await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不挂编辑器；分组仍是列', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const anchor = await page.evaluate(() => {
+    const q = window.__qua
+    const root = q.__editor.doc.roots[0]
+    const first = root?.children?.[0]
+    return first ? { blockId: first.id, pageId: root.id } : null
+  })
+  assert(anchor, '前置：这一屏有一页可写')
+
+  // 真入口插一块图：与用户贴图同一条路（画廊封面取的是这一块的身体槽）
+  const b64 =
+    'iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMElEQVR4nO3NQQkAAAgEsItjHGMbyxKCn8H+y3S9iFgsFovFYrFYLBaLxWKxWHxnAY8m0GozORegAAAAAElFTkSuQmCC'
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 5000 }),
+    page.evaluate((blockId) => window.__qua.invoke('core.editor/insert-image-block', { blockId }), anchor.blockId),
+  ])
+  await chooser.setFiles({ name: '画廊封面.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') })
+  let imgId = ''
+  for (let i = 0; i < 40 && imgId === ''; i++) {
+    imgId = await page.evaluate(
+      ({ parentId, anchorId }) => {
+        const kids = window.__qua.__editor.store.find(parentId)?.children ?? []
+        return kids.find((b) => b.id !== anchorId && typeof b.props?._asset === 'string')?.id ?? ''
+      },
+      { parentId: anchor.pageId, anchorId: anchor.blockId },
+    )
+    if (imgId === '') await page.waitForTimeout(100)
+  }
+  assert(imgId !== '', '前置：图片块落在这一页下')
+
+  const added = await page.evaluate(async (id) => {
+    window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'cards' })
+    return window.__qua.__editor.store.find(id)?.props?._activeView ?? ''
+  }, anchor.pageId)
+  assert(added !== '', '前置：应建出一张卡片视图')
+
+  await page.evaluate(
+    ({ ownerId, viewId }) =>
+      window.__qua.invoke('core.view/set-cards-preset', { owner: { kind: 'block', blockId: ownerId }, viewId, preset: 'gallery' }),
+    { ownerId: anchor.pageId, viewId: added },
+  )
+  await page.waitForTimeout(700)
+
+  const face = await page.evaluate(({ imgId }) => {
+    const cards = document.querySelector('.vcards')
+    const image = document.querySelector(`.vcard-gallery[data-block-id="${imgId}"]`)
+    return {
+      preset: cards?.dataset.preset ?? '',
+      count: document.querySelectorAll('.vcard-gallery').length,
+      rows: document.querySelectorAll('.vcard-gallery .block-rows').length,
+      editor: document.querySelectorAll('.vcard-gallery .inline-editor').length,
+      cover: Boolean(image?.querySelector('.vcard-cover-img')),
+      src: image?.querySelector('.vcard-cover-img')?.getAttribute('src') ?? '',
+      title: image?.querySelector('.vcard-title')?.textContent ?? '',
+    }
+  }, { imgId })
+  assert(face.preset === 'gallery', `preset 要落到根上（CSS/断言都读它）：${JSON.stringify(face)}`)
+  assert(face.count > 0, `画廊要画出卡：${JSON.stringify(face)}`)
+  assert(face.rows === 0 && face.editor === 0, `画廊卡不画块的行、不挂编辑器：${JSON.stringify(face)}`)
+  assert(face.cover && face.src !== '', `图片块的脸＝身体那张图（封面）：${JSON.stringify(face)}`)
+  assert(face.title !== '', `画廊卡要画名字：${JSON.stringify(face)}`)
+
+  /**
+   * v1 分组沿用列：同一个卡面，有 `groupBy` 就是看板列（不是段头网格）。
+   * 切过去再切回来，卡面与记录都不换。
+   */
+  const groupId = await page.evaluate(() => window.__qua.propDefs().find((d) => d.kind === 'select')?.id ?? '')
+  assert(groupId !== '', '前置：库里应有可分组的选择属性')
+  await page.evaluate(
+    ({ ownerId, viewId, key }) =>
+      window.__qua.invoke('core.view/set-group', { owner: { kind: 'block', blockId: ownerId }, viewId, groupBy: key }),
+    { ownerId: anchor.pageId, viewId: added, key: groupId },
+  )
+  await page.waitForTimeout(500)
+  const columns = await page.evaluate(() => ({
+    layout: document.querySelector('.vcards')?.dataset.layout ?? '',
+    cols: document.querySelectorAll('.vcol').length,
+    gallery: document.querySelectorAll('.vcard-gallery').length,
+    rows: document.querySelectorAll('.vcard-gallery .block-rows').length,
+  }))
+  assert(
+    columns.layout === 'columns' && columns.cols > 0 && columns.gallery > 0 && columns.rows === 0,
+    `画廊分组仍是列，卡面不变：${JSON.stringify(columns)}`,
+  )
+  await page.evaluate(
+    ({ ownerId, viewId }) =>
+      window.__qua.invoke('core.view/set-group', { owner: { kind: 'block', blockId: ownerId }, viewId, groupBy: '' }),
+    { ownerId: anchor.pageId, viewId: added },
+  )
+  await page.waitForTimeout(450)
+
+  // 属性只读值：视图白名单选定一栏 ⇒ 卡上只有它
+  const pid = await page.evaluate((id) => {
+    window.__qua.invoke('core.props/create-def', { blockId: id, label: '画廊属性探针', kind: 'text', target: 'own' })
+    return window.__qua.propDefs().find((d) => d.label === '画廊属性探针')?.id ?? ''
+  }, imgId)
+  assert(pid !== '', '前置：应能建一个属性定义')
+  await page.evaluate(
+    ({ id, propId }) => window.__qua.invoke('core.props/set-value', { blockId: id, propId, value: '卡上只读值' }),
+    { id: imgId, propId: pid },
+  )
+  await page.evaluate(
+    ({ ownerId, viewId, propId }) =>
+      window.__qua.invoke('core.view/set-display', { owner: { kind: 'block', blockId: ownerId }, viewId, props: [propId] }),
+    { ownerId: anchor.pageId, viewId: added, propId: pid },
+  )
+  await page.waitForTimeout(500)
+  const props = await page.evaluate((id) => {
+    const card = document.querySelector(`.vcard-gallery[data-block-id="${id}"]`)
+    return {
+      lines: card?.querySelectorAll('.vcard-prop').length ?? 0,
+      text: card?.querySelector('.vcard-props')?.textContent ?? '',
+    }
+  }, imgId)
+  assert(props.lines === 1 && props.text.includes('卡上只读值'), `画廊卡只显示选定属性：${JSON.stringify(props)}`)
+
+  // 钉一栏而那一栏是空的 ⇒ 不退回自动取图（不画封面）
+  await page.evaluate(
+    ({ ownerId, viewId }) =>
+      window.__qua.invoke('core.view/set-cover-prop', { owner: { kind: 'block', blockId: ownerId }, viewId, propId: 'p-missing' }),
+    { ownerId: anchor.pageId, viewId: added },
+  )
+  await page.waitForTimeout(450)
+  const pinned = await page.evaluate(
+    (id) => Boolean(document.querySelector(`.vcard-gallery[data-block-id="${id}"] .vcard-cover`)),
+    imgId,
+  )
+  assert(!pinned, '钉的栏空了就没有封面（不退回自动）')
+
+  // 点卡＝打开那一块，不起新的就地编辑器
+  const card = page.locator(`.vcard-gallery[data-block-id="${imgId}"]`)
+  await card.click()
+  await page.waitForTimeout(400)
+  const opened = await page.evaluate(() => ({
+    active: window.__qua.snapshot().activeId,
+    editor: document.querySelectorAll('.vcard-gallery .inline-editor').length,
+  }))
+  assert(opened.active === imgId, `点画廊卡要打开/聚焦那一块：${JSON.stringify(opened)}`)
+  assert(opened.editor === 0, `画廊卡不挂 inline 编辑器：${JSON.stringify(opened)}`)
+
+  await ctx.close()
+  return '画廊卡：封面/标题/选定属性只读；点卡打开不挂编辑器；pin 空栏不回归自动'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

@@ -63,7 +63,7 @@ function depsOf(blocks: Block[]): {
   return { d, writes, toasts }
 }
 
-test('addView(cards)：默认就是画廊——不分组、开封面，且不需要库里先有属性', () => {
+test('addView(cards)：默认是块卡——preset 不落盘；不分组、不需要库里先有属性', () => {
   const root = mkBlock('')
   root.id = 'root'
   const { d, writes } = depsOf([root])
@@ -75,14 +75,33 @@ test('addView(cards)：默认就是画廊——不分组、开封面，且不需
   const views = writes[0]!.patch.views ?? []
   assert.equal(views.length, 1)
   assert.equal(views[0]!.kind, 'cards')
-  assert.equal(views[0]!.groupBy, undefined, '不分组 ⇒ 网格布局（画廊）')
-  assert.equal(views[0]!.cards, undefined, '卡片不再有独立配置：外观由块自己决定（同一份行渲染器）')
-  assert.equal(views[0]!.name, '卡片', '默认名就是「卡片」；看板／画廊是布局，不是建出来的两种东西')
+  assert.equal(views[0]!.groupBy, undefined, '不分组 ⇒ 网格布局')
+  assert.equal(views[0]!.cards, undefined, '块卡是缺省：呈现 preset 不落盘（画廊才写 gallery）')
+  assert.equal(views[0]!.name, '卡片', '默认名就是「卡片」；画廊是同一 kind 的另一卡面，不是建出来的另一种东西')
   // 写进去的那一份必须能被读路径读回来（否则又是「点了没生效」）
   assert.equal(
     readViews({ ...root, props: { _views: views } }).length,
     1,
     'canonicalViews 认它',
+  )
+})
+
+test('addView(cards, preset gallery)：同一 kind 换卡面，默认名「画廊」；读路径认它', () => {
+  const root = mkBlock('')
+  root.id = 'root'
+  const { d, writes } = depsOf([root])
+  const app = viewConfigCommands(d)
+
+  const id = app.addView({ kind: 'block', blockId: 'root' }, 'cards', 'gallery')
+  assert.notEqual(id, '', '画廊是卡片的一种呈现，随时能建')
+  const view = (writes[0]!.patch.views ?? [])[0]!
+  assert.equal(view.kind, 'cards', '不是一个新 kind')
+  assert.deepEqual(view.cards, { preset: 'gallery' }, '只带呈现 preset')
+  assert.equal(view.name, '画廊', '菜单里与「卡片」分得开')
+  assert.deepEqual(
+    readViews({ ...root, props: { _views: [view] } })[0]!.cards,
+    { preset: 'gallery' },
+    '写进去的必须能原样读回来',
   )
 })
 

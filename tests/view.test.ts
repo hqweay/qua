@@ -64,6 +64,11 @@ import {
   withFilter,
   withGroup,
   withTabsDirection,
+  withCardsPreset,
+  withGalleryCover,
+  withGalleryCoverProp,
+  withGalleryCoverRatio,
+  coverAssetOf,
   withListSort,
   withSort,
   withStructureGroup,
@@ -935,6 +940,75 @@ test('页签：children 源才接；方向存配置、横排回缺省；卡片�
   assert.equal(vertical.tabs?.direction, 'vertical')
   assert.equal('direction' in (withTabsDirection(vertical, 'horizontal').tabs ?? {}), false, '选横排＝回到缺省（删键）')
   assert.equal(base.tabs?.direction, undefined, '不改原视图')
+})
+
+test('画廊 preset：同一 kind 换卡面；逐项收合法值、缺省不落盘、旧键丢弃', () => {
+  const child = { kind: 'children', blockId: 'x' } as const
+  const [v] = canonicalViews(
+    [
+      {
+        id: 'g',
+        kind: 'cards',
+        cards: { preset: 'gallery', size: 's', gallery: { cover: 'none', coverProp: 'p-cover', coverRatio: '4:3' } },
+      },
+    ],
+    child,
+  )
+  assert.deepEqual(
+    v!.cards,
+    { preset: 'gallery', size: 's', gallery: { cover: 'none', coverProp: 'p-cover', coverRatio: '4:3' } },
+    '画廊是 cards 的呈现 preset，不是新 kind',
+  )
+
+  // 缺省值不落盘：块卡／自动取图／16:9 与「没配」同义
+  const [defaults] = canonicalViews(
+    [{ id: 'd', kind: 'cards', cards: { preset: 'block', gallery: { cover: 'own', coverProp: '', coverRatio: '16:9' } } }],
+    child,
+  )
+  assert.equal(defaults!.cards, undefined, '全是缺省 ⇒ 不留空配置')
+
+  // 旧那一族键留在 cards 里仍是不认识的键：丢掉，不迁移
+  const [old] = canonicalViews(
+    [{ id: 'o', kind: 'cards', cards: { cover: 'none', coverProp: 'p', coverRatio: 'native', title: 'none', preset: 'gallery' } }],
+    child,
+  )
+  assert.deepEqual(old!.cards, { preset: 'gallery' }, '旧顶层键直接丢，画廊只留合法的 preset')
+
+  // 写入口：切回块卡删 preset，画廊的脸保留（来回切不用重配）
+  let view: ViewConfig = { id: 'v', kind: 'cards' }
+  view = withCardsPreset(view, 'gallery')
+  view = withGalleryCover(view, 'none')
+  view = withGalleryCoverProp(view, 'p-cover')
+  view = withGalleryCoverRatio(view, 'native')
+  assert.deepEqual(view.cards, { preset: 'gallery', gallery: { cover: 'none', coverProp: 'p-cover', coverRatio: 'native' } })
+  view = withGalleryCoverRatio(view, '16:9')
+  view = withGalleryCoverProp(view, '')
+  view = withGalleryCover(view, 'own')
+  assert.deepEqual(view.cards, { preset: 'gallery' }, '回到缺省就删键，不留同义值')
+  assert.deepEqual(withCardsPreset(view, 'block').cards, undefined, '块卡是缺省：preset 与空配置一起删')
+})
+
+test('封面判据：身体槽 → 行内首图；钉了栏只认那一栏，空栏不回退', () => {
+  const body: Block = {
+    id: 'b',
+    content: textRuns('说明'),
+    children: [],
+    created: 1,
+    modified: 1,
+    props: { _asset: 'aaaaaaaaaaaaaaaa', 'p-cover': 'bbbbbbbbbbbbbbbb' },
+  }
+  assert.equal(coverAssetOf(body), 'aaaaaaaaaaaaaaaa', '图片块的脸是身体槽，不是说明行')
+  assert.equal(coverAssetOf(body, 'p-cover'), 'bbbbbbbbbbbbbbbb', '钉了栏只认那一栏')
+  assert.equal(coverAssetOf(body, 'p-empty'), '', '钉的栏空了就不画封面（不退回自动）')
+
+  const inline: Block = {
+    id: 'i',
+    content: [{ t: 'asset', asset: 'cccccccccccccccc' }],
+    children: [],
+    created: 1,
+    modified: 1,
+  }
+  assert.equal(coverAssetOf(inline), 'cccccccccccccccc', '普通块取行内第一枚图')
 })
 
 test('卡片配置只剩 size／showEmpty；布局是派生的，切布局不搬配置', () => {
