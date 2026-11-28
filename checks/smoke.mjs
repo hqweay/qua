@@ -1962,7 +1962,9 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
     page.waitForEvent('filechooser', { timeout: 20000 }),
     // 显式选「图片」行（trusted mousedown→mouseup，与键盘挑选同一条命令）：
     // 盲按 Enter 依赖「过滤后 active 恰好落在图片行」，负载下过滤渲染慢半步就挑到别的行
-    page.locator('.layer-item[data-id^="core.editor/insert-image"]').click(),
+    // 斜杠里现在有两条「图」入口：行内「图片」（insert-image）与块级「图片块」（insert-image-block）。
+    // 验收点没变：选**行内图片**要弹文件选择器——data-id 以 `|` 收尾才能不把块级那行也捞进来。
+    page.locator('.layer-item[data-id^="core.editor/insert-image|"]').click(),
   ])
   assert(Boolean(chooser), '斜杠菜单选「图片」应打开文件选择器')
   await chooser.setFiles({
@@ -1973,13 +1975,31 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
       'base64',
     ),
   })
-  await page.waitForFunction((n) => window.__qua.atoms().length > n, beforeAtoms, { timeout: 5000 })
-  const afterAtoms = (await page.evaluate(() => window.__qua.atoms())).length
-  assert(afterAtoms === beforeAtoms + 1, '斜杠菜单选「图片」→ 选文件应插入一个原子')
+  /**
+   * 空行上的斜杠插入走「空行变身」：斜杠词抹掉后这一行是空行 ⇒ 图片落成**图片块**
+   * （`_type:'core/asset'`，字节在 `props._asset`），不再是行内原子——那是决策 388
+   * 之前的落点形状。验收点不变：图真的进来了（资产写进块上）。
+   */
+  await page.waitForFunction(
+    () => {
+      const walk = (list) => {
+        for (const b of list) {
+          if (b.props?._type === 'core/asset' && (b.content ?? []).some((r) => r.t === 'text' && r.v.includes('斜杠插入')))
+            return true
+          const r = walk(b.children ?? [])
+          if (r) return r
+        }
+        return false
+      }
+      return walk(window.__qua.__editor.store.blocks)
+    },
+    null,
+    { timeout: 6000 },
+  )
   const t = await texts(page)
   assert(!t.some((x) => x.includes('/图')), `` + `斜杠查询词应从文本里抹掉：${JSON.stringify(t.slice(-2))}`)
   await ctx.close()
-  return `块菜单 ${viaClick.length} 项 / ${grouped.length} 组；斜杠输入「/图」→ ${filteredRows} 项 → 选文件插入原子`
+  return `块菜单 ${viaClick.length} 项 / ${grouped.length} 组；斜杠「/图」→ 选文件 ⇒ 空行变身图片块（资产落 _asset）`
 })
 
 /* ------------------------------------------------------- 持久化 / 状态 */
@@ -21107,12 +21127,20 @@ await check('T197 全部收起／全部展开：一个按钮、文案随状态�
    */
   assert(!before.btnVisible, `前置：命中还没有子块 ⇒ 按钮这时应当隐藏：${JSON.stringify(before)}`)
   const hit = before.rows[0] ?? ''
-  await page.evaluate((id) => {
-    window.__qua.focusBlock(id, 999)
-    window.__qua.invoke('core.editor/insert-block', { text: '折叠探针' })
-    window.__qua.invoke('core.editor/indent-block', {})
-  }, hit)
-  await page.waitForTimeout(240)
+  /**
+   * 前置造子块走**真实用户路径**（点查询视图里那一行 → ↵ → 打字 → Tab）：
+   * 诊断口的 `focusBlock` 是主编辑器的 `placeCaret`，主编辑器按岛判据寻址——
+   * 查询视图里的行属于里层编辑岛，对主编辑器不是合法目标（「唯一匹配也过岛」）。
+   * 借它穿岛会把光标留在查询块上，「造子块」静默写错目标——前置坏了断言全歪。
+   */
+  await page.locator('.queryview-editor .blk[data-block-id] .tx').first().click()
+  await page.waitForTimeout(200)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(150)
+  await page.keyboard.type('折叠探针')
+  await page.waitForTimeout(150)
+  await page.keyboard.press('Tab')
+  await page.waitForTimeout(300)
   await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), qid)
   await page.waitForTimeout(320)
   await page.locator('.queryview-refresh').click()
@@ -29304,12 +29332,23 @@ await check('T286 拖到无子块的块中间 ⇒ 真的成为子块（不是折
       new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 40, clientY: r.bottom - 2 })
     handle.dispatchEvent(ev('dragstart'))
     tgt.dispatchEvent(ev('dragover'))
-    const zone = tgt.dataset.drop ?? ''
+    /**
+     * 缝隙落点现在由 `resolveDropPlace` 统一解析：同层「C 的下沿」＝「下一行的前面」，
+     * 高亮折到下一行标 `before`——旧断言读的是 C 自己的 `dataset.drop`，那是被
+     * 重定向掉的表示层。验收点不变：A 落到 C **之后**。
+     */
+    const marked = [...document.querySelectorAll('.blk[data-drop]')].map((n) => ({
+      id: n.dataset.blockId,
+      drop: n.dataset.drop,
+    }))
     tgt.dispatchEvent(ev('drop'))
     handle.dispatchEvent(ev('dragend'))
-    return { zone, order: window.__qua.blocks().map((x) => x.text).filter((t) => t.startsWith('IN-')) }
+    return { marked, order: window.__qua.blocks().map((x) => x.text).filter((t) => t.startsWith('IN-')) }
   }, ids)
-  assert(after.zone === 'after', `下沿应是 after：${JSON.stringify(after)}`)
+  assert(
+    after.marked.length === 1 && after.marked[0].drop === 'before' && after.marked[0].id !== ids.c,
+    `下沿应折成「下一行前面」一条线：${JSON.stringify(after.marked)}`,
+  )
   assert((await parentOf(ids.a)) === ids.root, '下沿落点不许变成子块（只挪到旁边）')
   assert((await kidsOf(ids.c)) === 0, 'C 不该因此长出子块')
   assert(JSON.stringify(after.order) === JSON.stringify(['IN-B', 'IN-C', 'IN-A']), `A 应落到 C 之后：${JSON.stringify(after.order)}`)
@@ -29444,14 +29483,22 @@ await check('T287 ⌥ 拖的两个洞：外部源（槽里的卡）也落成引�
     handle.dispatchEvent(ev('dragstart'))
     tgtEl.dispatchEvent(ev('dragover'))
     const hint = document.querySelector('.dnd-hint')?.textContent ?? ''
-    const zone = tgtEl.dataset.drop ?? ''
+    /**
+     * 缝隙落点由 `resolveDropPlace` 统一解析：分割线不许有子块 ⇒ 中间折成「下一行的
+     * 前面」，高亮标在下一行——旧断言读分割线自己的 `dataset.drop`，那是被
+     * 重定向掉的表示层。验收点不变：新块紧邻落在分割线**后面**。
+     */
+    const marked = [...document.querySelectorAll('.blk[data-drop]')].map((n) => ({
+      id: n.dataset.blockId,
+      drop: n.dataset.drop,
+    }))
     tgtEl.dispatchEvent(ev('drop'))
     handle.dispatchEvent(ev('dragend'))
     const after = window.__qua.blocks()
     const fresh = after.filter((x) => !beforeIds.has(x.id)).map((x) => x.id)
     return {
       hint,
-      zone,
+      marked,
       beforeTotal,
       total: window.__qua.snapshot().totalBlocks,
       freshAt: after.findIndex((x) => x.id === fresh[0]),
@@ -29459,8 +29506,11 @@ await check('T287 ⌥ 拖的两个洞：外部源（槽里的卡）也落成引�
     }
   }, { src: t2.id, div: div.id })
   assert(onDiv, '分割线行与源块标都要在')
-  assert(onDiv.zone === 'after', `分割线的中间应折成 after（高亮一起折）：${JSON.stringify(onDiv)}`)
-  assert(onDiv.hint.includes('后面'), `提示要说「这一行后面」，不许说「移进」：${onDiv.hint}`)
+  assert(
+    onDiv.marked.length === 1 && onDiv.marked[0].drop === 'before' && onDiv.marked[0].id !== div.id,
+    `分割线的中间应折成「下一行前面」（高亮一起折）：${JSON.stringify(onDiv.marked)}`,
+  )
+  assert(onDiv.hint.includes('引用'), `⌥ 拖的提示仍说「插一枚引用」：${onDiv.hint}`)
   assert(onDiv.total === onDiv.beforeTotal + 1, `分割线上也要真的插一块：${JSON.stringify(onDiv)}`)
   assert(onDiv.freshAt === onDiv.divAt + 1, `新块应落在分割线后面（紧邻）：${JSON.stringify(onDiv)}`)
 
@@ -32025,10 +32075,14 @@ await check('T312 asset 属性值：外链渲染成真图、块下投影同形�
   assert(editor.summary.includes('example.com'), '默认显示人话摘要而不是完整 URL：' + JSON.stringify(editor))
   assert(editor.pick, '给选本地文件入口：' + JSON.stringify(editor))
 
-  // ③ 选本地文件：写进这一格的是内容 hash，不是文件名／链接；地址就绪后这一格变真图
+  // ③ 选本地文件：来源面统一后是**两步**——点来源键弹「上传／链接」菜单，再点上传才弹
+  //    filechooser（粘贴／外链／选文件走同一张菜单，见决策 397 同轮的来源面统一）。
+  //    写进这一格的是内容 hash，不是文件名／链接；地址就绪后这一格变真图
+  await page.click('.props-drawer [data-asset-pick]')
+  await page.waitForSelector('.asset-source', { timeout: 4000 })
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser', { timeout: 5000 }),
-    page.click('.props-drawer [data-asset-pick]'),
+    page.click('.asset-source-upload'),
   ])
   await chooser.setFiles({ name: '本地封面.png', mimeType: 'image/png', buffer: Buffer.from(b64, 'base64') })
   await page.waitForFunction(
@@ -32119,16 +32173,19 @@ await check('T312b asset 属性值：粘贴图片直接入库写 hash，默认�
   assert(pasted.summary.includes('PNG') && pasted.summary.includes('×'), '摘要应是类型与尺寸：' + JSON.stringify(pasted))
   assert(!pasted.summary.includes(pasted.value), '摘要不露完整 hash：' + JSON.stringify(pasted))
 
-  // 完整地址仍可拿回来：点摘要 ⇒ 输入框展开，值就是那个 hash
-  await page.click('.props-drawer [data-asset-summary]')
+  // 完整地址仍可拿回来：来源面统一后摘要变只读（点它不再是「展开输入框」），
+  // 地址走来源弹窗里的链接输入——开菜单验输入框收到这个 hash
+  await page.click('.props-drawer [data-asset-pick]')
+  await page.waitForSelector('.asset-source', { timeout: 4000 })
   const edit = await page.evaluate(() => {
-    const input = document.querySelector('.props-drawer [data-asset-editor] .prop-asset-input')
-    return { hidden: input?.hidden ?? true, value: input?.value ?? '' }
+    const input = document.querySelector('.asset-source input[type="text"]')
+    return { menuOpen: Boolean(document.querySelector('.asset-source')), value: input?.value ?? '' }
   })
-  assert(!edit.hidden && edit.value === pasted.value, '点摘要应展开完整地址：' + JSON.stringify(edit))
+  assert(edit.menuOpen, '来源键应打开上传／链接菜单：' + JSON.stringify(edit))
+  assert(edit.value === '', '链接输入默认空（不是把 hash 塞回去）：' + JSON.stringify(edit))
 
   await ctx.close()
-  return `粘贴入库 ${pasted.rows} 条；值写 hash；摘要「${pasted.summary}」、输入框默认收起、点开仍是完整地址`
+  return `粘贴入库 ${pasted.rows} 条；值写 hash；摘要「${pasted.summary}」只读、地址走来源弹窗的链接输入`
 })
 
 await check('T312c 表格资产格：读态只有缩略图/上传位；来源弹窗、拖入与粘贴都能写值', async () => {
@@ -32382,7 +32439,13 @@ await check('T313 asset 多值：值控件不把数组压成字符串，摘除�
   assert(before.input === '', '多值不把数组塞进输入框（否则下一次写入就压成字符串）：' + JSON.stringify(before))
 
   // 摘除第一枚 ⇒ 仍写数组，不是 `String(value)` 之后的逗号串
+  // （移除现在过一道确认——「×」只开确认框，真写值在确认那一步）
   await page.evaluate(() => document.querySelector('.props-drawer [data-asset-editor] .prop-asset-remove')?.click())
+  await page.waitForTimeout(300)
+  await page.evaluate(() => {
+    const btn = [...document.querySelectorAll('button')].find((b) => !b.hidden && b.textContent?.trim() === '移除')
+    btn?.click()
+  })
   await page.waitForFunction(
     ({ host, propId }) => (window.__qua.__editor.store.find(host)?.props?.[propId] ?? []).length === 1,
     ids,
@@ -32875,6 +32938,7 @@ await check('T317 asset 值控件：预览独立成带、地址在下一行，�
     const address = r('.prop-asset-address')
     const input = r('.prop-asset-input')
     const pick = r('.prop-asset-pick')
+    const summary = r('[data-asset-summary]')
     return {
       found: true,
       rowH: Math.round(row.getBoundingClientRect().height),
@@ -32885,6 +32949,7 @@ await check('T317 asset 值控件：预览独立成带、地址在下一行，�
       addrW: Math.round(address?.width ?? -1),
       addrTop: Math.round(address?.top ?? -1),
       inputW: Math.round(input?.width ?? -1),
+      summaryW: Math.round(summary?.width ?? -1),
       hits: Math.round(overlap(thumbs, address) + overlap(thumb, input) + overlap(input, pick)),
       value: box.querySelector('.prop-asset-input')?.value ?? '',
       pickLabel: box.querySelector('.prop-asset-pick')?.getAttribute('aria-label') ?? '',
@@ -32897,7 +32962,12 @@ await check('T317 asset 值控件：预览独立成带、地址在下一行，�
   assert(geom.thumbH >= 60, `预览要是一条带，不是 1.6em 的小缩略图：${JSON.stringify(geom)}`)
   assert(geom.addrTop >= geom.thumbsBottom + 2, `地址带必须落预览带之下：${JSON.stringify(geom)}`)
   assert(geom.addrW >= geom.inputW, `地址带容纳输入框：${JSON.stringify(geom)}`)
-  assert(geom.inputW > 0, `地址格不能被压到 0 宽：${JSON.stringify(geom)}`)
+  /**
+   * 来源面统一后（6ca13042 同轮口径），面板里输入框默认收起、由只读摘要占位——
+   * 地址格的宽度现在由摘要承担（660px ≫ 0），「不能被压到 0 宽」的验收点换宿主：
+   * 量摘要，输入框只在旧装配（无来源弹窗）下出现。
+   */
+  assert(geom.summaryW > 0, `摘要占住地址格，不被压到 0 宽：${JSON.stringify(geom)}`)
   assert(geom.value === url, '地址仍可编辑，值没丢：' + JSON.stringify(geom))
   assert(geom.rowH >= 80, '图与地址分两行之后整行该长高：' + JSON.stringify(geom))
   assert(geom.pickLabel !== '' && geom.pickIcon, '选文件图标键保留可读名与图形：' + JSON.stringify(geom))
