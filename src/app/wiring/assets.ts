@@ -37,9 +37,9 @@ export interface AssetsDeps {
    * 为什么由装配层给：判据（是不是空行）与写路径（`_type` ＋ `_asset` 一笔事务）
    * 都在编辑器那一侧；资产这片只管「字节落库了没有」。
    */
-  turnBlankIntoImageBlock: (blockId: string, hash: string) => boolean
+  turnBlankIntoImageBlock: (blockId: string, hash: string, name?: string) => boolean
   /** 显式「插入图片块」：空白行原地变身，有字则在下面新建（返回新块 id） */
-  insertImageBlockAfter: (blockId: string, hash: string) => string | null
+  insertImageBlockAfter: (blockId: string, hash: string, name?: string) => string | null
   /** **一次粘贴／一次选择里的所有图片，共用一笔撤销**（⌘Z 回到按下之前） */
   runGroup: <T>(fn: () => T) => T
 }
@@ -108,11 +108,11 @@ export function setupAssets(deps: AssetsDeps) {
        * **空行 ⇒ 原地变图片块**：空行只表示「这里可以放一块」，贴一张图正是最直白的
        * 「放一块」；有字的行仍插行内原子（图在句子里，不掉进第二个块）。
        */
-      if (deps.turnBlankIntoImageBlock(where.blockId, first.hash)) {
+      if (deps.turnBlankIntoImageBlock(where.blockId, first.hash, first.label)) {
         placed = 1
         let tail = where.blockId
         for (const m of metas.slice(1)) {
-          const id = deps.insertImageBlockAfter(tail, m.hash)
+          const id = deps.insertImageBlockAfter(tail, m.hash, m.label)
           if (!id) break
           tail = id
           placed++
@@ -177,7 +177,7 @@ export function setupAssets(deps: AssetsDeps) {
         const meta = await putAssetBlob(file)
         if (!meta) return
         // 显式插入图片块走另一条命令；这里与粘贴同一条口径（空行变身、有字行内）
-        if (deps.turnBlankIntoImageBlock(point.blockId, meta.hash)) return
+        if (deps.turnBlankIntoImageBlock(point.blockId, meta.hash, file.name || undefined)) return
         const runId = deps.getEd().insert.insertAssetAt(point.blockId, point.offset, meta.hash, { label: file.name })
         if (!runId) deps.toast(t('ui.asset.caretGone'), 'warn')
       })()
@@ -202,7 +202,7 @@ export function setupAssets(deps: AssetsDeps) {
       void (async () => {
         const meta = await putAssetBlob(file)
         if (!meta) return
-        if (deps.insertImageBlockAfter(at.blockId, meta.hash) === null) {
+        if (deps.insertImageBlockAfter(at.blockId, meta.hash, file.name || undefined) === null) {
           deps.toast(t('ui.asset.caretGone'), 'warn')
         }
       })()

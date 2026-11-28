@@ -12,6 +12,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  assetOnlyHashOf,
   clearMarks,
   cloneRunsNewIds,
   insertRunAt,
@@ -430,4 +431,26 @@ test('runAtCell：plain 格位 → 占格的 run（删除键接管判据）', ()
   assert.equal(runAtCell(c, -1), null, '负格位 ⇒ null')
   // 空内容没有格
   assert.equal(runAtCell([], 0), null)
+})
+
+/**
+ * 「这一行只放着一张图」是**转换的准入**，不是块的形状。
+ *
+ * 钉它是因为两个方向都容易错：把尾巴上的空格算成「别的字」会让入口无端变灰；
+ * 把两枚图当成一枚会让转换只搬走第一张（第二张留在行里，用户以为丢了）。
+ */
+test('assetOnlyHashOf：只有一枚图片原子才算；空白文本段不算别的字', () => {
+  const a = 'a'.repeat(64)
+  const b = 'b'.repeat(64)
+  const asset = (hash: string) => ({ id: `id-${hash.slice(0, 4)}`, t: 'asset' as const, asset: hash })
+  const text = (v: string) => ({ t: 'text' as const, v })
+
+  assert.equal(assetOnlyHashOf([asset(a)]), a, '整行只有一张图')
+  assert.equal(assetOnlyHashOf([asset(a), text('  ')]), a, '尾巴上的空格不算别的字')
+  assert.equal(assetOnlyHashOf([text(''), asset(a)]), a, '空文本段同理')
+  assert.equal(assetOnlyHashOf([asset(a), text('说明')]), null, '还有字 ⇒ 不是「只有一张图」')
+  assert.equal(assetOnlyHashOf([text('图：'), asset(a)]), null)
+  assert.equal(assetOnlyHashOf([asset(a), asset(b)]), null, '两张图 ⇒ 不猜该提哪一张')
+  assert.equal(assetOnlyHashOf([]), null)
+  assert.equal(assetOnlyHashOf([text('只有字')]), null)
 })

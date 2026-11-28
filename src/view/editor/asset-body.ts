@@ -36,6 +36,14 @@ export interface AssetBodyHooks {
    * 不接 ⇒ 不画把手（静态投影里没有可拖的东西）。
    */
   onResize?: (w: number) => void
+  /**
+   * 点这张图：交回装配层开 lightbox（与行内原子同一条手势）。
+   *
+   * 为什么块级也要 lightbox：块可以窄于图（`_w`），窄了之后**图就真的变小了**——
+   * 这时候「点开看原图」不是重复，而是把「我看不清」那一格还回来。
+   * 不接 ⇒ 点了什么都不做（静态投影没有可放大的面）。
+   */
+  onOpen?: (anchor: HTMLElement) => void
 }
 
 export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks = {}): void {
@@ -91,6 +99,14 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
    */
   img.addEventListener('error', () => markAssetMissing(hash), { once: true })
   fig.appendChild(img)
+  if (hooks.onOpen) {
+    fig.classList.add('asset-figure-open')
+    fig.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      hooks.onOpen!(fig)
+    })
+  }
   if (hooks.onResize) {
     // 拖不过这张图自己的像素宽：再宽也只是把一个分数写进库，屏幕上什么都不变
     const cap = view.w !== undefined ? view.w : Infinity

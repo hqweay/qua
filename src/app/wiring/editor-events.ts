@@ -12,9 +12,10 @@ import { mountCodeIsland } from '../../view/editor/code-island.ts'
 import { drawAssetBody } from '../../view/editor/asset-body.ts'
 import { mountEmbedBody } from '../../ui/block-ui/embed-body.ts'
 import type { BlockEditor, ViewEvents } from '../../view/editor/editor.ts'
-import { assetViewOf } from '../../view/asset-views.ts'
+import { assetClickActionOf, assetViewOf } from '../../view/asset-views.ts'
 import {
   CALLOUT_PROP,
+  assetOf,
   calloutTypeOf,
   calloutTypesOf,
   liveCalloutTypes,
@@ -648,6 +649,14 @@ function viewEvents(
     assetBody: (block, into) =>
       drawAssetBody(block, into, {
         onResize: (w) => void getRegistry().invoke('core.block/set-asset-width', { blockId: block.id, width: w }, 'menu'),
+        /**
+         * 点图开 lightbox：与行内原子同一条手势（114 D9 的「左键＝打开」）。
+         * 落点用图自己那张矩形——浮层贴着它出现，读者一眼知道放大的是哪一张。
+         */
+        onOpen: (anchor) => {
+          const action = assetClickActionOf(assetOf(block))
+          if (action.t === 'lightbox') getPopovers().openLightbox(action, anchor)
+        },
       }),
     /**
      * **正文里的查询体**：与段尾宿主同一台 `ViewHost`，只是贴在查询块那一行下面。

@@ -11,12 +11,15 @@
  */
 import {
   ASSET_ALIGN_PROP,
+  ASSET_PROP,
   ASSET_TYPE,
   ASSET_W_PROP,
   MIN_ASSET_WIDTH,
   assetAlignOf,
+  assetOnlyHashOf,
   assetWidthOf,
   type AssetAlign,
+  type AssetRun,
   CALLOUT_PROP,
   mkBlock,
   descendants,
@@ -355,11 +358,29 @@ function applyBlockType(blockId: string, typeId: string, lang?: string): boolean
   const wasAsset = blockTypeOf(b) === ASSET_TYPE
   const willAsset = typeId === ASSET_TYPE
   /**
-   * **变不成图片块**：`_type` 换不出字节 —— 没有 hash 就没有图。
-   * 入口只有「贴图／选文件」（它们自己带 hash），命令面不该凭空造一个空图片块。
+   * **整行只有一张图** ⇒ 可以把它提成图片块（hash 从行里搬到 `_asset`，
+   * 行上的文件名快照搬成说明）。这是「空行贴图变图片块」的逆动作。
    */
-  if (willAsset && assetOf(b) === '') return false
+  const loneHash = willAsset && !wasAsset ? assetOnlyHashOf(b.content) : null
+  const loneRun = loneHash === null ? undefined : (b.content.find((r) => r.t === 'asset') as AssetRun | undefined)
+  /**
+   * **变不成图片块**：`_type` 换不出字节 —— 没有 hash 就没有图。
+   * 入口只有「贴图／选文件／把行里那张图提上来」，命令面不该凭空造一个空图片块。
+   */
+  if (willAsset && assetOf(b) === '') {
+    if (loneHash === null) return false
+  }
   writeProps(blockId, () => {
+    /**
+     * **行里那张图升成身体**：说明取它的文件名快照（行清空——图没有别的字）。
+     * 反过来（图片块 → 正文）见下面那一支：图回到行里当一枚原子。
+     */
+    if (willAsset && !wasAsset) {
+      setBlockType(b, typeId)
+      writeBlockContent(b, loneRun?.label ? textRuns(loneRun.label) : [])
+      b.props = { ...(b.props ?? {}), [ASSET_PROP]: loneHash ?? assetOf(b) }
+      return
+    }
     /**
      * **图回到行里**：图片块换走骨架时把它变回一枚行内原子（与「空行贴图变图片块」
      * 互为逆动作）。不搬的话，用户从块菜单选「正文」＝那张图静默消失，

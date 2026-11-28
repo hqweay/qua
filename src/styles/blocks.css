@@ -4157,6 +4157,9 @@ button.blk-auto-chip {
  * ⚠️ 上界是**这张图的像素宽**（行内 `max-width`）：不把小图拉大——
  *    放大一张 64px 图标只会得到一团模糊，而不是「大图」。
  */
+.asset-figure-open {
+  cursor: zoom-in;
+}
 .asset-figure {
   position: relative;
   display: block;

@@ -214,10 +214,14 @@ export class InsertOps {
    *
    * 与 `insertEditableTypeAfter` 同一条落点与撤销纪律，差别只在身带上 `_asset` ——
    * 身体的值槽（hash）就是这一块与行内原子唯一的不同。
+   *
+   * `name` 是**插入时的文件名快照**，落在行上（用户可改、可清）：图片块除了文件名
+   * 没有任何别的名字，空着这一行它就没有身份（面包屑/引用/搜索都读不到它）。
    */
-  insertAssetBlockAfter(id: string, hash: string): string | null {
+  insertAssetBlockAfter(id: string, hash: string, name?: string): string | null {
     return this.insertEditableTypedAfter(id, ASSET_TYPE, (b) => {
       b.props = { ...(b.props ?? {}), [ASSET_PROP]: hash }
+      if (name && name.trim() !== '') writeBlockContent(b, textRuns(name))
     })
   }
 
@@ -225,7 +229,7 @@ export class InsertOps {
    * **只把空白行变成图片块**（贴图走的这一条）：非空白行不动，返回 `false`
    * 让调用方退回「行内原子」——图在句子里，不另开一块。
    */
-  turnBlankIntoAssetBlock(id: string, hash: string): boolean {
+  turnBlankIntoAssetBlock(id: string, hash: string, name?: string): boolean {
     const loc = locate(this.ed.doc, id)
     if (!loc || !isBlankPlaceholder(loc.block)) return false
     this.ed.beginUndoEntry()
@@ -233,6 +237,7 @@ export class InsertOps {
       tx.patch(loc.block.id, (b) => {
         setBlockType(b, ASSET_TYPE)
         b.props = { ...(b.props ?? {}), [ASSET_PROP]: hash }
+        if (name && name.trim() !== '') writeBlockContent(b, textRuns(name))
       })
       return true
     })

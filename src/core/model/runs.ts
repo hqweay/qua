@@ -250,6 +250,30 @@ export function isEmptyContent(content: Content): boolean {
   return content.length === 0
 }
 
+/**
+ * **这一行只放着一张图**时返回它的 hash，否则 `null`。
+ *
+ * 两处读者，都是**动作的准入**，不是块的形状：
+ *   · 「行内图 → 图片块」的转换准入（这一行没有别的字，才谈得上「把它提成一块」）；
+ *   · 转换时把 hash 搬到 `_asset`。
+ *
+ * ⚠️ **不许用它推断块级形状**：块级图永远有自己的类型（`core/asset`）——
+ *    「正文恰好一枚图片原子」只是**可以转换**的意思，不是「这一块已经是图片块」。
+ *    空文本段（打字留下的空格）不算「别的字」，否则尾巴上一个空格就把入口变灰。
+ */
+export function assetOnlyHashOf(content: Content): string | null {
+  let hash: string | null = null
+  for (const r of content) {
+    if (r.t === 'text') {
+      if (r.v.trim() === '') continue
+      return null
+    }
+    if (r.t !== 'asset' || hash !== null) return null
+    hash = r.asset
+  }
+  return hash
+}
+
 /* ------------------------------------------------------------- 归一化 */
 
 /**

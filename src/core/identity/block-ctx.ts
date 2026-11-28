@@ -11,6 +11,7 @@
 import type { Block } from '../model/model.ts'
 import { blockTypeOf, hasList, hasLiveChildren, isPropDefBlock, isQueryBlock } from '../model/model.ts'
 import { ASSET_TYPE, canConvertBlockType, CODE_TYPE, typeDeclOf } from '../model/types.ts'
+import { assetOnlyHashOf } from '../model/runs.ts'
 import type { CtxKeys } from '../model/undo.ts'
 import { isJournal, journalDate, todayISO } from './journal.ts'
 import { isEmbedBlock } from '../views/embed.ts'
@@ -76,5 +77,11 @@ export function blockMenuCtxOf(
     blockIsCode: blockTypeOf(b) === CODE_TYPE,
     /** 图片块才有尺寸/对齐：这两个值只对它有读者（换走骨架会清掉） */
     blockIsImage: blockTypeOf(b) === ASSET_TYPE,
+    /**
+     * **这一行能提成图片块**：可换骨架，且整行只有一枚图片原子（大小写/空格不算别的字）。
+     * 已有图片块不再给这一行（点了也是原地不动）。
+     */
+    blockCanBecomeImage:
+      blockTypeOf(b) !== ASSET_TYPE && canConvertBlockType(b) && assetOnlyHashOf(b.content) !== null,
   }
 }
