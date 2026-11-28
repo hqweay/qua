@@ -42,6 +42,11 @@ export interface BlockRowsDeps {
   propsLine: (block: Block, data: BelowFields, into: HTMLElement) => void
   /** 「只收身体」的那张表（卡片把编辑期折起的身体带回读态；缺省＝全展开） */
   bodyFolded?: FoldState
+  /**
+   * **子树折叠**的那张表（卡片批量收起时只给根块置位：只画记录自己那一行）。
+   * 与 `bodyFolded` 是两根轴：这张表收子块，那张表只收块自己的身体。
+   */
+  folded?: FoldState
   /** 只读代码壳（宿主面养；点击归所在行——写态只存在于岛里） */
   codeBody?: BodyMount
   /** 查询体／自动化体／定义体：与岛**同一份面级缓存**（收养不重建） */
@@ -64,8 +69,13 @@ export interface BlockRows {
 }
 
 export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
-  const rows = visibleRows({ roots: [block] })
-  const shown = rows.slice(0, ROWS_CAP)
+  const rows = visibleRows({ roots: [block], ...(deps.folded !== undefined ? { folded: deps.folded } : {}) })
+  /**
+   * `visibleRows` 把折叠子树里的行也走一遍（`hidden` 标记），过滤由调用方做
+   * （编辑器同一条口径）。卡片这里必须滤掉：否则批量收起了，DOM 还是整棵。
+   */
+  const visible = rows.filter((r) => !r.hidden)
+  const shown = visible.slice(0, ROWS_CAP)
   const box = document.createElement('div')
   box.className = 'block-rows'
   // 外来岛：外层编辑器不许把这些只读行当成自己的行（见文件头）
@@ -102,10 +112,10 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
       }),
     )
   }
-  if (rows.length > shown.length) {
+  if (visible.length > shown.length) {
     const more = document.createElement('div')
     more.className = 'block-rows-more'
-    more.textContent = t('ui.block.rowsMore', { n: rows.length - shown.length })
+    more.textContent = t('ui.block.rowsMore', { n: visible.length - shown.length })
     box.appendChild(more)
   }
   return {

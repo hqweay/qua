@@ -21,6 +21,7 @@ import {
   constrainBelowFields,
   displayRowPropIds,
   groupsByStructure,
+  hasLiveChildren,
   blockLabel,
   isDerivedGroupKey,
   openActionOf,
@@ -141,6 +142,13 @@ export class ViewCards {
    * 的两个面，编辑里折起的图片身体退出后读态也要按它画。键＝卡的根块 id。
    */
   private readonly folds = new Map<string, FoldState>()
+  /**
+   * **整片「只画父节点」**（抬头「全部收起」）：每张卡只画记录自己那一行。
+   *
+   * 一根布尔而不是按卡的折表：卡片没有逐卡折叠钮（读态只留块标），
+   * 收起之后新进结果集的卡也要同向；单张要展开就点卡进编辑（那里是整棵子树）。
+   */
+  private collapsed = false
 
   constructor(deps: ViewCardsDeps) {
     this.deps = deps
@@ -370,6 +378,29 @@ export class ViewCards {
     // 这一笔与岛 teardown 同任务（onClose 同步触发），是「编辑→读」回程的时序缝
     this.discardCardBodies(el)
     el.replaceWith(this.card(r, this.cardOpts(view)))
+  }
+
+  /**
+   * 抬头的「全部收起」有没有可见效果：至少一张卡带子块。
+   * 和 outline 的 `topFoldable` 同一条判据——没子块的卡收起来什么都不变。
+   */
+  canFold(): boolean {
+    return this.deps.records().some((r) => hasLiveChildren(r.block))
+  }
+
+  /** 这一屏此刻是不是「只画父节点」（抬头按钮文案随它翻面） */
+  folded(): boolean {
+    return this.collapsed
+  }
+
+  /**
+   * 整片收起／展开。折态不进形状签名 ⇒ 清签名强制整片重画；
+   * 否则同形状的 `render()` 会走 `reorderInPlace` 早退，屏幕不动。
+   */
+  toggleAll(): void {
+    this.collapsed = !this.collapsed
+    this.shapeSig = ''
+    this.render()
   }
 
   /** 这一屏卡片的样子（脸／可拖）——两副面孔共用一份 */
@@ -688,6 +719,7 @@ export class ViewCards {
       below: (id) => this.below.get(id),
       propsLine: (b, data, into) => this.renderProps(b, data, into),
       ...(this.folds.has(r.block.id) ? { bodyFolded: this.folds.get(r.block.id) } : {}),
+      ...(this.collapsed ? { folded: { [r.block.id]: true } } : {}),
       codeBody: (b, into) => this.deps.codeBody?.(b, into),
       viewBody: (b, into) => this.deps.viewBody?.(b, into),
       automationBody: (b, into) => this.deps.automationBody?.(b, into),

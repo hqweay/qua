@@ -753,6 +753,8 @@ export class ViewHost {
         this.table?.afterEdit(blockId)
         this.listTable?.afterEdit(blockId)
         this.cards?.afterEdit(blockId, bodyFolded)
+        // 编辑里加了第一个子块 ⇒ 「收起」从无可见效果变成有：按钮要当场出现
+        this.syncFoldAll()
       },
     })
     /**
@@ -851,7 +853,11 @@ export class ViewHost {
         if (this.table) this.table.sync(ids)
         if (this.listTable) this.listTable.render(ids)
         // 卡片按 blockId 局部修补：整片重画会把正在编辑的那张卡的锚点摘掉
-        if (this.cards) this.cards.sync(ids)
+        if (this.cards) {
+          this.cards.sync(ids)
+          // 卡的子块增减会改变「收起」有没有可见效果（首个子块／删到空）：按钮要跟着出现/消失
+          this.syncFoldAll()
+        }
         // 页签：成员数变了重建切换条；已有页签的正文变了就地改文案（重建会搬身体编辑器）
         if (this.tabs) this.tabs.sync(ids)
         // 导图：碰到这棵树里的块才重铺（节点文字没有可局部改的格子）
@@ -1162,8 +1168,10 @@ export class ViewHost {
       return
     }
     if (view?.kind === 'list-table') this.listTable?.render()
-    else if (view?.kind === 'cards') this.cards?.render()
-    else if (view?.kind === 'tabs') this.tabs?.render()
+    else if (view?.kind === 'cards') {
+      this.cards?.render()
+      this.syncFoldAll()
+    } else if (view?.kind === 'tabs') this.tabs?.render()
     else if (view?.kind === 'calendar') this.calendar?.render()
     else if (view?.kind === 'mindmap') this.mindmap?.render()
     else if (view?.kind === 'table') {
@@ -2231,6 +2239,7 @@ export class ViewHost {
         this.els.table.replaceChildren(this.cards.root)
       }
       this.cards.render()
+      this.syncFoldAll()
       return
     }
     if (want === 'tabs') {
@@ -2609,7 +2618,8 @@ export class ViewHost {
   }
 
   /**
-   * **只作用于顶层行**（用户定：不递归到所有层——连嵌套块一起收掉不是他要的）。
+   * 大纲分支：**只作用于顶层行**（用户定：不递归到所有层——连嵌套块一起收掉不是他要的）。
+   * 卡片分支走函数开头的提前返回（批量折每张卡的子树）。
    *
    * 直接写 `doc.folded` 再 `render()`，而不是循环 `toggleCollapse`：后者每行一次 `renderAll()`，
    * 而 `doc.folded` 本来就是持久状态 —— 这么写之后用户手动展开某一行仍能叠加在上头。
@@ -2618,6 +2628,16 @@ export class ViewHost {
    *    所以「收起全部」不会顺手收掉面包屑那几层 —— 那几层归上下文管，不归这个按钮管。
    */
   private toggleFoldAll(): void {
+    /**
+     * 卡片视图：批量折的是**每张卡的子树**（只画记录自己那一行）。
+     * 折态住渲染器里、不写 `doc.folded`——进卡片分支时大纲编辑器已被 dispose，
+     * 那张表不在场；点卡进编辑仍是整棵子树。
+     */
+    if (this.view?.kind === 'cards' && this.cards) {
+      this.cards.toggleAll()
+      this.syncFoldAll()
+      return
+    }
     const ed = this.outline?.ed
     if (!ed) return
     const ids = this.topFoldable()
@@ -2630,14 +2650,17 @@ export class ViewHost {
   }
 
   /**
-   * 按钮的**可见与文案**。非大纲视图下隐藏 —— 那里没有行折叠，
-   * 显示了就是一个点了没反应的按钮（比不显示更糟：用户会以为它坏了）。
+   * 按钮的**可见与文案**。大纲分支管顶层行；卡片分支管每张卡的子树
+   * （「只画父节点」）。其它视图（表格等）没有行折叠 ⇒ 隐藏——显示了
+   * 就是一个点了没反应的按钮（比不显示更糟：用户会以为它坏了）。
    */
   private syncFoldAll(): void {
-    const on = !this.els.editor.hidden && this.topFoldable().length > 0
+    const onCards = this.view?.kind === 'cards' && this.cards !== null
+    const on = onCards ? this.cards!.canFold() : !this.els.editor.hidden && this.topFoldable().length > 0
     this.els.foldAll.hidden = !on
     if (!on) return
-    this.els.foldAll.textContent = this.anyTopExpanded() ? t('ui.query.foldAll') : t('ui.query.unfoldAll')
+    const expanded = onCards ? !this.cards!.folded() : this.anyTopExpanded()
+    this.els.foldAll.textContent = expanded ? t('ui.query.foldAll') : t('ui.query.unfoldAll')
   }
 
   private renderEmpty(text: string, canAdd = false): void {
