@@ -764,34 +764,52 @@ function makeCalloutChip(
  * ⚠️ gutter（块标 / 折叠箭头 / 导轨）放在 `.blk` 里，**不占行内文本**：
  * 一旦混进 `.tx`，读回模型时会被当成字的「锚点粘性」）。
  */
+export interface QuoteCtx {
+  variant: string
+  depth: number
+  direct: boolean
+}
+
+/**
+ * 这一行是不是**引述容器里的正文行**：祖先链里最近的一个引述块决定变体与深度。
+ *
+ * 纯派生（祖先链 ＋ find）：编辑器与静态投影共用一份，避免「两态对引述的缩进/竖线
+ * 各算各的」。祖先链不含自己；`direct` ＝ 这一行就是引述块的直接子块。
+ */
+export function quoteCtxOf(ancestors: readonly string[], find?: FindBlock): QuoteCtx | null {
+  for (let i = ancestors.length - 1; i >= 0; i--) {
+    const a = find?.(ancestors[i]!)
+    if (!a || blockTypeOf(a) !== QUOTE_TYPE) continue
+    return {
+      variant: prop<string>(a, CALLOUT_PROP) ?? 'quote',
+      depth: i,
+      direct: i === ancestors.length - 1,
+    }
+  }
+  return null
+}
+
 export function makeBlockEl(
   r: VisibleRow,
   fill: (tx: HTMLElement) => void,
   /**
    * `folded` 由调用方给：DOM 层**不持有折叠态**，它只画「这一行现在收没收起」。
-   * 省略 ＝ 当作全展开（槽里的静态卡片不需要折叠）。
+   * 省略 ＝ 当作全展开。
    *
    * `gutter` 同样是**已经算好的**（由调用方按森林 ＋ atoms 派生）：本文件是渲染层，
    * 不知道森林在哪；在这里现算就会变成「每画一行都扫一遍全库」。
    *
    * `find` 是引用解析用的查找函数（同 `fillBlockText`）：标签槽的名字也是现算的，
-   * 不传 ⇒ 不画标签槽（静态卡片没有森林可查，容忍没有 chip）。
+   * 不传 ⇒ 不画标签槽（没有森林可查的投影容忍没有 chip）。
    */
   opts: {
-    /**
-     * **静态投影**（卡片/只读面）：不画任何「点了要有动作」的件。
-     *
-     * 目前只有一件：行头的折叠三角（它的事件由编辑器接，静态面接了就是死按钮）。
-     * 块标照画——它只是「这一行是谁」的信号，行为（聚焦/菜单/拖）由宿主的事件层给。
-     */
-    static?: boolean
     /** 这一屏只有这一块：空块的占位文案换成「第一句」的口径 */
     single: boolean
     /** 空块占位（给了就盖过默认那两句；见 `ViewOpts.placeholder`） */
     placeholder?: string
     ancestors?: readonly string[]
     /** 引述容器的变体与深度：抬头与其正文行共用一条竖线、同一档缩进 */
-    quoteCtx?: { variant: string; depth: number; direct: boolean } | null
+    quoteCtx?: QuoteCtx | null
     folded?: FoldState
     gutter?: readonly GutterField[]
     find?: FindBlock
@@ -866,7 +884,7 @@ export function makeBlockEl(
     /**
      * **「只收身体」那张表**（`Doc.bodyFolded`）：与 `folded` 分开的第二层。
      *
-     * 不传 ⇒ 当作全展开（静态投影没有折叠态，也不该假装有）。
+     * 不传 ⇒ 当作全展开。卡片把编辑期折起的身体带回读态，传的就是同一张表。
      */
     bodyFolded?: FoldState
     /**
@@ -1304,8 +1322,11 @@ export function makeBlockEl(
    *    两颗同时在同一个行上、折的又是同一件事时，左侧这颗就只是重复的入口。
    *    没有子块的块（查询／代码／露面投影）本来就只折身体 ⇒ 交给行头那颗。
    *    有子块的身体块两层都要 ⇒ 左侧折整片、行头折身体，各说一件事。
+   *
+   * ⚠️ **不再有 static 开关**：读态投影（卡片）与编辑器画同一颗，点击由各自的
+   *    宿主接（`data-fold-for` 是契约，不是编辑器私有）。画了就必须能点。
    */
-  if (left && r.hasChildren && !opts.static) {
+  if (left && r.hasChildren) {
     const fold = document.createElement('span')
     fold.className = 'fold'
     fold.dataset.foldFor = b.id

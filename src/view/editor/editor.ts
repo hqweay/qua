@@ -55,6 +55,7 @@ import {
   fieldTableOf,
   applyClosurePlan,
   closurePlanFor,
+  checkNextOf,
   closureFieldOf,
   setValue,
   clearValue,
@@ -3016,7 +3017,7 @@ export class BlockEditor {
     if (!loc) return
     const field = gutterFieldsOf(loc.block, this.store.blocks).find((f) => f.propId === propId)
     if (!field?.check) return
-    const next = field.value === field.check.on ? field.check.off : field.check.on
+    const next = checkNextOf(field)
     this.beginUndoEntry()
     this.write((tx) => tx.patch(id, (b) => setValue(b, propId, next)))
     this.structTail(null, [id])

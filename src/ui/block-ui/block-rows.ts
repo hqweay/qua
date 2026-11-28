@@ -17,11 +17,12 @@
  *    当成自己的行（同屏两份 DOM 按 id 撞车），重建时把它们摘走/换掉。
  *    标岛之后，外层的 `queryBlockEl`／`scanRowEls` 一律按 `closest(岛)` 排除它。
  *
- * 不接的件就是「静态面没有的东西」：折叠三角（`static`）、拖拽。
+ * 不接的件就是「这张面没有的东西」：拖拽；折叠三角与 gutter 件**照画**，
+ * 点击由宿主接（`data-fold-for`／`data-closure-for` 是契约）。
  * 块标照画（它只是「这一行是谁」，行为归宿主）；身体照画（身体是块的一部分）。
  */
-import { visibleRows, type BelowFields, type Block, type FindBlock, type FoldState } from '../../core/index.ts'
-import { EDIT_ISLAND_ATTR, makeBlockEl } from '../../view/editor/block-dom.ts'
+import { visibleRows, type BelowFields, type Block, type FindBlock, type FoldState, type GutterField } from '../../core/index.ts'
+import { EDIT_ISLAND_ATTR, makeBlockEl, quoteCtxOf } from '../../view/editor/block-dom.ts'
 import { t } from '../../core/infra/msg.ts'
 
 /** 一张卡最多画几行：行数上限是卡高策略（身体照画，超出收成一句实话） */
@@ -47,6 +48,11 @@ export interface BlockRowsDeps {
    * 与 `bodyFolded` 是两根轴：这张表收子块，那张表只收块自己的身体。
    */
   folded?: FoldState
+  /**
+   * 这一行的 gutter 件（`_uiPosition: block-left` 的字段）：**与编辑器同一份派生**
+   * （调用方按整批算好）。省略 ⇒ 不画（只有没有森林的面才这样）。
+   */
+  gutter?: (blockId: string) => readonly GutterField[] | undefined
   /** 只读代码壳（宿主面养；点击归所在行——写态只存在于岛里） */
   codeBody?: BodyMount
   /** 查询体／自动化体／定义体：与岛**同一份面级缓存**（收养不重建） */
@@ -93,15 +99,24 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
   const viewBody = collect(deps.viewBody)
   const automationBody = collect(deps.automationBody)
   const defBody = collect(deps.defBody)
+  const path: string[] = []
   for (const r of shown) {
     const below = deps.below(r.block.id)
+    // 预序行＋depth ⇒ 祖先链（引述竖线与导轨要它；与编辑器的 `ancestors` 同一口径）
+    path.length = r.depth
+    const ancestors = path.slice()
+    path.push(r.block.id)
+    const gutter = deps.gutter?.(r.block.id)
     box.appendChild(
       makeBlockEl(r, (tx) => deps.project(r.block, tx), {
-        static: true,
         single: false,
         find: deps.find,
         assetBody: deps.assetBody,
+        ...(deps.folded !== undefined ? { folded: deps.folded } : {}),
         ...(deps.bodyFolded !== undefined ? { bodyFolded: deps.bodyFolded } : {}),
+        ...(gutter !== undefined ? { gutter } : {}),
+        ...(ancestors.length > 0 ? { ancestors } : {}),
+        quoteCtx: quoteCtxOf(ancestors, deps.find),
         ...(below ? { below, propsLine: deps.propsLine } : {}),
         ...(codeBody ? { codeBody } : {}),
         ...(viewBody ? { viewBody } : {}),

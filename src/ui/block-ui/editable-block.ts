@@ -49,6 +49,11 @@ export interface EditableBlockDeps {
    */
   initialBodyFolded?: FoldState
   /**
+   * **初始子树折叠表**（`Doc.folded`）：卡片把读态逐行折起的子树原样带进来。
+   * 与 `initialBodyFolded` 是两根轴；两张表一起进、一起回（见 SurfaceEditor 的快照）。
+   */
+  initialFolded?: FoldState
+  /**
    * **这一份装载的显示白名单**（默认看法的 `_defaultDisplayProps`；见 `Doc.displayProps`）。
    *
    * 只有「这一屏画的就是这一块自己的默认看法」时才给：侧槽窗口、页签身体这类
@@ -256,7 +261,7 @@ export class EditableBlock {
       // 折叠态是视图私有的（在块底收起一行，不该让正文里那一块也收起来）
       doc: {
         roots: [...(this.deps.initialRoots ?? [])],
-        folded: {},
+        folded: { ...(this.deps.initialFolded ?? {}) },
         ...(this.deps.initialBodyFolded !== undefined
           ? { bodyFolded: { ...this.deps.initialBodyFolded } }
           : {}),

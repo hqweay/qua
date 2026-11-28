@@ -35,6 +35,17 @@ export interface AtomHit {
 /** 点格子里的东西：与正文用**同一份**修饰键结构 */
 export type CellClickMods = ClickMods
 
+/**
+ * 一次子树编辑结束交回的**视图状态快照**（两张折表）。
+ *
+ * 卡片把读态与编辑态当同一个视图：读态按它画，进编辑原样交给岛，退出再收回来。
+ * 两张表各自回答一件事，不为「一张卡一个状态」合并成一个形状。
+ */
+export interface RowFoldSnapshot {
+  folded?: FoldState
+  bodyFolded?: FoldState
+}
+
 export interface SurfaceEditorDeps {
   store: BlockStore
   /** 写入事务入口（撤销条目与落盘归装配层） */
@@ -62,10 +73,10 @@ export interface SurfaceEditorDeps {
   /**
    * 这一次编辑结束（提交或取消）之后：调用方把那一格还原成投影。
    *
-   * 第二个参数是**编辑期间折起的身体**（`Doc.bodyFolded` 的快照）：卡片把读态与编辑态
-   * 当同一个视图，收起图片身体之后退出编辑，读态也要按同一张表画。
+   * 第二个参数是**编辑期间的折态快照**（子树折叠 ＋ 只收身体两张表）：卡片把读态与
+   * 编辑态当同一个视图，退出编辑后读态按同一张表画。
    */
-  onClose: (blockId: string, bodyFolded?: FoldState) => void
+  onClose: (blockId: string, fold?: RowFoldSnapshot) => void
 }
 
 export class SurfaceEditor {
@@ -156,7 +167,7 @@ export class SurfaceEditor {
     mods: CellClickMods,
     point?: { x: number; y: number },
     slot?: HTMLElement | null,
-    bodyFolded?: FoldState,
+    fold?: RowFoldSnapshot,
   ): void {
     const hit = routeCellClick(target)
     if (hit.kind === 'ref') {
@@ -176,7 +187,7 @@ export class SurfaceEditor {
         blockId: rowId,
         ...(point !== undefined ? { point } : {}),
       },
-      bodyFolded,
+      fold,
     )
   }
 
@@ -249,7 +260,7 @@ export class SurfaceEditor {
     rootId: string,
     slot: HTMLElement,
     at?: { blockId?: string; point?: { x: number; y: number } },
-    bodyFolded?: FoldState,
+    fold?: RowFoldSnapshot,
   ): void {
     if (this.cur?.mode === 'subtree' && this.cur.blockId === rootId && this.cur.slot === slot && slot.isConnected) return
     this.commit()
@@ -263,8 +274,9 @@ export class SurfaceEditor {
       write: this.deps.write,
       // 这一格装的是「这一块的树」：子块照画（与 `edit` 的唯一实质差别）
       initialRoots: [root],
-      // 读态折起的身体原样带进来（同一张卡的两个态是同一个视图）
-      ...(bodyFolded !== undefined ? { initialBodyFolded: bodyFolded } : {}),
+      // 读态的折态原样带进来（同一张卡的两个态是同一个视图）
+      ...(fold?.bodyFolded !== undefined ? { initialBodyFolded: fold.bodyFolded } : {}),
+      ...(fold?.folded !== undefined ? { initialFolded: fold.folded } : {}),
       structuralScope: 'roots',
       // 岛与块 id 绑定：删根＝岛失去对象，删除显式关——收尾由卡片层决定
       allowRootRemove: false,
@@ -390,15 +402,24 @@ export class SurfaceEditor {
     const cur = this.cur
     if (!cur) return
     this.cur = null
-    // 折叠是这一张卡的视图状态：岛要拆了，先把「哪些身体收着」这份快照取出来交给调用方
-    const folded = cur.island.ed?.doc.bodyFolded
-    const bodyFolded = folded && Object.keys(folded).length > 0 ? { ...folded } : undefined
+    // 折态是这一张卡的视图状态：岛要拆了，先把两张表取出来交给调用方
+    const tree = cur.island.ed?.doc.folded
+    const body = cur.island.ed?.doc.bodyFolded
+    const folded = tree && Object.keys(tree).length > 0 ? { ...tree } : undefined
+    const bodyFolded = body && Object.keys(body).length > 0 ? { ...body } : undefined
+    const fold =
+      folded !== undefined || bodyFolded !== undefined
+        ? {
+            ...(folded !== undefined ? { folded } : {}),
+            ...(bodyFolded !== undefined ? { bodyFolded } : {}),
+          }
+        : undefined
     delete cur.slot.dataset.editing
     const row = cur.slot.closest<HTMLElement>('.tv-row')
     if (row) delete row.dataset.editing
     cur.island.dispose()
     cur.island.root.remove()
-    this.deps.onClose(cur.blockId, bodyFolded)
+    this.deps.onClose(cur.blockId, fold)
   }
 }
 

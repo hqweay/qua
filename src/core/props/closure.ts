@@ -97,6 +97,17 @@ export interface ClosureMark {
   icon?: string
 }
 
+/**
+ * 普通勾选框（`_check`，无 `_use`）这一次点击要落的值：`on` ⇄ `off`。
+ *
+ * 与 `closurePlanOfField` 同一层：单块编辑器与记录面的读态各自执行写入，
+ * 「下一个值是什么」只在这里答一次。没有 `_check` ⇒ `undefined`（不写）。
+ */
+export function checkNextOf(field: GutterField): unknown {
+  if (!field.check) return undefined
+  return field.value === field.check.on ? field.check.off : field.check.on
+}
+
 export function closureMarkOf(
   block: Block,
   table: FieldTable,

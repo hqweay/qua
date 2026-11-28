@@ -10,8 +10,11 @@ import {
   blockLabel,
   buildAdjacency,
   allChoicesOf,
+  cardinalityOf,
   choiceDisplayLabel,
   choicesFor,
+  singleValueOf,
+  valueListOf,
   legacyChoiceOf,
   danglingOf,
   declaredFieldIds,
@@ -259,6 +262,39 @@ export function setupPanels(deps: PanelsDeps) {
       labelOf: (c) => choiceDisplayLabel(c, def, tagName),
       onPick: (next) => onPick(Array.isArray(next) ? next : [next]),
     })
+  }
+
+  /**
+   * **gutter 上普通 select 的取值菜单**：与正文编辑器同一份浮层与写回。
+   *
+   * 卡片读态画出的状态/取值图标走这里（编辑器那边是同一段逻辑的旧入口）；
+   * 推迟到本轮事件之后开，避免浮层的「点别处关」监听把刚开的菜单关掉。
+   */
+  const pickGutterValue = (blockId: string, propId: string, anchor: DOMRect): void => {
+    const block = kb.get(blockId)
+    const def = kb.get(propId)
+    if (!block || !def) return
+    const current =
+      cardinalityOf(def) === 'many' ? valueListOf(block.props?.[propId]) : singleValueOf(block.props?.[propId])
+    queueMicrotask(() =>
+      openChoicePicker({
+        layers,
+        def,
+        choices: choicesFor(block, propId, kb.roots()),
+        current,
+        anchor,
+        labelOf: (c) => {
+          const tagName = (id: string): string => {
+            const tag = kb.get(id)
+            return tag ? blockLabel(tag, (x) => kb.get(x)) : shortId(id)
+          }
+          return choiceDisplayLabel(c, def, tagName)
+        },
+        onPick: (next) => {
+          void deps.getRegistry().invoke('core.props/set-value', { blockId, propId, value: next }, 'queryview')
+        },
+      }),
+    )
   }
 
   const pickRefValue = (
@@ -1191,6 +1227,7 @@ export function setupPanels(deps: PanelsDeps) {
       openChildProps: (blockId) => app.showChildPropsPicker(blockId),
       project: (b, into) => deps.project(b, into),
       assetBody: (b, into) => deps.assetBody(b, into),
+      pickGutter: (blockId, propId, anchor) => pickGutterValue(blockId, propId, anchor),
       // 行内查询体＝嵌一台 ViewHost（与正文行内体同一扇门；source 按此刻解析）
       mountViewBody: (b, into, source) => {
         const vh = mountBlockView(b, into, source, 'inline')

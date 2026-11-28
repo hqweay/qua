@@ -41,10 +41,7 @@ import {
   type ShellCol,
   type VisibleRow,
   blockTypeOf,
-  CALLOUT_PROP,
   CODE_TYPE,
-  QUOTE_TYPE,
-  prop,
 } from '../../core/index.ts'
 import { type GroupHead } from '../../core/model/model.ts'
 import { plainText } from '../../core/model/runs.ts'
@@ -53,7 +50,7 @@ import { HeightCache } from './height-cache.ts'
 import { RowHeightIndex } from './height-index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { assetViewOf, markAssetMissing } from '../asset-views.ts'
-import { LINE_H, fillBlockText, inlineBodyKind, makeBlockEl, makeRefBadgeEl, rowHasEmbedViewBody, rowHasInlineViewBody, visibleRowHeight } from './block-dom.ts'
+import { LINE_H, fillBlockText, inlineBodyKind, makeBlockEl, makeRefBadgeEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, visibleRowHeight } from './block-dom.ts'
 import { spanAt, offsetAtPoint, rangeAtSpan, paintHits, clearHits } from './hit-paint.ts'
 import type { AnnoHitSpan } from './anno-hover.ts'
 import { inputSession } from './input-session.ts'
@@ -1211,21 +1208,7 @@ export class RenderOps {
          */
         titleGap: this.ed.allowBlankCreate,
         ancestors: this.ancestors.get(r.block.id) ?? [],
-        quoteCtx: (() => {
-          const chain = this.ancestors.get(r.block.id) ?? []
-          for (let i = chain.length - 1; i >= 0; i--) {
-            const a = this.ed.store.find(chain[i]!)
-            if (!a || blockTypeOf(a) !== QUOTE_TYPE) continue
-            // 只有**直接子块**是引述的一行（平铺、无块标）；更深的后代按普通块画，
-            // 但仍带 data-quote 让竖线贯穿整组。
-            return {
-              variant: prop<string>(a, CALLOUT_PROP) ?? 'quote',
-              depth: i,
-              direct: i === chain.length - 1,
-            }
-          }
-          return null
-        })(),
+        quoteCtx: quoteCtxOf(this.ancestors.get(r.block.id) ?? [], find),
         folded: foldStateOf(this.ed.doc),
         // 第二层：只收身体那张表（`bodyFolded`），与 `folded` 一起决定身体可不可见
         bodyFolded: this.ed.doc.bodyFolded,

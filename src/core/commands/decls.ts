@@ -32,7 +32,7 @@ export const COMMANDS: CommandDecl[] = [
    * 确认按**这次删的连带代价**算（没代价不问）。
    */
   { name: 'core.block/delete', title: t('cmd.block.delete'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, keywords: ['delete', 'remove', 'page', 'tag', 'journal', 'day', 'trash', t('menu.kw.delete')], actsOn: 'block' },
-  { name: 'core.editor/toggle-closure', title: t('cmd.editor.toggle-closure'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), keywords: ['todo', 'check', 'checkbox'], actsOn: 'block' },
+  { name: 'core.editor/toggle-closure', title: t('cmd.editor.toggle-closure'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' }, propId: { type: 'string' } }, keywords: ['todo', 'check', 'checkbox'], actsOn: 'block' },
   /**
    * 「切换待办」的**反向**：那个只在 `true`／`false` 之间翻，永远摘不掉这一栏。
    *

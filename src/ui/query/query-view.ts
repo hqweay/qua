@@ -305,6 +305,11 @@ export interface ViewHostDeps {
   pickTag?: (current: string, onPick: (name: string) => void, anchor?: DOMRect, trigger?: HTMLElement) => void
   /** 标签名还解析得到吗：按名存的条件改名后要显示悬空态，而不是静默空集 */
   tagLabel?: (tagId: string) => string
+  /**
+   * **gutter 取值菜单**（普通 select／多值／⌥+点状态标记）：与正文编辑器同一个浮层。
+   * 卡片读态把它画出来的图标交给这一条——画了就必须能点。
+   */
+  pickGutter: (blockId: string, propId: string, anchor: DOMRect) => void
   /** 多值 select 的选值浮层（与属性卡共用；省略 ⇒ 多值格只读） */
   pickChoice?: (
     owner: Block,
@@ -749,10 +754,10 @@ export class ViewHost {
       ...(deps.onAtomClick ? { onAtomClick: deps.onAtomClick } : {}),
       area: this.els.root,
       // 编辑结束：让正在画那一格的渲染器把投影放回去（只有它在场时才做）
-      onClose: (blockId, bodyFolded) => {
+      onClose: (blockId, fold) => {
         this.table?.afterEdit(blockId)
         this.listTable?.afterEdit(blockId)
-        this.cards?.afterEdit(blockId, bodyFolded)
+        this.cards?.afterEdit(blockId, fold)
         // 编辑里加了第一个子块 ⇒ 「收起」从无可见效果变成有：按钮要当场出现
         this.syncFoldAll()
       },
@@ -2173,6 +2178,11 @@ export class ViewHost {
           ...(this.deps.codeLangMenu ? { codeLangMenu: this.deps.codeLangMenu } : {}),
           inspect: (blockId, propId) =>
             this.deps.invoke('core.block/inspect', { blockId, ...(propId ? { propId } : {}) }),
+          pickGutter: this.deps.pickGutter,
+          toggleClosure: (blockId, propId) => {
+            this.deps.invoke('core.editor/toggle-closure', { blockId, ...(propId ? { propId } : {}) })
+          },
+          onFoldChange: () => this.syncFoldAll(),
           refLabel: (id: string) => this.deps.refLabel(id),
           openUrl: (u) => this.deps.openUrl(u),
           choices: (id) => (id === '_tags' ? this.tagChoices() : this.deps.choices?.(id) ?? []),
@@ -2659,7 +2669,7 @@ export class ViewHost {
     const on = onCards ? this.cards!.canFold() : !this.els.editor.hidden && this.topFoldable().length > 0
     this.els.foldAll.hidden = !on
     if (!on) return
-    const expanded = onCards ? !this.cards!.folded() : this.anyTopExpanded()
+    const expanded = onCards ? this.cards!.anyExpanded() : this.anyTopExpanded()
     this.els.foldAll.textContent = expanded ? t('ui.query.foldAll') : t('ui.query.unfoldAll')
   }
 

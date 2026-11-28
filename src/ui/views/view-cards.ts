@@ -18,10 +18,15 @@ import {
   belowFieldsFor,
   cardLayoutOf,
   clickModsOf,
+  checkNextOf,
   constrainBelowFields,
   displayRowPropIds,
+  flatten,
   groupsByStructure,
+  gutterFieldsFor,
   hasLiveChildren,
+  rowDeriveOf,
+  toggleChildrenCollapsed,
   blockLabel,
   isDerivedGroupKey,
   openActionOf,
@@ -30,15 +35,19 @@ import {
   type Block,
   type FindBlock,
   type BlockStore,
+  type Doc,
   type FoldState,
+  type GutterField,
   type OpenAction,
+  type RowDerive,
   type StructureGroup,
   type ViewConfig,
   type ViewRecord,
 } from '../../core/index.ts'
-import type { SurfaceEditor } from '../block-ui/surface-editor.ts'
+import type { RowFoldSnapshot, SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { renderBlockRows } from '../block-ui/block-rows.ts'
 import { renderPropsLine } from '../block-ui/props-line.ts'
+import { rowActFrom, type RowAct } from '../../view/editor/row-acts.ts'
 import { onAssetChange } from '../../view/asset-views.ts'
 import { t } from '../../core/infra/msg.ts'
 import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, GROUP_UNSET, type BucketizeOptions, type GroupBucket } from './grouping.ts'
@@ -89,6 +98,15 @@ export interface ViewCardsDeps {
   openBlock: (blockId: string, place?: OpenAction) => void
   /** 点卡上的属性行 ⇒ 打开属性面板并聚焦那一栏 */
   inspect: (blockId: string, propId?: string) => void
+  /**
+   * **gutter 取值菜单**（普通 select／多值／⌥+点状态标记）：与编辑器同一个浮层，
+   * 装配层注入。卡片读态画了图标就接它——不给点了没反应的件。
+   */
+  pickGutter: (blockId: string, propId: string, anchor: DOMRect) => void
+  /** 翻这一行的关闭态／普通勾选（写值，走同一条命令；`propId` 防一行多框串台） */
+  toggleClosure: (blockId: string, propId?: string) => void
+  /** 这一屏的折态变了（抬头按钮的文案/可见性跟着翻） */
+  onFoldChange?: () => void
   /** `ref` 值的显示名（块下属性行用） */
   refLabel: (targetId: string) => string
   /** 把外态地址交给系统浏览器（块下属性行里的链接／外态资产） */
@@ -121,7 +139,7 @@ export class ViewCards {
   /** 本次 render 的键是不是多值（决定拖拽面：多值键禁拖，写路径只有单值有唯一动作） */
   private multi = false
   /** 这一批记录各自的块下属性行（一次算一批，逐卡只查表） */
-  private below: ReadonlyMap<string, BelowFields> = new Map()
+  private below: Map<string, BelowFields> = new Map()
   /** 结构分组的形状签名（组 id ＋ 每组的卡 id）：变了才整片重画 */
   private structureShape = ''
   /**
@@ -143,12 +161,19 @@ export class ViewCards {
    */
   private readonly folds = new Map<string, FoldState>()
   /**
-   * **整片「只画父节点」**（抬头「全部收起」）：每张卡只画记录自己那一行。
-   *
-   * 一根布尔而不是按卡的折表：卡片没有逐卡折叠钮（读态只留块标），
-   * 收起之后新进结果集的卡也要同向；单张要展开就点卡进编辑（那里是整棵子树）。
+   * **每张卡的子树折叠表**（`Doc.folded` 的快照）：读态逐行折、编辑态原样带进带出。
+   * 表按卡根 id 存放，键是子树里任意一行的块 id（子块也能单独折）。
    */
-  private collapsed = false
+  private readonly treeFolds = new Map<string, FoldState>()
+  /** 每张卡子树里各行的 gutter 件（与编辑器同一份派生；见 `refreshRowFields`） */
+  private readonly gutters = new Map<string, readonly GutterField[]>()
+  /** `rowDeriveOf` 的缓存（定义块/标签表按修订号失效，和编辑器同一条） */
+  private deriveCache: {
+    structureRev: number
+    propsRev: number
+    index: BlockStore['index']
+    derive: RowDerive
+  } | null = null
 
   constructor(deps: ViewCardsDeps) {
     this.deps = deps
@@ -234,7 +259,7 @@ export class ViewCards {
     // 形状没变（只有显示排序变了）⇒ 就地搬节点成新序，不拆卡
     if (shape === this.shapeSig && this.reorderInPlace(view)) return
     this.shapeSig = shape
-    this.refreshBelow(this.deps.records().map((r) => r.block))
+    this.refreshRowFields(this.deps.records().map((r) => r.block))
     // 旧卡的身体先回收（缓存「延后一拍」真拆）：新画的卡重新 open 同一块的身体
     // 会取消拆卸——查询体/代码壳的冻结与滚动因此跨整片重画活下来
     for (const el of [...this.root.querySelectorAll<HTMLElement>('.vcard')]) this.discardCardBodies(el)
@@ -338,7 +363,7 @@ export class ViewCards {
         return
       }
     }
-    this.refreshBelow(ids.map((id) => this.deps.store.find(id)).filter((b): b is Block => b !== undefined))
+    this.refreshRowFields(ids.map((id) => this.deps.store.find(id)).filter((b): b is Block => b !== undefined))
     const byId = new Map(this.deps.records().map((r) => [r.block.id, r]))
     let lost = false
     for (const el of [...this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')]) {
@@ -361,13 +386,22 @@ export class ViewCards {
   /**
    * 一次就地编辑结束：**只重画那一张**（整片重排会丢滚动与 hover，也会把刚提交的卡换掉）。
    * 记录掉出结果集时退回整片重画（分桶与计数都得重算）。
+   *
+   * 两张折表都按岛交回的快照对齐：读态与编辑态是同一个视图，退出时哪怕全部展开
+   * （快照里没有那一位）也要把旧状态清掉，否则「编辑里展开、读态还收着」。
    */
-  afterEdit(blockId: string, bodyFolded?: FoldState): void {
-    const view = this.deps.view()
-    // 折叠是这一张卡的视图状态：收起图片身体之后退出编辑，读态按同一张表画
-    if (bodyFolded !== undefined) this.folds.set(blockId, bodyFolded)
+  afterEdit(blockId: string, fold?: RowFoldSnapshot): void {
+    if (fold?.folded !== undefined) this.treeFolds.set(blockId, fold.folded)
+    else this.treeFolds.delete(blockId)
+    if (fold?.bodyFolded !== undefined) this.folds.set(blockId, fold.bodyFolded)
     else this.folds.delete(blockId)
-    this.refreshBelow([this.deps.store.find(blockId)].filter((b): b is Block => b !== undefined))
+    this.refreshRowFields([this.deps.store.find(blockId)].filter((b): b is Block => b !== undefined))
+    this.repaintCard(blockId)
+  }
+
+  /** 只重画一张卡（折态/身体态变了）；卡已不在结果集 ⇒ 退回整片重画 */
+  private repaintCard(blockId: string): void {
+    const view = this.deps.view()
     const r = this.deps.records().find((x) => x.block.id === blockId)
     const el = this.root.querySelector<HTMLElement>(`.vcard[data-block-id="${blockId}"]`)
     if (!r || !el) {
@@ -381,6 +415,75 @@ export class ViewCards {
   }
 
   /**
+   * 读态的行 chrome 动作：与编辑器同一套 `data-*` 契约，执行器换成命令/回调。
+   *
+   * 折叠只动这一张卡的折表（视图状态）；状态/取值走写命令（与编辑器同一个事务入口）。
+   */
+  private applyRowAct(cardId: string, act: RowAct): void {
+    if (act.kind === 'fold') {
+      this.toggleFold(cardId, act.blockId)
+      return
+    }
+    if (act.kind === 'group-fold') {
+      this.toggleGroupFold(cardId, act.blockId)
+      return
+    }
+    if (act.kind === 'closure') {
+      if (act.menu && act.propId) this.deps.pickGutter(act.blockId, act.propId, act.el.getBoundingClientRect())
+      else this.deps.toggleClosure(act.blockId, act.propId)
+      return
+    }
+    if (act.kind === 'check') {
+      const field = this.gutters.get(act.blockId)?.find((f) => f.propId === act.propId)
+      if (!field) return
+      const next = checkNextOf(field)
+      if (next !== undefined) this.deps.setValue(act.blockId, act.propId, next)
+      return
+    }
+    this.deps.pickGutter(act.blockId, act.propId, act.el.getBoundingClientRect())
+  }
+
+  /**
+   * 导轨段：折/展**那一段祖先的直接子块**（整组同向）——与正文编辑器的
+   * `toggleChildrenCollapse` 同一份核心判据；卡片只换一张折表。
+   */
+  private toggleGroupFold(cardId: string, ancestorId: string): void {
+    const root = this.deps.store.find(cardId)
+    if (!root) return
+    const doc: Doc = { roots: [root], folded: { ...(this.treeFolds.get(cardId) ?? {}) } }
+    if (toggleChildrenCollapsed(doc, ancestorId) === null) return
+    const folded = doc.folded ?? {}
+    if (Object.keys(folded).length > 0) this.treeFolds.set(cardId, { ...folded })
+    else this.treeFolds.delete(cardId)
+    this.repaintCard(cardId)
+    this.deps.onFoldChange?.()
+  }
+
+  /**
+   * 读态行头的「只收身体」钮：只动 `bodyFolded`，不碰子树折叠。
+   * （两个轴的语义不同：这张表只藏身体那一格，子树折叠表藏子块。）
+   */
+  private setBodyFold(blockId: string, bodyFolded?: FoldState): void {
+    if (bodyFolded !== undefined) this.folds.set(blockId, bodyFolded)
+    else this.folds.delete(blockId)
+    this.repaintCard(blockId)
+  }
+
+  /**
+   * 读态/编辑态共用的子树折叠钮：翻这一张卡的 `treeFolds`。
+   * 表按**卡根**存放，但键是任意一行（子块也能单独折）。
+   */
+  private toggleFold(cardId: string, blockId: string): void {
+    const next = { ...(this.treeFolds.get(cardId) ?? {}) }
+    if (next[blockId] === true) delete next[blockId]
+    else next[blockId] = true
+    if (Object.keys(next).length > 0) this.treeFolds.set(cardId, next)
+    else this.treeFolds.delete(cardId)
+    this.repaintCard(cardId)
+    this.deps.onFoldChange?.()
+  }
+
+  /**
    * 抬头的「全部收起」有没有可见效果：至少一张卡带子块。
    * 和 outline 的 `topFoldable` 同一条判据——没子块的卡收起来什么都不变。
    */
@@ -388,19 +491,31 @@ export class ViewCards {
     return this.deps.records().some((r) => hasLiveChildren(r.block))
   }
 
-  /** 这一屏此刻是不是「只画父节点」（抬头按钮文案随它翻面） */
-  folded(): boolean {
-    return this.collapsed
+  /** 根行还有展开着的吗（抬头按钮文案随它翻面；只看卡根，与大纲「只作用顶层行」同一条） */
+  anyExpanded(): boolean {
+    return this.deps.records().some(
+      (r) => hasLiveChildren(r.block) && this.treeFolds.get(r.block.id)?.[r.block.id] !== true,
+    )
   }
 
   /**
-   * 整片收起／展开。折态不进形状签名 ⇒ 清签名强制整片重画；
-   * 否则同形状的 `render()` 会走 `reorderInPlace` 早退，屏幕不动。
+   * 整片收起／展开：只动**每张卡根**那一位（嵌套折态保留，与大纲「全部」同一条口径）。
+   * 折态不进形状签名 ⇒ 清签名强制整片重画；否则同形状会走 `reorderInPlace` 早退。
    */
   toggleAll(): void {
-    this.collapsed = !this.collapsed
+    const roots = [...new Set(this.deps.records().filter((r) => hasLiveChildren(r.block)).map((r) => r.block.id))]
+    if (roots.length === 0) return
+    const collapse = this.anyExpanded()
+    for (const id of roots) {
+      const next = { ...(this.treeFolds.get(id) ?? {}) }
+      if (collapse) next[id] = true
+      else delete next[id]
+      if (Object.keys(next).length > 0) this.treeFolds.set(id, next)
+      else this.treeFolds.delete(id)
+    }
     this.shapeSig = ''
     this.render()
+    this.deps.onFoldChange?.()
   }
 
   /** 这一屏卡片的样子（脸／可拖）——两副面孔共用一份 */
@@ -411,38 +526,56 @@ export class ViewCards {
     }
   }
 
+  /** 卡片与编辑器共用的行派生（定义块/标签表按修订号缓存，一次算一批） */
+  private rowDerive(): RowDerive {
+    const store = this.deps.store
+    const index = store.index
+    const c = this.deriveCache
+    if (c !== null && c.structureRev === store.structureRevision && c.propsRev === store.propsRevision && c.index === index) {
+      return c.derive
+    }
+    const derive = rowDeriveOf(store.blocks, index.blocks)
+    this.deriveCache = { structureRev: store.structureRevision, propsRev: store.propsRevision, index, derive }
+    return derive
+  }
+
   /**
-   * 块下属性行：**一批一次**（`belowFieldsFor` 会扫森林，逐卡各算一次是量级错误）。
+   * **行派生一次算一批**：子树里的每一行都要 gutter（关闭态/勾选/取值）与块下属性行，
+   * 与编辑器吃同一份 `gutterFieldsFor`／`belowFieldsFor`。
    *
-   * **显示白名单是卡片这一面的唯一权威**（视图白名单在场 ⇒ 它说了算）：
-   *   · 标签 chips 是单独一行，不进属性行（见 `card()`）；
-   *   · 归 gutter 的属性在卡片上**没有第二条露面**（卡片无块标／无 gutter）
-   *     ⇒ 白名单要它，就把它并进属性行；
-   *   · `created`／`modified` 是引擎属性，列键要过 `displayRowPropId` 那座桥；
-   *   · `children`／`path` 在卡片上没有对应物件（表格的列才有），候选里已不放它们。
+   * 参数是「这一批卡的根」；这里连同它们的子树一起算（读态也画子行）。
+   * 逐卡现算会退化成「每张卡扫一遍定义/标签表」——批量只扫一次。
    */
-  private refreshBelow(blocks: readonly Block[]): void {
+  private refreshRowFields(blocks: readonly Block[]): void {
     if (blocks.length === 0) return
-    const next = new Map(this.below)
-    // 卡片与大纲同一口径：记录的模型父块声明了 `_childProps` ⇒ 卡上也显示（显示跟数据走）
+    const scope = new Map<string, Block>()
+    for (const b of flatten({ roots: [...blocks] })) scope.set(b.id, b)
+    if (scope.size === 0) return
+    const rows = [...scope.values()]
+    const derive = this.rowDerive()
     const parentOf = (id: string): Block | null => {
       const pid = this.deps.store.index.parentOf.get(id) ?? null
       return pid ? (this.deps.store.find(pid) ?? null) : null
     }
     const whitelist = this.deps.view?.()?.displayProps
     const wanted = displayRowPropIds(whitelist)
-    for (const [id, data] of belowFieldsFor(blocks, this.deps.store.blocks, parentOf, this.deps.store.index.blocks, {
+    const gutters = gutterFieldsFor(rows, this.deps.store.blocks, derive)
+    const below = belowFieldsFor(rows, this.deps.store.blocks, parentOf, this.deps.store.index.blocks, {
       ...(wanted !== undefined ? { wanted } : {}),
-      ...(whitelist !== undefined ? { includeGutter: true } : {}),
-    }))
-      next.set(id, data)
-    // 掉出结果集的块不再留着（卡片重画时就不会去找它）
-    for (const id of [...next.keys()]) {
-      if (!this.deps.store.find(id)) next.delete(id)
+    })
+    // 重算到的行先清掉旧答案：字段被摘掉时不能留一枚旧图标/旧属性行
+    for (const id of scope.keys()) {
+      this.gutters.delete(id)
+      this.below.delete(id)
     }
+    for (const [id, fields] of gutters) this.gutters.set(id, fields)
+    for (const [id, data] of below) this.below.set(id, data)
+    // 掉出结果集的块不再留着（卡片重画时就不会去找它）
+    for (const id of [...this.gutters.keys()]) if (!this.deps.store.find(id)) this.gutters.delete(id)
+    for (const id of [...this.below.keys()]) if (!this.deps.store.find(id)) this.below.delete(id)
     // 白名单在场＝覆写（空数组＝只标题）：rich 默认给出的行被筛过——
     // 「视图只要这几格」优先于声明链；这是 S′6 优先级（视图 > 声明）的落地点
-    this.below = constrainBelowFields(next, wanted)
+    this.below = constrainBelowFields(this.below, wanted)
   }
 
   /**
@@ -719,7 +852,8 @@ export class ViewCards {
       below: (id) => this.below.get(id),
       propsLine: (b, data, into) => this.renderProps(b, data, into),
       ...(this.folds.has(r.block.id) ? { bodyFolded: this.folds.get(r.block.id) } : {}),
-      ...(this.collapsed ? { folded: { [r.block.id]: true } } : {}),
+      ...(this.treeFolds.has(r.block.id) ? { folded: this.treeFolds.get(r.block.id) } : {}),
+      gutter: (id) => this.gutters.get(id),
       codeBody: (b, into) => this.deps.codeBody?.(b, into),
       viewBody: (b, into) => this.deps.viewBody?.(b, into),
       automationBody: (b, into) => this.deps.automationBody?.(b, into),
@@ -732,7 +866,7 @@ export class ViewCards {
         const next: FoldState = { ...(cur ?? {}) }
         if (next[blockId]) delete next[blockId]
         else next[blockId] = true
-        this.afterEdit(r.block.id, Object.keys(next).length > 0 ? next : undefined)
+        this.setBodyFold(r.block.id, Object.keys(next).length > 0 ? next : undefined)
       },
     })
     // 换 DOM 前回收这一卡挂过的身体（缓存「延后一拍」真拆，重新 open 会取消）
@@ -747,6 +881,18 @@ export class ViewCards {
       if (!target) return
       if (this.deps.cell.editingId === r.block.id) {
         e.stopPropagation()
+        return
+      }
+      /**
+       * **行 chrome 先在读态兑现**：折叠三角／关闭态／勾选／取值图标与编辑器同一份
+       * `data-*` 契约（`rowActFrom` 解析）。只认**本卡自己的行**——嵌套身体的
+       * 交互面归它自己，不能在这里被外层卡拦下。
+       */
+      const act = rowActFrom(target, e.altKey)
+      if (act && rows.el.contains(act.el)) {
+        e.preventDefault()
+        e.stopPropagation()
+        this.applyRowAct(r.block.id, act)
         return
       }
       // 属性行自己开面板（那是它的点击语义）；卡片那一层也认这一格、不会打开块
@@ -765,8 +911,35 @@ export class ViewCards {
         clickModsOf(e),
         { x: e.clientX, y: e.clientY },
         body,
-        this.folds.get(r.block.id),
+        {
+          ...(this.treeFolds.has(r.block.id) ? { folded: this.treeFolds.get(r.block.id) } : {}),
+          ...(this.folds.has(r.block.id) ? { bodyFolded: this.folds.get(r.block.id) } : {}),
+        },
       )
+    })
+    /**
+     * 行 chrome 的按压不挪焦点、不起划选（与编辑器同一条理由：它是一次动作，
+     * 不是把光标放进正文）。只拦本卡自己的行，嵌套身体照旧。
+     */
+    body.addEventListener('mousedown', (e) => {
+      const target = e.target as HTMLElement | null
+      if (!target) return
+      const act = rowActFrom(target)
+      if (act && rows.el.contains(act.el)) {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    })
+    /** 右键状态标记/取值图标：开同一条取值菜单（不落回块菜单） */
+    body.addEventListener('contextmenu', (e) => {
+      const target = e.target as HTMLElement | null
+      if (!target) return
+      const act = rowActFrom(target)
+      if (!act || !rows.el.contains(act.el)) return
+      if ((act.kind !== 'pick' && act.kind !== 'closure') || !act.propId) return
+      e.preventDefault()
+      e.stopPropagation()
+      this.deps.pickGutter(act.blockId, act.propId, act.el.getBoundingClientRect())
     })
     card.appendChild(body)
 
