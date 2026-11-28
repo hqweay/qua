@@ -151,7 +151,7 @@ export class SurfaceEditor {
       return
     }
     if (!slot) return
-    const rowId = target.closest<HTMLElement>('[data-row-id]')?.dataset.rowId ?? rootId
+    const rowId = target.closest<HTMLElement>('.blk[data-block-id]')?.dataset.blockId ?? rootId
     this.editSubtree(rootId, slot, {
       blockId: rowId,
       ...(point !== undefined ? { point } : {}),

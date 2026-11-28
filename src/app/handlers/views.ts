@@ -54,46 +54,6 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
     if (!Array.isArray(a.props) && a.props !== null) return false
     return app.viewSetDisplay(owner, S(a.viewId), a.props)
   },
-  /** 写卡片封面；只认卡片视图（别的 kind 会被 canonicalViews 丢掉） */
-  'core.view/set-cover': (a, app) => {
-    const owner = ownerOrCur(a, app)
-    const viewId = S(a.viewId)
-    const cover = S(a.cover)
-    if (!owner || !viewId) return false
-    if (cover !== 'first-asset' && cover !== 'none') return false
-    return app.viewSetCover(owner, viewId, cover)
-  },
-  /**
-   * 钉一栏当封面（`propId: ''` ＝ 回到自动取图）。
-   *
-   * 只认卡片视图：别的 kind 写进去会被 `canonicalViews` 丢掉（那就是「点了没生效」）。
-   * 「这一栏是不是 asset 字段」不在这里判：值形状由读路径兜（空 ⇒ 没有封面），
-   * 而栏目被删/换了类型时，那条 pin 也只是不再生效——写一张视图的配置不该被库内容挡住。
-   */
-  'core.view/set-cover-prop': (a, app) => {
-    const owner = ownerOrCur(a, app)
-    const viewId = S(a.viewId)
-    if (!owner || !viewId || typeof a.propId !== 'string') return false
-    return app.viewSetCoverProp(owner, viewId, a.propId)
-  },
-  /** 封面盒子的形状：`16:9`（缺省）／`4:3`／`1:1`／`native`（只认这四档） */
-  'core.view/set-cover-ratio': (a, app) => {
-    const owner = ownerOrCur(a, app)
-    const viewId = S(a.viewId)
-    const ratio = S(a.ratio)
-    if (!owner || !viewId) return false
-    if (ratio !== '16:9' && ratio !== '4:3' && ratio !== '1:1' && ratio !== 'native') return false
-    return app.viewSetCoverRatio(owner, viewId, ratio)
-  },
-  /** 卡片的首行：`line`（缺省）／`none`（藏；没有别的身份投影可读的卡仍画） */
-  'core.view/set-card-title': (a, app) => {
-    const owner = ownerOrCur(a, app)
-    const viewId = S(a.viewId)
-    const title = S(a.title)
-    if (!owner || !viewId) return false
-    if (title !== 'line' && title !== 'none') return false
-    return app.viewSetCardTitle(owner, viewId, title)
-  },
   /** 页签方向：横向／纵向（只认这两档；是不是页签视图由命令层判） */
   'core.view/set-tabs-direction': (a, app) => {
     const owner = ownerOrCur(a, app)

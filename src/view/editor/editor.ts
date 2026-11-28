@@ -1402,21 +1402,38 @@ export class BlockEditor {
   private queryBlockEl(id: string): HTMLElement | null {
     this.perfProbe.blockElFallbacks++
     const all = this.container.querySelectorAll<HTMLElement>(`.blk[data-block-id="${id}"]`)
-    if (all.length <= 1) return all[0] ?? null
+    if (all.length === 0) return null
+    /**
+     * ⚠️ **只有一个匹配时也要过岛判据**：卡片/视图体这类外来岛里的只读行也带
+     * `data-block-id`；本编辑器的这一行恰好不在 DOM 里（页面身体换成了视图）时，
+     * 唯一匹配就是**别人的行**——早期这里直接 `return all[0]`，于是重画把这行
+     * 从卡片里摘走、换进来一份编辑器行（实测：「卡里的图/行被吞」）。
+     */
     const own = this.container.closest<HTMLElement>(`[${EDIT_ISLAND_ATTR}]`)
     for (const el of all) {
       if (el.closest(`[${EDIT_ISLAND_ATTR}]`) === own) return el
     }
-    return all[0] ?? null
+    return null
+  }
+
+  /**
+   * **本编辑器自己的 `.blk` 行**（外来岛里的只读行不算）：容器扫描的唯一口径。
+   *
+   * 卡片/视图体这类外来岛里的行也带 `data-block-id`；任何一处漏了岛判据的容器级扫描
+   * 都会把别人的行当成自己的（实测：`collapseToRoot` 把卡里的图/行摘走）。
+   */
+  ownRowEls(): HTMLElement[] {
+    const own = this.container.closest<HTMLElement>(`[${EDIT_ISLAND_ATTR}]`)
+    return [...this.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')].filter(
+      (el) => el.closest(`[${EDIT_ISLAND_ATTR}]`) === own,
+    )
   }
 
   /** 一次全容器扫描建行表（只在表为空时走；扫描口径与 `blockEl` 的岛判据同一份） */
   private scanRowEls(): Map<string, HTMLElement> {
     this.perfProbe.rowElScans++
-    const own = this.container.closest<HTMLElement>(`[${EDIT_ISLAND_ATTR}]`)
     const out = new Map<string, HTMLElement>()
-    for (const el of this.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')) {
-      if (el.closest(`[${EDIT_ISLAND_ATTR}]`) !== own) continue
+    for (const el of this.ownRowEls()) {
       const id = el.dataset.blockId
       if (id && !out.has(id)) out.set(id, el)
     }

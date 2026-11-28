@@ -10,7 +10,7 @@
 import { LOCALE } from './app/boot/locale.ts'
 document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
 import './styles.css'
-import { buildAdjacency, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, findInForest, flatten, FEED_INITIAL, feedDays, hasLiveChildren, isJournal, journalId, locate, mkBlock, mkJournalBlock, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { assetOf, buildAdjacency, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, findInForest, flatten, FEED_INITIAL, feedDays, hasLiveChildren, isJournal, journalId, locate, mkBlock, mkJournalBlock, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { readAutomation, automationName } from './core/automation/automation.ts'
 import { plainText } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
@@ -82,7 +82,8 @@ import { blankWorkspace } from './core/fixtures/states.ts'
 import { createIdbAssetStore } from './core/storage/asset-idb.ts'
 import { createIpcAssetStore } from './core/storage/asset-ipc.ts'
 import { ensureSeedAssets } from './core/storage/seed-assets.ts'
-import { assetViewOf, loadAssetIndex, markAssetMissing, useAssetStore } from './view/asset-views.ts'
+import { assetClickActionOf, assetViewOf, loadAssetIndex, markAssetMissing, useAssetStore } from './view/asset-views.ts'
+import { drawAssetBody } from './view/editor/asset-body.ts'
 import {
 } from './core/infra/assets.ts'
 import { createIpcAdapter, type LibraryBridge } from './core/storage/ipc-adapter.ts'
@@ -2577,6 +2578,17 @@ const {
     // 投影也要看得出「关闭了」：判据与大纲同一份（`closureOf`），住在装配层的唯一投影入口
     stampClosure(b, into)
   },
+  /**
+   * 卡片读态的**图片身体**：与正文同一条画法（`drawAssetBody`），但不给宽度把手——
+   * 读态不写 `_w`；点图仍是同一条手势（lightbox）。
+   */
+  assetBody: (b, into) =>
+    drawAssetBody(b, into, {
+      onOpen: (anchor) => {
+        const action = assetClickActionOf(assetOf(b))
+        if (action.t === 'lightbox') popovers.openLightbox(action, anchor)
+      },
+    }),
   atomClick: (atom, el, mods) => popovers.handleAtomClick(atom, el, mods, 'table'),
   // 挂载区/查询结果接的是**同一份**事件表（差别只在「装载谁」）
   wireEditor: (editor, change, via, inlineViewBodies, owner) =>

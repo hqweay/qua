@@ -152,6 +152,8 @@ export type PanelsDeps = {
    * 只有持有读门面的那一层答得出来。`ui` 自己拼一份投影就会长出第二套 run 渲染。
    */
   project: (block: Block, into: HTMLElement) => void
+  /** 图片块的身体（查地址、画 `<img>`／缺字节的占位）：卡片读态与正文同一条画法 */
+  assetBody: (block: Block, into: HTMLElement) => void
   /** 点标题里的一枚非引用原子（图片/外链）：默认动作 / ⌥ 详情（与正文同一份） */
   atomClick?: (atom: { runId: string; kind: string; hash?: string }, el: HTMLElement, mods: ClickMods) => void
   /**
@@ -1177,6 +1179,7 @@ export function setupPanels(deps: PanelsDeps) {
       openBuilder: () => app.openQueryBuilder(owner),
       openChildProps: (blockId) => app.showChildPropsPicker(blockId),
       project: (b, into) => deps.project(b, into),
+      assetBody: (b, into) => deps.assetBody(b, into),
       refClick: (hit, el, mods) => deps.refClick(hit, mods, el),
       ...(deps.atomClick ? { onAtomClick: (atom, el, mods) => deps.atomClick!(atom, el, mods) } : {}),
       openBlock: (id, place) => deps.openBlock(id, place),

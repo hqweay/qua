@@ -899,108 +899,28 @@ button.queryview-chip:hover {
   border-color: var(--ui-accent);
   box-shadow: var(--ui-shadow-mid);
 }
-/* 封面贴着卡片边缘（圆角由卡片裁）：不是卡片里再套一个小方块。
-   16:9 是缺省；另外三档由容器上的 `data-cover-ratio` 选（与 `data-size` 同一条
-   「调用点不写 px」的纪律）。`native` 不在这里定：每张卡按资产索引的像素尺寸写内联比例。 */
-.vcard-cover {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  overflow: hidden;
-  background: var(--ui-surface-sunken);
-}
-.vcards[data-cover-ratio='4:3'] .vcard-cover {
-  aspect-ratio: 4 / 3;
-}
-.vcards[data-cover-ratio='1:1'] .vcard-cover {
-  aspect-ratio: 1 / 1;
-}
-/* 原比例＝每张卡自己的高度：网格跟着变成参差（这正是它要的效果，不是没对齐） */
-.vcards[data-layout='grid'][data-cover-ratio='native'] {
-  align-items: start;
-}
-.vcard-cover-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
+/* 卡片的身体＝这一块：行／身体／子树／块下属性行，全由正文那一份行渲染器画
+   （`renderBlockRows`）。读态与编辑态同一份行，所以点下去字不挪位。 */
 .vcard-body {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--ui-gap-2);
   min-width: 0;
+  /* 行自己带 gutter（`.left`）；卡片只给外圈留白 */
   padding: var(--ui-gap-4);
   cursor: text;
 }
-/* 卡片里的正文是「读一段」：最多三行、超出省略；不是表格那一行的省略号 */
-.vcard-body .surface-text {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  white-space: normal;
-  line-height: var(--ui-lh-normal);
-  font-weight: var(--ui-fw-medium);
-  color: var(--ui-text);
-}
-/* 卡里的子树（读态）：一行一块、按 `--depth` 缩进；没有 gutter，点任意一行进子树编辑 */
-.vcard-outline {
+.block-rows {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-.vcard-outline-row {
-  display: flex;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  min-width: 0;
-  padding-left: calc(var(--ui-gap-1) + var(--depth, 0) * var(--ui-gap-4));
-  color: var(--ui-text-secondary);
-  font-size: var(--ui-fs-sm);
-  line-height: var(--ui-lh-tight);
-  cursor: text;
-}
-.vcard-outline-marker {
-  flex: 0 0 auto;
-  width: 0.25rem;
-  height: 0.25rem;
-  border-radius: 999px;
-  background: currentColor;
-  opacity: 0.35;
-}
-.vcard-outline-text {
   min-width: 0;
 }
 /* 超过上限的那几行：一句实话，不静默吞掉 */
-.vcard-outline-more {
-  padding-left: var(--ui-gap-1);
+.block-rows-more {
+  padding-left: calc(var(--ui-marker-slot) + var(--ui-gap-4));
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
   line-height: var(--ui-lh-tight);
-}
-/* 卡片的元信息（标签 ＋ 属性）：贴在卡底；标题与它之间的留白是刻意的 */
-.vcard-meta {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-2);
-  margin-top: auto;
-  min-width: 0;
-}
-.vcard-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ui-gap-2);
-  overflow: hidden;
-}
-.vcard-props {
-  width: 100%;
-  margin-inline-start: 0;
-  height: auto;
-  flex-wrap: wrap;
-  row-gap: var(--ui-gap-1);
-  white-space: normal;
-  overflow: hidden;
 }
 /* 拖卡的手柄：卡身是编辑器，拖它等于选字 ⇒ 拖拽只能从这里发起 */
 .vcard-grip {
@@ -1009,7 +929,7 @@ button.queryview-chip:hover {
   right: var(--ui-gap-2);
   padding: 0 var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
-  /* 有封面时手柄压在图上：给一层底，别让图标和照片纹理糊在一起 */
+  /* 手柄压在内容上：给一层底，别让图标和正文糊在一起 */
   background: var(--ui-surface);
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-sm);

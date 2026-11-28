@@ -269,6 +269,8 @@ export interface ViewHostDeps {
   openChildProps?: (blockId: string) => void
   /** 标题列的投影（run/marks/引用/图片）——由装配层注入，`ui` 不拿整片森林 */
   project: (block: Block, into: HTMLElement) => void
+  /** 图片块的身体（装配层给：查地址、画 `<img>`／缺字节的占位）——卡片读态用它 */
+  assetBody: (block: Block, into: HTMLElement) => void
   /** 点标题里的引用/原子（与正文同一条口径） */
   refClick: (hit: { to: string; runId?: string }, el: HTMLElement, mods: ClickMods) => void
   onAtomClick?: (atom: { runId: string; kind: string; hash?: string }, el: HTMLElement, mods: ClickMods) => void
@@ -964,15 +966,14 @@ export class ViewHost {
    * 不落盘、不复制：派生栏没有 `_views`。排序也只在这一次露面里活着（切走就回原序）——
    * 承认「派生栏的排序是设备状态」会顺手给它造一份配置，而它本来什么都没有。
    *
-   * 卡片缺省画廊（与命令层建卡片的兜底同一条：封面取正文首图）；日历的日期列
-   * 用同一条兜底——第一个 `date` 定义，退到 `_date`。分组键是设备状态
-   * （挂载区抬头画的那颗下拉），卡片带键＝列（看板），表格带键＝分节。
+   * 卡片缺省画廊；日历的日期列用同一条兜底——第一个 `date` 定义，退到 `_date`。
+   * 分组键是设备状态（挂载区抬头画的那颗下拉），卡片带键＝列（看板），表格带键＝分节。
    */
   private derivedView(): ViewConfig {
     const d = this.deps.derived!
     const group = d.groupBy ? { groupBy: d.groupBy } : {}
     if (d.kind === 'cards') {
-      return { id: 'derived:cards', kind: 'cards', cards: { cover: 'first-asset' }, ...group }
+      return { id: 'derived:cards', kind: 'cards', ...group }
     }
     if (d.kind === 'calendar') {
       const dateBy = this.deps.kb.propDefs().find((def) => def.props?._kind === 'date')?.id ?? '_date'
@@ -2060,6 +2061,7 @@ export class ViewHost {
         this.cards = new ViewCards({
           store: this.deps.store,
           project: (b, into) => this.deps.project(b, into),
+          assetBody: (b, into) => this.deps.assetBody(b, into),
           records: () => this.records(),
           view: () => this.view ?? view,
           inspect: (blockId, propId) =>

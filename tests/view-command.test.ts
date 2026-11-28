@@ -76,7 +76,7 @@ test('addView(cards)：默认就是画廊——不分组、开封面，且不需
   assert.equal(views.length, 1)
   assert.equal(views[0]!.kind, 'cards')
   assert.equal(views[0]!.groupBy, undefined, '不分组 ⇒ 网格布局（画廊）')
-  assert.deepEqual(views[0]!.cards, { cover: 'first-asset' }, '默认尝试取正文第一张图做封面')
+  assert.equal(views[0]!.cards, undefined, '卡片不再有独立配置：外观由块自己决定（同一份行渲染器）')
   assert.equal(views[0]!.name, '卡片', '默认名就是「卡片」；看板／画廊是布局，不是建出来的两种东西')
   // 写进去的那一份必须能被读路径读回来（否则又是「点了没生效」）
   assert.equal(
@@ -351,50 +351,6 @@ test('set-filter 缺 filter 参数 ⇒ 拒绝且不产生写（不会静默清�
   assert.equal(h({ owner, viewId: 'v2', filter: null }, gate), true)
   assert.deepEqual(calls.at(-1), [owner, 'v2', null])
   assert.equal(h({ owner, viewId: 'v2', filter: { tag: 'y' } }, gate), true)
-})
-
-test('viewSetCover：只写卡片视图的封面；别的 kind 拒绝（不写一个读回来会被丢掉的字节）', () => {
-  const root = mkBlock('')
-  root.id = 'root'
-  const { kb } = kbOf([root])
-  const writes: { owner: unknown; patch: Partial<ViewOwnerData> }[] = []
-  const held: ViewConfig[] = [
-    { id: 'c', kind: 'cards', cards: { cover: 'first-asset' } },
-    { id: 't', kind: 'table' },
-  ]
-  const owners: OwnerStore = {
-    read: () => ({ views: held }),
-    write: (_owner, patch) => {
-      if (patch.views) held.splice(0, held.length, ...patch.views)
-      writes.push({ owner: _owner, patch })
-    },
-    readBinding: () => null,
-    setBindingView: () => {},
-    entriesOf: () => [],
-    writeEntries: () => {},
-    entryOf: () => undefined,
-  }
-  const d: ViewConfigDeps = {
-    kb,
-    owners,
-    run: <R,>(fn: (tx: Tx) => R) => kb.tx(fn),
-    reloadPage: () => {},
-    rerenderEditor: () => {},
-    rootIds: () => [],
-    viewShown: () => false,
-    activeId: () => 'root',
-    openBlock: () => {},
-    refreshList: () => {},
-    toast: () => {},
-  }
-  const app = viewConfigCommands(d)
-  const owner = { kind: 'block', blockId: 'root' } as const
-
-  assert.equal(app.viewSetCover(owner, 'c', 'none'), true)
-  assert.equal(held[0]!.cards?.cover, 'none', '卡片视图写下封面')
-  const before = writes.length
-  assert.equal(app.viewSetCover(owner, 't', 'none'), false, '表格不是卡片视图：拒绝')
-  assert.equal(writes.length, before, '拒绝时一个字节都不写')
 })
 
 test('viewSetSort：多键数组序即优先级；卡片也接；矩阵外的看法拒绝', () => {

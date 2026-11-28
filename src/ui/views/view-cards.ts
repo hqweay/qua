@@ -2,10 +2,9 @@
  * **卡片**：一批记录、一张卡；容器由**分组键**决定——不分组＝网格（画廊），分组＝列（看板）。
  *
  * 三条判据：
- *   · **卡片的身体就是那一块**（首行 ＋ 子块行 ＋ 块下属性行 ＋ 可选封面）。两副面孔各写一份的
- *     下场是「看板上加了属性、画廊里没有」，而两边读的是同一份模型（不是两张字段表）。
- *     读态画子块、聚焦时交给那一台子树编辑器（`SurfaceEditor.editSubtree`）——卡片不是
- *     第二个编辑器，是同一台编辑器的落点。
+ *   · **卡片的身体就是这一块**：行（含身体）＋ 子块行 ＋ 块下属性行，全部由 `renderBlockRows`
+ *     用正文那一份行渲染器画。读态与编辑态**同一份行**；聚焦时交给那一台子树编辑器
+ *     （`SurfaceEditor.editSubtree`）——卡片不是第二个编辑器，是同一台编辑器的落点。
  *   · **拖卡＝写属性，不是 re-parent**。列布局画的是一批记录（命中／子块），它们的父子关系
  *     与这一列无关；把卡拖到另一列只该改「这一格的值」。改结构的入口只有一个（大纲里的缩进）。
  *   · **空列与「未设置」都在**。空列让「把这个状态的东西挪走」有落点；
@@ -15,49 +14,45 @@
  *    「分组了但排成网格」这种没有消费者的组合，也会让「下拉选了分组、屏幕没变成列」再度发生。
  */
 import {
+  ASSET_PROP,
   belowFieldsFor,
   cardLayoutOf,
   clickModsOf,
-  coverAssetOf,
-  blockLabel,
   constrainBelowFields,
   displayRowPropIds,
   groupsByStructure,
+  blockLabel,
   isDerivedGroupKey,
-  walkForest,
   openActionOf,
   sortRecords,
-  TAGS_COLUMN,
   type BelowFields,
   type Block,
   type FindBlock,
   type BlockStore,
-  type CoverRatioOf,
   type OpenAction,
   type StructureGroup,
   type ViewConfig,
   type ViewRecord,
 } from '../../core/index.ts'
 import type { SurfaceEditor } from '../block-ui/surface-editor.ts'
+import { renderBlockRows } from '../block-ui/block-rows.ts'
 import { renderPropsLine } from '../block-ui/props-line.ts'
-import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
+import { onAssetChange } from '../../view/asset-views.ts'
 import { t } from '../../core/infra/msg.ts'
-import { assetRefView } from '../../view/asset-views.ts'
 import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, GROUP_UNSET, type BucketizeOptions, type GroupBucket } from './grouping.ts'
 import { viewNote } from './view-note.ts'
 import { flip } from '../motion.ts'
 
 export interface ViewCardsDeps {
   /**
-   * **一台按需的就地编辑器**（与表格标题格同一台）：点卡片上的文字才建，
-   * 装进**这一张卡里**（不是浮层），失焦/Enter 提交、Esc 回滚。
+   * **一台按需的就地编辑器**（与表格标题格同一台）：点卡片里任意一行才建，
+   * 装进**这一张卡里**（不是浮层）——子树的那一棵也归它（`editSubtree`）。
    */
   cell: SurfaceEditor
-  /**
-   * 一行正文的**投影**（与正文同一条路：run/marks/引用/行内图）——卡里的子块行用它。
-   * 卡片自己的首行不用它（那走 `cell.render`，只换一块）。
-   */
+  /** 一行正文的**投影**（与正文同一条路：run/marks/引用/行内图） */
   project: (block: Block, into: HTMLElement) => void
+  /** 图片块的身体（装配层给画法：查地址、画 `<img>`／缺字节的占位） */
+  assetBody: (block: Block, into: HTMLElement) => void
   /** 读门面：块下属性行要整片森林（`belowFieldsFor` 一次算一批） */
   store: BlockStore
   records: () => ViewRecord[]
@@ -120,34 +115,43 @@ export class ViewCards {
    * 不改形状 ⇒ 命中时把已有卡片节点搬成新序，不 replaceChildren（那会让卡片闪一下）。
    */
   private shapeSig = ''
+  /**
+   * **资产地址就绪/缺失时重画那几张卡**。
+   *
+   * 浏览器端字节从 IndexedDB 读出来才有 Blob 地址：首帧拿到空串，`drawAssetBody`
+   * 画「取不到字节」的占位。编辑器那边有 `repaintBlock`，卡片没有订阅就会永远停在
+   * 占位。只重画引用了这个 hash 的卡（与装配层那份判据同形）。
+   */
+  private readonly offAsset: () => void
 
   constructor(deps: ViewCardsDeps) {
     this.deps = deps
     this.kbFind = (id) => deps.store.find(id)
     this.root = document.createElement('section')
     this.root.className = 'vcards'
+    this.offAsset = onAssetChange((hash) => {
+      const ids = this.deps
+        .records()
+        .filter((r) => blockRefsAsset(r.block, hash))
+        .map((r) => r.block.id)
+      if (ids.length > 0) this.sync(ids)
+    })
   }
 
-  dispose(): void {}
+  dispose(): void {
+    this.offAsset()
+  }
 
-  /**
-   * 一次整片画的形状签名：**脸**（开关／钉的栏／比例）＋ 布局 ＋ 每张卡在哪一列
-   * （**不含显示排序**）。
-   *
-   * 脸也进签名：改封面配置时不能走「就地搬节点」那条路——卡片的封面位与盒子比例
-   * 是造卡时定的，搬一遍节点就不会重算。
-   */
+  /** 一次整片画的形状签名：布局 ＋ 每张卡在哪一列（**不含显示排序**） */
   private shapeOf(view: ViewConfig | null): string {
     const layout = cardLayoutOf(view)
-    const c = view?.cards
-    const face = `face:${c?.cover ?? 'first-asset'}:${c?.coverProp ?? ''}:${c?.coverRatio ?? '16:9'}:${c?.title ?? 'line'}`
     const key = view?.groupBy ?? ''
     if (layout !== 'columns' || key === '' || groupsByStructure(view)) {
-      return `${face}|${layout}|${this.deps.records().map((r) => r.block.id).join(',')}`
+      return `${layout}|${this.deps.records().map((r) => r.block.id).join(',')}`
     }
     const o = this.bucketOpts(view)
     const { buckets } = bucketize(this.deps.records(), key, o)
-    return `${face}|${layout}|${key}|` + buckets
+    return `${layout}|${key}|` + buckets
       .map((b) => `${b.id}:${b.records.map((r) => r.block.id).join(',')}`)
       .sort()
       .join('|')
@@ -199,10 +203,7 @@ export class ViewCards {
     this.deps.cell.commit()
     const view = this.deps.view()
     const layout = cardLayoutOf(view)
-    // 盒子的比例挂在容器上（CSS 按它选 aspect-ratio）；先写再判早退——
-    // 只改比例时这一屏仍要跟上，哪怕节点一棵都不重造
     this.root.dataset.layout = layout
-    this.root.dataset.coverRatio = view?.cards?.coverRatio ?? '16:9'
     const shape = this.shapeOf(view)
     // 形状没变（只有显示排序变了）⇒ 就地搬节点成新序，不拆卡
     if (shape === this.shapeSig && this.reorderInPlace(view)) return
@@ -311,13 +312,8 @@ export class ViewCards {
   }
 
   /** 这一屏卡片的样子（脸／可拖）——两副面孔共用一份 */
-  private cardOpts(view: ViewConfig | null): CardFace {
-    const c = view?.cards
+  private cardOpts(view: ViewConfig | null): { draggable: boolean } {
     return {
-      cover: c?.cover !== 'none',
-      pin: c?.coverProp ?? '',
-      ratio: c?.coverRatio ?? '16:9',
-      title: c?.title !== 'none',
       // 只有列布局能拖：拖进某列＝写那格的值，网格里没有落点
       draggable: cardLayoutOf(view) === 'columns' && !this.multi,
     }
@@ -430,7 +426,7 @@ export class ViewCards {
     }
   }
 
-  private column(b: GroupBucket, propId: string, view: ViewConfig | null, card: CardFace): HTMLElement {
+  private column(b: GroupBucket, propId: string, view: ViewConfig | null, card: { draggable: boolean }): HTMLElement {
     const id = b.id
     const col = document.createElement('div')
     col.className = 'vcol'
@@ -533,7 +529,7 @@ export class ViewCards {
     for (const g of groups) this.root.appendChild(this.structureColumn(g, o))
   }
 
-  private structureColumn(g: StructureGroup, card: CardFace): HTMLElement {
+  private structureColumn(g: StructureGroup, card: { draggable: boolean }): HTMLElement {
     const col = document.createElement('div')
     col.className = 'vcol'
     // 组＝一个真实子块：用它的块 id（不是 `groupBy` 的合成值键）
@@ -612,87 +608,38 @@ export class ViewCards {
   }
 
 
-  private card(r: ViewRecord, o: CardFace): HTMLElement {
+  private card(r: ViewRecord, o: { draggable: boolean }): HTMLElement {
     const card = document.createElement('article')
     card.className = 'vcard'
     card.dataset.blockId = r.block.id
 
-    // 封面是**派生**的：有图才有横幅，没图就不占位（不拿首字充数）
-    const cover = o.cover ? this.cover(r, o) : null
-    if (cover) card.appendChild(cover)
-
     /**
-     * **卡片的身体就是这一块的投影**：首行（run）＋ 块下属性行（有值的、未上 gutter 的）。
-     *
-     * 编辑时整格换成编辑器 —— 编辑器自己会画同一块与同一行属性，所以「所见即所编」，
-     * 属性也顺手可改；不再有「卡片专用字段列表」这第二份格式。
+     * **卡片的身体就是这一块**：行、身体、子块、块下属性行，全由正文那一份行渲染器画
+     * （`renderBlockRows`）——读态与编辑态因此是**同一份行**，点下去字不挪位。
      */
     const body = document.createElement('div')
     body.className = 'vcard-body'
+    body.appendChild(
+      renderBlockRows(r.block, {
+        project: (b, into) => this.deps.project(b, into),
+        assetBody: (b, into) => this.deps.assetBody(b, into),
+        find: this.kbFind,
+        below: (id) => this.below.get(id),
+        propsLine: (b, data, into) => this.renderProps(b, data, into),
+      }),
+    )
     /**
-     * 卡片的**元信息**贴在卡底：标签 chips ＋ 属性行。
-     *
-     * 分组两件都不存在时整块不画（空着比画一条空行好）；有它们时贴在底部，
-     * 标题与元信息之间的留白看起来是「一张卡」而不是「没写完的格子」。
+     * 就地编辑：点这一张卡里的**任意一行**都进同一台**子树编辑器**。
+     * 已被编辑器接管的那张卡（正在写）里，点击属于编辑器自己——必须 stopPropagation。
      */
-    const meta = document.createElement('div')
-    meta.className = 'vcard-meta'
-    /**
-     * 显示白名单是卡片这一面的唯一权威：标签 chips 也是「这条记录露不露它」的一格。
-     * 白名单缺省（rich 默认）时有标签就画；白名单在场则**勾了才画**（空选＝只标题）。
-     */
-    const whitelist = this.deps.view?.()?.displayProps
-    const showTags = whitelist === undefined || whitelist.includes(TAGS_COLUMN)
-    if (showTags && r.tags.length > 0) {
-      const tags = document.createElement('div')
-      tags.className = 'vcard-tags'
-      for (const tag of r.tags) {
-        tags.appendChild(makeTaggedChip(r.block.id, tag, blockLabel(tag, this.kbFind)))
-      }
-      meta.appendChild(tags)
-    }
-    const below = this.below.get(r.block.id)
-    if (below) {
-      const line = document.createElement('div')
-      line.className = 'vcard-props blk-props-line'
-      renderPropsLine(r.block.id, below, line, {
-        inspect: (id, propId) => this.deps.inspect(id, propId),
-        refLabel: (id) => this.deps.refLabel(id),
-        openUrl: (u) => this.deps.openUrl(u),
-        // 显式白名单不再按 3 条截断：勾了几条就画几条——卡片上没有「展开」的路，
-        // 被 cap 挡住的那几条等于勾了看不见
-        ...(whitelist !== undefined ? { cap: below.rows.length } : {}),
-      })
-      meta.appendChild(line)
-    }
-    /**
-     * **首行显不显**：视图说「藏」，但这一张既没有脸、也没有元信息 ⇒ **仍画**。
-     *
-     * 藏的是版面，不是身份。一张认不出是哪一块的卡不是卡片，只是一个点击区；
-     * 冲突时不变量（可辨认）赢——与「文件丢了就收掉封面」同一条：偏好让位于事实。
-     */
-    const showLine = o.title || (cover === null && meta.childNodes.length === 0)
-    const rows = this.outline(r)
-    if (showLine) this.deps.cell.render(r.block, body)
-    if (rows) body.appendChild(rows)
-    if (meta.childNodes.length > 0) body.appendChild(meta)
-    /**
-     * 就地编辑：点这一张卡里的**任意一行**（首行或子块）都进同一台**子树编辑器**。
-     * 藏了首行又没有子块行 ⇒ 卡上没有落点（点卡＝打开块）；不给看不见的可点区。
-     */
-    if (showLine || rows) body.addEventListener('click', (e) => {
+    body.addEventListener('click', (e) => {
       const target = e.target as HTMLElement | null
       if (!target) return
-      /**
-       * **已经在编辑这一张**：点击属于编辑器自己（放光标、选词、点引用）。
-       * ⚠️ 必须 `stopPropagation`：否则冒泡到卡片那一层会被当成「点卡片」——
-       *    用户看到的是「点第二下就跳到那一块去了」（真踩过）。
-       */
       if (this.deps.cell.editingId === r.block.id) {
         e.stopPropagation()
         return
       }
-      // 属性行自己开面板（那是它的点击语义），不进编辑；卡片那一层也认这一格、不会打开块
+      // 属性行自己开面板（那是它的点击语义）；卡片那一层也认这一格、不会打开块
       if (target.closest('.blk-props-line')) return
       // 修饰键仍是「打开」（Shift＝右槽、⌘＝新页签）：不因为正文可编辑就吞掉
       if (e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return
@@ -705,11 +652,23 @@ export class ViewCards {
 
     card.addEventListener('click', (e) => {
       const target = e.target as HTMLElement | null
-      // 属性行 / 拖拽手柄不触发「打开这一块」
+      // 属性行 / 拖拽手柄不触发「打开这一块」；行内的**普通**点击是编辑（body 已吞），
+      // 但带修饰键的行内点击是「打开」（⇧ 右槽／⌘ 新页签）——不能被 `.blk` 挡掉
       if (target?.closest('.blk-props-line, .vcard-grip')) return
+      const mod = e.shiftKey || e.altKey || e.metaKey || e.ctrlKey
+      if (!mod && target?.closest('.blk')) return
       this.deps.openBlock(r.block.id, openActionOf(e))
     })
     return card
+  }
+
+  /** 块下属性行的值投影（与正文那一行同一份：`renderPropsLine`） */
+  private renderProps(b: Block, data: BelowFields, into: HTMLElement): void {
+    renderPropsLine(b.id, data, into, {
+      inspect: (id, propId) => this.deps.inspect(id, propId),
+      refLabel: (id) => this.deps.refLabel(id),
+      openUrl: (u) => this.deps.openUrl(u),
+    })
   }
 
   /**
@@ -736,104 +695,13 @@ export class ViewCards {
     grip.addEventListener('click', (e) => e.stopPropagation())
     return grip
   }
-
-  /**
-   * 封面：这一块的**脸**。取哪张图是判据（`coverAssetOf`）的事——身体槽（图片块）→
-   * 行内首图；钉了栏就只认那一栏。这里只管怎么画。
-   *
-   * **没有图就没有封面位**——不拿首字占位充数：一个空框会让「一张文字卡」
-   * 看起来像「一张坏掉的图卡」。文件丢了也不留框（移除元素，卡片回到文字卡的形状）。
-   *
-   * `native` 用资产索引里的像素尺寸定比例（不裁、不跳版）；索引没给尺寸
-   * （外链，或字节还没登记）就落回 16:9——一个会自己塌掉的盒子比裁一刀更难看。
-   */
-  private cover(r: ViewRecord, face: CardFace): HTMLElement | null {
-    const ref = coverAssetOf(r.block, face.pin)
-    if (ref === '') return null
-    const view = assetRefView(ref)
-    const box = document.createElement('div')
-    box.className = 'vcard-cover'
-    if (face.ratio === 'native') {
-      const ratio = nativeRatioOf(view.w, view.h)
-      if (ratio !== '') box.style.aspectRatio = ratio
-    }
-    const img = document.createElement('img')
-    img.className = 'vcard-cover-img'
-    img.alt = ''
-    img.src = view.url ?? ''
-    img.addEventListener('error', () => box.remove())
-    box.appendChild(img)
-    return box
-  }
-
-  /**
-   * 卡里画的**子树**（这一块的子块，前 `CARD_ROWS` 行）。
-   *
-   * 只画**已装载**的子树：工作集里查询命中的块可能只装了一行，`children` 为空
-   * 不代表没有子块（与封面不扫未读子树同一条：宁可没有，也不要画一棵假树）。
-   *
-   * 行是**读态**：点任意一行进子树编辑（同一台岛）。超出上限的部分收成一行
-   * 实话（「还有 N 行」），不静默截断——被吞掉的行用户会以为不存在。
-   */
-  private outline(r: ViewRecord): HTMLElement | null {
-    if (!this.deps.store.childrenKnown(r.block.id)) return null
-    const rows: { b: Block; d: number }[] = []
-    let rest = 0
-    // 递归只在 `walkForest` 一处（软删的子树默认不进）；这里只挑前 `CARD_ROWS` 行
-    walkForest(r.block.children, (b, ctx) => {
-      if (rows.length >= CARD_ROWS) {
-        rest += 1
-        return
-      }
-      rows.push({ b, d: ctx.path.length - 1 })
-    })
-    if (rows.length === 0) return null
-    const box = document.createElement('div')
-    box.className = 'vcard-outline'
-    for (const { b, d } of rows) {
-      const row = document.createElement('div')
-      row.className = 'vcard-outline-row'
-      row.dataset.rowId = b.id
-      row.style.setProperty('--depth', String(d))
-      const marker = document.createElement('span')
-      marker.className = 'vcard-outline-marker'
-      const text = document.createElement('span')
-      text.className = 'vcard-outline-text ui-ellipsis'
-      this.deps.project(b, text)
-      // 空块也要有可见的一行（否则那一行看起来像「不存在」）
-      if (text.childNodes.length === 0) text.appendChild(document.createElement('br'))
-      row.append(marker, text)
-      box.appendChild(row)
-    }
-    if (rest > 0) {
-      const more = document.createElement('div')
-      more.className = 'vcard-outline-more'
-      more.textContent = t('ui.cards.rowsMore', { n: rest })
-      box.appendChild(more)
-    }
-    return box
-  }
 }
 
-/** 一张卡最多画几行子树（超出的收成一句实话）：卡片是「扫一眼」，不是整页编辑器 */
-const CARD_ROWS = 40
-
-/** 这张卡的脸长什么样（两副面孔共用；`pin` 空 ＝ 自动取图） */
-interface CardFace {
-  cover: boolean
-  pin: string
-  ratio: CoverRatioOf
-  /** 画不画首行（视图说藏，但这一张没别的身份投影可读时仍画，判据在 `card()`） */
-  title: boolean
-  draggable: boolean
-}
-
-/**
- * 原比例（`native`）：像素尺寸定比例，夹在 [1/2, 12/5]——一张长横幅或一张竖长图
- * 不该把整个网格拉歪。尺寸缺一 ⇒ 空串（调用方落回 16:9）。
- */
-function nativeRatioOf(w?: number, h?: number): string {
-  if (w === undefined || h === undefined || w <= 0 || h <= 0) return ''
-  const r = Math.min(2.4, Math.max(0.5, w / h))
-  return String(Math.round(r * 1000) / 1000)
+/** 这一块是否引用了这份资产（正文 run／`_asset` 身体槽／属性值）——与装配层重画判据同形 */
+function blockRefsAsset(b: Block, hash: string): boolean {
+  if (b.props?.[ASSET_PROP] === hash) return true
+  if (b.content.some((r) => r.t === 'asset' && r.asset === hash)) return true
+  return Object.values(b.props ?? {}).some((v) =>
+    typeof v === 'string' ? v === hash : Array.isArray(v) && v.includes(hash),
+  )
 }

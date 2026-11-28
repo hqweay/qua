@@ -73,7 +73,7 @@ test('面板每行可执行：参数只能由别的界面给的命令不进面�
     'core.editor/insert-tag', 'core.tags/add', 'core.tags/remove',
     'core.embed/from-atom', 'core.embed/set-view',
     'core.view/set-active', 'core.view/remove', 'core.view/rename', 'core.view/set-sort',
-    'core.view/set-columns', 'core.view/set-cover', 'core.view/set-tabs-direction',
+    'core.view/set-columns', 'core.view/set-tabs-direction',
     'core.view/set-group', 'core.view/set-filter', 'core.view/new-row', 'core.view/delete-row',
   ]
   for (const c of visible) {

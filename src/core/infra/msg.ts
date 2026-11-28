@@ -1025,7 +1025,6 @@ export const MSG = {
   'ui.view.col.sharedTags': '共同标签',
   /* 卡片：默认网格（画廊），选一个分组列就是列（看板） */
   'ui.cards.empty': '这一份源还没有记录',
-  'ui.cards.rowsMore': '还有 {n} 行',
   'ui.cards.drag': '拖动这张卡',
   /* 卡片按一级子块分组：组＝容器的直接子块（有身份） */
   'ui.cards.noGroups': '这个块还没有子块；每个一级子块就是一列',
@@ -1053,16 +1052,6 @@ export const MSG = {
   'ui.view.kind.list-table': '大纲表格',
   /* 卡片：一种看法，两副面孔（不分组＝网格，分组＝列） */
   'ui.view.kind.cards': '卡片',
-  'ui.view.cover.first': '封面：自动取图',
-  'ui.view.cover.none': '封面：无',
-  'ui.view.cover.prop': '封面：{name}',
-  'ui.view.coverRatio.169': '比例：16:9',
-  'ui.view.coverRatio.43': '比例：4:3',
-  'ui.view.coverRatio.11': '比例：1:1',
-  'ui.view.coverRatio.native': '比例：原图',
-  'ui.view.cardTitle.line': '首行：显示',
-  'ui.view.cardTitle.none': '首行：隐藏',
-  'ui.view.cardTitle.noneHint': '卡片靠封面和字段辨认；都没有时仍显示',
   'ui.view.kind.calendar': '日历',
   'ui.view.kind.mindmap': '思维导图',
   'ui.view.kind.tabs': '页签',
@@ -1217,10 +1206,6 @@ export const MSG = {
   'cmd.view.set-width': '设置列宽',
   'cmd.view.set-group': '设置分组',
   'cmd.view.set-tabs-direction': '切换页签方向',
-  'cmd.view.set-cover': '设置封面',
-  'cmd.view.set-cover-prop': '用某一栏当封面',
-  'cmd.view.set-cover-ratio': '设置封面比例',
-  'cmd.view.set-card-title': '设置卡片首行显隐',
   'cmd.view.set-filter': '设置视图切片',
   'cmd.view.set-paths': '设置行首路径显隐',
   'cmd.view.new-row': '新建一行',
@@ -1613,6 +1598,7 @@ export const MSG = {
   'ui.block.foldCollapse': '折叠（点击）',
   'ui.block.foldBody': '折叠内容（子块留着）',
   'ui.block.foldLine': '折叠 / 展开子块（点击）',
+  'ui.block.rowsMore': '还有 {n} 行',
   'ui.block.caption': '标题',
   'ui.block.captionAdd': '添加标题',
   /** 图片块的行是「说明」不是「标题」：它说的是这张图，不是这一块叫什么 */

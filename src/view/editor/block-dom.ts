@@ -778,6 +778,13 @@ export function makeBlockEl(
    * 不传 ⇒ 不画标签槽（静态卡片没有森林可查，容忍没有 chip）。
    */
   opts: {
+    /**
+     * **静态投影**（卡片/只读面）：不画任何「点了要有动作」的件。
+     *
+     * 目前只有一件：行头的折叠三角（它的事件由编辑器接，静态面接了就是死按钮）。
+     * 块标照画——它只是「这一行是谁」的信号，行为（聚焦/菜单/拖）由宿主的事件层给。
+     */
+    static?: boolean
     /** 这一屏只有这一块：空块的占位文案换成「第一句」的口径 */
     single: boolean
     /** 空块占位（给了就盖过默认那两句；见 `ViewOpts.placeholder`） */
@@ -1298,7 +1305,7 @@ export function makeBlockEl(
    *    没有子块的块（查询／代码／露面投影）本来就只折身体 ⇒ 交给行头那颗。
    *    有子块的身体块两层都要 ⇒ 左侧折整片、行头折身体，各说一件事。
    */
-  if (left && r.hasChildren) {
+  if (left && r.hasChildren && !opts.static) {
     const fold = document.createElement('span')
     fold.className = 'fold'
     fold.dataset.foldFor = b.id

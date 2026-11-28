@@ -60,10 +60,6 @@ import {
   upsertView,
   viewNameOf,
   visibleRows,
-  withCover,
-  withCoverProp,
-  withCoverRatio,
-  withCardTitle,
   withDisplay,
   withFilter,
   withGroup,
@@ -141,7 +137,7 @@ test('readViews：逐项校验，坏项只丢这一项（不抛、不连坐）',
 
 test('canonicalViews：只保留 kind 对应的那份子配置（table 不把卡片配置带走）', () => {
   const views = canonicalViews(
-    [{ id: 'v', kind: 'table', displayProps: ['tags'], cards: { cover: 'none' }, name: '表' }],
+    [{ id: 'v', kind: 'table', displayProps: ['tags'], cards: { showEmpty: true }, name: '表' }],
     { kind: 'children', blockId: 'n' },
   )
   assert.equal(views.length, 1)
@@ -845,7 +841,7 @@ test('分组键是记录视图共用的顶层位：canonical 往返、清掉删�
   // 不分组也合法（＝网格）
   const views = canonicalViews(
     [
-      { id: 'a', kind: 'cards', groupBy: '_tags', groupOrder: ['t2', 't1'], cards: { cover: 'none', showEmpty: true } },
+      { id: 'a', kind: 'cards', groupBy: '_tags', groupOrder: ['t2', 't1'], cards: { showEmpty: true } },
       { id: 'b', kind: 'cards' },
       { id: 'c', kind: 'table', groupBy: 'p1' },
     ],
@@ -854,7 +850,7 @@ test('分组键是记录视图共用的顶层位：canonical 往返、清掉删�
   const card = views.find((v) => v.id === 'a')!
   assert.equal(card.groupBy, '_tags', '分组键收顶层位')
   assert.deepEqual(card.groupOrder, ['t2', 't1'])
-  assert.deepEqual(card.cards, { cover: 'none', showEmpty: true }, 'cards 子配置不再带 groupBy')
+  assert.deepEqual(card.cards, { showEmpty: true }, 'cards 子配置不再带 groupBy')
   const bare = views.find((v) => v.id === 'b')!
   assert.equal(bare.groupBy, undefined, '没有分组的卡片合法（＝网格，不再是「丢掉整张」）')
   assert.equal(cardLayoutOf(card), 'columns', '有分组键 ⇒ 列（看板）')
@@ -932,7 +928,7 @@ test('页签：children 源才接；方向存配置、横排回缺省；卡片�
     child,
   )
   assert.equal(cardLayoutOf(stale), 'columns', '卡片长成什么由分组键派生')
-  assert.equal(stale!.cards && 'layout' in stale.cards, false, '摆法位不再是卡片的配置')
+  assert.equal(stale!.cards, undefined, '摆法位不再是卡片的配置（整份配置为空就不留）')
 
   const base: ViewConfig = { id: 'v', kind: 'tabs' }
   const vertical = withTabsDirection(base, 'vertical')
@@ -941,16 +937,12 @@ test('页签：children 源才接；方向存配置、横排回缺省；卡片�
   assert.equal(base.tabs?.direction, undefined, '不改原视图')
 })
 
-test('卡片配置一份：cover／size／showEmpty 原样往返；布局是派生的，切布局不搬配置', () => {
+test('卡片配置只剩 size／showEmpty；布局是派生的，切布局不搬配置', () => {
   const [v] = canonicalViews(
-    [{ id: 'c', kind: 'cards', cards: { cover: 'none', size: 'l', showEmpty: true } }],
+    [{ id: 'c', kind: 'cards', cards: { size: 'l', showEmpty: true } }],
     { kind: 'children', blockId: 'x' },
   )
-  assert.deepEqual(
-    v!.cards,
-    { cover: 'none', size: 'l', showEmpty: true },
-    '写进去的必须能原样读回来（否则就是「设了没生效」）',
-  )
+  assert.deepEqual(v!.cards, { size: 'l', showEmpty: true }, '写进去的必须能原样读回来')
 
   // 同一份配置，换个分组键就换容器：卡片配置不搬家
   const columns = withGroup(v!, 'p1')
@@ -958,76 +950,24 @@ test('卡片配置一份：cover／size／showEmpty 原样往返；布局是派�
   assert.equal(cardLayoutOf(columns), 'columns')
   assert.deepEqual(columns.cards, v!.cards, '换布局不动卡片配置（一份配置两副面孔）')
 
+  // 退场的键（封面/首行那一族）读进来直接丢掉：不留死配置，也不让旧库打不开
+  const [old] = canonicalViews(
+    [
+      {
+        id: 'o',
+        kind: 'cards',
+        cards: { cover: 'none', coverProp: 'p-cover', coverRatio: 'native', title: 'none', size: 'm' },
+      },
+    ],
+    { kind: 'children', blockId: 'x' },
+  )
+  assert.deepEqual(old!.cards, { size: 'm' }, '只剩还在用的那一格')
+
   // 坏档位／空字段：丢掉，不抛（一个错键不该让整个块打不开）
   const [bad] = canonicalViews(
     [{ id: 'c', kind: 'cards', cards: { size: 'xl' } }],
     { kind: 'children', blockId: 'x' },
   )
-  assert.equal(bad!.cards?.size, undefined, '不在三档里的尺寸丢掉')
-  assert.equal(bad!.cards?.size, undefined, '不在三档里的尺寸丢掉')
+  assert.equal(bad!.cards, undefined, '没有可留的键 ⇒ 不留空配置')
 })
 
-test('withCover：只动 cards.cover，其余配置原样（封面是配置，不是新视图）', () => {
-  const v: ViewConfig = { id: 'c', kind: 'cards', groupBy: 'p1', cards: { cover: 'first-asset', size: 'l' } }
-  const none = withCover(v, 'none')
-  assert.equal(none.cards?.cover, 'none')
-  assert.equal(none.cards?.size, 'l', '尺寸与其余配置不丢')
-  assert.equal(none.groupBy, 'p1', '布局键不动')
-  assert.equal(v.cards?.cover, 'first-asset', '不改原视图')
-  assert.equal(withCover(none, 'first-asset').cards?.cover, 'first-asset', '往返')
-})
-
-test('卡片的脸：钉一栏／盒子比例原样往返；封面关了钉的栏丢掉', () => {
-  const [v] = canonicalViews(
-    [{ id: 'c', kind: 'cards', cards: { cover: 'first-asset', coverProp: 'p-cover', coverRatio: 'native' } }],
-    { kind: 'children', blockId: 'x' },
-  )
-  assert.deepEqual(
-    v!.cards,
-    { cover: 'first-asset', coverProp: 'p-cover', coverRatio: 'native' },
-    '写进去的必须能原样读回来',
-  )
-
-  const [off] = canonicalViews(
-    [{ id: 'c', kind: 'cards', cards: { cover: 'none', coverProp: 'p-cover', coverRatio: '1:1' } }],
-    { kind: 'children', blockId: 'x' },
-  )
-  assert.equal(off!.cards?.coverProp, undefined, '封面关了，钉的栏不是「这一张怎么看」的一部分')
-  assert.equal(off!.cards?.coverRatio, '1:1', '比例留着：关封面不等于重置盒子')
-
-  const [bad] = canonicalViews(
-    [{ id: 'c', kind: 'cards', cards: { coverRatio: '21:9' } }],
-    { kind: 'children', blockId: 'x' },
-  )
-  assert.equal(bad!.cards?.coverRatio, undefined, '不认识的档位丢掉，不抛')
-})
-
-test('withCoverProp／withCoverRatio：三态各是一位，钉一栏隐含要封面', () => {
-  const v: ViewConfig = { id: 'c', kind: 'cards', cards: { cover: 'none' } }
-  const pinned = withCoverProp(v, 'p1')
-  assert.deepEqual(pinned.cards, { cover: 'first-asset', coverProp: 'p1' }, '钉一栏＝要封面')
-  assert.equal(withCoverProp(pinned, '').cards?.coverProp, undefined, '空串＝回到自动')
-  assert.equal(withCover(pinned, 'first-asset').cards?.coverProp, undefined, '选自动会清掉钉的栏')
-
-  assert.equal(withCoverRatio(v, '4:3').cards?.coverRatio, '4:3')
-  assert.equal(withCoverRatio(withCoverRatio(v, '4:3'), '16:9').cards?.coverRatio, undefined, '缺省删键')
-})
-
-test('卡片首行：hidden 原样往返；缺省不落键（显示）；写回显示删键', () => {
-  const [off] = canonicalViews(
-    [{ id: 'c', kind: 'cards', cards: { cover: 'first-asset', title: 'none' } }],
-    { kind: 'children', blockId: 'x' },
-  )
-  assert.deepEqual(off!.cards, { cover: 'first-asset', title: 'none' }, '藏首行要能原样读回来')
-
-  const [bad] = canonicalViews(
-    [{ id: 'c', kind: 'cards', cards: { title: 'whatever' } }],
-    { kind: 'children', blockId: 'x' },
-  )
-  assert.equal(bad!.cards?.title, undefined, '不认识的取值丢掉，不抛')
-
-  const v: ViewConfig = { id: 'c', kind: 'cards', cards: { cover: 'first-asset' } }
-  assert.equal(withCardTitle(v, 'none').cards?.title, 'none')
-  assert.equal(withCardTitle(withCardTitle(v, 'none'), 'line').cards?.title, undefined, '显示＝删键')
-  assert.equal(v.cards?.title, undefined, '不改原视图')
-})

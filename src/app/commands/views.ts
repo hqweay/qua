@@ -30,10 +30,6 @@ import {
   upsertView,
   viewNameOf,
   withFilter,
-  withCover,
-  withCoverProp,
-  withCoverRatio,
-  withCardTitle,
   withGroup,
   withTabsDirection,
   withListSort,
@@ -83,10 +79,7 @@ export function buildFreshView(
 ): ViewConfig | null {
   if (!storedKindsFor(source).includes(kind)) return null
   const view: ViewConfig = { id: mkViewId(), kind }
-  if (kind === 'cards') {
-    // 卡片默认就是画廊（不分组、封面取正文首图）；要看板是抬头选一个分组列，不是另一种东西
-    view.cards = { cover: 'first-asset' }
-  } else if (kind === 'calendar') {
+  if (kind === 'calendar') {
     // 日期列：第一个 `date` 定义；任何块都可能有 `_date`（日记块）⇒ 退到它
     view.calendar = { dateBy: kb.propDefs().find((def) => def.props?._kind === 'date')?.id ?? '_date' }
   } else if (kind === 'mindmap') {
@@ -117,10 +110,6 @@ export function viewConfigCommands(
   | 'viewSetListSort'
   | 'viewSetWidth'
   | 'viewSetGroup'
-  | 'viewSetCover'
-  | 'viewSetCoverProp'
-  | 'viewSetCoverRatio'
-  | 'viewSetCardTitle'
   | 'viewSetTabsDirection'
   | 'setViewFilter'
   | 'setViewPaths'
@@ -417,57 +406,6 @@ export function viewConfigCommands(
       }
       d.owners.write(owner, { views: upsertView(data.views, withDisplay(view, next)) })
       after()
-      return true
-    },
-
-    /**
-     * 写**卡片封面**：`first-asset`（有图才显示）／`none`（纯文字卡）。
-     * 只认卡片视图：别的 kind 写进去会被 `canonicalViews` 丢掉（那就是「点了没生效」）。
-     */
-    viewSetCover: (owner, viewId, cover) => {
-      const data = d.owners.read(owner)
-      if (!data) return false
-      const view = resolveView(data, viewId)
-      if (!view || view.kind !== 'cards') return false
-      d.owners.write(owner, { views: upsertView(data.views, withCover(view, cover)) })
-      reveal(owner)
-      return true
-    },
-
-    /**
-     * 写**卡片的脸取哪一栏**（`''` ＝ 回到自动取图）。
-     *
-     * 只认卡片视图；改的是「这一张怎么看」，一个字节记录都不碰。
-     */
-    viewSetCoverProp: (owner, viewId, propId) => {
-      const data = d.owners.read(owner)
-      if (!data) return false
-      const view = resolveView(data, viewId)
-      if (!view || view.kind !== 'cards') return false
-      d.owners.write(owner, { views: upsertView(data.views, withCoverProp(view, propId)) })
-      reveal(owner)
-      return true
-    },
-
-    /** 写**封面盒子的形状**（`16:9` ＝ 缺省，删键）；只认卡片视图 */
-    viewSetCoverRatio: (owner, viewId, ratio) => {
-      const data = d.owners.read(owner)
-      if (!data) return false
-      const view = resolveView(data, viewId)
-      if (!view || view.kind !== 'cards') return false
-      d.owners.write(owner, { views: upsertView(data.views, withCoverRatio(view, ratio)) })
-      reveal(owner)
-      return true
-    },
-
-    /** 写**卡片的首行**（`line` ＝ 显示，删键）；只认卡片视图 */
-    viewSetCardTitle: (owner, viewId, title) => {
-      const data = d.owners.read(owner)
-      if (!data) return false
-      const view = resolveView(data, viewId)
-      if (!view || view.kind !== 'cards') return false
-      d.owners.write(owner, { views: upsertView(data.views, withCardTitle(view, title)) })
-      reveal(owner)
       return true
     },
 

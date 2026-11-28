@@ -20294,14 +20294,15 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   const gallery = await page.evaluate(() => ({
     layout: document.querySelector('.vcards')?.dataset.layout ?? '',
     cards: document.querySelectorAll('.vcard').length,
-    cover: document.querySelectorAll('.vcard-cover').length,
+    rows: document.querySelectorAll('.vcard .block-rows > .blk[data-block-id]').length,
   }))
   assert(gallery.layout === 'grid', `卡片默认排成网格（画廊）：${JSON.stringify(gallery)}`)
   assert(gallery.cards > 0, `画廊要画出卡：${JSON.stringify(gallery)}`)
+  assert(gallery.rows >= gallery.cards, `每张卡里要有这一块的行：${JSON.stringify(gallery)}`)
   // 卡片标签 chip 与正文行同一口径：声明了字段的标签带三角，没声明的不硬造（回归：以前卡片 chip 全是裸的）
   const cardChips = await page.evaluate(() => {
     const out = []
-    document.querySelectorAll('.vcard .vcard-tags .tag-chip').forEach((chip) => {
+    document.querySelectorAll('.vcard .blk-tags .tag-chip').forEach((chip) => {
       const caret = chip.querySelector('.tag-chip-caret')
       out.push({ caret: !!caret, host: caret?.dataset.tagFieldsFor ?? '', tag: caret?.dataset.tagFieldsTag ?? '' })
     })
@@ -20314,10 +20315,6 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
       `卡片三角要带宿主/标签两格才能分派字段卡：${JSON.stringify(cardChips)}`,
     )
   }
-  assert(
-    gallery.cover === 0,
-    `没有图的卡不该有封面位（不拿首字占位充数）：${JSON.stringify(gallery)}`,
-  )
   // 文字卡也要有「一张卡」的体积（不是塌成一条）
   const cardBox = await page.locator('.vcard').first().boundingBox()
   assert(cardBox && cardBox.height >= 70, `文本卡也要有卡片体积：${JSON.stringify(cardBox)}`)
@@ -20326,55 +20323,18 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
     const el = document.querySelector('.vcard')
     if (!el) return null
     const cs = getComputedStyle(el)
-    const text = el.querySelector('.surface-text')
     return {
       border: cs.borderTopWidth,
       shadow: cs.boxShadow,
-      clamp: text ? getComputedStyle(text).webkitLineClamp : '',
+      row: Boolean(el.querySelector('.block-rows > .blk[data-block-id]')),
+      tx: Boolean(el.querySelector('.blk[data-block-id] > .tx')),
     }
   })
   assert(
     cardLook && cardLook.border !== '0px' && cardLook.shadow !== 'none',
     `卡片默认要有边框与投影：${JSON.stringify(cardLook)}`,
   )
-  assert(cardLook.clamp === '3', `卡片正文最多三行、超出省略：${JSON.stringify(cardLook)}`)
-
-  // 封面是**配置**（无／自动／钉一栏 × 盒子比例），不是新视图
-  await page.locator('.queryview .qv-view-current').first().click()
-  await page.waitForTimeout(220)
-  const coverMenu = await layerRows(page)
-  assert(
-    coverMenu.some((r) => r.label === '封面：自动取图') && coverMenu.some((r) => r.label === '封面：无'),
-    `卡片视图菜单要有封面三态里的两档：${JSON.stringify(coverMenu.map((r) => r.label))}`,
-  )
-  assert(
-    ['比例：16:9', '比例：4:3', '比例：1:1', '比例：原图'].every((l) => coverMenu.some((r) => r.label === l)),
-    `封面开着要有四档比例：${JSON.stringify(coverMenu.map((r) => r.label))}`,
-  )
-  // 比例：写进配置，并挂到容器上（CSS 按 dataset 选 aspect-ratio；只写配置不挂就是「点了没变」）
-  const ratioAt = coverMenu.findIndex((r) => r.label === '比例：4:3')
-  await page.locator(`.layer-item[data-index="${ratioAt}"]`).click()
-  await page.waitForTimeout(350)
-  const ratioState = await page.evaluate((id) => {
-    const b = window.__qua.__editor.store.find(id)
-    const v = (b?.props?._views ?? []).find((x) => x.kind === 'cards')
-    return { cfg: v?.cards?.coverRatio ?? '', dom: document.querySelector('.vcards')?.dataset.coverRatio ?? '' }
-  }, qid)
-  assert(
-    ratioState.cfg === '4:3' && ratioState.dom === '4:3',
-    `比例要写进配置并挂到容器：${JSON.stringify(ratioState)}`,
-  )
-  await page.locator('.queryview .qv-view-current').first().click()
-  await page.waitForTimeout(220)
-  const coverMenu2 = await layerRows(page)
-  const noneAt = coverMenu2.findIndex((r) => r.label === '封面：无')
-  await page.locator(`.layer-item[data-index="${noneAt}"]`).click()
-  await page.waitForTimeout(350)
-  const coverCfg = await page.evaluate((id) => {
-    const b = window.__qua.__editor.store.find(id)
-    return (b?.props?._views ?? []).find((v) => v.kind === 'cards')?.cards?.cover ?? ''
-  }, qid)
-  assert(coverCfg === 'none', `菜单点「封面：无」要写进配置：${coverCfg}`)
+  assert(cardLook.row && cardLook.tx, `卡片的身体是块的行（.blk > .tx）：${JSON.stringify(cardLook)}`)
 
   /**
    * **卡片的身体＝块的投影 ＋ 块下属性行**：有值的属性直接在卡里可读（点它开面板），
@@ -20399,8 +20359,8 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   )
   await page.waitForTimeout(350)
   const cardProps = await page.evaluate((id) => ({
-    row: Boolean(document.querySelector(`.vcard[data-block-id="${id}"] .vcard-props`)),
-    text: document.querySelector(`.vcard[data-block-id="${id}"] .vcard-props`)?.textContent ?? '',
+    row: Boolean(document.querySelector(`.vcard[data-block-id="${id}"] .blk-props-line`)),
+    text: document.querySelector(`.vcard[data-block-id="${id}"] .blk-props-line`)?.textContent ?? '',
   }), firstCardId)
   assert(
     cardProps.row && cardProps.text.includes('卡上可见'),
@@ -20409,7 +20369,7 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
 
   /**
    * 卡片正文**就地编辑**：点文字 ⇒ 编辑器装在**这一张卡里**（不是浮层），
-   * caret 落在点到的位置，打字直接进模型；Enter 提交并还原成投影；Esc 回滚。
+   * caret 落在点到的位置，打字直接进模型；↵ 归编辑器（拆块），Esc 结束编辑。
    */
   const editedId = await page.evaluate(() => document.querySelector('.vcard[data-block-id]')?.dataset.blockId ?? '')
   assert(editedId !== '', '前置：应有一张卡')
@@ -20490,13 +20450,11 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
     cols: [...document.querySelectorAll('.vcol')].map((c) => c.dataset.value ?? ''),
     cards: document.querySelectorAll('.vcard').length,
     unset: Boolean(document.querySelector('.vcol[data-unset="1"]')),
-    cover: document.querySelectorAll('.vcard-cover').length,
   }))
   assert(board.layout === 'columns', `有分组键的卡片应排成列（看板）：${JSON.stringify(board)}`)
   assert(board.cols.length >= 2, `看板应至少有一列（＋未设置）：${JSON.stringify(board)}`)
   assert(board.cards === gallery.cards, `换布局不换成员：${gallery.cards} → ${board.cards}`)
   assert(board.unset, `「未设置」那一列必须在（藏起来＝告诉用户这些不存在）：${JSON.stringify(board)}`)
-  assert(board.cover === 0, `没有图的卡在列里也不该冒封面位：${JSON.stringify(board)}`)
   // 空列（还没记录的声明选项）也是「一个值一组」：列头要叫得出选项名，
   // 不能把「值的原文丢了」漏成字面 undefined
   const colNames = await page.evaluate(() =>
@@ -32816,35 +32774,34 @@ await check('T325 卡片不造打开入口：点正文进编辑，⇧+点开右�
   )
   await page.waitForTimeout(450)
 
-  // ① 卡片只有「这一块」本身：没有块标、没有打开键、没有 gutter 行
+  // ① 卡片＝这一块的行（正文那一份渲染器）：有块标、没有打开键
   const idle = await page.evaluate(() => {
     const card = document.querySelector('.vcard[data-block-id]')
     if (!card) return null
-    const text = card.querySelector('.surface-text')
+    const row = card.querySelector('.block-rows > .blk[data-block-id]')
+    const text = row?.querySelector(':scope > .tx')
     return {
       id: card.dataset.blockId ?? '',
+      rows: card.querySelectorAll('.block-rows > .blk[data-block-id]').length,
       markers: card.querySelectorAll('.marker').length,
       openButtons: card.querySelectorAll('.vcard-open').length,
-      row: Boolean(card.querySelector('.vcard-row')),
       textLeft: text?.getBoundingClientRect().left ?? -1,
+      txPad: text ? getComputedStyle(text).paddingLeft : '',
+      txKids: text?.childNodes.length ?? -1,
       cardLeft: card.getBoundingClientRect().left,
+      rowLeft: row?.getBoundingClientRect().left ?? -1,
+      leftWidth: row?.querySelector(':scope > .left')?.getBoundingClientRect().width ?? -1,
+      kids: [...(row?.querySelector(':scope > .left')?.children ?? [])].map((c) => [c.className, Math.round(c.getBoundingClientRect().width)]),
     }
   })
   assert(idle && idle.id !== '', `前置：画廊应画出卡：${JSON.stringify(idle)}`)
-  assert(idle.markers === 0, `卡片上没有块标：${JSON.stringify(idle)}`)
+  assert(idle.rows >= 1, `卡里要有这一块的行（.blk）：${JSON.stringify(idle)}`)
+  assert(idle.markers >= 1, `行上有块标（正文那一份行的契约）：${JSON.stringify(idle)}`)
   assert(idle.openButtons === 0, `卡片上没有打开键（打开靠修饰键）：${JSON.stringify(idle)}`)
-  assert(!idle.row, `卡片不套 gutter 行：${JSON.stringify(idle)}`)
-  const bodyPad = await page.evaluate(() => {
-    const body = document.querySelector('.vcard .vcard-body')
-    return body ? parseFloat(getComputedStyle(body).paddingLeft) : -1
-  })
-  assert(
-    bodyPad > 0 && Math.abs(idle.textLeft - (idle.cardLeft + 1 + bodyPad)) <= 2,
-    `正文左缘＝卡片内边距（没有东西占首列）：${JSON.stringify({ ...idle, bodyPad })}`,
-  )
+  assert(idle.textLeft > idle.cardLeft + 1, `正文在卡片内（有内边距＋gutter）：${JSON.stringify(idle)}`)
 
   // ② 点正文 ⇒ 进编辑；正文左缘不位移
-  const textBox = await page.locator(`.vcard[data-block-id="${idle.id}"] .surface-text`).first().boundingBox()
+  const textBox = await page.locator(`.vcard[data-block-id="${idle.id}"] .block-rows .blk[data-block-id] .tx`).first().boundingBox()
   assert(textBox, '前置：正文要有盒子')
   await page.mouse.click(textBox.x + 6, textBox.y + 6)
   await page.waitForTimeout(250)
@@ -32857,9 +32814,28 @@ await check('T325 卡片不造打开入口：点正文进编辑，⇧+点开右�
     }
   }, idle.id)
   assert(editing.editor, `点正文仍是「进入编辑」：${JSON.stringify(editing)}`)
+  const geo = await page.evaluate((id) => {
+    const card = document.querySelector(`.vcard[data-block-id="${id}"]`)
+    const row = card?.querySelector('.inline-editor .blk[data-block-id]')
+    const l = row?.querySelector(':scope > .left')
+    const tx = row?.querySelector(':scope > .tx')
+    const cs = row ? getComputedStyle(row) : null
+    return row && cs
+      ? {
+          rowLeft: row.getBoundingClientRect().left,
+          leftWidth: l?.getBoundingClientRect().width ?? -1,
+          txLeft: tx?.getBoundingClientRect().left ?? -1,
+          pad: cs.paddingLeft,
+          gap: cs.columnGap,
+          font: cs.fontSize,
+          lh: cs.lineHeight,
+          kids: [...(l?.children ?? [])].map((c) => [c.className, Math.round(c.getBoundingClientRect().width)]),
+        }
+      : null
+  }, idle.id)
   assert(
     Math.abs(editing.textLeft - idle.textLeft) <= 1,
-    `阅读态与编辑态的正文左缘一致（进编辑不位移）：${idle.textLeft} → ${editing.textLeft}`,
+    `阅读态与编辑态的正文左缘一致（进编辑不位移）：${idle.textLeft} → ${editing.textLeft}｜idle=${JSON.stringify(idle)}｜geo=${JSON.stringify(geo)}`,
   )
   await page.keyboard.press('Escape')
   await page.waitForTimeout(250)
@@ -32893,7 +32869,7 @@ await check('T325 卡片不造打开入口：点正文进编辑，⇧+点开右�
   assert(after.cardsView, `卡片视图仍在（没被挤走）：${JSON.stringify(after)}`)
 
   await ctx.close()
-  return '卡片无块标/无打开键/无 gutter；点正文进编辑不位移；⇧+点开右槽且中心与列表都不动'
+  return '卡片＝块的容器（行走正文渲染器）；点正文进编辑不位移；⇧+点开右槽且中心与列表都不动'
 })
 
 await check('T322 ref 的 inline 看法机器保留、入口未开：抽屉里 `_refView:inline` 仍画引用 chip', async () => {
@@ -36248,48 +36224,24 @@ await check('T383 卡片的脸：图片块画的是那张图（不是只画说�
   await page.waitForTimeout(700)
   const face = await page.evaluate((id) => {
     const card = document.querySelector(`.vcard[data-block-id="${id}"]`)
+    const row = card?.querySelector(`.block-rows .blk[data-block-id="${id}"]`)
+    const img = row?.querySelector('.asset-block-img')
     return {
       card: Boolean(card),
-      src: card?.querySelector('.vcard-cover img')?.getAttribute('src') ?? '',
-      title: card?.querySelector('.surface-text')?.textContent ?? '',
-      ratio: document.querySelector('.vcards')?.dataset.coverRatio ?? '',
+      row: Boolean(row),
+      src: img?.getAttribute('src') ?? '',
+      imgs: card?.querySelectorAll('.asset-block-img').length ?? 0,
+      line: row?.querySelector('.tx')?.textContent ?? '',
+      cover: Boolean(card?.querySelector('.vcard-cover')),
     }
   }, imgId)
-  assert(face.card, `图片块应有自己的卡：${JSON.stringify(face)}`)
-  assert(face.src !== '', `图片块的卡要画那张图：${JSON.stringify(face)}`)
-  assert(face.title.includes('卡片脸'), `说明行仍在卡里（行是说明，脸是图）：${JSON.stringify(face)}`)
-  assert(face.ratio === '16:9', `封面盒子默认 16:9：${JSON.stringify(face)}`)
-
-  // 首行可藏：有脸的卡不画那一行；没有脸也没有字段的卡仍画（可辨认是不变量）
-  await page.locator('.qv-view-current').first().click()
-  await page.waitForTimeout(250)
-  const menu = await layerRows(page)
-  const hideAt = menu.findIndex((r) => r.label === '首行：隐藏')
-  assert(hideAt >= 0, `卡片菜单要有首行显隐：${JSON.stringify(menu.map((r) => r.label))}`)
-  await page.locator(`.layer-item[data-index="${hideAt}"]`).click()
-  await page.waitForTimeout(500)
-  const faces = await page.evaluate(() =>
-    [...document.querySelectorAll('.vcard[data-block-id]')].map((c) => ({
-      id: c.dataset.blockId,
-      cover: Boolean(c.querySelector('.vcard-cover')),
-      meta: Boolean(c.querySelector('.vcard-meta')),
-      line: Boolean(c.querySelector('.surface-text')),
-    })),
-  )
-  const imgFace = faces.find((c) => c.id === imgId)
-  assert(imgFace && imgFace.cover && !imgFace.line, `图片块的卡藏首行但留图：${JSON.stringify(imgFace)}`)
-  assert(
-    faces.every((c) => c.line || c.cover || c.meta),
-    `每张卡至少留一处身份投影（没脸没字段的卡回收画首行）：${JSON.stringify(faces)}`,
-  )
-  const titleCfg = await page.evaluate((pid) => {
-    const b = window.__qua.__editor.store.find(pid)
-    return (b?.props?._views ?? []).find((v) => v.kind === 'cards')?.cards?.title ?? ''
-  }, anchor.pageId)
-  assert(titleCfg === 'none', `菜单点「首行：隐藏」要写进配置：${titleCfg}`)
+  assert(face.card && face.row, `图片块应有自己的卡和行：${JSON.stringify(face)}`)
+  assert(face.imgs === 1 && face.src !== '', `图片块的身体（那张图）要画在卡里：${JSON.stringify(face)}`)
+  assert(face.line.includes('卡片脸'), `说明行仍是这一行（行与身体都在）：${JSON.stringify(face)}`)
+  assert(!face.cover, `卡里不再有独立的封面位（脸＝身体）：${JSON.stringify(face)}`)
 
   await ctx.close()
-  return '图片块的面孔：卡片画身体槽那张图；首行可藏，无脸无字段的卡仍画'
+  return '图片块的面孔：卡里画的是身体那张图（同一份行渲染器），没有独立的封面位'
 })
 
 /**
@@ -36353,30 +36305,30 @@ await check('T384 卡片里的子树：读态画子块，点一行就地写（�
     ids.pageId,
   )
   await page.waitForTimeout(650)
-  // 读态：一张卡（记录＝父），卡里两行（子、孙），缩进按深度
+  // 读态：一张卡（记录＝父），卡里三行（父、子、孙），缩进按深度
   const read = await page.evaluate((pid) => {
     const card = document.querySelector(`.vcard[data-block-id="${pid}"]`)
     return {
       card: Boolean(card),
-      rows: [...(card?.querySelectorAll('.vcard-outline-row') ?? [])].map((r) => ({
-        id: r.dataset.rowId,
-        depth: r.style.getPropertyValue('--depth'),
-        text: r.textContent ?? '',
+      rows: [...(card?.querySelectorAll('.block-rows > .blk[data-block-id]') ?? [])].map((r) => ({
+        id: r.dataset.blockId,
+        depth: r.dataset.depth,
+        text: r.querySelector('.tx')?.textContent ?? '',
       })),
     }
   }, ids.parentId)
   assert(read.card, `前置：页的子块应各成一张卡：${JSON.stringify(read)}`)
   assert(
-    read.rows.length === 2 && read.rows[0].text === '子' && read.rows[1].text === '孙',
-    `卡里要画这一块的子树（子、孙）：${JSON.stringify(read.rows)}`,
+    read.rows.length === 3 && read.rows.map((r) => r.text).join('|') === '父|子|孙',
+    `卡里要画这一块的子树（父、子、孙）：${JSON.stringify(read.rows)}`,
   )
   assert(
-    read.rows[0].depth === '0' && read.rows[1].depth === '1',
-    `子块行要按深度缩进：${JSON.stringify(read.rows.map((r) => r.depth))}`,
+    read.rows.map((r) => r.depth).join(',') === '0,1,2',
+    `行要按深度缩进：${JSON.stringify(read.rows.map((r) => r.depth))}`,
   )
 
   // 点「孙」那一行 ⇒ 这一张卡里换成子树编辑器（根＝父，含子与孙），caret 落在那一行
-  const rowBox = await page.locator(`.vcard[data-block-id="${ids.parentId}"] .vcard-outline-row[data-row-id="${ids.grandId}"]`).boundingBox()
+  const rowBox = await page.locator(`.vcard[data-block-id="${ids.parentId}"] .block-rows > .blk[data-block-id="${ids.grandId}"] .tx`).boundingBox()
   assert(rowBox, '前置：孙那一行要有可点的盒子')
   await page.mouse.click(rowBox.x + 8, rowBox.y + rowBox.height / 2)
   await page.waitForTimeout(300)
@@ -36408,15 +36360,15 @@ await check('T384 卡片里的子树：读态画子块，点一行就地写（�
     return {
       text,
       editor: Boolean(card?.querySelector('.inline-editor')),
-      rows: card?.querySelectorAll('.vcard-outline-row').length ?? 0,
+      rows: card?.querySelectorAll('.block-rows > .blk[data-block-id]').length ?? 0,
     }
   }, { pid: ids.parentId, gid: ids.grandId })
   assert(after.text.includes('X'), `在卡片里打的字要进模型：${JSON.stringify(after)}`)
   assert(!after.editor, `Esc 后要收回读态：${JSON.stringify(after)}`)
-  assert(after.rows === 2, `收回读态后子块行要回来：${JSON.stringify(after)}`)
+  assert(after.rows === 3, `收回读态后行要回来：${JSON.stringify(after)}`)
 
   await ctx.close()
-  return '卡片里的子树：读态两行（子、孙），点一行开一台岛，Esc 收回'
+  return '卡片里的子树：读态三行（父、子、孙），点一行开一台岛，Esc 收回'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

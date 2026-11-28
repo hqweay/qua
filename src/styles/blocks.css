@@ -1964,6 +1964,32 @@
 .inline-editor .blk > .left {
   display: none;
 }
+/*
+ * **卡片里的子树编辑器保留 gutter**：卡片的读态行有块标（行就是正文那一行），
+ * 进编辑时若按「一格」的口径把 `.left` 藏掉，正文会整列左移一个 gutter
+ * （实测 42px，点下去字挪位）。卡片没有「外层那颗块标」可借，块标属于这一行自己。
+ */
+.vcard-body .inline-editor .blk > .left {
+  display: flex;
+}
+/*
+ * **子树编辑器保留行自己的左缘**：`.inline-editor` 那条 `padding-left: 0` 是给
+ * 「一格＝一块」的单行格子的（格子外已经有偏移）；卡片里的岛装的是一棵树，
+ * 抹掉这一格就等于把深度缩进和 gutter 一起抹掉（实测：进编辑整列左移 12px、
+ * 子块不再缩进）。这里把它还回 `.blk` 自己的公式。
+ */
+.vcard-body .inline-editor .blk {
+  padding-left: calc(var(--ui-blk-gutter) + var(--depth, 0) * var(--ui-indent));
+}
+/*
+ * 卡片里的行**只留块标**：折叠三角与块标后的属性方框是「编辑面」的 chrome，
+ * 读态不画（没有 gutter 字段）、编辑态也不画 —— 两态左缘因此一致（进出编辑不位移）。
+ * 要这些件就打开那一块；卡片上不给点了没反应的方框。
+ */
+.vcard-body .blk > .left > .fold,
+.vcard-body .blk > .left > .identity {
+  display: none;
+}
 /* 名字为空时的占位由**源块那一行**的字段给（查询 ⇒ 添加名称，代码 ⇒ 添加标题…；
    页/普通块的描述没有占位）。占位只在没有字时出现，所以它同时是「这个名字空不空」
    的一句人话 —— 不需要第二个判据去挂 `data-empty-text`。 */

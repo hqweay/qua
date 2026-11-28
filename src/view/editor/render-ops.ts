@@ -674,7 +674,8 @@ export class RenderOps {
   collapseToRoot(): boolean {
     const rows = this.ed.rows()
     const live = new Set(rows.map((r) => r.block.id))
-    const domRows = [...this.ed.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')]
+    // 只认**自己的**行：外来岛（卡片/视图体）里的只读行也带 id，扫进来就会被摘走
+    const domRows = this.ed.ownRowEls()
     const byId = new Map(domRows.map((e) => [e.dataset.blockId ?? '', e]))
     // 新行必须全是旧 DOM 里已有的，且深度没变：真收成单日只减不增、目标根仍是 depth 0。
     // zoom 进子块那种「深度变了」的装载不满足 ⇒ 退回整页重装，别把行留在旧层级。
