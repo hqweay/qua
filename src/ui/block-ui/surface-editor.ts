@@ -14,7 +14,7 @@
  *   · **Esc 要把打开那一刻的内容写回去**：编辑器是边打边写模型的，取消只能显式写回；
  *   · **组合期不提交**：输入法的 ↵ 是选词。
  */
-import { writeBlockContent, type Block, type BlockStore, type ClickMods } from '../../core/index.ts'
+import { flatten, writeBlockContent, type Block, type BlockStore, type ClickMods } from '../../core/index.ts'
 import { plainLen } from '../../core/model/runs.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { BlockEditor, Run } from '../../view/editor/editor.ts'
@@ -63,7 +63,12 @@ export class SurfaceEditor {
     island: EditableBlock
     blockId: string
     slot: HTMLElement
-    /** 打开那一刻的样子：Esc 取消要写回它 */
+    /**
+     * 这一格装的是什么：`cell` ＝ 这一块的那一行（↵ 提交、Esc 写回）；
+     * `subtree` ＝ 这一块连同子块（↵/Tab 是编辑器的，Esc 只结束编辑、不写回）。
+     */
+    mode: 'cell' | 'subtree'
+    /** 打开那一刻的样子：Esc 取消要写回它（只对 `cell` 成立） */
     content: readonly unknown[]
     modified: number
   } | null = null
@@ -124,6 +129,36 @@ export class SurfaceEditor {
   }
 
   /**
+   * 点卡片里的任意一行（标题或子块）：引用/原子仍是导航，其余进**子树编辑**。
+   *
+   * 与 `handleClick` 的差别只有「装什么」：这里有子块的行也在格子里，
+   * 落点读 `data-row-id`；进的是同一台编辑器（`editSubtree`）。
+   */
+  handleTreeClick(
+    rootId: string,
+    target: HTMLElement,
+    mods: CellClickMods,
+    point?: { x: number; y: number },
+    slot?: HTMLElement | null,
+  ): void {
+    const hit = routeCellClick(target)
+    if (hit.kind === 'ref') {
+      this.deps.refClick(hit.hit, hit.el, mods)
+      return
+    }
+    if (hit.kind === 'atom') {
+      this.deps.onAtomClick?.(hit.atom, hit.el, mods)
+      return
+    }
+    if (!slot) return
+    const rowId = target.closest<HTMLElement>('[data-row-id]')?.dataset.rowId ?? rootId
+    this.editSubtree(rootId, slot, {
+      blockId: rowId,
+      ...(point !== undefined ? { point } : {}),
+    })
+  }
+
+  /**
    * 在**这一格**里打开这一块的编辑器。
    *
    * 打开＝把投影换成编辑器（同一个盒子、同一个位置），关掉＝把编辑器摘掉、
@@ -160,12 +195,12 @@ export class SurfaceEditor {
     // 先把岛根接进文档再建编辑器：编辑器构造时会量 DOM
     slot.replaceChildren(island.root)
     const ed = island.ensureEditor()
-    this.cur = { island, blockId, slot, content: block.content, modified: block.modified }
+    this.cur = { island, blockId, slot, mode: 'cell', content: block.content, modified: block.modified }
     // 槽位与它所在的行进入「编辑期」：行高让给内容（密度是阅读期的约束）
     slot.dataset.editing = '1'
     const row = slot.closest<HTMLElement>('.tv-row')
     if (row) row.dataset.editing = '1'
-    this.bindKeys(island.root, ed, blockId)
+    this.bindKeys(island.root, ed, blockId, 'cell')
     /**
      * **焦点必须落到里层的可编辑宿主上**：只调 `placeCaret` 不会搬焦点，
      * 键盘事件仍打在原来那个编辑器上（实测：浮层开着，字母进了正文那一行）。
@@ -174,6 +209,59 @@ export class SurfaceEditor {
     const textEl = host.querySelector<HTMLElement>(`.blk[data-block-id="${blockId}"] > .tx`)
     const off = point && textEl ? caretOffsetAt(this.deps.store, blockId, textEl, point) : plainLen(block.content)
     ed.placeCaret(blockId, off)
+  }
+
+  /**
+   * 在**这一格**里打开这一块的**子树**（一行 ＋ 它的子块），一台编辑器、跟焦点走。
+   *
+   * 与 `edit` 的差别只有三处，都是「装什么、怎么收尾」：
+   *   · **不摘子块**（不传 `viewRootId`）：格子里画的就是这一块的树；
+   *   · **岛跟随 store**：子块可能从别处改（正文、另一面），跟随才是同一份；
+   *   · **收尾不是「敲完了」**：↵/Tab 归编辑器（拆块、缩进），Esc 只结束编辑（不写回——
+   *     子树编辑已经边打边写，回滚一整棵树不是一次「取消」）。
+   *
+   * `at` 是点击落点：`blockId` 定位到哪一行，`point` 定位到那一行的哪个字。
+   */
+  editSubtree(rootId: string, slot: HTMLElement, at?: { blockId?: string; point?: { x: number; y: number } }): void {
+    if (this.cur?.mode === 'subtree' && this.cur.blockId === rootId && this.cur.slot === slot && slot.isConnected) return
+    this.commit()
+    const root = this.deps.store.find(rootId)
+    if (!root) return
+    const host = document.createElement('div')
+    host.className = 'inline-editor'
+    const island = new EditableBlock({
+      host,
+      store: this.deps.store,
+      write: this.deps.write,
+      // 这一格装的是「这一块的树」：子块照画（与 `edit` 的唯一实质差别）
+      initialRoots: [root],
+      structuralScope: 'roots',
+      // 岛与块 id 绑定：删根＝岛失去对象，删除显式关——收尾由卡片层决定
+      allowRootRemove: false,
+      embedBodies: false,
+      // 跟随 store（与侧槽窗口同一条）：子块在别处被改，这一格也要跟上；
+      // 正在打字/组合期由 `EditableBlock` 的冻结策略兜住，不会换掉手下的 DOM
+      load: (ed, ids) => {
+        if (!ed) return
+        if (ids && !ids.some((i) => flatten(ed.doc).some((b) => b.id === i))) return
+        ed.reloadFromStore()
+      },
+      wire: (ed, change) => this.deps.wire(ed, change),
+      onChange: (kind) => this.deps.onChange(kind),
+      onFocus: (ed) => this.deps.onFocus(ed),
+      area: this.deps.area,
+    })
+    slot.replaceChildren(island.root)
+    const ed = island.ensureEditor()
+    this.cur = { island, blockId: rootId, slot, mode: 'subtree', content: root.content, modified: root.modified }
+    slot.dataset.editing = '1'
+    this.bindKeys(island.root, ed, rootId, 'subtree')
+    host.focus()
+    const targetId = at?.blockId && this.deps.store.find(at.blockId) ? at.blockId : rootId
+    const target = this.deps.store.find(targetId)
+    const textEl = host.querySelector<HTMLElement>(`.blk[data-block-id="${targetId}"] > .tx`)
+    const off = at?.point && textEl ? caretOffsetAt(this.deps.store, targetId, textEl, at.point) : plainLen(target?.content ?? [])
+    ed.placeCaret(targetId, off)
   }
 
   /**
@@ -186,15 +274,21 @@ export class SurfaceEditor {
     const cur = this.cur
     if (!cur) return
     const ed = cur.island.ed
+    // 子树里正在写的那一行才是这次编辑的对象：根只在「没选区」时兜底
+    const target = cur.mode === 'subtree' ? (ed?.sel?.aBlock ?? cur.blockId) : cur.blockId
     this.close()
-    ed?.commitEdit(cur.blockId)
+    ed?.commitEdit(target)
     this.deps.onChange('text')
   }
 
-  /** 取消＝把打开那一刻的内容写回去，然后关掉 */
+  /** 取消＝把打开那一刻的内容写回去，然后关掉（只对一格成立；子树已经边打边写） */
   cancel(): void {
     const cur = this.cur
     if (!cur) return
+    if (cur.mode === 'subtree') {
+      this.commit()
+      return
+    }
     this.close()
     const block = this.deps.store.find(cur.blockId)
     if (!block) return
@@ -219,22 +313,26 @@ export class SurfaceEditor {
   }
 
   /**
-   * Enter 提交、Esc 取消、其余放行。
+   * 一格：Enter 提交、Esc 取消；子树：↵/Tab 归编辑器，Esc 只结束编辑（不写回）。
    *
    * ⚠️ 必须 capture + stopPropagation：按键走的是 `document` 上的绑定表（bubble），
    *    不拦的话 Enter 会命中「拆块」命令——在格子里拆出一块**看不见**的块。
+   *    ⚠️ 但子树里的 Esc 不能抢代码岛的那一档：焦点在 CM6 里时让编辑器自己收。
    */
-  private bindKeys(root: HTMLElement, ed: BlockEditor, blockId: string): void {
+  private bindKeys(root: HTMLElement, ed: BlockEditor, blockId: string, mode: 'cell' | 'subtree'): void {
     root.addEventListener(
       'keydown',
       (e) => {
         if (e.key === 'Escape') {
+          if (mode === 'subtree' && (e.target as HTMLElement | null)?.closest?.('.cm-editor')) return
           e.preventDefault()
           e.stopPropagation()
-          this.cancel()
+          if (mode === 'subtree') this.commit()
+          else this.cancel()
           return
         }
         if (e.key === 'Enter') {
+          if (mode === 'subtree') return
           if (e.isComposing || ed.probe.isComposing) return
           // ⇧↵ 换行（与正文一致）；其余 ↵ 是「敲完了」
           if (e.shiftKey) return

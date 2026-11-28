@@ -39,6 +39,7 @@ export const EN3 = {
   'ui.view.col.matched': 'Matched term',
   'ui.view.col.sharedTags': 'Shared tags',
   'ui.cards.empty': 'This source has no records yet',
+  'ui.cards.rowsMore': '{n} more rows',
   'ui.cards.drag': 'Drag this card',
   'ui.cards.noGroups': 'This block has no child blocks yet; each top-level child is a column',
   'ui.cards.openGroup': 'Open this group',

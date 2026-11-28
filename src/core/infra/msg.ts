@@ -1025,6 +1025,7 @@ export const MSG = {
   'ui.view.col.sharedTags': '共同标签',
   /* 卡片：默认网格（画廊），选一个分组列就是列（看板） */
   'ui.cards.empty': '这一份源还没有记录',
+  'ui.cards.rowsMore': '还有 {n} 行',
   'ui.cards.drag': '拖动这张卡',
   /* 卡片按一级子块分组：组＝容器的直接子块（有身份） */
   'ui.cards.noGroups': '这个块还没有子块；每个一级子块就是一列',

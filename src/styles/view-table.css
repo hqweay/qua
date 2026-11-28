@@ -943,6 +943,42 @@ button.queryview-chip:hover {
   font-weight: var(--ui-fw-medium);
   color: var(--ui-text);
 }
+/* 卡里的子树（读态）：一行一块、按 `--depth` 缩进；没有 gutter，点任意一行进子树编辑 */
+.vcard-outline {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.vcard-outline-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  padding-left: calc(var(--ui-gap-1) + var(--depth, 0) * var(--ui-gap-4));
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+  line-height: var(--ui-lh-tight);
+  cursor: text;
+}
+.vcard-outline-marker {
+  flex: 0 0 auto;
+  width: 0.25rem;
+  height: 0.25rem;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.35;
+}
+.vcard-outline-text {
+  min-width: 0;
+}
+/* 超过上限的那几行：一句实话，不静默吞掉 */
+.vcard-outline-more {
+  padding-left: var(--ui-gap-1);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  line-height: var(--ui-lh-tight);
+}
 /* 卡片的元信息（标签 ＋ 属性）：贴在卡底；标题与它之间的留白是刻意的 */
 .vcard-meta {
   display: flex;

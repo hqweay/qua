@@ -2,8 +2,10 @@
  * **卡片**：一批记录、一张卡；容器由**分组键**决定——不分组＝网格（画廊），分组＝列（看板）。
  *
  * 三条判据：
- *   · **卡片的身体就是那一块**（正文 runs ＋ 块下属性行 ＋ 可选封面）。两副面孔各写一份的
+ *   · **卡片的身体就是那一块**（首行 ＋ 子块行 ＋ 块下属性行 ＋ 可选封面）。两副面孔各写一份的
  *     下场是「看板上加了属性、画廊里没有」，而两边读的是同一份模型（不是两张字段表）。
+ *     读态画子块、聚焦时交给那一台子树编辑器（`SurfaceEditor.editSubtree`）——卡片不是
+ *     第二个编辑器，是同一台编辑器的落点。
  *   · **拖卡＝写属性，不是 re-parent**。列布局画的是一批记录（命中／子块），它们的父子关系
  *     与这一列无关；把卡拖到另一列只该改「这一格的值」。改结构的入口只有一个（大纲里的缩进）。
  *   · **空列与「未设置」都在**。空列让「把这个状态的东西挪走」有落点；
@@ -22,6 +24,7 @@ import {
   displayRowPropIds,
   groupsByStructure,
   isDerivedGroupKey,
+  walkForest,
   openActionOf,
   sortRecords,
   TAGS_COLUMN,
@@ -50,6 +53,11 @@ export interface ViewCardsDeps {
    * 装进**这一张卡里**（不是浮层），失焦/Enter 提交、Esc 回滚。
    */
   cell: SurfaceEditor
+  /**
+   * 一行正文的**投影**（与正文同一条路：run/marks/引用/行内图）——卡里的子块行用它。
+   * 卡片自己的首行不用它（那走 `cell.render`，只换一块）。
+   */
+  project: (block: Block, into: HTMLElement) => void
   /** 读门面：块下属性行要整片森林（`belowFieldsFor` 一次算一批） */
   store: BlockStore
   records: () => ViewRecord[]
@@ -664,13 +672,15 @@ export class ViewCards {
      * 冲突时不变量（可辨认）赢——与「文件丢了就收掉封面」同一条：偏好让位于事实。
      */
     const showLine = o.title || (cover === null && meta.childNodes.length === 0)
+    const rows = this.outline(r)
     if (showLine) this.deps.cell.render(r.block, body)
+    if (rows) body.appendChild(rows)
     if (meta.childNodes.length > 0) body.appendChild(meta)
     /**
-     * 就地编辑挂在首行那一格上：藏了它，这张卡上就没有「改这一行」的落点
-     * （点卡＝打开块）。不给隐藏行留一层看不见的可点区——那等于假隐藏。
+     * 就地编辑：点这一张卡里的**任意一行**（首行或子块）都进同一台**子树编辑器**。
+     * 藏了首行又没有子块行 ⇒ 卡上没有落点（点卡＝打开块）；不给看不见的可点区。
      */
-    if (showLine) body.addEventListener('click', (e) => {
+    if (showLine || rows) body.addEventListener('click', (e) => {
       const target = e.target as HTMLElement | null
       if (!target) return
       /**
@@ -687,7 +697,7 @@ export class ViewCards {
       // 修饰键仍是「打开」（Shift＝右槽、⌘＝新页签）：不因为正文可编辑就吞掉
       if (e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return
       e.stopPropagation()
-      this.deps.cell.handleClick(r.block.id, target, clickModsOf(e), { x: e.clientX, y: e.clientY }, body)
+      this.deps.cell.handleTreeClick(r.block.id, target, clickModsOf(e), { x: e.clientX, y: e.clientY }, body)
     })
     card.appendChild(body)
 
@@ -755,7 +765,58 @@ export class ViewCards {
     box.appendChild(img)
     return box
   }
+
+  /**
+   * 卡里画的**子树**（这一块的子块，前 `CARD_ROWS` 行）。
+   *
+   * 只画**已装载**的子树：工作集里查询命中的块可能只装了一行，`children` 为空
+   * 不代表没有子块（与封面不扫未读子树同一条：宁可没有，也不要画一棵假树）。
+   *
+   * 行是**读态**：点任意一行进子树编辑（同一台岛）。超出上限的部分收成一行
+   * 实话（「还有 N 行」），不静默截断——被吞掉的行用户会以为不存在。
+   */
+  private outline(r: ViewRecord): HTMLElement | null {
+    if (!this.deps.store.childrenKnown(r.block.id)) return null
+    const rows: { b: Block; d: number }[] = []
+    let rest = 0
+    // 递归只在 `walkForest` 一处（软删的子树默认不进）；这里只挑前 `CARD_ROWS` 行
+    walkForest(r.block.children, (b, ctx) => {
+      if (rows.length >= CARD_ROWS) {
+        rest += 1
+        return
+      }
+      rows.push({ b, d: ctx.path.length - 1 })
+    })
+    if (rows.length === 0) return null
+    const box = document.createElement('div')
+    box.className = 'vcard-outline'
+    for (const { b, d } of rows) {
+      const row = document.createElement('div')
+      row.className = 'vcard-outline-row'
+      row.dataset.rowId = b.id
+      row.style.setProperty('--depth', String(d))
+      const marker = document.createElement('span')
+      marker.className = 'vcard-outline-marker'
+      const text = document.createElement('span')
+      text.className = 'vcard-outline-text ui-ellipsis'
+      this.deps.project(b, text)
+      // 空块也要有可见的一行（否则那一行看起来像「不存在」）
+      if (text.childNodes.length === 0) text.appendChild(document.createElement('br'))
+      row.append(marker, text)
+      box.appendChild(row)
+    }
+    if (rest > 0) {
+      const more = document.createElement('div')
+      more.className = 'vcard-outline-more'
+      more.textContent = t('ui.cards.rowsMore', { n: rest })
+      box.appendChild(more)
+    }
+    return box
+  }
 }
+
+/** 一张卡最多画几行子树（超出的收成一句实话）：卡片是「扫一眼」，不是整页编辑器 */
+const CARD_ROWS = 40
 
 /** 这张卡的脸长什么样（两副面孔共用；`pin` 空 ＝ 自动取图） */
 interface CardFace {

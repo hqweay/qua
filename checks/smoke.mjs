@@ -20423,7 +20423,11 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   assert(secondClick.editing, `编辑中再点卡片仍是编辑态：${JSON.stringify(secondClick)}`)
   const typed = '卡片就地编辑'
   await page.keyboard.type(typed)
-  await page.keyboard.press('Enter')
+  /**
+   * 子树编辑里 **↵ 归编辑器**（拆块／缩进），结束编辑是 **Esc**——
+   * 边打边写，Esc 只收尾、不写回（回滚一整棵树不是一次「取消」）。
+   */
+  await page.keyboard.press('Escape')
   await page.waitForTimeout(300)
   const committed = await page.evaluate(
     (id) => ({
@@ -20433,20 +20437,20 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
     editedId,
   )
   assert(committed.text.includes(typed), `打字要直接进模型：${JSON.stringify(committed)}`)
-  assert(committed.editorGone, `Enter 提交后要还原成投影：${JSON.stringify(committed)}`)
+  assert(committed.editorGone, `Esc 结束编辑后要还原成投影：${JSON.stringify(committed)}`)
 
-  // Esc：把打开那一刻的内容写回去（编辑器是边打边写模型的）
+  // Esc 不是回滚：子树编辑已经边打边写，结束之后那几个字仍在
   const titleBox2 = await page.locator(`.vcard[data-block-id="${editedId}"] .vcard-body`).first().boundingBox()
   await page.mouse.click(titleBox2.x + 6, titleBox2.y + titleBox2.height / 2)
   await page.waitForTimeout(200)
-  await page.keyboard.type('不该留下')
+  await page.keyboard.type('结束仍留下')
   await page.keyboard.press('Escape')
   await page.waitForTimeout(250)
   const reverted = await page.evaluate(
     (id) => window.__qua.allBlocks().find((b) => b.id === id)?.text ?? '',
     editedId,
   )
-  assert(!reverted.includes('不该留下'), `Esc 要回滚这一次输入：${JSON.stringify(reverted)}`)
+  assert(reverted.includes('结束仍留下'), `Esc 是结束编辑，不是回滚：${JSON.stringify(reverted)}`)
 
   // 选一个分组列 ⇒ 列（看板）。改的是**同一张视图**的分组键，不是新建一种看法
   await page.evaluate(
@@ -36263,6 +36267,133 @@ await check('T383 卡片的脸：图片块画的是那张图（不是只画说�
 
   await ctx.close()
   return '图片块的面孔：卡片画身体槽那张图；首行可藏，无脸无字段的卡仍画'
+})
+
+/**
+ * **卡片里的子树**：读态画这一块的子块；点任意一行 ⇒ 这一张卡里换成**一台**子树编辑器
+ * （根＝记录，子块照画），Esc 收尾。判据：卡片是同一台编辑器的落点，不是第二个编辑器。
+ */
+await check('T384 卡片里的子树：读态画子块，点一行就地写（一台岛）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  // 造一棵 父→子→孙 的树（走命令面，不靠打字）
+  const ids = await page.evaluate(() => {
+    const q = window.__qua
+    const textOf = (b) => (b?.content ?? []).map((r) => r.v ?? '').join('')
+    const trace = []
+    const snap = (label) => {
+      const page = q.__editor.store.find(q.__editor.doc.roots[0].id)
+      trace.push({
+        label,
+        pageKids: (page?.children ?? []).map((c) => ({ id: c.id, text: textOf(c), kids: c.children.map(textOf) })),
+      })
+    }
+    q.invoke('core.page/create')
+    const pageId = q.__editor.doc.roots[0].id
+    const blankId = q.__editor.store.find(pageId).children[0].id
+    // 在空白行**下面**建「父」（同一目标连插两次是倒序的：每次都插在目标位之后）
+    q.invoke('core.editor/insert-block', { blockId: blankId, text: '父' })
+    snap('父')
+    const page = q.__editor.store.find(pageId)
+    const parentId = page.children.find((c) => textOf(c) === '父')?.id ?? ''
+    q.invoke('core.editor/insert-block', { blockId: parentId, text: '子' })
+    snap('子')
+    const afterChild = q.__editor.store.find(pageId).children
+    const childId = afterChild.find((c) => textOf(c) === '子')?.id ?? ''
+    q.invoke('core.editor/indent-block', { blockId: childId })
+    snap('缩进')
+    q.invoke('core.editor/insert-block', { blockId: childId, text: '孙' })
+    snap('孙')
+    const grandId = (q.__editor.store.find(parentId)?.children ?? []).find((c) => textOf(c) === '孙')?.id ?? ''
+    if (grandId !== '') q.invoke('core.editor/indent-block', { blockId: grandId })
+    return { pageId, parentId, childId, grandId, trace }
+  })
+  const shape = await page.evaluate(({ pageId, parentId, childId, grandId }) => {
+    const store = window.__qua.__editor.store
+    const grand = store.find(grandId)
+    return {
+      pageKids: store.find(pageId).children.length,
+      parentKids: store.find(parentId).children.length,
+      childKids: store.find(childId).children.length,
+      grandText: (grand?.content ?? []).map((r) => r.v ?? '').join(''),
+      grandParent: store.index.parentOf.get(grandId) ?? '',
+    }
+  }, ids)
+  assert(
+    shape.pageKids === 2 && shape.parentKids === 1 && shape.childKids === 1 &&
+      shape.grandText === '孙' && shape.grandParent === ids.childId,
+    `前置：树上应有 父→［子→［孙］］：${JSON.stringify(shape)}｜${JSON.stringify(ids.trace)}`,
+  )
+
+  await page.evaluate(
+    (id) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'cards' }),
+    ids.pageId,
+  )
+  await page.waitForTimeout(650)
+  // 读态：一张卡（记录＝父），卡里两行（子、孙），缩进按深度
+  const read = await page.evaluate((pid) => {
+    const card = document.querySelector(`.vcard[data-block-id="${pid}"]`)
+    return {
+      card: Boolean(card),
+      rows: [...(card?.querySelectorAll('.vcard-outline-row') ?? [])].map((r) => ({
+        id: r.dataset.rowId,
+        depth: r.style.getPropertyValue('--depth'),
+        text: r.textContent ?? '',
+      })),
+    }
+  }, ids.parentId)
+  assert(read.card, `前置：页的子块应各成一张卡：${JSON.stringify(read)}`)
+  assert(
+    read.rows.length === 2 && read.rows[0].text === '子' && read.rows[1].text === '孙',
+    `卡里要画这一块的子树（子、孙）：${JSON.stringify(read.rows)}`,
+  )
+  assert(
+    read.rows[0].depth === '0' && read.rows[1].depth === '1',
+    `子块行要按深度缩进：${JSON.stringify(read.rows.map((r) => r.depth))}`,
+  )
+
+  // 点「孙」那一行 ⇒ 这一张卡里换成子树编辑器（根＝父，含子与孙），caret 落在那一行
+  const rowBox = await page.locator(`.vcard[data-block-id="${ids.parentId}"] .vcard-outline-row[data-row-id="${ids.grandId}"]`).boundingBox()
+  assert(rowBox, '前置：孙那一行要有可点的盒子')
+  await page.mouse.click(rowBox.x + 8, rowBox.y + rowBox.height / 2)
+  await page.waitForTimeout(300)
+  const editing = await page.evaluate(({ pid, cid, gid }) => {
+    const card = document.querySelector(`.vcard[data-block-id="${pid}"]`)
+    const island = card?.querySelector('.inline-editor')
+    return {
+      island: Boolean(island),
+      inside: Boolean(island?.contains(document.activeElement)),
+      root: Boolean(island?.querySelector(`.blk[data-block-id="${pid}"]`)),
+      child: Boolean(island?.querySelector(`.blk[data-block-id="${cid}"]`)),
+      grand: Boolean(island?.querySelector(`.blk[data-block-id="${gid}"]`)),
+    }
+  }, { pid: ids.parentId, cid: ids.childId, gid: ids.grandId })
+  assert(editing.island && editing.inside, `点一行要在这张卡里开编辑器并接住焦点：${JSON.stringify(editing)}`)
+  assert(
+    editing.root && editing.child && editing.grand,
+    `子树编辑器要画出整棵树（父、子、孙），不是只画点中的那一块：${JSON.stringify(editing)}`,
+  )
+
+  // 在那个落点打字 ⇒ 进模型；Esc 收尾 ⇒ 回读态，字还在
+  await page.keyboard.type('X')
+  await page.waitForTimeout(150)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(450)
+  const after = await page.evaluate(({ pid, gid }) => {
+    const text = (window.__qua.__editor.store.find(gid)?.content ?? []).map((r) => r.v ?? '').join('')
+    const card = document.querySelector(`.vcard[data-block-id="${pid}"]`)
+    return {
+      text,
+      editor: Boolean(card?.querySelector('.inline-editor')),
+      rows: card?.querySelectorAll('.vcard-outline-row').length ?? 0,
+    }
+  }, { pid: ids.parentId, gid: ids.grandId })
+  assert(after.text.includes('X'), `在卡片里打的字要进模型：${JSON.stringify(after)}`)
+  assert(!after.editor, `Esc 后要收回读态：${JSON.stringify(after)}`)
+  assert(after.rows === 2, `收回读态后子块行要回来：${JSON.stringify(after)}`)
+
+  await ctx.close()
+  return '卡片里的子树：读态两行（子、孙），点一行开一台岛，Esc 收回'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

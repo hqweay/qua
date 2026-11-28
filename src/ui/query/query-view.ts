@@ -2059,6 +2059,7 @@ export class ViewHost {
       if (!this.cards) {
         this.cards = new ViewCards({
           store: this.deps.store,
+          project: (b, into) => this.deps.project(b, into),
           records: () => this.records(),
           view: () => this.view ?? view,
           inspect: (blockId, propId) =>
