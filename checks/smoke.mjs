@@ -37651,8 +37651,28 @@ await check('T393 直接编辑零模式：编辑盒＝投影盒、无 UA 焦点�
   await flatPage.waitForTimeout(450)
   const delVis = () => flatPage.evaluate(() => getComputedStyle(document.querySelector('.tv-del')).visibility)
   const beforeDel = await delVis()
-  await flatPage.locator('.tv-title-text').first().click()
+  const point = await flatPage.evaluate(() => {
+    const r = document.querySelector('.tv-title-text').getBoundingClientRect()
+    return { x: r.x + 4, y: r.y + r.height / 2 }
+  })
+  const ringAt = () =>
+    flatPage.evaluate(() => {
+      const inner = document.querySelector('.tv-row .tv-title-inner')
+      const r = inner.getBoundingClientRect()
+      const cs = getComputedStyle(inner)
+      return { x: +r.x.toFixed(1), w: +r.width.toFixed(1), shadow: cs.boxShadow, outline: cs.outlineStyle }
+    })
+  await flatPage.mouse.move(point.x, point.y)
+  await flatPage.mouse.down()
+  const focusRing = await ringAt()
+  await flatPage.mouse.up()
   await flatPage.waitForTimeout(200)
+  const editRing = await ringAt()
+  assert(
+    focusRing.x === editRing.x && focusRing.w === editRing.w && focusRing.shadow !== 'none' &&
+      editRing.shadow === focusRing.shadow && editRing.outline === 'none',
+    `焦点框与编辑框同一槽位：${JSON.stringify({ focusRing, editRing })}`,
+  )
   const duringDel = await delVis()
   assert(beforeDel !== 'hidden' && duringDel === 'hidden', `平表编辑期行尾删除键也让位：${JSON.stringify({ beforeDel, duringDel })}`)
   await flatPage.keyboard.press('Escape')

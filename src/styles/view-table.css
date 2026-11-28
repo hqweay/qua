@@ -280,8 +280,12 @@
 .tv-row[data-drop='after'] {
   box-shadow: inset 0 -2px 0 var(--ui-accent);
 }
-.tv-cell:focus {
+.tv-cell:not(.tv-title):focus {
   outline: none;
+  box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
+}
+/* 标题格的焦点与编辑指示共用同一个槽位：按下与进编辑不换框 */
+.tv-cell.tv-title:focus-within > .tv-title-inner {
   box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
 }
 .tv-rename,
@@ -346,10 +350,8 @@
   overflow: visible;
   white-space: normal;
 }
-/* 只钉平表的固定行高编辑格；`.tv-title-inner` 是两表共用投影类名，大纲表格行高按内容，不需要描边框 */
+/* 只钉平表的固定行高编辑格；描边由上面的 focus-within 给，这里只管高度与滚动 */
 .tv-row .tv-title-inner[data-editing='1'] {
-  outline: 1px solid var(--ui-accent);
-  outline-offset: 2px;
   border-radius: var(--ui-radius-sm);
   max-height: 40vh;
   overflow-y: auto;
@@ -513,9 +515,12 @@
   left: calc(var(--ui-gap-4) - var(--ui-marker-slot) / 2);
   top: var(--ui-gap-2);
 }
-/* 方向键只挪焦点：格本身要看得见落点（与平表同一条焦点语言） */
+/* 方向键只挪焦点：有块的格把指示画在与编辑器同一个槽位，空格才画在格上 */
 .lt-cell:focus {
   outline: none;
+}
+.lt-cell--empty:focus,
+.lt-cell[data-block-id]:focus-within > .lt-body {
   box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
 }
 .lt-cell:last-child {
