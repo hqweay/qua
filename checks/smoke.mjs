@@ -37541,6 +37541,62 @@ await check('T392 表格块标统一：格子画同一颗 buildMarker、点它�
   return '两表每格/每行一颗 buildMarker（大纲不拖、平表兼把手）；点它打开；专属按钮退场'
 })
 
+/** 直接编辑的零模式：编辑器盒子＝投影盒；焦点靠 caret，不靠 UA 焦点框；次级 chrome 让位。 */
+await check('T393 直接编辑零模式：编辑盒＝投影盒、无 UA 焦点框、次级 chrome 让位', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const fx = await buildListTree(page)
+  await page.evaluate((rid) => window.__qua.invoke('core.view/add', { blockId: rid, kind: 'list-table' }), fx.root)
+  await page.waitForTimeout(450)
+  await page.locator(`.lt-cell[data-block-id="${fx.cells.c32}"] .lt-more`).click()
+  await page.waitForTimeout(150)
+  const before = await page.evaluate(
+    (id) => {
+      const body = document.querySelector(`.lt-cell[data-block-id="${id}"] .lt-body`)
+      const r = body.getBoundingClientRect()
+      return { x: +r.x.toFixed(1), y: +r.y.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1) }
+    },
+    fx.cells.c32,
+  )
+  await page.locator(`.lt-cell[data-block-id="${fx.cells.c32}"] .lt-body`).click()
+  await page.waitForTimeout(200)
+  const after = await page.evaluate((id) => {
+    const cell = document.querySelector(`.lt-cell[data-block-id="${id}"]`)
+    const ed = cell.querySelector('.inline-editor')
+    const r = ed.getBoundingClientRect()
+    return {
+      rect: { x: +r.x.toFixed(1), y: +r.y.toFixed(1), w: +r.width.toFixed(1), h: +r.height.toFixed(1) },
+      outline: getComputedStyle(ed).outlineStyle,
+      slotOutline: getComputedStyle(cell.querySelector('.lt-body')).outlineStyle,
+      chrome: getComputedStyle(cell.querySelector('.lt-chrome')).visibility,
+      more: getComputedStyle(cell.querySelector('.lt-more')).visibility,
+      editors: document.querySelectorAll('.inline-editor').length,
+      subs: cell.querySelectorAll('.lt-sub-item').length,
+    }
+  }, fx.cells.c32)
+  assert(
+    JSON.stringify(after.rect) === JSON.stringify(before),
+    `焦点那一帧编辑盒＝投影盒：${JSON.stringify({ before, after: after.rect })}`,
+  )
+  assert(after.outline === 'none' && after.slotOutline === 'none', `不该有输入框焦点框（宿主＋槽）：${JSON.stringify({ ed: after.outline, slot: after.slotOutline })}`)
+  assert(after.chrome === 'hidden' && after.more === 'hidden', `编辑期次级 chrome 让位：${JSON.stringify(after)}`)
+  assert(after.editors === 1 && after.subs === 1, `一台编辑器、子项留在原位：${JSON.stringify(after)}`)
+
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+  const restored = await page.evaluate((id) => {
+    const cell = document.querySelector(`.lt-cell[data-block-id="${id}"]`)
+    return {
+      more: getComputedStyle(cell.querySelector('.lt-more')).visibility,
+      editors: document.querySelectorAll('.inline-editor').length,
+    }
+  }, fx.cells.c32)
+  assert(restored.more === 'visible' && restored.editors === 0, `Esc 后浏览态 chrome 回来：${JSON.stringify(restored)}`)
+
+  await ctx.close()
+  return '编辑盒＝投影盒；零 UA 焦点框；＋N/块操作让位；子项原位；Esc 复原'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

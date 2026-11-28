@@ -346,7 +346,8 @@
   overflow: visible;
   white-space: normal;
 }
-.tv-title-inner[data-editing='1'] {
+/* 只钉平表的固定行高编辑格；`.tv-title-inner` 是两表共用投影类名，大纲表格行高按内容，不需要描边框 */
+.tv-row .tv-title-inner[data-editing='1'] {
   outline: 1px solid var(--ui-accent);
   outline-offset: 2px;
   border-radius: var(--ui-radius-sm);
@@ -592,6 +593,11 @@
 }
 .lt-more:hover {
   color: var(--ui-text);
+}
+/* 编辑期这一格只做一件事：浏览态的次级 chrome 让位（保留占位，不跳几何） */
+.lt-body[data-editing='1'] ~ .lt-chrome,
+.lt-body[data-editing='1'] ~ .lt-more {
+  visibility: hidden;
 }
 .lt-sub {
   margin-top: var(--ui-gap-2);
