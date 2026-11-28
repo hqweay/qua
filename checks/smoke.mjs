@@ -32176,7 +32176,6 @@ await check('T312c 表格格贴图：持焦时值一落库这一格就出现缩�
     }
     const now = document.querySelector(`.tv-row .tv-cell[data-prop="${propId}"]`)
     const nowInput = now?.querySelector('input.prop-asset-input')
-    const nowSummary = now?.querySelector('[data-asset-summary]')
     const afterPaste = {
       focused,
       value: window.__qua.__editor.store.find(rowId)?.props?.[propId] ?? null,
@@ -32184,16 +32183,18 @@ await check('T312c 表格格贴图：持焦时值一落库这一格就出现缩�
       preview: Boolean(now?.querySelector('.prop-asset-preview')),
       input: nowInput?.value ?? '',
       inputHidden: nowInput?.hidden ?? false,
-      summary: nowSummary?.textContent ?? '',
-      summaryVisible: Boolean(nowSummary && !nowSummary.hidden),
-      summaryFocused: document.activeElement === nowSummary,
+      cellText: now?.innerText ?? '',
+      focusInCell: Boolean(now && document.activeElement instanceof HTMLElement && now.contains(document.activeElement)),
+      focusIsInput: document.activeElement === nowInput,
     }
+    // 点这一格（地址行空白）也不许把地址框 / id 亮出来：地址留在属性面板改
+    now?.querySelector('.prop-asset-address')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    afterPaste.clickHidden = now?.querySelector('input.prop-asset-input')?.hidden ?? false
     // 外部写（撤销）也走同一条原地同步：画面跟着模型回退，地址框回到可输入态
     window.__qua.__editor.undoStep()
     await new Promise((r) => setTimeout(r, 250))
     const undoneCell = document.querySelector(`.tv-row .tv-cell[data-prop="${propId}"]`)
     const undoneInput = undoneCell?.querySelector('input.prop-asset-input')
-    const undoneSummary = undoneCell?.querySelector('[data-asset-summary]')
     return {
       ...afterPaste,
       undone: {
@@ -32202,7 +32203,6 @@ await check('T312c 表格格贴图：持焦时值一落库这一格就出现缩�
         preview: Boolean(undoneCell?.querySelector('.prop-asset-preview')),
         input: undoneInput?.value ?? '',
         inputVisible: Boolean(undoneInput && !undoneInput.hidden),
-        summaryHidden: undoneSummary?.hidden ?? true,
       },
     }
   }, { b64, propId: ids.propId })
@@ -32212,24 +32212,20 @@ await check('T312c 表格格贴图：持焦时值一落库这一格就出现缩�
   assert(pasted.ref === pasted.value, '持焦这一格也要立刻画出刚贴的图，不等失焦/重画：' + JSON.stringify(pasted))
   assert(pasted.preview, '缩略图容器应当场出现：' + JSON.stringify(pasted))
   assert(pasted.inputHidden, '有值后地址框应收起，不能把 64 位 id 摆在缩略图旁边：' + JSON.stringify(pasted))
-  assert(pasted.summaryVisible, '收起后应露出人话摘要：' + JSON.stringify(pasted))
+  assert(!pasted.cellText.includes(pasted.value), '格子里不能露出那串 hash：' + JSON.stringify(pasted.cellText))
   assert(
-    pasted.summary.length > 0 && !pasted.summary.includes(pasted.value),
-    '摘要不能是那一串 hash：' + JSON.stringify(pasted.summary),
+    pasted.focusInCell && !pasted.focusIsInput,
+    '粘贴完成后焦点要留在格内（选文件键／控件本身），下一次 ⌘V 仍落回这一格：' + JSON.stringify(pasted),
   )
-  assert(pasted.summaryFocused, '粘贴完成后焦点应交给摘要，下一次 ⌘V 仍落回这一格：' + JSON.stringify(pasted))
   assert(pasted.undone.value === null, '撤销应把这一格的值退回空：' + JSON.stringify(pasted.undone))
   assert(
     pasted.undone.ref === '' && !pasted.undone.preview && pasted.undone.input === '',
     '撤销后持焦这一格也要跟着回退（不能停在刚贴的图上）：' + JSON.stringify(pasted.undone),
   )
-  assert(
-    pasted.undone.inputVisible && pasted.undone.summaryHidden,
-    '撤销回空后应回到地址输入框，摘要收回：' + JSON.stringify(pasted.undone),
-  )
+  assert(pasted.undone.inputVisible, '撤销回空后应回到地址输入框：' + JSON.stringify(pasted.undone))
 
   await ctx.close()
-  return `表格格持焦贴图：摘要「${pasted.summary}」顶替 hash、缩略图当场出现；撤销后同格回退到空地址框`
+  return `表格格持焦贴图：缩略图当场面世，地址框与 hash 都不露；撤销后同格回到空地址框`
 })
 
 await check('T313 asset 多值：值控件不把数组压成字符串，摘除一项仍是数组', async () => {

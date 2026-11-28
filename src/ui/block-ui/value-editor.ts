@@ -585,49 +585,66 @@ export function makeCellEditor(
     input.setAttribute('aria-label', t('ui.props.assetAddress'))
     input.value = many ? '' : (refs[0] ?? '')
 
+    const cellFace = surface === 'cell'
+    // 表格格的地址框默认收起；控件本身可被点击聚焦，⌘V 才有落点（没有可见文字）
+    if (cellFace) box.tabIndex = -1
     /**
-     * **单值默认只给人话摘要**，地址输入框退到「点摘要才出现」。
+     * **面板里的单值默认只给人话摘要**，地址输入框退到「点摘要才出现」。
      * 输入框仍在 DOM 里（隐藏）：写入、冒烟与键盘路径都还是同一份控件，
      * 只是默认不把 64 位 hash 当成这一格的脸。
-     *
-     * 表格格同样套摘要：控件在**读态也是挂着的**（不是只在进入编辑态才出现），
-     * 缩略图旁边再露一段截断的 hash 只是噪声；点摘要才展开地址，一次点击仍到编辑。
      *
      * 摘要对**空值**也建，只是藏起来：粘贴是异步入库，值回来时这一格还持着焦，
      * 要能当场从「地址输入框」翻成「摘要」，而不是等下一次重建。
      */
-    const summary = many
-      ? null
-      : (() => {
-          const btn = document.createElement('button')
-          btn.type = 'button'
-          btn.className = 'prop-asset-summary ui-ellipsis ui-ellipsis-grow'
-          btn.dataset.assetSummary = '1'
-          btn.dataset.tip = t('ui.props.assetEditAddress')
-          btn.textContent = refs[0] === undefined ? '' : assetRefSummary(refs[0])
-          btn.addEventListener('click', (e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            showEditor()
-          })
-          return btn
-        })()
+    const summary =
+      many || cellFace
+        ? null
+        : (() => {
+            const btn = document.createElement('button')
+            btn.type = 'button'
+            btn.className = 'prop-asset-summary ui-ellipsis ui-ellipsis-grow'
+            btn.dataset.assetSummary = '1'
+            btn.dataset.tip = t('ui.props.assetEditAddress')
+            btn.textContent = refs[0] === undefined ? '' : assetRefSummary(refs[0])
+            btn.addEventListener('click', (e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              showEditor()
+            })
+            return btn
+          })()
 
     /**
-     * 显示摘要（有值时）或地址输入框（没值时）。
-     *
-     * `focusSummary` 只给「粘贴回来」这一条：输入框刚被自己藏起来，焦点若掉到
-     * body，下一次 ⌘V 就落不到这一格；把焦点交给摘要按钮，滚轮/再次粘贴都还在格内。
-     * 手填地址失焦那条不走它——用户已经点去别处，不能把焦点抢回来。
+     * 表格格的地址行收起输入框后：焦点交给整个资产控件（它自己可聚焦），
+     * 掉到 body 的话第二次 ⌘V 就进不来；控件里没有任何可见文字。
      */
-    const showSummary = (focusSummary = false): void => {
-      if (!summary) return
-      const has = refs[0] !== undefined
-      summary.textContent = assetRefSummary(refs[0] ?? '')
-      summary.hidden = !has
+    const focusCellSurface = (): void => {
+      box.focus()
+    }
+
+    /**
+     * 地址行的脸：
+     *   · 面板：有值收成摘要，空值露输入框，点摘要展开地址；
+     *   · 表格格：**缩略图就是这一格的脸**——有值把地址框收起来，旁边不挂摘要或
+     *     hash；地址本身留在属性面板改（格子里点开只聚焦控件，不亮 id）。
+     *
+     * `focusAfterHide` 只给「粘贴回来」这一条：输入框刚被自己藏起来，焦点要留在格内。
+     */
+    const paintAddress = (focusAfterHide = false): void => {
+      if (summary) {
+        const has = refs[0] !== undefined
+        summary.textContent = assetRefSummary(refs[0] ?? '')
+        summary.hidden = !has
+        input.hidden = has
+        if (!has) input.value = ''
+        if (has && focusAfterHide) summary.focus()
+        return
+      }
+      if (!cellFace) return
+      const has = refs.length > 0
       input.hidden = has
-      if (!has) input.value = ''
-      if (has && focusSummary) summary.focus()
+      input.value = has && !many ? (refs[0] ?? '') : ''
+      if (has && focusAfterHide) focusCellSurface()
     }
     const showEditor = (): void => {
       if (!summary) return
@@ -712,10 +729,8 @@ export function makeCellEditor(
         'link',
         'sm',
       )
-      if (!many) {
-        input.value = refs[0] ?? ''
-        showSummary(focusSummary)
-      }
+      if (!many) input.value = refs[0] ?? ''
+      paintAddress(focusSummary)
     }
     ASSET_CELL_SYNCS.set(box, syncFromModel)
 
@@ -730,11 +745,7 @@ export function makeCellEditor(
       send(value)
     }
 
-    if (summary) {
-      summary.hidden = refs[0] === undefined
-      input.hidden = refs[0] !== undefined
-      address.appendChild(summary)
-    }
+    if (summary) address.appendChild(summary)
     input.addEventListener('change', () => {
       const next = input.value.trim()
       if (next === '') {
@@ -752,13 +763,13 @@ export function makeCellEditor(
         } else if (e.key === 'Escape') {
           e.preventDefault()
           input.value = refs[0] ?? ''
-          showSummary()
+          paintAddress()
         }
       })
     }
-    // 只点进来看一眼、没改：change 不派发，blur 把输入框收回摘要
+    // 只点进来看一眼、没改：change 不派发，blur 把输入框收回摘要（表格格收回顾）
     input.addEventListener('blur', () => {
-      if (summary && !input.hidden) showSummary()
+      if (!input.hidden) paintAddress()
     })
     address.appendChild(input)
 
@@ -807,6 +818,7 @@ export function makeCellEditor(
       address.appendChild(btn)
     }
     box.appendChild(address)
+    paintAddress()
     paintPreview()
     return box
   }
