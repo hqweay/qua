@@ -20564,7 +20564,47 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   // ④ 换看法不重查：条数一直是冻结出来的那一批
   assert((await countOf()) === rowsBefore, `切换布局不该重查：${rowsBefore} → ${await countOf()}`)
 
-  // ⑤ 导图只接子树：给一页（children 源）建导图，节点数＝它的子树块数
+  /**
+   * ⑤ **大纲 → 卡片要重新长出数据**（切回大纲必须拆掉那一台渲染器，不能只摘根）。
+   *
+   * 症状不是「多占内存」：`replaceChildren()` 摘下卡片根、实例还活着 ⇒ 再切回卡片时
+   * `if (!cards)` 为假、不重新挂根 ⇒ `render()` 画在已离树的 DOM 上——抬头「N 条结果」
+   * 是对的，卡片 0 张。洞在「大纲是从哪一种看法切过来的」：表格拆了，其余没拆。
+   */
+  const cardsId = await page.evaluate((id) => {
+    const walk = (l) => {
+      for (const b of l) {
+        if (b.id === id) return b
+        const r = walk(b.children ?? [])
+        if (r) return r
+      }
+      return null
+    }
+    const b = walk(window.__qua.__editor.store.blocks)
+    return (b?.props?._views ?? []).find((v) => v.kind === 'cards')?.id ?? ''
+  }, qid)
+  assert(cardsId !== '', '前置：卡片视图在 _views 里')
+  const setActive = async (viewId) => {
+    await page.evaluate(
+      ({ id, vid }) => window.__qua.invoke('core.view/set-active', { owner: { kind: 'block', blockId: id }, viewId: vid }),
+      { id: qid, vid: viewId },
+    )
+    await page.waitForTimeout(450)
+  }
+  await setActive(cardsId)
+  const cardsBefore = await page.evaluate(() => document.querySelectorAll('.vcard').length)
+  assert(cardsBefore === gallery.cards, `前置：切回卡片仍有 ${gallery.cards} 张：${cardsBefore}`)
+  await setActive('')
+  const outlineAgain = await page.evaluate(() => ({
+    rows: document.querySelectorAll('.queryview-editor .blk .tx').length,
+    cards: document.querySelectorAll('.vcard').length,
+  }))
+  assert(outlineAgain.rows > 0 && outlineAgain.cards === 0, `切回大纲：结果行回来、卡片让位：${JSON.stringify(outlineAgain)}`)
+  await setActive(cardsId)
+  const cardsAgain = await page.evaluate(() => document.querySelectorAll('.vcard').length)
+  assert(cardsAgain === gallery.cards, `大纲 → 卡片：数据要重新画出来（${gallery.cards}）：${cardsAgain}`)
+
+  // ⑥ 导图只接子树：给一页（children 源）建导图，节点数＝它的子树块数
   const pageInfo = await page.evaluate(() => {
     const p = window.__qua.pages().find((x) => x.title.includes('欢迎使用相'))
     window.__qua.invoke('core.page/open', { pageId: p.id })

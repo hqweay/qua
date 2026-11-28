@@ -2028,10 +2028,31 @@ export class ViewHost {
   /* ---------------------------------------------------------- 分支 */
 
   private showOutline(): void {
+    /**
+     * **切回大纲要把每一种身体都拆掉，不止表格**。
+     *
+     * 漏拆的症状不是「多占内存」而是**数据不渲染**：`replaceChildren()` 把渲染器的根
+     * 摘出文档，但实例还活着；再切回那一种看法时 `if (!this.cards)` 为假 ⇒ 不重新
+     * `appendChild`，`render()` 画在一棵已离树的 DOM 上 —— 抬头条数是对的、卡片 0 张。
+     * 洞在「大纲是从哪一种看法切过来的」：表格／结构表被拆了，卡片／页签／日历／导图
+     * （以及分组表）没拆，于是只有它们踩到。
+     *
+     * 判据与 `showBody` 的清理一致：切走就 dispose，不藏一台还在订阅 store 的渲染器。
+     */
     this.table?.dispose()
     this.table = null
     this.listTable?.dispose()
     this.listTable = null
+    this.grouped?.dispose()
+    this.grouped = null
+    this.cards?.dispose()
+    this.cards = null
+    this.tabs?.dispose()
+    this.tabs = null
+    this.calendar?.dispose()
+    this.calendar = null
+    this.mindmap?.dispose()
+    this.mindmap = null
     this.els.table.hidden = true
     this.els.table.replaceChildren()
     this.els.editor.hidden = false
