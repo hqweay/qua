@@ -36694,8 +36694,33 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   const noCover = await page.evaluate(() => document.querySelectorAll('.vcard-gallery > .vcard-cover').length)
   assert(noCover === 0, `不要封面＝纯文字卡（不留空位）：${noCover}`)
 
-  // 点卡＝打开那一块，不起新的就地编辑器
-  const card = page.locator(`.vcard-gallery[data-block-id="${imgId}"]`)
+  /**
+   * A：点属性 ⇒ 属性抽屉聚焦那一栏，不离开画廊（不打开块、不挂编辑器）。
+   * 值本身是引用/外链时另有落点（这里用 text 栏验证抽屉路径）。
+   */
+  await page.locator(`.vcard-gallery[data-block-id="${imgId}"] .vcard-prop[data-prop-id="${pid}"]`).click()
+  await page.waitForSelector('.props-drawer', { timeout: 4000 })
+  await page.waitForTimeout(200)
+  const drawer = await page.evaluate((propId) => {
+    const active = document.activeElement
+    const row = active instanceof Element ? active.closest('.prop-row') : null
+    return {
+      target: document.querySelector('.props-drawer')?.dataset.targetBlockId ?? '',
+      row: Boolean(document.querySelector(`.props-drawer .prop-row[data-prop-id="${propId}"]`)),
+      focus: row?.getAttribute('data-prop-id') ?? '',
+      cards: Boolean(document.querySelector('.vcards')),
+      editor: document.querySelectorAll('.vcard-gallery .inline-editor').length,
+    }
+  }, pid)
+  assert(drawer.target === imgId, `抽屉要钉在这一块上：${JSON.stringify(drawer)}`)
+  assert(drawer.row && drawer.focus === pid, `点属性要聚焦那一栏：${JSON.stringify(drawer)}`)
+  assert(drawer.cards && drawer.editor === 0, `开抽屉不离开画廊、不挂编辑器：${JSON.stringify(drawer)}`)
+  // 收尾：同一入口再调用一次等于收起（不带栏），把屏还给画廊再验点卡
+  await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), imgId)
+  await page.waitForTimeout(300)
+
+  // 点卡＝打开那一块，不起新的就地编辑器（点标题；点属性另有抽屉落点）
+  const card = page.locator(`.vcard-gallery[data-block-id="${imgId}"] .vcard-title`)
   await card.click()
   await page.waitForTimeout(400)
   const opened = await page.evaluate(() => ({

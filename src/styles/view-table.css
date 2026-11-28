@@ -1000,16 +1000,38 @@ button.queryview-chip:hover {
 }
 .vcard-gallery .vcard-prop {
   display: flex;
+  width: 100%;
+  margin: 0;
+  padding: var(--ui-gap-1);
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: none;
   gap: var(--ui-gap-2);
   min-width: 0;
   color: var(--ui-text-secondary);
+  font-family: inherit;
   font-size: var(--ui-fs-xs);
   line-height: var(--ui-lh-tight);
+  text-align: left;
+  cursor: pointer;
+}
+.vcard-gallery .vcard-prop:hover {
+  background: var(--ui-surface-sunken);
 }
 .vcard-gallery .vcard-prop-name {
   flex: 0 0 auto;
   max-width: 45%;
   color: var(--ui-text-tertiary);
+}
+.vcard-gallery .vcard-prop:focus-visible {
+  outline: 1px solid var(--ui-accent);
+  outline-offset: -1px;
+}
+.vcard-gallery .vcard-prop-link {
+  cursor: pointer;
+}
+.vcard-gallery .vcard-prop-link:hover {
+  color: var(--ui-accent);
 }
 .vcard-gallery .vcard-prop-value {
   flex: 1;
