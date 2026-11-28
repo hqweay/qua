@@ -21,6 +21,22 @@ body {
 ::selection {
   background: var(--ui-accent-soft);
 }
+/*
+  控件文字不是内容：双击按钮／开关不该出现划选高亮。
+  Chromium 对原生 `<button>` 本来就不给选，但 `<label>` 会给——复选框开关挂在
+  label 上（方块 ＋ 一句文字），双击就读作「点了两下，再留一条蓝字」。
+  一次钉在这里，不逐个组件补：下一个新开关不会再记得补第二遍。
+*/
+button,
+label {
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* 保底：`user-select` 会继承进表单控件，有的引擎连控件自己的文字也一起锁死 */
+label :is(input, select, textarea) {
+  -webkit-user-select: text;
+  user-select: text;
+}
 /* 换肤的交叉溶解走 View Transitions：旧帧淡出、新帧淡入，整屏不闪。
    时长取状态切换档（--ui-dur-2）；不支持该 API 的环境根本不会产生这两帧，
    JS 侧降级成直接写属性，这里无需兜底。 */
