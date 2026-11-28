@@ -105,20 +105,27 @@ export class ViewCalendar {
     }
 
     this.root.appendChild(this.head(mode))
+    const showUndated = undated.length > 0 && cfg.showUndated !== false
+    // 一段空白网格加上「下面还有很多条」是最难读懂的局面：先把无日期的记录摆到眼前
+    if (byDay.size === 0 && showUndated) {
+      this.root.appendChild(viewNote(t('ui.calendar.noDated')))
+      this.root.appendChild(this.undatedBox(undated, below))
+    }
     if (mode === 'month') this.renderMonth(days, byDay, below)
     else if (mode === 'year') this.renderYear(days, byDay)
     else this.renderLanes(days, mode, byDay)
+    if (showUndated && byDay.size > 0) this.root.appendChild(this.undatedBox(undated, below))
+  }
 
-    if (undated.length > 0 && cfg.showUndated !== false) {
-      const box = document.createElement('div')
-      box.className = 'vc-undated'
-      const label = document.createElement('div')
-      label.className = 'vc-undated-title'
-      label.textContent = t('ui.calendar.undated')
-      box.appendChild(label)
-      for (const r of undated) box.appendChild(this.itemChip(r, below))
-      this.root.appendChild(box)
-    }
+  private undatedBox(undated: readonly ViewRecord[], below: ReadonlyMap<string, BelowFields>): HTMLElement {
+    const box = document.createElement('div')
+    box.className = 'vc-undated'
+    const label = document.createElement('div')
+    label.className = 'vc-undated-title'
+    label.textContent = t('ui.calendar.undated')
+    box.appendChild(label)
+    for (const r of undated) box.appendChild(this.itemChip(r, below))
+    return box
   }
 
   private head(mode: CalendarMode): HTMLElement {

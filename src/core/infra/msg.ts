@@ -1076,6 +1076,7 @@ export const MSG = {
   'ui.calendar.endNone': '无（只画点）',
   'ui.calendar.invalidEnd': '结束不晚于开始，按点显示',
   'ui.calendar.weekDay': '{n} 日',
+  'ui.calendar.noDated': '这一段没有可落点的记录；没有日期的列在下面',
   'ui.calendar.undated': '没有日期的',
   'ui.calendar.more': '还有 {n} 条',
   'ui.calendar.prev': '上个月',

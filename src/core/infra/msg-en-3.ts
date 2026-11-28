@@ -62,6 +62,7 @@ export const EN3 = {
   'ui.calendar.endNone': 'None (points only)',
   'ui.calendar.invalidEnd': 'End is not after start; shown as a point',
   'ui.calendar.weekDay': 'Day {n}',
+  'ui.calendar.noDated': 'Nothing with a usable date in this range; undated records are listed below',
   'ui.calendar.undated': 'No date',
   'ui.calendar.more': '{n} more',
   'ui.calendar.prev': 'Previous month',
