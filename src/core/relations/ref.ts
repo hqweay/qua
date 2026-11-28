@@ -25,8 +25,9 @@ import { canonicalLang } from '../infra/code-lang.ts'
 import { aliasLeaf, primaryAliasOf } from '../identity/alias.ts'
 import { colorOfByFind, faceOfByFind } from '../identity/faces.ts'
 import { isJournal, journalDate, journalDateLabel } from '../identity/journal.ts'
-import { blockTypeOf, CALLOUT_PROP, hasList, LANG_PROP, prop, type Block } from '../model/model.ts'
-import { CODE_TYPE, isQuoteContainer } from '../model/types.ts'
+import { blockTypeOf, CALLOUT_PROP, codeTextOf, hasList, isAutomationBlock, isQueryBlock, LANG_PROP, prop, type Block } from '../model/model.ts'
+import { ASSET_TYPE, CODE_TYPE, isQuoteContainer } from '../model/types.ts'
+import { isEmbedBlock, resolveEmbed } from '../views/embed.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
 import { tagIdsOf } from '../identity/tags.ts'
 import type { Content } from '../model/runs.ts'
@@ -161,25 +162,79 @@ export function blockSummary(b: Block, find?: FindBlock, budget = 2): string {
   return summaryText(b.content, find, budget)
 }
 
+/** 代码块的脸：文档里的首个非空行（作者写下的稳定把手）。空 ⇒ `''` */
+function firstCodeLine(b: Block): string {
+  for (const line of codeTextOf(b).split(/\r?\n/)) {
+    const text = line.trim()
+    if (text !== '') return text
+  }
+  return ''
+}
+
 /**
- * 呈现层「这一块叫什么」：`blockSummary` ＋ **无标题兜底**——全应用唯一的兜底定义点。
+ * **空行的默认展示**（只喂可编辑行的 `data-ph`；非可编辑面的同一张脸走 `blockLabel`）。
+ *
+ * 两问两答，不能合成一句：
+ *   · 身体可见 ⇒ 这一格能写什么：字段提示（标题／说明／名字）；
+ *   · 身体不可见（收起）⇒ 这一块是谁：身体里稳定的作者文本（代码首行），
+ *     没有就退回类型级「未命名 X」——有身体的块永远不落「无标题」。
+ *
+ * 图片/查询不拿文件名或条件摘要回填：文件名在插入时已经写进行里（清空是用户的动作），
+ * 条件摘要是行为、会随编辑漂移，而且身体里已经有一份。代码首行是唯一例外——
+ * 它是作者写的、稳定的、能自我识别的文本。
+ */
+export function linePlaceholderOf(b: Block, bodyHidden: boolean): string | null {
+  if (blockTypeOf(b) === CODE_TYPE) {
+    if (!bodyHidden) return t('ui.block.captionAdd')
+    if (canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid') return t('ui.code.diagram.name')
+    const line = firstCodeLine(b)
+    return line !== '' ? line : t('ui.code.untitled')
+  }
+  if (blockTypeOf(b) === ASSET_TYPE) {
+    return bodyHidden ? t('ui.asset.unnamed') : t('ui.block.captionAddImage')
+  }
+  if (isAutomationBlock(b)) {
+    return bodyHidden ? t('ui.automation.untitled') : t('ui.block.nameAdd')
+  }
+  if (isQueryBlock(b)) {
+    return bodyHidden ? t('ui.query.untitled') : t('ui.block.nameAdd')
+  }
+  return null
+}
+
+/**
+ * 呈现层「这一块叫什么」：`blockSummary` ＋ **身体块的脸**——全应用唯一的兜底定义点。
  *
  * 与 `blockSummary` 的分工：那个说「读起来是什么，空就是空」（回收站拿空串去画
  * 「（空块）」占位），这里说「界面上必须有个名字」。面包屑、行上下文格、卡片头、
  * 引用 chip、搜索行兜底都是同一个问题，只在这里回答一次；调用面不再各自发明兜底
  * （裸 id 尤其不许露——用户没有可以从 4 位 hex 里认出哪块是哪块的能力）。
+ *
+ * 有身体的块（代码/图片/查询/自动化）空标题时给各自的脸，不落「无标题」——
+ * 「无标题」只表示**真的没有任何可读的东西**（走这一格的普通块才配得上）。
  */
 export function blockLabel(b: Block, find?: FindBlock, budget = 2): string {
   const summary = blockSummary(b, find, budget)
   if (summary !== '') return summary
+  // 露面块没有自己的标题行：它的名字就是源的脸（与身体里那一行读同一个答案）。
+  // 预算防互引；耗尽/断链才退回「无标题」。
+  if (isEmbedBlock(b)) {
+    const res = resolveEmbed(b, find ?? (() => undefined))
+    return res.status === 'ok' && budget > 0
+      ? blockLabel(res.target, find, budget - 1)
+      : t('ui.embed.untitled')
+  }
   // 引述容器正文为空（行在子块里）：它的名字就是类型名（信息/警告…或用户自定义），
   // 不是「无标题」——面包屑、引用 chip 读同一份答案（类型表由同一个查找器给）。
   if (isQuoteContainer(b)) return calloutLabel(prop<string>(b, CALLOUT_PROP), calloutTypesOf(find))
-  // 图表块没写标题：它的名字就是图表本身的叫法，不是「无标题」——
-  // 卡片、搜索、引用 chip 靠这个名字认出这一块（空串会让「这块存在」消失）。
-  if (blockTypeOf(b) === CODE_TYPE && canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid') {
-    return t('ui.code.diagram.name')
+  if (blockTypeOf(b) === CODE_TYPE) {
+    if (canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid') return t('ui.code.diagram.name')
+    const line = firstCodeLine(b)
+    return line !== '' ? line : t('ui.code.untitled')
   }
+  if (blockTypeOf(b) === ASSET_TYPE) return t('ui.asset.unnamed')
+  if (isQueryBlock(b)) return t('ui.query.untitled')
+  if (isAutomationBlock(b)) return t('ui.automation.untitled')
   return t('ui.page.untitled')
 }
 

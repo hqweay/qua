@@ -75,6 +75,7 @@ export const EN4 = {
   'ui.block.caption': 'Title',
   'ui.block.captionAdd': 'Add a title',
   'ui.block.captionAddImage': 'Add a caption',
+  'ui.block.nameAdd': 'Add a name',
   'ui.asset.blockMissing': 'Image missing (no bytes for this asset)',
   'ui.asset.blockUnavailable': 'Asset store unavailable — the image cannot be shown',
   'ui.asset.blockNoHash': 'This block points at no asset',

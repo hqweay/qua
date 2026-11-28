@@ -61,7 +61,7 @@ import {
 import { MARK_KINDS, isEmptyContent, plainText, refRunsOf, type Marks } from '../../core/model/runs.ts'
 import type { AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
-import { blockLabel, danglingView, resolveRefs } from '../../core/relations/ref.ts'
+import { blockLabel, danglingView, linePlaceholderOf, resolveRefs } from '../../core/relations/ref.ts'
 import { createIcon, renderIcon } from '../icons.ts'
 import { buildMarker } from './marker.ts'
 import { EDIT_ISLAND_ATTR } from './edit-island.ts'
@@ -1504,8 +1504,10 @@ export function makeBlockEl(
      * 标题就是普通正文槽，编辑、选区、`⌘X/⌘C`、富文本全走同一条管线。
      */
     el.dataset.code = '1'
-    const firstLine = codeTextOf(b).split('\n')[0]?.trim() ?? ''
-    if (isEmptyContent(b.content)) tx.dataset.ph = firstLine || t('ui.block.captionAdd')
+    if (isEmptyContent(b.content)) {
+      const ph = linePlaceholderOf(b, bodyHidden)
+      if (ph !== null) tx.dataset.ph = ph
+    }
     fill(tx)
     const body = makeBodyHost('code', b.id)
     /**
@@ -1532,7 +1534,10 @@ export function makeBlockEl(
      *    一张长截图不该为一行说明留一棵已解码的图。
      */
     el.dataset.asset = '1'
-    if (isEmptyContent(b.content)) tx.dataset.ph = t('ui.block.captionAddImage')
+    if (isEmptyContent(b.content)) {
+      const ph = linePlaceholderOf(b, bodyHidden)
+      if (ph !== null) tx.dataset.ph = ph
+    }
     fill(tx)
     const body = makeBodyHost('asset', b.id)
     if (bodyHidden) body.dataset.folded = '1'
@@ -1555,6 +1560,11 @@ export function makeBlockEl(
       calloutLabel = chip.label
     }
   } else {
+    // 查询/自动化块的行是名字：与代码/图片同一条「身体可见＝字段提示，收起＝这一块的脸」
+    if (isEmptyContent(b.content)) {
+      const ph = linePlaceholderOf(b, bodyHidden)
+      if (ph !== null) tx.dataset.ph = ph
+    }
     fill(tx)
   }
   /*
@@ -1598,7 +1608,7 @@ export function makeBlockEl(
         tx.dataset.phReadonly = '1'
       }
     }
-  } else if (isEmptyContent(b.content) && (opts.placeholder || opts.single)) {
+  } else if (isEmptyContent(b.content) && tx.dataset.ph === undefined && (opts.placeholder || opts.single)) {
     // 空块的幽灵占位：CSS 生成内容，**不进 DOM 文本**。
     // 普通空块不再给文案——空行本身已读作「可以写」，占位字反而要处理打字后的隐藏；
     // 占位只留给单块屏（空页第一句）与调用方显式给的（抬头等名字格子）。

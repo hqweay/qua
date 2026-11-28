@@ -286,6 +286,7 @@ export const EN3 = {
   'menu.label.insertAbove': 'Insert block above',
   'menu.label.language': 'Language...',
   'ui.code.lang.plain': 'Plain text',
+  'ui.code.untitled': 'Untitled code',
   'ui.code.langTip': 'Code language: {label} (click to change)',
   'ui.code.clickToEdit': 'Click to edit',
   'ui.code.diagram.name': 'Mermaid diagram',

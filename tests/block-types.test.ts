@@ -17,6 +17,7 @@ import {
   assetWidthOf,
   blockLabel,
   codeTextOf,
+  linePlaceholderOf,
   QUOTE_TYPE,
   TYPE_DECLS,
   canConvertBlockType,
@@ -131,4 +132,25 @@ test('图片块：宽度是占文本列的比例（缺键＝铺满），对齐�
   assert.equal(setBlockType(back, 'outline'), true)
   assert.equal(prop(back, ASSET_W_PROP), undefined, '换走骨架：宽度没有读者了')
   assert.equal(prop(back, ASSET_ALIGN_PROP), undefined, '换走骨架：对齐同理')
+})
+test('空行的默认展示：身体可见＝字段提示，身体不可见＝这一块的脸', () => {
+  const code = mkBlock('', { props: { _type: CODE_TYPE, [CODE_TEXT_PROP]: '\n  const x = 1\n' } })
+  assert.equal(linePlaceholderOf(code, false), '添加标题')
+  assert.equal(linePlaceholderOf(code, true), 'const x = 1')
+  const emptyCode = mkBlock('', { props: { _type: CODE_TYPE } })
+  assert.equal(linePlaceholderOf(emptyCode, true), '未命名代码')
+
+  const image = mkBlock('', { props: { _type: ASSET_TYPE, [ASSET_PROP]: 'a'.repeat(64) } })
+  assert.equal(linePlaceholderOf(image, false), '添加说明')
+  assert.equal(linePlaceholderOf(image, true), '未命名图片')
+
+  const query = mkBlock('', { props: { _query: { where: { any: [] } } } })
+  assert.equal(linePlaceholderOf(query, false), '添加名称')
+  assert.equal(linePlaceholderOf(query, true), '未命名查询')
+  const auto = mkBlock('', { props: { _automation: { triggers: [{ kind: 'manual' }] } } })
+  assert.equal(linePlaceholderOf(auto, false), '添加名称')
+  assert.equal(linePlaceholderOf(auto, true), '未命名自动化')
+
+  // 普通块/页的行是描述：空就是空，不抢一个「添加标题」
+  assert.equal(linePlaceholderOf(mkBlock(''), false), null)
 })

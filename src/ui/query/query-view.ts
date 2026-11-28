@@ -53,6 +53,7 @@ import {
   mergeContextPlans,
   viewsBroken,
   viewNameOf,
+  linePlaceholderOf,
   droppedFrom,
   freezeResult,
   frozenStale,
@@ -674,6 +675,7 @@ export class ViewHost {
      * —— 那三条判据都在 `mountTitleEditor` 里。
      */
     if (deps.surface === 'embed' && deps.titleInto) {
+      const owner = this.ownerBlock()
       this.title = mountTitleEditor({
         into: deps.titleInto,
         store: deps.store,
@@ -683,7 +685,12 @@ export class ViewHost {
         onChange: () => deps.onChange(),
         // 抬头画的是**源块**（拥有者）：露面块自己没有名字
         block: () => this.ownerBlock(),
-        placeholder: t('ui.query.untitled'),
+        /**
+         * 占位跟随**源块那一行**，不写死「未命名查询」：源是查询 ⇒ 添加名称，
+         * 是代码 ⇒ 添加标题…；源是页/普通块（children 源）⇒ 那一行是描述，没有占位。
+         * 抬头这一行始终是可见的名字行，所以按「身体可见」那一档取字段提示。
+         */
+        placeholder: owner ? (linePlaceholderOf(owner, false) ?? '') : '',
         ...(this.embedHostId ? { embedHostId: this.embedHostId } : {}),
       })
     }

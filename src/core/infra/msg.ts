@@ -1286,6 +1286,8 @@ export const MSG = {
   'menu.label.insertAbove': '在上方新建块',
   'menu.label.language': '语言…',
   'ui.code.lang.plain': '纯文本',
+  // 空标题的代码块在非可编辑面（卡片/搜索/引用）读什么：首选首行代码，空文档才用这句
+  'ui.code.untitled': '未命名代码',
   // 徽章的悬停提示：说的是「它是什么 ＋ 点它干什么」——只报语言名等于没说它可点
   'ui.code.langTip': '代码语言：{label}（点击切换）',
   // 代码身体默认是读态：空身体的占位就是一句可点的话（点击进写态）
@@ -1603,6 +1605,8 @@ export const MSG = {
   'ui.block.captionAdd': '添加标题',
   /** 图片块的行是「说明」不是「标题」：它说的是这张图，不是这一块叫什么 */
   'ui.block.captionAddImage': '添加说明',
+  /** 查询/自动化块的行是名字：空行提示按字段叫法走，不借用「标题」 */
+  'ui.block.nameAdd': '添加名称',
   /** 图片块身体的三态占位（与行内原子同一套口径：missing 与 unavailable 给的动作不同） */
   'ui.asset.blockMissing': '图片缺失（资产库里没有这份字节）',
   'ui.asset.blockUnavailable': '资产库打不开，图片暂时看不了',

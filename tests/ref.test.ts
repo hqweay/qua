@@ -138,14 +138,30 @@ test('blockLabel：主名叶子 > 正文；`_display` 不影响引用；journal 
   assert.notEqual(blockLabel(day), '无标题')
 })
 
-test('blockLabel：没写标题的图表块兜底「Mermaid 图表」，普通代码块仍退回「无标题」', () => {
+test('blockLabel：空标题的代码块读首行，空文档才退「未命名代码」；图表块读图表名', () => {
   const diagram = b('d1', '', { props: { _type: 'core/code', _lang: 'mermaid', _code: 'flowchart LR\n  A --> B' } })
   assert.equal(blockLabel(diagram), 'Mermaid 图表')
-  const plainCode = b('c1', '', { props: { _type: 'core/code', _lang: 'ts', _code: 'const x = 1' } })
-  assert.equal(blockLabel(plainCode), '无标题')
+  const plainCode = b('c1', '', { props: { _type: 'core/code', _lang: 'ts', _code: '\n  const x = 1\nconst y = 2' } })
+  assert.equal(blockLabel(plainCode), 'const x = 1')
+  const emptyCode = b('c2', '', { props: { _type: 'core/code', _lang: 'ts', _code: '  \n\t' } })
+  assert.equal(blockLabel(emptyCode), '未命名代码')
   // 写了标题的图表块：标题优先，兜底只在空标题时出面
   const titled = b('d2', '登录流程', { props: { _type: 'core/code', _lang: 'mermaid' } })
   assert.equal(blockLabel(titled), '登录流程')
+})
+
+test('blockLabel：图片/查询/自动化/露面空标题给各自的脸，不落「无标题」', () => {
+  const image = b('i1', '', { props: { _type: 'core/asset', _asset: 'a'.repeat(64) } })
+  assert.equal(blockLabel(image), '未命名图片')
+  const query = b('q1', '', { props: { _query: { where: { any: [] } } } })
+  assert.equal(blockLabel(query), '未命名查询')
+  const auto = b('a1', '', { props: { _automation: { triggers: [{ kind: 'manual' }] } } })
+  assert.equal(blockLabel(auto), '未命名自动化')
+  // 露面块没有自己的标题行：名字跟随源块（不是宿主自己兜「无标题」）
+  const host = b('e1', '', { props: { _type: 'core/view-embed', _embed: { block: 'q1', view: '' } } })
+  assert.equal(blockLabel(host, finder([host, query])), '未命名查询')
+  const gone = b('e2', '', { props: { _type: 'core/view-embed', _embed: { block: 'missing', view: '' } } })
+  assert.equal(blockLabel(gone, finder([gone])), '无标题')
 })
 
 test('resolveRefs：按 atomId 返回（不是按位置，顺序变了也不会张冠李戴）', () => {
