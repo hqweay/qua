@@ -231,6 +231,8 @@ export class BlockSelection {
         if (!this.caretOnEdge(s.aBlock, dir)) return false
         // ↓ 走到代码行的标题边缘：进身体的**写态**（读态不是落光标的地方——
         // 键盘不能「读」，导航进身体就是要编辑）。不是代码行／身体没挂 ⇒ 落回下一行。
+        // ⚠️ 这条必须显式：身体从常驻改成按需后，浏览器不会再靠原生光标导航
+        // 把选区溜进岛里（可编辑身体才在同一个编辑宿主里），不写就是「↓ 没反应」。
         if (dir > 0 && enterCodeBody(s.aBlock, this.ed)) return true
       }
     }
