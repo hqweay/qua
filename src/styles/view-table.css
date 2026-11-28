@@ -1240,7 +1240,7 @@ button.queryview-chip:hover {
 .vc-dot[data-stack='5'] { transform: translateY(-8px); }
 .vc-dot[data-stack='6'] { transform: translateY(16px); }
 .vc-dot[data-stack='7'] { transform: translateY(-12px); }
-.vc-bar { position: absolute; left: 2px; width: calc(100% - 4px); border: 0; border-radius: var(--ui-radius-sm); background: var(--ui-accent-soft); cursor: pointer; }
+.vc-bar { position: absolute; top: 0; left: calc(var(--vc-lane, 0) * 100% / var(--vc-lanes, 1) + 1px); width: calc(100% / var(--vc-lanes, 1) - 2px); border: 0; border-radius: var(--ui-radius-sm); background: var(--ui-accent-soft); cursor: pointer; }
 .vc-lane-more { position: absolute; right: 2px; bottom: 2px; }
 
 /* ---------------------------------------------------------------- 思维导图

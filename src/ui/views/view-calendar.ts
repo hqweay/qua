@@ -310,15 +310,10 @@ export class ViewCalendar {
         if (group) group.push(item)
         else groups.set(minute, [item])
       }
-      for (const item of spans.slice(0, CAP)) col.appendChild(this.timeMark(day, item))
+      const lanes = spanLanes(day, spans)
+      for (const item of spans) col.appendChild(this.timeMark(day, item, 0, lanes.get(item)))
       for (const group of groups.values()) {
         group.forEach((item, i) => col.appendChild(this.timeMark(day, item, i)))
-      }
-      if (spans.length > CAP) {
-        const more = document.createElement('span')
-        more.className = 'vc-more vc-lane-more'
-        more.textContent = t('ui.calendar.more', { n: String(spans.length - CAP) })
-        col.appendChild(more)
       }
       cols.appendChild(col)
     }
@@ -329,7 +324,7 @@ export class ViewCalendar {
   }
 
   /** 一条时刻记录在某一日车道上的点或条（跨日的段按天裁切） */
-  private timeMark(day: string, item: DayItem, stack = 0): HTMLElement {
+  private timeMark(day: string, item: DayItem, stack = 0, lane?: { lane: number; lanes: number }): HTMLElement {
     const from = Math.max(item.span.start.at, dayStartMs(day))
     const to = Math.min(item.span.end?.at ?? item.span.start.at + 60_000, dayStartMs(shiftISO(day, 1)))
     const top = (minuteOfDay(from) / 1440) * 100
@@ -338,6 +333,10 @@ export class ViewCalendar {
     el.type = 'button'
     el.className = item.span.end ? 'vc-bar' : 'vc-dot'
     if (!item.span.end) el.dataset.stack = String(stack % 8)
+    if (item.span.end && lane) {
+      el.style.setProperty('--vc-lane', String(lane.lane))
+      el.style.setProperty('--vc-lanes', String(lane.lanes))
+    }
     el.style.top = `${top}%`
     if (item.span.end) el.style.height = `${Math.max(height, 0.5)}%`
     el.dataset.tip = this.tipOf(item)
@@ -345,6 +344,7 @@ export class ViewCalendar {
     el.addEventListener('click', (e) => this.deps.openBlock(item.record.block.id, openActionOf(e)))
     return el
   }
+
 
   private tipOf(item: DayItem): string {
     const title = blockLabel(item.record.block, (id) => this.deps.store.find(id))
@@ -398,6 +398,46 @@ export class ViewCalendar {
     chip.addEventListener('click', (e) => this.deps.openBlock(r.block.id, openActionOf(e)))
     return chip
   }
+}
+interface SpanLane {
+  lane: number
+  lanes: number
+}
+
+/** 同一列的段按重叠簇分轨：相交的并排变窄，不相交的仍占满整列 */
+function spanLanes(day: string, spans: readonly DayItem[]): Map<DayItem, SpanLane> {
+  const from = dayStartMs(day)
+  const to = dayStartMs(shiftISO(day, 1))
+  const entries = spans
+    .map((item) => ({ item, from: Math.max(item.span.start.at, from), to: Math.min(item.span.end!.at, to) }))
+    .filter((x) => x.from < x.to)
+    .sort((a, b) => a.from - b.from || a.to - b.to)
+  const out = new Map<DayItem, SpanLane>()
+  let cluster: typeof entries = []
+  let clusterEnd = -Infinity
+  const flush = (): void => {
+    if (cluster.length === 0) return
+    const ends: number[] = []
+    const assigned: { item: DayItem; lane: number }[] = []
+    for (const entry of cluster) {
+      let lane = ends.findIndex((end) => end <= entry.from)
+      if (lane < 0) {
+        lane = ends.length
+        ends.push(entry.to)
+      } else ends[lane] = entry.to
+      assigned.push({ item: entry.item, lane })
+    }
+    for (const a of assigned) out.set(a.item, { lane: a.lane, lanes: ends.length })
+    cluster = []
+    clusterEnd = -Infinity
+  }
+  for (const entry of entries) {
+    if (cluster.length > 0 && entry.from >= clusterEnd) flush()
+    cluster.push(entry)
+    clusterEnd = Math.max(clusterEnd, entry.to)
+  }
+  flush()
+  return out
 }
 
 /** 这一条落在哪一天（`YYYY-MM-DD`）；没有／不是日期形状 ⇒ 空串 */
