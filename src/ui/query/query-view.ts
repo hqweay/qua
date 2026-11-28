@@ -116,6 +116,7 @@ import { renderIcon } from '../../view/icons.ts'
 import { SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { EditableBlock } from '../block-ui/editable-block.ts'
 import { mountTitleEditor, type TitleEditor } from '../block-ui/title-editor.ts'
+import type { AssetSourceRequest } from '../block-ui/properties.ts'
 import { queryChips } from './query-builder.ts'
 import { QueryTree, treeSummary } from './query-tree.ts'
 import { scrollParentOf } from '../scroll.ts'
@@ -337,6 +338,8 @@ export interface ViewHostDeps {
   pickAsset?: (onPick: (hash: string) => void) => void
   /** `asset` 值直接粘贴图片（与属性卡共用；省略 ⇒ 表格里的 asset 格不接粘贴） */
   ingestAssetFiles?: (files: File[], onPick: (hashes: string[]) => void) => void
+  /** `asset` 值的来源弹窗（上传/链接；省略 ⇒ 退回直接选文件） */
+  openAssetSource?: (o: AssetSourceRequest) => void
   refLabel: (targetId: string) => string
   /** 把外态地址交给系统浏览器（卡上的块下属性行里，链接与外态资产要能开） */
   openUrl: (url: string) => void
@@ -2451,6 +2454,7 @@ export class ViewHost {
       ...(this.deps.pickRef ? { pickRef: this.deps.pickRef } : {}),
       ...(this.deps.pickAsset ? { pickAsset: this.deps.pickAsset } : {}),
       ...(this.deps.ingestAssetFiles ? { ingestAssetFiles: this.deps.ingestAssetFiles } : {}),
+      ...(this.deps.openAssetSource ? { openAssetSource: this.deps.openAssetSource } : {}),
       ...(this.deps.toast ? { toast: this.deps.toast } : {}),
       refLabel: this.deps.refLabel,
       ...(this.deps.tagName ? { tagName: this.deps.tagName } : {}),

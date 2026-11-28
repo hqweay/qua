@@ -49,7 +49,7 @@ import type { FieldRowDeps } from './properties.ts'
 export type CellEditorDeps = Partial<
   Pick<
     FieldRowDeps,
-    'pickRef' | 'pickChoice' | 'pickAsset' | 'ingestAssetFiles' | 'toast' | 'refLabel' | 'tagName' | 'openRef' | 'activateAsset' | 'refIcon'
+    'pickRef' | 'pickChoice' | 'pickAsset' | 'ingestAssetFiles' | 'openAssetSource' | 'toast' | 'refLabel' | 'tagName' | 'openRef' | 'activateAsset' | 'refIcon'
   >
 > & {
   /** ref 值 inline 岛的装配（缺省 ⇒ 该面永远画 chip）；见 `RefIslandDeps` */
@@ -589,6 +589,27 @@ export function makeCellEditor(
     // 表格格的地址框默认收起；控件本身可被点击聚焦，⌘V 才有落点（没有可见文字）
     if (cellFace) box.tabIndex = -1
     /**
+     * 表格格的**来源面**：有 `openAssetSource` 才启用「空态投放区 ＋ 右侧来源键」；
+     * 没有装配的面退回旧行为（输入框／直接选文件），不让功能靠可选依赖才活。
+     */
+    const menuFace = cellFace && deps?.openAssetSource !== undefined
+    const emptyPrompt = menuFace
+      ? (() => {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = 'prop-asset-empty'
+          btn.dataset.assetEmpty = '1'
+          btn.dataset.tip = t('ui.props.assetEmptyHint')
+          renderIcon(btn, 'lucide:image-plus', 'image-plus', 'sm')
+          const label = document.createElement('span')
+          label.textContent = t('ui.props.assetEmpty')
+          btn.appendChild(label)
+          return btn
+        })()
+      : null
+    /** 右侧来源键：菜单面打开来源弹窗；面板／旧装配仍是直接选文件 */
+    let sourceBtn: HTMLButtonElement | null = null
+    /**
      * **面板里的单值默认只给人话摘要**，地址输入框退到「点摘要才出现」。
      * 输入框仍在 DOM 里（隐藏）：写入、冒烟与键盘路径都还是同一份控件，
      * 只是默认不把 64 位 hash 当成这一格的脸。
@@ -642,8 +663,14 @@ export function makeCellEditor(
       }
       if (!cellFace) return
       const has = refs.length > 0
-      input.hidden = has
-      input.value = has && !many ? (refs[0] ?? '') : ''
+      if (menuFace) {
+        input.hidden = true
+        if (emptyPrompt) emptyPrompt.hidden = has
+        if (sourceBtn) sourceBtn.hidden = !has
+      } else {
+        input.hidden = has
+        input.value = has && !many ? (refs[0] ?? '') : ''
+      }
       if (has && focusAfterHide) focusCellSurface()
     }
     const showEditor = (): void => {
@@ -745,7 +772,47 @@ export function makeCellEditor(
       send(value)
     }
 
+    /** 来源弹窗：上传/链接只报一个引用，替换还是追加由这一格裁量 */
+    const openSource = (trigger: HTMLElement): void => {
+      const open = deps?.openAssetSource
+      if (!open) return
+      open({
+        anchor: trigger.getBoundingClientRect(),
+        trigger,
+        many,
+        hasValue: refs.length > 0,
+        ...(deps.pickAsset ? { pick: deps.pickAsset } : {}),
+        onAdd: (ref) => {
+          if (many && refs.includes(ref)) return
+          apply(many ? [...refs, ref] : ref, { focusSummary: true })
+        },
+      })
+    }
+
+    /** 一批图片走同一条入库路径：粘贴与拖入共用 */
+    const addFiles = (files: File[]): void => {
+      const ingest = deps?.ingestAssetFiles
+      if (!ingest || files.length === 0) return
+      const picked = many ? files : files.slice(0, 1)
+      if (!many && files.length > 1) deps.toast?.(t('ui.props.assetSingleOnly'), 'info')
+      ingest(picked, (hashes) => {
+        if (hashes.length === 0) return
+        if (many) {
+          const next = [...refs]
+          for (const hash of hashes) if (!next.includes(hash)) next.push(hash)
+          apply(next, { focusSummary: true })
+        } else apply(hashes[0], { focusSummary: true })
+      })
+    }
+
+    emptyPrompt?.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.currentTarget instanceof HTMLElement) openSource(e.currentTarget)
+    })
+
     if (summary) address.appendChild(summary)
+    if (emptyPrompt) address.appendChild(emptyPrompt)
     input.addEventListener('change', () => {
       const next = input.value.trim()
       if (next === '') {
@@ -779,25 +846,43 @@ export function makeCellEditor(
      * ⌘V 会冒泡到这里；只有剪贴板里真有图片时才拦默认行为，文本粘贴不受影响。
      */
     if (deps?.ingestAssetFiles) {
-      const ingest = deps.ingestAssetFiles
       box.addEventListener('paste', (e) => {
         const files = clipboardImageFiles(e.clipboardData)
         if (files.length === 0) return
         e.preventDefault()
         e.stopPropagation()
-        const picked = many ? files : files.slice(0, 1)
-        if (!many && files.length > 1) deps.toast?.(t('ui.props.assetSingleOnly'), 'info')
-        ingest(picked, (hashes) => {
-          if (hashes.length === 0) return
-          if (many) {
-            const next = [...refs]
-            for (const hash of hashes) if (!next.includes(hash)) next.push(hash)
-            apply(next)
-          } else apply(hashes[0], { focusSummary: true })
-        })
+        addFiles(files)
       })
     }
-    if (deps?.pickAsset) {
+    /**
+     * **拖入图片**：正文编辑器对 Files 一律拒绝（原生注入会丢 run），但资产格不是
+     * contenteditable——这里接住 Files，并 `stopPropagation`，别让正文那条「暂不支持」
+     * 的提示替这一格说话。块拖拽（不带 Files）原样让给表格的行排序。
+     */
+    if (cellFace && deps?.ingestAssetFiles) {
+      const filesOnly = (e: DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files')
+      box.addEventListener('dragover', (e) => {
+        if (!filesOnly(e)) return
+        e.preventDefault()
+        e.stopPropagation()
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+        box.dataset.drop = '1'
+      })
+      box.addEventListener('dragleave', (e) => {
+        const next = e.relatedTarget
+        if (next instanceof Node && box.contains(next)) return
+        delete box.dataset.drop
+      })
+      box.addEventListener('drop', (e) => {
+        if (!filesOnly(e)) return
+        e.preventDefault()
+        e.stopPropagation()
+        delete box.dataset.drop
+        const files = Array.from(e.dataTransfer?.files ?? [])
+        if (files.length > 0) addFiles(files)
+      })
+    }
+    if (menuFace || deps?.pickAsset) {
       const pick = deps.pickAsset
       const btn = document.createElement('button')
       btn.type = 'button'
@@ -805,16 +890,24 @@ export function makeCellEditor(
       // 让出宽度给地址（那格才是能省略、能拿回全文的）。
       btn.className = 'prop-asset-pick ghost'
       btn.dataset.assetPick = '1'
-      btn.dataset.tip = t('ui.props.assetPickHint')
-      btn.setAttribute('aria-label', t('ui.props.assetPick'))
+      btn.dataset.tip = t(menuFace ? 'ui.props.assetSourceTitle' : 'ui.props.assetPickHint')
+      btn.setAttribute('aria-label', t(menuFace ? 'ui.props.assetSourceTitle' : 'ui.props.assetPick'))
       renderIcon(btn, 'lucide:image-plus', 'image-plus', 'sm')
-      btn.addEventListener('click', () =>
+      btn.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        if (menuFace) {
+          openSource(btn)
+          return
+        }
+        if (!pick) return
         pick((hash) => {
           if (many) {
             if (!refs.includes(hash)) apply([...refs, hash])
           } else apply(hash)
-        }),
-      )
+        })
+      })
+      sourceBtn = btn
       address.appendChild(btn)
     }
     box.appendChild(address)

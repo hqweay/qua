@@ -54,6 +54,21 @@ import { DeclaredFieldsSection } from './declared-fields-section.ts'
 import { PropsDraftState, toggleDraftForm, type PropsAddFormDeps } from './props-add-form.ts'
 import { labeledRow, sectionHead, stackedRow } from './props-chrome.ts'
 
+/**
+ * 资产来源弹窗的请求：上传／链接都只报「拿到一个引用」，
+ * 单值替换还是多值追加由值控件裁量。
+ */
+export interface AssetSourceRequest {
+  anchor: DOMRect
+  trigger: HTMLElement
+  many: boolean
+  hasValue: boolean
+  /** 选文件（装配层的现有入口）；省略 ⇒ 弹窗只留链接 */
+  pick?: (onPick: (hash: string) => void) => void
+  /** 选好的引用（hash 或 http(s)） */
+  onAdd: (ref: string) => void
+}
+
 export interface PropertiesDeps {
   /**
    * 属性区画在哪个块上 —— **被检视的那一块**（抽屉打开时钉住的块）。
@@ -120,6 +135,11 @@ export interface PropertiesDeps {
    * 值控件（它知道这一格是不是多值），这里不做。省略 ⇒ 该面不接粘贴。
    */
   ingestAssetFiles?: (files: File[], onPick: (hashes: string[]) => void) => void
+  /**
+   * **资产格的来源弹窗**：上传文件／粘贴链接都只报「拿到一个引用」，
+   * 单值替换还是多值追加由值控件裁量（它知道这一格的基数）。
+   */
+  openAssetSource?: (o: AssetSourceRequest) => void
   /** 把已有属性加进**这一块自己的值槽**（`_ownProps`） */
   addOwnProp: (b: Block, propId: string) => void
   /** 新建一条定义并加进**这一块自己的值槽**（`mode: 'new'` ＝ 同名也新建；`format` ＝ text 格式轴） */
@@ -323,6 +343,7 @@ export class PropertiesPanel {
       pickChoice: this.deps.pickChoice,
       pickAsset: this.deps.pickAsset,
       ingestAssetFiles: this.deps.ingestAssetFiles,
+      openAssetSource: this.deps.openAssetSource,
       toast: this.deps.toast,
       tagName: this.deps.tagName,
       openRef: this.deps.openRef,

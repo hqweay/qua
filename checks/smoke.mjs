@@ -32131,7 +32131,7 @@ await check('T312b asset 属性值：粘贴图片直接入库写 hash，默认�
   return `粘贴入库 ${pasted.rows} 条；值写 hash；摘要「${pasted.summary}」、输入框默认收起、点开仍是完整地址`
 })
 
-await check('T312c 表格格贴图：持焦时值一落库这一格就出现缩略图，不等失焦或重画', async () => {
+await check('T312c 表格资产格：读态只有缩略图/上传位；来源弹窗、拖入与粘贴都能写值', async () => {
   const { ctx, page } = await freshPage(browser, base)
   const b64 =
     'iVBORw0KGgoAAAANSUhEUgAAACgAAAAoCAIAAAADnC86AAAAMElEQVR4nO3NQQkAAAgEsItjHGMbyxKCn8H+y3S9iFgsFovFYrFYLBaLxWKxWHxnAY8m0GozORegAAAAAElFTkSuQmCC'
@@ -32154,20 +32154,32 @@ await check('T312c 表格格贴图：持焦时值一落库这一格就出现缩�
   await page.evaluate((host) => window.__qua.invoke('core.page/open', { pageId: host }), ids.host)
   await page.waitForSelector(`.tv-row .tv-cell[data-prop="${ids.propId}"]`, { timeout: 5000 })
 
+  const empty = await page.evaluate((propId) => {
+    const cell = document.querySelector(`.tv-row .tv-cell[data-prop="${propId}"]`)
+    const prompt = cell.querySelector('[data-asset-empty]')
+    const input = cell.querySelector('input.prop-asset-input')
+    return {
+      prompt: Boolean(prompt),
+      promptHidden: prompt?.hidden ?? true,
+      inputHidden: input?.hidden ?? false,
+      text: cell.innerText,
+    }
+  }, ids.propId)
+  assert(empty.prompt && !empty.promptHidden, '空资产格应显示上传投放区：' + JSON.stringify(empty))
+  assert(empty.inputHidden, '空资产格也不该露出地址输入框：' + JSON.stringify(empty))
+
   const pasted = await page.evaluate(async ({ b64, propId }) => {
     const bin = atob(b64)
     const bytes = new Uint8Array(bin.length)
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
     const cell = document.querySelector(`.tv-row .tv-cell[data-prop="${propId}"]`)
     const rowId = cell.closest('.tv-row').dataset.blockId
-    const input = cell.querySelector('input.prop-asset-input')
-    input.focus()
-    const focused = document.activeElement === input
+    const box = cell.querySelector('[data-asset-editor]')
+    box.focus()
+    const focused = document.activeElement === box
     const dt = new DataTransfer()
     dt.items.add(new File([bytes], '表格贴图.png', { type: 'image/png' }))
-    cell
-      .querySelector('[data-asset-editor]')
-      .dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+    box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
     for (let i = 0; i < 100; i++) {
       const v = window.__qua.__editor.store.find(rowId)?.props?.[propId]
       const ref = cell.querySelector('[data-asset-ref]')?.dataset.assetRef ?? ''
@@ -32181,35 +32193,29 @@ await check('T312c 表格格贴图：持焦时值一落库这一格就出现缩�
       value: window.__qua.__editor.store.find(rowId)?.props?.[propId] ?? null,
       ref: now?.querySelector('[data-asset-ref]')?.dataset.assetRef ?? '',
       preview: Boolean(now?.querySelector('.prop-asset-preview')),
-      input: nowInput?.value ?? '',
       inputHidden: nowInput?.hidden ?? false,
+      promptHidden: now?.querySelector('[data-asset-empty]')?.hidden ?? false,
+      pickHidden: now?.querySelector('.prop-asset-pick')?.hidden ?? true,
       cellText: now?.innerText ?? '',
       focusInCell: Boolean(now && document.activeElement instanceof HTMLElement && now.contains(document.activeElement)),
-      focusIsInput: document.activeElement === nowInput,
     }
-    // 点这一格（地址行空白）也不许把地址框 / id 亮出来：地址留在属性面板改
-    now?.querySelector('.prop-asset-address')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-    afterPaste.clickHidden = now?.querySelector('input.prop-asset-input')?.hidden ?? false
-    // 外部写（撤销）也走同一条原地同步：画面跟着模型回退，地址框回到可输入态
     window.__qua.__editor.undoStep()
     await new Promise((r) => setTimeout(r, 250))
     const undoneCell = document.querySelector(`.tv-row .tv-cell[data-prop="${propId}"]`)
-    const undoneInput = undoneCell?.querySelector('input.prop-asset-input')
     return {
       ...afterPaste,
       undone: {
         value: window.__qua.__editor.store.find(rowId)?.props?.[propId] ?? null,
-        ref: undoneCell?.querySelector('[data-asset-ref]')?.dataset.assetRef ?? '',
-        preview: Boolean(undoneCell?.querySelector('.prop-asset-preview')),
-        input: undoneInput?.value ?? '',
-        inputVisible: Boolean(undoneInput && !undoneInput.hidden),
+        promptHidden: undoneCell?.querySelector('[data-asset-empty]')?.hidden ?? true,
+        inputHidden: undoneCell?.querySelector('input.prop-asset-input')?.hidden ?? false,
+        pickHidden: undoneCell?.querySelector('.prop-asset-pick')?.hidden ?? true,
       },
     }
   }, { b64, propId: ids.propId })
 
-  assert(pasted.focused, '前置：粘贴前地址输入框持焦：' + JSON.stringify(pasted))
+  assert(pasted.focused, '前置：粘贴前资产控件持焦：' + JSON.stringify(pasted))
   assert(/^[0-9a-f]{64}$/.test(pasted.value ?? ''), '粘贴应把内容 hash 写进这一格：' + JSON.stringify(pasted))
-  assert(pasted.ref === pasted.value, '持焦这一格也要立刻画出刚贴的图，不等失焦/重画：' + JSON.stringify(pasted))
+  assert(pasted.ref === pasted.value, '这一格要立刻画出刚贴的图，不等失焦/重画：' + JSON.stringify(pasted))
   assert(pasted.preview, '缩略图容器应当场出现：' + JSON.stringify(pasted))
   assert(pasted.inputHidden, '有值后地址框应收起，不能把 64 位 id 摆在缩略图旁边：' + JSON.stringify(pasted))
   assert(!pasted.cellText.includes(pasted.value), '格子里不能露出那串 hash：' + JSON.stringify(pasted.cellText))
@@ -32217,15 +32223,38 @@ await check('T312c 表格格贴图：持焦时值一落库这一格就出现缩�
     pasted.focusInCell && !pasted.focusIsInput,
     '粘贴完成后焦点要留在格内（选文件键／控件本身），下一次 ⌘V 仍落回这一格：' + JSON.stringify(pasted),
   )
+  assert(pasted.promptHidden, '有值后上传投放区应收起：' + JSON.stringify(pasted))
   assert(pasted.undone.value === null, '撤销应把这一格的值退回空：' + JSON.stringify(pasted.undone))
-  assert(
-    pasted.undone.ref === '' && !pasted.undone.preview && pasted.undone.input === '',
-    '撤销后持焦这一格也要跟着回退（不能停在刚贴的图上）：' + JSON.stringify(pasted.undone),
+  assert(!pasted.undone.promptHidden, '撤销回空后上传投放区应回来：' + JSON.stringify(pasted.undone))
+  assert(pasted.undone.inputHidden && pasted.undone.pickHidden, '空态不露地址框/来源键：' + JSON.stringify(pasted.undone))
+
+  // 来源弹窗：空态提示点开 → 粘贴链接
+  await page.click(`.tv-row .tv-cell[data-prop="${ids.propId}"] [data-asset-empty]`)
+  await page.waitForSelector('.popover.asset-source', { timeout: 4000 })
+  const linkUI = await page.evaluate(() => ({
+    title: document.querySelector('.popover.asset-source h4')?.textContent ?? '',
+    upload: Boolean(document.querySelector('.popover.asset-source .asset-source-upload')),
+    placeholder: document.querySelector('.popover.asset-source .popover-anchor-input')?.placeholder ?? '',
+  }))
+  assert(linkUI.upload && linkUI.placeholder !== '', '来源弹窗应有上传与链接两条来源：' + JSON.stringify(linkUI))
+  await page.fill('.popover.asset-source .popover-anchor-input', 'https://example.com/table-cover.png')
+  await page.click('.popover.asset-source button[type="submit"]')
+  await page.waitForFunction(
+    ({ propId }) => {
+      const cell = document.querySelector(`.tv-row .tv-cell[data-prop="${propId}"]`)
+      const row = cell?.closest('.tv-row')?.dataset.blockId
+      return Boolean(row && window.__qua.__editor.store.find(row)?.props?.[propId] === 'https://example.com/table-cover.png')
+    },
+    { propId: ids.propId },
+    { timeout: 5000 },
   )
   assert(pasted.undone.inputVisible, '撤销回空后应回到地址输入框：' + JSON.stringify(pasted.undone))
+  assert(!linked.open && linked.promptHidden && !linked.pickHidden, '链接写完后弹窗收起、格子换成来源键：' + JSON.stringify(linked))
 
+  assert(uploaded.promptHidden && !uploaded.pickHidden, '上传后格子换成缩略图＋来源键：' + JSON.stringify(uploaded))
+  assert(dropped.promptHidden && !dropped.pickHidden, 'drop 后投放区收起、来源键出现：' + JSON.stringify(dropped))
   await ctx.close()
-  return `表格格持焦贴图：缩略图当场面世，地址框与 hash 都不露；撤销后同格回到空地址框`
+  return `空态上传位；粘贴/链接/上传/拖入四路都写同一格；有值只留缩略图＋右侧来源键`
 })
 
 await check('T313 asset 多值：值控件不把数组压成字符串，摘除一项仍是数组', async () => {

@@ -83,7 +83,7 @@ import { openIconPicker } from '../../ui/overlay/icon-picker.ts'
 import { openChoicePicker } from '../choice-picker.ts'
 import { createNameChoice, openNameChoice, openTagChoice } from '../retrieval/name-choice.ts'
 import { BUILTIN_LABEL, MountArea, type ViewBodyHost } from '../../ui/chrome/mount-area.ts'
-import { PropertiesPanel, type PropertiesDeps } from '../../ui/block-ui/properties.ts'
+import { PropertiesPanel, type AssetSourceRequest, type PropertiesDeps } from '../../ui/block-ui/properties.ts'
 import { activateAssetRef } from '../../ui/block-ui/asset-value.ts'
 import { renderBlockConfig, type BlockConfigDeps } from '../../ui/block-ui/block-config.ts'
 import type { ConfigSectionsCtx } from '../../ui/block-ui/config-sections.ts'
@@ -93,7 +93,7 @@ import { createViewHostEls, openQueryTreeFor, ViewHost } from '../../ui/query/qu
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 import type { BlockEditor, RowBodyOverrides } from '../../view/editor/editor.ts'
 import { editorRun } from '../../view/editor/editor-run.ts'
-import { renderNamePrompt } from '../../ui/overlay/panels.ts'
+import { renderAssetSource, renderNamePrompt } from '../../ui/overlay/panels.ts'
 import type { OwnerStore } from './owners.ts'
 import { collectTagClassIds } from '../../core/relations/relations.ts'
 import { planRetarget, applyRetargetPlan, type RetargetKind } from '../../core/relations/retarget.ts'
@@ -207,6 +207,26 @@ export function setupPanels(deps: PanelsDeps) {
   const refLabelOf = (targetId: string): string => {
     const b = kb.get(targetId)
     return b ? blockLabel(b, (id) => kb.get(id)) : t('ui.props.refMissing', { id: shortId(targetId) })
+  }
+
+  /**
+   * 资产格的来源弹窗：表格格与属性面板共用同一份外壳。
+   * 锚点给矩形即可：触发者就在这一格里，表格滚动时浮层跟着收起/重开（trigger toggle）。
+   */
+  const openAssetSourceMenu = (o: AssetSourceRequest): void => {
+    layers.openPopover(
+      (host) =>
+        renderAssetSource(host, {
+          many: o.many,
+          hasValue: o.hasValue,
+          ...(o.pick ? { pick: o.pick } : {}),
+          onAdd: o.onAdd,
+          close: () => layers.closePopover(),
+        }),
+      o.anchor,
+      undefined,
+      { el: o.trigger },
+    )
   }
 
   /* 挂载区（每段一个）：装配在文件末尾的 renderMounts 里 —— 它要按段根建实例，
@@ -773,6 +793,7 @@ export function setupPanels(deps: PanelsDeps) {
       pickAsset: (onPick) => app.pickAssetValue(onPick),
       /** `asset` 值直接粘贴图片：同一条入库路径，值控件按单值／多值裁量 */
       ingestAssetFiles: (files, onPick) => app.ingestAssetFiles(files, onPick),
+      openAssetSource: openAssetSourceMenu,
       /** 多值 select：整份数组写回（每次勾选一次撤销） */
       pickChoice: (b, propId, current, onPick, anchor, trigger) => pickChoiceValue(b, propId, current, onPick, anchor, trigger),
       /** 选项图标：同一份 catalog 现画成网格（可搜索、⊘、最近使用） */
@@ -1295,6 +1316,7 @@ export function setupPanels(deps: PanelsDeps) {
       pickChoice: (b, propId, current, onPick, anchor, trigger) => pickChoiceValue(b, propId, current, onPick, anchor, trigger),
       pickAsset: (onPick) => app.pickAssetValue(onPick),
       ingestAssetFiles: (files, onPick) => app.ingestAssetFiles(files, onPick),
+      openAssetSource: openAssetSourceMenu,
       pickTag: pickTagValue,
       tagLabel,
       refLabel: refLabelOf,

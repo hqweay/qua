@@ -7,7 +7,7 @@
  * ⚠️ 组件自持 DOM：这里不 `getElementById`，所有元素都建在传进来的 `host` 上。
  * ⚠️ 分层：本文件在 `ui` 层，只依赖 core 的类型与函数，**不 import view/装配层**。
  */
-import { blockLabel, openActionOf, type Block, type CtxKeys, type FieldRow, type OpenAction } from '../../core/index.ts'
+import { blockLabel, isAssetRef, openActionOf, type Block, type CtxKeys, type FieldRow, type OpenAction } from '../../core/index.ts'
 import type { RunWithId } from '../../core/model/runs.ts'
 import { resolveRef } from '../../core/relations/ref.ts'
 import { checkExternalUrl, rejectText } from '../../core/relations/link.ts'
@@ -400,6 +400,81 @@ export function renderNamePrompt(host: HTMLElement, deps: NamePromptDeps): void 
     if (!input.isConnected) return
     input.focus()
     input.select()
+  })
+}
+
+/** 资产来源弹窗：上传／链接；当前 hash 不展示，值怎么落由值控件决定 */
+export interface AssetSourceDeps {
+  many: boolean
+  hasValue: boolean
+  pick?: (onPick: (hash: string) => void) => void
+  onAdd: (ref: string) => void
+  close: () => void
+}
+
+/**
+ * **资产格的来源弹窗**：两种来源在同一处——上传文件、粘贴链接。
+ *
+ * 判据：地址是身份，不是这一格的脸；弹窗不预填也不显示内部 hash。
+ * 上传回来的是内容 hash，链接走 `isAssetRef` 的同一道白名单；单值替换／
+ * 多值追加由值控件决定（它知道这一格的基数），这里只报「拿到一个引用」。
+ */
+export function renderAssetSource(host: HTMLElement, deps: AssetSourceDeps): void {
+  host.replaceChildren()
+  host.classList.add('asset-source')
+  const title = document.createElement('h4')
+  title.textContent = t(
+    deps.many ? 'ui.props.assetSourceAdd' : deps.hasValue ? 'ui.props.assetSourceReplace' : 'ui.props.assetSourceTitle',
+  )
+  host.appendChild(title)
+  if (deps.pick) {
+    const upload = document.createElement('button')
+    upload.type = 'button'
+    upload.className = 'ui-btn asset-source-upload'
+    upload.textContent = t('ui.props.assetSourceUpload')
+    upload.addEventListener('click', () => {
+      const pick = deps.pick
+      if (!pick) return
+      deps.close()
+      pick((hash) => deps.onAdd(hash))
+    })
+    host.appendChild(upload)
+  }
+  const form = document.createElement('form')
+  form.className = 'popover-anchor'
+  const input = document.createElement('input')
+  input.className = 'popover-anchor-input ui-field'
+  input.type = 'text'
+  input.placeholder = t('ui.props.assetSourceLink')
+  input.spellcheck = false
+  input.setAttribute('aria-label', t('ui.props.assetSourceLink'))
+  const apply = document.createElement('button')
+  apply.type = 'submit'
+  apply.className = 'ui-btn'
+  apply.textContent = t('ui.props.assetSourceApply')
+  const error = document.createElement('div')
+  error.className = 'popover-note asset-source-error'
+  error.hidden = true
+  form.addEventListener('submit', (e) => {
+    e.preventDefault()
+    const ref = input.value.trim()
+    if (!isAssetRef(ref)) {
+      error.hidden = false
+      error.textContent = t('ui.props.assetSourceInvalid')
+      input.focus()
+      return
+    }
+    deps.close()
+    deps.onAdd(ref)
+  })
+  form.append(input, apply)
+  const hint = document.createElement('div')
+  hint.className = 'popover-note'
+  hint.textContent = t('ui.props.assetSourceHint')
+  host.append(form, hint, error)
+  queueMicrotask(() => {
+    if (!input.isConnected) return
+    input.focus()
   })
 }
 

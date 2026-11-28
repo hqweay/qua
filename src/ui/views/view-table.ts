@@ -39,6 +39,7 @@ import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
 import { bindCellBrowseKeys, bindCellKeys, type CellNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { buildMarker } from '../../view/editor/marker.ts'
 import { makeCellEditor, syncAssetCell } from '../block-ui/properties.ts'
+import type { AssetSourceRequest } from '../block-ui/properties.ts'
 import { mentionDerivedOf, renderMentionField } from './mention-field.ts'
 import {
   CHILDREN_COLUMN,
@@ -133,6 +134,8 @@ export interface ViewTableDeps {
   pickAsset?: (onPick: (hash: string) => void) => void
   /** `asset` 值直接粘贴图片（与属性卡共用；省略 ⇒ asset 格不接粘贴） */
   ingestAssetFiles?: (files: File[], onPick: (hashes: string[]) => void) => void
+  /** `asset` 值的来源弹窗（上传/链接；省略 ⇒ 退回直接选文件） */
+  openAssetSource?: (o: AssetSourceRequest) => void
   /** 单值格收到多张图时的提示（省略 ⇒ 静默取第一张） */
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
   refLabel: (targetId: string) => string
@@ -970,6 +973,7 @@ export class ViewTable {
       pickChoice: this.deps.pickChoice,
       pickAsset: this.deps.pickAsset,
       ingestAssetFiles: this.deps.ingestAssetFiles,
+      openAssetSource: this.deps.openAssetSource,
       toast: this.deps.toast,
       refLabel: this.deps.refLabel,
       tagName: this.deps.tagName,

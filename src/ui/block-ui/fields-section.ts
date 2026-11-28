@@ -34,6 +34,8 @@ export type FieldRowDeps = Pick<PropertiesDeps, 'shortId' | 'setValue' | 'clearV
   pickAsset?: PropertiesDeps['pickAsset']
   /** `asset` 值直接粘贴图片（省略 ⇒ 只能选文件／手填地址） */
   ingestAssetFiles?: PropertiesDeps['ingestAssetFiles']
+  /** 资产来源弹窗（省略 ⇒ 表格格没有来源菜单，退回直接选文件） */
+  openAssetSource?: PropertiesDeps['openAssetSource']
   /** 单值格收到多张图时的提示（省略 ⇒ 静默取第一张） */
   toast?: PropertiesDeps['toast']
   /** 标签名解析（选项显示名的 `#名`）；缺省显示短 id */

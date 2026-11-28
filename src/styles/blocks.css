@@ -1413,6 +1413,37 @@
   border-radius: 0;
 }
 .prop-asset[data-asset-surface='cell'] .prop-asset-lead { display: none; }
+/* 空态是一块投放区：文字＋加号，虚线只在内层，格子自己的边框仍是格线 */
+.prop-asset-empty {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+  padding: 0 var(--ui-gap-2);
+  border: 1px dashed var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: none;
+  color: var(--ui-text-tertiary);
+  font: inherit;
+  cursor: pointer;
+}
+.prop-asset-empty:hover {
+  color: var(--ui-text);
+  border-color: var(--ui-accent);
+}
+.prop-asset-empty:focus-visible {
+  outline: none;
+  color: var(--ui-text);
+  border-color: var(--ui-accent);
+}
+.prop-asset-empty[hidden] { display: none; }
+/* 拖入文件的那一刻：这一格是投放目标，不是行排序的落点 */
+.prop-asset[data-drop='1'] {
+  border-color: var(--ui-accent);
+  box-shadow: inset 0 0 0 var(--ui-sep) var(--ui-accent);
+}
 /* 有资源时地址框收起，只剩选文件键：键要贴格右缘，不能跟缩略图挤在左边 */
 .prop-asset[data-asset-surface='cell'] .prop-asset-pick {
   margin-inline-start: auto;
