@@ -232,13 +232,17 @@ export class ViewCalendar {
     const headGutter = document.createElement('div')
     headGutter.className = 'vc-gutter'
     heads.appendChild(headGutter)
+    const headDays = document.createElement('div')
+    headDays.className = 'vc-head-days'
+    headDays.style.setProperty('--vc-days', String(days.length))
     for (const day of days) {
       const head = document.createElement('div')
       head.className = 'vc-lane-day'
       head.textContent = mode === 'week' ? t('ui.calendar.weekDay', { n: String(Number(day.slice(8, 10))) }) : day
       if (day === this.deps.today()) head.dataset.today = '1'
-      heads.appendChild(head)
+      headDays.appendChild(head)
     }
+    heads.appendChild(headDays)
     wrap.appendChild(heads)
 
     const allDay = document.createElement('div')

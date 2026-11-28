@@ -1221,6 +1221,7 @@ button.queryview-chip:hover {
 .vc-lanes { --vc-gutter: 2.75rem; display: flex; flex-direction: column; gap: var(--ui-gap-1); }
 /* 表头、全天行、小时轴共用左侧时刻栏，三者的日列才落在同一条竖线上 */
 .vc-lane-heads, .vc-allday, .vc-timegrid { display: grid; grid-template-columns: var(--vc-gutter) minmax(0, 1fr); }
+.vc-head-days { display: grid; grid-template-columns: repeat(var(--vc-days, 7), minmax(0, 1fr)); }
 .vc-alldays { position: relative; display: grid; grid-template-columns: repeat(var(--vc-days, 7), minmax(0, 1fr)); min-height: 2rem; border-bottom: 1px solid var(--ui-border-subtle); }
 .vc-lane-day { color: var(--ui-text-tertiary); font-size: var(--ui-fs-xs); text-align: center; font-variant-numeric: tabular-nums; }
 .vc-lane-day[data-today='1'] { color: var(--ui-accent); }
