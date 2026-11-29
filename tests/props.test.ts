@@ -32,7 +32,6 @@ import {
   isPropDef,
   mkBlock,
   mkPropDef,
-  OWN_PROPS_PROP,
   ownPropIds,
   mkTagBlock,
   readField,

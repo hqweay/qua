@@ -56,7 +56,6 @@ const row = (id: string, path: Block[], tags: Block[], text = `行 ${id}`): View
 })
 
 const PAGE_A = b('a-page', '甲页', { props: { _aliases: ['甲页'], _lists: ['page'] } })
-const PAGE_B = b('b-page', '乙页', { props: { _aliases: ['乙页'], _lists: ['page'] } })
 const NESTED = b('nested', '普通祖先')
 const TAG_X = b('tag-x', '任务', { props: { _aliases: ['任务'], _lists: ['tag'] } })
 const TAG_Y = b('tag-y', '想法', { props: { _aliases: ['想法'], _lists: ['tag'] } })
