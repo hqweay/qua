@@ -324,6 +324,8 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
       },
       { el: deps.chrome().centerFilterEl },
       'below',
+      // chip 的 `⋯` 菜单住在弹层上；普通浮层会被菜单一开就拆掉
+      { hostsMenus: true },
     )
     open = true
     paintButton()

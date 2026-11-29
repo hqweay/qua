@@ -216,7 +216,8 @@ function openSpecPopover(opts: {
       ...(opts.showOptions === false ? { showOptions: false } : {}),
     })
     tree.render(true)
-  }, opts.anchor, opts.onClose)
+    // 条件树里会开引用/标签选择器（菜单）：树是宿主面，菜单开在它上面，不能把树拆掉
+  }, opts.anchor, opts.onClose, undefined, 'below', { hostsMenus: true })
 }
 
 
