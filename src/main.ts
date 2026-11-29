@@ -10,7 +10,7 @@
 import { LOCALE } from './app/boot/locale.ts'
 document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
 import './styles.css'
-import { assetOf, buildAdjacency, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, findInForest, flatten, FEED_INITIAL, feedDays, hasLiveChildren, isJournal, journalId, locate, mkBlock, mkJournalBlock, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { assetOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, findInForest, flatten, FEED_INITIAL, feedDays, hasLiveChildren, isJournal, journalId, locate, mkBlock, mkJournalBlock, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { readAutomation, automationName } from './core/automation/automation.ts'
 import { plainText } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
@@ -2409,6 +2409,16 @@ outlineFilter = setupOutlineFilter({
       onClose,
     })
   },
+  savedFilters: () => prefs().filterPresets,
+  saveFilter: (name, where) => {
+    const preset = { id: crypto.randomUUID(), name, where: canonicalNode(where) }
+    prefs().filterPresets = [...prefs().filterPresets, preset]
+    scheduleDeviceSave()
+  },
+  deleteFilter: (id) => {
+    prefs().filterPresets = prefs().filterPresets.filter((p) => p.id !== id)
+    scheduleDeviceSave()
+  },
 })
 outlineFilter.install()
 /**
@@ -2529,6 +2539,8 @@ ed.events = viewEvents(
   // 正文这一台把查询结果画在自己行下；里层编辑器（`wireViewEditor`）默认不挂
   true,
 )
+// `outlineFilter.install()` 早于这次 events 赋值；回调必须在最终那份事件表上接
+mainEd.events.clearFilter = () => outlineFilter?.clear()
 // 启动时的第一张 tab ＝ 已经装载好的这一屏；tab 条从这里开始画
 initTabs()
 /**

@@ -17,6 +17,7 @@
  * 页 B 莫名其妙也只剩几行，而用户从没在 B 上按过那颗按钮。
  */
 import {
+  canonicalNode,
   chipsOfFilter,
   displayTextOf,
   EMPTY_QUICK_FILTER,
@@ -39,6 +40,7 @@ import {
   todayISO,
   type Block,
   type FieldTable,
+  type FilterPreset,
   type QueryNode,
   type QuickFilterAtom,
   type QuickFilterCandidates,
@@ -52,6 +54,7 @@ import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { RowFilter } from '../../view/editor/row-projection.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 import { renderQuickFilter } from '../../ui/chrome/quick-filter.ts'
+import { renderNamePrompt } from '../../ui/overlay/panels.ts'
 import type { Layers } from '../../ui/overlay/layers.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 
@@ -78,6 +81,12 @@ export interface OutlineFilterDeps {
     apply: (next: QueryNode | null) => void,
     onClose: () => void,
   ) => void
+  /** 已保存筛选预设（库态） */
+  savedFilters: () => readonly FilterPreset[]
+  /** 保存当前条件；名字由调用方弹层收，落盘由装配层做 */
+  saveFilter: (name: string, where: QueryNode) => void
+  /** 删除一颗预设 */
+  deleteFilter: (id: string) => void
 }
 
 export interface OutlineFilter {
@@ -211,6 +220,48 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
     return quickFilterAtomIsUnder(atom) ? `${label} ${t('ui.filter.underSuffix')}` : label
   }
 
+  /** 当前条件与哪一颗预设逐字节相同（canonical 后比；只是显示态，不落盘） */
+  const activePresetId = (): string | null => {
+    const node = activeNode()
+    if (!filterNodeActive(node)) return null
+    const key = JSON.stringify(canonicalNode(node))
+    for (const preset of deps.savedFilters()) {
+      if (JSON.stringify(canonicalNode(preset.where)) === key) return preset.id
+    }
+    return null
+  }
+
+  /**
+   * 「保存当前筛选…」：名字由既有名字浮层收，保存后回到筛选弹层。
+   * 名称/删除都是库设置（不进撤销栈）；保存的是条件树本身。
+   */
+  function promptSaveFilter(): void {
+    const node = activeNode()
+    if (!filterNodeActive(node)) return
+    deps.layers.openPopover(
+      (box) =>
+        renderNamePrompt(box, {
+          title: t('ui.filter.saveTitle'),
+          value: '',
+          placeholder: t('ui.filter.savePlaceholder'),
+          submitText: t('ui.filter.saveSubmit'),
+          cancelText: t('ui.confirm.cancel'),
+          onSubmit: (name) => {
+            deps.saveFilter(name, node)
+            deps.layers.closePopover()
+          },
+          onCancel: () => deps.layers.closePopover(),
+        }),
+      deps.chrome().centerFilterEl.getBoundingClientRect(),
+      () => {
+        // 名字浮层关掉后回到筛选弹层；放一拍避开 Layers 的焦点归还
+        window.setTimeout(() => {
+          if (panelHost === null && canFilter()) openPanel(true)
+        }, 0)
+      },
+    )
+  }
+
   /** 条件条数：能拆成 chips 就数 chips，拆不动就数条件树的叶子 */
   const filterCount = (node: QueryNode): number => {
     const chips = chipsOfFilter(node)
@@ -248,6 +299,14 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
         shown: deps.editor().rows().length,
         total: deps.editor().filterBaselineCount(),
       }),
+      saved: deps.savedFilters(),
+      activePresetId: activePresetId(),
+      ...(filterNodeActive(node) ? { onSavePreset: promptSaveFilter } : {}),
+      onApplyPreset: (preset) => api.set(preset.where),
+      onDeletePreset: (preset) => {
+        deps.deleteFilter(preset.id)
+        paintPanel()
+      },
       ...(complex
         ? {
             complexSummary:
@@ -360,8 +419,6 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
       installed = true
       // 接缝只装一次：provider 现读「当前对象」那一格，换页自动换（不需要重装）
       deps.editor().setRowFilter(predicate, false)
-      // 筛空空态的「清除筛选」出口；与漏斗同一份状态与重画
-      deps.editor().events.clearFilter = () => api.clear()
       deps.chrome().centerFilterEl.addEventListener('click', () => {
         if (!canFilter()) return
         if (open) closePanel()

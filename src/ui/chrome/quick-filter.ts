@@ -18,6 +18,7 @@ import { renderIcon } from '../../view/icons.ts'
 import {
   quickFilterActive,
   quickFilterCandidates,
+  type FilterPreset,
   type QuickFilterAtom,
   type QuickFilterCandidate,
   type QuickFilterCandidates,
@@ -47,6 +48,14 @@ export interface QuickFilterDeps {
    * 只有 active 时才画。
    */
   resultCount?: () => { shown: number; total: number }
+  /** 已保存的筛选预设（调用方持有名字与持久化，组件只画与转发手势） */
+  saved?: readonly FilterPreset[]
+  /** 当前条件与哪一颗预设完全相同 */
+  activePresetId?: string | null
+  /** 有可保存的条件时给「保存当前筛选…」 */
+  onSavePreset?: () => void
+  onApplyPreset?: (preset: FilterPreset) => void
+  onDeletePreset?: (preset: FilterPreset) => void
   /** 已选 chip 的显示名（名字是显示层的事，不进状态） */
   labelOf: (atom: QuickFilterAtom) => string
   /** 加一颗（已在另一列时由模型层挪列）；改完由持有方重画这一屏与这份内容 */
@@ -109,6 +118,67 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
       filterCol('remove', 'ui.filter.remove', state.remove, deps),
     )
     host.appendChild(cols)
+  }
+
+  const saved = deps.saved ?? []
+  if (saved.length > 0 || deps.onSavePreset) {
+    const section = document.createElement('div')
+    section.className = 'quick-filter-saved'
+    const head = document.createElement('div')
+    head.className = 'quick-filter-saved-head'
+    const title = document.createElement('span')
+    title.className = 'quick-filter-saved-title'
+    title.textContent = t('ui.filter.saved')
+    head.appendChild(title)
+    if (deps.onSavePreset) {
+      const save = document.createElement('button')
+      save.type = 'button'
+      save.className = 'quick-filter-save'
+      save.dataset.filterSave = '1'
+      renderIcon(save, 'lucide:bookmark-plus', 'bookmark-plus', 'sm')
+      save.append(document.createTextNode(t('ui.filter.saveCurrent')))
+      save.addEventListener('click', (e) => {
+        e.stopPropagation()
+        deps.onSavePreset?.()
+      })
+      head.appendChild(save)
+    }
+    section.appendChild(head)
+    if (saved.length > 0) {
+      const list = document.createElement('div')
+      list.className = 'quick-filter-saved-list'
+      for (const preset of saved) {
+        const item = document.createElement('span')
+        item.className = 'quick-filter-saved-item'
+        if (preset.id === deps.activePresetId) item.dataset.active = '1'
+        const apply = document.createElement('button')
+        apply.type = 'button'
+        apply.className = 'quick-filter-saved-name ui-ellipsis'
+        apply.dataset.tip = t('ui.filter.presetApply')
+        apply.textContent = preset.name
+        apply.addEventListener('click', (e) => {
+          e.stopPropagation()
+          deps.onApplyPreset?.(preset)
+        })
+        item.appendChild(apply)
+        if (deps.onDeletePreset) {
+          const del = document.createElement('button')
+          del.type = 'button'
+          del.className = 'quick-filter-saved-del'
+          del.dataset.tip = t('ui.filter.presetDelete')
+          del.setAttribute('aria-label', t('ui.filter.presetDelete'))
+          renderIcon(del, 'lucide:x', 'x', 'sm')
+          del.addEventListener('click', (e) => {
+            e.stopPropagation()
+            deps.onDeletePreset?.(preset)
+          })
+          item.appendChild(del)
+        }
+        list.appendChild(item)
+      }
+      section.appendChild(list)
+    }
+    host.appendChild(section)
   }
 
   /**

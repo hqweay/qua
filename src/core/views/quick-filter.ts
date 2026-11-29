@@ -35,7 +35,6 @@
  *    标签**改名**不再影响任何存下来的条件或 chip。
  */
 import { displayTextOf } from '../identity/alias.ts'
-import { t } from '../infra/msg.ts'
 import { hasList, type Block } from '../model/model.ts'
 import { refRunsOf } from '../model/runs.ts'
 import { isEngineProp } from '../props/fields.ts'
@@ -63,6 +62,13 @@ export type QuickFilterAtom =
 export interface QuickFilterState {
   include: QuickFilterAtom[]
   remove: QuickFilterAtom[]
+}
+
+/** 已保存的筛选预设：名字是用户的，条件是 canonical 条件树 */
+export interface FilterPreset {
+  id: string
+  name: string
+  where: QueryNode
 }
 
 /** 空 chips＝无筛选：判定原样放行（当初始值用） */
@@ -385,8 +391,6 @@ export function quickFilterCandidates(
   const tags = new Map<string, { block: Block; count: number }>()
   /** 引用与属性只有「名字＋计数」，目标块未必在这批记录里 */
   const refs = new Map<string, { label: string; count: number }>()
-  /** 「引用目标之下」：行住在某个直接引用该目标的块下面（`{up:{ref}}`） */
-  const refsUnder = new Map<string, { label: string; count: number }>()
   const fields = new Map<string, { label: string; count: number }>()
 
   const refLabel = opts.labelOfId
@@ -425,25 +429,6 @@ export function quickFilterCandidates(
         if (acc) acc.count += 1
         else refs.set(to, { label, count: 1 })
       }
-      /**
-       * 「之下」：这一行的**祖先链**里有没有块直接引用目标。`{up:{ref}}` 是祖先谓词，
-       * 所以这里扫 path（不含自己）；同一行命中多个祖先也只算一行。
-       */
-      const under = new Set<string>()
-      for (const ancestor of r.path) {
-        for (const run of refRunsOf(ancestor.content)) {
-          const to = run.to
-          if (!to || under.has(to)) continue
-          under.add(to)
-          if (run.flavor === '#' && opts.isTagTarget?.(to)) continue
-          const label = refLabel(to)
-          if (label === '') continue
-          const shown = `${label} ${t('ui.filter.underSuffix')}`
-          const acc = refsUnder.get(to)
-          if (acc) acc.count += 1
-          else refsUnder.set(to, { label: shown, count: 1 })
-        }
-      }
     }
     if (fieldTable && fieldLabel) {
       for (const id of fieldIds) {
@@ -480,15 +465,10 @@ export function quickFilterCandidates(
       .map(([id, acc]) => ({ atom: atomOf(id), label: acc.label, count: acc.count }))
       .sort((a, b) => b.count - a.count)
 
-  const refsOut = [
-    ...plainOut(refs, (to) => ({ ref: { to, kind: ['inline'] } })),
-    ...plainOut(refsUnder, (to) => ({ up: { ref: { to, kind: ['inline'] } } })),
-  ].sort((a, b) => b.count - a.count)
-
   return {
     pages: blockOut(pages, (b) => ({ up: { is: b.id } })),
     tags: blockOut(tags, (b) => ({ tag: b.id })),
-    refs: refsOut,
+    refs: plainOut(refs, (to) => ({ ref: { to, kind: ['inline'] } })),
     fields: plainOut(fields, (id) => ({ prop: { id, empty: false } })),
   }
 }

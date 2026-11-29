@@ -1192,6 +1192,74 @@
 .quick-filter-edit:hover {
   color: var(--ui-text);
 }
+/* 已保存筛选：名字是用户的；列表只占一行高，多了自己滚 */
+.quick-filter-saved {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  padding-bottom: var(--ui-gap-2);
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+.quick-filter-saved-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.quick-filter-saved-title {
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
+.quick-filter-saved-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-1);
+  max-height: 5.5rem;
+  overflow: auto;
+}
+.quick-filter-saved-item {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+}
+.quick-filter-saved-item[data-active='1'] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+}
+.popover.lenspop button.quick-filter-save,
+.popover.lenspop button.quick-filter-saved-name,
+.popover.lenspop button.quick-filter-saved-del {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+}
+.popover.lenspop button.quick-filter-save {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  margin-left: auto;
+}
+.popover.lenspop button.quick-filter-saved-name {
+  padding: 0 var(--ui-gap-2);
+  max-width: 12rem;
+  color: var(--ui-text-secondary);
+}
+.popover.lenspop button.quick-filter-saved-del {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--ui-gap-1);
+}
+.popover.lenspop button.quick-filter-save:hover,
+.popover.lenspop button.quick-filter-saved-name:hover,
+.popover.lenspop button.quick-filter-saved-del:hover {
+  color: var(--ui-text);
+  background: none;
+}
 /* 弹层挡住正文时，用实时结果计数补回「筛得对不对」的反馈 */
 .quick-filter-count {
   margin-left: auto;

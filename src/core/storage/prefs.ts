@@ -14,10 +14,12 @@
  *    内建只保留一种「中性现代大纲」。观感要调就改 token，不再按皮肤分叉。
  */
 import type { SecLayout } from '../query/feed.ts'
+import { canonicalNode, isQueryNode } from '../query/query.ts'
 import type { DerivedViewKind } from '../views/view.ts'
 import { DERIVED_VIEW_KINDS } from '../views/view.ts'
 import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
 import { canonicalDockEntries, dockKey, type DockEntry } from '../views/dock.ts'
+import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
@@ -50,6 +52,11 @@ export interface Prefs {
    * 一旦有固定，主列表只留固定项，其余进「更多自动化…」，完整列表永远可达。
    */
   palettePins: string[]
+  /**
+   * **已保存的筛选预设**（库态）：名字 ＋ 条件树。条件按块 id 引用，跟着库走；
+   * 不是块内容、不进撤销栈，也不是「这一台机器」的偏好。
+   */
+  filterPresets: FilterPreset[]
   /**
    * 派生栏（引用／同类／提及）的看法；键的形状见 `mountViewKey`。
    */
@@ -217,6 +224,7 @@ export const DEFAULT_PREFS: Prefs = {
   feedLayout: 'column',
   journalMounts: [],
   palettePins: [],
+  filterPresets: [],
   mountViews: {},
   mountGroups: {},
   dock: DEFAULT_DOCK,
@@ -364,6 +372,22 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     ? [...new Set(p.palettePins.filter((id): id is string => typeof id === 'string' && id !== ''))]
     : []
 
+  // 已保存筛选：名字/条件都要完整；条件过 `isQueryNode` 后 canonical 化，坏项整条丢掉
+  const filterPresets: FilterPreset[] = []
+  if (Array.isArray(p.filterPresets)) {
+    const seen = new Set<string>()
+    for (const raw of p.filterPresets) {
+      if (!raw || typeof raw !== 'object') continue
+      const item = raw as { id?: unknown; name?: unknown; where?: unknown }
+      if (typeof item.id !== 'string' || item.id === '' || seen.has(item.id)) continue
+      if (typeof item.name !== 'string' || item.name.trim() === '') continue
+      if (!isQueryNode(item.where)) continue
+      seen.add(item.id)
+      filterPresets.push({ id: item.id, name: item.name.trim(), where: canonicalNode(item.where) })
+      if (filterPresets.length >= 100) break
+    }
+  }
+
   // 最近使用的图标值：非空串才收，去重、封顶（24 ≈ 两屏网格的一行量）——它是选择器的快捷行
   const recentIcons = Array.isArray(p.recentIcons)
     ? [...new Set(p.recentIcons.filter((n): n is string => typeof n === 'string' && n !== ''))].slice(0, 24)
@@ -411,6 +435,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     recentIcons,
     recentColors,
     palettePins,
+    filterPresets,
     dock: {
       // `legacyPinned` 只在归一内部用，不进落盘形状
       left: { open: left.open, width: left.width, cards: left.cards },

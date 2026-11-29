@@ -169,31 +169,20 @@ test('引用候选：正文里的日期引用进 chips，投影/逆投影往返'
   assert.deepEqual(chipsOfFilter(node), state, '按 id 的短写法往返逐字节相等')
 })
 
-test('引用之下候选：祖先引用目标的行出现，chip 投影/逆投影往返', () => {
+test('引用之下仍是合法 chip（快捷候选只留直接引用，不再重复一颗）', () => {
   const day = b('day-1', '', { props: { _date: '2026-11-29' } })
+  const state: QuickFilterState = { include: [underRefAtom(day.id)], remove: [] }
+  const node = quickFilterNode(state)
+  assert(isQuerySpec({ where: node }), '「之下」仍是条件语言里的一颗合法 chip')
+  assert.deepEqual(chipsOfFilter(node), state, '条件树建出的「之下」仍能往返')
+
   const parent = b('parent', '', { content: [{ id: 'run-p', t: 'ref', to: day.id }] })
   const childRow: QuickFilterRow = { block: b('child', '子块'), path: [parent], tags: [] }
   const c = quickFilterCandidates([childRow], { labelOfId: (id) => (id === day.id ? '2026-11-29' : '') })
-  const under = c.refs.find((x) => sameQuickFilterAtom(x.atom, underRefAtom(day.id)))
-  assert(under, '祖先引用目标要在「之下」候选里')
-  assert(under.label.endsWith('之下'), '显示名带「之下」，和直接引用区分')
-  assert.equal(under.count, 1, '计数＝住在引用块下面的行数')
-  const state: QuickFilterState = { include: [under.atom], remove: [] }
-  const node = quickFilterNode(state)
-  assert(isQuerySpec({ where: node }), '「之下」也是合法条件')
-  assert.deepEqual(chipsOfFilter(node), state, '「之下」chip 往返逐字节相等')
-})
-
-test('引用之下：多级祖先只算一行，直接引用行不产生「之下」计数', () => {
-  const day = b('day-1', '', { props: { _date: '2026-11-29' } })
-  const ref1 = b('r1', '', { content: [{ id: 'run-1', t: 'ref', to: day.id }] })
-  const ref2 = b('r2', '', { content: [{ id: 'run-2', t: 'ref', to: day.id }] })
-  const deep: QuickFilterRow = { block: b('deep', '深行'), path: [ref1, ref2], tags: [] }
-  const direct: QuickFilterRow = { block: ref1, path: [], tags: [] }
-  const c = quickFilterCandidates([deep, direct], { labelOfId: (id) => (id === day.id ? '2026-11-29' : '') })
-  const unders = c.refs.filter((x) => sameQuickFilterAtom(x.atom, underRefAtom(day.id)))
-  assert.equal(unders.length, 1)
-  assert.equal(unders[0]!.count, 1, '深行只算一次，直接引用行自己不算「之下」')
+  assert(
+    c.refs.every((x) => !sameQuickFilterAtom(x.atom, underRefAtom(day.id))),
+    '快捷候选不再同时给出「A」和「A 之下」',
+  )
 })
 
 

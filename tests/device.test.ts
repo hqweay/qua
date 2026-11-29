@@ -99,6 +99,20 @@ test('device: 面板固定是库态 id 列表：非空串才收、去重、保�
   assert.deepEqual(normalizePrefs(undefined).palettePins, [], '缺字段 ⇒ 空')
 })
 
+test('device: 筛选预设只收名字/条件完整的项，条件 canonical 化', () => {
+  const p = normalizePrefs({
+    filterPresets: [
+      { id: 'a', name: ' 任务 ', where: { tag: 'task' } },
+      { id: 'b', name: '', where: { tag: 'task' } },
+      { id: 'c', name: '坏条件', where: { nope: true } },
+      { id: 'a', name: '重复 id', where: { tag: 'other' } },
+    ],
+  } as unknown as Partial<Prefs>)
+  assert.deepEqual(p.filterPresets, [{ id: 'a', name: '任务', where: { tag: 'task' } }])
+  assert.deepEqual(normalizePrefs(undefined).filterPresets, [], '缺字段 ⇒ 空')
+})
+
+
 test('device: 存了再读 ⇒ 主题／槽宽／钉住都原样回来', async () => {
   resetMemoryLocalStorage()
   const key = freshKey()
