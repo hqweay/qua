@@ -66,6 +66,8 @@ const pageAtom = (id: string): QuickFilterAtom => ({ up: { is: id } })
 const tagAtom = (id: string): QuickFilterAtom => ({ tag: id })
 /** 引用 chip 收窄到正文引用（`[[ ]]`）：日期引用与普通块引用同一条投影 */
 const refAtom = (to: string): QuickFilterAtom => ({ ref: { to, kind: ['inline'] } })
+/** 「引用目标之下」：祖先里有直接引用该目标的块 */
+const underRefAtom = (to: string): QuickFilterAtom => ({ up: { ref: { to, kind: ['inline'] } } })
 /** 属性 chip＝「这一栏有值」（与 `{prop:{empty:false}}` 同一份判据） */
 const propAtom = (id: string): QuickFilterAtom => ({ prop: { id, empty: false } })
 
@@ -166,6 +168,34 @@ test('引用候选：正文里的日期引用进 chips，投影/逆投影往返'
   )
   assert.deepEqual(chipsOfFilter(node), state, '按 id 的短写法往返逐字节相等')
 })
+
+test('引用之下候选：祖先引用目标的行出现，chip 投影/逆投影往返', () => {
+  const day = b('day-1', '', { props: { _date: '2026-11-29' } })
+  const parent = b('parent', '', { content: [{ id: 'run-p', t: 'ref', to: day.id }] })
+  const childRow: QuickFilterRow = { block: b('child', '子块'), path: [parent], tags: [] }
+  const c = quickFilterCandidates([childRow], { labelOfId: (id) => (id === day.id ? '2026-11-29' : '') })
+  const under = c.refs.find((x) => sameQuickFilterAtom(x.atom, underRefAtom(day.id)))
+  assert(under, '祖先引用目标要在「之下」候选里')
+  assert(under.label.endsWith('之下'), '显示名带「之下」，和直接引用区分')
+  assert.equal(under.count, 1, '计数＝住在引用块下面的行数')
+  const state: QuickFilterState = { include: [under.atom], remove: [] }
+  const node = quickFilterNode(state)
+  assert(isQuerySpec({ where: node }), '「之下」也是合法条件')
+  assert.deepEqual(chipsOfFilter(node), state, '「之下」chip 往返逐字节相等')
+})
+
+test('引用之下：多级祖先只算一行，直接引用行不产生「之下」计数', () => {
+  const day = b('day-1', '', { props: { _date: '2026-11-29' } })
+  const ref1 = b('r1', '', { content: [{ id: 'run-1', t: 'ref', to: day.id }] })
+  const ref2 = b('r2', '', { content: [{ id: 'run-2', t: 'ref', to: day.id }] })
+  const deep: QuickFilterRow = { block: b('deep', '深行'), path: [ref1, ref2], tags: [] }
+  const direct: QuickFilterRow = { block: ref1, path: [], tags: [] }
+  const c = quickFilterCandidates([deep, direct], { labelOfId: (id) => (id === day.id ? '2026-11-29' : '') })
+  const unders = c.refs.filter((x) => sameQuickFilterAtom(x.atom, underRefAtom(day.id)))
+  assert.equal(unders.length, 1)
+  assert.equal(unders[0]!.count, 1, '深行只算一次，直接引用行自己不算「之下」')
+})
+
 
 test('属性候选：有值的栏成为 chip（任务块＝任务状态有值）', () => {
   const def = mkPropDef('任务状态', 'select', { _default: 'todo' }, 'prop-task')
@@ -273,6 +303,21 @@ test('行筛选：编辑现场的块能穿过被排除的祖先显示，祖先�
   const rows = [vrow('a', 0, true), vrow('a1', 1, true), vrow('a1a', 2), vrow('b', 0)]
   const out = filterVisibleRows(rows, () => 'drop', new Set(['a1a']))
   assert.deepEqual(out.map((r) => r.block.id), ['a', 'a1', 'a1a'], '保护行与祖先链留下；无关的 b 仍被排除')
+})
+
+test('行筛选：context 行（传递型命中的子树）可见，但显式 drop 仍优先', () => {
+  const rows = [vrow('a', 0, true), vrow('a1', 1, true), vrow('a1a', 2), vrow('a2', 1), vrow('b', 0)]
+  const out = filterVisibleRows(
+    rows,
+    (r) => (r.block.id === 'a' ? 'keep' : r.block.id === 'a2' ? 'drop' : 'neutral'),
+    undefined,
+    new Set(['a1', 'a1a', 'a2']),
+  )
+  assert.deepEqual(
+    out.map((r) => r.block.id),
+    ['a', 'a1', 'a1a'],
+    'context 展开 a1/a1a；a2 被显式排除，子树不因 context 复活',
+  )
 })
 
 test('行筛选：子块全被筛掉的行不画折叠三角', () => {

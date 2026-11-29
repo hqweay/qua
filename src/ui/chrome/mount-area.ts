@@ -56,6 +56,7 @@ import {
   filterDropAtom,
   filterNodeActive,
   quickFilterAtomId,
+  quickFilterAtomIsUnder,
   quickFilterNodeLeafCount,
   type Block,
   type BlockStore,
@@ -2176,7 +2177,8 @@ export class MountArea {
   private atomLabel(atom: QuickFilterAtom): string {
     const id = quickFilterAtomId(atom)
     const block = this.deps.kb.get(id)
-    return block ? blockLabel(block, (x) => this.deps.kb.get(x)) : t('ui.page.untitled')
+    const label = block ? blockLabel(block, (x) => this.deps.kb.get(x)) : t('ui.page.untitled')
+    return quickFilterAtomIsUnder(atom) ? `${label} ${t('ui.filter.underSuffix')}` : label
   }
 
   private showView(host: Block, entry: MountEntry): void {

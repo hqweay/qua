@@ -225,14 +225,19 @@ export type RowVerdict = 'keep' | 'drop' | 'neutral'
  * 它们永远算命中，连同祖先链留下。它不是「整页豁免」——未参与编辑的行照常被筛掉，
  * 所以镜头不会因为点进正文就消失，也不会把刚拆出来的另一半藏掉。
  *
+ * `context` 是**命中行的投影上下文**（传递型引用命中的子树）：这些行本来不命中，
+ * 但因为住在展开根下面要画出来；它们**不覆盖显式 drop**——排除列仍然优先。
+ *
  * `hasChildren` 跟着重算：子块全被筛掉的行不能画折叠三角（点了没有任何东西可折）。
  */
 export function filterVisibleRows<R extends VisibleRow>(
   rows: readonly R[],
   verdict: (row: R, path: readonly Block[]) => RowVerdict,
   protect?: ReadonlySet<string>,
+  context?: ReadonlySet<string>,
 ): R[] {
   const noProtect = protect === undefined || protect.size === 0
+  const noContext = context === undefined || context.size === 0
   const visible = new Array<boolean>(rows.length).fill(false)
   const stack: number[] = []
   let dropDepth = -1
@@ -242,7 +247,8 @@ export function filterVisibleRows<R extends VisibleRow>(
     stack.length = r.depth
     const path = stack.map((j) => rows[j]!.block)
     const forced = !noProtect && protect.has(r.block.id)
-    const v = forced ? 'keep' : verdict(r, path)
+    const raw = forced ? 'keep' : verdict(r, path)
+    const v: RowVerdict = forced ? 'keep' : raw === 'drop' ? 'drop' : !noContext && context.has(r.block.id) ? 'keep' : raw
     stack[r.depth] = i
     if (r.depth <= dropDepth) dropDepth = -1
     // 被排除的子树里若有编辑现场的块，它和祖先链仍要画出来（否则光标下无行）

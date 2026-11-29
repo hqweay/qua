@@ -384,6 +384,7 @@ export const EN4 = {
   'ui.filter.pages': 'Pages',
   'ui.filter.tags': 'Tags',
   'ui.filter.refs': 'References',
+  'ui.filter.underSuffix': 'under',
   'ui.filter.fields': 'Fields',
   'ui.filter.chipHint': 'Click to include; Shift+click to exclude',
   'ui.filter.activeHint': 'Click to remove; Shift+click to exclude instead',

@@ -23,6 +23,7 @@ import {
   filterVisibleRows,
   flatten,
   hasChildrenViewBody,
+  passThroughRefTarget,
   pathTo,
   visibleRows,
   type Block,
@@ -32,7 +33,43 @@ import {
 } from '../../core/index.ts'
 
 /** 行筛选判据（三态：keep／drop／neutral） */
-export type RowFilter = (block: Block, path: readonly Block[]) => RowVerdict
+export type RowVerdictFn = (block: Block, path: readonly Block[]) => RowVerdict
+
+/**
+ * 行筛选的完整形状。
+ *
+ * `verdict` 是命中判定；`expandRoots` 是**命中行的投影规则**：返回 true 的命中行
+ * 是上下文根（传递型引用），它的子树随它一起可见。两者分开，避免把显示规则写进条件。
+ */
+export interface RowFilterSpec {
+  verdict: RowVerdictFn
+  expandRoots?: (block: Block, path: readonly Block[]) => boolean
+}
+
+/** 兼容旧调用点：纯函数就是只有 `verdict` 的 spec */
+export type RowFilter = RowVerdictFn | RowFilterSpec
+
+const EMPTY_IDS: ReadonlySet<string> = new Set()
+
+/**
+ * 展开根的**可见后代**（不含根自己）。按行数组的 depth 游标扫一遍：
+ * 根以下的行加进 context，直到深度退回根这一层。显式 `drop` 仍由 `filterVisibleRows`
+ * 处理——context 只是「本来不命中、因为住在传递型引用下面而当上下文」。
+ */
+function contextOfRoots(rows: readonly VisibleRow[], roots: ReadonlySet<string>): ReadonlySet<string> {
+  if (roots.size === 0) return EMPTY_IDS
+  const rootDepths = new Map<string, number>()
+  for (const r of rows) if (roots.has(r.block.id)) rootDepths.set(r.block.id, r.depth)
+  const out = new Set<string>()
+  let active: number | null = null
+  for (const r of rows) {
+    if (active !== null && r.depth <= active) active = null
+    if (active !== null) out.add(r.block.id)
+    const d = rootDepths.get(r.block.id)
+    if (d !== undefined) active = d
+  }
+  return out
+}
 
 /** 只读的三个修订号（`BlockStore` 满足这个形状；测试可传哑对象） */
 export interface RowRevisions {
@@ -104,11 +141,14 @@ export class RowProjection {
   private rowPosFor: readonly VisibleRow[] | null = null
 
   private filteredCache: {
-    all: VisibleRow[]
+    doc: Doc
+    folded: Doc['folded']
     filter: RowFilter
     caret: string | null
     pinned: ReadonlySet<string> | null
     rev: number
+    /** 筛前基线（含为传递型命中行临时展开的子块）：结果计数的分母 */
+    baseline: number
     rows: VisibleRow[]
   } | null = null
 
@@ -135,9 +175,10 @@ export class RowProjection {
   /** 可见行（折叠的子树已排除；有筛选时只留命中行与它们的上下文） */
   rows(): VisibleRow[] {
     if (this.deps.probe) this.deps.probe.rowsCalls++
-    const all = this.rawRows()
     const filter = this.deps.filter()
-    if (!filter) return all
+    if (!filter) return this.rawRows()
+    const spec: RowFilterSpec = typeof filter === 'function' ? { verdict: filter } : filter
+    const doc = this.deps.doc()
     /**
      * **镜头不藏编辑现场**，但也不因点进正文就整页展开。
      *
@@ -159,7 +200,8 @@ export class RowProjection {
     const cached = this.filteredCache
     if (
       cached &&
-      cached.all === all &&
+      cached.doc === doc &&
+      cached.folded === doc.folded &&
       cached.filter === filter &&
       cached.caret === caret &&
       cached.pinned === pinned &&
@@ -168,16 +210,53 @@ export class RowProjection {
       this.ensureRowPos(cached.rows)
       return cached.rows
     }
+    const { all, roots } = this.rowsForFilter(spec, doc)
     const protect = new Set<string>(pinned ?? [])
     if (caret !== null) {
-      const chain = pathTo(this.deps.doc(), caret)
+      const chain = pathTo(doc, caret)
       if (chain) for (const b of chain) protect.add(b.id)
       else protect.add(caret)
     }
-    const rows = filterVisibleRows(all, (r, path) => filter(r.block, path), protect)
-    this.filteredCache = { all, filter, caret, pinned, rev, rows }
+    const context = contextOfRoots(all, roots)
+    const rows = filterVisibleRows(all, (r, path) => spec.verdict(r.block, path), protect, context)
+    this.filteredCache = { doc, folded: doc.folded, filter, caret, pinned, rev, baseline: all.length, rows }
     this.ensureRowPos(rows)
     return rows
+  }
+
+  /**
+   * 筛选的行基线。`expandRoots` 命中且**传递型引用**时，临时把它展开再取可见行
+   * （不改 `doc.folded`，只影响这一次投影）。展开只针对命中行，所以不会因为一个引用
+   * 条件就把整页所有折叠都摊开。
+   */
+  private rowsForFilter(spec: RowFilterSpec, doc: Doc): { all: VisibleRow[]; roots: ReadonlySet<string> } {
+    if (!spec.expandRoots) return { all: this.rawRows(), roots: EMPTY_IDS }
+    const roots = new Set<string>()
+    for (const block of flatten(doc)) {
+      if (passThroughRefTarget(block) === null) continue
+      const path = pathTo(doc, block.id)
+      if (!path) continue
+      if (!spec.expandRoots(block, path.slice(0, -1))) continue
+      roots.add(block.id)
+    }
+    if (roots.size === 0) return { all: this.rawRows(), roots }
+    const folded = { ...doc.folded }
+    for (const id of roots) delete folded[id]
+    const all = visibleRows(
+      { ...doc, folded },
+      { ...(this.deps.withBody() ? { bodyHosts: hasChildrenViewBody } : {}) },
+    ).filter((r) => !r.hidden)
+    return { all, roots }
+  }
+
+  /**
+   * 结果计数的分母：与 `rows()` 使用同一份（可能被传递型命中行临时展开过的）基线。
+   * 没有筛选时就是普通可见行；有筛选时调用 `rows()` 保证基线是这一代。
+   */
+  baselineCount(): number {
+    if (!this.deps.filter()) return this.rawRows().length
+    this.rows()
+    return this.filteredCache?.baseline ?? this.rawRows().length
   }
 
   private rawRows(): VisibleRow[] {

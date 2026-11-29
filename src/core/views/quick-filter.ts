@@ -35,6 +35,7 @@
  *    标签**改名**不再影响任何存下来的条件或 chip。
  */
 import { displayTextOf } from '../identity/alias.ts'
+import { t } from '../infra/msg.ts'
 import { hasList, type Block } from '../model/model.ts'
 import { refRunsOf } from '../model/runs.ts'
 import { isEngineProp } from '../props/fields.ts'
@@ -46,13 +47,14 @@ import type { QueryNode } from '../query/query.ts'
  * 一颗 chip：条件语言里的一个原子。
  *
  * 四族都是**同一份条件语言**的子集，不是四套过滤：
- *   · `up` —— 祖先链上有这个块（页／被引用块）；
+ *   · `up` —— 祖先链上有这个块（页／被引用块）；也可以收窄成「祖先里有引用这个目标的块」；
  *   · `tag` —— 行块带着这条归属边；
  *   · `ref` —— 行块的正文引用了这个目标（日期引用也是它）；
  *   · `prop` —— 行块的这一栏有值（「所有任务」＝任务状态有值）。
  */
 export type QuickFilterAtom =
   | { up: { is: string } }
+  | { up: { ref: { to: string; kind: readonly ['inline'] } } }
   | { tag: string }
   | { ref: { to: string; kind: readonly ['inline'] } }
   | { prop: { id: string; empty: false } }
@@ -83,14 +85,23 @@ export function quickFilterAtomId(atom: QuickFilterAtom): string {
   if ('tag' in atom) return atom.tag
   if ('ref' in atom) return atom.ref.to
   if ('prop' in atom) return atom.prop.id
-  return atom.up.is
+  return 'is' in atom.up ? atom.up.is : atom.up.ref.to
+}
+
+/** 这颗 chip 是不是「引用目标之下」（`{up:{ref}}`）：显示名要带后缀，避免和直接引用混同 */
+export function quickFilterAtomIsUnder(atom: QuickFilterAtom): boolean {
+  return 'up' in atom && 'ref' in atom.up
 }
 
 /* ------------------------------------------------------------ 状态操作 */
 
 /** 两个原子是不是同一颗 chip（结构相等；两态键不同，逐键比就够） */
 export function sameQuickFilterAtom(a: QuickFilterAtom, b: QuickFilterAtom): boolean {
-  if ('up' in a && 'up' in b) return a.up.is === b.up.is
+  if ('up' in a && 'up' in b) {
+    if ('is' in a.up && 'is' in b.up) return a.up.is === b.up.is
+    if ('ref' in a.up && 'ref' in b.up) return a.up.ref.to === b.up.ref.to
+    return false
+  }
   if ('tag' in a && 'tag' in b) return a.tag === b.tag
   if ('ref' in a && 'ref' in b) return a.ref.to === b.ref.to
   if ('prop' in a && 'prop' in b) return a.prop.id === b.prop.id
@@ -246,19 +257,31 @@ export function quickFilterNode(state: QuickFilterState): QueryNode | null {
   return { all: parts }
 }
 
+/** `{ref:{to,kind:['inline']}}` 的目标（形状不对返回 null） */
+function inlineRefTarget(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object') return null
+  const ref = raw as { to?: unknown; kind?: unknown }
+  const kinds = typeof ref.kind === 'string' ? [ref.kind] : ref.kind
+  if (typeof ref.to !== 'string' || ref.to === '') return null
+  if (!Array.isArray(kinds) || kinds.length !== 1 || kinds[0] !== 'inline') return null
+  return ref.to
+}
+
 /** 一颗 chip 的形状（认不出返回 null）——只认我们投影出去的那几种 */
 function atomOfNode(node: QueryNode): QuickFilterAtom | null {
   if ('up' in node) {
     const inner = node.up
-    return 'is' in inner && typeof inner.is === 'string' ? { up: { is: inner.is } } : null
+    if ('is' in inner && typeof inner.is === 'string') return { up: { is: inner.is } }
+    if ('ref' in inner) {
+      const to = inlineRefTarget(inner.ref)
+      return to === null ? null : { up: { ref: { to, kind: ['inline'] } } }
+    }
+    return null
   }
   if ('tag' in node && typeof node.tag === 'string') return { tag: node.tag }
-  if ('ref' in node && typeof node.ref === 'object' && node.ref !== null) {
-    const ref = node.ref as { to?: unknown; kind?: unknown }
-    const kinds = typeof ref.kind === 'string' ? [ref.kind] : ref.kind
-    if (typeof ref.to !== 'string' || ref.to === '') return null
-    if (!Array.isArray(kinds) || kinds.length !== 1 || kinds[0] !== 'inline') return null
-    return { ref: { to: ref.to, kind: ['inline'] } }
+  if ('ref' in node) {
+    const to = inlineRefTarget(node.ref)
+    return to === null ? null : { ref: { to, kind: ['inline'] } }
   }
   if ('prop' in node && typeof node.prop === 'object' && node.prop !== null) {
     const prop = node.prop as Record<string, unknown>
@@ -362,6 +385,8 @@ export function quickFilterCandidates(
   const tags = new Map<string, { block: Block; count: number }>()
   /** 引用与属性只有「名字＋计数」，目标块未必在这批记录里 */
   const refs = new Map<string, { label: string; count: number }>()
+  /** 「引用目标之下」：行住在某个直接引用该目标的块下面（`{up:{ref}}`） */
+  const refsUnder = new Map<string, { label: string; count: number }>()
   const fields = new Map<string, { label: string; count: number }>()
 
   const refLabel = opts.labelOfId
@@ -400,6 +425,25 @@ export function quickFilterCandidates(
         if (acc) acc.count += 1
         else refs.set(to, { label, count: 1 })
       }
+      /**
+       * 「之下」：这一行的**祖先链**里有没有块直接引用目标。`{up:{ref}}` 是祖先谓词，
+       * 所以这里扫 path（不含自己）；同一行命中多个祖先也只算一行。
+       */
+      const under = new Set<string>()
+      for (const ancestor of r.path) {
+        for (const run of refRunsOf(ancestor.content)) {
+          const to = run.to
+          if (!to || under.has(to)) continue
+          under.add(to)
+          if (run.flavor === '#' && opts.isTagTarget?.(to)) continue
+          const label = refLabel(to)
+          if (label === '') continue
+          const shown = `${label} ${t('ui.filter.underSuffix')}`
+          const acc = refsUnder.get(to)
+          if (acc) acc.count += 1
+          else refsUnder.set(to, { label: shown, count: 1 })
+        }
+      }
     }
     if (fieldTable && fieldLabel) {
       for (const id of fieldIds) {
@@ -436,10 +480,15 @@ export function quickFilterCandidates(
       .map(([id, acc]) => ({ atom: atomOf(id), label: acc.label, count: acc.count }))
       .sort((a, b) => b.count - a.count)
 
+  const refsOut = [
+    ...plainOut(refs, (to) => ({ ref: { to, kind: ['inline'] } })),
+    ...plainOut(refsUnder, (to) => ({ up: { ref: { to, kind: ['inline'] } } })),
+  ].sort((a, b) => b.count - a.count)
+
   return {
     pages: blockOut(pages, (b) => ({ up: { is: b.id } })),
     tags: blockOut(tags, (b) => ({ tag: b.id })),
-    refs: plainOut(refs, (to) => ({ ref: { to, kind: ['inline'] } })),
+    refs: refsOut,
     fields: plainOut(fields, (id) => ({ prop: { id, empty: false } })),
   }
 }

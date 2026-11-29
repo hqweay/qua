@@ -2033,6 +2033,7 @@ export const MSG = {
   'ui.filter.pages': '页',
   'ui.filter.tags': '标签',
   'ui.filter.refs': '引用',
+  'ui.filter.underSuffix': '之下',
   'ui.filter.fields': '属性',
   'ui.filter.chipHint': '点击加入包含；Shift+点击加入排除',
   'ui.filter.activeHint': '点击摘除；Shift+点击改为排除',

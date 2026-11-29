@@ -45,7 +45,6 @@ import {
   toggleBodyCollapsed,
   unfoldBlock,
   dropRefused,
-  type RowVerdict,
   writeBlockContent,
   walkForest,
   gutterFieldsOf,
@@ -78,7 +77,7 @@ import { indexPathOf } from '../../core/infra/index-port.ts'
 import { copyTextOf, resolveRef, type FindBlock } from '../../core/relations/ref.ts'
 import type { RelationEdge } from '../../core/relations/relations.ts'
 import { inputSession } from './input-session.ts'
-import { RowProjection } from './row-projection.ts'
+import { RowProjection, type RowFilter } from './row-projection.ts'
 import {
   clearMarks as clearRunsMarks,
   isEmptyContent,
@@ -1488,12 +1487,14 @@ export class BlockEditor {
    * 由装配层按「当前打开的是谁」现读（换页之后就自动是另一份/没有）。
    * 返回 `null` ⇒ 不筛（`rows()` 原样返回，不比「筛了一遍恰好全过」）。
    */
-  setRowFilter(
-    provider: (() => ((block: Block, path: readonly Block[]) => RowVerdict) | null) | null,
-    repaint = true,
-  ): void {
+  setRowFilter(provider: (() => RowFilter | null) | null, repaint = true): void {
     this.rowFilter = provider
     if (repaint) this.renderAll()
+  }
+
+  /** 结果计数的分母：与当前筛选投影同一份基线（含传递型命中行的临时展开） */
+  filterBaselineCount(): number {
+    return this.rowsProjection.baselineCount()
   }
 
   private pinEdit(caret: { id: string } | null, ids?: readonly string[]): void {
@@ -2060,7 +2061,7 @@ export class BlockEditor {
 
 
   /** 这一屏的行筛选（provider；`null` ＝ 这个编辑器没有筛选接缝——里层编辑器就是这样） */
-  private rowFilter: (() => ((block: Block, path: readonly Block[]) => RowVerdict) | null) | null = null
+  private rowFilter: (() => RowFilter | null) | null = null
   /** 焦点变化欠下的行重画（见 `scheduleRowFilterRepaint`） */
   private rowFilterRepaintDue = false
   private rowFilterRepaintTimer: number | null = null

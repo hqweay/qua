@@ -75,6 +75,7 @@ import {
   slicedSpec,
   maskIdsOf,
   quickFilterAtomId,
+  quickFilterAtomIsUnder,
   structureGroupsOf,
   type StructureGroup,
   type Block,
@@ -1917,7 +1918,8 @@ export class ViewHost {
   private atomLabel(atom: QuickFilterAtom): string {
     const id = quickFilterAtomId(atom)
     const b = this.deps.kb.get(id)
-    return b ? blockLabel(b, (x) => this.deps.kb.get(x)) : t('ui.page.untitled')
+    const label = b ? blockLabel(b, (x) => this.deps.kb.get(x)) : t('ui.page.untitled')
+    return quickFilterAtomIsUnder(atom) ? `${label} ${t('ui.filter.underSuffix')}` : label
   }
 
   /** 条件树能不能落在这里（投影／派生栏没有可编辑的落点） */

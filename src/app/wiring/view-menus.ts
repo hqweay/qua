@@ -37,6 +37,7 @@ import {
   propLabel,
   queryFieldsOf,
   quickFilterAtomId,
+  quickFilterAtomIsUnder,
   readEmbed,
   readViewSet,
   resolveRows,
@@ -482,7 +483,8 @@ function showViewOptions(owner: ViewOwnerRef): void {
       filterCandidates: candidateRecords,
       atomLabel: (atom) => {
         const b = kb.get(quickFilterAtomId(atom))
-        return b ? blockLabel(b, kbGet) : t('ui.page.untitled')
+        const label = b ? blockLabel(b, kbGet) : t('ui.page.untitled')
+        return quickFilterAtomIsUnder(atom) ? `${label} ${t('ui.filter.underSuffix')}` : label
       },
       cardinalityOf: (id) => fields().find((f) => f.id === id)?.cardinality ?? 'one',
       invoke: (name, args) => void getRegistry().invoke(name, args, 'menu'),

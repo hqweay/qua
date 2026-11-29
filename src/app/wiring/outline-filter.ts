@@ -28,7 +28,9 @@ import {
   hasList,
   hasQueryBody,
   isQueryBlock,
+  passThroughRefTarget,
   quickFilterAtomId,
+  quickFilterAtomIsUnder,
   quickFilterCandidates,
   quickFilterNodeLeafCount,
   quickFilterParts,
@@ -47,6 +49,7 @@ import {
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
+import type { RowFilter } from '../../view/editor/row-projection.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 import { renderQuickFilter } from '../../ui/chrome/quick-filter.ts'
 import type { Layers } from '../../ui/overlay/layers.ts'
@@ -128,13 +131,13 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
   let predCache: {
     node: QueryNode
     rev: number
-    fn: (block: Block, path: readonly Block[]) => RowVerdict
+    spec: RowFilter
   } | null = null
-  const predicate = (): ((block: Block, path: readonly Block[]) => RowVerdict) | null => {
+  const predicate = (): RowFilter | null => {
     const node = activeNode()
     if (!filterNodeActive(node)) return null
     const rev = deps.revision()
-    if (predCache && predCache.node === node && predCache.rev === rev) return predCache.fn
+    if (predCache && predCache.node === node && predCache.rev === rev) return predCache.spec
     const opts = { selfId: deps.activeId(), today: todayISO() }
     const parts = quickFilterParts(node)
     const include = parts.include
@@ -142,13 +145,21 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
       : null
     const removeNode = quickFilterRemoveNode({ include: [], remove: parts.remove })
     const remove = new Set(removeNode ? deps.kb.query({ where: removeNode }, opts).map((h) => h.blockId) : [])
-    const fn = (block: Block, path: readonly Block[]): RowVerdict => {
+    const verdict = (block: Block, path: readonly Block[]): RowVerdict => {
       if (remove.has(block.id) || path.some((p) => remove.has(p.id))) return 'drop'
       if (!include) return 'keep'
       return include.has(block.id) ? 'keep' : 'neutral'
     }
-    predCache = { node, rev, fn }
-    return fn
+    /**
+     * 命中的**传递型引用**是上下文根：它的子树随它一起可见（和 References 栏/查询结果
+     * 的展示规则同源，判据复用 `passThroughRefTarget`）。关联型引用不展开。
+     */
+    const expandRoots = include
+      ? (block: Block): boolean => include.has(block.id) && passThroughRefTarget(block) !== null
+      : undefined
+    const spec: RowFilter = { verdict, ...(expandRoots ? { expandRoots } : {}) }
+    predCache = { node, rev, spec }
+    return spec
   }
 
   /**
@@ -196,7 +207,8 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
   const labelOf = (atom: QuickFilterAtom): string => {
     const id = quickFilterAtomId(atom)
     const b = deps.kb.get(id)
-    return b ? displayTextOf(b) || id.slice(-4) : id.slice(-4)
+    const label = b ? displayTextOf(b) || id.slice(-4) : id.slice(-4)
+    return quickFilterAtomIsUnder(atom) ? `${label} ${t('ui.filter.underSuffix')}` : label
   }
 
   /** 条件条数：能拆成 chips 就数 chips，拆不动就数条件树的叶子 */
@@ -234,7 +246,7 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
       active: filterNodeActive(node),
       resultCount: () => ({
         shown: deps.editor().rows().length,
-        total: deps.editor().rowsAll().length,
+        total: deps.editor().filterBaselineCount(),
       }),
       ...(complex
         ? {

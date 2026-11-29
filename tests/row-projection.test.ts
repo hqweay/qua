@@ -6,7 +6,7 @@
  *   ② 结构（`structureRevision`）换行集合；
  *   ③ 折叠态（`folded` 换对象）改变可见行但**不**改活块数；
  *   ④ 画不画身体（`withBody`）也参与失效；
- * 外加行索引/行位置/「编辑中不筛」三条读法。
+ * 外加行索引/行位置/「编辑现场保护」/「传递型展开」四条读法。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -182,6 +182,60 @@ test('行索引/行位置/编辑现场保护：不是整页豁免，失焦后保
   h.setFocused(false)
   assert.deepEqual(h.projection.rows().map((r) => r.block.id), ['p'], '失焦后临时豁免全部收回')
 })
+
+test('传递型引用命中：临时展开折叠的根，整棵子树作为上下文；显式 drop 仍优先', () => {
+  const target = mk('t', '目标')
+  const child = mk('c', '子', [mk('s', '孙')])
+  const hop = mk('hop', '')
+  hop.content = [{ id: 'r1', t: 'ref', to: target.id }]
+  hop.children = [child]
+  const page = mk('p', '页', [hop])
+  const h = harness([page])
+  h.setDoc({ ...h.currentDoc(), folded: { hop: true } })
+
+  // 没有展开规则：折叠的 hop 只画自己
+  h.setFilter((b) => (b.id === 'hop' ? 'keep' : 'neutral'))
+  assert.deepEqual(h.projection.rows().map((r) => r.block.id), ['p', 'hop'])
+
+  // 命中行是传递型引用 ⇒ 临时展开它，子树作为上下文出现
+  h.setFilter({
+    verdict: (b) => (b.id === 'hop' ? 'keep' : 'neutral'),
+    expandRoots: (b) => b.id === 'hop',
+  })
+  assert.deepEqual(
+    h.projection.rows().map((r) => r.block.id),
+    ['p', 'hop', 'c', 's'],
+    '折叠不看 doc.folded 之外的持久状态；过滤投影临时展开命中根',
+  )
+  assert.equal(h.projection.baselineCount(), 4, '结果计数的分母用同一份展开后的基线')
+
+  // 子树里被显式排除的子块仍然不画（context 不覆盖 drop）
+  h.setFilter({
+    verdict: (b) => (b.id === 'hop' ? 'keep' : b.id === 'c' ? 'drop' : 'neutral'),
+    expandRoots: (b) => b.id === 'hop',
+  })
+  assert.deepEqual(h.projection.rows().map((r) => r.block.id), ['p', 'hop'])
+})
+
+test('关联型引用命中：不展开子块（扩展规则只认传递型）', () => {
+  const target = mk('t', '目标')
+  const child = mk('c', '子')
+  const assoc = mk('assoc', '')
+  assoc.content = [{ t: 'text', v: 'see ' }, { id: 'r2', t: 'ref', to: target.id }]
+  assoc.children = [child]
+  const page = mk('p', '页', [assoc])
+  const h = harness([page])
+  h.setFilter({
+    verdict: (b) => (b.id === 'assoc' ? 'keep' : 'neutral'),
+    expandRoots: (b) => b.id === 'assoc',
+  })
+  assert.deepEqual(
+    h.projection.rows().map((r) => r.block.id),
+    ['p', 'assoc'],
+    '有关联字的引用不是传递型，子块不自动展开',
+  )
+})
+
 
 test('返回的行数组只读复用：rowsAll 与 rows 同一代共享同一份原始数组', () => {
   const root = mk('p', '页面', [mk('c1')])
