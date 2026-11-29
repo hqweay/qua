@@ -52,10 +52,11 @@ import {
   readViewSet,
   unfoldForContext,
   EMPTY_QUICK_FILTER,
-  quickFilterAdd,
+  filterAddAtom,
+  filterDropAtom,
+  filterNodeActive,
   quickFilterAtomId,
-  quickFilterDrop,
-  quickFilterNode,
+  quickFilterNodeLeafCount,
   type Block,
   type BlockStore,
   type ContextPlan,
@@ -1839,52 +1840,55 @@ export class MountArea {
     const { filtered: all } = this.displayedDerivedRecords(host, entry.source)
     const repaint = (): void => this.renderDerivedLens(box, host, entry)
 
-    /* 筛选：叠加条件既可从 chips 快改，也可进条件树编整棵切片 */
+    /* 筛选：同一台面板既能从候选快改，也能进条件树编整棵切片 */
     const filterBody = this.lensSection(root, 'ui.view.opt.filter')
     const editable = canEditMounts(host)
     const chips = this.filterOf(host, entry.source)
-    if (chips) {
-      renderQuickFilter(filterBody, {
-        // 候选来自**未筛**的全量派生记录（摘一颗 chip 一切回来要有参照）
-        records: () => derivedRecordsOf(host, this.deps.kb, entry.source),
-        state: () => chips,
-        labelOf: (atom) => this.atomLabel(atom),
-        onAdd: (atom, to) => {
-          if (this.mutateFilter(host, entry.source, (s) => quickFilterAdd(s, atom, to))) repaint()
-        },
-        onDrop: (atom) => {
-          if (this.mutateFilter(host, entry.source, (s) => quickFilterDrop(s, atom))) repaint()
-        },
-        onClear: () => {
-          if (!this.filterActive(host, entry.source)) return
-          this.setLens(host, entry.source, { filter: null })
-          repaint()
-        },
-        search: true,
-      })
-    } else {
-      const note = document.createElement('p')
-      note.className = 'vopt-note'
-      note.textContent = t('ui.view.opt.filterComplex')
-      filterBody.appendChild(note)
-    }
-    if (editable && this.deps.openDerivedSlice) {
-      const edit = document.createElement('button')
-      edit.type = 'button'
-      edit.className = 'ui-btn vopt-apply'
-      edit.dataset.derivedSlice = '1'
-      edit.textContent = t(this.lensOf(host, entry.source).filter ? 'ui.query.edit' : 'ui.query.tree.add')
-      edit.addEventListener('click', () =>
-        this.deps.openDerivedSlice?.(
-          host,
-          entry.source,
-          this.lensOf(host, entry.source).filter ?? null,
-          edit.getBoundingClientRect(),
-          t(DERIVED_WHY[entry.source]),
-        ),
-      )
-      filterBody.appendChild(edit)
-    } else if (!editable) {
+    const leaves = chips === null ? quickFilterNodeLeafCount(this.lensOf(host, entry.source).filter ?? null) : undefined
+    renderQuickFilter(filterBody, {
+      // 候选来自**未筛**的全量派生记录（摘一颗 chip 一切回来要有参照）
+      records: () => derivedRecordsOf(host, this.deps.kb, entry.source),
+      state: () => this.filterOf(host, entry.source) ?? EMPTY_QUICK_FILTER,
+      active: this.filterActive(host, entry.source),
+      ...(leaves !== undefined
+        ? {
+            complexSummary:
+              leaves === null ? t('ui.filter.complex') : t('ui.filter.conditionCount', { count: leaves }),
+          }
+        : {}),
+      labelOf: (atom) => this.atomLabel(atom),
+      onAdd: (atom, to) => {
+        const edit = filterAddAtom(this.lensOf(host, entry.source).filter ?? null, atom, to)
+        if (!edit.changed) return
+        this.setLens(host, entry.source, { filter: filterNodeActive(edit.node) ? edit.node : null })
+        repaint()
+      },
+      onDrop: (atom) => {
+        const edit = filterDropAtom(this.lensOf(host, entry.source).filter ?? null, atom)
+        if (!edit.changed) return
+        this.setLens(host, entry.source, { filter: filterNodeActive(edit.node) ? edit.node : null })
+        repaint()
+      },
+      onClear: () => {
+        if (!this.filterActive(host, entry.source)) return
+        this.setLens(host, entry.source, { filter: null })
+        repaint()
+      },
+      ...(editable && this.deps.openDerivedSlice
+        ? {
+            onEdit: (anchor: HTMLElement) =>
+              this.deps.openDerivedSlice?.(
+                host,
+                entry.source,
+                this.lensOf(host, entry.source).filter ?? null,
+                anchor.getBoundingClientRect(),
+                t(DERIVED_WHY[entry.source]),
+              ),
+          }
+        : {}),
+      search: true,
+    })
+    if (!editable) {
       const note = document.createElement('p')
       note.className = 'vopt-note'
       note.textContent = t('ui.mount.lensReadonlyDay')
@@ -2157,20 +2161,8 @@ export class MountArea {
   }
 
   private filterActive(host: Block, source: DerivedSource): boolean {
-    return this.lensOf(host, source).filter !== undefined
-  }
-
-  /** 改一份 chips：真变了才落、才重画这一屏（返回给弹层决定要不要跟着重画） */
-  private mutateFilter(
-    host: Block,
-    source: DerivedSource,
-    fn: (s: QuickFilterState) => QuickFilterState | null,
-  ): boolean {
-    const chips = this.filterOf(host, source)
-    if (!chips) return false
-    const next = fn(chips)
-    if (!next) return false
-    return this.setLens(host, source, { filter: quickFilterNode(next) })
+    const filter = this.lensOf(host, source).filter
+    return filter !== undefined && filterNodeActive(filter)
   }
 
   /**

@@ -498,9 +498,13 @@ function showViewOptions(owner: ViewOwnerRef): void {
         return [...keys]
       },
       ...(owner.kind === 'block' ? { openChildProps: (blockId: string) => showChildPropsPicker(blockId) } : {}),
-      openBuilder: () => {
+      openFilterTree: (trigger: HTMLElement) => {
         layers.closePopover()
-        openQueryBuilder(owner)
+        openViewSlice(
+          owner,
+          readViewSet(owners.read(owner) ?? { views: [] }).active?.id ?? '',
+          trigger.getBoundingClientRect(),
+        )
       },
     })
     box.append(panel.root)

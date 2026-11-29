@@ -284,8 +284,6 @@ export interface ViewHostDeps {
   }) => void
   /** 关掉镜头浮层（宿主 dispose 时收自己的尾；不去关别人的层） */
   closeLens?: () => void
-  /** 复杂条件交给条件构建器（选项面板的筛选节认不出 chips 时给） */
-  openBuilder?: () => void
   /** 声明层选择器（选项面板显示节的「编辑默认」；`_childProps` 写口不变） */
   openChildProps?: (blockId: string) => void
   /** 标题列的投影（run/marks/引用/图片）——由装配层注入，`ui` 不拿整片森林 */
@@ -1866,7 +1864,12 @@ export class ViewHost {
         cardinalityOf: (id) => this.cardinalityOf(id),
         invoke: (name, args) => this.deps.invoke(name, args),
         ...(this.deps.openChildProps ? { openChildProps: this.deps.openChildProps } : {}),
-        ...(this.deps.openBuilder ? { openBuilder: this.deps.openBuilder } : {}),
+        ...(this.deps.openSlice
+          ? {
+              openFilterTree: (anchor: HTMLElement) =>
+                this.deps.openSlice?.(this.writeOwner, this.view?.id ?? '', anchor.getBoundingClientRect()),
+            }
+          : {}),
         // 自定义编辑态的预选基线：表格＝计算列；rich 看法＝这批记录里真有值的键
         displayDefaults: () => {
           if (this.view?.kind === 'table') {

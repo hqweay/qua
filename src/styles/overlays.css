@@ -1158,11 +1158,25 @@
   outline: none;
   border-bottom-color: var(--ui-border);
 }
-/* 清除筛选：一颗退回到「没有条件」，不必逐颗摘 */
-.quick-filter-clear {
+/* 复合条件：拆不成两列 chips 时只画一句摘要，不假装能逐颗摘 */
+.quick-filter-complex {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+}
+.quick-filter-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-4);
+}
+/* 清除筛选 / 编辑条件：两颗文字按钮，退回「没有条件」与「打开全集条件树」 */
+.quick-filter-clear,
+.quick-filter-edit {
   display: inline-flex;
   align-items: center;
-  align-self: flex-start;
   gap: var(--ui-gap-1);
   background: none;
   border: 0;
@@ -1172,7 +1186,8 @@
   color: var(--ui-text-tertiary);
   cursor: pointer;
 }
-.quick-filter-clear:hover {
+.quick-filter-clear:hover,
+.quick-filter-edit:hover {
   color: var(--ui-text);
 }
 

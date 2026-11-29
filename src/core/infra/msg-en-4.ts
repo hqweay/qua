@@ -395,5 +395,8 @@ export const EN4 = {
   'ui.filter.empty': 'No pages, tags, references, or fields in the current results to filter by',
   'ui.filter.emptyCenter': 'No pages, tags, references, or fields here to filter by',
   'ui.filter.searchHint': 'Find a page, tag, reference, or field...',
+  'ui.filter.complex': 'Compound condition',
+  'ui.filter.conditionCount': 'Conditions · {count}',
+  'ui.filter.editCondition': 'Edit condition...',
   'ui.filter.clear': 'Clear filter',
 } as const satisfies Partial<Record<MsgId, string>>

@@ -1,35 +1,32 @@
 /**
- * **快速筛选**的模型测试（chips：派生面／查询块／中心大纲共用一份）。
+ * **快速筛选**的模型测试（条件是 `QueryNode`，chips 只是它的紧凑投影）。
  *
- * 这里钉的是七件在界面上看不出对错的事：
- *   ① 状态按**条件语言的形状**存，投影（`quickFilterNode`）产出的就是合法条件节点；
- *   ② **逆投影**（`chipsOfFilter`）认得出就原样读回来，认不出返回 `null`（不静默画错）；
- *   ③ 判定走**位置事实**：页＝祖先链、标签＝归属边——记录面与大纲行同一份；
- *   ④ **空 chips＝无筛选**：原样返回同一引用，不是「筛了一遍恰好全过」；
- *   ⑤ 加／摘是**纯函数**：没变化返回 `null`，挪列是改手势不是加两颗，入参永不被改；
- *   ⑥ **包含收窄（且）**、**排除连同子树**：记录面与大纲的行遍历同答；
- *   ⑦ 候选与计数来自**未筛**的那一批：去掉一个 chip 不会让候选自己消失。
+ * 这里钉的是界面上看不出对错的几件事：
+ *   ① 投影（`quickFilterNode`）产出的是合法条件节点，逆投影（`chipsOfFilter`）认得出就原样读回；
+ *   ② **任意树上的 chip 编辑**（`filterAddAtom`／`filterDropAtom`）：追加、挪列、嵌套不拆；
+ *   ③ **行筛选拆分**（`quickFilterParts`）：根层非原子是子树排除，嵌套 `not` 留在条件里；
+ *   ④ 候选与计数来自**未筛**的那一批，且引用/属性 chip 走同一个查询引擎求值；
+ *   ⑤ 行遍历的三态：命中＋祖先、排除连子树、编辑中不筛（后者在 row-projection 测试）。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  applyQuickFilter,
   chipsOfFilter,
   EMPTY_QUICK_FILTER,
   fieldTableOf,
+  filterAddAtom,
+  filterDropAtom,
+  filterNodeActive,
   filterVisibleRows,
   isQueryNode,
   isQuerySpec,
   mkPropDef,
   quickFilterActive,
-  quickFilterAdd,
-  quickFilterAtomMatches,
   quickFilterCandidates,
-  quickFilterDrop,
-  quickFilterIncludeNode,
   quickFilterNode,
+  quickFilterParts,
   quickFilterRemoveNode,
-  quickFilterVerdict,
+  runQuery,
   sameQuickFilterAtom,
   type Block,
   type QuickFilterAtom,
@@ -72,70 +69,15 @@ const refAtom = (to: string): QuickFilterAtom => ({ ref: { to, kind: ['inline'] 
 /** 属性 chip＝「这一栏有值」（与 `{prop:{empty:false}}` 同一份判据） */
 const propAtom = (id: string): QuickFilterAtom => ({ prop: { id, empty: false } })
 
-/* ------------------------------------------------------------ 判定 */
-
-test('窄谓词：页＝祖先链上有它（不含自己）；标签＝行块的归属边（按 id）', () => {
-  const r = row('r1', [PAGE_A, NESTED], [TAG_X])
-  assert(quickFilterAtomMatches(pageAtom('a-page'), r), '祖先链上的页要命中')
-  // 谓词只认 id（与 {up:{is}} 同构）；「祖先是不是页」由候选收集那一侧把关
-  assert(quickFilterAtomMatches(pageAtom('nested'), r), '祖先按 id 判定，不限身份')
-  assert(quickFilterAtomMatches(tagAtom('tag-x'), r), '行块带的标签要命中')
-  assert(quickFilterAtomMatches(tagAtom('tag-y'), r) === false, '没带的标签不命中')
-  assert(quickFilterAtomMatches(tagAtom('别的id'), r) === false, '没带的 id 不命中')
-  // 行块自己不是自己的祖先：{up} 与求值器同一条口径（祖先链不含自己）
-  assert(quickFilterAtomMatches(pageAtom('r1'), r) === false)
-})
-
-test('空 chips＝无筛选：原样返回同一引用，不复制、不筛', () => {
-  const rows = [row('r1', [PAGE_A], []), row('r2', [PAGE_B], [])]
-  assert(applyQuickFilter(rows, EMPTY_QUICK_FILTER) === rows, '空状态要原样放行')
-  assert(quickFilterActive(EMPTY_QUICK_FILTER) === false)
-})
-
-test('包含列之间是「且」（再点一颗是收窄）', () => {
-  const rows = [
-    row('r1', [PAGE_A], [TAG_X]),
-    row('r2', [PAGE_A], [TAG_Y]),
-    row('r3', [PAGE_B], [TAG_X]),
-    row('r4', [PAGE_A], [TAG_X]),
-  ]
-  const one = applyQuickFilter(rows, { include: [pageAtom('a-page')], remove: [] })
-  assert.deepEqual(one.map((r) => r.block.id), ['r1', 'r2', 'r4'], '一颗＝只留命中它的')
-  const two = applyQuickFilter(rows, { include: [pageAtom('a-page'), tagAtom('tag-x')], remove: [] })
-  assert.deepEqual(two.map((r) => r.block.id), ['r1', 'r4'], '第二颗把前一颗的结果再收窄')
-})
-
-test('排除列：命中行藏掉；记录面没有子树，只有行自己', () => {
-  const rows = [row('r1', [PAGE_A], [TAG_X]), row('r2', [PAGE_A], [TAG_Y]), row('r3', [PAGE_B], [])]
-  const kept = applyQuickFilter(rows, { include: [], remove: [tagAtom('tag-x')] })
-  assert.deepEqual(kept.map((r) => r.block.id), ['r2', 'r3'], '只有自己带那个标签的行被藏掉')
-})
-
-test('只有排除时其余全留（三态里的 keep，不是 neutral）', () => {
-  const r = row('r1', [PAGE_A], [])
-  assert.equal(quickFilterVerdict({ include: [], remove: [tagAtom('tag-x')] }, r), 'keep')
-})
-
 /* ------------------------------------------------------------ 状态 */
-
-test('加／摘是纯函数：没变化返回 null；挪列是改手势；入参不被改', () => {
-  const start: QuickFilterState = { include: [pageAtom('a-page')], remove: [] }
-  const frozen = JSON.stringify(start)
-  assert(quickFilterAdd(start, pageAtom('a-page'), 'include') === null, '已在目标列 ⇒ 没有变化')
-  assert(quickFilterDrop(start, tagAtom('任务')) === null, '不在任何列 ⇒ 没有变化')
-  const moved = quickFilterAdd(start, pageAtom('a-page'), 'remove')
-  assert(moved, '在另一列 ⇒ 挪列')
-  assert.deepEqual(moved, { include: [], remove: [pageAtom('a-page')] }, '同一颗 chip 只在一列')
-  assert.equal(JSON.stringify(start), frozen, '入参状态不被改')
-  const dropped = quickFilterDrop({ include: [pageAtom('a-page')], remove: [] }, pageAtom('a-page'))
-  assert.deepEqual(dropped, { include: [], remove: [] }, '摘 chip ＝ 删节点')
-})
 
 /* ------------------------------------------------------------ 与条件语言互转 */
 
 test('条件投影：形状与判定逐字对应，且是条件语言认得的合法节点', () => {
   assert(quickFilterNode(EMPTY_QUICK_FILTER) === null, '空 chips ＝ 没有条件')
+  assert.equal(quickFilterActive(EMPTY_QUICK_FILTER), false)
   const one: QuickFilterState = { include: [pageAtom('a-page')], remove: [] }
+  assert.equal(quickFilterActive(one), true)
   assert.deepEqual(quickFilterNode(one), pageAtom('a-page'), '单颗原样就是那个原子')
   const multi: QuickFilterState = { include: [pageAtom('a-page'), tagAtom('任务')], remove: [pageAtom('b-page')] }
   const node = quickFilterNode(multi)
@@ -196,8 +138,6 @@ test('候选：页候选只收带页露面的祖先；标签候选收行块的�
     ],
     '标签计数＝带着这条边的行数；按计数降序、同数按先出现序',
   )
-  const kept = applyQuickFilter(rows, { include: [c.pages[0]!.atom], remove: [] })
-  assert.equal(kept.length, 2, '候选自带的原子就是判定用的那颗 chip')
   assert(sameQuickFilterAtom(c.pages[0]!.atom, pageAtom('a-page')), '页候选的原子形状是 {up:{is}}')
   assert(sameQuickFilterAtom(c.tags[0]!.atom, tagAtom('tag-x')), '标签候选的原子是标签块 id')
 })
@@ -215,11 +155,15 @@ test('引用候选：正文里的日期引用进 chips，投影/逆投影往返'
   assert.deepEqual(c.refs.map((x) => [x.label, x.count]), [['2026-11-29', 1]], '日期引用要成为候选')
   const atom = c.refs[0]!.atom
   assert(sameQuickFilterAtom(atom, refAtom(day.id)), '引用候选的原子是 {ref:{to,kind:[inline]}}')
-  assert(quickFilterAtomMatches(atom, refRow), '带这条正文引用的行命中')
   const state: QuickFilterState = { include: [atom], remove: [] }
   const node = quickFilterNode(state)
   assert(isQueryNode(node), '引用 chip 投影必须是条件语言认得的节点')
   assert(isQuerySpec({ where: node }), '放进 spec 验形也要过')
+  assert.deepEqual(
+    runQuery({ where: node! }, { blocks: [day, refRow.block] }).map((h) => h.blockId),
+    [refRow.block.id],
+    '查询引擎按这条引用条件命中该行',
+  )
   assert.deepEqual(chipsOfFilter(node), state, '按 id 的短写法往返逐字节相等')
 })
 
@@ -234,28 +178,69 @@ test('属性候选：有值的栏成为 chip（任务块＝任务状态有值）
   assert.deepEqual(c.fields.map((x) => [x.label, x.count]), [['任务状态', 1]], '只收有值的栏')
   const atom = c.fields[0]!.atom
   assert.deepEqual(atom, propAtom('prop-task'), '属性候选的原子是 {prop:{id,empty:false}}')
-  assert(quickFilterAtomMatches(atom, { ...task, fields: table }), '任务块命中')
-  assert(!quickFilterAtomMatches(atom, { ...plain, fields: table }), '没有这一栏的块不命中')
   const state: QuickFilterState = { include: [atom], remove: [] }
   const node = quickFilterNode(state)
   assert(isQueryNode(node), '属性 chip 投影必须是条件语言认得的节点')
   assert(isQuerySpec({ where: node }), '放进 spec 验形也要过')
+  assert.deepEqual(
+    runQuery({ where: node! }, { blocks: [def, task.block, plain.block] }).map((h) => h.blockId),
+    [task.block.id],
+    '查询引擎按「这一栏有值」命中任务块，普通块不命中',
+  )
   assert.deepEqual(chipsOfFilter(node), state, '属性 chip 也要往返逐字节相等')
 })
 
-test('包含/排除各自投影：排除求集合时不带 not（连子树由行遍历加）', () => {
+test('排除列投影成 any：求「被排除的块集合」时不带 not（连子树由行遍历加）', () => {
   const state: QuickFilterState = {
     include: [pageAtom('a-page'), tagAtom('tag-x')],
     remove: [tagAtom('tag-y'), pageAtom('b-page')],
   }
-  assert.deepEqual(quickFilterIncludeNode(state), {
-    all: [pageAtom('a-page'), tagAtom('tag-x')],
-  })
   assert.deepEqual(quickFilterRemoveNode(state), {
     any: [tagAtom('tag-y'), pageAtom('b-page')],
   })
-  assert(quickFilterIncludeNode(EMPTY_QUICK_FILTER) === null)
   assert(quickFilterRemoveNode(EMPTY_QUICK_FILTER) === null)
+})
+
+test('任意条件树上的 chip 编辑：追加进根 all，挪列是改手势，不拆原有结构', () => {
+  const a = tagAtom('tag-x')
+  const b = tagAtom('tag-y')
+  const first = filterAddAtom(null, a, 'include')
+  assert.deepEqual(first, { node: a, changed: true })
+  assert.deepEqual(filterAddAtom(first.node, a, 'include'), { node: first.node, changed: false }, '同一列不重复')
+  const second = filterAddAtom(first.node, b, 'include')
+  assert.deepEqual(second.node, { all: [a, b] }, '第二颗包成 all')
+  const moved = filterAddAtom(second.node, a, 'remove')
+  assert.deepEqual(moved.node, { all: [b, { not: a }] }, '挪列不是并存')
+
+  // 复杂条件不被拆开：整棵树当作一个子项，新 chip 追加
+  const complex = { any: [pageAtom('a-page'), tagAtom('tag-y')] }
+  const appended = filterAddAtom(complex, a, 'include')
+  assert.deepEqual(appended.node, { all: [complex, a] })
+
+  assert.deepEqual(filterDropAtom(second.node, a), { node: b, changed: true }, '摘一颗只动根层')
+  assert.deepEqual(filterDropAtom(complex, a), { node: complex, changed: false }, '嵌套里的同形原子不摘')
+  assert.deepEqual(filterDropAtom(a, a), { node: null, changed: true }, '最后一颗摘掉＝没有条件')
+})
+
+test('任意条件树拆成行筛选的两份：根层非原子是排除，嵌套 not 留在条件里', () => {
+  const complex = { any: [pageAtom('a-page'), tagAtom('tag-y')] }
+  const node = { all: [pageAtom('a-page'), { not: tagAtom('tag-x') }, complex] }
+  assert.deepEqual(quickFilterParts(node), {
+    include: { all: [pageAtom('a-page'), complex] },
+    remove: [tagAtom('tag-x')],
+  })
+  assert.deepEqual(quickFilterParts({ not: tagAtom('tag-x') }), {
+    include: null,
+    remove: [tagAtom('tag-x')],
+  })
+  assert.deepEqual(quickFilterParts({ not: complex }), { include: { not: complex }, remove: [] }, '复合取反不是排除手势')
+})
+
+test('空条件树＝没有筛选（面板里清空再应用是撤掉镜头）', () => {
+  assert.equal(filterNodeActive(null), false)
+  assert.equal(filterNodeActive({ all: [] }), false)
+  assert.equal(filterNodeActive({ any: [] }), false)
+  assert.equal(filterNodeActive(tagAtom('tag-x')), true)
 })
 
 /* ------------------------------------------------------------ 行筛选（大纲） */

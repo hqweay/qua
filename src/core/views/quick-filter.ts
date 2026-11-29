@@ -1,31 +1,34 @@
 /**
- * **快速筛选**：chips 状态、判定、候选，以及它与条件语言的双向投影。
+ * **快速筛选**：chips 的投影/编辑、候选，以及行筛选拆分。命中判定只有查询引擎一份。
  *
  * ## 不造新机制：chips 是「条件」的另一个编辑档
  *
- * chips 的状态按**条件语言的形状**存——页是 `{up:{is:页 id}}`、标签是 `{tag:标签块 id}`、
+ * **状态本身是 `QueryNode`**（一棵条件树）；两列 chips 只是它在「根层是一串原子／非原子」
+ * 时的紧凑画法。投影认得出就画 chips，认不出就画一句摘要并把编辑权交回条件树——
+ * 所以「再加一种属性/算子」不需要动筛选器：它本来就是条件语言的一格。
+ *
+ * chips 的原子按**条件语言的形状**存——页是 `{up:{is:页 id}}`、标签是 `{tag:标签块 id}`、
  * 正文引用是 `{ref:{to,kind:['inline']}}`、属性是 `{prop:{id,empty:false}}`；
- * 排除列包一层「非」。它就是「这一屏按什么选」的另一种画法，不是第二套过滤：
- * 摘一颗 chip ＝ 删一个条件节点；`quickFilterNode` 是这份状态的**全路径投影**，
+ * 排除列包一层「非」。摘一颗 chip ＝ 删一个条件节点；`quickFilterNode` 是这份状态的**全路径投影**，
  * `chipsOfFilter` 是它的**逆**（认得出的形状原样读回来，认不出返回 `null`）。
  * 两个方向都只有一个落点，所以「chips 改的」与「条件树改的」永远是同一份答案。
+ * `filterAddAtom`／`filterDropAtom` 直接改任意树：复杂条件不被拆开，新 chip 追加到根 `all`。
  *
- * ## 三条语义（三个面共用一条）
+ * ## 三条语义（所有筛选面共用一条）
  *
- *   · **包含列之间是「且」**：再点一颗是**收窄**，不是并集。用户的动作是「再筛一刀」，
- *     所以候选上的计数会随选择变小——那是「再筛一刀还剩几行」，正是这次手势要回答的。
+ *   · **包含列之间是「且」**：再点一颗是**收窄**，不是并集；求值仍是条件语言的 `all`。
  *   · **排除列之间也是「且」**（都不许命中）；
  *   · **排除藏的是「这一块 ＋ 它的子树」**：块级大纲里，一条被排除的块带着它的孩子
- *     一起消失（孩子属于它）。判定 = 「自己或任一祖先命中」，在记录面上就是
- *     `path` 命中——同一个判据，两处行形状不同但答案一致。
+ *     一起消失（孩子属于它）。判定 = 「自己或任一祖先命中」，由 `quickFilterParts` 拆出
+ *     根层「非原子」，再喂给行遍历。
  *   · **两列同时有值时先藏后留**：排除优先。
  *
- * ## 判定读**行自己的事实**
+ * ## 判定不在这里
  *
- * 一行要回答的是：祖先链上有没有这个页、自己带没带这个标签／正文引用／有值的栏。
- * `QuickFilterRow` 把这些事实现给出来，所以同一份判定能喂给记录面与编辑器面。
- * 中心大纲的正式路径走**既有查询引擎**（`kb.query`），这里保留同一个窄谓词给记录
- * 与测试——条件语义仍然只有求值器那一份，chip 只是它的投影。
+ * 命中判定只有**查询引擎**一份（`kb.query`）。这里只做三件事：
+ *   ① 从当前材料发现候选（页／标签／正文引用／有值属性）；
+ *   ② 把任意条件树投影成 chips，或拆成行筛选的两份（`quickFilterParts`）；
+ *   ③ 在任意树上增删一颗 chip（`filterAddAtom`／`filterDropAtom`），不拆原有结构。
  *
  * ⚠️ **标签 chip 存的是标签块 id**：条件语言的 `{tag}` 按 id 解析（与 `{prop}` 同一条
  *    「键是 id」纪律）⇒ 投影出去的节点可以直接求值；显示名一律现解析。
@@ -33,10 +36,10 @@
  */
 import { displayTextOf } from '../identity/alias.ts'
 import { hasList, type Block } from '../model/model.ts'
-import type { RowVerdict } from '../model/tree.ts'
 import { refRunsOf } from '../model/runs.ts'
 import { isEngineProp } from '../props/fields.ts'
 import { readField, type FieldTable } from '../props/props.ts'
+import { treeLeafCount, treeOfSpec } from '../query/query-tree.ts'
 import type { QueryNode } from '../query/query.ts'
 
 /**
@@ -64,17 +67,15 @@ export interface QuickFilterState {
 export const EMPTY_QUICK_FILTER: QuickFilterState = { include: [], remove: [] }
 
 /**
- * 判定一行要读的事实。
+ * 判定候选要读的事实：行块本身 ＋ 祖先链 ＋ 自己的标签。
  *
  * `ViewRecord` 结构满足它（记录面直接用）；编辑器的一行现造（见 `ui/chrome/center-filter`）。
- * `block` 是行块本身（引用与属性问的是它自己的正文／值）；`fields` 只在判 `prop` 时需要，
- * 同一批记录共享一份字段表。
+ * 真正的命中判定不在这里复写：中心/视图都交给查询引擎（`kb.query`），这里只负责发现候选。
  */
 export interface QuickFilterRow {
   block: Block
   path: readonly Block[]
   tags: readonly Block[]
-  fields?: FieldTable
 }
 
 /** 一颗 chip 的目标 id（页／标签／引用目标／属性定义；显示名由调用方现解析） */
@@ -97,57 +98,120 @@ export function sameQuickFilterAtom(a: QuickFilterAtom, b: QuickFilterAtom): boo
 }
 
 /**
- * 加一颗 chip（**纯函数**：不改入参，真变了才返回新状态）。
- *
- * 已在目标列 ⇒ `null`（没有变化，调用方不必重画）；在另一列 ⇒ **挪列**——
- * 「Shift+点」是改手势，不是同时加两颗：同一个原子同时出现在「且」与「非」里
- * 会互相抵消，条件语言的读法里就不该有这个状态。
+ * 这份状态有没有在筛（两列都空＝没有）。chips 是条件树的投影；
+ * 真正的编辑走 `filterAddAtom`／`filterDropAtom`（任意树）。
  */
-export function quickFilterAdd(
-  state: QuickFilterState,
-  atom: QuickFilterAtom,
-  to: 'include' | 'remove',
-): QuickFilterState | null {
-  const target = state[to]
-  if (target.some((a) => sameQuickFilterAtom(a, atom))) return null
-  const drop = (list: readonly QuickFilterAtom[]): QuickFilterAtom[] =>
-    list.filter((a) => !sameQuickFilterAtom(a, atom))
-  if (to === 'include') return { include: [...target, atom], remove: drop(state.remove) }
-  return { include: drop(state.include), remove: [...target, atom] }
-}
-
-/** 摘一颗 chip（＝删掉那个条件节点）；本来就不在 ⇒ `null`（没有变化） */
-export function quickFilterDrop(state: QuickFilterState, atom: QuickFilterAtom): QuickFilterState | null {
-  const include = state.include.filter((a) => !sameQuickFilterAtom(a, atom))
-  const remove = state.remove.filter((a) => !sameQuickFilterAtom(a, atom))
-  if (include.length === state.include.length && remove.length === state.remove.length) return null
-  return { include, remove }
-}
-
-/** 这份状态有没有在筛（两列都空＝没有） */
 export function quickFilterActive(state: QuickFilterState): boolean {
   return state.include.length > 0 || state.remove.length > 0
 }
 
-/* ------------------------------------------------------------ 判定 */
+/**
+ * 一棵条件树算不算「在筛」。空条件 `{all:[]}` 是「一条都不留」还是「没有条件」？
+ * 在这个入口里它是**没有条件**：面板里清空条件再应用，用户的意思是撤掉筛选。
+ */
+export function filterNodeActive(node: QueryNode | null): node is QueryNode {
+  if (node === null) return false
+  // 条件树清空后应用的是空组（编辑器用 `{all:[]}`／`{any:[]}` 表示「没有条件」）
+  if ('all' in node && node.all.length === 0) return false
+  if ('any' in node && node.any.length === 0) return false
+  return true
+}
 
 /**
- * 一颗 chip 对一行的**自身**命中不命中（不含「祖先被排除」那条——那是 `quickFilterVerdict`）。
- *
- * 祖先链读记录里已带着的那条（与求值器的可见树是同一条父链，不含自己）；
- * 标签读行块自己的归属边（`_tags`），**不含**经由下级标签的「算作」——
- * 那是成员栏的口径，不是「这块带着什么标签」的口径。
- *
- * 引用与属性读**行块自己**：引用只认正文里的 `[[ ]]`（`kind:'inline'`），属性走
- * `readField` 的同一条「有没有这一栏」口径（与 `{prop:{empty:false}}` 同答）。
+ * 条件树的叶子数（面板摘要用）。条件树表达不了（`treeOfSpec` 返回 `null`）⇒ `null`：
+ * 调用方说「复合条件」，不拿一个猜出来的条数冒充。
  */
-export function quickFilterAtomMatches(atom: QuickFilterAtom, row: QuickFilterRow): boolean {
-  if ('up' in atom) return row.path.some((p) => p.id === atom.up.is)
-  if ('tag' in atom) return row.tags.some((t) => t.id === atom.tag)
-  if ('ref' in atom) return refRunsOf(row.block.content).some((r) => r.to === atom.ref.to)
-  const table = row.fields
-  if (table) return !isEmptyValue(readField(row.block, atom.prop.id, table).value)
-  return !isEmptyValue(row.block.props?.[atom.prop.id])
+export function quickFilterNodeLeafCount(node: QueryNode | null): number | null {
+  if (node === null) return 0
+  const draft = treeOfSpec({ where: node })
+  return draft ? treeLeafCount(draft.root) : null
+}
+
+/** 几棵条件合成一棵：0 ⇒ null（没有条件），1 ⇒ 它自己（不包 `all`），多 ⇒ `all` */
+function combineNodes(items: readonly QueryNode[]): QueryNode | null {
+  if (items.length === 0) return null
+  if (items.length === 1) return items[0]!
+  return { all: [...items] }
+}
+
+/** 一次 chip 编辑：`changed:false` ＝ 没变化（调用方不必重画） */
+export interface QuickFilterEdit {
+  node: QueryNode | null
+  changed: boolean
+}
+
+/**
+ * **把一颗 chip 加进任意条件树**——这是面板能对「复杂条件」也保持可操作的原因。
+ *
+ * 规则与两列 chips 逐字一致：同一颗在目标列 ⇒ 不重复；在另一列 ⇒ **挪列**（不是并存）；
+ * 其余情况追加到根 `all`。根不是 `all` 时包一层 `all`，不拆原有条件——
+ * 「我知道该做、也做得了」的编辑只有这一种，剩下的交给条件树。
+ */
+export function filterAddAtom(
+  node: QueryNode | null,
+  atom: QuickFilterAtom,
+  to: 'include' | 'remove',
+): QuickFilterEdit {
+  const items: readonly QueryNode[] = node === null ? [] : 'all' in node ? node.all : [node]
+  const direct = items.findIndex((n) => {
+    const a = atomOfNode(n)
+    return a !== null && sameQuickFilterAtom(a, atom)
+  })
+  const negated = items.findIndex((n) => {
+    const a = removedAtomOfNode(n)
+    return a !== null && sameQuickFilterAtom(a, atom)
+  })
+  const addition: QueryNode = to === 'include' ? atom : { not: atom }
+  if (to === 'include') {
+    if (direct >= 0) return { node, changed: false }
+    const rest = negated >= 0 ? items.filter((_, i) => i !== negated) : items
+    return { node: combineNodes([...rest, addition]), changed: true }
+  }
+  if (negated >= 0) return { node, changed: false }
+  const rest = direct >= 0 ? items.filter((_, i) => i !== direct) : items
+  return { node: combineNodes([...rest, addition]), changed: true }
+}
+
+/**
+ * **从条件树里摘一颗 chip**：只认根层的原子与「非原子」。
+ *
+ * 嵌套组里的同名字原子不摘——那会悄悄拆掉一棵用户搭的结构；认不出的形状由条件树编辑。
+ */
+export function filterDropAtom(node: QueryNode | null, atom: QuickFilterAtom): QuickFilterEdit {
+  const items: readonly QueryNode[] = node === null ? [] : 'all' in node ? node.all : [node]
+  const index = items.findIndex((n) => {
+    const direct = atomOfNode(n)
+    if (direct !== null && sameQuickFilterAtom(direct, atom)) return true
+    const negated = removedAtomOfNode(n)
+    return negated !== null && sameQuickFilterAtom(negated, atom)
+  })
+  if (index < 0) return { node, changed: false }
+  return { node: combineNodes(items.filter((_, i) => i !== index)), changed: true }
+}
+
+/**
+ * 把任意条件树拆成「行筛选要的两份」：
+ *   · `include` —— 根层其余条件（命中行＋祖先上下文）；
+ *   · `remove` —— 根层的「非原子」chip（命中即连子树藏掉）。
+ *
+ * 嵌套在组里的 `not` **不**升级成子树排除：它是条件逻辑的一部分，不是面板的排除手势。
+ */
+export function quickFilterParts(node: QueryNode | null): {
+  include: QueryNode | null
+  remove: QuickFilterAtom[]
+} {
+  const items: readonly QueryNode[] = node === null ? [] : 'all' in node ? node.all : [node]
+  const include: QueryNode[] = []
+  const remove: QuickFilterAtom[] = []
+  for (const item of items) {
+    const negated = removedAtomOfNode(item)
+    if (negated !== null) {
+      remove.push(negated)
+      continue
+    }
+    include.push(item)
+  }
+  return { include: combineNodes(include), remove }
 }
 
 /** 值与查询的 `empty` 算子同一口径（缺省／空串／空数组＝空） */
@@ -156,52 +220,7 @@ function isEmptyValue(v: unknown): boolean {
   return Array.isArray(v) && v.length === 0
 }
 
-/** 一行在这一份状态下的三态：与行遍历的三态是同一份（`RowVerdict`） */
-export type QuickFilterVerdict = RowVerdict
-
-/**
- * 一行该不该留下。
- *
- * 判定顺序是语义，不是实现细节：**先看排除**（自己命中即去掉，连同子树），
- * 再要求包含列**全部**命中（且）。包含列为空 ⇒ 不因包含去掉任何行。
- */
-export function quickFilterVerdict(state: QuickFilterState, row: QuickFilterRow): QuickFilterVerdict {
-  // 排除：命中自身即去掉。祖先被排除的那条由行遍历负责（子树连带），不在这里追加——
-  // 记录面本身没有嵌套，编辑器面由 `filterVisibleRows` 一次走完。
-  if (state.remove.some((a) => quickFilterAtomMatches(a, row))) return 'drop'
-  /**
-   * **只有排除时其余全留**：`neutral` 在行遍历里是「靠命中后代才留下」，
-   * 只排除的那一份没有任何「命中」行 —— 返回 neutral 会把整屏筛成空白。
-   */
-  if (state.include.length === 0) return 'keep'
-  return state.include.every((a) => quickFilterAtomMatches(a, row)) ? 'keep' : 'neutral'
-}
-
-/**
- * 把 chips 状态用到一串记录上（派生面／查询结果的记录面）。
- *
- * 返回**新数组**，不改造入参的行；空 chips 时原样返回同一引用——
- * 「没筛」是调用方能一眼确认的事实，不是「筛了一遍恰好全过」。
- */
-export function applyQuickFilter<R extends QuickFilterRow>(records: readonly R[], state: QuickFilterState): R[] {
-  if (!quickFilterActive(state)) return records as R[]
-  /**
-   * 记录面**没有嵌套**：没有「留作上下文的祖先」这回事。
-   * `neutral`（不命中包含列）在这一面就是不留——`keep` 才是答案。
-   */
-  return records.filter((r) => quickFilterVerdict(state, r) === 'keep')
-}
-
 /* ------------------------------------------------------------ 与条件语言互转 */
-
-/**
- * 包含列的条件投影（空 ⇒ `null`）。**排除列不在里面**：排除在行遍历里要
- * 「自己或任一祖先命中 ⇒ 连子树藏掉」，那需要一份单独的集合。
- */
-export function quickFilterIncludeNode(state: QuickFilterState): QueryNode | null {
-  if (state.include.length === 0) return null
-  return state.include.length === 1 ? state.include[0]! : { all: [...state.include] }
-}
 
 /**
  * 排除列的条件投影（空 ⇒ `null`）。一条排除＝命中即去掉；多条之间是「任一命中」，
@@ -216,7 +235,7 @@ export function quickFilterRemoveNode(state: QuickFilterState): QueryNode | null
  * chips 状态的**条件语言投影**（同一份条件的全路径读法；空 ⇒ `null`＝没有条件）。
  *
  * 包含列之间是「且」；排除是「自己或任一祖先命中 ⇒ 去掉」——这正是
- * 「藏掉这一块连同子树」，与 `quickFilterVerdict` ＋ 行遍历逐字对应。
+ * 「藏掉这一块连同子树」，与行遍历的三态判据逐字对应。
  */
 export function quickFilterNode(state: QuickFilterState): QueryNode | null {
   const parts: QueryNode[] = []

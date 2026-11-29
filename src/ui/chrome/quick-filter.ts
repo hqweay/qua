@@ -35,14 +35,26 @@ export interface QuickFilterDeps {
   candidates?: () => QuickFilterCandidates
   /** 现在的两列 chips（组件不持有状态） */
   state: () => QuickFilterState
+  /**
+   * 条件树里有换不成两列 chips 的部分（复合／嵌套）。给了就画成一行摘要，
+   * 不假装能拆成 chip；候选仍然可点，追加进原树。
+   */
+  complexSummary?: string
+  /** 这棵树算不算在筛（复杂条件时 `state` 是空的，不能用它判断） */
+  active?: boolean
   /** 已选 chip 的显示名（名字是显示层的事，不进状态） */
   labelOf: (atom: QuickFilterAtom) => string
   /** 加一颗（已在另一列时由模型层挪列）；改完由持有方重画这一屏与这份内容 */
   onAdd: (atom: QuickFilterAtom, to: 'include' | 'remove') => void
   /** 摘一颗 */
   onDrop: (atom: QuickFilterAtom) => void
-  /** 清空两列（有筛选时才有这颗按钮） */
+  /** 清空条件树（有筛选时才有这颗按钮） */
   onClear?: () => void
+  /**
+   * 打开完整条件树（任意嵌套、任意算子、任意属性）。
+   * 这是「面板只是快捷入口，条件语言才是全集」的出口；没有它的面不给按钮。
+   */
+  onEdit?: (anchor: HTMLElement) => void
   /**
    * 已选 chip 的二级动作（移到另一列／移除）。
    *
@@ -66,16 +78,27 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
   host.replaceChildren()
 
   const state = deps.state()
-  const active = quickFilterActive(state)
+  const active = deps.active ?? quickFilterActive(state)
+  const complex = deps.complexSummary !== undefined
 
-  /* 两列：包含／排除。空列不画占位——列头本身就是这一列的说明 */
-  const cols = document.createElement('div')
-  cols.className = 'quick-filter-cols'
-  cols.append(
-    filterCol('include', 'ui.filter.include', state.include, deps),
-    filterCol('remove', 'ui.filter.remove', state.remove, deps),
-  )
-  host.appendChild(cols)
+  if (complex) {
+    const row = document.createElement('div')
+    row.className = 'quick-filter-complex'
+    row.dataset.tip = deps.complexSummary
+    row.setAttribute('aria-label', deps.complexSummary ?? '')
+    renderIcon(row, 'lucide:quote', 'quote', 'sm')
+    row.append(document.createTextNode(deps.complexSummary ?? ''))
+    host.appendChild(row)
+  } else {
+    /* 两列：包含／排除。空列不画占位——列头本身就是这一列的说明 */
+    const cols = document.createElement('div')
+    cols.className = 'quick-filter-cols'
+    cols.append(
+      filterCol('include', 'ui.filter.include', state.include, deps),
+      filterCol('remove', 'ui.filter.remove', state.remove, deps),
+    )
+    host.appendChild(cols)
+  }
 
   /**
    * 搜索框：只筛候选，不筛已选（已选那两列是这一屏的条件本身，被搜索藏掉
@@ -140,6 +163,21 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     term.addEventListener('input', () => drawCandidates(term.value.trim()))
   }
 
+  const foot = document.createElement('div')
+  foot.className = 'quick-filter-foot'
+  if (deps.onEdit) {
+    const edit = document.createElement('button')
+    edit.type = 'button'
+    edit.className = 'quick-filter-edit'
+    edit.dataset.filterEdit = '1'
+    renderIcon(edit, 'lucide:sliders-horizontal', 'sliders-horizontal', 'sm')
+    edit.append(document.createTextNode(t('ui.filter.editCondition')))
+    edit.addEventListener('click', (e) => {
+      e.stopPropagation()
+      deps.onEdit?.(edit)
+    })
+    foot.appendChild(edit)
+  }
   if (active && deps.onClear) {
     const clear = document.createElement('button')
     clear.type = 'button'
@@ -151,8 +189,9 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
       e.stopPropagation()
       deps.onClear?.()
     })
-    host.appendChild(clear)
+    foot.appendChild(clear)
   }
+  if (foot.childElementCount > 0) host.appendChild(foot)
 }
 
 /** 一列已选 chips：列头 ＋ 这一颗颗（点击＝摘，Shift+点＝挪列） */

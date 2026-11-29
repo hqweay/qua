@@ -36,11 +36,11 @@ import {
 import {
   EMPTY_QUICK_FILTER,
   chipsOfFilter,
-  quickFilterAdd,
-  quickFilterDrop,
-  quickFilterNode,
+  filterAddAtom,
+  filterDropAtom,
+  filterNodeActive,
+  quickFilterNodeLeafCount,
   type QuickFilterAtom,
-  type QuickFilterState,
 } from '../../core/views/quick-filter.ts'
 import { renderQuickFilter } from '../chrome/quick-filter.ts'
 import { paintSortRows } from './sort-rows.ts'
@@ -86,8 +86,8 @@ export interface ViewOptionsDeps {
   invoke: (name: string, args: Record<string, unknown>) => void
   /** 「编辑默认」：声明层选择器（`_childProps` 写口不变；面板不自己画第二份） */
   openChildProps?: (blockId: string) => void
-  /** 复杂条件交给条件构建器（chips 认不出时给；query 源才有） */
-  openBuilder?: () => void
+  /** 打开完整条件树（视图切片的落点是这一张视图的 `filter`，不是基础查询） */
+  openFilterTree?: (anchor: HTMLElement) => void
   /**
    * **跟随默认时的生效显示键**（进入自定义编辑态的预选基线）：
    * 表格＝计算列；rich 看法＝这批记录里真有值的键（声明链效果的近似）。
@@ -163,48 +163,46 @@ export class ViewOptionsPanel {
     ].join(' ')
     const body = this.section(t('ui.view.opt.filter'), tip, 'lucide:filter')
     const chips = chipsOfFilter(filter)
-    if (!chips) {
-      // 认不出 chips 的形状（嵌套树／正文条件）：不假装能编辑，交给条件构建器
-      if (source.kind === 'query' && this.deps.openBuilder) {
-        const edit = document.createElement('button')
-        edit.type = 'button'
-        edit.className = 'ui-btn vopt-apply'
-        edit.dataset.tip = t('ui.view.opt.filterComplex')
-        edit.setAttribute('aria-label', t('ui.view.opt.filterEdit'))
-        renderIcon(edit, 'lucide:sliders-horizontal', 'sliders-horizontal', 'sm')
-        edit.append(document.createTextNode(t('ui.view.opt.filterEdit')))
-        edit.addEventListener('click', () => {
-          this.deps.openBuilder?.()
-          this.deps.onClose?.()
-        })
-        body.append(edit)
-      }
-      return
-    }
+    const canBuild = this.deps.openFilterTree !== undefined
+    const leaves = filter !== null && chips === null ? quickFilterNodeLeafCount(filter) : undefined
     renderQuickFilter(body, {
       records: () => this.deps.filterCandidates(),
       state: () => chipsOfFilter(this.deps.read().filter) ?? EMPTY_QUICK_FILTER,
+      active: filterNodeActive(this.deps.read().filter),
+      ...(leaves !== undefined
+        ? {
+            complexSummary:
+              leaves === null ? t('ui.filter.complex') : t('ui.filter.conditionCount', { count: leaves }),
+          }
+        : {}),
       labelOf: (atom) => this.deps.atomLabel(atom),
-      onAdd: (atom, to) => this.writeFilter(quickFilterAdd(chipsOfFilter(this.deps.read().filter) ?? EMPTY_QUICK_FILTER, atom, to)),
-      onDrop: (atom) => this.writeFilter(quickFilterDrop(chipsOfFilter(this.deps.read().filter) ?? EMPTY_QUICK_FILTER, atom)),
-      onClear: () => {
-        this.deps.invoke('core.view/set-filter', {
-          owner: this.deps.owner,
-          viewId: this.deps.viewId(),
-          filter: null,
-        })
-        this.refresh()
+      onAdd: (atom, to) => {
+        const edit = filterAddAtom(this.deps.read().filter, atom, to)
+        if (edit.changed) this.writeFilter(edit.node)
       },
+      onDrop: (atom) => {
+        const edit = filterDropAtom(this.deps.read().filter, atom)
+        if (edit.changed) this.writeFilter(edit.node)
+      },
+      onClear: () => this.writeFilter(null),
+      ...(canBuild
+        ? {
+            onEdit: (anchor: HTMLElement) => {
+              this.deps.openFilterTree?.(anchor)
+              this.deps.onClose?.()
+            },
+          }
+        : {}),
       search: true,
     })
   }
 
-  private writeFilter(next: QuickFilterState | null): void {
-    if (!next) return
+  /** 写回一份条件树（空树 ⇒ `null`，与「清掉筛选」同一条落点） */
+  private writeFilter(next: QueryNode | null): void {
     this.deps.invoke('core.view/set-filter', {
       owner: this.deps.owner,
       viewId: this.deps.viewId(),
-      filter: quickFilterNode(next),
+      filter: filterNodeActive(next) ? next : null,
     })
     this.refresh()
   }

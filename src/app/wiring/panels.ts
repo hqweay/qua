@@ -1347,8 +1347,7 @@ export function setupPanels(deps: PanelsDeps) {
       openLens: ({ render, anchor, trigger, placement, onClose }) =>
         layers.openPopover(render, anchor, onClose, { el: trigger }, placement),
       closeLens: () => layers.closePopover(),
-      // 选项面板的两个出口：复杂条件交给构建器；「编辑默认」调声明层选择器
-      openBuilder: () => app.openQueryBuilder(owner),
+      // 选项面板的「编辑默认」出口：声明层选择器
       openChildProps: (blockId) => app.showChildPropsPicker(blockId),
       project: (b, into) => deps.project(b, into),
       assetBody: (b, into) => deps.assetBody(b, into),

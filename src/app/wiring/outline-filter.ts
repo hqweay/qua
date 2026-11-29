@@ -2,8 +2,9 @@
  * **中心槽的「这一屏」筛选**（顶栏那颗漏斗）：把快速筛选套到**当前打开的大纲**上。
  *
  * 它与查询块／派生栏的 chips 是**同一份判定、同一个面板**，只有三处不同：
- *   · **状态住会话内存**（按「当前对象」一格）——它是「我此刻在看什么」，不是内容，
+ *   · **状态是一棵条件树**（按「当前对象」一格）——它是「我此刻在看什么」，不是内容，
  *     换页就换一格；不落盘、不入库、不进撤销栈（与派生栏 v1 同一条口径）。
+ *     chips 只是这棵树可投影时的紧凑画法；投影不出时摘要 ＋「编辑条件」，全集仍是条件树。
  *   · **判定喂给编辑器的行遍历**（`BlockEditor.setRowFilter`），不是记录列表：
  *     大纲的行是嵌套的，所以「排除」**连同子树**去掉（被排除的块带着它的内容一起消失），
  *     「包含」命中的块留下、它的祖先链留作上下文（`filterVisibleRows`）。
@@ -15,27 +16,30 @@
  * 页 B 莫名其妙也只剩几行，而用户从没在 B 上按过那颗按钮。
  */
 import {
+  chipsOfFilter,
   displayTextOf,
+  EMPTY_QUICK_FILTER,
   fieldTableOf,
+  filterAddAtom,
+  filterDropAtom,
+  filterNodeActive,
   hasChildrenViewBody,
   hasList,
   hasQueryBody,
   isQueryBlock,
-  quickFilterActive,
-  quickFilterAdd,
   quickFilterAtomId,
   quickFilterCandidates,
-  quickFilterDrop,
-  quickFilterIncludeNode,
+  quickFilterNodeLeafCount,
+  quickFilterParts,
   quickFilterRemoveNode,
   tagIdsOf,
   todayISO,
   type Block,
   type FieldTable,
+  type QueryNode,
   type QuickFilterAtom,
   type QuickFilterCandidates,
   type QuickFilterRow,
-  type QuickFilterState,
   type RowVerdict,
   type VisibleRow,
 } from '../../core/index.ts'
@@ -60,6 +64,15 @@ export interface OutlineFilterDeps {
   surfaceShown: () => boolean
   /** 库的内容修订号：筛选判定走查询引擎，结果要跟着内容变 */
   revision: () => number
+  /**
+   * 打开完整条件树（任意嵌套／算子／属性）。中心页筛选与查询块共用同一台编辑器，
+   * 这里只给「挂在哪、改哪份条件、应用时交回什么」。
+   */
+  openConditionEditor: (
+    anchor: HTMLElement,
+    current: QueryNode | null,
+    apply: (next: QueryNode | null) => void,
+  ) => void
 }
 
 export interface OutlineFilter {
@@ -67,23 +80,21 @@ export interface OutlineFilter {
   install: () => void
   /** 重画按钮与面板（导航之后、库变化之后） */
   render: () => void
-  /** 当前这一屏的 chips（诊断与断言用） */
-  state: () => QuickFilterState
-  /** 把这一屏的 chips 落下来（`null` ＝ 没变化）；改了才重画编辑器 */
-  set: (next: QuickFilterState | null) => void
+  /** 当前这一屏的条件树（诊断与断言用） */
+  state: () => QueryNode | null
+  /** 落一份新条件树；`undefined` ＝ 没变化，`null` ＝ 清空 */
+  set: (next: QueryNode | null | undefined) => void
   /** 清掉这一屏的筛选 */
   clear: () => void
 }
 
-const EMPTY: QuickFilterState = { include: [], remove: [] }
-
 export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
-  const filters = new Map<string, QuickFilterState>()
+  const filters = new Map<string, QueryNode>()
   let open = false
   let installed = false
 
-  const stateOf = (key: string): QuickFilterState => filters.get(key) ?? EMPTY
-  const activeState = (): QuickFilterState => stateOf(deps.activeId())
+  const stateOf = (key: string): QueryNode | null => filters.get(key) ?? null
+  const activeNode = (): QueryNode | null => stateOf(deps.activeId())
 
   /**
    * 字段表按修订号缓存：判属性 chip 与收属性候选都要它，而 `fieldTableOf` 要扫两趟森林。
@@ -101,57 +112,38 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
     block,
     path,
     tags: tagsOf(deps.kb, block),
-    fields: fieldTableNow(),
   })
 
   /**
    * **判定走既有查询引擎**（`kb.query`），不在这里复写一遍条件语义。
    *
-   * 包含列＝一份 `where`（`all`）；排除列＝另一份 `any`（命中即去掉，连子树）。
-   * 两份都按修订号缓存：`rows()` 每帧都会问一次，重算一次全库查询是浪费。
-   */
-  type FilterMatch = { include: ReadonlySet<string> | null; remove: ReadonlySet<string> }
-  let matchCache: { state: QuickFilterState; rev: number; match: FilterMatch } | null = null
-  const matchOf = (state: QuickFilterState): FilterMatch => {
-    const rev = deps.revision()
-    if (matchCache && matchCache.state === state && matchCache.rev === rev) return matchCache.match
-    const opts = { selfId: deps.activeId(), today: todayISO() }
-    const includeNode = quickFilterIncludeNode(state)
-    const removeNode = quickFilterRemoveNode(state)
-    const include = includeNode
-      ? new Set(deps.kb.query({ where: includeNode }, opts).map((h) => h.blockId))
-      : null
-    const remove = new Set(
-      removeNode ? deps.kb.query({ where: removeNode }, opts).map((h) => h.blockId) : [],
-    )
-    const match = { include, remove }
-    matchCache = { state, rev, match }
-    return match
-  }
-
-  /**
-   * 编辑器来问「此刻有没有筛选」——没有就返回 null（行集原样，不是「筛了一遍恰好全过」）。
-   *
-   * 返回的闭包按（状态，修订号）复用：行投影按函数同一性判缓存，每次新建闭包会让
-   * 整条筛选缓存永远命不中。
+   * 任意条件树先拆成两份：根层其余条件（包含/收窄）＋ 根层「非原子」chip（排除）。
+   * 排除仍按块级大纲的语义「自己或任一祖先命中 ⇒ 连子树藏掉」；嵌套在组里的 `not`
+   * 留在条件里，只按求值器命中，不升级成子树排除。
    */
   let predCache: {
-    state: QuickFilterState
+    node: QueryNode
     rev: number
     fn: (block: Block, path: readonly Block[]) => RowVerdict
   } | null = null
   const predicate = (): ((block: Block, path: readonly Block[]) => RowVerdict) | null => {
-    const state = activeState()
-    if (!quickFilterActive(state)) return null
+    const node = activeNode()
+    if (!filterNodeActive(node)) return null
     const rev = deps.revision()
-    if (predCache && predCache.state === state && predCache.rev === rev) return predCache.fn
-    const match = matchOf(state)
+    if (predCache && predCache.node === node && predCache.rev === rev) return predCache.fn
+    const opts = { selfId: deps.activeId(), today: todayISO() }
+    const parts = quickFilterParts(node)
+    const include = parts.include
+      ? new Set(deps.kb.query({ where: parts.include }, opts).map((h) => h.blockId))
+      : null
+    const removeNode = quickFilterRemoveNode({ include: [], remove: parts.remove })
+    const remove = new Set(removeNode ? deps.kb.query({ where: removeNode }, opts).map((h) => h.blockId) : [])
     const fn = (block: Block, path: readonly Block[]): RowVerdict => {
-      if (match.remove.has(block.id) || path.some((p) => match.remove.has(p.id))) return 'drop'
-      if (!match.include) return 'keep'
-      return match.include.has(block.id) ? 'keep' : 'neutral'
+      if (remove.has(block.id) || path.some((p) => remove.has(p.id))) return 'drop'
+      if (!include) return 'keep'
+      return include.has(block.id) ? 'keep' : 'neutral'
     }
-    predCache = { state, rev, fn }
+    predCache = { node, rev, fn }
     return fn
   }
 
@@ -203,27 +195,52 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
     return b ? displayTextOf(b) || id.slice(-4) : id.slice(-4)
   }
 
+  /** 条件条数：能拆成 chips 就数 chips，拆不动就数条件树的叶子 */
+  const filterCount = (node: QueryNode): number => {
+    const chips = chipsOfFilter(node)
+    if (chips) return chips.include.length + chips.remove.length
+    return quickFilterNodeLeafCount(node) ?? 1
+  }
+
   const paintButton = (): void => {
     const btn = deps.chrome().centerFilterEl
     renderIcon(btn, 'lucide:filter', 'filter')
-    const state = activeState()
-    const active = quickFilterActive(state)
+    const node = activeNode()
+    const active = filterNodeActive(node)
     if (active) btn.dataset.active = '1'
     else delete btn.dataset.active
-    const count = state.include.length + state.remove.length
+    const count = active ? filterCount(node!) : 0
     btn.dataset.tip = active ? t('ui.filter.buttonActive', { count }) : t('ui.filter.buttonHint')
     btn.setAttribute('aria-label', t('ui.filter.button'))
   }
 
   const paintPanel = (): void => {
+    const node = activeNode()
+    const chips = chipsOfFilter(node)
+    const complex = node !== null && chips === null
+    const leaves = complex ? quickFilterNodeLeafCount(node) : null
     renderQuickFilter(deps.chrome().centerFilterPanelEl, {
       records: candidateRows,
       candidates,
-      state: activeState,
+      state: () => chips ?? EMPTY_QUICK_FILTER,
+      active: filterNodeActive(node),
+      ...(complex
+        ? {
+            complexSummary:
+              leaves === null ? t('ui.filter.complex') : t('ui.filter.conditionCount', { count: leaves }),
+          }
+        : {}),
       labelOf,
-      onAdd: (atom, to) => api.set(quickFilterAdd(activeState(), atom, to)),
-      onDrop: (atom) => api.set(quickFilterDrop(activeState(), atom)),
+      onAdd: (atom, to) => {
+        const edit = filterAddAtom(activeNode(), atom, to)
+        if (edit.changed) api.set(edit.node)
+      },
+      onDrop: (atom) => {
+        const edit = filterDropAtom(activeNode(), atom)
+        if (edit.changed) api.set(edit.node)
+      },
       onClear: () => api.clear(),
+      onEdit: (anchor) => deps.openConditionEditor(anchor, activeNode(), (next) => api.set(next)),
       /**
        * 已选 chip 的 `⋯`：只收「这一颗」从属的两条动作。主手势（点 chip 摘除）
        * 仍留在 chip 上；候选列表仍是常驻的——连续点候选是这面板的主用法，
@@ -244,8 +261,13 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
           title: t('ui.filter.chipMenu'),
           searchable: false,
           onPick: (row) => {
-            if (row.id === 'move') api.set(quickFilterAdd(activeState(), atom, other))
-            else if (row.id === 'remove') api.set(quickFilterDrop(activeState(), atom))
+            if (row.id === 'move') {
+              const edit = filterAddAtom(activeNode(), atom, other)
+              if (edit.changed) api.set(edit.node)
+            } else if (row.id === 'remove') {
+              const edit = filterDropAtom(activeNode(), atom)
+              if (edit.changed) api.set(edit.node)
+            }
           },
         })
       },
@@ -283,12 +305,12 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
       }
     },
 
-    state: activeState,
+    state: activeNode,
 
     set: (next) => {
-      if (!next) return
+      if (next === undefined) return
       const key = deps.activeId()
-      if (quickFilterActive(next)) filters.set(key, next)
+      if (filterNodeActive(next)) filters.set(key, next)
       else filters.delete(key)
       deps.editor().renderAll()
       paintButton()

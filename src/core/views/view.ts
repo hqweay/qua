@@ -1147,13 +1147,14 @@ export function slicedSpec(spec: QuerySpec, filter: QueryNode | null | undefined
 /**
  * 把构建器返回的整份 spec 收成**切片**：只取 `where`。
  *
- * 空条件树（`{any: []}`）读作「没有切片」——它是模型语义，不是编辑器细节：
- * 一份永远为真的切片与没有切片必须落到同一个形状，否则「加一片空条件」会多出一条
- * 看起来生效、其实什么都不筛的配置。
+ * 空条件树（`{any: []}`／`{all: []}`）读作「没有切片」——它是模型语义，不是编辑器细节：
+ * 空的且／或组在「有没有条件」这个问题上都是没有，与没有切片必须落到同一个形状，
+ * 否则「加一片空条件」会多出一条看起来生效、其实什么都不筛的配置。
  */
 export function filterOfSpec(spec: QuerySpec): QueryNode | null {
   const where = spec.where
   if ('any' in where && where.any.length === 0) return null
+  if ('all' in where && where.all.length === 0) return null
   return where
 }
 
