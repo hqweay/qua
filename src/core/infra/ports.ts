@@ -19,7 +19,7 @@ import type { ColorAxis, CtxKeys } from '../index.ts'
 import type { UndoKind } from '../model/undo.ts'
 import type { QueryNode, QuerySpec, SortKey } from '../query/query.ts'
 import type { AutomationDef } from '../automation/automation.ts'
-import type { Cardinality, ChoiceScope, UiPosition } from '../props/props.ts'
+import type { Cardinality, UiPosition } from '../props/props.ts'
 import type { RefDomain } from '../props/ref-domain.ts'
 import type { SecLayout } from '../query/feed.ts'
 import type { DerivedSource, MountHost } from '../views/mount.ts'
@@ -484,14 +484,12 @@ export interface App {
   /** 解除声明（**定义块与成员块上的值都不动**） */
   undeclareProp(blockId: string, propId: string): void
   /* 选项（`select`）：选项＝定义块 `_choices` 里的记录（不进森林），值＝记录 id */
-  /** 给定义加一条选项记录；返回新记录的 id（空串＝没写）。`scope` 缺省全局 */
-  addChoice(defId: string, label: string, scope?: ChoiceScope): string
+  /** 给定义加一条选项记录；返回新记录的 id（空串＝没写） */
+  addChoice(defId: string, label: string): string
   /** 改选项名（**零值迁移**：值存的是 id） */
   setChoiceLabel(choiceId: string, label: string): void
   /** 重排选项：把它移到 `beforeId` 之前（空串＝末尾） */
   moveChoice(defId: string, choiceId: string, beforeId: string): void
-  /** 写选项的可见范围（三态；形状不认识则不写） */
-  setChoiceScope(choiceId: string, scope: ChoiceScope): void
   /** 写选项的图标（`lucide:<name>` 或字面文本；空串＝无图标） */
   setChoiceIcon(choiceId: string, icon: string): void
   /**

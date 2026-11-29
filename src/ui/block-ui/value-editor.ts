@@ -521,7 +521,7 @@ export function makeCellEditor(
      */
     const choices = row.choices ?? []
     const current = row.value === undefined || row.value === null ? '' : String(row.value)
-    const tagName = deps?.tagName ?? ((id: string) => id.slice(-6))
+    
     const empty = document.createElement('option')
     empty.value = ''
     empty.textContent = t('ui.props.pending')
@@ -529,7 +529,7 @@ export function makeCellEditor(
     for (const c of choices) {
       const o = document.createElement('option')
       o.value = c.id
-      o.textContent = row.def ? choiceDisplayLabel(c, row.def, tagName) : c.label.trim() || c.id.slice(-6)
+      o.textContent = row.def ? choiceDisplayLabel(c, row.def) : c.label.trim() || c.id.slice(-6)
       sel.appendChild(o)
     }
     /**
@@ -547,7 +547,7 @@ export function makeCellEditor(
       if (row.currentChoiceDeleted) o.dataset.deleted = '1'
       o.dataset.tip = row.currentChoiceDeleted
         ? t('ui.props.choice.deletedTitle', { label: base })
-        : t('ui.props.choice.notInScope')
+        : t('ui.props.choice.unavailable')
       sel.appendChild(o)
     }
     sel.value = current

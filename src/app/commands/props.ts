@@ -45,7 +45,6 @@ import {
   mkPropDef,
   newChoiceId,
   normalizeAlias,
-  parseChoiceScope,
   patchChoice,
   propKindOf,
   propLabel,
@@ -110,7 +109,6 @@ export function propsCommands(
   | 'addChoice'
   | 'setChoiceLabel'
   | 'moveChoice'
-  | 'setChoiceScope'
   | 'setChoiceColor'
   | 'setChoiceIcon'
   | 'setChoiceCheck'
@@ -399,7 +397,7 @@ export function propsCommands(
      * 值与顺序都不在这条路径上（值是块上的记录 id、顺序是数组序），
      * 所以这里只做一次属性写 —— **不再插子块**。
      */
-    addChoice: (defId, label, scope) => {
+    addChoice: (defId, label) => {
       const name = label.trim()
       if (name === '') {
         d.toast(t('ui.props.needLabel'), 'warn')
@@ -407,17 +405,9 @@ export function propsCommands(
       }
       const def = find(defId)
       if (!def || propKindOf(def) !== 'select') return ''
-      const parsed = scope === undefined ? { mode: 'all' as const } : parseChoiceScope(scope)
-      // 形状不认识 ⇒ 不写：宁可保留上一个合法作用域，也不落一格读不回来的值
-      if (!parsed) return ''
       const id = newChoiceId()
       d.run((tx) =>
-        tx.patch(defId, (b) =>
-          setChoices(b, [
-            ...allChoicesOf(b),
-            { id, label: name, ...(parsed.mode === 'all' ? {} : { scope: parsed }) },
-          ]),
-        ),
+        tx.patch(defId, (b) => setChoices(b, [...allChoicesOf(b), { id, label: name }])),
       )
       return id
     },
@@ -456,31 +446,6 @@ export function propsCommands(
       repaintChoiceConsumers(choiceId)
     },
 
-    /** 写选项的可见范围（三态；形状不认识就不写，别落一格读不回来的值） */
-    setChoiceScope: (choiceId, scope) => {
-      const def = defOfChoice(choiceId)
-      if (!def) return
-      const parsed = parseChoiceScope(scope)
-      if (!parsed) {
-        d.toast(t('ui.props.choice.scopeInvalid'), 'warn')
-        return
-      }
-      d.run((tx) =>
-        tx.patch(def.id, (b) =>
-          setChoices(
-            b,
-            patchChoice(allChoicesOf(b), choiceId, (c) => {
-              // 显式改回全局时连字段一起摘掉：`{mode:'all'}` 与「没有这一格」是同一个答案
-              if (parsed.mode === 'all') {
-                const { scope: _drop, ...rest } = c
-                return rest
-              }
-              return { ...c, scope: parsed }
-            }),
-          ),
-        ),
-      )
-    },
 
     /** 写选项图标：空串 ＝ 摘掉这一格（无图标，回落定义块的图标） */
     setChoiceIcon: (choiceId, icon) => {

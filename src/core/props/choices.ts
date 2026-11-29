@@ -25,18 +25,18 @@ import { uuidv7Hex } from '../model/ids.ts'
 export const CHOICES_PROP = '_choices'
 
 /**
- * 旧形状的槽名：选项还是子块时，作用域住在**选项块**的 `props._choiceScope` 上。
+ * 旧形状的槽名：选项还是子块时，可见范围住在**选项块**的 `props._choiceScope` 上。
  *
- * 保留它只为一件事：**桌面真机遗留库**里那些旧选项子块仍然带着这一格，新读路径
- * （`choiceById` 的块兜底）要把作用域读出来。它不是新形状的一部分，也不再写入。
+ * **选项作用域已退役**：一条 select 只表达一个语义，选项默认全部可见；
+ * 这一格只保留**读形状兼容**——旧桌面库里那些旧选项子块仍带着它，系统键登记据此
+ * 不把旧库判坏。它不参与过滤、不出 UI、也不再写入；旧记录数组里的 `scope` 字段同样忽略。
  */
 export const CHOICE_SCOPE_PROP = '_choiceScope'
 
 /**
- * 一个选项的可见范围（**唯一的可见性来源**）。
+ * **遗留**选项作用域的三态形状（只服务 `_choiceScope` 的系统键登记，不参与任何派生）。
  *
- * 三态互斥，所以没有「既 only 又 except」的冲突态，也没有优先级规则。
- * 缺省/坏值按 `all`：旧数据或手写数据不该让控件整片空掉。
+ * 缺省/坏值按 `all`：旧数据或手写数据不该让登记表整片拒绝。
  */
 export type ChoiceScope = { mode: 'all' } | { mode: 'only'; tags: string[] } | { mode: 'except'; tags: string[] }
 
@@ -55,8 +55,8 @@ export interface PropChoice {
   color?: string
   /** 一句话说明（选项编辑器的次要行，不当正文） */
   desc?: string
-  /** 可见范围；缺省 `all` 不落盘（`all` 与「没有这一格」是同一个答案） */
-  scope?: ChoiceScope
+  // ⚠️ 旧记录字段 `scope`（已退役）不在这里声明：旧库里的它作为未知字段被忽略，
+  //    形状校验不为它设闸，读路径也不拿它过滤。
   /** 墓碑：删过的记录留在原位，值仍读得出名字；恢复＝撤掉这个标记 */
   deleted?: true
 }
@@ -89,7 +89,7 @@ function isChoiceRecord(v: unknown): v is PropChoice {
   for (const k of ['icon', 'color', 'desc'] as const) {
     if (c[k] !== undefined && typeof c[k] !== 'string') return false
   }
-  if (c.scope !== undefined && parseChoiceScope(c.scope) === null) return false
+  // 旧记录的 `scope` 字段忽略：作用域已退役，不为它设闸（坏值也不判坏）
   if (c.deleted !== undefined && c.deleted !== true) return false
   return true
 }
@@ -154,29 +154,6 @@ export function patchChoice(
 /** 新记录的 id：与块 id 同形（32 位十六进制），但**永不进森林** */
 export function newChoiceId(): string {
   return uuidv7Hex()
-}
-
-/**
- * 记录的可见范围；缺省/坏形状回落「所有用这个属性的块都能选它」。
- *
- * 走 `parseChoiceScope` 是为了**归一**（标签去重）：记录里的 scope 可能是手写/旧数据，
- * 读侧只该有一种形状 —— 与旧形状的 `_choiceScope` 共用同一份判据。
- */
-export function choiceScopeOf(choice: PropChoice): ChoiceScope {
-  return parseChoiceScope(choice.scope) ?? { mode: 'all' }
-}
-
-/**
- * 这个选项对一组标签可见吗。
- *
- * 多标签取**并集**：`only` 任一命中即可见，`except` 任一命中即隐藏。
- * 空标签集：`all` 可见、`only` 不可见、`except` 可见（没有要排除的）。
- */
-export function choiceVisible(choice: PropChoice, tagIds: ReadonlySet<string>): boolean {
-  const scope = choiceScopeOf(choice)
-  if (scope.mode === 'all') return true
-  const hit = scope.tags.some((id) => tagIds.has(id))
-  return scope.mode === 'only' ? hit : !hit
 }
 
 /**

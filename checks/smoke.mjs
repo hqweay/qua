@@ -18543,14 +18543,13 @@ await check(
 )
 
 /**
- * **选项（select）的可见范围与标签视角**
+ * **选项（select）的标签视角：作用域退役后全部可见**
  *
- * 三件事一起钉：① 选项是定义块的子块（标签视角新增默认「只对本标签可见」）；
- * ② 作用域是多标签并集过滤（`#甲` 看得到、`#乙` 看不到）；③ 标签视角**就地展开**，
- * 不在抽屉上再叠一层抽屉。
+ * 三件事一起钉：① 标签视角新增的选项是全局的（作用域已退役，不再按标签过滤）；
+ * ② `#甲` 与 `#乙` 看到同一份候选；③ 标签视角**就地展开**，不在抽屉上再叠一层抽屉。
  */
 await check(
-  'T172 标签视角的选项：新增默认只对本标签可见；#甲 看得到、#乙 看不到；就地展开不叠 drawer',
+  'T172 标签视角的选项：作用域退役后全部可见；就地展开不叠 drawer',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -18571,7 +18570,7 @@ await check(
         target: 'declared',
       })
       const def = window.__qua.propDefs().find((d) => d.label === '冒烟范围')
-      // 同一个定义也声明给 #乙：作用域只在「两边都有这一行」时才看得出差别
+      // 同一个定义也声明给 #乙：候选是同一份，两个标签的块应当看到同一组
       window.__qua.invoke('core.props/add-field', { blockId: tagB.id, propId: def.id, target: 'declared' })
       window.__qua.invoke('core.props/add-choice', { defId: def.id, label: '全局项' })
       return { a: a.id, b: b.id, tagA: tagA.id, tagB: tagB.id, defId: def.id }
@@ -18592,11 +18591,11 @@ await check(
     assert(opened.drawers === 0, `标签视角就地展开，不叠 drawer：${JSON.stringify(opened)}`)
     assert(opened.inBody && opened.rows === 1, `定义身体的声明段里出现选项编辑器（含已有的全局项）：${JSON.stringify(opened)}`)
 
-    // 标签视角新增：缺省「只对本标签可见」
+    // 标签视角新增：作用域已退役，新增的选项对所有标签可见
     await page.evaluate(() => {
       const input = document.querySelector('.choices-add .choice-add-name')
       if (!(input instanceof HTMLInputElement)) return
-      input.value = '仅甲项'
+      input.value = '新项'
       input.dispatchEvent(new Event('input', { bubbles: true }))
       document.querySelector('.choices-add .choice-add')?.click()
     })
@@ -18610,60 +18609,27 @@ await check(
       }
     }, setup)
     assert(
-      JSON.stringify(seen.a) === JSON.stringify(['全局项', '仅甲项']),
-      `#甲 的块看到全局项 ＋ 仅甲项：${JSON.stringify(seen.a)}`,
+      JSON.stringify(seen.a) === JSON.stringify(['全局项', '新项']),
+      `#甲 的块看到两项：${JSON.stringify(seen.a)}`,
     )
     assert(
-      JSON.stringify(seen.b) === JSON.stringify(['全局项']),
-      `#乙 的块看不到「仅甲项」：${JSON.stringify(seen.b)}`,
+      JSON.stringify(seen.b) === JSON.stringify(['全局项', '新项']),
+      `#乙 的块也看到同一组（作用域已退役）：${JSON.stringify(seen.b)}`,
     )
 
-    /**
-     * **标签视角只准动本标签专属的选项**：全局项对所有标签生效，
-     * 这里不能改名、不能删除，只给「对本标签隐藏」。
-     */
+    // 标签视角只读：改名/删除/隐藏都不在；选项属于属性定义页
     const perms = await page.evaluate(() => {
       const items = [...document.querySelectorAll('.choices-editor .choice-item')]
-      const byName = (label) =>
-        items.find((item) => item.querySelector('.choice-name')?.value === label) ?? null
-      const g = byName('全局项')
-      const l = byName('仅甲项')
       return {
-        globalDelete: Boolean(g?.querySelector('[data-choice-delete]')),
-        globalReadonly: g?.querySelector('.choice-name')?.readOnly ?? null,
-        globalHide: Boolean(g?.querySelector('[data-choice-hide]')),
-        localDelete: Boolean(l?.querySelector('[data-choice-delete]')),
-        localReadonly: l?.querySelector('.choice-name')?.readOnly ?? null,
+        rows: items.length,
+        readOnly: items.every((item) => item.querySelector('.choice-name')?.readOnly === true),
+        deletes: document.querySelectorAll('.choices-editor [data-choice-delete]').length,
+        hides: document.querySelectorAll('.choices-editor [data-choice-hide]').length,
       }
     })
-    assert(
-      perms.globalDelete === false && perms.globalReadonly === true && perms.globalHide === true,
-      `全局项在标签视角只读，只给「对本标签隐藏」：${JSON.stringify(perms)}`,
-    )
-    assert(
-      perms.localDelete === true && perms.localReadonly === false,
-      `本标签专属的选项才可以改名/删除：${JSON.stringify(perms)}`,
-    )
-
-    // 隐藏只影响本标签：别的标签仍看得到；恢复后回来
-    await page.evaluate(() => document.querySelector('[data-choice-hide]')?.click())
-    await page.waitForTimeout(280)
-    const hidden = await page.evaluate((s) => {
-      const rowOf = (id) => window.__qua.fields(id).find((f) => f.propId === s.defId)
-      return {
-        hidden: [...document.querySelectorAll('.choices-hidden .choice-name')].map((e) => e.textContent),
-        a: rowOf(s.a)?.choices.map((c) => c.label) ?? null,
-        b: rowOf(s.b)?.choices.map((c) => c.label) ?? null,
-      }
-    }, setup)
-    assert(hidden.hidden.includes('全局项'), `隐藏后落进「已隐藏」区：${JSON.stringify(hidden)}`)
-    assert(!hidden.a.includes('全局项') && hidden.a.includes('仅甲项'), `#甲 不再看到全局项：${JSON.stringify(hidden.a)}`)
-    assert(hidden.b.includes('全局项'), `#乙 仍看得到全局项（隐藏只作用于本标签）：${JSON.stringify(hidden.b)}`)
-
-    await page.evaluate(() => document.querySelector('.choices-hidden .choice-restore')?.click())
-    await page.waitForTimeout(280)
-    const back = await page.evaluate((s) => window.__qua.fields(s.a).find((f) => f.propId === s.defId)?.choices.map((c) => c.label) ?? [], setup)
-    assert(back.includes('全局项'), `恢复后 #甲 又看得到全局项：${JSON.stringify(back)}`)
+    assert(perms.rows === 2, `标签视角列出全部两项：${JSON.stringify(perms)}`)
+    assert(perms.readOnly === true, `标签视角只读：${JSON.stringify(perms)}`)
+    assert(perms.deletes === 0 && perms.hides === 0, `没有删除/隐藏入口：${JSON.stringify(perms)}`)
 
     // 块上的下拉与派生同一份：不是「面板里有、控件里没有」。
     // 没填值的栏收在待填里：先展开，下拉才在场。
@@ -18675,7 +18641,7 @@ await check(
       const sel = document.querySelector(`.prop-row[data-prop-id="${propId}"] select`)
       return sel ? [...sel.options].map((o) => o.textContent) : null
     }, setup.defId)
-    assert(dom && dom.includes('仅甲项') && dom.includes('全局项'), `块上下拉应列出两项：${JSON.stringify(dom)}`)
+    assert(dom && dom.includes('新项') && dom.includes('全局项'), `块上下拉应列出两项：${JSON.stringify(dom)}`)
 
     // 属性抽屉走**同一份组件**：抽屉里就地展开，仍然只有一层
     await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), setup.tagA)
@@ -18730,7 +18696,7 @@ await check(
     )
 
     await ctx.close()
-    return `标签视角就地展开（0 层 drawer）；新增默认 only 本标签：甲 2 项 / 乙 1 项；全局项只读（隐藏/恢复）；块上下拉同步；属性抽屉同一组件且写入自绘`
+    return `标签视角就地展开（0 层 drawer）；新增全局项后 甲/乙 都看到两项；标签视角只读；块上下拉同步；属性抽屉同一组件且写入自绘`
   },
 )
 

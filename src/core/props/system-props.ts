@@ -57,7 +57,6 @@ import {
   CHILD_PROPS_FOR_REFS_PROP,
   CHILD_PROPS_PROP,
   CHOICES_PROP,
-  CHOICE_SCOPE_PROP,
   DEFAULT_PROP,
   FIELD_DEFS_PROP,
   FORMAT_PROP,
@@ -81,8 +80,9 @@ import {
   isRefViewValue,
   isUiPositionValue,
   isUseValue,
-  parseChoiceScope,
 } from './props.ts'
+// 旧 `_choiceScope` 只保留**读形状登记**：选项作用域已退役，没有别的消费者。
+import { CHOICE_SCOPE_PROP, parseChoiceScope } from './choices.ts'
 import { isQueryNode, isQuerySpec } from '../query/query.ts'
 import { isAutomationDef } from '../automation/automation.ts'
 import { REF_DOMAIN_PROP, isRefDomainValue } from './ref-domain.ts'

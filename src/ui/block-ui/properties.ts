@@ -223,10 +223,8 @@ export interface PropertiesDeps {
    * 由装配层注入（`kb.get` 是 O(1) 的索引读）：UI 不该为了一个名字去扫整片森林。
    */
   tagName: (id: string) => string
-  /** 按 id 取块（选项编辑器判「来源标签还在不在」） */
+  /** 按 id 取块（候选域的悬空判定与显示名） */
   blockById: (id: string) => Block | undefined
-  /** 全部标签（选项作用域的勾选候选） */
-  allTags: () => readonly Block[]
   /**
    * `propId → 显示名`（同名属性带声明来源，仍重名再带短 id）。
    *
@@ -324,8 +322,6 @@ export class PropertiesPanel {
       }, 0)
     })
     const base = {
-      tagById: (id: string) => this.deps.blockById(id),
-      tags: () => this.deps.allTags(),
       write: this.deps.choices,
       tagName: (id: string) => this.deps.tagName(id),
       pickIcon: (
@@ -381,7 +377,6 @@ export class PropertiesPanel {
       blockById: (id: string) => this.deps.blockById(id),
       shortId: this.deps.shortId,
       openRef: this.deps.openRef,
-      tags: base.tags,
       tagName: base.tagName,
       pickIcon: base.pickIcon,
     })
@@ -396,8 +391,6 @@ export class PropertiesPanel {
       createDeclaredDef: this.deps.createDeclaredDef,
       form: this.formDeps,
       choices: this.deps.choices,
-      blockById: base.tagById,
-      tags: base.tags,
       tagName: base.tagName,
       pickIcon: base.pickIcon,
     })

@@ -40,36 +40,25 @@ import { CLOSURE_USE, isUseId, useIsUnique, type UseId } from './uses.ts'
 import { isEngineProp, isQueryableSystemProp, readSystemField, ENGINE_CREATED, ENGINE_MODIFIED, type FieldRead } from './fields.ts'
 
 /**
- * 选项记录域：类型、形状判据、墓碑、作用域住 `./choices.ts`；
+ * 选项记录域：类型、形状判据、墓碑住 `./choices.ts`；
  * 本文件从那里再导出，**对外的符号名不变**（`core/index.ts` 只转一手）。
+ *
+ * 旧 `_choiceScope` 的登记与读形状只留给系统键表（`system-props.ts` 直接读
+ * `./choices.ts`），不再经这里对外导出——作用域已退役，没有第二个消费者。
  */
 export {
   CHOICES_PROP,
-  CHOICE_SCOPE_PROP,
   choiceColorCss,
-  choiceScopeOf,
-  choiceVisible,
   choicesOf,
   allChoicesOf,
   isChoicesValue,
   newChoiceId,
-  parseChoiceScope,
   parseChoices,
   patchChoice,
   setChoices,
-  type ChoiceScope,
   type PropChoice,
 } from './choices.ts'
-import {
-  CHOICE_SCOPE_PROP,
-  allChoicesOf,
-  choiceScopeOf,
-  choiceVisible,
-  choicesOf,
-  parseChoiceScope,
-  type ChoiceScope,
-  type PropChoice,
-} from './choices.ts'
+import { allChoicesOf, choicesOf, type PropChoice } from './choices.ts'
 /**
  * `ref` 的旧候选域形状（`_refTags`）住 `./ref-target.ts`；候选域本身（`_refDomain`）
  * 在 `./ref-domain.ts`，由 `core/index.ts` 直接转出（它依赖查询与视图的读面，
@@ -593,15 +582,15 @@ export function assetRefsOf(value: unknown): string[] {
 /* ------------------------------------------------------------ 选项（select） */
 
 /*
- * 选项**不再是块**：记录域、墓碑、可见性判据住在 `./choices.ts`，
- * 本文件只消费它。这里保留哪些东西、为什么：
+ * 选项**不再是块**：记录域与墓碑住在 `./choices.ts`，本文件只消费它。
+ * 这里保留哪些东西、为什么：
  *
- *   · `choicesOf` / `allChoicesOf` / `choiceScopeOf` / `choiceVisible` —— 再导出，
- *     调用方（面板、表格、gutter）读到的仍是同一份语义，只是元素从 Block 换成记录；
+ *   · `choicesOf` / `allChoicesOf` —— 再导出，调用方（面板、表格、gutter）
+ *     读到的仍是同一份语义，只是元素从 Block 换成记录；
  *   · `choiceDisplayLabel` / `choicesForDef` / `choiceCells` —— 留在这一层，因为它们
- *     要「定义块的标签作用域」＋「同名判据」这两样本文件已有的东西；
+ *     要「同名判据」＋「当前值读名」这两样本文件已有的东西；
  *   · 旧形状遗留（桌面真机库的选项子块）由 `choiceById` 的**块兜底**读出来，
- *     不写迁移：值指向的旧块还在森林里 ⇒ 名字仍读得出。
+ *     不写迁移：值指向的旧块还在森林里 ⇒ 名字仍读得出（作用域字段忽略）。
  */
 
 /**
@@ -745,45 +734,24 @@ export function singleValueOf(value: unknown): string {
  */
 
 /**
- * 一块带着哪些标签 id（**标签页编辑时把自身算进去**：只看自己的选项）。
+ * **这个属性的全部活选项**（记录序）——候选清单的唯一实现。
  *
- * **软删的标签不提供作用域**：块上仍留着它的 id（摘标签不自动清值），但它已经不再
- * 是一格分类 —— 把它算进 tag 集会让 `only [已删标签]` 的选项继续可见。
- * 这里拿到的是「含软删」的查找（表格要显示旧名），所以必须自己判一次。
- */
-function tagIdSetOf(block: Block, tagById: (id: string) => Block | undefined): Set<string> {
-  const out = new Set<string>()
-  for (const id of tagIdsOf(block)) {
-    const tag = tagById(id)
-    if (tag && !isDeleted(tag)) out.add(id)
-  }
-  if (hasList(block, 'tag') && !isDeleted(block)) out.add(block.id)
-  return out
-}
-
-/**
- * **「这个块能选哪些选项」的唯一实现**（记录序）。
- *
- * 适用性来自块自己打着的标签（`_fieldDefs` 的声明），可见性来自记录的 `scope`。
- * 属性面板与表格都必须走这里 —— 两处各写一遍 filter 就会出现
+ * 选项作用域已退役：一条 select 只表达一个语义，选项默认全部可见；
+ * 不同语义按标签新建不同属性。属性面板、表格、picker 都必须走这里，否则会出现
  * 「同一块在两个视图里能选的东西不一样」。
  */
-export function choicesForDef(block: Block, def: Block, tagById: (id: string) => Block | undefined): PropChoice[] {
-  if (propKindOf(def) !== 'select') return []
-  const tagIds = tagIdSetOf(block, tagById)
-  return choicesOf(def).filter((c) => choiceVisible(c, tagIds))
+export function choicesForDef(def: Block): PropChoice[] {
+  return propKindOf(def) === 'select' ? choicesOf(def) : []
 }
 
 /**
- * 这个块在某个属性上**能选**的选项（记录序）。
+ * 某个属性定义上的**全部活选项**（记录序）。
  *
  * 定义缺失或不是 `select` ⇒ 空数组（控件空态，不是崩）。
  */
-export function choicesFor(block: Block, propId: string, forest: readonly Block[]): PropChoice[] {
+export function choicesFor(propId: string, forest: readonly Block[]): PropChoice[] {
   const def = findPropDef(forest, propId)
-  if (!def) return []
-  const byId = tagsById(forest)
-  return choicesForDef(block, def, (id) => byId.get(id))
+  return def ? choicesForDef(def) : []
 }
 
 /**
@@ -796,10 +764,6 @@ export function choicesFor(block: Block, propId: string, forest: readonly Block[
 export interface ChoiceLookup {
   /** 按 id 找选项（**含墓碑**；旧形状遗留块会投影成记录） */
   find: (id: string) => PropChoice | undefined
-  /** 按 id 找标签（作用域的名字） */
-  tagById: (id: string) => Block | undefined
-  /** 标签显示名（缺失时给短 id） */
-  tagName: (id: string) => string
 }
 
 /** 从森林建一份查找：**一趟扫完**（`find`／`tagById` 都含软删的块） */
@@ -815,11 +779,11 @@ export function choiceLookupOf(forest: readonly Block[]): ChoiceLookup {
  * 桌面真机库升级后，`def.children` 里那些选项子块还在（桌面不吃
  * `WORKSPACE_VERSION`），而值仍指着它们的 id。读路径要读得出名字，否则
  * 每一块的任务状态都会显示「选项已删除」。这条投影就是「遗留值在场」的实现：
- * 有 id、有名字、有作用域、软删的带墓碑 —— 新写入一概不再产生这种块。
+ * 有 id、有名字、软删的带墓碑 —— 新写入一概不再产生这种块。
+ * 旧块上的 `_choiceScope` **不投影**：作用域已退役，读形状兼容只为止住旧库被判坏。
  */
 export function legacyChoiceOf(b: Block): PropChoice {
   const label = plainText(b.content).trim() || b.id.slice(-6)
-  const scope = parseChoiceScope(prop<unknown>(b, CHOICE_SCOPE_PROP))
   const icon = prop<string>(b, ICON_PROP)
   const color = prop<string>(b, COLOR_PROP)
   return {
@@ -827,7 +791,6 @@ export function legacyChoiceOf(b: Block): PropChoice {
     label,
     ...(icon ? { icon } : {}),
     ...(color ? { color } : {}),
-    ...(scope ? { scope } : {}),
     ...(isDeleted(b) ? { deleted: true as const } : {}),
   }
 }
@@ -837,7 +800,7 @@ export function legacyChoiceOf(b: Block): PropChoice {
  *
  * 两张表各管一件事：
  *   · `records` —— 定义块 `_choices` 里的记录（一趟扫全部定义块建好，含墓碑）；
- *   · `blocks` —— 全库块（标签名 ＋ **旧形状遗留选项**的兜底）。
+ *   · `byId` —— 全库块（**旧形状遗留选项**的兜底）。
  *
  * `find` 先查记录、再回落块：新形状里同一 id 只会在其中一张表出现，回落不会遮蔽。
  * 增量修补只服务块那一侧（`remember` 的入参本来就是块 id）——记录不通过 `store.find`
@@ -846,18 +809,15 @@ export function legacyChoiceOf(b: Block): PropChoice {
 export class ChoiceLookupIndex {
   private records = new Map<string, PropChoice>()
   private byId = new Map<string, Block>()
-  private tagById = new Map<string, Block>()
 
-  /** 整表重建（含软删的块与标签、含墓碑的记录：名字要显示得出来） */
+  /** 整表重建（含软删的块、含墓碑的记录：名字要显示得出来） */
   rebuild(forest: readonly Block[]): void {
     this.records.clear()
     this.byId.clear()
-    this.tagById.clear()
     walkForest(
       forest,
       (b) => {
         this.byId.set(b.id, b)
-        if (hasList(b, 'tag')) this.tagById.set(b.id, b)
         // 定义块顺手把记录收进来：同一趟遍历，不另走一遍
         for (const c of allChoicesOf(b)) this.records.set(c.id, c)
       },
@@ -870,13 +830,11 @@ export class ChoiceLookupIndex {
     const b = find(id)
     if (b) {
       this.byId.set(id, b)
-      if (hasList(b, 'tag')) this.tagById.set(id, b)
       return
     }
     const old = this.byId.get(id)
     if (old && isDeleted(old)) return
     this.byId.delete(id)
-    this.tagById.delete(id)
   }
 
   lookup(): ChoiceLookup {
@@ -886,11 +844,6 @@ export class ChoiceLookupIndex {
         if (record) return record
         const block = this.byId.get(id)
         return block ? legacyChoiceOf(block) : undefined
-      },
-      tagById: (id) => this.tagById.get(id),
-      tagName: (id) => {
-        const tag = this.tagById.get(id)
-        return tag ? displayNameOf(tag) : id.slice(-6)
       },
     }
   }
@@ -931,28 +884,15 @@ function duplicateChoiceName(def: Block, choice: PropChoice): boolean {
   return choicesOf(def).filter((c) => c.label.trim() === name).length > 1
 }
 
-/** 选项的作用域后缀（同名说明用） */
-function scopeSuffix(scope: ChoiceScope, tagName: (id: string) => string): string {
-  const tags = scope.mode === 'all' ? '' : scope.tags.map((id) => `#${tagName(id)}`).join('、')
-  if (scope.mode === 'all') return t('ui.props.choice.scopeAllSuffix')
-  if (tags === '') return t('ui.props.choice.scopeNoTagsSuffix')
-  return scope.mode === 'only'
-    ? t('ui.props.choice.scopeOnlySuffix', { tags })
-    : t('ui.props.choice.scopeExceptSuffix', { tags })
-}
-
 /**
  * **选项的显示名**（属性面板、表格、选项编辑器都只走这一个入口）。
  *
- * 选项名就是记录里的 `label`；同一属性下有同名选项时追加作用域，
- * 仍重名再补短 id —— 两个同名选项必须能被指着说清楚是哪一条。
+ * 选项名就是记录里的 `label`；同一属性下有同名选项时补短 id ——
+ * 两个同名选项必须能被指着说清楚是哪一条。作用域后缀已退役。
  */
-export function choiceDisplayLabel(choice: PropChoice, def: Block, tagName: (id: string) => string): string {
+export function choiceDisplayLabel(choice: PropChoice, def: Block): string {
   const name = choice.label.trim() || choice.id.slice(-6)
-  if (!duplicateChoiceName(def, choice)) return name
-  const label = `${name}${scopeSuffix(choiceScopeOf(choice), tagName)}`
-  const again = choicesOf(def).filter((c) => `${c.label.trim() || c.id.slice(-6)}${scopeSuffix(choiceScopeOf(c), tagName)}` === label)
-  return again.length > 1 ? `${label}（${choice.id.slice(-6)}）` : label
+  return duplicateChoiceName(def, choice) ? `${name}（${choice.id.slice(-6)}）` : name
 }
 
 
@@ -1032,7 +972,7 @@ export function choiceCells(
   | 'currentChoiceIds'
 > {
   const look = lookup ?? choiceLookupOf(forest)
-  const choices = choicesForDef(block, def, look.tagById)
+  const choices = choicesForDef(def)
   const value = valueOf(block, propId)
   // 多值：每一格都显示名字（含墓碑/隐藏的值），缺失项用「已删除」兜底
   if (cardinalityOf(def) === 'many') {
@@ -1053,7 +993,7 @@ export function choiceCells(
         continue
       }
       currentChoices.push(current)
-      currentChoiceLabels.push(choiceDisplayLabel(current, def, look.tagName))
+      currentChoiceLabels.push(choiceDisplayLabel(current, def))
     }
     return { choices, currentChoices, currentChoiceLabels, currentChoiceIds: ordered }
   }
@@ -1062,7 +1002,7 @@ export function choiceCells(
   const current = look.find(id)
   // 真没了（purge／值来自另一个库）：没有名字可显示，UI 用「选项已删除」兜底
   if (!current) return { choices }
-  const currentChoiceLabel = choiceDisplayLabel(current, def, look.tagName)
+  const currentChoiceLabel = choiceDisplayLabel(current, def)
   return current.deleted === true
     ? { choices, currentChoiceLabel, currentChoiceDeleted: true }
     : { choices, currentChoiceLabel }

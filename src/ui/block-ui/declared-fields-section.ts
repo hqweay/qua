@@ -56,11 +56,7 @@ export interface DeclaredFieldsSectionDeps {
   /* ---- 选项编辑器（标签视角） ---- */
   /** 选项的写入口（命令面；组件不直接改块） */
   choices: ChoiceActions
-  /** 按 id 读块（选项编辑器判「来源标签还在不在」） */
-  blockById: (id: string) => Block | undefined
-  /** 全库标签（选项作用域的勾选候选） */
-  tags: () => readonly Block[]
-  /** 标签块的显示名（作用域徽标里的 `#名`） */
+  /** 标签块的显示名（标签视角的抬头） */
   tagName: (id: string) => string
   /** 给选项选一个图标（装配层开浮层；未接 ⇒ 图标只读） */
   pickIcon?: (
@@ -90,8 +86,6 @@ export class DeclaredFieldsSection {
     this.deps = deps
     this.choicesTag = new ChoicesEditor({
       def: () => this.tagChoices?.def,
-      tagById: deps.blockById,
-      tags: deps.tags,
       write: deps.choices,
       tagName: deps.tagName,
       pickIcon: (anchor, current, onPick, trigger, face) =>

@@ -105,7 +105,7 @@ export interface EditorEventsDeps {
 }
 
 export function createEditorEvents(deps: EditorEventsDeps) {
-  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, shortId, prefs, setEd, openTrigger, refreshSelectionBar, triggers, isFocusRoot } = deps
+  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshSelectionBar, triggers, isFocusRoot } = deps
 
   /* ---- 编辑器无关的身体挂载（升到面级：静态面与各编辑岛共用同一批实例） ---- */
 
@@ -255,7 +255,6 @@ export function createEditorEvents(deps: EditorEventsDeps) {
           blockById: (id) => kb.get(id),
           shortId: caps.shortId,
           openRef: caps.openRef,
-          tags: () => [...kb.tags()],
           tagName: caps.tagName,
           pickIcon: caps.pickIcon,
           recentColors: caps.recentColors,
@@ -279,8 +278,6 @@ export function createEditorEvents(deps: EditorEventsDeps) {
             },
             openRef: caps.openRef,
             choices: caps.choices,
-            blockById: (id) => kb.get(id),
-            tags: () => [...kb.tags()],
             tagName: caps.tagName,
             pickIcon: caps.pickIcon,
             recentColors: caps.recentColors,
@@ -829,16 +826,10 @@ function viewEvents(
         openChoicePicker({
           layers,
           def,
-          choices: choicesFor(block, propId, kb.roots()),
+          choices: choicesFor(propId, kb.roots()),
           current,
           anchor,
-          labelOf: (c) => {
-            const tagName = (id: string): string => {
-              const t2 = kb.get(id)
-              return t2 ? blockLabel(t2, kbGet) : shortId(id)
-            }
-            return choiceDisplayLabel(c, def, tagName)
-          },
+          labelOf: (c) => choiceDisplayLabel(c, def),
           onPick: (next) => {
             void getRegistry().invoke('core.props/set-value', { blockId, propId, value: next }, via)
           },

@@ -1,7 +1,6 @@
 /**
  * 属性 handler：值的写与清、字段定义的新建/加/摘。
  */
-import type { ChoiceScope } from '../../core/props/props.ts'
 import type { RefDomain } from '../../core/props/ref-domain.ts'
 import type { Handler, PropTarget } from '../../core/infra/ports.ts'
 import { curBlock, S } from './shared.ts'
@@ -94,7 +93,7 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     const defId = S(a.defId)
     const label = S(a.label)
     if (!defId || !label) return false
-    return app.addChoice(defId, label, a.scope as ChoiceScope | undefined) !== ''
+    return app.addChoice(defId, label) !== ''
   },
   'core.props/set-choice-label': (a, app) => {
     const choiceId = S(a.choiceId)
@@ -108,13 +107,6 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     const choiceId = S(a.choiceId)
     if (!defId || !choiceId) return false
     app.moveChoice(defId, choiceId, S(a.beforeId))
-    return true
-  },
-  'core.props/set-choice-scope': (a, app) => {
-    const choiceId = S(a.choiceId)
-    const scope = a.scope as ChoiceScope | undefined
-    if (!choiceId || !scope) return false
-    app.setChoiceScope(choiceId, scope)
     return true
   },
   'core.props/set-choice-icon': (a, app) => {

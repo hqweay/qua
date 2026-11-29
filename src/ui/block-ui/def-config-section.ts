@@ -73,9 +73,7 @@ export interface DefConfigSectionDeps {
   /** chip 名字可点＝打开它（与正文 chip 同一契约） */
   openRef: (to: string, mods: ClickMods) => void
   /* ---- 选项编辑器（select 定义）的读与浮层 ---- */
-  /** 全库标签（选项作用域的勾选候选） */
-  tags: () => readonly Block[]
-  /** 标签块的显示名（作用域徽标里的 `#名`） */
+  /** 标签块的显示名（标签视角的抬头） */
   tagName: (id: string) => string
   /** 给选项选一个图标（装配层开浮层；未接 ⇒ 图标只读） */
   pickIcon?: (
@@ -98,8 +96,6 @@ export class DefConfigSection {
     this.deps = deps
     this.choicesFull = new ChoicesEditor({
       def: () => deps.def(),
-      tagById: deps.blockById,
-      tags: deps.tags,
       write: deps.choices,
       tagName: deps.tagName,
       pickIcon: (anchor, current, onPick, trigger, face) =>

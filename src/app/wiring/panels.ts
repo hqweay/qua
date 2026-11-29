@@ -268,7 +268,7 @@ export function setupPanels(deps: PanelsDeps) {
    * 「按当前块解析能选的选项」＋「把写回接到调用方的 commit」。
    */
   const pickChoiceValue = (
-    b: Block,
+    _b: Block,
     propId: string,
     current: readonly string[],
     onPick: (next: string[]) => void,
@@ -277,18 +277,14 @@ export function setupPanels(deps: PanelsDeps) {
   ): void => {
     const def = kb.get(propId)
     if (!def) return
-    const tagName = (id: string): string => {
-      const tag = kb.get(id)
-      return tag ? blockLabel(tag, (x) => kb.get(x)) : shortId(id)
-    }
     openChoicePicker({
       layers,
       def,
-      choices: choicesFor(b, propId, kb.roots()),
+      choices: choicesFor(propId, kb.roots()),
       current,
       ...(trigger ? { trigger } : {}),
       anchor: anchor ?? deps.getEd().caretRect(),
-      labelOf: (c) => choiceDisplayLabel(c, def, tagName),
+      labelOf: (c) => choiceDisplayLabel(c, def),
       onPick: (next) => onPick(Array.isArray(next) ? next : [next]),
     })
   }
@@ -309,16 +305,10 @@ export function setupPanels(deps: PanelsDeps) {
       openChoicePicker({
         layers,
         def,
-        choices: choicesFor(block, propId, kb.roots()),
+        choices: choicesFor(propId, kb.roots()),
         current,
         anchor,
-        labelOf: (c) => {
-          const tagName = (id: string): string => {
-            const tag = kb.get(id)
-            return tag ? blockLabel(tag, (x) => kb.get(x)) : shortId(id)
-          }
-          return choiceDisplayLabel(c, def, tagName)
-        },
+        labelOf: (c) => choiceDisplayLabel(c, def),
         onPick: (next) => {
           void deps.getRegistry().invoke('core.props/set-value', { blockId, propId, value: next }, 'queryview')
         },
@@ -825,15 +815,12 @@ export function setupPanels(deps: PanelsDeps) {
         onFocus: (editor) => deps.setEd(editor),
       },
       toast: (text, kind) => app.toast(text, kind),
-      /**
-       * 选项作用域徽标里的 `#名`：一次 O(1) 的索引读，UI 不扫森林。
-       */
+      /** 标签显示名（`#名`）：一次 O(1) 的索引读，UI 不扫森林。 */
       tagName: (id) => {
         const b = kb.get(id)
         return b ? displayNameOf(b) : id.slice(-6)
       },
       blockById: (id) => kb.get(id),
-      allTags: () => [...kb.tags()],
       // 显示名一次算好（同名属性带来源、仍重名带短 id）：UI 不逐行扫森林
       propLabels: () => propDisplayLabels(kb.roots()),
       fieldDeclarations: () => {
@@ -848,10 +835,9 @@ export function setupPanels(deps: PanelsDeps) {
         return map
       },
       choices: {
-        add: (defId, label, scope) => propWrite('core.props/add-choice', { defId, label, scope }),
+        add: (defId, label) => propWrite('core.props/add-choice', { defId, label }),
         setLabel: (choiceId, label) => propWrite('core.props/set-choice-label', { choiceId, label }),
         move: (defId, choiceId, beforeId) => propWrite('core.props/move-choice', { defId, choiceId, beforeId }),
-        setScope: (choiceId, scope) => propWrite('core.props/set-choice-scope', { choiceId, scope }),
         setIcon: (choiceId, icon) => propWrite('core.props/set-choice-icon', { choiceId, icon }),
         setColor: (choiceId, color) => propWrite('core.props/set-choice-color', { choiceId, color }),
         setCheck: (defId, spec) =>
@@ -1230,8 +1216,7 @@ export function setupPanels(deps: PanelsDeps) {
   const blockOf = (owner: ViewOwnerRef): Block | undefined => (owner.kind === 'block' ? blocks.find(owner.blockId) : undefined)
 
   /**
-   * 选项显示名里 `· #名` 的解析（`select` 单元格、属性区与分组列头同一份口径）：
-   * 作用域后缀里的标签按 id 现读名字。
+   * 标签显示名（`#名`）的现读入口：属性区、条件树等处共用一份，UI 不扫森林。
    */
   const tagNameOf = (id: string): string => {
     const b = kb.get(id)
@@ -1410,7 +1395,7 @@ export function setupPanels(deps: PanelsDeps) {
         if (!def) return []
         const records = allChoicesOf(def)
         const list = records.length > 0 ? records : kb.children(propId).map(legacyChoiceOf)
-        return list.map((c) => ({ id: c.id, label: choiceDisplayLabel(c, def, tagNameOf) }))
+        return list.map((c) => ({ id: c.id, label: choiceDisplayLabel(c, def) }))
       },
       /* 日历的「今天」：由装配层钉住，别让渲染器自己 `new Date()`（截图与断言会漂） */
       today: () => todayISO(),

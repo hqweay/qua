@@ -668,10 +668,6 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
       const ws = deps.getWs()
       const b = findInForest(ws.blocks, blockId)
       if (!b) return []
-      const tagName = (id: string): string => {
-        const tag = findInForest(ws.blocks, id)
-        return tag ? displayNameOf(tag) || id.slice(-6) : id.slice(-6)
-      }
       // 与属性面板同一口径（`kb.fieldsOf`：含父块/标签的 `_childProps` 声明链）——
       // 探针读到「另一个答案」比没有桥更糟
       return deps.kb.fieldsOf(b.id).map((r) => ({
@@ -684,7 +680,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
         // `select` 的两格：探针要能回答「这个块此刻能选什么」，而不是靠 DOM 反推
         choices: (r.choices ?? []).map((c) => ({
           id: c.id,
-          label: r.def ? choiceDisplayLabel(c, r.def, tagName) : '',
+          label: r.def ? choiceDisplayLabel(c, r.def) : '',
         })),
         currentChoiceLabel: r.currentChoiceLabel ?? null,
         currentChoiceDeleted: r.currentChoiceDeleted === true,

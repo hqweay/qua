@@ -19,8 +19,6 @@ import {
   choiceDisplayLabel,
   ChoiceLookupIndex,
   choiceLookupOf,
-  choiceScopeOf,
-  choiceVisible,
   choicesFor,
   choicesOf,
   fieldRows,
@@ -36,7 +34,6 @@ import {
   setChoices,
   sortRecords,
   textFormatOk,
-  type ChoiceScope,
   type PropChoice,
 } from '../src/core/index.ts'
 import { textRuns } from '../src/core/model/runs.ts'
@@ -60,12 +57,12 @@ const blk = (id: string, text = '', props?: Record<string, unknown>): Block => (
 const tagBlock = (id: string, name: string): Block =>
   blk(id, name, { _aliases: [name], _lists: ['tag'] })
 
-/** 一条选项记录 */
-const choice = (id: string, name: string, scope?: ChoiceScope): PropChoice => ({
-  id,
-  label: name,
-  ...(scope ? { scope } : {}),
-})
+/**
+ * 一条选项记录。第三个参数故意收 `unknown`：旧库里还带着 `scope`，
+ * 读侧要**忽略**它（形状不设闸、候选不按它过滤）。
+ */
+const choice = (id: string, name: string, legacyScope?: unknown): PropChoice =>
+  ({ id, label: name, ...(legacyScope === undefined ? {} : { scope: legacyScope }) }) as PropChoice
 
 /** 一个 select 定义 + 它的选项记录（数组序就是选项序） */
 const selectDef = (id: string, choices: PropChoice[]): Block => {
@@ -73,8 +70,6 @@ const selectDef = (id: string, choices: PropChoice[]): Block => {
   setChoices(def, choices)
   return def
 }
-
-const tagName = (id: string): string => ({ tagA: '任务', tagB: '书' })[id] ?? id.slice(-6)
 
 /* ------------------------------------------------------------ 1. 记录域 */
 
@@ -106,7 +101,11 @@ test('isChoicesValue：记录形状 ＋ id 唯一；空数组合法', () => {
     false,
     'id 重复 ⇒ 值显示哪个名字没有答案，是坏形状',
   )
-  assert.equal(isChoicesValue([{ id: 'a', label: '甲', scope: { mode: 'bad' } }]), false)
+  assert.equal(
+    isChoicesValue([{ id: 'a', label: '甲', scope: { mode: 'bad' } }]),
+    true,
+    '旧记录的 `scope` 已退役：坏值也忽略，不为它设闸',
+  )
   assert.equal(isChoicesValue([{ id: 'a', label: '甲', deleted: false }]), false, '墓碑只有 true 这一种写法')
 })
 
@@ -125,49 +124,15 @@ test('选项不是块：定义块的 children 里有块也不算选项（旧形�
   assert.deepEqual(choicesOf(def), [], '`_choices` 为空 ⇒ 候选为空，不读 children')
 })
 
-/* ------------------------------------------------------------ 2. 可见性 */
+/* ------------------------------------------------------------ 2. 适用性 */
 
-test('choiceVisible：all 处处可见；only 要命中；except 命中即隐藏', () => {
-  const all = choice('a', '全局')
-  const onlyA = choice('o', '仅 A', { mode: 'only', tags: ['tagA'] })
-  const exceptA = choice('e', '除 A', { mode: 'except', tags: ['tagA'] })
-  const none = new Set<string>()
-  const a = new Set(['tagA'])
-  const b = new Set(['tagB'])
-  const ab = new Set(['tagA', 'tagB'])
-
-  assert.equal(choiceVisible(all, none), true, 'all 对空标签也可见')
-  assert.equal(choiceVisible(all, b), true)
-
-  assert.equal(choiceVisible(onlyA, a), true)
-  assert.equal(choiceVisible(onlyA, b), false)
-  assert.equal(choiceVisible(onlyA, none), false, 'only 对空标签不可见（不静默升全局）')
-  assert.equal(choiceVisible(onlyA, ab), true, '多标签取并集：任一命中即可见')
-
-  assert.equal(choiceVisible(exceptA, a), false)
-  assert.equal(choiceVisible(exceptA, b), true)
-  assert.equal(choiceVisible(exceptA, none), true)
-  assert.equal(choiceVisible(exceptA, ab), false, '多标签取并集：任一命中即隐藏')
-})
-
-test('choiceScopeOf：缺省 all；only/except 去重，空集合保留（编辑中间态）', () => {
-  assert.deepEqual(choiceScopeOf(choice('c', 'x')), { mode: 'all' }, '缺省 = 全局')
-  assert.deepEqual(
-    choiceScopeOf(choice('c', 'x', { mode: 'only', tags: ['tagA', 'tagA'] })),
-    { mode: 'only', tags: ['tagA'] },
-    '标签去重',
-  )
-  assert.deepEqual(
-    choiceScopeOf(choice('c', 'x', { mode: 'except', tags: [] })),
-    { mode: 'except', tags: [] },
-    '空集合不被归一成 all：否则「刚切到 only」的中间态永远勾不上标签',
-  )
-})
-
-/* ------------------------------------------------------------ 3. 适用性 */
-
-test('choicesFor：保持记录序；定义缺失／不是 select ⇒ 空数组', () => {
-  const def = selectDef('def', [choice('c1', '一'), choice('c2', '仅 A', { mode: 'only', tags: ['tagA'] }), choice('c3', '三')])
+test('choicesFor：全部活选项、保持记录序；定义缺失／不是 select ⇒ 空数组', () => {
+  const def = selectDef('def', [
+    choice('c1', '一'),
+    // 旧记录上的 scope 忽略：没有 tagA 的块也看得到它
+    choice('c2', '旧 scoped', { mode: 'only', tags: ['tagA'] }),
+    choice('c3', '三'),
+  ])
   const tagA = tagBlock('tagA', '任务')
   tagA.props = { ...tagA.props, _fieldDefs: ['def'] }
   const withA = blk('b1', '一块', { _tags: ['tagA'] })
@@ -175,57 +140,34 @@ test('choicesFor：保持记录序；定义缺失／不是 select ⇒ 空数组'
   const forest = [def, tagA, withA, plain]
 
   assert.deepEqual(
-    choicesFor(withA, 'def', forest).map((c) => c.id),
+    choicesFor('def', forest).map((c) => c.id),
     ['c1', 'c2', 'c3'],
-    '#A 的块看到三条（含 only #A），顺序＝记录序',
+    '顺序＝记录序；候选与块打着哪些标签无关',
   )
   assert.deepEqual(
-    choicesFor(plain, 'def', forest).map((c) => c.id),
-    ['c1', 'c3'],
-    '没有标签的块只看到全局选项',
+    choicesFor('def', [def, plain]).map((c) => c.id),
+    ['c1', 'c2', 'c3'],
+    '旧记录 `scope` 被忽略：没有标签的块仍看到全部选项',
   )
 
   const text = mkPropDef('备注', 'text')
   const textForest = [text, ...forest]
-  assert.deepEqual(choicesFor(plain, text.id, textForest), [], '非 select 的定义没有选项')
-  assert.deepEqual(choicesFor(plain, 'missing', textForest), [], '悬空定义 ⇒ 空数组，不崩')
-})
-
-test('choicesFor：标签页把自身算进 tag 集（「只对本标签可见」在自己的页里看得见）', () => {
-  const def = selectDef('def', [choice('c1', '全局'), choice('c2', '仅 #任务', { mode: 'only', tags: ['tagA'] })])
-  const tagA = tagBlock('tagA', '任务')
-  tagA.props = { ...tagA.props, _fieldDefs: ['def'] }
-  assert.deepEqual(
-    choicesFor(tagA, 'def', [def, tagA]).map((c) => c.id),
-    ['c1', 'c2'],
-    '标签页自己的 tag 集含自身',
-  )
+  assert.deepEqual(choicesFor(text.id, textForest), [], '非 select 的定义没有选项')
+  assert.deepEqual(choicesFor('missing', textForest), [], '悬空定义 ⇒ 空数组，不崩')
 })
 
 /* ------------------------------------------------------------ 4/5. 显示名 */
 
-test('choiceDisplayLabel：不同名不带后缀；同名带作用域；仍重名再加短 id', () => {
-  const def = selectDef('def', [
-    choice('c1', '唯一'),
-    choice('c2', '同名'),
-    choice('c3', '同名', { mode: 'only', tags: ['tagA'] }),
-    choice('c4', '同名', { mode: 'except', tags: ['tagB'] }),
-    choice('c5', '同名', { mode: 'only', tags: ['tagA'] }),
-    choice('c6', '同名', { mode: 'only', tags: ['tagB'] }),
-  ])
+test('choiceDisplayLabel：不同名原样；同名补短 id（不再有作用域后缀）', () => {
+  const def = selectDef('def', [choice('c1', '唯一'), choice('c2', '同名'), choice('c3', '同名')])
   const one = choicesOf(def)[0]!
-  assert.equal(choiceDisplayLabel(one, def, tagName), '唯一', '没有同名时不加后缀')
+  assert.equal(choiceDisplayLabel(one, def), '唯一', '没有同名时不加后缀')
 
-  assert.equal(choiceDisplayLabel(choicesOf(def)[1]!, def, tagName), '同名 · 全局', '全局作用域也要说清')
-  assert.equal(choiceDisplayLabel(choicesOf(def)[3]!, def, tagName), '同名 · 除 #书')
-  const onlyA = choicesOf(def)[2]!
-  const onlyA2 = choicesOf(def)[4]!
-  assert.ok(choiceDisplayLabel(onlyA, def, tagName).startsWith('同名 · #任务（'), '同作用域仍重名 ⇒ 追加短 id')
-  assert.notEqual(
-    choiceDisplayLabel(onlyA, def, tagName),
-    choiceDisplayLabel(onlyA2, def, tagName),
-    '两条同名同作用域的选项也要能区分',
-  )
+  const first = choiceDisplayLabel(choicesOf(def)[1]!, def)
+  const second = choiceDisplayLabel(choicesOf(def)[2]!, def)
+  assert.equal(first, '同名（c2）')
+  assert.equal(second, '同名（c3）')
+  assert.notEqual(first, second, '两条同名选项必须能被指着说清楚是哪一条')
 })
 
 test('propDisplayLabels：同名属性带声明来源；仍重名再追加短 id（同一张表没有两个相同名字）', () => {
@@ -251,22 +193,20 @@ test('propDisplayLabels：同名属性带声明来源；仍重名再追加短 id
 
 /* ------------------------------------------------------------ 6. 行派生 */
 
-test('fieldRows：select 行带 choices / currentChoiceLabel；当前值不可见时仍能拿到 label', () => {
+test('fieldRows：select 行带全部活选项 / currentChoiceLabel（与块打着哪些标签无关）', () => {
   const def = selectDef('def', [choice('c1', '待办'), choice('c2', '完成', { mode: 'only', tags: ['tagA'] })])
   const tagA = tagBlock('tagA', '任务')
   tagA.props = { ...tagA.props, _fieldDefs: ['def'] }
-  const visible = blk('b1', '带标签', { _tags: ['tagA'], def: 'c2' })
-  const hidden = blk('b2', '没标签', { def: 'c2' })
+  const withTag = blk('b1', '带标签', { _tags: ['tagA'], def: 'c2' })
+  const plain = blk('b2', '没标签', { def: 'c2' })
 
   const rowOf = (b: Block) => fieldRows(b, [def, tagA]).find((r) => r.propId === 'def')!
-  const r1 = rowOf(visible)
-  assert.deepEqual(r1.choices?.map((c) => c.id), ['c1', 'c2'])
-  assert.equal(r1.currentChoiceLabel, '完成', '可见时报选项名')
-
-  const r2 = rowOf(hidden)
-  assert.deepEqual(r2.choices?.map((c) => c.id), ['c1'], '不可见的选项不进候选')
-  assert.equal(r2.currentChoiceLabel, '完成', '当前值不被隐藏：名字仍要拿得到')
-  assert.equal(r2.value, 'c2', '值一个字节都没动')
+  for (const b of [withTag, plain]) {
+    const row = rowOf(b)
+    assert.deepEqual(row.choices?.map((c) => c.id), ['c1', 'c2'], '旧记录的 scope 不筛候选')
+    assert.equal(row.currentChoiceLabel, '完成', '当前值读得出名字')
+    assert.equal(row.value, 'c2', '值一个字节都没动')
+  }
 })
 
 test('fieldRows：值指向已删（墓碑）的选项 ⇒ 旧名 ＋ 「已删除」标记，值仍在', () => {
@@ -292,39 +232,12 @@ test('查询不把选项当内容行：选项记录没有正文，也进不了�
 
 test('choicesFor 与 FieldRow.choices 是同一份读法（属性面板与表格不会各算一套）', () => {
   const def = selectDef('def', [choice('c1', '全局'), choice('c2', '仅 A', { mode: 'only', tags: ['tagA'] })])
-  const tagA = tagBlock('tagA', '任务')
-  tagA.props = { ...tagA.props, _fieldDefs: ['def'] }
-  const block = blk('b', '一块', { _tags: ['tagA'] })
-  const forest = [def, tagA, block]
+  const block = blk('b', '一块', { _ownProps: ['def'] })
+  const forest = [def, block]
   assert.deepEqual(
     fieldRows(block, forest).find((r) => r.propId === 'def')?.choices?.map((c) => c.id),
-    choicesFor(block, 'def', forest).map((c) => c.id),
-    '同一条属性、同一个块：两条读路径给出同一组选项',
-  )
-})
-
-test('软删的标签不提供作用域：only [已删标签] 不可见；except 也失效；恢复后回来', () => {
-  const cOnly = choice('c-only', '仅 A', { mode: 'only', tags: ['tagA'] })
-  const cExcept = choice('c-except', '除 A', { mode: 'except', tags: ['tagA'] })
-  const def = selectDef('def', [cOnly, cExcept])
-  const tagA = tagBlock('tagA', '任务')
-  tagA.props = { ...tagA.props, _deletedAt: 5 }
-  // 块上仍留着标签 id（摘标签不自动清值）；`_ownProps` 保证这一行还在
-  const block = blk('b', '一块', { _tags: ['tagA'], _ownProps: ['def'] })
-  const forest = [def, tagA, block]
-
-  const rowOf = (): PropChoice[] => fieldRows(block, forest).find((r) => r.propId === 'def')!.choices ?? []
-  assert.deepEqual(
-    rowOf().map((c) => c.id),
-    ['c-except'],
-    '软删的标签不算作用域：only 不可见，except 也不再排除',
-  )
-
-  delete tagA.props!._deletedAt
-  assert.deepEqual(
-    rowOf().map((c) => c.id),
-    ['c-only'],
-    '标签恢复后：only 可见、except 重新排除',
+    choicesFor('def', forest).map((c) => c.id),
+    '同一条属性：两条读路径给出同一组选项',
   )
 })
 
@@ -340,14 +253,15 @@ test('choiceById：新记录与旧形状遗留块都能找到（含墓碑/软删
   assert.equal(choiceById(forest, 'c-gone')?.label, '已删', '墓碑也要找得到')
   assert.equal(choiceById(forest, 'nope'), undefined)
 
-  // 旧形状遗留：块在森林里 ⇒ 投影成记录，名字读得出来（不写迁移）
+  // 旧形状遗留：块在森林里 ⇒ 投影成记录，名字读得出来（不写迁移；
+  // 旧块上的 `_choiceScope` 不再投影——作用域已退役）
   const old = choiceById(forest, 'c-legacy')
   assert.equal(old?.label, '旧选项')
-  assert.deepEqual(old?.scope, { mode: 'only', tags: ['tagA'] }, '旧 `_choiceScope` 仍读得出')
+  assert.equal('scope' in (old ?? {}), false, '旧 `_choiceScope` 不再进记录')
   assert.equal(choiceById(forest, 'c-legacy-gone')?.deleted, true, '软删的旧块投成墓碑')
 })
 
-test('legacyChoiceOf：遗留块投影只读（正文/图标/作用域/软删），不进森林', () => {
+test('legacyChoiceOf：遗留块投影只读（正文/图标/软删），作用域字段忽略', () => {
   const b = blk('old', '旧选项', {
     _icon: 'lucide:circle',
     _color: 'red',
@@ -358,21 +272,18 @@ test('legacyChoiceOf：遗留块投影只读（正文/图标/作用域/软删）
   assert.equal(c.label, '旧选项')
   assert.equal(c.icon, 'lucide:circle')
   assert.equal(c.color, 'red')
-  assert.deepEqual(c.scope, { mode: 'except', tags: ['tagB'] })
+  assert.equal('scope' in c, false, '作用域已退役，投影不带它')
   assert.equal(c.deleted, undefined)
 })
 
-test('choiceLookupOf：记录表与块兜底共用一份；软删标签的名字仍解析得到', () => {
+test('choiceLookupOf：记录表与块兜底共用一份', () => {
   const def = selectDef('def', [choice('c1', '记录选项')])
   const legacy = blk('c-old', '旧选项')
-  const goneTag = tagBlock('tagA', '任务')
-  goneTag.props = { ...goneTag.props, _deletedAt: 1 }
-  const look = choiceLookupOf([def, legacy, goneTag])
+  const look = choiceLookupOf([def, legacy])
 
   assert.equal(look.find('c1')?.label, '记录选项')
   assert.equal(look.find('c-old')?.label, '旧选项', '旧形状遗留走块兜底')
   assert.equal(look.find('nope'), undefined)
-  assert.equal(look.tagName('tagA'), '任务', '软删标签的旧名要能显示')
 })
 
 test('ChoiceLookupIndex：purge 后不返回旧块；软删留下的块仍是「在场」的遗留', () => {
@@ -456,16 +367,16 @@ test('createPropDef：格式一等入口——建时落 _format；同名不同�
   assert.equal(formatOf(kb.propDefs().find((d) => d.id === n)!), undefined)
 })
 
-test('选项命令：加/改名/移动/作用域/删除都写定义块（值不清、不插子块）', () => {
+test('选项命令：加/改名/移动/删除都写定义块（值不清、不插子块）', () => {
   const { cmds, kb } = commandHarness()
   const defId = cmds.createPropDef('', '状态', 'select', 'own')
   const c1 = cmds.addChoice(defId, '待办')
-  const c2 = cmds.addChoice(defId, '完成', { mode: 'only', tags: ['tagA'] })
+  const c2 = cmds.addChoice(defId, '完成')
   assert.ok(c1 !== '' && c2 !== '', '两条选项都建出来了')
 
   const def = () => kb.propDefs().find((d) => d.id === defId)!
   assert.deepEqual(choicesOf(def()).map((c) => c.id), [c1, c2], '顺序＝插入顺序')
-  assert.deepEqual(choiceScopeOf(choicesOf(def())[1]!), { mode: 'only', tags: ['tagA'] })
+  assert.equal('scope' in choicesOf(def())[1]!, false, '新写入不再带作用域')
   assert.equal(def().children.length, 0, '选项不再插成子块')
 
   // 值存的是选项 id：改名不动值
@@ -480,10 +391,6 @@ test('选项命令：加/改名/移动/作用域/删除都写定义块（值不�
   assert.deepEqual(choicesOf(def()).map((c) => c.id), [c2, c1], '移到 c1 之前')
   cmds.moveChoice(defId, c2, '')
   assert.deepEqual(choicesOf(def()).map((c) => c.id), [c1, c2], '空 beforeId ⇒ 末尾')
-
-  // 作用域改回全局：字段一起摘掉（不留空壳）
-  cmds.setChoiceScope(c2, { mode: 'all' })
-  assert.equal('scope' in choicesOf(def())[1]!, false, '改回全局不留 `{mode:"all"}`')
 
   // 删除＝墓碑：记录仍在数组原位、值还在、名字读得出
   cmds.deleteChoice(c1)
