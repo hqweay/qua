@@ -239,6 +239,7 @@ export const EN4 = {
   'ui.toast.blankBackupFailed': 'Backing up the original database failed; clearing aborted: {message}',
   'ui.toast.blankFailed': 'Failed to restore the empty database: {message}',
   'ui.toast.copied': 'Copied',
+  'ui.toast.markdownCopied': 'Markdown copied',
   'ui.toast.stateLoaded': 'Loaded: {state}',
   'ui.toast.virtOn': 'Virtualization on (window radius {radius} lines): DOM node count will be lower than block count',
   'ui.toast.virtOff': 'Virtualization off: all blocks are mounted in the DOM',

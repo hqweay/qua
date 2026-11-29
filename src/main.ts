@@ -76,7 +76,7 @@ import { setupDiagnostics } from './app/wiring/diagnostics.ts'
 import { HANDLERS } from './app/handlers.ts'
 // 用户可见文案一律走 t；字典是零依赖叶子，Electron 主进程也 import 同一份
 import { t, type MsgId } from './core/infra/msg.ts'
-import { ensurePageInTx } from './core/index.ts'
+import { ensurePageInTx, isDeleted, renderMarkdown } from './core/index.ts'
 import { seedDock, seedJournalMounts, seedWorkspace } from './core/infra/seed.ts'
 import { blankWorkspace } from './core/fixtures/states.ts'
 import { createIdbAssetStore } from './core/storage/asset-idb.ts'
@@ -642,6 +642,27 @@ function ensureDocsLoaded(ids: readonly string[], then: () => void): void {
   }
   const run = loadDocs(missing, then).finally(() => pendingDocs.delete(key))
   pendingDocs.set(key, run)
+}
+
+/**
+ * **导出前的子树装载**：工作集模式下按层把子树读全，纯函数才看得到完整层级。
+ * 判据与打开入口同一条（`needsDoc` 看的是「块在不在 ＋ children 知不知道」），
+ * 不能用 `children.length === 0` 猜「真叶子」。
+ */
+async function loadSubtreeForExport(id: string): Promise<Block | null> {
+  const pending = [id]
+  while (pending.length > 0) {
+    const cur = pending.pop()!
+    if (kb.needsDoc(cur)) {
+      // 装载入口是回调式（同一批 id 的并发装载在这里去重）；这里只把它等成 Promise。
+      await new Promise<void>((resolve) => ensureDocsLoaded([cur], resolve))
+    }
+    const b = kb.get(cur)
+    if (!b || isDeleted(b)) continue
+    for (const child of b.children) if (!isDeleted(child)) pending.push(child.id)
+  }
+  // 装载可能替换了块对象；交出去之前按 id 再取一次当前那一份。
+  return kb.get(id) ?? null
 }
 
 /**
@@ -2213,6 +2234,25 @@ const app: App = {
   showPanel: (kind) => popovers.openDrawerFor(kind),
   /* —— 剪贴板五件住 `wiring/clipboard.ts`：多味载体与会话账的产地 —— */
   ...clipboard,
+  copyMarkdown: (id, format) => {
+    void loadSubtreeForExport(id)
+      .then((root) => {
+        if (!root) {
+          app.toast(t('err.exportNoPage'), 'warn')
+          return
+        }
+        const md = renderMarkdown(format, root, { find: (x) => kb.get(x) })
+        if (md.trim() === '') {
+          app.toast(t('err.exportEmpty'), 'warn')
+          return
+        }
+        app.copy(md, t('ui.toast.markdownCopied'))
+      })
+      .catch((err: unknown) => {
+        console.warn('[export] markdown failed:', err instanceof Error ? err.message : String(err))
+        app.toast(t('err.exportFailed'), 'warn')
+      })
+  },
 
   // 结构动作落在中心编辑器上：焦点可能在一面镜像的岛里，而露面块在正文里
   insertEmbed: (at, targetId, view) => mainEd.insert.insertEmbedAfter(at, targetId, view),

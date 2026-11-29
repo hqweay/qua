@@ -58,6 +58,8 @@ export const MSG = {
   'cmd.editor.copy-selected-block-refs': '复制选中块的引用',
   'cmd.editor.copy-block': '复制块（粘贴为引用）',
   'cmd.editor.copy-block-text': '复制块正文',
+  'cmd.export.markdown-outline': '复制为 Markdown（大纲）',
+  'cmd.export.markdown-document': '复制为 Markdown（文档）',
   'cmd.editor.copy-ref-anchor': '复制为引用（选中文本为锚）',
   'cmd.editor.cut-blocks': '剪切块（粘贴时移动）',
   'cmd.editor.paste-into-selection': '粘贴到选中块后面',
@@ -1319,6 +1321,7 @@ export const MSG = {
   'menu.cat.mount': '挂载区',
   'menu.cat.automation': '我的自动化',
   'menu.cat.widget': '卡片',
+  'menu.cat.export': '导出',
 
   /* --------------------------------------- 菜单 / 斜杠 / 划选气泡 分组标题 */
   'menu.group.basic': '基础',
@@ -1528,6 +1531,9 @@ export const MSG = {
   'err.clipboardFailed': '复制失败（浏览器未授权剪贴板）',
   'err.markdownEmpty': '剪贴板里没有文本',
   'err.markdownRefused': '这里不能粘贴 Markdown',
+  'err.exportNoPage': '没有可导出的页',
+  'err.exportEmpty': '这一页没有可导出的内容',
+  'err.exportFailed': '导出失败',
   'ui.toast.markdownPartial': '部分语法暂按原文保留',
 
   /* ------------------------------------------------------------ 外链的打开判据 */
@@ -1864,6 +1870,7 @@ export const MSG = {
   'ui.toast.blankBackupFailed': '备份原库失败，已中止清空：{message}',
   'ui.toast.blankFailed': '恢复空库失败：{message}',
   'ui.toast.copied': '已复制',
+  'ui.toast.markdownCopied': 'Markdown 已复制',
   'ui.toast.stateLoaded': '已载入：{state}',
   'ui.toast.virtOn': '虚拟化 on（窗口半径 {radius} 行）：DOM 节点数会小于块数',
   'ui.toast.virtOff': '虚拟化 off：全部块都挂 DOM',

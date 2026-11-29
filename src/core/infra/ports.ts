@@ -26,6 +26,7 @@ import type { DerivedSource, MountHost } from '../views/mount.ts'
 import type { CalendarMode, CardsPreset, CoverRatio, TabsDirection, ViewConfig } from '../views/view.ts'
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
+import type { MarkdownFormat } from '../markdown/render.ts'
 
 export type Capability = 'read' | 'write' | 'admin' | 'plugin'
 
@@ -1036,6 +1037,13 @@ export interface App {
   closeLayers(): void
   showPanel(kind: PanelKind): void
   copy(text: string, label?: string): void
+  /**
+   * **把一块（通常是一页）读成 Markdown 并写进剪贴板**。
+   *
+   * 异步在门面里收尾：工作集模式要先按需把子树读全，纯函数才看得到完整层级；
+   * 命令 handler 只报「要导出哪一块、哪种格式」，不碰装载与剪贴板。
+   */
+  copyMarkdown(blockId: string, format: MarkdownFormat): void
   /* 演示与诊断 */
   loadState(state: FixtureName): void
   /**

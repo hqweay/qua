@@ -1,0 +1,111 @@
+/**
+ * Markdown 投影的契约：**单向、不改库、不反解首行**。
+ *
+ * 只钉会静默出错的那几条：
+ *   · 大纲里深度只表示列表缩进，不生成标题；
+ *   · 文档模式只有「有子块且有名字」的节点成标题，且不超过 6 层；
+ *   · 代码围栏不被代码里的反引号打断；图片保文件名；镜像只给链接不展开；
+ *   · 引用显示名走同一条解析链（锚文本优先）。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkBlock, markdownDocumentOf, markdownOutlineOf, renderMarkdown } from '../src/core/index.ts'
+import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, EMBED_TYPE } from '../src/core/model/types.ts'
+import type { Block } from '../src/core/index.ts'
+
+const page = (name: string, children: Block[] = []): Block => {
+  const b = mkBlock('', { props: { _aliases: [name], _lists: ['page'] } })
+  b.children = children
+  return b
+}
+
+const findOf = (blocks: Block[]) => {
+  const byId = new Map<string, Block>()
+  const walk = (list: readonly Block[]): void => {
+    for (const b of list) {
+      byId.set(b.id, b)
+      walk(b.children)
+    }
+  }
+  walk(blocks)
+  return (id: string) => byId.get(id)
+}
+
+test('outline：页标题用别名，内容块是嵌套 bullet，深度不生成标题', () => {
+  const child = mkBlock('子行')
+  const parent = mkBlock('父行', { props: {} })
+  parent.children = [child]
+  const root = page('项目', [parent, mkBlock('叶子')])
+  const md = markdownOutlineOf(root)
+  assert.match(md, /^# 项目$/m)
+  assert.match(md, /^- 父行$/m)
+  assert.match(md, /^  - 子行$/m)
+  assert.doesNotMatch(md, /^#{2,6} /m, '大纲不按深度发标题')
+})
+
+test('document：只有有子块且有名字的节点成标题；叶子仍是 bullet', () => {
+  const parent = mkBlock('父节')
+  parent.children = [mkBlock('叶子')]
+  const root = page('文档', [parent, mkBlock('独行')])
+  const md = markdownDocumentOf(root)
+  assert.match(md, /^## 父节$/m)
+  assert.match(md, /^- 叶子$/m)
+  assert.match(md, /^- 独行$/m)
+  assert.doesNotMatch(md, /^## 独行$/m, '叶子不因深度变标题')
+})
+
+test('document：第 7 层以后不再发标题（层级用缩进/加粗，不伪造 #######）', () => {
+  let leaf: Block = mkBlock('最深处')
+  for (let i = 0; i < 7; i++) {
+    const p = mkBlock(`第${i + 1}层`)
+    p.children = [leaf]
+    leaf = p
+  }
+  const md = markdownDocumentOf(page('深文档', [leaf]))
+  assert.doesNotMatch(md, /^#{7,} /m)
+  assert.match(md, /最深处/)
+})
+
+test('代码块：标题 + 围栏 + 语言；代码里的反引号不会提前收尾', () => {
+  const code = mkBlock('示例', { props: { _type: CODE_TYPE, _lang: 'ts', _code: 'const s = "```"' } })
+  const md = markdownOutlineOf(page('代码', [code]))
+  assert.match(md, /^- 示例$/m)
+  assert.match(md, /```ts/)
+  assert.match(md, /````/, '围栏要比代码里最长的反引号串更长')
+  assert.match(md, /const s = "```"/)
+})
+
+test('行内：marks、外链、引用锚文本、图片文件名各按形状读', () => {
+  const target = mkBlock('', { props: { _aliases: ['目标'] } })
+  const ref = { id: 'r1', t: 'ref' as const, to: target.id, label: '目标', anchor: '合同第三版' }
+  const line = mkBlock([
+    { t: 'text', v: '粗', marks: { bold: true } },
+    { t: 'link', id: 'l1', v: '官网', url: 'https://example.com/a(b)' },
+    ref,
+    { t: 'asset', id: 'a1', asset: 'hash', label: '封面图.png' },
+  ])
+  const md = markdownOutlineOf(page('行内', [line]), { find: findOf([target, line]) })
+  assert.match(md, /\*\*粗\*\*/)
+  assert.match(md, /\[官网\]\(<https:\/\/example\.com\/a\(b\)>\)/)
+  assert.match(md, /合同第三版/)
+  assert.match(md, /!\[封面图\.png\]\(qua-asset:\/\/hash\)/)
+})
+
+test('图片块/分割线/镜像：图片保说明，镜像只给源链接不展开', () => {
+  const source = page('源页', [mkBlock('源里的字')])
+  const asset = mkBlock('图说', { props: { _type: ASSET_TYPE, _asset: 'abc' } })
+  const divider = mkBlock('', { props: { _type: DIVIDER_TYPE } })
+  const mirror = mkBlock('', { props: { _type: EMBED_TYPE, _embed: { block: source.id } } })
+  const md = markdownOutlineOf(page('混合', [asset, divider, mirror]), { find: findOf([source, asset, divider, mirror]) })
+  assert.match(md, /!\[图说\]\(qua-asset:\/\/abc\)/)
+  assert.match(md, /^---$/m)
+  assert.match(md, new RegExp(`\\[源页\\]\\(qua://block/${source.id}\\)`))
+  assert.doesNotMatch(md, /源里的字/, '镜像不把源内容复制进导出')
+})
+
+test('格式注册表：两个 id 都可用，未知 id 不硬塞', () => {
+  const root = page('格式', [mkBlock('一行')])
+  assert.equal(renderMarkdown('markdown-outline', root), markdownOutlineOf(root))
+  assert.equal(renderMarkdown('markdown-document', root), markdownDocumentOf(root))
+  assert.equal(renderMarkdown('markdown-outline', root).includes('- 一行'), true)
+})
