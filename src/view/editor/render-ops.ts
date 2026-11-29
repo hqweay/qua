@@ -1130,13 +1130,25 @@ export class RenderOps {
         if (v === null) el.removeAttribute(k)
         else el.setAttribute(k, v)
       }
+      /**
+       * 保留的 `.left` 必须回到它在**新行里的位置**，不能固定在最前。
+       * 行首头（`.blk-alias`／`.blk-context`）是 `flex: 0 0 100%` 独占一行的，排在
+       * `.left` 之前；固定在最前会把头挤到第二行、正文再折到第三行——页名下面输入
+       * 一个字，整行就错位成「块标一行、名字一行、正文一行」（用户实测）。
+       */
+      const kept = el.querySelector<HTMLElement>(':scope > .left')
       for (const c of [...el.childNodes]) {
-        if (c instanceof HTMLElement && c.classList.contains('left')) continue
-        c.remove()
+        if (c !== kept) c.remove()
       }
-      for (const c of [...nextEl.childNodes]) {
-        if (c instanceof HTMLElement && c.classList.contains('left')) continue
-        el.appendChild(c)
+      const nextLeft = nextEl.querySelector(':scope > .left')
+      const seq = [...nextEl.childNodes]
+      const at = nextLeft ? seq.indexOf(nextLeft) : -1
+      if (kept && at >= 0) {
+        for (const c of seq.slice(0, at)) el.insertBefore(c, kept)
+        for (const c of seq.slice(at + 1)) el.appendChild(c)
+      } else {
+        kept?.remove()
+        for (const c of seq) el.appendChild(c)
       }
       // `data-rev` 是「这行画下时的修订号」：`holdRows` 用它判这行是不是旧到不能留。
       // `el` 留着没换，这一格得自己跟上，否则下一次整页重画会白把这一行当旧行重建。
