@@ -681,7 +681,7 @@ await check('T1b 管理档跟「当前对象」走：聚焦换主体、光标移
 
   // **带栏的入口同样 toggle**：同一栏再点一次＝收起（入口就是开关）。用块 a：
   // T1b 给它建过「主体测试属性」，抽屉里才有带栏的行（b 没有声明属性，捞不到行）。
-  // ⚠️ 先回到页（聚焦根＝页）：a 若还是聚焦根，值段行钉在行下，抽屉里没有行可点。
+  // ⚠️ 抽屉恒画完整属性（聚焦根也一样），回页只为换一块主体取带栏的行。
   // 收尾必须关着——后面「外点关闭的分界」从关着的状态开始
   await page.evaluate((pid) => window.__qua.invoke('core.page/open', { pageId: pid }), pageId)
   await page.waitForTimeout(250)
@@ -7759,9 +7759,9 @@ await check('T51 属性区：定义的独立块 / 平铺一行 / 来源标注 / 
   assert(schemaTop, '定义是森林顶层的 schema 块（不是标签的子块）')
 
   /**
-   * **声明的家是定义身体**：标签 zoom 后（它是当前屏的聚焦根），声明由正文里的
-   * 定义身体画（那一格可折、带添加入口）；抽屉不重复画它——同屏两份可编辑声明
-   * 就是删卡要消掉的那种重复。抽屉对聚焦根只留值段壳（段头＋添加入口）。
+   * **声明的家是定义身体与抽屉两份**：标签 zoom 后（聚焦根），正文里的定义身体
+   * 画一份（可折、带添加入口）；抽屉是完整管理面，声明段也画——两处读写同一份
+   * `_fieldDefs` 与写命令，不是两份真相。
    *
    * 它曾经被撤掉过（理由：与独立的声明编辑面是同一份东西的两套实现，且这里只能解除）。
    * 撤掉之后在页/标签上点「添加属性」**没有任何可见结果** —— 那次点击写的是
@@ -7784,8 +7784,8 @@ await check('T51 属性区：定义的独立块 / 平铺一行 / 来源标注 / 
   }), tag.tagId)
   assert(declared.target === tag.tagId, `抽屉应画在标签块上：${JSON.stringify(declared)}`)
   assert(
-    declared.declaredRows.length === 0 && declared.ownEntry === 0,
-    `聚焦根的标签：抽屉不重复画声明（定义身体在场 ⇒ 路由跳过）：${JSON.stringify(declared)}`,
+    declared.declaredRows.includes(own[0].id) && declared.ownEntry === 1,
+    `聚焦根的标签：抽屉也画完整声明（列出「状态」＋添加入口）：${JSON.stringify(declared)}`,
   )
   assert(
     declared.bodyRows.includes(own[0].id) && declared.bodyAdd === 1,
@@ -7808,8 +7808,8 @@ await check('T51 属性区：定义的独立块 / 平铺一行 / 来源标注 / 
   await page.keyboard.press('Escape')
   await page.waitForTimeout(200)
 
-  // ②' 非主体侧的路由：中心回到一个页（聚焦根＝页），抽屉 inspect 这个标签 ⇒
-  //    它不再钉在行下（zoom 没了，定义身体也不在这屏）⇒ 抽屉补全声明段。
+  // ②' 另一面：中心回到一个页（聚焦根＝页），抽屉 inspect 这个标签 ⇒
+  //    定义身体不在这屏，抽屉仍是完整声明段（与聚焦根同款）。
   await page.evaluate(() => {
     const p = window.__qua.allBlocks().find((b) => b.lists.includes('page'))
     if (p) window.__qua.invoke('core.page/open', { pageId: p.id })
@@ -7826,7 +7826,7 @@ await check('T51 属性区：定义的独立块 / 平铺一行 / 来源标注 / 
   }), tag.tagId)
   assert(
     declaredFull.target === tag.tagId && declaredFull.declaredRows.includes(own[0].id) && declaredFull.ownEntry === 1,
-    `非聚焦根的标签：抽屉补全声明段（列出「状态」＋添加入口）：${JSON.stringify(declaredFull)}`,
+    `非聚焦根的标签：抽屉仍画完整声明段（列出「状态」＋添加入口）：${JSON.stringify(declaredFull)}`,
   )
   await page.keyboard.press('Escape')
   await page.waitForTimeout(200)
@@ -8237,8 +8237,7 @@ await check(
     await page.waitForTimeout(150)
 
     // 检视卡退场后，添加属性的入口在**属性抽屉**（加属性是 schema 变更，抽屉是它唯一稳定的家）。
-    // 目标块是当前屏的聚焦根 ⇒ 值段行钉在根行下的管理档里，抽屉不重复画行；
-    // 段头与添加入口照画——草稿行从这里开，建出的行落进行下管理档。
+    // 抽屉恒画完整值段行，不因目标块是不是聚焦根而抽走；草稿行从这里开，建出的行落进行下管理档。
     // ⚠️ 同一块上 inspect 是 toggle：抽屉开着就不重复 invoke，只点添加。
     const open = async () => {
       const isOpen = await page.evaluate(() => Boolean(document.querySelector('.props-drawer')))
@@ -8363,7 +8362,7 @@ await check(
 
     /**
      * **已在块上的属性留在 picker 里**（灰掉而不是消失）：入口在属性抽屉的添加草稿行。
-     * 被检视的块是聚焦根 ⇒ 值段行钉在行下，抽屉只画段头与添加入口——草稿行从这里开。
+     * 抽屉恒画完整值段行（含 gutter 字段），草稿行从这里开。
      */
     await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), target.blockId)
     await page.waitForSelector('.props-drawer')
@@ -8371,7 +8370,7 @@ await check(
       rows: [...document.querySelectorAll('.props-drawer .prop-row[data-prop-id]')].map((x) => x.dataset.propId),
       add: Boolean(document.querySelector('.props-drawer .props-add')),
     }), target.defId)
-    assert(routing.rows.length === 0, `聚焦根的抽屉不重复画值段行（它们在行下管理档）：${JSON.stringify(routing)}`)
+    assert(routing.rows.includes(target.defId), `聚焦根的抽屉也画完整值段行（含 gutter 字段）：${JSON.stringify(routing)}`)
     assert(routing.add, `抽屉的添加入口在场（加属性是 schema 变更，抽屉是它唯一稳定的家）：${JSON.stringify(routing)}`)
 
     await page.click('.props-drawer .props-add')
@@ -8386,7 +8385,7 @@ await check(
     assert(option.text.includes('已在块上'), `要写明为什么不可选：${JSON.stringify(option)}`)
 
     await ctx.close()
-    return `gutter 在块标旁那一格、不进行下；聚焦根的抽屉只留段头＋添加；picker 保留「任务状态 · 选择（已在块上）」且 disabled`
+    return `gutter 在块标旁那一格、不进行下；抽屉恒画完整值段（含 gutter）；picker 保留「任务状态 · 选择（已在块上）」且 disabled`
   },
 )
 
@@ -12250,8 +12249,8 @@ await check(
     })
     assert(id, '前置：应有一个可聚焦的内容块')
     await page.waitForTimeout(150)
-    // 检视卡退场 ⇒ 面板宿主是属性抽屉（钉在这一块上）；被检视块是聚焦根，
-    // 值段行不重复画，但系统信息段照画（它答「这块是谁」，不与行下重复）。
+    // 检视卡退场 ⇒ 面板宿主是属性抽屉（钉在这一块上）；抽屉恒画完整值段与系统信息段
+    // （系统信息答「这块是谁」，不与行下重复）。
     await page.evaluate((bid) => window.__qua.invoke('core.block/inspect', { blockId: bid }), id)
     await page.waitForSelector('.props-drawer .prop-system', { timeout: 4000 })
 
@@ -13784,8 +13783,8 @@ await check('T125 「新建属性」真的建出定义并当场出现那一行�
   assert(hostId !== '', '应能找到一个内容块当属性卡的主体')
   await page.waitForTimeout(200)
 
-  // 检视卡退场：面板宿主是抽屉；被检视块是聚焦根 ⇒ 值段行钉在根行下（管理档），
-  // 抽屉只画段头与添加入口——草稿行从这里开，建出的行当场落进行下管理档。
+  // 检视卡退场：面板宿主是抽屉；抽屉恒画完整值段行——草稿行从这里开，
+  // 建出的行当场落进行下管理档。
   await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), hostId)
   await page.waitForSelector('.props-drawer')
 
@@ -13835,7 +13834,7 @@ await check('T125 「新建属性」真的建出定义并当场出现那一行�
    * 页曾经能声明 `_fieldDefs`，但那一格**没有任何消费方**：子块不会因此获得那些字段。
    * 一个能写、没人读的入口比没有更糟 —— 用户会以为「声明了，成员就有这一格了」。
    * 这条与 `arch-check [31]` 是一对：那边钉代码里没有那条分支，这边钉界面上没有那个入口。
-   * （抽屉直接 inspect 页块；中心还聚焦着 hostId ⇒ 页不是聚焦根 ⇒ 抽屉全画面板。）
+   * （抽屉直接 inspect 页块；抽屉恒画完整面板。）
    */
   const pageId = await page.evaluate(() => {
     const p = window.__qua.allBlocks().find((b) => b.lists.includes('page') && !b.lists.includes('tag'))
@@ -33068,7 +33067,7 @@ await check('T318 属性抽屉段序：类型专属段紧跟属性值，块配�
       ),
     )
 
-  // 检视卡退场 ⇒ 面板宿主是抽屉；被检视块是聚焦根时值段只画壳（段头＋添加），
+  // 检视卡退场 ⇒ 面板宿主是抽屉；抽屉恒画完整值段行，
   // 段序判据不变：值段仍在第一位，类型专属紧跟其后。
   await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), ids.def)
   await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), ids.def)
@@ -35183,7 +35182,7 @@ await check('T357 面板加/摘归属：面板入口写进 _belongsTo，chip 当
   })
   await page.waitForTimeout(300)
   await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), ids.targetId)
-  // 检视卡退场 ⇒ 身份/归属段住属性抽屉（管理面）；聚焦根的值段行不重复画，配置段照画
+  // 检视卡退场 ⇒ 身份/归属段住属性抽屉（管理面）；抽屉恒画完整值段行与配置段
   await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), ids.targetId)
   await page.waitForSelector('.props-drawer .props-belong-add', { timeout: 4000 })
 

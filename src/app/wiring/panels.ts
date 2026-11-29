@@ -27,7 +27,6 @@ import {
   hasChildrenViewBody,
   findInForest,
   flatten,
-  focusRootOf,
   hasList,
   iconOf,
   isQueryBlock,
@@ -951,12 +950,9 @@ export function setupPanels(deps: PanelsDeps) {
    * 挂的是 `PropertiesPanel` 与同一份写入回调（上面 `makePropertiesDeps`）；
    * 抽屉**钉在打开时那一块上**——不跟焦点、不换中心、不动槽。
    *
-   * **路由纪律（不重复屏幕已钉住的那一份）**：被检视的块是当前屏的聚焦根
-   * （`focusRootOf`，判据经 `subjectRow` 注入）⇒ 值段**行**与声明段不画——
-   * 它们此刻就钉在那块根行下（管理档／定义身体），再画一份就是同屏两份值控件。
-   * 但值段的**段尾添加入口与草稿行照画**：加属性是 schema 变更，抽屉是它唯一
-   * 稳定的家；它创造「尚不存在的东西」，不构成重复。zoom 态「给这块加第一个字段」
-   * 只从这里走，能力不随主体性分叉。
+   * **抽屉恒画完整属性**：值段行、声明段、添加入口全在，不因被检视块是不是屏幕
+   * 聚焦根而抽走。行下管理档是另一块宿主（读态投影），加属性是 schema 变更，
+   * 抽屉是它稳定的家；zoom 态「给这块加第一个字段」只从这里走，能力不随主体性分叉。
    *
    * ⚠️ 抽屉抬头已经写着「是谁」：面板的 title 槽给一个空元素占位（面板不写它）。
    * ⚠️ 钉住的块被删 ⇒ 整张抽屉关掉（`renderDrawer` 的判据），不留一个空壳。
@@ -1047,9 +1043,6 @@ export function setupPanels(deps: PanelsDeps) {
         { root, title: titleEl, body, add },
         {
           ...makePropertiesDeps(() => (drawerBlockId ? findInForest(deps.getWs().blocks, drawerBlockId) : null)),
-          // 路由判据经注入传入、每次 render 现判：抽屉钉在打开时的块上，
-          // 而屏幕的聚焦根会换（导航不改抽屉）⇒ 判据不能在开抽屉时定死。
-          subjectRow: () => focusRootOf(deps.getMainEd().doc.roots),
         },
         // ref 值一律画引用 chip（与行下管理档同一个默认）：inline 岛的机器
         // （`RefIslandDeps` ＋ `inlineRefIsland` 开关）整包留着——真要做原地编辑时
@@ -1065,7 +1058,7 @@ export function setupPanels(deps: PanelsDeps) {
   }
 
   /**
-   * 重画时机：**库里那块的内容变了**、或装载换了屏（聚焦根换 ⇒ 路由判据可能翻面）。
+   * 重画时机：**库里那块的内容变了**。
    *
    * 触发点少而明确 —— 装载（换页 / 聚焦 / 翻日 / 换库，见 `loadPage`）、store 写入、
    * 面板自己的写入完成。光标移动、窗口失焦、点空白**都不在其中**。

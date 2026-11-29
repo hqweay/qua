@@ -26,7 +26,7 @@
  * ⚠️ 组件不写模型：所有写入经注入的回调（由装配层转成命令）。
  */
 import type { Block, ClickMods } from '../../core/index.ts'
-import { hasDeclaredFields, identityColorCss } from '../../core/index.ts'
+import { identityColorCss } from '../../core/index.ts'
 import { inputSession } from '../../view/editor/input-session.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
 import type { FieldRow, PropKind } from '../../core/index.ts'
@@ -90,18 +90,11 @@ export interface PropertiesDeps {
    */
   target: () => Block | null | undefined
   /**
-   * **当前屏的聚焦根**（值段行与声明段此刻钉在谁的根行下）。
-   *
-   * 路由判据只有一份：宿主注入（装配层读 `focusRootOf`），面板不自己算。
-   * 被检视的块＝聚焦根 ⇒ 值段**行**与声明段不画（它们在屏幕上，就在那块根行下），
-   * 值段只剩段头、添加入口与草稿行——加属性是 schema 变更，抽屉是它唯一稳定的家。
-   * 声明段的细分判据在 render（定义身体在场才跳；零声明标签的空态添加留在抽屉）。
-   * 不注入（行下管理档等宿主）＝ 永远全画。
-   *
-   * ⚠️ 每次 render 现判：抽屉钉在打开时的块上，屏幕的聚焦根会换——导航不改抽屉，
-   *    但路由要跟着翻（聚焦走开 ⇒ 这块不再钉在行下 ⇒ 抽屉补全行）。
+   * **抽屉恒画完整属性**：值段行与声明段都在，不因被检视块是不是屏幕聚焦根而抽走。
+   * 抽屉是显式点开的管理面，与块配置弹窗共用同一份段组件；它钉在打开时的块上，
+   * 焦点换人它不动，钉住的块被删 ⇒ 宿主整张关掉，不会走到 `null`。
+   * `null` ⇒ 没有可画的块，整区收起。
    */
-  subjectRow?: () => string | undefined
   /** 派生行（core 算好：标签属性 ∪ 块属性，同一 propId 只一行） */
   rows: (b: Block) => FieldRow[]
   /**
@@ -440,11 +433,10 @@ export class PropertiesPanel {
      *
      * ⚠️ `_uiPosition` 仍然有意义：它决定**快捷入口画在哪**（高频二元开关要在行上够得着），
      *    不是「只有那一处能改」。
-     * ⚠️ **被检视的块是聚焦根 ⇒ 行不画**（`subjectRow` 路由）：那批行此刻钉在根行下的
-     *    管理档里，再画一份就是同屏两份值控件；`rows = []` 让值段只剩段头、添加入口
-     *    与草稿行——加属性仍是这里的事（它创造尚不存在的东西，不构成重复）。
+     * 值段**行恒画**：抽屉是管理面（改值、看来源、加属性），不因屏幕上另有一份行脸投影
+     * 而抽走。行下管理档是读态投影，只显示有值的行；这里连空值一起画，是同一个块属性。
      */
-    const rows = this.deps.subjectRow?.() === target.id ? [] : this.deps.rows(target)
+    const rows = this.deps.rows(target)
     /**
      * **有当前对象就显示**，不因为「没有行」而收起。
      *
@@ -495,13 +487,11 @@ export class PropertiesPanel {
      * （`declared-fields-section.ts`／`def-config-section.ts`）。
      * 判据（「只有标签有声明段」「只有定义块有值配置」）与挂载条件在段里——
      * 返回 null 宿主就不挂；这里只排段序：类型专属段跟在值段之后。
-     * 声明段跟值段同一条路由，但判据是**定义身体在不在场**（`hasDeclaredFields`，
-     * 与「声明非空才画身体」同一份）：身体在场 ⇒ 声明钉在行下，抽屉不重复画；
-     * 零声明的标签没有身体 ⇒ 这一段留着——它的空态添加入口是「给这个标签
-     * 加第一条声明」唯一的路，不能跟路由一起消失。
+     * 声明段也**恒画**：它写 `_fieldDefs`，是「给成员声明了哪些字段」的完整清单；
+     * 定义身体在场与否、被检视块是不是聚焦根都不改变这份清单的宿主。
+     * 零声明的标签保留空态添加入口——「给这个标签加第一条声明」从这里走。
      */
-    const declared =
-      this.deps.subjectRow?.() === target.id && hasDeclaredFields(target) ? null : this.declared.render(labels)
+    const declared = this.declared.render(labels)
     if (declared) this.els.body.appendChild(declared)
 
     const defConfig = this.defConfig.render()

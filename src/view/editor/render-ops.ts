@@ -1488,7 +1488,7 @@ export class RenderOps {
    * **这一行是不是单主体屏的根行**（`focusRootOf` 是唯一判据：装载形状只有一个根）。
    *
    * 判「角色」只在这里做一次：根行＝管理档（管这一块），其余行＝读值投影。
-   * 抽屉的路由判据（`subjectRow`）也读这一个函数——经装配层注入，不在第二层各算一遍。
+   * 行下管理档按这一个函数判根行；抽屉恒画完整属性，不再按聚焦路由。
    */
   private subjectRootRow(id: string): boolean {
     return id === focusRootOf(this.ed.doc.roots)
