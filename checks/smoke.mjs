@@ -38080,6 +38080,58 @@ await check('T394 拖拽缝隙：同层/父子合并成一条线；降层按层�
   return '同层/父子合并成一条线「移到此处」；降层两侧说层；父→首子落第一个子块；末尾说「移到末尾」'
 })
 
+/**
+ * **T396：页根行打字不把行首头挤下去。**
+ *
+ * 页根行叠了两行：别名头（名字，`flex: 0 0 100%`）在前，块标＋正文在后。打字走
+ * **增量重画**（保留 `.left` 节点、只换其余子节点）——保留的块标必须按新行的序列
+ * 回到原地，一旦被钉在最前，头折到第二行、正文折到第三行：输入一个字整行错位
+ * （用户实测）。判据量几何与 DOM 序，不量实现方式。
+ */
+await check('T396 页根行打字：别名头仍在正文那一行之上，块标与正文不折行', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const pageId = await page.evaluate(() => {
+    const p = window.__qua.pages().find((x) => x.title === '每周复盘')
+    if (!p) return ''
+    window.__qua.invoke('core.page/open', { pageId: p.id })
+    return p.id
+  })
+  assert(pageId, '前置：种子里应有「每周复盘」页')
+  await page.waitForTimeout(250)
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), pageId)
+  await page.keyboard.type('X')
+  await page.waitForTimeout(150)
+
+  const geom = await page.evaluate((id) => {
+    const el = document.querySelector(`.blk[data-block-id="${id}"]`)
+    if (!el) return null
+    const box = (n) => {
+      if (!n) return null
+      const r = n.getBoundingClientRect()
+      return { y: Math.round(r.y), h: Math.round(r.height) }
+    }
+    return {
+      order: [...el.children].map((c) => c.className.split(' ')[0]),
+      alias: box(el.querySelector(':scope > .blk-alias')),
+      left: box(el.querySelector(':scope > .left')),
+      tx: box(el.querySelector(':scope > .tx')),
+    }
+  }, pageId)
+  assert(geom && geom.alias && geom.left && geom.tx, `页根行应同时有别名头、块标、正文：${JSON.stringify(geom)}`)
+  assert(
+    geom.order.indexOf('blk-alias') < geom.order.indexOf('left'),
+    `别名头必须排在块标之前（DOM 序决定折行位置）：${JSON.stringify(geom.order)}`,
+  )
+  assert(
+    geom.alias.y + geom.alias.h <= geom.left.y,
+    `别名头应整行在块标之上：${JSON.stringify(geom)}`,
+  )
+  assert(geom.left.y === geom.tx.y, `块标与正文必须同一行（折行就是错位）：${JSON.stringify(geom)}`)
+
+  await ctx.close()
+  return `打字后序=${geom.order.join('>')}；头底 ${geom.alias.y + geom.alias.h} ≤ 块标顶 ${geom.left.y}；正文与块标同行`
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
