@@ -972,9 +972,13 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
       return env.tags.has(block.id)
     }
     /**
-     * 正文条件：字符串＝包含（投影坐标，原子不占格）；对象形态＝「有正文」——
-     * `plainText` 去空白后非空。只有图没有字不算（「正文」这个词问的是字，
+     * 正文条件：字符串＝包含**作者文本**（行 ＋ `_code` 身体；原子不占格）；
+     * 对象形态＝「有作者文本」。只有图没有字不算（「正文」这个词问的是字，
      * 问 asset 是另一轴，等真实问法出现再立，不预造）。
+     *
+     * ⚠️ 不要改成 `searchSourcesOf`：子串候选只给 content 建行，候选短路以
+     *    「{text} 命中 ⊆ content」为前提；把锚文本、外链、别名并进来，会让稀疏/无命中
+     *    查询在索引路径**静默漏行**。要按锚文本查，另立带 source 过滤的条件。
      */
     if ('text' in node) {
       if (typeof node.text === 'string') return authoredTextOf(block).includes(node.text)
