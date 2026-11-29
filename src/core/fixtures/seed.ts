@@ -853,10 +853,11 @@ export function seedJournalMounts(): MountEntry[] {
  */
 export function seedDock(): DockPrefs {
   const d = DEFAULT_DOCK
+  const leftTab = d.left.tabs[0]!
   // 小卡聚成一排（与 `insertShortcut` 的落点口径一致：新小卡插在最后一张顶层小卡之后），
   // 盘插在快捷排之后、第一张大卡之前——它是左槽最显眼的位置，但不挤掉快捷与日历。
-  const found = d.left.cards.findIndex((e) => e.kind !== 'cmd')
-  const at = found === -1 ? d.left.cards.length : found
+  const found = leftTab.cards.findIndex((e) => e.kind !== 'cmd')
+  const at = found === -1 ? leftTab.cards.length : found
   const tray: DockEntry = {
     kind: 'tray',
     id: SEED_TRAY_ID,
@@ -867,11 +868,10 @@ export function seedDock(): DockPrefs {
     ],
   }
   return {
-    left: { ...d.left, cards: [...d.left.cards.slice(0, at), tray, ...d.left.cards.slice(at)] },
-    right: { ...d.right, cards: [...d.right.cards] },
+    left: { ...d.left, tabs: [{ ...leftTab, cards: [...leftTab.cards.slice(0, at), tray, ...leftTab.cards.slice(at)] }] },
+    right: { ...d.right, tabs: [{ ...d.right.tabs[0]!, cards: [...d.right.tabs[0]!.cards] }] },
     collapsedCards: {},
     pinnedCards: {},
-    solo: { left: null, right: null },
   }
 }
 

@@ -15,24 +15,25 @@ import { dockKey } from '../src/core/views/dock.ts'
 
 test('演示 dock：默认布局追加一只收纳盘，位置在快捷排与日历之间', () => {
   const dock = seedDock()
-  const tray = dock.left.cards.find((e): e is Extract<DockEntry, { kind: 'tray' }> => e.kind === 'tray')
-  assert.ok(tray, `左槽应有一只演示盘：${JSON.stringify(dock.left.cards)}`)
+  const cards = dock.left.tabs[0]!.cards
+  const tray = cards.find((e): e is Extract<DockEntry, { kind: 'tray' }> => e.kind === 'tray')
+  assert.ok(tray, `左槽应有一只演示盘：${JSON.stringify(cards)}`)
   // 位置：插在快捷排（cmd）之后、第一张大卡之前——盘显眼，但不挤掉快捷与日历
-  const at = dock.left.cards.findIndex((e) => e.kind === 'tray')
-  assert.ok(dock.left.cards.slice(0, at).every((e) => e.kind === 'cmd'), '盘应紧跟快捷排')
-  assert.equal(dock.left.cards[at + 1]?.kind, 'derived', '盘后第一张应是派生大卡（日历）')
+  const at = cards.findIndex((e) => e.kind === 'tray')
+  assert.ok(cards.slice(0, at).every((e) => e.kind === 'cmd'), '盘应紧跟快捷排')
+  assert.equal(cards[at + 1]?.kind, 'derived', '盘后第一张应是派生大卡（日历）')
   assert.equal(tray.id, SEED_TRAY_ID)
   assert.ok(tray.title !== undefined && tray.title !== '', '演示盘应有名字（卡头留守的是上下文）')
   // 右槽照默认（回收站）：演示盘只动左槽
   assert.deepEqual(
-    dock.right.cards.map(dockKey),
-    DEFAULT_DOCK.right.cards.map(dockKey),
+    dock.right.tabs[0]!.cards.map(dockKey),
+    DEFAULT_DOCK.right.tabs[0]!.cards.map(dockKey),
     '右槽不该被演示盘牵连',
   )
 })
 
 test('演示盘成员：只收叶子快捷卡，目标块按确定性 id 真的在种子里', () => {
-  const tray = seedDock().left.cards.find((e) => e.kind === 'tray') as Extract<DockEntry, { kind: 'tray' }>
+  const tray = seedDock().left.tabs[0]!.cards.find((e) => e.kind === 'tray') as Extract<DockEntry, { kind: 'tray' }>
   for (const m of tray.cards) {
     assert.ok(m.kind === 'shortcut', `演示盘只收快捷卡：${JSON.stringify(m)}`)
   }
@@ -47,10 +48,10 @@ test('演示盘成员：只收叶子快捷卡，目标块按确定性 id 真的�
 
 test('演示盘是追加，不是改写：共享的 `DEFAULT_DOCK` 不被污染', () => {
   seedDock()
-  assert.equal(DEFAULT_DOCK.left.cards.some((e) => e.kind === 'tray'), false, '默认布局不该长出演示盘')
+  assert.equal(DEFAULT_DOCK.left.tabs[0]!.cards.some((e) => e.kind === 'tray'), false, '默认布局不该长出演示盘')
   assert.equal(
-    DEFAULT_DOCK.left.cards.length,
+    DEFAULT_DOCK.left.tabs[0]!.cards.length,
     6,
-    `默认左槽仍是四颗快捷＋日历＋归属树：${JSON.stringify(DEFAULT_DOCK.left.cards)}`,
+    `默认左槽仍是四颗快捷＋日历＋归属树：${JSON.stringify(DEFAULT_DOCK.left.tabs[0]!.cards)}`,
   )
 })

@@ -545,7 +545,7 @@ if (worksetBoot && worksetBoot.pending.length > 0) bootState.notice = t('ui.boot
 function dockShortcutIds(device: DeviceState): string[] {
   const out: string[] = []
   for (const side of ['left', 'right'] as const) {
-    for (const card of device.prefs.dock[side].cards) {
+    for (const tab of device.prefs.dock[side].tabs) for (const card of tab.cards) {
       if (card.kind === 'shortcut') out.push(card.block)
       else if (card.kind === 'tray') for (const member of card.cards) if (member.kind === 'shortcut') out.push(member.block)
     }
@@ -556,9 +556,9 @@ function dockShortcutIds(device: DeviceState): string[] {
 /** 槽里窗口卡指向的块：重开时要把它们的**子树**装齐，卡里才不是只有根行 */
 function dockWindowIds(device: DeviceState): string[] {
   const out = new Set<string>()
-  for (const side of ['left', 'right'] as const) {
-    for (const card of device.prefs.dock[side].cards) if (card.kind === 'block') out.add(card.block)
-  }
+  for (const side of ['left', 'right'] as const)
+    for (const tab of device.prefs.dock[side].tabs)
+      for (const card of tab.cards) if (card.kind === 'block') out.add(card.block)
   return [...out]
 }
 

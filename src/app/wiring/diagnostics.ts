@@ -533,16 +533,19 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
           left: {
             open: prefs().dock.left.open,
             width: prefs().dock.left.width,
-            cards: prefs().dock.left.cards.map(dockEntryKey),
+            cards: prefs().dock.left.tabs.map((t) => t.cards.map(dockEntryKey)).flat(),
           },
           right: {
             open: prefs().dock.right.open,
             width: prefs().dock.right.width,
-            cards: prefs().dock.right.cards.map(dockEntryKey),
+            cards: prefs().dock.right.tabs.map((t) => t.cards.map(dockEntryKey)).flat(),
           },
           collapsed: [...Object.keys(prefs().dock.collapsedCards)],
           pinned: [...Object.keys(prefs().dock.pinnedCards)],
-          solo: { ...prefs().dock.solo },
+          tabs: {
+            left: prefs().dock.left.tabs.map((t) => ({ id: t.id, title: t.title, active: t.id === prefs().dock.left.activeTab, cards: t.cards.map(dockEntryKey), solo: t.solo })),
+            right: prefs().dock.right.tabs.map((t) => ({ id: t.id, title: t.title, active: t.id === prefs().dock.right.activeTab, cards: t.cards.map(dockEntryKey), solo: t.solo })),
+          },
         },
         // 导航历史（不是 undo 栈）：给断言看「能退到哪 / 能进到哪」
         nav: { back: nav.back.map((p) => p.id), forward: nav.forward.map((p) => p.id), canGoBack: nav.back.length > 0, canGoForward: nav.forward.length > 0 },

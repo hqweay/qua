@@ -788,3 +788,98 @@ button.ghost.wide {
   border-left: none;
   border-top: 1px solid var(--ui-border);
 }
+
+/* ---------------------------------------------------------- 侧槽 tab 条 */
+
+/* 一排 tab：只占一行，横向可滚（滚动条藏起来），不给槽内容添第二层高度 */
+.dock-tabs {
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  height: 28px;
+  gap: var(--ui-gap-1);
+  padding: 0 var(--ui-gap-2);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  background: var(--ui-surface);
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+.dock-tabs::-webkit-scrollbar {
+  display: none;
+}
+.dock-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: var(--ui-gap-1);
+  max-width: 120px;
+  height: 100%;
+  padding: 0 var(--ui-gap-1);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--ui-text-tertiary);
+  font: inherit;
+  font-size: var(--ui-fs-sm);
+  cursor: pointer;
+}
+.dock-tab:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+/* 当前页：字色与下划线同时到位，不靠底色抢卡面的注意力 */
+.dock-tab[data-active='1'] {
+  color: var(--ui-text);
+  border-bottom-color: var(--ui-text);
+  font-weight: 600;
+}
+.dock-tab[data-drop='1'] {
+  background: var(--ui-bg-hover);
+  border-bottom-color: var(--ui-text);
+}
+
+.dock-tab-input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--ui-gap-1);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: var(--ui-fs-sm);
+}
+.dock-tab-add,
+.dock-tab-close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: none;
+  color: var(--ui-text-tertiary);
+  font: inherit;
+  cursor: pointer;
+}
+.dock-tab-add:hover,
+.dock-tab-close:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+/* 关闭键只在悬停/当前页出场；仍占位，左右的 tab 不会因为它跳动 */
+.dock-tab-close {
+  opacity: 0;
+  pointer-events: none;
+}
+.dock-tab:hover .dock-tab-close,
+.dock-tab[data-active='1'] .dock-tab-close,
+.dock-tab:focus-within .dock-tab-close {
+  opacity: 1;
+  pointer-events: auto;
+}

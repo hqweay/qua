@@ -1,19 +1,23 @@
 /**
- * 侧槽装配：**槽＝一列卡片**（窗口 ＋ 派生卡），以及它们的三件视图状态。
+ * 侧槽装配：**槽＝几叠卡片**（每叠是一个 tab），以及它们的三件视图状态。
  *
- * 这一层只做「按 `cards` 顺序取卡、把状态接到卡上、把用户的动作落成 prefs」：
+ * 这一层只做「按当前 tab 的 `cards` 顺序取卡、把状态接到卡上、把用户的动作落成 prefs」：
  *   · 卡片内容由 `DockWindows`（窗口）与 `dock-content`
  *     （归属树／日历／反链／回收站）提供；
  *   · 卡壳、收起、单卡、关闭、拖拽由 `ui/dock` 提供；
  *   · 这里不认识块的内容，也不碰 DOM 的具体长相。
  *
  * 四个状态轴**正交**（不要互相推导）：
- *   位置 `cards` ／ 收起 `collapsedCards` ／ 常驻 `pinnedCards` ／ 单卡 `solo[side]`。
+ *   位置 `tabs[].cards` ／ 收起 `collapsedCards` ／ 常驻 `pinnedCards` ／ 单卡 `tabs[].solo`。
+ * tab 只换一叠卡；同一块的窗口在同侧两个 tab 里共用一台实例。
  */
 import {
+  activeDockTab,
   belongsToTree,
   blockLabel,
   buildAdjacency,
+  cardInstanceId,
+  cardStateKey,
   dissolveEmptyTrays,
   dockKey,
   findDock,
@@ -22,12 +26,14 @@ import {
   isCardCollapsed,
   isLeafEntry,
   openActionOf,
+  parseCardInstanceId,
   pinDefaultFor,
   prop,
   pruneEphemeralWindows,
   uuidv7Hex,
   type DerivedCardId,
   type DockEntry,
+  type DockTab,
   type OpenAction,
   type OpenOpts,
   type UtilityFaceId,
@@ -59,6 +65,7 @@ import type { BelongsRow } from '../../core/relations/hierarchy.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { bindDropTarget, setDragCard } from '../../view/dnd.ts'
 import { bindWindowDrop } from '../../ui/dock/dock-windows.ts'
+import { renderSlotTabs } from '../../ui/dock/slot-tabs.ts'
 import { whenDocLoaded } from '../doc-load.ts'
 
 export type DocksDeps = {
@@ -126,6 +133,19 @@ type CardDrop = { targetId: string | null; place: 'before' | 'after' | 'end' }
 
 export function setupDocks(deps: DocksDeps) {
   const { kb } = deps
+
+  /* tab 是一份卡片摆放：所有读写都从当前 tab 出发，别在别处再算一遍 */
+  const slotOf = (side: 'left' | 'right') => deps.prefs().dock[side]
+  const tabOf = (side: 'left' | 'right') => activeDockTab(slotOf(side))
+  const cardsOf = (side: 'left' | 'right') => tabOf(side).cards
+  const allCardsOf = (side: 'left' | 'right') => slotOf(side).tabs.flatMap((t) => t.cards)
+  const soloOf = (side: 'left' | 'right') => tabOf(side).solo
+
+  const instanceOf = (side: 'left' | 'right', key: string): string => cardInstanceId(side, tabOf(side).id, key)
+  const entryOf = (side: 'left' | 'right', key: string): DockEntry | null => {
+    const found = findDock(cardsOf(side), key)
+    return found ? found.list[found.index]! : null
+  }
   /** 窗口管理器在槽挂载之后创建；重画早于它就跳过窗口、只画派生卡 */
   let windows: { left: DockWindows; right: DockWindows } | null = null
 
@@ -139,7 +159,8 @@ export function setupDocks(deps: DocksDeps) {
   const cardShells = new Map<string, HTMLElement>()
 
   function shellFor(side: 'left' | 'right', key: string, spec: DockCard): HTMLElement {
-    const cacheKey = `${side}:${key}`
+    // 同一张工具卡在两个 tab 各摆一份 ⇒ 两份壳，不能共用一个 hover/重命名中的 DOM
+    const cacheKey = instanceOf(side, key)
     const hit = cardShells.get(cacheKey)
     const state = cardStateFor(side, key)
     if (hit) {
@@ -161,7 +182,7 @@ export function setupDocks(deps: DocksDeps) {
   const tileEls = new Map<string, HTMLElement>()
 
   function tileFor(side: 'left' | 'right', tile: DockTile): HTMLElement {
-    const cacheKey = `${side}:${tile.id}`
+    const cacheKey = instanceOf(side, tile.id)
     const hit = tileEls.get(cacheKey)
     if (hit) {
       syncDockTile(hit, tile)
@@ -250,35 +271,36 @@ export function setupDocks(deps: DocksDeps) {
 
   function cardStateFor(side: 'left' | 'right', id: string): DockCardState {
     const dock = deps.prefs().dock
+    const tab = tabOf(side)
+    const entry = entryOf(side, id)
     return {
       // 收起状态只有一份判据（单卡目标那一张此刻展开）；见 `isCardCollapsed`
-      collapsed: isCardCollapsed(dock, side, id),
-      solo: dock.solo[side] === id,
+      collapsed: entry ? isCardCollapsed(dock, tab, entry) : false,
+      solo: tab.solo === id,
       pinned: dock.pinnedCards[id] === true,
-      onToggleCollapse: () => toggleCollapse(id),
+      onToggleCollapse: () => toggleCollapse(side, id),
       onToggleSolo: () => toggleSolo(side, id),
       onTogglePin: () => togglePin(id),
       onHeadMenu: (anchor, trigger) => deps.showCardMenu(side, id, anchor, trigger),
-      onDragStart: (e) => setDragCard(e.dataTransfer, id),
+      // 载荷带 tab：同一块在两叠各摆一份时，落点才知道搬的是哪一份
+      onDragStart: (e) => setDragCard(e.dataTransfer, instanceOf(side, id)),
     }
   }
 
-  function toggleCollapse(id: string): void {
+  function toggleCollapse(side: 'left' | 'right', id: string): void {
     const dock = deps.prefs().dock
+    const tab = tabOf(side)
+    const entry = entryOf(side, id)
+    if (!entry) return
     /**
-     * **取反的是「屏幕上这一张现在收着没有」，不是落盘那一位。**
-     *
-     * 两者在单卡期间会分叉：收着的卡成了单卡目标时，渲染层豁免它（此刻展开）。
-     * 按落盘值取反 ⇒ 用户点「收起」，反而把键删掉变成展开（一次点了没反应）。
-     *
-     * 所以判据用 `isCardCollapsed`（唯一一份）；收起时顺带**退出单卡** ——
-     * 不退出去的话，单卡那一层会把这次收起再豁免掉。
+     * 取反的是「屏幕上这一张现在收着没有」，不是落盘那一位。
+     * 单卡期间两者会分叉：用户点收起要退出单卡，以这次为准。
      */
-    const side = dock.solo.left === id ? 'left' : dock.solo.right === id ? 'right' : null
-    const visibleFolded = isCardCollapsed(dock, side ?? 'left', id)
-    if (visibleFolded) delete dock.collapsedCards[id]
-    else dock.collapsedCards[id] = true
-    if (!visibleFolded && side) dock.solo[side] = null
+    const visibleFolded = isCardCollapsed(dock, tab, entry)
+    const key = cardStateKey(tab.id, entry)
+    if (visibleFolded) delete dock.collapsedCards[key]
+    else dock.collapsedCards[key] = true
+    if (!visibleFolded && tab.solo === id) tab.solo = null
     renderDocks()
     deps.scheduleDeviceSave()
     deps.scheduleBadge()
@@ -303,13 +325,14 @@ export function setupDocks(deps: DocksDeps) {
    */
   function toggleFoldAll(side: 'left' | 'right'): void {
     const dock = deps.prefs().dock
-    const keys = dock[side].cards.map(dockKey)
-    const anyExpanded = dock[side].cards.some((e) => !isCardCollapsed(dock, side, dockKey(e)))
+    const tab = tabOf(side)
+    const cards = cardsOf(side)
+    const anyExpanded = cards.some((e) => !isCardCollapsed(dock, tab, e))
     if (anyExpanded) {
-      for (const k of keys) dock.collapsedCards[k] = true
-      dock.solo[side] = null
+      for (const e of cards) dock.collapsedCards[cardStateKey(tab.id, e)] = true
+      tab.solo = null
     } else {
-      for (const k of keys) delete dock.collapsedCards[k]
+      for (const e of cards) delete dock.collapsedCards[cardStateKey(tab.id, e)]
     }
     renderDocks()
     deps.scheduleDeviceSave()
@@ -327,9 +350,8 @@ export function setupDocks(deps: DocksDeps) {
    * 单卡那一层看到「用户要收」就让位），退出单卡后也保持收着。
    */
   function toggleSolo(side: 'left' | 'right', id: string): void {
-    const dock = deps.prefs().dock
-    const entering = dock.solo[side] !== id
-    dock.solo[side] = entering ? id : null
+    const tab = tabOf(side)
+    tab.solo = tab.solo !== id ? id : null
     renderDocks()
     deps.scheduleDeviceSave()
     deps.scheduleBadge()
@@ -359,19 +381,22 @@ export function setupDocks(deps: DocksDeps) {
     const other = side === 'left' ? 'right' : 'left'
     const entry: DockEntry = { kind: 'block', block: blockId }
     const key = dockKey(entry)
-    const oi = dock[other].cards.findIndex((e) => dockKey(e) === key)
-    if (oi >= 0) {
-      dock[other].cards.splice(oi, 1)
-      if (dock.solo[other] === key) dock.solo[other] = null
+    // 跨侧仍唯一：另一侧任何 tab 里有它都搬过来；同侧别的 tab 里的那一份不动
+    for (const t of slotOf(other).tabs) {
+      const found = findDock(t.cards, key)
+      if (!found) continue
+      found.list.splice(found.index, 1)
+      if (t.solo === key) t.solo = null
     }
-    if (!dock[side].cards.some((e) => dockKey(e) === key)) {
+    const tab = tabOf(side)
+    if (!findDock(tab.cards, key)) {
       // 拖到某张卡旁 ⇒ 插它前/后（与 `moveCard` 同一落点口径）；没给位置 ⇒ 追加到窗口组末尾
-      let index = lastWindowIndex(dock[side].cards) + 1
+      let index = lastWindowIndex(tab.cards) + 1
       if (at?.targetId) {
-        const ti = dock[side].cards.findIndex((e) => dockKey(e) === at.targetId)
+        const ti = tab.cards.findIndex((e) => dockKey(e) === at.targetId)
         if (ti >= 0) index = at.place === 'before' ? ti : ti + 1
       }
-      dock[side].cards.splice(index, 0, entry)
+      tab.cards.splice(index, 0, entry)
     }
     if (pinDefaultFor(action)) dock.pinnedCards[key] = true
     if (!deps.slotOpen(side)) {
@@ -379,8 +404,8 @@ export function setupDocks(deps: DocksDeps) {
       deps.noteSlotChanged(side)
       deps.applyChrome()
     }
-    if (solo) dock.solo[side] = key
-    else if (dock.solo[side] !== null && dock.solo[side] !== key) dock.solo[side] = null
+    if (solo) tab.solo = key
+    else if (tab.solo !== null && tab.solo !== key) tab.solo = null
     renderDocks()
     reveal(side, blockId)
     deps.scheduleDeviceSave()
@@ -395,12 +420,14 @@ export function setupDocks(deps: DocksDeps) {
    */
   function closeCard(side: 'left' | 'right', key: string): void {
     const dock = deps.prefs().dock
-    const found = findDock(dock[side].cards, key)
+    const tab = tabOf(side)
+    const found = findDock(tab.cards, key)
     if (!found) return
+    const entry = found.list[found.index]!
     found.list.splice(found.index, 1)
-    if (dock.solo[side] === key) dock.solo[side] = null
-    // pin 是「这一次露面」的属性：关掉就结束。留着的话，下次用「打开来看」重开
-    // 会因为旧 pin 位还在而违背进入动作的缺省（拖入才常驻）。
+    if (tab.solo === key) tab.solo = null
+    delete dock.collapsedCards[cardStateKey(tab.id, entry)]
+    // pin 是「这一次露面」的属性：关掉就结束。留着会让重新打开违背进入动作的缺省。
     delete dock.pinnedCards[key]
     dissolveIfEmpty(side)
     renderDocks()
@@ -414,9 +441,10 @@ export function setupDocks(deps: DocksDeps) {
    */
   function dissolveIfEmpty(side: 'left' | 'right'): void {
     const dock = deps.prefs().dock
-    for (const k of dissolveEmptyTrays(dock[side].cards)) {
+    const tab = tabOf(side)
+    for (const k of dissolveEmptyTrays(tab.cards)) {
       delete dock.collapsedCards[k]
-      if (dock.solo[side] === k) dock.solo[side] = null
+      if (tab.solo === k) tab.solo = null
     }
   }
 
@@ -429,34 +457,32 @@ export function setupDocks(deps: DocksDeps) {
    * 家具要关，每张卡自己的 ✕ 就是入口。
    */
   function isWindowEntry(side: 'left' | 'right', key: string): boolean {
-    const entry = deps.prefs().dock[side].cards.find((e) => dockKey(e) === key)
-    return entry?.kind === 'block'
+    return entryOf(side, key)?.kind === 'block'
   }
 
   /** 单摘一批：清 solo／pin／收起键，与 closeCard 同一条路，但一次可以摘多张 */
   function removeWindows(side: 'left' | 'right', keep: string | null): number {
     const dock = deps.prefs().dock
-    const before = dock[side].cards.length
-    const removed: string[] = []
-    dock[side].cards = dock[side].cards.filter((e) => {
+    const tab = tabOf(side)
+    const before = tab.cards.length
+    const removed: DockEntry[] = []
+    tab.cards = tab.cards.filter((e) => {
       const k = dockKey(e)
-      if (e.kind !== 'block') return true
-      if (k === keep) return true
-      removed.push(k)
+      if (e.kind !== 'block' || k === keep) return true
+      removed.push(e)
       return false
     })
-    if (dock[side].cards.length === before) return 0
-    if (dock.solo[side] !== null && !dock[side].cards.some((e) => dockKey(e) === dock.solo[side])) {
-      dock.solo[side] = null
-    }
-    for (const k of removed) {
+    if (tab.cards.length === before) return 0
+    if (tab.solo !== null && !tab.cards.some((e) => dockKey(e) === tab.solo)) tab.solo = null
+    for (const e of removed) {
+      const k = dockKey(e)
       delete dock.pinnedCards[k]
-      delete dock.collapsedCards[k]
+      delete dock.collapsedCards[cardStateKey(tab.id, e)]
     }
     renderDocks()
     deps.scheduleDeviceSave()
     deps.scheduleBadge()
-    return before - dock[side].cards.length
+    return before - tab.cards.length
   }
 
   /** 关闭其他窗口（保留 `key` 这一张；家具不受影响） */
@@ -503,39 +529,39 @@ export function setupDocks(deps: DocksDeps) {
     const dock = deps.prefs().dock
     const removed = new Set<string>()
     for (const side of ['left', 'right'] as const) {
-      const before = dock[side].cards
-      const after = pruneEphemeralWindows(before, dock.pinnedCards)
-      if (after.length === before.length) continue
-      for (const e of before) if (!after.includes(e)) removed.add(dockKey(e))
-      dock[side].cards = after
+      for (const t of slotOf(side).tabs) {
+        const before = t.cards
+        const after = pruneEphemeralWindows(before, dock.pinnedCards)
+        if (after.length === before.length) continue
+        for (const e of before) if (!after.includes(e)) removed.add(dockKey(e))
+        t.cards = after
+      }
     }
     // 空盘不落盘：启动清理是写路径的一段，顺手把旧字节里残留的空盘解散
-    for (const side of ['left', 'right'] as const) {
-      for (const k of dissolveEmptyTrays(dock[side].cards)) removed.add(k)
-    }
+    for (const side of ['left', 'right'] as const)
+      for (const t of slotOf(side).tabs) for (const k of dissolveEmptyTrays(t.cards)) removed.add(k)
     if (removed.size === 0) return
-    for (const side of ['left', 'right'] as const) {
-      if (dock.solo[side] !== null && removed.has(dock.solo[side]!)) dock.solo[side] = null
-    }
+    for (const side of ['left', 'right'] as const)
+      for (const t of slotOf(side).tabs) if (t.solo !== null && removed.has(t.solo)) t.solo = null
     for (const k of removed) delete dock.collapsedCards[k]
     deps.scheduleDeviceSave()
   }
-
   function renderDocks(): void {
     pruneOnBoot()
     // 卡被摘掉后清壳缓存：再加回来时才不会复用一个已经离槽的旧壳
     const live = new Set<string>()
     const liveTiles = new Set<string>()
     for (const side of ['left', 'right'] as const)
-      for (const c of deps.prefs().dock[side].cards) {
-        if (c.kind === 'derived') live.add(`${side}:${c.card}`)
-        // 收纳盘同样是纯 chrome 的壳（header 只认身份与状态），body 每次现造
-        else if (c.kind === 'tray') live.add(`${side}:${dockKey(c)}`)
-        // 小卡不论在顶层还是在盘里，壳都按 key 复用；盘中成员也要算进「还在场」
-        if (c.kind === 'cmd' || c.kind === 'shortcut') liveTiles.add(`${side}:${dockKey(c)}`)
-        else if (c.kind === 'tray')
-          for (const m of c.cards) if (m.kind === 'cmd' || m.kind === 'shortcut') liveTiles.add(`${side}:${dockKey(m)}`)
-      }
+      for (const t of slotOf(side).tabs)
+        for (const c of t.cards) {
+          if (c.kind === 'derived') live.add(cardInstanceId(side, t.id, c.card))
+          // 收纳盘同样是纯 chrome 的壳（header 只认身份与状态），body 每次现造
+          else if (c.kind === 'tray') live.add(cardInstanceId(side, t.id, dockKey(c)))
+          // 小卡不论在顶层还是在盘里，壳都按 key 复用；盘中成员也要算进「还在场」
+          if (c.kind === 'cmd' || c.kind === 'shortcut') liveTiles.add(cardInstanceId(side, t.id, dockKey(c)))
+          else if (c.kind === 'tray')
+            for (const m of c.cards) if (m.kind === 'cmd' || m.kind === 'shortcut') liveTiles.add(cardInstanceId(side, t.id, dockKey(m)))
+        }
     for (const k of cardShells.keys()) if (!live.has(k)) cardShells.delete(k)
     for (const k of tileEls.keys()) if (!liveTiles.has(k)) tileEls.delete(k)
     ensureCardDrops()
@@ -553,7 +579,8 @@ export function setupDocks(deps: DocksDeps) {
    */
   function syncFoldAllButton(side: 'left' | 'right'): void {
     const dock = deps.prefs().dock
-    const anyExpanded = dock[side].cards.some((e) => !isCardCollapsed(dock, side, dockKey(e)))
+    const tab = tabOf(side)
+    const anyExpanded = cardsOf(side).some((e) => !isCardCollapsed(dock, tab, e))
     const el = deps.getSlots()[side].foldAllEl
     const icon = anyExpanded ? 'lucide:chevrons-down-up' : 'lucide:chevrons-up-down'
     if (el.dataset.icon !== icon) renderIcon(el, icon, 'chevrons-down-up')
@@ -561,9 +588,68 @@ export function setupDocks(deps: DocksDeps) {
     el.setAttribute('aria-label', el.title)
   }
 
+  /**
+   * tab 是卡片摆放：新建／切换／改名／关闭都不碰块内容，关掉只撤这一叠。
+   * 切 tab 不抢焦点——光标不该落进刚换出来的卡里。
+   */
+  const saveTabState = (): void => {
+    renderDocks()
+    deps.scheduleDeviceSave()
+    deps.scheduleBadge()
+  }
+  function activateTab(side: 'left' | 'right', id: string): void {
+    const slot = slotOf(side)
+    if (!slot.tabs.some((t) => t.id === id)) return
+    slot.activeTab = id
+    saveTabState()
+  }
+  function createTab(side: 'left' | 'right'): void {
+    const slot = slotOf(side)
+    const id = `tab-${uuidv7Hex()}`
+    const tab: DockTab = { id, title: '', cards: [], solo: null }
+    slot.tabs.push(tab)
+    slot.activeTab = id
+    saveTabState()
+  }
+  function closeTab(side: 'left' | 'right', id: string): void {
+    const slot = slotOf(side)
+    if (slot.tabs.length <= 1) return
+    const i = slot.tabs.findIndex((t) => t.id === id)
+    if (i < 0) return
+    slot.tabs.splice(i, 1)
+    if (slot.activeTab === id) slot.activeTab = slot.tabs[Math.min(i, slot.tabs.length - 1)]!.id
+    saveTabState()
+  }
+  function renameTab(side: 'left' | 'right', id: string, title: string): void {
+    const tab = slotOf(side).tabs.find((t) => t.id === id)
+    if (!tab) return
+    tab.title = title.trim()
+    saveTabState()
+  }
+  /** 拖到别的 tab：同侧＝复制一份摆放，跨侧＝搬家（跨侧仍唯一的口径不变） */
+  function dropCardOnTab(side: 'left' | 'right', tabId: string, payload: string): void {
+    const src = parseCardInstanceId(payload)
+    if (!src) return
+    const srcTab = slotOf(src.side).tabs.find((t) => t.id === src.tabId)
+    const dstTab = slotOf(side).tabs.find((t) => t.id === tabId)
+    if (!srcTab || !dstTab || (src.side === side && src.tabId === tabId)) return
+    const found = findDock(srcTab.cards, src.key)
+    if (!found || findDock(dstTab.cards, src.key)) return
+    const entry = found.list[found.index]!
+    if (src.side !== side) {
+      found.list.splice(found.index, 1)
+      if (srcTab.solo === src.key) srcTab.solo = null
+    }
+    dstTab.cards.push(entry)
+    if (dstTab.solo !== null && dstTab.solo !== src.key) dstTab.solo = null
+    slotOf(side).activeTab = tabId
+    saveTabState()
+  }
+
   function renderSlot(side: 'left' | 'right', slot: DockSlotEls): void {
-    const cards = deps.prefs().dock[side].cards
-    const contentIds = cards.flatMap((e) => (e.kind === 'block' ? [e.block] : []))
+    const cards = cardsOf(side)
+    // 窗口实例按块建、一侧一台：喂它该侧所有 tab 的块，切 tab 才不会重建编辑器
+    const contentIds = [...new Set(allCardsOf(side).flatMap((e) => (e.kind === 'block' ? [e.block] : [])))]
     const winCards = windows ? windows[side].sync(contentIds) : new Map<string, HTMLElement>()
     const entries: DockCardEntry[] = []
     /** 这一槽里有没有搜索卡（没有就把它那台编辑器收掉） */
@@ -603,7 +689,14 @@ export function setupDocks(deps: DocksDeps) {
       if (el) entries.push({ id: key, el, size: 'large' })
     }
     if (!hasSearch) dropSearch(side)
-    renderDockStack(slot.stack, entries, t('ui.dock.empty'), deps.prefs().dock.solo[side])
+    renderSlotTabs(slot.tabsEl, slotOf(side).tabs.map((t) => ({ id: t.id, title: t.title, active: t.id === slotOf(side).activeTab })), {
+      activate: (id) => activateTab(side, id),
+      create: () => createTab(side),
+      close: (id) => closeTab(side, id),
+      rename: (id, title) => renameTab(side, id, title),
+      dropCard: (id, payload) => dropCardOnTab(side, id, payload),
+    })
+    renderDockStack(slot.stack, entries, t('ui.dock.empty'), soloOf(side))
     syncTileCols(slot.stack)
     syncTrayBands(slot.stack)
   }
@@ -628,7 +721,7 @@ export function setupDocks(deps: DocksDeps) {
   function trayCard(side: 'left' | 'right', tray: Extract<DockEntry, { kind: 'tray' }>): DockCardEntry {
     const key = dockKey(tray)
     // 壳已存在就接着用它的 band：节点始终在文档里，悬停态与进行中的过渡才不会被抖断
-    const el = cardShells.get(`${side}:${key}`)
+    const el = cardShells.get(instanceOf(side, key))
     const band =
       el?.querySelector<HTMLElement>(':scope > .dock-card-body > .dock-tray-body') ??
       (() => {
@@ -765,10 +858,10 @@ export function setupDocks(deps: DocksDeps) {
       },
       // 命令小卡的右键只给「收进新收纳盘」——已在盘里的成员没有第二个盘可进；
       // 移出仍是 ✕（hover 常驻的那颗），不给菜单留第二份
-      ...(deps.prefs().dock[side].cards.some((e) => dockKey(e) === id)
+      ...(findDock(cardsOf(side), id)
         ? { onMenu: (anchor: DOMRect, trigger?: HTMLElement) => deps.showTileMenu(side, command, anchor, trigger) }
         : {}),
-      onDragStart: (e) => setDragCard(e.dataTransfer, id),
+      onDragStart: (e) => setDragCard(e.dataTransfer, instanceOf(side, id)),
     }
     return tileFor(side, tile)
   }
@@ -805,14 +898,14 @@ export function setupDocks(deps: DocksDeps) {
         deps.openBlock(blockId, openActionOf(e))
       },
       onMenu: (anchor, trigger) => deps.showShortcutMenu(side, blockId, anchor, trigger),
-      onDragStart: (e) => setDragCard(e.dataTransfer, id),
+      onDragStart: (e) => setDragCard(e.dataTransfer, instanceOf(side, id)),
     }
     return tileFor(side, tile)
   }
 
   /** 只改 `cards`：这一槽（含盘里）已有这一颗就不再加；返回这次是否真的新增 */
   function insertShortcut(side: 'left' | 'right', blockId: string): boolean {
-    const cards = deps.prefs().dock[side].cards
+    const cards = cardsOf(side)
     const entry: DockEntry = { kind: 'shortcut', block: blockId }
     const key = dockKey(entry)
     // 「按 key 找条目」只有一份：盘里已经有了也不再放第二颗（同一槽内 key 唯一）
@@ -851,7 +944,7 @@ export function setupDocks(deps: DocksDeps) {
   /** 换目标：位置与顺序不变，只把这一格指向另一块（盘里的快捷卡同样换得到） */
   function retargetShortcut(side: 'left' | 'right', from: string, to: string): boolean {
     if (!kb.get(to)) return false
-    const cards = deps.prefs().dock[side].cards
+    const cards = cardsOf(side)
     const found = findDock(cards, dockKey({ kind: 'shortcut', block: from }))
     if (!found) return false
     const key = dockKey({ kind: 'shortcut', block: to })
@@ -873,19 +966,21 @@ export function setupDocks(deps: DocksDeps) {
   function collapseToShortcut(side: 'left' | 'right', blockId: string): boolean {
     const dock = deps.prefs().dock
     const winKey = dockKey({ kind: 'block', block: blockId })
-    const at = dock[side].cards.findIndex((e) => dockKey(e) === winKey)
+    const tab = tabOf(side)
+    const at = tab.cards.findIndex((e) => dockKey(e) === winKey)
     if (at < 0) return false
-    dock[side].cards.splice(at, 1)
-    if (dock.solo[side] === winKey) dock.solo[side] = null
+    const entry = tab.cards[at]!
+    tab.cards.splice(at, 1)
+    if (tab.solo === winKey) tab.solo = null
     delete dock.pinnedCards[winKey]
-    delete dock.collapsedCards[winKey]
+    delete dock.collapsedCards[cardStateKey(tab.id, entry)]
     /**
      * 「这块已经有快捷了吗」问的是**两侧**（含盘里的）：另一侧留着一颗时，
      * 收成不该顺手再造第二颗。左右各放一颗仍然允许，但那是用户主动加的，
      * 不是一次「收成」的副产物。
      */
     const shortcutKey = dockKey({ kind: 'shortcut', block: blockId })
-    const hasAnyShortcut = (['left', 'right'] as const).some((s) => findDock(dock[s].cards, shortcutKey) !== null)
+    const hasAnyShortcut = (['left', 'right'] as const).some((s) => slotOf(s).tabs.some((t) => findDock(t.cards, shortcutKey) !== null))
     if (!hasAnyShortcut) insertShortcut(side, blockId)
     renderDocks()
     deps.scheduleDeviceSave()
@@ -910,10 +1005,11 @@ export function setupDocks(deps: DocksDeps) {
     const dock = deps.prefs().dock
     const entry: DockEntry = { kind: 'cmd', command }
     const key = dockKey(entry)
-    if (findDock(dock[side].cards, key)) return
+    const tab = tabOf(side)
+    if (findDock(tab.cards, key)) return
     // 快捷小卡也在这一排：命令小卡插在最后一张**顶层**小卡之后，别把它插到快捷卡前面
-    const lastTile = dock[side].cards.reduce((at, card, i) => (card.kind === 'cmd' || card.kind === 'shortcut' ? i : at), -1)
-    dock[side].cards.splice(lastTile + 1, 0, entry)
+    const lastTile = tab.cards.reduce((at, card, i) => (card.kind === 'cmd' || card.kind === 'shortcut' ? i : at), -1)
+    tab.cards.splice(lastTile + 1, 0, entry)
     if (!deps.slotOpen(side)) {
       dock[side].open = true
       deps.noteSlotChanged(side)
@@ -1011,10 +1107,11 @@ export function setupDocks(deps: DocksDeps) {
     const head = cardEl.querySelector<HTMLElement>(':scope > .dock-card-head')
     const band = cardEl.querySelector<HTMLElement>(':scope > .dock-card-body > .dock-tray-body')
     if (!head || !band) return
-    const leafDrag = (key: string): boolean => {
-      const src = findSide(key)
+    const leafDrag = (payload: string): boolean => {
+      const src = findCardSource(payload)
       if (!src) return false
-      const found = findDock(deps.prefs().dock[src].cards, key)
+      const tab = slotOf(src.side).tabs.find((t) => t.id === src.tabId)
+      const found = tab ? findDock(tab.cards, src.key) : null
       const entry = found ? found.list[found.index]! : null
       return entry !== null && isLeafEntry(entry)
     }
@@ -1024,15 +1121,15 @@ export function setupDocks(deps: DocksDeps) {
         kind: 'card',
         effect: 'move',
         targetId: () => trayKey,
-        accept: (id) => id !== trayKey && leafDrag(id),
+        accept: (id) => leafDrag(id),
         hint: () => t('ui.dock.trayDropIn'),
         mark: () => {
           head.dataset.dropInto = '1'
         },
         unmark: clearCardDropMarks,
         onDrop: (id) => {
-          const src = findSide(id)
-          if (src) moveCard(src, side, id, { targetId: null, place: 'end' }, trayId)
+          const src = findCardSource(id)
+          if (src) moveCard(src, side, { targetId: null, place: 'end' }, trayId)
         },
       })
     }
@@ -1042,11 +1139,11 @@ export function setupDocks(deps: DocksDeps) {
       targetId: () => trayKey,
       accept: (id) => leafDrag(id),
       hint: () => t('ui.dnd.moveCard'),
-      mark: (id, e) => markCardAt(band, id, e),
+      mark: (id, e) => markCardAt(band, parseCardInstanceId(id)?.key ?? id, e),
       unmark: clearCardDropMarks,
       onDrop: (id, _target, e) => {
-        const src = findSide(id)
-        if (src) moveCard(src, side, id, cardDrop(e, band), trayId)
+        const src = findCardSource(id)
+        if (src) moveCard(src, side, cardDrop(e, band), trayId)
       },
     })
   }
@@ -1056,16 +1153,16 @@ export function setupDocks(deps: DocksDeps) {
       kind: 'card',
       effect: 'move',
       targetId: () => null,
-      accept: (id) => findSide(id) !== null,
+      accept: (id) => findCardSource(id) !== null,
       hint: () => t('ui.dnd.moveCard'),
-      mark: (id, e) => markCardAt(stack, id, e),
+      mark: (id, e) => markCardAt(stack, parseCardInstanceId(id)?.key ?? id, e),
       unmark: clearCardDropMarks,
       onDrop: (id, _target, e) => {
-        const from = findSide(id)
+        const from = findCardSource(id)
         if (!from) return
         // 落点在槽里两张卡之间＝移出来：源条目哪怕住在盘里，findDock 也找得到——
         // **落点决定容器**，没有「先出盘再排序」这种两段式
-        moveCard(from, side, id, cardDrop(e, stack))
+        moveCard(from, side, cardDrop(e, stack))
       },
     })
     // 块载荷拖到卡片之间 ⇒ 在那张卡旁边开一张窗口卡。落在卡片**正文区**是另一层
@@ -1141,11 +1238,14 @@ export function setupDocks(deps: DocksDeps) {
     } else if (!at.targetId) container.dataset.dropEnd = '1'
   }
 
-  function findSide(key: string): 'left' | 'right' | null {
-    const dock = deps.prefs().dock
-    if (findDock(dock.left.cards, key)) return 'left'
-    if (findDock(dock.right.cards, key)) return 'right'
-    return null
+  type CardSource = { side: 'left' | 'right'; tabId: string; key: string }
+
+  /** 拖拽载荷是「哪一侧哪个 tab 的哪张卡」；只给扁平 key 会认不出第二个 tab 里的同一张卡 */
+  function findCardSource(payload: string): CardSource | null {
+    const src = parseCardInstanceId(payload)
+    if (!src) return null
+    const tab = slotOf(src.side).tabs.find((t) => t.id === src.tabId)
+    return tab && findDock(tab.cards, src.key) ? src : null
   }
 
   /**
@@ -1154,29 +1254,31 @@ export function setupDocks(deps: DocksDeps) {
    * 源头按 key 找（`findDock`：顶层或盘内都找得到）；目的地由 `dstTrayId` 说——
    * `null` ＝ 顶层列表，给了 ＝ 那只盘的成员列表（**落点决定容器**，没有「进入盘模式」这种状态）。
    * 先摘再找落点：同一份列表里往后拖时，目标下标会因为自己先被摘掉而左移一格。
-   * 拖拽载荷里是**扁平 key**（`data-card-id`），不是条目本身 ⇒ 按 key 找条目再搬。
+   * 拖拽载荷里是带 tab 的实例键（`side:tabId:key`），不是条目本身 ⇒ 反解后再搬。
    */
   function moveCard(
-    from: 'left' | 'right',
+    from: CardSource,
     to: 'left' | 'right',
-    key: string,
     at: CardDrop,
     dstTrayId: string | null = null,
   ): void {
+    const key = from.key
     if (at.targetId === key) return
     const dock = deps.prefs().dock
-    const src = findDock(dock[from].cards, key)
+    const srcTab = slotOf(from.side).tabs.find((t) => t.id === from.tabId)
+    if (!srcTab) return
+    const src = findDock(srcTab.cards, key)
     if (!src) return
     const entry = src.list[src.index]!
     let dst: DockEntry[]
     if (dstTrayId !== null) {
-      const trayFound = findDock(dock[to].cards, dockKey({ kind: 'tray', id: dstTrayId, cards: [] }))
+      const trayFound = findDock(tabOf(to).cards, dockKey({ kind: 'tray', id: dstTrayId, cards: [] }))
       const tray = trayFound ? trayFound.list[trayFound.index]! : null
       // 盘只收叶子（容器只收叶子，读路径的摊平／上提是兜底不是通路）
       if (!tray || tray.kind !== 'tray' || !isLeafEntry(entry)) return
       dst = tray.cards
     } else {
-      dst = dock[to].cards
+      dst = tabOf(to).cards
     }
     if (src.list !== dst && dst.some((e) => dockKey(e) === key)) return
     src.list.splice(src.index, 1)
@@ -1188,15 +1290,15 @@ export function setupDocks(deps: DocksDeps) {
     }
     dst.splice(index, 0, entry)
 
-    if (dock.solo[from] === key) dock.solo[from] = null
-    if (dock.solo[to] !== null && dock.solo[to] !== key) dock.solo[to] = null
+    if (srcTab.solo === key) srcTab.solo = null
+    if (tabOf(to).solo !== null && tabOf(to).solo !== key) tabOf(to).solo = null
     if (!deps.slotOpen(to)) {
       dock[to].open = true
       deps.noteSlotChanged(to)
       deps.applyChrome()
     }
     // 源头若是盘，搬走最后一张成员后它就空了 ⇒ 写出即解散
-    dissolveIfEmpty(from)
+    dissolveIfEmpty(from.side)
     renderDocks()
     deps.scheduleDeviceSave()
     deps.scheduleBadge()
@@ -1217,10 +1319,12 @@ export function setupDocks(deps: DocksDeps) {
    * 目标没有开着的窗口 ⇒ false（命令面板里这条对当前块不可用）。
    */
   function topWindow(blockId: string): boolean {
-    const side = findSide(dockKey({ kind: 'block', block: blockId }))
+    const key = dockKey({ kind: 'block', block: blockId })
+    const side = (['left', 'right'] as const).find((s) => slotOf(s).tabs.some((t) => findDock(t.cards, key) !== null))
     if (!side) return false
-    const dock = deps.prefs().dock
-    const cards = dock[side].cards
+
+    const tab = slotOf(side).tabs.find((t) => findDock(t.cards, key) !== null)!
+    const cards = tab.cards
     const i = cards.findIndex((e) => e.kind === 'block' && e.block === blockId)
     if (i < 0) return false
     const firstWindow = cards.findIndex((e) => e.kind === 'block')
@@ -1245,8 +1349,9 @@ export function setupDocks(deps: DocksDeps) {
     const dock = deps.prefs().dock
     const entry: DockEntry = { kind: 'derived', card }
     const key = dockKey(entry)
-    if (dock[side].cards.some((e) => dockKey(e) === key)) return
-    dock[side].cards.push(entry)
+    const tab = tabOf(side)
+    if (tab.cards.some((e) => dockKey(e) === key)) return
+    tab.cards.push(entry)
     if (!deps.slotOpen(side)) {
       dock[side].open = true
       deps.noteSlotChanged(side)
@@ -1268,12 +1373,13 @@ export function setupDocks(deps: DocksDeps) {
     const dock = deps.prefs().dock
     const entry: DockEntry = { kind: 'utility', face }
     const key = dockKey(entry)
-    if (dock[side].cards.some((e) => dockKey(e) === key)) {
-      // 已在槽里：把它滚到眼前（与窗口卡的「打开来看」同一条口径，不再 push 第二张）
+    const tab = tabOf(side)
+    if (tab.cards.some((e) => dockKey(e) === key)) {
+      // 已在当前 tab：滚到眼前，不在这一叠里 push 第二张
       reveal(side, key)
       return
     }
-    dock[side].cards.push(entry)
+    tab.cards.push(entry)
     if (!deps.slotOpen(side)) {
       dock[side].open = true
       deps.noteSlotChanged(side)
@@ -1292,7 +1398,7 @@ export function setupDocks(deps: DocksDeps) {
    * 不存在空盘：建盘的唯一入口就是「把这一张收进去」。
    */
   function createTrayFromTile(side: 'left' | 'right', key: string): boolean {
-    const cards = deps.prefs().dock[side].cards
+    const cards = cardsOf(side)
     const i = cards.findIndex((e) => dockKey(e) === key)
     if (i < 0) return false
     const entry = cards[i]!
@@ -1307,7 +1413,7 @@ export function setupDocks(deps: DocksDeps) {
 
   /** 一次收完：把这一槽顶层还裸着的小卡全部收进这只盘（盘内已有的顺序不动） */
   function collectRestIntoTray(side: 'left' | 'right', trayId: string): boolean {
-    const cards = deps.prefs().dock[side].cards
+    const cards = cardsOf(side)
     const tray = cards.find((e) => e.kind === 'tray' && e.id === trayId)
     if (!tray || tray.kind !== 'tray') return false
     const rest = cards.filter((e) => isLeafEntry(e))
@@ -1326,13 +1432,14 @@ export function setupDocks(deps: DocksDeps) {
    */
   function dissolveTray(side: 'left' | 'right', key: string): boolean {
     const dock = deps.prefs().dock
-    const i = dock[side].cards.findIndex((e) => dockKey(e) === key)
+    const tab = tabOf(side)
+    const i = tab.cards.findIndex((e) => dockKey(e) === key)
     if (i < 0) return false
-    const tray = dock[side].cards[i]!
+    const tray = tab.cards[i]!
     if (tray.kind !== 'tray') return false
-    dock[side].cards.splice(i, 1, ...tray.cards)
-    delete dock.collapsedCards[key]
-    if (dock.solo[side] === key) dock.solo[side] = null
+    tab.cards.splice(i, 1, ...tray.cards)
+    delete dock.collapsedCards[cardStateKey(tab.id, tray)]
+    if (tab.solo === key) tab.solo = null
     renderDocks()
     deps.scheduleDeviceSave()
     deps.scheduleBadge()
@@ -1342,13 +1449,14 @@ export function setupDocks(deps: DocksDeps) {
   /** 连同小卡移出：把这一只盘和它装的小卡一起从槽里摘掉 */
   function removeTrayWithCards(side: 'left' | 'right', key: string): boolean {
     const dock = deps.prefs().dock
-    const i = dock[side].cards.findIndex((e) => dockKey(e) === key)
+    const tab = tabOf(side)
+    const i = tab.cards.findIndex((e) => dockKey(e) === key)
     if (i < 0) return false
-    const tray = dock[side].cards[i]!
+    const tray = tab.cards[i]!
     if (tray.kind !== 'tray') return false
-    dock[side].cards.splice(i, 1)
-    delete dock.collapsedCards[key]
-    if (dock.solo[side] === key) dock.solo[side] = null
+    tab.cards.splice(i, 1)
+    delete dock.collapsedCards[cardStateKey(tab.id, tray)]
+    if (tab.solo === key) tab.solo = null
     renderDocks()
     deps.scheduleDeviceSave()
     deps.scheduleBadge()
@@ -1365,8 +1473,9 @@ export function setupDocks(deps: DocksDeps) {
    */
   function startTrayRename(side: 'left' | 'right', trayId: string): void {
     const key = dockKey({ kind: 'tray', id: trayId, cards: [] })
-    const tray = deps.prefs().dock[side].cards.find((e) => e.kind === 'tray' && e.id === trayId)
-    if (!tray || tray.kind !== 'tray') return
+    const tab = tabOf(side)
+    const found = tab.cards.find((e) => e.kind === 'tray' && e.id === trayId)
+    if (!found || found.kind !== 'tray') return
     const stack = deps.getSlots()[side].stack
     const titleEl = stack.querySelector<HTMLElement>(
       `.dock-card[data-card-id="${CSS.escape(key)}"] > .dock-card-head > .dock-card-title`,
@@ -1374,7 +1483,7 @@ export function setupDocks(deps: DocksDeps) {
     if (!titleEl) return
     const input = document.createElement('input')
     input.className = 'dock-tray-rename'
-    input.value = tray.title ?? ''
+    input.value = found.title ?? ''
     input.placeholder = t('ui.dock.trayRenamePlaceholder')
     input.spellcheck = false
     let done = false
@@ -1407,11 +1516,12 @@ export function setupDocks(deps: DocksDeps) {
 
   /** 重命名落盘：只改 title，key 不动（改名、换槽、收起都不换 key） */
   function renameTray(side: 'left' | 'right', trayId: string, title: string): void {
-    const tray = deps.prefs().dock[side].cards.find((e) => e.kind === 'tray' && e.id === trayId)
-    if (!tray || tray.kind !== 'tray') return
+    const tab = tabOf(side)
+    const found = tab.cards.find((e) => e.kind === 'tray' && e.id === trayId)
+    if (!found || found.kind !== 'tray') return
     const name = title.trim()
-    if (name === '') delete tray.title
-    else tray.title = name
+    if (name === '') delete found.title
+    else found.title = name
     renderDocks()
     deps.scheduleDeviceSave()
     deps.scheduleBadge()

@@ -6,7 +6,7 @@
  * 咬合变成显式的 deps 清单——一半来自 `setupDocks` 的返回（状态的家在那边），
  * 一半是装配层的活引用（换库/焦点切换会变的，一律现取，不传值）。
  */
-import { blockLabel, centerDerivedOpenable, DERIVED_CARDS, dockKey, findDock, isCardCollapsed, isLeafEntry, UTILITY_FACES, walkForest, type DerivedCardId, type DockEntry, type UtilityFaceId } from '../../core/index.ts'
+import { activeDockTab, blockLabel, centerDerivedOpenable, DERIVED_CARDS, dockKey, findDock, isCardCollapsed, isLeafEntry, UTILITY_FACES, walkForest, type DerivedCardId, type DockEntry, type UtilityFaceId } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
@@ -88,17 +88,18 @@ export function setupCardMenus(deps: DockMenusDeps) {
   const showCardMenu = (side: 'left' | 'right', key: string, anchor: DOMRect, trigger?: HTMLElement): void => {
     const st = deps.cardStateFor(side, key)
     const dock = deps.prefs().dock
+    const tab = activeDockTab(dock[side])
     // 「按 key 找条目」只有一份（findDock）：盘头菜单的条目也从这里来
-    const found = findDock(dock[side].cards, key)
+    const found = findDock(tab.cards, key)
     const entry: DockEntry | null = found ? found.list[found.index]! : null
     const tray = entry?.kind === 'tray' ? entry : null
     const b = entry?.kind === 'block' ? deps.kb.get(entry.block) : undefined
     const isWindow = entry?.kind === 'block'
     const blockId = b?.id ?? ''
-    const windows = dock[side].cards.filter((e) => e.kind === 'block')
-    const anyExpanded = dock[side].cards.some((e) => !isCardCollapsed(dock, side, dockKey(e)))
+    const windows = tab.cards.filter((e) => e.kind === 'block')
+    const anyExpanded = tab.cards.some((e) => !isCardCollapsed(dock, tab, e))
     /** 「把其余小卡收进来」给不给：这一槽顶层还裸着几张 */
-    const bareTiles = dock[side].cards.filter((e) => isLeafEntry(e)).length
+    const bareTiles = tab.cards.filter((e) => isLeafEntry(e)).length
     /**
      * 这张卡能不能「在中心打开」（同一份内容在中心的一次露面，卡留在槽里）。
      *
@@ -239,7 +240,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
   ): void => {
     const alive = deps.kb.get(blockId) !== undefined
     const key = dockKey({ kind: 'shortcut', block: blockId })
-    const topLevel = deps.prefs().dock[side].cards.some((e) => dockKey(e) === key)
+    const topLevel = activeDockTab(deps.prefs().dock[side]).cards.some((e) => dockKey(e) === key)
     const rows: Row[] = [
       ...(topLevel ? [{ id: 'trayNew', label: t('ui.dock.trayCreate') }] : []),
       { id: 'retarget', label: t('ui.dock.retargetShortcut') },
@@ -278,7 +279,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
    */
   const showTileMenu = (side: 'left' | 'right', command: string, anchor: DOMRect, trigger?: HTMLElement): void => {
     const key = dockKey({ kind: 'cmd', command })
-    const topLevel = deps.prefs().dock[side].cards.some((e) => dockKey(e) === key)
+    const topLevel = activeDockTab(deps.prefs().dock[side]).cards.some((e) => dockKey(e) === key)
     if (!topLevel) return
     deps.layers.openMenu({
       rows: [{ id: 'trayNew', label: t('ui.dock.trayCreate') }],
@@ -300,7 +301,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
    * 命令是**策展过的**集合（不是所有命令）。
    */
   const showWidgetGallery = (side: 'left' | 'right', trigger?: HTMLElement): void => {
-    const cards = deps.prefs().dock[side].cards
+    const cards = activeDockTab(deps.prefs().dock[side]).cards
     const taken = new Set(cards.filter((e) => e.kind === 'cmd').map(dockKey))
     /**
      * **派生卡的目录**在 core 的 `DERIVED_CARDS`（与渲染分支同一份）：

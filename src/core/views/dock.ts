@@ -129,6 +129,51 @@ export function dockKey(entry: DockEntry): string {
   }
 }
 
+/** 一个侧槽 tab ＝ 一份卡片摆放；它是视图状态，不是块模型里的实体 */
+export interface DockTab {
+  id: string
+  /** 用户改过的名字；空串＝界面上显示默认名 */
+  title: string
+  cards: DockEntry[]
+  /** 这一叠里「只看这一张」的扁平 key */
+  solo: string | null
+}
+
+/** 旧落盘（没有 tabs 那一层）折出来的那一张；保留扁平收起键的形状 */
+export const DEFAULT_DOCK_TAB_ID = 'home'
+
+/** 当前 tab：id 找不到时回第一张（归一保证至少有一张） */
+export function activeDockTab(slot: { tabs: DockTab[]; activeTab: string }): DockTab {
+  return slot.tabs.find((t) => t.id === slot.activeTab) ?? slot.tabs[0]!
+}
+
+/**
+ * 工具卡的收起态键：默认 tab 沿用扁平 key，其它 tab 的派生/工具卡按 tab 分开；
+ * 块窗口与小卡的键仍是扁平的（同一块只有一台编辑器、一份状态）。
+ */
+export function cardStateKey(tabId: string, entry: DockEntry): string {
+  const key = dockKey(entry)
+  if (tabId === DEFAULT_DOCK_TAB_ID) return key
+  if (entry.kind === 'derived' || entry.kind === 'utility') return `${tabId}:${key}`
+  return key
+}
+
+/** 卡片摆放的实例键：同一个块可以在同侧两个 tab 各摆一份，拖拽落点要分得清 */
+export function cardInstanceId(side: 'left' | 'right', tabId: string, key: string): string {
+  return `${side}:${tabId}:${key}`
+}
+
+/** 拖拽载荷的反解：形状不对就不猜 */
+export function parseCardInstanceId(raw: string): { side: 'left' | 'right'; tabId: string; key: string } | null {
+  const parts = raw.split(':')
+  if (parts.length < 3) return null
+  const [side, ...rest] = parts
+  if (side !== 'left' && side !== 'right') return null
+  const tabId = rest.shift()
+  const key = rest.join(':')
+  return tabId && key ? { side, tabId, key } : null
+}
+
 /**
  * 「按 key 找条目」的**唯一一份**。
  *
@@ -184,12 +229,12 @@ export function dissolveEmptyTrays(cards: DockEntry[]): string[] {
  *    卡片菜单里各答一遍，漏一处就是「图标说收起、卡是展开的」。
  */
 export function isCardCollapsed(
-  dock: { collapsedCards: Record<string, true>; solo: { left: string | null; right: string | null } },
-  side: 'left' | 'right',
-  key: string,
+  dock: { collapsedCards: Record<string, true> },
+  tab: DockTab,
+  entry: DockEntry,
 ): boolean {
-  if (dock.collapsedCards[key] !== true) return false
-  return dock.solo[side] !== key
+  if (dock.collapsedCards[cardStateKey(tab.id, entry)] !== true) return false
+  return tab.solo !== dockKey(entry)
 }
 
 export interface DerivedCardDecl {

@@ -41,25 +41,31 @@ function assertDefaults(p: Prefs): void {
     left: {
       open: true,
       width: null,
-      cards: [
-        { kind: 'cmd', command: 'core.journal/today' },
-        { kind: 'cmd', command: 'core.page/new' },
-        { kind: 'cmd', command: 'core.command-palette/show' },
-        { kind: 'cmd', command: 'core.journal/prev' },
-        // 日历卡：默认就在左槽（它是「去某一天」的入口，与上面四颗快捷同一档）
-        { kind: 'derived', card: 'calendar' },
-        { kind: 'derived', card: 'belongs' },
-      ],
+      tabs: [{
+        id: 'home',
+        title: '',
+        solo: null,
+        cards: [
+          { kind: 'cmd', command: 'core.journal/today' },
+          { kind: 'cmd', command: 'core.page/new' },
+          { kind: 'cmd', command: 'core.command-palette/show' },
+          { kind: 'cmd', command: 'core.journal/prev' },
+          // 日历卡：默认就在左槽（它是「去某一天」的入口，与上面四颗快捷同一档）
+          { kind: 'derived', card: 'calendar' },
+          { kind: 'derived', card: 'belongs' },
+        ],
+      }],
+      activeTab: 'home',
     },
     right: {
       open: true,
       width: null,
-      // 检视卡退场：块属性贴在块上（行下管理档／抽屉），右槽默认只剩反链
-      cards: [{ kind: 'derived', card: 'trash' }],
+      // 右槽默认只剩回收站
+      tabs: [{ id: 'home', title: '', solo: null, cards: [{ kind: 'derived', card: 'trash' }] }],
+      activeTab: 'home',
     },
     collapsedCards: {},
     pinnedCards: {},
-    solo: { left: null, right: null },
   })
 }
 
@@ -142,14 +148,13 @@ test('device: 存了再读 ⇒ 主题／槽宽／钉住都原样回来', async (
   assert.equal(loaded.prefs.theme, 'dark')
   assert.equal(loaded.prefs.virtualize, true)
   assert.equal(loaded.prefs.radius, 28)
-  assert.deepEqual(loaded.prefs.dock.left, {
-    open: false,
-    width: 312,
-    cards: [{ kind: 'derived', card: 'belongs' }, { kind: 'block', block: 'b1' }, { kind: 'block', block: 'b2' }],
-  })
-  assert.deepEqual(loaded.prefs.dock.right, { open: true, width: null, cards: [{ kind: 'derived', card: 'trash' }] })
+  assert.deepEqual(loaded.prefs.dock.left.tabs[0]?.cards, [
+    { kind: 'derived', card: 'belongs' }, { kind: 'block', block: 'b1' }, { kind: 'block', block: 'b2' },
+  ])
+  assert.deepEqual(loaded.prefs.dock.right.tabs[0]?.cards, [{ kind: 'derived', card: 'trash' }])
   assert.deepEqual(loaded.prefs.dock.collapsedCards, { trash: true })
-  assert.deepEqual(loaded.prefs.dock.solo, { left: 'b1', right: null })
+  assert.equal(loaded.prefs.dock.left.tabs[0]?.solo, 'b1')
+  assert.equal(loaded.prefs.dock.right.tabs[0]?.solo, null)
   assert.deepEqual(loaded.folded, { b1: true, b2: true })
 })
 
@@ -191,8 +196,8 @@ test('device: 旧设备状态的 `pins` 只在 `cards` 缺失时并入一次（�
     payload: JSON.stringify({ prefs: { dock: { left: { open: true, pins: ['a', 'b'] } } } }),
     savedAt: 1,
   })
-  assert.deepEqual((await store(legacy).load()).prefs.dock.left.cards, [
-    ...DEFAULT_DOCK.left.cards,
+  assert.deepEqual((await store(legacy).load()).prefs.dock.left.tabs[0]?.cards, [
+    ...DEFAULT_DOCK.left.tabs[0]!.cards,
     { kind: 'block', block: 'a' },
     { kind: 'block', block: 'b' },
   ])
@@ -210,7 +215,7 @@ test('device: 旧设备状态的 `pins` 只在 `cards` 缺失时并入一次（�
     }),
     savedAt: 1,
   })
-  assert.deepEqual((await store(next).load()).prefs.dock.left.cards, [
+  assert.deepEqual((await store(next).load()).prefs.dock.left.tabs[0]?.cards, [
     { kind: 'derived', card: 'belongs' },
     { kind: 'derived', card: 'calendar' },
     { kind: 'block', block: 'a' },
@@ -275,9 +280,9 @@ test('device: 一个 id 不留在两个槽（左先到先得）；solo 指向不
     savedAt: 1,
   })
   const dock = (await store(key).load()).prefs.dock
-  assert.deepEqual(dock.left.cards, [{ kind: 'derived', card: 'belongs' }, { kind: 'block', block: 'a' }])
-  assert.deepEqual(dock.right.cards, [{ kind: 'derived', card: 'trash' }], '同一个块/派生卡不同时留在两边')
-  assert.deepEqual(dock.solo, { left: null, right: null }, 'solo 目标必须在自己槽的清单里')
+  assert.deepEqual(dock.left.tabs[0]?.cards, [{ kind: 'derived', card: 'belongs' }, { kind: 'block', block: 'a' }])
+  assert.deepEqual(dock.right.tabs[0]?.cards, [{ kind: 'derived', card: 'trash' }], '同一个块/派生卡不同时留在两边')
+  assert.deepEqual([dock.left.tabs[0]?.solo, dock.right.tabs[0]?.solo], [null, null], 'solo 目标必须在自己 tab 的清单里')
 })
 
 test('device: 折叠表只留 `true`（坏键 / false / 空 key 一律丢），整格坏 ⇒ 空表', async () => {
@@ -339,12 +344,12 @@ test('device: `cmd:` 不是块，同一个命令可以同时出现在两槽', as
     folded: {},
   })
   const dock = (await store(key).load()).prefs.dock
-  assert.deepEqual(dock.left.cards, [
+  assert.deepEqual(dock.left.tabs[0]?.cards, [
     { kind: 'cmd', command: 'core.journal/today' },
     { kind: 'derived', card: 'belongs' },
   ])
   assert.deepEqual(
-    dock.right.cards,
+    dock.right.tabs[0]?.cards,
     [{ kind: 'cmd', command: 'core.journal/today' }, { kind: 'derived', card: 'trash' }],
     'cmd 不是块，不参与「一个块最多一张窗口」的去重',
   )
@@ -383,7 +388,7 @@ test('device: 左右槽去重摊平一层：同一颗快捷卡不该同时躺在
   })
   const dock = (await store(key).load()).prefs.dock
   // s1/s2 都在左槽已有：右槽盘里那几份被摘走；t1 还剩 cmd、t2 全被摘走 ⇒ 空盘解散
-  assert.deepEqual(dock.right.cards, [
+  assert.deepEqual(dock.right.tabs[0]?.cards, [
     {
       kind: 'tray',
       id: 't1',
@@ -453,7 +458,7 @@ test('库侧状态：存了再读，库格从库侧回来；主题等设备格�
     prefs: {
       ...DEFAULT_PREFS,
       theme: 'dark',
-      dock: { ...DEFAULT_DOCK, left: { open: false, width: 260, cards: [...DEFAULT_DOCK.left.cards] } },
+      dock: { ...DEFAULT_DOCK, left: { open: false, width: 260, tabs: [{ ...DEFAULT_DOCK.left.tabs[0]!, cards: [...DEFAULT_DOCK.left.tabs[0]!.cards] }] } },
       mountViews: { 'journal:refs': 'table' },
       journalMounts: [{ id: 'j1', kind: 'derived', source: 'refs' }],
       palettePins: ['a1'],

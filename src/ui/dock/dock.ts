@@ -267,6 +267,9 @@ export interface DockSlotEls {
   head: HTMLElement
   titleEl: HTMLElement
   stack: HTMLElement
+  /** 槽顶的 tab 条：每个 tab 是一叠卡片，切 tab 换的是下面的 stack */
+  tabsEl: HTMLElement
+
   /**
    * 内侧边缘的宽度手柄（左槽在右缘、右槽在左缘）。
    *
@@ -284,21 +287,25 @@ export interface DockSlotEls {
   foldAllEl: HTMLButtonElement
 }
 
-/** 取一个槽的三块 DOM（抬头／标题／堆叠），并做一次存在性断言 */
 export function dockSlotEls(root: HTMLElement): DockSlotEls {
   /*
-   * 槽的按钮组已上收到贯通顶栏，不再挂在槽节点下面 ⇒ 按「槽 id + -head」在文档里取。
-   * 仍是组件自持 DOM：装配层不碰这些节点，这里取一次就收起来；
-   * 槽自己只留内容（`.dock-stack`）与宽度手柄。
+   * 槽的按钮组已上收到贯通顶栏 ⇒ 按「槽 id + -head」在文档里取。
+   * tab 条由这里建、组件自己收：装配层只把当前 tab 列表交给它画。
    */
   const head = document.getElementById(`${root.id}-head`) as HTMLElement | null
   const titleEl = head?.querySelector<HTMLElement>('.dock-title')
   const stack = root.querySelector<HTMLElement>(':scope > .dock-stack')
   const resizeEl = root.querySelector<HTMLElement>(':scope > .dock-resize')
   const foldAllEl = head?.querySelector<HTMLButtonElement>('.dock-foldall')
-  if (!head || !titleEl || !stack || !resizeEl || !foldAllEl) // 开发者可见的骨架断言（不是用户文案）：与 console.* 同一口径，用英文
+  const tabsEl = root.querySelector<HTMLElement>(':scope > .dock-tabs') ?? document.createElement('div')
+  if (!tabsEl.parentElement) {
+    tabsEl.className = 'dock-tabs'
+    root.insertBefore(tabsEl, stack)
+  }
+
+  if (!head || !titleEl || !stack || !resizeEl || !foldAllEl)
   throw new Error('dock: incomplete slot skeleton (need topbar head / .dock-title / .dock-stack / .dock-resize / .dock-foldall)')
-  return { root, head, titleEl, stack, resizeEl, foldAllEl }
+  return { root, head, titleEl, stack, tabsEl, resizeEl, foldAllEl }
 }
 
 const ACTION_ATTR = 'data-dock-action'

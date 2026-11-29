@@ -18,7 +18,7 @@ import { canonicalNode, isQueryNode } from '../query/query.ts'
 import type { DerivedViewKind } from '../views/view.ts'
 import { DERIVED_VIEW_KINDS } from '../views/view.ts'
 import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
-import { canonicalDockEntries, dockKey, type DockEntry } from '../views/dock.ts'
+import { canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, type DockEntry, type DockTab } from '../views/dock.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
 
@@ -134,22 +134,18 @@ export interface Prefs {
 }
 
 
-/** 单个槽的本地状态（宽度、开关、卡片顺序都是设备状态，不入 KB） */
+/** 单个槽的本地状态：宽度/开关归物理槽，卡片按 tab 分成几份 */
 export interface DockSlotPrefs {
   open: boolean
   /** 用户拖过的宽度；`null` ＝ 没拖过，用 token 里的默认值 */
   width: number | null
   /**
-   * 这一槽的 Widget，**有序**。
-   *
-   * 每项是一个 `DockEntry`：块露面（窗口／组件卡）、派生卡、`cmd:` 小卡、或工具面卡。
-   * **种类由 `kind` 说，不由字符串形状猜**（见 `core/dock.ts` 顶部）。
-   *
-   * 它只是**视图状态**：块仍然只有森林里那一份，这里存的是「看哪几个、怎么排」。
-   * 隐藏的卡也留在这里（位置是布局，可用性是内容）；删块/撤销不会污染清单。
-   * `cmd` 条目不是块，所以同一个命令可以同时出现在左右两槽；块仍全局最多一张。
+   * 这一槽的几份卡片摆放。**tab 是一叠卡，不是第二台编辑器**：切 tab 换的是这一叠。
+   * 每张 tab 有自己的卡片顺序与「只看这一张」；tab 本身是视图状态，不进 KB。
    */
-  cards: DockEntry[]
+  tabs: DockTab[]
+  /** 当前 tab 的稳定 id（找不到时读第一张） */
+  activeTab: string
 }
 
 export interface DockPrefs {
@@ -171,19 +167,7 @@ export interface DockPrefs {
    * 所以没有 pin 位（它们的入口也不会写这张表，UI 不给它们 pin 开关）。
    */
   pinnedCards: Record<string, true>
-  /**
-   * 单卡（只看这一张）：每侧独立。`null` ＝ 不单卡。
-   *
-   * 目标此刻不是「可见的大卡」时**不生效**（照常显示其它卡）：收起状态由
-   * `isCardCollapsed` 在渲染上豁免，其余不可见形态由渲染层兜底（`renderDockStack`
-   * 只认可见的大卡当目标）——状态本身不在这里清，目标可用了自动再生效。
-   *
-   * ⚠️ 单卡**不改 `collapsedCards`**：收着的卡进单卡时「这一张此刻展开」是叠在
-   *    渲染上的一层（与中心「聚焦即展开」同一条判据），退出单卡自动回到收着 ——
-   *    所以不需要记「solo 前收没收」那种快照。判据只有一份：`core/dock.ts` 的
-   *    `isCardCollapsed`。
-   */
-  solo: { left: string | null; right: string | null }
+
 }
 
 /**
@@ -199,23 +183,29 @@ export const DEFAULT_DOCK: DockPrefs = {
   left: {
     open: true,
     width: null,
-    cards: [
-      { kind: 'cmd', command: 'core.journal/today' },
-      { kind: 'cmd', command: 'core.page/new' },
-      { kind: 'cmd', command: 'core.command-palette/show' },
-      { kind: 'cmd', command: 'core.journal/prev' },
-      { kind: 'derived', card: 'calendar' },
-      { kind: 'derived', card: 'belongs' },
-    ],
+    tabs: [{
+      id: DEFAULT_DOCK_TAB_ID,
+      title: '',
+      solo: null,
+      cards: [
+        { kind: 'cmd', command: 'core.journal/today' },
+        { kind: 'cmd', command: 'core.page/new' },
+        { kind: 'cmd', command: 'core.command-palette/show' },
+        { kind: 'cmd', command: 'core.journal/prev' },
+        { kind: 'derived', card: 'calendar' },
+        { kind: 'derived', card: 'belongs' },
+      ],
+    }],
+    activeTab: DEFAULT_DOCK_TAB_ID,
   },
   right: {
     open: true,
     width: null,
-    cards: [{ kind: 'derived', card: 'trash' }],
+    tabs: [{ id: DEFAULT_DOCK_TAB_ID, title: '', solo: null, cards: [{ kind: 'derived', card: 'trash' }] }],
+    activeTab: DEFAULT_DOCK_TAB_ID,
   },
   collapsedCards: {},
   pinnedCards: {},
-  solo: { left: null, right: null },
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -252,8 +242,9 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
   const p = raw ?? {}
   const dock = p.dock as
     | (Partial<DockPrefs> & {
-        left?: Partial<DockSlotPrefs> & { pins?: unknown }
-        right?: Partial<DockSlotPrefs> & { pins?: unknown }
+        left?: Partial<DockSlotPrefs> & { pins?: unknown; cards?: unknown }
+        right?: Partial<DockSlotPrefs> & { pins?: unknown; cards?: unknown }
+        solo?: { left?: string; right?: string }
       })
     | undefined
   /** 旧设备状态的钉住清单（只作为 `cards` 缺失时的种子） */
@@ -263,35 +254,68 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
       : []
 
   const pick = (
-    slot: Partial<DockSlotPrefs> | undefined,
+    side: 'left' | 'right',
+    slot: (Partial<DockSlotPrefs> & { pins?: unknown; cards?: unknown }) | undefined,
     fallback: DockSlotPrefs,
     pins: string[],
   ): DockSlotPrefs & { legacyPinned: string[] } => {
-    // `cards` 缺失 ⇒ 默认布局 ＋ 旧 `pins`；存在就只认它（逐项归一，坏项丢掉）
+    const rawTabs = Array.isArray(slot?.tabs) ? slot.tabs : null
     const hasCards = Array.isArray(slot?.cards)
-    const cards = canonicalDockEntries(hasCards ? slot!.cards : [...fallback.cards, ...pins])
+    const cards = canonicalDockEntries(hasCards ? slot!.cards : [...fallback.tabs[0]!.cards, ...pins])
+    const tabOf = (raw: unknown, index: number): DockTab => {
+      const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+      const tabCards = canonicalDockEntries(o.cards)
+      const rawSolo = o.solo
+      return {
+        id: typeof o.id === 'string' && o.id !== '' ? o.id : `tab-${index + 1}`,
+        title: typeof o.title === 'string' ? o.title : '',
+        cards: tabCards,
+        solo: typeof rawSolo === 'string' && tabCards.some((e) => dockKey(e) === rawSolo) ? rawSolo : null,
+      }
+    }
+    const tabs: DockTab[] = rawTabs && rawTabs.length > 0
+      ? rawTabs.map(tabOf)
+      : [{
+          id: DEFAULT_DOCK_TAB_ID,
+          title: '',
+          cards,
+          solo: (() => {
+            const legacySolo = dock?.solo?.[side]
+            return typeof legacySolo === 'string' && cards.some((e) => dockKey(e) === legacySolo) ? legacySolo : null
+          })(),
+    }]
+    // tab id 是落盘身份：撞了就地加后缀，不能让两张 tab 共用一份状态
+    const used = new Set<string>()
+    for (const tab of tabs) {
+      if (used.has(tab.id)) {
+        let n = 2
+        while (used.has(`${tab.id}-${n}`)) n++
+        tab.id = `${tab.id}-${n}`
+      }
+      used.add(tab.id)
+    }
+    const activeRaw = slot?.activeTab
     return {
       open: typeof slot?.open === 'boolean' ? slot.open : fallback.open,
       width: typeof slot?.width === 'number' && Number.isFinite(slot.width) ? slot.width : null,
-      cards,
-      // 旧「钉住清单」是今天 pin 的前身：被钉住的窗口重启清理不碰。
-      // 只在它真的并进 cards 时认（`cards` 一旦存在就只认它，旧 pins 整体作废）。
+      tabs,
+      activeTab: typeof activeRaw === 'string' && used.has(activeRaw) ? activeRaw : tabs[0]!.id,
+      // 旧「钉住清单」只在它真的并进 cards 时认（`cards` 一旦存在就只认它）
       legacyPinned: hasCards ? [] : pins,
     }
   }
 
-  const left = pick(dock?.left, DEFAULT_DOCK.left, legacyPins(dock?.left))
-  const right = pick(dock?.right, DEFAULT_DOCK.right, legacyPins(dock?.right))
-  // 一个块全局最多一张窗口：同一个块/派生卡不留在两边。
-  // 左槽先到先得——默认布局里左槽是导航位，冲突时保留它更符合直觉。
-  // `cmd` 不是块，同一个命令可以两槽都有（它没有窗口状态可冲突）。
-  // 盘**摊平一层参与去重**：同一颗快捷卡不该同时躺在两槽的盘里；
-  // 从右槽盘里摘走成员后盘空了就一并解散（容器是内容的推论）。
+  const left = pick('left', dock?.left, DEFAULT_DOCK.left, legacyPins(dock?.left))
+  const right = pick('right', dock?.right, DEFAULT_DOCK.right, legacyPins(dock?.right))
+  // 跨侧仍唯一：同一块/派生卡不留在两边；同一侧的不同 tab 可以各摆一份。
+  // `cmd` 没有窗口状态可冲突，两侧都可以有。盘摊平一层参与去重。
   const shared = (e: DockEntry): boolean => e.kind !== 'cmd'
   const leftKeys = new Set<string>()
-  for (const e of left.cards) {
-    if (shared(e)) leftKeys.add(dockKey(e))
-    if (e.kind === 'tray') for (const m of e.cards) if (shared(m)) leftKeys.add(dockKey(m))
+  for (const tab of left.tabs) {
+    for (const e of tab.cards) {
+      if (shared(e)) leftKeys.add(dockKey(e))
+      if (e.kind === 'tray') for (const m of e.cards) if (shared(m)) leftKeys.add(dockKey(m))
+    }
   }
   const dropShared = (cards: DockEntry[]): DockEntry[] => {
     const out: DockEntry[] = []
@@ -303,11 +327,14 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
       const members = e.cards.filter((m) => !shared(m) || !leftKeys.has(dockKey(m)))
       if (members.length === e.cards.length) out.push(e)
       else if (members.length > 0) out.push({ ...e, cards: members })
-      // 全被摘走 ⇒ 盘空了解散；一只都不缺就原样保留（不去重不动它）
     }
     return out
   }
-  right.cards = dropShared(right.cards)
+  for (const tab of right.tabs) tab.cards = dropShared(tab.cards)
+  // 去重后某些 tab 的单卡目标可能已经不在这一叠里（旧 solo 指向被跨侧摘走的卡）
+  for (const slot of [left, right]) for (const t of slot.tabs) {
+    if (t.solo !== null && !t.cards.some((e) => dockKey(e) === t.solo)) t.solo = null
+  }
 
   const collapsedCards: Record<string, true> = {}
   if (dock?.collapsedCards && typeof dock.collapsedCards === 'object' && !Array.isArray(dock.collapsedCards)) {
@@ -317,13 +344,9 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
   if (dock?.pinnedCards && typeof dock.pinnedCards === 'object' && !Array.isArray(dock.pinnedCards)) {
     for (const [k, v] of Object.entries(dock.pinnedCards)) if (v === true && k !== '') pinnedCards[k] = true
   }
-  // 旧钉住清单并进来的块窗口＝已 pin（表里只留真的在 cards 里的键）
+  const allCards = [...left.tabs, ...right.tabs].flatMap((t) => t.cards)
   for (const id of [...left.legacyPinned, ...right.legacyPinned]) {
-    if (left.cards.some((e) => dockKey(e) === id) || right.cards.some((e) => dockKey(e) === id)) pinnedCards[id] = true
-  }
-  const solo = (side: 'left' | 'right', cards: DockEntry[]): string | null => {
-    const id = dock?.solo?.[side]
-    return typeof id === 'string' && id !== '' && cards.some((e) => dockKey(e) === id) ? id : null
+    if (allCards.some((e) => dockKey(e) === id)) pinnedCards[id] = true
   }
 
   /**
@@ -438,11 +461,10 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     filterPresets,
     dock: {
       // `legacyPinned` 只在归一内部用，不进落盘形状
-      left: { open: left.open, width: left.width, cards: left.cards },
-      right: { open: right.open, width: right.width, cards: right.cards },
+      left: { open: left.open, width: left.width, tabs: left.tabs, activeTab: left.activeTab },
+      right: { open: right.open, width: right.width, tabs: right.tabs, activeTab: right.activeTab },
       collapsedCards,
       pinnedCards,
-      solo: { left: solo('left', left.cards), right: solo('right', right.cards) },
     },
     railOpen: undefined,
   }

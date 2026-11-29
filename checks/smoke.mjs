@@ -13476,7 +13476,7 @@ await check('T119 单卡：只留这一张；右槽同样成立；打开新窗�
     stack: document.querySelector('#dock-left .dock-stack')?.dataset.solo ?? '',
     card: document.querySelector('#dock-left .dock-card[data-solo-card="1"]')?.dataset.cardId ?? '',
     other: getComputedStyle(document.querySelector('#dock-left .dock-card[data-card-id="calendar"]')).display,
-    pref: window.__qua.snapshot().dock.solo.left,
+    pref: window.__qua.snapshot().dock.tabs.left.find((t) => t.active)?.solo ?? null,
   }))
   assert(leftSolo.stack === '1' && leftSolo.card === 'belongs', `单卡应只标归属：${JSON.stringify(leftSolo)}`)
   assert(leftSolo.other === 'none', `单卡应隐藏其它卡：${JSON.stringify(leftSolo)}`)
@@ -13490,7 +13490,7 @@ await check('T119 单卡：只留这一张；右槽同样成立；打开新窗�
   const rightSolo = await page.evaluate(() => ({
     stack: document.querySelector('#dock-right .dock-stack')?.dataset.solo ?? '',
     card: document.querySelector('#dock-right .dock-card[data-solo-card="1"]')?.dataset.cardId ?? '',
-    pref: window.__qua.snapshot().dock.solo.right,
+    pref: window.__qua.snapshot().dock.tabs.right.find((t) => t.active)?.solo ?? null,
   }))
   assert(rightSolo.stack === '1' && rightSolo.card === 'trash', `右槽单卡应只标反链：${JSON.stringify(rightSolo)}`)
   assert(rightSolo.pref === 'trash', `右槽单卡应落 prefs：${JSON.stringify(rightSolo)}`)
@@ -13501,7 +13501,7 @@ await check('T119 单卡：只留这一张；右槽同样成立；打开新窗�
   await shiftClickMarker(page, id)
   await page.waitForTimeout(120)
   const afterOpen = await page.evaluate(() => ({
-    solo: window.__qua.snapshot().dock.solo.right,
+    solo: window.__qua.snapshot().dock.tabs.right.find((t) => t.active)?.solo ?? null,
     cards: window.__qua.snapshot().dock.right.cards,
     windows: [...document.querySelectorAll('#dock-right .dock-card[data-window="1"]')].map((e) => e.dataset.cardId),
   }))
