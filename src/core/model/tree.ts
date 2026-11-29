@@ -221,18 +221,15 @@ export type RowVerdict = 'keep' | 'drop' | 'neutral'
  *   · `neutral` —— 不命中；只有在**它有命中后代**时留下当上下文（否则藏）；
  *   · `drop` —— 连同**整棵子树**藏掉（排除语义：孩子属于被排除的那一块）。
  *
- * `force` 是「正在编辑的那一块」：它和它的祖先链永远算命中 ——
- * 否则用户刚敲出来的空块（不带任何被筛的页/标签）会在下一帧凭空消失，
- * 而光标还在里面。这条不是宽容，是**编辑面不能被它自己的镜头藏掉**。
+ * 编辑中不藏行是**调用方**的事（行投影按「主编辑区有没有焦点」决定要不要调这里），
+ * 不在本函数里给「某些块豁免」——那会造出两份「谁被藏」的判据。
  *
  * `hasChildren` 跟着重算：子块全被筛掉的行不能画折叠三角（点了没有任何东西可折）。
  */
 export function filterVisibleRows<R extends VisibleRow>(
   rows: readonly R[],
   verdict: (row: R, path: readonly Block[]) => RowVerdict,
-  force?: ReadonlySet<string>,
 ): R[] {
-  const noForce = force === undefined || force.size === 0
   const visible = new Array<boolean>(rows.length).fill(false)
   const stack: number[] = []
   let dropDepth = -1
@@ -241,7 +238,7 @@ export function filterVisibleRows<R extends VisibleRow>(
     // 先弹出已结束的兄弟/祖先，再取祖先链：栈里此刻只剩 depth < r.depth 的那几层
     stack.length = r.depth
     const path = stack.map((j) => rows[j]!.block)
-    const v = !noForce && force.has(r.block.id) ? 'keep' : verdict(r, path)
+    const v = verdict(r, path)
     stack[r.depth] = i
     if (r.depth <= dropDepth) dropDepth = -1
     if (dropDepth >= 0) continue

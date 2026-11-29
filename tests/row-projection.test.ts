@@ -6,7 +6,7 @@
  *   ② 结构（`structureRevision`）换行集合；
  *   ③ 折叠态（`folded` 换对象）改变可见行但**不**改活块数；
  *   ④ 画不画身体（`withBody`）也参与失效；
- * 外加行索引/行位置/光标链 force 三条读法。
+ * 外加行索引/行位置/「编辑中不筛」三条读法。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -26,14 +26,14 @@ function harness(roots: Block[]) {
   let revision = 0
   let propsRevision = 0
   let filter: RowFilter | null = null
-  let caret: string | null = null
+  let focused = false
   let withBody = false
   const probe = { rowsCalls: 0, rowsAllCalls: 0 }
   const projection = new RowProjection({
     doc: () => doc,
     revisions: () => ({ structureRevision, revision, propsRevision }),
     filter: () => filter,
-    caret: () => caret,
+    focused: () => focused,
     withBody: () => withBody,
     probe,
   })
@@ -56,8 +56,8 @@ function harness(roots: Block[]) {
     setFilter(next: RowFilter | null) {
       filter = next
     },
-    setCaret(next: string | null) {
-      caret = next
+    setFocused(next: boolean) {
+      focused = next
     },
     setWithBody(next: boolean) {
       withBody = next
@@ -146,7 +146,7 @@ test('⑤ 属性改动换行集合：给行内的块激活视图，子块行当�
   )
 })
 
-test('行索引/行位置/光标链 force', () => {
+test('行索引/行位置/编辑中不筛：聚焦按全集画，失焦后筛选生效', () => {
   const root = mk('p', '页面', [mk('c1', '甲'), mk('c2', '乙')])
   const h = harness([root])
   h.projection.rows()
@@ -156,12 +156,16 @@ test('行索引/行位置/光标链 force', () => {
   assert.equal(h.projection.rowPosition('c1'), 1)
   assert.equal(h.projection.rowPosition('nope'), undefined)
 
-  // 判据全 drop，但光标所在块的祖先链永远算命中
-  h.setFilter(() => 'drop')
-  h.setCaret('c2')
-  const kept = h.projection.rows().map((r) => r.block.id)
-  assert.ok(kept.includes('c2'), '正在编辑的块不能被自己的镜头藏掉')
-  assert.ok(kept.includes('p'), '它的祖先链一起保留')
+  // 筛选想藏掉两个孩子；但焦点在正文里时先按全集画，刚建出来的块不会被自己的镜头藏掉
+  h.setFilter((b) => (b.id === 'p' ? 'keep' : 'drop'))
+  h.setFocused(true)
+  assert.deepEqual(
+    h.projection.rows().map((r) => r.block.id),
+    ['p', 'c1', 'c2'],
+    '聚焦时编辑面不能被自己的镜头藏掉',
+  )
+  h.setFocused(false)
+  assert.deepEqual(h.projection.rows().map((r) => r.block.id), ['p'], '失焦后镜头落回来')
 })
 
 test('返回的行数组只读复用：rowsAll 与 rows 同一代共享同一份原始数组', () => {

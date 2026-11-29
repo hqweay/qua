@@ -4,6 +4,7 @@
  * ## 不造新机制：chips 是「条件」的另一个编辑档
  *
  * chips 的状态按**条件语言的形状**存——页是 `{up:{is:页 id}}`、标签是 `{tag:标签块 id}`、
+ * 正文引用是 `{ref:{to,kind:['inline']}}`、属性是 `{prop:{id,empty:false}}`；
  * 排除列包一层「非」。它就是「这一屏按什么选」的另一种画法，不是第二套过滤：
  * 摘一颗 chip ＝ 删一个条件节点；`quickFilterNode` 是这份状态的**全路径投影**，
  * `chipsOfFilter` 是它的**逆**（认得出的形状原样读回来，认不出返回 `null`）。
@@ -19,24 +20,39 @@
  *     `path` 命中——同一个判据，两处行形状不同但答案一致。
  *   · **两列同时有值时先藏后留**：排除优先。
  *
- * ## 判定读**位置事实**，不读库
+ * ## 判定读**行自己的事实**
  *
- * 一行要回答的只有两件：祖先链上有没有这个页、自己带没带这个标签。
- * `ViewRecord` 与编辑器的一行都能立刻给出（`QuickFilterRow`），所以同一份判定
- * 喂给两张面——查询结果/派生栏（记录）与正文大纲（可见行）。
+ * 一行要回答的是：祖先链上有没有这个页、自己带没带这个标签／正文引用／有值的栏。
+ * `QuickFilterRow` 把这些事实现给出来，所以同一份判定能喂给记录面与编辑器面。
+ * 中心大纲的正式路径走**既有查询引擎**（`kb.query`），这里保留同一个窄谓词给记录
+ * 与测试——条件语义仍然只有求值器那一份，chip 只是它的投影。
  *
  * ⚠️ **标签 chip 存的是标签块 id**：条件语言的 `{tag}` 按 id 解析（与 `{prop}` 同一条
  *    「键是 id」纪律）⇒ 投影出去的节点可以直接求值；显示名一律现解析。
  *    标签**改名**不再影响任何存下来的条件或 chip。
  */
-import { primaryAliasOf } from '../identity/alias.ts'
+import { displayTextOf } from '../identity/alias.ts'
 import { hasList, type Block } from '../model/model.ts'
 import type { RowVerdict } from '../model/tree.ts'
-import { plainText } from '../model/runs.ts'
+import { refRunsOf } from '../model/runs.ts'
+import { isEngineProp } from '../props/fields.ts'
+import { readField, type FieldTable } from '../props/props.ts'
 import type { QueryNode } from '../query/query.ts'
 
-/** 一颗 chip：条件语言里的一个原子。页＝祖先链上有它；标签＝行块带着这条归属边 */
-export type QuickFilterAtom = { up: { is: string } } | { tag: string }
+/**
+ * 一颗 chip：条件语言里的一个原子。
+ *
+ * 四族都是**同一份条件语言**的子集，不是四套过滤：
+ *   · `up` —— 祖先链上有这个块（页／被引用块）；
+ *   · `tag` —— 行块带着这条归属边；
+ *   · `ref` —— 行块的正文引用了这个目标（日期引用也是它）；
+ *   · `prop` —— 行块的这一栏有值（「所有任务」＝任务状态有值）。
+ */
+export type QuickFilterAtom =
+  | { up: { is: string } }
+  | { tag: string }
+  | { ref: { to: string; kind: readonly ['inline'] } }
+  | { prop: { id: string; empty: false } }
 
 /** 快速筛选的状态：两列 chips（包含／排除），按条件语言的原子存 */
 export interface QuickFilterState {
@@ -48,14 +64,25 @@ export interface QuickFilterState {
 export const EMPTY_QUICK_FILTER: QuickFilterState = { include: [], remove: [] }
 
 /**
- * 判定一行要读的两件**位置事实**。
+ * 判定一行要读的事实。
  *
  * `ViewRecord` 结构满足它（记录面直接用）；编辑器的一行现造（见 `ui/chrome/center-filter`）。
- * 两处都只给「祖先链」与「自己的标签」，没有第三样东西。
+ * `block` 是行块本身（引用与属性问的是它自己的正文／值）；`fields` 只在判 `prop` 时需要，
+ * 同一批记录共享一份字段表。
  */
 export interface QuickFilterRow {
+  block: Block
   path: readonly Block[]
   tags: readonly Block[]
+  fields?: FieldTable
+}
+
+/** 一颗 chip 的目标 id（页／标签／引用目标／属性定义；显示名由调用方现解析） */
+export function quickFilterAtomId(atom: QuickFilterAtom): string {
+  if ('tag' in atom) return atom.tag
+  if ('ref' in atom) return atom.ref.to
+  if ('prop' in atom) return atom.prop.id
+  return atom.up.is
 }
 
 /* ------------------------------------------------------------ 状态操作 */
@@ -64,6 +91,8 @@ export interface QuickFilterRow {
 export function sameQuickFilterAtom(a: QuickFilterAtom, b: QuickFilterAtom): boolean {
   if ('up' in a && 'up' in b) return a.up.is === b.up.is
   if ('tag' in a && 'tag' in b) return a.tag === b.tag
+  if ('ref' in a && 'ref' in b) return a.ref.to === b.ref.to
+  if ('prop' in a && 'prop' in b) return a.prop.id === b.prop.id
   return false
 }
 
@@ -108,10 +137,23 @@ export function quickFilterActive(state: QuickFilterState): boolean {
  * 祖先链读记录里已带着的那条（与求值器的可见树是同一条父链，不含自己）；
  * 标签读行块自己的归属边（`_tags`），**不含**经由下级标签的「算作」——
  * 那是成员栏的口径，不是「这块带着什么标签」的口径。
+ *
+ * 引用与属性读**行块自己**：引用只认正文里的 `[[ ]]`（`kind:'inline'`），属性走
+ * `readField` 的同一条「有没有这一栏」口径（与 `{prop:{empty:false}}` 同答）。
  */
 export function quickFilterAtomMatches(atom: QuickFilterAtom, row: QuickFilterRow): boolean {
   if ('up' in atom) return row.path.some((p) => p.id === atom.up.is)
-  return row.tags.some((t) => t.id === atom.tag)
+  if ('tag' in atom) return row.tags.some((t) => t.id === atom.tag)
+  if ('ref' in atom) return refRunsOf(row.block.content).some((r) => r.to === atom.ref.to)
+  const table = row.fields
+  if (table) return !isEmptyValue(readField(row.block, atom.prop.id, table).value)
+  return !isEmptyValue(row.block.props?.[atom.prop.id])
+}
+
+/** 值与查询的 `empty` 算子同一口径（缺省／空串／空数组＝空） */
+function isEmptyValue(v: unknown): boolean {
+  if (v === undefined || v === null || v === '') return true
+  return Array.isArray(v) && v.length === 0
 }
 
 /** 一行在这一份状态下的三态：与行遍历的三态是同一份（`RowVerdict`） */
@@ -153,6 +195,24 @@ export function applyQuickFilter<R extends QuickFilterRow>(records: readonly R[]
 /* ------------------------------------------------------------ 与条件语言互转 */
 
 /**
+ * 包含列的条件投影（空 ⇒ `null`）。**排除列不在里面**：排除在行遍历里要
+ * 「自己或任一祖先命中 ⇒ 连子树藏掉」，那需要一份单独的集合。
+ */
+export function quickFilterIncludeNode(state: QuickFilterState): QueryNode | null {
+  if (state.include.length === 0) return null
+  return state.include.length === 1 ? state.include[0]! : { all: [...state.include] }
+}
+
+/**
+ * 排除列的条件投影（空 ⇒ `null`）。一条排除＝命中即去掉；多条之间是「任一命中」，
+ * 所以投影成 `any`。**不带 `not`**：调用方拿它求「被排除的块集合」，再按祖先链连坐。
+ */
+export function quickFilterRemoveNode(state: QuickFilterState): QueryNode | null {
+  if (state.remove.length === 0) return null
+  return state.remove.length === 1 ? state.remove[0]! : { any: [...state.remove] }
+}
+
+/**
  * chips 状态的**条件语言投影**（同一份条件的全路径读法；空 ⇒ `null`＝没有条件）。
  *
  * 包含列之间是「且」；排除是「自己或任一祖先命中 ⇒ 去掉」——这正是
@@ -167,13 +227,28 @@ export function quickFilterNode(state: QuickFilterState): QueryNode | null {
   return { all: parts }
 }
 
-/** 一颗 chip 的形状（认不出返回 null）——只认我们投影出去的那两种 */
+/** 一颗 chip 的形状（认不出返回 null）——只认我们投影出去的那几种 */
 function atomOfNode(node: QueryNode): QuickFilterAtom | null {
   if ('up' in node) {
     const inner = node.up
     return 'is' in inner && typeof inner.is === 'string' ? { up: { is: inner.is } } : null
   }
   if ('tag' in node && typeof node.tag === 'string') return { tag: node.tag }
+  if ('ref' in node && typeof node.ref === 'object' && node.ref !== null) {
+    const ref = node.ref as { to?: unknown; kind?: unknown }
+    const kinds = typeof ref.kind === 'string' ? [ref.kind] : ref.kind
+    if (typeof ref.to !== 'string' || ref.to === '') return null
+    if (!Array.isArray(kinds) || kinds.length !== 1 || kinds[0] !== 'inline') return null
+    return { ref: { to: ref.to, kind: ['inline'] } }
+  }
+  if ('prop' in node && typeof node.prop === 'object' && node.prop !== null) {
+    const prop = node.prop as Record<string, unknown>
+    const keys = Object.keys(prop)
+    if (keys.some((k) => k !== 'id' && k !== 'empty')) return null
+    if (typeof prop['id'] !== 'string' || prop['id'] === '') return null
+    if (prop['empty'] !== false) return null
+    return { prop: { id: prop['id'], empty: false } }
+  }
   return null
 }
 
@@ -222,29 +297,61 @@ export function chipsOfFilter(node: QueryNode | null | undefined): QuickFilterSt
 /** 一颗候选 chip：条件原子 ＋ 显示名 ＋ 这一批记录里的命中数 */
 export interface QuickFilterCandidate {
   atom: QuickFilterAtom
-  /** 显示名（页取主名叶子；标签同一条读法） */
+  /** 显示名（页／标签／引用目标／属性定义都由调用方现解析） */
   label: string
   /** 这一批记录里命中这个条件的行数 */
   count: number
 }
 
+/** 候选的四个分组（顺序就是面板里的分组顺序） */
+export interface QuickFilterCandidates {
+  pages: QuickFilterCandidate[]
+  tags: QuickFilterCandidate[]
+  refs: QuickFilterCandidate[]
+  fields: QuickFilterCandidate[]
+}
+
 /**
- * 候选 chips：这批记录里**出现过的**页与标签，各带计数。
+ * 候选从哪来：页／标签从**位置事实**现收；引用与属性要调用方给解析面。
  *
- * 页＝祖先链上有 `page` 露面的块（行住在哪一页）；标签＝行块自己的归属边。
- * 两族都按计数降序、同数按先出现序——最可能点的排前面。
+ * - `labelOfId`：id → 显示名（引用目标；属性定义也能用）。返回空串 ⇒ 这一族不产候选。
+ * - `isTagTarget`：目标是不是标签类。`#名` 指向标签时是分类提及、不是正文引用，跳过。
+ * - `fields`：判“有值”要同一份字段表；不给 ⇒ 不产属性候选。
+ */
+export interface QuickFilterCandidateOptions {
+  labelOfId?: (id: string) => string
+  isTagTarget?: (id: string) => boolean
+  fields?: { table: FieldTable; labelOf?: (id: string) => string }
+}
+
+/**
+ * 候选 chips：这批记录里**出现过的**页、标签、引用目标与属性，各带计数。
+ *
+ * 页＝祖先链上有 `page` 露面的块（行住在哪一页）；标签＝行块自己的归属边；
+ * 引用＝行块正文里的 `[[ ]]`（日期引用也在这一族）；属性＝行块上**有值**的栏。
  *
  * ⚠️ **计数是「这一批记录里有多少行带它」，不是「叠上其它 chip 之后还剩几行」**：
  *    后者随手势变，前者是这份材料的稳定事实，也是「摘掉一颗一切回来」的参照。
  *    有的实现把计数算成「叠上其它 chip 之后还剩几行」——那份数字会随手势跳；
  *    我们取稳定值：同一颗 chip 上的数字不该在它自己没动的时候变。
  */
-export function quickFilterCandidates(records: readonly QuickFilterRow[]): {
-  pages: QuickFilterCandidate[]
-  tags: QuickFilterCandidate[]
-} {
+export function quickFilterCandidates(
+  records: readonly QuickFilterRow[],
+  opts: QuickFilterCandidateOptions = {},
+): QuickFilterCandidates {
   const pages = new Map<string, { block: Block; count: number }>()
   const tags = new Map<string, { block: Block; count: number }>()
+  /** 引用与属性只有「名字＋计数」，目标块未必在这批记录里 */
+  const refs = new Map<string, { label: string; count: number }>()
+  const fields = new Map<string, { label: string; count: number }>()
+
+  const refLabel = opts.labelOfId
+  const fieldLabel = opts.fields?.labelOf ?? opts.labelOfId
+  const fieldIds = opts.fields
+    ? [...opts.fields.table.kinds.keys()].filter((id) => !isEngineProp(id))
+    : []
+  const fieldTable = opts.fields?.table
+
   for (const r of records) {
     for (const p of r.path) {
       if (!hasList(p, 'page')) continue
@@ -257,20 +364,63 @@ export function quickFilterCandidates(records: readonly QuickFilterRow[]): {
       if (acc) acc.count += 1
       else tags.set(t.id, { block: t, count: 1 })
     }
+    if (refLabel) {
+      const seen = new Set<string>()
+      for (const run of refRunsOf(r.block.content)) {
+        const to = run.to
+        if (!to || seen.has(to)) continue
+        seen.add(to)
+        // `#名` 指向标签类是分类提及（tagMention），不是 `kind:'inline'` 的正文引用
+        if (run.flavor === '#' && opts.isTagTarget?.(to)) continue
+        // 这一行自己带着的标签 / 祖先链上的页已有各自的分组，不重复进引用组
+        if (r.tags.some((t) => t.id === to)) continue
+        if (r.path.some((p) => p.id === to)) continue
+        const label = refLabel(to)
+        if (label === '') continue
+        const acc = refs.get(to)
+        if (acc) acc.count += 1
+        else refs.set(to, { label, count: 1 })
+      }
+    }
+    if (fieldTable && fieldLabel) {
+      for (const id of fieldIds) {
+        const { value } = readField(r.block, id, fieldTable)
+        if (isEmptyValue(value)) continue
+        const acc = fields.get(id)
+        if (acc) acc.count += 1
+        else {
+          const label = fieldLabel(id)
+          if (label === '') continue
+          fields.set(id, { label, count: 1 })
+        }
+      }
+    }
   }
-  const out = (
+
+  const blockOut = (
     m: Map<string, { block: Block; count: number }>,
-    atomOf: (block: Block) => QuickFilterCandidate['atom'],
+    atomOf: (block: Block) => QuickFilterAtom,
   ): QuickFilterCandidate[] =>
     [...m.values()]
       .map((acc) => ({
         atom: atomOf(acc.block),
-        label: primaryAliasOf(acc.block) || plainText(acc.block.content).trim(),
+        label: displayTextOf(acc.block) || acc.block.id.slice(-4),
         count: acc.count,
       }))
       .sort((a, b) => b.count - a.count)
+
+  const plainOut = (
+    m: Map<string, { label: string; count: number }>,
+    atomOf: (id: string) => QuickFilterAtom,
+  ): QuickFilterCandidate[] =>
+    [...m.entries()]
+      .map(([id, acc]) => ({ atom: atomOf(id), label: acc.label, count: acc.count }))
+      .sort((a, b) => b.count - a.count)
+
   return {
-    pages: out(pages, (b) => ({ up: { is: b.id } })),
-    tags: out(tags, (b) => ({ tag: b.id })),
+    pages: blockOut(pages, (b) => ({ up: { is: b.id } })),
+    tags: blockOut(tags, (b) => ({ tag: b.id })),
+    refs: plainOut(refs, (to) => ({ ref: { to, kind: ['inline'] } })),
+    fields: plainOut(fields, (id) => ({ prop: { id, empty: false } })),
   }
 }

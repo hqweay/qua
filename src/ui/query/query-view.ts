@@ -74,6 +74,7 @@ import {
   LANG_PROP,
   slicedSpec,
   maskIdsOf,
+  quickFilterAtomId,
   structureGroupsOf,
   type StructureGroup,
   type Block,
@@ -1911,11 +1912,9 @@ export class ViewHost {
    * 当名字显示，不把它丢掉，也不露裸 id。目标没了才说「无标题」。
    */
   private atomLabel(atom: QuickFilterAtom): string {
-    const id = 'tag' in atom ? atom.tag : atom.up.is
+    const id = quickFilterAtomId(atom)
     const b = this.deps.kb.get(id)
-    if (b) return blockLabel(b, (x) => this.deps.kb.get(x))
-    if ('tag' in atom) return atom.tag
-    return t('ui.page.untitled')
+    return b ? blockLabel(b, (x) => this.deps.kb.get(x)) : t('ui.page.untitled')
   }
 
   /** 条件树能不能落在这里（投影／派生栏没有可编辑的落点） */

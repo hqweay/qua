@@ -450,6 +450,8 @@ export interface EditorBridge {
   armFlush: () => void
   /** 指针按下/抬起（按下期间不重排：重排会把 `click` 从按钮上弄丢，见绑定处） */
   setPointerDown: (down: boolean) => void
+  /** 焦点进出本实例的主编辑区（行筛选按「编辑中不藏行」重画） */
+  onFocusChanged: () => void
 }
 
 /**
@@ -674,6 +676,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   on(c, 'focus', () => {
     br.syncSel()
     br.onChange()
+    br.onFocusChanged()
   })
   /**
    * **失焦 ＝ 编辑边界**：离开一行时把它的正文当作一次改名提交。
@@ -704,6 +707,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     () => {
       // ⚠️ 排到 `armFlush`（200ms）而不是 `setTimeout(…, 0)`：焦点变化常常发生在**按下**那一瞬，
       //    0 毫秒就补一次重排会把正在被按的按钮换掉 ⇒ `click` 不派发（实测）。
+      br.onFocusChanged()
       br.armFlush()
     },
     // ⚠️ **不加岛界**：这条的语义就是「岛里发生的事，焦点离开时收尾」——

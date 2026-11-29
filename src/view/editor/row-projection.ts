@@ -23,7 +23,6 @@ import {
   filterVisibleRows,
   flatten,
   hasChildrenViewBody,
-  pathTo,
   visibleRows,
   type Block,
   type Doc,
@@ -47,8 +46,14 @@ export interface RowProjectionDeps {
   revisions: () => RowRevisions
   /** 此刻的行筛选判据；`null` ＝ 不筛 */
   filter: () => RowFilter | null
-  /** 光标块（筛选时它和祖先链永远算命中） */
-  caret: () => string | null
+  /**
+   * 本实例的**主编辑区**此刻是否拿着焦点（`BlockEditor.ownFocus()`）。
+   *
+   * 筛的是「这一屏看什么」，不是「编辑时能改什么」：焦点在正文里时活动对象
+   * 先按未筛的全集画（刚敲出来的块、Enter 拆出的兄弟都不会被自己的镜头藏掉）；
+   * 焦点离开后镜头才落回来。它同时也是「离开编辑器隐藏」的触发位。
+   */
+  focused: () => boolean
   /** 这一屏真会画身体吗（查询块/露面行的身体让子块行让位） */
   withBody: () => boolean
   /** 调用计数（可选；诊断面读，测试不传） */
@@ -95,7 +100,6 @@ export class RowProjection {
   private filteredCache: {
     all: VisibleRow[]
     filter: RowFilter
-    caret: string | null
     rev: number
     rows: VisibleRow[]
   } | null = null
@@ -124,34 +128,31 @@ export class RowProjection {
   rows(): VisibleRow[] {
     if (this.deps.probe) this.deps.probe.rowsCalls++
     const all = this.rawRows()
+    /**
+     * **编辑中不藏行**：焦点在正文里时，这一屏先按未筛的全集画。
+     *
+     * 否则刚敲出来的空块、Enter 拆出的兄弟、菜单新建的块都不带被筛的页/标签，
+     * 会在下一帧凭空消失——而光标还在里面。判据是「本实例的主编辑区拿着焦点」，
+     * 不是「某一行的光标在哪」：后者只保一块，Enter 之后上一半仍会消失。
+     * 焦点离开（点面板、点别处）时镜头才落回来；重画由编辑器在焦点变化后补。
+     */
+    if (this.deps.focused()) return all
     const filter = this.deps.filter()
     if (!filter) return all
     /**
-     * **正在编辑的那一块永远算命中**（连同它的祖先链）。
-     * 否则刚敲出来的空块（不带任何被筛的页/标签）会在下一帧凭空消失，
-     * 而光标还在里面——编辑面不能被它自己的镜头藏掉。
-     */
-    const caret = this.deps.caret()
-    /**
-     * 筛选结果也**按代复用**：判据、光标链不变、模型没动过时，同一份 `all` 的
-     * 筛选结果不会变。滚动/换窗会反复问 `rows()`，没有这一格就退化成每次
-     * O(可见行)（高度索引也就永远建在同一份新数组上）。
+     * 筛选结果也**按代复用**：判据与模型都没动过时，同一份 `all` 的筛选结果不会变。
+     * 滚动/换窗会反复问 `rows()`，没有这一格就退化成每次 O(可见行)
+     * （高度索引也就永远建在同一份新数组上）。
      * ⚠️ 内容改动会推 `revision`：筛选可以读正文/标签，所以它必须参与失效。
      */
     const rev = this.deps.revisions().revision
     const cached = this.filteredCache
-    if (cached && cached.all === all && cached.filter === filter && cached.caret === caret && cached.rev === rev) {
+    if (cached && cached.all === all && cached.filter === filter && cached.rev === rev) {
       this.ensureRowPos(cached.rows)
       return cached.rows
     }
-    const force = new Set<string>()
-    if (caret !== null) {
-      const chain = pathTo(this.deps.doc(), caret)
-      if (chain) for (const b of chain) force.add(b.id)
-      else force.add(caret)
-    }
-    const rows = filterVisibleRows(all, (r, path) => filter(r.block, path), force)
-    this.filteredCache = { all, filter, caret, rev, rows }
+    const rows = filterVisibleRows(all, (r, path) => filter(r.block, path))
+    this.filteredCache = { all, filter, rev, rows }
     this.ensureRowPos(rows)
     return rows
   }

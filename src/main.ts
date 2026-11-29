@@ -2395,6 +2395,7 @@ outlineFilter = setupOutlineFilter({
   activeId: () => ws.activeId,
   editor: () => mainEd,
   surfaceShown: () => surface.showing() !== null,
+  revision: () => blocks.revision,
 })
 outlineFilter.install()
 /**

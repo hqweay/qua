@@ -36,6 +36,7 @@ import {
   propKindOf,
   propLabel,
   queryFieldsOf,
+  quickFilterAtomId,
   readEmbed,
   readViewSet,
   resolveRows,
@@ -478,8 +479,7 @@ function showViewOptions(owner: ViewOwnerRef): void {
       records,
       filterCandidates: candidateRecords,
       atomLabel: (atom) => {
-        if ('tag' in atom) return atom.tag
-        const b = kb.get(atom.up.is)
+        const b = kb.get(quickFilterAtomId(atom))
         return b ? blockLabel(b, kbGet) : t('ui.page.untitled')
       },
       cardinalityOf: (id) => fields().find((f) => f.id === id)?.cardinality ?? 'one',

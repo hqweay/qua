@@ -15,11 +15,24 @@
  */
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
-import { quickFilterActive, quickFilterCandidates, type QuickFilterAtom, type QuickFilterState, type QuickFilterRow } from '../../core/index.ts'
+import {
+  quickFilterActive,
+  quickFilterCandidates,
+  type QuickFilterAtom,
+  type QuickFilterCandidate,
+  type QuickFilterCandidates,
+  type QuickFilterState,
+  type QuickFilterRow,
+} from '../../core/index.ts'
 
 export interface QuickFilterDeps {
   /** 候选与计数的数据源：这一屏**未筛**的那批记录 */
   records: () => readonly QuickFilterRow[]
+  /**
+   * 已解析的候选（页／标签／引用／属性）。给了就用它——中心大纲要按 id 现解析目标名，
+   * 组件不该认识库；不给 ⇒ 退回只从记录里收页与标签。
+   */
+  candidates?: () => QuickFilterCandidates
   /** 现在的两列 chips（组件不持有状态） */
   state: () => QuickFilterState
   /** 已选 chip 的显示名（名字是显示层的事，不进状态） */
@@ -77,13 +90,15 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
   term.dataset.filterSearch = '1'
   if (deps.search === true) host.appendChild(term)
 
-  const candidates = quickFilterCandidates(deps.records())
+  const candidates = deps.candidates?.() ?? quickFilterCandidates(deps.records())
   const drawCandidates = (q: string): void => {
     const hit = (label: string): boolean => q === '' || label.toLowerCase().includes(q.toLowerCase())
     const pages = candidates.pages.filter((c) => hit(c.label))
     const tags = candidates.tags.filter((c) => hit(c.label))
+    const refs = candidates.refs.filter((c) => hit(c.label))
+    const fields = candidates.fields.filter((c) => hit(c.label))
     lists.replaceChildren()
-    if (pages.length === 0 && tags.length === 0) {
+    if (pages.length === 0 && tags.length === 0 && refs.length === 0 && fields.length === 0) {
       const p = document.createElement('p')
       p.className = 'quick-filter-empty'
       p.dataset.tip = t(deps.emptyText ?? 'ui.filter.empty')
@@ -92,19 +107,21 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
       lists.appendChild(p)
       return
     }
-    group('quick-filter-pages', 'ui.filter.pages', pages)
-    group('quick-filter-tags', 'ui.filter.tags', tags)
+    group('quick-filter-pages', 'ui.filter.pages', 'lucide:file', pages)
+    group('quick-filter-tags', 'ui.filter.tags', 'lucide:tag', tags)
+    group('quick-filter-refs', 'ui.filter.refs', 'lucide:link', refs)
+    group('quick-filter-fields', 'ui.filter.fields', 'lucide:sliders-horizontal', fields)
   }
   const lists = document.createElement('div')
   lists.className = 'quick-filter-candidates'
   host.appendChild(lists)
-  const group = (cls: string, title: MsgId, items: typeof candidates.pages): void => {
+  const group = (cls: string, title: MsgId, icon: string, items: readonly QuickFilterCandidate[]): void => {
     if (items.length === 0) return
     const g = document.createElement('div')
     g.className = `quick-filter-group ${cls}`
     const h = document.createElement('span')
     h.className = 'quick-filter-group-title'
-    renderIcon(h, cls.includes('pages') ? 'lucide:file' : 'lucide:tag', 'tag', 'sm')
+    renderIcon(h, icon, 'tag', 'sm')
     h.append(document.createTextNode(t(title)))
     g.appendChild(h)
     for (const c of items) {

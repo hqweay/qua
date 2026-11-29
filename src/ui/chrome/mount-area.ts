@@ -53,6 +53,7 @@ import {
   unfoldForContext,
   EMPTY_QUICK_FILTER,
   quickFilterAdd,
+  quickFilterAtomId,
   quickFilterDrop,
   quickFilterNode,
   type Block,
@@ -2181,11 +2182,9 @@ export class MountArea {
    * 旧库若留着按名字写的 tag atom，`kb.get` 查不到就原样当名字；目标没了才说「无标题」。
    */
   private atomLabel(atom: QuickFilterAtom): string {
-    const id = 'tag' in atom ? atom.tag : atom.up.is
+    const id = quickFilterAtomId(atom)
     const block = this.deps.kb.get(id)
-    if (block) return blockLabel(block, (x) => this.deps.kb.get(x))
-    if ('tag' in atom) return atom.tag
-    return t('ui.page.untitled')
+    return block ? blockLabel(block, (x) => this.deps.kb.get(x)) : t('ui.page.untitled')
   }
 
   private showView(host: Block, entry: MountEntry): void {

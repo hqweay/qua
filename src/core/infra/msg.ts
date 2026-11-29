@@ -2026,12 +2026,14 @@ export const MSG = {
 
   /* ------------------------------------------------------ 快速筛选（派生面的 chips） */
   'ui.filter.button': '筛选',
-  'ui.filter.buttonHint': '按这一屏结果里出现过的页/标签收窄（点击包含、Shift+点击排除）',
+  'ui.filter.buttonHint': '按这一屏结果里出现过的页、标签、引用或属性收窄（点击包含、Shift+点击排除）',
   'ui.filter.buttonActive': '已筛 {count} 条：点击改筛选',
   'ui.filter.include': '包含',
   'ui.filter.remove': '排除',
   'ui.filter.pages': '页',
   'ui.filter.tags': '标签',
+  'ui.filter.refs': '引用',
+  'ui.filter.fields': '属性',
   'ui.filter.chipHint': '点击加入包含；Shift+点击加入排除',
   'ui.filter.activeHint': '点击摘除；Shift+点击改为排除',
   'ui.filter.chipHintRemove': '点击摘除',
@@ -2039,9 +2041,9 @@ export const MSG = {
   'ui.filter.moveToRemove': '移到排除',
   'ui.filter.moveToInclude': '移到包含',
   'ui.filter.removeChip': '移除这一项',
-  'ui.filter.empty': '这一屏的结果里没有可筛的页或标签',
-  'ui.filter.emptyCenter': '这一屏里没有可筛的页或标签',
-  'ui.filter.searchHint': '找页或标签…',
+  'ui.filter.empty': '这一屏的结果里没有可筛的页、标签、引用或属性',
+  'ui.filter.emptyCenter': '这一屏里没有可筛的页、标签、引用或属性',
+  'ui.filter.searchHint': '找页、标签、引用或属性…',
   'ui.filter.clear': '清除筛选',
 } as const
 

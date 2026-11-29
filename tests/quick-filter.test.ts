@@ -16,19 +16,24 @@ import {
   applyQuickFilter,
   chipsOfFilter,
   EMPTY_QUICK_FILTER,
+  fieldTableOf,
   filterVisibleRows,
   isQueryNode,
   isQuerySpec,
+  mkPropDef,
   quickFilterActive,
   quickFilterAdd,
   quickFilterAtomMatches,
   quickFilterCandidates,
   quickFilterDrop,
+  quickFilterIncludeNode,
   quickFilterNode,
+  quickFilterRemoveNode,
   quickFilterVerdict,
   sameQuickFilterAtom,
   type Block,
   type QuickFilterAtom,
+  type QuickFilterRow,
   type QuickFilterState,
   type ViewRecord,
   type VisibleRow,
@@ -62,6 +67,10 @@ const TAG_Y = b('tag-y', '想法', { props: { _aliases: ['想法'], _lists: ['ta
 const pageAtom = (id: string): QuickFilterAtom => ({ up: { is: id } })
 /** 标签 chip 存**标签块 id**（与条件语言 `{tag}` 同一条「键是 id」纪律；改名不再失配） */
 const tagAtom = (id: string): QuickFilterAtom => ({ tag: id })
+/** 引用 chip 收窄到正文引用（`[[ ]]`）：日期引用与普通块引用同一条投影 */
+const refAtom = (to: string): QuickFilterAtom => ({ ref: { to, kind: ['inline'] } })
+/** 属性 chip＝「这一栏有值」（与 `{prop:{empty:false}}` 同一份判据） */
+const propAtom = (id: string): QuickFilterAtom => ({ prop: { id, empty: false } })
 
 /* ------------------------------------------------------------ 判定 */
 
@@ -193,6 +202,62 @@ test('候选：页候选只收带页露面的祖先；标签候选收行块的�
   assert(sameQuickFilterAtom(c.tags[0]!.atom, tagAtom('tag-x')), '标签候选的原子是标签块 id')
 })
 
+test('引用候选：正文里的日期引用进 chips，投影/逆投影往返', () => {
+  const day = b('day-1', '', { props: { _date: '2026-11-29' } })
+  const refRow: QuickFilterRow = {
+    block: b('r1', '', {
+      content: [...textRuns('见 '), { id: 'run-1', t: 'ref', to: day.id }],
+    }),
+    path: [],
+    tags: [],
+  }
+  const c = quickFilterCandidates([refRow], { labelOfId: (id) => (id === day.id ? '2026-11-29' : '') })
+  assert.deepEqual(c.refs.map((x) => [x.label, x.count]), [['2026-11-29', 1]], '日期引用要成为候选')
+  const atom = c.refs[0]!.atom
+  assert(sameQuickFilterAtom(atom, refAtom(day.id)), '引用候选的原子是 {ref:{to,kind:[inline]}}')
+  assert(quickFilterAtomMatches(atom, refRow), '带这条正文引用的行命中')
+  const state: QuickFilterState = { include: [atom], remove: [] }
+  const node = quickFilterNode(state)
+  assert(isQueryNode(node), '引用 chip 投影必须是条件语言认得的节点')
+  assert(isQuerySpec({ where: node }), '放进 spec 验形也要过')
+  assert.deepEqual(chipsOfFilter(node), state, '按 id 的短写法往返逐字节相等')
+})
+
+test('属性候选：有值的栏成为 chip（任务块＝任务状态有值）', () => {
+  const def = mkPropDef('任务状态', 'select', { _default: 'todo' }, 'prop-task')
+  const table = fieldTableOf([def])
+  const task: QuickFilterRow = { block: b('t1', '任务一', { props: { 'prop-task': 'todo' } }), path: [], tags: [] }
+  const plain: QuickFilterRow = { block: b('p1', '普通'), path: [], tags: [] }
+  const c = quickFilterCandidates([task, plain], {
+    fields: { table, labelOf: (id) => (id === 'prop-task' ? '任务状态' : '') },
+  })
+  assert.deepEqual(c.fields.map((x) => [x.label, x.count]), [['任务状态', 1]], '只收有值的栏')
+  const atom = c.fields[0]!.atom
+  assert.deepEqual(atom, propAtom('prop-task'), '属性候选的原子是 {prop:{id,empty:false}}')
+  assert(quickFilterAtomMatches(atom, { ...task, fields: table }), '任务块命中')
+  assert(!quickFilterAtomMatches(atom, { ...plain, fields: table }), '没有这一栏的块不命中')
+  const state: QuickFilterState = { include: [atom], remove: [] }
+  const node = quickFilterNode(state)
+  assert(isQueryNode(node), '属性 chip 投影必须是条件语言认得的节点')
+  assert(isQuerySpec({ where: node }), '放进 spec 验形也要过')
+  assert.deepEqual(chipsOfFilter(node), state, '属性 chip 也要往返逐字节相等')
+})
+
+test('包含/排除各自投影：排除求集合时不带 not（连子树由行遍历加）', () => {
+  const state: QuickFilterState = {
+    include: [pageAtom('a-page'), tagAtom('tag-x')],
+    remove: [tagAtom('tag-y'), pageAtom('b-page')],
+  }
+  assert.deepEqual(quickFilterIncludeNode(state), {
+    all: [pageAtom('a-page'), tagAtom('tag-x')],
+  })
+  assert.deepEqual(quickFilterRemoveNode(state), {
+    any: [tagAtom('tag-y'), pageAtom('b-page')],
+  })
+  assert(quickFilterIncludeNode(EMPTY_QUICK_FILTER) === null)
+  assert(quickFilterRemoveNode(EMPTY_QUICK_FILTER) === null)
+})
+
 /* ------------------------------------------------------------ 行筛选（大纲） */
 
 const vrow = (id: string, depth: number, hasChildren = false): VisibleRow => ({
@@ -219,11 +284,9 @@ test('行筛选：排除连同子树一起去掉（`drop` 之后的更深行一�
   assert.deepEqual(out.map((r) => r.block.id), ['a', 'a2', 'b'], 'a1 与它的孩子一起消失，兄弟还在')
 })
 
-test('行筛选：子块全被筛掉的行不画折叠三角；force 让正在编辑的那一块永远可见', () => {
+test('行筛选：子块全被筛掉的行不画折叠三角', () => {
   const rows = [vrow('a', 0, true), vrow('a1', 1)]
   const hiddenChild = filterVisibleRows(rows, (r) => (r.block.id === 'a' ? 'keep' : 'neutral'))
   assert.deepEqual(hiddenChild.map((r) => r.block.id), ['a'])
   assert.equal(hiddenChild[0]!.hasChildren, false, '没有可见孩子 ⇒ 三角藏掉（点了没东西可折）')
-  const forced = filterVisibleRows(rows, () => 'neutral', new Set(['a1']))
-  assert.deepEqual(forced.map((r) => r.block.id), ['a', 'a1'], 'force 的行连同祖先链留下')
 })

@@ -739,7 +739,7 @@ export class BlockEditor {
     doc: () => this.doc,
     revisions: () => this.store,
     filter: () => this.rowFilter?.() ?? null,
-    caret: () => this.caretBlock(),
+    focused: () => this.ownFocus(),
     withBody: () =>
       this.events.viewBody !== undefined || this.events.automationBody !== undefined || this.events.defBody !== undefined,
     probe: this.perfProbe,
@@ -1003,6 +1003,8 @@ export class BlockEditor {
   /** 从文档里摘掉这个视图：退订 store、卸掉事件（否则游离容器还会继续被重画） */
   dispose(): void {
     liveEditors.delete(this)
+    if (this.rowFilterRepaintTimer !== null) window.clearTimeout(this.rowFilterRepaintTimer)
+    this.rowFilterRepaintTimer = null
     this.rowEls = null
     this.embeds.disposeAll()
     this.offStore()
@@ -1363,6 +1365,7 @@ export class BlockEditor {
      *    走补做（200ms）：远在 `click` 之后，而在用户眼里仍是「立刻」。
      */
     this.reloader.setPointerDown(down)
+    if (!down && this.rowFilterRepaintDue && this.rowFilterRepaintTimer === null) this.scheduleRowFilterRepaint()
   }
 
   /**
@@ -1487,6 +1490,43 @@ export class BlockEditor {
   ): void {
     this.rowFilter = provider
     if (repaint) this.renderAll()
+  }
+
+  /**
+   * 焦点变化后补一次行重画。
+   *
+   * 行筛选的判据是「主编辑区有没有焦点」：聚焦时按全集画（编辑中不藏行），
+   * 失焦后镜头落回来。焦点事件本身不改变模型，所以这里必须显式排一次重画；
+   * 而焦点变化常发生在**按下**那一瞬，立刻重排会把正被点的按钮搬走 ⇒ 走 200ms
+   * 补做（与 `reloader` 同一条时机纪律），指针按着时等抬起再排。
+   */
+  private scheduleRowFilterRepaint(): void {
+    if (this.rowFilter === null || this.rowFilter() === null) {
+      this.rowFilterRepaintDue = false
+      return
+    }
+    this.rowFilterRepaintDue = true
+    if (this.rowFilterRepaintTimer !== null) return
+    if (this.reloader.pointerDownNow()) return
+    this.rowFilterRepaintTimer = window.setTimeout(() => {
+      this.rowFilterRepaintTimer = null
+      if (this.reloader.pointerDownNow()) return
+      if (!this.rowFilterRepaintDue) return
+      /**
+       * 组合期不能换 DOM（预编辑串挂在文本节点上）⇒ 留成欠账，下一拍再试。
+       * 这里不用 `renderAll` 自己的守卫：它守卫后直接返回，欠账会被静默丢掉，
+       * 焦点回来后的「编辑中不藏行」就永远不生效。
+       */
+      if (this.deferWhileComposing()) {
+        this.scheduleRowFilterRepaint()
+        return
+      }
+      const focused = this.ownFocus()
+      this.rowFilterRepaintDue = false
+      this.renderAll()
+      // 全集 ↔ 筛选结果会换行集合；重建 DOM 后把光标按模型选区放回去
+      if (focused && this.sel) this.restoreSel()
+    }, 200)
   }
 
   /* —— 渲染管线在 `render-ops.ts`：下面是宿主转发，装配层与协作对象的调用点不变 —— */
@@ -1994,6 +2034,9 @@ export class BlockEditor {
 
   /** 这一屏的行筛选（provider；`null` ＝ 这个编辑器没有筛选接缝——里层编辑器就是这样） */
   private rowFilter: (() => ((block: Block, path: readonly Block[]) => RowVerdict) | null) | null = null
+  /** 焦点变化欠下的行重画（见 `scheduleRowFilterRepaint`） */
+  private rowFilterRepaintDue = false
+  private rowFilterRepaintTimer: number | null = null
 
   /**
    * **外部变化之后要不要／什么时候重排**的那份状态机（欠账、合并、补做、指针）。
@@ -3939,6 +3982,7 @@ export class BlockEditor {
       flushPendingReload: () => this.reloader.flush(),
       armFlush: () => this.reloader.arm(),
       setPointerDown: (down) => this.setPointerDown(down),
+      onFocusChanged: () => this.scheduleRowFilterRepaint(),
     })
   }
 

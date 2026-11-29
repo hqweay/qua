@@ -1,29 +1,39 @@
 /**
  * **中心槽的「这一屏」筛选**（顶栏那颗漏斗）：把快速筛选套到**当前打开的大纲**上。
  *
- * 它与查询块／派生栏的 chips 是**同一份判定、同一个面板**，只有两处不同：
+ * 它与查询块／派生栏的 chips 是**同一份判定、同一个面板**，只有三处不同：
  *   · **状态住会话内存**（按「当前对象」一格）——它是「我此刻在看什么」，不是内容，
  *     换页就换一格；不落盘、不入库、不进撤销栈（与派生栏 v1 同一条口径）。
  *   · **判定喂给编辑器的行遍历**（`BlockEditor.setRowFilter`），不是记录列表：
  *     大纲的行是嵌套的，所以「排除」**连同子树**去掉（被排除的块带着它的内容一起消失），
  *     「包含」命中的块留下、它的祖先链留作上下文（`filterVisibleRows`）。
+ *   · **编辑中不筛**：主编辑区拿着焦点时先按全集画（刚建出来的块不能被自己的镜头藏掉），
+ *     焦点离开后镜头才落回来（重画由编辑器在焦点变化后补）。
  *
  * 为什么按「当前对象」分格而不是全局一格：漏斗是**每一屏**一份；
  * 在中心槽里「一屏」就是当前对象。给全局一格会让「从页 A 筛完切到页 B」时
  * 页 B 莫名其妙也只剩几行，而用户从没在 B 上按过那颗按钮。
  */
 import {
-  displayNameOf,
+  displayTextOf,
+  fieldTableOf,
   hasChildrenViewBody,
+  hasList,
   hasQueryBody,
   isQueryBlock,
   quickFilterActive,
   quickFilterAdd,
+  quickFilterAtomId,
+  quickFilterCandidates,
   quickFilterDrop,
-  quickFilterVerdict,
+  quickFilterIncludeNode,
+  quickFilterRemoveNode,
   tagIdsOf,
+  todayISO,
   type Block,
+  type FieldTable,
   type QuickFilterAtom,
+  type QuickFilterCandidates,
   type QuickFilterRow,
   type QuickFilterState,
   type RowVerdict,
@@ -48,6 +58,8 @@ export interface OutlineFilterDeps {
   editor: () => BlockEditor
   /** 中心此刻在放一张面（搜索／设置／派生面）？那几张面不归这个漏斗 */
   surfaceShown: () => boolean
+  /** 库的内容修订号：筛选判定走查询引擎，结果要跟着内容变 */
+  revision: () => number
 }
 
 export interface OutlineFilter {
@@ -73,14 +85,74 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
   const stateOf = (key: string): QuickFilterState => filters.get(key) ?? EMPTY
   const activeState = (): QuickFilterState => stateOf(deps.activeId())
 
-  /** 一行的判定：页＝祖先链、标签＝自己的归属边（与派生面/查询块同一份事实） */
-  const rowOf = (block: Block, path: readonly Block[]): QuickFilterRow => ({ path, tags: tagsOf(deps.kb, block) })
+  /**
+   * 字段表按修订号缓存：判属性 chip 与收属性候选都要它，而 `fieldTableOf` 要扫两趟森林。
+   * 同一批重画里逐行现建会把面板退化成 O(行 × 库)。
+   */
+  let fieldCache: { rev: number; table: FieldTable } | null = null
+  const fieldTableNow = (): FieldTable => {
+    const rev = deps.revision()
+    if (!fieldCache || fieldCache.rev !== rev) fieldCache = { rev, table: fieldTableOf(deps.kb.roots()) }
+    return fieldCache.table
+  }
 
-  /** 编辑器来问「此刻有没有筛选」——没有就返回 null（行集原样，不是「筛了一遍恰好全过」） */
+  /** 一行的判定事实：页＝祖先链、标签＝自己的归属边、引用/属性读行块自己 */
+  const rowOf = (block: Block, path: readonly Block[]): QuickFilterRow => ({
+    block,
+    path,
+    tags: tagsOf(deps.kb, block),
+    fields: fieldTableNow(),
+  })
+
+  /**
+   * **判定走既有查询引擎**（`kb.query`），不在这里复写一遍条件语义。
+   *
+   * 包含列＝一份 `where`（`all`）；排除列＝另一份 `any`（命中即去掉，连子树）。
+   * 两份都按修订号缓存：`rows()` 每帧都会问一次，重算一次全库查询是浪费。
+   */
+  type FilterMatch = { include: ReadonlySet<string> | null; remove: ReadonlySet<string> }
+  let matchCache: { state: QuickFilterState; rev: number; match: FilterMatch } | null = null
+  const matchOf = (state: QuickFilterState): FilterMatch => {
+    const rev = deps.revision()
+    if (matchCache && matchCache.state === state && matchCache.rev === rev) return matchCache.match
+    const opts = { selfId: deps.activeId(), today: todayISO() }
+    const includeNode = quickFilterIncludeNode(state)
+    const removeNode = quickFilterRemoveNode(state)
+    const include = includeNode
+      ? new Set(deps.kb.query({ where: includeNode }, opts).map((h) => h.blockId))
+      : null
+    const remove = new Set(
+      removeNode ? deps.kb.query({ where: removeNode }, opts).map((h) => h.blockId) : [],
+    )
+    const match = { include, remove }
+    matchCache = { state, rev, match }
+    return match
+  }
+
+  /**
+   * 编辑器来问「此刻有没有筛选」——没有就返回 null（行集原样，不是「筛了一遍恰好全过」）。
+   *
+   * 返回的闭包按（状态，修订号）复用：行投影按函数同一性判缓存，每次新建闭包会让
+   * 整条筛选缓存永远命不中。
+   */
+  let predCache: {
+    state: QuickFilterState
+    rev: number
+    fn: (block: Block, path: readonly Block[]) => RowVerdict
+  } | null = null
   const predicate = (): ((block: Block, path: readonly Block[]) => RowVerdict) | null => {
     const state = activeState()
     if (!quickFilterActive(state)) return null
-    return (block, path) => quickFilterVerdict(state, rowOf(block, path))
+    const rev = deps.revision()
+    if (predCache && predCache.state === state && predCache.rev === rev) return predCache.fn
+    const match = matchOf(state)
+    const fn = (block: Block, path: readonly Block[]): RowVerdict => {
+      if (match.remove.has(block.id) || path.some((p) => match.remove.has(p.id))) return 'drop'
+      if (!match.include) return 'keep'
+      return match.include.has(block.id) ? 'keep' : 'neutral'
+    }
+    predCache = { state, rev, fn }
+    return fn
   }
 
   /**
@@ -97,7 +169,7 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
   }
 
   /** 候选：这一屏**未筛**的行（`rowsAll`），路径按 depth 现拼 */
-  const candidates = (): QuickFilterRow[] => {
+  const candidateRows = (): QuickFilterRow[] => {
     const rows: VisibleRow[] = deps.editor().rowsAll()
     const out: QuickFilterRow[] = []
     const stack: Block[] = []
@@ -109,10 +181,26 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
     return out
   }
 
+  /** id → 显示名：页/标签/引用目标/属性定义同一条读法；解析不到返回空串（不出候选） */
+  const labelOfId = (id: string): string => {
+    const b = deps.kb.get(id)
+    return b ? displayTextOf(b) || b.id.slice(-4) : ''
+  }
+
+  const candidates = (): QuickFilterCandidates =>
+    quickFilterCandidates(candidateRows(), {
+      labelOfId,
+      isTagTarget: (id) => {
+        const b = deps.kb.get(id)
+        return b !== undefined && hasList(b, 'tag')
+      },
+      fields: { table: fieldTableNow(), labelOf: labelOfId },
+    })
+
   const labelOf = (atom: QuickFilterAtom): string => {
-    if ('tag' in atom) return atom.tag
-    const b = deps.kb.get(atom.up.is)
-    return b ? displayNameOf(b) || atom.up.is.slice(-4) : atom.up.is.slice(-4)
+    const id = quickFilterAtomId(atom)
+    const b = deps.kb.get(id)
+    return b ? displayTextOf(b) || id.slice(-4) : id.slice(-4)
   }
 
   const paintButton = (): void => {
@@ -129,7 +217,8 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
 
   const paintPanel = (): void => {
     renderQuickFilter(deps.chrome().centerFilterPanelEl, {
-      records: candidates,
+      records: candidateRows,
+      candidates,
       state: activeState,
       labelOf,
       onAdd: (atom, to) => api.set(quickFilterAdd(activeState(), atom, to)),
