@@ -13,8 +13,8 @@
  */
 import type { Block } from '../model/model.ts'
 import type { QuerySpec } from '../query/query.ts'
-import { automationIcon, automationName, readAutomation } from './automation.ts'
-import { manualRunGuards, type AutomationBlockReason } from './run.ts'
+import { automationIcon, automationName, firstMatchingBranch, readAutomation, type AutomationBranch } from './automation.ts'
+import { manualRunGuards, matchesAutomationWhen, type AutomationBlockReason } from './run.ts'
 
 export interface AutomationEntry {
   /** 投影命令 id：`automation/<块id>` */
@@ -61,9 +61,9 @@ export function projectManualAutomations(kb: ProjectionKb, targetId: string | un
     }
     // 事件-only 不列（面板里没有可做的动作）；停用**不在这里跳**——交给 guards 灰成 `disabled`
     if (!def.triggers.some((tr) => tr === 'manual')) continue
-    // 条件对目标现算（规则少时便宜；变贵再 memo——代价已登记）
-    const whenOk = def.when === undefined ? true : evaluateWhen(kb, def.when, targetId)
-    const g = manualRunGuards(def, b.id, targetId, whenOk)
+    // 分支按目标现选（规则少时便宜；变贵再 memo——代价已登记）；没选中就灰成 `whenFailed`
+    const branch = selectBranch(kb, def.branches, targetId)
+    const g = manualRunGuards(def, branch, b.id, targetId)
     out.push({
       id: `automation/${b.id}`,
       automationId: b.id,
@@ -76,15 +76,14 @@ export function projectManualAutomations(kb: ProjectionKb, targetId: string | un
   return out
 }
 
-/** 条件求值：`when` 是 QueryNode，走与查询**同一份**求值器（matchesSpec） */
-function evaluateWhen(kb: ProjectionKb, when: QuerySpec['where'], targetId: string | undefined): boolean {
-  if (targetId === undefined) return false
+/** 选分支：条件对目标现算，与引擎同一份 `matchesSpec`（缺省口径） */
+function selectBranch(
+  kb: ProjectionKb,
+  branches: readonly AutomationBranch[],
+  targetId: string | undefined,
+): AutomationBranch | undefined {
+  if (targetId === undefined) return undefined
   const target = kb.get(targetId)
-  if (!target) return false
-  try {
-    return kb.matchesSpec({ where: when }, target)
-  } catch {
-    // 条件引用了删掉的标签／坏形状：按「不满足」处理（灰态说得出，运行拦得住）
-    return false
-  }
+  if (!target) return undefined
+  return firstMatchingBranch(branches, (when) => matchesAutomationWhen(kb, when, target))
 }

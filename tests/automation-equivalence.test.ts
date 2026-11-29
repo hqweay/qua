@@ -107,7 +107,7 @@ function birthRule(trigger: AutomationTrigger): AutomationDef {
   return {
     enabled: true,
     triggers: [trigger],
-    steps: [{ cmd: 'core.tree/insert-child', args: { text: '反应' } }],
+    branches: [{ steps: [{ cmd: 'core.tree/insert-child', args: { text: '反应' } }] }],
   }
 }
 
@@ -187,7 +187,7 @@ test('等式②：值变开火（changed 腿）；置空开火（left 腿）；�
   const rule = mkAutomationBlock({ name: '数量动一次数一次', def: birthRule({ on: 'changed', query: hasProp(numDef.id) }) })
   const edgeRule = mkAutomationBlock({
     name: '进入与离开',
-    def: { enabled: true, triggers: [{ on: 'entered', query: hasProp(numDef.id) }, { on: 'left', query: hasProp(numDef.id) }], steps: [{ cmd: 'core.tree/insert-child', args: { text: '反应' } }] },
+    def: { enabled: true, triggers: [{ on: 'entered', query: hasProp(numDef.id) }, { on: 'left', query: hasProp(numDef.id) }], branches: [{ steps: [{ cmd: 'core.tree/insert-child', args: { text: '反应' } }] }] },
   })
   const { kb } = engineFixture([numDef, fresh, rule, edgeRule])
 
@@ -261,7 +261,7 @@ test('等式④：仅诞生开火——匹配父块下新建开火；移动已�
     def: {
       enabled: true,
       triggers: [{ on: 'entered', query: { up: { is: parentA.id } }, birth: true }],
-      steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }],
+      branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }] }],
     },
   })
   const { kb } = engineFixture([parentA, other, aiTag, rule])
@@ -289,7 +289,7 @@ test('等式④【有意变更④】：容纳链——真父链任一层命中�
     def: {
       enabled: true,
       triggers: [{ on: 'entered', query: { up: { is: topPage.id } }, birth: true }],
-      steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }],
+      branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }] }],
     },
   })
   const { kb } = engineFixture([topPage, aiTag, rule])
@@ -307,7 +307,7 @@ test('等式④【有意变更④】：容纳链——真父链任一层命中�
     def: {
       enabled: true,
       triggers: [{ on: 'entered', query: { up: { is: realParent.id } }, birth: true, followRefs: true }],
-      steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }],
+      branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }] }],
     },
   })
   const { kb: kb2 } = engineFixture([aiTag, realParent, passThrough, rule2])
@@ -325,7 +325,7 @@ test('等式④补：容纳链上的复合条件——self 半边照常求值（
     def: {
       enabled: true,
       triggers: [{ on: 'entered', query: { all: [{ up: { is: parentA.id } }, { tag: tag.id }] }, birth: true }],
-      steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }],
+      branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }] }],
     },
   })
   const { kb } = engineFixture([tag, parentA, aiTag, rule])
@@ -361,8 +361,7 @@ test('等式⑤：when 对 after 求值——触发器命中但条件看的是�
     def: {
       enabled: true,
       triggers: propAny(flag.id),
-      when: { prop: { id: state.id, eq: 'c-doing' } },
-      steps: [{ cmd: 'core.tree/insert-child', args: { text: '反应' } }],
+      branches: [{ when: { prop: { id: state.id, eq: 'c-doing' } }, steps: [{ cmd: 'core.tree/insert-child', args: { text: '反应' } }] }],
     },
   })
   const { kb } = engineFixture([flag, state, target, rule])
@@ -394,7 +393,7 @@ test('等式⑥：同 tx 同规则同目标一次——多支触发器同时命�
         { on: 'changed', query: hasProp(state.id) },
         { on: 'entered', query: { prop: { id: state.id, eq: 'c-done' } } },
       ],
-      steps: [{ cmd: 'core.tree/insert-child', args: { text: '反应' } }],
+      branches: [{ steps: [{ cmd: 'core.tree/insert-child', args: { text: '反应' } }] }],
     },
   })
   const { kb } = engineFixture([state, target, rule])
@@ -408,11 +407,11 @@ test('等式⑥补：规则按森林先序——两条规则写同一格，后�
   const target = mkBlock('目标')
   const first = mkAutomationBlock({
     name: '先写的规则',
-    def: { enabled: true, triggers: [{ on: 'entered', query: hasProp(numDef.id) }], steps: [{ cmd: 'core.props/set-value', args: { propId: outDef.id, value: '先' } }] },
+    def: { enabled: true, triggers: [{ on: 'entered', query: hasProp(numDef.id) }], branches: [{ steps: [{ cmd: 'core.props/set-value', args: { propId: outDef.id, value: '先' } }] }] },
   })
   const second = mkAutomationBlock({
     name: '后写的规则',
-    def: { enabled: true, triggers: [{ on: 'entered', query: hasProp(numDef.id) }], steps: [{ cmd: 'core.props/set-value', args: { propId: outDef.id, value: '后' } }] },
+    def: { enabled: true, triggers: [{ on: 'entered', query: hasProp(numDef.id) }], branches: [{ steps: [{ cmd: 'core.props/set-value', args: { propId: outDef.id, value: '后' } }] }] },
   })
   const { kb } = engineFixture([numDef, outDef, target, first, second])
   kb.tx((tx) => tx.setProp(target.id, numDef.id, 7))
@@ -427,7 +426,7 @@ test('等式⑦：规则写入并入触发事务——同一批 op、一次撤�
   const target = mkBlock('目标')
   const rule = mkAutomationBlock({
     name: '数量变了就归档',
-    def: { enabled: true, triggers: [{ on: 'entered', query: hasProp(numDef.id) }], steps: [{ cmd: 'core.tags/add', args: { tagId: doneTag.id } }] },
+    def: { enabled: true, triggers: [{ on: 'entered', query: hasProp(numDef.id) }], branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: doneTag.id } }] }] },
   })
   const { kb, store } = engineFixture([numDef, doneTag, target, rule])
 
@@ -452,7 +451,7 @@ test('等式⑦补：预检失败跳过该反应，用户的写照常提交', ()
     def: {
       enabled: true,
       triggers: [{ on: 'entered', query: hasProp(numDef.id) }],
-      steps: [{ cmd: 'core.props/set-value', args: { propId: numDef.id, value: '不是数字' } }, { cmd: 'core.tags/add', args: { tagId: doneTag.id } }],
+      branches: [{ steps: [{ cmd: 'core.props/set-value', args: { propId: numDef.id, value: '不是数字' } }, { cmd: 'core.tags/add', args: { tagId: doneTag.id } }] }],
     },
   })
   const { kb, events } = engineFixture([numDef, doneTag, target, rule])
@@ -473,7 +472,7 @@ test('等式⑧：撤销不触发——撤销写入不经过 reactor（若触发
   const target = mkBlock('目标')
   const rule = mkAutomationBlock({
     name: '数量变了就归档',
-    def: { enabled: true, triggers: [{ on: 'entered', query: hasProp(numDef.id) }], steps: [{ cmd: 'core.tags/add', args: { tagId: doneTag.id } }] },
+    def: { enabled: true, triggers: [{ on: 'entered', query: hasProp(numDef.id) }], branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: doneTag.id } }] }] },
   })
   const { kb, store } = engineFixture([numDef, doneTag, target, rule])
 
@@ -489,7 +488,7 @@ test('等式⑧：撤销不触发——撤销写入不经过 reactor（若触发
 
 test('等式⑨：旧三种 kind 不是合法形状——读不出定义 → 投影 broken（灰态＋可跳转，无兼容分支）', () => {
   const legacy = mkBlock('旧规则')
-  legacy.props = { _automation: { enabled: true, triggers: [{ kind: 'prop', prop: 'p1' }], steps: [] } }
+  legacy.props = { _automation: { enabled: true, triggers: [{ kind: 'prop', prop: 'p1' }], branches: [{ steps: [] }] } }
   assert.equal(readAutomation(legacy), null, '旧 kind：读不出定义')
 
   const target = mkBlock('随便一块')
@@ -506,7 +505,7 @@ test('等式⑨：旧三种 kind 不是合法形状——读不出定义 → 投
 test('等式⑩：纯删除／纯恢复静默；恢复＋同笔修改按真实原子判定', () => {
   const numDef = mkPropDef('数量', 'number')
   const target = mkBlock('目标')
-  const rule = mkAutomationBlock({ name: '规则', def: { enabled: true, triggers: propAny(numDef.id), steps: [{ cmd: 'core.tree/insert-child', args: { text: '反应' } }] } })
+  const rule = mkAutomationBlock({ name: '规则', def: { enabled: true, triggers: propAny(numDef.id), branches: [{ steps: [{ cmd: 'core.tree/insert-child', args: { text: '反应' } }] }] } })
   const { kb } = engineFixture([numDef, target, rule])
 
   kb.tx((tx) => tx.setProp(target.id, numDef.id, 1))
@@ -560,7 +559,7 @@ test('等式⑪：写入对象必须 present（跨笔）——显式目标／ins
 
   const run = (step: AutomationStep, targetId: string = mover.id): unknown => {
     try {
-      runAutomationSteps(kb, targetId, { enabled: true, triggers: ['manual'], steps: [step] })
+      runAutomationSteps(kb, targetId, [step])
       return null
     } catch (e) {
       return e instanceof Error ? e.message : String(e)
@@ -580,7 +579,7 @@ test('等式⑪【有意变更⑥，已翻转】：同笔窗口——同一笔 t
   const victim = mkBlock('干净的块')
   const rule = mkAutomationBlock({
     name: '改属性就加旧标签',
-    def: { enabled: true, triggers: [{ on: 'entered', query: hasProp(numDef.id) }], steps: [{ cmd: 'core.tags/add', args: { tagId: tag.id } }] },
+    def: { enabled: true, triggers: [{ on: 'entered', query: hasProp(numDef.id) }], branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: tag.id } }] }] },
   })
   const { kb, events } = engineFixture([tag, numDef, victim, rule])
 
@@ -599,12 +598,12 @@ test('等式⑫：规则块边界——set/clear 拒 _automation 与一切 _ 槽
   const numDef = mkPropDef('数量', 'number')
   const iconDef = mkPropDef('图标名', 'text')
   const target = mkBlock('目标')
-  const rule = mkAutomationBlock({ name: '规则', def: { enabled: true, triggers: ['manual'], steps: [] } })
+  const rule = mkAutomationBlock({ name: '规则', def: { enabled: true, triggers: ['manual'], branches: [{ steps: [] }] } })
   const { kb } = fixture([numDef, iconDef, target, rule])
 
   const run = (step: AutomationStep, targetId: string = target.id): unknown => {
     try {
-      runAutomationSteps(kb, targetId, { enabled: true, triggers: ['manual'], steps: [step] })
+      runAutomationSteps(kb, targetId, [step])
       return null
     } catch (e) {
       return e instanceof Error ? e.message : String(e)

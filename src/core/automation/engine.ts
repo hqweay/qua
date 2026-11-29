@@ -39,9 +39,9 @@ import type { QueryNode } from '../query/query.ts'
 import type { TagLookup } from '../kb/ensure-tag.ts'
 import type { Tx } from '../kb/types.ts'
 import type { TouchedBlock } from '../kb/diff.ts'
-import { readAutomation, followsRefs, isDirectOnly, type AutomationDef, type AutomationTrigger } from './automation.ts'
+import { firstMatchingBranch, readAutomation, followsRefs, isDirectOnly, type AutomationBranch, type AutomationDef, type AutomationTrigger } from './automation.ts'
 import { triggerDeps, type TriggerDeps } from './trigger-query.ts'
-import { checkStepsInTx, runStepsInTx, type AutomationKb } from './run.ts'
+import { checkStepsInTx, matchesAutomationWhen, runStepsInTx, type AutomationKb } from './run.ts'
 
 /** 一条已登记的规则（索引与执行共用）；触发器在登记时编译一次 */
 interface IndexedRule {
@@ -285,7 +285,7 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
       if (!idx) return { ran: 0, failed: 0 }
       // 候选收集（touched 序）：after 已删的条目整条跳过（不对死目标动作）；
       // 诞生边沿全量进 entered 候选，原子边沿按依赖倒排收
-      const hits = new Map<IndexedRule, string[]>()
+      const hits = new Map<IndexedRule, { targetId: string; branch: AutomationBranch }[]>()
       const seen = new Set<string>()
       for (const entry of ctx.initial) {
         if (isDeleted(entry.block)) continue
@@ -300,15 +300,20 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
         for (const rule of idx.rules) {
           if (!candidates.has(rule)) continue
           if (!fires(entry, rule)) continue
-          // 条件对目标现算（当前状态）：prop 触发器读到的就是刚写完的值
-          if (rule.def.when !== undefined && !kb.matchesSpec({ where: rule.def.when }, entry.block, { blockLocalTags: true })) continue
+          // 分支对目标现算（当前状态）：prop 触发器读到的就是刚写完的值
+          const branch = firstMatchingBranch(
+            rule.def.branches,
+            (when) => matchesAutomationWhen(kb, when, entry.block, { blockLocalTags: true }),
+          )
+          if (branch === undefined) continue
           // 事件目标按 (规则, 目标) 去重：一条变更命中同一规则的多个触发只跑一次
           const key = `${rule.id}\u0000${entry.block.id}`
           if (seen.has(key)) continue
           seen.add(key)
+          const hit = { targetId: entry.block.id, branch }
           const list = hits.get(rule)
-          if (list) list.push(entry.block.id)
-          else hits.set(rule, [entry.block.id])
+          if (list) list.push(hit)
+          else hits.set(rule, [hit])
         }
       }
       if (hits.size === 0) return { ran: 0, failed: 0 }
@@ -319,11 +324,11 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
       for (const rule of idx.rules) {
         const targets = hits.get(rule)
         if (!targets) continue
-        for (const targetId of targets) {
+        for (const { targetId, branch } of targets) {
           try {
             // 预检：能预先判定的失败在写之前拦住（事件链不能只回滚规则那一半）
-            checkStepsInTx(kb, targetId, rule.def, { targetId, nowMs }, deps.lookup)
-            runStepsInTx(kb, ctx.tx, targetId, rule.def, { targetId, nowMs }, deps.lookup)
+            checkStepsInTx(kb, targetId, branch.steps, { targetId, nowMs }, deps.lookup)
+            runStepsInTx(kb, ctx.tx, targetId, branch.steps, { targetId, nowMs }, deps.lookup)
             ran++
           } catch (error) {
             failed++

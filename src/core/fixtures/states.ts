@@ -32,7 +32,7 @@ export function emptyWorkspace(): Workspace {
  */
 export function blankWorkspace(): Workspace {
   const today = mkJournal(todayISO(), [{ text: '' }])
-  // 空白库也要有默认 ⌘↵ 规则：它不是演示内容，而是「普通块按 ⌘↵ 切状态」的默认行为。
+  // 空白库也要有一条普通任务状态规则：它不是演示内容，而是可编辑可删的自动化块。
   return forest([today.page, statusSlotBlock(t('ui.automation.statusSlotDefault'))], [today])
 }
 

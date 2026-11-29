@@ -54,11 +54,11 @@ export function appKeyWhileCodeFocused(b: Pick<Binding, 'when' | 'command' | 'ke
   // 撤销/重做归应用栈；任务切换由岛内 keymap 自己调（见 code-island），不在全局再走一遍
   if (b.command === 'core.history/undo' || b.command === 'core.history/redo') return true
   /**
-   * 快捷键槽的额外动作 `when` 为空（键位是库态覆盖，不在静态表里）⇒ 会先落到
+   * 手动自动化的额外动作 `when` 为空（键位是库态覆盖，不在静态表里）⇒ 会先落到
    * 「全局键照常生效」那一支。但 ⌘↵ 这类在 CM6 里有原生含义的键仍归岛：
    * 让路判据按 chord，不按声明位置。
    */
-  if (b.command === 'core.automation/run-slot' && ISLAND_TEXT_KEYS[b.key ?? ''] === true) return false
+  if (b.command === 'core.automation/run' && ISLAND_TEXT_KEYS[b.key ?? ''] === true) return false
   const when = b.when ?? ''
   if (!when.includes('editorTextFocus') && !when.includes('blockSelection')) return true
   /**

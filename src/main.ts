@@ -12,7 +12,6 @@ document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
 import './styles.css'
 import { assetOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, findInForest, flatten, FEED_INITIAL, feedDays, hasLiveChildren, isJournal, journalId, locate, mkBlock, mkJournalBlock, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { readAutomation, automationName } from './core/automation/automation.ts'
-import { STATUS_SLOT, STATUS_SLOT_INSTALLED_KEY, installStatusSlotOnce, shortcutDefaultKey, statusSlotBlock } from './core/automation/status-slot.ts'
 import { plainText } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
@@ -1571,6 +1570,8 @@ const viewMenus = setupViewMenus({
 
 const { viewEvents, wireViewEditor, rowBodyMounts } = createEditorEvents({
   getRegistry: () => registry,
+  uiCtx,
+  isMac,
   layers,
   blocks,
   run,
@@ -2873,55 +2874,10 @@ function buildKeyActions(): KeyAction[] {
       scope: 'library',
     })
   }
-  // 快捷键槽：一个非空槽一行，键位归属库态（规则住在库里，覆盖住在设置里）。
-  // `status` 恒在：用户删掉默认规则后，⌘↵ 仍应走 run-slot 并提示「无匹配」，
-  // 不能因为槽里没有规则就连键位一起消失。
-  const slots = new Set<string>([STATUS_SLOT])
-  for (const b of kb.automations()) {
-    const slot = readAutomation(b)?.shortcut?.slot.trim()
-    if (slot) slots.add(slot)
-  }
-  for (const slot of [...slots].sort()) {
-    const args = { slot }
-    add({
-      id: `core.automation/run-slot|${JSON.stringify(args)}`,
-      command: 'core.automation/run-slot',
-      title: t('ui.automation.shortcutKeyTitle', { slot }),
-      args,
-      // 默认槽 `status` 自带默认键；用户覆盖仍优先（`effectiveKey` 先查覆盖表）。
-      defaultKey: shortcutDefaultKey(slot),
-      scope: 'library',
-    })
-  }
   return [...actions.values()]
 }
 setKeyActions(buildKeyActions())
 
-/**
- * 旧库的一次性安装：种子里已经有默认规则；已有内容的库启动时补一次，
- * 用库设置标记 `status-slot-installed` 记住「装过」。用户删掉规则后不重建。
- *
- * 只在有库设置端口的宿主上跑（桌面）；web 单库没有 settings 表，新建/空白库由种子带规则。
- */
-async function bootstrapStatusSlot(): Promise<void> {
-  if (!librarySettings) return
-  const result = await installStatusSlotOnce({
-    name: t('ui.automation.statusSlotDefault'),
-    installed: async () => (await librarySettings.get(STATUS_SLOT_INSTALLED_KEY)) !== null,
-    automations: () => kb.automations(),
-    create: (name) => {
-      run((tx) => tx.insert(statusSlotBlock(name), null, kb.roots().length))
-    },
-    markInstalled: async () => {
-      const saved = await librarySettings.set(STATUS_SLOT_INSTALLED_KEY, '1')
-      if (!saved.ok) console.warn('[boot] status slot install flag not saved:', saved.error)
-      return saved.ok
-    },
-  })
-  // 规则可能刚插进来：动作表要跟着重算，否则首个 ⌘↵ 没有候选。
-  if (result === 'installed' || result === 'existing') setKeyActions(buildKeyActions())
-}
-void bootstrapStatusSlot()
 
 // 让「块菜单」这类命令也能从面板/键盘走到
 ed.events.mounted = () => {

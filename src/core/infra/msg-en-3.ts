@@ -236,7 +236,6 @@ export const EN3 = {
   'cmd.automation.pin': 'Pin to command palette',
   'cmd.automation.run': 'Run automation',
   'cmd.automation.runBatch': 'Run automations in batch',
-  'cmd.automation.runSlot': 'Run shortcut slot',
   'cmd.automation.toggle': 'Enable / disable automation',
   'cmd.automation.setDef': 'Edit automation definition',
   'cmd.tree.insertChild': 'Insert child block',

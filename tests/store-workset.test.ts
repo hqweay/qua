@@ -99,7 +99,7 @@ test('⑤ 本笔新建的子树入册：needsDoc 为假（建完就打开不再�
 
   const rule = mkAutomationBlock({
     name: '未命名自动化',
-    def: { enabled: false, triggers: ['manual'], steps: [] },
+    def: { enabled: false, triggers: ['manual'], branches: [{ steps: [] }] },
   })
   kb.tx((tx) => {
     tx.insert(rule, null, 0)

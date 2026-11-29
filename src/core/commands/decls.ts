@@ -321,7 +321,6 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.automation/pin', title: t('cmd.automation.pin'), capability: 'write', undoable: false, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, on: { type: 'boolean' } }, hidden: true },
   { name: 'core.automation/run', title: t('cmd.automation.run'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, blockId: { type: 'string', ref: 'block' } }, hidden: true },
   /** 批量运行（补收存量）：目标集由「如果」圈定；每块独立事务、整批一步撤销 */
-  { name: 'core.automation/run-slot', title: t('cmd.automation.runSlot'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['slot'], slot: { type: 'string' }, blockId: { type: 'string', ref: 'block' } }, hidden: true },
   { name: 'core.automation/run-batch', title: t('cmd.automation.runBatch'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' } }, hidden: true },
   { name: 'core.automation/toggle-enabled', title: t('cmd.automation.toggle'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, on: { type: 'boolean' } }, hidden: true },
   /** 定义写回（块身体的编辑面落点）：整份 canonical 定义一次写入；机器面与身体共用 */

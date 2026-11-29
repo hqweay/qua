@@ -86,13 +86,18 @@ test('面板每行可执行：参数只能由别的界面给的命令不进面�
   }
 })
 
-test('快捷键槽与循环：键位/自动化内部入口，不占面板', () => {
-  for (const name of ['core.automation/run-slot', 'core.props/cycle']) {
+test('自动化内部入口：run/run-batch 留在隐藏命令表，run-slot 已退场', () => {
+  for (const name of ['core.automation/run', 'core.automation/run-batch', 'core.props/cycle']) {
     const decl = COMMANDS.find((c) => c.name === name)
     assert.ok(decl, `${name} 应已在命令表登记`)
-    assert.equal(decl!.hidden, true, `${name} 参数由键位/步骤给，面板不裸列`)
+    assert.equal(decl!.hidden, true, `${name} 参数由界面/步骤给，面板不裸列`)
     assert.ok(!visible.some((c) => c.name === name), `${name} 不该出现在面板`)
   }
+  assert.equal(
+    COMMANDS.some((c) => c.name === 'core.automation/run-slot'),
+    false,
+    'run-slot 已退场：分支匹配取代快捷键槽派发',
+  )
   assert.ok(COMMANDS.find((c) => c.name === 'core.props/cycle')?.automation, '循环是自动化步骤的准入命令')
 })
 

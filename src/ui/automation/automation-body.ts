@@ -85,6 +85,12 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   let off: (() => void) | null = null
   let disposed = false
 
+  const withBranch0Steps = (def: AutomationDef, steps: readonly AutomationStep[]): AutomationDef => {
+    const [first, ...rest] = def.branches
+    const { steps: _drop, ...head } = first!
+    return { ...def, branches: [{ ...head, steps: [...steps] }, ...rest] }
+  }
+
   const render = (): void => {
     if (disposed) return
     const block = deps.getBlock()
@@ -142,7 +148,6 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
 
     root.appendChild(section('when', t('ui.automation.secWhen'), whenRows(def)))
     root.appendChild(section('cond', t('ui.automation.secIf'), condRows(def)))
-    root.appendChild(section('shortcut', t('ui.automation.secShortcut'), shortcutRows(def)))
     root.appendChild(section('steps', t('ui.automation.secThen'), stepRows(def)))
   }
 
@@ -306,7 +311,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     if (tr.birth === true && topUpOf(tr.query) !== undefined) {
       rows.push({ id: 'trigger/reparent', label: t('ui.automation.reparent'), group: 'trigger/1' })
       rows.push({ id: 'trigger/pickparent', label: t('ui.automation.trigger.pickParent'), group: 'trigger/1' })
-      const whenQuery = def.when !== undefined ? triggerQueryFromWhen(def.when) : null
+      const whenQuery = def.branches[0]?.when !== undefined ? triggerQueryFromWhen(def.branches[0].when) : null
       if (whenQuery) {
         rows.push({ id: 'trigger/clearparent', label: t('ui.automation.trigger.clearParent'), hint: t('ui.automation.trigger.anyParentWhenHint'), group: 'trigger/1' })
       }
@@ -340,7 +345,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         return
       }
       if (row.id === 'trigger/clearparent') {
-        const whenQuery = def.when !== undefined ? triggerQueryFromWhen(def.when) : null
+        const whenQuery = def.branches[0]?.when !== undefined ? triggerQueryFromWhen(def.branches[0].when) : null
         if (!whenQuery) return
         write({ ...def, triggers: def.triggers.map((x, i) => (i === at && x !== 'manual' && x.birth === true ? { ...x, query: whenQuery } : x)) })
         return
@@ -512,7 +517,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
 
   /** 新建子块触发器：一个父块条件槽的三种填法——空（＝任意父块，条件即「如果」）／点名／条件筛 */
   const pickParentForTrigger = (def: AutomationDef): void => {
-    const whenQuery = def.when !== undefined ? triggerQueryFromWhen(def.when) : null
+    const whenQuery = def.branches[0]?.when !== undefined ? triggerQueryFromWhen(def.branches[0].when) : null
     deps.openMenu(
       [
         ...(whenQuery
@@ -550,13 +555,14 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     line.className = 'blk-auto-chips'
     // 主语显式化：条件说的是「目标块」——手动时是你选的那块，批量时是每一块，事件时是变化的块
     line.appendChild(chip(t('ui.automation.condSubject'), 'is-subject'))
-    if (def.when === undefined) {
+    const when = def.branches[0]?.when
+    if (when === undefined) {
       // 无条件也可点：点开同一台条件树（加了条件就不再是「对所有目标」）
       line.appendChild(chip(t('ui.automation.noCond'), 'is-muted', () => deps.editWhen()))
     } else {
-      const warns = condWarnOf(def.when)
+      const warns = condWarnOf(when)
       const hasFresh = def.triggers.some((tr) => tr !== 'manual' && tr.birth === true)
-      condChips(def.when).forEach((text, i) => {
+      condChips(when).forEach((text, i) => {
         const c = chip(text, 'is-cond', () => deps.editWhen())
         // 错配提示走记号＋悬停（界面少字）：内容依赖的条件在「新建子块」触发下
         // 出生即不命中——警告色图标点出哪一枚 chip 有这个 caveat，解释悬停里给
@@ -598,92 +604,19 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     }
   }
 
-  /* ---- 快捷键槽 ---- */
-
-  /**
-   * 「槽位／优先级」两格：槽空＝不参与快捷键；优先级缺省 100。
-   *
-   * 规则按 priority 升序、第一条条件命中的执行（`when` 空＝兜底）。这一段只编辑
-   * **这一条**规则的槽与优先级；同槽的其他规则在各自自动化块里改，键位在设置里绑。
-   * 只有手动触发的规则能绑快捷键——事件-only 的输入禁用并说明。
-   */
-  const shortcutRows = (def: AutomationDef): HTMLElement[] => {
-    const manual = def.triggers.some((tr) => tr === 'manual')
-    const current = def.shortcut
-    const row = document.createElement('div')
-    row.className = 'blk-auto-shortcut'
-
-    const label = (text: string): HTMLSpanElement => {
-      const span = document.createElement('span')
-      span.className = 'blk-auto-shortcut-label'
-      span.textContent = text
-      return span
-    }
-
-    const slot = document.createElement('input')
-    slot.type = 'text'
-    slot.className = 'blk-auto-shortcut-slot'
-    slot.placeholder = t('ui.automation.shortcutSlot')
-    slot.value = current?.slot ?? ''
-    slot.disabled = !manual
-    slot.setAttribute('aria-label', t('ui.automation.shortcutSlot'))
-
-    const priority = document.createElement('input')
-    priority.type = 'number'
-    priority.step = '1'
-    priority.className = 'blk-auto-shortcut-priority'
-    priority.placeholder = t('ui.automation.shortcutPriority')
-    priority.value = String(current?.priority ?? 100)
-    priority.disabled = !manual
-    priority.setAttribute('aria-label', t('ui.automation.shortcutPriority'))
-
-    /** 失焦/回车提交一次；空槽把这一格整个摘掉（「没有」不写空壳） */
-    const commit = (): void => {
-      if (!manual) return
-      const name = slot.value.trim()
-      if (name === '') {
-        if (def.shortcut === undefined) return
-        const { shortcut: _drop, ...rest } = def
-        write(rest)
-        return
-      }
-      const p = Number(priority.value)
-      if (priority.value === '' || !Number.isFinite(p) || !Number.isInteger(p)) {
-        priority.value = String(current?.priority ?? 100)
-        return
-      }
-      if (current && current.slot.trim() === name && current.priority === p) return
-      write({ ...def, shortcut: { slot: name, priority: p } })
-    }
-    for (const input of [slot, priority]) {
-      input.addEventListener('change', commit)
-      input.addEventListener('keydown', (e) => {
-        if (e.key !== 'Enter') return
-        e.stopPropagation()
-        commit()
-        input.blur()
-      })
-    }
-
-    row.append(label(t('ui.automation.shortcutSlot')), slot, label(t('ui.automation.shortcutPriority')), priority)
-    const hint = document.createElement('p')
-    hint.className = 'blk-auto-shortcut-hint'
-    hint.textContent = t(manual ? 'ui.automation.shortcutHint' : 'ui.automation.shortcutManualOnly')
-    return [row, hint]
-  }
-
   /* ---- 步骤 ---- */
 
   const stepRows = (def: AutomationDef): HTMLElement[] => {
     const rows: HTMLElement[] = []
-    def.steps.forEach((step, i) => {
+    const steps = def.branches[0]?.steps ?? []
+    steps.forEach((step, i) => {
       rows.push(stepRow(step, i))
     })
     const add = document.createElement('button')
     add.type = 'button'
     add.className = 'blk-auto-add'
     add.textContent = t('ui.automation.addStep')
-    add.addEventListener('click', () => openStepMenu(def, def.steps.length))
+    add.addEventListener('click', () => openStepMenu(def, steps.length))
     rows.push(add)
     return rows
   }
@@ -704,9 +637,9 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     del.textContent = '×'
     del.title = t('ui.automation.removeStep')
     del.addEventListener('click', () => {
-      const def = readAutomation(deps.getBlock() ?? ({} as Block))
-      if (!def) return
-      write({ ...def, steps: def.steps.filter((_, i) => i !== index) })
+      const current = readAutomation(deps.getBlock() ?? ({} as Block))
+      if (!current) return
+      write(withBranch0Steps(current, (current.branches[0]?.steps ?? []).filter((_, i) => i !== index)))
     })
     row.appendChild(del)
     return row
@@ -765,8 +698,8 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   const withStep = (step: AutomationStep, mutate: (args: Record<string, ArgRef>) => Record<string, ArgRef>): void => {
     const def = readAutomation(deps.getBlock() ?? ({} as Block))
     if (!def) return
-    const steps = def.steps.map((s) => (s === step ? { cmd: s.cmd, args: mutate(s.args) } : s))
-    write({ ...def, steps })
+    const steps = (def.branches[0]?.steps ?? []).map((s) => (s === step ? { cmd: s.cmd, args: mutate(s.args) } : s))
+    write(withBranch0Steps(def, steps))
   }
 
   const propCell = (step: AutomationStep, required: boolean): HTMLElement => {
@@ -909,9 +842,9 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       const args: Record<string, ArgRef> = {}
       // 默认档：move 默认「移到页的末尾」；其余步骤的参数留空（空格显示「待选」）
       if (row.id === 'core.tree/move') args.parentId = ''
-      const steps = [...def.steps]
+      const steps = [...(def.branches[0]?.steps ?? [])]
       steps.splice(Math.min(at, steps.length), 0, { cmd: row.id, args })
-      write({ ...def, steps })
+      write(withBranch0Steps(def, steps))
     }, t('ui.automation.addStepTitle'))
   }
 

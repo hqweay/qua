@@ -1,8 +1,8 @@
 /**
  * 自动化域的命令实现：创建（物化顶层）、手动运行（真原子）、启停与定义写回。
  *
- * 分工：core 的 runner（`core/automation/run.ts`）只认事务与定义；
- * 这一层负责「当前块是谁」（手动链目标）、重画与 toast——
+ * 分工：core 的 runner（`core/automation/run.ts`）只认事务与步骤；
+ * 这一层负责「当前块是谁」（手动链目标）、按目标选分支、重画与 toast——
  * 与属性/视图命令同一条分工（core 判据，app 收尾）。
  *
  * ⚠️ runner 的每一笔写都走**装配层的事务入口**（`tx`）：那是 op 进落盘队列、
@@ -16,18 +16,17 @@ import type { Tx as KbTx } from '../../core/kb/types.ts'
 import {
   automationName,
   canonicalAutomation,
-  firstShortcutMatch,
+  firstMatchingBranch,
   mkAutomationBlock,
   readAutomation,
-  shortcutRules,
   type AutomationDef,
 } from '../../core/automation/automation.ts'
-import { batchRunGuards, manualRunGuards, moveIdentityConstraint, runAutomationSteps, type AutomationKb } from '../../core/automation/run.ts'
+import { batchRunGuards, manualRunGuards, matchesAutomationWhen, moveIdentityConstraint, runAutomationSteps, type AutomationKb } from '../../core/automation/run.ts'
 import { t } from '../../core/infra/msg.ts'
 
 /** 新建自动化的出生定义：手动触发、**默认停用**（分享来的规则不自觉生效）、空步骤 */
-export function freshAutomationDef(): { enabled: false; triggers: ['manual']; steps: [] } {
-  return { enabled: false, triggers: ['manual'], steps: [] }
+export function freshAutomationDef(): { enabled: false; triggers: ['manual']; branches: [{ steps: [] }] } {
+  return { enabled: false, triggers: ['manual'], branches: [{ steps: [] }] }
 }
 
 export interface AutomationDeps {
@@ -79,8 +78,9 @@ export function automationCommands(d: AutomationDeps) {
   }
 
   /**
-   * 手动运行：目标＝调用方给（缺省当前块）；guards 与面板灰态共用同一份判据。
-   * 运行失败（步骤抛错）⇒ 事务已整批回滚，这里给一句实话，不静默。
+   * 手动运行：目标＝调用方给（缺省当前块）；按目标选第一条命中的分支，
+   * guards 与面板灰态共用同一份判据。运行失败（步骤抛错）⇒ 事务已整批回滚，
+   * 这里给一句实话，不静默。
    */
   const runAutomation = (automationId: string, targetId?: string): boolean => {
     const block = d.kb.get(automationId)
@@ -88,15 +88,16 @@ export function automationCommands(d: AutomationDeps) {
     const def = readAutomation(block)
     const target = targetId ?? ''
     const targetBlock = target === '' ? undefined : d.kb.get(target)
-    const whenOk =
-      def?.when === undefined ? true : targetBlock !== undefined && d.kb.matchesSpec({ where: def.when }, targetBlock)
-    const g = manualRunGuards(def, automationId, target || undefined, whenOk)
-    if (!def || !g.ok) {
+    const branch = firstMatchingBranch(def?.branches ?? [], (when) =>
+      targetBlock ? matchesAutomationWhen(d.kb, when, targetBlock) : false,
+    )
+    const g = manualRunGuards(def, branch, automationId, target || undefined)
+    if (!def || !branch || !g.ok) {
       d.toast(t(`ui.automation.blocked.${g.reason ?? 'noManual'}`, { name: automationName(block) }), 'warn')
       return false
     }
     try {
-      const r = runAutomationSteps(runnerKb, target, def, { lookup: d.kb })
+      const r = runAutomationSteps(runnerKb, target, branch.steps, { lookup: d.kb })
       if (!r) return false
       d.repaintBlocks([target])
       d.toast(t('ui.automation.ran', { name: automationName(block), count: r.stepsRun }), 'ok')
@@ -106,33 +107,6 @@ export function automationCommands(d: AutomationDeps) {
       d.toast(t('ui.automation.runFailed', { message: msg }), 'warn')
       return false
     }
-  }
-
-  /**
-   * **快捷键槽运行**：一个键绑一个槽，槽内按 priority／id 排序，执行第一条条件命中的。
-   *
-   * 停用不参与；`when` 缺省＝兜底；全不命中提示。命中后由 `runAutomation` 执行——
-   * 步骤失败已经 toast 并整笔回滚，这里**直接返回**，不试下一条（坏规则不许被兜底掩盖）。
-   * 键位层只做「一键一命令」：条件与分派都留在自动化定义里。
-   */
-  const runAutomationSlot = (slot: string, targetId?: string): boolean => {
-    const name = slot.trim()
-    if (name === '') return false
-    const target = targetId ?? ''
-    const targetBlock = target === '' ? undefined : d.kb.get(target)
-    const rules = shortcutRules(
-      d.kb.automations().map((b) => ({ id: b.id, def: readAutomation(b) })),
-      name,
-    )
-    const hit = firstShortcutMatch(
-      rules,
-      (def) => targetBlock !== undefined && d.kb.matchesSpec({ where: def.when! }, targetBlock),
-    )
-    if (!hit) {
-      d.toast(t('ui.automation.slotNoMatch', { slot: name }), 'info')
-      return false
-    }
-    return runAutomation(hit.id, target || undefined)
   }
 
   /** 启停开关（enabled 是定义的一部分：随库同步，一次撤销） */
@@ -156,9 +130,9 @@ export function automationCommands(d: AutomationDeps) {
   }
 
   /**
-   * **批量运行**（补收存量）：对满足「如果」的每一块各跑一遍。每块一笔独立事务
-   * ——失败的跳过、不影响别的（§9.4 场景3 的执行模型）；整批共用一个撤销条目。
-   * 目标集**只**由「如果」圈定：没有条件就是全库，拒跑并说明。
+   * **批量运行**（补收存量）：目标集是各条件分支命中集的并集，对每块按目标选中
+   * 的分支各跑一遍。每块一笔独立事务——失败的跳过、不影响别的（§9.4 场景3 的
+   * 执行模型）；整批共用一个撤销条目。没有条件分支就是全库，拒跑并说明。
    */
   const runAutomationBatch = (automationId: string): { ok: number; failed: number } | null => {
     const block = d.kb.get(automationId)
@@ -169,7 +143,17 @@ export function automationCommands(d: AutomationDeps) {
       d.toast(t(`ui.automation.blocked.${g.reason ?? 'noManual'}`, { name: automationName(block) }), 'warn')
       return null
     }
-    const hits = d.kb.query({ where: def.when! }, { excludeIds: [automationId] })
+    // 目标集＝各条件分支命中集的并集：分支书写顺序优先，其次查询顺序；重复块只跑一次
+    const seen = new Set<string>()
+    const hits: { blockId: string }[] = []
+    for (const b of def.branches) {
+      if (b.when === undefined) continue
+      for (const hit of d.kb.query({ where: b.when }, { excludeIds: [automationId] })) {
+        if (seen.has(hit.blockId)) continue
+        seen.add(hit.blockId)
+        hits.push(hit)
+      }
+    }
     if (hits.length === 0) {
       d.toast(t('ui.automation.batchEmpty', { name: automationName(block) }), 'info')
       return { ok: 0, failed: 0 }
@@ -179,7 +163,14 @@ export function automationCommands(d: AutomationDeps) {
     d.runGroup(() => {
       for (const hit of hits) {
         try {
-          runAutomationSteps(runnerKb, hit.blockId, def, { lookup: d.kb })
+          const targetBlock = d.kb.get(hit.blockId)
+          if (!targetBlock) {
+            failed++
+            continue
+          }
+          const branch = firstMatchingBranch(def.branches, (when) => matchesAutomationWhen(d.kb, when, targetBlock))
+          if (!branch) continue // 命中集过期：无分支选中就不写
+          runAutomationSteps(runnerKb, hit.blockId, branch.steps, { lookup: d.kb })
           ok++
         } catch {
           // 每块独立失败：跳过，不让一块的错拦住整批
@@ -205,7 +196,7 @@ export function automationCommands(d: AutomationDeps) {
      * 空格（还没选字段）放行——步骤刚加进来时参数本来就不全；选了不合法的格就拒绝，
      * 不让一条注定跑不起来的规则落库。
      */
-    for (const step of def.steps) {
+    for (const step of def.branches.flatMap((b) => b.steps)) {
       if (step.cmd !== 'core.props/cycle') continue
       const propId = step.args.propId
       if (typeof propId !== 'string' || propId === '') continue
@@ -261,7 +252,6 @@ export function automationCommands(d: AutomationDeps) {
   return {
     createAutomation,
     runAutomation,
-    runAutomationSlot,
     runAutomationBatch,
     toggleAutomation,
     setAutomationDef,

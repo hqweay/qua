@@ -1,9 +1,9 @@
 /**
  * **统一触发器形状＋TriggerQuery 校验器＋依赖提取。**
- *
  * 这里钉三件事：
- *   · **形状**：`{on, query, birth?}` 是合法触发器（与三种过渡期 kind 并存，翻转在引擎切换
- *     那一笔——旧形状届时转 broken，本文件相应翻面）；
+ *
+ *   · **形状**：`{on, query, birth?}` 是合法触发器（旧三种 kind 已非法），定义按
+ *     `{enabled, triggers, branches}` 分支形状落盘；
  *   · **校验器**（写侧）：作用域白名单两份＋up 位置约束＋`containsUp⇒birth` 强制＋
  *     birth 仅限 entered＋≥1 引用原子——每条拒形都对着它防的那个错；
  *   · **依赖提取**：self 层的 prop/tag 进静态依赖；up 子层是一次性判定，不进依赖。
@@ -21,7 +21,7 @@ import { hasTag } from '../src/core/identity/tags.ts'
 /* ------------------------------------------------------------ 形状 */
 
 test('形状：{on, query, birth?} 是合法触发器——birth 可省、birth 只许 true、query 必须是 QueryNode', () => {
-  const def = (triggers: unknown[]): AutomationDef => ({ enabled: true, triggers: triggers as AutomationDef['triggers'], steps: [] })
+  const def = (triggers: unknown[]): AutomationDef => ({ enabled: true, triggers: triggers as AutomationDef['triggers'], branches: [{ steps: [] }] })
   assert.equal(isAutomationDef(def([{ on: 'entered', query: { prop: { id: 'p1', exists: true } } }])), true)
   assert.equal(isAutomationDef(def([{ on: 'entered', query: { prop: { id: 'p1', exists: true } }, birth: true }])), true)
   assert.equal(isAutomationDef(def([{ on: 'entered', query: { up: { is: 'a1' } }, birth: true, followRefs: true }])), true, 'followRefs 只在打开了才算合法值')
@@ -42,23 +42,23 @@ test('形状：{on, query, birth?} 是合法触发器——birth 可省、birth 
 test('canonicalAutomation：统一形状键序固定（on/query/birth）、query 走 canonicalNode、birth 缺省不落键', () => {
   const a = canonicalAutomation({
     enabled: true,
-    steps: [],
+    branches: [{ steps: [] }],
     triggers: [{ query: { tag: 't1' }, on: 'entered', birth: true }],
   } as AutomationDef)
   const b = canonicalAutomation({
     enabled: true,
     triggers: [{ on: 'entered', query: { tag: 't1' }, birth: true }],
-    steps: [],
+    branches: [{ steps: [] }],
   })
   assert.equal(JSON.stringify(a), JSON.stringify(b), '写入顺序不同 ⇒ canonical 后逐字节相等')
-  assert.equal(JSON.stringify(a), JSON.stringify({ enabled: true, triggers: [{ on: 'entered', query: { tag: 't1' }, birth: true }], steps: [] }))
-  const noBirth = canonicalAutomation({ enabled: true, triggers: [{ on: 'changed', query: { prop: { id: 'p1', exists: true } } }], steps: [] })
+  assert.equal(JSON.stringify(a), JSON.stringify({ enabled: true, triggers: [{ on: 'entered', query: { tag: 't1' }, birth: true }], branches: [{ steps: [] }] }))
+  const noBirth = canonicalAutomation({ enabled: true, triggers: [{ on: 'changed', query: { prop: { id: 'p1', exists: true } } }], branches: [{ steps: [] }] })
   assert.equal('birth' in noBirth.triggers[0], false, 'birth 缺省不落键（一个语义不许两种形状）')
   // followRefs 跟着 canonical 一起活：开了要活下来，关了不能凭空多出来
-  const withFollow = canonicalAutomation({ enabled: true, triggers: [{ on: 'entered', query: { up: { is: 'a1' } }, birth: true, followRefs: true }], steps: [] })
+  const withFollow = canonicalAutomation({ enabled: true, triggers: [{ on: 'entered', query: { up: { is: 'a1' } }, birth: true, followRefs: true }], branches: [{ steps: [] }] })
   assert.equal((withFollow.triggers[0] as { followRefs?: unknown }).followRefs, true)
   assert.equal('followRefs' in noBirth.triggers[0], false)
-  const withDirect = canonicalAutomation({ enabled: true, triggers: [{ on: 'entered', query: { up: { is: 'a1' } }, birth: true, directOnly: true }], steps: [] })
+  const withDirect = canonicalAutomation({ enabled: true, triggers: [{ on: 'entered', query: { up: { is: 'a1' } }, birth: true, directOnly: true }], branches: [{ steps: [] }] })
   const directTr = withDirect.triggers[0]
   assert.ok(directTr !== undefined && directTr !== 'manual' && 'directOnly' in directTr, 'directOnly 跟着 canonical 活下来')
   assert.equal(directTr.directOnly, true)
@@ -175,7 +175,7 @@ test('引擎已认统一形状：entered 对「出生即满足」开火（数据
     def: {
       enabled: true,
       triggers: [{ on: 'entered', query: { prop: { id: numDef.id, exists: true } } }],
-      steps: [{ cmd: 'core.tags/add', args: { tagId: tag.id } }],
+      branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: tag.id } }] }],
     },
   })
   const store = new BlockStore([numDef, tag, target, rule])

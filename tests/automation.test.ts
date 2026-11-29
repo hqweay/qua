@@ -34,8 +34,9 @@ import {
   mkAutomationBlock,
   readAutomation,
   type AutomationDef,
+  type AutomationStep,
 } from '../src/core/automation/automation.ts'
-import { manualRunGuards, runAutomationSteps, STEP_COMMANDS } from '../src/core/automation/run.ts'
+import { batchRunGuards, manualRunGuards, runAutomationSteps, STEP_COMMANDS } from '../src/core/automation/run.ts'
 import { projectManualAutomations } from '../src/core/automation/projection.ts'
 import { automationCommands } from '../src/app/commands/automation.ts'
 
@@ -44,8 +45,9 @@ import { automationCommands } from '../src/app/commands/automation.ts'
 const MANUAL_DEF: AutomationDef = {
   enabled: true,
   triggers: ['manual'],
-  steps: [{ cmd: 'core.props/set-value', args: {} }],
+  branches: [{ steps: [{ cmd: 'core.props/set-value', args: {} }] }],
 }
+const MANUAL_BRANCH = MANUAL_DEF.branches[0]!
 
 function fixture(blocks: Block[] = []): { kb: MemoryKb; store: BlockStore } {
   const store = new BlockStore(blocks)
@@ -55,47 +57,39 @@ function fixture(blocks: Block[] = []): { kb: MemoryKb; store: BlockStore } {
 
 /* ------------------------------------------------------------ 形状与身份 */
 
-test('isAutomationDef：触发器与步骤的形状判据（写侧唯一一份）', () => {
+test('isAutomationDef：触发器、分支与步骤的形状判据（写侧唯一一份）', () => {
+  const empty: AutomationDef = { enabled: false, triggers: ['manual'], branches: [{ steps: [] }] }
   assert.equal(isAutomationDef(MANUAL_DEF), true)
+  assert.equal(isAutomationDef(empty), true, '空步骤是合法态（还没写完的规则）')
+  assert.equal(isAutomationDef({ ...empty, branches: [] }), false, '没有分支不成定义')
+  assert.equal(isAutomationDef({ enabled: false, triggers: [], branches: [{ steps: [] }] }), false, '没有触发器不成定义')
+  assert.equal(isAutomationDef({ triggers: ['manual'], branches: [{ steps: [] }] }), false, 'enabled 必须显式')
+  assert.equal(isAutomationDef({ enabled: true, triggers: ['timer'], branches: [{ steps: [] }] }), false, '未知触发器拒绝')
+  assert.equal(isAutomationDef({ enabled: true, triggers: [{ kind: 'prop' }], branches: [{ steps: [] }] }), false, 'prop 触发器必须带 prop')
   assert.equal(
-    isAutomationDef({ enabled: false, triggers: ['manual'], steps: [] }),
-    true,
-    '空步骤是合法态（还没写完的规则）',
-  )
-  assert.equal(isAutomationDef({ enabled: false, triggers: [], steps: [] }), false, '没有触发器不成定义')
-  assert.equal(isAutomationDef({ triggers: ['manual'], steps: [] }), false, 'enabled 必须显式')
-  assert.equal(isAutomationDef({ enabled: true, triggers: ['timer'], steps: [] }), false, '未知触发器拒绝')
-  assert.equal(isAutomationDef({ enabled: true, triggers: [{ kind: 'prop' }], steps: [] }), false, 'prop 触发器必须带 prop')
-  assert.equal(
-    isAutomationDef({ enabled: true, triggers: [{ kind: 'tag', tag: 't1' }], steps: [] }),
+    isAutomationDef({ enabled: true, triggers: [{ kind: 'tag', tag: 't1' }], branches: [{ steps: [] }] }),
     false,
     'tag 触发器必须带 on',
   )
+  assert.equal(isAutomationDef({ ...empty, branches: [{ steps: [{ args: {} }] }] }), false, '步骤必须带 cmd')
   assert.equal(
-    isAutomationDef({ enabled: true, triggers: ['manual'], steps: [{ args: {} }] }),
-    false,
-    '步骤必须带 cmd',
-  )
-  assert.equal(
-    isAutomationDef({ enabled: true, triggers: ['manual'], steps: [{ cmd: 'x', args: { a: { ref: 'step' } } }] }),
+    isAutomationDef({ ...empty, branches: [{ steps: [{ cmd: 'x', args: { a: { ref: 'step' } } }] }] }),
     false,
     '引用值域只有 target／now（step 留槽不实现）',
   )
+  assert.equal(isAutomationDef({ ...empty, branches: [{ when: { nonsense: true }, steps: [] }] }), false, '分支 when 必须是 QueryNode')
+  assert.equal(isAutomationDef({ ...empty, branches: [{ steps: [] }, { steps: [] }] }), false, '非末分支不能省 when')
   assert.equal(
-    isAutomationDef({ ...MANUAL_DEF, shortcut: { slot: 'status', priority: 100 } }),
+    isAutomationDef({ ...empty, branches: [{ when: { is: 'b1' }, steps: [] }, { steps: [] }] }),
     true,
-    '快捷键槽：非空槽名 ＋ 有限整数优先级',
+    '末分支无 when 是兜底',
   )
-  for (const shortcut of [
-    {},
-    { slot: '', priority: 100 },
-    { slot: '   ', priority: 100 },
-    { slot: 'status', priority: 1.5 },
-    { slot: 'status', priority: Number.NaN },
-    { slot: 'status', priority: '1' },
-  ]) {
-    assert.equal(isAutomationDef({ ...MANUAL_DEF, shortcut }), false, `非法槽位拒绝：${JSON.stringify(shortcut)}`)
-  }
+  assert.equal(isAutomationDef({ enabled: true, triggers: ['manual'], steps: [MANUAL_BRANCH.steps[0]!] }), false, '旧扁平形状非法')
+  assert.equal(
+    isAutomationDef({ enabled: true, triggers: ['manual'], steps: [], shortcut: { slot: 'status', priority: 100 } }),
+    false,
+    '快捷键槽形状非法',
+  )
 })
 
 test('自动化块是身份块：hasIdentity 认它、外观标记带 automation、名字就是这一行', () => {
@@ -116,29 +110,54 @@ test('复制自动化块：定义不带走（副本不能是第二条同规则�
 
 test('canonicalAutomation：键序固定（定义变没变的比较不受字面量写法影响）', () => {
   const a = canonicalAutomation({
-    steps: [{ cmd: 'c', args: {} }],
+    branches: [{ steps: [{ cmd: 'c', args: {} }] }],
     triggers: ['manual'],
     enabled: true,
   })
-  const b = canonicalAutomation({ enabled: true, triggers: ['manual'], steps: [{ cmd: 'c', args: {} }] })
+  const b = canonicalAutomation({ enabled: true, triggers: ['manual'], branches: [{ steps: [{ cmd: 'c', args: {} }] }] })
   assert.equal(JSON.stringify(a), JSON.stringify(b), '两个写入顺序不同的同一定义 ⇒ canonical 后逐字节相等')
+  assert.equal(
+    JSON.stringify(a),
+    JSON.stringify({ enabled: true, triggers: ['manual'], branches: [{ steps: [{ cmd: 'c', args: {} }] }] }),
+    '定义键序固定为 enabled/triggers/branches',
+  )
   assert.equal(JSON.stringify(canonicalAutomation(a)), JSON.stringify(a), 'canonical 幂等')
 
-  const withSlot = canonicalAutomation({
-    ...MANUAL_DEF,
-    shortcut: { priority: 20, slot: '  status  ' },
+  const withWhen = canonicalAutomation({
+    enabled: true,
+    triggers: ['manual'],
+    branches: [
+      { steps: [{ cmd: 'c', args: {} }], when: { prop: { eq: 'x', id: 'p1' } } },
+      { steps: [] },
+    ],
   })
-  assert.deepEqual(withSlot.shortcut, { slot: 'status', priority: 20 }, '槽名去空白，键序固定')
+  const withWhen2 = canonicalAutomation({
+    enabled: true,
+    triggers: ['manual'],
+    branches: [
+      { when: { prop: { id: 'p1', eq: 'x' } }, steps: [{ cmd: 'c', args: {} }] },
+      { steps: [] },
+    ],
+  })
+  assert.equal(JSON.stringify(withWhen), JSON.stringify(withWhen2), '分支 when 走 canonicalNode：字面量键序不影响')
   assert.equal(
-    JSON.stringify(canonicalAutomation(withSlot)),
-    JSON.stringify(withSlot),
-    '带快捷键槽的 canonical 也幂等',
+    JSON.stringify(withWhen),
+    JSON.stringify({
+      enabled: true,
+      triggers: ['manual'],
+      branches: [
+        { when: { prop: { id: 'p1', eq: 'x' } }, steps: [{ cmd: 'c', args: {} }] },
+        { steps: [] },
+      ],
+    }),
+    '分支键序固定为 when/steps',
   )
+  assert.equal(JSON.stringify(canonicalAutomation(withWhen)), JSON.stringify(withWhen), '带 when 的 canonical 也幂等')
 })
 
 test('readAutomation：坏形状给 null（降级显示），不猜不修', () => {
   const bad = mkBlock('坏规则')
-  bad.props = { _automation: { enabled: 'yes', triggers: ['manual'], steps: [] } }
+  bad.props = { _automation: { enabled: 'yes', triggers: ['manual'], branches: [{ steps: [] }] } }
   assert.equal(readAutomation(bad), null)
 })
 
@@ -164,24 +183,36 @@ test('automations()：先序枚举、软删退场、`_automation` 写后立即�
 
 /* ------------------------------------------------------------ runner：guards 与真原子 */
 
-test('guards：禁用／事件-only／没有步骤／没有目标／自改／条件不满足，各有各的拒绝理由', () => {
+test('guards：禁用／事件-only／没有步骤／没有目标／自改／没选中分支，各有各的拒绝理由', () => {
   const aid = 'auto-1'
   const tid = 'target-1'
-  assert.equal(manualRunGuards(null, aid, tid, true).reason, 'noManual')
+  const noSteps: AutomationDef = { enabled: true, triggers: ['manual'], branches: [{ steps: [] }] }
+  assert.equal(manualRunGuards(null, MANUAL_BRANCH, aid, tid).reason, 'noManual')
   assert.equal(
-    manualRunGuards({ ...MANUAL_DEF, enabled: false }, aid, tid, true).reason,
+    manualRunGuards({ ...MANUAL_DEF, enabled: false }, MANUAL_BRANCH, aid, tid).reason,
     'disabled',
     '停用的先于一切（面板灰着列出它，这是运行前的最后闸）',
   )
   assert.equal(
-    manualRunGuards({ ...MANUAL_DEF, triggers: [{ on: 'entered', query: { prop: { id: 'p1', exists: true } } }] }, aid, tid, true).reason,
+    manualRunGuards(
+      { ...MANUAL_DEF, triggers: [{ on: 'entered', query: { prop: { id: 'p1', exists: true } } }] },
+      MANUAL_BRANCH,
+      aid,
+      tid,
+    ).reason,
     'noManual',
   )
-  assert.equal(manualRunGuards({ ...MANUAL_DEF, steps: [] }, aid, tid, true).reason, 'noSteps')
-  assert.equal(manualRunGuards(MANUAL_DEF, aid, undefined, true).reason, 'noTarget')
-  assert.equal(manualRunGuards(MANUAL_DEF, aid, aid, true).reason, 'selfTarget', '规则不能以自己为目标')
-  assert.equal(manualRunGuards(MANUAL_DEF, aid, tid, false).reason, 'whenFailed')
-  assert.deepEqual(manualRunGuards(MANUAL_DEF, aid, tid, true), { ok: true })
+  assert.equal(manualRunGuards(noSteps, noSteps.branches[0], aid, tid).reason, 'noSteps')
+  assert.equal(manualRunGuards(MANUAL_DEF, MANUAL_BRANCH, aid, undefined).reason, 'noTarget')
+  assert.equal(manualRunGuards(MANUAL_DEF, MANUAL_BRANCH, aid, aid).reason, 'selfTarget', '规则不能以自己为目标')
+  assert.equal(manualRunGuards(MANUAL_DEF, undefined, aid, tid).reason, 'whenFailed', '没有分支命中 ⇒ whenFailed')
+  assert.deepEqual(manualRunGuards(MANUAL_DEF, MANUAL_BRANCH, aid, tid), { ok: true })
+
+  // 批量守卫：目标集由带 when 的分支圈定，没有条件就是全库 ⇒ 拒
+  const step: AutomationStep = { cmd: 'c', args: {} }
+  assert.equal(batchRunGuards({ ...MANUAL_DEF, branches: [{ steps: [step] }] }).reason, 'needWhen')
+  assert.equal(batchRunGuards({ ...MANUAL_DEF, branches: [{ when: { is: 'b1' }, steps: [] }] }).reason, 'noSteps')
+  assert.deepEqual(batchRunGuards({ ...MANUAL_DEF, branches: [{ when: { is: 'b1' }, steps: [step] }] }), { ok: true })
 })
 
 test('真原子：第二步失败 ⇒ 森林逐字节等于进门时（第一步的写入也退回）', () => {
@@ -189,17 +220,13 @@ test('真原子：第二步失败 ⇒ 森林逐字节等于进门时（第一步
   const target = mkBlock('目标块')
   const { kb, store } = fixture([def, target])
 
-  const badDef: AutomationDef = {
-    enabled: true,
-    triggers: ['manual'],
-    steps: [
-      { cmd: 'core.props/set-value', args: { propId: def.id, value: 42 } },
-      { cmd: 'core.props/set-value', args: { propId: def.id, value: '不是数字' } },
-    ],
-  }
+  const steps: AutomationStep[] = [
+    { cmd: 'core.props/set-value', args: { propId: def.id, value: 42 } },
+    { cmd: 'core.props/set-value', args: { propId: def.id, value: '不是数字' } },
+  ]
   const before = forestFingerprint(store.blocks)
   assert.throws(
-    () => runAutomationSteps(kb, target.id, badDef),
+    () => runAutomationSteps(kb, target.id, steps),
     /not valid for kind/,
     '形状校验在原语内部抛——tx 回滚日志接住',
   )
@@ -211,15 +238,11 @@ test('手动全链路：设值＋打标签一步跑完，撤销捕获返回给�
   const target = mkBlock('目标块')
   const { kb } = fixture([def, target])
 
-  const run: AutomationDef = {
-    enabled: true,
-    triggers: ['manual'],
-    steps: [
-      { cmd: 'core.props/set-value', args: { propId: def.id, value: 7 } },
-      { cmd: 'core.tags/add', args: { name: '已复核' } },
-    ],
-  }
-  const r = runAutomationSteps(kb, target.id, run, { lookup: kb })
+  const steps: AutomationStep[] = [
+    { cmd: 'core.props/set-value', args: { propId: def.id, value: 7 } },
+    { cmd: 'core.tags/add', args: { name: '已复核' } },
+  ]
+  const r = runAutomationSteps(kb, target.id, steps, { lookup: kb })
   assert.ok(r)
   assert.equal(r.stepsRun, 2)
   const after = kb.get(target.id)
@@ -235,15 +258,11 @@ test('参数引用：{ref:target} 解析成手动链目标；{ref:now} 按 date 
   const { kb } = fixture([refDef, dateDef, target, other])
 
   const NOW = Date.UTC(2026, 10, 20, 12) // 2026-11-20（本地折算由 dateOfMs 定）
-  const run: AutomationDef = {
-    enabled: true,
-    triggers: ['manual'],
-    steps: [
-      { cmd: 'core.props/set-value', args: { propId: refDef.id, value: { ref: 'target' } } },
-      { cmd: 'core.props/set-value', args: { propId: dateDef.id, value: { ref: 'now' } } },
-    ],
-  }
-  runAutomationSteps(kb, target.id, run, { now: NOW })
+  const steps: AutomationStep[] = [
+    { cmd: 'core.props/set-value', args: { propId: refDef.id, value: { ref: 'target' } } },
+    { cmd: 'core.props/set-value', args: { propId: dateDef.id, value: { ref: 'now' } } },
+  ]
+  runAutomationSteps(kb, target.id, steps, { now: NOW })
   const after = kb.get(target.id)
   assert.equal(after?.props?.[refDef.id], target.id, 'target 引用解析成目标块 id')
   assert.equal(after?.props?.[dateDef.id], dateOfMs(NOW), 'now 定格一次、按值格 kind 折算')
@@ -254,12 +273,8 @@ test('闭集：投影命令（automation/<id>）与未知命令都不是可引�
   assert.ok(!STEP_COMMANDS.some((c) => c.startsWith('automation/')), '投影命令不打准入标记，天然防递归')
   const target = mkBlock('目标块')
   const { kb } = fixture([target])
-  const recursive: AutomationDef = {
-    enabled: true,
-    triggers: ['manual'],
-    steps: [{ cmd: 'automation/some-rule', args: {} }],
-  }
-  assert.throws(() => runAutomationSteps(kb, target.id, recursive), /not a step-capable command/)
+  const steps: AutomationStep[] = [{ cmd: 'automation/some-rule', args: {} }]
+  assert.throws(() => runAutomationSteps(kb, target.id, steps), /not a step-capable command/)
 })
 
 test('remove-tag：归属连正文里的 `#名` 露面一起收（同一笔 tx）', () => {
@@ -270,12 +285,8 @@ test('remove-tag：归属连正文里的 `#名` 露面一起收（同一笔 tx�
   target.props = { _tags: [tag.id] }
   const { kb } = fixture([tag, target])
 
-  const run: AutomationDef = {
-    enabled: true,
-    triggers: ['manual'],
-    steps: [{ cmd: 'core.tags/remove', args: { tagId: tag.id } }],
-  }
-  const r = runAutomationSteps(kb, target.id, run)
+  const steps: AutomationStep[] = [{ cmd: 'core.tags/remove', args: { tagId: tag.id } }]
+  const r = runAutomationSteps(kb, target.id, steps)
   assert.ok(r)
   const after = kb.get(target.id)!
   assert.equal(after.props?._tags, undefined, '归属摘掉（属性袋不留空壳）')
@@ -287,15 +298,11 @@ test('insert-child 与 move：建子块纯文本、移动受「不能进自己�
   const stray = mkBlock('走失的块')
   const { kb } = fixture([parent, stray])
 
-  const run: AutomationDef = {
-    enabled: true,
-    triggers: ['manual'],
-    steps: [
-      { cmd: 'core.tree/insert-child', args: { text: '按模板建的一行' } },
-      { cmd: 'core.tree/move', args: { blockId: stray.id, parentId: parent.id, position: 0 } },
-    ],
-  }
-  const r = runAutomationSteps(kb, parent.id, run)
+  const steps: AutomationStep[] = [
+    { cmd: 'core.tree/insert-child', args: { text: '按模板建的一行' } },
+    { cmd: 'core.tree/move', args: { blockId: stray.id, parentId: parent.id, position: 0 } },
+  ]
+  const r = runAutomationSteps(kb, parent.id, steps)
   assert.ok(r)
   const after = kb.get(parent.id)!
   assert.equal(after.children.length, 2, '建了一个子块，stray 也搬了进来')
@@ -316,9 +323,9 @@ function projFixture(): { kb: MemoryKb; target: Block; rules: Record<string, Blo
     name: '事件规则',
     def: { ...MANUAL_DEF, triggers: [{ on: 'entered', query: { prop: { id: 'p1', eq: 'x' } } }] },
   })
-  const noSteps = mkAutomationBlock({ name: '空步骤', def: { ...MANUAL_DEF, steps: [] } })
+  const noSteps = mkAutomationBlock({ name: '空步骤', def: { ...MANUAL_DEF, branches: [{ steps: [] }] } })
   const broken = mkBlock('坏规则')
-  broken.props = { _automation: { enabled: true, triggers: ['manual'], steps: [{ args: {} }] } }
+  broken.props = { _automation: { enabled: true, triggers: ['manual'], branches: [{ steps: [{ args: {} }] }] } }
   const { kb } = fixture([target, ok, disabled, eventOnly, noSteps, broken])
   return { kb, target, rules: { ok, disabled, eventOnly, noSteps, broken } }
 }
@@ -342,7 +349,7 @@ test('投影：目标不满足条件 ⇒ 灰掉并说明；目标缺位 ⇒ 灰�
   const target = mkBlock('有正文的块')
   const tagged = mkAutomationBlock({
     name: '只对提到「foo」的块',
-    def: { ...MANUAL_DEF, when: { text: 'foo' } },
+    def: { ...MANUAL_DEF, branches: [{ when: { text: 'foo' }, steps: MANUAL_BRANCH.steps }] },
   })
   const { kb } = fixture([target, tagged])
   const noTarget = projectManualAutomations(kb, undefined)
@@ -368,10 +375,14 @@ test('批量运行：目标集由「如果」圈定；每块独立失败、互�
     def: {
       enabled: true,
       triggers: ['manual'],
-      when: { any: [{ is: u.id }, { is: t2.id }] },
-      steps: [
-        { cmd: 'core.props/set-value', args: { propId: numDef.id, value: 42 } },
-        { cmd: 'core.tree/move', args: { blockId: { ref: 'target' }, parentId: pg.id } },
+      branches: [
+        {
+          when: { any: [{ is: u.id }, { is: t2.id }] },
+          steps: [
+            { cmd: 'core.props/set-value', args: { propId: numDef.id, value: 42 } },
+            { cmd: 'core.tree/move', args: { blockId: { ref: 'target' }, parentId: pg.id } },
+          ],
+        },
       ],
     },
   })
@@ -398,7 +409,7 @@ test('批量运行：目标集由「如果」圈定；每块独立失败、互�
 test('批量运行：没有「如果」就拒跑（没有选择器就是全库）', () => {
   const rule = mkAutomationBlock({
     name: '无条件规则',
-    def: { enabled: true, triggers: ['manual'], steps: [{ cmd: 'core.tree/insert-child', args: { text: 'x' } }] },
+    def: { enabled: true, triggers: ['manual'], branches: [{ steps: [{ cmd: 'core.tree/insert-child', args: { text: 'x' } }] }] },
   })
   const plain = mkBlock('随便一块')
   const { kb } = fixture([rule, plain])
@@ -441,7 +452,7 @@ test('事件①：属性触发器——值真变才跑，规则写入并入同�
     def: {
       enabled: true,
       triggers: [{ on: 'entered', query: { prop: { id: state.id, eq: 'c-done' } } }],
-      steps: [{ cmd: 'core.tags/add', args: { tagId: doneTag.id } }],
+      branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: doneTag.id } }] }],
     },
   })
   const { kb } = engineFixture([state, doneTag, target, rule])
@@ -470,7 +481,7 @@ test('事件②：child.added——A 之下新建子块自动打标；重放与�
     def: {
       enabled: true,
       triggers: [{ on: 'entered', query: { up: { is: parentA.id } }, birth: true }],
-      steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }],
+      branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }] }],
     },
   })
   const { kb } = engineFixture([aiTag, parentA, rule])
@@ -508,11 +519,11 @@ test('事件②补：directOnly——孙块上不开火，直接子位照常；�
   const steps = [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }]
   const wideRule = mkAutomationBlock({
     name: 'A 之下打标',
-    def: { enabled: true, triggers: [{ on: 'entered', query: { up: { is: parentA.id } }, birth: true }], steps },
+    def: { enabled: true, triggers: [{ on: 'entered', query: { up: { is: parentA.id } }, birth: true }], branches: [{ steps }] },
   })
   const narrowRule = mkAutomationBlock({
     name: 'A 的直接子块打标',
-    def: { enabled: true, triggers: [{ on: 'entered', query: { up: { is: parentA.id } }, birth: true, directOnly: true }], steps },
+    def: { enabled: true, triggers: [{ on: 'entered', query: { up: { is: parentA.id } }, birth: true, directOnly: true }], branches: [{ steps }] },
   })
 
   const { kb: wide } = engineFixture([aiTag, parentA, wideRule])
@@ -538,7 +549,7 @@ test('事件③：规则失败不牵连用户的写（reactor 不许抛）', () 
     def: {
       enabled: true,
       triggers: [{ on: 'entered', query: { prop: { id: numDef.id, exists: true } } }],
-      steps: [{ cmd: 'core.props/set-value', args: { propId: numDef.id, value: '不是数字' } }],
+      branches: [{ steps: [{ cmd: 'core.props/set-value', args: { propId: numDef.id, value: '不是数字' } }] }],
     },
   })
   const { kb, events } = engineFixture([numDef, target, rule])
@@ -555,15 +566,14 @@ test('事件④：停用的规则不跑；条件不满足不跑；条件按刚�
   tag.props = { _aliases: ['有标记'], _lists: ['tag'] }
   const disabled = mkAutomationBlock({
     name: '停用规则',
-    def: { enabled: false, triggers: [{ on: 'entered', query: { prop: { id: flag.id, exists: true } } }], steps: [{ cmd: 'core.tags/add', args: { tagId: tag.id } }] },
+    def: { enabled: false, triggers: [{ on: 'entered', query: { prop: { id: flag.id, exists: true } } }], branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: tag.id } }] }] },
   })
   const withWhen = mkAutomationBlock({
     name: '只对有正文的',
     def: {
       enabled: true,
       triggers: [{ on: 'entered', query: { prop: { id: flag.id, exists: true } } }],
-      when: { text: '有正文' },
-      steps: [{ cmd: 'core.tags/add', args: { tagId: tag.id } }],
+      branches: [{ when: { text: '有正文' }, steps: [{ cmd: 'core.tags/add', args: { tagId: tag.id } }] }],
     },
   })
   // 两套独立夹具（块对象不可共享：内存库原地改，共享会让两个库互相同步）
@@ -592,7 +602,7 @@ test('事件⑤：容纳链——引用行默认透明**不穿**，触发器打�
     def: {
       enabled: true,
       triggers: [{ on: 'entered', query: { up: { is: realParent.id } }, birth: true }],
-      steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }],
+      branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }] }],
     },
   })
   const { kb } = engineFixture([aiTag, realParent, passThrough, ruleOff])
@@ -611,7 +621,7 @@ test('事件⑤：容纳链——引用行默认透明**不穿**，触发器打�
       def: {
         enabled: true,
         triggers: [{ on: 'entered', query: { up: { is: realParent.id } }, birth: true, followRefs: true }],
-        steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }],
+        branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }] }],
       },
     }),
   ])
@@ -641,7 +651,7 @@ test('事件⑥：父块筛选是条件——{tag} 按标签、{is} 按块', () 
     def: {
       enabled: true,
       triggers: [{ on: 'entered', query: { up: { tag: inboxTag.id } }, birth: true }],
-      steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }],
+      branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }] }],
     },
   })
   const { kb } = engineFixture([aiTag, inboxTag, taggedParent, plainParent, rule])
@@ -661,7 +671,7 @@ test('事件⑥：父块筛选是条件——{tag} 按标签、{is} 按块', () 
     def: {
       enabled: true,
       triggers: [{ on: 'entered', query: { up: { is: named.id } }, birth: true }],
-      steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }],
+      branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: aiTag.id } }] }],
     },
   })
   const { kb: kb2 } = engineFixture([aiTag, named, rule2])

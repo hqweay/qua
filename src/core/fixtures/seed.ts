@@ -533,16 +533,20 @@ export function seedWorkspace(): Workspace {
   blocks.push(...vocab.blocks)
 
   // 自动化样本：一块「如果…就…」——「目录 · 自动化」那一面不是空的，定义体也能直接摸。
-  // 手动触发 ⇒ 只在人点「运行…」时跑；`when` 自己圈目标（这块得是「任务」）。
+  // 手动触发 ⇒ 只在人点「运行…」时跑；分支的 `when` 自己圈目标（这块得是「任务」）。
   const automation = mkAutomationBlock({
     name: s('收尾：把这块标成完成'),
     icon: 'lucide:zap',
     def: {
       enabled: true,
       triggers: ['manual'],
-      when: { tag: vocab.taskTagId },
-      steps: [
-        { cmd: 'core.props/set-value', args: { propId: TASK_STATUS_PROP_ID, value: TASK_STATUS_DONE_ID } },
+      branches: [
+        {
+          when: { tag: vocab.taskTagId },
+          steps: [
+            { cmd: 'core.props/set-value', args: { propId: TASK_STATUS_PROP_ID, value: TASK_STATUS_DONE_ID } },
+          ],
+        },
       ],
     },
   })
@@ -550,12 +554,12 @@ export function seedWorkspace(): Workspace {
   automation.modified = SEED_AT
   blocks.push(automation)
 
-  // 默认 ⌘↵ 的规则：手动、启用、无 `when`（兜底）→ 循环任务状态。
-  // 它是普通自动化块（用户可改可删）；删掉后不会自动重建（见 status-slot 的一次性标记）。
-  const statusSlot = statusSlotBlock(t('ui.automation.statusSlotDefault'))
-  statusSlot.created = SEED_AT
-  statusSlot.modified = SEED_AT
-  blocks.push(statusSlot)
+  // 普通手动规则：启用、兜底分支（无 `when`）→ 循环任务状态。
+  // 它是普通自动化块（用户可改可删），没有固定 id，也没有默认键。
+  const statusRule = statusSlotBlock(t('ui.automation.statusSlotDefault'))
+  statusRule.created = SEED_AT
+  statusRule.modified = SEED_AT
+  blocks.push(statusRule)
 
   // 标签归属先落成 id（新标签块会在这时进森林），再解析 `[[ ]]` 与 `#标签`
   resolveSeedTags(blocks, built.flatMap((b) => b.pendingTags))
@@ -598,8 +602,12 @@ export function seedWorkspace(): Workspace {
       def: {
         enabled: true,
         triggers: [{ on: 'entered', birth: true, query: { up: { is: backlog.id } } }],
-        // 步骤里存**标签 id**（名字会漂，id 不漂）：与所有引用同一条纪律
-        steps: [{ cmd: 'core.tags/add', args: { tagId: vocab.featureTagId } }],
+        branches: [
+          {
+            // 步骤里存**标签 id**（名字会漂，id 不漂）：与所有引用同一条纪律
+            steps: [{ cmd: 'core.tags/add', args: { tagId: vocab.featureTagId } }],
+          },
+        ],
       },
     })
     auto.created = SEED_AT

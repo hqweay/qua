@@ -835,7 +835,7 @@ await check('A29 行首旁注件与首行共中线，且「行下身体的面」
   await page.evaluate(() => {
     const at = Date.now()
     const mk = (id, text, props, children = []) => ({ id, content: [{ t: 'text', v: text }], children, created: at, modified: at, ...(props ? { props } : {}) })
-    const autoDef = { enabled: true, triggers: ['manual'], steps: [{ cmd: 'core.tree/move', args: { blockId: { ref: 'target' }, parentId: 'pg' } }] }
+    const autoDef = { enabled: true, triggers: ['manual'], branches: [{ steps: [{ cmd: 'core.tree/move', args: { blockId: { ref: 'target' }, parentId: 'pg' } }] }] }
     window.__qua.forceForest((forest) => {
       forest.length = 0
       forest.push(

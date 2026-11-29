@@ -767,15 +767,22 @@ function showTagPicker(): void {
   })
 }
 
+  /** 单分支编辑面：条件只改第一条分支，其余分支原样保留 */
+  const withFirstBranchWhen = (def: AutomationDef, when: QueryNode | undefined): AutomationDef => {
+    const [first, ...rest] = def.branches
+    const { when: _drop, ...head } = first!
+    return { ...def, branches: [when === undefined ? head : { ...head, when }, ...rest] }
+  }
+
   /**
    * **自动化条件（`when`）的编辑弹层**：与查询/切片**同一台**条件树组件，落点不同——
-   * 应用写的是 `_automation.when`（整份定义一次写回，一步撤销）。
+   * 应用写的是 `_automation.branches[0].when`（整份定义一次写回，一步撤销）。
    * 草稿清空 ⇒ `when` 回到「无条件」（`{any:[]}` 是 specOfTree 对空草稿的固定答案）。
    */
   function openAutomationWhenBuilder(automationId: string): void {
     const readWhen = (): QueryNode | undefined => {
       const block = kb.get(automationId)
-      return block ? readAutomation(block)?.when : undefined
+      return block ? readAutomation(block)?.branches[0]?.when : undefined
     }
     const anchor = getEd().blockEl(automationId)?.getBoundingClientRect() ?? getEd().caretRect()
     openSpecPopover({
@@ -797,7 +804,7 @@ function showTagPicker(): void {
             toast(t('ui.automation.whenGuardEmptySlots'), 'warn')
             return
           }
-          const next: AutomationDef = { enabled: def.enabled, triggers: def.triggers, steps: def.steps }
+          const next = withFirstBranchWhen(def, undefined)
           void getRegistry().invoke('core.automation/set-def', { automationId, def: next }, 'builder')
           layers.closePopover()
           return
@@ -811,8 +818,7 @@ function showTagPicker(): void {
           }
         }
         const next: AutomationDef = {
-          ...def,
-          when: newWhen,
+          ...withFirstBranchWhen(def, newWhen),
           triggers: def.triggers.map((tr) =>
             tr !== 'manual' && tr.birth === true && topUpOf(tr.query) === undefined ? { ...tr, query: newWhen } : tr,
           ),
@@ -857,7 +863,7 @@ function showTagPicker(): void {
         if (empty) {
           // 清空父块条件 ＝ 槽空态（任意父块）：条件即「如果」——「如果」没有能当触发
           // 条件的原子就拒（「任意父块＋无条件」＝每笔新建都触发，保护性拒绝）
-          const whenQuery = def.when !== undefined ? triggerQueryFromWhen(def.when) : null
+          const whenQuery = def.branches[0]?.when !== undefined ? triggerQueryFromWhen(def.branches[0].when) : null
           if (!whenQuery) {
             toast(t('ui.automation.anyParentNeedsWhen'), 'warn')
             return

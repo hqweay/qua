@@ -21,8 +21,9 @@ import { ensureTagInTx, type TagLookup } from '../kb/ensure-tag.ts'
 import { formatOf, propKindOf, valuesOk } from '../props/props.ts'
 import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
 import { removeRunById, refRunsOf, textRuns, type Run } from '../model/runs.ts'
+import type { QueryNode } from '../query/query.ts'
+import type { AutomationBranch, AutomationDef, AutomationStep } from './automation.ts'
 import type { KbClient, Tx } from '../kb/types.ts'
-import type { AutomationDef, AutomationStep } from './automation.ts'
 
 /** 手动链可用的命令 → 原语（**闭集**：加一步先在这里立一条，递归天然进不来） */
 export const STEP_COMMANDS: readonly string[] = [
@@ -34,6 +35,23 @@ export const STEP_COMMANDS: readonly string[] = [
   'core.tree/insert-child',
   'core.tree/move',
 ]
+
+/**
+ * 分支条件求值：与查询同一份 `matchesSpec`；条件引用了删掉的标签／坏形状时按「不满足」
+ * 处理（面板灰态说得出，运行拦得住），不让一条坏规则掀翻整笔用户的写。
+ */
+export function matchesAutomationWhen(
+  kb: Pick<KbClient, 'matchesSpec'>,
+  when: QueryNode,
+  block: Block,
+  opts?: { blockLocalTags?: boolean },
+): boolean {
+  try {
+    return kb.matchesSpec({ where: when }, block, opts)
+  } catch {
+    return false
+  }
+}
 
 /* ------------------------------------------------------------ guards */
 
@@ -57,36 +75,37 @@ export interface AutomationGuards {
 
 /**
  * 手动链的**准入守卫**。面板投影（灰掉并说明）与运行前拦截共用这一份——
- * 两个答案迟早分叉的地方只允许有一份判据。
+ * 两个答案迟早分叉的地方只允许有一份判据。目标先判（没目标时条件无从求值），
+ * 分支由调用方按目标现选后传进来；没选中 ⇒ `whenFailed`，选中但没步骤 ⇒ `noSteps`。
  */
 export function manualRunGuards(
   def: AutomationDef | null,
+  branch: AutomationBranch | undefined,
   automationId: string,
   targetId: string | undefined,
-  whenOk: boolean,
 ): AutomationGuards {
   if (!def) return { ok: false, reason: 'noManual' }
   if (!def.enabled) return { ok: false, reason: 'disabled' }
   if (!def.triggers.some((tr) => tr === 'manual')) return { ok: false, reason: 'noManual' }
-  if (def.steps.length === 0) return { ok: false, reason: 'noSteps' }
   if (targetId === undefined || targetId === '') return { ok: false, reason: 'noTarget' }
-  // 防自改：规则改自己的定义（enabled／steps）没有任何合理读法，还会自我递归
+  // 防自改：规则改自己的定义（enabled／branches）没有任何合理读法，还会自我递归
   if (targetId === automationId) return { ok: false, reason: 'selfTarget' }
-  if (!whenOk) return { ok: false, reason: 'whenFailed' }
+  if (branch === undefined) return { ok: false, reason: 'whenFailed' }
+  if (branch.steps.length === 0) return { ok: false, reason: 'noSteps' }
   return { ok: true }
 }
 
 /**
  * 批量运行的**准入守卫**（与手动链同一份值域，只是答案不同）：
- * 批量的目标集由「如果」圈出来——没有条件就不跑（没有选择器就是全库）。
+ * 批量的目标集由带 `when` 的分支圈出来——没有条件分支就是全库，宁可拒也不猜。
  * 目标已经按条件查过 ⇒ `whenFailed`／`noTarget` 不在这条路上。
  */
 export function batchRunGuards(def: AutomationDef | null): AutomationGuards {
   if (!def) return { ok: false, reason: 'noManual' }
   if (!def.enabled) return { ok: false, reason: 'disabled' }
   if (!def.triggers.some((tr) => tr === 'manual')) return { ok: false, reason: 'noManual' }
-  if (def.steps.length === 0) return { ok: false, reason: 'noSteps' }
-  if (def.when === undefined) return { ok: false, reason: 'needWhen' }
+  if (!def.branches.some((b) => b.when !== undefined)) return { ok: false, reason: 'needWhen' }
+  if (def.branches.every((b) => b.steps.length === 0)) return { ok: false, reason: 'noSteps' }
   return { ok: true }
 }
 
@@ -181,31 +200,30 @@ export interface StepRunContext {
 }
 
 /**
- * 跑一条自动化定义的**步骤序列**（手动链）。
+ * 跑一组**步骤序列**（手动链）。
  *
  * 真原子：一笔 tx 包住全部步骤，`kb.tx` 的回滚日志保证「任一步失败 ⇒ 内存整批退回、
  * op 只在出口产生 ⇒ 零 op、撤销栈干净」。步骤参数的引用（`{ref:'target'}`／`{ref:'now'}`）
  * 在进 tx 前按 run 开始那一刻定格解析（`now` 逐步现取会两步跨天闹鬼）。
  *
- * @returns 撤销捕获（调用方记栈）＋实际跑了几步；guards 不过给 `null`
- *          （不跑、不报错——面板灰态已经说明过原因）
+ * @returns 实际跑了几步；分支没选中时调用方不进这里（guards 已灰掉）
  */
 export function runAutomationSteps(
   kb: AutomationKb,
   targetId: string,
-  def: AutomationDef,
+  steps: readonly AutomationStep[],
   opts: { now?: number; lookup?: TagLookup } = {},
 ): { stepsRun: number } | null {
   const nowMs = opts.now ?? Date.now()
   let stepsRun = 0
   kb.tx((tx) => {
-    stepsRun = runStepsInTx(kb, tx, targetId, def, { targetId, nowMs }, opts.lookup)
+    stepsRun = runStepsInTx(kb, tx, targetId, steps, { targetId, nowMs }, opts.lookup)
   })
   return { stepsRun }
 }
 
 /**
- * 在**已开着的**事务里跑一条定义的全部步骤（事件引擎用：步骤并入触发事务，
+ * 在**已开着的**事务里跑一组步骤（事件引擎用：步骤并入触发事务，
  * 绝不自开——`kb.tx` 不可重入）。目标不存在等前置错误直接抛，由调用方决定
  * 这次失败牵连多大（手动链＝整笔回滚；事件链＝预检后不该发生）。
  */
@@ -213,12 +231,12 @@ export function runStepsInTx(
   kb: AutomationKb,
   tx: Tx,
   targetId: string,
-  def: AutomationDef,
+  steps: readonly AutomationStep[],
   ctx: StepRunContext,
   lookup?: TagLookup,
 ): number {
   let stepsRun = 0
-  for (const step of def.steps) {
+  for (const step of steps) {
     runStepInTx(kb, tx, step, targetId, ctx, lookup)
     stepsRun++
   }
@@ -233,11 +251,11 @@ export function runStepsInTx(
 export function checkStepsInTx(
   kb: AutomationKb,
   targetId: string,
-  def: AutomationDef,
+  steps: readonly AutomationStep[],
   ctx: StepRunContext,
   lookup?: TagLookup,
 ): void {
-  for (const step of def.steps) stepGuard(kb, step, targetId, ctx, lookup)
+  for (const step of steps) stepGuard(kb, step, targetId, ctx, lookup)
 }
 
 /** 一个步骤的**前置检查**（只判不写；与执行共用同一份判据——分两份迟早分叉） */

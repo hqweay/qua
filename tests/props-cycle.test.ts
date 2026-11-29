@@ -130,9 +130,9 @@ test('自动化步骤：与命令同一份判据，select 循环写 tx（可整�
   const run: AutomationDef = {
     enabled: true,
     triggers: ['manual'],
-    steps: [{ cmd: 'core.props/cycle', args: { propId: def.id } }],
+    branches: [{ steps: [{ cmd: 'core.props/cycle', args: { propId: def.id } }] }],
   }
-  const r = runAutomationSteps(kb, host.id, run)
+  const r = runAutomationSteps(kb, host.id, run.branches[0]!.steps)
   assert.deepEqual(r, { stepsRun: 1 })
   assert.equal(kb.get(host.id)?.props?.[def.id], 'c2', '步骤走同一个 nextCycleValue')
 
@@ -142,7 +142,7 @@ test('自动化步骤：与命令同一份判据，select 循环写 tx（可整�
   const bad: AutomationDef = {
     enabled: true,
     triggers: ['manual'],
-    steps: [{ cmd: 'core.props/cycle', args: { propId: text.id } }],
+    branches: [{ steps: [{ cmd: 'core.props/cycle', args: { propId: text.id } }] }],
   }
-  assert.throws(() => runAutomationSteps(kb, host.id, bad), /cannot cycle/)
+  assert.throws(() => runAutomationSteps(kb, host.id, bad.branches[0]!.steps), /cannot cycle/)
 })

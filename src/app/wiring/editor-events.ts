@@ -45,9 +45,11 @@ import {
   type BelowFields,
   type Block,
   type TriggerChar,
+  type CtxKeys,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { takenWhere } from '../../app/commands-impl.ts'
+import { resolveKey } from '../../core/infra/bindings.ts'
 import { openChoicePicker } from '../../app/choice-picker.ts'
 import { openCalloutTypeCreator, openCalloutTypesManager } from '../../ui/overlay/callout-types.ts'
 import { renderPropsLine } from '../../ui/block-ui/props-line.ts'
@@ -102,10 +104,12 @@ export interface EditorEventsDeps {
   loadDocThen: (ids: readonly string[], then: () => void) => void
   /** 当前中心编辑器是不是只装了这一块且它是内容块（右键删除要提示退出聚焦） */
   isFocusRoot: (id: string) => boolean
+  uiCtx: () => CtxKeys
+  isMac: () => boolean
 }
 
 export function createEditorEvents(deps: EditorEventsDeps) {
-  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshSelectionBar, triggers, isFocusRoot } = deps
+  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshSelectionBar, triggers, isFocusRoot, uiCtx, isMac } = deps
 
   /* ---- 编辑器无关的身体挂载（升到面级：静态面与各编辑岛共用同一批实例） ---- */
 
@@ -121,7 +125,8 @@ export function createEditorEvents(deps: EditorEventsDeps) {
     const runOne = (blockId: string): void => {
       void getRegistry().invoke('core.automation/run', { automationId, blockId }, 'ui')
     }
-    if (def?.when === undefined) {
+    const when = def?.branches[0]?.when
+    if (when === undefined) {
       const rows = runTargetRows({ kb, automationId })
       layers.openMenu({
         rows: rows(''),
@@ -136,7 +141,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
       })
       return
     }
-    const hits = kb.query({ where: def.when }, { excludeIds: [automationId] })
+    const hits = kb.query({ where: when }, { excludeIds: [automationId] })
     const rows: Row[] = []
     if (hits.length > 0) {
       rows.push({
@@ -429,9 +434,14 @@ function viewEvents(
             title: t('menu.title.block'),
           })
         },
-        // ⌘↵：与正文同一条「默认状态槽」命令（岛内接管，避免 CM6 默认插行）
+        // ⌘↵：与正文同一条键位解析——这里只造事件，命令与参数由 resolveKey 决定
         onToggleTask: () => {
-          void getRegistry().invoke('core.automation/run-slot', { slot: 'status', blockId: block.id }, via)
+          const e = new KeyboardEvent('keydown', { key: 'Enter', metaKey: isMac(), ctrlKey: !isMac(), bubbles: true })
+          const hit = resolveKey(e, uiCtx(), isMac()).hit
+          if (hit?.command) {
+            const args = (hit.args as Record<string, unknown> | undefined) ?? {}
+            void getRegistry().invoke(hit.command, { ...args, blockId: block.id }, via)
+          }
         },
         onExit: (dir) => getApp().leaveCodeIsland(dir),
         // 图里的内部链接按名字找目标：找不到给一句话，不「点了没反应」

@@ -1,5 +1,5 @@
 /**
- * **自动化块的数据形状**（触发器＋条件＋步骤）。
+ * **自动化块的数据形状**（触发器＋多分支条件/步骤）。
  *
  * 「命令块」＝带手动触发的自动化，**不新增实体**：`_automation` 是派生身份
  * （与 `_query` 同构）——判定与读形状只有一个入口（本文件的 `isAutomationDef`），
@@ -60,25 +60,22 @@ export interface AutomationStep {
 }
 
 /**
- * **快捷键槽**：一个键绑到一个槽，槽内规则按 `priority` 升序执行第一条命中的。
+ * **一条分支**：条件命中就执行这一组步骤；最后一条可不写 `when` 作兜底。
  *
- * `slot` 是库数据（不是设备偏好）：规则跟着库走；键位覆盖仍住设置面。
- * 空槽＝不参与快捷键（不落盘这一格）。
+ * 多分支把「如果…就…」从整条规则挪到规则内部：一次触发生成多个候选动作时，
+ * 按书写顺序选第一条命中的分支，而不是为一个目标建多份规则。
  */
-export interface AutomationShortcut {
-  slot: string
-  priority: number
+export interface AutomationBranch {
+  /** 缺省＝无条件兜底（只有最后一条允许缺省） */
+  when?: QueryNode
+  steps: AutomationStep[]
 }
 
 export interface AutomationDef {
   /** 停用的自动化不执行（手动投影里也不列）；默认停用——分享来的规则不自觉生效 */
   enabled: boolean
   triggers: AutomationTrigger[]
-  /** 条件（QueryNode）：目标不满足就整条不跑（面板里灰掉并说明，不是隐藏） */
-  when?: QueryNode
-  steps: AutomationStep[]
-  /** 快捷键槽（可选）：同一槽内按 priority／id 排序，第一条条件命中的执行 */
-  shortcut?: AutomationShortcut
+  branches: AutomationBranch[]
 }
 
 /* ------------------------------------------------------------ 判定 */
@@ -116,12 +113,12 @@ function isStep(v: unknown): v is AutomationStep {
   return Object.values(s.args).every(isArgRef)
 }
 
-/** 快捷键槽的形状：非空槽名 ＋ 有限整数优先级 */
-function isShortcut(v: unknown): v is AutomationShortcut {
+/** 一条分支的形状：条件可选，步骤是数组（空数组合法，guard 挡运行） */
+function isBranch(v: unknown): v is AutomationBranch {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false
-  const s = v as { slot?: unknown; priority?: unknown }
-  if (typeof s.slot !== 'string' || s.slot.trim() === '') return false
-  return typeof s.priority === 'number' && Number.isFinite(s.priority) && Number.isInteger(s.priority)
+  const b = v as Partial<AutomationBranch>
+  if (b.when !== undefined && !isQueryNode(b.when)) return false
+  return Array.isArray(b.steps) && b.steps.every(isStep)
 }
 
 /**
@@ -134,10 +131,11 @@ export function isAutomationDef(v: unknown): v is AutomationDef {
   if (typeof d.enabled !== 'boolean') return false
   if (!Array.isArray(d.triggers) || d.triggers.length === 0) return false
   if (!d.triggers.every(isAutomationTrigger)) return false
-  if (d.when !== undefined && !isQueryNode(d.when)) return false
-  if (!Array.isArray(d.steps)) return false
-  if (d.shortcut !== undefined && !isShortcut(d.shortcut)) return false
-  return d.steps.every(isStep)
+  if (!Array.isArray(d.branches) || d.branches.length === 0) return false
+  if (!d.branches.every(isBranch)) return false
+  // 兜底分支只能在最后；旧的扁平 when/steps/shortcut 一律不读（旧定义非法）
+  if (d.branches.slice(0, -1).some((b) => b.when === undefined)) return false
+  return true
 }
 
 /**
@@ -173,49 +171,29 @@ export function hasManualTrigger(def: AutomationDef): boolean {
   return def.triggers.some((tr) => tr === 'manual')
 }
 
-/* ------------------------------------------------------------ 快捷键槽 */
-
-/** 槽内一条候选：自动化块 id ＋ 已读出的定义 */
-export interface ShortcutRule {
-  id: string
-  def: AutomationDef
-}
+/* ------------------------------------------------------------ 分支选择 */
 
 /**
- * 收集一个槽的候选：**手动 ＋ 启用 ＋ 同槽**，按 `priority` 升序、同优先级按块 id 升序。
- *
- * 停用不是「排后面」而是**不参与**；空槽不匹配任何键。排序只在这一处，
- * 运行与测试看到的是同一个确定性顺序。
- */
-export function shortcutRules(
-  entries: readonly { id: string; def: AutomationDef | null }[],
-  slot: string,
-): ShortcutRule[] {
-  const want = slot.trim()
-  if (want === '') return []
-  return entries
-    .flatMap((e): ShortcutRule[] =>
-      e.def && e.def.enabled && hasManualTrigger(e.def) && e.def.shortcut?.slot.trim() === want
-        ? [{ id: e.id, def: e.def }]
-        : [],
-    )
-    .sort((a, b) => {
-      const d = a.def.shortcut!.priority - b.def.shortcut!.priority
-      return d !== 0 ? d : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
-    })
-}
-
-/**
- * 槽内**第一条条件命中**的规则；`when` 缺省＝兜底（永远命中）。
+ * **第一条命中的分支**：按书写顺序判断，`when` 命中即停；最后一条缺省 `when` 的
+ * 分支是无条件兜底（前面的非法缺省由校验器挡住，这里也跳过）。
  *
  * 只看条件，不执行：步骤失败是「这条坏了」，调用方必须停在那里报错，
  * 不许静默落到下一条（否则坏规则会被后面的兜底掩盖）。
  */
-export function firstShortcutMatch(
-  rules: readonly ShortcutRule[],
-  matchesWhen: (def: AutomationDef) => boolean,
-): ShortcutRule | undefined {
-  return rules.find((r) => r.def.when === undefined || matchesWhen(r.def))
+export function firstMatchingBranch(
+  branches: readonly AutomationBranch[],
+  matchesWhen: (when: QueryNode) => boolean,
+): AutomationBranch | undefined {
+  const last = branches.length - 1
+  for (let i = 0; i < branches.length; i++) {
+    const branch = branches[i]!
+    if (branch.when === undefined) {
+      if (i === last) return branch
+      continue
+    }
+    if (matchesWhen(branch.when)) return branch
+  }
+  return undefined
 }
 
 /**
@@ -259,13 +237,11 @@ export function canonicalAutomation(def: AutomationDef): AutomationDef {
           ...(tr.directOnly === true ? { directOnly: true as const } : {}),
         },
   )
-  const steps = def.steps.map((s) => ({ cmd: s.cmd, args: { ...s.args } }))
-  const out: AutomationDef = { enabled: def.enabled, triggers, steps: def.steps.length === 0 ? [] : steps }
-  if (def.when !== undefined) out.when = def.when
-  if (def.shortcut !== undefined) {
-    out.shortcut = { slot: def.shortcut.slot.trim(), priority: def.shortcut.priority }
-  }
-  return out
+  const branches: AutomationBranch[] = def.branches.map((b) => ({
+    ...(b.when !== undefined ? { when: canonicalNode(b.when) } : {}),
+    steps: b.steps.map((s) => ({ cmd: s.cmd, args: { ...s.args } })),
+  }))
+  return { enabled: def.enabled, triggers, branches }
 }
 
 /* ------------------------------------------------------------ 造块 */

@@ -158,10 +158,10 @@ test('自动化样本：一条手动规则（when 圈「任务」、步骤写完
     (b) => plainText(b.content).trim() === '任务' && b.props?._lists?.includes('tag'),
   )
   assert.ok(taskTag, '应有「任务」标签块')
-  assert.deepEqual(def!.when, { tag: taskTag!.id }, '条件圈的是「任务」：别的块不满足就不跑')
-  assert.equal(def!.steps.length, 1)
-  assert.equal(def!.steps[0]!.cmd, 'core.props/set-value')
-  assert.deepEqual(def!.steps[0]!.args, { propId: TASK_STATUS_PROP_ID, value: TASK_STATUS_DONE_ID })
+  assert.deepEqual(def!.branches[0]!.when, { tag: taskTag!.id }, '条件圈的是「任务」：别的块不满足就不跑')
+  assert.equal(def!.branches[0]!.steps.length, 1)
+  assert.equal(def!.branches[0]!.steps[0]!.cmd, 'core.props/set-value')
+  assert.deepEqual(def!.branches[0]!.steps[0]!.args, { propId: TASK_STATUS_PROP_ID, value: TASK_STATUS_DONE_ID })
 })
 
 test('镜像、算作、子块行头属性三份样本的数据形状（要拿到已建块 id 才能写的那批）', () => {
@@ -229,16 +229,17 @@ test('«候选功能»：普通容器带一条表格看法；一条圈住它的�
   assert.ok(backlog!.children.length >= 2, `容器里应有样本行：${backlog!.children.length}`)
 
   // ② 自动化：出生触发器 ＋ 父块条件 ＋ 打标签一步
-  const auto = ws.blocks.find(
-    (b) => isAutomationBlock(b) && plainText(b.content).trim() !== '收尾：把这块标成完成',
-  )
+  const auto = ws.blocks.find((b) => {
+    if (!isAutomationBlock(b)) return false
+    const d = readAutomation(b)
+    return !!d && d.triggers.some((tr) => tr !== 'manual')
+  })
   assert.ok(auto, '应有一条按父块触发的自动化样本')
   const def = readAutomation(auto!)
   assert.ok(def, '定义必须读得出来（形状合法）')
   assert.equal(def!.enabled, true, '样本规则开着：新建行当场打标签')
   assert.equal(def!.triggers.length, 1)
   const tr = def!.triggers[0]!
-  assert.notEqual(tr, 'manual', '这不是手动规则')
   if (tr !== 'manual') {
     assert.equal(tr.on, 'entered')
     assert.equal(tr.birth, true, '含 up 的触发器必须 birth：容纳链只在诞生时刻求值')
@@ -249,7 +250,7 @@ test('«候选功能»：普通容器带一条表格看法；一条圈住它的�
     (b) => plainText(b.content).trim() === '功能' && b.props?._lists?.includes('tag'),
   )
   assert.ok(featureTag, '应有「功能」标签块')
-  assert.deepEqual(def!.steps, [{ cmd: 'core.tags/add', args: { tagId: featureTag!.id } }], '步骤只有一个：按 id 打标签')
+  assert.deepEqual(def!.branches[0]!.steps, [{ cmd: 'core.tags/add', args: { tagId: featureTag!.id } }], '步骤只有一个：按 id 打标签')
 })
 
 /* ------------------------------------------------------------- 思维导图样本 */
