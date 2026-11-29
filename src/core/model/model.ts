@@ -8,14 +8,6 @@ import { isHexColor, normalizeRuns, plainText, textRuns, type Anno, type Run } f
 import { mapAnnos } from './annos.ts'
 
 /**
- * 「任务做完了没有」的**读法**（不是落盘形状）。
- *
- * 落盘的是一个真实的属性槽（见 `core/props.ts` 的 `closureOf`），这里只是它的
- * 三态投影：查询条件、诊断面、菜单上下文键都按这三个值说话。
- */
-export type ClosureState = 'open' | 'closed'
-
-/**
  * **列表**：这一块以哪个身份**露面**（页列表 / 标签列表），与「有什么数据」是两套语义。
  *
  * 判据：**地址回答「它是谁」，列表回答「它在哪个列表里出现」。**
@@ -406,25 +398,11 @@ export type SystemPropId =
    */
   | '_choices'
   /**
-   * ⚠️ **旧形状的残留**：选项还是块时，可见范围住在这里（选项块上）。
+   * 属性定义的**用途**（见 `core/props.ts` 的 `useOf`）：一条属性拿来干什么。
    *
-   * 选项作用域已退役；这一格只为**桌面真机遗留库**的旧选项子块
-   * 保留**读形状兼容**（系统键登记），不参与过滤、不出 UI、不再写入。
-   */
-  /**
-   * 属性定义的**用途**（见 `core/props.ts` 的 `useOf`）：`status`（任务状态）。
-   *
-   * 语义和显示是两件事：`_use` 说这条属性拿来干什么，`_check` 说它显示成勾选框。
-   * 现在只有 `status`；优先级先作为普通 select，等有应用级消费者再扩。
+   * 用途是开放命名空间里的数据，不是封闭枚举；语义消费者按 id 精确匹配。
    */
   | '_use'
-  /**
-   * 属性定义的**勾选框映射**（见 `core/props.ts` 的 `checkOf`）：`{ on, off }`。
-   *
-   * 「勾选写哪个选项、取消写哪个选项」是显示/编辑映射，本身不等于任务语义；
-   * `_use: 'closure'` 时才同时驱动 `closureOf`/删除线/⌘↵。多值属性不能有它。
-   */
-  | '_check'
   /**
    * 字段定义的**基数**（见 `core/props.ts` 的 `cardinalityOf`）：`one`（缺省）／`many`。
    *

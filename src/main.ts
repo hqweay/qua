@@ -12,6 +12,7 @@ document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
 import './styles.css'
 import { assetOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, findInForest, flatten, FEED_INITIAL, feedDays, hasLiveChildren, isJournal, journalId, locate, mkBlock, mkJournalBlock, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { readAutomation, automationName } from './core/automation/automation.ts'
+import { STATUS_SLOT_INSTALLED_KEY, installStatusSlotOnce, shortcutDefaultKey, statusSlotBlock } from './core/automation/status-slot.ts'
 import { plainText } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
@@ -58,7 +59,7 @@ import { setupSurface } from './app/wiring/surface.ts'
 import { setupDocks } from './app/wiring/docks.ts'
 import { setupCardMenus } from './app/wiring/dock-menus.ts'
 import { setupPanels } from './app/wiring/panels.ts'
-import { createClosureStamp, createProjectionRefMeta } from './app/wiring/closure-stamp.ts'
+import { createProjectionRefMeta } from './app/wiring/projection-ref-meta.ts'
 import { setupAtomPopovers } from './app/wiring/atom-popovers.ts'
 import { createRefPeek } from './ui/block-refs/popover.ts'
 import { routeFieldAffordance } from './view/editor/field-affordance.ts'
@@ -207,10 +208,8 @@ const store = createWorkspaceStore(
  * 桌面宿主有库面 ⇒ 折叠表／dock／露面视图／日记栏由设备 store 顺手写进**库的 settings 表**，
  * 两个库各自一份、互不指涉；web 宿主没有库面（单库演示），全部暂住设备键，行为不变。
  */
-const deviceStore = createDeviceStore(
-  createLocalStorageAdapter(DEVICE_KEY),
-  LIBRARY_BRIDGE?.getSetting ? createLibrarySettingsPort(LIBRARY_BRIDGE) : undefined,
-)
+const librarySettings = LIBRARY_BRIDGE?.getSetting ? createLibrarySettingsPort(LIBRARY_BRIDGE) : undefined
+const deviceStore = createDeviceStore(createLocalStorageAdapter(DEVICE_KEY), librarySettings)
 
 /**
  * **资产库**：字节的唯一去处。与内容存储同一条分叉判据（`window.qua` 在不在）：
@@ -1486,6 +1485,8 @@ function swapWorkspace(next: Workspace, save: boolean): void {
   device.bodyFolded = {}
   scheduleDeviceSave()
   blocks.reset(next.blocks)
+  // 换库＝换自动化定义：槽位与默认键都要按新库重算（空白库也带默认状态槽）
+  setKeyActions(buildKeyActions())
   // 角标的全库答案按库算：旧库的缓存不能跟着块 id 过河
   clearRefBadgeCache()
   const p = activeBlock()
@@ -2036,13 +2037,6 @@ const app: App = {
     pageDeps.run((tx) => tx.insert(block, loc.parent?.id ?? null, loc.index + 1))
     return block.id
   },
-  /**
-   * 切换待办：判据在 `core/props/closure.ts`，编辑器只负责事务与重画。
-   * 编辑器的方法已能寻址「不在本视图 doc 里」的块（`locateAny`）。
-   */
-  toggleClosure: (blockId, propId) => ed.toggleClosure(blockId, propId),
-  clearClosure: (blockId) => ed.clearClosure(blockId),
-
   // 导航历史（中心槽走到哪）；与 undo/redo 的撤销栈无关
   historyBack: () => historyGo('back'),
   historyForward: () => historyGo('forward'),
@@ -2516,11 +2510,7 @@ function focusSourceInMain(blockId: string): void {
 
 let panels: ReturnType<typeof setupPanels>
 
-/**
- * 投影的任务完成态：一个注入点管所有表面（表格／大纲表格／卡片／日历／导图）。
- * 字段表随写作废、懒重建，见 `app/wiring/closure-stamp.ts`。
- */
-const stampClosure = createClosureStamp(blocks)
+/** 投影的行内引用元信息：目标有没有字段（表格／大纲表格／卡片／日历／导图共用）。 */
 const projectionRefMeta = createProjectionRefMeta(blocks)
 
 /**
@@ -2646,8 +2636,6 @@ const {
   // 表格标题列画的是**块的样子**：投影与正文同一条路（run/marks/引用/图片）
   project: (b, into) => {
     fillBlockText(into, b, (id) => blocks.find(id), assetViewOf, markAssetMissing, projectionRefMeta)
-    // 投影也要看得出「关闭了」：判据与大纲同一份（`closureOf`），住在装配层的唯一投影入口
-    stampClosure(b, into)
   },
   /**
    * 卡片读态的**图片身体**：与正文同一条画法（`drawAssetBody`），但不给宽度把手——
@@ -2898,13 +2886,40 @@ function buildKeyActions(): KeyAction[] {
       command: 'core.automation/run-slot',
       title: t('ui.automation.shortcutKeyTitle', { slot }),
       args,
-      defaultKey: null,
+      // 默认槽 `status` 自带默认键；用户覆盖仍优先（`effectiveKey` 先查覆盖表）。
+      defaultKey: shortcutDefaultKey(slot),
       scope: 'library',
     })
   }
   return [...actions.values()]
 }
 setKeyActions(buildKeyActions())
+
+/**
+ * 旧库的一次性安装：种子里已经有默认规则；已有内容的库启动时补一次，
+ * 用库设置标记 `status-slot-installed` 记住「装过」。用户删掉规则后不重建。
+ *
+ * 只在有库设置端口的宿主上跑（桌面）；web 单库没有 settings 表，新建/空白库由种子带规则。
+ */
+async function bootstrapStatusSlot(): Promise<void> {
+  if (!librarySettings) return
+  const result = await installStatusSlotOnce({
+    name: t('ui.automation.statusSlotDefault'),
+    installed: async () => (await librarySettings.get(STATUS_SLOT_INSTALLED_KEY)) !== null,
+    automations: () => kb.automations(),
+    create: (name) => {
+      run((tx) => tx.insert(statusSlotBlock(name), null, kb.roots().length))
+    },
+    markInstalled: async () => {
+      const saved = await librarySettings.set(STATUS_SLOT_INSTALLED_KEY, '1')
+      if (!saved.ok) console.warn('[boot] status slot install flag not saved:', saved.error)
+      return saved.ok
+    },
+  })
+  // 规则可能刚插进来：动作表要跟着重算，否则首个 ⌘↵ 没有候选。
+  if (result === 'installed' || result === 'existing') setKeyActions(buildKeyActions())
+}
+void bootstrapStatusSlot()
 
 // 让「块菜单」这类命令也能从面板/键盘走到
 ed.events.mounted = () => {

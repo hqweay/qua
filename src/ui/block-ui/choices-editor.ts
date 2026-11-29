@@ -18,15 +18,11 @@
  */
 import { onCommitKeys } from './keys.ts'
 import {
-  CLOSURE_USE,
   allChoicesOf,
-  cardinalityOf,
-  checkOf,
   choiceColorCss,
   choicesOf,
   propKindOf,
   uiPositionOf,
-  useOf,
   type Block,
   type PropChoice,
   type UiPosition,
@@ -44,9 +40,7 @@ export interface ChoiceActions {
   setIcon: (choiceId: string, icon: string) => void
   /** 写选项颜色（空串＝摘色，渲染中性） */
   setColor: (choiceId: string, color: string) => void
-  /** 写/摘勾选框映射；`closure: true` 同时标为库级唯一的任务状态 */
-  setCheck: (defId: string, spec: { on: string; off: string; closure: boolean } | null) => void
-  /** 单值/多值（多选不能是勾选框/任务状态；切回单值有「仍有块选了多个值」的守卫） */
+  /** 单值/多值（切回单值有「仍有块选了多个值」的守卫） */
   setCardinality: (defId: string, cardinality: 'one' | 'many') => void
   /** 定义块的快捷入口位置（block-left ＝ 块左侧图标；panel ＝ 只留属性卡） */
   setUiPosition: (defId: string, position: UiPosition) => void
@@ -152,144 +146,12 @@ export class ChoicesEditor {
     section.appendChild(list)
 
     if (focusTag === '') {
-      section.appendChild(this.checkSection(def))
       const deleted = this.deletedBlock(def)
       if (deleted) section.appendChild(deleted)
     }
 
     section.appendChild(this.addForm(def))
     this.root.appendChild(section)
-  }
-
-  /**
-   * **勾选框映射**（`_check {on, off}`）与任务状态用途（`_use: 'closure'`）。
-   *
-   * 两个决定分开：
-   *   · 「显示为勾选框」只影响编辑/显示（勾选写 on、取消写 off），普通属性也能用；
-   *   · 「勾选表示完成」把它标成库级唯一的关闭态用途（划线/⌘↵/closureOf）。
-   * 多值属性不能勾选（单值才能「勾一个」）；少于两个选项时不给开。
-   */
-  private checkSection(def: Block): HTMLElement {
-    const box = document.createElement('div')
-    box.className = 'choices-check'
-    if (cardinalityOf(def) === 'many') return box
-
-    const all = choicesOf(def)
-    const check = checkOf(def)
-    const closure = useOf(def) === CLOSURE_USE
-
-    const toggle = document.createElement('label')
-    toggle.className = 'cc-toggle'
-    const cb = document.createElement('input')
-    cb.type = 'checkbox'
-    cb.className = 'prop-check'
-    cb.dataset.choiceCheck = '1'
-    cb.checked = check !== undefined
-    cb.disabled = all.length < 2
-    cb.addEventListener('change', () => {
-      if (cb.checked) {
-        const on = all[0]?.id ?? ''
-        const off = all[1]?.id ?? ''
-        this.deps.write.setCheck(def.id, on && off ? { on, off, closure: false } : null)
-      } else {
-        this.deps.write.setCheck(def.id, null)
-      }
-      this.render()
-    })
-    const label = document.createElement('span')
-    label.textContent = t('ui.props.choice.check')
-    toggle.append(cb, label)
-    // 「至少两个选项」是**输入约束**，不是说明文字：留在界面上，不塞进 tip。
-    if (all.length < 2) {
-      const hint = document.createElement('span')
-      hint.className = 'choices-hint'
-      hint.textContent = t('ui.props.choice.checkNeedTwo')
-      toggle.appendChild(hint)
-    }
-    box.appendChild(toggle)
-    if (!check) return box
-
-    /**
-     * 映射区：一行一个决定。图标说「勾／未勾」，颜色说哪一边是关闭态；
-     * 值域仍由下拉承担——三个视觉层各管一件事，不再靠一行挤五个元素。
-     */
-    const map = document.createElement('div')
-    map.className = 'cc-map'
-    const names = new Map(all.map((c) => [c.id, c.label.trim() || c.id.slice(-6)]))
-    const selectRow = (which: 'on' | 'off'): HTMLElement => {
-      const row = document.createElement('label')
-      row.className = 'cc-row'
-      row.dataset.ccRole = which
-      const ico = document.createElement('span')
-      ico.className = 'cc-ico'
-      renderIcon(
-        ico,
-        which === 'on' ? 'lucide:circle-check' : 'lucide:circle',
-        which === 'on' ? 'circle-check' : 'circle',
-        'md',
-      )
-      const text = document.createElement('span')
-      text.className = 'cc-label'
-      text.textContent = t(which === 'on' ? 'ui.props.choice.checkOn' : 'ui.props.choice.checkOff')
-      const sel = document.createElement('select')
-      sel.className = 'prop-input'
-      sel.dataset.choiceCheckWhich = which
-      const seen = new Set<string>()
-      for (const c of all) {
-        seen.add(c.id)
-        const o = document.createElement('option')
-        o.value = c.id
-        o.textContent = names.get(c.id) ?? c.id.slice(-6)
-        sel.appendChild(o)
-      }
-      const current = check[which]
-      // 映射指向软删/不可见选项时仍显示出来，不静默改成另一个值
-      if (!seen.has(current)) {
-        const o = document.createElement('option')
-        o.value = current
-        o.textContent = t('ui.props.choice.deleted')
-        sel.appendChild(o)
-      }
-      sel.value = current
-      sel.addEventListener('change', () => {
-        const next = { on: which === 'on' ? sel.value : check.on, off: which === 'off' ? sel.value : check.off }
-        this.deps.write.setCheck(def.id, { ...next, closure })
-        this.render()
-      })
-      row.append(ico, text, sel)
-      return row
-    }
-    map.append(selectRow('on'), selectRow('off'))
-
-    /**
-     * 关闭态：开关 ＋ 短语 ＋ 说明图标。
-     *
-     * 说明（块标后变方框、划线、`⌘↵`）是解释而非操作，退到 `data-tip`；
-     * 行本身只留用户要做的那个决定。外层用 `div` 包：点说明图标不该顺手切换开关。
-     */
-    const statusRow = document.createElement('div')
-    statusRow.className = 'cc-state'
-    statusRow.dataset.on = closure ? '1' : '0'
-    const slabel = document.createElement('label')
-    slabel.className = 'cc-state-label'
-    const sbox = document.createElement('input')
-    sbox.type = 'checkbox'
-    sbox.className = 'prop-check'
-    sbox.dataset.choiceStatus = '1'
-    sbox.checked = closure
-    sbox.addEventListener('change', () => {
-      this.deps.write.setCheck(def.id, { on: check.on, off: check.off, closure: sbox.checked })
-      this.render()
-    })
-    const stext = document.createElement('span')
-    stext.className = 'cc-label'
-    stext.textContent = t('ui.props.choice.checkStatus')
-    slabel.append(sbox, stext)
-    statusRow.append(slabel, sectionInfo(t('ui.props.choice.checkStatusHint')))
-    map.appendChild(statusRow)
-
-    box.appendChild(map)
-    return box
   }
 
   /* ---------------------------------------------------------- 行 */

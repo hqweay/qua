@@ -33,7 +33,6 @@ test('块级 ctx：准入只有「今天不删」这一条，身份不再决定�
   assert.equal(normal.blockCanDelete, true, '普通块走软删')
   assert.equal(normal.blockHasPageRole, false)
   assert.equal(normal.blockHasTagRole, false)
-  assert.equal(normal.blockClosure, 'paragraph')
   assert.equal(normal.blockCanConvertType, true)
 
   const p = ctxOf(page())
@@ -108,7 +107,6 @@ test('作用域切分：块级动作在记录面可用，位置/选区动作不�
     'core.block/configure',
     'core.block/move-to',
     'core.block/delete',
-    'core.editor/toggle-closure',
     'core.editor/copy-block',
     'core.editor/duplicate-block',
   ]) {

@@ -52,19 +52,11 @@ import {
   relationsTo,
   isRefKind,
   fieldTableOf,
-  applyClosurePlan,
-  closurePlanFor,
-  checkNextOf,
-  closureFieldOf,
   setValue,
-  clearValue,
-  closureOf,
-  TASK_STATUS_PROP_ID,
   canWriteText,
   isOwnEdit,
   type Block,
   type BodyKind,
-  type ClosurePlan,
   type CtxKeys,
   type Doc,
   type FieldTable,
@@ -133,8 +125,6 @@ import type { AssetView } from '../../core/infra/assets.ts'
 import { ensureTagInTx, tagLookupOf } from '../../core/kb/ensure-tag.ts'
 import { deferAliasGate } from '../../core/kb/alias-gate.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
-// 任务状态定义块的事务内按需物化：落值之前保证定义在，面板才有行可画
-import { ensureTaskStatusInTx } from '../../core/kb/ensure-task.ts'
 // 用户可见文案一律走 t
 import { t } from '../../core/infra/msg.ts'
 import { ALLOWED_ROW_CHILDREN, BODY_HIDDEN_LIFECYCLE, BODY_HOST_SELECTOR, EDIT_ISLAND_ATTR, inTitleGap, isReadonlyBlock, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
@@ -680,11 +670,6 @@ export type AcceptPick =
   | { kind: 'newTag'; name: string; action: 'inline' | 'assign' | 'instance' }
   | { kind: 'tag'; name: string }
 
-/**
- * 一次「切换待办」要写哪一格的判据住在 `core/props/closure.ts`：
- * 单块、批量与记录面共用同一份，编辑器只负责事务与重画。
- */
-
 export class BlockEditor {
   container: HTMLElement
   doc: Doc
@@ -851,8 +836,7 @@ export class BlockEditor {
   /** 空块占位（见 `ViewOpts.emptyPlaceholder`；省略＝默认）；渲染协作对象画行时读它 */
   readonly emptyPlaceholder: string | undefined
   /**
-   * **字段读取表**（懒建）：判「这块是不是任务」要看标签声明（`closureOf`），
-   * 逐块现建要扫两趟森林。
+   * **字段读取表**（懒建）：判「这块有没有这一栏」要看标签声明，逐块现建要扫两趟森林。
    *
    * 失效键与行派生同一套口径：`structureRevision`（标签/定义块的成员与位置变了）、
    * `propsRevision`（声明/kind/缺省值变了）、**索引对象身份**（索引被丢弃重建）。
@@ -1146,16 +1130,6 @@ export class BlockEditor {
       table,
     }
     return table
-  }
-
-  /**
-   * 这一块在哪：先在本视图装载的树里找，再退到整片森林。
-   *
-   * 记录面（查询结果／派生栏）的块不在任何编辑器的 `doc` 里；「对一块做什么」
-   * 的块级动作要能寻址它，否则只能从菜单里消失或静默失败。
-   */
-  private locateAny(id: string) {
-    return locate(this.doc, id) ?? locate({ roots: this.store.blocks }, id)
   }
 
   /**
@@ -1517,7 +1491,7 @@ export class BlockEditor {
     const root = this.doc.roots[0]
     if (!root) return
     unfoldBlock(this.doc, root.id)
-    this.insert.insertBlockAfter(root.id, '', undefined, { reuseBlank: false })
+    this.insert.insertBlockAfter(root.id, '', { reuseBlank: false })
   }
 
   /**
@@ -2041,10 +2015,10 @@ export class BlockEditor {
         /**
          * 白名单按**类名集合**匹配，不按 `className` 全等。
          *
-         * 渲染层放进去的节点会带状态类：`block-dom` 里 `if (closure === 'closed') tx.classList.add('closed')`
-         * ⇒ 完成态任务块的正文槽 className 是 `"tx done"`。全等匹配认不出它，就会把**正文槽
-         * 连同里面的整段字**当游离内容删掉。实测（2026-11-12）：点「完成态任务块」的块下属性行，
-         * 正文整段消失，而模型一字未动（⌘Z 无效、聚焦别处再回来又画出来）。
+         * 渲染层放进去的节点会带状态类（例如正文槽上的修饰态）。全等匹配认不出
+         * `"tx xxx"`，就会把**正文槽连同里面的整段字**当游离内容删掉。实测
+         * （2026-11-12）：点「带状态的行」的块下属性行，正文整段消失，而模型一字未动
+         * （⌘Z 无效、聚焦别处再回来又画出来）。
          *
          * 判据放宽到「有任一白名单类」不损原意：这一格本来就是「渲染层自己放的那几种」，
          * 加状态类不改它的身份。
@@ -3067,8 +3041,7 @@ export class BlockEditor {
 
   /**
    * **gutter 上 select 类图标的取值菜单**：把锚点交给装配层开选项菜单。
-   * 入口有三条：左键点普通 select、⌥+点状态标记、右键点任何 select 类图标
-   * （状态标记的普通左键不走这里——那一下翻完成，见 `toggleClosure`）。
+   * 入口有两条：左键点普通 select、右键点任何 select 类图标。
    */
   pickGutterValue(id: string, propId: string, anchor: DOMRect): void {
     if (!locate(this.doc, id)) return
@@ -3076,115 +3049,18 @@ export class BlockEditor {
   }
 
   /**
-   * **勾 / 取消勾选**这一行 gutter 上那个任务开关。
-   *
-   * 写的是**属性值**，不是块字段：任务状态是一个真实字段（有定义块、能进查询、能导出），
-   * 所以这里走 `setValue`。`gutterFieldsOf` 是唯一的「这一行有哪些 gutter 字段」来源，
-   * 点方框与菜单命令共用它 ⇒ 两条入口不会对同一行给出不同答案。
-   *
-   * 完成型字段是 select（值＝选项块 id）：切换是**完成 ⇄ 未完成**的二元互换，
-   * 「进行中」不进快捷键 —— 它是显式意图，走属性编辑器或看板拖列去设。
-   * 同一行上别的 checkbox 字段仍是布尔翻转（「未填」也算没勾，一次点击就是打上勾）。
-   *
-   * ⚠️ 这一行**一个 gutter 字段都没有**时（例如从菜单对普通块按「切换待办」）：
-   *    落「待办」而不是「完成」。落下去之后它就成了这一块的**自有字段**，
-   *    gutter 上随即出现方框 —— 于是「先成为一个没做完的任务，再点才勾上」，
-   *    与原来「第一次切换 ＝ 变成待办」的手感一致。
-   */
-  /**
-   * **普通勾选框**（`_check` 无 `_use`）：只翻 on/off，不碰 `closureOf`/划线。
-   * 每个字段自己的 propId 从 gutter 带过来；一行上多个勾选框互不串台。
+   * **普通勾选框**（`checkbox` kind）：只翻自己的布尔值（未填按 false）。
+   * 每个字段自己的 propId 从 gutter 带过来；一行上多个开关互不串台。
    */
   toggleCheck(id: string, propId: string): void {
     const loc = locate(this.doc, id)
     if (!loc) return
     const field = gutterFieldsOf(loc.block, this.store.blocks).find((f) => f.propId === propId)
-    if (!field?.check) return
-    const next = checkNextOf(field)
+    if (field?.kind !== 'checkbox') return
     this.beginUndoEntry()
-    this.write((tx) => tx.patch(id, (b) => setValue(b, propId, next)))
+    this.write((tx) => tx.patch(id, (b) => setValue(b, propId, field.value !== true)))
     this.structTail(null, [id])
   }
-
-  toggleClosure(id: string, onlyPropId?: string): boolean {
-    const loc = this.locateAny(id)
-    if (!loc) return false
-    /**
-     * 目标字段：点 gutter 上哪一枚就传哪个 propId（多个勾选框不串台）；
-     * 命令／快捷键不带目标 ⇒ 库里唯一的任务状态（见 `closureTargetField`），
-     * 普通两态字段等它自己那一下点击。判据住在 `core/props/closure.ts`
-     * （单块／批量／记录面共用）。
-     */
-    const plan = closurePlanFor(loc.block, this.store.blocks, onlyPropId)
-    if (!plan) return false
-    this.beginUndoEntry()
-    // 切的是一个属性值：一笔 patch 落「值 ＋（新挂时）自有槽」，与「插入待办」同一形状。
-    // 落的是核心任务状态 ⇒ 定义块得先在（恢复空库／定义被清掉的库里没有它，
-    // 缺了它这一行只剩「未知属性」）；同一笔事务里补上，值与定义同批落盘。
-    this.write((tx) => {
-      if (plan.propId === TASK_STATUS_PROP_ID) ensureTaskStatusInTx(this.store.blocks, tx)
-      tx.patch(id, (b) => applyClosurePlan(b, plan))
-    })
-    this.structTail(null, [id])
-    return true
-  }
-
-  /**
-   * 批量切换待办（块选区）：每块按**自己**的字段判据翻值（同 `toggleClosure`），
-   * 全部装进**一笔事务**：定义块只补一次、一次撤销整体复原。section 根跳过。
-   */
-  toggleClosureMany(ids: readonly string[]): boolean {
-    const plans: { id: string; plan: ClosurePlan }[] = []
-    for (const id of ids) {
-      const loc = locate(this.doc, id)
-      if (!loc || loc.parent === null) continue
-      const plan = closurePlanFor(loc.block, this.store.blocks)
-      if (plan) plans.push({ id, plan })
-    }
-    if (plans.length === 0) return false
-    this.beginUndoEntry()
-    this.write((tx) => {
-      if (plans.some((p) => p.plan.propId === TASK_STATUS_PROP_ID)) {
-        ensureTaskStatusInTx(this.store.blocks, tx)
-      }
-      for (const p of plans) tx.patch(p.id, (b) => applyClosurePlan(b, p.plan))
-    })
-    this.structTail(null, plans.map((p) => p.id))
-    return true
-  }
-
-  /**
-   * **摘掉这一块的关闭态**（`core.editor/clear-closure`）：`toggleClosure` 的逆。
-   *
-   * 为什么不能只靠 `toggleClosure` 连着点：它翻的是**值**（`true` ⇄ `false`），
-   * 而「这块不是任务」说的是**这一栏根本不存在**（`undefined`，见 `closureOf` 的三态）。
-   * 值翻到 `false` 仍然是「是任务、没做完」—— 屏幕上还画着空心方框。
-   * 所以退出的动作必须是摘栏：值连同自有槽一起删（`clearValue`）。
-   *
-   * ⚠️ **两种来源只有一种能摘**：这一栏可能来自这块自己的槽，也可能来自
-   *    某个标签的**字段声明**（种子里的 `#任务` 就是）。`clearValue` 只动前者，
-   *    所以摘完要**再读一次**判据 —— 还剩下就返回 `'declared'`，
-   *    由调用方解释「它来自标签」，而不是让用户对着一个没变化的方框猜。
-   */
-  clearClosure(id: string): 'cleared' | 'declared' | 'none' {
-    const loc = this.locateAny(id)
-    if (!loc) return 'none'
-    // 目标与 `toggleClosure` 同一判据：库里唯一的任务状态字段
-    const field = closureFieldOf(loc.block, this.store.blocks)
-    if (!field) return 'none'
-    this.beginUndoEntry()
-    this.write((tx) => tx.patch(id, (b) => clearValue(b, field.propId)))
-    this.structTail(null, [id])
-    // 摘完要**再读一次**判据：这一栏可能来自标签的字段声明（`clearValue` 只动自有槽），
-    // 还剩下就返回 `'declared'`，由调用方解释「它来自标签」，而不是让用户对着
-    // 一个没变化的方框猜。
-    const after = this.locateAny(id)
-    const still = after
-      ? gutterFieldsOf(after.block, this.store.blocks).some((f) => f.propId === field.propId)
-      : false
-    return still ? 'declared' : 'cleared'
-  }
-
 
   /* ------------------------------------------------------- 区间格式 */
 
@@ -4013,7 +3889,6 @@ export class BlockEditor {
        * 本来就该作用于聚焦中的编辑器，语义不冲突。
        */
       toggleChildrenCollapse: (id) => this.toggleChildrenCollapse(id),
-      toggleClosure: (id, propId) => this.toggleClosure(id, propId),
       toggleCheck: (id, propId) => this.toggleCheck(id, propId),
       pickGutterValue: (id, propId, anchor) => this.pickGutterValue(id, propId, anchor),
       blankArea: this.blankArea,
@@ -4284,13 +4159,12 @@ export class BlockEditor {
     const forestRoot = Boolean(id) && this.store.blocks.some((x) => x.id === id)
     /**
      * 块自己的判据只有一份（`core/identity/block-ctx.ts`）：身份/角色/能不能删/
-     * 能不能提取/有没有视图/是不是任务。编辑器面与记录面读同一份。
+     * 能不能提取/有没有视图。编辑器面与记录面读同一份。
      */
     const blockKeys = b
       ? blockMenuCtxOf(b, this.store.blocks, {
           isDocRoot,
           isForestRoot: forestRoot,
-          fields: this.fieldTable(),
         })
       : {}
     return {
@@ -4319,7 +4193,6 @@ export class BlockEditor {
        */
       blockFoldable: Boolean(b && (hasLiveChildren(b) || this.bodyFoldable(b))),
       blockCollapsed: Boolean(b && isFolded(this.doc, b.id)),
-      blockClosed: b ? closureOf(b, this.fieldTable()) === 'closed' : false,
       marking: b ? this.marksAtSel().join('+') : '',
       inTrash: false,
       composing: this.probe.isComposing,

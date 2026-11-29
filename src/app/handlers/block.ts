@@ -172,25 +172,6 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     }
     return app.convertMention(S(a.blockId), S(a.to), Number(a.start), Number(a.end))
   },
-  'core.editor/toggle-closure': (a, app) => {
-    const id = targetBlock(a, app)
-    if (!id) return false
-    return app.toggleClosure(id, S(a.propId) || undefined)
-  },
-  /**
-   * 「取消待办」：摘掉这一块的任务状态（`toggleClosure` 的反向，见 `editor.clearClosure`）。
-   *
-   * ⚠️ 返回值分三种，但**命令只回答「做没做」**：`none`（本来就不是任务）＝ false，
-   *    另外两种都改过模型 ＝ true。牌子只在「摘了但它还在」时打一句 ——
-   *    那种情况是标签声明给的，静默就会变成「点了没反应」。
-   */
-  'core.editor/clear-closure': (a, app) => {
-    const id = targetBlock(a, app)
-    if (!id) return false
-    const r = app.clearClosure(id)
-    if (r === 'declared') app.toast(t('ui.closure.declaredByTag'), 'info')
-    return r !== 'none'
-  },
   'core.editor/insert-block': (a, app) => {
     const id = targetBlock(a, app)
     if (!id) return false
@@ -220,13 +201,12 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
       return created !== null
     }
     /**
-     * 只认这两种写正文的类型。**未知类型不降级成段落**：命令面的 `enum` 只是元数据，
+     * 只认正文块。**未知类型不降级成段落**：命令面的 `enum` 只是元数据，
      * `invoke` 不会按它校验——放过去就会「插了一行普通文字」，
      * 而用户以为那个类型还在（删掉的入口不该变成另一种东西）。
      */
-    if (type !== 'paragraph' && type !== 'closure') return false
-    const closure = type === 'closure' ? ('open' as const) : undefined
-    app.ed.insert.insertBlockAfter(id, text, closure, opts)
+    if (type !== 'paragraph') return false
+    app.ed.insert.insertBlockAfter(id, text, opts)
     return true
   },
   // 缺省目标取光标所在块（curBlock），不是「当前打开的那一屏」——
@@ -407,7 +387,6 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.editor/delete-selected-blocks': (_a, app) => app.ed.bsel.deleteSelectedBlocks(),
   'core.editor/indent-selected-blocks': (_a, app) => app.ed.bsel.indentSelectedBlocks(),
   'core.editor/outdent-selected-blocks': (_a, app) => app.ed.bsel.outdentSelectedBlocks(),
-  'core.editor/toggle-closure-selected-blocks': (_a, app) => app.ed.bsel.toggleClosureSelectedBlocks(),
   'core.editor/copy-selected-blocks': (_a, app) => {
     const text = app.ed.bsel.selectedBlocksText()
     if (!text) return false

@@ -16,23 +16,19 @@ import type { CtxKeys } from '../model/undo.ts'
 import { isJournal, journalDate, todayISO } from './journal.ts'
 import { isEmbedBlock } from '../views/embed.ts'
 import { activeView } from '../views/view.ts'
-import { closureOf, fieldTableOf, type FieldTable } from '../props/props.ts'
 
 export interface BlockMenuCtxOpts {
   /** 这一块是不是当前装载树的根（编辑器面）；记录面没有装载树 ⇒ false */
   isDocRoot: boolean
   /** 森林顶层（`store.blocks` 里直接就是它） */
   isForestRoot: boolean
-  /** 字段表：编辑器传自己的缓存；省略 ⇒ 从森林现算（菜单打开是低频路径） */
-  fields?: FieldTable
 }
 
 export function blockMenuCtxOf(
   b: Block,
-  forest: readonly Block[],
+  _forest: readonly Block[],
   opts: BlockMenuCtxOpts,
 ): CtxKeys {
-  const table = opts.fields ?? fieldTableOf(forest)
   const page = hasList(b, 'page')
   const tag = hasList(b, 'tag')
   return {
@@ -70,7 +66,6 @@ export function blockMenuCtxOf(
     blockCanTakeChildren: typeDeclOf(b).children !== 'none',
     blockHasPageRole: page,
     blockHasTagRole: tag,
-    blockClosure: closureOf(b, table) ? 'closure' : 'paragraph',
     /** 换骨架的准入：名字/日期不住在正文里的块不给转换入口（否则菜单是死行） */
     blockCanConvertType: canConvertBlockType(b),
     /** 代码块才有语言一格：菜单不给别的类型挂一个点不动的语言入口 */

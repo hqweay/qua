@@ -128,19 +128,6 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     app.setChoiceColor(choiceId, S(a.color))
     return true
   },
-  'core.props/set-choice-check': (a, app) => {
-    const defId = S(a.defId)
-    if (!defId) return false
-    const on = S(a.on)
-    const off = S(a.off)
-    if (on === '' && off === '') {
-      app.setChoiceCheck(defId, null)
-      return true
-    }
-    if (!on || !off) return false
-    app.setChoiceCheck(defId, { on, off, closure: a.closure === true })
-    return true
-  },
   'core.props/set-choice-cardinality': (a, app) => {
     const defId = S(a.defId)
     if (!defId) return false

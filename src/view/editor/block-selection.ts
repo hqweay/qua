@@ -540,13 +540,6 @@ export class BlockSelection {
     return ok
   }
 
-  /** 批量切换待办：每块按自己的字段翻值，一笔撤销；选区保持 */
-  toggleClosureSelectedBlocks(): boolean {
-    const ok = this.ed.toggleClosureMany(this.blockSelRoots().map((b) => b.id))
-    if (ok) this.paintBlockSel()
-    return ok
-  }
-
   /** 选中的块 → 大纲文本（缩进 2 空格；代码块带身体，露面只给引用；子树随块走） */
   selectedBlocksText(): string {
     const roots = this.blockSelRoots()

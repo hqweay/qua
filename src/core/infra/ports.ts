@@ -263,10 +263,6 @@ export interface App {
   deleteBlock(id: string): boolean
   /** 复制一块（含子树，原子换新 id）到它自己后面；返回新块 id。 */
   duplicateBlock(id: string): string | null
-  /** 切换待办（按 id）：判据在 `core/props/closure.ts`，记录面与正文同一份。 */
-  toggleClosure(id: string, propId?: string): boolean
-  /** 取消待办（摘掉任务栏）；`declared` ＝ 它还来自标签声明，调用方要解释一句。 */
-  clearClosure(id: string): 'cleared' | 'declared' | 'none'
   /**
    * 永久清除回收站条目（整棵子树级联，不可恢复、不进撤销栈）。
    *
@@ -499,13 +495,6 @@ export interface App {
    * 只染值图标，不染文字与块标方框；坏值不写。
    */
   setChoiceColor(choiceId: string, color: string): void
-  /**
-   * 写/摘勾选框映射（`_check {on, off}`），可选标成任务状态（`_use: 'closure'`）。
-   *
-   * `null` ＝ 摘掉；`closure: true` 时库级唯一（已有另一条就拒绝）；
-   * 多值属性不能有 `_check`。
-   */
-  setChoiceCheck(defId: string, spec: { on: string; off: string; closure: boolean } | null): void
   /**
    * 切换单值/多值（全 kind 轴；允许集按 kind 收，见 `PROP_KIND_SPECS`）。
    *

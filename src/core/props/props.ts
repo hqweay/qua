@@ -26,7 +26,6 @@ import {
   prop,
   type Block,
   type BlockProps,
-  type ClosureState,
 } from '../model/model.ts'
 import { displayNameOf } from '../identity/alias.ts'
 import { plainText, textRuns, type RefRun } from '../model/runs.ts'
@@ -36,7 +35,7 @@ import { todayISO } from '../identity/journal.ts'
 import { allTags, resolveTagIds, tagIdsOf, tagsById } from '../identity/tags.ts'
 import { t } from '../infra/msg.ts'
 import { checkExternalUrl } from '../relations/link.ts'
-import { CLOSURE_USE, isUseId, useIsUnique, type UseId } from './uses.ts'
+import { isUseId, useIsUnique, type UseId } from './uses.ts'
 import { isEngineProp, isQueryableSystemProp, readSystemField, ENGINE_CREATED, ENGINE_MODIFIED, type FieldRead } from './fields.ts'
 
 /**
@@ -138,9 +137,9 @@ export function uiPositionOf(def: Block | undefined): UiPosition {
 export const TASK_STATUS_PROP_ID = derivedId('prop', 'core/task-status')
 
 /**
- * 任务状态的三个**选项 id**（select 的选项＝定义块的直接子块，值存选项块 id）。
+ * 任务状态的四个**选项 id**（select 的选项＝定义块 `_choices` 里的记录，值存记录 id）。
  *
- * 选项块与定义块一样是**核心词汇**：`closureOf`、⌘↵ 切换、种子查询都要按 id 认「完成」，
+ * 选项记录与定义块一样是**核心词汇**：默认 ⌘↵ 的循环与种子查询都要按 id 认「完成」，
  * 不能按正文认（显示名可改，改显示名不动任何值）。kind 前缀 `choice` 与定义块的
  * `prop` 分域哈希，同名不撞。
  */
@@ -190,20 +189,18 @@ export interface FieldTable {
   /**
    * **用途 → 带这个用途的定义**（按定义序）。
    *
-   * 关闭态之外的用途（优先级、评分、阅读状态）走这张表；`closureOf` 也从这里取
-   * 唯一那条关闭态定义。同一用途允许多条定义（优先级本来就可以有两个独立维度），
-   * 读法取先序第一条已声明的；要分开统计就换一个用途 id（`priority:ticket`），
-   * 不靠「先到先得」在同一 id 里分两件事。
+   * 同一用途允许多条定义（优先级本来就可以有两个独立维度），读法取先序第一条
+   * 已声明的；要分开统计就换一个用途 id（`priority:ticket`），不靠「先到先得」
+   * 在同一 id 里分两件事。
    */
   byUse: ReadonlyMap<UseId, readonly UseBinding[]>
   /** 属性 id → 基数（缺省 `one`；定义块写了 `_cardinality: 'many'` 才是多值） */
   cardinality: ReadonlyMap<string, Cardinality>
 }
 
-/** 一条带着某个用途的定义；`check` 是它自己的勾选框映射（用途驱动两态开关时才有） */
+/** 一条带着某个用途的定义 */
 export interface UseBinding {
   defId: string
-  check?: CheckSpec
 }
 
 /** 从森林建一份字段读取表（标签声明 ＋ 定义 kind／缺省值／用途各扫一趟） */
@@ -226,8 +223,7 @@ export function fieldTableOf(forest: readonly Block[]): FieldTable {
     if (card === 'many') cardinality.set(def.id, card)
     const use = useOf(def)
     if (use === undefined) continue
-    const check = checkOf(def)
-    const binding: UseBinding = { defId: def.id, ...(check ? { check } : {}) }
+    const binding: UseBinding = { defId: def.id }
     const list = byUse.get(use)
     if (list) list.push(binding)
     else byUse.set(use, [binding])
@@ -269,7 +265,7 @@ export function fieldDeclared(block: Block, propId: string, table: FieldTable): 
  * 数据里「没点过」仍然是没点过，**解释**上由归一口径给出（布尔是未完成、带缺省的是缺省项）。
  *
  * ⚠️ 归一只对「没写过值」的块生效；没有缺省的定义，未填仍是未填（`undefined`）。
- *    查询、看板分组、`closureOf` 都走这里 ⇒ 同一块在所有读法里是同一个答案。
+ *    查询、看板分组、`useValue` 都走这里 ⇒ 同一块在所有读法里是同一个答案。
  */
 export function readField(block: Block, propId: string, table: FieldTable): FieldRead {
   // 系统槽（`_date`／`_kind`／`_tags`…）走模型判据，不读 `props` 裸键
@@ -284,40 +280,10 @@ export function readField(block: Block, propId: string, table: FieldTable): Fiel
 }
 
 /**
- * **关闭态**的派生读法：唯一扮演 `closure` 用途的定义（＋标签声明）。
- *
- * 三态与值这样对上：
- *   · 值＝该定义 `_check.on` ⇒ `'closed'`（关闭了）；
- *   · 其余任何已声明形态 ⇒ `'open'`（**有关闭态、还没关闭**）——未填、进行中、
- *     以及**靠标签声明拿到这一栏还没填**的块（读侧缺省读出缺省项）；
- *   · 没有 closure 定义，或这块没有那一栏 ⇒ `undefined`（这一行没有关闭态）。
- *
- * ⚠️ **判据是「有没有这一栏」（`readField`），不是「有没有值」。** 把「未填」并进
- *    `undefined` 会让刚挂上的开关立刻消失 —— 屏幕上画着空心方框、查询查不到它。
- *
- * ⚠️ 必须传 `FieldTable`：只认 `_ownProps` 会漏掉**标签声明**那一半。那种块屏幕上是
- *    未关闭、模型里却没有关闭态 —— 同一个块两种答案，且没有任何一层报错。
- *
- * ⚠️ **用途不是类型**：这里一个字都不提「任务」。`#任务` 是种子给「closure 用途 +
- *    标签声明」起的一个约定名；换一套词汇（`#书` ＋ `读完`）零代码。
- *
- * ⚠️ **不再有「第一条完成型属性」**：`closure` 用途库级唯一（写入路径保证），
- *    `closureOf` 只认这一条；两个属性的歧义在模型层就不存在。
- */
-export function closureOf(block: Block, table: FieldTable): ClosureState | undefined {
-  const binding = table.byUse.get(CLOSURE_USE)?.find((b) => b.check !== undefined)
-  const check = binding?.check
-  if (!binding || !check) return undefined
-  const { declared, value } = readField(block, binding.defId, table)
-  if (!declared) return undefined
-  return singleValueOf(value) === check.on ? 'closed' : 'open'
-}
-
-/**
  * **用途值**：这一块在那个用途上的值（`undefined` ＝ 没有这一栏／没填过）。
  *
- * 与 `closureOf` 读同一份 `readField`：标签声明、`_default` 缺省、自有槽三种来源
- * 在这里已经归一，消费者不需要各自再判一次「有没有这一栏」。
+ * 标签声明、`_default` 缺省、自有槽三种来源在这里已经归一，消费者不需要各自
+ * 再判一次「有没有这一栏」。
  *
  * 同一用途有多条定义时取**先序第一条已声明的**：同一 id 里的两条不是两个答案；
  * 想要两个答案就换 id（`priority:ticket`）。库级唯一的用途由写入口保证只有一条。
@@ -593,13 +559,11 @@ export function assetRefsOf(value: unknown): string[] {
 /**
  * 属性定义的**用途**（系统属性）：这条属性拿来干什么。
  *
- * 值是**命名空间式的用途 id**（`closure`、`closure:reading`、`priority`），不是封闭
+ * 值是**命名空间式的用途 id**（`priority`、`priority:ticket`、`reading`），不是封闭
  * 枚举：用途是数据，加一个用途不该改模型层。语法与语义登记在 `./uses.ts`；本文件
- * 只回答「这条定义带了哪个用途」，语义消费者（`closureOf`／gutter／`⌘↵`）按 id 精确匹配。
+ * 只回答「这条定义带了哪个用途」，语义消费者按 id 精确匹配。
  *
  * **用途不是类型**：「任务」是种子内容（`#任务` ＋ 标签声明），不是模型概念。
- *
- * 用途与显示分开：`_use` 说语义，`_check` 说怎么编辑/显示。
  */
 export type PropUse = UseId
 
@@ -615,40 +579,6 @@ export function useOf(def: Block | undefined): PropUse | undefined {
   if (!def || propKindOf(def) !== 'select') return undefined
   const v = prop<unknown>(def, USE_PROP)
   return isUseId(v) ? v : undefined
-}
-
-/**
- * 勾选框映射（系统属性）：勾选写 `on`、取消写 `off`。
- *
- * 它是**显示/编辑**映射，不自动等于关闭态：`_use: 'closure'` 时才驱动
- * `closureOf`/删除线/⌘↵；没有 `_use` 就只是一个普通的两态开关（如「已读/未读」）。
- */
-export interface CheckSpec {
-  on: string
-  off: string
-}
-
-export const CHECK_PROP = '_check'
-
-/** 形状判据：两个非空、互不相同的选项 id（悬空 id 合法——软删的选项还在树上） */
-export function parseCheckSpec(v: unknown): CheckSpec | null {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
-  const raw = v as { on?: unknown; off?: unknown }
-  if (typeof raw.on !== 'string' || raw.on === '') return null
-  if (typeof raw.off !== 'string' || raw.off === '') return null
-  if (raw.on === raw.off) return null
-  return { on: raw.on, off: raw.off }
-}
-
-export function isCheckValue(v: unknown): boolean {
-  return parseCheckSpec(v) !== null
-}
-
-/** 定义的勾选框映射；不是 `select`／多值／坏形状 ⇒ 缺席（退回普通 select） */
-export function checkOf(def: Block | undefined): CheckSpec | undefined {
-  if (!def || propKindOf(def) !== 'select') return undefined
-  if (cardinalityOf(def) === 'many') return undefined
-  return parseCheckSpec(prop<unknown>(def, CHECK_PROP)) ?? undefined
 }
 
 /**
@@ -1404,7 +1334,6 @@ export function hasValue(block: Block, propId: string): boolean {
 export {
   belowFieldsFor,
   belowFieldsRows,
-  closureTargetField,
   constrainBelowFields,
   fieldIdsOf,
   fieldRows,

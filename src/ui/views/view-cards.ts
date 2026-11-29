@@ -19,7 +19,6 @@ import {
   belowFieldsFor,
   cardLayoutOf,
   clickModsOf,
-  checkNextOf,
   constrainBelowFields,
   coverAssetOf,
   displayRowPropIds,
@@ -29,6 +28,7 @@ import {
   groupsByStructure,
   gutterFieldsFor,
   hasLiveChildren,
+  nextCycleValue,
   rowDeriveOf,
   toggleChildrenCollapsed,
   typeDeclOf,
@@ -106,12 +106,10 @@ export interface ViewCardsDeps {
   /** 点卡上的属性行 ⇒ 打开属性面板并聚焦那一栏 */
   inspect: (blockId: string, propId?: string) => void
   /**
-   * **gutter 取值菜单**（普通 select／多值／⌥+点状态标记）：与编辑器同一个浮层，
-   * 装配层注入。卡片读态画了图标就接它——不给点了没反应的件。
+   * **gutter 取值菜单**（普通 select／多值）：与编辑器同一个浮层，装配层注入。
+   * 卡片读态画了图标就接它——不给点了没反应的件。
    */
   pickGutter: (blockId: string, propId: string, anchor: DOMRect) => void
-  /** 翻这一行的关闭态／普通勾选（写值，走同一条命令；`propId` 防一行多框串台） */
-  toggleClosure: (blockId: string, propId?: string) => void
   /** 这一屏的折态变了（抬头按钮的文案/可见性跟着翻） */
   onFoldChange?: () => void
   /** 块标普通点击＝聚焦/打开（与编辑器同一条命令） */
@@ -480,7 +478,7 @@ export class ViewCards {
   /**
    * 读态的行 chrome 动作：与编辑器同一套 `data-*` 契约，执行器换成命令/回调。
    *
-   * 折叠只动这一张卡的折表（视图状态）；状态/取值走写命令（与编辑器同一个事务入口）。
+   * 折叠只动这一张卡的折表（视图状态）；勾选/取值走写命令（与编辑器同一个事务入口）。
    */
   private applyRowAct(cardId: string, act: RowAct): void {
     if (act.kind === 'fold') {
@@ -491,16 +489,11 @@ export class ViewCards {
       this.toggleGroupFold(cardId, act.blockId)
       return
     }
-    if (act.kind === 'closure') {
-      if (act.menu && act.propId) this.deps.pickGutter(act.blockId, act.propId, act.el.getBoundingClientRect())
-      else this.deps.toggleClosure(act.blockId, act.propId)
-      return
-    }
     if (act.kind === 'check') {
       const field = this.gutters.get(act.blockId)?.find((f) => f.propId === act.propId)
       if (!field) return
-      const next = checkNextOf(field)
-      if (next !== undefined) this.deps.setValue(act.blockId, act.propId, next)
+      const next = nextCycleValue(field.def, field.value)
+      if (next.ok) this.deps.setValue(act.blockId, act.propId, next.value)
       return
     }
     this.deps.pickGutter(act.blockId, act.propId, act.el.getBoundingClientRect())
@@ -1139,11 +1132,11 @@ export class ViewCards {
         return
       }
       /**
-       * **行 chrome 先在读态兑现**：折叠三角／关闭态／勾选／取值图标与编辑器同一份
+       * **行 chrome 先在读态兑现**：折叠三角／勾选／取值图标与编辑器同一份
        * `data-*` 契约（`rowActFrom` 解析）。只认**本卡自己的行**——嵌套身体的
        * 交互面归它自己，不能在这里被外层卡拦下。
        */
-      const act = rowActFrom(target, e.altKey)
+      const act = rowActFrom(target)
       if (act && rows.el.contains(act.el)) {
         e.preventDefault()
         e.stopPropagation()
@@ -1199,7 +1192,7 @@ export class ViewCards {
       }
       const act = rowActFrom(target)
       if (!act || !rows.el.contains(act.el)) return
-      if ((act.kind !== 'pick' && act.kind !== 'closure') || !act.propId) return
+      if (act.kind !== 'pick' || !act.propId) return
       e.preventDefault()
       e.stopPropagation()
       this.deps.pickGutter(act.blockId, act.propId, act.el.getBoundingClientRect())

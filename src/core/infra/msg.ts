@@ -34,8 +34,6 @@ export const MSG = {
   'cmd.editor.toggle-collapse': '折叠 / 展开',
   'cmd.block.delete': '删除',
   'cmd.editor.duplicate-block': '复制块',
-  'cmd.editor.toggle-closure': '切换待办',
-  'cmd.editor.clear-closure': '取消待办',
   'cmd.editor.insert-block': '在下方插入块',
   'cmd.editor.insert-block-before': '在上方插入块',
   'cmd.editor.insert-child': '新建子块',
@@ -53,7 +51,6 @@ export const MSG = {
   'cmd.editor.delete-selected-blocks': '删除选中的块',
   'cmd.editor.indent-selected-blocks': '缩进选中的块',
   'cmd.editor.outdent-selected-blocks': '反缩进选中的块',
-  'cmd.editor.toggle-closure-selected-blocks': '切换选中块的待办',
   'cmd.editor.copy-selected-blocks': '复制选中的块（大纲文本）',
   'cmd.editor.copy-selected-block-refs': '复制选中块的引用',
   'cmd.editor.copy-block': '复制块（粘贴为引用）',
@@ -96,7 +93,6 @@ export const MSG = {
   'cmd.props.move-choice': '移动选项',
   'cmd.props.set-choice-icon': '设置选项图标',
   'cmd.props.set-choice-color': '设置选项颜色',
-  'cmd.props.set-choice-check': '设置勾选框映射',
   'cmd.props.set-choice-cardinality': '设置允许多个值',
   'cmd.props.set-ui-position': '设置快捷入口位置',
   'cmd.props.set-child-props': '设置子块行内属性显示',
@@ -356,15 +352,6 @@ export const MSG = {
   'ui.iconPicker.manualHint': '输入什么就用什么——选什么渲染什么，平台原生样式是它自己的脸。',
   'ui.iconPicker.manualApply': '使用',
   'ui.iconPicker.faceEntry': '图标与颜色',
-  'ui.props.choice.check': '显示为勾选框',
-  'ui.props.choice.checkOn': '勾选值',
-  'ui.props.choice.checkOff': '未勾选值',
-  'ui.props.choice.checkStatus': '勾选表示完成',
-  'ui.props.choice.checkStatusHint': '块标后变方框、完成时划线、⌘↵ 会切到它',
-  'ui.props.choice.checkInvalid': '勾选值和未勾选值必须是两个不同的选项',
-  'ui.props.choice.checkMultiBlocked': '多值属性不能是勾选框或任务状态',
-  'ui.props.choice.checkNeedTwo': '至少需要两个选项才能显示为勾选框',
-  'ui.props.choice.statusTaken': '已经有任务状态属性：{label}',
   'ui.props.choice.gutter': '在块标后显示属性图标',
   'ui.props.choice.gutterTitle': '不勾选 ⇒ 有值时显示在块下属性行',
   'ui.props.pickChoice': '选择值',
@@ -700,6 +687,7 @@ export const MSG = {
   'ui.automation.shortcutHint': '同槽按优先级从小到大，第一条条件命中的执行；条件为空＝兜底。',
   'ui.automation.shortcutManualOnly': '只有手动触发的自动化能绑快捷键',
   'ui.automation.shortcutKeyTitle': '快捷键：{slot}',
+  'ui.automation.statusSlotDefault': '切换任务状态',
   'ui.automation.slotNoMatch': '这个快捷键没有匹配规则',
   'ui.automation.cycleUnsupported': '这条属性不能循环：只有勾选框或单值选项可以',
   'ui.automation.trigger.manual': '手动运行',
@@ -1338,7 +1326,6 @@ export const MSG = {
 
   /* ------------------------------------------------- 绑定表 label（menu.label.*） */
   'menu.label.toggleCollapse': '折叠 / 展开',
-  'menu.label.todo': '待办',
   'menu.label.divider': '分割线',
   'menu.label.quote': '引文',
   'menu.label.codeBlock': '代码块',
@@ -1470,8 +1457,6 @@ export const MSG = {
   'menu.kw.background': '背景',
   'menu.kw.command': '命令',
   'menu.kw.divider': '分隔',
-  // 「取消待办」的检索词：中文输入也要能被搜到（`/` 里打「取消」）
-  'menu.kw.untodo': '取消待办',
   'menu.label.views': '视图…',
   'menu.kw.views': '视图',
   'menu.delete.focusRoot': '删除并退出聚焦',
@@ -1683,12 +1668,6 @@ export const MSG = {
   'ui.block.menuHint': '右键打开块菜单',
   'ui.block.handleHint': '拖拽重排 · 右键打开块菜单',
   'ui.block.placeholderFirst': '写点什么…（按 / 呼出命令）',
-  'ui.closure.toggle': '点击切换完成 · 右键选择状态',
-  /**
-   * 「取消待办」摘完这一块自己的槽之后，如果这一栏还在（标签声明给的），
-   * 就得说清它从哪来 —— 否则看起来像「点了没反应」。
-   */
-  'ui.closure.declaredByTag': '这一块的关闭态来自标签的属性声明，摘掉对应标签才会消失',
   'ui.tag.mark': '标签',
   'ui.atom.unknown': '未知引用',
   // 资产 run 没带文件名快照时（老数据/异常形状）的摘要占位：它仍是内容，不许读成「无标题」

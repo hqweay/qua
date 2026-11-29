@@ -5,7 +5,9 @@
  * 定义的是「一屏看完时必须不出什么事」，改动它们不该被当成改种子内容。
  */
 import { todayISO } from '../index.ts'
+import { t } from '../infra/msg.ts'
 import type { Workspace } from '../infra/workspace.ts'
+import { statusSlotBlock } from '../automation/status-slot.ts'
 import { forest, longParagraph, LONG_EN, mkJournal, mkPage, resolveRefs } from './build.ts'
 
 /**
@@ -30,7 +32,8 @@ export function emptyWorkspace(): Workspace {
  */
 export function blankWorkspace(): Workspace {
   const today = mkJournal(todayISO(), [{ text: '' }])
-  return forest([today.page], [today])
+  // 空白库也要有默认 ⌘↵ 规则：它不是演示内容，而是「普通块按 ⌘↵ 切状态」的默认行为。
+  return forest([today.page, statusSlotBlock(t('ui.automation.statusSlotDefault'))], [today])
 }
 
 /** 稀疏态：只有 1 个块、1 个页面（**比满态更容易做砸**） */

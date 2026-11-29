@@ -154,19 +154,15 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
     text.className = 'atom-label'
     text.textContent = kind === 'obj' ? label : `#${label}`
     /**
-     * **实例的两个专属入口**（都只占那个已有的图标槽，不另加宽度）：
-     *   · 有 closure 字段 ⇒ 状态标记：图标＝当前选项，点击翻转/⌥ 选状态；
-     *   · 有普通字段 ⇒ 脸槽 hover 换手：静止是目标的脸，指上去变 chevron，点击开字段卡。
-     * 两者互斥（一个胶囊只留一个控件）；没有字段 ⇒ 只剩名字，不假装有 body。
+     * **实例的字段入口**：只占那个已有的图标槽，不另加宽度——静止是目标的脸，
+     * 指上去变 chevron，点击开字段卡。没有字段 ⇒ 只剩名字，不假装有 body。
      * 标签类（`tag`）不加：它没有被归类到宿主，没有「这一格的值」可编辑。
      *
      * ⚠️ **普通块的前置脸已退场**（三种行内替身都不前置目标图标）：脸属于被指的对象，
      *    不属于每一次指向——名字已经唯一确定目标，脸只在块自身与导航列表出现。
-     *    这里留下的图标槽只给**控件**（状态／字段手柄），它们不是装饰性身份。
+     *    这里留下的图标槽只给**控件**（字段手柄），它不是装饰性身份。
      */
-    if (kind === 'obj' && r.t === 'ref' && r.to && view?.state === 'resolved' && view.closure) {
-      el.append(makeClosureMarker(r.to, view.closure), text)
-    } else if (kind === 'obj' && view?.state === 'resolved' && view.fields && view.icon) {
+    if (kind === 'obj' && view?.state === 'resolved' && view.fields && view.icon) {
       el.append(makeFieldsHandle(r.id, view.icon), text)
     } else {
       el.append(text)
@@ -208,37 +204,6 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
     text.append(open, name, close)
     el.append(text)
   }
-  return el
-}
-
-/**
- * **实例的状态标记**：复用块标后状态标记的命中契约（`data-closure-for` /
- * `data-prop-for` / `data-prop-id`），只是住在行内原子自己的图标槽里。
- *
- * 为什么用图标槽而不是另加一格：行内原子占正文 1 格，多一枚图标就是多一份宽度；
- * 这个槽本来用于实例的状态/字段控件。状态比静态身份更该占格——它是会变的那半。
- * ⚠️ 不能把 `data-closure-for` 挂到整个原子上：那样点名字也会翻转，导航语义被
- *    状态控制吃掉。只挂在这枚 span 上，label 仍是导航。
- */
-function makeClosureMarker(targetId: string, closure: NonNullable<RefView['closure']>): HTMLElement {
-  const el = document.createElement('span')
-  el.className = 'atom-ico atom-closure'
-  el.contentEditable = 'false'
-  el.draggable = false
-  el.dataset.closureFor = targetId
-  el.dataset.propFor = targetId
-  el.dataset.propId = closure.propId
-  el.dataset.closureState = closure.state
-  el.dataset.tip = t('ui.closure.toggle')
-  // 当前选项的图标就是「此刻是什么状态」；没有值时退回定义图标（与 gutter 同一档）
-  renderIcon(
-    el,
-    closure.icon ?? (closure.state === 'closed' ? 'lucide:circle-check' : 'lucide:circle'),
-    closure.state === 'closed' ? 'circle-check' : 'circle',
-    'sm',
-  )
-  // 按下不挪光标；动作交给容器的 mousedown/click 分支（gutter 同一条路径）
-  el.addEventListener('mousedown', (e) => e.preventDefault())
   return el
 }
 

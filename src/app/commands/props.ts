@@ -2,9 +2,7 @@
  * 属性命令：值的读写、字段定义的声明与摘除。
  */
 import {
-  CLOSURE_USE,
   CARDINALITY_PROP,
-  CHECK_PROP,
   FORMAT_PROP,
   PROP_KIND_SPECS,
   REF_DOMAIN_PROP,
@@ -16,11 +14,11 @@ import {
   CHILD_PROPS_FOR_REFS_PROP,
   CHILD_PROPS_PROP,
   UI_POSITION_PROP,
-  USE_PROP,
+  TASK_STATUS_PROP_ID,
+  TASK_STATUS_TODO_ID,
   allChoicesOf,
   allowsMany,
   cardinalityOf,
-  checkOf,
   childDisplayProps,
   flatten,
   formatOf,
@@ -29,9 +27,7 @@ import {
   isCurrentPropKind,
   isRefViewValue,
   isColorValue,
-  parseCheckSpec,
   passThroughRefTarget,
-  useOf,
   valueListOf,
   walkForest,
   clearKeepsField,
@@ -49,7 +45,6 @@ import {
   patchChoice,
   propKindOf,
   propLabel,
-  useTakenBy,
   setChoices,
   setValue,
   textFormatOk,
@@ -59,6 +54,7 @@ import {
   type Cardinality,
   type UiPosition,
 } from '../../core/index.ts'
+import { ensureTaskStatusInTx } from '../../core/kb/ensure-task.ts'
 import { t } from '../../core/infra/msg.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
 import { deferAliasGate } from '../../core/kb/alias-gate.ts'
@@ -113,7 +109,6 @@ export function propsCommands(
   | 'moveChoice'
   | 'setChoiceColor'
   | 'setChoiceIcon'
-  | 'setChoiceCheck'
   | 'setChoiceCardinality'
   | 'setUiPosition'
   | 'setChildProps'
@@ -304,6 +299,19 @@ export function propsCommands(
       const b = find(blockId)
       if (!b) return false
       const def = d.kb.propDefs().find((x) => x.id === propId)
+      /**
+       * 默认 ⌘↵ 的槽指向任务状态：普通块第一次循环时定义块可能还不在库里
+       * （空白库／定义被清掉）。定义与首值必须在**同一笔事务**里落地，否则
+       * 撤销与落盘会把这件事拆成两半。
+       */
+      if (propId === TASK_STATUS_PROP_ID && def === undefined) {
+        d.run((tx) => {
+          ensureTaskStatusInTx(d.kb.roots(), tx)
+          tx.patch(blockId, (blk) => setValue(blk, propId, TASK_STATUS_TODO_ID))
+        })
+        d.repaintBlocks([blockId])
+        return true
+      }
       if (!def) return false
       const next = nextCycleValue(def, b.props?.[propId])
       if (!next.ok) {
@@ -512,49 +520,6 @@ export function propsCommands(
     },
 
     /**
-     * 写/摘勾选框映射（`_check {on, off}`），可选把它标成任务状态（`_use: 'closure'`）。
-     *
-     * - `spec === null` ⇒ 摘掉 `_check` 与 `_use`；
-     * - `closure: true` ⇒ 库级唯一：已有另一条任务状态属性就拒绝，不静默换主；
-     * - 多值属性不能有勾选框（单值才能「勾一个」）。
-     */
-    setChoiceCheck: (defId, spec) => {
-      const def = find(defId)
-      if (!def || propKindOf(def) !== 'select') return
-      if (spec === null) {
-        d.run((tx) =>
-          tx.patch(defId, (b) => {
-            patchProp(b, CHECK_PROP, undefined)
-            if (useOf(b) === 'closure') patchProp(b, USE_PROP, undefined)
-          }),
-        )
-        return
-      }
-      const parsed = parseCheckSpec(spec)
-      if (!parsed) {
-        d.toast(t('ui.props.choice.checkInvalid'), 'warn')
-        return
-      }
-      if (cardinalityOf(def) === 'many') {
-        d.toast(t('ui.props.choice.checkMultiBlocked'), 'warn')
-        return
-      }
-      if (spec.closure) {
-        const other = useTakenBy(d.kb.propDefs(), CLOSURE_USE, defId)
-        if (other) {
-          d.toast(t('ui.props.choice.statusTaken', { label: propLabel(other) }), 'warn')
-          return
-        }
-      }
-      d.run((tx) =>
-        tx.patch(defId, (b) => {
-          patchProp(b, CHECK_PROP, parsed)
-          patchProp(b, USE_PROP, spec.closure ? CLOSURE_USE : undefined)
-        }),
-      )
-    },
-
-    /**
      * 切换单值/多值。
      *
      * 切到多值不需要迁移旧值：读路径把单值当作「只有一个」（`valueListOf`），
@@ -570,11 +535,6 @@ export function propsCommands(
       // date 先只 one、checkbox 永不 many —— 注册表 `many` 是唯一判据
       if (cardinality === 'many' && !allowsMany(kind)) {
         d.toast(t('ui.props.cardinality.notAllowed', { kind: t(`ui.props.kind.${kind}`) }), 'warn')
-        return
-      }
-      // 多值不能是勾选框/任务状态：先摘掉映射，别留下一个读出来无效的 `_check`
-      if (cardinality === 'many' && checkOf(def) !== undefined) {
-        d.toast(t('ui.props.choice.checkMultiBlocked'), 'warn')
         return
       }
       if (cardinality === 'one') {

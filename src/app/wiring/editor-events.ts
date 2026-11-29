@@ -429,9 +429,9 @@ function viewEvents(
             title: t('menu.title.block'),
           })
         },
-        // ⌘↵：与正文同一条命令（岛内接管，避免 CM6 默认插行）
+        // ⌘↵：与正文同一条「默认状态槽」命令（岛内接管，避免 CM6 默认插行）
         onToggleTask: () => {
-          getApp().toggleClosure(block.id)
+          void getRegistry().invoke('core.automation/run-slot', { slot: 'status', blockId: block.id }, via)
         },
         onExit: (dir) => getApp().leaveCodeIsland(dir),
         // 图里的内部链接按名字找目标：找不到给一句话，不「点了没反应」
@@ -1075,7 +1075,7 @@ function viewEvents(
             const target = owner ?? (opener.rowOf(appearanceHost) ? opener : getApp().ed)
             if (!target.rowOf(appearanceHost)) return
             if (row.id === 'appearance-insert-above') target.insert.insertBlockBefore(appearanceHost, { reuseBlank: false })
-            else target.insert.insertBlockAfter(appearanceHost, '', undefined, { reuseBlank: false })
+            else target.insert.insertBlockAfter(appearanceHost, '', { reuseBlank: false })
             return
           }
           if (!row.command) return

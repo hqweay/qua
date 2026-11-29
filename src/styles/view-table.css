@@ -330,16 +330,6 @@
 .surface-text {
   display: block;
 }
-/**
- * **投影里的完成态**：与大纲里 `.blk[data-closure='closed'] .tx` 同一条外观
- * （`blocks.css` 那一份）——读的时候就要看得出做完了，不必先聚焦。
- * `data-closure` 由装配层的投影入口盖（判据 `closureOf`，见 `app/wiring/closure-stamp.ts`）。
- */
-.surface-text[data-closure='closed'] {
-  color: var(--ui-text-tertiary);
-  text-decoration: line-through;
-  text-decoration-color: var(--ui-text-tertiary);
-}
 /* 编辑期：只有**正在写那一格**让高度给内容；行仍保持居中口径，邻格文字不跟着挪 */
 .tv-row[data-editing='1'] {
   height: auto;

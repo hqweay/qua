@@ -5193,7 +5193,7 @@ await check('T35c 批量命令 invokeGroup：组内写入共用一个撤销条�
   return '两条写入共用一个撤销条目（一次 ⌘Z 全回）；混入不可撤销命令 ⇒ 整组拒绝、零写入'
 })
 
-await check('T257 块选区批量操作：Tab 整段缩进 / Shift+Tab 反缩进 / ⌘↵ 批量转待办，各一次撤销', async () => {
+await check('T257 块选区批量操作：Tab 整段缩进 / Shift+Tab 反缩进，各一次撤销', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -5214,7 +5214,7 @@ await check('T257 块选区批量操作：Tab 整段缩进 / Shift+Tab 反缩进
       const r = document.querySelector(`.blk[data-block-id="${id}"] .tx`).getBoundingClientRect()
       return { x: r.left + 2, y: r.top + r.height / 2 }
     }, id)
-  /** 父关系走编辑器 store（`blocks()` 投影没有父位）；待办走 `blocks().closure` 三态 */
+  /** 父关系走编辑器 store（`blocks()` 投影没有父位） */
   const shape = () =>
     page.evaluate(({ a, b, c }) => {
       const parentOf = (id) => {
@@ -5228,15 +5228,11 @@ await check('T257 块选区批量操作：Tab 整段缩进 / Shift+Tab 反缩进
         }
         return null
       }
-      const closureOf = (id) => window.__qua.blocks().find((x) => x.id === id)?.closure ?? null
       return {
         count: window.__qua.snapshot().blockSelectionCount,
         a: parentOf(a),
         b: parentOf(b),
         c: parentOf(c),
-        aTodo: closureOf(a),
-        bTodo: closureOf(b),
-        cTodo: closureOf(c),
       }
     }, ids)
   const drag = async (from, to) => {
@@ -5271,19 +5267,8 @@ await check('T257 块选区批量操作：Tab 整段缩进 / Shift+Tab 反缩进
   await page.evaluate(() => window.__qua.invoke('core.history/undo'))
   await page.waitForTimeout(120)
 
-  // ③ ⌘↵ 批量转待办：三块同笔变任务；一次撤销全回
-  await drag(await rect(ids.a), await rect(ids.c))
-  await page.keyboard.press(`${MOD}+Enter`)
-  await page.waitForTimeout(150)
-  const todo = await shape()
-  assert(todo.aTodo === 'open' && todo.bTodo === 'open' && todo.cTodo === 'open', `三块应都成任务：${JSON.stringify(todo)}`)
-  await page.keyboard.press(kbd('mod+z'))
-  await page.waitForTimeout(150)
-  const noTodo = await shape()
-  assert(noTodo.aTodo === null && noTodo.bTodo === null && noTodo.cTodo === null, `一次撤销应全部回非任务：${JSON.stringify(noTodo)}`)
-
   await ctx.close()
-  return `块选区 Tab/Shift+Tab/⌘↵ ⇒ 整段缩进次序保持、反缩进回根层次序不变、批量转待办一笔撤销`
+  return `块选区 Tab/Shift+Tab ⇒ 整段缩进次序保持、反缩进回根层次序不变，各一笔撤销`
 })
 
 await check('T54 聚焦日记块后日期仍可见：它自己是 depth 0 的只读日期行，子块缩进挂在下面、仍可聚焦', async () => {
@@ -6403,237 +6388,77 @@ await check('T42 冷启动后在反链 footer 编辑，不会把正文重载成�
   return `冷启动 footer 编辑：正文 ${before.rows} 行仍在，两处同步到 Y`
 })
 
-await check('T43 待办是块标之后的身份图标：块标仍是圆点、仍可聚焦', async () => {
-  const { ctx, page } = await freshPage(browser, base)
-  await openFirstPage(page)
-
-  // 深缩进：把一个第 3 层的块标成待办；**加身份之前**先留一个正文左缘的底（下面量对齐用）
-  const added = await page.evaluate(() => {
-    const ed = window.__qua.__editor
-    const plain = (x) => x.content.filter((r) => r.t === 'text').map((r) => r.v).join('')
-    const walk = (b, d) => {
-      if (d >= 2 && plain(b).length > 2) return b
-      for (const c of b.children) {
-        const hit = walk(c, d + 1)
-        if (hit) return hit
-      }
-      return null
-    }
-    const b = walk(ed.doc.roots[0], 0)
-    const row = document.querySelector(`#editor > .sec > .blk[data-block-id="${b.id}"]`)
-    const leftBefore = row?.querySelector(':scope > .tx')?.getBoundingClientRect().left ?? -1
-    window.__qua.focusBlock(b.id, 0)
-    window.__qua.invoke('core.editor/toggle-closure')
-    const def = window.__qua.propDefs().find((d) => d.label === '任务状态')
-    const liveDef = window.__qua.__editor.store.blocks.find((b) => b.id === def.id)
-    const now = window.__qua.__editor.store.find(b.id)?.props?.[def.id] ?? ''
-    const picked = (liveDef?.props?._choices ?? []).find((c) => c.id === now)
-    if (now !== '' && picked) window.__qua.invoke('core.props/set-choice-color', { choiceId: now, color: 'green' })
-    return { id: b.id, leftBefore, choiceId: now }
-  })
-  const deep = added.id
-
-  const readRow = (id) =>
-    page.evaluate((blockId) => {
-      // 只认**正文自己的行**：同一块也可能出现在正文内联的查询结果里（第二处露面）
-      const row = document.querySelector(`#editor > .sec > .blk[data-block-id="${blockId}"]`)
-      const m = row?.querySelector(':scope > .left > .marker')
-      const box = row?.querySelector(':scope > .left > .closure-box')
-      const before = m ? getComputedStyle(m, '::before') : null
-      return {
-        closure: row?.dataset.closure ?? '',
-        depth: Number(row?.dataset.depth ?? -1),
-        classes: m ? [...m.classList].sort().join(' ') : '',
-        focusFor: m?.dataset.focusFor ?? '',
-        boxClasses: box ? [...box.classList].sort().join(' ') : '',
-        tint: box?.style.getPropertyValue('--value-c') ?? '',
-        before: before?.content ?? '',
-        boxW: box?.querySelector('.ico') ? getComputedStyle(box.querySelector('.ico')).width : '',
-        text: (row?.querySelector(':scope > .tx')?.textContent ?? '').slice(0, 24),
-      }
-    }, id)
-
-  const deepRow = await readRow(deep)
-  assert(deepRow.closure !== '' && deepRow.depth >= 2, `深缩进待办没建成：${JSON.stringify(deepRow)}`)
-  // 块标对任何身份都一样：圆点 ＋ 聚焦入口（身份只是挂在它后面的后缀）
-  assert(
-    deepRow.classes === 'bullet handle marker' || deepRow.classes === 'bullet handle marker marker-face',
-    `待办行的块标仍是块标（契约 class 在；带显式脸/借形的行多一枚 marker-face）：${JSON.stringify(deepRow)}`,
-  )
-  assert(deepRow.focusFor === deep, `待办行的块标仍要点＝聚焦：${deepRow.focusFor}`)
-  assert(deepRow.before !== 'none', `待办行的块标仍应画圆点（::before content=${deepRow.before}）`)
-  assert(deepRow.boxClasses.includes('closure-box'), `方框应在身份图标上：${deepRow.boxClasses}`)
-  // 方框是内容脸，尺寸走调用点的 md 档（CSS 不钉死一档）——这里钉住当前档位的实测值
-  assert(deepRow.boxW === '16px', `方框应正常画出来：${deepRow.boxW}`)
-  assert(deepRow.tint.includes('--ui-identity-green'), `任务方框应带当前值色：${deepRow.tint}`)
-
-  /**
-   * **方框站在「内容列」的起点上**（2026-11-01 用户给的参考图：方框左缘 ＝ 普通块正文左缘）。
-   *
-   * 判据取「**这一块自己**加身份之前的 `.tx` 左缘」——那一列就是内容列：
-   *   · 它把「这一块从普通变成任务」前后钉在一起，不依赖 `--ui-gap-4` 的具体数值
-   *     （改版面色是合法改动，量死 42px 会把它判成红）；
-   *   · 不拿隔壁行去比：跨深度比没有意义，比同深度的邻行又会被「那一行恰有别名头／面包屑」搅乱，
-   *     而这条只跟它自己比。
-   * 不成立时屏幕上有两根「内容列」竖线 —— 方框虚插在正文左缘的左边。
-   */
-  const colAfter = await page.evaluate((id) => {
-    const row = document.querySelector(`#editor > .sec > .blk[data-block-id="${id}"]`)
-    return {
-      box: row?.querySelector(':scope > .left > .closure-box')?.getBoundingClientRect().left ?? -1,
-      text: row?.querySelector(':scope > .tx')?.getBoundingClientRect().left ?? -1,
-    }
-  }, deep)
-  assert(
-    added.leftBefore > 0 && Math.abs(colAfter.box - added.leftBefore) < 0.5,
-    `方框左缘应落在正文列上：加身份前的正文 ${added.leftBefore} → 方框 ${colAfter.box}`,
-  )
-  assert(colAfter.text > colAfter.box, `方框不能压在正文上：方框 ${colAfter.box}／正文 ${colAfter.text}`)
-
-  // 假数据里已有的 todo / done 两态都带身份图标，且块标不因此换形状
-  const all = await page.evaluate(() =>
-    [...document.querySelectorAll('#editor .blk[data-closure]')].map((row) => {
-      const m = row.querySelector(':scope > .left > .marker')
-      const box = row.querySelector(':scope > .left > .closure-box')
-      return {
-        closure: row.dataset.closure,
-        classes: m ? [...m.classList].sort().join(' ') : '',
-        boxClasses: box ? [...box.classList].sort().join(' ') : '',
-        boxW: box?.querySelector('.ico') ? getComputedStyle(box.querySelector('.ico')).width : '',
-      }
-    }),
-  )
-  assert(all.some((r) => r.closure === 'open') && all.some((r) => r.closure === 'closed'), `应同时看到 open 与 closed：${JSON.stringify(all)}`)
-  for (const r of all) {
-    // 块标＝脸位：任务块会借「任务」标签的图标（marker-face）；身份图标（closure-box）另立一格，两件事
-    assert(
-      ['bullet', 'handle', 'marker'].every((c) => r.classes.split(' ').includes(c)),
-      `待办（${r.closure}）的块标不该换形状：${JSON.stringify(r)}`,
-    )
-    assert(r.boxClasses.includes('closure-box') && r.boxW === '16px', `待办（${r.closure}）的方框应在：${JSON.stringify(r)}`)
-  }
-
-  // hover 只改块标的可见度（点换 grip），身份图标不该跟着动
-  await page.locator(`#editor > .sec > .blk[data-block-id="${deep}"] > .left > .marker`).hover()
-  const hovered = await readRow(deep)
-  assert(
-    hovered.boxW === '16px' && hovered.focusFor === deep,
-    `悬停块标不该动身份图标：${JSON.stringify(hovered)}`,
-  )
-
-  // 状态标记：普通点击翻完成/取消；⌥+点击开状态菜单，选「进行中」
-  await page.evaluate((id) => {
-    document
-      .querySelector(`#editor > .sec > .blk[data-block-id="${id}"] > .left > .closure-box`)
-      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, altKey: true }))
-  }, deep)
-  await page.waitForFunction(() => document.querySelectorAll('.layer-item').length > 0)
-  const statusRows = await page.evaluate(() =>
-    [...document.querySelectorAll('.layer-item')].map((r) => r.querySelector('.layer-label')?.textContent ?? ''),
-  )
-  assert(
-    statusRows.includes('待办') && statusRows.includes('进行中') && statusRows.includes('完成'),
-    `⌥+点击应打开状态菜单：${JSON.stringify(statusRows)}`,
-  )
-  await page.locator('.layer-item', { hasText: '进行中' }).first().click()
-  await page.waitForFunction(
-    (id) =>
-      document
-        .querySelector(`#editor > .sec > .blk[data-block-id="${id}"] > .left > .closure-box`)
-        ?.getAttribute('data-icon') === 'lucide:loader-circle',
-    deep,
-  )
-  const doing = await readRow(deep)
-  assert(doing.closure === 'open', '进行中仍是未完成（不划线）')
-  assert(!doing.boxClasses.includes('check-box'), '任务状态仍是状态标记，不是普通 checkbox')
-
-  await ctx.close()
-  return `todo/done/深缩进（depth ${deepRow.depth}）＋⌥+点击状态菜单（进行中）：块标恒为圆点，状态标记在身份图标上（.ico ${deepRow.boxW}）`
-})
-
-await check('T205 取消待办：摘掉这一栏就真的不是任务了（`/待办` 的逆；标签声明的另说）', async () => {
+await check('T43 任务状态是普通 select：点图标开取值菜单、⌘↵ 循环、没有勾选框/划线', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
 
   const pid = await page.evaluate(() => window.__qua.propDefs().find((d) => d.label === '任务状态')?.id ?? '')
   assert(pid !== '', '库里应自带「任务状态」定义')
 
-  /** 读一行：DOM 的三态标记 ＋ 模型里这一栏在不在（值／自有槽分开看） */
+  const target = await page.evaluate(() => {
+    const b = window.__qua.blocks().find((x) => !(x.roles?.length) && !x.tags?.length && x.text.length > 2)
+    return b?.id ?? ''
+  })
+  assert(target !== '', '前置：应有一行普通内容块')
+
   const read = (id) =>
     page.evaluate(
       ({ id, pid }) => {
         const row = document.querySelector(`#editor > .sec > .blk[data-block-id="${id}"]`)
-        const b = window.__qua.__editor.store.find(id)
-        const props = b?.props ?? {}
+        const mark = row?.querySelector(`:scope > .left > .prop-mark[data-prop-id="${pid}"]`)
+        const tx = row?.querySelector(':scope > .tx')
         return {
-          closure: row?.dataset.closure ?? null,
-          box: Boolean(row?.querySelector(':scope > .left > .closure-box')),
-          hasValue: Object.prototype.hasOwnProperty.call(props, pid),
-          slot: Array.isArray(props._ownProps) && props._ownProps.includes(pid),
+          mark: Boolean(mark),
+          icon: mark?.getAttribute('data-icon') ?? '',
+          closure: row?.hasAttribute('data-closure') ?? false,
+          box: Boolean(row?.querySelector('.closure-box')),
+          checkBox: Boolean(row?.querySelector('.check-box')),
+          strike: (tx ? getComputedStyle(tx).textDecorationLine : '').includes('line-through'),
+          value: window.__qua.__editor.store.find(id)?.props?.[pid] ?? null,
         }
       },
       { id, pid },
     )
 
-  // 前置：一行普通文本块（不是任务）
-  const target = await page.evaluate(() => {
-    const row = [...document.querySelectorAll('#editor .sec > .blk')].find(
-      (el) => !el.hasAttribute('data-closure') && (el.querySelector(':scope > .tx')?.textContent ?? '').trim().length > 4,
-    )
-    return row?.dataset.blockId ?? ''
-  })
-  assert(target !== '', '前置：应有一行普通文本块')
-
   const before = await read(target)
-  assert(before.closure === null && before.hasValue === false && before.slot === false, `前置：这块本来不是任务：${JSON.stringify(before)}`)
+  assert(before.mark === false && before.value === null, `前置：这块没有任务状态：${JSON.stringify(before)}`)
 
-  // 变成任务（与斜杠菜单同一条写路径：只落这一栏，不动块的种类）
-  await page.evaluate((id) => {
-    window.__qua.focusBlock(id, 0)
-    window.__qua.invoke('core.editor/toggle-closure')
-  }, target)
-  await page.waitForTimeout(150)
-  const made = await read(target)
-  assert(made.closure === 'open' && made.box && made.hasValue, `切换待办之后应成为任务：${JSON.stringify(made)}`)
+  // ⌘↵：默认 status 槽的 cycle 步骤，第一次落「待办」
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), target)
+  await page.keyboard.press(`${MOD}+Enter`)
+  await page.waitForTimeout(200)
+  const first = await read(target)
+  assert(first.mark === true && first.icon === 'lucide:circle', `⌘↵ 后应出现状态图标（待办）：${JSON.stringify(first)}`)
+  assert(first.closure === false && first.box === false && first.checkBox === false, `任务状态不是勾选框：${JSON.stringify(first)}`)
+  assert(first.strike === false, `未完成不划线：${JSON.stringify(first)}`)
 
-  /**
-   * **核心判据**：`clear-closure` 摘的是**这一栏**，不是把值翻成 `false`。
-   * 反过来说，若它只是 `setValue(false)`，`hasValue` 仍为真、方框照旧 —— 这就是本条要抓的错解。
-   */
-  await page.evaluate(() => window.__qua.invoke('core.editor/clear-closure'))
-  await page.waitForTimeout(150)
+  // 再按一次：待办 → 进行中；状态只是选项，不换 DOM 契约
+  await page.keyboard.press(`${MOD}+Enter`)
+  await page.waitForTimeout(200)
+  const second = await read(target)
+  assert(second.icon === 'lucide:loader-circle', `第二次 ⌘↵ 应到「进行中」：${JSON.stringify(second)}`)
+  assert(second.strike === false, '进行中不划线')
+
+  // 左键点普通 select 图标：开取值菜单，选「完成」；仍不画勾选框/划线
+  await page.locator(`#editor > .sec > .blk[data-block-id="${target}"] > .left > .prop-mark[data-prop-id="${pid}"]`).click()
+  await page.waitForFunction(() => document.querySelectorAll('.layer-item').length > 0)
+  await page.locator('.layer-item', { hasText: '完成' }).first().click()
+  await page.waitForTimeout(200)
+  const done = await read(target)
+  assert(done.icon === 'lucide:circle-check', `选「完成」后图标应跟随选项：${JSON.stringify(done)}`)
+  assert(done.strike === false, '完成也不划线（Logseq 口径）')
+
+  // 清空整栏：值与自有槽一起走，图标消失
+  await page.evaluate(
+    ({ id, propId }) => window.__qua.invoke('core.props/clear-value', { blockId: id, propId, drop: true }),
+    { id: target, propId: pid },
+  )
+  await page.waitForTimeout(200)
   const cleared = await read(target)
-  assert(cleared.closure === null, `取消待办之后不该再是任务：${JSON.stringify(cleared)}`)
-  assert(cleared.box === false, `取消待办之后方框应消失：${JSON.stringify(cleared)}`)
-  assert(cleared.hasValue === false && cleared.slot === false, `这一栏应整条摘掉（值与自有槽都不留）：${JSON.stringify(cleared)}`)
-
-  // 一步撤销回到「是任务」：摘栏是**一次**可撤销的写入，不是拆成两笔
-  await page.evaluate(() => window.__qua.invoke('core.history/undo'))
-  await page.waitForTimeout(150)
-  const undone = await read(target)
-  assert(undone.closure === 'open' && undone.box, `撤销一步就该回到任务态：${JSON.stringify(undone)}`)
-
-  /**
-   * **标签声明那一支**：种子里的待办都打了 `#任务`，那个标签 `declareField` 了「任务状态」。
-   * ⇒ 摘掉这一块自己的值与槽之后，`closureOf` 仍判它是任务（判据是「有没有这一栏」，不是「有没有值」）。
-   * 这不是 bug，是模型：状态来自标签。要钉住的是「它不会崩、也不假装摘干净了」。
-   */
-  const tagged = await page.evaluate((id) => {
-    const row = [...document.querySelectorAll('#editor .sec > .blk[data-closure]')].find(
-      (el) => el.dataset.blockId !== id,
-    )
-    return row?.dataset.blockId ?? ''
-  }, target)
-  assert(tagged !== '', '前置：种子里应还有一条带任务状态的行（来自 #任务 的声明）')
-  await page.evaluate((id) => window.__qua.focusBlock(id, 0), tagged)
-  await page.evaluate(() => window.__qua.invoke('core.editor/clear-closure'))
-  await page.waitForTimeout(150)
-  const byTag = await read(tagged)
-  assert(byTag.hasValue === false, `标签声明的行：自己的值仍应被清掉：${JSON.stringify(byTag)}`)
-  assert(byTag.closure === 'open' && byTag.box, `标签声明的行：摘完仍应显示为任务（状态来自标签）：${JSON.stringify(byTag)}`)
+  assert(cleared.mark === false && cleared.value === null, `摘栏后图标与值应一起消失：${JSON.stringify(cleared)}`)
 
   await ctx.close()
-  return `普通块：切换待办 → 取消待办（栏整条摘掉、可一步撤销）；#任务 成员：值清掉、状态仍来自标签`
+  return `任务状态：⌘↵ 待办→进行中→点图标选完成；无 data-closure/勾选框/划线；清栏图标消失`
 })
 
 await check('T44 左键点引用直接打开目标；⌥ 才弹详情；⌘/Ctrl+⌥ 走父块打开；dangling 弹详情；图片左键 lightbox', async () => {
@@ -7289,7 +7114,7 @@ await check('T45 Shift+点块标 ⇒ 右槽打开并定位；不换中心/不入
     nav: window.__qua.snapshot().nav,
   }))
   const picked = await page.evaluate(() => {
-    const b = window.__qua.blocks().find((x) => !(x.roles?.length) && !x.closure && x.text.length > 2)
+    const b = window.__qua.blocks().find((x) => !(x.roles?.length) && !x.tags?.length && x.text.length > 2)
     return b?.id ?? ''
   })
   assert(picked, '假数据里应有一个普通内容块')
@@ -7320,28 +7145,6 @@ await check('T45 Shift+点块标 ⇒ 右槽打开并定位；不换中心/不入
   assert(!closedByX.pref.right.cards.includes(picked), `× 应把窗口从清单移出：${JSON.stringify(closedByX.pref.right.cards)}`)
   assert(!closedByX.rows.right.includes(picked), `× 后 DOM 里不该再有它：${JSON.stringify(closedByX.rows.right)}`)
 
-  // 待办行的方框：动作是「切换完成」，Shift 不改变它，也不打开窗口
-  const todo = await page.evaluate(() => {
-    const b = window.__qua.blocks().find((x) => x.closure)
-    return b ? { id: b.id, closure: b.closure } : null
-  })
-  assert(todo, '假数据里应有待办块')
-  // 方框不是块标：它的动作是切换完成。Shift 不改变它，也不打开窗口。
-  await page.evaluate((id) => {
-    const box = document.querySelector(`.blk[data-block-id="${id}"] [data-closure-for]`)
-    if (!box) return false
-    for (const type of ['mousedown', 'click']) {
-      box.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, shiftKey: true }))
-    }
-    return true
-  }, todo.id)
-  await page.waitForTimeout(120)
-  const afterTodo = await page.evaluate((id) => ({
-    closure: window.__qua.blocks().find((b) => b.id === id)?.closure ?? null,
-    dock: window.__qua.snapshot().dock,
-  }), todo.id)
-  assert(afterTodo.closure !== todo.closure, `Shift+点方框仍应切换待办：${todo.closure} → ${afterTodo.closure}`)
-  assert(!afterTodo.dock.right.cards.includes(todo.id), `方框不该打开窗口：${JSON.stringify(afterTodo.dock.right.cards)}`)
   await ctx.close()
   return `关闭态被叫回；不换中心/不入历史；再点不关闭、× 关闭；待办方框仍只勾选`
 })
@@ -7350,7 +7153,7 @@ await check('T46 从正文块标拖进左槽 ⇒ 钉住并渲染；在槽里编�
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
-  const id = await page.evaluate(() => window.__qua.blocks().find((x) => !(x.roles?.length) && !x.closure && x.text.length > 2)?.id ?? '')
+  const id = await page.evaluate(() => window.__qua.blocks().find((x) => !(x.roles?.length) && !x.tags?.length && x.text.length > 2)?.id ?? '')
   assert(id, '应有一个可拖的普通块')
 
   const drag = await dragBlockToDock(page, id, 'left')
@@ -7395,7 +7198,7 @@ await check('T217 从正文拖块到卡片堆栈的空隙 ⇒ 窗口卡插到那
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
   const ids = await page.evaluate(() => {
-    const bs = window.__qua.blocks().filter((x) => !(x.roles?.length) && !x.closure && x.text.length > 2)
+    const bs = window.__qua.blocks().filter((x) => !(x.roles?.length) && !x.tags?.length && x.text.length > 2)
     return { a: bs[0].id, b: bs[1].id, c: bs[2].id }
   })
   // 先钉两张进右槽：清单里它们按拖入顺序相邻
@@ -7448,7 +7251,7 @@ await check('T218 从正文拖块到某张窗口卡的正文区 ⇒ 移进那张
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
   const ids = await page.evaluate(() => {
-    const bs = window.__qua.blocks().filter((x) => !(x.roles?.length) && !x.closure && x.text.length > 2)
+    const bs = window.__qua.blocks().filter((x) => !(x.roles?.length) && !x.tags?.length && x.text.length > 2)
     const root = bs.find((x) => x.children > 0)?.id ?? ''
     // 源块不能已经在卡根的子树里（那会是自环，落点该拒收）
     const src = bs
@@ -7529,7 +7332,7 @@ await check('T47 槽内连续输入不被整槽重画打断；⌘Z 在槽里回�
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
-  const id = await page.evaluate(() => window.__qua.blocks().find((x) => !(x.roles?.length) && !x.closure && x.text.length > 2)?.id ?? '')
+  const id = await page.evaluate(() => window.__qua.blocks().find((x) => !(x.roles?.length) && !x.tags?.length && x.text.length > 2)?.id ?? '')
   const drag = await dragBlockToDock(page, id, 'left')
   assert(drag?.hot, '拖进左槽应给出高亮')
   await page.waitForTimeout(140)
@@ -7597,7 +7400,7 @@ await check('T48 祖先和后代都打开 ⇒ 两张窗口都显示（窗口是�
           x.id !== n.child &&
           !right.includes(x.id) &&
           !(x.roles?.length) &&
-          !x.closure &&
+          !x.tags?.length &&
           x.text.length > 2,
       )
     return b?.id ?? ''
@@ -7638,7 +7441,7 @@ await check('T49 窗口有 ×：关闭窗口但不删块；左槽清单与 DOM �
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
   const picked = await page.evaluate(() => {
-    const b = window.__qua.blocks().find((x) => !(x.roles?.length) && !x.closure && x.text.length > 2)
+    const b = window.__qua.blocks().find((x) => !(x.roles?.length) && !x.tags?.length && x.text.length > 2)
     return b ? { id: b.id, text: b.text } : null
   })
   assert(picked, '应有一个可拖的块')
@@ -8540,7 +8343,7 @@ await check(
 )
 
 await check(
-  'T65 `insertBlockAfter` 走一笔事务：插一块只发 1 条 upsert{parent,index}（落点由事务算，不是 splice 出来再报）；空块 + 待办＝时刻 upsert ＋ 自有槽与值各一条 prop.set；一次撤销回得去',
+  'T65 `insertBlockAfter` 走一笔事务：插一块只发 1 条 upsert{parent,index}（落点由事务算，不是 splice 出来再报）；空块 cycle 任务状态＝一条 prop.set；一次撤销回得去',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -8660,9 +8463,8 @@ await check(
     assert(back.total === target.before, `一次撤销块数应回原样：${target.before}，实际 ${back.total}`)
 
     /**
-     * **空块 ＋ `/待办`**：这一支不新建块，只把一个属性值落到块上 ⇒
-     * 一笔事务里**恰好 1 条** `prop.set`，没有任何结构 op（多一条就会在撤销里多一步）。
-     * 用 `/` 命令真实的入口（`invoke` 走的是「当前块」），而不是直调编辑器 —— 顺便钉住接线。
+     * **空块 ＋ cycle 任务状态**：默认 ⌘↵ 的槽步骤只写一个属性值 ⇒
+     * 一笔事务里**恰好 1 条** `prop.set`（＋可能一条记改动时刻的 upsert），没有结构 op。
      */
     const todo = await page.evaluate(() => {
       const ed = window.__qua.__editor
@@ -8670,11 +8472,6 @@ await check(
         if (x.roles?.length) return false
         return Boolean(e.blockEl(x.id)?.querySelector('.tx'))
       }
-      /**
-       * 本页的空块不一定现成有：**自己造一个**（在本页第一个可编辑行下插一个空块）
-       * ——「/待办 落在空块上」这一支必须有可落点的空块。
-       * 只挑现成的会让这一格在假数据一改就静默跳过，而它验的正是「1 条 prop.set」。
-       */
       let host = ed.rows().map((r) => r.block).find((x) => x.text === '' && !(x.roles?.length) && !(x.children.length))
       if (!host) {
         const anchor = ed.rows().map((r) => r.block).find((x) => canEdit(ed, x))
@@ -8683,43 +8480,27 @@ await check(
         host = id ? ed.store.find(id) : undefined
         if (!host) return { skipped: true }
       }
+      const statusId = window.__qua.propDefs().find((d) => d.label === '任务状态')?.id ?? ''
+      if (!statusId) return { skipped: true }
       window.__qua.focusBlock(host.id, 0)
-      window.__qua.invoke('core.editor/insert-block', { type: 'closure' })
+      window.__qua.invoke('core.props/cycle', { blockId: host.id, propId: statusId })
       const ops = window.__qua.lastOps()
-      // 属性读数走 store 的活块（诊断面的 `blocks()` 只给当前视图那一段）
       const live = ed.store.find(host.id)
+      const def = ed.store.find(statusId)
       return {
         skipped: false,
-        ops: ops.map((o) => ({ e: o.e, id: o.id ?? o.block, op: o.op, value: o.value })),
-        // 任务状态是一个属性槽（select，值＝选项记录 id）；不绑死属性键名，
-        // 选项 id 从定义块的 `_choices` 现读（label 是种子内容，认字就行）
-        choices: (() => {
-          for (const b of ed.store.blocks ?? []) {
-            if (b.props?._kind === 'select' && JSON.stringify(b.content ?? []).includes('任务状态')) {
-              return (b.props?._choices ?? []).map((c) => ({ id: c.id, label: String(c.label ?? '') }))
-            }
-          }
-          return []
-        })(),
-        propValue: live?.props?.[ops.find((o) => o.e === 'prop' && o.op === 'set' && o.name !== '_ownProps')?.name ?? ''],
+        statusId,
+        ops: ops.map((o) => ({ e: o.e, id: o.id ?? o.block, op: o.op, name: o.name, value: o.value })),
+        choices: (def?.props?._choices ?? []).map((c) => ({ id: c.id, label: String(c.label ?? '') })),
+        propValue: live?.props?.[statusId],
       }
     })
     if (!todo.skipped) {
       const propSets = todo.ops.filter((o) => o.e === 'prop' && o.op === 'set')
       const structOps = todo.ops.filter((o) => o.e === 'block')
-      /**
-       * **一次属性写入会同时刷新「修改于」**（时刻住在块上、值住在属性袋里）⇒ 这一支
-       * 产出「一条 upsert{content,modified} ＋ 值与自有槽各一条 prop.set」，一次撤销仍然一步回去。
-       * 槽是「这一栏在」的载体（值清空后行还在，读缺省「待办」），所以与值同批落。
-       * 判据因此是「恰好这三条、没有结构 op」，不是「总共一条」——后者会逼实现
-       * 把几件不同的事实塞进同一条 op 里。
-       */
-      assert(todo.ops.length === 3, `空块 + 待办应恰好 3 条 op（时刻 upsert ＋ 自有槽 ＋ 值）：${JSON.stringify(todo.ops)}`)
-      assert(propSets.length === 2, `其中两条应是 prop.set（自有槽 ＋ 值）：${JSON.stringify(todo.ops)}`)
-      assert(
-        structOps.length === 1 && Object.keys(structOps[0].value ?? {}).includes('modified'),
-        `另一条只该是「记改动时刻」的 upsert（不带 parent/index）：${JSON.stringify(structOps)}`,
-      )
+      assert(propSets.length === 1, `空块 cycle 只该写一条 prop.set（值）：${JSON.stringify(todo.ops)}`)
+      assert(propSets[0].name === todo.statusId, `写的是任务状态那一格：${JSON.stringify(propSets[0])}`)
+      assert(structOps.length <= 1, `最多一条记改动时刻的 upsert：${JSON.stringify(structOps)}`)
       const todoChoice = todo.choices.find((c) => c.label.includes('待办'))
       assert(
         todoChoice !== undefined && todo.propValue === todoChoice.id,
@@ -8729,8 +8510,8 @@ await check(
 
     await ctx.close()
     return todo.skipped
-      ? 'insertBlockAfter ⇒ ops=[block.upsert{parent,index}]（1 条，落点＝原块之后）；⌘Z 回原样。空块+待办分支本页没有空块，跳过'
-      : 'insertBlockAfter ⇒ ops=[block.upsert{parent,index}]（1 条，落点＝原块之后）；⌘Z 回原样；空块 + /待办 ⇒ ops=[upsert{modified}, prop.set×2（自有槽＋值）]（一笔事务，没有结构 op）'
+      ? 'insertBlockAfter ⇒ ops=[block.upsert{parent,index}]（1 条，落点＝原块之后）；⌘Z 回原样。空块 cycle 分支本页没有空块，跳过'
+      : 'insertBlockAfter ⇒ ops=[block.upsert{parent,index}]（1 条，落点＝原块之后）；⌘Z 回原样；空块 cycle 任务状态 ⇒ 一条 prop.set（一笔事务，没有结构 op）'
   },
 )
 
@@ -11256,7 +11037,7 @@ await check('T91b 属性定义行：块标是属性图标（滑杆）、正文�
 })
 
 await check(
-  'T92 加一个 gutter 属性 ⇒ 那一行**当场**画出标记（不靠别处碰一下才刷新）',
+  'T92 加一个 gutter 属性 ⇒ 那一行**当场**画出普通 select 图标（不靠别处碰一下才刷新）',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -11264,107 +11045,67 @@ await check(
     const target = await pickLeaf(page)
     assert(target, '第一页里应有可编辑的内容块')
 
-    /**
-     * 同一件事有**两个面**，都必须当场刷新：
-     *   · 右槽卡里的行（`scheduleProperties`）
-     *   · **行自己**（gutter 标记：待办方框 / 标签身份图标，由 `gutterFieldsOf` 派生）
-     *
-     * 后者是这次漏掉的：写属性的入口只写了模型、只重画了卡，没有重画那一行。
-     * 于是「给块挂上任务状态」之后模型里已经有了，屏幕上那个方框要等下一次
-     * 整页重渲染才出现 —— 用户读到的是「点了没反应」。
-     */
-    const before = await page.evaluate((id) => {
-      const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
-      return { closure: blk?.dataset.closure ?? null, box: !!blk?.querySelector('.closure-box') }
-    }, target.id)
-    assert(before.closure === null && before.box === false, `前置：这块一开始不该有任务标记：${JSON.stringify(before)}`)
-
-    // 走**菜单那条路径**（面板里的「添加块属性」调的就是这个命令）
     const statusId = await page.evaluate(() => window.__qua.propDefs().find((d) => d.label === '任务状态')?.id ?? '')
     assert(statusId !== '', '库里应自带「任务状态」定义')
+
+    const mark = (id) =>
+      page.evaluate(
+        ({ id, pid }) => {
+          const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
+          const m = blk?.querySelector(`:scope > .left > .prop-mark[data-prop-id="${pid}"]`)
+          return {
+            mark: Boolean(m),
+            icon: m?.getAttribute('data-icon') ?? '',
+            closure: blk?.hasAttribute('data-closure') ?? false,
+            box: Boolean(blk?.querySelector('.closure-box')),
+          }
+        },
+        { id, pid: statusId },
+      )
+
+    const before = await mark(target.id)
+    assert(before.mark === false, `前置：这块一开始没有任务状态图标：${JSON.stringify(before)}`)
+
+    // 走**菜单那条路径**（面板里的「添加块属性」调的就是这个命令）
     await page.evaluate(
       ({ id, propId }) => window.__qua.invoke('core.props/add-field', { blockId: id, propId, target: 'own' }),
       { id: target.id, propId: statusId },
     )
     await page.waitForTimeout(200)
+    const after = await mark(target.id)
+    assert(after.mark === true && after.icon === 'lucide:circle', `加完属性应立刻出现状态图标（待办）：${JSON.stringify(after)}`)
+    assert(after.closure === false && after.box === false, `任务状态不是勾选框：${JSON.stringify(after)}`)
 
-    const after = await page.evaluate((id) => {
-      const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
-      const model = window.__qua.__editor.store.find(id)
-      return {
-        // 模型：这块有了任务状态槽（未填 ⇒ false 那一档由渲染器画空心）
-        hasSlot: Array.isArray(model?.props?._ownProps) && model.props._ownProps.includes(window.__qua.propDefs().find((d) => d.label === '任务状态')?.id),
-        closure: blk?.dataset.closure ?? null,
-        box: !!blk?.querySelector('.closure-box'),
-      }
-    }, target.id)
-    assert(after.hasSlot, `前置：模型里应已有这个属性槽：${JSON.stringify(after)}`)
-    assert(after.closure === 'open', `加完属性，那一行应当场变成「未完成任务」（data-closure=open）：${JSON.stringify(after)}`)
-    assert(after.box === true, `加完属性，块左侧应当场出现待办方框：${JSON.stringify(after)}`)
-
-    /**
-     * 反向也要当场生效：点一下方框 ⇒ 变成已完成（这个方向本来就是通的，
-     * 但它与上面同一个渲染判据，一起钉住才说明改的是「判据」而不是「某条路径的特例」）。
-     *
-     * ⚠️ 派发 **mousedown**，不是 click：gutter 的动作都挂在 mousedown 上
-     *    （gutter 是 `contenteditable=false` 的兄弟节点，click 之前浏览器会先移光标）。
-     */
-    await page.evaluate((id) => {
-      document.querySelector(`.blk[data-block-id="${id}"] .closure-box`)?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
-    }, target.id)
+    // 点普通 select 图标 ⇒ 选「完成」当场换图标
+    await page.locator(`.blk[data-block-id="${target.id}"] > .left > .prop-mark[data-prop-id="${statusId}"]`).click()
+    await page.waitForFunction(() => document.querySelectorAll('.layer-item').length > 0)
+    await page.locator('.layer-item', { hasText: '完成' }).first().click()
     await page.waitForTimeout(200)
-    const done = await page.evaluate((id) => ({
-      closure: document.querySelector(`.blk[data-block-id="${id}"]`)?.dataset.closure ?? null,
-    }), target.id)
-    assert(done.closure === 'closed', `点一下方框应当场变已完成：${JSON.stringify(done)}`)
+    const done = await mark(target.id)
+    assert(done.icon === 'lucide:circle-check', `选值后图标应立刻跟随：${JSON.stringify(done)}`)
 
-    /**
-     * 清空值停在「待填」：任务状态的定义给了缺省 ⇒ `clear-value` 只清值、行与方框都在
-     * （读侧缺省「待办」）。「摘掉整栏」是「取消待办」那条专属命令的事。
-     *
-     * 不对称的刷新比不刷新更难查：出现的时候对、消失（或变状态）的时候要等下一次重渲染。
-     */
+    // 清空值（不摘栏）：行还在，读缺省「待办」
     await page.evaluate(
       ({ id, propId }) => window.__qua.invoke('core.props/clear-value', { blockId: id, propId }),
       { id: target.id, propId: statusId },
     )
     await page.waitForTimeout(200)
-    const cleared = await page.evaluate((id) => {
-      const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
-      const model = window.__qua.__editor.store.find(id)
-      return {
-        slot: Array.isArray(model?.props?._ownProps) ? model.props._ownProps.length : 0,
-        value: model?.props?.[window.__qua.propDefs().find((d) => d.label === '任务状态')?.id],
-        closure: blk?.dataset.closure ?? null,
-        box: !!blk?.querySelector('.closure-box'),
-      }
-    }, target.id)
-    assert(cleared.slot === 1 && cleared.value === undefined, `清空后值没了、槽还在：${JSON.stringify(cleared)}`)
-    assert(cleared.closure === 'open' && cleared.box === true, `清空后停在「待填」（读缺省待办，方框仍在）：${JSON.stringify(cleared)}`)
+    const cleared = await mark(target.id)
+    assert(cleared.mark === true && cleared.icon === 'lucide:circle', `清空后停在「待填」（读缺省待办）：${JSON.stringify(cleared)}`)
 
-    /**
-     * 「取消待办」才是摘栏：值连自有槽一起走 ⇒ 标记当场消失。
-     */
-    await page.evaluate((id) => window.__qua.__editor.clearClosure(id), target.id)
+    // 摘栏：图标当场消失
+    await page.evaluate(
+      ({ id, propId }) => window.__qua.invoke('core.props/undeclare', { blockId: id, propId }),
+      { id: target.id, propId: statusId },
+    )
     await page.waitForTimeout(200)
-    const removed = await page.evaluate((id) => {
-      const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
-      const model = window.__qua.__editor.store.find(id)
-      return {
-        slot: Array.isArray(model?.props?._ownProps) ? model.props._ownProps.length : 0,
-        closure: blk?.dataset.closure ?? null,
-        box: !!blk?.querySelector('.closure-box'),
-      }
-    }, target.id)
-    assert(removed.slot === 0, `取消待办后模型里不该留着槽位：${JSON.stringify(removed)}`)
-    assert(removed.closure === null && removed.box === false, `取消待办后方框与状态应一起消失：${JSON.stringify(removed)}`)
+    const removed = await mark(target.id)
+    assert(removed.mark === false, `摘栏后图标应消失：${JSON.stringify(removed)}`)
 
     await ctx.close()
-    return `add-field(任务状态) ⇒ 当场 todo ＋ 方框；点一下 ⇒ done；clear-value ⇒ 停在待填（槽在）；取消待办 ⇒ 两者一起消失`
+    return `add-field(任务状态) ⇒ 当场出现 select 图标；选值跟随；clear-value 停在待填；摘栏图标消失`
   },
 )
-
-/* ------------------------------------------------- 落点与「根不可见」 */
 
 await check(
   'T96 新建页立刻出现在引用选择器里（候选按身份找，不按位置）',
@@ -11766,7 +11507,7 @@ await check(
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
     await openFirstPage(page)
-    const id = await page.evaluate(() => window.__qua.blocks().find((x) => !(x.roles?.length) && !x.closure && x.text.length > 2)?.id ?? '')
+    const id = await page.evaluate(() => window.__qua.blocks().find((x) => !(x.roles?.length) && !x.tags?.length && x.text.length > 2)?.id ?? '')
     assert(id, '应有一个可拖的普通块')
     const drag = await dragBlockToDock(page, id, 'left')
     assert(drag?.hot, '拖进左槽应给出高亮')
@@ -12142,7 +11883,7 @@ await check(
 
 
     const id = await page.evaluate(() => {
-      const b = window.__qua.blocks().find((x) => !(x.roles?.length) && !x.closure)
+      const b = window.__qua.blocks().find((x) => !(x.roles?.length) && !x.tags?.length)
       if (!b) return ''
       window.__qua.focusBlock(b.id, 0)
       return b.id
@@ -13436,7 +13177,7 @@ await check('T118 卡片收起：只隐藏 body、不销毁窗口编辑器；刷
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
-  const id = await page.evaluate(() => window.__qua.blocks().find((x) => !(x.roles?.length) && !x.closure && x.text.length > 2)?.id ?? '')
+  const id = await page.evaluate(() => window.__qua.blocks().find((x) => !(x.roles?.length) && !x.tags?.length && x.text.length > 2)?.id ?? '')
   assert(id, '应有一个可开的块')
   await shiftClickMarker(page, id)
   await page.waitForTimeout(120)
@@ -13495,7 +13236,7 @@ await check('T119 单卡：只留这一张；右槽同样成立；打开新窗�
   assert(rightSolo.pref === 'trash', `右槽单卡应落 prefs：${JSON.stringify(rightSolo)}`)
 
   // 打开一张窗口 ⇒ 退出右槽单卡（单卡是「只看一张」，加一张与它矛盾）
-  const id = await page.evaluate(() => window.__qua.blocks().find((x) => !(x.roles?.length) && !x.closure && x.text.length > 2)?.id ?? '')
+  const id = await page.evaluate(() => window.__qua.blocks().find((x) => !(x.roles?.length) && !x.tags?.length && x.text.length > 2)?.id ?? '')
   assert(id, '当前屏应有一个可开的块')
   await shiftClickMarker(page, id)
   await page.waitForTimeout(120)
@@ -13515,7 +13256,7 @@ await check('T120 卡片拖拽：槽内排序、跨槽移动、一个块只留�
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
   const ids = await page.evaluate(() => {
-    const bs = window.__qua.blocks().filter((x) => !(x.roles?.length) && !x.closure && x.text.length > 2)
+    const bs = window.__qua.blocks().filter((x) => !(x.roles?.length) && !x.tags?.length && x.text.length > 2)
     return { a: bs[0]?.id ?? '', b: bs[1]?.id ?? '' }
   })
   assert(ids.a && ids.b && ids.a !== ids.b, '应有至少两个不同的可开块')
@@ -18302,10 +18043,10 @@ await check(
     await openFirstPage(page)
 
     const setup = await page.evaluate(() => {
-      // 不能挑一个已经是任务的行：下面要断言「普通勾选框不产生 data-closure/划线」
+      // 挑一个普通内容行：下面要断言「普通勾选框只翻自己的布尔值」
       const host = window.__qua
         .blocks()
-        .find((b) => b.roles.length === 0 && b.closure === null && b.text.trim().length > 1)
+        .find((b) => b.roles.length === 0 && !b.tags?.length && b.text.trim().length > 1)
       if (!host) return { defId: '', hostId: '', choiceId: '' }
       window.__qua.invoke('core.props/create-def', {
         blockId: host.id,

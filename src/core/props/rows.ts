@@ -9,13 +9,11 @@
  * 不会给出不同答案。这一层零 DOM、不落库。
  */
 import { allChoicesOf, type PropChoice } from './choices.ts'
-import { slotUseOf } from './uses.ts'
 import { ICON_PROP, prop, type Block } from '../model/model.ts'
 import { resolveTagIds, tagsById } from '../identity/tags.ts'
 import {
   allPropDefs,
   cardinalityOf,
-  checkOf,
   choiceCells,
   choiceLookupOf,
   childDisplayPropsResolved,
@@ -28,15 +26,12 @@ import {
   propLabel,
   singleValueOf,
   uiPositionOf,
-  useOf,
   valueListOf,
   valueOf,
   type Cardinality,
-  type CheckSpec,
   type ChildPropsLookup,
   type ChoiceLookup,
   type PropKind,
-  type PropUse,
 } from './props.ts'
 import { enginePropValue, isEngineProp } from './fields.ts'
 
@@ -503,13 +498,6 @@ export interface GutterField {
    * `checkbox` 不吃这一格——它的图形由勾选状态决定（方框／勾）。
    */
   icon?: string
-  /**
-   * `select`：勾选框映射（`_check`）。有它 ⇒ 画成勾选框（勾选/取消写 on/off）；
-   * 没有 ⇒ 普通值，点击打开选项菜单。
-   */
-  check?: CheckSpec
-  /** `select`：用途；`closure` 时这个勾选框同时是关闭态开关（划线/⌘↵） */
-  use?: PropUse
 }
 
 /** 当前值指向的选项（含墓碑：值还在，显示不能丢）；不是选项 id ⇒ 缺席 */
@@ -540,8 +528,6 @@ function gutterFieldOf(
   const choice = row.kind === 'select' && !many ? choiceByValue(row.def, row.value) : undefined
   const picked = row.kind === 'select' && many ? pickedChoicesOf(row.def, row.value) : undefined
   const icon = gutterIconOf(row.def, choice)
-  const check = row.kind === 'select' ? checkOf(row.def) : undefined
-  const use = check ? useOf(row.def) : undefined
   return {
     propId: row.propId,
     def: row.def,
@@ -552,28 +538,7 @@ function gutterFieldOf(
     ...(choice ? { choice } : {}),
     ...(picked ? { picked } : {}),
     ...(icon ? { icon } : {}),
-    ...(check ? { check } : {}),
-    ...(use ? { use } : {}),
   }
-}
-
-/**
- * **`⌘↵`（切换待办）该切哪一格**——单块与批量共用的唯一判据。
- *
- * 目标用途来自 `keymap` 消费者槽：关闭态是**内建的第一个** keymap 消费者，于是
- * 「这一行关闭了没有」只有一个答案。取「槽里第一个」而不是「所有挂 keymap 的用途」，
- * 是因为同一格动作不能按字段顺序随机落到两枚方框之一——那是用户看不见的优先级规则。
- *
- * ⚠️ **不退回普通两态字段**（无 `_use` 的 `_check`、布尔开关）：同一行可能有两个
- *    长得一样的方框，按「第一个」取就是一个用户看不见的优先级规则；`⌘↵` 一旦
- *    能切它们，「这一下切的是哪个」就没有可解释的答案。普通两态只由它自己那一下点击切。
- * ⚠️ 这里返回 `undefined` **不等于「什么都别做」**：调用方的人话是「这一行还不是任务 ⇒
- *    先把它变成任务（落核心任务状态，待办）」，与「第一次按 ⌘↵ 变成待办」同一手感。
- */
-export function closureTargetField(fields: readonly GutterField[]): GutterField | undefined {
-  const use = slotUseOf('keymap')
-  if (use === undefined) return undefined
-  return fields.find((f) => f.use === use && f.check !== undefined)
 }
 
 /**

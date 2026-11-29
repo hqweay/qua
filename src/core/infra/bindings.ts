@@ -84,7 +84,8 @@ export const BINDINGS: Binding[] = [
   // 删除块只有 ⌘⇧D 一键（复制块不占键位，走块菜单/斜杠）：块选区态的同键绑定在下面盖过它
   { command: 'core.block/delete', kind: 'keymap', key: 'mod+shift+d', when: 'editorTextFocus && blockCanDelete', layer: 'core' },
   { command: 'core.editor/toggle-collapse', kind: 'keymap', key: 'mod+.', when: 'editorTextFocus', layer: 'core' },
-  { command: 'core.editor/toggle-closure', kind: 'keymap', key: 'mod+enter', when: 'editorTextFocus', layer: 'core' },
+  // ⌘↵ 不再有静态绑定：默认槽 `status` 的 KeyAction 自带 `defaultKey`，规则住自动化、
+  // 键位可在设置里改；槽内无匹配时提示，不退回任何内建切换。
   { command: 'core.editor/insert-page-ref', kind: 'keymap', key: 'mod+shift+k', when: 'editorTextFocus', layer: 'core' },
   { command: 'core.anno/toggle-bold', kind: 'keymap', key: 'mod+b', when: 'editorTextFocus && !selectionEmpty', layer: 'core' },
   { command: 'core.anno/toggle-italic', kind: 'keymap', key: 'mod+i', when: 'editorTextFocus && !selectionEmpty', layer: 'core' },
@@ -125,7 +126,6 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/delete-selected-blocks', kind: 'keymap', key: 'mod+shift+d', when: 'blockSelection', layer: 'core' },
   { command: 'core.editor/indent-selected-blocks', kind: 'keymap', key: 'tab', when: 'blockSelection', layer: 'core' },
   { command: 'core.editor/outdent-selected-blocks', kind: 'keymap', key: 'shift+tab', when: 'blockSelection', layer: 'core' },
-  { command: 'core.editor/toggle-closure-selected-blocks', kind: 'keymap', key: 'mod+enter', when: 'blockSelection', layer: 'core' },
   { command: 'core.selection/select-all-blocks', kind: 'keymap', key: 'mod+shift+a', when: 'editorTextFocus || blockSelection', layer: 'core' },
   { command: 'core.selection/extend-up', kind: 'keymap', key: 'shift+up', when: 'editorTextFocus || blockSelection', layer: 'core', args: { dir: -1 } },
   { command: 'core.selection/extend-down', kind: 'keymap', key: 'shift+down', when: 'editorTextFocus || blockSelection', layer: 'core', args: { dir: 1 } },
@@ -220,16 +220,7 @@ export const BINDINGS: Binding[] = [
   /** 行里只有一张图 ⇒ 可以提成图片块（反向：图片块换「正文」时图回到行里当原子） */
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanBecomeImage', group: 'blockKind/1', order: 40, args: { type: 'core/asset' }, layer: 'core', label: t('menu.label.imageBlock'), actsOn: 'block' },
 
-  /* ---- 结构：把这一块摆成什么样（顺序/深度/状态） ---- */
-  { command: 'core.editor/toggle-closure', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-structure', order: 10, layer: 'core' },
-  /**
-   * 与上面那条**成对**出现：`toggle-closure` 在「有这一栏」时只翻值，翻不出「没有这一栏」这一态
-   * （见 `editor.clearClosure`），所以「变回去」必须是独立一条。
-   *
-   * 判据用 `blockClosure`（`core/identity/block-ctx.ts` 的 `blockMenuCtxOf`，只取 `closure`／`paragraph` 两值）：
-   * 不是任务的块上不显示 —— 一条「点了什么都不会发生」的菜单项比没有更糟。
-   */
-  { command: 'core.editor/clear-closure', kind: 'menu', when: 'blockMenuTarget && blockClosure == "closure"', group: 'block/2-structure', order: 15, layer: 'core' },
+  /* ---- 结构：把这一块摆成什么样（顺序/深度） ---- */
   { command: 'core.editor/toggle-collapse', kind: 'menu', when: 'blockMenuTarget && blockFoldable', group: 'block/2-structure', order: 20, layer: 'core', label: t('menu.label.toggleCollapse') },
   // 「在父块中打开」是上下文导航：顶层块没有父块，隐藏这一行；默认左键仍是打开它自己
   { command: 'core.block/open-parent', kind: 'menu', when: 'blockMenuTarget && !blockIsRoot', group: 'block/2-structure', order: 25, layer: 'core', icon: 'lucide:corner-up-left' },
@@ -359,7 +350,6 @@ export const BINDINGS: Binding[] = [
      无害的「取消选择」始终在删除上方。 */
   { command: 'core.editor/indent-selected-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 15, layer: 'core', keywords: ['tab', t('menu.kw.indent')] },
   { command: 'core.editor/outdent-selected-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 16, layer: 'core', keywords: ['shift tab', t('menu.kw.outdent')] },
-  { command: 'core.editor/toggle-closure-selected-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 17, layer: 'core', keywords: ['todo', 'task'] },
   // 整组上移/下移：同一对位置命令，键位与菜单共用；选区态下它们作用在整组上
   { command: 'core.editor/move-block-up', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 18, layer: 'core' },
   { command: 'core.editor/move-block-down', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 19, layer: 'core' },
@@ -379,13 +369,6 @@ export const BINDINGS: Binding[] = [
      没有「正文块」：插一个普通块就是按 ↵，斜杠里再列一遍等于把同一个动作说两遍。
      折叠与删除不在斜杠：它们回答的是「对这块做什么」，不回答「这里有什么」——
      折叠是视图状态（⌘. 在），删除是块骨架操作（⌘⇧D／⌫ 在）。 */
-  { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 10, layer: 'core', label: t('menu.label.todo'), args: { type: 'closure' }, keywords: ['todo', 'task'], icon: 'lucide:square' },
-  /**
-   * 「取消待办」：`/待办` 把这一行变成任务之后，同一个入口能把它变回去 ——
-   * 只在这一块真是任务时出现（同菜单那条判据），否则斜杠列表里永远挂着一个空动作。
-   * 图标复用「虚线方框」：它是「这个方框可以被拿掉」的现成说法，不新增图标数据。
-   */
-  { command: 'core.editor/clear-closure', kind: 'slash', when: 'editorTextFocus && blockClosure == "closure"', group: 'slash/1-structure', order: 15, layer: 'core', icon: 'lucide:square-dashed' },
   // 引文块：可写正文，插完光标就落在这一行（不像只读组件还要补一个空位）
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 17, layer: 'core', label: t('menu.label.quote'), args: { type: 'quote' }, keywords: ['quote', 'blockquote'], icon: 'lucide:quote' },
   // 代码块：空行原地换骨架，语言再走块菜单的「语言…」
@@ -544,7 +527,9 @@ function keymapBindings(): Binding[] {
   const staticIds = new Set(staticRows.map(bindingIdOf))
   const extra: Binding[] = actions
     .filter((a) => !staticIds.has(a.id))
-    .map((a) => ({ command: a.command, args: a.args, kind: 'keymap', layer: 'user', when: '' }))
+    // 额外动作也要带默认键：槽位这类库态规则没有静态行，默认键只能从 KeyAction 来。
+    // 用户覆盖仍由 `effectiveKey` 先查覆盖表，再回落到这里。
+    .map((a) => ({ command: a.command, args: a.args, kind: 'keymap', layer: 'user', when: '', ...(a.defaultKey ? { key: a.defaultKey } : {}) }))
   return [...staticRows, ...extra]
 }
 

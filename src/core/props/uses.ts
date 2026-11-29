@@ -4,8 +4,8 @@
  * 用途是**数据**：它落在定义的属性袋里，进撤销、导出与查询。所以这里是一张**开放**
  * 的用途表，不是封闭枚举——给一条属性增加「拿来干什么」的用途，不需要改模型层。
  *
- * 语法是命名空间式的：`closure`、`closure:reading`、`priority`。前缀只表达「同族」，
- * **不自动继承语义**：读方按完整 id 精确匹配；要让 `closure:reading` 也算关闭态，
+ * 语法是命名空间式的：`priority`、`priority:ticket`、`reading`。前缀只表达「同族」，
+ * **不自动继承语义**：读方按完整 id 精确匹配；要让 `priority:ticket` 也算同一个用途，
  * 得显式登记消费者或让解析器按上下文取——不靠字符串前缀猜。
  *
  * 注册**不是写入前提**。没登记的用途照样存得下、读得出（别的构建带来的库不能因为
@@ -45,7 +45,7 @@ export interface UseSpec {
    * 库级唯一：最多一条定义带这个用途。
    *
    * 为什么是用途自己的属性而不是写入口的硬编码：唯一性回答的是「这个用途有没有
-   * 第二个答案」——关闭态需要，优先级不需要。写入口在读用途声明时问这一格，
+   * 第二个答案」——有些用途需要，有些不需要。写入口在读用途声明时问这一格，
    * 而不是各自记一份例外名单。
    */
   unique?: boolean
@@ -125,22 +125,9 @@ export function hasConsumer(use: UseId, slot: ConsumerSlot): boolean {
 /**
  * 一格里**取哪个用途**：按登记顺序取第一个。
  *
- * 「同一时刻只该有一个答案」的槽（全局键位）用它：内建用途在模块装载时先登记，
- * 后来者不会抢占既有手势——「谁优先」不能由后注册者决定，那样就是一个用户
- * 看不见的规则。
+ * 「同一时刻只该有一个答案」的槽用它：先登记的用途优先，后来者不会抢占——
+ * 「谁优先」不能由后注册者决定，那样就是一个用户看不见的规则。
  */
 export function slotUseOf(slot: ConsumerSlot): UseId | undefined {
   return slotUses.get(slot)?.[0]
 }
-
-/**
- * 关闭态的用途 id。
- *
- * 它是**本体**的一条用途（不是任务词汇）：`closureOf`、`⌘↵`、删除线都按这个 id
- * 精确匹配。任务那套约定（`#任务`、待办/完成、选项 id）住在种子与文案里。
- */
-export const CLOSURE_USE: UseId = 'closure'
-
-registerUse({ id: CLOSURE_USE, unique: true })
-// `⌘↵` 的裁决在本体：关闭态是内建的第一个 keymap 消费者，后注册的用途不抢占。
-registerConsumer({ useId: CLOSURE_USE, slot: 'keymap' })

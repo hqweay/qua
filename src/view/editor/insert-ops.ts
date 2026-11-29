@@ -27,13 +27,7 @@ import {
   mkQueryBlock,
   setBlockType,
   isEmbedBlock,
-  closureOf,
   typeDeclOf,
-  TASK_STATUS_PROP_ID,
-  TASK_STATUS_TODO_ID,
-  TASK_STATUS_DONE_ID,
-  declareOwnProp,
-  setValue,
   writeBlockContent,
   uuidv7Hex,
   blockLabel,
@@ -45,7 +39,6 @@ import {
   type Block,
   type Located,
   type QuerySpec,
-  type ClosureState,
 } from '../../core/index.ts'
 import {
   insertRunAt,
@@ -58,7 +51,6 @@ import {
   type RefRun,
   type RunWithId,
 } from '../../core/model/runs.ts'
-import { ensureTaskStatusInTx } from '../../core/kb/ensure-task.ts'
 import type { Tx } from '../../core/kb/types.ts'
 import type { BlockEditor } from './editor.ts'
 
@@ -93,32 +85,23 @@ export class InsertOps {
   }
 
   /**
-   * 在 id 之后插一个块（`/` 命令与测试用）。
+   * 在当前块后面插入一个块（`/` 命令与测试用）。
+   *
+   * **插入点本身是空块时，改它，而不是在它下面再造一个**：
+   * 用户在一行空白里打 `/` 选「正文块」，想要的是「这一行就是正文」，
+   * 而不是「多出一个空行、原来那个还留在上面」。
    *
    * ⚠️ **任意 section 根**（页／天／查询记录）要插成它的子块，不能插成 `roots[n]`：
    * 视图层没有「根级同级」这个真实位置，插进去的块没有家。
-   *    视觉上二者也等价：根行是这一段的第一个可编辑/标题行，它「之后」就是第一个子块。
-   */
-  /**
-   * 在当前块后面插入一个块（`/` 菜单的「正文块」「待办」）。
-   *
-   * **插入点本身是空块时，改它，而不是在它下面再造一个**：
-   * 用户在一行空白里打 `/` 选「待办」，想要的是「这一行变成待办」，
-   * 而不是「多出一个待办、原来那个空行还留在上面」。
-   *
    * ⚠️ 「空块」的判据是**正文为空且没有子块**：有子块的块不能被改掉类型/值 ——
    *    那会让子树挂在一个用户没打算改的块下面。
-   * ⚠️ 关闭态这一支还要看**已经有值没有**：已经有关闭态的空块（读出「未关闭」）
-   *    不该被「/待办」翻回去 —— 那是改值，不是插入。
-   *    这一条与 `toggleClosure` 分工：那个是**切换**，这个是**插入**。
    */
   insertBlockAfter(
     id: string,
     text: string,
-    closure?: ClosureState,
     /**
-     * 「空块原地改」的复用支。省略 ＝ 复用（斜杠菜单的口径：空行打 `/待办` 是把这一行
-     * 变成待办）；**显式的「在下方新建块」必须关掉它**——否则对一个空代码块按「新建」
+     * 「空块原地改」的复用支。省略 ＝ 复用（斜杠菜单的口径：空行打 `/正文` 是把这一行
+     * 变成正文）；**显式的「在下方新建块」必须关掉它**——否则对一个空代码块按「新建」
      * 会把光标放回原块，一块都不建（看起来就是按钮没反应）。
      */
     opts: { reuseBlank?: boolean } = {},
@@ -128,41 +111,13 @@ export class InsertOps {
     this.ed.beginUndoEntry()
     const blank = opts.reuseBlank === false ? false : isBlankPlaceholder(loc.block)
     if (blank && text === '') {
-      /**
-       * 空块 ＋ 无正文：
-       *   · 「正文块」⇒ 这一行**本来就是**一个正文块，意图已经满足：不动模型、
-       *     不记撤销，把光标落回它自己（返回它的 id，而不是 `null` ——
-       *     `null` 的意思是「这里放不下一个块」，与「已经就是这样」是两件事）。
-       *   · 「待办」（闭合态）⇒ 原地落值（但已有关闭态值时不覆盖，见上）。
-       */
-      if (!closure) {
-        this.ed.abortUndoEntry()
-        this.ed.placeCaret(loc.block.id, 0)
-        return loc.block.id
-      }
-      if (closureOf(loc.block, this.ed.fieldTable()) !== undefined) {
-        this.ed.abortUndoEntry()
-        return null
-      }
-      // 只落一个属性值、不动结构 ⇒ 一笔事务里正好 1 条 `prop.set`（定义块缺了就同批补上）。
-      // 自有槽同批登记：这一栏「在」不能只靠值撑着（见 toggleClosure 的注释）
-      this.ed.write((tx) => {
-        ensureTaskStatusInTx(this.ed.store.blocks, tx)
-        tx.patch(loc.block.id, (b) => {
-          declareOwnProp(b, TASK_STATUS_PROP_ID)
-          setValue(b, TASK_STATUS_PROP_ID, closure === 'closed' ? TASK_STATUS_DONE_ID : TASK_STATUS_TODO_ID)
-        })
-      })
-      this.ed.structTail({ id: loc.block.id, off: 0 }, [loc.block.id])
+      // 空块 ＋ 无正文：这一行本来就是正文块，意图已经满足 —— 不动模型、不记撤销，
+      // 把光标落回它自己（返回它的 id，而不是 `null`：`null` 是「这里放不下一个块」）。
+      this.ed.abortUndoEntry()
+      this.ed.placeCaret(loc.block.id, 0)
       return loc.block.id
     }
     const b = mkBlock(text)
-    // 待办不是块的字段，是**关闭态属性**的一个值：这里落值，不落「块的种类」。
-    // 自有槽跟值一起登记（见 toggleClosure）：清空值行还在，「待办」这个身份不靠值独撑
-    if (closure) {
-      declareOwnProp(b, TASK_STATUS_PROP_ID)
-      b.props = { ...(b.props ?? {}), [TASK_STATUS_PROP_ID]: closure === 'closed' ? TASK_STATUS_DONE_ID : TASK_STATUS_TODO_ID }
-    }
     /**
      * **落点只由 `tx.insert` 算**（它按整片森林取兄弟列表）。
      * 这里不能再顺手 `splice`/`unshift` 一下：那样同一件事就有两个计算者，
@@ -171,11 +126,10 @@ export class InsertOps {
      * section 根（页／天／查询记录）没有兄弟位，插成它的**首个子块**：
      * 视觉上「根行之后」就是第一个子块，写回也按 root id 走。
      *
-     * 事务里**只**开结构那一笔：`b` 自带的关闭态值不另发属性 op ——
-     * `insert` 已经为每个新块报了 `{parent,index}`，属性会随整块落库，
-     * 再补一条 `prop.set` 就是同一件事记两遍。
+     * 事务里**只**开结构那一笔：`b` 自带的属性随整块落库 ——
+     * `insert` 已经为每个新块报了 `{parent,index}`，再补一条 `prop.set` 就是同一件事记两遍。
      *
-     * 声明「不许有子块」的根在这里容纳不下一个新块：直接返回 `false`，
+     * 声明「不许有子块」的根在这里容纳不下一个新块：直接返回 `null`，
      * 事务里什么都没写 ⇒ 没有任何 op。
      */
     const site = insertSiteOf(loc, { blank: false })
@@ -185,8 +139,6 @@ export class InsertOps {
     }
     const at = site.kind === 'first-child' ? { parentId: site.parentId, index: 0 } : site
     const ok = this.ed.write((tx) => {
-      // 新块自带关闭态值 ⇒ 定义块得同批在（与切换关闭态同一条判据）
-      if (closure) ensureTaskStatusInTx(this.ed.store.blocks, tx)
       tx.insert(b, at.parentId, at.index)
       return true
     })

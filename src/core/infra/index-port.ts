@@ -19,7 +19,6 @@ import { journalDate, isJournal } from '../identity/journal.ts'
 import { assignSubtreeRanks, assignTailRanks, compareRanks, ORDER_STEP, rankBetween, renumberLevel, type RankMap } from './order.ts'
 import {
   CARDINALITY_PROP,
-  CHECK_PROP,
   DEFAULT_PROP,
   FIELD_DEFS_PROP,
   USE_PROP,
@@ -473,7 +472,6 @@ function invalidateForProp(index: Index, name: string): void {
     name === FIELD_DEFS_PROP ||
     name === DEFAULT_PROP ||
     name === USE_PROP ||
-    name === CHECK_PROP ||
     name === CARDINALITY_PROP
   ) {
     index.fields = null

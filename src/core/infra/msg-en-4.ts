@@ -88,8 +88,6 @@ export const EN4 = {
   'ui.block.menuHint': 'Right-click to open the block menu',
   'ui.block.handleHint': 'Drag to reorder · Right-click to open the block menu',
   'ui.block.placeholderFirst': 'Write something... (press / for commands)',
-  'ui.closure.toggle': 'Click to toggle done · Right-click to choose a status',
-  'ui.closure.declaredByTag': 'The closed status of this block comes from a tag property declaration; remove that tag to clear it',
   'ui.tag.mark': 'Tag',
   'ui.atom.unknown': 'Unknown reference',
   'ui.atom.image': 'Image',

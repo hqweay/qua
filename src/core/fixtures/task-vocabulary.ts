@@ -16,7 +16,6 @@
  */
 import { ICON_PROP, type Block } from '../model/model.ts'
 import {
-  CHECK_PROP,
   DEFAULT_PROP,
   TASK_STATUS_ABANDONED_ID,
   TASK_STATUS_DONE_ID,
@@ -24,12 +23,10 @@ import {
   TASK_STATUS_PROP_ID,
   TASK_STATUS_TODO_ID,
   UI_POSITION_PROP,
-  USE_PROP,
   mkPropDef,
   setChoices,
   type PropChoice,
 } from '../props/props.ts'
-import { CLOSURE_USE } from '../props/uses.ts'
 
 /** 显示名是**种子内容**：改显示名不动任何值，值认记录 id */
 export const TASK_STATUS_LABEL = '任务状态'
@@ -42,12 +39,11 @@ export const TASK_ABANDONED_LABEL = '放弃'
  * 四条选项记录（id 是核心词汇的确定性 id）。
  *
  * 每条带一枚图标：它画在块标与正文之间，所以「待办／进行中／完成／放弃」
- * 在行上是一个形状而不是一段字。哪个值是「完成」由定义块的 `_check` 决定
- * （on = 完成、off = 待办），不靠记录上的私有标记。
+ * 在行上是一个形状而不是一段字。完成／放弃是查询语义（按选项 id 认），不是派生状态。
  */
 export function taskStatusChoices(): PropChoice[] {
   return [
-    // 非方框图标：状态标记读作「当前状态」，不是 checkbox（方框留给普通 `_check`）
+    // 非方框图标：状态标记读作「当前状态」，不是 checkbox
     { id: TASK_STATUS_TODO_ID, label: TASK_TODO_LABEL, icon: 'lucide:circle' },
     { id: TASK_STATUS_DOING_ID, label: TASK_DOING_LABEL, icon: 'lucide:loader-circle' },
     { id: TASK_STATUS_DONE_ID, label: TASK_DONE_LABEL, icon: 'lucide:circle-check' },
@@ -58,8 +54,8 @@ export function taskStatusChoices(): PropChoice[] {
 /**
  * 造一份「任务状态」词汇：定义块（选项已写进 `_choices`）＋ 缺省「待办」＋ gutter 快捷位。
  *
- * `_use: 'closure'` 是语义（唯一一条任务状态），`_check` 是显示/编辑映射
- * （勾选＝完成、取消＝待办）。两者分开：没有 `_use` 的 `_check` 只是一个普通勾选框。
+ * 它是**普通 select**：没有 `_use`、没有 `_check`。状态就是选项值，
+ * 默认 ⌘↵ 由自动化槽 `status` 的 cycle 步骤驱动，显示不画勾选框、不划线。
  */
 export function taskStatusVocabulary(): Block {
   const def = mkPropDef(
@@ -68,8 +64,6 @@ export function taskStatusVocabulary(): Block {
     {
       [UI_POSITION_PROP]: 'block-left',
       [DEFAULT_PROP]: TASK_STATUS_TODO_ID,
-      [USE_PROP]: CLOSURE_USE,
-      [CHECK_PROP]: { on: TASK_STATUS_DONE_ID, off: TASK_STATUS_TODO_ID },
       // 未填时 gutter 上画定义块自己的图标（与「待办」同形），入口不会因没有值而消失
       [ICON_PROP]: 'lucide:circle',
     },

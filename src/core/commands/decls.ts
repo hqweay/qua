@@ -32,19 +32,7 @@ export const COMMANDS: CommandDecl[] = [
    * 确认按**这次删的连带代价**算（没代价不问）。
    */
   { name: 'core.block/delete', title: t('cmd.block.delete'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, keywords: ['delete', 'remove', 'page', 'tag', 'journal', 'day', 'trash', t('menu.kw.delete')], actsOn: 'block' },
-  { name: 'core.editor/toggle-closure', title: t('cmd.editor.toggle-closure'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' }, propId: { type: 'string' } }, keywords: ['todo', 'check', 'checkbox'], actsOn: 'block' },
-  /**
-   * 「切换待办」的**反向**：那个只在 `true`／`false` 之间翻，永远摘不掉这一栏。
-   *
-   * 这一条摘的是**这一块自己的那一栏**（值 ＋ 自有槽，见 `core/props.ts` 的 `clearValue`），
-   * 所以它才是「斜杠菜单转成待办」的真正逆操作 —— 不加这条，用户把一个块变成任务之后
-   * 就没有任何入口把它变回去（属性面板里的 × 藏得太深，且要先知道去哪找）。
-   *
-   * ⚠️ 打了「声明这一栏」的标签的块，摘完仍会显示成未完成 —— 那是标签给的，不是这一块的。
-   *    调用方（handler）据此给一句解释，而不是静默。
-   */
-  { name: 'core.editor/clear-closure', title: t('cmd.editor.clear-closure'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), keywords: ['todo', 'untodo', t('menu.kw.untodo')], actsOn: 'block' },
-  { name: 'core.editor/insert-block', title: t('cmd.editor.insert-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { type: { type: 'string', enum: ['paragraph', 'closure', 'divider', 'quote', 'code'] }, text: { type: 'string' }, lang: { type: 'string' }, variant: { type: 'string' }, reuseBlank: { type: 'boolean' } }, keywords: ['insert', 'new block'] },
+  { name: 'core.editor/insert-block', title: t('cmd.editor.insert-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { type: { type: 'string', enum: ['paragraph', 'divider', 'quote', 'code'] }, text: { type: 'string' }, lang: { type: 'string' }, variant: { type: 'string' }, reuseBlank: { type: 'boolean' } }, keywords: ['insert', 'new block'] },
   // 空行按「这一行已经是空块」复用，是斜杠入口的口径；显式「在上下新建块」传 reuseBlank:false，
   // 否则引述里的空首行按一下菜单只会把光标放回原处（用户读到的是按钮坏了）
   { name: 'core.editor/insert-block-before', title: t('cmd.editor.insert-block-before'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { reuseBlank: { type: 'boolean' } }, keywords: ['insert', 'above', 'before', 'new block'] },
@@ -66,7 +54,6 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.editor/delete-selected-blocks', title: t('cmd.editor.delete-selected-blocks'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), hidden: true },
   { name: 'core.editor/indent-selected-blocks', title: t('cmd.editor.indent-selected-blocks'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), hidden: true },
   { name: 'core.editor/outdent-selected-blocks', title: t('cmd.editor.outdent-selected-blocks'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), hidden: true },
-  { name: 'core.editor/toggle-closure-selected-blocks', title: t('cmd.editor.toggle-closure-selected-blocks'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), hidden: true },
   { name: 'core.editor/copy-selected-blocks', title: t('cmd.editor.copy-selected-blocks'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), hidden: true },
   { name: 'core.editor/copy-selected-block-refs', title: t('cmd.editor.copy-selected-block-refs'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), hidden: true },
   { name: 'core.editor/copy-block', title: t('cmd.editor.copy-block'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, hidden: true, keywords: ['copy', 'ref'], actsOn: 'block' },
@@ -163,7 +150,6 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.props/move-choice', title: t('cmd.props.move-choice'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { defId: { type: 'string' }, choiceId: { type: 'string' }, beforeId: { type: 'string' } }, keywords: ['choice', 'option', 'reorder', 'move'], hidden: true },
   { name: 'core.props/set-choice-icon', title: t('cmd.props.set-choice-icon'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { choiceId: { type: 'string' }, icon: { type: 'string' } }, keywords: ['choice', 'option', 'icon'], hidden: true },
   { name: 'core.props/set-choice-color', title: t('cmd.props.set-choice-color'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { choiceId: { type: 'string' }, color: { type: 'string' } }, keywords: ['choice', 'option', 'color'], hidden: true },
-  { name: 'core.props/set-choice-check', title: t('cmd.props.set-choice-check'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { defId: { type: 'string' }, on: { type: 'string' }, off: { type: 'string' }, closure: { type: 'boolean' } }, keywords: ['choice', 'option', 'checkbox', 'done', 'task'], hidden: true },
   { name: 'core.props/set-choice-cardinality', title: t('cmd.props.set-choice-cardinality'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { defId: { type: 'string' }, cardinality: { type: 'string' } }, keywords: ['choice', 'option', 'multi', 'cardinality'], hidden: true },
   { name: 'core.props/set-format', title: t('cmd.props.set-format'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { defId: { type: 'string' }, format: { type: 'string' } }, keywords: ['property', 'format', 'url', 'email', 'phone'], hidden: true },
   /* ---- ref 定义的两个可选槽（候选域 / 默认看法） ---- */

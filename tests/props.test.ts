@@ -19,11 +19,8 @@ import {
   declareOwnProp,
   declaredFieldIds,
   declaredFields,
-  CHECK_PROP,
   choicesOf,
   DEFAULT_PROP,
-  USE_PROP,
-  checkOf,
   ensureTag,
   fieldIdsOf,
   fieldRows,
@@ -45,8 +42,6 @@ import {
   TASK_STATUS_DOING_ID,
   TASK_STATUS_PROP_ID,
   TASK_STATUS_TODO_ID,
-  closureOf,
-  closureMarkOf,
   hasAnyFieldOf,
   undeclareField,
   UI_POSITION_PROP,
@@ -271,9 +266,9 @@ test('种子库自带核心词汇：任务状态定义（顶层、归 gutter、s
   )
   assert.equal(def!.children.length, 0, '选项不是块：定义块没有子块')
   assert.equal(def!.props?._default, TASK_STATUS_TODO_ID, '缺省读出「待办」：刚挂上的任务不用先点一格')
-  // 语义（use）与显示（check）分开：任务状态唯一，勾选=完成、取消=待办
-  assert.equal(def!.props?._use, 'closure')
-  assert.deepEqual(def!.props?._check, { on: TASK_STATUS_DONE_ID, off: TASK_STATUS_TODO_ID })
+  // 任务状态是普通 select：没有用途、没有勾选框映射。
+  assert.equal('_use' in (def!.props ?? {}), false, '不是 closure 用途')
+  assert.equal('_check' in (def!.props ?? {}), false, '没有勾选框映射')
   const done = choicesOf(def!).find((c) => c.id === TASK_STATUS_DONE_ID)
   assert.equal(done?.icon, 'lucide:circle-check', '每个值有自己的图标（非方框，读作状态）')
 
@@ -291,69 +286,8 @@ test('种子库自带核心词汇：任务状态定义（顶层、归 gutter、s
   for (const b of withValue) {
     assert.equal(hasTag(b, task!.id), true, `样本块应带 #任务 归属：${plainText(b.content)}`)
   }
-  const fields = fieldTableOf(ws.blocks)
-  assert.equal(withValue.filter((b) => closureOf(b, fields) === 'closed').length, 2, '完成与未完成各两条')
-})
-
-test('closureOf：完成 ⇒ done；待办／进行中／有槽没填／**靠标签声明** ⇒ todo；没有这一栏 ⇒ undefined', () => {
-  const def = mkPropDef(
-    '任务状态',
-    'select',
-    {
-      [DEFAULT_PROP]: TASK_STATUS_TODO_ID,
-      [USE_PROP]: 'closure',
-      [CHECK_PROP]: { on: TASK_STATUS_DONE_ID, off: TASK_STATUS_TODO_ID },
-    },
-    TASK_STATUS_PROP_ID,
-  )
-  // 选项＝定义块的直接子块（值存选项块 id）；「完成」由定义的 `_check.on` 认
-  def.children = [
-    { id: TASK_STATUS_TODO_ID, text: '待办', children: [] },
-    { id: TASK_STATUS_DOING_ID, text: '进行中', children: [] },
-    { id: TASK_STATUS_DONE_ID, text: '完成', children: [] },
-  ] as Block[]
-  const tag = mkTagBlock('任务')
-  declareField(tag, TASK_STATUS_PROP_ID)
-  const done: Block = { id: 'd', text: '', children: [], props: { [TASK_STATUS_PROP_ID]: TASK_STATUS_DONE_ID } }
-  const open: Block = { id: 'o', text: '', children: [], props: { [TASK_STATUS_PROP_ID]: TASK_STATUS_TODO_ID } }
-  const doing: Block = { id: 'g', text: '', children: [], props: { [TASK_STATUS_PROP_ID]: TASK_STATUS_DOING_ID } }
-  /** 刚在面板里加了「任务状态」、还没点过：槽位在，值不在 */
-  const fresh: Block = { id: 'f', text: '', children: [], props: { [OWN_PROPS_PROP]: [TASK_STATUS_PROP_ID] } }
-  /** 打了 `#任务`：这一栏是**标签声明**给成员的，块上一个字节都没写 */
-  const tagged: Block = { id: 't', text: '', children: [], props: { _tags: [tag.id] } }
-  const none: Block = { id: 'n', text: '', children: [] }
-  const fields = fieldTableOf([def, tag, done, open, doing, fresh, tagged, none])
-  assert.equal(closureOf(done, fields), 'closed')
-  assert.equal(closureOf(open, fields), 'open', '「是任务、没做完」是**有值**的，不能并进缺失')
-  assert.equal(closureOf(doing, fields), 'open', '进行中也是「没做完」——派生读法只有两态，状态机不进这里')
-  /**
-   * ⚠️ 这一条是判据本身：**看「有没有这一栏」，不看值**。
-   *    漏了它，屏幕上会画空心方框（渲染看声明），这里却当成不是任务 ——
-   *    同一个块两种答案，而且不报错。
-   */
-  assert.equal(closureOf(fresh, fields), 'open', '有槽但没填 ＝ 刚挂上的任务（缺省读出「待办」），也是 todo')
-  assert.equal(closureOf(tagged, fields), 'open', '标签声明了这一栏、一次没点过 ＝ 未完成（不是「不是任务」）')
-  assert.equal(closureOf(none, fields), undefined)
-})
-
-test('完成是定义的 `_use: status` + `_check.on`：自定义任务也走 closureOf；没有 status 的 select 不算任务', () => {
-  const custom = mkPropDef(
-    '我的任务',
-    'select',
-    { [USE_PROP]: 'closure', [CHECK_PROP]: { on: 'c-done', off: 'c-open' } },
-    'p-custom',
-  )
-  custom.children = [
-    { ...mkBlock('未开始'), id: 'c-open' },
-    { ...mkBlock('搞定'), id: 'c-done' },
-  ]
-  const host: Block = { id: 'h', text: '', children: [], props: { 'p-custom': 'c-done' } }
-  assert.equal(closureOf(host, fieldTableOf([custom, host])), 'closed', '自定义的关闭态属性与内置那条同一条判据')
-
-  const plain = mkPropDef('优先级', 'select', {}, 'p-plain')
-  plain.children = [{ ...mkBlock('高'), id: 'p1' }]
-  const h2: Block = { id: 'h2', text: '', children: [], props: { 'p-plain': 'p1' } }
-  assert.equal(closureOf(h2, fieldTableOf([plain, h2])), undefined, '没有 closure 角色 ⇒ 只是普通属性')
+  const finished = new Set([TASK_STATUS_DONE_ID, TASK_STATUS_ABANDONED_ID])
+  assert.equal(withValue.filter((b) => finished.has(b.props?.[TASK_STATUS_PROP_ID] as string)).length, 2, '完成与放弃各一条')
 })
 
 test('hasAnyFieldOf：标签声明/自有槽才算有 body；标签自己的声明不算它自己的字段', () => {
@@ -372,43 +306,6 @@ test('hasAnyFieldOf：标签声明/自有槽才算有 body；标签自己的声�
   assert.equal(hasAnyFieldOf(tagBlock, find), false, '标签自己的 _fieldDefs 是给成员的，不是它自己的字段')
 })
 
-test('closureMarkOf：状态、propId、当前选项图标；没有 closure / 没声明 ⇒ undefined', () => {
-  const def = mkPropDef(
-    '任务状态',
-    'select',
-    {
-      [USE_PROP]: 'closure',
-      [CHECK_PROP]: { on: 'done', off: 'todo' },
-      _icon: 'lucide:circle',
-    },
-    'p-status',
-  )
-  setChoices(def, [
-    { id: 'todo', label: '待办', icon: 'lucide:circle' },
-    { id: 'done', label: '完成', icon: 'lucide:check' },
-  ])
-  const tagBlock = mkTagBlock('任务')
-  declareField(tagBlock, def.id)
-  const done = tag(mkBlock('完成的'), tagBlock.id)
-  done.props = { ...done.props, [def.id]: 'done' }
-  const todo = tag(mkBlock('待办'), tagBlock.id)
-  const none = mkBlock('普通')
-  const forest = [def, tagBlock, done, todo, none]
-  const table = fieldTableOf(forest)
-  const find = (id: string) => forest.find((b) => b.id === id)
-  assert.deepEqual(closureMarkOf(done, table, find), {
-    state: 'closed',
-    propId: def.id,
-    icon: 'lucide:check',
-  })
-  assert.deepEqual(
-    closureMarkOf(todo, table, find),
-    { state: 'open', propId: def.id, icon: 'lucide:circle' },
-    '未填/待办都是 open；图标退回定义/选项',
-  )
-  assert.equal(closureMarkOf(none, table, find), undefined, '没有这一栏 ⇒ 没有状态标记')
-})
-
 test('gutter 派生：select 带当前选项的图标与完成档；未填退回定义图标', () => {
   const def = mkPropDef(
     '优先级',
@@ -424,8 +321,6 @@ test('gutter 派生：select 带当前选项的图标与完成档；未填退回
   const f = gutterFieldsOf(host, [def, host])[0]!
   assert.equal(f.icon, 'lucide:arrow-up', '选项自己的图标优先')
   assert.equal(f.choice?.id, 'p-hi', '当前值指向的选项跟着派生出来')
-  assert.equal(f.check, undefined, '没有 `_check` ⇒ 普通值，不画勾选框')
-  assert.equal(f.use, undefined, '没有 `_use` ⇒ 不是任务状态')
 
   const empty: Block = { id: 'e', text: '', children: [], props: { _ownProps: ['p-prio'] } }
   const e = gutterFieldsOf(empty, [def, empty])[0]!
@@ -433,13 +328,8 @@ test('gutter 派生：select 带当前选项的图标与完成档；未填退回
   assert.equal(e.icon, 'lucide:flag', '未填 ⇒ 定义块的图标，入口不因没有值而消失')
 })
 
-test('多值 select：值读成数组、名字按兄弟序、被作用域隐藏的值仍显示；多值不能是勾选框', () => {
-  const def = mkPropDef(
-    '标签集',
-    'select',
-    { _cardinality: 'many', [USE_PROP]: 'closure', [CHECK_PROP]: { on: 'c1', off: 'c2' } },
-    'p-multi',
-  )
+test('多值 select：值读成数组、名字按兄弟序', () => {
+  const def = mkPropDef('标签集', 'select', { _cardinality: 'many' }, 'p-multi')
   setChoices(def, [
     { id: 'c1', label: '甲' },
     { id: 'c2', label: '乙' },
@@ -457,16 +347,13 @@ test('多值 select：值读成数组、名字按兄弟序、被作用域隐藏�
   const row = rows.find((r) => r.propId === 'p-multi')!
   assert.equal(row.cardinality, 'many')
   assert.deepEqual(row.currentChoiceLabels, ['甲', '丙'], '顺序＝选项序，不是勾选序')
-  assert.deepEqual(row.currentChoices?.map((c) => c.id), ['c1', 'c3'], '被作用域隐藏的值照常显示')
-  assert.equal(checkOf(def), undefined, '多值不能有勾选框映射（读侧直接忽略）')
-  assert.equal(closureOf(host, fieldTableOf([def, host])), undefined, '多值没有关闭态：closure 映射在 many 上不生效')
+  assert.deepEqual(row.currentChoices?.map((c) => c.id), ['c1', 'c3'])
 })
 
-test('标签声明的字段：屏幕画方框与「模型里是任务」同一个判据（不许一处认、一处不认）', () => {
+test('标签声明的字段：成员自动拿到这一栏，读侧缺省「待办」', () => {
   /**
-   * 这条钉的是这个 bug 的根：`#任务` 用 `declareField` 把「任务状态」给到成员，
-   * 块上一个字节都没写。渲染看的是「有没有这一栏」（画方框），模型若只看 `_ownProps`，
-   * 同一个块就是「屏幕上是未完成、查询里不是任务」——两边都不报错。
+   * `#任务` 用 `declareField` 把「任务状态」给到成员，块上一个字节都没写。
+   * 渲染看的是「有没有这一栏」，值按定义缺省读出「待办」。
    */
   const def = mkPropDef(
     '任务状态',
@@ -474,24 +361,22 @@ test('标签声明的字段：屏幕画方框与「模型里是任务」同一�
     {
       [UI_POSITION_PROP]: 'block-left',
       [DEFAULT_PROP]: TASK_STATUS_TODO_ID,
-      [USE_PROP]: 'closure',
-      [CHECK_PROP]: { on: TASK_STATUS_DONE_ID, off: TASK_STATUS_TODO_ID },
     },
     TASK_STATUS_PROP_ID,
   )
-  def.children = [
-    { id: TASK_STATUS_TODO_ID, text: '待办', children: [] },
-    { id: TASK_STATUS_DONE_ID, text: '完成', children: [] },
-  ] as Block[]
+  setChoices(def, [
+    { id: TASK_STATUS_TODO_ID, label: '待办' },
+    { id: TASK_STATUS_DONE_ID, label: '完成' },
+  ])
   const tagBlock = mkTagBlock('任务')
   declareField(tagBlock, TASK_STATUS_PROP_ID)
   const host = tag(mkBlock('打上 #任务、一次没点过'), tagBlock.id)
   const forest = [def, tagBlock, host]
 
-  const box = gutterFieldsFor([host], forest).get(host.id)?.find((f) => f.propId === TASK_STATUS_PROP_ID)
-  assert.ok(box, '屏幕上应画出方框（成员自动获得这一栏）')
-  assert.equal(box!.filled, false, '一次没点过 ⇒ 空方框')
-  assert.equal(closureOf(host, fieldTableOf(forest)), 'open', '同一个判据：它是未完成，不是「不是任务」')
+  const mark = gutterFieldsFor([host], forest).get(host.id)?.find((f) => f.propId === TASK_STATUS_PROP_ID)
+  assert.ok(mark, '成员自动获得这一栏')
+  assert.equal(mark!.filled, false, '一次没点过 ⇒ 未填')
+  assert.equal(readField(host, TASK_STATUS_PROP_ID, fieldTableOf(forest)).value, TASK_STATUS_TODO_ID)
 })
 
 test('readField 的 `_default`：只对写了自己的缺省的定义生效；声明未填读缺省，别家未填仍是未填', () => {
@@ -505,7 +390,7 @@ test('readField 的 `_default`：只对写了自己的缺省的定义生效；�
 
   const withRead = readField(member, 'p-with', fields)
   assert.equal(withRead.declared, true)
-  assert.equal(withRead.value, 'choice-x', '声明了、没填 ⇒ 读缺省（查询／分组／closureOf 同一答案）')
+  assert.equal(withRead.value, 'choice-x', '声明了、没填 ⇒ 读缺省（查询／分组同一答案）')
   const noRead = readField(member, 'p-no', fields)
   assert.equal(noRead.declared, true)
   assert.equal(noRead.value, undefined, '没有 `_default` 的定义：未填仍是未填（看板落「未设置」列）')

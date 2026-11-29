@@ -88,7 +88,7 @@ export class StructOps {
       return
     }
     if (!canWriteText(loc.block) || hasBody(loc.block)) {
-      this.ed.insert.insertBlockAfter(id, '', undefined, { reuseBlank: false })
+      this.ed.insert.insertBlockAfter(id, '', { reuseBlank: false })
       return
     }
     this.ed.beginUndoEntry()

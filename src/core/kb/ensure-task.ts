@@ -4,7 +4,7 @@
  * 为什么需要它：任务状态值认的是**选项记录 id**，而属性面板按 propId 找定义块才能
  * 画出一行。定义块只在满态种子里物化——库被清空过（恢复空库只留日记）、或定义块
  * 本身被清掉的库里没有它；这时往块上落一个待办值，面板只剩「未知属性」，
- * 方框、看板、种子查询也都认不出这个值。
+ * 状态图标、看板、种子查询也都认不出这个值。
  *
  * 选项**补齐不重排**：定义块在但值域缺某个选项（老库只有三项）⇒ 把缺的
  * 追加到末尾，已有的一个字节不动——用户可能改过选项名或顺序，补齐只负责
@@ -21,19 +21,12 @@
 import { walkForest } from '../model/walk.ts'
 import { isDeleted, type Block } from '../model/model.ts'
 import {
-  CHECK_PROP,
   TASK_STATUS_CHOICE_IDS,
-  TASK_STATUS_DONE_ID,
   TASK_STATUS_PROP_ID,
-  TASK_STATUS_TODO_ID,
-  USE_PROP,
   allChoicesOf,
-  checkOf,
   setChoices,
-  useOf,
 } from '../props/props.ts'
 import { taskStatusChoices, taskStatusVocabulary } from '../fixtures/task-vocabulary.ts'
-import { CLOSURE_USE } from '../props/uses.ts'
 import type { Tx } from './types.ts'
 
 /** 按 id 找一块，**含软删**。确定性 id 意味着存在性可以按 id 判 */
@@ -63,19 +56,6 @@ export function ensureTaskStatusInTx(forest: readonly Block[], tx: Tx): void {
   }
   // 软删的定义块占着 id：不往回收站里的块补选项，也不插第二份
   if (isDeleted(def)) return
-  /**
-   * 定义块在、但语义/显示映射缺了（旧版本物化的那一份）：同一笔事务补上。
-   * 这不是迁移数据——只补两个系统键，值一个字节不动。
-   */
-  if (useOf(def) !== CLOSURE_USE || checkOf(def) === undefined) {
-    tx.patch(def.id, (b) => {
-      b.props = {
-        ...(b.props ?? {}),
-        [USE_PROP]: CLOSURE_USE,
-        [CHECK_PROP]: { on: TASK_STATUS_DONE_ID, off: TASK_STATUS_TODO_ID },
-      }
-    })
-  }
   /**
    * 值域补齐：`_choices` 里没有的那几条追加到末尾。
    *

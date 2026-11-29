@@ -16,7 +16,6 @@
 import {
   ASSET_TYPE,
   CODE_TYPE,
-  CLOSURE_USE,
   CALLOUT_PROP,
   calloutTypeOf,
   calloutTypesOf,
@@ -392,12 +391,12 @@ export function fillBlockText(
    */
   onAssetError?: (hash: string) => void,
   /**
-   * **原子的呈现元信息**（可选）：目标有没有字段、有没有 closure 状态。
+   * **原子的呈现元信息**（可选）：目标有没有字段。
    *
    * 由视图层注入：它手里有 `FieldTable`，而 `core/ref.ts` 只看块、不扫森林。
-   * 不传 ⇒ 只画普通引用（旧行为）；传了 ⇒ 实例的图标槽可以变成状态标记 / 字段手柄。
+   * 不传 ⇒ 只画普通引用（旧行为）；传了 ⇒ 实例的图标槽可以变成字段手柄。
    */
-  refMeta?: (targetId: string) => Pick<RefView, 'fields' | 'closure'> | undefined,
+  refMeta?: (targetId: string) => Pick<RefView, 'fields'> | undefined,
 ): void {
   tx.textContent = ''
   const refRuns = refRunsOf(b.content)
@@ -754,7 +753,7 @@ function makeCalloutChip(
  * 一个可见行 → `.blk` 元素。
  *
  * **DOM 契约就在这里**：`data-block-id`／`data-depth`／`data-has-children`／
- * `data-collapsed`／`data-closure`／`--depth`，以及 `.left` 里的 `.marker`／`.fold`／`.identity`／`.closure-box`。
+ * `data-collapsed`／`--depth`，以及 `.left` 里的 `.marker`／`.fold`／`.identity`／`.prop-mark`。
  * 主题与插件都按这些选择器选，**改名等于破坏契约**。
  *
  * gutter 的形状：
@@ -985,33 +984,6 @@ export function makeBlockEl(
   const bodyFoldable =
     bodyKind !== null && Boolean(opts[BODY_MOUNT[bodyKind]]) && (bodyKind !== 'embed' || embedKind === 'view')
   const foldable = r.hasChildren || bodyFoldable
-  /**
-   * gutter 上那个**关闭态开关**：只认 `_use: 'closure'` 的字段（＋合法 `_check`）。
-   *
-   * ⚠️ 判据是**用途**，不是固定 propId、也不是「叫任务的那个属性」：自定义的关闭态属性
-   *    与内置的那条走同一套。这个用途库级唯一，没有「多个完成型字段取第一条」的裁决。
-   * ⚠️ **布尔开关（`checkbox` kind）不参与**：它是「值没有名字」的两态，谁也不知道
-   *    `true` 是不是「关闭」；让它借关闭态方框（`data-closure`／划线）＝ 同一枚方框两种意思。
-   *    它自己在 gutter 上画自己的方框，只由那一下点击切（与 `⌘↵` 无关）。
-   */
-  const closureField = opts.gutter?.find((f) => f.use === CLOSURE_USE && f.check !== undefined)
-  /**
-   * 关闭态（开／关）：该字段的值＝`_check.on` ⇒ 关闭；其余已声明形态（未填、进行中…）
-   * ⇒ 未关闭；没有这个字段 ⇒ 这一行没有关闭态（不是「未关闭」）。
-   *
-   * ⚠️ **未填要算「未关闭」，不能算「没有关闭态」**：这个槽的准入判据是「这块有这条属性」
-   *    而不是「这条属性有值」（见 `gutterFieldsOf`）—— 刚给它加上、还没点过的那一下，
-   *    正是这个入口存在的理由。若未填落进「没有关闭态」，块左边会画出一个空心方框，
-   *    却同时被当成普通块（没有 `data-closure`）⇒ 方框与状态各说一套。
-   *
-   * ⚠️ `data-closure` 是 **CSS 与冒烟的契约**（删除线按它选），值只有 `open`／`closed`。
-   */
-  const closure: 'open' | 'closed' | undefined =
-    closureField === undefined || closureField.check === undefined
-      ? undefined
-      : closureField.value === closureField.check.on
-        ? 'closed'
-        : 'open'
   const el = document.createElement('div')
   el.className = 'blk'
   el.dataset.blockId = b.id
@@ -1031,7 +1003,6 @@ export function makeBlockEl(
    * 让块标浮底盘、让左侧三角常驻——而「只收身体」时子块还在，那些信号全会撒谎。
    */
   if (bodyFolded && !folded) el.dataset.bodyCollapsed = '1'
-  if (closure) el.dataset.closure = closure
   if (r.hasChildren) el.dataset.hasChildren = '1'
   if (opts.quoteCtx || blockTypeOf(b) === QUOTE_TYPE) {
     /**
@@ -1371,16 +1342,11 @@ export function makeBlockEl(
    * **gutter 上的快捷入口＝一列图标**，一条归 gutter 的属性一枚（顺序沿用
    * `gutterFieldsOf`：标签声明在前、自有属性在后）。
    *
-   * 三种画法，区别在**点下去做什么**：
-   *   · `_use: 'closure'`：关闭态开关（点一下翻开/关）——`.closure-box` ＋ `data-closure-for`，
-   *     这两个名字是 CSS 与冒烟的契约；
-   *   · `_check`（无 role）：普通勾选框（翻 on/off，不划线）——`.check-box` ＋ `data-check-for`；
-   *   · 其余 select：普通值（点开选项菜单）——`.prop-mark` ＋ `data-prop-for`；
-   *   · `checkbox`（布尔开关）：翻它自己的布尔值（`.check-box` ＋ `data-closure-for`）；
-   *     **没有关闭态**（没有 `data-closure`／划线，`⌘↵` 也不切它）。带 `data-prop-id`，
-   *     所以一行多个开关不会互相串台。
+   * 两种画法，区别在**点下去做什么**：
+   *   · `select`（含任务状态）：普通值（点开选项菜单）——`.prop-mark` ＋ `data-prop-for`；
+   *   · `checkbox`（布尔开关）：翻自己的布尔值——`.check-box` ＋ `data-check-for`。
    *
-   * **右键任何 select 类图标都开取值菜单**（状态标记也如此）：换到哪个值是显式意图，
+   * **右键任何 select 类图标都开取值菜单**：换到哪个值是显式意图，
    * 不该逼用户记住 ⌥ 才够得着（入口判据在 editor-events 的 contextmenu 支）。
    *
    * 图标取选项自己的 `_icon`，缺省用定义块的 `_icon`；再缺省 select 画虚线框
@@ -1427,39 +1393,6 @@ export function makeBlockEl(
       continue
     }
     if (field.kind === 'select') {
-      // 关闭态：勾选框 + 划线/⌘↵（`_use: CLOSURE_USE` + `_check`）
-      if (field.use === CLOSURE_USE && field.check) {
-        const mark = document.createElement('span')
-        mark.className = 'identity closure-box closure-mark'
-        mark.dataset.propId = field.propId
-        // 关闭态标记：**一个命中区两件事**。左键＝翻转（`data-closure-for`），
-        // 右键／⌥+点＝取值菜单（`data-prop-for`）——两个属性同一处，事件按顺序分派。
-        mark.dataset.closureFor = b.id
-        mark.dataset.propFor = b.id
-        const tint = choiceColorCss(field.choice)
-        if (tint) mark.style.setProperty('--value-c', tint)
-        renderIcon(mark, field.icon, closure === 'closed' ? 'circle-check' : 'circle', 'md')
-        mark.dataset.tip = t('ui.closure.toggle')
-        left?.appendChild(mark)
-        continue
-      }
-      // 普通勾选框：只翻 on/off，不影响 closureOf/划线
-      if (field.check) {
-        const mark = document.createElement('span')
-        mark.className = 'identity check-box'
-        mark.dataset.propId = field.propId
-        mark.dataset.checkFor = b.id
-        const tint = choiceColorCss(field.choice)
-        if (tint) mark.style.setProperty('--value-c', tint)
-        renderIcon(mark, field.icon, field.value === field.check.on ? 'square-check' : 'square', 'md')
-        const value = field.choice ? field.choice.label.trim() : ''
-        mark.dataset.tip = t('ui.props.gutterTitle', {
-          prop: blockLabel(field.def),
-          value: value === '' ? t('ui.props.pending') : value,
-        })
-        left?.appendChild(mark)
-        continue
-      }
       const mark = document.createElement('span')
       mark.className = 'identity prop-mark'
       mark.dataset.propId = field.propId
@@ -1477,11 +1410,9 @@ export function makeBlockEl(
     }
     if (field.kind === 'checkbox') {
       const mark = document.createElement('span')
-      // **开关**：值是布尔、没有名字 ⇒ 不是关闭态（不拿 `data-closure`、不划线）。
-      // 走 `data-closure-for` 只是复用「点一下切自己那一格」的既有通道（带 propId 不串台），
-      // 视觉用普通勾选框那一档：同一个方框图形，但没有「关闭」的含义。
+      // **开关**：值是布尔、没有名字 ⇒ 翻自己的布尔值；带 propId 防一行多个开关串台。
       mark.className = 'identity check-box check-mark'
-      mark.dataset.closureFor = b.id
+      mark.dataset.checkFor = b.id
       mark.dataset.propId = field.propId
       mark.appendChild(createIcon(field.value === true ? 'square-check' : 'square', 'md'))
       mark.dataset.tip = t('ui.props.gutterToggle', { prop: blockLabel(field.def) })
@@ -1492,7 +1423,6 @@ export function makeBlockEl(
   }
   const tx = document.createElement('span')
   tx.className = 'tx'
-  if (closure === 'closed') tx.classList.add('closed')
   /**
    * **没有正文的块**（分割线）：线放在 `.tx` **里面**，不另换一个元素替代 `.tx`。
    * 编辑器里有一批路径按 `.tx` 认块（取文本、落光标、标 caret），换掉 `.tx`

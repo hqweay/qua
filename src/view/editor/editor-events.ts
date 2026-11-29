@@ -433,10 +433,7 @@ export interface EditorBridge {
   onShellActivate: (date: string, place: OpenAction) => void
   /** 分段大纲的组头翻折叠（扣行重装是装载单位的知识，归装配层）；组键＝组页 id */
   onGroupActivate: (key: string) => void
-  /** 勾选 / 取消待办（点方框）*/
-  /** `propId` 由 gutter 上那一枚图标带过来；命令/快捷键不带 ⇒ 唯一的任务状态字段 */
-  toggleClosure: (blockId: string, propId?: string) => void
-  /** 普通勾选框（`_check` 无 `_use`）：只翻 on/off */
+  /** 普通勾选框（`checkbox` kind）：只翻 on/off；`propId` 防一行多个开关串台 */
   toggleCheck: (blockId: string, propId: string) => void
   /** 点普通 select 的 gutter 图标：装配层开取值菜单 */
   pickGutterValue: (blockId: string, propId: string, anchor: DOMRect) => void
@@ -632,12 +629,6 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    * 未被认领的 mousedown 清掉它，陈年认领不拦新点击。
    */
   let atomEdgeClaim: { runId: string; at: number } | null = null
-  /**
-   * **关闭态标记的 mousedown 认领**：mousedown 已经翻过值，紧随的 click
-   * （同一枚标记）只是收尾，不能再翻一次。与 `atomEdgeClaim` 同一条「600ms 内
-   * 命中同一元素才豁免」的判据；合成 click 没有 mousedown ⇒ 由 click 自己执行。
-   */
-  let closureClickClaim: { el: HTMLElement; at: number } | null = null
   on(c, 'mousedown', (e: MouseEvent) => {
     if (e.button !== 0) return
     const target = e.target as HTMLElement
@@ -1028,26 +1019,6 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     }
 
     /**
-     * **关闭态标记（行内）**：mousedown 已经翻过值（gutter 与行内共用那一支），
-     * 这一下 click 只是收尾。不能让它落到 `data-ref-to` 的导航分支——那会把
-     * 「点状态」变成「打开记录」。合成 click（没有 mousedown）时自己执行一次，
-     * 保证脚本/键盘路径不是静默空操作。
-     */
-    const closureEl = path.find((n): n is HTMLElement => n instanceof HTMLElement && n.dataset.closureFor !== undefined)
-    if (closureEl?.dataset.closureFor) {
-      e.preventDefault()
-      const claimed = closureClickClaim
-      closureClickClaim = null
-      if (claimed?.el === closureEl && performance.now() - claimed.at < 600) return
-      if (e.altKey && closureEl.dataset.propFor && closureEl.dataset.propId) {
-        br.pickGutterValue(closureEl.dataset.propFor, closureEl.dataset.propId, closureEl.getBoundingClientRect())
-      } else {
-        br.toggleClosure(closureEl.dataset.closureFor, closureEl.dataset.propId)
-      }
-      return
-    }
-
-    /**
      * **实例的字段手柄**：脸槽 hover 换手后的那一枚。它住在带 `data-ref-to` 的原子
      * 里面，所以这一支必须排在导航之前——语义是「就地改字段」，不是「去目标」。
      */
@@ -1188,13 +1159,11 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * **右键落在属性图标上 ⇒ 开这一栏的取值菜单**（不是块菜单）。
      *
      * 这是「换一个属性值」的通用手势：select 类字段（任务状态、普通单选/多选）
-     * 的候选值只有库读得准，菜单统一交给装配层的取值菜单（与左键点普通 select、
-     * ⌥+点状态标记同一条路）。勾选框的值只有 on/off，左键就是换值，
-     * 右键不另开菜单（落回块菜单）。
+     * 的候选值只有库读得准，菜单统一交给装配层的取值菜单（与左键点普通 select
+     * 同一条路）。勾选框的值只有 on/off，左键就是换值，右键不另开菜单（落回块菜单）。
      *
      * 判据：图标带 `data-prop-id`；select 类的行 id 住在 `data-prop-for` 上——
-     * 只带 `data-check-for`（普通勾选框）或 `data-closure-for` 且没有 `data-prop-for`
-     * 的（布尔开关）不接：它们的值只有 on/off，左键就是换值。
+     * 只带 `data-check-for`（布尔开关）的不接：它的值只有 on/off，左键就是换值。
      */
     const propMark = target.closest<HTMLElement>('[data-prop-id]')
     if (propMark?.dataset.propId) {
@@ -1332,7 +1301,6 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * ⓞ 的插入点拦截放在它前面，右键照旧不挪光标。
      */
     if (e.button !== 0) return
-    closureClickClaim = null
 
     // ① 折叠三角：只给有子块的行生成，所以这里不需要判 empty
     const fold = target.closest<HTMLElement>('[data-fold-for]')
@@ -1354,31 +1322,12 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     }
 
     /**
-     * ③ 关闭态／开关方框：**一块独立的命中区**，挂在块标的身份后缀上（不是块标本身）。
+     * ③ 开关方框：**一块独立的命中区**，挂在块标的身份后缀上（不是块标本身）。
      *    它也走 preventDefault —— 勾选不该顺便把光标挪走。
      *    ⚠️ 它和上面「点块标＝聚焦」互不遮挡：块标上只有 `data-focus-for`，
-     *       方框上只有 `data-closure-for`，一次点击只可能命中其中一个。
+     *       方框上只有 `data-check-for`，一次点击只可能命中其中一个。
      */
-    /**
-     * **关闭态开关／标记**：普通点击＝翻开/关（快路径）。
-     *
-     * 带 `data-prop-for` 的（关闭态标记）额外接 ⌥+点击＝状态菜单：它可能显示
-     * Doing/Canceled，主点击只翻 on/off，其余状态从菜单里显式选；两种手势分工，互不误触。
-     * 不带 `data-prop-for` 的（布尔开关）只有两个值，左键就是全部动作。
-     */
-    const closure = target.closest<HTMLElement>('[data-closure-for]')
-    if (closure?.dataset.closureFor) {
-      e.preventDefault()
-      if (e.altKey && closure.dataset.propFor && closure.dataset.propId) {
-        br.pickGutterValue(closure.dataset.propFor, closure.dataset.propId, closure.getBoundingClientRect())
-      } else {
-        br.toggleClosure(closure.dataset.closureFor, closure.dataset.propId)
-      }
-      closureClickClaim = { el: closure, at: performance.now() }
-      return
-    }
-
-    /** 普通勾选框（`_check` 无 `_use`）：只翻 on/off，不碰 `closureOf`/划线 */
+    /** 普通勾选框（`checkbox` kind）：只翻自己的布尔值 */
     const check = target.closest<HTMLElement>('[data-check-for]')
     if (check?.dataset.checkFor && check.dataset.propId) {
       e.preventDefault()
@@ -1388,7 +1337,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
 
     /**
      * ④ **普通 select 的 gutter 图标**：点开选项菜单（不是翻转）。
-     *    与开关互斥：关闭态/开关/勾选框各自带 `data-closure-for`/`data-check-for`，上面两支先接住。
+     *    与开关互斥：开关带 `data-check-for`，上面那一支先接住。
      */
     const gutterProp = target.closest<HTMLElement>('[data-prop-for]')
     if (gutterProp?.dataset.propFor && gutterProp.dataset.propId) {

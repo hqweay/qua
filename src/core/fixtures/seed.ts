@@ -67,6 +67,7 @@ import { writeBlockContent } from '../model/model.ts'
 import { ANNOTATES_PROP } from '../relations/annotates.ts'
 import { choicesOf } from '../props/choices.ts'
 import { taskStatusVocabulary, TASK_STATUS_LABEL } from './task-vocabulary.ts'
+import { statusSlotBlock } from '../automation/status-slot.ts'
 import { getLocale, t } from '../infra/msg.ts'
 import type { Workspace } from '../infra/workspace.ts'
 import { DEFAULT_DOCK, type DockPrefs } from '../storage/prefs.ts'
@@ -549,6 +550,13 @@ export function seedWorkspace(): Workspace {
   automation.modified = SEED_AT
   blocks.push(automation)
 
+  // 默认 ⌘↵ 的规则：手动、启用、无 `when`（兜底）→ 循环任务状态。
+  // 它是普通自动化块（用户可改可删）；删掉后不会自动重建（见 status-slot 的一次性标记）。
+  const statusSlot = statusSlotBlock(t('ui.automation.statusSlotDefault'))
+  statusSlot.created = SEED_AT
+  statusSlot.modified = SEED_AT
+  blocks.push(statusSlot)
+
   // 标签归属先落成 id（新标签块会在这时进森林），再解析 `[[ ]]` 与 `#标签`
   resolveSeedTags(blocks, built.flatMap((b) => b.pendingTags))
   resolveRefs(blocks, built)
@@ -878,7 +886,7 @@ export function seedDock(): DockPrefs {
 function coreVocabulary(): { blocks: Block[]; taskTagId: string; featureTagId: string } {
   // 定义块与选项从 core 的构造器来：种子与写路径的按需物化共用同一份形状，
   // 两边各造一份就会漂移（种子有的选项、按需物化的没有，查询就分叉）。
-  // 选项 id 仍是核心词汇的**确定性 id**（`closureOf`／⌘↵／种子查询按 id 认「完成」）。
+  // 选项 id 仍是核心词汇的**确定性 id**（默认 ⌘↵ 的循环与种子查询按 id 认「完成」）。
   const taskStatus = taskStatusVocabulary()
   if (getLocale() === 'en') {
     writeBlockContent(taskStatus, textRuns(s(TASK_STATUS_LABEL)))

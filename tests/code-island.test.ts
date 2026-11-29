@@ -40,7 +40,7 @@ test('岛内焦点：文本键归岛，结构命令照常走 app', () => {
   assert.equal(appKeyWhileCodeFocused({ key: 'backspace', when: 'editorTextFocus', command: 'core.editor/backspace' }), false)
   assert.equal(appKeyWhileCodeFocused({ key: 'mod+a', when: 'editorTextFocus', command: 'core.editor/select-all' }), false)
   assert.equal(appKeyWhileCodeFocused({ key: 'shift+down', when: 'editorTextFocus || blockSelection', command: 'core.selection/extend-down' }), false)
-  assert.equal(appKeyWhileCodeFocused({ key: 'mod+enter', when: 'editorTextFocus', command: 'core.editor/toggle-closure' }), false, '任务切换由岛内 keymap 接管，不再走全局派发')
+  assert.equal(appKeyWhileCodeFocused({ key: 'mod+enter', when: '', command: 'core.automation/run-slot' }), false, '状态槽由岛内 keymap 接管，不再走全局派发')
   // 结构命令：代码编辑器里没有这个键，吞掉等于「按了没反应」
   assert.equal(appKeyWhileCodeFocused({ key: 'mod+shift+d', when: 'editorTextFocus && blockCanDelete', command: 'core.block/delete' }), true, '删块在代码块里也要生效')
   assert.equal(appKeyWhileCodeFocused({ key: 'mod+shift+enter', when: 'editorTextFocus', command: 'core.editor/insert-block-before' }), true)

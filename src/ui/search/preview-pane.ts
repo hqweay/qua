@@ -312,12 +312,12 @@ export class PreviewPane {
       },
       { capture: true, signal },
     )
-    // 待办勾选会写模型（`[data-closure-for]` 的 click 在编辑器容器上）
+    // 勾选框点击会写模型（`[data-check-for]` 的 click 在编辑器容器上）：预览是只读面，吞掉
     this.root.addEventListener(
       'click',
       (e) => {
         if (!this.readOnly || !inside(e.target)) return
-        if ((e.target as HTMLElement).closest?.('[data-closure-for]')) {
+        if ((e.target as HTMLElement).closest?.('[data-check-for]')) {
           e.preventDefault()
           e.stopPropagation()
         }

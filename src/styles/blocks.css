@@ -592,13 +592,6 @@
 .blk .identity .ico {
   flex: 0 0 auto;
 }
-.blk .identity.closure-box {
-  cursor: pointer;
-  color: var(--value-c, var(--ui-text-tertiary));
-}
-.blk .identity.closure-box:hover {
-  color: var(--value-c, var(--ui-text-secondary));
-}
 /* 普通 select 的 gutter 入口：点开取值菜单（不是翻转） */
 .blk .identity.prop-mark {
   cursor: pointer;
@@ -607,7 +600,7 @@
 .blk .identity.prop-mark:hover {
   color: var(--value-c, var(--ui-text-secondary));
 }
-/* 普通勾选框（`_check` 无 `_use`）：翻 on/off，不是任务 */
+/* 布尔属性（`checkbox` kind）：翻自己的 on/off */
 .blk .identity.check-box {
   cursor: pointer;
   color: var(--value-c, var(--ui-text-tertiary));
@@ -629,11 +622,6 @@
   font-size: var(--ui-fs-2xs);
   color: var(--ui-text-tertiary);
   white-space: nowrap;
-}
-.blk[data-closure='closed'] .tx {
-  color: var(--ui-text-tertiary);
-  text-decoration: line-through;
-  text-decoration-color: var(--ui-text-tertiary);
 }
 .blk .tx {
   flex: 1;
@@ -3085,22 +3073,6 @@
   color: var(--ui-text-secondary);
 }
 /*
-  **实例的状态标记**：closure 字段的当前选项图标，占同一个图标槽。
-  它是「此刻是什么状态」而不是一枚固定方框；点它翻完成/取消，⌥ 打开状态菜单。
-  有状态时不再叠标签的脸（C1）：一个胶囊只留一个控件。
-*/
-.atom .atom-ico.atom-closure {
-  opacity: 1;
-  cursor: pointer;
-  color: var(--ui-text-tertiary);
-}
-.atom .atom-ico.atom-closure:hover {
-  color: var(--ui-text-secondary);
-}
-.atom .atom-ico.atom-closure[data-closure-state='closed'] {
-  color: var(--ui-ok);
-}
-/*
   **页引用**：`[[名]]` 指向普通块。**种类标记＝括号**（与标签的 `#` 同一条语法），
   名字粗体、默认跟随正文色——颜色只留给用户显式配置的身份色，不再用 accent 替所有引用发言。
   常态不画下划线（括号已经说「这是引用」，下划线还会和用户的 underline mark 撞），
@@ -3668,73 +3640,6 @@
   gap: var(--ui-gap-2);
   font-size: var(--ui-fs-sm);
   color: var(--ui-text-secondary);
-}
-.choices-check {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-2);
-  padding-top: var(--ui-gap-2);
-  border-top: 1px dashed var(--ui-border-subtle);
-}
-/* 勾选框映射：一行一个决定。图标承担「勾／未勾」，颜色承担「哪边是关闭态」，
-   值域仍在下拉里——三层各管一件事，不再让一行挤五个元素。 */
-.cc-toggle {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--ui-gap-2);
-  font-size: var(--ui-fs-sm);
-  color: var(--ui-text-secondary);
-}
-.cc-map {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-1);
-  padding: var(--ui-gap-2);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface-sunken);
-}
-.cc-row {
-  display: grid;
-  grid-template-columns: 14px auto minmax(0, 1fr);
-  align-items: center;
-  gap: var(--ui-gap-2);
-}
-.cc-ico {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--ui-text-tertiary);
-}
-.cc-row[data-cc-role='on'] .cc-ico {
-  color: var(--ui-accent);
-}
-.cc-label {
-  font-size: var(--ui-fs-sm);
-  color: var(--ui-text-secondary);
-  white-space: nowrap;
-}
-.cc-row .prop-input {
-  width: 100%;
-  min-width: 0;
-}
-.cc-state {
-  display: flex;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  margin-top: var(--ui-gap-1);
-  padding-top: var(--ui-gap-2);
-  border-top: 1px dashed var(--ui-border-subtle);
-}
-.cc-state-label {
-  display: flex;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.cc-state[data-on='1'] .cc-label {
-  color: var(--ui-accent);
 }
 /* select 单元格：当前值图标 + 原生下拉。没有图标时不加壳，保持原样 */
 .prop-select {

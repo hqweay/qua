@@ -52,7 +52,6 @@ import { ANNOTATES_PROP, isAnnotatesPairs } from '../relations/annotates.ts'
 import { isJournalDate } from '../identity/journal.ts'
 import {
   CARDINALITY_PROP,
-  CHECK_PROP,
   CHILD_PROPS_FOLLOW_PROP,
   CHILD_PROPS_FOR_REFS_PROP,
   CHILD_PROPS_PROP,
@@ -66,7 +65,6 @@ import {
   UI_POSITION_PROP,
   USE_PROP,
   isCardinalityValue,
-  isCheckValue,
   isChildPropsFollowValue,
   isChildPropsForRefsValue,
   isChildPropsValue,
@@ -135,7 +133,6 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   // 选项记录域：`select` 的值域住定义块上；记录**不进森林**
   [CHOICES_PROP]: isChoicesValue,
   [USE_PROP]: isUseValue,
-  [CHECK_PROP]: isCheckValue,
   [CARDINALITY_PROP]: isCardinalityValue,
   [OWN_PROPS_PROP]: isOwnPropSlots,
   [CHILD_PROPS_PROP]: isChildPropsValue,

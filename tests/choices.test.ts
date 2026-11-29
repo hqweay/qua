@@ -4,8 +4,8 @@
  * 验收口径（为什么这些断言长这样）：
  *   · 身份是**记录 id**，不是选项名 —— 改名不改值，两个同名选项是两个值；
  *   · 顺序是**数组序** —— 没有第二份 order 字段，也没有兄弟序这回事；
- *   · 可见性是**一个三态表达式**（记录的 `scope`），多标签取并集；
- *   · 当前值不被隐藏：值指向的选项不可见/已删（墓碑）时，控件仍能拿到它的名字；
+ *   · 选项默认全部对本属性可见（旧的按标签作用域已退役）；
+ *   · 当前值不被隐藏：值指向的已删选项（墓碑）时，控件仍能拿到它的名字；
  *   · 旧形状遗留（桌面真机库的选项子块）**读得出、但不参与候选**——不写迁移。
  *
  * 这些性质都不在 UI 里判：属性面板与表格都吃同一份派生（`FieldRow.choices`）。
@@ -388,45 +388,22 @@ test('选项命令：加/改名/移动/删除都写定义块（值不清、不�
   assert.equal(choiceById(kb.roots(), c1)?.label, '待办', '墓碑仍能被解析（显示「已删除」）')
 })
 
-test('图标/勾选框映射/快捷入口：图标写记录、状态唯一、空图标摘格', () => {
-  const { cmds, kb, toasts } = commandHarness()
+test('图标/快捷入口/多值：图标写记录、空图标摘格、多值与位置可切', () => {
+  const { cmds, kb } = commandHarness()
   const defId = cmds.createPropDef('', '状态', 'select', 'own')
   const c1 = cmds.addChoice(defId, '待办')
-  const c2 = cmds.addChoice(defId, '完成')
+  cmds.addChoice(defId, '完成')
   cmds.addChoice(defId, '进行中')
   const rec = (id: string) => allChoicesOf(kb.get(defId)!).find((c) => c.id === id)
 
   cmds.setChoiceIcon(c1, 'lucide:square')
   assert.equal(rec(c1)?.icon, 'lucide:square', '图标写在记录上')
 
-  cmds.setChoiceCheck(defId, { on: c2, off: c1, closure: true })
-  assert.deepEqual(kb.get(defId)?.props?._check, { on: c2, off: c1 })
-  assert.equal(kb.get(defId)?.props?._use, 'closure')
-
-  // 任务状态库级唯一：第二个定义再标 status ⇒ 拒绝，不静默换主
-  const def2 = cmds.createPropDef('', '另一个状态', 'select', 'own', 'new')
-  const d1 = cmds.addChoice(def2, '未完成')
-  const d2 = cmds.addChoice(def2, '完成')
-  cmds.setChoiceCheck(def2, { on: d2, off: d1, closure: true })
-  assert.equal(kb.get(def2)?.props?._use, undefined, '第二条 status 被拒绝')
-  assert.ok(toasts.some((x) => x.includes('任务状态')), `应有提示：${JSON.stringify(toasts)}`)
-
-  // 摘掉映射：`_check` 与 `_use` 一起走
-  cmds.setChoiceCheck(defId, null)
-  assert.equal('_check' in (kb.get(defId)?.props ?? {}), false)
-  assert.equal('_use' in (kb.get(defId)?.props ?? {}), false)
-
-  // 普通勾选框：有 `_check`、没有 `_use`
-  cmds.setChoiceCheck(defId, { on: c2, off: c1, closure: false })
-  assert.deepEqual(kb.get(defId)?.props?._check, { on: c2, off: c1 })
-  assert.equal(kb.get(defId)?.props?._use, undefined)
-
-  // 有勾选框时不能切多值（单值才能「勾一个」）
+  // select 没有勾选框映射：多值可自由切换。
   cmds.setChoiceCardinality(defId, 'many')
-  assert.equal(kb.get(defId)?.props?._cardinality, undefined, '多值被拒绝')
-  cmds.setChoiceCheck(defId, null)
-  cmds.setChoiceCardinality(defId, 'many')
-  assert.equal(kb.get(defId)?.props?._cardinality, 'many', '摘掉勾选框后可以切多值')
+  assert.equal(kb.get(defId)?.props?._cardinality, 'many')
+  cmds.setChoiceCardinality(defId, 'one')
+  assert.equal('_cardinality' in (kb.get(defId)?.props ?? {}), false, '单值是缺省 ⇒ 摘键')
 
   cmds.setUiPosition(defId, 'block-left')
   assert.equal(kb.get(defId)?.props?._uiPosition, 'block-left')

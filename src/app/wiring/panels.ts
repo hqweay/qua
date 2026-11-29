@@ -840,13 +840,6 @@ export function setupPanels(deps: PanelsDeps) {
         move: (defId, choiceId, beforeId) => propWrite('core.props/move-choice', { defId, choiceId, beforeId }),
         setIcon: (choiceId, icon) => propWrite('core.props/set-choice-icon', { choiceId, icon }),
         setColor: (choiceId, color) => propWrite('core.props/set-choice-color', { choiceId, color }),
-        setCheck: (defId, spec) =>
-          propWrite('core.props/set-choice-check', {
-            defId,
-            on: spec?.on ?? '',
-            off: spec?.off ?? '',
-            closure: spec?.closure ?? false,
-          }),
         setCardinality: (defId, cardinality) =>
           propWrite('core.props/set-choice-cardinality', { defId, cardinality }),
         setUiPosition: (defId, position) => propWrite('core.props/set-ui-position', { defId, position }),

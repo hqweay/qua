@@ -2252,9 +2252,6 @@ export class ViewHost {
           inspect: (blockId, propId) =>
             this.deps.invoke('core.block/inspect', { blockId, ...(propId ? { propId } : {}) }),
           pickGutter: this.deps.pickGutter,
-          toggleClosure: (blockId, propId) => {
-            this.deps.invoke('core.editor/toggle-closure', { blockId, ...(propId ? { propId } : {}) })
-          },
           onFoldChange: () => this.syncFoldAll(),
           focusBlock: (blockId) => this.deps.invoke('core.block/focus-block', { blockId }),
           ...(this.deps.blockMenu ? { blockMenu: this.deps.blockMenu } : {}),
