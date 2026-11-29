@@ -288,7 +288,7 @@ function renderDocumentChildren(children: readonly Block[], level: number, find?
     // 叶子或第 7 层以下：保留 bullet，不再发标题。
     const line = special && blockTypeOf(b) === CODE_TYPE
       ? special
-      : [`- ${markdownInlineOf(b.content, { find })}`]
+      : [`- ${markdownInlineOf(b.content, { find })}`.trimEnd()]
     out.push(...line)
     if (kids.length > 0) out.push(...renderDocumentChildren(kids, level, find))
     out.push('')
