@@ -727,13 +727,6 @@ export function singleValueOf(value: unknown): string {
 }
 
 /**
- * 把一格未知值读成三态作用域；`null` ＝ 形状不认识（命令层据此拒绝写入）。
- *
- * ⚠️ 判据本体住在 `./choices.ts`（记录与遗留块共用同一份）：这里只再导出，
- *    免得两条读路径对「什么算合法作用域」各有一个答案。
- */
-
-/**
  * **这个属性的全部活选项**（记录序）——候选清单的唯一实现。
  *
  * 选项作用域已退役：一条 select 只表达一个语义，选项默认全部可见；
@@ -953,7 +946,7 @@ export function propDisplayLabels(forest: readonly Block[]): Map<string, string>
  * `select` 行的派生（**属性面板与表格共用这一份**）。
  *
  * `choices` 是「这个块此刻能选的」；`currentChoiceLabel` 是「值指向的那一个叫什么」
- * —— 即使它已被作用域隐藏或软删（后者再带 `currentChoiceDeleted`，控件据此标「已删除」）。
+ * —— 即使它已软删或已不在候选里（后者再带 `currentChoiceDeleted`，控件据此标「已删除」）。
  * 两者分开，才做得到「当前值照常显示、不静默丢值」。
  */
 export function choiceCells(

@@ -218,7 +218,7 @@ export interface PropertiesDeps {
    */
   refIsland?: RefIslandDeps
   /**
-   * 标签块的显示名（选项作用域徽标里的 `#名`）。
+   * 标签块的显示名（标签视角抬头里的 `#名`）。
    *
    * 由装配层注入（`kb.get` 是 O(1) 的索引读）：UI 不该为了一个名字去扫整片森林。
    */

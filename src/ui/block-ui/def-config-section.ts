@@ -89,7 +89,7 @@ export interface DefConfigSectionDeps {
 
 export class DefConfigSection {
   private readonly deps: DefConfigSectionDeps
-  /** select 定义的选项编辑器（全量视角；作用域面板的开合随实例跨重绘保留） */
+  /** select 定义的选项编辑器（全量视角；实例跨重绘保留，输入焦点与行内状态不丢） */
   private readonly choicesFull: ChoicesEditor
 
   constructor(deps: DefConfigSectionDeps) {

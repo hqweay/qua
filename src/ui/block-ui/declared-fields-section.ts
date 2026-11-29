@@ -72,12 +72,7 @@ export interface DeclaredFieldsSectionDeps {
 
 export class DeclaredFieldsSection {
   private readonly deps: DeclaredFieldsSectionDeps
-  /**
-   * 选项编辑器的标签视角实例（记住「哪个作用域面板展开着」）。
-   *
-   * 状态必须在实例里而不是组件 DOM 里：勾一个标签会写一次模型，
-   * 宿主随后整体重画——状态存在 DOM 上就会被这次重画连根拔掉。
-   */
+  /** 选项编辑器的标签视角实例（只读派生面，就地展开不叠抽屉） */
   private readonly choicesTag: ChoicesEditor
   /** 标签视角打开的是哪条属性的选项（chip 上的「选项」按钮切换它） */
   private tagChoices: { def: Block; owner: Block } | null = null
@@ -91,7 +86,7 @@ export class DeclaredFieldsSection {
       pickIcon: (anchor, current, onPick, trigger, face) =>
         deps.pickIcon?.(anchor, current, onPick, trigger, face),
       recentColors: deps.recentColors,
-      // 标签视角只该看「对本标签可见」的那几条；页的声明段没有「标签作用域」可言
+      // 标签视角是只读派生面；页的声明段没有标签视角可言
       // （`_fieldDefs` 在页上还没有消费方）：走全量视角
       focusTag: () => {
         const open = this.tagChoices
