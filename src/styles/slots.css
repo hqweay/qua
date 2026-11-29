@@ -818,7 +818,8 @@ button.ghost.wide {
   height: 100%;
   padding: 0 var(--ui-gap-1);
   border: 0;
-  border-bottom: 2px solid transparent;
+  /* 下划线画在盒子内侧：border 会吃掉 2px 内容高度，字和图标就比 + 高半档 */
+  box-shadow: inset 0 -2px 0 transparent;
   background: none;
   color: var(--ui-text-tertiary);
   font: inherit;
@@ -832,12 +833,12 @@ button.ghost.wide {
 /* 当前页：字色与下划线同时到位，不靠底色抢卡面的注意力 */
 .dock-tab[data-active='1'] {
   color: var(--ui-text);
-  border-bottom-color: var(--ui-text);
+  box-shadow: inset 0 -2px 0 var(--ui-text);
   font-weight: 600;
 }
 .dock-tab[data-drop='1'] {
   background: var(--ui-bg-hover);
-  border-bottom-color: var(--ui-text);
+  box-shadow: inset 0 -2px 0 var(--ui-text);
 }
 
 .dock-tab-input {
@@ -866,6 +867,10 @@ button.ghost.wide {
   color: var(--ui-text-tertiary);
   font: inherit;
   cursor: pointer;
+}
+/* 带字的 tab 由 align-items:center 居中；裸按钮在 stretch 容器里会贴顶，得自己对齐基线 */
+.dock-tab-add {
+  align-self: center;
 }
 .dock-tab-add:hover,
 .dock-tab-close:hover {
