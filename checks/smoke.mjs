@@ -15194,8 +15194,10 @@ await check('T144 锚文本：⌥ 浮层设一次 ⇒ 行内显示它；投影�
 
   /**
    * 三条负向断言的前两条（锚文本不是第二份身份）：
-   *   · 投影不变 ⇒ 搜索／导出／引文与 `{text}` 提及的结果一字不动；
+   *   · 投影不变 ⇒ 引文与 `{text}` 提及的结果一字不动；
    *   · 边集合不变 ⇒ 反链计数不受影响（反链按 run 的 `to` 算，不认 anchor）。
+   * 检索文档是另一支：锚文本单独成 anchor 行（⌘K 能搜到），由 FTS/扫描单测覆盖，
+   * 不在这里用「投影不变」顺带断言。
    */
   assert(JSON.stringify(after.text) === JSON.stringify(before.text), '锚文本不进投影：`plainText` 应一字不变')
   assert(JSON.stringify(await refEdges(page)) === JSON.stringify(edgesBefore), '锚文本不动边：ref run 的 to 集合应一字不变')

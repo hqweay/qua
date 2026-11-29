@@ -792,7 +792,7 @@
           <tr><td>BlockProperty</td><td class="m">(block,name,pos)</td><td>属性一格一行，有序列表拆行；<code>pos</code> 进主键——顺序本身是语义，不留给隐式 rowid</td></tr>
           <tr><td>BlockAlias</td><td class="m">name PK</td><td>地址：原样拼写是主键；<code>norm</code> 列是按名点查的索引（「这个名字归谁」一次查找，不读全表）</td></tr>
           <tr><td>BlockList</td><td class="m">(block,list)</td><td>露面（page／tag）；页列表与标签列表只按它过滤</td></tr>
-          <tr><td>BlockFTS ＋ Map</td><td class="m">派生</td><td>contentless FTS5：词级／逐字／拼音三列各司其职；Map 把「块 id＋来源」映射到稳定 rowid——可搜文本不止正文（正文／地址／标签／属性值／链接各一行，独立维护）</td></tr>
+          <tr><td>BlockFTS ＋ Map</td><td class="m">派生</td><td>contentless FTS5：词级／逐字／拼音三列各司其职；Map 把「块 id＋来源」映射到稳定 rowid——可搜文本不止正文（正文／地址／标签／属性值／链接／锚文本／文件名各一行，独立维护）</td></tr>
           <tr><td>BlockGram</td><td class="m">派生</td><td>trigram 三字滑窗：只答「库里有没有这一串」（子串命中可走索引）；rowid 与 FTS 正文行同址，不存第二张映射；两字以下退回扫描</td></tr>
           <tr><td>BlockIndex</td><td class="m">block PK</td><td>位置派生：<code>root</code>／<code>path</code>／<code>hidden</code>。path 是定长段——前缀查询＝子树、字典序＝先序；<code>hidden=1</code>＝自己或祖先被软删（被删子树仍留表里）</td></tr>
           <tr><td>BlockRelation</td><td class="m">(from,to,kind)</td><td>「谁指向谁」，按三元组去重；<code>from_root</code> 让反链按来源根聚合，不必回查位置表</td></tr>
