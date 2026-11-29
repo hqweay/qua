@@ -2007,6 +2007,82 @@ function commandDecls() {
   })
 }
 
+{
+  /**
+   * 卡片拖拽的 `dropEffect` 必须被载荷的 `effectAllowed` 允许。
+   *
+   * 真事故：侧槽 tab 落点声明 `effect:'copy'`，而 `setDragCard` 只允许 `move`；
+   * 合成 `DragEvent` 探针照样绿，真鼠标拖拽却连 `drop` 都不触发（Chrome 的
+   * HTML5 DnD 协商：dropEffect 必须落在 effectAllowed 里）。静默失败，零报错。
+   * 判据是静态的：卡片载荷的 effectAllowed 与所有 `kind:'card'` 落点的 effect 都是字面量，
+   * 两条一比就知道哪一处会被浏览器拒掉；`effect` 是函数的落点留给运行时。
+   */
+  const dnd = tsFile(join(ROOT, 'src/view/dnd.ts'))
+  let allowed = null
+  const findAllowed = (n) => {
+    if (ts.isFunctionDeclaration(n) && n.name?.text === 'setDragCard') {
+      const inside = (m) => {
+        if (
+          ts.isBinaryExpression(m) &&
+          m.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+          ts.isPropertyAccessExpression(m.left) &&
+          m.left.name.text === 'effectAllowed' &&
+          isStrLike(m.right)
+        ) allowed = m.right.text
+        ts.forEachChild(m, inside)
+      }
+      ts.forEachChild(n, inside)
+    }
+    ts.forEachChild(n, findAllowed)
+  }
+  ts.forEachChild(dnd.sf, findAllowed)
+
+  const PERMITS = {
+    all: ['none', 'copy', 'copyMove', 'link', 'linkMove', 'move'],
+    copy: ['copy'], link: ['link'], move: ['move'], none: ['none'],
+    copyMove: ['copy', 'move'], copyLink: ['copy', 'link'], linkMove: ['link', 'move'],
+  }
+  const hits = []
+  let checked = 0
+  for (const f of srcFiles) {
+    const { sf } = tsFile(f)
+    const visit = (n) => {
+      const second = n.arguments?.[1]
+      if (ts.isCallExpression(n) && n.expression.getText(sf) === 'bindDropTarget' && second && ts.isObjectLiteralExpression(second)) {
+        const prop = (k) => second.properties.find(
+          (p) => ts.isPropertyAssignment(p) && p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === k,
+        )
+        const kind = prop('kind')
+        const kindText = kind && isStrLike(kind.initializer) ? kind.initializer.text : 'block'
+        if (kindText === 'card') {
+          const effect = prop('effect')
+          const effectText = effect ? (isStrLike(effect.initializer) ? effect.initializer.text : null) : 'move'
+          // effect 是函数的落点：含义随悬停变，静态推不出，留给运行时协商
+          if (effectText !== null) {
+            checked++
+            const where = `${rel(f)}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`
+            if (allowed === null) hits.push(`${where}  读不到 setDragCard 的 effectAllowed（规则本身失效）`)
+            else if (!(PERMITS[allowed] ?? []).includes(effectText))
+              hits.push(`${where}  card 落点 effect=${effectText} 不在载荷 effectAllowed=${allowed} 里，真拖不会 drop`)
+          }
+        }
+      }
+      ts.forEachChild(n, visit)
+    }
+    ts.forEachChild(sf, visit)
+  }
+  add({
+    id: 41,
+    title: '卡片落点的 dropEffect 与载荷的 effectAllowed 对账（失配时真拖不 drop，合成事件照样绿）',
+    method: 'TypeScript AST 读 `setDragCard` 里 `effectAllowed` 的字面量，再扫所有 `bindDropTarget` 的 `kind:\'card\'` 落点，比 `effect` 是否被允许',
+    scope: `src/**/*.ts（卡片落点 ${checked} 处；effect 是函数的落点不在静态面）`,
+    whitelist: '`effect` 不是字面量（动态协商）与载荷 effectAllowed 不是字面量的落点不判；其它载荷种类不判',
+    hits: hits.length,
+    detail: hits,
+    note: '这是 HTML5 DnD 的协商契约，不是写法偏好：改载荷或改落点都应先过这里；`copyMove` 这类等价写法照样过',
+  })
+}
+
 /* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */

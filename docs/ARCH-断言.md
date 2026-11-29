@@ -146,8 +146,9 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 | `[36]` | **系统键登记表唯一**：`SystemPropId` 联合与 `SYSTEM_PROP_CHECKS` 判据表一一对应（24 键双向比对；`typeof X` 经 core 全域常量表解析） | `arch-check` `[36]`（漏登记的键在收端等于不设防，掉进 `BlockProperty` 行还能跑） | **跑** |
 | `[39]` | **内容写入只许走 `writeBlockContent`**（`anno.range` 的唯一维护点） | `arch-check` `[39]`（AST 找 `.content = …`，豁免重放／回滚／落盘编码三类恒等式） | **跑** |
 | `[40]` | **命令调用的参数键与声明表对账**：调用的键 ⊆ `decls.ts` 的 `args` 键，声明的 `required` ⊆ 调用的键（`...spread` 跳过必需键那半） | `arch-check` `[40]`（AST：转发器 `invoke`／`run`／`propWrite` 的 `core.*` 字面量调用；动态载荷归 `Registry.invoke` 的运行时闸） | **跑** |
+| `[41]` | **卡片落点的 `dropEffect` 必须被载荷的 `effectAllowed` 允许**（失配时真拖不 drop，合成事件照样绿） | `arch-check` `[41]`（反证过：把 tab 落点改回 `effect:'copy'` 会红；`copyMove` 等价写法照样过） | **跑** |
 
-**当前基线**：`pnpm arch:check` 硬断言 **33/33 过**（`[12b]` 是如实记账、不拦门的欠账；
+**当前基线**：`pnpm arch:check` 硬断言 **34/34 过**（`[12b]` 是如实记账、不拦门的欠账；
 另有 6 条「等内核」，见 §4）。`[37]`／`[38]` 是更早补的静态对账，尚未逐条写进本表。
 
 ---
