@@ -18,6 +18,10 @@ Interested, have questions, or just want to chat? Join the QQ group "qua 双链�
 
 <p align="center"><img src="shots/qq-group-qr.png" alt="qua 双链笔记 QQ 群二维码（群号 1044063116）" width="280"></p>
 
+You can also reach me on WeChat — scan to add me (a note saying "qua" helps):
+
+<p align="center"><img src="shots/wechat-qr.png" alt="Author's WeChat QR code" width="220"></p>
+
 ---
 
 ## Quick start

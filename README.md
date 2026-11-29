@@ -21,6 +21,10 @@
 
 <p align="center"><img src="shots/qq-group-qr.png" alt="qua 双链笔记 QQ 群二维码（群号 1044063116）" width="280"></p>
 
+也可以直接加我的微信，扫码添加（备注「qua」即可）：
+
+<p align="center"><img src="shots/wechat-qr.png" alt="作者微信二维码" width="220"></p>
+
 ---
 
 ## 快速开始
