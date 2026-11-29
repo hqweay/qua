@@ -59,6 +59,17 @@ export interface AutomationStep {
   args: Record<string, ArgRef>
 }
 
+/**
+ * **快捷键槽**：一个键绑到一个槽，槽内规则按 `priority` 升序执行第一条命中的。
+ *
+ * `slot` 是库数据（不是设备偏好）：规则跟着库走；键位覆盖仍住设置面。
+ * 空槽＝不参与快捷键（不落盘这一格）。
+ */
+export interface AutomationShortcut {
+  slot: string
+  priority: number
+}
+
 export interface AutomationDef {
   /** 停用的自动化不执行（手动投影里也不列）；默认停用——分享来的规则不自觉生效 */
   enabled: boolean
@@ -66,6 +77,8 @@ export interface AutomationDef {
   /** 条件（QueryNode）：目标不满足就整条不跑（面板里灰掉并说明，不是隐藏） */
   when?: QueryNode
   steps: AutomationStep[]
+  /** 快捷键槽（可选）：同一槽内按 priority／id 排序，第一条条件命中的执行 */
+  shortcut?: AutomationShortcut
 }
 
 /* ------------------------------------------------------------ 判定 */
@@ -103,6 +116,14 @@ function isStep(v: unknown): v is AutomationStep {
   return Object.values(s.args).every(isArgRef)
 }
 
+/** 快捷键槽的形状：非空槽名 ＋ 有限整数优先级 */
+function isShortcut(v: unknown): v is AutomationShortcut {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const s = v as { slot?: unknown; priority?: unknown }
+  if (typeof s.slot !== 'string' || s.slot.trim() === '') return false
+  return typeof s.priority === 'number' && Number.isFinite(s.priority) && Number.isInteger(s.priority)
+}
+
 /**
  * `_automation` 的合法性判据——**唯一一份**。存进去的（写侧拒形）与读出来的
  * （读侧判「是不是自动化块」）走它，两条路不许各有一个答案。
@@ -115,6 +136,7 @@ export function isAutomationDef(v: unknown): v is AutomationDef {
   if (!d.triggers.every(isAutomationTrigger)) return false
   if (d.when !== undefined && !isQueryNode(d.when)) return false
   if (!Array.isArray(d.steps)) return false
+  if (d.shortcut !== undefined && !isShortcut(d.shortcut)) return false
   return d.steps.every(isStep)
 }
 
@@ -149,6 +171,51 @@ export function isDirectOnly(tr: AutomationTrigger): boolean {
 /** 有没有手动触发（决定它进不进命令面板投影；事件-only 的规则不进面板） */
 export function hasManualTrigger(def: AutomationDef): boolean {
   return def.triggers.some((tr) => tr === 'manual')
+}
+
+/* ------------------------------------------------------------ 快捷键槽 */
+
+/** 槽内一条候选：自动化块 id ＋ 已读出的定义 */
+export interface ShortcutRule {
+  id: string
+  def: AutomationDef
+}
+
+/**
+ * 收集一个槽的候选：**手动 ＋ 启用 ＋ 同槽**，按 `priority` 升序、同优先级按块 id 升序。
+ *
+ * 停用不是「排后面」而是**不参与**；空槽不匹配任何键。排序只在这一处，
+ * 运行与测试看到的是同一个确定性顺序。
+ */
+export function shortcutRules(
+  entries: readonly { id: string; def: AutomationDef | null }[],
+  slot: string,
+): ShortcutRule[] {
+  const want = slot.trim()
+  if (want === '') return []
+  return entries
+    .flatMap((e): ShortcutRule[] =>
+      e.def && e.def.enabled && hasManualTrigger(e.def) && e.def.shortcut?.slot.trim() === want
+        ? [{ id: e.id, def: e.def }]
+        : [],
+    )
+    .sort((a, b) => {
+      const d = a.def.shortcut!.priority - b.def.shortcut!.priority
+      return d !== 0 ? d : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+    })
+}
+
+/**
+ * 槽内**第一条条件命中**的规则；`when` 缺省＝兜底（永远命中）。
+ *
+ * 只看条件，不执行：步骤失败是「这条坏了」，调用方必须停在那里报错，
+ * 不许静默落到下一条（否则坏规则会被后面的兜底掩盖）。
+ */
+export function firstShortcutMatch(
+  rules: readonly ShortcutRule[],
+  matchesWhen: (def: AutomationDef) => boolean,
+): ShortcutRule | undefined {
+  return rules.find((r) => r.def.when === undefined || matchesWhen(r.def))
 }
 
 /**
@@ -195,6 +262,9 @@ export function canonicalAutomation(def: AutomationDef): AutomationDef {
   const steps = def.steps.map((s) => ({ cmd: s.cmd, args: { ...s.args } }))
   const out: AutomationDef = { enabled: def.enabled, triggers, steps: def.steps.length === 0 ? [] : steps }
   if (def.when !== undefined) out.when = def.when
+  if (def.shortcut !== undefined) {
+    out.shortcut = { slot: def.shortcut.slot.trim(), priority: def.shortcut.priority }
+  }
   return out
 }
 

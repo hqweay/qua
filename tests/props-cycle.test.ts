@@ -1,0 +1,155 @@
+/**
+ * **`core.props/cycle`：命令与自动化步骤共用同一份纯判据。**
+ *
+ * 钉住四件事：
+ *   · checkbox 翻布尔（未填按 false）；
+ *   · select 单值按 `_choices` 数组序循环全部活选项、末项回绕；
+ *   · 未填／悬空／已删／别的属性的当前值都从第一项开始；
+ *   · 多值与非 select/checkbox 拒绝；`_check` 不参与循环。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  cycleRefusal,
+  mkBlock,
+  mkPropDef,
+  nextCycleValue,
+  setChoices,
+  type AutomationDef,
+  type Block,
+} from '../src/core/index.ts'
+import { runAutomationSteps } from '../src/core/automation/run.ts'
+import { BlockStore } from '../src/core/model/store.ts'
+import { MemoryKb } from '../src/core/kb/memory.ts'
+import { propsCommands } from '../src/app/commands/props.ts'
+import type { PropsDeps } from '../src/app/commands/types.ts'
+
+const selectDef = (ids: string[]): Block => {
+  const def = mkPropDef('状态', 'select')
+  setChoices(
+    def,
+    ids.map((id) => ({ id, label: id })),
+  )
+  return def
+}
+
+const checkboxDef = (): Block => mkPropDef('完成', 'checkbox')
+
+/* ------------------------------------------------------------ 纯判据 */
+
+test('checkbox：翻布尔；未填按 false（再按一次成 true）', () => {
+  const def = checkboxDef()
+  assert.deepEqual(nextCycleValue(def, undefined), { ok: true, value: true })
+  assert.deepEqual(nextCycleValue(def, false), { ok: true, value: true })
+  assert.deepEqual(nextCycleValue(def, true), { ok: true, value: false })
+})
+
+test('select 三项：未填从第一项开始，按数组序循环，末项回绕', () => {
+  const def = selectDef(['c1', 'c2', 'c3'])
+  assert.deepEqual(nextCycleValue(def, undefined), { ok: true, value: 'c1' }, '未填 ⇒ 第一项')
+  assert.deepEqual(nextCycleValue(def, 'c1'), { ok: true, value: 'c2' })
+  assert.deepEqual(nextCycleValue(def, 'c2'), { ok: true, value: 'c3' })
+  assert.deepEqual(nextCycleValue(def, 'c3'), { ok: true, value: 'c1' }, '末项回绕')
+})
+
+test('select：带 `_check` 也循环全部活选项（不按 on/off 二态走）', () => {
+  const def = selectDef(['c1', 'c2', 'c3'])
+  def.props = { ...def.props, _check: { on: 'c1', off: 'c2' } }
+  assert.deepEqual(nextCycleValue(def, 'c2'), { ok: true, value: 'c3' }, '`_check` 只影响画法，不限制循环')
+  assert.deepEqual(nextCycleValue(def, 'c3'), { ok: true, value: 'c1' })
+})
+
+test('select：悬空／已删／别的属性的当前值 ⇒ 从第一项开始', () => {
+  const def = mkPropDef('状态', 'select')
+  setChoices(def, [
+    { id: 'live1', label: '一' },
+    { id: 'gone', label: '已删', deleted: true },
+    { id: 'live2', label: '二' },
+  ])
+  assert.deepEqual(nextCycleValue(def, 'gone'), { ok: true, value: 'live1' }, '墓碑不参与循环')
+  assert.deepEqual(nextCycleValue(def, 'not-in-this-prop'), { ok: true, value: 'live1' })
+  assert.deepEqual(nextCycleValue(def, 42), { ok: true, value: 'live1' }, '非字符串值不猜')
+  assert.deepEqual(nextCycleValue(def, ['live1', 'live2']), { ok: true, value: 'live1' }, '坏形状按未填')
+})
+
+test('拒绝：多值 select、非 select/checkbox、没有活选项', () => {
+  const many = selectDef(['c1', 'c2'])
+  many.props = { ...many.props, _cardinality: 'many' }
+  assert.equal(cycleRefusal(many), 'multi-value')
+  assert.deepEqual(nextCycleValue(many, 'c1'), { ok: false, reason: 'multi-value' })
+
+  const text = mkPropDef('备注', 'text')
+  assert.equal(cycleRefusal(text), 'unsupported-kind')
+  assert.deepEqual(nextCycleValue(text, 'x'), { ok: false, reason: 'unsupported-kind' })
+
+  const empty = selectDef([])
+  assert.equal(cycleRefusal(empty), null, '空选项是运行期拒绝，不是形状问题')
+  assert.deepEqual(nextCycleValue(empty, undefined), { ok: false, reason: 'no-choices' })
+})
+
+/* ------------------------------------------------------------ 命令面 */
+
+function writeHarness(blocks: Block[]) {
+  const store = new BlockStore(blocks)
+  const kb = new MemoryKb(store)
+  const toasts: string[] = []
+  const deps: PropsDeps = {
+    kb,
+    write: (_blockId, mutate) => mutate(),
+    run: (fn) => {
+      const r = kb.tx(fn)
+      return { ops: r.ops, result: r.result }
+    },
+    toast: (text) => void toasts.push(text),
+    repaintBlocks: () => {},
+  }
+  return { cmds: propsCommands(deps), kb, toasts }
+}
+
+test('命令：select 与 checkbox 都写值；多值拒绝并提示，值不动', () => {
+  const def = selectDef(['c1', 'c2', 'c3'])
+  const box = checkboxDef()
+  const host = mkBlock('目标块')
+  host.props = { [def.id]: 'c2' }
+  const { cmds, kb, toasts } = writeHarness([def, box, host])
+
+  assert.equal(cmds.cyclePropValue(host.id, def.id), true)
+  assert.equal(kb.get(host.id)?.props?.[def.id], 'c3', 'c2 → c3')
+  assert.equal(cmds.cyclePropValue(host.id, box.id), true)
+  assert.equal(kb.get(host.id)?.props?.[box.id], true, '未填 checkbox ⇒ true')
+
+  const many = selectDef(['m1', 'm2'])
+  many.props = { ...many.props, _cardinality: 'many' }
+  kb.tx((tx) => tx.insert(many, null, 0))
+  assert.equal(cmds.cyclePropValue(host.id, many.id), false)
+  assert.equal(kb.get(host.id)?.props?.[many.id], undefined, '拒绝时不落值')
+  assert.ok(toasts.length > 0, '拒绝不静默')
+})
+
+/* ------------------------------------------------------------ 自动化步骤 */
+
+test('自动化步骤：与命令同一份判据，select 循环写 tx（可整笔撤销）', () => {
+  const def = selectDef(['c1', 'c2', 'c3'])
+  const host = mkBlock('目标块')
+  host.props = { [def.id]: 'c1' }
+  const store = new BlockStore([def, host])
+  const kb = new MemoryKb(store)
+  const run: AutomationDef = {
+    enabled: true,
+    triggers: ['manual'],
+    steps: [{ cmd: 'core.props/cycle', args: { propId: def.id } }],
+  }
+  const r = runAutomationSteps(kb, host.id, run)
+  assert.deepEqual(r, { stepsRun: 1 })
+  assert.equal(kb.get(host.id)?.props?.[def.id], 'c2', '步骤走同一个 nextCycleValue')
+
+  // 文本定义不能循环：与命令同一份 `cycleRefusal`，步骤在预检就被拒
+  const text = mkPropDef('备注', 'text')
+  kb.tx((tx) => tx.insert(text, null, 1))
+  const bad: AutomationDef = {
+    enabled: true,
+    triggers: ['manual'],
+    steps: [{ cmd: 'core.props/cycle', args: { propId: text.id } }],
+  }
+  assert.throws(() => runAutomationSteps(kb, host.id, bad), /cannot cycle/)
+})

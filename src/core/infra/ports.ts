@@ -447,6 +447,8 @@ export interface App {
   showSelectionRefPicker(): void
   /* 属性（属性是块第一公民；值在块上 `props[propId]`，一块一槽） */
   setPropValue(blockId: string, propId: string, value: unknown): void
+  /** 循环一格值：checkbox 翻布尔；select 单值按活选项序循环（多值/非法属性拒绝） */
+  cyclePropValue(blockId: string, propId: string): boolean
   /**
    * 清一格的值。两种语义由调用方说（缺省不说＝只清值）：
    *   · 缺省：清值；定义给了缺省值（`_default`）时**留栏**（行回到「待填」）；
@@ -1008,6 +1010,11 @@ export interface App {
   createAutomation(name: string): string
   /** 手动运行一条自动化（`targetId` 缺省＝当前块）；guards 与面板灰态同一份判据 */
   runAutomation(automationId: string, targetId?: string): boolean
+  /**
+   * 运行一个快捷键槽：同槽手动＋启用的规则按 priority／id 排序，执行第一条条件命中的；
+   * `when` 缺省＝兜底；全不命中提示；命中后步骤失败即停（不试下一条）。
+   */
+  runAutomationSlot(slot: string, targetId?: string): boolean
   /** 批量运行：对满足「如果」的每一块各跑一遍（每块独立事务、整批一步撤销） */
   runAutomationBatch(automationId: string): { ok: number; failed: number } | null
   /** 启停一条自动化（`on` 缺省＝翻转） */

@@ -81,6 +81,21 @@ test('isAutomationDef：触发器与步骤的形状判据（写侧唯一一份�
     false,
     '引用值域只有 target／now（step 留槽不实现）',
   )
+  assert.equal(
+    isAutomationDef({ ...MANUAL_DEF, shortcut: { slot: 'status', priority: 100 } }),
+    true,
+    '快捷键槽：非空槽名 ＋ 有限整数优先级',
+  )
+  for (const shortcut of [
+    {},
+    { slot: '', priority: 100 },
+    { slot: '   ', priority: 100 },
+    { slot: 'status', priority: 1.5 },
+    { slot: 'status', priority: Number.NaN },
+    { slot: 'status', priority: '1' },
+  ]) {
+    assert.equal(isAutomationDef({ ...MANUAL_DEF, shortcut }), false, `非法槽位拒绝：${JSON.stringify(shortcut)}`)
+  }
 })
 
 test('自动化块是身份块：hasIdentity 认它、外观标记带 automation、名字就是这一行', () => {
@@ -108,6 +123,17 @@ test('canonicalAutomation：键序固定（定义变没变的比较不受字面�
   const b = canonicalAutomation({ enabled: true, triggers: ['manual'], steps: [{ cmd: 'c', args: {} }] })
   assert.equal(JSON.stringify(a), JSON.stringify(b), '两个写入顺序不同的同一定义 ⇒ canonical 后逐字节相等')
   assert.equal(JSON.stringify(canonicalAutomation(a)), JSON.stringify(a), 'canonical 幂等')
+
+  const withSlot = canonicalAutomation({
+    ...MANUAL_DEF,
+    shortcut: { priority: 20, slot: '  status  ' },
+  })
+  assert.deepEqual(withSlot.shortcut, { slot: 'status', priority: 20 }, '槽名去空白，键序固定')
+  assert.equal(
+    JSON.stringify(canonicalAutomation(withSlot)),
+    JSON.stringify(withSlot),
+    '带快捷键槽的 canonical 也幂等',
+  )
 })
 
 test('readAutomation：坏形状给 null（降级显示），不猜不修', () => {

@@ -30,6 +30,13 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     app.clearPropValue(blockId, propId, a.drop === true ? { drop: true } : undefined)
     return true
   },
+  /** 循环一格值：目标缺省当前块（键位/机器面可省 blockId） */
+  'core.props/cycle': (a, app) => {
+    const propId = S(a.propId)
+    const blockId = S(a.blockId) || curBlock(app)
+    if (!propId || !blockId) return false
+    return app.cyclePropValue(blockId, propId)
+  },
   'core.props/create-def': (a, app) => {
     const blockId = S(a.blockId)
     const label = S(a.label)

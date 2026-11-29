@@ -2885,6 +2885,23 @@ function buildKeyActions(): KeyAction[] {
       scope: 'library',
     })
   }
+  // 快捷键槽：一个非空槽一行，键位归属库态（规则住在库里，覆盖住在设置里）。
+  const slots = new Set<string>()
+  for (const b of kb.automations()) {
+    const slot = readAutomation(b)?.shortcut?.slot.trim()
+    if (slot) slots.add(slot)
+  }
+  for (const slot of [...slots].sort()) {
+    const args = { slot }
+    add({
+      id: `core.automation/run-slot|${JSON.stringify(args)}`,
+      command: 'core.automation/run-slot',
+      title: t('ui.automation.shortcutKeyTitle', { slot }),
+      args,
+      defaultKey: null,
+      scope: 'library',
+    })
+  }
   return [...actions.values()]
 }
 setKeyActions(buildKeyActions())

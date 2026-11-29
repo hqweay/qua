@@ -34,6 +34,12 @@ export const AUTOMATION_HANDLERS: Record<string, Handler> = {
     if (automationId === '') return false
     return app.runAutomation(automationId, S(a.blockId) || curBlock(app) || undefined)
   },
+  /** 快捷键槽：目标缺省当前块（键位/机器面只给槽名） */
+  'core.automation/run-slot': (a, app) => {
+    const slot = S(a.slot)
+    if (slot === '') return false
+    return app.runAutomationSlot(slot, S(a.blockId) || curBlock(app) || undefined)
+  },
   'core.automation/run-batch': (a, app) => {
     const automationId = S(a.automationId)
     if (automationId === '') return false

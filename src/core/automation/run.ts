@@ -19,6 +19,7 @@ import { dateOfMs } from '../identity/journal.ts'
 import { hasTag, tagIdsOf } from '../identity/tags.ts'
 import { ensureTagInTx, type TagLookup } from '../kb/ensure-tag.ts'
 import { formatOf, propKindOf, valuesOk } from '../props/props.ts'
+import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
 import { removeRunById, refRunsOf, textRuns, type Run } from '../model/runs.ts'
 import type { KbClient, Tx } from '../kb/types.ts'
 import type { AutomationDef, AutomationStep } from './automation.ts'
@@ -27,6 +28,7 @@ import type { AutomationDef, AutomationStep } from './automation.ts'
 export const STEP_COMMANDS: readonly string[] = [
   'core.props/set-value',
   'core.props/clear-value',
+  'core.props/cycle',
   'core.tags/add',
   'core.tags/remove',
   'core.tree/insert-child',
@@ -278,6 +280,18 @@ function stepGuard(
       presentStepTarget(kb, targetId, a.blockId)
       return
     }
+    case 'core.props/cycle': {
+      const propId = String(resolveArg(a.propId, ctx) ?? '')
+      requirePropDef(propId)
+      const def = kb.propDefs().find((d) => d.id === propId)!
+      if (cycleRefusal(def)) {
+        throw new Error(`automation step: "${propId}" cannot cycle (only checkbox or single-value select)`)
+      }
+      const blockId = presentStepTarget(kb, targetId, a.blockId)
+      const next = nextCycleValue(def, kb.get(blockId)?.props?.[propId])
+      if (!next.ok) throw new Error(`automation step: "${propId}" cannot cycle: ${next.reason}`)
+      return
+    }
     case 'core.tags/add': {
       presentStepTarget(kb, targetId, a.blockId)
       const rawTagId = a.tagId !== undefined ? String(resolveArg(a.tagId, ctx)) : ''
@@ -350,6 +364,15 @@ function runStepInTx(
     }
     case 'core.props/clear-value': {
       tx.clearProp(stepTarget(kb, targetId, a.blockId), String(resolveArg(a.propId, ctx) ?? ''))
+      return
+    }
+    case 'core.props/cycle': {
+      const blockId = stepTarget(kb, targetId, a.blockId)
+      const propId = String(resolveArg(a.propId, ctx) ?? '')
+      const def = kb.propDefs().find((d) => d.id === propId)!
+      const next = nextCycleValue(def, kb.get(blockId)?.props?.[propId])
+      if (!next.ok) throw new Error(`automation step: "${propId}" cannot cycle: ${next.reason}`)
+      tx.setProp(blockId, propId, next.value)
       return
     }
     case 'core.tags/add': {

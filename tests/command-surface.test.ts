@@ -86,6 +86,16 @@ test('面板每行可执行：参数只能由别的界面给的命令不进面�
   }
 })
 
+test('快捷键槽与循环：键位/自动化内部入口，不占面板', () => {
+  for (const name of ['core.automation/run-slot', 'core.props/cycle']) {
+    const decl = COMMANDS.find((c) => c.name === name)
+    assert.ok(decl, `${name} 应已在命令表登记`)
+    assert.equal(decl!.hidden, true, `${name} 参数由键位/步骤给，面板不裸列`)
+    assert.ok(!visible.some((c) => c.name === name), `${name} 不该出现在面板`)
+  }
+  assert.ok(COMMANDS.find((c) => c.name === 'core.props/cycle')?.automation, '循环是自动化步骤的准入命令')
+})
+
 test('斜杠只收「这里有什么」：折叠/删除不进斜杠，露面/复制/选标签在', () => {
   const slash = BINDINGS.filter((b) => b.kind === 'slash')
   const cmds = slash.map((b) => b.command)

@@ -142,6 +142,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
 
     root.appendChild(section('when', t('ui.automation.secWhen'), whenRows(def)))
     root.appendChild(section('cond', t('ui.automation.secIf'), condRows(def)))
+    root.appendChild(section('shortcut', t('ui.automation.secShortcut'), shortcutRows(def)))
     root.appendChild(section('steps', t('ui.automation.secThen'), stepRows(def)))
   }
 
@@ -597,6 +598,80 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     }
   }
 
+  /* ---- 快捷键槽 ---- */
+
+  /**
+   * 「槽位／优先级」两格：槽空＝不参与快捷键；优先级缺省 100。
+   *
+   * 规则按 priority 升序、第一条条件命中的执行（`when` 空＝兜底）。这一段只编辑
+   * **这一条**规则的槽与优先级；同槽的其他规则在各自自动化块里改，键位在设置里绑。
+   * 只有手动触发的规则能绑快捷键——事件-only 的输入禁用并说明。
+   */
+  const shortcutRows = (def: AutomationDef): HTMLElement[] => {
+    const manual = def.triggers.some((tr) => tr === 'manual')
+    const current = def.shortcut
+    const row = document.createElement('div')
+    row.className = 'blk-auto-shortcut'
+
+    const label = (text: string): HTMLSpanElement => {
+      const span = document.createElement('span')
+      span.className = 'blk-auto-shortcut-label'
+      span.textContent = text
+      return span
+    }
+
+    const slot = document.createElement('input')
+    slot.type = 'text'
+    slot.className = 'blk-auto-shortcut-slot'
+    slot.placeholder = t('ui.automation.shortcutSlot')
+    slot.value = current?.slot ?? ''
+    slot.disabled = !manual
+    slot.setAttribute('aria-label', t('ui.automation.shortcutSlot'))
+
+    const priority = document.createElement('input')
+    priority.type = 'number'
+    priority.step = '1'
+    priority.className = 'blk-auto-shortcut-priority'
+    priority.placeholder = t('ui.automation.shortcutPriority')
+    priority.value = String(current?.priority ?? 100)
+    priority.disabled = !manual
+    priority.setAttribute('aria-label', t('ui.automation.shortcutPriority'))
+
+    /** 失焦/回车提交一次；空槽把这一格整个摘掉（「没有」不写空壳） */
+    const commit = (): void => {
+      if (!manual) return
+      const name = slot.value.trim()
+      if (name === '') {
+        if (def.shortcut === undefined) return
+        const { shortcut: _drop, ...rest } = def
+        write(rest)
+        return
+      }
+      const p = Number(priority.value)
+      if (priority.value === '' || !Number.isFinite(p) || !Number.isInteger(p)) {
+        priority.value = String(current?.priority ?? 100)
+        return
+      }
+      if (current && current.slot.trim() === name && current.priority === p) return
+      write({ ...def, shortcut: { slot: name, priority: p } })
+    }
+    for (const input of [slot, priority]) {
+      input.addEventListener('change', commit)
+      input.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return
+        e.stopPropagation()
+        commit()
+        input.blur()
+      })
+    }
+
+    row.append(label(t('ui.automation.shortcutSlot')), slot, label(t('ui.automation.shortcutPriority')), priority)
+    const hint = document.createElement('p')
+    hint.className = 'blk-auto-shortcut-hint'
+    hint.textContent = t(manual ? 'ui.automation.shortcutHint' : 'ui.automation.shortcutManualOnly')
+    return [row, hint]
+  }
+
   /* ---- 步骤 ---- */
 
   const stepRows = (def: AutomationDef): HTMLElement[] => {
@@ -656,6 +731,10 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         break
       }
       case 'core.props/clear-value': {
+        cells.push(propCell(step, required.includes('propId')))
+        break
+      }
+      case 'core.props/cycle': {
         cells.push(propCell(step, required.includes('propId')))
         break
       }

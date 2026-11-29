@@ -44,6 +44,7 @@ import {
   membersOf,
   mkPropDef,
   newChoiceId,
+  nextCycleValue,
   normalizeAlias,
   patchChoice,
   propKindOf,
@@ -102,6 +103,7 @@ export function propsCommands(
   App,
   | 'setPropValue'
   | 'clearPropValue'
+  | 'cyclePropValue'
   | 'renamePropDef'
   | 'createPropDef'
   | 'addProp'
@@ -290,6 +292,26 @@ export function propsCommands(
         return
       }
       d.write(blockId, () => setValue(b, propId, value))
+    },
+
+    /**
+     * **循环一格值**（命令与自动化步骤共用 `nextCycleValue`）。
+     *
+     * checkbox 翻布尔；select 单值按活选项数组序循环（末项回绕）。多值/非法属性
+     * 不写，给一句提示——拒绝不静默（用户要知道刚才那次没生效）。
+     */
+    cyclePropValue: (blockId, propId) => {
+      const b = find(blockId)
+      if (!b) return false
+      const def = d.kb.propDefs().find((x) => x.id === propId)
+      if (!def) return false
+      const next = nextCycleValue(def, b.props?.[propId])
+      if (!next.ok) {
+        d.toast(t(next.reason === 'no-choices' ? 'ui.props.cycleNoChoices' : 'ui.props.cycleBlocked'), 'warn')
+        return false
+      }
+      d.write(blockId, () => setValue(b, propId, next.value))
+      return true
     },
 
     clearPropValue: (blockId, propId, opts) => {

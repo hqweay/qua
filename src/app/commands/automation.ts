@@ -9,15 +9,17 @@
  *    撤销记账、按 changes 重画的唯一通道——绕过它（裸 `kb.tx`）的写内存里看得见、
  *    盘上没有，重开就丢。
  */
-import { isAutomationBlock, mkBlock, isAutomationDef, type Block, type QuerySpec } from '../../core/index.ts'
+import { cycleRefusal, isAutomationBlock, mkBlock, isAutomationDef, type Block, type QuerySpec } from '../../core/index.ts'
 import { textRuns } from '../../core/model/runs.ts'
 import type { Op } from '../../core/kb/types.ts'
 import type { Tx as KbTx } from '../../core/kb/types.ts'
 import {
   automationName,
   canonicalAutomation,
+  firstShortcutMatch,
   mkAutomationBlock,
   readAutomation,
+  shortcutRules,
   type AutomationDef,
 } from '../../core/automation/automation.ts'
 import { batchRunGuards, manualRunGuards, moveIdentityConstraint, runAutomationSteps, type AutomationKb } from '../../core/automation/run.ts'
@@ -106,6 +108,33 @@ export function automationCommands(d: AutomationDeps) {
     }
   }
 
+  /**
+   * **快捷键槽运行**：一个键绑一个槽，槽内按 priority／id 排序，执行第一条条件命中的。
+   *
+   * 停用不参与；`when` 缺省＝兜底；全不命中提示。命中后由 `runAutomation` 执行——
+   * 步骤失败已经 toast 并整笔回滚，这里**直接返回**，不试下一条（坏规则不许被兜底掩盖）。
+   * 键位层只做「一键一命令」：条件与分派都留在自动化定义里。
+   */
+  const runAutomationSlot = (slot: string, targetId?: string): boolean => {
+    const name = slot.trim()
+    if (name === '') return false
+    const target = targetId ?? ''
+    const targetBlock = target === '' ? undefined : d.kb.get(target)
+    const rules = shortcutRules(
+      d.kb.automations().map((b) => ({ id: b.id, def: readAutomation(b) })),
+      name,
+    )
+    const hit = firstShortcutMatch(
+      rules,
+      (def) => targetBlock !== undefined && d.kb.matchesSpec({ where: def.when! }, targetBlock),
+    )
+    if (!hit) {
+      d.toast(t('ui.automation.slotNoMatch', { slot: name }), 'info')
+      return false
+    }
+    return runAutomation(hit.id, target || undefined)
+  }
+
   /** 启停开关（enabled 是定义的一部分：随库同步，一次撤销） */
   const toggleAutomation = (automationId: string, on?: boolean): boolean => {
     const block = d.kb.get(automationId)
@@ -171,6 +200,21 @@ export function automationCommands(d: AutomationDeps) {
   /** 整份定义写回（块身体的编辑面落点；canonical 由调用方给，这里只收合法形状） */
   const setAutomationDef = (automationId: string, def: AutomationDef): boolean => {
     if (!d.kb.get(automationId) || !isAutomationDef(def)) return false
+    /**
+     * **循环步骤的保存闸**：多值／非 select-checkbox 的属性不能循环。
+     * 空格（还没选字段）放行——步骤刚加进来时参数本来就不全；选了不合法的格就拒绝，
+     * 不让一条注定跑不起来的规则落库。
+     */
+    for (const step of def.steps) {
+      if (step.cmd !== 'core.props/cycle') continue
+      const propId = step.args.propId
+      if (typeof propId !== 'string' || propId === '') continue
+      const target = d.kb.propDefs().find((x) => x.id === propId)
+      if (target && cycleRefusal(target)) {
+        d.toast(t('ui.automation.cycleUnsupported'), 'warn')
+        return false
+      }
+    }
     d.tx((tx) => {
       tx.patch(automationId, (b) => {
         b.props = { ...(b.props ?? {}), _automation: canonicalAutomation(def) }
@@ -217,6 +261,7 @@ export function automationCommands(d: AutomationDeps) {
   return {
     createAutomation,
     runAutomation,
+    runAutomationSlot,
     runAutomationBatch,
     toggleAutomation,
     setAutomationDef,
