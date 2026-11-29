@@ -1110,10 +1110,75 @@ export function setupPanels(deps: PanelsDeps) {
   }
   const mountSurfaces = new Set<MountSurfaceEntry>()
   const renderMountHost = (host: Block): void => {
-    for (const entry of mountSurfaces) if (entry.host()?.id === host.id) entry.area.render()
+    for (const entry of mountSurfaces) {
+      if (entry.host()?.id !== host.id) continue
+      // 会话缓存里睡着的那一台只记 dirty：回来时一次重排，别在不可见时拆 DOM
+      if (entry.area.isParked()) entry.area.markDirty()
+      else entry.area.render()
+    }
   }
   const refreshAllMountEntries = (): void => {
     for (const entry of mountSurfaces) entry.area.refreshEntries()
+  }
+
+  /**
+   * **离开屏 ≠ 销毁**：块 A 的段尾挂载区在 A 不再是段根时只 park，回到 A 再 resume
+   * 同一实例。为什么：`MountArea` 的激活栏、展开栈、各栏视图宿主与「已装载」标记
+   * 都住在实例里；一 dispose，回到 A 就退回第一栏并重查候选。
+   *
+   * 会话态：不落盘。上限防的是「浏览很多块」时把每块的面板 DOM 都留在内存里；
+   * 换库时整批释放（库变了，旧块的 id 不再有意义）。
+   */
+  const MOUNT_KEEP_LIMIT = 16
+  const parkedMounts = new Map<string, MountInstance>()
+  let mountWs: Workspace | null = null
+
+  /** 真正释放一台挂载区：退订、卸事件、摘 DOM。park 不走这里 */
+  function disposeMount(inst: MountInstance): void {
+    for (const ed2 of [inst.area.blockEditor, inst.view ? inst.view.editor : null]) {
+      if (ed2 && deps.getEd() === ed2) deps.setEd(deps.getMainEd())
+    }
+    inst.view?.dispose()
+    inst.view?.root.remove()
+    inst.area.dispose()
+    inst.area.root.remove()
+  }
+
+  /**
+   * 段尾面板离开当前屏：摘下来收进会话缓存。
+   *
+   * 主视图体（`inst.view`）不跟着睡：它带自己的 store 订阅，留着会为不可见的一屏
+   * 继续重画；用户要续的是**块底那一栏**。回来时 `renderMounts` 按现有分支重建它。
+   */
+  function parkMount(id: string, inst: MountInstance): void {
+    for (const ed2 of [inst.area.blockEditor, inst.view ? inst.view.editor : null]) {
+      if (ed2 && deps.getEd() === ed2) deps.setEd(deps.getMainEd())
+    }
+    inst.view?.dispose()
+    inst.view?.root.remove()
+    inst.view = null
+    inst.viewHostId = ''
+    inst.area.park()
+    inst.area.root.remove()
+    mountInstances.delete(id)
+    parkedMounts.delete(id)
+    parkedMounts.set(id, inst)
+    while (parkedMounts.size > MOUNT_KEEP_LIMIT) {
+      const oldest = parkedMounts.keys().next().value
+      if (oldest === undefined) break
+      const old = parkedMounts.get(oldest)!
+      parkedMounts.delete(oldest)
+      disposeMount(old)
+    }
+  }
+
+  /** 关 tab 之后：会话缓存里不再被任何活引用指着的段根释放掉（上限之外的主动清理） */
+  function retainMounts(live: ReadonlySet<string>): void {
+    for (const [id, inst] of parkedMounts) {
+      if (live.has(id)) continue
+      parkedMounts.delete(id)
+      disposeMount(inst)
+    }
   }
 
   /** 这一段该不该默认展开：日记只展开今天（「今天 = 你要写的那一天」） */
@@ -1694,7 +1759,9 @@ export function setupPanels(deps: PanelsDeps) {
     const hostId = host.id
     const area = createMountArea({
       host: () => blocks.find(hostId),
-      edSource: () => mountInstances.get(hostId)?.area.blockEditor ?? undefined,
+      // 睡着的那一台仍是这一块面板的写源：待收的编辑不该掉到正文那台编辑器上
+      edSource: () =>
+        (mountInstances.get(hostId) ?? parkedMounts.get(hostId))?.area.blockEditor ?? undefined,
       via: 'mount',
       viewSurface: 'mount',
       inlineViewBodies: false,
@@ -1891,6 +1958,20 @@ export function setupPanels(deps: PanelsDeps) {
    * 这里做的是**搬**（appendChild 到新段），不是重建。
    */
   function renderMounts(): void {
+    /**
+     * 换库 ⇒ 会话缓存里的块 id 全部失效：整批释放，别把旧库的面板搬到新库的段尾。
+     * `ws` 是整体替换的（不是原地 mutate），比较对象身份即可。
+     */
+    const workspace = deps.getWs()
+    if (mountWs !== workspace) {
+      mountWs = workspace
+      const live = [...mountInstances.values()]
+      const parked = [...parkedMounts.values()]
+      mountInstances.clear()
+      parkedMounts.clear()
+      for (const inst of live) disposeMount(inst)
+      for (const inst of parked) disposeMount(inst)
+    }
     const roots = mainEd.doc.roots
     // N>1 且不是日记流 ⇒ 没有「一个对象」可挂（查询结果列表、多页并排）
     const allow = roots.length <= 1 || roots.every((r) => isJournal(r))
@@ -1914,6 +1995,15 @@ export function setupPanels(deps: PanelsDeps) {
         const host = blocks.find(hostId)
         if (!host) continue
         let inst = mountInstances.get(hostId)
+        if (!inst) {
+          // 从会话缓存里叫醒：同一个块回来时复用同一台（激活栏/展开栈都在）
+          const slept = parkedMounts.get(hostId)
+          if (slept) {
+            parkedMounts.delete(hostId)
+            mountInstances.set(hostId, slept)
+            inst = slept
+          }
+        }
         if (!inst) {
           inst = createMount(host)
           mountInstances.set(hostId, inst)
@@ -1946,28 +2036,22 @@ export function setupPanels(deps: PanelsDeps) {
            */
           inst.area.refreshEntries()
         }
+        // 睡着的那一台醒来前先对齐条目（加/摘栏、改名都写在 `_mounts`／`prefs` 上）
+        if (inst.area.isParked()) inst.area.refreshEntries()
         if (inst.view && inst.view.root.parentElement !== slot) slot.appendChild(inst.view.root)
         if (inst.area.root.parentElement !== slot) slot.appendChild(inst.area.root)
+        // 挂回文档之后再 resume：重排时量得到真实高度，滚动位才钉得住
+        if (inst.area.isParked()) inst.area.resume()
       }
     }
     /**
-     * 收掉「这一屏已经不该有它」的实例。判据是**它还是不是这次的段根**，不是「这一轮有没有见到」：
-     * 虚拟化的窗口之外那些段这一轮确实没见到，但它们是同一屏的其余部分——滚回去还要用同一个
-     * 实例（否则每滚一下 tab 的激活项与撤销栈都重置一次）。
-     *
-     * 摘掉＝退订＋卸事件（游离容器不该继续被重画）；活动编辑器若正指着它，退回正文
-     * ——键位走命令层，认的是 `ed`，指着一个已卸事件的编辑器会把按键静默丢掉。
+     * 离开这一屏的段尾面板**收进会话缓存**，不销毁。判据是**它还是不是这次的段根**，
+     * 不是「这一轮有没有见到」：虚拟化窗口之外、以及导航去的另一块，都是「暂时离开」。
+     * 销毁会把激活栏与撤销栈一起重置，还会让下次回来重查一遍候选装载。
      */
     for (const [id, inst] of mountInstances) {
       if (roots.some((r) => r.id === id)) continue
-      for (const ed2 of [inst.area.blockEditor, inst.view ? inst.view.editor : null]) {
-        if (ed2 && deps.getEd() === ed2) deps.setEd(deps.getMainEd())
-      }
-      inst.view?.dispose()
-      inst.view?.root.remove()
-      inst.area.dispose()
-      inst.area.root.remove()
-      mountInstances.delete(id)
+      parkMount(id, inst)
     }
     // 加/摘/改名/换序写在 `_mounts`／设备状态上，不经过各台的 store 订阅：按注册表对齐
     refreshAllMountEntries()
@@ -1993,6 +2077,7 @@ export function setupPanels(deps: PanelsDeps) {
 
   return {
     renderMounts,
+    retainMounts,
     createWindowMountArea,
     createRefPeekArea,
     activateRefsFor,

@@ -341,6 +341,13 @@ export class MountArea {
   private active = ''
   private open: boolean
   /**
+   * **离开屏 ≠ 销毁**：不在当前段根上时只 park（摘 DOM、停重画、记 dirty），
+   * 回到同一块时 resume 同一实例。这样激活栏、展开栈、各栏视图宿主与已装载标记
+   * 都跟着块走，而不是跟着 DOM 挂载期走。
+   */
+  private parked = false
+  private dirty = false
+  /**
    * 每栏的**上下文展开栈**（祖先 id），按 `id` 记。视图状态，不落盘。
    * 每栏各记各的：在「引用」里展开的上下文不会突然出现在「同类」。
    */
@@ -358,6 +365,13 @@ export class MountArea {
   private view: ViewBodyHost | null = null
   /** 现造现弃的那一个（派生栏）：detach 时要 dispose；local 的在缓存里，只摘不弃 */
   private ownedView: ViewBodyHost | null = null
+  /** 现挂在视图槽里的那一栏（派生视图重建时用它找回自己的滚动位） */
+  private viewTabId = ''
+  /**
+   * 派生栏视图体的滚动位（按栏）。派生视图是现造现弃的，表格/列表表格自己滚，
+   * 重建一次不搬回来就会回表头；local 栏的实例缓存着，滚动位跟着实例走，不记这里。
+   */
+  private readonly viewScroll = new Map<string, number>()
   /**
    * **local 栏的视图宿主，按栏缓存**（含大纲）。
    *
@@ -479,6 +493,11 @@ export class MountArea {
       // ⚠️ 跳过整片重排 ≠ 抬头也可以不刷：计数读的是全库现算，成员的变化不必来自宿主
       // （任何块的一枚新引用都算）——只刷计数那一格，不动表格实例（滚动/列宽都在）。
       load: (_ed, ids) => {
+        // 挂着的时候只记账：回到这一屏时一次重排，不跟隐藏期间每一条 store 通知走
+        if (this.parked) {
+          this.dirty = true
+          return
+        }
         if (ids && ids.length > 0 && !this.loadsFor(ids)) {
           this.refreshDerivedHead()
           return
@@ -608,6 +627,47 @@ export class MountArea {
     const sig = JSON.stringify(next)
     if (sig === this.entrySig) return
     this.entrySig = sig
+    if (this.parked) {
+      this.dirty = true
+      return
+    }
+    this.render()
+  }
+
+  /** 这一台现在是不是被会话缓存摘下来的（DOM 不在屏幕上，状态还在） */
+  isParked(): boolean {
+    return this.parked
+  }
+
+  /** 休眠期间外部改了配置（看法／分组等）：回来时重排一次 */
+  markDirty(): void {
+    if (this.parked) this.dirty = true
+  }
+
+  /**
+   * **摘下这一屏，但不要销毁**：DOM 从文档里摘掉、事件暂停、store 通知只记 dirty。
+   * 编辑器实例、撤销栈、各栏视图宿主、展开栈全部原样留着。
+   */
+  park(): void {
+    if (this.parked) return
+    this.parked = true
+    this.dirty = false
+    if (this.lensHost?.isConnected) this.deps.closePopover?.()
+    this.lensHost = null
+    this.hideTip()
+  }
+
+  /**
+   * 挂回文档之后调用：干净的就一个字节都不动；休眠期间有过变化才重排一次。
+   *
+   * 重排只读内存里的 store 与已装载的工作集——`kickedDerived` 还在，
+   * 不会因为「重新画一遍」再问一次 SQL 候选。
+   */
+  resume(): void {
+    if (!this.parked) return
+    this.parked = false
+    if (!this.dirty) return
+    this.dirty = false
     this.render()
   }
 
@@ -645,6 +705,10 @@ export class MountArea {
   }
 
   render(focusHint?: string): void {
+    if (this.parked) {
+      this.dirty = true
+      return
+    }
     const host = this.deps.host()
     if (!host) {
       this.root.hidden = true
@@ -661,12 +725,19 @@ export class MountArea {
       // 折叠播种也跟着宿主走：中心段尾一台实例只服务一个宿主，感知不到这条；
       // 右槽卡一台实例跟着导航换宿主，播种标记不清就会让第二位宿主永远摊开
       this.foldSeeded.clear()
+      this.viewScroll.clear()
+      this.viewTabId = ''
       for (const v of this.tabViews.values()) v.dispose()
       this.tabViews.clear()
     }
     this.root.hidden = false
     this.entries = this.entriesFor(host)
     this.entrySig = JSON.stringify(this.entries)
+    // 栏被摘掉：它的滚动位也一起退（同 id 回来时不该继承旧位置）
+    if (this.viewScroll.size > 0) {
+      const alive = new Set(this.entries.map((e) => e.id))
+      for (const id of this.viewScroll.keys()) if (!alive.has(id)) this.viewScroll.delete(id)
+    }
     // 栏被摘掉：它的视图宿主一起退（订阅还挂着的话，游离容器会被白重画）
     if (this.tabViews.size > 0) {
       const alive = new Set(this.entries.map((e) => e.id))
@@ -860,6 +931,7 @@ export class MountArea {
    * 没有命中 ⇒ 只摘旧的、不领新的。
    */
   private paintMentionHits(): void {
+    if (this.parked) return
     // 重画会让行整体换掉 ⇒ 提示锚着的那一处矩形已经过期，收掉，等指针再停上来
     this.hideTip()
     /**
@@ -902,6 +974,7 @@ export class MountArea {
 
   /** DOM 变化合并到下一帧：一次重画（整行替换）会连发十几条 mutation，逐条重算纯属浪费 */
   private scheduleHitPaint(): void {
+    if (this.parked) return
     if (this.hitFrame) return
     this.hitFrame = requestAnimationFrame(() => {
       this.hitFrame = 0
@@ -990,6 +1063,7 @@ export class MountArea {
   }
 
   private readonly onHitScroll = (): void => {
+    if (this.parked) return
     this.hideTip()
   }
 
@@ -1373,7 +1447,13 @@ export class MountArea {
     const before = derivedIdsOf(host, this.deps.kb, entry.source)
     void load(host, entry.source, kind === 'outline')
       .then((loaded) => {
-        if (!loaded || this.hostId !== host.id) return
+        if (!loaded) return
+        // 休眠期间装载完成：只记 dirty，回来一次重排；恢复后仍走同一份实例
+        if (this.parked) {
+          this.dirty = true
+          return
+        }
+        if (this.hostId !== host.id) return
         if (derivedIdsOf(host, this.deps.kb, entry.source) === before) return
         this.render()
       })
@@ -2129,8 +2209,12 @@ export class MountArea {
         made = this.deps.createView?.(host, entry) ?? null
         if (made) this.tabViews.set(entry.id, made)
       }
-      this.view = made
+      // 从派生视图切到 local：旧那台现造现弃，先把滚动位收下再释放
+      this.captureViewScroll()
+      this.ownedView?.dispose()
       this.ownedView = null
+      this.view = made
+      this.viewTabId = entry.id
       if (made) {
         if (made.root.parentElement !== this.viewEl) this.viewEl.replaceChildren(made.root)
         if (fresh) made.mount()
@@ -2146,6 +2230,8 @@ export class MountArea {
       if (made) {
         this.viewEl.replaceChildren(made.root)
         made.mount()
+        this.viewTabId = entry.id
+        this.restoreViewScroll()
         return
       }
     }
@@ -2157,12 +2243,29 @@ export class MountArea {
     this.viewEl.appendChild(p)
   }
 
+  /** 现造现弃的派生视图才有第二层滚动要搬；local 栏的滚动位跟着缓存实例走 */
+  private captureViewScroll(): void {
+    if (!this.ownedView || this.viewTabId === '') return
+    const el = this.viewEl.querySelector<HTMLElement>('.tv-scroll, .lt-scroll')
+    if (el) this.viewScroll.set(this.viewTabId, el.scrollTop)
+  }
+
+  private restoreViewScroll(): void {
+    if (this.viewTabId === '') return
+    const top = this.viewScroll.get(this.viewTabId)
+    if (top === undefined) return
+    const el = this.viewEl.querySelector<HTMLElement>('.tv-scroll, .lt-scroll')
+    if (el && el.scrollTop !== top) el.scrollTop = top
+  }
+
   private detachView(): void {
     // 派生栏的实例是现造现弃的；local 栏的实例按栏缓存着，摘下来就行
+    this.captureViewScroll()
     this.ownedView?.dispose()
     this.ownedView = null
     if (this.view) this.view.root.remove()
     this.view = null
+    this.viewTabId = ''
     this.viewEl.hidden = true
     this.viewEl.replaceChildren()
     // 摘掉视图体之后把大纲的岛根挂回去（编辑器实例一直还在）

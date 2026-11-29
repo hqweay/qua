@@ -1339,6 +1339,8 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   uiCtx,
   getApp: () => app,
   getPanels: () => panels,
+  // 关 tab 后释放没人再引用的段尾面板（会话缓存的上限之外再加一道主动清理）
+  retainMounts: (live) => panels?.retainMounts(live),
   getWs: () => ws,
   getEd: () => ed,
   setEd: (next) => {
@@ -2535,6 +2537,7 @@ ed.events.undoOps = (ops) => {
 let diag: ReturnType<typeof setupDiagnostics>
 const {
   renderMounts,
+  retainMounts,
   createWindowMountArea,
   renderDrawer,
   scheduleDrawer,
@@ -2611,6 +2614,7 @@ const {
 })
 panels = {
   renderMounts,
+  retainMounts,
   createWindowMountArea,
   renderDrawer,
   scheduleDrawer,

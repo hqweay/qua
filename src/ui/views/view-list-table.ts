@@ -94,6 +94,13 @@ export class ViewListTable {
    * 展开/收起只换那一格。整表重搭是最后手段 —— 它会把正在输入的格摘掉。
    */
   render(ids?: readonly string[]): void {
+    // 与平表同一条：这个实例自己的重建不能把读者甩回表头（`.lt-scroll` 自己滚）
+    const top = this.scroll.scrollTop
+    this.renderBody(ids)
+    if (this.scroll.scrollTop !== top) this.scroll.scrollTop = top
+  }
+
+  private renderBody(ids?: readonly string[]): void {
     const table = listTableOf(this.deps.host().id, this.deps.kb)
     const rawSort = this.deps.view().listTable?.sort
     // 列是位置元组：插/删列后旧 col 可能越界；读路径夹到列数内，别拿空列静默排成原序

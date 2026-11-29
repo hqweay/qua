@@ -21974,6 +21974,61 @@ await check('T204 tab：新建/切换/关闭；每个 tab 各自的位置与历�
   return `2→3→2 tab；切回恢复 ${saved.scrollTop}px 与光标；每 tab 历史独立`
 })
 
+await check('T395 挂载区：离开块再回来仍停在原栏（会话内复用同一台，不重建）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const aid = await pageByTitle(page, '欢迎使用相')
+  await page.waitForTimeout(250)
+
+  // 离开前：切到「提及」，把页面滚到一个可辨认的位置，并留下这一台挂载区的 DOM 引用
+  await mountTab(page, 'mentions')
+  const savedScroll = await page.evaluate(() => {
+    const s = document.getElementById('scroll')
+    s.scrollTop = Math.min(80, Math.max(0, s.scrollHeight - s.clientHeight))
+    return s.scrollTop
+  })
+  const before = await page.evaluate(() => {
+    const m = document.querySelector('#editor .mount')
+    window.__mountProbe = m
+    return {
+      tab: m?.querySelector('.mount-tabwrap[data-active="1"]')?.dataset.tab ?? '',
+      hasMount: Boolean(m),
+    }
+  })
+  assert(before.hasMount && before.tab === 'mentions', `前置：应停在「提及」栏：${JSON.stringify(before)}`)
+
+  const target = await page.evaluate(() => {
+    const id = window.__qua.snapshot().activeId
+    return window.__qua.blocks().find((b) => b.id !== id && b.text?.length > 1)?.id ?? ''
+  })
+  assert(target !== '', '前置：应有一块可导航的目标')
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), target)
+  await page.waitForTimeout(260)
+  await page.evaluate(() => window.__qua.invoke('core.history/back', {}))
+  await page.waitForTimeout(360)
+
+  const after = await page.evaluate(() => {
+    const m = document.querySelector('#editor .mount')
+    return {
+      activeId: window.__qua.snapshot().activeId,
+      same: window.__mountProbe === m,
+      connected: Boolean(window.__mountProbe?.isConnected),
+      tab: m?.querySelector('.mount-tabwrap[data-active="1"]')?.dataset.tab ?? '',
+      scrollTop: document.getElementById('scroll').scrollTop,
+    }
+  })
+  assert(after.activeId === aid, `应回到原页：${JSON.stringify(after)}`)
+  assert(after.same && after.connected, `挂载区应复用同一台实例（不重建）：${JSON.stringify(after)}`)
+  assert(after.tab === 'mentions', `回来应仍停在「提及」栏：${JSON.stringify(after)}`)
+  assert(
+    Math.abs(after.scrollTop - savedScroll) <= 4,
+    `页面滚动位应恢复：${JSON.stringify({ savedScroll, after })}`,
+  )
+
+  await ctx.close()
+  return 'A → 提及 → B → 回 A：同一台挂载区、仍停在「提及」'
+})
+
 /**
  * ⚠️ **报告先写，再关浏览器。** 反过来的话，机器被压死那一刻 Chrome 先死，
  *    `browser.close()` 抛出来，报告就永远没写 —— 编排端只能看到「这一片没留下报告」，

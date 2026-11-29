@@ -76,6 +76,8 @@ export type PagesDeps = {
     renderMounts: () => void
     renderDrawer: () => void
   }
+  /** 关 tab 之后：会话缓存里不再被任何打开着的 tab 引用到的段根可以释放 */
+  retainMounts?: (live: ReadonlySet<string>) => void
   getWs: () => Workspace
   getEd: () => BlockEditor
   setEd: (ed: BlockEditor) => void
@@ -202,6 +204,16 @@ export function setupPages(deps: PagesDeps) {
     return b && activeView(b) && !isEmbedBlock(b) ? b.id : ''
   }
   const currentTab = (): TabState | undefined => tabs.find((x) => x.id === activeTabId)
+
+  /** 所有打开着的块 tab 引用到的段根（会话缓存只许留这些） */
+  function liveRootIds(): Set<string> {
+    const out = new Set<string>()
+    for (const t of tabs) {
+      if (t.kind !== 'block') continue
+      for (const r of t.doc.roots) out.add(r.id)
+    }
+    return out
+  }
 
   /** 一张表面 tab 的身份（读出口按 kind 分派；块 tab 不用它） */
   const surfaceRefOf = (tab: SurfaceTabState): SurfaceRef =>
@@ -338,11 +350,12 @@ export function setupPages(deps: PagesDeps) {
     mainEd.loadPage(tab.doc)
     mainEd.setLayout(tab.layout)
     if (tab.shells.length > 0) mainEd.setShells(tab.shells)
-    mainEd.restoreViewState(tab.state, { focus: true, fallbackCaret: true })
     tab.doc = mainEd.doc
     const { renderMounts, renderDrawer } = deps.getPanels()
+    // 挂载区也是这一屏的高度：先把它挂回去，再恢复滚动位（否则恢复时面板高度还没算进来）
     renderMounts()
     renderDrawer()
+    mainEd.restoreViewState(tab.state, { focus: true, fallbackCaret: true })
     deps.getChrome().renderTitle(activeBlock(), activeTrail(), kbGet)
     deps.renderDocks()
     deps.scheduleSave()
@@ -449,12 +462,14 @@ export function setupPages(deps: PagesDeps) {
       const tab = makeTab(kb.get(today) ? today : deps.getWs().activeId, Boolean(kb.get(today)))
       if (!tab) {
         emitTabs()
+        deps.retainMounts?.(liveRootIds())
         return false
       }
       tabs.push(tab)
       activeTabId = tab.id
       syncNav()
       loadTab(tab)
+      deps.retainMounts?.(liveRootIds())
       return true
     }
     if (wasActive) {
@@ -464,6 +479,7 @@ export function setupPages(deps: PagesDeps) {
     } else {
       emitTabs()
     }
+    deps.retainMounts?.(liveRootIds())
     return true
   }
 

@@ -374,6 +374,16 @@ export class ViewTable {
 
   /** 整表渲染：列/行成员/窗口形态变了就重排；只有显示排序变了就就地搬节点成新序 */
   render(): void {
+    /**
+     * 表自己能滚（`.tv-scroll` 有 `max-height`）：重排/换窗都不能把读者甩回表头。
+     * 只有这个实例自己的重建才需要保；换视图会新建另一台，不会继承这里的 scrollTop。
+     */
+    const top = this.scroll.scrollTop
+    this.renderBody()
+    if (this.scroll.scrollTop !== top) this.scroll.scrollTop = top
+  }
+
+  private renderBody(): void {
     // 整表重排会把正在编辑的格摘掉：先把这次编辑收尾（回调会把那一格重画一遍）
     this.deps.cell.commit()
     const host = this.deps.host()
