@@ -59,6 +59,20 @@ export const SEED_EN: Record<string, string> = {
     'Tones are yours to invent: click the badge on a callout header, and "New type…" at the end of the menu lets you name it, pick an icon, and choose a color.',
   '光标在正文开头再按 ↑、结尾再按 ↓，就选中上／下一块；对象一个个选中，普通正文行落回光标接着打字。':
     'Press ↑ again at the start of the text, or ↓ at the end, and the neighbouring block is selected; objects are selected one at a time, while a plain text row hands the caret back so you can keep typing.',
+  '选中几块后整组一起动：拖薄片换位置、一次 ⌘Z 全回；⌘A 按包含关系一层层扩大选区。':
+    'Select a few blocks and they move as one: drag the sheet to reorder, one ⌘Z undoes it all; ⌘A widens the selection by containment, level by level.',
+  '代码块默认是只读的：滚动、复制随便来；点进去才是编辑，Mermaid 图表在斜杠菜单里也能造。':
+    'Code blocks read by default: scroll and copy freely; clicking in starts the edit, and Mermaid diagrams are in the slash menu too.',
+  '图片可以独占一块：空行贴图（或斜杠「图片块」），行是说明、身体是图，行头能折、边缘能拖宽。':
+    'An image can own a whole block: paste onto an empty line (or use the slash menu), the line is the caption, the body is the image — foldable from the row head, resizable from the edge.',
+  '卡片读的就是块本身：行、身体、子树都在卡里；画廊卡的封面取这一块自己的图。':
+    'A card shows the block itself: the row, the body, and the subtree all live in the card; a gallery card takes its cover from the block\'s own image.',
+  '日历有了时间轴：功能看板的「日历」看法里切粒度（年／月／周／日），创建时间这种日期时间值落进小时轴。':
+    'The calendar grew a time axis: switch scales (year/month/week/day) in the feature board\'s calendar view, and date-time values like created-at land on the hour grid.',
+  '表格的格子直接点开就写：↵ 提交下移、Tab 右移，块标点开这一块。':
+    'Table cells open straight into editing: ↵ commits and moves down, Tab moves right, and the block marker opens the block itself.',
+  '拖动落点按层级说清自己：同层一条「移到此处」，降层会说「和上一行／下一行同层」。':
+    'Drop slots name their level: same-level gaps say "Move here", de-indent gaps say "same level as the row above/below".',
   '聚焦一块时，它下面立起属性栏：有值的字段全显，没填的收成「N 项待填」一行，点开就地填。':
     'Focus a block and a property bar stands up under it: every filled field is shown, the empty ones collapse into one "N to fill" line you can open in place.',
   '选项自己带颜色与图标：块左边那枚值图标按它染，看板的分组列头也是同一个颜色。':
@@ -184,6 +198,10 @@ export const SEED_EN: Record<string, string> = {
   '代码块把语言写在徽章上，点它就能换；59 门有语法，可搜。':
     'A code block shows its language in a badge; click it to switch. 59 languages have real syntax and are searchable.',
   '一段代码': 'A Code Sample',
+  '图片块：行是说明、身体是图；行头那颗箭头能把它折起来。':
+    'An image block: the row is the caption and the body is the image itself; the arrow on the row head folds it away.',
+  '一张 Mermaid 图表：默认只读（点进去才是编辑），改源码失焦后图跟着变。':
+    'A Mermaid diagram: read-only by default (click in to edit); edit the source, blur, and the drawing follows.',
   '这一页引用了 [[欢迎使用相]]——那一页右槽的「反链」里，来源就是这一页。':
     'This page references [[Welcome to Qua]] — in that page\'s "Backlinks" panel, this is the source.',
   '一行里混着引用与图片也能继续打字：[[欢迎使用相]] ![[写作-第二张.png]]':
@@ -292,6 +310,18 @@ export const SEED_EN: Record<string, string> = {
   '行下属性栏': 'Manage Row',
   '选项配色': 'Option Colors',
   '定义块折叠': 'Definition Body Folding',
+  '图片块': 'Image Blocks',
+  '代码块读态': 'Read-Only Code Blocks',
+  'Mermaid 图表': 'Mermaid Diagrams',
+  '卡片就是这一块': 'Cards Are the Block',
+  '画廊封面': 'Gallery Covers',
+  '日历时间轴': 'Calendar Time Axis',
+  '表格格内编辑': 'In-Cell Editing',
+  '格内键盘契约': 'Cell Keyboard Contract',
+  '拖拽缝隙落点': 'Drop Slots by Level',
+  '选区整组拖动': 'Move Selection As One',
+  '资产来源菜单': 'Asset Source Menu',
+  '图片粘贴入库': 'Paste Images Into Assets',
   '大文档秒开': 'Large Documents Open Instantly',
   '行内形状语言': 'Inline Shape Language',
   '字段入口三面共用': 'One Field Entry, Three Surfaces',
