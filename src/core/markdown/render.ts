@@ -15,7 +15,7 @@
  *   · 镜像（露面）只给源链接，不展开：展开会把同一份内容复制两遍，还可能成环。
  */
 import { blockLabel } from '../relations/ref.ts'
-import { displayTextOf } from '../identity/alias.ts'
+import { displayTextOf, primaryAliasOf } from '../identity/alias.ts'
 import {
   ASSET_PROP,
   codeTextOf,
@@ -231,7 +231,8 @@ function pagePreamble(root: Block, find?: FindBlock): string[] {
   if (isSubpage(root) || isJournal(root)) {
     lines.push(`# ${escapeMd(title)}`)
     // 页/日记的正文是描述；有别名时正文不是标题，单独成段。
-    if (isSubpage(root) && displayTextOf(root).trim() !== '' && markdownInlineOf(root.content, { find }).trim() !== '') {
+    // 只有「有别名」时正文才是描述；没有别名时标题就是正文，别把同一句写两遍。
+    if (isSubpage(root) && primaryAliasOf(root).trim() !== '' && markdownInlineOf(root.content, { find }).trim() !== '') {
       lines.push(markdownInlineOf(root.content, { find }))
     }
   } else {
@@ -301,7 +302,7 @@ export function markdownDocumentOf(root: Block, opts: MarkdownOptions = {}): str
   const title = titleOf(root, find)
   if (isSubpage(root) || isJournal(root)) {
     lines.push(`# ${escapeMd(title)}`, '')
-    if (isSubpage(root) && displayTextOf(root).trim() !== '' && markdownInlineOf(root.content, { find }).trim() !== '') {
+    if (isSubpage(root) && primaryAliasOf(root).trim() !== '' && markdownInlineOf(root.content, { find }).trim() !== '') {
       lines.push(markdownInlineOf(root.content, { find }), '')
     }
   } else {

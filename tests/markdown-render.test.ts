@@ -43,6 +43,12 @@ test('outline：页标题用别名，内容块是嵌套 bullet，深度不生成
   assert.doesNotMatch(md, /^#{2,6} /m, '大纲不按深度发标题')
 })
 
+test('outline：页没有别名时标题就是正文，不把同一句写两遍', () => {
+  const root = mkBlock('只有正文的页', { props: { _lists: ['page'] } })
+  const md = markdownOutlineOf(root)
+  assert.equal(md, '# 只有正文的页')
+})
+
 test('document：只有有子块且有名字的节点成标题；叶子仍是 bullet', () => {
   const parent = mkBlock('父节')
   parent.children = [mkBlock('叶子')]
