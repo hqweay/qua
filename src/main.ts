@@ -12,7 +12,7 @@ document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
 import './styles.css'
 import { assetOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, findInForest, flatten, FEED_INITIAL, feedDays, hasLiveChildren, isJournal, journalId, locate, mkBlock, mkJournalBlock, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { readAutomation, automationName } from './core/automation/automation.ts'
-import { STATUS_SLOT_INSTALLED_KEY, installStatusSlotOnce, shortcutDefaultKey, statusSlotBlock } from './core/automation/status-slot.ts'
+import { STATUS_SLOT, STATUS_SLOT_INSTALLED_KEY, installStatusSlotOnce, shortcutDefaultKey, statusSlotBlock } from './core/automation/status-slot.ts'
 import { plainText } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
@@ -2874,7 +2874,9 @@ function buildKeyActions(): KeyAction[] {
     })
   }
   // 快捷键槽：一个非空槽一行，键位归属库态（规则住在库里，覆盖住在设置里）。
-  const slots = new Set<string>()
+  // `status` 恒在：用户删掉默认规则后，⌘↵ 仍应走 run-slot 并提示「无匹配」，
+  // 不能因为槽里没有规则就连键位一起消失。
+  const slots = new Set<string>([STATUS_SLOT])
   for (const b of kb.automations()) {
     const slot = readAutomation(b)?.shortcut?.slot.trim()
     if (slot) slots.add(slot)
