@@ -7099,7 +7099,7 @@ await check('T255 调试菜单「恢复空库」：先备份原库，再清成�
 
 /* ------------------------------------------------------------ 侧槽 */
 
-await check('T45 Shift+点块标 ⇒ 右槽打开并定位；不换中心/不入历史；再点不关闭，× 才关闭；待办方框的 Shift 仍是勾选', async () => {
+await check('T45 Shift+点块标 ⇒ 右槽打开并定位；不换中心/不入历史；再点不关闭，× 才关闭', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -7146,7 +7146,7 @@ await check('T45 Shift+点块标 ⇒ 右槽打开并定位；不换中心/不入
   assert(!closedByX.rows.right.includes(picked), `× 后 DOM 里不该再有它：${JSON.stringify(closedByX.rows.right)}`)
 
   await ctx.close()
-  return `关闭态被叫回；不换中心/不入历史；再点不关闭、× 关闭；待办方框仍只勾选`
+  return `关闭态被叫回；不换中心/不入历史；再点不关闭、× 关闭`
 })
 
 await check('T46 从正文块标拖进左槽 ⇒ 钉住并渲染；在槽里编辑，正文同一个块同步（共享 store）', async () => {
