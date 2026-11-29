@@ -411,7 +411,6 @@ export type SystemPropId =
    * 选项作用域已退役；这一格只为**桌面真机遗留库**的旧选项子块
    * 保留**读形状兼容**（系统键登记），不参与过滤、不出 UI、不再写入。
    */
-  | '_choiceScope'
   /**
    * 属性定义的**用途**（见 `core/props.ts` 的 `useOf`）：`status`（任务状态）。
    *

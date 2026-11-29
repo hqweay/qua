@@ -25,22 +25,6 @@ import { uuidv7Hex } from '../model/ids.ts'
 export const CHOICES_PROP = '_choices'
 
 /**
- * 旧形状的槽名：选项还是子块时，可见范围住在**选项块**的 `props._choiceScope` 上。
- *
- * **选项作用域已退役**：一条 select 只表达一个语义，选项默认全部可见；
- * 这一格只保留**读形状兼容**——旧桌面库里那些旧选项子块仍带着它，系统键登记据此
- * 不把旧库判坏。它不参与过滤、不出 UI、也不再写入；旧记录数组里的 `scope` 字段同样忽略。
- */
-export const CHOICE_SCOPE_PROP = '_choiceScope'
-
-/**
- * **遗留**选项作用域的三态形状（只服务 `_choiceScope` 的系统键登记，不参与任何派生）。
- *
- * 缺省/坏值按 `all`：旧数据或手写数据不该让登记表整片拒绝。
- */
-export type ChoiceScope = { mode: 'all' } | { mode: 'only'; tags: string[] } | { mode: 'except'; tags: string[] }
-
-/**
  * **一条选项记录**（住在定义块的 `props._choices` 里）。
  *
  * `id` 是值侧认的那个身份（与块 id 同形但不进森林）；`label` 是显示名 ——
@@ -55,29 +39,8 @@ export interface PropChoice {
   color?: string
   /** 一句话说明（选项编辑器的次要行，不当正文） */
   desc?: string
-  // ⚠️ 旧记录字段 `scope`（已退役）不在这里声明：旧库里的它作为未知字段被忽略，
-  //    形状校验不为它设闸，读路径也不拿它过滤。
   /** 墓碑：删过的记录留在原位，值仍读得出名字；恢复＝撤掉这个标记 */
   deleted?: true
-}
-
-/**
- * 把一格未知值读成三态作用域；`null` ＝ 形状不认识（命令层据此拒绝写入）。
- *
- * 归一化只做一件不承载语义的事：标签去重。**空集合保留**：编辑作用域时会经过
- * 「刚切到 only、还没勾标签」的中间态，把它归一成 `all` 会让复选框整片禁用，
- * 用户再也选不上标签。空集本身有明确含义（only ＝ 谁都看不见）。
- * **悬空的标签 id 也原样保留**：标签被删不等于作用域失效 —— 静默摘掉会让一个
- * `only` 悄悄变成「所有人都能选」。
- */
-export function parseChoiceScope(raw: unknown): ChoiceScope | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const v = raw as { mode?: unknown; tags?: unknown }
-  if (v.mode === 'all') return { mode: 'all' }
-  if (v.mode !== 'only' && v.mode !== 'except') return null
-  if (!Array.isArray(v.tags)) return null
-  const tags = [...new Set(v.tags.filter((x): x is string => typeof x === 'string' && x !== ''))]
-  return { mode: v.mode, tags }
 }
 
 /** 一条记录的合法形状（写侧 op 发看点与落盘校验共用这一份） */
@@ -89,7 +52,6 @@ function isChoiceRecord(v: unknown): v is PropChoice {
   for (const k of ['icon', 'color', 'desc'] as const) {
     if (c[k] !== undefined && typeof c[k] !== 'string') return false
   }
-  // 旧记录的 `scope` 字段忽略：作用域已退役，不为它设闸（坏值也不判坏）
   if (c.deleted !== undefined && c.deleted !== true) return false
   return true
 }
@@ -133,10 +95,20 @@ export function allChoicesOf(def: Block): PropChoice[] {
  * 「空数组」与「没有这一格」是同一个答案：留一个空壳会让快照比较多出一处噪声，
  * 也让「这个属性有没有域」有两种读法。删到零条时连槽一起摘掉。
  */
+/** 写回前只保留当前记录形状：旧库里的退役字段不跟着新写入回流。 */
+function cleanChoice(c: PropChoice): PropChoice {
+  const out: PropChoice = { id: c.id, label: c.label }
+  if (c.icon !== undefined) out.icon = c.icon
+  if (c.color !== undefined) out.color = c.color
+  if (c.desc !== undefined) out.desc = c.desc
+  if (c.deleted === true) out.deleted = true
+  return out
+}
+
 export function setChoices(def: Block, next: readonly PropChoice[]): void {
   const props: BlockProps = { ...(def.props ?? {}) }
   if (next.length === 0) delete props[CHOICES_PROP]
-  else props[CHOICES_PROP] = next.map((c) => ({ ...c }))
+  else props[CHOICES_PROP] = next.map(cleanChoice)
   if (Object.keys(props).length === 0) delete def.props
   else def.props = props
   def.modified = Date.now()

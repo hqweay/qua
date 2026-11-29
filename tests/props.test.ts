@@ -443,7 +443,7 @@ test('多值 select：值读成数组、名字按兄弟序、被作用域隐藏�
   setChoices(def, [
     { id: 'c1', label: '甲' },
     { id: 'c2', label: '乙' },
-    { id: 'c3', label: '丙', scope: { mode: 'only', tags: ['t1'] } },
+    { id: 'c3', label: '丙' },
   ])
   const host: Block = {
     id: 'h',

@@ -81,8 +81,6 @@ import {
   isUiPositionValue,
   isUseValue,
 } from './props.ts'
-// 旧 `_choiceScope` 只保留**读形状登记**：选项作用域已退役，没有别的消费者。
-import { CHOICE_SCOPE_PROP, parseChoiceScope } from './choices.ts'
 import { isQueryNode, isQuerySpec } from '../query/query.ts'
 import { isAutomationDef } from '../automation/automation.ts'
 import { REF_DOMAIN_PROP, isRefDomainValue } from './ref-domain.ts'
@@ -136,8 +134,6 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [FIELD_DEFS_PROP]: isFieldDefRefs,
   // 选项记录域：`select` 的值域住定义块上；记录**不进森林**
   [CHOICES_PROP]: isChoicesValue,
-  // 旧形状的残留：桌面真机库里的遗留选项子块仍带着它，读侧宽容（不再写入）
-  [CHOICE_SCOPE_PROP]: (v) => parseChoiceScope(v) !== null,
   [USE_PROP]: isUseValue,
   [CHECK_PROP]: isCheckValue,
   [CARDINALITY_PROP]: isCardinalityValue,

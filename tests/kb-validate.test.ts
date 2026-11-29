@@ -70,7 +70,6 @@ test('写侧：系统键的坏值在 op 发看点被拒，森林逐字节不变'
     ['_activeView', 42],
     ['_mounts', 42],
     ['_embed', 42],
-    ['_choiceScope', { mode: 'bogus' }],
   ]
   for (const [key, value] of bad) {
     failsWithoutChange(kb, store, () => kb.tx((tx) => tx.setProp(ids[2]!, key, value)), new RegExp(`invalid value for system prop "${key}"`))
@@ -80,6 +79,7 @@ test('写侧：系统键的坏值在 op 发看点被拒，森林逐字节不变'
 test('写侧：未登记的 `_` 键一律拒绝（保留区没有「顺手写一个」的格子）', () => {
   const { kb, store, ids } = fixture()
   failsWithoutChange(kb, store, () => kb.tx((tx) => tx.setProp(ids[2]!, '_bogus', 'x')), /unregistered system prop "_bogus"/)
+  failsWithoutChange(kb, store, () => kb.tx((tx) => tx.setProp(ids[2]!, '_choiceScope', { mode: 'all' })), /unregistered system prop "_choiceScope"/)
 })
 
 test('写侧：合法值放行（`_type` 刻意开放；id 列表允许悬空）', () => {
@@ -93,8 +93,6 @@ test('写侧：合法值放行（`_type` 刻意开放；id 列表允许悬空）
   kb.tx((tx) => tx.setProp(ids[2]!, '_childPropsFollow', true)) // 这一跳强制开
   kb.tx((tx) => tx.setProp(ids[2]!, '_childPropsFollow', false)) // 这一跳强制关
   kb.tx((tx) => tx.setProp(ids[2]!, '_childPropsForRefs', false)) // 源块级默认：关
-  // 旧选项块的 `_choiceScope` 只保留读形状：合法三态仍要能写进旧库（作用域已退役，不再新写）
-  kb.tx((tx) => tx.setProp(ids[2]!, '_choiceScope', { mode: 'only', tags: ['tagA'] }))
 })
 
 test('写侧：专用方法与 `patch` 的就地改走同一道闸', () => {

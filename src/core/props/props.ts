@@ -42,9 +42,6 @@ import { isEngineProp, isQueryableSystemProp, readSystemField, ENGINE_CREATED, E
 /**
  * 选项记录域：类型、形状判据、墓碑住 `./choices.ts`；
  * 本文件从那里再导出，**对外的符号名不变**（`core/index.ts` 只转一手）。
- *
- * 旧 `_choiceScope` 的登记与读形状只留给系统键表（`system-props.ts` 直接读
- * `./choices.ts`），不再经这里对外导出——作用域已退役，没有第二个消费者。
  */
 export {
   CHOICES_PROP,
@@ -773,7 +770,6 @@ export function choiceLookupOf(forest: readonly Block[]): ChoiceLookup {
  * `WORKSPACE_VERSION`），而值仍指着它们的 id。读路径要读得出名字，否则
  * 每一块的任务状态都会显示「选项已删除」。这条投影就是「遗留值在场」的实现：
  * 有 id、有名字、软删的带墓碑 —— 新写入一概不再产生这种块。
- * 旧块上的 `_choiceScope` **不投影**：作用域已退役，读形状兼容只为止住旧库被判坏。
  */
 export function legacyChoiceOf(b: Block): PropChoice {
   const label = plainText(b.content).trim() || b.id.slice(-6)

@@ -61,8 +61,7 @@ const tagBlock = (id: string, name: string): Block =>
  * 一条选项记录。第三个参数故意收 `unknown`：旧库里还带着 `scope`，
  * 读侧要**忽略**它（形状不设闸、候选不按它过滤）。
  */
-const choice = (id: string, name: string, legacyScope?: unknown): PropChoice =>
-  ({ id, label: name, ...(legacyScope === undefined ? {} : { scope: legacyScope }) }) as PropChoice
+const choice = (id: string, name: string): PropChoice => ({ id, label: name })
 
 /** 一个 select 定义 + 它的选项记录（数组序就是选项序） */
 const selectDef = (id: string, choices: PropChoice[]): Block => {
@@ -76,7 +75,7 @@ const selectDef = (id: string, choices: PropChoice[]): Block => {
 test('choicesOf：只返回活记录，顺序＝数组序（墓碑不提供选择，但仍在原位）', () => {
   const def = selectDef('def', [
     choice('c1', '一'),
-    choice('c2', '二', { mode: 'only', tags: ['tagA'] }),
+    choice('c2', '二'),
     { ...choice('c3', '三'), deleted: true },
   ])
   assert.deepEqual(
@@ -90,7 +89,6 @@ test('choicesOf：只返回活记录，顺序＝数组序（墓碑不提供选�
 test('isChoicesValue：记录形状 ＋ id 唯一；空数组合法', () => {
   assert.equal(isChoicesValue([]), true, '没有选项是合法状态')
   assert.equal(isChoicesValue([{ id: 'a', label: '甲' }]), true)
-  assert.equal(isChoicesValue([{ id: 'a', label: '甲', icon: 'lucide:circle', scope: { mode: 'all' } }]), true)
   assert.equal(isChoicesValue([{ id: 'a', label: '' }]), false, 'label 是显示名，不能空')
   assert.equal(isChoicesValue([{ id: '', label: '甲' }]), false)
   assert.equal(
@@ -100,11 +98,6 @@ test('isChoicesValue：记录形状 ＋ id 唯一；空数组合法', () => {
     ]),
     false,
     'id 重复 ⇒ 值显示哪个名字没有答案，是坏形状',
-  )
-  assert.equal(
-    isChoicesValue([{ id: 'a', label: '甲', scope: { mode: 'bad' } }]),
-    true,
-    '旧记录的 `scope` 已退役：坏值也忽略，不为它设闸',
   )
   assert.equal(isChoicesValue([{ id: 'a', label: '甲', deleted: false }]), false, '墓碑只有 true 这一种写法')
 })
@@ -129,8 +122,7 @@ test('选项不是块：定义块的 children 里有块也不算选项（旧形�
 test('choicesFor：全部活选项、保持记录序；定义缺失／不是 select ⇒ 空数组', () => {
   const def = selectDef('def', [
     choice('c1', '一'),
-    // 旧记录上的 scope 忽略：没有 tagA 的块也看得到它
-    choice('c2', '旧 scoped', { mode: 'only', tags: ['tagA'] }),
+    choice('c2', '旧 scoped'),
     choice('c3', '三'),
   ])
   const tagA = tagBlock('tagA', '任务')
@@ -147,7 +139,7 @@ test('choicesFor：全部活选项、保持记录序；定义缺失／不是 sel
   assert.deepEqual(
     choicesFor('def', [def, plain]).map((c) => c.id),
     ['c1', 'c2', 'c3'],
-    '旧记录 `scope` 被忽略：没有标签的块仍看到全部选项',
+    '候选与块打着哪些标签无关',
   )
 
   const text = mkPropDef('备注', 'text')
@@ -194,7 +186,7 @@ test('propDisplayLabels：同名属性带声明来源；仍重名再追加短 id
 /* ------------------------------------------------------------ 6. 行派生 */
 
 test('fieldRows：select 行带全部活选项 / currentChoiceLabel（与块打着哪些标签无关）', () => {
-  const def = selectDef('def', [choice('c1', '待办'), choice('c2', '完成', { mode: 'only', tags: ['tagA'] })])
+  const def = selectDef('def', [choice('c1', '待办'), choice('c2', '完成')])
   const tagA = tagBlock('tagA', '任务')
   tagA.props = { ...tagA.props, _fieldDefs: ['def'] }
   const withTag = blk('b1', '带标签', { _tags: ['tagA'], def: 'c2' })
@@ -203,7 +195,7 @@ test('fieldRows：select 行带全部活选项 / currentChoiceLabel（与块打�
   const rowOf = (b: Block) => fieldRows(b, [def, tagA]).find((r) => r.propId === 'def')!
   for (const b of [withTag, plain]) {
     const row = rowOf(b)
-    assert.deepEqual(row.choices?.map((c) => c.id), ['c1', 'c2'], '旧记录的 scope 不筛候选')
+    assert.deepEqual(row.choices?.map((c) => c.id), ['c1', 'c2'], '候选是全部活选项')
     assert.equal(row.currentChoiceLabel, '完成', '当前值读得出名字')
     assert.equal(row.value, 'c2', '值一个字节都没动')
   }
@@ -231,7 +223,7 @@ test('查询不把选项当内容行：选项记录没有正文，也进不了�
 })
 
 test('choicesFor 与 FieldRow.choices 是同一份读法（属性面板与表格不会各算一套）', () => {
-  const def = selectDef('def', [choice('c1', '全局'), choice('c2', '仅 A', { mode: 'only', tags: ['tagA'] })])
+  const def = selectDef('def', [choice('c1', '全局'), choice('c2', '仅 A')])
   const block = blk('b', '一块', { _ownProps: ['def'] })
   const forest = [def, block]
   assert.deepEqual(
@@ -245,7 +237,7 @@ test('choicesFor 与 FieldRow.choices 是同一份读法（属性面板与表格
 
 test('choiceById：新记录与旧形状遗留块都能找到（含墓碑/软删）', () => {
   const def = selectDef('def', [choice('c1', '一'), { ...choice('c-gone', '已删'), deleted: true }])
-  const legacy = blk('c-legacy', '旧选项', { _choiceScope: { mode: 'only', tags: ['tagA'] } })
+  const legacy = blk('c-legacy', '旧选项')
   const legacyGone = blk('c-legacy-gone', '旧已删', { _deletedAt: 7 })
   const forest = [def, legacy, legacyGone]
 
@@ -253,26 +245,22 @@ test('choiceById：新记录与旧形状遗留块都能找到（含墓碑/软删
   assert.equal(choiceById(forest, 'c-gone')?.label, '已删', '墓碑也要找得到')
   assert.equal(choiceById(forest, 'nope'), undefined)
 
-  // 旧形状遗留：块在森林里 ⇒ 投影成记录，名字读得出来（不写迁移；
-  // 旧块上的 `_choiceScope` 不再投影——作用域已退役）
+  // 旧形状遗留：块在森林里 ⇒ 投影成记录，名字读得出来（不写迁移）
   const old = choiceById(forest, 'c-legacy')
   assert.equal(old?.label, '旧选项')
-  assert.equal('scope' in (old ?? {}), false, '旧 `_choiceScope` 不再进记录')
   assert.equal(choiceById(forest, 'c-legacy-gone')?.deleted, true, '软删的旧块投成墓碑')
 })
 
-test('legacyChoiceOf：遗留块投影只读（正文/图标/软删），作用域字段忽略', () => {
+test('legacyChoiceOf：遗留块投影只读（正文/图标/软删）', () => {
   const b = blk('old', '旧选项', {
     _icon: 'lucide:circle',
     _color: 'red',
-    _choiceScope: { mode: 'except', tags: ['tagB'] },
   })
   const c = legacyChoiceOf(b)
   assert.equal(c.id, 'old')
   assert.equal(c.label, '旧选项')
   assert.equal(c.icon, 'lucide:circle')
   assert.equal(c.color, 'red')
-  assert.equal('scope' in c, false, '作用域已退役，投影不带它')
   assert.equal(c.deleted, undefined)
 })
 
