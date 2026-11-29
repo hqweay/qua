@@ -30,7 +30,7 @@ import { ASSET_TYPE, CODE_TYPE, isQuoteContainer } from '../model/types.ts'
 import { isEmbedBlock, resolveEmbed } from '../views/embed.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
 import { tagIdsOf } from '../identity/tags.ts'
-import type { Content } from '../model/runs.ts'
+import { visitRuns, type Content } from '../model/runs.ts'
 
 /** 解析结果：**显示名 ＋ 还能不能解析到**（`dangling` 不是错误，是状态） */
 export interface RefView {
@@ -111,14 +111,14 @@ function refSnapshot(a: { anchor?: string; label?: string }): string {
  *    在有限格内必然落回快照。真实链追到预算尽头仍取快照，是可接受的退化。
  */
 export function summaryText(content: Content, find?: FindBlock, budget = 2): string {
-  let out = ''
-  for (const r of content) {
-    if (r.t === 'text' || r.t === 'link') out += r.v
-    else if (r.t === 'asset') out += r.label ?? t('ui.atom.image')
-    else if (r.t === 'ref')
-      out += find && budget > 0 ? resolveRef(find, r, budget - 1).label : refSnapshot(r)
-  }
-  return out.trim()
+  const parts: string[] = []
+  visitRuns(content, {
+    text: (v) => parts.push(v),
+    link: (r) => parts.push(r.v),
+    asset: (r) => parts.push(r.label ?? t('ui.atom.image')),
+    ref: (r) => parts.push(find && budget > 0 ? resolveRef(find, r, budget - 1).label : refSnapshot(r)),
+  })
+  return parts.join('').trim()
 }
 
 /**
@@ -130,18 +130,19 @@ export function summaryText(content: Content, find?: FindBlock, budget = 2): str
  * 名字的优先级仍只有 `resolveRef` 那一份，这里不另写一套。
  */
 export function copyTextOf(content: Content, find?: FindBlock, budget = 2): string {
-  let out = ''
-  for (const r of content) {
-    if (r.t === 'text' || r.t === 'link') out += r.v
-    else if (r.t === 'asset') out += r.label ?? t('ui.atom.image')
-    else if (r.t === 'ref') {
+  const parts: string[] = []
+  visitRuns(content, {
+    text: (v) => parts.push(v),
+    link: (r) => parts.push(r.v),
+    asset: (r) => parts.push(r.label ?? t('ui.atom.image')),
+    ref: (r) => {
       const view = find && budget > 0 ? resolveRef(find, r, budget - 1) : null
       const name = view?.label ?? refSnapshot(r)
       // `#` 只属于标签类；实例（`kind === 'obj'`）在屏幕上没有它，复制也不该多出来
-      out += r.flavor === '#' && view?.kind !== 'obj' ? `#${name}` : name
-    }
-  }
-  return out
+      parts.push(r.flavor === '#' && view?.kind !== 'obj' ? `#${name}` : name)
+    },
+  })
+  return parts.join('')
 }
 
 /**

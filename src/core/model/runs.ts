@@ -238,6 +238,39 @@ export function plainText(content: Content): string {
   return out
 }
 
+/**
+ * 逐 run 的**只读访问器**：给呈现摘要、复制、序列化这类冷路径用。
+ *
+ * 为什么不拿它重写 `plainText`：后者在每一次按键的坐标路径上，热路径保持紧循环；
+ * 而「新增一种 run 类型时，每个 reader 各补一格」的重复只发生在冷路径。
+ * 访问器只回答「按序遇到什么」，拼接策略仍归每个读者自己（摘要保留空格、复制加 `#`）。
+ */
+export interface RunVisitor {
+  text?: (v: string, marks: Marks | undefined) => void
+  ref?: (r: RefRun) => void
+  link?: (r: LinkRun) => void
+  asset?: (r: AssetRun) => void
+}
+
+export function visitRuns(content: Content, visitor: RunVisitor): void {
+  for (const r of content) {
+    switch (r.t) {
+      case 'text':
+        visitor.text?.(r.v, r.marks)
+        break
+      case 'ref':
+        visitor.ref?.(r)
+        break
+      case 'link':
+        visitor.link?.(r)
+        break
+      case 'asset':
+        visitor.asset?.(r)
+        break
+    }
+  }
+}
+
 /** plain 偏移总量（文本字符数 ＋ 原子各 1 格）。选区/光标/切片都以它为长度。 */
 export function plainLen(content: Content): number {
   let n = 0

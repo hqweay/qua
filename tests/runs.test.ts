@@ -37,6 +37,7 @@ import {
   splitRuns,
   textRuns,
   toggleMark,
+  visitRuns,
   type AssetRun,
   type MarkPatch,
   type RefRun,
@@ -61,6 +62,23 @@ test('plainText：只由 text run 决定，ref/link/image 不进投影', () => {
   assert.equal(plainLen(c), '引用与图尾'.length + 2)
   assert.equal(plainText([]), '')
   assert.equal(plainText(textRuns('')), '')
+})
+
+test('visitRuns：按序访问四种 run，text 带 marks；读者自己决定拼接', () => {
+  const c: Run[] = [
+    { t: 'text', v: '甲', marks: { bold: true } },
+    ref('p1', { anchor: '锚' }),
+    { t: 'link', id: 'l1', v: '外链', url: 'https://example.com' },
+    asset('h1'),
+  ]
+  const seen: string[] = []
+  visitRuns(c, {
+    text: (v, marks) => seen.push(`text:${v}:${marks?.bold === true ? 'b' : '-'}`),
+    ref: (r) => seen.push(`ref:${r.anchor}`),
+    link: (r) => seen.push(`link:${r.v}`),
+    asset: (r) => seen.push(`asset:${r.label}`),
+  })
+  assert.deepEqual(seen, ['text:甲:b', 'ref:锚', 'link:外链', 'asset:sample.png'])
 })
 
 test('projectRange：quote.exact 恒为 plainText 的子串（原子两侧的区间要先换算坐标）', () => {
