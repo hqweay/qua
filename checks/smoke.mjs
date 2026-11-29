@@ -1976,8 +1976,8 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
   })
   /**
    * 空行上的斜杠插入走「空行变身」：斜杠词抹掉后这一行是空行 ⇒ 图片落成**图片块**
-   * （`_type:'core/asset'`，字节在 `props._asset`），不再是行内原子——那是决策 388
-   * 之前的落点形状。验收点不变：图真的进来了（资产写进块上）。
+   * （`_type:'core/asset'`，字节在 `props._asset`），不再是行内原子——行内贴图是
+   * 有字行的落点形状。验收点不变：图真的进来了（资产写进块上）。
    */
   await page.waitForFunction(
     () => {
@@ -32073,8 +32073,8 @@ await check('T312 asset 属性值：外链渲染成真图、块下投影同形�
   assert(editor.summary.includes('example.com'), '默认显示人话摘要而不是完整 URL：' + JSON.stringify(editor))
   assert(editor.pick, '给选本地文件入口：' + JSON.stringify(editor))
 
-  // ③ 选本地文件：来源面统一后是**两步**——点来源键弹「上传／链接」菜单，再点上传才弹
-  //    filechooser（粘贴／外链／选文件走同一张菜单，见决策 397 同轮的来源面统一）。
+  // ③ 选本地文件：来源面是**两步**——点来源键弹「上传／链接」菜单，再点上传才弹
+  //    filechooser（粘贴／外链／选文件走同一张菜单，同一个入库路径）。
   //    写进这一格的是内容 hash，不是文件名／链接；地址就绪后这一格变真图
   await page.click('.props-drawer [data-asset-pick]')
   await page.waitForSelector('.asset-source', { timeout: 4000 })
