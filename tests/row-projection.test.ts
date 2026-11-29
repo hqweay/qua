@@ -27,6 +27,8 @@ function harness(roots: Block[]) {
   let propsRevision = 0
   let filter: RowFilter | null = null
   let focused = false
+  let caret: string | null = null
+  let pinned: ReadonlySet<string> = new Set()
   let withBody = false
   const probe = { rowsCalls: 0, rowsAllCalls: 0 }
   const projection = new RowProjection({
@@ -34,6 +36,8 @@ function harness(roots: Block[]) {
     revisions: () => ({ structureRevision, revision, propsRevision }),
     filter: () => filter,
     focused: () => focused,
+    caret: () => caret,
+    pinned: () => pinned,
     withBody: () => withBody,
     probe,
   })
@@ -58,6 +62,12 @@ function harness(roots: Block[]) {
     },
     setFocused(next: boolean) {
       focused = next
+    },
+    setCaret(next: string | null) {
+      caret = next
+    },
+    setPinned(next: readonly string[]) {
+      pinned = new Set(next)
     },
     setWithBody(next: boolean) {
       withBody = next
@@ -146,8 +156,8 @@ test('⑤ 属性改动换行集合：给行内的块激活视图，子块行当�
   )
 })
 
-test('行索引/行位置/编辑中不筛：聚焦按全集画，失焦后筛选生效', () => {
-  const root = mk('p', '页面', [mk('c1', '甲'), mk('c2', '乙')])
+test('行索引/行位置/编辑现场保护：不是整页豁免，失焦后保护清空', () => {
+  const root = mk('p', '页面', [mk('c1', '甲'), mk('c2', '乙'), mk('c3', '丙')])
   const h = harness([root])
   h.projection.rows()
 
@@ -156,16 +166,21 @@ test('行索引/行位置/编辑中不筛：聚焦按全集画，失焦后筛选
   assert.equal(h.projection.rowPosition('c1'), 1)
   assert.equal(h.projection.rowPosition('nope'), undefined)
 
-  // 筛选想藏掉两个孩子；但焦点在正文里时先按全集画，刚建出来的块不会被自己的镜头藏掉
+  // 筛选要藏掉三个孩子；编辑现场只保住光标链与工作集，不把整页放回来
   h.setFilter((b) => (b.id === 'p' ? 'keep' : 'drop'))
   h.setFocused(true)
+  h.setCaret('c1')
+  assert.deepEqual(h.projection.rows().map((r) => r.block.id), ['p', 'c1'], '只保光标链，不展开整页')
+
+  h.setPinned(['c2'])
   assert.deepEqual(
     h.projection.rows().map((r) => r.block.id),
     ['p', 'c1', 'c2'],
-    '聚焦时编辑面不能被自己的镜头藏掉',
+    '当前编辑会话动过的块也保，未参与编辑的 c3 仍被筛掉',
   )
+
   h.setFocused(false)
-  assert.deepEqual(h.projection.rows().map((r) => r.block.id), ['p'], '失焦后镜头落回来')
+  assert.deepEqual(h.projection.rows().map((r) => r.block.id), ['p'], '失焦后临时豁免全部收回')
 })
 
 test('返回的行数组只读复用：rowsAll 与 rows 同一代共享同一份原始数组', () => {

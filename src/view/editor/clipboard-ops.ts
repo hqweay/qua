@@ -28,6 +28,7 @@ import {
   hasDescendant,
   isDeleted,
   isFolded,
+  flatten,
   liveChildren,
   locate,
   mkBlock,
@@ -177,6 +178,7 @@ export class ClipboardOps {
     const takeover = selIds.length === 0 && isBlankPlaceholder(target) && !target.children.some((c) => !isDeleted(c))
 
     this.ed.beginUndoEntry()
+    const inserted: string[] = []
     try {
       this.ed.write((tx) => {
         const runsOf = (inline: readonly ParsedInline[]): InlineRun[] => {
@@ -225,9 +227,12 @@ export class ClipboardOps {
             const node = f.nodes[f.i++]!
             const b = make(node)
             tx.insert(b, f.parentId, f.at++)
+            inserted.push(b.id)
             if (node.kind === 'quote') {
               writeBlockContent(b, [])
-              tx.insert(mkBlock(runsOf(node.inline)), b.id, 0)
+              const line = mkBlock(runsOf(node.inline))
+              tx.insert(line, b.id, 0)
+              inserted.push(line.id)
               if (node.children.length > 0) stack.push({ nodes: node.children, parentId: b.id, at: 1, i: 0 })
             } else if (node.children.length > 0) {
               stack.push({ nodes: node.children, parentId: b.id, at: 0, i: 0 })
@@ -271,7 +276,7 @@ export class ClipboardOps {
       throw e
     }
     this.ed.finishUndoEntry('insert', Date.now(), { standalone: true })
-    this.ed.structTail()
+    this.ed.structTail(undefined, inserted)
     this.ed.emitChange('text')
     return { applied: true, unsupported, refused: false }
   }
@@ -427,7 +432,7 @@ export class ClipboardOps {
       this.ed.finishUndoEntry('structural')
       throw e
     }
-    this.ed.structTail()
+    this.ed.structTail(undefined, flatten({ roots: blocks } satisfies Doc).map((b) => b.id))
     this.ed.bsel.paintBlockSel()
     return 'pasted'
   }

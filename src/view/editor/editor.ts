@@ -740,6 +740,8 @@ export class BlockEditor {
     revisions: () => this.store,
     filter: () => this.rowFilter?.() ?? null,
     focused: () => this.ownFocus(),
+    caret: () => this.caretBlock(),
+    pinned: () => this.pinned,
     withBody: () =>
       this.events.viewBody !== undefined || this.events.automationBody !== undefined || this.events.defBody !== undefined,
     probe: this.perfProbe,
@@ -1492,11 +1494,21 @@ export class BlockEditor {
     if (repaint) this.renderAll()
   }
 
+  private pinEdit(caret: { id: string } | null, ids?: readonly string[]): void {
+    const next = new Set(this.pinned)
+    // 动作前的光标块也算：Enter 拆块时另一半是它，新建块时源行是它
+    const before = this.caretBlock()
+    if (before !== null) next.add(before)
+    if (caret !== null) next.add(caret.id)
+    for (const id of ids ?? []) next.add(id)
+    if (next.size !== this.pinned.size) this.pinned = next
+  }
+
   /**
    * 焦点变化后补一次行重画。
    *
-   * 行筛选的判据是「主编辑区有没有焦点」：聚焦时按全集画（编辑中不藏行），
-   * 失焦后镜头落回来。焦点事件本身不改变模型，所以这里必须显式排一次重画；
+   * 行筛选的判据是「主编辑区有没有焦点」：聚焦时保护编辑现场（光标链＋工作集），
+   * 失焦后保护清空、镜头落回全部条件。焦点事件本身不改变模型，所以这里必须显式排一次重画；
    * 而焦点变化常发生在**按下**那一瞬，立刻重排会把正被点的按钮搬走 ⇒ 走 200ms
    * 补做（与 `reloader` 同一条时机纪律），指针按着时等抬起再排。
    */
@@ -2037,6 +2049,12 @@ export class BlockEditor {
   /** 焦点变化欠下的行重画（见 `scheduleRowFilterRepaint`） */
   private rowFilterRepaintDue = false
   private rowFilterRepaintTimer: number | null = null
+  /**
+   * **当前编辑会话的工作集**：光标链、结构动作前后的落点、刚建/刚动的块。
+   * 行筛选把它们当命中，避免 Enter 拆出的另一半／新建块被自己的镜头藏掉；
+   * 不豁免整页。按不可变替换（新 Set），行投影的缓存键才看得见变化。
+   */
+  private pinned: ReadonlySet<string> = new Set()
 
   /**
    * **外部变化之后要不要／什么时候重排**的那份状态机（欠账、合并、补做、指针）。
@@ -2421,6 +2439,7 @@ export class BlockEditor {
    */
   /** （协作对象同用：剪贴板的整组移动以它收尾，与编辑器内的结构动作同一条不变量尾段） */
   structTail(caret?: { id: string; off: number } | null, ids?: readonly string[]): void {
+    this.pinEdit(caret ?? null, ids)
     this.finishUndoEntry('structural')
     this.renderAll()
     if (caret) {
@@ -2572,6 +2591,11 @@ export class BlockEditor {
   commitEdit(id: string): { ok: true } | { ok: false; conflict: Block } {
     const base = this.editBase
     if (!base || base.id !== id) return { ok: true }
+    /**
+     * 一次编辑期在这里结束：本次为它开出的临时豁免收回。光标链仍由行投影单独保护，
+     * 所以「正在编辑的那一行」不会因为收回而消失；只是不再替刚动过的旁支撑场面。
+     */
+    this.pinned = new Set()
     /**
      * ⚠️ **以 `doc` 里的那一块为准，`store.find` 只作旁证**。
      *
@@ -3776,6 +3800,7 @@ export class BlockEditor {
       if (wasFolded) this.renderAll()
       insertedInPlace = true
     }
+    this.pinEdit({ id: child.id }, [child.id])
     if (!insertedInPlace) this.renderAll()
     this.placeCaret(child.id, 0)
     this.emitChange('struct')
@@ -3982,7 +4007,11 @@ export class BlockEditor {
       flushPendingReload: () => this.reloader.flush(),
       armFlush: () => this.reloader.arm(),
       setPointerDown: (down) => this.setPointerDown(down),
-      onFocusChanged: () => this.scheduleRowFilterRepaint(),
+      onFocusChanged: () => {
+        // 焦点进出是编辑会话的边界：新会话从空工作集开始，离开时把所有临时豁免收回
+        this.pinned = new Set()
+        this.scheduleRowFilterRepaint()
+      },
     })
   }
 
@@ -4034,6 +4063,7 @@ export class BlockEditor {
     if (!sameRoots) this.render.invalidateHeights()
     // 换视图 ＝ 换了一份装载单位：上一行那个编辑期在这里结束，不能带到新页上
     this.editBase = null
+    this.pinned = new Set()
     this.bsel.blockSel = null
     this.bsel.mouseSel = null
     this.container.classList.remove('blocksel-drag')
