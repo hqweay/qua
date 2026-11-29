@@ -69,8 +69,6 @@ export interface Chrome {
    * （按当前对象一格）——不落盘：它是「我此刻在看什么」，不是「这份内容是什么」。
    */
   centerFilterEl: HTMLButtonElement
-  /** 漏斗的面板（就地展开；内容由 `renderQuickFilter` 画） */
-  centerFilterPanelEl: HTMLElement
   /**
    * **中心表面宿主**：派生/工具面的 tab 身体挂在这里，与 `#scroll` 二选一可见
    * （块 tab 的内容住编辑器，不用它）。可见性的切换归表面宿主，不归 tab 条。
@@ -114,7 +112,6 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
   const centerTabAddEl = must<HTMLButtonElement>('center-tab-add')
   const centerTabListEl = must<HTMLButtonElement>('center-tab-list')
   const centerFilterEl = must<HTMLButtonElement>('center-filter')
-  const centerFilterPanelEl = must('center-filter-panel')
   const centerSurfaceEl = must('center-surface')
   const dockRightStackEl = must('dock-right-stack')
 
@@ -201,7 +198,6 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
     centerTabAddEl,
     centerTabListEl,
     centerFilterEl,
-    centerFilterPanelEl,
     centerSurfaceEl,
     dockRightStackEl,
   }

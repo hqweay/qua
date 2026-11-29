@@ -398,5 +398,8 @@ export const EN4 = {
   'ui.filter.complex': 'Compound condition',
   'ui.filter.conditionCount': 'Conditions · {count}',
   'ui.filter.editCondition': 'Edit condition...',
+  'ui.filter.resultCount': 'Showing {shown} / {total} rows',
+  'ui.filter.emptyEditor': 'Everything is filtered out',
+  'ui.filter.emptyWrite': 'Start writing here',
   'ui.filter.clear': 'Clear filter',
 } as const satisfies Partial<Record<MsgId, string>>

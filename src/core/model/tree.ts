@@ -241,10 +241,12 @@ export function filterVisibleRows<R extends VisibleRow>(
     // 先弹出已结束的兄弟/祖先，再取祖先链：栈里此刻只剩 depth < r.depth 的那几层
     stack.length = r.depth
     const path = stack.map((j) => rows[j]!.block)
-    const v = !noProtect && protect.has(r.block.id) ? 'keep' : verdict(r, path)
+    const forced = !noProtect && protect.has(r.block.id)
+    const v = forced ? 'keep' : verdict(r, path)
     stack[r.depth] = i
     if (r.depth <= dropDepth) dropDepth = -1
-    if (dropDepth >= 0) continue
+    // 被排除的子树里若有编辑现场的块，它和祖先链仍要画出来（否则光标下无行）
+    if (dropDepth >= 0 && !forced) continue
     if (v === 'drop') {
       dropDepth = r.depth
       continue

@@ -2047,6 +2047,9 @@ export const MSG = {
   'ui.filter.complex': '复合条件',
   'ui.filter.conditionCount': '条件 · {count} 条',
   'ui.filter.editCondition': '编辑条件…',
+  'ui.filter.resultCount': '已显示 {shown} / {total} 行',
+  'ui.filter.emptyEditor': '这一屏被筛选隐藏了',
+  'ui.filter.emptyWrite': '在这里继续写',
   'ui.filter.clear': '清除筛选',
 } as const
 

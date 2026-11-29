@@ -42,6 +42,11 @@ export interface QuickFilterDeps {
   complexSummary?: string
   /** 这棵树算不算在筛（复杂条件时 `state` 是空的，不能用它判断） */
   active?: boolean
+  /**
+   * 这一屏的实时结果计数（弹层挡住正文时，用户不用关弹层也知道筛得对不对）。
+   * 只有 active 时才画。
+   */
+  resultCount?: () => { shown: number; total: number }
   /** 已选 chip 的显示名（名字是显示层的事，不进状态） */
   labelOf: (atom: QuickFilterAtom) => string
   /** 加一颗（已在另一列时由模型层挪列）；改完由持有方重画这一屏与这份内容 */
@@ -75,6 +80,12 @@ export interface QuickFilterDeps {
 /** 把 chips 面板画进 `host`。一次手势后由调用方重画 */
 export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): void {
   host.classList.add('quick-filter')
+  /** 重画（点 chip／清条件）不该把正在输入的搜索词和焦点冲掉 */
+  const prev = host.querySelector<HTMLInputElement>('.quick-filter-search')
+  const keepSearch = prev !== null && document.activeElement === prev
+  const keepValue = prev?.value ?? ''
+  const keepStart = prev?.selectionStart ?? null
+  const keepEnd = prev?.selectionEnd ?? null
   host.replaceChildren()
 
   const state = deps.state()
@@ -111,6 +122,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
   term.placeholder = t('ui.filter.searchHint')
   term.setAttribute('aria-label', t('ui.filter.searchHint'))
   term.dataset.filterSearch = '1'
+  term.value = keepValue
   if (deps.search === true) host.appendChild(term)
 
   const candidates = deps.candidates?.() ?? quickFilterCandidates(deps.records())
@@ -158,9 +170,13 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     }
     lists.appendChild(g)
   }
-  drawCandidates('')
+  drawCandidates(keepValue.trim())
   if (deps.search === true) {
     term.addEventListener('input', () => drawCandidates(term.value.trim()))
+  }
+  if (keepSearch) {
+    term.focus()
+    if (keepStart !== null && keepEnd !== null) term.setSelectionRange(keepStart, keepEnd)
   }
 
   const foot = document.createElement('div')
@@ -190,6 +206,13 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
       deps.onClear?.()
     })
     foot.appendChild(clear)
+  }
+  const stats = active ? deps.resultCount?.() : undefined
+  if (stats) {
+    const count = document.createElement('span')
+    count.className = 'quick-filter-count'
+    count.textContent = t('ui.filter.resultCount', { shown: stats.shown, total: stats.total })
+    foot.appendChild(count)
   }
   if (foot.childElementCount > 0) host.appendChild(foot)
 }

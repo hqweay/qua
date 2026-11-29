@@ -406,6 +406,8 @@ export interface RowBodyOverrides {
 export interface ViewEvents {
   /** 任何模型变化（持久化 + 角标刷新）。格式/原子改动也是内容改动 ⇒ 归 `text` */
   change?: (kind: 'text' | 'struct' | 'view' | 'load') => void
+  /** 清除这一屏的筛选（筛选空态的出口；没有筛选接缝的编辑器不设） */
+  clearFilter?: () => void
   /** 光标前是不是在敲一个触发词（`/`／`#`／`@`）；`null` ＝ 这一段已经结束 */
   triggerQuery?: (hit: TriggerQuery | null, rect: DOMRect) => void
   /**
@@ -1502,6 +1504,19 @@ export class BlockEditor {
     if (caret !== null) next.add(caret.id)
     for (const id of ids ?? []) next.add(id)
     if (next.size !== this.pinned.size) this.pinned = next
+  }
+
+  /**
+   * 筛选把所有行藏掉时的「在这里继续写」：在当前页根下建第一块。
+   *
+   * 走 `insertBlockAfter`（section 根 ⇒ 首个子块）而不是另造落点；新块经 `structTail`
+   * 进入本次编辑会话的保护集，所以它不会立刻被同一副镜头藏掉。
+   */
+  startWritingUnderFilter(): void {
+    const root = this.doc.roots[0]
+    if (!root) return
+    unfoldBlock(this.doc, root.id)
+    this.insert.insertBlockAfter(root.id, '', undefined, { reuseBlank: false })
   }
 
   /**

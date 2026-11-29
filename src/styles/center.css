@@ -46,19 +46,9 @@
   color: var(--ui-text-tertiary);
   user-select: none;
 }
-/* ---------------------------------------------------------- 顶栏里的漏斗面板
-   tab 条与漏斗按钮都搬进了 `#topbar`（窗口级）；中心槽这里只剩漏斗就地展开的面板。
-   面板跟着内容走、不是浮层：连点几颗 chip 时它不该跑来跑去。 */
-.center-filter-panel {
-  flex: 0 0 auto;
-  padding: var(--ui-gap-2) var(--ui-gap-3);
-  border-bottom: 1px solid var(--ui-border-subtle);
-  background: var(--ui-surface);
-  font-size: var(--ui-fs-xs);
-}
-.center-filter-panel[hidden] {
-  display: none;
-}
+/* ---------------------------------------------------------- 顶栏里的漏斗
+   按钮在顶栏；面板是锚定弹层（`Layers`），不再占正文的几何。
+   这里只管按钮自己的状态。 */
 /* 漏斗的命中区、hover 与顶栏按钮同一套（shell.css）；这里只管它自己的状态 */
 .center-filter[data-active] {
   color: var(--ui-accent);
@@ -648,6 +638,25 @@
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-sm);
   font-size: var(--ui-fs-xs);
+}
+/* 筛选把所有行藏掉时的出口：不是「这一页空了」，是「镜头挡住了」。
+   点击可建一块继续写（新块进入本次编辑会话的保护集），或直接清除筛选。 */
+.filter-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-gap-3);
+  margin-top: var(--ui-gap-6);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+  text-align: center;
+}
+.filter-empty p {
+  margin: 0;
+}
+.filter-empty-actions {
+  display: flex;
+  gap: var(--ui-gap-2);
 }
 
 /* ---------------------------------------------------------- 设置面 */

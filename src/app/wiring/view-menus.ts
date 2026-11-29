@@ -171,6 +171,7 @@ function openSpecPopover(opts: {
    * 不是标题：标题属于「这一份条件是什么」，这句属于「树外那层是什么」。
    */
   note?: string
+  onClose?: () => void
 }): void {
   const hostId =
     opts.owner.kind === 'block'
@@ -215,7 +216,7 @@ function openSpecPopover(opts: {
       ...(opts.showOptions === false ? { showOptions: false } : {}),
     })
     tree.render(true)
-  }, opts.anchor)
+  }, opts.anchor, opts.onClose)
 }
 
 

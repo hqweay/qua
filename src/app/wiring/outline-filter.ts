@@ -1,5 +1,6 @@
 /**
  * **中心槽的「这一屏」筛选**（顶栏那颗漏斗）：把快速筛选套到**当前打开的大纲**上。
+ * 面板是锚定弹层（`Layers`），不占正文几何；按钮常驻，有筛选时染 accent＋小点。
  *
  * 它与查询块／派生栏的 chips 是**同一份判定、同一个面板**，只有三处不同：
  *   · **状态是一棵条件树**（按「当前对象」一格）——它是「我此刻在看什么」，不是内容，
@@ -72,6 +73,7 @@ export interface OutlineFilterDeps {
     anchor: HTMLElement,
     current: QueryNode | null,
     apply: (next: QueryNode | null) => void,
+    onClose: () => void,
   ) => void
 }
 
@@ -91,6 +93,8 @@ export interface OutlineFilter {
 export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
   const filters = new Map<string, QueryNode>()
   let open = false
+  let panelHost: HTMLElement | null = null
+  let reopenFilter = false
   let installed = false
 
   const stateOf = (key: string): QueryNode | null => filters.get(key) ?? null
@@ -209,21 +213,29 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
     const active = filterNodeActive(node)
     if (active) btn.dataset.active = '1'
     else delete btn.dataset.active
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false')
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false')
     const count = active ? filterCount(node!) : 0
     btn.dataset.tip = active ? t('ui.filter.buttonActive', { count }) : t('ui.filter.buttonHint')
     btn.setAttribute('aria-label', t('ui.filter.button'))
   }
 
   const paintPanel = (): void => {
+    const host = panelHost
+    if (!host) return
     const node = activeNode()
     const chips = chipsOfFilter(node)
     const complex = node !== null && chips === null
     const leaves = complex ? quickFilterNodeLeafCount(node) : null
-    renderQuickFilter(deps.chrome().centerFilterPanelEl, {
+    renderQuickFilter(host, {
       records: candidateRows,
       candidates,
       state: () => chips ?? EMPTY_QUICK_FILTER,
       active: filterNodeActive(node),
+      resultCount: () => ({
+        shown: deps.editor().rows().length,
+        total: deps.editor().rowsAll().length,
+      }),
       ...(complex
         ? {
             complexSummary:
@@ -240,7 +252,26 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
         if (edit.changed) api.set(edit.node)
       },
       onClear: () => api.clear(),
-      onEdit: (anchor) => deps.openConditionEditor(anchor, activeNode(), (next) => api.set(next)),
+      onEdit: (anchor) => {
+        reopenFilter = false
+        deps.openConditionEditor(
+          anchor,
+          activeNode(),
+          (next) => {
+            reopenFilter = true
+            api.set(next)
+          },
+          () => {
+            const reopen = reopenFilter
+            reopenFilter = false
+            if (!reopen) return
+            // 条件树应用后回到筛选弹层；放一拍，避开 Layers 的焦点归还
+            window.setTimeout(() => {
+              if (panelHost === null && canFilter()) openPanel(true)
+            }, 0)
+          },
+        )
+      },
       /**
        * 已选 chip 的 `⋯`：只收「这一颗」从属的两条动作。主手势（点 chip 摘除）
        * 仍留在 chip 上；候选列表仍是常驻的——连续点候选是这面板的主用法，
@@ -276,18 +307,51 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
     })
   }
 
+  function openPanel(focusSearch = false): void {
+    if (!canFilter()) return
+    deps.layers.openPopover(
+      (host) => {
+        panelHost = host
+        host.classList.add('lenspop', 'filterpop')
+        paintPanel()
+      },
+      // 实时锚点：窗口拖动/滚动之后弹层仍贴着漏斗
+      () => deps.chrome().centerFilterEl.getBoundingClientRect(),
+      () => {
+        open = false
+        panelHost = null
+        paintButton()
+      },
+      { el: deps.chrome().centerFilterEl },
+      'below',
+    )
+    open = true
+    paintButton()
+    if (focusSearch) {
+      // 放一拍：`Layers` 在 render 之后才 captureFocus，抢在它之前聚焦会把焦点归还目标记错
+      window.setTimeout(() => {
+        panelHost?.querySelector<HTMLInputElement>('.quick-filter-search')?.focus()
+      }, 0)
+    }
+  }
+
+  function closePanel(): void {
+    if (!open) return
+    deps.layers.closePopover()
+  }
+
   const api: OutlineFilter = {
     install: () => {
       if (installed) return
       installed = true
       // 接缝只装一次：provider 现读「当前对象」那一格，换页自动换（不需要重装）
       deps.editor().setRowFilter(predicate, false)
+      // 筛空空态的「清除筛选」出口；与漏斗同一份状态与重画
+      deps.editor().events.clearFilter = () => api.clear()
       deps.chrome().centerFilterEl.addEventListener('click', () => {
         if (!canFilter()) return
-        open = !open
-        if (open) paintPanel()
-        deps.chrome().centerFilterPanelEl.hidden = !open
-        paintButton()
+        if (open) closePanel()
+        else openPanel(true)
       })
       // 首屏装载可能早于本节装配（编辑器还没造好）⇒ 装完自己补画一次
       api.render()
@@ -297,12 +361,9 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
       const chrome = deps.chrome()
       const ok = canFilter()
       chrome.centerFilterEl.hidden = !ok
-      if (!ok) open = false
-      chrome.centerFilterPanelEl.hidden = !ok || !open
-      if (ok) {
-        paintButton()
-        if (open) paintPanel()
-      }
+      if (!ok) closePanel()
+      paintButton()
+      if (ok && open) paintPanel()
     },
 
     state: activeNode,

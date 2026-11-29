@@ -229,6 +229,7 @@ body[data-platform]:not([data-platform='darwin']) #topbar {
 }
 .topbar-btn,
 .center-filter {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -239,6 +240,17 @@ body[data-platform]:not([data-platform='darwin']) #topbar {
   border-radius: var(--ui-radius-sm);
   color: var(--ui-text-tertiary);
   cursor: pointer;
+}
+/* 有筛选：色相之外再给一颗小点，远看也能分辨「镜头开着」 */
+.center-filter[data-active]::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ui-accent);
 }
 .topbar-btn:hover,
 .center-filter:hover {

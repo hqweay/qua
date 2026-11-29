@@ -454,13 +454,15 @@
   color: var(--ui-text);
   background: var(--ui-bg-hover);
 }
-.popover.lenspop .quick-filter-clear {
+.popover.lenspop .quick-filter-clear,
+.popover.lenspop .quick-filter-edit {
   border: 0;
   padding: 0;
   background: none;
   color: var(--ui-text-tertiary);
 }
-.popover.lenspop .quick-filter-clear:hover {
+.popover.lenspop .quick-filter-clear:hover,
+.popover.lenspop .quick-filter-edit:hover {
   color: var(--ui-text);
   background: none;
 }
@@ -1189,6 +1191,28 @@
 .quick-filter-clear:hover,
 .quick-filter-edit:hover {
   color: var(--ui-text);
+}
+/* 弹层挡住正文时，用实时结果计数补回「筛得对不对」的反馈 */
+.quick-filter-count {
+  margin-left: auto;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  white-space: nowrap;
+}
+/* 中心漏斗的筛选弹层：比通用信息浮层宽一档；候选列表自己滚，列头/搜索/计数不动 */
+.popover.filterpop {
+  width: min(34rem, calc(100vw - 16px));
+  min-width: 0;
+  max-width: none;
+  max-height: min(80vh, 44rem);
+  overflow: hidden;
+}
+.popover.filterpop .quick-filter-candidates {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: min(48vh, 22rem);
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 /* ============================================================ 确认框 */

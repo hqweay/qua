@@ -735,6 +735,7 @@ export class RenderOps {
     // 虚拟化只属单列流：row/grid 的段要完整的盒子才能当列用，窗口切片会把列切残
     if (this.ed.virtualize && this.ed.layout === 'column') {
       this.applyWindow()
+      if (this.ed.rows().length === 0 && this.ed.rowsAll().length > 0) this.paintFilterEmpty()
       return
     }
     const all = this.ed.rows()
@@ -742,6 +743,7 @@ export class RenderOps {
     this.winFrom = 0
     this.winTo = all.length
     this.renderRows(all)
+    if (all.length === 0 && this.ed.rowsAll().length > 0) this.paintFilterEmpty()
     this.markCaret()
     this.ed.bsel.paintBlockSel()
     this.ed.events.mounted?.()
@@ -749,6 +751,39 @@ export class RenderOps {
     this.renderedFoldSig = this.foldSig()
     this.renderedWithEvents = this.eventsPresent()
     this.renderedDoc = this.ed.doc
+  }
+
+  /**
+   * 筛选把所有行藏掉时的正文空态：不是「这一页空了」，是「镜头挡住了」。
+   * 两个出口：建一块继续写（新块进编辑会话保护集）／清除筛选。
+   */
+  private paintFilterEmpty(): void {
+    const box = document.createElement('div')
+    box.className = 'filter-empty'
+    box.dataset.filterEmpty = '1'
+    const text = document.createElement('p')
+    text.textContent = t('ui.filter.emptyEditor')
+    const actions = document.createElement('div')
+    actions.className = 'filter-empty-actions'
+    const write = document.createElement('button')
+    write.type = 'button'
+    write.className = 'ui-btn'
+    write.textContent = t('ui.filter.emptyWrite')
+    write.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.ed.startWritingUnderFilter()
+    })
+    const clear = document.createElement('button')
+    clear.type = 'button'
+    clear.className = 'ui-btn ui-btn--ghost'
+    clear.textContent = t('ui.filter.clear')
+    clear.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.ed.events.clearFilter?.()
+    })
+    actions.append(write, clear)
+    box.append(text, actions)
+    this.ed.container.appendChild(box)
   }
 
   /**

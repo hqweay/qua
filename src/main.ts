@@ -2396,13 +2396,17 @@ outlineFilter = setupOutlineFilter({
   editor: () => mainEd,
   surfaceShown: () => surface.showing() !== null,
   revision: () => blocks.revision,
-  openConditionEditor: (anchor, current, apply) => {
+  openConditionEditor: (anchor, current, apply, onClose) => {
     viewMenus.openSpecPopover({
       owner: { kind: 'block', blockId: ws.activeId },
       anchor: anchor.getBoundingClientRect(),
       spec: () => ({ where: current ?? { all: [] } }),
       showOptions: false,
-      onApply: (spec) => apply(spec.where),
+      onApply: (spec) => {
+        apply(spec.where)
+        layers.closePopover()
+      },
+      onClose,
     })
   },
 })

@@ -269,6 +269,12 @@ test('行筛选：排除连同子树一起去掉（`drop` 之后的更深行一�
   assert.deepEqual(out.map((r) => r.block.id), ['a', 'a2', 'b'], 'a1 与它的孩子一起消失，兄弟还在')
 })
 
+test('行筛选：编辑现场的块能穿过被排除的祖先显示，祖先留作上下文', () => {
+  const rows = [vrow('a', 0, true), vrow('a1', 1, true), vrow('a1a', 2), vrow('b', 0)]
+  const out = filterVisibleRows(rows, () => 'drop', new Set(['a1a']))
+  assert.deepEqual(out.map((r) => r.block.id), ['a', 'a1', 'a1a'], '保护行与祖先链留下；无关的 b 仍被排除')
+})
+
 test('行筛选：子块全被筛掉的行不画折叠三角', () => {
   const rows = [vrow('a', 0, true), vrow('a1', 1)]
   const hiddenChild = filterVisibleRows(rows, (r) => (r.block.id === 'a' ? 'keep' : 'neutral'))
