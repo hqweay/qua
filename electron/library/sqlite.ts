@@ -529,6 +529,24 @@ export const MIGRATIONS: Migration[] = [
       writeMeta(db, META_KEYS.derivedState, 'pending')
     },
   },
+  {
+    to: 18,
+    up: (db) => {
+      /**
+       * **检索文档多两路来源**（锚文本／文件名）。表形状没变，旧索引却缺这两行；
+       * 只改 `FTS_SOURCES` 不会让存量库重建——`fts_state='ready'` 会被继续相信，
+       * 用户升级后仍然搜不到锚文本。
+       *
+       * 与 v10／v15 同一条做法：清空三张派生表（含子串索引，它的 rowid 与正文行
+       * 同址）、rowid 水位归零、状态落回 `pending`。内容与派生层状态一个字节不动。
+       */
+      db.exec(`delete from ${DB_TABLES.blockFts}`)
+      db.exec(`delete from ${DB_TABLES.blockGram}`)
+      db.exec(`delete from ${DB_TABLES.blockFtsMap}`)
+      writeMeta(db, META_KEYS.ftsState, 'pending')
+      writeMeta(db, META_KEYS.ftsRowidSeq, '0')
+    },
+  },
 ]
 
 export type OpenResult =

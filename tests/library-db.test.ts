@@ -171,6 +171,33 @@ test('v9 → v10：索引行加来源维度＝两张派生表作废重建，内�
   db.close()
 })
 
+test('v17 → v18：检索文档多两路来源 ⇒ 只作废索引（含子串），内容与库级 meta 原样', () => {
+  const file = tmpDb()
+  const first = openLibraryDb(file, { target: 17 })
+  assert.equal(first.status, 'created')
+  applyRowWrites(first.db!, [blockRow('b1')])
+  writeMeta(first.db!, META_KEYS.name, '我的库')
+  writeMeta(first.db!, META_KEYS.ftsState, 'ready')
+  applyRowWrites(first.db!, [
+    { table: 'BlockFTS', op: 'insert', key: { rowid: 1 }, values: { seg: '旧索引', chars: '旧 索 引', pinyin: 'jiu suo yin' } },
+    { table: 'BlockFTSMap', op: 'upsert', key: { block_id: 'b1', source: 'content' }, values: { fts_rowid: 1 } },
+    { table: 'BlockGram', op: 'insert', key: { rowid: 1 }, values: { body: '旧索引' } },
+  ])
+  assert.equal(searchFts(first.db!, 'seg : "旧索引"', 10).length, 1)
+  first.db!.close()
+
+  const r = openLibraryDb(file)
+  assert.equal(r.status, 'migrated', `v17 应当被迁移到 v18，实际 ${r.status}`)
+  const db = r.db!
+  assert.equal(hasContent(db), true, '索引作废不连累内容')
+  assert.equal(readMeta(db, META_KEYS.name), '我的库', '库级 meta 不许动')
+  assert.equal(readMeta(db, META_KEYS.ftsState), 'pending', '索引状态落回 pending')
+  assert.deepEqual(searchFts(db, 'seg : "旧索引"', 10), [], '旧全文行不再出现')
+  const gram = (db.prepare(`select count(*) as c from ${DB_TABLES.blockGram}`).all() as { c: number }[])[0].c
+  assert.equal(gram, 0, '子串索引与正文行同址，也必须一起作废')
+  db.close()
+})
+
 test('v8 → v9：迁移前快照失败 ⇒ 中止迁移（保内容迁移没有回退面就不许动库）', () => {
   const file = tmpDb()
   const first = openLibraryDb(file, { target: 8 })

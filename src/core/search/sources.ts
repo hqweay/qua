@@ -9,10 +9,16 @@
  * 这里零依赖：来源是一份封闭清单，键是 `块 id + 来源` 的稳定拼法。
  */
 
-/** 一条索引行来自哪里（封闭清单：加来源要同时过计划、文本、装载三关） */
-export type FtsSource = 'content' | 'alias' | 'tag' | 'prop' | 'link'
+/**
+ * 一条索引行来自哪里（封闭清单：加来源要同时过计划、文本、装载三关）。
+ *
+ * `anchor` 与 `asset` 是「这一块自己写的字」的两种新露面：锚文本与文件名快照。
+ * 它们各自一行，不并进 `content`——正文 BM25 权重不该被显示名或文件名稀释，
+ * 删除时也要能单独摘掉。
+ */
+export type FtsSource = 'content' | 'alias' | 'tag' | 'prop' | 'link' | 'anchor' | 'asset'
 
-export const FTS_SOURCES: readonly FtsSource[] = ['content', 'alias', 'tag', 'prop', 'link']
+export const FTS_SOURCES: readonly FtsSource[] = ['content', 'alias', 'tag', 'prop', 'link', 'anchor', 'asset']
 
 /**
  * 一条索引行的身份：`块 id + 来源`。

@@ -67,12 +67,14 @@ export const LIBRARY_FORMAT = 1
  * v17 派生两表整表作废：关系行的增量维护曾在「祖先链不完整的可见源块」上 prune
  * 却不 upsert（边永久丢失），源块清除后行也可能残留（角标多算）。内容不动，
  * 清空 `BlockIndex`／`BlockRelation` 落回 `pending`，由流式重建按内容重铺。
+ * v18 检索文档多两路来源（锚文本／文件名）：索引行形状没变，但旧库里没有这两行。
+ * 只作废派生索引（清 FTS／子串／映射，落回 `pending`），内容一个字节不动。
  *
  * **不写数据迁移**：原型不做旧数据迁移，旧库作废重 seed（`judgeDbVersion` 判到
  * `migrate` 时跑 `MIGRATIONS` 里那一步**只丢旧形状、不搬数据**的 DDL）。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 17
+export const DB_SCHEMA_VERSION = 18
 
 /**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。

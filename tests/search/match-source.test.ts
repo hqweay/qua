@@ -51,6 +51,17 @@ test('词在正文与别名里都有 ⇒ 两个来源各一条（正文在最前
   assert.deepEqual(found.map((x) => x.source), ['content', 'alias'])
 })
 
+test('锚文本与文件名快照各自成来源（「经由锚文本 / 文件名」不是正文）', () => {
+  const target = withAlias('目标', ['虎鲸'])
+  const b = mkBlock([
+    { id: 'r1', t: 'ref', to: target.id, label: '虎鲸', anchor: '合同第三版' },
+    { id: 'a1', t: 'asset', asset: 'hash', label: '封面图.png' },
+  ])
+  const find = forestOf([target, b])
+  assert.deepEqual(matchSourcesOf(find, b.id, '合同').map((x) => x.source), ['anchor'])
+  assert.deepEqual(matchSourcesOf(find, b.id, '封面图').map((x) => x.source), ['asset'])
+})
+
 test('多个词要求全部出现（与查询的 AND 语义一致）：只含半个词的来源不算命中', () => {
   const b = mkBlock('这里只有甲词')
   const found = matchSourcesOf(forestOf([b]), b.id, '甲词 乙词')

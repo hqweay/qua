@@ -419,6 +419,14 @@ test('索引路径与纯函数路径同解（ref/tag/journal 查表，判定与�
   assertSameHits({ where: { role: 'journal' }, sort: [{ by: '_date', dir: 'desc' }] }, blocks)
 })
 
+test('{text} 只问作者文本：锚文本与引用目标名进检索文档，但不冒充正文', () => {
+  const target = mkBlock('虎鲸')
+  const source = mkBlock([{ id: 'r1', t: 'ref', to: target.id, label: '虎鲸', anchor: '合同第三版' }])
+  const blocks = [target, source]
+  assert.deepEqual(runQuery({ where: { text: '合同' } }, { blocks }), [], '锚文本不是正文')
+  assert.deepEqual(runQuery({ where: { text: '虎鲸' } }, { blocks }).map((h) => h.blockId), [target.id], '引用目标名也不冒充正文')
+})
+
 test('freezeResult：求值**不写块**（结果按表面实例冻结，不进库、不进撤销）', () => {
   const { blocks, todo } = fixture()
   const { kb } = kbOf(blocks)

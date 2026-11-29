@@ -60,6 +60,7 @@ const refRun = (to: string, label: string, flavor?: '#') => ({
   ...(flavor ? { flavor } : {}),
 })
 const linkRun = (v: string, url: string) => ({ id: uuidv7Hex(), t: 'link' as const, v, url })
+const assetRun = (label?: string) => ({ id: uuidv7Hex(), t: 'asset' as const, asset: 'a1b2c3', ...(label === undefined ? {} : { label }) })
 
 /** 定义块 ＋ 它的选项记录（当前形状：选项住在 `_choices` 里，是记录不是块） */
 function choiceFixture(label: string): { def: Block; choiceId: string } {
@@ -275,6 +276,58 @@ test('link：外链文本／地址与引用目标名 ⇒ 可搜；正文里的�
   assert.ok(!hitsOf(h.db, '虎鲸').includes(`${source.id}|link`), '引用拿掉 ⇒ 目标名不再经由这一块')
 })
 
+test('anchor：锚文本单独成行 ⇒ 可搜；清锚文本 ⇒ 只摘 anchor 行，目标名仍走 link', async () => {
+  const h = harness()
+  const target = mkBlock('', { props: { [ALIASES_PROP]: ['虎鲸'] } })
+  const source = mkBlock('')
+  h.store.blocks.push(target, source)
+
+  await h.commit(
+    h.kb.tx((tx) => tx.patch(source.id, (b) => {
+      b.content = [{ ...refRun(target.id, '虎鲸'), anchor: '合同第三版' }]
+    })).ops,
+  )
+  assert.ok(hitsOf(h.db, '合同').includes(`${source.id}|anchor`), '锚文本按 anchor 行可搜')
+  assert.ok(hitsOf(h.db, '虎鲸').includes(`${source.id}|link`), '目标现算名仍走 link 行')
+
+  await h.commit(
+    h.kb.tx((tx) => tx.patch(source.id, (b) => { b.content = [refRun(target.id, '虎鲸')] })).ops,
+  )
+  assert.ok(!hitsOf(h.db, '合同').includes(`${source.id}|anchor`), '清锚文本 ⇒ anchor 行摘除')
+  assert.ok(hitsOf(h.db, '虎鲸').includes(`${source.id}|link`), 'link 行不受牵连')
+})
+
+test('anchor：目标被删后锚文本仍可搜；dangling 的 label 快照不进索引', async () => {
+  const h = harness()
+  const target = mkBlock('', { props: { [ALIASES_PROP]: ['虎鲸'] } })
+  const source = mkBlock('')
+  h.store.blocks.push(target, source)
+  await h.commit(
+    h.kb.tx((tx) => tx.patch(source.id, (b) => {
+      b.content = [{ ...refRun(target.id, '旧快照'), anchor: '合同第三版' }]
+    })).ops,
+  )
+  await h.commit(h.kb.tx((tx) => tx.remove(target.id)).ops)
+
+  assert.ok(hitsOf(h.db, '合同').includes(`${source.id}|anchor`), '锚文本是这一块写的字，目标没了也能搜到')
+  assert.ok(!hitsOf(h.db, '旧快照').includes(`${source.id}|anchor`), 'label 是插入快照，不是这一块写的字')
+  assert.ok(!hitsOf(h.db, '虎鲸').includes(`${source.id}|link`), '目标没了，link 行不再产目标名')
+})
+
+test('asset：文件名快照单独成行 ⇒ 可搜；没有快照不产行', async () => {
+  const h = harness()
+  const named = mkBlock('')
+  const unnamed = mkBlock('')
+  h.store.blocks.push(named, unnamed)
+
+  await h.commit(h.kb.tx((tx) => tx.patch(named.id, (b) => { b.content = [assetRun('封面图.png')] })).ops)
+  await h.commit(h.kb.tx((tx) => tx.patch(unnamed.id, (b) => { b.content = [assetRun()] })).ops)
+
+  assert.ok(hitsOf(h.db, '封面图').includes(`${named.id}|asset`), '文件名按 asset 行可搜')
+  assert.ok(!hitsOf(h.db, '封面图').includes(`${unnamed.id}|asset`), '没有快照的资产不产行')
+  assert.ok(!hitsOf(h.db, '图片').some((x) => x.startsWith(`${unnamed.id}|asset`)), '不索引呈现层占位')
+})
+
 /* ------------------------------------------------------------ ② 四个改名扩散 */
 
 test('扩散：改别名 ⇒ 这一块的别名行换成新名', async () => {
@@ -362,14 +415,16 @@ test('扩散：改目标名 ⇒ 引用块的 link 行换成新名（引用显示
   h.store.blocks.push(target, refA, refB)
   await h.commit(
     h.kb.tx((tx) => {
-      tx.patch(refA.id, (b) => { b.content = [refRun(target.id, '旧目标名')] })
+      tx.patch(refA.id, (b) => { b.content = [{ ...refRun(target.id, '旧目标名'), anchor: '合同第三版' }] })
       tx.patch(refB.id, (b) => { b.content = [refRun(target.id, '旧目标名')] })
     }).ops,
   )
   assert.ok(hitsOf(h.db, '旧目标名').includes(`${refA.id}|link`))
+  assert.ok(hitsOf(h.db, '合同').includes(`${refA.id}|anchor`), '锚文本先有一行')
 
   await h.commit(h.kb.tx((tx) => tx.setAliases(target.id, ['新目标名'])).ops)
   assert.ok(hitsOf(h.db, '新目标名').includes(`${refA.id}|link`), '引用块一跟着新名')
+  assert.ok(hitsOf(h.db, '合同').includes(`${refA.id}|anchor`), '改目标名不牵连 anchor 行')
   assert.ok(hitsOf(h.db, '新目标名').includes(`${refB.id}|link`), '引用块二跟着新名')
   assert.ok(!hitsOf(h.db, '旧目标名').includes(`${refA.id}|link`), '旧名不再经引用块命中')
 })

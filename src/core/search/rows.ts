@@ -5,15 +5,16 @@
  * 这里只吃「已经分好词的 token」，产出一批 `RowWrite` 与一张新的 `键 → rowid` 映射。
  * 于是「增量」「全量重建」「单测」用的是同一份分配与删除口径。
  *
- * 一块最多五行索引（每来源一行，见 `sources.ts`）：
- *   · `content` —— 正文投影；
+ * 一块最多七行索引（每来源一行，见 `sources.ts`）：
+ *   · `content` —— 作者文本（行 ＋ 代码身体）；
  *   · `alias`   —— 全部地址文本（首个是主名）；
  *   · `tag`     —— 它带的标签的**现算名**（归属住在 `_tags`，名字跟着标签块走）
  *                   ＋ 正文里行内 `#名` 指到的标签名（那里是**提及**、不写 `_tags`）；
  *   · `prop`    —— 存下来的属性值按**定义块的 kind**投影（文本／日期原样、数字转串、
  *                   选项值取**选项现算名**、引用值取**目标现算名**、checkbox 不产文本）；
- *   · `link`    —— 外链的显示文本与地址 ＋ 引用指向目标的**现算名**（锚文本不算——
- *                  那是「这一处的显示」，不是目标的身份）；行内 `#名` 归 tag 行，不在这里。
+ *   · `link`    —— 外链的显示文本与地址 ＋ 引用指向目标的**现算名**；行内 `#名` 归 tag 行；
+ *   · `anchor`  —— 引用上用户写下的**锚文本**（这一块自己的字，不并进正文权重）；
+ *   · `asset`   —— 行内资产的文件名快照（没有快照就不产行）。
  *
  * 四条不变量：
  *   · **软删的块不进索引**（与 `{text}` 扫描「只搜活块」同一口径）；
@@ -22,13 +23,11 @@
  *   · 名字类来源（tag／prop 选项／link 引用）索引的是**现算名** ⇒ 名字变了要牵连重索引
  *     （见 `ftsTargets` 的扩散名单）。
  */
-import { ALIASES_PROP, CODE_TEXT_PROP, aliasesOf, authoredTextOf, isDeleted, isPropDefBlock, type Block } from '../model/model.ts'
-import { propKindOf } from '../props/props.ts'
+import { ALIASES_PROP, CODE_TEXT_PROP, isDeleted, isPropDefBlock, type Block } from '../model/model.ts'
 import { allChoicesOf, CHOICES_PROP } from '../props/choices.ts'
-import { displayTextOf } from '../identity/alias.ts'
-import { plainText } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import { TAGS_PROP, tagIdsOf } from '../identity/tags.ts'
+import { idCandidatesOf, searchSourcesOf } from './document.ts'
 import type { Op } from '../kb/types.ts'
 import { probeOf, type RowWrite, type StoredWorkspace } from '../storage/db-rows.ts'
 import { ftsRowKey, parseFtsRowKey, FTS_SOURCES, type FtsSource } from './sources.ts'
@@ -365,6 +364,7 @@ function collectWanted(ids: Iterable<string>, get: (id: string) => Block | undef
 /**
  * **按 id 现算一批块的各来源文本**（索引行与「为什么命中」共用这一份投影）。
  *
+ * 文本本身只住 `searchSourcesOf` 一处；这里只补上「块 id + 来源」的行键。
  * `get` 是唯一的外部能力：批量场景传一次森林遍历收齐的探测表（省掉 N 次走树），
  * 按 id 场景传读门面（`kb.get` 走索引表，O(1)）——两者语义相同，结果逐字一致。
  */
@@ -373,133 +373,12 @@ export function sourceTextsOf(
   get: (id: string) => Block | undefined,
 ): { key: string; text: string }[] {
   const out: { key: string; text: string }[] = []
-
   for (const id of ids) {
     const b = get(id)
     if (!b || isDeleted(b)) continue
-
-    // 行文本（标题/描述）与**作者写的身体文本**（代码文档）都是「这一块可搜的字」：
-    // 代码块按标题或代码都能搜到。顺序＝行在前——结果行先读到的应该是标题。
-    const content = authoredTextOf(b)
-    if (content.trim() !== '') out.push({ key: ftsRowKey(id, 'content'), text: content })
-
-    const aliases = aliasesOf(b)
-    if (aliases.length > 0) out.push({ key: ftsRowKey(id, 'alias'), text: aliases.join(' ') })
-
-    // 标签名：现算（`displayTextOf` 的口径——解析不到的悬空 id 不产文本）。
-    // 两个来源并成一行：`_tags` 的归属 ＋ 正文里 `#名` 的提及（后者不写 `_tags`）。
-    const tagNames: string[] = []
-    const seenTagNames = new Set<string>()
-    const pushTagName = (t: Block | undefined): void => {
-      if (!t || isDeleted(t)) return
-      const n = displayTextOf(t)
-      if (n.trim() === '' || seenTagNames.has(n)) return
-      seenTagNames.add(n)
-      tagNames.push(n)
-    }
-    for (const tid of new Set(tagIdsOf(b))) pushTagName(get(tid))
-    for (const r of b.content) {
-      if (r.t === 'ref' && r.flavor === '#' && r.to) pushTagName(get(r.to))
-    }
-    if (tagNames.length > 0) out.push({ key: ftsRowKey(id, 'tag'), text: tagNames.join(' ') })
-
-    // 属性值：按定义块的 kind 投影（文本／日期原样、数字转串、选项／引用取现算名、
-    // checkbox 不产文本）。裸 id 永远不进索引——它会让任意查询误命中
-    const propTexts: string[] = []
-    const props = b.props ?? {}
-    for (const name of Object.keys(props)) {
-      if (name.startsWith('_')) continue
-      const text = propertySearchTextOf(get(name), props[name], get)
-      if (text !== null) propTexts.push(text)
-    }
-    if (propTexts.length > 0) out.push({ key: ftsRowKey(id, 'prop'), text: propTexts.join(' ') })
-
-    // 链接与引用：外链取显示文本＋地址；引用取目标现算名（锚文本是显示层的事）。
-    // 行内 `#名` 已经从 tag 行进来，这里跳过，避免同一个标签两种来路。
-    const linkTexts: string[] = []
-    for (const r of b.content) {
-      if (r.t === 'link') {
-        const s = `${r.v} ${r.url}`.trim()
-        if (s !== '') linkTexts.push(s)
-      } else if (r.t === 'ref' && r.flavor !== '#' && r.to) {
-        const t = get(r.to)
-        if (!t || isDeleted(t)) continue
-        const n = displayTextOf(t).trim()
-        if (n !== '') linkTexts.push(n)
-      }
-    }
-    if (linkTexts.length > 0) out.push({ key: ftsRowKey(id, 'link'), text: linkTexts.join(' ') })
+    for (const row of searchSourcesOf(b, get)) out.push({ key: ftsRowKey(id, row.source), text: row.text })
   }
   return out
-}
-
-/** 一格属性值里可能是块 id 的串（普通文本值也原样返回——认不认由投影函数按 kind 决定） */
-function idCandidatesOf(value: unknown): string[] {
-  if (typeof value === 'string') return [value]
-  return Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : []
-}
-
-/**
- * 一个属性值的**可搜文本**（唯一投影：FTS 行与将来的扫描降级都调这里）。
- *
- * 按定义块的 `_kind` 分派 —— **不按「值长得像 id」猜**：同一个字符串在不同 kind 下
- * 是选项 id、引用目标 id，或普通文本；猜错就会把裸 id 变成可搜词。
- *
- * 返回 `null` ＝ 这个值不产文本：
- *   · `checkbox` —— 布尔值不是词；索引 `false` 会让「没做」变成可搜命中；
- *   · 解析不到的目标／选项 —— 悬空 id 不是名字（索引 id 会让任意查询误命中）；
- *   · 非字符串的文本值 —— 形状不认识，不猜。
- *
- * 数组值逐项投影后拼接：多值属性不能只取第一项（否则第二项永远搜不到）。
- */
-export function propertySearchTextOf(
-  def: Block | undefined,
-  value: unknown,
-  find: (id: string) => Block | undefined,
-): string | null {
-  if (Array.isArray(value)) {
-    const parts: string[] = []
-    for (const v of value) {
-      const s = propertySearchTextOf(def, v, find)
-      if (s !== null && s.trim() !== '') parts.push(s)
-    }
-    return parts.length === 0 ? null : parts.join(' ')
-  }
-  switch (def ? propKindOf(def) : 'text') {
-    case 'checkbox':
-      return null
-    case 'number':
-      return value === null || value === undefined ? null : String(value)
-    case 'date':
-      return typeof value === 'string' && value.trim() !== '' ? value : null
-    case 'select': {
-      if (typeof value !== 'string' || value === '') return null
-      /**
-       * 选项的现名住在**定义块的 `_choices`** 里（选项是记录，不是块）——
-       * 值侧存的是记录 id，按块去找永远找不到。墓碑也要读得出名字：
-       * 值指着已删选项的块仍然显示旧名，索引同理。
-       */
-      const record = def ? allChoicesOf(def).find((c) => c.id === value) : undefined
-      if (record) {
-        const name = record.label.trim()
-        return name === '' ? null : name
-      }
-      // 遗留形状：选项曾是定义块的子块（值指向那个块的 id），老库里仍有这种块
-      const choice = find(value)
-      if (!choice || isDeleted(choice)) return null
-      const name = plainText(choice.content).trim()
-      return name === '' ? null : name
-    }
-    case 'ref': {
-      if (typeof value !== 'string' || value === '') return null
-      const target = find(value)
-      if (!target || isDeleted(target)) return null
-      const name = displayTextOf(target).trim()
-      return name === '' ? null : name
-    }
-    default:
-      return typeof value === 'string' && value.trim() !== '' ? value : null
-  }
 }
 
 export interface FtsBuilt {

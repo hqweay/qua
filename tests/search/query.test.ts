@@ -80,6 +80,18 @@ test('scanSearch：全部词都要出现；属性定义子树不算内容行', (
   assert.deepEqual(scanSearch(roots, '笔记', 0), [])
 })
 
+test('scanSearch：锚文本、文件名快照与别名都进检索文档（无索引时与 FTS 同一批来源）', () => {
+  const target = mkBlock('', { props: { _aliases: ['虎鲸'] } })
+  const anchored = mkBlock([
+    { id: 'r1', t: 'ref', to: target.id, label: '虎鲸', anchor: '合同第三版' },
+    { id: 'a1', t: 'asset', asset: 'hash', label: '封面图.png' },
+  ], { props: { _aliases: ['设计稿'] } })
+  const roots = [target, anchored]
+  assert.deepEqual(scanSearch(roots, '合同', 10), [anchored.id], '锚文本可搜')
+  assert.deepEqual(scanSearch(roots, '封面图', 10), [anchored.id], '文件名快照可搜')
+  assert.deepEqual(scanSearch(roots, '设计稿', 10), [anchored.id], '别名可搜（不再只有 FTS 覆盖）')
+})
+
 test('scanSearch：标签归属与行内 #标签 都按标签名可搜（无索引时的兜底）', () => {
   const tag = mkTagBlock('任务')
   const byProp = mkBlock('别的一行', { props: { _tags: [tag.id] } })
