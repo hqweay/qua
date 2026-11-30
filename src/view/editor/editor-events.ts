@@ -291,6 +291,9 @@ export interface EditorBridge {
   composing: () => boolean
   /** 记录组合序列（诊断用）*/
   noteComposition: (step: 'start' | 'update' | 'end') => void
+  /** 组合期从预编辑串到终文并成一条撤销（一次 ⌘Z 直接回到组合前） */
+  beginCompositionUndo: () => void
+  finishCompositionUndo: (cancelled: boolean) => void
   /** 读某块此刻的 run 序列（组合开始时记快照用；纯读） */
   blockContent: (id: string) => Content
   /** 把某块的 run 序列写回（取消候选时收回预编辑串；**不重渲染**） */
@@ -701,6 +704,17 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     { foreignOk: true },
   )
 
+  /**
+   * 组合期撤销分组的统一收口：终文可能随 `compositionend` 落地，也可能随一笔
+   * 已提交的 `input` 落地（没有 compositionend 的输入法）。重复收口是空操作；
+   * 取消候选丢弃分组——预编辑串已回滚，不该在撤销栈里留一步空操作。
+   */
+  let imeUndoOpen = false
+  const finishCompositionUndo = (cancelled = false) => {
+    if (!imeUndoOpen) return
+    imeUndoOpen = false
+    br.finishCompositionUndo(cancelled)
+  }
   /* ── 输入与组合（**不打断 IME**）────────────────────── */
   on(c, 'input', (e: InputEvent) => {
     /**
@@ -711,7 +725,8 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * `composing` 就永久为真 —— 而组合期现在**挡着所有换 DOM 的路径**，卡住的代价比之前大得多
      * （正文会一直停在旧形状）。所以恢复信号必须在这里。
      */
-    if (isCommittedTextInput(e) && br.composing()) br.noteComposition('end')
+    const wasComposing = br.composing()
+    if (isCommittedTextInput(e) && wasComposing) br.noteComposition('end')
     /**
      * ⚠️ **先收跨块选区**：浏览器会把整段内容删掉，但模型里那些块一块都没少
      *    ⇒ 不收的话重渲染时它们又全回来了（看起来像「删除没生效」）。
@@ -719,7 +734,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      */
     const collapsed = br.collapseSelection(e.inputType)
     if (collapsed) {
-      br.syncFromDom(collapsed, true)
+      if (wasComposing && isCommittedTextInput(e)) finishCompositionUndo()
       if (!br.composing()) br.emitTrigger(collapsed)
       return
     }
@@ -734,6 +749,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     br.syncSel()
     // 组合期不重渲染（否则打断输入法）；合成结束时会补渲染
     br.syncFromDom(id, !br.composing())
+    if (wasComposing && isCommittedTextInput(e)) finishCompositionUndo()
     if (!br.composing()) br.emitTrigger(id)
   })
 
@@ -754,6 +770,11 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   let compositionBase: { id: string; content: Content } | null = null
 
   on(c, 'compositionstart', () => {
+    // 空内容上有的输入法会连发两次 compositionstart（实测）：分组只开一次
+    if (!imeUndoOpen) {
+      br.beginCompositionUndo()
+      imeUndoOpen = true
+    }
     br.noteComposition('start')
     const id = br.blockOf(document.getSelection()?.anchorNode ?? null)
     compositionBase = id ? { id, content: br.blockContent(id) } : null
@@ -767,9 +788,8 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * 取消候选：`data === ''` ⇒ 用户没选词，正文必须回到组合前。
      * ⚠️ 判据用 `compositionBase.id === id`：光标换过块就不能拿旧块的内容往回写。
      */
-    if (compositionBase && e.data === '' && id && compositionBase.id === id) {
-      br.restoreBlockContent(id, compositionBase.content)
-    }
+    const cancelled = compositionBase !== null && e.data === '' && id !== null && compositionBase.id === id
+    if (cancelled && compositionBase && id) br.restoreBlockContent(id, compositionBase.content)
     compositionBase = null
     if (id) {
       br.syncSel()
@@ -777,6 +797,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       br.emitTrigger(id)
     }
     br.onChange()
+    finishCompositionUndo(cancelled)
   })
 
   /**

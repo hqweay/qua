@@ -14705,6 +14705,67 @@ await check('T141 空块里敲拼音：第一个字母不被冻成正文（组�
 })
 
 /**
+ * **中文提交后按一次 ⌘Z：整段组合回到组合前，不退回拼音。**
+ *
+ * 为什么单列一条：预编辑串逐笔写进模型，终文比拼音短时那笔算 `delete`，与预编辑的
+ * `insert` 不合撤销档 ⇒ 终文自己成一步，一次 ⌘Z 只把中文撤回成拼音。
+ * 这条压的是「打完中文立刻反悔」这条日常路，且要与候选取消共用同一条判据：
+ * 取消什么都不该留进撤销栈。
+ *
+ * ⚠️ 走 CDP 真输入管线（同 T141），手搓 `compositionend` 测不出逐笔输入那一段。
+ */
+await check('T397 中文输入法：一次 ⌘Z 撤回整段组合、不退回拼音；取消候选不留撤销步', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const target = await page.evaluate(() => {
+    const b = window.__qua.blocks().find((x) => x.text.length > 0 && !x.roles.includes('journal'))
+    if (!b) throw new Error('T397 前置：当前页应有可编辑文本块')
+    window.__qua.focusBlock(b.id, 9999)
+    return { id: b.id, text: b.text, depth: window.__qua.snapshot().undoDepth }
+  })
+  await page.waitForTimeout(200)
+  const cdp = await page.context().newCDPSession(page)
+  const read = () => page.evaluate((id) => ({
+    text: window.__qua.blocks().find((b) => b.id === id)?.text ?? null,
+    depth: window.__qua.snapshot().undoDepth,
+  }), target.id)
+
+  for (let i = 1; i <= 'nihao'.length; i++) {
+    const s = 'nihao'.slice(0, i)
+    await cdp.send('Input.imeSetComposition', { text: s, selectionStart: s.length, selectionEnd: s.length })
+    await page.waitForTimeout(45)
+  }
+  await cdp.send('Input.insertText', { text: '你好' })
+  await page.waitForTimeout(250)
+  const committed = await read()
+  assert(committed.text === `${target.text}你好`, `组合提交应落中文，实际 ${JSON.stringify(committed.text)}`)
+  assert(committed.depth === target.depth + 1, `整段组合应只占一步撤销，实际 ${committed.depth - target.depth}`)
+
+  await page.keyboard.press(kbd('mod+z'))
+  await page.waitForTimeout(250)
+  const undone = await read()
+  assert(undone.text === target.text, `一次 ⌘Z 应回到组合前，实际 ${JSON.stringify(undone.text)}`)
+  assert(undone.depth === target.depth, `撤销后深度应回到组合前，实际 ${undone.depth}`)
+
+  await page.evaluate(() => window.__qua.invoke('core.history/redo'))
+  await page.evaluate((id) => window.__qua.focusBlock(id, 9999), target.id)
+  await page.waitForTimeout(200)
+  await cdp.send('Input.imeSetComposition', { text: 'zhong', selectionStart: 5, selectionEnd: 5 })
+  await page.waitForTimeout(80)
+  const beforeCancel = await read()
+  assert(beforeCancel.text === `${target.text}你好zhong`, `取消前应能看到预编辑串，实际 ${JSON.stringify(beforeCancel.text)}`)
+  await cdp.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
+  await page.waitForTimeout(250)
+  const cancelled = await read()
+  assert(cancelled.text === `${target.text}你好`, `取消候选应收回预编辑串，实际 ${JSON.stringify(cancelled.text)}`)
+  assert(cancelled.depth === beforeCancel.depth, `取消候选不该留下撤销步：${beforeCancel.depth} → ${cancelled.depth}`)
+
+  await ctx.close()
+  return `一次 ⌘Z 回到组合前；取消候选深度不变（${beforeCancel.depth}）`
+})
+
+/**
  * **在挂载区（查询结果的派生视图）里按 ↵：新块要是命中块的**子块**，且留在这一栏里看得见。**
  *
  * 为什么单列一条：挂载区的 DOM **嵌在 `#editor` 里**，而 `focusin` **冒泡**——

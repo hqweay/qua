@@ -1072,6 +1072,12 @@ export class BlockEditor {
     this.finishUndoEntry(kind)
   }
 
+  /** 放弃一个分组（候选取消：预编辑串已回滚，不该留下撤销步） */
+  abortUndoGroup(): void {
+    if (this.entryGroupDepth > 0) this.entryGroupDepth--
+    this.abortUndoEntry()
+  }
+
   /**
    * **放弃当前动作的撤销条目**：只退一层深度，不落条目。
    *
@@ -3712,6 +3718,16 @@ export class BlockEditor {
       dropDrag: (draggedId, targetId, zone, asRef) => this.drag.drop(draggedId, targetId, zone, asRef),
       endDrag: () => this.drag.end(),
 
+      /**
+       * 输入法把预编辑串逐笔写进模型；从组合开始到终文并成一条撤销。
+       * 否则终文比拼音短时那笔算 `delete`，跟预编辑的 `insert` 不合档，
+       * 一次 ⌘Z 就会把中文撤回成拼音。
+       */
+      beginCompositionUndo: () => this.beginUndoGroup(),
+      finishCompositionUndo: (cancelled) => {
+        if (cancelled) this.abortUndoGroup()
+        else this.endUndoGroup('other')
+      },
       composing: () => this.probe.isComposing,
       noteComposition: (step) => {
         const was = this.probe.isComposing
