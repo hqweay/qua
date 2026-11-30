@@ -105,7 +105,7 @@ export function setupChrome(deps: ChromeDeps) {
 
   /** 没拖过时的默认宽（与 CSS 的 `--ui-dock-w-*` 同源） */
   const dockDefaultWidth = (side: 'left' | 'right'): number =>
-    cssLength(`--ui-dock-w-${side}`, side === 'left' ? 236 : 320)
+    cssLength(`--ui-dock-w-${side}`, side === 'left' ? 236 : 360)
 
   /**
    * 另一侧**当前占的宽度**：关着的槽不占列（与 CSS 的列宽归零一致）。

@@ -2,7 +2,11 @@
 
 /*
  * 三槽：**同一种材质的分层**（原型 v5 的口径）。
- *   侧槽用一档比 sunken 更贴近纸面的底色、中心槽用 surface —— 层级靠很轻的底色差。
+ *   侧槽＝沉下去的一档（sunken）、中心槽＝surface —— 层级只靠底色差。
+ *   一张槽纸从它自己的 tab 条一直到卡底是同一个底；窗口顶栏是三列共用的
+ *   surface 层，不按列染色（顶栏分组不按列，中心导航/工具会落到槽头上）。
+ *   槽纸铺满轨道，内容（tab 条与卡）左右各留 10px：与顶栏 padding 同档，
+ *   纸能贴到窗口边，卡又不贴纸边。
  *   不画槽间竖线：线会被卡片盖成半截，反而读成残边；分家交给底色与对齐。
  */
 .dock {
@@ -16,7 +20,7 @@
 }
 .dock[data-dock='left'],
 .dock[data-dock='right'] {
-  background: var(--ui-surface-dock);
+  background: var(--ui-surface-sunken);
 }
 /* 槽的按钮组已上收到贯通顶栏：这里只是那一组的 DOM 容器，不再自带高度与留白。
    `.dock-title` 仍在 DOM 里（槽组件用它挂名字），但顶栏靠图标分组，文字不露面。 */
@@ -96,7 +100,7 @@
    */
   row-gap: var(--ui-gap-4);
   column-gap: var(--ui-gap-2);
-  padding: var(--ui-gap-2);
+  padding: var(--ui-gap-4);
 }
 /*
  * **右下角让给常驻角标**：`#badge` 是 fixed 贴右下的诊断 chrome（横跨右槽整宽、贴着窗口底边）。
@@ -811,6 +815,7 @@ button.ghost.wide {
  * 滚动只发生在 `.dock-tabs-view` 里；`+` 是槽的入口，留在视口外右缘。
  * 不再画常驻底边：它会和第一张卡的边并成一条双线（顶栏去下边线同一条口径），
  * 分隔交给当前页的下划线。
+ * 底色跟槽走（transparent）：tab 条是槽自己的抬头，另刷 surface 会在槽里切一条白带。
  */
 .dock-tabs {
   display: flex;
@@ -818,8 +823,8 @@ button.ghost.wide {
   flex: 0 0 auto;
   height: 28px;
   gap: var(--ui-gap-1);
-  padding: 0 var(--ui-gap-2);
-  background: var(--ui-surface);
+  padding: 0 var(--ui-gap-4);
+  background: transparent;
 }
 .dock-tabs-view {
   display: flex;

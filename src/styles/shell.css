@@ -106,7 +106,7 @@ input {
 /*
   三槽并排（2026-10-19 晚：**入口条作废**）。
   · 三槽**同一种材质**（都是 --bg），只靠一条分隔线分家
-  · 宽度：左 236 / 右 320，两侧下限 180，中心槽保底 480（窗口 < 840 时解除）
+  · 宽度：左 236 / 右 360，两侧下限 180，中心槽保底 480（窗口 < 840 时解除）
   · ⚠️ 槽关闭**不许用 `display:none`**：网格里它会把整列塌成 0 宽、
        连中心槽一起压没（原型实测踩过）。这里用列宽归零 + visibility。
 */
@@ -122,14 +122,15 @@ input {
    * · 槽关闭用列宽 0 + visibility（**不用 display:none**：网格里它会把整列塌掉）。
    *   关闭必须**连同下限一起归零**，否则 `minmax(180px, 0)` 会把列撑回 180。
    */
-  /* 左槽卡头文字左缘跟交通灯左缘；右槽外缘跟顶栏最右按钮。
-     轨道同步加宽同样的量——缩进的是槽的位置，不是槽里卡片。 */
-  --dock-left-inset: 10px;
-  --dock-right-inset: var(--ui-gap-4);
-  --dock-left-min: calc(var(--ui-dock-min) + var(--dock-left-inset));
-  --dock-right-min: calc(var(--ui-dock-min) + var(--dock-right-inset));
-  --dock-left-w: calc(var(--ui-dock-w-left) + var(--dock-left-inset));
-  --dock-right-w: calc(var(--ui-dock-w-right) + var(--dock-right-inset));
+  /*
+   * 槽宽 token 就是**槽纸的可见宽**：轨道直接用 token，不再加减隐藏的 inset。
+   * 内容与顶栏左右各 10px 对齐由槽内的 padding 负责（slots.css）——这样手柄量到、
+   * 落盘、clamp 的是同一个数；关闭/压缩只覆盖下面三条变量。
+   */
+  --dock-left-min: var(--ui-dock-min);
+  --dock-right-min: var(--ui-dock-min);
+  --dock-left-w: var(--ui-dock-w-left);
+  --dock-right-w: var(--ui-dock-w-right);
   --dock-center-min: var(--ui-center-min);
   grid-template-columns:
     minmax(var(--dock-left-min), var(--dock-left-w))
@@ -139,12 +140,7 @@ input {
   overflow: hidden;
   background: var(--ui-surface);
 }
-#dock-left {
-  margin-inline-start: var(--dock-left-inset);
-}
-#dock-right {
-  margin-inline-end: var(--dock-right-inset);
-}
+/* 槽纸铺满整条轨道：内缩在槽自己的内容里（slots.css），这里不再给槽加边。 */
 
 /* ---------------------------------------------------------- 贯通顶栏
    一条 absolute 的窗口级横条，不是 grid 的第一行：三槽的列算法（关槽不塌列、
