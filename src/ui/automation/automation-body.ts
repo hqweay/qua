@@ -29,8 +29,8 @@ import {
 import { DECL_BY_NAME } from '../../core/commands/decls.ts'
 import { STEP_COMMANDS } from '../../core/automation/run.ts'
 import { mentionsContentAtoms } from '../../core/automation/automation.ts'
-import { renderIcon } from '../../view/icons.ts'
-import { canonicalAutomation, followsRefs, isDirectOnly, readAutomation } from '../../core/automation/automation.ts'
+import { renderIcon, type IconName } from '../../view/icons.ts'
+import { canonicalAutomation, followsRefs, isDirectOnly, readAutomation, withBranchWhen } from '../../core/automation/automation.ts'
 import { topUpOf, triggerQueryFromWhen, withUp } from '../../core/automation/trigger-query.ts'
 import { displayNameOf } from '../../core/identity/alias.ts'
 import type { QueryNode, QuerySpec } from '../../core/query/query.ts'
@@ -111,7 +111,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     return true
   }
 
-  /** 分支头：序号 ＋ ↑↓×（兜底支不参与换序；仅剩一支时不能删） */
+  /** 分支头：序号 ＋ ↑↓／末支的兜底开关／×（兜底支不参与换序；仅剩一支时不能删） */
   const branchHead = (def: AutomationDef, index: number): HTMLElement => {
     const head = document.createElement('div')
     head.className = 'blk-auto-branch-head'
@@ -120,13 +120,14 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     label.className = 'blk-auto-branch-label'
     label.textContent = t('ui.automation.branchLabel', { n: String(index + 1) })
     head.appendChild(label)
-    const act = (id: string, glyph: string, hint: string, disabled: boolean, run: () => void): void => {
+    const act = (id: string, glyph: string, hint: string, disabled: boolean, run: () => void, icon?: IconName): void => {
       if (disabled) return
       const b = document.createElement('button')
       b.type = 'button'
       b.className = 'blk-auto-branch-act'
       b.dataset.act = id
-      b.textContent = glyph
+      if (icon) renderIcon(b, `lucide:${icon}`, icon)
+      else b.textContent = glyph
       b.title = hint
       b.setAttribute('aria-label', hint)
       b.addEventListener('click', run)
@@ -134,6 +135,14 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     }
     act('up', '↑', t('ui.automation.branchUp'), !canSwap(def, index, index - 1), () => moveBranch(def, index, -1))
     act('down', '↓', t('ui.automation.branchDown'), !canSwap(def, index, index + 1), () => moveBranch(def, index, 1))
+    // 兜底只认「末条 + 无 when」这个结构状态；开关只长在末支上，不新增角色字段
+    if (index === def.branches.length - 1) {
+      if (def.branches[index]!.when === undefined) {
+        act('fallback-off', t('ui.automation.branchSetCondition'), t('ui.automation.branchSetConditionHint'), false, () => deps.editWhen(index), 'filter')
+      } else {
+        act('fallback-on', t('ui.automation.branchSetFallback'), t('ui.automation.branchSetFallbackHint'), false, () => write(withBranchWhen(def, index, undefined)), 'chevrons-down')
+      }
+    }
     act('del', '×', t('ui.automation.branchRemove'), def.branches.length <= 1, () => {
       write({ ...def, branches: def.branches.filter((_, i) => i !== index) })
     })
