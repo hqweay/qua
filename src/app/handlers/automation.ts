@@ -30,8 +30,13 @@ export const AUTOMATION_HANDLERS: Record<string, Handler> = {
   },
   /**
    * 手动链目标：显式 `blockId` 优先（菜单/面板给的）；没有就看块选区——
-   * 多选时走 `run-targets`（整批一步撤销），单选/无选区仍走当前块。
-   * 键位没有 `blockId`，这一档就是多选块按 ⌘↵ 能作用到全部选中块的入口。
+   * 多选走 `run-targets`（整批一步撤销），单选/无选区仍走当前块。
+   *
+   * ⚠️ 一个动作有多个入口时，新目标来源要逐入口接：这里读块选区，命令面板按
+   *   `args.targetIds` 传同一份 `selectedRootIds()`。键位入口没有 args，只能由
+   *   handler 读运行时状态；少接一处时两边各自成立，只在切换入口时暴露
+   *   （面板能跑多选、⌘↵ 只跑当前块，写进的数据还都是对的——测试也抓不到）。
+   *   判据住在 `shared.ts` 的 `targetBlock` 产地，别为每个入口各造一条命令。
    */
   'core.automation/run': (a, app) => {
     const automationId = S(a.automationId)
