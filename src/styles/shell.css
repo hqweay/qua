@@ -150,7 +150,7 @@ input {
   height: var(--ui-topbar-h);
   padding: 0 var(--ui-gap-4);
   background: var(--ui-surface);
-  border-bottom: var(--ui-sep) solid var(--ui-border-subtle);
+  /* 常驻 chrome 退让：与中心槽同色，不画常驻下边线；装载时才有 ::after 这道临时信号。 */
   color: var(--ui-text-secondary);
 }
 /* 这条顶栏就是窗口标题栏：整条可拖窗，可点的元素逐个标回 no-drag。
