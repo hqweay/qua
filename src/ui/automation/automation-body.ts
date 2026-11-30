@@ -128,7 +128,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       b.dataset.act = id
       if (icon) renderIcon(b, `lucide:${icon}`, icon)
       else b.textContent = glyph
-      b.title = hint
+      b.dataset.tip = hint
       b.setAttribute('aria-label', hint)
       b.addEventListener('click', run)
       head.appendChild(b)
@@ -265,13 +265,17 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
    * 本体 inline-flex（图标与文字**同轴居中**，不再和 inline 基线搏斗）；
    * 文字包进内层 label——省略号是 label 的职责（flex 容器自己省略不了裸文本节点）。
    */
-  const chip = (text: string, cls: string, onClick?: () => void): HTMLElement => {
+  const chip = (text: string, cls: string, onClick?: () => void, hint?: string): HTMLElement => {
     const c = document.createElement(onClick ? 'button' : 'span')
     if (onClick) {
       ;(c as HTMLButtonElement).type = 'button'
       c.addEventListener('click', onClick)
     }
     c.className = `blk-auto-chip ${cls}`
+    if (hint) {
+      c.dataset.tip = hint
+      c.setAttribute('aria-label', hint)
+    }
     const label = document.createElement('span')
     label.className = 'blk-auto-chip-label ui-ellipsis'
     label.textContent = text
@@ -645,31 +649,34 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     // 主语显式化：条件说的是「目标块」——手动时是你选的那块，批量时是每一块，事件时是变化的块
     line.appendChild(chip(t('ui.automation.condSubject'), 'is-subject'))
     const when = def.branches[branchIndex]?.when
+    const edit = (): void => deps.editWhen(branchIndex)
     if (when === undefined) {
-      // 兜底分支（末条无 when）：只读显示；仍可点「编辑条件」给它加上 when
-      line.appendChild(chip(t('ui.automation.branchFallback'), 'is-muted'))
+      // 兜底：只读 chip 说清它是什么；没有可点条件时才留一枚编辑入口
+      line.appendChild(chip(t('ui.automation.branchFallback'), 'is-muted', undefined, t('ui.automation.branchFallbackHint')))
+      line.appendChild(chip(t('ui.automation.editCond'), 'is-edit', edit, t('ui.automation.editCondHint')))
     } else if (JSON.stringify(when) === '{"any":[]}') {
       // 新加分支的空条件占位：查询层匹配不到任何块，提示去设条件而不是声称「不加限制」
-      line.appendChild(chip(t('ui.automation.branchPending'), 'is-empty', () => deps.editWhen(branchIndex)))
+      line.appendChild(chip(t('ui.automation.branchPending'), 'is-empty', edit, t('ui.automation.branchPendingHint')))
     } else {
       const warns = condWarnOf(when)
       const hasFresh = def.triggers.some((tr) => tr !== 'manual' && tr.birth === true)
-      condChips(when).forEach((text, i) => {
-        const c = chip(text, 'is-cond', () => deps.editWhen(branchIndex))
-        // 错配提示走记号＋悬停（界面少字）：内容依赖的条件在「新建子块」触发下
-        // 出生即不命中——警告色图标点出哪一枚 chip 有这个 caveat，解释悬停里给
+      const texts = condChips(when)
+      texts.forEach((text, i) => {
+        const c = chip(text, 'is-cond', edit, t('ui.automation.condChipHint'))
+        // 错配提示走记号＋悬停：内容依赖的条件在「新建子块」触发下出生即不命中；
+        // 解释挂在图标上，chip 自己的悬停继续回答「点它干什么」
         if (hasFresh && warns[i] === true) {
           c.dataset.severity = 'warn'
-          c.dataset.tip = t('ui.automation.freshContentHint')
           const ico = document.createElement('span')
-          ico.className = 'blk-auto-sev-ico'
+          ico.dataset.tip = t('ui.automation.freshContentHint')
           renderIcon(ico, 'lucide:alert-triangle', 'circle-help', 'sm')
           c.prepend(ico)
         }
         line.appendChild(c)
       })
+      // 条件拆不出 chip 时仍留一个编辑入口，避免这一支改不了条件
+      if (texts.length === 0) line.appendChild(chip(t('ui.automation.editCond'), 'is-edit', edit, t('ui.automation.editCondHint')))
     }
-    line.appendChild(chip(t('ui.automation.editCond'), 'is-edit', () => deps.editWhen(branchIndex)))
     rows.push(line)
     return rows
   }
