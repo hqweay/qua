@@ -103,10 +103,11 @@
 }
 
 /*
- * 侧槽卡片是纸面上的区块，不是浮起来的面板：底色差已经给可点性，影与圆角退让。
+ * 侧槽卡片是纸面上的区块，不是浮起来的面板：底色差给层级，一根淡线给边界；影与圆角退让。
  */
 .dock-card {
   background: var(--ui-surface-raised);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-sm);
   overflow: hidden;
 }
@@ -193,10 +194,11 @@
   justify-content: center;
   border-radius: var(--ui-radius-sm);
   background: var(--ui-surface-raised);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
   color: var(--ui-text-secondary);
 }
 .dock-tile-main:hover {
-  /* 中性叠色不换底：卡底是 raised＋影，悬停沉底色会读作按下；变 accent 则与选中分不开 */
+  /* 中性叠色不换底：卡底是 raised＋淡线，悬停沉底色会读作按下；变 accent 则与选中分不开 */
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
@@ -653,8 +655,9 @@ button.ghost.wide {
   font-variant-numeric: tabular-nums;
   border-radius: var(--ui-radius-sm);
 }
+/* 月标签是命令按钮（回本月），与日期格不同：格是内容目标，才用强调色预告跳转。 */
 .cal-label:hover {
-  background: var(--ui-accent-soft);
+  background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
 .cal-nav {
