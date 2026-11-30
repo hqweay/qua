@@ -539,11 +539,14 @@ button.ghost.wide {
   background: var(--ui-surface-sunken);
   color: var(--ui-text);
 }
-/* 当前面：只靠底色与字重，不加边框（与槽里其它小控件一致） */
+/* 当前面：跟槽 tab 同一套下划线，不再另立一档药丸。 */
 .belongs-tab[data-active='1'] {
-  background: var(--ui-accent-soft);
+  background: none;
   color: var(--ui-text);
   font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 .belongs-row {
   padding-inline-start: calc(var(--ui-indent) * var(--depth, 0));
@@ -859,13 +862,17 @@ button.ghost.wide {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-/* 当前页：字色与下划线同时到位，不靠底色抢卡面的注意力 */
 .dock-tab[data-active='1'] {
-  /* 当前页的名字不参与收缩：一排 tab 里，首先读得全的应该是它 */
+  /* 当前页：字色与下划线同时到位，不靠底色抢卡面的注意力 */
   flex-shrink: 0;
   color: var(--ui-text);
-  box-shadow: inset 0 -2px 0 var(--ui-text);
   font-weight: 600;
+}
+/* 下划线只跟字走：整条 tab 画底线会越过关闭按钮，左缘看着比字宽一截。 */
+.dock-tab[data-active='1'] > .dock-tab-title {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
 }
 .dock-tab[data-drop='1'] {
   background: var(--ui-bg-hover);

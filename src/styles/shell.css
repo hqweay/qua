@@ -122,10 +122,14 @@ input {
    * · 槽关闭用列宽 0 + visibility（**不用 display:none**：网格里它会把整列塌掉）。
    *   关闭必须**连同下限一起归零**，否则 `minmax(180px, 0)` 会把列撑回 180。
    */
-  --dock-left-min: var(--ui-dock-min);
-  --dock-right-min: var(--ui-dock-min);
-  --dock-left-w: var(--ui-dock-w-left);
-  --dock-right-w: var(--ui-dock-w-right);
+  /* 左槽卡头文字左缘跟交通灯左缘；右槽外缘跟顶栏最右按钮。
+     轨道同步加宽同样的量——缩进的是槽的位置，不是槽里卡片。 */
+  --dock-left-inset: 10px;
+  --dock-right-inset: var(--ui-gap-4);
+  --dock-left-min: calc(var(--ui-dock-min) + var(--dock-left-inset));
+  --dock-right-min: calc(var(--ui-dock-min) + var(--dock-right-inset));
+  --dock-left-w: calc(var(--ui-dock-w-left) + var(--dock-left-inset));
+  --dock-right-w: calc(var(--ui-dock-w-right) + var(--dock-right-inset));
   --dock-center-min: var(--ui-center-min);
   grid-template-columns:
     minmax(var(--dock-left-min), var(--dock-left-w))
@@ -134,6 +138,12 @@ input {
   height: 100vh;
   overflow: hidden;
   background: var(--ui-surface);
+}
+#dock-left {
+  margin-inline-start: var(--dock-left-inset);
+}
+#dock-right {
+  margin-inline-end: var(--dock-right-inset);
 }
 
 /* ---------------------------------------------------------- 贯通顶栏

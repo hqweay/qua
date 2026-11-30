@@ -461,8 +461,8 @@ page.evaluate: TypeError: port.postMessage is not a function
 
 ### 4.8 自定义标题栏：系统那一条隐藏了，红黄绿仍是原生控件
 
-- **配置**：mac `titleBarStyle: 'hidden'` ＋ `trafficLightPosition: { x: 12, y: 15 }`
-  （灯按到 42px 网页顶栏的竖中线）；其它平台 `hidden` 会连窗口控制一起去掉，
+- **配置**：mac `titleBarStyle: 'hidden'` ＋ `trafficLightPosition: { x: 16, y: 15 }`
+  （x=16 与左槽 tab 文字左缘同一条竖线；y=15 按到 42px 顶栏竖中线）；其它平台 `hidden` 会连窗口控制一起去掉，
   必须配 `titleBarOverlay: { height: 42 }` 把最小化／最大化／关闭找回到右上角。
   **不要** `frame: false` 加自绘按钮：会丢掉原生全屏／最大化语义与无障碍；
   `roundedCorners` 保持默认（设 `false` 会让窗口不可全屏）。

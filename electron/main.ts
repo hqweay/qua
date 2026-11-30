@@ -323,7 +323,7 @@ function createWindow(_libraryId?: string, title?: string): BrowserWindow {
    */
   const windowChrome =
     process.platform === 'darwin'
-      ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 12, y: 15 } }
+      ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 16, y: 15 } }
       : { titleBarStyle: 'hidden' as const, titleBarOverlay: { height: 42 } }
 
   const w = new BrowserWindow({
