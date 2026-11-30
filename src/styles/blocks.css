@@ -3977,6 +3977,8 @@
   min-height: 1lh;
 }
 .blk-auto-branch-label {
+  flex: 0 0 auto;
+  margin-right: auto;
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
 }
@@ -4076,6 +4078,7 @@ button.blk-auto-chip {
 }
 .blk-auto-add {
   align-self: flex-start;
+  margin-left: auto;
   font: inherit;
   font-size: var(--ui-fs-xs);
   border: none;

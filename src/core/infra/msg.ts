@@ -798,6 +798,7 @@ export const MSG = {
   'ui.automation.editCond': '编辑条件…',
   'ui.automation.complexCond': '复合条件',
   'ui.automation.addStep': '＋ 再加一步',
+  'ui.automation.addStepEmptyHint': '这条分支还没有步骤，当前不会执行任何动作；点这里加一步',
   'ui.automation.addStepTitle': '加哪一步',
   'ui.automation.removeStep': '去掉这一步',
   'ui.automation.pickProp': '选字段…',

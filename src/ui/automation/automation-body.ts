@@ -716,6 +716,11 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     add.type = 'button'
     add.addEventListener('click', () => openStepMenu(def, steps.length, branchIndex))
     add.textContent = t('ui.automation.addStep')
+    // 空分支不是「还没加步骤」这么轻：它现在什么都不做，悬停要说清后果
+    if (steps.length === 0) {
+      add.dataset.tip = t('ui.automation.addStepEmptyHint')
+      add.setAttribute('aria-label', `${t('ui.automation.addStep')}。${t('ui.automation.addStepEmptyHint')}`)
+    }
     rows.push(add)
     return rows
   }

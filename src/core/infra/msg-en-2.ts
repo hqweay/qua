@@ -278,6 +278,7 @@ export const EN2 = {
   'ui.automation.editCond': 'Edit conditions…',
   'ui.automation.complexCond': 'Compound condition',
   'ui.automation.addStep': '+ Add another step',
+  'ui.automation.addStepEmptyHint': 'This branch has no steps yet and does nothing; click to add one',
   'ui.automation.addStepTitle': 'Which step to add',
   'ui.automation.removeStep': 'Remove this step',
   'ui.automation.pickProp': 'Pick a field…',
