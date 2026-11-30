@@ -719,7 +719,7 @@ export const MSG = {
   'ui.automation.cycleAllChoices': '全部选项',
   'ui.automation.cycleNoChoices': '没有可用选项',
   'ui.automation.cyclePickChoices': '选选项…',
-  'ui.automation.cyclePickChoicesTitle': '循环哪些选项（点一次切一个）',
+  'ui.automation.cyclePickChoicesTitle': '循环哪些选项（逐项勾选，选完按 Esc 关闭）',
   'ui.automation.cycleChoiceBad': '循环白名单格式不对——只认选项 id 列表',
   'ui.automation.cycleChoiceForeign': '循环白名单里有不属于这个属性的选项',
   'ui.automation.cycleUnsupported': '这条属性不能循环：只有勾选框或单值选项可以',

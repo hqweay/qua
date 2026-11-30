@@ -38,6 +38,17 @@ import { queryChips } from '../query/query-builder.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Row } from '../overlay/layers.ts'
 
+/** 常开菜单的回执：逐项写回后刷新勾选态，不重建菜单 */
+export interface MenuHandle {
+  setRows(rows: Row[]): void
+}
+
+/** 步骤在定义里的稳定坐标：常开菜单里 step 对象会被 canonical 换掉，不能按身份找 */
+interface StepAt {
+  branchIndex: number
+  stepIndex: number
+}
+
 /** 身体的宿主能力（装配层注入；组件自己不碰命令面与浮层） */
 export interface AutomationBodyDeps {
   /** 候选清单的读面（步骤参数的 picker 数据；机器面同源，不另建清单） */
@@ -53,8 +64,8 @@ export interface AutomationBodyDeps {
   getBlock(): Block | undefined
   /** store 订阅（外部改动 ⇒ sync）；返回退订函数 */
   subscribe(fn: (source?: unknown, ids?: readonly string[]) => void): () => void
-  /** 打开一个选择菜单（行由组件造；浮层归装配层） */
-  openMenu(rows: Row[], onPick: (row: Row) => void, title: string): void
+  /** 打开一个选择菜单（行由组件造；浮层归装配层）；keepOpen 时回执可刷新勾选态 */
+  openMenu(rows: Row[], onPick: (row: Row) => void, title: string, keepOpen?: boolean): MenuHandle
   /**
    * 运行（目标选择也在装配层）：打开的选择器**就是「如果」的命中集**——
    * 有条件列命中块（外加「全部运行」一行），没条件才是全库可搜（每块都算数）。
@@ -682,7 +693,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     const rows: HTMLElement[] = []
     const steps = def.branches[branchIndex]?.steps ?? []
     steps.forEach((step, i) => {
-      rows.push(stepRow(step, i))
+      rows.push(stepRow(step, i, branchIndex))
     })
     const add = document.createElement('button')
     add.className = 'blk-auto-add'
@@ -693,7 +704,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     return rows
   }
 
-  const stepRow = (step: AutomationStep, index: number): HTMLElement => {
+  const stepRow = (step: AutomationStep, index: number, branchIndex: number): HTMLElement => {
     const row = document.createElement('div')
     row.className = 'blk-auto-step'
     const decl = DECL_BY_NAME.get(step.cmd)
@@ -702,7 +713,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     title.className = 'blk-auto-step-cmd'
     title.textContent = decl?.title ?? step.cmd
     row.appendChild(title)
-    for (const cell of stepCells(step)) row.appendChild(cell)
+    for (const cell of stepCells(step, { branchIndex, stepIndex: index })) row.appendChild(cell)
     const del = document.createElement('button')
     del.type = 'button'
     del.className = 'blk-auto-step-del'
@@ -731,7 +742,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     return c
   }
 
-  const stepCells = (step: AutomationStep): HTMLElement[] => {
+  const stepCells = (step: AutomationStep, at: StepAt): HTMLElement[] => {
     const decl = DECL_BY_NAME.get(step.cmd)
     const required = (decl?.args?.required as string[] | undefined) ?? []
     const cells: HTMLElement[] = []
@@ -747,7 +758,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       }
       case 'core.props/cycle': {
         cells.push(propCell(step, required.includes('propId')))
-        cells.push(cycleChoicesCell(step))
+        cells.push(cycleChoicesCell(step, at))
         break
       }
       case 'core.tags/add': {
@@ -785,6 +796,18 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     write({ ...def, branches })
   }
 
+  /** 常开菜单专用：按稳定坐标改当前定义里的那一步（canonical 会换掉旧 step 对象） */
+  const withStepAt = (at: StepAt, mutate: (args: Record<string, ArgRef>) => Record<string, ArgRef>): void => {
+    const def = readAutomation(deps.getBlock() ?? ({} as Block))
+    if (!def) return
+    const branches = def.branches.map((b, bi) =>
+      bi === at.branchIndex
+        ? { ...b, steps: b.steps.map((s, si) => (si === at.stepIndex ? { cmd: s.cmd, args: mutate(s.args) } : s)) }
+        : b,
+    )
+    write({ ...def, branches })
+  }
+
   const propCell = (step: AutomationStep, required: boolean): HTMLElement => {
     const propId = typeof step.args.propId === 'string' ? step.args.propId : ''
     return argCell('propId', labelOfProp(propId), t(required ? 'ui.automation.pickProp' : 'ui.automation.pickPropAny'), () => {
@@ -805,20 +828,26 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
    * cycle 步骤的选项白名单：按 `_choices` 定义序显示子集；没给＝全部活选项。
    * 删/摘选项后这里按活选项现算，子集静默收缩且配置面看得见。
    */
-  const cycleChoicesCell = (step: AutomationStep): HTMLElement => {
+  const cycleChoicesCell = (step: AutomationStep, at: StepAt): HTMLElement => {
     const propId = typeof step.args.propId === 'string' ? step.args.propId : ''
     const def = deps.kb.propDefs().find((x) => x.id === propId)
     const choices = def ? choicesOf(def) : []
-    const raw = step.args.choiceIds
-    const ids = Array.isArray(raw) ? (raw as readonly string[]) : undefined
-    const shown =
-      ids === undefined
+    /** 每次从当前定义现取：常开菜单里连点多项时，args 已不是打开那一刻的 step */
+    const currentIds = (): readonly string[] | undefined => {
+      const raw = readAutomation(deps.getBlock() ?? ({} as Block))?.branches[at.branchIndex]?.steps[at.stepIndex]?.args.choiceIds
+      return Array.isArray(raw) ? (raw as readonly string[]) : undefined
+    }
+    const shown = (): string => {
+      const ids = currentIds()
+      return ids === undefined
         ? t('ui.automation.cycleAllChoices')
         : choices.filter((c) => ids.includes(c.id)).map((c) => c.label).join('、') || t('ui.automation.cycleNoChoices')
-    return argCell('choiceIds', shown, t('ui.automation.cyclePickChoices'), () => {
+    }
+    return argCell('choiceIds', shown(), t('ui.automation.cyclePickChoices'), () => {
       if (!def || choices.length === 0) return
-      deps.openMenu(
-        [
+      const rowsOf = (): Row[] => {
+        const ids = currentIds()
+        return [
           { id: '__all', label: t('ui.automation.cycleAllChoices'), group: 'cycle/all' },
           ...choices.map((c) => ({
             id: c.id,
@@ -826,18 +855,26 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
             group: 'cycle/choices',
             ...(ids === undefined || ids.includes(c.id) ? { keyHint: '✓' } : {}),
           })),
-        ],
-        (row) => withStep(step, (args) => {
-          if (row.id === '__all') {
-            const { choiceIds: _drop, ...rest } = args
-            return rest
-          }
-          const next = new Set(ids ?? choices.map((c) => c.id))
-          if (next.has(row.id)) next.delete(row.id)
-          else next.add(row.id)
-          return { ...args, choiceIds: choices.filter((c) => next.has(c.id)).map((c) => c.id) }
-        }),
+        ]
+      }
+      let handle: MenuHandle | undefined = undefined
+      handle = deps.openMenu(
+        rowsOf(),
+        (row) => {
+          withStepAt(at, (args) => {
+            if (row.id === '__all') {
+              const { choiceIds: _drop, ...rest } = args
+              return rest
+            }
+            const next = new Set(currentIds() ?? choices.map((c) => c.id))
+            if (next.has(row.id)) next.delete(row.id)
+            else next.add(row.id)
+            return { ...args, choiceIds: choices.filter((c) => next.has(c.id)).map((c) => c.id) }
+          })
+          handle?.setRows(rowsOf())
+        },
         t('ui.automation.cyclePickChoicesTitle'),
+        true,
       )
     })
   }

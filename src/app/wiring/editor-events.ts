@@ -196,8 +196,9 @@ export function createEditorEvents(deps: EditorEventsDeps) {
       getBlock: () => kb.get(block.id),
       kb,
       subscribe: (fn) => blocks.subscribe(fn),
-      openMenu: (rows, onPick, title) => {
-        layers.openMenu({ rows, title, onPick, anchor: null, searchable: false, focusSearch: false })
+      openMenu: (rows, onPick, title, keepOpen) => {
+        layers.openMenu({ rows, title, onPick, anchor: null, searchable: false, focusSearch: false, keepOpen })
+        return { setRows: (next) => layers.setRows(next) }
       },
       onRun: () => pickRunTarget(block.id),
       onToggle: (on) => {
