@@ -1682,6 +1682,8 @@ export const MSG = {
   'ui.block.foldCollapse': '折叠（点击）',
   'ui.block.foldBody': '折叠内容（子块留着）',
   'ui.block.foldLine': '折叠 / 展开子块（点击）',
+  'ui.block.insertHead': '在正文开头新建块',
+  'ui.block.insertTail': '在正文末尾新建块',
   'ui.block.rowsMore': '还有 {n} 行',
   'ui.block.caption': '标题',
   'ui.block.captionAdd': '添加标题',

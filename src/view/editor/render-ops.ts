@@ -49,7 +49,7 @@ import { HeightCache } from './height-cache.ts'
 import { RowHeightIndex } from './height-index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { assetViewOf, markAssetMissing } from '../asset-views.ts'
-import { LINE_H, fillBlockText, inlineBodyKind, makeBlockEl, makeRefBadgeEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, visibleRowHeight } from './block-dom.ts'
+import { LINE_H, fillBlockText, inlineBodyKind, makeBlockEl, makeInsertMark, makeRefBadgeEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, visibleRowHeight } from './block-dom.ts'
 import { spanAt, offsetAtPoint, rangeAtSpan, paintHits, clearHits } from './hit-paint.ts'
 import type { AnnoHitSpan } from './anno-hover.ts'
 import { inputSession } from './input-session.ts'
@@ -919,7 +919,7 @@ export class RenderOps {
    * 缺省布局下它是 `display: contents`（零几何影响），`row`/`grid` 才由 CSS 给它盒子。
    * 例外：单列流的日记段要一个盒子承载段间留白（样式层决定，装配层不区分）。
    * ⚠️ 虚拟化的窗口切片可能从段中间开始：那一段的 `.sec` 没有段根行，
-   *    `data-sec` 落空串——分割线与「点空白归段」的判据都依赖段根在场。
+   *    `data-sec` 落空串——分割线与段边插入标记都依赖段根在场。
    *
    * **段尾空槽**（`.sec-mount`）：每段末尾留一个**空的** div，装配层把「块底的挂载区」
    * 挂进去。为什么空着而不是由这里建实例：渲染是纯的，实例的生命周期要有人管
@@ -992,11 +992,12 @@ export class RenderOps {
     let sec: HTMLElement | null = null
     /** 给上一段收尾：追加那个空槽（只给有段根的行段） */
     const closeSec = (): void => {
-      if (!sec || sec.dataset.sec === '' || sec.dataset.sec === undefined) return
+      const secId = sec?.dataset.sec ?? ''
+      if (!sec || secId === '') return
       const slot = document.createElement('div')
       slot.className = 'sec-mount'
-      // 它不是「可点空白建块」的地方：挂载区自己有点击语义，落到建块上就是静默多一个空块
-      slot.dataset.noEmptyCreate = '1'
+      // 段尾插入标记住在槽里（挂载区上方那颗＋）；空白本身不再建块
+      if (this.ed.allowInsertMarks) slot.appendChild(makeInsertMark(secId, 'tail'))
       /**
        * **编辑岛标记**（`.sec-mount` 与露面行的身体共用这一格）。
        *
@@ -1245,10 +1246,10 @@ export class RenderOps {
       {
         single,
         /**
-         * **标题-正文气口**：只有「点空白能建块」的编辑面（主编辑面）才给。
+         * **标题-正文气口**：只有画段边插入标记的编辑面（主编辑面）才给。
          * 离屏预量也走这个 wrapper ⇒ 量到的行高与真行一致（含那 16px）。
          */
-        titleGap: this.ed.allowBlankCreate,
+        titleGap: this.ed.allowInsertMarks,
         ancestors: this.ancestors.get(r.block.id) ?? [],
         quoteCtx: quoteCtxOf(this.ancestors.get(r.block.id) ?? [], find),
         folded: foldStateOf(this.ed.doc),

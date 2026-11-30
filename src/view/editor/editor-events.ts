@@ -15,7 +15,7 @@
  */
 import { bindDropTarget, dropHint, dropZone, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, type DropPlace } from '../dnd.ts'
 import { clipboardImageFiles } from '../clipboard-files.ts'
-import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland, inTitleGap } from './block-dom.ts'
+import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland } from './block-dom.ts'
 import { refsFromHtml } from './clipboard-flavor.ts'
 import type { ClipboardRefs } from './clipboard-flavor.ts'
 import type { TriggerChar } from '../../core/infra/trigger.ts'
@@ -129,13 +129,13 @@ export interface EditorBridge {
   /** 容器元素（真编辑区）*/
   container: HTMLElement
   /**
-   * **「点空白建块」的监听面**。
+   * **编辑区的事件监听面**（通常比 `container` 大一圈）。
    *
    * ⚠️ 与 `container` 分开是**实测逼出来的**：`#editor` 是 `width:100%` 的块级 div，
-   *    高度只包住它的块；它下方那段「还能往下写」的气口属于 `#scroll` ⇒ 点那里时
-   *    事件目标根本不是编辑器，`container` 上的 `click` 监听器**不会触发**
-   *    （2026-10-20 探针复现：点 y=500..700 全部命中 `#scroll`，一个块都没建）。
-   *    所以「空白处」必须是**编辑器连同它的气口**这一整块，由装配层给出。
+   *    高度只包住它的块；它下方那段文档尾缓冲属于 `#scroll` ⇒ 点那里时事件目标
+   *    根本不是编辑器，`container` 上的 `click` 监听器**不会触发**
+   *    （2026-10-20 探针复现：点 y=500..700 全部命中 `#scroll`）。
+   *    所以监听面必须是**编辑器连同它的文档尾**这一整块，由装配层给出。
    */
   blankArea: HTMLElement
   /** 某个 DOM 节点属于哪个块 */
@@ -417,18 +417,13 @@ export interface EditorBridge {
   toggleCollapse: (blockId: string) => void
   toggleChildrenCollapse: (blockId: string) => void
   /**
-   * **点空白处 ⇒ 建一个顶层空块**。
+   * **点＋ ⇒ 在段的某一边建/复用空块**（head＝第一个子块之前，tail＝末尾）。
    *
-   * 判据：我们的编辑器是**单 contenteditable 容器 ＋ 扁平块 DOM**，容器里不属于
-   * 任何 `.blk` 的区域（行尾气口、窗口外的占位）**没有块可落光标** ⇒ 点那里毫无反应。
-   * 常见解法是「最后一块下方悬停出一个 `+`，点击建**无缩进的顶层块**并落光标」。
-   * 我们用更省的形状：**点空白即建**，不画常驻 `+`（悬停才现的图标是可发现性成本，
-   * 我们用「点了就有反应」换它）。
-   *
-   * ⚠️ 返回 false 表示「这里不该由我处理」（例如点中的其实是个块）——调用方据此
-   *    决定是否 preventDefault。**不返回布尔就无法区分「没建」与「建了」**。
+   * 渲染层在页/日记标题下的气口与段尾挂载区上方各放一颗可点的＋；
+   * 空白本身不写文档（它同时是「点走、取消选择」，一个手势不能既放弃又写库）。
+   * 返回是否接住（根不在本编辑器文档里 ⇒ false）。
    */
-  clickEmptyArea: (clientY: number, clientX: number, place: OpenAction) => boolean
+  insertAtSectionEdge: (rootId: string, edge: 'head' | 'tail') => boolean
   /** 点进空天格子（复盘兜底）：物化那天归装配层；`place` 已翻译好修饰键 */
   onShellActivate: (date: string, place: OpenAction) => void
   /** 分段大纲的组头翻折叠（扣行重装是装载单位的知识，归装配层）；组键＝组页 id */
@@ -898,14 +893,6 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      */
     const path = e.composedPath()
     /**
-     * **标题与正文之间的气口不是「行内」**：它是根行下面的 padding，点它要能
-     * 建块。判据（`inTitleGap`）只认页/日记根行的那条带子；其余 `.blk` 一律算行内。
-     */
-    const inBlock = path.some(
-      (n) => n instanceof HTMLElement && n.classList.contains('blk') && !inTitleGap(n, e.clientY),
-    )
-    const inCrumb = path.some((n) => n instanceof HTMLElement && n.id === 'crumbs-trail')
-    /**
      * **别的视图**（挂载区 / 查询结果 / 反链）各有自己的编辑器实例，而它们的 DOM 可能落在
      * 正文的 `blankArea`（`#scroll`）里面 ⇒ 点它们时事件也会冒到**正文**的这套监听上。
      *
@@ -925,13 +912,31 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     /**
      * 空天格子（复盘兜底）：整列都是纯 DOM，点任何地方＝「开始写这一天」。
      * 必须最先判——格子里的行复用了 `.blk` 的视觉（没有 blockId），
-     * 落进后面的块分支或「点空白建块」都会把它吞掉。
+     * 落进后面的块分支会把它吞掉。
      */
     const shellSec = path.find(
       (n): n is HTMLElement => n instanceof HTMLElement && n.classList.contains('sec') && n.dataset.shell !== undefined,
     )
     if (shellSec?.dataset.shell) {
       br.onShellActivate(shellSec.dataset.shell, openActionOf(e))
+      e.preventDefault()
+      return
+    }
+
+    /**
+     * **＋ ＝ 插入**：渲染层在页/日记标题下的气口与段尾挂载区上方各放一颗
+     * `[data-insert-edge]`。这是空白边上唯一的鼠标写入口——空白本身不建块
+     * （点空白同时是「点走/取消选择」，同一个手势不能既放弃又写库）。
+     * 判据落在标记上，不按坐标猜位置：可见的＋就是可点的＋。
+     */
+    const insertMark = path.find(
+      (n): n is HTMLElement => n instanceof HTMLElement && n.dataset.insertEdge !== undefined,
+    )
+    if (
+      insertMark?.dataset.insertRoot &&
+      (insertMark.dataset.insertEdge === 'head' || insertMark.dataset.insertEdge === 'tail')
+    ) {
+      br.insertAtSectionEdge(insertMark.dataset.insertRoot, insertMark.dataset.insertEdge)
       e.preventDefault()
       return
     }
@@ -1086,22 +1091,6 @@ export function bindEditorEvents(br: EditorBridge): () => void {
         br.onRefClick({ to: '', runId: atomEl.dataset.atomId }, atomEl, mods)
       }
       e.preventDefault()
-      return
-    }
-
-    /**
-     * **点空白处 ⇒ 建顶层空块**。
-     *
-     * 判据是「路径里没有 `.blk` 也没有面包屑」——扁平 DOM 下行与行之间的真实事件目标
-     * 常常既不是容器也不是块（是 `#scroll`／`#doc` 这类祖先），那正是要救的场景。
-     * ⚠️ 用 `click` 而不是 `mousedown`：gutter 三件（折叠/导轨/待办）走 mousedown 且
-     *    已 `preventDefault`，所以它们**不会**走到这里；而点空白要在鼠标抬起后建块，
-     *    否则一次拖拽选择文字也会顺带建块。
-     */
-    if (!inBlock && !inCrumb) {
-      // 块选区刚拖出来时，mouseup 后的 click 可能落在空白区 ⇒ 不能当成「点空白建块」
-      if (br.hasBlockSelection()) return
-      if (br.clickEmptyArea(e.clientY, e.clientX, openActionOf(e))) e.preventDefault()
       return
     }
 
@@ -1301,6 +1290,15 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * ⓞ 的插入点拦截放在它前面，右键照旧不挪光标。
      */
     if (e.button !== 0) return
+
+    /**
+     * **＋**：按下不挪光标、不起文本选区；动作放在 `click` 里——按下就插的话，
+     * 从＋上起手的一次拖拽也会顺手建块。
+     */
+    if (target.closest('[data-insert-edge]')) {
+      e.preventDefault()
+      return
+    }
 
     // ① 折叠三角：只给有子块的行生成，所以这里不需要判 empty
     const fold = target.closest<HTMLElement>('[data-fold-for]')

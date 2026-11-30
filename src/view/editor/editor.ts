@@ -127,7 +127,7 @@ import { deferAliasGate } from '../../core/kb/alias-gate.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
 // 用户可见文案一律走 t
 import { t } from '../../core/infra/msg.ts'
-import { ALLOWED_ROW_CHILDREN, BODY_HIDDEN_LIFECYCLE, BODY_HOST_SELECTOR, EDIT_ISLAND_ATTR, inTitleGap, isReadonlyBlock, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
+import { ALLOWED_ROW_CHILDREN, BODY_HIDDEN_LIFECYCLE, BODY_HOST_SELECTOR, EDIT_ISLAND_ATTR, isReadonlyBlock, rowHasEmbedViewBody, type BlockAction } from './block-dom.ts'
 import { ReloadPolicy } from './reload-policy.ts'
 import { spanAt, type PlainSpan } from './hit-paint.ts'
 import { AnnoHover, type AnnoHitSpan } from './anno-hover.ts'
@@ -278,11 +278,11 @@ export interface ViewOpts {
    */
   write: Run
   /**
-   * **「点空白建块」的监听面**——通常比 `container` 大一圈
-   * （编辑器 ＋ 它下方那段「还能往下写」的气口）。
+   * **事件监听面**——通常比 `container` 大一圈（编辑器 ＋ 它下方那段文档尾缓冲）。
    *
-   * ⚠️ 省略时退化成 `container` 自己：那样点气口不建块（2026-10-20 探针实测，
-   *    事件目标落在 `#scroll` 上，监听器根本不触发）。装配层**应当显式传**。
+   * 点击、拖拽落点都绑在它上面；空白本身不建块，但＋与挂载区可能在 `container`
+   * 之外的滚动空隙里。⚠️ 省略时退化成 `container` 自己（2026-10-20 探针实测：
+   * 事件目标落在 `#scroll` 上，监听器根本不触发）。装配层**应当显式传**。
    */
   blankArea?: HTMLElement
   doc: Doc
@@ -291,8 +291,8 @@ export interface ViewOpts {
    * 省略时编辑器自建一个（单视图兼容；测试/独立实例用）。
    */
   store?: BlockStore
-  /** 是否允许「点空白建块」；反链/查询记录视图设为 false（视图序不是真实兄弟序） */
-  allowBlankCreate?: boolean
+  /** 是否画段边的插入标记（＋）；反链/查询记录视图设为 false（视图序不是真实兄弟序） */
+  allowInsertMarks?: boolean
   /** 是否允许删除 section 根；反链视图设为 false（删源块走命令面） */
   allowRootRemove?: boolean
   /**
@@ -795,14 +795,14 @@ export class BlockEditor {
    *    于是边界永远看不到「写过」。块的粒度不受编辑期怎么切的影响。
    */
   private edited = new Set<string>()
-  /** 「点空白建块」的监听面：比 container 大一圈，见 `ViewOpts.blankArea` */
+  /** 事件监听面：比 container 大一圈（点空白、拖拽落点都在它上面），见 `ViewOpts.blankArea` */
   blankArea: HTMLElement
   /**
-   * 这一面允不允许「点空白建块」。
-   * ⚠️ 公开：渲染层要按它决定**页/日记根行有没有标题-正文气口**（`data-title-gap`），
-   *    连离屏预量那条路径也要带上——否则量出来的行高会比真行短 16px。
+   * 这一面画不画段边的插入标记（＋）。
+   * ⚠️ 公开：渲染层要按它决定**页/日记根行有没有标题-正文气口**（`data-title-gap`）
+   *    与段尾槽里那颗＋，连离屏预量那条路径也要带上——否则量出来的行高会比真行短 16px。
    */
-  readonly allowBlankCreate: boolean
+  readonly allowInsertMarks: boolean
   /** 关掉的实例不许删装载根；协作对象 `StructOps.remove` 也要读它 */
   allowRootRemove: boolean
   /** 删空窗口时补一块空块；协作对象 `StructOps.remove` 也要读它 */
@@ -890,7 +890,7 @@ export class BlockEditor {
     liveEditors.add(this)
     this.container = o.container
     this.blankArea = o.blankArea ?? o.container
-    this.allowBlankCreate = o.allowBlankCreate !== false
+    this.allowInsertMarks = o.allowInsertMarks !== false
     this.allowRootRemove = o.allowRootRemove !== false
     this.rootRemoveFill = o.rootRemoveFill !== false
     this.structuralScope = o.structuralScope ?? 'document'
@@ -3529,145 +3529,53 @@ export class BlockEditor {
   }
 
 
-  /* ------------------------------------------------------- 空白处建块 */
+  /* ------------------------------------------------------- 段的边上建块 */
 
   /**
-   * **点空白处 ⇒ 在点的那一段的边上建一个子块**（上边缘＝第一个子块之前，下边缘＝末尾）。
+   * **点＋ ⇒ 在段的那一条边建/复用空块**（head＝第一个子块之前，tail＝末尾）。
+   *
+   * 这是插入的**唯一鼠标落点**：空白不再建块。空白同时承担「点走、取消选择」，
+   * 让同一个手势既放弃又写库，会在一心想点开别处时多出空行；而插入要回答
+   * 「插在哪个父块的哪一边」，这只有贴着边的＋能表达，坐标表达不了。
    *
    * ⚠️ **修订历史**：v1 建「最后一行之后的同级块」⇒ 在**空 journal** 上就是建到了
-   *    `roots[1]`（死区），一下次保存即丢。之后改成「当前对象的子块」，只认**文档底部**。
-   *    有 N 段（日记流）后按点击位置定段；2026-11-26 又放宽成「段内不落在行上就算空白」。
-   *    **同一天再补上边缘**：此前一律落到末尾，于是一个只有一块露面的页/一天
-   *    **没有入口在它上面建块**——露面的名字住在身体首行，`.tx` 是隐藏的，光标永远
-   *    进不去，任何靠光标/菜单的路径都得为它单开一条。把**页头那条空白**也映射成
-   *    「第一行之前」之后，能力只依赖**点的位置**，与行的类型（段落/代码/查询/露面）无关。
-   *
-   * 落点判据：**点的位置有没有命中某一行**。命中的是行内的事（选字/落光标），不是空白；
-   * 没命中才算空白。空白再按**第一行之上／最后一行之下**分两条边——上边插到第一个
-   * 子块之前，下边插到末尾。段内其余空白（行缝）仍归末尾，与旧行为一致。
-   *
-   * ⚠️ 虚拟化下第一/最后一行可能没挂 DOM ⇒ 取不到 rect 时**不判上边缘**（走旧行为）：
-   *    宁可少一个入口，也别把「滚到中间点了一下」误判成页头。
-   * ⚠️ 段与段之间的「缝」暂不单独建块（见 `待定-日记流.md`）；缝归**上一段**末尾。
+   *    `roots[1]`（死区），一下次保存即丢。之后改成「当前对象的子块」，只认**文档底部**；
+   *    有 N 段（日记流）后按点击位置定段；2026-11-26 放宽成「段内不落在行上就算空白」，
+   *    并补了页标题下的上边缘。2026-12-01 收起空白命中面：宽判据让行缝、段底、
+   *    挂载区下方都成了入口，落点却常常不在指针旁 ⇒ 只留可见的＋。
    */
-  clickEmptyArea(clientY: number, clientX = 0, place: OpenAction = 'center'): boolean {
-    if (!this.allowBlankCreate) return false
+  insertAtSectionEdge(rootId: string, edge: 'head' | 'tail'): boolean {
+    if (!this.allowInsertMarks) return false
     this.bsel.clearBlockSelection()
-    const rows = this.rows()
-    /**
-     * **目标段**：这一下要建到哪一段里。
-     *
-     * ⚠️ **column 也要按点击位置定段**。日记流是 N 段叠起来的，点第一天的空白
-     *    必须落在第一天里；这里曾经对 column 直接取 `roots[last]` ⇒ 不管点哪一天，
-     *    块都建到**最后一天**去，还被下面「必须在最后一行之下」的守卫挡住 ⇒
-     *    用户看到的是「点空白没反应」（块其实建在了看不见的地方）。
-     */
-    let secId = ''
-    if (this.layout !== 'column') {
-      /**
-       * `row`/`grid`：先按**横向位置**找列。列不存在（点在列缝／左右边距上）⇒ 不建块。
-       *
-       * ⚠️ 只按 x 找、不要求 y 落在列盒里：列的**上下**是同一段的两条边，
-       *    点列顶上/底下那点空白要留给下面「上边缘/下边缘」判据；要求 y 在盒里
-       *    会把这两条边直接判死（旧行为就是点不中）。
-       */
-      const sec = [...this.container.querySelectorAll<HTMLElement>(':scope > .sec')].find((el) => {
-        const r = el.getBoundingClientRect()
-        return r.width > 0 && clientX >= r.left && clientX <= r.right
-      })
-      // 点中的是空天格子：落笔物化那一天（与点格子本体同一条出口）
-      if (sec?.dataset.shell) {
-        this.events.shellWrite?.(sec.dataset.shell, place)
-        return true
-      }
-      secId = sec?.dataset.sec ?? ''
-      if (secId === '') return false
-    } else {
-      /**
-       * 列布局：点在哪一段的矩形里就归哪一段；点在所有段**之上/之下**（文档头/尾的
-       * 气口）归第一/最后一段 —— 两头都是「接着这一段写」。
-       *
-       * 只认**有段根**的段（`data-sec` 非空）：虚拟化切片从段中间开始时那一段没有
-       * 段根行，建进去的块没有家（与 `render-ops` 发挂载区槽同一条判据）。
-       *
-       * ⚠️ `secs[0]` 兜底是给**真的段盒**（日记段）的：单页的 `.sec` 是
-       *    `display:contents`，rect 全零，`bottom <= clientY` 会把它兜住；
-       *    日记流的第一天没有「上一段的底边」可依，只能按顺序取第一段。
-       */
-      const secs = [...this.container.querySelectorAll<HTMLElement>(':scope > .sec')].filter(
-        (el) => el.dataset.sec !== '' && el.dataset.sec !== undefined,
-      )
-      const hit =
-        secs.find((el) => {
-          const r = el.getBoundingClientRect()
-          return clientY >= r.top && clientY <= r.bottom
-        }) ??
-        secs.filter((el) => el.getBoundingClientRect().bottom <= clientY).pop() ??
-        secs[0]
-      secId = hit?.dataset.sec ?? ''
-    }
-    const root = secId ? this.doc.roots.find((r) => r.id === secId) : this.doc.roots[this.doc.roots.length - 1]
+    const root = this.doc.roots.find((r) => r.id === rootId)
     if (!root) return false
-    /**
-     * 目标段的**最后一条**可见行（column ＝ 该段；row/grid ＝ 该列）。
-     *
-     * ⚠️ 段内空白**也算**（2026-11-26 修订）：判据从「必须在最后一行之下」放宽成
-     *    「在这一段里、且不在某一行上」。原来那条只在 column 下才等价于「文档底部」，
-     *    而 column 的日记流有多段 ⇒ 点中间某一天的空白永远落在别的段的最后一行之上，
-     *    被直接判成不建块。真正的防误触目标只有一条：**别把行与行之间的缝当成空白**
-     *    （点行与行之间该是那一行的正文），所以判据落在「点的位置有没有命中某一行」。
-     */
-    let last: VisibleRow | undefined
-    let cur = ''
-    for (const r of rows) {
-      if (r.depth === 0) cur = r.block.id
-      if (secId === '' || cur === secId) last = r
-    }
-    if (!last) return false
-    /**
-     * 点在**某一行自己的矩形里** ⇒ 那是行内的事（选字/落光标），不是空白。
-     * ⚠️ 页/日记根行下面的**标题-正文气口**不算这一行的内容（`inTitleGap`）：
-     *    它是空白，也是「在第一块之前建块」的命中面。
-     */
-    const onRow = rows.some((r) => {
-      const el = this.blockEl(r.block.id)
-      if (!el) return false
-      if (inTitleGap(el, clientY)) return false
-      const box = el.getBoundingClientRect()
-      return clientY >= box.top && clientY <= box.bottom
-    })
-    if (onRow) return false
-    /**
-     * **上边缘只有一条**：页/日记根行下面的**标题-正文气口**。
-     *
-     * 标题**上方**那条文档头留白不再是入口（用户口径：它只是页边距，点它不像
-     * 「在正文上面建块」）⇒ 点了**什么也不做**，不悄悄跑到末尾去建。
-     * 根行没挂 DOM（虚拟化/离屏）时判不出口袋，按旧行为归末尾。
-     */
-    const rootEl = this.blockEl(root.id)
-    if (rootEl && clientY < rootEl.getBoundingClientRect().top) return false
-    const head = rootEl ? inTitleGap(rootEl, clientY) : false
+    const head = edge === 'head'
 
     const wasFolded = isFolded(this.doc, root.id)
     this.beginUndoEntry()
     unfoldBlock(this.doc, root.id)
     /**
-     * **复用边缘空块，不无中生有**：点的那条边若已经有一个空块（无正文、无子块、无身体），
-     * 直接聚焦它，避免「点一次多一个空块」越点越多；只有边上没有空块时才新建。
+     * **复用边缘空块，不无中生有**：这一边若已经有一个空块（无正文、无子块、无身体），
+     * 直接聚焦它，避免「点一次＋多一个空块」越点越多；只有边上没有空块时才新建。
      * ⚠️ 复用支**模型不动、撤销不记**（与 `insertBlockAfter` 的空块支同一条口径）：
      *    记了就会吃掉一次 ⌘Z——按一次「什么都不变」的动作，退一步却退到上一次改动之前。
      * ⚠️ 「边缘那块」只能从**活着的**子块里取：软删的块还在 `children` 里，按长度取会
      *    拿到一个屏幕上不存在的块 ⇒ `placeCaret` 找不到节点、静默返回 ⇒ 点了完全没反应。
      */
     const kids = liveChildren(root)
-    const edge = head ? kids[0] : kids[kids.length - 1]
+    const edgeBlock = head ? kids[0] : kids[kids.length - 1]
     /**
      * 「可复用的边缘空块」＝真是空行（无正文、无子块、**无身体**）。
-     * 有身体的块（代码/查询/露面）不是空行：复用它等于把点击当成「聚焦这一块」，
+     * 有身体的块（代码/查询/露面）不是空行：复用它等于把点＋当成「聚焦这一块」，
      * 而用户点的是「我还想在这里写」。
      */
     const reusable =
-      edge && isEmptyContent(edge.content) && !hasLiveChildren(edge) && !hasBody(edge) ? edge : null
+      edgeBlock &&
+      isEmptyContent(edgeBlock.content) &&
+      !hasLiveChildren(edgeBlock) &&
+      !hasBody(edgeBlock)
+        ? edgeBlock
+        : null
     const child = reusable ?? mkBlock('')
     let insertedInPlace = false
     if (!reusable) {
@@ -3678,7 +3586,7 @@ export class BlockEditor {
        * 根行本来折着会让一批子行突然可见（可见行集合变了），那才需要整页重画。
        */
       if (!wasFolded) {
-        const afterId = head ? root.id : (edge?.id ?? root.id)
+        const afterId = head ? root.id : (edgeBlock?.id ?? root.id)
         insertedInPlace = this.render.insertRowAfter(child.id, afterId)
       }
     } else {
@@ -3892,7 +3800,7 @@ export class BlockEditor {
       toggleCheck: (id, propId) => this.toggleCheck(id, propId),
       pickGutterValue: (id, propId, anchor) => this.pickGutterValue(id, propId, anchor),
       blankArea: this.blankArea,
-      clickEmptyArea: (y, x, place) => this.clickEmptyArea(y, x, place),
+      insertAtSectionEdge: (rootId, side) => this.insertAtSectionEdge(rootId, side),
       onChange: () => this.emitChange('text'),
       onMounted: () => this.events.mounted?.(),
       flushPendingReload: () => this.reloader.flush(),

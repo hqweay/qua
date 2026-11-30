@@ -4272,7 +4272,7 @@ await check('T17 今日 journal：冷启动落在它、一天一个（幂等）�
   return `冷启动在 ${boot.date}（首行占位「${boot.title}」）；回今日 ×3 块数恒 ${n0}；翻日 ${boot.date}→${prev.date}→${back.date}`
 })
 
-await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/块尾同级）、点空白建子块、只读行不落光标、折叠图标贴自己的块标', async () => {
+await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/块尾同级）、段尾＋建子块、点空白不建块、只读行不落光标、折叠图标贴自己的块标', async () => {
   // ④ 要「最后一行下方的空白」是**真空白**：内容高度一旦顶满视口就没有可点的地方。
   // 给高一点的视口（与产品行为无关，只为让这条几何前置成立）。
   const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 1600 } })
@@ -4388,7 +4388,14 @@ await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/
   const nOut2 = (await rows()).length
   assert(nOut2 === nOut1 + 1, `顶层空块 Enter 应建同级：${nOut1} → ${nOut2}`)
 
-  // ④ 点「最后一行下方」空白 ⇒ 建**当前对象的子块**（D2 修订），且落光标
+  // ④ 空白不建块；段尾那颗＋建**当前对象的子块**并落光标
+  //    先把末尾写成非空，保证这一下走「新建」而不是「复用边缘空块」
+  await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const last = ed.rows()[ed.rows().length - 1]
+    ed.insert.setText(last.block.id, '占住末尾')
+  })
+  await page.waitForTimeout(120)
   const n0 = (await rows()).length
   /**
    * ⚠️ 落点必须在**视口内**：内容比视口长时，最后一行的 `bottom + 18` 会跑到屏幕外，
@@ -4396,14 +4403,14 @@ await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/
    * ⇒ 先把最后一行滚进视口，再取它下方那一小段空白。
    */
   const hit = await page.evaluate(() => {
-    const all = [...document.querySelectorAll('#editor .blk')]
+    const all = [...document.querySelectorAll('#editor > .sec > .blk')]
     const last = all[all.length - 1]
     last.scrollIntoView({ block: 'end' })
     const editor = document.getElementById('editor').getBoundingClientRect()
     const x = editor.left + 4
     /**
      * ⚠️ 不能取「行底 → 视口底」的中点：正文下面还可能有**反链 footer / 查询结果**，
-     *    中点会落进它们的 `.tx`（实测点到了 `SPAN.tx`），而空白建块只认正文自己的气口。
+     *    中点会落进它们的 `.tx`。
      * ⇒ 贴着最后一行下方 8/16/24px 找第一个**不在块/嵌套视图/固定条**里的点。
      */
     for (const dy of [8, 16, 24, 40]) {
@@ -4412,7 +4419,7 @@ await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/
       if (y > window.innerHeight - 4) continue
       const el = document.elementFromPoint(x, y)
       if (!el) continue
-      if (el.closest('.blk, .backlinks, .queryview, #badge')) continue
+      if (el.closest('.blk, .backlinks, .queryview, #badge, .mount, .blk-insert')) continue
       return { x, y, vh: window.innerHeight, bottom: r.bottom }
     }
     const r = last.getBoundingClientRect()
@@ -4420,23 +4427,42 @@ await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/
   })
   assert(hit.y < hit.vh - 2, `前置：落点必须在视口内（y=${hit.y.toFixed(0)}, vh=${hit.vh}, 行底=${hit.bottom.toFixed(0)}）`)
   await page.mouse.click(hit.x, hit.y)
+  const tBlank = await rows()
+  assert(tBlank.length === n0, `点正文末尾的空白不该建块：${n0} → ${tBlank.length}`)
+
+  const tailMark = page.locator('#editor > .sec > .sec-mount > .blk-insert[data-insert-edge="tail"]').first()
+  await tailMark.scrollIntoViewIfNeeded()
+  await tailMark.click()
+  await page.waitForTimeout(150)
   const t3 = await rows()
-  const probe = await page.evaluate(({ x, y }) => {
-    const el = document.elementFromPoint(x, y)
-    const ed = window.__qua.__editor
-    return {
-      at: el ? { tag: el.tagName, id: el.id, cls: String(el.className).slice(0, 60) } : null,
-      allow: ed.allowBlankCreate,
-      editorRows: ed.rows?.().length ?? -1,
-    }
-  }, hit)
-  assert(t3.length === n0 + 1, `点空白应建一块：${n0} → ${t3.length}（落点 x=${hit.x.toFixed(0)}, y=${hit.y.toFixed(0)}）${JSON.stringify(probe)}`)
-  assert(t3[t3.length - 1].depth === 1, `点空白建的应是当前对象的**子块**（depth 1），实际 ${t3[t3.length - 1].depth}`)
+  assert(t3.length === n0 + 1, `点段尾＋应建一块：${n0} → ${t3.length}`)
+  assert(t3[t3.length - 1].depth === 1, `点段尾＋建的应是当前对象的**子块**（depth 1），实际 ${t3[t3.length - 1].depth}`)
   assert(t3[t3.length - 1].text === '', '新块应是空的')
   const focused = await page.evaluate(() => window.__qua.snapshot().selection)
-  assert(focused?.aBlock && focused.aOff === 0, `点空白后光标应落在新块：${JSON.stringify(focused)}`)
+  assert(focused?.aBlock && focused.aOff === 0, `点段尾＋后光标应落在新块：${JSON.stringify(focused)}`)
 
-  // ⑤ 点与正文同高的**左侧留白** ⇒ 不该建块（clientY 判据）
+  // ④b 标题-正文气口那颗＋建**首个子块**（页/日记根行唯一的「在开头插入」入口）
+  const beforeHead = (await rows()).length
+  const headMark = page
+    .locator('#editor > .sec > .blk[data-title-gap="1"] > .blk-insert[data-insert-edge="head"]')
+    .first()
+  await headMark.scrollIntoViewIfNeeded()
+  await headMark.click()
+  await page.waitForTimeout(150)
+  const headAfter = await page.evaluate(() => {
+    const sec = document.querySelector('#editor > .sec')
+    const firstChild = sec?.querySelector(':scope > .blk[data-depth="1"]')
+    return {
+      len: window.__qua.__editor.rows().length,
+      id: firstChild?.dataset.blockId ?? '',
+      text: firstChild?.querySelector('.tx')?.textContent ?? '',
+      sel: window.__qua.snapshot().selection?.aBlock ?? '',
+    }
+  })
+  assert(headAfter.len === beforeHead + 1, `点标题气口的＋应建一块：${beforeHead} → ${headAfter.len}`)
+  assert(headAfter.text === '' && headAfter.id !== '' && headAfter.sel === headAfter.id, `新块应是首个子块并拿到光标：${JSON.stringify(headAfter)}`)
+
+  // ⑤ 点与正文同高的**左侧留白** ⇒ 不该建块（空白一律不写文档）
   const side = await page.evaluate(() => {
     const tx = document.querySelector('#editor .blk .tx').getBoundingClientRect()
     // 「左侧留白」必须是**编辑器自己的**左缘（再往左是左槽，点那里测的是槽）
@@ -4483,7 +4509,7 @@ await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/
   assert(n3 === n2, `点块标（zoom）不该建块：${n2} → ${n3}`)
 
   await ctx.close()
-  return `带子块的块尾 ⇒ 子块（depth ${child.depth}）；叶子块尾 ⇒ 同级（depth ${after?.depth}）；点空白 ⇒ depth 1 子块；留白/块标不误建`
+  return `带子块的块尾 ⇒ 子块（depth ${child.depth}）；叶子块尾 ⇒ 同级（depth ${after?.depth}）；段尾＋ ⇒ depth 1 子块；空白不建块`
 })
 
 await check('T26b ⌥↵ 在父级新建同级块：从孙块出生在 A 的子位（自动化接得住），当前块不动', async () => {
@@ -6063,7 +6089,7 @@ await check('T29 滚到底加载更早的日记（只加载存在的天）', asy
   return `滚到底 ${before} → ${after.roots} 段（存在的天）`
 })
 
-await check('T93 段排列：行序列包进 .sec；row 下段是列，点列空白＝那天的最后一个子块，加载只在 column', async () => {
+await check('T93 段排列：行序列包进 .sec；row 下段是列，点列尾＋＝那天的最后一个子块，加载只在 column', async () => {
   const { ctx, page } = await freshPage(browser, base)
 
   // ① column（缺省）：段物质化——每个 .sec 的第一行是段根（depth 0），段头 id 写在 data-sec 上
@@ -6101,13 +6127,8 @@ await check('T93 段排列：行序列包进 .sec；row 下段是列，点列空
   assert(row.sameTop, `列应顶对齐：${JSON.stringify(row.lefts)}`)
   assert(row.scrollable, `三列应横向溢出（#scroll 承担横向滚动）：${JSON.stringify(row.scrollable)}`)
 
-  // ③ 点第一列（今天）的列内底部空白 ⇒ 新块落在**那一天**下面，别的列不动
-  /**
-   * ⚠️ 点是**列底之下**：列尾现在还有一块「挂载区」（引用/同类/提及），
-   *    紧贴最后一行的空白已经是它了——点那里不该建块（那是它自己的点击面）。
-   *    列底之下仍是这一列的范围（按 x 找列），所以「点这一列的空白 ⇒ 建到那一天」照旧成立。
-   */
-  const target = await page.evaluate(() => {
+  // ③ 列内空白不建块；点第一列（今天）段尾的＋ ⇒ 新块落在**那一天**下面，别的列不动
+  const blankTarget = await page.evaluate(() => {
     const sec = document.querySelector('#editor > .sec')
     const scroll = document.getElementById('scroll')
     // 列底可能被挂载区（含派生栏抬头）顶出视口：先把落点滚进来再点
@@ -6118,7 +6139,18 @@ await check('T93 段排列：行序列包进 .sec；row 下段是列，点列空
   })
   // 只数**这一列自己的行**（挂载区里的行是别的视图的块集合）
   const beforeCols = await page.evaluate(() => [...document.querySelectorAll('#editor > .sec')].map((s) => s.querySelectorAll(':scope > .blk').length))
-  await page.mouse.click(target.x, target.y)
+  await page.mouse.click(blankTarget.x, blankTarget.y)
+  const afterBlank = await page.evaluate(() => [...document.querySelectorAll('#editor > .sec')].map((s) => s.querySelectorAll(':scope > .blk').length))
+  assert(JSON.stringify(afterBlank) === JSON.stringify(beforeCols), `点列底空白不该建块：${JSON.stringify(beforeCols)} → ${JSON.stringify(afterBlank)}`)
+
+  const firstColMark = page
+    .locator('#editor > .sec')
+    .first()
+    .locator('.sec-mount > .blk-insert[data-insert-edge="tail"]')
+    .first()
+  await firstColMark.scrollIntoViewIfNeeded()
+  await firstColMark.click()
+  await page.waitForTimeout(150)
   const afterClick = await page.evaluate((secId) => {
     const sec = [...document.querySelectorAll('#editor > .sec')].find((s) => s.dataset.sec === secId)
     const rows = [...sec.querySelectorAll(':scope > .blk')]
@@ -6132,7 +6164,7 @@ await check('T93 段排列：行序列包进 .sec；row 下段是列，点列空
     }
   }, secs.list[0].root)
   assert(JSON.stringify(afterClick.perCol) === JSON.stringify(beforeCols.map((n, i) => (i === 0 ? n + 1 : n))), `新块应只落在被点的列：${JSON.stringify(beforeCols)} → ${JSON.stringify(afterClick.perCol)}`)
-  assert(afterClick.lastText === '' && afterClick.lastIsTail && afterClick.depth === 1, `点列空白应建那天的最后一个子块：${JSON.stringify(afterClick)}`)
+  assert(afterClick.lastText === '' && afterClick.lastIsTail && afterClick.depth === 1, `点列尾＋应建那天的最后一个子块：${JSON.stringify(afterClick)}`)
 
   // ④ 增量加载只在 column：row 下滚到底不加段；切回 column 才加载
   await page.evaluate(() => {
@@ -6155,7 +6187,7 @@ await check('T93 段排列：行序列包进 .sec；row 下段是列，点列空
   assert(colRoots > rowRoots, `切回 column 后滚到底才追加：${rowRoots} → ${colRoots}`)
 
   await ctx.close()
-  return `3 段物质化；row 三列横排、点列空白落当天；加载仅 column`
+  return `3 段物质化；row 三列横排、空白不建块、列尾＋落当天；加载仅 column`
 })
 
 await check('T34 反链 footer 可原地编辑；同一源块在正文与反链两个实例同步（共享 store）', async () => {
@@ -10341,7 +10373,7 @@ await check(
 )
 
 await check(
-  'T84 点空白建块走一笔事务：新建＝1 条 insert{parent:末段,index:末尾}；末尾已有空块＝复用零 op；一次撤销回滚',
+  'T84 段尾＋建块走一笔事务：新建＝1 条 insert{parent:末段,index:末尾}；末尾已有空块＝复用零 op；一次撤销回滚',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -10358,10 +10390,10 @@ await check(
     await page.evaluate((t) => window.__qua.__editor.insert.setText(t.id, '占住末尾'), tail)
     await page.waitForTimeout(120)
 
-    await page.evaluate(() => window.__qua.__editor.clickEmptyArea(99999))
+    await page.evaluate((t) => window.__qua.__editor.insertAtSectionEdge(t.rootId, 'tail'), tail)
     await page.waitForTimeout(120)
     const ops = await opShape(page)
-    assert(ops.length === 1, `点空白应恰好 1 条 op：${JSON.stringify(ops)}`)
+    assert(ops.length === 1, `点段尾＋应恰好 1 条 op：${JSON.stringify(ops)}`)
     assert(
       ops[0].e === 'block' && ops[0].op === 'upsert' && ops[0].parent === tail.rootId && ops[0].prev === tail.id,
       `应插在末段末尾：${JSON.stringify(ops)}`,
@@ -10373,7 +10405,7 @@ await check(
       const r = window.__qua.__editor.store.find(t.rootId)
       return r?.children.length ?? -1
     }, tail)
-    await page.evaluate(() => window.__qua.__editor.clickEmptyArea(99999))
+    await page.evaluate((t) => window.__qua.__editor.insertAtSectionEdge(t.rootId, 'tail'), tail)
     await page.waitForTimeout(120)
     const kidsAfter = await page.evaluate((t) => {
       const r = window.__qua.__editor.store.find(t.rootId)
@@ -10390,18 +10422,18 @@ await check(
     assert(kids === tail.index + 1, `一次撤销后末段应少一个空块：${kids}`)
 
     await ctx.close()
-    return `clickEmptyArea ⇒ 新建 1 条 insert；复用 0 条；⌘Z 回滚`
+    return `段尾＋ ⇒ 新建 1 条 insert；复用 0 条；⌘Z 回滚`
   },
 )
 
 await check(
-  'T337 点空白复用末尾空块不留下未收口的撤销条目：随后键入的 ⌘Z 仍只撤这一笔',
+  'T337 段尾＋复用末尾空块不留下未收口的撤销条目：随后键入的 ⌘Z 仍只撤这一笔',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
     await openFirstPage(page)
 
-    // 前置：挑一个可写叶子写成非空；随后两次点空白——第一次新建空块，第二次走
+    // 前置：挑一个可写叶子写成非空；随后两次点段尾＋——第一次新建空块，第二次走
     // 「复用末尾空块」（模型不动、撤销不记）。复用支曾经漏了 finish ⇒ entryDepth
     // 永久留在 1，之后每一次 begin/finish 都只在 1↔2 之间往返，⌘Z 停在旧条目上。
     const leaf = await pickLeaf(page)
@@ -10410,8 +10442,14 @@ await check(
     await page.evaluate((id) => window.__qua.__editor.insert.setText(id, 'ABC'), target)
     await page.waitForTimeout(120)
 
-    await page.evaluate(() => window.__qua.__editor.clickEmptyArea(99999))
-    await page.evaluate(() => window.__qua.__editor.clickEmptyArea(99999))
+    await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      return ed.insertAtSectionEdge(ed.doc.roots[ed.doc.roots.length - 1].id, 'tail')
+    })
+    await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      return ed.insertAtSectionEdge(ed.doc.roots[ed.doc.roots.length - 1].id, 'tail')
+    })
     await page.waitForTimeout(120)
 
     // 在目标块开头键入一个字，⌘Z 必须只撤这个字
@@ -10428,7 +10466,7 @@ await check(
     assert(undone === 'ABC', `⌘Z 应只撤刚键入的那个字（而不是复用支留下的旧动作）：${undone}`)
 
     await ctx.close()
-    return `clickEmptyArea 复用空块后，键入 X 仍可一步撤销回 ABC`
+    return `段尾＋复用空块后，键入 X 仍可一步撤销回 ABC`
   },
 )
 
@@ -14152,7 +14190,7 @@ await check('T129 挂载区：内置栏不可摘、用户栏可摘；摘掉一�
   return `内置 ${builtin.length} 栏无 ×；用户栏摘掉后块数仍 ${blocksAfter}`
 })
 
-await check('T130 挂载区：点它不建块；它下面的空白仍能建块', async () => {
+await check('T130 挂载区：点它不建块；它下面的空白也不建块；挂载区上方的＋建块', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.loadState('seed'))
   await page.waitForTimeout(300)
@@ -14168,10 +14206,10 @@ await check('T130 挂载区：点它不建块；它下面的空白仍能建块',
   })
   await page.mouse.click(spot.x, spot.y)
   await page.waitForTimeout(250)
-  const after = await page.evaluate(() => window.__qua.snapshot().totalBlocks)
-  assert(after === before, `点挂载区不该建块：${before} → ${after}`)
+  const afterMount = await page.evaluate(() => window.__qua.snapshot().totalBlocks)
+  assert(afterMount === before, `点挂载区不该建块：${before} → ${afterMount}`)
 
-  // 同一屏、挂载区**之下**的空白仍应能建块（那条判据没有被一刀切掉）
+  // 挂载区**之下**的空白：空白一律不写文档（旧行为在这里建块，且落点在面板上方）
   const blank = await page.evaluate(() => {
     const scroll = document.getElementById('scroll')
     const before = document.querySelector('#editor .mount').getBoundingClientRect()
@@ -14182,10 +14220,18 @@ await check('T130 挂载区：点它不建块；它下面的空白仍能建块',
   })
   await page.mouse.click(blank.x, blank.y)
   await page.waitForTimeout(300)
+  const afterBlank = await page.evaluate(() => window.__qua.snapshot().totalBlocks)
+  assert(afterBlank === afterMount, `挂载区之下的空白不该建块：${afterMount} → ${afterBlank}`)
+
+  // 挂载区**上方**那颗＋才是入口
+  const mark = page.locator('#editor > .sec > .sec-mount > .blk-insert[data-insert-edge="tail"]').first()
+  await mark.scrollIntoViewIfNeeded()
+  await mark.click()
+  await page.waitForTimeout(300)
   const grown = await page.evaluate(() => window.__qua.snapshot().totalBlocks)
-  assert(grown > after, `挂载区之下的空白仍应能建块：${after} → ${grown}`)
+  assert(grown === afterBlank + 1, `点挂载区上方的＋应建一块：${afterBlank} → ${grown}`)
   await ctx.close()
-  return `点挂载区：${before} → ${after}（不变）；点它下面的空白：→ ${grown}`
+  return `点挂载区 / 它下面的空白：${before} → ${afterBlank}（不变）；点上方＋：→ ${grown}`
 })
 
 await check('T131 挂载区：日记流里只有今天展开（其余是摘要行，不建编辑器）', async () => {
@@ -21915,14 +21961,14 @@ await check(
 )
 
 /**
- * **「点空白建块」不能抓到看不见的块**。
+ * **段尾＋不能抓到看不见的块**。
  *
  * 复用末尾空块那条支按 `children` 取「最后一块」——软删的块还在数组里，取到的正是它，
  * 于是 `placeCaret` 找不到节点、静默返回：用户看到的是「点了完全没有反应」。
  * 判据同样只能看**活着的**子块（与 T209 同一个 `liveChildren`）。
  */
 await check(
-  'T210 journal 天末尾有一块被软删的空块 ⇒ 点末尾空白仍能新建（沿用「活着的」子块判据，不抓软删块去落光标）',
+  'T210 journal 天末尾有一块被软删的空块 ⇒ 点段尾＋仍能新建（沿用「活着的」子块判据，不抓软删块去落光标）',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -21949,10 +21995,14 @@ await check(
       `前置：末尾应留一块软删的空块：${JSON.stringify(staged)}`,
     )
 
-    // 走「点空白建块」同一个判据（真鼠标落点的连通性由 T26 钉着；这里验的是**取哪一块**）
-    const built = await page.evaluate(() => window.__qua.__editor.clickEmptyArea(99999))
+    // 走段尾＋同一条落点（真鼠标连通性由 T26 钉着；这里验的是**取哪一块**）
+    const built = await page.evaluate((dt) => {
+      const ed = window.__qua.__editor
+      const day = ed.store.blocks.find((b) => b.props?._date === dt)
+      return day ? ed.insertAtSectionEdge(day.id, 'tail') : false
+    }, date)
     await page.waitForTimeout(300)
-    assert(built === true, '点空白应被这一支接住（而不是静默返回）')
+    assert(built === true, '点段尾＋应被这一支接住（而不是静默返回）')
 
     const after = await page.evaluate((dt) => {
       const ed = window.__qua.__editor
@@ -21966,7 +22016,7 @@ await check(
     assert(fresh && after.sel === fresh.id, `光标应落到新建的那一格：${JSON.stringify({ sel: after.sel, fresh })}`)
 
     await ctx.close()
-    return `末尾留一块软删空块 ⇒ 点空白仍新建一格并落光标（live 1→2）`
+    return `末尾留一块软删空块 ⇒ 点段尾＋仍新建一格并落光标（live 1→2）`
   },
 )
 

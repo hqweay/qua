@@ -45,15 +45,14 @@ export interface Chrome {
   editorEl: HTMLElement
   scrollEl: HTMLElement
   /**
-   * **「点空白建块」的监听面**＝ `#scroll`。
+   * **编辑区的事件监听面**＝ `#scroll`。
    *
    * 为什么不是 `editorEl`／`#doc`：两者高度都只包住内容，**最后一块之下那段空白属于
    * `#scroll`** ⇒ 点那里时事件目标根本不是它们，监听器不触发
    * （2026-10-20 探针实测：`#editor` 高 149px、`#doc` 高 173px，点 y=300..700 全命中
-   * `#scroll`，一个块都没建）。监听面放 `#scroll` ⇒ 不必为「可点」改布局高度
+   * `#scroll`）。监听面放 `#scroll` ⇒ 不必为「可点」改布局高度
    * （试过给 `#editor` 加 `min-height: 100vh…`，空态会多出一条滚动条：757 > 720）。
-   * ⚠️ 真正的「空白」判据在 `BlockEditor.clickEmptyArea(clientY)`：只在最后一行
-   *    底边之下才算，否则左右留白也会误触。
+   * ⚠️ 空白本身不建块；段边的＋与挂载区都在这一面里，插入由 `insertAtSectionEdge` 接。
    */
   blankAreaEl: HTMLElement
   /** 顶栏里的 tab 条（纯容器；内容由 `ui/center-tabs.ts` 画） */

@@ -249,9 +249,9 @@ export class EditableBlock {
     const ed = new BlockEditor({
       container: this.host,
       blankArea: this.host,
-      // 记录视图：没有「视图级同级」——点空白不建块。删段根默认放行
+      // 记录视图：没有「视图级同级」——不画段边插入标记。删段根默认放行
       //（根是真实块，删除＝软删，面按 store 重算收尾）；绑定单一块的岛显式关闭
-      allowBlankCreate: false,
+      allowInsertMarks: false,
       allowRootRemove: this.deps.allowRootRemove !== false,
       rootRemoveFill: this.deps.rootRemoveFill !== false,
       // 重载节奏归本组件（唯一一条路径），编辑器不再自己跟随 store

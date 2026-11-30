@@ -565,22 +565,20 @@ export function inForeignIsland(ev: Event, own: Element | null): boolean {
 }
 
 /**
- * **点在「标题与正文之间的气口」里吗**（页/日记根行下面那 16px）。
+ * **段边上的插入标记**：页/日记标题下的气口（`head`）与段尾挂载区上方（`tail`）。
  *
- * 那段 padding 属于 root 行，但**不是标题的内容**：它是「在第一块之前建块」的
- * 命中面。事件层（`inBlock`）与编辑器（`clickEmptyArea` 的 `onRow`）都要把这条
- * 带子当空白 —— 判据只写这一份。
- *
- * 契约只有一条：渲染层给主编辑面的页/日记根行打 `data-title-gap="1"`
- * （`makeBlockEl` 的 `opts.titleGap`；查询结果/挂载区的 depth 0 行不打）。
- * 高度从 computed style 读，别在 JS 里再抄一个 16。
+ * 它是**真的命中面**，不是伪元素装饰：空白不再建块之后，可见的＋必须等于可点的＋。
+ * 点击由事件层按 `data-insert-root`／`data-insert-edge` 接，落点走编辑器的
+ * `insertAtSectionEdge`（复用边缘空块、一笔撤销）。绝对定位不占行高。
  */
-export function inTitleGap(el: HTMLElement, clientY: number): boolean {
-  if (el.dataset.titleGap !== '1') return false
-  const pad = Number.parseFloat(getComputedStyle(el).paddingBottom) || 0
-  if (pad <= 0) return false
-  const box = el.getBoundingClientRect()
-  return clientY > box.bottom - pad && clientY <= box.bottom
+export function makeInsertMark(rootId: string, edge: 'head' | 'tail'): HTMLElement {
+  const el = document.createElement('span')
+  el.className = 'blk-insert'
+  el.dataset.insertRoot = rootId
+  el.dataset.insertEdge = edge
+  el.contentEditable = 'false'
+  el.dataset.tip = t(edge === 'head' ? 'ui.block.insertHead' : 'ui.block.insertTail')
+  return el
 }
 
 /**
@@ -606,6 +604,7 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
   'rail-self',
   'left',
   'tx',
+  'blk-insert',
   'blk-kind',
   'blk-callout-label',
   'blk-tags',
@@ -905,8 +904,8 @@ export function makeBlockEl(
     /**
      * **页/日记根行下面要不要留「标题-正文气口」**（主编辑面给 `true`）。
      *
-     * 它是一条 16px 的 padding，也是「在第一块之前建块」的命中面（见 `inTitleGap`
-     * 与 `blocks.css`）。用参数而不是 `#editor` 选择器：离屏预量用的是文档外的临时
+     * 它是一条 16px 的 padding，插入标记（＋）落在这条带子里（见 `blocks.css`）。
+     * 用参数而不是 `#editor` 选择器：离屏预量用的是文档外的临时
      * 容器，选择器匹配不到就会把行高量短 16px，虚拟化的总高跟着漂。
      */
     titleGap?: boolean
@@ -1032,10 +1031,11 @@ export function makeBlockEl(
   /**
    * **标题-正文气口**：只给主编辑面的页/日记根行（`opts.titleGap` 由那台编辑器给）。
    * 用属性而不是 `#editor` 选择器：离屏预量的临时容器不是 `#editor`，选择器匹配不到
-   * 就会把行高量短 16px（虚拟化的总高跟着漂）。判据的另一半在 `inTitleGap`。
+   * 就会把行高量短 16px（虚拟化的总高跟着漂）。
    */
   if (opts.titleGap === true && r.depth === 0 && (roles.includes('page') || roles.includes('journal'))) {
     el.dataset.titleGap = '1'
+    el.appendChild(makeInsertMark(b.id, 'head'))
   }
   el.style.setProperty('--depth', String(r.depth))
 

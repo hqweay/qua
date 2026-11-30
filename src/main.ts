@@ -2421,7 +2421,7 @@ async function backupBeforeReplace(failMsg: MsgId): Promise<string | null | fals
 // 会被当成「未知原子」渲染成 dangling（持久化后重开最明显）。
 ed = new BlockEditor({
   container: editorEl,
-  // 「点空白建块」的监听面 = #doc：只监听 editorEl 的话，点它下方气口不触发
+  // 编辑区事件监听面 = #scroll：只监听 editorEl 的话，它下方那段文档尾不触发
   blankArea: chrome.blankAreaEl,
   // 共享 store：块是活引用；marks/atoms/undo 也是共享的
   store: blocks,

@@ -885,28 +885,27 @@
  * **标题与正文之间的气口**（页/日记根行下面那 16px）。
  *
  * 为什么它住 root 行的 `padding-bottom` 而不是 `.sec`：
- *   · 它是**命中面**——点它 = 在第一块之前建块（判据在 `clickEmptyArea`；
- *     `editor-events` 的 `inBlock` 也把它当空白，否则点在行里的事件会被吞掉）；
- *   · 它必须**算进行高**（虚拟化按实测行高量总高）；`margin` 不进
- *     `getBoundingClientRect`，量出来会短一截。
- *
- * 悬停 root 行（或正文第一块）时在**正文块标列**（根深度 + 1）现一颗淡「＋」：
- * 空白不会自己说明它可以点。伪元素不吃指针事件——点「＋」就是点那条气口。
+ *   · 段边插入标记（＋）落在这里，它必须**算进行高**（虚拟化按实测行高量总高）；
+ *     `margin` 不进 `getBoundingClientRect`，量出来会短一截。
  *
  * 谁有这一格**由渲染层打属性**（`data-title-gap="1"`）：只给主编辑面的页/日记
  * 根行（`makeBlockEl` 的 `opts.titleGap`）。用属性而不是 `#editor` 选择器，
  * 是因为离屏预量用的临时容器不是 `#editor`——选择器匹配不到会把行高量短 16px，
- * 虚拟化的总高跟着漂。判据的另一半在 `block-dom.ts` 的 `inTitleGap`。
+ * 虚拟化的总高跟着漂。
  */
 .blk[data-title-gap='1'] {
   padding-bottom: var(--ui-gap-5);
 }
-.blk[data-title-gap='1']::after {
-  content: '+';
+/*
+ * **段边插入标记**：可见的＋就是可点的＋（真实命中面，不是伪元素）。
+ * 空白不再建块 ⇒ 它必须自己吃指针；事件层按 `data-insert-edge` 接，
+ * 落点走 `insertAtSectionEdge`。绝对定位不占行高。
+ *
+ * ⚠️ 16px 既是视觉大小也是**命中大小**：不做不可见的扩大圈——
+ *    不可见却可点的面积正是这次要收掉的东西。
+ */
+.blk-insert {
   position: absolute;
-  left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-slot) / 2);
-  bottom: 8px;
-  transform: translate(-50%, 50%);
   width: 16px;
   height: 16px;
   display: flex;
@@ -918,14 +917,23 @@
   line-height: 1;
   opacity: 0;
   transition: opacity var(--ui-dur-1) ease;
-  pointer-events: none;
+  cursor: pointer;
+  user-select: none;
 }
-.blk[data-title-gap='1']:hover::after,
-.sec:has(> .blk[data-title-gap='1'] + .blk:hover) > .blk[data-title-gap='1']::after {
+.blk-insert::before {
+  content: '+';
+}
+.blk[data-title-gap='1'] > .blk-insert {
+  left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-slot) / 2);
+  bottom: 8px;
+  transform: translate(-50%, 50%);
+}
+.blk[data-title-gap='1']:hover > .blk-insert,
+.sec:has(> .blk[data-title-gap='1'] + .blk:hover) > .blk[data-title-gap='1'] > .blk-insert {
   opacity: 0.6;
 }
 @media (prefers-reduced-motion: reduce) {
-  .blk[data-title-gap='1']::after {
+  .blk-insert {
     transition: none;
   }
 }
@@ -2674,47 +2682,28 @@
 /*
  * **段尾挂载区上方的「在这里接着写」**：`.mount` 的 `margin-top`（24px）就是正文最后
  * 一块与查询面板之间的缝；那颗淡＋放在**缝的中间**、正文深度 1 的块标列。
- * 点它（或点这条缝）＝在正文末尾建块（`clickEmptyArea` 的末尾支）；新块落在挂载区
- * **之前**——挂载区是段尾 chrome，不是子块。
+ * 点它＝在正文末尾建块（`insertAtSectionEdge` 的 tail 支）；新块落在挂载区
+ * **之前**——挂载区是段尾 chrome，不是子块。空白本身不建块。
  *
  * ⚠️ **不能放 `#editor::after`**：那在挂载区**下面**（用户报过「＋跑到查询面板下面」）。
- * ⚠️ `.sec-mount` 是编辑岛，伪元素只做视觉；命中面在缝里，所以 `pointer-events: none`。
+ * ⚠️ 它是**真实命中面**（`.blk-insert`），住在 `.sec-mount` 槽里；槽是编辑岛，
+ *    所以槽本身 `contenteditable=false`，＋在自己的盒子里吃指针。
  * ⚠️ `top` 跟 `.mount` 的 `margin-top` 同源：改间距时两处一起想。
  * ⚠️ **只给主编辑面自己那一段**（`#editor > .sec >`，直接子代）：编辑岛里也有
  *    `.sec-mount`（镜像的身体、投影的标题行、查询结果的行）——它们是**另一台编辑器**
- *    的段尾，在那一台里「建块」不归外层管，可那颗＋照样会画出来（点了什么都不发生，
- *    用户实测「镜像块底部也有个＋，没效果」）。判据是「这一段是不是主编辑面的段」，
- *    不是「在不在 #editor 里面」。
+ *    的段尾，在那一台里插入不归外层管，渲染层也不给它们画＋。判据是「这一段是不是
+ *    主编辑面的段」，不是「在不在 #editor 里面」。
  */
 #editor > .sec > .sec-mount {
   position: relative;
 }
-#editor > .sec > .sec-mount::before {
-  content: '+';
-  position: absolute;
+#editor > .sec > .sec-mount > .blk-insert {
   left: calc(var(--ui-blk-gutter) + var(--ui-indent) + var(--ui-marker-slot) / 2);
   top: calc(var(--ui-gap-6) / -2);
   transform: translate(-50%, -50%);
-  width: 16px;
-  height: 16px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--ui-radius-pill);
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-md);
-  line-height: 1;
-  opacity: 0;
-  transition: opacity var(--ui-dur-1) ease;
-  pointer-events: none;
 }
-#editor:hover > .sec > .sec-mount::before {
+#editor:hover > .sec > .sec-mount > .blk-insert {
   opacity: 0.6;
-}
-@media (prefers-reduced-motion: reduce) {
-  #editor > .sec > .sec-mount::before {
-    transition: none;
-  }
 }
 .mount {
   margin-top: var(--ui-gap-6);
