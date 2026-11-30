@@ -1726,10 +1726,22 @@
   gap: var(--ui-gap-1);
   cursor: pointer;
 }
-.props-exclusive-hint-host {
+/* 类型＋提交同一行：名字独占一行之后，主操作贴着它改的那个控件 */
+.props-kind-row {
   flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.props-kind-row .prop-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.props-kind-row .props-create {
+  flex: 0 0 auto;
 }
 .props-exclusive-hint {
+  flex: 1 1 100%;
   font-size: var(--ui-fs-2xs);
   color: var(--ui-text-tertiary);
 }
@@ -3747,6 +3759,9 @@
 }
 /* 归属徽标：专属/全局是定义的性质，不是消歧后缀 */
 .props-tag-scope {
+  padding: 0 var(--ui-gap-1);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
   font-size: var(--ui-fs-2xs);
   color: var(--ui-text-tertiary);
 }
@@ -3757,11 +3772,12 @@
   padding: 0 var(--ui-gap-1);
   font: inherit;
   font-size: var(--ui-fs-2xs);
-  color: var(--ui-accent);
+  color: var(--ui-text-tertiary);
   cursor: pointer;
 }
 .props-tag-promote:hover,
 .props-tag-declare:hover {
+  color: var(--ui-accent);
   text-decoration: underline;
 }
 /* 本标签的专属属性（未声明）：解除声明后仍在家，不消失 */

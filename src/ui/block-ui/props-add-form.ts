@@ -307,9 +307,6 @@ export function buildAddForm(
   exclusiveHint.dataset.exclusiveHint = '1'
   exclusiveHint.hidden = true
   ao4.append(reuse, fresh)
-  const hintHost = document.createElement('div')
-  hintHost.className = 'props-exclusive-hint-host'
-  hintHost.appendChild(exclusiveHint)
 
   const commit = (mode: 'auto' | 'new'): void => {
     const name = label.value.trim()
@@ -331,12 +328,15 @@ export function buildAddForm(
 
   const create = document.createElement('button')
   create.type = 'submit'
-  create.className = 'props-create'
+  create.className = 'props-create ui-btn'
   create.textContent = t('ui.props.create')
   form.addEventListener('submit', (e) => {
     e.preventDefault()
     commit('auto')
   })
+  const kindRow = document.createElement('div')
+  kindRow.className = 'props-kind-row'
+  kindRow.append(kind, create)
 
   /** 名字/类型/归属一变就重算：有可复用同 scope 定义 ⇒ 两个动作；只命中别人专属 ⇒ 一句提示。 */
   const syncAo4 = (): void => {
@@ -400,11 +400,11 @@ export function buildAddForm(
     }
   }
 
-  // 新建组整块占一行：名字、类型、归属与提交是创建的主路径，草稿行常开这一形态
+  // 新建组整块占一行：名字、归属、类型＋提交是创建的主路径，草稿行常开这一形态
   const newGroup = document.createElement('div')
   newGroup.className = 'props-new-group'
   if (tagOwner) newGroup.appendChild(ownerRow)
-  newGroup.append(label, kind, create, ao4, hintHost)
+  newGroup.append(label, kindRow, ao4, exclusiveHint)
   form.appendChild(newGroup)
 
   /**

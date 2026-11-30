@@ -148,11 +148,17 @@ export class DeclaredFieldsSection {
       list.appendChild(empty)
     }
     for (const def of defs) {
+      const owner = exclusiveTagOf(def)
+      const raw = plainText(def.content).trim() || def.id
+      const duplicatePrivate =
+        owner === target.id &&
+        defs.filter((d) => (plainText(d.content).trim() || d.id) === raw).length > 1
+      const shown = owner === target.id ? (duplicatePrivate ? `${raw}（${def.id.slice(-6)}）` : raw) : labels.get(def.id) ?? raw
       const chip = document.createElement('span')
       chip.className = 'props-tag'
       chip.dataset.declaredPropId = def.id
       const text = document.createElement('span')
-      text.textContent = `${labels.get(def.id) ?? (plainText(def.content).trim() || def.id)} · ${t(`ui.props.kind.${propKindOf(def)}`)}`
+      text.textContent = `${shown} · ${t(`ui.props.kind.${propKindOf(def)}`)}`
       /**
        * **名字可点＝打开定义块**：与属性行的名字、标签 chip 的名字同一契约
        * （`data-ref-to`）。一枚 chip 上「选项」「×」各有自己的命中区，
@@ -162,11 +168,11 @@ export class DeclaredFieldsSection {
       text.className = 'props-tag-name'
       text.dataset.tip = t('ui.props.openDef')
       text.addEventListener('click', (e) => this.deps.openRef(def.id, clickModsOf(e)))
+      chip.append(text)
       /**
        * **归属是定义的性质**：专属即使名字唯一也标 `仅 #X`，不等到重名才出现后缀。
        * chip 上给一枚徽标，用户不必进定义页才知道它能不能给别的标签用。
        */
-      const owner = exclusiveTagOf(def)
       const scope = document.createElement('span')
       scope.className = 'props-tag-scope'
       scope.dataset.propScope = owner === undefined ? 'global' : owner === target.id ? 'private' : 'other'
@@ -176,7 +182,7 @@ export class DeclaredFieldsSection {
           : owner === target.id
             ? t('ui.props.scope.private')
             : t('ui.props.exclusiveSuffix', { tag: this.deps.tagName(owner) })
-      chip.append(scope)
+      chip.appendChild(scope)
       if (owner !== undefined) {
         const promote = document.createElement('button')
         promote.type = 'button'
@@ -184,7 +190,7 @@ export class DeclaredFieldsSection {
         promote.dataset.promoteDef = def.id
         promote.textContent = t('ui.props.promote')
         promote.addEventListener('click', () => this.deps.promoteDef(def.id))
-        chip.append(promote)
+        chip.appendChild(promote)
       }
       /**
        * `select` 的一条声明带「选项」入口：选项是定义块的子块，而标签视角只该看
@@ -206,7 +212,7 @@ export class DeclaredFieldsSection {
         chip.append(opt)
       }
       const del = chipDel(t('ui.props.undeclare'), () => this.deps.undeclareField(target, def.id))
-      chip.append(text, del)
+      chip.append(del)
       list.appendChild(chip)
     }
     section.appendChild(list)
@@ -236,7 +242,7 @@ export class DeclaredFieldsSection {
         text.className = 'props-tag-name'
         text.dataset.refTo = def.id
         text.dataset.tip = t('ui.props.openDef')
-        text.textContent = `${labels.get(def.id) ?? (plainText(def.content).trim() || def.id)} · ${t(`ui.props.kind.${propKindOf(def)}`)}`
+        text.textContent = `${plainText(def.content).trim() || def.id} · ${t(`ui.props.kind.${propKindOf(def)}`)}`
         text.addEventListener('click', (e) => this.deps.openRef(def.id, clickModsOf(e)))
         const scope = document.createElement('span')
         scope.className = 'props-tag-scope'
