@@ -428,9 +428,40 @@ export function isPropDef(b: Block): boolean {
   return isPropDefBlock(b)
 }
 
-/** 定义块上的显示名（**正文即 label**，不存第二份） */
+/** 定义块上的**显示名**（**正文即 label**，不存第二份） */
 export function propLabel(def: Block): string {
   return plainText(def.content).trim()
+}
+
+/**
+ * 定义**专属标签**（`_exclusiveTo`）：缺省＝全局，有值＝只有该标签可以声明/复用它。
+ *
+ * ⚠️ 这是**定义准入**状态，不是第二份适用性：哪些块显示这一行仍只由
+ *    `_fieldDefs`（声明）∪ `_ownProps`（自有值）回答。`fieldRows` 不读这个键。
+ *    读它的是 create/declare/picker 三个入口。
+ */
+export const EXCLUSIVE_TO_PROP = '_exclusiveTo'
+
+/** `_exclusiveTo` 的形状判据（非空字符串；标签块 id） */
+export function isExclusiveTagRef(v: unknown): v is string {
+  return typeof v === 'string' && v.trim() !== ''
+}
+
+/** 定义的专属标签 id（缺省＝全局） */
+export function exclusiveTagOf(def: Block | undefined): string | undefined {
+  const raw = def ? prop<unknown>(def, EXCLUSIVE_TO_PROP) : undefined
+  return isExclusiveTagRef(raw) ? raw : undefined
+}
+
+/** 这条定义是不是标签专属（有 `_exclusiveTo`） */
+export function isExclusiveDef(def: Block | undefined): boolean {
+  return exclusiveTagOf(def) !== undefined
+}
+
+/** 这个标签能不能声明/复用这条定义（全局＝任何标签；专属＝仅 owner） */
+export function canTagUseDef(def: Block | undefined, tagId: string): boolean {
+  const owner = exclusiveTagOf(def)
+  return owner === undefined || owner === tagId
 }
 
 /**
@@ -824,6 +855,7 @@ export function choiceDisplayLabel(choice: PropChoice, def: Block): string {
  */
 export function propDisplayLabels(forest: readonly Block[]): Map<string, string> {
   const defs = allPropDefs(forest)
+  const liveTags = new Map(allTags(forest).map((tag) => [tag.id, tag]))
   const declaredBy = new Map<string, Block[]>()
   for (const tag of allTags(forest)) {
     for (const propId of declaredFieldIds(tag)) {
@@ -842,13 +874,39 @@ export function propDisplayLabels(forest: readonly Block[]): Map<string, string>
   const out = new Map<string, string>()
   for (const def of defs) {
     const label = propLabel(def) || def.id
-    if ((byLabel.get(label) ?? []).length <= 1) {
-      out.set(def.id, label)
+    const owner = exclusiveTagOf(def)
+    if (owner !== undefined) {
+      const tag = liveTags.get(owner)
+      out.set(
+        def.id,
+        `${label} · ${tag ? t('ui.props.exclusiveSuffix', { tag: displayNameOf(tag) }) : t('ui.props.exclusiveOwnerDeletedSuffix')}`,
+      )
       continue
     }
-    const tags = declaredBy.get(def.id) ?? []
-    const source = tags.length > 0 ? ` · ${tags.map((tag) => `#${displayNameOf(tag)}`).join('、')}` : t('ui.props.undeclaredSuffix')
-    out.set(def.id, `${label}${source}`)
+    out.set(def.id, (byLabel.get(label) ?? []).length > 1 ? `${label} · ${t('ui.props.globalSuffix')}` : label)
+  }
+  /**
+   * **仍重名**：两个全局同名（专属同名已由 owner 后缀分开，除非同 owner 同名）。
+   * 全局按现有规则补声明来源；专属不补来源（owner 已经是它的归属），直接落到短 id。
+   */
+  const firstClash = new Map<string, string[]>()
+  for (const [id, label] of out) {
+    const list = firstClash.get(label)
+    if (list) list.push(id)
+    else firstClash.set(label, [id])
+  }
+  for (const ids of firstClash.values()) {
+    if (ids.length <= 1) continue
+    for (const id of ids) {
+      const def = defs.find((d) => d.id === id)
+      if (!def || isExclusiveDef(def)) continue
+      const tags = declaredBy.get(id) ?? []
+      const source =
+        tags.length > 0
+          ? ` · ${tags.map((tag) => `#${displayNameOf(tag)}`).join('、')}`
+          : t('ui.props.undeclaredSuffix')
+      out.set(id, `${out.get(id)}${source}`)
+    }
   }
   /**
    * **追加来源后仍可能重名**：两个都未声明、或两个都被同一个标签声明。

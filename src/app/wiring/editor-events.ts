@@ -254,6 +254,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
           choices: caps.choices,
           setFormat: caps.setFormat,
           setRefDomain: caps.setRefDomain,
+          promoteDef: caps.promoteDef,
           pickRefTag: caps.pickRefTag,
           pickRefAnchor: caps.pickRefAnchor,
           pickRefQuery: caps.pickRefQuery,
@@ -272,6 +273,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
             draft: new PropsDraftState(),
             declaredFields: caps.declaredFields,
             undeclareField: caps.undeclareField,
+            promoteDef: caps.promoteDef,
             declareProp: caps.declareProp,
             createDeclaredDef: caps.createDeclaredDef,
             form: {
@@ -279,6 +281,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
               rows: caps.rows,
               tags: caps.tags,
               fieldDeclarations: caps.fieldDeclarations,
+              tagName: caps.tagName,
               toast: caps.toast,
             },
             openRef: caps.openRef,

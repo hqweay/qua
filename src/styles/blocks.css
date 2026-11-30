@@ -1703,8 +1703,61 @@
 .props-new-group {
   flex: 1 1 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--ui-gap-2);
+}
+/* 归属二选一（外观同普通表单行；不抢创建主路径的一行） */
+.props-owner-row {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-secondary);
+}
+.props-owner-label {
+  color: var(--ui-text-tertiary);
+}
+.props-owner-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  cursor: pointer;
+}
+.props-exclusive-hint-host {
+  flex: 1 1 100%;
+}
+.props-exclusive-hint {
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+}
+.props-exclusive-hint[hidden] {
+  display: none;
+}
+/* 其他标签专属：默认收起；展开后只读（不可选，不放按钮） */
+.props-other-exclusive {
+  flex: 1 1 100%;
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+}
+.props-other-exclusive > summary {
+  cursor: pointer;
+}
+.props-other-exclusive-hint {
+  margin: var(--ui-gap-1) 0;
+}
+.props-other-exclusive-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.props-other-exclusive-row {
+  padding-left: var(--ui-gap-3);
+}
+.props-exclusive-empty {
+  flex: 1 1 100%;
 }
 /* 作者样式会覆盖 UA 的 [hidden]，所以收起必须显式写 */
 .props-new-group[hidden] {
@@ -3691,6 +3744,39 @@
 }
 .props-tag-choice:hover {
   text-decoration: underline;
+}
+/* 归属徽标：专属/全局是定义的性质，不是消歧后缀 */
+.props-tag-scope {
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+}
+.props-tag-promote,
+.props-tag-declare {
+  background: none;
+  border: 0;
+  padding: 0 var(--ui-gap-1);
+  font: inherit;
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-accent);
+  cursor: pointer;
+}
+.props-tag-promote:hover,
+.props-tag-declare:hover {
+  text-decoration: underline;
+}
+/* 本标签的专属属性（未声明）：解除声明后仍在家，不消失 */
+.props-declared-undeclared {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  padding-top: var(--ui-gap-2);
+  border-top: 1px dashed var(--ui-border-subtle);
+}
+.props-declared-undeclared-title {
+  flex: 1 1 100%;
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
 }
 .fields-choices {
   font: inherit;

@@ -22,6 +22,7 @@ import {
   derivedRecordsOf,
   derivedTemplateOf,
   displayNameOf,
+  exclusiveTagOf,
   SELF,
   hasQueryBody,
   hasChildrenViewBody,
@@ -544,13 +545,32 @@ export function setupPanels(deps: PanelsDeps) {
    * **新建**后把用户带到它的定义页，那里就是选项编辑器。复用已有定义不跳 ——
    * 用户还在原来那一块上，而且那条定义已经有选项。
    */
-  const createDef = (b: Block, label: string, kind: PropKind, target: PropTarget, mode?: PropCreateMode, format?: string): void => {
+  const createDef = (b: Block, label: string, kind: PropKind, target: PropTarget, mode?: PropCreateMode, format?: string, ownerTagId?: string): void => {
     const name = normalizeAlias(label)
-    const existed = kb.propDefs().some((d) => normalizeAlias(propLabel(d)) === name && propKindOf(d) === kind)
+    const existed = kb
+      .propDefs()
+      .some(
+        (d) =>
+          normalizeAlias(propLabel(d)) === name &&
+          propKindOf(d) === kind &&
+          exclusiveTagOf(d) === ownerTagId,
+      )
     const before = new Set(kb.propDefs().map((d) => d.id))
     void deps
       .getRegistry()
-      .invoke('core.props/create-def', { blockId: b.id, label, kind, target, ...(mode ? { mode } : {}), ...(format ? { format } : {}) }, 'ui')
+      .invoke(
+        'core.props/create-def',
+        {
+          blockId: b.id,
+          label,
+          kind,
+          target,
+          ...(mode ? { mode } : {}),
+          ...(format ? { format } : {}),
+          ...(ownerTagId ? { ownerTagId } : {}),
+        },
+        'ui',
+      )
     /**
      * **新建定义也改了这一行**：块下属性投影读的是 `fieldsOf`，而命令层的新定义路径
      * 走的是 `run`（不经 `writeProps`）。漏这一下，行不会挂上空值/新值，用户要等下一次交互。
@@ -560,7 +580,9 @@ export function setupPanels(deps: PanelsDeps) {
     if (mode !== 'new' && existed) return
     const defs = kb.propDefs()
     // 同名两义时「找到的」必须是**这一次新建的那一个**：按 id 集合比，不按名字猜
-    const def = defs.find((d) => !before.has(d.id) && normalizeAlias(propLabel(d)) === name)
+    const def = defs.find(
+      (d) => !before.has(d.id) && normalizeAlias(propLabel(d)) === name && exclusiveTagOf(d) === ownerTagId,
+    )
     if (!def) return
     void deps.getRegistry().invoke('core.block/focus-block', { blockId: def.id }, 'ui')
   }
@@ -777,9 +799,11 @@ export function setupPanels(deps: PanelsDeps) {
       createOwnDef: (b, label, kind, mode, format) => createDef(b, label, kind, 'own', mode, format),
       declareProp: (b, propId) =>
         void deps.getRegistry().invoke('core.props/add-field', { blockId: b.id, propId, target: 'declared' }, 'ui'),
-      createDeclaredDef: (b, label, kind, mode, format) => createDef(b, label, kind, 'declared', mode, format),
+      createDeclaredDef: (b, label, kind, mode, format, ownerTagId) =>
+        createDef(b, label, kind, 'declared', mode, format, ownerTagId),
       declaredFields: (b) => [...kb.declaredFieldsOf(b.id)],
       undeclareField: (b, propId) => void deps.getRegistry().invoke('core.props/undeclare', { blockId: b.id, propId }, 'ui'),
+      promoteDef: (defId) => void deps.getRegistry().invoke('core.props/promote-def', { defId }, 'ui'),
       /**
        * **`ref` 值的选择器**（实现见上面的 `pickRefValue`）：从整片森林里挑一块。
        * 属性区与行内实例浮层共用同一份，候选集合不会分叉。

@@ -20,6 +20,7 @@ import {
   COLOR_PROP,
   DISPLAY_PROP,
   displayNameOf,
+  exclusiveTagOf,
   hasList,
   identityColorCss,
   normalizeAlias,
@@ -246,6 +247,17 @@ export function listsContent(ctx: ConfigSectionsCtx): HTMLElement {
         // 不变量：在列表里 ⇒ 至少有一个名字。没有名字就拒绝进列表。
         ctx.toast?.(t('ui.alias.needName'), 'warn')
         return
+      }
+      /**
+       * **仍有专属属性 ⇒ 先别摘 tag 露面**：摘掉后 `_exclusiveTo` 指向一个不再
+       * 是标签的块，定义进入「归属无效」的悬空态。先提升/删除，再改身份。
+       */
+      if (!turnOn && list === 'tag') {
+        const owned = ctx.kb.propDefs().filter((def) => exclusiveTagOf(def) === b.id).length
+        if (owned > 0) {
+          ctx.toast?.(t('ui.props.ownerTagDemoteBlocked', { count: String(owned) }), 'warn')
+          return
+        }
       }
       ctx.write(() => {
         if (turnOn) addList(b, list)

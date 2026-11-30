@@ -52,6 +52,7 @@ export class ManageFieldsSection {
       rows: deps.rows,
       tags: deps.tags,
       fieldDeclarations: deps.fieldDeclarations,
+      tagName: deps.tagName,
       toast: deps.toast,
     }
     this.fields = new FieldsSection({

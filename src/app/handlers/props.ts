@@ -46,13 +46,21 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     // 同名两义：显式「新建同名属性」跳过同名复用；其它值一律按默认复用
     const mode = a.mode === 'new' ? 'new' : 'reuse'
     const format = S(a.format)
-    return app.createPropDef(blockId, label, kind, target, mode, format || undefined) !== ''
+    const ownerTagId = S(a.ownerTagId)
+    return (
+      app.createPropDef(blockId, label, kind, target, mode, format || undefined, ownerTagId || undefined) !== ''
+    )
   },
   'core.props/rename-def': (a, app) => {
     const defId = S(a.defId)
     const label = S(a.label)
     if (!defId || !label) return false
     return app.renamePropDef(defId, label)
+  },
+  'core.props/promote-def': (a, app) => {
+    const defId = S(a.defId)
+    if (!defId) return false
+    return app.promotePropDef(defId)
   },
   'core.props/add-field': (a, app) => {
     const blockId = S(a.blockId)

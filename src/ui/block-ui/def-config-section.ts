@@ -19,6 +19,7 @@ import {
   blockLabel,
   cardinalityOf,
   clickModsOf,
+  exclusiveTagOf,
   formatOf,
   isPropDef,
   PROP_KIND_SPECS,
@@ -57,6 +58,8 @@ export interface DefConfigSectionDeps {
   setFormat: (defId: string, format: string) => void
   /** 写候选域（`null` ＝ 不限，摘键） */
   setRefDomain: (defId: string, domain: RefDomain | null) => void
+  /** 专属定义提升为全局（删 `_exclusiveTo`，值／声明零迁移） */
+  promoteDef: (defId: string) => void
   /**
    * **`ref` 定义的候选域**（`_refDomain` 软约束）的三个入口：标签、指定块、查询。
    *
@@ -117,6 +120,7 @@ export class DefConfigSection {
     head.appendChild(sectionInfo(t('ui.props.defValuesHint')))
     config.appendChild(head)
 
+    config.appendChild(this.buildDefOwnership(def))
     const card = this.buildDefCardinality(def)
     if (card) config.appendChild(card)
     const fmt = this.buildDefFormat(def)
@@ -130,6 +134,47 @@ export class DefConfigSection {
       config.appendChild(this.choicesFull.root)
     }
     return config
+  }
+
+  /**
+   * **归属行**：这条定义是全局，还是只归某个标签（`_exclusiveTo`）。
+   *
+   * 它是定义的性质，不是消歧后缀；专属定义即使名字唯一也标出 owner。
+   * owner 已删／已不是标签时显示「专属（标签已删除）」，仍可提升为全局。
+   */
+  private buildDefOwnership(def: Block): HTMLElement {
+    const row = document.createElement('div')
+    row.className = 'prop-row prop-def-scope prop-hug ui-row'
+    const label = document.createElement('label')
+    label.className = 'prop-label'
+    const name = document.createElement('span')
+    name.className = 'prop-name'
+    name.textContent = t('ui.props.scope.label')
+    label.append(name)
+    const value = document.createElement('span')
+    value.className = 'prop-value'
+    const owner = exclusiveTagOf(def)
+    const scope = document.createElement('span')
+    scope.className = 'prop-source prop-def-scope-value'
+    scope.dataset.defScope = owner === undefined ? 'global' : 'exclusive'
+    scope.textContent =
+      owner === undefined
+        ? t('ui.props.scope.global')
+        : this.deps.blockById(owner)
+          ? t('ui.props.exclusiveSuffix', { tag: this.deps.tagName(owner) })
+          : t('ui.props.exclusiveOwnerDeletedSuffix')
+    value.appendChild(scope)
+    if (owner !== undefined) {
+      const promote = document.createElement('button')
+      promote.type = 'button'
+      promote.className = 'props-tag-promote prop-def-promote'
+      promote.dataset.promoteDef = def.id
+      promote.textContent = t('ui.props.promote')
+      promote.addEventListener('click', () => this.deps.promoteDef(def.id))
+      value.appendChild(promote)
+    }
+    row.append(label, value)
+    return row
   }
 
   /**

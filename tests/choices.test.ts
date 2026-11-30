@@ -175,12 +175,28 @@ test('propDisplayLabels：同名属性带声明来源；仍重名再追加短 id
   const labels = propDisplayLabels([book, movie, a, b, c, d, plain])
 
   assert.equal(labels.get(plain.id), '备注', '不同名保持原名')
-  assert.equal(labels.get(a.id), '评分 · #书')
-  assert.equal(labels.get(b.id), '评分 · #电影')
+  assert.equal(labels.get(a.id), '评分 · 全局 · #书')
+  assert.equal(labels.get(b.id), '评分 · 全局 · #电影')
   const undeclared = [labels.get(c.id), labels.get(d.id)]
-  for (const label of undeclared) assert.ok(label?.includes('未声明'), `未声明的同名属性要标出来：${label}`)
+  for (const label of undeclared) {
+    assert.ok(label?.includes('全局'), `撞名的全局属性要标出来：${label}`)
+    assert.ok(label?.includes('未声明'), `未声明的同名属性要标出来：${label}`)
+  }
   assert.notEqual(undeclared[0], undeclared[1], '追加来源后仍重名 ⇒ 再追加短 id')
   assert.equal(new Set(labels.values()).size, labels.size, '同一张 map 里没有两个相同的显示名')
+})
+
+test('propDisplayLabels：专属定义永远带「仅 #owner」；owner 删了标「专属（标签已删除）」', () => {
+  const book = tagBlock('tagBook', '书')
+  const exclusive = mkPropDef('评分', 'number', { _exclusiveTo: book.id })
+  const global = mkPropDef('评分', 'number')
+  const orphan = mkPropDef('评分', 'number', { _exclusiveTo: 'tagGone' })
+  const labels = propDisplayLabels([book, exclusive, global, orphan])
+
+  assert.equal(labels.get(exclusive.id), '评分 · 仅 #书', '名字唯一也标归属')
+  assert.equal(labels.get(global.id), '评分 · 全局', '撞上专属也要说明自己是全局')
+  assert.equal(labels.get(orphan.id), '评分 · 专属（标签已删除）')
+  assert.equal(new Set(labels.values()).size, labels.size)
 })
 
 /* ------------------------------------------------------------ 6. 行派生 */

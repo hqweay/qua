@@ -10,7 +10,7 @@
 import { LOCALE } from './app/boot/locale.ts'
 document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
 import './styles.css'
-import { assetOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, findInForest, flatten, FEED_INITIAL, feedDays, hasLiveChildren, isJournal, journalId, locate, mkBlock, mkJournalBlock, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { assetOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasLiveChildren, isJournal, journalId, locate, mkBlock, mkJournalBlock, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { readAutomation, automationName } from './core/automation/automation.ts'
 import { plainText } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
@@ -1724,6 +1724,24 @@ const app: App = {
    */
   purgeTrash: (ids) => {
     ensureDocsLoaded(ids, () => {
+      /**
+       * **owner 标签仍有专属属性 ⇒ 不清**：清掉标签会让 `_exclusiveTo` 悬空，
+       * 定义变成「无主专属」，只能整体提升或逐个改归属。闸放 purge 层
+       * （与「仍被引用的定义不许清」同层），提示先提升/删除；软删不受影响（可恢复）。
+       */
+      const defs = kb.propDefs()
+      for (const id of ids) {
+        const b = kb.get(id)
+        if (!b || !hasList(b, 'tag')) continue
+        const owned = defs.filter((def) => exclusiveTagOf(def) === id).length
+        if (owned > 0) {
+          app.toast(
+            t('ui.props.ownerTagPurgeBlocked', { tag: displayNameOf(b), count: String(owned) }),
+            'warn',
+          )
+          return
+        }
+      }
       const ops = kb.purgeTrash(ids)
       if (ops.length === 0) return
       addOps(ops)

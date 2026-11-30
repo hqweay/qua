@@ -391,6 +391,11 @@ export type SystemPropId =
   | '_format'
   | '_fieldDefs'
   /**
+   * **定义专属标签**（见 `core/props.ts` 的 `exclusiveTagOf`）：缺省＝全局，
+   * 有值＝只有该标签能声明/复用它。它只参与定义准入，不参与 `fieldRows`。
+   */
+  | '_exclusiveTo'
+  /**
    * **选项记录域**（见 `core/props/choices.ts`）：`select` 的值域是一组记录，
    * 存在定义块的这一格里，**不进森林**；数组序＝选项序。
    *

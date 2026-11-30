@@ -23,7 +23,7 @@
  * 同时开着会让「点了哪个」不可知，这个互斥是宿主的布局决定，不是段的。
  */
 import type { Block, ClickMods, PropKind } from '../../core/index.ts'
-import { hasList, clickModsOf, propKindOf } from '../../core/index.ts'
+import { exclusiveTagOf, hasList, clickModsOf, propKindOf } from '../../core/index.ts'
 import type { PropCreateMode } from '../../core/infra/ports.ts'
 import { t } from '../../core/infra/msg.ts'
 import { plainText } from '../../core/model/runs.ts'
@@ -42,6 +42,8 @@ export interface DeclaredFieldsSectionDeps {
   declaredFields: (b: Block) => Block[]
   /** 解除一条声明（只摘清单；成员块上的值一个字节不动） */
   undeclareField: (b: Block, propId: string) => void
+  /** 专属定义提升为全局（删 `_exclusiveTo`，值／声明零迁移） */
+  promoteDef: (defId: string) => void
   /** chip 名字可点＝打开定义块（与属性行的名字、标签 chip 的名字同一契约） */
   openRef: (to: string, mods: ClickMods) => void
   /* ---- 草稿行（声明槽） ---- */
@@ -49,8 +51,15 @@ export interface DeclaredFieldsSectionDeps {
   draft: PropsDraftState
   /** 把已有属性**声明给成员**（写 `_fieldDefs`） */
   declareProp: (b: Block, propId: string) => void
-  /** 新建一条定义并**声明给成员**（`format` ＝ text 格式轴） */
-  createDeclaredDef: (b: Block, label: string, kind: PropKind, mode?: PropCreateMode, format?: string) => void
+  /** 新建一条定义并**声明给成员**（`format` ＝ text 格式轴；`ownerTagId` ＝ 标签专属） */
+  createDeclaredDef: (
+    b: Block,
+    label: string,
+    kind: PropKind,
+    mode?: PropCreateMode,
+    format?: string,
+    ownerTagId?: string,
+  ) => void
   /** 草稿行需要的最小能力（复用下拉的候选与本块的现状） */
   form: PropsAddFormDeps
   /* ---- 选项编辑器（标签视角） ---- */
@@ -154,6 +163,30 @@ export class DeclaredFieldsSection {
       text.dataset.tip = t('ui.props.openDef')
       text.addEventListener('click', (e) => this.deps.openRef(def.id, clickModsOf(e)))
       /**
+       * **归属是定义的性质**：专属即使名字唯一也标 `仅 #X`，不等到重名才出现后缀。
+       * chip 上给一枚徽标，用户不必进定义页才知道它能不能给别的标签用。
+       */
+      const owner = exclusiveTagOf(def)
+      const scope = document.createElement('span')
+      scope.className = 'props-tag-scope'
+      scope.dataset.propScope = owner === undefined ? 'global' : owner === target.id ? 'private' : 'other'
+      scope.textContent =
+        owner === undefined
+          ? t('ui.props.scope.global')
+          : owner === target.id
+            ? t('ui.props.scope.private')
+            : t('ui.props.exclusiveSuffix', { tag: this.deps.tagName(owner) })
+      chip.append(scope)
+      if (owner !== undefined) {
+        const promote = document.createElement('button')
+        promote.type = 'button'
+        promote.className = 'props-tag-promote'
+        promote.dataset.promoteDef = def.id
+        promote.textContent = t('ui.props.promote')
+        promote.addEventListener('click', () => this.deps.promoteDef(def.id))
+        chip.append(promote)
+      }
+      /**
        * `select` 的一条声明带「选项」入口：选项是定义块的子块，而标签视角只该看
        * 「对本标签可见」的那几条。**就地展开**在清单下面 —— 再开一层抽屉会让
        * 「现在在改谁」要看两处抬头才知道。
@@ -177,6 +210,54 @@ export class DeclaredFieldsSection {
       list.appendChild(chip)
     }
     section.appendChild(list)
+
+    /**
+     * **本标签的专属属性（未声明）**：解除声明之后，专属定义仍归这个标签，
+     * 但不能从标签页消失——否则「建了看不见」，只能去定义页找回来。
+     * 这里给回声明入口；提升/删定义的入口在定义页与主清单的 chip 上。
+     */
+    const declaredIds = new Set(defs.map((def) => def.id))
+    const undeclaredExclusive = this.deps.form
+      .defs()
+      .filter((def) => exclusiveTagOf(def) === target.id && !declaredIds.has(def.id))
+    if (undeclaredExclusive.length > 0) {
+      const group = document.createElement('div')
+      group.className = 'props-declared-undeclared'
+      group.dataset.exclusiveUndeclared = '1'
+      const title = document.createElement('div')
+      title.className = 'props-declared-undeclared-title'
+      title.textContent = t('ui.props.exclusiveUndeclared')
+      group.appendChild(title)
+      for (const def of undeclaredExclusive) {
+        const chip = document.createElement('span')
+        chip.className = 'props-tag props-tag-undeclared'
+        chip.dataset.undeclaredExclusivePropId = def.id
+        const text = document.createElement('span')
+        text.className = 'props-tag-name'
+        text.dataset.refTo = def.id
+        text.dataset.tip = t('ui.props.openDef')
+        text.textContent = `${labels.get(def.id) ?? (plainText(def.content).trim() || def.id)} · ${t(`ui.props.kind.${propKindOf(def)}`)}`
+        text.addEventListener('click', (e) => this.deps.openRef(def.id, clickModsOf(e)))
+        const scope = document.createElement('span')
+        scope.className = 'props-tag-scope'
+        scope.dataset.propScope = 'private'
+        scope.textContent = t('ui.props.scope.private')
+        const declare = document.createElement('button')
+        declare.type = 'button'
+        declare.className = 'props-tag-declare'
+        declare.textContent = t('ui.props.exclusiveDeclare')
+        declare.addEventListener('click', () => this.deps.declareProp(target, def.id))
+        const promote = document.createElement('button')
+        promote.type = 'button'
+        promote.className = 'props-tag-promote'
+        promote.dataset.promoteDef = def.id
+        promote.textContent = t('ui.props.promote')
+        promote.addEventListener('click', () => this.deps.promoteDef(def.id))
+        chip.append(text, scope, declare, promote)
+        group.appendChild(chip)
+      }
+      section.appendChild(group)
+    }
 
     const openChoices = this.tagChoices && this.tagChoices.owner.id === target.id ? this.tagChoices : null
     if (openChoices) {
@@ -207,7 +288,8 @@ export class DeclaredFieldsSection {
         pick: t(isTag ? 'ui.props.pickTagProp' : 'ui.props.pickPageField'),
         use: t('ui.props.useDeclared'),
         onUse: (propId) => this.deps.declareProp(target, propId),
-        onCreate: (label, kind, mode, format) => this.deps.createDeclaredDef(target, label, kind, mode, format),
+        onCreate: (label, kind, mode, format, ownerTagId) =>
+          this.deps.createDeclaredDef(target, label, kind, mode, format, ownerTagId),
       },
       this.deps.form,
       this.deps.draft,

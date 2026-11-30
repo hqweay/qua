@@ -470,9 +470,16 @@ export interface App {
     mode?: PropCreateMode,
     /** text 格式轴的一等入口（新建时就定格式，不用建完再进配置）；不在允许集 ⇒ 忽略 */
     format?: string,
+    /** 专属标签 id（标签页新建默认「仅本标签」）；缺省＝全局 */
+    ownerTagId?: string,
   ): string
   /** 字段定义改名：名字＝定义块正文，值按 id 存 ⇒ 零值迁移 */
   renamePropDef(defId: string, label: string): boolean
+  /**
+   * 把**标签专属**定义提升为全局：删 `_exclusiveTo`，值／声明／`propId` 零迁移。
+   * 已有同名同 kind 的全局定义时拒绝（提示先改名）。
+   */
+  promotePropDef(defId: string): boolean
   /**
    * 把已有定义挂到块上：`own` ＝ 这一块自己的值槽，`declared` ＝ 声明给成员。
    *

@@ -21,6 +21,10 @@ import {
   declaredFields,
   choicesOf,
   DEFAULT_PROP,
+  EXCLUSIVE_TO_PROP,
+  canTagUseDef,
+  exclusiveTagOf,
+  isExclusiveDef,
   ensureTag,
   fieldIdsOf,
   fieldRows,
@@ -457,4 +461,28 @@ test('字段只跟**归属**走：正文里那枚行内 `#名` 不给宿主长�
   // 提及不是归属：它不产生成员资格，也就不该凭空长出一排待填字段
   assert.deepEqual(fieldRows(inlineOnly, forest), [], '行内提及 ⇒ 一行字段都不该出现')
   assert.equal(fieldRows(withChip, forest).length, 1, '块级归属才带来标签声明的字段')
+})
+
+test('专属定义（`_exclusiveTo`）是定义准入，不是行的第二份适用性', () => {
+  const book = mkTagBlock('书')
+  const film = mkTagBlock('电影')
+  const def = mkPropDef('评分', 'number', { [EXCLUSIVE_TO_PROP]: book.id })
+  const forest = [book, film, def]
+
+  assert.equal(exclusiveTagOf(def), book.id)
+  assert.equal(isExclusiveDef(def), true)
+  assert.equal(canTagUseDef(def, book.id), true)
+  assert.equal(canTagUseDef(def, film.id), false)
+  assert.equal(canTagUseDef(mkPropDef('全局'), film.id), true, '缺省＝全局，任何标签可用')
+
+  declareField(book, def.id)
+  const bookBlock = tag(mkBlock('书里的块'), book.id)
+  const filmBlock = tag(mkBlock('电影里的块'), film.id)
+  forest.push(bookBlock, filmBlock)
+  assert.deepEqual(fieldRows(bookBlock, forest).map((r) => r.propId), [def.id])
+  assert.deepEqual(fieldRows(filmBlock, forest), [], '没声明就没有这一行')
+
+  // 数据异常（别的标签声明了专属定义）不静默改适用性：fieldRows 仍只看声明。
+  declareField(film, def.id)
+  assert.deepEqual(fieldRows(filmBlock, forest).map((r) => r.propId), [def.id], 'fieldRows 不读 _exclusiveTo')
 })

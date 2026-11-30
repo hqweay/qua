@@ -154,7 +154,14 @@ export interface PropertiesDeps {
   /** 把已有属性**声明给成员**（标签属性／字段声明，写 `_fieldDefs`；只有页/标签能声明） */
   declareProp: (b: Block, propId: string) => void
   /** 新建一条定义并**声明给成员**（标签属性／字段声明；`format` ＝ text 格式轴） */
-  createDeclaredDef: (b: Block, label: string, kind: PropKind, mode?: PropCreateMode, format?: string) => void
+  createDeclaredDef: (
+    b: Block,
+    label: string,
+    kind: PropKind,
+    mode?: PropCreateMode,
+    format?: string,
+    ownerTagId?: string,
+  ) => void
   /**
    * 页/标签**声明给成员**的那些属性定义（`_fieldDefs` 的活块）。
    *
@@ -164,6 +171,8 @@ export interface PropertiesDeps {
   declaredFields: (b: Block) => Block[]
   /** 解除一条声明（只摘清单；成员块上的值一个字节不动） */
   undeclareField: (b: Block, propId: string) => void
+  /** 专属定义提升为全局（删 `_exclusiveTo`，值／声明零迁移） */
+  promoteDef: (defId: string) => void
   /**
    * **给 `ref` 类型的值选一个目标块**（装配层弹出选择器，选中后回调写值）。
    *
@@ -337,6 +346,7 @@ export class PropertiesPanel {
       rows: this.deps.rows,
       tags: this.deps.tags,
       fieldDeclarations: this.deps.fieldDeclarations,
+      tagName: this.deps.tagName,
       toast: this.deps.toast,
     }
     this.fields = new FieldsSection({
@@ -371,6 +381,7 @@ export class PropertiesPanel {
       choices: this.deps.choices,
       setFormat: this.deps.setFormat,
       setRefDomain: this.deps.setRefDomain,
+      promoteDef: this.deps.promoteDef,
       pickRefTag: this.deps.pickRefTag,
       pickRefAnchor: this.deps.pickRefAnchor,
       pickRefQuery: this.deps.pickRefQuery,
@@ -385,6 +396,7 @@ export class PropertiesPanel {
       repaint: () => this.render(),
       declaredFields: this.deps.declaredFields,
       undeclareField: this.deps.undeclareField,
+      promoteDef: this.deps.promoteDef,
       openRef: this.deps.openRef,
       draft: this.draft,
       declareProp: this.deps.declareProp,

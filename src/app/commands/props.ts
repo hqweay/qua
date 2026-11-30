@@ -3,6 +3,7 @@
  */
 import {
   CARDINALITY_PROP,
+  EXCLUSIVE_TO_PROP,
   FORMAT_PROP,
   PROP_KIND_SPECS,
   REF_DOMAIN_PROP,
@@ -18,13 +19,17 @@ import {
   TASK_STATUS_TODO_ID,
   allChoicesOf,
   allowsMany,
+  canTagUseDef,
   cardinalityOf,
   childDisplayProps,
+  exclusiveTagOf,
   flatten,
   formatOf,
   hasList,
+  hasTag,
   isAssetRef,
   isCurrentPropKind,
+  isExclusiveDef,
   isRefViewValue,
   isColorValue,
   passThroughRefTarget,
@@ -102,6 +107,7 @@ export function propsCommands(
   | 'cyclePropValue'
   | 'renamePropDef'
   | 'createPropDef'
+  | 'promotePropDef'
   | 'addProp'
   | 'undeclareProp'
   | 'addChoice'
@@ -138,6 +144,27 @@ export function propsCommands(
   const addProp = (blockId: string, propId: string, target: PropTarget): void => {
     const b = find(blockId)
     if (!b) return
+    const def = d.kb.propDefs().find((x) => x.id === propId)
+    /**
+     * **专属定义只归它的标签用**（`_exclusiveTo` 是定义准入，不是值的访问控制）：
+     *   · 声明槽：只有 owner 标签能声明它；
+     *   · 自有值槽：owner 标签自己，或打着 owner 标签的块可以填值。
+     * 拒绝要说话——静默 no-op 会让用户以为点了没生效是界面坏了。
+     */
+    const owner = exclusiveTagOf(def)
+    if (owner !== undefined) {
+      const label = def ? propLabel(def) || def.id : propId
+      const ownerBlock = d.kb.get(owner)
+      const ownerName = ownerBlock ? displayNameOf(ownerBlock) : owner.slice(-6)
+      if (target === 'declared' && !canTagUseDef(def, blockId)) {
+        d.toast(t('ui.props.exclusiveNotYours', { label, tag: ownerName }), 'warn')
+        return
+      }
+      if (target === 'own' && b.id !== owner && !hasTag(b, owner)) {
+        d.toast(t('ui.props.exclusiveNotMember', { tag: ownerName }), 'warn')
+        return
+      }
+    }
     // 两个去处写两个不同的槽，**不按块类型猜**：
     // 「自己的值」与「成员的声明」可以同时存在于同一个页/标签块上。
     if (target === 'declared') {
@@ -346,11 +373,26 @@ export function propsCommands(
      * `mode: 'new'` 是那条「错了好改」的退路：同名两义是合法的，各自一个 `propId`。
      * 定义清单与标签清单都是**命名的库读**（`kb.propDefs`／`kb.tags`），不扫森林。
      */
-    createPropDef: (blockId, label, kind, target, mode: PropCreateMode = 'reuse', format?: string) => {
+    createPropDef: (blockId, label, kind, target, mode: PropCreateMode = 'reuse', format?: string, ownerTagId?: string) => {
       const name = label.trim()
       if (name === '') {
         d.toast(t('ui.props.needLabel'), 'warn')
         return ''
+      }
+      /**
+       * **专属定义的家是标签页的声明槽**：owner 必须是活标签，且这一笔就是
+       * 「在该标签上声明」。块自己的「添加属性」不建专属（它只填已有专属的值）。
+       */
+      if (ownerTagId !== undefined) {
+        const owner = d.kb.tags().find((tag) => tag.id === ownerTagId)
+        if (!owner) {
+          d.toast(t('ui.props.exclusiveOwnerMissing'), 'warn')
+          return ''
+        }
+        if (target !== 'declared' || blockId !== ownerTagId) {
+          d.toast(t('ui.props.exclusiveTarget'), 'warn')
+          return ''
+        }
       }
       const k = kind.trim() === '' ? 'text' : kind.trim()
       const effKind = isCurrentPropKind(k) ? k : 'text'
@@ -360,6 +402,11 @@ export function propsCommands(
       // text 的复用按**有效格式**双向对齐：要链接、已有同名纯文本（或反过来）都是
       // 两条属性——单向判会有一边静默丢格式。其余 kind 没有格式轴，维持旧口径。
       const wantFormat = effKind === 'text' ? (fmt ?? 'plain') : undefined
+      /**
+       * **复用不跨归属**：请求专属只复用同一 owner 的专属定义；请求全局只复用
+       * 全局定义。另一个标签的专属定义永远不复用——同名就新建本标签自己的
+       * （两个 `propId`，正是「同名两义」）。
+       */
       const existing =
         mode === 'new'
           ? undefined
@@ -367,6 +414,7 @@ export function propsCommands(
               (def) =>
                 normalizeAlias(propLabel(def)) === normalizeAlias(name) &&
                 propKindOf(def) === k &&
+                exclusiveTagOf(def) === ownerTagId &&
                 (wantFormat === undefined || (formatOf(def) ?? 'plain') === wantFormat),
             )
       let propId = ''
@@ -379,7 +427,10 @@ export function propsCommands(
           .join('、')
         d.toast(t('ui.props.reused', { source: from === '' ? t('ui.props.own') : from }), 'info')
       } else {
-        const def = mkPropDef(name, effKind, fmt !== undefined ? { [FORMAT_PROP]: fmt } : {})
+        const def = mkPropDef(name, effKind, {
+          ...(fmt !== undefined ? { [FORMAT_PROP]: fmt } : {}),
+          ...(ownerTagId !== undefined ? { [EXCLUSIVE_TO_PROP]: ownerTagId } : {}),
+        })
         propId = def.id
         // 定义块与「挂到这一块」是**同一笔**：拆开就会留下「定义有了、没人用它」的半批。
         // 定义住**森林顶层**（不被任何标签子树带走）；结构写经 `tx.insert` 产 op，
@@ -408,6 +459,39 @@ export function propsCommands(
       const def = d.kb.propDefs().find((x) => x.id === defId)
       if (!def || name === '' || propLabel(def) === name) return false
       d.run((tx) => tx.renameDef(defId, name))
+      return true
+    },
+
+    /**
+     * **专属定义提升为全局**：只删 `_exclusiveTo`。
+     *
+     * 值、`propId`、各标签的 `_fieldDefs` 一个字节不动——原标签仍声明它；
+     * 别的标签要显式声明才获得这一行。已有同名同 kind 的全局定义时拒绝（改名的
+     * 入口比重名并存清楚），不静默挑一条合并。
+     */
+    promotePropDef: (defId) => {
+      const def = d.kb.propDefs().find((x) => x.id === defId)
+      if (!def || !isExclusiveDef(def)) {
+        d.toast(t('ui.props.alreadyGlobal'), 'info')
+        return false
+      }
+      const label = propLabel(def) || def.id
+      const name = normalizeAlias(label)
+      const conflict = d.kb.propDefs().find(
+        (other) =>
+          other.id !== defId &&
+          exclusiveTagOf(other) === undefined &&
+          normalizeAlias(propLabel(other)) === name &&
+          propKindOf(other) === propKindOf(def),
+      )
+      if (conflict) {
+        d.toast(t('ui.props.promoteConflict', { label }), 'warn')
+        return false
+      }
+      const owners = d.kb.tags().filter((tag) => declaredFieldIds(tag).includes(defId))
+      d.run((tx) => tx.patch(defId, (b) => patchProp(b, EXCLUSIVE_TO_PROP, undefined)))
+      d.repaintBlocks([defId, ...owners.map((tag) => tag.id)])
+      d.toast(t('ui.props.promoted', { label }))
       return true
     },
 

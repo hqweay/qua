@@ -17,6 +17,7 @@ import {
   PROP_KINDS,
   declaredFieldIds,
   displayNameOf,
+  exclusiveTagOf,
   formatOf,
   hasList,
   normalizeAlias,
@@ -60,6 +61,11 @@ export class PropsDraftState {
    * 一次重建就把展开的下拉收回去（用户刚点到一半）；与 `formOpen` 同一待遇。
    */
   browseOpen = false
+  /**
+   * 标签页新建的**归属**：默认仅本标签（专属定义的家在标签页），切到全局则复用/新建
+   * 全局定义。块自己的添加入口不读这一格。
+   */
+  ownerMode: 'private' | 'global' = 'private'
 }
 
 /**
@@ -82,6 +88,8 @@ export interface PropsAddFormDeps {
   tags: (b: Block) => Block[]
   /** `propId → 声明它的标签`（picker 的「本标签／未声明／其他标签」分组用） */
   fieldDeclarations: () => ReadonlyMap<string, readonly Block[]>
+  /** 标签显示名（专属属性组的「仅 #X」与悬空 owner 文案用） */
+  tagName: (id: string) => string
   /** 拒绝/提示（空名字） */
   toast: (text: string, kind?: 'ok' | 'warn' | 'info') => void
 }
@@ -93,7 +101,8 @@ export interface PropsAddFormSlot {
   pick: string
   use: string
   onUse: (propId: string) => void
-  onCreate: (label: string, kind: PropKind, mode?: PropCreateMode, format?: string) => void
+  /** `ownerTagId` 有值 ⇒ 新建标签专属定义（只有声明槽、标签页会给） */
+  onCreate: (label: string, kind: PropKind, mode?: PropCreateMode, format?: string, ownerTagId?: string) => void
 }
 
 /**
@@ -144,27 +153,37 @@ export function buildAddForm(
   const declared = hasList(target, 'page') || hasList(target, 'tag') ? new Set(declaredFieldIds(target)) : new Set<string>()
 
   /**
-   * picker 分组：**本标签 / 未声明 / 其他标签**。
-   * 它只是 `_fieldDefs` 的分组视图，不是第二份归属；其他标签的属性**不隐藏**
-   * （藏起来会让下拉看起来是空的，用户以为库里没有那条属性）。
+   * picker 分组：**本标签 / 全局 / 其他标签专属**。
+   *
+   *   · 本标签：被本块（或其标签）声明，或专属 owner ∈ 本块的标签集；
+   *   · 全局：缺省 `_exclusiveTo`，且未被本标签声明（平铺可选）；
+   *   · 其他标签专属：`_exclusiveTo` ∉ 本块的标签集。**不可选**，默认折叠在
+   *     select 下方的只读面板里——折叠不是隐藏：组头带计数，展开后能看见
+   *     「库里有这些属性，只是不归当前标签用」。
+   *
+   * 专属定义不参与「未声明」这一档：未声明的全局定义与已声明给别人的全局定义
+   * 都是「任何标签可以声明」的，同属全局；区别只由 mark 提示。
    */
   const ownTags =
     opts.slot === 'declared' ? (hasList(target, 'page') || hasList(target, 'tag') ? [target] : []) : [...deps.tags(target)]
   const ownIds = new Set(ownTags.map((tag) => tag.id))
   const groupOf = (def: Block): 0 | 1 | 2 => {
+    const owner = exclusiveTagOf(def)
+    if (owner !== undefined) return ownIds.has(owner) ? 0 : 2
     const declaring = declarations.get(def.id) ?? []
-    if (declaring.some((tag) => ownIds.has(tag.id))) return 0
-    return declaring.length === 0 ? 1 : 2
+    return declaring.some((tag) => ownIds.has(tag.id)) ? 0 : 1
   }
-  const groupLabels = [t('ui.props.groupOwn'), t('ui.props.groupUndeclared'), t('ui.props.groupOther')]
+  const groupLabels = [t('ui.props.groupOwn'), t('ui.props.groupGlobal')]
   const groups: HTMLOptGroupElement[] = groupLabels.map((label) => {
     const g = document.createElement('optgroup')
     g.label = label
     return g
   })
   const shownOf = (def: Block): string => labels.get(def.id) ?? (plainText(def.content).trim() || def.id)
+  const otherExclusive = defs.filter((def) => groupOf(def) === 2)
 
   for (const def of defs) {
+    if (groupOf(def) === 2) continue
     let mark = ''
     let disabled = false
     if (opts.slot === 'own') {
@@ -229,6 +248,17 @@ export function buildAddForm(
     return opt.format ? { kind: opt.kind, format: opt.format } : { kind: opt.kind }
   }
 
+  /** 标签页的声明槽才有归属选择；块自己的添加不建专属（专属的家是标签页）。 */
+  const tagOwner = opts.slot === 'declared' && hasList(target, 'tag') ? target : undefined
+  const ownerOfNew = (): string | undefined =>
+    tagOwner && draft.ownerMode === 'private' ? tagOwner.id : undefined
+  /** 同一个名字能不能当复用候选：按归属与块自己的标签集过滤（专属不跨归属复用）。 */
+  const sameScope = (def: Block): boolean => {
+    const owner = exclusiveTagOf(def)
+    if (tagOwner) return owner === ownerOfNew()
+    return owner === undefined || ownIds.has(owner)
+  }
+
   /**
    * **AO4：同一个名字可以有两个 `propId`。**
    *
@@ -242,7 +272,19 @@ export function buildAddForm(
     if (name === '') return undefined
     const picked = pickedOf()
     return defs.find((d) => {
+      if (!sameScope(d)) return false
       if (propKindOf(d) !== picked.kind || normalizeAlias(propLabel(d)) !== name) return false
+      const defFormat = picked.kind === 'text' ? (formatOf(d) ?? 'plain') : undefined
+      return defFormat === (picked.format ?? (picked.kind === 'text' ? 'plain' : undefined))
+    })
+  }
+  /** 同名同 kind 但只命中**别的标签的专属**：AO4 给一句「为什么不能复用」。 */
+  const otherExclusiveMatch = (): Block | undefined => {
+    const name = normalizeAlias(label.value.trim())
+    if (name === '' || !tagOwner) return undefined
+    const picked = pickedOf()
+    return otherExclusive.find((d) => {
+      if (normalizeAlias(propLabel(d)) !== name || propKindOf(d) !== picked.kind) return false
       const defFormat = picked.kind === 'text' ? (formatOf(d) ?? 'plain') : undefined
       return defFormat === (picked.format ?? (picked.kind === 'text' ? 'plain' : undefined))
     })
@@ -260,7 +302,14 @@ export function buildAddForm(
   fresh.className = 'props-create-new'
   fresh.dataset.ao4New = '1'
   fresh.textContent = t('ui.props.createSameName')
+  const exclusiveHint = document.createElement('div')
+  exclusiveHint.className = 'props-exclusive-hint'
+  exclusiveHint.dataset.exclusiveHint = '1'
+  exclusiveHint.hidden = true
   ao4.append(reuse, fresh)
+  const hintHost = document.createElement('div')
+  hintHost.className = 'props-exclusive-hint-host'
+  hintHost.appendChild(exclusiveHint)
 
   const commit = (mode: 'auto' | 'new'): void => {
     const name = label.value.trim()
@@ -270,7 +319,13 @@ export function buildAddForm(
     }
     const picked = pickedOf()
     const match = matchNow()
-    opts.onCreate(name, picked.kind, mode === 'new' ? 'new' : match ? 'reuse' : undefined, picked.format)
+    opts.onCreate(
+      name,
+      picked.kind,
+      mode === 'new' ? 'new' : match ? 'reuse' : undefined,
+      picked.format,
+      ownerOfNew(),
+    )
     closeForm()
   }
 
@@ -283,14 +338,24 @@ export function buildAddForm(
     commit('auto')
   })
 
-  /** 名字/类型一变就重算：有同名同 kind ⇒ 两个动作，默认 Enter 走复用 */
+  /** 名字/类型/归属一变就重算：有可复用同 scope 定义 ⇒ 两个动作；只命中别人专属 ⇒ 一句提示。 */
   const syncAo4 = (): void => {
     const match = matchNow()
+    const other = otherExclusiveMatch()
     if (!match) {
       ao4.hidden = true
       create.hidden = false
+      exclusiveHint.hidden = !other
+      if (other) {
+        const owner = exclusiveTagOf(other)!
+        exclusiveHint.textContent = t('ui.props.exclusiveHint', {
+          label: plainText(other.content).trim() || other.id,
+          tag: deps.tagName(owner),
+        })
+      }
       return
     }
+    exclusiveHint.hidden = true
     const declaring = declarations.get(match.id) ?? []
     const source = declaring.length > 0 ? declaring.map((tag) => `#${displayNameOf(tag)}`).join('、') : t('ui.props.own')
     reuse.textContent = t('ui.props.reuseNamed', { label: shownOf(match), source })
@@ -303,10 +368,43 @@ export function buildAddForm(
   kind.addEventListener('change', syncAo4)
   onCommitKeys(label, { commit: () => commit('auto') })
 
-  // 新建组整块占一行：名字、类型与提交是创建的主路径，草稿行常开这一形态
+  /**
+   * **归属**：标签页新建默认「仅本标签」。切到全局就只复用/新建全局定义；
+   * 专属定义要跨标签复用，入口是提升为全局，不是在这里猜。
+   */
+  const ownerRow = document.createElement('div')
+  ownerRow.className = 'props-owner-row'
+  if (tagOwner) {
+    const ownerLabel = document.createElement('span')
+    ownerLabel.className = 'props-owner-label'
+    ownerLabel.textContent = t('ui.props.scope.label')
+    ownerRow.appendChild(ownerLabel)
+    for (const mode of ['private', 'global'] as const) {
+      const opt = document.createElement('label')
+      opt.className = 'props-owner-opt'
+      const radio = document.createElement('input')
+      radio.type = 'radio'
+      radio.name = 'props-owner-mode'
+      radio.value = mode
+      radio.checked = draft.ownerMode === mode
+      radio.dataset.ownerMode = mode
+      radio.addEventListener('change', () => {
+        if (!radio.checked) return
+        draft.ownerMode = mode
+        syncAo4()
+      })
+      const text = document.createElement('span')
+      text.textContent = t(`ui.props.scope.${mode}`)
+      opt.append(radio, text)
+      ownerRow.appendChild(opt)
+    }
+  }
+
+  // 新建组整块占一行：名字、类型、归属与提交是创建的主路径，草稿行常开这一形态
   const newGroup = document.createElement('div')
   newGroup.className = 'props-new-group'
-  newGroup.append(label, kind, create, ao4)
+  if (tagOwner) newGroup.appendChild(ownerRow)
+  newGroup.append(label, kind, create, ao4, hintHost)
   form.appendChild(newGroup)
 
   /**
@@ -337,7 +435,44 @@ export function buildAddForm(
     cancel.textContent = t('ui.props.cancel')
     cancel.addEventListener('click', () => closeForm())
 
-    browse.append(pick, pickBtn, cancel)
+    browse.append(pick, pickBtn)
+    /**
+     * **其他标签专属默认折叠**：原生 `<optgroup>` 不能折叠，所以可动作组留在
+     * select 里，不可动作组放 select 下方的 `<details>` 只读面板。折叠不是隐藏：
+     * 组头带计数，展开后看得见「库里有这些、只是不归当前标签用」。
+     */
+    if (otherExclusive.length > 0) {
+      const hasActionable = defs.some((def) => groupOf(def) !== 2)
+      if (!hasActionable) {
+        const empty = document.createElement('div')
+        empty.className = 'props-empty props-exclusive-empty'
+        empty.textContent = t('ui.props.groupOtherExclusiveEmpty', { count: String(otherExclusive.length) })
+        browse.appendChild(empty)
+      }
+      const panel = document.createElement('details')
+      panel.className = 'props-other-exclusive'
+      panel.dataset.otherExclusive = '1'
+      const summary = document.createElement('summary')
+      summary.textContent = t('ui.props.groupOtherExclusive', { count: String(otherExclusive.length) })
+      const note = document.createElement('div')
+      note.className = 'props-other-exclusive-hint'
+      note.textContent = t('ui.props.groupOtherExclusiveHint')
+      const list = document.createElement('div')
+      list.className = 'props-other-exclusive-list'
+      for (const def of otherExclusive) {
+        const owner = exclusiveTagOf(def)!
+        const row = document.createElement('div')
+        row.className = 'props-other-exclusive-row'
+        const raw = plainText(def.content).trim() || def.id
+        row.textContent = `${raw} · ${defCatalogLabel(def)} · ${t('ui.props.exclusiveSuffix', {
+          tag: deps.tagName(owner),
+        })}`
+        list.appendChild(row)
+      }
+      panel.append(summary, note, list)
+      browse.appendChild(panel)
+    }
+    browse.appendChild(cancel)
     secondary.append(browseToggle, browse)
     form.appendChild(secondary)
   }
