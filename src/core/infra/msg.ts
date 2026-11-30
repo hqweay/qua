@@ -277,7 +277,6 @@ export const MSG = {
   'ui.props.modifiedAt': '修改于',
   'ui.props.timeUnknown': '未知',
   /* 来源徽章（值行旁）：「来自」后跟逐个「色点＋#名」。色点与块标同一套身份色信号。 */
-  'ui.props.sourceFrom': '来自',
   /* 属性定义块的归组段头（抽屉）：格式／候选域／选项都是「这条属性的值」的配置 */
   'ui.props.defValuesTitle': '这条属性的值',
   'ui.props.defValuesHint': '成员块的值由这里定义',
@@ -441,11 +440,11 @@ export const MSG = {
   'ui.props.density.summary': '一行摘要',
   'ui.props.density.list': '一栏一行',
   'ui.props.choice.tagHint': '选项对所有标签可见；这里是 {tag} 的标签属性',
-  'ui.props.choice.open': '编辑选项',
   'ui.props.choice.openTitle': '编辑这条属性可选的选项',
   /* picker 的分组是 `_fieldDefs` 的派生视图：只分组、不隐藏（空下拉最容易被误读成「库里没有」） */
   'ui.props.groupOwn': '本标签',
   'ui.props.groupGlobal': '全局',
+  'ui.props.groupUndeclared': '未声明',
   'ui.props.groupOtherExclusive': '其他标签专属（{count}）',
   'ui.props.groupOtherExclusiveHint': '不能直接使用；可复制为本标签专属，或提升为全局',
   'ui.props.groupOtherExclusiveEmpty': '没有可用属性；其他标签有 {count} 条专属属性，可复制或提升',
@@ -456,9 +455,8 @@ export const MSG = {
   'ui.props.exclusiveSuffix': '仅 #{tag}',
   'ui.props.exclusiveOwnerDeletedSuffix': '专属（标签已删除）',
   'ui.props.scope.label': '归属',
-  'ui.props.scope.private': '仅本标签',
-  'ui.props.scope.global': '全局',
-  'ui.props.scope.hint': '仅本标签：只有当前标签能声明/复用它，之后可提升为全局；全局：任何标签都能声明。',
+  'ui.props.scope.privateHint': '仅本标签：只有当前标签能声明/复用它，之后可提升为全局。',
+  'ui.props.scope.globalHint': '全局：任何标签都能声明；不会自动出现在别的标签上。',
   'ui.props.exclusiveHint': '「{label}」已是 #{tag} 的专属属性；这里会新建本标签自己的「{label}」',
   'ui.props.exclusiveNotYours': '「{label}」是 #{tag} 的专属属性，不能在这里使用',
   'ui.props.exclusiveNotMember': '这个块不属于 #{tag}，不能使用它的专属属性',

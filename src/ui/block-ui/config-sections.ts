@@ -87,6 +87,7 @@ export function chipDel(title: string, onClick: () => void): HTMLButtonElement {
   del.type = 'button'
   del.className = 'props-tag-x'
   del.dataset.tip = title
+  del.setAttribute('aria-label', title)
   del.textContent = '×'
   del.addEventListener('click', onClick)
   return del

@@ -30,8 +30,9 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { sectionInfo } from '../../view/info.ts'
+import { renderIcon } from '../../view/icons.ts'
 import { chipDel } from './config-sections.ts'
-import { stackedRow, sectionHead } from './props-chrome.ts'
+import { iconAction, stackedRow, sectionHead } from './props-chrome.ts'
 import { ChoicesEditor, type ChoiceActions } from './choices-editor.ts'
 
 /** 格式的显示名（一张小表：格式是封闭集，翻不出去） */
@@ -154,23 +155,29 @@ export class DefConfigSection {
     const value = document.createElement('span')
     value.className = 'prop-value'
     const owner = exclusiveTagOf(def)
+    const ownerBlock = owner === undefined ? undefined : this.deps.blockById(owner)
     const scope = document.createElement('span')
-    scope.className = 'prop-source prop-def-scope-value'
-    scope.dataset.defScope = owner === undefined ? 'global' : 'exclusive'
-    scope.textContent =
+    scope.className = 'props-def-scope'
+    scope.dataset.propScope = owner === undefined ? 'global' : ownerBlock ? 'private' : 'other'
+    const scopeTip =
       owner === undefined
-        ? t('ui.props.scope.global')
-        : this.deps.blockById(owner)
+        ? t('ui.props.scope.globalHint')
+        : ownerBlock
           ? t('ui.props.exclusiveSuffix', { tag: this.deps.tagName(owner) })
           : t('ui.props.exclusiveOwnerDeletedSuffix')
+    scope.dataset.tip = scopeTip
+    scope.setAttribute('aria-label', scopeTip)
+    renderIcon(scope, owner === undefined ? 'lucide:globe' : 'lucide:lock', 'lock', 'sm')
     value.appendChild(scope)
+    if (ownerBlock && owner !== undefined) {
+      const ownerName = document.createElement('span')
+      ownerName.className = 'props-def-scope-owner'
+      ownerName.textContent = `#${this.deps.tagName(owner)}`
+      value.appendChild(ownerName)
+    }
     if (owner !== undefined) {
-      const promote = document.createElement('button')
-      promote.type = 'button'
-      promote.className = 'props-tag-promote prop-def-promote'
+      const promote = iconAction('lucide:globe', t('ui.props.promote'), () => this.deps.promoteDef(def.id))
       promote.dataset.promoteDef = def.id
-      promote.textContent = t('ui.props.promote')
-      promote.addEventListener('click', () => this.deps.promoteDef(def.id))
       value.appendChild(promote)
     }
     row.append(label, value)
@@ -211,10 +218,7 @@ export class DefConfigSection {
       this.deps.choices.setCardinality(def.id, box.checked ? 'many' : 'one')
       this.deps.repaint()
     })
-    const hint = document.createElement('span')
-    hint.className = 'prop-source'
-    hint.textContent = t('ui.props.cardinality.hint')
-    value.append(box, hint)
+    value.append(box, sectionInfo(t('ui.props.cardinality.hint')))
     row.append(label, value)
     return row
   }

@@ -209,9 +209,6 @@ export function makeFieldRow(
      * 「来自标签」是在场信号，色是标签之间的区分。
      */
     if (row.sources.length) {
-      const from = document.createElement('span')
-      from.textContent = t('ui.props.sourceFrom')
-      src.appendChild(from)
       for (const tag of row.sources) {
         const item = document.createElement('span')
         item.className = 'prop-source-tag'

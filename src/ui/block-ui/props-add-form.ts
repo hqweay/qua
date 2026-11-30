@@ -27,8 +27,10 @@ import {
 import type { PropCreateMode } from '../../core/infra/ports.ts'
 import { t } from '../../core/infra/msg.ts'
 import { plainText } from '../../core/model/runs.ts'
+import { sectionInfo } from '../../view/info.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { onCommitKeys } from './keys.ts'
+import { iconAction, PROP_KIND_ICONS } from './props-chrome.ts'
 
 /**
  * 下拉里「这条属性装什么」的目录名：`text` 的格式轴给一等名（链接／邮箱／电话），
@@ -213,8 +215,10 @@ export function buildAddForm(
 
   const pickBtn = document.createElement('button')
   pickBtn.type = 'button'
-  pickBtn.className = 'props-use ui-btn'
-  pickBtn.textContent = opts.use
+  pickBtn.className = 'props-use props-icon-btn'
+  pickBtn.dataset.tip = opts.use
+  pickBtn.setAttribute('aria-label', opts.use)
+  renderIcon(pickBtn, 'lucide:check', 'check', 'sm')
   pickBtn.addEventListener('click', () => {
     if (!pick.value) return
     opts.onUse(pick.value)
@@ -333,15 +337,16 @@ export function buildAddForm(
 
   const create = document.createElement('button')
   create.type = 'submit'
-  create.className = 'props-create ui-btn'
-  create.textContent = t('ui.props.create')
+  create.className = 'props-create props-icon-btn'
+  create.dataset.tip = t('ui.props.create')
+  create.setAttribute('aria-label', t('ui.props.create'))
+  renderIcon(create, 'lucide:plus', 'plus', 'sm')
   form.addEventListener('submit', (e) => {
     e.preventDefault()
     commit('auto')
   })
   const kindRow = document.createElement('div')
   kindRow.className = 'props-kind-row'
-  kindRow.append(kind, create)
 
   /** 名字/类型/归属一变就重算：有可复用同 scope 定义 ⇒ 两个动作；只命中别人专属 ⇒ 一句提示。 */
   const syncAo4 = (): void => {
@@ -354,22 +359,26 @@ export function buildAddForm(
       if (other) {
         const owner = exclusiveTagOf(other)!
         exclusiveHint.replaceChildren()
-        const text = document.createElement('span')
-        text.textContent = t('ui.props.exclusiveHint', {
-          label: plainText(other.content).trim() || other.id,
-          tag: deps.tagName(owner),
-        })
-        exclusiveHint.appendChild(text)
+        exclusiveHint.appendChild(
+          sectionInfo(
+            t('ui.props.exclusiveHint', {
+              label: plainText(other.content).trim() || other.id,
+              tag: deps.tagName(owner),
+            }),
+          ),
+        )
         if (tagOwner && opts.onCopyExclusive) {
-          const copy = document.createElement('button')
-          copy.type = 'button'
-          copy.className = 'props-exclusive-copy'
-          copy.textContent = t('ui.props.copyExclusive')
-          copy.addEventListener('click', () => {
-            opts.onCopyExclusive!(other.id)
-            closeForm()
-          })
-          exclusiveHint.appendChild(copy)
+          exclusiveHint.appendChild(
+            iconAction(
+              'lucide:copy',
+              t('ui.props.copyExclusive'),
+              () => {
+                opts.onCopyExclusive!(other.id)
+                closeForm()
+              },
+              'props-exclusive-copy',
+            ),
+          )
         }
       }
       return
@@ -388,47 +397,38 @@ export function buildAddForm(
   onCommitKeys(label, { commit: () => commit('auto') })
 
   /**
-   * **归属**：标签页新建默认「仅本标签」。切到全局就只复用/新建全局定义；
-   * 专属定义要跨标签复用，入口是提升为全局，不是在这里猜。
+   * **归属**：两个图标回答「新属性只归这个标签 / 全局」。默认仅本标签；
+   * 切到全局就只复用/新建全局定义。选中态＝accent，未选中＝中性；全名与后果在 tooltip。
    */
   const ownerRow = document.createElement('div')
-  ownerRow.className = 'props-owner-row'
+  ownerRow.className = 'props-scope-toggle'
+  ownerRow.setAttribute('role', 'group')
+  ownerRow.setAttribute('aria-label', t('ui.props.scope.label'))
   if (tagOwner) {
-    const ownerLabel = document.createElement('span')
-    ownerLabel.className = 'props-owner-label'
-    ownerLabel.textContent = t('ui.props.scope.label')
-    const ownerInfo = document.createElement('span')
-    ownerInfo.className = 'props-owner-info'
-    ownerInfo.dataset.tip = t('ui.props.scope.hint')
-    ownerInfo.setAttribute('aria-label', t('ui.props.scope.hint'))
-    ownerInfo.tabIndex = 0
-    renderIcon(ownerInfo, 'lucide:info', 'info', 'sm')
-    ownerRow.append(ownerLabel, ownerInfo)
+    const scopeButtons: HTMLButtonElement[] = []
     for (const mode of ['private', 'global'] as const) {
-      const opt = document.createElement('label')
-      opt.className = 'props-owner-opt'
-      const radio = document.createElement('input')
-      radio.type = 'radio'
-      radio.name = 'props-owner-mode'
-      radio.value = mode
-      radio.checked = draft.ownerMode === mode
-      radio.dataset.ownerMode = mode
-      radio.addEventListener('change', () => {
-        if (!radio.checked) return
-        draft.ownerMode = mode
-        syncAo4()
-      })
-      const text = document.createElement('span')
-      text.textContent = t(`ui.props.scope.${mode}`)
-      opt.append(radio, text)
-      ownerRow.appendChild(opt)
+      const button = iconAction(
+        mode === 'private' ? 'lucide:lock' : 'lucide:globe',
+        t(`ui.props.scope.${mode}Hint`),
+        () => {
+          draft.ownerMode = mode
+          for (const b of scopeButtons) b.setAttribute('aria-pressed', String(b === button))
+          syncAo4()
+        },
+        'props-scope-btn',
+      )
+      button.dataset.ownerMode = mode
+      button.setAttribute('aria-pressed', String(draft.ownerMode === mode))
+      scopeButtons.push(button)
+      ownerRow.appendChild(button)
     }
+    kindRow.appendChild(ownerRow)
   }
+  kindRow.append(kind, create)
 
-  // 新建组整块占一行：名字、归属、类型＋提交是创建的主路径，草稿行常开这一形态
+  // 新建组整块占一行：名字、归属＋类型＋提交是创建的主路径，草稿行常开这一形态
   const newGroup = document.createElement('div')
   newGroup.className = 'props-new-group'
-  if (tagOwner) newGroup.appendChild(ownerRow)
   newGroup.append(label, kindRow, ao4, exclusiveHint)
   form.appendChild(newGroup)
 
@@ -443,13 +443,11 @@ export function buildAddForm(
   if (defs.length > 0) {
     const browseToggle = document.createElement('button')
     browseToggle.type = 'button'
-    browseToggle.className = 'props-browse-toggle'
-    const chevron = document.createElement('span')
-    chevron.className = 'props-browse-chev'
-    renderIcon(chevron, 'lucide:chevron-right', 'chevron-right', 'sm')
-    const browseToggleText = document.createElement('span')
-    browseToggleText.textContent = t('ui.props.browseExisting')
-    browseToggle.append(chevron, browseToggleText)
+    browseToggle.className = 'props-browse-toggle props-icon-btn'
+    browseToggle.dataset.tip = t('ui.props.browseExisting')
+    browseToggle.setAttribute('aria-label', t('ui.props.browseExisting'))
+    renderIcon(browseToggle, 'lucide:library', 'library', 'sm')
+    kindRow.appendChild(browseToggle)
     const browse = document.createElement('div')
     browse.className = 'props-browse'
     browse.hidden = !draft.browseOpen
@@ -463,13 +461,9 @@ export function buildAddForm(
       if (!browse.hidden) pick.focus()
     })
 
-    const cancel = document.createElement('button')
-    cancel.type = 'button'
-    cancel.className = 'ghost'
-    cancel.textContent = t('ui.props.cancel')
-    cancel.addEventListener('click', () => closeForm())
+    const cancel = iconAction('lucide:x', t('ui.props.cancel'), () => closeForm(), 'props-browse-cancel props-icon-btn')
 
-    browse.append(pick, pickBtn)
+    browse.append(pick, pickBtn, cancel)
     /**
      * **其他标签专属是可复制/可提升的候选源**，不是只读名录：
      *   · 复制＝新 `propId`＋本标签专属（值不复制）；
@@ -490,52 +484,52 @@ export function buildAddForm(
       // 没有可用项时这组就是唯一出路：默认展开，不让用户再点一次。
       if (!hasActionable) panel.open = true
       const summary = document.createElement('summary')
-      summary.textContent = t('ui.props.groupOtherExclusive', { count: String(otherExclusive.length) })
-      const note = document.createElement('div')
-      note.className = 'props-other-exclusive-hint'
-      note.textContent = t('ui.props.groupOtherExclusiveHint')
+      const summaryText = document.createElement('span')
+      summaryText.textContent = t('ui.props.groupOtherExclusive', { count: String(otherExclusive.length) })
+      summary.append(summaryText, sectionInfo(t('ui.props.groupOtherExclusiveHint')))
       const list = document.createElement('div')
       list.className = 'props-other-exclusive-list'
       for (const def of otherExclusive) {
         const owner = exclusiveTagOf(def)!
+        const kind = propKindOf(def)
         const row = document.createElement('div')
         row.className = 'props-other-exclusive-row'
+        const kindIcon = document.createElement('span')
+        kindIcon.className = 'props-def-kind'
+        const kindLabel = t(`ui.props.kind.${kind}`)
+        kindIcon.dataset.tip = kindLabel
+        kindIcon.setAttribute('aria-label', kindLabel)
+        renderIcon(kindIcon, PROP_KIND_ICONS[kind], 'circle-help', 'sm')
         const name = document.createElement('span')
-        name.className = 'props-other-exclusive-name'
-        const raw = plainText(def.content).trim() || def.id
-        name.textContent = `${raw} · ${defCatalogLabel(def)} · ${t('ui.props.exclusiveSuffix', {
-          tag: deps.tagName(owner),
-        })}`
+        name.className = 'props-other-exclusive-name ui-ellipsis'
+        name.textContent = plainText(def.content).trim() || def.id
+        const ownerText = document.createElement('span')
+        ownerText.className = 'props-other-exclusive-owner'
+        ownerText.textContent = `#${deps.tagName(owner)}`
+        ownerText.dataset.tip = t('ui.props.exclusiveSuffix', { tag: deps.tagName(owner) })
         const actions = document.createElement('span')
         actions.className = 'props-other-exclusive-actions'
-        const copy = document.createElement('button')
-        copy.type = 'button'
-        copy.className = 'props-other-copy ui-btn'
-        copy.textContent = t('ui.props.copyExclusive')
-        copy.addEventListener('click', () => {
-          opts.onCopyExclusive!(def.id)
-          closeForm()
-        })
-        actions.appendChild(copy)
-        if (opts.onPromote) {
-          const promote = document.createElement('button')
-          promote.type = 'button'
-          promote.className = 'props-tag-promote'
-          promote.textContent = t('ui.props.promote')
-          promote.addEventListener('click', () => {
-            opts.onPromote!(def.id)
+        actions.appendChild(
+          iconAction('lucide:copy', t('ui.props.copyExclusive'), () => {
+            opts.onCopyExclusive!(def.id)
             closeForm()
-          })
-          actions.appendChild(promote)
+          }),
+        )
+        if (opts.onPromote) {
+          actions.appendChild(
+            iconAction('lucide:globe', t('ui.props.promote'), () => {
+              opts.onPromote!(def.id)
+              closeForm()
+            }),
+          )
         }
-        row.append(name, actions)
+        row.append(kindIcon, name, ownerText, actions)
         list.appendChild(row)
       }
-      panel.append(summary, note, list)
+      panel.append(summary, list)
       browse.appendChild(panel)
     }
-    browse.appendChild(cancel)
-    secondary.append(browseToggle, browse)
+    secondary.append(browse)
     form.appendChild(secondary)
   }
 

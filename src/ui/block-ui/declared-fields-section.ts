@@ -28,8 +28,9 @@ import type { PropCreateMode } from '../../core/infra/ports.ts'
 import { t } from '../../core/infra/msg.ts'
 import { plainText } from '../../core/model/runs.ts'
 import { sectionInfo } from '../../view/info.ts'
+import { renderIcon } from '../../view/icons.ts'
 import { chipDel } from './config-sections.ts'
-import { sectionHead } from './props-chrome.ts'
+import { PROP_KIND_ICONS, iconAction, sectionHead } from './props-chrome.ts'
 import { ChoicesEditor, type ChoiceActions } from './choices-editor.ts'
 import { buildAddForm, toggleDraftForm, type PropsAddFormDeps, type PropsDraftState } from './props-add-form.ts'
 
@@ -122,22 +123,22 @@ export class DeclaredFieldsSection {
     const head = sectionHead('lucide:tag', t('ui.props.tagPropsTitle'), defs.length)
 
     /**
-     * 这一段的添加入口与草稿行同 own 段一条口径：长在段尾（清单的追加位），
-     * 不在段头——「往这列清单加一条」的动作跟着落点走。
-     * `data-declare-add` 是给断言认「这是声明那一个，不是自己的值那一个」的。
+     * 添加入口住段头：它是这一列的「新条目」，不是清单尾部的一条数据。
+     * 图标＋tooltip，`data-declare-add` 保留给断言认「这是声明那一个」。
      */
-    const add = document.createElement('button')
-    add.type = 'button'
-    add.className = 'props-add props-declare-add'
+    const add = iconAction(
+      'lucide:plus',
+      t('ui.props.addTagPropTitle'),
+      () => {
+        toggleDraftForm(this.deps.draft, 'declared')
+        this.deps.repaint()
+      },
+      'props-section-add',
+    )
     add.dataset.declareAdd = '1'
-    add.textContent = t('ui.props.addTagProp')
-    add.dataset.tip = t('ui.props.addTagPropTitle')
-    add.addEventListener('click', () => {
-      toggleDraftForm(this.deps.draft, 'declared')
-      this.deps.repaint()
-    })
+    add.setAttribute('aria-label', t('ui.props.addTagProp'))
     // 说明退成段头上的 ⓘ：解释不占正文宽度，悬停/聚焦可读（文案同 `ui.props.tagPropsHint`）
-    head.appendChild(sectionInfo(t('ui.props.tagPropsHint')))
+    head.append(sectionInfo(t('ui.props.tagPropsHint')), add)
 
     section.appendChild(head)
 
@@ -156,71 +157,7 @@ export class DeclaredFieldsSection {
         owner === target.id &&
         defs.filter((d) => (plainText(d.content).trim() || d.id) === raw).length > 1
       const shown = owner === target.id ? (duplicatePrivate ? `${raw}（${def.id.slice(-6)}）` : raw) : labels.get(def.id) ?? raw
-      const chip = document.createElement('span')
-      chip.className = 'props-tag'
-      chip.dataset.declaredPropId = def.id
-      /**
-       * **名字可点＝打开定义块**：与属性行的名字、标签 chip 的名字同一契约
-       * （`data-ref-to`）。一枚 chip 上「编辑选项」「提升」「×」各有自己的命中区，
-       * 可点的只有这段名字，命中区互不重叠。
-       */
-      const text = document.createElement('span')
-      text.dataset.refTo = def.id
-      text.className = 'props-tag-name'
-      text.dataset.tip = t('ui.props.openDef')
-      const nameText = document.createElement('span')
-      nameText.textContent = shown
-      const kindText = document.createElement('span')
-      kindText.className = 'props-tag-kind'
-      kindText.textContent = ` · ${t(`ui.props.kind.${propKindOf(def)}`)}`
-      text.append(nameText, kindText)
-      text.addEventListener('click', (e) => this.deps.openRef(def.id, clickModsOf(e)))
-      chip.append(text)
-      /**
-       * **归属是定义的性质**：专属即使名字唯一也标 `仅 #X`，不等到重名才出现后缀。
-       * chip 上给一枚徽标，用户不必进定义页才知道它能不能给别的标签用。
-       */
-      const scope = document.createElement('span')
-      scope.className = 'props-tag-scope'
-      scope.dataset.propScope = owner === undefined ? 'global' : owner === target.id ? 'private' : 'other'
-      scope.textContent =
-        owner === undefined
-          ? t('ui.props.scope.global')
-          : owner === target.id
-            ? t('ui.props.scope.private')
-            : t('ui.props.exclusiveSuffix', { tag: this.deps.tagName(owner) })
-      chip.appendChild(scope)
-      if (owner !== undefined) {
-        const promote = document.createElement('button')
-        promote.type = 'button'
-        promote.className = 'props-tag-promote'
-        promote.dataset.promoteDef = def.id
-        promote.textContent = t('ui.props.promote')
-        promote.addEventListener('click', () => this.deps.promoteDef(def.id))
-        chip.appendChild(promote)
-      }
-      /**
-       * `select` 的一条声明带「选项」入口：选项是定义块的子块，而标签视角只该看
-       * 「对本标签可见」的那几条。**就地展开**在清单下面 —— 再开一层抽屉会让
-       * 「现在在改谁」要看两处抬头才知道。
-       */
-      if (propKindOf(def) === 'select') {
-        const opt = document.createElement('button')
-        opt.type = 'button'
-        opt.className = 'props-tag-choice'
-        opt.dataset.declaredChoices = def.id
-        opt.textContent = t('ui.props.choice.open')
-        opt.dataset.tip = t('ui.props.choice.openTitle')
-        opt.addEventListener('click', () => {
-          const open = this.tagChoices
-          this.tagChoices = open && open.def.id === def.id && open.owner.id === target.id ? null : { def, owner: target }
-          this.deps.repaint()
-        })
-        chip.append(opt)
-      }
-      const del = chipDel(t('ui.props.undeclare'), () => this.deps.undeclareField(target, def.id))
-      chip.append(del)
-      list.appendChild(chip)
+      list.appendChild(this.buildDefRow(def, target, shown, true))
     }
     section.appendChild(list)
 
@@ -239,40 +176,16 @@ export class DeclaredFieldsSection {
       group.dataset.exclusiveUndeclared = '1'
       const title = document.createElement('div')
       title.className = 'props-declared-undeclared-title'
-      title.textContent = t('ui.props.exclusiveUndeclared')
+      title.dataset.tip = t('ui.props.exclusiveUndeclared')
+      const titleIcon = document.createElement('span')
+      titleIcon.className = 'props-declared-undeclared-icon'
+      renderIcon(titleIcon, 'lucide:lock', 'lock', 'sm')
+      const titleText = document.createElement('span')
+      titleText.textContent = t('ui.props.groupUndeclared')
+      title.append(titleIcon, titleText)
       group.appendChild(title)
       for (const def of undeclaredExclusive) {
-        const chip = document.createElement('span')
-        chip.className = 'props-tag props-tag-undeclared'
-        chip.dataset.undeclaredExclusivePropId = def.id
-        const text = document.createElement('span')
-        text.className = 'props-tag-name'
-        text.dataset.refTo = def.id
-        text.dataset.tip = t('ui.props.openDef')
-        const nameText = document.createElement('span')
-        nameText.textContent = plainText(def.content).trim() || def.id
-        const kindText = document.createElement('span')
-        kindText.className = 'props-tag-kind'
-        kindText.textContent = ` · ${t(`ui.props.kind.${propKindOf(def)}`)}`
-        text.append(nameText, kindText)
-        text.addEventListener('click', (e) => this.deps.openRef(def.id, clickModsOf(e)))
-        const scope = document.createElement('span')
-        scope.className = 'props-tag-scope'
-        scope.dataset.propScope = 'private'
-        scope.textContent = t('ui.props.scope.private')
-        const declare = document.createElement('button')
-        declare.type = 'button'
-        declare.className = 'props-tag-declare'
-        declare.textContent = t('ui.props.exclusiveDeclare')
-        declare.addEventListener('click', () => this.deps.declareProp(target, def.id))
-        const promote = document.createElement('button')
-        promote.type = 'button'
-        promote.className = 'props-tag-promote'
-        promote.dataset.promoteDef = def.id
-        promote.textContent = t('ui.props.promote')
-        promote.addEventListener('click', () => this.deps.promoteDef(def.id))
-        chip.append(text, scope, declare, promote)
-        group.appendChild(chip)
+        group.appendChild(this.buildDefRow(def, target, plainText(def.content).trim() || def.id, false))
       }
       section.appendChild(group)
     }
@@ -283,10 +196,81 @@ export class DeclaredFieldsSection {
       section.appendChild(this.choicesTag.root)
     }
 
-    // 草稿行贴着清单（新声明的落点），追加入口收段尾
+    // 草稿行贴着清单（新声明的落点）；添加入口在段头
     if (this.deps.draft.formOpen === 'declared') section.appendChild(this.buildDeclareForm(target, labels))
-    section.appendChild(add)
     return section
+  }
+
+  /**
+   * **一条属性定义的行**：类型图标／名字／归属图标／动作图标。
+   *
+   * 类型与归属都由**形状＋颜色**回答，不重复成「Text / Global」两列文字；
+   * 动作只留图标，tooltip 补全。扫一列时四列对齐：类型、名字、状态、动作。
+   */
+  private buildDefRow(def: Block, target: Block, shown: string, declared: boolean): HTMLElement {
+    const owner = exclusiveTagOf(def)
+    const kind = propKindOf(def)
+    const row = document.createElement('div')
+    row.className = declared ? 'props-def-row' : 'props-def-row props-def-row--undeclared'
+    if (declared) row.dataset.declaredPropId = def.id
+    else row.dataset.undeclaredExclusivePropId = def.id
+
+    const kindIcon = document.createElement('span')
+    kindIcon.className = 'props-def-kind'
+    const kindLabel = t(`ui.props.kind.${kind}`)
+    kindIcon.dataset.tip = kindLabel
+    kindIcon.setAttribute('aria-label', kindLabel)
+    renderIcon(kindIcon, PROP_KIND_ICONS[kind], 'circle-help', 'sm')
+
+    /**
+     * **名字可点＝打开定义块**：与属性行的名字、标签 chip 的名字同一契约
+     * （`data-ref-to`）。动作各有自己的命中区，可点的只有名字。
+     */
+    const name = document.createElement('span')
+    name.className = 'props-tag-name ui-ellipsis'
+    name.dataset.refTo = def.id
+    name.dataset.tip = t('ui.props.openDef')
+    name.textContent = shown
+    name.addEventListener('click', (e) => this.deps.openRef(def.id, clickModsOf(e)))
+
+    const scope = document.createElement('span')
+    scope.className = 'props-def-scope'
+    scope.dataset.propScope = owner === undefined ? 'global' : owner === target.id ? 'private' : 'other'
+    const scopeTip =
+      owner === undefined
+        ? t('ui.props.scope.globalHint')
+        : owner === target.id
+          ? t('ui.props.scope.privateHint')
+          : t('ui.props.exclusiveSuffix', { tag: this.deps.tagName(owner) })
+    scope.dataset.tip = scopeTip
+    scope.setAttribute('aria-label', scopeTip)
+    renderIcon(scope, owner === undefined ? 'lucide:globe' : 'lucide:lock', 'lock', 'sm')
+
+    const actions = document.createElement('span')
+    actions.className = 'props-def-actions'
+    if (declared) {
+      if (kind === 'select') {
+        const choices = iconAction('lucide:sliders-horizontal', t('ui.props.choice.openTitle'), () => {
+          const open = this.tagChoices
+          this.tagChoices = open && open.def.id === def.id && open.owner.id === target.id ? null : { def, owner: target }
+          this.deps.repaint()
+        })
+        choices.dataset.declaredChoices = def.id
+        actions.appendChild(choices)
+      }
+      if (owner !== undefined) {
+        const promote = iconAction('lucide:globe', t('ui.props.promote'), () => this.deps.promoteDef(def.id))
+        promote.dataset.promoteDef = def.id
+        actions.appendChild(promote)
+      }
+      actions.appendChild(chipDel(t('ui.props.undeclare'), () => this.deps.undeclareField(target, def.id)))
+    } else {
+      actions.appendChild(iconAction('lucide:plus', t('ui.props.exclusiveDeclare'), () => this.deps.declareProp(target, def.id)))
+      actions.appendChild(iconAction('lucide:globe', t('ui.props.promote'), () => this.deps.promoteDef(def.id)))
+    }
+
+    row.append(kindIcon, name, scope, actions)
+    return row
   }
 
   /**

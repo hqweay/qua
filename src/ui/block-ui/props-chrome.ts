@@ -7,7 +7,19 @@
  * 每个宿主（抽屉／将来的就地投影）挂段时都要同一套 chrome，
  * 所以独立成档：判据写一份，谁挂段谁就得到同一套形状。
  */
+import type { PropKind } from '../../core/index.ts'
 import { renderIcon } from '../../view/icons.ts'
+
+/** 属性 kind 的图标词汇（七种封闭）；类型名走 tooltip。 */
+export const PROP_KIND_ICONS: Readonly<Record<PropKind, string>> = {
+  text: 'lucide:type',
+  number: 'lucide:hash',
+  date: 'lucide:calendar',
+  checkbox: 'lucide:check-square',
+  select: 'lucide:list',
+  ref: 'lucide:link-2',
+  asset: 'lucide:paperclip',
+}
 
 /**
  * **段头**：图标 ＋ 名字 ＋ 可选计数。
@@ -33,6 +45,26 @@ export function sectionHead(icon: string, title: string, count?: number): HTMLEl
     head.appendChild(badge)
   }
   return head
+}
+
+/**
+ * 行尾图标按钮：tooltip 与 aria-label 同文，视觉上只留图标。
+ * 行内的状态型动作（编辑选项、提升、复制、摘除）共用一条命中区与尺寸。
+ */
+export function iconAction(
+  icon: string,
+  tip: string,
+  onClick: () => void,
+  className = 'props-def-action',
+): HTMLButtonElement {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = className
+  button.dataset.tip = tip
+  button.setAttribute('aria-label', tip)
+  renderIcon(button, icon, 'circle-help', 'sm')
+  button.addEventListener('click', onClick)
+  return button
 }
 
 /**

@@ -1707,37 +1707,18 @@
   align-items: center;
   gap: var(--ui-gap-2);
 }
-/* 归属二选一（外观同普通表单行；不抢创建主路径的一行） */
-.props-owner-row {
-  flex: 1 1 100%;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  font-size: var(--ui-fs-2xs);
-  color: var(--ui-text-secondary);
-}
-.props-owner-label {
-  color: var(--ui-text-tertiary);
-}
-.props-owner-info {
+/* 归属二选一：两枚图标（锁／地球）组成分段；选中态 accent，未选中中性。
+   具体含义与后果在 tooltip，不在正文占字。 */
+.props-scope-toggle {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
-  color: var(--ui-text-tertiary);
-  cursor: help;
-}
-.props-owner-info:focus-visible {
-  outline: var(--ui-sep) solid var(--ui-accent);
-  outline-offset: 2px;
+  gap: 1px;
+  padding: 2px;
   border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
 }
-.props-owner-opt {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-gap-1);
-  cursor: pointer;
-}
-/* 类型＋提交同一行：名字独占一行之后，主操作贴着它改的那个控件 */
+/* 名字独占一行；归属／类型／新建／复用同一行 */
 .props-kind-row {
   flex: 1 1 100%;
   display: flex;
@@ -1748,8 +1729,19 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-.props-kind-row .props-create {
+.props-kind-row .props-create,
+.props-kind-row .props-browse-toggle {
   flex: 0 0 auto;
+}
+.props-kind-row .props-create {
+  color: var(--ui-accent);
+}
+.props-kind-row .props-create:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.props-use {
+  color: var(--ui-accent);
 }
 .props-exclusive-hint {
   flex: 1 1 100%;
@@ -1763,53 +1755,41 @@
 .props-exclusive-hint[hidden] {
   display: none;
 }
-.props-exclusive-copy {
-  background: none;
-  border: 0;
-  padding: 0;
-  font: inherit;
-  font-size: var(--ui-fs-2xs);
-  color: var(--ui-accent);
-  cursor: pointer;
-}
-.props-exclusive-copy:hover {
-  text-decoration: underline;
-}
-/* 其他标签专属：默认收起；展开后可复制为本标签专属或提升为全局 */
+/* 其他标签专属：默认收起；展开后每行类型／名字／owner／动作四列 */
 .props-other-exclusive {
   flex: 1 1 100%;
   font-size: var(--ui-fs-2xs);
   color: var(--ui-text-tertiary);
 }
 .props-other-exclusive > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
   cursor: pointer;
-}
-.props-other-exclusive-hint {
-  margin: var(--ui-gap-1) 0;
 }
 .props-other-exclusive-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 .props-other-exclusive-row {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--ui-gap-1);
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--ui-gap-2);
   padding-left: var(--ui-gap-3);
 }
 .props-other-exclusive-name {
-  min-width: 0;
-  overflow-wrap: anywhere;
+  color: var(--ui-text-secondary);
+}
+.props-other-exclusive-owner {
+  color: var(--ui-text-tertiary);
+  white-space: nowrap;
 }
 .props-other-exclusive-actions {
   display: inline-flex;
   align-items: center;
-  gap: var(--ui-gap-1);
-}
-.props-other-copy {
-  flex: 0 0 auto;
+  gap: 1px;
 }
 .props-exclusive-empty {
   flex: 1 1 100%;
@@ -1825,29 +1805,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-2);
-}
-.props-browse-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-gap-1);
-  align-self: flex-start;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: var(--ui-fs-2xs);
-  color: var(--ui-text-tertiary);
-  cursor: pointer;
-}
-.props-browse-toggle:hover {
-  color: var(--ui-text);
-}
-.props-browse-chev {
-  display: inline-flex;
-  transition: transform var(--ui-dur-1) ease;
-}
-.props-browse-toggle[data-open='1'] .props-browse-chev {
-  transform: rotate(90deg);
 }
 .props-browse {
   display: flex;
@@ -1976,9 +1933,92 @@
 }
 .props-declared-list {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 1px;
+}
+/* 一条属性定义：类型、名字、归属、动作四列对齐；扫一列时每行同构 */
+.props-def-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 16px auto;
   align-items: center;
-  gap: var(--ui-gap-1);
+  gap: var(--ui-gap-2);
+  padding: 3px var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+}
+.props-def-row:hover {
+  background: var(--ui-bg-hover);
+}
+.props-def-kind,
+.props-def-scope {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ui-text-tertiary);
+}
+.props-def-scope[data-prop-scope='private'] {
+  color: var(--ui-accent);
+}
+.props-def-scope[data-prop-scope='other'] {
+  color: var(--ui-danger);
+}
+.props-def-row .props-tag-name {
+  color: var(--ui-accent);
+}
+.props-def-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+/* 行内动作只留图标：tip 与 aria-label 同文；静息低对比、hover 回正文色 */
+.props-def-action,
+.props-section-add,
+.props-icon-btn,
+.props-exclusive-copy,
+.props-scope-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-btn-h);
+  height: var(--ui-btn-h);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: none;
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+}
+.props-def-action:hover,
+.props-section-add:hover,
+.props-icon-btn:hover,
+.props-exclusive-copy:hover,
+.props-scope-btn:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.props-scope-btn[aria-pressed='true'],
+.props-scope-btn[aria-pressed='true']:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.props-browse-toggle[data-open='1'] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.props-section-add {
+  margin-left: auto;
+}
+.props-def-actions .props-tag-x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-btn-h);
+  height: var(--ui-btn-h);
+  border-radius: var(--ui-radius-sm);
+  opacity: 1;
+  color: var(--ui-text-tertiary);
+}
+.props-def-actions .props-tag-x:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
 }
 /* 定义块的值配置组自带段的分隔线；选项编辑器住进组里就不再画自己的那条
    （组内两道线会把「一组配置」读成两段） */
@@ -3799,61 +3839,31 @@
   font: inherit;
   font-size: var(--ui-fs-xs);
 }
-/* 类型是属性的元信息，不跟名字抢强调 */
-.props-tag-kind {
+/* 定义页归属行：锁／地球 ＋ owner 名；提升动作是行尾地球图标 */
+.props-def-scope-owner {
   font-size: var(--ui-fs-2xs);
   color: var(--ui-text-tertiary);
-}
-/* 标签「标签属性」段里每条 select 的选项入口（就地展开，不叠抽屉） */
-.props-tag-choice {
-  background: none;
-  border: 0;
-  padding: 0 var(--ui-gap-1);
-  font: inherit;
-  font-size: var(--ui-fs-2xs);
-  color: var(--ui-text-tertiary);
-  cursor: pointer;
-}
-.props-tag-choice:hover {
-  color: var(--ui-accent);
-  text-decoration: underline;
-}
-/* 归属徽标：专属/全局是定义的性质，不是消歧后缀 */
-.props-tag-scope {
-  padding: 0 var(--ui-gap-1);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface);
-  font-size: var(--ui-fs-2xs);
-  color: var(--ui-text-tertiary);
-}
-.props-tag-promote,
-.props-tag-declare {
-  background: none;
-  border: 0;
-  padding: 0 var(--ui-gap-1);
-  font: inherit;
-  font-size: var(--ui-fs-2xs);
-  color: var(--ui-text-tertiary);
-  cursor: pointer;
-}
-.props-tag-promote:hover,
-.props-tag-declare:hover {
-  color: var(--ui-accent);
-  text-decoration: underline;
 }
 /* 本标签的专属属性（未声明）：解除声明后仍在家，不消失 */
 .props-declared-undeclared {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-gap-1);
+  flex-direction: column;
+  gap: 1px;
   padding-top: var(--ui-gap-2);
   border-top: 1px dashed var(--ui-border-subtle);
 }
 .props-declared-undeclared-title {
-  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  padding: 0 var(--ui-gap-2);
   font-size: var(--ui-fs-2xs);
   color: var(--ui-text-tertiary);
+}
+.props-declared-undeclared-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ui-accent);
 }
 .fields-choices {
   font: inherit;
