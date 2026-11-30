@@ -2,8 +2,8 @@
 
 /*
  * 三槽：**同一种材质的分层**（原型 v5 的口径）。
- *   侧槽用 sunken、中心槽用 surface —— 层级靠**底色差**，槽与槽之间只留一条极淡的线。
- *   `--ui-sep: 0` 可以让一条线都不画（主题可调）。
+ *   侧槽用一档比 sunken 更贴近纸面的底色、中心槽用 surface —— 层级靠很轻的底色差。
+ *   不画槽间竖线：线会被卡片盖成半截，反而读成残边；分家交给底色与对齐。
  */
 .dock {
   display: flex;
@@ -16,10 +16,7 @@
 }
 .dock[data-dock='left'],
 .dock[data-dock='right'] {
-  background: var(--ui-surface-sunken);
-}
-.dock + .dock {
-  border-left: var(--ui-sep) solid var(--ui-border-subtle);
+  background: var(--ui-surface-dock);
 }
 /* 槽的按钮组已上收到贯通顶栏：这里只是那一组的 DOM 容器，不再自带高度与留白。
    `.dock-title` 仍在 DOM 里（槽组件用它挂名字），但顶栏靠图标分组，文字不露面。 */

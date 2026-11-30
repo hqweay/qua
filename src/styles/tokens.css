@@ -67,6 +67,8 @@
   --ui-surface: var(--c-n-0);
   --ui-surface-raised: var(--c-n-0);
   --ui-surface-sunken: var(--c-n-100);
+  /* 侧槽底：比 sunken 更贴近纸面，让侧槽与正文读成同一张工作台；卡片仍靠 raised 底色显形。 */
+  --ui-surface-dock: light-dark(#fafbfc, #191b20);
   --ui-canvas: var(--c-n-200);
   /* 文字：三级 */
   --ui-text: var(--c-n-900);
