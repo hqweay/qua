@@ -34708,7 +34708,7 @@ await check('T356 新建子块触发器：选完父块当场问「沿不沿引�
   const stored = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._automation?.triggers, ids.ruleId)
   const birth = (stored ?? []).find((t) => t !== 'manual')
   assert(birth && birth.followRefs === true && birth.directOnly === undefined, `两档答完 ⇒ 落盘 followRefs:true 且不落 directOnly：${JSON.stringify(stored)}`)
-  const chip = await page.locator(`${row} .blk-auto-chip.is-event[data-trigger="event"]`).first().textContent()
+  const chip = await page.locator(`${row} .blk-auto-chip[data-trigger="event"]`).first().textContent()
   assert(String(chip).includes('含传递引用'), `行上要看得见这一格是开的：${chip}`)
 
   await ctx.close()

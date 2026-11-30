@@ -233,12 +233,15 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       wrap.appendChild(section('steps', t('ui.automation.secThen'), stepRows(def, i)))
       root.appendChild(wrap)
     })
+    const footer = document.createElement('div')
+    footer.className = 'blk-auto-footer'
     const add = document.createElement('button')
     add.type = 'button'
     add.className = 'blk-auto-branch-add'
     add.textContent = t('ui.automation.branchAdd')
     add.addEventListener('click', () => addBranch(def))
-    root.appendChild(add)
+    footer.appendChild(add)
+    root.appendChild(footer)
   }
 
   /* ------------------------------------------------------------ 三段 */
@@ -365,7 +368,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       first = false
       // 点已有的触发器 ⇒ 改／删它（菜单在装配层）。手动是触发器之一，不是隐含底：
       // 它在，就说明「这块是手动动作」（块菜单/面板可列）；摘掉它，就只剩事件。
-      const c = chip(triggerText(tr), 'is-event', () => openTriggerMenu(def, i))
+      const c = chip(triggerText(tr), 'is-trigger', () => openTriggerMenu(def, i))
       c.dataset.trigger = tr === 'manual' ? 'manual' : 'event'
       line.appendChild(c)
     })
