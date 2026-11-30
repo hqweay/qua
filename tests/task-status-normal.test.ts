@@ -60,7 +60,7 @@ test('命令面：closure 的三条命令与 set-choice-check 都不在', () => 
   }
 })
 
-test('键位：⌘↵ 没有静态绑定（默认键由 status 槽的 KeyAction 提供）', () => {
+test('键位：⌘↵ 没有静态绑定（默认键由种子库态覆盖提供，与用户绑键同路径）', () => {
   const hits = BINDINGS.filter((b) => b.kind === 'keymap' && b.key === 'mod+enter')
   assert.deepEqual(hits, [], '静态表里不许再有第二个 ⌘↵ owner')
 })

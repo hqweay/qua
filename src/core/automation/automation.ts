@@ -50,7 +50,8 @@ export type ArgRef =
   | null
   /** 手动链的目标块 id（面板运行 ＝ 当前块） */
   | { ref: 'target' }
-  /** run 开始那一刻的时间戳（整条链定格一次，逐步现取会两步跨天闹鬼） */
+  /** `core.props/cycle` 的选项白名单（选项 id 列表；按定义顺序过滤活选项） */
+  | readonly string[]
   | { ref: 'now' }
 
 /** 一个步骤：**声明层**引用命令（命令是契约：准入／args schema／UI 标题），不内联实现 */
@@ -83,6 +84,7 @@ export interface AutomationDef {
 function isArgRef(v: unknown): v is ArgRef {
   if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return true
   if (!v || typeof v !== 'object') return false
+  if (Array.isArray(v)) return v.every((x) => typeof x === 'string')
   const r = (v as { ref?: unknown }).ref
   return r === 'target' || r === 'now'
 }
@@ -194,6 +196,22 @@ export function firstMatchingBranch(
     if (matchesWhen(branch.when)) return branch
   }
   return undefined
+}
+
+/**
+ * 替换指定分支的条件（整份定义写回时的纯形状操作）。
+ * 编辑面与条件树共用——分支下标由调用方给，这里不假设总是首支。
+ */
+export function withBranchWhen(def: AutomationDef, index: number, when: QueryNode | undefined): AutomationDef {
+  if (index < 0 || index >= def.branches.length) return def
+  return {
+    ...def,
+    branches: def.branches.map((b, i) => {
+      if (i !== index) return b
+      const { when: _drop, ...rest } = b
+      return when === undefined ? rest : { ...rest, when }
+    }),
+  }
 }
 
 /**

@@ -62,7 +62,15 @@ export function setupRetrieval(deps: RetrievalDeps) {
   const automationPaletteRows = (): Row[] => {
     const ed = getEd()
     const targetId = ed.sel?.aBlock ?? ed.caretBlock() ?? undefined
-    const entries = projectManualAutomations(kb, targetId)
+    // 多选面：选中的根块作为显式目标集（已去重父子），不与单目标混用
+    const selected = ed.bsel.selectedRootIds()
+    const targetIds = selected.length > 1 ? selected : undefined
+    const entries = projectManualAutomations(kb, targetId, targetIds)
+    const runArgs = (e: AutomationEntry): Record<string, unknown> =>
+      targetIds
+        ? { automationId: e.automationId, targetIds }
+        : { automationId: e.automationId, ...(targetId !== undefined ? { blockId: targetId } : {}) }
+    const runCmd = targetIds ? 'core.automation/run-targets' : 'core.automation/run'
     const group = `palette/${t('menu.cat.automation')}`
     const pins = prefs().palettePins
     const byId = new Map(entries.map((e) => [e.automationId, e]))
@@ -76,10 +84,10 @@ export function setupRetrieval(deps: RetrievalDeps) {
       // 灰行的 hint 说的是「为什么现在不能跑」；可运行的行不占提示位
       hint: e.reason ? t(`ui.automation.blocked.${e.reason}`, { name: e.title }) : '',
       icon: e.icon,
-      group,
       order: curated ? i : undefined,
-      command: 'core.automation/run',
-      args: { automationId: e.automationId, ...(targetId !== undefined ? { blockId: targetId } : {}) },
+      group,
+      command: runCmd,
+      args: runArgs(e),
       disabled: !e.runnable,
     }))
     if (curated) {
@@ -94,8 +102,8 @@ export function setupRetrieval(deps: RetrievalDeps) {
           group,
           order: 500 + i,
           searchOnly: true,
-          command: 'core.automation/run',
-          args: { automationId: e.automationId, ...(targetId !== undefined ? { blockId: targetId } : {}) },
+          command: runCmd,
+          args: runArgs(e),
           disabled: !e.runnable,
         })
       }
@@ -103,13 +111,13 @@ export function setupRetrieval(deps: RetrievalDeps) {
         rows.push({
           id: 'automation/more',
           label: t('ui.automation.more'),
-          hint: targetId === undefined ? t('ui.automation.blocked.noTarget') : t('ui.automation.moreHint'),
+          hint: targetId === undefined && targetIds === undefined ? t('ui.automation.blocked.noTarget') : t('ui.automation.moreHint'),
           icon: 'lucide:chevron-right',
           group,
           order: 999,
           command: 'core.automation/menu',
           args: targetId !== undefined ? { blockId: targetId } : {},
-          disabled: targetId === undefined,
+          disabled: targetId === undefined && targetIds === undefined,
         })
       }
     }

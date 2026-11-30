@@ -79,6 +79,7 @@ import { t, type MsgId } from './core/infra/msg.ts'
 import { ensurePageInTx, isDeleted, renderMarkdown } from './core/index.ts'
 import { seedDock, seedJournalMounts, seedWorkspace } from './core/infra/seed.ts'
 import { blankWorkspace } from './core/fixtures/states.ts'
+import { taskRuleKeyId } from './core/fixtures/task-status-rule.ts'
 import { createIdbAssetStore } from './core/storage/asset-idb.ts'
 import { createIpcAssetStore } from './core/storage/asset-ipc.ts'
 import { ensureSeedAssets } from './core/storage/seed-assets.ts'
@@ -408,8 +409,10 @@ const bootState = {
   readOnly: boot.status === 'too-new' || boot.status === 'corrupt' || boot.status === 'storage-error',
   notice: null as string | null,
 }
+/** 种子造规则那一刻交出的 id；装配层等落盘端口就位后走同一条写路径配库态 ⌘↵ */
+let seededTaskRuleId: string | undefined
 if (!worksetBoot) {
-  ws = boot.status === 'ok' ? boot.ws : seedWorkspace()
+  ws = boot.status === 'ok' ? boot.ws : seedWorkspace((id) => { seededTaskRuleId = id })
   // 整库路：这份模型就是库本身（换库语义清掉可能残留的工作集状态）
   blocks.reset(ws.blocks)
   // web 单库的读面：内存全量实现（代价登记见 `memory-client.ts`）。
@@ -1105,20 +1108,7 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
   },
   // 设置面每次打开都重建动作表（自动化增删改后清单与解析同步）
   refreshKeyActions: () => setKeyActions(buildKeyActions()),
-  /**
-   * 键位覆盖的**唯一写点**：按行的派生归属进对应的那份偏好（落盘）＋ 注入绑定层（读时生效）。
-   * 注入和保存必须同时发生——只存不注入，改完的键位要重启才认。
-   */
-  patchKeys: (scope, next) => {
-    if (scope === 'library') {
-      prefs().libraryKeys = next
-      setLibraryKeys(next)
-    } else {
-      prefs().keys = next
-      setUserKeys(next)
-    }
-    scheduleDeviceSave()
-  },
+  patchKeys,
   toast: (text, kind) => app.toast(text, kind),
 })
 
@@ -1195,6 +1185,26 @@ const {
   getPanels: () => panels,
   scheduleDeviceSave,
 })
+
+/**
+ * 键位覆盖的**唯一写点**：按行的派生归属进对应的那份偏好（落盘）＋ 注入绑定层（读时生效）。
+ * 注入和保存必须同时发生——只存不注入，改完的键位要重启才认。
+ */
+function patchKeys(scope: 'library' | 'device', next: Record<string, string | null>): void {
+  if (scope === 'library') {
+    prefs().libraryKeys = next
+    setLibraryKeys(next)
+  } else {
+    prefs().keys = next
+    setUserKeys(next)
+  }
+  scheduleDeviceSave()
+}
+
+/** 种子提供的规则走用户绑键同一条写路径配库态 ⌘↵；删了就删了，不重建 */
+if (seededTaskRuleId !== undefined) {
+  patchKeys('library', { ...prefs().libraryKeys, [taskRuleKeyId(seededTaskRuleId)]: 'mod+enter' })
+}
 
 const {
   writeProps,
@@ -2294,7 +2304,9 @@ const app: App = {
       const backupKey = await backupBeforeReplace('ui.toast.resetBackupFailed')
       if (backupKey === false) return
       // 只换内存：写入交给 forceReplaceNow（它才知道「这一次是整份替换」）
-      swapWorkspace(seedWorkspace(), false)
+      let ruleId: string | undefined
+      swapWorkspace(seedWorkspace((id) => { ruleId = id }), false)
+      if (ruleId !== undefined) patchKeys('library', { ...prefs().libraryKeys, [taskRuleKeyId(ruleId)]: 'mod+enter' })
       const r = await forceReplaceNow()
       if (!r.ok) {
         app.toast(t('ui.toast.resetFailed', { message: errText(r.error) }), 'warn')
@@ -2332,8 +2344,9 @@ const app: App = {
       device.prefs.dock = normalizePrefs({}).dock
       device.prefs.journalMounts = []
       device.prefs.mountViews = {}
-      // 只换内存：写入交给 forceReplaceNow（它才知道「这一次是整份替换」）
-      swapWorkspace(blankWorkspace(), false)
+      let ruleId: string | undefined
+      swapWorkspace(blankWorkspace((id) => { ruleId = id }), false)
+      if (ruleId !== undefined) patchKeys('library', { ...prefs().libraryKeys, [taskRuleKeyId(ruleId)]: 'mod+enter' })
       const r = await forceReplaceNow()
       if (!r.ok) {
         app.toast(t('ui.toast.blankFailed', { message: errText(r.error) }), 'warn')

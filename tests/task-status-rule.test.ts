@@ -1,12 +1,13 @@
 /**
- * **默认状态规则**：它只是一条普通自动化（手动、启用、单分支无 `when`、cycle 任务状态），
- * 不再是快捷键槽。种子库与空白库各带这一条，规则住在库里、可改可删。
+ * **任务状态规则**：它只是一条普通自动化（手动、启用、单分支无 `when`、cycle 任务状态），
+ * 种子库与空白库各带这一条，规则住在库里、可改可删。造块时把生成的 id 交给装配层
+ * 写库态 ⌘↵ 覆盖——走的是与用户自己绑键同一条数据路径。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { statusSlotBlock, statusSlotDef } from '../src/core/automation/status-slot.ts'
+import { taskStatusRule, taskStatusRuleDef, taskRuleKeyId } from '../src/core/fixtures/task-status-rule.ts'
 import { readAutomation } from '../src/core/automation/automation.ts'
-import { seedWorkspace } from '../src/core/infra/seed.ts'
+import { seedWorkspace } from '../src/core/fixtures/seed.ts'
 import { blankWorkspace } from '../src/core/fixtures/states.ts'
 import { automationCommands } from '../src/app/commands/automation.ts'
 import {
@@ -29,10 +30,13 @@ const statusRules = (blocks: readonly Block[]): Block[] =>
     )
   })
 
-test('种子与空白库各带一条普通规则：手动、启用、单分支无 when、cycle 任务状态', () => {
-  for (const ws of [seedWorkspace(), blankWorkspace()]) {
+test('种子与空白库各带一条普通规则：造块时交出 id 供库态键位覆盖', () => {
+  for (const make of [seedWorkspace, blankWorkspace]) {
+    const seen: string[] = []
+    const ws = make((id) => seen.push(id))
     const rules = statusRules(ws.blocks)
     assert.equal(rules.length, 1)
+    assert.deepEqual(seen, [rules[0]!.id], '造规则那一刻交出的 id 就是库里那条规则的 id')
     const def = readAutomation(rules[0]!)!
     assert.equal(def.enabled, true)
     assert.deepEqual(def.triggers, ['manual'])
@@ -46,8 +50,13 @@ test('种子与空白库各带一条普通规则：手动、启用、单分支�
   }
 })
 
+test('键位身份与用户在设置里绑键同形：core.automation/run|{automationId}', () => {
+  const id = 'seed-task-rule'
+  assert.equal(taskRuleKeyId(id), `core.automation/run|${JSON.stringify({ automationId: id })}`)
+})
+
 test('规则构造器只产普通分支定义：没有槽、没有旧扁平字段', () => {
-  const def = statusSlotDef()
+  const def = taskStatusRuleDef()
   assert.deepEqual(def, {
     enabled: true,
     triggers: ['manual'],
@@ -56,7 +65,7 @@ test('规则构造器只产普通分支定义：没有槽、没有旧扁平字�
   assert.equal('shortcut' in def, false)
   assert.equal('slot' in def, false)
 
-  const block = statusSlotBlock('切换任务状态')
+  const block = taskStatusRule('切换任务状态')
   assert.deepEqual(readAutomation(block), def, '块里的定义与构造器一致')
 })
 

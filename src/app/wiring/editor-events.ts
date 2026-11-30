@@ -91,7 +91,7 @@ export interface EditorEventsDeps {
   repaintBlock: (blockId: string) => void
   viewMenus: {
     openEmbedViewMenu(host: Block): void
-    openAutomationWhenBuilder(automationId: string): void
+    openAutomationWhenBuilder(automationId: string, branchIndex?: number): void
     openAutomationParentBuilder(automationId: string, triggerIndex: number): void
   }
   shortId: (id: string) => string
@@ -210,7 +210,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
       writeDef: (def) => {
         void getRegistry().invoke('core.automation/set-def', { automationId: block.id, def }, 'ui')
       },
-      editWhen: () => viewMenus.openAutomationWhenBuilder(block.id),
+      editWhen: (branchIndex) => viewMenus.openAutomationWhenBuilder(block.id, branchIndex),
       editParentFilter: (triggerIndex) => viewMenus.openAutomationParentBuilder(block.id, triggerIndex),
       pickBlock: (title, onPick) => {
         const rows = runTargetRows({ kb, automationId: block.id })

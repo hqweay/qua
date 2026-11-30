@@ -27,16 +27,20 @@ export function cycleRefusal(def: Block): Exclude<CycleRefusal, 'no-choices'> | 
 export type CycleResult = { ok: true; value: boolean | string } | { ok: false; reason: CycleRefusal }
 
 /**
- * 算下一格值。select 的当前值只认**活选项里的 id**：
- * 不在里面（未填、悬空、已删、别的属性的记录）都从第一项开始，不做猜测。
+ * 算下一格值。select 的当前值只认**可选集里的 id**：
+ * 不在里面（未填、悬空、已删、别的属性、被白名单排除）都从第一项开始，不做猜测。
+ *
+ * `allowedIds` 是步骤自带的选项白名单（可选）：按 `_choices` 的**定义顺序**过滤活选项，
+ * 删/摘选项让子集静默收缩；空子集 ⇒ `no-choices` 拒跑。没给白名单＝全部活选项。
  */
-export function nextCycleValue(def: Block, current: unknown): CycleResult {
+export function nextCycleValue(def: Block, current: unknown, allowedIds?: readonly string[]): CycleResult {
   const refusal = cycleRefusal(def)
   if (refusal) return { ok: false, reason: refusal }
   if (propKindOf(def) === 'checkbox') return { ok: true, value: !Boolean(current) }
   const live = choicesOf(def)
-  if (live.length === 0) return { ok: false, reason: 'no-choices' }
-  const index = typeof current === 'string' ? live.findIndex((c) => c.id === current) : -1
-  const next = live[(index + 1) % live.length]!
+  const pool = allowedIds === undefined ? live : live.filter((c) => allowedIds.includes(c.id))
+  if (pool.length === 0) return { ok: false, reason: 'no-choices' }
+  const index = typeof current === 'string' ? pool.findIndex((c) => c.id === current) : -1
+  const next = pool[(index + 1) % pool.length]!
   return { ok: true, value: next.id }
 }

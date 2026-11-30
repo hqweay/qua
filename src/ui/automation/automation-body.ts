@@ -66,8 +66,8 @@ export interface AutomationBodyDeps {
   onPin(on: boolean): void
   /** 整份定义写回（canonical 之后的；装配层负责事务、撤销与重画） */
   writeDef(def: AutomationDef): void
-  /** 打开「如果」的条件编辑弹层（同一台条件树；应用写 `_automation.when`） */
-  editWhen(): void
+  /** 打开指定分支的「如果」条件编辑弹层（应用写 `_automation.branches[i].when`） */
+  editWhen(branchIndex: number): void
   /** 编辑「新建子块」触发器的**父块筛选**（同一台条件树；应用写 trigger.parent，清空＝任意父块） */
   editParentFilter(triggerIndex: number): void
   /** 全库挑一块（触发器父块等处的点名候选；空词列页/标签，打字全库搜） */
@@ -85,10 +85,68 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   let off: (() => void) | null = null
   let disposed = false
 
-  const withBranch0Steps = (def: AutomationDef, steps: readonly AutomationStep[]): AutomationDef => {
-    const [first, ...rest] = def.branches
-    const { steps: _drop, ...head } = first!
-    return { ...def, branches: [{ ...head, steps: [...steps] }, ...rest] }
+  /** 替换指定分支的步骤（整份定义写回；不碰其他分支） */
+  const withBranchSteps = (def: AutomationDef, index: number, steps: readonly AutomationStep[]): AutomationDef => {
+    const branches = def.branches.map((b, i) => (i === index ? { ...b, steps: [...steps] } : b))
+    return { ...def, branches }
+  }
+
+  /** 交换两分支后仍满足「无 when 的兜底只能在末位」——兜底支不参与换序 */
+  const canSwap = (def: AutomationDef, a: number, b: number): boolean => {
+    if (a < 0 || b < 0 || a >= def.branches.length || b >= def.branches.length) return false
+    const last = def.branches.length - 1
+    if (def.branches[a]!.when === undefined && b !== last) return false
+    if (def.branches[b]!.when === undefined && a !== last) return false
+    return true
+  }
+
+  /** 分支头：序号 ＋ ↑↓×（兜底支不参与换序；仅剩一支时不能删） */
+  const branchHead = (def: AutomationDef, index: number): HTMLElement => {
+    const head = document.createElement('div')
+    head.className = 'blk-auto-branch-head'
+    head.contentEditable = 'false'
+    const label = document.createElement('span')
+    label.className = 'blk-auto-branch-label'
+    label.textContent = t('ui.automation.branchLabel', { n: String(index + 1) })
+    head.appendChild(label)
+    const act = (id: string, glyph: string, hint: string, disabled: boolean, run: () => void): void => {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'blk-auto-branch-act'
+      b.dataset.act = id
+      b.textContent = glyph
+      b.title = hint
+      b.setAttribute('aria-label', hint)
+      b.disabled = disabled
+      if (!disabled) b.addEventListener('click', run)
+      head.appendChild(b)
+    }
+    act('up', '↑', t('ui.automation.branchUp'), !canSwap(def, index, index - 1), () => moveBranch(def, index, -1))
+    act('down', '↓', t('ui.automation.branchDown'), !canSwap(def, index, index + 1), () => moveBranch(def, index, 1))
+    act('del', '×', t('ui.automation.branchRemove'), def.branches.length <= 1, () => {
+      write({ ...def, branches: def.branches.filter((_, i) => i !== index) })
+    })
+    return head
+  }
+
+  const moveBranch = (def: AutomationDef, index: number, dir: -1 | 1): void => {
+    const to = index + dir
+    if (!canSwap(def, index, to)) return
+    const branches = [...def.branches]
+    const a = branches[index]!
+    branches[index] = branches[to]!
+    branches[to] = a
+    write({ ...def, branches })
+  }
+
+  /** 加分支：插在末条兜底之前（无兜底则追加末尾），新支以空条件占位并立即开条件树 */
+  const addBranch = (def: AutomationDef): void => {
+    const last = def.branches.length - 1
+    const at = def.branches[last]!.when === undefined ? last : def.branches.length
+    const branches = [...def.branches]
+    branches.splice(at, 0, { when: { any: [] }, steps: [] })
+    write({ ...def, branches })
+    deps.editWhen(at)
   }
 
   const render = (): void => {
@@ -145,10 +203,22 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       root.appendChild(broken)
       return
     }
-
     root.appendChild(section('when', t('ui.automation.secWhen'), whenRows(def)))
-    root.appendChild(section('cond', t('ui.automation.secIf'), condRows(def)))
-    root.appendChild(section('steps', t('ui.automation.secThen'), stepRows(def)))
+    def.branches.forEach((_branch, i) => {
+      const wrap = document.createElement('div')
+      wrap.className = 'blk-auto-branch'
+      wrap.dataset.branch = String(i)
+      wrap.appendChild(branchHead(def, i))
+      wrap.appendChild(section('cond', t('ui.automation.secIf'), condRows(def, i)))
+      wrap.appendChild(section('steps', t('ui.automation.secThen'), stepRows(def, i)))
+      root.appendChild(wrap)
+    })
+    const add = document.createElement('button')
+    add.type = 'button'
+    add.className = 'blk-auto-branch-add'
+    add.textContent = t('ui.automation.branchAdd')
+    add.addEventListener('click', () => addBranch(def))
+    root.appendChild(add)
   }
 
   /* ------------------------------------------------------------ 三段 */
@@ -548,22 +618,24 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   const pickParent = (onPick: (parentId: string) => void): void => {
     deps.pickBlock(t('ui.automation.trigger.pickParentTitle'), onPick)
   }
-
-  const condRows = (def: AutomationDef): HTMLElement[] => {
+  const condRows = (def: AutomationDef, branchIndex: number): HTMLElement[] => {
     const rows: HTMLElement[] = []
     const line = document.createElement('div')
     line.className = 'blk-auto-chips'
     // 主语显式化：条件说的是「目标块」——手动时是你选的那块，批量时是每一块，事件时是变化的块
     line.appendChild(chip(t('ui.automation.condSubject'), 'is-subject'))
-    const when = def.branches[0]?.when
+    const when = def.branches[branchIndex]?.when
     if (when === undefined) {
-      // 无条件也可点：点开同一台条件树（加了条件就不再是「对所有目标」）
-      line.appendChild(chip(t('ui.automation.noCond'), 'is-muted', () => deps.editWhen()))
+      // 兜底分支（末条无 when）：只读显示；仍可点「编辑条件」给它加上 when
+      line.appendChild(chip(t('ui.automation.branchFallback'), 'is-muted'))
+    } else if (JSON.stringify(when) === '{"any":[]}') {
+      // 新加分支的空条件占位：查询层匹配不到任何块，提示去设条件而不是声称「不加限制」
+      line.appendChild(chip(t('ui.automation.branchPending'), 'is-empty', () => deps.editWhen(branchIndex)))
     } else {
       const warns = condWarnOf(when)
       const hasFresh = def.triggers.some((tr) => tr !== 'manual' && tr.birth === true)
       condChips(when).forEach((text, i) => {
-        const c = chip(text, 'is-cond', () => deps.editWhen())
+        const c = chip(text, 'is-cond', () => deps.editWhen(branchIndex))
         // 错配提示走记号＋悬停（界面少字）：内容依赖的条件在「新建子块」触发下
         // 出生即不命中——警告色图标点出哪一枚 chip 有这个 caveat，解释悬停里给
         if (hasFresh && warns[i] === true) {
@@ -577,7 +649,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         line.appendChild(c)
       })
     }
-    line.appendChild(chip(t('ui.automation.editCond'), 'is-edit', () => deps.editWhen()))
+    line.appendChild(chip(t('ui.automation.editCond'), 'is-edit', () => deps.editWhen(branchIndex)))
     rows.push(line)
     return rows
   }
@@ -606,17 +678,16 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
 
   /* ---- 步骤 ---- */
 
-  const stepRows = (def: AutomationDef): HTMLElement[] => {
+  const stepRows = (def: AutomationDef, branchIndex: number): HTMLElement[] => {
     const rows: HTMLElement[] = []
-    const steps = def.branches[0]?.steps ?? []
+    const steps = def.branches[branchIndex]?.steps ?? []
     steps.forEach((step, i) => {
       rows.push(stepRow(step, i))
     })
     const add = document.createElement('button')
     add.type = 'button'
-    add.className = 'blk-auto-add'
+    add.addEventListener('click', () => openStepMenu(def, steps.length, branchIndex))
     add.textContent = t('ui.automation.addStep')
-    add.addEventListener('click', () => openStepMenu(def, steps.length))
     rows.push(add)
     return rows
   }
@@ -639,7 +710,13 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     del.addEventListener('click', () => {
       const current = readAutomation(deps.getBlock() ?? ({} as Block))
       if (!current) return
-      write(withBranch0Steps(current, (current.branches[0]?.steps ?? []).filter((_, i) => i !== index)))
+      // 步骤对象来自渲染时的那条分支：按身份找到它，不假设总是首支
+      write({
+        ...current,
+        branches: current.branches.map((b) =>
+          b.steps.includes(step) ? { ...b, steps: b.steps.filter((_, i) => i !== index) } : b,
+        ),
+      })
     })
     row.appendChild(del)
     return row
@@ -669,6 +746,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       }
       case 'core.props/cycle': {
         cells.push(propCell(step, required.includes('propId')))
+        cells.push(cycleChoicesCell(step))
         break
       }
       case 'core.tags/add': {
@@ -698,8 +776,12 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   const withStep = (step: AutomationStep, mutate: (args: Record<string, ArgRef>) => Record<string, ArgRef>): void => {
     const def = readAutomation(deps.getBlock() ?? ({} as Block))
     if (!def) return
-    const steps = (def.branches[0]?.steps ?? []).map((s) => (s === step ? { cmd: s.cmd, args: mutate(s.args) } : s))
-    write(withBranch0Steps(def, steps))
+    const branches = def.branches.map((b) =>
+      b.steps.includes(step)
+        ? { ...b, steps: b.steps.map((s) => (s === step ? { cmd: s.cmd, args: mutate(s.args) } : s)) }
+        : b,
+    )
+    write({ ...def, branches })
   }
 
   const propCell = (step: AutomationStep, required: boolean): HTMLElement => {
@@ -714,6 +796,47 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         })),
         (row) => withStep(step, (args) => ({ ...args, propId: row.id })),
         t('ui.automation.pickPropTitle'),
+      )
+
+    })
+  }
+  /**
+   * cycle 步骤的选项白名单：按 `_choices` 定义序显示子集；没给＝全部活选项。
+   * 删/摘选项后这里按活选项现算，子集静默收缩且配置面看得见。
+   */
+  const cycleChoicesCell = (step: AutomationStep): HTMLElement => {
+    const propId = typeof step.args.propId === 'string' ? step.args.propId : ''
+    const def = deps.kb.propDefs().find((x) => x.id === propId)
+    const choices = def ? choicesOf(def) : []
+    const raw = step.args.choiceIds
+    const ids = Array.isArray(raw) ? (raw as readonly string[]) : undefined
+    const shown =
+      ids === undefined
+        ? t('ui.automation.cycleAllChoices')
+        : choices.filter((c) => ids.includes(c.id)).map((c) => c.label).join('、') || t('ui.automation.cycleNoChoices')
+    return argCell('choiceIds', shown, t('ui.automation.cyclePickChoices'), () => {
+      if (!def || choices.length === 0) return
+      deps.openMenu(
+        [
+          { id: '__all', label: t('ui.automation.cycleAllChoices'), group: 'cycle/all' },
+          ...choices.map((c) => ({
+            id: c.id,
+            label: c.label,
+            group: 'cycle/choices',
+            ...(ids === undefined || ids.includes(c.id) ? { keyHint: '✓' } : {}),
+          })),
+        ],
+        (row) => withStep(step, (args) => {
+          if (row.id === '__all') {
+            const { choiceIds: _drop, ...rest } = args
+            return rest
+          }
+          const next = new Set(ids ?? choices.map((c) => c.id))
+          if (next.has(row.id)) next.delete(row.id)
+          else next.add(row.id)
+          return { ...args, choiceIds: choices.filter((c) => next.has(c.id)).map((c) => c.id) }
+        }),
+        t('ui.automation.cyclePickChoicesTitle'),
       )
     })
   }
@@ -825,8 +948,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   }
 
   /* ---- 加步骤：菜单来自命令契约（automation 标记 ＋ title），不在这里硬编码第二份 ---- */
-
-  const openStepMenu = (def: AutomationDef, at: number): void => {
+  const openStepMenu = (def: AutomationDef, at: number, branchIndex: number): void => {
     const rows: Row[] = STEP_COMMANDS.map((cmd) => {
       const decl = DECL_BY_NAME.get(cmd)
       return {
@@ -842,9 +964,9 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       const args: Record<string, ArgRef> = {}
       // 默认档：move 默认「移到页的末尾」；其余步骤的参数留空（空格显示「待选」）
       if (row.id === 'core.tree/move') args.parentId = ''
-      const steps = [...(def.branches[0]?.steps ?? [])]
+      const steps = [...(def.branches[branchIndex]?.steps ?? [])]
       steps.splice(Math.min(at, steps.length), 0, { cmd: row.id, args })
-      write(withBranch0Steps(def, steps))
+      write(withBranchSteps(def, branchIndex, steps))
     }, t('ui.automation.addStepTitle'))
   }
 

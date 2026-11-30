@@ -55,7 +55,7 @@ export function taskStatusChoices(): PropChoice[] {
  * 造一份「任务状态」词汇：定义块（选项已写进 `_choices`）＋ 缺省「待办」＋ gutter 快捷位。
  *
  * 它是**普通 select**：没有 `_use`、没有 `_check`。状态就是选项值，
- * 默认 ⌘↵ 由自动化槽 `status` 的 cycle 步骤驱动，显示不画勾选框、不划线。
+ * 默认 ⌘↵ 由种子提供的普通任务状态规则（库态键位覆盖）驱动，显示不画勾选框、不划线。
  */
 export function taskStatusVocabulary(): Block {
   const def = mkPropDef(

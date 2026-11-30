@@ -67,7 +67,7 @@ import { writeBlockContent } from '../model/model.ts'
 import { ANNOTATES_PROP } from '../relations/annotates.ts'
 import { choicesOf } from '../props/choices.ts'
 import { taskStatusVocabulary, TASK_STATUS_LABEL } from './task-vocabulary.ts'
-import { statusSlotBlock } from '../automation/status-slot.ts'
+import { taskStatusRule } from './task-status-rule.ts'
 import { getLocale, t } from '../infra/msg.ts'
 import type { Workspace } from '../infra/workspace.ts'
 import { DEFAULT_DOCK, type DockPrefs } from '../storage/prefs.ts'
@@ -104,7 +104,7 @@ function seedPage(title: string, icon: string | undefined, seeds: SeedBlock[], i
 
 /* --------------------------------------------------------------- 演示种子 */
 
-export function seedWorkspace(): Workspace {
+export function seedWorkspace(onStatusRule?: (automationId: string) => void): Workspace {
   /* ------------------------------------------------------------ 今日：欢迎与上手 */
 
   const journal = seedJournal(todayISO(), [
@@ -554,12 +554,13 @@ export function seedWorkspace(): Workspace {
   automation.modified = SEED_AT
   blocks.push(automation)
 
-  // 普通手动规则：启用、兜底分支（无 `when`）→ 循环任务状态。
-  // 它是普通自动化块（用户可改可删），没有固定 id，也没有默认键。
-  const statusRule = statusSlotBlock(t('ui.automation.statusSlotDefault'))
+  // 普通手动规则：用户可改可删，没有固定 id。造出来那一刻把生成的 id 交给装配层，
+  // 由它走与用户绑键同一条写路径配库态 ⌘↵——删了就删了，不重建。
+  const statusRule = taskStatusRule(t('ui.automation.statusSlotDefault'))
   statusRule.created = SEED_AT
   statusRule.modified = SEED_AT
   blocks.push(statusRule)
+  onStatusRule?.(statusRule.id)
 
   // 标签归属先落成 id（新标签块会在这时进森林），再解析 `[[ ]]` 与 `#标签`
   resolveSeedTags(blocks, built.flatMap((b) => b.pendingTags))

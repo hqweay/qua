@@ -6423,7 +6423,7 @@ await check('T43 任务状态是普通 select：点图标开取值菜单、⌘�
   const before = await read(target)
   assert(before.mark === false && before.value === null, `前置：这块没有任务状态：${JSON.stringify(before)}`)
 
-  // ⌘↵：默认 status 槽的 cycle 步骤，第一次落「待办」
+  // ⌘↵：种子库态键位覆盖绑到普通规则，兜底分支的 cycle 步骤第一次落「待办」
   await page.evaluate((id) => window.__qua.focusBlock(id, 0), target)
   await page.keyboard.press(`${MOD}+Enter`)
   await page.waitForTimeout(200)
@@ -23261,8 +23261,15 @@ await check('T225 嵌入的查询大纲里：组合期不换承载行；提交�
   }, row.id)
   assert(mid.composing, `前置：组合期真的开始了：${JSON.stringify(mid)}`)
 
-  // 组合期让同一块再写一笔（任务状态）：外层/视图都不能因此换掉承载行
-  await page.evaluate((id) => window.__qua.invoke('core.automation/run-slot', { slot: 'status', blockId: id }), row.id)
+  // 组合期让同一块再写一笔（任务状态）：走普通规则的 run，不用按键打断 IME 组合
+  await page.evaluate((id) => {
+    const rule = window.__qua.__editor.store.blocks.find((b) => {
+      const def = b.props?._automation
+      return def?.triggers?.includes('manual') && def.branches?.some((br) => br.when === undefined && br.steps?.some((s) => s.cmd === 'core.props/cycle'))
+    })
+    if (!rule) throw new Error('seeded task rule not found')
+    window.__qua.invoke('core.automation/run', { automationId: rule.id, blockId: id })
+  }, row.id)
   await page.waitForTimeout(250)
   const mid2 = await page.evaluate((id) => {
     const el = document.querySelector(`.blk[data-embed="1"] .queryview-editor .blk[data-block-id="${id}"]`)

@@ -9,9 +9,9 @@
  *    撤销记账、按 changes 重画的唯一通道——绕过它（裸 `kb.tx`）的写内存里看得见、
  *    盘上没有，重开就丢。
  */
-import { cycleRefusal, isAutomationBlock, mkBlock, isAutomationDef, type Block, type QuerySpec } from '../../core/index.ts'
-import { textRuns } from '../../core/model/runs.ts'
+import { choicesOf, cycleRefusal, isAutomationBlock, mkBlock, isAutomationDef, type Block, type QuerySpec } from '../../core/index.ts'
 import type { Op } from '../../core/kb/types.ts'
+import { textRuns } from '../../core/model/runs.ts'
 import type { Tx as KbTx } from '../../core/kb/types.ts'
 import {
   automationName,
@@ -21,7 +21,7 @@ import {
   readAutomation,
   type AutomationDef,
 } from '../../core/automation/automation.ts'
-import { batchRunGuards, manualRunGuards, matchesAutomationWhen, moveIdentityConstraint, runAutomationSteps, type AutomationKb } from '../../core/automation/run.ts'
+import { batchRunGuards, explicitTargetsGuards, manualRunGuards, matchesAutomationWhen, moveIdentityConstraint, runAutomationSteps, type AutomationKb } from '../../core/automation/run.ts'
 import { t } from '../../core/infra/msg.ts'
 
 /** 新建自动化的出生定义：手动触发、**默认停用**（分享来的规则不自觉生效）、空步骤 */
@@ -107,6 +107,48 @@ export function automationCommands(d: AutomationDeps) {
       d.toast(t('ui.automation.runFailed', { message: msg }), 'warn')
       return false
     }
+
+  }
+  /**
+   * 显式目标集（多选）：目标由调用方点名（已按 `selectedRootIds()` 去重父子）。
+   * 逐块按目标现选第一条命中的分支，`when` 只选分支不 gate 目标；整批共用一个撤销组。
+   */
+  const runAutomationTargets = (automationId: string, targetIds: readonly string[]): { ok: number; failed: number } | null => {
+    const block = d.kb.get(automationId)
+    if (!block || !isAutomationBlock(block)) return null
+    const def = readAutomation(block)
+    const g = explicitTargetsGuards(def, automationId, targetIds, (id) => d.kb.get(id), (when, tb) => matchesAutomationWhen(d.kb, when, tb))
+    if (!def || !g.ok) {
+      d.toast(t(`ui.automation.blocked.${g.reason ?? 'noManual'}`, { name: automationName(block) }), 'warn')
+      return null
+    }
+    const ids = [...new Set(targetIds)].filter((id) => id !== automationId && d.kb.get(id) !== undefined)
+    let ok = 0
+    let failed = 0
+    d.runGroup(() => {
+      for (const id of ids) {
+        const target = d.kb.get(id)!
+        const branch = firstMatchingBranch(def.branches, (when) => matchesAutomationWhen(d.kb, when, target))
+        if (!branch || branch.steps.length === 0) {
+          failed++
+          continue
+        }
+        try {
+          if (runAutomationSteps(runnerKb, id, branch.steps, { lookup: d.kb })) ok++
+          else failed++
+        } catch {
+          failed++
+        }
+      }
+    })
+    d.repaintBlocks(ids)
+    d.toast(
+      failed === 0
+        ? t('ui.automation.batchRan', { name: automationName(block), count: ok })
+        : t('ui.automation.batchPartial', { name: automationName(block), ok, failed }),
+      failed === 0 ? 'ok' : 'warn',
+    )
+    return { ok, failed }
   }
 
   /** 启停开关（enabled 是定义的一部分：随库同步，一次撤销） */
@@ -205,6 +247,21 @@ export function automationCommands(d: AutomationDeps) {
         d.toast(t('ui.automation.cycleUnsupported'), 'warn')
         return false
       }
+      // 选项白名单：id 必须属于这个属性（写侧验；删/摘选项让子集静默收缩是读侧的事）
+      const ids = step.args.choiceIds
+      if (ids !== undefined) {
+        if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string')) {
+          d.toast(t('ui.automation.cycleChoiceBad'), 'warn')
+          return false
+        }
+        if (target) {
+          const known = new Set(choicesOf(target).map((c) => c.id))
+          if (ids.some((id) => !known.has(id))) {
+            d.toast(t('ui.automation.cycleChoiceForeign'), 'warn')
+            return false
+          }
+        }
+      }
     }
     d.tx((tx) => {
       tx.patch(automationId, (b) => {
@@ -251,6 +308,7 @@ export function automationCommands(d: AutomationDeps) {
 
   return {
     createAutomation,
+    runAutomationTargets,
     runAutomation,
     runAutomationBatch,
     toggleAutomation,

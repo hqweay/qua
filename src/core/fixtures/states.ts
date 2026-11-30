@@ -7,7 +7,7 @@
 import { todayISO } from '../index.ts'
 import { t } from '../infra/msg.ts'
 import type { Workspace } from '../infra/workspace.ts'
-import { statusSlotBlock } from '../automation/status-slot.ts'
+import { taskStatusRule } from './task-status-rule.ts'
 import { forest, longParagraph, LONG_EN, mkJournal, mkPage, resolveRefs } from './build.ts'
 
 /**
@@ -30,10 +30,12 @@ export function emptyWorkspace(): Workspace {
  * 它只被「恢复空库」这条显式动作使用，不进 `FixtureName`：演示状态是换一份样张，
  * 而这一份是把库真的清空（落盘走整份替换，旧 id 全部作废）。
  */
-export function blankWorkspace(): Workspace {
+export function blankWorkspace(onStatusRule?: (automationId: string) => void): Workspace {
   const today = mkJournal(todayISO(), [{ text: '' }])
   // 空白库也要有一条普通任务状态规则：它不是演示内容，而是可编辑可删的自动化块。
-  return forest([today.page, statusSlotBlock(t('ui.automation.statusSlotDefault'))], [today])
+  const rule = taskStatusRule(t('ui.automation.statusSlotDefault'))
+  onStatusRule?.(rule.id)
+  return forest([today.page, rule], [today])
 }
 
 /** 稀疏态：只有 1 个块、1 个页面（**比满态更容易做砸**） */

@@ -320,6 +320,8 @@ export const COMMANDS: CommandDecl[] = [
   /** 固定/取消固定到命令面板：库态偏好（跟库走），不写块、不可撤销 */
   { name: 'core.automation/pin', title: t('cmd.automation.pin'), capability: 'write', undoable: false, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, on: { type: 'boolean' } }, hidden: true },
   { name: 'core.automation/run', title: t('cmd.automation.run'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, blockId: { type: 'string', ref: 'block' } }, hidden: true },
+  /** 显式目标集（多选）：selectedRootIds 去重父子后逐块选分支，整批一步撤销 */
+  { name: 'core.automation/run-targets', title: t('cmd.automation.run'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId', 'targetIds'], automationId: { type: 'string', ref: 'block' }, targetIds: { type: 'array' } }, hidden: true },
   /** 批量运行（补收存量）：目标集由「如果」圈定；每块独立事务、整批一步撤销 */
   { name: 'core.automation/run-batch', title: t('cmd.automation.runBatch'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' } }, hidden: true },
   { name: 'core.automation/toggle-enabled', title: t('cmd.automation.toggle'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, on: { type: 'boolean' } }, hidden: true },

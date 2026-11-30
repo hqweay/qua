@@ -65,6 +65,22 @@ test('select：悬空／已删／别的属性的当前值 ⇒ 从第一项开始
   assert.deepEqual(nextCycleValue(def, ['live1', 'live2']), { ok: true, value: 'live1' }, '坏形状按未填')
 })
 
+
+test('白名单：按定义序过滤活选项；乱序 id、别属性 id 都忽略，删选项让子集静默收缩', () => {
+  const def = selectDef(['c1', 'c2', 'c3', 'c4'])
+  // 白名单书写顺序无关：循环仍按 _choices 的定义顺序
+  assert.deepEqual(nextCycleValue(def, undefined, ['c4', 'c2', 'not-here']), { ok: true, value: 'c2' })
+  assert.deepEqual(nextCycleValue(def, 'c2', ['c4', 'c2']), { ok: true, value: 'c4' })
+  assert.deepEqual(nextCycleValue(def, 'c4', ['c4', 'c2']), { ok: true, value: 'c2' }, '子集末项回绕')
+  assert.deepEqual(nextCycleValue(def, 'c1', ['c4', 'c2']), { ok: true, value: 'c2' }, '当前值不在子集 ⇒ 从子集第一项开始')
+
+  // 删掉 c2 后，白名单里那条静默失效（不报错、不补位），子集只剩 c4
+  const afterDelete = selectDef(['c1', 'c3', 'c4'])
+  assert.deepEqual(nextCycleValue(afterDelete, 'c2', ['c4', 'c2']), { ok: true, value: 'c4' })
+  // 整个子集都删光 ⇒ no-choices 拒跑
+  assert.deepEqual(nextCycleValue(afterDelete, undefined, ['c2', 'gone']), { ok: false, reason: 'no-choices' })
+})
+
 test('拒绝：多值 select、非 select/checkbox、没有活选项', () => {
   const many = selectDef(['c1', 'c2'])
   many.props = { ...many.props, _cardinality: 'many' }
@@ -145,4 +161,24 @@ test('自动化步骤：与命令同一份判据，select 循环写 tx（可整�
     branches: [{ steps: [{ cmd: 'core.props/cycle', args: { propId: text.id } }] }],
   }
   assert.throws(() => runAutomationSteps(kb, host.id, bad.branches[0]!.steps), /cannot cycle/)
+})
+
+test('自动化步骤：白名单写进 args，runner 按子集循环；子集删空则预检拒跑', () => {
+  const def = selectDef(['c1', 'c2', 'c3'])
+  const host = mkBlock('目标块')
+  host.props = { [def.id]: 'c1' }
+  const kb = new MemoryKb(new BlockStore([def, host]))
+  const steps: AutomationDef['branches'][number]['steps'] = [
+    { cmd: 'core.props/cycle', args: { propId: def.id, choiceIds: ['c3', 'c2'] } },
+  ]
+  assert.deepEqual(runAutomationSteps(kb, host.id, steps), { stepsRun: 1 })
+  assert.equal(kb.get(host.id)?.props?.[def.id], 'c2', '当前值不在子集 ⇒ 从子集第一项 c2 开始（跳过 c1）')
+
+  // 白名单全删 ⇒ 预检阶段就拒（与原 no-choices 同一条）
+  const empty = selectDef(['c1'])
+  kb.tx((tx) => tx.insert(empty, null, 2))
+  const bad: AutomationDef['branches'][number]['steps'] = [
+    { cmd: 'core.props/cycle', args: { propId: empty.id, choiceIds: ['gone'] } },
+  ]
+  assert.throws(() => runAutomationSteps(kb, host.id, bad), /no-choices/)
 })

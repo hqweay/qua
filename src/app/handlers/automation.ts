@@ -34,6 +34,13 @@ export const AUTOMATION_HANDLERS: Record<string, Handler> = {
     if (automationId === '') return false
     return app.runAutomation(automationId, S(a.blockId) || curBlock(app) || undefined)
   },
+  /** 显式目标集（多选）：args.targetIds 已由面板按 selectedRootIds 去重父子 */
+  'core.automation/run-targets': (a, app) => {
+    const automationId = S(a.automationId)
+    const ids = a.targetIds
+    if (automationId === '' || !Array.isArray(ids) || ids.length === 0) return false
+    return app.runAutomationTargets(automationId, ids.map(String)) !== null
+  },
   'core.automation/run-batch': (a, app) => {
     const automationId = S(a.automationId)
     if (automationId === '') return false

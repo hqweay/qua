@@ -224,6 +224,27 @@ test('保存闸：分支里的循环步骤指向多值属性 ⇒ 拒绝写回并
   assert.ok(toasts.some((t) => t.text.includes('不能循环')), '拒绝要说话')
 })
 
+test('保存闸：cycle 白名单的 id 必须属于该属性；合法子集放行', () => {
+  const prop = mkPropDef('状态', 'select')
+  prop.props = {
+    ...prop.props,
+    _choices: [{ id: 'c1', label: '一' }, { id: 'c2', label: '二' }],
+  }
+  const auto = branchRule({ name: '循环规则', branches: [{ steps: [] }] })
+  const { kb, cmd, toasts } = harness([prop, auto])
+  const withIds = (choiceIds: unknown): AutomationDef => ({
+    enabled: true,
+    triggers: ['manual'],
+    branches: [{ steps: [{ cmd: 'core.props/cycle', args: { propId: prop.id, choiceIds } }] }],
+  })
+
+  assert.equal(cmd.setAutomationDef(auto.id, withIds(['c1', 'other-prop-choice'])), false, '别属性的 id 进不来')
+  assert.ok(toasts.some((t) => t.text.includes('不属于')), '拒绝要说话')
+  assert.equal(cmd.setAutomationDef(auto.id, withIds('c1')), false, '非数组形状也拒')
+  assert.equal(cmd.setAutomationDef(auto.id, withIds(['c2', 'c1'])), true, '属于该属性的子集放行')
+  assert.deepEqual((kb.get(auto.id)?.props?._automation as AutomationDef).branches[0]!.steps[0]!.args.choiceIds, ['c2', 'c1'])
+})
+
 /* ------------------------------------------------------------ 事件引擎 */
 
 test('事件：触发器开火后按刚写完的状态选分支（同一条规则两种结果）', () => {

@@ -21,8 +21,9 @@ import { ensureTagInTx, type TagLookup } from '../kb/ensure-tag.ts'
 import { formatOf, propKindOf, valuesOk } from '../props/props.ts'
 import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
 import { removeRunById, refRunsOf, textRuns, type Run } from '../model/runs.ts'
-import type { QueryNode } from '../query/query.ts'
 import type { AutomationBranch, AutomationDef, AutomationStep } from './automation.ts'
+import { firstMatchingBranch } from './automation.ts'
+import type { QueryNode } from '../query/query.ts'
 import type { KbClient, Tx } from '../kb/types.ts'
 
 /** 手动链可用的命令 → 原语（**闭集**：加一步先在这里立一条，递归天然进不来） */
@@ -109,6 +110,31 @@ export function batchRunGuards(def: AutomationDef | null): AutomationGuards {
   return { ok: true }
 }
 
+/**
+ * 显式目标集（多选）的准入守卫：目标由调用方点名（已按 selectedRootIds 去重父子），
+ * 不再靠 `when` 圈集——`when` 只用来逐块选分支，不 gate 目标是否存在。
+ */
+export function explicitTargetsGuards(
+  def: AutomationDef | null,
+  automationId: string,
+  targetIds: readonly string[],
+  get: (id: string) => Block | undefined,
+  matchesWhen: (when: QueryNode, block: Block) => boolean,
+): AutomationGuards {
+  if (!def) return { ok: false, reason: 'noManual' }
+  if (!def.enabled) return { ok: false, reason: 'disabled' }
+  if (!def.triggers.some((tr) => tr === 'manual')) return { ok: false, reason: 'noManual' }
+  const valid = targetIds.filter((id) => id !== automationId && get(id) !== undefined)
+  if (valid.length === 0) return { ok: false, reason: 'noTarget' }
+  const runnable = valid.some((id) => {
+    const target = get(id)!
+    const branch = firstMatchingBranch(def.branches, (when) => matchesWhen(when, target))
+    return branch !== undefined && branch.steps.length > 0
+  })
+  if (!runnable) return { ok: false, reason: 'whenFailed' }
+  return { ok: true }
+}
+
 /* ------------------------------------------------------------ 原语 */
 
 /** 自动化 runner 需要的读面（窄口：`tx` 之外只给按 id／路径找块与字段定义清单） */
@@ -164,6 +190,11 @@ function resolveArg(raw: unknown, ctx: { targetId: string; nowMs: number }): unk
 /** `{ref:'now'}` 还没被按 kind 折算过（resolveArg 给回毫秒）——set-value 在此二次折算 */
 function isRawNow(v: unknown): v is { ref: 'now' } {
   return !!v && typeof v === 'object' && !Array.isArray(v) && (v as { ref?: unknown }).ref === 'now'
+}
+
+/** 步骤里的选项白名单：合法字符串数组才认，坏形状按「没给」宽容（写侧闸挡新定义） */
+function cycleAllowed(raw: unknown): readonly string[] | undefined {
+  return Array.isArray(raw) && raw.every((x) => typeof x === 'string') ? (raw as string[]) : undefined
 }
 
 /** 自动化定义格：值写路径不许碰它（定义只能由显式编辑写）——闭集里没有「改自动化」 */
@@ -306,8 +337,8 @@ function stepGuard(
         throw new Error(`automation step: "${propId}" cannot cycle (only checkbox or single-value select)`)
       }
       const blockId = presentStepTarget(kb, targetId, a.blockId)
-      const next = nextCycleValue(def, kb.get(blockId)?.props?.[propId])
-      if (!next.ok) throw new Error(`automation step: "${propId}" cannot cycle: ${next.reason}`)
+      const pre = nextCycleValue(def, kb.get(blockId)?.props?.[propId], cycleAllowed(a.choiceIds))
+      if (!pre.ok) throw new Error(`automation step: "${propId}" cannot cycle: ${pre.reason}`)
       return
     }
     case 'core.tags/add': {
@@ -388,7 +419,7 @@ function runStepInTx(
       const blockId = stepTarget(kb, targetId, a.blockId)
       const propId = String(resolveArg(a.propId, ctx) ?? '')
       const def = kb.propDefs().find((d) => d.id === propId)!
-      const next = nextCycleValue(def, kb.get(blockId)?.props?.[propId])
+      const next = nextCycleValue(def, kb.get(blockId)?.props?.[propId], cycleAllowed(a.choiceIds))
       if (!next.ok) throw new Error(`automation step: "${propId}" cannot cycle: ${next.reason}`)
       tx.setProp(blockId, propId, next.value)
       return

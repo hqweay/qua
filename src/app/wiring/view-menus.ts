@@ -58,7 +58,7 @@ import {
   systemFieldChoices,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import { readAutomation, type AutomationDef, type AutomationTrigger } from '../../core/automation/automation.ts'
+import { readAutomation, withBranchWhen, type AutomationDef, type AutomationTrigger } from '../../core/automation/automation.ts'
 import { topUpOf, triggerQueryFromWhen, validateTriggerQuery, withUp } from '../../core/automation/trigger-query.ts'
 import type { App } from '../../core/infra/ports.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
@@ -767,22 +767,15 @@ function showTagPicker(): void {
   })
 }
 
-  /** 单分支编辑面：条件只改第一条分支，其余分支原样保留 */
-  const withFirstBranchWhen = (def: AutomationDef, when: QueryNode | undefined): AutomationDef => {
-    const [first, ...rest] = def.branches
-    const { when: _drop, ...head } = first!
-    return { ...def, branches: [when === undefined ? head : { ...head, when }, ...rest] }
-  }
-
   /**
    * **自动化条件（`when`）的编辑弹层**：与查询/切片**同一台**条件树组件，落点不同——
-   * 应用写的是 `_automation.branches[0].when`（整份定义一次写回，一步撤销）。
+   * 应用写的是 `_automation.branches[i].when`（整份定义一次写回，一步撤销）。
    * 草稿清空 ⇒ `when` 回到「无条件」（`{any:[]}` 是 specOfTree 对空草稿的固定答案）。
    */
-  function openAutomationWhenBuilder(automationId: string): void {
+  function openAutomationWhenBuilder(automationId: string, branchIndex = 0): void {
     const readWhen = (): QueryNode | undefined => {
       const block = kb.get(automationId)
-      return block ? readAutomation(block)?.branches[0]?.when : undefined
+      return block ? readAutomation(block)?.branches[branchIndex]?.when : undefined
     }
     const anchor = getEd().blockEl(automationId)?.getBoundingClientRect() ?? getEd().caretRect()
     openSpecPopover({
@@ -795,8 +788,13 @@ function showTagPicker(): void {
         if (!def) return
         // 合成根被清空 ＝ 用户要「无条件」：摘掉 when，不存一个恒假/恒真的空组
         const empty = JSON.stringify(canonicalNode(spec.where)) === JSON.stringify({ any: [] })
-        // 「任意父块」的诞生触发器（父块槽空态）条件跟着「如果」走——这里是唯一的同步点
-        const emptySlotBirth = def.triggers.some(
+        // 非末支不能无条件：摘掉 when 会让它落到兜底位之前，落盘形状非法（只有末条允许缺省）
+        if (empty && branchIndex < def.branches.length - 1) {
+          toast(t('ui.automation.whenGuardBranch'), 'warn')
+          return
+        }
+        // 「任意父块」的诞生触发器（父块槽空态）条件跟着首支的「如果」走——这里是唯一的同步点
+        const emptySlotBirth = branchIndex === 0 && def.triggers.some(
           (tr) => tr !== 'manual' && tr.birth === true && topUpOf(tr.query) === undefined,
         )
         if (empty) {
@@ -804,7 +802,7 @@ function showTagPicker(): void {
             toast(t('ui.automation.whenGuardEmptySlots'), 'warn')
             return
           }
-          const next = withFirstBranchWhen(def, undefined)
+          const next = withBranchWhen(def, branchIndex, undefined)
           void getRegistry().invoke('core.automation/set-def', { automationId, def: next }, 'builder')
           layers.closePopover()
           return
@@ -818,7 +816,7 @@ function showTagPicker(): void {
           }
         }
         const next: AutomationDef = {
-          ...withFirstBranchWhen(def, newWhen),
+          ...withBranchWhen(def, branchIndex, newWhen),
           triggers: def.triggers.map((tr) =>
             tr !== 'manual' && tr.birth === true && topUpOf(tr.query) === undefined ? { ...tr, query: newWhen } : tr,
           ),

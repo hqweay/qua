@@ -14,7 +14,7 @@
 import type { Block } from '../model/model.ts'
 import type { QuerySpec } from '../query/query.ts'
 import { automationIcon, automationName, firstMatchingBranch, readAutomation, type AutomationBranch } from './automation.ts'
-import { manualRunGuards, matchesAutomationWhen, type AutomationBlockReason } from './run.ts'
+import { explicitTargetsGuards, manualRunGuards, matchesAutomationWhen, type AutomationBlockReason } from './run.ts'
 
 export interface AutomationEntry {
   /** 投影命令 id：`automation/<块id>` */
@@ -43,7 +43,7 @@ export interface ProjectionKb {
  * `targetId` 是手动链的目标（面板运行＝当前块）；没有当前块（记录面）⇒ 全部灰成
  * `noTarget`——规则还在、可见性还在，只是这一面没有可作用的对象。
  */
-export function projectManualAutomations(kb: ProjectionKb, targetId: string | undefined): AutomationEntry[] {
+export function projectManualAutomations(kb: ProjectionKb, targetId: string | undefined, targetIds?: readonly string[]): AutomationEntry[] {
   const out: AutomationEntry[] = []
   for (const b of kb.automations()) {
     const def = readAutomation(b)
@@ -61,9 +61,11 @@ export function projectManualAutomations(kb: ProjectionKb, targetId: string | un
     }
     // 事件-only 不列（面板里没有可做的动作）；停用**不在这里跳**——交给 guards 灰成 `disabled`
     if (!def.triggers.some((tr) => tr === 'manual')) continue
-    // 分支按目标现选（规则少时便宜；变贵再 memo——代价已登记）；没选中就灰成 `whenFailed`
-    const branch = selectBranch(kb, def.branches, targetId)
-    const g = manualRunGuards(def, branch, b.id, targetId)
+    // 多选面：目标集已由 selectedRootIds 去重父子，逐块选分支判可跑（when 不 gate 目标）
+    const multi = targetIds !== undefined && targetIds.length > 1
+    const g = multi
+      ? explicitTargetsGuards(def, b.id, targetIds!, (id) => kb.get(id), (when, tb) => matchesAutomationWhen(kb, when, tb))
+      : manualRunGuards(def, selectBranch(kb, def.branches, targetId), b.id, targetId)
     out.push({
       id: `automation/${b.id}`,
       automationId: b.id,

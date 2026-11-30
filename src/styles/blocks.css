@@ -3798,6 +3798,54 @@
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
 }
+
+/* 多分支：每支一组「如果／就」，左侧一条结构线分组；头部的序号与排序件同行 */
+.blk-auto-branch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+  padding-left: var(--ui-gap-2);
+  border-left: 2px solid var(--ui-border-subtle);
+}
+.blk-auto-branch-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  min-height: 1lh;
+}
+.blk-auto-branch-label {
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+  margin-right: auto;
+}
+.blk-auto-branch-act {
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  line-height: 1;
+  border: none;
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+  padding: 0 var(--ui-gap-1);
+}
+.blk-auto-branch-act:hover:not(:disabled) {
+  color: var(--ui-text);
+}
+.blk-auto-branch-act:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.blk-auto-branch-add {
+  align-self: flex-start;
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  border: none;
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+  padding: 0;
+}
 .blk-auto-sec {
   display: flex;
   align-items: baseline;
