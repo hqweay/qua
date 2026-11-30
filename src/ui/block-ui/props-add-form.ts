@@ -27,6 +27,7 @@ import {
 import type { PropCreateMode } from '../../core/infra/ports.ts'
 import { t } from '../../core/infra/msg.ts'
 import { plainText } from '../../core/model/runs.ts'
+import { renderIcon } from '../../view/icons.ts'
 import { onCommitKeys } from './keys.ts'
 
 /**
@@ -208,7 +209,7 @@ export function buildAddForm(
 
   const pickBtn = document.createElement('button')
   pickBtn.type = 'button'
-  pickBtn.className = 'props-use'
+  pickBtn.className = 'props-use ui-btn'
   pickBtn.textContent = opts.use
   pickBtn.addEventListener('click', () => {
     if (!pick.value) return
@@ -378,7 +379,13 @@ export function buildAddForm(
     const ownerLabel = document.createElement('span')
     ownerLabel.className = 'props-owner-label'
     ownerLabel.textContent = t('ui.props.scope.label')
-    ownerRow.appendChild(ownerLabel)
+    const ownerInfo = document.createElement('span')
+    ownerInfo.className = 'props-owner-info'
+    ownerInfo.dataset.tip = t('ui.props.scope.hint')
+    ownerInfo.setAttribute('aria-label', t('ui.props.scope.hint'))
+    ownerInfo.tabIndex = 0
+    renderIcon(ownerInfo, 'lucide:info', 'info', 'sm')
+    ownerRow.append(ownerLabel, ownerInfo)
     for (const mode of ['private', 'global'] as const) {
       const opt = document.createElement('label')
       opt.className = 'props-owner-opt'
@@ -419,13 +426,22 @@ export function buildAddForm(
     const browseToggle = document.createElement('button')
     browseToggle.type = 'button'
     browseToggle.className = 'props-browse-toggle'
-    browseToggle.textContent = t('ui.props.browseExisting')
+    const chevron = document.createElement('span')
+    chevron.className = 'props-browse-chev'
+    renderIcon(chevron, 'lucide:chevron-right', 'chevron-right', 'sm')
+    const browseToggleText = document.createElement('span')
+    browseToggleText.textContent = t('ui.props.browseExisting')
+    browseToggle.append(chevron, browseToggleText)
     const browse = document.createElement('div')
     browse.className = 'props-browse'
     browse.hidden = !draft.browseOpen
+    browseToggle.dataset.open = draft.browseOpen ? '1' : '0'
+    browseToggle.setAttribute('aria-expanded', String(draft.browseOpen))
     browseToggle.addEventListener('click', () => {
       draft.browseOpen = !draft.browseOpen
       browse.hidden = !draft.browseOpen
+      browseToggle.dataset.open = draft.browseOpen ? '1' : '0'
+      browseToggle.setAttribute('aria-expanded', String(draft.browseOpen))
       if (!browse.hidden) pick.focus()
     })
 

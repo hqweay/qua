@@ -157,16 +157,21 @@ export class DeclaredFieldsSection {
       const chip = document.createElement('span')
       chip.className = 'props-tag'
       chip.dataset.declaredPropId = def.id
-      const text = document.createElement('span')
-      text.textContent = `${shown} · ${t(`ui.props.kind.${propKindOf(def)}`)}`
       /**
        * **名字可点＝打开定义块**：与属性行的名字、标签 chip 的名字同一契约
-       * （`data-ref-to`）。一枚 chip 上「选项」「×」各有自己的命中区，
-       * 可点的只有这段名字，三个命中区互不重叠。
+       * （`data-ref-to`）。一枚 chip 上「编辑选项」「提升」「×」各有自己的命中区，
+       * 可点的只有这段名字，命中区互不重叠。
        */
+      const text = document.createElement('span')
       text.dataset.refTo = def.id
       text.className = 'props-tag-name'
       text.dataset.tip = t('ui.props.openDef')
+      const nameText = document.createElement('span')
+      nameText.textContent = shown
+      const kindText = document.createElement('span')
+      kindText.className = 'props-tag-kind'
+      kindText.textContent = ` · ${t(`ui.props.kind.${propKindOf(def)}`)}`
+      text.append(nameText, kindText)
       text.addEventListener('click', (e) => this.deps.openRef(def.id, clickModsOf(e)))
       chip.append(text)
       /**
@@ -242,7 +247,12 @@ export class DeclaredFieldsSection {
         text.className = 'props-tag-name'
         text.dataset.refTo = def.id
         text.dataset.tip = t('ui.props.openDef')
-        text.textContent = `${plainText(def.content).trim() || def.id} · ${t(`ui.props.kind.${propKindOf(def)}`)}`
+        const nameText = document.createElement('span')
+        nameText.textContent = plainText(def.content).trim() || def.id
+        const kindText = document.createElement('span')
+        kindText.className = 'props-tag-kind'
+        kindText.textContent = ` · ${t(`ui.props.kind.${propKindOf(def)}`)}`
+        text.append(nameText, kindText)
         text.addEventListener('click', (e) => this.deps.openRef(def.id, clickModsOf(e)))
         const scope = document.createElement('span')
         scope.className = 'props-tag-scope'

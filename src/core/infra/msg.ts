@@ -432,7 +432,7 @@ export const MSG = {
   'ui.props.density.summary': '一行摘要',
   'ui.props.density.list': '一栏一行',
   'ui.props.choice.tagHint': '选项对所有标签可见；这里是 {tag} 的标签属性',
-  'ui.props.choice.open': '选项',
+  'ui.props.choice.open': '编辑选项',
   'ui.props.choice.openTitle': '编辑这条属性可选的选项',
   /* picker 的分组是 `_fieldDefs` 的派生视图：只分组、不隐藏（空下拉最容易被误读成「库里没有」） */
   'ui.props.groupOwn': '本标签',
@@ -449,6 +449,7 @@ export const MSG = {
   'ui.props.scope.label': '归属',
   'ui.props.scope.private': '仅本标签',
   'ui.props.scope.global': '全局',
+  'ui.props.scope.hint': '仅本标签：只有当前标签能声明/复用它，之后可提升为全局；全局：任何标签都能声明。',
   'ui.props.exclusiveHint': '「{label}」已是 #{tag} 的专属属性；这里会新建本标签自己的「{label}」',
   'ui.props.exclusiveNotYours': '「{label}」是 #{tag} 的专属属性，不能在这里使用',
   'ui.props.exclusiveNotMember': '这个块不属于 #{tag}，不能使用它的专属属性',
