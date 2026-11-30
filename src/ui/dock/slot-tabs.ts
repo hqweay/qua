@@ -32,12 +32,21 @@ const handlersOf = new WeakMap<HTMLElement, SlotTabsHandlers>()
 const lastActive = new WeakMap<HTMLElement, string>()
 
 /**
- * 页签名：用户起过名就用它；没名字的按序号叫「页签 N」。
+ * 页签**面上**的字：用户起过名就用它；没名字的只留序号。
  *
  * 为什么不是「未命名标签」：几个无名页签并排时读者需要能分开它们，
  * 而且「标签」已经是库里真正的 tag 实体——同一视野里一个词只能指一件事。
+ * 也不写「页签 N」：窄槽里四张 tab 会把它截成「页…」，序号反而读不到；
+ * 完整名与「双击改名」一起放在 hover 提示和 aria-label 里。
  */
 function displayTitle(title: string, ordinal?: number): string {
+  const text = title.trim()
+  if (text !== '') return text
+  return ordinal === undefined ? t('ui.dock.tabUntitled') : String(ordinal)
+}
+
+/** 完整页签名：面上的序号只是缩写，提示与读屏仍要说清它是「页签 N」。 */
+function fullTitle(title: string, ordinal?: number): string {
   const text = title.trim()
   if (text !== '') return text
   return ordinal === undefined ? t('ui.dock.tabUntitled') : t('ui.dock.tabUntitledN', { n: String(ordinal) })
@@ -62,7 +71,7 @@ function beginRename(root: HTMLElement, tabEl: HTMLElement, id: string, title: H
   input.type = 'text'
   input.value = original
   // 无名页签改名时，输入框留一句占位（「页签 2」）——否则空的输入框读作「名字丢了」
-  input.placeholder = displayTitle(original, ordinal)
+  input.placeholder = fullTitle(original, ordinal)
   input.setAttribute('aria-label', t('ui.dock.tabRename'))
   let done = false
   const finish = (commit: boolean): void => {
@@ -157,11 +166,11 @@ function paintTab(el: HTMLElement, tab: SlotTabView, ordinal: number): void {
   if (tab.active) el.dataset.active = '1'
   else delete el.dataset.active
   el.setAttribute('aria-selected', tab.active ? 'true' : 'false')
-  el.setAttribute('aria-label', displayTitle(tab.title, ordinal))
+  el.setAttribute('aria-label', fullTitle(tab.title, ordinal))
   const title = el.querySelector<HTMLElement>(':scope > .dock-tab-title')
   const close = el.querySelector<HTMLButtonElement>(':scope > .dock-tab-close')
   if (title) {
-    title.dataset.tip = t('ui.dock.tabRename')
+    title.dataset.tip = `${fullTitle(tab.title, ordinal)} · ${t('ui.dock.tabRename')}`
     if (el.dataset.renaming !== '1') title.textContent = displayTitle(tab.title, ordinal)
   }
   if (close) {

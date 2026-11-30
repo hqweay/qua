@@ -844,13 +844,10 @@ export function setupDocks(deps: DocksDeps) {
     const id = dockKey({ kind: 'cmd', command })
     const decl = deps.getRegistry().decl(command)
     const ok = Boolean(decl?.tile) && decl?.hidden !== true
-    // 命令图标不总是自解释（`+`／`‹`／`⊘`）：元数据给了短标签就用它，否则由标题现算。
-    const glyph = ok ? (decl!.tile!.glyph ?? tileGlyph(decl!.title)) : ''
     const tile: DockTile = {
       id,
       title: ok ? decl!.title : t('ui.dock.tileMissing'),
       icon: ok ? decl!.tile!.icon : 'lucide:circle-help',
-      ...(glyph === '' ? {} : { glyph }),
       missing: !ok,
       disabled: !ok,
       close: { title: t('ui.dock.removeTile'), onClick: () => removeTile(side, command) },

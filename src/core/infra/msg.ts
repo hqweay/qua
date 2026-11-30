@@ -159,13 +159,6 @@ export const MSG = {
   'cmd.page.next': '下一页',
   'cmd.page.prev': '上一页',
   'cmd.page.rename': '重命名当前页面',
-  /* 侧槽命令小卡的短标签（图下两字；全名仍在悬停提示里） */
-  'cmd.tile.today': '今日',
-  'cmd.tile.newPage': '新建',
-  'cmd.tile.palette': '命令',
-  'cmd.tile.prevDay': '昨日',
-  'cmd.tile.search': '搜索',
-  'cmd.tile.settings': '设置',
 
   /* ---- 日记 ---- */
   'cmd.journal.today': '回到今日',

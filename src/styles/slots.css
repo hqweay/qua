@@ -108,12 +108,14 @@
 }
 
 /*
- * 侧槽卡片是纸面上的区块，不是浮起来的面板：底色差给层级，一根淡线给边界；影与圆角退让。
+ * 块卡：用**极淡阴影 + 明亮底色**从侧槽里浮起来（深度 ≥2 不再出现 border/shadow——
+ * 这一层是深度 1，允许一层"面"）。卡片回到大圆角＋淡影：细描边＋小圆角会把
+ * 纸面读成硬盒子，和「一列可以拿起来的小卡」不是同一种材质。
  */
 .dock-card {
   background: var(--ui-surface-raised);
-  border: var(--ui-sep) solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-sm);
+  border-radius: var(--ui-radius-md);
+  box-shadow: var(--ui-shadow-low);
   overflow: hidden;
 }
 /*
@@ -193,7 +195,7 @@
   position: relative;
   height: 44px;
   min-width: 0;
-  border-radius: var(--ui-radius-sm);
+  border-radius: var(--ui-radius-lg);
 }
 .dock-tile-main {
   width: 100%;
@@ -201,13 +203,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--ui-radius-sm);
+  border-radius: var(--ui-radius-lg);
   background: var(--ui-surface-raised);
-  border: var(--ui-sep) solid var(--ui-border-subtle);
+  box-shadow: var(--ui-shadow-low);
   color: var(--ui-text-secondary);
 }
 .dock-tile-main:hover {
-  /* 中性叠色不换底：卡底是 raised＋淡线，悬停沉底色会读作按下；变 accent 则与选中分不开 */
+  /* 中性叠色不换底：卡底是 raised＋影，悬停沉底色会读作按下；变 accent 则与选中分不开 */
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
@@ -836,10 +838,10 @@ button.ghost.wide {
   align-items: center;
   /*
    * 可收缩，但保住一个下限：软下去只剩一排 `×` 时，页签名先消失、序号也读不到。
-   * 当前页不收缩（名字要读得全）；多出来的交给视口横向滚动。
+   * 无名页签面上只留序号（一到两位），44px 就够；当前页不收缩，名字读得全。
    */
   flex: 0 1 auto;
-  min-width: 56px;
+  min-width: 44px;
   gap: var(--ui-gap-1);
   max-width: 96px;
   height: 100%;

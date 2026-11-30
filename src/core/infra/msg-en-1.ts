@@ -141,12 +141,6 @@ export const EN1 = {
   'cmd.page.next': 'Next page',
   'cmd.page.prev': 'Previous page',
   'cmd.page.rename': 'Rename current page',
-  'cmd.tile.today': 'Today',
-  'cmd.tile.newPage': 'New',
-  'cmd.tile.palette': 'Cmd',
-  'cmd.tile.prevDay': 'Prev',
-  'cmd.tile.search': 'Find',
-  'cmd.tile.settings': 'Set',
 
   'cmd.journal.today': 'Go to today',
   'cmd.journal.open': 'Open a day',
