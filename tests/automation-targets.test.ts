@@ -15,6 +15,7 @@ import {
 } from '../src/core/index.ts'
 import { explicitTargetsGuards, matchesAutomationWhen } from '../src/core/automation/run.ts'
 import { automationCommands } from '../src/app/commands/automation.ts'
+import { AUTOMATION_HANDLERS } from '../src/app/handlers/automation.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { taskStatusVocabulary } from '../src/core/fixtures/task-vocabulary.ts'
@@ -95,4 +96,36 @@ test('when 只选分支不 gate：条件分支圈不到目标时，兜底仍作�
   const { kb, cmd } = harness([auto, other, target])
   assert.deepEqual(cmd.runAutomationTargets(auto.id, [target.id]), { ok: 1, failed: 0 })
   assert.equal(kb.get(target.id)?.props?.[TASK_STATUS_PROP_ID], TASK_STATUS_TODO_ID)
+})
+
+test('键位路径：无 blockId 时按块选区走 targets，单选/无选区仍走当前块', () => {
+  const calls: { kind: string; ids?: readonly string[] }[] = []
+  const app = {
+    runAutomation: (_id: string, target?: string) => {
+      calls.push({ kind: 'single', ids: target ? [target] : [] })
+      return true
+    },
+    runAutomationTargets: (_id: string, ids: readonly string[]) => {
+      calls.push({ kind: 'targets', ids })
+      return { ok: ids.length, failed: 0 }
+    },
+    ed: {
+      bsel: { selectedRootIds: () => ['a', 'b'] },
+      caretBlock: () => 'root',
+      rows: () => [{ block: { id: 'root' } }],
+    },
+  }
+  const run = AUTOMATION_HANDLERS['core.automation/run']
+  assert.equal(run({ automationId: 'rule' }, app as never), true)
+  assert.deepEqual(calls, [{ kind: 'targets', ids: ['a', 'b'] }], '多选 ⇒ 整批，不是当前块')
+
+  calls.length = 0
+  app.ed.bsel.selectedRootIds = () => []
+  assert.equal(run({ automationId: 'rule' }, app as never), true)
+  assert.deepEqual(calls, [{ kind: 'single', ids: ['root'] }], '无选区 ⇒ 当前块')
+
+  calls.length = 0
+  app.ed.bsel.selectedRootIds = () => ['a', 'b']
+  assert.equal(run({ automationId: 'rule', blockId: 'explicit' }, app as never), true)
+  assert.deepEqual(calls, [{ kind: 'single', ids: ['explicit'] }], '显式 blockId 优先于选区')
 })

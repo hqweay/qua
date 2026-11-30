@@ -110,6 +110,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     label.textContent = t('ui.automation.branchLabel', { n: String(index + 1) })
     head.appendChild(label)
     const act = (id: string, glyph: string, hint: string, disabled: boolean, run: () => void): void => {
+      if (disabled) return
       const b = document.createElement('button')
       b.type = 'button'
       b.className = 'blk-auto-branch-act'
@@ -117,8 +118,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       b.textContent = glyph
       b.title = hint
       b.setAttribute('aria-label', hint)
-      b.disabled = disabled
-      if (!disabled) b.addEventListener('click', run)
+      b.addEventListener('click', run)
       head.appendChild(b)
     }
     act('up', '↑', t('ui.automation.branchUp'), !canSwap(def, index, index - 1), () => moveBranch(def, index, -1))
@@ -685,6 +685,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       rows.push(stepRow(step, i))
     })
     const add = document.createElement('button')
+    add.className = 'blk-auto-add'
     add.type = 'button'
     add.addEventListener('click', () => openStepMenu(def, steps.length, branchIndex))
     add.textContent = t('ui.automation.addStep')

@@ -28,11 +28,19 @@ export const AUTOMATION_HANDLERS: Record<string, Handler> = {
     if (automationId === '') return false
     return app.setAutomationPinned(automationId, a.on !== false)
   },
-  /** 手动链目标＝当前块（缺省）；显式给 `blockId` 的调用面照走同一份 guards */
+  /**
+   * 手动链目标：显式 `blockId` 优先（菜单/面板给的）；没有就看块选区——
+   * 多选时走 `run-targets`（整批一步撤销），单选/无选区仍走当前块。
+   * 键位没有 `blockId`，这一档就是多选块按 ⌘↵ 能作用到全部选中块的入口。
+   */
   'core.automation/run': (a, app) => {
     const automationId = S(a.automationId)
     if (automationId === '') return false
-    return app.runAutomation(automationId, S(a.blockId) || curBlock(app) || undefined)
+    const explicit = S(a.blockId)
+    if (explicit !== '') return app.runAutomation(automationId, explicit)
+    const selected = app.ed.bsel.selectedRootIds()
+    if (selected.length > 1) return app.runAutomationTargets(automationId, selected) !== null
+    return app.runAutomation(automationId, curBlock(app) || undefined)
   },
   /** 显式目标集（多选）：args.targetIds 已由面板按 selectedRootIds 去重父子 */
   'core.automation/run-targets': (a, app) => {

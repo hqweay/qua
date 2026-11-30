@@ -3817,7 +3817,6 @@
 .blk-auto-branch-label {
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
-  margin-right: auto;
 }
 .blk-auto-branch-act {
   font: inherit;
@@ -3829,12 +3828,8 @@
   cursor: pointer;
   padding: 0 var(--ui-gap-1);
 }
-.blk-auto-branch-act:hover:not(:disabled) {
+.blk-auto-branch-act:hover {
   color: var(--ui-text);
-}
-.blk-auto-branch-act:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 .blk-auto-branch-add {
   align-self: flex-start;
