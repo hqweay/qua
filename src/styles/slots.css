@@ -90,7 +90,12 @@
    */
   grid-auto-rows: max-content;
   align-content: start;
-  gap: var(--ui-gap-2);
+  /*
+   * 行间距是**面与面**：4px 只够字↔面的呼吸，盘／日历／目录会读成一整条；
+   * 列间距仍是格内密排（同一排小卡是一组，4px 才读成一组）。
+   */
+  row-gap: var(--ui-gap-4);
+  column-gap: var(--ui-gap-2);
   padding: var(--ui-gap-2);
 }
 /*
@@ -138,6 +143,10 @@
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-2xs);
   font-weight: 500;
+}
+/* 展开的盘，成员就摆在 body 里；计数是同一件事的第二遍。收起后成员看不见，才由它说话。 */
+.dock-card:not([data-collapsed='1']) > .dock-card-head > .dock-card-count {
+  display: none;
 }
 /*
  * 收纳盘的 body ＝ **小卡排**：与槽顶那条网格流同一条规则（列数由装配层算好写进
@@ -792,7 +801,12 @@ button.ghost.wide {
 
 /* ---------------------------------------------------------- 侧槽 tab 条 */
 
-/* 一排 tab：只占一行，横向可滚（滚动条藏起来），不给槽内容添第二层高度 */
+/*
+ * 一排 tab：只占一行，不给槽内容添第二层高度。
+ * 滚动只发生在 `.dock-tabs-view` 里；`+` 是槽的入口，留在视口外右缘。
+ * 不再画常驻底边：它会和第一张卡的边并成一条双线（顶栏去下边线同一条口径），
+ * 分隔交给当前页的下划线。
+ */
 .dock-tabs {
   display: flex;
   align-items: stretch;
@@ -800,22 +814,34 @@ button.ghost.wide {
   height: 28px;
   gap: var(--ui-gap-1);
   padding: 0 var(--ui-gap-2);
+  background: var(--ui-surface);
+}
+.dock-tabs-view {
+  display: flex;
+  align-items: stretch;
+  /* 少 tab 时紧跟内容，多 tab 时收缩给 `+` 让位 */
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: var(--ui-gap-1);
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  background: var(--ui-surface);
-  border-bottom: 1px solid var(--ui-border-subtle);
 }
-.dock-tabs::-webkit-scrollbar {
+.dock-tabs-view::-webkit-scrollbar {
   display: none;
 }
 .dock-tab {
   position: relative;
   display: flex;
   align-items: center;
-  flex: 0 0 auto;
+  /*
+   * 可收缩，但保住一个下限：软下去只剩一排 `×` 时，页签名先消失、序号也读不到。
+   * 当前页不收缩（名字要读得全）；多出来的交给视口横向滚动。
+   */
+  flex: 0 1 auto;
+  min-width: 56px;
   gap: var(--ui-gap-1);
-  max-width: 120px;
+  max-width: 96px;
   height: 100%;
   padding: 0 var(--ui-gap-1);
   border: 0;
@@ -833,6 +859,8 @@ button.ghost.wide {
 }
 /* 当前页：字色与下划线同时到位，不靠底色抢卡面的注意力 */
 .dock-tab[data-active='1'] {
+  /* 当前页的名字不参与收缩：一排 tab 里，首先读得全的应该是它 */
+  flex-shrink: 0;
   color: var(--ui-text);
   box-shadow: inset 0 -2px 0 var(--ui-text);
   font-weight: 600;

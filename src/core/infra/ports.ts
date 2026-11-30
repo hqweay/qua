@@ -132,7 +132,14 @@ export interface CommandDecl {
    * 图标是宿主的词汇（`lucide:<name>`），插件不能自带 path：未知名字由
    * `view/icons.ts` 降级成占位，不会静默消失。
    */
-  tile?: { icon: string }
+  tile?: {
+    icon: string
+    /**
+     * 小卡在图下挂的短标签（一两个字）。缺省由标题现算——
+     * 图标之间未必能彼此区分（`+` ／ `‹` ／ `⊘`），字是补充；全名仍在悬停提示里。
+     */
+    glyph?: string
+  }
   expose?: { http?: { description: string }; cli?: { aliases: string[] } }
 }
 

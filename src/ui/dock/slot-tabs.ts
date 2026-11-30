@@ -23,12 +23,24 @@ export interface SlotTabsHandlers {
   dropCard(tabId: string, cardId: string): void
 }
 
-const boundRoots = new WeakSet<HTMLElement>()
 const boundTabs = new WeakSet<HTMLElement>()
 const handlersOf = new WeakMap<HTMLElement, SlotTabsHandlers>()
+/**
+ * 上一次画出的当前页签 id。只有它变了才把视口滚过去——
+ * 别的重画（点卡、改字、切卡）不能把用户手动横向滚动的位置抢回去。
+ */
+const lastActive = new WeakMap<HTMLElement, string>()
 
-function displayTitle(title: string): string {
-  return title.trim() === '' ? t('ui.dock.tabUntitled') : title
+/**
+ * 页签名：用户起过名就用它；没名字的按序号叫「页签 N」。
+ *
+ * 为什么不是「未命名标签」：几个无名页签并排时读者需要能分开它们，
+ * 而且「标签」已经是库里真正的 tag 实体——同一视野里一个词只能指一件事。
+ */
+function displayTitle(title: string, ordinal?: number): string {
+  const text = title.trim()
+  if (text !== '') return text
+  return ordinal === undefined ? t('ui.dock.tabUntitled') : t('ui.dock.tabUntitledN', { n: String(ordinal) })
 }
 
 function iconButton(className: string, label: string, icon: string, fallback: 'plus' | 'x'): HTMLButtonElement {
@@ -44,10 +56,13 @@ function iconButton(className: string, label: string, icon: string, fallback: 'p
 function beginRename(root: HTMLElement, tabEl: HTMLElement, id: string, title: HTMLElement): void {
   if (tabEl.querySelector(':scope > .dock-tab-input')) return
   const original = tabEl.dataset.title ?? ''
+  const ordinal = Number(tabEl.dataset.ordinal ?? '') || undefined
   const input = document.createElement('input')
   input.className = 'dock-tab-input'
   input.type = 'text'
   input.value = original
+  // 无名页签改名时，输入框留一句占位（「页签 2」）——否则空的输入框读作「名字丢了」
+  input.placeholder = displayTitle(original, ordinal)
   input.setAttribute('aria-label', t('ui.dock.tabRename'))
   let done = false
   const finish = (commit: boolean): void => {
@@ -58,7 +73,7 @@ function beginRename(root: HTMLElement, tabEl: HTMLElement, id: string, title: H
     title.hidden = false
     delete tabEl.dataset.renaming
     if (commit) tabEl.dataset.title = value
-    title.textContent = displayTitle(value)
+    title.textContent = displayTitle(value, ordinal)
     if (commit) handlersOf.get(root)?.rename(id, value)
   }
   // The input lives inside the tab, so none of its events may reach activate().
@@ -135,18 +150,19 @@ function createTab(root: HTMLElement, id: string): HTMLElement {
   return el
 }
 
-function paintTab(el: HTMLElement, tab: SlotTabView): void {
+function paintTab(el: HTMLElement, tab: SlotTabView, ordinal: number): void {
   el.dataset.tabId = tab.id
   el.dataset.title = tab.title
+  el.dataset.ordinal = String(ordinal)
   if (tab.active) el.dataset.active = '1'
   else delete el.dataset.active
   el.setAttribute('aria-selected', tab.active ? 'true' : 'false')
-  el.setAttribute('aria-label', displayTitle(tab.title))
+  el.setAttribute('aria-label', displayTitle(tab.title, ordinal))
   const title = el.querySelector<HTMLElement>(':scope > .dock-tab-title')
   const close = el.querySelector<HTMLButtonElement>(':scope > .dock-tab-close')
   if (title) {
     title.dataset.tip = t('ui.dock.tabRename')
-    if (el.dataset.renaming !== '1') title.textContent = displayTitle(tab.title)
+    if (el.dataset.renaming !== '1') title.textContent = displayTitle(tab.title, ordinal)
   }
   if (close) {
     const label = t('ui.dock.tabClose')
@@ -164,13 +180,31 @@ export function renderSlotTabs(
   handlersOf.set(root, handlers)
   root.classList.add('dock-tabs')
 
-  if (!boundRoots.has(root)) {
-    boundRoots.add(root)
-    root.setAttribute('role', 'tablist')
+  /*
+   * 横向滚动只发生在 tab 视口里：`+` 是槽的入口，不能跟着最后一次滚动滚出视口。
+   * 视口 `flex: 0 1 auto` ⇒ 少 tab 时 `+` 紧跟最后一张，多 tab 时视口收缩、`+` 留在右缘。
+   */
+  let view = root.querySelector<HTMLElement>(':scope > .dock-tabs-view')
+  if (!view) {
+    const created = document.createElement('div')
+    created.className = 'dock-tabs-view'
+    // 旧 DOM（视口还不存在时）里 tab 直接挂在 root 下：先收进视口，再插到最前
+    for (const child of Array.from(root.children)) {
+      if (child instanceof HTMLElement && child.classList.contains('dock-tab')) created.appendChild(child)
+    }
+    root.insertBefore(created, root.firstChild)
+    view = created
   }
+  const viewEl = view
+  viewEl.setAttribute('role', 'tablist')
+  root.removeAttribute('role')
+
   let add = root.querySelector<HTMLButtonElement>(':scope > .dock-tab-add')
   if (!add) {
     add = iconButton('dock-tab-add', t('ui.dock.tabNew'), 'lucide:plus', 'plus')
+    root.appendChild(add)
+  } else if (add.previousElementSibling !== viewEl) {
+    // `+` 必须在视口之后：旧 DOM 里它跟着 tab 一起滚，或被别的东西隔开
     root.appendChild(add)
   }
   if (add.dataset.tabBound !== '1') {
@@ -182,14 +216,14 @@ export function renderSlotTabs(
   add.setAttribute('aria-label', label)
 
   const wanted = new Set(tabs.map((tab) => tab.id))
-  for (const child of Array.from(root.children)) {
+  for (const child of Array.from(viewEl.children)) {
     if (child instanceof HTMLElement && child.classList.contains('dock-tab') && !wanted.has(child.dataset.tabId ?? '')) {
       child.remove()
     }
   }
 
   const byId = new Map<string, HTMLElement>()
-  for (const child of Array.from(root.children)) {
+  for (const child of Array.from(viewEl.children)) {
     if (child instanceof HTMLElement && child.classList.contains('dock-tab') && child.dataset.tabId) {
       byId.set(child.dataset.tabId, child)
     }
@@ -197,8 +231,21 @@ export function renderSlotTabs(
 
   tabs.forEach((tab, index) => {
     const el = byId.get(tab.id) ?? createTab(root, tab.id)
-    paintTab(el, tab)
-    const at = root.children[index]
-    if (at !== el) root.insertBefore(el, at ?? add ?? null)
+    paintTab(el, tab, index + 1)
+    const at = viewEl.children[index] ?? null
+    if (at !== el) viewEl.insertBefore(el, at)
   })
+
+  // 切到／新建一个当前页签时把它带进视口；同一页签的重画不动滚动位。
+  const active = viewEl.querySelector<HTMLElement>(':scope > .dock-tab[data-active="1"]')
+  if (active) {
+    const activeId = active.dataset.tabId ?? ''
+    if (lastActive.get(root) !== activeId) {
+      lastActive.set(root, activeId)
+      const vr = viewEl.getBoundingClientRect()
+      const ar = active.getBoundingClientRect()
+      if (ar.left < vr.left) viewEl.scrollLeft -= vr.left - ar.left
+      else if (ar.right > vr.right) viewEl.scrollLeft += ar.right - vr.right
+    }
+  }
 }

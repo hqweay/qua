@@ -191,7 +191,7 @@ export const COMMANDS: CommandDecl[] = [
 
   /* ---- 页面 ---- */
   // 用户面的「新建页」：先问名字（页的名字就是地址），再从候选里落一行 ⇒ 它自己只开面、不写
-  { name: 'core.page/new', title: t('cmd.page.new'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.page'), keywords: ['page', 'new', 'open'], tile: { icon: 'lucide:plus' } },
+  { name: 'core.page/new', title: t('cmd.page.new'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.page'), keywords: ['page', 'new', 'open'], tile: { icon: 'lucide:file-plus', glyph: t('cmd.tile.newPage') } },
   // 建页本身：名字与页同一笔（`@` 建页走同一个构造）。没有名字 ⇒ 未命名页，只给没有名字可给的调用方
   { name: 'core.page/create', title: t('cmd.page.create'), capability: 'write', undoable: false, version: '1.0', category: t('menu.cat.page'), args: { name: { type: 'string' } }, hidden: true },
   // 跳页的收集路径是全局搜索（有地址的东西归它）；面板裸按没有 pageId 可给 ⇒ 不列
@@ -201,9 +201,9 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.page/rename', title: t('cmd.page.rename'), capability: 'write', undoable: false, version: '1.0', category: t('menu.cat.page') },
 
   /* ---- 日记（今日是落点，不是特例；：日期只读、一天一个） ---- */
-  { name: 'core.journal/today', title: t('cmd.journal.today'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.journal'), args: { date: { type: 'string' } }, keywords: ['journal', 'today', 'daily'], tile: { icon: 'lucide:calendar' } },
+  { name: 'core.journal/today', title: t('cmd.journal.today'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.journal'), args: { date: { type: 'string' } }, keywords: ['journal', 'today', 'daily'], tile: { icon: 'lucide:calendar', glyph: t('cmd.tile.today') } },
   { name: 'core.journal/open', title: t('cmd.journal.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.journal'), hidden: true, args: { date: { type: 'string' }, place: { type: 'string', enum: ['center', 'dock', 'tab', 'inspect', 'tabWide'] } }, keywords: ['journal', 'date', 'open', 'dock', 'tab'] },
-  { name: 'core.journal/prev', title: t('cmd.journal.prev'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.journal'), keywords: ['journal', 'prev', 'yesterday'], tile: { icon: 'lucide:chevron-left' } },
+  { name: 'core.journal/prev', title: t('cmd.journal.prev'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.journal'), keywords: ['journal', 'prev', 'yesterday'], tile: { icon: 'lucide:calendar-arrow-left', glyph: t('cmd.tile.prevDay') } },
   { name: 'core.journal/next', title: t('cmd.journal.next'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.journal'), keywords: ['journal', 'next', 'tomorrow'] },
   { name: 'core.journal/review', title: t('cmd.journal.review'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.journal'), args: { days: { type: 'number' } }, keywords: ['review', 'retro', 'days'] },
   { name: 'core.journal/feed-layout', title: t('cmd.journal.feed-layout'), capability: 'write', undoable: false, version: '1.0', category: t('menu.cat.journal'), args: { layout: { type: 'string' } }, keywords: ['layout', 'feed', 'column', 'row'] },
@@ -343,10 +343,10 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.embed/set-view', title: t('cmd.embed.set-view'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.view'), args: { blockId: { type: 'string' }, view: { type: 'string' } }, keywords: ['embed', 'view', 'mirror', 'table'], hidden: true },
 
   /* ---- 浮层 ---- */
-  { name: 'core.command-palette/show', title: t('cmd.command-palette.show'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.layer'), keywords: ['palette', 'command', t('menu.kw.command')], tile: { icon: 'lucide:compass' } },
-  { name: 'core.search/open', title: t('cmd.search.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.layer'), keywords: ['search', 'find', 'ctrlp'], tile: { icon: 'lucide:search' } },
+  { name: 'core.command-palette/show', title: t('cmd.command-palette.show'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.layer'), keywords: ['palette', 'command', t('menu.kw.command')], tile: { icon: 'lucide:command', glyph: t('cmd.tile.palette') } },
+  { name: 'core.search/open', title: t('cmd.search.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.layer'), keywords: ['search', 'find', 'ctrlp'], tile: { icon: 'lucide:search', glyph: t('cmd.tile.search') } },
   // 设置是工具面：打开入口就是这一条命令（⌘,），可钉成 cmd 卡——不另造第四种入口
-  { name: 'core.settings/open', title: t('cmd.settings.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['settings', 'preferences', 'keys', 'theme'], tile: { icon: 'lucide:settings' } },
+  { name: 'core.settings/open', title: t('cmd.settings.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['settings', 'preferences', 'keys', 'theme'], tile: { icon: 'lucide:settings', glyph: t('cmd.tile.settings') } },
   { name: 'core.menu/block', title: t('cmd.menu.block'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.layer'), args: { blockId: { type: 'string' } } },
   { name: 'core.menu/slash', title: t('cmd.menu.slash'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.layer') },
   { name: 'core.layer/close', title: t('cmd.layer.close'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.layer'), hidden: true },
