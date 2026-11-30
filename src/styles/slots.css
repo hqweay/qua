@@ -93,8 +93,8 @@
    */
   grid-auto-rows: max-content;
   align-content: start;
-  gap: var(--ui-gap-3);
-  padding: var(--ui-gap-3);
+  gap: var(--ui-gap-2);
+  padding: var(--ui-gap-2);
 }
 /*
  * **右下角让给常驻角标**：`#badge` 是 fixed 贴右下的诊断 chrome（横跨右槽整宽、贴着窗口底边）。
@@ -105,10 +105,12 @@
   padding-bottom: var(--ui-corner-inset);
 }
 
+/*
+ * 侧槽卡片是纸面上的区块，不是浮起来的面板：底色差已经给可点性，影与圆角退让。
+ */
 .dock-card {
   background: var(--ui-surface-raised);
-  border-radius: var(--ui-radius-md);
-  box-shadow: var(--ui-shadow-low);
+  border-radius: var(--ui-radius-sm);
   overflow: hidden;
 }
 /*
@@ -184,7 +186,7 @@
   position: relative;
   height: 44px;
   min-width: 0;
-  border-radius: var(--ui-radius-lg);
+  border-radius: var(--ui-radius-sm);
 }
 .dock-tile-main {
   width: 100%;
@@ -192,9 +194,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--ui-radius-lg);
+  border-radius: var(--ui-radius-sm);
   background: var(--ui-surface-raised);
-  box-shadow: var(--ui-shadow-low);
   color: var(--ui-text-secondary);
 }
 .dock-tile-main:hover {
@@ -290,7 +291,7 @@
 .dock-card-grip {
   flex: 0 0 auto;
   color: var(--ui-text-tertiary);
-  opacity: var(--ui-quiet);
+  opacity: var(--ui-faint);
 }
 .dock-card[data-quiet-head='1'] > .dock-card-head > .dock-card-title {
   opacity: 0;
