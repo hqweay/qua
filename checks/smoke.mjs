@@ -931,8 +931,10 @@ await check('T3d 贯通顶栏：只有一条、三槽内容同起点、tab 与�
     const bar = document.getElementById('topbar')
     const rect = bar?.getBoundingClientRect()
     const token = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-topbar-h'))
-    const stackTop = (side) => {
-      const el = document.querySelector(side === 'center' ? '#dock-center #scroll' : `#dock-${side} .dock-stack`)
+    const contentTop = (side) => {
+      // 侧槽的第一段内容是 tab 条（槽自己的抬头），stack 在它下面 28px；
+      // 三槽共同的对齐线是顶栏底边，不是 stack 顶。
+      const el = document.querySelector(side === 'center' ? '#dock-center #scroll' : `#dock-${side} .dock-tabs`)
       return el ? el.getBoundingClientRect().top : -1
     }
     const tab = document.querySelector('.center-tab[data-active="1"]')
@@ -941,7 +943,7 @@ await check('T3d 贯通顶栏：只有一条、三槽内容同起点、tab 与�
       height: rect?.height ?? -1,
       bottom: rect?.bottom ?? -1,
       token,
-      tops: ['left', 'center', 'right'].map(stackTop),
+      tops: ['left', 'center', 'right'].map(contentTop),
       tabsInBar: Boolean(document.querySelector('#topbar #center-tabs')),
       filterInBar: Boolean(document.querySelector('#topbar #center-filter')),
       headsInSlots: document.querySelectorAll('#dock-left > .dock-head, #dock-right > .dock-head').length,

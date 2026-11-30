@@ -39,12 +39,12 @@
     <div id="boot-notice" class="boot-notice" role="status" hidden></div>
     <div id="app">
       <!--
-        贯通顶栏 ＋ 三槽（2026-11-10 修订）
-          · 顶栏是**窗口级**的一层：后退/前进、搜索、回今日、命令面板、这一屏的漏斗、
-            页签，以及两侧槽自己的开关与卡片动作，全在这同一条里。
-            以前它们分住在左槽头 42px、中心 tab 条 31px、右槽头 42px 三条上，
-            高度与下边框各管各的，正文起点还错开 11px ⇒ 收成一条，槽不再各自抬头。
+        三列抬头 ＋ 三槽（2026-11-10 修订）
+          · 顶栏是**同一条 absolute 行**，但按列分格：左格是左槽抬头、中格是中心槽
+            抬头、右格是右槽抬头。槽自己的开关留在自己的抬头里，中心的后退/前进/
+            搜索/页签/这一屏的工具都在中格 —— 一张槽纸从窗口顶边到底同一个底色。
           · 顶栏**绝对定位在 #app 顶部**：三槽的 DOM 与网格不变，各自 padding-top 让位。
+            格宽直接读槽宽变量，拖手柄、开合槽时抬头与槽身永远同宽。
             这样槽的开关仍是「列宽归零 + visibility」，不用为一条顶栏改列算法。
           · 漏斗筛的是「当前打开的这一屏」，面板仍就地展开在中心槽顶栏之下。
           · 页签是**保存的视图**（含自己的历史），所以保留一排轻量文字，不折叠成菜单。
@@ -64,22 +64,24 @@
           <button class="dock-btn dock-add" id="dock-left-add" type="button"></button>
           <button class="dock-btn dock-foldall" id="dock-left-foldall" type="button"></button>
         </div>
-        <div class="topbar-nav" role="group">
-          <button id="topbar-back" class="topbar-btn" type="button"></button>
-          <button id="topbar-forward" class="topbar-btn" type="button"></button>
-          <button id="topbar-search" class="topbar-btn" type="button"></button>
-        </div>
-        <div class="topbar-center">
-          <div id="center-tabs" class="center-tabs" role="tablist"></div>
-          <!-- 全部页签集合入口：多于一屏才出现；tab 再多顶栏也只呈现当前这一屏 -->
-          <button id="center-tab-list" class="center-tab-list" type="button" hidden></button>
-          <!-- 新建 tab 的 + 在滚动区之外：tab 多了也不会被横向滚走 -->
-          <button id="center-tab-add" class="center-tab-add" type="button"></button>
-        </div>
-        <div class="topbar-tools" role="group">
-          <button id="center-filter" class="center-filter" type="button" hidden></button>
-          <button id="topbar-today" class="topbar-btn" type="button"></button>
-          <button id="topbar-palette" class="topbar-btn" type="button"></button>
+        <div class="topbar-main">
+          <div class="topbar-nav" role="group">
+            <button id="topbar-back" class="topbar-btn" type="button"></button>
+            <button id="topbar-forward" class="topbar-btn" type="button"></button>
+            <button id="topbar-search" class="topbar-btn" type="button"></button>
+          </div>
+          <div class="topbar-center">
+            <div id="center-tabs" class="center-tabs" role="tablist"></div>
+            <!-- 全部页签集合入口：多于一屏才出现；tab 再多顶栏也只呈现当前这一屏 -->
+            <button id="center-tab-list" class="center-tab-list" type="button" hidden></button>
+            <!-- 新建 tab 的 + 在滚动区之外：tab 多了也不会被横向滚走 -->
+            <button id="center-tab-add" class="center-tab-add" type="button"></button>
+          </div>
+          <div class="topbar-tools" role="group">
+            <button id="center-filter" class="center-filter" type="button" hidden></button>
+            <button id="topbar-today" class="topbar-btn" type="button"></button>
+            <button id="topbar-palette" class="topbar-btn" type="button"></button>
+          </div>
         </div>
         <div class="dock-head topbar-dock" id="dock-right-head" data-dock-side="right">
           <span class="dock-title" id="dock-right-title"></span>
