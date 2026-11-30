@@ -4389,11 +4389,13 @@ await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/
   assert(nOut2 === nOut1 + 1, `顶层空块 Enter 应建同级：${nOut1} → ${nOut2}`)
 
   // ④ 空白不建块；段尾那颗＋建**当前对象的子块**并落光标
-  //    先把末尾写成非空，保证这一下走「新建」而不是「复用边缘空块」
+  //    末尾先造一个「有子块」的块：段尾＋必须落在整棵子树之后，不能插进父子之间
   await page.evaluate(() => {
     const ed = window.__qua.__editor
     const last = ed.rows()[ed.rows().length - 1]
     ed.insert.setText(last.block.id, '占住末尾')
+    const childId = ed.insert.insertBlockAfter(last.block.id, '末尾子')
+    ed.struct.indent(childId)
   })
   await page.waitForTimeout(120)
   const n0 = (await rows()).length
@@ -4440,6 +4442,12 @@ await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/
   assert(t3[t3.length - 1].text === '', '新块应是空的')
   const focused = await page.evaluate(() => window.__qua.snapshot().selection)
   assert(focused?.aBlock && focused.aOff === 0, `点段尾＋后光标应落在新块：${JSON.stringify(focused)}`)
+  const domTail = await page.evaluate(() => {
+    const sec = document.querySelector('#editor > .sec')
+    const rows = [...sec.querySelectorAll(':scope > .blk')]
+    return rows[rows.length - 1]?.dataset.blockId ?? ''
+  })
+  assert(domTail === focused.aBlock, `段尾＋应插在整段最后一行之后（不是最后一个子块的子树之前）：${JSON.stringify({ domTail, focused })}`)
 
   // ④b 标题-正文气口那颗＋建**首个子块**（页/日记根行唯一的「在开头插入」入口）
   const beforeHead = (await rows()).length

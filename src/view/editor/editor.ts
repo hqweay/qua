@@ -3586,7 +3586,20 @@ export class BlockEditor {
        * 根行本来折着会让一批子行突然可见（可见行集合变了），那才需要整页重画。
        */
       if (!wasFolded) {
-        const afterId = head ? root.id : (edgeBlock?.id ?? root.id)
+        /**
+         * **DOM 锚点必须是这一段的最后一条可见行**，不是模型里的最后一个子块：
+         * 最后一个子块可能带着整棵子树，`after(childEl)` 会把新行塞到它的孩子**上面**
+         * （实测：`[[Qua]]` 有两个子块时，段尾＋把新块插到了父子之间；模型序其实是对的，
+         * 下一次整页重画才会归位）。
+         * 模型落点仍由上面的 `tx.insert` 算；这里只决定插在 DOM 的哪一格之后。
+         */
+        let cur = ''
+        let tailId = root.id
+        for (const r of this.rows()) {
+          if (r.depth === 0) cur = r.block.id
+          if (cur === root.id) tailId = r.block.id
+        }
+        const afterId = head ? root.id : tailId
         insertedInPlace = this.render.insertRowAfter(child.id, afterId)
       }
     } else {
