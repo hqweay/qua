@@ -57,6 +57,7 @@ import {
   CHILD_PROPS_PROP,
   CHOICES_PROP,
   DEFAULT_PROP,
+  EXCLUSIVE_TO_PROP,
   FIELD_DEFS_PROP,
   FORMAT_PROP,
   OWN_PROPS_PROP,
@@ -130,6 +131,8 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   _kind: isPropKind,
   [FORMAT_PROP]: isFormatValue,
   [FIELD_DEFS_PROP]: isFieldDefRefs,
+  // 定义专属标签：缺省＝全局；有值＝该标签块 id（非空字符串）
+  [EXCLUSIVE_TO_PROP]: (v) => typeof v === 'string' && v.trim() !== '',
   // 选项记录域：`select` 的值域住定义块上；记录**不进森林**
   [CHOICES_PROP]: isChoicesValue,
   [USE_PROP]: isUseValue,
