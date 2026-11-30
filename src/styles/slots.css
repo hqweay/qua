@@ -111,15 +111,6 @@
   border-radius: var(--ui-radius-sm);
   overflow: hidden;
 }
-
-/*
- * 收纳盘是分组，不是卡片：它自己不画壳，成员小卡沿用槽顶那档白底；
- * 盘内盘外的小卡才是同一种东西。
- */
-.dock-card:has(> .dock-card-body > .dock-tray-body) {
-  background: transparent;
-  border: 0;
-}
 /*
  * 大卡**独占一整行**：小卡的列数由 `--dock-tile-cols` 决定，大卡不去猜那个数字，
  * 所以按「第一列到最后一列」占位——不管当前一行是 3 张还是 5 张。
@@ -203,10 +194,11 @@
   justify-content: center;
   border-radius: var(--ui-radius-sm);
   background: var(--ui-surface-raised);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
   color: var(--ui-text-secondary);
 }
 .dock-tile-main:hover {
-  /* 悬停只说指针在这儿；accent 留给选中与跳转，不拿它当普通 hover。 */
+  /* 中性叠色不换底：卡底是 raised＋淡线，悬停沉底色会读作按下；变 accent 则与选中分不开 */
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
