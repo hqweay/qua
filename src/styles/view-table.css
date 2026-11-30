@@ -967,13 +967,23 @@ button.queryview-chip:hover {
 /* 卡片的身体＝这一块：行／身体／子树／块下属性行，全由正文那一份行渲染器画
    （`renderBlockRows`）。读态与编辑态同一份行，所以点下去字不挪位。 */
 .vcard-body {
+  /* 卡片自己的行首代价比正文小：卡片没有文档导轨，留白只归卡片这一层 */
+  --vcard-gutter: var(--ui-gap-2);
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
   /* 行自己带 gutter（`.left`）；卡片只给外圈留白 */
   padding: var(--ui-gap-4);
+  padding-inline-start: var(--ui-gap-3);
   cursor: text;
+}
+.vcard-body .blk {
+  padding-left: calc(var(--vcard-gutter) + var(--depth, 0) * var(--ui-indent));
+  column-gap: var(--ui-gap-2);
+}
+.vcard-body .block-rows-more {
+  padding-left: calc(var(--vcard-gutter) + var(--ui-marker-slot) + var(--ui-gap-2));
 }
 .block-rows {
   display: flex;

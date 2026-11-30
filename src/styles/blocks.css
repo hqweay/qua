@@ -2206,7 +2206,7 @@
  * 子块不再缩进）。这里把它还回 `.blk` 自己的公式。
  */
 .vcard-body .inline-editor .blk {
-  padding-left: calc(var(--ui-blk-gutter) + var(--depth, 0) * var(--ui-indent));
+  padding-left: calc(var(--vcard-gutter) + var(--depth, 0) * var(--ui-indent));
 }
 /*
  * 卡片行与正文行**同一批 chrome**：折叠三角与属性方框两态都画（读态的动作由卡片层接，
