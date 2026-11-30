@@ -22,6 +22,7 @@ import {
   canTagUseDef,
   cardinalityOf,
   childDisplayProps,
+  copyPropDefShape,
   exclusiveTagOf,
   flatten,
   formatOf,
@@ -107,6 +108,7 @@ export function propsCommands(
   | 'cyclePropValue'
   | 'renamePropDef'
   | 'createPropDef'
+  | 'copyPropDef'
   | 'promotePropDef'
   | 'addProp'
   | 'undeclareProp'
@@ -449,6 +451,56 @@ export function propsCommands(
       }
       if (blockId && existing) addProp(blockId, propId, target)
       return propId
+    },
+
+    /**
+     * **复制另一标签的专属定义为本标签专属**。
+     *
+     * 新 `propId`、新选项记录 id；只复制 schema（kind/format/基数/选项/默认值/ref 域），
+     * 不复制任何块上的值。当前标签已有同名同 kind 的专属定义时退化成「声明已有的」，
+     * 不再造第二个同名属性。
+     */
+    copyPropDef: (defId, ownerTagId) => {
+      const source = d.kb.propDefs().find((x) => x.id === defId)
+      const owner = d.kb.tags().find((tag) => tag.id === ownerTagId)
+      if (!source || !owner) {
+        d.toast(t('ui.props.exclusiveOwnerMissing'), 'warn')
+        return ''
+      }
+      const sourceOwner = exclusiveTagOf(source)
+      if (sourceOwner === undefined) {
+        d.toast(t('ui.props.copyNeedsExclusive'), 'warn')
+        return ''
+      }
+      const label = propLabel(source) || source.id
+      if (sourceOwner === ownerTagId) {
+        d.run((tx) => tx.patch(ownerTagId, (b) => void declareField(b, source.id)))
+        d.repaintBlocks([ownerTagId])
+        return source.id
+      }
+      const name = normalizeAlias(label)
+      const existing = d.kb.propDefs().find(
+        (def) =>
+          def.id !== source.id &&
+          exclusiveTagOf(def) === ownerTagId &&
+          normalizeAlias(propLabel(def)) === name &&
+          propKindOf(def) === propKindOf(source) &&
+          (propKindOf(def) !== 'text' || (formatOf(def) ?? 'plain') === (formatOf(source) ?? 'plain')),
+      )
+      if (existing) {
+        d.run((tx) => tx.patch(ownerTagId, (b) => void declareField(b, existing.id)))
+        d.repaintBlocks([ownerTagId])
+        d.toast(t('ui.props.reused', { source: `#${displayNameOf(owner)}` }), 'info')
+        return existing.id
+      }
+      const copy = copyPropDefShape(source, ownerTagId)
+      d.run((tx) => {
+        tx.insert(copy, null, d.kb.roots().length)
+        tx.patch(ownerTagId, (b) => void declareField(b, copy.id))
+      })
+      d.repaintBlocks([ownerTagId, copy.id])
+      d.toast(t('ui.props.copied', { label }))
+      return copy.id
     },
 
     /**

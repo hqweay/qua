@@ -1,16 +1,26 @@
 /**
- * **标签专属属性与提升为全局**：命令层的四个入口。
+ * **标签专属属性、复制与提升为全局**：命令层的入口。
  *
  * 钉住的口径：
  *   · 新建专属只复用同一 owner 的专属定义，全局/别的标签的专属都不复用；
  *   · 复用不跨归属：标签页建专属、请求全局时各建各的（同名两义是两个 `propId`）；
  *   · 声明/自有值都按 `_exclusiveTo` 准入，拒绝要说话；
+ *   · 复制＝新 `propId`／新选项 id、只复制 schema，值不复制；同名专属复用；
  *   · 提升＝只删 `_exclusiveTo`：值、声明、`propId` 零迁移；同名同 kind 的全局定义已存在时拒绝。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Block } from '../src/core/index.ts'
-import { declaredFieldIds, exclusiveTagOf, mkBlock } from '../src/core/index.ts'
+import {
+  DEFAULT_PROP,
+  allChoicesOf,
+  copyPropDefShape,
+  declaredFieldIds,
+  exclusiveTagOf,
+  mkBlock,
+  mkPropDef,
+  setChoices,
+} from '../src/core/index.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { propsCommands } from '../src/app/commands/props.ts'
@@ -113,4 +123,46 @@ test('提升：只删 _exclusiveTo；值、声明、propId 不变；同名全局
   assert.equal(cmds.promotePropDef(third), false)
   assert.equal(exclusiveTagOf(kb.get(third)), book.id, '拒绝时归属一个字节不动')
   assert.ok(toasts.some((x) => x.includes('先改名')))
+})
+
+test('copyPropDefShape：新 propId／新选项 id，默认值重映射，_use 不复制', () => {
+  const source = mkPropDef('状态', 'select', { _exclusiveTo: 'book' })
+  setChoices(source, [
+    { id: 'c1', label: '一' },
+    { id: 'c2', label: '二' },
+    { id: 'gone', label: '旧', deleted: true },
+  ])
+  source.props = { ...source.props, [DEFAULT_PROP]: 'c2', _use: 'priority' }
+
+  const copy = copyPropDefShape(source, 'film')
+  assert.notEqual(copy.id, source.id)
+  assert.equal(exclusiveTagOf(copy), 'film')
+  assert.equal(copy.props?._use, undefined, '唯一用途不复制')
+
+  const before = allChoicesOf(source)
+  const after = allChoicesOf(copy)
+  assert.deepEqual(after.map((c) => c.label), ['一', '二'], '只复制活选项')
+  assert.ok(after.every((c) => !before.some((old) => old.id === c.id)), '选项记录 id 必须换新')
+  assert.equal(copy.props?.[DEFAULT_PROP], after[1]!.id, '默认值跟着旧选项 id 重映射')
+})
+
+test('命令：复制另一标签的专属定义并声明；再复制复用；全局定义不能复制', () => {
+  const { cmds, kb, book, film, toasts } = setup()
+  const sourceId = cmds.createPropDef(book.id, '评分', 'number', 'declared', 'reuse', undefined, book.id)
+  const member = mkBlock('书里的块', { props: { _tags: [book.id], [sourceId]: 5 } })
+  kb.tx((tx) => tx.insert(member, null, kb.roots().length))
+
+  const copyId = cmds.copyPropDef(sourceId, film.id)
+  assert.notEqual(copyId, '')
+  assert.notEqual(copyId, sourceId, '复制是新 propId')
+  assert.equal(exclusiveTagOf(kb.get(copyId)), film.id)
+  assert.deepEqual(declaredFieldIds(kb.get(film.id)!), [copyId])
+  assert.equal(kb.get(member.id)?.props?.[sourceId], 5, '源定义的值一个字节不动')
+
+  const again = cmds.copyPropDef(sourceId, film.id)
+  assert.equal(again, copyId, '当前标签已有同名专属 ⇒ 复用而不是再造一条')
+
+  const global = cmds.createPropDef(film.id, '全局的', 'text', 'declared')
+  assert.equal(cmds.copyPropDef(global, book.id), '', '全局定义没有可复制的专属状态')
+  assert.ok(toasts.length > 0)
 })

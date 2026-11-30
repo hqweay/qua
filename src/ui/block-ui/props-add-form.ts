@@ -104,6 +104,10 @@ export interface PropsAddFormSlot {
   onUse: (propId: string) => void
   /** `ownerTagId` 有值 ⇒ 新建标签专属定义（只有声明槽、标签页会给） */
   onCreate: (label: string, kind: PropKind, mode?: PropCreateMode, format?: string, ownerTagId?: string) => void
+  /** 复制另一标签的专属定义为本标签专属（只有标签页声明槽给；块自己的槽不给） */
+  onCopyExclusive?: (defId: string) => void
+  /** 把另一标签的专属定义提升为全局（同上，只有标签页声明槽给） */
+  onPromote?: (defId: string) => void
 }
 
 /**
@@ -349,10 +353,24 @@ export function buildAddForm(
       exclusiveHint.hidden = !other
       if (other) {
         const owner = exclusiveTagOf(other)!
-        exclusiveHint.textContent = t('ui.props.exclusiveHint', {
+        exclusiveHint.replaceChildren()
+        const text = document.createElement('span')
+        text.textContent = t('ui.props.exclusiveHint', {
           label: plainText(other.content).trim() || other.id,
           tag: deps.tagName(owner),
         })
+        exclusiveHint.appendChild(text)
+        if (tagOwner && opts.onCopyExclusive) {
+          const copy = document.createElement('button')
+          copy.type = 'button'
+          copy.className = 'props-exclusive-copy'
+          copy.textContent = t('ui.props.copyExclusive')
+          copy.addEventListener('click', () => {
+            opts.onCopyExclusive!(other.id)
+            closeForm()
+          })
+          exclusiveHint.appendChild(copy)
+        }
       }
       return
     }
@@ -453,11 +471,12 @@ export function buildAddForm(
 
     browse.append(pick, pickBtn)
     /**
-     * **其他标签专属默认折叠**：原生 `<optgroup>` 不能折叠，所以可动作组留在
-     * select 里，不可动作组放 select 下方的 `<details>` 只读面板。折叠不是隐藏：
-     * 组头带计数，展开后看得见「库里有这些、只是不归当前标签用」。
+     * **其他标签专属是可复制/可提升的候选源**，不是只读名录：
+     *   · 复制＝新 `propId`＋本标签专属（值不复制）；
+     *   · 提升＝删归属，所有标签可用。
+     * 块自己的添加槽没有确定的 owner，所以这一组只在标签页的声明槽出现。
      */
-    if (otherExclusive.length > 0) {
+    if (otherExclusive.length > 0 && tagOwner && opts.onCopyExclusive) {
       const hasActionable = defs.some((def) => groupOf(def) !== 2)
       if (!hasActionable) {
         const empty = document.createElement('div')
@@ -468,6 +487,8 @@ export function buildAddForm(
       const panel = document.createElement('details')
       panel.className = 'props-other-exclusive'
       panel.dataset.otherExclusive = '1'
+      // 没有可用项时这组就是唯一出路：默认展开，不让用户再点一次。
+      if (!hasActionable) panel.open = true
       const summary = document.createElement('summary')
       summary.textContent = t('ui.props.groupOtherExclusive', { count: String(otherExclusive.length) })
       const note = document.createElement('div')
@@ -479,10 +500,35 @@ export function buildAddForm(
         const owner = exclusiveTagOf(def)!
         const row = document.createElement('div')
         row.className = 'props-other-exclusive-row'
+        const name = document.createElement('span')
+        name.className = 'props-other-exclusive-name'
         const raw = plainText(def.content).trim() || def.id
-        row.textContent = `${raw} · ${defCatalogLabel(def)} · ${t('ui.props.exclusiveSuffix', {
+        name.textContent = `${raw} · ${defCatalogLabel(def)} · ${t('ui.props.exclusiveSuffix', {
           tag: deps.tagName(owner),
         })}`
+        const actions = document.createElement('span')
+        actions.className = 'props-other-exclusive-actions'
+        const copy = document.createElement('button')
+        copy.type = 'button'
+        copy.className = 'props-other-copy ui-btn'
+        copy.textContent = t('ui.props.copyExclusive')
+        copy.addEventListener('click', () => {
+          opts.onCopyExclusive!(def.id)
+          closeForm()
+        })
+        actions.appendChild(copy)
+        if (opts.onPromote) {
+          const promote = document.createElement('button')
+          promote.type = 'button'
+          promote.className = 'props-tag-promote'
+          promote.textContent = t('ui.props.promote')
+          promote.addEventListener('click', () => {
+            opts.onPromote!(def.id)
+            closeForm()
+          })
+          actions.appendChild(promote)
+        }
+        row.append(name, actions)
         list.appendChild(row)
       }
       panel.append(summary, note, list)

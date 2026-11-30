@@ -62,6 +62,12 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     if (!defId) return false
     return app.promotePropDef(defId)
   },
+  'core.props/copy-def': (a, app) => {
+    const defId = S(a.defId)
+    const ownerTagId = S(a.ownerTagId)
+    if (!defId || !ownerTagId) return false
+    return app.copyPropDef(defId, ownerTagId) !== ''
+  },
   'core.props/add-field': (a, app) => {
     const blockId = S(a.blockId)
     const propId = S(a.propId)

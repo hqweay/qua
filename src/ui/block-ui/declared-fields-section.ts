@@ -44,6 +44,8 @@ export interface DeclaredFieldsSectionDeps {
   undeclareField: (b: Block, propId: string) => void
   /** 专属定义提升为全局（删 `_exclusiveTo`，值／声明零迁移） */
   promoteDef: (defId: string) => void
+  /** 复制另一标签的专属定义为 `ownerId` 的专属定义并声明给它 */
+  copyExclusiveDef: (ownerId: string, defId: string) => void
   /** chip 名字可点＝打开定义块（与属性行的名字、标签 chip 的名字同一契约） */
   openRef: (to: string, mods: ClickMods) => void
   /* ---- 草稿行（声明槽） ---- */
@@ -306,6 +308,8 @@ export class DeclaredFieldsSection {
         onUse: (propId) => this.deps.declareProp(target, propId),
         onCreate: (label, kind, mode, format, ownerTagId) =>
           this.deps.createDeclaredDef(target, label, kind, mode, format, ownerTagId),
+        onCopyExclusive: (defId) => this.deps.copyExclusiveDef(target.id, defId),
+        onPromote: this.deps.promoteDef,
       },
       this.deps.form,
       this.deps.draft,

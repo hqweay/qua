@@ -476,6 +476,11 @@ export interface App {
   /** 字段定义改名：名字＝定义块正文，值按 id 存 ⇒ 零值迁移 */
   renamePropDef(defId: string, label: string): boolean
   /**
+   * 把**另一标签的专属定义**复制成 `ownerTagId` 的专属定义并声明给它：
+   * 新 `propId`／新选项 id，只复制 schema，不复制值；已有同名同 kind 的专属定义时复用。
+   */
+  copyPropDef(defId: string, ownerTagId: string): string
+  /**
    * 把**标签专属**定义提升为全局：删 `_exclusiveTo`，值／声明／`propId` 零迁移。
    * 已有同名同 kind 的全局定义时拒绝（提示先改名）。
    */

@@ -804,6 +804,8 @@ export function setupPanels(deps: PanelsDeps) {
       declaredFields: (b) => [...kb.declaredFieldsOf(b.id)],
       undeclareField: (b, propId) => void deps.getRegistry().invoke('core.props/undeclare', { blockId: b.id, propId }, 'ui'),
       promoteDef: (defId) => void deps.getRegistry().invoke('core.props/promote-def', { defId }, 'ui'),
+      copyExclusiveDef: (ownerTagId, defId) =>
+        void deps.getRegistry().invoke('core.props/copy-def', { defId, ownerTagId }, 'ui'),
       /**
        * **`ref` 值的选择器**（实现见上面的 `pickRefValue`）：从整片森林里挑一块。
        * 属性区与行内实例浮层共用同一份，候选集合不会分叉。

@@ -274,6 +274,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
             declaredFields: caps.declaredFields,
             undeclareField: caps.undeclareField,
             promoteDef: caps.promoteDef,
+            copyExclusiveDef: caps.copyExclusiveDef,
             declareProp: caps.declareProp,
             createDeclaredDef: caps.createDeclaredDef,
             form: {

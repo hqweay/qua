@@ -173,6 +173,8 @@ export interface PropertiesDeps {
   undeclareField: (b: Block, propId: string) => void
   /** 专属定义提升为全局（删 `_exclusiveTo`，值／声明零迁移） */
   promoteDef: (defId: string) => void
+  /** 复制另一标签的专属定义为该标签的专属定义并声明给它 */
+  copyExclusiveDef: (ownerId: string, defId: string) => void
   /**
    * **给 `ref` 类型的值选一个目标块**（装配层弹出选择器，选中后回调写值）。
    *
@@ -397,6 +399,7 @@ export class PropertiesPanel {
       declaredFields: this.deps.declaredFields,
       undeclareField: this.deps.undeclareField,
       promoteDef: this.deps.promoteDef,
+      copyExclusiveDef: this.deps.copyExclusiveDef,
       openRef: this.deps.openRef,
       draft: this.draft,
       declareProp: this.deps.declareProp,

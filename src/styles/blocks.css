@@ -1753,13 +1753,29 @@
 }
 .props-exclusive-hint {
   flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-1);
   font-size: var(--ui-fs-2xs);
   color: var(--ui-text-tertiary);
 }
 .props-exclusive-hint[hidden] {
   display: none;
 }
-/* 其他标签专属：默认收起；展开后只读（不可选，不放按钮） */
+.props-exclusive-copy {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-accent);
+  cursor: pointer;
+}
+.props-exclusive-copy:hover {
+  text-decoration: underline;
+}
+/* 其他标签专属：默认收起；展开后可复制为本标签专属或提升为全局 */
 .props-other-exclusive {
   flex: 1 1 100%;
   font-size: var(--ui-fs-2xs);
@@ -1777,7 +1793,23 @@
   gap: 2px;
 }
 .props-other-exclusive-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ui-gap-1);
   padding-left: var(--ui-gap-3);
+}
+.props-other-exclusive-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.props-other-exclusive-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+}
+.props-other-copy {
+  flex: 0 0 auto;
 }
 .props-exclusive-empty {
   flex: 1 1 100%;
