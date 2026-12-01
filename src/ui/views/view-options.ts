@@ -126,6 +126,13 @@ export class ViewOptionsPanel {
               preset: patch.preset,
             })
           }
+          if (patch.columns !== undefined) {
+            deps.invoke('core.view/set-cards-columns', {
+              owner: deps.owner,
+              viewId: deps.viewId(),
+              columns: patch.columns,
+            })
+          }
           if (patch.cover !== undefined) {
             deps.invoke('core.view/set-cover', { owner: deps.owner, viewId: deps.viewId(), cover: patch.cover })
           }

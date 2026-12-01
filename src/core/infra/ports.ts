@@ -936,6 +936,8 @@ export interface App {
    * 只对 cards 视图有意义：切换卡面不换记录、不换分组。
    */
   viewSetCardsPreset(owner: ViewOwnerRef, viewId: string, preset: CardsPreset): boolean
+  /** 网格每行固定几张（`null` ＝ 自动）；只对 cards 视图有意义 */
+  viewSetCardsColumns(owner: ViewOwnerRef, viewId: string, columns: number | null): boolean
   /** 画廊封面的来源（`own` 缺省自动取图／`none` 纯文字卡）。只对 cards 视图有意义 */
   viewSetGalleryCover(owner: ViewOwnerRef, viewId: string, cover: 'own' | 'none'): boolean
   /** 画廊封面钉在哪一栏（`''` ＝ 自动取图）。只对 cards 视图有意义 */

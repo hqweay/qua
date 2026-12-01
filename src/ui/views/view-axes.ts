@@ -30,6 +30,7 @@ import {
   PATH_COLUMN,
   TAGS_COLUMN,
   axesFor,
+  cardLayoutOf,
   groupChoicesOf,
   groupsByStructure,
   type Source,
@@ -66,6 +67,7 @@ export interface ViewAxesWrite {
   time: (next: CalendarTimeValue) => void
   cards?: (patch: {
     preset?: 'block' | 'gallery'
+    columns?: number | null
     cover?: 'own' | 'none'
     coverProp?: string
     coverRatio?: string
@@ -371,6 +373,31 @@ export class ViewAxesPanel {
       seg.append(b)
     }
     body.append(seg)
+
+    // 只有网格有「每行几张」；分组列布局一行由列数决定，不显示一个不生效的旋钮
+    if (cardLayoutOf(view) === 'grid') {
+      const columns = view.cards?.columns
+      const select = document.createElement('select')
+      select.className = 'ui-input vopt-field'
+      select.setAttribute('aria-label', t('ui.view.opt.cardsPerRow'))
+      const auto = document.createElement('option')
+      auto.value = ''
+      auto.textContent = t('ui.view.opt.cardsAuto')
+      select.append(auto)
+      for (let n = 1; n <= 6; n += 1) {
+        const o = document.createElement('option')
+        o.value = String(n)
+        o.textContent = String(n)
+        select.append(o)
+      }
+      select.value = columns !== undefined ? String(columns) : ''
+      select.onchange = () => {
+        this.deps.write.cards?.({ columns: select.value === '' ? null : Number(select.value) })
+        this.refresh()
+      }
+      body.append(this.fieldRow('lucide:columns-3', t('ui.view.opt.cardsPerRow'), select))
+    }
+
     if (preset !== 'gallery') return
 
     const gallery = view.cards?.gallery

@@ -533,7 +533,7 @@ test('派生栏镜头：条目上的 filter/sort 可往返、可清；坏字段�
 
   // 卡片形式（preset／封面）也是镜头一格：与拥有者 `cards` 同形、可往返、可清
   const cardLens = withDerivedLens(entries, 'refs', {
-    cards: { preset: 'gallery', gallery: { cover: 'none', coverRatio: '1:1' } },
+    cards: { preset: 'gallery', columns: 2, gallery: { cover: 'none', coverRatio: '1:1' } },
   })
   assert.deepEqual(cardLens, [
     {
@@ -542,7 +542,7 @@ test('派生栏镜头：条目上的 filter/sort 可往返、可清；坏字段�
       source: 'refs',
       filter: { tag: 'x' },
       sort: [{ by: 'modified', dir: 'desc' }],
-      cards: { preset: 'gallery', gallery: { cover: 'none', coverRatio: '1:1' } },
+      cards: { preset: 'gallery', columns: 2, gallery: { cover: 'none', coverRatio: '1:1' } },
     },
   ], '卡片配置只落这一格')
   assert.deepEqual(
@@ -551,9 +551,9 @@ test('派生栏镜头：条目上的 filter/sort 可往返、可清；坏字段�
     '卡片配置可清掉',
   )
   assert.deepEqual(
-    derivedPanelView('cards', { cards: { preset: 'gallery' } }, { dateBy: '_date' }),
-    { id: 'derived:cards', kind: 'cards', cards: { preset: 'gallery' } },
-    '派生面板卡片带镜头 preset',
+    derivedPanelView('cards', { cards: { preset: 'gallery', columns: 3 } }, { dateBy: '_date' }),
+    { id: 'derived:cards', kind: 'cards', cards: { preset: 'gallery', columns: 3 } },
+    '派生面板卡片带镜头 preset 与每行张数',
   )
 
   // 物化之后读取走「位置标记合并」分支：镜头四格都要从存储条目上叠回来（漏一格＝写了不生效）

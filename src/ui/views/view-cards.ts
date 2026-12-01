@@ -231,11 +231,12 @@ export class ViewCards {
    */
   private faceSigOf(view: ViewConfig | null): string {
     const display = JSON.stringify(view?.displayProps ?? null)
+    const cols = view?.cards?.columns ?? 'auto'
     if (!this.isGallery(view)) {
-      return `block:${view?.cards?.size ?? 'm'}:${view?.cards?.showEmpty === true}:${display}`
+      return `block:${view?.cards?.size ?? 'm'}:${cols}:${view?.cards?.showEmpty === true}:${display}`
     }
     const g = view?.cards?.gallery
-    return `gallery:${g?.cover ?? 'own'}:${g?.coverProp ?? ''}:${g?.coverRatio ?? '16:9'}:${display}`
+    return `gallery:${g?.cover ?? 'own'}:${g?.coverProp ?? ''}:${g?.coverRatio ?? '16:9'}:${cols}:${display}`
   }
 
   /** 这一张看法画的是画廊卡吗（缺省＝块卡） */
@@ -297,6 +298,9 @@ export class ViewCards {
     this.root.dataset.layout = layout
     this.root.dataset.preset = this.isGallery(view) ? 'gallery' : 'block'
     this.root.dataset.coverRatio = this.coverRatioOf(view)
+    const columns = view?.cards?.columns
+    if (columns !== undefined) this.root.dataset.columns = String(columns)
+    else delete this.root.dataset.columns
     const shape = this.shapeOf(view)
     // 形状没变（只有显示排序变了）⇒ 就地搬节点成新序，不拆卡
     if (shape === this.shapeSig && this.reorderInPlace(view)) return

@@ -78,6 +78,14 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
     if (direction !== 'horizontal' && direction !== 'vertical') return false
     return app.viewSetTabsDirection(owner, viewId, direction)
   },
+  /** 卡片网格每行固定几张；`columns:null` ＝ 自动 */
+  'core.view/set-cards-columns': (a, app) => {
+    const owner = ownerOrCur(a, app)
+    if (!owner) return false
+    const columns = a.columns === null ? null : typeof a.columns === 'number' ? a.columns : NaN
+    if (columns !== null && !(Number.isInteger(columns) && columns >= 1 && columns <= 6)) return false
+    return app.viewSetCardsColumns(owner, S(a.viewId), columns)
+  },
   /** 卡片的呈现 preset：块卡／画廊卡（不是新 kind；只换卡面） */
   'core.view/set-cards-preset': (a, app) => {
     const owner = ownerOrCur(a, app)

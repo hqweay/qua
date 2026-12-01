@@ -77,6 +77,11 @@ export interface CardsConfig {
   preset?: CardsPreset
   /** 网格布局的卡宽档位（列布局不看它：列宽由容器定；画廊卡也不读它） */
   size?: 's' | 'm' | 'l'
+  /**
+   * 网格布局每行固定几张（1–6）；缺省＝自动（按 `size` 的最小宽 auto-fill）。
+   * 只在网格成立：分组列布局一行由列数决定，不读它。
+   */
+  columns?: number
   /** 列布局：把声明过、但这一批里没出现的值也画成空列（「把这个状态的东西挪走」要有落点） */
   showEmpty?: boolean
   /** 画廊卡的封面来源／比例（块卡不读；缺省值不落盘） */
@@ -494,6 +499,10 @@ function cardsOf(raw: unknown): CardsConfig | undefined {
   const out: CardsConfig = {}
   if (c.preset === 'gallery') out.preset = 'gallery'
   if (c.size === 's' || c.size === 'm' || c.size === 'l') out.size = c.size
+  const columns = c.columns
+  if (typeof columns === 'number' && Number.isInteger(columns) && columns >= 1 && columns <= 6) {
+    out.columns = columns
+  }
   if (c.showEmpty === true) out.showEmpty = true
   const gallery = galleryOf(c.gallery)
   if (gallery) out.gallery = gallery
@@ -929,6 +938,17 @@ export function withCardsPreset(view: ViewConfig, preset: CardsPreset): ViewConf
   const cards: CardsConfig = { ...(next.cards ?? {}) }
   if (preset === 'gallery') cards.preset = 'gallery'
   else delete cards.preset
+  setCardsOf(next, cards)
+  return next
+}
+
+/** 写**网格每行固定几张**（`null`／缺省 ＝ 自动，删键）；只对 cards 视图有意义 */
+export function withCardsColumns(view: ViewConfig, columns: number | null): ViewConfig {
+  const next = cloneView(view)
+  const cards: CardsConfig = { ...(next.cards ?? {}) }
+  if (columns === null) delete cards.columns
+  else if (Number.isInteger(columns) && columns >= 1 && columns <= 6) cards.columns = columns
+  else return next
   setCardsOf(next, cards)
   return next
 }

@@ -344,9 +344,15 @@ export function withDerivedLens(
     else delete next.displayProps
   }
   if (patch.cards !== undefined) {
-    const cards = patch.cards === null ? undefined : readCardsLens(patch.cards)
-    if (cards) next.cards = cards
-    else if (patch.cards === null) delete next.cards
+    if (patch.cards === null) {
+      delete next.cards
+    } else {
+      const cards = readCardsLens(patch.cards)
+      if (cards !== undefined) {
+        if (Object.keys(cards).length > 0) next.cards = cards
+        else delete next.cards
+      }
+    }
   }
   if (JSON.stringify(next) === JSON.stringify(current)) return null
   return entries.map((e, i) => (i === at ? next : e))
@@ -355,10 +361,14 @@ export function withDerivedLens(
 /** 存储/补丁里的卡片配置：只收已知字段，坏值丢那一位；与拥有者 `_views` 同一份形状 */
 export function readCardsLens(raw: unknown): NonNullable<DerivedLens['cards']> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
-  const c = raw as { preset?: unknown; size?: unknown; showEmpty?: unknown; gallery?: unknown }
+  const c = raw as { preset?: unknown; size?: unknown; columns?: unknown; showEmpty?: unknown; gallery?: unknown }
   const out: NonNullable<DerivedLens['cards']> = {}
   if (c.preset === 'block' || c.preset === 'gallery') out.preset = c.preset
   if (c.size === 's' || c.size === 'm' || c.size === 'l') out.size = c.size
+  const columns = c.columns
+  if (typeof columns === 'number' && Number.isInteger(columns) && columns >= 1 && columns <= 6) {
+    out.columns = columns
+  }
   if (c.showEmpty === true) out.showEmpty = true
   const rawGallery = c.gallery
   if (rawGallery && typeof rawGallery === 'object' && !Array.isArray(rawGallery)) {
@@ -883,7 +893,9 @@ export function mountEntriesOf(host: Block, opts: MountReadOpts = {}): MountEntr
       if (e.showPaths === false) merged.showPaths = false
       if (e.calendar) merged.calendar = { ...e.calendar }
       if (e.displayProps) merged.displayProps = [...e.displayProps]
-      if (e.cards) merged.cards = { ...e.cards, ...(e.cards.gallery ? { gallery: { ...e.cards.gallery } } : {}) }
+      if (e.cards && Object.keys(e.cards).length > 0) {
+        merged.cards = { ...e.cards, ...(e.cards.gallery ? { gallery: { ...e.cards.gallery } } : {}) }
+      }
       out.push(merged)
     }
   }
@@ -973,7 +985,7 @@ export function canonicalMountEntries(raw: unknown): MountEntry[] {
         entry.displayProps = [...displayProps]
       }
       const cards = readCardsLens((e as { cards?: unknown }).cards)
-      if (cards) entry.cards = cards
+      if (cards && Object.keys(cards).length > 0) entry.cards = cards
       out.push(entry)
       continue
     }

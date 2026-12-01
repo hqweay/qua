@@ -45,6 +45,7 @@ import {
   displayPropsOfRaw,
   withStructureGroup,
   withCardsPreset,
+  withCardsColumns,
   withGalleryCover,
   withGalleryCoverProp,
   withGalleryCoverRatio,
@@ -125,6 +126,7 @@ export function viewConfigCommands(
   | 'viewSetGroup'
   | 'viewSetTabsDirection'
   | 'viewSetCardsPreset'
+  | 'viewSetCardsColumns'
   | 'viewSetGalleryCover'
   | 'viewSetGalleryCoverProp'
   | 'viewSetGalleryCoverRatio'
@@ -483,6 +485,18 @@ export function viewConfigCommands(
       const view = resolveView(data, viewId)
       if (!view || view.kind !== 'cards') return false
       d.owners.write(owner, { views: upsertView(data.views, withCardsPreset(view, preset)) })
+      reveal(owner)
+      return true
+    },
+
+    /** 网格每行固定几张（`null` ＝ 自动）；只对 cards 视图有意义 */
+    viewSetCardsColumns: (owner, viewId, columns) => {
+      if (columns !== null && !(Number.isInteger(columns) && columns >= 1 && columns <= 6)) return false
+      const data = d.owners.read(owner)
+      if (!data) return false
+      const view = resolveView(data, viewId)
+      if (!view || view.kind !== 'cards') return false
+      d.owners.write(owner, { views: upsertView(data.views, withCardsColumns(view, columns)) })
       reveal(owner)
       return true
     },

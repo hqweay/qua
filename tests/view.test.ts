@@ -66,6 +66,7 @@ import {
   withGroup,
   withTabsDirection,
   withCardsPreset,
+  withCardsColumns,
   withGalleryCover,
   withGalleryCoverProp,
   withGalleryCoverRatio,
@@ -1021,12 +1022,21 @@ test('封面判据：身体槽 → 行内首图；钉了栏只认那一栏，空
   assert.equal(coverAssetOf(inline), 'cccccccccccccccc', '普通块取行内第一枚图')
 })
 
-test('卡片配置只剩 size／showEmpty；布局是派生的，切布局不搬配置', () => {
+test('卡片配置只剩 size／columns／showEmpty；布局是派生的，切布局不搬配置', () => {
   const [v] = canonicalViews(
-    [{ id: 'c', kind: 'cards', cards: { size: 'l', showEmpty: true } }],
+    [{ id: 'c', kind: 'cards', cards: { size: 'l', columns: 3, showEmpty: true } }],
     { kind: 'children', blockId: 'x' },
   )
-  assert.deepEqual(v!.cards, { size: 'l', showEmpty: true }, '写进去的必须能原样读回来')
+  assert.deepEqual(v!.cards, { size: 'l', columns: 3, showEmpty: true }, '写进去的必须能原样读回来')
+
+  // 每行张数：固定值可写可清；越界值不落盘
+  assert.deepEqual(withCardsColumns(v!, 4).cards, { size: 'l', columns: 4, showEmpty: true })
+  assert.deepEqual(withCardsColumns(withCardsColumns(v!, 4), null).cards, { size: 'l', showEmpty: true })
+  const [badColumns] = canonicalViews(
+    [{ id: 'c', kind: 'cards', cards: { columns: 7 } }],
+    { kind: 'children', blockId: 'x' },
+  )
+  assert.equal(badColumns!.cards, undefined, '越界列数丢掉，不留死配置')
 
   // 同一份配置，换个分组键就换容器：卡片配置不搬家
   const columns = withGroup(v!, 'p1')

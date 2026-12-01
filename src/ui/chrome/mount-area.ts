@@ -1908,6 +1908,10 @@ export class MountArea {
             ...(base.gallery ? { gallery: { ...base.gallery } } : {}),
           }
           if (patch.preset !== undefined) cards.preset = patch.preset
+          if (patch.columns !== undefined) {
+            if (patch.columns === null) delete cards.columns
+            else cards.columns = patch.columns
+          }
           const gallery = { ...(cards.gallery ?? {}) }
           if (patch.cover !== undefined) gallery.cover = patch.cover
           if (patch.coverProp !== undefined) {
@@ -2115,7 +2119,7 @@ export class MountArea {
         else delete next.displayProps
       }
       if (patch.cards !== undefined) {
-        if (patch.cards) next.cards = { ...patch.cards }
+        if (patch.cards && Object.keys(patch.cards).length > 0) next.cards = { ...patch.cards }
         else delete next.cards
       }
       this.sessionLenses.set(source, next)
