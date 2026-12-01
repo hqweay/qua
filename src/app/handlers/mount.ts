@@ -81,11 +81,21 @@ export const MOUNT_HANDLERS: Record<string, Handler> = {
     if (!host || !isDerivedSource(source)) return false
     const calendar = 'calendar' in a ? calendarArgOf(a.calendar) : undefined
     if (calendar === undefined && 'calendar' in a) return false
+    const displayProps =
+      'displayProps' in a
+        ? a.displayProps === null
+          ? null
+          : Array.isArray(a.displayProps) && a.displayProps.every((x) => typeof x === 'string')
+            ? [...a.displayProps]
+            : undefined
+        : undefined
+    if (displayProps === undefined && 'displayProps' in a) return false
     return app.setDerivedLens(host, source, {
       ...('filter' in a ? { filter: a.filter === null ? null : (a.filter as QueryNode) } : {}),
       ...('sort' in a ? { sort: a.sort === null ? null : sortKeysOfRaw(a.sort) } : {}),
       ...('showPaths' in a ? { showPaths: a.showPaths === null ? null : a.showPaths !== false } : {}),
       ...(calendar !== undefined ? { calendar } : {}),
+      ...(displayProps !== undefined ? { displayProps } : {}),
     })
   },
 }

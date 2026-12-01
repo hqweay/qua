@@ -1,60 +1,17 @@
 /**
- * **视图选项面板（四轴一个面）**：筛选 / 排序 / 分组 / 显示。
+ * **视图选项面板**（拥有者视图）：筛选 / 排序 / 分组 / 时间 / 路径 / 显示
+ * 六个轴由 `ViewAxesPanel` 画，这里只提供写口与卡片形式那一节。
  *
- * 一台面板、两处挂载（视图抬头的「选项」按钮与块菜单的「视图选项…」）——
- * 各画一份的下场是「同一个轴在两个落点里说法不同」。可用性只有一张答案表
- * （`axesFor`）：面板显示哪几个 section、命令层放行哪些写、读路径保留哪些配置，
- * 三处读同一份矩阵。
- *
- * 各 section 的落盘分工（与命令族一一对应）：
- *   · 筛选 → `core.view/set-filter`（query 源＝切片；children 记录视图＝显示掩码）
- *   · 排序 → `core.view/set-sort`（多键，数组序即优先级）；默认大纲（query 源）
- *     没有显示序可写，这一节编辑的是**成员顺序**（`core.query/set-spec` 的 `sort`）——
- *     大纲的行序就是模型序，两种「序」在这张看法上是同一个东西
- *   · 分组 → `core.view/set-group`（按值／结构两个来源互斥）
- *   · 显示 → 三态「跟随默认 / 编辑默认 / 自定义」；自定义写 `core.view/set-display`
- *     （默认看法写 `_defaultDisplayProps`）；「编辑默认」调声明层选择器
- *     （`_childProps` 的写口不变），只在声明真正生效的组合给（children 源的大纲/卡片）
+ * 轴面板是唯一的渲染入口：派生栏的镜头面板也用它，所以「新加一个轴」
+ * 不会只在拥有者这一面出现。
  */
 import { t } from '../../core/infra/msg.ts'
 import { sectionInfo } from '../../view/info.ts'
 import { renderIcon } from '../../view/icons.ts'
-import type { ViewConfig, ViewOwnerRef, ViewRecord } from '../../core/index.ts'
+import type { Source, ViewConfig, ViewOwnerRef, ViewRecord } from '../../core/index.ts'
 import type { QueryNode } from '../../core/query/query.ts'
-import type { Source, ViewAxis } from '../../core/views/view.ts'
-import {
-  CHILDREN_COLUMN,
-  CREATED_COLUMN,
-  MODIFIED_COLUMN,
-  PATH_COLUMN,
-  TAGS_COLUMN,
-  axesFor,
-  groupChoicesOf,
-  groupsByStructure,
-  PAGE_COLUMN,
-} from '../../core/views/view.ts'
-import {
-  EMPTY_QUICK_FILTER,
-  chipsOfFilter,
-  filterAddAtom,
-  filterDropAtom,
-  filterNodeActive,
-  quickFilterNodeLeafCount,
-  type QuickFilterAtom,
-  type QuickFilterCandidates,
-} from '../../core/views/quick-filter.ts'
-import { renderQuickFilter } from '../chrome/quick-filter.ts'
-import { renderCalendarTime } from './calendar-time.ts'
-import { paintSortRows } from './sort-rows.ts'
-
-/** 结构分组在分组下拉里的 UI-only 哨兵（落盘的是 `groupByStructure:true`，不是这个值） */
-export const STRUCTURE_GROUP = '\u0000structure'
-
-/** 显示清单的一行候选：键 ＋ 显示名 */
-interface PropRow {
-  key: string
-  label: string
-}
+import type { QuickFilterAtom, QuickFilterCandidates } from '../../core/views/quick-filter.ts'
+import { ViewAxesPanel } from './view-axes.ts'
 
 export interface ViewOptionsDeps {
   owner: ViewOwnerRef
@@ -106,30 +63,91 @@ export interface ViewOptionsDeps {
 export class ViewOptionsPanel {
   readonly root: HTMLElement
   private readonly deps: ViewOptionsDeps
-  /** 自定义编辑态（跟随默认下点「自定义」进入；只影响勾选清单是否展开，不写盘） */
-  private displayEditing = false
+  private readonly axes: ViewAxesPanel
 
   constructor(deps: ViewOptionsDeps) {
     this.deps = deps
-    this.root = document.createElement('div')
-    this.root.className = 'vopt'
+    this.axes = new ViewAxesPanel({
+      read: () => {
+        const r = deps.read()
+        return {
+          source: r.source,
+          view: r.view,
+          filter: r.filter,
+          ...(r.display !== undefined ? { display: r.display } : {}),
+          ...(r.pathsHidden !== undefined ? { pathsHidden: r.pathsHidden } : {}),
+          ...(r.pathsGrouped !== undefined ? { pathsGrouped: r.pathsGrouped } : {}),
+        }
+      },
+      write: {
+        filter: (next) => {
+          deps.invoke('core.view/set-filter', {
+            owner: deps.owner,
+            viewId: deps.viewId(),
+            filter: next,
+          })
+        },
+        sort: (next) => {
+          deps.invoke('core.view/set-sort', { owner: deps.owner, viewId: deps.viewId(), sort: next })
+        },
+        memberSort: (next) => {
+          const { source } = deps.read()
+          if (source.kind !== 'query') return
+          const spec = { ...source.spec }
+          if (next.length > 0) spec.sort = next
+          else delete spec.sort
+          deps.invoke('core.query/set-spec', { owner: deps.owner, spec })
+        },
+        group: ({ groupBy, structure }) => {
+          deps.invoke('core.view/set-group', {
+            owner: deps.owner,
+            viewId: deps.viewId(),
+            groupBy,
+            ...(structure ? { structure: true } : {}),
+          })
+        },
+        display: (props) => {
+          deps.invoke('core.view/set-display', { owner: deps.owner, viewId: deps.viewId(), props })
+        },
+        paths: (showPaths) => {
+          deps.invoke('core.view/set-paths', { owner: deps.owner, showPaths })
+        },
+        time: (next) => {
+          deps.invoke('core.view/set-calendar', {
+            owner: deps.owner,
+            viewId: deps.viewId(),
+            dateBy: next.dateBy,
+            endBy: next.endBy ?? null,
+            mode: next.mode ?? 'month',
+          })
+        },
+      },
+      refresh: () => this.refresh(),
+      fields: deps.fields,
+      records: deps.records,
+      filterCandidates: deps.filterCandidates,
+      ...(deps.candidates ? { candidates: deps.candidates } : {}),
+      atomLabel: deps.atomLabel,
+      ...(deps.cardinalityOf ? { cardinalityOf: deps.cardinalityOf } : {}),
+      ...(deps.displayDefaults ? { displayDefaults: deps.displayDefaults } : {}),
+      ...(deps.openFilterTree ? { openFilterTree: deps.openFilterTree } : {}),
+      ...(deps.onClose ? { onClose: deps.onClose } : {}),
+      ...(deps.openChildProps ? { openChildProps: deps.openChildProps } : {}),
+      ...(deps.owner.kind === 'block' ? { declarationBlockId: deps.owner.blockId } : {}),
+    })
+    this.root = this.axes.root
   }
 
   /** 现画全部 section（每次手势后由持有方重调；配置一律现读，不留快照） */
   render(): void {
-    const { view, source, filter, display, pathsHidden, pathsGrouped } = this.deps.read()
-    const axes = axesFor(source, view?.kind ?? 'outline')
-    this.root.replaceChildren()
-    this.renderFilter(axes, source, filter)
-    this.renderSort(axes, source, view)
-    this.renderGroup(axes, source, view, pathsGrouped === true)
-    this.renderCards(view)
-    this.renderTime(view)
-    this.renderPaths(axes, pathsHidden === true)
-    this.renderDisplay(axes, source, view, display)
+    const { view } = this.deps.read()
+    this.axes.render([{ before: 'display', render: () => this.renderCards(view) }])
   }
 
-  /* ---------------------------------------------------------- 通用件 */
+  private refresh(): void {
+    this.render()
+    this.deps.afterApply?.()
+  }
 
   private section(title: string, tip?: string, icon?: string): HTMLElement {
     const box = document.createElement('div')
@@ -150,208 +168,6 @@ export class ViewOptionsPanel {
     box.append(head, body)
     this.root.append(box)
     return body
-  }
-
-  private refresh(): void {
-    this.render()
-    this.deps.afterApply?.()
-  }
-
-  /* ---------------------------------------------------------- 筛选 */
-
-  private renderFilter(axes: readonly ViewAxis[], source: Source, filter: QueryNode | null): void {
-    if (!axes.includes('filter')) return
-    const tip = [
-      t('ui.view.opt.filterHint'),
-      ...(source.kind === 'children' ? [t('ui.view.opt.maskHint')] : []),
-    ].join(' ')
-    const body = this.section(t('ui.view.opt.filter'), tip, 'lucide:filter')
-    const chips = chipsOfFilter(filter)
-    const canBuild = this.deps.openFilterTree !== undefined
-    const leaves = filter !== null && chips === null ? quickFilterNodeLeafCount(filter) : undefined
-    const candidates = this.deps.candidates?.()
-    renderQuickFilter(body, {
-      records: () => this.deps.filterCandidates(),
-      ...(candidates !== undefined ? { candidates: () => candidates } : {}),
-      state: () => chipsOfFilter(this.deps.read().filter) ?? EMPTY_QUICK_FILTER,
-      active: filterNodeActive(this.deps.read().filter),
-      ...(leaves !== undefined
-        ? {
-            complexSummary:
-              leaves === null ? t('ui.filter.complex') : t('ui.filter.conditionCount', { count: leaves }),
-          }
-        : {}),
-      labelOf: (atom) => this.deps.atomLabel(atom),
-      onAdd: (atom, to) => {
-        const edit = filterAddAtom(this.deps.read().filter, atom, to)
-        if (edit.changed) this.writeFilter(edit.node)
-      },
-      onDrop: (atom) => {
-        const edit = filterDropAtom(this.deps.read().filter, atom)
-        if (edit.changed) this.writeFilter(edit.node)
-      },
-      onClear: () => this.writeFilter(null),
-      ...(canBuild
-        ? {
-            onEdit: (anchor: HTMLElement) => {
-              this.deps.openFilterTree?.(anchor)
-              this.deps.onClose?.()
-            },
-          }
-        : {}),
-      search: true,
-    })
-  }
-
-  /** 写回一份条件树（空树 ⇒ `null`，与「清掉筛选」同一条落点） */
-  private writeFilter(next: QueryNode | null): void {
-    this.deps.invoke('core.view/set-filter', {
-      owner: this.deps.owner,
-      viewId: this.deps.viewId(),
-      filter: filterNodeActive(next) ? next : null,
-    })
-    this.refresh()
-  }
-
-  /**
-   * **行首路径显隐**（默认大纲的密度出口）：只 query 源有这一段——命中行的位置投影
-   * 每条独占一格，来源一多就是噪声；children 大纲的行住在真树上，位置由缩进表达。
-   * 与派生栏镜头的 seg 同一套面板语言（307 同一台）。
-   */
-  private renderPaths(axes: readonly ViewAxis[], hidden: boolean): void {
-    if (!axes.includes('paths')) return
-    const body = this.section(t('ui.view.opt.paths'), undefined, 'lucide:eye')
-    const seg = document.createElement('div')
-    seg.className = 'vopt-seg'
-    for (const [on, label, icon] of [
-      [true, 'ui.view.opt.pathsShow', 'lucide:eye'],
-      [false, 'ui.view.opt.pathsHide', 'lucide:eye-off'],
-    ] as const) {
-      const b = this.iconBtn(icon, t(label), () => {
-        if (on === !hidden) return
-        this.deps.invoke('core.view/set-paths', { owner: this.deps.owner, showPaths: on ? null : false })
-        this.refresh()
-      })
-      if (on === !hidden) b.dataset.active = '1'
-      seg.appendChild(b)
-    }
-    body.appendChild(seg)
-  }
-
-  /* ---------------------------------------------------------- 排序 */
-
-  /** 能排序的键：保留键 ＋ 属性定义（取值与实现都在 query 侧，这里只管名字） */
-  private sortKeys(): readonly { id: string; label: string }[] {
-    return [
-      { id: 'created', label: t('ui.query.sortKey.created') },
-      { id: 'modified', label: t('ui.query.sortKey.modified') },
-      { id: '_date', label: t('ui.query.sortKey.date') },
-      { id: 'refCount', label: t('ui.query.sortKey.refCount') },
-      { id: 'random', label: t('ui.query.sortKey.random') },
-      ...this.deps.fields().map((f) => ({ id: f.id, label: f.label })),
-    ]
-  }
-
-  private renderSort(axes: readonly ViewAxis[], source: Source, view: ViewConfig | null): void {
-    // 结构映射表的排序键是「第几列」，正确入口在视图…菜单；这里按属性键画出来点了只会被命令层拒。
-    if (axes.includes('sort') && view !== null && view.kind !== 'list-table') {
-      const body = this.section(t('ui.view.opt.sort'), t('ui.view.opt.sortHint'), 'lucide:arrow-up-down')
-      paintSortRows(body, this.sortKeys(), (view.sort ?? []).map((s) => ({ ...s })), (draft) => {
-        this.deps.invoke('core.view/set-sort', { owner: this.deps.owner, viewId: this.deps.viewId(), sort: draft })
-        this.refresh()
-      })
-      return
-    }
-    // 默认大纲（query 源）：没有显示序可写；成员顺序（取哪些、按什么序）仍是查询的一部分
-    if (view === null && source.kind === 'query') {
-      const spec = source.spec
-      const body = this.section(t('ui.view.opt.memberSort'), t('ui.view.opt.memberSortHint'), 'lucide:arrow-up-down')
-      paintSortRows(body, this.sortKeys(), (spec.sort ?? []).map((s) => ({ ...s })), (draft) => {
-        const next = { ...spec }
-        if (draft.length > 0) next.sort = draft.map((s) => ({ ...s }))
-        else delete next.sort
-        this.deps.invoke('core.query/set-spec', { owner: this.deps.owner, spec: next })
-        this.deps.afterApply?.()
-      })
-    }
-  }
-
-
-  /* ---------------------------------------------------------- 分组 */
-
-  private renderGroup(axes: readonly ViewAxis[], source: Source, view: ViewConfig | null, grouped: boolean): void {
-    if (!axes.includes('group')) return
-    // 默认大纲没有视图配置可写：分段键走缺省层（`_defaultGroup`，set-group 的空串分支），
-    // 只有「所在页」一档有面——分段＝投影重排，与记录看法的全量候选是两回事
-    if (view === null) {
-      if (source.kind !== 'query') return
-      const body = this.section(t('ui.view.opt.group'), undefined, 'lucide:columns-3')
-      const select = document.createElement('select')
-      select.className = 'ui-input vopt-group'
-      for (const [value, label] of [
-        ['', 'ui.query.group.none'],
-        [PAGE_COLUMN, 'ui.query.group.pageKey'],
-      ] as const) {
-        const o = document.createElement('option')
-        o.value = value
-        o.textContent = t(label)
-        select.append(o)
-      }
-      select.value = grouped ? PAGE_COLUMN : ''
-      select.onchange = () => {
-        this.deps.invoke('core.view/set-group', {
-          owner: this.deps.owner,
-          viewId: '',
-          groupBy: select.value,
-        })
-        this.refresh()
-      }
-      body.append(select)
-      return
-    }
-    const body = this.section(t('ui.view.opt.group'), undefined, 'lucide:columns-3')
-    const cards = view.kind === 'cards'
-    // 「按一级子块」只对 children 源的卡片成立：组是容器的直接子块（query 命中是平的）
-    const structureOk = cards && source.kind === 'children'
-    const choices = groupChoicesOf(this.deps.records(), {
-      fields: this.deps.fields(),
-      ...(this.deps.cardinalityOf ? { cardinalityOf: this.deps.cardinalityOf } : {}),
-    }).filter((c) => !(cards && c.multi))
-    const select = document.createElement('select')
-    select.className = 'ui-input vopt-group'
-    const none = document.createElement('option')
-    none.value = ''
-    none.textContent = t('ui.query.group.none')
-    select.append(none)
-    if (structureOk) {
-      const o = document.createElement('option')
-      o.value = STRUCTURE_GROUP
-      o.textContent = t('ui.query.group.structure')
-      select.append(o)
-    }
-    for (const c of choices) {
-      const o = document.createElement('option')
-      o.value = c.key
-      o.textContent = `${c.label}（${c.count}／${c.total}）`
-      select.append(o)
-    }
-    select.value = groupsByStructure(view) ? STRUCTURE_GROUP : (view.groupBy ?? '')
-    if (![...select.options].some((o) => o.value === select.value)) {
-      // 存着的分组键不在候选里（这批结果没有这一栏了）⇒ 显示「无分组」，不悄悄改配置
-      select.value = ''
-    }
-    select.onchange = () => {
-      const picked = select.value
-      const structure = picked === STRUCTURE_GROUP
-      this.deps.invoke('core.view/set-group', {
-        owner: this.deps.owner,
-        viewId: this.deps.viewId(),
-        groupBy: structure ? '' : picked,
-        ...(structure ? { structure: true } : {}),
-      })
-      this.refresh()
-    }
-    body.append(select)
   }
 
   /* ---------------------------------------------------------- 卡片形式（cards 专用） */
@@ -410,7 +226,6 @@ export class ViewOptionsPanel {
     body.append(sourceSeg)
     if (!coverOn) return
 
-
     const assets = this.deps.fields().filter((f) => f.kind === 'asset')
     const pin = document.createElement('select')
     pin.className = 'ui-input vopt-field'
@@ -463,120 +278,6 @@ export class ViewOptionsPanel {
     body.append(this.fieldRow('lucide:ratio', t('ui.view.opt.coverRatio'), ratio))
   }
 
-  /** 日历的时间轴：粒度四档 ＋ 起止两列。与封面同一套行控件，不另起抬头下拉 */
-  private renderTime(view: ViewConfig | null): void {
-    if (!view || view.kind !== 'calendar') return
-    const cfg = view.calendar
-    const dateBy = cfg?.dateBy ?? ''
-    if (dateBy === '') return
-    const body = this.section(t('ui.calendar.mode'), undefined, 'lucide:calendar-clock')
-    renderCalendarTime(body, {
-      value: { dateBy, ...(cfg?.endBy !== undefined ? { endBy: cfg.endBy } : {}), mode: cfg?.mode ?? 'month' },
-      fields: this.deps.fields(),
-      apply: (next) => {
-        this.deps.invoke('core.view/set-calendar', {
-          owner: this.deps.owner,
-          viewId: this.deps.viewId(),
-          dateBy: next.dateBy,
-          endBy: next.endBy ?? null,
-          mode: next.mode ?? 'month',
-        })
-        this.refresh()
-      },
-    })
-  }
-
-
-  /* ---------------------------------------------------------- 显示（三态） */
-
-  private renderDisplay(axes: readonly ViewAxis[], source: Source, view: ViewConfig | null, display?: string[]): void {
-    if (!axes.includes('display')) return
-    const tip = `${t('ui.view.opt.defaultHint')} ${t('ui.view.opt.emptyIsTitle')}`
-    const body = this.section(t('ui.view.opt.display'), tip, 'lucide:list-tree')
-    const whitelist = display
-    const custom = whitelist !== undefined
-    // 两态是**视图层**的选择：不覆写（按记录自己的声明）／本视图白名单。
-    // 「编辑子块显示声明」是**块层**的动作，不是第三种状态——见下面的独立按钮。
-    const seg = document.createElement('div')
-    seg.className = 'vopt-seg'
-    const editing = custom || this.displayEditing
-    const followBtn = this.textIconBtn(t('ui.view.opt.followDecl'), 'lucide:list-tree', () => {
-      this.displayEditing = false
-      if (custom) {
-        this.deps.invoke('core.view/set-display', { owner: this.deps.owner, viewId: this.deps.viewId(), props: null })
-      }
-      this.refresh()
-    }, 'vopt-seg-btn')
-    followBtn.dataset.tip = t('ui.view.opt.followDeclHint')
-    if (!editing) followBtn.dataset.active = '1'
-    seg.append(followBtn)
-    // 进入自定义**不写盘**：勾选清单按当前生效显示预选，首次勾选才落白名单——
-    // 「点开看看」不该让显示跳变（配置写一条撤销，但没动过的配置不该产生撤销）。
-    // 选中态跟 `editing` 走：意图已选，即使还没写第一格，也不能两个都不亮。
-    const customBtn = this.textIconBtn(t('ui.view.opt.customView'), 'lucide:sliders-horizontal', () => {
-      if (!editing) {
-        this.displayEditing = true
-        this.render()
-      }
-    }, 'vopt-seg-btn')
-    customBtn.dataset.tip = t('ui.view.opt.customViewHint')
-    if (editing) customBtn.dataset.active = '1'
-    seg.append(customBtn)
-    body.append(seg)
-
-    /**
-     * **块层动作，不是视图模式**：它打开当前块的 `_childProps` 选择器，写的是块声明，
-     * 影响它的所有子块（以及沿引用继承的地方），与这张视图的白名单无关。
-     *
-     * 只在声明真正生效的组合给：children 源的大纲与卡片。表格缺省是计算列、
-     * query 命中的声明各在各的父块——这些组合里调它等于没按。
-     * 本视图进入自定义（含预览编辑态）时**不摆**：白名单会覆盖记录层声明，
-     * 在这里改块声明看不到效果；块菜单的「子块行内属性…」仍是它的家。
-     */
-    const declarationApplies = source.kind === 'children' && (view === null || view.kind === 'cards')
-    const owner = this.deps.owner
-    if (declarationApplies && this.deps.openChildProps && owner.kind === 'block' && !editing) {
-      const blockId = owner.blockId
-      const editBtn = this.textIconBtn(
-        t('ui.view.opt.editDecl'),
-        'lucide:pencil',
-        () => this.deps.openChildProps?.(blockId),
-        'vopt-decl',
-      )
-      editBtn.dataset.tip = t('ui.view.opt.editDeclHint')
-      body.append(editBtn)
-    }
-
-    if (!editing) return
-    // 勾选清单：基线＝白名单（已在自定义态）或当前生效显示（编辑态预选）；
-    // 勾选即写（整份替换）；全不勾 ＝ 只标题
-    const candidates = this.displayCandidates(view)
-    const onList = (k: string): boolean => candidates.some((c) => c.key === k)
-    // 基线只认清单里的键：`displayDefaults` 是「这批记录里真有值的键」的近似，
-    // 会把系统槽（`_lists`／`_tags`…）一起带进来；它们不在这张清单上，
-    // 首次勾选写回时就该被挡住（否则白名单里混进没人能画的键）
-    const base = (whitelist ?? this.deps.displayDefaults?.() ?? []).filter(onList)
-    const list = document.createElement('div')
-    list.className = 'vopt-props'
-    for (const r of candidates) {
-      const row = document.createElement('label')
-      row.className = 'qcp-row'
-      const box = document.createElement('input')
-      box.type = 'checkbox'
-      box.checked = base.includes(r.key)
-      box.addEventListener('change', () => {
-        const current = (this.deps.read().display ?? this.deps.displayDefaults?.() ?? []).filter(onList)
-        const next = box.checked ? [...current, r.key] : current.filter((k) => k !== r.key)
-        this.deps.invoke('core.view/set-display', { owner: this.deps.owner, viewId: this.deps.viewId(), props: next })
-        this.refresh()
-      })
-      row.append(box, document.createTextNode(r.label))
-      list.append(row)
-    }
-    body.append(list)
-  }
-
-  /** 图标按钮：话在 tip 里（悬停/键盘聚焦出），可见的只有图标 */
   /** 图标说明这一格是什么；可见值只留字段名/粒度本身 */
   private fieldRow(icon: string, label: string, control: HTMLElement): HTMLElement {
     const row = document.createElement('div')
@@ -599,46 +300,5 @@ export class ViewOptionsPanel {
     renderIcon(b, icon, 'circle-help', 'sm')
     b.addEventListener('click', onClick)
     return b
-  }
-
-  /** 图标 ＋ 短标签：标签承担选择项的名字，图标承担扫一眼的形状 */
-  private textIconBtn(label: string, icon: string, onClick: () => void, cls = ''): HTMLButtonElement {
-    const b = document.createElement('button')
-    b.type = 'button'
-    b.className = `ui-btn${cls ? ` ${cls}` : ''}`
-    renderIcon(b, icon, 'circle-help', 'sm')
-    b.append(document.createTextNode(label))
-    b.addEventListener('click', onClick)
-    return b
-  }
-
-  /**
-   * 自定义清单的候选：**按看法收窄**——清单里只放这一面真能画的东西。
-   *
-   * · 表格：列清单，保留投影键全都在（标签／子块数／创建／修改／路径）；
-   * · 卡片：元信息只有「标签 chips ＋ 属性行」⇒ 子块数与路径没有对应物件，不出现；
-   *   创建／修改时间有引擎属性行可画；
-   * · 大纲（默认看法）：位置由缩进／面包屑表达、子块由缩进表达，只留时间两键＋属性定义。
-   *
-   * 放进来却画不出来的键就是「勾了不出现」，和写不进配置是同一种谎。
-   */
-  private displayCandidates(view: ViewConfig | null): readonly PropRow[] {
-    const kind = view?.kind ?? 'outline'
-    const time: PropRow[] = [
-      { key: CREATED_COLUMN, label: t('ui.props.createdAt') },
-      { key: MODIFIED_COLUMN, label: t('ui.props.modifiedAt') },
-    ]
-    const reserved: PropRow[] =
-      kind === 'table'
-        ? [
-            { key: TAGS_COLUMN, label: t('ui.props.tagsTitle') },
-            { key: CHILDREN_COLUMN, label: t('ui.view.col.children') },
-            ...time,
-            { key: PATH_COLUMN, label: t('ui.view.col.path') },
-          ]
-        : kind === 'cards'
-          ? [{ key: TAGS_COLUMN, label: t('ui.props.tagsTitle') }, ...time]
-          : time
-    return [...reserved, ...this.deps.fields().map((f) => ({ key: f.id, label: f.label }))]
   }
 }

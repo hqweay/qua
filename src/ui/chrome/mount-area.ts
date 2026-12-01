@@ -30,11 +30,12 @@ import {
   cardinalityOf,
   chipsOfFilter,
   DERIVED_VIEW_KINDS,
+  derivedDisplayProps,
   derivedLensOf,
+  derivedPanelView,
   derivedRecordsOf,
   derivedSpecOf,
   flatten,
-  groupChoicesOf,
   displayTextOf,
   expandContexts,
   hasList,
@@ -49,19 +50,15 @@ import {
   mountEntriesOf,
   outermostHits,
   passThroughRefTarget,
-  propDisplayLabels,
   readViewSet,
   fieldTableOf,
   queryFieldsOf,
   unfoldForContext,
   EMPTY_QUICK_FILTER,
-  filterAddAtom,
-  filterDropAtom,
   filterNodeActive,
   quickFilterAtomId,
   quickFilterAtomIsUnder,
   viewQuickFilterCandidates,
-  quickFilterNodeLeafCount,
   type Block,
   type BlockStore,
   type ContextPlan,
@@ -87,14 +84,12 @@ import { type BlockEditor, type Run } from '../../view/editor/editor.ts'
 import { EditableBlock } from '../block-ui/editable-block.ts'
 import { clearHits, offsetAtPoint, paintHits, rangeAtSpan, spanAt, type PlainSpan } from '../../view/editor/hit-paint.ts'
 import { claimHighlightKey, releaseHighlightKey } from '../search/highlight-key.ts'
-import { paintSortRows } from '../views/sort-rows.ts'
 import { bindDropTarget, setDragTab } from '../../view/dnd.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { placeNear } from '../../view/place.ts'
 import { keepScrollWhile, scrollParentOf } from '../scroll.ts'
 import type { MenuOpts } from '../overlay/layers.ts'
-import { renderQuickFilter } from './quick-filter.ts'
-import { renderCalendarTime } from '../views/calendar-time.ts'
+import { ViewAxesPanel } from '../views/view-axes.ts'
 
 /** 一处浮层锚点（只读的矩形形状；`DOMRect` 与普通对象都能喂） */
 type AnchorRect = { left: number; top: number; right: number; bottom: number }
@@ -195,6 +190,7 @@ export interface MountAreaDeps {
       sort?: SortKey[] | null
       showPaths?: boolean | null
       calendar?: DerivedLens['calendar'] | null
+      displayProps?: string[] | null
     },
   ) => boolean
   /**
@@ -447,6 +443,8 @@ export class MountArea {
    * 可编辑的宿主一律读条目上的 `filter`/`sort`，这里不参与。
    */
   private readonly sessionLenses = new Map<DerivedSource, DerivedLens>()
+  /** 「自定义显示」编辑态：镜头面板每次重画会重建，状态放外面才不丢 */
+  private readonly lensDisplayState = { editing: false }
   /** 上一次读到的那组条目的串（`refreshEntries` 用它判「要不要重排」） */
   private entrySig = ''
   /**
@@ -1824,6 +1822,7 @@ export class MountArea {
       (box) => {
         box.classList.add('lenspop')
         this.lensHost = box
+        this.lensDisplayState.editing = false
         this.renderDerivedLens(box, host, entry)
       },
       // 手势会重画抬头、换掉触发按钮：锚点每次现查，矩形快照会指向已不存在的元素
@@ -1843,21 +1842,12 @@ export class MountArea {
     entry: Extract<MountEntry, { kind: 'derived' }>,
   ): void {
     box.replaceChildren()
-    const root = document.createElement('div')
-    root.className = 'vopt lens-panel'
-    box.appendChild(root)
-
     const kind = this.deps.derivedKind?.(host, entry.source) ?? 'outline'
     const { filtered: all } = this.displayedDerivedRecords(host, entry.source)
     const repaint = (): void => this.renderDerivedLens(box, host, entry)
-
-    /* 筛选：同一台面板既能从候选快改，也能进条件树编整棵切片 */
-    const filterBody = this.lensSection(root, 'ui.view.opt.filter')
     const editable = canEditMounts(host)
-    const chips = this.filterOf(host, entry.source)
-    const leaves = chips === null ? quickFilterNodeLeafCount(this.lensOf(host, entry.source).filter ?? null) : undefined
-    const allRecords = derivedRecordsOf(host, this.deps.kb, entry.source)
     const fields = queryFieldsOf(this.deps.kb.roots())
+    const allRecords = derivedRecordsOf(host, this.deps.kb, entry.source)
     const candidates = viewQuickFilterCandidates(allRecords, {
       table: fieldTableOf(this.deps.kb.roots()),
       fields,
@@ -1870,39 +1860,62 @@ export class MountArea {
         return b !== undefined && hasList(b, 'tag')
       },
     })
-    renderQuickFilter(filterBody, {
-      // 候选来自**未筛**的全量派生记录（摘一颗 chip 一切回来要有参照）
+    const groupBy = this.deps.derivedGroup?.(host, entry.source) ?? ''
+    const dateBy = fields.find((f) => f.kind === 'date')?.id ?? '_date'
+    const sourceSpec = derivedSpecOf(host, this.deps.kb.roots(), entry.source) ?? { where: { any: [] } }
+    const view = kind === 'outline' ? null : derivedPanelView(kind, this.lensOf(host, entry.source), { dateBy, groupBy })
+
+    const axes = new ViewAxesPanel({
+      read: () => {
+        const lens = this.lensOf(host, entry.source)
+        return {
+          source: { kind: 'query', spec: sourceSpec },
+          view,
+          filter: lens.filter ?? null,
+          ...(lens.displayProps ? { display: lens.displayProps } : {}),
+          ...(kind === 'outline'
+            ? { pathsHidden: lens.showPaths === false, pathsGrouped: groupBy === PAGE_COLUMN }
+            : {}),
+        }
+      },
+      write: {
+        filter: (next) => {
+          this.setLens(host, entry.source, { filter: next })
+        },
+        sort: (next) => {
+          this.setLens(host, entry.source, { sort: next.length > 0 ? next : null })
+        },
+        memberSort: (next) => {
+          this.setLens(host, entry.source, { sort: next.length > 0 ? next : null })
+        },
+        group: ({ groupBy: next }) => {
+          this.deps.setDerivedGroup?.(host, entry.source, next)
+        },
+        display: (props) => {
+          this.setLens(host, entry.source, { displayProps: props })
+        },
+        paths: (showPaths) => {
+          this.setLens(host, entry.source, { showPaths })
+        },
+        time: (next) => {
+          this.setLens(host, entry.source, { calendar: next })
+        },
+      },
+      refresh: () => repaint(),
+      fields: () => fields,
       records: () => allRecords,
+      filterCandidates: () => allRecords,
       candidates: () => candidates,
-      state: () => this.filterOf(host, entry.source) ?? EMPTY_QUICK_FILTER,
-      active: this.filterActive(host, entry.source),
-      ...(leaves !== undefined
-        ? {
-            complexSummary:
-              leaves === null ? t('ui.filter.complex') : t('ui.filter.conditionCount', { count: leaves }),
-          }
-        : {}),
-      labelOf: (atom) => this.atomLabel(atom),
-      onAdd: (atom, to) => {
-        const edit = filterAddAtom(this.lensOf(host, entry.source).filter ?? null, atom, to)
-        if (!edit.changed) return
-        this.setLens(host, entry.source, { filter: filterNodeActive(edit.node) ? edit.node : null })
-        repaint()
+      atomLabel: (atom) => this.atomLabel(atom),
+      cardinalityOf: (id) => {
+        const def = this.deps.kb.propDefs().find((d) => d.id === id)
+        return def ? cardinalityOf(def) : 'one'
       },
-      onDrop: (atom) => {
-        const edit = filterDropAtom(this.lensOf(host, entry.source).filter ?? null, atom)
-        if (!edit.changed) return
-        this.setLens(host, entry.source, { filter: filterNodeActive(edit.node) ? edit.node : null })
-        repaint()
-      },
-      onClear: () => {
-        if (!this.filterActive(host, entry.source)) return
-        this.setLens(host, entry.source, { filter: null })
-        repaint()
-      },
+      displayDefaults: () => derivedDisplayProps(entry.source),
+      displayState: this.lensDisplayState,
       ...(editable && this.deps.openDerivedSlice
         ? {
-            onEdit: (anchor: HTMLElement) =>
+            openFilterTree: (anchor: HTMLElement) =>
               this.deps.openDerivedSlice?.(
                 host,
                 entry.source,
@@ -1912,69 +1925,17 @@ export class MountArea {
               ),
           }
         : {}),
-      search: true,
     })
+    axes.root.classList.add('lens-panel')
+    box.append(axes.root)
+    const root = axes.root
+    axes.render()
     if (!editable) {
       const note = document.createElement('p')
       note.className = 'vopt-note'
       note.textContent = t('ui.mount.lensReadonlyDay')
-      filterBody.appendChild(note)
+      root.appendChild(note)
     }
-
-    /* 排序：成员顺序（与查询的 `sort` 同一形状，多键、数组序即优先级）。
-       表头点击写**第一键**，整份多键在这里编辑——与查询面板同一台编辑器，
-       不另造第二种画法；应用＝一次写入、一轮撤销（与条件树同节奏） */
-    const sortBody = this.lensSection(root, 'ui.view.opt.sort')
-    paintSortRows(sortBody, this.sortChoices(), [...(this.lensOf(host, entry.source).sort ?? [])], (draft) => {
-      this.setLens(host, entry.source, { sort: draft.length > 0 ? draft : null })
-      repaint()
-    })
-
-    /* 日历时间轴：与拥有者视图的选项面板同一台控件，落这一栏的镜头 */
-    if (kind === 'calendar') {
-      const lens = this.lensOf(host, entry.source)
-      const fields = queryFieldsOf(this.deps.kb.roots())
-      const fallback = fields.find((f) => f.kind === 'date')?.id ?? '_date'
-      const timeBody = this.lensSection(root, 'ui.calendar.mode')
-      renderCalendarTime(timeBody, {
-        value: {
-          dateBy: lens.calendar?.dateBy ?? fallback,
-          ...(lens.calendar?.endBy !== undefined ? { endBy: lens.calendar.endBy } : {}),
-          mode: lens.calendar?.mode ?? 'month',
-        },
-        fields,
-        apply: (next) => {
-          if (!this.setLens(host, entry.source, { calendar: next })) return
-          repaint()
-        },
-      })
-    }
-
-    /* 行首路径：密度出口。来源一多，路径每条命中独占一行；关掉只关显示——
-       上下文与展开栈照算，「收起上下文」照画，重开不丢。
-       代价（明写）：就地展开的入口在路径格上，关掉时随之收起，要展开先开回来 */
-    const pathsBody = this.lensSection(root, 'ui.view.opt.paths')
-    const pathsSeg = document.createElement('div')
-    pathsSeg.className = 'vopt-seg'
-    const showPaths = this.lensOf(host, entry.source).showPaths !== false
-    for (const [on, label] of [
-      [true, 'ui.view.opt.pathsShow'],
-      [false, 'ui.view.opt.pathsHide'],
-    ] as const) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'ui-btn vopt-seg-btn'
-      b.dataset.pathsOpt = on ? 'show' : 'hide'
-      if (on === showPaths) b.dataset.active = '1'
-      b.textContent = t(label)
-      b.addEventListener('click', () => {
-        if (on === showPaths) return
-        this.setLens(host, entry.source, { showPaths: on ? null : false })
-        repaint()
-      })
-      pathsSeg.appendChild(b)
-    }
-    pathsBody.appendChild(pathsSeg)
 
     /* 类型：只在引用栏的大纲看法里——表格用「类型」列承担同一件事 */
     if (entry.source === 'refs' && kind === 'outline' && all.length > 0) {
@@ -2011,61 +1972,6 @@ export class MountArea {
       add('tagMention', t('ui.mount.kind.tagMention'), counts.get('tagMention') ?? 0)
       add('embed', t('ui.mount.kind.embed'), counts.get('embed') ?? 0)
       body.appendChild(kinds)
-    }
-
-    /* 分组：记录型看法才有——与查询视图同一个候选源，键住设备状态 */
-    if (kind === 'table' || kind === 'cards') {
-      const body = this.lensSection(root, 'ui.view.opt.group')
-      const fields = propDisplayLabels(this.deps.kb.roots())
-      const group = document.createElement('select')
-      group.className = 'ui-input queryview-group mount-derived-group'
-      const none = document.createElement('option')
-      none.value = ''
-      none.textContent = t('ui.query.group.none')
-      group.appendChild(none)
-      for (const c of groupChoicesOf(all, {
-        fields: [...fields].map(([id, label]) => ({ id, label })),
-        cardinalityOf: (id) => {
-          const def = this.deps.kb.propDefs().find((d) => d.id === id)
-          return def ? cardinalityOf(def) : 'one'
-        },
-      })) {
-        const o = document.createElement('option')
-        o.value = c.key
-        o.textContent = `${c.label}${c.multi ? t('ui.query.group.multi') : ''}（${c.count}／${c.total}）`
-        group.appendChild(o)
-      }
-      const current = this.deps.derivedGroup?.(host, entry.source) ?? ''
-      group.value = current
-      if (group.value !== current) group.value = ''
-      group.onchange = () => {
-        // 装配层的 setDerivedGroup 会重画两个表面；这里只把弹层里的回显跟上
-        this.deps.setDerivedGroup?.(host, entry.source, group.value)
-        repaint()
-      }
-      body.appendChild(group)
-    } else if (kind === 'outline') {
-      /* 大纲的分段：只有「所在页」一档有面（分段＝投影重排，与记录看法的全量候选是两回事）。
-         表格/卡片存在别的键时这里如实回落「不分组」——那份键对大纲不生效，不冒充。 */
-      const body = this.lensSection(root, 'ui.view.opt.group')
-      const group = document.createElement('select')
-      group.className = 'ui-input queryview-group mount-derived-group'
-      for (const [value, label] of [
-        ['', 'ui.query.group.none'],
-        [PAGE_COLUMN, 'ui.query.group.pageKey'],
-      ] as const) {
-        const o = document.createElement('option')
-        o.value = value
-        o.textContent = t(label)
-        group.appendChild(o)
-      }
-      const current = this.deps.derivedGroup?.(host, entry.source) ?? ''
-      group.value = current === PAGE_COLUMN ? PAGE_COLUMN : ''
-      group.onchange = () => {
-        this.deps.setDerivedGroup?.(host, entry.source, group.value)
-        repaint()
-      }
-      body.appendChild(group)
     }
 
     /* 看法已提到抬头的下拉（与查询栏同一颗）——弹层里不再重复一段 */
@@ -2117,19 +2023,6 @@ export class MountArea {
     }
   }
 
-  /** 排序键候选：与查询视图同一组保留键 ＋ 属性定义（只给能排序的） */
-  private sortChoices(): readonly { id: string; label: string }[] {
-    const fields = propDisplayLabels(this.deps.kb.roots())
-    return [
-      { id: 'created', label: t('ui.query.sortKey.created') },
-      { id: 'modified', label: t('ui.query.sortKey.modified') },
-      { id: '_date', label: t('ui.query.sortKey.date') },
-      { id: 'refCount', label: t('ui.query.sortKey.refCount') },
-      { id: 'random', label: t('ui.query.sortKey.random') },
-      ...[...fields].map(([id, label]) => ({ id, label })),
-    ]
-  }
-
   /** 面板一节：与查询的 `ViewOptionsPanel` 同一套标题/留白，不另造一套卡片语言 */
   private lensSection(root: HTMLElement, title: MsgId): HTMLElement {
     const box = document.createElement('div')
@@ -2172,6 +2065,7 @@ export class MountArea {
       sort?: SortKey[] | null
       showPaths?: boolean | null
       calendar?: DerivedLens['calendar'] | null
+      displayProps?: string[] | null
     },
   ): boolean {
     if (!canEditMounts(host)) {
@@ -2193,6 +2087,10 @@ export class MountArea {
       if (patch.calendar !== undefined) {
         if (patch.calendar) next.calendar = { ...patch.calendar }
         else delete next.calendar
+      }
+      if (patch.displayProps !== undefined) {
+        if (patch.displayProps) next.displayProps = [...patch.displayProps]
+        else delete next.displayProps
       }
       this.sessionLenses.set(source, next)
       this.render()

@@ -27,6 +27,7 @@ import {
   childrenRecords,
   evaluateQuerySpec,
   blockLabel,
+  derivedPanelView,
   displayNameOf,
   expandContexts,
   hasLiveChildren,
@@ -385,6 +386,8 @@ export interface DerivedMode {
   records: () => ViewRecord[]
   /** 表格的显示白名单：**临时构造**，不落盘（不含标题列） */
   displayProps: string[]
+  /** 镜头显式写的显示白名单；缺省＝按来源默认渲染（与上面的默认清单分开） */
+  displayOverride?: string[]
   /** 这一栏的分组键（设备状态；'' ＝ 没分组）。与看法同层：派生栏没有可写的视图配置 */
   groupBy: string
   /** 这一栏的排序（条目上的镜头；与查询的 `sort` 同一形状） */
@@ -1126,34 +1129,21 @@ export class ViewHost {
    * 卡片缺省画廊；日历的日期列用同一条兜底——第一个 `date` 定义，退到 `_date`。
    * 分组键是设备状态（挂载区抬头画的那颗下拉），卡片带键＝列（看板），表格带键＝分节。
    */
-  private derivedView(): ViewConfig {
+  private derivedView(): ViewConfig | null {
     const d = this.deps.derived!
-    const group = d.groupBy ? { groupBy: d.groupBy } : {}
-    if (d.kind === 'cards') {
-      return { id: 'derived:cards', kind: 'cards', ...group }
-    }
-    if (d.kind === 'calendar') {
-      const fallback = this.deps.kb.propDefs().find((def) => def.props?._kind === 'date')?.id ?? '_date'
-      const cal = d.calendar
-      const dateBy = cal?.dateBy !== undefined && cal.dateBy !== '' ? cal.dateBy : fallback
-      return {
-        id: 'derived:calendar',
-        kind: 'calendar',
-        calendar: {
-          dateBy,
-          ...(cal?.endBy !== undefined ? { endBy: cal.endBy } : {}),
-          ...(cal?.mode !== undefined ? { mode: cal.mode } : {}),
-        },
-      }
-    }
-    return {
-      id: 'derived:table',
-      kind: 'table',
-      // 排序是这一栏条目上的镜头（不是这一屏的瞬态）；显示仍是临时构造
-      ...(d.sort && d.sort.length > 0 ? { sort: d.sort } : {}),
-      displayProps: [...d.displayProps],
-      ...group,
-    }
+    if (d.kind === 'outline') return null
+    const fallback = this.deps.kb.propDefs().find((def) => def.props?._kind === 'date')?.id ?? '_date'
+    const base = derivedPanelView(
+      d.kind,
+      {
+        ...(d.sort ? { sort: d.sort } : {}),
+        ...(d.calendar ? { calendar: d.calendar } : {}),
+        ...(d.displayOverride ? { displayProps: d.displayOverride } : {}),
+      },
+      { dateBy: fallback, groupBy: d.groupBy },
+    )
+    // 表格渲染必须拿到一份完整清单；面板另用「镜头显式值」判断是否自定义
+    return d.kind === 'table' ? { ...base, displayProps: [...d.displayProps] } : base
   }
 
   /**

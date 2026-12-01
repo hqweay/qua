@@ -108,6 +108,8 @@ export interface DerivedLens {
   showPaths?: boolean
   /** 日历时间轴：日期列、结束列与粒度（派生栏没有 `ViewConfig`，摆法住在这一格） */
   calendar?: { dateBy: string; endBy?: string; mode?: CalendarMode }
+  /** 显示白名单（这一栏自己的投影；缺省＝该来源的默认） */
+  displayProps?: string[]
 }
 
 /**
@@ -175,6 +177,8 @@ export function cloneMountEntries(entries: readonly MountEntry[]): MountEntry[] 
           // 镜头也要深拷：复制一栏不能与原件共享同一份条件/排序对象
           ...(e.filter ? { filter: JSON.parse(JSON.stringify(e.filter)) as QueryNode } : {}),
           ...(e.sort ? { sort: e.sort.map((s) => ({ ...s })) } : {}),
+          ...(e.calendar ? { calendar: { ...e.calendar } } : {}),
+          ...(e.displayProps ? { displayProps: [...e.displayProps] } : {}),
         },
   )
 }
@@ -248,7 +252,40 @@ export function derivedLensOf(entry: Extract<MountEntry, { kind: 'derived' }> | 
     ...(entry.sort ? { sort: entry.sort } : {}),
     ...(entry.showPaths !== undefined ? { showPaths: entry.showPaths } : {}),
     ...(entry.calendar ? { calendar: { ...entry.calendar } } : {}),
+    ...(entry.displayProps ? { displayProps: [...entry.displayProps] } : {}),
   }
+}
+
+/**
+ * **派生栏的面板视图**：把镜头补成一份 `ViewConfig`，供轴面板与渲染共用。
+ *
+ * 只带镜头里显式写过的位：`displayProps` 缺省时不能补成默认数组——那会被
+ * 显示轴误读成「本视图自定义白名单」。渲染侧需要默认清单时由调用方另补。
+ */
+export function derivedPanelView(
+  kind: Exclude<DerivedViewKind, 'outline'>,
+  lens: DerivedLens,
+  args: { dateBy: string; groupBy?: string },
+): ViewConfig {
+  const group = args.groupBy ? { groupBy: args.groupBy } : {}
+  const display = lens.displayProps ? { displayProps: [...lens.displayProps] } : {}
+  const sort = lens.sort && lens.sort.length > 0 ? { sort: lens.sort.map((s) => ({ ...s })) } : {}
+  if (kind === 'cards') return { id: 'derived:cards', kind: 'cards', ...sort, ...display, ...group }
+  if (kind === 'calendar') {
+    const cal = lens.calendar
+    const dateBy = cal?.dateBy !== undefined && cal.dateBy !== '' ? cal.dateBy : args.dateBy
+    return {
+      id: 'derived:calendar',
+      kind: 'calendar',
+      calendar: {
+        dateBy,
+        ...(cal?.endBy !== undefined ? { endBy: cal.endBy } : {}),
+        ...(cal?.mode !== undefined ? { mode: cal.mode } : {}),
+      },
+      ...display,
+    }
+  }
+  return { id: `derived:${kind}`, kind, ...sort, ...display, ...group }
 }
 
 /**
@@ -265,6 +302,7 @@ export function withDerivedLens(
     sort?: SortKey[] | null
     showPaths?: boolean | null
     calendar?: DerivedLens['calendar'] | null
+    displayProps?: string[] | null
   },
 ): MountEntry[] | null {
   const at = entries.findIndex((e) => e.kind === 'derived' && e.source === source)
@@ -288,6 +326,10 @@ export function withDerivedLens(
     const calendar = patch.calendar === null ? undefined : readCalendarLens(patch.calendar)
     if (calendar) next.calendar = calendar
     else if (patch.calendar === null) delete next.calendar
+  }
+  if (patch.displayProps !== undefined) {
+    if (patch.displayProps !== null) next.displayProps = [...patch.displayProps]
+    else delete next.displayProps
   }
   if (JSON.stringify(next) === JSON.stringify(current)) return null
   return entries.map((e, i) => (i === at ? next : e))
@@ -801,6 +843,7 @@ export function mountEntriesOf(host: Block, opts: MountReadOpts = {}): MountEntr
       if (e.sort) merged.sort = e.sort
       if (e.showPaths === false) merged.showPaths = false
       if (e.calendar) merged.calendar = { ...e.calendar }
+      if (e.displayProps) merged.displayProps = [...e.displayProps]
       out.push(merged)
     }
   }
@@ -885,6 +928,10 @@ export function canonicalMountEntries(raw: unknown): MountEntry[] {
       if ((e as { showPaths?: unknown }).showPaths === false) entry.showPaths = false
       const calendar = readCalendarLens((e as { calendar?: unknown }).calendar)
       if (calendar) entry.calendar = calendar
+      const displayProps = (e as { displayProps?: unknown }).displayProps
+      if (Array.isArray(displayProps) && displayProps.every((x) => typeof x === 'string')) {
+        entry.displayProps = [...displayProps]
+      }
       out.push(entry)
       continue
     }

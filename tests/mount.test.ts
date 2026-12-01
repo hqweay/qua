@@ -19,6 +19,7 @@ import {
   cloneSubtree,
   dayStartMs,
   derivedEntriesOf,
+  derivedPanelView,
   derivedRecordsOf,
   derivedSpecOf,
   derivedTemplateOf,
@@ -493,6 +494,41 @@ test('派生栏镜头：条目上的 filter/sort 可往返、可清；坏字段�
     withDerivedLens(timed, 'refs', { calendar: null }),
     entries,
     '日历时间轴可清掉',
+  )
+
+  // 显示白名单也是镜头一格：与拥有者视图的 displayProps 同形，可往返、可清
+  const displayed = withDerivedLens(entries, 'refs', { displayProps: ['created', 'prop-x'] })
+  assert.deepEqual(displayed, [
+    {
+      id: 'refs',
+      kind: 'derived',
+      source: 'refs',
+      filter: { tag: 'x' },
+      sort: [{ by: 'modified', dir: 'desc' }],
+      displayProps: ['created', 'prop-x'],
+    },
+  ], '显示白名单只落这一格')
+  assert.deepEqual(
+    withDerivedLens(displayed, 'refs', { displayProps: null }),
+    entries,
+    '显示白名单可清掉',
+  )
+
+  // 面板工厂只带镜头显式写过的位；缺省不补默认清单（否则显示轴误判为「自定义」）
+  assert.deepEqual(
+    derivedPanelView('table', { displayProps: ['created'], sort: [{ by: 'modified', dir: 'desc' }] }, { dateBy: '_date' }),
+    {
+      id: 'derived:table',
+      kind: 'table',
+      displayProps: ['created'],
+      sort: [{ by: 'modified', dir: 'desc' }],
+    },
+    '派生面板视图带镜头显示与排序',
+  )
+  assert.deepEqual(
+    derivedPanelView('calendar', {}, { dateBy: '_date' }),
+    { id: 'derived:calendar', kind: 'calendar', calendar: { dateBy: '_date' } },
+    '派生面板日历缺省只用当前来源的日期列',
   )
 
   // 物化之后读取走「位置标记合并」分支：镜头四格都要从存储条目上叠回来（漏一格＝写了不生效）

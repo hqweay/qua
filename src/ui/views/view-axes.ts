@@ -1,0 +1,453 @@
+/**
+ * **视图轴面板**：一张看法的筛选／排序／分组／时间／路径／显示只在这里画一次。
+ *
+ * 拥有者视图与派生栏的差别只在**配置住哪、写哪**：
+ *   · 拥有者：`_views`／`_default*`，写口是 `core.view/*`／`core.query/set-spec`；
+ *   · 派生栏：这一栏条目的镜头，写口是 `core.mount/set-derived-lens`／设备态分组。
+ * 两边都从 `axesFor(source, kind)` 拿「这张看法支持哪些轴」，所以新加一个轴时
+ * 两个面一起出现——不会再出现「拥有者面板有粒度、派生镜头没有」。
+ */
+import { sectionInfo } from '../../view/info.ts'
+import { renderIcon } from '../../view/icons.ts'
+import { renderQuickFilter } from '../chrome/quick-filter.ts'
+import { renderCalendarTime, type CalendarTimeValue } from './calendar-time.ts'
+import { paintSortRows } from './sort-rows.ts'
+import {
+  EMPTY_QUICK_FILTER,
+  chipsOfFilter,
+  filterAddAtom,
+  filterDropAtom,
+  filterNodeActive,
+  quickFilterNodeLeafCount,
+  type QuickFilterAtom,
+  type QuickFilterCandidates,
+} from '../../core/views/quick-filter.ts'
+import {
+  CHILDREN_COLUMN,
+  CREATED_COLUMN,
+  MODIFIED_COLUMN,
+  PAGE_COLUMN,
+  PATH_COLUMN,
+  TAGS_COLUMN,
+  axesFor,
+  groupChoicesOf,
+  groupsByStructure,
+  type Source,
+  type ViewAxis,
+  type ViewConfig,
+} from '../../core/views/view.ts'
+import type { QueryNode } from '../../core/query/query.ts'
+import type { ViewRecord } from '../../core/views/records.ts'
+import type { SortKey } from '../../core/query/query.ts'
+import { t } from '../../core/infra/msg.ts'
+
+/** 结构分组在分组下拉里的 UI-only 哨兵（落盘的是 `groupByStructure:true`，不是这个值） */
+export const STRUCTURE_GROUP = '\u0000structure'
+
+const AXIS_ORDER: readonly ViewAxis[] = ['filter', 'sort', 'group', 'time', 'paths', 'display']
+
+export interface ViewAxesRead {
+  source: Source
+  view: ViewConfig | null
+  filter: QueryNode | null
+  display?: string[]
+  pathsHidden?: boolean
+  pathsGrouped?: boolean
+}
+
+export interface ViewAxesWrite {
+  filter: (next: QueryNode | null) => void
+  sort: (next: SortKey[]) => void
+  /** 默认大纲的成员顺序（没有显示序可写）；派生栏有 `view`，走 `sort` */
+  memberSort?: (next: SortKey[]) => void
+  group: (next: { groupBy: string; structure?: true }) => void
+  display: (props: string[] | null) => void
+  paths: (showPaths: false | null) => void
+  time: (next: CalendarTimeValue) => void
+}
+
+export interface ViewAxesDeps {
+  read: () => ViewAxesRead
+  write: ViewAxesWrite
+  /** 写成功后重画这一面（拥有者重画选项面板，派生栏重画镜头） */
+  refresh: () => void
+  fields: () => readonly { id: string; label: string; kind?: string }[]
+  records: () => readonly ViewRecord[]
+  filterCandidates: () => readonly ViewRecord[]
+  candidates?: () => QuickFilterCandidates
+  atomLabel: (atom: QuickFilterAtom) => string
+  cardinalityOf?: (propId: string) => 'one' | 'many'
+  displayDefaults?: () => string[]
+  openFilterTree?: (anchor: HTMLElement) => void
+  onClose?: () => void
+  openChildProps?: (blockId: string) => void
+  /** 声明编辑只对块宿主的面成立；派生栏没有这一格 */
+  declarationBlockId?: string
+  /** 「自定义显示」的编辑态；派生栏每次重画会重建面板，需要外置才不丢 */
+  displayState?: { editing: boolean }
+}
+
+export interface ViewAxesInsert {
+  before: ViewAxis | 'end'
+  render: (root: HTMLElement) => void
+}
+
+interface PropRow {
+  key: string
+  label: string
+}
+
+export class ViewAxesPanel {
+  readonly root: HTMLElement
+  private readonly deps: ViewAxesDeps
+  private readonly displayState: { editing: boolean }
+
+  constructor(deps: ViewAxesDeps) {
+    this.deps = deps
+    this.displayState = deps.displayState ?? { editing: false }
+    this.root = document.createElement('div')
+    this.root.className = 'vopt'
+  }
+
+  /** 按 `axesFor` 现画支持的轴；`inserts` 让宿主在某一轴前塞自己的专属段 */
+  render(inserts: readonly ViewAxesInsert[] = []): void {
+    const { source, view } = this.deps.read()
+    const axes = axesFor(source, view?.kind ?? 'outline')
+    this.root.replaceChildren()
+    for (const axis of AXIS_ORDER) {
+      if (!axes.includes(axis)) continue
+      for (const ins of inserts) if (ins.before === axis) ins.render(this.root)
+      if (axis === 'filter') this.renderFilter()
+      else if (axis === 'sort') this.renderSort()
+      else if (axis === 'group') this.renderGroup()
+      else if (axis === 'time') this.renderTime()
+      else if (axis === 'paths') this.renderPaths()
+      else this.renderDisplay()
+    }
+    for (const ins of inserts) if (ins.before === 'end') ins.render(this.root)
+  }
+
+  private section(title: string, tip?: string, icon?: string): HTMLElement {
+    const box = document.createElement('div')
+    box.className = 'vopt-section'
+    const head = document.createElement('div')
+    head.className = 'vopt-title'
+    if (icon) {
+      const ico = document.createElement('span')
+      ico.className = 'vopt-title-ico'
+      renderIcon(ico, icon, 'sliders-horizontal', 'sm')
+      head.append(ico)
+    }
+    head.append(document.createTextNode(title))
+    if (tip) head.append(sectionInfo(tip))
+    const body = document.createElement('div')
+    body.className = 'vopt-body'
+    box.append(head, body)
+    this.root.append(box)
+    return body
+  }
+
+  private refresh(): void {
+    this.deps.refresh()
+  }
+
+  /* ---------------------------------------------------------- 筛选 */
+
+  private renderFilter(): void {
+    const { source, filter } = this.deps.read()
+    const tip = [
+      t('ui.view.opt.filterHint'),
+      ...(source.kind === 'children' ? [t('ui.view.opt.maskHint')] : []),
+    ].join(' ')
+    const body = this.section(t('ui.view.opt.filter'), tip, 'lucide:filter')
+    const chips = chipsOfFilter(filter)
+    const leaves = filter !== null && chips === null ? quickFilterNodeLeafCount(filter) : undefined
+    const candidates = this.deps.candidates?.()
+    renderQuickFilter(body, {
+      records: () => this.deps.filterCandidates(),
+      ...(candidates !== undefined ? { candidates: () => candidates } : {}),
+      state: () => chipsOfFilter(this.deps.read().filter) ?? EMPTY_QUICK_FILTER,
+      active: filterNodeActive(this.deps.read().filter),
+      ...(leaves !== undefined
+        ? {
+            complexSummary:
+              leaves === null ? t('ui.filter.complex') : t('ui.filter.conditionCount', { count: leaves }),
+          }
+        : {}),
+      labelOf: (atom) => this.deps.atomLabel(atom),
+      onAdd: (atom, to) => {
+        const edit = filterAddAtom(this.deps.read().filter, atom, to)
+        if (edit.changed) this.writeFilter(edit.node)
+      },
+      onDrop: (atom) => {
+        const edit = filterDropAtom(this.deps.read().filter, atom)
+        if (edit.changed) this.writeFilter(edit.node)
+      },
+      onClear: () => this.writeFilter(null),
+      ...(this.deps.openFilterTree
+        ? {
+            onEdit: (anchor: HTMLElement) => {
+              this.deps.openFilterTree?.(anchor)
+              this.deps.onClose?.()
+            },
+          }
+        : {}),
+      search: true,
+    })
+  }
+
+  private writeFilter(next: QueryNode | null): void {
+    this.deps.write.filter(filterNodeActive(next) ? next : null)
+    this.refresh()
+  }
+
+  /* ---------------------------------------------------------- 排序 */
+
+  private sortKeys(): readonly { id: string; label: string }[] {
+    return [
+      { id: 'created', label: t('ui.query.sortKey.created') },
+      { id: 'modified', label: t('ui.query.sortKey.modified') },
+      { id: '_date', label: t('ui.query.sortKey.date') },
+      { id: 'refCount', label: t('ui.query.sortKey.refCount') },
+      { id: 'random', label: t('ui.query.sortKey.random') },
+      ...this.deps.fields().map((f) => ({ id: f.id, label: f.label })),
+    ]
+  }
+
+  private renderSort(): void {
+    const { source, view } = this.deps.read()
+    if (view !== null && view.kind !== 'list-table') {
+      const body = this.section(t('ui.view.opt.sort'), t('ui.view.opt.sortHint'), 'lucide:arrow-up-down')
+      paintSortRows(body, this.sortKeys(), (view.sort ?? []).map((s) => ({ ...s })), (draft) => {
+        this.deps.write.sort(draft)
+        this.refresh()
+      })
+      return
+    }
+    if (view === null && source.kind === 'query') {
+      const body = this.section(t('ui.view.opt.memberSort'), t('ui.view.opt.memberSortHint'), 'lucide:arrow-up-down')
+      paintSortRows(body, this.sortKeys(), (source.spec.sort ?? []).map((s) => ({ ...s })), (draft) => {
+        this.deps.write.memberSort?.(draft)
+        this.refresh()
+      })
+    }
+  }
+
+  /* ---------------------------------------------------------- 分组 */
+
+  private renderGroup(): void {
+    const { source, view, pathsGrouped } = this.deps.read()
+    if (view === null) {
+      if (source.kind !== 'query') return
+      const body = this.section(t('ui.view.opt.group'), undefined, 'lucide:columns-3')
+      const select = document.createElement('select')
+      select.className = 'ui-input vopt-group'
+      for (const [value, label] of [
+        ['', 'ui.query.group.none'],
+        [PAGE_COLUMN, 'ui.query.group.pageKey'],
+      ] as const) {
+        const o = document.createElement('option')
+        o.value = value
+        o.textContent = t(label)
+        select.append(o)
+      }
+      select.value = pathsGrouped === true ? PAGE_COLUMN : ''
+      select.onchange = () => {
+        this.deps.write.group({ groupBy: select.value })
+        this.refresh()
+      }
+      body.append(select)
+      return
+    }
+    const body = this.section(t('ui.view.opt.group'), undefined, 'lucide:columns-3')
+    const cards = view.kind === 'cards'
+    const structureOk = cards && source.kind === 'children'
+    const choices = groupChoicesOf(this.deps.records(), {
+      fields: this.deps.fields(),
+      ...(this.deps.cardinalityOf ? { cardinalityOf: this.deps.cardinalityOf } : {}),
+    }).filter((c) => !(cards && c.multi))
+    const select = document.createElement('select')
+    select.className = 'ui-input vopt-group'
+    const none = document.createElement('option')
+    none.value = ''
+    none.textContent = t('ui.query.group.none')
+    select.append(none)
+    if (structureOk) {
+      const o = document.createElement('option')
+      o.value = STRUCTURE_GROUP
+      o.textContent = t('ui.query.group.structure')
+      select.append(o)
+    }
+    for (const c of choices) {
+      const o = document.createElement('option')
+      o.value = c.key
+      o.textContent = `${c.label}（${c.count}／${c.total}）`
+      select.append(o)
+    }
+    select.value = groupsByStructure(view) ? STRUCTURE_GROUP : (view.groupBy ?? '')
+    if (![...select.options].some((o) => o.value === select.value)) select.value = ''
+    select.onchange = () => {
+      const picked = select.value
+      const structure = picked === STRUCTURE_GROUP
+      this.deps.write.group({
+        groupBy: structure ? '' : picked,
+        ...(structure ? { structure: true as const } : {}),
+      })
+      this.refresh()
+    }
+    body.append(select)
+  }
+
+  /* ---------------------------------------------------------- 时间 */
+
+  private renderTime(): void {
+    const { view } = this.deps.read()
+    if (!view || view.kind !== 'calendar') return
+    const cfg = view.calendar
+    const dateBy = cfg?.dateBy ?? ''
+    if (dateBy === '') return
+    const body = this.section(t('ui.calendar.mode'), undefined, 'lucide:calendar-clock')
+    renderCalendarTime(body, {
+      value: { dateBy, ...(cfg?.endBy !== undefined ? { endBy: cfg.endBy } : {}), mode: cfg?.mode ?? 'month' },
+      fields: this.deps.fields(),
+      apply: (next) => {
+        this.deps.write.time(next)
+        this.refresh()
+      },
+    })
+  }
+
+  /* ---------------------------------------------------------- 路径 */
+
+  private renderPaths(): void {
+    const { pathsHidden } = this.deps.read()
+    const hidden = pathsHidden === true
+    const body = this.section(t('ui.view.opt.paths'), undefined, 'lucide:eye')
+    const seg = document.createElement('div')
+    seg.className = 'vopt-seg'
+    for (const [on, label, icon] of [
+      [true, 'ui.view.opt.pathsShow', 'lucide:eye'],
+      [false, 'ui.view.opt.pathsHide', 'lucide:eye-off'],
+    ] as const) {
+      const b = this.iconBtn(icon, t(label), () => {
+        if (on === !hidden) return
+        this.deps.write.paths(on ? null : false)
+        this.refresh()
+      })
+      if (on === !hidden) b.dataset.active = '1'
+      seg.appendChild(b)
+    }
+    body.appendChild(seg)
+  }
+
+  /* ---------------------------------------------------------- 显示（三态） */
+
+  private renderDisplay(): void {
+    const { source, view, display } = this.deps.read()
+    const tip = `${t('ui.view.opt.defaultHint')} ${t('ui.view.opt.emptyIsTitle')}`
+    const body = this.section(t('ui.view.opt.display'), tip, 'lucide:list-tree')
+    const whitelist = display
+    const custom = whitelist !== undefined
+    const seg = document.createElement('div')
+    seg.className = 'vopt-seg'
+    const editing = custom || this.displayState.editing
+    const followBtn = this.textIconBtn(t('ui.view.opt.followDecl'), 'lucide:list-tree', () => {
+      this.displayState.editing = false
+      if (custom) {
+        this.deps.write.display(null)
+        this.refresh()
+        return
+      }
+      this.refresh()
+    }, 'vopt-seg-btn')
+    followBtn.dataset.tip = t('ui.view.opt.followDeclHint')
+    if (!editing) followBtn.dataset.active = '1'
+    seg.append(followBtn)
+    const customBtn = this.textIconBtn(t('ui.view.opt.customView'), 'lucide:sliders-horizontal', () => {
+      if (!editing) {
+        this.displayState.editing = true
+        this.render()
+      }
+    }, 'vopt-seg-btn')
+    customBtn.dataset.tip = t('ui.view.opt.customViewHint')
+    if (editing) customBtn.dataset.active = '1'
+    seg.append(customBtn)
+    body.append(seg)
+
+    const declarationApplies = source.kind === 'children' && (view === null || view.kind === 'cards')
+    if (declarationApplies && this.deps.openChildProps && this.deps.declarationBlockId && !editing) {
+      const editBtn = this.textIconBtn(
+        t('ui.view.opt.editDecl'),
+        'lucide:pencil',
+        () => this.deps.openChildProps?.(this.deps.declarationBlockId ?? ''),
+        'vopt-decl',
+      )
+      editBtn.dataset.tip = t('ui.view.opt.editDeclHint')
+      body.append(editBtn)
+    }
+
+    if (!editing) return
+    const candidates = this.displayCandidates(view)
+    const onList = (k: string): boolean => candidates.some((c) => c.key === k)
+    const base = (whitelist ?? this.deps.displayDefaults?.() ?? []).filter(onList)
+    const list = document.createElement('div')
+    list.className = 'vopt-props'
+    for (const r of candidates) {
+      const row = document.createElement('label')
+      row.className = 'qcp-row'
+      const box = document.createElement('input')
+      box.type = 'checkbox'
+      box.checked = base.includes(r.key)
+      box.addEventListener('change', () => {
+        const current = (this.deps.read().display ?? this.deps.displayDefaults?.() ?? []).filter(onList)
+        const next = box.checked ? [...current, r.key] : current.filter((k) => k !== r.key)
+        this.deps.write.display(next)
+        this.refresh()
+      })
+      row.append(box, document.createTextNode(r.label))
+      list.append(row)
+    }
+    body.append(list)
+  }
+
+  private displayCandidates(view: ViewConfig | null): readonly PropRow[] {
+    const kind = view?.kind ?? 'outline'
+    const time: PropRow[] = [
+      { key: CREATED_COLUMN, label: t('ui.props.createdAt') },
+      { key: MODIFIED_COLUMN, label: t('ui.props.modifiedAt') },
+    ]
+    const reserved: PropRow[] =
+      kind === 'table'
+        ? [
+            { key: TAGS_COLUMN, label: t('ui.props.tagsTitle') },
+            { key: CHILDREN_COLUMN, label: t('ui.view.col.children') },
+            ...time,
+            { key: PATH_COLUMN, label: t('ui.view.col.path') },
+          ]
+        : kind === 'cards'
+          ? [{ key: TAGS_COLUMN, label: t('ui.props.tagsTitle') }, ...time]
+          : time
+    return [...reserved, ...this.deps.fields().map((f) => ({ key: f.id, label: f.label }))]
+  }
+
+  private iconBtn(icon: string, label: string, onClick: () => void, cls = ''): HTMLButtonElement {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = `ui-btn${cls ? ` ${cls}` : ''}`
+    b.dataset.tip = label
+    b.setAttribute('aria-label', label)
+    renderIcon(b, icon, 'circle-help', 'sm')
+    b.addEventListener('click', onClick)
+    return b
+  }
+
+  private textIconBtn(label: string, icon: string, onClick: () => void, cls = ''): HTMLButtonElement {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = `ui-btn${cls ? ` ${cls}` : ''}`
+    renderIcon(b, icon, 'circle-help', 'sm')
+    b.append(document.createTextNode(label))
+    b.addEventListener('click', onClick)
+    return b
+  }
+}
