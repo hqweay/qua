@@ -23,6 +23,7 @@
  */
 import {
   openActionOf,
+  hasList,
   childrenRecords,
   evaluateQuerySpec,
   blockLabel,
@@ -76,6 +77,9 @@ import {
   maskIdsOf,
   quickFilterAtomId,
   quickFilterAtomIsUnder,
+  fieldTableOf,
+  quickFilterCandidates,
+  viewQuickFilterCandidates,
   structureGroupsOf,
   type StructureGroup,
   type Block,
@@ -90,6 +94,7 @@ import {
   type QueryNode,
   type QuerySpec,
   type QuickFilterAtom,
+  type QuickFilterCandidates,
   type Source,
   type ViewBindingRef,
   type DerivedViewKind,
@@ -1845,6 +1850,8 @@ export class ViewHost {
   private repaintOptions(): void {
     const panel = this.optionsHost
     if (!panel) return
+    let cachedCandidates: { records: readonly ViewRecord[]; chips: QuickFilterCandidates } | null = null
+    const candidates = () => (cachedCandidates ??= this.filterCandidates())
     if (!this.optionsUi) {
       this.optionsUi = new ViewOptionsPanel({
         owner: this.writeOwner,
@@ -1860,7 +1867,8 @@ export class ViewHost {
         }),
         fields: () => this.deps.fields(this.source.kind === 'query' ? this.source.spec : undefined),
         records: () => this.records(),
-        filterCandidates: () => this.filterCandidates(),
+        filterCandidates: () => candidates().records,
+        candidates: () => candidates().chips,
         atomLabel: (atom) => this.atomLabel(atom),
         cardinalityOf: (id) => this.cardinalityOf(id),
         invoke: (name, args) => this.deps.invoke(name, args),
@@ -1902,10 +1910,27 @@ export class ViewHost {
    * 自己从候选里消失、计数也会随手指变化——「摘掉一颗一切回来」就没了参照。
    * 只在打开面板时算一次（一次查询，5 万块约 5ms），不进绘制路径。
    */
-  private filterCandidates(): readonly ViewRecord[] {
+  private filterCandidates(): { records: readonly ViewRecord[]; chips: QuickFilterCandidates } {
     const src = this.source
-    if (src.kind !== 'query') return []
-    return resolveRows(evaluateQuerySpec(src.spec, this.deps.kb, this.evalContext(src.spec)), this.deps.kb)
+    if (src.kind !== 'query') return { records: [], chips: quickFilterCandidates([]) }
+    const records = resolveRows(evaluateQuerySpec(src.spec, this.deps.kb, this.evalContext(src.spec)), this.deps.kb)
+    const fields = this.deps.fields(undefined)
+    const labelOfId = (id: string): string => {
+      const b = this.deps.kb.get(id)
+      return b ? blockLabel(b, (x) => this.deps.kb.get(x)) : ''
+    }
+    return {
+      records,
+      chips: viewQuickFilterCandidates(records, {
+        table: fieldTableOf(this.deps.kb.roots()),
+        fields,
+        labelOfId,
+        isTagTarget: (id) => {
+          const b = this.deps.kb.get(id)
+          return b !== undefined && hasList(b, 'tag')
+        },
+      }),
+    }
   }
 
   /**

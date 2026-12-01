@@ -21,6 +21,7 @@ import {
   isQueryNode,
   isQuerySpec,
   mkPropDef,
+  queryFieldsOf,
   quickFilterActive,
   quickFilterCandidates,
   quickFilterNode,
@@ -28,6 +29,7 @@ import {
   quickFilterRemoveNode,
   runQuery,
   sameQuickFilterAtom,
+  viewQuickFilterCandidates,
   type Block,
   type QuickFilterAtom,
   type QuickFilterRow,
@@ -206,6 +208,32 @@ test('属性候选：有值的栏成为 chip（任务块＝任务状态有值）
     '查询引擎按「这一栏有值」命中任务块，普通块不命中',
   )
   assert.deepEqual(chipsOfFilter(node), state, '属性 chip 也要往返逐字节相等')
+})
+
+test('视图面候选：日记日期不在定义表里，也要进属性组并命中同一条查询', () => {
+  const day: QuickFilterRow = {
+    block: b('d1', '2026-11-29', { props: { _date: '2026-11-29' } }),
+    path: [],
+    tags: [],
+  }
+  const plain: QuickFilterRow = { block: b('p1', '普通'), path: [], tags: [] }
+  const fields = queryFieldsOf([day.block, plain.block])
+  const c = viewQuickFilterCandidates([day, plain], {
+    table: fieldTableOf([day.block, plain.block]),
+    fields,
+    labelOfId: (id) => (id === day.block.id ? '2026-11-29' : ''),
+  })
+  const dateLabel = fields.find((f) => f.id === '_date')?.label
+  assert.deepEqual(c.fields.map((x) => [x.label, x.count]), [[dateLabel, 1]], '属性组要含系统日期槽')
+  const atom = c.fields[0]!.atom
+  assert.deepEqual(atom, { prop: { id: '_date', empty: false } })
+  const node = quickFilterNode({ include: [atom], remove: [] })
+  assert(isQuerySpec({ where: node! }), '日期芯片仍是合法条件')
+  assert.deepEqual(
+    runQuery({ where: node! }, { blocks: [day.block, plain.block] }).map((h) => h.blockId),
+    [day.block.id],
+    '求值按同一个查询引擎走，只有带日期的行命中',
+  )
 })
 
 test('排除列投影成 any：求「被排除的块集合」时不带 not（连子树由行遍历加）', () => {

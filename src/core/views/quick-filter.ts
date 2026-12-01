@@ -37,8 +37,8 @@
 import { displayTextOf } from '../identity/alias.ts'
 import { hasList, type Block } from '../model/model.ts'
 import { refRunsOf } from '../model/runs.ts'
-import { isEngineProp } from '../props/fields.ts'
-import { readField, type FieldTable } from '../props/props.ts'
+import { isEngineProp, systemFieldOf } from '../props/fields.ts'
+import { readField, type FieldTable, type PropKind } from '../props/props.ts'
 import { treeLeafCount, treeOfSpec } from '../query/query-tree.ts'
 import type { QueryNode } from '../query/query.ts'
 
@@ -471,4 +471,40 @@ export function quickFilterCandidates(
     refs: plainOut(refs, (to) => ({ ref: { to, kind: ['inline'] } })),
     fields: plainOut(fields, (id) => ({ prop: { id, empty: false } })),
   }
+}
+
+/**
+ * 视图面的候选装配：**用户定义属性 ＋ 系统日期槽**共用一个「有值」判据。
+ *
+ * 定义表（`fieldTableOf`）只收属性定义块，日记日期这类系统槽不在其中 —— 结果就是
+ * 「属性」这一组里选不到日期。字段下拉（`queryFieldsOf`）已经把可问的系统槽列全了，
+ * 这里直接拿它的名字与 kind 补进读取表；其余系统槽是必答槽或内部 id，做成 chip
+ * 只会给每一行都盖上同一颗，不补。
+ */
+export function viewQuickFilterCandidates(
+  records: readonly QuickFilterRow[],
+  opts: {
+    table: FieldTable
+    fields: readonly { id: string; label: string; kind?: PropKind }[]
+    labelOfId: (id: string) => string
+    isTagTarget?: (id: string) => boolean
+  },
+): QuickFilterCandidates {
+  const kinds = new Map(opts.table.kinds)
+  const labels = new Map<string, string>()
+  for (const f of opts.fields) {
+    if (isEngineProp(f.id)) continue
+    const sys = systemFieldOf(f.id)
+    if (sys !== undefined && sys.kind !== 'date') continue
+    kinds.set(f.id, f.kind ?? sys?.kind ?? 'text')
+    labels.set(f.id, f.label)
+  }
+  return quickFilterCandidates(records, {
+    labelOfId: opts.labelOfId,
+    isTagTarget: opts.isTagTarget,
+    fields: {
+      table: { ...opts.table, kinds },
+      labelOf: (id) => labels.get(id) ?? opts.labelOfId(id),
+    },
+  })
 }

@@ -41,6 +41,7 @@ import {
   filterNodeActive,
   quickFilterNodeLeafCount,
   type QuickFilterAtom,
+  type QuickFilterCandidates,
 } from '../../core/views/quick-filter.ts'
 import { renderQuickFilter } from '../chrome/quick-filter.ts'
 import { paintSortRows } from './sort-rows.ts'
@@ -79,6 +80,8 @@ export interface ViewOptionsDeps {
   records: () => readonly ViewRecord[]
   /** 未筛结果（快速筛选的候选：用它当候选源，「摘一颗一切回来」才有参照） */
   filterCandidates: () => readonly ViewRecord[]
+  /** 已解析的候选（含属性/日期）；由装配层按库解析，组件只画 */
+  candidates?: () => QuickFilterCandidates
   /** chip 的显示名（页按 id 现解析；标签原子本来就是名字） */
   atomLabel: (atom: QuickFilterAtom) => string
   /** 多值判据（分组候选的尾注；缺省只认 `_tags`） */
@@ -165,8 +168,10 @@ export class ViewOptionsPanel {
     const chips = chipsOfFilter(filter)
     const canBuild = this.deps.openFilterTree !== undefined
     const leaves = filter !== null && chips === null ? quickFilterNodeLeafCount(filter) : undefined
+    const candidates = this.deps.candidates?.()
     renderQuickFilter(body, {
       records: () => this.deps.filterCandidates(),
+      ...(candidates !== undefined ? { candidates: () => candidates } : {}),
       state: () => chipsOfFilter(this.deps.read().filter) ?? EMPTY_QUICK_FILTER,
       active: filterNodeActive(this.deps.read().filter),
       ...(leaves !== undefined

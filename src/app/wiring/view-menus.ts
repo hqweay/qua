@@ -27,6 +27,7 @@ import {
   evaluateQuerySpec,
   fieldCoverageOf,
   filterOfSpec,
+  fieldTableOf,
   hasList,
   isEmbedBlock,
   listTableOf,
@@ -47,12 +48,14 @@ import {
   defaultDisplayPropsFor,
   viewNameOf,
   VIEW_KIND_ICON,
+  viewQuickFilterCandidates,
   type CtxKeys,
   type Block,
   type DerivedSource,
   type FieldCoverage,
   type MountHost,
   type QueryNode,
+  type QuickFilterCandidates,
   type QuerySpec,
   type ViewOwnerRef,
   systemFieldChoices,
@@ -474,6 +477,20 @@ function showViewOptions(owner: ViewOwnerRef): void {
       return resolveRows(evaluateQuerySpec(src.spec, kb, {}), kb)
     }
     const fields = () => queryFieldsOf(kb.roots(), fieldCoverageOf(candidateRecords()))
+    let candidateCache: QuickFilterCandidates | null = null
+    const chips = (): QuickFilterCandidates =>
+      (candidateCache ??= viewQuickFilterCandidates(candidateRecords(), {
+        table: fieldTableOf(kb.roots()),
+        fields: fields(),
+        labelOfId: (id) => {
+          const b = kb.get(id)
+          return b ? blockLabel(b, kbGet) : ''
+        },
+        isTagTarget: (id) => {
+          const b = kb.get(id)
+          return b !== undefined && hasList(b, 'tag')
+        },
+      }))
     const panel = new ViewOptionsPanel({
       owner,
       viewId: () => readViewSet(owners.read(owner) ?? { views: [] }).active?.id ?? '',
@@ -481,6 +498,7 @@ function showViewOptions(owner: ViewOwnerRef): void {
       fields,
       records,
       filterCandidates: candidateRecords,
+      candidates: () => chips(),
       atomLabel: (atom) => {
         const b = kb.get(quickFilterAtomId(atom))
         const label = b ? blockLabel(b, kbGet) : t('ui.page.untitled')

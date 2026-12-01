@@ -32,7 +32,8 @@ import {
   passThroughRefTarget,
   quickFilterAtomId,
   quickFilterAtomIsUnder,
-  quickFilterCandidates,
+  queryFieldsOf,
+  viewQuickFilterCandidates,
   quickFilterNodeLeafCount,
   quickFilterParts,
   quickFilterRemoveNode,
@@ -204,13 +205,14 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
   }
 
   const candidates = (): QuickFilterCandidates =>
-    quickFilterCandidates(candidateRows(), {
+    viewQuickFilterCandidates(candidateRows(), {
+      table: fieldTableNow(),
+      fields: queryFieldsOf(deps.kb.roots()),
       labelOfId,
       isTagTarget: (id) => {
         const b = deps.kb.get(id)
         return b !== undefined && hasList(b, 'tag')
       },
-      fields: { table: fieldTableNow(), labelOf: labelOfId },
     })
 
   const labelOf = (atom: QuickFilterAtom): string => {

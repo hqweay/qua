@@ -37,6 +37,7 @@ import {
   groupChoicesOf,
   displayTextOf,
   expandContexts,
+  hasList,
   hasLiveChildren,
   isJournal,
   journalDate,
@@ -50,6 +51,8 @@ import {
   passThroughRefTarget,
   propDisplayLabels,
   readViewSet,
+  fieldTableOf,
+  queryFieldsOf,
   unfoldForContext,
   EMPTY_QUICK_FILTER,
   filterAddAtom,
@@ -57,6 +60,7 @@ import {
   filterNodeActive,
   quickFilterAtomId,
   quickFilterAtomIsUnder,
+  viewQuickFilterCandidates,
   quickFilterNodeLeafCount,
   type Block,
   type BlockStore,
@@ -1846,9 +1850,24 @@ export class MountArea {
     const editable = canEditMounts(host)
     const chips = this.filterOf(host, entry.source)
     const leaves = chips === null ? quickFilterNodeLeafCount(this.lensOf(host, entry.source).filter ?? null) : undefined
+    const allRecords = derivedRecordsOf(host, this.deps.kb, entry.source)
+    const fields = queryFieldsOf(this.deps.kb.roots())
+    const candidates = viewQuickFilterCandidates(allRecords, {
+      table: fieldTableOf(this.deps.kb.roots()),
+      fields,
+      labelOfId: (id) => {
+        const b = this.deps.kb.get(id)
+        return b ? blockLabel(b, (x) => this.deps.kb.get(x)) : ''
+      },
+      isTagTarget: (id) => {
+        const b = this.deps.kb.get(id)
+        return b !== undefined && hasList(b, 'tag')
+      },
+    })
     renderQuickFilter(filterBody, {
       // 候选来自**未筛**的全量派生记录（摘一颗 chip 一切回来要有参照）
-      records: () => derivedRecordsOf(host, this.deps.kb, entry.source),
+      records: () => allRecords,
+      candidates: () => candidates,
       state: () => this.filterOf(host, entry.source) ?? EMPTY_QUICK_FILTER,
       active: this.filterActive(host, entry.source),
       ...(leaves !== undefined
