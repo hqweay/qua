@@ -357,7 +357,7 @@ export class SurfaceEditor {
      * **焦点必须落到里层的可编辑宿主上**：只调 `placeCaret` 不会搬焦点，
      * 键盘事件仍打在原来那个编辑器上（实测：浮层开着，字母进了正文那一行）。
      */
-    host.focus()
+    host.focus({ preventScroll: true })
     const textEl = host.querySelector<HTMLElement>(`.blk[data-block-id="${blockId}"] > .tx`)
     const off = point && textEl ? caretOffsetAt(this.deps.store, blockId, textEl, point) : plainLen(block.content)
     ed.placeCaret(blockId, off)
@@ -418,7 +418,7 @@ export class SurfaceEditor {
     this.cur = { island, blockId: rootId, slot, mode: 'subtree', content: root.content, modified: root.modified }
     slot.dataset.editing = '1'
     this.bindKeys(island.root, ed, rootId, 'subtree')
-    host.focus()
+    host.focus({ preventScroll: true })
     const targetId = at?.blockId && this.deps.store.find(at.blockId) ? at.blockId : rootId
     const target = this.deps.store.find(targetId)
     const textEl = host.querySelector<HTMLElement>(`.blk[data-block-id="${targetId}"] > .tx`)
