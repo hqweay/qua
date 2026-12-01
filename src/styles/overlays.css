@@ -393,9 +393,13 @@
   font-size: var(--ui-fs-lg);
   font-weight: var(--ui-fw-medium);
 }
-/* 一行只装一条字段：不折行；名称与值都能收缩，清空键定宽跟在最后。 */
-.popover-fields .prop-row {
+/* 一行只装一条字段：不折行；值吃掉剩余宽度，清空键定宽跟在最后。
+   名称列收成固定窄列（长名省略）——值控件贴着名称走，而不是被 40% 基准推到卡中间。 */
+.popover-fields .prop-row:not([data-stack='1']) {
   flex-wrap: nowrap;
+}
+.popover-fields .prop-row:not([data-stack='1']) .prop-label {
+  flex: 0 1 5.5em;
 }
 .popover-fields .prop-value {
   min-width: 0;
@@ -410,8 +414,8 @@
   text-align: start;
   padding: 0 var(--ui-gap-2);
 }
-/* 说明是旁注：比字段行小一档、退一档灰度，靠位置（字段下、动作上）表达「注脚」。 */
-.popover-obj .popover-note {
+/* 空态说明仍是旁注：比字段行小一档、退一档灰度（解释性的 note 已退到抬头 ⓘ）。 */
+.popover-fields .popover-note {
   font-size: var(--ui-fs-2xs);
 }
 /* 通用按钮只服务「浮层里没挂原语、也不是 ghost 清空键」的那颗：

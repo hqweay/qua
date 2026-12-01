@@ -16,6 +16,7 @@ import { ALL_COMMANDS } from '../../core/commands/index.ts'
 import { BINDINGS, keyLabel, keymapRows, referencedKeys } from '../../core/infra/bindings.ts'
 import { assetMetaOf, assetViewOf } from '../../view/asset-views.ts'
 import { clipboardImageFiles } from '../../view/clipboard-files.ts'
+import { sectionInfo } from '../../view/info.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { CommandDecl, PanelKind } from '../../core/infra/ports.ts'
 import { makeFieldRow, type FieldRowDeps } from '../block-ui/properties.ts'
@@ -145,6 +146,8 @@ function renderFieldPanel(
     host.classList.add('popover-obj')
     const h = document.createElement('h4')
     h.textContent = opts.title
+    // 说明是解释不是内容：退到抬头的 ⓘ（悬停/聚焦出 tip），不占字段下方一整行
+    h.appendChild(sectionInfo(opts.note))
     const body = document.createElement('div')
     body.className = 'popover-fields'
     body.dataset[opts.dataName] = opts.dataValue
@@ -177,22 +180,18 @@ function renderFieldPanel(
         ...(fields.tagName ? { tagName: fields.tagName } : {}),
       }
       for (const row of rows) {
-        body.appendChild(
-          makeFieldRow(row, target, rowDeps, {
-            labelCount,
-            // 单标签时不重复写「来自 #X」；多标签才需要说清值是哪条归属的字段
-            showSource: row.sources.length > 1,
-          }),
-        )
+        const rowEl = makeFieldRow(row, target, rowDeps, {
+          labelCount,
+          // 单标签时不重复写「来自 #X」；多标签才需要说清值是哪条归属的字段
+          showSource: row.sources.length > 1,
+        })
+        // 浮层里名称列定宽：长名走共用的省略原语（不在组件里重写几何）
+        rowEl.querySelector('.prop-name')?.classList.add('ui-ellipsis')
+        body.appendChild(rowEl)
       }
     }
     host.appendChild(h)
     host.appendChild(body)
-
-    const note = document.createElement('div')
-    note.className = 'popover-note'
-    note.textContent = opts.note
-    host.appendChild(note)
 
     const actions = document.createElement('div')
     actions.className = 'row'
