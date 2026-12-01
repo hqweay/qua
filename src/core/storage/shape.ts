@@ -234,6 +234,7 @@ function isBlock(x: unknown): x is Block {
   if (!x || typeof x !== 'object') return false
   const b = x as Block
   if (typeof b.id !== 'string' || !Array.isArray(b.content) || !b.content.every(isRun) || !Array.isArray(b.children)) return false
+  if (b.ord !== undefined && (typeof b.ord !== 'string' || b.ord.length === 0)) return false
   // **时间戳是必填字段**，少一个就是旧库/坏字节：把它当成「可以缺」的读进来，
   // 后面每个读它的地方都得处理一个不该存在的分支（`created` 不可能缺席）。
   if (typeof b.created !== 'number' || typeof b.modified !== 'number') return false

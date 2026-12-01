@@ -64,6 +64,7 @@ import {
   type PropChoice,
 } from '../index.ts'
 import { writeBlockContent } from '../model/model.ts'
+import { insertAt } from '../model/order.ts'
 import { ANNOTATES_PROP } from '../relations/annotates.ts'
 import { choicesOf } from '../props/choices.ts'
 import { taskStatusVocabulary, TASK_STATUS_LABEL } from './task-vocabulary.ts'
@@ -624,7 +625,7 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
       created: SEED_AT,
       modified: SEED_AT,
     })
-    p1.page.children.push(mirror)
+    insertAt(p1.page.children, mirror, p1.page.children.length)
     // 算作：p2 的迁移笔记同时算作「下一步」的一员——多一条父边，树没有搬
     const migrationNote = childByPlain(p2.page, s('把内容搬去别的库之前'))
     if (migrationNote) appendEdge(migrationNote, nextStep)

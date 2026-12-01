@@ -32,6 +32,7 @@ import { canWriteText, QUOTE_TYPE, typeDeclOf } from './types.ts'
 import { isEmptyContent, joinRuns, plainLen, sliceRuns, splitRuns, cloneRunsNewIds, textRuns, type Run } from './runs.ts'
 import { shiftAnnos, splitAnnos } from './annos.ts'
 import { walkForest } from './walk.ts'
+import { insertAt, insertManyAt, normalizeSubtreeOrds } from './order.ts'
 import { cloneMountEntries, MOUNTS_PROP } from '../views/mount.ts'
 import { isEmbedBlock } from '../views/embed.ts'
 import { hasChildrenViewBody, hasQueryBody } from '../views/view.ts'
@@ -532,7 +533,7 @@ export function splitBlockBefore(doc: Doc, id: string, offset: number): { kept: 
   loc.block.annos = parts.right.length ? parts.right : undefined
   loc.block.props = kept
   const list = siblingsOf(doc, loc.parent)
-  list.splice(loc.index, 0, b)
+  insertAt(list, b, loc.index)
   return { kept: loc.block.id, inserted: b.id }
 }
 
@@ -565,7 +566,7 @@ export function splitBlockIntoFirstChild(doc: Doc, id: string, offset: number): 
   writeBlockContent(loc.block, left)
   loc.block.annos = parts.left.length ? parts.left : undefined
   unfoldBlock(doc, loc.block.id)
-  loc.block.children.unshift(b)
+  insertAt(loc.block.children, b, 0)
   return { kept: loc.block.id, inserted: b.id }
 }
 
@@ -633,7 +634,7 @@ export function insertSiblingAfter(doc: Doc, id: string): Block | null {
   if (!loc) return null
   const b = mkBlock('')
   const list = siblingsOf(doc, loc.parent)
-  list.splice(loc.index + 1, 0, b)
+  insertAt(list, b, loc.index + 1)
   return b
 }
 
@@ -777,7 +778,7 @@ export function insertFirstChild(doc: Doc, id: string): Block | null {
   if (!loc) return null
   const b = mkBlock('')
   unfoldBlock(doc, loc.block.id)
-  loc.block.children.unshift(b)
+  insertAt(loc.block.children, b, 0)
   return b
 }
 
@@ -902,7 +903,7 @@ export function mergeIntoPrev(doc: Doc, id: string): { kept: string; removed: st
   const removedAt = plan.kept === id ? 0 : plan.at
   const movedAnnos = shiftAnnos(removedLoc.block.annos, removedAt)
   // 子块落在计划说的那一头：常规接在后面，身体块吞上一块时接在**最前**
-  kept.children.splice(plan.kidsAt, 0, ...removedLoc.block.children)
+  insertManyAt(kept.children, removedLoc.block.children, plan.kidsAt)
   writeBlockContent(kept, plan.content)
   if (movedAnnos.length) kept.annos = [...(kept.annos ?? []), ...movedAnnos]
   // 被并块**原位标记**（不摘树，与 `removeBlock` 同一条口径）：内容已搬走，壳清空——
@@ -1243,7 +1244,8 @@ export function duplicateBlock(doc: Doc, id: string): string | null {
   const loc = locate(doc, id)
   if (!loc) return null
   const { block } = cloneSubtree(loc.block)
-  siblingsOf(doc, loc.parent).splice(loc.index + 1, 0, block)
+  insertAt(siblingsOf(doc, loc.parent), block, loc.index + 1)
+  normalizeSubtreeOrds(block)
   return block.id
 }
 

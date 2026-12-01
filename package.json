@@ -112,6 +112,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
     "@lezer/highlight": "^1.2.5",
+    "fractional-indexing": "^4.0.0",
     "jieba-wasm": "2.4.0",
     "pele": "1.13.0",
     "pinyin-pro": "3.29.5"

@@ -53,6 +53,8 @@ export type BlockCells = Pick<Block, 'content' | 'created' | 'modified' | 'props
 export interface Placement {
   parent: string | null
   prev: string | null
+  /** 兄弟顺序键（迁移期可选：旧路径只用 parent/prev 定位；新路径用它落库） */
+  ord?: string
 }
 
 /**

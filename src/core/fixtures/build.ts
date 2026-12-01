@@ -26,6 +26,7 @@ import {
 } from '../index.ts'
 import { refRunsOf, textRuns } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
+import { normalizeOrds } from '../model/order.ts'
 import { WORKSPACE_VERSION, type PageBlock, type Workspace } from '../infra/workspace.ts'
 import { parseInline, type SeedBlock } from './inline.ts'
 
@@ -54,7 +55,7 @@ export function buildTree(
   seeds: SeedBlock[],
   out: { refs: BuiltPage['refs']; pendingTags: BuiltPage['pendingTags'] },
 ): Block[] {
-  return seeds.map((s) => {
+  const blocks = seeds.map((s) => {
     /**
      * 行内内容（文本段/格式/原子）由 DSL 一次解析进 `content`；
      * 引用目标在森林凑齐之前还解析不到（`to` 先留空，`refs` 记着回填）。
@@ -78,6 +79,8 @@ export function buildTree(
     b.children = buildTree(s.children ?? [], out)
     return b
   })
+  normalizeOrds(blocks)
+  return blocks
 }
 
 /**

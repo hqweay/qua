@@ -20,6 +20,7 @@ import { backrefBlocks, backrefsOf, type BackrefBlock, type BackrefSource } from
 import type { RelationEdge } from '../relations/relations.ts'
 import { aliasesOf, DELETED_AT_PROP, isDeleted, isPropDefBlock, writeBlockContent, type Block } from '../model/model.ts'
 import { findInForest } from '../model/tree.ts'
+import { insertAt, normalizeSubtreeOrds, removeAt } from '../model/order.ts'
 import { walkForest } from '../model/walk.ts'
 import { findTagByName, tagsOf as tagsOfBlock } from '../identity/tags.ts'
 import { findJournalDay } from '../identity/journal.ts'
@@ -570,7 +571,8 @@ export class MemoryKb implements KbClient {
         const list = siblings(self.store, parentId)
         if (!list) throw new Error(`kb: no such parent "${parentId}"`)
         const at_ = Math.max(0, Math.min(index, list.length))
-        list.splice(at_, 0, block)
+        insertAt(list, block, at_)
+        normalizeSubtreeOrds(block)
         // 回滚＝把它从列表里摘掉（新子树里的块本来就不在树上，摘根即可）
         rollback.push(() => {
           const i = list.indexOf(block)
@@ -616,23 +618,26 @@ export class MemoryKb implements KbClient {
         if (!from || !list) throw new Error(`kb: no such parent "${parentId}"`)
         // 先摘再夹取下标：`index` 是**最终**位置，同列表往后挪时调用方不必自己减一
         const fromIndex = from.indexOf(b)
+        const beforeOrd = b.ord
         const beforePlacement: Placement = {
           parent: parentBefore,
           prev: fromIndex === 0 ? null : (from[fromIndex - 1]?.id ?? null),
+          ord: beforeOrd,
         }
-        from.splice(fromIndex, 1)
+        removeAt(from, fromIndex)
         const at_ = Math.max(0, Math.min(index, list.length))
-        list.splice(at_, 0, b)
+        insertAt(list, b, at_)
         // 回滚＝放回原位（原父与原下标都记下来；`from` 与 `list` 可能是同一个数组）
         rollback.push(() => {
           const i = list.indexOf(b)
           if (i >= 0) list.splice(i, 1)
+          b.ord = beforeOrd
           from.splice(fromIndex, 0, b)
         })
         const t = touch(b)
         // 同一块被移动两次：改前落点取第一次，改后落点取最后一次 ⇒ 净变化由 diff 判
         t.beforePlacement ??= beforePlacement
-        t.afterPlacement = { parent: parentId, prev: at_ === 0 ? null : (list[at_ - 1]?.id ?? null) }
+        t.afterPlacement = { parent: parentId, prev: at_ === 0 ? null : (list[at_ - 1]?.id ?? null), ord: b.ord }
         parentOverride.set(id, parentId)
       },
 
