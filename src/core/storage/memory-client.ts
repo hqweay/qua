@@ -101,7 +101,7 @@ export function createMemoryLibraryClient(deps: MemoryLibraryDeps): LibraryClien
   }
 
   /** pos 表里的 parent 链向上走到顶层（不含自己） */
-  function ancestorIdsOf(id: string, pos: Map<string, { parent: string | null; left: string | null }>): string[] {
+  function ancestorIdsOf(id: string, pos: Map<string, { parent: string | null; ord: string }>): string[] {
     const out: string[] = []
     const seen = new Set<string>([id])
     let cur = pos.get(id)?.parent ?? null

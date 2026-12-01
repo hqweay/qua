@@ -52,7 +52,7 @@ type Row = Record<string, unknown>
 const blockRow = (bid: string, text: string, parent: string | null = null): Row => ({
   id: bid,
   parent,
-  left: null,
+  ord: null,
   content: JSON.stringify(text.length > 0 ? [{ id: `${bid}-t`, t: 'text', v: text }] : []),
   created: 1,
   modified: 1,

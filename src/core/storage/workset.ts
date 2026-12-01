@@ -12,9 +12,9 @@
  *
  * - **已加载的 id 不换对象、不改内容**：本地编辑（op 写入）永远比缓存行新；
  *   只有新 id 才建对象。
- * - **新块按 `parent`／`left` 接进已加载的父块**：`left` 由 `rowsToWorkspace` 的
- *   兄弟链投影给出；找不到前兄弟（未加载）就落在最前。顺序只在「已加载的兄弟之间」
- *   有保证——这不是新约束，部分装载下本来就没有完整的兄弟表。
+ * - **新块按 `parent`／`ord` 接进已加载的父块**：`ord` 由 `rowsToWorkspace` 的
+ *   同层排序给出；按 `(ord,id)` 二分落位。顺序只在「已加载的兄弟之间」有保证
+ *   ——这不是新约束，部分装载下本来就没有完整的兄弟表。
  * - **已加载块若在新行里换了父**（例如先作为顶层根加载、后来父块也被装载）：
  *   从旧位置摘下来再接过去。反过来（本地刚移动过、缓存行还是旧父）不会发生：
  *   本地移动会改 `children`，而行缓存只在装载时写。
@@ -238,8 +238,8 @@ export class Workset {
    * **把一批行接进树上**——装载的唯一入口：只投影这一批，增量挂接、增量索引。
    *
    * 为什么不是「攒着一起投影」：那样每装一窗都要 O(已装) 重算，10 万块分 50 窗要 31 秒
-   * （实测），而一次装完只要 0.39 秒。窗口是 **DFS 前缀**，所以新块永远接在已装兄弟后面：
-   * `left` 只用来定位「接在哪一位」，不需要整树 diff。
+   * （实测），而一次装完只要 0.39 秒。窗口是 **DFS 前缀**，所以新块总能按 `ord`
+   * 定位「接在哪一位」，不需要整树 diff。
    *
    * 已装块的对象与内容一律不动（本地未落盘的编辑永远比缓存行新）——这也是「同一个 id
    * 只有一个对象」这条的落点。
@@ -259,12 +259,10 @@ export class Workset {
     if (frag.size === 0) return
 
     const rowParent = new Map<string, string | null>()
-    const rowLeft = new Map<string, string | null>()
     for (const r of incoming.blocks) {
       const id = idOf(r)
       if (id === '') continue
       rowParent.set(id, typeof r.parent === 'string' ? r.parent : null)
-      rowLeft.set(id, typeof r.left === 'string' ? r.left : null)
     }
 
     // 1) 最终对象：已装的用老对象（内容以内存为准）
@@ -308,8 +306,8 @@ export class Workset {
       for (const kid of kids) if (!have.has(kid.id)) target.children.push(kid)
     }
 
-    // 5) 落位：被摘下来的 ＋ 还没在树上的片段根，按 `left` 定位
-    const groups = new Map<string | null, { id: string; left: string | null }[]>()
+    // 5) 落位：被摘下来的 ＋ 还没在树上的片段根，按 `ord` 插进兄弟序
+    const groups = new Map<string | null, string[]>()
     for (const [id, info] of frag) {
       // 父也在片段里 ⇒ 4) 已经把它的 children 摆好了，这里再挂一次就是重复
       if (info.parent !== null) continue
@@ -317,9 +315,8 @@ export class Workset {
       if (!unplaced && !moved.has(id)) continue
       const pid = finalParent.get(id) ?? null
       const slot = groups.get(pid)
-      const entry = { id, left: rowLeft.get(id) ?? null }
-      if (slot) slot.push(entry)
-      else groups.set(pid, [entry])
+      if (slot) slot.push(id)
+      else groups.set(pid, [id])
     }
     /** 索引要接的：新块里的「顶层新块」＋ 换过位置的块 */
     const entries: { block: Block; parent: string | null }[] = []
@@ -327,11 +324,22 @@ export class Workset {
     for (const [pid, slot] of groups) {
       const holder = pid === null ? null : this.store.loadedObject(pid)
       const list = holder ? holder.children : this.store.blocks
-      const anchor = slot[0]!.left
-      const at = anchor === null ? -1 : list.findIndex((b) => b.id === anchor)
-      const blocks = slot.map((s) => obj.get(s.id)!)
-      if (at >= 0) list.splice(at + 1, 0, ...blocks)
-      else list.unshift(...blocks)
+      /**
+       * 窗口是 DFS 前缀，同一父下新到的兄弟通常排在已装兄弟之后；但窗口也可能
+       * 从一棵子树的中间开始，所以按 `(ord,id)` 定位而不是「接在末尾」。
+       * 老对象的 `ord` 已经是持久值；新对象从行里带进来。
+       */
+      for (const id of slot) {
+        const b = obj.get(id)!
+        let lo = 0
+        let hi = list.length
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1
+          if (compareOrder(list[mid]!, b) < 0) lo = mid + 1
+          else hi = mid
+        }
+        list.splice(lo, 0, b)
+      }
     }
     for (const [id] of frag) {
       const pid = finalParent.get(id) ?? null
@@ -349,6 +357,13 @@ export class Workset {
     this.store.indexLoaded(entries)
   }
 
+}
+
+/** 同层兄弟序：`(ord,id)`；缺 `ord` 的旧夹具退回 id，保证确定性 */
+function compareOrder(a: Block, b: Block): number {
+  const ao = a.ord ?? a.id
+  const bo = b.ord ?? b.id
+  return ao < bo ? -1 : ao > bo ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
 }
 
 /** 同组行（props／aliases／lists）按 block 整组替换：新读面给的是这块的当前全集 */

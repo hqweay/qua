@@ -63,7 +63,7 @@ export interface Migration {
  * 列的分工与「为什么这么分」在 `src/core/storage/db-rows.ts`（编码层）；这里只有 SQL。
  *
  * 三条口径：
- *   · **`parent`／`left` 不设外键**：写入顺序按 op 流来，子块可能先于父块落行
+ *   · **`parent`／`ord` 不设外键**：写入顺序按 op 流来，子块可能先于父块落行
  *     （`insert` 一棵子树时 op 是逐块报的）。设了外键就会把「顺序」变成一个必须满足的前提，
  *     而那个前提在并发/重放里不成立 —— 真出现悬空指针时，读路径按「当顶层」兜底，不报错也不丢块。
  *   · **子表也不设外键**：删一块时由写入端显式删它的属性/地址/露面行（`db-rows.ts` 的
@@ -77,7 +77,7 @@ create table if not exists ${DB_TABLES.block} (
   content text not null,
   annos text,
   parent text,
-  left text,
+  ord text,
   created integer not null,
   modified integer not null,
   deleted integer,
@@ -87,7 +87,7 @@ create table if not exists ${DB_TABLES.block} (
   query text,
   type text
 );
-create index if not exists idx_Block_parent_left on ${DB_TABLES.block}(parent, left);
+create index if not exists idx_Block_parent_ord on ${DB_TABLES.block}(parent, ord);
 create index if not exists idx_Block_date on ${DB_TABLES.block}(date);
 create index if not exists idx_Block_deleted on ${DB_TABLES.block}(deleted) where deleted is not null;
 create index if not exists idx_Block_kind on ${DB_TABLES.block}(kind) where kind is not null;
@@ -177,7 +177,7 @@ create virtual table if not exists ${DB_TABLES.blockGram} using fts5(
  * 内容形状，派生表只在 v12 及之后存在。旧目标版本的测试库／历史迁移因此保持各自形状。
  *
  * 三处形状口径：
- *   · `BlockIndex.path` 由 `parent`/`left` 物化（定长段、段间 `/`），前缀查询＝子树、
+ *   · `BlockIndex.path` 由 `parent`/`ord` 物化（定长段、段间 `/`），前缀查询＝子树、
  *     字典序＝先序；`root` 是顶层祖先（自己也可能是根）；`hidden=1` 表示自己或祖先被软删。
  *   · `BlockRelation` 按 `(from_id, to_id, kind)` 去重：它回答「谁指向谁」，不存计数与
  *     属性 id（那些仍从内容行算）。`from_root` 让反链按来源根聚合，不必回查 `BlockIndex`。
@@ -547,6 +547,28 @@ export const MIGRATIONS: Migration[] = [
       writeMeta(db, META_KEYS.ftsRowidSeq, '0')
     },
   },
+  {
+    to: 19,
+    up: (db) => {
+      /**
+       * **兄弟序从 `left` 指针改成 `ord` 值**：`Block` 少一列、多一列，内容形状变了。
+       * 按原型纪律作废旧形状：内容与 `op_log` 一起清掉，渲染层重新 seed；
+       * 派生表清空并打回 `pending`，不让旧 path/边与新内容共存。
+       */
+      for (const t of DB_CONTENT_TABLES) db.exec(`drop table if exists ${t}`)
+      db.exec(`drop table if exists ${DB_TABLES.opLog}`)
+      db.exec(DDL)
+      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
+      db.exec(`delete from ${DB_TABLES.blockFts}`)
+      db.exec(`delete from ${DB_TABLES.blockGram}`)
+      db.exec(`delete from ${DB_TABLES.blockFtsMap}`)
+      db.exec(`delete from ${DB_TABLES.blockIndex}`)
+      db.exec(`delete from ${DB_TABLES.blockRelation}`)
+      writeMeta(db, META_KEYS.ftsState, 'pending')
+      writeMeta(db, META_KEYS.ftsRowidSeq, '0')
+      writeMeta(db, META_KEYS.derivedState, 'pending')
+    },
+  },
 ]
 
 export type OpenResult =
@@ -832,15 +854,12 @@ export function searchFts(db: Db, match: string, limit: number, offset = 0, sour
 export interface RowWrite {
   table: 'Block' | 'BlockProperty' | 'BlockAlias' | 'BlockList' | 'meta' | 'BlockFTS' | 'BlockFTSMap' | 'BlockGram'
   /**
-   * `relink` ＝ **兄弟链维护**：`Block.left` 是「前一个兄弟」的 id，所以一个块换位置时
-   * 有两个邻居要跟着改（旧位置的后继、新位置的后继），光写自己那一格会让链断掉 ——
-   * 断链不会报错，只会在下次装载时把顺序排错。
-   * 这两条改法只依赖 `left`／`parent` 两列，不需要块语义，所以留在主进程。
-   *
+   * `upsert` 这一行可能还不存在（新块、新属性），缺的列必须有默认值或由调用方给全；
+   * `update` 这一行**必须已经存在**（改一个已存在块的正文／一格属性）。
    * `insert` 只给 FTS 用：contentless 表要**显式 rowid**（分配归渲染层的 `BlockFTSMap`），
    * 通用 upsert 的列合并语义在这里没有意义。`clear` 是整表清空（重建索引的第一步）。
    */
-  op: 'upsert' | 'update' | 'delete' | 'relink' | 'insert' | 'clear'
+  op: 'upsert' | 'update' | 'delete' | 'insert' | 'clear'
   key: Record<string, string | number | null>
   values?: Record<string, string | number | null>
 }
@@ -866,7 +885,7 @@ const WRITABLE = new Set<string>([
  * 不校验就等于把「拼 SQL」的入口交给了对面；校验之后最坏情况只是「写错一格」。
  */
 const COLUMNS: Record<string, ReadonlySet<string>> = {
-  Block: new Set(['id', 'content', 'annos', 'parent', 'left', 'created', 'modified', 'deleted', 'display', 'kind', 'date', 'query', 'type']),
+  Block: new Set(['id', 'content', 'annos', 'parent', 'ord', 'created', 'modified', 'deleted', 'display', 'kind', 'date', 'query', 'type']),
   BlockProperty: new Set(['block', 'name', 'pos', 'multi', 'value']),
   BlockAlias: new Set(['block', 'pos', 'name', 'norm']),
   BlockList: new Set(['block', 'list']),
@@ -912,18 +931,6 @@ function sqlOf(w: RowWrite): string {
     if (vals.length === 0) throw new Error(`row write: update ${w.table} with no values`)
     return `update ${w.table} set ${vals.map((c) => `${c} = ?`).join(', ')} where ${where}`
   }
-  if (w.op === 'relink') {
-    /**
-     * 兄弟链的两条维护语句（见 `RowWrite.op` 的说明）：
-     *   ① 旧位置的后继（`left` 指着我）改指我的旧前驱 —— 我的旧前驱从**库里现读**，
-     *      因为模型里已经没有旧位置那份兄弟列表了；
-     *   ② 新位置的后继（`parent`／`left` 等于我的新落点）改指我。
-     *
-     * 顺序不能换：① 读的是**改之前**那一行的 `left`，先写我自己那一格就把它冲掉了。
-     * 两条都带 `id <> ?`：我自己也在「left 指着我」的集合里（挪到首位时），不能把自己改坏。
-     */
-    return relinkSql(w.table)[0]
-  }
   const cols = [...new Set([...keys, ...vals])]
   const set = cols.filter((c) => !keys.includes(c))
   const insert = `insert into ${w.table} (${cols.join(', ')}) values (${cols.map(() => '?').join(', ')})`
@@ -935,30 +942,6 @@ function sqlOf(w: RowWrite): string {
  * 参数顺序必须与 `sqlOf` 拼出来的占位符顺序**逐字对齐**：
  * `update` 是 `set` 在前、`where` 在后；其余是 `where`／`values` 按列名合并的顺序。
  */
-/**
- * 兄弟链的两条维护语句（`relink` 用；参数顺序与调用处逐字对齐）。
- *
- * 为什么这两条留在主进程而不是编码层：它们只依赖 `left`／`parent` 两列与 id，
- * **不认识块**。放进编码层反而要把「怎么写 SQL」搬到渲染层去。
- */
-function relinkSql(table: string): [string, string] {
-  return [
-    /**
-     * 旧后继：**同一旧父下** `left` 指向我那一行。
-     *
-     * 旧父从「我自己改之前那一行」现读（主键点查），再用 `(parent,left)` 索引找人 ——
-     * 原来的 `where left = ?` 没有索引，每放一个块都要全表扫一遍。
-     * 用 `is` 而不是 `=`：顶层 parent 是 NULL，`= NULL` 永远不成立，会把顶层后继漏掉。
-     * 新块没有旧行 ⇒ 两个子查询都是 NULL，索引空查（不会退化成扫描）。
-     * `?1` 重复引用同一参数，调用处只绑一次。
-     */
-    `update ${table}
-        set left = (select left from ${table} where id = ?1)
-      where parent is (select parent from ${table} where id = ?1) and left = ?1 and id <> ?1`,
-    `update ${table} set left = ? where parent is ? and left is ? and id <> ?`,
-  ]
-}
-
 function argsOf(w: RowWrite): (string | number | null)[] {
   if (w.op === 'update') {
     const vals = Object.keys(w.values ?? {}).map((c) => w.values![c] ?? null)
@@ -976,7 +959,7 @@ function argsOf(w: RowWrite): (string | number | null)[] {
  * 要等到重开之后才发现字没了。
  */
 /**
- * **语句缓存**：SQL 文本是有限形状（行写按表/列组合、relink 两条、派生计划三种），
+ * **语句缓存**：SQL 文本是有限形状（行写按表/列组合、派生计划三种），
  * 每次 `prepare` 都要重新解析。批量导入 100k 块约几十万次 prepare；
  * 按 DB 对象缓存，关库/换库时随 WeakMap 一起回收。
  */
@@ -996,20 +979,6 @@ function stmtOf(db: Db, sql: string): ReturnType<Db['prepare']> {
 }
 
 function runWrite(db: Db, w: RowWrite): number {
-  /**
-   * `relink` 是两条语句 ⇒ 分开执行（`prepare().run()` 一次只吃一条）。
-   * 用 `exec` 会丢掉参数绑定，所以这里按 `;` 切开、各自 `run`。
-   */
-  if (w.op === 'relink') {
-    const id = w.key.id as string
-    const parent = (w.values?.parent ?? null) as string | null
-    const left = (w.values?.left ?? null) as string | null
-    const [fixOld, fixNew] = relinkSql(w.table)
-    // fixOld 用 ?1 重复引用同一个 id：一次绑定
-    let n = Number(stmtOf(db, fixOld).run(id).changes)
-    n += Number(stmtOf(db, fixNew).run(id, parent, left, id).changes)
-    return n
-  }
   const r = stmtOf(db, sqlOf(w)).run(...argsOf(w))
   const n = Number(r.changes)
   if (w.op === 'update' && n === 0) {

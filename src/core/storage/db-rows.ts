@@ -15,18 +15,18 @@
  *
  * | 表 | 装什么 | 为什么单独一张 |
  * |---|---|---|
- * | `Block` | `id`／`content`／`annos`／`created`／`modified` ＋ 落库编码的 `parent`／`left` | 关系库里没有嵌套数组，父子与兄弟序必须落成列 |
+ * | `Block` | `id`／`content`／`annos`／`created`／`modified` ＋ 落库编码的 `parent`／`ord` | 关系库里没有嵌套数组，父子与兄弟序必须落成列 |
  * | `BlockProperty` | 属性袋（`_icon`、`_tags`、字段值…） | 一格一行：改一个属性只写那一格 |
  * | `BlockAlias` | 地址（`_aliases`，有序，首个是主名） | 地址是**身份**，要被按名字查 |
  * | `BlockList` | 露面（`_lists`：page／tag） | 露面是集合，与「有什么数据」是两套语义 |
  *
  * ## 四条编码口径
  *
- * 1. **`parent`／`left` 是落库编码，不是运行模型的字段**（`Block` 只有 `children`）。
- *    投影只在一个方向发生：装载 `left` → 建 `children`；写入 `children` → 生成 `(parent, left)`。
- *    **同一层里不许各存一份。**
+ * 1. **`parent`／`ord` 是落库编码，不是运行模型的第二套真相**（`Block` 的运行时序是 `children`，
+ *    `ord` 是同一层的顺序值）。投影只在一个方向发生：装载 `ord` → 建 `children`；
+ *    写入 `children` → 写 `ord`。**同一层里不许各存一份。**
  * 2. **op 里已经带着位置**（`BlockPatch` 的 `parent` ＋ `prev`，见 `core/kb/types.ts`）：
- *    落库当场把 `prev` 解析成 `left`，**不重新算一遍**。位置只有一份来源，
+ *    落库当场读模型里这一块已经算好的 `ord`，**不重新算一遍**。位置只有一份来源，
  *    写库不会因为「算的时候树已经变了」而把块放到别处。
  * 3. **数组拆行，且必须能区分「单值」与「一元数组」**：`_tags`／`_belongsTo`／`_items`／
  *    `_fieldDefs`／`_ownProps` 都是**有序**的字符串列表，拆成多行 ＋ `pos` 才查得动；
@@ -52,6 +52,7 @@
 import { ALIASES_PROP, DELETED_AT_PROP, DISPLAY_PROP, LISTS_PROP, type Block, type BlockList } from '../model/model.ts'
 import { META_KEYS } from '../identity/library.ts'
 import { normalizeAlias } from '../identity/address-key.ts'
+import { normalizeOrds } from '../model/order.ts'
 import type { Op } from '../kb/types.ts'
 import type { Workspace } from './shape.ts'
 import { walkForest } from '../model/walk.ts'
@@ -98,19 +99,13 @@ export interface RowWrite {
   /**
    * `upsert` 这一行可能还不存在（新块、新属性、新地址）；
    * `update` 这一行**必须已经存在**（改一个已存在块的正文／时刻／软删标记）；
-   * `relink` 写这一块的位置，并**把兄弟链修好**（见 `chainRelink`）。
    * `insert` 只给 FTS 用（contentless 需要显式 rowid）；`clear` 整表清空（重建索引）。
    *
    * 为什么必须分开 `update` 与 `upsert`：SQLite 的 `insert … on conflict do update`
    * **先校验 NOT NULL**，所以「只改一列」走 upsert 会撞 `NOT NULL constraint failed`（实测）。
    * 而 `update` 匹配不到行会报错——「改一个盘上没有的块」是 bug，不该静默变成插入。
-   *
-   * 为什么 `relink` 必须是一个独立动词：`left` 是**前兄弟指针**，它有两个邻居 ——
-   * 光写自己那一格，旧位置的后继还指着你（它现在没有前驱了，会变成链头 ⇒ 顺序乱），
-   * 新位置的后继还指着你的前驱（你会被跳过）。两条都得改，且只有落库这一侧
-   * 知道「谁接在谁后面」。见 `electron/library/sqlite.ts` 的 `relinkSql`。
    */
-  op: 'upsert' | 'update' | 'delete' | 'relink' | 'insert' | 'clear'
+  op: 'upsert' | 'update' | 'delete' | 'insert' | 'clear'
   key: Record<string, string | number | null>
   values?: Record<string, string | number | null>
 }
@@ -184,18 +179,17 @@ export function probeOf(forest: readonly Block[], ids: Iterable<string>): Forest
 }
 
 /**
- * 整片森林的「id → 位置」表（`parent` ＋ `left`）。
+ * 整片森林的「id → 位置」表（`parent` ＋ `ord`）。
  *
  * 与 `walkForest` 的口径一致（**含被软删的块**：软删不摘树，行必须保住原位）。
  * 用在「整份写」与测试里；增量写不需要它（op 自带 `parent`／`prev`）。
  */
-export function positionsOf(forest: readonly Block[]): Map<string, { parent: string | null; left: string | null }> {
-  const out = new Map<string, { parent: string | null; left: string | null }>()
+export function positionsOf(forest: readonly Block[]): Map<string, { parent: string | null; ord: string }> {
+  const out = new Map<string, { parent: string | null; ord: string }>()
   walkForest(
     forest,
     (b, ctx) => {
-      const prev = ctx.index === 0 ? null : (ctx.parent ? ctx.parent.children[ctx.index - 1] : forest[ctx.index - 1])
-      out.set(b.id, { parent: ctx.parent?.id ?? null, left: prev?.id ?? null })
+      out.set(b.id, { parent: ctx.parent?.id ?? null, ord: b.ord ?? b.id })
     },
     { includeDeleted: true },
   )
@@ -213,7 +207,7 @@ export function positionsOf(forest: readonly Block[]): Map<string, { parent: str
  * 三张子表**先按块清空再写**：清空这一步不是可选的——一个块上的属性可以被删掉，
  * 只写「现在有的那些」会把已经删掉的那一行留在库里，读回来它就复活了。
  */
-function blockWrites(b: Block, pos: { parent: string | null; left: string | null }): RowWrite[] {
+function blockWrites(b: Block, pos: { parent: string | null; ord: string }): RowWrite[] {
   const id = b.id
   return [
     blockRow(b, pos),
@@ -226,13 +220,13 @@ function blockWrites(b: Block, pos: { parent: string | null; left: string | null
   ]
 }
 
-function blockRow(b: Block, pos: { parent: string | null; left: string | null }): RowWrite {
+function blockRow(b: Block, pos: { parent: string | null; ord: string }): RowWrite {
   const props = b.props ?? {}
   const values: Record<string, string | number | null> = {
     content: JSON.stringify(b.content),
     annos: b.annos === undefined || b.annos.length === 0 ? null : JSON.stringify(b.annos),
     parent: pos.parent,
-    left: pos.left,
+    ord: pos.ord,
     created: b.created,
     modified: b.modified,
     // 软删标记是**墙钟毫秒**（原位软删），不是布尔：恢复要能说清「什么时候删的」
@@ -339,7 +333,7 @@ function listRows(block: string, raw: unknown): RowWrite[] {
  * 「块长成哪几行」只有这一份答案——桌面读面走 SQL（行在库里），
  * web 单库的内存读面从模型现场编码；两边各写一份列编码，读回来就是两种块。
  */
-export function rowsOfBlock(b: Block, pos: { parent: string | null; left: string | null }): {
+export function rowsOfBlock(b: Block, pos: { parent: string | null; ord: string }): {
   block: Record<string, unknown>
   props: Record<string, unknown>[]
   aliases: Record<string, unknown>[]
@@ -370,19 +364,21 @@ export function metaWrites(ws: StoredWorkspace): RowWrite[] {
  */
 export function workspaceToRowWrites(ws: StoredWorkspace): RowWrite[] {
   const out: RowWrite[] = []
+  // 全量写是「库长成什么样」的唯一出口：缺 ord 的夹具/旧形状先按兄弟序补齐，
+  // 不把 id 当顺序写进库（否则重载会按 id 排，而不是按用户看到的顺序）。
+  normalizeOrds(ws.blocks)
   /**
-   * 走 `walkForest`（块树遍历的唯一入口）：它给的 `ctx.parent`／`ctx.index` 就是落库要的
-   * `parent`／`left` 的原料 —— 左兄弟 = 同一层里 `index - 1` 那一块。
+   * 走 `walkForest`（块树遍历的唯一入口）：它给的 `ctx.parent` 就是落库要的父，
+   * 同层的顺序值取块上已经算好的 `ord`。
    */
   walkForest(
     ws.blocks,
     (b, ctx) => {
-      const left = ctx.index === 0 ? null : (ctx.parent ? ctx.parent.children[ctx.index - 1] : ws.blocks[ctx.index - 1])
       /**
        * 整份写不需要「先清这块的旧行」：调用方已经把四张内容表清空了
        * （`replaceContentRows` 在同一事务里做）——留着那些 delete 只是白写一遍。
        */
-      for (const w of blockWrites(b, { parent: ctx.parent?.id ?? null, left: left?.id ?? null })) {
+      for (const w of blockWrites(b, { parent: ctx.parent?.id ?? null, ord: b.ord ?? b.id })) {
         if (w.op !== 'delete') out.push(w)
       }
     },
@@ -495,20 +491,11 @@ export function rowWritesFor(
             break
           }
           /**
-           * 位置**只从 op 拿**（`parent` ＋ `prev`）：落库当场解析成 `left`，
-           * 不重新算一遍。位置只有一份来源 —— 算的时候树可能已经变了。
-           *
-           * ⚠️ 整块写会把这一行的 `parent`／`left` 一起覆盖，但**兄弟链还有两个邻居**：
-           * 旧位置的后继（还指着我）与新位置的后继（还指着我的前驱）。
-           * 不修它们，链就断了 —— 断链不报错，只会在下次装载时把顺序排错
-           * （`tests/storage/db-rows.test.ts` 的「首位插入」「中间块移走」两条钉着它）。
+           * 位置**只从 op 拿**（`parent` ＋ `prev`），但落库写的是 `ord`：
+           * 模型已经按 prev 把新块放进 siblings，ord 是它在这一层的位置值。
+           * 不再有兄弟链的后继修补（`relink`）—— `ord` 不依赖邻居指针。
            */
-          /**
-           * ⚠️ **`relink` 必须排在这一行之前**：它的第一条语句要读「我改之前的前驱」，
-           * 先写我自己那一格就把它冲掉了（实测：中间块移走后原位置顺序错成 `a,z,m`）。
-           */
-          out.push({ table: 'Block', op: 'relink', key: { id: op.id }, values: { parent: op.value.parent, left: op.value.prev ?? null } })
-          out.push(...blockWrites(b, { parent: op.value.parent, left: op.value.prev ?? null }))
+          out.push(...blockWrites(b, { parent: op.value.parent, ord: b.ord ?? b.id }))
           break
         }
         const values: Record<string, string | number | null> = {}
@@ -627,6 +614,8 @@ export function rowsToWorkspace(raw: RawLibraryRows): StoredWorkspace {
     }
     const annos = json<Block['annos']>(r.annos, undefined)
     if (annos !== undefined && annos !== null && annos.length > 0) b.annos = annos
+    const ord = str(r.ord)
+    if (ord !== null) b.ord = ord
     blocks.set(b.id, b)
   }
 
@@ -680,19 +669,28 @@ export function rowsToWorkspace(raw: RawLibraryRows): StoredWorkspace {
     b.props = { ...(b.props ?? {}), [LISTS_PROP]: [...prev, list] }
   }
 
-  // 树：`left` 是源，`children` 是投影（单向）
-  const byParent = new Map<string | null, { id: string; left: string | null }[]>()
+  // 树：`ord` 是源，`children` 是投影（按 (ord, id) 排序）；旧夹具没有 ord 时按行序兜底
+  const byParent = new Map<string | null, { id: string; ord: string | null; at: number }[]>()
+  let at = 0
   for (const r of raw.blocks) {
     const id = str(r.id)!
     const parent = str(r.parent)
     // 父不在库里 ⇒ 当顶层：否则它和整棵子树都读不出来
     const key = parent !== null && blocks.has(parent) ? parent : null
     const list = byParent.get(key) ?? []
-    list.push({ id, left: str(r.left) })
+    list.push({ id, ord: str(r.ord), at: at++ })
     byParent.set(key, list)
   }
   const children = new Map<string | null, Block[]>()
-  for (const [parent, rows] of byParent) children.set(parent, chainOrder(rows).map((id) => blocks.get(id)!))
+  for (const [parent, rows] of byParent) {
+    if (rows.every((r) => r.ord === null)) rows.sort((a, b) => a.at - b.at)
+    else rows.sort((a, b) => {
+      const ao = a.ord ?? ''
+      const bo = b.ord ?? ''
+      return ao < bo ? -1 : ao > bo ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+    })
+    children.set(parent, rows.map((r) => blocks.get(r.id)!))
+  }
   for (const [parent, list] of children) {
     if (parent === null) continue
     const b = blocks.get(parent)
@@ -706,38 +704,6 @@ export function rowsToWorkspace(raw: RawLibraryRows): StoredWorkspace {
     activeId: meta[META_KEYS.activeId] ?? '',
     savedAt: Number.isFinite(savedAt) ? savedAt : 0,
   }
-}
-
-/**
- * 兄弟链 → 顺序数组。
- *
- * `left` 记的是**前一个兄弟**的 id，所以「谁接在谁后面」要把边反过来读。
- * 两个断点都不许丢块：指向不存在的前兄弟（悬空）当链头；两条都声称接在同一个人后面（分叉）
- * 时后来的那个也当链头。走不到的（成环）最后按 id 补在末尾。
- */
-function chainOrder(rows: readonly { id: string; left: string | null }[]): string[] {
-  const known = new Set(rows.map((r) => r.id))
-  const next = new Map<string, string>()
-  const heads: string[] = []
-  for (const r of rows) {
-    if (r.left === null || !known.has(r.left) || r.left === r.id || next.has(r.left)) heads.push(r.id)
-    else next.set(r.left, r.id)
-  }
-  // 链头之间按 id 定序（`left: null` 的不必然只有一个：森林可以有多个根）
-  heads.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-  const out: string[] = []
-  const seen = new Set<string>()
-  const walk = (start: string): void => {
-    let cur: string | undefined = start
-    while (cur !== undefined && !seen.has(cur)) {
-      seen.add(cur)
-      out.push(cur)
-      cur = next.get(cur)
-    }
-  }
-  for (const h of heads) walk(h)
-  for (const id of [...known].sort()) if (!seen.has(id)) walk(id)
-  return out
 }
 
 /* ------------------------------------------------------------ 取值小工具 */

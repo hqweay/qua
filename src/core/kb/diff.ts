@@ -750,6 +750,8 @@ function canonical(v: unknown): unknown {
  */
 export function forestFingerprint(forest: readonly Block[]): string {
   const out: unknown[] = []
+  // `ord`（兄弟链的字符串序）是渲染/装载用的顺序元数据：先序已由 children 数组承载，
+  // 从日志重放不重算它。比较状态时整棵树都不比这一格，否则「只凭日志」会被一个可再生的键打红。
   walkForest(forest, (b) => void out.push(canonical(b)), { includeDeleted: true })
-  return JSON.stringify(out)
+  return JSON.stringify(out, (key, value) => (key === 'ord' ? undefined : value))
 }

@@ -67,7 +67,7 @@ const blockRow = (id: string, extra: Record<string, string | number | null> = {}
   table: 'Block',
   op: 'upsert',
   key: { id },
-  values: { content: '[]', created: 1, modified: 1, parent: null, left: null, ...extra },
+  values: { content: '[]', created: 1, modified: 1, parent: null, ord: id, ...extra },
 })
 
 /* ------------------------------------------------------------ ① 偏大 ⇒ 拒绝 */
@@ -122,8 +122,8 @@ test('v8 → v9：只加 FTS 表，内容行原样留着（第一次不丢内容
   assert.equal(hasContent(first.db!), true)
   first.db!.close()
 
-  const r = openLibraryDb(file)
-  assert.equal(r.status, 'migrated', `v8 应当被迁移到当前版本，实际 ${r.status}`)
+  const r = openLibraryDb(file, { target: 9 })
+  assert.equal(r.status, 'migrated', `v8 应当被迁移到 v9，实际 ${r.status}`)
   const db = r.db!
   const tables = (db.prepare("select name from sqlite_master where type='table'").all() as { name: string }[]).map((t) => t.name)
   assert.ok(tables.includes(DB_TABLES.blockFts), `迁移后应当建出 BlockFTS：${tables.join(',')}`)
@@ -152,8 +152,8 @@ test('v9 → v10：索引行加来源维度＝两张派生表作废重建，内�
   ])
   first.db!.close()
 
-  const r = openLibraryDb(file)
-  assert.equal(r.status, 'migrated', `v9 应当被迁移到当前版本，实际 ${r.status}`)
+  const r = openLibraryDb(file, { target: 10 })
+  assert.equal(r.status, 'migrated', `v9 应当被迁移到 v10，实际 ${r.status}`)
   const db = r.db!
   assert.equal(hasContent(db), true, '派生表作废不连累内容')
   assert.equal(readMeta(db, META_KEYS.name), '我的库', '库级 meta 不许动')
@@ -186,7 +186,7 @@ test('v17 → v18：检索文档多两路来源 ⇒ 只作废索引（含子串�
   assert.equal(searchFts(first.db!, 'seg : "旧索引"', 10).length, 1)
   first.db!.close()
 
-  const r = openLibraryDb(file)
+  const r = openLibraryDb(file, { target: 18 })
   assert.equal(r.status, 'migrated', `v17 应当被迁移到 v18，实际 ${r.status}`)
   const db = r.db!
   assert.equal(hasContent(db), true, '索引作废不连累内容')
@@ -214,7 +214,7 @@ test('v8 → v9：迁移前快照失败 ⇒ 中止迁移（保内容迁移没有
     const placeholder = join(backupDir, `${fixed}-before-migrate-v8.db`)
     writeFileSync(placeholder, 'not-a-db')
 
-    const r = openLibraryDb(file)
+    const r = openLibraryDb(file, { target: 9 })
     assert.equal(r.status, 'migrate-failed', `快照失败必须中止，实际 ${r.status}`)
     assert.equal(r.version, 8, '失败后主库应当还是旧版本')
 
@@ -240,8 +240,8 @@ test('v7 → v8：`QuerySpec.scope` 退场 ⇒ 旧条件形状作废（不能把
   assert.equal(hasContent(first.db!), true)
   first.db!.close()
 
-  const r = openLibraryDb(file)
-  assert.equal(r.status, 'migrated', `v7 应当被迁移到当前版本，实际 ${r.status}`)
+  const r = openLibraryDb(file, { target: 8 })
+  assert.equal(r.status, 'migrated', `v7 应当被迁移到 v8，实际 ${r.status}`)
   assert.equal(hasContent(r.db!), false, '内容随旧范围形状一起作废（渲染层会重新 seed）')
   r.db!.close()
 })
@@ -254,8 +254,8 @@ test('v4 → v5：查询条件换了形状 ⇒ 只丢内容（旧 `_query` 读�
   assert.equal(hasContent(first.db!), true)
   first.db!.close()
 
-  const r = openLibraryDb(file)
-  assert.equal(r.status, 'migrated', `v4 应当被迁移到当前版本，实际 ${r.status}`)
+  const r = openLibraryDb(file, { target: 5 })
+  assert.equal(r.status, 'migrated', `v4 应当被迁移到 v5，实际 ${r.status}`)
   assert.equal(hasContent(r.db!), false, '内容随旧条件形状一起作废（渲染层会重新 seed）')
   r.db!.close()
 })
@@ -281,8 +281,8 @@ test('v15 → v16：地址的归一化键一次回填，原样拼写与内容不
   first.db!.exec(`update ${DB_TABLES.alias} set norm = null`)
   first.db!.close()
 
-  const r = openLibraryDb(file)
-  assert.equal(r.status, 'migrated', `v15 应当被迁移到当前版本，实际 ${r.status}`)
+  const r = openLibraryDb(file, { target: 16 })
+  assert.equal(r.status, 'migrated', `v15 应当被迁移到 v16，实际 ${r.status}`)
   const db = r.db!
   const rows = db.prepare(`select name, norm from ${DB_TABLES.alias} order by name`).all() as { name: string; norm: string }[]
   assert.deepEqual(
@@ -492,13 +492,13 @@ test('当前 schema 的表形状：四张内容表 ＋ settings／meta／op_log�
   )
 })
 
-test('Block 的列形状是契约：`parent`／`left` 是落库编码，`deleted` 是软删时刻', () => {
+test('Block 的列形状是契约：`parent`／`ord` 是落库编码，`deleted` 是软删时刻', () => {
   const file = tmpDb()
   const r = openLibraryDb(file)
   const db = r.db!
   const cols = (db.prepare(`pragma table_info(${DB_TABLES.block})`).all() as { name: string }[]).map((c) => c.name)
   db.close()
-  for (const c of ['id', 'content', 'annos', 'parent', 'left', 'created', 'modified', 'deleted']) {
+  for (const c of ['id', 'content', 'annos', 'parent', 'ord', 'created', 'modified', 'deleted']) {
     assert.ok(cols.includes(c), `Block 少了列 ${c}：${cols.join(',')}`)
   }
 })

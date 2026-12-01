@@ -154,14 +154,14 @@ test('v11 → v12：只加派生表/索引，内容与库级 meta 原样；状�
   const first = openLibraryDb(file, { target: 11 })
   assert.equal(first.status, 'created', '先造一个 v11 的库')
   applyRowWrites(first.db!, [
-    { table: 'Block', op: 'upsert', key: { id: 'keep-me' }, values: { content: '[]', created: 1, modified: 1, parent: null, left: null } },
+    { table: 'Block', op: 'upsert', key: { id: 'keep-me' }, values: { content: '[]', created: 1, modified: 1, parent: null, ord: 'a' } },
   ])
   writeMeta(first.db!, META_KEYS.name, '我的库')
   first.db!.close()
 
-  const r = openLibraryDb(file)
-  assert.equal(r.status, 'migrated', `v11 应当被迁移到当前版本，实际 ${r.status}`)
-  assert.equal(r.version, DB_SCHEMA_VERSION)
+  const r = openLibraryDb(file, { target: 12 })
+  assert.equal(r.status, 'migrated', `v11 应当被迁移到 v12，实际 ${r.status}`)
+  assert.equal(r.version, 12)
   const db = r.db!
   const tables = (db.prepare("select name from sqlite_master where type='table'").all() as { name: string }[]).map((t) => t.name)
   assert.ok(tables.includes(DB_TABLES.blockIndex), `迁移后应当建出 BlockIndex：${tables.join(',')}`)
@@ -203,7 +203,7 @@ test('v13 → v14：位置行进入增量维护 ⇒ 两张派生表整表作废�
   const first = openLibraryDb(file, { target: 13 })
   assert.equal(first.status, 'created', '先造一个 v13 的库')
   applyRowWrites(first.db!, [
-    { table: 'Block', op: 'upsert', key: { id: 'keep-me' }, values: { content: '[]', created: 1, modified: 1, parent: null, left: null } },
+    { table: 'Block', op: 'upsert', key: { id: 'keep-me' }, values: { content: '[]', created: 1, modified: 1, parent: null, ord: 'a' } },
   ])
   applyRowWrites(first.db!, rebuildDerivedWrites(readContentRows(first.db!)))
   // 一行「上一次重建之后早已不该存在」的残留：清表必须把它也带走
@@ -213,9 +213,9 @@ test('v13 → v14：位置行进入增量维护 ⇒ 两张派生表整表作废�
   assert.equal(readMeta(first.db!, META_KEYS.derivedState), 'ready')
   first.db!.close()
 
-  const r = openLibraryDb(file)
-  assert.equal(r.status, 'migrated', `v13 应当被迁移，实际 ${r.status}`)
-  assert.equal(r.version, DB_SCHEMA_VERSION)
+  const r = openLibraryDb(file, { target: 14 })
+  assert.equal(r.status, 'migrated', `v13 应当被迁移到 v14，实际 ${r.status}`)
+  assert.equal(r.version, 14)
   const db = r.db!
   assert.equal(readMeta(db, META_KEYS.derivedState), 'pending', '两张表都要重铺一轮')
   const count = (table: string): number =>

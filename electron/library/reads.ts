@@ -411,44 +411,16 @@ export function readDependents(
 }
 
 /**
- * 顶层根 id 清单（含软删根），按**文档序**（顶层兄弟链）。
+ * 顶层根 id 清单（含软删根），按**文档序**（`ord`）。
  *
- * 不按 rowid：那是创建序，后建的根可以搬到最前面。链头是 `left is null` 的那一个，
- * 之后每行的 `left` 指向前兄弟。坏链（环／指向不存在的行）不丢根：先把每条能从
- * 链头走到的链铺完，剩下的按 id 排（确定性，且与创建序无关）。
+ * 不按 rowid：那是创建序，后建的根可以搬到最前面。缺 `ord` 时按 id 兜底（确定性）。
  */
 export function readRootIds(db: DatabaseSync): string[] {
-  const rows = db.prepare(LIBRARY_READS.catalogRoots).all() as { id: unknown; prev: unknown }[]
-  const ids: string[] = []
-  const prevOf = new Map<string, string | null>()
-  for (const r of rows) {
-    const id = String(r.id)
-    ids.push(id)
-    prevOf.set(id, r.prev === null || r.prev === undefined ? null : String(r.prev))
-  }
-  const nextOf = new Map<string, string>()
-  for (const id of ids) {
-    const prev = prevOf.get(id)!
-    if (prev !== null && prevOf.has(prev) && !nextOf.has(prev)) nextOf.set(prev, id)
-  }
-  const heads = ids.filter((id) => {
-    const prev = prevOf.get(id)!
-    return prev === null || !prevOf.has(prev) || nextOf.get(prev) !== id
-  })
-  const out: string[] = []
-  const seen = new Set<string>()
-  const walk = (head: string): void => {
-    let cur: string | undefined = head
-    while (cur !== undefined && !seen.has(cur)) {
-      seen.add(cur)
-      out.push(cur)
-      cur = nextOf.get(cur)
-    }
-  }
-  for (const head of heads) walk(head)
-  // 环／重复前兄弟：上面的遍历会走到它们但可能停在环上；剩下的按 id 排，不丢根
-  for (const id of [...ids].sort()) if (!seen.has(id)) walk(id)
-  return out
+  const rows = db.prepare(LIBRARY_READS.catalogRoots).all() as { id: unknown; ord: unknown }[]
+  return rows
+    .map((r) => ({ id: String(r.id), ord: r.ord === null || r.ord === undefined ? String(r.id) : String(r.ord) }))
+    .sort((a, b) => (a.ord < b.ord ? -1 : a.ord > b.ord ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((r) => r.id)
 }
 
 /** 入向关系按目标批查（引用角标的全库计数；派生表 ready 后才可读） */
@@ -485,7 +457,7 @@ export function readIndexRows(db: DatabaseSync, blockIds: readonly string[]): Bl
   return indexRows(db.prepare(LIBRARY_READS.indexByBlock).all(idJson))
 }
 
-/** 一个落点的库后继（`parent` 下 `left = ?` 的那一行；`left` 为 null ＝ 层首） */
+/** 一个落点之后的下一个块（`parent` 下 `ord` 大于锚点的那一行；锚点为空＝层首） */
 export function readIndexFollowing(db: DatabaseSync, parent: string | null, left: string | null): BlockIndexRow | null {
   return indexRows(db.prepare(LIBRARY_READS.indexFollowing).all(parent, left))[0] ?? null
 }

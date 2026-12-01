@@ -48,18 +48,16 @@ const idOfRow = (row: unknown): string => String((row as { id: unknown }).id)
 function seeded(): Db {
   const d = db()
   const rows: RowWrite[] = []
-  const mk = (id: string, parent: string | null, left: string | null, path: string, root: string): void => {
-    rows.push({ table: 'Block', op: 'upsert', key: { id }, values: { content: text(id), created: 1, modified: 1, parent, left } })
+  const mk = (id: string, parent: string | null, ord: string | null, path: string, root: string): void => {
+    rows.push({ table: 'Block', op: 'upsert', key: { id }, values: { content: text(id), created: 1, modified: 1, parent, ord } })
     rows.push({ table: 'BlockIndex', op: 'upsert', key: { block: id }, values: { root, path, hidden: null } })
   }
-  mk('root', null, null, seg(1), 'root')
-  mk('a', 'root', null, `${seg(1)}/${seg(1)}`, 'root')
-  let prev: string | null = null
+  mk('root', null, 'a', seg(1), 'root')
+  mk('a', 'root', 'a', `${seg(1)}/${seg(1)}`, 'root')
   for (let i = 1; i <= 5; i++) {
-    mk(`g${i}`, 'a', prev, `${seg(1)}/${seg(1)}/${seg(i)}`, 'root')
-    prev = `g${i}`
+    mk(`g${i}`, 'a', seg(i), `${seg(1)}/${seg(1)}/${seg(i)}`, 'root')
   }
-  mk('next', null, 'root', seg(2), 'next')
+  mk('next', null, 'b', seg(2), 'next')
   applyRowWrites(d, rows)
   return d
 }

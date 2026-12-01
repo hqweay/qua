@@ -33,8 +33,8 @@ import type { QuerySpec, QueryContext, Block } from '../src/core/index.ts'
 
 const TODAY = '2026-11-19'
 
-function block(id: string, parent: string | null, left: string | null, extra: Record<string, string | number | null> = {}): RowWrite {
-  return { table: 'Block', op: 'upsert', key: { id }, values: { content: '[]', created: 1, modified: 1, parent, left, ...extra } }
+function block(id: string, parent: string | null, ord: string | null, extra: Record<string, string | number | null> = {}): RowWrite {
+  return { table: 'Block', op: 'upsert', key: { id }, values: { content: '[]', created: 1, modified: 1, parent, ord, ...extra } }
 }
 const prop = (b: string, name: string, pos: number, value: unknown, multi = 0): RowWrite => ({
   table: 'BlockProperty',

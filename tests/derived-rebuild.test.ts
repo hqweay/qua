@@ -30,7 +30,7 @@ const pathOf = (writes: readonly RowWrite[], id: string): string =>
 const blockRow = (id: string, parent: string | null = null): Row => ({
   id,
   parent,
-  left: null,
+  ord: null,
   content: '[]',
   created: 1,
   modified: 1,

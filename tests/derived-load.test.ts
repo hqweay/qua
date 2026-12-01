@@ -41,8 +41,8 @@ function tmpDb(): { db: Db; close: () => void } {
   return { db: opened.db, close: () => opened.db!.close() }
 }
 
-function block(id: string, parent: string | null, left: string | null, extra: Record<string, string | number | null> = {}): RowWrite {
-  return { table: 'Block', op: 'upsert', key: { id }, values: { content: '[]', created: 1, modified: 1, parent, left, ...extra } }
+function block(id: string, parent: string | null, ord: string | null, extra: Record<string, string | number | null> = {}): RowWrite {
+  return { table: 'Block', op: 'upsert', key: { id }, values: { content: '[]', created: 1, modified: 1, parent, ord, ...extra } }
 }
 
 const runs = (...rs: (string | { to: string })[]): string =>

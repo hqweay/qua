@@ -74,7 +74,7 @@ export const LIBRARY_FORMAT = 1
  * `migrate` 时跑 `MIGRATIONS` 里那一步**只丢旧形状、不搬数据**的 DDL）。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 18
+export const DB_SCHEMA_VERSION = 19
 
 /**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。
@@ -138,7 +138,7 @@ export const META_KEYS = {
  * 与 `DB_FILE`／`MANIFEST_FILE` 同一类事实，所以和它们放一处。
  */
 export const DB_TABLES = {
-  /** 块：一行一块（`content`／`annos` ＋ 落库编码的 `parent`／`left`） */
+  /** 块：一行一块（`content`／`annos` ＋ 落库编码的 `parent`／`ord`） */
   block: 'Block',
   /** 属性：一格一行（有序字符串列表拆成多行 ＋ `pos`） */
   property: 'BlockProperty',
@@ -180,7 +180,7 @@ export const DB_TABLES = {
   /**
    * 派生位置表（`block` 主键 → `root`／`path`／`hidden`）：派生表，不是第二真相。
    *
-   * `root`／`path` 由 `parent`／`left` 物化（SQL 排序、子树前缀、分页都要它），
+   * `root`／`path` 由 `parent`／`ord` 物化（SQL 排序、子树前缀、分页都要它），
    * `hidden` 由「自己或祖先被软删」派生。可从内容全量重建，重建口径在
    * `core/storage/derived-rows.ts`。
    */

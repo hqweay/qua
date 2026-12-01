@@ -47,7 +47,7 @@ const G = DB_TABLES.blockGram
 const M = DB_TABLES.blockFtsMap
 
 /** 子树查询的块列：与 `db-rows.ts` 的装载列逐字一致（编码口径只有一份） */
-const BLOCK_COLUMNS = 'b.id, b.content, b.annos, b.parent, b.left, b.created, b.modified, b.deleted, b.display, b.kind, b.date, b.query, b.type'
+const BLOCK_COLUMNS = 'b.id, b.content, b.annos, b.parent, b.ord, b.created, b.modified, b.deleted, b.display, b.kind, b.date, b.query, b.type'
 
 export const LIBRARY_READS = {
   /** 一个／多个 root 的整棵子树（含软删；root 的 parent 不在集合里，建模型时会成为顶层） */
@@ -212,16 +212,18 @@ export const LIBRARY_READS = {
     where block in (select value from json_each(?1))`,
 
   /**
-   * **某个落点的库后继**：`parent` 下 `left = ?` 的那一行（`left` 为 null 时是层首）。
+   * **某个落点的库后继**：`parent` 下 `ord` 大于前兄弟的那一行（前兄弟为 null 时是层首）。
    *
    * 为什么不能只看内存：顶层根在工作集里只装了一部分，新块落到了「内存里前一个根」
    * 的右边，而库里它后面可能还有未装载的根。中点必须夹在**库里的**后继之前。
-   * `(parent, left)` 有索引（`idx_Block_parent_left`），成本是一次定位。
+   * `(parent, ord)` 有索引（`idx_Block_parent_ord`），成本是一次定位。
    */
   indexFollowing: `select i.block, i.root, i.path, i.hidden from ${DB_TABLES.blockIndex} i
     join ${B} b on b.id = i.block
-    where b.parent is ?1 and b.left is ?2
-    order by i.path limit 1`,
+    where b.parent is ?1
+      and (?2 is null or b.ord > (select ord from ${B} where id = ?2))
+      and (?2 is null or b.id <> ?2)
+    order by b.ord, b.id limit 1`,
 
   /**
    * **一层的全部子块行**（按库里的先序）：整层重编号的取数口。
@@ -232,7 +234,7 @@ export const LIBRARY_READS = {
   indexChildren: `select i.block, i.root, i.path, i.hidden from ${DB_TABLES.blockIndex} i
     join ${B} b on b.id = i.block
     where b.parent is ?1
-    order by i.path`,
+    order by b.ord, b.id`,
 
   /**
    * **顶层根清单**（派生表流式重建的装载单位；含软删根——它们的行也要 hidden=1）。
@@ -241,7 +243,7 @@ export const LIBRARY_READS = {
    * 而派生路径的顶层段必须按**文档序**（兄弟链）分配。排序在 `readRootIds` 里按链走，
    * 不写成 SQL 的 `order by left`——left 是「前兄弟的 rowid」，它的数值序不等于链序。
    */
-  catalogRoots: `select b.id as id, b.left as prev from ${B} b where b.parent is null`,
+  catalogRoots: `select b.id as id, b.ord as ord from ${B} b where b.parent is null`,
 
   /** **FTS 映射按块查**（增量索引不再把整张映射搬进内存）：一块最多几行（每来源一行） */
   ftsMapOf: `select block_id, source, fts_rowid from ${DB_TABLES.blockFtsMap}

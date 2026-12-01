@@ -11,7 +11,7 @@
  *   3. **并发同 key 是合法的**：两个块拿到同一个 `ord` 时，`(ord, id)` 给出确定顺序；
  *      不要求全局唯一，也不要求插入时读全局计数器。
  *
- * 生成交给 `fractional-indexing`（CC0，Figma 同族算法）：`generateKeyBetween` 支持
+ * 生成交给 `fractional-indexing`（公共领域实现，与 Figma 的键算法同族）：`generateKeyBetween` 支持
  * 任意精度、总能插到两个 key 之间；`generateNKeysBetween` 一次给一批 key，键更短。
  */
 import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing'

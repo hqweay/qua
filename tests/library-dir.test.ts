@@ -217,7 +217,7 @@ test('openSession：内容往返（写进去的行读回来一模一样）', () 
       table: 'Block' as const,
       op: 'upsert' as const,
       key: { id: 'b1' },
-      values: { content: '[]', created: 1, modified: 2, parent: null, left: null },
+      values: { content: '[]', created: 1, modified: 2, parent: null, ord: null },
     },
     { table: 'meta' as const, op: 'upsert' as const, key: { key: META_KEYS.activeId }, values: { value: 'b1' } },
     { table: 'meta' as const, op: 'upsert' as const, key: { key: META_KEYS.savedAt }, values: { value: '7' } },

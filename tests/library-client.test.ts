@@ -167,9 +167,9 @@ test('session 读计数：每个读面各记各的行数', () => {
   assert.ok(s)
 
   const rows: RowWrite[] = [
-    { table: 'Block', op: 'upsert', key: { id: 'p' }, values: { content: '[]', created: 1, modified: 1, parent: null, left: null } },
-    { table: 'Block', op: 'upsert', key: { id: 'a' }, values: { content: '[]', created: 1, modified: 1, parent: 'p', left: null } },
-    { table: 'Block', op: 'upsert', key: { id: 'tag' }, values: { content: '[]', created: 1, modified: 1, parent: null, left: 'p' } },
+    { table: 'Block', op: 'upsert', key: { id: 'p' }, values: { content: '[]', created: 1, modified: 1, parent: null, ord: 'a' } },
+    { table: 'Block', op: 'upsert', key: { id: 'a' }, values: { content: '[]', created: 1, modified: 1, parent: 'p', ord: 'a' } },
+    { table: 'Block', op: 'upsert', key: { id: 'tag' }, values: { content: '[]', created: 1, modified: 1, parent: null, ord: 'b' } },
     { table: 'BlockAlias', op: 'upsert', key: { name: 'P' }, values: { block: 'p', pos: 0, norm: 'p' } },
     { table: 'BlockAlias', op: 'upsert', key: { name: 'Tag' }, values: { block: 'tag', pos: 0, norm: 'tag' } },
     { table: 'BlockList', op: 'upsert', key: { block: 'p', list: 'page' } },

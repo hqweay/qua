@@ -58,13 +58,12 @@ function brokenDb(): { db: Db; expected: string[] } {
   const rows: RowWrite[] = []
   for (let i = 0; i < ROOTS; i++) {
     const id = ids(i)
-    // 行按 rowid 序插入，left 指向前兄弟 ⇒ 文档序由 left 链给出，与 rowid 序不同
-    const prev = i === 0 ? ids(ROOTS - 1) : ids(i - 1)
-    const left = id === order[0] ? null : prev
-    rows.push({ table: 'Block', op: 'upsert', key: { id }, values: { content: '[]', created: 1, modified: 1, parent: null, left } })
+    // 行按 rowid 序插入，ord 按文档序分配 ⇒ 文档序与 rowid 序不同
+    const ord = `k${String(order.indexOf(id)).padStart(4, '0')}`
+    rows.push({ table: 'Block', op: 'upsert', key: { id }, values: { content: '[]', created: 1, modified: 1, parent: null, ord } })
     rows.push({ table: 'BlockIndex', op: 'upsert', key: { block: id }, values: { root: id, path: BROKEN_SEG, hidden: null } })
   }
-  rows.push({ table: 'Block', op: 'upsert', key: { id: 'x1' }, values: { content: '[]', created: 1, modified: 1, parent: 'c000', left: null } })
+  rows.push({ table: 'Block', op: 'upsert', key: { id: 'x1' }, values: { content: '[]', created: 1, modified: 1, parent: 'c000', ord: 'k0000' } })
   rows.push({
     table: 'BlockIndex',
     op: 'upsert',
@@ -115,7 +114,7 @@ function readAllCandidates(db: Db, plan: CandidatePlan): string[] {
 
 test('流式逐根重建：顶层段唯一且按文档序（不是 rowid 序）', async () => {
   const { db, expected } = brokenDb()
-  assert.deepEqual(readRootIds(db), expected, '根清单按 left 兄弟链，不按 rowid')
+  assert.deepEqual(readRootIds(db), expected, '根清单按 ord，不按 rowid')
 
   const r = await rebuildDerivedTables({ client: dbClient(db), store: storeOf(db) })
   assert.equal(r.ok, true)

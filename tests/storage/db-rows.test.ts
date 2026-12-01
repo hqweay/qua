@@ -217,27 +217,29 @@ test('成本：打一个字**不碰**其它块的行（内容一字不动）', (
 
 /* ------------------------------------------------------------ ③ 单向投影 */
 
-test('投影：`positionsOf` 给的 parent／left 与 `children` 一致（同一棵树的两张脸）', () => {
+test('投影：`positionsOf` 给的 parent／ord 与 `children` 一致（同一棵树的两张脸）', () => {
   const root = mkBlock('根')
   const a = mkBlock('a')
   const b = mkBlock('b')
   root.children = [a, b]
   const at = positionsOf([root])
-  assert.deepEqual(at.get(a.id), { parent: root.id, left: null })
-  assert.deepEqual(at.get(b.id), { parent: root.id, left: a.id })
-  assert.deepEqual(at.get(root.id), { parent: null, left: null })
+  assert.deepEqual(at.get(a.id), { parent: root.id, ord: a.id })
+  assert.deepEqual(at.get(b.id), { parent: root.id, ord: b.id })
+  assert.deepEqual(at.get(root.id), { parent: null, ord: root.id })
 })
 
-test('投影：结构写入按 op 的 `prev` 落 `left`（不重新算一遍，位置只有一份来源）', () => {
+test('投影：结构写入写模型里的 `ord`（不按 prev 重算，位置只有一份来源）', () => {
   const root = mkBlock('根')
   const a = mkBlock('a')
   const c = mkBlock('c')
   root.children = [a, c]
+  a.ord = 'a'
+  c.ord = 'm'
   const writes = rowWritesFor(ws([root]), [{ e: 'block', id: c.id, op: 'upsert', value: { parent: root.id, prev: a.id }, at: 1 }])
   const row = writes.find((w) => w.table === 'Block' && w.key.id === c.id)
   assert.ok(row)
   assert.equal(row!.values?.parent, root.id)
-  assert.equal(row!.values?.left, a.id, '`prev` 直接就是 `left`')
+  assert.equal(row!.values?.ord, 'm', '写的是模型里已经算好的 ord')
 })
 
 test('同一批先建兄弟再缩进：最后一次位置写胜出（缩进不能落盘成兄弟）', () => {
@@ -246,6 +248,8 @@ test('同一批先建兄弟再缩进：最后一次位置写胜出（缩进不�
   const two = mkBlock('2')
   day.children = [one]
   one.children = [two] // 事务后的最终模型：2 是 1 的子块
+  one.ord = 'a'
+  two.ord = 'b'
   const writes = rowWritesFor(ws([day]), [
     { e: 'block', id: two.id, op: 'upsert', value: { parent: day.id, prev: one.id }, at: 1 },
     { e: 'block', id: two.id, op: 'upsert', value: { parent: one.id, prev: null }, at: 2 },
@@ -253,9 +257,7 @@ test('同一批先建兄弟再缩进：最后一次位置写胜出（缩进不�
   const row = writes.find((w) => w.table === 'Block' && w.op === 'upsert' && w.key.id === two.id)
   assert.ok(row)
   assert.equal(row!.values?.parent, one.id, '缩进（最后一笔）必须落盘')
-  assert.equal(row!.values?.left, null)
-  const at = writes.findIndex((x) => x.op === 'relink' && x.key.id === two.id)
-  assert.ok(at >= 0 && at < writes.indexOf(row!), 'relink 仍排在整块写之前')
+  assert.equal(row!.values?.ord, 'b')
 })
 
 test('真库往返：同一批先建兄弟再缩进，重载后仍是子块（不是兄弟）', () => {
@@ -300,15 +302,18 @@ function freshDb(w: Workspace) {
   return db
 }
 
-test('兄弟链：首位插入一块之后重载，顺序还是插入后的顺序', () => {
+test('ord：首位插入一块之后重载，顺序还是插入后的顺序', () => {
   const root = mkBlock('根')
   const a = mkBlock('a')
   const b = mkBlock('b')
+  a.ord = 'a'
+  b.ord = 'b'
   root.children = [a, b]
   const w = ws([root])
   const db = freshDb(w)
 
   const x = mkBlock('x')
+  x.ord = '0'
   root.children = [x, a, b]
   applyRowWrites(db, rowWritesFor(w, [{ e: 'block', id: x.id, op: 'upsert', value: { parent: root.id, prev: null }, at: 2 }]))
   const back = rowsToWorkspace(readContentRows(db))
@@ -316,17 +321,21 @@ test('兄弟链：首位插入一块之后重载，顺序还是插入后的顺�
   assert.deepEqual(
     back.blocks[0]!.children.map((c) => (c.id === x.id ? 'x' : c.id === a.id ? 'a' : 'b')),
     ['x', 'a', 'b'],
-    '新块插到首位之后，原来那个「首块」的前驱必须改指它（否则重载会排成 a,b,x）',
+    '新块插到首位之后，按 ord 重载必须是 x,a,b',
   )
 })
 
-test('兄弟链：中间块移走之后重载，原位置的顺序也必须对', () => {
+test('ord：中间块移走之后重载，原位置的顺序也必须对', () => {
   const root = mkBlock('根')
-  // id 故意取成会让「悬空链头按 id 排序」暴露问题的形状
+  // id 故意取成与 ord 不同，证明排序看 ord、不看 id
   const a = mkBlock('m')
   const b = mkBlock('b')
   const c = mkBlock('a')
   const d = mkBlock('z')
+  a.ord = 'm'
+  b.ord = 'b'
+  c.ord = 'n'
+  d.ord = 'z'
   root.children = [a, b, c, d]
   const other = mkBlock('另一棵')
   const w = ws([root, other])
@@ -340,20 +349,24 @@ test('兄弟链：中间块移走之后重载，原位置的顺序也必须对',
   const rootKids = back.blocks[0]!.children.map(name)
   const otherKids = back.blocks[1]!.children.map(name)
   db.close()
-  assert.deepEqual(rootKids, ['m', 'a', 'z'], `原位置的后继必须改指被移走那一块的旧前驱，实际：${rootKids.join(',')}`)
+  assert.deepEqual(rootKids, ['m', 'a', 'z'], `原位置按 ord 重载，实际：${rootKids.join(',')}`)
   assert.deepEqual(otherKids, ['b'])
 })
 
-test('兄弟链：移到末尾之后重载，顺序也对', () => {
+test('ord：移到末尾之后重载，顺序也对', () => {
   const root = mkBlock('根')
   const a = mkBlock('a')
   const b = mkBlock('b')
   const c = mkBlock('c')
+  a.ord = 'a'
+  b.ord = 'b'
+  c.ord = 'c'
   root.children = [a, b, c]
   const w = ws([root])
   const db = freshDb(w)
 
   root.children = [b, c, a]
+  a.ord = 'z'
   applyRowWrites(db, rowWritesFor(w, [{ e: 'block', id: a.id, op: 'upsert', value: { parent: root.id, prev: c.id }, at: 2 }]))
   const back = rowsToWorkspace(readContentRows(db))
   db.close()
@@ -363,39 +376,26 @@ test('兄弟链：移到末尾之后重载，顺序也对', () => {
   )
 })
 
-test('兄弟链：`relink` 必须排在「写我自己那一行」之前（它要读改之前的前驱）', () => {
-  const root = mkBlock('根')
-  const a = mkBlock('a')
-  const b = mkBlock('b')
-  root.children = [a, b]
-  const w = ws([root])
-  const writes = rowWritesFor(w, [{ e: 'block', id: b.id, op: 'upsert', value: { parent: root.id, prev: null }, at: 2 }])
-  const at = writes.findIndex((x) => x.op === 'relink' && x.key.id === b.id)
-  const row = writes.findIndex((x) => x.table === 'Block' && x.op === 'upsert' && x.key.id === b.id)
-  assert.ok(at >= 0 && row >= 0)
-  assert.ok(at < row, `relink 必须先于整块写（实际 ${at} vs ${row}）`)
-})
-
 /* ------------------------------------------------------------ ⑤ 断链兜底 */
 
-test('断链：`left` 指向不存在的块 ⇒ 当链头（宁可顺序错，不许少一块）', () => {
+test('ord 缺失：按行序兜底（宁可顺序按装载序，不许少一块）', () => {
   const back = rowsToWorkspace({
     blocks: [
-      { id: 'r', content: '[]', created: 1, modified: 1, parent: null, left: null },
-      { id: 'a', content: '[]', created: 1, modified: 1, parent: 'r', left: 'gone' },
-      { id: 'b', content: '[]', created: 1, modified: 1, parent: 'r', left: 'a' },
+      { id: 'r', content: '[]', created: 1, modified: 1, parent: null },
+      { id: 'a', content: '[]', created: 1, modified: 1, parent: 'r' },
+      { id: 'b', content: '[]', created: 1, modified: 1, parent: 'r' },
     ],
     props: [],
     aliases: [],
     lists: [],
     meta: {},
   })
-  assert.deepEqual(back.blocks[0]!.children.map((x) => x.id), ['a', 'b'], '悬空的前兄弟当链头，链继续往下接')
+  assert.deepEqual(back.blocks[0]!.children.map((x) => x.id), ['a', 'b'], '没有 ord 时按行序兜底')
 })
 
-test('断链：父 id 指向不存在的块 ⇒ 那块当顶层（否则它和整棵子树都消失）', () => {
+test('父 id 指向不存在的块 ⇒ 那块当顶层（否则它和整棵子树都消失）', () => {
   const back = rowsToWorkspace({
-    blocks: [{ id: 'orphan', content: '[]', created: 1, modified: 1, parent: 'nope', left: null }],
+    blocks: [{ id: 'orphan', content: '[]', created: 1, modified: 1, parent: 'nope', ord: 'a' }],
     props: [],
     aliases: [],
     lists: [],
@@ -404,13 +404,13 @@ test('断链：父 id 指向不存在的块 ⇒ 那块当顶层（否则它和�
   assert.deepEqual(back.blocks.map((x) => x.id), ['orphan'])
 })
 
-test('断链：两条都声称接在同一个人后面（分叉）⇒ 后来的当链头，两块都在', () => {
+test('同 ord：按 id 定序，三块都在（并发插入同一位的确定性兜底）', () => {
   const back = rowsToWorkspace({
     blocks: [
-      { id: 'r', content: '[]', created: 1, modified: 1, parent: null, left: null },
-      { id: 'a', content: '[]', created: 1, modified: 1, parent: 'r', left: null },
-      { id: 'b', content: '[]', created: 1, modified: 1, parent: 'r', left: 'a' },
-      { id: 'c', content: '[]', created: 1, modified: 1, parent: 'r', left: 'a' },
+      { id: 'r', content: '[]', created: 1, modified: 1, parent: null },
+      { id: 'a', content: '[]', created: 1, modified: 1, parent: 'r', ord: 'm' },
+      { id: 'b', content: '[]', created: 1, modified: 1, parent: 'r', ord: 'm' },
+      { id: 'c', content: '[]', created: 1, modified: 1, parent: 'r', ord: 'm' },
     ],
     props: [],
     aliases: [],
@@ -418,24 +418,22 @@ test('断链：两条都声称接在同一个人后面（分叉）⇒ 后来的�
     meta: {},
   })
   const kids = back.blocks[0]!.children.map((x) => x.id)
-  assert.equal(kids.length, 3, `分叉不许丢块，实际：${kids.join(',')}`)
-  assert.ok(kids.includes('b') && kids.includes('c'))
+  assert.deepEqual(kids, ['a', 'b', 'c'], `同 ord 按 id 定序，实际：${kids.join(',')}`)
 })
 
-test('断链：成环 ⇒ 走不到的块按 id 补在末尾（一块都不少）', () => {
+test('ord 乱序：按 ord 重排，不按行序/ id 序', () => {
   const back = rowsToWorkspace({
     blocks: [
-      { id: 'r', content: '[]', created: 1, modified: 1, parent: null, left: null },
-      { id: 'a', content: '[]', created: 1, modified: 1, parent: 'r', left: 'b' },
-      { id: 'b', content: '[]', created: 1, modified: 1, parent: 'r', left: 'a' },
+      { id: 'r', content: '[]', created: 1, modified: 1, parent: null },
+      { id: 'a', content: '[]', created: 1, modified: 1, parent: 'r', ord: 'z' },
+      { id: 'b', content: '[]', created: 1, modified: 1, parent: 'r', ord: 'a' },
     ],
     props: [],
     aliases: [],
     lists: [],
     meta: {},
   })
-  const kids = back.blocks[0]!.children.map((x) => x.id)
-  assert.deepEqual(kids.sort(), ['a', 'b'], `成环也要两块都在，实际：${kids.join(',')}`)
+  assert.deepEqual(back.blocks[0]!.children.map((x) => x.id), ['b', 'a'])
 })
 
 /* ------------------------------------------------------------ 增量写：逐 op 覆盖 */

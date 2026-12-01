@@ -23,14 +23,14 @@ import { isAutomationBlock } from '../src/core/model/model.ts'
 function block(
   id: string,
   parent: string | null = null,
-  left: string | null = null,
+  ord: string | null = 'a',
   extra: Record<string, string | number | null> = {},
 ): RowWrite {
   return {
     table: 'Block',
     op: 'upsert',
     key: { id },
-    values: { content: '[]', created: 1, modified: 1, parent, left, ...extra },
+    values: { content: '[]', created: 1, modified: 1, parent, ord, ...extra },
   }
 }
 
@@ -68,9 +68,9 @@ function seed(): RowWrite[] {
   return [
     block('p'),
     block('a', 'p'),
-    block('b', 'p', 'a'),
+    block('b', 'p', 'b'),
     block('a1', 'a'),
-    block('s', null, 'p'),
+    block('s', null, 'b'),
     block('j', null, null, { date: '2026-11-18' }),
     block('j1', 'j'),
     block('tag'),

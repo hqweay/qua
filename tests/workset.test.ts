@@ -15,8 +15,8 @@ import type { RawLibraryRows } from '../src/core/storage/db-rows.ts'
 
 type Row = Record<string, unknown>
 
-function row(id: string, parent: string | null = null, left: string | null = null): Row {
-  return { id, parent, left, content: '[]', created: 1, modified: 1 }
+function row(id: string, parent: string | null = null, ord: string | null = null): Row {
+  return { id, parent, ord, content: '[]', created: 1, modified: 1 }
 }
 
 function rows(blocks: Row[], aliases: Row[] = [], lists: Row[] = []): RawLibraryRows {
@@ -72,13 +72,13 @@ test('先当根装、后装父块：同一对象挂回父下，不留两个副�
   assert.equal(store.loadedCount, 3)
 })
 
-test('顶层兄弟按 left 链保持顺序；已加载块重排时按前兄弟插入', () => {
+test('顶层兄弟按 ord 保持顺序；已加载块重排时按 ord 插入', () => {
   const { store, ws } = fixture()
-  ws.loadDoc(rows([row('p'), row('s', null, 'p')]), ['p', 's'])
+  ws.loadDoc(rows([row('p', null, 'a'), row('s', null, 'b')]), ['p', 's'])
   assert.deepEqual(ids(store.blocks), ['p', 's'])
   // p 的子树里先装 b、再装 a（a 排在 b 前）
-  ws.loadBlocks(rows([row('b', 'p')]))
-  ws.loadBlocks(rows([row('a', 'p'), row('b', 'p', 'a')]))
+  ws.loadBlocks(rows([row('b', 'p', 'b')]))
+  ws.loadBlocks(rows([row('a', 'p', 'a'), row('b', 'p', 'b')]))
   assert.deepEqual(ids(store.find('p')!.children), ['a', 'b'])
 })
 
@@ -97,10 +97,10 @@ test('全局身份块装载后，同步全局读（pages/tags/propDefs/trash）�
   ws.loadBlocks(
     rows(
       [
-        { id: 'PAGE_X', parent: null, left: null, content: '[]', created: 1, modified: 1 },
-        { id: 'TAG_A', parent: null, left: 'PAGE_X', content: '[]', created: 1, modified: 1 },
-        { id: 'DEF', parent: null, left: 'TAG_A', content: '[]', created: 1, modified: 1, kind: 'text' },
-        { id: 'gone', parent: null, left: 'DEF', content: '[]', created: 1, modified: 1, deleted: 5 },
+        { id: 'PAGE_X', parent: null, ord: 'a', content: '[]', created: 1, modified: 1 },
+        { id: 'TAG_A', parent: null, ord: 'b', content: '[]', created: 1, modified: 1 },
+        { id: 'DEF', parent: null, ord: 'c', content: '[]', created: 1, modified: 1, kind: 'text' },
+        { id: 'gone', parent: null, ord: 'd', content: '[]', created: 1, modified: 1, deleted: 5 },
       ],
       [],
       [

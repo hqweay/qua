@@ -31,11 +31,11 @@ process.on('exit', () => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true })
 })
 
-const blockRow = (id: string, parent: string | null, left: string | null, text: string): RowWrite => ({
+const blockRow = (id: string, parent: string | null, ord: string | null, text: string): RowWrite => ({
   table: 'Block',
   op: 'upsert',
   key: { id },
-  values: { content: JSON.stringify([{ t: 'text', v: text }]), created: 1, modified: 1, parent, left },
+  values: { content: JSON.stringify([{ t: 'text', v: text }]), created: 1, modified: 1, parent, ord },
 })
 const indexRow = (block: string, path: string): RowWrite => ({
   table: 'BlockIndex',

@@ -24,8 +24,8 @@ import type { RawLibraryRows } from '../src/core/storage/db-rows.ts'
 
 type Row = Record<string, unknown>
 
-function row(id: string, parent: string | null = null, left: string | null = null, extra: Row = {}): Row {
-  return { id, parent, left, content: '[]', created: 1, modified: 1, ...extra }
+function row(id: string, parent: string | null = null, ord: string | null = null, extra: Row = {}): Row {
+  return { id, parent, ord, content: '[]', created: 1, modified: 1, ...extra }
 }
 
 function rows(blocks: Row[], aliases: Row[] = [], lists: Row[] = [], props: Row[] = []): RawLibraryRows {
