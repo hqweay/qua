@@ -368,9 +368,10 @@
   margin-top: var(--ui-gap-4);
 }
 /*
-  **实例字段卡**：与属性区共用 `.prop-row`，只把它装进一个限高的浮层。
-  行宽比右槽宽，所以清空按钮常显（右槽里是悬停才现，为了省宽）。
-  `.popover button` 的通用边框会套到 `prop-clear` 上 —— 这里把它复位。
+  **字段卡**（实例字段 / 标签字段共用）：与属性区共用 `.prop-row`，只把它装进一个限高的浮层。
+  这是「就地改这几个值」的临时面，不是完整编辑器（那是「打开属性」）——
+  一行的职责只有一件：名称 ｜ 值 ｜ 清空，三者落在同一条基线上。
+  清空键若折到第二行，「一条字段」会被读成两行，列对齐也一起丢掉。
 */
 .popover-fields {
   display: flex;
@@ -386,24 +387,43 @@
   min-width: 300px;
   max-width: 420px;
 }
+/* 抬头是这张卡的主体名（字号角色表里的「主体名」档）：比字段行大一号并加半粗，
+   两个 fs-sm 同重时读不出主次；仅字段卡用这一档，其余信息浮层仍是普通 h4。 */
+.popover-obj > h4 {
+  font-size: var(--ui-fs-lg);
+  font-weight: var(--ui-fw-medium);
+}
+/* 一行只装一条字段：不折行；名称与值都能收缩，清空键定宽跟在最后。 */
+.popover-fields .prop-row {
+  flex-wrap: nowrap;
+}
+.popover-fields .prop-value {
+  min-width: 0;
+}
+/* 清空键是 ghost 动作、不是按钮：常显但无框，退到 tertiary，悬停才亮到正文色。
+   ghost 的基样式在 blocks.css；这里只负责「浮层里有空间 ⇒ 常显」与「不参与收缩」。 */
 .popover-fields .prop-clear {
   visibility: visible;
-  border: 0;
-  padding: 0 var(--ui-gap-1);
+  flex: none;
 }
 .popover-fields .prop-ref {
   text-align: start;
   padding: 0 var(--ui-gap-2);
 }
-/* 通用按钮只服务「浮层里没挂原语的那颗」；挂了 `.ui-btn` 的由原语定几何，
-  否则原语的定高／内距会被这里更高的优先级顶掉（弹窗里按钮偏大的来源）。 */
-.popover button:not(.ui-btn) {
+/* 说明是旁注：比字段行小一档、退一档灰度，靠位置（字段下、动作上）表达「注脚」。 */
+.popover-obj .popover-note {
+  font-size: var(--ui-fs-2xs);
+}
+/* 通用按钮只服务「浮层里没挂原语、也不是 ghost 清空键」的那颗：
+   `.ui-btn` 由原语定几何，`.prop-clear` 由它自己的 ghost 样式定几何 ——
+   否则这里更高的优先级会把两者都画成带框按钮（弹窗里按钮偏大、× 变方块的来源）。 */
+.popover button:not(.ui-btn):not(.prop-clear) {
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-sm);
   padding: var(--ui-gap-2) var(--ui-gap-4);
   color: var(--ui-text-secondary);
 }
-.popover button:not(.ui-btn):hover {
+.popover button:not(.ui-btn):not(.prop-clear):hover {
   /* 悬停是中性的「指针在这儿」，不是「我选定了它」——与选中态分家 */
   background: var(--ui-bg-hover);
   color: var(--ui-text);
