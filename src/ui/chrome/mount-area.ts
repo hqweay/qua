@@ -94,6 +94,7 @@ import { placeNear } from '../../view/place.ts'
 import { keepScrollWhile, scrollParentOf } from '../scroll.ts'
 import type { MenuOpts } from '../overlay/layers.ts'
 import { renderQuickFilter } from './quick-filter.ts'
+import { renderCalendarTime } from '../views/calendar-time.ts'
 
 /** 一处浮层锚点（只读的矩形形状；`DOMRect` 与普通对象都能喂） */
 type AnchorRect = { left: number; top: number; right: number; bottom: number }
@@ -189,7 +190,12 @@ export interface MountAreaDeps {
   setDerivedLens?: (
     host: MountHost,
     source: DerivedSource,
-    patch: { filter?: QueryNode | null; sort?: SortKey[] | null; showPaths?: boolean | null },
+    patch: {
+      filter?: QueryNode | null
+      sort?: SortKey[] | null
+      showPaths?: boolean | null
+      calendar?: DerivedLens['calendar'] | null
+    },
   ) => boolean
   /**
    * 打开**切片条件树**（只编辑叠加层，基条件在树外只读展示）。
@@ -1924,6 +1930,26 @@ export class MountArea {
       repaint()
     })
 
+    /* 日历时间轴：与拥有者视图的选项面板同一台控件，落这一栏的镜头 */
+    if (kind === 'calendar') {
+      const lens = this.lensOf(host, entry.source)
+      const fields = queryFieldsOf(this.deps.kb.roots())
+      const fallback = fields.find((f) => f.kind === 'date')?.id ?? '_date'
+      const timeBody = this.lensSection(root, 'ui.calendar.mode')
+      renderCalendarTime(timeBody, {
+        value: {
+          dateBy: lens.calendar?.dateBy ?? fallback,
+          ...(lens.calendar?.endBy !== undefined ? { endBy: lens.calendar.endBy } : {}),
+          mode: lens.calendar?.mode ?? 'month',
+        },
+        fields,
+        apply: (next) => {
+          if (!this.setLens(host, entry.source, { calendar: next })) return
+          repaint()
+        },
+      })
+    }
+
     /* 行首路径：密度出口。来源一多，路径每条命中独占一行；关掉只关显示——
        上下文与展开栈照算，「收起上下文」照画，重开不丢。
        代价（明写）：就地展开的入口在路径格上，关掉时随之收起，要展开先开回来 */
@@ -2141,7 +2167,12 @@ export class MountArea {
   private setLens(
     host: Block,
     source: DerivedSource,
-    patch: { filter?: QueryNode | null; sort?: SortKey[] | null; showPaths?: boolean | null },
+    patch: {
+      filter?: QueryNode | null
+      sort?: SortKey[] | null
+      showPaths?: boolean | null
+      calendar?: DerivedLens['calendar'] | null
+    },
   ): boolean {
     if (!canEditMounts(host)) {
       const cur = this.sessionLenses.get(source) ?? {}
@@ -2158,6 +2189,10 @@ export class MountArea {
         // 与 withDerivedLens 同一条笔法：缺省就是显示，字段只在关掉时落笔
         if (patch.showPaths === false) next.showPaths = false
         else delete next.showPaths
+      }
+      if (patch.calendar !== undefined) {
+        if (patch.calendar) next.calendar = { ...patch.calendar }
+        else delete next.calendar
       }
       this.sessionLenses.set(source, next)
       this.render()

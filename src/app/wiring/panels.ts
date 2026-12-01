@@ -1625,6 +1625,7 @@ export function setupPanels(deps: PanelsDeps) {
         if (patch.filter !== undefined) args.filter = patch.filter
         if (patch.sort !== undefined) args.sort = patch.sort
         if (patch.showPaths !== undefined) args.showPaths = patch.showPaths
+        if (patch.calendar !== undefined) args.calendar = patch.calendar
         void deps.getRegistry().invoke('core.mount/set-derived-lens', args, spec.via)
         // 条目写入之后**这一面**要跟上（块宿主的 `_mounts` 与日记宿主的 prefs 不是同一条订阅）
         spec.renderSurface()
@@ -1719,6 +1720,7 @@ export function setupPanels(deps: PanelsDeps) {
               displayProps: derivedDisplayProps(entry.source),
               // 分组键与看法同层（设备状态）；下拉由挂载区抬头画，这里只带渲染用的键
               groupBy: deps.prefs().mountGroups[mountViewKey(mountHost, entry.source)] ?? '',
+              ...(entry.calendar ? { calendar: entry.calendar } : {}),
               ...(entry.sort ? { sort: entry.sort } : {}),
               setKind: (k) => setDerivedKind(mountHostBlock, entry.source, k),
               setSort: (sort) => {

@@ -5,9 +5,30 @@
  * 日记宿主写设备状态），那是模型层的事，不属于命令面。
  */
 import type { Handler } from '../../core/infra/ports.ts'
-import { isDerivedSource, sortKeysOfRaw, type QueryNode } from '../../core/index.ts'
+import { isDerivedSource, sortKeysOfRaw, type CalendarMode, type QueryNode } from '../../core/index.ts'
 import type { QuerySpec } from '../../core/query/query.ts'
 import { hostArg, S } from './shared.ts'
+
+/** 派生栏的日历镜头：`null` 是清掉；形状不对返回 `undefined`（命令面拒绝）。 */
+function calendarArgOf(
+  raw: unknown,
+): { dateBy: string; endBy?: string; mode?: CalendarMode } | null | undefined {
+  if (raw === null) return null
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const shape = raw as { dateBy?: unknown; endBy?: unknown; mode?: unknown }
+  const dateBy = shape.dateBy
+  const endBy = shape.endBy
+  const mode = shape.mode
+  if (typeof dateBy !== 'string' || dateBy === '') return undefined
+  if (endBy !== undefined && (typeof endBy !== 'string' || endBy === '')) return undefined
+  const modeOk = mode === 'month' || mode === 'year' || mode === 'week' || mode === 'day'
+  if (mode !== undefined && !modeOk) return undefined
+  return {
+    dateBy,
+    ...(typeof endBy === 'string' ? { endBy } : {}),
+    ...(modeOk ? { mode: mode as CalendarMode } : {}),
+  }
+}
 
 /** 派生栏的三个来源（`derived` 栏没有配置，固定成 local 时才用到） */
 
@@ -58,10 +79,13 @@ export const MOUNT_HANDLERS: Record<string, Handler> = {
     const host = hostArg(a.host)
     const source = S(a.source)
     if (!host || !isDerivedSource(source)) return false
+    const calendar = 'calendar' in a ? calendarArgOf(a.calendar) : undefined
+    if (calendar === undefined && 'calendar' in a) return false
     return app.setDerivedLens(host, source, {
       ...('filter' in a ? { filter: a.filter === null ? null : (a.filter as QueryNode) } : {}),
       ...('sort' in a ? { sort: a.sort === null ? null : sortKeysOfRaw(a.sort) } : {}),
       ...('showPaths' in a ? { showPaths: a.showPaths === null ? null : a.showPaths !== false } : {}),
+      ...(calendar !== undefined ? { calendar } : {}),
     })
   },
 }

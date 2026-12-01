@@ -470,13 +470,49 @@ test('派生栏镜头：条目上的 filter/sort 可往返、可清；坏字段�
     '恒真的 true 不落盘：规范化剥回缺省',
   )
 
-  // 物化之后读取走「位置标记合并」分支：镜头三格都要从存储条目上叠回来（漏一格＝写了不生效）
-  const markerHost = b('m', '宿主', { props: { _mounts: [{ id: 'refs', kind: 'derived', source: 'refs', showPaths: false }] } })
+  // 日历时间轴也是镜头一格：粒度与起止列都可往返、可清
+  const timed = withDerivedLens(entries, 'refs', {
+    calendar: { dateBy: '_date', endBy: 'end-prop', mode: 'year' },
+  })
+  assert.deepEqual(timed, [
+    {
+      id: 'refs',
+      kind: 'derived',
+      source: 'refs',
+      filter: { tag: 'x' },
+      sort: [{ by: 'modified', dir: 'desc' }],
+      calendar: { dateBy: '_date', endBy: 'end-prop', mode: 'year' },
+    },
+  ], '日历时间轴只落这一格，不动筛选与排序')
+  assert.deepEqual(
+    canonicalMountEntries(JSON.parse(JSON.stringify(timed))),
+    timed,
+    '日历时间轴过规范化仍在（重载不丢）',
+  )
+  assert.deepEqual(
+    withDerivedLens(timed, 'refs', { calendar: null }),
+    entries,
+    '日历时间轴可清掉',
+  )
+
+  // 物化之后读取走「位置标记合并」分支：镜头四格都要从存储条目上叠回来（漏一格＝写了不生效）
+  const markerHost = b('m', '宿主', {
+    props: {
+      _mounts: [{
+        id: 'refs',
+        kind: 'derived',
+        source: 'refs',
+        showPaths: false,
+        calendar: { dateBy: '_date', mode: 'month' },
+      }],
+    },
+  })
   const refsMerged = mountEntriesOf(markerHost).find((e) => e.source === 'refs')
   assert.equal(refsMerged?.showPaths, false, '合并后的派生条目要带回 showPaths:false')
+  assert.deepEqual(refsMerged?.calendar, { dateBy: '_date', mode: 'month' }, '合并后的派生条目要带回日历时间轴')
 
   const bad = canonicalMountEntries([
-    { id: 'refs', kind: 'derived', source: 'refs', filter: { nope: 1 }, sort: [{}] },
+    { id: 'refs', kind: 'derived', source: 'refs', filter: { nope: 1 }, sort: [{}], calendar: { dateBy: '' } },
   ])
   assert.deepEqual(bad, [{ id: 'refs', kind: 'derived', source: 'refs' }], '坏镜头不带走整栏')
 

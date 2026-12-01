@@ -389,6 +389,8 @@ export interface DerivedMode {
   groupBy: string
   /** 这一栏的排序（条目上的镜头；与查询的 `sort` 同一形状） */
   sort?: SortKey[]
+  /** 日历时间轴（条目上的镜头；派生栏没有可写的 `ViewConfig`） */
+  calendar?: ViewConfig['calendar']
   /** 切看法写哪（设备状态；由装配层落地） */
   setKind: (kind: DerivedViewKind) => void
   /** 改排序（写这一栏条目的镜头；表头点击也走这里，不另立屏内瞬态） */
@@ -1131,8 +1133,18 @@ export class ViewHost {
       return { id: 'derived:cards', kind: 'cards', ...group }
     }
     if (d.kind === 'calendar') {
-      const dateBy = this.deps.kb.propDefs().find((def) => def.props?._kind === 'date')?.id ?? '_date'
-      return { id: 'derived:calendar', kind: 'calendar', calendar: { dateBy } }
+      const fallback = this.deps.kb.propDefs().find((def) => def.props?._kind === 'date')?.id ?? '_date'
+      const cal = d.calendar
+      const dateBy = cal?.dateBy !== undefined && cal.dateBy !== '' ? cal.dateBy : fallback
+      return {
+        id: 'derived:calendar',
+        kind: 'calendar',
+        calendar: {
+          dateBy,
+          ...(cal?.endBy !== undefined ? { endBy: cal.endBy } : {}),
+          ...(cal?.mode !== undefined ? { mode: cal.mode } : {}),
+        },
+      }
     }
     return {
       id: 'derived:table',

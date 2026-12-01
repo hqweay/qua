@@ -44,6 +44,7 @@ import {
   type QuickFilterCandidates,
 } from '../../core/views/quick-filter.ts'
 import { renderQuickFilter } from '../chrome/quick-filter.ts'
+import { renderCalendarTime } from './calendar-time.ts'
 import { paintSortRows } from './sort-rows.ts'
 
 /** 结构分组在分组下拉里的 UI-only 哨兵（落盘的是 `groupByStructure:true`，不是这个值） */
@@ -468,73 +469,21 @@ export class ViewOptionsPanel {
     const cfg = view.calendar
     const dateBy = cfg?.dateBy ?? ''
     if (dateBy === '') return
-    const mode = cfg?.mode ?? 'month'
     const body = this.section(t('ui.calendar.mode'), undefined, 'lucide:calendar-clock')
-
-    const seg = document.createElement('div')
-    seg.className = 'vopt-seg'
-    for (const value of ['month', 'year', 'week', 'day'] as const) {
-      const b = this.iconBtn('lucide:calendar', t(`ui.calendar.mode.${value}`), () => {
+    renderCalendarTime(body, {
+      value: { dateBy, ...(cfg?.endBy !== undefined ? { endBy: cfg.endBy } : {}), mode: cfg?.mode ?? 'month' },
+      fields: this.deps.fields(),
+      apply: (next) => {
         this.deps.invoke('core.view/set-calendar', {
           owner: this.deps.owner,
           viewId: this.deps.viewId(),
-          dateBy,
-          endBy: cfg?.endBy ?? null,
-          mode: value,
+          dateBy: next.dateBy,
+          endBy: next.endBy ?? null,
+          mode: next.mode ?? 'month',
         })
         this.refresh()
-      }, 'vopt-seg-btn')
-      if (mode === value) b.dataset.active = '1'
-      seg.append(b)
-    }
-    body.append(seg)
-
-    /** 候选与排序下拉同源：保留的引擎列＋属性定义里的日期栏 */
-    const options = [
-      { id: 'created', label: t('ui.query.sortKey.created') },
-      { id: 'modified', label: t('ui.query.sortKey.modified') },
-      ...this.deps.fields().filter((f) => f.kind === 'date').map((f) => ({ id: f.id, label: f.label })),
-    ]
-    const makeSelect = (withNone: boolean): HTMLSelectElement => {
-      const sel = document.createElement('select')
-      sel.className = 'ui-input vopt-field'
-      if (withNone) {
-        const none = document.createElement('option')
-        none.value = ''
-        none.textContent = t('ui.calendar.endNone')
-        sel.append(none)
-      }
-      for (const o of options) {
-        const el = document.createElement('option')
-        el.value = o.id
-        el.textContent = o.label
-        sel.append(el)
-      }
-      return sel
-    }
-    const apply = (endBy: string | null, nextDateBy?: string): void => {
-      this.deps.invoke('core.view/set-calendar', {
-        owner: this.deps.owner,
-        viewId: this.deps.viewId(),
-        dateBy: nextDateBy ?? dateBy,
-        endBy,
-        mode,
-      })
-      this.refresh()
-    }
-
-    const start = makeSelect(false)
-    start.setAttribute('aria-label', t('ui.calendar.start'))
-    start.value = dateBy
-    if (![...start.options].some((o) => o.value === start.value) && start.options.length > 0) start.value = start.options[0]!.value
-    start.onchange = () => apply(cfg?.endBy ?? null, start.value)
-    body.append(this.fieldRow('lucide:calendar-clock', t('ui.calendar.start'), start))
-
-    const end = makeSelect(true)
-    end.setAttribute('aria-label', t('ui.calendar.end'))
-    end.value = cfg?.endBy ?? ''
-    end.onchange = () => apply(end.value === '' ? null : end.value)
-    body.append(this.fieldRow('lucide:calendar-arrow-right', t('ui.calendar.end'), end))
+      },
+    })
   }
 
 

@@ -57,6 +57,7 @@ import {
   DERIVED_VIEW_KINDS,
   slicedSpec,
   sortKeysOfRaw,
+  type CalendarMode,
   type DerivedViewKind,
   type ViewConfig,
   type ViewRecord,
@@ -105,6 +106,8 @@ export interface DerivedLens {
   sort?: SortKey[]
   /** 行首路径**关掉**的标记；缺省（无字段）＝照画。密度出口：来源一多，路径每条命中独占一行 */
   showPaths?: boolean
+  /** 日历时间轴：日期列、结束列与粒度（派生栏没有 `ViewConfig`，摆法住在这一格） */
+  calendar?: { dateBy: string; endBy?: string; mode?: CalendarMode }
 }
 
 /**
@@ -244,6 +247,7 @@ export function derivedLensOf(entry: Extract<MountEntry, { kind: 'derived' }> | 
     ...(entry.filter ? { filter: entry.filter } : {}),
     ...(entry.sort ? { sort: entry.sort } : {}),
     ...(entry.showPaths !== undefined ? { showPaths: entry.showPaths } : {}),
+    ...(entry.calendar ? { calendar: { ...entry.calendar } } : {}),
   }
 }
 
@@ -256,7 +260,12 @@ export function derivedLensOf(entry: Extract<MountEntry, { kind: 'derived' }> | 
 export function withDerivedLens(
   entries: readonly MountEntry[],
   source: DerivedSource,
-  patch: { filter?: QueryNode | null; sort?: SortKey[] | null; showPaths?: boolean | null },
+  patch: {
+    filter?: QueryNode | null
+    sort?: SortKey[] | null
+    showPaths?: boolean | null
+    calendar?: DerivedLens['calendar'] | null
+  },
 ): MountEntry[] | null {
   const at = entries.findIndex((e) => e.kind === 'derived' && e.source === source)
   if (at < 0) return null
@@ -275,8 +284,24 @@ export function withDerivedLens(
     if (patch.showPaths === false) next.showPaths = false
     else delete next.showPaths
   }
+  if (patch.calendar !== undefined) {
+    const calendar = patch.calendar === null ? undefined : readCalendarLens(patch.calendar)
+    if (calendar) next.calendar = calendar
+    else if (patch.calendar === null) delete next.calendar
+  }
   if (JSON.stringify(next) === JSON.stringify(current)) return null
   return entries.map((e, i) => (i === at ? next : e))
+}
+
+/** 存储/补丁里的日历时间轴：形状不对只丢这一格，不丢整栏 */
+function readCalendarLens(raw: unknown): NonNullable<DerivedLens['calendar']> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const c = raw as { dateBy?: unknown; endBy?: unknown; mode?: unknown }
+  if (typeof c.dateBy !== 'string' || c.dateBy === '') return undefined
+  const out: NonNullable<DerivedLens['calendar']> = { dateBy: c.dateBy }
+  if (typeof c.endBy === 'string' && c.endBy !== '') out.endBy = c.endBy
+  if (c.mode === 'month' || c.mode === 'year' || c.mode === 'week' || c.mode === 'day') out.mode = c.mode
+  return out
 }
 
 /** 这个 id 是不是某个内置栏的稳定 id（物化出的 local 会占用它们，见 `mountEntriesOf`） */
@@ -775,6 +800,7 @@ export function mountEntriesOf(host: Block, opts: MountReadOpts = {}): MountEntr
       if (e.filter) merged.filter = e.filter
       if (e.sort) merged.sort = e.sort
       if (e.showPaths === false) merged.showPaths = false
+      if (e.calendar) merged.calendar = { ...e.calendar }
       out.push(merged)
     }
   }
@@ -857,6 +883,8 @@ export function canonicalMountEntries(raw: unknown): MountEntry[] {
       if (sort.length > 0) entry.sort = sort
       // 路径显隐也是镜头一格：只认显式的 false（关）；缺省与其它值都归回「显示」
       if ((e as { showPaths?: unknown }).showPaths === false) entry.showPaths = false
+      const calendar = readCalendarLens((e as { calendar?: unknown }).calendar)
+      if (calendar) entry.calendar = calendar
       out.push(entry)
       continue
     }
