@@ -64,6 +64,12 @@ export interface ViewAxesWrite {
   display: (props: string[] | null) => void
   paths: (showPaths: false | null) => void
   time: (next: CalendarTimeValue) => void
+  cards?: (patch: {
+    preset?: 'block' | 'gallery'
+    cover?: 'own' | 'none'
+    coverProp?: string
+    coverRatio?: string
+  }) => void
 }
 
 export interface ViewAxesDeps {
@@ -122,7 +128,10 @@ export class ViewAxesPanel {
       else if (axis === 'group') this.renderGroup()
       else if (axis === 'time') this.renderTime()
       else if (axis === 'paths') this.renderPaths()
-      else this.renderDisplay()
+      else {
+        this.renderCards()
+        this.renderDisplay()
+      }
     }
     for (const ins of inserts) if (ins.before === 'end') ins.render(this.root)
   }
@@ -338,6 +347,105 @@ export class ViewAxesPanel {
       seg.appendChild(b)
     }
     body.appendChild(seg)
+  }
+
+  /* ---------------------------------------------------------- 卡片形式（cards 专用） */
+
+  private renderCards(): void {
+    const { view } = this.deps.read()
+    if (!view || view.kind !== 'cards') return
+    const body = this.section(t('ui.view.opt.cards'), undefined, 'lucide:layout-grid')
+    const preset = view.cards?.preset === 'gallery' ? 'gallery' : 'block'
+    const seg = document.createElement('div')
+    seg.className = 'vopt-seg'
+    for (const [value, label, icon] of [
+      ['block', 'ui.view.opt.cardsBlock', 'lucide:layout-list'],
+      ['gallery', 'ui.view.opt.cardsGallery', 'lucide:layout-grid'],
+    ] as const) {
+      const b = this.iconBtn(icon, t(label), () => {
+        if (preset === value) return
+        this.deps.write.cards?.({ preset: value })
+        this.refresh()
+      }, 'vopt-seg-btn')
+      if (preset === value) b.dataset.active = '1'
+      seg.append(b)
+    }
+    body.append(seg)
+    if (preset !== 'gallery') return
+
+    const gallery = view.cards?.gallery
+    const coverOn = gallery?.cover !== 'none'
+    const sourceSeg = document.createElement('div')
+    sourceSeg.className = 'vopt-seg'
+    for (const [value, label, icon] of [
+      ['own', 'ui.view.opt.coverOwn', 'lucide:image'],
+      ['none', 'ui.view.opt.coverNone', 'lucide:image-off'],
+    ] as const) {
+      const b = this.iconBtn(icon, t(label), () => {
+        if (coverOn === (value === 'own')) return
+        this.deps.write.cards?.({ cover: value })
+        this.refresh()
+      }, 'vopt-seg-btn')
+      if (coverOn === (value === 'own')) b.dataset.active = '1'
+      sourceSeg.append(b)
+    }
+    body.append(sourceSeg)
+    if (!coverOn) return
+
+    const assets = this.deps.fields().filter((f) => f.kind === 'asset')
+    const pin = document.createElement('select')
+    pin.className = 'ui-input vopt-field'
+    pin.setAttribute('aria-label', t('ui.view.opt.coverField'))
+    const auto = document.createElement('option')
+    auto.value = ''
+    auto.textContent = t('ui.view.opt.coverAuto')
+    pin.append(auto)
+    for (const f of assets) {
+      const o = document.createElement('option')
+      o.value = f.id
+      o.textContent = f.label
+      pin.append(o)
+    }
+    pin.value = gallery?.coverProp ?? ''
+    if (![...pin.options].some((o) => o.value === pin.value)) pin.value = ''
+    pin.onchange = () => {
+      this.deps.write.cards?.({ coverProp: pin.value })
+      this.refresh()
+    }
+    body.append(this.fieldRow('lucide:image', t('ui.view.opt.coverField'), pin))
+
+    const ratio = document.createElement('select')
+    ratio.className = 'ui-input vopt-field'
+    ratio.setAttribute('aria-label', t('ui.view.opt.coverRatio'))
+    for (const [value, label] of [
+      ['16:9', 'ui.view.opt.ratioWide'],
+      ['4:3', 'ui.view.opt.ratioFourThree'],
+      ['1:1', 'ui.view.opt.ratioSquare'],
+      ['native', 'ui.view.opt.ratioNative'],
+    ] as const) {
+      const o = document.createElement('option')
+      o.value = value
+      o.textContent = t(label)
+      ratio.append(o)
+    }
+    ratio.value = gallery?.coverRatio ?? '16:9'
+    ratio.onchange = () => {
+      this.deps.write.cards?.({ coverRatio: ratio.value })
+      this.refresh()
+    }
+    body.append(this.fieldRow('lucide:ratio', t('ui.view.opt.coverRatio'), ratio))
+  }
+
+  private fieldRow(icon: string, label: string, control: HTMLElement): HTMLElement {
+    const row = document.createElement('div')
+    row.className = 'vopt-row'
+    const ico = document.createElement('span')
+    ico.className = 'vopt-field-ico'
+    ico.dataset.tip = label
+    ico.setAttribute('aria-label', label)
+    renderIcon(ico, icon, 'circle-help', 'sm')
+    row.append(ico, control)
+    return row
   }
 
   /* ---------------------------------------------------------- 显示（三态） */

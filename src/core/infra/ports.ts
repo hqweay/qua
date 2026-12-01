@@ -655,6 +655,7 @@ export interface App {
       showPaths?: boolean | null
       calendar?: { dateBy: string; endBy?: string; mode?: CalendarMode } | null
       displayProps?: string[] | null
+      cards?: ViewConfig['cards'] | null
     },
   ): boolean
   /** **固定派生栏**（引用/成员/同类/提及 → local）：把现算的条件变成一栏可编辑的查询 */

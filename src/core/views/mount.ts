@@ -110,6 +110,8 @@ export interface DerivedLens {
   calendar?: { dateBy: string; endBy?: string; mode?: CalendarMode }
   /** 显示白名单（这一栏自己的投影；缺省＝该来源的默认） */
   displayProps?: string[]
+  /** 卡片形式（preset／封面）；块卡不读 `gallery`，与拥有者视图同一份形状 */
+  cards?: ViewConfig['cards']
 }
 
 /**
@@ -179,6 +181,9 @@ export function cloneMountEntries(entries: readonly MountEntry[]): MountEntry[] 
           ...(e.sort ? { sort: e.sort.map((s) => ({ ...s })) } : {}),
           ...(e.calendar ? { calendar: { ...e.calendar } } : {}),
           ...(e.displayProps ? { displayProps: [...e.displayProps] } : {}),
+          ...(e.cards
+            ? { cards: { ...e.cards, ...(e.cards.gallery ? { gallery: { ...e.cards.gallery } } : {}) } }
+            : {}),
         },
   )
 }
@@ -253,6 +258,9 @@ export function derivedLensOf(entry: Extract<MountEntry, { kind: 'derived' }> | 
     ...(entry.showPaths !== undefined ? { showPaths: entry.showPaths } : {}),
     ...(entry.calendar ? { calendar: { ...entry.calendar } } : {}),
     ...(entry.displayProps ? { displayProps: [...entry.displayProps] } : {}),
+    ...(entry.cards
+      ? { cards: { ...entry.cards, ...(entry.cards.gallery ? { gallery: { ...entry.cards.gallery } } : {}) } }
+      : {}),
   }
 }
 
@@ -270,7 +278,10 @@ export function derivedPanelView(
   const group = args.groupBy ? { groupBy: args.groupBy } : {}
   const display = lens.displayProps ? { displayProps: [...lens.displayProps] } : {}
   const sort = lens.sort && lens.sort.length > 0 ? { sort: lens.sort.map((s) => ({ ...s })) } : {}
-  if (kind === 'cards') return { id: 'derived:cards', kind: 'cards', ...sort, ...display, ...group }
+  const cards = lens.cards
+    ? { cards: { ...lens.cards, ...(lens.cards.gallery ? { gallery: { ...lens.cards.gallery } } : {}) } }
+    : {}
+  if (kind === 'cards') return { id: 'derived:cards', kind: 'cards', ...sort, ...display, ...cards, ...group }
   if (kind === 'calendar') {
     const cal = lens.calendar
     const dateBy = cal?.dateBy !== undefined && cal.dateBy !== '' ? cal.dateBy : args.dateBy
@@ -303,6 +314,7 @@ export function withDerivedLens(
     showPaths?: boolean | null
     calendar?: DerivedLens['calendar'] | null
     displayProps?: string[] | null
+    cards?: DerivedLens['cards'] | null
   },
 ): MountEntry[] | null {
   const at = entries.findIndex((e) => e.kind === 'derived' && e.source === source)
@@ -331,8 +343,35 @@ export function withDerivedLens(
     if (patch.displayProps !== null) next.displayProps = [...patch.displayProps]
     else delete next.displayProps
   }
+  if (patch.cards !== undefined) {
+    const cards = patch.cards === null ? undefined : readCardsLens(patch.cards)
+    if (cards) next.cards = cards
+    else if (patch.cards === null) delete next.cards
+  }
   if (JSON.stringify(next) === JSON.stringify(current)) return null
   return entries.map((e, i) => (i === at ? next : e))
+}
+
+/** 存储/补丁里的卡片配置：只收已知字段，坏值丢那一位；与拥有者 `_views` 同一份形状 */
+export function readCardsLens(raw: unknown): NonNullable<DerivedLens['cards']> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const c = raw as { preset?: unknown; size?: unknown; showEmpty?: unknown; gallery?: unknown }
+  const out: NonNullable<DerivedLens['cards']> = {}
+  if (c.preset === 'block' || c.preset === 'gallery') out.preset = c.preset
+  if (c.size === 's' || c.size === 'm' || c.size === 'l') out.size = c.size
+  if (c.showEmpty === true) out.showEmpty = true
+  const rawGallery = c.gallery
+  if (rawGallery && typeof rawGallery === 'object' && !Array.isArray(rawGallery)) {
+    const g = rawGallery as { cover?: unknown; coverProp?: unknown; coverRatio?: unknown }
+    const gallery: NonNullable<NonNullable<DerivedLens['cards']>['gallery']> = {}
+    if (g.cover === 'own' || g.cover === 'none') gallery.cover = g.cover
+    if (typeof g.coverProp === 'string' && g.coverProp !== '') gallery.coverProp = g.coverProp
+    if (g.coverRatio === '16:9' || g.coverRatio === '4:3' || g.coverRatio === '1:1' || g.coverRatio === 'native') {
+      gallery.coverRatio = g.coverRatio
+    }
+    if (Object.keys(gallery).length > 0) out.gallery = gallery
+  }
+  return out
 }
 
 /** 存储/补丁里的日历时间轴：形状不对只丢这一格，不丢整栏 */
@@ -844,6 +883,7 @@ export function mountEntriesOf(host: Block, opts: MountReadOpts = {}): MountEntr
       if (e.showPaths === false) merged.showPaths = false
       if (e.calendar) merged.calendar = { ...e.calendar }
       if (e.displayProps) merged.displayProps = [...e.displayProps]
+      if (e.cards) merged.cards = { ...e.cards, ...(e.cards.gallery ? { gallery: { ...e.cards.gallery } } : {}) }
       out.push(merged)
     }
   }
@@ -932,6 +972,8 @@ export function canonicalMountEntries(raw: unknown): MountEntry[] {
       if (Array.isArray(displayProps) && displayProps.every((x) => typeof x === 'string')) {
         entry.displayProps = [...displayProps]
       }
+      const cards = readCardsLens((e as { cards?: unknown }).cards)
+      if (cards) entry.cards = cards
       out.push(entry)
       continue
     }

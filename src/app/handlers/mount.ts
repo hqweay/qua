@@ -5,7 +5,7 @@
  * 日记宿主写设备状态），那是模型层的事，不属于命令面。
  */
 import type { Handler } from '../../core/infra/ports.ts'
-import { isDerivedSource, sortKeysOfRaw, type CalendarMode, type QueryNode } from '../../core/index.ts'
+import { isDerivedSource, readCardsLens, sortKeysOfRaw, type CalendarMode, type QueryNode } from '../../core/index.ts'
 import type { QuerySpec } from '../../core/query/query.ts'
 import { hostArg, S } from './shared.ts'
 
@@ -90,12 +90,15 @@ export const MOUNT_HANDLERS: Record<string, Handler> = {
             : undefined
         : undefined
     if (displayProps === undefined && 'displayProps' in a) return false
+    const cards = 'cards' in a ? (a.cards === null ? null : readCardsLens(a.cards)) : undefined
+    if (cards === undefined && 'cards' in a) return false
     return app.setDerivedLens(host, source, {
       ...('filter' in a ? { filter: a.filter === null ? null : (a.filter as QueryNode) } : {}),
       ...('sort' in a ? { sort: a.sort === null ? null : sortKeysOfRaw(a.sort) } : {}),
       ...('showPaths' in a ? { showPaths: a.showPaths === null ? null : a.showPaths !== false } : {}),
       ...(calendar !== undefined ? { calendar } : {}),
       ...(displayProps !== undefined ? { displayProps } : {}),
+      ...(cards !== undefined ? { cards } : {}),
     })
   },
 }

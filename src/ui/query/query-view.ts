@@ -394,6 +394,8 @@ export interface DerivedMode {
   sort?: SortKey[]
   /** 日历时间轴（条目上的镜头；派生栏没有可写的 `ViewConfig`） */
   calendar?: ViewConfig['calendar']
+  /** 卡片形式（条目上的镜头） */
+  cards?: ViewConfig['cards']
   /** 切看法写哪（设备状态；由装配层落地） */
   setKind: (kind: DerivedViewKind) => void
   /** 改排序（写这一栏条目的镜头；表头点击也走这里，不另立屏内瞬态） */
@@ -1138,6 +1140,7 @@ export class ViewHost {
       {
         ...(d.sort ? { sort: d.sort } : {}),
         ...(d.calendar ? { calendar: d.calendar } : {}),
+        ...(d.cards ? { cards: d.cards } : {}),
         ...(d.displayOverride ? { displayProps: d.displayOverride } : {}),
       },
       { dateBy: fallback, groupBy: d.groupBy },

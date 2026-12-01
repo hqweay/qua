@@ -191,6 +191,7 @@ export interface MountAreaDeps {
       showPaths?: boolean | null
       calendar?: DerivedLens['calendar'] | null
       displayProps?: string[] | null
+      cards?: DerivedLens['cards'] | null
     },
   ) => boolean
   /**
@@ -1900,6 +1901,26 @@ export class MountArea {
         time: (next) => {
           this.setLens(host, entry.source, { calendar: next })
         },
+        cards: (patch) => {
+          const base = this.lensOf(host, entry.source).cards ?? {}
+          const cards: NonNullable<DerivedLens['cards']> = {
+            ...base,
+            ...(base.gallery ? { gallery: { ...base.gallery } } : {}),
+          }
+          if (patch.preset !== undefined) cards.preset = patch.preset
+          const gallery = { ...(cards.gallery ?? {}) }
+          if (patch.cover !== undefined) gallery.cover = patch.cover
+          if (patch.coverProp !== undefined) {
+            if (patch.coverProp === '') delete gallery.coverProp
+            else gallery.coverProp = patch.coverProp
+          }
+          if (patch.coverRatio !== undefined) {
+            gallery.coverRatio = patch.coverRatio as NonNullable<typeof gallery.coverRatio>
+          }
+          if (Object.keys(gallery).length > 0) cards.gallery = gallery
+          else delete cards.gallery
+          this.setLens(host, entry.source, { cards })
+        },
       },
       refresh: () => repaint(),
       fields: () => fields,
@@ -2066,6 +2087,7 @@ export class MountArea {
       showPaths?: boolean | null
       calendar?: DerivedLens['calendar'] | null
       displayProps?: string[] | null
+      cards?: DerivedLens['cards'] | null
     },
   ): boolean {
     if (!canEditMounts(host)) {
@@ -2091,6 +2113,10 @@ export class MountArea {
       if (patch.displayProps !== undefined) {
         if (patch.displayProps) next.displayProps = [...patch.displayProps]
         else delete next.displayProps
+      }
+      if (patch.cards !== undefined) {
+        if (patch.cards) next.cards = { ...patch.cards }
+        else delete next.cards
       }
       this.sessionLenses.set(source, next)
       this.render()
