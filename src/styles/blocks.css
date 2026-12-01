@@ -3790,24 +3790,7 @@
   font-size: var(--ui-fs-sm);
   color: var(--ui-text-secondary);
 }
-/* select 单元格：当前值图标 + 原生下拉。没有图标时不加壳，保持原样 */
-.prop-select {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-gap-1);
-  min-width: 0;
-  flex: 1 1 auto;
-}
-.prop-select .prop-input {
-  min-width: 0;
-}
-.prop-select-ico {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  color: var(--value-c, var(--ui-text-tertiary));
-}
+/* select 值控件直接占满值槽：选项图标画在块标与菜单里，属性行不再画图标壳。 */
 .choice-restore {
   font: inherit;
   font-size: var(--ui-fs-2xs);

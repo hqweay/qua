@@ -404,14 +404,6 @@
 .popover-fields .prop-value {
   min-width: 0;
 }
-/* select 与输入框必须占同一条值槽：选项图标画在块标上，卡片里这枚壳是空的；
-   留着它的 gap＋图标宽会把 select 顶窄一截，两列左缘就差 4px 对不齐。 */
-.popover-fields .prop-select {
-  gap: 0;
-}
-.popover-fields .prop-select-ico {
-  display: none;
-}
 /* 清空键是 ghost 动作、不是按钮：常显但无框，退到 tertiary，悬停才亮到正文色。
    ghost 的基样式在 blocks.css；这里只负责「浮层里有空间 ⇒ 常显」与「不参与收缩」。 */
 .popover-fields .prop-clear {

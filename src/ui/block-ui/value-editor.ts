@@ -18,8 +18,6 @@ import {
   choiceDisplayLabel,
   choiceColorCss,
   clickModsOf,
-  ICON_PROP,
-  prop,
   refViewOf,
   valueItemsOf,
   valueListOf,
@@ -552,21 +550,9 @@ export function makeCellEditor(
     }
     sel.value = current
     sel.addEventListener('change', () => send(sel.value === '' ? undefined : sel.value))
-    /**
-     * **当前值的图标预览**：有图标才加这一枚（没有的 select 保持原样，不给每一条
-     * 都塞一个虚线占位）。它读的是行派生里的选项块，与 gutter 同一个 `_icon`。
-     */
-    const currentChoice = choices.find((c) => c.id === current)
-    const icon = currentChoice?.icon ?? (row.def ? prop<string>(row.def, ICON_PROP) : undefined)
-    if (icon === undefined) return sel
-    const wrap = document.createElement('span')
-    wrap.className = 'prop-select'
-    const ico = document.createElement('span')
-    ico.className = 'prop-select-ico'
-    const tint = choiceColorCss(currentChoice)
-    if (tint) ico.style.setProperty('--value-c', tint)
-    wrap.append(ico, sel)
-    return wrap
+    // 属性行不画选项图标（它画在块标与菜单里），select 直接占满值槽——
+    // 曾有一层只设颜色、不渲染图标的空壳，白占 2px gap 让 select 比输入框窄一截。
+    return sel
   }
   /**
    * `asset`：**预览在上、人话摘要在下**（表格格仍收成一行）。
