@@ -10771,7 +10771,7 @@ await check(
 )
 
 await check(
-  'T301 粘贴纯 URL 成链：整段恰是一条外链 ⇒ 一枚 link 原子（选区文字变显示文本）；夹在文字里 ⇒ 不转；各一次撤销复原',
+  'T301 粘贴纯 URL 成链：整段恰是一条外链 ⇒ 一枚 link 原子（选区文字变显示文本）；句中 URL ⇒ 也成 link、两侧文字保留；各一次撤销复原',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -10799,13 +10799,19 @@ await check(
     const back1 = await readContent()
     assert(back1 && back1.every((r) => r.t !== 'link'), `一次撤销应回到无链接的原文：${JSON.stringify(back1)}`)
 
-    // ② URL 夹在文字里 ⇒ 原文落成文本，不转（不扫长文本、不改写用户贴的字）
+    // ② URL 夹在文字里 ⇒ 句中 URL 也成 link 原子，两侧文字原样保留（粘贴落定时扫一次）
     await page.evaluate((t) => window.__qua.__editor.clip.pasteAt(t.id, 0, '看看 https://x.com 这个站'), target)
     await page.waitForTimeout(120)
     const c2 = await readContent()
+    const c2text = (c2 ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
     assert(
-      c2 && c2.every((r) => r.t === 'text') && c2.some((r) => r.v.includes('https://x.com')),
-      `夹在文字里的 URL 不该转成原子：${JSON.stringify(c2)}`,
+      c2 &&
+        c2.filter((r) => r.t === 'link').length === 1 &&
+        c2.some((r) => r.t === 'link' && r.url === 'https://x.com/') &&
+        c2text.includes('看看 ') &&
+        c2text.includes(' 这个站') &&
+        !c2text.includes('https://x.com'),
+      `句中 URL 应成 link、两侧文字保留：${JSON.stringify(c2)}`,
     )
     await page.evaluate(() => window.__qua.invoke('core.history/undo'))
     await page.waitForTimeout(150)
@@ -10828,7 +10834,7 @@ await check(
     assert(back3 && back3.every((r) => r.t !== 'link'), `撤销应撤掉这枚替换出来的链接：${JSON.stringify(back3)}`)
 
     await ctx.close()
-    return `pasteAt 纯 URL ⇒ link 原子（1 upsert、⌘Z 复原）；夹字不转；选区文字变显示文本`
+    return `pasteAt 纯 URL ⇒ link 原子（1 upsert、⌘Z 复原）；句中 URL ⇒ link 且两侧文字保留；选区文字变显示文本`
   },
 )
 
