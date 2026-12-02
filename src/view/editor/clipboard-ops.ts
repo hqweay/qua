@@ -53,6 +53,7 @@ import {
   type Run as InlineRun,
 } from '../../core/model/runs.ts'
 import type { ClipboardRefs } from './clipboard-flavor.ts'
+import { parseStructuredHtml } from './clipboard-html.ts'
 import { linkRunOf } from './insert-ops.ts'
 import { copySourceIdOf, copyTextOfBlock } from './copy-text.ts'
 import type { BlockEditor } from './editor.ts'
@@ -157,16 +158,35 @@ export class ClipboardOps {
   }
 
   /**
-   * 显式「粘贴 Markdown」：解析出的整棵节树落进块树，不与当前正文合并。
+   * 显式 Markdown 粘贴：解析出的整棵节树落进块树，不与当前正文合并。
    * 空块接管第一块，块选区态插在选区后面；只读行与查询抬头拒绝。
    * 整次动作只开一个撤销条目——结构插入与首块改写同笔。
    */
   pasteMarkdown(markdown: string): { applied: boolean; unsupported: string[]; refused: boolean } {
     const { blocks, unsupported } = parseMarkdown(markdown)
+    return this.pasteParsed(blocks, unsupported)
+  }
+
+  /** 默认粘贴遇到结构化 HTML 才走这里；没有自报结构就退回原来的纯文本路径。 */
+  pasteStructuredHtml(
+    target: { blockId: string; offset: number; cut: { from: number; to: number } | null },
+    html: string,
+  ): boolean {
+    const parsed = parseStructuredHtml(html)
+    if (!parsed || parsed.blocks.length === 0) return false
+    return this.pasteParsed(parsed.blocks, parsed.unsupported, { targetId: target.blockId }).applied
+  }
+
+  /** Structured paste 的唯一写入路径：落点、空行让位、一笔撤销与只读拒绝都在这里判。 */
+  pasteParsed(
+    blocks: readonly ParsedBlock[],
+    unsupported: string[],
+    opts?: { targetId?: string },
+  ): { applied: boolean; unsupported: string[]; refused: boolean } {
     if (blocks.length === 0) return { applied: false, unsupported, refused: false }
     if (this.ed.structuralScope === 'roots') return { applied: false, unsupported, refused: true }
-    const selIds = this.ed.bsel.hasBlockSelection() ? this.ed.bsel.selectedRootIds() : []
-    const targetId = selIds[selIds.length - 1] ?? this.ed.sel?.aBlock ?? this.ed.rows()[0]?.block.id
+    const selIds = opts?.targetId ? [] : this.ed.bsel.hasBlockSelection() ? this.ed.bsel.selectedRootIds() : []
+    const targetId = opts?.targetId ?? selIds[selIds.length - 1] ?? this.ed.sel?.aBlock ?? this.ed.rows()[0]?.block.id
     if (!targetId) return { applied: false, unsupported, refused: true }
     const target = locate(this.ed.doc, targetId)?.block ?? this.ed.store.find(targetId)
     if (!target || isQueryBlock(target) || isAutomationBlock(target) || !canWriteText(target)) {
@@ -403,9 +423,9 @@ export class ClipboardOps {
   /**
    * 块选区态的粘贴落点：没有光标，⌘V 的东西作为新块落在选区后面。
    * 剪切味 ⇒ 移动到选区后（源没了 ⇒ 降级为文本）；引用味 ⇒ 每枚引用一块；
-   * 纯文本 ⇒ 每行一块（解析走 `runsForPaste`：纯 URL 与 `((id))` 记号与文本态同判据）。
+   * 结构化 HTML ⇒ 与 Markdown 命令同一份节树落点；纯文本 ⇒ 每行一块。
    */
-  pasteIntoSelection(refs: ClipboardRefs | null, text: string): 'moved' | 'pasted' | 'gone' | 'refused' {
+  pasteIntoSelection(refs: ClipboardRefs | null, text: string, html = ''): 'moved' | 'pasted' | 'gone' | 'refused' {
     const selIds = this.ed.bsel.selectedRootIds()
     const lastId = selIds[selIds.length - 1]
     if (!lastId) return 'gone'
@@ -415,6 +435,13 @@ export class ClipboardOps {
       // 源已都不在 ⇒ 落到下面的文本分支按正文降级（调用方给实话）
     } else if (refs) {
       return this.insertBlocksAfter(lastId, refs.ids.map((rid) => mkBlock([this.refRunTo(rid, refs.anchor)])))
+    }
+    if (!refs && html) {
+      const parsed = parseStructuredHtml(html)
+      if (parsed && parsed.blocks.length > 0) {
+        const r = this.pasteParsed(parsed.blocks, parsed.unsupported)
+        return r.applied ? 'pasted' : 'refused'
+      }
     }
     return this.insertBlocksAfter(lastId, text.split('\n').map((l) => mkBlock(this.runsForPaste(l))))
   }

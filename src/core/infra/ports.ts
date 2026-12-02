@@ -323,10 +323,10 @@ export interface App {
    */
   confirmGrab(ids: readonly string[], label: string): void
   /**
-   * 读剪贴板的引用味＋正文味（块选区态的粘贴用：那边没有光标，走命令路径）。
-   * 解析链与 paste 事件同序：HTML 注释载荷 → 会话对账 →（没有就）纯文本。
+   * 读剪贴板的引用味、正文味与 HTML 原文（块选区态的粘贴用：那边没有光标，走命令路径）。
+   * 解析链与 paste 事件同序：HTML 注释载荷 → 结构化 HTML →（没有就）纯文本。
    */
-  readFlavors(): Promise<{ refs: { ids: string[]; move?: boolean; anchor?: string } | null; text: string }>
+  readFlavors(): Promise<{ refs: { ids: string[]; move?: boolean; anchor?: string } | null; text: string; html: string }>
   /**
    * **露面块的结构动作**：落在**中心编辑器**上，而不是「此刻焦点所在的那一台」。
    *

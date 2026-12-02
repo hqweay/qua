@@ -70,19 +70,23 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
       deps.getEd().pulseBlocks(ids)
     },
     /**
-     * 读剪贴板的引用味＋正文味（块选区态的 ⌘V：那边没有 paste 事件可读）。
-     * 解析链与 paste 事件同序：HTML 注释载荷 → 会话对账 →（都没有就）纯文本。
-     * `clipboard.read()` 不可用（权限／旧 webview）⇒ 退回 readText 那条会话对账。
+     * 读剪贴板的引用味、正文味与 HTML 原文（块选区态的 ⌘V：那边没有 paste 事件可读）。
+     * 解析链与 paste 事件同序：HTML 注释载荷 → 结构化 HTML →（都没有就）纯文本。
+     * clipboard.read() 不可用（权限／旧 webview）⇒ 退回 readText 那条会话对账，HTML 为空。
      */
     readFlavors: async () => {
       let refs: { ids: string[]; move?: boolean; anchor?: string } | null = null
       let text = ''
+      let html = ''
       let got = false
       try {
         const item = (await navigator.clipboard?.read?.())?.[0]
         if (item) {
           got = true
-          if (item.types.includes('text/html')) refs = refsFromHtml(await (await item.getType('text/html')).text())
+          if (item.types.includes('text/html')) {
+            html = await (await item.getType('text/html')).text()
+            refs = refsFromHtml(html)
+          }
           if (item.types.includes('text/plain')) text = await (await item.getType('text/plain')).text()
         }
       } catch {
@@ -91,11 +95,11 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
       if (!got) text = (await navigator.clipboard?.readText?.().catch(() => '')) ?? ''
       /**
        * 空正文不参与对账：账里「复制过一块空正文的块」与「剪贴板是空的」在纯文本上
-       * 长得一样，对上去就会插错块。空正文的块靠 `text/html` 载荷认（复制端总会写），
-       * `read()` 不可用就照实报「没有这一库的块」——不猜。
+       * 长得一样，对上去就会插错块。空正文的块靠 text/html 载荷认（复制端总会写），
+       * read() 不可用就照实报「没有这一库的块」——不猜。
        */
       if (!refs && copiedClip && text !== '' && copiedClip.text === text) refs = clipToRefs(copiedClip)
-      return { refs, text }
+      return { refs, text, html }
     },
     /**
      * 读剪贴板文本：命令层不直接碰浏览器全局（与 `copy` 对称）。

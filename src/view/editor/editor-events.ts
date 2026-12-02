@@ -192,6 +192,8 @@ export interface EditorBridge {
   caretPoint: () => { blockId: string; offset: number } | null
   /** 粘贴落点：光标处 + 同块区间选中的替换范围（与 `caretPoint` 同时捕获，事件层不自己读选区） */
   pasteTarget: () => { blockId: string; offset: number; cut: { from: number; to: number } | null } | null
+  /** 默认粘贴消费结构化 HTML；false 表示没有自报结构，调用方退回纯文本路径。 */
+  pasteStructuredHtml?: (target: { blockId: string; offset: number; cut: { from: number; to: number } | null }, html: string) => boolean
   /**
    * 粘贴进来一份图片字节（v1 只取第一张）。
    *
@@ -218,7 +220,7 @@ export interface EditorBridge {
    * 块选区态的粘贴：没有光标，粘贴的东西作为新块落在选区后面。
    * 与 ⌘V 的命令路径（块选区态的键位命令）共用编辑器里同一份实现。
    */
-  pasteIntoSelection: (refs: ClipboardRefs | null, text: string) => 'moved' | 'pasted' | 'gone' | 'refused'
+  pasteIntoSelection: (refs: ClipboardRefs | null, text: string, html?: string) => 'moved' | 'pasted' | 'gone' | 'refused'
   /** 剪切味的源块已都不在（粘贴端已按正文降级）：装配层给一句实话 */
   clipboardNotice?: (kind: 'move-source-gone') => void
   /** 拖入文件被拒（v1 不做拖拽入图）：装配层给一句明确文案 */
@@ -851,17 +853,16 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       return
     }
     const text = e.clipboardData?.getData('text/plain') ?? ''
+    const html = e.clipboardData?.getData('text/html') ?? ''
     /**
-     * **先认引用味**（`text/html` 尾部的载荷注释）：本应用复制的块带身份来——
-     * 剪切味贴成移动、引用味贴成引用；外部应用复制的没有注释，落回下面的纯文本。
-     * 解析链的更后两档（正文 `((id))` 记号、纯文本）在 `insertPlainText` 那条路里。
+     * 先认引用味（text/html 尾部的载荷注释）：本应用复制的块带身份来——
+     * 剪切味贴成移动、引用味贴成引用；外部应用复制的没有注释，落回下面的结构/纯文本。
      */
-    const refs = refsFromHtml(e.clipboardData?.getData('text/html'))
+    const refs = refsFromHtml(html)
     if (refs) {
       br.syncSel()
       if (br.hasBlockSelection()) {
-        // 块选区态没有光标：粘贴的东西作为新块落在选区后面
-        if (br.pasteIntoSelection(refs, text) === 'gone') br.clipboardNotice?.('move-source-gone')
+        if (br.pasteIntoSelection(refs, text, html) === 'gone') br.clipboardNotice?.('move-source-gone')
         return
       }
       const target = br.pasteTarget()
@@ -869,15 +870,15 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       if (br.pasteRefsAt(target, refs) === 'gone') br.clipboardNotice?.('move-source-gone')
       return
     }
-    if (!text) return
     br.syncSel()
     /**
-     * 落点必须取**光标处**，不是块首：块已有文本、光标停在中间或尾部时，
-     * 粘贴的内容要接在光标那里。同块内有区间选中时一并替换（与 Enter 的同块删选区同判据）。
-     * 落点在同步选区后**先捕获**（和贴图同一条纪律）。
+     * 落点在同步选区后先捕获（和贴图同一条纪律），再决定这段剪贴板走哪条路径。
+     * 结构化 HTML 自报层级，不需要从纯文本猜；没有自报结构就逐行拆块。
      */
     const target = br.pasteTarget()
     if (!target) return
+    if (html && br.pasteStructuredHtml?.(target, html)) return
+    if (!text) return
     br.insertPlainText(target.blockId, target.offset, text, target.cut)
   })
 

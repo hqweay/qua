@@ -358,8 +358,8 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   },
   /** 块选区态的 ⌘V：没有光标，粘贴的东西作为新块落在选区后面（与 paste 事件同一份编辑器实现） */
   'core.editor/paste-into-selection': (_a, app) => {
-    void app.readFlavors().then(({ refs, text }) => {
-      const r = app.ed.clip.pasteIntoSelection(refs, text)
+    void app.readFlavors().then(({ refs, text, html }) => {
+      const r = app.ed.clip.pasteIntoSelection(refs, text, html)
       if (r === 'gone') app.toast(t('ui.toast.moveSourceGone'), 'warn')
     })
     return true
