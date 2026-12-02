@@ -31343,19 +31343,32 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
   await page.waitForSelector('.surface.ref-peek', { timeout: 3000 })
   const peek = await page.evaluate(() => {
     const box = document.querySelector('.surface.ref-peek')
+    const props = box?.querySelector('.blk-props-line')
     return {
       // 可编辑宿主就是 .mount-editor 自己（后代的 contenteditable=false 是 chip/原子）
       editable: Boolean(box?.querySelector('.mount-editor[contenteditable="true"]')),
       rows: box?.querySelectorAll('.mount-editor .blk[data-block-id]').length ?? 0,
       atoms: box?.querySelectorAll('[data-ref-to]').length ?? 0,
       title: box?.querySelector('.mount-derived-title')?.textContent ?? '',
-      foot: box?.querySelector('.surface-foot')?.textContent ?? '',
+      foot: Boolean(box?.querySelector('.surface-foot')),
+      acts: box?.querySelectorAll('.surface-head .surface-act').length ?? 0,
+      propsHidden: !props || getComputedStyle(props).display === 'none',
     }
   })
   assert(peek.editable && peek.rows > 0, `浮层里应是可编辑块列：${JSON.stringify(peek)}`)
-  // 抬头不再写名字（tab/脚注已说明是哪一栏，标题是同一句话的第二遍）——身份由脚注点名
-  assert(peek.title === '' && peek.foot.includes('反链'), `浮层应落在反链栏：${JSON.stringify(peek)}`)
+  // 身份由标题一个词说清：脚注与图标都不写第二遍。
+  assert(peek.title === '' && !peek.foot && peek.acts === 0, `浮层不该留脚注或多余图标：${JSON.stringify(peek)}`)
+  assert(peek.propsHidden, '浮层不该展示创建时间这类属性行：' + JSON.stringify(peek))
   assert(peek.atoms > 0, `块行要把引用原子原样画出来，不是替数据做摘要：${JSON.stringify(peek)}`)
+  const gaps = await page.evaluate(() => {
+    const body = document.querySelector('.ref-peek .surface-body').getBoundingClientRect()
+    const card = document.querySelector('.ref-peek .mount').getBoundingClientRect()
+    return { left: card.left - body.left, right: body.right - card.right, bottom: body.bottom - card.bottom }
+  })
+  assert(
+    gaps.left >= 8 && gaps.right >= 8 && gaps.bottom >= 8 && Math.abs(gaps.left - gaps.right) < 2,
+    `浮层卡片不该贴住右/下缘：${JSON.stringify(gaps)}`,
+  )
 
   // ② 真按键打一个字：证明那台编辑器是活的（不是只读投影卡片）
   const tx = page.locator('.ref-peek .mount-editor .blk[data-block-id] .tx').first()
@@ -31429,10 +31442,13 @@ await check('T407 引用数徽标：页宿主的 hover 与点击都落在反链�
 
   await badge.click()
   await page.waitForTimeout(550)
-  const bar = await page.evaluate(() => ({
-    active: window.__qua.snapshot().activeId,
-    tab: document.querySelector('#editor .mount .mount-tabwrap[data-active="1"] .mount-tab')?.textContent ?? '',
-  }))
+  const bar = await page.evaluate((id) => {
+    const mount = document.querySelector(`#editor .sec[data-sec="${id}"] > .sec-mount .mount`)
+    return {
+      active: window.__qua.snapshot().activeId,
+      tab: mount?.querySelector('.mount-tabwrap[data-active="1"] .mount-tab')?.textContent ?? '',
+    }
+  }, pageId)
   assert(bar.active === pageId && bar.tab === '反链', `点徽标应 zoom 到页本体并激活反链栏：${JSON.stringify(bar)}`)
 
   await ctx.close()

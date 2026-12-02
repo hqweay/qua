@@ -48,3 +48,19 @@
 .ref-peek .mount-derived-head {
   display: none;
 }
+
+/* 属性行属于完整块视图；hover 只回答「谁引用了这一块」。 */
+.ref-peek .blk-props-line {
+  display: none;
+}
+
+/*
+  浮层里没有正文竖线可对：中心段的「左贴齐、右不缩」在这里成了右/下贴边。
+  四边等距交给 body，卡片才是一块浮在纸上的块列，不是贴着壳的补丁。
+*/
+.ref-peek .surface-body {
+  padding: var(--ui-gap-4);
+}
+.ref-peek .mount {
+  margin: 0;
+}

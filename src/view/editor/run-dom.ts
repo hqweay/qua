@@ -359,7 +359,7 @@ export function makeRefBadgeEl(hostId: string, summary: RefSummary): HTMLElement
   el.textContent = String(summary.total)
 
   // 说明走 aria-label 而不是 data-tip：hover 已经会弹浮层了，再叠一条 tip 是两层说明。
-  // 那句话搬到浮层脚注里给眼睛看（ui.refs.peekFoot），这里只留读屏用的一份。
+  // 说明只在读屏里留一份；浮层不写第二遍。
   el.setAttribute('aria-label', t('ui.refs.badgeTip', { count: summary.total }))
   return el
 }

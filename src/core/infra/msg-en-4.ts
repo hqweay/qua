@@ -103,7 +103,6 @@ export const EN4 = {
   'ui.chip.tagTitle': 'Tag: #{label} (left-click to open, Shift+left-click to open in the right pane)',
   'ui.chip.fieldsTitle': 'Edit fields of #{label} (click)',
   'ui.refs.badgeTip': 'Editing here affects {count} references · Click to open backlinks',
-  'ui.refs.peekFoot': 'You can edit here directly · Click the badge to go to the backlinks bar at the bottom',
   'ui.surface.grip': 'Drag this panel',
   'ui.surface.close': 'Close panel',
   'ui.atom.imageTitle': 'Image: {label} (left-click for full size, ⌥-click for asset info)',

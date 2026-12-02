@@ -90,7 +90,6 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
       focus: 'stack',
       draggable: true,
       title: t('ui.mount.refs'),
-      foot: t('ui.refs.peekFoot'),
       onMoved: (x, y) => {
         movedAt = { x, y }
       },
