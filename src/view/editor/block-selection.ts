@@ -413,7 +413,6 @@ export class BlockSelection {
      * 一旦区块选区已经激活，越界仍要按边缘行算，否则拖出末行就会缩回起点。
      */
     if (!id && (d.fromAtom || d.active)) {
-      const rows = [...this.ed.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')]
       // 只认模型里能整块操作的那批 DOM：属性块的身体里还会渲染查询结果等 `.blk`，
       // 它们不在 `rows()` 里；拿它们当端点会让 blockRange 落空。
       const modelIds = new Set(this.ed.rows().filter((r) => selectable(r.block)).map((r) => r.block.id))
@@ -426,15 +425,9 @@ export class BlockSelection {
       })
       id = row?.dataset.blockId
       /**
-       * 拖出正文首/末行仍是「选到这里」：不夹到边缘行，指针一出末行
-       * 就会回落到起点，整片选区瞬间缩成一块。
        * 指针落在行与行之间的缝里（属性块的身体、查询块前后）也要选「离得最近的那一行」；
        * 只夹首/末行不够——缝上方的行才是用户拖到的位置，落空就会缩回起点。
        */
-      const first = rows[0]
-      const last = rows[rows.length - 1]
-      if (!id && first && y < first.getBoundingClientRect().top) id = first.dataset.blockId
-      if (!id && last && y > last.getBoundingClientRect().bottom) id = last.dataset.blockId
       if (!id && rows.length > 0) {
         let best = rows[0]!
         let bestDist = Infinity
