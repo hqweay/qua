@@ -160,12 +160,14 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
     { text: '把斜杠菜单和命令面板各试一遍', tags: ['任务', '证据'], task: true },
     ...filler([
       '这一版多了两种行：引述块有七种语气，代码块常显语言徽章——斜杠菜单里都能造。',
+      '自动化能写多条分支：不同标签命中不同动作，先写的先执行；多选几块一起运行，每块各走一次。',
+      '选项循环可以限定白名单：只在你指定的几个值里轮换，别的值不参与。',
       '语气也能自己造：点引述抬头那颗徽章，菜单末尾「新建类型…」——取名、换图标与颜色。',
       '光标在正文开头再按 ↑、结尾再按 ↓，就选中上／下一块；对象一个个选中，普通正文行落回光标接着打字。',
       '选中几块后整组一起动：拖薄片换位置、一次 ⌘Z 全回；⌘A 按包含关系一层层扩大选区。',
       '代码块默认是只读的：滚动、复制随便来；点进去才是编辑，Mermaid 图表在斜杠菜单里也能造。',
       '图片可以独占一块：空行贴图（或斜杠「图片块」），行是说明、身体是图，行头能折、边缘能拖宽。',
-      '卡片读的就是块本身：行、身体、子树都在卡里；画廊卡的封面取这一块自己的图。',
+      '卡片读的就是块本身：行、身体、子树都在卡里；画廊卡的封面取这一块自己的图，网格还能固定每行几张。',
       '日历有了时间轴：功能看板的「日历」看法里切粒度（年／月／周／日），创建时间这种日期时间值落进小时轴。',
       '表格的格子直接点开就写：↵ 提交下移、Tab 右移，块标点开这一块。',
       '拖动落点按层级说清自己：同层一条「移到此处」，降层会说「和上一行／下一行同层」。',
@@ -302,6 +304,7 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
       children: [
         // 粘贴纯网址自动成链的样本：一行里只有地址，读起来就是要去哪
         { text: '粘贴一个纯网址会自动变成链接：https://github.com/hqweay/qua' },
+        { text: '从网页复制一段带结构的富文本，粘贴时会按标题、列表、引述落成块，而不是一坨纯文本。' },
         { text: '一张行内图片：![[写作-示例图.png]] 行高不变，点图放大，⌥ 点看详情。' },
         { text: '缺字节的图是「占位」不是错误：![[丢失的截图.png]] 它后面的字照样能编辑。' },
       ],
@@ -512,7 +515,13 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
         kind: 'table',
         displayProps: [FEATURE_STATUS_PROP_ID, FEATURE_DATE_PROP_ID],
       },
-      { id: 'seed-gallery', name: s('画廊'), kind: 'cards' },
+      {
+        id: 'seed-gallery',
+        name: s('画廊'),
+        kind: 'cards',
+        // 画廊是同一批记录的另一种卡面；固定每行三张，扫一眼就知道有几项
+        cards: { preset: 'gallery', columns: 3 },
+      },
       {
         id: 'seed-calendar',
         name: s('日历'),
@@ -534,9 +543,10 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
   blocks.push(...vocab.blocks)
 
   // 自动化样本：一块「如果…就…」——「目录 · 自动化」那一面不是空的，定义体也能直接摸。
-  // 手动触发 ⇒ 只在人点「运行…」时跑；分支的 `when` 自己圈目标（这块得是「任务」）。
+  // 手动触发 ⇒ 只在人点「运行…」时跑；两条分支按书写顺序命中：任务收尾、功能落地。
+  // 同一张「收尾」菜单能处理两种对象，是因为分支条件自己圈目标，而不是建两份规则。
   const automation = mkAutomationBlock({
-    name: s('收尾：把这块标成完成'),
+    name: s('收尾：任务完成，功能落地'),
     icon: 'lucide:zap',
     def: {
       enabled: true,
@@ -548,12 +558,46 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
             { cmd: 'core.props/set-value', args: { propId: TASK_STATUS_PROP_ID, value: TASK_STATUS_DONE_ID } },
           ],
         },
+        {
+          when: { tag: vocab.featureTagId },
+          steps: [
+            { cmd: 'core.props/set-value', args: { propId: FEATURE_STATUS_PROP_ID, value: FEATURE_STATUS_SHIPPED_ID } },
+          ],
+        },
       ],
     },
   })
   automation.created = SEED_AT
   automation.modified = SEED_AT
   blocks.push(automation)
+
+  // 第二条手动规则：只在一组白名单选项里轮换（探索 → 已落地），「搁置」不在循环里。
+  // 选项循环的白名单住在步骤参数上，随规则一起保存；不是又一个字段定义。
+  const advance = mkAutomationBlock({
+    name: s('推进功能状态：探索 → 已落地'),
+    icon: 'lucide:zap',
+    def: {
+      enabled: true,
+      triggers: ['manual'],
+      branches: [
+        {
+          when: { tag: vocab.featureTagId },
+          steps: [
+            {
+              cmd: 'core.props/cycle',
+              args: {
+                propId: FEATURE_STATUS_PROP_ID,
+                choiceIds: [FEATURE_STATUS_EXPLORING_ID, FEATURE_STATUS_SHIPPED_ID],
+              },
+            },
+          ],
+        },
+      ],
+    },
+  })
+  advance.created = SEED_AT
+  advance.modified = SEED_AT
+  blocks.push(advance)
 
   // 普通手动规则：用户可改可删，没有固定 id。造出来那一刻把生成的 id 交给装配层，
   // 由它走与用户绑键同一条写路径配库态 ⌘↵——删了就删了，不重建。
@@ -769,6 +813,14 @@ function featureInstances(tagId: string): Block[] {
     return r
   }
   return [
+    record(s('多分支自动化'), FEATURE_STATUS_SHIPPED_ID, '2026-12-02'),
+    record(s('选项循环白名单'), FEATURE_STATUS_SHIPPED_ID, '2026-12-02'),
+    record(s('手动运行多选'), FEATURE_STATUS_SHIPPED_ID, '2026-12-02'),
+    record(s('结构化粘贴'), FEATURE_STATUS_SHIPPED_ID, '2026-12-01'),
+    record(s('网址即时成链'), FEATURE_STATUS_SHIPPED_ID, '2026-12-01'),
+    record(s('卡片固定列'), FEATURE_STATUS_SHIPPED_ID, '2026-12-02'),
+    record(s('统一视图面板'), FEATURE_STATUS_SHIPPED_ID, '2026-12-02'),
+    record(s('拖拽跨缝隙'), FEATURE_STATUS_SHIPPED_ID, '2026-12-03'),
     record(s('命令面板'), FEATURE_STATUS_SHIPPED_ID, '2026-09-30'),
     record(s('行内图片'), FEATURE_STATUS_SHIPPED_ID, '2026-10-27'),
     record(s('多库与库根'), FEATURE_STATUS_SHIPPED_ID, '2026-11-05'),

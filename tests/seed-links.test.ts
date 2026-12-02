@@ -12,7 +12,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseInline, seedWorkspace } from '../src/core/infra/seed.ts'
-import { FEATURE_DATE_PROP_ID, FEATURE_STATUS_PROP_ID } from '../src/core/fixtures/seed.ts'
+import {
+  FEATURE_DATE_PROP_ID,
+  FEATURE_STATUS_EXPLORING_ID,
+  FEATURE_STATUS_PROP_ID,
+  FEATURE_STATUS_SHIPPED_ID,
+} from '../src/core/fixtures/seed.ts'
 import { validateTriggerQuery } from '../src/core/automation/trigger-query.ts'
 import {
   TASK_STATUS_DONE_ID,
@@ -145,23 +150,34 @@ test('功能实例：普通内容块 ＋ 归属 ＋ 值（没有新实体），�
   for (const b of instances) assert.equal(b.props?._aliases, undefined, `实例不该有地址：${plainText(b.content)}`)
 })
 
-test('自动化样本：一条手动规则（when 圈「任务」、步骤写完成），「目录 · 自动化」不是空面', () => {
+test('自动化样本：手动「收尾」多分支（任务完成、功能落地）＋ 白名单循环，目录不是空面', () => {
   const ws = seedWorkspace()
-  const auto = ws.blocks.find((b) => isAutomationBlock(b))
-  assert.ok(auto, '顶层应有一条自动化样本')
-  assert.equal(plainText(auto!.content).trim(), '收尾：把这块标成完成')
+  const autos = ws.blocks.filter((b) => isAutomationBlock(b))
+  assert.ok(autos.length >= 2, '顶层应有手动「收尾」与「推进功能状态」两条样本')
+  const auto = autos.find((b) => plainText(b.content).trim().startsWith('收尾'))
+  assert.ok(auto, '顶层应有一条「收尾」自动化样本')
   const def = readAutomation(auto!)
   assert.ok(def, '样本的定义必须读得出来（形状合法）')
   assert.equal(def!.enabled, true, '手动规则开着：只在人点「运行…」时跑')
   assert.deepEqual(def!.triggers, ['manual'], '触发只有手动一条')
-  const taskTag = ws.blocks.find(
-    (b) => plainText(b.content).trim() === '任务' && b.props?._lists?.includes('tag'),
-  )
-  assert.ok(taskTag, '应有「任务」标签块')
-  assert.deepEqual(def!.branches[0]!.when, { tag: taskTag!.id }, '条件圈的是「任务」：别的块不满足就不跑')
-  assert.equal(def!.branches[0]!.steps.length, 1)
+  const tagId = (name: string): string => {
+    const tag = ws.blocks.find((b) => plainText(b.content).trim() === name && b.props?._lists?.includes('tag'))
+    assert.ok(tag, `应有「${name}」标签块`)
+    return tag!.id
+  }
+  assert.deepEqual(def!.branches[0]!.when, { tag: tagId('任务') }, '第一条分支圈「任务」')
   assert.equal(def!.branches[0]!.steps[0]!.cmd, 'core.props/set-value')
   assert.deepEqual(def!.branches[0]!.steps[0]!.args, { propId: TASK_STATUS_PROP_ID, value: TASK_STATUS_DONE_ID })
+  assert.deepEqual(def!.branches[1]!.when, { tag: tagId('功能') }, '第二条分支圈「功能」：同一张菜单收两种对象')
+  assert.deepEqual(def!.branches[1]!.steps[0]!.args, {
+    propId: FEATURE_STATUS_PROP_ID,
+    value: FEATURE_STATUS_SHIPPED_ID,
+  })
+  const advance = autos.find((b) => plainText(b.content).trim().startsWith('推进功能状态'))
+  assert.ok(advance, '应有「推进功能状态」样本')
+  const cycle = readAutomation(advance!)!.branches[0]!.steps[0]!
+  assert.equal(cycle.cmd, 'core.props/cycle')
+  assert.deepEqual(cycle.args.choiceIds, [FEATURE_STATUS_EXPLORING_ID, FEATURE_STATUS_SHIPPED_ID], '循环只在一组白名单里走')
 })
 
 test('镜像、算作、子块行头属性三份样本的数据形状（要拿到已建块 id 才能写的那批）', () => {

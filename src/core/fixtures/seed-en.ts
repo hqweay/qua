@@ -55,6 +55,10 @@ export const SEED_EN: Record<string, string> = {
   '证据': 'Evidence',
   '这一版多了两种行：引述块有七种语气，代码块常显语言徽章——斜杠菜单里都能造。':
     'This build adds two new row kinds: quote callouts with seven tones, and code blocks with an always-visible language badge — both live in the slash menu.',
+  '自动化能写多条分支：不同标签命中不同动作，先写的先执行；多选几块一起运行，每块各走一次。':
+    'An automation can hold several branches: different tags trigger different actions, first match wins; select several blocks and each runs through its own branch.',
+  '选项循环可以限定白名单：只在你指定的几个值里轮换，别的值不参与。':
+    'Option cycling can be limited to a whitelist: rotate only through the values you pick, leaving the others out.',
   '语气也能自己造：点引述抬头那颗徽章，菜单末尾「新建类型…」——取名、换图标与颜色。':
     'Tones are yours to invent: click the badge on a callout header, and "New type…" at the end of the menu lets you name it, pick an icon, and choose a color.',
   '光标在正文开头再按 ↑、结尾再按 ↓，就选中上／下一块；对象一个个选中，普通正文行落回光标接着打字。':
@@ -65,8 +69,8 @@ export const SEED_EN: Record<string, string> = {
     'Code blocks read by default: scroll and copy freely; clicking in starts the edit, and Mermaid diagrams are in the slash menu too.',
   '图片可以独占一块：空行贴图（或斜杠「图片块」），行是说明、身体是图，行头能折、边缘能拖宽。':
     'An image can own a whole block: paste onto an empty line (or use the slash menu), the line is the caption, the body is the image — foldable from the row head, resizable from the edge.',
-  '卡片读的就是块本身：行、身体、子树都在卡里；画廊卡的封面取这一块自己的图。':
-    'A card shows the block itself: the row, the body, and the subtree all live in the card; a gallery card takes its cover from the block\'s own image.',
+  '卡片读的就是块本身：行、身体、子树都在卡里；画廊卡的封面取这一块自己的图，网格还能固定每行几张。':
+    'A card shows the block itself: the row, the body, and the subtree all live in the card; a gallery card takes its cover from the block\'s own image, and the grid can pin how many cards sit per row.',
   '日历有了时间轴：功能看板的「日历」看法里切粒度（年／月／周／日），创建时间这种日期时间值落进小时轴。':
     'The calendar grew a time axis: switch scales (year/month/week/day) in the feature board\'s calendar view, and date-time values like created-at land on the hour grid.',
   '表格的格子直接点开就写：↵ 提交下移、Tab 右移，块标点开这一块。':
@@ -177,6 +181,8 @@ export const SEED_EN: Record<string, string> = {
     'Everything inline is a complete unit: references, mentions, images, and links — adding or removing one never damages the text beside it.',
   '粘贴一个纯网址会自动变成链接：https://github.com/hqweay/qua':
     'Paste a bare URL and it becomes a link automatically: https://github.com/hqweay/qua',
+  '从网页复制一段带结构的富文本，粘贴时会按标题、列表、引述落成块，而不是一坨纯文本。':
+    'Copy structured rich text from a web page and paste it: headings, lists, and quotes become blocks instead of one blob of text.',
   '一张行内图片：![[写作-示例图.png]] 行高不变，点图放大，⌥ 点看详情。':
     'An inline image: ![[写作-示例图.png]] keeps the line height; click to enlarge, ⌥-click for details.',
   '缺字节的图是「占位」不是错误：![[丢失的截图.png]] 它后面的字照样能编辑。':
@@ -330,7 +336,16 @@ export const SEED_EN: Record<string, string> = {
   '删除收口': 'One Delete Entry',
   '中英界面': 'Chinese and English UI',
   '新版提示': 'Update Notice',
-  '收尾：把这块标成完成': 'Wrap up: mark it done',
+  '收尾：任务完成，功能落地': 'Wrap up: finish tasks, ship features',
+  '推进功能状态：探索 → 已落地': 'Advance Feature Status: Exploring → Shipped',
+  '多分支自动化': 'Multi-branch Automations',
+  '选项循环白名单': 'Cycle Whitelists',
+  '手动运行多选': 'Run on Multiple Blocks',
+  '结构化粘贴': 'Structured Paste',
+  '网址即时成链': 'URLs Become Links',
+  '卡片固定列': 'Fixed Card Columns',
+  '统一视图面板': 'One View Options Panel',
+  '拖拽跨缝隙': 'Drag Across Gaps',
   '引用某一段': 'Reference a Passage',
   '自动化': 'Automation',
   '定时提醒': 'Scheduled Reminders',
