@@ -48,6 +48,7 @@ import {
   type DerivedPlan,
 } from '../../src/core/storage/derived-plans.ts'
 import { normalizeAlias } from '../../src/core/identity/address-key.ts'
+import { ordKeysForSiblings } from '../../src/core/storage/ord-keys.ts'
 
 export type Db = DatabaseSync
 
@@ -551,13 +552,58 @@ export const MIGRATIONS: Migration[] = [
     to: 19,
     up: (db) => {
       /**
-       * **兄弟序从 `left` 指针改成 `ord` 值**：`Block` 少一列、多一列，内容形状变了。
-       * 按原型纪律作废旧形状：内容与 `op_log` 一起清掉，渲染层重新 seed；
-       * 派生表清空并打回 `pending`，不让旧 path/边与新内容共存。
+       * **兄弟序从 `left` 指针改成 `ord` 值**：`Block` 少一列、多一列。
+       *
+       * 这一刀**不丢内容**：`left` 链已经完整编码了每一层的顺序，折成 `ord` 是纯值搬运，
+       * 与 v4/v9/v10/v16 同类（升级不该吞掉用户的块）。做法是先按旧的读法求出每层顺序，
+       * 再重建 `Block`（去掉 `left`、加 `ord`），其余列与子表原样。
+       *
+       * 只有**派生层**作废：`BlockIndex.path` / `BlockRelation` / FTS 全是从内容重算的，
+       * 旧行的 path 按旧序物化，不能与新 `ord` 共存 ⇒ 清空并打回 `pending`，由重建重铺。
+       * `op_log` 也丢掉：里面的 op 仍带 `prev` 语义，留着会让历史与新落盘形状对不上。
        */
-      for (const t of DB_CONTENT_TABLES) db.exec(`drop table if exists ${t}`)
-      db.exec(`drop table if exists ${DB_TABLES.opLog}`)
+      const o = DB_TABLES.block
+      const old = db.prepare(`select * from ${o}`).all() as {
+        id: string
+        content: string
+        annos: string | null
+        parent: string | null
+        left: string | null
+        created: number
+        modified: number
+        deleted: number | null
+        display: string | null
+        kind: string | null
+        date: string | null
+        query: string | null
+        type: string | null
+      }[]
+      const ord = ordsFromLeftChains(old)
+      db.exec(`alter table ${o} rename to ${o}_v18`)
       db.exec(DDL)
+      const cols = ['id', 'content', 'annos', 'parent', 'ord', 'created', 'modified', 'deleted', 'display', 'kind', 'date', 'query', 'type']
+      const insert = db.prepare(
+        `insert into ${o} (${cols.join(', ')}) values (${cols.map(() => '?').join(', ')})`,
+      )
+      for (const r of old) {
+        insert.run(
+          r.id,
+          r.content,
+          r.annos,
+          r.parent,
+          ord.get(r.id) ?? null,
+          r.created,
+          r.modified,
+          r.deleted,
+          r.display,
+          r.kind,
+          r.date,
+          r.query,
+          r.type,
+        )
+      }
+      db.exec(`drop table ${o}_v18`)
+      db.exec(`drop table if exists ${DB_TABLES.opLog}`)
       db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
       db.exec(`delete from ${DB_TABLES.blockFts}`)
       db.exec(`delete from ${DB_TABLES.blockGram}`)
@@ -570,6 +616,52 @@ export const MIGRATIONS: Migration[] = [
     },
   },
 ]
+
+/**
+ * 把 v18 的「前兄弟指针」折成 `ord` 值。
+ *
+ * 顺序规则必须**逐字复刻旧的装载读法**（`left` 链 → `children` 的 `chainOrder`）：
+ * 链头按 id 升序、悬空/自指/分叉的第二个也当链头、走不到的按 id 补在末尾。
+ * 不能用 `created` 之类的时间序替代——链头之间本来就没有位置信息，旧界面看到的就是 id 序；
+ * 换一种序会让升级后的库「顺序变了」，那是另一种损坏。
+ */
+function ordsFromLeftChains(
+  rows: readonly { id: string; parent: string | null; left: string | null }[],
+): Map<string, string> {
+  const groups = new Map<string, { id: string; left: string | null }[]>()
+  for (const r of rows) {
+    const key = r.parent ?? '\u0000root'
+    const list = groups.get(key)
+    if (list) list.push(r)
+    else groups.set(key, [r])
+  }
+  const out = new Map<string, string>()
+  for (const list of groups.values()) {
+    const known = new Set(list.map((r) => r.id))
+    const next = new Map<string, string>()
+    const heads: string[] = []
+    for (const r of list) {
+      if (r.left === null || !known.has(r.left) || r.left === r.id || next.has(r.left)) heads.push(r.id)
+      else next.set(r.left, r.id)
+    }
+    heads.sort()
+    const ordered: string[] = []
+    const seen = new Set<string>()
+    const walk = (start: string): void => {
+      let cur: string | undefined = start
+      while (cur !== undefined && !seen.has(cur)) {
+        seen.add(cur)
+        ordered.push(cur)
+        cur = next.get(cur)
+      }
+    }
+    for (const h of heads) walk(h)
+    for (const id of [...known].sort()) if (!seen.has(id)) walk(id)
+    const keys = ordKeysForSiblings(ordered.length)
+    for (let i = 0; i < ordered.length; i++) out.set(ordered[i]!, keys[i]!)
+  }
+  return out
+}
 
 export type OpenResult =
   /** 全新目录：建了表，版本号写当前 */

@@ -198,6 +198,77 @@ test('v17 → v18：检索文档多两路来源 ⇒ 只作废索引（含子串�
   db.close()
 })
 
+/**
+ * v18 → v19：兄弟序从 `left` 指针改成 `ord` 值。
+ *
+ * 判据：这是**值搬运**，不是作废旧形状——顺序能由旧读法完整求出，块一行都不许少。
+ * 用一张手写的 v18 表钉住三件事：
+ *   ① 内容/父指针原样，`left` 列消失、`ord` 列出现；
+ *   ② 每层顺序等于旧装载器的 `chainOrder`（链头按 id、悬空与分叉当链头）；
+ *   ③ `op_log` 丢掉（旧 op 带 `prev`，留着与新落盘形状对不上），派生层打回 pending。
+ */
+test('v18 → v19：`left` 链折成 `ord`，内容与库级 meta 原样（升级不许丢块）', () => {
+  const file = tmpDb()
+  // 先按真实建库路径造出 v18 的全套表（FTS/派生表都在，迁移会清它们），
+  // 再把 `Block` 换回 v18 的 `left` 形状 —— 手写全套 DDL 会在「迁移要清哪些表」上失真。
+  const first = openLibraryDb(file, { target: 18 })
+  assert.equal(first.status, 'created')
+  const db = first.db!
+  db.exec(`alter table ${DB_TABLES.block} rename to ${DB_TABLES.block}_new`)
+  db.exec(`create table ${DB_TABLES.block} (
+    id text primary key,
+    content text not null,
+    annos text,
+    parent text,
+    left text,
+    created integer not null,
+    modified integer not null,
+    deleted integer,
+    display text,
+    kind text,
+    date text,
+    query text,
+    type text
+  )`)
+  const put = db.prepare(`insert into ${DB_TABLES.block} (id, content, parent, left, created, modified) values (?, ?, ?, ?, 1, 1)`)
+  // 一层：c1←c2←c3 是链；c4 悬空（指向不存在的 gone）；c5 与 c2 都声称接在 c1 后 ⇒ 分叉当链头
+  put.run('c1', '["c1"]', 'p', null)
+  put.run('c2', '["c2"]', 'p', 'c1')
+  put.run('c3', '["c3"]', 'p', 'c2')
+  put.run('c4', '["c4"]', 'p', 'gone')
+  put.run('c5', '["c5"]', 'p', 'c1')
+  // 顶层：r1←r2
+  put.run('r1', '["r1"]', null, null)
+  put.run('r2', '["r2"]', null, 'r1')
+  db.exec(`drop table ${DB_TABLES.block}_new`)
+  writeMeta(db, META_KEYS.name, '我的库')
+  db.prepare(`insert into ${DB_TABLES.opLog} (device_id, seq, at, op_json) values ('d', 1, 1, '{}')`).run()
+  db.exec('pragma user_version = 18')
+  db.close()
+
+  const r = openLibraryDb(file)
+  assert.equal(r.status, 'migrated', `v18 应当被迁移到 v19，实际 ${r.status}`)
+  const out = r.db!
+  const cols = (out.prepare(`pragma table_info(${DB_TABLES.block})`).all() as { name: string }[]).map((c) => c.name)
+  assert.equal(cols.includes('left'), false, '`left` 列应当消失')
+  assert.ok(cols.includes('ord'), '`ord` 列应当出现')
+  assert.equal(hasContent(out), true, '迁移不许清内容')
+  assert.equal(readMeta(out, META_KEYS.name), '我的库', '库级 meta 不许动')
+  assert.equal(readMeta(out, META_KEYS.ftsState), 'pending', '派生层必须打回 pending')
+  assert.equal(readMeta(out, META_KEYS.derivedState), 'pending', '派生层必须打回 pending')
+
+  // 旧 `chainOrder`：链头按 id 升序，悬空/分叉的第二个也当链头，然后各自沿链走
+  const lay = (parent: string | null): string[] =>
+    (out.prepare(`select id from ${DB_TABLES.block} where parent is ? order by ord collate binary, id`).all(parent) as { id: string }[]).map((x) => x.id)
+  assert.deepEqual(lay('p'), ['c1', 'c2', 'c3', 'c4', 'c5'], '层内顺序必须与旧读法一致')
+  assert.deepEqual(lay(null), ['r1', 'r2'], '顶层顺序必须与旧读法一致')
+  const opLog = out.prepare(`select name from sqlite_master where type='table' and name='${DB_TABLES.opLog}'`).all() as { name: string }[]
+  assert.equal(opLog.length, 0, '旧 op_log 必须丢掉')
+  const seq = out.prepare(`select value from ${DB_TABLES.meta} where key = ?`).all(META_KEYS.seq) as { value: string }[]
+  assert.equal(seq.length, 0, '序号水位必须清掉（旧 op 已作废）')
+  out.close()
+})
+
 test('v8 → v9：迁移前快照失败 ⇒ 中止迁移（保内容迁移没有回退面就不许动库）', () => {
   const file = tmpDb()
   const first = openLibraryDb(file, { target: 8 })
