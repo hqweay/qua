@@ -198,3 +198,108 @@ test('真实按键链路：撤销条目字节在 100 块与 10,000 块的库上*
   )
   assert.ok(small[1] < 500, `一次连续打字的条目只该序列化动过的那一块：实际 ${small[1]} 字节`)
 })
+
+/* ------------------------------------------------------------ 引用目标变化：事务出口的第四参 */
+
+/**
+ * **引用目标的变化由 store 宣布，不由写路径各自上报**。
+ *
+ * 这是「删引用后角标停在旧数字」这一类 bug 的设计收口：所有写路径（打字、删块、
+ * 属性、撤销、自动化、清回收站）都经 `store.apply`，它对比改前/改后边表后
+ * 直接告诉订阅者「哪些目标的入向计数变了」。
+ */
+test('引用目标：正文增删引用 ⇒ 第四参精确报出目标', () => {
+  const source = mkBlock('来源')
+  const target = mkBlock('目标')
+  const store = new BlockStore([source, target])
+  const kb = new MemoryKb(store)
+  void store.index
+  let delta: { targets: readonly string[]; reset: boolean } | undefined
+  store.subscribe((_s, _ids, _structural, relations) => {
+    delta = relations
+  })
+  const ref = { id: 'r1', t: 'ref' as const, to: target.id }
+
+  kb.tx((tx) => tx.patch(source.id, (b) => writeBlockContent(b, [...b.content, ref])))
+  assert.deepEqual([...(delta?.targets ?? [])], [target.id], '插入引用 ⇒ 目标计数变了')
+  assert.equal(delta?.reset, false)
+
+  delta = undefined
+  kb.tx((tx) => tx.patch(source.id, (b) => writeBlockContent(b, [])))
+  assert.deepEqual([...(delta?.targets ?? [])], [target.id], '删引用 ⇒ 改后边表里没有目标，仍要报出来')
+})
+
+test('引用目标：删子树 ⇒ 源在子树深处的引用也报出来', () => {
+  const parent = mkBlock('父')
+  const child = mkBlock('子')
+  const target = mkBlock('目标')
+  child.content = [{ id: 'r1', t: 'ref', to: target.id }]
+  parent.children.push(child)
+  const store = new BlockStore([parent, target])
+  const kb = new MemoryKb(store)
+  void store.index
+  let delta: { targets: readonly string[]; reset: boolean } | undefined
+  store.subscribe((_s, _ids, _structural, relations) => {
+    delta = relations
+  })
+
+  kb.tx((tx) => tx.remove(parent.id))
+  assert.deepEqual([...(delta?.targets ?? [])], [target.id], '删除 op 只报根，子树里的引用仍要算到')
+})
+
+test('引用目标：属性 ref 值增删 ⇒ 精确报出目标', () => {
+  const def = mkBlock('', { props: { _kind: 'ref', _aliases: ['作者'] } })
+  const source = mkBlock('来源')
+  const target = mkBlock('目标')
+  const store = new BlockStore([def, source, target])
+  const kb = new MemoryKb(store)
+  void store.index
+  let delta: { targets: readonly string[]; reset: boolean } | undefined
+  store.subscribe((_s, _ids, _structural, relations) => {
+    delta = relations
+  })
+
+  kb.tx((tx) => tx.setProp(source.id, def.id, target.id))
+  assert.deepEqual([...(delta?.targets ?? [])], [target.id], '属性引用写入 ⇒ 目标计数变了')
+
+  delta = undefined
+  kb.tx((tx) => tx.clearProp(source.id, def.id))
+  assert.deepEqual([...(delta?.targets ?? [])], [target.id], '属性引用清空 ⇒ 目标计数变回来')
+})
+
+test('引用目标：撤销走同一条出口 ⇒ 目标变化照样报出', () => {
+  const source = mkBlock('来源')
+  const target = mkBlock('目标')
+  const store = new BlockStore([source, target])
+  const kb = new MemoryKb(store)
+  void store.index
+  let delta: { targets: readonly string[]; reset: boolean } | undefined
+  store.subscribe((_s, _ids, _structural, relations) => {
+    delta = relations
+  })
+
+  const r = kb.tx((tx) =>
+    tx.patch(source.id, (b) => writeBlockContent(b, [...b.content, { id: 'r1', t: 'ref' as const, to: target.id }])),
+  )
+  store.record(r.undo, null, 'insert', 1)
+  delta = undefined
+  store.undo('me', null)
+  assert.deepEqual([...(delta?.targets ?? [])], [target.id], '撤销删掉引用 ⇒ 目标计数要重画')
+})
+
+test('引用目标：关系表整体重算 ⇒ 报 reset（不冒充精确目标）', () => {
+  const def = mkBlock('', { props: { _kind: 'ref', _aliases: ['作者'] } })
+  const source = mkBlock('来源', { props: { [def.id]: 'target' } })
+  const target = mkBlock('目标')
+  source.props = { [def.id]: target.id }
+  const store = new BlockStore([def, source, target])
+  const kb = new MemoryKb(store)
+  void store.index
+  let delta: { targets: readonly string[]; reset: boolean } | undefined
+  store.subscribe((_s, _ids, _structural, relations) => {
+    delta = relations
+  })
+
+  kb.tx((tx) => tx.setProp(def.id, '_kind', 'text'))
+  assert.equal(delta?.reset, true, '字段定义 kind 变化会重算整张关系表 ⇒ 消费者必须全量失效')
+})

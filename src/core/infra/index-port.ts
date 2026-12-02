@@ -83,6 +83,12 @@ export interface Index {
   relations: Map<string, RelationEdge[]>
   /** 出向关系：sourceId → 它发出的边（同一条 `RelationEdge` 对象，用于增量重算） */
   outgoing: Map<string, RelationEdge[]>
+  /**
+   * **关系表被整体重算的次数**（只增）。普通单块重算不推 —— 这一格回答
+   * 「这次变化是否可能改到了任意一个块的入向引用」，消费者据此决定
+   * 「按增量目标失效」还是「全量作废派生读数」。
+   */
+  relationsResetRevision: number
   /** 字段定义 id → kind（只登记 `ref` 时用来判属性值算不算关系） */
   propKinds: Map<string, PropKind>
   /**
@@ -205,6 +211,7 @@ function emptyIndex(): Index {
     blocks: new Map(),
     relations: new Map(),
     outgoing: new Map(),
+    relationsResetRevision: 0,
     propKinds: new Map(),
     tagClassIds: new Set(),
     tags: new Map(),
@@ -400,6 +407,7 @@ function refreshRelations(idx: Index, blockId: string): void {
  * 正常打字/改标签/改属性只走 `refreshRelations`，成本与这一块的边数有关。
  */
 function refreshAllRelations(idx: Index): void {
+  idx.relationsResetRevision++
   idx.relations.clear()
   idx.outgoing.clear()
   for (const b of idx.blocks.values()) {

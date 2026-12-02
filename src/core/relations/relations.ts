@@ -173,3 +173,30 @@ export function relationEdgesOfForest(forest: readonly Block[]): {
   })
   return { edges, propKinds }
 }
+
+/**
+ * 一组**出向边**按引用目标聚合的次数（只认 `REFERENCE_KINDS`）。
+ *
+ * 事务出口拿改前/改后的 `Index.outgoing` 两侧各算一次、比出差异，就知道
+ * 哪些目标的入向计数变了。这是「哪个角标该重画」的唯一判据，不依赖写路径自己上报。
+ */
+export function refTargetCountsOfEdges(edges: readonly RelationEdge[] | undefined): Map<string, number> {
+  const out = new Map<string, number>()
+  if (!edges) return out
+  for (const e of edges) {
+    if (!isRefKind(e.kind)) continue
+    out.set(e.to, (out.get(e.to) ?? 0) + (e.count ?? 1))
+  }
+  return out
+}
+
+/** 两次「目标 → 次数」的差异：新增、删除、同目标次数变化都算目标变了 */
+export function changedRefTargets(
+  before: ReadonlyMap<string, number>,
+  after: ReadonlyMap<string, number>,
+): string[] {
+  const changed = new Set<string>()
+  for (const [to, n] of before) if ((after.get(to) ?? 0) !== n) changed.add(to)
+  for (const [to, n] of after) if ((before.get(to) ?? 0) !== n) changed.add(to)
+  return [...changed]
+}

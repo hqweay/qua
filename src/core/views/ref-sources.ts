@@ -15,11 +15,6 @@
  *    写进内容层就等于承认「复制一份可以短暂地不是真值」。
  */
 import { isRefKind, type RefKind, type RelationEdge } from '../relations/relations.ts'
-import { refRunsOf, type Content } from '../model/runs.ts'
-import { DELETED_AT_PROP, type Block } from '../model/model.ts'
-import type { PropKind } from '../props/props.ts'
-import type { TouchedState, UndoCapture } from '../kb/scoped.ts'
-import { canonicalViewRef, EMBED_PROP } from './embed.ts'
 
 /** 一个来源块：它引用了宿主几次，以及经由哪几类关系 */
 export interface RefSource {
@@ -62,77 +57,4 @@ export function refSourcesOf(edges: readonly RelationEdge[]): RefSummary {
   let total = 0
   for (const r of rows) total += r.count
   return { total, sources: rows.length, rows }
-}
-
-/**
- * 一块的**出向引用**（目标 → 次数），从「块的内容 ＋ 属性」现算。
- *
- * 为什么需要它：事务出口之后，关系索引只剩**改后**这一侧；删掉的引用在改后表里
- * 已经没有目标，反查不出「刚才还指着谁」。撤销快照带着改前的 cells，用同一份
- * 引用口径重算两侧、比出差异，才知道哪些目标的角标要重画。
- *
- * 口径与 `relationEdgesOfBlock` 的引用部分一致：正文 run（inline／tagMention 都算）、
- * `ref` 属性值、`_embed` 露面；anno 引用在边生成处归一化到宿主块，这里同样归一化。
- * 标签归属／备注不是引用，不计入。
- */
-export function refTargetCountsOfCells(
-  cells: { content: Content; props: Block['props'] | undefined },
-  propKinds: ReadonlyMap<string, PropKind>,
-  annoHosts?: ReadonlyMap<string, { hostId: string }>,
-): Map<string, number> {
-  const out = new Map<string, number>()
-  const add = (to: string): void => {
-    out.set(to, (out.get(to) ?? 0) + 1)
-  }
-  for (const r of refRunsOf(cells.content)) {
-    if (!r.to) continue
-    add(annoHosts?.get(r.to)?.hostId ?? r.to)
-  }
-  for (const [propId, value] of Object.entries(cells.props ?? {})) {
-    if (propKinds.get(propId) !== 'ref') continue
-    if (typeof value === 'string' && value !== '') add(value)
-  }
-  const embed = canonicalViewRef(cells.props?.[EMBED_PROP])
-  if (embed) add(embed.block)
-  return out
-}
-
-/** 两次「目标 → 次数」的差异：新增、删除、同目标次数变化都算目标变了 */
-export function changedRefTargets(before: ReadonlyMap<string, number>, after: ReadonlyMap<string, number>): string[] {
-  const changed = new Set<string>()
-  for (const [to, n] of before) if ((after.get(to) ?? 0) !== n) changed.add(to)
-  for (const [to, n] of after) if ((before.get(to) ?? 0) !== n) changed.add(to)
-  return [...changed]
-}
-
-/** 一侧撤销快照里的**可见**格；不存在／已软删都不算「这一刻在引用谁」 */
-function visibleCells(state: TouchedState | undefined): { content: Content; props: Block['props'] } | null {
-  if (!state?.present || !state.cells) return null
-  if (state.cells.props?.[DELETED_AT_PROP] !== undefined) return null
-  return { content: state.cells.content, props: state.cells.props }
-}
-
-/**
- * 一次事务（或撤销/重做条目）两侧比出来的**引用目标变化**。
- *
- * 改前那一侧只能从捕获里取：事务出口之后索引只剩改后边表，删掉的引用
- * 在改后表里已经没有目标，反查不出「刚才指着谁」。
- * 纯文本改动不发生目标差异 ⇒ 返回空数组，调用方可以据此不重画。
- */
-export function refTargetsChangedByCapture(
-  capture: UndoCapture,
-  propKinds: ReadonlyMap<string, PropKind>,
-  annoHosts?: ReadonlyMap<string, { hostId: string }>,
-): string[] {
-  const before = new Map(capture.before.map((s) => [s.id, s]))
-  const after = new Map(capture.after.map((s) => [s.id, s]))
-  const targets = new Set<string>()
-  for (const id of new Set([...before.keys(), ...after.keys()])) {
-    const b = visibleCells(before.get(id))
-    const a = visibleCells(after.get(id))
-    const bc = b ? refTargetCountsOfCells(b, propKinds, annoHosts) : new Map<string, number>()
-    const ac = a ? refTargetCountsOfCells(a, propKinds, annoHosts) : new Map<string, number>()
-    for (const to of changedRefTargets(bc, ac)) targets.add(to)
-  }
-  return [...targets]
 }

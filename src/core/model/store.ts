@@ -17,6 +17,7 @@
 import { UndoStack, type DeviceUndoStep, type UndoKind } from './undo.ts'
 import type { Block } from './model.ts'
 import { DELETED_AT_PROP, isDeleted } from './model.ts'
+import { changedRefTargets, refTargetCountsOfEdges, type RelationEdge } from '../relations/relations.ts'
 import type { Sel } from './selection.ts'
 import { applyOps as patchIndex, blockIdByAlias, indexInsertedSubtrees, lookupBlock, rebuild, type Index } from '../infra/index-port.ts'
 import { normalizeAlias } from '../identity/alias.ts'
@@ -30,6 +31,53 @@ import { walkForest } from './walk.ts'
 /** 子树里的每一块（含软删）：淘汰与钉住判据共用「子树」这一条口径 */
 function walkSubtree(root: Block, fn: (b: Block) => void): void {
   walkForest([root], (b) => fn(b), { includeDeleted: true })
+}
+
+/**
+ * 这批 op 可能改到哪些**源块**的引用边（用于事务出口的前后对账）。
+ *
+ * 删除/恢复的 op 只报操作根，但子树里每一块的边都会一起退场/入场 ⇒ 要补走子树。
+ * 清除按子树**逐块**发 op（重放需要每一块自己的账），因此不再走子树。
+ */
+function relationSourceIdsOf(index: Index, ops: readonly Op[]): Set<string> {
+  const out = new Set<string>()
+  const walked = new Set<string>()
+  for (const op of ops) {
+    if (op.e === 'prop' || op.e === 'anno') {
+      out.add(op.block)
+      continue
+    }
+    out.add(op.id)
+    if (op.op !== 'exist') continue
+    if (op.state === 'purged') continue
+    if (op.state === 'present' && index.blocks.has(op.id)) continue
+    if (op.state === 'deleted' && !index.blocks.has(op.id)) continue
+    if (walked.has(op.id)) continue
+    const root = index.blocks.get(op.id) ?? index.all.get(op.id)
+    if (!root) continue
+    walkSubtree(root, (b) => {
+      out.add(b.id)
+      walked.add(b.id)
+    })
+  }
+  return out
+}
+
+/** 事务前后的入向引用目标差异：`reset` 表示整张关系表被重算 */
+function relationDeltaOf(
+  index: Index,
+  sources: ReadonlySet<string>,
+  before: ReadonlyMap<string, readonly RelationEdge[] | undefined>,
+  reset: boolean,
+): RelationDelta {
+  if (reset) return { targets: [], reset: true }
+  const targets = new Set<string>()
+  for (const id of sources) {
+    const b = refTargetCountsOfEdges(before.get(id))
+    const a = refTargetCountsOfEdges(index.outgoing.get(id))
+    for (const to of changedRefTargets(b, a)) targets.add(to)
+  }
+  return { targets: [...targets], reset: false }
 }
 
 /**
@@ -50,8 +98,26 @@ function walkSubtree(root: Block, fn: (b: Block) => void): void {
  * `JSON.parse` 换掉整片森林 ⇒ 各视图手里的块对象当场过期，必须靠这个旗标
  * 让它们「按 id 重取、并且不许推迟」。撤销改走 `applyOps`（原地写格、对象身份不变）之后，
  * **没有任何地方需要它了** —— 旗标存在的唯一原因是旧机制的实现细节。
+ *
+ * 第四参（`relations`）＝ 这次变化动了哪些**引用目标的入向计数**。
+ * 派生读数（行尾引用数、反链缓存）不该由每个写路径各自记得失效——那正是
+ * 「删引用后角标停在旧数字」反复出现的形状。事务出口已经知道改前/改后两张边表，
+ * 就在这里一次算清：`reset` 表示整张关系表被重建（schema/标签类/anno 成员变化），
+ * 所有缓存的全库计数都可能过期；否则 `targets` 是精确集合。
  */
-export type StoreSubscriber = (source?: unknown, ids?: readonly string[], structural?: boolean) => void
+export interface RelationDelta {
+  /** 入向引用计数变了的目标（`reset` 时为空 —— 所有目标都该重取） */
+  targets: readonly string[]
+  /** 关系表被整体重算：任何缓存的全库引用计数都不可信 */
+  reset: boolean
+}
+
+export type StoreSubscriber = (
+  source?: unknown,
+  ids?: readonly string[],
+  structural?: boolean,
+  relations?: RelationDelta,
+) => void
 
 /**
  * **这一条通知是不是「我」发起的那笔编辑**。
@@ -182,9 +248,9 @@ export class BlockStore {
    * 唯一的宣布者是一次事务的出口（`Kb.apply`），因为只有它知道「变了哪几格」。
    * 自己宣布 ⇒ 索引会被无谓作废、订阅者会被通知两次（真踩过：打字每键两次全视图重载）。
    */
-  private notify(source?: unknown, ids?: readonly string[], structural?: boolean): void {
+  private notify(source?: unknown, ids?: readonly string[], structural?: boolean, relations?: RelationDelta): void {
     this.probe.notifyCount++
-    for (const fn of this.subs) fn(source, ids, structural)
+    for (const fn of this.subs) fn(source, ids, structural, relations)
   }
 
   /**
@@ -206,9 +272,20 @@ export class BlockStore {
     const structural = structuralOf(ops)
     if (structural) this.structureRevision++
     if (ops.some((o) => o.e === 'prop')) this.propsRevision++
-    patchIndex(this.index, ops, this.blocks)
+    /**
+     * **入向引用计数变了哪些目标**——在修补索引的同一处算，写路径不必各自记得失效。
+     * 改前那一侧只能在这里取：`applyOps` 之后旧边表就没了。
+     */
+    const index = this.index
+    const sources = ops.length > 0 ? relationSourceIdsOf(index, ops) : new Set<string>()
+    const before = new Map<string, readonly RelationEdge[] | undefined>()
+    for (const id of sources) before.set(id, index.outgoing.get(id))
+    const resetBefore = index.relationsResetRevision
+    patchIndex(index, ops, this.blocks)
+    const relations =
+      ops.length > 0 ? relationDeltaOf(index, sources, before, index.relationsResetRevision !== resetBefore) : undefined
     const ids = [...new Set(changesOf(ops).map((c) => c.id))]
-    this.notify(source, ids, structural)
+    this.notify(source, ids, structural, relations)
   }
 
   /** 索引（**懒重建**）。任何改动之后第一次访问会重算一次，之后所有查询共用。 */
@@ -714,10 +791,9 @@ export class BlockStore {
    *   · **未动块的对象身份不变**（`applyOps` 原地写格）⇒ 索引按 op 修补；
    *   · `at` 从目标侧派生 ⇒ 同一次撤销重放两次字节相同。
    *
-   * @returns `{ ops, sel, capture }`：`ops` 交给装配层落盘；`sel` 让发起者自己恢复选区；
-   *   `capture` 是这一条的两侧状态（视图用它比对派生读面，如引用角标）。
+   * @returns `{ ops, sel }`：`ops` 交给装配层落盘；`sel` 让发起者自己恢复选区。
    */
-  undo(source: unknown, sel: Sel | null): { ops: Op[]; sel: Sel | null; capture: UndoCapture } | null {
+  undo(source: unknown, sel: Sel | null): { ops: Op[]; sel: Sel | null } | null {
     const entry = this.undoStack.undo(sel)
     if (!entry) return null
     const lookup = this.undoLookup()
@@ -726,11 +802,11 @@ export class BlockStore {
     this.apply(ops, source)
     // 设备步：块侧零 op，回滚的是装配层在记录时交给栈的那份配置
     entry.device?.undo()
-    return { ops, sel: entry.sel, capture: { before: entry.before, after: entry.after } }
+    return { ops, sel: entry.sel }
   }
 
   /** 重做一步；同 `undo`，目标侧换成条目的 `after` */
-  redo(source: unknown, _sel: Sel | null): { ops: Op[]; sel: Sel | null; capture: UndoCapture } | null {
+  redo(source: unknown, _sel: Sel | null): { ops: Op[]; sel: Sel | null } | null {
     /** 撤销那一刻的选区由栈在 `undo()` 时记下；没有就退回改动前的选区 */
     const entry = this.undoStack.redo()
     if (!entry) return null
@@ -741,6 +817,6 @@ export class BlockStore {
     applyOps(this.blocks, ops, lookup)
     this.apply(ops, source)
     entry.device?.redo()
-    return { ops, sel: redoSel, capture: { before: entry.before, after: entry.after } }
+    return { ops, sel: redoSel }
   }
 }
