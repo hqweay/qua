@@ -291,7 +291,13 @@ export class BlockSelection {
     if (!loc || !selectable(loc.block)) return false
     const len = plainLen(loc.block.content)
     const off = Math.max(0, Math.min(s.aOff, len))
-    if (dir > 0 ? off !== len : off !== 0) return false
+    /**
+     * 方向键起块选区的边界规则按**可划选的文本**算：向下要从行尾起、向上要从行首起，
+     * 中间让原生文本选区接手。但「一行只有原子」没有可划选的文本——两个偏移都
+     * 起不了原生选区，⇧↓/⇧↑ 在任何一端都应当直接起块选区。
+     */
+    const atomOnly = loc.block.content.length > 0 && loc.block.content.every((r) => r.t !== 'text')
+    if (!atomOnly && (dir > 0 ? off !== len : off !== 0)) return false
     this.blockSel = { ids: [s.aBlock], anchor: s.aBlock }
     this.ed.sel = null
     document.getSelection()?.removeAllRanges()

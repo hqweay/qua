@@ -17581,6 +17581,42 @@ await check('T401 长引用折行：点显示名末尾，光标落在引用之�
   return '折行引用末尾点击 ⇒ 模型偏移在原子之后，且不触发导航'
 })
 
+await check('T402 纯引用行：光标在开头也能用 ⇧↓ 起块选区，⇧↑ 能收回', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const target = await pickLeaf(page)
+  assert(target, '第一页里应有可编辑的内容块')
+
+  const fx = await page.evaluate((t) => {
+    const ed = window.__qua.__editor
+    const dst = ed.insert.insertBlockAfter(t.id, '目标文本内容很长很长用于测试')
+    const a = dst ? ed.insert.insertBlockAfter(dst, '甲') : null
+    const b = a ? ed.insert.insertBlockAfter(a, '乙') : null
+    if (!b) return null
+    ed.clip.pasteRefsAt({ blockId: a, offset: 0, cut: { from: 0, to: 1 } }, { ids: [dst] })
+    ed.clip.pasteRefsAt({ blockId: b, offset: 0, cut: { from: 0, to: 1 } }, { ids: [dst] })
+    return { dst, a, b }
+  }, target)
+  assert(fx, '前置：两行纯引用块要建出来')
+  await page.waitForTimeout(300)
+
+  await page.evaluate((a) => window.__qua.focusBlock(a, 0), fx.a)
+  await page.waitForTimeout(80)
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.waitForTimeout(100)
+  assert((await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)) === 1, '开头 ⇧↓ 应选中当前引用行')
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.waitForTimeout(100)
+  assert((await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)) === 2, '再 ⇧↓ 应扩到下一行')
+  await page.keyboard.press('Shift+ArrowUp')
+  await page.waitForTimeout(100)
+  assert((await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)) === 1, '⇧↑ 应能收回一块')
+
+  await ctx.close()
+  return '纯引用行：开头 ⇧↓ 起块选区、继续扩、⇧↑ 可收'
+})
+
 await check(
   'T272 剪切＝粘贴时移动：id 不变、一次撤销全回；标记不消费可反复移；源没了降级返回 gone',
   async () => {
