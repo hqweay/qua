@@ -5,19 +5,12 @@
  * 其余一律经 `ed`（doc／模型选区／渲染／事务）——它没有自己的不变量，
  * 「只选可见行」「删只删最上层根」都是编辑器口径的投影，不另立第二份。
  */
-import { flatten, hasBody, isJournalBlock, isPropDefBlock, locate, pathTo, plainLen, runShiftTarget, walkForest, type Block } from '../../core/index.ts'
+import { flatten, hasBody, locate, pathTo, plainLen, runShiftTarget, walkForest, type Block } from '../../core/index.ts'
 import type { BlockEditor } from './editor.ts'
 import { copyTextOfBlock } from './copy-text.ts'
 import { enterCodeBody } from './code-body.ts'
 import { offsetAtPoint } from './hit-paint.ts'
-
-/**
- * 一行能不能成为整块操作的对象，与它能不能落光标是两件事。
- * 只读抬头、带身体的块、当前屏的根都可选；只有日期投影和字段定义的名字是不可操作的显示面。
- */
-function selectable(b: Block): boolean {
-  return !isJournalBlock(b) && !isPropDefBlock(b)
-}
+import { rowHitById, rowHitByY, rowSelectable, type RowHost } from './row-hit.ts'
 
 export interface BlockSel {
   ids: string[]
@@ -58,7 +51,7 @@ export class BlockSelection {
   private visibleIds(): string[] {
     return this.ed
       .rows()
-      .filter((r) => selectable(r.block))
+      .filter((r) => rowSelectable(r.block))
       .map((r) => r.block.id)
   }
 
@@ -153,7 +146,7 @@ export class BlockSelection {
     const [lo, hi] = i <= j ? [i, j] : [j, i]
     return rows
       .slice(lo, hi + 1)
-      .filter((r) => selectable(r.block))
+      .filter((r) => rowSelectable(r.block))
       .map((r) => r.block.id)
   }
 
@@ -170,7 +163,7 @@ export class BlockSelection {
     for (let i = at + 1; i < rows.length; i++) {
       const r = rows[i]!
       if (r.depth <= base) break
-      if (selectable(r.block)) ids.push(r.block.id)
+      if (rowSelectable(r.block)) ids.push(r.block.id)
     }
     this.blockSel = { ids, anchor: id }
     this.ed.sel = null
@@ -185,7 +178,7 @@ export class BlockSelection {
   selectAllBlocks(): boolean {
     const ids = this.ed
       .rows()
-      .filter((r) => selectable(r.block))
+      .filter((r) => rowSelectable(r.block))
       .map((r) => r.block.id)
     if (ids.length === 0) return false
     this.blockSel = { ids, anchor: ids[0]! }
@@ -288,7 +281,7 @@ export class BlockSelection {
     const s = this.ed.sel
     if (!s || s.aBlock !== s.hBlock || s.aOff !== s.hOff) return false
     const loc = locate(this.ed.doc, s.aBlock)
-    if (!loc || !selectable(loc.block)) return false
+    if (!loc || !rowSelectable(loc.block)) return false
     const len = plainLen(loc.block.content)
     const off = Math.max(0, Math.min(s.aOff, len))
     /**
@@ -343,7 +336,7 @@ export class BlockSelection {
       if (!fromIsland) {
         if (s.aBlock !== s.hBlock || s.aOff !== s.hOff) return false
         const loc = locate(this.ed.doc, s.aBlock)
-        if (!loc || !selectable(loc.block)) return false
+        if (!loc || !rowSelectable(loc.block)) return false
         if (!this.caretOnEdge(s.aBlock, dir)) return false
         // ↓ 走到代码行的标题边缘：进身体的**写态**（读态不是落光标的地方——
         // 键盘不能「读」，导航进身体就是要编辑）。不是代码行／身体没挂 ⇒ 落回下一行。
@@ -383,7 +376,7 @@ export class BlockSelection {
    */
   beginMouseSelect(id: string, x: number, y: number, shiftKey: boolean, fromAtom = false): void {
     const loc = locate(this.ed.doc, id)
-    if (!loc || !selectable(loc.block)) return
+    if (!loc || !rowSelectable(loc.block)) return
     this.clearBlockSelection()
     // 旧的原生文本选区必须先清掉：否则从选区里按下会触发浏览器的“拖拽选中文本”，
     // 后续 mousemove 变成 DnD、块选区永远起不来（本机探针复现）。
@@ -404,44 +397,18 @@ export class BlockSelection {
   updateMouseSelect(x: number, y: number): boolean {
     const d = this.mouseSel
     if (!d) return false
+    const host: RowHost = { rows: () => this.ed.rows(), rowOf: (id) => this.ed.rowOf(id), rowEl: (id) => this.ed.blockEl(id) }
     const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-block-id]')
-    let id = el?.dataset.blockId
+    const elId = el?.dataset.blockId
+    let hit = elId ? rowHitById(host, elId, 'selectable') : undefined
     /**
      * 从「行外/行内空白」起拖时，指针可以一直停在正文列之外（没有 `.blk` 命中）。
      * 这时仍按**纵向对应行**扩展——用户拖的是这一条空带，不是某一行 DOM。
      * 普通文本起手在**跨过块边界之前**不启用这条兜底（那里仍只认真实块命中）；
      * 一旦区块选区已经激活，越界仍要按边缘行算，否则拖出末行就会缩回起点。
      */
-    if (!id && (d.fromAtom || d.active)) {
-      // 只认模型里能整块操作的那批 DOM：属性块的身体里还会渲染查询结果等 `.blk`，
-      // 它们不在 `rows()` 里；拿它们当端点会让 blockRange 落空。
-      const modelIds = new Set(this.ed.rows().filter((r) => selectable(r.block)).map((r) => r.block.id))
-      const rows = [...this.ed.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')].filter(
-        (rowEl) => modelIds.has(rowEl.dataset.blockId ?? ''),
-      )
-      const row = rows.find((rowEl) => {
-        const r = rowEl.getBoundingClientRect()
-        return y >= r.top && y <= r.bottom
-      })
-      id = row?.dataset.blockId
-      /**
-       * 指针落在行与行之间的缝里（属性块的身体、查询块前后）也要选「离得最近的那一行」；
-       * 只夹首/末行不够——缝上方的行才是用户拖到的位置，落空就会缩回起点。
-       */
-      if (!id && rows.length > 0) {
-        let best = rows[0]!
-        let bestDist = Infinity
-        for (const rowEl of rows) {
-          const r = rowEl.getBoundingClientRect()
-          const dist = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0
-          if (dist < bestDist) {
-            bestDist = dist
-            best = rowEl
-          }
-        }
-        id = best.dataset.blockId
-      }
-    }
+    if (!hit && (d.fromAtom || d.active)) hit = rowHitByY(host, y, 'selectable')
+    const id = hit?.id
     if (!d.active) {
       /**
        * 普通文本起手：只有**拖过块边界**才切块选区（单块内是原生文本选择）。

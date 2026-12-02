@@ -2091,6 +2091,49 @@ function commandDecls() {
   })
 }
 
+{
+  /**
+   * 指针 → 行的映射只许走 `row-hit.ts`。
+   *
+   * 这一族已经用三轮真机修复暴露过分叉：事件层按 DOM 扫一遍、块选区按模型扫一遍，
+   * 属性块身体里的查询行与日记/定义标题各自长出特例。判据不是「某个函数名叫什么」，
+   * 而是「有没有入口绕过统一解析、自己拿 `.blk[data-block-id]` 当行表」。
+   */
+  const files = [
+    join(ROOT, 'src/view/editor/editor-events.ts'),
+    join(ROOT, 'src/view/editor/block-selection.ts'),
+  ]
+  const hits = []
+  for (const f of files) {
+    const { sf } = tsFile(f)
+    const visit = (n) => {
+      if (
+        ts.isCallExpression(n) &&
+        ts.isPropertyAccessExpression(n.expression) &&
+        n.expression.name.text === 'querySelectorAll'
+      ) {
+        const arg = n.arguments[0]
+        const text = arg ? arg.getText(sf) : ''
+        if (text.includes('.blk[data-block-id]')) {
+          hits.push(`${rel(f)}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}  自己扫行表`)
+        }
+      }
+      ts.forEachChild(n, visit)
+    }
+    ts.forEachChild(sf, visit)
+  }
+  add({
+    id: 42,
+    title: '指针→行映射只走 row-hit（事件层与块选区不再各自扫 `.blk[data-block-id]`）',
+    method: 'TypeScript AST 扫 `editor-events.ts` / `block-selection.ts` 里 `querySelectorAll(".blk[data-block-id]")`',
+    scope: '两个指针入口文件；行元素本身的 closest/身份查找不在静态面（那是在问「点到了谁」，不是按 y 找行）',
+    hits: hits.length,
+    detail: hits,
+    note:
+      '同一族已修三次（属性块身体缝隙、日记/定义标题、末行越界）。row-hit 统一模型行与最近行；再加特例时先改它，不要改这两个文件',
+  })
+}
+
 /* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */

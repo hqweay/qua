@@ -20,11 +20,14 @@ import { refsFromHtml } from './clipboard-flavor.ts'
 import type { ClipboardRefs } from './clipboard-flavor.ts'
 import type { TriggerChar } from '../../core/infra/trigger.ts'
 import type { RunWithId } from '../../core/model/runs.ts'
+import type { VisibleRow } from '../../core/model/tree.ts'
 import type { Content } from '../../core/model/runs.ts'
 import { isCommittedTextInput } from '../../core/infra/ime.ts'
 import { clickModsOf, openActionOf, type ClickMods, type OpenAction } from '../../core/views/open.ts'
+import { isJournalBlock, isPropDefBlock } from '../../core/index.ts'
 
 import { routeFieldAffordance } from './field-affordance.ts'
+import { caretTargetOf, rowHitByY, rowHitById } from './row-hit.ts'
 /**
  * **「按下期间不换 DOM」的指针接线**：按下 → 冻结；放开 → 延迟一拍。
  *
@@ -249,6 +252,10 @@ export interface EditorBridge {
   }
   /** 这一块此刻挂着的行元素（落点改写到下一行时，高亮线画在**下一行**上） */
   rowEl: (id: string) => HTMLElement | null
+  /** 这一屏的可见行（指针→行的唯一映射读它，不扫 DOM） */
+  rows: () => readonly VisibleRow[]
+  /** 按 id 取可见行（命中行索引 O(1)） */
+  rowOf: (id: string) => VisibleRow | undefined
   /** 开始拖某块（编辑器负责加 `.drag-src`）*/
   beginDrag: (id: string) => void
   /**
@@ -915,47 +922,14 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     br.onDropFilesRejected?.()
   })
 
-  /** 这一行有没有可写正文槽（日记日期、字段定义等只读投影没有） */
-  const writableRow = (row: HTMLElement): boolean => {
-    const tx = row.querySelector<HTMLElement>(':scope > .tx')
-    return Boolean(tx?.isContentEditable) && !tx?.closest('[data-readonly]')
+  /** 指针 → 可见行的唯一入口；DOM 只提供几何，身份/可写性读模型。 */
+  const rowHost = {
+    rows: () => br.rows(),
+    rowOf: (id: string) => br.rowOf(id),
+    rowEl: (id: string) => br.rowEl(id),
   }
-
-  /**
-   * 行章节的日期标题是只读投影，光标/块选区不能落在它身上：
-   * 点它左侧空白时，落到这一天**第一个可写内容行**——用户要的是「从这一天开始」，
-   * 不是「把日期本身当内容」。其它不可写行不替用户猜，原样返回。
-   */
-  const caretRowOf = (row: HTMLElement | undefined): HTMLElement | undefined => {
-    if (!row || writableRow(row) || (row.dataset.role !== 'journal' && !propDefTitleRow(row))) return row
-    const rows = [...br.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')]
-    const depth = Number(row.dataset.depth ?? 0)
-    for (let i = rows.indexOf(row) + 1; i < rows.length; i++) {
-      const next = rows[i]!
-      if (Number(next.dataset.depth ?? 0) <= depth) break
-      if (writableRow(next)) return next
-    }
-    return row
-  }
-
-  /** 属性定义块的行是它的**签名**（定义名只读，和日记日期同一条投影纪律） */
-  const propDefTitleRow = (row: HTMLElement | undefined): boolean =>
-    row?.querySelector<HTMLElement>(':scope > .tx')?.dataset.propDef === '1'
-
-  /**
-   * 空白按 y 找行；命中不到且在首行上方 ⇒ 归首行。
-   * 文档顶上的空带在用户眼里仍然属于「第一块」那一片。
-   */
-  const rowAtY = (y: number): HTMLElement | undefined => {
-    const rows = [...br.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')]
-    const hit = rows.find((el) => {
-      const r = el.getBoundingClientRect()
-      return y >= r.top && y <= r.bottom
-    })
-    if (hit) return caretRowOf(hit)
-    const first = rows[0]
-    return caretRowOf(first && y < first.getBoundingClientRect().top ? first : undefined)
-  }
+  const rowAtY = (y: number) => rowHitByY(rowHost, y)
+  const rowOfId = (id: string) => rowHitById(rowHost, id)
 
   /**
    * **行外空白按下**：光标当场落到纵向对应行（与点字同节奏），不等 click 松开。
@@ -971,14 +945,18 @@ export function bindEditorEvents(br: EditorBridge): () => void {
         n instanceof HTMLElement && (n.classList.contains('mount') || n.classList.contains('queryview')),
     )
     if (nestedRoot && !nestedRoot.contains(br.container)) return
-    const row = rowAtY(e.clientY)
-    if (!row?.dataset.blockId || propDefTitleRow(row)) return
-    const tx = row.querySelector<HTMLElement>(':scope > .tx')
+    const hit = rowAtY(e.clientY)
+    if (!hit) return
+    const plan = caretTargetOf(rowHost, hit)
+    if (plan.kind === 'focus') return
+    const target = rowOfId(plan.id)
+    if (!target) return
+    const tx = target.el.querySelector<HTMLElement>(':scope > .tx')
     if (!tx) return
     const tr = tx.getBoundingClientRect()
     if (e.clientX >= tr.left && e.clientX <= tr.right) return
-    br.placeCaretAtEdge(row.dataset.blockId, e.clientX < tr.left ? 'start' : 'end')
-    br.beginMouseSelect(row.dataset.blockId, e.clientX, e.clientY, e.shiftKey, true)
+    br.placeCaretAtEdge(target.id, e.clientX < tr.left ? 'start' : 'end')
+    br.beginMouseSelect(target.id, e.clientX, e.clientY, e.shiftKey, true)
     e.preventDefault()
   })
 
@@ -1218,41 +1196,33 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     }
 
     /**
-     * **journal 日期＝那一天的标题**：点它聚焦/zoom 到那一天的块。
-     * 判据用 `data-ph-readonly`（只读投影占位，只有 journal 挂它）而不是 `data-readonly`
-     * ——后者分割线也有，zoom 到一条线上没有意义。修饰键与块标同一张表。
+     * 标题行统一走模型身份：journal 日期＝那一天的标题；属性定义名＝定义名。
+     * 两者都是只读投影——journal 点它打开那一天，属性定义有子内容就落第一条内容，
+     * 没有子内容才聚焦定义本身。
      */
-    const roTitle = path.find((n): n is HTMLElement => n instanceof HTMLElement && n.dataset.phReadonly !== undefined)
-    if (roTitle) {
-      const row = roTitle.closest<HTMLElement>('.blk[data-block-id]')
-      if (row?.dataset.blockId) {
-        // 日期行住在**流**里（不是中心装载的根）⇒ 「聚焦」（placeCaret）够不到那一天，
-        // 只会把光标留在只读行里。有 openBlock 路由的表面走它（zoom 装载那一天，修饰键同表）；
-        // 没有的表面退回与块标同一条路由。
-        if (br.openBlock) {
-          e.preventDefault()
-          br.openBlock(row.dataset.blockId, openActionOf(e))
-        } else {
-          zoomOrOpen(row.dataset.blockId)
-        }
-      }
-    }
-
-    /**
-     * **属性定义块的标题＝定义名**：它也是只读投影，没有行内改字路径；
-     * 点它或点它左侧空白都走「聚焦定义块」——与块标同一张路由表。
-     */
-    const propTitle = path.find((n): n is HTMLElement => n instanceof HTMLElement && n.dataset.propDef !== undefined)
-    if (propTitle) {
-      const row = propTitle.closest<HTMLElement>('.blk[data-block-id]')
-      if (row?.dataset.blockId) {
-        // 定义块有子内容 ⇒ 标题点击落到第一条内容；没有子内容才退到聚焦定义本身
-        const target = caretRowOf(row)
+    const rowEl = path.find(
+      (n): n is HTMLElement => n instanceof HTMLElement && n.classList.contains('blk') && n.dataset.blockId !== undefined,
+    )
+    const titleHit = rowEl?.dataset.blockId ? rowOfId(rowEl.dataset.blockId) : undefined
+    if (titleHit && isJournalBlock(titleHit.block)) {
+      // 日期行住在**流**里（不是中心装载的根）⇒ 「聚焦」（placeCaret）够不到那一天，
+      // 只会把光标留在只读行里。有 openBlock 路由的表面走它（zoom 装载那一天，修饰键同表）；
+      // 没有的表面退回与块标同一条路由。
+      if (br.openBlock) {
         e.preventDefault()
-        if (target?.dataset.blockId && target !== row) br.placeCaretAtEdge(target.dataset.blockId, 'start')
-        else zoomOrOpen(row.dataset.blockId)
+        br.openBlock(titleHit.id, openActionOf(e))
+      } else {
+        zoomOrOpen(titleHit.id)
       }
-      return
+    } else if (titleHit && isPropDefBlock(titleHit.block)) {
+      const plan = caretTargetOf(rowHost, titleHit)
+      e.preventDefault()
+      if (plan.kind === 'caret' && plan.id !== titleHit.id) {
+        const target = rowOfId(plan.id)
+        if (target) br.placeCaretAtEdge(target.id, 'start')
+      } else {
+        zoomOrOpen(titleHit.id)
+      }
     }
 
     /**
@@ -1265,27 +1235,27 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      *     只接**直接点在行容器上**的点击：控件、chip、块标各有自己的手势，不能被吞。
      * 几何：y 命中已挂载行；x 在正文槽左侧 ⇒ 行首，右侧 ⇒ 行尾。
      */
-    const rowEl = path.find(
-      (n): n is HTMLElement => n instanceof HTMLElement && n.classList.contains('blk') && n.dataset.blockId !== undefined,
-    )
     const onBareGutter =
       e.target === rowEl || (e.target instanceof HTMLElement && e.target.classList.contains('left'))
     // 从这片空白拖出来的块选区不能被随后的 click 落光标覆盖
     if (br.hasBlockSelection()) return
     if (!rowEl || onBareGutter) {
-      const row = rowEl ? caretRowOf(rowEl) : rowAtY(e.clientY)
-      if (row?.dataset.blockId && propDefTitleRow(row)) {
-        e.preventDefault()
-        zoomOrOpen(row.dataset.blockId)
-        return
-      }
-      const rowId = row?.dataset.blockId
-      const tx = row?.querySelector<HTMLElement>(':scope > .tx')
-      if (rowId && tx) {
-        const tr = tx.getBoundingClientRect()
-        if (e.clientX < tr.left || e.clientX > tr.right) {
-          br.placeCaretAtEdge(rowId, e.clientX < tr.left ? 'start' : 'end')
+      const hit = rowEl?.dataset.blockId ? rowOfId(rowEl.dataset.blockId) : rowAtY(e.clientY)
+      if (hit) {
+        const plan = caretTargetOf(rowHost, hit)
+        if (plan.kind === 'focus') {
           e.preventDefault()
+          zoomOrOpen(plan.id)
+          return
+        }
+        const target = rowOfId(plan.id) ?? hit
+        const tx = target.el.querySelector<HTMLElement>(':scope > .tx')
+        if (tx) {
+          const tr = tx.getBoundingClientRect()
+          if (e.clientX < tr.left || e.clientX > tr.right) {
+            br.placeCaretAtEdge(target.id, e.clientX < tr.left ? 'start' : 'end')
+            e.preventDefault()
+          }
         }
       }
     }
@@ -1452,16 +1422,18 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      */
     const bareRow = target.closest<HTMLElement>('.blk[data-block-id]')
     if (bareRow?.dataset.blockId && (target === bareRow || target.classList.contains('left'))) {
-      const row = caretRowOf(bareRow)
-      if (row?.dataset.blockId && !propDefTitleRow(row)) {
-        const rowTx = row.querySelector<HTMLElement>(':scope > .tx')
-        if (rowTx) {
+      const hit = bareRow.dataset.blockId ? rowOfId(bareRow.dataset.blockId) : undefined
+      const plan = hit ? caretTargetOf(rowHost, hit) : undefined
+      if (plan?.kind === 'caret') {
+        const target = rowOfId(plan.id)
+        const rowTx = target?.el.querySelector<HTMLElement>(':scope > .tx')
+        if (target && rowTx) {
           const tr = rowTx.getBoundingClientRect()
           if (e.clientX < tr.left || e.clientX > tr.right) {
             // 光标在按下那一刻就落下（与原生点字同节奏），不等 click
-            br.placeCaretAtEdge(row.dataset.blockId, e.clientX < tr.left ? 'start' : 'end')
+            br.placeCaretAtEdge(target.id, e.clientX < tr.left ? 'start' : 'end')
           }
-          br.beginMouseSelect(row.dataset.blockId, e.clientX, e.clientY, e.shiftKey, true)
+          br.beginMouseSelect(target.id, e.clientX, e.clientY, e.shiftKey, true)
         }
       }
     }
