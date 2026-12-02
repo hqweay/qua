@@ -10,7 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { RelationEdge } from '../src/core/index.ts'
-import { refSourcesOf } from '../src/core/views/ref-sources.ts'
+import { changedRefTargets, refSourcesOf, refTargetCountsOfCells } from '../src/core/views/ref-sources.ts'
 
 const edge = (from: string, kind: RelationEdge['kind'], count?: number): RelationEdge => ({
   from,
@@ -88,4 +88,48 @@ test('标签归属与备注仍不进反链', () => {
   const s = refSourcesOf([edge('a', 'tag'), edge('b', 'annotates')])
   assert.equal(s.total, 0)
   assert.equal(s.sources, 0)
+})
+
+/* ------------------------------------------------------------ 事务两侧对账 */
+
+const ref = (id: string, to: string, flavor?: '#') => ({ id, t: 'ref' as const, to, ...(flavor ? { flavor } : {}) })
+const text = (v: string) => ({ t: 'text' as const, v })
+
+test('出向引用：正文引用与行内标签同口径，anno 落回宿主块', () => {
+  const counts = refTargetCountsOfCells(
+    { content: [text('前'), ref('r1', 'a'), ref('r2', 'tag', '#'), ref('r3', 'anno-1')], props: undefined },
+    new Map(),
+    new Map([['anno-1', { hostId: 'host' }]]),
+  )
+  assert.deepEqual([...counts], [['a', 1], ['tag', 1], ['host', 1]])
+})
+
+test('出向引用：ref 属性与 _embed 计入，普通属性不计', () => {
+  const propKinds = new Map([
+    ['p-ref', 'ref' as const],
+    ['p-text', 'text' as const],
+  ])
+  const counts = refTargetCountsOfCells(
+    { content: [], props: { 'p-ref': 'target', 'p-text': 'target', _embed: { block: 'embed-target', view: '' } } },
+    propKinds,
+  )
+  assert.deepEqual([...counts], [['target', 1], ['embed-target', 1]])
+})
+
+test('删掉引用：改前目标仍在差异里，徽标才知道要重画哪一行', () => {
+  const before = refTargetCountsOfCells({ content: [ref('r1', 'a')], props: undefined }, new Map())
+  const after = refTargetCountsOfCells({ content: [text('引用没了')], props: undefined }, new Map())
+  assert.deepEqual(changedRefTargets(before, after), ['a'])
+})
+
+test('同一目标多引一处：次数变化同样是「目标变了」', () => {
+  const before = refTargetCountsOfCells({ content: [ref('r1', 'a'), ref('r2', 'a')], props: undefined }, new Map())
+  const after = refTargetCountsOfCells({ content: [ref('r1', 'a')], props: undefined }, new Map())
+  assert.deepEqual(changedRefTargets(before, after), ['a'])
+})
+
+test('纯文本改动不产生引用目标差异', () => {
+  const before = refTargetCountsOfCells({ content: [text('前'), ref('r1', 'a')], props: undefined }, new Map())
+  const after = refTargetCountsOfCells({ content: [text('前前后'), ref('r1', 'a')], props: undefined }, new Map())
+  assert.deepEqual(changedRefTargets(before, after), [])
 })

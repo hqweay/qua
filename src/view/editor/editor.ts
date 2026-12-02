@@ -51,6 +51,9 @@ import {
   relationsFrom,
   relationsTo,
   isRefKind,
+  refTargetCountsOfCells,
+  changedRefTargets,
+  DELETED_AT_PROP,
   fieldTableOf,
   setValue,
   canWriteText,
@@ -119,7 +122,7 @@ export interface ViewState {
 
 // 只取**类型**：`view` 拿不到实现，写入的落地方式归装配层（见 `Run`）
 import type { Op, Tx } from '../../core/kb/types.ts'
-import { mergeCapture, type UndoCapture } from '../../core/kb/scoped.ts'
+import { mergeCapture, type TouchedState, type UndoCapture } from '../../core/kb/scoped.ts'
 import type { AssetView } from '../../core/infra/assets.ts'
 // 标签块的「找到或创建」有两种落地（直写 / 事务），判据只有一份
 import { ensureTagInTx, tagLookupOf } from '../../core/kb/ensure-tag.ts'
@@ -231,6 +234,27 @@ export function refreshRefBadges(): void {
  */
 export function repaintBlockInLiveEditors(id: string): void {
   for (const ed of liveEditors) ed.renderBlock(id)
+}
+
+/**
+ * 目标角标变了：**摘缓存并重画每一台活编辑器里露着的那一行**。
+ *
+ * 写发起者只负责自己那一屏时，同一块的徽标可能在另一台编辑器里（正文／侧槽／查询面）。
+ * 缓存是共享的，DOM 不是——只重画发起者会让别处停在旧数字，直到下一次交互。
+ */
+export function repaintRefTargetsInLiveEditors(targets: readonly string[]): void {
+  if (targets.length === 0) return
+  for (const ed of liveEditors) {
+    ed.invalidateRefBadge(targets)
+    for (const id of targets) ed.renderBlock(id)
+  }
+}
+
+/** 一侧撤销快照里的**可见**格；不存在／已软删都不算「这一刻在引用谁」 */
+function visibleCells(state: TouchedState | undefined): { content: readonly InlineRun[]; props: Block['props'] } | null {
+  if (!state?.present || !state.cells) return null
+  if (state.cells.props?.[DELETED_AT_PROP] !== undefined) return null
+  return { content: state.cells.content, props: state.cells.props }
 }
 
 /** 并发的几台编辑器共用一次在飞的批查；没查到（未 ready）不写空缓存 */
@@ -914,6 +938,15 @@ export class BlockEditor {
            */
           capture: (u) => {
             this.entryCap = this.entryCap ? mergeCapture(this.entryCap, u) : u
+            /**
+             * **引用关系变了，目标角标要当场跟上**。
+             *
+             * 事务出口时索引只剩改后的边表：删掉的引用（目标从边表里消失）
+             * 反查不出「刚才指着谁」，所以改前那一侧必须从撤销快照里取。
+             * 放在 `write` 的公共出口而不是每个调用点：打字、删原子、删块、
+             * 改属性同一条判据；逐个调用点补会漏掉下一条新增的写路径。
+             */
+            this.reconcileRefTargets(u)
           },
         },
       )
@@ -1556,6 +1589,29 @@ export class BlockEditor {
   refreshRefBadges(): void {
     this.relationsPending = false
     this.prefetchRefBadges()
+  }
+
+  /**
+   * **事务出口的引用目标对账**（`write` 的捕获回调）。
+   *
+   * 只比两侧的「引用目标 → 次数」，不改任何模型：变了的那些目标先摘缓存
+   * （否则重画读到的是旧数字），再让每一台活编辑器里露面的目标行重画一次。
+   * 不改引用目标的写入（纯打字、改格式）这里什么都不做。
+   */
+  private reconcileRefTargets(undo: UndoCapture): void {
+    const index = this.store.index
+    const before = new Map(undo.before.map((s) => [s.id, s]))
+    const after = new Map(undo.after.map((s) => [s.id, s]))
+    const targets = new Set<string>()
+    for (const id of new Set([...before.keys(), ...after.keys()])) {
+      const b = visibleCells(before.get(id))
+      const a = visibleCells(after.get(id))
+      const bc = b ? refTargetCountsOfCells(b, index.propKinds, index.annos) : new Map<string, number>()
+      const ac = a ? refTargetCountsOfCells(a, index.propKinds, index.annos) : new Map<string, number>()
+      for (const to of changedRefTargets(bc, ac)) targets.add(to)
+    }
+    if (targets.size === 0) return
+    repaintRefTargetsInLiveEditors([...targets])
   }
 
   /** 编辑让某目标的角标过期：共享缓存摘掉（退回工作集口径），错峰补一次批查 */
@@ -2477,6 +2533,13 @@ export class BlockEditor {
   /** 撤销/重做同一支：产出的 op 与一次普通编辑同路（交回装配层，并进待落盘队列） */
   private undoRedoStep(dir: 'undo' | 'redo'): void {
     this.editBase = null
+    /**
+     * **撤销/重做不进 `write` 的捕获出口**（它直接走 `store.undo/redo`），
+     * 但同样会增删引用。撤销是对整条原子动作的反演，目标集合可能已经变过几轮，
+     * 逐目标对账没有可信的「改前」一侧 ⇒ 整片角标缓存作废，重画时退回工作集口径，
+     * 随后由 `renderAll` 的预取补全库数字。换库/派生表重建用的是同一条清缓存路径。
+     */
+    clearRefBadgeCache()
     const r = dir === 'undo' ? this.store.undo(this, this.sel) : this.store.redo(this, this.sel)
     if (!r) return
     this.events.undoOps?.(r.ops)
@@ -2814,11 +2877,20 @@ export class BlockEditor {
    * ⚠️ 只重画**本视图内**的块：别的页里也有指向它的引用，但那些 DOM 不在 `doc` 里，
    *    由它们自己所在的视图在装载/刷新时解析（共享 store 只保证数据一致，不替别人画 DOM）。
    */
-  renderRefSources(id: string): void {
+  renderRefSources(id: string, previous?: ReadonlyMap<string, number>): void {
     const sources = new Set<string>()
     for (const e of relationsTo(this.store.index, id)) {
       if (e.kind === 'inline' || e.kind === 'tagMention' || e.kind === 'tag') sources.add(e.from)
     }
+    const outgoing = relationsFrom(this.store.index, id).filter((e) => isRefKind(e.kind))
+    const current = new Map<string, number>()
+    for (const e of outgoing) current.set(e.to, (current.get(e.to) ?? 0) + (e.count ?? 1))
+    /**
+     * **删掉的目标不在改后的边表里**，必须由调用方把改前那一侧递进来；
+     * 先摘缓存再重画，否则这一行会用旧数字把自己重画一遍（「删了引用数字还在」）。
+     */
+    const changed = previous ? changedRefTargets(previous, current) : []
+    repaintRefTargetsInLiveEditors(changed)
     for (const sourceId of sources) {
       if (sourceId === id) continue
       if (this.blockEl(sourceId)) this.renderBlock(sourceId)
@@ -2828,14 +2900,15 @@ export class BlockEditor {
      *
      * `changesOf(ops)` 只报「这次动了哪些块」（来源块 id），被引用目标不在通知的
      * `ids` 里 ⇒ 冻结分支按 id 局部重画会漏掉它，徽标会停在旧数字上。这里按出向边
-     * 补一次（改后仍在的目标）。删掉引用时目标不在改后边表里，由下一次整页重画兜底。
+     * 补一次（改后仍在的目标）。删掉引用时目标不在改后边表里，由上面的 `previous`
+     * 分支兜底（`reconcileRefTargets` 是编辑器写路径的同一份对账）。
      */
-    for (const e of relationsFrom(this.store.index, id)) {
-      if (!isRefKind(e.kind) || e.to === id) continue
+    for (const e of outgoing) {
+      if (e.to === id) continue
       if (this.blockEl(e.to)) this.renderBlock(e.to)
     }
     // 改过的出向边让目标的全库角标过期（缓存摘掉 ＋ 错峰批查补全库口径）
-    this.invalidateRefBadge(relationsFrom(this.store.index, id).filter((e) => isRefKind(e.kind) && e.to !== id).map((e) => e.to))
+    this.invalidateRefBadge([...current.keys()].filter((to) => to !== id))
   }
 
   /* --------------------------------------------------------- 结构操作 */

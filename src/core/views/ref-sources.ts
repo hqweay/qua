@@ -15,6 +15,10 @@
  *    写进内容层就等于承认「复制一份可以短暂地不是真值」。
  */
 import { isRefKind, type RefKind, type RelationEdge } from '../relations/relations.ts'
+import { refRunsOf, type Content } from '../model/runs.ts'
+import type { Block } from '../model/model.ts'
+import type { PropKind } from '../props/props.ts'
+import { canonicalViewRef, EMBED_PROP } from './embed.ts'
 
 /** 一个来源块：它引用了宿主几次，以及经由哪几类关系 */
 export interface RefSource {
@@ -57,4 +61,45 @@ export function refSourcesOf(edges: readonly RelationEdge[]): RefSummary {
   let total = 0
   for (const r of rows) total += r.count
   return { total, sources: rows.length, rows }
+}
+
+/**
+ * 一块的**出向引用**（目标 → 次数），从「块的内容 ＋ 属性」现算。
+ *
+ * 为什么需要它：事务出口之后，关系索引只剩**改后**这一侧；删掉的引用在改后表里
+ * 已经没有目标，反查不出「刚才还指着谁」。撤销快照带着改前的 cells，用同一份
+ * 引用口径重算两侧、比出差异，才知道哪些目标的角标要重画。
+ *
+ * 口径与 `relationEdgesOfBlock` 的引用部分一致：正文 run（inline／tagMention 都算）、
+ * `ref` 属性值、`_embed` 露面；anno 引用在边生成处归一化到宿主块，这里同样归一化。
+ * 标签归属／备注不是引用，不计入。
+ */
+export function refTargetCountsOfCells(
+  cells: { content: Content; props: Block['props'] | undefined },
+  propKinds: ReadonlyMap<string, PropKind>,
+  annoHosts?: ReadonlyMap<string, { hostId: string }>,
+): Map<string, number> {
+  const out = new Map<string, number>()
+  const add = (to: string): void => {
+    out.set(to, (out.get(to) ?? 0) + 1)
+  }
+  for (const r of refRunsOf(cells.content)) {
+    if (!r.to) continue
+    add(annoHosts?.get(r.to)?.hostId ?? r.to)
+  }
+  for (const [propId, value] of Object.entries(cells.props ?? {})) {
+    if (propKinds.get(propId) !== 'ref') continue
+    if (typeof value === 'string' && value !== '') add(value)
+  }
+  const embed = canonicalViewRef(cells.props?.[EMBED_PROP])
+  if (embed) add(embed.block)
+  return out
+}
+
+/** 两次「目标 → 次数」的差异：新增、删除、同目标次数变化都算目标变了 */
+export function changedRefTargets(before: ReadonlyMap<string, number>, after: ReadonlyMap<string, number>): string[] {
+  const changed = new Set<string>()
+  for (const [to, n] of before) if ((after.get(to) ?? 0) !== n) changed.add(to)
+  for (const [to, n] of after) if ((before.get(to) ?? 0) !== n) changed.add(to)
+  return [...changed]
 }

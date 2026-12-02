@@ -30920,6 +30920,73 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
 })
 
 /**
+ * T398 删掉引用：目标行尾的引用数角标**立刻**消失。
+ *
+ * 钉住「关系变了、目标角标没跟变」这条真事故：角标优先读全库派生表的缓存，
+ * 而事务出口只剩**改后**的边表——删掉的引用在改后表里已经没有目标，
+ * 反查不出「刚才指着谁」。这里走真实按键（Backspace 删原子），
+ * 删完当场读角标，不靠下一次整页重画或预取窗口。
+ */
+await check('T398 删掉引用：目标角标立刻消失', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.evaluate(() => window.__qua.quiet(true))
+
+  const setup = await page.evaluate(() => {
+    const at = Date.now()
+    const pages = window.__qua.pages()
+    const rootId = pages[0]?.id
+    if (!rootId) return null
+    const visible = window.__qua.__editor.rows().map((r) => r.block)
+    const leaf = visible.find((b) => b.id !== rootId && b.children.length === 0)
+    if (!leaf) return null
+    const src = { id: 'T398-src', content: [{ t: 'text', v: '来源' }], children: [], created: at, modified: at }
+    src.content.push({ id: 'T398-ref', t: 'ref', to: leaf.id, label: '目标' })
+    const find = (list) => {
+      for (const x of list) {
+        if (x.id === rootId) return x
+        const hit = find(x.children)
+        if (hit) return hit
+      }
+      return null
+    }
+    window.__qua.forceForest((forest) => {
+      const root = find(forest)
+      if (root) root.children.push(src)
+    })
+    return { host: leaf.id, source: src.id, root: rootId }
+  })
+  assert(setup, '前置：要有一个可当引用目标的叶子块')
+  // 等全库角标预取（500ms 错峰）把「1」写进缓存；事故只在缓存有旧值时显形
+  await page.waitForTimeout(800)
+
+  const badgeOf = (id) =>
+    page.evaluate(
+      (x) => document.querySelector(`.blk[data-block-id="${x}"] .blk-tags .ref-badge`)?.textContent ?? '',
+      id,
+    )
+  assert((await badgeOf(setup.host)) === '1', '前置：目标行尾应显示 1 处引用')
+
+  // 真按键：光标落到「文本 2 格 ＋ 原子 1 格」之后，Backspace 删掉那一枚引用原子
+  await page.evaluate((id) => window.__qua.focusBlock(id, 3), setup.source)
+  await page.keyboard.press('Backspace')
+  await page.waitForTimeout(250)
+
+  const after = await page.evaluate(
+    (s) => ({
+      runs: window.__qua.__editor.readRunsOf(s.source).map((r) => r.t),
+      badge: document.querySelector(`.blk[data-block-id="${s.host}"] .blk-tags .ref-badge`)?.textContent ?? '',
+    }),
+    setup,
+  )
+  assert(!after.runs.includes('ref'), `引用原子应被删掉：${JSON.stringify(after)}`)
+  assert(after.badge === '', `删掉引用后目标角标应立刻消失：${JSON.stringify(after)}`)
+
+  await ctx.close()
+  return 'Backspace 删引用原子 ⇒ 目标行尾角标立刻消失'
+})
+
+/**
  * T308 浮面模型（ui/surface）：拖动 ＝ 加一条 `at` 强约束，不是「切到手动定位模式」。
  *
  * 钉五件：① 抬头把手能拖、落位跟着变；② 松手后**滚动重求解不回弹**；

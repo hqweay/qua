@@ -41,6 +41,7 @@ import {
   ICON_PROP,
   LANG_PROP,
   isColorValue,
+  isRefKind,
   primaryAliasOf,
   prop,
   setBlockType,
@@ -113,10 +114,16 @@ export function setupBlockProps(deps: BlockPropsDeps) {
  */
 function writeProps(blockId: string, mutate: () => void): void {
   const sel = getEd().sel
+  /**
+   * 属性写入也可能**拆掉一条引用**（`ref` 值清空、`_embed` 摘掉）。
+   * 改后边表里没有这个目标，反查不出「刚才指着谁」⇒ 写前先记一份目标的次数，
+   * 写完交给 `renderRefSources` 对账；否则目标行尾的角标会停在旧数字。
+   */
+  const refsBefore = refTargetCountsOf(blockId)
   const r = txRun((tx) => tx.patch(blockId, mutate), getMainEd())
   blocks.record(r.undo, sel, 'other', Date.now())
   // 行自己：别名头 / 身份图标 / 类型外观 / gutter 标记都在这一行的 DOM 里
-  repaintBlock(blockId)
+  repaintBlock(blockId, refsBefore)
   // 块下行与抽屉：属性行与「来源」都变了
   scheduleDrawer()
   scheduleSave()
@@ -130,13 +137,23 @@ function writeProps(blockId: string, mutate: () => void): void {
  *    改完要等下一次整页重渲染才看得见（用户读到的是「点了没反应」）。
  * 调用方：`writeProps`（每次写属性之后）与命令层的事务收尾（`PageDeps.run`／`PropsDeps.run`）。
  */
-function repaintBlock(blockId: string): void {
+function repaintBlock(blockId: string, refsBefore?: ReadonlyMap<string, number>): void {
   repaintBlockInLiveEditors(blockId)
   // 名字/显示模式变了 ⇒ 本视图里引用它的 chip（在**别的块**的 `.tx` 里）也要换字
-  getMainEd().renderRefSources(blockId)
+  getMainEd().renderRefSources(blockId, refsBefore)
   if (getEd() !== getMainEd()) {
-    getEd().renderRefSources(blockId)
+    getEd().renderRefSources(blockId, refsBefore)
   }
+}
+
+/** 一块当前的引用目标次数（属性写入前后对账用；只认引用 kind） */
+function refTargetCountsOf(blockId: string): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const e of kb.relationsFrom(blockId)) {
+    if (!isRefKind(e.kind)) continue
+    out.set(e.to, (out.get(e.to) ?? 0) + (e.count ?? 1))
+  }
+  return out
 }
 
 /**
