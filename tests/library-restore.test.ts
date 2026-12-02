@@ -22,7 +22,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { BACKUPS_DIR, DB_FILE, DB_SCHEMA_VERSION, META_KEYS } from '../src/core/identity/library.ts'
 import { openSession } from '../electron/library/session.ts'
 import { restoreFromBackup, listBackups } from '../electron/library/restore.ts'
-import { readMeta } from '../electron/library/sqlite.ts'
+import { readMeta } from '../electron/library/meta.ts'
 
 const dirs: string[] = []
 function tmpRoot(): string {

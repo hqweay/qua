@@ -30,7 +30,7 @@ import {
   type RawLibraryRows,
 } from '../../src/core/storage/library-reads.ts'
 import { DERIVED_PATH_VERSION, META_KEYS } from '../../src/core/identity/library.ts'
-import { readMeta } from './sqlite.ts'
+import { readMeta } from './meta.ts'
 
 type Row = Record<string, unknown>
 

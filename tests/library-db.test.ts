@@ -28,17 +28,15 @@ import {
   appendLocalOps,
   applyRowWrites,
   hasContent,
-  MIGRATIONS,
   openLibraryDb,
   readContentRows,
-  readMeta,
   readSeq,
   replaceContentRows,
   searchFts,
-  writeMeta,
-  type Migration,
   type RowWrite,
 } from '../electron/library/sqlite.ts'
+import { MIGRATIONS, type Migration } from '../electron/library/migrations.ts'
+import { readMeta, writeMeta } from '../electron/library/meta.ts'
 
 const dirs: string[] = []
 function tmpDb(): string {

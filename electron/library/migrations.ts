@@ -1,0 +1,430 @@
+/**
+ * **旧库形状 → 当前形状**的兼容逻辑。
+ *
+ * 为什么单独一份：这些步骤只服务「用旧版本写过库的用户」，不是产品行为。
+ * 将来某个版本决定不再兼容旧库时，**删掉这个文件里过时的那几步**（以及
+ * `schema.ts` 里只被它们引用的 DDL）即可，`sqlite.ts` 的建库/开库路径不必动。
+ *
+ * 口径：`up` 只做 DDL／数据搬运，**不碰版本号**；版本号由 `openLibraryDb` 在同一事务里抬。
+ */
+import type { DatabaseSync } from 'node:sqlite'
+import {
+  DB_CONTENT_TABLES,
+  DB_TABLES,
+  META_KEYS,
+} from '../../src/core/identity/library.ts'
+import { normalizeAlias } from '../../src/core/identity/address-key.ts'
+import { ordKeysForSiblings } from '../../src/core/storage/ord-keys.ts'
+import { BASE_DDL, CONTENT_DDL, DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
+import { writeMeta } from './meta.ts'
+
+type Db = DatabaseSync
+
+export interface Migration {
+  to: number
+  up: (db: Db) => void
+}
+
+/**
+ * 迁移表。
+ *
+ * **v1 → v2：丢掉整份 blob，建内容表**。这不是「旧数据迁移」，是**作废旧形状**：
+ * 旧版本按「升一版即作废重 seed」的纪律走，但**也不许把用户的库变成打不开**——
+ * 库的身份（`library.json`／`meta.library_id`）留着，只把内容清空，渲染层读到 `empty`
+ * 就重新 seed。⇒ 用户看到的是「这个库重新变成空的」，而不是「这个库打不开了」。
+ *
+ * ⚠️ **之后的步骤按「能搬就搬」判**：形状能由旧数据完整推出时（v19 的 `left`→`ord`）
+ * 一律保内容，只有「旧值读出来会静默变成另一个意思」才作废（如旧查询条件）。
+ */
+export const MIGRATIONS: Migration[] = [
+  {
+    to: 2,
+    up: (db) => {
+      db.exec(`drop table if exists workspace`)
+      db.exec(CONTENT_DDL)
+    },
+  },
+  {
+    to: 3,
+    up: (db) => {
+      /**
+       * **日志即状态**：旧 `op_log` 里的 op 不完整（新块的正文/属性/出生时刻
+       * 从来没写进去、`block.delete` 一个词两个意思）⇒ 那份历史不可重放。
+       * 按原型纪律：丢掉旧内容与旧日志，渲染层重新 seed；不写搬数据的迁移。
+       */
+      for (const t of DB_CONTENT_TABLES) db.exec(`drop table if exists ${t}`)
+      db.exec(`drop table if exists ${DB_TABLES.opLog}`)
+      db.exec(DDL)
+      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
+    },
+  },
+  {
+    to: 4,
+    up: (db) => {
+      /**
+       * **资产元信息回到家（库）里**：只建表，不动内容。
+       *
+       * 旧形状把 `{mime,size,w,h}` 写在每份字节旁边的 `.json` 侧车里 —— 那是第二个
+       * store，与正文没有事务关系。新形状一行一份字节，正文（同在这个库里）才是它的读者。
+       *
+       * 为什么这一步**不**像 v2/v3 那样丢内容：内容形状没变（`AssetRun` 的地址仍然是
+       * hash），变的只是元信息住哪。旧资产由 `reindex()` 从目录重建行
+       * （`electron/library/assets.ts`）—— 那正是「导入／修复」那条通用入口，
+       * 顺手把它真跑一遍，等于免费验收。
+       */
+      db.exec(BASE_DDL)
+    },
+  },
+  {
+    to: 5,
+    up: (db) => {
+      /**
+       * **查询条件换了形状**：`{todo}` 原子退场，三态改由属性条件表达
+       * （`{prop:{id, eq:false|true}}` / `{exists:false}`）。
+       *
+       * 条件住在块的 `_query` 里，是**内容**，不是一张能单独改的表 ⇒ 旧条件读不出来时
+       * 只会静默不命中（看起来像「这次真的没有结果」）。所以按原型纪律丢掉内容重 seed，
+       * 不写「把 `{todo}` 翻译成 `{prop}`」的迁移分支。
+       */
+      for (const t of DB_CONTENT_TABLES) db.exec(`drop table if exists ${t}`)
+      db.exec(`drop table if exists ${DB_TABLES.opLog}`)
+      db.exec(DDL)
+      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
+    },
+  },
+  {
+    to: 6,
+    up: (db) => {
+      /**
+       * **查询条件换了形状**：`{journal:日期}` 范围原子退场，「在某一天下面」改由
+       * `{up:{all:[{role:'journal'},{prop:{_date,eq}}]}}` 表达。
+       *
+       * 条件住在块的 `_query` 与设备的 `_mounts` 里，是**内容** ⇒ 旧条件读不出来时
+       * 只会静默不命中（看起来像「这次真的没有结果」）。按原型纪律丢掉内容重 seed，
+       * 不写「把旧原子翻译成新形状」的迁移分支。
+       */
+      for (const t of DB_CONTENT_TABLES) db.exec(`drop table if exists ${t}`)
+      db.exec(`drop table if exists ${DB_TABLES.opLog}`)
+      db.exec(DDL)
+      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
+    },
+  },
+  {
+    to: 7,
+    up: (db) => {
+      /**
+       * **挂载区只拥有本地查询**：`_mounts` 的 `kind` 从三态（derived／local／linked）
+       * 收到两态（derived／local）。旧 linked 栏不是合法形状；留着会让整格 `_mounts`
+       * 读不出来（连 local 栏一起静默消失）。按原型纪律丢掉内容重 seed，
+       * 不写「把 linked 转成本地」的迁移分支。
+       */
+      for (const t of DB_CONTENT_TABLES) db.exec(`drop table if exists ${t}`)
+      db.exec(`drop table if exists ${DB_TABLES.opLog}`)
+      db.exec(DDL)
+      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
+    },
+  },
+  {
+    to: 8,
+    up: (db) => {
+      /**
+       * **查询范围收进方向轴**：`QuerySpec.scope` 退场，旧 `_query` 里的
+       * `scope:'subtree'` 会被新读路径静默忽略 ⇒ 结果从「这一块之下」变成整库。
+       * 条件住在内容里，不能只改一张表；按原型纪律丢掉内容重 seed。
+       */
+      for (const t of DB_CONTENT_TABLES) db.exec(`drop table if exists ${t}`)
+      db.exec(`drop table if exists ${DB_TABLES.opLog}`)
+      db.exec(DDL)
+      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
+    },
+  },
+  {
+    to: 9,
+    up: (db) => {
+      /**
+       * **全文检索只加表，不动内容**：这是第一次「不丢内容」的迁移。
+       *
+       * 索引由渲染层在开库后建（它才有 `plainText` 与分词器；主进程不认识块语义）。
+       * `fts_state='pending'` 是给读路径的降级信号：建好之前搜索走扫描，
+       * 而不是让用户看到「搜不到」（空索引与「真的没有」必须可区分）。
+       */
+      db.exec(FTS_DDL)
+      writeMeta(db, META_KEYS.ftsState, 'pending')
+      writeMeta(db, META_KEYS.ftsRowidSeq, '0')
+    },
+  },
+  {
+    to: 10,
+    up: (db) => {
+      /**
+       * **索引行加了来源维度**（正文／地址／标签／属性／链接各一行）——只动派生表：
+       * 两张索引表整个作废重建，内容表一行不碰，状态落回 `pending`，
+       * 渲染层开库后按当前分词器全量重铺。索引丢得起，内容丢不起。
+       */
+      db.exec(`drop table if exists ${DB_TABLES.blockFts}`)
+      db.exec(`drop table if exists ${DB_TABLES.blockFtsMap}`)
+      db.exec(FTS_DDL)
+      writeMeta(db, META_KEYS.ftsState, 'pending')
+      writeMeta(db, META_KEYS.ftsRowidSeq, '0')
+    },
+  },
+  {
+    to: 11,
+    up: (db) => {
+      /**
+       * **工作集目录的字段定义查询**：`kind is not null` 在 1M 行上是全表扫（实测约 0.1s；
+       * 首帧 catalog 的大头）。只加部分索引、不动内容——可回退的纯增益迁移，
+       * 也是 v9/v10 之后第三条「保内容」的迁移。
+       */
+      db.exec(`create index if not exists idx_Block_kind on ${DB_TABLES.block}(kind) where kind is not null`)
+    },
+  },
+  {
+    to: 12,
+    up: (db) => {
+      /**
+       * **派生层回到 SQLite**：`BlockIndex`（root／path／hidden）与 `BlockRelation`
+       * （引用／标签／归属／属性边）＋属性值索引。只加表/索引、不动内容。
+       *
+       * 表体由内容全量重建（渲染层认识块语义，主进程不认识），所以这里只落
+       * `derived_state='pending'`：重建完成前读路径不许相信这两张表。
+       */
+      db.exec(DERIVED_DDL)
+      writeMeta(db, META_KEYS.derivedState, 'pending')
+    },
+  },
+  {
+    to: 13,
+    up: (db) => {
+      /**
+       * **关系行带上出现次数**：引用角标的全库总数要逐处计数（同一源块里的
+       * 多次提及各算一处），而这条计数本来就在边提取的产出里——落一列，
+       * 让「N 处引用」不再需要为每个目标回扫内容。派生表可整体重建，
+       * 这一列跟着重建/维护批次走，不会成为第二份真相。
+       */
+      // 跨版迁移链（v7→v13）在 v12 步建表时已带这一列 ⇒ 按 pragma 判存在再加
+      const cols = (db.prepare(`pragma table_info(${DB_TABLES.blockRelation})`).all() as { name: string }[]).map(
+        (c) => c.name,
+      )
+      if (!cols.includes('count')) {
+        db.exec(`alter table ${DB_TABLES.blockRelation} add column count integer`)
+      }
+    },
+  },
+  {
+    to: 14,
+    up: (db) => {
+      /**
+       * **位置行进入增量维护**：从这一版起 `BlockIndex` 的 root/path/hidden 跟着每次
+       * 结构写更新，与 `BlockRelation` 同时进入「重建铺底＋增量跟随」。
+       *
+       * 旧库里的 `BlockIndex` 是上一次重建时刻的快照（之后的插入/移动/软删都没跟上），
+       * 而那些改动不产生任何迁移可复算的痕迹 ⇒ 只能整表作废、打回 `pending`，让流式重建
+       * 按内容重铺一轮。**清表而不是只改状态**：流式重建只 upsert，残留的旧行（例如
+       * 早已清除的块）它不会删——「作废」必须是空的起点。
+       *
+       * 两张派生表共用一个状态键：它们的可信边界本来就同源（同一趟重建、同一批维护），
+       * 拆成两个键只会让读侧多一处两表不同步的可能。
+       */
+      db.exec(`delete from ${DB_TABLES.blockIndex}`)
+      db.exec(`delete from ${DB_TABLES.blockRelation}`)
+      writeMeta(db, META_KEYS.derivedState, 'pending')
+    },
+  },
+  {
+    to: 15,
+    up: (db) => {
+      /**
+       * **子串索引**（trigram）加入索引面。只加表、不动内容。
+       *
+       * 为什么连 `fts_state` 一起打回 `pending`：这张表的 rowid 与正文索引行**共享**，
+       * 而老库里的正文行已经在盘上、却没有对应的子串行——两份索引不再同步，
+       * 读路径不能相信它。索引是派生数据：清空重铺一轮（流式重建现在会把两张表
+       * 一起写），内容一个字节不动。**清表而不是只改状态**：残留的旧行/旧 rowid
+       * 会让新分配的 rowid 撞 `fts_rowid` 的 UNIQUE。
+       */
+      db.exec(GRAM_DDL)
+      db.exec(`delete from ${DB_TABLES.blockFts}`)
+      db.exec(`delete from ${DB_TABLES.blockFtsMap}`)
+      writeMeta(db, META_KEYS.ftsState, 'pending')
+      writeMeta(db, META_KEYS.ftsRowidSeq, '0')
+    },
+  },
+  {
+    to: 16,
+    up: (db) => {
+      /**
+       * **地址的归一化键落成列**：`norm`（`normalizeAlias(name)`）。
+       *
+       * 为什么要它：名字的「同名」判据一直是归一化后的键（分段 trim、丢空段、大小写折叠），
+       * 而落盘只有原样拼写。以前启动把整张地址表搬进内存、在 JS 里归一化建表；那条路
+       * 的读成本随库线性长（大方量库上是启动的大头）。键落成列 + 索引之后，「这个名字归谁」
+       * 是一次点查，不再需要全表。
+       *
+       * 原样拼写仍然是主键与显示来源（`_aliases` 只在表里住这一份，不能改写成归一化值：
+       * 页/标签的显示名读的就是它）。
+       *
+       * 回填走一次性 UPDATE：2M 行实测约 2.1s，只在升级后第一次开库付一次。
+       * 归一化函数是两进程共读的零依赖叶子，与渲染层建内存表用的是同一份实现
+       * （自写一份 SQL 版 lower/trim 会在分段与大小写上分叉，正是这个键要防的事）。
+       */
+      const cols = (db.prepare(`pragma table_info(${DB_TABLES.alias})`).all() as { name: string }[]).map((c) => c.name)
+      if (!cols.includes('norm')) db.exec(`alter table ${DB_TABLES.alias} add column norm text`)
+      // 迁移用的临时函数：只在这条连接上注册，回填完就不再需要（索引建在普通列上）
+      db.function('norm_alias', { deterministic: true }, (v: unknown) => (typeof v === 'string' ? normalizeAlias(v) : null))
+      db.exec(`update ${DB_TABLES.alias} set norm = norm_alias(name) where norm is null`)
+      db.exec(`create index if not exists idx_BlockAlias_norm on ${DB_TABLES.alias}(norm)`)
+    },
+  },
+  {
+    to: 17,
+    up: (db) => {
+      /**
+       * **派生两表整表作废**：关系行的增量维护曾对「祖先链不完整」的可见源块
+       * prune 而不 upsert —— 部分装载下新建／编辑的块，出向边清掉就再也补不回来
+       * （反链栏在内存里看得到，引用角标读表却少数）；反向地，源块被清除后
+       * 行若没跟上，角标又会多算已不可见的引用。
+       *
+       * 两类残留都不是「下次编辑会自愈」的形状：丢失的边没有触发者，多出的行没有删者。
+       * 派生数据由内容全量重算 ⇒ 与 v14 同一条做法：清空两表、打回 `pending`，
+       * 让流式重建按内容重铺一轮。**清表而不是只改状态**：流式重建只 upsert，
+       * 多出来的旧行它不会删。
+       */
+      db.exec(`delete from ${DB_TABLES.blockIndex}`)
+      db.exec(`delete from ${DB_TABLES.blockRelation}`)
+      writeMeta(db, META_KEYS.derivedState, 'pending')
+    },
+  },
+  {
+    to: 18,
+    up: (db) => {
+      /**
+       * **检索文档多两路来源**（锚文本／文件名）。表形状没变，旧索引却缺这两行；
+       * 只改 `FTS_SOURCES` 不会让存量库重建——`fts_state='ready'` 会被继续相信，
+       * 用户升级后仍然搜不到锚文本。
+       *
+       * 与 v10／v15 同一条做法：清空三张派生表（含子串索引，它的 rowid 与正文行
+       * 同址）、rowid 水位归零、状态落回 `pending`。内容与派生层状态一个字节不动。
+       */
+      db.exec(`delete from ${DB_TABLES.blockFts}`)
+      db.exec(`delete from ${DB_TABLES.blockGram}`)
+      db.exec(`delete from ${DB_TABLES.blockFtsMap}`)
+      writeMeta(db, META_KEYS.ftsState, 'pending')
+      writeMeta(db, META_KEYS.ftsRowidSeq, '0')
+    },
+  },
+  {
+    to: 19,
+    up: (db) => {
+      /**
+       * **兄弟序从 `left` 指针改成 `ord` 值**：`Block` 少一列、多一列。
+       *
+       * 这一刀**不丢内容**：`left` 链已经完整编码了每一层的顺序，折成 `ord` 是纯值搬运，
+       * 与 v4/v9/v10/v16 同类（升级不该吞掉用户的块）。做法是先按旧的读法求出每层顺序，
+       * 再重建 `Block`（去掉 `left`、加 `ord`），其余列与子表原样。
+       *
+       * 只有**派生层**作废：`BlockIndex.path` / `BlockRelation` / FTS 全是从内容重算的，
+       * 旧行的 path 按旧序物化，不能与新 `ord` 共存 ⇒ 清空并打回 `pending`，由重建重铺。
+       * `op_log` 也丢掉：里面的 op 仍带 `prev` 语义，留着会让历史与新落盘形状对不上。
+       */
+      const o = DB_TABLES.block
+      const old = db.prepare(`select * from ${o}`).all() as {
+        id: string
+        content: string
+        annos: string | null
+        parent: string | null
+        left: string | null
+        created: number
+        modified: number
+        deleted: number | null
+        display: string | null
+        kind: string | null
+        date: string | null
+        query: string | null
+        type: string | null
+      }[]
+      const ord = legacyOrdsFromLeftChains(old)
+      db.exec(`alter table ${o} rename to ${o}_v18`)
+      db.exec(DDL)
+      const cols = ['id', 'content', 'annos', 'parent', 'ord', 'created', 'modified', 'deleted', 'display', 'kind', 'date', 'query', 'type']
+      const insert = db.prepare(
+        `insert into ${o} (${cols.join(', ')}) values (${cols.map(() => '?').join(', ')})`,
+      )
+      for (const r of old) {
+        insert.run(
+          r.id,
+          r.content,
+          r.annos,
+          r.parent,
+          ord.get(r.id) ?? null,
+          r.created,
+          r.modified,
+          r.deleted,
+          r.display,
+          r.kind,
+          r.date,
+          r.query,
+          r.type,
+        )
+      }
+      db.exec(`drop table ${o}_v18`)
+      db.exec(`drop table if exists ${DB_TABLES.opLog}`)
+      db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
+      db.exec(`delete from ${DB_TABLES.blockFts}`)
+      db.exec(`delete from ${DB_TABLES.blockGram}`)
+      db.exec(`delete from ${DB_TABLES.blockFtsMap}`)
+      db.exec(`delete from ${DB_TABLES.blockIndex}`)
+      db.exec(`delete from ${DB_TABLES.blockRelation}`)
+      writeMeta(db, META_KEYS.ftsState, 'pending')
+      writeMeta(db, META_KEYS.ftsRowidSeq, '0')
+      writeMeta(db, META_KEYS.derivedState, 'pending')
+    },
+  },
+]
+
+/**
+ * 把 v18 的「前兄弟指针」折成 `ord` 值。
+ *
+ * 顺序规则必须**逐字复刻旧的装载读法**（`left` 链 → `children` 的 `chainOrder`）：
+ * 链头按 id 升序、悬空/自指/分叉的第二个也当链头、走不到的按 id 补在末尾。
+ * 不能用 `created` 之类的时间序替代——链头之间本来就没有位置信息，旧界面看到的就是 id 序；
+ * 换一种序会让升级后的库「顺序变了」，那是另一种损坏。
+ */
+function legacyOrdsFromLeftChains(
+  rows: readonly { id: string; parent: string | null; left: string | null }[],
+): Map<string, string> {
+  const groups = new Map<string, { id: string; left: string | null }[]>()
+  for (const r of rows) {
+    const key = r.parent ?? '\u0000root'
+    const list = groups.get(key)
+    if (list) list.push(r)
+    else groups.set(key, [r])
+  }
+  const out = new Map<string, string>()
+  for (const list of groups.values()) {
+    const known = new Set(list.map((r) => r.id))
+    const next = new Map<string, string>()
+    const heads: string[] = []
+    for (const r of list) {
+      if (r.left === null || !known.has(r.left) || r.left === r.id || next.has(r.left)) heads.push(r.id)
+      else next.set(r.left, r.id)
+    }
+    heads.sort()
+    const ordered: string[] = []
+    const seen = new Set<string>()
+    const walk = (start: string): void => {
+      let cur: string | undefined = start
+      while (cur !== undefined && !seen.has(cur)) {
+        seen.add(cur)
+        ordered.push(cur)
+        cur = next.get(cur)
+      }
+    }
+    for (const h of heads) walk(h)
+    for (const id of [...known].sort()) if (!seen.has(id)) walk(id)
+    const keys = ordKeysForSiblings(ordered.length)
+    for (let i = 0; i < ordered.length; i++) out.set(ordered[i]!, keys[i]!)
+  }
+  return out
+}
+

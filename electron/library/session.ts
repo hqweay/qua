@@ -72,13 +72,12 @@ import type { DerivedPlan } from '../../src/core/storage/derived-plans.ts'
 import {
   applyRowWrites,
   openLibraryDb,
-  readMeta,
   replaceContentRows,
-  writeMeta,
   writeSetting,
   type Db,
   type RowWrite,
 } from './sqlite.ts'
+import { readMeta, writeMeta } from './meta.ts'
 
 export type OpenFailure =
   /** 目录里没有 `library.json`：这不是一个库，拒绝往里撒文件 */
