@@ -17617,6 +17617,76 @@ await check('T402 纯引用行：光标在开头也能用 ⇧↓ 起块选区，
   return '纯引用行：开头 ⇧↓ 起块选区、继续扩、⇧↑ 可收'
 })
 
+await check('T403 行外/行内左空白：按下即落光标，拖出距离成块选区', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const target = await pickLeaf(page)
+  assert(target, '第一页里应有可编辑的内容块')
+
+  const geom = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#editor .blk[data-block-id]')]
+      .filter((el) => el.querySelector('.tx')?.textContent?.trim())
+      .slice(0, 3)
+    const scroll = document.querySelector('#scroll')?.getBoundingClientRect()
+    if (!scroll || rows.length < 3) return null
+    const y = (i) => {
+      const r = rows[i].getBoundingClientRect()
+      return (r.top + r.bottom) / 2
+    }
+    return {
+      first: rows[0].dataset.blockId,
+      second: rows[1].dataset.blockId,
+      x: scroll.left + 8,
+      y2: y(1),
+      y3: y(2),
+      blkX: rows[1].getBoundingClientRect().left + 4,
+    }
+  })
+  assert(geom, '前置：要有一列可见行与可点的左侧空白')
+
+  // ① 行外空白：mousedown 那一刻光标已在对应行，不等 click
+  await page.evaluate((id) => window.__qua.__editor.placeCaret(id, 0), geom.first)
+  await page.mouse.move(geom.x, geom.y2)
+  await page.mouse.down()
+  await page.waitForTimeout(60)
+  const outer = await page.evaluate(() => window.__qua.snapshot().selection)
+  await page.mouse.up()
+  assert(outer && outer.aBlock === geom.second && outer.aOff === 0, `行外空白按下应落光标：${JSON.stringify({ outer, geom })}`)
+
+  // ② 行内 gutter 空白：同一节奏、同一落点
+  await page.evaluate((id) => window.__qua.__editor.placeCaret(id, 0), geom.first)
+  await page.mouse.move(geom.blkX, geom.y2)
+  await page.mouse.down()
+  await page.waitForTimeout(60)
+  const inner = await page.evaluate(() => window.__qua.snapshot().selection)
+  await page.mouse.up()
+  assert(inner && inner.aBlock === geom.second && inner.aOff === 0, `行内左空白按下应落光标：${JSON.stringify({ inner, geom })}`)
+
+  // ③ 从行内空白拖到下一行 ⇒ 块选区
+  await page.mouse.move(geom.blkX, geom.y2)
+  await page.mouse.down()
+  await page.mouse.move(geom.blkX, geom.y3, { steps: 10 })
+  await page.mouse.up()
+  await page.waitForTimeout(120)
+  const innerDrag = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  assert(innerDrag === 2, `从行内空白拖选应得到两块：${innerDrag}`)
+
+  // ④ 行外空白拖到下一行 ⇒ 同一结果
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(80)
+  await page.mouse.move(geom.x, geom.y2)
+  await page.mouse.down()
+  await page.mouse.move(geom.x, geom.y3, { steps: 10 })
+  await page.mouse.up()
+  await page.waitForTimeout(120)
+  const outerDrag = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  assert(outerDrag === 2, `从行外空白拖选应得到两块：${outerDrag}`)
+
+  await ctx.close()
+  return '左空白按下即落光标；行内/行外拖选都成块选区'
+})
+
 await check(
   'T272 剪切＝粘贴时移动：id 不变、一次撤销全回；标记不消费可反复移；源没了降级返回 gone',
   async () => {

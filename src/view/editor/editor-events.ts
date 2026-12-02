@@ -406,6 +406,11 @@ export interface EditorBridge {
    */
   focusBlock: (blockId: string) => void
   /**
+   * **点在一行左侧/右侧的空白处**：不 navigation、不建块，只把光标落到这一行的首/尾。
+   * 坐标对应的行由事件层按几何找；模型偏移由编辑器按块内容算。
+   */
+  placeCaretAtEdge: (blockId: string, edge: 'start' | 'end') => void
+  /**
    * 打开一个块：`place` 已把 Shift／⌘/Ctrl 翻译好，事件层不再认识侧槽与 tab。
    * 省略 ⇒ 非中心落点什么都不做（与「缺入口就让它看得见地缺」同一条）。
    */
@@ -910,6 +915,35 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     br.onDropFilesRejected?.()
   })
 
+  /**
+   * **行外空白按下**：光标当场落到纵向对应行（与点字同节奏），不等 click 松开。
+   * 行内的 gutter 空白由容器 mousedown 支处理；这里只接 `.blk` 之外的那条空带。
+   */
+  on(br.blankArea, 'mousedown', (e: MouseEvent) => {
+    if (e.button !== 0) return
+    const path = e.composedPath()
+    if (path.some((n) => n instanceof HTMLElement && n.closest?.('.tx'))) return
+    if (path.some((n) => n instanceof HTMLElement && n.classList.contains('blk'))) return
+    const nestedRoot = path.find(
+      (n): n is HTMLElement =>
+        n instanceof HTMLElement && (n.classList.contains('mount') || n.classList.contains('queryview')),
+    )
+    if (nestedRoot && !nestedRoot.contains(br.container)) return
+    const y = e.clientY
+    const row = [...br.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')].find((el) => {
+      const r = el.getBoundingClientRect()
+      return y >= r.top && y <= r.bottom
+    })
+    const rowId = row?.dataset.blockId
+    const tx = row?.querySelector<HTMLElement>(':scope > .tx')
+    if (!rowId || !tx) return
+    const tr = tx.getBoundingClientRect()
+    if (e.clientX >= tr.left && e.clientX <= tr.right) return
+    br.placeCaretAtEdge(rowId, e.clientX < tr.left ? 'start' : 'end')
+    br.beginMouseSelect(rowId, e.clientX, e.clientY, e.shiftKey, true)
+    e.preventDefault()
+  })
+
   /* ── 点击：原子 / 块标聚焦 ─────────────────────────── */
   on(br.blankArea, 'click', (e: MouseEvent) => {
     /**
@@ -1165,6 +1199,40 @@ export function bindEditorEvents(br: EditorBridge): () => void {
         }
       }
     }
+
+    /**
+     * **点在一行的左右空白**：光标落到**纵向对应那一行**的首/尾。
+     *
+     * 两个面都要盖：
+     *   · 行外（编辑器左/右那条空带）——整片 contenteditable 里没有可写槽，
+     *     原生不会把插入点放进正文；
+     *   · 行内左侧的 gutter 空白（`.blk` 自己，不落在 fold/grip/bullet 这些控件上）。
+     *     只接**直接点在行容器上**的点击：控件、chip、块标各有自己的手势，不能被吞。
+     * 几何：y 命中已挂载行；x 在正文槽左侧 ⇒ 行首，右侧 ⇒ 行尾。
+     */
+    const rowEl = path.find(
+      (n): n is HTMLElement => n instanceof HTMLElement && n.classList.contains('blk') && n.dataset.blockId !== undefined,
+    )
+    const onBareGutter =
+      e.target === rowEl || (e.target instanceof HTMLElement && e.target.classList.contains('left'))
+    // 从这片空白拖出来的块选区不能被随后的 click 落光标覆盖
+    if (br.hasBlockSelection()) return
+    if (!rowEl || onBareGutter) {
+      const y = e.clientY
+      const row = rowEl ?? [...br.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')].find((el) => {
+        const r = el.getBoundingClientRect()
+        return y >= r.top && y <= r.bottom
+      })
+      const rowId = row?.dataset.blockId
+      const tx = row?.querySelector<HTMLElement>(':scope > .tx')
+      if (rowId && tx) {
+        const tr = tx.getBoundingClientRect()
+        if (e.clientX < tr.left || e.clientX > tr.right) {
+          br.placeCaretAtEdge(rowId, e.clientX < tr.left ? 'start' : 'end')
+          e.preventDefault()
+        }
+      }
+    }
   })
 
   on(c, 'contextmenu', (e: MouseEvent) => {
@@ -1319,6 +1387,25 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * ⓞ 的插入点拦截放在它前面，右键照旧不挪光标。
      */
     if (e.button !== 0) return
+
+    /**
+     * **从行容器 / 左侧 gutter 空白起拖 = 块选区**（与点击落光标同一片区域）。
+     * 只接「直接点在行上」或裸 `.left` 空白；fold／grip／bullet 目标是它们自己的
+     * 子元素，不会进来。`fromAtom` 这一位在这里的含义是「起选位没有可写文本」——
+     * 同一行内拖出距离也能起块选区，而不是等一个永远不会出现的原生选区。
+     */
+    const bareRow = target.closest<HTMLElement>('.blk[data-block-id]')
+    if (bareRow?.dataset.blockId && (target === bareRow || target.classList.contains('left'))) {
+      const rowTx = bareRow.querySelector<HTMLElement>(':scope > .tx')
+      if (rowTx) {
+        const tr = rowTx.getBoundingClientRect()
+        if (e.clientX < tr.left || e.clientX > tr.right) {
+          // 光标在按下那一刻就落下（与原生点字同节奏），不等 click
+          br.placeCaretAtEdge(bareRow.dataset.blockId, e.clientX < tr.left ? 'start' : 'end')
+        }
+      }
+      br.beginMouseSelect(bareRow.dataset.blockId, e.clientX, e.clientY, e.shiftKey, true)
+    }
 
     /**
      * **＋**：按下不挪光标、不起文本选区；动作放在 `click` 里——按下就插的话，

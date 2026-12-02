@@ -3842,6 +3842,13 @@ export class BlockEditor {
         this.commitLeavingLine(id)
         this.events.focusBlock?.(id)
       },
+      placeCaretAtEdge: (id, edge) => {
+        const b = this.store.find(id)
+        if (!b) return
+        this.commitLeavingLine(id)
+        this.container.focus({ preventScroll: true })
+        this.placeCaret(id, edge === 'start' ? 0 : plainLen(b.content))
+      },
       // 打开落点（Shift／⌘）由装配层分流；事件层只把 place 交上去
       // ⚠️ 没接就不做事（不再退化成中心 zoom：那会让缺入口看起来像成功）
       openBlock: (id, place) => this.events.openBlock?.(id, place),

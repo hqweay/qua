@@ -405,7 +405,19 @@ export class BlockSelection {
     const d = this.mouseSel
     if (!d) return false
     const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-block-id]')
-    const id = el?.dataset.blockId
+    let id = el?.dataset.blockId
+    /**
+     * 从「行外/行内空白」起拖时，指针可以一直停在正文列之外（没有 `.blk` 命中）。
+     * 这时仍按**纵向对应行**扩展——用户拖的是这一条空带，不是某一行 DOM。
+     * 普通文本起手不启用这条兜底：那里仍然只认真实的块命中。
+     */
+    if (!id && d.fromAtom) {
+      const row = [...this.ed.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')].find((rowEl) => {
+        const r = rowEl.getBoundingClientRect()
+        return y >= r.top && y <= r.bottom
+      })
+      id = row?.dataset.blockId
+    }
     if (!d.active) {
       /**
        * 普通文本起手：只有**拖过块边界**才切块选区（单块内是原生文本选择）。
