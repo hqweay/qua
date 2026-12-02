@@ -394,7 +394,7 @@ export interface EditorBridge {
    * **跨块拖选**：在 `.tx` 内按下 / 移动 / 松开。
    * 事件层只报坐标；「是否切成块选区」的判定在编辑器里（单块内仍是原生文本选择）。
    */
-  beginMouseSelect: (blockId: string, clientX: number, clientY: number, shiftKey: boolean) => void
+  beginMouseSelect: (blockId: string, clientX: number, clientY: number, shiftKey: boolean, fromAtom?: boolean) => void
   updateMouseSelect: (clientX: number, clientY: number) => boolean
   endMouseSelect: () => void
   /** 是否可以跳过 mouseup 的文本选区同步（块选区激活时） */
@@ -646,10 +646,17 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       atomEdgeClaim = { runId: claimed, at: performance.now() }
       return
     }
-    // 原子内部的点击：光标收到最近的原子边（原生放置会站进不可编辑的显示名里，打字从此丢）
+    /**
+     * 原子内部的点击：光标收到最近的原子边（原生放置会站进不可编辑的显示名里，打字从此丢）。
+     * **拖选也必须从这里能起来**：一行只有一枚引用时，原子就是这一行唯一的起选位；
+     * 原生选区起不进 `contenteditable=false` 的盒子，所以只走块选区（位移阈值在
+     * `updateMouseSelect` 里判）。单击不动 ⇒ 不起块选区，光标仍在原子边。
+     */
     const inside = br.caretInsideAtom(blk.dataset.blockId, tx, e.clientX, e.clientY)
     if (inside) {
       e.preventDefault()
+      atomEdgeClaim = null
+      br.beginMouseSelect(blk.dataset.blockId, e.clientX, e.clientY, e.shiftKey, true)
       return
     }
     atomEdgeClaim = null

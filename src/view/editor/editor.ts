@@ -2291,7 +2291,18 @@ export class BlockEditor {
     // x 在盒外横向太远 ⇒ 不是这行的原子（点击在空白天花板），交给原生路径
     if (x < r.left - 24 || x > r.right + 24) return null
     const before = this.offsetIn(tx, best.atom, 0)
-    const off = x < r.left + r.width / 2 ? before : before + 1
+    /**
+     * 选**离起点还是离终点近**，不是拿整个盒子的中线分。
+     * 长的引用显示名会折成多行：`getBoundingClientRect()` 是各行的并集，
+     * 点最后一行末尾时 x 可能仍小于并集中线 ⇒ 旧写法把光标送回引用前面。
+     * `getClientRects()` 的第一段/最后一段才分别是这一枚原子的视觉起点与终点。
+     */
+    const rects = [...best.atom.getClientRects()].filter((x) => x.width > 0 || x.height > 0)
+    const first = rects[0] ?? r
+    const last = rects[rects.length - 1] ?? r
+    const dStart = (x - first.left) ** 2 + (y - (first.top + first.bottom) / 2) ** 2
+    const dEnd = (x - last.right) ** 2 + (y - (last.top + last.bottom) / 2) ** 2
+    const off = dEnd < dStart ? before + 1 : before
     this.container.focus()
     this.placeCaret(blockId, off)
     return best.atom.dataset.atomId ?? null
@@ -3680,7 +3691,7 @@ export class BlockEditor {
       syncFromDom: (id, re) => this.syncFromDom(id, re),
       caretAtAtomEdge: (blockId, tx, x, y) => this.caretAtAtomEdge(blockId, tx, x, y),
       caretInsideAtom: (blockId, tx, x, y) => this.caretInsideAtom(blockId, tx, x, y),
-      beginMouseSelect: (id, x, y, shift) => this.bsel.beginMouseSelect(id, x, y, shift),
+      beginMouseSelect: (id, x, y, shift, fromAtom) => this.bsel.beginMouseSelect(id, x, y, shift, fromAtom),
       updateMouseSelect: (x, y) => this.bsel.updateMouseSelect(x, y),
       endMouseSelect: () => this.bsel.endMouseSelect(),
       hasBlockSelection: () => this.bsel.hasBlockSelection(),

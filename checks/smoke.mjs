@@ -17478,6 +17478,109 @@ await check('T399 多块引用味：光标态一个 id 一块，块边界不塌�
   return '多 id ⇒ 两块；单 id 仍行内；一次撤销全回；空行让位'
 })
 
+await check('T400 只有一枚引用的行：鼠标从原子上起选，跨行能选中两块', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const target = await pickLeaf(page)
+  assert(target, '第一页里应有可编辑的内容块')
+
+  const fx = await page.evaluate((t) => {
+    const ed = window.__qua.__editor
+    const dst = ed.insert.insertBlockAfter(t.id, '目标文本内容很长很长用于测试')
+    const a = dst ? ed.insert.insertBlockAfter(dst, '甲') : null
+    const b = a ? ed.insert.insertBlockAfter(a, '乙') : null
+    if (!b) return null
+    // 两行都收成一枚引用：光标除了原子没有可起选的文本
+    ed.clip.pasteRefsAt({ blockId: a, offset: 0, cut: { from: 0, to: 1 } }, { ids: [dst] })
+    ed.clip.pasteRefsAt({ blockId: b, offset: 0, cut: { from: 0, to: 1 } }, { ids: [dst] })
+    return { target: dst, a, b }
+  }, target)
+  assert(fx, '前置：两行纯引用块要建出来')
+  await page.waitForTimeout(300)
+
+  const box = (id) =>
+    page.evaluate((id) => {
+      const r = document.querySelector(`.blk[data-block-id="${id}"] .tx .atom-label`)?.getBoundingClientRect()
+      return r ? { x: r.left, y: r.top, w: r.width, h: r.height } : null
+    }, id)
+  const a = await box(fx.a)
+  const b = await box(fx.b)
+  assert(a && b, '前置：两枚原子都要画出来')
+
+  // ① 同一行内从原子起拖：原生永远选不中不可编辑盒，拖出距离就切成这一块的块选区
+  await page.mouse.move(a.x + 4, a.y + a.h / 2)
+  await page.mouse.down()
+  await page.mouse.move(a.x + Math.min(80, a.w - 4), a.y + a.h / 2, { steps: 8 })
+  await page.mouse.up()
+  await page.waitForTimeout(150)
+  const one = await page.evaluate(() => ({
+    count: window.__qua.snapshot().blockSelectionCount,
+    painted: document.querySelectorAll('.blk[data-blocksel="1"]').length,
+  }))
+  assert(one.count === 1 && one.painted === 1, `纯引用行自身也应能拖选成一整块：${JSON.stringify(one)}`)
+
+  // ② 拖到下一行：两块块选区（先收掉①的选区，免得覆盖层接走第二次 mousedown）
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(80)
+  assert((await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)) === 0, 'Escape 应清掉上一档块选区')
+  await page.mouse.move(a.x + 4, a.y + a.h / 2)
+  await page.mouse.down()
+  await page.mouse.move(b.x + Math.min(60, b.w - 4), b.y + b.h / 2, { steps: 10 })
+  await page.mouse.up()
+  await page.waitForTimeout(150)
+  const picked = await page.evaluate(() => ({
+    count: window.__qua.snapshot().blockSelectionCount,
+    painted: document.querySelectorAll('.blk[data-blocksel="1"]').length,
+  }))
+  assert(picked.count === 2 && picked.painted === 2, `从原子起拖应选中两行：${JSON.stringify(picked)}`)
+
+  await ctx.close()
+  return '纯引用行可从原子起选；拖到下一行得到两块块选区'
+})
+
+await check('T401 长引用折行：点显示名末尾，光标落在引用之后（不是回到前面）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const target = await pickLeaf(page)
+  assert(target, '第一页里应有可编辑的内容块')
+
+  const fx = await page.evaluate((t) => {
+    const ed = window.__qua.__editor
+    // 目标块没有别名 ⇒ 引用显示名取正文全文；足够长才会折成多行
+    const dst = ed.insert.insertBlockAfter(t.id, `这是一段很长很长的目标文本${'用于测试引用末尾点击'.repeat(8)}`)
+    const src = dst ? ed.insert.insertBlockAfter(dst, '') : null
+    if (!src) return null
+    ed.clip.pasteRefsAt({ blockId: src, offset: 0, cut: null }, { ids: [dst] })
+    return { dst, src }
+  }, target)
+  assert(fx, '前置：长引用行要建出来')
+  await page.waitForTimeout(300)
+
+  const atom = await page.evaluate((id) => {
+    const el = document.querySelector(`.blk[data-block-id="${id}"] .tx .atom`)
+    if (!el) return null
+    const rects = [...el.getClientRects()].map((r) => ({ l: r.left, t: r.top, r: r.right, b: r.bottom }))
+    return { rects, h: el.getBoundingClientRect().height }
+  }, fx.src)
+  assert(atom && atom.rects.length > 1 && atom.h > 34, `前置：引用显示名应折行：${JSON.stringify(atom)}`)
+
+  const last = atom.rects[atom.rects.length - 1]
+  // 点的位置在 `]]` 右侧一点：视觉上的「引用末尾」，不是原子里
+  await page.mouse.click(last.r + 2, (last.t + last.b) / 2)
+  await page.waitForTimeout(150)
+  const after = await page.evaluate(() => ({
+    sel: window.__qua.snapshot().selection,
+    active: window.__qua.snapshot().activeId,
+  }))
+  assert(after.sel && after.sel.aBlock === fx.src && after.sel.aOff === 1, `末尾点击应落在引用之后：${JSON.stringify(after)}`)
+  assert(after.active !== fx.dst, `点显示名末尾不是点开引用：${JSON.stringify(after)}`)
+
+  await ctx.close()
+  return '折行引用末尾点击 ⇒ 模型偏移在原子之后，且不触发导航'
+})
+
 await check(
   'T272 剪切＝粘贴时移动：id 不变、一次撤销全回；标记不消费可反复移；源没了降级返回 gone',
   async () => {

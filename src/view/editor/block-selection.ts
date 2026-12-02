@@ -26,7 +26,7 @@ export interface BlockSel {
 
 export class BlockSelection {
   blockSel: BlockSel | null = null
-  mouseSel: { startId: string; active: boolean } | null = null
+  mouseSel: { startId: string; startX: number; startY: number; fromAtom: boolean; active: boolean } | null = null
 
   constructor(private readonly ed: BlockEditor) {}
 
@@ -375,18 +375,23 @@ export class BlockSelection {
    * - Shift：清块选区，交给原生文本选择（**我们的增量**：纯文本编辑器的选区跨不了块）；
    * - 否则进入 pending：**只有拖过块边界**才切成块选区（单块内拖仍是文本）。
    */
-  beginMouseSelect(id: string, _x: number, _y: number, shiftKey: boolean): void {
+  beginMouseSelect(id: string, x: number, y: number, shiftKey: boolean, fromAtom = false): void {
     const loc = locate(this.ed.doc, id)
     if (!loc || !selectable(loc.block)) return
     this.clearBlockSelection()
     // 旧的原生文本选区必须先清掉：否则从选区里按下会触发浏览器的“拖拽选中文本”，
     // 后续 mousemove 变成 DnD、块选区永远起不来（本机探针复现）。
-    if (!shiftKey) {
+    if (!shiftKey && !fromAtom) {
       document.getSelection()?.removeAllRanges()
       this.ed.sel = null
       this.ed.markCaret()
     }
-    this.mouseSel = shiftKey ? null : { startId: id, active: false }
+    /**
+     * `fromAtom`：起选位在不可编辑的原子内部。原生选区**起不进** `contenteditable=false`
+     * 的盒子（实测：在 `.atom-label` 上拖选，`getSelection()` 始终空）⇒ 同一行内
+     * 也要能切成块选区，否则「一行只有一枚引用」就是鼠标的盲区。
+     */
+    this.mouseSel = shiftKey ? null : { startId: id, startX: x, startY: y, fromAtom, active: false }
   }
 
   /** 返回 true 表示已进入块选区（事件层据此 preventDefault） */
@@ -396,18 +401,22 @@ export class BlockSelection {
     const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-block-id]')
     const id = el?.dataset.blockId
     if (!d.active) {
-      if (!id || id === d.startId) return false
+      /**
+       * 普通文本起手：只有**拖过块边界**才切块选区（单块内是原生文本选择）。
+       * 原子起手：原生永远起不了选 ⇒ 同一行内移动超过阈值也切成块选区。
+       */
+      const moved = Math.abs(x - d.startX) + Math.abs(y - d.startY) > 4
+      if (!id || (id === d.startId && !(d.fromAtom && moved))) return false
       d.active = true
       this.ed.container.classList.add('blocksel-drag')
       this.ed.sel = null
       document.getSelection()?.removeAllRanges()
     }
-    if (id) {
-      const ids = this.blockRange(d.startId, id)
-      if (ids.length) {
-        this.blockSel = { ids, anchor: d.startId }
-        this.paintBlockSel()
-      }
+    const endId = id ?? d.startId
+    const ids = this.blockRange(d.startId, endId)
+    if (ids.length) {
+      this.blockSel = { ids, anchor: d.startId }
+      this.paintBlockSel()
     }
     return true
   }
