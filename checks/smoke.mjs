@@ -13450,6 +13450,9 @@ await check('T121 块窗口 body 的挂载区引用栏与正文同一种东西�
   }), card)
   assert(surfaces.center === 1 && surfaces.window === 1 && !surfaces.same,
     `窗口与中心应各有一台挂载区：${JSON.stringify(surfaces)}`)
+  // 右槽窗口默认折叠挂载区；这一条验的是栏内容，先显式展开
+  await page.locator(`${card} .mount-summary`).click()
+  await page.waitForTimeout(150)
   await page.locator(`${card} .mount-tabs .mount-tab[data-tab="refs"]`).click()
   await page.waitForTimeout(200)
   /**
@@ -14382,12 +14385,16 @@ await check('T133 挂载区两个表面：中心段尾一台，块窗口 body �
   const hostId = await page.evaluate(() => window.__qua.snapshot().activeId)
   await shiftClickMarker(page, hostId)
   await page.waitForTimeout(400)
+  const mountSel = `${windowSel('right', hostId)} .mount`
+  // 右槽窗口默认折叠挂载区；先展开再看 tab 条
+  await page.locator(`${mountSel} .mount-summary`).click()
+  await page.waitForTimeout(150)
   const st = await page.evaluate((sel) => ({
     winMounts: document.querySelectorAll(sel).length,
     winTabs: document.querySelectorAll(`${sel} .mount-tab`).length,
     oldCard: Boolean(document.querySelector('#dock-right .dock-card[data-card-id="mount"]')),
     centerMounts: document.querySelectorAll('#editor .mount').length,
-  }), `${windowSel('right', hostId)} .mount`)
+  }), mountSel)
   assert(st.centerMounts > 0, `中心槽应有挂载区：${JSON.stringify(st)}`)
   assert(!st.oldCard, `旧跟随卡应退役：${JSON.stringify(st)}`)
   assert(st.winMounts === 1 && st.winTabs > 0, `窗口 body 应有一台挂载区（带 tab 条）：${JSON.stringify(st)}`)
@@ -21539,6 +21546,9 @@ await check('T199 关联型引用默认折叠、传递型默认摊开：引用�
   await shiftClickMarker(page, made.P)
   await page.waitForTimeout(300)
   const mountSel = `${windowSel('right', made.P)} .mount`
+  // 右槽窗口默认折叠挂载区；先展开再点引用栏
+  await page.locator(`${mountSel} .mount-summary`).click()
+  await page.waitForTimeout(150)
   await page.locator(`${mountSel} .mount-tabs .mount-tab[data-tab="refs"]`).click()
   await page.waitForTimeout(250)
   await mountTab(page, 'refs')
@@ -25332,6 +25342,9 @@ await check('T239 快速筛选（块窗口 body 的挂载区·引用栏）：候
   await shiftClickMarker(page, setup.P)
   await page.waitForTimeout(450)
   const card = `${windowSel('right', setup.P)} .mount`
+  // 右槽窗口默认折叠挂载区；先展开再点引用栏
+  await page.locator(`${card} .mount-summary`).click()
+  await page.waitForTimeout(150)
   await page.locator(`${card} .mount-tabs .mount-tab[data-tab="refs"]`).click()
   await page.waitForTimeout(200)
   const rowCount = () => page.evaluate((sel) => document.querySelectorAll(`${sel} .blk[data-depth="0"]`).length, card)
