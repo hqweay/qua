@@ -295,6 +295,8 @@ export function setupPanels(deps: PanelsDeps) {
    *
    * 卡片读态画出的状态/取值图标走这里（编辑器那边是同一段逻辑的旧入口）；
    * 推迟到本轮事件之后开，避免浮层的「点别处关」监听把刚开的菜单关掉。
+   * 用宏任务而不是微任务：Chromium 会在同一个 mousedown 的监听器之间清微任务，
+   * 微任务仍早于 document 上的关闭监听（实测点了没反应）。
    */
   const pickGutterValue = (blockId: string, propId: string, anchor: DOMRect): void => {
     const block = kb.get(blockId)
@@ -302,7 +304,7 @@ export function setupPanels(deps: PanelsDeps) {
     if (!block || !def) return
     const current =
       cardinalityOf(def) === 'many' ? valueListOf(block.props?.[propId]) : singleValueOf(block.props?.[propId])
-    queueMicrotask(() =>
+    setTimeout(() =>
       openChoicePicker({
         layers,
         def,

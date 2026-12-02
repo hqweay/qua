@@ -83,7 +83,7 @@ test('多选两块一起跑：每块各走一次 cycle，整批只开一个撤�
 test('重复 id 只跑一次（父/子同选去重由 selectedRootIds 负责，这里不重复计）', () => {
   const auto = rule()
   const a = mkBlock('A')
-  const { kb, cmd } = harness([auto, a])
+  const { cmd } = harness([auto, a])
   const r = cmd.runAutomationTargets(auto.id, [a.id, a.id, a.id])
   assert.deepEqual(r, { ok: 1, failed: 0 })
 })

@@ -345,6 +345,7 @@ export class ViewAxesPanel {
         this.deps.write.paths(on ? null : false)
         this.refresh()
       })
+      b.dataset.pathsOpt = on ? 'show' : 'hide'
       if (on === !hidden) b.dataset.active = '1'
       seg.appendChild(b)
     }

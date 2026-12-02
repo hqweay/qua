@@ -242,7 +242,9 @@ test('保存闸：cycle 白名单的 id 必须属于该属性；合法子集放�
   assert.ok(toasts.some((t) => t.text.includes('不属于')), '拒绝要说话')
   assert.equal(cmd.setAutomationDef(auto.id, withIds('c1')), false, '非数组形状也拒')
   assert.equal(cmd.setAutomationDef(auto.id, withIds(['c2', 'c1'])), true, '属于该属性的子集放行')
-  assert.deepEqual((kb.get(auto.id)?.props?._automation as AutomationDef).branches[0]!.steps[0]!.args.choiceIds, ['c2', 'c1'])
+  const automation = kb.get(auto.id)?.props?._automation as AutomationDef | undefined
+  assert.ok(automation, '规则块带着自动化定义')
+  assert.deepEqual(automation.branches[0]!.steps[0]!.args.choiceIds, ['c2', 'c1'])
 })
 
 /* ------------------------------------------------------------ 事件引擎 */

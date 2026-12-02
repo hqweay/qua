@@ -109,7 +109,15 @@ test('切库：A 库的 dock 卡片与日记栏**不落到 B 库**', async () =>
     await sa.save({
       prefs: {
         ...DEFAULT_PREFS,
-        dock: { ...DEFAULT_DOCK, left: { open: false, width: 333, cards: [...DEFAULT_DOCK.left.cards] } },
+        dock: {
+          ...DEFAULT_DOCK,
+          left: {
+            ...DEFAULT_DOCK.left,
+            open: false,
+            width: 333,
+            tabs: DEFAULT_DOCK.left.tabs.map((t) => ({ ...t, cards: [...t.cards] })),
+          },
+        },
         journalMounts: [{ id: A_BLOCK, kind: 'derived', source: 'refs' }],
       },
       folded: {},

@@ -218,13 +218,18 @@ test('每一处创建路径产出的块都带真时刻（不是 undefined、也�
   assert.equal(stampOf(a).join(','), stampOf(b2).join(','), '种子的时刻必须可重放（不能是「现在」）')
 })
 
-test('blankWorkspace: 只有今天一行 —— 一个日记根 ＋ 一个可写空子块，没有页/标签', () => {
-  const ws = blankWorkspace()
-  assert.equal(ws.blocks.length, 1, '空库只该有一个根（今天）')
+test('blankWorkspace: 今天一行 ＋ 一条任务状态自动化，没有页/标签', () => {
+  let ruleId = ''
+  const ws = blankWorkspace((id) => {
+    ruleId = id
+  })
+  assert.equal(ws.blocks.length, 2, '空库＝今天 ＋ 一条可编辑可删的任务状态自动化')
   assert.equal(ws.blocks[0].id, journalId(todayISO()), '根必须就是今天那一天（身份由日期确定性派生）')
   assert.equal(ws.blocks[0].children.length, 1, '日记行只读 ⇒ 必须有一个子块当落点，否则打得开却打不了字')
   assert.equal(plainText(ws.blocks[0].children[0].content), '', '落点应当是空行（不是一句占位文案）')
   assert.equal(ws.activeId, ws.blocks[0].id, '落点＝今天（否则新库打开后停在别处）')
+  assert.equal(ws.blocks[1].id, ruleId, '第二个根是种子给出的任务状态规则（id 由回调交回装配层）')
+  assert.ok(ws.blocks[1].props?._automation, '它是一条库数据（自动化块），不是渲染层临时件')
   // 「空」是内容空，不是「一页空页」：空库里没有任何东西进页列表或标签列表
   const withIdentity: string[] = []
   walkForest(ws.blocks, (b) => {

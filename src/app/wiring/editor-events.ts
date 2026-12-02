@@ -836,8 +836,10 @@ function viewEvents(
        * **推迟到本轮事件之后开**：gutter 的入口走 `mousedown`（避免先挪光标），
        * 而浮层的「点别处关」监听也挂在 `document` 的 `mousedown` 上 —— 同步开会
        * 让同一个事件在冒泡到 `document` 时把刚开的菜单关掉（表现为「点了没反应」）。
+       * 必须用**宏任务**：Chromium 在同一个 mousedown 的各监听器之间会清微任务，
+       * `queueMicrotask` 仍早于 document 那个监听器（实测点了没反应）。
        */
-      queueMicrotask(() =>
+      setTimeout(() =>
         openChoicePicker({
           layers,
           def,
