@@ -14,7 +14,7 @@ In Qua, every line is an independently actionable block: tag it, give it propert
 
 **Try it online**: [qua.leay.net](https://qua.leay.net/) — open it and start writing; your data stays in your own browser.
 
-**Desktop**: download the latest `.dmg` (Apple Silicon) or `.exe` (Windows x64) from [Releases](https://github.com/hqweay/qua/releases). The installers are unsigned: on macOS, right-click → Open if Gatekeeper blocks the first launch; on Windows, click More info → Run anyway if SmartScreen blocks it.
+**Desktop**: download the latest `.dmg` (Apple Silicon) or `.exe` (Windows x64) from [Releases](https://github.com/hqweay/qua/releases/latest). The installers are unsigned: on macOS, right-click → Open if Gatekeeper blocks the first launch; on Windows, click More info → Run anyway if SmartScreen blocks it.
 
 The desktop app uses SQLite and full-text search, with a more complete feature set than the browser version. After installing **0.1.0-beta.9**, you can check for updates from the "Qua" menu and download future installers in-app (the final install step is still manual).
 

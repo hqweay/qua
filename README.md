@@ -16,7 +16,7 @@
 
 **在线体验**：[qua.leay.net](https://qua.leay.net/) —— 打开就能写，数据只保存在你自己的浏览器里。
 
-**桌面版**：到 [Releases](https://github.com/hqweay/qua/releases) 下载最新的 `.dmg`（Apple Silicon）
+**桌面版**：到 [Releases](https://github.com/hqweay/qua/releases/latest) 下载最新的 `.dmg`（Apple Silicon）
 或 `.exe`（Windows x64）。安装包没有签名：macOS 首次打开若被拦下，右键 →「打开」；
 Windows SmartScreen 拦下时点「更多信息」→「仍要运行」。
 
