@@ -48,6 +48,17 @@ test('键位：⌘P 只开命令面板，⌘K 只开全局搜索，⌘F 留给�
   assert.deepEqual(onF, [], '⌘F 预留给就地查找，全局键位表里不该有人占它')
 })
 
+test('粘贴 Markdown 的键位：⌘⌥V 是默认加速器，不抢 ⌘V／⌘⇧V', () => {
+  const onCommand = BINDINGS.filter((b) => b.kind === 'keymap' && b.command === 'core.editor/paste-markdown')
+  assert.deepEqual(onCommand.map((b) => b.key), ['mod+alt+v'])
+  assert.equal(onCommand[0]?.when, 'editorTextFocus && !codeEditorFocus', '代码块里让 CM6 留住原生粘贴')
+  assert.deepEqual(
+    BINDINGS.filter((b) => b.kind === 'keymap' && b.key === 'mod+alt+v').map((b) => b.command),
+    ['core.editor/paste-markdown'],
+    '⌘⌥V 只有这一义',
+  )
+})
+
 test('⌘K 唯一归属全局搜索：编辑器态也不让路，插链接没有键位', () => {
   // ⌘K 必须是「任何时刻都开搜索」：一键两义（编辑器态让给插链接）会让打字路径上的
   // ⌘K 读作「有时搜索有时插链接」，肌肉记忆立不住——插链接的入口在斜杠菜单与块菜单。

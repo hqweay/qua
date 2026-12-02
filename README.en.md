@@ -88,7 +88,7 @@ Switching views never rearranges content, and changing a view never touches data
 
 **Image blocks** give an image a block of its own: paste onto an empty line (or use "Image block" in the slash menu) and that line becomes an image block—the row is the caption (filled with the file name, editable, clearable) and the body is the image; the row-head arrow folds the image away, dragging the right edge resizes it, the block menu sets alignment, and clicking it opens the lightbox. Pasting into a line that has text still gives an inline thumbnail, "Turn into ▸ Image block" promotes a lone inline image, and pasting several images lays out several blocks, undoable in one step.
 
-**Paste Markdown** is an explicit command (`⌘P` → "Paste Markdown", or the block menu): headings become a tree of parent and child blocks, lists become indented blocks, `>` becomes a callout, fenced code becomes a code block, and bold / italic / strikethrough / links / inline code land as usual. Syntax the model can't hold yet—tables, task lists—is kept verbatim with a one-line notice: nothing is silently swallowed and nothing pretends to have converted. The default `⌘V` is untouched.
+**Paste Markdown** is an explicit command (`⌘P` → "Paste Markdown", the block menu, or `⌘⌥V` / `Ctrl+Alt+V`): headings become a tree of parent and child blocks, lists become indented blocks, `>` becomes a callout, fenced code becomes a code block, and bold / italic / strikethrough / links / inline code land as usual. Syntax the model can't hold yet—tables, task lists—is kept verbatim with a one-line notice: nothing is silently swallowed and nothing pretends to have converted. The default `⌘V` is untouched.
 
 **Body folding** is a second fold position: the button on the row head collapses only the body while the children stay; the triangle on the left collapses the whole subtree. Code blocks and query blocks have bodies, and so can ordinary blocks and field definitions; the two folds are independent.
 
@@ -145,6 +145,7 @@ Tags answer "whose content is this"; field values answer "what does this content
 | `⌘F` | inside a code block = in-block search; elsewhere = app search |
 | `⌘Z` / `⌘⇧Z` | undo / redo (while the editor has focus) |
 | `⌘⇧A` | select this line → these blocks |
+| `⌘⌥V` / `Ctrl+Alt+V` | paste Markdown (headings/lists become a block tree; `⌘V` stays plain paste) |
 | `↑` / `↓` (at the edges of the text) | select the previous / next block; objects are selected one by one, plain text rows hand the caret back |
 | `⌘P` | command palette (also holds actions without a keybinding; palette commands can all be assigned keys in Settings) |
 | `⌘K` | global search (always available; inserting a link lives in the slash menu and block menu) |

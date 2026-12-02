@@ -153,6 +153,9 @@ export const BINDINGS: Binding[] = [
   // 光标态的 ⌘V 仍归 paste 事件。
   { command: 'core.editor/cut-blocks', kind: 'keymap', key: 'mod+x', when: 'blockSelection || (editorTextFocus && selectionEmpty)', layer: 'core' },
   { command: 'core.editor/paste-into-selection', kind: 'keymap', key: 'mod+v', when: 'blockSelection', layer: 'core' },
+  // 粘贴 Markdown 是显式命令；⌘⌥V / Ctrl+Alt+V 取「另一种粘贴」的语义。
+  // ⌘⇧V 已归粘贴为镜像，⌘⌥⇧V 是系统「粘贴并匹配样式」；代码块里让 CM6 留住原生粘贴。
+  { command: 'core.editor/paste-markdown', kind: 'keymap', key: 'mod+alt+v', when: 'editorTextFocus && !codeEditorFocus', layer: 'core' },
   { command: 'core.page/new', kind: 'keymap', key: 'mod+shift+n', when: '', layer: 'core' },
   { command: 'core.view/toggle-theme', kind: 'keymap', key: 'mod+shift+l', when: '', layer: 'core' },
   // 三槽开关：`⌘⌥1` / `⌘⌥2` ——中心槽没有独立快捷键
