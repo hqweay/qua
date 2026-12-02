@@ -491,8 +491,8 @@ export function rowWritesFor(
             break
           }
           /**
-           * 位置**只从 op 拿**（`parent` ＋ `prev`），但落库写的是 `ord`：
-           * 模型已经按 prev 把新块放进 siblings，ord 是它在这一层的位置值。
+           * 落库仍从模型读已算好的 `ord`：本地 op 带 parent/prev，远端 op 另带可合并的 ord，
+           * 两者都由 `applyOps` 先落到模型的 `children` 与 `ord` 上，这里只读结果。
            * 不再有兄弟链的后继修补（`relink`）—— `ord` 不依赖邻居指针。
            */
           out.push(...blockWrites(b, { parent: op.value.parent, ord: b.ord ?? b.id }))

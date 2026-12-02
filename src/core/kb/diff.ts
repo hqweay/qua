@@ -41,7 +41,7 @@ import { walkForest } from '../model/walk.ts'
 import type { Anno } from '../model/runs.ts'
 import { canWriteText } from '../model/types.ts'
 import { systemPropViolation } from '../props/system-props.ts'
-import type { Op, ForestLookup } from './types.ts'
+import type { Op, ForestLookup, BlockPatch } from './types.ts'
 import { validate } from './validate.ts'
 
 /* ------------------------------------------------------------ 格与落点 */
@@ -124,12 +124,24 @@ function isPropCell(name: string): boolean {
 
 /* ------------------------------------------------------------ 生成 op */
 
+/**
+ * 落点的 wire 值：`parent`＋`prev` 是本地锚点，`ord` 是可合并的同步键。
+ * 缺 `ord` 时不写这一格 —— 旧日志的字节形状保持不变。
+ */
+function placementValue(block: Block, placement: Placement): BlockPatch {
+  return {
+    parent: placement.parent,
+    prev: placement.prev,
+    ...(block.ord !== undefined ? { ord: block.ord } : {}),
+  }
+}
+
 function positionOp(block: Block, placement: Placement): Op {
   return {
     e: 'block',
     id: block.id,
     op: 'upsert',
-    value: { parent: placement.parent, prev: placement.prev },
+    value: placementValue(block, placement),
     at: stampOf(block),
   }
 }
@@ -146,8 +158,7 @@ function genesisOp(block: Block, placement: Placement): Op {
     id: block.id,
     op: 'upsert',
     value: {
-      parent: placement.parent,
-      prev: placement.prev,
+      ...placementValue(block, placement),
       created: block.created,
       modified: block.modified,
       content: block.content,
@@ -349,7 +360,9 @@ export function diff(from: readonly Block[], to: readonly Block[]): Op[] {
     }
 
     const moved =
-      a.parent.get(block.id) !== placement.parent || a.prev.get(block.id) !== placement.prev
+      a.parent.get(block.id) !== placement.parent ||
+      a.prev.get(block.id) !== placement.prev ||
+      a.byId.get(block.id)?.ord !== block.ord
     ops.push(...existingBlockOps(old, block, moved ? placement : undefined))
   }
 
@@ -373,7 +386,9 @@ export function diffTouched(touched: Iterable<TouchedBlock>): Op[] {
     const moved =
       t.beforePlacement !== undefined &&
       t.afterPlacement !== undefined &&
-      (t.beforePlacement.parent !== t.afterPlacement.parent || t.beforePlacement.prev !== t.afterPlacement.prev)
+      (t.beforePlacement.parent !== t.afterPlacement.parent ||
+        t.beforePlacement.prev !== t.afterPlacement.prev ||
+        t.beforePlacement.ord !== t.block.ord)
     ops.push(...existingBlockOps(t.before.cells, t.block, moved ? t.afterPlacement : undefined, t.renameDef === true))
   }
   return ops
@@ -458,7 +473,7 @@ export function applyOps(forest: Block[], ops: readonly Op[], lookup?: ForestLoo
     if (op.value.created !== undefined) block.created = op.value.created
     if (op.value.content !== undefined) block.content = op.value.content
     if (op.value.modified !== undefined) block.modified = op.value.modified
-    placeAt(forest, block, op.value.parent, op.value.prev ?? null, local)
+    placeAt(forest, block, op.value.parent, op.value.prev ?? null, op.value.ord, local)
   }
 
   /** ③ **格**：正文／出生／时刻／属性／annos／存在（原地写，对象身份不变）。 */
@@ -524,14 +539,20 @@ function buildFromEmpty(forest: Block[], ops: readonly Op[]): void {
     parentOf.delete(id)
   }
 
-  const attach = (block: Block, parent: string | null, prev: string | null): void => {
+  const attach = (block: Block, parent: string | null, prev: string | null, ord?: string): void => {
     if (parent !== null && !byId.has(parent)) {
       throw new Error(`kb: replay: missing parent "${parent}" for block "${block.id}"`)
     }
     detach(block.id)
     const list = kids.get(parent) ?? []
     kids.set(parent, list)
-    if (prev === null) {
+    if (ord !== undefined && list.every((s) => s.ord !== undefined)) {
+      // 可合并落点：按 (ord,id) 插入，与本地兄弟集的内容无关
+      block.ord = ord
+      let i = 0
+      while (i < list.length && comparePlacement(list[i]!.ord, list[i]!.id, ord, block.id) < 0) i++
+      list.splice(i, 0, block)
+    } else if (prev === null) {
       list.unshift(block)
     } else if (lastOf.get(parent) === prev) {
       // 目标先序里「接在最后一个孩子后面」是最常见的一支：O(1)
@@ -574,7 +595,7 @@ function buildFromEmpty(forest: Block[], ops: readonly Op[]): void {
       if (op.value.created !== undefined) block.created = op.value.created
       if (op.value.content !== undefined) block.content = op.value.content
       if (op.value.modified !== undefined) block.modified = op.value.modified
-      attach(block, op.value.parent, op.value.prev ?? null)
+      attach(block, op.value.parent, op.value.prev ?? null, op.value.ord)
       continue
     }
     applyCellOp(op, byId)
@@ -693,10 +714,21 @@ function removeFromTree(forest: Block[], id: string, local?: BatchLocal): void {
 }
 
 /**
- * 把块放到 `(parentId, prev)` 这个位置。
+ * `(ord,id)` 比较：缺 `ord` 的旧块用 id 兜底（与读路径同一口径），混排也确定。
+ */
+function comparePlacement(aOrd: string | undefined, aId: string, bOrd: string | undefined, bId: string): number {
+  const ao = aOrd ?? aId
+  const bo = bOrd ?? bId
+  if (ao !== bo) return ao < bo ? -1 : 1
+  return aId < bId ? -1 : aId > bId ? 1 : 0
+}
+
+/**
+ * 把块放到 `(parentId, ord)`（有 ord）或 `(parentId, prev)`（旧日志）这个位置。
  *
  * - **父不存在** ⇒ 抛错：完整日志里父一定先于子；静默落到顶层会把子树挂错地方，且不报错。
- * - **前兄弟不存在** ⇒ 落该层首位：这是 `BlockPatch.prev` 写明的确定性兜底
+ * - **整层都有 ord** ⇒ 按 `(ord,id)` 落位：同一条 op 带到不同兄弟集上，键位置不变。
+ * - **无 ord，前兄弟不存在** ⇒ 落该层首位：这是 `BlockPatch.prev` 写明的确定性兜底
  *   （软删不搬位置，所以被删的前兄弟仍是合法锚点；只有 purge 或缺口会让它消失）。
  *
  * ⚠️ 遍历一律走 `walkForest`（块树遍历的唯一入口，`arch-check [22]`）——
@@ -707,6 +739,7 @@ function placeAt(
   block: Block,
   parentId: string | null,
   prev: string | null,
+  ord: string | undefined,
   local?: BatchLocal,
 ): void {
   // 先摘（同一层内换位时，不摘会让下标算错）
@@ -718,7 +751,14 @@ function placeAt(
   }
   const siblings: Block[] = parent ? parent.children : forest
 
-  if (prev === null) {
+  // 只有整层都有 ord 时它才是合法的顺序键；混着缺键的旧层仍以 prev 为准
+  if (ord !== undefined && siblings.every((s) => s.ord !== undefined)) {
+    // 可合并落点：按 (ord,id) 插入；本地兄弟集不同也落到同一个键位置
+    block.ord = ord
+    let i = 0
+    while (i < siblings.length && comparePlacement(siblings[i]!.ord, siblings[i]!.id, ord, block.id) < 0) i++
+    siblings.splice(i, 0, block)
+  } else if (prev === null) {
     siblings.unshift(block)
   } else {
     const i = siblings.findIndex((b) => b.id === prev)

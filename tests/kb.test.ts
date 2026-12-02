@@ -56,10 +56,17 @@ const refRun = (id: string, to: string): RefRun => ({ id, t: 'ref', to, label: '
 /** 一条可引用区间（按需物化；range 用 plain 坐标） */
 const anno = (id: string): Anno => ({ id, range: { start: 0, end: 2 }, quote: { exact: '页面', prefix: '', suffix: '' } })
 
-/** 只取 op 的「语义面」（去掉 `at`），断言才是关于形状而不是关于时钟 */
+/**
+ * 只取 op 的「语义面」（去掉 `at` 与分数键 `ord`），断言才是关于形状而不是关于时钟/键生成。
+ * `ord` 的携带与落位由 placement 收敛测试单独钉住。
+ */
 const bare = (ops: readonly Op[]): unknown[] =>
   ops.map((o) => {
     const { at: _at, ...rest } = o as Op & { at?: number }
+    if (rest.e === 'block' && rest.op === 'upsert' && rest.value.ord !== undefined) {
+      const { ord: _ord, ...value } = rest.value
+      return { ...rest, value }
+    }
     return rest
   })
 

@@ -170,3 +170,38 @@ test('⑥ 撤销一次**软删** ⇒ 一条 `block.exist{present}`，**不需要
   applyOps(cur, ops)
   gridEqual(cur, target)
 })
+
+/* ------------------------------------------------------------ ⑦ 可合并落点 */
+
+test('⑦ 同一条 parent+ord placement 落到不同兄弟集，(ord,id) 位置一致；退回 prev 则漂移', () => {
+  const sibling = (id: string, ord: string) => ({ ...mkBlock(id), id, ord })
+  // A 缺 s2；B 本地多一个 s2。同一个 prev 在两处含义不同，ord 才是可合并的那一格。
+  const forestA = [sibling('s1', 'a0'), sibling('s3', 'a2')]
+  const forestB = [sibling('s1', 'a0'), sibling('s2', 'a1'), sibling('s3', 'a2')]
+  const ops: Op[] = [
+    {
+      e: 'block', id: 'x', op: 'upsert', at: 100,
+      value: { parent: null, prev: 's1', ord: 'a15', created: 100, modified: 100, content: [] },
+    },
+  ]
+
+  const a = clone(forestA)
+  const b = clone(forestB)
+  applyOps(a, ops)
+  applyOps(b, ops)
+  assert.deepEqual(a.map((x) => x.id), ['s1', 'x', 's3'])
+  assert.deepEqual(b.map((x) => x.id), ['s1', 's2', 'x', 's3'], 'x 落在 a1 与 a2 之间，不跟着本地兄弟集漂移')
+  assert.equal(a.find((x) => x.id === 'x')?.ord, 'a15')
+  assert.equal(b.find((x) => x.id === 'x')?.ord, 'a15')
+
+  // 控制：去掉 ord ⇒ 退回 prev，B 里 x 会插到 s2 前；这条断言让「ord 去掉测试就红」成为测试自身的一部分。
+  const withoutOrd: Op[] = [
+    {
+      e: 'block', id: 'x', op: 'upsert', at: 100,
+      value: { parent: null, prev: 's1', created: 100, modified: 100, content: [] },
+    },
+  ]
+  const bPrev = clone(forestB)
+  applyOps(bPrev, withoutOrd)
+  assert.deepEqual(bPrev.map((x) => x.id), ['s1', 'x', 's2', 's3'], 'prev 兜底落到 s2 前——上面的收敛来自 ord')
+})

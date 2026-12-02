@@ -64,6 +64,9 @@ export function isSystemProp(name: string): boolean {
  * 结构用 `parent`＋`prev` 表达插入与移动（不另造一个 `insert` 事件：
  * 「它现在在哪」是同一件事的两种说法，两个事件就会有两种真相）。
  *
+ * **同步 wire 另带 `ord`**：`prev` 是本地相对锚点，两台设备兄弟集不同就会落错位置；
+ * `parent`＋`ord` 才是可合并的落点（收端按 `(ord,id)` 落位）。旧日志没有 `ord`，回放退回 `prev`。
+ *
  * **新块的 genesis 用同一条 op 说全**：`{parent, prev, created, modified, content}`。
  * 属性与 annos 仍各走各的格（`prop`／`anno`）—— 把整袋属性塞进这里，
  * 会让「改一格」变成「写一整袋」，而那是同一个格两种地址的老路。
@@ -80,6 +83,12 @@ export type BlockPatch = {
   modified?: number
   parent?: string | null
   /**
+   * 兄弟顺序键（`Block.ord`，分数索引值）。与 `parent` 一起构成一个落点寄存器：
+   * 收端按 `(ord,id)` 落位，不依赖本地相对锚点 `prev`。
+   * 旧日志没有这一格 ⇒ 回放退回 `prev`。
+   */
+  ord?: string
+  /**
    * **前兄弟的 id**（`null` ＝ 落在父的第一个位置；`parent: null` ＋ `prev: null` ＝ 森林最前）。
    *
    * 为什么不是整数 `index`：`index` 只对「那一刻的兄弟列表」有意义。
@@ -87,8 +96,8 @@ export type BlockPatch = {
    * （落点计算里有 `Math.max(0, Math.min(index, len))` 的夹取）。
    * 进了 `op_log` 之后「当时那条 index 指的是哪」就再也补不回来。
    *
-   * 为什么不是分数键：单写者 ＋ 链表下没有人需要「插入不重排」，而分数键会在
-   * `children` 之外引入第二套序——两层各存一份序，就能静默分叉。
+   * `prev` 只解决本地落点：两台设备兄弟集不同，同一个 `prev` 会落到不同位置。
+   * 同步的可合并落点是同格的 `ord`；它不是第二套序，模型本来就读 `(ord,id)`。
    *
    * ⚠️ **前兄弟已被删／不在本次重放集合**时：落成「父的第一个位置」并在
    * `at` 相同的两条 op 之间按 `(prev, id)` 定序（确定性 tie-break）。
