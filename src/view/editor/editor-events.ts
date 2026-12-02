@@ -937,6 +937,11 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    */
   on(br.blankArea, 'mousedown', (e: MouseEvent) => {
     if (e.button !== 0) return
+    /**
+     * 只接**空白**：面包屑、按钮、链接、原子都是别的控件的可点面，按下不能被
+     * 「落到纵向对应行」吞掉（否则点面包屑会先把光标挪到别的行，再导航）。
+     */
+    if (e.target instanceof Element && e.target.closest('button, a, input, select, textarea, .marker, .grip, .atom, [data-ref-to]')) return
     const path = e.composedPath()
     if (path.some((n) => n instanceof HTMLElement && n.closest?.('.tx'))) return
     if (path.some((n) => n instanceof HTMLElement && n.classList.contains('blk'))) return
@@ -1239,6 +1244,8 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       e.target === rowEl || (e.target instanceof HTMLElement && e.target.classList.contains('left'))
     // 从这片空白拖出来的块选区不能被随后的 click 落光标覆盖
     if (br.hasBlockSelection()) return
+    // 面包屑／按钮／链接／原子有自己的点击语义，不能当作「行外空白」落光标
+    if (e.target instanceof Element && e.target.closest('button, a, input, select, textarea, .marker, .grip, .atom, [data-ref-to]')) return
     if (!rowEl || onBareGutter) {
       const hit = rowEl?.dataset.blockId ? rowOfId(rowEl.dataset.blockId) : rowAtY(e.clientY)
       if (hit) {
