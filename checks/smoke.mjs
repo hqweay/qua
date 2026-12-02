@@ -17825,6 +17825,20 @@ await check('T406 拖选越过末行下方：选区夹在末行，不缩回起�
   })
   assert(geom, '前置：要有一列可拖选的行')
 
+  // 属性块的身体里会渲染非模型 `.blk`（查询结果等）。在末行下方垫一条不在 rows 里的行，
+  // 中间留出空缝：旧逻辑把这条假行当末行，指针落缝就缩回起点。
+  await page.evaluate(() => {
+    const host = document.querySelector('#editor')
+    const rows = [...(host?.querySelectorAll('.blk[data-block-id]') ?? [])]
+    const last = rows[rows.length - 1]
+    if (!host || !last) return
+    const gap = document.createElement('div')
+    gap.className = 'blk'
+    gap.dataset.blockId = 'smoke-gap-row'
+    gap.style.cssText = 'margin-top:120px;height:40px'
+    last.after(gap)
+  })
+
   await page.mouse.move(geom.x, geom.y0)
   await page.mouse.down()
   await page.mouse.move(geom.x, geom.yLast, { steps: 12 })
