@@ -927,7 +927,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    * 不是「把日期本身当内容」。其它不可写行不替用户猜，原样返回。
    */
   const caretRowOf = (row: HTMLElement | undefined): HTMLElement | undefined => {
-    if (!row || writableRow(row) || row.dataset.role !== 'journal') return row
+    if (!row || writableRow(row) || (row.dataset.role !== 'journal' && !propDefTitleRow(row))) return row
     const rows = [...br.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')]
     const depth = Number(row.dataset.depth ?? 0)
     for (let i = rows.indexOf(row) + 1; i < rows.length; i++) {
@@ -937,6 +937,10 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     }
     return row
   }
+
+  /** 属性定义块的行是它的**签名**（定义名只读，和日记日期同一条投影纪律） */
+  const propDefTitleRow = (row: HTMLElement | undefined): boolean =>
+    row?.querySelector<HTMLElement>(':scope > .tx')?.dataset.propDef === '1'
 
   /**
    * 空白按 y 找行；命中不到且在首行上方 ⇒ 归首行。
@@ -968,13 +972,13 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     )
     if (nestedRoot && !nestedRoot.contains(br.container)) return
     const row = rowAtY(e.clientY)
-    const rowId = row?.dataset.blockId
-    const tx = row?.querySelector<HTMLElement>(':scope > .tx')
-    if (!rowId || !tx) return
+    if (!row?.dataset.blockId || propDefTitleRow(row)) return
+    const tx = row.querySelector<HTMLElement>(':scope > .tx')
+    if (!tx) return
     const tr = tx.getBoundingClientRect()
     if (e.clientX >= tr.left && e.clientX <= tr.right) return
-    br.placeCaretAtEdge(rowId, e.clientX < tr.left ? 'start' : 'end')
-    br.beginMouseSelect(rowId, e.clientX, e.clientY, e.shiftKey, true)
+    br.placeCaretAtEdge(row.dataset.blockId, e.clientX < tr.left ? 'start' : 'end')
+    br.beginMouseSelect(row.dataset.blockId, e.clientX, e.clientY, e.shiftKey, true)
     e.preventDefault()
   })
 
@@ -1235,6 +1239,23 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     }
 
     /**
+     * **属性定义块的标题＝定义名**：它也是只读投影，没有行内改字路径；
+     * 点它或点它左侧空白都走「聚焦定义块」——与块标同一张路由表。
+     */
+    const propTitle = path.find((n): n is HTMLElement => n instanceof HTMLElement && n.dataset.propDef !== undefined)
+    if (propTitle) {
+      const row = propTitle.closest<HTMLElement>('.blk[data-block-id]')
+      if (row?.dataset.blockId) {
+        // 定义块有子内容 ⇒ 标题点击落到第一条内容；没有子内容才退到聚焦定义本身
+        const target = caretRowOf(row)
+        e.preventDefault()
+        if (target?.dataset.blockId && target !== row) br.placeCaretAtEdge(target.dataset.blockId, 'start')
+        else zoomOrOpen(row.dataset.blockId)
+      }
+      return
+    }
+
+    /**
      * **点在一行的左右空白**：光标落到**纵向对应那一行**的首/尾。
      *
      * 两个面都要盖：
@@ -1253,6 +1274,11 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     if (br.hasBlockSelection()) return
     if (!rowEl || onBareGutter) {
       const row = rowEl ? caretRowOf(rowEl) : rowAtY(e.clientY)
+      if (row?.dataset.blockId && propDefTitleRow(row)) {
+        e.preventDefault()
+        zoomOrOpen(row.dataset.blockId)
+        return
+      }
       const rowId = row?.dataset.blockId
       const tx = row?.querySelector<HTMLElement>(':scope > .tx')
       if (rowId && tx) {
@@ -1427,14 +1453,16 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const bareRow = target.closest<HTMLElement>('.blk[data-block-id]')
     if (bareRow?.dataset.blockId && (target === bareRow || target.classList.contains('left'))) {
       const row = caretRowOf(bareRow)
-      const rowTx = row?.querySelector<HTMLElement>(':scope > .tx')
-      if (row?.dataset.blockId && rowTx) {
-        const tr = rowTx.getBoundingClientRect()
-        if (e.clientX < tr.left || e.clientX > tr.right) {
-          // 光标在按下那一刻就落下（与原生点字同节奏），不等 click
-          br.placeCaretAtEdge(row.dataset.blockId, e.clientX < tr.left ? 'start' : 'end')
+      if (row?.dataset.blockId && !propDefTitleRow(row)) {
+        const rowTx = row.querySelector<HTMLElement>(':scope > .tx')
+        if (rowTx) {
+          const tr = rowTx.getBoundingClientRect()
+          if (e.clientX < tr.left || e.clientX > tr.right) {
+            // 光标在按下那一刻就落下（与原生点字同节奏），不等 click
+            br.placeCaretAtEdge(row.dataset.blockId, e.clientX < tr.left ? 'start' : 'end')
+          }
+          br.beginMouseSelect(row.dataset.blockId, e.clientX, e.clientY, e.shiftKey, true)
         }
-        br.beginMouseSelect(row.dataset.blockId, e.clientX, e.clientY, e.shiftKey, true)
       }
     }
 

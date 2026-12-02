@@ -409,14 +409,24 @@ export class BlockSelection {
     /**
      * 从「行外/行内空白」起拖时，指针可以一直停在正文列之外（没有 `.blk` 命中）。
      * 这时仍按**纵向对应行**扩展——用户拖的是这一条空带，不是某一行 DOM。
-     * 普通文本起手不启用这条兜底：那里仍然只认真实的块命中。
+     * 普通文本起手在**跨过块边界之前**不启用这条兜底（那里仍只认真实块命中）；
+     * 一旦区块选区已经激活，越界仍要按边缘行算，否则拖出末行就会缩回起点。
      */
-    if (!id && d.fromAtom) {
-      const row = [...this.ed.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')].find((rowEl) => {
+    if (!id && (d.fromAtom || d.active)) {
+      const rows = [...this.ed.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')]
+      const row = rows.find((rowEl) => {
         const r = rowEl.getBoundingClientRect()
         return y >= r.top && y <= r.bottom
       })
       id = row?.dataset.blockId
+      /**
+       * 拖出正文首/末行仍是「选到这里」：不夹到边缘行，指针一出末行
+       * 就会回落到起点，整片选区瞬间缩成一块。
+       */
+      const first = rows[0]
+      const last = rows[rows.length - 1]
+      if (!id && first && y < first.getBoundingClientRect().top) id = first.dataset.blockId
+      if (!id && last && y > last.getBoundingClientRect().bottom) id = last.dataset.blockId
     }
     if (!d.active) {
       /**

@@ -17752,6 +17752,96 @@ await check('T404 日记日期行上的左空白：落到当天第一个内容�
   return '日记日期行左侧空白落首个内容块；可继续拖成块选区'
 })
 
+await check('T405 无子内容的属性定义块聚焦：标题与左侧空白都回到聚焦，而不是死点击', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(250)
+
+  const def = await page.evaluate(() => window.__qua.propDefs().find((d) => d.kind === 'select'))
+  assert(def, '前置：种子里要有一条 select 属性定义')
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), def.id)
+  await page.waitForTimeout(300)
+
+  const geom = await page.evaluate(() => {
+    const scroll = document.querySelector('#scroll')?.getBoundingClientRect()
+    const row = document.querySelector('#editor .blk[data-block-id]')
+    const tx = row?.querySelector(':scope > .tx')
+    if (!scroll || !row || !tx) return null
+    const tr = tx.getBoundingClientRect()
+    return {
+      id: row.dataset.blockId,
+      x: scroll.left + 8,
+      topY: scroll.top + 8,
+      txX: (tr.left + tr.right) / 2,
+      txY: (tr.top + tr.bottom) / 2,
+    }
+  })
+  assert(geom, '前置：属性定义页要有一行只读标题')
+
+  const log = () => page.evaluate(() => window.__qua.commandLog())
+  const before = (await log()).length
+
+  await page.mouse.move(geom.x, geom.topY)
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.waitForTimeout(120)
+  const afterBlank = await log()
+  assert(afterBlank.length > before && afterBlank.at(-1) === 'core.block/focus-block', `属性标题上方空白应聚焦定义块：${JSON.stringify(afterBlank.slice(-3))}`)
+  assert((await page.evaluate(() => window.__qua.snapshot().activeId)) === geom.id, '属性标题上方空白后仍应落在这个定义块')
+
+  await page.mouse.move(geom.txX, geom.txY)
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.waitForTimeout(120)
+  const afterTitle = await log()
+  assert(afterTitle.length > afterBlank.length && afterTitle.at(-1) === 'core.block/focus-block', `点属性标题文字也应聚焦定义块：${JSON.stringify(afterTitle.slice(-3))}`)
+
+  await ctx.close()
+  return '属性定义标题和左侧空白都走聚焦；不再落进只读标题'
+})
+
+await check('T406 拖选越过末行下方：选区夹在末行，不缩回起点', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const target = await pickLeaf(page)
+  assert(target, '第一页里应有可编辑的内容块')
+
+  const geom = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#editor .blk[data-block-id]')]
+    const scroll = document.querySelector('#scroll')?.getBoundingClientRect()
+    if (!scroll || rows.length < 2) return null
+    const tx0 = rows[0].querySelector(':scope > .tx')?.getBoundingClientRect()
+    const txLast = rows[rows.length - 1].querySelector(':scope > .tx')?.getBoundingClientRect()
+    const rLast = rows[rows.length - 1].getBoundingClientRect()
+    if (!tx0 || !txLast) return null
+    return {
+      x: (tx0.left + tx0.right) / 2,
+      y0: (tx0.top + tx0.bottom) / 2,
+      yLast: (txLast.top + txLast.bottom) / 2,
+      below: rLast.bottom + 80,
+      rows: rows.length,
+    }
+  })
+  assert(geom, '前置：要有一列可拖选的行')
+
+  await page.mouse.move(geom.x, geom.y0)
+  await page.mouse.down()
+  await page.mouse.move(geom.x, geom.yLast, { steps: 12 })
+  await page.waitForTimeout(80)
+  const before = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  assert(before > 1, `拖到末行应选中多块：${before}`)
+
+  await page.mouse.move(geom.x, geom.below, { steps: 8 })
+  await page.waitForTimeout(80)
+  const after = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  await page.mouse.up()
+  assert(after === before, `拖到末行下方应保持选区：${before} → ${after}`)
+
+  await ctx.close()
+  return '拖选越过末行下方仍保持整段选区'
+})
+
 await check(
   'T272 剪切＝粘贴时移动：id 不变、一次撤销全回；标记不消费可反复移；源没了降级返回 gone',
   async () => {
