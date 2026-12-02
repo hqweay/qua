@@ -16,6 +16,7 @@
  *    撤销栈／编辑期／焦点不会因为换了一个壳而丢。
  */
 import { t } from '../../core/infra/msg.ts'
+import { derivedTabId } from '../../core/views/mount.ts'
 import { createSurface } from '../surface/surface.ts'
 import type { Constraint, Surface } from '../surface/types.ts'
 import type { MountArea } from '../chrome/mount-area.ts'
@@ -75,7 +76,7 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
       loadedHost = hostId
       a.render()
     }
-    a.activateTab('d-refs')
+    a.activateTab(derivedTabId('refs'))
     if (surface?.el.isConnected) {
       surface.reflow()
       surface.holders.set('chip', 'pointer')

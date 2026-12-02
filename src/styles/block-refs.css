@@ -40,6 +40,11 @@
 .ref-peek .mount-summary {
   display: none;
 }
+/*
+  查询面板的抬头（计数／改指向／看法／镜头）属于底部那台实例：
+  hover 只回答「谁引用了这一块」，要改这些就去点徽标跳到底部反链栏。
+  裁掉整条抬头，浮层才是块列本身，而不是第二个查询面。
+*/
 .ref-peek .mount-derived-head {
-  padding: var(--ui-gap-3) var(--ui-gap-4) 0;
+  display: none;
 }

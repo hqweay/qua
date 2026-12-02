@@ -1829,12 +1829,12 @@ export function setupPanels(deps: PanelsDeps) {
 
   /**
    * **点行尾徽标的落点**：`focus-block` 已经把那个块变成段根 ⇒ 这一段的挂载区
-   * 宿主跟着换成它，此刻激活 `d-refs` 才是「谁引用了这一块」。
+   * 宿主跟着换成它，此刻激活 `derivedTabId('refs')` 才是「谁引用了这一块」。
    * 先 `renderMounts()` 是因为 zoom 后新段的实例可能还没建。
    */
   function activateRefsFor(hostId: string): void {
     renderMounts()
-    mountInstances.get(hostId)?.area.activateTab('d-refs')
+    mountInstances.get(hostId)?.area.activateTab(derivedTabId('refs'))
   }
 
   /** 挂载区里那个编辑器（写事务的 source）。焦点切过去之后 `ed` 就是它 */

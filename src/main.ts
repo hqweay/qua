@@ -1321,7 +1321,7 @@ popovers = setupAtomPopovers({
  *
  * 点 chip 走 `openAtBar`：**先 zoom 到被引用块**，因为底部挂载区是按段根建的，
  * 不换宿主的话那一栏显示的是整页的反链、答非所问；zoom 之后宿主才是这一块，
- * 此刻激活 `d-refs` 才是「谁引用了它」。
+ * 此刻激活反链栏才是「谁引用了它」。
  */
 const refPeek = createRefPeek({
   createArea: (target) => panels.createRefPeekArea(target),

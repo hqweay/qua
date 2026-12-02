@@ -31386,6 +31386,54 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
 })
 
 /**
+ * T407 反链栏激活用生 id：页宿主首栏是成员，徽标 hover/点击仍要落在反链。
+ *
+ * 钉住两处写死 `'d-refs'` 的回归：生产派生栏 id 是 `derivedTabId('refs') === 'refs'`，
+ * 写错时 `activateTab` 早退、回落到第一栏——普通块恰好是反链，页/标签会落成成员。
+ */
+await check('T407 引用数徽标：页宿主的 hover 与点击都落在反链栏', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const pageId = 'T407-page'
+  const srcId = 'T407-src'
+  await page.evaluate(({ pageId, srcId }) => {
+    window.__qua.forceForest((forest) => {
+      const at = Date.now()
+      const mk = (id, content, props) => ({ id, content, children: [], created: at, modified: at, ...(props ? { props } : {}) })
+      forest.length = 0
+      forest.push(
+        mk(pageId, [{ t: 'text', v: 'T407页' }], { _aliases: ['T407页'], _lists: ['page'] }),
+        mk(srcId, [{ t: 'text', v: '来源' }, { id: 'T407-ref', t: 'ref', to: pageId, label: 'T407页' }]),
+      )
+    })
+  }, { pageId, srcId })
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), pageId)
+  await page.waitForTimeout(400)
+
+  const badge = page.locator(`.blk[data-block-id="${pageId}"] .blk-tags .ref-badge`)
+  assert(await badge.count(), '前置：页块应有引用数徽标')
+  await badge.hover()
+  await page.waitForSelector('.surface.ref-peek', { timeout: 3000 })
+  const peek = await page.evaluate((id) => ({
+    tab: document.querySelector('.ref-peek .mount-tabwrap[data-active="1"] .mount-tab')?.textContent ?? '',
+    row: Boolean(document.querySelector(`.ref-peek .mount-editor .blk[data-block-id="${id}"]`)),
+  }), srcId)
+  assert(peek.tab === '反链' && peek.row, `页宿主的 peek 应落在反链并显示来源块：${JSON.stringify(peek)}`)
+
+  await badge.click()
+  await page.waitForTimeout(550)
+  const bar = await page.evaluate(() => ({
+    active: window.__qua.snapshot().activeId,
+    tab: document.querySelector('#editor .mount .mount-tabwrap[data-active="1"] .mount-tab')?.textContent ?? '',
+  }))
+  assert(bar.active === pageId && bar.tab === '反链', `点徽标应 zoom 到页本体并激活反链栏：${JSON.stringify(bar)}`)
+
+  await ctx.close()
+  return '页宿主首栏是成员时，hover 与点击仍落在反链栏'
+})
+
+/**
  * T398 删掉引用：目标行尾的引用数角标**立刻**消失。
  *
  * 钉住「关系变了、目标角标没跟变」这条真事故：角标优先读全库派生表的缓存，
