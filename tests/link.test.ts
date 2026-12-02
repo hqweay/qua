@@ -14,6 +14,7 @@ import {
   URL_REJECT_MSG,
   bareExternalUrl,
   checkExternalUrl,
+  externalUrlSpans,
   rejectText,
   schemeLabelOf,
 } from '../src/core/relations/link.ts'
@@ -82,7 +83,7 @@ test('③ 放行时给的是规范化之后的 url（同一个地址只有一种
 test('④ 粘贴纯 URL 判据：整段恰好是一条外链才成链，落盘的是规范化地址', () => {
   // 首尾空白（复制来源常带换行）不影响判定，地址取规范化后的那一个
   assert.equal(bareExternalUrl('  https://qua.leay.net/arch.html \n'), 'https://qua.leay.net/arch.html')
-  // URL 夹在文字里 ⇒ 不转（不扫长文本，不把用户贴的字改写成链接）
+  // URL 夹在文字里 ⇒ 整段不再是「恰好一条」（句中扫描另有 externalUrlSpans）
   assert.equal(bareExternalUrl('看看 https://x.com 这个站'), null)
   // 段中含空白（含换行）⇒ 不是「恰好一条」
   assert.equal(bareExternalUrl('https://x.com/a b'), null)
@@ -94,4 +95,13 @@ test('④ 粘贴纯 URL 判据：整段恰好是一条外链才成链，落盘�
   // 空串
   assert.equal(bareExternalUrl(''), null)
   assert.equal(bareExternalUrl('   \n'), null)
+})
+
+test('⑤ 句中 URL 扫描：边界、协议白名单与规范化都来自同一判据', () => {
+  const spans = externalUrlSpans('看 https://Example.com/a?x=1。还有 http://b.c/x), 与 file:///etc/passwd')
+  assert.deepEqual(spans.map((s) => s.text), ['https://Example.com/a?x=1', 'http://b.c/x'])
+  assert.equal(spans[0]!.url, 'https://example.com/a?x=1')
+  assert.equal(spans[1]!.end, '看 https://Example.com/a?x=1。还有 http://b.c/x'.length)
+  assert.deepEqual(externalUrlSpans('没有网址'), [])
+  assert.deepEqual(externalUrlSpans('mailto:a@b.c file:///etc/passwd'), [])
 })

@@ -8,6 +8,7 @@
  */
 import {
   bareExternalUrl,
+  externalUrlSpans,
   blankRowKind,
   canWriteText,
   DEFAULT_BLOCK_TYPE,
@@ -38,6 +39,7 @@ import {
   typeDeclOf,
   uuidv7Hex,
   writeBlockContent,
+  type Marks,
   type Block,
   type Doc,
   type Located,
@@ -204,7 +206,7 @@ export class ClipboardOps {
         const runsOf = (inline: readonly ParsedInline[]): InlineRun[] => {
           const out: InlineRun[] = []
           for (const it of inline) {
-            if (it.t === 'text') out.push(...textRuns(it.v, it.marks))
+            if (it.t === 'text') out.push(...(it.marks?.code ? textRuns(it.v, it.marks) : this.runsWithRefs(it.v, it.marks)))
             else if (it.t === 'link') out.push(linkRunOf(it.url, it.v))
             else {
               const found = this.ed.store.find(it.id)
@@ -347,9 +349,8 @@ export class ClipboardOps {
   }
 
   /**
-   * 粘贴文本 → runs 的唯一入口：纯 URL 档在最前，其次 `((id))` 记号（目标不在的
-   * 记号照原文留下），都不是 ⇒ 纯文本。文本态与块选区态两条落点共用这一份，
-   * 「贴进来的是什么」不该随落点变两副面孔。
+   * 粘贴文本 → runs 的唯一入口：纯 URL 档在最前，其次句中 URL、`((id))` 记号。
+   * 只在粘贴落定时扫一次；打字过程不做，免得半截网址被冻成原子。
    */
   private runsForPaste(text: string): InlineRun[] {
     const bare = bareExternalUrl(text)
@@ -357,17 +358,32 @@ export class ClipboardOps {
     return this.runsWithRefs(text)
   }
 
-  /** 正文里的 `((id))` 记号解析成引用 run（目标不在的记号照原文留下） */
-  private runsWithRefs(text: string): InlineRun[] {
+  /** 句中 URL → link run；边界与协议白名单只有 `externalUrlSpans` 一份判据。 */
+  private runsWithUrls(text: string, marks?: Marks): InlineRun[] {
+    const spans = externalUrlSpans(text)
+    if (spans.length === 0) return textRuns(text, marks)
+    const out: InlineRun[] = []
+    let at = 0
+    for (const span of spans) {
+      if (span.start > at) out.push(...textRuns(text.slice(at, span.start), marks))
+      out.push(linkRunOf(span.url, span.text))
+      at = span.end
+    }
+    if (at < text.length) out.push(...textRuns(text.slice(at), marks))
+    return out
+  }
+
+  /** 正文里的 `((id))` 记号解析成引用 run；URL 扫描交给 `runsWithUrls`，不在同一处重写判据。 */
+  private runsWithRefs(text: string, marks?: Marks): InlineRun[] {
     const tokens = refTokensIn(text)
-    if (tokens.length === 0) return textRuns(text)
+    if (tokens.length === 0) return this.runsWithUrls(text, marks)
     const out: InlineRun[] = []
     let at = 0
     for (const t of tokens) {
-      if (t.start > at) out.push(...textRuns(text.slice(at, t.start)))
+      if (t.start > at) out.push(...this.runsWithUrls(text.slice(at, t.start), marks))
       const target = this.ed.store.find(t.id)
       if (!target) {
-        out.push(...textRuns(text.slice(t.start, t.end)))
+        out.push(...textRuns(text.slice(t.start, t.end), marks))
       } else {
         // to 指向 anno ⇒ 这一处显示成引文片段，而不是宿主块的名字
         const quote = this.ed.store.index.annos.get(t.id)?.anno.quote?.exact
@@ -381,7 +397,7 @@ export class ClipboardOps {
       }
       at = t.end
     }
-    if (at < text.length) out.push(...textRuns(text.slice(at)))
+    if (at < text.length) out.push(...this.runsWithUrls(text.slice(at), marks))
     return out
   }
 

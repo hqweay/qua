@@ -72,19 +72,47 @@ export function rejectText(r: { kind: UrlRejectKind; scheme: string }): string {
 }
 
 /**
- * 「这段粘贴文本是不是**恰好**一条外链」的唯一答案（粘贴链纯 URL 档的判据）。
+ * 一段文本里所有能安全交给打开接口的 `http(s)` 片段。
  *
- * 为什么进 core 而不是塞在粘贴调用点：判据与「能不能打开」同源（同一个白名单），
- * 判据写两份，粘贴端与打开端迟早对协议口径各说各话。trim 掉首尾空白后**整段**
- * 不再含任何空白才算——长文本里扫 URL 不归这条管，那是在改写用户贴进来的字；
- * URL 后面跟一句话的形状（协议后面有空格）也在这里被挡掉，不会误成链。
- *
- * @returns `ok` 时是**规范化后**的地址（与 `checkExternalUrl` 同一口径，
- *          落盘的同一个地址只有一种写法）；不是外链 ⇒ `null`（调用方落回纯文本插入）
+ * 与 `checkExternalUrl` 共用协议白名单与规范化：扫描只负责找边界，不另立一套
+ * 「什么算网址」的口径。尾部常见标点不吞进地址——句子末尾的 `https://a.b/x。`
+ * 必须落成「链接 + 句号」两格，而不是一枚打不开的链接。
+ */
+export interface ExternalUrlSpan {
+  start: number
+  end: number
+  text: string
+  url: string
+}
+
+const TRAILING: Record<string, true> = {
+  '.': true, ',': true, ';': true, ':': true, '!': true, '?': true,
+  ')': true, ']': true, '}': true, '"': true, "'": true,
+  '。': true, '，': true, '、': true, '；': true, '！': true, '？': true,
+  '）': true, '】': true, '》': true, '」': true, '』': true,
+}
+
+export function externalUrlSpans(raw: string): ExternalUrlSpan[] {
+  const out: ExternalUrlSpan[] = []
+  for (const m of raw.matchAll(/https?:\/\/[^\s<>"'，。、；！？）】》」』]+/gi)) {
+    let end = m.index + m[0].length
+    while (end > m.index && TRAILING[raw[end - 1]!] === true) end--
+    const text = raw.slice(m.index, end)
+    const chk = checkExternalUrl(text)
+    if (chk.ok) out.push({ start: m.index, end, text, url: chk.url })
+  }
+  return out
+}
+
+/**
+ * 「这段粘贴文本是不是**恰好**一条外链」的唯一答案（纯 URL 档的判据）。
+ * 句中扫描由 `externalUrlSpans` 负责；两者共用同一份白名单与规范化口径。
  */
 export function bareExternalUrl(raw: string): string | null {
   const s = raw.trim()
-  if (s === '' || /\s/.test(s)) return null
-  const chk = checkExternalUrl(s)
-  return chk.ok ? chk.url : null
+  if (s === '') return null
+  const spans = externalUrlSpans(s)
+  if (spans.length !== 1) return null
+  const span = spans[0]!
+  return span.start === 0 && span.end === s.length ? span.url : null
 }
