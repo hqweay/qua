@@ -17390,6 +17390,94 @@ await check(
   },
 )
 
+await check('T399 多块引用味：光标态一个 id 一块，块边界不塌成一行', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const target = await pickLeaf(page)
+  assert(target, '第一页里应有可编辑的内容块')
+
+  const srcs = await page.evaluate((t) => {
+    const ed = window.__qua.__editor
+    const a = ed.insert.insertBlockAfter(t.id, '源一')
+    const b = a ? ed.insert.insertBlockAfter(a, '源二') : null
+    return a && b ? [a, b] : null
+  }, target)
+  assert(srcs, '前置：两个引用源块要建出来')
+  await page.waitForTimeout(120)
+
+  // 真实路径：块选区选两源块 → ⌘C → 点进目标块（清选区）→ ⌘V
+  await page.evaluate((a) => window.__qua.focusBlock(a, 2), srcs[0])
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.waitForTimeout(100)
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.waitForTimeout(120)
+  const picked = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  assert(picked === 2, `前置：应选中两个源块（实际 ${picked}）`)
+  await page.keyboard.press(kbd('mod+c'))
+  await page.waitForTimeout(200)
+  const spot = await page.evaluate((t) => {
+    const r = document.querySelector(`.blk[data-block-id="${t.id}"] .tx`).getBoundingClientRect()
+    return { x: r.left + 4, y: r.top + r.height / 2 }
+  }, target)
+  await page.mouse.click(spot.x, spot.y)
+  await page.waitForTimeout(150)
+  const at = await page.evaluate(() => ({ count: window.__qua.snapshot().blockSelectionCount, sel: window.__qua.snapshot().selection }))
+  assert(at.count === 0 && at.sel, `点进目标块应清掉块选区、落下光标：${JSON.stringify(at)}`)
+  await page.keyboard.press(kbd('mod+v'))
+  await page.waitForTimeout(350)
+
+  const layout = await page.evaluate((t) => {
+    const p = window.__qua.__editor.store.find(t.parentId)
+    const i = p.children.findIndex((x) => x.id === t.id)
+    return p.children.slice(i + 1, i + 3).map((b) => ({
+      id: b.id,
+      kinds: b.content.map((r) => r.t).join(','),
+      to: b.content.find((r) => r.t === 'ref')?.to ?? '',
+      targetKinds: window.__qua.__editor.store.find(t.id).content.map((r) => r.t).join(','),
+    }))
+  }, target)
+  assert(layout.length === 2, `应多出两块（不是一个块里两枚引用）：${JSON.stringify(layout)}`)
+  assert(layout[0].kinds === 'ref' && layout[1].kinds === 'ref', `每块各一枚引用：${JSON.stringify(layout)}`)
+  assert(layout[0].to === srcs[0] && layout[1].to === srcs[1], `引用按复制次序：${JSON.stringify(layout)}`)
+  assert(!layout[0].targetKinds.includes('ref'), `落点块不该被改成引用行：${JSON.stringify(layout[0])}`)
+
+  // 一组块级插入＝一步撤销
+  const pasted = layout.map((x) => x.id)
+  await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+  await page.waitForTimeout(150)
+  const gone = await page.evaluate((ids) => ids.every((id) => !window.__qua.__editor.store.find(id)), pasted)
+  assert(gone, '一次撤销应把两块都收掉')
+
+  // 空行让位：第一枚引用占这一行，第二枚接在后面；不再多留空行
+  const empty = await page.evaluate((t) => window.__qua.__editor.insert.insertBlockAfter(t.id, ''), target)
+  assert(empty, '前置：空行要建出来')
+  await page.waitForTimeout(120)
+  const blankPaste = await page.evaluate(
+    ({ e, ids }) => window.__qua.__editor.clip.pasteRefsAt({ blockId: e, offset: 0, cut: null }, { ids }),
+    { e: empty, ids: srcs },
+  )
+  assert(blankPaste === 'pasted', `空行上的多块引用也应落下：${blankPaste}`)
+  await page.waitForTimeout(150)
+  const blank = await page.evaluate(
+    ({ e, parentId }) => {
+      const b = window.__qua.__editor.store.find(e)
+      const p = window.__qua.__editor.store.find(parentId)
+      const next = p?.children[p.children.findIndex((x) => x.id === e) + 1]
+      return {
+        first: b.content.map((r) => r.t).join(','),
+        next: next?.content.map((r) => r.t).join(',') ?? '',
+      }
+    },
+    { e: empty, parentId: target.parentId },
+  )
+  assert(blank.first === 'ref', `空行应让位给第一枚引用：${JSON.stringify(blank)}`)
+  assert(blank.next === 'ref', `第二枚引用接在后面：${JSON.stringify(blank)}`)
+
+  await ctx.close()
+  return '多 id ⇒ 两块；单 id 仍行内；一次撤销全回；空行让位'
+})
+
 await check(
   'T272 剪切＝粘贴时移动：id 不变、一次撤销全回；标记不消费可反复移；源没了降级返回 gone',
   async () => {

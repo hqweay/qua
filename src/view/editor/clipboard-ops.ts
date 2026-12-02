@@ -417,6 +417,14 @@ export class ClipboardOps {
     if (!loc) return 'gone'
     // 只读行不落内容（与 `pasteTarget`／`pasteAt` 同一判据）
     if (!canWriteText(loc.block)) return 'refused'
+    /**
+     * **多块引用味保住块边界**：复制了两个块，光标态粘贴就不是「两枚引用挤一行」。
+     * 单个 id 仍是行内引用（往句子里放一枚引用）；非空划选仍走「替换选区」——
+     * 用户明确在替这段字，拆成新块会把选区文字留在原地。
+     */
+    if (refs.ids.length > 1 && !target.cut && this.ed.structuralScope !== 'roots') {
+      return this.pasteRefBlocks(loc, refs)
+    }
     const runs = refs.ids.map((rid) => this.refRunTo(rid, refs.anchor))
     const at = target.cut ? Math.min(target.cut.from, target.cut.to) : target.offset
     const cutTo = target.cut ? Math.max(target.cut.from, target.cut.to) : target.offset
@@ -433,6 +441,45 @@ export class ClipboardOps {
     // 光标落在**引用后面**：原子在 plain 偏移里各占 1 格（`plainText` 投影不含原子，不能拿它算）
     this.ed.placeCaret(target.blockId, at + plainLen(runs))
     this.ed.emitChange('text')
+    return 'pasted'
+  }
+
+  /**
+   * **多块引用味的块级落点**（光标态，`refs.ids.length > 1`）。
+   *
+   * 一个 id 一块，按序插在光标块后面；空行让位（第一枚引用占这一行），
+   * section 根没有兄弟位 ⇒ 余下成为它的子块，与多行纯文本粘贴的落点规则同源。
+   * 整组一笔事务、一步撤销。
+   */
+  private pasteRefBlocks(loc: Located, refs: ClipboardRefs): 'pasted' {
+    const blocks = refs.ids.map((rid) => mkBlock([this.refRunTo(rid, refs.anchor)]))
+    const blank = isBlankPlaceholder(loc.block)
+    const rest = blank ? blocks.slice(1) : blocks
+    const touched: string[] = []
+    this.ed.beginUndoEntry()
+    try {
+      this.ed.write((tx) => {
+        if (blank) {
+          // 空行让位：第一枚引用占这一行，不再多留一条空块
+          tx.patch(loc.block.id, (b) => writeBlockContent(b, blocks[0]!.content))
+          touched.push(loc.block.id)
+        }
+        const parentId = loc.parent ? loc.parent.id : loc.block.id
+        const list = loc.parent ? loc.parent.children : loc.block.children
+        const base = loc.parent ? list.indexOf(loc.block) + 1 : 0
+        rest.forEach((b, i) => {
+          tx.insert(b, parentId, base + i)
+          touched.push(b.id)
+        })
+      })
+    } catch (e) {
+      // `structTail` 只在成功路径跑；失败也要收口撤销条目，否则 entryDepth 永久留下
+      this.ed.finishUndoEntry('structural')
+      throw e
+    }
+    const last = blocks[blocks.length - 1]!
+    this.ed.structTail({ id: last.id, off: plainLen(last.content) }, touched)
+    this.ed.bsel.paintBlockSel()
     return 'pasted'
   }
 
