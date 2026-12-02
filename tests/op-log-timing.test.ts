@@ -70,7 +70,7 @@ test('op_log：生产路径上**恰好一个**写入者（多一个就是第二�
 })
 
 test('op_log：表在、形状对（PK(device_id, seq) 是幂等的来源）', () => {
-  const sql = readFileSync(join(ROOT, 'electron/library/sqlite.ts'), 'utf8')
+  const sql = readFileSync(join(ROOT, 'electron/library/schema.ts'), 'utf8')
   assert.match(sql, /create table if not exists \$\{DB_TABLES\.opLog\}/, '表要建好：形状定下来是「现在就能定」的全部理由')
   assert.match(sql, /primary key \(device_id, seq\)/, 'PK(device_id, seq) 是幂等的来源')
   assert.match(sql, /op_json text not null/, '整条 op 存 JSON（不拆列：拆列等于把 op 形状再钉一次）')
