@@ -1169,6 +1169,11 @@ export class RenderOps {
   insertRowAfter(id: string, afterId: string): boolean {
     const row = this.ed.rowOf(id)
     if (!row || this.ed.blockEl(id)) return false
+    /**
+     * 这一行是**刚插进模型的**，上次渲染的祖先表里没有它 ⇒ 不先重建，
+     * `makeBlockEl` 读到的祖先链就是空，新行画不出导轨段，父块的竖线到这一行断成一截空白。
+     */
+    this.rebuildAncestors()
     const derive = this.deriveOf()
     const nextEl = this.makeBlockEl(
       row,
@@ -1181,7 +1186,6 @@ export class RenderOps {
     anchorEl.after(nextEl)
     this.ed.setRowEl(id, nextEl)
     this.mounted.add(id)
-    this.rebuildAncestors()
     this.repaintOverlays()
     this.renderedDoc = this.ed.doc
     this.renderedFoldSig = this.foldSig()

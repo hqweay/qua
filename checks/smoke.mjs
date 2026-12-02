@@ -4469,10 +4469,13 @@ await check('T26 Enter 四分支（块中同级拆/空块反缩进/块尾子块/
       id: firstChild?.dataset.blockId ?? '',
       text: firstChild?.querySelector('.tx')?.textContent ?? '',
       sel: window.__qua.snapshot().selection?.aBlock ?? '',
+      rails: [...(firstChild?.querySelectorAll(':scope > .rails > .rail') ?? [])].map((x) => x.dataset.foldLineFor),
     }
   })
   assert(headAfter.len === beforeHead + 1, `点标题气口的＋应建一块：${beforeHead} → ${headAfter.len}`)
   assert(headAfter.text === '' && headAfter.id !== '' && headAfter.sel === headAfter.id, `新块应是首个子块并拿到光标：${JSON.stringify(headAfter)}`)
+  // 点＋就地插的新行必须拿到祖先导轨段，否则父块的竖线到这一行断一截空白
+  assert(headAfter.rails.length >= 1, `新建的首个子块应画出指向父块的导轨段：${JSON.stringify(headAfter)}`)
 
   // ⑤ 点与正文同高的**左侧留白** ⇒ 不该建块（空白一律不写文档）
   const side = await page.evaluate(() => {
