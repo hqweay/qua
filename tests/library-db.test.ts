@@ -261,7 +261,9 @@ test('v18 → v19：`left` 链折成 `ord`，内容与库级 meta 原样（升�
   assert.deepEqual(lay('p'), ['c1', 'c2', 'c3', 'c4', 'c5'], '层内顺序必须与旧读法一致')
   assert.deepEqual(lay(null), ['r1', 'r2'], '顶层顺序必须与旧读法一致')
   const opLog = out.prepare(`select name from sqlite_master where type='table' and name='${DB_TABLES.opLog}'`).all() as { name: string }[]
-  assert.equal(opLog.length, 0, '旧 op_log 必须丢掉')
+  assert.equal(opLog.length, 1, '旧 op_log 要作废，但表必须重建（否则第一次保存撞 no such table）')
+  const opRows = out.prepare(`select count(*) as c from ${DB_TABLES.opLog}`).all() as { c: number }[]
+  assert.equal(opRows[0]!.c, 0, '重建的 op_log 必须是空的（旧 op 已作废）')
   const seq = out.prepare(`select value from ${DB_TABLES.meta} where key = ?`).all(META_KEYS.seq) as { value: string }[]
   assert.equal(seq.length, 0, '序号水位必须清掉（旧 op 已作废）')
   out.close()
