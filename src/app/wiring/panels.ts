@@ -1780,6 +1780,8 @@ export function setupPanels(deps: PanelsDeps) {
 
   /**
    * **侧槽窗口 body 尾部的那一台**：宿主钉在窗口这一块，不跟上下文展开的临时祖先走。
+   * 右槽一律默认折叠：这一面的主任务是读/改这一块，查询面板是次要动作；摘要行仍报第一栏计数。
+   * 用户显式展开后留在该实例（`setOpen` 是视图状态），再 reveal 不强制折回；中心段尾仍用 `expandedFor`。
    * 其余差异按「非中心表面」的 dock 档给（与中心共用同一份判定）；局部惰性：
    * 构造期还没有 area，回调在触发时才从闭包取。
    */
@@ -1792,7 +1794,7 @@ export function setupPanels(deps: PanelsDeps) {
       via: 'dock',
       viewSurface: 'dock',
       inlineViewBodies: true,
-      expanded: expandedFor(block),
+      expanded: false,
       refocus: refocusAfterMountOp,
       activate: (tabId) => area?.activateTab(tabId),
       renderSurface: () => area?.render(),

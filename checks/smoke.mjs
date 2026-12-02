@@ -7175,6 +7175,26 @@ await check('T45 Shift+点块标 ⇒ 右槽打开并定位；不换中心/不入
   assert(opened.pref.right.open === true, `Shift+点击应把右槽打开：${JSON.stringify(opened.pref.right)}`)
   assert(opened.pref.right.cards.includes(picked), `应在右槽清单里：${JSON.stringify(opened.pref.right.cards)}`)
   assert(opened.rows.right.includes(picked), `右槽应渲染出该窗口：${JSON.stringify(opened.rows.right)}`)
+  const mountState = await page.evaluate((id) => {
+    const card = document.querySelector(`#dock-right .dock-card[data-window="1"][data-card-id="${id}"]`)
+    const mount = card?.querySelector('.mount')
+    return {
+      open: mount?.dataset.open ?? '',
+      summaryHidden: card?.querySelector('.mount-summary')?.hidden ?? null,
+      tabsHidden: card?.querySelector('.mount-tabs')?.hidden ?? null,
+    }
+  }, picked)
+  assert(
+    mountState.open === '0' && mountState.summaryHidden === false && mountState.tabsHidden === true,
+    `右槽新窗口应默认折叠、只留摘要：${JSON.stringify(mountState)}`,
+  )
+  await page.locator(`${windowSel('right', picked)} .mount-summary`).click()
+  await page.waitForTimeout(120)
+  const expanded = await page.evaluate(
+    (id) => document.querySelector(`#dock-right .dock-card[data-window="1"][data-card-id="${id}"] .mount`)?.dataset.open ?? '',
+    picked,
+  )
+  assert(expanded === '1', `点摘要应展开挂载区：${expanded}`)
   const after = await page.evaluate(() => ({
     active: window.__qua.snapshot().activeId,
     nav: window.__qua.snapshot().nav,
@@ -7188,6 +7208,11 @@ await check('T45 Shift+点块标 ⇒ 右槽打开并定位；不换中心/不入
   const again = await dockState(page)
   assert(again.pref.right.cards.filter((id) => id === picked).length === 1, `第二次不该出现第二张：${JSON.stringify(again.pref.right.cards)}`)
   assert(again.rows.right.filter((id) => id === picked).length === 1, `第二次 DOM 里仍只有一张：${JSON.stringify(again.rows.right)}`)
+  const keptOpen = await page.evaluate(
+    (id) => document.querySelector(`#dock-right .dock-card[data-window="1"][data-card-id="${id}"] .mount`)?.dataset.open ?? '',
+    picked,
+  )
+  assert(keptOpen === '1', `已展开的窗口再 reveal 不该强制折回：${keptOpen}`)
 
   // 关闭走卡片 ×
   await page.locator(`${windowSel('right', picked)} [data-dock-action="close"]`).click()
