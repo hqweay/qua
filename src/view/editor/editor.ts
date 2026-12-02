@@ -51,9 +51,8 @@ import {
   relationsFrom,
   relationsTo,
   isRefKind,
-  refTargetCountsOfCells,
+  refTargetsChangedByCapture,
   changedRefTargets,
-  DELETED_AT_PROP,
   fieldTableOf,
   setValue,
   canWriteText,
@@ -122,7 +121,7 @@ export interface ViewState {
 
 // 只取**类型**：`view` 拿不到实现，写入的落地方式归装配层（见 `Run`）
 import type { Op, Tx } from '../../core/kb/types.ts'
-import { mergeCapture, type TouchedState, type UndoCapture } from '../../core/kb/scoped.ts'
+import { mergeCapture, type UndoCapture } from '../../core/kb/scoped.ts'
 import type { AssetView } from '../../core/infra/assets.ts'
 // 标签块的「找到或创建」有两种落地（直写 / 事务），判据只有一份
 import { ensureTagInTx, tagLookupOf } from '../../core/kb/ensure-tag.ts'
@@ -248,13 +247,6 @@ export function repaintRefTargetsInLiveEditors(targets: readonly string[]): void
     ed.invalidateRefBadge(targets)
     for (const id of targets) ed.renderBlock(id)
   }
-}
-
-/** 一侧撤销快照里的**可见**格；不存在／已软删都不算「这一刻在引用谁」 */
-function visibleCells(state: TouchedState | undefined): { content: readonly InlineRun[]; props: Block['props'] } | null {
-  if (!state?.present || !state.cells) return null
-  if (state.cells.props?.[DELETED_AT_PROP] !== undefined) return null
-  return { content: state.cells.content, props: state.cells.props }
 }
 
 /** 并发的几台编辑器共用一次在飞的批查；没查到（未 ready）不写空缓存 */
@@ -1600,23 +1592,21 @@ export class BlockEditor {
    */
   private reconcileRefTargets(undo: UndoCapture): void {
     const index = this.store.index
-    const before = new Map(undo.before.map((s) => [s.id, s]))
-    const after = new Map(undo.after.map((s) => [s.id, s]))
-    const targets = new Set<string>()
-    for (const id of new Set([...before.keys(), ...after.keys()])) {
-      const b = visibleCells(before.get(id))
-      const a = visibleCells(after.get(id))
-      const bc = b ? refTargetCountsOfCells(b, index.propKinds, index.annos) : new Map<string, number>()
-      const ac = a ? refTargetCountsOfCells(a, index.propKinds, index.annos) : new Map<string, number>()
-      for (const to of changedRefTargets(bc, ac)) targets.add(to)
-    }
-    if (targets.size === 0) return
-    repaintRefTargetsInLiveEditors([...targets])
+    repaintRefTargetsInLiveEditors(refTargetsChangedByCapture(undo, index.propKinds, index.annos))
   }
 
   /** 编辑让某目标的角标过期：共享缓存摘掉（退回工作集口径），错峰补一次批查 */
   invalidateRefBadge(targets: readonly string[]): void {
+    if (targets.length === 0) return
     for (const id of targets) refBadgeCache.delete(id)
+    /**
+     * **延迟窗口从最后一次变化重新计时**：已有排期也要推后。
+     * 上一次变化排的预取可能正好落在这一次写还没落盘的时候，读到旧表。
+     */
+    if (this.relationsTimer !== null) {
+      window.clearTimeout(this.relationsTimer)
+      this.relationsTimer = null
+    }
     this.scheduleRefBadgePrefetch()
   }
 
@@ -1629,6 +1619,13 @@ export class BlockEditor {
   }
 
   private prefetchRefBadges(): void {
+    /**
+     * **已排期的延迟批查优先**：本地写刚改了引用关系时，派生表要等落盘
+     * （内容行与关系行同一批）之后才是新答案。`renderAll` 紧跟写之后立刻预取，
+     * 读到的会是旧表 —— 撤销刚删掉的引用会以「角标又回来」的形式复活。
+     * 延迟窗口由 `invalidateRefBadge` 排（500ms），落盘防抖是 250ms。
+     */
+    if (this.relationsTimer !== null) return
     if (!refBadgeSource || this.relationsPending) return
     const ids = [...new Set(flatten(this.doc).map((b) => b.id))].filter((id) => !refBadgeCache.has(id))
     if (ids.length === 0) return
@@ -2533,15 +2530,15 @@ export class BlockEditor {
   /** 撤销/重做同一支：产出的 op 与一次普通编辑同路（交回装配层，并进待落盘队列） */
   private undoRedoStep(dir: 'undo' | 'redo'): void {
     this.editBase = null
-    /**
-     * **撤销/重做不进 `write` 的捕获出口**（它直接走 `store.undo/redo`），
-     * 但同样会增删引用。撤销是对整条原子动作的反演，目标集合可能已经变过几轮，
-     * 逐目标对账没有可信的「改前」一侧 ⇒ 整片角标缓存作废，重画时退回工作集口径，
-     * 随后由 `renderAll` 的预取补全库数字。换库/派生表重建用的是同一条清缓存路径。
-     */
-    clearRefBadgeCache()
     const r = dir === 'undo' ? this.store.undo(this, this.sel) : this.store.redo(this, this.sel)
     if (!r) return
+    /**
+     * **撤销/重做不进 `write` 的捕获出口**（它直接走 `store.undo/redo`），
+     * 但条目本身就带着两侧状态 ⇒ 用同一份引用目标对账，删/加的目标先摘缓存再重画。
+     * 不能整片清缓存：紧跟其后的 `reloadFromStore` 会立刻预取，而派生表要等这次
+     * `undoOps` 落盘之后才更新——清空了反而会拿旧表把错误数字灌回去。
+     */
+    this.reconcileRefTargets(r.capture)
     this.events.undoOps?.(r.ops)
     this.sel = r.sel
     this.reloadFromStore(false)

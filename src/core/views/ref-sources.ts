@@ -16,8 +16,9 @@
  */
 import { isRefKind, type RefKind, type RelationEdge } from '../relations/relations.ts'
 import { refRunsOf, type Content } from '../model/runs.ts'
-import type { Block } from '../model/model.ts'
+import { DELETED_AT_PROP, type Block } from '../model/model.ts'
 import type { PropKind } from '../props/props.ts'
+import type { TouchedState, UndoCapture } from '../kb/scoped.ts'
 import { canonicalViewRef, EMBED_PROP } from './embed.ts'
 
 /** 一个来源块：它引用了宿主几次，以及经由哪几类关系 */
@@ -102,4 +103,36 @@ export function changedRefTargets(before: ReadonlyMap<string, number>, after: Re
   for (const [to, n] of before) if ((after.get(to) ?? 0) !== n) changed.add(to)
   for (const [to, n] of after) if ((before.get(to) ?? 0) !== n) changed.add(to)
   return [...changed]
+}
+
+/** 一侧撤销快照里的**可见**格；不存在／已软删都不算「这一刻在引用谁」 */
+function visibleCells(state: TouchedState | undefined): { content: Content; props: Block['props'] } | null {
+  if (!state?.present || !state.cells) return null
+  if (state.cells.props?.[DELETED_AT_PROP] !== undefined) return null
+  return { content: state.cells.content, props: state.cells.props }
+}
+
+/**
+ * 一次事务（或撤销/重做条目）两侧比出来的**引用目标变化**。
+ *
+ * 改前那一侧只能从捕获里取：事务出口之后索引只剩改后边表，删掉的引用
+ * 在改后表里已经没有目标，反查不出「刚才指着谁」。
+ * 纯文本改动不发生目标差异 ⇒ 返回空数组，调用方可以据此不重画。
+ */
+export function refTargetsChangedByCapture(
+  capture: UndoCapture,
+  propKinds: ReadonlyMap<string, PropKind>,
+  annoHosts?: ReadonlyMap<string, { hostId: string }>,
+): string[] {
+  const before = new Map(capture.before.map((s) => [s.id, s]))
+  const after = new Map(capture.after.map((s) => [s.id, s]))
+  const targets = new Set<string>()
+  for (const id of new Set([...before.keys(), ...after.keys()])) {
+    const b = visibleCells(before.get(id))
+    const a = visibleCells(after.get(id))
+    const bc = b ? refTargetCountsOfCells(b, propKinds, annoHosts) : new Map<string, number>()
+    const ac = a ? refTargetCountsOfCells(a, propKinds, annoHosts) : new Map<string, number>()
+    for (const to of changedRefTargets(bc, ac)) targets.add(to)
+  }
+  return [...targets]
 }

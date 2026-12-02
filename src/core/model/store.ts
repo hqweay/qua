@@ -714,9 +714,10 @@ export class BlockStore {
    *   · **未动块的对象身份不变**（`applyOps` 原地写格）⇒ 索引按 op 修补；
    *   · `at` 从目标侧派生 ⇒ 同一次撤销重放两次字节相同。
    *
-   * @returns `{ ops, sel }`：`ops` 交给装配层落盘；`sel` 让发起者自己恢复选区。
+   * @returns `{ ops, sel, capture }`：`ops` 交给装配层落盘；`sel` 让发起者自己恢复选区；
+   *   `capture` 是这一条的两侧状态（视图用它比对派生读面，如引用角标）。
    */
-  undo(source: unknown, sel: Sel | null): { ops: Op[]; sel: Sel | null } | null {
+  undo(source: unknown, sel: Sel | null): { ops: Op[]; sel: Sel | null; capture: UndoCapture } | null {
     const entry = this.undoStack.undo(sel)
     if (!entry) return null
     const lookup = this.undoLookup()
@@ -725,11 +726,11 @@ export class BlockStore {
     this.apply(ops, source)
     // 设备步：块侧零 op，回滚的是装配层在记录时交给栈的那份配置
     entry.device?.undo()
-    return { ops, sel: entry.sel }
+    return { ops, sel: entry.sel, capture: { before: entry.before, after: entry.after } }
   }
 
   /** 重做一步；同 `undo`，目标侧换成条目的 `after` */
-  redo(source: unknown, _sel: Sel | null): { ops: Op[]; sel: Sel | null } | null {
+  redo(source: unknown, _sel: Sel | null): { ops: Op[]; sel: Sel | null; capture: UndoCapture } | null {
     /** 撤销那一刻的选区由栈在 `undo()` 时记下；没有就退回改动前的选区 */
     const entry = this.undoStack.redo()
     if (!entry) return null
@@ -740,6 +741,6 @@ export class BlockStore {
     applyOps(this.blocks, ops, lookup)
     this.apply(ops, source)
     entry.device?.redo()
-    return { ops, sel: redoSel }
+    return { ops, sel: redoSel, capture: { before: entry.before, after: entry.after } }
   }
 }

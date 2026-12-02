@@ -2058,6 +2058,58 @@ await check('E18 系统标题栏交给网页顶栏：整窗＝内容区、壳给
   return `${win.platform}：整窗/内容区 ${win.frame.height}/${win.content.height}；顶栏 ${dom.height}px，第一颗按钮 x=${dom.firstX}`
 })
 
+/* ═══════════════════════════════════════════════════ E19 引用角标与撤销 */
+
+await check('E19 引用角标：撤销删掉的引用后，旧派生表数字不会复活', async () => {
+  const { app, page } = await launch('ref-badge-undo')
+  await page.evaluate(() => window.__qua.quiet(true))
+  // 角标的全库口径住派生表；启动后的错峰重建跑完之前，它退回工作集口径，测不到这条竞态
+  await new Promise((r) => setTimeout(r, 4500))
+
+  const setup = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rows = ed.rows().map((r) => r.block)
+    const hasBadge = (id) => Boolean(document.querySelector(`.blk[data-block-id="${id}"] .blk-tags .ref-badge`))
+    const target = rows.find((b) => !hasBadge(b.id)) ?? rows[0]
+    const source = rows.find((b) => b.id !== target?.id && b.content?.some((x) => x.t === 'text'))
+    if (!target || !source) return null
+    window.__e19 = { target: target.id, source: source.id, n: 0 }
+    return { target: target.id, source: source.id, base: document.querySelector(`.blk[data-block-id="${target.id}"] .blk-tags .ref-badge`)?.textContent ?? '' }
+  })
+  assert(setup, '前置：当前视图里要有可写的来源块与可被引用的目标块')
+  const badge = () =>
+    page.evaluate(
+      (t) => document.querySelector(`.blk[data-block-id="${t}"] .blk-tags .ref-badge`)?.textContent ?? '',
+      setup.target,
+    )
+  const runs = () => page.evaluate((s) => window.__qua.__editor.readRunsOf(s).map((r) => r.t), setup.source)
+  const insert = () =>
+    page.evaluate(() => {
+      const { target, source } = window.__e19
+      window.__e19.n += 1
+      const ed = window.__qua.__editor
+      const b = ed.store.find(source)
+      ed.beginUndoEntry()
+      ed.commitContent(source, [...b.content, { id: `e19-ref-${window.__e19.n}`, t: 'ref', to: target, label: '目标' }], 'insert')
+    })
+  const undo = () => page.evaluate(() => window.__qua.__editor.undoStep())
+
+  // 两轮：第二轮是用户报的「再粘贴、再撤销」——旧派生表可能在这时把旧数字灌回来
+  for (let i = 0; i < 2; i++) {
+    await insert()
+    await new Promise((r) => setTimeout(r, 900))
+    const added = String(Number(setup.base || '0') + 1)
+    assert((await badge()) === added, `第 ${i + 1} 次插入后角标应为 ${added}`)
+    await undo()
+    await new Promise((r) => setTimeout(r, 900))
+    assert(!(await runs()).includes('ref'), `第 ${i + 1} 次撤销应删掉引用原子`)
+    assert((await badge()) === setup.base, `第 ${i + 1} 次撤销后角标应回到 ${JSON.stringify(setup.base)}（旧派生表数字不能复活）`)
+  }
+
+  await app.close()
+  return '两次「插入引用 → 撤销」后角标都回到原值'
+})
+
 /* ═══════════════════════════════════════════════════ 汇总 */
 const passed = results.filter((r) => r.ok).length
 log(`\n${passed}/${results.length} 通过\n`)
