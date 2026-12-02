@@ -915,6 +915,44 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     br.onDropFilesRejected?.()
   })
 
+  /** 这一行有没有可写正文槽（日记日期、字段定义等只读投影没有） */
+  const writableRow = (row: HTMLElement): boolean => {
+    const tx = row.querySelector<HTMLElement>(':scope > .tx')
+    return Boolean(tx?.isContentEditable) && !tx?.closest('[data-readonly]')
+  }
+
+  /**
+   * 行章节的日期标题是只读投影，光标/块选区不能落在它身上：
+   * 点它左侧空白时，落到这一天**第一个可写内容行**——用户要的是「从这一天开始」，
+   * 不是「把日期本身当内容」。其它不可写行不替用户猜，原样返回。
+   */
+  const caretRowOf = (row: HTMLElement | undefined): HTMLElement | undefined => {
+    if (!row || writableRow(row) || row.dataset.role !== 'journal') return row
+    const rows = [...br.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')]
+    const depth = Number(row.dataset.depth ?? 0)
+    for (let i = rows.indexOf(row) + 1; i < rows.length; i++) {
+      const next = rows[i]!
+      if (Number(next.dataset.depth ?? 0) <= depth) break
+      if (writableRow(next)) return next
+    }
+    return row
+  }
+
+  /**
+   * 空白按 y 找行；命中不到且在首行上方 ⇒ 归首行。
+   * 文档顶上的空带在用户眼里仍然属于「第一块」那一片。
+   */
+  const rowAtY = (y: number): HTMLElement | undefined => {
+    const rows = [...br.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')]
+    const hit = rows.find((el) => {
+      const r = el.getBoundingClientRect()
+      return y >= r.top && y <= r.bottom
+    })
+    if (hit) return caretRowOf(hit)
+    const first = rows[0]
+    return caretRowOf(first && y < first.getBoundingClientRect().top ? first : undefined)
+  }
+
   /**
    * **行外空白按下**：光标当场落到纵向对应行（与点字同节奏），不等 click 松开。
    * 行内的 gutter 空白由容器 mousedown 支处理；这里只接 `.blk` 之外的那条空带。
@@ -929,11 +967,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
         n instanceof HTMLElement && (n.classList.contains('mount') || n.classList.contains('queryview')),
     )
     if (nestedRoot && !nestedRoot.contains(br.container)) return
-    const y = e.clientY
-    const row = [...br.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')].find((el) => {
-      const r = el.getBoundingClientRect()
-      return y >= r.top && y <= r.bottom
-    })
+    const row = rowAtY(e.clientY)
     const rowId = row?.dataset.blockId
     const tx = row?.querySelector<HTMLElement>(':scope > .tx')
     if (!rowId || !tx) return
@@ -1218,11 +1252,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     // 从这片空白拖出来的块选区不能被随后的 click 落光标覆盖
     if (br.hasBlockSelection()) return
     if (!rowEl || onBareGutter) {
-      const y = e.clientY
-      const row = rowEl ?? [...br.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')].find((el) => {
-        const r = el.getBoundingClientRect()
-        return y >= r.top && y <= r.bottom
-      })
+      const row = rowEl ? caretRowOf(rowEl) : rowAtY(e.clientY)
       const rowId = row?.dataset.blockId
       const tx = row?.querySelector<HTMLElement>(':scope > .tx')
       if (rowId && tx) {
@@ -1396,15 +1426,16 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      */
     const bareRow = target.closest<HTMLElement>('.blk[data-block-id]')
     if (bareRow?.dataset.blockId && (target === bareRow || target.classList.contains('left'))) {
-      const rowTx = bareRow.querySelector<HTMLElement>(':scope > .tx')
-      if (rowTx) {
+      const row = caretRowOf(bareRow)
+      const rowTx = row?.querySelector<HTMLElement>(':scope > .tx')
+      if (row?.dataset.blockId && rowTx) {
         const tr = rowTx.getBoundingClientRect()
         if (e.clientX < tr.left || e.clientX > tr.right) {
           // 光标在按下那一刻就落下（与原生点字同节奏），不等 click
-          br.placeCaretAtEdge(bareRow.dataset.blockId, e.clientX < tr.left ? 'start' : 'end')
+          br.placeCaretAtEdge(row.dataset.blockId, e.clientX < tr.left ? 'start' : 'end')
         }
+        br.beginMouseSelect(row.dataset.blockId, e.clientX, e.clientY, e.shiftKey, true)
       }
-      br.beginMouseSelect(bareRow.dataset.blockId, e.clientX, e.clientY, e.shiftKey, true)
     }
 
     /**

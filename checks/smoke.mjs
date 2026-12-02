@@ -17638,6 +17638,7 @@ await check('T403 行外/行内左空白：按下即落光标，拖出距离成�
       first: rows[0].dataset.blockId,
       second: rows[1].dataset.blockId,
       x: scroll.left + 8,
+      topY: scroll.top + 8,
       y2: y(1),
       y3: y(2),
       blkX: rows[1].getBoundingClientRect().left + 4,
@@ -17683,8 +17684,69 @@ await check('T403 行外/行内左空白：按下即落光标，拖出距离成�
   const outerDrag = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
   assert(outerDrag === 2, `从行外空白拖选应得到两块：${outerDrag}`)
 
+  // ⑤ 文档顶上（首行上方）的空带也归首块：按下落首块，往下拖按序选前几块
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(80)
+  await page.mouse.move(geom.x, geom.topY)
+  await page.mouse.down()
+  await page.waitForTimeout(60)
+  const top = await page.evaluate(() => window.__qua.snapshot().selection)
+  assert(top && top.aBlock === geom.first && top.aOff === 0, `首行上方空白按下应落首块：${JSON.stringify({ top, geom })}`)
+  await page.mouse.up()
+  await page.mouse.move(geom.x, geom.topY)
+  await page.mouse.down()
+  await page.mouse.move(geom.x, geom.y3, { steps: 10 })
+  await page.mouse.up()
+  await page.waitForTimeout(120)
+  const topDrag = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  assert(topDrag === 3, `从首行上方空白往下拖应选中前三块：${topDrag}`)
+
   await ctx.close()
-  return '左空白按下即落光标；行内/行外拖选都成块选区'
+  return '左空白按下即落光标（含首行上方）；行内/行外拖选都成块选区'
+})
+
+await check('T404 日记日期行上的左空白：落到当天第一个内容块并可拖选', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(250)
+
+  const geom = await page.evaluate(() => {
+    const scroll = document.querySelector('#scroll')?.getBoundingClientRect()
+    const rows = [...document.querySelectorAll('#editor .blk[data-block-id]')]
+    const day = rows.find((el) => el.dataset.role === 'journal')
+    const i = day ? rows.indexOf(day) : -1
+    const first = rows[i + 1]
+    const second = rows[i + 2]
+    if (!scroll || !day || !first || !second) return null
+    const r2 = second.getBoundingClientRect()
+    return {
+      first: first.dataset.blockId,
+      x: scroll.left + 8,
+      topY: scroll.top + 8,
+      y2: (r2.top + r2.bottom) / 2,
+    }
+  })
+  assert(geom, '前置：需要一条日记日期行与内容行')
+
+  // 日期标题本身是只读投影：点它左侧空白应落当天第一个可写内容行
+  await page.mouse.move(geom.x, geom.topY)
+  await page.mouse.down()
+  await page.waitForTimeout(60)
+  const sel = await page.evaluate(() => window.__qua.snapshot().selection)
+  assert(sel && sel.aBlock === geom.first && sel.aOff === 0, `日记日期上方空白应落首个内容块：${JSON.stringify({ sel, geom })}`)
+  await page.mouse.up()
+  await page.waitForTimeout(80)
+
+  await page.mouse.move(geom.x, geom.topY)
+  await page.mouse.down()
+  await page.mouse.move(geom.x, geom.y2, { steps: 10 })
+  await page.mouse.up()
+  await page.waitForTimeout(120)
+  const count = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  assert(count === 2, `从日记日期上方空白往下拖应选中两个内容块：${count}`)
+
+  await ctx.close()
+  return '日记日期行左侧空白落首个内容块；可继续拖成块选区'
 })
 
 await check(
