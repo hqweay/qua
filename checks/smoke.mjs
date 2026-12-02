@@ -7225,6 +7225,31 @@ await check('T45 Shift+点块标 ⇒ 右槽打开并定位；不换中心/不入
   return `关闭态被叫回；不换中心/不入历史；再点不关闭、× 关闭`
 })
 
+await check('T408 今天的日记在右槽打开也默认折叠（中心流的展开规则不搬过来）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const date = await page.evaluate(() => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  })
+  await page.evaluate((d) => window.__qua.invoke('core.journal/open', { date: d, place: 'dock' }), date)
+  await page.waitForFunction(() => document.querySelectorAll('#dock-right .dock-card[data-window="1"] .mount').length > 0, null, { timeout: 3000 })
+  const st = await page.evaluate(() => {
+    const card = document.querySelector('#dock-right .dock-card[data-window="1"]')
+    const mount = card?.querySelector('.mount')
+    return {
+      open: mount?.dataset.open ?? '',
+      summaryHidden: card?.querySelector('.mount-summary')?.hidden ?? null,
+      tabsHidden: card?.querySelector('.mount-tabs')?.hidden ?? null,
+    }
+  })
+  assert(st.open === '0' && st.summaryHidden === false && st.tabsHidden === true, `今天日记的右槽窗口也应默认折叠：${JSON.stringify(st)}`)
+
+  await ctx.close()
+  return `今天日记的右槽窗口默认折叠、摘要可见`
+})
+
 await check('T46 从正文块标拖进左槽 ⇒ 钉住并渲染；在槽里编辑，正文同一个块同步（共享 store）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
