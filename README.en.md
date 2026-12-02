@@ -51,7 +51,7 @@ The model is documented in [`docs/模型-一切皆块.md`](docs/模型-一切皆
 
 **Organize.** A block can belong to several tags. There are seven property types: text, number, date, switch, option, reference, and attachment; focusing a block opens its property bar, with empty fields folded into one line. Options carry their own icon and color, and multi-values show as chips. When references point at the wrong target, "Retarget…" in the backlinks or members header moves the whole batch, undoable in one step.
 
-**Automation.** An automation is a block that reads "if … then …". Triggers can be manual, a property change, a tag being added or removed, or a new child under a block; "if" uses the query condition language, and "then" is a small set of built-in actions. One rule can hold **several branches**, first match wins; a manual run can target **several selected blocks**; option cycling can be limited to a whitelist. Each run is one transaction—failure rolls back, a run undoes in one step.
+**Automation.** An automation is a block that reads "if … then …". Triggers can be manual, a property change, a tag being added or removed, or a new child under a block (limited to direct children if you wish, so adding a note to a grandchild won't fire the rule); "if" uses the same condition language as queries to circle up targets; "then" is a small closed set of built-in actions: set/clear a property, add/remove a tag, insert a child, move. One rule can hold **several branches**, first match wins; a manual run can target **several selected blocks**, and manual automations are reachable from "My automations…" in the block menu, with the ones you use most pinned to the top of the command palette; option cycling can be limited to a whitelist. Disabled/active is part of the definition and travels with the library, so a rule you got from somewhere else never starts firing on its own. Each run is one transaction—a failure rolls the whole batch back, and one undo reverses the run.
 
 **Read.** The direct children of a page (or any block) can be shown in seven ways: outline, table, outline table, cards / board / gallery, calendar, mind map, and tabs. Query results switch among outline, table, cards, and calendar. Each view's options panel gathers sorting, filtering, grouping, and display; card grids can pin a fixed number of columns, and the calendar has year/month/week/day scales.
 
@@ -106,23 +106,14 @@ Mouse: the block handle sits to the left of each row and turns into a drag grip 
 
 ---
 
-## Current limitations
-
-- No file import/export and no cloud sync.
-- The desktop app is unsigned; back up the library directory before upgrading.
-- Cross-block selections that span different parents, or whose first block is a section root, can't be deleted or replaced yet.
-- Inline assets and attachments accept images only; an attachment value can also be an external link.
-- Automation actions are a small closed set—no scripting.
-- Code blocks are an editor, not an IDE: no completion, diagnostics, formatting, or language services.
-- The mind map reads child blocks only and does not fold or drag yet.
-- No mobile app, collaboration, or plugin system.
-
----
-
 ## Feedback and contributing
 
 Bugs, data oddities, or anything that feels off—open an [issue](https://github.com/hqweay/qua/issues).
 One sentence covering "which screen, what you did, what you expected, what actually happened" is a very useful report.
+
+You can also reach me on WeChat — scan to add me (a note saying "qua" helps):
+
+<p align="center"><img src="shots/wechat-qr.png" alt="Author's WeChat QR code" width="220"></p>
 
 ```bash
 pnpm install
