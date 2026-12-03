@@ -15,6 +15,17 @@ import {
   validateUserKey,
 } from '../../core/infra/bindings.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
+import {
+  KIND_DECLS,
+  addConnector,
+  declOf,
+  flatValues,
+  removeConnector,
+  updateConnector,
+  validateConnector,
+  type ConnectorRecord,
+  type ConnectorState,
+} from '../../core/connectors/connectors.ts'
 import { renderIcon } from '../../view/icons.ts'
 
 /**
@@ -30,6 +41,8 @@ interface SettingsPrefs {
   keys: Record<string, string | null>
   /** 自动化投影的键位覆盖（库态）；按行的派生归属读写 */
   libraryKeys: Record<string, string | null>
+  /** 连接器（设备态）：这台机器能连什么 */
+  connectors: ConnectorState
 }
 
 export interface SettingsFaceDeps {
@@ -43,6 +56,10 @@ export interface SettingsFaceDeps {
   patchKeys: (scope: 'device' | 'library', next: Record<string, string | null>) => void
   /** 校验不过给一句实话（保留键／裸键／占用冲突） */
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
+  /** 写连接器集合（装配层：整份替换 ＋ 落设备状态） */
+  patchConnectors: (next: ConnectorState) => void
+  /** 测一条连接器（可选：主进程里发一次真请求；没有就不画「测试连接」） */
+  testConnector?: (record: ConnectorRecord, secrets: Record<string, string>) => Promise<{ ok: boolean; reason?: string }>
 }
 
 const THEME_MODES: readonly { mode: 'system' | 'light' | 'dark'; label: MsgId }[] = [
@@ -84,7 +101,13 @@ export class SettingsFace {
   }
 
   render(): void {
-    this.root.replaceChildren(this.sectionTheme(), this.sectionLanguage(), this.sectionPropsLine(), this.sectionKeys())
+    this.root.replaceChildren(
+      this.sectionTheme(),
+      this.sectionLanguage(),
+      this.sectionPropsLine(),
+      this.sectionKeys(),
+      this.sectionConnectors(),
+    )
   }
 
   /* ---------------------------------------------------------- 外观 */
@@ -344,5 +367,210 @@ export class SettingsFace {
     // 渲染在游离树里 focus 不到：等进文档再要焦点（与搜索面同一时刻差）
     window.setTimeout(() => chip.focus())
     return chip
+  }
+
+  /* ---------------------------------------------------------- 连接器 */
+
+  /**
+   * **一条连接器一份配置，多处勾选**。
+   *
+   * 这一区只做两件事：列出／增删／改。**它不替别处选择**——
+   * 「这个库同步到哪个桶」是那个地方的设置，这里只负责让被选的那条存在且可用。
+   *
+   * 表单**由声明驱动**（`KIND_DECLS`）：加一种连接器不改这个文件。
+   */
+  private sectionConnectors(): HTMLElement {
+    const sec = document.createElement('section')
+    sec.className = 'settings-sec'
+    sec.dataset.settings = 'connectors'
+    const title = document.createElement('h2')
+    title.className = 'settings-sec-title'
+    title.textContent = t('ui.settings.connectors')
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.settings.connectorsHint')
+    sec.append(title, hint)
+
+    const state = this.deps.prefs().connectors
+    if (state.records.length === 0) {
+      const empty = document.createElement('p')
+      empty.className = 'settings-hint settings-connectors-empty'
+      empty.textContent = t('ui.settings.connectorsEmpty')
+      sec.append(empty)
+    } else {
+      for (const rec of state.records) sec.append(this.connectorCard(state, rec))
+    }
+
+    // 添加：选一种类型（只列声明表里有的；没有可加的就整行不画）
+    if (KIND_DECLS.length > 0) {
+      const addRow = document.createElement('div')
+      addRow.className = 'settings-connectors-add'
+      for (const decl of KIND_DECLS) {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = 'ui-btn'
+        b.dataset.connectorAdd = decl.kind
+        b.textContent = `${t('ui.settings.connectorsAdd')} · ${t(decl.label)}`
+        b.addEventListener('click', () => {
+          const next = addConnector(state, { kind: decl.kind, name: t(decl.label) })
+          this.deps.patchConnectors(next)
+          this.render()
+        })
+        addRow.append(b)
+      }
+      sec.append(addRow)
+    }
+    return sec
+  }
+
+  /** 一条连接器的卡片：名字 ＋ 声明驱动的字段 ＋ 密钥 ＋ 测试 ＋ 删 */
+  private connectorCard(state: ConnectorState, rec: ConnectorRecord): HTMLElement {
+    const card = document.createElement('div')
+    card.className = 'settings-connector'
+    card.dataset.connector = rec.id
+
+    const decl = declOf(rec.kind)
+    const head = document.createElement('div')
+    head.className = 'settings-connector-head'
+
+    const badge = document.createElement('span')
+    badge.className = 'settings-connector-kind'
+    badge.textContent = decl ? t(decl.label) : rec.kind
+    head.append(badge)
+
+    const nameInput = document.createElement('input')
+    nameInput.type = 'text'
+    nameInput.className = 'ui-input settings-connector-name'
+    nameInput.placeholder = t('ui.settings.connectorsNamePlaceholder')
+    nameInput.value = rec.name
+    nameInput.addEventListener('blur', () => {
+      if (nameInput.value === rec.name) return
+      this.deps.patchConnectors(updateConnector(state, rec.id, flatValues(state, rec.id), nameInput.value))
+    })
+    head.append(nameInput)
+
+    const del = document.createElement('button')
+    del.type = 'button'
+    del.className = 'ui-btn settings-connector-remove'
+    del.textContent = t('ui.settings.connectorsRemove')
+    del.addEventListener('click', () => {
+      // 引用可能住在别处（同步、以后的 AI）；这一层不认识它们，所以只说清后果
+      const ok = window.confirm(t('ui.settings.connectorsRemoveConfirm', { name: rec.name || rec.id }))
+      if (!ok) return
+      this.deps.patchConnectors(removeConnector(state, rec.id))
+      this.render()
+    })
+    head.append(del)
+    card.append(head)
+
+    if (!decl) {
+      // 更新版写的 kind：这台机器认不出。保留数据、说明原因，不给半截表单
+      const note = document.createElement('p')
+      note.className = 'settings-hint'
+      note.textContent = t('connector.error.unknownKindNamed', { kind: rec.kind })
+      card.append(note)
+      return card
+    }
+
+    const form = document.createElement('div')
+    form.className = 'settings-connector-form'
+    const values = flatValues(state, rec.id)
+    const issues = validateConnector(rec, state.secrets[rec.id])
+    const bad = new Set(issues.map((i) => i.field))
+
+    for (const f of decl.fields) {
+      const row = document.createElement('label')
+      row.className = 'settings-connector-field'
+      if (bad.has(f.key)) row.classList.add('settings-connector-field--bad')
+      const label = document.createElement('span')
+      label.className = 'settings-connector-label'
+      label.textContent = t(f.label)
+      row.append(label)
+
+      let input: HTMLInputElement | HTMLSelectElement
+      if (f.type === 'select' && f.options) {
+        const sel = document.createElement('select')
+        sel.className = 'ui-input'
+        for (const o of f.options) {
+          const opt = document.createElement('option')
+          opt.value = o.value
+          opt.textContent = t(o.label)
+          sel.append(opt)
+        }
+        sel.value = values[f.key] ?? f.default ?? f.options[0]?.value ?? ''
+        sel.addEventListener('change', () => this.commitConnectorField(state, rec, f.key, sel.value))
+        input = sel
+      } else {
+        const inp = document.createElement('input')
+        inp.type = f.type === 'password' ? 'password' : 'text'
+        /**
+         * **密钥输入框永远渲染为空**：已保存的密钥不回显（不回显就没有「屏幕上的明文」
+         * 这个泄漏面）。留空 ＝ 不改；想清空要在别处显式做。
+         */
+        inp.value = f.secret ? '' : (values[f.key] ?? '')
+        if (f.secret) inp.placeholder = values[f.key] ? '••••••••' : ''
+        if (f.placeholder) inp.placeholder = f.secret && values[f.key] ? '••••••••' : f.placeholder
+        inp.addEventListener('blur', () => {
+          if (f.secret && inp.value === '') return // 留空＝不改
+          this.commitConnectorField(state, rec, f.key, inp.value)
+        })
+        input = inp
+      }
+      input.dataset.connectorField = f.key
+      row.append(input)
+      if (f.hint) {
+        const h = document.createElement('span')
+        h.className = 'settings-connector-hint'
+        h.textContent = t(f.hint)
+        row.append(h)
+      }
+      form.append(row)
+    }
+    card.append(form)
+
+    if (decl.fields.some((f) => f.secret)) {
+      const note = document.createElement('p')
+      note.className = 'settings-hint settings-connector-secret-note'
+      note.textContent = t('ui.settings.connectorsSecretNote')
+      card.append(note)
+    }
+
+    if (issues.length > 0) {
+      const list = document.createElement('ul')
+      list.className = 'settings-connector-issues'
+      for (const i of issues) {
+        const li = document.createElement('li')
+        li.textContent = t(i.message)
+        list.append(li)
+      }
+      card.append(list)
+    }
+
+    if (this.deps.testConnector) {
+      const test = document.createElement('button')
+      test.type = 'button'
+      test.className = 'ui-btn settings-connector-test'
+      test.textContent = t('ui.settings.connectorsTest')
+      test.addEventListener('click', () => {
+        test.disabled = true
+        test.textContent = t('ui.settings.connectorsTesting')
+        void this.deps.testConnector!(rec, state.secrets[rec.id] ?? {}).then((r) => {
+          test.disabled = false
+          test.textContent = t('ui.settings.connectorsTest')
+          this.deps.toast?.(
+            r.ok ? t('ui.settings.connectorsTestOk') : t('ui.settings.connectorsTestFail', { reason: r.reason ?? '' }),
+            r.ok ? 'ok' : 'warn',
+          )
+        })
+      })
+      card.append(test)
+    }
+    return card
+  }
+
+  /** 写一格连接器字段（整份扁平值写回；密钥与配置由 `updateConnector` 分开） */
+  private commitConnectorField(state: ConnectorState, rec: ConnectorRecord, key: string, value: string): void {
+    const flat = { ...flatValues(state, rec.id), [key]: value }
+    this.deps.patchConnectors(updateConnector(state, rec.id, flat, rec.name))
   }
 }

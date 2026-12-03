@@ -53,8 +53,8 @@ export interface FieldDecl {
    * 只影响渲染与基础校验，不影响存储形状（都是字符串）。
    */
   type: 'text' | 'url' | 'password' | 'select'
-  /** `type: 'select'` 的选项 */
-  options?: readonly { value: string; label: string }[]
+  /** `type: 'select'` 的选项（`label` 走字典） */
+  options?: readonly { value: string; label: MsgId }[]
   /** 缺省值（新建时填上；可省） */
   default?: string
 }

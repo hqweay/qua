@@ -1109,6 +1109,10 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
   // 设置面每次打开都重建动作表（自动化增删改后清单与解析同步）
   refreshKeyActions: () => setKeyActions(buildKeyActions()),
   patchKeys,
+  patchConnectors: (next) => {
+    prefs().connectors = next
+    scheduleDeviceSave()
+  },
   toast: (text, kind) => app.toast(text, kind),
 })
 

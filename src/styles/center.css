@@ -760,3 +760,82 @@
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
+
+/* ---------------------------------------------------------------- 连接器 */
+/* 一条连接器一张卡：抬头（类型 · 名字 · 删）＋ 表单 ＋ 说明。
+   卡片用 low 影与结构线（纸面一档），不用浮层那套影与圆角 —— 它常驻、不自己消失。 */
+.settings-connector {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  padding: var(--ui-gap-4);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-raised);
+}
+.settings-connector-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-3);
+}
+/* 类型徽章不收缩：它是「这条是什么」，省掉就读不懂这张卡 */
+.settings-connector-kind {
+  flex: 0 0 auto;
+  padding: 0 var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-bg-hover);
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
+}
+/* 名字占满可收缩的那一格（收缩量归能省略的格，类型徽章与删除键不收缩） */
+.settings-connector-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.settings-connector-remove {
+  flex: 0 0 auto;
+}
+.settings-connector-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+}
+/* 一栏一行：标签在上、控件在下（窄容器里横排会把控件挤成一条缝） */
+.settings-connector-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+}
+.settings-connector-label {
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
+}
+.settings-connector-hint {
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
+/* 校验不过只标这一栏（不整卡变红）：用户要知道是哪一格 */
+.settings-connector-field--bad .settings-connector-label {
+  color: var(--ui-danger);
+}
+.settings-connector-field--bad input,
+.settings-connector-field--bad select {
+  box-shadow: inset 0 0 0 1px var(--ui-danger);
+}
+.settings-connector-issues {
+  margin: 0;
+  padding-left: 1.2em;
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-danger);
+}
+.settings-connector-secret-note {
+  color: var(--ui-text-tertiary);
+}
+.settings-connectors-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+}
+.settings-connectors-empty {
+  margin: 0;
+}
