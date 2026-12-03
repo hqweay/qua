@@ -69,12 +69,15 @@ export const LIBRARY_FORMAT = 1
  * 清空 `BlockIndex`／`BlockRelation` 落回 `pending`，由流式重建按内容重铺。
  * v18 检索文档多两路来源（锚文本／文件名）：索引行形状没变，但旧库里没有这两行。
  * 只作废派生索引（清 FTS／子串／映射，落回 `pending`），内容一个字节不动。
+ * v19 兄弟序从 `left` 指针改成 `ord` 值（值搬运，不丢内容）。
+ * v20 加**同步簿记**两张表（`sync_pack_ctx`／`sync_clock`）：只加表、不动内容。
+ * 它们由远端包与本地时钟推导、可丢（丢了只会多报冲突），所以不参与内容迁移。
  *
  * **不写数据迁移**：原型不做旧数据迁移，旧库作废重 seed（`judgeDbVersion` 判到
  * `migrate` 时跑 `MIGRATIONS` 里那一步**只丢旧形状、不搬数据**的 DDL）。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 19
+export const DB_SCHEMA_VERSION = 20
 
 /**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。
@@ -152,6 +155,29 @@ export const DB_TABLES = {
   settings: 'settings',
   /** 变更流（`PK(device_id, seq)` 让重发天然幂等） */
   opLog: 'op_log',
+  /**
+   * **同步簿记：每个收到的远端包一行游标向量**（`PK(device_id, seq)`）。
+   *
+   * 为什么必须落库而不是放内存：合并判「谁被谁看到」要读它（`merge.ts` 的 `ctxOf`），
+   * 而合并发生在**每次开库之后**——只在内存里的话，重启后所有历史包都变成「没看到」，
+   * 于是每个顺序编辑都被误报成冲突。
+   *
+   * 为什么是**一行一个包**而不是一格一个向量：每格存因果向量是 O(格数 × 设备数)，
+   * 1M 块会爆；包级是唯一可行的中间点（同一包里所有格共享同一个 `cur`，
+   * 前提是「收到远端包先 flush 本地包」这条纪律）。
+   *
+   * 为什么它不是内容表：它由远端包推导，**可丢**（丢了只会多报冲突，不会丢数据），
+   * 所以不进 `DB_CONTENT_TABLES`，换库时跟着清。
+   */
+  syncPackCtx: 'sync_pack_ctx',
+  /**
+   * **同步簿记：本设备的 HLC 水位**（单行）。
+   *
+   * 不塞进 `meta`：`meta` 的键是「库的形状」类事实（`library_id`／`seq`／索引状态），
+   * 而 HLC 是**同步层的时钟状态**，寿命与同步同长。放一起会让「换同步后端」时
+   * 分不清哪些键该重置。
+   */
+  syncClock: 'sync_clock',
   /**
    * 资产元信息：一行一份字节（`hash` 是主键，也是正文里引用的地址）。
    *

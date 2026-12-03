@@ -384,6 +384,19 @@ export const MIGRATIONS: Migration[] = [
       writeMeta(db, META_KEYS.derivedState, 'pending')
     },
   },
+  {
+    to: 20,
+    up: (db) => {
+      /**
+       * **加同步簿记两张表**（`sync_pack_ctx`／`sync_clock`）。
+       *
+       * 只加表、不动内容，与 v9／v11／v12／v15 同类。两张表都由远端包与本地时钟
+       * 推导、**可丢**（丢了只会让顺序编辑被误报成冲突，不会丢数据），所以它们
+       * 既不需要回填，也不该在「作废重 seed」时被当成内容一起处理。
+       */
+      db.exec(DDL)
+    },
+  },
 ]
 
 /**

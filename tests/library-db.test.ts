@@ -368,6 +368,29 @@ test('v15 → v16：地址的归一化键一次回填，原样拼写与内容不
   db.close()
 })
 
+test('v19 → v20：同步簿记两表被建出来，内容一个字节不动', () => {
+  const file = tmpDb()
+  // 先建到 v19（真实建库路径），塞一块，再升到 v20
+  const first = openLibraryDb(file, { target: 19 })
+  assert.equal(first.status, 'created')
+  const db = first.db!
+  applyRowWrites(db, [blockRow('keep', { content: JSON.stringify([{ t: 'text', v: '要保留' }]) })], { deviceId: 'dev' })
+  db.close()
+
+  const r = openLibraryDb(file)
+  assert.equal(r.status, 'migrated', `偏小必须走迁移，实际 ${r.status}`)
+  const db2 = r.db!
+  const tables = (db2.prepare("select name from sqlite_master where type='table'").all() as { name: string }[]).map((t) => t.name)
+  assert.ok(tables.includes(DB_TABLES.syncPackCtx), 'sync_pack_ctx 必须被建出来')
+  assert.ok(tables.includes(DB_TABLES.syncClock), 'sync_clock 必须被建出来')
+
+  // 内容原样：这两张表是**只加表**的迁移，不该碰块
+  const kept = db2.prepare(`select content from ${DB_TABLES.block} where id = 'keep'`).get() as { content: string } | undefined
+  assert.ok(kept, '块必须在')
+  assert.deepEqual(JSON.parse(kept!.content), [{ t: 'text', v: '要保留' }], '内容一个字节不动')
+  db2.close()
+})
+
 test('user_version 偏小 ⇒ migrate：旧形状退场、内容表建好、版本号升到当前', () => {
   const file = tmpDb()
   legacyDb(file, 1)
@@ -534,7 +557,7 @@ test('负向断言：`created` 只建空表，不写任何块行（seed 是调�
 
 /* ------------------------------------------------------------ 形状：内容四张表 ＋ 库级三张 */
 
-test('当前 schema 的表形状：四张内容表 ＋ settings／meta／op_log／assets ＋ FTS 两表 ＋ 子串索引 ＋ 派生两表（没有 blob 表）', () => {
+test('当前 schema 的表形状：四张内容表 ＋ settings／meta／op_log／assets ＋ FTS 两表 ＋ 子串索引 ＋ 派生两表 ＋ 同步簿记两表（没有 blob 表）', () => {
   const file = tmpDb()
   const r = openLibraryDb(file)
   const db = r.db!
@@ -558,6 +581,8 @@ test('当前 schema 的表形状：四张内容表 ＋ settings／meta／op_log�
       DB_TABLES.opLog,
       DB_TABLES.property,
       DB_TABLES.settings,
+      DB_TABLES.syncClock,
+      DB_TABLES.syncPackCtx,
     ].sort(),
     `实际：${tables.join(',')}`,
   )

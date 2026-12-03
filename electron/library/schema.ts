@@ -200,6 +200,25 @@ create table if not exists ${DB_TABLES.assets} (
   h integer,
   added_at integer not null
 );
+-- Sync bookkeeping: one row per received pack, holding the cursor vector that pack
+-- was produced against. Merge asks "had the writer of this cell already seen that
+-- one?" and the answer lives here. It is derived from packs and can be dropped --
+-- losing it only turns sequential edits into reported conflicts, never data loss --
+-- which is why it is not a content table.
+create table if not exists ${DB_TABLES.syncPackCtx} (
+  device_id text not null,
+  seq integer not null,
+  ctx_json text not null,
+  primary key (device_id, seq)
+);
+-- Sync bookkeeping: this device's hybrid logical clock watermark. One row. Kept out
+-- of meta because meta describes the library's shape, while this is the clock of the
+-- sync layer -- the two have different lifetimes.
+create table if not exists ${DB_TABLES.syncClock} (
+  id integer primary key check (id = 1),
+  wall integer not null,
+  counter integer not null
+);
 `
 
 /**
