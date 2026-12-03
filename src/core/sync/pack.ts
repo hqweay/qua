@@ -29,7 +29,8 @@
  *
  * 零 DOM、零持久化、零 store：能直接单测。
  */
-import { DELETED_AT_PROP, CONFLICTS_PROP, prop, type Block } from '../model/model.ts'
+import { DELETED_AT_PROP, CONFLICTS_PROP, isPropDefBlock, prop, type Block } from '../model/model.ts'
+import { canWriteText } from '../model/types.ts'
 import type { Run } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import {
@@ -159,7 +160,14 @@ export function cellsOfBlock(
    *    会被判成真并发 ⇒ 每块长出一条「A 版 = B 版」的假冲突卡片（实测）。
    *    `modified` 仍随正文一起走（一次编辑一条账），但它不是「正文变没变」的判据。
    */
-  if (!base || !sameJsonValue(base.content, b.content)) {
+  /**
+   * **正文格只发「正文可写」的块**：日记的正文是日期投影，只读类型的正文不是内容。
+   * 把它们发出去，收端会拿它去 patch 一块受保护的正文——`applyOps` 直接拒掉整批
+   * （`content is protected`）。字段定义是唯一的例外：它的正文就是名字，收端允许
+   * 走「整行改名」那条路径。
+   */
+  const writableText = canWriteText(b) || isPropDefBlock(b)
+  if (writableText && (!base || !sameJsonValue(base.content, b.content))) {
     out.push({
       key: scalarKey(id, 'content'),
       value: { runs: b.content, modified: b.modified } satisfies ContentValue,

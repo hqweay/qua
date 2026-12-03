@@ -15,6 +15,7 @@ import {
   type Pack,
 } from '../src/core/sync/pack.ts'
 import { mergeCells, type PackCtx } from '../src/core/sync/merge.ts'
+import { cellsToOps } from '../src/core/sync/translate.ts'
 
 const V = { hlc: { wall: 1000, counter: 0, dev: 'a' }, seq: 1 }
 
@@ -39,6 +40,29 @@ test('cellsOfBlock：删除标记不进同步', () => {
   const b = block('b1', { _deletedAt: 123 })
   const keys = cellsOfBlock(b, V).map((c) => c.key)
   assert.ok(!keys.some((k) => k.includes('_deletedAt')))
+})
+
+test('cellsOfBlock：日记不发正文格（正文是日期投影，收端会拒）', () => {
+  const journal = block('j1', { _date: '2026-12-04' })
+  const keys = cellsOfBlock(journal, V).map((c) => c.key)
+  assert.ok(!keys.includes('b:j1#content'), '受保护的正文不进包')
+  assert.ok(keys.includes('b:j1#p:_date'), '日期本身仍要同步')
+})
+
+test('cellsOfBlock：字段定义的正文（名字）仍发——收端允许整行改名', () => {
+  const def = block('d1', { _kind: 'status' })
+  assert.ok(cellsOfBlock(def, V).some((c) => c.key === 'b:d1#content'))
+})
+
+test('cellsToOps：本地是日记时跳过远端正文格（否则 applyOps 整批拒收）', () => {
+  const journal = block('j1', { _date: '2026-12-04' })
+  const cells: CellValue[] = [{ key: 'b:j1#content', value: { runs: [], modified: 2 }, v: V }]
+  const { ops } = cellsToOps(cells, () => ({ block: journal, parent: null }))
+  assert.equal(
+    ops.filter((o) => o.e === 'block' && o.op === 'upsert').length,
+    0,
+    '正文 patch 不能发出去；发了会让整批 op 被 `content is protected` 拒绝',
+  )
 })
 
 test('cellsOfBlock：给了 base ⇒ 只发变了的元素', () => {

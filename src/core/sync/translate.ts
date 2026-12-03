@@ -22,7 +22,8 @@
  */
 import type { Block, BlockList } from '../model/model.ts'
 import type { Op, BlockPatch } from '../kb/types.ts'
-import { ALIASES_PROP, CONFLICTS_PROP, DELETED_AT_PROP, LISTS_PROP } from '../model/model.ts'
+import { ALIASES_PROP, CONFLICTS_PROP, DELETED_AT_PROP, LISTS_PROP, isPropDefBlock } from '../model/model.ts'
+import { canWriteText } from '../model/types.ts'
 import { TAGS_PROP } from '../identity/tags.ts'
 import {
   applyElemCells,
@@ -115,8 +116,16 @@ export function cellsToOps(
           })
         }
       }
-      /** 正文：整组替换（与本地打字同一条 op 形状） */
-      if (contentCell) {
+      /**
+       * 正文：整组替换（与本地打字同一条 op 形状）。
+       *
+       * **受保护的正文不发 op**：日记／只读类型的正文是投影，不是用户内容。
+       * 旧包（或别处生成的包）里可能带着这一格；照发会让 `applyOps` 整批拒收
+       * （`content is protected`），一次 pull 什么都落不下来。字段定义例外：
+       * 它的正文就是名字，收端允许整行改名。
+       */
+      const writableText = block === undefined || canWriteText(block) || isPropDefBlock(block)
+      if (contentCell && writableText) {
         ops.push({
           e: 'block',
           id,
