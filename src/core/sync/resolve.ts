@@ -25,7 +25,7 @@
  *
  * 零 DOM、零持久化：`applyResolution` 只经 `Tx` 声明写入，落盘／撤销／重画都在上层。
  */
-import { CONFLICTS_PROP, isDeleted, mkBlock, writeBlockContent, type Block } from '../model/model.ts'
+import { ALIASES_PROP, CONFLICTS_PROP, DELETED_AT_PROP, LISTS_PROP, isDeleted, mkBlock, writeBlockContent, type Block } from '../model/model.ts'
 import { cloneRunsNewIds, type Run } from '../model/runs.ts'
 import { canWriteText } from '../model/types.ts'
 import type { Tx } from '../kb/types.ts'
@@ -94,6 +94,34 @@ export function contentOf(entry: ConflictEntry): { runs: readonly Run[]; modifie
   const o = v as Record<string, unknown>
   if (!Array.isArray(o.runs)) return null
   return { runs: o.runs as Run[], modified: typeof o.modified === 'number' ? o.modified : 0 }
+}
+
+/**
+ * **「两个都留」时复制哪些属性**：原块的数据属性，去掉地址／身份／行为／冲突／删除态。
+ *
+ * 为什么不能整袋搬：`_aliases`／`_lists`／`_date`／`_kind` 是**身份**（页／标签／日记／字段定义），
+ * 复制它们会造出第二个同名地址或第二个日记天；`_automation` 复制会让同一条规则跑两遍。
+ * 其余（图标、颜色、类型、标签归属、自定义属性、视图配置、身体如 `_code`）是这一块的数据，
+ * 两份内容版本理应各自带着它们——用户看到的「属性没保留」就是漏了这一半。
+ */
+const FORK_SKIP_PROPS = new Set<string>([
+  ALIASES_PROP,
+  LISTS_PROP,
+  DELETED_AT_PROP,
+  CONFLICTS_PROP,
+  '_date',
+  '_kind',
+  '_automation',
+])
+
+/** 供「两个都留」造新块：数据属性的**深拷贝**（两块不能共享同一个数组/对象） */
+export function forkPropsOf(block: Block): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [name, value] of Object.entries(block.props ?? {})) {
+    if (FORK_SKIP_PROPS.has(name)) continue
+    out[name] = structuredClone(value)
+  }
+  return out
 }
 
 /** 「两个都留」的落点：由装配层按当前森林算好 */
@@ -170,7 +198,7 @@ export function applyResolution(tx: Tx, req: ResolutionRequest): void {
     if (!next) throw new Error(`sync: content conflict ${entry.cellKey} has no runs`)
     if (!req.place) throw new Error('sync: "both" needs a sibling place')
     // 原子发新 id：两台同时点「都留」时，两枚同名引用仍是两个独立的行内原子
-    tx.insert(mkBlock(cloneRunsNewIds(next.runs)), req.place.parentId, req.place.index)
+    tx.insert(mkBlock(cloneRunsNewIds(next.runs), { props: forkPropsOf(block) }), req.place.parentId, req.place.index)
   } else if (action === 'flip') {
     /**
      * **把「这块在不在」翻到另一边**。

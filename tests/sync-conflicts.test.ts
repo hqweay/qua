@@ -36,7 +36,7 @@ import type { BlockPlace } from '../src/core/sync/pack.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import { entriesOf, conflictCellKey, type ConflictEntry } from '../src/core/sync/conflicts.ts'
-import { applyResolution } from '../src/core/sync/resolve.ts'
+import { applyResolution, forkPropsOf } from '../src/core/sync/resolve.ts'
 
 /* ------------------------------------------------------------ 三个假件 */
 
@@ -470,6 +470,36 @@ test('解决冲突（两个都留）跨设备收敛：条目清空，另一台�
       props: Object.fromEntries(Object.entries(b.props ?? {}).filter(([k]) => k !== '_conflicts')),
     }))
   assert.deepEqual(shapeOf(forestB), shapeOf(forestA), '两台收敛到同一份内容与属性')
+})
+
+test('两个都留：新块保留数据属性，但不复制地址／露面／身份／冲突记录', () => {
+  const source = {
+    ...mkBlock('原', {
+      props: {
+        _aliases: ['名字'],
+        _lists: ['page'],
+        _date: '2026-12-04',
+        _kind: 'status',
+        _automation: { trigger: 'x' },
+        _conflicts: [{ cellKey: 'b:b1#content' }],
+        _icon: 'lucide:star',
+        _tags: ['t1'],
+        custom: { deep: [1] },
+      },
+    }),
+    id: 'b1',
+  }
+  const props = forkPropsOf(source)
+  assert.equal(props._aliases, undefined, '地址不能复制（全局唯一）')
+  assert.equal(props._lists, undefined, '露面不能复制（页/标签是身份）')
+  assert.equal(props._date, undefined, '日记天不能复制')
+  assert.equal(props._kind, undefined, '字段定义不能复制')
+  assert.equal(props._automation, undefined, '自动化不能复制（否则跑两遍）')
+  assert.equal(props._conflicts, undefined, '新块没有那条冲突')
+  assert.equal(props._icon, 'lucide:star', '图标属于数据')
+  assert.deepEqual(props._tags, ['t1'], '标签归属属于数据')
+  assert.deepEqual(props.custom, { deep: [1] }, '自定义属性属于数据')
+  assert.notEqual(props.custom, source.props!.custom, '深拷贝：两块不能共享同一个对象')
 })
 
 test('一边删、一边改：两边的编辑都以冲突条目保存，且「恢复」把它带回来', async () => {

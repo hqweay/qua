@@ -1643,13 +1643,14 @@ async function refreshSyncStatus(): Promise<void> {
 }
 
 /**
- * **远端格落进本地之后重画这一屏**。
+ * **非编辑器面写完之后的整屏重画**（同步 pull、冲突浮层……）。
  *
- * sync 不是按键路径：一次 pull 可能加一整棵树，逐块 `repaintBlock` 不够
- * （新块的父行不在「改到的块」里，不会被点到）；整屏重画是这里可以接受的代价。
- * 侧槽／挂载区／顶栏角标也一起刷新——它们读同一份森林。
+ * 两类写入都不是「编辑器里敲字」：一次 pull 可能加一整棵树，冲突的「两个都留」
+ * 会插一个新兄弟块。逐块 `repaintBlock` 挂不上新行（新块的父行不在「改到的块」里），
+ * 而 `runTx` 的 source 是主编辑器，编辑器自己会把它当成「自己的编辑」跳过重画。
+ * ⇒ 由发起方显式整屏来一次；侧槽／挂载区／顶栏角标一起刷新——它们读同一份森林。
  */
-function refreshAfterRemote(): void {
+function refreshAfterExternalWrite(): void {
   mainEd.renderAll()
   if (ed !== mainEd) ed.renderAll()
   panels?.scheduleDrawer()
@@ -1733,7 +1734,7 @@ async function runSyncOnce(): Promise<
       if (bootAssets?.ok && bootAssets.missing && bootAssets.missing.length > 0) {
         app.toast(t('ui.sync.assetsMissing', { n: String(bootAssets.missing.length) }), 'warn')
       }
-      if (boot.packs > 0 || boot.ops > 0) refreshAfterRemote()
+      if (boot.packs > 0 || boot.ops > 0) refreshAfterExternalWrite()
       hasSyncedBefore = true
       if (syncStatusCache.joinPending) {
         await bridge.syncClearJoinPending?.()
@@ -1762,7 +1763,7 @@ async function runSyncOnce(): Promise<
     })
     await engine.push(() => clock.tick())
     const pulled = await engine.pull()
-    if (pulled.packs > 0 || pulled.ops > 0) refreshAfterRemote()
+    if (pulled.packs > 0 || pulled.ops > 0) refreshAfterExternalWrite()
 
     /**
      * **真并发的输家已经落成 `#conflict:*` 格**（引擎侧，`applyPack` 里做的），
@@ -2524,6 +2525,7 @@ const conflicts = setupConflicts({
   kb,
   run: (fn) => void runTx(fn),
   layers,
+  refresh: () => refreshAfterExternalWrite(),
   project: (b, into) => fillBlockText(into, b, (id) => blocks.find(id), assetViewOf, markAssetMissing, projectionRefMeta),
   refLabel: (id) => refLabelOf(id),
   shortId,
