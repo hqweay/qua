@@ -341,7 +341,7 @@ export class SyncService {
     const store = this.connectorStore()
     if (!store) return { ok: false, reason: 'no-store' }
     try {
-      const names = await store.list('dev/')
+      const names = await store.list('logs/')
       if (names.length === 0) return { ok: true, empty: true }
       const kid = keyIdOf(deriveSubkeys(rootKey))
       let sawHeader = false

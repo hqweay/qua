@@ -85,14 +85,6 @@ export const KIND_DECLS: readonly KindDecl[] = [
       { key: 'endpoint', label: 'connector.s3.endpoint', type: 'url', required: true, placeholder: 'https://s3.us-east-1.amazonaws.com' },
       { key: 'region', label: 'connector.s3.region', type: 'text', required: true, default: 'us-east-1' },
       { key: 'bucket', label: 'connector.s3.bucket', type: 'text', required: true },
-      {
-        key: 'prefix',
-        label: 'connector.s3.prefix',
-        hint: 'connector.s3.prefix.hint',
-        type: 'text',
-        required: true,
-        placeholder: 'qua',
-      },
       { key: 'accessKeyId', label: 'connector.s3.accessKeyId', type: 'text', required: true },
       { key: 'secretAccessKey', label: 'connector.s3.secretAccessKey', type: 'password', required: true, secret: true },
       {

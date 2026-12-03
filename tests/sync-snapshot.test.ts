@@ -52,10 +52,10 @@ class MemoryStore implements RemoteStore {
     return [...this.objects.keys()].sort()
   }
   packs(): string[] {
-    return this.names().filter((n) => /\/log\/\d{12}$/.test(n))
+    return this.names().filter((n) => /^logs\/[^/]+\/\d{12}$/.test(n))
   }
   snaps(): string[] {
-    return this.names().filter((n) => /\/snap\/\d{12}$/.test(n))
+    return this.names().filter((n) => /^snapshots\/[^/]+\/\d{12}$/.test(n))
   }
 }
 
@@ -201,10 +201,10 @@ test('mergeCoverage：多个快照取每设备最大（不能只信最新那个�
   assert.deepEqual(merged, { a: 10, b: 20 }, '并集才是我确实见过的完整证据')
 })
 
-test('parseSnapshotName：只认 snap 前缀', () => {
-  assert.deepEqual(parseSnapshotName('dev/a/snap/000000000003'), { dev: 'a', seq: 3 })
-  assert.equal(parseSnapshotName('dev/a/log/000000000003'), null)
-  assert.equal(parseSnapshotName('dev/a/snap/3'), null)
+test('parseSnapshotName：只认 snapshots/ 一层', () => {
+  assert.deepEqual(parseSnapshotName('snapshots/a/000000000003'), { dev: 'a', seq: 3 })
+  assert.equal(parseSnapshotName('logs/a/000000000003'), null)
+  assert.equal(parseSnapshotName('snapshots/a/3'), null)
 })
 
 test('shouldSnapshot：日志比快照小 ⇒ 不拍', () => {

@@ -90,7 +90,6 @@ function cfg(over: Partial<S3Config> = {}): S3Config {
     bucket: 'my-bucket',
     accessKeyId: 'AK',
     secretAccessKey: 'SK',
-    prefix: 'libs/abc',
     forcePathStyle: true,
     ...over,
   }
@@ -111,7 +110,7 @@ function fakeFetch(responses: (() => Response)[]): { fetch: typeof fetch; calls:
 test('get：404 返回 undefined（「没有」不是「失败」）', async () => {
   const { fetch } = fakeFetch([() => new Response('', { status: 404 })])
   const s3 = new S3Store(cfg(), { fetch })
-  assert.equal(await s3.get('dev/a/log/000000000001'), undefined)
+  assert.equal(await s3.get('logs/a/000000000001'), undefined)
 })
 
 test('get：500 抛 S3Error（「读失败」必须与「没有」分开）', async () => {
@@ -123,60 +122,60 @@ test('get：500 抛 S3Error（「读失败」必须与「没有」分开）', as
 test('delete：404 也算成功（GC 重删不是错误）', async () => {
   const { fetch } = fakeFetch([() => new Response('', { status: 404 })])
   const s3 = new S3Store(cfg(), { fetch })
-  await s3.delete('dev/a/log/000000000001') // 不抛即通过
+  await s3.delete('logs/a/000000000001') // 不抛即通过
 })
 
-test('put：键带上配置前缀（路径风格）', async () => {
+test('put：键原样进路径（桶根即库根，一个桶一个库）', async () => {
   const { fetch, calls } = fakeFetch([() => new Response('', { status: 200 })])
   const s3 = new S3Store(cfg(), { fetch })
-  await s3.put('dev/a/log/000000000001', new Uint8Array([1, 2, 3]))
-  assert.match(calls[0]!.url, /^https:\/\/s3\.example\.test\/my-bucket\/libs\/abc\/dev\/a\/log\/000000000001$/)
+  await s3.put('logs/a/000000000001', new Uint8Array([1, 2, 3]))
+  assert.match(calls[0]!.url, /^https:\/\/s3\.example\.test\/my-bucket\/logs\/a\/000000000001$/)
 })
 
-test('list：翻页，返回的键**去掉**配置前缀', async () => {
+test('list：翻页，返回的就是桶内键（没有前缀可剥）', async () => {
   const page1 = `<?xml version="1.0"?><ListBucketResult>
     <IsTruncated>true</IsTruncated>
     <NextContinuationToken>tok1</NextContinuationToken>
-    <Contents><Key>libs/abc/dev/a/log/000000000001</Key></Contents>
-    <Contents><Key>libs/abc/dev/a/log/000000000002</Key></Contents>
+    <Contents><Key>logs/a/000000000001</Key></Contents>
+    <Contents><Key>logs/a/000000000002</Key></Contents>
   </ListBucketResult>`
   const page2 = `<?xml version="1.0"?><ListBucketResult>
     <IsTruncated>false</IsTruncated>
-    <Contents><Key>libs/abc/dev/b/log/000000000001</Key></Contents>
+    <Contents><Key>logs/b/000000000001</Key></Contents>
   </ListBucketResult>`
   const { fetch, calls } = fakeFetch([() => new Response(page1), () => new Response(page2)])
   const s3 = new S3Store(cfg(), { fetch })
-  const names = await s3.list('dev/')
-  assert.deepEqual(names, ['dev/a/log/000000000001', 'dev/a/log/000000000002', 'dev/b/log/000000000001'])
+  const names = await s3.list('logs/')
+  assert.deepEqual(names, ['logs/a/000000000001', 'logs/a/000000000002', 'logs/b/000000000001'])
   assert.equal(calls.length, 2, '必须翻页')
   assert.match(calls[1]!.url, /continuation-token=tok1/)
 })
 
 test('list：结果按字典序（协议靠这个「名字序 ＝ 序号序」）', async () => {
   const xml = `<ListBucketResult><IsTruncated>false</IsTruncated>
-    <Contents><Key>libs/abc/dev/a/log/000000000010</Key></Contents>
-    <Contents><Key>libs/abc/dev/a/log/000000000002</Key></Contents>
+    <Contents><Key>logs/a/000000000010</Key></Contents>
+    <Contents><Key>logs/a/000000000002</Key></Contents>
   </ListBucketResult>`
   const { fetch } = fakeFetch([() => new Response(xml)])
   const s3 = new S3Store(cfg(), { fetch })
-  assert.deepEqual(await s3.list('dev/'), ['dev/a/log/000000000002', 'dev/a/log/000000000010'])
+  assert.deepEqual(await s3.list('logs/'), ['logs/a/000000000002', 'logs/a/000000000010'])
 })
 
 test('list：XML 实体解码（键里出现 &amp; 这类）', async () => {
   const xml = `<ListBucketResult><IsTruncated>false</IsTruncated>
-    <Contents><Key>libs/abc/dev/a/log/000000000001</Key></Contents>
+    <Contents><Key>logs/a/000000000001</Key></Contents>
   </ListBucketResult>`
   const { fetch } = fakeFetch([() => new Response(xml)])
   const s3 = new S3Store(cfg(), { fetch })
-  const names = await s3.list('dev/')
-  assert.equal(names[0], 'dev/a/log/000000000001')
+  const names = await s3.list('logs/')
+  assert.equal(names[0], 'logs/a/000000000001')
 })
 
 test('虚拟主机风格：桶进 host 而不是路径', async () => {
   const { fetch, calls } = fakeFetch([() => new Response('', { status: 200 })])
   const s3 = new S3Store(cfg({ forcePathStyle: false }), { fetch })
-  await s3.put('dev/a/log/000000000001', new Uint8Array([1]))
-  assert.match(calls[0]!.url, /^https:\/\/my-bucket\.s3\.example\.test\/libs\/abc\/dev\/a\/log\/000000000001$/)
+  await s3.put('logs/a/000000000001', new Uint8Array([1]))
+  assert.match(calls[0]!.url, /^https:\/\/my-bucket\.s3\.example\.test\/logs\/a\/000000000001$/)
 })
 
 test('请求都带 Authorization 与 x-amz-date（真的签了）', async () => {
@@ -192,12 +191,12 @@ test('请求都带 Authorization 与 x-amz-date（真的签了）', async () => 
 
 test('probe：只发一页 ListObjectsV2（max-keys=1），响应说 truncated 也不翻页', async () => {
   const xml =
-    '<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>libs/abc/x</Key></Contents></ListBucketResult>'
+    '<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>logs/a/000000000001</Key></Contents></ListBucketResult>'
   const { fetch, calls } = fakeFetch([() => new Response(xml)])
   await new S3Store(cfg(), { fetch }).probe()
   assert.equal(calls.length, 1, '测连接不是读全桶：绝不进翻页')
   assert.match(calls[0]!.url, /max-keys=1/)
-  assert.match(calls[0]!.url, /prefix=libs%2Fabc%2F/, '配置前缀进 query，与真实读路径同形')
+  assert.doesNotMatch(calls[0]!.url, /prefix=/, '没有前缀可带：探针列的是桶根')
 })
 
 test('probe 失败码：403 凭据/区域、404 桶/端点、非 S3 错归网络', async () => {

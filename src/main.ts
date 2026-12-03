@@ -1210,11 +1210,6 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
       await bridge.syncSetConnectors(prefs().connectors)
     })()
   },
-  /**
-   * 逻辑库 id（新连接器的前缀默认值）。
-   * 拿不到（状态还没问回来／web 无桥）⇒ `undefined`，表单就按普通必填字段处理。
-   */
-  libraryId: () => syncStatusCache.logicalId ?? undefined,
   toast: (text, kind) => app.toast(text, kind),
   /**
    * **测一条连接器**：主进程发一次真探针，失败码在这里翻成人话。

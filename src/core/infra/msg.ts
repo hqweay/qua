@@ -1672,8 +1672,6 @@ export const MSG = {
   'connector.s3.endpoint': '端点',
   'connector.s3.region': '区域',
   'connector.s3.bucket': '桶',
-  'connector.s3.prefix': '前缀',
-  'connector.s3.prefix.hint': '同一个库的所有机器填同一个值（新建时默认是库 id）；一个桶只放一个库时不用改。不能为空',
   'connector.s3.accessKeyId': 'Access Key ID',
   'connector.s3.secretAccessKey': 'Secret Access Key',
   'connector.s3.pathStyle': '寻址风格',

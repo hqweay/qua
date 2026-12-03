@@ -118,7 +118,7 @@ test('存储：「没有」与「读失败」分开', async () => {
 test('存储：list 只收字符串名字', async () => {
   const { bridge } = fakeBridge({ list: () => ({ ok: true, names: ['a', 42, null, 'b'] }) })
   const store = createIpcStore(bridge)
-  assert.deepEqual(await store.list('dev/'), ['a', 'b'])
+  assert.deepEqual(await store.list('logs/'), ['a', 'b'])
 })
 
 test('存储：put/delete 失败要抛（不能假装存上了）', async () => {

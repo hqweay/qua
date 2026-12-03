@@ -72,7 +72,6 @@ function filled(id = 'c1'): { state: ConnectorState; secrets: Record<string, str
       endpoint: 'https://s3.example.test',
       region: 'eu-west-1',
       bucket: 'my-bucket',
-      prefix: 'qua/lib',
       accessKeyId: 'AK',
       secretAccessKey: 'SK',
       forcePathStyle: 'false',
@@ -90,7 +89,6 @@ test('S3Config：从连接器解析（密钥由调用方从钥匙串给）', () 
     endpoint: 'https://s3.example.test',
     region: 'eu-west-1',
     bucket: 'my-bucket',
-    prefix: 'qua/lib',
     accessKeyId: 'AK',
     secretAccessKey: 'SK',
     forcePathStyle: false,
@@ -102,7 +100,7 @@ test('S3Config：forcePathStyle 默认 true（缺省或非 "false" 都按路径�
   const up = updateConnector(
     s,
     'c1',
-    { endpoint: 'https://e.test', region: 'r', bucket: 'b', prefix: 'p', accessKeyId: 'A', secretAccessKey: 'S' },
+    { endpoint: 'https://e.test', region: 'r', bucket: 'b', accessKeyId: 'A', secretAccessKey: 'S' },
     'x',
   )
   s = up.state

@@ -27,8 +27,6 @@ export function s3ConfigOf(record: ConnectorRecord, secrets: Record<string, stri
     endpoint: (c.endpoint ?? '').trim(),
     region: (c.region ?? '').trim() || 'us-east-1',
     bucket: (c.bucket ?? '').trim(),
-    // 前缀去掉首尾斜杠：配置里写 `qua/` 与 `qua` 应当等价，否则键会拼出 `qua//dev/…`
-    prefix: (c.prefix ?? '').trim().replace(/^\/+|\/+$/g, ''),
     accessKeyId: (c.accessKeyId ?? '').trim(),
     secretAccessKey: secrets.secretAccessKey ?? '',
     /**

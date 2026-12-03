@@ -248,9 +248,9 @@ export class SyncEngine {
     this.snap = await this.book.load()
   }
 
-  /** 这台设备的包前缀（`dev/<hmac>/log/`；这里用明文 dev 便于测试观察） */
+  /** 这台设备的包前缀（桶内 `logs/<设备 id>/`） */
   private prefixOf(dev: string): string {
-    return `dev/${dev}/log/`
+    return `logs/${dev}/`
   }
 
   /**
@@ -354,13 +354,13 @@ export class SyncEngine {
   async pull(): Promise<PullResult> {
     const snap = await this.bookSnapshot()
     const cursors = snap.cursors()
-    const packs = await this.store.list('dev/')
+    const packs = await this.store.list('logs/')
     const conflicts = new Map<string, CellValue[]>()
     let applied = 0
     let opsApplied = 0
 
     for (const name of packs) {
-      // 名字形如 `dev/<dev>/log/<seq12>`：只认 log，跳过别的
+      // 名字形如 `logs/<设备 id>/<seq12>`：只认这一层，跳过别的
       const parsed = parsePackName(name)
       if (!parsed) continue
       const { dev, seq } = parsed
@@ -582,7 +582,7 @@ export class SyncEngine {
    */
   async bootstrap(): Promise<{ snapshot: boolean; packs: number; ops: number }> {
     const snap = await this.bookSnapshot()
-    const snaps = (await this.store.list('dev/')).filter((n) => parseSnapshotName(n) !== null)
+    const snaps = (await this.store.list('snapshots/')).filter((n) => parseSnapshotName(n) !== null)
     let usedSnapshot = false
     let ops = 0
 
@@ -616,7 +616,8 @@ export class SyncEngine {
    * 对象不可变、名字即地址，重删一次不产生任何效果。
    */
   async truncate(opts: { graceMs: number }): Promise<{ deleted: string[] }> {
-    const names = await this.store.list('dev/')
+    // 日志与快照各在一个顶层命名空间：两处都列，后面对照覆盖关系
+    const names = [...(await this.store.list('logs/')), ...(await this.store.list('snapshots/'))]
     const snaps = names.filter((n) => parseSnapshotName(n) !== null)
     if (snaps.length === 0) return { deleted: [] }
 
@@ -669,7 +670,7 @@ const ANCIENT: CellVersion = { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }
 
 /** 包的存储名 → `{dev, seq}`；不是包名 ⇒ `null` */
 export function parsePackName(name: string): { dev: string; seq: number } | null {
-  const m = /^dev\/([^/]+)\/log\/(\d{12})$/.exec(name)
+  const m = /^logs\/([^/]+)\/(\d{12})$/.exec(name)
   if (!m) return null
   const seq = Number(m[2])
   if (!Number.isInteger(seq) || seq < 1) return null

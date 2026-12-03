@@ -65,9 +65,9 @@ class MemoryStore implements RemoteStore {
   raw(name: string): Uint8Array | undefined {
     return this.objects.get(name)
   }
-  /** 供断言用：包名（`dev/*/log/*`） */
+  /** 供断言用：包名（`logs/<设备>/<序号>`） */
   packs(): string[] {
-    return this.names().filter((n) => /\/log\/\d{12}$/.test(n))
+    return this.names().filter((n) => /^logs\/[^/]+\/\d{12}$/.test(n))
   }
   /** 供断言用：总字节数 */
   size(): number {
@@ -336,11 +336,11 @@ test('错钥：别人的库拉下来解不开，跳过而不是炸掉', async ()
   assert.equal(forestFingerprint(forestB.blocks), before, '本地状态一个字节不动')
 })
 
-test('包名解析：只认 log 前缀，别的跳过', () => {
-  assert.deepEqual(parsePackName('dev/a/log/000000000007'), { dev: 'a', seq: 7 })
-  assert.equal(parsePackName('dev/a/snap/000000000007'), null)
-  assert.equal(parsePackName('dev/a/log/7'), null, '必须零填充 12 位')
-  assert.equal(parsePackName('keys/recovery'), null)
+test('包名解析：只认 logs/ 一层，别的跳过', () => {
+  assert.deepEqual(parsePackName('logs/a/000000000007'), { dev: 'a', seq: 7 })
+  assert.equal(parsePackName('snapshots/a/000000000007'), null)
+  assert.equal(parsePackName('logs/a/7'), null, '必须零填充 12 位')
+  assert.equal(parsePackName('lib/meta'), null)
 })
 
 test('软删：A 删块，B 拉到后也进回收站', async () => {

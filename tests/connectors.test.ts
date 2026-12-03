@@ -41,7 +41,6 @@ function s3(state: ConnectorState, name: string, id?: string): { state: Connecto
       endpoint: 'https://s3.example.test',
       region: 'us-east-1',
       bucket: 'b',
-      prefix: 'qua',
       accessKeyId: 'AK',
       secretAccessKey: 'SK',
       forcePathStyle: 'true',
@@ -67,7 +66,7 @@ test('kind 声明是唯一事实源（UI 与校验都从它派生）', () => {
   const decl = declOf('s3')
   assert.ok(decl)
   const keys = decl!.fields.map((f) => f.key)
-  assert.deepEqual(keys, ['endpoint', 'region', 'bucket', 'prefix', 'accessKeyId', 'secretAccessKey', 'forcePathStyle'])
+  assert.deepEqual(keys, ['endpoint', 'region', 'bucket', 'accessKeyId', 'secretAccessKey', 'forcePathStyle'])
   assert.equal(declOf('nope'), null, '未知 kind ⇒ null（读路径降级，不抛）')
 })
 
@@ -113,16 +112,15 @@ test('exportable：入参类型里根本没有 secrets（结构上拿不到）',
 
 /* ------------------------------------------------------------ 新增 */
 
-test('新增连接器：可预设非密钥值（新前缀默认库 id），但预设不了密钥', () => {
-  const prefix = 'a'.repeat(32)
+test('新增连接器：可预设非密钥值，但预设不了密钥', () => {
   const s = addConnector(EMPTY_CONNECTORS, {
     kind: 's3',
     name: 'x',
     id: 'c1',
-    config: { prefix, secretAccessKey: 'leak' },
+    config: { bucket: 'my-bucket', secretAccessKey: 'leak' },
   })
   const rec = s.records[0]!
-  assert.equal(rec.config.prefix, prefix, '调用方预设的非密钥值生效')
+  assert.equal(rec.config.bucket, 'my-bucket', '调用方预设的非密钥值生效')
   assert.equal(rec.config.region, 'us-east-1', '没预设的仍取声明缺省')
   assert.equal('secretAccessKey' in rec.config, false, '密钥没有进 config 的路（调用方传了也不收）')
   assert.equal(rec.secretFields, undefined, '预设不制造「密钥槽有值」的假象')

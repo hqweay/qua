@@ -36,9 +36,9 @@ import type { CellValue, CellVersion } from './cells.ts'
 import { cellsOfBlock, mergeCtx, PACK_FORMAT, type BlockPlace, type Pack } from './pack.ts'
 import type { PackCtx } from './merge.ts'
 
-/** 快照的名字前缀（与包的日志前缀分开：快照是**某个设备某一刻**的全量视图） */
+/** 快照的名字前缀（与日志分开：快照是**某个设备某一刻**的全量视图） */
 export function snapshotPrefix(dev: string): string {
-  return `dev/${dev}/snap/`
+  return `snapshots/${dev}/`
 }
 
 /** 快照的存储名（零填充，字典序即序号序） */
@@ -48,7 +48,7 @@ export function snapshotName(dev: string, seq: number): string {
 
 /** 快照名 → `{dev, seq}`；不是快照名 ⇒ `null`（与 `parsePackName` 同形） */
 export function parseSnapshotName(name: string): { dev: string; seq: number } | null {
-  const m = /^dev\/([^/]+)\/snap\/(\d{12})$/.exec(name)
+  const m = /^snapshots\/([^/]+)\/(\d{12})$/.exec(name)
   if (!m) return null
   const seq = Number(m[2])
   if (!Number.isInteger(seq) || seq < 1) return null

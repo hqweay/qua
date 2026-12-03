@@ -52,8 +52,6 @@ interface SettingsPrefs {
   libraryKeys: Record<string, string | null>
   /** 连接器（设备态）：这台机器能连什么 */
   connectors: ConnectorState
-  /** 这个库选中的连接器（库态；`undefined` ＝ 未选）；新建连接器时用它当前缀默认 */
-  syncConnector?: string
   /** 打开关于页时是否自动检查更新（设备态） */
   updatesAuto: boolean
 }
@@ -108,11 +106,6 @@ export interface SettingsFaceDeps {
   patchConnectors: (next: ConnectorState, secrets?: Record<string, string>, connectorId?: string) => void
   /** 测一条连接器（可选：主进程里发一次真请求；没有就不画「测试连接」） */
   testConnector?: (record: ConnectorRecord, secrets: Record<string, string>) => Promise<{ ok: boolean; reason?: string }>
-  /**
-   * 逻辑库 id（可选）：新建连接器时当前缀的默认值。
-   * 同一个库的所有机器该用同一个前缀；默认成库 id 就无需用户手想。
-   */
-  libraryId?: () => string | undefined
   /** 造一份同步配置面板（装配层给；没有就不画同步节） */
   createSyncPanel?: (opts: { gotoConnectors: () => void }) => SettingsSyncPanel
 }
@@ -633,17 +626,7 @@ export class SettingsFace {
         b.textContent = `${t('ui.settings.connectorsAdd')} · ${t(decl.label)}`
         b.addEventListener('click', () => {
           // 现取：上一次 blur 写回后这里可能已经不是渲染时的那一份
-          /**
-           * 前缀默认：**这个库已经在用的那个**（换了桶/重建连接器时不能悄悄换命名空间，
-           * 否则旧数据看起来「消失」）；库还没连过 ⇒ 逻辑库 id（跨机可对齐）。
-           */
-          const selected = this.connectorOf(this.deps.prefs().syncConnector ?? '')
-          const prefix = selected?.config.prefix || this.deps.libraryId?.()
-          const next = addConnector(this.connectorState(), {
-            kind: decl.kind,
-            name: t(decl.label),
-            ...(prefix ? { config: { prefix } } : {}),
-          })
+          const next = addConnector(this.connectorState(), { kind: decl.kind, name: t(decl.label) })
           this.deps.patchConnectors(next)
           this.render()
         })

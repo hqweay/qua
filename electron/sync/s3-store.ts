@@ -11,7 +11,7 @@
  * ## 三条与协议有关的形状
  *
  * 1. **名字即地址**：键原样拼进 URL 路径（已按 RFC 3986 编码）。我们的键只含
- *    `[A-Za-z0-9/_.-]`（包名是 `dev/<dev>/log/<seq12>`），不需要额外处理。
+ *    `[A-Za-z0-9/_.-]`（包名是 `logs/<dev>/<seq12>`），不需要额外处理。
  * 2. **LIST 用 `ListObjectsV2`**：返回按 key 字典序排列，正是我们需要的
  *    「按名字排序即按序号排序」。
  * 3. **DELETE 幂等**：S3 对不存在的 key 返回 204，正好符合 GC 的语义
@@ -34,13 +34,6 @@ export interface S3Config {
   bucket: string
   accessKeyId: string
   secretAccessKey: string
-  /**
-   * 库在这个桶里的前缀（多库共用一个桶时靠它分开）。
-   *
-   * 为什么必填而不是可选：缺省成空串会让「配错桶」变成「悄悄写进别人的库」——
-   * 一个显式前缀让这件事至少是可读的。
-   */
-  prefix: string
   /**
    * 路径风格 vs 虚拟主机风格。
    *
@@ -101,7 +94,7 @@ export interface SignedRequest {
  */
 export function signRequest(args: {
   method: 'GET' | 'PUT' | 'DELETE'
-  /** 完整 URL（已含 bucket 与前缀） */
+  /** 完整 URL（已含 bucket） */
   url: string
   /** 已排序的查询串（不含 `?`）；空 ⇒ 空串 */
   query: string
@@ -167,8 +160,9 @@ function amzDates(now: Date): { amzDate: string; dateStamp: string } {
 /**
  * **S3 实现**（`RemoteStore`）。
  *
- * 所有键都自动加上配置里的 `prefix`——于是「多库共用一个桶」只是配不同的前缀，
- * 不需要在协议层引入「库 id」这个概念。
+ * 键就是桶内路径：**一个桶服务一个库**（同思源的 S3 同步——它也没有可配的前缀，
+ * 多工作区靠换桶而不是换目录）。桶根的固定命名空间：`logs/`、`snapshots/`、
+ * `blob/`、`assets/`、`lib/meta`。
  */
 export class S3Store implements RemoteStore {
   private readonly cfg: S3Config
@@ -184,7 +178,7 @@ export class S3Store implements RemoteStore {
   /** 一个键的完整 URL（路径风格 or 虚拟主机风格） */
   private urlOf(key: string): string {
     const base = this.cfg.endpoint.replace(/\/+$/, '')
-    const path = `${this.cfg.prefix.replace(/^\/+|\/+$/g, '')}/${key}`.replace(/^\/+/, '')
+    const path = key.replace(/^\/+/, '')
     if (this.cfg.forcePathStyle === false) {
       const u = new URL(base)
       u.host = `${this.cfg.bucket}.${u.host}`
@@ -238,24 +232,15 @@ export class S3Store implements RemoteStore {
   /**
    * **列一个前缀下的键**（`ListObjectsV2`，自动翻页）。
    *
-   * `prefix` 是**逻辑前缀**（`dev/`），实际查询时加上配置前缀。
-   * 返回的键**去掉配置前缀**——上层看到的是「库内路径」，不是「桶内路径」。
-   * 这条分界让「换桶／换前缀」不需要改协议层。
+   * `prefix` 是桶内的真实前缀（`logs/`）；返回的键就是桶内路径。
    */
   async list(prefix: string): Promise<string[]> {
-    const cfgPrefix = this.cfg.prefix.replace(/^\/+|\/+$/g, '')
-    const full = `${cfgPrefix}/${prefix}`.replace(/^\/+/, '')
     const out: string[] = []
     let token: string | undefined
     for (;;) {
-      const xml = await this.listPage(full, token, 1000)
+      const xml = await this.listPage(prefix, token, 1000)
       for (const m of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) {
-        const key = decodeXmlEntities(m[1]!)
-        /**
-         * **只剥配置前缀，保留逻辑前缀**：上层看到的是「库内路径」(`dev/a/log/…`)。
-         * 剥掉逻辑前缀会让调用方拿到 `a/log/…`——它再拼自己的前缀就拼错了。
-         */
-        out.push(cfgPrefix !== '' && key.startsWith(`${cfgPrefix}/`) ? key.slice(cfgPrefix.length + 1) : key)
+        out.push(decodeXmlEntities(m[1]!))
       }
       const truncated = /<IsTruncated>true<\/IsTruncated>/.test(xml)
       if (!truncated) break
@@ -272,22 +257,19 @@ export class S3Store implements RemoteStore {
    * 为什么单开而不是调 `list('')`：`list` 会把整个桶翻完（1000/页），
    * 「测连接」不该为了回答一件事走一遍大桶。这一次请求已经能一起验掉
    * endpoint／区域／凭据签名／桶名／列权限——失败码再区分是哪一样。
-   *
-   * 前缀只让它与真实读路径同形：前缀不存在也是 200 空列表，
-   * 所以探针**验不出「前缀存在」**，只能验「这套配置能列」。
    */
   async probe(): Promise<void> {
-    const cfgPrefix = this.cfg.prefix.replace(/^\/+|\/+$/g, '')
-    await this.listPage(cfgPrefix === '' ? '' : `${cfgPrefix}/`, undefined, 1)
+    await this.listPage('', undefined, 1)
   }
 
   /** 发一页 ListObjectsV2（签名 ＋ GET）；不合法状态抛 `S3Error` */
   private async listPage(prefix: string, token: string | undefined, maxKeys: number): Promise<string> {
     const params: [string, string][] = [
       ['list-type', '2'],
-      ['prefix', prefix],
       ['max-keys', String(maxKeys)],
     ]
+    // 空前缀（探针／列桶根）就别发这个参数：`prefix=` 与「没有前缀」语义相同，少一段噪音
+    if (prefix !== '') params.push(['prefix', prefix])
     if (token) params.push(['continuation-token', token])
     params.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     const query = params.map(([k, v]) => `${uriEncode(k)}=${uriEncode(v)}`).join('&')
