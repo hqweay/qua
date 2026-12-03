@@ -235,6 +235,20 @@ test('改：整份扁平表单写回，密钥被拆到返回值那一半', () =>
   assert.deepEqual(r.state.records[0]!.secretFields, ['secretAccessKey'], '记录里只有「填过没有」')
 })
 
+test('改：不带密钥值的写回不抹掉「密钥填过没有」的元信息', () => {
+  let s = addConnector(EMPTY_CONNECTORS, { kind: 's3', name: 'x', id: 'c1' })
+  // 第一次：填入密钥（值交给钥匙串）
+  const first = updateConnector(s, 'c1', { ...flatValues(s, 'c1'), secretAccessKey: 'SK' }, 'x')
+  s = first.state
+  // 第二次：只改普通字段——值里没有密钥，不能被当成「清掉」
+  const second = updateConnector(s, 'c1', { ...flatValues(s, 'c1'), endpoint: 'https://new.test' }, 'x')
+  assert.deepEqual(second.state.records[0]!.secretFields, ['secretAccessKey'], '元信息要留着')
+  assert.deepEqual(second.secrets, {}, '没有新密钥，就不要再往钥匙串写一次')
+  // 改名同理
+  const renamed = updateConnector(second.state, 'c1', flatValues(second.state, 'c1'), '新名字')
+  assert.deepEqual(renamed.state.records[0]!.secretFields, ['secretAccessKey'])
+})
+
 test('改：不存在的 id ⇒ 原样返回（不抛）', () => {
   const s = s3s(EMPTY_CONNECTORS, 'x', 'c1')
   const r = updateConnector(s, 'nope', {}, 'y')

@@ -381,9 +381,16 @@ export function updateConnector(
   const record = state.records.find((r) => r.id === id)
   if (!record) return { state, secrets: {} }
   const { config, secretFields, secrets } = splitByDecl(record.kind, values)
+  /**
+   * **密钥「缺席」＝不改**：表单永远拿不到密钥值（它在钥匙串里），
+   * 所以不能用「这次没带这个键」推断「用户清掉了」——否则改一次名字或普通字段，
+   * 都会把「这一格有值」的元信息抹掉，下一屏又把它标成必填。
+   */
+  const kept = (record.secretFields ?? []).filter((k) => values[k] === undefined || values[k] === '')
+  const nextSecretFields = [...new Set([...secretFields, ...kept])]
   return {
     state: {
-      records: state.records.map((r) => (r.id === id ? { ...r, name, config, secretFields } : r)),
+      records: state.records.map((r) => (r.id === id ? { ...r, name, config, secretFields: nextSecretFields } : r)),
     },
     secrets,
   }
