@@ -36,7 +36,7 @@ import {
 } from './key-store.ts'
 import type { S3Config } from './s3-store.ts'
 import { S3Store } from './s3-store.ts'
-import type { ConnectorState } from '../../src/core/connectors/connectors.ts'
+import type { ConnectorRecord, ConnectorState } from '../../src/core/connectors/connectors.ts'
 import { resolveConnector, type ResolveResult } from '../../src/core/connectors/connectors.ts'
 import { s3ConfigOf } from './connector-s3.ts'
 import {
@@ -108,9 +108,12 @@ export class SyncService {
    *
    * 为什么住在这里而不是每次现造：IPC 的存储 handler 要反复用它
    * （put／get／list／delete 各一次）。每次现造会让每个对象都重新解析一遍连接器，
-   * 而连接器解析要读设备状态。
+   * 而连接器解析要读设备状态与钥匙串。
+   *
+   * ⚠️ **带上是哪条连接器造的**：选择是库态，用户中途换桶时没有「推记录」这一下
+   * （记录没变），只靠 `setConnectors` 作废缓存会漏掉这一路——那样换了桶还在写旧桶。
    */
-  private store: S3Store | null = null
+  private store: { connectorId: string; value: S3Store } | null = null
 
   /** 本次会话解开的 RK（进程退出即消失） */
   private rootKey: Uint8Array | null = null
@@ -159,22 +162,33 @@ export class SyncService {
   private connectorStore(): S3Store | null {
     const resolved = this.resolvedConnector()
     if (!resolved?.ok) return null
+    return this.storeOf(resolved.value.record)
+  }
+
+  /** 一条已解析的记录 → 存储；凭据取不到（换机器 / 钥匙串被清）⇒ `null`，让用户重填 */
+  private storeOf(record: ConnectorRecord): S3Store | null {
     /**
      * **凭据从钥匙串取**（不是从记录里）——记录里没有它。
-     * 取不到（换机器 / 钥匙串被清）⇒ 这条连接器不可用，让用户重填。
      */
-    const secrets = readConnectorSecrets({ userDataDir: this.userDataDir }, resolved.value.record.id)
+    const secrets = readConnectorSecrets({ userDataDir: this.userDataDir }, record.id)
     if (!secrets) return null
-    const missing = (resolved.value.record.secretFields ?? []).filter((k) => !(k in secrets))
+    const missing = (record.secretFields ?? []).filter((k) => !(k in secrets))
     if (missing.length > 0) return null
-    return new S3Store(s3ConfigOf(resolved.value.record, secrets))
+    return new S3Store(s3ConfigOf(record, secrets))
   }
 
   currentStore(): S3Store | null {
     if (!this.rootKey) return null
-    if (this.store) return this.store
-    this.store = this.connectorStore()
-    return this.store
+    const resolved = this.resolvedConnector()
+    if (!resolved?.ok) {
+      this.store = null
+      return null
+    }
+    // 缓存按**连接器 id** 认：换了桶要立刻用新桶（缓存按「有没有 store」认会一直写旧桶）
+    if (this.store?.connectorId === resolved.value.record.id) return this.store.value
+    const built = this.storeOf(resolved.value.record)
+    this.store = built ? { connectorId: resolved.value.record.id, value: built } : null
+    return built
   }
 
   /** 换连接器之后要让存储失效（下一次现造） */

@@ -19,6 +19,7 @@
 import type { FoldState } from '../model/model.ts'
 import type { Change, CommitBatch, StoragePort } from './port.ts'
 import { normalizePrefs, type Prefs } from './prefs.ts'
+import { LIBRARY_STATE_KEY } from './library-keys.ts'
 
 /**
  * 设备状态的落盘键。
@@ -30,9 +31,11 @@ export const DEVICE_KEY = 'qua.device'
 
 /**
  * 库的 `settings` 表里，**跟库走的那份视图状态**的键（一份 JSON）。
- * 这是库级 settings 的第一个消费者；键只在这个表里需要唯一，所以取短名。
+ *
+ * 定义住在零依赖叶子 `library-keys.ts`：桌面主进程也要读这份设置（「这个库同步到哪」），
+ * 而它不能拖进整张设备状态。这里只转发，键仍然只有一个来源。
  */
-export const LIBRARY_STATE_KEY = 'view-state'
+export { LIBRARY_STATE_KEY }
 
 /** 库侧设置的最小面（桌面宿主 preload 暴露的 `qua.getSetting`／`setSetting`；web 宿主没有） */
 export interface LibrarySettingsSource {

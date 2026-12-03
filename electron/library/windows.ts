@@ -35,6 +35,7 @@ import {
   type SyncIpcDeps,
 } from '../sync/ipc-handlers.ts'
 import type { ConnectorState } from '../../src/core/connectors/connectors.ts'
+import { LIBRARY_STATE_KEY, syncConnectorInLibraryState } from '../../src/core/storage/library-keys.ts'
 
 /**
  * 渲染层推上来的连接器形状校验（只收非密钥字段）。
@@ -80,6 +81,27 @@ function normalizeSecretBag(raw: unknown): Record<string, string> | null {
     if (typeof v === 'string') out[k] = v
   }
   return out
+}
+
+/**
+ * **这个库同步到哪**（主进程侧读同一份库设置）。
+ *
+ * 选择是库态：渲染层把连接器 id 写进库 `settings` 那份视图状态（`LIBRARY_STATE_KEY`），
+ * 主进程直接读同一个库的 settings 表。**不另存一份内存副本**——副本会在「用户选了、
+ * 还没轮到落盘」的窗口里与盘上分叉，而分叉的症状恰好是这里答「没选」，
+ * 同步于是报一个与用户操作无关的失败。
+ *
+ * 读失败／没有这一格 ⇒ 未选（它是配置缺口，不是错误）。
+ */
+function selectedConnectorOf(session: RepoSession): string | undefined {
+  try {
+    const rows = session.db
+      .prepare('select value from settings where key = ?')
+      .all(LIBRARY_STATE_KEY) as { value: string }[]
+    return syncConnectorInLibraryState(rows[0]?.value)
+  } catch {
+    return undefined
+  }
 }
 import {
   DB_SCHEMA_VERSION,
@@ -151,8 +173,6 @@ export interface LibraryManagerDeps {
    * 「最近的库」这类**构建时快照**的消费者靠它重建自己，否则永远停在启动那一刻。
    */
   onRegistryChanged?: () => void
-  /** 某个库选中的连接器 id（库态；`undefined` ＝ 未选） */
-  syncConnector?: (libraryId: string) => string | undefined
   /** 应用数据目录（钥匙串文件住这里，与库目录无关） */
   userDataDir: string
 }
@@ -249,7 +269,8 @@ export class LibraryManager {
         libraryDir: session.dir,
         userDataDir: this.deps.userDataDir,
         libraryId: session.id,
-        selectedConnector: () => this.deps.syncConnector?.(session.id),
+        // 选择是库态，主进程从同一个库的 settings 读（渲染层写、这里读，只有一份）
+        selectedConnector: () => selectedConnectorOf(session),
       }),
     )
   }
@@ -845,8 +866,9 @@ export class LibraryManager {
     /**
      * **渲染层推连接器上来**（只含非密钥字段）。
      *
-     * 为什么由渲染层推：连接器是设备状态，住在渲染层偏好里；主进程不认识那份形状。
-     * 推上来之后主进程才解析得出「选中的那条是什么」。
+     * 为什么由渲染层推：连接器记录是设备状态，住在渲染层偏好里；主进程不认识那份形状。
+     * ⚠️ 推上来的**只有记录**；「这个库选的是哪条」是库态，主进程从库 settings 自己读
+     * （见 `selectedConnectorOf`）——两条来源各管一件事，不同步的两份选择是 bug 温床。
      */
     ipcMain.handle('qua:sync/set-connectors', (e, records: unknown) => {
       const svc = syncOf(e)
