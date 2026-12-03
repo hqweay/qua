@@ -56,6 +56,8 @@ export interface LibraryBridge {
   syncSetConnectors?(state: unknown): Promise<unknown>
   syncSetConnectorSecrets?(id: string, secrets: Record<string, string>): Promise<unknown>
   syncDropConnectorSecrets?(id: string): Promise<unknown>
+  syncAssets?(referenced: string[]): Promise<unknown>
+  syncAssetManifest?(manifest: unknown): Promise<unknown>
   syncReady?(): Promise<unknown>
   syncMarkSynced?(at: number): Promise<unknown>
   /** 引擎的六个端口（字节走 ArrayBuffer） */

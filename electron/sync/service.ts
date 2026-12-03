@@ -39,6 +39,15 @@ import { S3Store } from './s3-store.ts'
 import type { ConnectorState } from '../../src/core/connectors/connectors.ts'
 import { resolveConnector, type ResolveResult } from '../../src/core/connectors/connectors.ts'
 import { s3ConfigOf } from './connector-s3.ts'
+import {
+  ASSET_MANIFEST_PREFIX,
+  syncAssets,
+  type AssetManifest,
+  type AssetSyncDeps,
+  type AssetSyncResult,
+} from './assets-sync.ts'
+import { deriveSubkeys, open, sealContent } from './envelope.ts'
+import type { Sealer } from '../../src/core/sync/engine.ts'
 
 /** 一次同步的结果（给 UI 的形状：不抛异常） */
 export type SyncRunResult = { ok: true; packs: number; ops: number } | { ok: false; reason: string }
@@ -253,9 +262,100 @@ export class SyncService {
     return { ok: true, packs: 0, ops: 0 }
   }
 
+  /**
+   * **跑一轮资产同步**（主进程：它持有字节与存储）。
+   *
+   * 为什么资产不像格那样在渲染层编排：格的编排要理解合并语义（模型在渲染层）；
+   * 资产的编排只需要「hash 集合差」，而字节在主进程。把字节搬去渲染层
+   * 只为跑一个集合差，是拿「大块数据跨进程」换「一点点对称」。
+   *
+   * `referenced` 由渲染层从格算出来（它知道正文里引用了什么），
+   * 主进程只负责按 hash 搬字节。
+   */
+  async syncAssets(deps: { assets: AssetSyncDeps['local']; read: AssetSyncDeps['read']; write: AssetSyncDeps['write']; referenced: readonly string[] }): Promise<AssetSyncResult> {
+    const store = this.currentStore()
+    if (!store) return { uploaded: 0, downloaded: 0, missing: [] }
+    const rk = this.rootKey
+    if (!rk) return { uploaded: 0, downloaded: 0, missing: [] }
+    return syncAssets({
+      deps: {
+        store,
+        sealer: this.sealerFor(rk),
+        epoch: this.keyState()?.epoch ?? 1,
+        local: deps.assets,
+        read: deps.read,
+        write: deps.write,
+        remoteManifests: () => this.readAssetManifests(store),
+      },
+      referenced: deps.referenced,
+    })
+  }
+
+  /**
+   * **远端有哪些资产 manifest**。
+   *
+   * 每个 manifest 是一个内容对象（`blob/<HMAC>`），名字由内容算——
+   * 但「按内容算名字」需要先有内容，所以 manifest 不能靠名字找到。
+   * ⇒ manifest 存在**唯一对象**命名空间（`assets/<hash>`），hash 就是资产 hash。
+   */
+  private async readAssetManifests(store: S3Store): Promise<Map<string, AssetManifest>> {
+    const out = new Map<string, AssetManifest>()
+    const names = await store.list(ASSET_MANIFEST_PREFIX)
+    const sealer = this.sealerFor(this.rootKey!)
+    const epoch = this.keyState()?.epoch ?? 1
+    for (const name of names) {
+      // 名字形如 `assets/<资产hash>`；取 hash 那一段
+      const hash = name.slice(ASSET_MANIFEST_PREFIX.length)
+      if (hash === '') continue
+      const bytes = await store.get(`${ASSET_MANIFEST_PREFIX}${hash}`)
+      if (!bytes) continue
+      const plain = await sealer.openContent('blob', epoch, bytes)
+      if (!plain) continue
+      try {
+        const m = JSON.parse(new TextDecoder().decode(plain)) as AssetManifest
+        if (typeof m.hash === 'string' && Array.isArray(m.chunks)) out.set(m.hash, m)
+      } catch {
+        // 坏 manifest：跳过（那份资产会被当成「远端没有」，重新上传）
+      }
+    }
+    return out
+  }
+
+  /** 写一份 manifest（`assets/<资产hash>`，内容寻址加密、以 hash 命名） */
+  async writeAssetManifest(manifest: AssetManifest): Promise<void> {
+    const store = this.currentStore()
+    const rk = this.rootKey
+    if (!store || !rk) return
+    const sealer = this.sealerFor(rk)
+    const plain = new TextEncoder().encode(JSON.stringify(manifest))
+    const sealed = await sealer.sealContent('blob', this.keyState()?.epoch ?? 1, plain)
+    await store.put(`${ASSET_MANIFEST_PREFIX}${manifest.hash}`, sealed.bytes)
+  }
+
   /** 渲染层跑完一轮之后报一次（只为让「上次同步」有值） */
   markSynced(at: number): void {
     this.lastSyncAt = at
+  }
+
+  /** 造一个 sealer（用当前 RK 派生的子钥） */
+  private sealerFor(rootKey: Uint8Array): Sealer {
+    const keys = deriveSubkeys(rootKey)
+    return {
+      async sealContent(kind, epoch, plain) {
+        const s = sealContent(keys, kind, epoch, plain)
+        return { name: s.name, bytes: s.bytes }
+      },
+      async openContent(kind, epoch, bytes) {
+        const r = open(keys, kind, epoch, bytes)
+        return r.ok ? r.plain : null
+      },
+      async sealUnique() {
+        throw new Error('sync: sealUnique not used for assets')
+      },
+      async openUnique() {
+        throw new Error('sync: openUnique not used for assets')
+      },
+    }
   }
 
   /** 供 IPC handler：当前的 RK（没解锁 ⇒ `null`）；**不跨进程传值** */

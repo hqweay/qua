@@ -849,6 +849,42 @@ export class LibraryManager {
     })
 
     /**
+     * **跑一轮资产同步**（主进程持有字节与存储）。
+     *
+     * `referenced` 由渲染层从格算出来（它知道正文引用了什么）；
+     * 主进程按 hash 搬字节。判据是「大块数据不跨进程」。
+     */
+    ipcMain.handle('qua:sync/assets', async (e, referenced: unknown) => {
+      const svc = syncOf(e)
+      const s = sessionOf(e)
+      if (!svc || !s) return { ok: false, error: 'no-library' }
+      const refs = Array.isArray(referenced) ? referenced.filter((x): x is string => typeof x === 'string') : []
+      try {
+        const r = await svc.syncAssets({
+          assets: () => new Map(s.assets.rows().map((m) => [m.hash, m.mime])),
+          read: (hash) => s.assets.read(hash),
+          write: (hash, bytes, mime) => s.assets.putByHash(hash, bytes, mime),
+          referenced: refs,
+        })
+        return { ok: true, ...r }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    })
+
+    /** 写一份资产 manifest（资产同步自己收尾时调） */
+    ipcMain.handle('qua:sync/asset-manifest', async (e, manifest: unknown) => {
+      const svc = syncOf(e)
+      if (!svc || manifest === null || typeof manifest !== 'object') return { ok: false, error: 'bad-args' }
+      try {
+        await svc.writeAssetManifest(manifest as never)
+        return { ok: true }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    })
+
+    /**
      * **能不能同步**（渲染层跑引擎之前问一次）。
      *
      * 主进程只回答前置条件，不跑引擎——合并要理解「格」，而模型在渲染层。
@@ -965,6 +1001,40 @@ export class LibraryManager {
     ipcMain.handle('qua:assets/index', (e) => {
       const s = sessionOf(e)
       return s ? { status: 'ok', rows: s.assets.rows() } : { status: 'no-library' }
+    })
+
+    /**
+     * **读一份资产的字节**（同步上传要它）。
+     *
+     * 按 hash 而不是路径：路径是本地实现细节（分桶、后缀），交给同步层
+     * 会让「换一个存储实现」变成「改同步」。
+     */
+    ipcMain.handle('qua:assets/read', (e, hash: unknown) => {
+      const s = sessionOf(e)
+      if (!s || typeof hash !== 'string') return { ok: false, error: 'bad-args' }
+      const bytes = s.assets.read(hash)
+      if (!bytes) return { ok: false, missing: true }
+      const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+      return { ok: true, bytes: buf }
+    })
+
+    /** **按 hash 落一份字节**（同步下载要它）；字节与 hash 不符会被拒 */
+    ipcMain.handle('qua:assets/put-by-hash', (e, hash: unknown, bytes: unknown, mime: unknown) => {
+      const s = sessionOf(e)
+      if (!s || typeof hash !== 'string' || typeof mime !== 'string') return { ok: false, error: 'bad-args' }
+      const raw =
+        bytes instanceof ArrayBuffer
+          ? new Uint8Array(bytes)
+          : ArrayBuffer.isView(bytes)
+            ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+            : null
+      if (!raw) return { ok: false, error: 'bad-bytes' }
+      try {
+        s.assets.putByHash(hash, raw, mime)
+        return { ok: true }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
     })
 
     ipcMain.handle('qua:assets/put', async (e, bytes: unknown, mime: unknown, dims: unknown) => {

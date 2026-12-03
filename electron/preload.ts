@@ -161,6 +161,11 @@ const qua = {
   syncDropConnectorSecrets: (id: string): Promise<unknown> =>
     ipcRenderer.invoke('qua:sync/drop-connector-secrets', id),
 
+  /** 跑一轮资产同步（主进程持有字节与存储；referenced 由渲染层从格算） */
+  syncAssets: (referenced: string[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/assets', referenced),
+  /** 写一份资产 manifest */
+  syncAssetManifest: (manifest: unknown): Promise<unknown> => ipcRenderer.invoke('qua:sync/asset-manifest', manifest),
+
   /** 能不能同步（渲染层跑引擎之前问一次） */
   syncReady: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/ready'),
   /** 跑完一轮之后报一次（只为让「上次同步」有值） */
@@ -184,6 +189,11 @@ const qua = {
 
   /** 资产（内容寻址；字节走 ArrayBuffer；地址由主进程的 `qua-asset://` 协议接住） */
   assetIndex: (): Promise<unknown> => ipcRenderer.invoke('qua:assets/index'),
+  /** 读一份资产的字节（同步上传要它）；按 hash，不按路径 */
+  assetRead: (hash: string): Promise<unknown> => ipcRenderer.invoke('qua:assets/read', hash),
+  /** 按 hash 落一份字节（同步下载要它）；字节与 hash 不符会被拒 */
+  assetPutByHash: (hash: string, bytes: ArrayBuffer, mime: string): Promise<unknown> =>
+    ipcRenderer.invoke('qua:assets/put-by-hash', hash, bytes, mime),
   assetPut: (bytes: ArrayBuffer, mime: string, dims?: { w?: number; h?: number }): Promise<unknown> =>
     ipcRenderer.invoke('qua:assets/put', bytes, mime, dims ?? {}),
 

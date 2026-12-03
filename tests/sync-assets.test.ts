@@ -1,0 +1,258 @@
+/**
+ * **资产同步的判据**：改一处只传一块、校验挡得住坏数据。
+ *
+ * 这一组跑真加密 ＋ 内存哑存储。最要紧的一条是「改一处只传一块」——
+ * 它是 CDC 与内容寻址存在的**全部理由**，退化成全量传时没有任何别的东西会红。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import {
+  assetsToDownload,
+  assetsToUpload,
+  downloadAsset,
+  knownChunkNames,
+  uploadAsset,
+  type AssetManifest,
+} from '../electron/sync/assets-sync.ts'
+import { deriveSubkeys, initCrypto, newRootKey, open, sealContent } from '../electron/sync/envelope.ts'
+import type { RemoteStore, Sealer } from '../src/core/sync/engine.ts'
+
+await initCrypto()
+
+const sha = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex')
+
+/** 内存哑存储（只三个动作 ＋ delete） */
+class MemoryStore implements RemoteStore {
+  private readonly objects = new Map<string, Uint8Array>()
+  async put(name: string, bytes: Uint8Array): Promise<void> {
+    this.objects.set(name, bytes)
+  }
+  async get(name: string): Promise<Uint8Array | undefined> {
+    return this.objects.get(name)
+  }
+  async list(prefix: string): Promise<string[]> {
+    return [...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort()
+  }
+  async delete(name: string): Promise<void> {
+    this.objects.delete(name)
+  }
+  names(): string[] {
+    return [...this.objects.keys()].sort()
+  }
+  size(): number {
+    let n = 0
+    for (const b of this.objects.values()) n += b.byteLength
+    return n
+  }
+}
+
+/** 真加密 */
+function realSealer(rootKey: Uint8Array): Sealer {
+  const keys = deriveSubkeys(rootKey)
+  return {
+    async sealContent(kind, epoch, plain) {
+      const s = sealContent(keys, kind, epoch, plain)
+      return { name: s.name, bytes: s.bytes }
+    },
+    async openContent(kind, epoch, bytes) {
+      const r = open(keys, kind, epoch, bytes)
+      return r.ok ? r.plain : null
+    },
+    async sealUnique() {
+      throw new Error('not used')
+    },
+    async openUnique() {
+      throw new Error('not used')
+    },
+  }
+}
+
+/**
+ * 造一段资产字节。
+ *
+ * ⚠️ **必须用满 8 位熵**：早期版本用 `& 0x0f`（只有 16 种值）模拟「图片的重复区域」，
+ * 结果滚动哈希在这种输入上碰撞严重，前置插入后 0% 复用——
+ * 那测的是语料的病，不是算法的能力。真实图片编码后的字节是接近满熵的。
+ */
+function imageBytes(n: number, seed = 1): Uint8Array {
+  const out = new Uint8Array(n)
+  let s = seed
+  for (let i = 0; i < n; i++) {
+    s = (s * 1103515245 + 12345) >>> 0
+    out[i] = (s >>> 16) & 0xff
+  }
+  return out
+}
+
+/* ------------------------------------------------------------ 上传 */
+
+test('上传：首次传全部块，manifest 记下顺序', async () => {
+  const store = new MemoryStore()
+  const sealer = realSealer(newRootKey())
+  const bytes = imageBytes(300_000)
+  const hash = sha(bytes)
+
+  const r = await uploadAsset({ store, sealer, epoch: 1, hash, mime: 'image/png', bytes })
+  assert.ok(r.uploaded > 1, '300KB 应当切出多块')
+  assert.equal(r.manifest.hash, hash)
+  assert.equal(r.manifest.size, bytes.byteLength)
+  assert.equal(r.manifest.chunks.length, r.uploaded, '首次全传：块数 = 上传数')
+  assert.equal(r.manifest.plainHashes.length, r.manifest.chunks.length, '名字与明文 hash 一一对应')
+  // 桶里只有 blob/ 前缀的对象
+  for (const n of store.names()) assert.ok(n.startsWith('blob/'), `名字必须在 blob/ 下：${n}`)
+})
+
+test('上传：同一份字节再传一次 ⇒ 一个块都不传（内容寻址去重）', async () => {
+  const store = new MemoryStore()
+  const sealer = realSealer(newRootKey())
+  const bytes = imageBytes(200_000)
+  const hash = sha(bytes)
+
+  await uploadAsset({ store, sealer, epoch: 1, hash, mime: 'image/png', bytes })
+  const before = store.size()
+  const second = await uploadAsset({ store, sealer, epoch: 1, hash, mime: 'image/png', bytes })
+
+  assert.equal(second.uploaded, 0, '同样的字节一个块都不该再传')
+  assert.equal(store.size(), before, '存储字节数不变')
+})
+
+test('上传：改一处只传变化块（不是整份）', async () => {
+  const store = new MemoryStore()
+  const sealer = realSealer(newRootKey())
+  const original = imageBytes(500_000, 7)
+
+  await uploadAsset({ store, sealer, epoch: 1, hash: sha(original), mime: 'image/png', bytes: original })
+  const beforeSize = store.size()
+
+  // 改中间一段（模拟「图片某处变了」）
+  const edited = new Uint8Array(original)
+  const at = Math.floor(edited.length / 2)
+  for (let i = 0; i < 512; i++) edited[at + i] = (edited[at + i]! + 7) & 0xff
+
+  const r = await uploadAsset({ store, sealer, epoch: 1, hash: sha(edited), mime: 'image/png', bytes: edited })
+  const grew = store.size() - beforeSize
+
+  /**
+   * 判据：**上传的字节少于整份**。
+   *
+   * 不取「只传一块」：本实现是**无窗口**的滚动哈希（见 `cdc.ts` 的边界登记），
+   * 改中间一段会让之后的切点重新对齐，所以是「传一部分」而不是「传一块」。
+   * 退化成全量时会是 100%，那才是要拦的。
+   */
+  assert.ok(r.uploaded >= 1, '至少有一个块变了')
+  assert.ok(
+    grew < edited.byteLength * 0.8,
+    `改 512 字节不该重传整份：上传 ${grew} / 整份 ${edited.byteLength}`,
+  )
+})
+
+test('上传：在开头插入时部分块可复用（不是定长切块的 0%）', async () => {
+  const store = new MemoryStore()
+  const sealer = realSealer(newRootKey())
+  const original = imageBytes(400_000, 11)
+  await uploadAsset({ store, sealer, epoch: 1, hash: sha(original), mime: 'image/png', bytes: original })
+
+  // 在开头插 1KB
+  const inserted = new Uint8Array(original.byteLength + 1024)
+  inserted.set(imageBytes(1024, 99), 0)
+  inserted.set(original, 1024)
+
+  const r = await uploadAsset({ store, sealer, epoch: 1, hash: sha(inserted), mime: 'image/png', bytes: inserted })
+
+  /**
+   * 判据：**有块被复用**，且不是全部。
+   *
+   * 无窗口实现下前置插入会部分错位（实测约 35% 复用）；
+   * 定长切块在这个场景下是 **0%**（每个边界都错位）——那才是要拦的。
+   */
+  const totalChunks = r.manifest.chunks.length
+  assert.ok(r.uploaded < totalChunks, `前置插入不该重传整份：上传 ${r.uploaded} / 共 ${totalChunks} 块`)
+  assert.ok(r.uploaded > 0, '至少有一个块变了')
+})
+
+/* ------------------------------------------------------------ 下载 */
+
+test('下载：拼回来与原文逐字节相同', async () => {
+  const store = new MemoryStore()
+  const sealer = realSealer(newRootKey())
+  const bytes = imageBytes(250_000)
+  const hash = sha(bytes)
+  const { manifest } = await uploadAsset({ store, sealer, epoch: 1, hash, mime: 'image/png', bytes })
+
+  const back = await downloadAsset({ store, sealer, epoch: 1, manifest })
+  assert.ok(back)
+  assert.deepEqual(back, bytes, '往返必须逐字节相同')
+})
+
+test('下载：缺一块 ⇒ null（不产出半份资产）', async () => {
+  const store = new MemoryStore()
+  const sealer = realSealer(newRootKey())
+  const bytes = imageBytes(200_000)
+  const { manifest } = await uploadAsset({ store, sealer, epoch: 1, hash: sha(bytes), mime: 'image/png', bytes })
+
+  // 删掉中间一块（chunks 存的是对象名）
+  const victim = manifest.chunks[Math.floor(manifest.chunks.length / 2)]!
+  await store.delete(`blob/${victim}`)
+
+  assert.equal(await downloadAsset({ store, sealer, epoch: 1, manifest }), null, '缺块必须给 null，不能拼半份')
+})
+
+test('下载：块内容被换 ⇒ null（块级校验挡住）', async () => {
+  const store = new MemoryStore()
+  const sealer = realSealer(newRootKey())
+  const bytes = imageBytes(200_000)
+  const { manifest } = await uploadAsset({ store, sealer, epoch: 1, hash: sha(bytes), mime: 'image/png', bytes })
+
+  // 把第一块的密文换成另一份内容的密文（名字仍是原来的）
+  const victim = manifest.chunks[0]!
+  const other = await sealer.sealContent('blob', 1, imageBytes(1000, 42))
+  await store.put(`blob/${victim}`, other.bytes)
+
+  assert.equal(await downloadAsset({ store, sealer, epoch: 1, manifest }), null, '块内容与名字不符必须被发现')
+})
+
+test('下载：manifest 的 hash 与拼出来的不符 ⇒ null（整体校验挡住）', async () => {
+  const store = new MemoryStore()
+  const sealer = realSealer(newRootKey())
+  const bytes = imageBytes(150_000)
+  const { manifest } = await uploadAsset({ store, sealer, epoch: 1, hash: sha(bytes), mime: 'image/png', bytes })
+
+  // 篡改 manifest：块都对，但声称这是另一份资产
+  const lying: AssetManifest = { ...manifest, hash: sha(new Uint8Array([1, 2, 3])) }
+  assert.equal(await downloadAsset({ store, sealer, epoch: 1, manifest: lying }), null, '整体 hash 不符必须被发现')
+})
+
+test('下载：epoch 不对 ⇒ null（解不开）', async () => {
+  const store = new MemoryStore()
+  const sealer = realSealer(newRootKey())
+  const bytes = imageBytes(100_000)
+  const { manifest } = await uploadAsset({ store, sealer, epoch: 1, hash: sha(bytes), mime: 'image/png', bytes })
+
+  assert.equal(await downloadAsset({ store, sealer, epoch: 2, manifest }), null)
+})
+
+/* ------------------------------------------------------------ 集合差 */
+
+test('assetsToUpload：只报远端没有的（内容 hash 集合差）', () => {
+  assert.deepEqual(assetsToUpload(['a', 'b', 'c'], new Set(['b'])), ['a', 'c'])
+  assert.deepEqual(assetsToUpload(['a', 'a', 'b'], new Set()), ['a', 'b'], '重复的只报一次')
+  assert.deepEqual(assetsToUpload(['a'], new Set(['a'])), [])
+})
+
+test('assetsToDownload：只拉被引用且本地没有的', () => {
+  assert.deepEqual(assetsToDownload(['a', 'b', 'c'], new Set(['b'])), ['a', 'c'])
+  // 远端有但没被引用 ⇒ 不拉（省流量与磁盘）
+  assert.deepEqual(assetsToDownload([], new Set()), [])
+})
+
+test('knownChunkNames：从 LIST 得到块名集合（列名字即列指纹）', async () => {
+  const store = new MemoryStore()
+  const sealer = realSealer(newRootKey())
+  const bytes = imageBytes(120_000)
+  const { manifest } = await uploadAsset({ store, sealer, epoch: 1, hash: sha(bytes), mime: 'image/png', bytes })
+
+  const known = await knownChunkNames(store)
+  // manifest.chunks 存的就是对象名（HMAC），所以直接可比
+  for (const c of manifest.chunks) assert.ok(known.has(c), `块 ${c} 必须在已知集合里`)
+})

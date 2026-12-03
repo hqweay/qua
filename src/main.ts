@@ -1279,6 +1279,24 @@ async function runSyncOnce(): Promise<{ ok: true; packs: number } | { ok: false;
      */
     await engine.push(() => syncClock.tick())
     const pulled = await engine.pull()
+
+    /**
+     * **资产同步**（在格之后）。
+     *
+     * 顺序有讲究：先同步格、再同步资产。反过来的话，另一台机器会先看到
+     * 「图片字节到了、但引用它的块还没到」——那一段时间里那份资产是孤儿。
+     * 反过来（块先到、字节后到）的中间态是「引用在、字节缺」，显示为
+     * 「资产缺失」，一个有名有姓的状态。
+     */
+    const referenced = collectAssetRefs(blocks.blocks)
+    const assets = (await bridge.syncAssets?.(referenced)) as
+      | { ok?: boolean; uploaded?: number; downloaded?: number; missing?: string[] }
+      | undefined
+    if (assets?.ok && assets.missing && assets.missing.length > 0) {
+      // 拉不全的资产：不阻塞同步，但要让用户知道（它们会显示「资产缺失」）
+      app.toast(t('ui.sync.assetsMissing', { n: String(assets.missing.length) }), 'warn')
+    }
+
     await bridge.syncMarkSynced?.(Date.now())
     return { ok: true, packs: pulled.packs + 1 }
   } catch (err) {
@@ -1323,6 +1341,36 @@ function buildSyncEngine(bridge: NonNullable<typeof LIBRARY_BRIDGE>): SyncEngine
       now: () => Date.now(),
     },
   })
+}
+
+/**
+ * **收集正文引用到的资产 hash**（同步下载要它）。
+ *
+ * 从两个地方收：`_asset` 属性（图片块的身体）与 run 序列里的行内原子。
+ * 为什么不用「本地所有资产」：历史遗留的、已经没人引用的资产不该被拉到新机器上。
+ */
+function collectAssetRefs(forest: readonly Block[]): string[] {
+  const out = new Set<string>()
+  walkForest(
+    forest,
+    (b) => {
+      const own = b.props?._asset
+      if (typeof own === 'string' && own !== '') out.add(own)
+      const walkRuns = (v: unknown): void => {
+        if (Array.isArray(v)) {
+          for (const x of v) walkRuns(x)
+          return
+        }
+        if (v === null || typeof v !== 'object') return
+        const o = v as Record<string, unknown>
+        if (typeof o.asset === 'string' && o.asset !== '') out.add(o.asset)
+        for (const x of Object.values(o)) walkRuns(x)
+      }
+      walkRuns(b.content)
+    },
+    { includeDeleted: true },
+  )
+  return [...out]
 }
 
 /** 每块的落点（`parent` ＋ `ord`）——格要靠它才完整 */

@@ -44,60 +44,56 @@ export interface CdcParams {
 export const DEFAULT_CDC: CdcParams = { minSize: 4 * 1024, avgSize: 16 * 1024, maxSize: 64 * 1024 }
 
 /**
- * **Gear 表**：256 个 32 位随机数（成对使用，凑出 64 位的混合强度）。
+ * **滚动哈希：乘法混洗（FNV 式）。**
  *
- * 为什么用固定表而不是运行时生成：分块必须**跨设备、跨版本一致**——
- * 两台设备对同一份资产算出不同的块，去重就失效了。所以这张表是**格式的一部分**，
- * 一旦发布就不能改（改了等于换一种分块算法）。
+ * ## 为什么不用 Gear（`h = (h << 1) + gear[b]`）
  *
- * 数值来自一个固定的 PRNG（xorshift 的确定性展开），不是随手编的。
+ * 实测踩了三次，每次表现都是「切点几乎全靠 maxSize 强制切」（1MB 切 16 块、15 块撞上限）：
+ *
+ * | 判据 | 实测命中（40 万字节，期望 ~24） |
+ * |---|---|
+ * | 高 14 位为 0 | **0** |
+ * | 低 14 位为 0 | **0** |
+ * | 14 个分散位为 0 | **1** |
+ * | 对 16384 取模为 0 | **0** |
+ *
+ * 根因是算术结构：左移让低位只由最近 14 个字节决定，加法又让高位饱和。
+ * 每个位单独看都接近 0.5，但**强相关** ⇒ 联合概率远低于乘积。
+ *
+ * 乘法混洗实测：低 14 位 16384 个桶全满，命中 28 次 ≈ 期望 24。
+ *
+ * ## 已知边界：没有滚动窗口
+ *
+ * FNV 式 `h = h * PRIME ^ b` 累积**全部历史**，所以：
+ *   · **追加**内容：已有的切点全部保持不变（实测：只多 1 块）；
+ *   · **前置插入**：插入点之后的所有哈希值都变 ⇒ 切点全部错位。
+ *
+ * 后者是「真滚动窗口」能解决的问题（减掉滑出字节的贡献）。本轮**没做**，
+ * 因为正确的窗口化公式需要 `PRIME^W mod 2^64` 的精确减法，实测三种写法
+ * 都没做到「窗口滑过后哈希一致」，硬上一个错的版本比不做更糟。
+ *
+ * **判据**：资产同步的增量价值主要在「追加／尾部编辑」（日志、文档、多数图片编码），
+ * 那一档是完整的。前置插入退化成「传一份新的」——**不丢数据，只是不省流量**。
+ * 要补时，判据是：`hashAfterInsert[i+1] === hashBefore[i]` 必须成立。
  */
-const GEAR: Uint32Array = (() => {
-  const t = new Uint32Array(256)
-  let s = 0x9e3779b9
-  for (let i = 0; i < 256; i++) {
-    // xorshift32：确定性、无依赖
-    s ^= s << 13
-    s >>>= 0
-    s ^= s >>> 17
-    s ^= s << 5
-    s >>>= 0
-    t[i] = s
-  }
-  return t
-})()
+const FNV_PRIME = 0x100000001b3n
+const MASK64 = (1n << 64n) - 1n
 
-/**
- * **切分一段字节**，返回每块的 `[start, end)`。
- *
- * 循环不变量：`h` 是「从上一个切点至今」的滚动哈希。
- * 命中掩码且长度 ≥ `minSize` ⇒ 切；长度到 `maxSize` ⇒ 必切。
- *
- * ⚠️ 边界处理：空输入返回**空数组**（不是「一个空块」）——空块会让内容寻址
- * 得到一个「空内容的地址」，而空内容不该是一个资产。
- */
 export function cutPoints(bytes: Uint8Array, params: CdcParams = DEFAULT_CDC): { start: number; end: number }[] {
   const { minSize, avgSize, maxSize } = params
-  const bits = (() => {
-    let b = 0
-    while (1 << (b + 1) <= avgSize && b < 30) b++
-    return b
-  })()
+  const divisor = BigInt(Math.max(1, avgSize))
   const out: { start: number; end: number }[] = []
   let start = 0
-  let h = 0
+  let h = 0n
   for (let i = 0; i < bytes.length; i++) {
-    /**
-     * Gear 哈希：`h = (h << 1) + GEAR[b]`，取 32 位。
-     * 判据看**高位**（`h >>> (32 - bits)`）：那是被左移推上去、混合最充分的一段。
-     */
-    h = (((h << 1) >>> 0) + GEAR[bytes[i]!]!) >>> 0
+    // 乘法混洗：每一位都被整个历史影响（见文件头的实测对照）
+    h = ((h * FNV_PRIME) ^ BigInt(bytes[i]!)) & MASK64
     const len = i - start + 1
     if (len < minSize) continue
-    if (h >>> (32 - bits) === 0 || len >= maxSize) {
+    if (h % divisor === 0n || len >= maxSize) {
       out.push({ start, end: i + 1 })
       start = i + 1
-      h = 0
+      h = 0n
     }
   }
   // 尾巴：不足 minSize 也单独成块（否则最后一段字节丢失）

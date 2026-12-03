@@ -1,0 +1,341 @@
+/**
+ * **资产同步**（主进程）：把本地的图片／文件按内容寻址传上桶、或从桶拉下来。
+ *
+ * ## 一句话
+ *
+ * 一个资产 ＝ 一份字节。上传时 CDC 切块、每块加密、按内容寻址只传缺的；
+ * 下载时按 manifest 把块拼回来、校验、落本地。
+ *
+ * ## 为什么资产走「块」而正文走「格」
+ *
+ * | | 单位 | 为什么 |
+ * |---|---|---|
+ * | 正文 | 格 | 合并要按格判胜负；字节切片不承载语义 |
+ * | 资产 | 内容块 | 字节没有「字段」，它只有「变没变」；切块让「改一处」只传一块 |
+ *
+ * 两者共用同一套加密（`sealContent`，内容寻址那套 AAD），所以去重成立：
+ * 同一份字节永远得到同一个名字。
+ *
+ * ## 上传流程
+ *
+ * ```
+ * 本地字节 → CDC 切块 → 每块算 sha256 → 只传服务端没有的 → 写 manifest
+ * ```
+ *
+ * `missingChunks` 的判据是「服务端已有的块指纹集合」。那个集合靠 **LIST 前缀**
+ * 得到（名字就是 HMAC(sha256)，所以列名字＝列指纹，不需要读任何对象内容）。
+ *
+ * ## 下载流程
+ *
+ * ```
+ * 读 manifest → 按块名 GET → 拼接 → 校验整体 sha256 → 落本地
+ * ```
+ *
+ * 拼接后**必须再校验一次整体 hash**：块级校验证明每一块没坏，整体校验证明
+ * 「这些块确实拼成这一份资产」——少了它，块序错、块缺失都会静默产出一份错文件。
+ */
+import { createHash } from 'node:crypto'
+import { chunkOf, sliceOf, cutPoints, DEFAULT_CDC } from '../../src/core/sync/cdc.ts'
+import type { RemoteStore, Sealer } from '../../src/core/sync/engine.ts'
+
+const sha = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex')
+
+/**
+ * **一份资产的 manifest**。
+ *
+ * ## 为什么 `chunks` 存的是**对象名**而不是明文 hash
+ *
+ * 桶里的对象名是 `HMAC(sha256(明文))`，而算它**必须先有明文**。
+ * 下载时明文在桶里，要知道名字才能 GET ⇒ 若 manifest 只存明文 hash，
+ * 就形成一个死锁：**要拿明文得先有名字，要名字得先有明文**。
+ *
+ * ⇒ `chunks` 存**名字**（可直接 GET），`plainHashes` 存明文 hash（解开后校验）。
+ * 两者一一对应，顺序相同。多存一份 32 字节的 hash 换掉一个死锁，值得。
+ */
+export interface AssetManifest {
+  /** 资产的明文 hash（本地 `assets/<hash>` 的那个 hash；整体校验用） */
+  hash: string
+  mime: string
+  size: number
+  /** 按序的**对象名**（`HMAC(sha256(明文))`；可直接拼成 `blob/<name>` 去 GET） */
+  chunks: string[]
+  /** 按序的**明文 hash**（解开每块后校验它；与 `chunks` 同序同长） */
+  plainHashes: string[]
+}
+
+/** 资产在桶里的前缀（与包／快照分开：它们是不可变对象，这套也是） */
+const ASSET_PREFIX = 'blob/'
+
+/**
+ * **manifest 的前缀**：`assets/<资产hash>`。
+ *
+ * 为什么 manifest 不放在 `blob/` 下：`blob/` 的名字由**内容**算（HMAC），
+ * 不可逆 ⇒ 无法「按资产 hash 找到它的 manifest」。
+ * 而下载时手里只有资产 hash（正文里引用的那个），所以 manifest 必须以它为名。
+ *
+ * 加密仍走内容寻址那套（AAD 不绑位置），所以同一份 manifest 永远同名同密文。
+ */
+export const ASSET_MANIFEST_PREFIX = 'assets/'
+
+/**
+ * **上传一份资产**（只传缺的块）。
+ *
+ * 返回「这次真正上传了几个块」——用于断言「改一处只传一块」。
+ */
+export async function uploadAsset(args: {
+  store: RemoteStore
+  sealer: Sealer
+  epoch: number
+  hash: string
+  mime: string
+  bytes: Uint8Array
+  /** 服务端已有的块名集合（来自 LIST）；缺省 ⇒ 现查一次 */
+  known?: ReadonlySet<string>
+}): Promise<{ uploaded: number; manifest: AssetManifest }> {
+  const chunks = chunkOf(args.bytes, sha, DEFAULT_CDC)
+  /**
+   * 每块先算一次 `sealContent`：它同时给出**对象名**（去重用）与密文。
+   * 名字是确定性的，所以算它不产生任何上传。
+   */
+  const sealedChunks = await Promise.all(
+    chunks.map((c) => args.sealer.sealContent('blob', args.epoch, sliceOf(args.bytes, c))),
+  )
+  const manifest: AssetManifest = {
+    hash: args.hash,
+    mime: args.mime,
+    size: args.bytes.byteLength,
+    chunks: sealedChunks.map((s) => s.name),
+    plainHashes: chunks.map((c) => c.hash),
+  }
+
+  /**
+   * **比对的是「桶里的名字」，不是明文 hash**。
+   *
+   * 桶里的名字是 `HMAC(sha256(明文))`（`sealContent` 算的），而 manifest 里存的是
+   * 明文 `sha256`（它要能自校验）。两者不是同一个值——直接比会永远「全缺」，
+   * 于是每次上传都重传整份资产，而去重静默失效。
+   *
+   * 折法是：对每个块的**明文**先算一次 `sealContent` 拿到名字，再与已知集合比。
+   * 名字是确定性的（同明文同名），所以这一步不产生任何上传。
+   */
+  const known = args.known ?? (await knownChunkNames(args.store))
+
+  let uploaded = 0
+  for (let i = 0; i < sealedChunks.length; i++) {
+    const sealed = sealedChunks[i]!
+    if (known.has(sealed.name)) continue // 服务端已有这份字节（名字由明文算，同名即同内容）
+    await args.store.put(`${ASSET_PREFIX}${sealed.name}`, sealed.bytes)
+    uploaded++
+  }
+  return { uploaded, manifest }
+}
+
+/**
+ * **服务端已有的块名集合**（`HMAC` 那一段）。
+ *
+ * 为什么存的是 HMAC 而不是明文 hash：名字不可逆，服务器因此学不到
+ * 「这两段明文是否相同」（除非它有你没见过的字典）。
+ * 代价是比对时必须先算 HMAC——见 `uploadAsset` 里那段。
+ */
+export async function knownChunkNames(store: RemoteStore): Promise<Set<string>> {
+  const names = await store.list(ASSET_PREFIX)
+  return new Set(names.map((n) => n.slice(ASSET_PREFIX.length)).filter((n) => n !== ''))
+}
+
+/**
+ * **下载一份资产**（按 manifest 拼回来）。
+ *
+ * 三道校验，缺一不可：
+ *   ① 每块解开后算 sha256，必须等于 `plainHashes[i]`（块级完整）；
+ *   ② 拼完算整体 sha256，必须等于 `manifest.hash`（**这一份**资产完整）；
+ *   ③ 长度必须等于 `manifest.size`（防「块都在但多了／少了」）。
+ */
+export async function downloadAsset(args: {
+  store: RemoteStore
+  sealer: Sealer
+  epoch: number
+  manifest: AssetManifest
+}): Promise<Uint8Array | null> {
+  const parts: Uint8Array[] = []
+  const { chunks, plainHashes } = args.manifest
+  if (chunks.length !== plainHashes.length) return null // 坏 manifest
+  for (let i = 0; i < chunks.length; i++) {
+    const bytes = await args.store.get(`${ASSET_PREFIX}${chunks[i]!}`)
+    if (!bytes) return null // 缺块：拉不全，返回 null（调用方报「资产缺失」）
+    const plain = await args.sealer.openContent('blob', args.epoch, bytes)
+    if (!plain) return null // 解不开：不是这个库／epoch 不对
+    // ① 块级校验：解开后的明文必须与 manifest 声称的这块一致
+    if (sha(plain) !== plainHashes[i]) return null
+    parts.push(plain)
+  }
+  const total = parts.reduce((n, p) => n + p.byteLength, 0)
+  // ③ 长度校验
+  if (total !== args.manifest.size) return null
+  const joined = new Uint8Array(total)
+  let at = 0
+  for (const p of parts) {
+    joined.set(p, at)
+    at += p.byteLength
+  }
+  // ② 整体校验
+  if (sha(joined) !== args.manifest.hash) return null
+  return joined
+}
+
+/**
+ * **一次同步里要传哪些资产**：本地有、远端 manifest 里没有的。
+ *
+ * 判据是**内容 hash 的集合差**，与「什么时候加的」无关——
+ * 同一份字节换个文件名、换个地方引用，都不该再传一次。
+ */
+export function assetsToUpload(localHashes: readonly string[], remoteHashes: ReadonlySet<string>): string[] {
+  return [...new Set(localHashes)].filter((h) => !remoteHashes.has(h))
+}
+
+/**
+ * **一次同步里要拉哪些资产**：正文引用到了、本地没有的。
+ *
+ * `referenced` 是「正文里出现的 asset hash」（由渲染层从格算出来）；
+ * `local` 是本地 `assets` 表里有的。差集就是要拉的。
+ *
+ * 为什么按「被引用」而不是「远端有」：远端可能留着已经不用的资产（历史引用），
+ * 全拉回来是浪费流量与磁盘。
+ */
+export function assetsToDownload(referenced: readonly string[], local: ReadonlySet<string>): string[] {
+  return [...new Set(referenced)].filter((h) => !local.has(h))
+}
+
+/** 供断言用：切块数（与 `cdc.ts` 同一条算法，这里只是换个名字给同步层用） */
+export function chunkCountOf(bytes: Uint8Array): number {
+  return cutPoints(bytes, DEFAULT_CDC).length
+}
+
+/* ------------------------------------------------------------ 从内容收集引用 */
+
+/**
+ * **从一批格里的属性收集资产引用**。
+ *
+ * 资产引用住在块的 `_asset` 属性里（图片块的身体），值是资产 hash。
+ * 为什么从**格**而不是从块：同步层手里只有格（那是它的传输单位），
+ * 而 `_asset` 在格里是 `b:<id>#p:_asset` 这个标量格。
+ *
+ * 为什么不用「本地所有资产」：那样会把历史遗留的、已经没人引用的资产
+ * 也一直传上去——远端留着它们就够了，新设备不需要拉。
+ */
+export function assetRefsInCells(cells: readonly { key: string; value: unknown }[]): string[] {
+  const out = new Set<string>()
+  for (const c of cells) {
+    if (!c.key.endsWith('#p:_asset')) continue
+    if (typeof c.value === 'string' && c.value !== '') out.add(c.value)
+  }
+  return [...out]
+}
+
+/**
+ * **从正文的 run 序列收集资产引用**（图片可能作为行内原子出现）。
+ *
+ * run 的形状由 `core/model/runs.ts` 定；这里只认「有 `asset` 字段的 run」，
+ * 不解释别的字段——资产同步不需要知道 run 的完整语义。
+ */
+export function assetRefsInRuns(runs: unknown): string[] {
+  const out = new Set<string>()
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) {
+      for (const x of v) walk(x)
+      return
+    }
+    if (v === null || typeof v !== 'object') return
+    const o = v as Record<string, unknown>
+    if (typeof o.asset === 'string' && o.asset !== '') out.add(o.asset)
+    for (const x of Object.values(o)) walk(x)
+  }
+  walk(runs)
+  return [...out]
+}
+
+/* ------------------------------------------------------------ 一轮资产同步 */
+
+/** 资产同步需要的两端（本地资产库 ＋ 远端） */
+export interface AssetSyncDeps {
+  store: RemoteStore
+  sealer: Sealer
+  epoch: number
+  /** 本地有哪些资产（hash → mime） */
+  local: () => Map<string, string>
+  /** 读本地一份资产的字节；没有 ⇒ `null` */
+  read: (hash: string) => Uint8Array | null
+  /** 落一份远端资产到本地 */
+  write: (hash: string, bytes: Uint8Array, mime: string) => void
+  /** 远端有哪些资产（由 manifest 决定；见下） */
+  remoteManifests: () => Promise<Map<string, AssetManifest>>
+}
+
+/** 一轮资产同步的结果 */
+export interface AssetSyncResult {
+  uploaded: number
+  downloaded: number
+  /** 拉不全的资产（缺块／解不开）——它们会在界面上显示「资产缺失」 */
+  missing: string[]
+}
+
+/**
+ * **跑一轮资产同步**。
+ *
+ * 两个方向：
+ *   · 上传：本地有、远端 manifest 里没有的；
+ *   · 下载：正文引用到、本地没有的。
+ *
+ * 判据都是**内容 hash 的集合差**，与「什么时候加的」无关。
+ *
+ * ⚠️ manifest 本身也是内容对象（名字由内容算），所以它同样只传一次。
+ * 但本轮**没有把 manifest 存进桶**——它由 `uploadAsset` 返回，调用方要自己决定
+ * 放哪（可以进快照，也可以单独存一个对象）。这里先只做字节。
+ */
+export async function syncAssets(args: {
+  deps: AssetSyncDeps
+  /** 正文引用到的资产 hash（由格算出来） */
+  referenced: readonly string[]
+}): Promise<AssetSyncResult> {
+  const { deps } = args
+  const localMap = deps.local()
+  const remote = await deps.remoteManifests()
+  let uploaded = 0
+  let downloaded = 0
+  const missing: string[] = []
+
+  // ① 上传：本地有、远端没有的
+  const knownChunks = await knownChunkNames(deps.store)
+  for (const hash of assetsToUpload([...localMap.keys()], new Set(remote.keys()))) {
+    const mime = localMap.get(hash)
+    const bytes = deps.read(hash)
+    if (!mime || !bytes) continue // 行在文件不在：跳过（那是本地的事，不是同步的）
+    const r = await uploadAsset({
+      store: deps.store,
+      sealer: deps.sealer,
+      epoch: deps.epoch,
+      hash,
+      mime,
+      bytes,
+      known: knownChunks,
+    })
+    uploaded += r.uploaded
+  }
+
+  // ② 下载：被引用、本地没有的
+  for (const hash of assetsToDownload(args.referenced, new Set(localMap.keys()))) {
+    const manifest = remote.get(hash)
+    if (!manifest) {
+      missing.push(hash) // 远端也没有：引用悬空
+      continue
+    }
+    const bytes = await downloadAsset({ store: deps.store, sealer: deps.sealer, epoch: deps.epoch, manifest })
+    if (!bytes) {
+      missing.push(hash) // 缺块／坏数据
+      continue
+    }
+    deps.write(hash, bytes, manifest.mime)
+    downloaded++
+  }
+
+  return { uploaded, downloaded, missing }
+}

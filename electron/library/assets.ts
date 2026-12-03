@@ -55,6 +55,23 @@ export interface AssetStore {
   /** 协议处理器用：hash → 文件路径与类型；没有这一行 ⇒ `null` */
   locate(hash: string): { path: string; mime: string } | null
   /**
+   * **读一份资产的字节**（同步上传要它）。
+   *
+   * 为什么按 hash 而不是按路径：调用方（同步）手里只有 hash——
+   * 路径是本地实现的细节（分桶、后缀）。把路径交给同步层，
+   * 换一个存储实现就要改同步。
+   *
+   * 行在但文件不在 ⇒ `null`（那是「引用还在、字节丢了」的状态，与「没有这份资产」不同）。
+   */
+  read(hash: string): Uint8Array | null
+  /**
+   * **按 hash 落一份字节**（同步下载要它）。
+   *
+   * 幂等：同一份字节第二次落不重写（内容寻址的意义）。
+   * `mime` 由调用方给（远端 manifest 里有它）——落盘的后缀是人话投影，不是身份。
+   */
+  putByHash(hash: string, bytes: Uint8Array, mime: string): void
+  /**
    * 从目录重建索引（导入 / 修复 / 旧库迁移）。
    *
    * `rows` 是新认下的资产，`renamed` 是补了后缀的文件，`filled` 是补回尺寸的行。
@@ -167,6 +184,40 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
       const m = metas.get(hash)
       if (!m) return null
       return { path: pathOf(hash, m.mime), mime: m.mime }
+    },
+
+    read(hash) {
+      const m = metas.get(hash)
+      if (!m) return null
+      const file = pathOf(hash, m.mime)
+      try {
+        return existsSync(file) ? new Uint8Array(readFileSync(file)) : null
+      } catch {
+        return null
+      }
+    },
+
+    putByHash(hash, bytes, mime) {
+      /**
+       * **先校验字节与 hash 相符**：内容寻址的全部意义就在这里。
+       * 收一份「名字说是 X、内容是 Y」的字节等于接受一次静默污染，
+       * 而它会一直显示成 X（直到有人打开它）。
+       */
+      const actual = hex(bytes)
+      if (actual !== hash) throw new Error(`asset: hash mismatch (want ${hash}, got ${actual})`)
+      const dest = pathOf(hash, mime)
+      mkdirSync(join(assetsDir, bucketOf(hash)), { recursive: true })
+      if (!existsSync(dest)) {
+        const tmp = `${dest}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
+        writeFileSync(tmp, bytes)
+        renameSync(tmp, dest)
+      }
+      // 行补上（元信息来自 manifest；尺寸由调用方给不了就先空着，读侧按空处理）
+      if (!metas.has(hash)) {
+        const meta: AssetMeta = { hash, mime, size: bytes.byteLength, createdAt: Date.now() }
+        upsert(meta)
+        metas.set(hash, meta)
+      }
     },
 
     reindex() {

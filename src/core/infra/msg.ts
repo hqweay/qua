@@ -1693,6 +1693,7 @@ export const MSG = {
   'ui.sync.hint.connectorBroken': '选中的连接器现在用不了：可能被删了，或还没填全。去设置里看看。',
   'ui.sync.hint.noKey': '生成一把密钥 —— 有了它，桶里存的东西只有你能读。',
   'ui.sync.hint.locked': '这个库的密钥不在这台机器上。输入恢复码解锁。',
+  'ui.sync.assetsMissing': '有 {n} 份资产没拉全（会显示「资产缺失」）',
 
   /* ---------------------------------------------------------------- 空态提示 */
   'ui.emptyHint': '按 <kbd>/</kbd> 呼出斜杠命令 · <kbd>⌘P</kbd> 打开命令面板 · <kbd>⌘B</kbd> 给选区加粗',
