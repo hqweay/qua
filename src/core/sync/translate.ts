@@ -204,15 +204,19 @@ function propNameOf(key: string): string | null {
 }
 
 /**
- * **折回空集 ⇒ 删键，不写 `[]`**（所有「元素格 → 数组属性」折回的同一出口）。
+ * **折回空集 ⇒ 删键，不写 `[]`**（「整组即事实」那一族属性折回的同一出口）。
  *
  * 本地清空走的是 `clearProp` / `setTags([])` 那一族（属性袋不留空壳：键直接摘掉），
  * 而折回若写 `_tags: []`，两台设备的块就一个「键在、值是空数组」、一个「键不在」——
  * **功能等价、指纹不等价**，而指纹是收敛判据。
  *
- * ⚠️ 这不是 `_conflicts` 一格的巧合：`_tags`／`_lists`／`_aliases` 同一条形状。
+ * ⚠️ **只对「整组即事实」的属性成立**：`_tags`／`_lists`／`_aliases`／`_conflicts`。
+ *    它们的本地写路径把「空」当「没有」，所以空数组与键缺席必须同形。
  *    实测（2026-12-03）：两台建好基线后，一端 `setTags(id, [])`，另一端拉到的是
- *    `{_tags: []}`，`forestFingerprint` 两边不等。所以收成一处出口，三种折回都走它。
+ *    `{_tags: []}`，`forestFingerprint` 两边不等。
+ * ⚠️ **别把这条推广到自定义多值字段**：`tx.setProp(id, propId, [])` 是合法写入，
+ *    模型里**允许**存在 `{自定义属性: []}`（实测），那是「有值，值是空列表」。
+ *    把它们也删键，等于替用户抹掉一次显式清空。
  */
 function foldBackOp(id: string, name: string, next: readonly unknown[], at: number): Op {
   if (next.length === 0) return { e: 'prop', block: id, name, op: 'delete', at }
