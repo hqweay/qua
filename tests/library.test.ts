@@ -21,8 +21,10 @@ import {
   deviceId,
   isDeviceId,
   isLibraryId,
+  isLogicalLibraryId,
   judgeDbVersion,
   libraryId,
+  logicalLibraryId,
   parseManifest,
   parseRegistry,
   serializeRegistry,
@@ -75,6 +77,19 @@ test('deviceId：形状与库 id 同族，且各有独立判据', () => {
   assert.ok(isLibraryId(d), '两个判据当前同形（都是 32 位 hex），但函数分开 ⇒ 将来可以各自演化')
   const negativeLow32 = 2 ** 32 * 417 + 2 ** 31 + 1234
   assert.match(deviceId(negativeLow32), /^[0-9a-f]{32}$/, '负半区也要干净')
+})
+
+test('logicalLibraryId：与目录 id／设备 id 同形但独立，同毫秒也不撞（它要进跨库链接）', () => {
+  const id = logicalLibraryId()
+  assert.ok(isLogicalLibraryId(id), `应通过 isLogicalLibraryId：${id}`)
+  assert.ok(isLibraryId(id), '当前同形（32 位 hex），但判据分开 ⇒ 链接参数可以各自演化')
+  const negativeLow32 = 2 ** 32 * 417 + 2 ** 31 + 1234
+  assert.match(logicalLibraryId(negativeLow32), /^[0-9a-f]{32}$/, '负半区也要干净')
+  const t = 1_700_000_000_000
+  const ids = new Set(Array.from({ length: 200 }, () => logicalLibraryId(t)))
+  assert.equal(ids.size, 200, `同毫秒生成的 id 必须互不相同，实际只有 ${ids.size} 个`)
+  assert.equal(isLogicalLibraryId(''), false)
+  assert.equal(isLogicalLibraryId(id.toUpperCase()), false)
 })
 
 /* ------------------------------------------------------------ ② 目录身份 */

@@ -34,7 +34,7 @@ export const EN4 = {
   'connector.s3.region': 'Region',
   'connector.s3.bucket': 'Bucket',
   'connector.s3.prefix': 'Prefix',
-  'connector.s3.prefix.hint': 'Separates libraries sharing one bucket; cannot be empty',
+  'connector.s3.prefix.hint': 'All machines sharing this library must use the same value (new connectors default to the library id); leave it as-is when the bucket holds one library. Cannot be empty',
   'connector.s3.accessKeyId': 'Access Key ID',
   'connector.s3.secretAccessKey': 'Secret Access Key',
   'connector.s3.pathStyle': 'Addressing style',

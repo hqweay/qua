@@ -36,6 +36,8 @@ import {
 } from './key-store.ts'
 import type { S3Config } from './s3-store.ts'
 import { probeFailureReason, S3Store } from './s3-store.ts'
+import { encodeLibraryMeta, parseLibraryMeta, LIBRARY_ID_SETTING, LIBRARY_META_NAME } from './meta.ts'
+import { isLogicalLibraryId, logicalLibraryId } from '../../src/core/identity/library.ts'
 import type { ConnectorRecord, ConnectorState } from '../../src/core/connectors/connectors.ts'
 import { resolveConnector, validateConnector, type ResolveResult } from '../../src/core/connectors/connectors.ts'
 import { s3ConfigOf } from './connector-s3.ts'
@@ -82,6 +84,13 @@ export interface SyncStatus {
   lastSyncAt: number | null
   /** 「用已有密钥加入」还没完成第一次 bootstrap */
   joinPending: boolean
+  /**
+   * **逻辑库 id**（跨机器稳定的「这个库」的身份）。
+   *
+   * 与 `libraryId`（本机目录）和 `deviceId`（这台机器）都不同：加入已有库时
+   * 别的机器要从桶里的 meta 取同一个值。UI 用它做新连接器的前缀默认值。
+   */
+  logicalId: string
 }
 
 /**
@@ -118,17 +127,29 @@ export class SyncService {
   /** 本次会话解开的 RK（进程退出即消失） */
   private rootKey: Uint8Array | null = null
   private lastSyncAt: number | null = null
+  /**
+   * 本机库设置（`settings` 表）的读写。
+   *
+   * 为什么由装配层注入而不是这里自己开库：`SyncService` 只认识「库目录」，
+   * DB 连接归会话所有（一库一写者），这里不该再开一条。
+   */
+  private readonly getSetting: (key: string) => string | null
+  private readonly setSetting: (key: string, value: string) => void
 
   constructor(args: {
     libraryDir: string
     userDataDir: string
     libraryId: string
     selectedConnector: () => string | undefined
+    getSetting: (key: string) => string | null
+    setSetting: (key: string, value: string) => void
   }) {
     this.libraryDir = args.libraryDir
     this.userDataDir = args.userDataDir
     this.libraryId = args.libraryId
     this.selectedConnector = args.selectedConnector
+    this.getSetting = args.getSetting
+    this.setSetting = args.setSetting
   }
 
   /** 当前存储（供 IPC 的存储 handler 用）；没解锁或没选连接器 ⇒ `null` */
@@ -223,6 +244,55 @@ export class SyncService {
       epoch: this.keyState()?.epoch ?? 1,
       lastSyncAt: this.lastSyncAt,
       joinPending: this.joinPending(),
+      logicalId: this.logicalId(),
+    }
+  }
+
+  /**
+   * **这个库的逻辑身份**（跨机器稳定）。
+   *
+   * 本机第一次问就生成并落库设置；已有则直接用。「加入」的机器后来会由
+   * `ensureRemoteMeta` 用桶里的值覆盖它——桶是权威，本机只是缓存。
+   */
+  logicalId(): string {
+    const cur = this.getSetting(LIBRARY_ID_SETTING)
+    if (isLogicalLibraryId(cur)) return cur
+    const id = logicalLibraryId()
+    this.setSetting(LIBRARY_ID_SETTING, id)
+    return id
+  }
+
+  /**
+   * **把库身份与桶对齐**（每轮同步开头调一次）。
+   *
+   * 判据：**桶里那份是权威**。
+   *   · 桶里没有 ⇒ 把本机的写上去（第一个同步的机器发布这个库的身份）；
+   *   · 桶里有、与本机不同 ⇒ 采纳桶里的（加入的机器，或两台机器各自先写过的收敛）；
+   *   · 桶里有但解不开 ⇒ **不动**（可能是同前缀下别人的库或被换过的对象），同步照跑。
+   *
+   * 为什么失败不阻断同步：身份只服务将来的跨库链接，缺它不该让内容同步停摆。
+   */
+  async ensureRemoteMeta(): Promise<{ ok: boolean; id: string; reason?: string }> {
+    const local = this.logicalId()
+    const store = this.currentStore()
+    const rk = this.rootKey
+    if (!store || !rk) return { ok: false, id: local, reason: rk ? 'no-store' : 'locked' }
+    const epoch = this.keyState()?.epoch ?? 1
+    const sealer = this.sealerFor(rk)
+    try {
+      const bytes = await store.get(LIBRARY_META_NAME)
+      if (!bytes) {
+        const sealed = await sealer.sealContent('blob', epoch, encodeLibraryMeta({ v: 1, id: local }))
+        await store.put(LIBRARY_META_NAME, sealed.bytes)
+        return { ok: true, id: local }
+      }
+      const plain = await sealer.openContent('blob', epoch, bytes)
+      const meta = plain ? parseLibraryMeta(plain) : null
+      if (!meta) return { ok: false, id: local, reason: 'bad-meta' }
+      if (meta.id !== local) this.setSetting(LIBRARY_ID_SETTING, meta.id)
+      return { ok: true, id: meta.id }
+    } catch (err) {
+      return { ok: false, id: local, reason: err instanceof Error ? err.message : String(err) }
     }
   }
 

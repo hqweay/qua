@@ -1210,6 +1210,11 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
       await bridge.syncSetConnectors(prefs().connectors)
     })()
   },
+  /**
+   * 逻辑库 id（新连接器的前缀默认值）。
+   * 拿不到（状态还没问回来／web 无桥）⇒ `undefined`，表单就按普通必填字段处理。
+   */
+  libraryId: () => syncStatusCache.logicalId ?? undefined,
   toast: (text, kind) => app.toast(text, kind),
   /**
    * **测一条连接器**：主进程发一次真探针，失败码在这里翻成人话。
@@ -1262,6 +1267,8 @@ const syncStatusCache: {
   epoch: number
   /** 「加入已有库」还没完成第一次 bootstrap（主进程的标记文件） */
   joinPending: boolean
+  /** 逻辑库 id（跨机稳定；新连接器的前缀默认值用它）；没问到 ⇒ `null` */
+  logicalId: string | null
 } = {
   hasKeyState: false,
   unlocked: false,
@@ -1269,6 +1276,7 @@ const syncStatusCache: {
   keychainSecure: true,
   epoch: 1,
   joinPending: false,
+  logicalId: null,
 }
 
 /**
@@ -1470,6 +1478,7 @@ async function refreshSyncStatus(): Promise<void> {
       kc !== null && typeof kc === 'object' && (kc as { secure?: unknown }).secure === true
     syncStatusCache.epoch = typeof raw.epoch === 'number' && raw.epoch > 0 ? raw.epoch : 1
     syncStatusCache.joinPending = raw.joinPending === true
+    syncStatusCache.logicalId = typeof raw.logicalId === 'string' && raw.logicalId !== '' ? raw.logicalId : null
   } catch {
     // 问不到不是错误（壳没装好 / 库还没开）：保持上一次的值
   }
@@ -1523,6 +1532,14 @@ async function runSyncOnce(): Promise<
 
   const ready = (await bridge.syncReady()) as { ok?: boolean; reason?: string } | undefined
   if (!ready?.ok) return { ok: false, reason: ready?.reason ?? 'not-ready' }
+
+  /**
+   * **先对齐库身份再动内容**：桶里的 meta 是权威。
+   * 第一个同步的机器把本机 id 发布上去；加入的机器（或两台各自先写过的）在这里采纳它。
+   * 失败不阻断——身份只服务将来的跨库链接，内容同步不该因它停摆。
+   */
+  const meta = (await bridge.syncEnsureMeta?.()) as { ok?: boolean; id?: string } | undefined
+  if (typeof meta?.id === 'string' && meta.id !== '') syncStatusCache.logicalId = meta.id
 
   const engine = buildSyncEngine(bridge)
   if (!engine) return { ok: false, reason: 'no-engine' }

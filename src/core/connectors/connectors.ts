@@ -348,15 +348,24 @@ export function newConnectorId(rand: () => number = Math.random): string {
   return s
 }
 
-/** 加一条（`config` 按声明填缺省值；密钥留空，等用户填） */
+/**
+ * 加一条（`config` 按声明填缺省值；密钥留空，等用户填）。
+ *
+ * `args.config` 是**调用方预设的非密钥值**（例如新连接器的前缀默认成逻辑库 id）。
+ * 它只覆盖声明里存在的非密钥字段：密钥没有进 `config` 的路——这一点由这里守住，
+ * 而不是靠调用方记得别传。
+ */
 export function addConnector(
   state: ConnectorState,
-  args: { kind: string; name: string; id?: string },
+  args: { kind: string; name: string; id?: string; config?: Readonly<Record<string, string>> },
 ): ConnectorState {
   const decl = declOf(args.kind)
   const config: Record<string, string> = {}
   for (const f of decl?.fields ?? []) {
-    if (!f.secret && f.default !== undefined) config[f.key] = f.default
+    if (f.secret) continue
+    const given = args.config?.[f.key]
+    if (given !== undefined) config[f.key] = given
+    else if (f.default !== undefined) config[f.key] = f.default
   }
   const record: ConnectorRecord = { id: args.id ?? newConnectorId(), kind: args.kind, name: args.name, config }
   return { records: [...state.records, record] }

@@ -111,6 +111,23 @@ test('exportable：入参类型里根本没有 secrets（结构上拿不到）',
   assert.deepEqual(Object.keys(out.records[0]!), ['id', 'kind', 'name', 'config'])
 })
 
+/* ------------------------------------------------------------ 新增 */
+
+test('新增连接器：可预设非密钥值（新前缀默认库 id），但预设不了密钥', () => {
+  const prefix = 'a'.repeat(32)
+  const s = addConnector(EMPTY_CONNECTORS, {
+    kind: 's3',
+    name: 'x',
+    id: 'c1',
+    config: { prefix, secretAccessKey: 'leak' },
+  })
+  const rec = s.records[0]!
+  assert.equal(rec.config.prefix, prefix, '调用方预设的非密钥值生效')
+  assert.equal(rec.config.region, 'us-east-1', '没预设的仍取声明缺省')
+  assert.equal('secretAccessKey' in rec.config, false, '密钥没有进 config 的路（调用方传了也不收）')
+  assert.equal(rec.secretFields, undefined, '预设不制造「密钥槽有值」的假象')
+})
+
 /* ------------------------------------------------------------ 校验 */
 
 test('校验：必填缺失逐项报出（含密钥）', () => {

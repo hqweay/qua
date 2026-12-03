@@ -278,11 +278,35 @@ export function deviceId(now: number = Date.now()): string {
   return hex32(now, 7, deviceSeq)
 }
 
+let logicalSeq = 0
+
+/**
+ * 一个**逻辑库 id**：同一个库在所有机器上的身份。
+ *
+ * 为什么不能复用 `libraryId()`：那是**本机目录**的身份——新机器用恢复码「加入」
+ * 时是另一个目录、另一个 id；只有整目录拷贝才相同。拿它当跨机身份，换台机器就断。
+ *
+ * 也不复用 `deviceId()`：设备是「谁在写」，库是「写的是哪个」。
+ *
+ * 它住在本机库设置里，并随同步写进桶内那份加密 meta：加入的机器从桶里**取**
+ * 而不是自己生成——否则同一个库会分发到不同身份上。判据独立，因为将来它要进
+ * 链接（`qua://<库 id>/<块 id>`），改动面比目录名大。
+ */
+export function logicalLibraryId(now: number = Date.now()): string {
+  logicalSeq = (logicalSeq + 1) & 0x0fff
+  return hex32(now, 7, logicalSeq)
+}
+
 export function isLibraryId(v: unknown): v is string {
   return typeof v === 'string' && HEX32.test(v)
 }
 
 export function isDeviceId(v: unknown): v is string {
+  return typeof v === 'string' && HEX32.test(v)
+}
+
+/** 逻辑库 id 的判据（与上面两个同形但分开；将来链接参数会按它收） */
+export function isLogicalLibraryId(v: unknown): v is string {
   return typeof v === 'string' && HEX32.test(v)
 }
 

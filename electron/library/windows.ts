@@ -83,6 +83,23 @@ function normalizeSecretBag(raw: unknown): Record<string, string> | null {
   return out
 }
 
+/** 读一个库设置（`settings` 表里的一行；没有／读不了 ⇒ `null`） */
+function readSetting(session: RepoSession, key: string): string | null {
+  try {
+    const rows = session.db.prepare('select value from settings where key = ?').all(key) as { value: string }[]
+    return rows[0]?.value ?? null
+  } catch {
+    return null
+  }
+}
+
+/** 写一个库设置（插入或覆盖） */
+function writeSetting(session: RepoSession, key: string, value: string): void {
+  session.db
+    .prepare('insert into settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value')
+    .run(key, value)
+}
+
 /**
  * **这个库同步到哪**（主进程侧读同一份库设置）。
  *
@@ -94,14 +111,7 @@ function normalizeSecretBag(raw: unknown): Record<string, string> | null {
  * 读失败／没有这一格 ⇒ 未选（它是配置缺口，不是错误）。
  */
 function selectedConnectorOf(session: RepoSession): string | undefined {
-  try {
-    const rows = session.db
-      .prepare('select value from settings where key = ?')
-      .all(LIBRARY_STATE_KEY) as { value: string }[]
-    return syncConnectorInLibraryState(rows[0]?.value)
-  } catch {
-    return undefined
-  }
+  return syncConnectorInLibraryState(readSetting(session, LIBRARY_STATE_KEY))
 }
 import {
   DB_SCHEMA_VERSION,
@@ -271,6 +281,9 @@ export class LibraryManager {
         libraryId: session.id,
         // 选择是库态，主进程从同一个库的 settings 读（渲染层写、这里读，只有一份）
         selectedConnector: () => selectedConnectorOf(session),
+        // 逻辑库 id 等同步设置也住同一张表（库目录绑定；DB 连接归会话所有）
+        getSetting: (key) => readSetting(session, key),
+        setSetting: (key, value) => writeSetting(session, key, value),
       }),
     )
   }
@@ -815,6 +828,16 @@ export class LibraryManager {
       return svc ? svc.status() : { status: 'no-library' }
     })
 
+    /**
+     * **把库身份与桶对齐**（渲染层每轮同步开头调一次）。
+     *
+     * 桶里那份是权威：没有就发布本机的，有就采纳它的。失败不阻断同步。
+     */
+    ipcMain.handle('qua:sync/ensure-meta', async (e) => {
+      const svc = syncOf(e)
+      return svc ? svc.ensureRemoteMeta() : { ok: false, reason: 'no-library' }
+    })
+
     ipcMain.handle('qua:sync/create-key', async (e) => {
       const svc = syncOf(e)
       if (!svc) return { ok: false, error: 'no-library' }
@@ -1021,19 +1044,18 @@ export class LibraryManager {
       return d ? handleBookFlush(d, delta) : { ok: false, error: 'no-library' }
     })
 
-    ipcMain.handle('qua:settings/get', (e, key: unknown) => {      const s = sessionOf(e)
+    ipcMain.handle('qua:settings/get', (e, key: unknown) => {
+      const s = sessionOf(e)
       if (!s || typeof key !== 'string') return { status: 'no-library' }
-      const rows = s.db.prepare('select value from settings where key = ?').all(key) as { value: string }[]
-      return rows[0] ? { status: 'ok', value: rows[0].value } : { status: 'empty' }
+      const value = readSetting(s, key)
+      return value === null ? { status: 'empty' } : { status: 'ok', value }
     })
 
     ipcMain.handle('qua:settings/set', (e, key: unknown, value: unknown) => {
       const s = sessionOf(e)
       if (!s || typeof key !== 'string' || typeof value !== 'string') return { ok: false, error: 'bad-args' }
       try {
-        s.db
-          .prepare('insert into settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value')
-          .run(key, value)
+        writeSetting(s, key, value)
         return { ok: true }
       } catch (err) {
         return { ok: false, error: String(err) }

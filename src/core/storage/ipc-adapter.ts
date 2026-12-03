@@ -56,6 +56,8 @@ export interface LibraryBridge {
    * 这里是 `unknown`，渲染层用 `sync-bridge.ts` 折成它认识的那份。
    */
   syncStatus?(): Promise<unknown>
+  /** 把库身份与桶对齐（桶里的 meta 是权威） */
+  syncEnsureMeta?(): Promise<unknown>
   syncCreateKey?(): Promise<unknown>
   syncUnlock?(code: string): Promise<unknown>
   /** 加入已有库：探钥（只读，不写状态）／写状态／join-pending 标记 */

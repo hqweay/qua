@@ -168,6 +168,8 @@ const qua = {
    * 拿到之后渲染层只用来显示，不参与任何加解密。
    */
   syncStatus: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/status'),
+  /** 把库身份与桶对齐（桶是权威；失败不阻断同步） */
+  syncEnsureMeta: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/ensure-meta'),
   syncCreateKey: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/create-key'),
   syncUnlock: (code: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/unlock', code),
   /** 加入已有库：先探钥（只读），再写入本机 key state */
