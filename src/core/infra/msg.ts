@@ -1709,6 +1709,7 @@ export const MSG = {
   /* 新机器「用已有密钥加入」 */
   'ui.sync.join': '用已有密钥加入',
   'ui.sync.joinHint': '粘贴恢复码，或导出的密钥（base64 / JSON）。加入会先备份，再用云端内容替换这个库的本地内容。',
+  'ui.sync.joinWorking': '正在加入，从云端拉取…',
   'ui.sync.joinAction': '加入并同步',
   'ui.sync.joinConfirm': '加入会先备份，然后清掉这个库的本地内容、改用云端内容。继续？',
   'ui.sync.joinDone': '已加入，同步完成（{packs} 个包）',

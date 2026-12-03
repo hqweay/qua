@@ -94,6 +94,7 @@ export const EN4 = {
   /* Join an existing synced library */
   'ui.sync.join': 'Join with an existing key',
   'ui.sync.joinHint': 'Paste a recovery code or an exported key (base64 / JSON). Joining backs up this library first, then replaces its local content with the remote content.',
+  'ui.sync.joinWorking': 'Joining; pulling from the remote...',
   'ui.sync.joinAction': 'Join and sync',
   'ui.sync.joinConfirm': 'Joining will back up this library, then replace its local content with the remote content. Continue?',
   'ui.sync.joinDone': 'Joined; sync finished ({packs} packs)',

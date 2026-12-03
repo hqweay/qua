@@ -1350,6 +1350,8 @@ async function joinExisting(raw: string): Promise<{ ok: true; message: string } 
   if (!probe?.ok) {
     return { ok: false, message: t('ui.sync.joinFailed', { reason: t(joinReasonKey(probe?.reason)) }) }
   }
+  // 加入会换工作区并跑一次 bootstrap：先说一句「正在做」，别让设置面消失后一片安静
+  app.toast(t('ui.sync.joinWorking'), 'info')
 
   const reset = await joinReset()
   if (!reset.ok) return reset
