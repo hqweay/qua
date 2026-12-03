@@ -1,0 +1,356 @@
+/**
+ * **假 S3 端到端**：两台设备、一个哑存储、真加密，跑完整收敛。
+ *
+ * 这是步 4 的验收判据（`待定-同步设计（第一性原理稿）` §12）。它证明的是
+ * **协议是通的**——前四步各自的单元都绿了，但那不说明它们串起来能收敛：
+ *   · 单元测的是「格代数对不对」「信封对不对」；
+ *   · 这里测的是「A 写 → 打包 → 封 → 上传 → B 拉 → 解 → 合并 → 翻 op → 应用」整条链。
+ *
+ * 判据与既有决策的验收锚点同形：**双库收敛，指纹相等；名字不含块 id／别名**。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
+import { normalizeOrds } from '../src/core/model/order.ts'
+import { textRuns } from '../src/core/model/runs.ts'
+import { applyOps, forestFingerprint } from '../src/core/kb/diff.ts'
+import { BlockStore } from '../src/core/model/store.ts'
+import { MemoryKb } from '../src/core/kb/memory.ts'
+import type { Op } from '../src/core/kb/types.ts'
+import type { CellValue } from '../src/core/sync/cells.ts'
+import { SyncEngine, parsePackName, type LocalLibrary, type RemoteStore, type Sealer, type SyncBookkeeping } from '../src/core/sync/engine.ts'
+import { HlcClock } from '../src/core/sync/hlc.ts'
+import type { BlockPlace } from '../src/core/sync/pack.ts'
+import type { PackCtx } from '../src/core/sync/merge.ts'
+import {
+  deriveSubkeys,
+  initCrypto,
+  newRootKey,
+  open,
+  sealContent,
+  sealUnique,
+} from '../electron/sync/envelope.ts'
+
+await initCrypto()
+
+/* ------------------------------------------------------------ 三个假件 */
+
+/** **内存哑存储**：S3 的三个动作（PUT / GET / LIST），零语义 */
+class MemoryStore implements RemoteStore {
+  private readonly objects = new Map<string, Uint8Array>()
+  puts = 0
+  gets = 0
+
+  async put(name: string, bytes: Uint8Array): Promise<void> {
+    this.puts++
+    this.objects.set(name, bytes)
+  }
+  async get(name: string): Promise<Uint8Array | undefined> {
+    this.gets++
+    return this.objects.get(name)
+  }
+  async list(prefix: string): Promise<string[]> {
+    return [...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort()
+  }
+  /** 供断言用：存储里有什么名字（验证「名字不含明文」） */
+  names(): string[] {
+    return [...this.objects.keys()].sort()
+  }
+  /** 供断言用：某个对象的字节 */
+  raw(name: string): Uint8Array | undefined {
+    return this.objects.get(name)
+  }
+  /** 供断言用：总字节数 */
+  size(): number {
+    let n = 0
+    for (const b of this.objects.values()) n += b.length
+    return n
+  }
+}
+
+/** **真加密**（libsodium）：把信封包成引擎要的端口 */
+function realSealer(rootKey: Uint8Array): Sealer {
+  const keys = deriveSubkeys(rootKey)
+  const enc = new TextEncoder()
+  return {
+    sealContent(kind, epoch, plain) {
+      const s = sealContent(keys, kind, epoch, plain)
+      return { name: s.name, bytes: s.bytes }
+    },
+    openContent(kind, epoch, bytes, expectName) {
+      const r = open(keys, kind, epoch, bytes, undefined, expectName)
+      return r.ok ? r.plain : null
+    },
+    sealUnique(kind, epoch, dev, seq, plain) {
+      const s = sealUnique(keys, kind, epoch, dev, seq, plain)
+      return { name: s.name, bytes: s.bytes }
+    },
+    openUnique(kind, epoch, bytes, dev, seq) {
+      const r = open(keys, kind, epoch, bytes, { dev, seq })
+      return r.ok ? r.plain : null
+    },
+  }
+  void enc
+}
+
+/** **内存簿记**（真实现落 SQLite；这里只要形状对） */
+class MemoryBook implements SyncBookkeeping {
+  private readonly ctx = new Map<string, PackCtx>()
+  private readonly versions = new Map<string, { hlc: { wall: number; counter: number; dev: string }; seq: number }>()
+  ctxOf(dev: string, seq: number): PackCtx | undefined {
+    return this.ctx.get(`${dev}:${seq}`)
+  }
+  recordPack(dev: string, seq: number, ctx: PackCtx): void {
+    this.ctx.set(`${dev}:${seq}`, ctx)
+  }
+  cursors(): PackCtx {
+    const out: Record<string, number> = {}
+    for (const k of this.ctx.keys()) {
+      const [dev, seq] = k.split(':')
+      const n = Number(seq)
+      if ((out[dev!] ?? 0) < n) out[dev!] = n
+    }
+    return out
+  }
+  versionOf(cellKey: string) {
+    return this.versions.get(cellKey)
+  }
+  recordVersion(cellKey: string, v: { hlc: { wall: number; counter: number; dev: string }; seq: number }): void {
+    this.versions.set(cellKey, v)
+  }
+}
+
+/** **一台设备的本地库**（接真 BlockStore） */
+function localOf(store: BlockStore): LocalLibrary {
+  return {
+    forest: () => store.blocks,
+    places: () => placesOf(store.blocks),
+    lookup: (id) => {
+      const l = store.undoLookup()
+      return { block: l.get(id), parent: l.parentOf(id) }
+    },
+    apply: (ops: readonly Op[]) => {
+      applyOps(store.blocks, ops, store.undoLookup())
+      store.apply(ops)
+    },
+  }
+}
+
+function placesOf(forest: readonly ReturnType<typeof mkBlock>[]): Map<string, BlockPlace> {
+  const out = new Map<string, BlockPlace>()
+  const walk = (list: readonly ReturnType<typeof mkBlock>[], parent: string | null) => {
+    for (const b of list) {
+      out.set(b.id, { parent, ord: b.ord })
+      walk(b.children, b.id)
+    }
+  }
+  walk(forest, null)
+  return out
+}
+
+/* ------------------------------------------------------------ 夹具 */
+
+function seed(): BlockStore {
+  const tag = { ...mkBlock('', { created: 1, modified: 1, props: { _aliases: ['工作'], _lists: ['tag'] } }), id: 'tag1' }
+  const a = { ...mkBlock('第一块', { created: 2, modified: 2, props: { _tags: ['tag1'] } }), id: 'b1' }
+  const b = { ...mkBlock('第二块', { created: 3, modified: 3 }), id: 'b2' }
+  const forest = [a, b, tag]
+  normalizeOrds(forest)
+  return new BlockStore(forest)
+}
+
+/** 造一台设备：库 ＋ 引擎（共享同一个存储与根钥匙） */
+function device(args: {
+  dev: string
+  store: RemoteStore
+  rootKey: Uint8Array
+  forest: ReturnType<typeof seed>
+  book?: MemoryBook
+}) {
+  const book = args.book ?? new MemoryBook()
+  const clock = new HlcClock(args.dev, { wall: 0, counter: 0 })
+  const engine = new SyncEngine({
+    store: args.store,
+    sealer: realSealer(args.rootKey),
+    book,
+    lib: localOf(args.forest),
+    opts: { dev: args.dev, schema: 19, epoch: 1 },
+  })
+  return { engine, book, clock, store: args.forest, kb: new MemoryKb(args.forest) }
+}
+
+/* ------------------------------------------------------------ 判据 */
+
+test('名字不含明文：存储里看不到块 id 与别名', () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
+
+  return a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 })).then(() => {
+    const names = remote.names()
+    assert.ok(names.length > 0, '必须真的写进去')
+    for (const n of names) {
+      assert.equal(n.includes('b1'), false, `名字不许含块 id：${n}`)
+      assert.equal(n.includes('工作'), false, `名字不许含别名：${n}`)
+      assert.equal(n.includes('第一块'), false, `名字不许含正文：${n}`)
+    }
+    // 字节里也不该有明文（加密生效）
+    const bytes = remote.raw(names[0]!)!
+    const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
+    assert.equal(text.includes('第一块'), false, '密文里不许有正文')
+    assert.equal(text.includes('工作'), false, '密文里不许有别名')
+  })
+})
+
+test('单设备：push 之后存储里有包，重拉不重复应用', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
+
+  const r1 = await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  assert.equal(r1.pushed, true)
+  assert.ok(r1.cells > 0)
+
+  // 没有新改动 ⇒ 第二次 push 不该发
+  const r2 = await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 2 }))
+  assert.equal(r2.pushed, false, '没有脏格就不该发包')
+})
+
+test('双库收敛：A 改正文，B 拉下来后指纹相等', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+
+  // A 打字
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 改过了'))))
+  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+
+  // B 拉
+  const pulled = await b.engine.pull()
+  assert.ok(pulled.packs >= 1, 'B 必须收到 A 的包')
+  assert.ok(pulled.ops > 0, '必须真的应用了 op')
+
+  assert.equal(forestFingerprint(forestB.blocks), forestFingerprint(forestA.blocks), 'B 必须与 A 逐字节相同')
+})
+
+test('双库收敛：A 加标签（含新标签块），B 拉到', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+
+  const tag2 = { ...mkBlock('', { created: 9, modified: 9, props: { _aliases: ['阅读'], _lists: ['tag'] } }), id: 'tag2' }
+  a.kb.tx((tx) => {
+    tx.insert(structuredClone(tag2), null, 2)
+    tx.setTags('b1', ['tag1', 'tag2'])
+  })
+  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  await b.engine.pull()
+
+  const applied = forestB.undoLookup().get('b1')!
+  assert.deepEqual(applied.props?._tags, ['tag1', 'tag2'])
+  assert.ok(forestB.undoLookup().get('tag2'), '新标签块也必须过来')
+  assert.equal(forestFingerprint(forestB.blocks), forestFingerprint(forestA.blocks))
+})
+
+test('真并发：两台各加一个标签，交换后两边都是三个（不丢）', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+
+  // 两边**各自**建一个新标签块并打上，彼此不知道
+  const tagA = { ...mkBlock('', { created: 9, modified: 9, props: { _aliases: ['阅读'], _lists: ['tag'] } }), id: 'tag-a' }
+  const tagB = { ...mkBlock('', { created: 10, modified: 10, props: { _aliases: ['生活'], _lists: ['tag'] } }), id: 'tag-b' }
+  a.kb.tx((tx) => {
+    tx.insert(structuredClone(tagA), null, 2)
+    tx.setTags('b1', ['tag1', 'tag-a'])
+  })
+  b.kb.tx((tx) => {
+    tx.insert(structuredClone(tagB), null, 2)
+    tx.setTags('b1', ['tag1', 'tag-b'])
+  })
+
+  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  await b.engine.push(() => ({ hlc: b.clock.tick(), seq: 1 }))
+
+  // 互换
+  await a.engine.pull()
+  await b.engine.pull()
+
+  const tagsA = (forestA.undoLookup().get('b1')!.props?._tags ?? []).slice().sort()
+  const tagsB = (forestB.undoLookup().get('b1')!.props?._tags ?? []).slice().sort()
+  assert.deepEqual(tagsA, ['tag-a', 'tag-b', 'tag1'], 'A 上三个标签都在')
+  assert.deepEqual(tagsB, ['tag-a', 'tag-b', 'tag1'], 'B 上三个标签都在')
+  assert.equal(forestFingerprint(forestA.blocks), forestFingerprint(forestB.blocks), '两台必须收敛到同一份')
+})
+
+test('幂等：重复拉同一批包，状态不变', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('只改一次'))))
+  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+
+  await b.engine.pull()
+  const once = forestFingerprint(forestB.blocks)
+
+  // 再拉一遍（游标已推进 ⇒ 应该什么都不做）
+  const second = await b.engine.pull()
+  assert.equal(second.packs, 0, '游标之后的包不该被重复应用')
+  assert.equal(forestFingerprint(forestB.blocks), once, '重复拉不改变状态')
+})
+
+test('错钥：别人的库拉下来解不开，跳过而不是炸掉', async () => {
+  const remote = new MemoryStore()
+  const rootKeyA = newRootKey()
+  const rootKeyB = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey: rootKeyA, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey: rootKeyB, forest: forestB })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 的内容'))))
+  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+
+  const before = forestFingerprint(forestB.blocks)
+  const pulled = await b.engine.pull()
+  assert.equal(pulled.packs, 0, '解不开的包必须被跳过')
+  assert.equal(forestFingerprint(forestB.blocks), before, '本地状态一个字节不动')
+})
+
+test('包名解析：只认 log 前缀，别的跳过', () => {
+  assert.deepEqual(parsePackName('dev/a/log/000000000007'), { dev: 'a', seq: 7 })
+  assert.equal(parsePackName('dev/a/snap/000000000007'), null)
+  assert.equal(parsePackName('dev/a/log/7'), null, '必须零填充 12 位')
+  assert.equal(parsePackName('keys/recovery'), null)
+})
+
+test('软删：A 删块，B 拉到后也进回收站', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+
+  a.kb.tx((tx) => tx.remove('b1'))
+  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  await b.engine.pull()
+
+  const applied = forestB.undoLookup().get('b1')
+  assert.ok(applied, 'B 必须有这块（在回收站里）')
+  assert.ok(applied!.props?._deletedAt !== undefined, '必须也进了回收站')
+})

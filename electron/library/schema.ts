@@ -219,6 +219,17 @@ create table if not exists ${DB_TABLES.syncClock} (
   wall integer not null,
   counter integer not null
 );
+-- Sync bookkeeping: the last applied version of each cell. The model stores values
+-- only (a tag list is just strings), so the sync layer has to remember which version
+-- each cell currently is. Without it a local cell has no version to compare against
+-- an incoming one, and merge either keeps local forever or picks by arrival order.
+create table if not exists ${DB_TABLES.syncCellVersion} (
+  cell_key text primary key,
+  wall integer not null,
+  counter integer not null,
+  dev text not null,
+  seq integer not null
+);
 `
 
 /**

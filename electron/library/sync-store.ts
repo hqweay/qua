@@ -19,6 +19,7 @@
  */
 import type { PackCtx } from '../../src/core/sync/merge.ts'
 import type { HlcState } from '../../src/core/sync/hlc.ts'
+import type { CellVersion } from '../../src/core/sync/cells.ts'
 import type { Db } from './sqlite.ts'
 import { DB_TABLES } from '../../src/core/identity/library.ts'
 
@@ -94,4 +95,45 @@ export function readCursors(db: Db): PackCtx {
   const out: Record<string, number> = {}
   for (const r of rows) out[r.device_id] = r.seq
   return out
+}
+
+/* ------------------------------------------------------------ 每格版本 */
+
+/**
+ * **每格版本的读写器**（一次开库读全表，之后纯内存 + 写回）。
+ *
+ * 为什么一次读全表：合并一包要问「这些格的本地版本是什么」很多次，每次走 SQL
+ * 会让合并变成 O(格数 × SQL)。表的大小是「本库有多少个格」——1M 块约 6M 格，
+ * 那是几十 MB；但**只有被同步碰过的格**才会在这里（首次同步之后逐步补齐），
+ * 而且它是可丢的（丢了方向仍正确，只是本地格会被当成更旧）。
+ */
+export function cellVersionStore(db: Db): {
+  get(key: string): CellVersion | undefined
+  set(key: string, v: CellVersion): void
+  flush(): void
+} {
+  const rows = db
+    .prepare(`select cell_key, wall, counter, dev, seq from ${DB_TABLES.syncCellVersion}`)
+    .all() as { cell_key: string; wall: number; counter: number; dev: string; seq: number }[]
+  const table = new Map<string, CellVersion>()
+  for (const r of rows) table.set(r.cell_key, { hlc: { wall: r.wall, counter: r.counter, dev: r.dev }, seq: r.seq })
+
+  const dirty = new Map<string, CellVersion>()
+  const stmt = db.prepare(
+    `insert into ${DB_TABLES.syncCellVersion} (cell_key, wall, counter, dev, seq) values (?, ?, ?, ?, ?)
+     on conflict(cell_key) do update set wall = excluded.wall, counter = excluded.counter,
+       dev = excluded.dev, seq = excluded.seq`,
+  )
+  return {
+    get: (key) => table.get(key),
+    set: (key, v) => {
+      table.set(key, v)
+      dirty.set(key, v)
+    },
+    /** 一次性写回（调用方在一轮同步结束时调一次，不是每格一次） */
+    flush: () => {
+      for (const [key, v] of dirty) stmt.run(key, v.hlc.wall, v.hlc.counter, v.hlc.dev, v.seq)
+      dirty.clear()
+    },
+  }
 }
