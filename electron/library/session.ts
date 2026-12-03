@@ -82,6 +82,8 @@ import { readMeta, writeMeta } from './meta.ts'
 export type OpenFailure =
   /** 目录里没有 `library.json`：这不是一个库，拒绝往里撒文件 */
   | { reason: 'not-a-library'; dir: string }
+  /** 注册表里有这个库，但它的目录不在了（可能是被移动/改名） */
+  | { reason: 'missing'; dir: string; copies: number }
   /** `library.json` 读不懂（别人的 kind / 偏大的 format / 坏 id） */
   | { reason: 'bad-manifest'; dir: string; detail: 'parse' | 'kind' | 'format' | 'id' }
   /** 身份不一致：这是**另一个库的副本** */

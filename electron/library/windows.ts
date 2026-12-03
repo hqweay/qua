@@ -40,7 +40,7 @@ import {
   parseManifest,
   type LibraryEntry,
 } from '../../src/core/identity/library.ts'
-import { libraryDir, loadRegistry, markOpened, removeLibrary, saveRegistry, type RegistryIo } from './registry.ts'
+import { findLibraryDirsById, hasLibraryManifest, libraryDir, loadRegistry, markOpened, removeLibrary, saveRegistry, type RegistryIo } from './registry.ts'
 import { openSession, readAliasTargets, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRows, readRelations, readRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
 import { hasContent, readSeq, searchFts, snapshotLibrary, type RowWrite } from './sqlite.ts'
 import { readMeta } from './meta.ts'
@@ -191,12 +191,28 @@ export class LibraryManager {
     }
 
     const loaded = loadRegistry(this.deps.io)
-    const entry = loaded.registry.libraries.find((l) => l.id === id)
+    let entry = loaded.registry.libraries.find((l) => l.id === id)
     if (!entry) {
       return { status: 'failed', failure: { reason: 'not-a-library', dir: id } }
     }
 
-    const dir = libraryDir(this.deps.io, entry)
+    let registry = loaded.registry
+    let dir = libraryDir(this.deps.io, entry)
+    /**
+     * 注册表里的路径失效时，`repos/` 下可能还留着**唯一一份同 id 的目录**（用户改名/复制过）。
+     * 不在缺失路径上静默初始化一个空库（那会让「内容还在别处」看起来像「库空了」），
+     * 先按 manifest id 找回；找到多份是歧义，不替用户挑。
+     */
+    if (!hasLibraryManifest(dir)) {
+      const copies = findLibraryDirsById(this.deps.io, id)
+      if (copies.length !== 1) {
+        return { status: 'failed', failure: { reason: 'missing', dir, copies: copies.length } }
+      }
+      dir = copies[0]!
+      entry = { ...entry, path: dir }
+      registry = { ...registry, libraries: registry.libraries.map((l) => (l.id === id ? entry! : l)) }
+    }
+
     const opened = openSession(dir, { expectId: id, deviceId: loaded.registry.deviceId })
     if (opened.status === 'failed') return { status: 'failed', failure: opened.failure }
 
@@ -205,7 +221,7 @@ export class LibraryManager {
     this.ensureSyncService(session)
 
     // 记「这次打开的是它」，并把名字写回注册表（库名以 manifest/DB 为准，注册表只缓存）
-    saveRegistry(this.deps.io, markOpened(loaded.registry, id))
+    saveRegistry(this.deps.io, markOpened(registry, id))
     this.deps.onRegistryChanged?.()
 
     const win = this.deps.createWindow(id, entry.name)
@@ -290,10 +306,21 @@ export class LibraryManager {
     const id = parsed.manifest.id
     const loaded = loadRegistry(this.deps.io)
     const known = loaded.registry.libraries.find((l) => l.id === id)
-    if (known && libraryDir(this.deps.io, known) !== dir) {
-      return { status: 'failed', failure: { reason: 'identity-conflict', dir, manifestId: id } }
-    }
-    if (!known) {
+    if (known) {
+      const knownDir = libraryDir(this.deps.io, known)
+      if (knownDir !== dir) {
+        // 旧路径还有库 ⇒ 这是**两份同 id 副本**，打开哪份必须显式，拒绝自动挑。
+        if (hasLibraryManifest(knownDir)) {
+          return { status: 'failed', failure: { reason: 'identity-conflict', dir, manifestId: id } }
+        }
+        // 旧路径已经不在了/空了 ⇒ 用户刚选中的就是这份库现在的家，修注册表后打开。
+        saveRegistry(this.deps.io, {
+          ...loaded.registry,
+          libraries: loaded.registry.libraries.map((l) => (l.id === id ? { ...l, path: dir } : l)),
+        })
+        this.deps.onRegistryChanged?.()
+      }
+    } else {
       const entry: LibraryEntry = { id, name: dir.split('/').pop() ?? id, path: dir }
       saveRegistry(this.deps.io, {
         ...loaded.registry,

@@ -16,7 +16,7 @@
  */
 import { _electron } from 'playwright-core'
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -1717,6 +1717,104 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
 
   await app.close()
   return `首启帮助库；卡头=当前库名；行菜单三动作；改名落注册表；点库聚焦已有窗；移除 B 后注册表剩 1`
+})
+
+
+/* ═══════════════════════════════════════════════════ E13b 库目录找回：注册表路径失效 · 按 manifest id 找回改名副本 */
+
+await check('E13b 库目录找回：注册表里的路径失效时，按 manifest id 在 repos 下找回改名副本并修路径', async () => {
+  const dir = join(CACHE, '13b-missing-path')
+  rmSync(dir, { recursive: true, force: true })
+  mkdirSync(dir, { recursive: true })
+  const first = await launch('missing-path', { userData: dir })
+  const app = first.app
+  const data = join(first.dir, 'qua-data')
+
+  const LIB_B_ID = 'ee'.repeat(16)
+  const created = await first.page.evaluate((id) => window.qua.createLibrary(id, '库 B'), LIB_B_ID)
+  assert(created?.status === 'ok', `建第二库失败：${JSON.stringify(created)}`)
+  const pageB = await (async () => {
+    const t0 = Date.now()
+    while (Date.now() - t0 < 8000) {
+      const found = app.windows().find((p) => p !== first.page)
+      if (found) return found
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    return undefined
+  })()
+  assert(pageB, '建库后应当出现第二个窗口')
+  await pageB.waitForFunction(() => Boolean(window.__qua))
+  await pageB.close()
+  await (async () => {
+    const t0 = Date.now()
+    while (Date.now() - t0 < 8000) {
+      if (app.windows().length === 1) return
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    throw new Error('关闭库 B 后窗口没有减少')
+  })()
+
+  // 模拟用户把库目录改名/搬走：注册表里的 repos/<id> 不存在，但同 id 的副本还在 repos/ 下
+  const renamed = join(data, 'repos', '改名副本')
+  renameSync(join(data, 'repos', LIB_B_ID), renamed)
+
+  await first.page.bringToFront()
+  await first.page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await first.page.waitForFunction(
+    () => document.querySelectorAll('#dock-left .dock-card[data-card-id="library"] .library-row').length === 2,
+    null,
+    { timeout: 8000 },
+  )
+
+  // 用户实际踩到的路径：「加入已有库…」选中那份同 id 副本；旧路径已失效 ⇒ 应修路径而不是报副本
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [target] })
+  }, renamed)
+  await first.page.locator('#dock-left .dock-card[data-card-id="library"] .library-add[data-library-action="add-existing"]').click()
+  const pageB2 = await (async () => {
+    const t0 = Date.now()
+    while (Date.now() - t0 < 8000) {
+      const found = app.windows().find((p) => p !== first.page)
+      if (found) return found
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    return undefined
+  })()
+  assert(pageB2, '旧路径失效时，加入同 id 副本应找回并开窗，而不是报「副本」')
+  await pageB2.waitForFunction(() => Boolean(window.__qua))
+  const info = await pageB2.evaluate(() => window.qua.libraryInfo())
+  assert(info?.status === 'ok' && info.id === LIB_B_ID, `找回的应是同一个库：${JSON.stringify(info)}`)
+  let reg = JSON.parse(readFileSync(join(data, 'app.json'), 'utf8'))
+  let entry = reg.libraries.find((l) => l.id === LIB_B_ID)
+  assert(entry?.path === renamed, `加入已有库应把注册表路径修到选中的目录：${JSON.stringify(entry)}`)
+
+  // 再点条目：注册表已修好，直接开这一份，不再扫目录
+  await pageB2.close()
+  await (async () => {
+    const t0 = Date.now()
+    while (Date.now() - t0 < 8000) {
+      if (app.windows().length === 1) return
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    throw new Error('关闭库 B 后窗口没有减少')
+  })()
+  await first.page.locator(`#dock-left .library-row[data-library-id="${LIB_B_ID}"] .library-main`).click()
+  const pageB3 = await (async () => {
+    const t0 = Date.now()
+    while (Date.now() - t0 < 8000) {
+      const found = app.windows().find((p) => p !== first.page)
+      if (found) return found
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    return undefined
+  })()
+  assert(pageB3, '修好路径后点条目应重新开窗')
+  await pageB3.waitForFunction(() => Boolean(window.__qua))
+  const info3 = await pageB3.evaluate(() => window.qua.libraryInfo())
+  assert(info3?.status === 'ok' && info3.id === LIB_B_ID, `点条目应打开同一个库：${JSON.stringify(info3)}`)
+
+  await app.close()
+  return `旧路径失效 + 加入同 id 副本 ⇒ 修 app.json 路径并开窗；随后点条目仍打开同一个库`
 })
 
 

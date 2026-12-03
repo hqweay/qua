@@ -177,3 +177,45 @@ export function findLibrary(registry: AppRegistry, id: string): LibraryEntry | u
 export function libraryDir(io: RegistryIo, entry: LibraryEntry): string {
   return entry.path ?? join(io.reposDir, entry.id)
 }
+
+/**
+ * 目录里有没有 `library.json`。
+ *
+ * 只判「有没有这份文件」，不判内容：坏 manifest 要交给 `openSession` 报具体原因
+ * （`bad-manifest`），不能在这里吞成「目录丢了吗」。
+ */
+export function hasLibraryManifest(dir: string): boolean {
+  try {
+    return parseManifest(readFileSync(join(dir, MANIFEST_FILE), 'utf8')).status !== 'missing'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 在 `repos/` 下按 manifest id 找回同身份的目录。
+ *
+ * 为什么允许目录名与 id 不一致：库目录被用户改名/复制成 `repos/<名字>` 时，
+ * `library.json` 仍是身份权威；注册表里的旧路径失效后，唯一一份同 id 副本就是可修复的落点。
+ * 调用方必须处理「找到多份」——多份是歧义，不能替用户挑。
+ */
+export function findLibraryDirsById(io: RegistryIo, id: string): string[] {
+  if (!existsSync(io.reposDir)) return []
+  const out: string[] = []
+  try {
+    for (const name of readdirSync(io.reposDir)) {
+      const dir = join(io.reposDir, name)
+      let raw: string
+      try {
+        raw = readFileSync(join(dir, MANIFEST_FILE), 'utf8')
+      } catch {
+        continue
+      }
+      const m = parseManifest(raw)
+      if (m.status === 'ok' && m.manifest.id === id) out.push(dir)
+    }
+  } catch {
+    return []
+  }
+  return out
+}

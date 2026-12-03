@@ -622,6 +622,8 @@ function failureText(f: OpenFailure): string {
   switch (f.reason) {
     case 'not-a-library':
       return t('library.fail.notALibrary')
+    case 'missing':
+      return t('library.fail.missing', { dir: f.dir })
     case 'bad-manifest':
       return t('library.fail.badManifest')
     case 'identity-conflict':

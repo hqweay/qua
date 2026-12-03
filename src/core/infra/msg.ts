@@ -2096,6 +2096,7 @@ export const MSG = {
   'menu.bar.window': '窗口',
   /* 库没有原生菜单入口：切库走左槽的库卡，不再有「最近的库／打开库／新建库」 */
   'library.fail.notALibrary': '这个目录不是一个 Qua 库',
+  'library.fail.missing': '这个库的目录不在了：{dir}。可以在「加入已有库…」里选它现在的位置。',
   'library.fail.badManifest': '这个目录的库标记读不懂（可能是别的版本）',
   'library.fail.identityConflict': '这个目录是另一个库的副本',
   'library.fail.tooNew': '这个库是更新的版本写的（schema v{version}），请用新版打开',

@@ -17,6 +17,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { DB_FILE, LIBRARY_KIND, MANIFEST_FILE, META_KEYS, serializeManifest, libraryId } from '../src/core/identity/library.ts'
 import {
   findLibrary,
+  findLibraryDirsById,
+  hasLibraryManifest,
   libraryDir,
   loadRegistry,
   markOpened,
@@ -135,6 +137,29 @@ test('libraryDir：默认库住 repos/<id>，外部库用自己的 path', () => 
   const id = libraryId()
   assert.equal(libraryDir(io, { id, name: 'A' }), join(io.reposDir, id))
   assert.equal(libraryDir(io, { id, name: 'A', path: '/tmp/elsewhere' }), '/tmp/elsewhere')
+})
+
+test('findLibraryDirsById：外部路径丢了，能在 repos 下按 manifest id 找回改名副本', () => {
+  const io = tmpRoot()
+  const id = libraryId()
+  const renamed = join(io.reposDir, '我的库')
+  mkdirSync(renamed, { recursive: true })
+  writeFileSync(join(renamed, MANIFEST_FILE), serializeManifest(id))
+
+  assert.equal(hasLibraryManifest(renamed), true)
+  assert.equal(hasLibraryManifest(join(io.reposDir, id)), false, '缺失/空目录不算有库')
+  assert.deepEqual(findLibraryDirsById(io, id), [renamed], '按 manifest id 找回，不靠目录名')
+})
+
+test('findLibraryDirsById：多份同 id 副本全部报出，调用方不能替用户挑', () => {
+  const io = tmpRoot()
+  const id = libraryId()
+  for (const name of ['副本一', '副本二']) {
+    const dir = join(io.reposDir, name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, MANIFEST_FILE), serializeManifest(id))
+  }
+  assert.equal(findLibraryDirsById(io, id).length, 2)
 })
 
 /* ------------------------------------------------------------ ③ 库目录与身份 */

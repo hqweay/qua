@@ -418,6 +418,7 @@ export const EN4 = {
   'menu.bar.window': 'Window',
   /* No native library menu: switching lives in the left-slot library card */
   'library.fail.notALibrary': 'This directory is not a Qua library',
+  'library.fail.missing': 'This library folder is missing: {dir}. Use "Add existing library..." to point at its current location.',
   'library.fail.badManifest': 'The library marker in this directory cannot be read (possibly a different version)',
   'library.fail.identityConflict': 'This directory is a copy of another library',
   'library.fail.tooNew': 'This library was written by a newer version (schema v{version}); please open it with a newer app',
