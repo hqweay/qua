@@ -10,7 +10,7 @@
 import { LOCALE } from './app/boot/locale.ts'
 document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
 import './styles.css'
-import { assetOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasLiveChildren, isJournal, journalId, locate, mkBlock, mkJournalBlock, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { assetOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasLiveChildren, isJournal, journalId, locate, mkBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { readAutomation, automationName } from './core/automation/automation.ts'
 import { plainText } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
@@ -77,6 +77,7 @@ import { HlcClock } from './core/sync/hlc.ts'
 import { applyOps } from './core/kb/diff.ts'
 import { DB_SCHEMA_VERSION } from './core/identity/library.ts'
 import { walkForest } from './core/model/walk.ts'
+import { assetRefsOfForest } from './core/sync/asset-refs.ts'
 import { SyncEngine } from './core/sync/engine.ts'
 import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge } from './core/sync/ipc-ports.ts'
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
@@ -1510,7 +1511,7 @@ async function runSyncOnce(): Promise<
      * 反过来（块先到、字节后到）的中间态是「引用在、字节缺」，显示为
      * 「资产缺失」，一个有名有姓的状态。
      */
-    const referenced = collectAssetRefs(blocks.blocks)
+    const referenced = assetRefsOfForest(blocks.blocks, { isAssetProp: isAssetKindProp })
     const assets = (await bridge.syncAssets?.(referenced)) as
       | { ok?: boolean; uploaded?: number; downloaded?: number; missing?: string[] }
       | undefined
@@ -1594,33 +1595,17 @@ const SNAPSHOT_EVERY_PACKS = 16
 const TRUNCATE_GRACE_MS = 7 * 24 * 60 * 60 * 1000
 
 /**
- * **收集正文引用到的资产 hash**（同步下载要它）。
+ * **这个属性名是不是 asset 类型**（值即资产引用）。
  *
- * 从两个地方收：`_asset` 属性（图片块的身体）与 run 序列里的行内原子。
- * 为什么不用「本地所有资产」：历史遗留的、已经没人引用的资产不该被拉到新机器上。
+ * 定义块上的 `_kind` 是唯一判据（`core/props/props.ts` 的 kind 表）；没有定义的
+ * 属性名（手写进 props 的孤儿值）按「不是」处理——猜错会把任意字符串当 hash 去搬字节。
+ *
+ * 为什么在这里现算而不是缓存：定义表随库变（新建/删除定义），而一次同步只问一遍；
+ * 缓存一处就得管失效，省下的那点遍历不值一条新状态。
  */
-function collectAssetRefs(forest: readonly Block[]): string[] {
-  const out = new Set<string>()
-  walkForest(
-    forest,
-    (b) => {
-      const own = b.props?._asset
-      if (typeof own === 'string' && own !== '') out.add(own)
-      const walkRuns = (v: unknown): void => {
-        if (Array.isArray(v)) {
-          for (const x of v) walkRuns(x)
-          return
-        }
-        if (v === null || typeof v !== 'object') return
-        const o = v as Record<string, unknown>
-        if (typeof o.asset === 'string' && o.asset !== '') out.add(o.asset)
-        for (const x of Object.values(o)) walkRuns(x)
-      }
-      walkRuns(b.content)
-    },
-    { includeDeleted: true },
-  )
-  return [...out]
+function isAssetKindProp(name: string): boolean {
+  const def = kb.propDefs().find((d) => d.id === name)
+  return def !== undefined && propKindOf(def) === 'asset'
 }
 
 /** 每块的落点（`parent` ＋ `ord`）——格要靠它才完整 */
