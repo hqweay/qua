@@ -29,7 +29,8 @@
  *
  * 零 DOM、零持久化、零 store：能直接单测。
  */
-import { prop, type Block } from '../model/model.ts'
+import { DELETED_AT_PROP, prop, type Block } from '../model/model.ts'
+import type { Run } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import {
   SET_PROPS,
@@ -85,6 +86,39 @@ function sameJson(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * 一块的**落点格的值**：`parent` ＋ `ord`。
+ *
+ * 为什么合成一个格而不是两个：移动是**一次意图**——「换个父并给它一个位置」。
+ * 拆成两个独立 LWW 格会造出「父是 A、序是 B 的层」这种从未存在过的中间态，
+ * 而那正是并发移动最容易丢块的地方。
+ */
+export interface PlaceValue {
+  parent: string | null
+  ord: string
+}
+
+/**
+ * 一块的**正文格的值**：run 序列 ＋ `modified`。
+ *
+ * 为什么 `modified` 并进正文格而不是单独一格：一次编辑是**一条账**（与 `kb/diff.ts`
+ * 的 `block.upsert{content, modified}` 同一条判据）。拆成两格会让「改字」产生两条同步流量，
+ * 而且两格的 HLC 可能被不同设备判出不同的赢家，造出「新正文配旧时刻」这种从没发生过的组合。
+ *
+ * ⚠️ `modified` 是**模型里的值**，不是 `hlc.wall`：前者由编辑边界决定（`commitEdit`），
+ *    后者是同步层的时钟。用后者顶替会让「这块什么时候改的」变成「什么时候同步的」。
+ */
+export interface ContentValue {
+  runs: Run[]
+  modified: number
+}
+
+/** 一块的落点（从树上取：`parent` 由调用方给，`ord` 在块上） */
+export interface BlockPlace {
+  parent: string | null
+  ord?: string
+}
+
+/**
  * **从一块的当前状态展开它的全部格**。
  *
  * `base` 是「上一次同步时这一块长什么样」：集合属性要靠前后态才能分清
@@ -98,6 +132,8 @@ export function cellsOfBlock(
   v: CellVersion,
   base?: Block,
   baseOrds?: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  place?: BlockPlace,
+  basePlace?: BlockPlace,
 ): CellValue[] {
   const out: CellValue[] = []
   const id = b.id
@@ -107,11 +143,45 @@ export function cellsOfBlock(
    * 不这样做的后果是每个包都带全库的正文格——增量退化成全量，而且会让
    * 「两台都没改正文」的两个包在正文格上互判并发（假冲突）。
    */
-  if (!base || !sameJson(base.content, b.content)) {
-    out.push({ key: scalarKey(id, 'content'), value: b.content, v })
+  if (!base || !sameJson(base.content, b.content) || base.modified !== b.modified) {
+    out.push({
+      key: scalarKey(id, 'content'),
+      value: { runs: b.content, modified: b.modified } satisfies ContentValue,
+      v,
+    })
   }
   if (!base || base.created !== b.created) {
     out.push({ key: scalarKey(id, 'created'), value: b.created, v })
+  }
+
+  /**
+   * **落点格**（`parent` ＋ `ord`）：`parent` 不在块上（在树上），所以由调用方给。
+   * `ord` 缺省时这一格不发——旧夹具没有它，硬造一个会把「没位置」写成「位置是空串」。
+   */
+  if (place && place.ord !== undefined) {
+    const moved = !basePlace || basePlace.parent !== place.parent || basePlace.ord !== place.ord
+    if (!base || moved) {
+      out.push({
+        key: scalarKey(id, 'place'),
+        value: { parent: place.parent, ord: place.ord } satisfies PlaceValue,
+        v,
+      })
+    }
+  }
+
+  /**
+   * **存在格**：`present` ／ `deleted`（软删）。
+   * `purged` 不在这里——它是**只增集合**，不是格（见 `merge.ts` 的 `mergePurged`）。
+   */
+  const deletedAt = typeof b.props?.[DELETED_AT_PROP] === 'number' ? (b.props[DELETED_AT_PROP] as number) : undefined
+  const baseDeletedAt =
+    typeof base?.props?.[DELETED_AT_PROP] === 'number' ? (base!.props[DELETED_AT_PROP] as number) : undefined
+  if (!base || deletedAt !== baseDeletedAt) {
+    out.push({
+      key: scalarKey(id, 'exist'),
+      value: deletedAt === undefined ? { state: 'present' } : { state: 'deleted', at: deletedAt },
+      v,
+    })
   }
 
   const props = b.props ?? {}

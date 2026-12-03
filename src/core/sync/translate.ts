@@ -1,0 +1,207 @@
+/**
+ * **格 → op 的翻译**：远端包要落到现有写路径上，而不是另开一条写路。
+ *
+ * ## 一句话
+ *
+ * 合并算出「每个格现在是什么」（`merge.ts`），本文件把它翻成 `Op[]`，
+ * 交给现有的 `applyOps`——于是收端校验、行写入、派生索引失效**一行都不用重写**。
+ *
+ * ## 为什么必须翻译而不是直接改模型
+ *
+ * 直改模型要重新实现：`validate` 的六条判据、`db-rows` 的行编码、派生索引的修补、
+ * 撤销栈的捕获。那是一条**第二写路径**，两边迟早分叉，而分叉的表现是静默丢数据。
+ * 翻译成 op 之后，远端写入走的是和本地打字完全相同的下游。
+ *
+ * ## 顺序：genesis 必须先于它的格
+ *
+ * `applyOps` 的 ③ 段按 id 找块，找不到就**静默跳过**（`if (!block) return`）。
+ * 所以新块必须先有一条带 `parent` 的 `block.upsert`（genesis），否则它的正文与属性
+ * 会被无声丢掉——这是本文件唯一必须显式排序的地方。
+ *
+ * 零 DOM、零持久化、零 store：能直接单测。
+ */
+import type { Block, BlockList } from '../model/model.ts'
+import type { Op, BlockPatch } from '../kb/types.ts'
+import { ALIASES_PROP, DELETED_AT_PROP, LISTS_PROP } from '../model/model.ts'
+import { TAGS_PROP } from '../identity/tags.ts'
+import {
+  applyElemCells,
+  parseElemKey,
+  propOfSetName,
+  scalarKey,
+  type CellValue,
+} from './cells.ts'
+import type { ContentValue, PlaceValue } from './pack.ts'
+import { blockIdOf } from './pack.ts'
+
+/** 一块在本地此刻的状态（翻译要它来算「集合属性的新数组」与「新块还是旧块」） */
+export interface LocalBlock {
+  block: Block | undefined
+  parent: string | null
+}
+
+/** 翻译的产出：一批可直接交给 `applyOps` 的 op */
+export interface Translated {
+  ops: Op[]
+  /**
+   * 集合属性折回后的新数组（调用方据此更新本地模型／落库）。
+   * 键是 `块 id`，值是 `属性名 → 新数组`。
+   */
+  setProps: Map<string, Map<string, string[]>>
+}
+
+/**
+ * **把一个包的格翻成 op**。
+ *
+ * `at` 用**格里的时刻**（`hlc.wall`），不是 `Date.now()`：远端格说的是一件
+ * 在过去发生的事，用当下时刻会让「这块什么时候改的」变成「我什么时候收到的」。
+ *
+ * ⚠️ **`lookup` 必须看得见被软删的块**（`ForestLookup` 的同一条判据）：
+ *    软删块仍在树上原位，恢复是它的一条格。用只查可见集的 `store.find` 会把它
+ *    判成「本地没有」⇒ 于是给一个已存在的块发 genesis，或者干脆跳过它的格。
+ *    调用方要用 `store.undoLookup()` 那种口径（`index.all`）。
+ */
+export function cellsToOps(
+  cells: readonly CellValue[],
+  lookup: (id: string) => LocalBlock,
+): Translated {
+  const setProps = new Map<string, Map<string, string[]>>()
+  /** 按块分组，且记住每块先要什么 */
+  const byBlock = new Map<string, CellValue[]>()
+  for (const c of cells) {
+    const id = blockIdOf(c.key)
+    if (id === null) continue
+    const list = byBlock.get(id)
+    if (list) list.push(c)
+    else byBlock.set(id, [c])
+  }
+
+  const ops: Op[] = []
+  for (const [id, list] of byBlock) {
+    const local = lookup(id)
+    const block = local.block
+
+    /**
+     * **① genesis**：本地没有这块（或它已被清除）⇒ 先造它。
+     * 只有带 `place` 格才能造——没有父就没有位置，`applyOps` 造不出来。
+     */
+    const placeCell = list.find((c) => c.key === scalarKey(id, 'place'))
+    const contentCell = list.find((c) => c.key === scalarKey(id, 'content'))
+    const createdCell = list.find((c) => c.key === scalarKey(id, 'created'))
+    if (!block) {
+      if (!placeCell) continue // 造不出来：没有位置的新块是无意义的（由发包侧保证不会发生）
+      const place = placeCell.value as PlaceValue
+      const patch: BlockPatch = {
+        parent: place.parent,
+        prev: null,
+        ord: place.ord,
+        created: (createdCell?.value as number | undefined) ?? atOf(createdCell, placeCell),
+        modified: contentCell ? (contentCell.value as ContentValue).modified : atOf(placeCell),
+        ...(contentCell ? { content: (contentCell.value as ContentValue).runs } : {}),
+      }
+      ops.push({ e: 'block', id, op: 'upsert', value: patch, at: atOf(placeCell) })
+    } else {
+      /** ② 已存在的块：位置变了就发一条位置 op（`parent` ＋ `ord` 是同一格） */
+      if (placeCell) {
+        const place = placeCell.value as PlaceValue
+        if (local.parent !== place.parent || block.ord !== place.ord) {
+          ops.push({
+            e: 'block',
+            id,
+            op: 'upsert',
+            value: { parent: place.parent, prev: null, ord: place.ord },
+            at: atOf(placeCell),
+          })
+        }
+      }
+      /** 正文：整组替换（与本地打字同一条 op 形状） */
+      if (contentCell) {
+        ops.push({
+          e: 'block',
+          id,
+          op: 'upsert',
+          value: { content: (contentCell.value as ContentValue).runs, modified: (contentCell.value as ContentValue).modified },
+          at: atOf(contentCell),
+        })
+      }
+    }
+
+    /** ③ 存在格：软删／恢复 */
+    const existCell = list.find((c) => c.key === scalarKey(id, 'exist'))
+    if (existCell) {
+      const v = existCell.value as { state: 'present' | 'deleted'; at?: number }
+      ops.push({
+        e: 'block',
+        id,
+        op: 'exist',
+        state: v.state,
+        at: v.state === 'deleted' ? (v.at ?? atOf(existCell)) : atOf(existCell),
+      })
+    }
+
+    /** ④ 属性与集合元素 */
+    const sets = new Map<string, CellValue[]>()
+    for (const c of list) {
+      const elem = parseElemKey(c.key)
+      if (elem) {
+        const list = sets.get(elem.setName)
+        if (list) list.push(c)
+        else sets.set(elem.setName, [c])
+        continue
+      }
+      const name = propNameOf(c.key)
+      if (name === null) continue
+      // `p:<name>` 是标量属性；值 `undefined` ＝ 这一格被删
+      if (c.value === undefined) ops.push({ e: 'prop', block: id, name, op: 'delete', at: atOf(c) })
+      else ops.push({ e: 'prop', block: id, name, op: 'set', value: c.value, at: atOf(c) })
+    }
+
+    /**
+     * **集合元素折回数组**：一格元素在不在，要整组一起折——单独发「加 t2」写不出数组。
+     * 这里发的是**整组替换**的 `prop.set`：数组属性在模型里只有一个格，
+     * 但同步的粒度是元素格（见 `cells.ts` 的判据）；折回是这条边界的唯一出口。
+     */
+    for (const [setName, elemCells] of sets) {
+      const name = propOfSetName(setName)
+      if (name === null) continue
+      const current = readSet(block, name)
+      const next = applyElemCells(current, elemCells)
+      ops.push({ e: 'prop', block: id, name, op: 'set', value: next, at: atOf(elemCells[0]!) })
+      const perBlock = setProps.get(id)
+      if (perBlock) perBlock.set(name, next)
+      else setProps.set(id, new Map([[name, next]]))
+    }
+  }
+  return { ops, setProps }
+}
+
+/** `b:<id>#p:<name>` → 属性名；不是属性格 ⇒ `null` */
+function propNameOf(key: string): string | null {
+  const hash = key.indexOf('#')
+  if (hash < 0) return null
+  const rest = key.slice(hash + 1)
+  if (!rest.startsWith('p:')) return null
+  return rest.slice(2)
+}
+
+/** 读本地的一个集合属性（模型里是数组） */
+function readSet(block: Block | undefined, name: string): string[] {
+  const raw = block?.props?.[name]
+  return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []
+}
+
+/** 格的时间：`hlc.wall`（远端格说的是过去的事） */
+function atOf(c: CellValue | undefined, fallback?: CellValue): number {
+  return c?.v.hlc.wall ?? fallback?.v.hlc.wall ?? 0
+}
+
+/** 供断言用：集合属性的合法取值（`_lists` 只有两个成员） */
+export function isBlockList(v: unknown): v is BlockList {
+  return v === 'page' || v === 'tag'
+}
+
+/** 供断言用：这些属性名在模型里是「有序集合」，同步时按元素格寻址 */
+export const SET_PROP_NAMES = [TAGS_PROP, LISTS_PROP, ALIASES_PROP] as const
+
+/** 供断言用：删除标记不是格 */
+export const NOT_CELL_PROP = DELETED_AT_PROP
