@@ -61,6 +61,8 @@ export class SyncConfigPanel {
   /** 「用已有密钥加入」的表单展开着（只在 no-key 阶段有意义） */
   private joinOpen = false
 
+  /** 当前 S3 表单的整份保存（失焦/测试/切页共用；dispose 兜底最后一个没失焦的字段） */
+  private pendingPersist: (() => Promise<boolean>) | null = null
   constructor(deps: SyncConfigDeps) {
     this.deps = deps
     this.root = document.createElement('div')
@@ -95,6 +97,9 @@ export class SyncConfigPanel {
   dispose(): void {
     this.disposed = true
     this.shown = null
+    // 切页会先 dispose 再换 DOM：最后填的那格没触发 blur，这里兜底落盘
+    void this.pendingPersist?.()
+    this.pendingPersist = null
     this.root.replaceChildren()
   }
 
@@ -169,39 +174,43 @@ export class SyncConfigPanel {
 
     const actions = document.createElement('div')
     actions.className = 'sync-actions-row'
-    const save = document.createElement('button')
-    save.type = 'button'
-    save.className = 'ui-btn sync-primary'
-    save.dataset.syncS3 = 'save'
-    save.textContent = t('ui.sync.s3Save')
-    const persist = async (): Promise<boolean> => {
-      const next = {} as S3Values
-      for (const [key, input] of inputs) next[key] = input.value
-      save.disabled = true
-      for (const row of rowOf.values()) row.classList.remove('sync-row--bad')
-      issues.hidden = true
-      const r = await this.deps.saveS3(next)
-      save.disabled = false
-      if (r.ok) return true
-      if (r.issues && r.issues.length > 0) {
-        for (const issue of r.issues) {
-          if (issue.field) rowOf.get(issue.field)?.classList.add('sync-row--bad')
+    let saving: Promise<boolean> | null = null
+    /**
+     * **整份保存**（输入即生效的落点）：每个字段失焦都走这里，和「测试连接」共用一条实现。
+     * 不逐字写：S3 配置是整体（端点/桶/凭据一起对），密钥留空＝不改；打字路径不落盘。
+     * 成功无声——用户转下一个字段时不该被 toast 打断；失败才就地标红/提示。
+     */
+    const persist = (): Promise<boolean> => {
+      if (saving) return saving // 失焦与点测试并发时复用同一轮，避免「保存中」被当成失败
+      saving = (async () => {
+        for (const row of rowOf.values()) row.classList.remove('sync-row--bad')
+        issues.hidden = true
+        const next = {} as S3Values
+        for (const [key, input] of inputs) next[key] = input.value
+        const r = await this.deps.saveS3(next)
+        if (r.ok) return true
+        if (r.issues && r.issues.length > 0) {
+          for (const issue of r.issues) {
+            if (issue.field) rowOf.get(issue.field)?.classList.add('sync-row--bad')
+          }
+          issues.hidden = false
+          issues.textContent = r.issues.map((i) => t(i.message)).join('；')
+          return false
         }
-        issues.hidden = false
-        issues.textContent = r.issues.map((i) => t(i.message)).join('；')
+        this.deps.toast?.(r.error ?? t('ui.sync.s3SaveFailed'), 'warn')
         return false
-      }
-      this.deps.toast?.(r.error ?? t('ui.sync.s3SaveFailed'), 'warn')
-      return false
-    }
-    save.addEventListener('click', () => {
-      void persist().then((ok) => {
-        if (ok) {
-          this.deps.toast?.(t('ui.sync.s3Saved'), 'ok')
-          void this.refresh()
-        }
+      })().finally(() => {
+        saving = null
       })
-    })
+      return saving
+    }
+    this.pendingPersist = persist
+    // 失焦即整份落盘；测试按钮里的 persist 复用同一条，不另起保存分支
+    for (const input of inputs.values()) {
+      input.addEventListener('blur', () => {
+        void persist()
+      })
+    }
 
     const test = document.createElement('button')
     test.type = 'button'
@@ -212,8 +221,8 @@ export class SyncConfigPanel {
       test.disabled = true
       test.textContent = t('ui.sync.s3Testing')
       /**
-       * **测试即先保存**：表单里改了但没点保存时，直接测会拿旧配置（或报「没配好」）——
-       * 对用户就是「填了却连不上」。先落整份配置，成功再发探针；保存失败就地报错且不测。
+       * **测试前兜底保存**：正常输入时每个字段失焦已落盘；但「填完最后一项直接点测试」
+       * 时最后一项还没失焦，所以这里再走一次整份保存，确保测的是刚填的配置。
        */
       void persist().then((saved) => {
         if (!saved) {
@@ -231,7 +240,7 @@ export class SyncConfigPanel {
         })
       })
     })
-    actions.append(save, test)
+    actions.append(test)
     form.append(actions)
     sec.append(form)
     return sec
