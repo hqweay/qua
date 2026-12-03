@@ -103,6 +103,18 @@ export function writeOwnSeq(db: Db, seq: number): void {
 }
 
 /**
+ * **整份作废本地同步簿记**（远端 meta 换世代时调）。
+ *
+ * 三张表都是远端状态的推导缓存：世代一换，hash/游标/时钟全陈旧，
+ * 留着会让 push 把「上次记过」误当成「远端还在」而静默不推。
+ */
+export function clearBookkeeping(db: Db): void {
+  db.exec(`delete from ${DB_TABLES.syncCellVersion}`)
+  db.exec(`delete from ${DB_TABLES.syncPackCtx}`)
+  db.exec(`delete from ${DB_TABLES.syncClock}`)
+}
+
+/**
  * **本设备已应用到哪个水位**：每设备取 `max(seq)`。
  *
  * 这是「我收到了哪些包」的汇总，用来算下一个包的 `cur`（见 `pack.ts` 的 `advanceCtx`）。

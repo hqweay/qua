@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openLibraryDb } from '../electron/library/sqlite.ts'
-import { cellVersionStore, packCtxLookup, readClock, readCursors, readOwnSeq, writeClock, writeOwnSeq, writePackCtx } from '../electron/library/sync-store.ts'
+import { cellVersionStore, clearBookkeeping, packCtxLookup, readClock, readCursors, readOwnSeq, writeClock, writeOwnSeq, writePackCtx } from '../electron/library/sync-store.ts'
 import { handleBookFlush, handleBookLoad } from '../electron/sync/ipc-handlers.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import type { Db } from '../electron/library/sqlite.ts'
@@ -155,5 +155,24 @@ test('book load/flush 往返：ownSeq / valueHashes / hlc 经真 SQLite 不丢',
   assert.equal(loaded.ownSeq, 3)
   assert.deepEqual(loaded.hlc, { wall: 5000, counter: 9 })
   assert.equal(loaded.valueHashes['b:b1#content'], 'deadbeef')
+  db.close()
+})
+
+test('世代切换：clearBookkeeping 一次清掉三张缓存表（清桶后不静默跳过 push）', () => {
+  const file = tmpDb()
+  const db = opened(file)
+  writePackCtx(db, 'a', 1, { a: 1 })
+  const vs = cellVersionStore(db)
+  vs.set('b:b1#content', { hlc: { wall: 1, counter: 0, dev: 'a' }, seq: 1 }, 'hash1')
+  vs.flush()
+  writeClock(db, { wall: 5000, counter: 9 })
+  writeOwnSeq(db, 7)
+
+  clearBookkeeping(db)
+
+  assert.equal(packCtxLookup(db)('a', 1), undefined, '游标清了')
+  assert.equal(cellVersionStore(db).hashOf('b:b1#content'), undefined, '值哈希清了（下次 push 会全量发）')
+  assert.deepEqual(readClock(db), { wall: 0, counter: 0 }, '时钟清了')
+  assert.equal(readOwnSeq(db), 0, '序号水位清了')
   db.close()
 })

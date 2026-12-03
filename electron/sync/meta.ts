@@ -24,15 +24,26 @@ export const LIBRARY_ID_SETTING = 'lib-id'
 /** 库实例的写入者 id（日志前缀／HLC tie-break；跨重启稳定，join 时换新） */
 export const WRITER_ID_SETTING = 'sync-writer-id'
 
+/**
+ * **本机记住的远端世代**（meta 里的 `gen`）。
+ *
+ * 它给本地同步簿记（hash／游标／时钟）标了「这是对哪一代远端的缓存」：
+ * 桶被清、换桶、整目录克隆后 meta 换了 gen，本机一比对就知道缓存陈旧，
+ * 整份作废重建——否则 value_hash 会把「上次记过」误当成「远端还在」，静默不推。
+ */
+export const META_GEN_SETTING = 'sync-meta-gen'
+
 export interface LibraryMeta {
   v: 1
   /** 逻辑库 id（跨机器稳定；将来进跨库链接） */
   id: string
+  /** 远端世代：meta 被重建时换新，驱动本地簿记失效 */
+  gen: string
 }
 
 /** 编码成落盘字节（明文；加密由调用方做） */
 export function encodeLibraryMeta(meta: LibraryMeta): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify(meta))
+  return new TextEncoder().encode(JSON.stringify({ v: 1, id: meta.id, gen: meta.gen }))
 }
 
 /**
@@ -58,8 +69,10 @@ export function parseLibraryMeta(raw: Uint8Array | string): LibraryMeta | null {
     return null
   }
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
-  const v = value as { v?: unknown; id?: unknown }
+  const v = value as { v?: unknown; id?: unknown; gen?: unknown }
   if (v.v !== 1) return null
   if (!isLogicalLibraryId(v.id)) return null
-  return { v: 1, id: v.id }
+  // 旧 meta 没有 gen：给固定值当世代，它稳定，不会被误判成「换过」
+  const gen = typeof v.gen === 'string' && v.gen !== '' ? v.gen : 'legacy'
+  return { v: 1, id: v.id, gen }
 }

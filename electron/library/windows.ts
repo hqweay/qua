@@ -34,6 +34,7 @@ import {
   handleStorePut,
   type SyncIpcDeps,
 } from '../sync/ipc-handlers.ts'
+import { clearBookkeeping } from './sync-store.ts'
 import {
   DB_SCHEMA_VERSION,
   MANIFEST_FILE,
@@ -248,6 +249,11 @@ export class LibraryManager {
       // 同步设置（S3 配置、逻辑库 id、写入者 id）住这个库的 settings 表；DB 连接归会话所有
       getSetting: (key) => readSetting(session, key),
       setSetting: (key, value) => writeSetting(session, key, value),
+      /**
+       * 远端 meta 换了世代：本地 hash/游标/时钟是对旧世代的缓存，整份作废。
+       * 这里是唯一有 session.db 的地方，清表在装配层做，service 只判「该不该清」。
+       */
+      resetBookkeeping: () => clearBookkeeping(session.db),
     })
     /**
      * **启动时用钥匙串自动解锁**：钥匙串里有这份库的 RK 就直接解出来缓存，

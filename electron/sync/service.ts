@@ -36,7 +36,7 @@ import {
 } from './key-store.ts'
 import type { S3Config } from './s3-store.ts'
 import { probeFailureReason, S3Store } from './s3-store.ts'
-import { encodeLibraryMeta, parseLibraryMeta, LIBRARY_ID_SETTING, LIBRARY_META_NAME, WRITER_ID_SETTING } from './meta.ts'
+import { encodeLibraryMeta, parseLibraryMeta, LIBRARY_ID_SETTING, LIBRARY_META_NAME, META_GEN_SETTING, WRITER_ID_SETTING } from './meta.ts'
 import {
   emptyS3Values,
   isS3Complete,
@@ -147,6 +147,8 @@ export class SyncService {
    */
   private readonly getSetting: (key: string) => string | null
   private readonly setSetting: (key: string, value: string) => void
+  /** 远端世代换了：清掉本地同步簿记（装配层操作库 db） */
+  private readonly resetBookkeeping: () => void
 
   constructor(args: {
     libraryDir: string
@@ -154,12 +156,14 @@ export class SyncService {
     libraryId: string
     getSetting: (key: string) => string | null
     setSetting: (key: string, value: string) => void
+    resetBookkeeping: () => void
   }) {
     this.libraryDir = args.libraryDir
     this.userDataDir = args.userDataDir
     this.libraryId = args.libraryId
     this.getSetting = args.getSetting
     this.setSetting = args.setSetting
+    this.resetBookkeeping = args.resetBookkeeping
   }
 
   /** 这个库的 S3 非密钥配置（没配 ⇒ `null`） */
@@ -327,14 +331,27 @@ export class SyncService {
     try {
       const bytes = await store.get(LIBRARY_META_NAME)
       if (!bytes) {
-        const sealed = await sealer.sealContent('blob', epoch, encodeLibraryMeta({ v: 1, id: local }))
+        // 桶里没 meta：发布一份（新库／桶被清）。gen 是这一次发布的世代。
+        const gen = randomUUID()
+        const sealed = await sealer.sealContent('blob', epoch, encodeLibraryMeta({ v: 1, id: local, gen }))
         await store.put(LIBRARY_META_NAME, sealed.bytes)
+        this.setSetting(META_GEN_SETTING, gen)
         return { ok: true, id: local }
       }
       const plain = await sealer.openContent('blob', epoch, bytes)
       const meta = plain ? parseLibraryMeta(plain) : null
       if (!meta) return { ok: false, id: local, reason: 'bad-meta' }
       if (meta.id !== local) this.setSetting(LIBRARY_ID_SETTING, meta.id)
+      /**
+       * **世代不匹配 ⇒ 本地簿记作废**：桶被清/换桶后 meta 换了 gen，
+       * 本地 hash/游标/时钟是对旧世代的缓存，留着会让 push 误判「没变」而静默不推。
+       * 本机没记过 gen（首次加入）不算换过——那份簿记本来就是空的。
+       */
+      const knownGen = this.getSetting(META_GEN_SETTING)
+      if (knownGen !== null && knownGen !== '' && knownGen !== meta.gen) {
+        this.resetBookkeeping()
+      }
+      this.setSetting(META_GEN_SETTING, meta.gen)
       return { ok: true, id: meta.id }
     } catch (err) {
       return { ok: false, id: local, reason: err instanceof Error ? err.message : String(err) }

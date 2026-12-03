@@ -12,10 +12,16 @@ import { encodeLibraryMeta, parseLibraryMeta } from '../electron/sync/meta.ts'
 
 const ID = 'a'.repeat(32)
 
-test('meta：编码 → 解析原样回来', () => {
-  const bytes = encodeLibraryMeta({ v: 1, id: ID })
-  assert.deepEqual(parseLibraryMeta(bytes), { v: 1, id: ID })
-  assert.deepEqual(parseLibraryMeta(new TextDecoder().decode(bytes)), { v: 1, id: ID }, '字符串形式也认')
+const GEN = 'gen-1234'
+
+test('meta：编码 → 解析原样回来（含世代）', () => {
+  const bytes = encodeLibraryMeta({ v: 1, id: ID, gen: GEN })
+  assert.deepEqual(parseLibraryMeta(bytes), { v: 1, id: ID, gen: GEN })
+  assert.deepEqual(parseLibraryMeta(new TextDecoder().decode(bytes)), { v: 1, id: ID, gen: GEN }, '字符串形式也认')
+})
+
+test('meta：旧格式（无 gen）解析成固定世代，不误判成换过', () => {
+  assert.deepEqual(parseLibraryMeta(JSON.stringify({ v: 1, id: ID })), { v: 1, id: ID, gen: 'legacy' })
 })
 
 test('meta：认不出的一律 null（不猜身份）', () => {
