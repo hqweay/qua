@@ -1493,7 +1493,7 @@ const syncFaceDeps = (): SyncFaceDeps => {
       // 选完重问一次状态（换连接器不改变钥匙，但面要重画）
       void refreshSyncStatus().then(() => undefined)
     },
-    gotoSettings: () => {
+    gotoConnectors: () => {
       void registry.invoke('core.surface/open', { kind: 'utility', id: 'settings' }, 'sync')
     },
     createKey: async () => {

@@ -890,6 +890,12 @@
   flex-direction: column;
   gap: var(--ui-gap-6);
 }
+/* 配置面板：嵌在同步面里与设置面里是同一份间距（两块：连接器、钥匙） */
+.sync-config {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-6);
+}
 .sync-sec {
   display: flex;
   flex-direction: column;
