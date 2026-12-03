@@ -191,7 +191,12 @@ export class SyncService {
     if (secret !== '' && !writeSyncSecret({ userDataDir: this.userDataDir }, this.libraryId, secret)) {
       return { ok: false, error: 'keychain' }
     }
-    this.setSetting(SYNC_S3_SETTING, JSON.stringify(stored))
+    try {
+      this.setSetting(SYNC_S3_SETTING, JSON.stringify(stored))
+    } catch {
+      // 密钥可能已经写进去了；配置没落库就按失败报，用户重按一次即可（动作幂等）
+      return { ok: false, error: 'store' }
+    }
     this.store = null
     return { ok: true }
   }

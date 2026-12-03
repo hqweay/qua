@@ -1674,17 +1674,29 @@ const syncConfigBase = (): SyncConfigDeps => {
      * 校验判据住在 core（`s3-config.ts`），两边共用一份。
      */
     saveS3: async (values) => {
-      const r = (await bridge?.syncS3Set?.(values)) as
-        | { ok?: boolean; issues?: { field: string | null; message: string }[]; error?: string }
-        | undefined
-      if (r?.ok) {
-        await refreshSyncStatus()
-        return { ok: true }
+      /**
+       * 桥面缺这个方法 ⇒ 主进程/preload 还是旧的（`pnpm dev` 只热更渲染层）。
+       * 这不是配置错误，给一句能行动的话，而不是「钥匙串不可用」。
+       */
+      if (!bridge?.syncS3Set) return { ok: false, error: t('ui.sync.s3NeedRestart') }
+      try {
+        const r = (await bridge.syncS3Set(values)) as
+          | { ok?: boolean; issues?: { field: string | null; message: string }[]; error?: string }
+          | undefined
+        if (r?.ok) {
+          await refreshSyncStatus()
+          return { ok: true }
+        }
+        if (r?.issues && r.issues.length > 0) {
+          return { ok: false, issues: r.issues.map((i) => ({ field: i.field as never, message: i.message as never })) }
+        }
+        // 失败码翻成人话：钥匙串写不进与库设置写不进是两件事
+        if (r?.error === 'keychain') return { ok: false, error: t('ui.sync.s3KeychainFailed') }
+        if (r?.error === 'store') return { ok: false, error: t('ui.sync.s3StoreFailed') }
+        return { ok: false, error: t('ui.sync.s3SaveFailed') }
+      } catch {
+        return { ok: false, error: t('ui.sync.s3SaveFailed') }
       }
-      if (r?.issues && r.issues.length > 0) {
-        return { ok: false, issues: r.issues.map((i) => ({ field: i.field as never, message: i.message as never })) }
-      }
-      return { ok: false, error: r?.error }
     },
     testConnector: async () => {
       const r = (await bridge?.syncTestConnector?.()) as { ok?: boolean; reason?: string } | undefined

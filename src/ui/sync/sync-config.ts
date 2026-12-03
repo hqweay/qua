@@ -194,7 +194,8 @@ export class SyncConfigPanel {
           issues.textContent = r.issues.map((i) => t(i.message)).join('；')
           return
         }
-        this.deps.toast?.(t('ui.sync.s3SaveFailed'), 'warn')
+        // 装配层已把失败码翻成人话（重启／钥匙串／库设置）；没给才退回通用句
+        this.deps.toast?.(r.error ?? t('ui.sync.s3SaveFailed'), 'warn')
       })
     })
 
