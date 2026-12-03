@@ -78,6 +78,7 @@ import { applyOps } from './core/kb/diff.ts'
 import { DB_SCHEMA_VERSION } from './core/identity/library.ts'
 import { walkForest } from './core/model/walk.ts'
 import { assetRefsOfForest } from './core/sync/asset-refs.ts'
+import { shouldSnapshot } from './core/sync/snapshot.ts'
 import { SyncEngine } from './core/sync/engine.ts'
 import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge } from './core/sync/ipc-ports.ts'
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
@@ -1523,15 +1524,29 @@ async function runSyncOnce(): Promise<
     }
 
     /**
-     * **攒够包就拍快照**（让日志可以被截断、新设备不用重放全部）。
+     * **值得才拍快照**（让日志可以被截断、新设备不用重放全部）。
      *
-     * 判据在 `snapshot.ts` 的 `shouldSnapshot`：日志比快照小就不拍（拍它不省东西）、
-     * 包太少也不拍（固定开销摊不薄）。这里只数包数，体积交给那个函数判。
+     * 判据是 `snapshot.ts` 的 `shouldSnapshot`，两个输入都现成：
+     *   · `logBytes` ＝ 引擎累计的「自上次快照以来推出去的明文字节」（`push` 时顺手记）；
+     *   · `snapshotBytes` ＝ 上一份快照的字节数（第一份没有 ⇒ 用一个下界让它先拍一次）。
+     *
+     * 判据本身回答「拍它能不能替掉更多要重放的东西」——包数只是它的一个必要条件
+     * （固定开销摊不薄）。只数包数会让「几个很大的包」与「十六个很小的包」得到同一个
+     * 结论，而前者早该拍了。
      */
     packsSinceSnapshot++
-    if (packsSinceSnapshot >= SNAPSHOT_EVERY_PACKS) {
+    const lastSnapshotBytes = lastSnapshotSize
+    const wantSnapshot = shouldSnapshot({
+      logBytes: engine.logBytesSinceLastSnapshot(),
+      // 从没拍过 ⇒ 假装「替得掉很多」：第一份快照的价值在「新设备不用重放全部日志」，
+      // 与它自身多大无关。之后用真实大小判。
+      snapshotBytes: lastSnapshotBytes ?? 0,
+      packsSinceSnapshot,
+    })
+    if (wantSnapshot) {
       try {
-        await engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+        const made = await engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+        lastSnapshotSize = made.bytes
         packsSinceSnapshot = 0
         // 拍完快照之后可以截断：被它覆盖、且过了宽限期的包
         await engine.truncate({ graceMs: TRUNCATE_GRACE_MS })
@@ -1591,8 +1606,13 @@ function buildSyncEngine(bridge: NonNullable<typeof LIBRARY_BRIDGE>): SyncEngine
 let hasSyncedBefore = false
 /** 距上一次快照又攒了几个包 */
 let packsSinceSnapshot = 0
-/** 攒多少个包就拍一次快照（与 `shouldSnapshot` 的阈值同量级） */
-const SNAPSHOT_EVERY_PACKS = 16
+/**
+ * **上一份快照的字节数**（`shouldSnapshot` 的 `snapshotBytes`）。
+ *
+ * 进程内记：它是「这份快照大概多大」的最近观测。重启后为 `null` ⇒ 第一轮按
+ * 「还没拍过」处理（`shouldSnapshot` 用一个下界放它先拍一次），不必为它落盘。
+ */
+let lastSnapshotSize: number | null = null
 /** 截断的宽限期：包与快照都要过它才可删 */
 const TRUNCATE_GRACE_MS = 7 * 24 * 60 * 60 * 1000
 

@@ -341,3 +341,29 @@ test('截断幂等：删两次结果相同', async () => {
   assert.ok(first.deleted.length > 0)
   assert.deepEqual(second.deleted, [], '第二次没有可删的（幂等）')
 })
+
+test('引擎累计自上次快照以来的包字节；快照之后归零', async () => {
+  /**
+   * 这是 `shouldSnapshot` 的 `logBytes` 输入。它必须由引擎自己累计：
+   * 调用方只看得到「这轮推了几包」，看不到包多大；而为它加一个「列对象大小」的
+   * 跨进程端口，成本远大于让引擎顺手记一笔（包在 `push` 里已经序列化好了）。
+   */
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+
+  assert.equal(a.engine.logBytesSinceLastSnapshot(), 0, '一开始没有待替代的日志')
+
+  const r1 = await a.engine.push(() => a.clock.tick())
+  assert.ok(r1.pushed)
+  assert.ok(r1.bytes > 0, 'push 回报这个包多大')
+  assert.equal(a.engine.logBytesSinceLastSnapshot(), r1.bytes, '累计等于刚推出去那一包')
+
+  const r2 = await a.engine.push(() => a.clock.tick())
+  const expected = r2.pushed ? r1.bytes + r2.bytes : r1.bytes
+  assert.equal(a.engine.logBytesSinceLastSnapshot(), expected, '多推一包就多记一份')
+
+  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  assert.equal(a.engine.logBytesSinceLastSnapshot(), 0, '快照替掉了那段日志 ⇒ 累计归零')
+})

@@ -161,6 +161,8 @@ export interface PushResult {
   seq: number
   /** 发出去的格数 */
   cells: number
+  /** 这一个包**明文**的字节数（`pushed: false` 时是 0）——快照判据要用它 */
+  bytes: number
 }
 
 /** 一次 pull 的结果 */
@@ -187,6 +189,17 @@ export class SyncEngine {
   private nextSeq: number
   /** 上一次同步时的本地快照（算脏格的 base）；缺省 ＝ 还没同步过 */
   private base: Map<string, Block> | null = null
+  /**
+   * **自上次快照以来推出去的包字节数**（明文）。
+   *
+   * 快照判据要比「日志体积 vs 快照体积」（`shouldSnapshot`）；日志体积本来只有远端
+   * 知道，但**每个包从这台机器发出去时都经过这里**——累计它，判据就有了零成本的输入，
+   * 不必为它加一个「列对象大小」的跨进程端口。
+   *
+   * 计数在这里而不在调用方：调用方只看得到「这轮推了几包」，看不到包多大。
+   * `snapshot()` 成功后归零（此后要被替代的是新的这段日志）。
+   */
+  private logBytesSinceSnapshot = 0
 
   constructor(args: {
     store: RemoteStore
@@ -291,7 +304,7 @@ export class SyncEngine {
       }
     }
 
-    if (cells.length === 0) return { pushed: false, seq: this.nextSeq - 1, cells: 0 }
+    if (cells.length === 0) return { pushed: false, seq: this.nextSeq - 1, cells: 0, bytes: 0 }
 
     const pack: Pack = {
       f: PACK_FORMAT,
@@ -316,7 +329,20 @@ export class SyncEngine {
     for (const c of cells) this.rememberVersion(c.key, c.v)
     // 与 pull 同一条纪律：自己收尾，调用方不必知道「增量」这回事
     await this.commit()
-    return { pushed: true, seq, cells: cells.length }
+    // 记账用**明文**长度：判据比的是「快照替掉多少内容」，与加密开销无关
+    this.logBytesSinceSnapshot += plain.length
+    return { pushed: true, seq, cells: cells.length, bytes: plain.length }
+  }
+
+  /**
+   * **自上次快照以来推出去的日志字节数**（明文）——`shouldSnapshot` 的 `logBytes`。
+   *
+   * 为什么是「这台机器自己推出去的」而不是「远端日志区总大小」：判据要回答的是
+   * 「现在拍一份快照，能替掉多少要重放的东西」。本地这一路日志是**我**造成的增量，
+   * 而别人的包在各自的快照里已经处理过。用一个近似量换掉一个跨进程端口，方向是对的。
+   */
+  logBytesSinceLastSnapshot(): number {
+    return this.logBytesSinceSnapshot
   }
 
   /**
@@ -540,6 +566,8 @@ export class SyncEngine {
     const name = snapshotName(this.opts.dev, seq)
     await this.store.put(name, sealed.bytes)
     this.nextSeq = seq + 1
+    // 这一份快照把此前推出去的那段日志替掉了：累计从这里重新开始
+    this.logBytesSinceSnapshot = 0
     return { name, cells: pack.cells.length, bytes: sealed.bytes.length }
   }
 
