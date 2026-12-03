@@ -1274,6 +1274,19 @@ async function runSyncOnce(): Promise<{ ok: true; packs: number } | { ok: false;
   if (!engine) return { ok: false, reason: 'no-engine' }
   try {
     /**
+     * **冷启动走 bootstrap**（快照 ＋ 尾巴），之后走 push/pull。
+     *
+     * 判据是「本地库是不是空的」：空库意味着从没同步过，重放全部日志会很慢。
+     * 不空则是增量同步，快照对它只是浪费流量。
+     */
+    if (!hasSyncedBefore && blocks.blocks.length === 0) {
+      const boot = await engine.bootstrap()
+      hasSyncedBefore = true
+      await bridge.syncMarkSynced?.(Date.now())
+      return { ok: true, packs: boot.packs }
+    }
+    hasSyncedBefore = true
+    /**
      * 只给**时钟**：包的 `seq` 由引擎填（它同时是格版本里的因果证据，
      * 两者必须同源——见 `SyncEngine.push` 的注释）。
      */
@@ -1295,6 +1308,25 @@ async function runSyncOnce(): Promise<{ ok: true; packs: number } | { ok: false;
     if (assets?.ok && assets.missing && assets.missing.length > 0) {
       // 拉不全的资产：不阻塞同步，但要让用户知道（它们会显示「资产缺失」）
       app.toast(t('ui.sync.assetsMissing', { n: String(assets.missing.length) }), 'warn')
+    }
+
+    /**
+     * **攒够包就拍快照**（让日志可以被截断、新设备不用重放全部）。
+     *
+     * 判据在 `snapshot.ts` 的 `shouldSnapshot`：日志比快照小就不拍（拍它不省东西）、
+     * 包太少也不拍（固定开销摊不薄）。这里只数包数，体积交给那个函数判。
+     */
+    packsSinceSnapshot++
+    if (packsSinceSnapshot >= SNAPSHOT_EVERY_PACKS) {
+      try {
+        await engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+        packsSinceSnapshot = 0
+        // 拍完快照之后可以截断：被它覆盖、且过了宽限期的包
+        await engine.truncate({ graceMs: TRUNCATE_GRACE_MS })
+      } catch (err) {
+        // 快照／截断失败不影响这一轮同步（它们是优化，不是正确性）
+        console.warn('[sync] snapshot/truncate failed:', err)
+      }
     }
 
     await bridge.syncMarkSynced?.(Date.now())
@@ -1342,6 +1374,15 @@ function buildSyncEngine(bridge: NonNullable<typeof LIBRARY_BRIDGE>): SyncEngine
     },
   })
 }
+
+/** 从没同步过（冷启动要 bootstrap） */
+let hasSyncedBefore = false
+/** 距上一次快照又攒了几个包 */
+let packsSinceSnapshot = 0
+/** 攒多少个包就拍一次快照（与 `shouldSnapshot` 的阈值同量级） */
+const SNAPSHOT_EVERY_PACKS = 16
+/** 截断的宽限期：包与快照都要过它才可删 */
+const TRUNCATE_GRACE_MS = 7 * 24 * 60 * 60 * 1000
 
 /**
  * **收集正文引用到的资产 hash**（同步下载要它）。
