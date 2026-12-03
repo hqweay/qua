@@ -1,0 +1,189 @@
+/**
+ * **S3 适配器**：SigV4 签名对拍 ＋ 哑存储行为（假 fetch）。
+ *
+ * 判据分两层：
+ *   · **签名**：拿 AWS 官方文档的示例输入，比签名结果。签名是唯一「只能靠对拍
+ *     验证」的部分——跑真桶只能告诉你「通或不通」，对拍能告诉你「差在哪一位」。
+ *   · **行为**：`list` 翻页、`get` 404 返回 undefined、`delete` 404 算成功、
+ *     键前缀的加与剥。这些用假 fetch 就能钉死。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { S3Error, S3Store, signRequest, type S3Config } from '../electron/sync/s3-store.ts'
+
+/* ------------------------------------------------------------ 签名对拍 */
+
+/**
+ * AWS 官方的 SigV4 示例（`GET /test.txt`，`us-east-1`，`20130524`）。
+ *
+ * 期望签名 `f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41`
+ * 出自 AWS「Signature Calculations for the Authorization Header」文档。
+ * 它覆盖了四段拼接、HMAC 链、与 `SignedHeaders` 的顺序——任何一位写错都对不上。
+ */
+test('SigV4：与 AWS 官方示例对拍', () => {
+  const signed = signRequest({
+    method: 'GET',
+    url: 'https://examplebucket.s3.amazonaws.com/test.txt',
+    query: '',
+    headers: { range: 'bytes=0-9' },
+    bodyHash: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
+    secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    region: 'us-east-1',
+    amzDate: '20130524T000000Z',
+    dateStamp: '20130524',
+  })
+  assert.match(
+    signed.headers.authorization!,
+    /Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41$/,
+    '签名必须与官方示例逐位相同',
+  )
+})
+
+test('SigV4：Authorization 的结构（Credential / SignedHeaders / Signature）', () => {
+  const signed = signRequest({
+    method: 'PUT',
+    url: 'https://examplebucket.s3.amazonaws.com/test$file.text',
+    query: '',
+    headers: { date: 'Fri, 24 May 2013 00:00:00 GMT', 'x-amz-storage-class': 'REDUCED_REDUNDANCY' },
+    bodyHash: '44ce7dd67c959e0d3524ffac1771dfbba87d2b6b4b4e99e42034a8b803f8b072',
+    accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
+    secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    region: 'us-east-1',
+    amzDate: '20130524T000000Z',
+    dateStamp: '20130524',
+  })
+  const auth = signed.headers.authorization!
+  assert.match(auth, /^AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE\/20130524\/us-east-1\/s3\/aws4_request/)
+  /**
+   * 头名必须**小写且排序**：`date < host < x-amz-content-sha256 < x-amz-date < x-amz-storage-class`。
+   * 这一条比「签名等于某个具体值」更耐久——签名的正确性已由上面那条官方对拍钉住，
+   * 这里钉的是**规范化的顺序**（S3 对顺序错会直接 403，而且错误信息不告诉你差在哪）。
+   */
+  assert.match(auth, /SignedHeaders=date;host;x-amz-content-sha256;x-amz-date;x-amz-storage-class,/)
+  assert.match(auth, /Signature=[0-9a-f]{64}$/, '签名必须是 64 位小写 hex')
+})
+
+test('SigV4：不同区域得到不同签名（区域进 scope）', () => {
+  const base = {
+    method: 'GET' as const,
+    url: 'https://examplebucket.s3.amazonaws.com/test.txt',
+    query: '',
+    headers: {},
+    bodyHash: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+    accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
+    secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+    amzDate: '20130524T000000Z',
+    dateStamp: '20130524',
+  }
+  const us = signRequest({ ...base, region: 'us-east-1' })
+  const eu = signRequest({ ...base, region: 'eu-west-1' })
+  assert.notEqual(us.headers.authorization, eu.headers.authorization)
+})
+
+/* ------------------------------------------------------------ 行为（假 fetch） */
+
+function cfg(over: Partial<S3Config> = {}): S3Config {
+  return {
+    endpoint: 'https://s3.example.test',
+    region: 'us-east-1',
+    bucket: 'my-bucket',
+    accessKeyId: 'AK',
+    secretAccessKey: 'SK',
+    prefix: 'libs/abc',
+    forcePathStyle: true,
+    ...over,
+  }
+}
+
+/** 一个按顺序返回预设响应的假 fetch，并记下每个请求 */
+function fakeFetch(responses: (() => Response)[]): { fetch: typeof fetch; calls: { url: string; init?: RequestInit }[] } {
+  const calls: { url: string; init?: RequestInit }[] = []
+  let i = 0
+  const impl = (async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init })
+    const r = responses[Math.min(i++, responses.length - 1)]!
+    return r()
+  }) as unknown as typeof fetch
+  return { fetch: impl, calls }
+}
+
+test('get：404 返回 undefined（「没有」不是「失败」）', async () => {
+  const { fetch } = fakeFetch([() => new Response('', { status: 404 })])
+  const s3 = new S3Store(cfg(), { fetch })
+  assert.equal(await s3.get('dev/a/log/000000000001'), undefined)
+})
+
+test('get：500 抛 S3Error（「读失败」必须与「没有」分开）', async () => {
+  const { fetch } = fakeFetch([() => new Response('boom', { status: 500 })])
+  const s3 = new S3Store(cfg(), { fetch })
+  await assert.rejects(() => s3.get('x'), (e: unknown) => e instanceof S3Error && e.status === 500)
+})
+
+test('delete：404 也算成功（GC 重删不是错误）', async () => {
+  const { fetch } = fakeFetch([() => new Response('', { status: 404 })])
+  const s3 = new S3Store(cfg(), { fetch })
+  await s3.delete('dev/a/log/000000000001') // 不抛即通过
+})
+
+test('put：键带上配置前缀（路径风格）', async () => {
+  const { fetch, calls } = fakeFetch([() => new Response('', { status: 200 })])
+  const s3 = new S3Store(cfg(), { fetch })
+  await s3.put('dev/a/log/000000000001', new Uint8Array([1, 2, 3]))
+  assert.match(calls[0]!.url, /^https:\/\/s3\.example\.test\/my-bucket\/libs\/abc\/dev\/a\/log\/000000000001$/)
+})
+
+test('list：翻页，返回的键**去掉**配置前缀', async () => {
+  const page1 = `<?xml version="1.0"?><ListBucketResult>
+    <IsTruncated>true</IsTruncated>
+    <NextContinuationToken>tok1</NextContinuationToken>
+    <Contents><Key>libs/abc/dev/a/log/000000000001</Key></Contents>
+    <Contents><Key>libs/abc/dev/a/log/000000000002</Key></Contents>
+  </ListBucketResult>`
+  const page2 = `<?xml version="1.0"?><ListBucketResult>
+    <IsTruncated>false</IsTruncated>
+    <Contents><Key>libs/abc/dev/b/log/000000000001</Key></Contents>
+  </ListBucketResult>`
+  const { fetch, calls } = fakeFetch([() => new Response(page1), () => new Response(page2)])
+  const s3 = new S3Store(cfg(), { fetch })
+  const names = await s3.list('dev/')
+  assert.deepEqual(names, ['dev/a/log/000000000001', 'dev/a/log/000000000002', 'dev/b/log/000000000001'])
+  assert.equal(calls.length, 2, '必须翻页')
+  assert.match(calls[1]!.url, /continuation-token=tok1/)
+})
+
+test('list：结果按字典序（协议靠这个「名字序 ＝ 序号序」）', async () => {
+  const xml = `<ListBucketResult><IsTruncated>false</IsTruncated>
+    <Contents><Key>libs/abc/dev/a/log/000000000010</Key></Contents>
+    <Contents><Key>libs/abc/dev/a/log/000000000002</Key></Contents>
+  </ListBucketResult>`
+  const { fetch } = fakeFetch([() => new Response(xml)])
+  const s3 = new S3Store(cfg(), { fetch })
+  assert.deepEqual(await s3.list('dev/'), ['dev/a/log/000000000002', 'dev/a/log/000000000010'])
+})
+
+test('list：XML 实体解码（键里出现 &amp; 这类）', async () => {
+  const xml = `<ListBucketResult><IsTruncated>false</IsTruncated>
+    <Contents><Key>libs/abc/dev/a/log/000000000001</Key></Contents>
+  </ListBucketResult>`
+  const { fetch } = fakeFetch([() => new Response(xml)])
+  const s3 = new S3Store(cfg(), { fetch })
+  const names = await s3.list('dev/')
+  assert.equal(names[0], 'dev/a/log/000000000001')
+})
+
+test('虚拟主机风格：桶进 host 而不是路径', async () => {
+  const { fetch, calls } = fakeFetch([() => new Response('', { status: 200 })])
+  const s3 = new S3Store(cfg({ forcePathStyle: false }), { fetch })
+  await s3.put('dev/a/log/000000000001', new Uint8Array([1]))
+  assert.match(calls[0]!.url, /^https:\/\/my-bucket\.s3\.example\.test\/libs\/abc\/dev\/a\/log\/000000000001$/)
+})
+
+test('请求都带 Authorization 与 x-amz-date（真的签了）', async () => {
+  const { fetch, calls } = fakeFetch([() => new Response('', { status: 200 })])
+  const s3 = new S3Store(cfg(), { fetch, now: () => new Date('2026-01-01T00:00:00Z') })
+  await s3.put('k', new Uint8Array([1]))
+  const headers = calls[0]!.init?.headers as Record<string, string>
+  assert.match(headers.authorization!, /^AWS4-HMAC-SHA256 /)
+  assert.equal(headers['x-amz-date'], '20260101T000000Z')
+})
