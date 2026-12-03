@@ -10,7 +10,7 @@
  * 两处各造一份渲染器就会出现两种回收站。工具面（搜索）的身体是**有状态的组件**，
  * 只有当前在前的那一份活着；离开就收掉（终点面没有位置恢复），回到词为空的空态。
  */
-import { type SurfaceRef } from '../../core/index.ts'
+import { type SettingsSection, type SurfaceRef } from '../../core/index.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import { trashCard, trashScope, type DockContentDeps } from '../../ui/dock/dock-content.ts'
@@ -49,6 +49,8 @@ export function setupSurface(deps: SurfaceDeps) {
   let syncFace: SyncFace | null = null
   /** 从浮层「展开为面板」带过来的词：**随打开带一次**，不做 live 双写 */
   let pendingTerm: string | null = null
+  /** 设置面带过来的页名：面没开着就记着，构造时消费（同 `pendingTerm` 的一条路） */
+  let pendingSettingsSection: SettingsSection | null = null
 
   const dockDeps: DockContentDeps = {
     kb: deps.kb,
@@ -143,6 +145,11 @@ export function setupSurface(deps: SurfaceDeps) {
     if (current.kind === 'utility' && current.face === 'settings') {
       settingsFace?.dispose()
       const face = new SettingsFace(deps.settingsDeps())
+      if (pendingSettingsSection) {
+        // 先落页名再挂载：挂载那一帧就画在目标页上，不闪一下「界面」
+        face.openSection(pendingSettingsSection)
+        pendingSettingsSection = null
+      }
       settingsFace = face
       el.replaceChildren()
       el.dataset.face = current.face
@@ -191,6 +198,11 @@ export function setupSurface(deps: SurfaceDeps) {
     /** 浮层「展开为面板」把词带过去：在打开命令之前调，进面那一刻消费掉 */
     setPendingTerm(term: string): void {
       pendingTerm = term
+    },
+    /** 设置面要落哪一页：面开着就当场切，没开就记到构造那一刻 */
+    requestSettingsSection(section: SettingsSection): void {
+      if (settingsFace) settingsFace.openSection(section)
+      else pendingSettingsSection = section
     },
     refreshIfShown,
     /** 现在前面是不是一张面（tab 状态层与诊断用） */

@@ -23,6 +23,7 @@ import type { Cardinality, UiPosition } from '../props/props.ts'
 import type { RefDomain } from '../props/ref-domain.ts'
 import type { SecLayout } from '../query/feed.ts'
 import type { DerivedSource, MountHost } from '../views/mount.ts'
+import type { SettingsSection } from '../views/surface.ts'
 import type { CalendarMode, CardsPreset, CoverRatio, TabsDirection, ViewConfig } from '../views/view.ts'
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
@@ -782,7 +783,10 @@ export interface App {
    * 表面是**终点面**：没有导航历史、没有位置恢复，关闭即回。id 能不能开由两张
    * 目录（派生卡目录 ∧ 中心接得住的子集／工具面目录）守卫；不认识的 id 返回 `false`。
    */
-  openSurface(ref: { kind: 'derived' | 'utility'; id: string }): boolean
+  openSurface(
+    ref: { kind: 'derived' | 'utility'; id: string },
+    opts?: { section?: SettingsSection },
+  ): boolean
   nextTab(): boolean
   prevTab(): boolean
   /** 退回该容器所在的顶层块（面包屑的「根」） */

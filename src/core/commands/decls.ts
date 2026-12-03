@@ -347,7 +347,9 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.command-palette/show', title: t('cmd.command-palette.show'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.layer'), keywords: ['palette', 'command', t('menu.kw.command')], tile: { icon: 'lucide:compass' } },
   { name: 'core.search/open', title: t('cmd.search.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.layer'), keywords: ['search', 'find', 'ctrlp'], tile: { icon: 'lucide:search' } },
   // 设置是工具面：打开入口就是这一条命令（⌘,），可钉成 cmd 卡——不另造第四种入口
-  { name: 'core.settings/open', title: t('cmd.settings.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['settings', 'preferences', 'keys', 'theme'], tile: { icon: 'lucide:settings' } },
+  { name: 'core.settings/open', title: t('cmd.settings.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { section: { type: 'string', enum: ['interface', 'keys', 'connections'] } }, keywords: ['settings', 'preferences', 'keys', 'theme'], tile: { icon: 'lucide:settings' } },
+  // 同步配置住设置面的「连接」页：这条是它的直达入口（面板可搜、可钉成 cmd 卡）
+  { name: 'core.sync/open', title: t('cmd.sync.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['sync', 'bucket', 'connector'], tile: { icon: 'lucide:refresh-cw' } },
   { name: 'core.menu/block', title: t('cmd.menu.block'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.layer'), args: { blockId: { type: 'string' } } },
   { name: 'core.menu/slash', title: t('cmd.menu.slash'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.layer') },
   { name: 'core.layer/close', title: t('cmd.layer.close'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.layer'), hidden: true },

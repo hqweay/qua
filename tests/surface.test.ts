@@ -10,8 +10,10 @@ import assert from 'node:assert/strict'
 import { isDerivedCardId } from '../src/core/views/dock.ts'
 import {
   CENTER_DERIVED_CARDS,
+  SETTINGS_SECTIONS,
   UTILITY_FACES,
   centerDerivedOpenable,
+  isSettingsSection,
   isUtilityFaceId,
   surfaceRefKey,
   surfaceTitleOf,
@@ -66,4 +68,12 @@ test('表面 tab 的固定名取自目录（字典 id）；不在目录里的给
   assert.equal(surfaceTitleOf({ kind: 'derived', card: 'calendar' }), 'ui.cal.title')
   assert.equal(surfaceTitleOf({ kind: 'utility', face: 'search' }), 'ui.surface.search')
   assert.equal(surfaceTitleOf({ kind: 'utility', face: 'widgets' }), null, '目录外 ⇒ 没有名字可取')
+})
+
+test('设置页是闭集：三页放行，别的值在守卫处挡下', () => {
+  for (const s of SETTINGS_SECTIONS) assert.equal(isSettingsSection(s), true)
+  assert.equal(SETTINGS_SECTIONS.length, 3)
+  assert.equal(isSettingsSection('nope'), false)
+  assert.equal(isSettingsSection(42), false)
+  assert.equal(isSettingsSection(null), false)
 })

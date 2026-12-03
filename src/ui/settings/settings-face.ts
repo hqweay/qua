@@ -27,6 +27,15 @@ import {
   type ConnectorState,
 } from '../../core/connectors/connectors.ts'
 import { renderIcon } from '../../view/icons.ts'
+import type { SettingsSection } from '../../core/views/surface.ts'
+
+/** 同步配置面板的最小接口（`SyncConfigPanel` 结构上满足；设置面不认识它的内部） */
+export interface SettingsSyncPanel {
+  readonly root: HTMLElement
+  render: () => void
+  refresh: () => Promise<void>
+  dispose: () => void
+}
 
 /**
  * 面只消费的**两格偏好**（结构最小依赖：不 import 偏好层——组件不认识落盘形状，
@@ -65,12 +74,14 @@ export interface SettingsFaceDeps {
   patchConnectors: (next: ConnectorState, secrets?: Record<string, string>, connectorId?: string) => void
   /** 测一条连接器（可选：主进程里发一次真请求；没有就不画「测试连接」） */
   testConnector?: (record: ConnectorRecord, secrets: Record<string, string>) => Promise<{ ok: boolean; reason?: string }>
+  /** 造一份同步配置面板（装配层给；没有就不画「同步」节） */
+  createSyncPanel?: () => SettingsSyncPanel
 }
 
 /** 设置面的三页：配置、目录、连接各占一页（切法见 `renderBody`） */
-export type SettingsTab = 'interface' | 'keys' | 'connections'
+export type SettingsTab = SettingsSection
 
-const TABS: readonly { tab: SettingsTab; label: MsgId }[] = [
+const TABS: readonly { tab: SettingsSection; label: MsgId }[] = [
   { tab: 'interface', label: 'ui.settings.tab.interface' },
   { tab: 'keys', label: 'ui.settings.tab.keys' },
   { tab: 'connections', label: 'ui.settings.tab.connections' },
@@ -97,11 +108,13 @@ export class SettingsFace {
   private confirmConflict: string | null = null
   private readonly isMac = /Mac|iPhone|iPad/.test(navigator.platform)
   /** 当前页：默认「界面」（最常用、最短的一页） */
-  private activeTab: SettingsTab = 'interface'
+  private activeTab: SettingsSection = 'interface'
   /** tab 条固定在上面（不随身体滚）；身体是唯一滚动区 */
   private readonly tabsEl: HTMLElement
   private readonly bodyEl: HTMLElement
-  private readonly tabButtons = new Map<SettingsTab, HTMLButtonElement>()
+  private readonly tabButtons = new Map<SettingsSection, HTMLButtonElement>()
+  /** 同步配置面板：只在「连接」页活着；离开就收（恢复码不留在离开后的页里） */
+  private syncPanel: SettingsSyncPanel | null = null
 
   constructor(deps: SettingsFaceDeps) {
     this.deps = deps
@@ -122,7 +135,8 @@ export class SettingsFace {
   }
 
   /** 命令带页名进来时用（同步入口落「连接」页）；面没挂着也只是记下页名 */
-  openSection(tab: SettingsTab): void {
+  openSection(tab: SettingsSection): void {
+    this.leaveSyncPanel(tab)
     this.activeTab = tab
     if (this.root.isConnected) this.render()
     this.bodyEl.scrollTop = 0
@@ -131,6 +145,8 @@ export class SettingsFace {
   dispose(): void {
     this.capturingId = null
     this.confirmConflict = null
+    this.syncPanel?.dispose()
+    this.syncPanel = null
     this.tabButtons.clear()
     this.root.replaceChildren()
   }
@@ -167,13 +183,22 @@ export class SettingsFace {
     }
   }
 
-  private selectTab(tab: SettingsTab): void {
+  private selectTab(tab: SettingsSection): void {
     if (tab === this.activeTab) return
+    this.leaveSyncPanel(tab)
     this.activeTab = tab
     // 只换身体：tab 按钮原地更新，焦点不因切页丢掉
     this.paintTabs()
     this.renderBody()
     this.bodyEl.scrollTop = 0
+  }
+
+  /** 离开「连接」页就收掉同步面板：恢复码与解锁输入不跟着页带走 */
+  private leaveSyncPanel(next: SettingsSection): void {
+    if (this.activeTab === 'connections' && next !== 'connections') {
+      this.syncPanel?.dispose()
+      this.syncPanel = null
+    }
   }
 
   private renderBody(): void {
@@ -184,9 +209,11 @@ export class SettingsFace {
       case 'keys':
         this.bodyEl.replaceChildren(this.bodyKeys())
         return
-      case 'connections':
-        this.bodyEl.replaceChildren(this.sectionConnectors())
+      case 'connections': {
+        const sync = this.sectionSync()
+        this.bodyEl.replaceChildren(...(sync ? [sync, this.sectionConnectors()] : [this.sectionConnectors()]))
         return
+      }
     }
   }
 
@@ -445,6 +472,38 @@ export class SettingsFace {
     // 渲染在游离树里 focus 不到：等进文档再要焦点（与搜索面同一时刻差）
     window.setTimeout(() => chip.focus())
     return chip
+  }
+
+  /* ---------------------------------------------------------- 同步 */
+
+  /**
+   * **这个库的同步**（库态）住在这一页的最上面：目标是「让这个库连上」，
+   * 下面那条连接器定义是「这台机器有哪些连接」——先有目标，再谈材料。
+   *
+   * 面板只管配置（选连接器、钥匙）；运行状态与「立即同步」在顶栏，
+   * 不在这页重复一遍。
+   */
+  private sectionSync(): HTMLElement | null {
+    if (!this.deps.createSyncPanel) return null
+    const sec = document.createElement('section')
+    sec.className = 'settings-sec'
+    sec.dataset.settings = 'sync'
+    const title = document.createElement('h2')
+    title.className = 'settings-sec-title'
+    title.textContent = t('ui.settings.sync')
+    sec.append(title)
+
+    if (!this.syncPanel) {
+      this.syncPanel = this.deps.createSyncPanel()
+      this.syncPanel.render()
+      // 钥匙状态是异步的：先画一帧（读不到就按「没有」画），问到再重画
+      void this.syncPanel.refresh()
+    } else {
+      // 连接器增删/改名之后，同步面板的下拉要跟当前那份一致
+      this.syncPanel.render()
+    }
+    sec.append(this.syncPanel.root)
+    return sec
   }
 
   /* ---------------------------------------------------------- 连接器 */

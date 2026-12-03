@@ -5,6 +5,7 @@
  */
 import { t } from '../../core/infra/msg.ts'
 import type { Handler } from '../../core/infra/ports.ts'
+import { isSettingsSection } from '../../core/views/surface.ts'
 import { curBlock, S } from './shared.ts'
 
 export const VIEW_HANDLERS: Record<string, Handler> = {
@@ -42,7 +43,13 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
     return app.openSurface({ kind: a.kind === 'utility' ? 'utility' : 'derived', id })
   },
   // 设置：工具面直开（⌘, 与命令面板共用这一条；目录守卫在 openSurface 里）
-  'core.settings/open': (_a, app) => app.openSurface({ kind: 'utility', id: 'settings' }),
+  // 带 section 的入口（同步）在下一行：同一个面，不同页
+  'core.settings/open': (a, app) =>
+    app.openSurface(
+      { kind: 'utility', id: 'settings' },
+      isSettingsSection(a.section) ? { section: a.section } : undefined,
+    ),
+  'core.sync/open': (_a, app) => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'connections' }),
   /**
    * 移动到…：先选块（光标 / 选区），再弹目标选择器。
    *

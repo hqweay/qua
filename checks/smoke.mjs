@@ -20397,6 +20397,45 @@ await check('M3 设置面：⌘, 开且去重；捕获键位立即生效且重�
   return '⌘, 开且去重；主题直选；捕获 ⌘U 即时生效；⌘W 被拒；重启后 ⌘Z 失效、⌘U 撤销'
 })
 
+/**
+ * **设置·连接页**：同步配置与连接器定义同页；`core.sync/open` 直达这一页。
+ * 面已经开着时再叫一次，仍落同一张设置 tab，但页名要跟着换（不是新开一张）。
+ */
+await check('M3b 设置·连接页：同步节可见；core.sync/open 直达且不新开 tab', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+
+  await page.evaluate(() => window.__qua.invoke('core.sync/open'))
+  await page.waitForTimeout(400)
+  const opened = await page.evaluate(() => ({
+    face: document.querySelector('#center-surface')?.dataset.face ?? '',
+    tabs: document.querySelectorAll('#center-surface').length,
+    tab: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
+    sync: document.querySelector('[data-settings="sync"]') !== null,
+    connectors: document.querySelector('[data-settings="connectors"]') !== null,
+  }))
+  assert(opened.face === 'settings', `sync/open 要打开设置面：${JSON.stringify(opened)}`)
+  assert(opened.tabs === 1, `sync/open 不新开第二张：${JSON.stringify(opened)}`)
+  assert(opened.tab === 'connections', `sync/open 要落连接页：${JSON.stringify(opened)}`)
+  assert(opened.sync && opened.connectors, `连接页要有同步节与连接器节：${JSON.stringify(opened)}`)
+
+  // 面已开着：带页名的命令当场切页，不新开 tab
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'keys' }))
+  await page.waitForTimeout(250)
+  await page.evaluate(() => window.__qua.invoke('core.sync/open'))
+  await page.waitForTimeout(250)
+  const again = await page.evaluate(() => ({
+    tabs: document.querySelectorAll('#center-surface').length,
+    tab: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
+    keysGone: document.querySelector('.settings-key-row') === null,
+  }))
+  assert(again.tabs === 1, `再叫一次不新开 tab：${JSON.stringify(again)}`)
+  assert(again.tab === 'connections', `再叫一次要切回连接页：${JSON.stringify(again)}`)
+  assert(again.keysGone, `离开快捷键页后它的身体不该留着：${JSON.stringify(again)}`)
+
+  await ctx.close()
+  return 'core.sync/open 落设置·连接；同步节与连接器节同页；已开着时切页不新开 tab'
+})
+
 /* ---------------------------------------------------------------- 全部页面（role 谓词） */
 
 /**

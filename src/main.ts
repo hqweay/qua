@@ -69,6 +69,7 @@ import { setupOwners } from './app/wiring/owners.ts'
 import { SearchFace, type SearchFaceDeps } from './ui/search/search-face.ts'
 import type { SettingsFaceDeps } from './ui/settings/settings-face.ts'
 import type { SyncFaceDeps } from './ui/sync/sync-face.ts'
+import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
 import { resolveConnector } from './core/connectors/connectors.ts'
 import { HlcClock } from './core/sync/hlc.ts'
 import { applyOps } from './core/kb/diff.ts'
@@ -1169,6 +1170,8 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     })()
   },
   toast: (text, kind) => app.toast(text, kind),
+  // 同步配置（库态）：与旧同步面共用同一份读写回调；装配层给，面不认识存储
+  createSyncPanel: () => new SyncConfigPanel(syncConfigBase()),
 })
 
 /**
@@ -1469,7 +1472,8 @@ async function pushConnectorsOnBoot(): Promise<void> {
   await bridge.syncSetConnectors(state)
 }
 
-const syncFaceDeps = (): SyncFaceDeps => {
+/** 同步**配置**的半边（设置面与旧同步面共用）：选连接器、钥匙；不含动作与状态 */
+const syncConfigBase = (): SyncConfigDeps => {
   const bridge = LIBRARY_BRIDGE
   const noBridge = bridge?.syncStatus === undefined
   return {
@@ -1493,9 +1497,6 @@ const syncFaceDeps = (): SyncFaceDeps => {
       // 选完重问一次状态（换连接器不改变钥匙，但面要重画）
       void refreshSyncStatus().then(() => undefined)
     },
-    gotoConnectors: () => {
-      void registry.invoke('core.surface/open', { kind: 'utility', id: 'settings' }, 'sync')
-    },
     createKey: async () => {
       const r = (await bridge?.syncCreateKey?.()) as { ok?: boolean; recoveryCode?: string; error?: string } | undefined
       if (!r?.ok || typeof r.recoveryCode !== 'string') throw new Error(r?.error ?? 'create-failed')
@@ -1513,20 +1514,27 @@ const syncFaceDeps = (): SyncFaceDeps => {
       }
     },
     exportKey: () => fetchExportKey(),
-    syncNow: async () => {
-      /**
-       * **引擎在渲染层跑**（协议要理解「格」，而模型在渲染层）。
-       * 主进程只给能力：钥匙、存储、簿记。
-       */
-      const r = await runSyncOnce()
-      await refreshSyncStatus()
-      return r
-    },
-    lastSyncAt: () => syncStatusCache.lastSyncAt,
     keychainSecure: () => syncStatusCache.keychainSecure,
     toast: (text, kind) => app.toast(text, kind),
   }
 }
+
+const syncFaceDeps = (): SyncFaceDeps => ({
+  ...syncConfigBase(),
+  gotoConnectors: () => {
+    void registry.invoke('core.surface/open', { kind: 'utility', id: 'settings' }, 'sync')
+  },
+  syncNow: async () => {
+    /**
+     * **引擎在渲染层跑**（协议要理解「格」，而模型在渲染层）。
+     * 主进程只给能力：钥匙、存储、簿记。
+     */
+    const r = await runSyncOnce()
+    await refreshSyncStatus()
+    return r
+  },
+  lastSyncAt: () => syncStatusCache.lastSyncAt,
+})
 
 /**
  * **启动时把同步那侧的账对齐一次**：连接器推给主进程、状态问一次。
@@ -2500,9 +2508,13 @@ const app: App = {
   // tab：一个 tab 一份保存的视图（Doc + 位置 + 自己的历史）
   openInNewTab: (id, feed) => openInNewTab(id, feed),
   // 表面 tab（派生/工具面）：目录守卫在这里，状态层不再验第二遍
-  openSurface: (ref) => {
+  openSurface: (ref, opts) => {
     const valid = validSurfaceRef(ref)
     if (!valid) return false
+    // 设置面带页名：面没开着就记着、开着就当场切页（同步入口落「连接」）
+    if (valid.kind === 'utility' && valid.face === 'settings' && opts?.section) {
+      surface.requestSettingsSection(opts.section)
+    }
     return openSurfaceTab(valid)
   },
   newTab: () => newTab(),
