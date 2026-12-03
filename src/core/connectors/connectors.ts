@@ -120,7 +120,8 @@ export function declOf(kind: string): KindDecl | null {
 /**
  * **一条连接器记录**（存在本机设备状态里）。
  *
- * `config` 只装**非密钥**字段；密钥在 `secrets`，两者键不重叠（见 `splitByDecl`）。
+ * `config` 只装**非密钥**字段。密钥**不在这里**——它们住主进程的 OS 钥匙串
+ * （见 `secretFields` 的说明）。
  */
 export interface ConnectorRecord {
   /** 稳定 id（uuid v7 hex）；别处引用它 */
@@ -131,16 +132,30 @@ export interface ConnectorRecord {
   name: string
   /** 非密钥字段的值 */
   config: Record<string, string>
+  /**
+   * **哪些密钥字段已经有值**（只有名字，没有值）。
+   *
+   * 为什么需要它：设置面要显示「已填 / 未填」，而它**同步渲染**（不能每次 await 主进程）。
+   * 它是一份**元信息**：说「这个槽里有东西」，不说「东西是什么」。
+   *
+   * 为什么值不在这里：凭据是**持久能力**（能读、写、删整个桶），与 RK 同类。
+   * RK 住主进程钥匙串，凭据也该同侧——渲染层的可达面最大（未来的插件、DevTools），
+   * 把凭据放在那里等于交给它。
+   */
+  secretFields?: string[]
 }
 
-/** 一台机器上的连接器集合 ＋ 它们各自的密钥（**永不**进库／导出） */
+/**
+ * **一台机器上的连接器集合**。
+ *
+ * ⚠️ 这里**没有** `secrets` 字段——凭据不在渲染层。导出/同步/备份天然拿不到它，
+ * 因为它在另一个进程的钥匙串里。
+ */
 export interface ConnectorState {
   records: ConnectorRecord[]
-  /** `id → {字段: 密钥}`；与 `records` 分开存，就是为了让导出能只拿 records */
-  secrets: Record<string, Record<string, string>>
 }
 
-export const EMPTY_CONNECTORS: ConnectorState = { records: [], secrets: {} }
+export const EMPTY_CONNECTORS: ConnectorState = { records: [] }
 
 /* ------------------------------------------------------------ 校验 */
 
@@ -159,17 +174,23 @@ export interface ConnectorIssue {
  * 不做「连通性测试」——那是连接器自己的事（要发网络请求），
  * 本函数只回答「填得对不对」，这样它能在打字路径上跑。
  */
-export function validateConnector(
-  record: ConnectorRecord,
-  secrets: Record<string, string> | undefined,
-): ConnectorIssue[] {
+export function validateConnector(record: ConnectorRecord): ConnectorIssue[] {
   const decl = declOf(record.kind)
   if (!decl) return [{ field: null, message: 'connector.error.unknownKind' }]
   const out: ConnectorIssue[] = []
   if (record.name.trim() === '') out.push({ field: 'name', message: 'connector.error.nameRequired' })
 
+  const filled = new Set(record.secretFields ?? [])
   for (const f of decl.fields) {
-    const raw = f.secret ? secrets?.[f.key] : record.config[f.key]
+    /**
+     * 密钥字段只判「填过没有」（值不在这一层）。
+     * 判据是元信息，不是值——所以这一层**不可能**因为校验而把凭据读进来。
+     */
+    if (f.secret) {
+      if (f.required && !filled.has(f.key)) out.push({ field: f.key, message: 'connector.error.required' })
+      continue
+    }
+    const raw = record.config[f.key]
     const v = (raw ?? '').trim()
     if (f.required && v === '') {
       out.push({ field: f.key, message: 'connector.error.required' })
@@ -203,25 +224,36 @@ export function isHttpUrl(s: string): boolean {
 }
 
 /**
- * **按声明把一份「混合填写的值」拆成 `config` 与 `secrets`**。
+ * **按声明把一份「混合填写的值」拆成两半**。
  *
- * 为什么需要它：UI 的表单是一个扁平的值表（用户不关心哪些是密钥），
- * 而存储要分开。拆一次，两边的键就不重叠——「密钥混进 config」在类型上不可能发生。
+ * | 去处 | 内容 | 谁保管 |
+ * |---|---|---|
+ * | `config` ＋ `secretFields` | 非密钥值 ＋ 「哪些密钥槽有值」 | 设备状态（渲染层可见） |
+ * | `secrets` | 密钥**值** | 主进程钥匙串（渲染层看不到） |
+ *
+ * 为什么拆一次就够：「密钥混进 config」在类型上不可能发生（`config` 的键来自
+ * 声明的非密钥字段），而「值留在渲染层」也不可能发生（`secrets` 立刻被交出去）。
+ *
+ * `secretFields` 只收**有值**的那些：空字符串意味着「用户想清掉这一格」，
+ * 不是「填了一个空密钥」。
  */
 export function splitByDecl(
   kind: string,
   values: Readonly<Record<string, string>>,
-): { config: Record<string, string>; secrets: Record<string, string> } {
+): { config: Record<string, string>; secretFields: string[]; secrets: Record<string, string> } {
   const decl = declOf(kind)
   const config: Record<string, string> = {}
   const secrets: Record<string, string> = {}
-  if (!decl) return { config, secrets }
+  if (!decl) return { config, secretFields: [], secrets }
   const secretKeys = new Set(decl.fields.filter((f) => f.secret).map((f) => f.key))
   for (const [k, v] of Object.entries(values)) {
-    if (secretKeys.has(k)) secrets[k] = v
-    else config[k] = v
+    if (!secretKeys.has(k)) {
+      config[k] = v
+      continue
+    }
+    if (v !== '') secrets[k] = v
   }
-  return { config, secrets }
+  return { config, secretFields: Object.keys(secrets), secrets }
 }
 
 /**
@@ -246,10 +278,14 @@ export interface ConnectorRef {
   connectorId: string
 }
 
-/** 一个引用解析出来的结果：记录 ＋ 它的密钥 */
+/**
+ * 一个引用解析出来的结果：**只有记录**。
+ *
+ * 密钥不在这里——它在主进程钥匙串里，由需要它的那一侧（主进程）自己取。
+ * 这样「渲染层能不能读到凭据」这个问题的答案是结构性的「不能」。
+ */
 export interface ResolvedConnector {
   record: ConnectorRecord
-  secrets: Record<string, string>
 }
 
 /**
@@ -266,15 +302,21 @@ export type ResolveResult =
   | { ok: false; reason: 'unknown-kind'; kind: string }
   | { ok: false; reason: 'incomplete'; issues: ConnectorIssue[] }
 
+/**
+ * **解析一个引用**（只判「这条记录本身可不可用」）。
+ *
+ * ⚠️ 它**不取密钥**：密钥在主进程钥匙串，渲染层拿不到。
+ * 需要真正连存储的调用方（主进程）在这一步之后自己去取密钥；
+ * 这一层只回答「配置填全了没有」。
+ */
 export function resolveConnector(state: ConnectorState, ref: ConnectorRef | undefined): ResolveResult {
   if (!ref) return { ok: false, reason: 'missing' }
   const record = state.records.find((r) => r.id === ref.connectorId)
   if (!record) return { ok: false, reason: 'missing' }
   if (!declOf(record.kind)) return { ok: false, reason: 'unknown-kind', kind: record.kind }
-  const secrets = state.secrets[record.id]
-  const issues = validateConnector(record, secrets)
+  const issues = validateConnector(record)
   if (issues.length > 0) return { ok: false, reason: 'incomplete', issues }
-  return { ok: true, value: { record, secrets: secrets ?? {} } }
+  return { ok: true, value: { record } }
 }
 
 /**
@@ -317,22 +359,33 @@ export function addConnector(
     if (!f.secret && f.default !== undefined) config[f.key] = f.default
   }
   const record: ConnectorRecord = { id: args.id ?? newConnectorId(), kind: args.kind, name: args.name, config }
-  return { records: [...state.records, record], secrets: { ...state.secrets, [record.id]: {} } }
+  return { records: [...state.records, record] }
 }
 
-/** 改一条（`values` 是**整份扁平表单**，按声明拆成 config/secrets） */
+/**
+ * **改一条**（`values` 是整份扁平表单）。
+ *
+ * 返回**两半**：新的 `state`（只含非密钥）与 `secrets`（要交给主进程钥匙串的那部分）。
+ * 调用方必须把 `secrets` 送出去——留在自己手里等于凭据回到了渲染层。
+ *
+ * 为什么分开返回而不是直接写进去：`ConnectorState` 里根本没有装密钥的地方
+ * （见它的注释），所以「忘了送出去」在类型上不会静默发生——`secrets` 就在返回值里，
+ * 不处理它编译不报错，但 `updateConnector` 的调用点只有一处（设置面），可审。
+ */
 export function updateConnector(
   state: ConnectorState,
   id: string,
   values: Readonly<Record<string, string>>,
   name: string,
-): ConnectorState {
+): { state: ConnectorState; secrets: Record<string, string> } {
   const record = state.records.find((r) => r.id === id)
-  if (!record) return state
-  const { config, secrets } = splitByDecl(record.kind, values)
+  if (!record) return { state, secrets: {} }
+  const { config, secretFields, secrets } = splitByDecl(record.kind, values)
   return {
-    records: state.records.map((r) => (r.id === id ? { ...r, name, config } : r)),
-    secrets: { ...state.secrets, [id]: secrets },
+    state: {
+      records: state.records.map((r) => (r.id === id ? { ...r, name, config, secretFields } : r)),
+    },
+    secrets,
   }
 }
 
@@ -345,16 +398,18 @@ export function updateConnector(
  * 悬空引用的行为是**确定的**：`resolveConnector` 返回 `missing`，用它的地方给一句人话。
  */
 export function removeConnector(state: ConnectorState, id: string): ConnectorState {
-  const secrets = { ...state.secrets }
-  delete secrets[id]
-  return { records: state.records.filter((r) => r.id !== id), secrets }
+  return { records: state.records.filter((r) => r.id !== id) }
 }
 
-/** 一条记录在表单里的扁平值（config ＋ secrets 合起来，UI 用） */
+/**
+ * **一条记录在表单里的扁平值**。
+ *
+ * 密钥字段**不给值**（渲染层没有它）——它们出现在表里是为了让 UI 知道
+ * 「有这一格」，值由用户重新输入时覆盖。
+ */
 export function flatValues(state: ConnectorState, id: string): Record<string, string> {
   const record = state.records.find((r) => r.id === id)
-  if (!record) return {}
-  return { ...record.config, ...(state.secrets[id] ?? {}) }
+  return record ? { ...record.config } : {}
 }
 
 /* ------------------------------------------------------------ 自动绑定 */

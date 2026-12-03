@@ -56,8 +56,13 @@ export interface SettingsFaceDeps {
   patchKeys: (scope: 'device' | 'library', next: Record<string, string | null>) => void
   /** 校验不过给一句实话（保留键／裸键／占用冲突） */
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
-  /** 写连接器集合（装配层：整份替换 ＋ 落设备状态） */
-  patchConnectors: (next: ConnectorState) => void
+  /**
+   * **写连接器**：整份替换 ＋（若有）把密钥交给主进程钥匙串。
+   *
+   * 为什么密钥单独一个参数：`ConnectorState` 里没有装密钥的地方，
+   * 所以「密钥该去哪」在调用点上是**显式**的——不会出现「顺手写进了设备状态」。
+   */
+  patchConnectors: (next: ConnectorState, secrets?: Record<string, string>, connectorId?: string) => void
   /** 测一条连接器（可选：主进程里发一次真请求；没有就不画「测试连接」） */
   testConnector?: (record: ConnectorRecord, secrets: Record<string, string>) => Promise<{ ok: boolean; reason?: string }>
 }
@@ -445,7 +450,8 @@ export class SettingsFace {
     nameInput.value = rec.name
     nameInput.addEventListener('blur', () => {
       if (nameInput.value === rec.name) return
-      this.deps.patchConnectors(updateConnector(state, rec.id, flatValues(state, rec.id), nameInput.value))
+      const r = updateConnector(state, rec.id, flatValues(state, rec.id), nameInput.value)
+      this.deps.patchConnectors(r.state, r.secrets, rec.id)
     })
     head.append(nameInput)
 
@@ -475,7 +481,7 @@ export class SettingsFace {
     const form = document.createElement('div')
     form.className = 'settings-connector-form'
     const values = flatValues(state, rec.id)
-    const issues = validateConnector(rec, state.secrets[rec.id])
+    const issues = validateConnector(rec)
     const bad = new Set(issues.map((i) => i.field))
 
     for (const f of decl.fields) {
@@ -554,7 +560,8 @@ export class SettingsFace {
       test.addEventListener('click', () => {
         test.disabled = true
         test.textContent = t('ui.settings.connectorsTesting')
-        void this.deps.testConnector!(rec, state.secrets[rec.id] ?? {}).then((r) => {
+        // 密钥由装配层从钥匙串取；面只递记录
+        void this.deps.testConnector!(rec, {}).then((r) => {
           test.disabled = false
           test.textContent = t('ui.settings.connectorsTest')
           this.deps.toast?.(
@@ -571,6 +578,7 @@ export class SettingsFace {
   /** 写一格连接器字段（整份扁平值写回；密钥与配置由 `updateConnector` 分开） */
   private commitConnectorField(state: ConnectorState, rec: ConnectorRecord, key: string, value: string): void {
     const flat = { ...flatValues(state, rec.id), [key]: value }
-    this.deps.patchConnectors(updateConnector(state, rec.id, flat, rec.name))
+    const r = updateConnector(state, rec.id, flat, rec.name)
+    this.deps.patchConnectors(r.state, r.secrets, rec.id)
   }
 }

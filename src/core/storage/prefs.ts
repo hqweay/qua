@@ -283,21 +283,24 @@ function normalizeConnectors(raw: unknown): ConnectorState {
           if (typeof v === 'string') config[k] = v
         }
       }
-      records.push({ id: rec.id, kind: rec.kind, name: typeof rec.name === 'string' ? rec.name : '', config })
+      /**
+       * `secretFields` 是**元信息**（哪些密钥槽有值），只收字符串名字。
+       * 旧设备状态里的 `secrets` 字段（含密钥值）在这里被**丢弃**——
+       * 那是上一版的形状，值已经不该住在渲染层了。
+       */
+      const secretFields = Array.isArray(rec.secretFields)
+        ? rec.secretFields.filter((k): k is string => typeof k === 'string' && k !== '')
+        : []
+      records.push({
+        id: rec.id,
+        kind: rec.kind,
+        name: typeof rec.name === 'string' ? rec.name : '',
+        config,
+        ...(secretFields.length > 0 ? { secretFields } : {}),
+      })
     }
   }
-  const secrets: ConnectorState['secrets'] = {}
-  if (o.secrets !== null && typeof o.secrets === 'object' && !Array.isArray(o.secrets)) {
-    for (const [id, bag] of Object.entries(o.secrets as Record<string, unknown>)) {
-      if (bag === null || typeof bag !== 'object' || Array.isArray(bag)) continue
-      const out: Record<string, string> = {}
-      for (const [k, v] of Object.entries(bag as Record<string, unknown>)) {
-        if (typeof v === 'string') out[k] = v
-      }
-      secrets[id] = out
-    }
-  }
-  return { records, secrets }
+  return { records }
 }
 
 export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {

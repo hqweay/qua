@@ -23,7 +23,17 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { LibraryKeyState } from './keys.ts'
 import { createLibraryKey, unlockWithCode, exportKey, type UnlockResult } from './keys.ts'
-import { clearKeychain, keychainStatus, readKeyState, readKeychain, writeKeychain, writeKeyState } from './key-store.ts'
+import {
+  clearConnectorSecrets,
+  clearKeychain,
+  keychainStatus,
+  readConnectorSecrets,
+  readKeyState,
+  readKeychain,
+  writeConnectorSecrets,
+  writeKeychain,
+  writeKeyState,
+} from './key-store.ts'
 import type { S3Config } from './s3-store.ts'
 import { S3Store } from './s3-store.ts'
 import type { ConnectorState } from '../../src/core/connectors/connectors.ts'
@@ -55,7 +65,14 @@ export class SyncService {
   private readonly libraryDir: string
   private readonly userDataDir: string
   private readonly libraryId: string
-  private readonly connectors: () => ConnectorState
+  /**
+   * **渲染层送上来的连接器集合**（只含非密钥字段）。
+   *
+   * 为什么由渲染层送：连接器是**设备状态**，住在渲染层的偏好里；
+   * 而主进程不认识那份形状（它是 `localStorage` 的 JSON）。渲染层在每次改动后
+   * 调 `setConnectors()` 推一份上来，主进程只读它。
+   */
+  private connectorsState: ConnectorState = { records: [] }
   private readonly selectedConnector: () => string | undefined
   /**
    * **当前生效的 S3 存储**（由选中的连接器造出来；没选／不可用 ⇒ `null`）。
@@ -74,23 +91,55 @@ export class SyncService {
     libraryDir: string
     userDataDir: string
     libraryId: string
-    connectors: () => ConnectorState
     selectedConnector: () => string | undefined
   }) {
     this.libraryDir = args.libraryDir
     this.userDataDir = args.userDataDir
     this.libraryId = args.libraryId
-    this.connectors = args.connectors
     this.selectedConnector = args.selectedConnector
   }
 
   /** 当前存储（供 IPC 的存储 handler 用）；没解锁或没选连接器 ⇒ `null` */
+  /**
+   * **渲染层推连接器上来**（每次改动后调一次）。
+   *
+   * 推上来的是**只含非密钥**的那份；凭据由主进程从钥匙串取。
+   * 这样「渲染层有没有凭据」的答案是结构性的：它送不上来，因为它没有。
+   */
+  setConnectors(state: ConnectorState): void {
+    this.connectorsState = state
+    // 连接器变了 ⇒ 现存的 store 可能指向旧配置（换了桶、改了前缀），必须作废
+    this.store = null
+  }
+
+  /** 写一条连接器的凭据（渲染层送来的值，落钥匙串） */
+  setConnectorSecrets(connectorId: string, secrets: Record<string, string>): boolean {
+    const ok = writeConnectorSecrets({ userDataDir: this.userDataDir }, connectorId, secrets)
+    // 凭据变了 ⇒ store 要现造（旧的还用着旧凭据）
+    this.store = null
+    return ok
+  }
+
+  /** 删一条连接器的凭据（删连接器时调） */
+  dropConnectorSecrets(connectorId: string): void {
+    clearConnectorSecrets({ userDataDir: this.userDataDir }, connectorId)
+    this.store = null
+  }
+
   currentStore(): S3Store | null {
     if (!this.rootKey) return null
     if (this.store) return this.store
     const resolved = this.resolvedConnector()
     if (!resolved?.ok) return null
-    this.store = new S3Store(s3ConfigOf(resolved.value.record, resolved.value.secrets))
+    /**
+     * **凭据从钥匙串取**（不是从记录里）——记录里没有它。
+     * 取不到（换机器 / 钥匙串被清）⇒ 这条连接器不可用，让用户重填。
+     */
+    const secrets = readConnectorSecrets({ userDataDir: this.userDataDir }, resolved.value.record.id)
+    if (!secrets) return null
+    const missing = (resolved.value.record.secretFields ?? []).filter((k) => !(k in secrets))
+    if (missing.length > 0) return null
+    this.store = new S3Store(s3ConfigOf(resolved.value.record, secrets))
     return this.store
   }
 
@@ -172,7 +221,7 @@ export class SyncService {
   resolvedConnector(): ResolveResult | undefined {
     const id = this.selectedConnector()
     if (!id) return undefined
-    return resolveConnector(this.connectors(), { connectorId: id })
+    return resolveConnector(this.connectorsState, { connectorId: id })
   }
 
   /**

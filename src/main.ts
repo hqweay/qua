@@ -1140,9 +1140,33 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
   // 设置面每次打开都重建动作表（自动化增删改后清单与解析同步）
   refreshKeyActions: () => setKeyActions(buildKeyActions()),
   patchKeys,
-  patchConnectors: (next) => {
+  patchConnectors: (next, secrets, connectorId) => {
     prefs().connectors = next
     scheduleDeviceSave()
+    /**
+     * **把连接器推给主进程**（只含非密钥）＋ 若有新凭据，立刻送过去。
+     *
+     * 顺序有讲究：**先送凭据、再推记录**。反过来的话主进程会短暂看到
+     * 「记录说这个槽有值、钥匙串里还没有」——那会让一次同步拿到一个不可用的 store。
+     */
+    void (async () => {
+      const bridge = LIBRARY_BRIDGE
+      if (!bridge?.syncSetConnectors) return
+      if (secrets && connectorId && Object.keys(secrets).length > 0) {
+        await bridge.syncSetConnectorSecrets?.(connectorId, secrets)
+      }
+      /**
+       * 删掉的连接器要把凭据一起吊销（防孤儿凭据越攒越多）。
+       * 判据是**集合差**而不是「删除动作」：面只交出「现在的样子」，
+       * 装配层知道「以前有什么」——那正是它该算的事。
+       */
+      const alive = new Set(prefs().connectors.records.map((r) => r.id))
+      for (const id of knownConnectorIds) {
+        if (!alive.has(id)) await bridge.syncDropConnectorSecrets?.(id)
+      }
+      knownConnectorIds = [...alive]
+      await bridge.syncSetConnectors(prefs().connectors)
+    })()
   },
   toast: (text, kind) => app.toast(text, kind),
 })
@@ -1298,6 +1322,9 @@ function placesOfForest(forest: readonly Block[]): Map<string, { parent: string 
  * ⚠️ 桥缺 `syncStatus`（web 宿主）⇒ 返回一个「用不了」的依赖：
  *    同步面会显示「还没选连接器」而不是崩溃——同步只在桌面壳里有意义。
  */
+/** 上一次推给主进程的连接器 id 集合（用来算「哪些被删了」，好吊销凭据） */
+let knownConnectorIds: string[] = []
+
 const syncFaceDeps = (): SyncFaceDeps => {
   const bridge = LIBRARY_BRIDGE
   const noBridge = bridge?.syncStatus === undefined

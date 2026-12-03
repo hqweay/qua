@@ -35,6 +35,52 @@ import {
   type SyncIpcDeps,
 } from '../sync/ipc-handlers.ts'
 import type { ConnectorState } from '../../src/core/connectors/connectors.ts'
+
+/**
+ * 渲染层推上来的连接器形状校验（只收非密钥字段）。
+ *
+ * 为什么要在主进程再验一次：渲染层送来的东西不可信（插件、DevTools）。
+ * 一个坏记录会让 `resolveConnector` 拿到它不认识的形状，而失败会在很后面才显现。
+ */
+function normalizeConnectorPush(raw: unknown): ConnectorState | null {
+  if (raw === null || typeof raw !== 'object') return null
+  const records = (raw as { records?: unknown }).records
+  if (!Array.isArray(records)) return null
+  const out: ConnectorState['records'] = []
+  for (const r of records) {
+    if (r === null || typeof r !== 'object') continue
+    const rec = r as Record<string, unknown>
+    if (typeof rec.id !== 'string' || rec.id === '') continue
+    if (typeof rec.kind !== 'string' || rec.kind === '') continue
+    const config: Record<string, string> = {}
+    if (rec.config !== null && typeof rec.config === 'object' && !Array.isArray(rec.config)) {
+      for (const [k, v] of Object.entries(rec.config as Record<string, unknown>)) {
+        if (typeof v === 'string') config[k] = v
+      }
+    }
+    const secretFields = Array.isArray(rec.secretFields)
+      ? rec.secretFields.filter((k): k is string => typeof k === 'string' && k !== '')
+      : []
+    out.push({
+      id: rec.id,
+      kind: rec.kind,
+      name: typeof rec.name === 'string' ? rec.name : '',
+      config,
+      ...(secretFields.length > 0 ? { secretFields } : {}),
+    })
+  }
+  return { records: out }
+}
+
+/** 密钥袋的形状校验（只收字符串值） */
+function normalizeSecretBag(raw: unknown): Record<string, string> | null {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'string') out[k] = v
+  }
+  return out
+}
 import {
   DB_SCHEMA_VERSION,
   MANIFEST_FILE,
@@ -105,13 +151,6 @@ export interface LibraryManagerDeps {
    * 「最近的库」这类**构建时快照**的消费者靠它重建自己，否则永远停在启动那一刻。
    */
   onRegistryChanged?: () => void
-  /**
-   * **这台机器上的连接器**（含凭据）。
-   *
-   * 由装配层从设备状态里取：主进程不认识「设备偏好」那份形状，
-   * 它只知道「有这么一份连接器集合可用」。
-   */
-  connectors?: () => ConnectorState
   /** 某个库选中的连接器 id（库态；`undefined` ＝ 未选） */
   syncConnector?: (libraryId: string) => string | undefined
   /** 应用数据目录（钥匙串文件住这里，与库目录无关） */
@@ -210,7 +249,6 @@ export class LibraryManager {
         libraryDir: session.dir,
         userDataDir: this.deps.userDataDir,
         libraryId: session.id,
-        connectors: () => this.deps.connectors?.() ?? { records: [], secrets: {} },
         selectedConnector: () => this.deps.syncConnector?.(session.id),
       }),
     )
@@ -772,6 +810,42 @@ export class LibraryManager {
     ipcMain.handle('qua:sync/export-key', (e) => {
       const svc = syncOf(e)
       return svc ? { ok: true, text: svc.exportKey() } : { ok: false, text: null }
+    })
+
+    /**
+     * **渲染层推连接器上来**（只含非密钥字段）。
+     *
+     * 为什么由渲染层推：连接器是设备状态，住在渲染层偏好里；主进程不认识那份形状。
+     * 推上来之后主进程才解析得出「选中的那条是什么」。
+     */
+    ipcMain.handle('qua:sync/set-connectors', (e, records: unknown) => {
+      const svc = syncOf(e)
+      if (!svc) return { ok: false, error: 'no-library' }
+      const state = normalizeConnectorPush(records)
+      if (!state) return { ok: false, error: 'bad-args' }
+      svc.setConnectors(state)
+      return { ok: true }
+    })
+
+    /**
+     * **写一条连接器的凭据**（渲染层送来的值，立刻落钥匙串）。
+     *
+     * 这是凭据**唯一**进入系统的路径：渲染层在用户填完后立刻送来，
+     * 自己不保留（它也没有地方保留——`ConnectorState` 里没有 secrets）。
+     */
+    ipcMain.handle('qua:sync/set-connector-secrets', (e, id: unknown, secrets: unknown) => {
+      const svc = syncOf(e)
+      if (!svc || typeof id !== 'string') return { ok: false, error: 'bad-args' }
+      const bag = normalizeSecretBag(secrets)
+      if (!bag) return { ok: false, error: 'bad-args' }
+      return { ok: svc.setConnectorSecrets(id, bag) }
+    })
+
+    ipcMain.handle('qua:sync/drop-connector-secrets', (e, id: unknown) => {
+      const svc = syncOf(e)
+      if (!svc || typeof id !== 'string') return { ok: false, error: 'bad-args' }
+      svc.dropConnectorSecrets(id)
+      return { ok: true }
     })
 
     /**

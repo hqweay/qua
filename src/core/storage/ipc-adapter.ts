@@ -52,6 +52,10 @@ export interface LibraryBridge {
   syncCreateKey?(): Promise<unknown>
   syncUnlock?(code: string): Promise<unknown>
   syncExportKey?(): Promise<unknown>
+  /** 连接器（只含非密钥）＋ 凭据（立刻落钥匙串） */
+  syncSetConnectors?(state: unknown): Promise<unknown>
+  syncSetConnectorSecrets?(id: string, secrets: Record<string, string>): Promise<unknown>
+  syncDropConnectorSecrets?(id: string): Promise<unknown>
   syncReady?(): Promise<unknown>
   syncMarkSynced?(at: number): Promise<unknown>
   /** 引擎的六个端口（字节走 ArrayBuffer） */

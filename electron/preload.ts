@@ -154,6 +154,13 @@ const qua = {
   syncCreateKey: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/create-key'),
   syncUnlock: (code: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/unlock', code),
   syncExportKey: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/export-key'),
+  /** 连接器（只含非密钥）＋ 凭据（立刻落钥匙串，渲染层不留） */
+  syncSetConnectors: (state: unknown): Promise<unknown> => ipcRenderer.invoke('qua:sync/set-connectors', state),
+  syncSetConnectorSecrets: (id: string, secrets: Record<string, string>): Promise<unknown> =>
+    ipcRenderer.invoke('qua:sync/set-connector-secrets', id, secrets),
+  syncDropConnectorSecrets: (id: string): Promise<unknown> =>
+    ipcRenderer.invoke('qua:sync/drop-connector-secrets', id),
+
   /** 能不能同步（渲染层跑引擎之前问一次） */
   syncReady: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/ready'),
   /** 跑完一轮之后报一次（只为让「上次同步」有值） */

@@ -597,13 +597,6 @@ const manager = new LibraryManager({
    */
   onRegistryChanged: () => setTimeout(() => Menu.setApplicationMenu(buildMenu()), 0),
   userDataDir: app.getPath('userData'),
-  /**
-   * 连接器与「这个库同步到哪」由渲染层的设备状态与库设置持有——
-   * 主进程不认识那两份形状，所以这里**暂时给空**。
-   * 等渲染层把这两份送上来（经 IPC）再接真值；在那之前同步面会显示
-   * 「还没选连接器」，一个可读的状态而不是一个假成功。
-   */
-  connectors: () => ({ records: [], secrets: {} }),
 })
 
 manager.installIpc()
