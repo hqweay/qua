@@ -451,6 +451,41 @@ export function serializeRegistry(reg: AppRegistry): string {
   return `${JSON.stringify(reg, null, 2)}\n`
 }
 
+/**
+ * 库卡把主进程回复当**不可信字节**收：只认 `status:'ok'` 与合法的 id／名字，
+ * 坏条目整条丢掉（与注册表的读法同口径），而不是让一张卡长出一堆 `undefined` 行。
+ */
+export function libraryEntriesOf(raw: unknown): LibraryEntry[] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return []
+  if (!('status' in raw) || raw.status !== 'ok') return []
+  if (!('libraries' in raw) || !Array.isArray(raw.libraries)) return []
+  const out: LibraryEntry[] = []
+  const seen = new Set<string>()
+  for (const item of raw.libraries) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    if (!('id' in item) || !isLibraryId(item.id)) continue
+    if (!('name' in item) || typeof item.name !== 'string') continue
+    if (seen.has(item.id)) continue
+    seen.add(item.id)
+    const entry: LibraryEntry = { id: item.id, name: item.name }
+    if ('path' in item && typeof item.path === 'string' && item.path !== '') entry.path = item.path
+    if ('lastOpenedAt' in item && typeof item.lastOpenedAt === 'number' && Number.isFinite(item.lastOpenedAt)) {
+      entry.lastOpenedAt = item.lastOpenedAt
+    }
+    out.push(entry)
+  }
+  return out
+}
+
+/** 当前库 id：只从 `libraryInfo` 的 ok 回复里取，不拿 `lastOpenedId` 冒充（多窗口下不是同一件事） */
+export function currentLibraryIdOf(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  if (!('status' in raw) || raw.status !== 'ok') return null
+  if ('id' in raw && isLibraryId(raw.id)) return raw.id
+  return null
+}
+
+
 /* ------------------------------------------------------------ schema 版本判定 */
 
 export type DbVersionVerdict =

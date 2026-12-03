@@ -36,6 +36,7 @@ import {
 } from './core/commands/index.ts'
 import { Layers } from './ui/overlay/layers.ts'
 import { DockWindows } from './ui/dock/dock-windows.ts'
+import { LibraryCard } from './ui/cards/library-card.ts'
 import { SearchCard } from './ui/cards/search-card.ts'
 import { mountDockSlot } from './ui/dock/dock.ts'
 import { createIcon } from './view/icons.ts'
@@ -977,6 +978,20 @@ const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, add
       title: t('ui.surface.search'),
       state: () => cardStateFor(side, dockKey({ kind: 'utility', face: 'search' })),
       onClose: () => closeCard(side, dockKey({ kind: 'utility', face: 'search' })),
+    }),
+  /**
+   * 库卡：读本机注册表，不在库里造块。桥面只在桌面有；web 落到卡里的「桌面版可用」。
+   */
+  createLibraryCard: (side) =>
+    new LibraryCard({
+      id: dockKey({ kind: 'derived', card: 'library' }),
+      title: t('ui.library.title'),
+      state: () => cardStateFor(side, dockKey({ kind: 'derived', card: 'library' })),
+      onClose: () => closeCard(side, dockKey({ kind: 'derived', card: 'library' })),
+      list: () => LIBRARY_BRIDGE?.libraryList?.() ?? Promise.resolve(null),
+      info: () => LIBRARY_BRIDGE?.libraryInfo() ?? Promise.resolve(null),
+      open: (id) => LIBRARY_BRIDGE?.openLibrary?.(id) ?? Promise.resolve(null),
+      toast: (msg, kind) => app.toast(msg, kind),
     }),
   // 左槽行／日历日期的「打开」都经这一条；具体落点策略只在 App.openBlock 一份
   openBlock: (id, place, opts) => app.openBlock(id, place, opts),

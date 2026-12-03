@@ -100,7 +100,7 @@ Mouse: the block handle sits to the left of each row and turns into a drag grip 
 
 ## Where your data lives
 
-- **Desktop**: each library is a directory under "Documents/Qua" (`repos/<id>/`); content lives in `qua.db` (SQLite), and images are stored by content hash under `assets/`. Every edit writes only what changed. `Qua/app.json` records the library list, and you can open any external directory as a library.
+- **Desktop**: each library is a directory under "Documents/Qua" (`repos/<id>/`); content lives in `qua.db` (SQLite), and images are stored by content hash under `assets/`. Every edit writes only what changed. `Qua/app.json` records the library list. The first launch opens a Help Library; after that, switch libraries from the "Library" card in the left slot.
 - **Browser**: text and structure live in localStorage, inline images in IndexedDB; back up before switching devices or clearing browser data.
 - **Deletion**: soft deletes; the trash restores with one click, and only emptying the trash is final.
 

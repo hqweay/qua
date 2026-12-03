@@ -33,6 +33,10 @@ export interface LibraryBridge {
   /** 壳的「关于」菜单：打开设置·关于（内容只有一份） */
   onOpenSettings?(cb: (section: string) => void): void
   libraryInfo(): Promise<unknown>
+  /** 本机库注册表（只读）；库卡列条目、标当前库 */
+  libraryList?(): Promise<unknown>
+  /** 切库：聚焦已开的库窗口或开新窗（一库一窗） */
+  openLibrary?(id: string): Promise<unknown>
   /**
    * 落一批行写入 ＋（可选）这一批的变更流。
    *

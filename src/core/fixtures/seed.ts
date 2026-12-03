@@ -942,6 +942,7 @@ export function seedDock(): DockPrefs {
     right: { ...d.right, tabs: [{ ...d.right.tabs[0]!, cards: [...d.right.tabs[0]!.cards] }] },
     collapsedCards: {},
     pinnedCards: {},
+    seededDefaults: d.seededDefaults,
   }
 }
 

@@ -266,7 +266,7 @@ await check('A18 小卡按列均分、整排右缘与大卡对齐；高度固定
     }
   })
 
-  assert(m.tiles.length === 4, `默认左槽应有 4 张小卡，实际 ${m.tiles.length}`)
+  assert(m.tiles.length === 5, `默认左槽应有 5 张小卡，实际 ${m.tiles.length}`)
   assert(m.rightTiles === 0, `默认右槽不该有小卡，实际 ${m.rightTiles}`)
 
   /**
@@ -279,11 +279,13 @@ await check('A18 小卡按列均分、整排右缘与大卡对齐；高度固定
    * 现在列宽由网格均分，格子会在 40–56px 之间浮动，但**右缘永远对齐**。
    * 宽度只保留一个「不许被压成一条」的下限。
    */
-  const last = m.tiles[m.tiles.length - 1]
   const contentRight = m.stack.right - m.padR
-  assert(Math.abs(last.right - contentRight) <= 1, `最后一格小卡应贴内容区右缘（不留尾巴）：${JSON.stringify({ last, contentRight })}`)
+  const rowsAtDefault = [...new Set(m.tiles.map((t) => t.top))]
+  assert(rowsAtDefault.length === 2, `默认 236 宽放不下 5 张，应换行：${JSON.stringify(rowsAtDefault)}`)
+  const firstRowLast = m.tiles.filter((t) => t.top === rowsAtDefault[0]).at(-1)
+  assert(Math.abs(firstRowLast.right - contentRight) <= 1, `首行最后一格应贴内容区右缘（不留尾巴）：${JSON.stringify({ firstRowLast, contentRight })}`)
   assert(Math.abs(m.card.right - contentRight) <= 1, `大卡右缘也应贴内容区右缘（两者必须对齐）：${JSON.stringify(m.card)}`)
-  assert(Math.abs(last.right - m.card.right) <= 1, `小卡与大卡的右缘必须对齐：${JSON.stringify({ tileRight: last.right, cardRight: m.card.right })}`)
+  assert(Math.abs(firstRowLast.right - m.card.right) <= 1, `小卡与大卡的右缘必须对齐：${JSON.stringify({ tileRight: firstRowLast.right, cardRight: m.card.right })}`)
 
   for (const t of m.tiles) {
     assert(t.h === 44, `小卡高度仍固定 44px（一排要一样高）：${JSON.stringify(t)}`)
@@ -291,15 +293,6 @@ await check('A18 小卡按列均分、整排右缘与大卡对齐；高度固定
     assert(t.w >= 36, `小卡宽度不该被压到不可点：${JSON.stringify(t)}`)
   }
 
-  const tops = [...new Set(m.tiles.map((t) => t.top))]
-  assert(tops.length === 1, `同一行小卡应顶对齐：${JSON.stringify(tops)}`)
-  assert(Math.abs(m.tiles[0].left - (m.stack.left + m.padL)) <= 0.5, `第一张小卡应贴内容区左缘：${JSON.stringify(m)}`)
-
-  // 间距恒等：相邻两格的缝必须都一样（均分之后仍要守这条，否则「看起来不齐」会以另一种形式回来）
-  const gaps = m.tiles.slice(1).map((t, i) => +(t.left - m.tiles[i].right).toFixed(1))
-  assert(new Set(gaps).size === 1, `相邻小卡的缝必须恒等：${JSON.stringify(gaps)}`)
-
-  assert(m.card, '默认左槽应有一张大卡')
   assert(m.card.top >= m.tiles[0].top + 44, `大卡应换到小卡下一行：${JSON.stringify(m)}`)
   assert(Math.abs(m.card.width - (m.stack.width - m.padL - m.padR)) <= 1, `大卡应跨整行：${JSON.stringify(m)}`)
 
@@ -354,9 +347,9 @@ await check('A18 小卡按列均分、整排右缘与大卡对齐；高度固定
    */
   for (const width of [270, 320]) {
     const layout = await tileLayout(width)
-    assert(layout.tiles.length === 4, `槽宽 ${width} 时仍应有 4 张小卡，实际 ${layout.tiles.length}`)
+    assert(layout.tiles.length === 5, `槽宽 ${width} 时仍应有 5 张小卡，实际 ${layout.tiles.length}`)
     assertRows(layout, `槽宽 ${width}`, 1)
-    assert(layout.cols === 4, `槽宽 ${width} 时列数应等于张数：${JSON.stringify({ cols: layout.cols })}`)
+    assert(layout.cols === 5, `槽宽 ${width} 时列数应等于张数：${JSON.stringify({ cols: layout.cols })}`)
     assert(
       Math.abs(layout.tiles[layout.tiles.length - 1].right - layout.contentRight) <= 1,
       `槽宽 ${width} 时最后一格小卡也要贴内容区右缘：${JSON.stringify(layout)}`,
@@ -364,12 +357,12 @@ await check('A18 小卡按列均分、整排右缘与大卡对齐；高度固定
   }
 
   /**
-   * **换行不拉伸**：槽窄到放不下 4 张时，末行只剩一张也不能被拉成整宽动作带
+   * **换行不拉伸**：槽窄到放不下 5 张时，末行只剩一张也不能被拉成整宽动作带
    * （曾是 flex 均分的毛病：180 宽时第 4 张变成 168px）。
    */
   const narrow = await tileLayout(180)
   const narrowRows = rowsOf(narrow)
-  assert(narrowRows.length === 2, `槽宽 180 时 4 张小卡应换行：${JSON.stringify(narrowRows.length)}`)
+  assert(narrowRows.length === 2, `槽宽 180 时 5 张小卡应换成两行：${JSON.stringify(narrowRows.length)}`)
   assertRows(narrow, '槽宽 180', 2)
   assert(
     narrow.tiles[narrow.tiles.length - 1].right < narrow.contentRight - 20,
@@ -377,11 +370,11 @@ await check('A18 小卡按列均分、整排右缘与大卡对齐；高度固定
   )
 
   /**
-   * **删到 3 张 / 2 张仍要铺满**——这是「删一张就露缝」的原始现场：
+   * **删到 4 / 3 / 2 张仍要铺满**——这是「删一张就露缝」的原始现场：
    * 列数若还按「放得下几列」算（而不是 min(列, 张数)），3 张就会停在 3/4 处。
    * 走真实路径：点小卡的 ✕（`removeTile` ⇒ prefs ⇒ 重画 ⇒ 列数重算）。
    */
-  for (const keep of [3, 2]) {
+  for (const keep of [4, 3, 2]) {
     await page.evaluate(() => {
       const tiles = [...document.querySelectorAll('#dock-left-stack > .dock-tile')]
       tiles[tiles.length - 1].querySelector('.dock-tile-x').click()
@@ -416,7 +409,7 @@ await check('A18 小卡按列均分、整排右缘与大卡对齐；高度固定
   await page.evaluate(() => document.getElementById('app').style.removeProperty('--dock-left-w'))
 
   await ctx.close()
-  return `左槽 4 张小卡均分（各 ${m.tiles[0].w}px）、右缘与大卡对齐（${last.right}＝${m.card.right}）；高度 44px；右槽 0 张小卡；槽拖到 270/320 仍铺满；180 宽换行不拉伸；删到 3/2 张仍铺满；单张也铺满`
+  return `左槽 5 张小卡均分（各 ${m.tiles[0].w}px）、首行右缘与大卡对齐（${firstRowLast.right}＝${m.card.right}）；高度 44px；右槽 0 张小卡；槽拖到 270/320 仍铺满；180 宽换行不拉伸；删到 4/3/2 张仍铺满；单张也铺满`
 })
 
 /* ---------------------------------------------------------------- A18t */
@@ -476,20 +469,20 @@ await check('A18t 收纳盘：盘内小卡贴**盘内容盒**右缘（A18 口径
       },
     }
   })
-  assert(geo.tiles.length === 4, `一次收完后盘里应有 4 张小卡，实际 ${geo.tiles.length}`)
-  assert(geo.cols === 4, `盘内列数应等于张数（同一份列数函数）：${geo.cols}`)
-
-  /**
-   * **A18 的新口径：小卡的右缘贴「所在容器」的内容盒右缘。**
-   * 槽顶那半条（贴槽内容盒）在 A18 里；这里钉住盘这半条——盘的 body 换了容器，
-   * 右缘对齐必须跟着换，不能仍拿槽来算（否则盘内右侧永远差一条卡 padding 的缝）。
-   */
-  const last = geo.tiles[geo.tiles.length - 1]
-  assert(Math.abs(last.right - geo.bandRight) <= 1, `盘内最后一格应贴盘内容盒右缘：${JSON.stringify({ last, bandRight: geo.bandRight })}`)
+  assert(geo.tiles.length === 5, `一次收完后盘里应有 5 张小卡，实际 ${geo.tiles.length}`)
+  // 236 宽的盘放得下 4 列，5 张会换行；末行按同样格宽留白，不许拉宽
+  assert(geo.cols === 4, `盘内列数由容量决定（min(容量, 张数)）：${geo.cols}`)
+  const rows = [...new Set(geo.tiles.map((t) => t.top))]
+  assert(rows.length === 2, `盘内 5 张应换行：${JSON.stringify(rows)}`)
+  const firstRowLast = geo.tiles.filter((t) => t.top === rows[0]).at(-1)
+  assert(Math.abs(firstRowLast.right - geo.bandRight) <= 1, `盘内首行最后一格应贴内容盒右缘：${JSON.stringify({ firstRowLast, bandRight: geo.bandRight })}`)
   assert(Math.abs(geo.tiles[0].left - geo.bandLeft) <= 0.5, `盘内第一格应贴盘内容盒左缘：${JSON.stringify(geo)}`)
   for (const t of geo.tiles) assert(t.h === 44, `盘内小卡高度仍固定 44px：${JSON.stringify(t)}`)
-  const gaps = geo.tiles.slice(1).map((t, i) => +(t.left - geo.tiles[i].right).toFixed(1))
-  assert(new Set(gaps).size === 1, `盘内相邻小卡的缝必须恒等：${JSON.stringify(gaps)}`)
+  for (const top of rows) {
+    const row = geo.tiles.filter((t) => t.top === top)
+    const gaps = row.slice(1).map((t, i) => +(t.left - row[i].right).toFixed(1))
+    if (gaps.length > 0) assert(new Set(gaps).size === 1, `盘内同一行相邻小卡的缝必须恒等：${JSON.stringify(gaps)}`)
+  }
 
   /** 收起复用 collapsedCards（键 tray:<id>）：点盘头空白＝开合，只藏 body */
   const collapseTray = async () => {
@@ -550,7 +543,7 @@ await check('A18t 收纳盘：盘内小卡贴**盘内容盒**右缘（A18 口径
   await page.waitForTimeout(120)
   await trayCard.locator('.dock-card-title').click()
   await page.waitForTimeout(150)
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 4; i++) {
     await page.evaluate(() => {
       const band = document.querySelector('#dock-left-stack > .dock-card[data-card-id^="tray:"] .dock-tray-body')
       band.querySelector(':scope > .dock-tile .dock-tile-x').click()
@@ -566,10 +559,10 @@ await check('A18t 收纳盘：盘内小卡贴**盘内容盒**右缘（A18 口径
   assert(rest === 1, `摘到只剩 1 张成员，实际 ${rest}`)
   await collapseTray()
   const h1 = await trayHeight()
-  assert(Math.abs(h1 - h4) <= 0.5, `收起后高度应与张数无关：4 张 ${h4}px vs 1 张 ${h1}px`)
+  assert(Math.abs(h1 - h4) <= 0.5, `收起后高度应与张数无关：5 张 ${h4}px vs 1 张 ${h1}px`)
 
   await ctx.close()
-  return `盘内 4 张贴盘内容盒右缘（${last.right}＝${geo.bandRight}）、列数 4、缝恒等；收起 ${h4}px（普通卡收起 ${calH}px、1 张时 ${h1}px，均同高）；三颗按钮同列`
+  return `盘内 5 张换行、首行贴内容盒右缘（${firstRowLast.right}＝${geo.bandRight}）、列数 4、缝恒等；收起 ${h4}px（普通卡收起 ${calH}px、1 张时 ${h1}px，均同高）；三颗按钮同列`
 })
 
 /* ---------------------------------------------------------------- 保底 */

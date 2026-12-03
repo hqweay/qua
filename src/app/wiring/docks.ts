@@ -58,6 +58,7 @@ import {
   type DockTile,
 } from '../../ui/dock/dock.ts'
 import { trashCard, trashScope, type DockContentDeps } from '../../ui/dock/dock-content.ts'
+import { LibraryCard } from '../../ui/cards/library-card.ts'
 import { SearchCard } from '../../ui/cards/search-card.ts'
 import { calendarCard } from '../../ui/cards/calendar-card.ts'
 import { BelongsTree, type DirectoryFace } from '../../ui/cards/belongs-tree.ts'
@@ -117,6 +118,8 @@ export type DocksDeps = {
    * 写事务、事件表，那些在装配顺序里晚于本节；按需建才拿得到。
    */
   createSearchCard: (side: 'left' | 'right') => SearchCard
+  /** 库卡工厂：与搜索卡同型——一台槽一份持久卡壳，回调都从装配层现取 */
+  createLibraryCard: (side: 'left' | 'right') => LibraryCard
   /**
    * 打开一个块的唯一路由（左槽行、日历日期共用）。
    *
@@ -217,6 +220,28 @@ export function setupDocks(deps: DocksDeps) {
     if (!inst) return
     inst.dispose()
     searchCards.delete(side)
+  }
+
+  /**
+   * 库卡**每个槽一份**：持久卡壳（异步列表 ＋ 焦点刷新），摘卡 dispose。
+   * 与搜索卡同型，不随每次 renderDocks 重建。
+   */
+  const libraryCards = new Map<'left' | 'right', LibraryCard>()
+
+  function ensureLibrary(side: 'left' | 'right'): LibraryCard {
+    let inst = libraryCards.get(side)
+    if (!inst) {
+      inst = deps.createLibraryCard(side)
+      libraryCards.set(side, inst)
+    }
+    return inst
+  }
+
+  function dropLibrary(side: 'left' | 'right'): void {
+    const inst = libraryCards.get(side)
+    if (!inst) return
+    inst.dispose()
+    libraryCards.delete(side)
   }
 
   /**
@@ -661,6 +686,8 @@ export function setupDocks(deps: DocksDeps) {
     const entries: DockCardEntry[] = []
     /** 这一槽里有没有搜索卡（没有就把它那台编辑器收掉） */
     let hasSearch = false
+    /** 这一槽里有没有库卡（没有就 dispose 持久卡，摘掉焦点订阅） */
+    let hasLibrary = false
     for (const card of cards) {
       // 种类由 `kind` 说，不由字符串形状猜：改 id 生成方案也不会让某种卡整片消失
       const key = dockKey(card)
@@ -674,6 +701,7 @@ export function setupDocks(deps: DocksDeps) {
         continue
       }
       if (card.kind === 'derived') {
+        if (card.card === 'library') hasLibrary = true
         entries.push({ ...derivedCard(side, card.card), size: 'large' })
         continue
       }
@@ -696,6 +724,7 @@ export function setupDocks(deps: DocksDeps) {
       if (el) entries.push({ id: key, el, size: 'large' })
     }
     if (!hasSearch) dropSearch(side)
+    if (!hasLibrary) dropLibrary(side)
     renderSlotTabs(slot.tabsEl, slotOf(side).tabs.map((t) => ({ id: t.id, title: t.title, active: t.id === slotOf(side).activeTab })), {
       activate: (id) => activateTab(side, id),
       create: () => createTab(side),
@@ -1050,6 +1079,8 @@ export function setupDocks(deps: DocksDeps) {
     })
     // 穷举：`DERIVED_CARDS` 加一张、这里没接 ⇒ 编译期红（早先是三元链，漏了只是「点了没反应」）
     switch (card) {
+      case 'library':
+        return { id: 'library', el: ensureLibrary(side).sync() }
       case 'belongs':
         return finish(belongsTree.card())
       case 'trash':

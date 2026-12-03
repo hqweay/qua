@@ -1596,37 +1596,41 @@ await check('E12 落库：块拆成行（没有整份 blob 表），打一个字
 })
 
 
-/* ═══════════════════════════════════════════════════ E13 菜单「库」 */
+/* ═══════════════════════════════════════════════════ E13 库卡：首启帮助库、列库、切库 */
 
-await check('E13 菜单「库」：新建库 ⇒ 新窗；最近的库随注册表重建并列出全部库', async () => {
+await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打勾；点条目只聚焦/开窗，原生库菜单已退役', async () => {
   const dir = join(CACHE, '13-menu-library')
   rmSync(dir, { recursive: true, force: true })
   mkdirSync(dir, { recursive: true })
   const first = await launch('menu-library', { userData: dir })
   const app = first.app
   const libA = await first.page.evaluate(() => window.qua.libraryInfo())
-  assert(libA?.status === 'ok', `启动后应当有一个库：${JSON.stringify(libA)}`)
+  assert(libA?.status === 'ok' && libA.id === '00000000000000000000000000000001', `首次启动应进固定 id 的帮助库：${JSON.stringify(libA)}`)
+  assert(libA.name !== libA.id, `帮助库应有显示名，不是裸 id：${JSON.stringify(libA)}`)
 
-  const libBarOf = async () => {
-    const menu = await app.evaluate(dumpMenu)
-    return menu.find((m) => m.label === '库')
-  }
-  let libBar = await libBarOf()
-  assert(libBar, `菜单里应当有「库」一栏：${flatMenu(await app.evaluate(dumpMenu))}`)
-  const bar = libBar.submenu ?? []
-  const recent = bar.find((i) => i.label === '最近的库')
-  assert(recent && Array.isArray(recent.submenu), '「最近的库」应当是一个子菜单')
-  assert(recent.submenu.length === 1, `初始「最近的库」应当列出 1 个库：${JSON.stringify(recent.submenu)}`)
-  const newLib = bar.find((i) => i.label === '新建库…')
-  assert(newLib, '「新建库…」应当在「库」里')
-  assert(newLib.accel === 'CommandOrControl+Shift+N', `新建库的键应当住在菜单数据里（⌘⇧N），实际 ${newLib.accel}`)
-  const openLib = bar.find((i) => i.label === '打开库…')
-  assert(openLib && openLib.accel === 'CommandOrControl+O', `「打开库…」应当在「库」里（⌘O）：${JSON.stringify(openLib)}`)
+  const menu = await app.evaluate(dumpMenu)
+  assert(!menu.some((m) => m.label === '库'), `原生「库」菜单应已退役：${flatMenu(menu)}`)
 
-  // 「新建库…」点击后走**选文件夹对话框**（原生对话框没法在冒烟里点）——
-  // 它背后那一层（建库 ⇒ 开新窗 ⇒ 注册表重建）在这里走同一条 IPC 验：
-  const before = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
-  await first.page.evaluate(() => window.qua.createLibrary('dd'.repeat(16), '菜单库B'))
+  // 库卡是左槽的派生卡；异步读完注册表后才画行
+  const card = first.page.locator('#dock-left .dock-card[data-card-id="library"]')
+  await card.waitFor({ state: 'visible', timeout: 8000 })
+  await first.page.waitForFunction(
+    () => document.querySelectorAll('#dock-left .dock-card[data-card-id="library"] .library-row').length === 1,
+    null,
+    { timeout: 8000 },
+  )
+  const initial = await first.page.evaluate(() => ({
+    id: document.querySelector('#dock-left .dock-card[data-card-id="library"] .library-row')?.dataset.libraryId ?? '',
+    current: document.querySelector('#dock-left .dock-card[data-card-id="library"] .library-row')?.getAttribute('aria-current'),
+    name: document.querySelector('#dock-left .dock-card[data-card-id="library"] .library-name')?.textContent ?? '',
+  }))
+  assert(initial.id === libA.id && initial.name === libA.name, `卡里应列当前库：${JSON.stringify(initial)}`)
+  assert(initial.current === 'true', `当前库应打勾（aria-current）：${JSON.stringify(initial)}`)
+
+  // 造第二个库（程序面，菜单已退役）⇒ 新窗与注册表都跟上；本窗回焦后卡刷新
+  const LIB_B_ID = 'dd'.repeat(16)
+  const created = await first.page.evaluate((id) => window.qua.createLibrary(id, '库 B'), LIB_B_ID)
+  assert(created?.status === 'ok', `建第二库失败：${JSON.stringify(created)}`)
   const pageB = await (async () => {
     const t0 = Date.now()
     while (Date.now() - t0 < 8000) {
@@ -1636,23 +1640,31 @@ await check('E13 菜单「库」：新建库 ⇒ 新窗；最近的库随注册�
     }
     return undefined
   })()
-  assert(pageB, '点「新建库…」之后应当出现第二个窗口')
+  assert(pageB, '建库后应当出现第二个窗口')
   await pageB.waitForFunction(() => Boolean(window.__qua))
-  const after = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
-  assert(after === before + 1, `新建库应当新开一扇窗（${before} → ${after}）`)
   const libB = await pageB.evaluate(() => window.qua.libraryInfo())
-  assert(libB?.status === 'ok' && libB.id !== libA.id, `新窗应当是一个**不同的**库：${JSON.stringify(libB)}`)
+  assert(libB?.status === 'ok' && libB.id === LIB_B_ID, `新窗应是库 B：${JSON.stringify(libB)}`)
 
-  const list = await first.page.evaluate(() => window.qua.libraryList())
-  assert(list?.libraries?.length === 2, `libraryList 应当报两个库：${JSON.stringify(list?.libraries)}`)
-
-  // 菜单是**重建**过的：「最近的库」现在列出两个（不是启动那一刻的快照）
-  libBar = await libBarOf()
-  const recent2 = libBar.submenu.find((i) => i.label === '最近的库')
-  assert(recent2.submenu.length === 2, `新建之后「最近的库」应当列出 2 个库：${JSON.stringify(recent2.submenu)}`)
+  await first.page.bringToFront()
+  await first.page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await first.page.waitForFunction(
+    () => document.querySelectorAll('#dock-left .dock-card[data-card-id="library"] .library-row').length === 2,
+    null,
+    { timeout: 8000 },
+  )
+  const beforeClick = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
+  await first.page.locator(`#dock-left .library-row[data-library-id="${LIB_B_ID}"]`).click()
+  await new Promise((r) => setTimeout(r, 500))
+  const afterClick = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
+  assert(afterClick === beforeClick, `切到已开的库只能聚焦，不能新开窗（${beforeClick} → ${afterClick}）`)
+  const focused = await app.evaluate(async ({ BrowserWindow }) => {
+    const w = BrowserWindow.getFocusedWindow()
+    return w ? await w.webContents.executeJavaScript('window.qua.libraryInfo()') : null
+  })
+  assert(focused?.id === LIB_B_ID, `点库条目应聚焦那扇窗，实际当前库：${JSON.stringify(focused)}`)
 
   await app.close()
-  return `「库」菜单：新建库 ⇒ 新窗（${libA.id.slice(-6)} → ${libB.id.slice(-6)}）；libraryList = 2；最近的库重建后 = 2 条`
+  return `首启帮助库；卡列 2 库且当前打勾；点库条目聚焦已有窗（${beforeClick} 扇不变）；原生库菜单为零`
 })
 
 

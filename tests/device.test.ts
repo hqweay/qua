@@ -50,7 +50,8 @@ function assertDefaults(p: Prefs): void {
           { kind: 'cmd', command: 'core.page/new' },
           { kind: 'cmd', command: 'core.command-palette/show' },
           { kind: 'cmd', command: 'core.journal/prev' },
-          // 日历卡：默认就在左槽（它是「去某一天」的入口，与上面四颗快捷同一档）
+          { kind: 'cmd', command: 'core.settings/open' },
+          { kind: 'derived', card: 'library' },
           { kind: 'derived', card: 'calendar' },
           { kind: 'derived', card: 'belongs' },
         ],
@@ -66,6 +67,7 @@ function assertDefaults(p: Prefs): void {
     },
     collapsedCards: {},
     pinnedCards: {},
+    seededDefaults: 1,
   })
 }
 
@@ -119,6 +121,45 @@ test('device: 筛选预设只收名字/条件完整的项，条件 canonical 化
 })
 
 
+test('device: 新默认卡只补一次——用户移出后，下一次装载不再复活', () => {
+  const oldDock = {
+    left: {
+      open: true,
+      width: null,
+      tabs: [{ id: 'home', title: '', solo: null, cards: [{ kind: 'derived' as const, card: 'belongs' as const }] }],
+      activeTab: 'home',
+    },
+    right: DEFAULT_DOCK.right,
+    collapsedCards: {},
+    pinnedCards: {},
+  }
+  const first = normalizePrefs({ dock: oldDock })
+  assert.deepEqual(
+    first.dock.left.tabs[0]?.cards.map((e) => (e.kind === 'cmd' ? e.command : e.kind === 'derived' ? e.card : '')),
+    ['core.settings/open', 'library', 'belongs'],
+    '老布局首次装载应补设置小卡与库卡',
+  )
+  assert.equal(first.dock.seededDefaults, 1)
+
+  const removed = normalizePrefs({
+    dock: {
+      ...first.dock,
+      left: {
+        ...first.dock.left,
+        tabs: [{
+          ...first.dock.left.tabs[0]!,
+          cards: first.dock.left.tabs[0]!.cards.filter((e) => e.kind === 'derived' && e.card === 'belongs'),
+        }],
+      },
+    },
+  })
+  assert.deepEqual(
+    removed.dock.left.tabs[0]?.cards.map((e) => (e.kind === 'cmd' ? e.command : e.kind === 'derived' ? e.card : '')),
+    ['belongs'],
+    '版本位已记 ⇒ 用户移出的默认卡不许自己回来',
+  )
+})
+
 test('device: 存了再读 ⇒ 主题／槽宽／钉住都原样回来', async () => {
   resetMemoryLocalStorage()
   const key = freshKey()
@@ -149,8 +190,10 @@ test('device: 存了再读 ⇒ 主题／槽宽／钉住都原样回来', async (
   assert.equal(loaded.prefs.virtualize, true)
   assert.equal(loaded.prefs.radius, 28)
   assert.deepEqual(loaded.prefs.dock.left.tabs[0]?.cards, [
+    { kind: 'cmd', command: 'core.settings/open' },
+    { kind: 'derived', card: 'library' },
     { kind: 'derived', card: 'belongs' }, { kind: 'block', block: 'b1' }, { kind: 'block', block: 'b2' },
-  ])
+  ], '旧布局首次装载补新默认卡；之后版本位会记住，不再补')
   assert.deepEqual(loaded.prefs.dock.right.tabs[0]?.cards, [{ kind: 'derived', card: 'trash' }])
   assert.deepEqual(loaded.prefs.dock.collapsedCards, { trash: true })
   assert.equal(loaded.prefs.dock.left.tabs[0]?.solo, 'b1')
@@ -216,6 +259,8 @@ test('device: 旧设备状态的 `pins` 只在 `cards` 缺失时并入一次（�
     savedAt: 1,
   })
   assert.deepEqual((await store(next).load()).prefs.dock.left.tabs[0]?.cards, [
+    { kind: 'cmd', command: 'core.settings/open' },
+    { kind: 'derived', card: 'library' },
     { kind: 'derived', card: 'belongs' },
     { kind: 'derived', card: 'calendar' },
     { kind: 'block', block: 'a' },
@@ -280,7 +325,12 @@ test('device: 一个 id 不留在两个槽（左先到先得）；solo 指向不
     savedAt: 1,
   })
   const dock = (await store(key).load()).prefs.dock
-  assert.deepEqual(dock.left.tabs[0]?.cards, [{ kind: 'derived', card: 'belongs' }, { kind: 'block', block: 'a' }])
+  assert.deepEqual(dock.left.tabs[0]?.cards, [
+    { kind: 'cmd', command: 'core.settings/open' },
+    { kind: 'derived', card: 'library' },
+    { kind: 'derived', card: 'belongs' },
+    { kind: 'block', block: 'a' },
+  ])
   assert.deepEqual(dock.right.tabs[0]?.cards, [{ kind: 'derived', card: 'trash' }], '同一个块/派生卡不同时留在两边')
   assert.deepEqual([dock.left.tabs[0]?.solo, dock.right.tabs[0]?.solo], [null, null], 'solo 目标必须在自己 tab 的清单里')
 })
@@ -346,6 +396,8 @@ test('device: `cmd:` 不是块，同一个命令可以同时出现在两槽', as
   const dock = (await store(key).load()).prefs.dock
   assert.deepEqual(dock.left.tabs[0]?.cards, [
     { kind: 'cmd', command: 'core.journal/today' },
+    { kind: 'cmd', command: 'core.settings/open' },
+    { kind: 'derived', card: 'library' },
     { kind: 'derived', card: 'belongs' },
   ])
   assert.deepEqual(

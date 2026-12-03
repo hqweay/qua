@@ -18,7 +18,7 @@ import { canonicalNode, isQueryNode } from '../query/query.ts'
 import type { DerivedViewKind } from '../views/view.ts'
 import { DERIVED_VIEW_KINDS } from '../views/view.ts'
 import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
-import { canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, type DockEntry, type DockTab } from '../views/dock.ts'
+import { canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, findDock, type DockEntry, type DockTab } from '../views/dock.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
 
@@ -172,14 +172,24 @@ export interface DockPrefs {
    * 所以没有 pin 位（它们的入口也不会写这张表，UI 不给它们 pin 开关）。
    */
   pinnedCards: Record<string, true>
-
+  /**
+   * 已经播种过的默认家具卡版本。缺字段＝旧布局，装载时补一次新默认卡并记版本；
+   * 有字段就不再补——用户后来主动移出的卡不许被下一次启动悄悄加回来。
+   */
+  seededDefaults?: number
 }
+
+/**
+ * 默认家具卡的播种版本：改动 `DEFAULT_DOCK` 的新卡时加一，老库才会补。
+ * 只用于「补一次」，不参与布局判断。
+ */
+export const DOCK_SEED_VERSION = 1
 
 /**
  * 默认槽状态：**左右都开**。
  *
  * 判据（「不加空侧栏」的准确读法）：反对的是**空侧栏**，不是侧栏本身。
- * 左槽默认「四个快捷在上、日历与归属树在下」；右槽默认只有**回收站**——
+ * 左槽默认「五个快捷在上、库／日历／归属树在下」；右槽默认只有**回收站**——
  * 反链与成员是页底／块窗口底部的挂载栏（跟着内容走），不是一张常驻卡；
  * 块属性也不在槽里：它们贴在块上（主体行下管理档／抽屉），不再有旁槽镜像。
  * 宽度 `null` ⇒ 用 token 的默认值（`--ui-dock-w-left`／`--ui-dock-w-right`）。
@@ -197,6 +207,8 @@ export const DEFAULT_DOCK: DockPrefs = {
         { kind: 'cmd', command: 'core.page/new' },
         { kind: 'cmd', command: 'core.command-palette/show' },
         { kind: 'cmd', command: 'core.journal/prev' },
+        { kind: 'cmd', command: 'core.settings/open' },
+        { kind: 'derived', card: 'library' },
         { kind: 'derived', card: 'calendar' },
         { kind: 'derived', card: 'belongs' },
       ],
@@ -211,6 +223,7 @@ export const DEFAULT_DOCK: DockPrefs = {
   },
   collapsedCards: {},
   pinnedCards: {},
+  seededDefaults: DOCK_SEED_VERSION,
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -314,6 +327,25 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
 
   const left = pick('left', dock?.left, DEFAULT_DOCK.left, legacyPins(dock?.left))
   const right = pick('right', dock?.right, DEFAULT_DOCK.right, legacyPins(dock?.right))
+  /**
+   * 新默认卡只在老布局上补一次。判据是版本位而非「有没有这张卡」：用户主动移出的卡
+   * 下次启动不能自己回来。补进第一张 tab，位置与默认布局一致（快捷排之后、大卡之前）。
+   */
+  if (dock?.seededDefaults !== DOCK_SEED_VERSION) {
+    const tab = left.tabs[0]!
+    const has = (key: string): boolean => left.tabs.some((t) => findDock(t.cards, key) !== null)
+    const insertAfterTiles = (entry: DockEntry): void => {
+      const key = dockKey(entry)
+      if (has(key)) return
+      const at = tab.cards.reduce((last, e, i) => (e.kind === 'cmd' || e.kind === 'shortcut' ? i : last), -1)
+      tab.cards.splice(at + 1, 0, entry)
+    }
+    insertAfterTiles({ kind: 'cmd', command: 'core.settings/open' })
+    if (!has(dockKey({ kind: 'derived', card: 'library' }))) {
+      const at = tab.cards.findIndex((e) => e.kind === 'derived')
+      tab.cards.splice(at === -1 ? tab.cards.length : at, 0, { kind: 'derived', card: 'library' })
+    }
+  }
   // 跨侧仍唯一：同一块/派生卡不留在两边；同一侧的不同 tab 可以各摆一份。
   // `cmd` 没有窗口状态可冲突，两侧都可以有。盘摊平一层参与去重。
   const shared = (e: DockEntry): boolean => e.kind !== 'cmd'
@@ -474,6 +506,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
       right: { open: right.open, width: right.width, tabs: right.tabs, activeTab: right.activeTab },
       collapsedCards,
       pinnedCards,
+      seededDefaults: DOCK_SEED_VERSION,
     },
     railOpen: undefined,
   }

@@ -14608,8 +14608,8 @@ await check('T136 小卡：点击走命令面；可加/可移；同排可拖序'
     cards: window.__qua.snapshot().dock.left.cards,
     tiles: [...document.querySelectorAll('#dock-left-stack > .dock-tile')].map((el) => el.dataset.cardId),
   }))
-  assert(initial.tiles.length === 4, `默认左槽应有 4 张小卡：${JSON.stringify(initial)}`)
-  assert(initial.cards.slice(0, 4).every((id) => id.startsWith('cmd:')), `默认前四项应是 cmd:：${JSON.stringify(initial.cards)}`)
+  assert(initial.tiles.length === 5, `默认左槽应有 5 张小卡：${JSON.stringify(initial)}`)
+  assert(initial.cards.slice(0, 5).every((id) => id.startsWith('cmd:')), `默认前五项应是 cmd:：${JSON.stringify(initial.cards)}`)
 
   // 点「回到今日」：必须走命令面，且 via 标成 tile（诊断能区分入口）
   await page.locator('#dock-left-stack > .dock-tile[data-card-id="cmd:core.journal/today"] .dock-tile-main').click()
@@ -14660,7 +14660,7 @@ await check('T136 小卡：点击走命令面；可加/可移；同排可拖序'
   assert(order.dom[0] === 'cmd:core.journal/prev' && order.dom[1] === 'cmd:core.journal/today', `DOM 顺序应跟清单：${JSON.stringify(order)}`)
 
   await ctx.close()
-  return `4 张小卡；点击 via=tile；右槽可加/可移；同排拖序 ${order.cards[0]} → ${order.cards[1]}`
+  return `5 张小卡；点击 via=tile；右槽可加/可移；同排拖序 ${order.cards[0]} → ${order.cards[1]}`
 })
 
 /**
@@ -28617,7 +28617,7 @@ await check('T281 收纳盘：建盘在原位、一次收完、盘内排序、�
   await menuPick('把其余小卡收进来')
   now = await cards()
   const tray1 = trayOf(now)
-  assert(JSON.stringify(tray1.cards) === JSON.stringify(['cmd:core.page/new', 'cmd:core.journal/today', 'cmd:core.command-palette/show', 'cmd:core.journal/prev']),
+  assert(JSON.stringify(tray1.cards) === JSON.stringify(['cmd:core.page/new', 'cmd:core.journal/today', 'cmd:core.command-palette/show', 'cmd:core.journal/prev', 'cmd:core.settings/open']),
     `其余小卡应按原顺序追加进盘：${JSON.stringify(tray1)}`)
   assert(!now.some((e) => typeof e === 'string' && e.startsWith('cmd:')), `顶层不该再有裸排小卡：${JSON.stringify(now)}`)
 
@@ -28630,7 +28630,7 @@ await check('T281 收纳盘：建盘在原位、一次收完、盘内排序、�
   })
   assert(reorder?.hot === true, `盘内拖动应出现落点：${JSON.stringify(reorder)}`)
   now = await cards()
-  assert(JSON.stringify(trayOf(now).cards) === JSON.stringify(['cmd:core.page/new', 'cmd:core.journal/prev', 'cmd:core.journal/today', 'cmd:core.command-palette/show']),
+  assert(JSON.stringify(trayOf(now).cards) === JSON.stringify(['cmd:core.page/new', 'cmd:core.journal/prev', 'cmd:core.journal/today', 'cmd:core.command-palette/show', 'cmd:core.settings/open']),
     `盘内排序应落盘：${JSON.stringify(trayOf(now))}`)
 
   // ④ 盘头＝收进去：加一颗快捷小卡，拖到盘头 ⇒ 追加到盘末（落点决定容器）

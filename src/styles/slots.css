@@ -662,6 +662,34 @@ button.ghost.wide {
 .trash-clear:hover {
   background: var(--ui-bg-hover);
 }
+/* 库卡：一行一个本机库（只读名单，不是块），当前库用 accent-soft 圈出并打勾 */
+.library-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  width: 100%;
+  min-height: 26px;
+  padding: 0 var(--ui-gap-1);
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text-secondary);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--ui-dur-1) ease;
+}
+.library-row:hover {
+  background: var(--ui-bg-hover);
+}
+.library-row[aria-current='true'] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+}
+.library-name {
+  flex: 1;
+}
 .trash-clear:disabled {
   color: var(--ui-text-tertiary);
   cursor: default;

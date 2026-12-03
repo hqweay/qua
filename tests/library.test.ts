@@ -18,11 +18,13 @@ import {
   LIBRARY_KIND,
   MANIFEST_FILE,
   META_KEYS,
+  currentLibraryIdOf,
   deviceId,
   isDeviceId,
   isLibraryId,
   isLogicalLibraryId,
   judgeDbVersion,
+  libraryEntriesOf,
   libraryId,
   logicalLibraryId,
   parseManifest,
@@ -226,4 +228,29 @@ test('judgeDbVersion：0 ＝ 全新的库（建表），不是「从 0 迁移」
 test('judgeDbVersion：负数／非整数 ⇒ 当作坏库（不猜）', () => {
   assert.equal(judgeDbVersion(-1).status, 'corrupt')
   assert.equal(judgeDbVersion(1.5).status, 'corrupt')
+})
+
+/* -------------------------------------------- 库卡回复（渲染层只认 ok + 合法条目） */
+
+test('libraryEntriesOf：只收 ok 回复里的合法库，坏条目整条丢掉', () => {
+  const a = libraryId()
+  const b = libraryId()
+  const rows = libraryEntriesOf({
+    status: 'ok',
+    libraries: [
+      { id: a, name: '帮助库' },
+      { id: 'BAD', name: '坏 id' },
+      { id: b, name: 42 },
+      { id: a, name: '重名 id' },
+    ],
+  })
+  assert.deepEqual(rows, [{ id: a, name: '帮助库' }], '坏 id／坏名字／重复 id 都不该长成一行')
+  assert.deepEqual(libraryEntriesOf({ status: 'failed', libraries: [{ id: a, name: '帮助库' }] }), [])
+})
+
+test('currentLibraryIdOf：只认 libraryInfo 的 ok 回复，不拿 lastOpenedId 冒充当前库', () => {
+  const id = libraryId()
+  assert.equal(currentLibraryIdOf({ status: 'ok', id }), id)
+  assert.equal(currentLibraryIdOf({ status: 'no-library', id }), null)
+  assert.equal(currentLibraryIdOf({ status: 'ok', lastOpenedId: id }), null)
 })
