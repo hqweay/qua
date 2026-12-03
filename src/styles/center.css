@@ -883,13 +883,6 @@
 
 /* ---------------------------------------------------------------- 同步面 */
 /* 纸面一档：常驻、不自己消失 ⇒ low 影与结构线，不用浮层那套 */
-.sync-face {
-  max-width: 640px;
-  padding: var(--ui-gap-5) var(--ui-doc-pad) var(--ui-gap-7);
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-6);
-}
 /* 配置面板：嵌在同步面里与设置面里是同一份间距（两块：连接器、钥匙） */
 .sync-config {
   display: flex;

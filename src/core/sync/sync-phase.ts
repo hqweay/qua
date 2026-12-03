@@ -92,22 +92,3 @@ export function brokenReasonOf(resolved: ResolveResult | undefined): 'missing' |
   if (!resolved || resolved.ok) return null
   return resolved.reason
 }
-
-/**
- * **同步页该显示哪几块**。
- *
- * 为什么不按阶段「只显示当前那块」：用户需要看到**整体**——他知道自己在第 2 步，
- * 也得知道后面还有几步。所以每块都画，只是未到的块收起动作、显示原因。
- */
-export interface SyncSectionVisibility {
-  /** 选连接器（一直显示：换连接器是随时可做的事） */
-  connector: true
-  /** 钥匙（一直显示：换机器后要在这里解锁） */
-  key: true
-  /** 同步动作与状态（只在 `ready` 时可点） */
-  actions: boolean
-}
-
-export function syncSectionsOf(phase: SyncPhase): SyncSectionVisibility {
-  return { connector: true, key: true, actions: phase === 'ready' }
-}

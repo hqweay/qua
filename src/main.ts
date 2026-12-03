@@ -68,7 +68,6 @@ import { dispatchKey } from './core/infra/dispatch.ts'
 import { setupOwners } from './app/wiring/owners.ts'
 import { SearchFace, type SearchFaceDeps } from './ui/search/search-face.ts'
 import type { SettingsFaceDeps } from './ui/settings/settings-face.ts'
-import type { SyncFaceDeps } from './ui/sync/sync-face.ts'
 import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
 import { syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
@@ -1600,22 +1599,11 @@ const syncConfigBase = (): SyncConfigDeps => {
   }
 }
 
-const syncFaceDeps = (): SyncFaceDeps => ({
-  ...syncConfigBase(),
-  gotoConnectors: () => {
-    void registry.invoke('core.surface/open', { kind: 'utility', id: 'settings' }, 'sync')
-  },
-  // 引擎在渲染层跑（协议要理解「格」，而模型在渲染层）；主进程只给能力：钥匙、存储、簿记。
-  // 与顶栏浮层走同一条：在同步面里点的同步，顶栏也要变成「正在同步」。
-  syncNow: () => runSyncTracked(),
-  lastSyncAt: () => syncStatusCache.lastSyncAt,
-})
-
 /**
  * **启动时把同步那侧的账对齐一次**：连接器推给主进程、状态问一次。
  *
  * 两件都不阻塞启动（`void`）：同步不是启动的必要条件，它坏了不该让应用打不开。
- * 但**必须在这里做**——否则「设置面列着连接器、同步面说没有」这个错位
+ * 但**必须在这里做**——否则「设置面列着连接器、同步状态说没有」这个错位
  * 要等用户手动改一次连接器才消失。
  */
 void pushConnectorsOnBoot()
@@ -1632,7 +1620,6 @@ const surface = setupSurface({
   getChrome: () => chrome,
   searchDeps: searchFaceDeps,
   settingsDeps: settingsFaceDeps,
-  syncDeps: syncFaceDeps,
   confirm: (o) => layers.confirm(o),
 })
 

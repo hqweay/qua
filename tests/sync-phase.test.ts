@@ -7,7 +7,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { brokenReasonOf, syncPhaseOf, syncSectionsOf, type SyncFacts } from '../src/core/sync/sync-phase.ts'
+import { brokenReasonOf, syncPhaseOf, type SyncFacts } from '../src/core/sync/sync-phase.ts'
 import type { ResolveResult } from '../src/core/connectors/connectors.ts'
 
 const OK: ResolveResult = {
@@ -96,21 +96,4 @@ test('brokenReasonOf：三种失败分开', () => {
   assert.equal(brokenReasonOf(UNKNOWN), 'unknown-kind')
   assert.equal(brokenReasonOf(OK), null, '可用时没有「坏」的原因')
   assert.equal(brokenReasonOf(undefined), null, '没选不是「坏」')
-})
-
-/* ------------------------------------------------------------ 分区可见性 */
-
-test('分区：连接器与钥匙一直显示（换机器后要在这里解锁）', () => {
-  for (const phase of ['no-connector', 'no-connector-pick', 'connector-broken', 'no-key', 'locked', 'ready'] as const) {
-    const v = syncSectionsOf(phase)
-    assert.equal(v.connector, true, `${phase}: 连接器区必须可见`)
-    assert.equal(v.key, true, `${phase}: 钥匙区必须可见`)
-  }
-})
-
-test('分区：只有 ready 时同步动作可点', () => {
-  assert.equal(syncSectionsOf('ready').actions, true)
-  for (const phase of ['no-connector', 'no-connector-pick', 'connector-broken', 'no-key', 'locked'] as const) {
-    assert.equal(syncSectionsOf(phase).actions, false, `${phase}: 不该能点同步`)
-  }
 })

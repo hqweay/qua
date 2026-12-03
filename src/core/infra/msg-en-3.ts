@@ -517,7 +517,6 @@ export const EN3 = {
   'ui.theme.mode.light': 'Light',
   'ui.theme.mode.dark': 'Dark',
   'ui.surface.settings': 'Settings',
-  'ui.surface.sync': 'Sync',
   'cmd.settings.open': 'Settings',
   'cmd.sync.open': 'Sync',
   'ui.settings.tab.interface': 'Interface',

@@ -211,7 +211,7 @@ test('失效矩阵：换机器 → 状态文件 ＋ 恢复码就够（不需要�
 test('导出材料：能从中取回恢复码（「查看恢复码」走这条）', async () => {
   const { rootKey, recoveryCode } = await createLibraryKey(1)
   const exported = JSON.stringify(exportKey(rootKey, 1), null, 2)
-  // 与 `sync-face.ts` 的 `recoveryCodeOf` 同一条判据
+  // 与 `sync-config.ts` 的 `recoveryCodeOf` 同一条判据
   const parsed = JSON.parse(exported) as { code?: unknown }
   assert.equal(parsed.code, recoveryCode, '导出里的 code 必须就是生成时那份恢复码')
 })

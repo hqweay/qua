@@ -778,9 +778,6 @@ export function setupDocks(deps: DocksDeps) {
       case 'settings':
         // 设置不进槽：没有「钉着看设置」的场景，它只住中心（画廊也不给添加行）
         return null
-      case 'sync':
-        // 同步同理：它是「配置这个库往哪去」的一次性动作，不是要钉着看的东西
-        return null
     }
   }
 

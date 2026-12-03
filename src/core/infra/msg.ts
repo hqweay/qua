@@ -1597,7 +1597,6 @@ export const MSG = {
 
   /* ---------------------------------------------------------------- 设置（工具面） */
   'ui.surface.settings': '设置',
-  'ui.surface.sync': '同步',
   'cmd.settings.open': '设置',
   'cmd.sync.open': '同步',
   'ui.settings.tab.interface': '界面',
@@ -1666,7 +1665,6 @@ export const MSG = {
   'ui.sync.connector': '同步到哪',
   'ui.sync.connectorPick': '选一条连接器',
   'ui.sync.connectorNone': '（未选择）',
-  'ui.sync.connectorGoto': '去设置里加连接器',
   'ui.sync.key': '加密',
   'ui.sync.keyCreate': '生成密钥',
   'ui.sync.keyCreateHint': '点一次就好：密钥会自动存在这台机器的钥匙串里，日常不用记任何东西。',
@@ -1684,7 +1682,6 @@ export const MSG = {
   'ui.sync.keyBadCode': '恢复码形状不对，检查是不是抄错了',
   'ui.sync.keyWrongCode': '这个恢复码解不开 —— 它可能不是这个库的',
   'ui.sync.keyWrongLibrary': '恢复码是对的，但它属于另一个库',
-  'ui.sync.actions': '同步',
   'ui.sync.never': '还没同步过',
   'ui.sync.justNow': '刚才',
   'ui.sync.minutesAgo': '{n} 分钟前',

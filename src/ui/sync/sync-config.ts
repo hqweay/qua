@@ -29,8 +29,6 @@ export interface SyncConfigDeps {
   connectors: () => ConnectorState
   /** 选一条连接器（写库态）；`null` ＝ 取消选择 */
   selectConnector: (id: string | null) => void
-  /** 没有连接器时去哪添加：旧同步面跳设置面；嵌在设置里时不需要（添加入口就在下面） */
-  gotoConnectors?: () => void
   /** 生成密钥；返回恢复码（**只此一次**） */
   createKey: () => Promise<string>
   /** 解锁（恢复码或导出的密钥） */
@@ -95,16 +93,8 @@ export class SyncConfigPanel {
       const empty = document.createElement('p')
       empty.className = 'sync-hint'
       empty.textContent = t('ui.sync.hint.noConnector')
+      // 添加入口就在同一页的下面（连接器定义），这里只指路、不复制第二个按钮
       sec.append(empty)
-      if (this.deps.gotoConnectors) {
-        const go = document.createElement('button')
-        go.type = 'button'
-        go.className = 'ui-btn'
-        go.dataset.syncGoto = 'settings'
-        go.textContent = t('ui.sync.connectorGoto')
-        go.addEventListener('click', () => this.deps.gotoConnectors!())
-        sec.append(go)
-      }
       return sec
     }
 
