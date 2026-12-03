@@ -650,14 +650,55 @@
 
 /*
   一列分节，窄读宽（设置不是表格，铺满整面会让每一行都显得空）。
-  外框照常滚（与编辑器同一份滚动容器），不需要主从布局。
+
+  分页之后：**tab 条固定在上、身体自己滚**（与搜索面同一条外壳判据——
+  外框不再整面滚，否则翻到快捷键一半时想去连接页，得先滚回顶上）。
+  身体仍是 640 的一列，滚动条留在窗口右缘。
 */
+#center-surface[data-face='settings'] {
+  overflow: hidden;
+  padding: 0;
+}
 .settings-face {
-  max-width: 640px;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.settings-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--ui-gap-4);
+  padding: var(--ui-gap-5) var(--ui-doc-pad) 0;
+}
+/* tab 是纸上的页名：没有底、没有框；当前页只靠文字色与一截下划线 */
+.settings-tab {
+  padding: 0 0 var(--ui-gap-2);
+  border-bottom: 2px solid transparent;
+  font-size: var(--ui-fs-md);
+  color: var(--ui-text-tertiary);
+  line-height: var(--ui-lh-tight);
+}
+.settings-tab:hover {
+  color: var(--ui-text);
+}
+.settings-tab[data-on='1'] {
+  color: var(--ui-text);
+  border-bottom-color: var(--ui-accent);
+}
+.settings-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
   padding: var(--ui-gap-5) var(--ui-doc-pad) var(--ui-gap-7);
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-6);
+}
+.settings-body > * {
+  max-width: 640px;
 }
 .settings-sec {
   display: flex;

@@ -67,6 +67,15 @@ export interface SettingsFaceDeps {
   testConnector?: (record: ConnectorRecord, secrets: Record<string, string>) => Promise<{ ok: boolean; reason?: string }>
 }
 
+/** 设置面的三页：配置、目录、连接各占一页（切法见 `renderBody`） */
+export type SettingsTab = 'interface' | 'keys' | 'connections'
+
+const TABS: readonly { tab: SettingsTab; label: MsgId }[] = [
+  { tab: 'interface', label: 'ui.settings.tab.interface' },
+  { tab: 'keys', label: 'ui.settings.tab.keys' },
+  { tab: 'connections', label: 'ui.settings.tab.connections' },
+]
+
 const THEME_MODES: readonly { mode: 'system' | 'light' | 'dark'; label: MsgId }[] = [
   { mode: 'system', label: 'ui.theme.mode.system' },
   { mode: 'light', label: 'ui.theme.mode.light' },
@@ -87,11 +96,24 @@ export class SettingsFace {
   /** 捕获冲突时已提示过的占用者（再按一遍才确认）；换行或取消即作废 */
   private confirmConflict: string | null = null
   private readonly isMac = /Mac|iPhone|iPad/.test(navigator.platform)
+  /** 当前页：默认「界面」（最常用、最短的一页） */
+  private activeTab: SettingsTab = 'interface'
+  /** tab 条固定在上面（不随身体滚）；身体是唯一滚动区 */
+  private readonly tabsEl: HTMLElement
+  private readonly bodyEl: HTMLElement
+  private readonly tabButtons = new Map<SettingsTab, HTMLButtonElement>()
 
   constructor(deps: SettingsFaceDeps) {
     this.deps = deps
     this.root = document.createElement('div')
     this.root.className = 'settings-face'
+    this.tabsEl = document.createElement('div')
+    this.tabsEl.className = 'settings-tabs'
+    this.tabsEl.setAttribute('role', 'tablist')
+    this.bodyEl = document.createElement('div')
+    this.bodyEl.className = 'settings-body'
+    this.bodyEl.setAttribute('role', 'tabpanel')
+    this.root.append(this.tabsEl, this.bodyEl)
   }
 
   mount(host: HTMLElement): void {
@@ -99,20 +121,73 @@ export class SettingsFace {
     this.render()
   }
 
+  /** 命令带页名进来时用（同步入口落「连接」页）；面没挂着也只是记下页名 */
+  openSection(tab: SettingsTab): void {
+    this.activeTab = tab
+    if (this.root.isConnected) this.render()
+    this.bodyEl.scrollTop = 0
+  }
+
   dispose(): void {
     this.capturingId = null
     this.confirmConflict = null
+    this.tabButtons.clear()
     this.root.replaceChildren()
   }
 
   render(): void {
-    this.root.replaceChildren(
-      this.sectionTheme(),
-      this.sectionLanguage(),
-      this.sectionPropsLine(),
-      this.sectionKeys(),
-      this.sectionConnectors(),
-    )
+    this.renderTabs()
+    this.renderBody()
+  }
+
+  private renderTabs(): void {
+    this.tabsEl.replaceChildren()
+    this.tabButtons.clear()
+    for (const { tab, label } of TABS) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'settings-tab'
+      b.dataset.settingsTab = tab
+      b.setAttribute('role', 'tab')
+      b.textContent = t(label)
+      b.addEventListener('click', () => this.selectTab(tab))
+      this.tabsEl.append(b)
+      this.tabButtons.set(tab, b)
+    }
+    this.paintTabs()
+  }
+
+  private paintTabs(): void {
+    for (const [tab, b] of this.tabButtons) {
+      const on = tab === this.activeTab
+      if (on) b.dataset.on = '1'
+      else delete b.dataset.on
+      b.setAttribute('aria-selected', String(on))
+      b.tabIndex = on ? 0 : -1
+    }
+  }
+
+  private selectTab(tab: SettingsTab): void {
+    if (tab === this.activeTab) return
+    this.activeTab = tab
+    // 只换身体：tab 按钮原地更新，焦点不因切页丢掉
+    this.paintTabs()
+    this.renderBody()
+    this.bodyEl.scrollTop = 0
+  }
+
+  private renderBody(): void {
+    switch (this.activeTab) {
+      case 'interface':
+        this.bodyEl.replaceChildren(this.sectionTheme(), this.sectionLanguage(), this.sectionPropsLine())
+        return
+      case 'keys':
+        this.bodyEl.replaceChildren(this.bodyKeys())
+        return
+      case 'connections':
+        this.bodyEl.replaceChildren(this.sectionConnectors())
+        return
+    }
   }
 
   /* ---------------------------------------------------------- 外观 */
@@ -221,18 +296,16 @@ export class SettingsFace {
 
   /* ---------------------------------------------------------- 快捷键 */
 
-  private sectionKeys(): HTMLElement {
-    // 自动化可能新建/改名/删掉：打开这一区时重建动作表，清单与解析都跟当前库一致
+  private bodyKeys(): HTMLElement {
+    // 自动化可能新建/改名/删掉：打开这一页时重建动作表，清单与解析都跟当前库一致
     this.deps.refreshKeyActions?.()
     const sec = document.createElement('section')
     sec.className = 'settings-sec'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.settings.keys')
+    // 页名已经叫「快捷键」：正文不再重复一遍标题，只留操作提示
     const hint = document.createElement('p')
     hint.className = 'settings-hint'
     hint.textContent = t('ui.settings.keysHint')
-    sec.append(title, hint)
+    sec.append(hint)
 
     const list = document.createElement('div')
     list.className = 'settings-keys'

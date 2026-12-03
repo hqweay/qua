@@ -20303,6 +20303,12 @@ await check('M3 设置面：⌘, 开且去重；捕获键位立即生效且重�
   const again = await page.evaluate(() => document.querySelectorAll('#center-surface').length)
   assert(again === 1, `再按 ⌘, 不开第二张：${again}`)
 
+  // 默认落「界面」页；快捷键是第二页
+  const firstTab = await page.evaluate(
+    () => document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
+  )
+  assert(firstTab === 'interface', `设置默认落界面页：${firstTab}`)
+
   // 主题直选：点「亮」⇒ 当前档挪过去
   await page.locator('[data-settings-theme="light"]').click()
   await page.waitForTimeout(300)
@@ -20310,6 +20316,18 @@ await check('M3 设置面：⌘, 开且去重；捕获键位立即生效且重�
     on: document.querySelector('.settings-theme-opt--on')?.dataset.settingsTheme ?? '',
   }))
   assert(theme.on === 'light', `主题当前档要跟上：${JSON.stringify(theme)}`)
+
+  // 切到快捷键页：上一页的身体不在 DOM（只渲染当前页）
+  await page.locator('[data-settings-tab="keys"]').click()
+  await page.waitForTimeout(200)
+  const keysPage = await page.evaluate(() => ({
+    tab: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
+    themeGone: document.querySelector('[data-settings-theme]') === null,
+    rows: document.querySelectorAll('.settings-key-row').length,
+  }))
+  assert(keysPage.tab === 'keys', `切页要换当前页：${JSON.stringify(keysPage)}`)
+  assert(keysPage.themeGone, '界面页的身体不该留在 DOM 里')
+  assert(keysPage.rows > 0, '快捷键页要有键位行')
 
   // 捕获：点「撤销」那一行的键位 chip → 按 ⌘U ⇒ 行内变成 ⌘U ＋「自定义」
   const undoRow = '[data-settings-key="core.history/undo|null"]'
@@ -20347,6 +20365,9 @@ await check('M3 设置面：⌘, 开且去重；捕获键位立即生效且重�
   await reopened.page.waitForTimeout(500)
   await reopened.page.keyboard.press(`${MOD}+,`)
   await reopened.page.waitForTimeout(400)
+  // 重开落默认页；键位清单在快捷键页
+  await reopened.page.locator('[data-settings-tab="keys"]').click()
+  await reopened.page.waitForTimeout(200)
   const after = await reopened.page.evaluate(() => {
     const row = document.querySelector('[data-settings-key="core.history/undo|null"] .settings-key-chip')
     return { chip: row?.textContent ?? '' }
