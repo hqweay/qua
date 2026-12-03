@@ -9,7 +9,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { S3Error, S3Store, signRequest, type S3Config } from '../electron/sync/s3-store.ts'
+import { S3Error, S3Store, probeFailureReason, signRequest, type S3Config } from '../electron/sync/s3-store.ts'
 
 /* ------------------------------------------------------------ 签名对拍 */
 
@@ -186,4 +186,42 @@ test('请求都带 Authorization 与 x-amz-date（真的签了）', async () => 
   const headers = calls[0]!.init?.headers as Record<string, string>
   assert.match(headers.authorization!, /^AWS4-HMAC-SHA256 /)
   assert.equal(headers['x-amz-date'], '20260101T000000Z')
+})
+
+/* ------------------------------------------------------------ 测连接探针 */
+
+test('probe：只发一页 ListObjectsV2（max-keys=1），响应说 truncated 也不翻页', async () => {
+  const xml =
+    '<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>libs/abc/x</Key></Contents></ListBucketResult>'
+  const { fetch, calls } = fakeFetch([() => new Response(xml)])
+  await new S3Store(cfg(), { fetch }).probe()
+  assert.equal(calls.length, 1, '测连接不是读全桶：绝不进翻页')
+  assert.match(calls[0]!.url, /max-keys=1/)
+  assert.match(calls[0]!.url, /prefix=libs%2Fabc%2F/, '配置前缀进 query，与真实读路径同形')
+})
+
+test('probe 失败码：403 凭据/区域、404 桶/端点、非 S3 错归网络', async () => {
+  const denied = fakeFetch([() => new Response('denied', { status: 403 })])
+  await assert.rejects(
+    () => new S3Store(cfg(), { fetch: denied.fetch }).probe(),
+    (err: unknown) => probeFailureReason(err) === 'auth',
+  )
+  const missing = fakeFetch([() => new Response('no bucket', { status: 404 })])
+  await assert.rejects(
+    () => new S3Store(cfg(), { fetch: missing.fetch }).probe(),
+    (err: unknown) => probeFailureReason(err) === 'not-found',
+  )
+  const offline = (async () => {
+    throw new TypeError('fetch failed')
+  }) as unknown as typeof fetch
+  await assert.rejects(
+    () => new S3Store(cfg(), { fetch: offline }).probe(),
+    (err: unknown) => probeFailureReason(err) === 'network',
+  )
+  // 认不出的状态码如实带出来，不猜成三类之一
+  const odd = fakeFetch([() => new Response('teapot', { status: 418 })])
+  await assert.rejects(
+    () => new S3Store(cfg(), { fetch: odd.fetch }).probe(),
+    (err: unknown) => probeFailureReason(err) === 's3 418',
+  )
 })

@@ -248,32 +248,7 @@ export class S3Store implements RemoteStore {
     const out: string[] = []
     let token: string | undefined
     for (;;) {
-      const params: [string, string][] = [
-        ['list-type', '2'],
-        ['prefix', full],
-        ['max-keys', '1000'],
-      ]
-      if (token) params.push(['continuation-token', token])
-      params.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      const query = params.map(([k, v]) => `${uriEncode(k)}=${uriEncode(v)}`).join('&')
-
-      const url = `${this.cfg.endpoint.replace(/\/+$/, '')}/${this.cfg.bucket}`
-      const { amzDate, dateStamp } = amzDates(this.now())
-      const signed = signRequest({
-        method: 'GET',
-        url,
-        query,
-        headers: {},
-        bodyHash: EMPTY_SHA256,
-        accessKeyId: this.cfg.accessKeyId,
-        secretAccessKey: this.cfg.secretAccessKey,
-        region: this.cfg.region,
-        amzDate,
-        dateStamp,
-      })
-      const r = await this.fetchImpl(`${signed.url}?${query}`, { method: 'GET', headers: signed.headers })
-      if (!r.ok) throw new S3Error(r.status, 'ListObjectsV2', await r.text())
-      const xml = await r.text()
+      const xml = await this.listPage(full, token, 1000)
       for (const m of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) {
         const key = decodeXmlEntities(m[1]!)
         /**
@@ -291,6 +266,51 @@ export class S3Store implements RemoteStore {
     return out.sort()
   }
 
+  /**
+   * **连通性探针**：一次 `ListObjectsV2(max-keys=1)`，**不翻页**。
+   *
+   * 为什么单开而不是调 `list('')`：`list` 会把整个桶翻完（1000/页），
+   * 「测连接」不该为了回答一件事走一遍大桶。这一次请求已经能一起验掉
+   * endpoint／区域／凭据签名／桶名／列权限——失败码再区分是哪一样。
+   *
+   * 前缀只让它与真实读路径同形：前缀不存在也是 200 空列表，
+   * 所以探针**验不出「前缀存在」**，只能验「这套配置能列」。
+   */
+  async probe(): Promise<void> {
+    const cfgPrefix = this.cfg.prefix.replace(/^\/+|\/+$/g, '')
+    await this.listPage(cfgPrefix === '' ? '' : `${cfgPrefix}/`, undefined, 1)
+  }
+
+  /** 发一页 ListObjectsV2（签名 ＋ GET）；不合法状态抛 `S3Error` */
+  private async listPage(prefix: string, token: string | undefined, maxKeys: number): Promise<string> {
+    const params: [string, string][] = [
+      ['list-type', '2'],
+      ['prefix', prefix],
+      ['max-keys', String(maxKeys)],
+    ]
+    if (token) params.push(['continuation-token', token])
+    params.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    const query = params.map(([k, v]) => `${uriEncode(k)}=${uriEncode(v)}`).join('&')
+
+    const url = `${this.cfg.endpoint.replace(/\/+$/, '')}/${this.cfg.bucket}`
+    const { amzDate, dateStamp } = amzDates(this.now())
+    const signed = signRequest({
+      method: 'GET',
+      url,
+      query,
+      headers: {},
+      bodyHash: EMPTY_SHA256,
+      accessKeyId: this.cfg.accessKeyId,
+      secretAccessKey: this.cfg.secretAccessKey,
+      region: this.cfg.region,
+      amzDate,
+      dateStamp,
+    })
+    const r = await this.fetchImpl(`${signed.url}?${query}`, { method: 'GET', headers: signed.headers })
+    if (!r.ok) throw new S3Error(r.status, 'ListObjectsV2', await r.text())
+    return r.text()
+  }
+
   async delete(name: string): Promise<void> {
     const r = await this.send({ method: 'DELETE', key: name })
     // 204 与 404 都算成功：GC 重删不是错误
@@ -306,4 +326,22 @@ function decodeXmlEntities(s: string): string {
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
+}
+
+/**
+ * **探针失败 → 给用户看的「哪一类」**（返回键，渲染层翻译）。
+ *
+ * 三类失败对用户是三件事，不该压成一句「连不上」：
+ *   · `auth`（403）：凭据或区域不对——填错 key／secret，或 region 与桶不在一处；
+ *   · `not-found`（404）：桶名或端点不对；
+ *   · `network`：连不到端点（网络／域名拼错）。
+ * 认不出的状态码如实带出来，不猜。
+ */
+export function probeFailureReason(err: unknown): string {
+  if (err instanceof S3Error) {
+    if (err.status === 403) return 'auth'
+    if (err.status === 404) return 'not-found'
+    return `s3 ${err.status}`
+  }
+  return 'network'
 }

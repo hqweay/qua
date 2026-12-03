@@ -1207,9 +1207,39 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     })()
   },
   toast: (text, kind) => app.toast(text, kind),
+  /**
+   * **测一条连接器**：主进程发一次真探针，失败码在这里翻成人话。
+   *
+   * 翻译不放主进程（那边不能拉文案字典），也不把原始码直接给用户——
+   * 凭据错／桶错／连不到对用户是三件事。
+   */
+  testConnector: async (record) => {
+    const r = (await LIBRARY_BRIDGE?.syncTestConnector?.(record)) as
+      | { ok?: boolean; reason?: string }
+      | undefined
+    if (r?.ok) return { ok: true }
+    return { ok: false, reason: testConnectorReason(r?.reason) }
+  },
   // 同步配置（库态）：与设置面共用同一份读写回调；装配层给，面不认识存储
   createSyncPanel: (opts) => new SyncConfigPanel({ ...syncConfigBase(), gotoConnectors: opts.gotoConnectors }),
 })
+
+/** 探针失败码 → 一句人话；认不出的原始码照给（不猜） */
+function testConnectorReason(code: string | undefined): string {
+  switch (code) {
+    case 'auth':
+      return t('ui.settings.connectorsTestAuth')
+    case 'not-found':
+      return t('ui.settings.connectorsTestBucket')
+    case 'network':
+      return t('ui.settings.connectorsTestNetwork')
+    case 'incomplete':
+    case 'no-library':
+      return t('ui.settings.connectorsTestIncomplete')
+    default:
+      return code ?? ''
+  }
+}
 
 /**
  * **同步状态缓存**（渲染层）。

@@ -68,6 +68,8 @@ export interface LibraryBridge {
   syncSetConnectors?(state: unknown): Promise<unknown>
   syncSetConnectorSecrets?(id: string, secrets: Record<string, string>): Promise<unknown>
   syncDropConnectorSecrets?(id: string): Promise<unknown>
+  /** 测一条连接器（主进程用钥匙串里的凭据发一次探针） */
+  syncTestConnector?(record: unknown): Promise<unknown>
   syncAssets?(referenced: string[]): Promise<unknown>
   syncAssetManifest?(manifest: unknown): Promise<unknown>
   syncReady?(): Promise<unknown>

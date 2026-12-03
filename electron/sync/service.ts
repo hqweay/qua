@@ -35,9 +35,9 @@ import {
   writeKeyState,
 } from './key-store.ts'
 import type { S3Config } from './s3-store.ts'
-import { S3Store } from './s3-store.ts'
+import { probeFailureReason, S3Store } from './s3-store.ts'
 import type { ConnectorRecord, ConnectorState } from '../../src/core/connectors/connectors.ts'
-import { resolveConnector, type ResolveResult } from '../../src/core/connectors/connectors.ts'
+import { resolveConnector, validateConnector, type ResolveResult } from '../../src/core/connectors/connectors.ts'
 import { s3ConfigOf } from './connector-s3.ts'
 import {
   ASSET_MANIFEST_PREFIX,
@@ -368,6 +368,28 @@ export class SyncService {
     if (!resolved.ok) return { ok: false, reason: `connector-${resolved.reason}` }
     if (!this.currentStore()) return { ok: false, reason: 'connector-broken' }
     return { ok: true, packs: 0, ops: 0 }
+  }
+
+  /**
+   * **测一条连接器能不能用**（设置面「测试连接」）。
+   *
+   * 判据是「用同步真会用的那一份」：记录由设置面给（它手里是最新的），
+   * 凭据从钥匙串取（设置面失焦时已经写进去）——**不接调用方递来的一次性秘密**，
+   * 否则「测试通过、同步却失败」会变成一种可能。
+   *
+   * 不要求 RK：测的是网络与凭据，与这把库钥匙无关；未解锁时也该能先验桶。
+   */
+  async testConnector(record: ConnectorRecord): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (validateConnector(record).length > 0) return { ok: false, reason: 'incomplete' }
+    const store = this.storeOf(record)
+    // 记录填全了但钥匙串里没有凭据（换机器）⇒ 对用户是同一个「还没配好」
+    if (!store) return { ok: false, reason: 'incomplete' }
+    try {
+      await store.probe()
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, reason: probeFailureReason(err) }
+    }
   }
 
   /**

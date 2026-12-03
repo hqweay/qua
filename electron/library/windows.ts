@@ -901,6 +901,20 @@ export class LibraryManager {
     })
 
     /**
+     * **测一条连接器**（设置面「测试连接」）。
+     *
+     * 记录由渲染层送来（设置面手里是最新的一份），主进程仍按 IPC 的规矩先验形状；
+     * 凭据**不随记录来**——主进程从钥匙串取，与真同步用的是同一份。
+     */
+    ipcMain.handle('qua:sync/test-connector', async (e, record: unknown) => {
+      const svc = syncOf(e)
+      if (!svc) return { ok: false, reason: 'no-library' }
+      const rec = normalizeConnectorPush({ records: [record] })?.records[0]
+      if (!rec) return { ok: false, reason: 'incomplete' }
+      return svc.testConnector(rec)
+    })
+
+    /**
      * **跑一轮资产同步**（主进程持有字节与存储）。
      *
      * `referenced` 由渲染层从格算出来（它知道正文引用了什么）；

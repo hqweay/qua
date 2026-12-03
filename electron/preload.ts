@@ -182,6 +182,9 @@ const qua = {
     ipcRenderer.invoke('qua:sync/set-connector-secrets', id, secrets),
   syncDropConnectorSecrets: (id: string): Promise<unknown> =>
     ipcRenderer.invoke('qua:sync/drop-connector-secrets', id),
+  /** 测一条连接器（主进程用钥匙串里的凭据发一次列表探针，不落任何东西） */
+  syncTestConnector: (record: unknown): Promise<unknown> =>
+    ipcRenderer.invoke('qua:sync/test-connector', record),
 
   /** 跑一轮资产同步（主进程持有字节与存储；referenced 由渲染层从格算） */
   syncAssets: (referenced: string[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/assets', referenced),
