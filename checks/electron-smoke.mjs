@@ -313,7 +313,7 @@ await check('E3b 菜单 role 与它背后的窗口动作（外加一条 Electron
  *   E3c  打开「关于」静默检查：状态行直接给结论，**一次弹窗都不许弹**；点按钮才弹框，
  *        弹窗里有版本号与发布说明；应用菜单里不该再有更新项。
  *   E3d  （合并进 E3c）同一页的身份行：版本与平台来自壳，不是写死的。
- * 载荷走 `QUA_UPDATE_FEED`（自检专用注入点）。面板打开才查，不再有启动检查。
+ * 载荷走 `QUA_UPDATE_FEED`（自检专用注入点）。运行期检查另由 E3g 覆盖。
  */
 const UPDATE_FEED = join(CACHE, 'update-feed.json')
 writeFileSync(
@@ -402,7 +402,11 @@ await check('E3c 关于页：打开即静默检查（不弹框），点按钮才
   })
   const auto = await page.evaluate(() => {
     const el = document.querySelector('[data-about-auto]')
-    return { present: el !== null, checked: el instanceof HTMLInputElement ? el.checked : false }
+    return {
+      present: el !== null,
+      checked: el instanceof HTMLInputElement ? el.checked : false,
+      label: el?.parentElement?.textContent ?? '',
+    }
   })
   // 点状态行：发布说明在页内展开（不用等原生框那截断的 800 字）
   await page.locator('[data-about-status]').click()
@@ -427,7 +431,8 @@ await check('E3c 关于页：打开即静默检查（不弹框），点按钮才
   )
   assert(boxesAfterOpen === 0, `打开关于页的静默检查不许弹框，实际 ${boxesAfterOpen} 次`)
   assert(!menuHasUpdate, '应用菜单里不该再有「检查更新」项——入口只有设置·关于')
-  assert(auto.present && auto.checked, '关于页要有「打开关于页时自动检查」，且默认开')
+  assert(auto.present && auto.checked, '关于页要有「运行期间自动检查更新」，且默认开')
+  assert(auto.label.includes('运行期间'), `自动检查开关文案应说明运行期：${JSON.stringify(auto.label)}`)
   assert(!notes.hidden && notes.text.includes('fixture notes'), `点状态行要在页内展开发布说明：${JSON.stringify(notes)}`)
   assert(run.boxes.length === 1, `手动检查应当只弹一次框，实际 ${run.boxes.length} 次`)
   const box = run.boxes[0]
@@ -437,6 +442,33 @@ await check('E3c 关于页：打开即静默检查（不弹框），点按钮才
   assert(box.buttons[0] === '打开发布页', `第一个按钮应当是「打开发布页」，实际「${box.buttons[0]}」`)
   assert(statusAfter.includes('9.9.9'), `检查后状态行该保留「发现新版本 9.9.9」，实际「${statusAfter}」`)
   return `「${meta}」→ 静默检查 0 框 → 点状态行展开发布说明 → 点检查 → 弹窗「${box.message}」/「${box.buttons.join('｜')}」；状态「${statusAfter}」`
+})
+
+/* ═══════════════════════════════════════════════════ E3g 运行期检查与顶栏红点 */
+
+/**
+ * 判据：应用开着、不打开关于页，运行期检查发现新版本后只在顶栏出现一颗红点；
+ * 点红点直接弹已有的「发现新版本」原生框，不自动跳关于页。
+ * 首查延迟用 `QUA_UPDATE_FIRST_MS` 缩短，载荷仍走 `QUA_UPDATE_FEED`。
+ */
+await check('E3g 运行期检查：不开关于页也能发现新版本；顶栏红点点开更新弹窗', async () => {
+  const { app, page } = await launch('update-background', {
+    env: { QUA_UPDATE_FEED: UPDATE_FEED, QUA_UPDATE_FIRST_MS: '800' },
+  })
+  await installUpdateStubs(app, [1])
+
+  await page.waitForSelector('#topbar-update:not([hidden])', { state: 'visible', timeout: 8000 })
+  const boxesBefore = await app.evaluate(() => globalThis.__updateBoxes.length)
+  assert(boxesBefore === 0, `后台发现版本时不该弹框，实际 ${boxesBefore} 次`)
+
+  await page.locator('#topbar-update').click()
+  await waitForBoxes(app, 1)
+  const run = await readUpdateStubs(app)
+  assert(run.boxes[0]?.message.includes('9.9.9'), `点红点应弹带版本号的更新框：${JSON.stringify(run.boxes[0])}`)
+  await page.waitForSelector('#topbar-update[hidden]', { state: 'attached', timeout: 8000 })
+
+  await app.close()
+  return `首查 0 框 → 顶栏红点 → 点击弹「${run.boxes[0]?.message}」；看到后红点消失`
 })
 
 /* ═══════════════════════════════════════════════════ E3e/E3f 应用内下载 */

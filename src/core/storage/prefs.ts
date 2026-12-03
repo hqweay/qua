@@ -75,10 +75,15 @@ export interface Prefs {
   /** 角标默认展开？ */
   badgeOpen: boolean
   /**
-   * 打开「关于」页时自动检查更新（设备态：这一台机器怎么用）。
-   * 关掉后只有点按钮才查——没有后台定时器，「自动」只指开页这一下。
+   * 运行期间自动检查更新（设备态：这一台机器怎么用）。
+   * 开＝主进程定时检查＋打开关于页时检查；关＝只有手动检查。
    */
   updatesAuto: boolean
+  /**
+   * 已经看过的更新版本（设备态）：顶栏红点只提示**没看过**的版本；
+   * 打开关于页或点击红点后清到当前 `next`。它不是内容，不进库、不参与同步。
+   */
+  updatesSeenVersion: string
   /**
    * 用户覆盖的键位（设备态：键位回答「这一台机器怎么用」，不进库、不参与同步）。
    *
@@ -240,6 +245,7 @@ export const DEFAULT_PREFS: Prefs = {
   radius: 12,
   badgeOpen: false,
   updatesAuto: true,
+  updatesSeenVersion: '',
   keys: {},
   libraryKeys: {},
   recentCommands: [],
@@ -474,8 +480,9 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     locale: p.locale === 'zh' || p.locale === 'en' ? p.locale : null,
     // 段排列只认两档（grid 轴未开）：别的值一律回单列，不让坏形状进偏好
     feedLayout: p.feedLayout === 'row' ? 'row' : 'column',
-    // 布尔偏好只认 true/false：坏值回默认（开页自动检查）
+    // 布尔偏好只认 true/false：坏值回默认（运行期自动检查）
     updatesAuto: typeof p.updatesAuto === 'boolean' ? p.updatesAuto : true,
+    updatesSeenVersion: typeof p.updatesSeenVersion === 'string' ? p.updatesSeenVersion : '',
     // 块下属性密度只认两档；坏值回默认（「没选过」与「选了摘要」在这里同义：默认就是摘要）
     propsDensity: p.propsDensity === 'list' ? 'list' : 'summary',
     // 单块覆盖：只收两档之一（坏值丢掉 ⇒ 那一块退回跟随默认，不猜）

@@ -20,6 +20,7 @@ import {
   ipcMain,
   nativeTheme,
   net,
+  powerMonitor,
   protocol,
   shell,
   type MenuItemConstructorOptions,
@@ -37,7 +38,7 @@ import { restoreFromBackup } from './library/restore.ts'
 import { createRecorder } from './diagnostics/recorder.ts'
 import type { OpenFailure } from './library/session.ts'
 import { LibraryManager } from './library/windows.ts'
-import { createUpdater, type Updater } from './updates/index.ts'
+import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
 
 /**
  * 资产协议必须在 `app.ready` **之前**登记特权（登记晚了不生效，且没有报错）。
@@ -597,8 +598,8 @@ ipcMain.handle('qua:library/create-new', (_e, name: unknown) => {
 })
 
 /**
- * 更新：**拉取式**。设置·关于页打开时静默问一次（5 小时缓存），用户点按钮才弹框。
- * 没有后台定时器——更新不在别处显示，跑一次也没有消费者。
+ * 更新：**运行期自动检查 ＋ 关于页手动检查**。主进程定时器每 4 小时广播一次状态；
+ * 顶栏红点提示没看过的新版本，点开走已有的原生更新框；关于页仍可拉取/手动检查。
  */
 const updater: Updater = createUpdater({
   userData: USER_DATA,
@@ -608,12 +609,98 @@ const updater: Updater = createUpdater({
   },
 })
 
+/* ------------------------------------------------------------ 运行期更新检查 */
+
+/**
+ * 运行期检查是**主进程的定时器**，不是每个窗口各跑一份：
+ * 多库会开多窗；渲染层的 `setInterval` 在后台会被节流，且窗口之间会重复发请求。
+ *
+ * 节奏：首查延迟 20 秒（避开启动高峰），之后 4 小时一次，带 ±10% 抖动。
+ * 打开关于页仍然可以走 5 小时缓存，不必等这个定时器。自检可用环境变量把间隔缩短。
+ */
+const UPDATE_FIRST_DELAY_MS = updateEnvMs('QUA_UPDATE_FIRST_MS', 20_000)
+const UPDATE_INTERVAL_MS = updateEnvMs('QUA_UPDATE_INTERVAL_MS', 4 * 60 * 60 * 1000)
+/** 睡眠唤醒后至少隔这么久才补查，别让一次唤醒立刻打网络 */
+const UPDATE_RESUME_STALE_MS = 60 * 60 * 1000
+
+function updateEnvMs(name: string, fallback: number): number {
+  const n = Number(process.env[name])
+  return Number.isFinite(n) && n >= 0 ? n : fallback
+}
+
+let updatesAuto = false
+let updateTimer: NodeJS.Timeout | null = null
+let lastUpdateCheckAt = 0
+
+function updateNextDelay(): number {
+  const jitter = UPDATE_INTERVAL_MS * 0.1
+  return Math.max(0, Math.round(UPDATE_INTERVAL_MS - jitter + Math.random() * jitter * 2))
+}
+
+function broadcastUpdateStatus(status: UpdaterStatus): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send('qua:updates/changed', status)
+  }
+}
+
+function scheduleUpdateCheck(delayMs: number, force: boolean): void {
+  if (updateTimer !== null) clearTimeout(updateTimer)
+  updateTimer = setTimeout(() => {
+    updateTimer = null
+    void runBackgroundUpdate(force)
+  }, delayMs)
+}
+
+async function runBackgroundUpdate(force: boolean): Promise<void> {
+  if (!updatesAuto) return
+  try {
+    const status = await updater.refresh(force)
+    lastUpdateCheckAt = Date.now()
+    broadcastUpdateStatus(status)
+  } catch (e) {
+    // 更新检查失败必须不影响使用；下一次周期再试
+    console.warn('[updates] background check failed', e instanceof Error ? e.message : String(e))
+  } finally {
+    if (updatesAuto) scheduleUpdateCheck(updateNextDelay(), true)
+  }
+}
+
+function setBackgroundUpdates(enabled: boolean): void {
+  if (enabled === updatesAuto) {
+    // 已开但定时器被清掉（例如刚启动）时补上；已有关卡就保持原节奏
+    if (enabled && updateTimer === null) scheduleUpdateCheck(UPDATE_FIRST_DELAY_MS, false)
+    return
+  }
+  updatesAuto = enabled
+  if (!enabled) {
+    if (updateTimer !== null) clearTimeout(updateTimer)
+    updateTimer = null
+    return
+  }
+  scheduleUpdateCheck(UPDATE_FIRST_DELAY_MS, false)
+}
+
+powerMonitor.on('resume', () => {
+  if (!updatesAuto) return
+  if (Date.now() - lastUpdateCheckAt < UPDATE_RESUME_STALE_MS) return
+  scheduleUpdateCheck(1_000, true)
+})
+
 /**
  * 「关于」页的两条通道：拉状态（静默）与主动检查（弹框）。
  * 都只回一份可克隆的事实，渲染层不认识更新器内部。
+ * 后台检查发现新版本时广播 `qua:updates/changed`；顶栏红点与关于页共用同一份事实。
  */
 ipcMain.handle('qua:updates/status', (_e, force: unknown) => updater.refresh(force === true))
-ipcMain.handle('qua:updates/check', () => updater.checkNow())
+ipcMain.handle('qua:updates/check', async () => {
+  const status = await updater.checkNow()
+  broadcastUpdateStatus(status)
+  return status
+})
+ipcMain.handle('qua:updates/set-auto', (_e, enabled: unknown) => {
+  setBackgroundUpdates(enabled === true)
+  return { status: 'ok' }
+})
 
 /* ------------------------------------------------------------ 选库（首次启动 / 菜单） */
 

@@ -16,7 +16,7 @@ In Qua, every line is an independently actionable block: tag it, give it propert
 
 **Desktop**: download the latest `.dmg` (Apple Silicon) or `.exe` (Windows x64) from [Releases](https://github.com/hqweay/qua/releases/latest). The installers are unsigned: on macOS, right-click → Open if Gatekeeper blocks the first launch; on Windows, click More info → Run anyway if SmartScreen blocks it.
 
-The desktop app uses SQLite and full-text search, with a more complete feature set than the browser version. After installing **0.1.0-beta.9**, you can check for updates from the "Qua" menu and download future installers in-app (the final install step is still manual).
+The desktop app uses SQLite and full-text search, with a more complete feature set than the browser version. While it is running, it checks for updates every 4 hours; when a new version is available, a red dot appears in the header — click it to view or download the installer (the final install step is still manual). You can also check manually in Settings → About.
 
 ### About the beta
 

@@ -1284,6 +1284,61 @@ const updatesBridge = (): SettingsFaceDeps['updates'] => {
   }
 }
 
+/* ------------------------------------------------------------ 顶栏更新红点 */
+
+/**
+ * 后台检查的结果只留一份：顶栏红点与关于页读同一份事实。
+ * 红点只提示**没看过**的版本；打开关于页或点红点把 `updatesSeenVersion` 清到当前版本。
+ */
+const topbarUpdate = $<HTMLButtonElement>('topbar-update')
+let latestUpdateStatus: SettingsUpdateStatus | null = null
+
+function paintUpdateDot(): void {
+  const s = latestUpdateStatus
+  const show = prefs().updatesAuto
+    && s?.state === 'available'
+    && typeof s.next === 'string'
+    && s.next !== ''
+    && s.next !== prefs().updatesSeenVersion
+  topbarUpdate.hidden = !show
+}
+
+function markUpdateSeen(version: string): void {
+  if (version === '' || prefs().updatesSeenVersion === version) return
+  prefs().updatesSeenVersion = version
+  scheduleDeviceSave()
+  paintUpdateDot()
+}
+
+function applyUpdateStatus(status: SettingsUpdateStatus): void {
+  latestUpdateStatus = status
+  paintUpdateDot()
+}
+
+function initUpdateUi(): void {
+  const bridge = LIBRARY_BRIDGE
+  const label = t('ui.topbar.update')
+  topbarUpdate.dataset.tip = label
+  topbarUpdate.setAttribute('aria-label', label)
+  topbarUpdate.addEventListener('click', () => {
+    const next = latestUpdateStatus?.next
+    if (next) markUpdateSeen(next)
+    // 后台已经查到的版本直接走 checkNow 的「发现新版本」弹窗；
+    // 没查到就现场查一次，结果仍然由同一个原生框承担。
+    void bridge?.updatesCheck?.()
+  })
+  bridge?.onUpdatesChanged?.((status) => applyUpdateStatus(status as SettingsUpdateStatus))
+  const auto = prefs().updatesAuto
+  void bridge?.updatesSetAuto?.(auto)
+  if (auto) {
+    void bridge?.updatesStatus?.(false)
+      .then((status) => applyUpdateStatus(status as SettingsUpdateStatus))
+      .catch(() => { /* 首屏拿不到状态不影响使用；后台或关于页会再取 */ })
+  }
+}
+
+initUpdateUi()
+
 /** 设置面的依赖（同搜索面的道理：`run`／`scheduleDeviceSave` 晚于本节 ⇒ 闭包现取） */
 const settingsFaceDeps = (): SettingsFaceDeps => ({
   prefs,
@@ -1297,7 +1352,10 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
   patchUpdatesAuto: (auto) => {
     prefs().updatesAuto = auto
     scheduleDeviceSave()
+    paintUpdateDot()
+    void LIBRARY_BRIDGE?.updatesSetAuto?.(auto)
   },
+  markUpdateSeen: (version) => markUpdateSeen(version),
   invoke: (name, args) => {
     void registry.invoke(name, args, 'settings')
   },

@@ -28,8 +28,12 @@ export interface LibraryBridge {
   arch?: string
   onFlush?(cb: () => void | Promise<void>): void
   /** 更新（设置·关于）：静默拉状态 / 用户主动检查（后者弹原生框） */
-  updatesStatus?(force: boolean): Promise<unknown>
-  updatesCheck?(): Promise<unknown>
+  updatesStatus?: (force: boolean) => Promise<unknown>
+  updatesCheck?: () => Promise<unknown>
+  /** 运行期自动检查的开关（设备偏好）；主进程据此启停定时器 */
+  updatesSetAuto?: (enabled: boolean) => Promise<unknown>
+  /** 后台发现新版本时推送状态；返回取消订阅 */
+  onUpdatesChanged?: (cb: (status: unknown) => void) => (() => void) | void
   /** 壳的「关于」菜单：打开设置·关于（内容只有一份） */
   onOpenSettings?(cb: (section: string) => void): void
   libraryInfo(): Promise<unknown>

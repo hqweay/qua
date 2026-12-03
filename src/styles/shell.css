@@ -325,6 +325,21 @@ body[data-platform]:not([data-platform='darwin']) #topbar {
 .topbar-btn:disabled:hover {
   color: var(--ui-text-tertiary);
 }
+
+/*
+ * 运行期检查发现新版本：顶栏只放一颗红点，不占常驻 chrome。
+ * 点击打开更新弹窗；关于页仍持有完整状态与下载入口。
+ */
+.topbar-update[hidden] {
+  display: none;
+}
+.topbar-update::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ui-danger);
+}
 /*
   顶栏的同步状态：常驻的状态，不是工具——只靠图标与颜色表达语气。
   同步中缓慢自转；减动效偏好下只留颜色（状态本身仍读得到）。

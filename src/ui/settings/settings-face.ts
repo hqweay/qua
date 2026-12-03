@@ -74,8 +74,10 @@ export interface SettingsFaceDeps {
   identity: { version: string; platform: string; arch?: string }
   /** 更新桥（可选：没有就不画「检查更新」） */
   updates?: SettingsUpdatesBridge
-  /** 写「打开关于页时自动检查」（设备态；装配层落盘） */
+  /** 写「运行期间自动检查更新」（设备态；装配层落盘并启停主进程定时器） */
   patchUpdatesAuto: (auto: boolean) => void
+  /** 关于页显示了一个没看过的版本：清掉顶栏红点（设备态） */
+  markUpdateSeen?: (version: string) => void
   /** 命令面（主题直选走既有命令） */
   invoke: (name: string, args: Record<string, unknown>) => void
   /** 打开快捷键区前重建动作表（自动化可能新建/改名/删掉）；装配层给 */
@@ -622,6 +624,10 @@ export class SettingsFace {
       text.textContent = t('ui.settings.about.autoCheck')
       auto.append(box, text)
       sec.append(auto)
+      const hint = document.createElement('p')
+      hint.className = 'settings-hint'
+      hint.textContent = t('ui.settings.about.autoHint')
+      sec.append(hint)
     }
 
     const source = document.createElement('p')
@@ -688,7 +694,9 @@ export class SettingsFace {
   private paintAbout(): void {
     const line = this.aboutStatusEl
     if (!line) return
-    const notesText = this.aboutStatus?.notes ?? ''
+    const s = this.aboutStatus
+    if (s?.next && (s.state === 'available' || s.state === 'ready')) this.deps.markUpdateSeen?.(s.next)
+    const notesText = s?.notes ?? ''
     line.textContent = this.aboutStatusText()
     line.dataset.aboutState = this.aboutStatus?.state ?? 'idle'
     // 有说明才让状态行看起来可点；没说明时它只是状态文字

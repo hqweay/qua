@@ -78,6 +78,12 @@ test('device: 从没存过 ⇒ 默认偏好与空折叠表（调用方不必再�
   assert.deepEqual(loaded.folded, {}, '没有折叠记录 ＝ 全展开')
 })
 
+test('device: 更新已读版本只收字符串；缺字段回空串', () => {
+  assert.equal(normalizePrefs(undefined).updatesSeenVersion, '')
+  assert.equal(normalizePrefs({ updatesSeenVersion: '9.9.9' }).updatesSeenVersion, '9.9.9')
+  assert.equal(normalizePrefs({ updatesSeenVersion: 42 as unknown as string }).updatesSeenVersion, '')
+})
+
 test('device: 派生栏的看法是设备状态：坏键/坏值丢掉，允许的两档留下', () => {
   const p = normalizePrefs({
     mountViews: {

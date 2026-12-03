@@ -89,6 +89,12 @@ const qua = {
    */
   updatesStatus: (force: boolean): Promise<unknown> => ipcRenderer.invoke('qua:updates/status', force),
   updatesCheck: (): Promise<unknown> => ipcRenderer.invoke('qua:updates/check'),
+  updatesSetAuto: (enabled: boolean): Promise<unknown> => ipcRenderer.invoke('qua:updates/set-auto', enabled),
+  onUpdatesChanged: (cb: (status: unknown) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, status: unknown): void => cb(status)
+    ipcRenderer.on('qua:updates/changed', listener)
+    return () => ipcRenderer.removeListener('qua:updates/changed', listener)
+  },
   /**
    * 壳的「关于」菜单项：只做入口，打开设置·关于。
    * 关于的内容只有一份——不再有第二套原生面板。
