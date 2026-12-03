@@ -1503,6 +1503,8 @@ function joinReasonKey(reason: string | undefined): MsgId {
       return 'ui.sync.joinErr.badKey'
     case 'wrong-key':
       return 'ui.sync.joinErr.wrongKey'
+    case 'wrong-layout':
+      return 'ui.sync.joinErr.wrongLayout'
     case 'key-exists':
       return 'ui.sync.joinErr.keyExists'
     case 'no-store':

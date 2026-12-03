@@ -336,6 +336,14 @@ export class SyncService {
         const sealed = await sealer.sealContent('blob', epoch, encodeLibraryMeta({ v: 1, id: local, gen }))
         await store.put(LIBRARY_META_NAME, sealed.bytes)
         this.setSetting(META_GEN_SETTING, gen)
+        /**
+         * **桶里没有 meta ⇒ 本地簿记作废**。除了「新库」与「桶被清」，还有一个真机撞到的
+         * 来源：旧版本把对象（含 meta）写到了错误的键前缀下，修好寻址后 `lib/meta` 读不到。
+         * 此时本地 hash／游标是对一个「看不见的远端」的缓存：留着会让 push 以为这些值
+         * 还在远端，于是静默不推——界面说同步成功，桶里却什么都没有。
+         * 新库的簿记本来就是空的，清一次无代价。
+         */
+        this.resetBookkeeping()
         return { ok: true, id: local }
       }
       const plain = await sealer.openContent('blob', epoch, bytes)
@@ -408,14 +416,25 @@ export class SyncService {
    */
   async probeKey(
     raw: string,
-  ): Promise<{ ok: true; empty: boolean } | { ok: false; reason: 'bad-key' | 'no-store' | 'wrong-key' | 'store-error' }> {
+  ): Promise<
+    { ok: true; empty: boolean } | { ok: false; reason: 'bad-key' | 'no-store' | 'wrong-key' | 'wrong-layout' | 'store-error' }
+  > {
     const rootKey = importKey(raw)
     if (!rootKey) return { ok: false, reason: 'bad-key' }
     const store = this.configuredStore()
     if (!store) return { ok: false, reason: 'no-store' }
     try {
-      const names = await store.list('logs/')
-      if (names.length === 0) return { ok: true, empty: true }
+      // 日志可能已被快照覆盖并截断：只看 `logs/` 会把「只剩快照的库」误判成空桶
+      const names = [...(await store.list('logs/')), ...(await store.list('snapshots/'))]
+      if (names.length === 0) {
+        /**
+         * 同步区空有两种：桶真空（新库），或桶里有东西但不在同步布局下
+         * （端点/寻址指错，或旧版本把对象写到了别的前缀）。后者必须拒绝：
+         * 当成空桶会让加入「成功」，随后本地内容推上去、远端内容永远看不见。
+         */
+        if (await store.hasAnyObject()) return { ok: false, reason: 'wrong-layout' }
+        return { ok: true, empty: true }
+      }
       const kid = keyIdOf(deriveSubkeys(rootKey))
       let sawHeader = false
       for (const name of names.slice(0, 5)) {

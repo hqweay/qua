@@ -12,6 +12,9 @@
  *
  * 1. **名字即地址**：键原样拼进 URL 路径（已按 RFC 3986 编码）。我们的键只含
  *    `[A-Za-z0-9/_.-]`（包名是 `logs/<dev>/<seq12>`），不需要额外处理。
+ *    端点形状有两种：端点不带桶（桶拼进 path 或虚拟主机）与**端点自己已带桶名**
+ *    （`https://<bucket>.<域名>`，七牛这类服务就是这么给的）。后者不能再拼一次桶——
+ *    否则对象键多一层 `<bucket>/`，PUT 成功但 LIST 永远空。
  * 2. **LIST 用 `ListObjectsV2`**：返回按 key 字典序排列，正是我们需要的
  *    「按名字排序即按序号排序」。
  * 3. **DELETE 幂等**：S3 对不存在的 key 返回 204，正好符合 GC 的语义
@@ -175,17 +178,46 @@ export class S3Store implements RemoteStore {
     this.fetchImpl = opts.fetch ?? fetch
   }
 
-  /** 一个键的完整 URL（路径风格 or 虚拟主机风格） */
-  private urlOf(key: string): string {
+  /**
+   * **端点自己是否已经带上了桶名**（host 是 `<bucket>.<域名>`，或 host 就是桶名）。
+   *
+   * 七牛、部分自建网关给的端点形状就是「桶已经进 host」：
+   * `https://<bucket>.s3.<region>.example.com`。此时若再按路径风格把桶拼进 path，
+   * 对象键会多出一层 `<bucket>/`——PUT 看着成功，`list('logs/')` 却永远空，
+   * 两台机器互相看不见（真机上撞过）。
+   *
+   * 判据只看 host：桶已经在地址里，寻址风格就无从谈起了，用户选哪一档都按这一种走。
+   */
+  private bucketInEndpoint(): boolean {
+    try {
+      const host = new URL(this.cfg.endpoint).hostname.toLowerCase()
+      const bucket = this.cfg.bucket.toLowerCase()
+      return host === bucket || host.startsWith(`${bucket}.`)
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * **桶根 URL**（不带尾斜杠）：PUT／GET／DELETE／LIST 共用同一套寻址。
+   *
+   * `list` 之前自己拼 `${endpoint}/${bucket}`，与 `urlOf` 分叉：选了虚拟主机风格时
+   * 写入进 host、列出却走 path，两处不是同一个桶根。统一到这里，两者不可能再漂。
+   */
+  private bucketRoot(): string {
     const base = this.cfg.endpoint.replace(/\/+$/, '')
-    const path = key.replace(/^\/+/, '')
+    if (this.bucketInEndpoint()) return base
     if (this.cfg.forcePathStyle === false) {
       const u = new URL(base)
       u.host = `${this.cfg.bucket}.${u.host}`
-      u.pathname = `/${uriEncode(path, false)}`
-      return u.toString()
+      return u.toString().replace(/\/+$/, '')
     }
-    return `${base}/${this.cfg.bucket}/${uriEncode(path, false)}`
+    return `${base}/${this.cfg.bucket}`
+  }
+
+  /** 一个键的完整 URL（路径风格 or 虚拟主机风格；桶已在端点里时直接用端点） */
+  private urlOf(key: string): string {
+    return `${this.bucketRoot()}/${uriEncode(key.replace(/^\/+/, ''), false)}`
   }
 
   private async send(args: {
@@ -262,6 +294,18 @@ export class S3Store implements RemoteStore {
     await this.listPage('', undefined, 1)
   }
 
+  /**
+   * **桶根有没有对象**（一次 `max-keys=1`，不翻页；只回答「空不空」）。
+   *
+   * 给「加入已有库」的探钥用：日志区空有两种——桶真空（新库），或桶里有东西
+   * 但不在同步布局下（端点/寻址指错，或旧版本把对象写到了别的前缀）。
+   * 后者当成空桶会让加入「成功」，随后本地内容推上去、远端内容永远看不见。
+   */
+  async hasAnyObject(): Promise<boolean> {
+    const xml = await this.listPage('', undefined, 1)
+    return /<Key>/.test(xml)
+  }
+
   /** 发一页 ListObjectsV2（签名 ＋ GET）；不合法状态抛 `S3Error` */
   private async listPage(prefix: string, token: string | undefined, maxKeys: number): Promise<string> {
     const params: [string, string][] = [
@@ -274,7 +318,7 @@ export class S3Store implements RemoteStore {
     params.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     const query = params.map(([k, v]) => `${uriEncode(k)}=${uriEncode(v)}`).join('&')
 
-    const url = `${this.cfg.endpoint.replace(/\/+$/, '')}/${this.cfg.bucket}`
+    const url = this.bucketRoot()
     const { amzDate, dateStamp } = amzDates(this.now())
     const signed = signRequest({
       method: 'GET',

@@ -43,7 +43,8 @@ export const EN4 = {
   'sync.s3.accessKeyId': 'Access Key ID',
   'sync.s3.secretAccessKey': 'Secret Access Key',
   'sync.s3.pathStyle': 'Addressing style',
-  'sync.s3.pathStyle.hint': 'MinIO usually uses path style; AWS and R2 accept either',
+  'sync.s3.pathStyle.hint':
+    'MinIO usually uses path style; AWS and R2 accept either. Ignored when the endpoint already contains the bucket name (e.g. https://bucket.s3…)',
   'sync.s3.pathStyle.path': 'Path (endpoint/bucket/key)',
   'sync.s3.pathStyle.vhost': 'Virtual host (bucket.endpoint/key)',
   'sync.s3.error.required': 'This field is required',
@@ -119,6 +120,8 @@ export const EN4 = {
   'ui.sync.joinResetFailed': 'Failed to clear local content: {message}',
   'ui.sync.joinErr.badKey': 'Could not read that key',
   'ui.sync.joinErr.wrongKey': 'This key does not belong to this bucket',
+  'ui.sync.joinErr.wrongLayout':
+    'The bucket has data, but not in the sync layout: check the endpoint and bucket name (clear leftovers from older versions first)',
   'ui.sync.joinErr.keyExists': 'This library already has a key',
   'ui.sync.joinErr.noStore': 'Fill in the S3 settings on the sync page first',
   'ui.sync.joinErr.storeError': 'Cannot reach the storage',

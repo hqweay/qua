@@ -178,6 +178,57 @@ test('虚拟主机风格：桶进 host 而不是路径', async () => {
   assert.match(calls[0]!.url, /^https:\/\/my-bucket\.s3\.example\.test\/logs\/a\/000000000001$/)
 })
 
+test('寻址：端点已含桶名时，路径风格不再把桶拼进 path（否则键多一层、list 永远空）', async () => {
+  const { fetch, calls } = fakeFetch([() => new Response('', { status: 200 })])
+  const s3 = new S3Store(cfg({ endpoint: 'https://my-bucket.s3.example.test' }), { fetch })
+  await s3.put('logs/a/000000000001', new Uint8Array([1]))
+  assert.match(calls[0]!.url, /^https:\/\/my-bucket\.s3\.example\.test\/logs\/a\/000000000001$/)
+  assert.doesNotMatch(calls[0]!.url, /my-bucket\.s3\.example\.test\/my-bucket\//)
+})
+
+test('寻址：端点已含桶名时，选虚拟主机风格也不会再叠一层 host', async () => {
+  const { fetch, calls } = fakeFetch([() => new Response('', { status: 200 })])
+  const s3 = new S3Store(cfg({ endpoint: 'https://my-bucket.s3.example.test', forcePathStyle: false }), { fetch })
+  await s3.put('logs/a/000000000001', new Uint8Array([1]))
+  assert.match(calls[0]!.url, /^https:\/\/my-bucket\.s3\.example\.test\/logs\/a\/000000000001$/)
+})
+
+test('list：与 put 用同一套寻址（虚拟主机风格列桶根，而不是退回路径风格）', async () => {
+  const xml = '<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>'
+  const { fetch, calls } = fakeFetch([() => new Response(xml)])
+  await new S3Store(cfg({ forcePathStyle: false }), { fetch }).list('logs/')
+  assert.match(calls[0]!.url, /^https:\/\/my-bucket\.s3\.example\.test\?list-type=2/)
+  assert.doesNotMatch(calls[0]!.url, /s3\.example\.test\/my-bucket/)
+})
+
+test('list：路径风格列 <endpoint>/<bucket>；端点含桶名时与 put 的桶根一致', async () => {
+  const xml = '<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>'
+  const path = fakeFetch([() => new Response(xml)])
+  await new S3Store(cfg(), { fetch: path.fetch }).list('logs/')
+  assert.match(path.calls[0]!.url, /^https:\/\/s3\.example\.test\/my-bucket\?list-type=2/)
+
+  const embedded = fakeFetch([() => new Response(xml)])
+  await new S3Store(cfg({ endpoint: 'https://my-bucket.s3.example.test' }), { fetch: embedded.fetch }).list('logs/')
+  assert.match(embedded.calls[0]!.url, /^https:\/\/my-bucket\.s3\.example\.test\?list-type=2/)
+})
+
+test('hasAnyObject：一次 max-keys=1，只看桶根空不空', async () => {
+  const empty = fakeFetch([
+    () => new Response('<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>'),
+  ])
+  assert.equal(await new S3Store(cfg(), { fetch: empty.fetch }).hasAnyObject(), false)
+
+  const some = fakeFetch([
+    () =>
+      new Response(
+        '<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>x</Key></Contents></ListBucketResult>',
+      ),
+  ])
+  assert.equal(await new S3Store(cfg(), { fetch: some.fetch }).hasAnyObject(), true)
+  assert.equal(some.calls.length, 1, '只回答空不空，不翻页')
+  assert.match(some.calls[0]!.url, /max-keys=1/)
+})
+
 test('请求都带 Authorization 与 x-amz-date（真的签了）', async () => {
   const { fetch, calls } = fakeFetch([() => new Response('', { status: 200 })])
   const s3 = new S3Store(cfg(), { fetch, now: () => new Date('2026-01-01T00:00:00Z') })
