@@ -123,6 +123,20 @@ export function isColorValue(v: unknown): boolean {
 export const DELETED_AT_PROP = '_deletedAt' as const
 
 /**
+ * **真并发的输家**：这一块的哪些格同时存在两个版本（`ConflictEntry[]`，形状见
+ * `sync/conflicts.ts`）。
+ *
+ * 为什么它必须住在模型里、而不是只留在同步层的返回值与本机队列：
+ * 输家只留在本机的话，**赢的那台永远不知道**，那台设备一坏就真丢了。
+ * 落成模型里的一格 ⇒ 它随普通格同步 ⇒ 所有设备都看得见「这一格有两版」。
+ *
+ * 为什么数组里每一项还要再展开成 `b:<id>#conflict:<tag>` 格：冲突是**可独立解决**的
+ * （保留这一版、保留那一版），每条都要有自己的格地址，否则「解决一条」会连坐整组。
+ * 数组只是这一格在模型里的存储形状，元素格才是同步的粒度（与 `_tags` 同一条判据）。
+ */
+export const CONFLICTS_PROP = '_conflicts' as const
+
+/**
  * 代码块的语言提示（`_lang`）。缺键＝未指定语言，读侧按纯文本处理。
  * 它是渲染提示不是内容：换语言不改写正文，撤销一步全回。
  */
@@ -491,6 +505,8 @@ export type SystemPropId =
    * 也不让块变成身份块（不进 `hasIdentity`）——它只是一格结构属性，与 `_tags` 同形。
    */
   | '_mounts'
+  // 真并发的输家（每条冲突一个元素格；见 `sync/conflicts.ts`）
+  | typeof CONFLICTS_PROP
   // 删除时间戳（有它 ＝ 这一块被删了，见 `DELETED_AT_PROP`）
   | typeof DELETED_AT_PROP
 

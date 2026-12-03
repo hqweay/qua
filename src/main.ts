@@ -1263,7 +1263,9 @@ function librarySyncConnector(next?: string): string | undefined {
  * ⚠️ push 必须在 pull 之前：包的 `cur` 是「我开始写时看到哪」。
  *    反过来会让本地包声称看到了它其实没合并的远端内容。
  */
-async function runSyncOnce(): Promise<{ ok: true; packs: number } | { ok: false; reason: string }> {
+async function runSyncOnce(): Promise<
+  { ok: true; packs: number; conflicts: number } | { ok: false; reason: string }
+> {
   const bridge = LIBRARY_BRIDGE
   if (!bridge?.syncReady || !bridge.syncSeal || !bridge.syncOpen) return { ok: false, reason: 'no-bridge' }
 
@@ -1283,7 +1285,7 @@ async function runSyncOnce(): Promise<{ ok: true; packs: number } | { ok: false;
       const boot = await engine.bootstrap()
       hasSyncedBefore = true
       await bridge.syncMarkSynced?.(Date.now())
-      return { ok: true, packs: boot.packs }
+      return { ok: true, packs: boot.packs, conflicts: 0 }
     }
     hasSyncedBefore = true
     /**
@@ -1292,6 +1294,15 @@ async function runSyncOnce(): Promise<{ ok: true; packs: number } | { ok: false;
      */
     await engine.push(() => syncClock.tick())
     const pulled = await engine.pull()
+
+    /**
+     * **真并发的输家已经落成 `#conflict:*` 格**（引擎侧，`applyPack` 里做的），
+     * 这里只把「这一轮有几条冲突」报给用户。界面上的冲突卡片是另一件事
+     * （解决冲突要交互，不是一句提示）；这里只让用户知道「有东西要你看一眼」。
+     */
+    if (pulled.conflicts.size > 0) {
+      app.toast(t('ui.sync.conflictsFound', { n: String(pulled.conflicts.size) }), 'warn')
+    }
 
     /**
      * **资产同步**（在格之后）。
@@ -1330,7 +1341,7 @@ async function runSyncOnce(): Promise<{ ok: true; packs: number } | { ok: false;
     }
 
     await bridge.syncMarkSynced?.(Date.now())
-    return { ok: true, packs: pulled.packs + 1 }
+    return { ok: true, packs: pulled.packs + 1, conflicts: pulled.conflicts.size }
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) }
   }

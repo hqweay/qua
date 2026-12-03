@@ -7,6 +7,7 @@ import { uuidv7Hex } from './ids.ts'
 import {
   ALIASES_PROP,
   ACTIVE_VIEW_PROP,
+  CONFLICTS_PROP,
   DEFAULT_DISPLAY_PROPS_PROP,
   DEFAULT_FILTER_PROP,
   DELETED_AT_PROP,
@@ -436,6 +437,11 @@ const IDENTITY_PROPS: readonly string[] = [
   '_kind',
   '_query',
   '_automation',
+  /**
+   * 冲突记录不随副本走：它说的是「这一格在两台设备上各有一版」，指的是**原件这一块**
+   * 的格。副本连 id 都换了，带着一批指向原块格的冲突只会让人点开一个解决不了的卡片。
+   */
+  CONFLICTS_PROP,
 ]
 
 function contentProps(props: BlockProps): BlockProps | undefined {

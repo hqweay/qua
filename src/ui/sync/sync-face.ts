@@ -46,7 +46,7 @@ export interface SyncFaceDeps {
    */
   exportKey: () => Promise<string | null>
   /** 立即同步 */
-  syncNow: () => Promise<{ ok: true; packs: number } | { ok: false; reason: string }>
+  syncNow: () => Promise<{ ok: true; packs: number; conflicts: number } | { ok: false; reason: string }>
   /** 上次同步时刻（毫秒）；`null` ＝ 从没同步过 */
   lastSyncAt: () => number | null
   /** 系统钥匙串可用性（退化时要在界面上说） */

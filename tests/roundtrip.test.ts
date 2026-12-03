@@ -135,8 +135,23 @@ test('round-trip：属性袋里的系统键**一个都不丢**（别名/露面/�
   assert.deepEqual(tagged!.props?._belongsTo, ['e'.repeat(32)])
 })
 
-test('round-trip：**行内四种 run** 都要回来（文本/引用/外链/资产）', () => {
-  const mixed: Block = {
+test('round-trip：**冲突记录（`_conflicts`）** 要原样回来（它由同步层写、UI 读）', () => {
+  /**
+   * 冲突记录是结构化数组（每条含 `cellKey`／`value`／`hlc`／`carrier`），
+   * 与 `_mounts` 同一条路：走 `BlockProperty` 的 JSON 编码。漏掉它的后果不是报错，
+   * 是**冲突在重开之后静默消失**——用户点开一看「没冲突了」，然后两个版本里的一版永远没了。
+   */
+  const entry = {
+    cellKey: 'b:b1#content',
+    value: { runs: [{ t: 'text', text: 'B 版' }], modified: 2 },
+    hlc: { wall: 1000, counter: 0, dev: 'dev-b' },
+    carrier: { dev: 'dev-b', seq: 1 },
+  }
+  const after = roundTrip(ws([block('a'.repeat(32), '有冲突的块', [], { _conflicts: [entry] })]))
+  assert.deepEqual(after.blocks[0]!.props?._conflicts, [entry], '冲突记录必须逐字段回来')
+})
+
+test('round-trip：**行内四种 run** 都要回来（文本/引用/外链/资产）', () => {  const mixed: Block = {
     id: 'g'.repeat(32),
     content: [
       { t: 'text', text: '前面' },

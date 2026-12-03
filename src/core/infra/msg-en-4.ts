@@ -83,6 +83,7 @@ export const EN4 = {
   'ui.sync.hint.noKey': 'Create a key -- with it, only you can read what is in the bucket.',
   'ui.sync.hint.locked': 'This library\'s key is not on this machine. Enter the recovery code to unlock.',
   'ui.sync.assetsMissing': '{n} asset(s) could not be fetched (shown as missing)',
+  'ui.sync.conflictsFound': '{n} place(s) were changed on two devices; both versions are kept',
   'ui.emptyHint': 'Press <kbd>/</kbd> for slash commands · <kbd>⌘P</kbd> to open the command palette · <kbd>⌘B</kbd> to bold the selection',
   'ui.badge.blocks': 'Blocks <b>{blocks}</b>',
   'ui.badge.dom': '· DOM <b>{dom}</b>',

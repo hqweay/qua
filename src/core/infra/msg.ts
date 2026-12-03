@@ -1694,6 +1694,7 @@ export const MSG = {
   'ui.sync.hint.noKey': '生成一把密钥 —— 有了它，桶里存的东西只有你能读。',
   'ui.sync.hint.locked': '这个库的密钥不在这台机器上。输入恢复码解锁。',
   'ui.sync.assetsMissing': '有 {n} 份资产没拉全（会显示「资产缺失」）',
+  'ui.sync.conflictsFound': '有 {n} 处内容在两台设备上各改了一版，两个版本都留着',
 
   /* ---------------------------------------------------------------- 空态提示 */
   'ui.emptyHint': '按 <kbd>/</kbd> 呼出斜杠命令 · <kbd>⌘P</kbd> 打开命令面板 · <kbd>⌘B</kbd> 给选区加粗',

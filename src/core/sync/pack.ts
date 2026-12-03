@@ -29,7 +29,7 @@
  *
  * 零 DOM、零持久化、零 store：能直接单测。
  */
-import { DELETED_AT_PROP, prop, type Block } from '../model/model.ts'
+import { DELETED_AT_PROP, CONFLICTS_PROP, prop, type Block } from '../model/model.ts'
 import type { Run } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import {
@@ -39,6 +39,7 @@ import {
   type CellValue,
   type CellVersion,
 } from './cells.ts'
+import { conflictCellsOfBlock } from './conflicts.ts'
 import type { PackCtx } from './merge.ts'
 
 /** 对象格式版本（改 `cells` 的编码方式时加一；与库的 schema 版本是两件事） */
@@ -87,7 +88,7 @@ export interface ScalarSnapshot {
 }
 
 /** 值的结构化相等（正文是 run 序列，属性可能是对象／数组） */
-function sameJson(a: unknown, b: unknown): boolean {
+function sameJsonValue(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (typeof a !== typeof b) return false
   if (a === null || b === null || typeof a !== 'object') return false
@@ -151,8 +152,14 @@ export function cellsOfBlock(
    * **未变的不发**（完备性）：`base` 在就逐格比，缺省才全发。
    * 不这样做的后果是每个包都带全库的正文格——增量退化成全量，而且会让
    * 「两台都没改正文」的两个包在正文格上互判并发（假冲突）。
+   *
+   * ⚠️ **判据只看内容，不看 `modified`**：任何属性写入都会 `touch` 块（刷新 `modified`），
+   *    但那不是一次正文编辑。若拿 `modified` 变化当「正文变脏」，改一个图标就会发出
+   *    一条正文格；两台各改一个不同属性时，这两条「正文相同、`modified` 不同」的格
+   *    会被判成真并发 ⇒ 每块长出一条「A 版 = B 版」的假冲突卡片（实测）。
+   *    `modified` 仍随正文一起走（一次编辑一条账），但它不是「正文变没变」的判据。
    */
-  if (!base || !sameJson(base.content, b.content) || base.modified !== b.modified) {
+  if (!base || !sameJsonValue(base.content, b.content)) {
     out.push({
       key: scalarKey(id, 'content'),
       value: { runs: b.content, modified: b.modified } satisfies ContentValue,
@@ -197,6 +204,8 @@ export function cellsOfBlock(
   const baseProps = base?.props ?? {}
   for (const [name, value] of Object.entries(props)) {
     if (NOT_SYNCED.has(name)) continue
+    // 冲突记录不在这里展开：它们按「每条一个格」发（见下段），整袋发会变成一格一个数组
+    if (name === CONFLICTS_PROP) continue
     const setName = SET_PROPS[name]
     if (setName !== undefined) {
       const before = base ? prop<string[]>(base, name) : undefined
@@ -205,17 +214,23 @@ export function cellsOfBlock(
       out.push(...expandSetProp(id, name, before, after, v, ords))
       continue
     }
-    if (base && sameJson(baseProps[name], value)) continue
+    if (base && sameJsonValue(baseProps[name], value)) continue
     out.push({ key: scalarKey(id, `p:${name}`), value, v })
   }
   // base 里有、现在没有的属性：整格删掉
   if (base) {
     for (const name of Object.keys(baseProps)) {
-      if (NOT_SYNCED.has(name) || name in props) continue
+      if (NOT_SYNCED.has(name) || name === CONFLICTS_PROP || name in props) continue
       if (SET_PROPS[name] !== undefined) continue // 集合属性走下面那段
       out.push({ key: scalarKey(id, `p:${name}`), value: undefined, v })
     }
   }
+  /**
+   * **冲突记录拆成元素格**（`b:<id>#conflict:<tag>`）：每条可独立解决，所以每条一个格。
+   * 版本派生自输家、不吃这里的 `v` —— 两台设备对同一条冲突写出的必须是同一个格
+   * （否则一交换又判成并发，见 `conflicts.ts` 的文件头）。
+   */
+  out.push(...conflictCellsOfBlock(b, v, base))
   // base 里有、现在没有的集合属性：元素要发 absent（否则远端永远留着）
   if (base) {
     for (const name of Object.keys(SET_PROPS)) {

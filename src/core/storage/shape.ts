@@ -9,7 +9,7 @@
  * 适配器只负责**字节的进与出**（见 `local-storage.ts` 的信封）；
  * 「这些字节是不是一份能打开的库」归这里。
  */
-import { ACTIVE_VIEW_PROP, ALIASES_PROP, CODE_TEXT_PROP, COLOR_PROP, DISPLAY_PROP, ICON_PROP, LISTS_PROP, VIEWS_PROP, isCodeTextValue, isColorValue, isDisplayValue, isIconValue, isListsValue, type Block, type Doc, type FoldState } from '../model/model.ts'
+import { ACTIVE_VIEW_PROP, ALIASES_PROP, CODE_TEXT_PROP, COLOR_PROP, CONFLICTS_PROP, DISPLAY_PROP, ICON_PROP, LISTS_PROP, VIEWS_PROP, isCodeTextValue, isColorValue, isDisplayValue, isIconValue, isListsValue, type Block, type Doc, type FoldState } from '../model/model.ts'
 import { isAliasesValue, LEGACY_ALIAS_PROP } from '../identity/alias.ts'
 import { isMountsValue, MOUNTS_PROP } from '../views/mount.ts'
 import { canonicalViewRef, EMBED_PROP } from '../views/embed.ts'
@@ -17,6 +17,7 @@ import { isActiveViewValue, isViewsValue, sourceConflicts } from '../views/view.
 import { isAnno, isRun } from '../model/runs.ts'
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
 import { isJournalDate } from '../identity/journal.ts'
+import { isConflictEntries } from '../sync/conflicts.ts'
 import { TAGS_PROP, isTagRefList } from '../identity/tags.ts'
 import {
   CHILD_PROPS_FOLLOW_PROP,
@@ -259,6 +260,13 @@ function isBlock(x: unknown): x is Block {
    */
   const mounts = b.props[MOUNTS_PROP]
   if (mounts !== undefined && !isMountsValue(mounts)) return false
+  /**
+   * 真并发的输家（`_conflicts`）：形状判据与写侧／收端共用一份（`sync/conflicts.ts`）。
+   * 它由同步层写、由 UI 读，是**内容**——坏形状判 corrupt 而不是静默丢，
+   * 否则用户看到的是「冲突自己消失了」。
+   */
+  const conflicts = b.props[CONFLICTS_PROP]
+  if (conflicts !== undefined && !isConflictEntries(conflicts)) return false
   /**
    * 露面指针：`{ block, view }`。**只判块那一半**——`view` 缺席是「跟随默认看法」，
    * 不是坏形状（读路径按 `''` 处理）；把缺席判成 corrupt 会让所有老老实实的露面打不开库。

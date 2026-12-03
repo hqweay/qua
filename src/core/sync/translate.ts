@@ -22,7 +22,7 @@
  */
 import type { Block, BlockList } from '../model/model.ts'
 import type { Op, BlockPatch } from '../kb/types.ts'
-import { ALIASES_PROP, DELETED_AT_PROP, LISTS_PROP } from '../model/model.ts'
+import { ALIASES_PROP, CONFLICTS_PROP, DELETED_AT_PROP, LISTS_PROP } from '../model/model.ts'
 import { TAGS_PROP } from '../identity/tags.ts'
 import {
   applyElemCells,
@@ -31,6 +31,7 @@ import {
   scalarKey,
   type CellValue,
 } from './cells.ts'
+import { entriesOf, foldConflictCells, parseConflictKey } from './conflicts.ts'
 import type { ContentValue, PlaceValue } from './pack.ts'
 import { blockIdOf } from './pack.ts'
 
@@ -141,7 +142,13 @@ export function cellsToOps(
 
     /** ④ 属性与集合元素 */
     const sets = new Map<string, CellValue[]>()
+    const conflictCells: CellValue[] = []
     for (const c of list) {
+      // 冲突格先摘出来：它们不是普通属性格，要按「每条一个元素」折回 `_conflicts` 数组
+      if (parseConflictKey(c.key)) {
+        conflictCells.push(c)
+        continue
+      }
       const elem = parseElemKey(c.key)
       if (elem) {
         const list = sets.get(elem.setName)
@@ -154,6 +161,18 @@ export function cellsToOps(
       // `p:<name>` 是标量属性；值 `undefined` ＝ 这一格被删
       if (c.value === undefined) ops.push({ e: 'prop', block: id, name, op: 'delete', at: atOf(c) })
       else ops.push({ e: 'prop', block: id, name, op: 'set', value: c.value, at: atOf(c) })
+    }
+
+    /**
+     * **冲突记录折回数组**：一条冲突一个格，但模型里 `_conflicts` 只有一个槽。
+     * 折回是这条边界的唯一出口（与集合元素折回数组同一条判据）。
+     *
+     * 走到这里时块要么已存在、要么本组刚发过 genesis（`applyOps` 先落 genesis 再落格），
+     * 所以这一格一定找得到宿主。
+     */
+    if (conflictCells.length > 0) {
+      const next = foldConflictCells(entriesOf(block), conflictCells)
+      ops.push({ e: 'prop', block: id, name: CONFLICTS_PROP, op: 'set', value: next, at: atOf(conflictCells[0]!) })
     }
 
     /**

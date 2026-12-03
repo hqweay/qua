@@ -32,6 +32,7 @@ import type { Op } from '../kb/types.ts'
 import type { CellValue, CellVersion, Hlc } from './cells.ts'
 import { cellsOfBlock, cellsOfForest, mergeCtx, PACK_FORMAT, type BlockPlace, type Pack } from './pack.ts'
 import { mergeCells, type PackCtx } from './merge.ts'
+import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey, sameValue } from './conflicts.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
 import {
   coveredBy,
@@ -354,6 +355,17 @@ export class SyncEngine {
     }
 
     /**
+     * **pull 之后也要刷新脏格基线**：pull 改的是本地模型，下一次 push 的「未变的不发」
+     * 要以 pull 后的状态为基线。
+     *
+     * 不刷新的后果是**删除发不出去**（实测）：冲突解决＝清空 `_conflicts`，
+     * 若 `base` 还停在「冲突产生之前」的快照，`conflictCellsOfBlock` 的 `base` 里
+     * 没有那条冲突 ⇒ 「base 有、现在没有」的删除格永远发不出来 ⇒ 另一台永远看得见旧冲突。
+     * 这条对普通属性删除同样成立，只是冲突把它暴露得最清楚。
+     */
+    if (applied > 0) this.base = forestSnapshotOf(this.lib.forest())
+
+    /**
      * **pull 自己收尾**：把这一轮收到的包写回簿记。
      *
      * 为什么不让调用方 commit：漏掉它的后果是**下一轮重复应用同一批包**
@@ -378,6 +390,8 @@ export class SyncEngine {
 
     // ② 本地这一批块此刻的格（与包的格同键，供合并取候选）
     const localCells: CellValue[] = []
+    /** 本地版本未知（簿记里没有）的格：它们是**同步层从没见过的基线**，不是并发编辑 */
+    const baselineKeys = new Set<string>()
     const touched = new Set<string>()
     for (const c of pack.cells) {
       const id = blockIdOfCell(c.key)
@@ -387,19 +401,43 @@ export class SyncEngine {
       if (!local.block) continue
       const p = this.lib.places().get(id)
       /**
-       * **本地格的版本只有一个来源：本地簿记。**
+       * **本地格的版本只有一个来源：本地簿记，且逐格取。**
        *
        * ⚠️ 绝不能拿 `c.v`（远端格的版本）当本地格的版本——那会让两边版本相同，
        * 合并判成「互不遮蔽」⇒ 每个格都变成冲突，远端改动根本进不来。
        *
+       * 逐格取而不是「这一块第一枚格的版本」：同一块的不同格可以来自不同包
+       * （正文一个包、标签另一个包）。用一个近似版本会让本地格被当成它其实不是的版本，
+       * 于是该赢的判输、该报的冲突不报。冲突格尤其依赖这一条：它的版本派生自输家，
+       * 与正文格的版本本就不同。
+       *
        * 簿记里没有（首次同步前）⇒ 用 `ANCIENT`：远端格带着真实版本，于是远端赢。
-       * 这是正确方向——本地那份是同步层从没见过的旧状态。
+       * 这是正确方向——本地那份是同步层从没见过的旧状态。这类格另记进 `baselineKeys`：
+       * 它们**不可能**是并发编辑（我们从没发过它们），所以即使合并判成并存也不该报冲突。
        */
-      const localVersion = snap.versionOf(c.key) ?? ANCIENT
-      localCells.push(...cellsOfBlock(local.block, localVersion, undefined, undefined, p))
+      const cells = cellsOfBlock(local.block, ANCIENT, undefined, undefined, p)
+      for (const cell of cells) {
+        const known = snap.versionOf(cell.key)
+        if (known) localCells.push({ ...cell, v: known })
+        else {
+          localCells.push(cell)
+          baselineKeys.add(cell.key)
+        }
+      }
     }
 
-    const merged = mergeCells(localCells, pack.cells, (dev, seq) => snap.ctxOf(dev, seq))
+    /**
+     * **合并用的 `ctxOf` 必须含当前包自己的 `cur`**（不只是簿记里已有的包）。
+     *
+     * `rememberPack` 只写进这一轮要 flush 的增量，`snap` 是开库时读的快照、不会跟着变。
+     * 若合并时只问 `snap.ctxOf`，**这一包自己的格永远找不到自己的上下文** ⇒
+     * 包里的每个格都跟本地判成「互不遮蔽」⇒ 每个首次到达的包都造出一批假冲突。
+     * 包里所有格共享同一个 `cur`，所以只需为「这一包」补一条。
+     */
+    const ctxOf = (dev: string, seq: number): PackCtx | undefined =>
+      dev === pack.dev && seq === pack.seq ? pack.cur : snap.ctxOf(dev, seq)
+
+    const merged = mergeCells(localCells, pack.cells, ctxOf)
     // ④ 只翻这一包碰到的格（别的格没变，翻它们只会白写）
     const winners = pack.cells.map((c) => merged.winners.get(c.key)).filter((c): c is CellValue => c !== undefined)
     const { ops } = cellsToOps(winners, (id) => this.lib.lookup(id))
@@ -407,7 +445,68 @@ export class SyncEngine {
     // ⑤ 记下每格现在的版本（下一次合并要用它判本地与远端）
     for (const [key, cell] of merged.winners) this.rememberVersion(key, cell.v)
 
-    return { ops: ops.length, conflicts: merged.conflicts }
+    /**
+     * **把输家落成 `#conflict:*` 格**（§4.4 的落点）。
+     *
+     * 为什么在这里、而不是只把 `merged.conflicts` 返回给调用方：返回给调用方只够
+     * 「这一轮知道有冲突」，而输家必须**成为格**才能随普通格同步给所有设备、才能进快照。
+     *
+     * 四个过滤，缺一个都会让冲突失真或无限增长：
+     *   ① 跳过 `#conflict:*` 格自身的冲突——冲突格按「同一格」去重（见 `conflicts.ts`），
+     *      不该再为它造一条「冲突的冲突」；
+     *   ② 跳过**输家值与赢家值相同**的——那不是冲突，是两台设备写下了同一个值
+     *      （`created`／`exist`／`place` 这类块天生就有的格几乎总相同）。
+     *      报它会每块长出一堆「A 版 = B 版」的假卡片；
+     *   ③ 跳过**本地已有这条冲突**的——两台设备会各算一次同一条冲突，
+     *      重复写会把它当成一次新改动；
+     *   ④ 跳过**输家就是本地现值**的——那不是「输家不可见」，是「赢家没赢」。
+     *
+     * 冲突格的版本派生自输家（`conflictCellOf` 里定），不吃本地时钟——于是两台设备
+     * 对同一条冲突写出的是同一个格，合并时按同一元素去重。
+     */
+    const conflictCells: CellValue[] = []
+    for (const [key, losers] of merged.conflicts) {
+      if (isConflictKey(key)) continue
+      // 本地版本未知 ⇒ 本地那份是**基线**（同步层从没发过它），不是并发编辑
+      if (baselineKeys.has(key)) continue
+      const winner = merged.winners.get(key)
+      const id = blockIdOfCell(key)
+      const local = id === null ? { block: undefined } : this.lib.lookup(id)
+      if (!local.block) continue
+      const existing = new Set(localConflictTags(local.block))
+      for (const loser of losers) {
+        if (winner && winner === loser) continue
+        if (winner && sameValue(winner.value, loser.value)) continue
+        const entry = entryFrom(key, loser)
+        const cell = conflictCellOf(local.block.id, entry)
+        if (existing.has(cell.key)) continue
+        conflictCells.push(cell)
+      }
+    }
+    if (conflictCells.length > 0) {
+      const { ops: conflictOps } = cellsToOps(conflictCells, (id) => this.lib.lookup(id))
+      if (conflictOps.length > 0) this.lib.apply(conflictOps)
+      for (const c of conflictCells) this.rememberVersion(c.key, c.v)
+    }
+
+    /**
+     * **返回给调用方的冲突也去掉「值相同」的那一批**：合并层只回答「两份互不遮蔽」，
+     * 而「两台写下了同一个值」在合并层是并发、在用户眼里不是冲突。这里的口径要与
+     * 「落成格」一致——否则「提示有 3 条冲突」而用户点开只看到 1 条。
+     *
+     * 保留赢家（与合并层的口径一致：`conflicts` 是「并存的候选」，含赢家），
+     * 只滤掉值与赢家相同的输家。一条冲突都不剩 ⇒ 这个格不进结果。
+     */
+    const realConflicts = new Map<string, CellValue[]>()
+    for (const [key, losers] of merged.conflicts) {
+      if (isConflictKey(key)) continue
+      if (baselineKeys.has(key)) continue
+      const winner = merged.winners.get(key)
+      const live = winner ? [winner, ...losers.filter((l) => l !== winner && !sameValue(winner.value, l.value))] : losers
+      if (live.length > 1) realConflicts.set(key, live)
+    }
+
+    return { ops: ops.length, conflicts: realConflicts }
   }
 
   /* ------------------------------------------------------------ 快照与截断 */
@@ -547,6 +646,13 @@ export function parsePackName(name: string): { dev: string; seq: number } | null
   const seq = Number(m[2])
   if (!Number.isInteger(seq) || seq < 1) return null
   return { dev: m[1]!, seq }
+}
+
+/** 一块上已有的冲突格地址（去重用；坏项跳过） */
+function localConflictTags(b: Block): string[] {
+  const out: string[] = []
+  for (const e of entriesOf(b)) out.push(conflictCellKey(b.id, e))
+  return out
 }
 
 /** 格地址 → 块 id */

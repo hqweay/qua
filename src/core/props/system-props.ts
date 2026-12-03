@@ -33,6 +33,7 @@ import {
   CALLOUT_TYPES_PROP,
   CODE_TEXT_PROP,
   COLOR_PROP,
+  CONFLICTS_PROP,
   DEFAULT_DISPLAY_PROPS_PROP,
   DEFAULT_FILTER_PROP,
   DEFAULT_GROUP_PROP,
@@ -50,6 +51,7 @@ import { TAGS_PROP, isTagRefList } from '../identity/tags.ts'
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
 import { ANNOTATES_PROP, isAnnotatesPairs } from '../relations/annotates.ts'
 import { isJournalDate } from '../identity/journal.ts'
+import { isConflictEntries } from '../sync/conflicts.ts'
 import {
   CARDINALITY_PROP,
   CHILD_PROPS_FOLLOW_PROP,
@@ -153,6 +155,8 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [BELONGS_TO_PROP]: isBelongsToRefs,
   [TAGS_PROP]: isTagRefList,
   [MOUNTS_PROP]: isMountsValue,
+  // 真并发的输家：每条冲突一个元素格，模型里这一格是它们的数组（形状见 `sync/conflicts.ts`）
+  [CONFLICTS_PROP]: isConflictEntries,
   // 备注边：备注块 → 它标注的（宿主块，区间锚）对
   [ANNOTATES_PROP]: isAnnotatesPairs,
   // 删除标记：正常只经 `block.exist` 走（`isPropCell` 把它挡在 prop op 外），

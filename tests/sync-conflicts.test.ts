@@ -1,0 +1,391 @@
+/**
+ * **真并发的输家落成 `#conflict:*` 格**。
+ *
+ * 判据：
+ *   **两台各改同一块正文 → 交换后两边都能看到两个版本，且各自的 `#conflict:*` 格相同。**
+ *
+ * 它证明的不是「合并代数对不对」（那已被 `sync-merge`／`sync-causal` 钉住），
+ * 而是**「输家去哪」这条路是通的**：合并算出的输家不再停在返回值里，
+ * 而是变成普通格 ⇒ 随普通格同步 ⇒ 所有设备都看得见，快照也带着它。
+ *
+ * 三条边界：
+ *   ① 顺序编辑**不产生**冲突格（B 看到 A 之后改，那不是并发）；
+ *   ② 重复交换**不增长**（两台会各算一次同一条冲突，必须按同一个格去重）；
+ *   ③ 输家**不丢**（它成为格、进快照；而不是只留在输的那台的队列里）。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkBlock, writeBlockContent, type Block } from '../src/core/model/model.ts'
+import { normalizeOrds } from '../src/core/model/order.ts'
+import { plainText, textRuns } from '../src/core/model/runs.ts'
+import { applyOps, forestFingerprint } from '../src/core/kb/diff.ts'
+import { BlockStore } from '../src/core/model/store.ts'
+import { MemoryKb } from '../src/core/kb/memory.ts'
+import type { Op } from '../src/core/kb/types.ts'
+import type { CellValue, CellVersion } from '../src/core/sync/cells.ts'
+import {
+  SyncEngine,
+  type BookkeepingDelta,
+  type BookkeepingSnapshot,
+  type LocalLibrary,
+  type RemoteStore,
+  type Sealer,
+  type SyncBookkeeping,
+} from '../src/core/sync/engine.ts'
+import type { BlockPlace } from '../src/core/sync/pack.ts'
+import type { PackCtx } from '../src/core/sync/merge.ts'
+import { HlcClock } from '../src/core/sync/hlc.ts'
+import { entriesOf, conflictCellKey, type ConflictEntry } from '../src/core/sync/conflicts.ts'
+
+/* ------------------------------------------------------------ 三个假件 */
+
+/** 内存哑存储（S3 的三个动作 ＋ delete，零语义） */
+class MemoryStore implements RemoteStore {
+  private readonly objects = new Map<string, Uint8Array>()
+  async put(name: string, bytes: Uint8Array): Promise<void> {
+    this.objects.set(name, bytes)
+  }
+  async get(name: string): Promise<Uint8Array | undefined> {
+    return this.objects.get(name)
+  }
+  async list(prefix: string): Promise<string[]> {
+    return [...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort()
+  }
+  async delete(name: string): Promise<void> {
+    this.objects.delete(name)
+  }
+}
+
+/** 明文档封：只为让引擎跑起来（加密本身已被 `sync-envelope` 钉住） */
+function plainSealer(): Sealer {
+  const enc = new TextEncoder()
+  return {
+    async sealContent(_kind, _epoch, plain) {
+      return { name: 'x', bytes: plain }
+    },
+    async openContent(_kind, _epoch, bytes) {
+      return bytes
+    },
+    async sealUnique(_kind, _epoch, _dev, _seq, plain) {
+      return { name: 'x', bytes: plain }
+    },
+    async openUnique(_kind, _epoch, bytes) {
+      return bytes
+    },
+  }
+  void enc
+}
+
+/** 内存簿记（真实现落 SQLite） */
+class MemoryBook implements SyncBookkeeping {
+  private readonly ctx = new Map<string, PackCtx>()
+  private readonly versions = new Map<string, CellVersion>()
+  async load(): Promise<BookkeepingSnapshot> {
+    return {
+      ctxOf: (dev, seq) => this.ctx.get(`${dev}:${seq}`),
+      cursors: () => {
+        const out: Record<string, number> = {}
+        for (const k of this.ctx.keys()) {
+          const [dev, seq] = k.split(':')
+          const n = Number(seq)
+          if ((out[dev!] ?? 0) < n) out[dev!] = n
+        }
+        return out
+      },
+      versionOf: (key) => this.versions.get(key),
+    }
+  }
+  async flush(delta: BookkeepingDelta): Promise<void> {
+    for (const p of delta.packs) this.ctx.set(`${p.dev}:${p.seq}`, p.cur)
+    for (const v of delta.versions) this.versions.set(v.key, v.v)
+  }
+}
+
+function placesOf(forest: readonly Block[]): Map<string, BlockPlace> {
+  const out = new Map<string, BlockPlace>()
+  const walk = (list: readonly Block[], parent: string | null) => {
+    for (const b of list) {
+      out.set(b.id, { parent, ord: b.ord })
+      walk(b.children, b.id)
+    }
+  }
+  walk(forest, null)
+  return out
+}
+
+function localOf(store: BlockStore): LocalLibrary {
+  return {
+    forest: () => store.blocks,
+    places: () => placesOf(store.blocks),
+    lookup: (id) => {
+      const l = store.undoLookup()
+      return { block: l.get(id), parent: l.parentOf(id) }
+    },
+    apply: (ops: readonly Op[]) => {
+      applyOps(store.blocks, ops, store.undoLookup())
+      store.apply(ops)
+    },
+  }
+}
+
+/* ------------------------------------------------------------ 夹具 */
+
+/** 两块：一块有正文，一块做邻居（让「只改这一块」可验证） */
+function seed(): BlockStore {
+  const a = { ...mkBlock('原文', { created: 2, modified: 2 }), id: 'b1' }
+  const b = { ...mkBlock('邻居', { created: 3, modified: 3 }), id: 'b2' }
+  const forest = [a, b]
+  normalizeOrds(forest)
+  return new BlockStore(forest)
+}
+
+function device(args: { dev: string; store: RemoteStore; forest: BlockStore; book?: MemoryBook; wall: number }) {
+  const book = args.book ?? new MemoryBook()
+  const clock = new HlcClock(args.dev, { wall: 0, counter: 0 }, () => args.wall)
+  const engine = new SyncEngine({
+    store: args.store,
+    sealer: plainSealer(),
+    book,
+    lib: localOf(args.forest),
+    opts: { dev: args.dev, schema: 19, epoch: 1, now: () => args.wall },
+  })
+  return { engine, clock, kb: new MemoryKb(args.forest), store: args.forest }
+}
+
+/** 一块的正文纯文本 */
+function textOf(store: BlockStore, id: string): string {
+  const b = store.undoLookup().get(id)
+  return b ? plainText(b.content) : ''
+}
+
+/** 一块的冲突记录 */
+function conflictsOf(store: BlockStore, id: string): ConflictEntry[] {
+  return entriesOf(store.undoLookup().get(id))
+}
+
+/* ------------------------------------------------------------ 判据 */
+
+test('两台各改同一块正文：交换后两边都看到两个版本', async () => {
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  // A 的时钟更晚 ⇒ 它是赢家（同毫秒下按 dev 定序，这里刻意让两者不同）
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 2000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 1000 })
+
+  // 两边**各自**改同一块，彼此不知道（都没有拉过对方的包）
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 的版本'))))
+  b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 的版本'))))
+
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.push(() => b.clock.tick())
+
+  // 交换
+  const pulledByA = await a.engine.pull()
+  const pulledByB = await b.engine.pull()
+
+  // ① 两边都判出了冲突（返回值里也带着——这是「这一轮有几条」的口径）
+  assert.equal(pulledByA.conflicts.size, 1, 'A 拉 B 的包时判出 1 条冲突')
+  assert.equal(pulledByB.conflicts.size, 1, 'B 拉 A 的包时判出 1 条冲突')
+
+  // ② 赢家的正文是两边都看得到的现值
+  assert.equal(textOf(forestA, 'b1'), 'A 的版本', 'A 的时钟更晚 ⇒ A 的版本赢')
+  assert.equal(textOf(forestB, 'b1'), 'A 的版本', 'B 拉到 A 之后，现值也是 A 的版本')
+
+  // ③ **输家成为格**：两边的 `_conflicts` 都非空，且内容相同
+  const conflictsA = conflictsOf(forestA, 'b1')
+  const conflictsB = conflictsOf(forestB, 'b1')
+  assert.equal(conflictsA.length, 1, 'A 上这一块有一条冲突记录')
+  assert.equal(conflictsB.length, 1, 'B 上这一块有一条冲突记录')
+  assert.equal(conflictsA[0]!.cellKey, 'b:b1#content', '冲突指向正文格')
+  assert.equal(plainText((conflictsA[0]!.value as { runs: Parameters<typeof plainText>[0] }).runs), 'B 的版本', '输家那一份原样保存')
+  assert.deepEqual(conflictsA, conflictsB, '两边的冲突记录必须逐字节相同（同一条冲突）')
+
+  // ④ 两台收敛到同一份状态
+  assert.equal(forestFingerprint(forestA.blocks), forestFingerprint(forestB.blocks), '两台必须收敛到同一份')
+})
+
+test('顺序编辑不产生冲突格：B 看到 A 之后改', async () => {
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 1000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 2000 })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 改'))))
+  await a.engine.push(() => a.clock.tick())
+
+  // B 先拉到 A 的包，再改（B 的包 cur 里带 a:1）
+  await b.engine.pull()
+  b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 接着改'))))
+  await b.engine.push(() => b.clock.tick())
+
+  // A 拉 B 的包：B 是在看到 A 的前提下改的，不是并发
+  const pulled = await a.engine.pull()
+  assert.equal(pulled.conflicts.size, 0, '顺序编辑不是冲突')
+  assert.equal(conflictsOf(forestA, 'b1').length, 0, 'A 上不该有冲突记录')
+  assert.equal(conflictsOf(forestB, 'b1').length, 0, 'B 上也不该有')
+  assert.equal(textOf(forestA, 'b1'), 'B 接着改')
+})
+
+test('幂等：重复交换不增长冲突（同一条冲突按同一个格去重）', async () => {
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 2000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 1000 })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
+  b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.push(() => b.clock.tick())
+
+  await a.engine.pull()
+  await b.engine.pull()
+  const once = conflictsOf(forestA, 'b1')
+  assert.equal(once.length, 1)
+
+  // 再换两轮（游标已推进 ⇒ 拉不到新包，但「重复应用同一批」也是要防的）
+  await a.engine.pull()
+  await b.engine.pull()
+  await a.engine.pull()
+  await b.engine.pull()
+  assert.equal(conflictsOf(forestA, 'b1').length, 1, '重复交换不许让冲突增长')
+  assert.equal(conflictsOf(forestB, 'b1').length, 1)
+})
+
+test('冲突格随普通格同步：新设备冷启动也能看到（不靠输家那台在线）', async () => {
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 2000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 1000 })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
+  b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.push(() => b.clock.tick())
+  await a.engine.pull()
+  await b.engine.pull()
+
+  // A 拍一份快照（带上冲突格），再从零冷启动一台新设备
+  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  const forestC = new BlockStore([])
+  const c = device({ dev: 'dev-c', store: remote, forest: forestC, wall: 3000 })
+  await c.engine.bootstrap()
+
+  const conflicts = conflictsOf(forestC, 'b1')
+  assert.equal(conflicts.length, 1, '新设备从快照里读到冲突记录 —— 输家不依赖原设备在线')
+  assert.equal(plainText((conflicts[0]!.value as { runs: Parameters<typeof plainText>[0] }).runs), 'B 版')
+})
+
+test('冲突格形状：值是 {cellKey, value, hlc, carrier}，版本派生自输家', async () => {
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 2000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 1000 })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
+  b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.push(() => b.clock.tick())
+  await a.engine.pull()
+
+  const entry = conflictsOf(forestA, 'b1')[0]!
+  assert.equal(entry.cellKey, 'b:b1#content')
+  // 输家是 B 的那一份 ⇒ 版本与 carrier 都指向 dev-b
+  assert.equal(entry.hlc.dev, 'dev-b', '版本派生自输家，不是写下这条冲突的设备')
+  assert.equal(entry.carrier.dev, 'dev-b')
+  assert.equal(entry.carrier.seq, 1, 'carrier 指向输家所在的包')
+  assert.ok(Array.isArray((entry.value as { runs: unknown }).runs))
+})
+
+test('冲突格地址是确定性哈希：不含正文，且两台设备算出同一个地址', async () => {
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 2000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 1000 })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 的版本'))))
+  b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 的版本'))))
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.push(() => b.clock.tick())
+  await a.engine.pull()
+  await b.engine.pull()
+
+  const entryA = conflictsOf(forestA, 'b1')[0]!
+  const entryB = conflictsOf(forestB, 'b1')[0]!
+  const keyA = conflictCellKey('b1', entryA)
+  const keyB = conflictCellKey('b1', entryB)
+  assert.equal(keyA, keyB, '同一条冲突在两台设备上必须是同一个格地址（否则会互报冲突）')
+  assert.match(keyA, /^b:b1#conflict:[0-9a-f]{32}$/, '地址是 `b:<id>#conflict:<哈希>`')
+  assert.equal(keyA.includes('A 的版本'), false, '地址里不含正文')
+  assert.equal(keyA.includes('B 的版本'), false)
+})
+
+test('解决冲突：清掉 `_conflicts` 之后，另一台拉到也一并清掉（删除是同步的格）', async () => {
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 2000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 1000 })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
+  b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.push(() => b.clock.tick())
+  await a.engine.pull()
+  await b.engine.pull()
+  assert.equal(conflictsOf(forestA, 'b1').length, 1, '先确认冲突存在')
+
+  // A 解决冲突（清空 `_conflicts`），再推一轮
+  a.kb.tx((tx) => tx.setProp('b1', '_conflicts', []))
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.pull()
+
+  assert.equal(conflictsOf(forestA, 'b1').length, 0, 'A 上冲突已清')
+  assert.equal(conflictsOf(forestB, 'b1').length, 0, 'B 拉到「删除」之后也一并清掉')
+})
+
+test('非正文格也走同一条路：并发改同一属性各存一份', async () => {
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 2000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 1000 })
+
+  a.kb.tx((tx) => tx.setProp('b1', '_icon', 'lucide:star'))
+  b.kb.tx((tx) => tx.setProp('b1', '_icon', 'lucide:heart'))
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.push(() => b.clock.tick())
+  await a.engine.pull()
+  await b.engine.pull()
+
+  const entryA = conflictsOf(forestA, 'b1')
+  const entryB = conflictsOf(forestB, 'b1')
+  assert.equal(entryA.length, 1, '属性并发也是冲突')
+  assert.equal(entryA[0]!.cellKey, 'b:b1#p:_icon', '冲突指向属性格')
+  assert.equal((entryA[0]!.value as string), 'lucide:heart', '输家是 B 的写法')
+  assert.deepEqual(entryA, entryB)
+  assert.equal(forestA.undoLookup().get('b1')!.props?._icon, 'lucide:star', '赢家生效')
+})
+
+test('相邻块不受牵连：只有被并发改的那块带冲突记录', async () => {
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 2000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 1000 })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
+  b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.push(() => b.clock.tick())
+  await a.engine.pull()
+  await b.engine.pull()
+
+  assert.equal(conflictsOf(forestA, 'b2').length, 0, '邻居块不该有冲突记录')
+  assert.equal(textOf(forestA, 'b2'), '邻居', '邻居正文原样')
+})
