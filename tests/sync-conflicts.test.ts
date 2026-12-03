@@ -96,6 +96,7 @@ class MemoryBook implements SyncBookkeeping {
       },
       versionOf: (key) => this.versions.get(key),
       valueHashOf: (key) => this.hashes.get(key),
+      hashedKeys: () => this.hashes.keys(),
       ownSeq: () => this.own,
       hlc: () => ({ ...this.clock }),
     }
@@ -500,6 +501,43 @@ test('两个都留：新块保留数据属性，但不复制地址／露面／�
   assert.deepEqual(props._tags, ['t1'], '标签归属属于数据')
   assert.deepEqual(props.custom, { deep: [1] }, '自定义属性属于数据')
   assert.notEqual(props.custom, source.props!.custom, '深拷贝：两块不能共享同一个对象')
+})
+
+test('解决冲突后换新引擎 push：删除格照样发出去（生产形状：每轮一个新引擎）', async () => {
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 2000 })
+  const bookB = new MemoryBook()
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, book: bookB, wall: 1000 })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
+  b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.push(() => b.clock.tick())
+  await b.engine.pull()
+  assert.equal(conflictsOf(forestB, 'b1').length, 1)
+
+  // B 解决：改用另一版（B 自己那份）
+  const live = forestB.undoLookup().get('b1')!
+  const entry = entriesOf(live)[0]!
+  b.kb.tx((tx) => applyResolution(tx, { block: live, entry, action: 'take' }))
+  assert.equal(conflictsOf(forestB, 'b1').length, 0)
+
+  // 生产里每次同步都新建引擎（`base` 为空）——删除格只能靠持久簿记发现
+  const engine2 = new SyncEngine({
+    store: remote,
+    sealer: plainSealer(),
+    book: bookB,
+    lib: localOf(forestB),
+    opts: { dev: 'dev-b', schema: 19, epoch: 1, now: () => 1000 },
+  })
+  const clock2 = new HlcClock('dev-b', { wall: 0, counter: 0 }, () => 1000)
+  await engine2.push(() => clock2.tick())
+
+  await a.engine.pull()
+  assert.equal(conflictsOf(forestA, 'b1').length, 0, 'A 上的冲突必须被那条删除格带走')
+  assert.equal(textOf(forestA, 'b1'), 'B 版', '「改用另一版」的结果也要到 A')
 })
 
 test('一边删、一边改：两边的编辑都以冲突条目保存，且「恢复」把它带回来', async () => {

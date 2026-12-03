@@ -30,7 +30,7 @@ import type { Block } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
 import type { Op } from '../kb/types.ts'
 import type { CellValue, CellVersion, Hlc } from './cells.ts'
-import { cellValueHash } from './cells.ts'
+import { cellValueHash, parseElemKey } from './cells.ts'
 import type { HlcState } from './hlc.ts'
 import { cellsOfBlock, mergeCtx, PACK_FORMAT, type BlockPlace, type Pack } from './pack.ts'
 import { mergeCells, type PackCtx } from './merge.ts'
@@ -123,6 +123,13 @@ export interface BookkeepingSnapshot {
   versionOf(cellKey: string): CellVersion | undefined
   /** 本地这一格上次同步时的值哈希（跨重启持久）；从没记过 ⇒ `undefined` */
   valueHashOf(cellKey: string): string | undefined
+  /**
+   * **所有记过值哈希的格地址**。
+   *
+   * 它是「删除」的跨重启判据：某格记过 hash、这一轮的格集合里却没有它 ⇒ 本地删了它。
+   * 只用 `valueHashOf` 回答不了这个方向（没有「全部键」就没法发现缺席）。
+   */
+  hashedKeys(): Iterable<string>
   /** 本设备已写出的最大包序号；引擎每轮新建时从它接上 */
   ownSeq(): number
   /** 本设备的 HLC 水位；重启后从它接上，慢时钟设备才不会永远判输 */
@@ -186,6 +193,19 @@ export interface PullResult {
   ops: number
   /** 合并出的真冲突（格地址 → 并存的候选） */
   conflicts: Map<string, CellValue[]>
+}
+
+/**
+ * 删除格的**哈希哨兵**（不是值哈希）。
+ *
+ * 不用 `cellValueHash(undefined)`：它和 `cellValueHash(null)` 相同（都序列化成 `"null"`），
+ * 会把「值就是 null 的属性」误判成已删除。哨兵用非 hex 串，与真实值哈希不可能撞。
+ */
+const DELETED_CELL_HASH = '__deleted__'
+
+/** 一格在簿记里的值哈希；`undefined`（删除格）记哨兵 */
+function hashOfCell(value: unknown): string {
+  return value === undefined ? DELETED_CELL_HASH : cellValueHash(value)
 }
 
 export class SyncEngine {
@@ -365,23 +385,59 @@ export class SyncEngine {
       )
     }
     /**
-     * **跨重启的脏格判据**：`base` 跟着引擎实例生灭，重启后必然为空 ⇒ 全量重发。
-     * 值哈希表是持久的：即使 `base === null`，hash 相同的格也跳过，只发真正变过的。
-     * 这补上设计稿 §7.1 的脏格队列表——不改写路径，只在这里比对。
+     * **删除也是格**：某格以前发过（簿记里有值哈希）、现在整片森林里却没有它 ⇒ 本地删了它。
      *
-     * 例外：**落点首次发送的块整块都算脏**。否则「内容 hash 发过 / place 没发过」的
-     * 半块会永远停在收端的半成品状态（名字有了、正文没有）。
+     * 为什么必须在这里补：引擎每轮同步新建，`base` 恒为空（生产形状）；空 base 的
+     * `cellsOfBlock` 只能回答「现在有什么」。不补这一步，删属性／摘标签／解决冲突
+     * 在**下一轮同步**里都发不出去（同一引擎实例里 `base` 还在，测试会误以为没问题——
+     * 真实表现是「乙解决了冲突，甲同步后又报同一冲突」）。
+     *
+     * 结构格的缺席不在这里表达（整块删除是 `exist`）：给收端发 `undefined` 的
+     * `#content`／`#place` 会被当成一次写入，而不是「这块没了」。
+     *
+     * 「现在有什么」按**整片森林**算，不能拿这一轮要发的 `cells` 当全集：
+     * 增量分支只装脏格，没发的格不是被删了。生产里每轮新引擎（base 为空）时
+     * `cells` 本来就是全量；这里只为增量分支补一次全键扫描。
      */
+    const outgoing = new Set(cells.map((c) => c.key))
+    const present =
+      this.base === null
+        ? outgoing
+        : (() => {
+            const keys = new Set<string>()
+            walkForest(forest, (b) => { for (const c of cellsOfBlock(b, v)) keys.add(c.key) }, { includeDeleted: true })
+            return keys
+          })()
+    for (const key of snap.hashedKeys()) {
+      // 这一轮已经要发它（哪怕是删除格）就不重复发：元素删格的两种值形状
+      // （带/不带 ord）混在一批里会被合并层判成两个版本，反而造出假冲突。
+      if (outgoing.has(key)) continue
+      if (present.has(key)) continue
+      const field = key.slice(key.indexOf('#') + 1)
+      if (field === 'content' || field === 'created' || field === 'place' || field === 'exist') continue
+      // 集合元素格的「不在」有专用值形状；发 undefined 会让收端 `applyElemCells` 炸
+      const value = parseElemKey(key) !== null ? { present: false } : undefined
+      // 已经发过同一种「不在」就不再重发（元素格的值不是 undefined，要按值比）
+      if (snap.valueHashOf(key) === hashOfCell(value)) continue
+      cells.push({ key, value, v })
+    }
+
+    /** 落点首次发送的块整块都算脏：否则半块会停在收端的半成品状态（名字有了、正文没有） */
     const firstPlaceBlocks = new Set<string>()
     for (const c of cells) {
       if (!c.key.endsWith('#place')) continue
       const id = blockIdOfCell(c.key)
       if (id !== null && snap.valueHashOf(c.key) === undefined) firstPlaceBlocks.add(id)
     }
+    /**
+     * **跨重启的脏格判据**：`base` 跟着引擎实例生灭，重启后必然为空 ⇒ 全量重发。
+     * 值哈希表是持久的：即使 `base === null`，hash 相同的格也跳过，只发真正变过的。
+     * 这补上设计稿 §7.1 的脏格队列表——不改写路径，只在这里比对。
+     */
     const changed = cells.filter((c) => {
       const id = blockIdOfCell(c.key)
       if (id !== null && firstPlaceBlocks.has(id)) return true
-      return snap.valueHashOf(c.key) !== cellValueHash(c.value)
+      return snap.valueHashOf(c.key) !== hashOfCell(c.value)
     })
 
     if (changed.length === 0) {
@@ -415,7 +471,7 @@ export class SyncEngine {
      * 会被判成「与远端同版本」。push 与 pull 必须走同一本版本账。
      */
     for (const c of cells) this.rememberVersion(c.key, c.v)
-    for (const c of cells) this.rememberHash(c.key, cellValueHash(c.value))
+    for (const c of cells) this.rememberHash(c.key, hashOfCell(c.value))
     // 与 pull 同一条纪律：自己收尾，调用方不必知道「增量」这回事
     await this.commit()
     // 记账用**明文**长度：判据比的是「快照替掉多少内容」，与加密开销无关
@@ -569,7 +625,7 @@ export class SyncEngine {
     // ⑤ 记下每格现在的版本（下一次合并要用它判本地与远端）
     for (const [key, cell] of merged.winners) {
       this.rememberVersion(key, cell.v)
-      this.rememberHash(key, cellValueHash(cell.value))
+      this.rememberHash(key, hashOfCell(cell.value))
     }
 
     /**
@@ -615,7 +671,7 @@ export class SyncEngine {
       if (conflictOps.length > 0) this.lib.apply(conflictOps)
       for (const c of conflictCells) {
         this.rememberVersion(c.key, c.v)
-        this.rememberHash(c.key, cellValueHash(c.value))
+        this.rememberHash(c.key, hashOfCell(c.value))
       }
     }
 

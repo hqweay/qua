@@ -202,6 +202,7 @@ export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
         cursors: () => cursorBag,
         versionOf: (key) => verMap.get(key),
         valueHashOf: (key) => hashMap.get(key),
+        hashedKeys: () => hashMap.keys(),
         ownSeq: () => ownSeq,
         hlc: () => hlc,
       }

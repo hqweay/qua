@@ -121,6 +121,7 @@ class MemoryBook implements SyncBookkeeping {
       },
       versionOf: (key) => this.versions.get(key),
       valueHashOf: (key) => this.hashes.get(key),
+      hashedKeys: () => this.hashes.keys(),
       ownSeq: () => this.own,
       hlc: () => ({ ...this.clock }),
     }
