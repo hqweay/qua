@@ -20432,6 +20432,10 @@ await check('M3b 设置·连接页：同步节可见；core.sync/open 直达且�
   assert(again.tab === 'connections', `再叫一次要切回连接页：${JSON.stringify(again)}`)
   assert(again.keysGone, `离开快捷键页后它的身体不该留着：${JSON.stringify(again)}`)
 
+  // web 没有同步桥：顶栏指示器不占位（配置入口仍在设置里）
+  const syncHidden = await page.evaluate(() => document.getElementById('topbar-sync')?.hidden === true)
+  assert(syncHidden, 'web 无桥时顶栏同步指示器要隐藏')
+
   await ctx.close()
   return 'core.sync/open 落设置·连接；同步节与连接器节同页；已开着时切页不新开 tab'
 })

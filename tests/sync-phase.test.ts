@@ -44,31 +44,31 @@ test('no-connector：一条都没有 ⇒ 先建连接器（此时「选哪个」
   const r = syncPhaseOf({ ...base, connectorCount: 0, selected: undefined, resolved: undefined })
   assert.equal(r.phase, 'no-connector')
   assert.equal(r.canSync, false)
-  assert.equal(r.hint, 'sync.hint.noConnector')
+  assert.equal(r.hint, 'ui.sync.hint.noConnector')
 })
 
 test('no-connector-pick：有连接器但没选', () => {
   const r = syncPhaseOf({ ...base, selected: undefined, resolved: undefined })
   assert.equal(r.phase, 'no-connector-pick')
-  assert.equal(r.hint, 'sync.hint.pickConnector')
+  assert.equal(r.hint, 'ui.sync.hint.pickConnector')
 })
 
 test('connector-broken：选了但解析失败', () => {
   const r = syncPhaseOf({ ...base, resolved: MISSING })
   assert.equal(r.phase, 'connector-broken')
-  assert.equal(r.hint, 'sync.hint.connectorBroken')
+  assert.equal(r.hint, 'ui.sync.hint.connectorBroken')
 })
 
 test('no-key：连接器可用但还没生成钥匙', () => {
   const r = syncPhaseOf({ ...base, hasKeyState: false, unlocked: false })
   assert.equal(r.phase, 'no-key')
-  assert.equal(r.hint, 'sync.hint.noKey')
+  assert.equal(r.hint, 'ui.sync.hint.noKey')
 })
 
 test('locked：有钥匙但本机没解锁（换机器 / 钥匙串被清）', () => {
   const r = syncPhaseOf({ ...base, unlocked: false })
   assert.equal(r.phase, 'locked')
-  assert.equal(r.hint, 'sync.hint.locked')
+  assert.equal(r.hint, 'ui.sync.hint.locked')
 })
 
 /* ------------------------------------------------------------ 顺序（真正的判据） */

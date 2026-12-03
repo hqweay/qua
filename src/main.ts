@@ -70,6 +70,8 @@ import { SearchFace, type SearchFaceDeps } from './ui/search/search-face.ts'
 import type { SettingsFaceDeps } from './ui/settings/settings-face.ts'
 import type { SyncFaceDeps } from './ui/sync/sync-face.ts'
 import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
+import { syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
+import { syncIndicatorOf } from './core/sync/sync-status.ts'
 import { resolveConnector } from './core/connectors/connectors.ts'
 import { HlcClock } from './core/sync/hlc.ts'
 import { applyOps } from './core/kb/diff.ts'
@@ -77,7 +79,7 @@ import { DB_SCHEMA_VERSION } from './core/identity/library.ts'
 import { walkForest } from './core/model/walk.ts'
 import { SyncEngine } from './core/sync/engine.ts'
 import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge } from './core/sync/ipc-ports.ts'
-import { setupChrome } from './app/wiring/chrome.ts'
+import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
 import { setupPages, type TabInfo } from './app/wiring/pages.ts'
 import { setupOutlineFilter, type OutlineFilter } from './app/wiring/outline-filter.ts'
 import { renderCenterTabs as paintCenterTabs } from './ui/chrome/center-tabs.ts'
@@ -978,7 +980,7 @@ const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, add
   ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
 })
 
-const { chrome, editorEl, applyChrome, paintTopbarNav, resolvedTheme, dockMinWidth, dockMaxWidth, badge, scheduleBadge, markBooted } = setupChrome({
+const { chrome, editorEl, applyChrome, paintTopbarNav, paintSync, resolvedTheme, dockMinWidth, dockMaxWidth, badge, scheduleBadge, markBooted } = setupChrome({
   prefs,
   bootNotice,
   shortId,
@@ -992,6 +994,17 @@ const { chrome, editorEl, applyChrome, paintTopbarNav, resolvedTheme, dockMinWid
   getRegistry: () => registry,
   axisSlotOpen: (side) => axis.slotOpen(side),
   openBlock: (blockId, place) => app.openBlock(blockId, place, { restore: 'saved' }),
+  // 顶栏同步指示器：状态与参数都由装配层给（面不认识存储／引擎）
+  syncChrome: () => syncChromeFacts(),
+  onSyncNow: () => {
+    void runSyncTracked().then((r) => {
+      if (!r.ok && r.reason !== 'busy') app.toast(t('ui.sync.failed', { reason: r.reason }), 'warn')
+    })
+  },
+  onOpenSyncSettings: () => {
+    void registry.invoke('core.sync/open', {}, 'topbar')
+  },
+  openMenu: (o) => layers.openMenu(o),
 })
 
 /**
@@ -1196,6 +1209,80 @@ const syncStatusCache: {
   keychainSecure: true,
   epoch: 1,
 }
+
+/**
+ * **同步的运行态**（不落盘）：手动同步在不在跑、上一次的结果。
+ *
+ * 顶栏指示器要它；重开窗口就回到「还没试过」——失败原因不是持久事实。
+ */
+const syncRuntime: { busy: boolean; lastResult: { ok: boolean; reason?: string } | null } = {
+  busy: false,
+  lastResult: null,
+}
+
+/** 同步推导所需的事实（配置面板、顶栏指示器、阶段推导共用一份） */
+function syncFacts(): SyncFacts {
+  const bridge = LIBRARY_BRIDGE
+  if (bridge?.syncStatus === undefined) {
+    return { connectorCount: 0, selected: undefined, resolved: undefined, hasKeyState: false, unlocked: false }
+  }
+  const connectors = prefs().connectors
+  const selectedId = librarySyncConnector()
+  const status = syncStatusCache
+  return {
+    connectorCount: connectors.records.length,
+    selected: selectedId ? { connectorId: selectedId } : undefined,
+    resolved: selectedId ? resolveConnector(connectors, { connectorId: selectedId }) : undefined,
+    hasKeyState: status.hasKeyState,
+    unlocked: status.unlocked,
+  }
+}
+
+/** 顶栏指示器要的一屏事实（纯判据 ＋ 浮层三行） */
+function syncChromeFacts(): SyncChromeFacts {
+  const facts = syncFacts()
+  const phase = syncPhaseOf(facts)
+  const state = syncIndicatorOf({
+    phase: phase.phase,
+    // 有同步意图才占顶栏：选了连接器 / 有钥匙 / 同步过，三类都算「已经在用」
+    hasIntent: facts.selected !== undefined || facts.hasKeyState || syncStatusCache.lastSyncAt !== null,
+    hasBridge: LIBRARY_BRIDGE?.syncStatus !== undefined,
+    busy: syncRuntime.busy,
+    lastResult: syncRuntime.lastResult,
+    lastSyncAt: syncStatusCache.lastSyncAt,
+  })
+  const failure = syncRuntime.lastResult && !syncRuntime.lastResult.ok ? (syncRuntime.lastResult.reason ?? '') : null
+  return {
+    state,
+    lastSyncAt: syncStatusCache.lastSyncAt,
+    failure,
+    hint: phase.phase === 'ready' ? null : phase.hint,
+  }
+}
+
+/**
+ * **一次手动同步**（两个入口共用：旧同步面的按钮与顶栏浮层）。
+ *
+ * 运行态记在 `syncRuntime` 里：顶栏指示器不读任何一面的局部状态，
+ * 否则「在同步面里点了同步，顶栏还说我从未同步」。
+ */
+async function runSyncTracked(): Promise<
+  { ok: true; packs: number; conflicts: number } | { ok: false; reason: string }
+> {
+  if (syncRuntime.busy) return { ok: false, reason: 'busy' }
+  syncRuntime.busy = true
+  syncRuntime.lastResult = null
+  paintSync()
+  try {
+    const r = await runSyncOnce()
+    syncRuntime.lastResult = r.ok ? { ok: true } : { ok: false, reason: r.reason }
+    return r
+  } finally {
+    syncRuntime.busy = false
+    await refreshSyncStatus()
+    paintSync()
+  }
+}
 /**
  * **取导出材料**（每次现问主进程，不缓存）。
  *
@@ -1215,10 +1302,16 @@ async function fetchExportKey(): Promise<string | null> {
 
 async function refreshSyncStatus(): Promise<void> {
   const bridge = LIBRARY_BRIDGE
-  if (!bridge?.syncStatus) return
+  if (!bridge?.syncStatus) {
+    paintSync()
+    return
+  }
   try {
     const raw = (await bridge.syncStatus()) as Record<string, unknown> | undefined
-    if (!raw || typeof raw.status === 'string') return
+    if (!raw || typeof raw.status === 'string') {
+      paintSync()
+      return
+    }
     syncStatusCache.hasKeyState = raw.hasKeyState === true
     syncStatusCache.unlocked = raw.unlocked === true
     syncStatusCache.lastSyncAt = typeof raw.lastSyncAt === 'number' ? raw.lastSyncAt : null
@@ -1229,6 +1322,7 @@ async function refreshSyncStatus(): Promise<void> {
   } catch {
     // 问不到不是错误（壳没装好 / 库还没开）：保持上一次的值
   }
+  paintSync()
 }
 
 /**
@@ -1475,21 +1569,8 @@ async function pushConnectorsOnBoot(): Promise<void> {
 /** 同步**配置**的半边（设置面与旧同步面共用）：选连接器、钥匙；不含动作与状态 */
 const syncConfigBase = (): SyncConfigDeps => {
   const bridge = LIBRARY_BRIDGE
-  const noBridge = bridge?.syncStatus === undefined
   return {
-    facts: () => {
-      if (noBridge) return { connectorCount: 0, selected: undefined, resolved: undefined, hasKeyState: false, unlocked: false }
-      const connectors = prefs().connectors
-      const selectedId = librarySyncConnector()
-      const status = syncStatusCache
-      return {
-        connectorCount: connectors.records.length,
-        selected: selectedId ? { connectorId: selectedId } : undefined,
-        resolved: selectedId ? resolveConnector(connectors, { connectorId: selectedId }) : undefined,
-        hasKeyState: status.hasKeyState,
-        unlocked: status.unlocked,
-      }
-    },
+    facts: () => syncFacts(),
     refresh: () => refreshSyncStatus(),
     connectors: () => prefs().connectors,
     selectConnector: (id) => {
@@ -1524,15 +1605,9 @@ const syncFaceDeps = (): SyncFaceDeps => ({
   gotoConnectors: () => {
     void registry.invoke('core.surface/open', { kind: 'utility', id: 'settings' }, 'sync')
   },
-  syncNow: async () => {
-    /**
-     * **引擎在渲染层跑**（协议要理解「格」，而模型在渲染层）。
-     * 主进程只给能力：钥匙、存储、簿记。
-     */
-    const r = await runSyncOnce()
-    await refreshSyncStatus()
-    return r
-  },
+  // 引擎在渲染层跑（协议要理解「格」，而模型在渲染层）；主进程只给能力：钥匙、存储、簿记。
+  // 与顶栏浮层走同一条：在同步面里点的同步，顶栏也要变成「正在同步」。
+  syncNow: () => runSyncTracked(),
   lastSyncAt: () => syncStatusCache.lastSyncAt,
 })
 
@@ -1545,6 +1620,10 @@ const syncFaceDeps = (): SyncFaceDeps => ({
  */
 void pushConnectorsOnBoot()
 void refreshSyncStatus()
+// 窗口回焦时再问一次：别处的动作可能改了「已同步/失败/锁定」——指示器不能一直说旧话
+window.addEventListener('focus', () => {
+  void refreshSyncStatus()
+})
 
 const surface = setupSurface({
   kb,

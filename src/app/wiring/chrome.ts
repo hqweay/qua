@@ -5,8 +5,10 @@
  * `light-dark()` 决定，JS 这边一行切类都不做。
  */
 import { darkQuery, resolveTheme } from '../../core/infra/theme.ts'
-import { t } from '../../core/infra/msg.ts'
+import { t, type MsgId } from '../../core/infra/msg.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
+import { syncWhen, type SyncIndicatorState } from '../../core/sync/sync-status.ts'
+import type { MenuOpts, Row } from '../../ui/overlay/layers.ts'
 import type { CtxKeys } from '../../core/index.ts'
 import { flatten } from '../../core/index.ts'
 import type { Registry } from '../../core/commands/index.ts'
@@ -39,6 +41,25 @@ export type ChromeDeps = {
   axisSlotOpen: (side: 'left' | 'right') => boolean
   /** DOM 统计（证据源在诊断分片；它晚于本节装配，现取） */
   getDomStats: () => { blocks: number; domBlocks: number; domNodes: number }
+  /** 顶栏同步指示器：状态 ＋ 浮层要读的几格（同一份运行态） */
+  syncChrome: () => SyncChromeFacts
+  /** 浮层里的「立即同步」：装配层起一次同步并刷新状态 */
+  onSyncNow: () => void
+  /** 浮层里的「同步设置」：落设置·连接页 */
+  onOpenSyncSettings: () => void
+  /** 浮层原语（与菜单同一份 `Layers`） */
+  openMenu: (o: MenuOpts) => void
+}
+
+/** 顶栏同步指示器要的一屏事实（纯状态 ＋ 浮层三行） */
+export interface SyncChromeFacts {
+  state: SyncIndicatorState
+  /** 上次同步时刻；`null` ＝ 从没同步过 */
+  lastSyncAt: number | null
+  /** 上次同步失败的原因；`null` ＝ 没有失败 */
+  failure: string | null
+  /** 未就绪时「下一步做什么」（字典键）；就绪为 null */
+  hint: MsgId | null
 }
 
 export function setupChrome(deps: ChromeDeps) {
@@ -234,12 +255,72 @@ export function setupChrome(deps: ChromeDeps) {
 
   const scheduleBadge = badge.schedule
 
+  /* ------------------------------------------------------------ 同步指示器 */
+
+  /**
+   * **顶栏的同步状态**：一个图标＋状态色，点开是「上次同步／立即同步／同步设置」。
+   *
+   * 它只回答「现在同步得怎么样」；配置在设置·连接页，浮层里不重复一份表单——
+   * 需要配置时给一条入口，不在两处各养一套解锁/生成钥匙的控件。
+   */
+  const SYNC_ICONS: Record<SyncIndicatorState['tone'], { icon: string; fallback: IconName }> = {
+    syncing: { icon: 'lucide:refresh-cw', fallback: 'refresh-cw' },
+    ok: { icon: 'lucide:cloud-check', fallback: 'cloud-check' },
+    idle: { icon: 'lucide:cloud', fallback: 'cloud' },
+    locked: { icon: 'lucide:lock', fallback: 'lock' },
+    warning: { icon: 'lucide:cloud-alert', fallback: 'cloud-alert' },
+    error: { icon: 'lucide:circle-alert', fallback: 'circle-alert' },
+  }
+  const syncEl = deps.$<HTMLButtonElement>('topbar-sync')
+
+  const paintSync = (): void => {
+    const st = deps.syncChrome().state
+    syncEl.hidden = !st.visible
+    if (!st.visible) return
+    const spec = SYNC_ICONS[st.tone]
+    renderIcon(syncEl, spec.icon, spec.fallback)
+    syncEl.dataset.tone = st.tone
+    syncEl.dataset.tip = t(st.label)
+    syncEl.setAttribute('aria-label', t(st.label))
+  }
+
+  syncEl.addEventListener('click', () => {
+    const facts = deps.syncChrome()
+    if (!facts.state.visible) return
+    const rows: Row[] = []
+    if (facts.lastSyncAt === null) {
+      rows.push({ id: 'last', label: t('ui.sync.never'), disabled: true })
+    } else {
+      const when = syncWhen(facts.lastSyncAt, Date.now())
+      rows.push({ id: 'last', label: t('ui.sync.lastAt', { when: t(when.key, when.args) }), disabled: true })
+    }
+    if (facts.failure) {
+      rows.push({ id: 'failure', label: t('ui.sync.failed', { reason: facts.failure }), disabled: true })
+    }
+    if (facts.hint) rows.push({ id: 'hint', label: t(facts.hint), disabled: true })
+    rows.push({ id: 'sync', label: t('ui.sync.syncNow'), disabled: !facts.state.canSync })
+    rows.push({ id: 'settings', label: t('ui.sync.popover.settings') })
+    deps.openMenu({
+      rows,
+      anchor: syncEl.getBoundingClientRect(),
+      width: 280,
+      searchable: false,
+      trigger: syncEl,
+      onPick: (row) => {
+        if (row.id === 'sync') deps.onSyncNow()
+        else if (row.id === 'settings') deps.onOpenSyncSettings()
+      },
+    })
+  })
+
   return {
     chrome,
     editorEl,
     applyChrome,
     /** 历史前进/后退的可用态：由 `onTabsChanged` 带着 canGoBack/canGoForward 来画 */
     paintTopbarNav,
+    /** 同步状态变了（启动问完、动作之后、窗口回焦）：重画顶栏那颗 */
+    paintSync,
     resolvedTheme,
     dockMinWidth,
     dockMaxWidth,

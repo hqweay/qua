@@ -28,6 +28,7 @@
  *    而不是一句「未配置」。
  */
 import type { ConnectorRef, ResolveResult } from '../connectors/connectors.ts'
+import type { MsgId } from '../infra/msg.ts'
 
 /** 同步页的一个状态 */
 export type SyncPhase =
@@ -56,7 +57,7 @@ export interface SyncFacts {
 export interface SyncPhaseResult {
   phase: SyncPhase
   /** 给用户的一句话（字典键）；`ready` 时为 `null` */
-  hint: string | null
+  hint: MsgId | null
   /** 「立即同步」可不可用 */
   canSync: boolean
 }
@@ -69,19 +70,19 @@ export interface SyncPhaseResult {
  */
 export function syncPhaseOf(facts: SyncFacts): SyncPhaseResult {
   if (facts.connectorCount === 0) {
-    return { phase: 'no-connector', hint: 'sync.hint.noConnector', canSync: false }
+    return { phase: 'no-connector', hint: 'ui.sync.hint.noConnector', canSync: false }
   }
   if (!facts.selected) {
-    return { phase: 'no-connector-pick', hint: 'sync.hint.pickConnector', canSync: false }
+    return { phase: 'no-connector-pick', hint: 'ui.sync.hint.pickConnector', canSync: false }
   }
   if (!facts.resolved || !facts.resolved.ok) {
-    return { phase: 'connector-broken', hint: 'sync.hint.connectorBroken', canSync: false }
+    return { phase: 'connector-broken', hint: 'ui.sync.hint.connectorBroken', canSync: false }
   }
   if (!facts.hasKeyState) {
-    return { phase: 'no-key', hint: 'sync.hint.noKey', canSync: false }
+    return { phase: 'no-key', hint: 'ui.sync.hint.noKey', canSync: false }
   }
   if (!facts.unlocked) {
-    return { phase: 'locked', hint: 'sync.hint.locked', canSync: false }
+    return { phase: 'locked', hint: 'ui.sync.hint.locked', canSync: false }
   }
   return { phase: 'ready', hint: null, canSync: true }
 }

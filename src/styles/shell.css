@@ -325,6 +325,33 @@ body[data-platform]:not([data-platform='darwin']) #topbar {
 .topbar-btn:disabled:hover {
   color: var(--ui-text-tertiary);
 }
+/*
+  顶栏的同步状态：常驻的状态，不是工具——只靠图标与颜色表达语气。
+  同步中缓慢自转；减动效偏好下只留颜色（状态本身仍读得到）。
+*/
+.topbar-sync[data-tone='syncing'] {
+  color: var(--ui-accent);
+}
+.topbar-sync[data-tone='syncing'] .ico {
+  animation: qua-spin 1.2s linear infinite;
+}
+.topbar-sync[data-tone='locked'],
+.topbar-sync[data-tone='warning'] {
+  color: var(--ui-warn);
+}
+.topbar-sync[data-tone='error'] {
+  color: var(--ui-danger);
+}
+@keyframes qua-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .topbar-sync[data-tone='syncing'] .ico {
+    animation: none;
+  }
+}
 /* 槽的开关按钮常驻：槽关上之后，鼠标仍能把它叫回来（此前槽头整条随槽隐藏） */
 body[data-dock-left='closed'] #dock-left-head .dock-foldall,
 body[data-dock-left='closed'] #dock-left-head .dock-add,
