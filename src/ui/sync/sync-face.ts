@@ -19,6 +19,14 @@ import { brokenReasonOf, syncPhaseOf, type SyncFacts, type SyncPhase } from '../
 
 /** 同步面要用的事实与动作（装配层给；面不认识存储与 IPC） */
 export interface SyncFaceDeps {
+  /**
+   * **重新问一次真实状态**（钥匙解开了没、上次同步是什么时候）。
+   *
+   * 为什么面要自己声明它：状态是异步的（问主进程），而挂载与每次动作之后
+   * 都需要一份新的。让装配层在挂载点记得调就会漏——漏了的表现是
+   * 「明明有钥匙，面却说没有」。
+   */
+  refresh: () => Promise<void>
   /** 现在的状态（活引用；动作之后面自己重画） */
   facts: () => SyncFacts
   /** 这台机器上的连接器（用来画下拉与「去加一条」） */
@@ -31,8 +39,12 @@ export interface SyncFaceDeps {
   createKey: () => Promise<string>
   /** 解锁（恢复码或导出的密钥） */
   unlock: (code: string) => Promise<{ ok: true } | { ok: false; reason: 'bad-code' | 'wrong-code' | 'wrong-library' }>
-  /** 导出当前钥匙（文本，给用户复制） */
-  exportKey: () => string | null
+  /**
+   * **取当前钥匙的导出材料**（文本，给用户复制或查看恢复码）。
+   *
+   * 异步：它要问主进程（RK 只在那边）。`null` ＝ 还没解锁 / 取不到。
+   */
+  exportKey: () => Promise<string | null>
   /** 立即同步 */
   syncNow: () => Promise<{ ok: true; packs: number } | { ok: false; reason: string }>
   /** 上次同步时刻（毫秒）；`null` ＝ 从没同步过 */
@@ -62,9 +74,17 @@ export class SyncFace {
     this.root.className = 'sync-face'
   }
 
+  /**
+   * **挂载时先取一次状态再画**。
+   *
+   * 不取的话，第一次进这个面看到的是「未生成钥匙」——即使钥匙早就有了。
+   * 状态是**异步**来的（问主进程），所以先画一帧「载入中」，拿到再重画：
+   * 用户看到的是「正在读」，不是「你没有钥匙」这个错结论。
+   */
   mount(host: HTMLElement): void {
     host.replaceChildren(this.root)
     this.render()
+    void this.deps.refresh().then(() => this.render())
   }
 
   dispose(): void {
@@ -220,10 +240,14 @@ export class SyncFace {
         show.dataset.syncKey = 'show-recovery'
         show.textContent = t('ui.sync.keyShowRecovery')
         show.addEventListener('click', () => {
-          const code = this.deps.exportKey()
-          if (!code) return
-          this.shown = { code, fresh: false }
-          this.render()
+          void this.deps.exportKey().then((text) => {
+            if (!text) return
+            // 导出材料是 JSON（含 code）；这里只展示恢复码那一段
+            const code = recoveryCodeOf(text)
+            if (!code) return
+            this.shown = { code, fresh: false }
+            this.render()
+          })
         })
         const exp = document.createElement('button')
         exp.type = 'button'
@@ -231,10 +255,11 @@ export class SyncFace {
         exp.dataset.syncKey = 'export'
         exp.textContent = t('ui.sync.keyExport')
         exp.addEventListener('click', () => {
-          const text = this.deps.exportKey()
-          if (!text) return
-          void navigator.clipboard?.writeText(text)
-          this.deps.toast?.(t('ui.sync.keyExport'), 'ok')
+          void this.deps.exportKey().then((text) => {
+            if (!text) return
+            void navigator.clipboard?.writeText(text)
+            this.deps.toast?.(t('ui.sync.keyExport'), 'ok')
+          })
         })
         row.append(show, exp)
         sec.append(row)
@@ -397,6 +422,21 @@ export class SyncFace {
     h.textContent = t(title)
     sec.append(h)
     return sec
+  }
+}
+
+/**
+ * 从导出材料里取恢复码。
+ *
+ * 导出是 JSON（`{v, kid, code, key, createdAt}`）；「查看恢复码」只要 `code` 那一段。
+ * 认不出 ⇒ `null`（不猜：展示一段错的东西比不展示更糟）。
+ */
+export function recoveryCodeOf(exported: string): string | null {
+  try {
+    const v = JSON.parse(exported) as { code?: unknown }
+    return typeof v.code === 'string' && v.code !== '' ? v.code : null
+  } catch {
+    return null
   }
 }
 

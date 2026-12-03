@@ -20,6 +20,7 @@ import type { Op } from '../src/core/kb/types.ts'
 import type { CellValue, CellVersion } from '../src/core/sync/cells.ts'
 import { SyncEngine, parsePackName, type LocalLibrary, type RemoteStore, type Sealer, type SyncBookkeeping } from '../src/core/sync/engine.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
+import type { Pack } from '../src/core/sync/pack.ts'
 import type { BookkeepingDelta, BookkeepingSnapshot } from '../src/core/sync/engine.ts'
 import type { BlockPlace } from '../src/core/sync/pack.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
@@ -63,6 +64,10 @@ class MemoryStore implements RemoteStore {
   /** 供断言用：某个对象的字节 */
   raw(name: string): Uint8Array | undefined {
     return this.objects.get(name)
+  }
+  /** 供断言用：包名（`dev/*/log/*`） */
+  packs(): string[] {
+    return this.names().filter((n) => /\/log\/\d{12}$/.test(n))
   }
   /** 供断言用：总字节数 */
   size(): number {
@@ -355,4 +360,41 @@ test('软删：A 删块，B 拉到后也进回收站', async () => {
   const applied = forestB.undoLookup().get('b1')
   assert.ok(applied, 'B 必须有这块（在回收站里）')
   assert.ok(applied!.props?._deletedAt !== undefined, '必须也进了回收站')
+})
+
+/* ---------------- 因果证据：格的 seq 必须等于它所在包的 seq ---------------- */
+
+test('格的 seq 等于包的 seq（否则「谁看到过谁」全错）', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('第一轮'))))
+  await a.engine.push(() => a.clock.tick())
+
+  a.kb.tx((tx) => tx.patch('b2', (blk) => writeBlockContent(blk, textRuns('第二轮'))))
+  await a.engine.push(() => a.clock.tick())
+
+  // 解出两个包，检查每个格里的 seq 与包自己的 seq 一致
+  const names = remote.packs()
+  assert.equal(names.length, 2, '两轮应产生两个包')
+  const keys = deriveSubkeys(rootKey)
+  const seen: number[] = []
+  for (const name of names) {
+    const parsed = parsePackName(name)!
+    const bytes = remote.raw(name)!
+    const r = open(keys, 'pack', 1, bytes, { dev: parsed.dev, seq: parsed.seq })
+    assert.equal(r.ok, true)
+    const pack = JSON.parse(new TextDecoder().decode((r as { plain: Uint8Array }).plain)) as Pack
+    seen.push(pack.seq)
+    for (const c of pack.cells) {
+      /**
+       * 这是那条 bug 的判据：所有格都写 `seq: 1` 时，别人见过任何一个包之后
+       * 这些格就被判成「已被看到」⇒ 永远被遮蔽 ⇒ 静默丢改动。
+       */
+      assert.equal(c.v.seq, pack.seq, `格 ${c.key} 的 seq 必须等于包 ${pack.seq} 的 seq`)
+    }
+  }
+  assert.deepEqual(seen.sort(), [1, 2], '两轮的包序号必须是 1 和 2')
 })

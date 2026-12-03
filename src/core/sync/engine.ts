@@ -29,7 +29,7 @@
 import type { Block } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
 import type { Op } from '../kb/types.ts'
-import type { CellValue, CellVersion } from './cells.ts'
+import type { CellValue, CellVersion, Hlc } from './cells.ts'
 import { cellsOfBlock, cellsOfForest, mergeCtx, PACK_FORMAT, type BlockPlace, type Pack } from './pack.ts'
 import { mergeCells, type PackCtx } from './merge.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
@@ -257,14 +257,20 @@ export class SyncEngine {
   /**
    * **把本地脏格打包发上去**。
    *
-   * `tick` 由调用方给（生成这一批格的版本）：它必须是**本地时钟的下一次 tick**，
+   * `tick` 由调用方给（生成这一批的**时钟**）：它必须是本地时钟的下一次 tick，
    * 而且整批共用一个——一次 flush 是一次事件，不是 N 次。
+   *
+   * ⚠️ **包的 `seq` 由引擎填，不由调用方给**。格的版本里那个 `seq` 是**因果证据**
+   * （`ctx[dev] >= seq` 判「谁看到过谁」），它必须等于「这一格所在的包的序号」。
+   * 让调用方给会让两者分叉：所有格都写 `seq: 1` 时，别人见过**任何一个**包之后
+   * 这些格就全被判成「已被看到」，于是它们永远被遮蔽——静默丢改动。
    */
-  async push(tick: () => CellVersion): Promise<PushResult> {
+  async push(tick: () => Hlc): Promise<PushResult> {
     const snap = await this.bookSnapshot()
     const forest = this.lib.forest()
     const places = this.lib.places()
-    const v = tick()
+    const seq = this.nextSeq
+    const v: CellVersion = { hlc: tick(), seq }
 
     const cells: CellValue[] =
       this.base === null
@@ -286,7 +292,6 @@ export class SyncEngine {
 
     if (cells.length === 0) return { pushed: false, seq: this.nextSeq - 1, cells: 0 }
 
-    const seq = this.nextSeq
     const pack: Pack = {
       f: PACK_FORMAT,
       dev: this.opts.dev,

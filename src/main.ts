@@ -1185,8 +1185,22 @@ const syncStatusCache: { hasKeyState: boolean; unlocked: boolean; lastSyncAt: nu
   lastSyncAt: null,
   keychainSecure: true,
 }
-/** 导出文本缓存（用户点「导出」时问一次；不常驻） */
-let exportKeyCache: string | null = null
+/**
+ * **取导出材料**（每次现问主进程，不缓存）。
+ *
+ * 不缓存是有意的：它含恢复码明文，留在渲染层内存里越久越糟。
+ * 用户点一次、拿一次、用它一次，然后就该被 GC。
+ */
+async function fetchExportKey(): Promise<string | null> {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.syncExportKey) return null
+  try {
+    const r = (await bridge.syncExportKey()) as { ok?: boolean; text?: string | null } | undefined
+    return r?.ok && typeof r.text === 'string' ? r.text : null
+  } catch {
+    return null
+  }
+}
 
 async function refreshSyncStatus(): Promise<void> {
   const bridge = LIBRARY_BRIDGE
@@ -1250,8 +1264,11 @@ async function runSyncOnce(): Promise<{ ok: true; packs: number } | { ok: false;
   const engine = buildSyncEngine(bridge)
   if (!engine) return { ok: false, reason: 'no-engine' }
   try {
-    // 包的 `seq` 由引擎自己管（它是「这台设备写到第几个包」，不是调用方的事）
-    await engine.push(() => ({ hlc: syncClock.tick(), seq: 1 }))
+    /**
+     * 只给**时钟**：包的 `seq` 由引擎填（它同时是格版本里的因果证据，
+     * 两者必须同源——见 `SyncEngine.push` 的注释）。
+     */
+    await engine.push(() => syncClock.tick())
     const pulled = await engine.pull()
     await bridge.syncMarkSynced?.(Date.now())
     return { ok: true, packs: pulled.packs + 1 }
@@ -1325,6 +1342,23 @@ function placesOfForest(forest: readonly Block[]): Map<string, { parent: string 
 /** 上一次推给主进程的连接器 id 集合（用来算「哪些被删了」，好吊销凭据） */
 let knownConnectorIds: string[] = []
 
+/**
+ * **把已有的连接器推一次**（启动时）。
+ *
+ * 为什么需要它：`patchConnectors` 只在**改动之后**推。没有这一步，老连接器
+ * 在新会话里永远到不了主进程——主进程的集合是空的，于是同步一直说
+ * 「还没选连接器」，而设置面明明列着那条。
+ *
+ * 不推凭据：凭据已在钥匙串里（上一次会话写进去的），不需要每次启动重传。
+ */
+async function pushConnectorsOnBoot(): Promise<void> {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.syncSetConnectors) return
+  const state = prefs().connectors
+  knownConnectorIds = state.records.map((r) => r.id)
+  await bridge.syncSetConnectors(state)
+}
+
 const syncFaceDeps = (): SyncFaceDeps => {
   const bridge = LIBRARY_BRIDGE
   const noBridge = bridge?.syncStatus === undefined
@@ -1342,6 +1376,7 @@ const syncFaceDeps = (): SyncFaceDeps => {
         unlocked: status.unlocked,
       }
     },
+    refresh: () => refreshSyncStatus(),
     connectors: () => prefs().connectors,
     selectConnector: (id) => {
       librarySyncConnector(id ?? undefined)
@@ -1367,7 +1402,7 @@ const syncFaceDeps = (): SyncFaceDeps => {
         reason: reason === 'bad-code' || reason === 'wrong-library' ? reason : 'wrong-code',
       }
     },
-    exportKey: () => exportKeyCache,
+    exportKey: () => fetchExportKey(),
     syncNow: async () => {
       /**
        * **引擎在渲染层跑**（协议要理解「格」，而模型在渲染层）。
@@ -1382,6 +1417,16 @@ const syncFaceDeps = (): SyncFaceDeps => {
     toast: (text, kind) => app.toast(text, kind),
   }
 }
+
+/**
+ * **启动时把同步那侧的账对齐一次**：连接器推给主进程、状态问一次。
+ *
+ * 两件都不阻塞启动（`void`）：同步不是启动的必要条件，它坏了不该让应用打不开。
+ * 但**必须在这里做**——否则「设置面列着连接器、同步面说没有」这个错位
+ * 要等用户手动改一次连接器才消失。
+ */
+void pushConnectorsOnBoot()
+void refreshSyncStatus()
 
 const surface = setupSurface({
   kb,
