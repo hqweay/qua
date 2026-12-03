@@ -306,6 +306,90 @@
   animation: overlay-in var(--ui-dur-2) var(--ui-ease-out);
 }
 
+/*
+  **冲突浮层**：一条冲突一张卡，两栏并排对照。
+  宽度按「两栏各 240 起」定（`.popover` 的 380 上限装不下两栏正文），
+  高度交给各栏自己的 `max-height`＋滚动——卡可以长，浮层不该顶出视口。
+*/
+.popover.conflict-popover {
+  max-width: 560px;
+  width: max-content;
+  min-width: 320px;
+}
+.conflict-popover-title {
+  margin: 0 0 var(--ui-gap-3);
+  font-size: var(--ui-fs-sm);
+  font-weight: 600;
+  color: var(--ui-text);
+}
+.conflict-card + .conflict-card {
+  margin-top: var(--ui-gap-4);
+  padding-top: var(--ui-gap-4);
+  border-top: 1px solid var(--ui-border-subtle);
+}
+.conflict-card-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-gap-3);
+  margin-bottom: var(--ui-gap-2);
+  font-size: var(--ui-fs-xs);
+  font-weight: 600;
+  color: var(--ui-text-secondary);
+}
+.conflict-card-note {
+  font-weight: 400;
+  color: var(--ui-text-tertiary);
+}
+.conflict-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--ui-gap-3);
+}
+.conflict-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+}
+.conflict-col-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-gap-2);
+  margin-bottom: var(--ui-gap-1);
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
+.conflict-col-name {
+  font-weight: 600;
+}
+.conflict-col-device {
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-xs);
+}
+.conflict-col-body {
+  /* 两版都可能有长正文：栏内滚动，不让一条冲突把浮层顶出视口 */
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ui-text);
+}
+.conflict-col-time {
+  margin-top: var(--ui-gap-1);
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
+.conflict-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+  margin-top: var(--ui-gap-3);
+  justify-content: flex-end;
+}
+
 /* 备注浮窗：抬头（引文快照＋「在侧栏打开」）＋ 单块编辑身体。写作面就地弹，收集在侧栏 */
 .note-popover-head {
   display: flex;

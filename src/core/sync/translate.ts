@@ -172,7 +172,14 @@ export function cellsToOps(
      */
     if (conflictCells.length > 0) {
       const next = foldConflictCells(entriesOf(block), conflictCells)
-      ops.push({ e: 'prop', block: id, name: CONFLICTS_PROP, op: 'set', value: next, at: atOf(conflictCells[0]!) })
+      /**
+       * **折回空集 ⇒ 删键，不写 `[]`**：本地解决冲突走的是 `clearProp`（属性袋不留空壳），
+       * 这里若写 `_conflicts: []`，两台设备的块就一个「键在、值是空数组」、一个「键不在」——
+       * 功能等价、指纹不等价，而指纹是收敛判据（实测：`sync-conflicts` 的跨设备收敛断言
+       * 在「两个都留」那条上红过）。
+       */
+      if (next.length === 0) ops.push({ e: 'prop', block: id, name: CONFLICTS_PROP, op: 'delete', at: atOf(conflictCells[0]!) })
+      else ops.push({ e: 'prop', block: id, name: CONFLICTS_PROP, op: 'set', value: next, at: atOf(conflictCells[0]!) })
     }
 
     /**

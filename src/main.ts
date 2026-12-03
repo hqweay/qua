@@ -52,6 +52,7 @@ import { setupRetrieval } from './app/wiring/retrieval.ts'
 import { setupViewMenus } from './app/wiring/view-menus.ts'
 import { createEditorEvents } from './app/wiring/editor-events.ts'
 import { setupClipboard } from './app/wiring/clipboard.ts'
+import { setupConflicts } from './app/wiring/conflicts.ts'
 import { setupAxis } from './app/wiring/axis.ts'
 import { installTooltips } from './ui/overlay/tip.ts'
 import { setupSurface } from './app/wiring/surface.ts'
@@ -2165,6 +2166,20 @@ const clipboard = setupClipboard({
   getEd: () => ed,
 })
 
+/**
+ * **冲突解决**（行尾徽章的浮层）：读记录、翻人话、算「两个都留」的落点、开事务。
+ *
+ * 放在 `app` 字面量之前：`app.openConflictPopover` 只是它的转发；`runTx` 已在上面就位。
+ */
+const conflicts = setupConflicts({
+  kb,
+  run: (fn) => void runTx(fn),
+  layers,
+  project: (b, into) => fillBlockText(into, b, (id) => blocks.find(id), assetViewOf, markAssetMissing, projectionRefMeta),
+  refLabel: (id) => refLabelOf(id),
+  shortId,
+})
+
 const viewMenus = setupViewMenus({
   ws,
   blocks,
@@ -2303,6 +2318,9 @@ const app: App = {
       },
     )
   },
+
+  /** 冲突浮层：内容与落点都归 `app/wiring/conflicts.ts`，这里只是门面转发（命令 handler 不碰 DOM） */
+  openConflictPopover: (blockId) => conflicts.open(blockId),
 
   /**
    * **一步撤销**（命令分组 API 的历史语义）：组内所有写入共用一个撤销条目。

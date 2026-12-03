@@ -311,9 +311,11 @@ export function rowHasEmbedViewBody(b: Block, find: FindBlock): boolean {
  * 本文件从那里再导出，**对外的符号名不变**（消费方 import 不用动）。
  */
 export {
+  CONFLICT_BADGE_ATTR,
   REF_BADGE_ATTR,
   applyMarkColor,
   liveRefBadgeOf,
+  makeConflictBadgeEl,
   makeRefBadgeEl,
   makeRunEl,
   makeTagChipEl,
@@ -492,12 +494,13 @@ export function fillBlockText(
 export function makeTagsEl(
   b: Block,
   find?: FindBlock,
-  extra?: HTMLElement | null,
+  trailing?: readonly (HTMLElement | null)[],
   onReorder?: (orderedFull: string[]) => void,
 ): HTMLElement | null {
   if (!find) return null
   const tags = [...tagIdsOf(b)].filter((tagId) => find(tagId))
-  if (tags.length === 0 && !extra) return null
+  const extras = (trailing ?? []).filter((x): x is HTMLElement => x !== null)
+  if (tags.length === 0 && extras.length === 0) return null
   const el = document.createElement('span')
   el.className = 'blk-tags'
   el.contentEditable = 'false'
@@ -541,7 +544,7 @@ export function makeTagsEl(
       if (full !== null) onReorder!(full)
     })
   }
-  if (extra) el.appendChild(extra)
+  for (const x of extras) el.appendChild(x)
   return el
 }
 
@@ -815,8 +818,8 @@ export function makeBlockEl(
     folded?: FoldState
     gutter?: readonly GutterField[]
     find?: FindBlock
-    /** 行尾引用数徽标（派生、0 次不画）：与标签 chip 同槽，排在最右 */
-    refBadge?: HTMLElement | null
+    /** 行尾派生徽标（引用数／冲突数…，0 个不画）：与标签 chip 同槽，按顺序排在最右 */
+    trailing?: readonly (HTMLElement | null)[]
     /** 标签 chips 拖拽重排的落点（≥2 枚才可拖）：收并回内联位次后的完整归属序，由编辑器写回 */
     onReorderTags?: (blockId: string, orderedIds: string[]) => void
     context?: readonly Block[]
@@ -1660,7 +1663,7 @@ export function makeBlockEl(
   const tags = makeTagsEl(
     b,
     opts.find,
-    opts.refBadge,
+    opts.trailing,
     opts.onReorderTags ? (full) => opts.onReorderTags!(b.id, full) : undefined,
   )
   /**

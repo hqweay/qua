@@ -36,6 +36,7 @@ import type { BlockPlace } from '../src/core/sync/pack.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import { entriesOf, conflictCellKey, type ConflictEntry } from '../src/core/sync/conflicts.ts'
+import { applyResolution } from '../src/core/sync/resolve.ts'
 
 /* ------------------------------------------------------------ 三个假件 */
 
@@ -388,4 +389,50 @@ test('相邻块不受牵连：只有被并发改的那块带冲突记录', async
 
   assert.equal(conflictsOf(forestA, 'b2').length, 0, '邻居块不该有冲突记录')
   assert.equal(textOf(forestA, 'b2'), '邻居', '邻居正文原样')
+})
+
+test('解决冲突（两个都留）跨设备收敛：条目清空，另一台也看见新兄弟块', async () => {
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 2000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 1000 })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
+  b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.push(() => b.clock.tick())
+  await a.engine.pull()
+  await b.engine.pull()
+  assert.equal(conflictsOf(forestA, 'b1').length, 1, '先确认冲突存在')
+
+  // A 决定「两个都留」：新兄弟块插在原块之后，条目摘掉
+  const live = forestA.undoLookup().get('b1')!
+  const entry = entriesOf(live)[0]!
+  const at = forestA.blocks.findIndex((x) => x.id === 'b1')
+  a.kb.tx((tx) => applyResolution(tx, { block: live, entry, action: 'both', place: { parentId: null, index: at + 1 } }))
+
+  assert.equal(conflictsOf(forestA, 'b1').length, 0, 'A 上冲突已解决')
+  assert.equal(forestA.blocks.length, 3, 'A 多出一个兄弟块')
+
+  // 推给 B：B 拉到的是「条目删除 ＋ 新块 genesis」两件事
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.pull()
+
+  assert.equal(conflictsOf(forestB, 'b1').length, 0, 'B 上的冲突也清掉了（删除是同步的格）')
+  assert.equal(forestB.blocks.length, 3, 'B 也看见那个新兄弟块')
+  const texts = forestB.blocks.map((x) => plainText(x.content)).sort()
+  assert.deepEqual(texts, ['B 版', 'A 版', '邻居'].sort(), '两版都在，原块仍是赢家那份')
+  /**
+   * **不比整树指纹**：`modified` 是「最后一次改动时刻」，A 摘 `_conflicts` 时刷新了它，
+   * 而按既有口径**属性写入不产生正文格**（`pack.ts` 的「正文格只看内容变没变」），
+   * 这个时刻本来就不随格同步。收敛的是**内容与属性**：逐块比。
+   */
+  const shapeOf = (forest: typeof forestA) =>
+    forest.blocks.map((b) => ({
+      id: b.id,
+      content: plainText(b.content),
+      props: Object.fromEntries(Object.entries(b.props ?? {}).filter(([k]) => k !== '_conflicts')),
+    }))
+  assert.deepEqual(shapeOf(forestB), shapeOf(forestA), '两台收敛到同一份内容与属性')
 })

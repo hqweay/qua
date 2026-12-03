@@ -49,11 +49,12 @@ import { HeightCache } from './height-cache.ts'
 import { RowHeightIndex } from './height-index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { assetViewOf, markAssetMissing } from '../asset-views.ts'
-import { LINE_H, fillBlockText, inlineBodyKind, makeBlockEl, makeInsertMark, makeRefBadgeEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, visibleRowHeight } from './block-dom.ts'
+import { LINE_H, fillBlockText, inlineBodyKind, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, visibleRowHeight } from './block-dom.ts'
 import { spanAt, offsetAtPoint, rangeAtSpan, paintHits, clearHits } from './hit-paint.ts'
 import type { AnnoHitSpan } from './anno-hover.ts'
 import { inputSession } from './input-session.ts'
 import type { BlockEditor } from './editor.ts'
+import { entriesOf } from '../../core/sync/conflicts.ts'
 
 export class RenderOps {
   constructor(private readonly ed: BlockEditor) {}
@@ -1262,12 +1263,18 @@ export class RenderOps {
         gutter,
         find,
         /**
-         * **行尾引用数徽标**：读共享 store 的入向边表（索引查表，不是全库扫描），
-         * 与浮层列表、引用栏抬头共用 `core/views/ref-sources.ts` 那一份聚合。
+         * **行尾派生徽标**（同一格、按序）：引用数读共享 store 的入向边表（索引查表，
+         * 不是全库扫描），与浮层列表、引用栏抬头共用 `core/views/ref-sources.ts` 那一份聚合；
+         * 冲突数读块自己的 `_conflicts`（`entriesOf`，纯函数）。
+         *
          * 放在构造渲染参数里而不是 `ViewEvents`：编辑器**构造时就画首帧**，
          * 事件表那时还没赋上（同 `assetView` 那条实测过的坑）。
          */
-        refBadge: makeRefBadgeEl(r.block.id, refSourcesOf(this.ed.badgeSourcesOf(r.block.id))),
+        trailing: [
+          makeRefBadgeEl(r.block.id, refSourcesOf(this.ed.badgeSourcesOf(r.block.id))),
+          // 冲突徽章只在「这一块真有未决冲突」时存在；点击经编辑器的公开入口（补编辑边界）
+          makeConflictBadgeEl(r.block.id, entriesOf(r.block).length, (id) => this.ed.openConflictBadge(id)),
+        ],
         // 行尾标签 chips 拖拽重排：写回走同一份 reorderTags（只许换序，一笔撤销）
         onReorderTags: (blockId, orderedIds) => {
           void this.ed.reorderTags(blockId, orderedIds)

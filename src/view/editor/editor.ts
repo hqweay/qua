@@ -415,6 +415,16 @@ export interface ViewEvents {
    */
   refCountClick?: (hostId: string, mods: RefClickMods, el?: HTMLElement) => void
   /**
+   * **点了行尾冲突徽章**：就地打开「这一块有哪几处两版」的对照浮层。
+   *
+   * 与 `refCountClick` 同族（关于本块的派生记号，留在原地展开），但不是同一件事：
+   * 引用数是「谁提到我」，冲突是「这一格有两版要决」。
+   * 只报块 id：浮层的锚点按 id 现找那一枚徽章（矩形快照记不住自己指向谁，
+   * 而徽章随行重画是常态）。
+   * ⚠️ 未接 ⇒ 徽章不生成点击面（`makeConflictBadgeEl` 的既有口径：不画点了没反应的件）。
+   */
+  conflictClick?: (blockId: string) => void
+  /**
    * **点实例的字段手柄**（图标槽 hover 换手后的 chevron）：打开这条记录的字段卡。
    *
    * 与 `refClick` 分开：那是「去哪」，这是「就地改字段」。
@@ -2638,6 +2648,19 @@ export class BlockEditor {
   private commitLeavingLine(except?: string): void {
     const from = this.caretBlock() ?? this.editBase?.id ?? null
     if (from && from !== except) this.commitEdit(from)
+  }
+
+  /**
+   * **点冲突徽章**：先交出当前行的编辑期，再交给装配层开浮层。
+   *
+   * 为什么需要这个公开入口而不是在 `render-ops` 里直接调 `events.conflictClick`：
+   * 徽章自己收下 click（`stopPropagation`，同语言徽章／折叠键），所以外层的事件表
+   * 根本看不见这次点击——编辑边界得由**同一处**显式补上，否则「敲完字直接点徽章」
+   * 这条路上修改时间会停在上一处（与 `onRefCountClick` 同一个坑）。
+   */
+  openConflictBadge(blockId: string): void {
+    this.commitLeavingLine()
+    this.events.conflictClick?.(blockId)
   }
 
   commitEdit(id: string): { ok: true } | { ok: false; conflict: Block } {

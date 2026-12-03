@@ -3332,6 +3332,25 @@
   text-underline-offset: 2px;
 }
 /*
+  **冲突徽章**：与引用数同槽（`.blk-tags`），走 `.tag-chip` 的几何，只换颜色与手感。
+  色走 `--ui-warn`（两版并存是「要你看一眼」，不是错误也不是危险）；
+  悬停不要下划线——它不导航，点开的是本块的对照浮层。
+*/
+.tag-chip.conflict-badge {
+  --chip-c: var(--ui-warn);
+  --chip-bg: var(--ui-warn-border);
+  gap: var(--ui-gap-1);
+}
+.tag-chip.conflict-badge:hover {
+  color: var(--ui-warn);
+  text-decoration: none;
+}
+.tag-chip.conflict-badge .ico {
+  inline-size: var(--ui-icon-sm);
+  block-size: var(--ui-icon-sm);
+}
+
+/*
   **块标签 chip 的字段三角**：0-cell 的行尾 chrome，不占正文 ⇒ 常驻。
   chip 本体仍走 109 打开标签类；三角是内部独立命中区，开宿主块在这枚标签下的字段卡。
   只有标签声明了字段时才生成（没有 body 就没有披露）。

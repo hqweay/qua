@@ -695,6 +695,8 @@ function viewEvents(
     tagFields: (hostId, tagId, el) => getPopovers().handleTagFields(hostId, tagId, el),
     /** 行尾引用数徽标：不弹预览，zoom 到本体并打开底部反链栏（预览归 hover） */
     refCountClick: (id) => refPeek.openAtBar(id),
+    /** 行尾冲突徽章：打开「哪几处两版、各留哪一版」的浮层（浮层归装配层，这里只转发） */
+    conflictClick: (blockId) => getApp().openConflictPopover(blockId),
     /**
      * **资产此刻的样子**：所有编辑器实例共用这一个函数，于是同一张图在
      * 正文／挂载区／查询结果／侧槽里长得一样（同一份答案，不是四份实现）。

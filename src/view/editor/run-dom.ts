@@ -372,3 +372,44 @@ export function liveRefBadgeOf(el: HTMLElement, hostId: string): HTMLElement | n
   }
   return null
 }
+
+/** 冲突徽章宿主块的 id（事件层与浮层锚点都按它找**当前那一枚**，不缓存节点） */
+export const CONFLICT_BADGE_ATTR = 'conflictFor'
+
+/**
+ * **冲突徽章**：这一块有并发改动没解决时，行尾常显的一枚记号。
+ *
+ * 为什么和引用数同槽（`.blk-tags`）而不是新开一格：它属于**名字那一行**，
+ * 且必须排在身体之前——那条判据与引用数完全同形，槽已经满足，不需要第二种行形。
+ *
+ * 为什么**必须有图标**：槽里已经有一枚纯数字的引用数，两枚裸数字并排读不出谁是谁。
+ * `git-compare` 是「两版对照」的现成图形，数字只说「有几条要决」。
+ *
+ * ⚠️ 只带 `data-conflict-for`：不带 `data-ref-to`（那不是「去某处」），
+ *    也不带 `data-tag-id`（会被右键菜单当成标签 chip）。
+ * ⚠️ 点击由**自己**收下（同语言徽章／折叠键）：行级 chrome 是 `contenteditable=false`，
+ *    不 `stopPropagation` 就会被外层编辑器的点击委托当成「点到了块里」。
+ */
+export function makeConflictBadgeEl(blockId: string, count: number, onOpen?: (blockId: string) => void): HTMLElement | null {
+  if (count === 0) return null
+  const el = document.createElement('span')
+  el.className = 'tag-chip conflict-badge'
+  el.dataset[CONFLICT_BADGE_ATTR] = blockId
+  el.contentEditable = 'false'
+  el.setAttribute('role', 'button')
+  const tip = t('ui.conflict.badgeTip', { count })
+  el.dataset.tip = tip
+  el.setAttribute('aria-label', tip)
+  el.appendChild(createIcon('git-compare', 'sm'))
+  el.appendChild(document.createTextNode(String(count)))
+  // 没接浮层就不画一枚点了没反应的件（静态投影面不接）
+  if (onOpen) {
+    el.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      onOpen(blockId)
+    })
+  }
+  return el
+}
+
