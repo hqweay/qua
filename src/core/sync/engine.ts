@@ -61,12 +61,20 @@ export interface RemoteStore {
   delete(name: string): Promise<void>
 }
 
-/** **封印**：加解密。主进程用 libsodium 实现；测试可以用它，也可以用假实现。 */
+/**
+ * **封印**：加解密。
+ *
+ * ⚠️ **异步**：密钥住主进程（可达面最小），引擎住渲染层（模型在那边），
+ * 所以每一次加解密都是一次跨进程往返。做成异步是这个事实的直接表达，
+ * 不是「为了统一而统一」——同步签名会让跨进程实现只能靠阻塞等待。
+ *
+ * 成本口径：一次 push／一个远端包各一次调用，**与格数无关**（包是批量单位）。
+ */
 export interface Sealer {
-  sealContent(kind: 'blob', epoch: number, plain: Uint8Array): { name: string; bytes: Uint8Array }
-  openContent(kind: 'blob', epoch: number, bytes: Uint8Array, expectName?: string): Uint8Array | null
-  sealUnique(kind: 'pack' | 'snapshot', epoch: number, dev: string, seq: number, plain: Uint8Array): { name: string; bytes: Uint8Array }
-  openUnique(kind: 'pack' | 'snapshot', epoch: number, bytes: Uint8Array, dev: string, seq: number): Uint8Array | null
+  sealContent(kind: 'blob', epoch: number, plain: Uint8Array): Promise<{ name: string; bytes: Uint8Array }>
+  openContent(kind: 'blob', epoch: number, bytes: Uint8Array, expectName?: string): Promise<Uint8Array | null>
+  sealUnique(kind: 'pack' | 'snapshot', epoch: number, dev: string, seq: number, plain: Uint8Array): Promise<{ name: string; bytes: Uint8Array }>
+  openUnique(kind: 'pack' | 'snapshot', epoch: number, bytes: Uint8Array, dev: string, seq: number): Promise<Uint8Array | null>
 }
 
 /**
@@ -85,16 +93,39 @@ export interface Sealer {
  * 结果要么本地永远赢（远端改动进不来），要么按顺序随机——两种都是错的。
  */
 export interface SyncBookkeeping {
+  /**
+   * **开一次库**：把「因果上下文 ＋ 游标 ＋ 每格版本」整份读进内存。
+   *
+   * 为什么整份读而不是按需问：合并每处理一格就要问一次 `versionOf`／`ctxOf`，
+   * 跨进程的话那是 O(格数) 次往返。整份读把边界成本压到**一次**，
+   * 与库体量脱钩——与存储层「一次编辑只写动过的那几行」同一条纪律。
+   */
+  load(): Promise<BookkeepingSnapshot>
+  /**
+   * **一轮同步末写回一次**（只写变了的那些）。
+   *
+   * 为什么不是每记一格写一次：同上，O(格数) 次往返。而且同步是批量的——
+   * 中途崩了重来一轮即可（写回是幂等的）。
+   */
+  flush(delta: BookkeepingDelta): Promise<void>
+}
+
+/** 簿记的只读快照（纯内存；合并全靠它，不再跨进程） */
+export interface BookkeepingSnapshot {
   /** 某个包的游标向量；`undefined` ＝ 没收到过（合并按「没看到」处理） */
   ctxOf(dev: string, seq: number): PackCtx | undefined
-  /** 记下收到的包 */
-  recordPack(dev: string, seq: number, ctx: PackCtx): void
   /** 我已应用到哪个水位（每设备最大 seq） */
   cursors(): PackCtx
   /** 本地这一格的最后应用版本；从没应用过 ⇒ `undefined` */
   versionOf(cellKey: string): CellVersion | undefined
-  /** 记下「这一格现在是这个版本」（应用之后调） */
-  recordVersion(cellKey: string, v: CellVersion): void
+}
+
+/** 一轮同步要写回的增量（与快照的形状对称：只有新增/变化） */
+export interface BookkeepingDelta {
+  /** 这一轮收到的包：`(dev, seq) → cur` */
+  packs: { dev: string; seq: number; cur: PackCtx }[]
+  /** 这一轮变过的格：`cellKey → 新版本` */
+  versions: { key: string; v: CellVersion }[]
 }
 
 /** **本地库**：引擎需要的全部读面与唯一写面。 */
@@ -145,6 +176,10 @@ export class SyncEngine {
   private readonly store: RemoteStore
   private readonly sealer: Sealer
   private readonly book: SyncBookkeeping
+  /** 开库读进来的簿记快照（合并全程用它，不再跨进程） */
+  private snap: BookkeepingSnapshot | null = null
+  /** 这一轮要写回的增量（flush 时一次交出去） */
+  private delta: BookkeepingDelta = { packs: [], versions: [] }
   private readonly lib: LocalLibrary
   private readonly opts: SyncOptions
   /** 下一次 push 用的序号 */
@@ -167,6 +202,38 @@ export class SyncEngine {
     this.nextSeq = 1
   }
 
+  /**
+   * **确保簿记快照已就位**（开库读一次）。
+   *
+   * 为什么懒读而不是构造时读：构造发生在装配阶段，那时库可能还没开；
+   * 而每次同步前读一次也足够便宜（一次往返）。
+   */
+  private async bookSnapshot(): Promise<BookkeepingSnapshot> {
+    if (!this.snap) this.snap = await this.book.load()
+    return this.snap
+  }
+
+  /** 记下「这一格的版本变成了 v」（增量，flush 时写回） */
+  private rememberVersion(key: string, v: CellVersion): void {
+    const i = this.delta.versions.findIndex((x) => x.key === key)
+    if (i >= 0) this.delta.versions[i] = { key, v }
+    else this.delta.versions.push({ key, v })
+  }
+
+  /** 记下「收到了这个包」 */
+  private rememberPack(dev: string, seq: number, cur: PackCtx): void {
+    this.delta.packs.push({ dev, seq, cur })
+  }
+
+  /** **把这一轮的增量写回**（一轮同步结束时调一次） */
+  async commit(): Promise<void> {
+    if (this.delta.packs.length === 0 && this.delta.versions.length === 0) return
+    await this.book.flush(this.delta)
+    this.delta = { packs: [], versions: [] }
+    // 快照要跟上刚写回的内容，否则同一会话的下一轮会读到旧值
+    this.snap = await this.book.load()
+  }
+
   /** 这台设备的包前缀（`dev/<hmac>/log/`；这里用明文 dev 便于测试观察） */
   private prefixOf(dev: string): string {
     return `dev/${dev}/log/`
@@ -182,9 +249,9 @@ export class SyncEngine {
    * `book.cursors()` 只回答「我收到了谁」；这里回答「我收到了谁 ＋ 我写到了哪」，
    * 是两个不同的问题，所以不合并成一个方法。
    */
-  private fullCursors(): PackCtx {
+  private fullCursors(snap: BookkeepingSnapshot): PackCtx {
     const mine = this.nextSeq - 1
-    return mine > 0 ? { ...this.book.cursors(), [this.opts.dev]: mine } : this.book.cursors()
+    return mine > 0 ? { ...snap.cursors(), [this.opts.dev]: mine } : snap.cursors()
   }
 
   /**
@@ -194,6 +261,7 @@ export class SyncEngine {
    * 而且整批共用一个——一次 flush 是一次事件，不是 N 次。
    */
   async push(tick: () => CellVersion): Promise<PushResult> {
+    const snap = await this.bookSnapshot()
     const forest = this.lib.forest()
     const places = this.lib.places()
     const v = tick()
@@ -223,13 +291,13 @@ export class SyncEngine {
       f: PACK_FORMAT,
       dev: this.opts.dev,
       seq,
-      cur: this.fullCursors(),
+      cur: this.fullCursors(snap),
       cells,
       schema: this.opts.schema,
       at: this.opts.now(),
     }
     const plain = new TextEncoder().encode(JSON.stringify(pack))
-    const sealed = this.sealer.sealUnique('pack', this.opts.epoch, this.opts.dev, seq, plain)
+    const sealed = await this.sealer.sealUnique('pack', this.opts.epoch, this.opts.dev, seq, plain)
     await this.store.put(`${this.prefixOf(this.opts.dev)}${String(seq).padStart(12, '0')}`, sealed.bytes)
 
     // 成功之后才推进：半上传不留「本地以为发出去了」的状态
@@ -239,7 +307,9 @@ export class SyncEngine {
      * **本地写出的格也要记版本**：否则下一次 pull 时这些格在本地没有版本，
      * 会被判成「与远端同版本」。push 与 pull 必须走同一本版本账。
      */
-    for (const c of cells) this.book.recordVersion(c.key, c.v)
+    for (const c of cells) this.rememberVersion(c.key, c.v)
+    // 与 pull 同一条纪律：自己收尾，调用方不必知道「增量」这回事
+    await this.commit()
     return { pushed: true, seq, cells: cells.length }
   }
 
@@ -250,7 +320,8 @@ export class SyncEngine {
    * 每设备按游标往后读，字典序即序号序（名字零填充保证）。
    */
   async pull(): Promise<PullResult> {
-    const cursors = this.book.cursors()
+    const snap = await this.bookSnapshot()
+    const cursors = snap.cursors()
     const packs = await this.store.list('dev/')
     const conflicts = new Map<string, CellValue[]>()
     let applied = 0
@@ -266,17 +337,25 @@ export class SyncEngine {
 
       const bytes = await this.store.get(name)
       if (!bytes) continue
-      const plain = this.sealer.openUnique('pack', this.opts.epoch, bytes, dev, seq)
+      const plain = await this.sealer.openUnique('pack', this.opts.epoch, bytes, dev, seq)
       if (!plain) continue // 解不开：不是我们的库，或 epoch 不对——跳过而不是炸掉整轮
       const pack = parsePack(plain)
       if (!pack) continue
 
-      const result = this.applyPack(pack)
+      const result = this.applyPack(pack, snap)
       applied++
       opsApplied += result.ops
       for (const [k, v] of result.conflicts) conflicts.set(k, v)
     }
 
+    /**
+     * **pull 自己收尾**：把这一轮收到的包写回簿记。
+     *
+     * 为什么不让调用方 commit：漏掉它的后果是**下一轮重复应用同一批包**
+     * （游标没推进），而那个 bug 只在「同一会话连跑两次同步」时出现——
+     * 最容易漏测的形状。收在这里，调用方不必知道有「增量」这回事。
+     */
+    await this.commit()
     return { packs: applied, ops: opsApplied, conflicts }
   }
 
@@ -289,8 +368,8 @@ export class SyncEngine {
    * 自己的上下文（`ctxOf` 会返回 undefined ⇒ 保守判成「没看到」⇒ 自己内部的前后编辑
    * 被判成并发）。包里所有格共享 `cur`，所以记一次就够。
    */
-  private applyPack(pack: Pack): { ops: number; conflicts: Map<string, CellValue[]> } {
-    this.book.recordPack(pack.dev, pack.seq, pack.cur)
+  private applyPack(pack: Pack, snap: BookkeepingSnapshot): { ops: number; conflicts: Map<string, CellValue[]> } {
+    this.rememberPack(pack.dev, pack.seq, pack.cur)
 
     // ② 本地这一批块此刻的格（与包的格同键，供合并取候选）
     const localCells: CellValue[] = []
@@ -311,17 +390,17 @@ export class SyncEngine {
        * 簿记里没有（首次同步前）⇒ 用 `ANCIENT`：远端格带着真实版本，于是远端赢。
        * 这是正确方向——本地那份是同步层从没见过的旧状态。
        */
-      const localVersion = this.book.versionOf(c.key) ?? ANCIENT
+      const localVersion = snap.versionOf(c.key) ?? ANCIENT
       localCells.push(...cellsOfBlock(local.block, localVersion, undefined, undefined, p))
     }
 
-    const merged = mergeCells(localCells, pack.cells, (dev, seq) => this.book.ctxOf(dev, seq))
+    const merged = mergeCells(localCells, pack.cells, (dev, seq) => snap.ctxOf(dev, seq))
     // ④ 只翻这一包碰到的格（别的格没变，翻它们只会白写）
     const winners = pack.cells.map((c) => merged.winners.get(c.key)).filter((c): c is CellValue => c !== undefined)
     const { ops } = cellsToOps(winners, (id) => this.lib.lookup(id))
     if (ops.length > 0) this.lib.apply(ops)
     // ⑤ 记下每格现在的版本（下一次合并要用它判本地与远端）
-    for (const [key, cell] of merged.winners) this.book.recordVersion(key, cell.v)
+    for (const [key, cell] of merged.winners) this.rememberVersion(key, cell.v)
 
     return { ops: ops.length, conflicts: merged.conflicts }
   }
@@ -339,20 +418,21 @@ export class SyncEngine {
    * 因为「快照存在」与「日志可以删了」是两件事（后者还要宽限期）。
    */
   async snapshot(fallback: CellVersion): Promise<{ name: string; cells: number; bytes: number }> {
+    const snap = await this.bookSnapshot()
     const seq = this.nextSeq
     const pack = snapshotOf({
       forest: this.lib.forest(),
       places: this.lib.places(),
-      versions: (key) => this.book.versionOf(key),
+      versions: (key) => snap.versionOf(key),
       fallback,
       dev: this.opts.dev,
       seq,
-      cur: this.fullCursors(),
+      cur: this.fullCursors(snap),
       schema: this.opts.schema,
       at: this.opts.now(),
     })
     const plain = new TextEncoder().encode(JSON.stringify(pack))
-    const sealed = this.sealer.sealUnique('snapshot', this.opts.epoch, this.opts.dev, seq, plain)
+    const sealed = await this.sealer.sealUnique('snapshot', this.opts.epoch, this.opts.dev, seq, plain)
     const name = snapshotName(this.opts.dev, seq)
     await this.store.put(name, sealed.bytes)
     this.nextSeq = seq + 1
@@ -369,6 +449,7 @@ export class SyncEngine {
    * 全都没有版本，下一次合并会把整库当成「极旧」再覆盖一遍。
    */
   async bootstrap(): Promise<{ snapshot: boolean; packs: number; ops: number }> {
+    const snap = await this.bookSnapshot()
     const snaps = (await this.store.list('dev/')).filter((n) => parseSnapshotName(n) !== null)
     let usedSnapshot = false
     let ops = 0
@@ -379,10 +460,10 @@ export class SyncEngine {
       const parsed = parseSnapshotName(latest)!
       const bytes = await this.store.get(latest)
       if (bytes) {
-        const plain = this.sealer.openUnique('snapshot', this.opts.epoch, bytes, parsed.dev, parsed.seq)
+        const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, parsed.dev, parsed.seq)
         const pack = plain ? parsePack(plain) : null
         if (pack) {
-          ops += this.applyPack(pack).ops
+          ops += this.applyPack(pack, snap).ops
           usedSnapshot = true
         }
       }
@@ -412,7 +493,7 @@ export class SyncEngine {
       const p = parseSnapshotName(n)!
       const bytes = await this.store.get(n)
       if (!bytes) continue
-      const plain = this.sealer.openUnique('snapshot', this.opts.epoch, bytes, p.dev, p.seq)
+      const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, p.dev, p.seq)
       const pack = plain ? parsePack(plain) : null
       if (pack) coverage.push({ dev: pack.dev, seq: pack.seq, cur: pack.cur, at: pack.at })
     }
@@ -424,7 +505,7 @@ export class SyncEngine {
       if (!p) continue
       const bytes = await this.store.get(n)
       if (!bytes) continue
-      const plain = this.sealer.openUnique('pack', this.opts.epoch, bytes, p.dev, p.seq)
+      const plain = await this.sealer.openUnique('pack', this.opts.epoch, bytes, p.dev, p.seq)
       const pack = plain ? parsePack(plain) : null
       if (pack) packs.push({ dev: pack.dev, seq: pack.seq, at: pack.at, name: n })
     }

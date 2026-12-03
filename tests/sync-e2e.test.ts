@@ -17,9 +17,10 @@ import { applyOps, forestFingerprint } from '../src/core/kb/diff.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import type { Op } from '../src/core/kb/types.ts'
-import type { CellValue } from '../src/core/sync/cells.ts'
+import type { CellValue, CellVersion } from '../src/core/sync/cells.ts'
 import { SyncEngine, parsePackName, type LocalLibrary, type RemoteStore, type Sealer, type SyncBookkeeping } from '../src/core/sync/engine.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
+import type { BookkeepingDelta, BookkeepingSnapshot } from '../src/core/sync/engine.ts'
 import type { BlockPlace } from '../src/core/sync/pack.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
 import {
@@ -76,19 +77,19 @@ function realSealer(rootKey: Uint8Array): Sealer {
   const keys = deriveSubkeys(rootKey)
   const enc = new TextEncoder()
   return {
-    sealContent(kind, epoch, plain) {
+    async sealContent(kind, epoch, plain) {
       const s = sealContent(keys, kind, epoch, plain)
       return { name: s.name, bytes: s.bytes }
     },
-    openContent(kind, epoch, bytes, expectName) {
+    async openContent(kind, epoch, bytes, expectName) {
       const r = open(keys, kind, epoch, bytes, undefined, expectName)
       return r.ok ? r.plain : null
     },
-    sealUnique(kind, epoch, dev, seq, plain) {
+    async sealUnique(kind, epoch, dev, seq, plain) {
       const s = sealUnique(keys, kind, epoch, dev, seq, plain)
       return { name: s.name, bytes: s.bytes }
     },
-    openUnique(kind, epoch, bytes, dev, seq) {
+    async openUnique(kind, epoch, bytes, dev, seq) {
       const r = open(keys, kind, epoch, bytes, { dev, seq })
       return r.ok ? r.plain : null
     },
@@ -99,27 +100,25 @@ function realSealer(rootKey: Uint8Array): Sealer {
 /** **内存簿记**（真实现落 SQLite；这里只要形状对） */
 class MemoryBook implements SyncBookkeeping {
   private readonly ctx = new Map<string, PackCtx>()
-  private readonly versions = new Map<string, { hlc: { wall: number; counter: number; dev: string }; seq: number }>()
-  ctxOf(dev: string, seq: number): PackCtx | undefined {
-    return this.ctx.get(`${dev}:${seq}`)
-  }
-  recordPack(dev: string, seq: number, ctx: PackCtx): void {
-    this.ctx.set(`${dev}:${seq}`, ctx)
-  }
-  cursors(): PackCtx {
-    const out: Record<string, number> = {}
-    for (const k of this.ctx.keys()) {
-      const [dev, seq] = k.split(':')
-      const n = Number(seq)
-      if ((out[dev!] ?? 0) < n) out[dev!] = n
+  private readonly versions = new Map<string, CellVersion>()
+  async load(): Promise<BookkeepingSnapshot> {
+    return {
+      ctxOf: (dev, seq) => this.ctx.get(`${dev}:${seq}`),
+      cursors: () => {
+        const out: Record<string, number> = {}
+        for (const k of this.ctx.keys()) {
+          const [dev, seq] = k.split(':')
+          const n = Number(seq)
+          if ((out[dev!] ?? 0) < n) out[dev!] = n
+        }
+        return out
+      },
+      versionOf: (key) => this.versions.get(key),
     }
-    return out
   }
-  versionOf(cellKey: string) {
-    return this.versions.get(cellKey)
-  }
-  recordVersion(cellKey: string, v: { hlc: { wall: number; counter: number; dev: string }; seq: number }): void {
-    this.versions.set(cellKey, v)
+  async flush(delta: BookkeepingDelta): Promise<void> {
+    for (const p of delta.packs) this.ctx.set(`${p.dev}:${p.seq}`, p.cur)
+    for (const v of delta.versions) this.versions.set(v.key, v.v)
   }
 }
 

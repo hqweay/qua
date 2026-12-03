@@ -52,7 +52,17 @@ export interface LibraryBridge {
   syncCreateKey?(): Promise<unknown>
   syncUnlock?(code: string): Promise<unknown>
   syncExportKey?(): Promise<unknown>
-  syncNow?(): Promise<unknown>
+  syncReady?(): Promise<unknown>
+  syncMarkSynced?(at: number): Promise<unknown>
+  /** 引擎的六个端口（字节走 ArrayBuffer） */
+  syncSeal?(kind: string, epoch: number, dev: string | null, seq: number | null, plain: ArrayBuffer): Promise<unknown>
+  syncOpen?(kind: string, epoch: number, dev: string | null, seq: number | null, bytes: ArrayBuffer): Promise<unknown>
+  syncStorePut?(name: string, bytes: ArrayBuffer): Promise<unknown>
+  syncStoreGet?(name: string): Promise<unknown>
+  syncStoreList?(prefix: string): Promise<unknown>
+  syncStoreDelete?(name: string): Promise<unknown>
+  syncBookLoad?(): Promise<unknown>
+  syncBookFlush?(delta: unknown): Promise<unknown>
 
   /**
    * 全文检索查询。`match` 由渲染层编译（含列过滤与 phrase），主进程只把它当参数绑定。

@@ -154,7 +154,26 @@ const qua = {
   syncCreateKey: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/create-key'),
   syncUnlock: (code: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/unlock', code),
   syncExportKey: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/export-key'),
-  syncNow: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/now'),
+  /** 能不能同步（渲染层跑引擎之前问一次） */
+  syncReady: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/ready'),
+  /** 跑完一轮之后报一次（只为让「上次同步」有值） */
+  syncMarkSynced: (at: number): Promise<unknown> => ipcRenderer.invoke('qua:sync/mark-synced', at),
+
+  /**
+   * **引擎的六个端口**（渲染层跑协议，主进程给能力）。
+   *
+   * 字节一律用 `ArrayBuffer`：结构化克隆搬 buffer，搬 view 会丢偏移。
+   */
+  syncSeal: (kind: string, epoch: number, dev: string | null, seq: number | null, plain: ArrayBuffer): Promise<unknown> =>
+    ipcRenderer.invoke('qua:sync/seal', kind, epoch, dev, seq, plain),
+  syncOpen: (kind: string, epoch: number, dev: string | null, seq: number | null, bytes: ArrayBuffer): Promise<unknown> =>
+    ipcRenderer.invoke('qua:sync/open', kind, epoch, dev, seq, bytes),
+  syncStorePut: (name: string, bytes: ArrayBuffer): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-put', name, bytes),
+  syncStoreGet: (name: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-get', name),
+  syncStoreList: (prefix: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-list', prefix),
+  syncStoreDelete: (name: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-delete', name),
+  syncBookLoad: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/book-load'),
+  syncBookFlush: (delta: unknown): Promise<unknown> => ipcRenderer.invoke('qua:sync/book-flush', delta),
 
   /** 资产（内容寻址；字节走 ArrayBuffer；地址由主进程的 `qua-asset://` 协议接住） */
   assetIndex: (): Promise<unknown> => ipcRenderer.invoke('qua:assets/index'),

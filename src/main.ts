@@ -70,6 +70,12 @@ import { SearchFace, type SearchFaceDeps } from './ui/search/search-face.ts'
 import type { SettingsFaceDeps } from './ui/settings/settings-face.ts'
 import type { SyncFaceDeps } from './ui/sync/sync-face.ts'
 import { resolveConnector } from './core/connectors/connectors.ts'
+import { HlcClock } from './core/sync/hlc.ts'
+import { applyOps } from './core/kb/diff.ts'
+import { DB_SCHEMA_VERSION } from './core/identity/library.ts'
+import { walkForest } from './core/model/walk.ts'
+import { SyncEngine } from './core/sync/engine.ts'
+import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge } from './core/sync/ipc-ports.ts'
 import { setupChrome } from './app/wiring/chrome.ts'
 import { setupPages, type TabInfo } from './app/wiring/pages.ts'
 import { setupOutlineFilter, type OutlineFilter } from './app/wiring/outline-filter.ts'
@@ -286,12 +292,35 @@ let indexReads: IndexReads | null = libraryClient ? indexReadsOf(libraryClient) 
 let workset: Workset | null = null
 /** 工作集装载的结果（`null` ＝ 这次启动没走工作集路） */
 let worksetBoot: Extract<WorksetBootResult, { status: 'ok' }> | null = null
+/**
+ * **这台设备的 id**（HLC 的 tie-break 用它）。
+ *
+ * 来自 `libraryInfo()`（`app.json` 的注册表，库外）——它跟随机器而不跟随库：
+ * 库可以拷给别人，机器不会。装载时读一次，之后用缓存。
+ */
+let syncDeviceId = 'unknown-device'
+
+/** 这个库的 HLC 时钟（一次会话一个；重启后从 0 起，由 `observe` 追上远端） */
+let syncClock = new HlcClock(syncDeviceId, { wall: 0, counter: 0 })
+
 let boot: LoadedWorkspace
 {
   const info =
     libraryClient && LIBRARY_BRIDGE
-      ? ((await LIBRARY_BRIDGE.libraryInfo().catch(() => null)) as { status?: string; hasContent?: boolean } | null)
+      ? ((await LIBRARY_BRIDGE.libraryInfo().catch(() => null)) as
+          | { status?: string; hasContent?: boolean; deviceId?: string }
+          | null)
       : null
+  /**
+   * **设备 id 从库信息里取**（HLC 的 tie-break 要用它）。
+   *
+   * 它跟随机器而不跟随库：库可以拷给别人，机器不会。取不到就留占位——
+   * 那会让两台设备的 HLC 可能撞 tie-break，但只影响「同一毫秒同计数」的极端情况。
+   */
+  if (typeof info?.deviceId === 'string' && info.deviceId !== '') {
+    syncDeviceId = info.deviceId
+    syncClock = new HlcClock(syncDeviceId, { wall: 0, counter: 0 })
+  }
   if (info?.status === 'ok' && info.hasContent === true && libraryClient) {
     const ws0 = new Workset(blocks)
     workset = ws0
@@ -1172,6 +1201,93 @@ function librarySyncConnector(next?: string): string | undefined {
 }
 
 /**
+ * **跑一轮同步**（渲染层：引擎在这里，能力在主进程）。
+ *
+ * 分工的判据：**合并要理解「格」，而模型在渲染层**。把引擎搬进主进程
+ * 等于让主进程学一遍块语义——那是一条会与 core 分叉的第二实现。
+ * ⇒ 渲染层跑协议，主进程给能力（钥匙／存储／簿记）。
+ *
+ * 顺序有讲究（与 `sync-phase.ts` 的推导同一条）：
+ *   ① 问主进程「能不能同步」（钥匙解开没、连接器可用没）
+ *   ② push：把本地脏格发上去
+ *   ③ pull：把别人的包拉下来合并
+ *   ④ 报一次「同步过了」（只为让「上次同步」有值）
+ *
+ * ⚠️ push 必须在 pull 之前：包的 `cur` 是「我开始写时看到哪」。
+ *    反过来会让本地包声称看到了它其实没合并的远端内容。
+ */
+async function runSyncOnce(): Promise<{ ok: true; packs: number } | { ok: false; reason: string }> {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.syncReady || !bridge.syncSeal || !bridge.syncOpen) return { ok: false, reason: 'no-bridge' }
+
+  const ready = (await bridge.syncReady()) as { ok?: boolean; reason?: string } | undefined
+  if (!ready?.ok) return { ok: false, reason: ready?.reason ?? 'not-ready' }
+
+  const engine = buildSyncEngine(bridge)
+  if (!engine) return { ok: false, reason: 'no-engine' }
+  try {
+    // 包的 `seq` 由引擎自己管（它是「这台设备写到第几个包」，不是调用方的事）
+    await engine.push(() => ({ hlc: syncClock.tick(), seq: 1 }))
+    const pulled = await engine.pull()
+    await bridge.syncMarkSynced?.(Date.now())
+    return { ok: true, packs: pulled.packs + 1 }
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+
+
+/**
+ * **造引擎**（四个端口里三个走 IPC，一个接本地库）。
+ *
+ * `LocalLibrary` 是唯一不跨进程的那个：模型就在这一层。
+ * 其余三个由 `ipc-ports.ts` 折成引擎认识的形状——引擎不知道自己在跨进程。
+ */
+function buildSyncEngine(bridge: NonNullable<typeof LIBRARY_BRIDGE>): SyncEngine | null {
+  if (!bridge.syncSeal || !bridge.syncOpen || !bridge.syncStorePut || !bridge.syncStoreGet || !bridge.syncStoreList || !bridge.syncStoreDelete || !bridge.syncBookLoad || !bridge.syncBookFlush) {
+    return null
+  }
+  const ports = bridge as unknown as SyncBridge
+  return new SyncEngine({
+    store: createIpcStore(ports),
+    sealer: createIpcSealer(ports),
+    book: createIpcBookkeeping(ports),
+    lib: {
+      forest: () => blocks.blocks,
+      places: () => placesOfForest(blocks.blocks),
+      lookup: (id) => {
+        const l = blocks.undoLookup()
+        return { block: l.get(id), parent: l.parentOf(id) }
+      },
+      apply: (ops) => {
+        applyOps(blocks.blocks, ops, blocks.undoLookup())
+        blocks.apply(ops)
+      },
+    },
+    opts: {
+      dev: syncDeviceId,
+      schema: DB_SCHEMA_VERSION,
+      epoch: 1,
+      now: () => Date.now(),
+    },
+  })
+}
+
+/** 每块的落点（`parent` ＋ `ord`）——格要靠它才完整 */
+function placesOfForest(forest: readonly Block[]): Map<string, { parent: string | null; ord?: string }> {
+  const out = new Map<string, { parent: string | null; ord?: string }>()
+  walkForest(
+    forest,
+    (b, ctx) => {
+      out.set(b.id, { parent: ctx.parent?.id ?? null, ord: b.ord })
+    },
+    { includeDeleted: true },
+  )
+  return out
+}
+
+/**
  * **同步面的依赖**（渲染层把桥折成面认识的那份）。
  *
  * 三件事在这里定：
@@ -1226,9 +1342,13 @@ const syncFaceDeps = (): SyncFaceDeps => {
     },
     exportKey: () => exportKeyCache,
     syncNow: async () => {
-      const r = (await bridge?.syncNow?.()) as { ok?: boolean; packs?: number; reason?: string } | undefined
+      /**
+       * **引擎在渲染层跑**（协议要理解「格」，而模型在渲染层）。
+       * 主进程只给能力：钥匙、存储、簿记。
+       */
+      const r = await runSyncOnce()
       await refreshSyncStatus()
-      return r?.ok ? { ok: true, packs: r.packs ?? 0 } : { ok: false, reason: r?.reason ?? 'failed' }
+      return r
     },
     lastSyncAt: () => syncStatusCache.lastSyncAt,
     keychainSecure: () => syncStatusCache.keychainSecure,

@@ -57,8 +57,14 @@ export class SyncService {
   private readonly libraryId: string
   private readonly connectors: () => ConnectorState
   private readonly selectedConnector: () => string | undefined
-  /** 注入的同步动作（真正跑引擎的那一段；由装配层给，因为引擎要库的读写面） */
-  private readonly runSync: (cfg: S3Config, rootKey: Uint8Array) => Promise<{ packs: number; ops: number }>
+  /**
+   * **当前生效的 S3 存储**（由选中的连接器造出来；没选／不可用 ⇒ `null`）。
+   *
+   * 为什么住在这里而不是每次现造：IPC 的存储 handler 要反复用它
+   * （put／get／list／delete 各一次）。每次现造会让每个对象都重新解析一遍连接器，
+   * 而连接器解析要读设备状态。
+   */
+  private store: S3Store | null = null
 
   /** 本次会话解开的 RK（进程退出即消失） */
   private rootKey: Uint8Array | null = null
@@ -70,14 +76,27 @@ export class SyncService {
     libraryId: string
     connectors: () => ConnectorState
     selectedConnector: () => string | undefined
-    runSync: (cfg: S3Config, rootKey: Uint8Array) => Promise<{ packs: number; ops: number }>
   }) {
     this.libraryDir = args.libraryDir
     this.userDataDir = args.userDataDir
     this.libraryId = args.libraryId
     this.connectors = args.connectors
     this.selectedConnector = args.selectedConnector
-    this.runSync = args.runSync
+  }
+
+  /** 当前存储（供 IPC 的存储 handler 用）；没解锁或没选连接器 ⇒ `null` */
+  currentStore(): S3Store | null {
+    if (!this.rootKey) return null
+    if (this.store) return this.store
+    const resolved = this.resolvedConnector()
+    if (!resolved?.ok) return null
+    this.store = new S3Store(s3ConfigOf(resolved.value.record, resolved.value.secrets))
+    return this.store
+  }
+
+  /** 换连接器之后要让存储失效（下一次现造） */
+  invalidateStore(): void {
+    this.store = null
   }
 
   /** 钥匙状态文件（`sync-key.json`）；没有 ⇒ 这个库还没生成过钥匙 */
@@ -157,25 +176,32 @@ export class SyncService {
   }
 
   /**
-   * **跑一次同步**。
+   * **同步前置检查**（主进程只回答「现在能不能同步」）。
    *
-   * 前置全在这里拦（钥匙没解开、连接器不可用）——返回错误码而不是抛：
-   * 同步失败不是应用故障。
+   * 为什么主进程不再跑引擎：合并要理解「格」，而模型在渲染层。
+   * 把引擎搬进主进程等于让主进程学一遍块语义——那是一条第二实现。
+   * ⇒ 分工是：主进程给**能力**（钥匙、存储、簿记），渲染层跑**协议**（引擎）。
+   *
+   * 本方法仍然值得存在：它把「前置没满足」的三种原因分开说，
+   * 而那三种原因只有主进程知道（钥匙解没解开、连接器解析成什么）。
    */
-  async syncNow(): Promise<SyncRunResult> {
+  readyToSync(): SyncRunResult {
     if (!this.rootKey) return { ok: false, reason: 'locked' }
     const resolved = this.resolvedConnector()
     if (!resolved) return { ok: false, reason: 'no-connector' }
     if (!resolved.ok) return { ok: false, reason: `connector-${resolved.reason}` }
-    const cfg = s3ConfigOf(resolved.value.record, resolved.value.secrets)
-    try {
-      const r = await this.runSync(cfg, this.rootKey)
-      this.lastSyncAt = Date.now()
-      return { ok: true, packs: r.packs, ops: r.ops }
-    } catch (err) {
-      // 网络/凭据问题：给人话，不外抛
-      return { ok: false, reason: err instanceof Error ? err.message : String(err) }
-    }
+    if (!this.currentStore()) return { ok: false, reason: 'connector-broken' }
+    return { ok: true, packs: 0, ops: 0 }
+  }
+
+  /** 渲染层跑完一轮之后报一次（只为让「上次同步」有值） */
+  markSynced(at: number): void {
+    this.lastSyncAt = at
+  }
+
+  /** 供 IPC handler：当前的 RK（没解锁 ⇒ `null`）；**不跨进程传值** */
+  rootKeyOrNull(): Uint8Array | null {
+    return this.rootKey
   }
 
   /** 清掉内存里的 RK（用户点「锁定」或切库时） */

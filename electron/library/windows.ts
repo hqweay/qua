@@ -23,6 +23,17 @@ import { BrowserWindow, app, ipcMain, type WebContents } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SyncService } from '../sync/service.ts'
+import {
+  handleBookFlush,
+  handleBookLoad,
+  handleOpen,
+  handleSeal,
+  handleStoreDelete,
+  handleStoreGet,
+  handleStoreList,
+  handleStorePut,
+  type SyncIpcDeps,
+} from '../sync/ipc-handlers.ts'
 import type { ConnectorState } from '../../src/core/connectors/connectors.ts'
 import {
   DB_SCHEMA_VERSION,
@@ -201,9 +212,6 @@ export class LibraryManager {
         libraryId: session.id,
         connectors: () => this.deps.connectors?.() ?? { records: [], secrets: {} },
         selectedConnector: () => this.deps.syncConnector?.(session.id),
-        runSync: async () => {
-          throw new Error('not-wired')
-        },
       }),
     )
   }
@@ -766,9 +774,75 @@ export class LibraryManager {
       return svc ? { ok: true, text: svc.exportKey() } : { ok: false, text: null }
     })
 
-    ipcMain.handle('qua:sync/now', async (e) => {
+    /**
+     * **能不能同步**（渲染层跑引擎之前问一次）。
+     *
+     * 主进程只回答前置条件，不跑引擎——合并要理解「格」，而模型在渲染层。
+     */
+    ipcMain.handle('qua:sync/ready', (e) => {
       const svc = syncOf(e)
-      return svc ? svc.syncNow() : { ok: false, reason: 'no-library' }
+      return svc ? svc.readyToSync() : { ok: false, reason: 'no-library' }
+    })
+
+    /** 渲染层跑完一轮之后报一次（只为让「上次同步」有值） */
+    ipcMain.handle('qua:sync/mark-synced', (e, at: unknown) => {
+      const svc = syncOf(e)
+      if (svc && typeof at === 'number') svc.markSynced(at)
+      return { ok: true }
+    })
+
+    /* ---------- 引擎要的六个端口（渲染层跑协议，主进程给能力） ---------- */
+
+    const ipcDepsOf = (e: Electron.IpcMainInvokeEvent): SyncIpcDeps | undefined => {
+      const svc = syncOf(e)
+      const s = sessionOf(e)
+      if (!svc || !s) return undefined
+      return {
+        db: s.db,
+        store: () => svc.currentStore(),
+        rootKey: () => svc.rootKeyOrNull(),
+        keyState: () => svc.keyState(),
+      }
+    }
+
+    ipcMain.handle('qua:sync/seal', async (e, kind, epoch, dev, seq, plain) => {
+      const d = ipcDepsOf(e)
+      return d ? handleSeal(d, kind, epoch, dev, seq, plain) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/open', async (e, kind, epoch, dev, seq, bytes) => {
+      const d = ipcDepsOf(e)
+      return d ? handleOpen(d, kind, epoch, dev, seq, bytes) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/store-put', async (e, name, bytes) => {
+      const d = ipcDepsOf(e)
+      return d ? handleStorePut(d, name, bytes) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/store-get', async (e, name) => {
+      const d = ipcDepsOf(e)
+      return d ? handleStoreGet(d, name) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/store-list', async (e, prefix) => {
+      const d = ipcDepsOf(e)
+      return d ? handleStoreList(d, prefix) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/store-delete', async (e, name) => {
+      const d = ipcDepsOf(e)
+      return d ? handleStoreDelete(d, name) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/book-load', (e) => {
+      const d = ipcDepsOf(e)
+      return d ? handleBookLoad(d) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/book-flush', (e, delta) => {
+      const d = ipcDepsOf(e)
+      return d ? handleBookFlush(d, delta) : { ok: false, error: 'no-library' }
     })
 
     ipcMain.handle('qua:settings/get', (e, key: unknown) => {      const s = sessionOf(e)
