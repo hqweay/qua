@@ -19,7 +19,7 @@ import type { Db } from '../library/sqlite.ts'
 import type { LibraryKeyState } from './keys.ts'
 import { deriveSubkeys, initCrypto, open, sealContent, sealUnique } from './envelope.ts'
 import type { S3Store } from './s3-store.ts'
-import { cellVersionStore, packCtxLookup, readCursors, readClock, writeClock, writePackCtx } from '../library/sync-store.ts'
+import { cellVersionStore, packCtxLookup, readCursors, readClock, readOwnSeq, writeClock, writeOwnSeq, writePackCtx } from '../library/sync-store.ts'
 import type { BookkeepingDelta } from '../../src/core/sync/engine.ts'
 import type { PackCtx } from '../../src/core/sync/merge.ts'
 import type { CellVersion } from '../../src/core/sync/cells.ts'
@@ -199,18 +199,29 @@ export function handleBookLoad(deps: SyncIpcDeps): unknown {
       // 坏行当「没看到」（保守方向：多报冲突，不静默丢）
     }
   }
-  const verRows = deps.db.prepare('select cell_key, wall, counter, dev, seq from sync_cell_version').all() as {
+  const verRows = deps.db.prepare('select cell_key, wall, counter, dev, seq, value_hash from sync_cell_version').all() as {
     cell_key: string
     wall: number
     counter: number
     dev: string
     seq: number
+    value_hash: string | null
   }[]
   const versions: Record<string, CellVersion> = {}
+  const valueHashes: Record<string, string> = {}
   for (const r of verRows) {
     versions[r.cell_key] = { hlc: { wall: r.wall, counter: r.counter, dev: r.dev }, seq: r.seq }
+    if (r.value_hash !== null) valueHashes[r.cell_key] = r.value_hash
   }
-  return { ok: true, ctxs, versions, cursors: readCursors(deps.db) }
+  return {
+    ok: true,
+    ctxs,
+    versions,
+    valueHashes,
+    cursors: readCursors(deps.db),
+    ownSeq: readOwnSeq(deps.db),
+    hlc: readClock(deps.db),
+  }
 }
 
 /**
@@ -224,6 +235,12 @@ export function handleBookFlush(deps: SyncIpcDeps, deltaRaw: unknown): unknown {
   const delta = deltaRaw as Partial<BookkeepingDelta>
   const packs = Array.isArray(delta.packs) ? delta.packs : []
   const versions = Array.isArray(delta.versions) ? delta.versions : []
+  const valueHashes = Array.isArray(delta.valueHashes) ? delta.valueHashes : []
+  const ownSeq = typeof delta.ownSeq === 'number' && Number.isInteger(delta.ownSeq) && delta.ownSeq >= 0 ? delta.ownSeq : null
+  const hlcRaw = delta.hlc
+  const hlc = hlcRaw !== null && typeof hlcRaw === 'object' && typeof hlcRaw.wall === 'number' && typeof hlcRaw.counter === 'number'
+    ? { wall: hlcRaw.wall, counter: hlcRaw.counter }
+    : null
   try {
     deps.db.exec('begin')
     for (const p of packs) {
@@ -236,7 +253,16 @@ export function handleBookFlush(deps: SyncIpcDeps, deltaRaw: unknown): unknown {
       if (typeof v?.key !== 'string' || v.v === null || typeof v.v !== 'object') continue
       vs.set(v.key, v.v)
     }
+    for (const h of valueHashes) {
+      if (typeof h?.key !== 'string' || typeof h?.hash !== 'string') continue
+      const known = vs.get(h.key)
+      // 哈希随版本一起写：有版本就带 hash 更新，没版本就先用一个零版本占位
+      // （push 总会同时给 versions，所以这里主要防乱序）
+      vs.set(h.key, known ?? { hlc: { wall: 0, counter: 0, dev: '' }, seq: 0 }, h.hash)
+    }
     vs.flush()
+    if (ownSeq !== null) writeOwnSeq(deps.db, ownSeq)
+    if (hlc !== null) writeClock(deps.db, hlc)
     deps.db.exec('commit')
     return { ok: true }
   } catch (err) {

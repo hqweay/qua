@@ -133,6 +133,53 @@ test('解锁：kid 与状态不符 ⇒ wrong-library（构造一个自洽但不�
   assert.equal((r as { reason: string }).reason, 'wrong-library', '解得出但不是这个库 —— 必须与 wrong-code 分开')
 })
 
+test('解锁：宽容写法的恢复码也能开（小写/空格/无连字符）', async () => {
+  const { rootKey, state, recoveryCode } = await createLibraryKey(1)
+  const variants = [
+    recoveryCode.toLowerCase(),
+    recoveryCode.replace(/-/g, ' '),
+    recoveryCode.replace(/-/g, ''),
+    `  ${recoveryCode}\n`,
+  ]
+  for (const code of variants) {
+    const r = await unlockWithCode(state, code)
+    if (!r.ok) assert.fail(`宽容写法应解回同一把钥：${code}`)
+    assert.deepEqual(r.rootKey, rootKey)
+  }
+})
+
+test('解锁：导出的 base64 材料直接开（不必先抄恢复码）', async () => {
+  const { rootKey, state } = await createLibraryKey(1)
+  const r = await unlockWithCode(state, Buffer.from(rootKey).toString('base64'))
+  if (!r.ok) assert.fail('base64 材料应能直接解回 RK')
+  assert.deepEqual(r.rootKey, rootKey)
+})
+
+test('解锁：整份导出 JSON 材料直接开', async () => {
+  const { rootKey, state } = await createLibraryKey(1)
+  const r = await unlockWithCode(state, JSON.stringify(exportKey(rootKey, 1)))
+  if (!r.ok) assert.fail('导出 JSON 应能直接解回 RK')
+  assert.deepEqual(r.rootKey, rootKey)
+})
+
+test('解锁：材料形状认得但 kid 不符 ⇒ wrong-library，不误判成 bad-code', async () => {
+  const a = await createLibraryKey(1)
+  const b = await createLibraryKey(2)
+  for (const code of [
+    Buffer.from(b.rootKey).toString('base64'),
+    JSON.stringify(exportKey(b.rootKey, 2)),
+  ]) {
+    const r = await unlockWithCode(a.state, code)
+    if (r.ok) assert.fail('别的库的材料不该解开本库')
+    assert.equal(r.reason, 'wrong-library')
+  }
+  // 状态里的 kid 被改坏：材料本身就是本库的 RK，仍须认库失败
+  const tampered: LibraryKeyState = { ...a.state, kid: '0000000000000000' }
+  const r = await unlockWithCode(tampered, Buffer.from(a.rootKey).toString('base64'))
+  if (r.ok) assert.fail('kid 不符仍不该解开')
+  assert.equal(r.reason, 'wrong-library')
+})
+
 test('口令解锁：同一口令解回同一把钥', async () => {
   const { rootKey, state, recoveryCode } = await createLibraryKey(1)
   // 用恢复码当口令（同一份输入，走口令那条路）

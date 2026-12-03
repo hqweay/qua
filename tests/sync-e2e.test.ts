@@ -104,6 +104,9 @@ function realSealer(rootKey: Uint8Array): Sealer {
 class MemoryBook implements SyncBookkeeping {
   private readonly ctx = new Map<string, PackCtx>()
   private readonly versions = new Map<string, CellVersion>()
+  private readonly hashes = new Map<string, string>()
+  private own = 0
+  private clock: { wall: number; counter: number } = { wall: 0, counter: 0 }
   async load(): Promise<BookkeepingSnapshot> {
     return {
       ctxOf: (dev, seq) => this.ctx.get(`${dev}:${seq}`),
@@ -117,11 +120,17 @@ class MemoryBook implements SyncBookkeeping {
         return out
       },
       versionOf: (key) => this.versions.get(key),
+      valueHashOf: (key) => this.hashes.get(key),
+      ownSeq: () => this.own,
+      hlc: () => ({ ...this.clock }),
     }
   }
   async flush(delta: BookkeepingDelta): Promise<void> {
     for (const p of delta.packs) this.ctx.set(`${p.dev}:${p.seq}`, p.cur)
     for (const v of delta.versions) this.versions.set(v.key, v.v)
+    for (const h of delta.valueHashes) this.hashes.set(h.key, h.hash)
+    if (delta.ownSeq !== undefined) this.own = delta.ownSeq
+    if (delta.hlc) this.clock = { ...delta.hlc }
   }
 }
 
@@ -191,7 +200,7 @@ test('名字不含明文：存储里看不到块 id 与别名', () => {
   const rootKey = newRootKey()
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
 
-  return a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 })).then(() => {
+  return a.engine.push(() => a.clock.tick()).then(() => {
     const names = remote.names()
     assert.ok(names.length > 0, '必须真的写进去')
     for (const n of names) {
@@ -212,12 +221,12 @@ test('单设备：push 之后存储里有包，重拉不重复应用', async () 
   const rootKey = newRootKey()
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
 
-  const r1 = await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  const r1 = await a.engine.push(() => a.clock.tick())
   assert.equal(r1.pushed, true)
   assert.ok(r1.cells > 0)
 
   // 没有新改动 ⇒ 第二次 push 不该发
-  const r2 = await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 2 }))
+  const r2 = await a.engine.push(() => a.clock.tick())
   assert.equal(r2.pushed, false, '没有脏格就不该发包')
 })
 
@@ -232,7 +241,7 @@ test('双库收敛：A 改正文，B 拉下来后指纹相等', async () => {
 
   // A 打字
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 改过了'))))
-  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  await a.engine.push(() => a.clock.tick())
 
   // B 拉
   const pulled = await b.engine.pull()
@@ -255,7 +264,7 @@ test('双库收敛：A 加标签（含新标签块），B 拉到', async () => {
     tx.insert(structuredClone(tag2), null, 2)
     tx.setTags('b1', ['tag1', 'tag2'])
   })
-  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  await a.engine.push(() => a.clock.tick())
   await b.engine.pull()
 
   const applied = forestB.undoLookup().get('b1')!
@@ -284,8 +293,8 @@ test('真并发：两台各加一个标签，交换后两边都是三个（不�
     tx.setTags('b1', ['tag1', 'tag-b'])
   })
 
-  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
-  await b.engine.push(() => ({ hlc: b.clock.tick(), seq: 1 }))
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.push(() => b.clock.tick())
 
   // 互换
   await a.engine.pull()
@@ -307,7 +316,7 @@ test('幂等：重复拉同一批包，状态不变', async () => {
   const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('只改一次'))))
-  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  await a.engine.push(() => a.clock.tick())
 
   await b.engine.pull()
   const once = forestFingerprint(forestB.blocks)
@@ -328,7 +337,7 @@ test('错钥：别人的库拉下来解不开，跳过而不是炸掉', async ()
   const b = device({ dev: 'dev-b', store: remote, rootKey: rootKeyB, forest: forestB })
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 的内容'))))
-  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  await a.engine.push(() => a.clock.tick())
 
   const before = forestFingerprint(forestB.blocks)
   const pulled = await b.engine.pull()
@@ -352,7 +361,7 @@ test('软删：A 删块，B 拉到后也进回收站', async () => {
   const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
 
   a.kb.tx((tx) => tx.remove('b1'))
-  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  await a.engine.push(() => a.clock.tick())
   await b.engine.pull()
 
   const applied = forestB.undoLookup().get('b1')

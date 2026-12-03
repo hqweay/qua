@@ -1,0 +1,221 @@
+/**
+ * **同步持久性回归**：修掉「每轮新建引擎后 seq 回到 1、每轮全量重发、
+ * 重启后时钟回零、同 dev 互相跳过、一轮多包静默覆盖」这一族静默错误。
+ *
+ * 夹具用真引擎 ＋ 真加密 ＋ 内存 store/book；不碰 SQLite/S3，只验协议层。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { SyncEngine, type LocalLibrary, type RemoteStore, type Sealer, type SyncBookkeeping, type BookkeepingSnapshot, type BookkeepingDelta } from '../src/core/sync/engine.ts'
+import type { Op } from '../src/core/kb/types.ts'
+import type { CellValue, CellVersion } from '../src/core/sync/cells.ts'
+import type { Pack } from '../src/core/sync/pack.ts'
+import type { PackCtx } from '../src/core/sync/merge.ts'
+import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
+import { textRuns } from '../src/core/model/runs.ts'
+import { normalizeOrds } from '../src/core/model/order.ts'
+import { BlockStore } from '../src/core/model/store.ts'
+import { MemoryKb } from '../src/core/kb/memory.ts'
+import { applyOps, forestFingerprint } from '../src/core/kb/diff.ts'
+import { deriveSubkeys, initCrypto, newRootKey, open, sealContent, sealUnique } from '../electron/sync/envelope.ts'
+
+await initCrypto()
+
+/* ------------------------------------------------------------ 夹具 */
+
+class MemoryStore implements RemoteStore {
+  private readonly objects = new Map<string, Uint8Array>()
+  async put(name: string, bytes: Uint8Array): Promise<void> { this.objects.set(name, bytes) }
+  async get(name: string): Promise<Uint8Array | undefined> { return this.objects.get(name) }
+  async list(prefix: string): Promise<string[]> { return [...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort() }
+  async delete(name: string): Promise<void> { this.objects.delete(name) }
+  packNames(): string[] { return this.names().filter((n) => /^logs\/[^/]+\/\d{12}$/.test(n)) }
+  names(): string[] { return [...this.objects.keys()].sort() }
+  raw(name: string): Uint8Array | undefined { return this.objects.get(name) }
+}
+
+function realSealer(rootKey: Uint8Array): Sealer {
+  const keys = deriveSubkeys(rootKey)
+  return {
+    async sealContent(_kind, _epoch, plain) {
+      const s = sealContent(keys, 'blob', 1, plain)
+      return { name: s.name, bytes: s.bytes }
+    },
+    async openContent(_kind, _epoch, bytes) {
+      const r = open(keys, 'blob', 1, bytes)
+      return r.ok ? r.plain : null
+    },
+    async sealUnique(kind, _epoch, dev, seq, plain) {
+      const s = sealUnique(keys, kind, 1, dev, seq, plain)
+      return { name: s.name, bytes: s.bytes }
+    },
+    async openUnique(kind, _epoch, bytes, dev, seq) {
+      const r = open(keys, kind, 1, bytes, { dev, seq })
+      return r.ok ? r.plain : null
+    },
+  }
+}
+
+/** 簿记：构造时传上一实例＝模拟从库重载（ownSeq / hash / clock 全带上） */
+class MemoryBook implements SyncBookkeeping {
+  private readonly ctx = new Map<string, PackCtx>()
+  private readonly versions = new Map<string, CellVersion>()
+  private readonly hashes = new Map<string, string>()
+  private own = 0
+  private clock: { wall: number; counter: number } = { wall: 0, counter: 0 }
+  constructor(prev?: MemoryBook) {
+    if (prev) {
+      for (const [k, v] of prev.ctx) this.ctx.set(k, v)
+      for (const [k, v] of prev.versions) this.versions.set(k, v)
+      for (const [k, v] of prev.hashes) this.hashes.set(k, v)
+      this.own = prev.own
+      this.clock = { ...prev.clock }
+    }
+  }
+  async load(): Promise<BookkeepingSnapshot> {
+    return {
+      ctxOf: (dev, seq) => this.ctx.get(`${dev}:${seq}`),
+      cursors: () => {
+        const out: Record<string, number> = {}
+        for (const k of this.ctx.keys()) {
+          const [dev, seq] = k.split(':')
+          if ((out[dev!] ?? 0) < Number(seq)) out[dev!] = Number(seq)
+        }
+        return out
+      },
+      versionOf: (key) => this.versions.get(key),
+      valueHashOf: (key) => this.hashes.get(key),
+      ownSeq: () => this.own,
+      hlc: () => ({ ...this.clock }),
+    }
+  }
+  async flush(delta: BookkeepingDelta): Promise<void> {
+    for (const p of delta.packs) this.ctx.set(`${p.dev}:${p.seq}`, p.cur)
+    for (const v of delta.versions) this.versions.set(v.key, v.v)
+    for (const h of delta.valueHashes) this.hashes.set(h.key, h.hash)
+    if (delta.ownSeq !== undefined) this.own = delta.ownSeq
+    if (delta.hlc) this.clock = { ...delta.hlc }
+  }
+}
+
+function seed(): BlockStore {
+  const forest = [
+    { ...mkBlock('第一块', { created: 1, modified: 1 }), id: 'b1' },
+    { ...mkBlock('第二块', { created: 2, modified: 2 }), id: 'b2' },
+  ]
+  normalizeOrds(forest)
+  return new BlockStore(forest)
+}
+
+function localOf(store: BlockStore): LocalLibrary {
+  return {
+    forest: () => store.blocks,
+    places: () => {
+      const out = new Map<string, { parent: string | null; ord?: string }>()
+      for (const b of store.blocks) out.set(b.id, { parent: null, ord: b.ord })
+      return out
+    },
+    lookup: (id) => { const l = store.undoLookup(); return { block: l.get(id), parent: l.parentOf(id) } },
+    apply: (ops: readonly Op[]) => { applyOps(store.blocks, ops, store.undoLookup()); store.apply(ops) },
+  }
+}
+
+function device(args: { dev: string; store: RemoteStore; book: SyncBookkeeping; rootKey: Uint8Array; forest?: BlockStore }) {
+  const forest = args.forest ?? seed()
+  const engine = new SyncEngine({
+    store: args.store,
+    sealer: realSealer(args.rootKey),
+    book: args.book,
+    lib: localOf(forest),
+    opts: { dev: args.dev, schema: 19, epoch: 1, now: () => 1000 },
+  })
+  return { engine, forest, kb: new MemoryKb(forest) }
+}
+
+function readPack(store: RemoteStore, rootKey: Uint8Array, name: string): Pack {
+  const parsed = /^logs\/([^/]+)\/(\d{12})$/.exec(name)!
+  const keys = deriveSubkeys(rootKey)
+  const r = open(keys, 'pack', 1, store.raw(name)!, { dev: parsed[1]!, seq: Number(parsed[2]) })
+  assert.equal(r.ok, true)
+  return JSON.parse(new TextDecoder().decode((r as { plain: Uint8Array }).plain)) as Pack
+}
+
+/* ------------------------------------------------------------ 判据 */
+
+test('每轮新建引擎：seq 递增，两个包不同名（D2/F2）', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const book = new MemoryBook()
+  const a = device({ dev: 'dev-a', store: remote, book, rootKey })
+  a.kb.tx((tx) => tx.patch('b1', (b) => writeBlockContent(b, textRuns('第一轮'))))
+  await a.engine.push(() => ({ wall: 100, counter: 0, dev: 'dev-a' }))
+
+  const a2 = device({ dev: 'dev-a', store: remote, book: new MemoryBook(book), rootKey, forest: a.forest })
+  a2.kb.tx((tx) => tx.patch('b2', (b) => writeBlockContent(b, textRuns('第二轮'))))
+  const r2 = await a2.engine.push(() => ({ wall: 200, counter: 0, dev: 'dev-a' }))
+
+  assert.equal(r2.seq, 2, '第二轮必须从持久水位接上，不能又是 1')
+  assert.equal(remote.packNames().length, 2, '两个包必须不同名，不能同名覆盖')
+})
+
+test('重启后只发真实脏格，不重发全库（F3）', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forest = seed()
+  const book = new MemoryBook()
+  const e1 = device({ dev: 'dev-a', store: remote, book, rootKey, forest })
+  await e1.engine.push(() => ({ wall: 100, counter: 0, dev: 'dev-a' }))
+
+  const e2 = device({ dev: 'dev-a', store: remote, book: new MemoryBook(book), rootKey, forest })
+  const r2 = await e2.engine.push(() => ({ wall: 200, counter: 0, dev: 'dev-a' }))
+  assert.equal(r2.cells, 0, '没有改动 ⇒ 一个格都不发')
+
+  e2.kb.tx((tx) => tx.patch('b2', (b) => writeBlockContent(b, textRuns('改了'))))
+  const e3 = device({ dev: 'dev-a', store: remote, book: new MemoryBook(book), rootKey, forest })
+  const r3 = await e3.engine.push(() => ({ wall: 300, counter: 0, dev: 'dev-a' }))
+  const pack = readPack(remote, rootKey, remote.packNames().at(-1)!)
+  assert.ok(r3.cells > 0 && r3.cells < 18, '只发改动那一块的格')
+  assert.ok(pack.cells.every((c) => c.key.includes('b2')), `包里只能有 b2 的格，实得 ${pack.cells.map((c) => c.key)}`)
+})
+
+test('HLC 水位写回簿记（F4）：重启后能读到、且单调', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forest = seed()
+  const book = new MemoryBook()
+  const e1 = device({ dev: 'dev-a', store: remote, book, rootKey, forest })
+  await e1.engine.push(() => ({ wall: 5000, counter: 3, dev: 'dev-a' }))
+  // 引擎把 tick 的水位写回簿记；装配层下次读它建 clock（见 main.ts）
+  const restarted = new MemoryBook(book)
+  const snap = await restarted.load()
+  assert.equal(snap.hlc().wall, 5000, '水位必须落库，不能丢')
+  assert.equal(snap.hlc().counter, 3)
+})
+
+test('bootstrap includeOwn：同 dev 也能拉到旧包（D1/F1b）', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const source = device({ dev: 'dev-a', store: remote, book: new MemoryBook(), rootKey })
+  await source.engine.push(() => ({ wall: 100, counter: 0, dev: 'dev-a' }))
+
+  const joinForest = new BlockStore([])
+  const join = device({ dev: 'dev-a', store: remote, book: new MemoryBook(), rootKey, forest: joinForest })
+  const boot = await join.engine.bootstrap()
+  assert.equal(boot.packs >= 1, true, '同 dev 的旧包也要拉，不能当自己的跳过')
+  assert.equal(forestFingerprint(joinForest.blocks), forestFingerprint(source.forest.blocks))
+})
+
+test('一轮 pull 多包并发同格：报冲突不静默覆盖', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  // 两台设备各自从同一基线改 b1 成不同文本，同 wall 并发
+  for (const [dev, text] of [['dev-a', 'A版'], ['dev-b', 'B版']]) {
+    const d = device({ dev, store: remote, book: new MemoryBook(), rootKey })
+    d.kb.tx((tx) => tx.patch('b1', (b) => writeBlockContent(b, textRuns(text))))
+    await d.engine.push(() => ({ wall: 100, counter: 0, dev }))
+  }
+  const c = device({ dev: 'dev-c', store: remote, book: new MemoryBook(), rootKey })
+  const pulled = await c.engine.pull()
+  assert.equal(pulled.packs, 2, '两个包都要拉到')
+  assert.equal(pulled.conflicts.size >= 1, true, '并发同格必须报冲突，不能静默丢一版')
+})

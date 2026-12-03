@@ -19,6 +19,7 @@
  * 存一个「已启用」布尔会在钥匙被删、连接器被删之后与事实分叉——
  * 用户会看到一个「已启用」却什么都不发生的界面。
  */
+import { randomUUID } from 'node:crypto'
 import { existsSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { LibraryKeyState } from './keys.ts'
@@ -35,7 +36,7 @@ import {
 } from './key-store.ts'
 import type { S3Config } from './s3-store.ts'
 import { probeFailureReason, S3Store } from './s3-store.ts'
-import { encodeLibraryMeta, parseLibraryMeta, LIBRARY_ID_SETTING, LIBRARY_META_NAME } from './meta.ts'
+import { encodeLibraryMeta, parseLibraryMeta, LIBRARY_ID_SETTING, LIBRARY_META_NAME, WRITER_ID_SETTING } from './meta.ts'
 import {
   emptyS3Values,
   isS3Complete,
@@ -109,6 +110,8 @@ export interface SyncStatus {
    * 别的机器要从桶里的 meta 取同一个值。
    */
   logicalId: string
+  /** 这个库实例的写入者 id（日志前缀／HLC tie-break；与装机 deviceId 分开） */
+  writerId: string
   /** S3 配置是否已存在（库设置里有那一格） */
   s3Configured: boolean
   /** S3 配置是否完整（必填齐 ＋ 本机钥匙串里有密钥） */
@@ -262,6 +265,7 @@ export class SyncService {
       lastSyncAt: this.lastSyncAt,
       joinPending: this.joinPending(),
       logicalId: this.logicalId(),
+      writerId: this.writerId(),
       s3Configured: this.s3Stored() !== null,
       s3Complete: this.s3Complete(),
     }
@@ -278,6 +282,28 @@ export class SyncService {
     if (isLogicalLibraryId(cur)) return cur
     const id = logicalLibraryId()
     this.setSetting(LIBRARY_ID_SETTING, id)
+    return id
+  }
+
+  /**
+   * **这个库实例的写入者 id**（日志前缀、HLC tie-break 都用它）。
+   *
+   * 与装机的 `deviceId` 分开：一台机器能开多个库，每个库是独立写入者；
+   * 整目录拷到新机器后 join 会换新 id，两机不会互相把对方的日志当成自己的跳过。
+   * 存在库设置里跨重启稳定，惰性生成，不要求用户操作。
+   */
+  writerId(): string {
+    const cur = this.getSetting(WRITER_ID_SETTING)
+    if (cur !== null && cur !== '') return cur
+    const id = randomUUID()
+    this.setSetting(WRITER_ID_SETTING, id)
+    return id
+  }
+
+  /** 加入已有库后换一个新写入者：本机现在是一台「新机器」 */
+  resetWriterId(): string {
+    const id = randomUUID()
+    this.setSetting(WRITER_ID_SETTING, id)
     return id
   }
 
@@ -401,6 +427,9 @@ export class SyncService {
     writeKeyState(this.libraryDir, state)
     writeKeychain({ userDataDir: this.userDataDir }, this.libraryId, rootKey)
     this.rootKey = rootKey
+    // 加入＝本机作为新写入者，必须换 id：整目录克隆来的库若沿用旧前缀，
+    // bootstrap 会把对方（其实是旧机自己）的包当成自己的跳过。
+    this.resetWriterId()
     this.markJoinPending()
     return { ok: true }
   }

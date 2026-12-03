@@ -397,6 +397,24 @@ export const MIGRATIONS: Migration[] = [
       db.exec(DDL)
     },
   },
+  {
+    to: 21,
+    up: (db) => {
+      /**
+       * **给两张同步表补列**。旧库的 `create table if not exists` 不会加列，
+       * 所以这里显式 `alter table`；两列都可丢（丢了退回旧行为），不回填。
+       * 先查列是否存在：按 target 造出来的旧库其实已经带新列，重复加会报 duplicate column。
+       */
+      const hasCol = (table: string, col: string): boolean =>
+        (db.prepare(`pragma table_info(${table})`).all() as { name: string }[]).some((r) => r.name === col)
+      if (hasCol(DB_TABLES.syncClock, 'own_seq') === false) {
+        db.exec(`alter table ${DB_TABLES.syncClock} add column own_seq integer not null default 0`)
+      }
+      if (hasCol(DB_TABLES.syncCellVersion, 'value_hash') === false) {
+        db.exec(`alter table ${DB_TABLES.syncCellVersion} add column value_hash text`)
+      }
+    },
+  },
 ]
 
 /**

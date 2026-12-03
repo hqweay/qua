@@ -225,17 +225,20 @@ export class LibraryManager {
    */
   private ensureSyncService(session: RepoSession): void {
     if (this.syncServices.has(session.id)) return
-    this.syncServices.set(
-      session.id,
-      new SyncService({
-        libraryDir: session.dir,
-        userDataDir: this.deps.userDataDir,
-        libraryId: session.id,
-        // 同步设置（S3 配置、逻辑库 id）住这个库的 settings 表；DB 连接归会话所有
-        getSetting: (key) => readSetting(session, key),
-        setSetting: (key, value) => writeSetting(session, key, value),
-      }),
-    )
+    const svc = new SyncService({
+      libraryDir: session.dir,
+      userDataDir: this.deps.userDataDir,
+      libraryId: session.id,
+      // 同步设置（S3 配置、逻辑库 id、写入者 id）住这个库的 settings 表；DB 连接归会话所有
+      getSetting: (key) => readSetting(session, key),
+      setSetting: (key, value) => writeSetting(session, key, value),
+    })
+    /**
+     * **启动时用钥匙串自动解锁**：钥匙串里有这份库的 RK 就直接解出来缓存，
+     * 用户不用每次重启重新输恢复码；启动那一轮同步也不会卡在 locked。
+     */
+    svc.tryKeychainUnlock()
+    this.syncServices.set(session.id, svc)
   }
 
   /** 新建一个库：建目录 → 初始化 → 开窗 */

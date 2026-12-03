@@ -21,6 +21,9 @@ export const LIBRARY_META_NAME = 'lib/meta'
 /** 本机库 `settings` 表里的键（与库目录绑定，不参与同步） */
 export const LIBRARY_ID_SETTING = 'lib-id'
 
+/** 库实例的写入者 id（日志前缀／HLC tie-break；跨重启稳定，join 时换新） */
+export const WRITER_ID_SETTING = 'sync-writer-id'
+
 export interface LibraryMeta {
   v: 1
   /** 逻辑库 id（跨机器稳定；将来进跨库链接） */

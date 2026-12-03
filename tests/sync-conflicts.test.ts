@@ -79,6 +79,9 @@ function plainSealer(): Sealer {
 class MemoryBook implements SyncBookkeeping {
   private readonly ctx = new Map<string, PackCtx>()
   private readonly versions = new Map<string, CellVersion>()
+  private readonly hashes = new Map<string, string>()
+  private own = 0
+  private clock: { wall: number; counter: number } = { wall: 0, counter: 0 }
   async load(): Promise<BookkeepingSnapshot> {
     return {
       ctxOf: (dev, seq) => this.ctx.get(`${dev}:${seq}`),
@@ -92,11 +95,17 @@ class MemoryBook implements SyncBookkeeping {
         return out
       },
       versionOf: (key) => this.versions.get(key),
+      valueHashOf: (key) => this.hashes.get(key),
+      ownSeq: () => this.own,
+      hlc: () => ({ ...this.clock }),
     }
   }
   async flush(delta: BookkeepingDelta): Promise<void> {
     for (const p of delta.packs) this.ctx.set(`${p.dev}:${p.seq}`, p.cur)
     for (const v of delta.versions) this.versions.set(v.key, v.v)
+    for (const h of delta.valueHashes) this.hashes.set(h.key, h.hash)
+    if (delta.ownSeq !== undefined) this.own = delta.ownSeq
+    if (delta.hlc) this.clock = { ...delta.hlc }
   }
 }
 

@@ -149,7 +149,9 @@ export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
       const ctxs = (r as { ctxs?: unknown }).ctxs
       const versions = (r as { versions?: unknown }).versions
       const cursors = (r as { cursors?: unknown }).cursors
-
+      const valueHashes = (r as { valueHashes?: unknown }).valueHashes
+      const ownSeqRaw = (r as { ownSeq?: unknown }).ownSeq
+      const hlcRaw = (r as { hlc?: unknown }).hlc
       // 折成内存表：合并期间不再跨进程（这是「载批」那条纪律的落点）
       const ctxMap = new Map<string, Record<string, number>>()
       if (ctxs !== null && typeof ctxs === 'object') {
@@ -176,6 +178,18 @@ export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
           verMap.set(k, { hlc: { wall: h.wall, counter: h.counter, dev: h.dev }, seq: o.seq })
         }
       }
+      const hashMap = new Map<string, string>()
+      if (valueHashes !== null && typeof valueHashes === 'object') {
+        for (const [k, v] of Object.entries(valueHashes as Record<string, unknown>)) {
+          if (typeof v === 'string') hashMap.set(k, v)
+        }
+      }
+      const ownSeq = typeof ownSeqRaw === 'number' && Number.isInteger(ownSeqRaw) ? ownSeqRaw : 0
+      const hlc = hlcRaw !== null && typeof hlcRaw === 'object'
+        && typeof (hlcRaw as { wall?: unknown }).wall === 'number'
+        && typeof (hlcRaw as { counter?: unknown }).counter === 'number'
+        ? { wall: (hlcRaw as { wall: number }).wall, counter: (hlcRaw as { counter: number }).counter }
+        : { wall: 0, counter: 0 }
       const cursorBag: Record<string, number> = {}
       if (cursors !== null && typeof cursors === 'object') {
         for (const [d, n] of Object.entries(cursors as Record<string, unknown>)) {
@@ -187,6 +201,9 @@ export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
         ctxOf: (dev, seq) => ctxMap.get(`${dev}:${seq}`),
         cursors: () => cursorBag,
         versionOf: (key) => verMap.get(key),
+        valueHashOf: (key) => hashMap.get(key),
+        ownSeq: () => ownSeq,
+        hlc: () => hlc,
       }
     },
     async flush(delta: BookkeepingDelta): Promise<void> {

@@ -214,21 +214,29 @@ create table if not exists ${DB_TABLES.syncPackCtx} (
 -- Sync bookkeeping: this device's hybrid logical clock watermark. One row. Kept out
 -- of meta because meta describes the library's shape, while this is the clock of the
 -- sync layer -- the two have different lifetimes.
+-- own_seq is the highest pack seq this device has written. A fresh engine must
+-- resume from it: restarting from 1 would overwrite the other device's object
+-- with the same name. It lives beside the clock because both are single-row
+-- sync-layer state with the same lifetime.
 create table if not exists ${DB_TABLES.syncClock} (
   id integer primary key check (id = 1),
   wall integer not null,
-  counter integer not null
+  counter integer not null,
+  own_seq integer not null default 0
 );
 -- Sync bookkeeping: the last applied version of each cell. The model stores values
 -- only (a tag list is just strings), so the sync layer has to remember which version
 -- each cell currently is. Without it a local cell has no version to compare against
 -- an incoming one, and merge either keeps local forever or picks by arrival order.
+-- value_hash is the hash of the cell's current value. push uses it to skip
+-- unchanged cells across restarts (the in-memory base dies with the engine).
 create table if not exists ${DB_TABLES.syncCellVersion} (
   cell_key text primary key,
   wall integer not null,
   counter integer not null,
   dev text not null,
-  seq integer not null
+  seq integer not null,
+  value_hash text
 );
 `
 

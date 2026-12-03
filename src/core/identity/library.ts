@@ -72,12 +72,16 @@ export const LIBRARY_FORMAT = 1
  * v19 兄弟序从 `left` 指针改成 `ord` 值（值搬运，不丢内容）。
  * v20 加**同步簿记**两张表（`sync_pack_ctx`／`sync_clock`）：只加表、不动内容。
  * 它们由远端包与本地时钟推导、可丢（丢了只会多报冲突），所以不参与内容迁移。
+ * v21 给同步簿记补两列：`sync_clock.own_seq`（本设备已写出的最大包序号）与
+ * `sync_cell_version.value_hash`（每格当前值的哈希）。它们让「引擎每轮新建后 seq 回到 1」
+ * 与「重启后全量重发」两个静默错误不再发生：两者都是同步层自己的状态，可丢，
+ * 丢了只退化成旧行为（重发/同名覆盖），不丢内容。
  *
  * **不写数据迁移**：原型不做旧数据迁移，旧库作废重 seed（`judgeDbVersion` 判到
  * `migrate` 时跑 `MIGRATIONS` 里那一步**只丢旧形状、不搬数据**的 DDL）。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 20
+export const DB_SCHEMA_VERSION = 21
 
 /**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。

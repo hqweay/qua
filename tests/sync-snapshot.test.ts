@@ -87,6 +87,9 @@ function realSealer(rootKey: Uint8Array): Sealer {
 class MemoryBook implements SyncBookkeeping {
   private readonly ctx = new Map<string, PackCtx>()
   private readonly versions = new Map<string, CellVersion>()
+  private readonly hashes = new Map<string, string>()
+  private own = 0
+  private clock: { wall: number; counter: number } = { wall: 0, counter: 0 }
   async load(): Promise<BookkeepingSnapshot> {
     return {
       ctxOf: (dev, seq) => this.ctx.get(`${dev}:${seq}`),
@@ -100,11 +103,17 @@ class MemoryBook implements SyncBookkeeping {
         return out
       },
       versionOf: (key) => this.versions.get(key),
+      valueHashOf: (key) => this.hashes.get(key),
+      ownSeq: () => this.own,
+      hlc: () => ({ ...this.clock }),
     }
   }
   async flush(delta: BookkeepingDelta): Promise<void> {
     for (const p of delta.packs) this.ctx.set(`${p.dev}:${p.seq}`, p.cur)
     for (const v of delta.versions) this.versions.set(v.key, v.v)
+    for (const h of delta.valueHashes) this.hashes.set(h.key, h.hash)
+    if (delta.ownSeq !== undefined) this.own = delta.ownSeq
+    if (delta.hlc) this.clock = { ...delta.hlc }
   }
 }
 
@@ -223,9 +232,9 @@ test('冷启动：新设备只拉快照 ＋ 尾巴，指纹与源库相等', asy
 
   // A 先写两次，然后拍快照
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('第一次'))))
-  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  await a.engine.push(() => a.clock.tick())
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('第二次'))))
-  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 2 }))
+  await a.engine.push(() => a.clock.tick())
   const snap = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
   assert.ok(snap.cells > 0)
 
@@ -248,11 +257,11 @@ test('快照 ＋ 尾巴：快照之后又写了新包，新设备两个都拉到
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('快照前'))))
-  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  await a.engine.push(() => a.clock.tick())
   await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
 
   a.kb.tx((tx) => tx.patch('b2', (blk) => writeBlockContent(blk, textRuns('快照后'))))
-  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 2 }))
+  await a.engine.push(() => a.clock.tick())
 
   const forestC = new BlockStore([])
   const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC })
@@ -272,7 +281,7 @@ test('截断：被快照覆盖且过宽限期的包被删，收敛仍成立', as
   const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB, now: () => now })
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 改的'))))
-  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  await a.engine.push(() => a.clock.tick())
   await b.engine.pull()
   assert.equal(forestFingerprint(forestB.blocks), forestFingerprint(forestA.blocks))
 
@@ -310,7 +319,7 @@ test('截断：没被快照覆盖的包不能删（否则丢数据）', async ()
 
   // B 先写（A 的快照不会覆盖 B 的包）
   b.kb.tx((tx) => tx.patch('b2', (blk) => writeBlockContent(blk, textRuns('B 改的'))))
-  await b.engine.push(() => ({ hlc: b.clock.tick(), seq: 1 }))
+  await b.engine.push(() => b.clock.tick())
 
   // A 拍快照：A 从没收到过 B 的包 ⇒ cur 里没有 b
   await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
@@ -330,7 +339,7 @@ test('截断幂等：删两次结果相同', async () => {
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA, now: () => now })
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('x'))))
-  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  await a.engine.push(() => a.clock.tick())
   await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
 
   now += 100_000

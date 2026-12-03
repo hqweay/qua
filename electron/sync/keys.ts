@@ -285,12 +285,12 @@ export async function createLibraryKey(now: number): Promise<{
 }
 
 /**
- * **用恢复码解回 RK**（换机器时）。
+ * **用恢复码或导出的密钥材料解回 RK**（换机器时）。
  *
  * 三道闸分开说，因为对用户是三件事：
- *   · 恢复码形状不对 ⇒ `bad-code`（抄错了，不用算 KDF）
- *   · KDF 出来解不开 ⇒ `wrong-code`（码不对，或不是这个库的）
- *   · 解出来但 `kid` 不符 ⇒ `wrong-library`（码对，但这是另一个库的钥匙）
+ *   · 材料形状都不认 ⇒ `bad-code`（抄错了，不用算 KDF）
+ *   · 恢复码解不开包裹 ⇒ `wrong-code`（码不对，或不是这个库的）
+ *   · 认出来的 RK（含直接导入的 base64 / JSON）`kid` 不符 ⇒ `wrong-library`
  */
 export type UnlockResult =
   | { ok: true; rootKey: Uint8Array }
@@ -298,16 +298,22 @@ export type UnlockResult =
 
 export async function unlockWithCode(state: LibraryKeyState, code: string): Promise<UnlockResult> {
   await initCrypto()
+  // 用户可能贴的是恢复码、导出的 base64 或整份 JSON；三种材料都等价于直接拿到 RK
+  const imported = importKey(code)
+  if (!imported) return { ok: false, reason: 'bad-code' }
+  if (hex(keyIdOf(deriveSubkeys(imported))) === state.kid) return { ok: true, rootKey: imported }
+  // 恢复码抄错一位也会 import 出一把合法但属于别库的 RK；交给包裹验证区分
+  // 「抄错码」与「拿错库」。base64 / JSON 本身就是 RK，kid 不符只能是拿错了库。
   const key = decodeRecoveryCode(code)
-  if (!key) return { ok: false, reason: 'bad-code' }
+  if (!key) return { ok: false, reason: 'wrong-library' }
+  // 包裹时用规范码派生 KEK；宽容写法解出的字节相同，KEK 也必须相同
   const salt = new Uint8Array(Buffer.from(state.salt, 'base64'))
-  const kek = await deriveKek(code, salt)
+  const kek = await deriveKek(encodeRecoveryCode(key), salt)
   const wrapped = new Uint8Array(Buffer.from(state.wrapped, 'base64'))
   const rk = unwrapRootKey(kek, wrapped)
   if (!rk) return { ok: false, reason: 'wrong-code' }
   // 解出来了还要认库：同一把恢复码格式正确但属于别的库时，包裹会成功而 kid 不同
-  const kid = hex(keyIdOf(deriveSubkeys(rk)))
-  if (kid !== state.kid) return { ok: false, reason: 'wrong-library' }
+  if (hex(keyIdOf(deriveSubkeys(rk))) !== state.kid) return { ok: false, reason: 'wrong-library' }
   return { ok: true, rootKey: rk }
 }
 

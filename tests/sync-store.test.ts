@@ -12,7 +12,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openLibraryDb } from '../electron/library/sqlite.ts'
-import { packCtxLookup, readClock, readCursors, writeClock, writePackCtx } from '../electron/library/sync-store.ts'
+import { cellVersionStore, packCtxLookup, readClock, readCursors, readOwnSeq, writeClock, writeOwnSeq, writePackCtx } from '../electron/library/sync-store.ts'
+import { handleBookFlush, handleBookLoad } from '../electron/sync/ipc-handlers.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import type { Db } from '../electron/library/sqlite.ts'
 
@@ -105,4 +106,54 @@ test('sync_clock：单行 upsert，重启后接着计数', () => {
   const rows = db2.prepare('select count(*) as n from sync_clock').get() as { n: number }
   assert.equal(rows.n, 1, '单行表：不许出现第二行')
   db2.close()
+})
+
+test('own_seq：写一行、重启后接着数（引擎每轮新建，靠它不回到 1）', () => {
+  const file = tmpDb()
+  const db1 = opened(file)
+  assert.equal(readOwnSeq(db1), 0, '从没写过 ⇒ 0')
+  writeOwnSeq(db1, 7)
+  db1.close()
+  const db2 = opened(file)
+  assert.equal(readOwnSeq(db2), 7)
+  writeOwnSeq(db2, 8)
+  assert.equal(readOwnSeq(db2), 8)
+  db2.close()
+})
+
+test('value_hash：随版本写回，重启后读得出；只更新版本时保留旧哈希', () => {
+  const file = tmpDb()
+  const db1 = opened(file)
+  const vs1 = cellVersionStore(db1)
+  assert.equal(vs1.hashOf('b:b1#content'), undefined)
+  vs1.set('b:b1#content', { hlc: { wall: 1, counter: 0, dev: 'a' }, seq: 1 }, 'abc123')
+  vs1.flush()
+  db1.close()
+
+  const db2 = opened(file)
+  const vs2 = cellVersionStore(db2)
+  assert.equal(vs2.hashOf('b:b1#content'), 'abc123', '重启后哈希跟着版本落库')
+  vs2.set('b:b1#content', { hlc: { wall: 2, counter: 0, dev: 'b' }, seq: 2 })
+  assert.equal(vs2.hashOf('b:b1#content'), 'abc123', 'pull 只更新版本时不能抹掉哈希')
+  vs2.flush()
+  db2.close()
+})
+
+test('book load/flush 往返：ownSeq / valueHashes / hlc 经真 SQLite 不丢', () => {
+  const file = tmpDb()
+  const db = opened(file)
+  const deps = { db, store: () => null, rootKey: () => null, keyState: () => null }
+  const delta = {
+    packs: [{ dev: 'a', seq: 1, cur: { a: 1 } }],
+    versions: [{ key: 'b:b1#content', v: { hlc: { wall: 5, counter: 2, dev: 'a' }, seq: 1 } }],
+    valueHashes: [{ key: 'b:b1#content', hash: 'deadbeef' }],
+    ownSeq: 3,
+    hlc: { wall: 5000, counter: 9 },
+  }
+  assert.equal((handleBookFlush(deps, delta) as { ok: boolean }).ok, true)
+  const loaded = handleBookLoad(deps) as { ownSeq: number; hlc: { wall: number; counter: number }; valueHashes: Record<string, string> }
+  assert.equal(loaded.ownSeq, 3)
+  assert.deepEqual(loaded.hlc, { wall: 5000, counter: 9 })
+  assert.equal(loaded.valueHashes['b:b1#content'], 'deadbeef')
+  db.close()
 })

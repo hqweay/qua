@@ -243,3 +243,32 @@ export function applyElemCells(
     .sort(([ae, av], [be, bv]) => (av.ord !== bv.ord ? (av.ord < bv.ord ? -1 : 1) : ae < be ? -1 : ae > be ? 1 : 0))
     .map(([elem]) => elem)
 }
+
+/**
+ * **一格当前值的稳定哈希**：push 用它跳过跨重启也没变的格。
+ *
+ * 为什么不用 `JSON.stringify` 原文直接比：值里对象键顺序在两轮可能不同（属性来自
+ * `Object.entries`，集合来自排序数组），原文相等会把同义值当成变化、白重发。
+ * 这里对键排序后再序列化，取 FNV-1a 32 位：足够低碰撞、无需加密、零依赖。
+ */
+export function cellValueHash(value: unknown): string {
+  const canonical = JSON.stringify(sortKeys(value)) ?? 'null'
+  let h = 0x811c9dc5
+  for (let i = 0; i < canonical.length; i++) {
+    h ^= canonical.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return (h >>> 0).toString(16).padStart(8, '0')
+}
+
+function sortKeys(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(sortKeys)
+  if (v !== null && typeof v === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const k of Object.keys(v as Record<string, unknown>).sort()) {
+      out[k] = sortKeys((v as Record<string, unknown>)[k])
+    }
+    return out
+  }
+  return v
+}

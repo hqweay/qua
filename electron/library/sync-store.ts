@@ -83,6 +83,26 @@ export function writeClock(db: Db, state: HlcState): void {
 }
 
 /**
+ * **读本设备已写出的最大包序号**；从没写过 ⇒ 0。
+ *
+ * 引擎每轮新建，必须从这里接上：从 1 起重发会与别人的对象同名覆盖。
+ */
+export function readOwnSeq(db: Db): number {
+  const row = db.prepare(`select own_seq from ${DB_TABLES.syncClock} where id = 1`).get() as
+    | { own_seq: number }
+    | undefined
+  return Number(row?.own_seq) || 0
+}
+
+/** 写本设备的包序号水位（单行 upsert，保留 HLC 两列不动） */
+export function writeOwnSeq(db: Db, seq: number): void {
+  db.prepare(
+    `insert into ${DB_TABLES.syncClock} (id, wall, counter, own_seq) values (1, 0, 0, ?)
+     on conflict(id) do update set own_seq = excluded.own_seq`,
+  ).run(seq)
+}
+
+/**
  * **本设备已应用到哪个水位**：每设备取 `max(seq)`。
  *
  * 这是「我收到了哪些包」的汇总，用来算下一个包的 `cur`（见 `pack.ts` 的 `advanceCtx`）。
@@ -109,30 +129,40 @@ export function readCursors(db: Db): PackCtx {
  */
 export function cellVersionStore(db: Db): {
   get(key: string): CellVersion | undefined
-  set(key: string, v: CellVersion): void
+  hashOf(key: string): string | undefined
+  set(key: string, v: CellVersion, hash?: string): void
   flush(): void
 } {
   const rows = db
-    .prepare(`select cell_key, wall, counter, dev, seq from ${DB_TABLES.syncCellVersion}`)
-    .all() as { cell_key: string; wall: number; counter: number; dev: string; seq: number }[]
+    .prepare(`select cell_key, wall, counter, dev, seq, value_hash from ${DB_TABLES.syncCellVersion}`)
+    .all() as { cell_key: string; wall: number; counter: number; dev: string; seq: number; value_hash: string | null }[]
   const table = new Map<string, CellVersion>()
-  for (const r of rows) table.set(r.cell_key, { hlc: { wall: r.wall, counter: r.counter, dev: r.dev }, seq: r.seq })
+  const hashes = new Map<string, string>()
+  for (const r of rows) {
+    table.set(r.cell_key, { hlc: { wall: r.wall, counter: r.counter, dev: r.dev }, seq: r.seq })
+    if (r.value_hash !== null) hashes.set(r.cell_key, r.value_hash)
+  }
 
-  const dirty = new Map<string, CellVersion>()
+  const dirty = new Map<string, { v: CellVersion; hash: string | null }>()
   const stmt = db.prepare(
-    `insert into ${DB_TABLES.syncCellVersion} (cell_key, wall, counter, dev, seq) values (?, ?, ?, ?, ?)
+    `insert into ${DB_TABLES.syncCellVersion} (cell_key, wall, counter, dev, seq, value_hash) values (?, ?, ?, ?, ?, ?)
      on conflict(cell_key) do update set wall = excluded.wall, counter = excluded.counter,
-       dev = excluded.dev, seq = excluded.seq`,
+       dev = excluded.dev, seq = excluded.seq, value_hash = excluded.value_hash`,
   )
   return {
     get: (key) => table.get(key),
-    set: (key, v) => {
+    hashOf: (key) => hashes.get(key),
+    set: (key, v, hash) => {
       table.set(key, v)
-      dirty.set(key, v)
+      // 不带 hash 的版本更新（pull 路径）要保留上次记录的哈希，
+      // 否则同步一轮后哈希被清空，push 又会全量重发。
+      const nextHash = hash === undefined ? (hashes.get(key) ?? null) : hash
+      if (nextHash !== null) hashes.set(key, nextHash)
+      dirty.set(key, { v, hash: nextHash })
     },
     /** 一次性写回（调用方在一轮同步结束时调一次，不是每格一次） */
     flush: () => {
-      for (const [key, v] of dirty) stmt.run(key, v.hlc.wall, v.hlc.counter, v.hlc.dev, v.seq)
+      for (const [key, { v, hash }] of dirty) stmt.run(key, v.hlc.wall, v.hlc.counter, v.hlc.dev, v.seq, hash)
       dirty.clear()
     },
   }

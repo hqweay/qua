@@ -30,6 +30,8 @@ import type { Block } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
 import type { Op } from '../kb/types.ts'
 import type { CellValue, CellVersion, Hlc } from './cells.ts'
+import { cellValueHash } from './cells.ts'
+import type { HlcState } from './hlc.ts'
 import { cellsOfBlock, cellsOfForest, mergeCtx, PACK_FORMAT, type BlockPlace, type Pack } from './pack.ts'
 import { mergeCells, type PackCtx } from './merge.ts'
 import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey, sameValue } from './conflicts.ts'
@@ -119,6 +121,12 @@ export interface BookkeepingSnapshot {
   cursors(): PackCtx
   /** 本地这一格的最后应用版本；从没应用过 ⇒ `undefined` */
   versionOf(cellKey: string): CellVersion | undefined
+  /** 本地这一格上次同步时的值哈希（跨重启持久）；从没记过 ⇒ `undefined` */
+  valueHashOf(cellKey: string): string | undefined
+  /** 本设备已写出的最大包序号；引擎每轮新建时从它接上 */
+  ownSeq(): number
+  /** 本设备的 HLC 水位；重启后从它接上，慢时钟设备才不会永远判输 */
+  hlc(): HlcState
 }
 
 /** 一轮同步要写回的增量（与快照的形状对称：只有新增/变化） */
@@ -127,6 +135,11 @@ export interface BookkeepingDelta {
   packs: { dev: string; seq: number; cur: PackCtx }[]
   /** 这一轮变过的格：`cellKey → 新版本` */
   versions: { key: string; v: CellVersion }[]
+  /** 这一轮发出的格的值哈希：`cellKey → hash`（push 后写回，供下轮跳过未变的格） */
+  valueHashes: { key: string; hash: string }[]
+  /** 本轮 tick 后的 HLC 水位；写回后重启不清零 */
+  hlc?: HlcState
+  ownSeq?: number
 }
 
 /** **本地库**：引擎需要的全部读面与唯一写面。 */
@@ -182,11 +195,12 @@ export class SyncEngine {
   /** 开库读进来的簿记快照（合并全程用它，不再跨进程） */
   private snap: BookkeepingSnapshot | null = null
   /** 这一轮要写回的增量（flush 时一次交出去） */
-  private delta: BookkeepingDelta = { packs: [], versions: [] }
+  private delta: BookkeepingDelta = { packs: [], versions: [], valueHashes: [] }
   private readonly lib: LocalLibrary
   private readonly opts: SyncOptions
-  /** 下一次 push 用的序号 */
-  private nextSeq: number
+  /** 下一次 push 用的序号；首轮由簿记的 ownSeq 复位 */
+  private nextSeq: number = 1
+  private seqRestored = false
   /** 上一次同步时的本地快照（算脏格的 base）；缺省 ＝ 还没同步过 */
   private base: Map<string, Block> | null = null
   /**
@@ -213,7 +227,7 @@ export class SyncEngine {
     this.book = args.book
     this.lib = args.lib
     this.opts = args.opts
-    this.nextSeq = 1
+    // nextSeq 在首次 bookSnapshot 时由 ownSeq 复位（构造时无法异步读簿记）
   }
 
   /**
@@ -223,7 +237,13 @@ export class SyncEngine {
    * 而每次同步前读一次也足够便宜（一次往返）。
    */
   private async bookSnapshot(): Promise<BookkeepingSnapshot> {
-    if (!this.snap) this.snap = await this.book.load()
+    if (!this.snap) {
+      this.snap = await this.book.load()
+      if (!this.seqRestored) {
+        this.nextSeq = Math.max(this.nextSeq, this.snap.ownSeq() + 1)
+        this.seqRestored = true
+      }
+    }
     return this.snap
   }
 
@@ -234,6 +254,13 @@ export class SyncEngine {
     else this.delta.versions.push({ key, v })
   }
 
+  /** 记下「这一格的值哈希变成了 h」（push 时写回，供下轮跳过未变的格） */
+  private rememberHash(key: string, hash: string): void {
+    const i = this.delta.valueHashes.findIndex((x) => x.key === key)
+    if (i >= 0) this.delta.valueHashes[i] = { key, hash }
+    else this.delta.valueHashes.push({ key, hash })
+  }
+
   /** 记下「收到了这个包」 */
   private rememberPack(dev: string, seq: number, cur: PackCtx): void {
     this.delta.packs.push({ dev, seq, cur })
@@ -241,9 +268,9 @@ export class SyncEngine {
 
   /** **把这一轮的增量写回**（一轮同步结束时调一次） */
   async commit(): Promise<void> {
-    if (this.delta.packs.length === 0 && this.delta.versions.length === 0) return
+    if (this.delta.packs.length === 0 && this.delta.versions.length === 0 && this.delta.valueHashes.length === 0 && this.delta.ownSeq === undefined && this.delta.hlc === undefined) return
     await this.book.flush(this.delta)
-    this.delta = { packs: [], versions: [] }
+    this.delta = { packs: [], versions: [], valueHashes: [] }
     // 快照要跟上刚写回的内容，否则同一会话的下一轮会读到旧值
     this.snap = await this.book.load()
   }
@@ -284,7 +311,9 @@ export class SyncEngine {
     const forest = this.lib.forest()
     const places = this.lib.places()
     const seq = this.nextSeq
-    const v: CellVersion = { hlc: tick(), seq }
+    const hlc = tick()
+    const v: CellVersion = { hlc, seq }
+    this.delta.hlc = { wall: hlc.wall, counter: hlc.counter }
 
     const cells: CellValue[] =
       this.base === null
@@ -303,8 +332,24 @@ export class SyncEngine {
         cells.push({ key: `b:${b.id}#exist`, value: existValueOf(b), v })
       }
     }
+    /**
+     * **跨重启的脏格判据**：`base` 跟着引擎实例生灭，重启后必然为空 ⇒ 全量重发。
+     * 值哈希表是持久的：即使 `base === null`，hash 相同的格也跳过，只发真正变过的。
+     * 这补上设计稿 §7.1 的脏格队列表——不改写路径，只在这里比对。
+     */
+    const changed = cells.filter((c) => {
+      const h = cellValueHash(c.value)
+      if (snap.valueHashOf(c.key) === h) return false
+      return true
+    })
 
-    if (cells.length === 0) return { pushed: false, seq: this.nextSeq - 1, cells: 0, bytes: 0 }
+    if (changed.length === 0) {
+      // 没有脏格也要把 tick 推进的时钟水位落库（重启后版本才单调）
+      await this.commit()
+      return { pushed: false, seq: this.nextSeq - 1, cells: 0, bytes: 0 }
+    }
+    cells.length = 0
+    cells.push(...changed)
 
     const pack: Pack = {
       f: PACK_FORMAT,
@@ -320,6 +365,7 @@ export class SyncEngine {
     await this.store.put(`${this.prefixOf(this.opts.dev)}${String(seq).padStart(12, '0')}`, sealed.bytes)
 
     // 成功之后才推进：半上传不留「本地以为发出去了」的状态
+    this.delta.ownSeq = seq
     this.nextSeq = seq + 1
     this.base = forestSnapshotOf(forest)
     /**
@@ -327,6 +373,7 @@ export class SyncEngine {
      * 会被判成「与远端同版本」。push 与 pull 必须走同一本版本账。
      */
     for (const c of cells) this.rememberVersion(c.key, c.v)
+    for (const c of cells) this.rememberHash(c.key, cellValueHash(c.value))
     // 与 pull 同一条纪律：自己收尾，调用方不必知道「增量」这回事
     await this.commit()
     // 记账用**明文**长度：判据比的是「快照替掉多少内容」，与加密开销无关
@@ -351,7 +398,7 @@ export class SyncEngine {
    * 只拉**别的设备**的前缀：自己的包已经在本地（那是本地状态，不是远端）。
    * 每设备按游标往后读，字典序即序号序（名字零填充保证）。
    */
-  async pull(): Promise<PullResult> {
+  async pull(opts: { includeOwn?: boolean } = {}): Promise<PullResult> {
     const snap = await this.bookSnapshot()
     const cursors = snap.cursors()
     const packs = await this.store.list('logs/')
@@ -364,7 +411,8 @@ export class SyncEngine {
       const parsed = parsePackName(name)
       if (!parsed) continue
       const { dev, seq } = parsed
-      if (dev === this.opts.dev) continue
+      // bootstrap（本地刚清空）要连自己设备的旧包一起拉；增量 pull 则跳过自己的包
+      if (!opts.includeOwn && dev === this.opts.dev) continue
       if ((cursors[dev] ?? 0) >= seq) continue
 
       const bytes = await this.store.get(name)
@@ -443,7 +491,8 @@ export class SyncEngine {
        */
       const cells = cellsOfBlock(local.block, ANCIENT, undefined, undefined, p)
       for (const cell of cells) {
-        const known = snap.versionOf(cell.key)
+        // 同一轮里前一个包刚写的版本要看得见（否则并发同格被误判成基线、静默覆盖）
+        const known = this.delta.versions.find((x) => x.key === cell.key)?.v ?? snap.versionOf(cell.key)
         if (known) localCells.push({ ...cell, v: known })
         else {
           localCells.push(cell)
@@ -460,8 +509,12 @@ export class SyncEngine {
      * 包里的每个格都跟本地判成「互不遮蔽」⇒ 每个首次到达的包都造出一批假冲突。
      * 包里所有格共享同一个 `cur`，所以只需为「这一包」补一条。
      */
-    const ctxOf = (dev: string, seq: number): PackCtx | undefined =>
-      dev === pack.dev && seq === pack.seq ? pack.cur : snap.ctxOf(dev, seq)
+    // ctxOf 也要带上本轮已应用的包：同轮多包互不遮蔽时才不会漏判因果
+    const ctxOf = (dev: string, seq: number): PackCtx | undefined => {
+      if (dev === pack.dev && seq === pack.seq) return pack.cur
+      const applied = this.delta.packs.find((p) => p.dev === dev && p.seq === seq)
+      return applied ? applied.cur : snap.ctxOf(dev, seq)
+    }
 
     const merged = mergeCells(localCells, pack.cells, ctxOf)
     // ④ 只翻这一包碰到的格（别的格没变，翻它们只会白写）
@@ -469,7 +522,10 @@ export class SyncEngine {
     const { ops } = cellsToOps(winners, (id) => this.lib.lookup(id))
     if (ops.length > 0) this.lib.apply(ops)
     // ⑤ 记下每格现在的版本（下一次合并要用它判本地与远端）
-    for (const [key, cell] of merged.winners) this.rememberVersion(key, cell.v)
+    for (const [key, cell] of merged.winners) {
+      this.rememberVersion(key, cell.v)
+      this.rememberHash(key, cellValueHash(cell.value))
+    }
 
     /**
      * **把输家落成 `#conflict:*` 格**（§4.4 的落点）。
@@ -512,7 +568,10 @@ export class SyncEngine {
     if (conflictCells.length > 0) {
       const { ops: conflictOps } = cellsToOps(conflictCells, (id) => this.lib.lookup(id))
       if (conflictOps.length > 0) this.lib.apply(conflictOps)
-      for (const c of conflictCells) this.rememberVersion(c.key, c.v)
+      for (const c of conflictCells) {
+        this.rememberVersion(c.key, c.v)
+        this.rememberHash(c.key, cellValueHash(c.value))
+      }
     }
 
     /**
@@ -580,29 +639,38 @@ export class SyncEngine {
    * ⚠️ **快照应用之后必须记下每格版本**（`applyPack` 已经做了）——否则本地格
    * 全都没有版本，下一次合并会把整库当成「极旧」再覆盖一遍。
    */
-  async bootstrap(): Promise<{ snapshot: boolean; packs: number; ops: number }> {
+  async bootstrap(): Promise<{ snapshot: boolean; packs: number; ops: number; remotePacks: number }> {
     const snap = await this.bookSnapshot()
     const snaps = (await this.store.list('snapshots/')).filter((n) => parseSnapshotName(n) !== null)
     let usedSnapshot = false
     let ops = 0
 
     if (snaps.length > 0) {
-      // 最新的那个（名字零填充 ⇒ 字典序即序号序）
-      const latest = snaps[snaps.length - 1]!
-      const parsed = parseSnapshotName(latest)!
-      const bytes = await this.store.get(latest)
-      if (bytes) {
+      /**
+       * **按快照自己的时刻选，不按名字**：名字按设备分目录，字典序最大的 dev
+       * 可能是一台慢机器的旧快照。打开每个快照读 `at`，取真正最新的那份。
+       */
+      let best: { name: string; pack: Pack; at: number } | null = null
+      for (const name of snaps) {
+        const parsed = parseSnapshotName(name)!
+        const bytes = await this.store.get(name)
+        if (!bytes) continue
         const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, parsed.dev, parsed.seq)
         const pack = plain ? parsePack(plain) : null
-        if (pack) {
-          ops += this.applyPack(pack, snap).ops
-          usedSnapshot = true
-        }
+        if (!pack) continue
+        if (best === null || pack.at > best.at) best = { name, pack, at: pack.at }
+      }
+      if (best) {
+        ops += this.applyPack(best.pack, snap).ops
+        usedSnapshot = true
       }
     }
 
-    const tail = await this.pull()
-    return { snapshot: usedSnapshot, packs: tail.packs, ops: ops + tail.ops }
+    // 本地刚清空：自己设备的旧包正是要拉的内容，不能跳过
+    const tail = await this.pull({ includeOwn: true })
+    // 远端到底有没有内容：join 判据要用它区分「空桶首次」与「有内容却拉不到」
+    const remoteLogs = (await this.store.list('logs/')).filter((n) => parsePackName(n) !== null)
+    return { snapshot: usedSnapshot, packs: tail.packs, ops: ops + tail.ops, remotePacks: remoteLogs.length }
   }
 
   /**

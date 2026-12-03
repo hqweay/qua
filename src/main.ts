@@ -306,8 +306,7 @@ let worksetBoot: Extract<WorksetBootResult, { status: 'ok' }> | null = null
  */
 let syncDeviceId = 'unknown-device'
 
-/** 这个库的 HLC 时钟（一次会话一个；重启后从 0 起，由 `observe` 追上远端） */
-let syncClock = new HlcClock(syncDeviceId, { wall: 0, counter: 0 })
+/** 装机 device id 只作兜底：写入者 id 用库级的（见 writerId） */
 
 let boot: LoadedWorkspace
 {
@@ -325,7 +324,6 @@ let boot: LoadedWorkspace
    */
   if (typeof info?.deviceId === 'string' && info.deviceId !== '') {
     syncDeviceId = info.deviceId
-    syncClock = new HlcClock(syncDeviceId, { wall: 0, counter: 0 })
   }
   if (info?.status === 'ok' && info.hasContent === true && libraryClient) {
     const ws0 = new Workset(blocks)
@@ -1320,6 +1318,8 @@ const syncStatusCache: {
   joinPending: boolean
   /** 逻辑库 id（跨机稳定）；没问到 ⇒ `null` */
   logicalId: string | null
+  /** 这个库实例的写入者 id（日志前缀／HLC；主进程 status 给，跨重启稳定） */
+  writerId: string | null
   /** 这个库有没有 S3 配置（库设置里那一格） */
   s3Configured: boolean
   /** 配置是否完整（字段齐 ＋ 钥匙串里有密钥） */
@@ -1334,6 +1334,7 @@ const syncStatusCache: {
   epoch: 1,
   joinPending: false,
   logicalId: null,
+  writerId: null,
   s3Configured: false,
   s3Complete: false,
   s3: null,
@@ -1392,16 +1393,16 @@ function syncChromeFacts(): SyncChromeFacts {
  * 运行态记在 `syncRuntime` 里：顶栏指示器不读任何一面的局部状态，
  * 否则「在同步面里点了同步，顶栏还说我从未同步」。
  */
-async function runSyncTracked(): Promise<
+async function runSyncTracked(record = true): Promise<
   { ok: true; packs: number; conflicts: number } | { ok: false; reason: string }
 > {
   if (syncRuntime.busy) return { ok: false, reason: 'busy' }
   syncRuntime.busy = true
-  syncRuntime.lastResult = null
+  if (record) syncRuntime.lastResult = null
   paintSync()
   try {
     const r = await runSyncOnce()
-    syncRuntime.lastResult = r.ok ? { ok: true } : { ok: false, reason: r.reason }
+    if (record) syncRuntime.lastResult = r.ok ? { ok: true } : { ok: false, reason: r.reason }
     return r
   } finally {
     syncRuntime.busy = false
@@ -1536,6 +1537,7 @@ async function refreshSyncStatus(): Promise<void> {
     syncStatusCache.epoch = typeof raw.epoch === 'number' && raw.epoch > 0 ? raw.epoch : 1
     syncStatusCache.joinPending = raw.joinPending === true
     syncStatusCache.logicalId = typeof raw.logicalId === 'string' && raw.logicalId !== '' ? raw.logicalId : null
+    syncStatusCache.writerId = typeof raw.writerId === 'string' && raw.writerId !== '' ? raw.writerId : null
     syncStatusCache.s3Configured = raw.s3Configured === true
     syncStatusCache.s3Complete = raw.s3Complete === true
     // 同步页要的是一份「能填进表单」的值：单独问一次（含密钥有没有，不含密钥本身）
@@ -1597,6 +1599,22 @@ async function runSyncOnce(): Promise<
      */
     if (syncStatusCache.joinPending || (!hasSyncedBefore && blocks.blocks.length === 0)) {
       const boot = await engine.bootstrap()
+      /**
+       * **join 判据**：远端有日志却一个包都没拉到 ⇒ 不是「空桶首次」，是配置/钥匙不对
+       * （比如两个库共用同一写入者 id、或解不开）。报失败并保留 join-pending，
+       * 让用户能换配置重试——否则会清掉标记、把本地「今天一行」当内容推上去覆盖远端。
+       */
+      if (syncStatusCache.joinPending && boot.remotePacks > 0 && boot.packs === 0 && !boot.snapshot) {
+        return { ok: false, reason: 'join-nothing-pulled' }
+      }
+      // bootstrap 拉下的格可能带资产引用：这一轮就要把字节同步下来，不留到下次
+      const bootRefs = assetRefsOfForest(blocks.blocks, { isAssetProp: isAssetKindProp })
+      const bootAssets = (await bridge.syncAssets?.(bootRefs)) as
+        | { ok?: boolean; missing?: string[] }
+        | undefined
+      if (bootAssets?.ok && bootAssets.missing && bootAssets.missing.length > 0) {
+        app.toast(t('ui.sync.assetsMissing', { n: String(bootAssets.missing.length) }), 'warn')
+      }
       hasSyncedBefore = true
       if (syncStatusCache.joinPending) {
         await bridge.syncClearJoinPending?.()
@@ -1607,10 +1625,17 @@ async function runSyncOnce(): Promise<
     }
     hasSyncedBefore = true
     /**
-     * 只给**时钟**：包的 `seq` 由引擎填（它同时是格版本里的因果证据，
-     * 两者必须同源——见 `SyncEngine.push` 的注释）。
+     * **时钟从簿记的水位接上，写入者 id 用库级的**：重启后不回零（慢时钟设备才不会
+     * 永远判输），tie-break 也不会因为两个库共用装机 deviceId 而撞车。
+     * 引擎在 push 后把 tick 的水位写回簿记（见 `BookkeepingDelta.hlc`）。
      */
-    await engine.push(() => syncClock.tick())
+    const bookRaw = (await bridge.syncBookLoad?.()) as { ok?: boolean; hlc?: { wall: number; counter: number } } | undefined
+    const dev = syncStatusCache.writerId ?? syncDeviceId
+    const clock = new HlcClock(dev, {
+      wall: typeof bookRaw?.hlc?.wall === 'number' ? bookRaw.hlc.wall : 0,
+      counter: typeof bookRaw?.hlc?.counter === 'number' ? bookRaw.hlc.counter : 0,
+    })
+    await engine.push(() => clock.tick())
     const pulled = await engine.pull()
 
     /**
@@ -1709,7 +1734,9 @@ function buildSyncEngine(bridge: NonNullable<typeof LIBRARY_BRIDGE>): SyncEngine
       },
     },
     opts: {
-      dev: syncDeviceId,
+      // 写入者 id 是库级的（每个库独立），不再是装机的 deviceId——
+      // 否则同机多库/整目录克隆 join 后，各实例把对方的包当自己的跳过。
+      dev: syncStatusCache.writerId ?? syncDeviceId,
       schema: DB_SCHEMA_VERSION,
       // 与主进程同源（见 `syncStatusCache.epoch`）：两边不一致会让 AAD 不匹配
       epoch: syncStatusCache.epoch,
@@ -1853,7 +1880,9 @@ void refreshSyncStatus()
      *    必然被超时截断——那会造出「以为同步了」的假信心，比不做更糟。未同步的编辑留在
      *    本地库里（落盘有保证），下次启动这一轮会把它推上去。
      */
-    const r = await runSyncTracked()
+    // 启动轮的「没钥匙／没连接器／离线」是正常状态，不写 lastResult——
+    // 否则顶栏把正常早退报成红色「同步失败」（注释见上）
+    const r = await runSyncTracked(false)
     if (!r.ok && r.reason !== 'busy') console.info('[sync] boot sync skipped:', r.reason)
   })
 // 窗口回焦时再问一次：别处的动作可能改了「已同步/失败/锁定」——指示器不能一直说旧话
