@@ -1696,7 +1696,29 @@ const syncConfigBase = (): SyncConfigDeps => {
  * 要等用户手动改一次连接器才消失。
  */
 void pushConnectorsOnBoot()
-void refreshSyncStatus()
+/**
+ * **启动时同步一轮**（问完状态之后）。
+ *
+ * 为什么要有它：同步原先只在「立即同步」按钮与「加入已有密钥」那一刻发生——
+ * 打开应用后看到的永远是上次退出前的样子，两台机器必须各自手动点才见面。
+ * 判据是体验而非调度：**打开时已最新**。这一轮不需要定时器，也不需要后台常驻。
+ *
+ * 三个边界：
+ *   · **失败不打扰**：没钥匙／没连接器／离线都是正常状态（`runSyncOnce` 会早退，
+ *     状态由顶栏指示器说明），这里只把 `reason` 记进开发者日志，不弹 toast——
+ *     启动就弹一条「同步失败」会让「偶尔离线」看起来像故障；
+ *   · **等状态就位再跑**：`refreshSyncStatus` 还没回来时 `syncStatusCache.epoch`／
+ *     `joinPending` 都是旧值，带着旧 epoch 跑会解不开包（AAD 不匹配 ⇒ 静默跳过全部）；
+ *   · **不挡启动**：`void`，且失败不影响本地可用。
+ *
+ * ⚠️ 退出时不推：关窗握手只有 1.5s 预算（`CLOSE_ACK_TIMEOUT_MS`），而推送要走网络，
+ *    必然被超时截断——那会造出「以为同步了」的假信心，比不做更糟。未同步的编辑留在
+ *    本地库里（落盘有保证），下次启动这一轮会把它推上去。
+ */
+void refreshSyncStatus().then(async () => {
+  const r = await runSyncTracked()
+  if (!r.ok && r.reason !== 'busy') console.info('[sync] boot sync skipped:', r.reason)
+})
 // 窗口回焦时再问一次：别处的动作可能改了「已同步/失败/锁定」——指示器不能一直说旧话
 window.addEventListener('focus', () => {
   void refreshSyncStatus()
