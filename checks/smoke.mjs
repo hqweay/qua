@@ -20402,7 +20402,7 @@ await check('M3 设置面：⌘, 开且去重；捕获键位立即生效且重�
  * `core.sync/open` 直达同步页；关于页在 web 上只讲身份与来源，不画更新入口。
  * 面已经开着时再叫一次，仍落同一张设置 tab，页名跟着换。
  */
-await check('M3b 设置五页：同步独立页；core.sync/open 直达；关于页 web 降级', async () => {
+await check('M3b 设置四页：同步独立页；连接器页退役；core.sync/open 直达；关于页 web 降级', async () => {
   const { ctx, page } = await freshPage(browser, base)
 
   await page.evaluate(() => window.__qua.invoke('core.sync/open'))
@@ -20412,23 +20412,13 @@ await check('M3b 设置五页：同步独立页；core.sync/open 直达；关于
     tabs: document.querySelectorAll('#center-surface').length,
     tab: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
     sync: document.querySelector('[data-settings="sync"]') !== null,
-    connectors: document.querySelector('[data-settings="connectors"]') !== null,
+    connectionTab: document.querySelector('[data-settings-tab="connections"]') !== null,
   }))
   assert(opened.face === 'settings', `sync/open 要打开设置面：${JSON.stringify(opened)}`)
   assert(opened.tabs === 1, `sync/open 不新开第二张：${JSON.stringify(opened)}`)
   assert(opened.tab === 'sync', `sync/open 要落同步页：${JSON.stringify(opened)}`)
   assert(opened.sync, `同步页要有同步配置：${JSON.stringify(opened)}`)
-  assert(!opened.connectors, `同步页不该夹带连接器定义：${JSON.stringify(opened)}`)
-
-  // 连接页只放连接器定义
-  await page.locator('[data-settings-tab="connections"]').click()
-  await page.waitForTimeout(250)
-  const conn = await page.evaluate(() => ({
-    tab: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
-    sync: document.querySelector('[data-settings="sync"]') !== null,
-    connectors: document.querySelector('[data-settings="connectors"]') !== null,
-  }))
-  assert(conn.tab === 'connections' && conn.connectors && !conn.sync, `连接页只放连接器：${JSON.stringify(conn)}`)
+  assert(!opened.connectionTab, `连接器页已退役：${JSON.stringify(opened)}`)
 
   // 面已开着：带页名的命令当场切页，不新开 tab
   await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'keys' }))
@@ -20439,11 +20429,10 @@ await check('M3b 设置五页：同步独立页；core.sync/open 直达；关于
     tabs: document.querySelectorAll('#center-surface').length,
     tab: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
     keysGone: document.querySelector('.settings-key-row') === null,
-    connectorsGone: document.querySelector('[data-settings="connectors"]') === null,
   }))
   assert(again.tabs === 1, `再叫一次不新开 tab：${JSON.stringify(again)}`)
   assert(again.tab === 'sync', `再叫一次要切回同步页：${JSON.stringify(again)}`)
-  assert(again.keysGone && again.connectorsGone, `离开的页身体不该留着：${JSON.stringify(again)}`)
+  assert(again.keysGone, `离开的页身体不该留着：${JSON.stringify(again)}`)
 
   // 关于页：身份来自构建期版本；web 没有更新桥 ⇒ 只说「网页演示版」，不画检查按钮
   await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'about' }))
@@ -20466,7 +20455,7 @@ await check('M3b 设置五页：同步独立页；core.sync/open 直达；关于
   assert(syncHidden, 'web 无桥时顶栏同步指示器要隐藏')
 
   await ctx.close()
-  return 'core.sync/open 落同步页；连接页只放连接器；已开着时切页不新开 tab'
+  return 'core.sync/open 落同步页；连接器页已退役；已开着时切页不新开 tab'
 })
 
 /* ---------------------------------------------------------------- 全部页面（role 谓词） */

@@ -21,7 +21,6 @@ import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
 import { canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, type DockEntry, type DockTab } from '../views/dock.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
-import { EMPTY_CONNECTORS, type ConnectorState } from '../connectors/connectors.ts'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
@@ -94,13 +93,6 @@ export interface Prefs {
    */
   libraryKeys: Record<string, string | null>
   /**
-   * **这个库同步到哪**（库态）：连接器 id。
-   *
-   * 与 `libraryKeys` 同层：它回答「这个库往哪个桶去」，跟着库走。
-   * 留设备的话，同一台机器打开另一个库会继承上一个库的选择——最难查的一类错。
-   */
-  syncConnector?: string
-  /**
    * 命令面板「最近执行」的名单（设备态：这一台机器上跑过什么，不进库、不参与同步）。
    * 只记**从面板成功执行**的命令名，最新在前、去重封顶；形状归 `normalizePrefs`。
    */
@@ -115,17 +107,6 @@ export interface Prefs {
    * 内置板 key 不进来（板本身常驻）；跨设备的「我的色板」要色值进 KB，另行立项。
    */
   recentColors: string[]
-  /**
-   * **连接器**（设备态）：这台机器能连什么。
-   *
-   * 为什么是设备态而不是库态：连接器描述「这台机器上装了什么凭据」——
-   * 而凭据**不出本机**（不进库、不同步、不进导出），所以连接器整体只能住设备。
-   * 库里只存**选择**（`{ connectorId }`），不存连接器本身。
-   *
-   * 判据与「引用块 id 跟库走／纯设备能力留设备」同源：连接器的**内容**是设备能力，
-   * 连接器的**选择**是库级决定。
-   */
-  connectors: ConnectorState
   /** @deprecated 2026-10-19 起的旧形状；只用于读迁移，写一律写 `dock` */
   railOpen?: boolean
   /**
@@ -248,11 +229,9 @@ export const DEFAULT_PREFS: Prefs = {
   updatesAuto: true,
   keys: {},
   libraryKeys: {},
-  syncConnector: undefined,
   recentCommands: [],
   recentIcons: [],
   recentColors: [],
-  connectors: EMPTY_CONNECTORS,
   // 块下属性默认**一行摘要**：正文是主角，属性是注记；长页里一栏一行会把长度翻倍
   propsDensity: 'summary',
   propsLineMode: {},
@@ -265,49 +244,6 @@ export const DEFAULT_PREFS: Prefs = {
  * 没有 `cards`。它不落盘版本、不作废旧库；一次性把 `pins` 接进 `cards` 即可，
  * 之后 `cards` 一旦存在就只认它（用户删掉的窗口不会被旧 `pins` 复活）。
  */
-
-/**
- * 连接器归一：只做形状兜底（坏记录丢掉、坏密钥丢掉），不做迁移。
- *
- * 为什么坏记录直接丢而不是修：连接器是**设备态**且用户可重建的东西；
- * 留一条半坏的记录会让 UI 渲染一个填不全的表单，而用户并不知道哪一格是坏的。
- * 丢掉之后它表现为「那条连接器不见了」——一句可理解的话，不是一堆空输入框。
- */
-function normalizeConnectors(raw: unknown): ConnectorState {
-  if (raw === null || typeof raw !== 'object') return EMPTY_CONNECTORS
-  const o = raw as { records?: unknown; secrets?: unknown }
-  const records: ConnectorState['records'] = []
-  if (Array.isArray(o.records)) {
-    for (const r of o.records) {
-      if (r === null || typeof r !== 'object') continue
-      const rec = r as Record<string, unknown>
-      if (typeof rec.id !== 'string' || rec.id === '') continue
-      if (typeof rec.kind !== 'string' || rec.kind === '') continue
-      const config: Record<string, string> = {}
-      if (rec.config !== null && typeof rec.config === 'object' && !Array.isArray(rec.config)) {
-        for (const [k, v] of Object.entries(rec.config as Record<string, unknown>)) {
-          if (typeof v === 'string') config[k] = v
-        }
-      }
-      /**
-       * `secretFields` 是**元信息**（哪些密钥槽有值），只收字符串名字。
-       * 旧设备状态里的 `secrets` 字段（含密钥值）在这里被**丢弃**——
-       * 那是上一版的形状，值已经不该住在渲染层了。
-       */
-      const secretFields = Array.isArray(rec.secretFields)
-        ? rec.secretFields.filter((k): k is string => typeof k === 'string' && k !== '')
-        : []
-      records.push({
-        id: rec.id,
-        kind: rec.kind,
-        name: typeof rec.name === 'string' ? rec.name : '',
-        config,
-        ...(secretFields.length > 0 ? { secretFields } : {}),
-      })
-    }
-  }
-  return { records }
-}
 
 export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
   const p = raw ?? {}
@@ -530,7 +466,6 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     recentCommands,
     recentIcons,
     recentColors,
-    connectors: normalizeConnectors(p.connectors),
     palettePins,
     filterPresets,
     dock: {

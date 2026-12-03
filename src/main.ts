@@ -72,7 +72,7 @@ import type { SettingsFaceDeps, SettingsUpdateStatus } from './ui/settings/setti
 import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
 import { syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
-import { resolveConnector } from './core/connectors/connectors.ts'
+import type { S3Values } from './core/sync/s3-config.ts'
 import { HlcClock } from './core/sync/hlc.ts'
 import { applyOps } from './core/kb/diff.ts'
 import { DB_SCHEMA_VERSION } from './core/identity/library.ts'
@@ -1182,64 +1182,23 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
   // 设置面每次打开都重建动作表（自动化增删改后清单与解析同步）
   refreshKeyActions: () => setKeyActions(buildKeyActions()),
   patchKeys,
-  patchConnectors: (next, secrets, connectorId) => {
-    prefs().connectors = next
-    scheduleDeviceSave()
-    /**
-     * **把连接器推给主进程**（只含非密钥）＋ 若有新凭据，立刻送过去。
-     *
-     * 顺序有讲究：**先送凭据、再推记录**。反过来的话主进程会短暂看到
-     * 「记录说这个槽有值、钥匙串里还没有」——那会让一次同步拿到一个不可用的 store。
-     */
-    void (async () => {
-      const bridge = LIBRARY_BRIDGE
-      if (!bridge?.syncSetConnectors) return
-      if (secrets && connectorId && Object.keys(secrets).length > 0) {
-        await bridge.syncSetConnectorSecrets?.(connectorId, secrets)
-      }
-      /**
-       * 删掉的连接器要把凭据一起吊销（防孤儿凭据越攒越多）。
-       * 判据是**集合差**而不是「删除动作」：面只交出「现在的样子」，
-       * 装配层知道「以前有什么」——那正是它该算的事。
-       */
-      const alive = new Set(prefs().connectors.records.map((r) => r.id))
-      for (const id of knownConnectorIds) {
-        if (!alive.has(id)) await bridge.syncDropConnectorSecrets?.(id)
-      }
-      knownConnectorIds = [...alive]
-      await bridge.syncSetConnectors(prefs().connectors)
-    })()
-  },
   toast: (text, kind) => app.toast(text, kind),
-  /**
-   * **测一条连接器**：主进程发一次真探针，失败码在这里翻成人话。
-   *
-   * 翻译不放主进程（那边不能拉文案字典），也不把原始码直接给用户——
-   * 凭据错／桶错／连不到对用户是三件事。
-   */
-  testConnector: async (record) => {
-    const r = (await LIBRARY_BRIDGE?.syncTestConnector?.(record)) as
-      | { ok?: boolean; reason?: string }
-      | undefined
-    if (r?.ok) return { ok: true }
-    return { ok: false, reason: testConnectorReason(r?.reason) }
-  },
-  // 同步配置（库态）：与设置面共用同一份读写回调；装配层给，面不认识存储
-  createSyncPanel: (opts) => new SyncConfigPanel({ ...syncConfigBase(), gotoConnectors: opts.gotoConnectors }),
+  // 同步配置（库态）：装配层给，面不认识存储
+  createSyncPanel: () => new SyncConfigPanel(syncConfigBase()),
 })
 
 /** 探针失败码 → 一句人话；认不出的原始码照给（不猜） */
 function testConnectorReason(code: string | undefined): string {
   switch (code) {
     case 'auth':
-      return t('ui.settings.connectorsTestAuth')
+      return t('ui.sync.s3ErrAuth')
     case 'not-found':
-      return t('ui.settings.connectorsTestBucket')
+      return t('ui.sync.s3ErrBucket')
     case 'network':
-      return t('ui.settings.connectorsTestNetwork')
+      return t('ui.sync.s3ErrNetwork')
     case 'incomplete':
     case 'no-library':
-      return t('ui.settings.connectorsTestIncomplete')
+      return t('ui.sync.s3ErrIncomplete')
     default:
       return code ?? ''
   }
@@ -1262,8 +1221,14 @@ const syncStatusCache: {
   epoch: number
   /** 「加入已有库」还没完成第一次 bootstrap（主进程的标记文件） */
   joinPending: boolean
-  /** 逻辑库 id（跨机稳定；新连接器的前缀默认值用它）；没问到 ⇒ `null` */
+  /** 逻辑库 id（跨机稳定）；没问到 ⇒ `null` */
   logicalId: string | null
+  /** 这个库有没有 S3 配置（库设置里那一格） */
+  s3Configured: boolean
+  /** 配置是否完整（字段齐 ＋ 钥匙串里有密钥） */
+  s3Complete: boolean
+  /** 同步页要读的 S3 表单值（非密钥；密钥位置留空）＋ 密钥有没有 */
+  s3: { values: S3Values; hasSecret: boolean } | null
 } = {
   hasKeyState: false,
   unlocked: false,
@@ -1272,6 +1237,9 @@ const syncStatusCache: {
   epoch: 1,
   joinPending: false,
   logicalId: null,
+  s3Configured: false,
+  s3Complete: false,
+  s3: null,
 }
 
 /**
@@ -1288,15 +1256,12 @@ const syncRuntime: { busy: boolean; lastResult: { ok: boolean; reason?: string }
 function syncFacts(): SyncFacts {
   const bridge = LIBRARY_BRIDGE
   if (bridge?.syncStatus === undefined) {
-    return { connectorCount: 0, selected: undefined, resolved: undefined, hasKeyState: false, unlocked: false }
+    return { hasS3Config: false, s3Complete: false, hasKeyState: false, unlocked: false }
   }
-  const connectors = prefs().connectors
-  const selectedId = librarySyncConnector()
   const status = syncStatusCache
   return {
-    connectorCount: connectors.records.length,
-    selected: selectedId ? { connectorId: selectedId } : undefined,
-    resolved: selectedId ? resolveConnector(connectors, { connectorId: selectedId }) : undefined,
+    hasS3Config: status.s3Configured,
+    s3Complete: status.s3Complete,
     hasKeyState: status.hasKeyState,
     unlocked: status.unlocked,
   }
@@ -1308,8 +1273,8 @@ function syncChromeFacts(): SyncChromeFacts {
   const phase = syncPhaseOf(facts)
   const state = syncIndicatorOf({
     phase: phase.phase,
-    // 有同步意图才占顶栏：选了连接器 / 有钥匙 / 同步过，三类都算「已经在用」
-    hasIntent: facts.selected !== undefined || facts.hasKeyState || syncStatusCache.lastSyncAt !== null,
+    // 有同步意图才占顶栏：配过 S3 / 有钥匙 / 同步过，三类都算「已经在用」
+    hasIntent: facts.hasS3Config || facts.hasKeyState || syncStatusCache.lastSyncAt !== null,
     hasBridge: LIBRARY_BRIDGE?.syncStatus !== undefined,
     busy: syncRuntime.busy,
     lastResult: syncRuntime.lastResult,
@@ -1474,33 +1439,17 @@ async function refreshSyncStatus(): Promise<void> {
     syncStatusCache.epoch = typeof raw.epoch === 'number' && raw.epoch > 0 ? raw.epoch : 1
     syncStatusCache.joinPending = raw.joinPending === true
     syncStatusCache.logicalId = typeof raw.logicalId === 'string' && raw.logicalId !== '' ? raw.logicalId : null
+    syncStatusCache.s3Configured = raw.s3Configured === true
+    syncStatusCache.s3Complete = raw.s3Complete === true
+    // 同步页要的是一份「能填进表单」的值：单独问一次（含密钥有没有，不含密钥本身）
+    const s3 = (await LIBRARY_BRIDGE?.syncS3Get?.()) as
+      | { ok?: boolean; values?: S3Values; hasSecret?: boolean }
+      | undefined
+    if (s3?.ok === true && s3.values) syncStatusCache.s3 = { values: s3.values, hasSecret: s3.hasSecret === true }
   } catch {
     // 问不到不是错误（壳没装好 / 库还没开）：保持上一次的值
   }
   paintSync()
-}
-
-/**
- * **这个库同步到哪**（库态）。
- *
- * 读：从库的 settings 里拿（`LibraryState.syncConnector`）；
- * 写：写回去（与 dock／folded 走同一条库态通道）。
- *
- * 为什么不用一个模块级变量存：库态要跟着库走——同一台机器打开另一个库时
- * 不该继承上一个库的选择。所以每次都从库的 settings 读。
- */
-function librarySyncConnector(next?: string): string | undefined {
-  if (next !== undefined) {
-    prefs().syncConnector = next === '' ? undefined : next
-    /**
-     * **立刻落盘，不进防抖队列**：主进程回答「能不能同步」时从库 settings 读这一格
-     * （选择是库态，只有一份来源）。留在 250ms 防抖里，用户选完马上去点「立即同步」
-     * 就可能让主进程读到上一个选择——症状是界面说就绪、同步却报「没选连接器」。
-     */
-    saveDeviceNow()
-    return prefs().syncConnector
-  }
-  return prefs().syncConnector
 }
 
 /**
@@ -1713,48 +1662,34 @@ function placesOfForest(forest: readonly Block[]): Map<string, { parent: string 
   return out
 }
 
-/**
- * **同步面的依赖**（渲染层把桥折成面认识的那份）。
- *
- * 三件事在这里定：
- *   · **状态推导**：`facts()` 每次从真实来源算（连接器、钥匙状态、解锁状态）；
- *   · **库态选择**：选中的连接器住库的 settings（`syncConnector`），不跟设备走；
- *   · **钥匙动作全在桥那头**：渲染层只说「生成 / 解锁」，拿回来的不是密钥本身。
- *
- * ⚠️ 桥缺 `syncStatus`（web 宿主）⇒ 返回一个「用不了」的依赖：
- *    同步面会显示「还没选连接器」而不是崩溃——同步只在桌面壳里有意义。
- */
-/** 上一次推给主进程的连接器 id 集合（用来算「哪些被删了」，好吊销凭据） */
-let knownConnectorIds: string[] = []
-
-/**
- * **把已有的连接器推一次**（启动时）。
- *
- * 为什么需要它：`patchConnectors` 只在**改动之后**推。没有这一步，老连接器
- * 在新会话里永远到不了主进程——主进程的集合是空的，于是同步一直说
- * 「还没选连接器」，而设置面明明列着那条。
- *
- * 不推凭据：凭据已在钥匙串里（上一次会话写进去的），不需要每次启动重传。
- */
-async function pushConnectorsOnBoot(): Promise<void> {
-  const bridge = LIBRARY_BRIDGE
-  if (!bridge?.syncSetConnectors) return
-  const state = prefs().connectors
-  knownConnectorIds = state.records.map((r) => r.id)
-  await bridge.syncSetConnectors(state)
-}
-
-/** 同步**配置**的半边（设置面与旧同步面共用）：选连接器、钥匙；不含动作与状态 */
+/** 同步**配置**的半边：S3 字段与钥匙；不含运行状态与动作 */
 const syncConfigBase = (): SyncConfigDeps => {
   const bridge = LIBRARY_BRIDGE
   return {
     facts: () => syncFacts(),
     refresh: () => refreshSyncStatus(),
-    connectors: () => prefs().connectors,
-    selectConnector: (id) => {
-      librarySyncConnector(id ?? undefined)
-      // 选完重问一次状态（换连接器不改变钥匙，但面要重画）
-      void refreshSyncStatus().then(() => undefined)
+    s3: () => syncStatusCache.s3,
+    /**
+     * **保存整份 S3 配置**：主进程写库设置与钥匙串；这里只把失败码/字段问题带回面板。
+     * 校验判据住在 core（`s3-config.ts`），两边共用一份。
+     */
+    saveS3: async (values) => {
+      const r = (await bridge?.syncS3Set?.(values)) as
+        | { ok?: boolean; issues?: { field: string | null; message: string }[]; error?: string }
+        | undefined
+      if (r?.ok) {
+        await refreshSyncStatus()
+        return { ok: true }
+      }
+      if (r?.issues && r.issues.length > 0) {
+        return { ok: false, issues: r.issues.map((i) => ({ field: i.field as never, message: i.message as never })) }
+      }
+      return { ok: false, error: r?.error }
+    },
+    testConnector: async () => {
+      const r = (await bridge?.syncTestConnector?.()) as { ok?: boolean; reason?: string } | undefined
+      if (r?.ok) return { ok: true }
+      return { ok: false, reason: testConnectorReason(r?.reason) }
     },
     createKey: async () => {
       const r = (await bridge?.syncCreateKey?.()) as { ok?: boolean; recoveryCode?: string; error?: string } | undefined
@@ -1781,20 +1716,14 @@ const syncConfigBase = (): SyncConfigDeps => {
 }
 
 /**
- * **启动时把同步那侧的账对齐一次**：连接器推给主进程、状态问一次。
+ * **启动时把同步那侧的账对齐一次**：先问状态，再跑一轮。
  *
- * 两件都不阻塞启动（`void`）：同步不是启动的必要条件，它坏了不该让应用打不开。
- * 但**必须在这里做**——否则「设置面列着连接器、同步状态说没有」这个错位
- * 要等用户手动改一次连接器才消失。
+ * 不阻塞启动（`void`）：同步不是启动的必要条件，它坏了不该让应用打不开。
  *
- * ⚠️ 顺序也是判据：先推记录再问状态再同步。主进程解析选择要**记录**在场
- * （选择本身从库 settings 读）；反过来的话启动那一轮会读到「选了但记录还没到」，
- * 报成连接器坏了——一次与用户无关的失败。
+ * ⚠️ 顺序是判据：`refreshSyncStatus` 还没回来时 epoch／`joinPending` 是旧值，
+ * 带着旧 epoch 跑会解不开包（AAD 不匹配 ⇒ 静默跳过全部）。
  */
-void pushConnectorsOnBoot()
-  // 推失败不挡启动同步：主进程缺记录时那一轮报「连接器坏了」，一个可读的状态
-  .catch(() => undefined)
-  .then(() => refreshSyncStatus())
+void refreshSyncStatus()
   .then(async () => {
     /**
      * **启动时同步一轮**（问完状态之后）。

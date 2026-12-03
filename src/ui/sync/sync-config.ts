@@ -1,20 +1,15 @@
 /**
- * **同步配置面板**：这个库往哪条连接器同步、钥匙长什么样。
+ * **同步配置面板**：这个库往哪个 S3 桶去、钥匙长什么样。
  *
- * 只装**配置**——选连接器、生成/解锁/导出钥匙。它不装「上次同步」与「立即同步」：
+ * 只装**配置**——S3 字段、生成/解锁/导出钥匙。它不装「上次同步」与「立即同步」：
  * 那是运行状态与动作，归常驻的顶栏指示器和它的浮层。
  *
- * 面板不拥有状态：读 `deps.facts()`，写动作全部经装配层给的回调。
+ * 面板不拥有状态：读 `deps.facts()`／`deps.s3()`，写动作全部经装配层给的回调。
  * 恢复码是面板自己的一次性展示状态（不落盘、收起即清）。
  */
 import { t, type MsgId } from '../../core/infra/msg.ts'
-import {
-  declOf,
-  resolveMessageKey,
-  type ConnectorRecord,
-  type ConnectorState,
-} from '../../core/connectors/connectors.ts'
-import { brokenReasonOf, syncPhaseOf, type SyncFacts } from '../../core/sync/sync-phase.ts'
+import { syncPhaseOf, type SyncFacts } from '../../core/sync/sync-phase.ts'
+import { emptyS3Values, S3_FIELDS, type S3Key, type S3Values } from '../../core/sync/s3-config.ts'
 
 /** 配置面板要用的事实与动作（装配层给；面不认识存储与 IPC） */
 export interface SyncConfigDeps {
@@ -25,12 +20,14 @@ export interface SyncConfigDeps {
   refresh: () => Promise<void>
   /** 现在的状态（活引用；动作之后面板自己重画） */
   facts: () => SyncFacts
-  /** 这台机器上的连接器（用来画下拉与「去加一条」） */
-  connectors: () => ConnectorState
-  /** 选一条连接器（写库态）；`null` ＝ 取消选择 */
-  selectConnector: (id: string | null) => void
-  /** 没有连接器时去哪添加：设置面跳到「连接」页 */
-  gotoConnectors?: () => void
+  /** 这个库的 S3 配置（非密钥值；密钥位置留空）＋ 密钥有没有；`null` ＝ 还没读到 */
+  s3: () => { values: S3Values; hasSecret: boolean } | null
+  /** 保存整份 S3 配置；失败带字段问题（就地标红，不重画整张卡） */
+  saveS3: (
+    values: S3Values,
+  ) => Promise<{ ok: true } | { ok: false; issues?: { field: S3Key | null; message: MsgId }[]; error?: string }>
+  /** 测已保存的 S3 配置（主进程发一次真探针） */
+  testConnector: () => Promise<{ ok: boolean; reason?: string }>
   /** 生成密钥；返回恢复码（**只此一次**） */
   createKey: () => Promise<string>
   /** 解锁（恢复码或导出的密钥） */
@@ -92,7 +89,7 @@ export class SyncConfigPanel {
     }
     const facts = this.deps.facts()
     const phase = syncPhaseOf(facts)
-    this.root.replaceChildren(this.sectionConnector(facts, phase), this.sectionKey(facts, phase))
+    this.root.replaceChildren(this.sectionS3(), this.sectionKey(facts, phase))
   }
 
   dispose(): void {
@@ -101,84 +98,127 @@ export class SyncConfigPanel {
     this.root.replaceChildren()
   }
 
-  /* ---------------------------------------------------------- 连接器 */
+  /* ---------------------------------------------------------- S3（库级） */
 
-  private sectionConnector(facts: SyncFacts, phase: ReturnType<typeof syncPhaseOf>): HTMLElement {
-    const sec = this.section('ui.sync.connector')
-    sec.dataset.sync = 'connector'
+  /**
+   * **这个库的 S3 配置**：字段、保存、测试连接。
+   *
+   * 为什么是整份保存而不是逐格写回：S3 配置是一个整体（端点／桶／凭据要一起对），
+   * 逐格落盘会让「半份配置」短暂可同步——那正是「测试通过、同步失败」的来源。
+   */
+  private sectionS3(): HTMLElement {
+    const sec = this.section('ui.sync.s3')
+    sec.dataset.sync = 's3'
+    const view = this.deps.s3()
+    const values = view?.values ?? emptyS3Values()
+    const inputs = new Map<S3Key, HTMLInputElement | HTMLSelectElement>()
+    const rowOf = new Map<S3Key, HTMLElement>()
 
-    if (facts.connectorCount === 0) {
-      // 没有连接器时不给下拉：给一句「去哪加」
-      const empty = document.createElement('p')
-      empty.className = 'sync-hint'
-      empty.textContent = t('ui.sync.hint.noConnector')
-      // 添加入口不在这一页（连接页才有），给一条明确的路
-      sec.append(empty)
-      if (this.deps.gotoConnectors) {
-        const go = document.createElement('button')
-        go.type = 'button'
-        go.className = 'ui-btn'
-        go.dataset.syncGoto = 'connections'
-        go.textContent = t('ui.sync.connectorGoto')
-        go.addEventListener('click', () => this.deps.gotoConnectors!())
-        sec.append(go)
-      }
-      return sec
-    }
+    const form = document.createElement('div')
+    form.className = 'sync-s3-form'
+    for (const f of S3_FIELDS) {
+      const row = document.createElement('div')
+      row.className = 'sync-row'
+      row.dataset.s3FieldRow = f.key
+      const label = document.createElement('label')
+      label.className = 'sync-label'
+      label.textContent = t(f.label)
+      if (f.hint) label.title = t(f.hint)
 
-    const row = document.createElement('div')
-    row.className = 'sync-row'
-    const label = document.createElement('label')
-    label.className = 'sync-label'
-    label.textContent = t('ui.sync.connectorPick')
-    const select = document.createElement('select')
-    select.className = 'ui-field sync-select'
-    select.dataset.sync = 'connector-select'
-    const none = document.createElement('option')
-    none.value = ''
-    none.textContent = t('ui.sync.connectorNone')
-    select.append(none)
-    for (const rec of this.deps.connectors().records) {
-      const opt = document.createElement('option')
-      opt.value = rec.id
-      opt.textContent = this.connectorLabel(rec)
-      select.append(opt)
-    }
-    select.value = facts.selected?.connectorId ?? ''
-    select.addEventListener('change', () => {
-      this.deps.selectConnector(select.value === '' ? null : select.value)
-      this.render()
-    })
-    row.append(label, select)
-    sec.append(row)
-
-    // 选中的那条不可用：说清是哪一种坏（三种对用户是三件事）
-    const reason = brokenReasonOf(facts.resolved)
-    if (reason !== null) {
-      const why = document.createElement('p')
-      why.className = 'sync-hint sync-hint--warn'
-      const resolved = facts.resolved
-      if (resolved && !resolved.ok) {
-        const m = resolveMessageKey(resolved)
-        why.textContent = t(m.key, m.args)
+      let input: HTMLInputElement | HTMLSelectElement
+      if (f.type === 'select' && f.options) {
+        const sel = document.createElement('select')
+        sel.className = 'ui-field'
+        for (const o of f.options) {
+          const opt = document.createElement('option')
+          opt.value = o.value
+          opt.textContent = t(o.label)
+          sel.append(opt)
+        }
+        sel.value = values[f.key] || f.default || f.options[0]?.value || ''
+        input = sel
       } else {
-        why.textContent = t('ui.sync.hint.connectorBroken')
+        const inp = document.createElement('input')
+        inp.className = 'ui-field'
+        inp.type = f.type === 'password' ? 'password' : 'text'
+        /**
+         * **密钥不回显**：有值就留占位，输入框永远是空的（屏幕上没有明文这个泄漏面）。
+         * 留空 ＝ 不改；换密钥就重新输入一次。
+         */
+        inp.value = f.secret ? '' : values[f.key]
+        if (f.secret) inp.placeholder = view?.hasSecret ? '••••••••' : (f.placeholder ?? '')
+        else if (f.placeholder) inp.placeholder = f.placeholder
+        input = inp
       }
-      sec.append(why)
-    } else if (phase.phase === 'no-connector-pick') {
-      const hint = document.createElement('p')
-      hint.className = 'sync-hint'
-      hint.textContent = t('ui.sync.hint.pickConnector')
-      sec.append(hint)
+      input.dataset.s3Field = f.key
+      inputs.set(f.key, input)
+      rowOf.set(f.key, row)
+      row.append(label, input)
+      form.append(row)
     }
-    return sec
-  }
 
-  /** 下拉里那一行：`名字 · 类型`（同名不同桶时靠类型区分） */
-  private connectorLabel(rec: ConnectorRecord): string {
-    const decl = declOf(rec.kind)
-    const kind = decl ? t(decl.label) : rec.kind
-    return rec.name.trim() === '' ? kind : `${rec.name} · ${kind}`
+    const issues = document.createElement('p')
+    issues.className = 'sync-hint sync-hint--warn'
+    issues.hidden = true
+    form.append(issues)
+
+    const secretNote = document.createElement('p')
+    secretNote.className = 'sync-hint'
+    secretNote.textContent = t('ui.sync.s3SecretNote')
+    form.append(secretNote)
+
+    const actions = document.createElement('div')
+    actions.className = 'sync-actions-row'
+    const save = document.createElement('button')
+    save.type = 'button'
+    save.className = 'ui-btn sync-primary'
+    save.dataset.syncS3 = 'save'
+    save.textContent = t('ui.sync.s3Save')
+    save.addEventListener('click', () => {
+      const next = {} as S3Values
+      for (const [key, input] of inputs) next[key] = input.value
+      save.disabled = true
+      for (const row of rowOf.values()) row.classList.remove('sync-row--bad')
+      void this.deps.saveS3(next).then(async (r) => {
+        save.disabled = false
+        if (r.ok) {
+          this.deps.toast?.(t('ui.sync.s3Saved'), 'ok')
+          await this.refresh()
+          return
+        }
+        if (r.issues && r.issues.length > 0) {
+          for (const issue of r.issues) {
+            if (issue.field) rowOf.get(issue.field)?.classList.add('sync-row--bad')
+          }
+          issues.hidden = false
+          issues.textContent = r.issues.map((i) => t(i.message)).join('；')
+          return
+        }
+        this.deps.toast?.(t('ui.sync.s3SaveFailed'), 'warn')
+      })
+    })
+
+    const test = document.createElement('button')
+    test.type = 'button'
+    test.className = 'ui-btn'
+    test.dataset.syncS3 = 'test'
+    test.textContent = t('ui.sync.s3Test')
+    test.addEventListener('click', () => {
+      test.disabled = true
+      test.textContent = t('ui.sync.s3Testing')
+      void this.deps.testConnector().then((r) => {
+        test.disabled = false
+        test.textContent = t('ui.sync.s3Test')
+        this.deps.toast?.(
+          r.ok ? t('ui.sync.s3TestOk') : t('ui.sync.s3TestFail', { reason: r.reason ?? '' }),
+          r.ok ? 'ok' : 'warn',
+        )
+      })
+    })
+    actions.append(save, test)
+    form.append(actions)
+    sec.append(form)
+    return sec
   }
 
   /* ---------------------------------------------------------- 钥匙 */

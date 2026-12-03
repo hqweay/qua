@@ -2,10 +2,10 @@
  * 顶栏同步指示器的**纯判据**：给它一组事实，回答「看不看得见、什么语气、一句话、能不能同步」。
  *
  * 判据分两层：
- *   · **可见** = 有桥 ∧ 有同步意图（选过连接器 / 有钥匙 / 同步过）。没有意图就不占顶栏——
+ *   · **可见** = 有桥 ∧ 有同步意图（配过 S3 / 有钥匙 / 同步过）。没有意图就不占顶栏——
  *     顶栏只放「已经在进行的事」，不放「你还没启用的能力」；首次配置走设置面。
  *   · **语气** = 运行状态优先于配置缺口：正在同步 > 上次失败 > 锁定 > 配置缺口 > 就绪。
- *     配置缺口（没选连接器、没钥匙、连接器坏了）不是错误，是「还没就绪」，用 warn 档。
+ *     配置缺口（没配 S3、配置不全、没钥匙）不是错误，是「还没就绪」，用 warn 档。
  */
 import type { MsgId } from '../infra/msg.ts'
 import type { SyncPhase } from './sync-phase.ts'
@@ -14,7 +14,7 @@ export type SyncTone = 'syncing' | 'ok' | 'idle' | 'locked' | 'warning' | 'error
 
 export interface SyncIndicatorFacts {
   phase: SyncPhase
-  /** 这个库有没有同步意图（选过连接器 / 有钥匙 / 同步过） */
+  /** 这个库有没有同步意图（配过 S3 / 有钥匙 / 同步过） */
   hasIntent: boolean
   /** 宿主有没有同步桥（web 无桥：不画） */
   hasBridge: boolean
@@ -45,12 +45,10 @@ export function syncIndicatorOf(f: SyncIndicatorFacts): SyncIndicatorState {
   switch (f.phase) {
     case 'locked':
       return { visible: true, tone: 'locked', label: 'ui.sync.status.locked', canSync }
-    case 'connector-broken':
-      return { visible: true, tone: 'warning', label: 'ui.sync.status.broken', canSync }
     case 'no-key':
       return { visible: true, tone: 'warning', label: 'ui.sync.status.noKey', canSync }
-    case 'no-connector':
-    case 'no-connector-pick':
+    case 'no-s3':
+    case 's3-incomplete':
       return { visible: true, tone: 'warning', label: 'ui.sync.status.unconfigured', canSync }
     case 'ready':
       return f.lastSyncAt === null

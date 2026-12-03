@@ -522,7 +522,6 @@ export const EN3 = {
   'ui.settings.tab.interface': 'Interface',
   'ui.settings.tab.keys': 'Shortcuts',
   'ui.settings.tab.sync': 'Sync',
-  'ui.settings.tab.connections': 'Connections',
   'ui.settings.tab.about': 'About',
   'ui.settings.appearance': 'Theme',
   'ui.settings.propsLine': 'Block properties',

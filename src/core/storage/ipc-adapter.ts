@@ -66,12 +66,12 @@ export interface LibraryBridge {
   syncMarkJoinPending?(): Promise<unknown>
   syncClearJoinPending?(): Promise<unknown>
   syncExportKey?(): Promise<unknown>
-  /** 连接器（只含非密钥）＋ 凭据（立刻落钥匙串） */
-  syncSetConnectors?(state: unknown): Promise<unknown>
-  syncSetConnectorSecrets?(id: string, secrets: Record<string, string>): Promise<unknown>
-  syncDropConnectorSecrets?(id: string): Promise<unknown>
-  /** 测一条连接器（主进程用钥匙串里的凭据发一次探针） */
-  syncTestConnector?(record: unknown): Promise<unknown>
+  /** 这个库的 S3 配置（非密钥值 ＋ 密钥有没有） */
+  syncS3Get?(): Promise<unknown>
+  /** 保存 S3 配置（密钥进钥匙串、非密钥进库设置） */
+  syncS3Set?(values: unknown): Promise<unknown>
+  /** 测这个库的 S3 配置（主进程发一次探针） */
+  syncTestConnector?(): Promise<unknown>
   syncAssets?(referenced: string[]): Promise<unknown>
   syncAssetManifest?(manifest: unknown): Promise<unknown>
   syncReady?(): Promise<unknown>

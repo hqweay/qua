@@ -711,13 +711,12 @@ function commandDecls() {
      */
     /^(\.\.\/)+src\/core\/storage\/ord-keys(\.ts)?$/,
     /**
-     * `src/core/storage/library-keys.ts` 是**库设置表的键与一格解析**（零依赖）：
-     * 桌面主进程回答「这个库同步到哪」要读同一份库设置（那份状态由渲染层写）。
-     * 直接 import `device.ts` 会把整张设备状态（prefs／dock／views）拖进主进程——
-     * 那是视图语义。键名与解析放叶子、两进程共读，`device.ts` 也从这里取键，
-     * 于是不存在「改名只改一边」导致的静默分叉。
+     * `src/core/sync/s3-config.ts` 是**库级 S3 配置的纯判据**（零依赖）：
+     * 字段声明、必填/URL/值域校验、密钥与非密钥的拆分、库设置 JSON 的解析。
+     * 两进程都要同一份判据：主进程保存/同步前要验，渲染层表单要就地标错——
+     * 各写一份就会在「保存通过、同步报缺字段」处分叉。
      */
-    /^(\.\.\/)+src\/core\/storage\/library-keys(\.ts)?$/,
+    /^(\.\.\/)+src\/core\/sync\/s3-config(\.ts)?$/,
     /**
      * `src/core/identity/address-key.ts` 是**存储键的派生**：只有一个纯字符串函数
      * （地址的归一化，无块模型／无 DOM／无存储）。库里那一列键（`BlockAlias.norm`，
@@ -752,12 +751,12 @@ function commandDecls() {
   }
   add({
     id: '2+',
-    title: '主进程准入白名单：只许 node:* / electron / core/infra/msg / core/identity/library / core/identity/address-key / core/infra/assets / core/storage/library-reads（纯查询计划）/ core/storage/derived-plans（纯写计划）/ core/storage/ord-keys（纯序 key 生成）/ core/storage/library-keys（库设置键与一格解析）（块语义、查询、渲染一律不许）',
+    title: '主进程准入白名单：只许 node:* / electron / core/infra/msg / core/identity/library / core/identity/address-key / core/infra/assets / core/storage/library-reads（纯查询计划）/ core/storage/derived-plans（纯写计划）/ core/storage/ord-keys（纯序 key 生成）/ core/sync/s3-config（库级 S3 配置判据）（块语义、查询、渲染一律不许）',
     method:
-      'AST 遍历 electron/**/*.ts 的 import/export-from，**白名单**逐条比：`node:*`／`electron`／`src/core/infra/msg`／`src/core/identity/library`／`src/core/identity/address-key`／`src/core/infra/assets`／`src/core/storage/library-reads`（纯 SQL 计划）／`src/core/storage/derived-plans`（纯 SQL 计划）／`src/core/storage/ord-keys`（纯序 key 生成）／`src/core/storage/library-keys`（库设置键与一格解析）；其余一律命中',
+      'AST 遍历 electron/**/*.ts 的 import/export-from，**白名单**逐条比：`node:*`／`electron`／`src/core/infra/msg`／`src/core/identity/library`／`src/core/identity/address-key`／`src/core/infra/assets`／`src/core/storage/library-reads`（纯 SQL 计划）／`src/core/storage/derived-plans`（纯 SQL 计划）／`src/core/storage/ord-keys`（纯序 key 生成）；其余一律命中',
     scope: `electron/**/*.ts（${electronFiles.length} 个文件：${electronFiles.map(rel).join(' · ')}）`,
     whitelist:
-      '`node:*`（fs／sqlite／path）· `electron`（壳本体）· `./x.ts`（主进程自己目录内）· `src/core/infra/msg`（纯文案字典）· `src/core/identity/library`（库身份与版本判据，零依赖、两进程共读）· `src/core/identity/address-key`（地址的归一化键：库里的键列与内存表必须同解）· `src/core/infra/assets`（字节→类型/后缀/地址的纯函数，同一份判据给协议两端）· `src/core/storage/library-reads`（只读查询计划：具名 SQL＋类型，无块模型/渲染/存储实现）· `src/core/storage/derived-plans`（派生表写计划：SQL 文本＋形状校验，参数只有前缀/块 id/0-1 位）· `src/core/storage/ord-keys`（纯序 key 生成：fractional-indexing 的包装，无块模型）· `src/core/storage/library-keys`（库设置表的键与一格解析：零依赖，两进程共读同一份键）',
+      '`node:*`（fs／sqlite／path）· `electron`（壳本体）· `./x.ts`（主进程自己目录内）· `src/core/infra/msg`（纯文案字典）· `src/core/identity/library`（库身份与版本判据，零依赖、两进程共读）· `src/core/identity/address-key`（地址的归一化键：库里的键列与内存表必须同解）· `src/core/infra/assets`（字节→类型/后缀/地址的纯函数，同一份判据给协议两端）· `src/core/storage/library-reads`（只读查询计划：具名 SQL＋类型，无块模型/渲染/存储实现）· `src/core/storage/derived-plans`（派生表写计划：SQL 文本＋形状校验，参数只有前缀/块 id/0-1 位）· `src/core/storage/ord-keys`（纯序 key 生成：fractional-indexing 的包装，无块模型）· `src/core/sync/s3-config`（库级 S3 配置判据：字段/校验/拆分/解析，零依赖，两进程共读）',
     hits: hits.length,
     detail: hits,
     note: '为什么是白名单：黑名单版本实测放行 core/query、core/kb/types、view/editor、app/handlers —— 「块语义搬进主进程」时门禁不会红，而那时块语义已经有两个实现',

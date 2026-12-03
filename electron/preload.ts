@@ -178,15 +178,12 @@ const qua = {
   syncMarkJoinPending: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/mark-join-pending'),
   syncClearJoinPending: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/clear-join-pending'),
   syncExportKey: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/export-key'),
-  /** 连接器（只含非密钥）＋ 凭据（立刻落钥匙串，渲染层不留） */
-  syncSetConnectors: (state: unknown): Promise<unknown> => ipcRenderer.invoke('qua:sync/set-connectors', state),
-  syncSetConnectorSecrets: (id: string, secrets: Record<string, string>): Promise<unknown> =>
-    ipcRenderer.invoke('qua:sync/set-connector-secrets', id, secrets),
-  syncDropConnectorSecrets: (id: string): Promise<unknown> =>
-    ipcRenderer.invoke('qua:sync/drop-connector-secrets', id),
-  /** 测一条连接器（主进程用钥匙串里的凭据发一次列表探针，不落任何东西） */
-  syncTestConnector: (record: unknown): Promise<unknown> =>
-    ipcRenderer.invoke('qua:sync/test-connector', record),
+  /** 这个库的 S3 配置：非密钥值 ＋ 密钥有没有（密钥本身不出主进程） */
+  syncS3Get: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/s3-get'),
+  /** 保存这个库的 S3 配置（密钥进钥匙串，非密钥进库设置） */
+  syncS3Set: (values: unknown): Promise<unknown> => ipcRenderer.invoke('qua:sync/s3-set', values),
+  /** 测这个库的 S3 配置（用已保存的那一份发一次列表探针，不落任何东西） */
+  syncTestConnector: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/test-connector'),
 
   /** 跑一轮资产同步（主进程持有字节与存储；referenced 由渲染层从格算） */
   syncAssets: (referenced: string[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/assets', referenced),

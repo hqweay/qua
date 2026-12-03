@@ -24,23 +24,29 @@ import { join } from 'node:path'
 import type { LibraryKeyState } from './keys.ts'
 import { createLibraryKey, importKey, keyStateFromRootKey, unlockWithCode, exportKey, type UnlockResult } from './keys.ts'
 import {
-  clearConnectorSecrets,
   clearKeychain,
   keychainStatus,
-  readConnectorSecrets,
   readKeyState,
   readKeychain,
-  writeConnectorSecrets,
+  readSyncSecret,
   writeKeychain,
   writeKeyState,
+  writeSyncSecret,
 } from './key-store.ts'
 import type { S3Config } from './s3-store.ts'
 import { probeFailureReason, S3Store } from './s3-store.ts'
 import { encodeLibraryMeta, parseLibraryMeta, LIBRARY_ID_SETTING, LIBRARY_META_NAME } from './meta.ts'
+import {
+  emptyS3Values,
+  isS3Complete,
+  parseS3Stored,
+  splitS3Values,
+  SYNC_S3_SETTING,
+  validateS3Values,
+  type S3Stored,
+  type S3Values,
+} from '../../src/core/sync/s3-config.ts'
 import { isLogicalLibraryId, logicalLibraryId } from '../../src/core/identity/library.ts'
-import type { ConnectorRecord, ConnectorState } from '../../src/core/connectors/connectors.ts'
-import { resolveConnector, validateConnector, type ResolveResult } from '../../src/core/connectors/connectors.ts'
-import { s3ConfigOf } from './connector-s3.ts'
 import {
   ASSET_MANIFEST_PREFIX,
   syncAssets,
@@ -62,6 +68,18 @@ export type SyncRunResult = { ok: true; packs: number; ops: number } | { ok: fal
  * 成功同步一次后删掉。
  */
 const JOIN_PENDING_FILE = 'sync-join-pending'
+
+/** 库配置 ＋ 密钥 → S3 协议形状（折算只在这一处，别让 `S3Store` 认识库设置） */
+function s3ConfigOf(stored: S3Stored, secret: string): S3Config {
+  return {
+    endpoint: stored.endpoint,
+    region: stored.region || 'us-east-1',
+    bucket: stored.bucket,
+    accessKeyId: stored.accessKeyId,
+    secretAccessKey: secret,
+    forcePathStyle: stored.forcePathStyle !== 'false',
+  }
+}
 
 /** 主进程侧的同步状态（**不含 RK**） */
 export interface SyncStatus {
@@ -88,9 +106,13 @@ export interface SyncStatus {
    * **逻辑库 id**（跨机器稳定的「这个库」的身份）。
    *
    * 与 `libraryId`（本机目录）和 `deviceId`（这台机器）都不同：加入已有库时
-   * 别的机器要从桶里的 meta 取同一个值。UI 用它做新连接器的前缀默认值。
+   * 别的机器要从桶里的 meta 取同一个值。
    */
   logicalId: string
+  /** S3 配置是否已存在（库设置里有那一格） */
+  s3Configured: boolean
+  /** S3 配置是否完整（必填齐 ＋ 本机钥匙串里有密钥） */
+  s3Complete: boolean
 }
 
 /**
@@ -104,25 +126,12 @@ export class SyncService {
   private readonly userDataDir: string
   private readonly libraryId: string
   /**
-   * **渲染层送上来的连接器集合**（只含非密钥字段）。
+   * **当前生效的 S3 存储**（由这个库自己的配置造出来；没配／不可用 ⇒ `null`）。
    *
-   * 为什么由渲染层送：连接器是**设备状态**，住在渲染层的偏好里；
-   * 而主进程不认识那份形状（它是 `localStorage` 的 JSON）。渲染层在每次改动后
-   * 调 `setConnectors()` 推一份上来，主进程只读它。
+   * 缓存按**配置内容**认：配置改了就换、没改就复用。配置是库级的一份，
+   * 没有「选中了哪一条」这层，换桶也就不会漏作废。
    */
-  private connectorsState: ConnectorState = { records: [] }
-  private readonly selectedConnector: () => string | undefined
-  /**
-   * **当前生效的 S3 存储**（由选中的连接器造出来；没选／不可用 ⇒ `null`）。
-   *
-   * 为什么住在这里而不是每次现造：IPC 的存储 handler 要反复用它
-   * （put／get／list／delete 各一次）。每次现造会让每个对象都重新解析一遍连接器，
-   * 而连接器解析要读设备状态与钥匙串。
-   *
-   * ⚠️ **带上是哪条连接器造的**：选择是库态，用户中途换桶时没有「推记录」这一下
-   * （记录没变），只靠 `setConnectors` 作废缓存会漏掉这一路——那样换了桶还在写旧桶。
-   */
-  private store: { connectorId: string; value: S3Store } | null = null
+  private store: { key: string; value: S3Store } | null = null
 
   /** 本次会话解开的 RK（进程退出即消失） */
   private rootKey: Uint8Array | null = null
@@ -140,79 +149,82 @@ export class SyncService {
     libraryDir: string
     userDataDir: string
     libraryId: string
-    selectedConnector: () => string | undefined
     getSetting: (key: string) => string | null
     setSetting: (key: string, value: string) => void
   }) {
     this.libraryDir = args.libraryDir
     this.userDataDir = args.userDataDir
     this.libraryId = args.libraryId
-    this.selectedConnector = args.selectedConnector
     this.getSetting = args.getSetting
     this.setSetting = args.setSetting
   }
 
-  /** 当前存储（供 IPC 的存储 handler 用）；没解锁或没选连接器 ⇒ `null` */
+  /** 这个库的 S3 非密钥配置（没配 ⇒ `null`） */
+  s3Stored(): S3Stored | null {
+    return parseS3Stored(this.getSetting(SYNC_S3_SETTING))
+  }
+
+  /** 这个库的 S3 密钥（钥匙串；没有 ⇒ `null`） */
+  private s3Secret(): string | null {
+    return readSyncSecret({ userDataDir: this.userDataDir }, this.libraryId)
+  }
+
+  /** 给同步页的一份读数：非密钥值（密钥位置留空）＋ 密钥有没有 */
+  s3View(): { values: S3Values; hasSecret: boolean } {
+    const stored = this.s3Stored()
+    const values: S3Values = stored ? { ...stored, secretAccessKey: '' } : emptyS3Values()
+    return { values, hasSecret: this.s3Secret() !== null }
+  }
+
   /**
-   * **渲染层推连接器上来**（每次改动后调一次）。
+   * **保存 S3 配置**（整份）：非密钥进库设置，密钥进钥匙串。
    *
-   * 推上来的是**只含非密钥**的那份；凭据由主进程从钥匙串取。
-   * 这样「渲染层有没有凭据」的答案是结构性的：它送不上来，因为它没有。
+   * 空密钥 ＝ **不改**：表单从不回显密钥，「这一格没填」与「用户想清空」是两件事。
    */
-  setConnectors(state: ConnectorState): void {
-    this.connectorsState = state
-    // 连接器变了 ⇒ 现存的 store 可能指向旧配置（换了桶、改了前缀），必须作废
+  saveS3(
+    values: S3Values,
+  ): { ok: true } | { ok: false; issues?: { field: string | null; message: string }[]; error?: string } {
+    const hasSecret = this.s3Secret() !== null
+    const issues = validateS3Values(values, hasSecret)
+    if (issues.length > 0) return { ok: false, issues }
+    const { stored, secret } = splitS3Values(values)
+    if (secret !== '' && !writeSyncSecret({ userDataDir: this.userDataDir }, this.libraryId, secret)) {
+      return { ok: false, error: 'keychain' }
+    }
+    this.setSetting(SYNC_S3_SETTING, JSON.stringify(stored))
     this.store = null
+    return { ok: true }
   }
 
-  /** 写一条连接器的凭据（渲染层送来的值，落钥匙串） */
-  setConnectorSecrets(connectorId: string, secrets: Record<string, string>): boolean {
-    const ok = writeConnectorSecrets({ userDataDir: this.userDataDir }, connectorId, secrets)
-    // 凭据变了 ⇒ store 要现造（旧的还用着旧凭据）
-    this.store = null
-    return ok
+  /** 这个库的 S3 配置能不能拿去同步（字段齐 ＋ 密钥在） */
+  s3Complete(): boolean {
+    return isS3Complete(this.s3Stored(), this.s3Secret() !== null)
   }
 
-  /** 删一条连接器的凭据（删连接器时调） */
-  dropConnectorSecrets(connectorId: string): void {
-    clearConnectorSecrets({ userDataDir: this.userDataDir }, connectorId)
-    this.store = null
-  }
-
-  /** 从选中的连接器造一个存储（**不要求 RK**；「加入」时要在解锁前探一眼桶） */
-  private connectorStore(): S3Store | null {
-    const resolved = this.resolvedConnector()
-    if (!resolved?.ok) return null
-    return this.storeOf(resolved.value.record)
-  }
-
-  /** 一条已解析的记录 → 存储；凭据取不到（换机器 / 钥匙串被清）⇒ `null`，让用户重填 */
-  private storeOf(record: ConnectorRecord): S3Store | null {
-    /**
-     * **凭据从钥匙串取**（不是从记录里）——记录里没有它。
-     */
-    const secrets = readConnectorSecrets({ userDataDir: this.userDataDir }, record.id)
-    if (!secrets) return null
-    const missing = (record.secretFields ?? []).filter((k) => !(k in secrets))
-    if (missing.length > 0) return null
-    return new S3Store(s3ConfigOf(record, secrets))
+  /** 从库配置造一个存储（**不要求 RK**；「加入」时要在解锁前探一眼桶） */
+  private configuredStore(): S3Store | null {
+    const stored = this.s3Stored()
+    const secret = this.s3Secret()
+    if (!stored || secret === null) return null
+    return new S3Store(s3ConfigOf(stored, secret))
   }
 
   currentStore(): S3Store | null {
     if (!this.rootKey) return null
-    const resolved = this.resolvedConnector()
-    if (!resolved?.ok) {
+    const stored = this.s3Stored()
+    if (!stored) {
       this.store = null
       return null
     }
-    // 缓存按**连接器 id** 认：换了桶要立刻用新桶（缓存按「有没有 store」认会一直写旧桶）
-    if (this.store?.connectorId === resolved.value.record.id) return this.store.value
-    const built = this.storeOf(resolved.value.record)
-    this.store = built ? { connectorId: resolved.value.record.id, value: built } : null
+    // 缓存按**配置内容**认：配置改了就换（saveS3 也会清，这里是第二道）
+    const key = JSON.stringify(stored)
+    if (this.store?.key === key) return this.store.value
+    const built = this.configuredStore()
+    this.store = built ? { key, value: built } : null
     return built
   }
 
-  /** 换连接器之后要让存储失效（下一次现造） */
+  /** 换配置之后要让存储失效（下一次现造） */
   invalidateStore(): void {
     this.store = null
   }
@@ -245,6 +257,8 @@ export class SyncService {
       lastSyncAt: this.lastSyncAt,
       joinPending: this.joinPending(),
       logicalId: this.logicalId(),
+      s3Configured: this.s3Stored() !== null,
+      s3Complete: this.s3Complete(),
     }
   }
 
@@ -338,7 +352,7 @@ export class SyncService {
   ): Promise<{ ok: true; empty: boolean } | { ok: false; reason: 'bad-key' | 'no-store' | 'wrong-key' | 'store-error' }> {
     const rootKey = importKey(raw)
     if (!rootKey) return { ok: false, reason: 'bad-key' }
-    const store = this.connectorStore()
+    const store = this.configuredStore()
     if (!store) return { ok: false, reason: 'no-store' }
     try {
       const names = await store.list('logs/')
@@ -414,13 +428,6 @@ export class SyncService {
     return JSON.stringify(exportKey(this.rootKey, Date.now()), null, 2)
   }
 
-  /** 这个库选中的连接器解析结果（UI 要据此判「连接器坏了」） */
-  resolvedConnector(): ResolveResult | undefined {
-    const id = this.selectedConnector()
-    if (!id) return undefined
-    return resolveConnector(this.connectorsState, { connectorId: id })
-  }
-
   /**
    * **同步前置检查**（主进程只回答「现在能不能同步」）。
    *
@@ -428,31 +435,25 @@ export class SyncService {
    * 把引擎搬进主进程等于让主进程学一遍块语义——那是一条第二实现。
    * ⇒ 分工是：主进程给**能力**（钥匙、存储、簿记），渲染层跑**协议**（引擎）。
    *
-   * 本方法仍然值得存在：它把「前置没满足」的三种原因分开说，
-   * 而那三种原因只有主进程知道（钥匙解没解开、连接器解析成什么）。
+   * 本方法仍然值得存在：它把「前置没满足」的原因分开说，而那些原因只有主进程知道。
    */
   readyToSync(): SyncRunResult {
     if (!this.rootKey) return { ok: false, reason: 'locked' }
-    const resolved = this.resolvedConnector()
-    if (!resolved) return { ok: false, reason: 'no-connector' }
-    if (!resolved.ok) return { ok: false, reason: `connector-${resolved.reason}` }
-    if (!this.currentStore()) return { ok: false, reason: 'connector-broken' }
+    if (!this.s3Stored()) return { ok: false, reason: 'no-s3' }
+    if (!this.s3Complete()) return { ok: false, reason: 's3-incomplete' }
+    if (!this.currentStore()) return { ok: false, reason: 's3-broken' }
     return { ok: true, packs: 0, ops: 0 }
   }
 
   /**
-   * **测一条连接器能不能用**（设置面「测试连接」）。
+   * **测这个库的 S3 配置能不能用**（同步页「测试连接」）。
    *
-   * 判据是「用同步真会用的那一份」：记录由设置面给（它手里是最新的），
-   * 凭据从钥匙串取（设置面失焦时已经写进去）——**不接调用方递来的一次性秘密**，
-   * 否则「测试通过、同步却失败」会变成一种可能。
-   *
+   * 判据是「用同步真会用的那一份」：库设置里的非密钥字段 ＋ 钥匙串里的密钥。
    * 不要求 RK：测的是网络与凭据，与这把库钥匙无关；未解锁时也该能先验桶。
    */
-  async testConnector(record: ConnectorRecord): Promise<{ ok: true } | { ok: false; reason: string }> {
-    if (validateConnector(record).length > 0) return { ok: false, reason: 'incomplete' }
-    const store = this.storeOf(record)
-    // 记录填全了但钥匙串里没有凭据（换机器）⇒ 对用户是同一个「还没配好」
+  async testConnector(): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (!this.s3Complete()) return { ok: false, reason: 'incomplete' }
+    const store = this.configuredStore()
     if (!store) return { ok: false, reason: 'incomplete' }
     try {
       await store.probe()

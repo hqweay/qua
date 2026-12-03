@@ -127,57 +127,52 @@ export function clearKeychain(deps: KeyStoreDeps, libraryId: string): void {
 /** 钥匙串文件名（与应用的其他状态同级） */
 const KEYCHAIN_FILE = 'sync-keychain.json'
 
-/* ------------------------------------------------------------ 连接器凭据 */
+/* ------------------------------------------------------------ 库级 S3 密钥 */
 
 /**
- * **连接器凭据的钥匙串条目**。
+ * **这个库的 S3 密钥在钥匙串里的条目**。
  *
- * 与 RK 同一本钥匙串文件、同一套 `safeStorage`，但**分开的键**：
- * `qua.connector.<id>`。分开的理由：删一个库要吊销它的 RK，不该连坐连接器；
- * 删一个连接器也不该影响库的钥匙。
+ * 与 RK 同一本钥匙串文件、同一套 `safeStorage`，但**按库 id 分开**：
+ * `qua.sync.s3.<库 id>`。S3 配置是库的属性，密钥跟着库走——一个库一把，
+ * 不会出现「A 库的密钥被 B 库借用」的悬空引用。
  */
-export function connectorEntryFor(connectorId: string): string {
-  return `qua.connector.${connectorId}`
+export function s3EntryFor(libraryId: string): string {
+  return `qua.sync.s3.${libraryId}`
 }
 
-/** 读一条连接器的凭据（`{字段: 值}`）；没有 ⇒ `null` */
-export function readConnectorSecrets(deps: KeyStoreDeps, connectorId: string): Record<string, string> | null {
+/** 读这个库的 S3 密钥；没有／解不开 ⇒ `null`（让用户重填） */
+export function readSyncSecret(deps: KeyStoreDeps, libraryId: string): string | null {
   const path = join(deps.userDataDir, KEYCHAIN_FILE)
   if (!existsSync(path)) return null
   try {
     const all = JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>
-    const raw = all[connectorEntryFor(connectorId)]
+    const raw = all[s3EntryFor(libraryId)]
     if (typeof raw !== 'string' || raw === '') return null
     const parsed = JSON.parse(safeStorage.decryptString(Buffer.from(raw, 'base64'))) as unknown
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-    const out: Record<string, string> = {}
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === 'string') out[k] = v
-    }
-    return out
+    const secret = (parsed as { secretAccessKey?: unknown }).secretAccessKey
+    return typeof secret === 'string' && secret !== '' ? secret : null
   } catch {
     // 解不开（换了用户 / 钥匙串被清）⇒ 当作「没有」，让用户重填
     return null
   }
 }
 
-/** 写一条连接器的凭据（**整份替换**：传空对象 ＝ 清空） */
-export function writeConnectorSecrets(deps: KeyStoreDeps, connectorId: string, secrets: Record<string, string>): boolean {
+/** 写这个库的 S3 密钥（**整份替换**：空串 ＝ 清空） */
+export function writeSyncSecret(deps: KeyStoreDeps, libraryId: string, secret: string): boolean {
   const path = join(deps.userDataDir, KEYCHAIN_FILE)
   try {
     const all = existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>) : {}
-    if (Object.keys(secrets).length === 0) delete all[connectorEntryFor(connectorId)]
-    else all[connectorEntryFor(connectorId)] = safeStorage.encryptString(JSON.stringify(secrets)).toString('base64')
+    if (secret === '') delete all[s3EntryFor(libraryId)]
+    else
+      all[s3EntryFor(libraryId)] = safeStorage
+        .encryptString(JSON.stringify({ secretAccessKey: secret }))
+        .toString('base64')
     writeFileSync(path, JSON.stringify(all), { mode: 0o600 })
     return true
   } catch {
     return false
   }
-}
-
-/** 删一条连接器的凭据（删连接器时调，防孤儿） */
-export function clearConnectorSecrets(deps: KeyStoreDeps, connectorId: string): void {
-  writeConnectorSecrets(deps, connectorId, {})
 }
 
 /* ------------------------------------------------------------ 库目录那份 */

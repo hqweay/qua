@@ -45,17 +45,18 @@ test('上次失败：error，但 ready 时仍允许重试', () => {
   assert.equal(st.canSync, true)
 })
 
-test('锁定 / 连接器坏 / 没钥匙 / 没选连接器：各说各的配置缺口，都不能点同步', () => {
+test('锁定 / 没配 S3 / S3 不全 / 没钥匙：各说各的配置缺口，都不能点同步', () => {
   const locked = syncIndicatorOf({ ...BASE, phase: 'locked' })
   assert.deepEqual([locked.tone, locked.label, locked.canSync], ['locked', 'ui.sync.status.locked', false])
-  const broken = syncIndicatorOf({ ...BASE, phase: 'connector-broken' })
-  assert.deepEqual([broken.tone, broken.label, broken.canSync], ['warning', 'ui.sync.status.broken', false])
+  const noS3 = syncIndicatorOf({ ...BASE, phase: 'no-s3' })
+  assert.deepEqual([noS3.tone, noS3.label, noS3.canSync], ['warning', 'ui.sync.status.unconfigured', false])
+  const incomplete = syncIndicatorOf({ ...BASE, phase: 's3-incomplete' })
+  assert.deepEqual(
+    [incomplete.tone, incomplete.label, incomplete.canSync],
+    ['warning', 'ui.sync.status.unconfigured', false],
+  )
   const noKey = syncIndicatorOf({ ...BASE, phase: 'no-key' })
   assert.deepEqual([noKey.tone, noKey.label, noKey.canSync], ['warning', 'ui.sync.status.noKey', false])
-  const none = syncIndicatorOf({ ...BASE, phase: 'no-connector' })
-  assert.deepEqual([none.tone, none.label, none.canSync], ['warning', 'ui.sync.status.unconfigured', false])
-  const unpicked = syncIndicatorOf({ ...BASE, phase: 'no-connector-pick' })
-  assert.deepEqual([unpicked.tone, unpicked.label, unpicked.canSync], ['warning', 'ui.sync.status.unconfigured', false])
 })
 
 test('相对时间：分钟以内 / 小时以内 / 更早三档（now 显式给，判据可测）', () => {

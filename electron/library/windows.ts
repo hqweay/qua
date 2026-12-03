@@ -34,54 +34,23 @@ import {
   handleStorePut,
   type SyncIpcDeps,
 } from '../sync/ipc-handlers.ts'
-import type { ConnectorState } from '../../src/core/connectors/connectors.ts'
-import { LIBRARY_STATE_KEY, syncConnectorInLibraryState } from '../../src/core/storage/library-keys.ts'
+import {
+  DB_SCHEMA_VERSION,
+  MANIFEST_FILE,
+  parseManifest,
+  type LibraryEntry,
+} from '../../src/core/identity/library.ts'
+import { libraryDir, loadRegistry, markOpened, saveRegistry, type RegistryIo } from './registry.ts'
+import { openSession, readAliasTargets, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRows, readRelations, readRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
+import { hasContent, readSeq, searchFts, snapshotLibrary, type RowWrite } from './sqlite.ts'
+import { readMeta } from './meta.ts'
+import { META_KEYS } from '../../src/core/identity/library.ts'
+import { isCandidatePlan } from '../../src/core/storage/library-reads.ts'
+import { isDerivedPlan, type DerivedPlan } from '../../src/core/storage/derived-plans.ts'
+import { S3_FIELDS, type S3Values } from '../../src/core/sync/s3-config.ts'
 
-/**
- * 渲染层推上来的连接器形状校验（只收非密钥字段）。
- *
- * 为什么要在主进程再验一次：渲染层送来的东西不可信（插件、DevTools）。
- * 一个坏记录会让 `resolveConnector` 拿到它不认识的形状，而失败会在很后面才显现。
- */
-function normalizeConnectorPush(raw: unknown): ConnectorState | null {
-  if (raw === null || typeof raw !== 'object') return null
-  const records = (raw as { records?: unknown }).records
-  if (!Array.isArray(records)) return null
-  const out: ConnectorState['records'] = []
-  for (const r of records) {
-    if (r === null || typeof r !== 'object') continue
-    const rec = r as Record<string, unknown>
-    if (typeof rec.id !== 'string' || rec.id === '') continue
-    if (typeof rec.kind !== 'string' || rec.kind === '') continue
-    const config: Record<string, string> = {}
-    if (rec.config !== null && typeof rec.config === 'object' && !Array.isArray(rec.config)) {
-      for (const [k, v] of Object.entries(rec.config as Record<string, unknown>)) {
-        if (typeof v === 'string') config[k] = v
-      }
-    }
-    const secretFields = Array.isArray(rec.secretFields)
-      ? rec.secretFields.filter((k): k is string => typeof k === 'string' && k !== '')
-      : []
-    out.push({
-      id: rec.id,
-      kind: rec.kind,
-      name: typeof rec.name === 'string' ? rec.name : '',
-      config,
-      ...(secretFields.length > 0 ? { secretFields } : {}),
-    })
-  }
-  return { records: out }
-}
-
-/** 密钥袋的形状校验（只收字符串值） */
-function normalizeSecretBag(raw: unknown): Record<string, string> | null {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof v === 'string') out[k] = v
-  }
-  return out
-}
+/** 关窗握手等 renderer 回话的上限。超时就强关——卡住比丢一句话更糟。 */
+const CLOSE_ACK_TIMEOUT_MS = 1500
 
 /** 读一个库设置（`settings` 表里的一行；没有／读不了 ⇒ `null`） */
 function readSetting(session: RepoSession, key: string): string | null {
@@ -100,35 +69,18 @@ function writeSetting(session: RepoSession, key: string, value: string): void {
     .run(key, value)
 }
 
-/**
- * **这个库同步到哪**（主进程侧读同一份库设置）。
- *
- * 选择是库态：渲染层把连接器 id 写进库 `settings` 那份视图状态（`LIBRARY_STATE_KEY`），
- * 主进程直接读同一个库的 settings 表。**不另存一份内存副本**——副本会在「用户选了、
- * 还没轮到落盘」的窗口里与盘上分叉，而分叉的症状恰好是这里答「没选」，
- * 同步于是报一个与用户操作无关的失败。
- *
- * 读失败／没有这一格 ⇒ 未选（它是配置缺口，不是错误）。
- */
-function selectedConnectorOf(session: RepoSession): string | undefined {
-  return syncConnectorInLibraryState(readSetting(session, LIBRARY_STATE_KEY))
+/** 渲染层送来的 S3 表单值：只收声明里的字段、只收字符串；坏形状 ⇒ `null` */
+function normalizeS3Values(raw: unknown): S3Values | null {
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const o = raw as Record<string, unknown>
+  const out = {} as S3Values
+  for (const f of S3_FIELDS) {
+    const v = o[f.key]
+    if (v !== undefined && typeof v !== 'string') return null
+    out[f.key] = typeof v === 'string' ? v : ''
+  }
+  return out
 }
-import {
-  DB_SCHEMA_VERSION,
-  MANIFEST_FILE,
-  parseManifest,
-  type LibraryEntry,
-} from '../../src/core/identity/library.ts'
-import { libraryDir, loadRegistry, markOpened, saveRegistry, type RegistryIo } from './registry.ts'
-import { openSession, readAliasTargets, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRows, readRelations, readRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
-import { hasContent, readSeq, searchFts, snapshotLibrary, type RowWrite } from './sqlite.ts'
-import { readMeta } from './meta.ts'
-import { META_KEYS } from '../../src/core/identity/library.ts'
-import { isCandidatePlan } from '../../src/core/storage/library-reads.ts'
-import { isDerivedPlan, type DerivedPlan } from '../../src/core/storage/derived-plans.ts'
-
-/** 关窗握手等 renderer 回话的上限。超时就强关——卡住比丢一句话更糟。 */
-const CLOSE_ACK_TIMEOUT_MS = 1500
 
 /**
  * `doc` 的 roots 参数形状：**非空字符串数组，有数量上限**。
@@ -279,9 +231,7 @@ export class LibraryManager {
         libraryDir: session.dir,
         userDataDir: this.deps.userDataDir,
         libraryId: session.id,
-        // 选择是库态，主进程从同一个库的 settings 读（渲染层写、这里读，只有一份）
-        selectedConnector: () => selectedConnectorOf(session),
-        // 逻辑库 id 等同步设置也住同一张表（库目录绑定；DB 连接归会话所有）
+        // 同步设置（S3 配置、逻辑库 id）住这个库的 settings 表；DB 连接归会话所有
         getSetting: (key) => readSetting(session, key),
         setSetting: (key, value) => writeSetting(session, key, value),
       }),
@@ -886,55 +836,32 @@ export class LibraryManager {
       return svc ? { ok: true, text: svc.exportKey() } : { ok: false, text: null }
     })
 
+    /** **这个库的 S3 配置**（同步页读：非密钥值 ＋ 密钥有没有） */
+    ipcMain.handle('qua:sync/s3-get', (e) => {
+      const svc = syncOf(e)
+      return svc ? { ok: true, ...svc.s3View() } : { ok: false, error: 'no-library' }
+    })
+
     /**
-     * **渲染层推连接器上来**（只含非密钥字段）。
+     * **保存这个库的 S3 配置**：非密钥进库设置、密钥进钥匙串。
      *
-     * 为什么由渲染层推：连接器记录是设备状态，住在渲染层偏好里；主进程不认识那份形状。
-     * ⚠️ 推上来的**只有记录**；「这个库选的是哪条」是库态，主进程从库 settings 自己读
-     * （见 `selectedConnectorOf`）——两条来源各管一件事，不同步的两份选择是 bug 温床。
+     * 渲染层送来的是整份表单值；主进程仍校验一遍（不可信输入），
+     * 校验不过把问题逐字段带回去，而不是抛。
      */
-    ipcMain.handle('qua:sync/set-connectors', (e, records: unknown) => {
+    ipcMain.handle('qua:sync/s3-set', (e, values: unknown) => {
       const svc = syncOf(e)
       if (!svc) return { ok: false, error: 'no-library' }
-      const state = normalizeConnectorPush(records)
-      if (!state) return { ok: false, error: 'bad-args' }
-      svc.setConnectors(state)
-      return { ok: true }
-    })
-
-    /**
-     * **写一条连接器的凭据**（渲染层送来的值，立刻落钥匙串）。
-     *
-     * 这是凭据**唯一**进入系统的路径：渲染层在用户填完后立刻送来，
-     * 自己不保留（它也没有地方保留——`ConnectorState` 里没有 secrets）。
-     */
-    ipcMain.handle('qua:sync/set-connector-secrets', (e, id: unknown, secrets: unknown) => {
-      const svc = syncOf(e)
-      if (!svc || typeof id !== 'string') return { ok: false, error: 'bad-args' }
-      const bag = normalizeSecretBag(secrets)
+      const bag = normalizeS3Values(values)
       if (!bag) return { ok: false, error: 'bad-args' }
-      return { ok: svc.setConnectorSecrets(id, bag) }
-    })
-
-    ipcMain.handle('qua:sync/drop-connector-secrets', (e, id: unknown) => {
-      const svc = syncOf(e)
-      if (!svc || typeof id !== 'string') return { ok: false, error: 'bad-args' }
-      svc.dropConnectorSecrets(id)
-      return { ok: true }
+      return svc.saveS3(bag)
     })
 
     /**
-     * **测一条连接器**（设置面「测试连接」）。
-     *
-     * 记录由渲染层送来（设置面手里是最新的一份），主进程仍按 IPC 的规矩先验形状；
-     * 凭据**不随记录来**——主进程从钥匙串取，与真同步用的是同一份。
+     * **测这个库的 S3 配置**（同步页「测试连接」）：用已保存的那一份发一次探针。
      */
-    ipcMain.handle('qua:sync/test-connector', async (e, record: unknown) => {
+    ipcMain.handle('qua:sync/test-connector', async (e) => {
       const svc = syncOf(e)
-      if (!svc) return { ok: false, reason: 'no-library' }
-      const rec = normalizeConnectorPush({ records: [record] })?.records[0]
-      if (!rec) return { ok: false, reason: 'incomplete' }
-      return svc.testConnector(rec)
+      return svc ? svc.testConnector() : { ok: false, reason: 'no-library' }
     })
 
     /**

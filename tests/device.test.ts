@@ -21,7 +21,6 @@ import {
   type Prefs,
 } from '../src/core/infra/workspace.ts'
 import { installMemoryLocalStorage, peekMemoryLocalStorage, resetMemoryLocalStorage } from './storage/test-local-storage.ts'
-import { syncConnectorInLibraryState } from '../src/core/storage/library-keys.ts'
 
 installMemoryLocalStorage()
 
@@ -503,23 +502,4 @@ test('库侧状态：库侧写失败 ⇒ save 如实报失败（不许假装存�
   const s = createDeviceStore(createLocalStorageAdapter(freshKey()), failing)
   const r = await s.save({ prefs: DEFAULT_PREFS, folded: {} })
   assert.equal(r.ok, false, '库侧写不进去必须如实报')
-})
-
-test('库设置：从 view-state 读「同步到哪」——坏形状一律「未选」', () => {
-  // 键是两进程共读的固定值：桌面主进程从同一个库的 settings 表读这一格
-  assert.equal(LIBRARY_STATE_KEY, 'view-state')
-  assert.equal(syncConnectorInLibraryState(undefined), undefined)
-  assert.equal(syncConnectorInLibraryState(null), undefined)
-  assert.equal(syncConnectorInLibraryState(''), undefined)
-  assert.equal(syncConnectorInLibraryState('{'), undefined, '坏 JSON ⇒ 未选（配置缺口，不是错误）')
-  assert.equal(syncConnectorInLibraryState('[]'), undefined)
-  assert.equal(syncConnectorInLibraryState('"x"'), undefined)
-  assert.equal(syncConnectorInLibraryState('{}'), undefined)
-  assert.equal(syncConnectorInLibraryState('{"syncConnector":""}'), undefined)
-  assert.equal(syncConnectorInLibraryState('{"syncConnector":42}'), undefined)
-  assert.equal(
-    syncConnectorInLibraryState('{"dock":{},"syncConnector":"abc"}'),
-    'abc',
-    '其它格在场不影响：只读这一格',
-  )
 })
