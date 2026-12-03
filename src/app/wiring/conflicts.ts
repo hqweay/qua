@@ -49,14 +49,6 @@ export interface ConflictWiringDeps {
   refLabel: (id: string) => string
   /** 设备／块的短号（浮层里只给区分用，不给裸长 id） */
   shortId: (id: string) => string
-  /**
-   * **非编辑器面写完之后重画**。
-   *
-   * 事务的 source 是主编辑器（`runTx` 的口径），编辑器因此把它当成「自己的编辑」
-   * 跳过重画；而发起者其实是这颗冲突浮层。「两个都留」插的是一块新兄弟块——
-   * 只按 id 重画挂不上新行，必须整屏重来一次。
-   */
-  refresh: () => void
 }
 
 const ACTION_LABEL: Record<ConflictAction, 'ui.conflict.keep' | 'ui.conflict.take' | 'ui.conflict.both' | 'ui.conflict.flipDelete' | 'ui.conflict.flipRestore'> = {
@@ -176,7 +168,6 @@ export function setupConflicts(deps: ConflictWiringDeps) {
         ...(action === 'both' ? { place: placeAfter(block) } : {}),
       })
     })
-    deps.refresh()
   }
 
   /**

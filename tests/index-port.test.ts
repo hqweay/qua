@@ -32,7 +32,7 @@ import { plainText, textRuns, type RefRun } from '../src/core/model/runs.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { applyOps as applyForestOps, diff } from '../src/core/kb/diff.ts'
-import type { Tx } from '../src/core/kb/types.ts'
+import type { Op, Tx } from '../src/core/kb/types.ts'
 import { assertDerivedCaches } from './cache-probe.ts'
 
 const b = (id: string, text: string, extra: Partial<Block> = {}): Block => ({ id, content: textRuns(text), children: [], ...extra })
@@ -263,6 +263,20 @@ test('all：清除一个**已经软删过**的块 ⇒ 「树上有谁」里也�
   assert.equal(next.all.has('b'), false, '清除过的块不能留在全部块表里')
   assert.equal(next.all.has('b1'), false, '子树一并消失')
   assert.equal(next.parentOfAll.has('b'), false)
+  assert.equal(fingerprint(next), fingerprint(rebuild(store.blocks)), '增量仍与全量逐字节一致')
+})
+
+test('同一批里新建并软删：块仍在全部块表里（增量＝全量）', () => {
+  const store = new BlockStore([])
+  const idx = rebuild([])
+  const ops: Op[] = [
+    { e: 'block', op: 'upsert', id: 'x', value: { parent: null, prev: null, ord: 'a0', created: 1, modified: 1, content: textRuns('软删的块') }, at: 1 },
+    { e: 'block', op: 'exist', id: 'x', state: 'deleted', at: 2 },
+  ]
+  applyForestOps(store.blocks, ops)
+  const next = applyOps(idx, ops, store.blocks)
+  assert.ok(next.all.has('x'), '软删块必须在 all 表：恢复/后续编辑都按 id 找它')
+  assert.equal(next.blocks.has('x'), false, '可见表里不该有')
   assert.equal(fingerprint(next), fingerprint(rebuild(store.blocks)), '增量仍与全量逐字节一致')
 })
 

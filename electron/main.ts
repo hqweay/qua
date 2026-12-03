@@ -39,6 +39,7 @@ import { createRecorder } from './diagnostics/recorder.ts'
 import type { OpenFailure } from './library/session.ts'
 import { LibraryManager } from './library/windows.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
+import { initCrypto } from './sync/envelope.ts'
 
 /**
  * 资产协议必须在 `app.ready` **之前**登记特权（登记晚了不生效，且没有报错）。
@@ -877,7 +878,16 @@ if (!app.requestSingleInstanceLock()) {
     w.focus()
   })
 
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
+    /**
+     * **同步加密是主进程级前置**：libsodium 的 WASM 在任何 seal/open 之前必须就绪。
+     *
+     * 原来是各调用点自己等（引擎走 IPC handler、keys 走 unlock/create），而
+     * `ensureRemoteMeta` 这类主进程直调信封的路径漏了 —— 启动第一轮同步每轮抛
+     * 「crypto not initialized」，还被渲染层吞掉。现在在开窗之前把这份前置做掉，
+     * 具体调用点的 await 只是给测试/无壳入口留的防线，不再是唯一保障。
+     */
+    await initCrypto()
     diag.launch({ version: app.getVersion(), platform: process.platform, isolated: ISOLATED })
     if (diag.previousExitUnclean) {
       // 上次没走 orderly exit（崩溃／被 kill／断电）。**只记一条**，不打扰用户：

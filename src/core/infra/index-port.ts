@@ -996,14 +996,25 @@ function firstTagClaimant(forest: readonly Block[], name: string): string | unde
   return heir
 }
 
+/**
+ * 按 id 找块（**含软删**）。
+ *
+ * 增量索引在「这一批刚新建、又在同一批里被软删」时必须找得到它：模型是**批后**
+ * 的最终状态（已删），而增量补丁是在模型之后跑的——只用可见遍历会扑空，
+ * 这块就永远进不了 `all`（恢复/后续编辑都按 id 找它）。
+ */
 function findInForest(forest: readonly Block[], id: string): Block | undefined {
   let hit: Block | undefined
-  walkForest(forest, (b) => {
-    if (b.id === id) {
-      hit = b
-      return false
-    }
-  })
+  walkForest(
+    forest,
+    (b) => {
+      if (b.id === id) {
+        hit = b
+        return false
+      }
+    },
+    { includeDeleted: true },
+  )
   return hit
 }
 

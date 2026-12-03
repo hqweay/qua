@@ -47,6 +47,7 @@ import { automationCommands } from './app/commands/automation.ts'
 import { createAutomationEngine } from './core/automation/engine.ts'
 import type { TxRun } from './app/commands/types.ts'
 import { setupPersistence } from './app/wiring/persistence.ts'
+import { structuralOf } from './core/kb/changes.ts'
 import { setupAssets } from './app/wiring/assets.ts'
 import { setupBlockProps } from './app/wiring/block-props.ts'
 import { setupRetrieval } from './app/wiring/retrieval.ts'
@@ -1703,6 +1704,13 @@ async function runSyncOnce(): Promise<
    */
   if (meta?.ok === false) return { ok: false, reason: meta.reason ?? 'meta-failed' }
 
+  /**
+   * **整库装载是本轮的前置**：引擎的 `forest()`／`places()` 以「整片森林」为契约，
+   * 而桌面工作集只装首屏。放在两支之前（join 只装本地那一行，代价可忽略），
+   * 增量支就只剩 push/pull 本身，不会有人忘记在 push 前装全。
+   */
+  if (!(await loadWholeForestForSync())) return { ok: false, reason: 'forest-load' }
+
   const engine = buildSyncEngine(bridge)
   if (!engine) return { ok: false, reason: 'no-engine' }
   try {
@@ -1745,11 +1753,6 @@ async function runSyncOnce(): Promise<
       return { ok: true, packs: boot.packs + (boot.ops > 0 ? 1 : 0), conflicts: 0 }
     }
     hasSyncedBefore = true
-    /**
-     * **push 前装全整库**：工作集只装首屏，而包/快照的读面是整库。
-     * 不装：只把首屏装载过的块发上去，接收方看起来就是「同步缺内容」。
-     */
-    if (!(await loadWholeForestForSync())) return { ok: false, reason: 'forest-load' }
     /**
      * **时钟从簿记的水位接上，写入者 id 用库级的**：重启后不回零（慢时钟设备才不会
      * 永远判输），tie-break 也不会因为两个库共用装机 deviceId 而撞车。
@@ -2398,7 +2401,12 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
   }, chrome.centerTabAddEl, chrome.centerTabListEl)
 }
 /**
- * 命令层的事务入口：装配层补撤销条目（零 op 不记），并把**改到的那几行**当场重画。
+ * 命令层的事务入口：装配层补撤销条目（零 op 不记），并按**这批 op 的形状**补渲染。
+ *
+ * 为什么在这里补：`txRun` 的 source 是主编辑器，编辑器收到自己的通知会跳过重画
+ * （它假定发起者已经画过）。命令面板／顶栏／侧槽／冲突浮层都不是编辑器——
+ * 结构变化（插入一个兄弟块、删除/恢复）只按 id 重画挂不上新行，必须走一次结构重载。
+ * 判据只看 op 形状（`structuralOf`），不看「谁调用的」：调用方不必各自记得补画。
  *
  * 为什么在装配层：撤销条目与「重画哪一行」都需要 `ed`／`blocks`／`repaintBlock`，
  * 而命令层只声明「发生了什么」。
@@ -2407,7 +2415,12 @@ const runTx: TxRun = (fn) => {
   const sel = ed.sel
   const r = txRun(fn, mainEd)
   if (r.ops.length > 0) blocks.record(r.undo, sel, 'other', Date.now())
-  for (const id of new Set(r.changes.filter((c) => c.kind === 'blocks').map((c) => c.id))) repaintBlock(id)
+  if (structuralOf(r.ops)) {
+    // 结构变化：行集合变了，按 id 换几行挂不上新行；保留锚点整页重画
+    mainEd.reloadFromStore(true, undefined, true)
+  } else {
+    for (const id of new Set(r.changes.filter((c) => c.kind === 'blocks').map((c) => c.id))) repaintBlock(id)
+  }
   scheduleDrawer()
   scheduleSave()
   scheduleBadge()
@@ -2525,7 +2538,6 @@ const conflicts = setupConflicts({
   kb,
   run: (fn) => void runTx(fn),
   layers,
-  refresh: () => refreshAfterExternalWrite(),
   project: (b, into) => fillBlockText(into, b, (id) => blocks.find(id), assetViewOf, markAssetMissing, projectionRefMeta),
   refLabel: (id) => refLabelOf(id),
   shortId,

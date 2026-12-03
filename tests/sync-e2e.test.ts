@@ -11,16 +11,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
+import { canWriteText } from '../src/core/model/types.ts'
 import { normalizeOrds } from '../src/core/model/order.ts'
+import { walkForest } from '../src/core/model/walk.ts'
 import { textRuns } from '../src/core/model/runs.ts'
 import { applyOps, forestFingerprint } from '../src/core/kb/diff.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import type { Op } from '../src/core/kb/types.ts'
+import { validate } from '../src/core/kb/validate.ts'
 import type { CellVersion } from '../src/core/sync/cells.ts'
 import { SyncEngine, parsePackName, type LocalLibrary, type RemoteStore, type Sealer, type SyncBookkeeping } from '../src/core/sync/engine.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import type { Pack } from '../src/core/sync/pack.ts'
+import { cellsOfBlock } from '../src/core/sync/pack.ts'
+import { cellsToOps } from '../src/core/sync/translate.ts'
 import type { BookkeepingDelta, BookkeepingSnapshot } from '../src/core/sync/engine.ts'
 import type { BlockPlace } from '../src/core/sync/pack.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
@@ -174,6 +179,29 @@ function seed(): BlockStore {
   return new BlockStore(forest)
 }
 
+/**
+ * **一个尽量“全形状”的库**：页＋三级子块、日记（正文受保护）、标签、软删块、自定义属性。
+ * 它是同步契约的回归网：任何「某一类块/格发不出去或翻不回合法 op」的问题都应该在这里红。
+ */
+function kitchenSink(): BlockStore {
+  const tag = { ...mkBlock('', { created: 1, modified: 1, props: { _aliases: ['工作'], _lists: ['tag'] } }), id: 'tag1' }
+  const page = {
+    ...mkBlock('项目页', { created: 2, modified: 2, props: { _aliases: ['项目'], _lists: ['page'], _icon: 'lucide:folder' } }),
+    id: 'p1',
+  }
+  const grand = { ...mkBlock('孙块', { created: 4, modified: 4 }), id: 'c2' }
+  const child = { ...mkBlock('子块', { created: 3, modified: 3, props: { _tags: ['tag1'], custom: { deep: [1] } } }), id: 'c1' }
+  child.children = [grand]
+  page.children = [child]
+  const journal = { ...mkBlock('', { created: 5, modified: 5, props: { _date: '2026-12-04' } }), id: 'j1' }
+  const dayChild = { ...mkBlock('今天的块', { created: 6, modified: 6 }), id: 'd1' }
+  journal.children = [dayChild]
+  const gone = { ...mkBlock('被删的块', { created: 7, modified: 7, props: { _deletedAt: 8 } }), id: 'x1' }
+  const forest = [page, journal, tag, gone]
+  normalizeOrds(forest)
+  return new BlockStore(forest)
+}
+
 /** 造一台设备：库 ＋ 引擎（共享同一个存储与根钥匙） */
 function device(args: {
   dev: string
@@ -229,6 +257,45 @@ test('单设备：push 之后存储里有包，重拉不重复应用', async () 
   // 没有新改动 ⇒ 第二次 push 不该发
   const r2 = await a.engine.push(() => a.clock.tick())
   assert.equal(r2.pushed, false, '没有脏格就不该发包')
+})
+
+test('全形状库往返：空设备拉到页/三级子块/日记/标签/软删块后逐字节相同', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = kitchenSink()
+  const forestB = new BlockStore([])
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+
+  await a.engine.push(() => a.clock.tick())
+  const pulled = await b.engine.pull()
+  assert.ok(pulled.ops > 0, '必须真的应用了 op')
+  /**
+   * 受保护正文（日记/只读类型）不发正文格，`modified` 只随正文格走 ⇒ 它在对端是新块
+   * 的 genesis 时刻。这不是内容差异：比较时把这类块的 `modified` 归一。
+   */
+  const comparable = (store: BlockStore): string => {
+    const clone = structuredClone(store.blocks) as Block[]
+    walkForest(clone, (blk) => { if (!canWriteText(blk)) blk.modified = 0 }, { includeDeleted: true })
+    return forestFingerprint(clone)
+  }
+  assert.equal(comparable(forestB), comparable(forestA), '整库逐字节相同（受保护块的 modified 除外）')
+})
+
+test('契约：每块发出的格翻回 op 之后都过收端校验（发送端不能产出非法流）', () => {
+  const forest = kitchenSink()
+  const lookup = forest.undoLookup()
+  const places = placesOf(forest.blocks)
+  const v = { hlc: { wall: 1000, counter: 0, dev: 'a' }, seq: 1 }
+  walkForest(
+    forest.blocks,
+    (block) => {
+      const cells = cellsOfBlock(block, v, undefined, undefined, places.get(block.id))
+      const { ops } = cellsToOps(cells, (id) => ({ block: lookup.get(id), parent: lookup.parentOf(id) }))
+      assert.deepEqual(validate(forest.blocks, ops), [], `块 ${block.id} 翻出的 op 被收端校验拒绝`)
+    },
+    { includeDeleted: true },
+  )
 })
 
 test('双库收敛：A 改正文，B 拉下来后指纹相等', async () => {
