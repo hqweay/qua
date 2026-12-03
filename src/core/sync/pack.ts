@@ -65,6 +65,15 @@ export interface Pack {
   cells: CellValue[]
   /** 库模型版本（跨版本长存；不兼容时开新 epoch，见协议档） */
   schema: number
+  /**
+   * 生产它的墙钟毫秒。
+   *
+   * 为什么它必须进包而不是靠存储的 `Last-Modified`：宽限期是**协议的一部分**
+   * （「这个包能不能删」），而 `Last-Modified` 是存储实现的附带信息，
+   * 跨 provider 不一致（有的返回写入时间、有的返回复制时间）。
+   * 把一个正确性判据挂在实现细节上，换一个 S3 兼容实现就会变。
+   */
+  at: number
 }
 
 /** 一个块的**标量格**：正文／位置／存在／出生时刻，加所有非集合属性 */
@@ -285,6 +294,7 @@ export function isPack(v: unknown): v is Pack {
   if (typeof p.f !== 'number' || typeof p.dev !== 'string' || p.dev === '') return false
   if (typeof p.seq !== 'number' || !Number.isInteger(p.seq) || p.seq < 1) return false
   if (typeof p.schema !== 'number') return false
+  if (typeof p.at !== 'number') return false
   if (p.cur === null || typeof p.cur !== 'object' || Array.isArray(p.cur)) return false
   for (const [k, n] of Object.entries(p.cur as Record<string, unknown>)) {
     if (typeof k !== 'string' || typeof n !== 'number') return false

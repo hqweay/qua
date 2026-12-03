@@ -33,6 +33,15 @@ import type { CellValue, CellVersion } from './cells.ts'
 import { cellsOfBlock, cellsOfForest, mergeCtx, PACK_FORMAT, type BlockPlace, type Pack } from './pack.ts'
 import { mergeCells, type PackCtx } from './merge.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
+import {
+  coveredBy,
+  mergeCoverage,
+  parseSnapshotName,
+  snapshotName,
+  snapshotOf,
+  type PackCoord,
+  type SnapshotCoverage,
+} from './snapshot.ts'
 
 /* ------------------------------------------------------------ 端口 */
 
@@ -42,6 +51,14 @@ export interface RemoteStore {
   get(name: string): Promise<Uint8Array | undefined>
   /** 按前缀列名字（字典序；S3 的 `ListObjectsV2` 同形） */
   list(prefix: string): Promise<string[]>
+  /**
+   * 删一个对象（GC 用）。
+   *
+   * 为什么它属于「哑存储」的必备面：日志截断是**客户端**的活（E2EE 下服务器
+   * 算不出可达性），所以客户端必须能删。S3 的 `DeleteObject` 同形。
+   * 删一个不存在的对象必须**成功**（幂等）——GC 会重删，那不是错误。
+   */
+  delete(name: string): Promise<void>
 }
 
 /** **封印**：加解密。主进程用 libsodium 实现；测试可以用它，也可以用假实现。 */
@@ -100,6 +117,8 @@ export interface SyncOptions {
   schema: number
   /** 加密 epoch（轮换代数） */
   epoch: number
+  /** 墙钟（注入只为可断言；快照与宽限期要它） */
+  now: () => number
 }
 
 /** 一次 push 的结果 */
@@ -154,6 +173,21 @@ export class SyncEngine {
   }
 
   /**
+   * **本设备此刻的完整游标向量**：已应用的远端水位 ＋ **本设备已写出的包**。
+   *
+   * 为什么必须加上「自己」：快照的 `cur` 是截断判据的唯一依据
+   * （`cur[dev] ≥ seq` ⇒ 这个包的内容已在快照里）。若不记自己的序号，
+   * 自己写的包**永远不被覆盖**，日志就永远删不掉——而自己写的包正是日志的大头。
+   *
+   * `book.cursors()` 只回答「我收到了谁」；这里回答「我收到了谁 ＋ 我写到了哪」，
+   * 是两个不同的问题，所以不合并成一个方法。
+   */
+  private fullCursors(): PackCtx {
+    const mine = this.nextSeq - 1
+    return mine > 0 ? { ...this.book.cursors(), [this.opts.dev]: mine } : this.book.cursors()
+  }
+
+  /**
    * **把本地脏格打包发上去**。
    *
    * `tick` 由调用方给（生成这一批格的版本）：它必须是**本地时钟的下一次 tick**，
@@ -189,9 +223,10 @@ export class SyncEngine {
       f: PACK_FORMAT,
       dev: this.opts.dev,
       seq,
-      cur: this.book.cursors(),
+      cur: this.fullCursors(),
       cells,
       schema: this.opts.schema,
+      at: this.opts.now(),
     }
     const plain = new TextEncoder().encode(JSON.stringify(pack))
     const sealed = this.sealer.sealUnique('pack', this.opts.epoch, this.opts.dev, seq, plain)
@@ -199,7 +234,7 @@ export class SyncEngine {
 
     // 成功之后才推进：半上传不留「本地以为发出去了」的状态
     this.nextSeq = seq + 1
-    this.base = snapshotOf(forest)
+    this.base = forestSnapshotOf(forest)
     /**
      * **本地写出的格也要记版本**：否则下一次 pull 时这些格在本地没有版本，
      * 会被判成「与远端同版本」。push 与 pull 必须走同一本版本账。
@@ -290,9 +325,126 @@ export class SyncEngine {
 
     return { ops: ops.length, conflicts: merged.conflicts }
   }
-}
 
-/* ------------------------------------------------------------ 小工具 */
+  /* ------------------------------------------------------------ 快照与截断 */
+
+  /**
+   * **上传一份快照**（全量格 ＋ 每格版本 ＋ 当前 `cur`）。
+   *
+   * 它让新设备不必重放全部日志。**版本必须忠实**：每一格用簿记里记的真实版本，
+   * 只有从没同步过的格才用 `fallback`（极早）。若给所有格统一打新版本，
+   * 一台只有旧数据的设备上传快照后就会覆盖掉别人后来的改动。
+   *
+   * 写入顺序：先 PUT 快照、**不删日志**——截断是单独一步（`truncate`），
+   * 因为「快照存在」与「日志可以删了」是两件事（后者还要宽限期）。
+   */
+  async snapshot(fallback: CellVersion): Promise<{ name: string; cells: number; bytes: number }> {
+    const seq = this.nextSeq
+    const pack = snapshotOf({
+      forest: this.lib.forest(),
+      places: this.lib.places(),
+      versions: (key) => this.book.versionOf(key),
+      fallback,
+      dev: this.opts.dev,
+      seq,
+      cur: this.fullCursors(),
+      schema: this.opts.schema,
+      at: this.opts.now(),
+    })
+    const plain = new TextEncoder().encode(JSON.stringify(pack))
+    const sealed = this.sealer.sealUnique('snapshot', this.opts.epoch, this.opts.dev, seq, plain)
+    const name = snapshotName(this.opts.dev, seq)
+    await this.store.put(name, sealed.bytes)
+    this.nextSeq = seq + 1
+    return { name, cells: pack.cells.length, bytes: sealed.bytes.length }
+  }
+
+  /**
+   * **冷启动**：拉最新的快照应用，再补各设备的尾巴。
+   *
+   * 为什么「最新快照 ＋ 尾巴」而不是「重放全部日志」：日志可能是几个月的量，
+   * 而快照是「某一刻的全量」。快照的 `cur` 告诉我们要从哪之后补。
+   *
+   * ⚠️ **快照应用之后必须记下每格版本**（`applyPack` 已经做了）——否则本地格
+   * 全都没有版本，下一次合并会把整库当成「极旧」再覆盖一遍。
+   */
+  async bootstrap(): Promise<{ snapshot: boolean; packs: number; ops: number }> {
+    const snaps = (await this.store.list('dev/')).filter((n) => parseSnapshotName(n) !== null)
+    let usedSnapshot = false
+    let ops = 0
+
+    if (snaps.length > 0) {
+      // 最新的那个（名字零填充 ⇒ 字典序即序号序）
+      const latest = snaps[snaps.length - 1]!
+      const parsed = parseSnapshotName(latest)!
+      const bytes = await this.store.get(latest)
+      if (bytes) {
+        const plain = this.sealer.openUnique('snapshot', this.opts.epoch, bytes, parsed.dev, parsed.seq)
+        const pack = plain ? parsePack(plain) : null
+        if (pack) {
+          ops += this.applyPack(pack).ops
+          usedSnapshot = true
+        }
+      }
+    }
+
+    const tail = await this.pull()
+    return { snapshot: usedSnapshot, packs: tail.packs, ops: ops + tail.ops }
+  }
+
+  /**
+   * **截断日志**：删掉已被快照覆盖、且过了宽限期的包。
+   *
+   * 判据见 `snapshot.ts` 的 `coveredBy`：`cur[dev] ≥ seq` **且** 过了宽限期。
+   * 两条缺一不可——只按 `cur` 会删掉「刚上传、别人还没读到」的包；
+   * 只按时间会删掉「还没被任何快照覆盖」的包（那是真丢数据）。
+   *
+   * 这是**客户端**的活（E2EE 下服务器算不出可达性），而且**幂等**：
+   * 对象不可变、名字即地址，重删一次不产生任何效果。
+   */
+  async truncate(opts: { graceMs: number }): Promise<{ deleted: string[] }> {
+    const names = await this.store.list('dev/')
+    const snaps = names.filter((n) => parseSnapshotName(n) !== null)
+    if (snaps.length === 0) return { deleted: [] }
+
+    const coverage: SnapshotCoverage[] = []
+    for (const n of snaps) {
+      const p = parseSnapshotName(n)!
+      const bytes = await this.store.get(n)
+      if (!bytes) continue
+      const plain = this.sealer.openUnique('snapshot', this.opts.epoch, bytes, p.dev, p.seq)
+      const pack = plain ? parsePack(plain) : null
+      if (pack) coverage.push({ dev: pack.dev, seq: pack.seq, cur: pack.cur, at: pack.at })
+    }
+    if (coverage.length === 0) return { deleted: [] }
+
+    const packs: (PackCoord & { name: string })[] = []
+    for (const n of names) {
+      const p = parsePackName(n)
+      if (!p) continue
+      const bytes = await this.store.get(n)
+      if (!bytes) continue
+      const plain = this.sealer.openUnique('pack', this.opts.epoch, bytes, p.dev, p.seq)
+      const pack = plain ? parsePack(plain) : null
+      if (pack) packs.push({ dev: pack.dev, seq: pack.seq, at: pack.at, name: n })
+    }
+
+    const merged = mergeCoverage(coverage)
+    const doomed = coveredBy(
+      packs.map((p) => ({ dev: p.dev, seq: p.seq, at: p.at })),
+      { dev: this.opts.dev, seq: 0, cur: merged, at: Math.max(...coverage.map((c) => c.at)) },
+      { now: this.opts.now(), graceMs: opts.graceMs },
+    )
+    const doomedSet = new Set(doomed.map((d) => `${d.dev}:${d.seq}`))
+    const deleted: string[] = []
+    for (const p of packs) {
+      if (!doomedSet.has(`${p.dev}:${p.seq}`)) continue
+      await this.store.delete(p.name)
+      deleted.push(p.name)
+    }
+    return { deleted }
+  }
+}
 
 /**
  * 「同步层从没见过这一格」的版本：极早的墙钟、负计数、空设备名。
@@ -325,7 +477,7 @@ function existValueOf(b: Block): { state: 'present' } | { state: 'deleted'; at: 
 }
 
 /** 一片森林的快照（算脏格的 base） */
-function snapshotOf(forest: readonly Block[]): Map<string, Block> {
+function forestSnapshotOf(forest: readonly Block[]): Map<string, Block> {
   const out = new Map<string, Block>()
   // 走树一律经 `walkForest`（唯一的块树遍历入口，arch-check [22] 拦自写递归）
   walkForest(forest, (b) => void out.set(b.id, structuredClone(b)), { includeDeleted: true })

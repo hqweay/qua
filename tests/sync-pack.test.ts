@@ -86,7 +86,7 @@ test('blockIdOf：非块格返回 null', () => {
 })
 
 test('isPack：合法包通过，坏形状拒绝', () => {
-  const good: Pack = { f: PACK_FORMAT, dev: 'a', seq: 1, cur: { b: 3 }, cells: [], schema: 19 }
+  const good: Pack = { f: PACK_FORMAT, dev: 'a', seq: 1, cur: { b: 3 }, cells: [], schema: 19, at: 1000 }
   assert.equal(isPack(good), true)
   assert.equal(isPack({ ...good, seq: 0 }), false, 'seq 从 1 起')
   assert.equal(isPack({ ...good, dev: '' }), false)
@@ -113,14 +113,14 @@ test('端到端：两个包合并后，两边的标签都留下', () => {
   // A 从基线出发加 t2
   const aAfter = block('b1', { _tags: ['t1', 't2'] })
   const packA: Pack = {
-    f: PACK_FORMAT, dev: 'a', seq: 1, cur: {},
+    f: PACK_FORMAT, dev: 'a', seq: 1, cur: {}, at: 1000,
     cells: cellsOfBlock(aAfter, { hlc: { wall: 100, counter: 0, dev: 'a' }, seq: 1 }, base),
     schema: 19,
   }
   // B 从同一基线出发加 t3
   const bAfter = block('b1', { _tags: ['t1', 't3'] })
   const packB: Pack = {
-    f: PACK_FORMAT, dev: 'b', seq: 1, cur: {},
+    f: PACK_FORMAT, dev: 'b', seq: 1, cur: {}, at: 1000,
     cells: cellsOfBlock(bAfter, { hlc: { wall: 200, counter: 0, dev: 'b' }, seq: 1 }, base),
     schema: 19,
   }

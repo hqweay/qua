@@ -52,6 +52,9 @@ class MemoryStore implements RemoteStore {
   async list(prefix: string): Promise<string[]> {
     return [...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort()
   }
+  async delete(name: string): Promise<void> {
+    this.objects.delete(name)
+  }
   /** 供断言用：存储里有什么名字（验证「名字不含明文」） */
   names(): string[] {
     return [...this.objects.keys()].sort()
@@ -174,7 +177,7 @@ function device(args: {
     sealer: realSealer(args.rootKey),
     book,
     lib: localOf(args.forest),
-    opts: { dev: args.dev, schema: 19, epoch: 1 },
+    opts: { dev: args.dev, schema: 19, epoch: 1, now: () => Date.now() },
   })
   return { engine, book, clock, store: args.forest, kb: new MemoryKb(args.forest) }
 }

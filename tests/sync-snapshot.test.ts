@@ -1,0 +1,335 @@
+/**
+ * **快照与截断**（跑真加密 ＋ 内存哑存储）。
+ *
+ * 判据（`待定-同步设计（第一性原理稿）` §12 步 5）：
+ *   ① 新设备只拉「最新快照 ＋ 各设备尾巴」，指纹与源库相等；
+ *   ② 被快照覆盖的包可删，且删了之后收敛仍然成立（离线设备回来能重基线）；
+ *   ③ 没被覆盖的包**不能**删（否则丢数据）；
+ *   ④ 宽限期内一个都不删（防「刚上传就被另一个客户端删掉」）。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
+import { normalizeOrds } from '../src/core/model/order.ts'
+import { textRuns } from '../src/core/model/runs.ts'
+import { applyOps, forestFingerprint } from '../src/core/kb/diff.ts'
+import { BlockStore } from '../src/core/model/store.ts'
+import { MemoryKb } from '../src/core/kb/memory.ts'
+import type { Op } from '../src/core/kb/types.ts'
+import type { CellVersion } from '../src/core/sync/cells.ts'
+import { SyncEngine, type LocalLibrary, type RemoteStore, type Sealer, type SyncBookkeeping } from '../src/core/sync/engine.ts'
+import { HlcClock } from '../src/core/sync/hlc.ts'
+import type { BlockPlace } from '../src/core/sync/pack.ts'
+import type { PackCtx } from '../src/core/sync/merge.ts'
+import { coveredBy, mergeCoverage, parseSnapshotName, shouldSnapshot } from '../src/core/sync/snapshot.ts'
+import { deriveSubkeys, initCrypto, newRootKey, open, sealUnique } from '../electron/sync/envelope.ts'
+
+await initCrypto()
+
+class MemoryStore implements RemoteStore {
+  private readonly objects = new Map<string, Uint8Array>()
+  async put(name: string, bytes: Uint8Array): Promise<void> {
+    this.objects.set(name, bytes)
+  }
+  async get(name: string): Promise<Uint8Array | undefined> {
+    return this.objects.get(name)
+  }
+  async list(prefix: string): Promise<string[]> {
+    return [...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort()
+  }
+  async delete(name: string): Promise<void> {
+    this.objects.delete(name)
+  }
+  names(): string[] {
+    return [...this.objects.keys()].sort()
+  }
+  packs(): string[] {
+    return this.names().filter((n) => /\/log\/\d{12}$/.test(n))
+  }
+  snaps(): string[] {
+    return this.names().filter((n) => /\/snap\/\d{12}$/.test(n))
+  }
+}
+
+function realSealer(rootKey: Uint8Array): Sealer {
+  const keys = deriveSubkeys(rootKey)
+  return {
+    sealContent(kind, epoch, plain) {
+      return (() => {
+        const s = sealUnique(keys, 'blob', epoch, 'x', 1, plain) // 内容对象在 e2e 里不用
+        return { name: s.name, bytes: s.bytes }
+      })()
+    },
+    openContent() {
+      return null
+    },
+    sealUnique(kind, epoch, dev, seq, plain) {
+      const s = sealUnique(keys, kind, epoch, dev, seq, plain)
+      return { name: s.name, bytes: s.bytes }
+    },
+    openUnique(kind, epoch, bytes, dev, seq) {
+      const r = open(keys, kind, epoch, bytes, { dev, seq })
+      return r.ok ? r.plain : null
+    },
+  }
+}
+
+class MemoryBook implements SyncBookkeeping {
+  private readonly ctx = new Map<string, PackCtx>()
+  private readonly versions = new Map<string, CellVersion>()
+  ctxOf(dev: string, seq: number): PackCtx | undefined {
+    return this.ctx.get(`${dev}:${seq}`)
+  }
+  recordPack(dev: string, seq: number, ctx: PackCtx): void {
+    this.ctx.set(`${dev}:${seq}`, ctx)
+  }
+  cursors(): PackCtx {
+    const out: Record<string, number> = {}
+    for (const k of this.ctx.keys()) {
+      const [dev, seq] = k.split(':')
+      const n = Number(seq)
+      if ((out[dev!] ?? 0) < n) out[dev!] = n
+    }
+    return out
+  }
+  versionOf(cellKey: string): CellVersion | undefined {
+    return this.versions.get(cellKey)
+  }
+  recordVersion(cellKey: string, v: CellVersion): void {
+    this.versions.set(cellKey, v)
+  }
+}
+
+function placesOf(forest: readonly ReturnType<typeof mkBlock>[]): Map<string, BlockPlace> {
+  const out = new Map<string, BlockPlace>()
+  const walk = (list: readonly ReturnType<typeof mkBlock>[], parent: string | null) => {
+    for (const b of list) {
+      out.set(b.id, { parent, ord: b.ord })
+      walk(b.children, b.id)
+    }
+  }
+  walk(forest, null)
+  return out
+}
+
+function localOf(store: BlockStore): LocalLibrary {
+  return {
+    forest: () => store.blocks,
+    places: () => placesOf(store.blocks),
+    lookup: (id) => {
+      const l = store.undoLookup()
+      return { block: l.get(id), parent: l.parentOf(id) }
+    },
+    apply: (ops: readonly Op[]) => {
+      applyOps(store.blocks, ops, store.undoLookup())
+      store.apply(ops)
+    },
+  }
+}
+
+function seed(): BlockStore {
+  const tag = { ...mkBlock('', { created: 1, modified: 1, props: { _aliases: ['工作'], _lists: ['tag'] } }), id: 'tag1' }
+  const a = { ...mkBlock('第一块', { created: 2, modified: 2, props: { _tags: ['tag1'] } }), id: 'b1' }
+  const b = { ...mkBlock('第二块', { created: 3, modified: 3 }), id: 'b2' }
+  const forest = [a, b, tag]
+  normalizeOrds(forest)
+  return new BlockStore(forest)
+}
+
+function device(args: {
+  dev: string
+  store: RemoteStore
+  rootKey: Uint8Array
+  forest: BlockStore
+  book?: MemoryBook
+  now?: () => number
+}) {
+  const book = args.book ?? new MemoryBook()
+  const clock = new HlcClock(args.dev, { wall: 0, counter: 0 })
+  const engine = new SyncEngine({
+    store: args.store,
+    sealer: realSealer(args.rootKey),
+    book,
+    lib: localOf(args.forest),
+    opts: { dev: args.dev, schema: 19, epoch: 1, now: args.now ?? (() => Date.now()) },
+  })
+  return { engine, book, clock, forest: args.forest, kb: new MemoryKb(args.forest) }
+}
+
+const ANCIENT: CellVersion = { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }
+
+/* ------------------------------------------------------------ 纯函数判据 */
+
+test('coveredBy：覆盖 + 过宽限期才可删', () => {
+  const packs = [
+    { dev: 'a', seq: 1, at: 1000 },
+    { dev: 'a', seq: 5, at: 1000 },
+    { dev: 'b', seq: 3, at: 1000 },
+  ]
+  const snap = { dev: 'a', seq: 10, cur: { a: 5, b: 2 }, at: 1000 }
+  const now = 100_000
+  const doomed = coveredBy(packs, snap, { now, graceMs: 1000 })
+  // a:1 与 a:5 被覆盖；b:3 没被覆盖（cur.b = 2 < 3）
+  assert.deepEqual(doomed.map((p) => `${p.dev}:${p.seq}`).sort(), ['a:1', 'a:5'])
+})
+
+test('coveredBy：宽限期内一个都不删', () => {
+  const packs = [{ dev: 'a', seq: 1, at: 1000 }]
+  const snap = { dev: 'a', seq: 10, cur: { a: 5 }, at: 1000 }
+  // now 距快照 at 只有 100ms < 宽限期 1000ms
+  assert.deepEqual(coveredBy(packs, snap, { now: 1100, graceMs: 1000 }), [])
+})
+
+test('coveredBy：包自己的 at 也要过宽限期（防「刚写完就删」）', () => {
+  const packs = [{ dev: 'a', seq: 1, at: 99_900 }]
+  const snap = { dev: 'a', seq: 10, cur: { a: 5 }, at: 1000 }
+  // 快照早过了宽限期，但包是刚写的
+  assert.deepEqual(coveredBy(packs, snap, { now: 100_000, graceMs: 1000 }), [], '刚上传的包不能被删')
+})
+
+test('mergeCoverage：多个快照取每设备最大（不能只信最新那个）', () => {
+  const merged = mergeCoverage([
+    { dev: 'a', seq: 10, cur: { a: 10, b: 1 }, at: 1 },
+    { dev: 'b', seq: 20, cur: { a: 2, b: 20 }, at: 2 },
+  ])
+  assert.deepEqual(merged, { a: 10, b: 20 }, '并集才是我确实见过的完整证据')
+})
+
+test('parseSnapshotName：只认 snap 前缀', () => {
+  assert.deepEqual(parseSnapshotName('dev/a/snap/000000000003'), { dev: 'a', seq: 3 })
+  assert.equal(parseSnapshotName('dev/a/log/000000000003'), null)
+  assert.equal(parseSnapshotName('dev/a/snap/3'), null)
+})
+
+test('shouldSnapshot：日志比快照小 ⇒ 不拍', () => {
+  assert.equal(shouldSnapshot({ logBytes: 100, snapshotBytes: 1000, packsSinceSnapshot: 100 }), false)
+  assert.equal(shouldSnapshot({ logBytes: 10_000, snapshotBytes: 1000, packsSinceSnapshot: 3 }), false, '包太少')
+  assert.equal(shouldSnapshot({ logBytes: 10_000, snapshotBytes: 1000, packsSinceSnapshot: 20 }), true)
+})
+
+/* ------------------------------------------------------------ 端到端 */
+
+test('冷启动：新设备只拉快照 ＋ 尾巴，指纹与源库相等', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+
+  // A 先写两次，然后拍快照
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('第一次'))))
+  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('第二次'))))
+  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 2 }))
+  const snap = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  assert.ok(snap.cells > 0)
+
+  // 新设备：只有快照，没有日志（模拟「日志被截断了」）
+  for (const n of remote.packs()) await remote.delete(n)
+  assert.equal(remote.packs().length, 0)
+  assert.equal(remote.snaps().length, 1)
+
+  const forestC = new BlockStore([])
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC })
+  const r = await c.engine.bootstrap()
+  assert.equal(r.snapshot, true, '必须用到快照')
+  assert.equal(forestFingerprint(forestC.blocks), forestFingerprint(forestA.blocks), '从快照重建必须与源库相同')
+})
+
+test('快照 ＋ 尾巴：快照之后又写了新包，新设备两个都拉到', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('快照前'))))
+  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+
+  a.kb.tx((tx) => tx.patch('b2', (blk) => writeBlockContent(blk, textRuns('快照后'))))
+  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 2 }))
+
+  const forestC = new BlockStore([])
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC })
+  const r = await c.engine.bootstrap()
+  assert.equal(r.snapshot, true)
+  assert.ok(r.packs >= 1, '快照之后的尾巴必须补上')
+  assert.equal(forestFingerprint(forestC.blocks), forestFingerprint(forestA.blocks), '快照 ＋ 尾巴必须等于源库')
+})
+
+test('截断：被快照覆盖且过宽限期的包被删，收敛仍成立', async () => {
+  let now = 1000
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA, now: () => now })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB, now: () => now })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 改的'))))
+  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  await b.engine.pull()
+  assert.equal(forestFingerprint(forestB.blocks), forestFingerprint(forestA.blocks))
+
+  // A 拍快照（覆盖到自己的 #1）
+  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+
+  // 宽限期内：不删
+  now += 100
+  const early = await a.engine.truncate({ graceMs: 10_000 })
+  assert.deepEqual(early.deleted, [], '宽限期内一个都不删')
+  assert.ok(remote.packs().length > 0)
+
+  // 过了宽限期：删（快照与包都要过 —— 快照刚拍就删会让「还没读到它的设备」失去基线）
+  now += 20_000
+  const late = await a.engine.truncate({ graceMs: 10_000 })
+  assert.ok(late.deleted.length > 0, '过了宽限期该删')
+  assert.equal(remote.packs().length, 0, '被覆盖的包都删了')
+  assert.equal(remote.snaps().length, 1, '快照不能删')
+
+  // 收敛仍成立：新设备只靠快照重建
+  const forestC = new BlockStore([])
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC, now: () => now })
+  await c.engine.bootstrap()
+  assert.equal(forestFingerprint(forestC.blocks), forestFingerprint(forestA.blocks), '删了日志之后仍能从快照重建')
+})
+
+test('截断：没被快照覆盖的包不能删（否则丢数据）', async () => {
+  let now = 1000
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA, now: () => now })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB, now: () => now })
+
+  // B 先写（A 的快照不会覆盖 B 的包）
+  b.kb.tx((tx) => tx.patch('b2', (blk) => writeBlockContent(blk, textRuns('B 改的'))))
+  await b.engine.push(() => ({ hlc: b.clock.tick(), seq: 1 }))
+
+  // A 拍快照：A 从没收到过 B 的包 ⇒ cur 里没有 b
+  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+
+  now += 100_000
+  const r = await a.engine.truncate({ graceMs: 10_000 })
+  const bPacks = remote.packs().filter((n) => n.includes('/dev-b/'))
+  assert.ok(bPacks.length > 0, 'B 的包没被快照覆盖 ⇒ 必须留着')
+  assert.equal(r.deleted.some((n) => n.includes('/dev-b/')), false)
+})
+
+test('截断幂等：删两次结果相同', async () => {
+  let now = 1000
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA, now: () => now })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('x'))))
+  await a.engine.push(() => ({ hlc: a.clock.tick(), seq: 1 }))
+  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+
+  now += 100_000
+  const first = await a.engine.truncate({ graceMs: 10_000 })
+  const second = await a.engine.truncate({ graceMs: 10_000 })
+  assert.ok(first.deleted.length > 0)
+  assert.deepEqual(second.deleted, [], '第二次没有可删的（幂等）')
+})
