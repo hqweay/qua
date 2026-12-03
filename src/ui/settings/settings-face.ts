@@ -149,6 +149,8 @@ export class SettingsFace {
   /** 关于页的异步状态：换页/重建时用 token 丢弃过期回复 */
   private aboutToken = 0
   private aboutBusy = false
+  /** 更新桥调用失败过：不能让「没查成」读成「还没查」 */
+  private aboutFailed = false
   private aboutStatus: SettingsUpdateStatus | null = null
   private aboutStatusEl: HTMLElement | null = null
   private aboutBtnEl: HTMLButtonElement | null = null
@@ -972,6 +974,7 @@ export class SettingsFace {
         ? t('ui.settings.about.working')
         : `${t('ui.settings.about.working')} ${s.percent}%`
     }
+    if (this.aboutFailed) return t('ui.settings.about.unavailable')
     if (!s || s.state === 'idle') return t('ui.settings.about.idle')
     if (s.state === 'uptodate') return t('ui.settings.about.uptodate', { version: s.current })
     if (s.state === 'available') return t('ui.settings.about.available', { version: s.next ?? '' })
@@ -1005,9 +1008,11 @@ export class SettingsFace {
       const s = await updates.status(force)
       if (token !== this.aboutToken) return
       this.aboutStatus = s
+      this.aboutFailed = false
     } catch {
-      // 拉不到就保持上一次的事实；页面只说「现在检查不了」，不制造假状态
+      // 拉不到就保持上一次的事实；但要让「没查成」与「还没查」区分开
       if (token !== this.aboutToken) return
+      this.aboutFailed = true
     }
     this.paintAbout()
   }
@@ -1023,8 +1028,11 @@ export class SettingsFace {
       const s = await updates.check()
       if (token !== this.aboutToken) return
       this.aboutStatus = s
+      this.aboutFailed = false
     } catch {
+      // IPC 不通（最常见：electron 主进程还是旧的）不能表现成「还没查」
       if (token !== this.aboutToken) return
+      this.aboutFailed = true
     } finally {
       this.aboutBusy = false
       if (token === this.aboutToken) this.paintAbout()
