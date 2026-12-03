@@ -1643,6 +1643,22 @@ async function refreshSyncStatus(): Promise<void> {
 }
 
 /**
+ * **远端格落进本地之后重画这一屏**。
+ *
+ * sync 不是按键路径：一次 pull 可能加一整棵树，逐块 `repaintBlock` 不够
+ * （新块的父行不在「改到的块」里，不会被点到）；整屏重画是这里可以接受的代价。
+ * 侧槽／挂载区／顶栏角标也一起刷新——它们读同一份森林。
+ */
+function refreshAfterRemote(): void {
+  mainEd.renderAll()
+  if (ed !== mainEd) ed.renderAll()
+  panels?.scheduleDrawer()
+  renderDocks()
+  applyChrome()
+  scheduleBadge()
+}
+
+/**
  * **跑一轮同步**（渲染层：引擎在这里，能力在主进程）。
  *
  * 分工的判据：**合并要理解「格」，而模型在渲染层**。把引擎搬进主进程
@@ -1717,6 +1733,7 @@ async function runSyncOnce(): Promise<
       if (bootAssets?.ok && bootAssets.missing && bootAssets.missing.length > 0) {
         app.toast(t('ui.sync.assetsMissing', { n: String(bootAssets.missing.length) }), 'warn')
       }
+      if (boot.packs > 0 || boot.ops > 0) refreshAfterRemote()
       hasSyncedBefore = true
       if (syncStatusCache.joinPending) {
         await bridge.syncClearJoinPending?.()
@@ -1745,6 +1762,7 @@ async function runSyncOnce(): Promise<
     })
     await engine.push(() => clock.tick())
     const pulled = await engine.pull()
+    if (pulled.packs > 0 || pulled.ops > 0) refreshAfterRemote()
 
     /**
      * **真并发的输家已经落成 `#conflict:*` 格**（引擎侧，`applyPack` 里做的），
@@ -1872,8 +1890,16 @@ function buildSyncEngine(bridge: NonNullable<typeof LIBRARY_BRIDGE>): SyncEngine
         return { block: l.get(id), parent: l.parentOf(id) }
       },
       apply: (ops) => {
+        if (ops.length === 0) return
         applyOps(blocks.blocks, ops, blocks.undoLookup())
         blocks.apply(ops)
+        /**
+         * **远端 op 必须进本地落盘队列**。只 apply 不排队 = 只活在内存里：
+         * 刷新后拉下来的内容全没，而簿记已经把包游标推进了 ⇒ 之后也不会再拉一遍。
+         * 与本地编辑走同一条批量写路径（不记撤销：同步不是用户的一步操作）。
+         */
+        addOps(ops)
+        scheduleSave()
       },
     },
     opts: {
