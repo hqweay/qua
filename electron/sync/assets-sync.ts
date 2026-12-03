@@ -57,19 +57,19 @@ export interface AssetManifest {
   hash: string
   mime: string
   size: number
-  /** 按序的**对象名**（`HMAC(sha256(明文))`；可直接拼成 `blob/<name>` 去 GET） */
+  /** 按序的**对象名**（`HMAC(sha256(明文))`；可直接拼成 `blobs/<name>` 去 GET） */
   chunks: string[]
   /** 按序的**明文 hash**（解开每块后校验它；与 `chunks` 同序同长） */
   plainHashes: string[]
 }
 
 /** 资产在桶里的前缀（与包／快照分开：它们是不可变对象，这套也是） */
-const ASSET_PREFIX = 'blob/'
+const ASSET_PREFIX = 'blobs/'
 
 /**
  * **manifest 的前缀**：`assets/<资产hash>`。
  *
- * 为什么 manifest 不放在 `blob/` 下：`blob/` 的名字由**内容**算（HMAC），
+ * 为什么 manifest 不放在 `blobs/` 下：`blobs/` 的名字由**内容**算（HMAC），
  * 不可逆 ⇒ 无法「按资产 hash 找到它的 manifest」。
  * 而下载时手里只有资产 hash（正文里引用的那个），所以 manifest 必须以它为名。
  *
