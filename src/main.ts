@@ -1822,7 +1822,7 @@ async function runSyncOnce(): Promise<
  *
  * 装法：顶层根分批 `doc`（主进程单次上限 512，这里用更小的批以限制单次回包）；
  * 子树含软删块，`markChildrenKnown` 把「这一窗读到底」告诉工作集。
- * 装一次后本会话不再装：之后的编辑都发生在已加载的块上，增量比较足够。
+ * 装一次后这次运行不再装：之后的编辑都发生在已加载的块上，增量比较足够。
  *
  * 代价：第一次同步的读量 = 整库。这与同步本身的成本同阶（push 要为整库算格），
  * 但大库首轮会有一次内存峰值——真正的长期解是「同步直接从库里流式读格」，
@@ -1891,10 +1891,10 @@ function buildSyncEngine(bridge: NonNullable<typeof LIBRARY_BRIDGE>): SyncEngine
 /** 从没同步过（冷启动要 bootstrap） */
 let hasSyncedBefore = false
 /**
- * **本会话是否已把整库装进工作集**（见 `loadWholeForestForSync`）。
+ * **这次运行是否已把整库装进工作集**（见 `loadWholeForestForSync`）。
  *
  * 工作集按首屏装载；而同步的读面是「整库」。第一次同步前整装一次，
- * 之后本会话的改动都发生在已加载的块上，增量同步按格比较即可。
+ * 之后这次运行的改动都发生在已加载的块上，增量同步按格比较即可。
  */
 let wholeForestLoaded = false
 /** 距上一次快照又攒了几个包 */
