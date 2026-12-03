@@ -268,6 +268,14 @@ export interface AssetSyncDeps {
   write: (hash: string, bytes: Uint8Array, mime: string) => void
   /** 远端有哪些资产（由 manifest 决定；见下） */
   remoteManifests: () => Promise<Map<string, AssetManifest>>
+  /**
+   * **写一份 manifest 到远端**。
+   *
+   * 为什么它是必需的一步而不是可选：manifest 是「这份资产由哪些块组成」的唯一记录。
+   * 不写它，块传上去了但**没人知道怎么拼回来**——另一台机器拉到的是
+   * 「一堆孤儿块」，而资产本身永远显示缺失。
+   */
+  writeManifest: (manifest: AssetManifest) => Promise<void>
 }
 
 /** 一轮资产同步的结果 */
@@ -287,9 +295,8 @@ export interface AssetSyncResult {
  *
  * 判据都是**内容 hash 的集合差**，与「什么时候加的」无关。
  *
- * ⚠️ manifest 本身也是内容对象（名字由内容算），所以它同样只传一次。
- * 但本轮**没有把 manifest 存进桶**——它由 `uploadAsset` 返回，调用方要自己决定
- * 放哪（可以进快照，也可以单独存一个对象）。这里先只做字节。
+ * **manifest 与块一起传**：块是内容，manifest 是「怎么拼」。少了后者，
+ * 块在桶里但没人能拼回来——那是最糟的一种「看起来传了」。
  */
 export async function syncAssets(args: {
   deps: AssetSyncDeps
@@ -319,6 +326,11 @@ export async function syncAssets(args: {
       known: knownChunks,
     })
     uploaded += r.uploaded
+    /**
+     * **块传完就写 manifest**（顺序不可反）：先写 manifest 再传块，
+     * 中途失败会留下「manifest 说有块、块还没到」——另一台机器会拉到半份。
+     */
+    await deps.writeManifest(r.manifest)
   }
 
   // ② 下载：被引用、本地没有的

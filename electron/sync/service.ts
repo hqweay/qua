@@ -286,6 +286,7 @@ export class SyncService {
         read: deps.read,
         write: deps.write,
         remoteManifests: () => this.readAssetManifests(store),
+        writeManifest: (m) => this.writeAssetManifestTo(store, rk, m),
       },
       referenced: deps.referenced,
     })
@@ -326,6 +327,10 @@ export class SyncService {
     const store = this.currentStore()
     const rk = this.rootKey
     if (!store || !rk) return
+    await this.writeAssetManifestTo(store, rk, manifest)
+  }
+
+  private async writeAssetManifestTo(store: S3Store, rk: Uint8Array, manifest: AssetManifest): Promise<void> {
     const sealer = this.sealerFor(rk)
     const plain = new TextEncoder().encode(JSON.stringify(manifest))
     const sealed = await sealer.sealContent('blob', this.keyState()?.epoch ?? 1, plain)

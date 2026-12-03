@@ -12,6 +12,7 @@ import {
   assetsToUpload,
   downloadAsset,
   knownChunkNames,
+  syncAssets,
   uploadAsset,
   type AssetManifest,
 } from '../electron/sync/assets-sync.ts'
@@ -255,4 +256,85 @@ test('knownChunkNames：从 LIST 得到块名集合（列名字即列指纹）',
   const known = await knownChunkNames(store)
   // manifest.chunks 存的就是对象名（HMAC），所以直接可比
   for (const c of manifest.chunks) assert.ok(known.has(c), `块 ${c} 必须在已知集合里`)
+})
+
+/* ------------------------------------------------------------ manifest 必须落桶 */
+
+test('syncAssets：上传之后 manifest 必须写进桶（否则块是孤儿）', async () => {
+  const store = new MemoryStore()
+  const sealer = realSealer(newRootKey())
+  const bytes = imageBytes(200_000, 5)
+  const hash = sha(bytes)
+
+  const manifests = new Map<string, AssetManifest>()
+  const local = new Map([[hash, 'image/png']])
+  const r = await syncAssets({
+    deps: {
+      store,
+      sealer,
+      epoch: 1,
+      local: () => local,
+      read: (h) => (h === hash ? bytes : null),
+      write: () => {},
+      remoteManifests: async () => manifests,
+      writeManifest: async (m) => {
+        manifests.set(m.hash, m)
+        // 真的落桶（与主进程实现同形）
+        const sealed = await sealer.sealContent('blob', 1, new TextEncoder().encode(JSON.stringify(m)))
+        await store.put(`assets/${m.hash}`, sealed.bytes)
+      },
+    },
+    referenced: [],
+  })
+
+  assert.ok(r.uploaded > 0)
+  assert.ok(manifests.has(hash), 'manifest 必须被写')
+  assert.ok(store.names().some((n) => n === `assets/${hash}`), 'manifest 必须在桶里（不是只在内存）')
+})
+
+test('syncAssets：另一台机器靠 manifest 能把资产拉回来（闭环）', async () => {
+  const store = new MemoryStore()
+  const sealer = realSealer(newRootKey())
+  const bytes = imageBytes(180_000, 9)
+  const hash = sha(bytes)
+
+  // ① A 机器上传（块 ＋ manifest）
+  const manifests = new Map<string, AssetManifest>()
+  await syncAssets({
+    deps: {
+      store,
+      sealer,
+      epoch: 1,
+      local: () => new Map([[hash, 'image/png']]),
+      read: () => bytes,
+      write: () => {},
+      remoteManifests: async () => manifests,
+      writeManifest: async (m) => {
+        manifests.set(m.hash, m)
+        const sealed = await sealer.sealContent('blob', 1, new TextEncoder().encode(JSON.stringify(m)))
+        await store.put(`assets/${m.hash}`, sealed.bytes)
+      },
+    },
+    referenced: [],
+  })
+
+  // ② B 机器：本地空，正文引用了这份资产
+  const landed = new Map<string, Uint8Array>()
+  const r = await syncAssets({
+    deps: {
+      store,
+      sealer,
+      epoch: 1,
+      local: () => new Map(),
+      read: () => null,
+      write: (h, b) => landed.set(h, b),
+      remoteManifests: async () => manifests,
+      writeManifest: async () => {},
+    },
+    referenced: [hash],
+  })
+
+  assert.equal(r.downloaded, 1, 'B 必须拉回来')
+  assert.deepEqual(landed.get(hash), bytes, '拉回来的字节必须与原文相同')
+  assert.deepEqual(r.missing, [], '不该有缺失')
 })
