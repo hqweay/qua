@@ -918,7 +918,6 @@ function showLibraryMenu(lib: LibraryEntry, anchor: DOMRect, trigger: HTMLElemen
     rows: [
       { id: 'rename', label: t('ui.library.rename') },
       { id: 'folder', label: t('ui.library.openFolder') },
-      { id: 'add', label: t('ui.library.addExisting') },
       { id: 'remove', label: t('ui.library.remove') },
     ],
     anchor,
@@ -955,13 +954,6 @@ function showLibraryMenu(lib: LibraryEntry, anchor: DOMRect, trigger: HTMLElemen
             if (libraryStatusOf(r) !== 'ok') fail()
           })()
           return
-        case 'add':
-          void (async () => {
-            const r = await LIBRARY_BRIDGE?.pickOpenLibrary?.()
-            if (libraryStatusOf(r) === 'ok') done()
-            else if (libraryStatusOf(r) === 'failed') fail()
-          })()
-          return
         case 'remove':
           layers.confirm({
             title: t('ui.library.removeTitle'),
@@ -980,6 +972,15 @@ function showLibraryMenu(lib: LibraryEntry, anchor: DOMRect, trigger: HTMLElemen
       }
     },
   })
+}
+
+/** 库卡末尾的「加入已有库…」：原生选目录 → 按 manifest 登记并打开 */
+function addExistingLibrary(done: () => void): void {
+  void (async () => {
+    const r = await LIBRARY_BRIDGE?.pickOpenLibrary?.()
+    if (libraryStatusOf(r) === 'ok') done()
+    else if (libraryStatusOf(r) === 'failed') app.toast(t('ui.library.actionFailed'), 'warn')
+  })()
 }
 
 let ed: BlockEditor
@@ -1071,6 +1072,7 @@ const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, add
       info: () => LIBRARY_BRIDGE?.libraryInfo() ?? Promise.resolve(null),
       open: (id) => LIBRARY_BRIDGE?.openLibrary?.(id) ?? Promise.resolve(null),
       showMenu: (lib, anchor, trigger, done) => showLibraryMenu(lib, anchor, trigger, done),
+      addExisting: (done) => addExistingLibrary(done),
       toast: (msg, kind) => app.toast(msg, kind),
     }),
   // 左槽行／日历日期的「打开」都经这一条；具体落点策略只在 App.openBlock 一份

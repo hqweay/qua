@@ -677,7 +677,6 @@ button.ghost.wide {
   font: inherit;
   font-size: var(--ui-fs-xs);
   text-align: left;
-  cursor: pointer;
   transition: background-color var(--ui-dur-1) ease;
 }
 .library-row:hover {
@@ -687,8 +686,65 @@ button.ghost.wide {
   background: var(--ui-accent-soft);
   color: var(--ui-text);
 }
+.library-main {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  padding: 0;
+}
+.library-more {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--ui-dur-1) ease, background-color var(--ui-dur-1) ease;
+}
+.library-row:hover > .library-more,
+.library-more:focus-visible {
+  opacity: 1;
+}
+.library-more:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
 .library-name {
   flex: 1;
+}
+.library-add {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  width: 100%;
+  min-height: 24px;
+  margin-top: var(--ui-gap-1);
+  padding: 0 var(--ui-gap-1);
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+.library-add:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text-secondary);
 }
 .trash-clear:disabled {
   color: var(--ui-text-tertiary);

@@ -1629,13 +1629,15 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
   const headerName = await first.page.locator('#dock-left .dock-card[data-card-id="library"] > .dock-card-head > .dock-card-title').textContent()
   assert(headerName === libA.name, `卡头标题应显示当前库名：${JSON.stringify({ headerName, name: libA.name })}`)
 
-  // 抬头的 ⋯：菜单必须是四个动作；改名只动注册表，卡头立即跟着变
-  await first.page.locator('#dock-left .dock-card[data-card-id="library"] .library-more').click()
+  // 每行右侧的 ⋯：菜单只操作这一行；改名只动注册表，卡头立即跟着变
+  const currentRow = first.page.locator('#dock-left .library-row[data-library-id="00000000000000000000000000000001"]')
+  await currentRow.hover()
+  await currentRow.locator('.library-more').click()
   await first.page.waitForSelector('.layer .layer-item[data-id="rename"]')
   const menuIds = await first.page.$$eval('.layer .layer-item', (els) => els.map((e) => e.dataset.id))
   assert(
-    JSON.stringify(menuIds) === JSON.stringify(['rename', 'folder', 'add', 'remove']),
-    `库操作菜单应含改名／打开文件夹／加入已有库／移除：${JSON.stringify(menuIds)}`,
+    JSON.stringify(menuIds) === JSON.stringify(['rename', 'folder', 'remove']),
+    `库行菜单应含改名／打开文件夹／移除：${JSON.stringify(menuIds)}`,
   )
   await first.page.locator('.layer .layer-item[data-id="rename"]').click()
   await first.page.waitForSelector('input[data-name-prompt]')
@@ -1676,7 +1678,7 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
     { timeout: 8000 },
   )
   const beforeClick = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
-  await first.page.locator(`#dock-left .library-row[data-library-id="${LIB_B_ID}"]`).click()
+  await first.page.locator(`#dock-left .library-row[data-library-id="${LIB_B_ID}"] .library-main`).click()
   await new Promise((r) => setTimeout(r, 500))
   const afterClick = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
   assert(afterClick === beforeClick, `切到已开的库只能聚焦，不能新开窗（${beforeClick} → ${afterClick}）`)
@@ -1686,8 +1688,10 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
   })
   assert(focused?.id === LIB_B_ID, `点库条目应聚焦那扇窗，实际当前库：${JSON.stringify(focused)}`)
 
-  // 在 B 的卡头移除 B：只摘注册表、目录保留；窗口按关闭握手下线
-  await pageB.locator('#dock-left .dock-card[data-card-id="library"] .library-more').click()
+  // 在 B 自己那一行移除 B：只摘注册表、目录保留；窗口按关闭握手下线
+  const rowB = pageB.locator(`#dock-left .library-row[data-library-id="${LIB_B_ID}"]`)
+  await rowB.hover()
+  await rowB.locator('.library-more').click()
   await pageB.locator('.layer .layer-item[data-id="remove"]').click()
   await pageB.locator('.confirm .confirm-ok').click()
   await (async () => {
@@ -1703,7 +1707,7 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
     `移除应只摘注册表：${JSON.stringify(afterRemove?.libraries)}`)
 
   await app.close()
-  return `首启帮助库；卡头=当前库名；改名落注册表；菜单四动作；点库聚焦已有窗；移除 B 后注册表剩 1`
+  return `首启帮助库；卡头=当前库名；行菜单三动作；改名落注册表；点库聚焦已有窗；移除 B 后注册表剩 1`
 })
 
 
