@@ -17,7 +17,7 @@ import { applyOps, forestFingerprint } from '../src/core/kb/diff.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import type { Op } from '../src/core/kb/types.ts'
-import type { CellValue, CellVersion } from '../src/core/sync/cells.ts'
+import type { CellVersion } from '../src/core/sync/cells.ts'
 import { SyncEngine, parsePackName, type LocalLibrary, type RemoteStore, type Sealer, type SyncBookkeeping } from '../src/core/sync/engine.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import type { Pack } from '../src/core/sync/pack.ts'
@@ -80,7 +80,6 @@ class MemoryStore implements RemoteStore {
 /** **真加密**（libsodium）：把信封包成引擎要的端口 */
 function realSealer(rootKey: Uint8Array): Sealer {
   const keys = deriveSubkeys(rootKey)
-  const enc = new TextEncoder()
   return {
     async sealContent(kind, epoch, plain) {
       const s = sealContent(keys, kind, epoch, plain)
@@ -99,7 +98,6 @@ function realSealer(rootKey: Uint8Array): Sealer {
       return r.ok ? r.plain : null
     },
   }
-  void enc
 }
 
 /** **内存簿记**（真实现落 SQLite；这里只要形状对） */

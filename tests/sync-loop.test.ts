@@ -16,7 +16,6 @@ import { textRuns } from '../src/core/model/runs.ts'
 import { applyOps, forestFingerprint } from '../src/core/kb/diff.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
-import type { Op } from '../src/core/kb/types.ts'
 import { cellsOfBlock, type Pack } from '../src/core/sync/pack.ts'
 import { mergeCells, type PackCtx } from '../src/core/sync/merge.ts'
 import { cellsToOps } from '../src/core/sync/translate.ts'
@@ -32,15 +31,6 @@ function placesOf(forest: readonly ReturnType<typeof mkBlock>[]): Map<string, { 
   }
   walk(forest, null)
   return out
-}
-
-/** 从一片森林展开全部格（首次同步 ＝ 快照） */
-function cellsOfForestAt(forest: readonly ReturnType<typeof mkBlock>[], dev: string, seq: number) {
-  const places = placesOf(forest)
-  return forest.flatMap((b) => {
-    const p = places.get(b.id)!
-    return cellsOfBlock(b, { hlc: { wall: 1000, counter: 0, dev }, seq }, undefined, undefined, p)
-  })
 }
 
 /** 建一个最小库：两块 ＋ 一个标签块 */

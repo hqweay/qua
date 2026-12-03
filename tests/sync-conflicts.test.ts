@@ -22,7 +22,7 @@ import { applyOps, forestFingerprint } from '../src/core/kb/diff.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import type { Op } from '../src/core/kb/types.ts'
-import type { CellValue, CellVersion } from '../src/core/sync/cells.ts'
+import type { CellVersion } from '../src/core/sync/cells.ts'
 import {
   SyncEngine,
   type BookkeepingDelta,
@@ -59,7 +59,6 @@ class MemoryStore implements RemoteStore {
 
 /** 明文档封：只为让引擎跑起来（加密本身已被 `sync-envelope` 钉住） */
 function plainSealer(): Sealer {
-  const enc = new TextEncoder()
   return {
     async sealContent(_kind, _epoch, plain) {
       return { name: 'x', bytes: plain }
@@ -74,7 +73,6 @@ function plainSealer(): Sealer {
       return bytes
     },
   }
-  void enc
 }
 
 /** 内存簿记（真实现落 SQLite） */

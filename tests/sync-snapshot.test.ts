@@ -164,8 +164,6 @@ function device(args: {
   return { engine, book, clock, forest: args.forest, kb: new MemoryKb(args.forest) }
 }
 
-const ANCIENT: CellVersion = { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }
-
 /* ------------------------------------------------------------ 纯函数判据 */
 
 test('coveredBy：覆盖 + 过宽限期才可删', () => {
