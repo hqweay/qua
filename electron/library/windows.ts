@@ -19,7 +19,7 @@
  * 为什么必须握手：renderer 的落盘是 250ms 防抖，关窗那一刻可能还有一笔没发出去。
  * 不握手＝「关掉重开少最后一句」。
  */
-import { BrowserWindow, app, ipcMain, type WebContents } from 'electron'
+import { BrowserWindow, app, ipcMain, shell, type WebContents } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SyncService } from '../sync/service.ts'
@@ -40,7 +40,7 @@ import {
   parseManifest,
   type LibraryEntry,
 } from '../../src/core/identity/library.ts'
-import { libraryDir, loadRegistry, markOpened, saveRegistry, type RegistryIo } from './registry.ts'
+import { libraryDir, loadRegistry, markOpened, removeLibrary, saveRegistry, type RegistryIo } from './registry.ts'
 import { openSession, readAliasTargets, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRows, readRelations, readRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
 import { hasContent, readSeq, searchFts, snapshotLibrary, type RowWrite } from './sqlite.ts'
 import { readMeta } from './meta.ts'
@@ -299,6 +299,46 @@ export class LibraryManager {
       this.deps.onRegistryChanged?.()
     }
     return this.open(id)
+  }
+
+  /**
+   * 改**注册表里的显示名**：库内容与目录都不动。
+   * 名字是壳的缓存（manifest/DB 只认 id），所以这里不需要开库、也不需要迁移。
+   */
+  rename(id: string, name: string): { status: 'ok' } | { status: 'failed'; reason: string } {
+    const trimmed = name.trim()
+    if (trimmed === '') return { status: 'failed', reason: 'bad-name' }
+    const loaded = loadRegistry(this.deps.io)
+    if (!loaded.registry.libraries.some((l) => l.id === id)) return { status: 'failed', reason: 'not-a-library' }
+    saveRegistry(this.deps.io, {
+      ...loaded.registry,
+      libraries: loaded.registry.libraries.map((l) => (l.id === id ? { ...l, name: trimmed } : l)),
+    })
+    const win = this.windows.get(id)
+    if (win && !win.isDestroyed()) win.setTitle(trimmed)
+    return { status: 'ok' }
+  }
+
+  /** 在系统文件管理器里打开库目录（不删、不改内容） */
+  async reveal(id: string): Promise<{ status: 'ok' } | { status: 'failed'; reason: string }> {
+    const loaded = loadRegistry(this.deps.io)
+    const entry = loaded.registry.libraries.find((l) => l.id === id)
+    if (!entry) return { status: 'failed', reason: 'not-a-library' }
+    const err = await shell.openPath(libraryDir(this.deps.io, entry))
+    return err === '' ? { status: 'ok' } : { status: 'failed', reason: err }
+  }
+
+  /**
+   * 从注册表移除：**只摘条目，不删目录**。目录还在，之后能通过「加入已有库…」重新登记。
+   * 已开的窗口按正常关闭握手关掉（不能留下一个指向已移除条目的活会话）。
+   */
+  remove(id: string): { status: 'ok' } | { status: 'failed'; reason: string } {
+    const loaded = loadRegistry(this.deps.io)
+    if (!loaded.registry.libraries.some((l) => l.id === id)) return { status: 'failed', reason: 'not-a-library' }
+    saveRegistry(this.deps.io, removeLibrary(loaded.registry, id))
+    const win = this.windows.get(id)
+    if (win && !win.isDestroyed()) win.close()
+    return { status: 'ok' }
   }
 
   /* ------------------------------------------------------------ 窗口绑定与关闭握手 */

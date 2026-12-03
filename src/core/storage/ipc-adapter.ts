@@ -37,6 +37,14 @@ export interface LibraryBridge {
   libraryList?(): Promise<unknown>
   /** 切库：聚焦已开的库窗口或开新窗（一库一窗） */
   openLibrary?(id: string): Promise<unknown>
+  /** 库卡管理：改名（只改注册表显示名，不动库内容） */
+  renameLibrary?(id: string, name: string): Promise<unknown>
+  /** 在文件管理器里打开这个库的目录 */
+  openLibraryFolder?(id: string): Promise<unknown>
+  /** 从注册表移除（不删目录）；当前窗会被关掉 */
+  removeLibrary?(id: string): Promise<unknown>
+  /** 选一个已有库目录并登记/打开（「加入已有库…」） */
+  pickOpenLibrary?(): Promise<unknown>
   /**
    * 落一批行写入 ＋（可选）这一批的变更流。
    *

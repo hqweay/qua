@@ -548,6 +548,43 @@ const manager = new LibraryManager({
 
 manager.installIpc()
 
+/* ------------------------------------------------------------ 库卡管理动作 */
+
+ipcMain.handle('qua:library/rename', (_e, id: unknown, name: unknown) => {
+  if (typeof id !== 'string' || typeof name !== 'string') return { status: 'failed', reason: 'bad-args' }
+  return manager.rename(id, name)
+})
+
+ipcMain.handle('qua:library/reveal', (_e, id: unknown) => {
+  if (typeof id !== 'string') return { status: 'failed', reason: 'bad-args' }
+  return manager.reveal(id)
+})
+
+ipcMain.handle('qua:library/remove', (_e, id: unknown) => {
+  if (typeof id !== 'string') return { status: 'failed', reason: 'bad-args' }
+  const r = manager.remove(id)
+  // 移除最后一个库后不能只剩空桌面：按首启口径再建一个帮助库
+  if (r.status === 'ok' && manager.registry.registry.libraries.length === 0) {
+    const created = manager.create(HELP_LIBRARY_ID, t('library.helpName'))
+    if (created.status === 'failed') failBox(created.failure)
+  }
+  return r
+})
+
+/** 「加入已有库…」：选目录 → 按 manifest 登记并打开（与移除互逆，路径/身份仍在目录里） */
+ipcMain.handle('qua:library/pick-open', async () => {
+  const r = await dialog.showOpenDialog({
+    title: t('ui.library.pickTitle'),
+    buttonLabel: t('ui.library.pickButton'),
+    properties: ['openDirectory'],
+  })
+  if (r.canceled || r.filePaths.length === 0) return { status: 'canceled' }
+  const opened = manager.openAt(r.filePaths[0]!)
+  if (opened.status === 'ok') return { status: 'ok' }
+  failBox(opened.failure)
+  return { status: 'failed' }
+})
+
 /**
  * 更新：**拉取式**。设置·关于页打开时静默问一次（5 小时缓存），用户点按钮才弹框。
  * 没有后台定时器——更新不在别处显示，跑一次也没有消费者。

@@ -41,7 +41,7 @@ import { SearchCard } from './ui/cards/search-card.ts'
 import { mountDockSlot } from './ui/dock/dock.ts'
 import { createIcon } from './view/icons.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
-import { type ObjFieldDeps } from './ui/overlay/panels.ts'
+import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
 import { deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
 import { automationCommands } from './app/commands/automation.ts'
 import { createAutomationEngine } from './core/automation/engine.ts'
@@ -76,7 +76,7 @@ import { syncIndicatorOf } from './core/sync/sync-status.ts'
 import type { S3Values } from './core/sync/s3-config.ts'
 import { HlcClock } from './core/sync/hlc.ts'
 import { applyOps } from './core/kb/diff.ts'
-import { DB_SCHEMA_VERSION } from './core/identity/library.ts'
+import { DB_SCHEMA_VERSION, type LibraryEntry } from './core/identity/library.ts'
 import { walkForest } from './core/model/walk.ts'
 import { assetRefsOfForest } from './core/sync/asset-refs.ts'
 import { shouldSnapshot } from './core/sync/snapshot.ts'
@@ -903,6 +903,87 @@ if (DEV_SURFACE && LIBRARY_BRIDGE && worksetBoot) {
 }
 
 const layers = new Layers(() => isMac())
+
+/** 主进程库动作的统一回执判断（只认 ok；canceled 不算失败） */
+function libraryStatusOf(raw: unknown): string | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !('status' in raw)) return null
+  return typeof raw.status === 'string' ? raw.status : null
+}
+
+/**
+ * 库卡抬头的 `⋯`：只作用于**当前库**。改名走既有 name prompt；移除只摘注册表、
+ * 目录保留，所以同一张菜单里必须保留「加入已有库…」这条回程。
+ */
+function showLibraryMenu(lib: LibraryEntry, anchor: DOMRect, trigger: HTMLElement, done: () => void): void {
+  const fail = (): void => { app.toast(t('ui.library.actionFailed'), 'warn') }
+  layers.openMenu({
+    rows: [
+      { id: 'rename', label: t('ui.library.rename') },
+      { id: 'folder', label: t('ui.library.openFolder') },
+      { id: 'add', label: t('ui.library.addExisting') },
+      { id: 'remove', label: t('ui.library.remove') },
+    ],
+    anchor,
+    trigger,
+    searchable: false,
+    emptyText: t('ui.library.actionFailed'),
+    onPick: (row) => {
+      switch (row.id) {
+        case 'rename':
+          layers.openPopover(
+            (box) =>
+              renderNamePrompt(box, {
+                title: t('ui.library.renameTitle'),
+                value: lib.name,
+                placeholder: t('ui.library.renamePlaceholder'),
+                submitText: t('ui.library.renameApply'),
+                cancelText: t('ui.library.renameCancel'),
+                onSubmit: (name) => {
+                  layers.closePopover()
+                  void (async () => {
+                    const r = await LIBRARY_BRIDGE?.renameLibrary?.(lib.id, name)
+                    if (libraryStatusOf(r) !== 'ok') fail()
+                    else done()
+                  })()
+                },
+                onCancel: () => layers.closePopover(),
+              }),
+            anchor,
+          )
+          return
+        case 'folder':
+          void (async () => {
+            const r = await LIBRARY_BRIDGE?.openLibraryFolder?.(lib.id)
+            if (libraryStatusOf(r) !== 'ok') fail()
+          })()
+          return
+        case 'add':
+          void (async () => {
+            const r = await LIBRARY_BRIDGE?.pickOpenLibrary?.()
+            if (libraryStatusOf(r) === 'ok') done()
+            else if (libraryStatusOf(r) === 'failed') fail()
+          })()
+          return
+        case 'remove':
+          layers.confirm({
+            title: t('ui.library.removeTitle'),
+            body: t('ui.library.removeBody', { name: lib.name }),
+            confirmLabel: t('ui.library.removeConfirm'),
+            danger: true,
+            onConfirm: () => {
+              void (async () => {
+                const r = await LIBRARY_BRIDGE?.removeLibrary?.(lib.id)
+                if (libraryStatusOf(r) !== 'ok') fail()
+                else done()
+              })()
+            },
+          })
+          return
+      }
+    },
+  })
+}
+
 let ed: BlockEditor
 /** 中心槽的主编辑器；`ed` 是「当前活动编辑器」（正文或反链 footer） */
 let mainEd: BlockEditor
@@ -991,6 +1072,7 @@ const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, add
       list: () => LIBRARY_BRIDGE?.libraryList?.() ?? Promise.resolve(null),
       info: () => LIBRARY_BRIDGE?.libraryInfo() ?? Promise.resolve(null),
       open: (id) => LIBRARY_BRIDGE?.openLibrary?.(id) ?? Promise.resolve(null),
+      showMenu: (lib, anchor, trigger, done) => showLibraryMenu(lib, anchor, trigger, done),
       toast: (msg, kind) => app.toast(msg, kind),
     }),
   // 左槽行／日历日期的「打开」都经这一条；具体落点策略只在 App.openBlock 一份
