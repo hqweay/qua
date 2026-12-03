@@ -1704,13 +1704,6 @@ async function runSyncOnce(): Promise<
    */
   if (meta?.ok === false) return { ok: false, reason: meta.reason ?? 'meta-failed' }
 
-  /**
-   * **整库装载是本轮的前置**：引擎的 `forest()`／`places()` 以「整片森林」为契约，
-   * 而桌面工作集只装首屏。放在两支之前（join 只装本地那一行，代价可忽略），
-   * 增量支就只剩 push/pull 本身，不会有人忘记在 push 前装全。
-   */
-  if (!(await loadWholeForestForSync())) return { ok: false, reason: 'forest-load' }
-
   const engine = buildSyncEngine(bridge)
   if (!engine) return { ok: false, reason: 'no-engine' }
   try {
@@ -1753,6 +1746,12 @@ async function runSyncOnce(): Promise<
       return { ok: true, packs: boot.packs + (boot.ops > 0 ? 1 : 0), conflicts: 0 }
     }
     hasSyncedBefore = true
+    /**
+     * **push／snapshot 的前置：整库在模型里**。引擎这两条读面以「整片森林」为契约，
+     * 而桌面工作集只装首屏。bootstrap 那支只拉不推，不需要它；只有这一支要。
+     * （这是当前的兜底；改成从库里按变更读格之后，这个函数应当整体退场。）
+     */
+    if (!(await loadWholeForestForSync())) return { ok: false, reason: 'forest-load' }
     /**
      * **时钟从簿记的水位接上，写入者 id 用库级的**：重启后不回零（慢时钟设备才不会
      * 永远判输），tie-break 也不会因为两个库共用装机 deviceId 而撞车。
