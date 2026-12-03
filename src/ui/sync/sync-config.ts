@@ -8,7 +8,7 @@
  * 恢复码是面板自己的一次性展示状态（不落盘、收起即清）。
  */
 import { t, type MsgId } from '../../core/infra/msg.ts'
-import { syncPhaseOf, type SyncFacts } from '../../core/sync/sync-phase.ts'
+import { syncPhaseOf, type SyncFacts, type SyncPhase } from '../../core/sync/sync-phase.ts'
 import { emptyS3Values, S3_FIELDS, type S3Key, type S3Values } from '../../core/sync/s3-config.ts'
 
 /** 配置面板要用的事实与动作（装配层给；面不认识存储与 IPC） */
@@ -60,6 +60,8 @@ export class SyncConfigPanel {
   private disposed = false
   /** 「用已有密钥加入」的表单展开着（只在 no-key 阶段有意义） */
   private joinOpen = false
+  /** 上次画出来的阶段；保存成功后用它判「要不要重画」（phase 变了才重画，避免打断输入） */
+  private renderedPhase: SyncPhase | null = null
 
   /** 当前 S3 表单的整份保存（失焦/测试/切页共用；dispose 兜底最后一个没失焦的字段） */
   private pendingPersist: (() => Promise<boolean>) | null = null
@@ -91,6 +93,7 @@ export class SyncConfigPanel {
     }
     const facts = this.deps.facts()
     const phase = syncPhaseOf(facts)
+    this.renderedPhase = phase.phase
     this.root.replaceChildren(this.sectionS3(), this.sectionKey(facts, phase))
   }
 
@@ -188,7 +191,16 @@ export class SyncConfigPanel {
         const next = {} as S3Values
         for (const [key, input] of inputs) next[key] = input.value
         const r = await this.deps.saveS3(next)
-        if (r.ok) return true
+        if (r.ok) {
+          /**
+           * **phase 变了才重画**：填 S3 字段通常只从 `no-s3` 走到 `s3-incomplete`（同一屏），
+           * 不必重建 DOM 打断输入；但配置填全后 phase 跳到 `no-key`，加密节（生成/加入）
+           * 必须出现——这正是失焦保存后「加密下面空了」的根因：写了配置、没重算阶段。
+           */
+          const now = syncPhaseOf(this.deps.facts()).phase
+          if (!this.disposed && now !== this.renderedPhase) this.render()
+          return true
+        }
         if (r.issues && r.issues.length > 0) {
           for (const issue of r.issues) {
             if (issue.field) rowOf.get(issue.field)?.classList.add('sync-row--bad')
