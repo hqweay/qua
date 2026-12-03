@@ -709,6 +709,15 @@ function commandDecls() {
      * lower/trim 就会在分段与大小写上分叉，而分叉的后果是同一个名字出现两个身份。
      */
     /^(\.\.\/)+src\/core\/identity\/address-key(\.ts)?$/,
+    /**
+     * `libsodium-wrappers-sumo` 是**加密实现**，不是块语义。
+     *
+     * 主进程的判据是「窗口／会话／DB／fs／路径／菜单，块语义／查询／渲染一律不许」；
+     * 密钥与加解密属于**主进程的合法职责**——「密钥不进渲染层」是同步的一条安全边界，
+     * 把加解密放渲染层就等于把它交出去。它是 WASM：无 DOM、无块模型，
+     * 与 `node:crypto` 同一类能力，只是补齐 WebCrypto 缺的 Argon2id 与 AEAD。
+     */
+    /^libsodium-wrappers-sumo$/,
   ]
   const hits = []
   for (const f of electronFiles) {
