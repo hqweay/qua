@@ -1668,10 +1668,21 @@ async function runSyncOnce(): Promise<
   /**
    * **先对齐库身份再动内容**：桶里的 meta 是权威。
    * 第一个同步的机器把本机 id 发布上去；加入的机器（或两台各自先写过的）在这里采纳它。
-   * 失败不阻断——身份只服务将来的跨库链接，内容同步不该因它停摆。
+   *
+   * meta 同时也是**远端世代的凭据**：它读不到/解不开时，本地簿记是哪一代就无从判断。
+   * 这时不能把「没脏格」当成「没东西要发」继续跑——那一轮会报成功却不上传任何字节。
    */
-  const meta = (await bridge.syncEnsureMeta?.()) as { ok?: boolean; id?: string } | undefined
+  const meta = (await bridge.syncEnsureMeta?.()) as
+    | { ok?: boolean; id?: string; reason?: string }
+    | undefined
   if (typeof meta?.id === 'string' && meta.id !== '') syncStatusCache.logicalId = meta.id
+  /**
+   * **身份/世代没对齐就不能继续**：`lib/meta` 解不开或读不到时，远端是哪一代我们不知道，
+   * 本地 `value_hash` 可能是对旧远端的缓存——push 会因此判「没变」而一个字节都不传，
+   * 这一轮却报成功。宁可报失败，让顶栏与 toast 说清楚。
+   * （启动轮不弹 toast，只把它写进开发者日志。）
+   */
+  if (meta?.ok === false) return { ok: false, reason: meta.reason ?? 'meta-failed' }
 
   const engine = buildSyncEngine(bridge)
   if (!engine) return { ok: false, reason: 'no-engine' }

@@ -55,7 +55,7 @@ import {
   type AssetSyncDeps,
   type AssetSyncResult,
 } from './assets-sync.ts'
-import { deriveSubkeys, keyIdOf, open, sealContent } from './envelope.ts'
+import { deriveSubkeys, initCrypto, keyIdOf, open, sealContent } from './envelope.ts'
 import type { Sealer } from '../../src/core/sync/engine.ts'
 
 /** 一次同步的结果（给 UI 的形状：不抛异常） */
@@ -326,6 +326,13 @@ export class SyncService {
     const store = this.currentStore()
     const rk = this.rootKey
     if (!store || !rk) return { ok: false, id: local, reason: rk ? 'no-store' : 'locked' }
+    /**
+     * **libsodium 必须先就绪**：`sealContent`／`openContent` 走 WASM，`ready` 之前调用会抛
+     * 「crypto not initialized」。引擎那条路经 IPC handler 初始化过，而这里是**主进程自己**调
+     * 加密——启动后的第一轮同步、钥匙只从钥匙串自动解开时，这里就是全会话第一次加密调用。
+     * 不在这里等：ensure-meta 每轮都失败，而失败又被渲染层吞掉 ⇒ 同步「成功」却一个字节不传。
+     */
+    await initCrypto()
     const epoch = this.keyState()?.epoch ?? 1
     const sealer = this.sealerFor(rk)
     try {
@@ -559,6 +566,8 @@ export class SyncService {
     if (!store) return { uploaded: 0, downloaded: 0, missing: [] }
     const rk = this.rootKey
     if (!rk) return { uploaded: 0, downloaded: 0, missing: [] }
+    // 资产 manifest 是内容对象（sealContent）：与 ensureRemoteMeta 同一条边界
+    await initCrypto()
     return syncAssets({
       deps: {
         store,
@@ -609,6 +618,7 @@ export class SyncService {
     const store = this.currentStore()
     const rk = this.rootKey
     if (!store || !rk) return
+    await initCrypto()
     await this.writeAssetManifestTo(store, rk, manifest)
   }
 
