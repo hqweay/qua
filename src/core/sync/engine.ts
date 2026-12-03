@@ -32,7 +32,7 @@ import type { Op } from '../kb/types.ts'
 import type { CellValue, CellVersion, Hlc } from './cells.ts'
 import { cellValueHash } from './cells.ts'
 import type { HlcState } from './hlc.ts'
-import { cellsOfBlock, cellsOfForest, mergeCtx, PACK_FORMAT, type BlockPlace, type Pack } from './pack.ts'
+import { cellsOfBlock, mergeCtx, PACK_FORMAT, type BlockPlace, type Pack } from './pack.ts'
 import { mergeCells, type PackCtx } from './merge.ts'
 import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey, sameValue } from './conflicts.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
@@ -204,6 +204,13 @@ export class SyncEngine {
   /** 上一次同步时的本地快照（算脏格的 base）；缺省 ＝ 还没同步过 */
   private base: Map<string, Block> | null = null
   /**
+   * 与 `base` 同一时刻的落点表。
+   *
+   * 落点不在 `Block` 上（`parent` 在树上），只拿 `base` 判不出「这一块挪没挪」。
+   * 缺省同样表示「还没同步过」。
+   */
+  private basePlaces: Map<string, BlockPlace> | null = null
+  /**
    * **自上次快照以来推出去的包字节数**（明文）。
    *
    * 快照判据要比「日志体积 vs 快照体积」（`shouldSnapshot`）；日志体积本来只有远端
@@ -315,29 +322,67 @@ export class SyncEngine {
     const v: CellVersion = { hlc, seq }
     this.delta.hlc = { wall: hlc.wall, counter: hlc.counter }
 
-    const cells: CellValue[] =
-      this.base === null
-        ? cellsOfForest(forest, v)
-        : forest.flatMap((b) => {
-            const p = places.get(b.id)
-            return cellsOfBlock(b, v, this.base!.get(b.id), undefined, p, this.base!.get(b.id) ? places.get(b.id) : undefined)
-          })
-
-    // 首次同步也要把落点带上（`cellsOfForest` 不含 place，所以补一遍）
+    /**
+     * **发格要遍历整棵树**，不是只遍历顶层根。
+     *
+     * `cellsOfForest` 已经走子树；落点格是额外补的，也必须每块都补。
+     * 只补顶层根 ⇒ 子块在收端没有 place，造不出来（页面只剩名字、点开是空的）。
+     *
+     * 「落点还没发过的块 ⇒ 整块全发」：旧包可能只发了内容格、没发 place，
+     * 收端因此跳过这块；它的内容 hash 却已被记为「发过」——不整块重发，永远补不齐。
+     */
+    const cells: CellValue[] = []
     if (this.base === null) {
-      for (const b of forest) {
-        const p = places.get(b.id)
-        if (!p || p.ord === undefined) continue
-        cells.push({ key: `b:${b.id}#place`, value: { parent: p.parent, ord: p.ord }, v })
-        cells.push({ key: `b:${b.id}#exist`, value: existValueOf(b), v })
-      }
+      walkForest(
+        forest,
+        (b) => {
+          cells.push(...cellsOfBlock(b, v))
+          const p = places.get(b.id)
+          if (p && p.ord !== undefined) {
+            cells.push({ key: `b:${b.id}#place`, value: { parent: p.parent, ord: p.ord }, v })
+          }
+        },
+        { includeDeleted: true },
+      )
+    } else {
+      walkForest(
+        forest,
+        (b) => {
+          const p = places.get(b.id)
+          const firstPlace = p !== undefined && p.ord !== undefined && snap.valueHashOf(`b:${b.id}#place`) === undefined
+          cells.push(
+            ...cellsOfBlock(
+              b,
+              v,
+              firstPlace ? undefined : this.base!.get(b.id),
+              undefined,
+              p,
+              firstPlace ? undefined : this.basePlaces?.get(b.id),
+            ),
+          )
+        },
+        { includeDeleted: true },
+      )
     }
     /**
      * **跨重启的脏格判据**：`base` 跟着引擎实例生灭，重启后必然为空 ⇒ 全量重发。
      * 值哈希表是持久的：即使 `base === null`，hash 相同的格也跳过，只发真正变过的。
      * 这补上设计稿 §7.1 的脏格队列表——不改写路径，只在这里比对。
+     *
+     * 例外：**落点首次发送的块整块都算脏**。否则「内容 hash 发过 / place 没发过」的
+     * 半块会永远停在收端的半成品状态（名字有了、正文没有）。
      */
-    const changed = cells.filter((c) => snap.valueHashOf(c.key) !== cellValueHash(c.value))
+    const firstPlaceBlocks = new Set<string>()
+    for (const c of cells) {
+      if (!c.key.endsWith('#place')) continue
+      const id = blockIdOfCell(c.key)
+      if (id !== null && snap.valueHashOf(c.key) === undefined) firstPlaceBlocks.add(id)
+    }
+    const changed = cells.filter((c) => {
+      const id = blockIdOfCell(c.key)
+      if (id !== null && firstPlaceBlocks.has(id)) return true
+      return snap.valueHashOf(c.key) !== cellValueHash(c.value)
+    })
 
     if (changed.length === 0) {
       // 没有脏格也要把 tick 推进的时钟水位落库（重启后版本才单调）
@@ -364,6 +409,7 @@ export class SyncEngine {
     this.delta.ownSeq = seq
     this.nextSeq = seq + 1
     this.base = forestSnapshotOf(forest)
+    this.basePlaces = new Map(places)
     /**
      * **本地写出的格也要记版本**：否则下一次 pull 时这些格在本地没有版本，
      * 会被判成「与远端同版本」。push 与 pull 必须走同一本版本账。
@@ -433,7 +479,10 @@ export class SyncEngine {
      * 没有那条冲突 ⇒ 「base 有、现在没有」的删除格永远发不出来 ⇒ 另一台永远看得见旧冲突。
      * 这条对普通属性删除同样成立，只是冲突把它暴露得最清楚。
      */
-    if (applied > 0) this.base = forestSnapshotOf(this.lib.forest())
+    if (applied > 0) {
+      this.base = forestSnapshotOf(this.lib.forest())
+      this.basePlaces = new Map(this.lib.places())
+    }
 
     /**
      * **pull 自己收尾**：把这一轮收到的包写回簿记。
@@ -753,12 +802,6 @@ function blockIdOfCell(key: string): string | null {
   if (!key.startsWith('b:')) return null
   const hash = key.indexOf('#')
   return hash < 0 ? null : key.slice(2, hash)
-}
-
-/** 一块的存在格值（`present`／`deleted`） */
-function existValueOf(b: Block): { state: 'present' } | { state: 'deleted'; at: number } {
-  const at = b.props?.['_deletedAt']
-  return typeof at === 'number' ? { state: 'deleted', at } : { state: 'present' }
 }
 
 /** 一片森林的快照（算脏格的 base） */

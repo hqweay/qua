@@ -251,6 +251,50 @@ test('双库收敛：A 改正文，B 拉下来后指纹相等', async () => {
   assert.equal(forestFingerprint(forestB.blocks), forestFingerprint(forestA.blocks), 'B 必须与 A 逐字节相同')
 })
 
+test('嵌套结构：子块的 place 也要发包，对端才造得出整棵树', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const page = { ...mkBlock('', { created: 1, modified: 1, props: { _aliases: ['页'], _lists: ['page'] } }), id: 'p1' }
+  const child = { ...mkBlock('子块正文', { created: 2, modified: 2 }), id: 'c1' }
+  page.children = [child]
+  const forestA = new BlockStore([page])
+  normalizeOrds(forestA.blocks)
+  const forestB = new BlockStore([])
+
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.pull()
+
+  assert.ok(forestB.undoLookup().get('p1'), '页面根要在')
+  assert.ok(forestB.undoLookup().get('c1'), '子块必须被造出来：它的 place 格也在包里')
+  assert.equal(forestFingerprint(forestB.blocks), forestFingerprint(forestA.blocks), '整棵树逐字节相同')
+})
+
+test('嵌套结构：改子块正文，增量 push 也要发出去', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const make = (): BlockStore => {
+    const page = { ...mkBlock('', { created: 1, modified: 1, props: { _aliases: ['页'], _lists: ['page'] } }), id: 'p1' }
+    const child = { ...mkBlock('子块正文', { created: 2, modified: 2 }), id: 'c1' }
+    page.children = [child]
+    const store = new BlockStore([page])
+    normalizeOrds(store.blocks)
+    return store
+  }
+  const forestA = make()
+  const forestB = make()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+
+  a.kb.tx((tx) => tx.patch('c1', (blk) => writeBlockContent(blk, textRuns('子块改过了'))))
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.pull()
+
+  assert.equal(forestFingerprint(forestB.blocks), forestFingerprint(forestA.blocks), '子块的正文要跟着到对面')
+})
+
 test('双库收敛：A 加标签（含新标签块），B 拉到', async () => {
   const remote = new MemoryStore()
   const rootKey = newRootKey()
