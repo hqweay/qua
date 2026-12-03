@@ -51,6 +51,15 @@ export interface SyncStatus {
   unlocked: boolean
   /** 钥匙串可用性（退化时 UI 要警告） */
   keychain: { secure: boolean; backend: string }
+  /**
+   * **当前加密代数**（从钥匙状态取；没钥匙状态 ⇒ 1）。
+   *
+   * 为什么它要出这个接口：渲染层跑引擎时要把 epoch 传进每个加解密调用，
+   * 而主进程按**钥匙状态里的** epoch 算 AAD。两边不一致的话 AAD 不匹配，
+   * 密文解不开——而且是静默失败（AEAD 只告诉你「坏了」）。
+   * ⇒ epoch 只有一个来源，两边都读它。
+   */
+  epoch: number
   /** 上次同步时刻（毫秒）；`null` ＝ 本次会话没同步过 */
   lastSyncAt: number | null
 }
@@ -172,6 +181,7 @@ export class SyncService {
       hasKeyState: this.keyState() !== null,
       unlocked: this.rootKey !== null,
       keychain: keychainStatus(),
+      epoch: this.keyState()?.epoch ?? 1,
       lastSyncAt: this.lastSyncAt,
     }
   }

@@ -19,7 +19,7 @@ import {
   unlockWithPassphrase,
   type LibraryKeyState,
 } from '../electron/sync/keys.ts'
-import { deriveSubkeys, initCrypto, keyIdOf, newRootKey } from '../electron/sync/envelope.ts'
+import { deriveSubkeys, initCrypto, keyIdOf, newRootKey, open, sealUnique } from '../electron/sync/envelope.ts'
 
 await initCrypto()
 
@@ -228,4 +228,31 @@ test('导出材料：坏 JSON ⇒ 取不出（不猜，展示错的东西比不�
     }
     assert.equal(code, null, `「${text}」不该取出恢复码`)
   }
+})
+
+/* ------------------------------------------------------------ epoch */
+
+test('epoch：进钥匙状态（轮换的起点），首版为 1', async () => {
+  const { state } = await createLibraryKey(1)
+  assert.equal(state.epoch, 1, '首版恒为 1；轮换未实现但字段先留位')
+})
+
+test('epoch：旧状态没有这一格 ⇒ 按 1（不是崩溃）', async () => {
+  // 模拟上一版写出的状态（没有 epoch 字段）
+  const { state } = await createLibraryKey(1)
+  const legacy = { ...state } as Record<string, unknown>
+  delete legacy.epoch
+  // 读回来的归一逻辑（与 `key-store.ts` 的 `readKeyState` 同一条判据）
+  const epoch = typeof legacy.epoch === 'number' && Number.isInteger(legacy.epoch) && legacy.epoch > 0 ? legacy.epoch : 1
+  assert.equal(epoch, 1)
+})
+
+test('epoch：进 AAD —— 不同 epoch 解不开（这是轮换的语义基础）', async () => {
+  const { rootKey } = await createLibraryKey(1)
+  const keys = deriveSubkeys(rootKey)
+  const sealed = sealUnique(keys, 'pack', 1, 'dev-a', 1, new Uint8Array([1, 2, 3]))
+  // 用 epoch 2 去解 epoch 1 的对象：必须失败（否则「换了钥旧密文还能解」）
+  const r = open(keys, 'pack', 2, sealed.bytes, { dev: 'dev-a', seq: 1 })
+  assert.equal(r.ok, false)
+  assert.equal((r as { failure: { reason: string } }).failure.reason, 'wrong-key')
 })

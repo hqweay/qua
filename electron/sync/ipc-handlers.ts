@@ -36,9 +36,15 @@ export interface SyncIpcDeps {
   keyState: () => LibraryKeyState | null
 }
 
-/** 加密 epoch：从钥匙状态里取；没有钥匙状态时按 1（对象本来也发不出去） */
+/**
+ * **加密 epoch**：从钥匙状态里取。
+ *
+ * 没有钥匙状态时按 1——那时对象本来就发不出去（没解锁 ⇒ 早退了），
+ * 这个值不会被真正用上。默认取 1 而不是 0：epoch 0 会与「未初始化」混在一起，
+ * 而那是两种不同的状态。
+ */
 function epochOf(deps: SyncIpcDeps): number {
-  return deps.keyState() ? 1 : 1
+  return deps.keyState()?.epoch ?? 1
 }
 
 /** 参数里的 `kind` 只认三种（内容对象／包／快照） */

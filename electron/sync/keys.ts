@@ -212,6 +212,17 @@ function hex(b: Uint8Array): string {
 export interface LibraryKeyState {
   /** 格式版本 */
   v: 1
+  /**
+   * **加密代数**（轮换计数）。
+   *
+   * 它进每个对象的 AAD：换了钥就换 epoch，于是旧对象的密文**不会**被新钥
+   * 悄悄解开（AAD 不匹配 ⇒ AEAD 失败 ⇒ 明确的「这不是这一代的东西」）。
+   *
+   * 首版恒为 1（轮换未实现，格式先留位）。为什么现在就写进状态而不是等以后：
+   * 轮换那天要把「换 epoch」做成一次可中断的全量重传，而它的起点是
+   * 「状态里记着当前是哪一代」——**没有这个字段，那件事根本无从开始**。
+   */
+  epoch: number
   /** `keyId`（hex）：错钥早拒的依据 */
   kid: string
   /** Argon2id 的盐（恢复码派生 KEK 用；盐不保密） */
@@ -250,6 +261,7 @@ export async function createLibraryKey(now: number): Promise<{
     rootKey,
     state: {
       v: 1,
+      epoch: 1,
       kid: hex(keyIdOf(deriveSubkeys(rootKey))),
       salt: Buffer.from(salt).toString('base64'),
       wrapped: Buffer.from(wrapped).toString('base64'),

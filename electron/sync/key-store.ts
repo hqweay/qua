@@ -193,6 +193,8 @@ export function readKeyState(libraryDir: string): LibraryKeyState | null {
     }
     return {
       v: 1,
+      // 旧状态没有这一格 ⇒ 按首版（1）；轮换那天它会从这一刻起有真值
+      epoch: typeof raw.epoch === 'number' && Number.isInteger(raw.epoch) && raw.epoch > 0 ? raw.epoch : 1,
       kid: raw.kid,
       salt: raw.salt,
       wrapped: raw.wrapped,

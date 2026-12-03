@@ -1179,11 +1179,19 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
  *
  * 三个字段各答一问：有没有钥匙状态、解开了没有、钥匙串是不是真的在加密。
  */
-const syncStatusCache: { hasKeyState: boolean; unlocked: boolean; lastSyncAt: number | null; keychainSecure: boolean } = {
+const syncStatusCache: {
+  hasKeyState: boolean
+  unlocked: boolean
+  lastSyncAt: number | null
+  keychainSecure: boolean
+  /** 加密代数（与主进程同源；两边不一致会让 AAD 不匹配、密文静默解不开） */
+  epoch: number
+} = {
   hasKeyState: false,
   unlocked: false,
   lastSyncAt: null,
   keychainSecure: true,
+  epoch: 1,
 }
 /**
  * **取导出材料**（每次现问主进程，不缓存）。
@@ -1214,6 +1222,7 @@ async function refreshSyncStatus(): Promise<void> {
     const kc = raw.keychain
     syncStatusCache.keychainSecure =
       kc !== null && typeof kc === 'object' && (kc as { secure?: unknown }).secure === true
+    syncStatusCache.epoch = typeof raw.epoch === 'number' && raw.epoch > 0 ? raw.epoch : 1
   } catch {
     // 问不到不是错误（壳没装好 / 库还没开）：保持上一次的值
   }
@@ -1309,7 +1318,8 @@ function buildSyncEngine(bridge: NonNullable<typeof LIBRARY_BRIDGE>): SyncEngine
     opts: {
       dev: syncDeviceId,
       schema: DB_SCHEMA_VERSION,
-      epoch: 1,
+      // 与主进程同源（见 `syncStatusCache.epoch`）：两边不一致会让 AAD 不匹配
+      epoch: syncStatusCache.epoch,
       now: () => Date.now(),
     },
   })
