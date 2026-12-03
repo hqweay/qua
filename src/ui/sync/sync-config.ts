@@ -221,6 +221,7 @@ export class SyncConfigPanel {
       const where = document.createElement('p')
       where.className = 'sync-hint'
       where.textContent = t('ui.sync.keyInKeychain')
+      where.dataset.tip = t('ui.sync.keyInKeychainHint')
       sec.append(ok, where)
 
       // 恢复码：默认收起（它是一份明文，不该一直躺在屏幕上）
@@ -277,6 +278,27 @@ export class SyncConfigPanel {
     code.textContent = shown.code
     box.append(hint, code)
 
+    const actions = document.createElement('div')
+    actions.className = 'sync-actions-row'
+    const copy = document.createElement('button')
+    copy.type = 'button'
+    copy.className = 'ui-btn'
+    copy.dataset.syncRecovery = 'copy'
+    copy.textContent = t('ui.sync.keyCopy')
+    copy.addEventListener('click', () => {
+      // 复制失败不当成功报：用户会以为抄好了，实际剪贴板里没有
+      const p = navigator.clipboard?.writeText(shown.code)
+      if (!p) {
+        this.deps.toast?.(t('ui.sync.keyCopyFailed'), 'warn')
+        return
+      }
+      void p.then(
+        () => this.deps.toast?.(t('ui.sync.keyCopied'), 'ok'),
+        () => this.deps.toast?.(t('ui.sync.keyCopyFailed'), 'warn'),
+      )
+    })
+    actions.append(copy)
+
     if (shown.fresh) {
       const saved = document.createElement('button')
       saved.type = 'button'
@@ -288,8 +310,9 @@ export class SyncConfigPanel {
         this.shown = null
         this.render()
       })
-      box.append(saved)
+      actions.append(saved)
     }
+    box.append(actions)
     return box
   }
 
