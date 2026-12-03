@@ -1626,6 +1626,29 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
   }))
   assert(initial.id === libA.id && initial.name === libA.name, `卡里应列当前库：${JSON.stringify(initial)}`)
   assert(initial.current === 'true', `当前库应打勾（aria-current）：${JSON.stringify(initial)}`)
+  const headerName = await first.page.locator('#dock-left .dock-card[data-card-id="library"] > .dock-card-head > .dock-card-title').textContent()
+  assert(headerName === libA.name, `卡头标题应显示当前库名：${JSON.stringify({ headerName, name: libA.name })}`)
+
+  // 抬头的 ⋯：菜单必须是四个动作；改名只动注册表，卡头立即跟着变
+  await first.page.locator('#dock-left .dock-card[data-card-id="library"] .library-more').click()
+  await first.page.waitForSelector('.layer .layer-item[data-id="rename"]')
+  const menuIds = await first.page.$$eval('.layer .layer-item', (els) => els.map((e) => e.dataset.id))
+  assert(
+    JSON.stringify(menuIds) === JSON.stringify(['rename', 'folder', 'add', 'remove']),
+    `库操作菜单应含改名／打开文件夹／加入已有库／移除：${JSON.stringify(menuIds)}`,
+  )
+  await first.page.locator('.layer .layer-item[data-id="rename"]').click()
+  await first.page.waitForSelector('input[data-name-prompt]')
+  await first.page.fill('input[data-name-prompt]', '帮助库重命名')
+  await first.page.press('input[data-name-prompt]', 'Enter')
+  await first.page.waitForFunction(
+    () => document.querySelector('#dock-left .dock-card[data-card-id="library"] > .dock-card-head > .dock-card-title')?.textContent === '帮助库重命名',
+    null,
+    { timeout: 8000 },
+  )
+  const renamed = await first.page.evaluate(() => window.qua.libraryList())
+  assert(renamed?.libraries?.find((l) => l.id === '00000000000000000000000000000001')?.name === '帮助库重命名',
+    `改名应落注册表：${JSON.stringify(renamed?.libraries)}`)
 
   // 造第二个库（程序面，菜单已退役）⇒ 新窗与注册表都跟上；本窗回焦后卡刷新
   const LIB_B_ID = 'dd'.repeat(16)
@@ -1663,8 +1686,24 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
   })
   assert(focused?.id === LIB_B_ID, `点库条目应聚焦那扇窗，实际当前库：${JSON.stringify(focused)}`)
 
+  // 在 B 的卡头移除 B：只摘注册表、目录保留；窗口按关闭握手下线
+  await pageB.locator('#dock-left .dock-card[data-card-id="library"] .library-more').click()
+  await pageB.locator('.layer .layer-item[data-id="remove"]').click()
+  await pageB.locator('.confirm .confirm-ok').click()
+  await (async () => {
+    const t0 = Date.now()
+    while (Date.now() - t0 < 8000) {
+      if ((await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)) === beforeClick - 1) return
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    throw new Error('移除库之后窗口没有关掉')
+  })()
+  const afterRemove = await first.page.evaluate(() => window.qua.libraryList())
+  assert(afterRemove?.libraries?.length === 1 && !afterRemove.libraries.some((l) => l.id === LIB_B_ID),
+    `移除应只摘注册表：${JSON.stringify(afterRemove?.libraries)}`)
+
   await app.close()
-  return `首启帮助库；卡列 2 库且当前打勾；点库条目聚焦已有窗（${beforeClick} 扇不变）；原生库菜单为零`
+  return `首启帮助库；卡头=当前库名；改名落注册表；菜单四动作；点库聚焦已有窗；移除 B 后注册表剩 1`
 })
 
 
