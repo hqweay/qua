@@ -19,10 +19,10 @@
  * 存一个「已启用」布尔会在钥匙被删、连接器被删之后与事实分叉——
  * 用户会看到一个「已启用」却什么都不发生的界面。
  */
-import { existsSync } from 'node:fs'
+import { existsSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { LibraryKeyState } from './keys.ts'
-import { createLibraryKey, unlockWithCode, exportKey, type UnlockResult } from './keys.ts'
+import { createLibraryKey, importKey, keyStateFromRootKey, unlockWithCode, exportKey, type UnlockResult } from './keys.ts'
 import {
   clearConnectorSecrets,
   clearKeychain,
@@ -46,11 +46,20 @@ import {
   type AssetSyncDeps,
   type AssetSyncResult,
 } from './assets-sync.ts'
-import { deriveSubkeys, open, sealContent } from './envelope.ts'
+import { deriveSubkeys, keyIdOf, open, sealContent } from './envelope.ts'
 import type { Sealer } from '../../src/core/sync/engine.ts'
 
 /** 一次同步的结果（给 UI 的形状：不抛异常） */
 export type SyncRunResult = { ok: true; packs: number; ops: number } | { ok: false; reason: string }
+
+/**
+ * **「加入已有库」进行中**的标记文件（库目录）。
+ *
+ * 加入＝换钥匙 ＋ 清本地 ＋ 从云端 bootstrap。这三步不是一个事务：
+ * 中途失败／退出后再同步，必须仍然走 bootstrap（否则会把刚插入的今天行当成本地内容推上去）。
+ * 成功同步一次后删掉。
+ */
+const JOIN_PENDING_FILE = 'sync-join-pending'
 
 /** 主进程侧的同步状态（**不含 RK**） */
 export interface SyncStatus {
@@ -71,6 +80,8 @@ export interface SyncStatus {
   epoch: number
   /** 上次同步时刻（毫秒）；`null` ＝ 本次会话没同步过 */
   lastSyncAt: number | null
+  /** 「用已有密钥加入」还没完成第一次 bootstrap */
+  joinPending: boolean
 }
 
 /**
@@ -144,9 +155,8 @@ export class SyncService {
     this.store = null
   }
 
-  currentStore(): S3Store | null {
-    if (!this.rootKey) return null
-    if (this.store) return this.store
+  /** 从选中的连接器造一个存储（**不要求 RK**；「加入」时要在解锁前探一眼桶） */
+  private connectorStore(): S3Store | null {
     const resolved = this.resolvedConnector()
     if (!resolved?.ok) return null
     /**
@@ -157,7 +167,13 @@ export class SyncService {
     if (!secrets) return null
     const missing = (resolved.value.record.secretFields ?? []).filter((k) => !(k in secrets))
     if (missing.length > 0) return null
-    this.store = new S3Store(s3ConfigOf(resolved.value.record, secrets))
+    return new S3Store(s3ConfigOf(resolved.value.record, secrets))
+  }
+
+  currentStore(): S3Store | null {
+    if (!this.rootKey) return null
+    if (this.store) return this.store
+    this.store = this.connectorStore()
     return this.store
   }
 
@@ -192,6 +208,7 @@ export class SyncService {
       keychain: keychainStatus(),
       epoch: this.keyState()?.epoch ?? 1,
       lastSyncAt: this.lastSyncAt,
+      joinPending: this.joinPending(),
     }
   }
 
@@ -223,6 +240,83 @@ export class SyncService {
     this.rootKey = r.rootKey
     writeKeychain({ userDataDir: this.userDataDir }, this.libraryId, r.rootKey)
     return r
+  }
+
+  /**
+   * **探一眼这把密钥是不是这个桶的**（「加入已有库」写状态之前）。
+   *
+   * 每个对象的信封头里有明文 `kid`（RK 的指纹）；取几个对象比一下就知道。
+   * 错钥在这里就拒——**不写 key state、不动本地内容**，用户还能换一个恢复码重试。
+   * 桶还是空的 ⇒ 无从验证，按「新的逻辑库」接受（消息由调用方说）。
+   */
+  async probeKey(
+    raw: string,
+  ): Promise<{ ok: true; empty: boolean } | { ok: false; reason: 'bad-key' | 'no-store' | 'wrong-key' | 'store-error' }> {
+    const rootKey = importKey(raw)
+    if (!rootKey) return { ok: false, reason: 'bad-key' }
+    const store = this.connectorStore()
+    if (!store) return { ok: false, reason: 'no-store' }
+    try {
+      const names = await store.list('dev/')
+      if (names.length === 0) return { ok: true, empty: true }
+      const kid = keyIdOf(deriveSubkeys(rootKey))
+      let sawHeader = false
+      for (const name of names.slice(0, 5)) {
+        const bytes = await store.get(name)
+        if (!bytes || bytes.length < 11) continue
+        sawHeader = true
+        let same = true
+        for (let i = 0; i < 8; i++) {
+          if (bytes[3 + i] !== kid[i]) {
+            same = false
+            break
+          }
+        }
+        if (same) return { ok: true, empty: false }
+      }
+      // 桶里有对象但没有一个对得上 ⇒ 这不是这把钥匙的库
+      return sawHeader ? { ok: false, reason: 'wrong-key' } : { ok: true, empty: true }
+    } catch {
+      return { ok: false, reason: 'store-error' }
+    }
+  }
+
+  /**
+   * **用已有密钥加入**：恢复码/导出密钥 → 本机 key state → 钥匙串。
+   *
+   * 恢复码就是 RK 的编码；本机只需要补出「以后怎么解锁」那份状态（随机盐 + 重新包裹）。
+   * 写状态之前先 `probeKey`：错钥不落盘，用户还能换一个码重试。
+   * 成功后打上 `joinPending`：下一次同步必须先 bootstrap（本地刚插入的今天行不是远端内容）。
+   */
+  async adoptKey(raw: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+    if (this.keyState()) return { ok: false, reason: 'key-exists' }
+    const probe = await this.probeKey(raw)
+    if (!probe.ok) return probe
+    const rootKey = importKey(raw)
+    if (!rootKey) return { ok: false, reason: 'bad-key' }
+    const state = await keyStateFromRootKey(rootKey, Date.now())
+    writeKeyState(this.libraryDir, state)
+    writeKeychain({ userDataDir: this.userDataDir }, this.libraryId, rootKey)
+    this.rootKey = rootKey
+    this.markJoinPending()
+    return { ok: true }
+  }
+
+  /** 「加入」还没完成第一次 bootstrap？ */
+  joinPending(): boolean {
+    return existsSync(join(this.libraryDir, JOIN_PENDING_FILE))
+  }
+
+  markJoinPending(): void {
+    writeFileSync(join(this.libraryDir, JOIN_PENDING_FILE), String(Date.now()))
+  }
+
+  clearJoinPending(): void {
+    try {
+      unlinkSync(join(this.libraryDir, JOIN_PENDING_FILE))
+    } catch {
+      // 文件不在＝已经清过；不抛
+    }
   }
 
   /**

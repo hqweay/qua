@@ -153,6 +153,11 @@ const qua = {
   syncStatus: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/status'),
   syncCreateKey: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/create-key'),
   syncUnlock: (code: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/unlock', code),
+  /** 加入已有库：先探钥（只读），再写入本机 key state */
+  syncProbeKey: (raw: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/probe-key', raw),
+  syncAdoptKey: (raw: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/adopt-key', raw),
+  syncMarkJoinPending: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/mark-join-pending'),
+  syncClearJoinPending: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/clear-join-pending'),
   syncExportKey: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/export-key'),
   /** 连接器（只含非密钥）＋ 凭据（立刻落钥匙串，渲染层不留） */
   syncSetConnectors: (state: unknown): Promise<unknown> => ipcRenderer.invoke('qua:sync/set-connectors', state),

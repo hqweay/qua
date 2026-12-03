@@ -87,7 +87,7 @@ import { HANDLERS } from './app/handlers.ts'
 // 用户可见文案一律走 t；字典是零依赖叶子，Electron 主进程也 import 同一份
 import { t, type MsgId } from './core/infra/msg.ts'
 import { ensurePageInTx, isDeleted, renderMarkdown } from './core/index.ts'
-import { seedDock, seedJournalMounts, seedWorkspace } from './core/infra/seed.ts'
+import { joinWorkspace, seedDock, seedJournalMounts, seedWorkspace } from './core/infra/seed.ts'
 import { blankWorkspace } from './core/fixtures/states.ts'
 import { taskRuleKeyId } from './core/fixtures/task-status-rule.ts'
 import { createIdbAssetStore } from './core/storage/asset-idb.ts'
@@ -1201,12 +1201,15 @@ const syncStatusCache: {
   keychainSecure: boolean
   /** 加密代数（与主进程同源；两边不一致会让 AAD 不匹配、密文静默解不开） */
   epoch: number
+  /** 「加入已有库」还没完成第一次 bootstrap（主进程的标记文件） */
+  joinPending: boolean
 } = {
   hasKeyState: false,
   unlocked: false,
   lastSyncAt: null,
   keychainSecure: true,
   epoch: 1,
+  joinPending: false,
 }
 
 /**
@@ -1282,6 +1285,93 @@ async function runSyncTracked(): Promise<
     paintSync()
   }
 }
+
+/** 加入失败的原因 → 一句人话（未知原因给兜底，不把原始错误码甩给用户） */
+function joinReasonKey(reason: string | undefined): MsgId {
+  switch (reason) {
+    case 'bad-key':
+      return 'ui.sync.joinErr.badKey'
+    case 'wrong-key':
+      return 'ui.sync.joinErr.wrongKey'
+    case 'key-exists':
+      return 'ui.sync.joinErr.keyExists'
+    case 'no-store':
+      return 'ui.sync.joinErr.noStore'
+    case 'store-error':
+      return 'ui.sync.joinErr.storeError'
+    default:
+      return 'ui.sync.joinErr.unknown'
+  }
+}
+
+/**
+ * **加入已有库时的本地重置**：先备份，再换成「只有今天一行」的起点。
+ *
+ * 顺序与 `blankWorkspace` 同一条：**先备份、失败就中止**。换工作区会 `resetTabs()`，
+ * 所以调用之后设置面已经被收掉——调用方不能再对那个面板做任何事（只 toast）。
+ */
+async function joinReset(): Promise<{ ok: true; backupKey: string | null } | { ok: false; message: string }> {
+  const backupKey = await backupBeforeReplace('ui.toast.joinBackupFailed')
+  if (backupKey === false) return { ok: false, message: t('ui.sync.joinBackupFailed') }
+  // 换内容之前先把每库视图状态回默认：旧块 id 在新内容里不存在
+  device.prefs.dock = normalizePrefs({}).dock
+  device.prefs.journalMounts = []
+  device.prefs.mountViews = {}
+  swapWorkspace(joinWorkspace(), false)
+  const r = await forceReplaceNow()
+  if (!r.ok) return { ok: false, message: t('ui.sync.joinResetFailed', { message: errText(r.error) }) }
+  bootState.notice = null
+  chrome.showNotice(null)
+  scheduleDeviceSave()
+  chrome.renderDebugState()
+  return { ok: true, backupKey }
+}
+
+/**
+ * **用已有密钥加入一个同步库**（新机器的主要入口）。
+ *
+ * 顺序是判据的一部分：**先探钥、再清本地、再写状态、最后 bootstrap**。
+ *   · 探钥只读：错钥在动本地内容之前就被拒，用户还能换一个恢复码重试；
+ *   · 清本地先备份；换工作区会收起设置面（加入是一次库级替换，不是原地改一格）；
+ *   · `adoptKey` 打上 join-pending；下一轮同步走 bootstrap（快照＋尾巴），
+ *     成功后清标记——中途退出也不会把「今天一行」当成本地内容推上去。
+ */
+async function joinExisting(raw: string): Promise<{ ok: true; message: string } | { ok: false; message: string }> {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.syncProbeKey || !bridge.syncAdoptKey) {
+    return { ok: false, message: t('ui.sync.joinFailed', { reason: t('ui.sync.joinErr.unknown') }) }
+  }
+  let probe: { ok?: boolean; reason?: string; empty?: boolean } | undefined
+  try {
+    probe = (await bridge.syncProbeKey(raw)) as typeof probe
+  } catch {
+    probe = undefined
+  }
+  if (!probe?.ok) {
+    return { ok: false, message: t('ui.sync.joinFailed', { reason: t(joinReasonKey(probe?.reason)) }) }
+  }
+
+  const reset = await joinReset()
+  if (!reset.ok) return reset
+
+  let adopt: { ok?: boolean; reason?: string } | undefined
+  try {
+    adopt = (await bridge.syncAdoptKey(raw)) as typeof adopt
+  } catch {
+    adopt = undefined
+  }
+  if (!adopt?.ok) {
+    return { ok: false, message: t('ui.sync.joinFailed', { reason: t(joinReasonKey(adopt?.reason)) }) }
+  }
+  await refreshSyncStatus()
+
+  const r = await runSyncTracked()
+  if (!r.ok) return { ok: false, message: t('ui.sync.joinSyncFailed', { reason: r.reason }) }
+  return {
+    ok: true,
+    message: probe.empty ? t('ui.sync.joinEmpty') : t('ui.sync.joinDone', { packs: String(r.packs) }),
+  }
+}
 /**
  * **取导出材料**（每次现问主进程，不缓存）。
  *
@@ -1318,6 +1408,7 @@ async function refreshSyncStatus(): Promise<void> {
     syncStatusCache.keychainSecure =
       kc !== null && typeof kc === 'object' && (kc as { secure?: unknown }).secure === true
     syncStatusCache.epoch = typeof raw.epoch === 'number' && raw.epoch > 0 ? raw.epoch : 1
+    syncStatusCache.joinPending = raw.joinPending === true
   } catch {
     // 问不到不是错误（壳没装好 / 库还没开）：保持上一次的值
   }
@@ -1376,10 +1467,18 @@ async function runSyncOnce(): Promise<
      *
      * 判据是「本地库是不是空的」：空库意味着从没同步过，重放全部日志会很慢。
      * 不空则是增量同步，快照对它只是浪费流量。
+     *
+     * **「加入已有库」是例外**：本地有今天那一行，但它不是远端内容；这一轮必须先
+     * bootstrap（拉快照＋尾巴），且不能把本地内容 push 上去。标记由主进程落盘，
+     * 中途退出后下次同步仍走这一支。
      */
-    if (!hasSyncedBefore && blocks.blocks.length === 0) {
+    if (syncStatusCache.joinPending || (!hasSyncedBefore && blocks.blocks.length === 0)) {
       const boot = await engine.bootstrap()
       hasSyncedBefore = true
+      if (syncStatusCache.joinPending) {
+        await bridge.syncClearJoinPending?.()
+        syncStatusCache.joinPending = false
+      }
       await bridge.syncMarkSynced?.(Date.now())
       return { ok: true, packs: boot.packs, conflicts: 0 }
     }
@@ -1596,6 +1695,7 @@ const syncConfigBase = (): SyncConfigDeps => {
     exportKey: () => fetchExportKey(),
     keychainSecure: () => syncStatusCache.keychainSecure,
     available: () => LIBRARY_BRIDGE?.syncStatus !== undefined,
+    join: (raw) => joinExisting(raw),
     toast: (text, kind) => app.toast(text, kind),
   }
 }

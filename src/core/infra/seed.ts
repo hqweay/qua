@@ -7,6 +7,6 @@
  */
 export { parseInline } from '../fixtures/inline.ts'
 export { seedWorkspace, seedJournalMounts, seedDock, TASK_TAG_LABEL } from '../fixtures/seed.ts'
-export { degradedWorkspace, emptyWorkspace, sparseWorkspace } from '../fixtures/states.ts'
+export { degradedWorkspace, emptyWorkspace, joinWorkspace, sparseWorkspace } from '../fixtures/states.ts'
 export { fixtureWorkspace } from '../fixtures/index.ts'
 export { bootWorkspace } from './bootstrap.ts'

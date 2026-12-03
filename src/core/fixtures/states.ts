@@ -44,6 +44,17 @@ export function sparseWorkspace(): Workspace {
   return forest([b.page], [b])
 }
 
+/**
+ * **「用已有密钥加入」的本地起点**：只有今天这一行。
+ *
+ * 为什么不是完全空：应用要求至少一个可编辑根；今天这一行是真实内容（远端通常也有同一天）。
+ * 为什么不留演示种子/默认自动化：它们会与远端内容合并，还会在第一次 push 时被推上去。
+ */
+export function joinWorkspace(): Workspace {
+  const today = mkJournal(todayISO(), [{ text: '' }])
+  return forest([today.page], [today])
+}
+
 /** 降级态：超长块 / 全英文 / 超长标题 / 无标题 / 缺失资产 / 纯原子行，一屏看完 */
 export function degradedWorkspace(): Workspace {
   const long = mkPage('超长标题 · A Very Long Page Title That Keeps Going And Going Until Both The Rail And The Breadcrumb Have To Truncate It', 'lucide:triangle-alert', [

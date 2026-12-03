@@ -41,6 +41,11 @@ export interface SyncConfigDeps {
   keychainSecure: () => boolean
   /** 同步能力在不在（web 无桥：给一句实话，不画一屏点不动的控件） */
   available?: () => boolean
+  /**
+   * **用已有密钥加入**（新机器）：探钥 → 备份并清本地 → 写 key state → bootstrap。
+   * 返回一句给用户的话（成功/失败都由装配层组织文案）。
+   */
+  join?: (raw: string) => Promise<{ ok: true; message: string } | { ok: false; message: string }>
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
 }
 
@@ -56,6 +61,8 @@ export class SyncConfigPanel {
   private readonly deps: SyncConfigDeps
   private shown: ShownCode | null = null
   private disposed = false
+  /** 「用已有密钥加入」的表单展开着（只在 no-key 阶段有意义） */
+  private joinOpen = false
 
   constructor(deps: SyncConfigDeps) {
     this.deps = deps
@@ -204,6 +211,24 @@ export class SyncConfigPanel {
       note.className = 'sync-hint'
       note.textContent = t('ui.sync.keyCreateHint')
       sec.append(hint, create, note)
+
+      // 新机器：不生成新钥，而是把已有库的密钥带进来
+      if (this.deps.join) {
+        const row = document.createElement('div')
+        row.className = 'sync-actions-row'
+        const join = document.createElement('button')
+        join.type = 'button'
+        join.className = 'ui-btn'
+        join.dataset.syncKey = 'join'
+        join.textContent = t('ui.sync.join')
+        join.addEventListener('click', () => {
+          this.joinOpen = !this.joinOpen
+          this.render()
+        })
+        row.append(join)
+        sec.append(row)
+        if (this.joinOpen) sec.append(this.joinForm())
+      }
       return sec
     }
 
@@ -352,6 +377,50 @@ export class SyncConfigPanel {
               ? 'ui.sync.keyWrongCode'
               : 'ui.sync.keyWrongLibrary'
         this.deps.toast?.(t(key), 'warn')
+      })
+    })
+    wrap.append(hint, input, btn)
+    return wrap
+  }
+
+  /**
+   * **用已有密钥加入**的表单：恢复码 / 导出密钥 → 确认覆盖本地 → 装配层去完成。
+   *
+   * 确认框必须在这里：加入会先备份、再清掉这个库的本地内容（换成云端内容），
+   * 它不是一次「改一格」。装配层还会探钥——错钥在动本地之前就被拒。
+   */
+  private joinForm(): HTMLElement {
+    const wrap = document.createElement('div')
+    wrap.className = 'sync-unlock'
+    const hint = document.createElement('p')
+    hint.className = 'sync-hint'
+    hint.textContent = t('ui.sync.joinHint')
+    const input = document.createElement('textarea')
+    input.className = 'ui-field sync-unlock-input'
+    input.rows = 3
+    input.placeholder = t('ui.sync.keyUnlockPlaceholder')
+    input.dataset.sync = 'join-input'
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'ui-btn sync-primary'
+    btn.dataset.syncKey = 'join-go'
+    btn.textContent = t('ui.sync.joinAction')
+    btn.addEventListener('click', () => {
+      const raw = input.value.trim()
+      if (raw === '') return
+      if (!window.confirm(t('ui.sync.joinConfirm'))) return
+      btn.disabled = true
+      void this.deps.join!(raw).then((r) => {
+        btn.disabled = false
+        this.deps.toast?.(r.message, r.ok ? 'ok' : 'warn')
+        // 加入会换工作区、收起设置面：成功后面板多半已经不在了
+        if (this.disposed) return
+        if (r.ok) {
+          this.joinOpen = false
+          this.render()
+        } else {
+          input.focus()
+        }
       })
     })
     wrap.append(hint, input, btn)

@@ -234,18 +234,17 @@ export interface LibraryKeyState {
 }
 
 /**
- * **新建一个库的钥匙**：生成 RK、包裹、返回「状态 ＋ 恢复码」。
+ * **从一把现成的 RK 造钥匙状态**（新机器「用已有密钥加入」时用）。
  *
- * 恢复码**只在这一刻出现一次**（之后只能从钥匙串里导出）。
- * 这是刻意的：让「保存恢复码」成为一个不可跳过的时刻，而不是「以后随时能看」。
+ * 恢复码就是 RK 的编码，所以拿到任意一种材料（恢复码／导出的 base64／导出 JSON）
+ * 都等价于拿到了 RK；剩下的只是把「以后怎么解锁」这份状态补出来：
+ * 随机盐 + 用恢复码派生 KEK 再包一遍。
+ *
+ * 为什么不直接照搬旧机器的 `sync-key.json`：那份文件不跟着桶走；
+ * 而这一份是从 RK 本地重建的，盐可以不同（盐本来就不保密）。
  */
-export async function createLibraryKey(now: number): Promise<{
-  rootKey: Uint8Array
-  state: LibraryKeyState
-  recoveryCode: string
-}> {
+export async function keyStateFromRootKey(rootKey: Uint8Array, now: number): Promise<LibraryKeyState> {
   await initCrypto()
-  const rootKey = newRootKey()
   const salt = newSalt()
   const recoveryCode = encodeRecoveryCode(rootKey)
   /**
@@ -258,17 +257,31 @@ export async function createLibraryKey(now: number): Promise<{
   const kek = await deriveKek(recoveryCode, salt)
   const wrapped = wrapRootKey(kek, rootKey, salt)
   return {
-    rootKey,
-    state: {
-      v: 1,
-      epoch: 1,
-      kid: hex(keyIdOf(deriveSubkeys(rootKey))),
-      salt: Buffer.from(salt).toString('base64'),
-      wrapped: Buffer.from(wrapped).toString('base64'),
-      createdAt: now,
-    },
-    recoveryCode,
+    v: 1,
+    epoch: 1,
+    kid: hex(keyIdOf(deriveSubkeys(rootKey))),
+    salt: Buffer.from(salt).toString('base64'),
+    wrapped: Buffer.from(wrapped).toString('base64'),
+    createdAt: now,
   }
+}
+
+/**
+ * **新建一个库的钥匙**：生成 RK、包裹、返回「状态 ＋ 恢复码」。
+ *
+ * 恢复码**只在这一刻出现一次**（之后只能从钥匙串里导出）。
+ * 这是刻意的：让「保存恢复码」成为一个不可跳过的时刻，而不是「以后随时能看」。
+ */
+export async function createLibraryKey(now: number): Promise<{
+  rootKey: Uint8Array
+  state: LibraryKeyState
+  recoveryCode: string
+}> {
+  await initCrypto()
+  const rootKey = newRootKey()
+  const recoveryCode = encodeRecoveryCode(rootKey)
+  const state = await keyStateFromRootKey(rootKey, now)
+  return { rootKey, state, recoveryCode }
 }
 
 /**

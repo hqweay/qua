@@ -807,6 +807,36 @@ export class LibraryManager {
       return svc.unlock(code)
     })
 
+    /**
+     * **加入已有库**：先探钥（只读，错钥不落盘），再写入本机 key state。
+     * 本地内容的重置在渲染层（它要备份并换工作区），主进程只负责钥匙。
+     */
+    ipcMain.handle('qua:sync/probe-key', async (e, raw: unknown) => {
+      const svc = syncOf(e)
+      if (!svc || typeof raw !== 'string') return { ok: false, reason: 'bad-key' }
+      return svc.probeKey(raw)
+    })
+
+    ipcMain.handle('qua:sync/adopt-key', async (e, raw: unknown) => {
+      const svc = syncOf(e)
+      if (!svc || typeof raw !== 'string') return { ok: false, reason: 'bad-key' }
+      return svc.adoptKey(raw)
+    })
+
+    ipcMain.handle('qua:sync/mark-join-pending', (e) => {
+      const svc = syncOf(e)
+      if (!svc) return { ok: false, error: 'no-library' }
+      svc.markJoinPending()
+      return { ok: true }
+    })
+
+    ipcMain.handle('qua:sync/clear-join-pending', (e) => {
+      const svc = syncOf(e)
+      if (!svc) return { ok: false, error: 'no-library' }
+      svc.clearJoinPending()
+      return { ok: true }
+    })
+
     ipcMain.handle('qua:sync/export-key', (e) => {
       const svc = syncOf(e)
       return svc ? { ok: true, text: svc.exportKey() } : { ok: false, text: null }

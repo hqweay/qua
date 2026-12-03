@@ -51,6 +51,11 @@ export interface LibraryBridge {
   syncStatus?(): Promise<unknown>
   syncCreateKey?(): Promise<unknown>
   syncUnlock?(code: string): Promise<unknown>
+  /** 加入已有库：探钥（只读，不写状态）／写状态／join-pending 标记 */
+  syncProbeKey?(raw: string): Promise<unknown>
+  syncAdoptKey?(raw: string): Promise<unknown>
+  syncMarkJoinPending?(): Promise<unknown>
+  syncClearJoinPending?(): Promise<unknown>
   syncExportKey?(): Promise<unknown>
   /** 连接器（只含非密钥）＋ 凭据（立刻落钥匙串） */
   syncSetConnectors?(state: unknown): Promise<unknown>

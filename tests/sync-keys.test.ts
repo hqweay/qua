@@ -13,6 +13,7 @@ import {
   encodeRecoveryCode,
   exportKey,
   importKey,
+  keyStateFromRootKey,
   randomPassphrase,
   sameKey,
   unlockWithCode,
@@ -83,6 +84,17 @@ test('新建：返回状态（可公开）与恢复码（只此一次）', async
   const r = await unlockWithCode(state, recoveryCode)
   assert.equal(r.ok, true)
   assert.deepEqual((r as { rootKey: Uint8Array }).rootKey, rootKey)
+})
+
+test('从 RK 重建状态：随机盐包一遍，恢复码能解回同一把钥（加入已有库）', async () => {
+  const rk = newRootKey()
+  const state = await keyStateFromRootKey(rk, 2000)
+  assert.equal(state.createdAt, 2000)
+  assert.match(state.kid, /^[0-9a-f]{16}$/)
+  assert.equal(JSON.stringify(state).includes(Buffer.from(rk).toString('base64')), false, 'RK 不能明文落在状态里')
+  const r = await unlockWithCode(state, encodeRecoveryCode(rk))
+  assert.equal(r.ok, true)
+  assert.deepEqual((r as { rootKey: Uint8Array }).rootKey, rk)
 })
 
 test('解锁：恢复码抄错 ⇒ wrong-code（不是 bad-code）', async () => {
