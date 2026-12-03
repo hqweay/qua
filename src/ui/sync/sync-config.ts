@@ -174,28 +174,32 @@ export class SyncConfigPanel {
     save.className = 'ui-btn sync-primary'
     save.dataset.syncS3 = 'save'
     save.textContent = t('ui.sync.s3Save')
-    save.addEventListener('click', () => {
+    const persist = async (): Promise<boolean> => {
       const next = {} as S3Values
       for (const [key, input] of inputs) next[key] = input.value
       save.disabled = true
       for (const row of rowOf.values()) row.classList.remove('sync-row--bad')
-      void this.deps.saveS3(next).then(async (r) => {
-        save.disabled = false
-        if (r.ok) {
+      issues.hidden = true
+      const r = await this.deps.saveS3(next)
+      save.disabled = false
+      if (r.ok) return true
+      if (r.issues && r.issues.length > 0) {
+        for (const issue of r.issues) {
+          if (issue.field) rowOf.get(issue.field)?.classList.add('sync-row--bad')
+        }
+        issues.hidden = false
+        issues.textContent = r.issues.map((i) => t(i.message)).join('；')
+        return false
+      }
+      this.deps.toast?.(r.error ?? t('ui.sync.s3SaveFailed'), 'warn')
+      return false
+    }
+    save.addEventListener('click', () => {
+      void persist().then((ok) => {
+        if (ok) {
           this.deps.toast?.(t('ui.sync.s3Saved'), 'ok')
-          await this.refresh()
-          return
+          void this.refresh()
         }
-        if (r.issues && r.issues.length > 0) {
-          for (const issue of r.issues) {
-            if (issue.field) rowOf.get(issue.field)?.classList.add('sync-row--bad')
-          }
-          issues.hidden = false
-          issues.textContent = r.issues.map((i) => t(i.message)).join('；')
-          return
-        }
-        // 装配层已把失败码翻成人话（重启／钥匙串／库设置）；没给才退回通用句
-        this.deps.toast?.(r.error ?? t('ui.sync.s3SaveFailed'), 'warn')
       })
     })
 
@@ -207,13 +211,24 @@ export class SyncConfigPanel {
     test.addEventListener('click', () => {
       test.disabled = true
       test.textContent = t('ui.sync.s3Testing')
-      void this.deps.testConnector().then((r) => {
-        test.disabled = false
-        test.textContent = t('ui.sync.s3Test')
-        this.deps.toast?.(
-          r.ok ? t('ui.sync.s3TestOk') : t('ui.sync.s3TestFail', { reason: r.reason ?? '' }),
-          r.ok ? 'ok' : 'warn',
-        )
+      /**
+       * **测试即先保存**：表单里改了但没点保存时，直接测会拿旧配置（或报「没配好」）——
+       * 对用户就是「填了却连不上」。先落整份配置，成功再发探针；保存失败就地报错且不测。
+       */
+      void persist().then((saved) => {
+        if (!saved) {
+          test.disabled = false
+          test.textContent = t('ui.sync.s3Test')
+          return
+        }
+        void this.deps.testConnector().then((r) => {
+          test.disabled = false
+          test.textContent = t('ui.sync.s3Test')
+          this.deps.toast?.(
+            r.ok ? t('ui.sync.s3TestOk') : t('ui.sync.s3TestFail', { reason: r.reason ?? '' }),
+            r.ok ? 'ok' : 'warn',
+          )
+        })
       })
     })
     actions.append(save, test)
