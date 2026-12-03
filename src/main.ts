@@ -1523,7 +1523,9 @@ async function joinExisting(raw: string): Promise<{ ok: true; message: string } 
   if (!r.ok) return { ok: false, message: t('ui.sync.joinSyncFailed', { reason: r.reason }) }
   return {
     ok: true,
-    message: probe.empty ? t('ui.sync.joinEmpty') : t('ui.sync.joinDone', { packs: String(r.packs) }),
+    // 用 bootstrap 实际拉到的内容判空，不用探钥阶段的旧判据（探钥发生在清本地之前，
+    // 那时 logs/ 为空不代表加入后没内容——快照里的格要算数）
+    message: r.packs === 0 ? t('ui.sync.joinEmpty') : t('ui.sync.joinDone', { packs: String(r.packs) }),
   }
 }
 /**
@@ -1648,7 +1650,8 @@ async function runSyncOnce(): Promise<
         syncStatusCache.joinPending = false
       }
       await bridge.syncMarkSynced?.(Date.now())
-      return { ok: true, packs: boot.packs, conflicts: 0 }
+      // 快照里的格也是「云端内容」：只数 tail 包数会让「只拉到快照」的 join 被误报成空
+      return { ok: true, packs: boot.packs + (boot.ops > 0 ? 1 : 0), conflicts: 0 }
     }
     hasSyncedBefore = true
     /**
