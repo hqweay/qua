@@ -1652,10 +1652,13 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
   assert(renamed?.libraries?.find((l) => l.id === '00000000000000000000000000000001')?.name === '帮助库重命名',
     `改名应落注册表：${JSON.stringify(renamed?.libraries)}`)
 
-  // 造第二个库（程序面，菜单已退役）⇒ 新窗与注册表都跟上；本窗回焦后卡刷新
-  const LIB_B_ID = 'dd'.repeat(16)
-  const created = await first.page.evaluate((id) => window.qua.createLibrary(id, '库 B'), LIB_B_ID)
-  assert(created?.status === 'ok', `建第二库失败：${JSON.stringify(created)}`)
+  // 列表末尾「新建库…」：只问名字，主进程建在固定数据根下；新窗与注册表都跟上
+  const newButton = first.page.locator('#dock-left .dock-card[data-card-id="library"] .library-add[data-library-action="new"]')
+  await newButton.waitFor({ state: 'visible', timeout: 8000 })
+  await newButton.click()
+  await first.page.waitForSelector('input[data-name-prompt]')
+  await first.page.fill('input[data-name-prompt]', '库 B')
+  await first.page.press('input[data-name-prompt]', 'Enter')
   const pageB = await (async () => {
     const t0 = Date.now()
     while (Date.now() - t0 < 8000) {
@@ -1665,10 +1668,16 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
     }
     return undefined
   })()
-  assert(pageB, '建库后应当出现第二个窗口')
+  assert(pageB, '新建库后应当出现第二个窗口')
   await pageB.waitForFunction(() => Boolean(window.__qua))
   const libB = await pageB.evaluate(() => window.qua.libraryInfo())
-  assert(libB?.status === 'ok' && libB.id === LIB_B_ID, `新窗应是库 B：${JSON.stringify(libB)}`)
+  assert(libB?.status === 'ok' && libB.name === '库 B', `新窗应是刚建的库 B：${JSON.stringify(libB)}`)
+  const LIB_B_ID = libB.id
+  const listedB = await first.page.evaluate(() => window.qua.libraryList())
+  assert(listedB?.libraries?.some((l) => l.id === LIB_B_ID && l.name === '库 B'),
+    `新建库应落注册表：${JSON.stringify(listedB?.libraries)}`)
+  assert(existsSync(join(first.dir, 'qua-data', 'repos', LIB_B_ID)),
+    `新建库应落在固定数据根的 repos/<id> 下：${LIB_B_ID}`)
 
   await first.page.bringToFront()
   await first.page.evaluate(() => window.dispatchEvent(new Event('focus')))

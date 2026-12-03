@@ -27,6 +27,8 @@ export interface LibraryCardDeps {
   showMenu: (lib: LibraryEntry, anchor: DOMRect, trigger: HTMLElement, done: () => void) => void
   /** 列表末尾的「加入已有库…」：全局动作，不属于任何一行 */
   addExisting: (done: () => void) => void
+  /** 列表末尾的「新建库…」：只问名字，固定数据根下建 */
+  createNew: (anchor: DOMRect, done: () => void) => void
 }
 
 /** 主进程回复里的 `status`；只认 ok，不把别的形状当成一种状态 */
@@ -135,9 +137,25 @@ export class LibraryCard {
       list.appendChild(row)
     }
 
+    const create = document.createElement('button')
+    create.type = 'button'
+    create.className = 'library-add'
+    create.dataset.libraryAction = 'new'
+    create.appendChild(createIcon('plus', 'sm'))
+    const createText = document.createElement('span')
+    createText.textContent = t('ui.library.new')
+    create.appendChild(createText)
+    create.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      this.deps.createNew(create.getBoundingClientRect(), () => { void this.refresh() })
+    })
+    list.appendChild(create)
+
     const add = document.createElement('button')
     add.type = 'button'
     add.className = 'library-add'
+    add.dataset.libraryAction = 'add-existing'
     add.appendChild(createIcon('plus', 'sm'))
     const addText = document.createElement('span')
     addText.textContent = t('ui.library.addExisting')

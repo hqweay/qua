@@ -43,6 +43,8 @@ export interface LibraryBridge {
   openLibraryFolder?(id: string): Promise<unknown>
   /** 从注册表移除（不删目录）；当前窗会被关掉 */
   removeLibrary?(id: string): Promise<unknown>
+  /** 新建库：只给名字，建在固定数据根的 `repos/<id>` 下 */
+  newLibrary?(name: string): Promise<unknown>
   /** 选一个已有库目录并登记/打开（「加入已有库…」） */
   pickOpenLibrary?(): Promise<unknown>
   /**

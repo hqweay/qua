@@ -31,7 +31,7 @@ import { pathToFileURL } from 'node:url'
 // 文案字典与 renderer **共用同一份**（`src/core/msg.ts` 是零依赖叶子）。菜单是用户可见文案，
 import { setLocale, t } from '../src/core/infra/msg'
 import { ASSET_SCHEME, isAssetHash } from '../src/core/infra/assets.ts'
-import { DB_SCHEMA_VERSION } from '../src/core/identity/library.ts'
+import { DB_SCHEMA_VERSION, libraryId } from '../src/core/identity/library.ts'
 import { loadRegistry } from './library/registry.ts'
 import { restoreFromBackup } from './library/restore.ts'
 import { createRecorder } from './diagnostics/recorder.ts'
@@ -582,6 +582,17 @@ ipcMain.handle('qua:library/pick-open', async () => {
   const opened = manager.openAt(r.filePaths[0]!)
   if (opened.status === 'ok') return { status: 'ok' }
   failBox(opened.failure)
+  return { status: 'failed' }
+})
+
+/** 「新建库…」：只给名字，固定根下建 `repos/<random id>`；外部目录走「加入已有库…」 */
+ipcMain.handle('qua:library/create-new', (_e, name: unknown) => {
+  if (typeof name !== 'string') return { status: 'failed', reason: 'bad-args' }
+  const trimmed = name.trim()
+  if (trimmed === '') return { status: 'failed', reason: 'bad-name' }
+  const created = manager.create(libraryId(), trimmed)
+  if (created.status === 'ok') return { status: 'ok' }
+  failBox(created.failure)
   return { status: 'failed' }
 })
 

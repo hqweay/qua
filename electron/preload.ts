@@ -104,6 +104,7 @@ const qua = {
   renameLibrary: (id: string, name: string): Promise<unknown> => ipcRenderer.invoke('qua:library/rename', id, name),
   openLibraryFolder: (id: string): Promise<unknown> => ipcRenderer.invoke('qua:library/reveal', id),
   removeLibrary: (id: string): Promise<unknown> => ipcRenderer.invoke('qua:library/remove', id),
+  newLibrary: (name: string): Promise<unknown> => ipcRenderer.invoke('qua:library/create-new', name),
   pickOpenLibrary: (): Promise<unknown> => ipcRenderer.invoke('qua:library/pick-open'),
   /** 在指定目录建库（外部库；不传落默认 `repos/<id>`）。目录必须为空或不存在的子路径 */
   createLibrary: (id: string, name: string, dir?: string): Promise<unknown> =>

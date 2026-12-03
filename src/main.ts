@@ -910,7 +910,7 @@ function libraryStatusOf(raw: unknown): string | null {
 
 /**
  * 库卡抬头的 `⋯`：只作用于**当前库**。改名走既有 name prompt；移除只摘注册表、
- * 目录保留，所以同一张菜单里必须保留「加入已有库…」这条回程。
+ * 目录保留，回程是列表末尾的「加入已有库…」。
  */
 function showLibraryMenu(lib: LibraryEntry, anchor: DOMRect, trigger: HTMLElement, done: () => void): void {
   const fail = (): void => { app.toast(t('ui.library.actionFailed'), 'warn') }
@@ -981,6 +981,30 @@ function addExistingLibrary(done: () => void): void {
     if (libraryStatusOf(r) === 'ok') done()
     else if (libraryStatusOf(r) === 'failed') app.toast(t('ui.library.actionFailed'), 'warn')
   })()
+}
+
+/** 库卡末尾的「新建库…」：只问名字，主进程建在固定数据根的 `repos/<id>` 下 */
+function createNewLibrary(anchor: DOMRect, done: () => void): void {
+  layers.openPopover(
+    (box) =>
+      renderNamePrompt(box, {
+        title: t('ui.library.newTitle'),
+        value: '',
+        placeholder: t('ui.library.newPlaceholder'),
+        submitText: t('ui.library.newApply'),
+        cancelText: t('ui.library.renameCancel'),
+        onSubmit: (name) => {
+          layers.closePopover()
+          void (async () => {
+            const r = await LIBRARY_BRIDGE?.newLibrary?.(name)
+            if (libraryStatusOf(r) === 'ok') done()
+            else if (libraryStatusOf(r) === 'failed') app.toast(t('ui.library.actionFailed'), 'warn')
+          })()
+        },
+        onCancel: () => layers.closePopover(),
+      }),
+    anchor,
+  )
 }
 
 let ed: BlockEditor
@@ -1073,6 +1097,7 @@ const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, add
       open: (id) => LIBRARY_BRIDGE?.openLibrary?.(id) ?? Promise.resolve(null),
       showMenu: (lib, anchor, trigger, done) => showLibraryMenu(lib, anchor, trigger, done),
       addExisting: (done) => addExistingLibrary(done),
+      createNew: (anchor, done) => createNewLibrary(anchor, done),
       toast: (msg, kind) => app.toast(msg, kind),
     }),
   // 左槽行／日历日期的「打开」都经这一条；具体落点策略只在 App.openBlock 一份
