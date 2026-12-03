@@ -547,6 +547,7 @@ export const EN3 = {
   'ui.settings.about.available': 'Version {version} is available',
   'ui.settings.about.ready': 'Version {version} is ready to install',
   'ui.settings.about.unavailable': 'Cannot check for updates right now',
+  'ui.settings.about.rateLimited': 'GitHub is rate-limiting update checks; try again later or open the release page',
   'ui.settings.about.web': 'Web demo — updates are not available here',
   'ui.settings.about.source': 'Source',
   'ui.settings.about.repo': 'Source code',

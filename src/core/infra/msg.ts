@@ -1639,6 +1639,7 @@ export const MSG = {
   'ui.settings.about.available': '发现新版本 {version}',
   'ui.settings.about.ready': '新版本 {version} 已下载',
   'ui.settings.about.unavailable': '现在检查不了更新',
+  'ui.settings.about.rateLimited': 'GitHub 接口暂时限流，过一会儿再试；也可以直接打开发布页',
   'ui.settings.about.web': '网页演示版，不提供更新',
   'ui.settings.about.source': '来源',
   'ui.settings.about.repo': '源代码',
@@ -2158,6 +2159,8 @@ export const MSG = {
   'update.openRelease': '打开发布页',
   'update.later': '稍后',
   'update.ok': '好',
+  'update.rateLimited': 'GitHub 接口暂时限流',
+  'update.rateLimitedDetail': '未登录的请求每小时只有 60 次，这个网络已经用完。过一会儿再试，或直接到发布页下载。',
   'update.failed': '现在检查不了更新',
   'update.failedDetail': '连不上发布源，或者发布源返回了读不懂的内容。稍后再试一次。',
 

@@ -76,6 +76,18 @@ export interface UpdaterStatus {
   checkedAt?: number
   /** 检查失败的原因（只给排障看，页面只说「现在检查不了」） */
   error?: string
+  /** 失败的类型：限流要单独说，别把「等一会儿」说成「连不上」 */
+  reason?: 'rate-limited' | 'network' | 'bad-payload' | 'no-release'
+}
+
+/** 发布源请求失败：`kind` 决定页面/弹窗怎么说 */
+class FeedError extends Error {
+  constructor(
+    readonly kind: 'rate-limited' | 'network',
+    message: string,
+  ) {
+    super(message)
+  }
 }
 
 export interface Updater {
@@ -108,6 +120,7 @@ export function createUpdater(opts: {
   /** 最近一次检查的落点：有值表示「查过了」，`error` 为空表示是一次成功结论 */
   let lastAt: number | null = null
   let lastError: string | null = null
+  let lastReason: UpdaterStatus['reason'] | null = null
 
   function readCache(): Cache | null {
     try {
@@ -145,7 +158,11 @@ export function createUpdater(opts: {
       headers: { accept: 'application/vnd.github+json', 'user-agent': `qua/${app.getVersion()}` },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     })
-    if (!res.ok) throw new Error(`release feed responded ${res.status}`)
+    if (!res.ok) {
+      // 403／429 是**限流**，不是「连不上」：说成同一句话会把「等一分钟」误导成「查网络」
+      const kind = res.status === 403 || res.status === 429 ? 'rate-limited' : 'network'
+      throw new FeedError(kind, `release feed responded ${res.status}`)
+    }
     return (await res.json()) as unknown
   }
 
@@ -178,7 +195,7 @@ export function createUpdater(opts: {
     if (downloaded) return { ...base, state: 'ready', next: downloaded.version }
     if (latest) return { ...base, state: 'available', next: latest.next }
     if (busy) return { ...base, state: 'checking' }
-    if (lastError) return { ...base, state: 'unavailable', error: lastError }
+    if (lastError) return { ...base, state: 'unavailable', error: lastError, reason: lastReason ?? undefined }
     if (lastAt !== null) return { ...base, state: 'uptodate' }
     return { ...base, state: 'idle' }
   }
@@ -187,11 +204,11 @@ export function createUpdater(opts: {
    * 一次检查。`present` 决定要不要弹框（用户主动点）；`useCache` 决定要不要信 5 小时内的结果。
    * 两条分开，是因为「打开页面静默拉一次」与「点按钮问一次现在的事实」是两种意图。
    */
-  async function run(opts2: { present: boolean; useCache: boolean }): Promise<UpdaterStatus> {
+  async function run(mode: { present: boolean; useCache: boolean }): Promise<UpdaterStatus> {
     if (busy) return snapshot()
     busy = true
     try {
-      const cached = opts2.useCache ? readCache() : null
+      const cached = mode.useCache ? readCache() : null
       let releases: unknown
       let checkedAt: number
       if (cached) {
@@ -203,9 +220,10 @@ export function createUpdater(opts: {
           releases = await load()
         } catch (e) {
           lastError = e instanceof Error ? e.message : String(e)
+          lastReason = e instanceof FeedError ? e.kind : 'network'
           lastAt = checkedAt
           // 静默拉取失败是**静默**的（页面只显示「现在检查不了」）；用户主动问才弹框说明
-          if (opts2.present) await sayUnavailable()
+          if (mode.present) await sayUnavailable()
           return snapshot()
         }
         writeCache(releases, checkedAt)
@@ -214,6 +232,7 @@ export function createUpdater(opts: {
       const result = pickLatest(releases, app.getVersion(), target)
       lastAt = checkedAt
       lastError = result.kind === 'unavailable' ? result.reason : null
+      lastReason = result.kind === 'unavailable' ? result.reason : null
       // 状态只在这里落地；换版本时旧安装包的「已下载」不再算数
       if (result.kind === 'available') {
         if (!latest || latest.next !== result.next) reuseDownload(result)
@@ -223,7 +242,7 @@ export function createUpdater(opts: {
         downloaded = null
       }
       // 走到这里才轮到「用户主动问」：已经下好的直接问装不装，别让他再点一次下载
-      if (opts2.present) {
+      if (mode.present) {
         if (downloaded) await promptInstall()
         else await report(result)
       }
@@ -239,11 +258,12 @@ export function createUpdater(opts: {
   }
 
   async function sayUnavailable(): Promise<void> {
+    const limited = lastReason === 'rate-limited'
     await ask({
       type: 'warning',
       title: t('app.name'),
-      message: t('update.failed'),
-      detail: t('update.failedDetail'),
+      message: limited ? t('update.rateLimited') : t('update.failed'),
+      detail: limited ? t('update.rateLimitedDetail') : t('update.failedDetail'),
       buttons: [t('update.ok')],
     })
   }

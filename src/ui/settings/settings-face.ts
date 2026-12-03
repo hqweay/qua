@@ -64,6 +64,8 @@ export interface SettingsUpdateStatus {
   percent?: number
   checkedAt?: number
   error?: string
+  /** 失败类型：限流要单独说，别把「等一会儿」说成「连不上」 */
+  reason?: 'rate-limited' | 'network' | 'bad-payload' | 'no-release'
 }
 
 /** 更新桥（装配层给；web 演示版没有更新，不传就不画检查按钮） */
@@ -979,6 +981,7 @@ export class SettingsFace {
     if (s.state === 'uptodate') return t('ui.settings.about.uptodate', { version: s.current })
     if (s.state === 'available') return t('ui.settings.about.available', { version: s.next ?? '' })
     if (s.state === 'ready') return t('ui.settings.about.ready', { version: s.next ?? '' })
+    if (s.reason === 'rate-limited') return t('ui.settings.about.rateLimited')
     return t('ui.settings.about.unavailable')
   }
 
