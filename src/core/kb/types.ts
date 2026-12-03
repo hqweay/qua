@@ -278,6 +278,15 @@ export type AliasState =
 export interface KbClient {
   get(id: string): Block | undefined
   /**
+   * **按 id 读，含软删**（回收站里的块也要拿得到）。
+   *
+   * 与 `get` 分开而不是改 `get` 的语义：绝大多数读路径要的是「此刻可见的树」，
+   * 让它们都去判「这块删没删」是给每个调用方加一条它不需要的判断。需要含软删的
+   * 只有几处——恢复、永久清除、以及**冲突**（一边删一边改时块在回收站里，
+   * 它的 `_conflicts` 正是用户要解决的东西）。
+   */
+  getIncludingDeleted(id: string): Block | undefined
+  /**
    * **这块当前在不在内存里**（与「在不在库里」是两件事）。
    *
    * 部分装载下 `get` 返回 `undefined` 只说明「没装」，不说明「不存在」；

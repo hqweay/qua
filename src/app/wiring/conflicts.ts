@@ -15,6 +15,7 @@ import {
   allChoicesOf,
   canWriteText,
   clockLabel,
+  isDeleted,
   propKindOf,
   propLabel,
   propValueText,
@@ -50,11 +51,24 @@ export interface ConflictWiringDeps {
   shortId: (id: string) => string
 }
 
-const ACTION_LABEL: Record<ConflictAction, 'ui.conflict.keep' | 'ui.conflict.take' | 'ui.conflict.both' | 'ui.conflict.drop'> = {
+const ACTION_LABEL: Record<ConflictAction, 'ui.conflict.keep' | 'ui.conflict.take' | 'ui.conflict.both' | 'ui.conflict.flipDelete' | 'ui.conflict.flipRestore'> = {
   keep: 'ui.conflict.keep',
   take: 'ui.conflict.take',
   both: 'ui.conflict.both',
-  drop: 'ui.conflict.drop',
+  // 占位：`flip` 的文案随块此刻的状态选，见 `labelOf`
+  flip: 'ui.conflict.flipDelete',
+}
+
+/**
+ * 动作的文案。只有一个动作的文案依赖**块此刻的状态**：`exist` 的「翻转」。
+ *
+ * 判据：界面上那颗按钮说的事必须与按下去之后发生的事一致。块现在还在 ⇒ 按下去是删，
+ * 文案写「删除」；块现在已被删 ⇒ 按下去是恢复，文案写「恢复并留内容」
+ * （后半句是给用户的承诺：另一边改的那份不会被丢）。
+ */
+function labelOf(action: ConflictAction, block: Block): MsgId {
+  if (action !== 'flip') return ACTION_LABEL[action]
+  return isDeleted(block) ? 'ui.conflict.flipRestore' : 'ui.conflict.flipDelete'
 }
 
 export function setupConflicts(deps: ConflictWiringDeps) {
@@ -69,7 +83,7 @@ export function setupConflicts(deps: ConflictWiringDeps) {
     const canWrite = canWriteOf(block)
     const actions: ConflictActionItem[] = conflictActions(kind, canWrite).map((id) => ({
       id,
-      label: t(ACTION_LABEL[id]),
+      label: t(labelOf(id, block)),
       ...(id === 'keep' ? { primary: true } : {}),
     }))
     const otherDevice = entry.hlc.dev === '' ? '' : deps.shortId(entry.hlc.dev)
@@ -144,7 +158,7 @@ export function setupConflicts(deps: ConflictWiringDeps) {
   }
 
   const resolve = (blockId: string, entry: ConflictEntry, action: ConflictAction): void => {
-    const block = deps.kb.get(blockId)
+    const block = deps.kb.getIncludingDeleted(blockId)
     if (!block) return
     deps.run((tx) => {
       applyResolution(tx, {
@@ -157,30 +171,31 @@ export function setupConflicts(deps: ConflictWiringDeps) {
   }
 
   /**
-   * **打开浮层**。锚点是**函数**（现取徽章矩形）：徽章随行重画是常态，
-   * 而矩形快照记不住自己指向谁。徽章不在（最后一条已解决／行被重画掉）⇒ `null`
-   * ⇒ `layers` 关浮层——「指向不存在的东西」比没有浮层更糟（它自己的既有判据）。
+   * **打开浮层**。
+   *
+   * 锚点默认按块 id 现找**正文行那枚徽章**（现取矩形：徽章随行重画是常态，
+   * 矩形快照记不住自己指向谁；徽章不在 ⇒ `null` ⇒ `layers` 关浮层）。
+   * `trigger` 参数给另一处入口用：回收站行也有自己的记号（软删块没有正文行，
+   * 徽章没有宿主），那一枚自报元素，这里就不再按 id 找。
    */
-  const open = (blockId: string): void => {
-    const liveAnchor = (): DOMRect | null => {
-      const el = document.querySelector<HTMLElement>(`[data-conflict-for="${blockId}"]`)
-      return el?.isConnected ? el.getBoundingClientRect() : null
-    }
-    const trigger = (): HTMLElement | null => document.querySelector<HTMLElement>(`[data-conflict-for="${blockId}"]`)
+  const open = (blockId: string, trigger?: HTMLElement): void => {
+    const triggerOf = (): HTMLElement | null =>
+      trigger?.isConnected ? trigger : document.querySelector<HTMLElement>(`[data-conflict-for="${blockId}"]`)
+    const liveAnchor = (): DOMRect | null => triggerOf()?.getBoundingClientRect() ?? null
     const items = (): ConflictItem[] => {
-      const b = deps.kb.get(blockId)
+      const b = deps.kb.getIncludingDeleted(blockId)
       if (!b) return []
       return entriesOf(b).map((e) => itemOf(b, e))
     }
-    const el = trigger()
+    const el = triggerOf()
     if (!el) return
     deps.layers.openPopover(
       (host) =>
         renderConflictPopover(host, {
           items,
-          project: (runs, into) => deps.project({ ...(deps.kb.get(blockId) as Block), content: [...runs] }, into),
+          project: (runs, into) => deps.project({ ...(deps.kb.getIncludingDeleted(blockId) as Block), content: [...runs] }, into),
           onResolve: (tag, action) => {
-            const b = deps.kb.get(blockId)
+            const b = deps.kb.getIncludingDeleted(blockId)
             if (!b) return
             const entry = entriesOf(b).find((e) => conflictTag(e) === tag)
             if (!entry) return

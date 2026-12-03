@@ -16,6 +16,8 @@
 import { blockSummary, isBlankTrashEntry } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
+import { entriesOf } from '../../core/sync/conflicts.ts'
+import { createIcon } from '../../view/icons.ts'
 import type { DockCard } from './dock.ts'
 import { cardList, cardNote, emptyCardList } from '../chrome/card-parts.ts'
 
@@ -54,6 +56,14 @@ export interface DockContentDeps {
    * 三条路径只有一处入口（命令 → 编辑器写入口）。卡里直接改会漏掉撤销与落盘。
    */
   restoreBlock: (id: string) => void
+  /**
+   * **回收站行的冲突入口**：这块有未决的 `_conflicts` 时，行尾给一枚可点的记号。
+   *
+   * 为什么回收站也要有：一边删、一边改时块是软删的，正文行不画（`visibleRows` 跳过
+   * 软删块）⇒ 徽章没有宿主，那条冲突就永远够不着。而「恢复这块」这个决定恰恰
+   * 应该在用户看得见它的地方做——回收站就是那个地方。省略 ⇒ 不画（不是所有宿主都接）。
+   */
+  openConflicts?: (blockId: string, trigger: HTMLElement) => void
   /**
    * 永久清除一批操作根（含子树，不可恢复）。同样走命令面：op 要落盘、索引要修补。
    */
@@ -161,6 +171,31 @@ export function trashCard(deps: DockContentDeps): DockCard {
     const plain = blockSummary(b, kbGet)
     text.textContent = plain === '' ? t('ui.dock.trashBlank') : plain
     row.appendChild(text)
+
+    /**
+     * **冲突记号**：这块身上还有未决的两版时，行尾先给一枚可点的记号。
+     *
+     * 位置在「恢复」之前：冲突是「要不要它回来、回来哪一版」的问题，恢复只是
+     * 「先让它回来」——顺序反了会让用户先恢复、再发现还有一版要选。
+     */
+    const conflictCount = entriesOf(b).length
+    if (conflictCount > 0 && deps.openConflicts) {
+      const mark = document.createElement('button')
+      mark.type = 'button'
+      mark.className = 'trash-conflict'
+      mark.dataset.trashConflict = b.id
+      const tip = t('ui.conflict.badgeTip', { count: conflictCount })
+      mark.dataset.tip = tip
+      mark.setAttribute('aria-label', tip)
+      mark.appendChild(createIcon('git-compare', 'sm'))
+      mark.appendChild(document.createTextNode(String(conflictCount)))
+      mark.addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        deps.openConflicts!(b.id, mark)
+      })
+      row.appendChild(mark)
+    }
 
     const btn = document.createElement('button')
     btn.type = 'button'

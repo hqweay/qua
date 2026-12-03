@@ -124,6 +124,17 @@ export class MemoryKb implements KbClient {
     return this.store.find(id) ?? findInForest(this.store.blocks, id)
   }
 
+  /**
+   * **含软删的读**：`undoLookup` 是「在树上（含软删）就返回」的那一份（与 ⌘Z 同一个读面）。
+   *
+   * 为什么不走 `findInForest` 兜底：它用 `walkForest` 的默认口径——**跳过软删块**，
+   * 于是回收站里的块永远读不到（实测：软删块不在 `store.index.blocks` 里，
+   * 回退遍历也看不见 ⇒ `get` 返回 undefined，回收站行的冲突浮层因此拿到空数组）。
+   */
+  getIncludingDeleted(id: string): Block | undefined {
+    return this.store.undoLookup().get(id)
+  }
+
   isLoaded(id: string): boolean {
     return this.store.isLoaded(id)
   }

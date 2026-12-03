@@ -74,6 +74,8 @@ export type DocksDeps = {
   getWs: () => Workspace
   prefs: () => Prefs
   getRegistry: () => Registry
+  /** 回收站行的冲突入口（浮层归装配层：`App.openConflictPopover` 的唯一实现） */
+  openConflicts: (blockId: string, trigger: HTMLElement) => void
   applyChrome: () => void
   /**
    * 这一侧槽**此刻**看得见吗（档位轴的 overlay 判据，纯判据在 core）。
@@ -231,6 +233,11 @@ export function setupDocks(deps: DocksDeps) {
       void deps.getRegistry().invoke('core.block/restore', { blockId: id }, 'dock')
       renderDocks()
     },
+    /**
+     * 回收站行的冲突记号：浮层由 `App.openConflictPopover` 开（锚点按块 id 现找，
+     * 这里那枚记号就是它的锚）。软删块不画正文行，所以这是它唯一的冲突入口。
+     */
+    openConflicts: (blockId, trigger) => deps.openConflicts(blockId, trigger),
     /** 清空同样走命令面（`core.trash/purge`）；purge 自己会宣布，重画跟着订阅走，但补一次不贵也不抖 */
     purgeTrash: (ids) => {
       void deps.getRegistry().invoke('core.trash/purge', { ids: ids.join(',') }, 'dock')

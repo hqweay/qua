@@ -953,6 +953,8 @@ const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, add
   noteSlotChanged: (side) => axis.noteSlotChanged(side),
   getWs: () => ws,
   getRegistry: () => registry,
+  /** 回收站行的冲突记号 → 同一个浮层（`app` 晚于本节初始化，所以走函数） */
+  openConflicts: (blockId, trigger) => app.openConflictPopover(blockId, trigger),
   scheduleDeviceSave: () => scheduleDeviceSave(),
   scheduleBadge: () => scheduleBadge(),
   getSlots: () => ({ left: dockLeft, right: dockRight }),
@@ -2327,7 +2329,7 @@ const app: App = {
   },
 
   /** 冲突浮层：内容与落点都归 `app/wiring/conflicts.ts`，这里只是门面转发（命令 handler 不碰 DOM） */
-  openConflictPopover: (blockId) => conflicts.open(blockId),
+  openConflictPopover: (blockId, trigger) => conflicts.open(blockId, trigger),
 
   /**
    * **一步撤销**（命令分组 API 的历史语义）：组内所有写入共用一个撤销条目。

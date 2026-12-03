@@ -297,11 +297,14 @@ export interface App {
    * **冲突浮层**：这一块有哪几处两版并存、各留哪一版。
    *
    * 浮层归装配层（命令 handler 不碰 DOM）：内容由「块上的 `_conflicts`」现投影。
-   * 锚点**只按块 id 现找行尾徽章**——徽章被重画也跟着走，最后一条解决后徽章消失
+   * 锚点默认**按块 id 现找行尾徽章**——徽章被重画也跟着走，最后一条解决后徽章消失
    * ⇒ 锚点 `null` ⇒ 浮层自动关（`layers` 的既有口径）。不另收一个矩形快照：
-   * 快照记不住自己指向谁，而这里唯一的入口就是那枚徽章。
+   * 快照记不住自己指向谁。
+   *
+   * `trigger` 给**另一处入口**用：回收站行的冲突记号。软删块不画正文行、徽章没有宿主，
+   * 那一枚自己就是锚点（它重画时也按自己算，所以仍传元素而不是矩形）。
    */
-  openConflictPopover(blockId: string): void
+  openConflictPopover(blockId: string, trigger?: HTMLElement): void
   /**
    * **打开日期选择器**（`core.editor/insert-date-ref` 不带 `date` 时的那条路）。
    *

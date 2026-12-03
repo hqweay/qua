@@ -83,7 +83,7 @@ test('动作表：正文三选一，属性二选一，存在二选一，结构�
   assert.deepEqual(conflictActions('content', true), ['keep', 'take', 'both'])
   assert.deepEqual(conflictActions('content', false), ['keep'])
   assert.deepEqual(conflictActions('prop', true), ['keep', 'take'])
-  assert.deepEqual(conflictActions('exist', true), ['keep', 'drop'])
+  assert.deepEqual(conflictActions('exist', true), ['keep', 'flip'])
   assert.deepEqual(conflictActions('struct', true), ['keep'])
 })
 
@@ -171,13 +171,15 @@ test('「两个都留」的原子发新 id：两台同时点，两枚引用不�
   assert.notEqual((run0 as { id: string }).id, 'run-1', '复制出的原子必须换新 id')
 })
 
-test('接受删除（exist）：块被软删，条目消失', () => {
+/** 造一块带 `exist` 冲突的块；`deleted` 决定它此刻在不在 */
+function existConflict(deleted: boolean): { kb: MemoryKb; store: BlockStore; block: Block } {
   const b = mkBlock('一边删一边改')
   b.props = {
+    ...(deleted ? { _deletedAt: 900 } : {}),
     _conflicts: [
       {
         cellKey: `b:${b.id}#exist`,
-        value: { state: 'deleted', at: 900 },
+        value: { state: deleted ? 'present' : 'deleted', at: 900 },
         hlc: { wall: 900, counter: 0, dev: 'dev-b' },
         carrier: { dev: 'dev-b', seq: 1 },
       },
@@ -186,12 +188,32 @@ test('接受删除（exist）：块被软删，条目消失', () => {
   const forest = [b]
   normalizeOrds(forest)
   const store = new BlockStore(forest)
-  const kb = new MemoryKb(store)
-  const entry = entriesOf(b)[0]!
+  return { kb: new MemoryKb(store), store, block: b }
+}
 
-  run(kb, (tx) => applyResolution(tx, { block: b, entry, action: 'drop' }))
-  const after = store.undoLookup().get(b.id)!
-  assert.equal(isDeleted(after), true, '块被软删（可恢复）')
+test('exist 翻转：块此刻不在 ⇒ 恢复，另一方改的内容跟着回来', () => {
+  /**
+   * 这是原先最缺的一条：块已经被删时，界面只给「保持删除 / 接受删除」——
+   * 两颗按钮都通向同一个结果，另一边的编辑永久锁在冲突条目里（实测过：
+   * A 删、B 改，两边都判出 content＋exist 两条冲突，而块是 deleted）。
+   */
+  const { kb, store, block } = existConflict(true)
+  const entry = entriesOf(block)[0]!
+  run(kb, (tx) => applyResolution(tx, { block, entry, action: 'flip' }))
+
+  const after = store.undoLookup().get(block.id)!
+  assert.equal(isDeleted(after), false, '块回到可见树里')
+  assert.equal(plainText(after.content), '一边删一边改', '正文还在（恢复不是重建）')
+  assert.equal(entriesOf(after).length, 0, '条目已摘')
+})
+
+test('exist 翻转：块此刻在 ⇒ 删掉（与「保留当前」配成两选一）', () => {
+  const { kb, store, block } = existConflict(false)
+  const entry = entriesOf(block)[0]!
+  run(kb, (tx) => applyResolution(tx, { block, entry, action: 'flip' }))
+
+  const after = store.undoLookup().get(block.id)!
+  assert.equal(isDeleted(after), true, '块进回收站（可恢复）')
   assert.equal(entriesOf(after).length, 0)
 })
 

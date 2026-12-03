@@ -596,6 +596,30 @@ button.ghost.wide {
   background: var(--ui-bg-hover);
 }
 
+/*
+  **回收站行的冲突记号**：这块身上还有未决的两版。
+  与行尾冲突徽章同一套颜色（`--ui-warn`），但它是这颗行里的按钮——几何跟
+  `.trash-restore` 走（同一行、同一档字号），只换色。点开的是同一个对照浮层。
+*/
+.trash-conflict {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  border: 0;
+  background: var(--ui-warn-border);
+  color: var(--ui-warn);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+}
+.trash-conflict:hover {
+  background: var(--ui-bg-hover);
+}
+
 /* 回收站卡的工具行（长在 body：卡头没有本卡专属动作的通道）。
    左边口径切换、右边「清空 N」——删什么在按之前就看得见。 */
 .trash-tools {

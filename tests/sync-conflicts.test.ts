@@ -15,7 +15,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkBlock, writeBlockContent, type Block } from '../src/core/model/model.ts'
+import { isDeleted, mkBlock, writeBlockContent, type Block } from '../src/core/model/model.ts'
 import { normalizeOrds } from '../src/core/model/order.ts'
 import { plainText, textRuns } from '../src/core/model/runs.ts'
 import { applyOps, forestFingerprint } from '../src/core/kb/diff.ts'
@@ -463,4 +463,58 @@ test('解决冲突（两个都留）跨设备收敛：条目清空，另一台�
       props: Object.fromEntries(Object.entries(b.props ?? {}).filter(([k]) => k !== '_conflicts')),
     }))
   assert.deepEqual(shapeOf(forestB), shapeOf(forestA), '两台收敛到同一份内容与属性')
+})
+
+test('一边删、一边改：两边的编辑都以冲突条目保存，且「恢复」把它带回来', async () => {
+  /**
+   * 探针（2026-12-03）揭示的两个事实，这条一起钉住：
+   *   ① A 删块、B 改正文 ⇒ 合并后块是 deleted，**B 的正文没丢**（在 content 冲突条目里），
+   *      同时还有一条 exist 冲突 —— 两条都要在，否则用户无从知道「改的那份去哪了」；
+   *   ② 块处于软删态时**属性写不了**（`Tx.require` 只认可见块）⇒ 解决必须先把块恢复，
+   *      动作做完再按意图落回删除态。不这样的话条目永远摘不掉。
+   */
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 2000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 1000 })
+
+  a.kb.tx((tx) => tx.remove('b1'))
+  b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 改的'))))
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.push(() => b.clock.tick())
+  await a.engine.pull()
+  await b.engine.pull()
+
+  const live = forestA.undoLookup().get('b1')!
+  assert.ok(isDeleted(live), '删除赢：块在回收站里')
+  const keys = entriesOf(live).map((e) => e.cellKey).sort()
+  assert.deepEqual(keys, ['b:b1#content', 'b:b1#exist'], '两条冲突都在：正文的与存在的')
+  const contentEntry = entriesOf(live).find((e) => e.cellKey === 'b:b1#content')!
+  assert.equal(
+    plainText((contentEntry.value as { runs: Parameters<typeof plainText>[0] }).runs),
+    'B 改的',
+    'B 那一份正文原样保存（没丢）',
+  )
+
+  /**
+   * **两个决定，两步**：`exist` 管「这块在不在」，`content` 管「正文是哪一版」——
+   * 它们是两条独立冲突，一次解决一条（这正是「每条冲突一个格地址」的用途）。
+   * 恢复只把块带回可见树，正文仍是赢家那份；要让 B 的版本生效得再点一次「改用另一版」。
+   */
+  const existEntry = entriesOf(live).find((e) => e.cellKey === 'b:b1#exist')!
+  a.kb.tx((tx) => applyResolution(tx, { block: live, entry: existEntry, action: 'flip' }))
+  const after = forestA.undoLookup().get('b1')!
+  assert.equal(isDeleted(after), false, '块回到可见树里')
+  assert.equal(plainText(after.content), '原文', '恢复不动正文：正文那条冲突还没决')
+  assert.equal(entriesOf(after).length, 1, '只解决了 exist 那条，正文冲突还在')
+
+  const contentRest = entriesOf(after)[0]!
+  assert.equal(contentRest.cellKey, 'b:b1#content')
+  a.kb.tx((tx) => applyResolution(tx, { block: after, entry: contentRest, action: 'take' }))
+  assert.equal(plainText(forestA.undoLookup().get('b1')!.content), 'B 改的', '改用另一版 ⇒ B 的编辑拿回来')
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.pull()
+  assert.equal(entriesOf(forestB.undoLookup().get('b1')!).length, 0, 'B 也清空了')
+  assert.equal(isDeleted(forestB.undoLookup().get('b1')!), false, 'B 上这块也回到可见树里')
 })

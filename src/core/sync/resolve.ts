@@ -25,7 +25,7 @@
  *
  * 零 DOM、零持久化：`applyResolution` 只经 `Tx` 声明写入，落盘／撤销／重画都在上层。
  */
-import { CONFLICTS_PROP, mkBlock, writeBlockContent, type Block } from '../model/model.ts'
+import { CONFLICTS_PROP, isDeleted, mkBlock, writeBlockContent, type Block } from '../model/model.ts'
 import { cloneRunsNewIds, type Run } from '../model/runs.ts'
 import { canWriteText } from '../model/types.ts'
 import type { Tx } from '../kb/types.ts'
@@ -34,8 +34,8 @@ import { entriesOf, conflictTag, type ConflictEntry } from './conflicts.ts'
 /** 冲突的格属于哪一类——决定动作表，也决定浮层怎么读两版 */
 export type ConflictKind = 'content' | 'prop' | 'exist' | 'struct'
 
-/** 一次决定。`drop` 只对 `exist` 有意义：接受「那边删了」。 */
-export type ConflictAction = 'keep' | 'take' | 'both' | 'drop'
+/** 一次决定。`flip` 只对 `exist` 有意义：把「这块在不在」翻到另一边。 */
+export type ConflictAction = 'keep' | 'take' | 'both' | 'flip'
 
 /** 冲突格地址里 `#` 之后的部分（`content`／`p:_icon`／`exist`／`tag:xxx`） */
 function fieldOf(cellKey: string): string {
@@ -70,11 +70,15 @@ export function propNameOfCellKey(cellKey: string): string | null {
  * 「改用另一版」只在**写路径允许**时出现：正文是名字／只读的块（日记、定义、查询…）
  * 给一颗按下去会被写路径静默拒掉的按钮，等于教用户「点了没反应」。
  * 「两个都留」同样要写正文，所以同一条闸。
+ *
+ * `exist` 是「同意现状 / 翻转现状」两选一，**动作标识不随状态变**（`flip` 一个词）：
+ * 块的此刻状态（在不在）决定的是它的**文案**，不是它的标识。用 `drop`／`restore`
+ * 两个词会让「此刻能不能恢复」漏进动作表——而那正是界面层才该知道的事。
  */
 export function conflictActions(kind: ConflictKind, canWrite: boolean): ConflictAction[] {
   if (kind === 'content') return canWrite ? ['keep', 'take', 'both'] : ['keep']
   if (kind === 'prop') return ['keep', 'take']
-  if (kind === 'exist') return ['keep', 'drop']
+  if (kind === 'exist') return ['keep', 'flip']
   return ['keep']
 }
 
@@ -124,7 +128,21 @@ export function applyResolution(tx: Tx, req: ResolutionRequest): void {
   }
 
   /**
-   * **先摘条目，再做动作**：`drop` 会把块软删，之后再往它身上写属性是在碰一个
+   * **软删的块要先恢复，才写得了它的格**。
+   *
+   * `Tx` 的每个方法都按「可见块」查（`require` 找不到软删块就抛）——这是对的：
+   * 写路径不该对着一个看不见的块干活。但冲突条目恰恰会挂在软删块上（一边删、
+   * 一边改），于是「摘条目」这一步在那种块上必然抛错。
+   *
+   * 处理：进门先记下它原本删没删，删了就 `restore`；动作跑完如果**用户没要求它留下**
+   * （`flip` 的目标就是删除），再按意图落回删除态。这样写路径始终只见可见块，
+   * 而「用户看到的结果」不受影响。
+   */
+  const wasDeleted = isDeleted(block)
+  if (wasDeleted) tx.restore(block.id)
+
+  /**
+   * **先摘条目，再做动作**：`flip` 可能把块软删，之后再往它身上写属性是在碰一个
    * 已经「不在可见树里」的块——顺序换过来就没有这个形状。整笔在同一事务里，
    * 中途抛错照常整批回滚。
    */
@@ -153,8 +171,28 @@ export function applyResolution(tx: Tx, req: ResolutionRequest): void {
     if (!req.place) throw new Error('sync: "both" needs a sibling place')
     // 原子发新 id：两台同时点「都留」时，两枚同名引用仍是两个独立的行内原子
     tx.insert(mkBlock(cloneRunsNewIds(next.runs)), req.place.parentId, req.place.index)
-  } else if (action === 'drop') {
-    // 接受「那边删了」：块带着子树原位软删（可恢复），条目已先摘掉
-    tx.remove(block.id)
+  } else if (action === 'flip') {
+    /**
+     * **把「这块在不在」翻到另一边**。
+     *
+     * 一边删、一边改时，两个动作是「同意现状」与「翻转现状」——不是「保持删除／删除」
+     * （原先写成 `drop: tx.remove()` 是错的：块已经删了，再删一次等于用户没有出路，
+     * 另一方那份编辑就永久锁在冲突条目里）。
+     *
+     * 方向**由块此刻的状态决定，不由冲突记录里的输家值决定**：合并之后赢家已经生效，
+     * `block` 是合并后的样子；输家值只说明「另一边是什么」，不说明「现在是什么」。
+     */
+    if (!wasDeleted) tx.remove(block.id)
+    // wasDeleted ⇒ 上面已经 restore 过，目标就是「让它回来」，不必再动
+    return
   }
+
+  /**
+   * 进门恢复过、而这次动作不涉及「在不在」⇒ 用户没要求它留下，落回删除态。
+   *
+   * `keep` 在 `exist` 冲突上表示「同意现状」，而现状就是「已删除」；其余动作
+   * （正文/属性的 take、both）在软删块上只可能来自同一个 exist 冲突——
+   * 让块凭空复活会是一次用户没做的结构改动。
+   */
+  if (wasDeleted) tx.remove(block.id)
 }
