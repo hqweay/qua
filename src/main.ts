@@ -68,7 +68,7 @@ import { installDispatch, setupKeys } from './app/wiring/keys.ts'
 import { dispatchKey } from './core/infra/dispatch.ts'
 import { setupOwners } from './app/wiring/owners.ts'
 import { SearchFace, type SearchFaceDeps } from './ui/search/search-face.ts'
-import type { SettingsFaceDeps } from './ui/settings/settings-face.ts'
+import type { SettingsFaceDeps, SettingsUpdateStatus } from './ui/settings/settings-face.ts'
 import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
 import { syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
@@ -1149,9 +1149,29 @@ const searchFaceDeps = (): SearchFaceDeps => {
  * 中心表面宿主：派生/工具面的 tab 身体住这里（与编辑器二选一可见）。
  * 装配在 chrome 之后（要它的宿主元素）、pages 之前（tab 状态层要经由它切表面）。
  */
+/**
+ * 更新桥（设置·关于）：桌面宿主才有；web 演示版不画检查按钮。
+ * 返回形状由主进程定，这里是 `unknown`，装配层折成面认识的那份事实。
+ */
+const updatesBridge = (): SettingsFaceDeps['updates'] => {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.updatesStatus || !bridge.updatesCheck) return undefined
+  return {
+    status: (force) => bridge.updatesStatus!(force) as Promise<SettingsUpdateStatus>,
+    check: () => bridge.updatesCheck!() as Promise<SettingsUpdateStatus>,
+  }
+}
+
 /** 设置面的依赖（同搜索面的道理：`run`／`scheduleDeviceSave` 晚于本节 ⇒ 闭包现取） */
 const settingsFaceDeps = (): SettingsFaceDeps => ({
   prefs,
+  // 版本与平台是应用事实：关于页在更新状态回来之前也要有东西可画
+  identity: {
+    version: __QUA_VERSION__,
+    platform: LIBRARY_BRIDGE?.platform ?? 'web',
+    arch: LIBRARY_BRIDGE?.arch,
+  },
+  updates: updatesBridge(),
   invoke: (name, args) => {
     void registry.invoke(name, args, 'settings')
   },
@@ -3036,6 +3056,14 @@ const app: App = {
     })()
   },
 }
+
+/**
+ * 壳的「关于 相」菜单项只做**入口**：打开设置·关于，不再弹一整套原生面板。
+ * 关于的内容（版本、来源、更新）只有一份；平台习惯的那一条只是走到它的近路。
+ */
+LIBRARY_BRIDGE?.onOpenSettings?.((section) => {
+  if (section === 'about') app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'about' })
+})
 
 /**
  * 显式重置的公共前半段：**先把在途写入落干净，再备份原始字节**。

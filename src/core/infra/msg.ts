@@ -1603,6 +1603,7 @@ export const MSG = {
   'ui.settings.tab.keys': '快捷键',
   'ui.settings.tab.sync': '同步',
   'ui.settings.tab.connections': '连接',
+  'ui.settings.tab.about': '关于',
   'ui.settings.appearance': '主题',
   'ui.settings.propsLine': '块下属性',
   'ui.settings.propsLineHint': '这里是**默认**排法：摘要把多栏收成一行，一栏一行读得全但长页更长。某一块想单独改，用它属性行末尾的「⋯」',
@@ -1622,6 +1623,27 @@ export const MSG = {
   'ui.keys.scope.device': '这台机器',
   'ui.keys.scope.library': '跟着这个库',
   'ui.keys.conflict': '「{key}」已被「{name}」占用；再按一遍确认盖掉它',
+
+  /* ---------------------------------------------------------------- 关于 */
+  'ui.settings.about.version': '版本 {version}',
+  'ui.settings.about.platform.mac': 'macOS',
+  'ui.settings.about.platform.win': 'Windows',
+  'ui.settings.about.platform.linux': 'Linux',
+  'ui.settings.about.platform.web': '网页版',
+  'ui.settings.about.check': '检查更新',
+  'ui.settings.about.recheck': '再次检查',
+  'ui.settings.about.install': '安装更新',
+  'ui.settings.about.working': '正在处理更新…',
+  'ui.settings.about.idle': '还没检查过这个版本',
+  'ui.settings.about.uptodate': '已是最新版本 {version}',
+  'ui.settings.about.available': '发现新版本 {version}',
+  'ui.settings.about.ready': '新版本 {version} 已下载',
+  'ui.settings.about.unavailable': '现在检查不了更新',
+  'ui.settings.about.web': '网页演示版，不提供更新',
+  'ui.settings.about.source': '来源',
+  'ui.settings.about.repo': '源代码',
+  'ui.settings.about.releases': '发布记录',
+  'ui.settings.about.license': '许可证',
 
   /* ---------------------------------------------------------------- 连接器 */
   'ui.settings.connectors': '连接器',
@@ -2088,12 +2110,6 @@ export const MSG = {
   'library.restoreFailedTitle': '恢复失败',
   'library.restoreFailedBody': '这次没有恢复，库保持原样。原因：{why}',
   'menu.item.about': '关于 {app}',
-  'menu.item.checkUpdate': '检查更新…',
-  /* 有新版时菜单项换成这一句：常驻一行小字比弹一次模态框便宜（beta 用户可能正在写东西） */
-  'menu.item.updateAvailable': '有新版 {version}…',
-  /* 下载中／已下载的常驻状态：菜单是用户唯一能看见进度的地方 */
-  'menu.item.updateDownloading': '正在下载更新 {percent}%…',
-  'menu.item.updateReady': '更新已就绪 {version}…',
   'menu.item.services': '服务',
   'menu.item.hide': '隐藏 {app}',
   'menu.item.hideOthers': '隐藏其他',

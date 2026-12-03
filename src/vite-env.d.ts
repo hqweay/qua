@@ -10,6 +10,12 @@
 declare const __QUA_TEST__: boolean
 
 /**
+ * 构建期版本号（`package.json` 的 `version`，vite define 注入）。
+ * 关于页要它：web 宿主没有 `kb.shellInfo`，也照样能显示「我在跑哪一版」。
+ */
+declare const __QUA_VERSION__: string
+
+/**
  * 「测试面在不在这次构建里」的编译期常量（vite.config 的 define 注入）：
  * dev server 恒真；产物只在显式 `VITE_QUA_TEST=1` 时为真。判据的完整说明在
  * vite.config 的 define 注释里——消费方就地取这个常量，别经参数传布尔

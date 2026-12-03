@@ -716,6 +716,30 @@
   font-size: var(--ui-fs-sm);
   color: var(--ui-text-tertiary);
 }
+/* 关于页：身份 → 更新 → 来源。三组都用「一行字 ＋（必要时）一枚按钮」，不另造卡片 */
+.settings-about-name {
+  font-size: var(--ui-fs-lg);
+  font-weight: 600;
+  line-height: var(--ui-lh-tight);
+  color: var(--ui-text);
+}
+.settings-about-update {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-3);
+}
+.settings-about-update .settings-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.settings-about-links a {
+  color: var(--ui-accent);
+  text-decoration: none;
+}
+.settings-about-links a:hover {
+  text-decoration: underline;
+}
 /* 主题三档：一排等宽选项，当前档描边（不用第二个颜色位） */
 .settings-theme {
   display: flex;

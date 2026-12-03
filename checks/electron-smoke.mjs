@@ -306,14 +306,14 @@ await check('E3b 菜单 role 与它背后的窗口动作（外加一条 Electron
   return `六个关键项里五个是原生 role（${['退出', '关闭窗口', '隐藏', '最小化', '全选'].map((k) => roles[k]).join('/')}）；撤销/重做**已摘 role**（归 app 模型栈）；role 动作经 w.minimize()/w.close() 验证有效（关窗后窗口 0 个、app 仍活）；**实测 MenuItem.click() 对 role 项空转**；真实 ⌘Q/⌘W/⌘H/⌘M 因 TCC 禁止 System Events 而**无法端到端实测**`
 })
 
-/* ═══════════════════════════════════════════════════ E3c 更新提示 */
+/* ═══════════════════════════════════════════════════ E3c 关于页的更新 */
 
 /**
- * 更新提示的两条真断言（都不联网）：
- *   E3c  手动检查：菜单项默认是「检查更新…」→ 点它 → 弹窗内容是这一版的版本号与发布说明 → 菜单换成「有新版 …」
- *   E3d  启动检查：注入即可（不等时序），**一次弹窗都不许弹**，只换菜单文案
- * 载荷走 `QUA_UPDATE_FEED`（自检专用注入点）；`QUA_UPDATE_DELAY_MS` 把启动检查推到观测窗口之外，
- * 让「点之前」的那一帧是确定的。
+ * 关于页是更新的**唯一**入口（菜单项已退役）。两条真断言（都不联网）：
+ *   E3c  打开「关于」静默检查：状态行直接给结论，**一次弹窗都不许弹**；点按钮才弹框，
+ *        弹窗里有版本号与发布说明；应用菜单里不该再有更新项。
+ *   E3d  （合并进 E3c）同一页的身份行：版本与平台来自壳，不是写死的。
+ * 载荷走 `QUA_UPDATE_FEED`（自检专用注入点）。面板打开才查，不再有启动检查。
  */
 const UPDATE_FEED = join(CACHE, 'update-feed.json')
 writeFileSync(
@@ -330,88 +330,110 @@ writeFileSync(
   ]),
 )
 
-/** 主进程里把 dialog 换成录音机（返回「稍后」，不真弹框、不打开浏览器） */
-const stubDialog = ({ dialog }) => {
-  globalThis.__updateBoxes = []
-  dialog.showMessageBox = (...args) => {
-    globalThis.__updateBoxes.push(args[args.length - 1])
-    return Promise.resolve({ response: 1, checkboxChecked: false })
+/**
+ * 主进程里把 dialog 换成录音机（按队列回答，不真弹框、不打开浏览器），
+ * 同时把系统进度条换成录音机（验证下载真的驱动了 Dock／任务栏）。
+ */
+async function installUpdateStubs(app, responses) {
+  await app.evaluate(({ BrowserWindow, dialog }, res) => {
+    globalThis.__updateBoxes = []
+    globalThis.__progressBars = []
+    for (const win of BrowserWindow.getAllWindows()) {
+      const original = win.setProgressBar.bind(win)
+      win.setProgressBar = (progress, options) => {
+        globalThis.__progressBars.push(progress)
+        return original(progress, options)
+      }
+    }
+    let n = 0
+    dialog.showMessageBox = (...args) => {
+      globalThis.__updateBoxes.push(args[args.length - 1])
+      const response = res[Math.min(n, res.length - 1)]
+      n += 1
+      return Promise.resolve({ response, checkboxChecked: false })
+    }
+  }, responses)
+}
+
+const readUpdateStubs = (app) =>
+  app.evaluate(() => ({ boxes: globalThis.__updateBoxes, bars: globalThis.__progressBars }))
+
+async function waitForBoxes(app, n) {
+  for (let i = 0; i < 400; i += 1) {
+    const count = await app.evaluate(() => globalThis.__updateBoxes.length)
+    if (count >= n) return
+    await new Promise((r) => setTimeout(r, 20))
   }
+  throw new Error(`等不到第 ${n} 次更新弹窗`)
 }
 
-const readUpdateItem = ({ Menu }) => {
-  const top = Menu.getApplicationMenu().items[0]
-  const found = top.submenu.items.find((i) => i.id === 'app-check-update')
-  return found ? { label: found.label, enabled: found.enabled } : null
+/** 平台习惯里的「关于」菜单项只做入口：点它要落到设置·关于，而不是第二套原生面板 */
+async function openAboutFromMenu(app, page) {
+  await app.evaluate(({ Menu }) => {
+    const item = Menu.getApplicationMenu().items[0].submenu.items.find((i) => i.id === 'app-about')
+    item?.click()
+  })
+  await page.waitForFunction(
+    () => document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab === 'about',
+    null,
+    { timeout: 8000 },
+  )
 }
 
-await check('E3c 更新提示：手动检查 ⇒ 弹窗里有版本号与发布说明，菜单换成「有新版 …」', async () => {
-  const { app } = await launch('update-manual', {
-    env: { QUA_UPDATE_FEED: UPDATE_FEED, QUA_UPDATE_DELAY_MS: '600000' },
-  })
-  await app.evaluate(stubDialog)
-  const before = await app.evaluate(readUpdateItem)
-  assert(before, '应用菜单里应当有「检查更新」这一项')
-  assert(before.label === '检查更新…', `还没查过时菜单项应当是「检查更新…」，实际「${before.label}」`)
+const aboutStatusText = (page) => page.evaluate(() => document.querySelector('[data-about-status]')?.textContent ?? '')
 
-  const after = await app.evaluate(async ({ Menu }) => {
-    const read = () => {
-      const found = Menu.getApplicationMenu().items[0].submenu.items.find((i) => i.id === 'app-check-update')
-      return found ? { label: found.label, enabled: found.enabled } : null
-    }
-    const item = Menu.getApplicationMenu().items[0].submenu.items.find((i) => i.id === 'app-check-update')
-    item.click() // 自定义条目（无 role）的 click 就是传进去的那个函数
-    // 「检查中置灰」是一个**真实可见**的状态（点了没反应比变灰更糟）⇒ 要真的观察到它
-    let grayed = false
-    for (let i = 0; i < 100 && !grayed; i += 1) {
-      await new Promise((r) => setTimeout(r, 20))
-      grayed = read()?.enabled === false
-    }
-    let label = read()?.label ?? null
-    for (let i = 0; i < 100 && !String(label).includes('9.9.9'); i += 1) {
-      await new Promise((r) => setTimeout(r, 50))
-      label = read()?.label ?? label
-    }
-    return { boxes: globalThis.__updateBoxes, grayed, label, enabled: read()?.enabled ?? null }
+await check('E3c 关于页：打开即静默检查（不弹框），点按钮才弹框；菜单里不再有更新项', async () => {
+  const { app, page } = await launch('update-manual', { env: { QUA_UPDATE_FEED: UPDATE_FEED } })
+  await installUpdateStubs(app, [1])
+  await openAboutFromMenu(app, page)
+
+  // 身份行：版本与平台来自壳（不是写死的）
+  const meta = await page.evaluate(() => document.querySelector('[data-about-meta]')?.textContent ?? '')
+  // 静默检查：状态行自己给出结论，一次框都不许弹
+  await page.waitForFunction(
+    () => (document.querySelector('[data-about-status]')?.textContent ?? '').includes('9.9.9'),
+    null,
+    { timeout: 8000 },
+  )
+  const boxesAfterOpen = await app.evaluate(() => globalThis.__updateBoxes.length)
+  const menuHasUpdate = await app.evaluate(({ Menu }) => {
+    const top = Menu.getApplicationMenu().items[0]
+    return Boolean(top.submenu.items.find((i) => i.id === 'app-check-update'))
   })
+
+  await page.locator('[data-about-check]').click()
+  await waitForBoxes(app, 1)
+  await page.waitForFunction(() => document.querySelector('[data-about-check]')?.disabled === false, null, {
+    timeout: 8000,
+  })
+  const run = await readUpdateStubs(app)
+  const statusAfter = await aboutStatusText(page)
   await app.close()
 
-  assert(after.boxes.length === 1, `手动检查应当只弹一次框，实际 ${after.boxes.length} 次`)
-  const box = after.boxes[0]
+  const platformLabel = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' }[process.platform] ?? ''
+  assert(
+    meta.includes('版本') && meta.includes(platformLabel),
+    `身份行该是「版本 … · ${platformLabel} …」，实际「${meta}」`,
+  )
+  assert(boxesAfterOpen === 0, `打开关于页的静默检查不许弹框，实际 ${boxesAfterOpen} 次`)
+  assert(!menuHasUpdate, '应用菜单里不该再有「检查更新」项——入口只有设置·关于')
+  assert(run.boxes.length === 1, `手动检查应当只弹一次框，实际 ${run.boxes.length} 次`)
+  const box = run.boxes[0]
   assert(box.message.includes('9.9.9'), `弹窗标题该带版本号，实际「${box.message}」`)
   assert(box.detail.includes('fixture notes'), `弹窗正文该带发布说明，实际「${box.detail}」`)
   assert(box.detail.includes('不会动你的库'), `弹窗正文该说清「装新版不动库」，实际「${box.detail}」`)
   assert(box.buttons[0] === '打开发布页', `第一个按钮应当是「打开发布页」，实际「${box.buttons[0]}」`)
-  assert(after.grayed === true, '检查期间菜单项应当置灰（状态要看得见）')
-  assert(after.label === '有新版 9.9.9…', `发现新版后菜单文案应当换掉，实际「${after.label}」`)
-  assert(after.enabled === true, '检查结束后菜单项应当恢复可点')
-  return `「${before.label}」→ 点击 → 弹窗「${box.message}」/「${box.buttons.join('｜')}」→ 菜单「${after.label}」；全程无网络（注入了载荷）`
-})
-
-await check('E3d 更新提示：启动检查只换菜单文案，**不弹框**', async () => {
-  const { app } = await launch('update-startup', {
-    env: { QUA_UPDATE_FEED: UPDATE_FEED, QUA_UPDATE_DELAY_MS: '150' },
-  })
-  await app.evaluate(stubDialog)
-  let label = null
-  for (let i = 0; i < 60 && !String(label).includes('9.9.9'); i += 1) {
-    await new Promise((r) => setTimeout(r, 100))
-    label = (await app.evaluate(readUpdateItem))?.label ?? label
-  }
-  const boxes = await app.evaluate(() => globalThis.__updateBoxes.length)
-  await app.close()
-  assert(String(label).includes('有新版'), `启动检查后菜单文案应当换成「有新版 …」，实际「${label}」`)
-  assert(boxes === 0, `启动检查不许弹框（beta 用户可能正在写东西），实际弹了 ${boxes} 次`)
-  return `菜单「${label}」，弹窗 0 次`
+  assert(statusAfter.includes('9.9.9'), `检查后状态行该保留「发现新版本 9.9.9」，实际「${statusAfter}」`)
+  return `「${meta}」→ 静默检查 0 框 → 点检查 → 弹窗「${box.message}」/「${box.buttons.join('｜')}」；状态「${statusAfter}」`
 })
 
 /* ═══════════════════════════════════════════════════ E3e/E3f 应用内下载 */
 
 /**
  * 两条真断言（不联网：本地 HTTP 服务代替 GitHub 的资产 CDN）：
- *   E3e  下载成功：菜单出现「正在下载更新 …%」→ 文件落到注入目录、字节数与摘要都对
- *        → 弹「安装包已下载」→ 菜单换成「更新已就绪 …」
- *   E3f  下载失败：服务端 500 ⇒ 说「下载失败」、不留半截文件、菜单回到「有新版 …」且可点
+ *   E3e  下载成功：进度条从 0 走到 1 → 文件落到注入目录、字节数与摘要都对
+ *        → 弹「安装包已下载」→ 关于页状态行变「已下载」
+ *   E3f  下载失败：服务端 500 ⇒ 说「下载失败」、不留半截文件、关于页回到「发现新版本」且可重试
  *
  * 资产名按 `process.arch` 拼：挑包判据读的是**运行时**平台/架构，测试进程与 Electron 同一台机器。
  * 下载目录用 `QUA_UPDATE_DOWNLOAD_DIR` 注入——自检不许往用户真实的「下载」文件夹里写东西。
@@ -472,77 +494,47 @@ writeUpdateFeed(UPDATE_FEED_OK, `http://127.0.0.1:${updateServer.port}/ok.dmg`)
 writeUpdateFeed(UPDATE_FEED_FAIL, `http://127.0.0.1:${updateServer.port}/fail.dmg`)
 
 /**
- * 点菜单项并观察全过程。全放在一次 evaluate 里，是为了不让 Playwright 的往返把
- * 「检查中置灰 / 下载中」这些短状态切碎——它们正是要看的。
+ * 打开关于页、点检查并观察全过程。
  * `responses` 是弹窗回答队列（按顺序消费，用完后重复最后一个）。
  */
-async function clickUpdateAndWatch(app, responses) {
-  return app.evaluate(async ({ Menu, BrowserWindow, dialog }, res) => {
-    globalThis.__updateBoxes = []
-    // 系统进度条（Dock／任务栏）：把 setProgressBar 换成录音机，验证下载真的驱动了它
-    globalThis.__progressBars = []
-    for (const win of BrowserWindow.getAllWindows()) {
-      const original = win.setProgressBar.bind(win)
-      win.setProgressBar = (progress, options) => {
-        globalThis.__progressBars.push(progress)
-        return original(progress, options)
-      }
-    }
-    let n = 0
-    dialog.showMessageBox = (...args) => {
-      globalThis.__updateBoxes.push(args[args.length - 1])
-      const response = res[Math.min(n, res.length - 1)]
-      n += 1
-      return Promise.resolve({ response, checkboxChecked: false })
-    }
-    const read = () => {
-      const item = Menu.getApplicationMenu().items[0].submenu.items.find((i) => i.id === 'app-check-update')
-      return item ? { label: item.label, enabled: item.enabled } : null
-    }
-    const before = read()
-    const item = Menu.getApplicationMenu().items[0].submenu.items.find((i) => i.id === 'app-check-update')
-    item.click()
-    const labels = []
-    let last = null
-    for (let i = 0; i < 400 && globalThis.__updateBoxes.length < 2; i += 1) {
-      await new Promise((r) => setTimeout(r, 20))
-      const label = read()?.label ?? null
-      if (label !== last) {
-        labels.push(label)
-        last = label
-      }
-    }
-    // 菜单重建走一拍 setTimeout：等它落地再读终态，别把最后一帧读成下载中
-    await new Promise((r) => setTimeout(r, 60))
-    const after = read()
-    return { before, labels, boxes: globalThis.__updateBoxes, after, progressBars: globalThis.__progressBars }
-  }, responses)
+async function clickUpdateAndWatch(app, page, responses) {
+  await installUpdateStubs(app, responses)
+  await openAboutFromMenu(app, page)
+  // 先等静默检查落地（注入载荷也有 50ms 的异步），否则按钮可能还占着静默检查
+  await page.waitForFunction(
+    () => document.querySelector('[data-about-status]')?.dataset.aboutState === 'available',
+    null,
+    { timeout: 8000 },
+  )
+  await page.locator('[data-about-check]').click()
+  await waitForBoxes(app, 2)
+  // 安装询问收尾：按钮恢复可点 = checkNow 的 Promise 已经回来
+  await page.waitForFunction(() => document.querySelector('[data-about-check]')?.disabled === false, null, {
+    timeout: 8000,
+  })
+  const stubs = await readUpdateStubs(app)
+  const status = await aboutStatusText(page)
+  return { boxes: stubs.boxes, bars: stubs.bars, status }
 }
 
-await check('E3e 应用内下载：安装包落到下载目录（字节数与摘要都对），菜单「更新已就绪」', async () => {
+await check('E3e 应用内下载：安装包落到下载目录（字节数与摘要都对），关于页状态「已下载」', async () => {
   const dir = join(CACHE, 'update-download-ok')
   rmSync(dir, { recursive: true, force: true })
-  const { app } = await launch('update-download-ok', {
+  const { app, page } = await launch('update-download-ok', {
     env: {
       QUA_UPDATE_FEED: UPDATE_FEED_OK,
-      QUA_UPDATE_DELAY_MS: '600000',
       QUA_UPDATE_DOWNLOAD_DIR: dir,
     },
   })
   let run
   try {
-    run = await clickUpdateAndWatch(app, [0, 1])
+    run = await clickUpdateAndWatch(app, page, [0, 1])
   } finally {
     await app.close()
   }
 
-  assert(run.before?.label === '检查更新…', `点之前菜单应当是「检查更新…」，实际「${run.before?.label}」`)
   assert(run.boxes.length === 2, `应当先弹更新框、下载完再弹安装框，实际 ${run.boxes.length} 次`)
   assert(run.boxes[0].buttons[0] === '下载安装包', `第一个按钮应当是「下载安装包」，实际「${run.boxes[0].buttons[0]}」`)
-  assert(
-    run.labels.some((l) => String(l).includes('正在下载更新')),
-    `应当观察到下载中状态，实际菜单序列 ${JSON.stringify(run.labels)}`,
-  )
   assert(run.boxes[1].message === '安装包已下载', `下载完应当说「安装包已下载」，实际「${run.boxes[1].message}」`)
   const saved = join(dir, UPDATE_ASSET)
   assert(run.boxes[1].detail.includes(saved), `弹窗应当给出安装包路径「${saved}」，实际「${run.boxes[1].detail}」`)
@@ -550,10 +542,9 @@ await check('E3e 应用内下载：安装包落到下载目录（字节数与摘
   assert(existsSync(saved), `安装包应当落到「${saved}」`)
   assert(readFileSync(saved).equals(UPDATE_BYTES), '落盘的字节应当与载荷逐字一致')
   assert(!existsSync(`${saved}.part`), '下载完成不该留下 .part')
-  assert(run.after?.label === '更新已就绪 9.9.9…', `下载完菜单应当换成「更新已就绪 …」，实际「${run.after?.label}」`)
-  assert(run.after?.enabled === true, '下载结束后菜单项应当可点')
+  assert(run.status.includes('已下载'), `下载完关于页应当说「新版本 … 已下载」，实际「${run.status}」`)
   // 系统进度条：0 → 中间值 → 1 → -1（收掉）。0 和 1 是两端，中间值证明它跟着传输走
-  const bars = run.progressBars
+  const bars = run.bars
   assert(bars.length >= 3, `应当多次驱动系统进度条，实际 ${JSON.stringify(bars)}`)
   assert(bars[0] === 0, `下载开始应当把进度条归零，实际 ${JSON.stringify(bars)}`)
   assert(
@@ -561,22 +552,21 @@ await check('E3e 应用内下载：安装包落到下载目录（字节数与摘
     `应当出现中间进度（0<p<1），实际 ${JSON.stringify(bars)}`,
   )
   assert(bars[bars.length - 1] === -1, `下载结束应当收掉系统进度条，实际 ${JSON.stringify(bars)}`)
-  return `「${run.before?.label}」→ 菜单序列 ${JSON.stringify(run.labels)} → 进度条 ${JSON.stringify(bars)} → 文件 ${UPDATE_BYTES.length}B（sha256 对上）→「${run.boxes[1].message}」→「${run.after?.label}」`
+  return `进度条 ${JSON.stringify(bars)} → 文件 ${UPDATE_BYTES.length}B（sha256 对上）→「${run.boxes[1].message}」→「${run.status}」`
 })
 
-await check('E3f 下载失败：说清原因、不留半截文件、菜单回到「有新版 …」', async () => {
+await check('E3f 下载失败：说清原因、不留半截文件、关于页回到「发现新版本」', async () => {
   const dir = join(CACHE, 'update-download-fail')
   rmSync(dir, { recursive: true, force: true })
-  const { app } = await launch('update-download-fail', {
+  const { app, page } = await launch('update-download-fail', {
     env: {
       QUA_UPDATE_FEED: UPDATE_FEED_FAIL,
-      QUA_UPDATE_DELAY_MS: '600000',
       QUA_UPDATE_DOWNLOAD_DIR: dir,
     },
   })
   let run
   try {
-    run = await clickUpdateAndWatch(app, [0, 1])
+    run = await clickUpdateAndWatch(app, page, [0, 1])
   } finally {
     await app.close()
   }
@@ -587,13 +577,12 @@ await check('E3f 下载失败：说清原因、不留半截文件、菜单回到
   const saved = join(dir, UPDATE_ASSET)
   assert(!existsSync(saved), '下载失败不该留下安装包')
   assert(!existsSync(`${saved}.part`), '下载失败不该留下 .part')
-  assert(run.after?.label === '有新版 9.9.9…', `失败后菜单应当回到「有新版 …」，实际「${run.after?.label}」`)
-  assert(run.after?.enabled === true, '失败后菜单项应当可点（能重试）')
+  assert(run.status.includes('9.9.9'), `失败后关于页应当回到「发现新版本 9.9.9」，实际「${run.status}」`)
   // 失败也要收掉系统进度条：不能让 Dock/任务栏上挂一条永远不动的进度
-  const bars = run.progressBars
+  const bars = run.bars
   assert(bars.includes(0), `下载开始应当把进度条归零，实际 ${JSON.stringify(bars)}`)
   assert(bars[bars.length - 1] === -1, `下载失败后应当收掉系统进度条，实际 ${JSON.stringify(bars)}`)
-  return `「${run.boxes[1].message}」/「${run.boxes[1].detail.split('\n')[0]}」；进度条 ${JSON.stringify(bars)}；目录零残留；菜单「${run.after?.label}」`
+  return `「${run.boxes[1].message}」/「${run.boxes[1].detail.split('\n')[0]}」；进度条 ${JSON.stringify(bars)}；目录零残留；关于页「${run.status}」`
 })
 
 updateServer.server.closeAllConnections()

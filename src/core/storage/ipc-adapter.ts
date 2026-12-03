@@ -24,7 +24,14 @@ export interface LibraryBridge {
    * 可选是因为测试可以只造一张瘦桥（web 宿主根本没有 `window.qua`）。
    */
   platform?: string
+  /** 壳的架构（只读常量）：关于页的版本行要它 */
+  arch?: string
   onFlush?(cb: () => void | Promise<void>): void
+  /** 更新（设置·关于）：静默拉状态 / 用户主动检查（后者弹原生框） */
+  updatesStatus?(force: boolean): Promise<unknown>
+  updatesCheck?(): Promise<unknown>
+  /** 壳的「关于」菜单：打开设置·关于（内容只有一份） */
+  onOpenSettings?(cb: (section: string) => void): void
   libraryInfo(): Promise<unknown>
   /**
    * 落一批行写入 ＋（可选）这一批的变更流。

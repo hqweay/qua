@@ -54,9 +54,33 @@ interface SettingsPrefs {
   connectors: ConnectorState
 }
 
+/** 「关于」页要的更新事实（与主进程 updater 的快照同形；面只读） */
+export interface SettingsUpdateStatus {
+  current: string
+  platform: string
+  arch: string
+  state: 'idle' | 'checking' | 'uptodate' | 'available' | 'downloading' | 'ready' | 'unavailable'
+  next?: string
+  percent?: number
+  checkedAt?: number
+  error?: string
+}
+
+/** 更新桥（装配层给；web 演示版没有更新，不传就不画检查按钮） */
+export interface SettingsUpdatesBridge {
+  /** 静默拉状态（`force` 绕过 5 小时缓存）；不弹框 */
+  status: (force: boolean) => Promise<SettingsUpdateStatus>
+  /** 用户主动检查；结果与下载/安装询问仍走原生框 */
+  check: () => Promise<SettingsUpdateStatus>
+}
+
 export interface SettingsFaceDeps {
   /** 现在的偏好（**活引用**：显示用现读，装配层写完不通知——面自己在动作后重画） */
   prefs: () => SettingsPrefs
+  /** 应用身份：关于页在更新状态回来之前也要有东西可画 */
+  identity: { version: string; platform: string; arch?: string }
+  /** 更新桥（可选：没有就不画「检查更新」） */
+  updates?: SettingsUpdatesBridge
   /** 命令面（主题直选走既有命令） */
   invoke: (name: string, args: Record<string, unknown>) => void
   /** 打开快捷键区前重建动作表（自动化可能新建/改名/删掉）；装配层给 */
@@ -78,7 +102,7 @@ export interface SettingsFaceDeps {
   createSyncPanel?: (opts: { gotoConnectors: () => void }) => SettingsSyncPanel
 }
 
-/** 设置面的三页：配置、目录、连接各占一页（切法见 `renderBody`） */
+/** 设置面的页：偏好、同步、连接、快捷键、关于各占一页（切法见 `renderBody`） */
 export type SettingsTab = SettingsSection
 
 const TABS: readonly { tab: SettingsSection; label: MsgId }[] = [
@@ -86,7 +110,13 @@ const TABS: readonly { tab: SettingsSection; label: MsgId }[] = [
   { tab: 'sync', label: 'ui.settings.tab.sync' },
   { tab: 'connections', label: 'ui.settings.tab.connections' },
   { tab: 'keys', label: 'ui.settings.tab.keys' },
+  { tab: 'about', label: 'ui.settings.tab.about' },
 ]
+
+/** 关于页的来源链接（应用事实，不随库走） */
+const REPO_URL = 'https://github.com/hqweay/qua'
+const RELEASES_URL = `${REPO_URL}/releases`
+const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`
 
 const THEME_MODES: readonly { mode: 'system' | 'light' | 'dark'; label: MsgId }[] = [
   { mode: 'system', label: 'ui.theme.mode.system' },
@@ -116,6 +146,12 @@ export class SettingsFace {
   private readonly tabButtons = new Map<SettingsSection, HTMLButtonElement>()
   /** 同步配置面板：只在「连接」页活着；离开就收（恢复码不留在离开后的页里） */
   private syncPanel: SettingsSyncPanel | null = null
+  /** 关于页的异步状态：换页/重建时用 token 丢弃过期回复 */
+  private aboutToken = 0
+  private aboutBusy = false
+  private aboutStatus: SettingsUpdateStatus | null = null
+  private aboutStatusEl: HTMLElement | null = null
+  private aboutBtnEl: HTMLButtonElement | null = null
 
   constructor(deps: SettingsFaceDeps) {
     this.deps = deps
@@ -148,6 +184,11 @@ export class SettingsFace {
     this.confirmConflict = null
     this.syncPanel?.dispose()
     this.syncPanel = null
+    // 关于页的异步回复到此作废（面已经拆了，不能再往里画）
+    this.aboutToken += 1
+    this.aboutBusy = false
+    this.aboutStatusEl = null
+    this.aboutBtnEl = null
     this.tabButtons.clear()
     this.root.replaceChildren()
   }
@@ -203,6 +244,13 @@ export class SettingsFace {
   }
 
   private renderBody(): void {
+    // 离开关于页：在途的静默检查/主动检查都不许再往已经换掉的身体里画
+    if (this.activeTab !== 'about') {
+      this.aboutToken += 1
+      this.aboutBusy = false
+      this.aboutStatusEl = null
+      this.aboutBtnEl = null
+    }
     switch (this.activeTab) {
       case 'interface':
         this.bodyEl.replaceChildren(this.sectionTheme(), this.sectionLanguage(), this.sectionPropsLine())
@@ -215,6 +263,9 @@ export class SettingsFace {
         return
       case 'connections':
         this.bodyEl.replaceChildren(this.sectionConnectors())
+        return
+      case 'about':
+        this.bodyEl.replaceChildren(this.sectionAbout())
         return
     }
   }
@@ -835,4 +886,148 @@ export class SettingsFace {
     host.append(list)
   }
 
+  /* ---------------------------------------------------------- 关于 */
+
+  /**
+   * 关于 ＝「我在跑什么」＋「它从哪来」：身份、更新、来源。
+   * 更新页是**拉取式**的：进来静默拉一次（5 小时缓存），点按钮才走原生检查/下载。
+   */
+  private sectionAbout(): HTMLElement {
+    const sec = document.createElement('section')
+    sec.className = 'settings-sec'
+    sec.dataset.settings = 'about'
+
+    const name = document.createElement('div')
+    name.className = 'settings-about-name'
+    name.textContent = t('app.name')
+
+    const meta = document.createElement('p')
+    meta.className = 'settings-hint'
+    meta.dataset.aboutMeta = ''
+    const arch = this.deps.identity.arch ? ` ${this.deps.identity.arch}` : ''
+    meta.textContent = `${t('ui.settings.about.version', { version: this.deps.identity.version })} · ${this.platformLabel()}${arch}`
+    sec.append(name, meta)
+
+    const update = document.createElement('div')
+    update.className = 'settings-about-update'
+    const line = document.createElement('p')
+    line.className = 'settings-hint'
+    line.dataset.aboutStatus = ''
+    update.append(line)
+    if (this.deps.updates) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'ui-btn'
+      btn.dataset.aboutCheck = ''
+      btn.addEventListener('click', () => void this.checkAbout())
+      update.append(btn)
+      this.aboutBtnEl = btn
+    } else {
+      this.aboutBtnEl = null
+    }
+    this.aboutStatusEl = line
+    sec.append(update)
+
+    const source = document.createElement('p')
+    source.className = 'settings-hint settings-about-links'
+    source.append(`${t('ui.settings.about.source')} `)
+    source.append(
+      this.aboutLink(REPO_URL, t('ui.settings.about.repo')),
+      ' · ',
+      this.aboutLink(RELEASES_URL, t('ui.settings.about.releases')),
+      ' · ',
+      this.aboutLink(LICENSE_URL, t('ui.settings.about.license')),
+    )
+    sec.append(source)
+
+    this.paintAbout()
+    // 每次进来静默问一次：缓存新鲜就直接用，不弹任何框
+    if (this.deps.updates) void this.refreshAbout(false)
+    return sec
+  }
+
+  private platformLabel(): string {
+    const p = this.deps.identity.platform
+    if (p === 'darwin') return t('ui.settings.about.platform.mac')
+    if (p === 'win32') return t('ui.settings.about.platform.win')
+    if (p === 'linux') return t('ui.settings.about.platform.linux')
+    return t('ui.settings.about.platform.web')
+  }
+
+  private aboutLink(href: string, text: string): HTMLAnchorElement {
+    const a = document.createElement('a')
+    a.href = href
+    a.target = '_blank'
+    a.rel = 'noreferrer'
+    a.textContent = text
+    return a
+  }
+
+  private aboutStatusText(): string {
+    const s = this.aboutStatus
+    if (!this.deps.updates) return t('ui.settings.about.web')
+    if (this.aboutBusy || s?.state === 'checking') return t('ui.settings.about.working')
+    if (s?.state === 'downloading') {
+      return s.percent === undefined
+        ? t('ui.settings.about.working')
+        : `${t('ui.settings.about.working')} ${s.percent}%`
+    }
+    if (!s || s.state === 'idle') return t('ui.settings.about.idle')
+    if (s.state === 'uptodate') return t('ui.settings.about.uptodate', { version: s.current })
+    if (s.state === 'available') return t('ui.settings.about.available', { version: s.next ?? '' })
+    if (s.state === 'ready') return t('ui.settings.about.ready', { version: s.next ?? '' })
+    return t('ui.settings.about.unavailable')
+  }
+
+  private paintAbout(): void {
+    const line = this.aboutStatusEl
+    if (!line) return
+    line.textContent = this.aboutStatusText()
+    line.dataset.aboutState = this.aboutStatus?.state ?? 'idle'
+    const btn = this.aboutBtnEl
+    if (!btn) return
+    const busy = this.aboutBusy || this.aboutStatus?.state === 'checking' || this.aboutStatus?.state === 'downloading'
+    btn.disabled = busy
+    btn.textContent =
+      this.aboutStatus?.state === 'ready'
+        ? t('ui.settings.about.install')
+        : this.aboutStatus && this.aboutStatus.state !== 'idle'
+          ? t('ui.settings.about.recheck')
+          : t('ui.settings.about.check')
+  }
+
+  /** 静默拉一次（不弹框）；换页后回复作废 */
+  private async refreshAbout(force: boolean): Promise<void> {
+    const updates = this.deps.updates
+    if (!updates) return
+    const token = ++this.aboutToken
+    try {
+      const s = await updates.status(force)
+      if (token !== this.aboutToken) return
+      this.aboutStatus = s
+    } catch {
+      // 拉不到就保持上一次的事实；页面只说「现在检查不了」，不制造假状态
+      if (token !== this.aboutToken) return
+    }
+    this.paintAbout()
+  }
+
+  /** 用户主动检查：结果、下载与安装询问都由主进程弹原生框 */
+  private async checkAbout(): Promise<void> {
+    const updates = this.deps.updates
+    if (!updates || this.aboutBusy) return
+    this.aboutBusy = true
+    const token = ++this.aboutToken
+    this.paintAbout()
+    try {
+      const s = await updates.check()
+      if (token !== this.aboutToken) return
+      this.aboutStatus = s
+    } catch {
+      if (token !== this.aboutToken) return
+    } finally {
+      this.aboutBusy = false
+      if (token === this.aboutToken) this.paintAbout()
+    }
+  }
 }

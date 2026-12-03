@@ -1,5 +1,13 @@
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { defineConfig, type Plugin } from 'vite'
+
+/**
+ * 构建期版本号：关于页在 web 宿主（没有 `kb.shellInfo`）也要显示「我在跑哪一版」。
+ * 桌面宿主同样用它——`app.getVersion()` 读的也是这份 `package.json`。
+ */
+const VERSION = (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string })
+  .version
 
 /**
  * `.wasm?inline` → data URL 字符串。
@@ -49,6 +57,7 @@ export default defineConfig(({ command }) => ({
    */
   define: {
     __QUA_TEST__: JSON.stringify(process.env.VITE_QUA_TEST === '1'),
+    __QUA_VERSION__: JSON.stringify(VERSION),
     /**
      * 「测试面在不在这次构建里」的**唯一**编译期判据：dev server（command === 'serve'）
      * 恒真，构建产物看 `VITE_QUA_TEST`。消费方就地写 `const DEV_SURFACE = __QUA_DEV_SURFACE__`

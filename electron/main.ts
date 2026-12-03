@@ -55,7 +55,7 @@ const DEV_URL = process.env.KB_DEV_SERVER_URL ?? null
 
 /* ------------------------------------------------------------ 名字与数据目录 */
 
-/** 显示名（菜单、About 面板）——走字典，不硬编码；菜单档位先按系统语言定，renderer 之后可用 IPC 改 */
+/** 显示名（菜单、设置·关于）——走字典，不硬编码；菜单档位先按系统语言定，renderer 之后可用 IPC 改 */
 setLocale(/^zh\b/i.test(app.getLocale()) ? 'zh' : 'en')
 const APP_NAME = t('app.name')
 /** 英文名：`app.setName()` 用这个（**不进任何文件路径**） */
@@ -65,7 +65,6 @@ const APP_ID = 'net.leay.qua'
 
 // ⚠️ 必须在任何 `getPath('userData')` 之前调用
 app.setName(APP_SLUG)
-app.setAboutPanelOptions({ applicationName: APP_NAME, applicationVersion: app.getVersion() })
 
 /**
  * ⚠️ **必须显式指定 userData**：Electron 默认拿 `productName` 当目录名，
@@ -478,14 +477,15 @@ function buildMenu(): Menu {
     {
       label: t('app.name'),
       submenu: [
-        { role: 'about', label: t('menu.item.about', { app: t('app.name') }) },
         {
-          // 菜单项**自己承载更新状态**：有新版时文案换成「有新版 0.1.0-beta.7…」。
-          // 不在启动时弹模态框——beta 用户打开应用可能是要写东西。
-          id: 'app-check-update',
-          label: updater.menuLabel(),
-          enabled: updater.menuEnabled(),
-          click: () => updater.checkNow(),
+          // 平台习惯里的「关于」只做**入口**：内容（版本、来源、更新）只有设置·关于一份。
+          // 不用 `role: 'about'` 的原生面板——那是第二份内容，且只有桌面有。
+          id: 'app-about',
+          label: t('menu.item.about', { app: t('app.name') }),
+          click: () => {
+            const w = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0]
+            w?.webContents.send('qua:open-settings', 'about')
+          },
         },
         { type: 'separator' },
         { role: 'services', label: t('menu.item.services') },
@@ -602,22 +602,23 @@ const manager = new LibraryManager({
 manager.installIpc()
 
 /**
- * 更新提示：每 5 小时问一次发布源，手动检查无视缓存。
- *
- * 菜单是**构建时快照**（同「最近的库」）：状态一变就重建，且延一拍再换 NSMenu
- * ——重建可能发生在菜单条目自己的 click 处理里，当场替换不安全。
+ * 更新：**拉取式**。设置·关于页打开时静默问一次（5 小时缓存），用户点按钮才弹框。
+ * 没有后台定时器——更新不在别处显示，跑一次也没有消费者。
  */
 const updater: Updater = createUpdater({
   userData: USER_DATA,
-  onChanged: () => setTimeout(() => Menu.setApplicationMenu(buildMenu()), 0),
-  /**
-   * 系统进度条：macOS 在 Dock 图标下、Windows 在任务栏按钮上。**渲染进程不参与**
-   * ——更新仍然只碰壳，也就不需要为一条进度开 IPC。
-   */
+  /** 系统进度条：macOS 在 Dock 图标下、Windows 在任务栏按钮上 */
   onProgress: (progress) => {
     for (const win of BrowserWindow.getAllWindows()) win.setProgressBar(progress === null ? -1 : progress)
   },
 })
+
+/**
+ * 「关于」页的两条通道：拉状态（静默）与主动检查（弹框）。
+ * 都只回一份可克隆的事实，渲染层不认识更新器内部。
+ */
+ipcMain.handle('qua:updates/status', (_e, force: unknown) => updater.refresh(force === true))
+ipcMain.handle('qua:updates/check', () => updater.checkNow())
 
 /* ------------------------------------------------------------ 选库（首次启动 / 菜单） */
 
@@ -868,7 +869,6 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(buildMenu())
     protocol.handle(ASSET_SCHEME, serveAsset)
     bootLibraries()
-    updater.start()
 
     app.on('activate', () => {
       // macOS：点 Dock 图标且没有窗口时重开最后库

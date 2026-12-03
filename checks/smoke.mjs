@@ -20398,10 +20398,11 @@ await check('M3 设置面：⌘, 开且去重；捕获键位立即生效且重�
 })
 
 /**
- * **设置四页**：同步是独立一页（连接页只放连接器定义，以后不只给同步用）；
- * `core.sync/open` 直达同步页。面已经开着时再叫一次，仍落同一张设置 tab，页名跟着换。
+ * **设置五页**：同步是独立一页（连接页只放连接器定义，以后不只给同步用）；
+ * `core.sync/open` 直达同步页；关于页在 web 上只讲身份与来源，不画更新入口。
+ * 面已经开着时再叫一次，仍落同一张设置 tab，页名跟着换。
  */
-await check('M3b 设置四页：同步独立页；core.sync/open 直达且不新开 tab', async () => {
+await check('M3b 设置五页：同步独立页；core.sync/open 直达；关于页 web 降级', async () => {
   const { ctx, page } = await freshPage(browser, base)
 
   await page.evaluate(() => window.__qua.invoke('core.sync/open'))
@@ -20443,6 +20444,20 @@ await check('M3b 设置四页：同步独立页；core.sync/open 直达且不新
   assert(again.tabs === 1, `再叫一次不新开 tab：${JSON.stringify(again)}`)
   assert(again.tab === 'sync', `再叫一次要切回同步页：${JSON.stringify(again)}`)
   assert(again.keysGone && again.connectorsGone, `离开的页身体不该留着：${JSON.stringify(again)}`)
+
+  // 关于页：身份来自构建期版本；web 没有更新桥 ⇒ 只说「网页演示版」，不画检查按钮
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'about' }))
+  await page.waitForTimeout(250)
+  const about = await page.evaluate(() => ({
+    tab: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
+    meta: document.querySelector('[data-about-meta]')?.textContent ?? '',
+    button: document.querySelector('[data-about-check]') !== null,
+    status: document.querySelector('[data-about-status]')?.textContent ?? '',
+  }))
+  assert(about.tab === 'about', `settings/open 要落关于页：${JSON.stringify(about)}`)
+  assert(about.meta.includes('版本'), `关于页要有版本行：${JSON.stringify(about)}`)
+  assert(!about.button, 'web 演示版不该画「检查更新」按钮')
+  assert(about.status.includes('网页'), `web 上状态行要说「网页演示版」：${JSON.stringify(about)}`)
 
   // web 没有同步桥：顶栏指示器不占位（配置入口仍在设置里）
   const syncHidden = await page.evaluate(() => document.getElementById('topbar-sync')?.hidden === true)

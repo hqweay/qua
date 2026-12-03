@@ -80,6 +80,23 @@ const qua = {
    * 沙箱 preload 里 `process` 是受限的多面对象，取不到时退成 unknown（不让加载失败）。
    */
   platform: typeof process === 'undefined' ? 'unknown' : process.platform,
+  /** 壳的架构（只读常量）：关于页的版本行要它 */
+  arch: typeof process === 'undefined' ? 'unknown' : process.arch,
+
+  /**
+   * 更新（设置·关于）：静默拉一份状态 / 用户主动检查（后者会弹原生框）。
+   * 返回的是可克隆的事实，页面不认识更新器内部。
+   */
+  updatesStatus: (force: boolean): Promise<unknown> => ipcRenderer.invoke('qua:updates/status', force),
+  updatesCheck: (): Promise<unknown> => ipcRenderer.invoke('qua:updates/check'),
+  /**
+   * 壳的「关于」菜单项：只做入口，打开设置·关于。
+   * 关于的内容只有一份——不再有第二套原生面板。
+   */
+  onOpenSettings: (cb: (section: string) => void): void => {
+    ipcRenderer.on('qua:open-settings', (_e, section) => cb(String(section)))
+  },
+
   /** 这个窗口订阅的是哪个库（没有库 ⇒ `status:'no-library'`，走欢迎页） */
   libraryInfo: (): Promise<unknown> => ipcRenderer.invoke('qua:library/info'),
   libraryList: (): Promise<unknown> => ipcRenderer.invoke('qua:library/list'),

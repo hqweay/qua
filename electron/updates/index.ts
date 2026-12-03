@@ -1,6 +1,6 @@
 /**
- * 更新（**通知 ＋ 应用内下载**）：问 GitHub 有没有比当前更新的发布；有就把菜单项换成
- * 「有新版 X…」，点开弹一次框，把对应平台的安装包下载到「下载」目录，再问一句
+ * 更新（**按需检查 ＋ 应用内下载**）：问 GitHub 有没有比当前更新的发布；有就把状态交给
+ * 「设置 → 关于」页，用户点下载后把对应平台的安装包下到「下载」目录，再问一句
  * 「现在退出并打开安装包吗」。
  *
  * ## 为什么不是「后台下载 → 点一下重启就换好」
@@ -14,10 +14,11 @@
  * 最后一步（拖进「应用程序」／走安装器）仍由用户完成。签名定下来以后，换掉的只是
  * 「下载 → 打开」这一段；「有没有新版」与「哪个安装包」这两份判据（`./pick.ts`）原样继续用。
  *
- * ## 只碰壳
+ * ## 拉取式，不是常驻通知
  *
- * 网络、缓存、下载、弹窗、菜单都在这里，渲染进程一行不知道：不需要 IPC、不需要新 UI 面，
- * 也就不会牵动任何界面冒烟。菜单是构建时快照 ⇒ 状态一变由调用方重建菜单。
+ * 状态只在「关于」页打开时被拉取；5 小时缓存让重复打开不额外发请求。**没有后台定时器、
+ * 没有启动检查**——更新不在别处显示，后台跑一次也没有消费者。代价是打开关于页时可能要等
+ * 一次网络；这一等由页面上的「正在处理更新…」承担，不弹框。
  */
 import { BrowserWindow, app, dialog, net, shell, type MessageBoxOptions } from 'electron'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
@@ -29,24 +30,18 @@ import { pickLatest, type UpdateCheck } from './pick.ts'
 /**
  * 发布源：本仓公开的 Releases。
  *
- * 不带 token：未认证的限流是 60 次/小时（按来源 IP），而检查节奏是 5 小时一次（外加手动）
- * ——用不到凭据，也就不在用户机器上放一个 token。未发布的版本未认证看不见，正好让「发布动作在
- * 人手上」这条口径不需要额外机制。
+ * 不带 token：未认证的限流是 60 次/小时（按来源 IP），而缓存新鲜期是 5 小时
+ * ——用不到凭据，也就不在用户机器上放一个 token。未发布的版本未认证看不见，正好让
+ * 「发布动作在人手上」这条口径不需要额外机制。
  */
 const FEED_URL = 'https://api.github.com/repos/hqweay/qua/releases?per_page=20'
 
-/** 后台检查的节奏 */
-const INTERVAL_MS = 5 * 60 * 60 * 1000
-
-/** 缓存新鲜期＝检查节奏：重启应用不额外发请求（否则一天点十次就烧完限流） */
-const CACHE_TTL_MS = INTERVAL_MS
-
-/** 启动后等一拍再问：别和首屏抢网络 */
-const START_DELAY_MS = Number(process.env.QUA_UPDATE_DELAY_MS ?? 30_000)
+/** 缓存新鲜期：打开关于页时先信 5 小时内的结果，重启／反复打开不反复发请求 */
+const CACHE_TTL_MS = 5 * 60 * 60 * 1000
 
 /**
  * 自检注入点（只有 `checks/electron-smoke.mjs` 用）：一个 releases 载荷文件，替代网络。
- * 有了它，「检查 → 判定 → 菜单文案」这条链能整条验，且不依赖外网。
+ * 有了它，「检查 → 判定 → 页面状态」这条链能整条验，且不依赖外网。
  */
 const FEED_FIXTURE = process.env.QUA_UPDATE_FEED ?? ''
 
@@ -67,23 +62,34 @@ interface Cache {
 /** 一次可安装的更新（`pickLatest` 的 available 分支） */
 type Available = Extract<UpdateCheck, { kind: 'available' }>
 
+/** 「关于」页要的那一份事实：身份 ＋ 这一次检查的结果 */
+export interface UpdaterStatus {
+  current: string
+  platform: string
+  arch: string
+  state: 'idle' | 'checking' | 'uptodate' | 'available' | 'downloading' | 'ready' | 'unavailable'
+  /** 有新版时的版本号（下载中／已下载也带着） */
+  next?: string
+  /** 下载进度百分数（0..100） */
+  percent?: number
+  /** 这一次结论对应的检查时刻（缓存命中时是缓存时刻） */
+  checkedAt?: number
+  /** 检查失败的原因（只给排障看，页面只说「现在检查不了」） */
+  error?: string
+}
+
 export interface Updater {
-  /** 启动后台检查：等一拍 + 之后每 `INTERVAL_MS` 一次 */
-  start(): void
-  /** 用户从菜单点的：没查过就查，有新版就弹框，已下载就问装不装 */
-  checkNow(): void
-  /** 菜单项文案（有新版／下载中／已下载时带状态） */
-  menuLabel(): string
-  /** 检查或下载中置灰：点了没反应比变灰更糟 */
-  menuEnabled(): boolean
+  /** 静默查一次（不弹框）；`force` 为真时绕过缓存。页面打开时用 */
+  refresh(force: boolean): Promise<UpdaterStatus>
+  /** 用户主动点的：查完／下载完／装不装的询问都走原生框；返回收尾后的状态 */
+  checkNow(): Promise<UpdaterStatus>
   /** 当前下载进度（0..1）；没有下载时为 null——新建窗口据此补上系统进度条 */
   progress(): number | null
 }
 
 export function createUpdater(opts: {
   userData: string
-  onChanged: () => void
-  /** 系统进度条（Dock／任务栏）；`null` ＝收掉。渲染进程不参与，也就不需要 IPC */
+  /** 系统进度条（Dock／任务栏）；`null` ＝收掉 */
   onProgress?: (progress: number | null) => void
 }): Updater {
   const cacheDir = join(opts.userData, 'cache')
@@ -97,25 +103,27 @@ export function createUpdater(opts: {
   /** 下载进度百分数；`null` ＝没在下载 */
   let percent: number | null = null
   let busy = false
-  /** 「装不装」那个框已经开着：菜单在模态框开着时仍可能被点，别叠第二张 */
+  /** 「装不装」那个框已经开着：页面按钮可能被重复点，别叠第二张 */
   let prompting = false
-  let timer: ReturnType<typeof setInterval> | null = null
+  /** 最近一次检查的落点：有值表示「查过了」，`error` 为空表示是一次成功结论 */
+  let lastAt: number | null = null
+  let lastError: string | null = null
 
-  function readCache(): unknown | null {
+  function readCache(): Cache | null {
     try {
       const raw = JSON.parse(readFileSync(cachePath, 'utf8')) as Partial<Cache>
       if (typeof raw.checkedAt !== 'number' || Date.now() - raw.checkedAt > CACHE_TTL_MS) return null
-      return Array.isArray(raw.releases) ? raw.releases : null
+      return Array.isArray(raw.releases) ? { checkedAt: raw.checkedAt, releases: raw.releases } : null
     } catch {
       // 没有缓存 / 读坏了 / 旧格式：都按「没有缓存」处理，不是错误
       return null
     }
   }
 
-  function writeCache(releases: unknown): void {
+  function writeCache(releases: unknown, checkedAt: number): void {
     try {
       mkdirSync(cacheDir, { recursive: true })
-      const cache: Cache = { checkedAt: Date.now(), releases }
+      const cache: Cache = { checkedAt, releases }
       writeFileSync(cachePath, JSON.stringify(cache))
     } catch (e) {
       // 缓存写不进去只影响「下次少发一个请求」，不影响这次结论
@@ -128,7 +136,7 @@ export function createUpdater(opts: {
       /**
        * 自检注入：读一份本地载荷替代网络。**刻意让出一次宏任务**——
        * 网络本来就是异步的；注入若比真实路径快成同步，自检看到的时序在真机上不存在
-       * （状态和首帧一起落地，于是「状态变了要重建菜单」这条断言变成恒绿）。
+       * （状态和首帧一起落地，于是「状态变了页面要重画」这条断言变成恒绿）。
        */
       await new Promise((resolve) => setTimeout(resolve, 50))
       return JSON.parse(readFileSync(FEED_FIXTURE, 'utf8'))
@@ -158,32 +166,56 @@ export function createUpdater(opts: {
     }
   }
 
-  async function run(manual: boolean): Promise<void> {
-    if (busy) return
+  /** 页面要的那一份事实。状态优先级：正在下载 → 已下载 → 有新版 → 检查中 → 上次结论 */
+  function snapshot(): UpdaterStatus {
+    const base = {
+      current: app.getVersion(),
+      platform: process.platform,
+      arch: process.arch,
+      checkedAt: lastAt ?? undefined,
+    }
+    if (percent !== null) return { ...base, state: 'downloading', next: latest?.next, percent }
+    if (downloaded) return { ...base, state: 'ready', next: downloaded.version }
+    if (latest) return { ...base, state: 'available', next: latest.next }
+    if (busy) return { ...base, state: 'checking' }
+    if (lastError) return { ...base, state: 'unavailable', error: lastError }
+    if (lastAt !== null) return { ...base, state: 'uptodate' }
+    return { ...base, state: 'idle' }
+  }
+
+  /**
+   * 一次检查。`present` 决定要不要弹框（用户主动点）；`useCache` 决定要不要信 5 小时内的结果。
+   * 两条分开，是因为「打开页面静默拉一次」与「点按钮问一次现在的事实」是两种意图。
+   */
+  async function run(opts2: { present: boolean; useCache: boolean }): Promise<UpdaterStatus> {
+    if (busy) return snapshot()
     busy = true
-    opts.onChanged()
     try {
-      // 手动检查绕过缓存：用户按了就要问一次现在的事实
-      const cached = manual ? null : readCache()
+      const cached = opts2.useCache ? readCache() : null
       let releases: unknown
+      let checkedAt: number
       if (cached) {
-        releases = cached
+        releases = cached.releases
+        checkedAt = cached.checkedAt
       } else {
+        checkedAt = Date.now()
         try {
           releases = await load()
         } catch (e) {
-          console.warn('[updates] release feed failed', e instanceof Error ? e.message : String(e))
-          // 后台检查失败是**静默**的（连不上不是新闻）；只有用户主动问才说出来
-          if (manual) await sayUnavailable()
-          return
+          lastError = e instanceof Error ? e.message : String(e)
+          lastAt = checkedAt
+          // 静默拉取失败是**静默**的（页面只显示「现在检查不了」）；用户主动问才弹框说明
+          if (opts2.present) await sayUnavailable()
+          return snapshot()
         }
-        writeCache(releases)
+        writeCache(releases, checkedAt)
       }
 
       const result = pickLatest(releases, app.getVersion(), target)
-      // 状态只在这里落地；菜单的重建统一归 `finally`（一处宣布，两处状态不再各喊一次）
+      lastAt = checkedAt
+      lastError = result.kind === 'unavailable' ? result.reason : null
+      // 状态只在这里落地；换版本时旧安装包的「已下载」不再算数
       if (result.kind === 'available') {
-        // 换了新版本 ⇒ 之前下好的那份就不算数了（菜单不该把旧包的「已下载」挂在新版本上）
         if (!latest || latest.next !== result.next) reuseDownload(result)
         latest = result
       } else {
@@ -191,14 +223,14 @@ export function createUpdater(opts: {
         downloaded = null
       }
       // 走到这里才轮到「用户主动问」：已经下好的直接问装不装，别让他再点一次下载
-      if (manual) {
+      if (opts2.present) {
         if (downloaded) await promptInstall()
         else await report(result)
       }
     } finally {
       busy = false
-      opts.onChanged()
     }
+    return snapshot()
   }
 
   async function ask(options: MessageBoxOptions): Promise<Electron.MessageBoxReturnValue> {
@@ -267,11 +299,10 @@ export function createUpdater(opts: {
 
   async function beginDownload(result: Available): Promise<void> {
     // 注意：这里**不能**看 `busy`——`report` 是在「检查」那一笔还没收尾时调用它的，
-    // 那一刻 busy 必然为真。重入由菜单置灰＋原生模态框挡住，不靠这个标志。
+    // 那一刻 busy 必然为真。重入由页面按钮置灰＋原生模态框挡住，不靠这个标志。
     if (!result.asset) return
     busy = true
     percent = 0
-    opts.onChanged()
     opts.onProgress?.(0)
 
     let path: string
@@ -283,7 +314,6 @@ export function createUpdater(opts: {
           const next = p.total > 0 ? Math.min(100, Math.floor((p.received / p.total) * 100)) : 0
           if (next === percent) return
           percent = next
-          opts.onChanged()
           opts.onProgress?.(next / 100)
         },
       })
@@ -292,7 +322,6 @@ export function createUpdater(opts: {
       console.warn('[updates] download failed', reason)
       busy = false
       percent = null
-      opts.onChanged()
       opts.onProgress?.(null)
       const r = await ask({
         type: 'warning',
@@ -311,7 +340,6 @@ export function createUpdater(opts: {
     busy = false
     percent = null
     downloaded = { version: result.next, path }
-    opts.onChanged()
     opts.onProgress?.(null)
     await promptInstall()
   }
@@ -336,10 +364,9 @@ export function createUpdater(opts: {
       // 先打开安装包再退出：打开失败就留在应用里把原因说清楚，不制造「应用没了、包也没开」的死局
       const err = await shell.openPath(d.path)
       if (err) {
-        // 文件被用户挪走/删掉：把「已下载」状态作废，下次点菜单会重新下载，而不是永远卡在这个死路
+        // 文件被用户挪走/删掉：把「已下载」状态作废，下次点会重新下载，而不是永远卡在这个死路
         if (!existsSync(d.path)) {
           downloaded = null
-          opts.onChanged()
         }
         await ask({
           type: 'warning',
@@ -357,31 +384,21 @@ export function createUpdater(opts: {
   }
 
   return {
-    start(): void {
-      if (timer) return
-      setTimeout(() => void run(false), START_DELAY_MS)
-      timer = setInterval(() => void run(false), INTERVAL_MS)
+    refresh(force: boolean): Promise<UpdaterStatus> {
+      if (busy) return Promise.resolve(snapshot())
+      return run({ present: false, useCache: !force })
     },
-    checkNow(): void {
-      if (busy) return
+    async checkNow(): Promise<UpdaterStatus> {
+      if (busy) return snapshot()
       if (downloaded) {
-        void promptInstall()
-        return
+        await promptInstall()
+        return snapshot()
       }
       if (latest) {
-        void report(latest)
-        return
+        await report(latest)
+        return snapshot()
       }
-      void run(true)
-    },
-    menuLabel(): string {
-      if (percent !== null) return t('menu.item.updateDownloading', { percent: String(percent) })
-      if (downloaded) return t('menu.item.updateReady', { version: downloaded.version })
-      if (latest) return t('menu.item.updateAvailable', { version: latest.next })
-      return t('menu.item.checkUpdate')
-    },
-    menuEnabled(): boolean {
-      return !busy
+      return run({ present: true, useCache: false })
     },
     progress(): number | null {
       return percent === null ? null : percent / 100
