@@ -1530,6 +1530,8 @@ async function joinReset(): Promise<{ ok: true; backupKey: string | null } | { o
   device.prefs.journalMounts = []
   device.prefs.mountViews = {}
   swapWorkspace(joinWorkspace(), false)
+  // 换成了「只有今天一行」的新工作区：整库标记必须作废，下一次同步才会重新装全
+  wholeForestLoaded = false
   const r = await forceReplaceNow()
   if (!r.ok) return { ok: false, message: t('ui.sync.joinResetFailed', { message: errText(r.error) }) }
   bootState.notice = null
@@ -1726,6 +1728,11 @@ async function runSyncOnce(): Promise<
     }
     hasSyncedBefore = true
     /**
+     * **push 前装全整库**：工作集只装首屏，而包/快照的读面是整库。
+     * 不装：只把首屏装载过的块发上去，接收方看起来就是「同步缺内容」。
+     */
+    if (!(await loadWholeForestForSync())) return { ok: false, reason: 'forest-load' }
+    /**
      * **时钟从簿记的水位接上，写入者 id 用库级的**：重启后不回零（慢时钟设备才不会
      * 永远判输），tie-break 也不会因为两个库共用装机 deviceId 而撞车。
      * 引擎在 push 后把 tick 的水位写回簿记（见 `BookkeepingDelta.hlc`）。
@@ -1808,6 +1815,41 @@ async function runSyncOnce(): Promise<
 
 
 /**
+ * **同步前把整库装进工作集**（每会话一次，返回能不能同步）。
+ *
+ * 工作集按首屏装载，而引擎的读面是「一片完整的森林」：只拿已加载的块去算格，
+ * 没加载的块不会进包、进快照——接收方看到的就是「同步缺内容」。
+ *
+ * 装法：顶层根分批 `doc`（主进程单次上限 512，这里用更小的批以限制单次回包）；
+ * 子树含软删块，`markChildrenKnown` 把「这一窗读到底」告诉工作集。
+ * 装一次后本会话不再装：之后的编辑都发生在已加载的块上，增量比较足够。
+ *
+ * 代价：第一次同步的读量 = 整库。这与同步本身的成本同阶（push 要为整库算格），
+ * 但大库首轮会有一次内存峰值——真正的长期解是「同步直接从库里流式读格」，
+ * 那是另一条读面；在那之前，宁可慢/占用，也不能静默只同步首屏。
+ */
+async function loadWholeForestForSync(): Promise<boolean> {
+  if (wholeForestLoaded) return true
+  if (!libraryClient || !workset) {
+    // web／种子：模型本来就是整库，没有「装载」这回事
+    wholeForestLoaded = true
+    return true
+  }
+  const roots = await libraryClient.roots()
+  if (roots.status !== 'ok') return false
+  const BATCH = 100
+  for (let i = 0; i < roots.value.length; i += BATCH) {
+    const ids = roots.value.slice(i, i + BATCH)
+    const r = await libraryClient.doc(ids)
+    if (r.status !== 'ok') return false
+    workset.loadDoc(r.value.rows, ids)
+    workset.markChildrenKnown([...ids, ...blockRowIds(r.value.rows)])
+  }
+  wholeForestLoaded = true
+  return true
+}
+
+/**
  * **造引擎**（四个端口里三个走 IPC，一个接本地库）。
  *
  * `LocalLibrary` 是唯一不跨进程的那个：模型就在这一层。
@@ -1848,6 +1890,13 @@ function buildSyncEngine(bridge: NonNullable<typeof LIBRARY_BRIDGE>): SyncEngine
 
 /** 从没同步过（冷启动要 bootstrap） */
 let hasSyncedBefore = false
+/**
+ * **本会话是否已把整库装进工作集**（见 `loadWholeForestForSync`）。
+ *
+ * 工作集按首屏装载；而同步的读面是「整库」。第一次同步前整装一次，
+ * 之后本会话的改动都发生在已加载的块上，增量同步按格比较即可。
+ */
+let wholeForestLoaded = false
 /** 距上一次快照又攒了几个包 */
 let packsSinceSnapshot = 0
 /**

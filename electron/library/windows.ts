@@ -34,7 +34,7 @@ import {
   handleStorePut,
   type SyncIpcDeps,
 } from '../sync/ipc-handlers.ts'
-import { clearBookkeeping } from './sync-store.ts'
+import { clearBookkeeping, hasBookkeeping } from './sync-store.ts'
 import {
   DB_SCHEMA_VERSION,
   MANIFEST_FILE,
@@ -254,6 +254,7 @@ export class LibraryManager {
        * 这里是唯一有 session.db 的地方，清表在装配层做，service 只判「该不该清」。
        */
       resetBookkeeping: () => clearBookkeeping(session.db),
+      hasBookkeeping: () => hasBookkeeping(session.db),
     })
     /**
      * **启动时用钥匙串自动解锁**：钥匙串里有这份库的 RK 就直接解出来缓存，

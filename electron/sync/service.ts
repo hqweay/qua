@@ -149,6 +149,8 @@ export class SyncService {
   private readonly setSetting: (key: string, value: string) => void
   /** 远端世代换了：清掉本地同步簿记（装配层操作库 db） */
   private readonly resetBookkeeping: () => void
+  /** 本地簿记是否非空（判「没记过世代的那份缓存要不要作废」） */
+  private readonly hasBookkeeping: () => boolean
 
   constructor(args: {
     libraryDir: string
@@ -157,6 +159,7 @@ export class SyncService {
     getSetting: (key: string) => string | null
     setSetting: (key: string, value: string) => void
     resetBookkeeping: () => void
+    hasBookkeeping: () => boolean
   }) {
     this.libraryDir = args.libraryDir
     this.userDataDir = args.userDataDir
@@ -164,6 +167,7 @@ export class SyncService {
     this.getSetting = args.getSetting
     this.setSetting = args.setSetting
     this.resetBookkeeping = args.resetBookkeeping
+    this.hasBookkeeping = args.hasBookkeeping
   }
 
   /** 这个库的 S3 非密钥配置（没配 ⇒ `null`） */
@@ -369,12 +373,17 @@ export class SyncService {
         meta = { v: 1, id: meta.id, gen }
       }
       /**
-       * **世代不匹配 ⇒ 本地簿记作废**：桶被清/换桶后 meta 换了 gen，
+       * **世代对不上 ⇒ 本地簿记作废**：桶被清/换桶后 meta 换了 gen，
        * 本地 hash/游标/时钟是对旧世代的缓存，留着会让 push 误判「没变」而静默不推。
-       * 本机没记过 gen（首次加入）不算换过——那份簿记本来就是空的。
+       *
+       * 「本机没记过 gen」不能一律当成「首次加入」：从旧版本升级上来时，
+       * 簿记里已经有一批「发过」的 hash，而那份远端可能被清过、或被错误前缀写坏。
+       * 判据是**本地簿记空不空**——空的是新库/刚加入（不用清），非空的是来路不明的缓存。
        */
       const knownGen = this.getSetting(META_GEN_SETTING)
-      if (knownGen !== null && knownGen !== '' && knownGen !== meta.gen) {
+      if (knownGen === null || knownGen === '') {
+        if (this.hasBookkeeping()) this.resetBookkeeping()
+      } else if (knownGen !== meta.gen) {
         this.resetBookkeeping()
       }
       this.setSetting(META_GEN_SETTING, meta.gen)

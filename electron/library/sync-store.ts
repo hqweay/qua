@@ -103,6 +103,25 @@ export function writeOwnSeq(db: Db, seq: number): void {
 }
 
 /**
+ * **本地有没有同步簿记**（值哈希／游标／序号任一非空）。
+ *
+ * 用途：远端 meta 存在但本机从没记过它的世代时，判断这份簿记是「新库的空账」
+ * 还是「对某个更早远端的缓存」。后者必须作废——否则 push 会把旧 hash 当成
+ * 「这些值还在远端」而静默不推。
+ */
+export function hasBookkeeping(db: Db): boolean {
+  const row = db
+    .prepare(
+      `select
+         (select count(*) from ${DB_TABLES.syncCellVersion}) +
+         (select count(*) from ${DB_TABLES.syncPackCtx}) +
+         coalesce((select own_seq from ${DB_TABLES.syncClock} where id = 1), 0) as n`,
+    )
+    .get() as { n: number } | undefined
+  return (Number(row?.n) || 0) > 0
+}
+
+/**
  * **整份作废本地同步簿记**（远端 meta 换世代时调）。
  *
  * 三张表都是远端状态的推导缓存：世代一换，hash/游标/时钟全陈旧，

@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openLibraryDb } from '../electron/library/sqlite.ts'
-import { cellVersionStore, clearBookkeeping, packCtxLookup, readClock, readCursors, readOwnSeq, writeClock, writeOwnSeq, writePackCtx } from '../electron/library/sync-store.ts'
+import { cellVersionStore, clearBookkeeping, hasBookkeeping, packCtxLookup, readClock, readCursors, readOwnSeq, writeClock, writeOwnSeq, writePackCtx } from '../electron/library/sync-store.ts'
 import { handleBookFlush, handleBookLoad } from '../electron/sync/ipc-handlers.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import type { Db } from '../electron/library/sqlite.ts'
@@ -155,6 +155,19 @@ test('book load/flush 往返：ownSeq / valueHashes / hlc 经真 SQLite 不丢',
   assert.equal(loaded.ownSeq, 3)
   assert.deepEqual(loaded.hlc, { wall: 5000, counter: 9 })
   assert.equal(loaded.valueHashes['b:b1#content'], 'deadbeef')
+  db.close()
+})
+
+test('hasBookkeeping：三张缓存表任一有内容就为真，清空后为假', () => {
+  const file = tmpDb()
+  const db = opened(file)
+  assert.equal(hasBookkeeping(db), false, '全新库 ⇒ 空账')
+  writeOwnSeq(db, 1)
+  assert.equal(hasBookkeeping(db), true, '写过序号也算')
+  clearBookkeeping(db)
+  assert.equal(hasBookkeeping(db), false)
+  writePackCtx(db, 'a', 1, {})
+  assert.equal(hasBookkeeping(db), true, '收到过包也算')
   db.close()
 })
 
