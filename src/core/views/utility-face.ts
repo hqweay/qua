@@ -11,7 +11,7 @@
  */
 import type { MsgId } from '../infra/msg.ts'
 
-export type UtilityFaceId = 'search' | 'settings'
+export type UtilityFaceId = 'search' | 'settings' | 'sync'
 
 export interface UtilityFaceDecl {
   id: UtilityFaceId
@@ -29,6 +29,13 @@ export interface UtilityFaceDecl {
 export const UTILITY_FACES: readonly UtilityFaceDecl[] = [
   { id: 'search', icon: 'lucide:search', label: 'ui.surface.search', slot: true },
   { id: 'settings', icon: 'lucide:settings', label: 'ui.surface.settings' },
+  /**
+   * 同步面：**库态**（选哪个桶跟库走），与设置面（几乎全是设备态）不是同一种东西。
+   *
+   * 为什么不塞进设置面：同步有「状态 → 下一步」的流程（先选连接器、再生成钥匙、
+   * 才能同步），挤在设置里会让那个面同时装「这台机器怎么看」与「这个库往哪同步」。
+   */
+  { id: 'sync', icon: 'lucide:refresh-cw', label: 'ui.surface.sync' },
 ]
 
 export function isUtilityFaceId(v: unknown): v is UtilityFaceId {

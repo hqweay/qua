@@ -43,6 +43,18 @@ export interface LibraryBridge {
   ): Promise<unknown>
 
   /**
+   * **同步**（钥匙与一次同步）。全部在主进程——密钥不进渲染层。
+   *
+   * 返回值形状由主进程定（`SyncStatus`／`UnlockResult`／…）；
+   * 这里是 `unknown`，渲染层用 `sync-bridge.ts` 折成它认识的那份。
+   */
+  syncStatus?(): Promise<unknown>
+  syncCreateKey?(): Promise<unknown>
+  syncUnlock?(code: string): Promise<unknown>
+  syncExportKey?(): Promise<unknown>
+  syncNow?(): Promise<unknown>
+
+  /**
    * 全文检索查询。`match` 由渲染层编译（含列过滤与 phrase），主进程只把它当参数绑定。
    * 返回 `blockId` ＋ BM25 分数；路径、片段、软删过滤都归渲染层。
    */

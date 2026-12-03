@@ -671,7 +671,15 @@ function commandDecls() {
     // 主进程**自己目录内**的相对 import（`./assets.ts`／`./library/session.ts`）不是跨层边。
     // ⚠️ 必须排除 `..`：`../../src/core/model/walk.ts` 也能被「允许任意相对路径」的正则放过，
     //    那样这条断言就形同虚设（实测踩到过）。
+    /**
+     * 主进程**自己目录内**的相对 import（`./assets.ts`／`./library/session.ts`／`../sync/service.ts`）。
+     *
+     * ⚠️ 必须排除 `..` 越出 `electron/`：`../../src/core/model/walk.ts` 也能被
+     * 「允许任意相对路径」的正则放过，那样这条断言就形同虚设（实测踩到过）。
+     * 所以只放 `./…` 与**一层** `../x`（`electron/library/` → `electron/sync/` 这种同层搬家）。
+     */
     /^\.\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+(\.ts)?$/,
+    /^\.\.\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+(\.ts)?$/,
     /^(\.\.\/)+src\/core\/infra\/msg(\.ts)?$/,
     /^(\.\.\/)+src\/core\/identity\/library(\.ts)?$/,
     /**

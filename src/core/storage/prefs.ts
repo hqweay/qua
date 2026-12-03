@@ -89,6 +89,13 @@ export interface Prefs {
    */
   libraryKeys: Record<string, string | null>
   /**
+   * **这个库同步到哪**（库态）：连接器 id。
+   *
+   * 与 `libraryKeys` 同层：它回答「这个库往哪个桶去」，跟着库走。
+   * 留设备的话，同一台机器打开另一个库会继承上一个库的选择——最难查的一类错。
+   */
+  syncConnector?: string
+  /**
    * 命令面板「最近执行」的名单（设备态：这一台机器上跑过什么，不进库、不参与同步）。
    * 只记**从面板成功执行**的命令名，最新在前、去重封顶；形状归 `normalizePrefs`。
    */
@@ -235,6 +242,7 @@ export const DEFAULT_PREFS: Prefs = {
   badgeOpen: false,
   keys: {},
   libraryKeys: {},
+  syncConnector: undefined,
   recentCommands: [],
   recentIcons: [],
   recentColors: [],

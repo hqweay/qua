@@ -142,6 +142,20 @@ const qua = {
   getSetting: (key: string): Promise<unknown> => ipcRenderer.invoke('qua:settings/get', key),
   setSetting: (key: string, value: string): Promise<unknown> => ipcRenderer.invoke('qua:settings/set', key, value),
 
+  /**
+   * **同步**（钥匙与一次同步）。
+   *
+   * 为什么全在主进程：密钥不进渲染层（这是同步的一条安全边界）。
+   * 渲染层只说「生成 / 解锁 / 同步」，拿回来的是**状态与错误码**，不是密钥本身。
+   * 唯一的例外是 `recoveryCode`：用户必须看到它一次才能保存——那是一次性展示，
+   * 拿到之后渲染层只用来显示，不参与任何加解密。
+   */
+  syncStatus: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/status'),
+  syncCreateKey: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/create-key'),
+  syncUnlock: (code: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/unlock', code),
+  syncExportKey: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/export-key'),
+  syncNow: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/now'),
+
   /** 资产（内容寻址；字节走 ArrayBuffer；地址由主进程的 `qua-asset://` 协议接住） */
   assetIndex: (): Promise<unknown> => ipcRenderer.invoke('qua:assets/index'),
   assetPut: (bytes: ArrayBuffer, mime: string, dims?: { w?: number; h?: number }): Promise<unknown> =>

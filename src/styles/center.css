@@ -839,3 +839,85 @@
 .settings-connectors-empty {
   margin: 0;
 }
+
+/* ---------------------------------------------------------------- 同步面 */
+/* 纸面一档：常驻、不自己消失 ⇒ low 影与结构线，不用浮层那套 */
+.sync-face {
+  max-width: 640px;
+  padding: var(--ui-gap-5) var(--ui-doc-pad) var(--ui-gap-7);
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-6);
+}
+.sync-sec {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+}
+.sync-sec-title {
+  margin: 0;
+  font-size: var(--ui-fs-md);
+  font-weight: 600;
+  color: var(--ui-text);
+}
+.sync-hint {
+  margin: 0;
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-tertiary);
+}
+/* 三种提示各一个语义槽：警告要能被一眼看见，成功不要抢注意力 */
+.sync-hint--warn {
+  color: var(--ui-danger);
+}
+.sync-hint--ok {
+  color: var(--ui-text-secondary);
+}
+.sync-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+}
+.sync-label {
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
+}
+.sync-select {
+  max-width: 100%;
+}
+/* 主按钮：一屏里只有一个「现在该做的那件事」 */
+.sync-primary {
+  align-self: flex-start;
+}
+.sync-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+}
+/* 恢复码：等宽、可选中、留足行高 —— 用户要把它抄到纸上或密码管理器里 */
+.sync-recovery {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  padding: var(--ui-gap-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-sunken);
+}
+.sync-recovery-code {
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-sm);
+  letter-spacing: 0.06em;
+  line-height: 1.8;
+  word-break: break-all;
+  user-select: all;
+  color: var(--ui-text);
+}
+.sync-unlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+}
+.sync-unlock-input {
+  font-family: var(--ui-font-mono);
+  resize: vertical;
+}

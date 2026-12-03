@@ -1,0 +1,201 @@
+/**
+ * **同步服务**（主进程）：把「钥匙 ＋ 连接器 ＋ 引擎」收成一个有状态的对象。
+ *
+ * ## 一句话
+ *
+ * 一次同步 ＝ 拿到 RK（钥匙串或刚解锁）→ 从连接器造一个 `S3Store` → 引擎 push／pull。
+ * 本文件是唯一知道「钥匙从哪来、桶在哪」的地方。
+ *
+ * ## 三条口径
+ *
+ * 1. **RK 只在主进程内存里**：进渲染层的只有「有没有解锁」这个布尔。
+ * 2. **解锁一次，本次会话有效**：RK 缓存在这里；进程退出即消失（钥匙串那份是持久路径）。
+ * 3. **同步是「尽力」的**：网络失败不抛到 UI，返回 `{ok:false, reason}`——
+ *    同步失败不是应用故障，用户要能继续写。
+ *
+ * ## 为什么状态要「推导」而不是「存」
+ *
+ * `status()` 每次从事实现算（有钥匙状态吗、解开了吗、连接器可用吗）。
+ * 存一个「已启用」布尔会在钥匙被删、连接器被删之后与事实分叉——
+ * 用户会看到一个「已启用」却什么都不发生的界面。
+ */
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import type { LibraryKeyState } from './keys.ts'
+import { createLibraryKey, unlockWithCode, exportKey, type UnlockResult } from './keys.ts'
+import { clearKeychain, keychainStatus, readKeyState, readKeychain, writeKeychain, writeKeyState } from './key-store.ts'
+import type { S3Config } from './s3-store.ts'
+import { S3Store } from './s3-store.ts'
+import type { ConnectorState } from '../../src/core/connectors/connectors.ts'
+import { resolveConnector, type ResolveResult } from '../../src/core/connectors/connectors.ts'
+import { s3ConfigOf } from './connector-s3.ts'
+
+/** 一次同步的结果（给 UI 的形状：不抛异常） */
+export type SyncRunResult = { ok: true; packs: number; ops: number } | { ok: false; reason: string }
+
+/** 主进程侧的同步状态（**不含 RK**） */
+export interface SyncStatus {
+  /** 这个库有没有钥匙状态文件 */
+  hasKeyState: boolean
+  /** 本次会话里 RK 解开了没有 */
+  unlocked: boolean
+  /** 钥匙串可用性（退化时 UI 要警告） */
+  keychain: { secure: boolean; backend: string }
+  /** 上次同步时刻（毫秒）；`null` ＝ 本次会话没同步过 */
+  lastSyncAt: number | null
+}
+
+/**
+ * **同步服务**。
+ *
+ * 依赖注入而不是自己取路径：主进程装配时给库目录与用户数据目录，
+ * 单测里可以给临时目录。本类不认识 `app.getPath`。
+ */
+export class SyncService {
+  private readonly libraryDir: string
+  private readonly userDataDir: string
+  private readonly libraryId: string
+  private readonly connectors: () => ConnectorState
+  private readonly selectedConnector: () => string | undefined
+  /** 注入的同步动作（真正跑引擎的那一段；由装配层给，因为引擎要库的读写面） */
+  private readonly runSync: (cfg: S3Config, rootKey: Uint8Array) => Promise<{ packs: number; ops: number }>
+
+  /** 本次会话解开的 RK（进程退出即消失） */
+  private rootKey: Uint8Array | null = null
+  private lastSyncAt: number | null = null
+
+  constructor(args: {
+    libraryDir: string
+    userDataDir: string
+    libraryId: string
+    connectors: () => ConnectorState
+    selectedConnector: () => string | undefined
+    runSync: (cfg: S3Config, rootKey: Uint8Array) => Promise<{ packs: number; ops: number }>
+  }) {
+    this.libraryDir = args.libraryDir
+    this.userDataDir = args.userDataDir
+    this.libraryId = args.libraryId
+    this.connectors = args.connectors
+    this.selectedConnector = args.selectedConnector
+    this.runSync = args.runSync
+  }
+
+  /** 钥匙状态文件（`sync-key.json`）；没有 ⇒ 这个库还没生成过钥匙 */
+  keyState(): LibraryKeyState | null {
+    return readKeyState(this.libraryDir)
+  }
+
+  /**
+   * **启动时尝试用钥匙串自动解锁**。
+   *
+   * 这是「用户不需要记住任何东西」的实现点：钥匙串里有那份 RK，
+   * 打开应用就自动解开，用户全程没有输入。
+   */
+  tryKeychainUnlock(): boolean {
+    if (this.rootKey) return true
+    const key = readKeychain({ userDataDir: this.userDataDir }, this.libraryId)
+    if (!key) return false
+    this.rootKey = key
+    return true
+  }
+
+  status(): SyncStatus {
+    return {
+      hasKeyState: this.keyState() !== null,
+      unlocked: this.rootKey !== null,
+      keychain: keychainStatus(),
+      lastSyncAt: this.lastSyncAt,
+    }
+  }
+
+  /**
+   * **生成钥匙**：写库目录状态 ＋ 写钥匙串 ＋ 缓存 RK。
+   *
+   * 返回恢复码——**这是唯一一次**能拿到它（之后只能从钥匙串导出）。
+   */
+  async createKey(now: number): Promise<{ recoveryCode: string } | { error: string }> {
+    if (this.keyState()) return { error: 'key-exists' }
+    const { rootKey, state, recoveryCode } = await createLibraryKey(now)
+    writeKeyState(this.libraryDir, state)
+    // 钥匙串写失败不是致命：用户手里还有恢复码，下次可以解锁
+    writeKeychain({ userDataDir: this.userDataDir }, this.libraryId, rootKey)
+    this.rootKey = rootKey
+    return { recoveryCode }
+  }
+
+  /**
+   * **解锁**：用恢复码（或导出的密钥）解回 RK。
+   *
+   * 解开之后**写进钥匙串**——下次打开就不用再输。这是「一次输入，长期无感」的实现。
+   */
+  async unlock(code: string): Promise<UnlockResult> {
+    const state = this.keyState()
+    if (!state) return { ok: false, reason: 'wrong-code' }
+    const r = await unlockWithCode(state, code)
+    if (!r.ok) return r
+    this.rootKey = r.rootKey
+    writeKeychain({ userDataDir: this.userDataDir }, this.libraryId, r.rootKey)
+    return r
+  }
+
+  /**
+   * **导出当前钥匙**（给用户复制到密码管理器）。
+   *
+   * 返回一份 JSON 文本：`{v, kid, code, key, createdAt}`。
+   * 没有解锁 ⇒ `null`（导出需要 RK 才能算恢复码）。
+   */
+  exportKey(): string | null {
+    if (!this.rootKey) return null
+    return JSON.stringify(exportKey(this.rootKey, Date.now()), null, 2)
+  }
+
+  /** 这个库选中的连接器解析结果（UI 要据此判「连接器坏了」） */
+  resolvedConnector(): ResolveResult | undefined {
+    const id = this.selectedConnector()
+    if (!id) return undefined
+    return resolveConnector(this.connectors(), { connectorId: id })
+  }
+
+  /**
+   * **跑一次同步**。
+   *
+   * 前置全在这里拦（钥匙没解开、连接器不可用）——返回错误码而不是抛：
+   * 同步失败不是应用故障。
+   */
+  async syncNow(): Promise<SyncRunResult> {
+    if (!this.rootKey) return { ok: false, reason: 'locked' }
+    const resolved = this.resolvedConnector()
+    if (!resolved) return { ok: false, reason: 'no-connector' }
+    if (!resolved.ok) return { ok: false, reason: `connector-${resolved.reason}` }
+    const cfg = s3ConfigOf(resolved.value.record, resolved.value.secrets)
+    try {
+      const r = await this.runSync(cfg, this.rootKey)
+      this.lastSyncAt = Date.now()
+      return { ok: true, packs: r.packs, ops: r.ops }
+    } catch (err) {
+      // 网络/凭据问题：给人话，不外抛
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  /** 清掉内存里的 RK（用户点「锁定」或切库时） */
+  lock(): void {
+    this.rootKey = null
+  }
+
+  /** 吊销一个库的钥（删库时） */
+  revoke(): void {
+    this.rootKey = null
+    clearKeychain({ userDataDir: this.userDataDir }, this.libraryId)
+  }
+
+  /** 供装配层：库目录里有没有 `sync-key.json`（不读内容，只判存在） */
+  hasKeyFile(): boolean {
+    return existsSync(join(this.libraryDir, 'sync-key.json'))
+  }
+
+  /** 供装配层：造一个指向这个库的 S3 存储（引擎要它） */
+  storeFor(cfg: S3Config): S3Store {
+    return new S3Store(cfg)
+  }
+}

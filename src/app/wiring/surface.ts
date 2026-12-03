@@ -16,6 +16,7 @@ import type { MemoryKb } from '../../core/kb/memory.ts'
 import { trashCard, trashScope, type DockContentDeps } from '../../ui/dock/dock-content.ts'
 import { SearchFace, type SearchFaceDeps } from '../../ui/search/search-face.ts'
 import { SettingsFace, type SettingsFaceDeps } from '../../ui/settings/settings-face.ts'
+import { SyncFace, type SyncFaceDeps } from '../../ui/sync/sync-face.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 
 export interface SurfaceDeps {
@@ -36,6 +37,7 @@ export interface SurfaceDeps {
   searchDeps: () => SearchFaceDeps
   /** 设置面的依赖（偏好/命令面/写键位——同样全在装配层） */
   settingsDeps: () => SettingsFaceDeps
+  syncDeps: () => SyncFaceDeps
 }
 
 export function setupSurface(deps: SurfaceDeps) {
@@ -44,6 +46,7 @@ export function setupSurface(deps: SurfaceDeps) {
   let searchFace: SearchFace | null = null
   /** 设置面实例：同一条寿命（终点面不保留状态，回来现读偏好） */
   let settingsFace: SettingsFace | null = null
+  let syncFace: SyncFace | null = null
   /** 从浮层「展开为面板」带过来的词：**随打开带一次**，不做 live 双写 */
   let pendingTerm: string | null = null
 
@@ -104,6 +107,8 @@ export function setupSurface(deps: SurfaceDeps) {
       searchFace = null
       settingsFace?.dispose()
       settingsFace = null
+      syncFace?.dispose()
+      syncFace = null
       el.hidden = true
       el.replaceChildren()
       // 外框的「这一面要不要整面滚」由面自己说（搜索面是主从布局，左右各自滚）
@@ -117,6 +122,17 @@ export function setupSurface(deps: SurfaceDeps) {
      */
     if (current.kind === 'utility' && current.face === 'search') {
       const face = buildSearchFace()
+      el.replaceChildren()
+      el.dataset.face = current.face
+      el.hidden = false
+      chrome.scrollEl.hidden = true
+      face.mount(el)
+      return
+    }
+    if (current.kind === 'utility' && current.face === 'sync') {
+      syncFace?.dispose()
+      const face = new SyncFace(deps.syncDeps())
+      syncFace = face
       el.replaceChildren()
       el.dataset.face = current.face
       el.hidden = false

@@ -22,6 +22,8 @@
 import { BrowserWindow, app, ipcMain, type WebContents } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { SyncService } from '../sync/service.ts'
+import type { ConnectorState } from '../../src/core/connectors/connectors.ts'
 import {
   DB_SCHEMA_VERSION,
   MANIFEST_FILE,
@@ -92,6 +94,17 @@ export interface LibraryManagerDeps {
    * 「最近的库」这类**构建时快照**的消费者靠它重建自己，否则永远停在启动那一刻。
    */
   onRegistryChanged?: () => void
+  /**
+   * **这台机器上的连接器**（含凭据）。
+   *
+   * 由装配层从设备状态里取：主进程不认识「设备偏好」那份形状，
+   * 它只知道「有这么一份连接器集合可用」。
+   */
+  connectors?: () => ConnectorState
+  /** 某个库选中的连接器 id（库态；`undefined` ＝ 未选） */
+  syncConnector?: (libraryId: string) => string | undefined
+  /** 应用数据目录（钥匙串文件住这里，与库目录无关） */
+  userDataDir: string
 }
 
 export interface OpenedLibrary {
@@ -102,6 +115,13 @@ export interface OpenedLibrary {
 export class LibraryManager {
   /** `libraryId → 会话`。**一个库一条连接、一个写者。** */
   private readonly sessions = new Map<string, RepoSession>()
+  /**
+   * **每会话一个同步服务**（各自一把 RK、各自一个连接器选择）。
+   *
+   * 为什么按会话而不是全局：两个库可能同步到两个不同的桶，
+   * 而「解开的 RK」也只对打开它的那个库有意义。
+   */
+  private readonly syncServices = new Map<string, SyncService>()
   /** `webContents.id → libraryId`。IPC 只按这一条路由。 */
   private readonly ofContents = new Map<number, string>()
   /** `libraryId → 窗口`。同库再打开＝聚焦这一扇。 */
@@ -150,6 +170,7 @@ export class LibraryManager {
 
     const session = opened.session
     this.sessions.set(id, session)
+    this.ensureSyncService(session)
 
     // 记「这次打开的是它」，并把名字写回注册表（库名以 manifest/DB 为准，注册表只缓存）
     saveRegistry(this.deps.io, markOpened(loaded.registry, id))
@@ -162,6 +183,31 @@ export class LibraryManager {
     return { status: 'ok', window: win }
   }
 
+  /**
+   * **给一个会话建同步服务**（幂等）。
+   *
+   * `runSync` 在这里是一个**明确的占位**：真引擎要渲染层的库读写面，
+   * 而主进程拿不到（那是模型层的事）。所以链路先通、引擎后接——
+   * 这一步让「钥匙能生成、能解锁、状态能读」可用，而 `syncNow` 会返回
+   * `not-wired`，一个可读的状态而不是一个假成功。
+   */
+  private ensureSyncService(session: RepoSession): void {
+    if (this.syncServices.has(session.id)) return
+    this.syncServices.set(
+      session.id,
+      new SyncService({
+        libraryDir: session.dir,
+        userDataDir: this.deps.userDataDir,
+        libraryId: session.id,
+        connectors: () => this.deps.connectors?.() ?? { records: [], secrets: {} },
+        selectedConnector: () => this.deps.syncConnector?.(session.id),
+        runSync: async () => {
+          throw new Error('not-wired')
+        },
+      }),
+    )
+  }
+
   /** 新建一个库：建目录 → 初始化 → 开窗 */
   create(id: string, name: string, parentDir?: string): { status: 'ok'; window: BrowserWindow } | { status: 'failed'; failure: OpenFailure } {
     const loaded = loadRegistry(this.deps.io)
@@ -171,6 +217,7 @@ export class LibraryManager {
 
     const session = opened.session
     this.sessions.set(id, session)
+    this.ensureSyncService(session)
     const entry: LibraryEntry = parentDir ? { id, name, path: parentDir } : { id, name }
     const next = markOpened(
       { ...loaded.registry, libraries: [...loaded.registry.libraries.filter((l) => l.id !== id), entry] },
@@ -280,6 +327,9 @@ export class LibraryManager {
         console.warn('[library] session close failed', e)
       }
       this.sessions.delete(session.id)
+      const svc = this.syncServices.get(session.id)
+      svc?.lock()
+      this.syncServices.delete(session.id)
     }
 
     if (!win.isDestroyed()) win.destroy()
@@ -678,6 +728,49 @@ export class LibraryManager {
     })
 
     /** 每库设置（窗口 bounds / 槽布局 / 折叠态） */
+    /**
+     * **同步**：钥匙与一次同步。
+     *
+     * 全部按 `sender` 路由到会话（渲染层不告诉主进程「我是哪个库」——
+     * 它手里的 id 可能过期，`sender.id` 是 Electron 给的事实）。
+     *
+     * 同步服务**每个会话一个**（各自一把 RK、各自一个连接器选择）。
+     * 它的 `runSync` 在这里接不上——引擎要渲染层的库读写面，
+     * 所以装配层用一个占位实现先接通链路，真引擎随后接（见 syncDeps）。
+     */
+    const syncOf = (e: Electron.IpcMainInvokeEvent): SyncService | undefined => {
+      const s = sessionOf(e)
+      return s ? this.syncServices.get(s.id) : undefined
+    }
+
+    ipcMain.handle('qua:sync/status', (e) => {
+      const svc = syncOf(e)
+      return svc ? svc.status() : { status: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/create-key', async (e) => {
+      const svc = syncOf(e)
+      if (!svc) return { ok: false, error: 'no-library' }
+      const r = await svc.createKey(Date.now())
+      return 'error' in r ? { ok: false, error: r.error } : { ok: true, recoveryCode: r.recoveryCode }
+    })
+
+    ipcMain.handle('qua:sync/unlock', async (e, code: unknown) => {
+      const svc = syncOf(e)
+      if (!svc || typeof code !== 'string') return { ok: false, reason: 'bad-code' }
+      return svc.unlock(code)
+    })
+
+    ipcMain.handle('qua:sync/export-key', (e) => {
+      const svc = syncOf(e)
+      return svc ? { ok: true, text: svc.exportKey() } : { ok: false, text: null }
+    })
+
+    ipcMain.handle('qua:sync/now', async (e) => {
+      const svc = syncOf(e)
+      return svc ? svc.syncNow() : { ok: false, reason: 'no-library' }
+    })
+
     ipcMain.handle('qua:settings/get', (e, key: unknown) => {      const s = sessionOf(e)
       if (!s || typeof key !== 'string') return { status: 'no-library' }
       const rows = s.db.prepare('select value from settings where key = ?').all(key) as { value: string }[]

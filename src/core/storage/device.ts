@@ -60,6 +60,17 @@ export interface LibraryState {
   filterPresets: Prefs['filterPresets']
   /** 自动化投影的键位覆盖（身份带 automationId，引用库对象，跟库走） */
   keys: Prefs['libraryKeys']
+  /**
+   * **这个库同步到哪**（库态）：只存连接器的 id。
+   *
+   * 为什么跟库走而不是留设备：它回答「这个库的内容往哪个桶去」，是库级决定。
+   * 留设备的话，同一台机器打开另一个库会继承上一个库的选择——那是最难查的一类错。
+   *
+   * ⚠️ 只存 id，**不存连接器本身**：连接器含凭据，凭据不出本机（见 `connectors.ts`）。
+   *    于是「库同步到另一个人的机器」时，那边的选择会解析成 `missing`——
+   *    一个有名有姓的状态，而不是静默同步到错的地方。
+   */
+  syncConnector?: string
 }
 
 /**
@@ -210,6 +221,7 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
           palettePins: state.prefs.palettePins,
           filterPresets: state.prefs.filterPresets,
           keys: state.prefs.libraryKeys,
+          syncConnector: state.prefs.syncConnector,
         }
         const lr = await library.set(LIBRARY_STATE_KEY, JSON.stringify(libState))
         if (!lr.ok) return { ok: false, error: lr.error }

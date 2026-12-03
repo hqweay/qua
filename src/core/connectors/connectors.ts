@@ -30,7 +30,7 @@
  * 连接器的**内容**（含凭据）留设备——它描述「这台机器能连什么」。
  * 所以：库里存 `{ connectorId }`，设备上存 `{ id, kind, config, secrets }`。
  */
-import { t, type MsgId } from '../infra/msg.ts'
+import type { MsgId } from '../infra/msg.ts'
 
 /* ------------------------------------------------------------ 种类声明 */
 
@@ -277,15 +277,23 @@ export function resolveConnector(state: ConnectorState, ref: ConnectorRef | unde
   return { ok: true, value: { record, secrets: secrets ?? {} } }
 }
 
-/** 给用户看的一句话（引用解析失败时） */
-export function resolveMessage(r: Exclude<ResolveResult, { ok: true }>): string {
+/**
+ * **引用解析失败 → 该显示哪句文案**（返回**字典键**，不返回字符串）。
+ *
+ * 为什么 core 不自己调 `t()`：主进程也要用这个模块（它要解析连接器去造 S3 存储），
+ * 而主进程的准入白名单不允许它拉进文案字典。返回键让两边各取所需：
+ * 渲染层 `t(key)`，主进程只把键当字符串传下去。
+ */
+export function resolveMessageKey(
+  r: Exclude<ResolveResult, { ok: true }>,
+): { key: MsgId; args?: Record<string, string> } {
   switch (r.reason) {
     case 'missing':
-      return t('connector.error.missing')
+      return { key: 'connector.error.missing' }
     case 'unknown-kind':
-      return t('connector.error.unknownKindNamed', { kind: r.kind })
+      return { key: 'connector.error.unknownKindNamed', args: { kind: r.kind } }
     case 'incomplete':
-      return t('connector.error.incomplete')
+      return { key: 'connector.error.incomplete' }
   }
 }
 

@@ -68,6 +68,8 @@ import { dispatchKey } from './core/infra/dispatch.ts'
 import { setupOwners } from './app/wiring/owners.ts'
 import { SearchFace, type SearchFaceDeps } from './ui/search/search-face.ts'
 import type { SettingsFaceDeps } from './ui/settings/settings-face.ts'
+import type { SyncFaceDeps } from './ui/sync/sync-face.ts'
+import { resolveConnector } from './core/connectors/connectors.ts'
 import { setupChrome } from './app/wiring/chrome.ts'
 import { setupPages, type TabInfo } from './app/wiring/pages.ts'
 import { setupOutlineFilter, type OutlineFilter } from './app/wiring/outline-filter.ts'
@@ -1116,6 +1118,124 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
   toast: (text, kind) => app.toast(text, kind),
 })
 
+/**
+ * **同步状态缓存**（渲染层）。
+ *
+ * 为什么缓存：`facts()` 在每次重画时被调，而问主进程是异步的。
+ * 缓存让「画」保持同步；刷新由动作与打开面触发。
+ *
+ * 三个字段各答一问：有没有钥匙状态、解开了没有、钥匙串是不是真的在加密。
+ */
+const syncStatusCache: { hasKeyState: boolean; unlocked: boolean; lastSyncAt: number | null; keychainSecure: boolean } = {
+  hasKeyState: false,
+  unlocked: false,
+  lastSyncAt: null,
+  keychainSecure: true,
+}
+/** 导出文本缓存（用户点「导出」时问一次；不常驻） */
+let exportKeyCache: string | null = null
+
+async function refreshSyncStatus(): Promise<void> {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.syncStatus) return
+  try {
+    const raw = (await bridge.syncStatus()) as Record<string, unknown> | undefined
+    if (!raw || typeof raw.status === 'string') return
+    syncStatusCache.hasKeyState = raw.hasKeyState === true
+    syncStatusCache.unlocked = raw.unlocked === true
+    syncStatusCache.lastSyncAt = typeof raw.lastSyncAt === 'number' ? raw.lastSyncAt : null
+    const kc = raw.keychain
+    syncStatusCache.keychainSecure =
+      kc !== null && typeof kc === 'object' && (kc as { secure?: unknown }).secure === true
+  } catch {
+    // 问不到不是错误（壳没装好 / 库还没开）：保持上一次的值
+  }
+}
+
+/**
+ * **这个库同步到哪**（库态）。
+ *
+ * 读：从库的 settings 里拿（`LibraryState.syncConnector`）；
+ * 写：写回去（与 dock／folded 走同一条库态通道）。
+ *
+ * 为什么不用一个模块级变量存：库态要跟着库走——同一台机器打开另一个库时
+ * 不该继承上一个库的选择。所以每次都从库的 settings 读。
+ */
+function librarySyncConnector(next?: string): string | undefined {
+  if (next !== undefined) {
+    prefs().syncConnector = next === '' ? undefined : next
+    // 库态与 dock／folded 走同一条落盘通道（`deviceStore.save` 会把库态那几格写进库 settings）
+    scheduleDeviceSave()
+    return prefs().syncConnector
+  }
+  return prefs().syncConnector
+}
+
+/**
+ * **同步面的依赖**（渲染层把桥折成面认识的那份）。
+ *
+ * 三件事在这里定：
+ *   · **状态推导**：`facts()` 每次从真实来源算（连接器、钥匙状态、解锁状态）；
+ *   · **库态选择**：选中的连接器住库的 settings（`syncConnector`），不跟设备走；
+ *   · **钥匙动作全在桥那头**：渲染层只说「生成 / 解锁」，拿回来的不是密钥本身。
+ *
+ * ⚠️ 桥缺 `syncStatus`（web 宿主）⇒ 返回一个「用不了」的依赖：
+ *    同步面会显示「还没选连接器」而不是崩溃——同步只在桌面壳里有意义。
+ */
+const syncFaceDeps = (): SyncFaceDeps => {
+  const bridge = LIBRARY_BRIDGE
+  const noBridge = bridge?.syncStatus === undefined
+  return {
+    facts: () => {
+      if (noBridge) return { connectorCount: 0, selected: undefined, resolved: undefined, hasKeyState: false, unlocked: false }
+      const connectors = prefs().connectors
+      const selectedId = librarySyncConnector()
+      const status = syncStatusCache
+      return {
+        connectorCount: connectors.records.length,
+        selected: selectedId ? { connectorId: selectedId } : undefined,
+        resolved: selectedId ? resolveConnector(connectors, { connectorId: selectedId }) : undefined,
+        hasKeyState: status.hasKeyState,
+        unlocked: status.unlocked,
+      }
+    },
+    connectors: () => prefs().connectors,
+    selectConnector: (id) => {
+      librarySyncConnector(id ?? undefined)
+      // 选完重问一次状态（换连接器不改变钥匙，但面要重画）
+      void refreshSyncStatus().then(() => undefined)
+    },
+    gotoSettings: () => {
+      void registry.invoke('core.surface/open', { kind: 'utility', id: 'settings' }, 'sync')
+    },
+    createKey: async () => {
+      const r = (await bridge?.syncCreateKey?.()) as { ok?: boolean; recoveryCode?: string; error?: string } | undefined
+      if (!r?.ok || typeof r.recoveryCode !== 'string') throw new Error(r?.error ?? 'create-failed')
+      await refreshSyncStatus()
+      return r.recoveryCode
+    },
+    unlock: async (code) => {
+      const r = (await bridge?.syncUnlock?.(code)) as { ok?: boolean; reason?: string } | undefined
+      await refreshSyncStatus()
+      if (r?.ok) return { ok: true }
+      const reason = r?.reason
+      return {
+        ok: false,
+        reason: reason === 'bad-code' || reason === 'wrong-library' ? reason : 'wrong-code',
+      }
+    },
+    exportKey: () => exportKeyCache,
+    syncNow: async () => {
+      const r = (await bridge?.syncNow?.()) as { ok?: boolean; packs?: number; reason?: string } | undefined
+      await refreshSyncStatus()
+      return r?.ok ? { ok: true, packs: r.packs ?? 0 } : { ok: false, reason: r?.reason ?? 'failed' }
+    },
+    lastSyncAt: () => syncStatusCache.lastSyncAt,
+    keychainSecure: () => syncStatusCache.keychainSecure,
+    toast: (text, kind) => app.toast(text, kind),
+  }
+}
+
 const surface = setupSurface({
   kb,
   getRegistry: () => registry,
@@ -1123,6 +1243,7 @@ const surface = setupSurface({
   getChrome: () => chrome,
   searchDeps: searchFaceDeps,
   settingsDeps: settingsFaceDeps,
+  syncDeps: syncFaceDeps,
   confirm: (o) => layers.confirm(o),
 })
 
