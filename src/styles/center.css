@@ -803,65 +803,112 @@
 }
 
 /* ---------------------------------------------------------------- 连接器 */
-/* 一条连接器一张卡：抬头（类型 · 名字 · 删）＋ 表单 ＋ 说明。
-   卡片用 low 影与结构线（纸面一档），不用浮层那套影与圆角 —— 它常驻、不自己消失。 */
+/*
+  一组连接器放一块 sunken 底里，条目之间用结构线分开——不各开一张卡片。
+  同一页里几个对象是「一列」，不是几张浮起来的卡；卡片那套影与圆角留给浮层。
+*/
+.settings-connectors {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-sunken);
+  overflow: hidden;
+}
 .settings-connector {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-3);
-  padding: var(--ui-gap-4);
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-md);
-  background: var(--ui-surface-raised);
+  padding: var(--ui-gap-3) var(--ui-gap-4);
+}
+.settings-connector + .settings-connector {
+  border-top: 1px solid var(--ui-border-subtle);
 }
 .settings-connector-head {
   display: flex;
   align-items: center;
-  gap: var(--ui-gap-3);
+  gap: var(--ui-gap-2);
 }
-/* 类型徽章不收缩：它是「这条是什么」，省掉就读不懂这张卡 */
+/* 类型徽章与名字同一行高：徽章不收缩（它是「这条是什么」），名字吃掉剩余宽度 */
 .settings-connector-kind {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: var(--ui-row-h);
   padding: 0 var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-bg-hover);
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-secondary);
 }
-/* 名字占满可收缩的那一格（收缩量归能省略的格，类型徽章与删除键不收缩） */
 .settings-connector-name {
   flex: 1 1 auto;
   min-width: 0;
+  height: var(--ui-row-h);
+  padding-block: 0;
 }
+.settings-connector-name[data-bad='1'] {
+  border-color: var(--ui-danger);
+}
+/* 删除是后果动作：静置退成文字，悬停才显危险色（不在每张卡上都喊一次） */
 .settings-connector-remove {
   flex: 0 0 auto;
+  height: var(--ui-row-h);
+  padding: 0 var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-text-tertiary);
 }
+.settings-connector-remove:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-danger);
+}
+/* 一个决定一行：名词标签在左、控件在右；标签不换行也不省略，
+   窄了先缩控件（可省的格是控件，不是标签） */
 .settings-connector-form {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-2);
 }
-/* 一栏一行：标签在上、控件在下（窄容器里横排会把控件挤成一条缝） */
 .settings-connector-field {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ui-gap-3);
+  font-size: var(--ui-fs-sm);
+}
+.settings-connector-labelwrap {
+  display: inline-flex;
+  align-items: center;
   gap: var(--ui-gap-1);
+  min-width: 0;
+  color: var(--ui-text-secondary);
+  white-space: nowrap;
 }
 .settings-connector-label {
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
 }
-.settings-connector-hint {
-  font-size: var(--ui-fs-xs);
+/* 解释不占正文：ⓘ 的 tooltip 就是说明 */
+.settings-connector-info {
+  display: inline-flex;
+  flex: 0 0 auto;
   color: var(--ui-text-tertiary);
+  cursor: help;
 }
-/* 校验不过只标这一栏（不整卡变红）：用户要知道是哪一格 */
+/* 表单控件统一用 `.ui-field` 那副壳；表单行里压到与行同高 */
+.settings-connector-field .ui-field {
+  width: 100%;
+  height: var(--ui-row-h);
+  padding-block: 0;
+}
+/* 校验不过只标这一格（不整组变红）：用户要知道是哪一格 */
 .settings-connector-field--bad .settings-connector-label {
   color: var(--ui-danger);
 }
-.settings-connector-field--bad input,
-.settings-connector-field--bad select {
-  box-shadow: inset 0 0 0 1px var(--ui-danger);
+.settings-connector-field--bad .ui-field {
+  border-color: var(--ui-danger);
+}
+.settings-connector-issues-host[hidden] {
+  display: none;
 }
 .settings-connector-issues {
   margin: 0;
@@ -871,6 +918,10 @@
 }
 .settings-connector-secret-note {
   color: var(--ui-text-tertiary);
+}
+.settings-connector-actions {
+  display: flex;
+  gap: var(--ui-gap-2);
 }
 .settings-connectors-add {
   display: flex;
@@ -922,7 +973,9 @@
   color: var(--ui-text-secondary);
 }
 .sync-select {
-  max-width: 100%;
+  width: 100%;
+  height: var(--ui-row-h);
+  padding-block: 0;
 }
 /* 主按钮：一屏里只有一个「现在该做的那件事」 */
 .sync-primary {

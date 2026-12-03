@@ -49,7 +49,7 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
       { kind: 'utility', id: 'settings' },
       isSettingsSection(a.section) ? { section: a.section } : undefined,
     ),
-  'core.sync/open': (_a, app) => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'connections' }),
+  'core.sync/open': (_a, app) => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'sync' }),
   /**
    * 移动到…：先选块（光标 / 选区），再弹目标选择器。
    *

@@ -1182,8 +1182,8 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     })()
   },
   toast: (text, kind) => app.toast(text, kind),
-  // 同步配置（库态）：与旧同步面共用同一份读写回调；装配层给，面不认识存储
-  createSyncPanel: () => new SyncConfigPanel(syncConfigBase()),
+  // 同步配置（库态）：与设置面共用同一份读写回调；装配层给，面不认识存储
+  createSyncPanel: (opts) => new SyncConfigPanel({ ...syncConfigBase(), gotoConnectors: opts.gotoConnectors }),
 })
 
 /**
@@ -1595,6 +1595,7 @@ const syncConfigBase = (): SyncConfigDeps => {
     },
     exportKey: () => fetchExportKey(),
     keychainSecure: () => syncStatusCache.keychainSecure,
+    available: () => LIBRARY_BRIDGE?.syncStatus !== undefined,
     toast: (text, kind) => app.toast(text, kind),
   }
 }

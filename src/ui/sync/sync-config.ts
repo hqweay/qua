@@ -29,6 +29,8 @@ export interface SyncConfigDeps {
   connectors: () => ConnectorState
   /** 选一条连接器（写库态）；`null` ＝ 取消选择 */
   selectConnector: (id: string | null) => void
+  /** 没有连接器时去哪添加：设置面跳到「连接」页 */
+  gotoConnectors?: () => void
   /** 生成密钥；返回恢复码（**只此一次**） */
   createKey: () => Promise<string>
   /** 解锁（恢复码或导出的密钥） */
@@ -37,6 +39,8 @@ export interface SyncConfigDeps {
   exportKey: () => Promise<string | null>
   /** 系统钥匙串可用性（退化时要在界面上说） */
   keychainSecure: () => boolean
+  /** 同步能力在不在（web 无桥：给一句实话，不画一屏点不动的控件） */
+  available?: () => boolean
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
 }
 
@@ -71,6 +75,14 @@ export class SyncConfigPanel {
   }
 
   render(): void {
+    // 没有同步桥（web 宿主）：说清这里配置不了，不给半屏点不动的控件
+    if (this.deps.available && !this.deps.available()) {
+      const hint = document.createElement('p')
+      hint.className = 'sync-hint'
+      hint.textContent = t('ui.sync.unavailable')
+      this.root.replaceChildren(hint)
+      return
+    }
     const facts = this.deps.facts()
     const phase = syncPhaseOf(facts)
     this.root.replaceChildren(this.sectionConnector(facts, phase), this.sectionKey(facts, phase))
@@ -93,8 +105,17 @@ export class SyncConfigPanel {
       const empty = document.createElement('p')
       empty.className = 'sync-hint'
       empty.textContent = t('ui.sync.hint.noConnector')
-      // 添加入口就在同一页的下面（连接器定义），这里只指路、不复制第二个按钮
+      // 添加入口不在这一页（连接页才有），给一条明确的路
       sec.append(empty)
+      if (this.deps.gotoConnectors) {
+        const go = document.createElement('button')
+        go.type = 'button'
+        go.className = 'ui-btn'
+        go.dataset.syncGoto = 'connections'
+        go.textContent = t('ui.sync.connectorGoto')
+        go.addEventListener('click', () => this.deps.gotoConnectors!())
+        sec.append(go)
+      }
       return sec
     }
 
@@ -104,7 +125,7 @@ export class SyncConfigPanel {
     label.className = 'sync-label'
     label.textContent = t('ui.sync.connectorPick')
     const select = document.createElement('select')
-    select.className = 'ui-input sync-select'
+    select.className = 'ui-field sync-select'
     select.dataset.sync = 'connector-select'
     const none = document.createElement('option')
     none.value = ''
@@ -280,7 +301,7 @@ export class SyncConfigPanel {
     hint.className = 'sync-hint'
     hint.textContent = t('ui.sync.keyUnlockHint')
     const input = document.createElement('textarea')
-    input.className = 'ui-input sync-unlock-input'
+    input.className = 'ui-field sync-unlock-input'
     input.rows = 3
     input.placeholder = t('ui.sync.keyUnlockPlaceholder')
     input.dataset.sync = 'unlock-input'
