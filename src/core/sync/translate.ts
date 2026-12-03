@@ -172,14 +172,7 @@ export function cellsToOps(
      */
     if (conflictCells.length > 0) {
       const next = foldConflictCells(entriesOf(block), conflictCells)
-      /**
-       * **折回空集 ⇒ 删键，不写 `[]`**：本地解决冲突走的是 `clearProp`（属性袋不留空壳），
-       * 这里若写 `_conflicts: []`，两台设备的块就一个「键在、值是空数组」、一个「键不在」——
-       * 功能等价、指纹不等价，而指纹是收敛判据（实测：`sync-conflicts` 的跨设备收敛断言
-       * 在「两个都留」那条上红过）。
-       */
-      if (next.length === 0) ops.push({ e: 'prop', block: id, name: CONFLICTS_PROP, op: 'delete', at: atOf(conflictCells[0]!) })
-      else ops.push({ e: 'prop', block: id, name: CONFLICTS_PROP, op: 'set', value: next, at: atOf(conflictCells[0]!) })
+      ops.push(foldBackOp(id, CONFLICTS_PROP, next, atOf(conflictCells[0]!)))
     }
 
     /**
@@ -192,7 +185,7 @@ export function cellsToOps(
       if (name === null) continue
       const current = readSet(block, name)
       const next = applyElemCells(current, elemCells)
-      ops.push({ e: 'prop', block: id, name, op: 'set', value: next, at: atOf(elemCells[0]!) })
+      ops.push(foldBackOp(id, name, next, atOf(elemCells[0]!)))
       const perBlock = setProps.get(id)
       if (perBlock) perBlock.set(name, next)
       else setProps.set(id, new Map([[name, next]]))
@@ -208,6 +201,22 @@ function propNameOf(key: string): string | null {
   const rest = key.slice(hash + 1)
   if (!rest.startsWith('p:')) return null
   return rest.slice(2)
+}
+
+/**
+ * **折回空集 ⇒ 删键，不写 `[]`**（所有「元素格 → 数组属性」折回的同一出口）。
+ *
+ * 本地清空走的是 `clearProp` / `setTags([])` 那一族（属性袋不留空壳：键直接摘掉），
+ * 而折回若写 `_tags: []`，两台设备的块就一个「键在、值是空数组」、一个「键不在」——
+ * **功能等价、指纹不等价**，而指纹是收敛判据。
+ *
+ * ⚠️ 这不是 `_conflicts` 一格的巧合：`_tags`／`_lists`／`_aliases` 同一条形状。
+ *    实测（2026-12-03）：两台建好基线后，一端 `setTags(id, [])`，另一端拉到的是
+ *    `{_tags: []}`，`forestFingerprint` 两边不等。所以收成一处出口，三种折回都走它。
+ */
+function foldBackOp(id: string, name: string, next: readonly unknown[], at: number): Op {
+  if (next.length === 0) return { e: 'prop', block: id, name, op: 'delete', at }
+  return { e: 'prop', block: id, name, op: 'set', value: next, at }
 }
 
 /** 读本地的一个集合属性（模型里是数组） */

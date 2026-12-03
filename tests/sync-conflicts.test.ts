@@ -326,6 +326,34 @@ test('冲突格地址是确定性哈希：不含正文，且两台设备算出�
   assert.equal(keyA.includes('B 的版本'), false)
 })
 
+test('集合属性删光：折回空集删键，两端指纹一致（不留 `[]` 空壳）', async () => {
+  /**
+   * 这条钉的是 `translate.ts` 的折回出口：本地 `setTags(id, [])` 摘键，
+   * 折回若写 `_tags: []` 就一个「键在值是空数组」、一个「键不在」——功能等价、指纹不等。
+   * 同一形状对 `_lists`／`_aliases`／`_conflicts` 都成立，所以断言选一条代表路径。
+   */
+  const remote = new MemoryStore()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, forest: forestA, wall: 1000 })
+  const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 2000 })
+
+  // 先给这块挂一个标签，同步到两端（折回要有一个「非空的集合」才有删光的动作）
+  a.kb.tx((tx) => tx.setTags('b1', ['t1']))
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.pull()
+  assert.deepEqual(forestB.undoLookup().get('b1')!.props?._tags, ['t1'], '基线：两端都有这个标签')
+
+  // 再删光：本地摘键，折回必须也发删除
+  a.kb.tx((tx) => tx.setTags('b1', []))
+  await a.engine.push(() => a.clock.tick())
+  await b.engine.pull()
+
+  assert.equal(forestA.undoLookup().get('b1')!.props?._tags, undefined, 'A 上键被摘掉')
+  assert.equal(forestB.undoLookup().get('b1')!.props?._tags, undefined, 'B 拉到的是删除，不是空数组')
+  assert.equal(forestFingerprint(forestA.blocks), forestFingerprint(forestB.blocks), '两端指纹一致')
+})
+
 test('解决冲突：清掉 `_conflicts` 之后，另一台拉到也一并清掉（删除是同步的格）', async () => {
   const remote = new MemoryStore()
   const forestA = seed()
