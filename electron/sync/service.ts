@@ -339,9 +339,20 @@ export class SyncService {
         return { ok: true, id: local }
       }
       const plain = await sealer.openContent('blob', epoch, bytes)
-      const meta = plain ? parseLibraryMeta(plain) : null
+      let meta = plain ? parseLibraryMeta(plain) : null
       if (!meta) return { ok: false, id: local, reason: 'bad-meta' }
       if (meta.id !== local) this.setSetting(LIBRARY_ID_SETTING, meta.id)
+      /**
+       * **旧 meta（无 gen）就地升级**：解析给它的 `legacy` 是个固定占位，若就此记下，
+       * 它永远等于本机记的 `legacy`，缓存永不过期——清桶后那批陈旧 hash 就再也不会作废。
+       * 生成真 gen 写回桶，下面一比对就知道「换过」、清一次缓存，之后稳定。
+       */
+      if (meta.gen === 'legacy') {
+        const gen = randomUUID()
+        const upgraded = await sealer.sealContent('blob', epoch, encodeLibraryMeta({ v: 1, id: meta.id, gen }))
+        await store.put(LIBRARY_META_NAME, upgraded.bytes)
+        meta = { v: 1, id: meta.id, gen }
+      }
       /**
        * **世代不匹配 ⇒ 本地簿记作废**：桶被清/换桶后 meta 换了 gen，
        * 本地 hash/游标/时钟是对旧世代的缓存，留着会让 push 误判「没变」而静默不推。

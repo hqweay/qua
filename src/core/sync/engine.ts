@@ -337,11 +337,7 @@ export class SyncEngine {
      * 值哈希表是持久的：即使 `base === null`，hash 相同的格也跳过，只发真正变过的。
      * 这补上设计稿 §7.1 的脏格队列表——不改写路径，只在这里比对。
      */
-    const changed = cells.filter((c) => {
-      const h = cellValueHash(c.value)
-      if (snap.valueHashOf(c.key) === h) return false
-      return true
-    })
+    const changed = cells.filter((c) => snap.valueHashOf(c.key) !== cellValueHash(c.value))
 
     if (changed.length === 0) {
       // 没有脏格也要把 tick 推进的时钟水位落库（重启后版本才单调）
