@@ -539,6 +539,7 @@ export const EN3 = {
   'ui.settings.about.platform.linux': 'Linux',
   'ui.settings.about.platform.web': 'Web',
   'ui.settings.about.check': 'Check for updates',
+  'ui.settings.about.autoCheck': 'Check automatically when this page opens',
   'ui.settings.about.recheck': 'Check again',
   'ui.settings.about.install': 'Install update',
   'ui.settings.about.working': 'Working on the update...',

@@ -20452,11 +20452,13 @@ await check('M3b 设置五页：同步独立页；core.sync/open 直达；关于
     tab: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
     meta: document.querySelector('[data-about-meta]')?.textContent ?? '',
     button: document.querySelector('[data-about-check]') !== null,
+    auto: document.querySelector('[data-about-auto]') !== null,
     status: document.querySelector('[data-about-status]')?.textContent ?? '',
   }))
   assert(about.tab === 'about', `settings/open 要落关于页：${JSON.stringify(about)}`)
   assert(about.meta.includes('版本'), `关于页要有版本行：${JSON.stringify(about)}`)
   assert(!about.button, 'web 演示版不该画「检查更新」按钮')
+  assert(!about.auto, 'web 演示版不该画「自动检查」开关')
   assert(about.status.includes('网页'), `web 上状态行要说「网页演示版」：${JSON.stringify(about)}`)
 
   // web 没有同步桥：顶栏指示器不占位（配置入口仍在设置里）

@@ -76,6 +76,11 @@ export interface Prefs {
   /** 角标默认展开？ */
   badgeOpen: boolean
   /**
+   * 打开「关于」页时自动检查更新（设备态：这一台机器怎么用）。
+   * 关掉后只有点按钮才查——没有后台定时器，「自动」只指开页这一下。
+   */
+  updatesAuto: boolean
+  /**
    * 用户覆盖的键位（设备态：键位回答「这一台机器怎么用」，不进库、不参与同步）。
    *
    * 键＝绑定身份（命令＋参数），值＝新键位；`null` ＝ 摘掉这条键位。
@@ -240,6 +245,7 @@ export const DEFAULT_PREFS: Prefs = {
   virtualize: false,
   radius: 12,
   badgeOpen: false,
+  updatesAuto: true,
   keys: {},
   libraryKeys: {},
   syncConnector: undefined,
@@ -500,6 +506,8 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     locale: p.locale === 'zh' || p.locale === 'en' ? p.locale : null,
     // 段排列只认两档（grid 轴未开）：别的值一律回单列，不让坏形状进偏好
     feedLayout: p.feedLayout === 'row' ? 'row' : 'column',
+    // 布尔偏好只认 true/false：坏值回默认（开页自动检查）
+    updatesAuto: typeof p.updatesAuto === 'boolean' ? p.updatesAuto : true,
     // 块下属性密度只认两档；坏值回默认（「没选过」与「选了摘要」在这里同义：默认就是摘要）
     propsDensity: p.propsDensity === 'list' ? 'list' : 'summary',
     // 单块覆盖：只收两档之一（坏值丢掉 ⇒ 那一块退回跟随默认，不猜）

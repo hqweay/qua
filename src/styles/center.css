@@ -740,6 +740,31 @@
 .settings-about-links a:hover {
   text-decoration: underline;
 }
+/* 有发布说明时状态行可点：只给指针与悬停色，不把它画成第二颗按钮 */
+.settings-about-status[data-about-expandable='1'] {
+  cursor: pointer;
+}
+.settings-about-status[data-about-expandable='1']:hover {
+  color: var(--ui-text);
+}
+.settings-about-notes {
+  margin: 0;
+  padding: var(--ui-gap-3);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+  white-space: pre-wrap;
+  max-height: 18em;
+  overflow: auto;
+}
+.settings-about-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-secondary);
+}
 /* 主题三档：一排等宽选项，当前档描边（不用第二个颜色位） */
 .settings-theme {
   display: flex;

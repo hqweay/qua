@@ -52,6 +52,8 @@ interface SettingsPrefs {
   libraryKeys: Record<string, string | null>
   /** 连接器（设备态）：这台机器能连什么 */
   connectors: ConnectorState
+  /** 打开关于页时是否自动检查更新（设备态） */
+  updatesAuto: boolean
 }
 
 /** 「关于」页要的更新事实（与主进程 updater 的快照同形；面只读） */
@@ -61,6 +63,8 @@ export interface SettingsUpdateStatus {
   arch: string
   state: 'idle' | 'checking' | 'uptodate' | 'available' | 'downloading' | 'ready' | 'unavailable'
   next?: string
+  /** 这一版的发布说明（点击状态行时在页内展开） */
+  notes?: string
   percent?: number
   checkedAt?: number
   error?: string
@@ -83,6 +87,8 @@ export interface SettingsFaceDeps {
   identity: { version: string; platform: string; arch?: string }
   /** 更新桥（可选：没有就不画「检查更新」） */
   updates?: SettingsUpdatesBridge
+  /** 写「打开关于页时自动检查」（设备态；装配层落盘） */
+  patchUpdatesAuto: (auto: boolean) => void
   /** 命令面（主题直选走既有命令） */
   invoke: (name: string, args: Record<string, unknown>) => void
   /** 打开快捷键区前重建动作表（自动化可能新建/改名/删掉）；装配层给 */
@@ -156,6 +162,7 @@ export class SettingsFace {
   private aboutStatus: SettingsUpdateStatus | null = null
   private aboutStatusEl: HTMLElement | null = null
   private aboutBtnEl: HTMLButtonElement | null = null
+  private aboutNotesEl: HTMLElement | null = null
 
   constructor(deps: SettingsFaceDeps) {
     this.deps = deps
@@ -193,6 +200,7 @@ export class SettingsFace {
     this.aboutBusy = false
     this.aboutStatusEl = null
     this.aboutBtnEl = null
+    this.aboutNotesEl = null
     this.tabButtons.clear()
     this.root.replaceChildren()
   }
@@ -254,6 +262,7 @@ export class SettingsFace {
       this.aboutBusy = false
       this.aboutStatusEl = null
       this.aboutBtnEl = null
+      this.aboutNotesEl = null
     }
     switch (this.activeTab) {
       case 'interface':
@@ -915,8 +924,16 @@ export class SettingsFace {
     const update = document.createElement('div')
     update.className = 'settings-about-update'
     const line = document.createElement('p')
-    line.className = 'settings-hint'
+    line.className = 'settings-hint settings-about-status'
     line.dataset.aboutStatus = ''
+    // 有发布说明时状态行本身可点：页内展开，不依赖原生框里那截断的说明
+    line.addEventListener('click', () => this.toggleAboutNotes())
+    line.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return
+      if (!this.aboutStatus?.notes) return
+      e.preventDefault()
+      this.toggleAboutNotes()
+    })
     update.append(line)
     if (this.deps.updates) {
       const btn = document.createElement('button')
@@ -932,6 +949,31 @@ export class SettingsFace {
     this.aboutStatusEl = line
     sec.append(update)
 
+    const notes = document.createElement('div')
+    notes.className = 'settings-about-notes'
+    notes.dataset.aboutNotes = ''
+    notes.hidden = true
+    this.aboutNotesEl = notes
+    sec.append(notes)
+
+    if (this.deps.updates) {
+      const auto = document.createElement('label')
+      auto.className = 'settings-about-auto'
+      const box = document.createElement('input')
+      box.type = 'checkbox'
+      box.dataset.aboutAuto = ''
+      box.checked = this.deps.prefs().updatesAuto
+      box.addEventListener('change', () => {
+        this.deps.patchUpdatesAuto(box.checked)
+        // 刚打开这一格就补一次：用户改了偏好，立刻能看到一次结果
+        if (box.checked) void this.refreshAbout(false)
+      })
+      const text = document.createElement('span')
+      text.textContent = t('ui.settings.about.autoCheck')
+      auto.append(box, text)
+      sec.append(auto)
+    }
+
     const source = document.createElement('p')
     source.className = 'settings-hint settings-about-links'
     source.append(`${t('ui.settings.about.source')} `)
@@ -945,9 +987,17 @@ export class SettingsFace {
     sec.append(source)
 
     this.paintAbout()
-    // 每次进来静默问一次：缓存新鲜就直接用，不弹任何框
-    if (this.deps.updates) void this.refreshAbout(false)
+    // 自动检查关掉时只画旧事实；要现在的事实就点按钮
+    if (this.deps.updates && this.deps.prefs().updatesAuto) void this.refreshAbout(false)
     return sec
+  }
+
+  /** 状态行可点时展开/收起发布说明；没有说明时什么也不做 */
+  private toggleAboutNotes(): void {
+    const notes = this.aboutNotesEl
+    if (!notes || !this.aboutStatus?.notes) return
+    notes.hidden = !notes.hidden
+    this.aboutStatusEl?.setAttribute('aria-expanded', String(!notes.hidden))
   }
 
   private platformLabel(): string {
@@ -988,8 +1038,20 @@ export class SettingsFace {
   private paintAbout(): void {
     const line = this.aboutStatusEl
     if (!line) return
+    const notesText = this.aboutStatus?.notes ?? ''
     line.textContent = this.aboutStatusText()
     line.dataset.aboutState = this.aboutStatus?.state ?? 'idle'
+    // 有说明才让状态行看起来可点；没说明时它只是状态文字
+    line.dataset.aboutExpandable = notesText === '' ? '' : '1'
+    line.tabIndex = notesText === '' ? -1 : 0
+    if (notesText === '') line.removeAttribute('role')
+    else line.setAttribute('role', 'button')
+    const notes = this.aboutNotesEl
+    if (notes) {
+      notes.textContent = notesText
+      if (notesText === '') notes.hidden = true
+      line.setAttribute('aria-expanded', String(!notes.hidden))
+    }
     const btn = this.aboutBtnEl
     if (!btn) return
     const busy = this.aboutBusy || this.aboutStatus?.state === 'checking' || this.aboutStatus?.state === 'downloading'

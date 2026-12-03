@@ -1631,6 +1631,7 @@ export const MSG = {
   'ui.settings.about.platform.linux': 'Linux',
   'ui.settings.about.platform.web': '网页版',
   'ui.settings.about.check': '检查更新',
+  'ui.settings.about.autoCheck': '打开关于页时自动检查',
   'ui.settings.about.recheck': '再次检查',
   'ui.settings.about.install': '安装更新',
   'ui.settings.about.working': '正在处理更新…',

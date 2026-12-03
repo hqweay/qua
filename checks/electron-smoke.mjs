@@ -400,6 +400,16 @@ await check('E3c 关于页：打开即静默检查（不弹框），点按钮才
     const top = Menu.getApplicationMenu().items[0]
     return Boolean(top.submenu.items.find((i) => i.id === 'app-check-update'))
   })
+  const auto = await page.evaluate(() => {
+    const el = document.querySelector('[data-about-auto]')
+    return { present: el !== null, checked: el instanceof HTMLInputElement ? el.checked : false }
+  })
+  // 点状态行：发布说明在页内展开（不用等原生框那截断的 800 字）
+  await page.locator('[data-about-status]').click()
+  const notes = await page.evaluate(() => {
+    const el = document.querySelector('[data-about-notes]')
+    return { hidden: el?.hidden ?? true, text: el?.textContent ?? '' }
+  })
 
   await page.locator('[data-about-check]').click()
   await waitForBoxes(app, 1)
@@ -417,6 +427,8 @@ await check('E3c 关于页：打开即静默检查（不弹框），点按钮才
   )
   assert(boxesAfterOpen === 0, `打开关于页的静默检查不许弹框，实际 ${boxesAfterOpen} 次`)
   assert(!menuHasUpdate, '应用菜单里不该再有「检查更新」项——入口只有设置·关于')
+  assert(auto.present && auto.checked, '关于页要有「打开关于页时自动检查」，且默认开')
+  assert(!notes.hidden && notes.text.includes('fixture notes'), `点状态行要在页内展开发布说明：${JSON.stringify(notes)}`)
   assert(run.boxes.length === 1, `手动检查应当只弹一次框，实际 ${run.boxes.length} 次`)
   const box = run.boxes[0]
   assert(box.message.includes('9.9.9'), `弹窗标题该带版本号，实际「${box.message}」`)
@@ -424,7 +436,7 @@ await check('E3c 关于页：打开即静默检查（不弹框），点按钮才
   assert(box.detail.includes('不会动你的库'), `弹窗正文该说清「装新版不动库」，实际「${box.detail}」`)
   assert(box.buttons[0] === '打开发布页', `第一个按钮应当是「打开发布页」，实际「${box.buttons[0]}」`)
   assert(statusAfter.includes('9.9.9'), `检查后状态行该保留「发现新版本 9.9.9」，实际「${statusAfter}」`)
-  return `「${meta}」→ 静默检查 0 框 → 点检查 → 弹窗「${box.message}」/「${box.buttons.join('｜')}」；状态「${statusAfter}」`
+  return `「${meta}」→ 静默检查 0 框 → 点状态行展开发布说明 → 点检查 → 弹窗「${box.message}」/「${box.buttons.join('｜')}」；状态「${statusAfter}」`
 })
 
 /* ═══════════════════════════════════════════════════ E3e/E3f 应用内下载 */

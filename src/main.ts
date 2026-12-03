@@ -1172,6 +1172,10 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     arch: LIBRARY_BRIDGE?.arch,
   },
   updates: updatesBridge(),
+  patchUpdatesAuto: (auto) => {
+    prefs().updatesAuto = auto
+    scheduleDeviceSave()
+  },
   invoke: (name, args) => {
     void registry.invoke(name, args, 'settings')
   },

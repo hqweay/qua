@@ -70,6 +70,8 @@ export interface UpdaterStatus {
   state: 'idle' | 'checking' | 'uptodate' | 'available' | 'downloading' | 'ready' | 'unavailable'
   /** 有新版时的版本号（下载中／已下载也带着） */
   next?: string
+  /** 这一版的发布说明（点击状态行时在页内展开；空串＝没写） */
+  notes?: string
   /** 下载进度百分数（0..100） */
   percent?: number
   /** 这一次结论对应的检查时刻（缓存命中时是缓存时刻） */
@@ -191,9 +193,9 @@ export function createUpdater(opts: {
       arch: process.arch,
       checkedAt: lastAt ?? undefined,
     }
-    if (percent !== null) return { ...base, state: 'downloading', next: latest?.next, percent }
-    if (downloaded) return { ...base, state: 'ready', next: downloaded.version }
-    if (latest) return { ...base, state: 'available', next: latest.next }
+    if (percent !== null) return { ...base, state: 'downloading', next: latest?.next, notes: latest?.notes, percent }
+    if (downloaded) return { ...base, state: 'ready', next: downloaded.version, notes: latest?.notes }
+    if (latest) return { ...base, state: 'available', next: latest.next, notes: latest.notes }
     if (busy) return { ...base, state: 'checking' }
     if (lastError) return { ...base, state: 'unavailable', error: lastError, reason: lastReason ?? undefined }
     if (lastAt !== null) return { ...base, state: 'uptodate' }
