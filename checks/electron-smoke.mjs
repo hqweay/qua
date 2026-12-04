@@ -143,10 +143,22 @@ await check('E1 启动：加载 dist 产物、preload 面在位、无页面报�
   }))
   const userDataHonored = page ? await app.evaluate(({ app: a }) => a.getPath('userData')) : ''
   const libInfo = await page.evaluate(() => window.qua?.libraryInfo?.())
+  /**
+   * **同步读面的 preload 暴露**：主进程 handler 存在 ≠ 渲染层调得到。
+   * 漏一个 `syncOrder` 的表现是「点同步报 order read failed」，看起来像数据问题。
+   */
+  const syncReads = await page.evaluate(() => ({
+    syncBlocks: typeof window.qua?.syncBlocks,
+    syncOrder: typeof window.qua?.syncOrder,
+    changesTake: typeof window.qua?.syncChangesTake,
+    hashes: typeof window.qua?.syncHashes,
+    versions: typeof window.qua?.syncVersions,
+  }))
   await app.close()
   log(`      URL=${url}`)
   log(`      shellInfo=${JSON.stringify(info)}`)
   log(`      页面可见面=${JSON.stringify(surfaces)}`)
+  log(`      同步读面=${JSON.stringify(syncReads)}`)
   log(`      --user-data-dir 生效？ ${userDataHonored}`)
   log(`      启动目录=${dir}`)
   log(`      库：${JSON.stringify(libInfo)}`)
@@ -155,6 +167,14 @@ await check('E1 启动：加载 dist 产物、preload 面在位、无页面报�
   assert(surfaces.kb === 'object' && surfaces.kernelAttach === 'function', 'preload 没暴露 kb.kernel.attach')
   assert(surfaces.nodeRequire === 'undefined' && surfaces.nodeProcess === 'undefined', '页面里看得到 Node ⇒ contextIsolation/nodeIntegration 配错了')
   assert(surfaces.qua === 'object', 'window.__qua 不在（renderer 没起来）')
+  assert(
+    syncReads.syncBlocks === 'function' &&
+      syncReads.syncOrder === 'function' &&
+      syncReads.changesTake === 'function' &&
+      syncReads.hashes === 'function' &&
+      syncReads.versions === 'function',
+    `同步读面没暴露给渲染层：${JSON.stringify(syncReads)}（主进程有 handler ≠ preload 暴露了）`,
+  )
   assert(!errors.length, `页面报错：${errors.join(' | ')}`)
   assert(vis.visible === true, '窗口始终不可见（show() 没生效）')
   assert(info.electron?.startsWith('44.'), `electron 版本异常：${info.electron}`)

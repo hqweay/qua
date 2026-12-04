@@ -134,6 +134,12 @@ const qua = {
   docWindow: (root: string, after: string | null, limit: number): Promise<unknown> =>
     ipcRenderer.invoke('qua:library/doc-window', root, after, limit),
   blocks: (ids: readonly string[]): Promise<unknown> => ipcRenderer.invoke('qua:library/blocks', ids),
+  /**
+   * **同步读面**：一批块的行＋解析过的落点父（`sync_parent`），以及全库结构序。
+   * 引擎按脏块批读、首同步/快照按结构序分页——两个具名查询，主进程只执行 SQL。
+   */
+  syncBlocks: (ids: readonly string[]): Promise<unknown> => ipcRenderer.invoke('qua:library/sync-blocks', ids),
+  syncOrder: (): Promise<unknown> => ipcRenderer.invoke('qua:library/sync-order'),
   /** 一页候选 id（按文档序的 keyset：`after` 是上一页最后一条的 path）；主进程只执行 */
   candidates: (plan: unknown, after: string | null, limit: number): Promise<unknown> =>
     ipcRenderer.invoke('qua:library/candidates', plan, after, limit),

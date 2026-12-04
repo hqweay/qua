@@ -1883,12 +1883,20 @@ async function runSyncOnce(): Promise<
  */
 let syncOrderCache: string[] | null = null
 
-/** 取全库结构序（父先于子）；读失败返回 null（调用方让同步失败，不猜一个顺序） */
-async function getSyncOrder(): Promise<string[] | null> {
+/**
+ * 取全库结构序（父先于子）。
+ *
+ * 失败**带底层原因抛出**（`bridge has no sync order read` / 具体 status）：同步失败
+ * 必须能定位到是哪一层——笼统的 `order read failed` 曾把「preload 漏暴露读面」伪装成
+ * 数据问题。
+ */
+async function getSyncOrder(): Promise<string[]> {
   if (syncOrderCache) return syncOrderCache
-  if (!libraryClient) return null
+  if (!libraryClient) throw new Error('sync: order read failed (no library client)')
   const r = await libraryClient.syncOrder()
-  if (r.status !== 'ok') return null
+  if (r.status !== 'ok') {
+    throw new Error(`sync: order read failed (${r.status === 'error' ? r.error : r.status})`)
+  }
   syncOrderCache = r.value
   return syncOrderCache
 }
@@ -1998,7 +2006,6 @@ async function pushFullPass(
     if (!b?.ok) throw new Error('sync: full-pass start failed')
   }
   const order = await getSyncOrder()
-  if (!order) throw new Error('sync: order read failed')
   let start = 0
   if (fullAfter !== null && fullAfter !== '') {
     const i = order.indexOf(fullAfter)
@@ -2141,7 +2148,6 @@ function buildSyncEngine(
        */
       blockPage: async (after, limit) => {
         const order = await getSyncOrder()
-        if (!order) throw new Error('sync: order read failed')
         let start = 0
         if (after !== null) {
           const i = order.indexOf(after)
