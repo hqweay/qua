@@ -2004,6 +2004,26 @@ async function forkSnapshot(
 }
 
 /**
+ * **删掉一份远端快照**（用户显式动作）。
+ *
+ * 只删 manifest：页是内容寻址的、与资产共用命名空间，别的快照可能引用同一份页；
+ * 没有 manifest 的页由页 GC 统一收。删完这份快照不再是基线（不再覆盖日志包、
+ * 不再参与冷启动选最新）。
+ */
+async function deleteSnapshot(name: string): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge) return { ok: false, reason: 'no-bridge' }
+  const engine = buildSyncEngine(bridge)
+  if (!engine) return { ok: false, reason: 'no-engine' }
+  try {
+    await engine.deleteSnapshot(name)
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, reason: errText(err) }
+  }
+}
+
+/**
  * **本轮的结构序缓存**（首同步/全量/快照用）。
  *
  * 父先于子由 core 的 `orderBlockIds` 算；一轮结束释放（`runSyncOnce` 的 finally），
@@ -2359,6 +2379,7 @@ const syncConfigBase = (): SyncConfigDeps => {
     snapshots: () => listSnapshots(),
     snapshotNow: (label) => snapshotNow(label),
     forkSnapshot: (snapshotName) => forkSnapshot(snapshotName),
+    deleteSnapshot: (snapshotName) => deleteSnapshot(snapshotName),
     toast: (text, kind) => app.toast(text, kind),
   }
 }

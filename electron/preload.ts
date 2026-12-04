@@ -123,7 +123,15 @@ const qua = {
   /** 落一批行写入（增量或整份替换；编码归渲染层） */
   save: (
     writes: unknown[],
-    opts?: { replace?: boolean; oplog?: unknown[]; derived?: boolean; purged?: readonly string[] },
+    opts?: {
+      replace?: boolean
+      oplog?: unknown[]
+      derived?: boolean
+      plans?: readonly unknown[]
+      snapshotRoots?: readonly string[]
+      snapshotAll?: boolean
+      purged?: readonly string[]
+    },
   ): Promise<unknown> =>
     ipcRenderer.invoke('qua:storage/save', writes, opts ?? {}),
 

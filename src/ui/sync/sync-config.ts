@@ -50,6 +50,8 @@ export interface SyncConfigDeps {
   snapshotNow?: (label: string) => Promise<{ ok: true; cells: number; pages: number } | { ok: false; reason: string }>
   /** 从一份快照恢复 = fork 一个新库（当前库不动） */
   forkSnapshot?: (snapshotName: string) => Promise<{ ok: true; libraryId: string } | { ok: false; reason: string }>
+  /** 删掉一份远端快照（只删 manifest；页由页 GC 收） */
+  deleteSnapshot?: (snapshotName: string) => Promise<{ ok: true } | { ok: false; reason: string }>
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
 }
 
@@ -661,7 +663,38 @@ export class SyncConfigPanel {
         this.deps.toast?.(t('ui.sync.snapshotRestoreFailed', { reason }), 'warn')
       })
     })
-    line.append(when, name, size, restore)
+    /**
+     * **删掉这份快照**：manifest 没了，它就不再是基线（不覆盖日志包、不参与冷启动）。
+     * 爆炸半径是「一份恢复点」，且页还在（只是不可达）——按删除确认的分档，
+     * 这类要问一次：用户可能以为删的是当前库的某段历史。
+     */
+    const del = document.createElement('button')
+    del.type = 'button'
+    del.className = 'ui-btn'
+    del.dataset.syncSnapshot = 'delete'
+    del.textContent = t('ui.sync.snapshotDelete')
+    del.disabled = this.snapshotBusy || !this.deps.deleteSnapshot
+    del.addEventListener('click', () => {
+      if (this.snapshotBusy || !this.deps.deleteSnapshot) return
+      if (!window.confirm(t('ui.sync.snapshotDeleteConfirm', { when: when.textContent ?? '' }))) return
+      this.snapshotBusy = true
+      del.disabled = true
+      void this.deps.deleteSnapshot(row.name).then((r) => {
+        this.snapshotBusy = false
+        if (this.disposed) return
+        if (!r) return
+        if (r.ok) {
+          this.deps.toast?.(t('ui.sync.snapshotDeleted'), 'ok')
+          this.snapshotRows = null
+          this.snapshotError = null
+          this.render()
+          return
+        }
+        del.disabled = false
+        this.deps.toast?.(t('ui.sync.snapshotDeleteFailed', { reason: r.reason }), 'warn')
+      })
+    })
+    line.append(when, name, size, restore, del)
     return line
   }
 

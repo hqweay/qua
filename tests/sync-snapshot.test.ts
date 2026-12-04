@@ -634,3 +634,24 @@ test('恢复之后的首推不重传整库：快照格的哈希已在簿记里',
   assert.equal(pushed.pushed, false, '恢复后首推不该产生新包（哈希已覆盖全部格）')
   assert.equal(remote.puts, putsBefore, '一个对象都不该上传')
 })
+
+test('deleteSnapshot：只删 manifest，页与其它快照不受影响', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
+
+  const first = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  const pagesBefore = remote.names().filter((n) => n.startsWith('blobs/'))
+  assert.ok(pagesBefore.length > 0, '快照确实写了页（否则下面的断言是空的）')
+  await a.engine.deleteSnapshot(first.name)
+  assert.equal(remote.snaps().includes(first.name), false, 'manifest 被删')
+  assert.deepEqual(
+    remote.names().filter((n) => n.startsWith('blobs/')),
+    pagesBefore,
+    '页一个都不删（与资产共用命名空间；可达集 GC 才收得干净）',
+  )
+  assert.deepEqual(await a.engine.snapshots(), [], '列表里不再出现它')
+
+  // 名字不是 manifest ⇒ 拒绝（调用方的名字来自列表，走到这里就是 bug）
+  await assert.rejects(() => a.engine.deleteSnapshot('logs/dev-a/000000000001'), /not a snapshot manifest/)
+})

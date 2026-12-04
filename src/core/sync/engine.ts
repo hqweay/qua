@@ -1249,6 +1249,22 @@ export class SyncEngine {
     return out.sort((a, b) => b.at - a.at)
   }
 
+  /**
+   * **删掉一份快照的 manifest**（用户显式动作）。
+   *
+   * 只删 manifest，不删页：页是内容寻址的、与资产共用命名空间，且别的快照可能引用
+   * 同一份页。没有 manifest 的页只是垃圾，由页 GC（可达集）统一收——在这里逐页删
+   * 会把「另一份快照还引用着它」的那一份拆坏，而那要读所有 manifest 才算得清。
+   *
+   * 删完这份快照就不再是基线：它不再覆盖任何日志包（截断会保守地保留），
+   * 也不再参与冷启动选最新。名字不合法 ⇒ 抛错（调用方的名字来自列表，不该走到这）。
+   */
+  async deleteSnapshot(name: string): Promise<{ name: string }> {
+    if (parseManifestName(name) === null) throw new Error(`sync: not a snapshot manifest (${name})`)
+    await this.store.delete(name)
+    return { name }
+  }
+
   /** 本设备上一份 v2 manifest（增量快照的复用基；没有 ⇒ 全量） */
   private async previousManifest(): Promise<SnapshotManifest | null> {
     // 名字零填充：本设备前缀下字典序**最后**的那个就是最新 seq，只需读这一份 manifest
