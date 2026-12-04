@@ -290,6 +290,23 @@ function hashOfCell(value: unknown): string {
   return value === undefined ? DELETED_CELL_HASH : cellValueHash(value)
 }
 
+/**
+ * **两个格值在「用户眼里」是否相同**。
+ *
+ * 正文格的值是 `{runs, modified}`，而 `modified` 会被**任何属性写入** touch
+ * （改一个图标也算）。两台设备各改一个属性时，两边的正文 `runs` 相同、
+ * `modified` 差几毫秒；按整值比较会报一条「正文冲突」，但用户看到的是同一段字。
+ * ⇒ 正文格只比 `runs`；其它格仍按整值。
+ */
+function sameCellValue(key: string, a: unknown, b: unknown): boolean {
+  if (key.endsWith('#content')) {
+    const ra = (a as { runs?: unknown } | null | undefined)?.runs
+    const rb = (b as { runs?: unknown } | null | undefined)?.runs
+    return sameValue(ra, rb)
+  }
+  return sameValue(a, b)
+}
+
 export class SyncEngine {
   private readonly store: RemoteStore
   private readonly sealer: Sealer
@@ -758,7 +775,7 @@ export class SyncEngine {
       const existing = new Set(localConflictTags(local.block))
       for (const loser of losers) {
         if (winner && winner === loser) continue
-        if (winner && sameValue(winner.value, loser.value)) continue
+        if (winner && sameCellValue(key, winner.value, loser.value)) continue
         const entry = entryFrom(key, loser)
         const cell = conflictCellOf(local.block.id, entry)
         if (existing.has(cell.key)) continue
@@ -790,7 +807,7 @@ export class SyncEngine {
       if (isConflictKey(key)) continue
       if (baselineKeys.has(key)) continue
       const winner = merged.winners.get(key)
-      const live = winner ? [winner, ...losers.filter((l) => l !== winner && !sameValue(winner.value, l.value))] : losers
+      const live = winner ? [winner, ...losers.filter((l) => l !== winner && !sameCellValue(key, winner.value, l.value))] : losers
       if (live.length > 1) realConflicts.set(key, live)
     }
 
