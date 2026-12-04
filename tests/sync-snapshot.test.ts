@@ -28,7 +28,7 @@ import {
 } from '../src/core/sync/engine.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
-import { mergeCoverage, snapshotAged, unreachableSegments } from '../src/core/sync/snapshot.ts'
+import { expiredSnapshots, mergeCoverage, snapshotAged, unreachableSegments } from '../src/core/sync/snapshot.ts'
 import { parseManifest, parseManifestName } from '../src/core/sync/snapshot-v2.ts'
 import { deriveSubkeys, initCrypto, newRootKey, open, sealContent, sealUnique } from '../electron/sync/envelope.ts'
 import { allEntries, blockPageOf, pushAll, rootPageOf, rootsOf } from './sync-fixtures.ts'
@@ -786,6 +786,77 @@ test('恢复之后的首推不重传整库：快照格的哈希已在簿记里',
   const pushed = await pushAll(c.engine, c.forest, () => c.clock.tick())
   assert.equal(pushed.pushed, false, '恢复后首推不该产生新包（哈希已覆盖全部格）')
   assert.equal(remote.puts, putsBefore, '一个对象都不该上传')
+})
+
+test('expiredSnapshots：手动命名永久；自动按天留额度；宽限期内不动', () => {
+  const day = 24 * 60 * 60 * 1000
+  const now = 1_000 * day
+  const snaps = [
+    { name: 'named', at: now - 900 * day, label: '发布前' }, // 手动 ⇒ 永久
+    { name: 'd0-a', at: now - 60_000, label: null }, // 今天，最新
+    { name: 'd0-b', at: now - 120_000, label: null }, // 今天，次新
+    { name: 'd0-c', at: now - 180_000, label: null }, // 今天，超额度
+    { name: 'old', at: now - 400 * day, label: null }, // 超保留期
+  ]
+  const doomed = expiredSnapshots(snaps, { now, retentionDays: 180, retentionPerDay: 2, graceMs: 0 })
+  assert.ok(!doomed.includes('named'), '手动命名永不删')
+  assert.ok(!doomed.includes('d0-a'), '当天最新保留')
+  assert.ok(!doomed.includes('d0-b'), '当天次新保留（额度 2）')
+  assert.ok(doomed.includes('d0-c'), '当天超额度删')
+  assert.ok(doomed.includes('old'), '超保留期删')
+})
+
+test('expiredSnapshots：宽限期挡住「刚写的」', () => {
+  const day = 24 * 60 * 60 * 1000
+  const now = 1_000 * day
+  const snaps = [{ name: 'fresh', at: now - 1000, label: null }]
+  // 同一天 3 份、额度 1 ⇒ 较旧的超额度；但都太新 ⇒ 宽限期挡住
+  const three = [
+    { name: 'a', at: now - 1000, label: null },
+    { name: 'b', at: now - 2000, label: null },
+    { name: 'c', at: now - 3000, label: null },
+  ]
+  assert.deepEqual(expiredSnapshots(snaps, { now, retentionDays: 180, retentionPerDay: 1, graceMs: 0 }), [])
+  assert.deepEqual(
+    expiredSnapshots(three, { now, retentionDays: 180, retentionPerDay: 1, graceMs: 60_000 }),
+    [],
+    '宽限期 1 分钟内都不删',
+  )
+  assert.deepEqual(
+    expiredSnapshots(three, { now, retentionDays: 180, retentionPerDay: 1, graceMs: 0 }),
+    ['b', 'c'],
+    '过了宽限期，超额度的两份可删',
+  )
+})
+
+test('collectSegments：连拍多份后 manifest 与分片都真的收敛（不是只删孤儿）', async () => {
+  /**
+   * 这条钉的是「GC 不是死代码」：manifest 是唯一对象、每份都引用自己的分片，
+   * 所以只删「不被引用的分片」永远删不掉东西。必须先按保留期删 manifest。
+   */
+  let now = 1_000_000
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed(), now: () => now })
+  for (let i = 0; i < 6; i++) {
+    now += 1000
+    a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns(`第 ${i} 版`))))
+    a.book.setSnapshotDirty(['b1'])
+    await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  }
+  const manifestsBefore = remote.names().filter((n) => n.startsWith('snapshots/')).length
+  const segmentsBefore = remote.names().filter((n) => n.startsWith('segments/')).length
+  assert.equal(manifestsBefore, 6, '六份自动快照')
+  // 只有 b1 那个 root 在变：另两个 root 的分片内容不变、名字相同 ⇒ 六份快照共用一个
+  assert.ok(segmentsBefore > 3, `六份快照累积了分片（${segmentsBefore}），旧版本没被回收`)
+
+  // 同一天、额度 1 ⇒ 留最新一份，其余可删（宽限期 0）
+  const r = await a.engine.collectSegments({ graceMs: 0, retentionPerDay: 1 })
+  assert.equal(r.expired.length, 5, '五份旧 manifest 过期')
+  assert.equal(remote.names().filter((n) => n.startsWith('snapshots/')).length, 1, 'manifest 收敛到 1')
+  const segmentsAfter = remote.names().filter((n) => n.startsWith('segments/')).length
+  assert.equal(segmentsAfter, 3, '只剩最新那份的 3 个分片（3 个 root 各一个）')
+  assert.ok(segmentsAfter < segmentsBefore, `分片必须真的减少（${segmentsBefore} → ${segmentsAfter}）`)
 })
 
 test('collectSegments：删掉不可达且过宽限期的分片，引用中的与太新的一律留', async () => {

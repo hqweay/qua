@@ -35,7 +35,7 @@ import { blockIdOf, cellsOfBlock, mergeCtx, PACK_FORMAT, type BlockPlace, type P
 import { mergeCells, type PackCtx } from './merge.ts'
 import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey, sameValue } from './conflicts.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
-import { mergeCoverage, snapshotAged, unreachableSegments, type SnapshotCoverage, type StoredSegment } from './snapshot.ts'
+import { expiredSnapshots, mergeCoverage, snapshotAged, unreachableSegments, type SnapshotAge, type SnapshotCoverage, type StoredSegment } from './snapshot.ts'
 import {
   encodeCell,
   manifestName,
@@ -1572,38 +1572,68 @@ export class SyncEngine {
   }
 
   /**
-   * **回收不可达的快照分片**（内容寻址对象的 GC）。
+   * **回收旧的自动快照与不可达的分片**（内容寻址对象图的 GC）。
    *
-   * ## 判据
+   * ## 两步，顺序是判据的一部分
    *
-   * 分片可删 ⟺ **没有任何 manifest 引用它**，且 **它已存在超过宽限期**
-   * （推导与并发理由见 `snapshot.ts` 的 `unreachableSegments`）。
+   * ① **先按保留期删自动快照 manifest**：留最近 `retentionDays` 天内每天
+   *    `retentionPerDay` 份；手动命名的永久。
+   * ② **再删没有任何 manifest 引用的分片**。
+   *
+   * ⚠️ 只做 ② 是死代码：manifest 是唯一对象、不去重，每份都钉住自己的分片，
+   * 「不被引用」**永远为假**——每个旧 manifest 都还在引用它。所以 ① 是 ② 的前提。
+   *
+   * ## 为什么先删 manifest 是安全的
+   *
+   * 一份 manifest 的作用有两个：可恢复的基线，以及「这些包已被覆盖」的证据。
+   * 前者：保留期内的（尤其最近一份）都留着，用户能选的历史视野不变。
+   * 后者：截断只认**过宽限期**的快照；被保留的快照的 `cur` 只增不减（游标向量按设备取最大），
+   * 所以删掉更旧的 manifest 不会让任何包失去覆盖证明。
    *
    * ## 读面
    *
-   * - **引用集**：只读 manifest（每份几十 KB–7MB），不读分片；
-   * - **候选集**：`listWithTime('segments/')`，一次列举带 `LastModified`。
-   *   没有它（旧宿主）⇒ **不删**：算不出年龄就不能证明它够老，宁可留孤儿。
-   *
-   * ## 为什么不在这里算「哪些 manifest 还活着」
-   *
-   * 不删 manifest 是 `deleteSnapshot` 的活。一份 manifest 存在即代表一份可恢复的
-   * 基线，它的分片就必须留着——哪怕它很旧。删 manifest 的人负责之后回收它的分片。
+   * - manifest 只读不解分片；分片候选来自 `listWithTime`（`LastModified`），不下载。
+   * - 旧宿主没有 `listWithTime` ⇒ 不删分片（算不出年龄），但 manifest 保留期照做。
    */
-  async collectSegments(opts: { graceMs: number }): Promise<{ deleted: string[]; scanned: number; referenced: number }> {
-    if (this.store.listWithTime === undefined) return { deleted: [], scanned: 0, referenced: 0 }
+  async collectSegments(opts: {
+    graceMs: number
+    retentionDays?: number
+    retentionPerDay?: number
+  }): Promise<{ deleted: string[]; expired: string[]; scanned: number; referenced: number }> {
+    const now = this.opts.now()
+    const retention = {
+      now,
+      retentionDays: opts.retentionDays ?? DEFAULT_RETENTION_DAYS,
+      retentionPerDay: opts.retentionPerDay ?? DEFAULT_RETENTION_PER_DAY,
+      graceMs: opts.graceMs,
+    }
 
-    /**
-     * **引用集 = 所有 manifest 的分片名并集**。
-     *
-     * 解不开／坏掉的 manifest 跳过：它不能用于恢复，所以它的分片不必留；
-     * 但**跳过它也不能因此多删**——坏 manifest 的分片本来就不在任何好 manifest 里，
-     * 删掉是对的（那份快照已经不可用了）。这里的安全边界在「宽限期」，不在它。
-     */
-    const referenced = new Set<string>()
+    // ① 自动快照按保留期回收（手动命名永久）
+    const snapshots: SnapshotAge[] = []
+    const manifests: string[] = []
     for (const name of await this.store.list('snapshots/')) {
       const p = parseManifestName(name)
       if (p === null) continue
+      manifests.push(name)
+      const bytes = await this.store.get(name)
+      if (!bytes) continue
+      const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, p.dev, p.seq)
+      const m = plain ? parseManifest(plain) : null
+      if (!m) continue
+      snapshots.push({ name, at: m.at, label: typeof m.label === 'string' && m.label !== '' ? m.label : null })
+    }
+    const expired = expiredSnapshots(snapshots, retention)
+    if (expired.length > 0) await this.store.deleteMany(expired)
+
+    // ② 剩下的 manifest 的引用集 → 删不可达且过宽限期的分片
+    if (this.store.listWithTime === undefined) {
+      return { deleted: [], expired, scanned: 0, referenced: 0 }
+    }
+    const gone = new Set(expired)
+    const referenced = new Set<string>()
+    for (const name of manifests) {
+      if (gone.has(name)) continue
+      const p = parseManifestName(name)!
       const bytes = await this.store.get(name)
       if (!bytes) continue
       const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, p.dev, p.seq)
@@ -1618,14 +1648,14 @@ export class SyncEngine {
       if (name !== '') stored.push({ name, at: e.at })
     }
 
-    const doomed = unreachableSegments(stored, referenced, { now: this.opts.now(), graceMs: opts.graceMs })
+    const doomed = unreachableSegments(stored, referenced, { now, graceMs: opts.graceMs })
     const deleted: string[] = []
     for (let i = 0; i < doomed.length; i += DELETE_BATCH) {
       const batch = doomed.slice(i, i + DELETE_BATCH).map((n) => `${SEGMENT_PREFIX}${n}`)
       await this.store.deleteMany(batch)
       deleted.push(...batch)
     }
-    return { deleted, scanned: stored.length, referenced: referenced.size }
+    return { deleted, expired, scanned: stored.length, referenced: referenced.size }
   }
 }
 
@@ -1644,6 +1674,11 @@ const ANCIENT: CellVersion = { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }
  * LIST 只看见自己的对象——资产去重列 `chunks/` 时不会顺带列出全库快照分片。
  */
 const SEGMENT_PREFIX = 'segments/'
+
+/** 自动快照的保留期（天）；手动命名的永久保留 */
+const DEFAULT_RETENTION_DAYS = 180
+/** 保留期内每天最多留几份自动快照（当天全留会随使用量无限涨） */
+const DEFAULT_RETENTION_PER_DAY = 2
 
 /** 快照读面的每页块数（`rootPage` 的 limit）；与首同步一致 */
 const SNAPSHOT_PAGE = 500

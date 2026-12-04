@@ -113,3 +113,65 @@ export function unreachableSegments(
   }
   return doomed
 }
+
+/* ------------------------------------------------------------ 自动快照保留 */
+
+/** 一份快照在保留判据里需要的字段 */
+export interface SnapshotAge {
+  /** 对象名（`deleteSnapshot` 的入参） */
+  name: string
+  /** 快照时刻（墙钟） */
+  at: number
+  /** 用户起的名字；非空 ⇒ 手动快照，永久保留 */
+  label: string | null
+}
+
+/**
+ * **哪些自动快照可以删**（纯函数）。
+ *
+ * > 自动快照（无 `label`）按**保留期**回收：留最近 `retentionDays` 天内每天
+ * > 最新 `retentionPerDay` 份；更早的一律可删。**手动命名／pin 的永久保留。**
+ *
+ * 为什么必须有这一条：manifest 是**唯一对象**（`sealUnique`，不去重），每份都钉住
+ * 它引用的分片。只回收「不被引用的分片」而不回收 manifest，那个条件**永远为假**——
+ * 每个旧 manifest 都还在引用自己的分片。所以 manifest 的保留期是分片 GC 的前提。
+ *
+ * 为什么按「天」分桶而不是「最近 N 份」：自动快照由日志字节触发，密度随使用量漂
+ * （一天可能拍 5 份，也可能两周一份）。按份数保留会让「活跃的一周」吃掉全部额度，
+ * 而真正的历史视野（「上周三长什么样」）反而没有。按天＋每天若干份，时间跨度稳定。
+ *
+ * 宽限期与截断共用：一份 manifest 是「这些包已被快照覆盖」的证据，删太早会让
+ * 离线设备回来时既没有包、也没有快照。
+ */
+export function expiredSnapshots(
+  snapshots: readonly SnapshotAge[],
+  opts: { now: number; retentionDays: number; retentionPerDay: number; graceMs: number },
+): string[] {
+  const dayMs = 24 * 60 * 60 * 1000
+  const cutoff = opts.now - opts.retentionDays * dayMs
+  // 每「天」桶里保留最近的若干份；手动命名的整桶跳过
+  const byDay = new Map<number, SnapshotAge[]>()
+  for (const s of snapshots) {
+    if (s.label !== null && s.label !== '') continue // 手动命名／pin：永久
+    if (!Number.isFinite(s.at)) continue // 时间不可信 ⇒ 不删（保守）
+    const day = Math.floor(s.at / dayMs)
+    const bucket = byDay.get(day)
+    if (bucket) bucket.push(s)
+    else byDay.set(day, [s])
+  }
+  const doomed: string[] = []
+  for (const [day, bucket] of byDay) {
+    bucket.sort((a, b) => b.at - a.at) // 新 → 旧
+    for (let i = 0; i < bucket.length; i++) {
+      const s = bucket[i]!
+      // 当天内超出额度的：可删，但仍要过宽限期（它可能是别的设备刚写的）
+      const overQuota = i >= Math.max(1, opts.retentionPerDay)
+      // 超出保留期天数的：整桶可删（同样要过宽限期）
+      const tooOld = day * dayMs < cutoff
+      if (!overQuota && !tooOld) continue
+      if (opts.now - s.at < opts.graceMs) continue
+      doomed.push(s.name)
+    }
+  }
+  return doomed
+}
