@@ -36,6 +36,7 @@
  * 而不是让用户看到一条 AEAD 失败。
  */
 import { createHash, createHmac, hkdfSync } from 'node:crypto'
+import { gzipSync, gunzipSync } from 'node:zlib'
 import sodium from 'libsodium-wrappers-sumo'
 
 /**
@@ -62,7 +63,14 @@ function lib(): typeof sodium {
 }
 
 /** 对象格式版本（改信封布局时加一；与库的 schema 版本是两件事） */
-export const ENVELOPE_VERSION = 1
+/**
+ * 信封版本。
+ *
+ * `2` 加了「明文是否 gzip」一字节。快照分片与资产块里有大量重复的块 id 与版本结构，
+ * 明文 gzip 后常常只剩 4%，而对象存储不会替你压。这一字节让读取端知道要不要解压。
+ * 旧对象不读（开发阶段不做兼容）。
+ */
+export const ENVELOPE_VERSION = 2
 
 /** 对象类型（进 AAD，防跨类型替换） */
 export type ObjectKind = 'pack' | 'snapshot' | 'blob'
@@ -70,7 +78,23 @@ export type ObjectKind = 'pack' | 'snapshot' | 'blob'
 const KIND_CODE: Readonly<Record<ObjectKind, number>> = { pack: 1, snapshot: 2, blob: 3 }
 
 /** 头的字节布局 */
-const HEADER_LEN = 1 + 1 + 1 + 8 + 24 // 版本 1B ／类型 1B ／epoch 1B ／kid 8B ／nonce 24B
+const HEADER_LEN = 1 + 1 + 1 + 8 + 24 + 1 // 版本 1B ／类型 1B ／epoch 1B ／kid 8B ／nonce 24B ／编码 1B
+
+/** 明文编码：0 原样，1 gzip（`header[35]`） */
+const ENCODING_RAW = 0
+const ENCODING_GZIP = 1
+
+/**
+ * **压了更小才用**。
+ *
+ * 图片/视频这类已压缩的内容 gzip 后反而多几字节；对它们保持原样。
+ * 判据是「压缩后的长度」，不是 MIME 或类型——同一类内容也可能一半压得动。
+ */
+function maybeGzip(plain: Uint8Array): { bytes: Uint8Array; encoding: number } {
+  if (plain.length < 256) return { bytes: plain, encoding: ENCODING_RAW } // 小对象压了不划算
+  const gz = gzipSync(plain, { level: 6 })
+  return gz.length < plain.length ? { bytes: new Uint8Array(gz), encoding: ENCODING_GZIP } : { bytes: plain, encoding: ENCODING_RAW }
+}
 
 /**
  * **一把库根钥匙派生出的四个子钥**。
@@ -169,9 +193,16 @@ export function sealContent(
   epoch: number,
   plain: Uint8Array,
 ): SealedObject {
-  const hash = contentHash(plain)
+  /**
+   * **名字与 nonce 都由「编码后的字节」算**，不是原始明文。
+   *
+   * 因为读取端要能在**解压之前**校验名字（它是「这份字节是不是我以为的那份」的唯一凭据）。
+   * 编码是确定性的（同一明文、同一压缩级别 ⇒ 同一字节），所以「同明文同名」仍然成立。
+   */
+  const { bytes, encoding } = maybeGzip(plain)
+  const hash = contentHash(bytes)
   const nonce = nonceFor(keys, hash)
-  return seal(keys, kind, epoch, nonce, plain, aadFor(kind, epoch), contentName(keys, plain))
+  return seal(keys, kind, epoch, nonce, bytes, aadFor(kind, epoch), contentName(keys, bytes), encoding)
 }
 
 /**
@@ -190,7 +221,8 @@ export function sealUnique(
 ): SealedObject {
   const nonce = lib().randombytes_buf(24)
   const name = uniqueName(dev, seq)
-  return seal(keys, kind, epoch, nonce, plain, aadFor(kind, epoch, { dev, seq }), name)
+  const { bytes, encoding } = maybeGzip(plain)
+  return seal(keys, kind, epoch, nonce, bytes, aadFor(kind, epoch, { dev, seq }), name, encoding)
 }
 
 /** 唯一对象的名字：含设备与序号（「最新」靠 listing 算，不需要可变根） */
@@ -207,6 +239,7 @@ function seal(
   plain: Uint8Array,
   aad: Uint8Array,
   name: string,
+  encoding: number = ENCODING_RAW,
 ): SealedObject {
   const ct = lib().crypto_aead_xchacha20poly1305_ietf_encrypt(plain, aad, null, nonce, keys.enc)
   const kid = keyIdOf(keys)
@@ -216,6 +249,7 @@ function seal(
   header[2] = epoch & 0xff
   header.set(kid, 3)
   header.set(nonce, 11)
+  header[HEADER_LEN - 1] = encoding
   const bytes = new Uint8Array(header.length + ct.length)
   bytes.set(header, 0)
   bytes.set(ct, header.length)
@@ -266,19 +300,30 @@ export function open(
   }
 
   const nonce = bytes.subarray(11, 11 + 24)
+  const encoding = bytes[HEADER_LEN - 1]!
   const ct = bytes.subarray(HEADER_LEN)
-  let plain: Uint8Array
+  let encoded: Uint8Array
   try {
-    plain = lib().crypto_aead_xchacha20poly1305_ietf_decrypt(null, ct, aadFor(kind, epoch, position), nonce, keys.enc)
+    encoded = lib().crypto_aead_xchacha20poly1305_ietf_decrypt(null, ct, aadFor(kind, epoch, position), nonce, keys.enc)
   } catch {
     return { ok: false, failure: { reason: 'tampered' } }
   }
 
-  // 内容对象：名字必须与明文相符（防串库／替换）
-  if (expectName !== undefined && contentName(keys, plain) !== expectName) {
+  /**
+   * **名字先按「编码后的字节」校验**，与 `sealContent` 算名字的口径一致——
+   * 解压之前就能挡掉串库/替换，不必先信解压结果。
+   */
+  if (expectName !== undefined && contentName(keys, encoded) !== expectName) {
     return { ok: false, failure: { reason: 'name-mismatch' } }
   }
-  return { ok: true, plain }
+
+  if (encoding === ENCODING_RAW) return { ok: true, plain: encoded }
+  if (encoding !== ENCODING_GZIP) return { ok: false, failure: { reason: 'malformed' } }
+  try {
+    return { ok: true, plain: new Uint8Array(gunzipSync(encoded)) }
+  } catch {
+    return { ok: false, failure: { reason: 'malformed' } }
+  }
 }
 
 /**

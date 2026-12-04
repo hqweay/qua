@@ -9,6 +9,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import {
   contentName,
   deriveKek,
@@ -149,4 +150,53 @@ test('唯一对象的名字：零填充，字典序 ＝ 序号序', () => {
   assert.equal(uniqueName('dev-a', 7), 'dev-a/000000000007')
   const names = [uniqueName('d', 2), uniqueName('d', 10), uniqueName('d', 1)]
   assert.deepEqual([...names].sort(), [uniqueName('d', 1), uniqueName('d', 2), uniqueName('d', 10)], '字典序必须等于序号序')
+})
+
+/* ------------------------------------------------------------ 压缩 */
+
+test('重复结构的明文压缩后只剩零头（快照分片与资产块的大头）', () => {
+  /**
+   * 分片里一半以上的字节是「块 id ＋ 版本结构」，它们在整份分片里高度重复。
+   * 对象存储不会替你压，HTTP 也不会——所以压缩必须在信封这一层做。
+   * 判据是**实际写出去的字节**，不是「有没有调 gzip」。
+   */
+  const keys = deriveSubkeys(newRootKey())
+  const cells = []
+  for (let i = 0; i < 200; i++) {
+    const id = `blk-${String(i).padStart(6, '0')}`
+    cells.push({ key: `${id}/content`, value: { runs: [{ t: `第 ${i} 块的正文，长度接近真实行` }] }, v: { wall: 1000, counter: 0, dev: 'dev-a' } })
+    cells.push({ key: `${id}/exist`, value: { state: 'present' }, v: { wall: 1000, counter: 0, dev: 'dev-a' } })
+  }
+  const plain = new TextEncoder().encode(JSON.stringify({ f: 1, cells }))
+  const sealed = sealContent(keys, 'blob', 1, plain)
+  assert.ok(
+    sealed.bytes.length < plain.length / 4,
+    `压缩后应远小于原文：原文 ${plain.length}，密文 ${sealed.bytes.length}`,
+  )
+})
+
+test('压缩是无损的：解开的明文与原文逐字节相同', () => {
+  const keys = deriveSubkeys(newRootKey())
+  const plain = new TextEncoder().encode('a'.repeat(10_000))
+  const sealed = sealContent(keys, 'blob', 1, plain)
+  const r = open(keys, 'blob', 1, sealed.bytes, undefined, sealed.name)
+  assert.equal(r.ok, true)
+  if (r.ok) assert.deepEqual(r.plain, plain)
+})
+
+test('高熵内容不被压缩（压了更大就保持原样）', () => {
+  /**
+   * 图片/视频已压缩，gzip 后反而多几个字节。判据是「压后更小才用」——
+   * 若一律压，这类内容会稳定变大，而它们正是资产块的大头。
+   */
+  const keys = deriveSubkeys(newRootKey())
+  const random = new Uint8Array(randomBytes(4096))
+  const sealed = sealContent(keys, 'blob', 1, random)
+  assert.ok(
+    sealed.bytes.length < random.length + 64,
+    `高熵内容不该被压大：原文 ${random.length}，密文 ${sealed.bytes.length}`,
+  )
+  const r = open(keys, 'blob', 1, sealed.bytes, undefined, sealed.name)
+  assert.equal(r.ok, true)
+  if (r.ok) assert.deepEqual(r.plain, random)
 })

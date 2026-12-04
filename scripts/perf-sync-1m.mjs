@@ -31,6 +31,9 @@ import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
 import { textRuns } from '../src/core/model/runs.ts'
 import { SyncEngine } from '../src/core/sync/engine.ts'
 import { parseManifest } from '../src/core/sync/snapshot-v2.ts'
+import { deriveSubkeys, initCrypto, newRootKey, open, sealContent, sealUnique } from '../electron/sync/envelope.ts'
+
+await initCrypto()
 
 const TOTAL = Math.max(10, Math.trunc(Number(process.env.QUA_SYNC_N ?? 1_000_000)) || 1_000_000)
 const ROOTS = Math.max(1, Math.trunc(Number(process.env.QUA_SYNC_ROOTS ?? 1000)) || 1000)
@@ -41,6 +44,8 @@ const PAGE = 500
 
 class DiskStore {
   puts = 0
+  /** 真正写出去的字节（密文）；与引擎报的明文字节对照，能看出压缩效果 */
+  putBytes = 0
   gets = 0
   lists = 0
   deletes = 0
@@ -60,6 +65,7 @@ class DiskStore {
   }
 
   async put(name, bytes) {
+    this.putBytes += bytes.length
     this.puts++
     this.index.set(name, bytes.length)
     // 只留最后一次写的字节：分片名内容寻址 ⇒ 同名内容相同
@@ -114,21 +120,48 @@ class DiskStore {
   }
 }
 
-/* ------------------------------------------------------------ 封印（假加密：只测内存/请求） */
+/* ------------------------------------------------------------ 封印 */
 
+/**
+ * **真信封，不假加密**。
+ *
+ * 假 sealer（恒等）会把压缩收益全部藏起来：明文字节就是上传字节，
+ * 「压缩后只剩 4%」在基准里看不出来。真信封要跑 libsodium ＋ gzip，
+ * 但它测的正是真实上传量，而那是这条基准要回答的问题之一。
+ *
+ * 代价是基准慢一点、多一个 WASM 初始化——那是变诚实，不是变慢。
+ */
+const rootKey = newRootKey()
+const subkeys = deriveSubkeys(rootKey)
 const sealer = {
-  async sealContent(_kind, _epoch, plain) {
-    return { name: createHash('sha256').update(plain).digest('hex').slice(0, 32), bytes: plain }
+  async sealContent(kind, epoch, plain) {
+    const s = sealContent(subkeys, kind, epoch, plain)
+    return { name: s.name, bytes: s.bytes }
   },
-  async openContent(_kind, _epoch, bytes) {
-    return bytes
+  async openContent(kind, epoch, bytes, expectName) {
+    const r = open(subkeys, kind, epoch, bytes, undefined, expectName)
+    return r.ok ? r.plain : null
   },
-  async sealUnique(_kind, _epoch, dev, seq, plain) {
-    return { name: `${dev}/${seq}`, bytes: plain }
+  async sealUnique(kind, epoch, dev, seq, plain) {
+    const s = sealUnique(subkeys, kind, epoch, dev, seq, plain)
+    return { name: s.name, bytes: s.bytes }
   },
-  async openUnique(_kind, _epoch, bytes) {
-    return bytes
+  async openUnique(kind, epoch, bytes, dev, seq) {
+    const r = open(subkeys, kind, epoch, bytes, { dev, seq })
+    return r.ok ? r.plain : null
   },
+}
+
+/**
+ * 解一份快照 manifest（基准要读它来核对复用，而它现在是真加密的）。
+ * 名字形如 `snapshots/<dev>/<seq>/manifest`，`dev`/`seq` 从名字里取。
+ */
+function sealerOpen(bytes, name) {
+  const m = /^snapshots\/([^/]+)\/(\d{12})\/manifest$/.exec(name)
+  if (!m) throw new Error(`not a manifest name: ${name}`)
+  const r = open(subkeys, 'snapshot', 1, bytes, { dev: m[1], seq: Number(m[2]) })
+  if (!r.ok) throw new Error(`manifest open failed: ${r.failure.reason}`)
+  return r.plain
 }
 
 /* ------------------------------------------------------------ 合成库（按需生成） */
@@ -307,13 +340,14 @@ const engine = new SyncEngine({
 const t0 = performance.now()
 const first = await engine.snapshot()
 const firstMs = performance.now() - t0
+const firstPutBytes = store.putBytes
 const firstPeak = mb(stats.peakRss - baseRss)
 const firstLive = mb(stats.peakLive - baseHeap)
 
-// 首份 manifest（假加密 ⇒ 能直接解析）用于核对增量复用
+// 首份 manifest：先按真信封解开，再解析（基准要测真实上传字节，不能用假加密）
 const manifestName = first.name
 const manifestBytes = await store.get(manifestName)
-const firstManifest = parseManifest(manifestBytes)
+const firstManifest = parseManifest(sealerOpen(manifestBytes, manifestName))
 const manifestBytesLen = manifestBytes.length
 
 /* 增量：只脏一个 root（它的桶要重建，其余桶复用） */
@@ -328,7 +362,7 @@ const second = await engine.snapshot()
 const secondMs = performance.now() - t1
 const incrementalPuts = store.puts - putsBefore
 const secondBytes = await store.get(second.name)
-const secondManifest = parseManifest(secondBytes)
+const secondManifest = parseManifest(sealerOpen(secondBytes, second.name))
 // 增量快照的上传量：manifest 是每次必写的整份清单，脏 root 的分片只是零头
 const secondSegmentBytes = secondManifest.roots.reduce((n, r) => n + r.p.reduce((m, x) => m + x.z, 0), 0)
 
@@ -388,7 +422,7 @@ const truncDeletes = store.deleteManyCalls
 /* ------------------------------------------------------------ 报告 */
 
 const rows = [
-  ['首份快照', `${first.segments} 分片 / ${first.cells} 格 / ${mb(first.bytes)}MB`, `${Math.round(firstMs)}ms`, `峰值活堆 +${firstLive}MB（RSS 参考 +${firstPeak}MB）`],
+  ['首份快照', `${first.segments} 分片 / ${first.cells} 格 / 明文 ${mb(first.bytes)}MB`, `${Math.round(firstMs)}ms`, `上传 ${mb(firstPutBytes)}MB（${(100 * firstPutBytes / first.bytes).toFixed(0)}%）· 峰值活堆 +${firstLive}MB`],
   ['manifest', `${+(manifestBytesLen/1024).toFixed(0)}KB`, '', `${firstManifest.roots.length} roots`],
   ['增量快照（1 个脏 root）', `rootPage ${stats.rootPages} 次 / 读 ${stats.blocksRead} 块`, `${Math.round(secondMs)}ms`, `PUT ${incrementalPuts} 分片`],
   ['冷启动（bootstrap）', `应用 ${cold.ops} op / ${cold.packs} 包 · lookup ${coldLib.stats.lookups} / apply ${coldLib.stats.applies}`, `${Math.round(coldMs)}ms`, `GET ${coldGets}（manifest ${coldManifestGets} + 分片 ${coldSegmentGets}）/ LIST ${coldLists} / 版本查询 ${coldVersionCalls}`],
