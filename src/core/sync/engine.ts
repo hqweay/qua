@@ -30,7 +30,7 @@ import type { Block } from '../model/model.ts'
 import type { Op } from '../kb/types.ts'
 import type { CellValue, CellVersion, Hlc } from './cells.ts'
 import { cellValueHash, parseElemKey } from './cells.ts'
-import { mapBounded } from './bounded.ts'
+import { mapBounded, mapBoundedStrict } from './bounded.ts'
 import type { HlcState } from './hlc.ts'
 import { blockIdOf, cellsOfBlock, mergeCtx, PACK_FORMAT, type BlockPlace, type Pack, type PlaceValue } from './pack.ts'
 import { mergeCells, type PackCtx } from './merge.ts'
@@ -1530,17 +1530,22 @@ export class SyncEngine {
           bytes += segments[i]!.z
           i++
         }
-        // 只做只读的取/解密/解析；任何一个分片坏掉都让整轮失败（半份快照不是基线）
-        const loaded = await Promise.all(
-          window.map(async (segmentName) => {
-            const bytes = await this.store.get(`${SEGMENT_PREFIX}${segmentName}`)
-            if (!bytes) throw new Error(`sync: snapshot segment missing (${segmentName})`)
-            const plain = await this.sealer.openContent('blob', this.opts.epoch, bytes, segmentName)
-            const segment = plain ? parseSegment(plain) : null
-            if (!segment) throw new Error(`sync: snapshot segment unreadable (${segmentName})`)
-            return segment
-          }),
-        )
+        /**
+         * 只做只读的取/解密/解析；任何一个分片坏掉都让整轮失败（半份快照不是基线）。
+         *
+         * **窗口按字节封顶只保住了内存，没保住限流**：分片可以小到几 KB，8MB 窗口于是
+         * 可能装下上千个分片，`Promise.all` 会同时打出去——对象存储按请求数限流，
+         * 结果是一片 503，重试层再把时间花在退避上。所以请求数另有一个上限，
+         * 与字节窗口互相独立：字节管峰值内存，个数管对端压力。
+         */
+        const loaded = await mapBoundedStrict(window, BOOTSTRAP_CONCURRENCY, async (segmentName) => {
+          const bytes = await this.store.get(`${SEGMENT_PREFIX}${segmentName}`)
+          if (!bytes) throw new Error(`sync: snapshot segment missing (${segmentName})`)
+          const plain = await this.sealer.openContent('blob', this.opts.epoch, bytes, segmentName)
+          const segment = plain ? parseSegment(plain) : null
+          if (!segment) throw new Error(`sync: snapshot segment unreadable (${segmentName})`)
+          return segment
+        })
         /**
          * **版本查询按窗口批量**，不按分片。
          *
@@ -1757,6 +1762,12 @@ const SEGMENT_PUT_CONCURRENCY = 8
  * 26 个，两种分布下峰值都封在 ~8MB 明文（加上解压/对象开销仍远低于一个分片预算）。
  */
 const BOOTSTRAP_BYTES = 8 * 1024 * 1024
+
+/**
+ * **冷启动同时在飞的分片请求数**。取 8：与快照上传同档。
+ * 字节窗口保证峰值内存，这个上限保证不把对端打成限流。
+ */
+const BOOTSTRAP_CONCURRENCY = 8
 
 /** 截断时单个 `DeleteObjects` 请求的上限（S3 协议固定 1000） */
 const DELETE_BATCH = 1000

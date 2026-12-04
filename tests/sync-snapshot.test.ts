@@ -46,9 +46,21 @@ class MemoryStore implements RemoteStore {
     this.objects.set(name, bytes)
   }
   readonly getNames: string[] = []
+  /** 同时在飞的 GET 数（冷启动并发上限的观测点） */
+  liveGets = 0
+  peakGets = 0
+  /** 每次 GET 的人为延迟：让并发真的能叠起来 */
+  getDelayMs = 0
   async get(name: string): Promise<Uint8Array | undefined> {
     this.getNames.push(name)
-    return this.objects.get(name)
+    this.liveGets++
+    this.peakGets = Math.max(this.peakGets, this.liveGets)
+    try {
+      if (this.getDelayMs > 0) await new Promise<void>((r) => setTimeout(r, this.getDelayMs))
+      return this.objects.get(name)
+    } finally {
+      this.liveGets--
+    }
   }
   async list(prefix: string, opts?: { startAfter?: string }): Promise<string[]> {
     const all = [...this.objects.keys()].filter((k) => k.startsWith(prefix))
@@ -751,6 +763,32 @@ test('冷启动：版本查询按窗口批量，不按分片（边界成本不�
     `版本查询 ${versionCalls} 次，分片 ${r.segments} 个——应按窗口批量，而不是每片一次`,
   )
   assert.equal(forestFingerprint(coldForest.blocks), forestFingerprint(a.forest.blocks), '批量不影响结果')
+})
+
+test('冷启动：同时在飞的分片请求有上限（不把对端打成限流）', async () => {
+  /**
+   * 字节窗口（8MB）只保内存；分片可以小到几 KB，一个窗口能装上千个。
+   * 若只按字节封顶，`Promise.all` 会同时打出去 ⇒ 一片 503 ⇒ 重试层全在退避。
+   * 这条钉住「请求数另有一个上限」。
+   */
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  // 40 个顶层 root、每个 1 块：分片很小，字节窗口装得下全部 ⇒ 并发数会暴露
+  const forest = new BlockStore([])
+  const kb0 = new MemoryKb(forest)
+  kb0.tx((tx) => {
+    for (let i = 0; i < 40; i++) tx.insert(mkBlock(`root ${i}`, { created: 10 + i, modified: 10 + i }), null, i)
+  })
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest })
+  await a.engine.snapshot({ segmentBlocks: 1 })
+
+  remote.getDelayMs = 5
+  remote.peakGets = 0
+  const coldForest = new BlockStore([])
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: coldForest })
+  await c.engine.bootstrap()
+  assert.ok(remote.peakGets > 1, '必须真的并发（否则测不到上限）')
+  assert.ok(remote.peakGets <= 8, `峰值并发 ${remote.peakGets} 超过了上限 8`)
 })
 
 test('快照：分片全部上传完才写 manifest（manifest 是提交记录）', async () => {
