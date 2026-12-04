@@ -238,9 +238,9 @@ class MemoryBook implements SyncBookkeeping {
 }
 
 
-function localOf(store: BlockStore): LocalLibrary & { rootPageCalls: string[] } {
+function localOf(store: BlockStore): LocalLibrary & { rootPageCalls: string[]; failFlush?: boolean; failFlushAfter?: number; flushCalls?: number } {
   const rootPageCalls: string[] = []
-  const lib: LocalLibrary & { rootPageCalls: string[] } = {
+  const lib: LocalLibrary & { rootPageCalls: string[]; failFlush?: boolean; failFlushAfter?: number; flushCalls?: number } = {
     place: (id) => {
       const l = store.undoLookup()
       const b = l.get(id)
@@ -261,9 +261,18 @@ function localOf(store: BlockStore): LocalLibrary & { rootPageCalls: string[] } 
       rootPageCalls.push(root)
       return rootPageOf(store)(root, after, limit)
     },
-    /** 测试夹具的模型就是整库：预取是 no-op；落盘是内存，恒成功 */
+    /** 测试夹具的模型就是整库：预取是 no-op */
     ensure: async () => {},
-    flush: async () => true,
+    /**
+     * 落盘默认成功。`failFlush` 让某一次落盘失败——`bootstrap`／`pull` 的
+     * 「先落盘再写游标」只有在落盘**可能失败**时才有可观察差异。
+     */
+    flush: async () => {
+      const n = lib.flushCalls ?? 0
+      lib.flushCalls = n + 1
+      if (lib.failFlush && n >= (lib.failFlushAfter ?? 0)) return false
+      return true
+    },
   }
   lib.rootPageCalls = rootPageCalls
   return lib
@@ -739,6 +748,64 @@ test('冷启动：版本查询按窗口批量，不按分片（边界成本不�
     `版本查询 ${versionCalls} 次，分片 ${r.segments} 个——应按窗口批量，而不是每片一次`,
   )
   assert.equal(forestFingerprint(coldForest.blocks), forestFingerprint(a.forest.blocks), '批量不影响结果')
+})
+
+test('bootstrap：分片缺失时整轮失败，且不留下半份快照的游标', async () => {
+  /**
+   * 「半份快照不是基线」这句注释需要一个断言。判据是**游标**：
+   * 分片 2 缺失 ⇒ 抛错；此时若 manifest 的 `cur` 已写进簿记，下一轮 pull 会跳过
+   * 它覆盖的旧包，而那些格有一半从没应用过 ⇒ 永久缺内容。
+   *
+   * 安全的方向是：先全部应用完、落盘、**再**写游标。这条测试钉住「失败时游标没动」。
+   *
+   * ⚠️ **它钉不住「先 commit 再 flush」那种顺序回归**：夹具的 `flush` 永远成功，
+   * 顺序颠倒后游标照样在 `commit` 时写进去、测试照样绿。要钉住顺序需要「可失败的
+   * flush 夹具」——那是另一个单元（`pull` 那条路径有同样的保护，也同样缺测）。
+   */
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
+  await a.engine.snapshot({ segmentBlocks: 2 })
+  const manifest = manifestOf(remote, rootKey, remote.snaps()[0]!)
+  assert.ok(manifest.roots.reduce((n, r) => n + r.p.length, 0) >= 2, '需要至少两个分片才能制造「半份」')
+  // 删掉第二个分片
+  const segs = manifest.roots.flatMap((r) => r.p.map((x) => x.n))
+  await remote.delete(`segments/${segs[1]}`)
+
+  const coldForest = new BlockStore([])
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: coldForest })
+  await assert.rejects(() => c.engine.bootstrap(), /segment missing/)
+  /**
+   * 游标不能推进：manifest 的 `cur` 一旦写进簿记，下一轮 pull 会跳过它覆盖的旧包，
+   * 而这一轮的格只应用了一半 ⇒ 永久缺内容。这里直接问簿记的起始游标。
+   */
+  const snap = await c.book.load()
+  assert.equal(snap.cursors()['dev-a'] ?? 0, 0, '失败时 manifest.cur 不能写进簿记')
+})
+
+test('bootstrap：落盘失败时游标不推进（顺序保护的真正断言）', async () => {
+  /**
+   * 这是上一条测试钉不住的那一格：夹具的 `flush` 可以失败。
+   *
+   * 判据：快照的全部格**应用完但没落盘**时，manifest 的 `cur` 不能写进簿记。
+   * 反过来的顺序（先写游标再落盘）在这里会红——因为游标已写、而格没落盘，
+   * 下一轮 pull 会跳过那些包 ⇒ 永久缺内容。
+   */
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
+  // 先推一个包，让 manifest 的 `cur` 非空——空 cur 写进去等于没写，测不出顺序
+  a.kb.tx((tx) => tx.patch('b1', (b) => writeBlockContent(b, textRuns('游标要有值'))))
+  await pushAll(a.engine, a.forest, () => ({ wall: 100, counter: 0, dev: 'dev-a' }))
+  await a.engine.snapshot()
+
+  const coldForest = new BlockStore([])
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: coldForest })
+  c.lib.failFlush = true
+  c.lib.failFlushAfter = 0 // 快照落盘那次（第一处 flush）就失败
+  await assert.rejects(() => c.engine.bootstrap(), /local save failed/)
+  const snap = await c.book.load()
+  assert.equal(snap.cursors()['dev-a'] ?? 0, 0, '落盘失败 ⇒ manifest.cur 不能写进簿记')
 })
 
 test('bootstrap({ name })：从**指定的**那份 manifest 恢复，不回退到最新', async () => {

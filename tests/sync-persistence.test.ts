@@ -229,6 +229,40 @@ test('每轮新建引擎：seq 递增，两个包不同名（D2/F2）', async ()
   assert.equal(remote.packNames().length, 2, '两个包必须不同名，不能同名覆盖')
 })
 
+test('push 在 PUT 前失败：重跑用同一个 seq，不跳号也不丢格', async () => {
+  /**
+   * 判据是「seq 只在成功之后推进」（`engine.push` 的最后一行）。
+   * 这条不变量此前没有断言保护——它靠代码顺序维持，改一行就破，而破了之后
+   * 症状是「本地以为发出去了」：脏表已清、远端没有，那批格永久丢失。
+   *
+   * 这里让第一次 PUT 抛错，再正常推一次，验两件事：
+   * ① 两次用的是**同一个 seq**（名字相同 ⇒ 覆盖，不是跳号留洞）；
+   * ② 那一批格**还在脏表里**（没有因为「推过」而被清掉）。
+   */
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const book = new MemoryBook()
+  const a = device({ dev: 'dev-a', store: remote, book, rootKey })
+  a.kb.tx((tx) => tx.patch('b1', (b) => writeBlockContent(b, textRuns('要发出去的'))))
+
+  const put = remote.put.bind(remote)
+  let fail = true
+  remote.put = async (name: string, bytes: Uint8Array) => {
+    if (fail) {
+      fail = false
+      throw new Error('network down')
+    }
+    await put(name, bytes)
+  }
+  await assert.rejects(() => pushAll(a.engine, a.forest, () => ({ wall: 100, counter: 0, dev: 'dev-a' })))
+
+  const r = await pushAll(a.engine, a.forest, () => ({ wall: 100, counter: 0, dev: 'dev-a' }))
+  assert.equal(r.seq, 1, '失败那轮没有推进 seq ⇒ 重跑仍是 1')
+  assert.equal(remote.packNames().length, 1, '只留一个包（同名的被覆盖）')
+  const pack = readPack(remote, rootKey, remote.packNames()[0]!)
+  assert.ok(pack.cells.length > 0, '那一批格必须真的在包里，不能被「已推过」清掉')
+})
+
 test('重启后只发真实脏格，不重发全库（F3）', async () => {
   const remote = new MemoryStore()
   const rootKey = newRootKey()
