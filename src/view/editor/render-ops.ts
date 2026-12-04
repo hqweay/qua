@@ -56,6 +56,22 @@ import { inputSession } from './input-session.ts'
 import type { BlockEditor } from './editor.ts'
 import { entriesOf } from '../../core/sync/conflicts.ts'
 
+/**
+ * **行上「有/没有就得换一种结构」的件**：锚点旧行换回时的壳判据。
+ *
+ * 只列**身体/管理档宿主**——它们「出现」意味着这一行多了一块内容，旧行必须让位。
+ * 不列折叠键、行首头：那两类是行的装饰/上下文，变化不该让锚点行连同里面的
+ * 编辑岛一起被换掉（T226：镜像宿主行要原样保留、光标才留得住）。
+ * 文本与普通属性由行内逐节点换，不靠整行换回。
+ */
+const ROW_CHROME_CLASSES = [
+  'blk-props-manage',
+  'blk-view-body',
+  'blk-embed-body',
+  'blk-code-host',
+  'blk-def-body',
+] as const
+
 export class RenderOps {
   constructor(private readonly ed: BlockEditor) {}
 
@@ -624,20 +640,63 @@ export class RenderOps {
     const focusInside = active !== null && oldEl.contains(active)
     // 身体（里层编辑器/表格）挂在行上：重画期间既不能摘、也不能先挂一份新的
     this.ed.embeds.pin(anchorId)
+    /** 壳变了、决定留下新鲜行：解钉后要把身体补挂回来（pin 期间所有 attach 都跳过） */
+    let keepFresh: HTMLElement | null = null
     try {
       this.renderAll()
       const fresh = this.ed.blockEl(anchorId)
+      /**
+       * **旧行只有在结构壳与新鲜行一致时才能换回**。
+       *
+       * 换回的初衷是保住焦点/滚动（不是这一行的模型不变）：正在输入的行不该因为
+       * 别处一次结构编辑被换掉。但若这一行**自己**刚长出了结构件——行下管理档、
+       * 定义身体、查询体、折叠键——换回旧行等于把刚长出来的那一块扔掉。表现是
+       * 「新建字段后管理档/声明段一直不出现，直到下一次整页重画」。
+       *
+       * 壳不一致时保留新鲜行：旧行在这一刻是**结构上错的**，焦点让位给正确形状。
+       */
       if (fresh && fresh !== oldEl) {
-        fresh.replaceWith(oldEl)
-        this.ed.setRowEl(anchorId, oldEl)
-        this.mounted.add(anchorId)
-        if (focusInside) (active as HTMLElement).focus({ preventScroll: true })
+        if (this.sameRowChrome(oldEl, fresh)) {
+          fresh.replaceWith(oldEl)
+          this.ed.setRowEl(anchorId, oldEl)
+          this.mounted.add(anchorId)
+          if (focusInside) (active as HTMLElement).focus({ preventScroll: true })
+        } else {
+          keepFresh = fresh
+        }
       }
     } finally {
       this.ed.embeds.unpin()
     }
+    /**
+     * **保留新鲜行时补挂身体/管理档**：`pin` 期间所有 attach 都跳过了（它们只保护
+     * 旧行的实例）——不补的话行是新的、管理档/正文身体里是空的。
+     */
+    if (keepFresh) {
+      const block = this.ed.store.find(anchorId)
+      if (block) {
+        this.attachInlineBody(block, keepFresh)
+        const manageHost = keepFresh.querySelector<HTMLElement>(':scope > .blk-props-manage')
+        if (manageHost && this.ed.events.manageProps) this.ed.embeds.attachManageProps(block, manageHost)
+      }
+    }
     // 旧行是原样换回的：光标标记与块选区漆层按换回后的 DOM 重打一遍
     this.repaintOverlays()
+  }
+
+  /**
+   * **两行的结构壳是否一致**（锚点旧行能不能原样换回的判据之二）。
+   *
+   * 只判**身体/管理档宿主**在不在（见 `ROW_CHROME_CLASSES`）：这些件出现/消失时，
+   * 旧行是结构上错的。折叠键/行首头不算——它们变了也要把旧行留回来（里面的
+   * 编辑岛与焦点比一次装饰更新重要）。文本/属性内容也不在判据里：那些由
+   * `renderBlock` 的保留分支逐节点换。
+   */
+  private sameRowChrome(a: HTMLElement, b: HTMLElement): boolean {
+    for (const cls of ROW_CHROME_CLASSES) {
+      if ((a.querySelector(`.${cls}`) !== null) !== (b.querySelector(`.${cls}`) !== null)) return false
+    }
+    return true
   }
 
   /**
