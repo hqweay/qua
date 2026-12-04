@@ -710,6 +710,21 @@ export class SyncService {
   }
 
   /**
+   * **写下恢复待办**（fork 出的新库在开窗之前调）。
+   *
+   * 与 `adoptFork` 分开：那条路径在建窗**之后**跑，而渲染层的启动会读这个标记。
+   * 写失败 ⇒ 这个库不能开（它会先 seed 成演示库、再被快照合并），调用方据此回滚。
+   */
+  markRestorePending(name: string): boolean {
+    try {
+      this.setSetting(RESTORE_SNAPSHOT_SETTING, name)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /**
    * **fork 的原料**：钥匙状态、RK、连接器配置与密钥（另一个库要复用它读快照）。
    *
    * 只交给主进程里的 fork 流程；渲染层永远拿不到这些值（`rootKeyOrNull` 只在主进程用）。
@@ -736,7 +751,11 @@ export class SyncService {
     keyState: LibraryKeyState
     rootKey: Uint8Array
     s3: { stored: S3Stored; secret: string } | null
-    restoreName: string
+    /**
+     * 恢复待办。**通常已经由 `markRestorePending` 在建窗之前写好**；这里只在它还没写时补。
+     * 留着这一格是为了让「收养」在没有建窗的调用面上也能独立成立。
+     */
+    restoreName?: string
   }): boolean {
     try {
       writeKeyState(this.libraryDir, args.keyState)
@@ -745,7 +764,9 @@ export class SyncService {
         this.setSetting(SYNC_S3_SETTING, JSON.stringify(args.s3.stored))
         writeSyncSecret({ userDataDir: this.userDataDir }, this.libraryId, args.s3.secret)
       }
-      this.setSetting(RESTORE_SNAPSHOT_SETTING, args.restoreName)
+      if (args.restoreName !== undefined && args.restoreName !== '') {
+        this.setSetting(RESTORE_SNAPSHOT_SETTING, args.restoreName)
+      }
       this.rootKey = args.rootKey
       this.store = null
       return true

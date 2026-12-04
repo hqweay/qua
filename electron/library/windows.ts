@@ -274,8 +274,19 @@ export class LibraryManager {
     this.syncServices.set(session.id, svc)
   }
 
-  /** 新建一个库：建目录 → 初始化 → 开窗 */
-  create(id: string, name: string, parentDir?: string): { status: 'ok'; window: BrowserWindow } | { status: 'failed'; failure: OpenFailure } {
+  /**
+   * 新建一个库：建目录 → 初始化 → **写恢复待办** → 开窗。
+   *
+   * `restoreName` 必须在开窗**之前**写：渲染层的启动会问一次「这个库还等不等快照」
+   * 来决定 seed 演示内容还是进空森林。窗口一旦创建，它的加载是异步的、会与这里的
+   * 后续步骤并发——先建窗后写标记，就有机会让副本被 seed 成演示库。
+   */
+  create(
+    id: string,
+    name: string,
+    parentDir?: string,
+    restoreName?: string,
+  ): { status: 'ok'; window: BrowserWindow } | { status: 'failed'; failure: OpenFailure } {
     const loaded = loadRegistry(this.deps.io)
     const dir = parentDir ?? join(this.deps.io.reposDir, id)
     const opened = openSession(dir, { expectId: id, deviceId: loaded.registry.deviceId })
@@ -284,6 +295,7 @@ export class LibraryManager {
     const session = opened.session
     this.sessions.set(id, session)
     this.ensureSyncService(session)
+        return { status: 'failed', failure: { reason: 'io', dir, detail: 'restore marker' } }
     const entry: LibraryEntry = parentDir ? { id, name, path: parentDir } : { id, name }
     const next = markOpened(
       { ...loaded.registry, libraries: [...loaded.registry.libraries.filter((l) => l.id !== id), entry] },
@@ -325,11 +337,11 @@ export class LibraryManager {
       typeof preferredName === 'string' && preferredName.trim() !== ''
         ? preferredName.trim().slice(0, 64)
         : t('ui.sync.snapshotForkName', { name: source?.name ?? sourceId })
-    const created = this.create(id, name)
+    const created = this.create(id, name, undefined, snapshotName)
     if (created.status === 'failed') return { status: 'failed', reason: 'create' }
 
     const target = this.syncServices.get(id)
-    if (!target || !target.adoptFork({ ...material, restoreName: snapshotName })) {
+    if (!target || !target.adoptFork({ ...material })) {
       this.remove(id)
       return { status: 'failed', reason: 'adopt' }
     }
