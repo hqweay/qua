@@ -709,7 +709,7 @@ test('purge：新设备 bootstrap（快照 ＋ 尾巴）无鬼影；快照清单
   await pushAll(a.engine, a.store, () => a.clock.tick())
   purgeOnA(a)
   await pushAll(a.engine, a.store, () => a.clock.tick())
-  const snap = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  const snap = await a.engine.snapshot()
 
   const forestC = new BlockStore([])
   const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC })
@@ -736,7 +736,7 @@ test('purge：截断保留含墓碑的包，删掉普通旧包', async () => {
   await pushAll(a.engine, a.store, () => a.clock.tick())
   purgeOnA(a)
   await pushAll(a.engine, a.store, () => a.clock.tick())
-  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  await a.engine.snapshot()
 
   // 含墓碑的包：解开看哪个包的 `purged` 非空（不依赖簿记内部字段）
   const withPurged = remote.packs().filter((n) => (decodedPack(remote, rootKey, n).purged?.length ?? 0) > 0)

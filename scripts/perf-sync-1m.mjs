@@ -143,6 +143,51 @@ function blockOf(root, k) {
   return b
 }
 
+
+/**
+ * **冷启动用的真实本地库**：块存 Map，`lookup` 真查、`apply` 真改。
+ *
+ * 为什么基准不能一直用 `synthLibrary` 的空实现：那样 `localCells` 永远为空，
+ * 合并**根本没有本地候选**——测出来的是「解析 + 生成 op」，不是「新设备装库」。
+ * 实测两者差 2.8 倍（27.3 → 9.6µs/块），而且空实现会让假冲突这类问题完全不可见。
+ */
+function realLibrary() {
+  const blocks = new Map()
+  return {
+    stats: { lookups: 0, applies: 0 },
+    place(id) {
+      const e = blocks.get(id)
+      return e ? { parent: e.parent, ord: e.block.ord } : undefined
+    },
+    lookup(id) {
+      this.stats.lookups++
+      const e = blocks.get(id)
+      return { block: e?.block, parent: e?.parent }
+    },
+    async ensure() {},
+    apply(ops) {
+      this.stats.applies += ops.length
+      for (const op of ops) {
+        if (op.e !== 'block') continue
+        if (op.op === 'upsert' && op.value) {
+          const cur = blocks.get(op.id)
+          const block = cur?.block ?? mkBlock('')
+          block.id = op.id
+          if (op.value.content) writeBlockContent(block, op.value.content)
+          if (op.value.ord !== undefined) block.ord = op.value.ord
+          blocks.set(op.id, { block, parent: op.value.parent ?? cur?.parent ?? null })
+        } else if (op.op === 'remove') blocks.delete(op.id)
+      }
+    },
+    async flush() {
+      return true
+    },
+    async blockPage() {
+      return { entries: [], next: null }
+    },
+  }
+}
+
 function synthLibrary(stats) {
   const rootId = (i) => `r${String(i).padStart(6, '0')}`
   return {
@@ -260,7 +305,7 @@ const engine = new SyncEngine({
 })
 
 const t0 = performance.now()
-const first = await engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+const first = await engine.snapshot()
 const firstMs = performance.now() - t0
 const firstPeak = mb(stats.peakRss - baseRss)
 const firstLive = mb(stats.peakLive - baseHeap)
@@ -279,7 +324,7 @@ book.snapRoots = [dirtyRoot]
 book.snapAll = false
 const putsBefore = store.puts
 const t1 = performance.now()
-const second = await engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+const second = await engine.snapshot()
 const secondMs = performance.now() - t1
 const incrementalPuts = store.puts - putsBefore
 const secondBytes = await store.get(second.name)
@@ -305,7 +350,7 @@ const coldStore = new DiskStore(dir, store.index)
 coldStore.sample = () => sampleMem(coldStats)
 const coldBook = new Book()
 const versionsCallsBefore = 0
-const coldLib = synthLibrary(coldStats)
+const coldLib = realLibrary()
 const coldEngine = new SyncEngine({
   store: coldStore,
   sealer,
@@ -346,7 +391,7 @@ const rows = [
   ['首份快照', `${first.segments} 分片 / ${first.cells} 格 / ${mb(first.bytes)}MB`, `${Math.round(firstMs)}ms`, `峰值活堆 +${firstLive}MB（RSS 参考 +${firstPeak}MB）`],
   ['manifest', `${+(manifestBytesLen/1024).toFixed(0)}KB`, '', `${firstManifest.roots.length} roots`],
   ['增量快照（1 个脏 root）', `rootPage ${stats.rootPages} 次 / 读 ${stats.blocksRead} 块`, `${Math.round(secondMs)}ms`, `PUT ${incrementalPuts} 分片`],
-  ['冷启动（bootstrap）', `应用 ${cold.ops} op / ${cold.packs} 包`, `${Math.round(coldMs)}ms`, `GET ${coldGets}（manifest ${coldManifestGets} + 分片 ${coldSegmentGets}）/ LIST ${coldLists} / 版本查询 ${coldVersionCalls}`],
+  ['冷启动（bootstrap）', `应用 ${cold.ops} op / ${cold.packs} 包 · lookup ${coldLib.stats.lookups} / apply ${coldLib.stats.applies}`, `${Math.round(coldMs)}ms`, `GET ${coldGets}（manifest ${coldManifestGets} + 分片 ${coldSegmentGets}）/ LIST ${coldLists} / 版本查询 ${coldVersionCalls}`],
   ['增量上传字节', `manifest ${(secondBytes.length / 1024).toFixed(0)}KB + 分片 ${(secondSegmentBytes / 1024).toFixed(0)}KB`, '', `manifest 占 ${((secondBytes.length / (secondBytes.length + secondSegmentBytes)) * 100).toFixed(1)}%`],
   ['截断＋回收（2500 包）', `删 ${tr.deleted.length} 包 / ${tr.expired.length} 旧快照 / ${tr.segments.length} 分片`, `${Math.round(truncMs)}ms`, `GET 包 ${truncPackGets} · manifest ${truncManifestGets} 份（一趟）· deleteMany ${truncDeletes}`],
 ]

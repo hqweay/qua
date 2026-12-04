@@ -1850,10 +1850,7 @@ async function runSyncOnce(): Promise<
        */
       const emptyRemote = !(await engine.remoteHasContent())
       if (emptyRemote) {
-        await engine.snapshot(
-          { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 },
-          { ack: { dirtySeq: changes.watermark ?? 0, finishFull: true }, onBlocks: collect },
-        )
+        await engine.snapshot({ ack: { dirtySeq: changes.watermark ?? 0, finishFull: true }, onBlocks: collect })
         packsSinceSnapshot = 0
       } else {
         pushedPacks = await pushFullPass(readFace, tick, changes.fullAfter ?? null, collect)
@@ -1907,7 +1904,7 @@ async function runSyncOnce(): Promise<
     const wantSnapshot = engine.logBytesSinceLastSnapshot() > SNAPSHOT_LOG_BYTES && packsSinceSnapshot >= 16
     if (wantSnapshot) {
       try {
-        await engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+        await engine.snapshot()
         packsSinceSnapshot = 0
         // 拍完快照之后可以截断：被它覆盖、且过了宽限期的包；顺带回收旧快照与孤儿分片
         // （三件事共用一趟 manifest 扫描——manifest 是 O(root)，分三趟会放大数 GB 的读）
@@ -1968,10 +1965,7 @@ async function snapshotNow(
     if (!sync.ok) return { ok: false, reason: sync.reason }
     const engine = buildSyncEngine(bridge)
     if (!engine) return { ok: false, reason: 'no-engine' }
-    const r = await engine.snapshot(
-      { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 },
-      label !== '' ? { label } : {},
-    )
+    const r = await engine.snapshot(label !== '' ? { label } : {})
     return { ok: true, cells: r.cells, segments: r.segments }
   } catch (err) {
     return { ok: false, reason: errText(err) }

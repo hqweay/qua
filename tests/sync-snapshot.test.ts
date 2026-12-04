@@ -341,7 +341,7 @@ test('截断：不读包体 —— 包的 at 不参与判据，请求只有 mani
 
   // 快照在「更早」的时刻拍下（覆盖了这个包：cur 里已有它）
   now = 1000
-  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  await a.engine.snapshot()
 
   now = 100_000
   remote.getNames.length = 0
@@ -375,7 +375,7 @@ test('v2 快照：嵌套页冷启动保留子树（父先于子不能靠 id 排�
   const rootKey = newRootKey()
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: nestedSeed() })
   await pushAll(a.engine, a.forest, () => a.clock.tick())
-  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  await a.engine.snapshot()
   for (const n of remote.packs()) await remote.delete(n)
 
   const forestC = new BlockStore([])
@@ -401,7 +401,7 @@ test('冷启动：新设备只拉快照 ＋ 尾巴，指纹与源库相等', asy
   await pushAll(a.engine, a.forest, () => a.clock.tick())
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('第二次'))))
   await pushAll(a.engine, a.forest, () => a.clock.tick())
-  const snap = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  const snap = await a.engine.snapshot()
   assert.ok(snap.cells > 0)
 
   // 新设备：只有快照，没有日志（模拟「日志被截断了」）
@@ -424,7 +424,7 @@ test('快照 ＋ 尾巴：快照之后又写了新包，新设备两个都拉到
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('快照前'))))
   await pushAll(a.engine, a.forest, () => a.clock.tick())
-  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  await a.engine.snapshot()
 
   a.kb.tx((tx) => tx.patch('b2', (blk) => writeBlockContent(blk, textRuns('快照后'))))
   await pushAll(a.engine, a.forest, () => a.clock.tick())
@@ -437,6 +437,42 @@ test('快照 ＋ 尾巴：快照之后又写了新包，新设备两个都拉到
   assert.equal(forestFingerprint(forestC.blocks), forestFingerprint(forestA.blocks), '快照 ＋ 尾巴必须等于源库')
 })
 
+test('快照里「从没同步过的格」带 ANCIENT ⇒ 两台设备各自拉到它时不能造出假冲突', async () => {
+  /**
+   * 这是真实冷启动的假冲突来源：快照的 `fallback` 版本是 `ANCIENT`（`{-1,-1,''}`）。
+   * 一台设备新建的块、还没 push 过 ⇒ 它进快照时带 ANCIENT。
+   * 另一台设备本地也有一份**同样 ANCIENT** 的格（它也是从快照来的），
+   * 于是合并时两个候选 HLC 完全相同、`ctxOf('',0)` 又没有因果上下文 ⇒
+   * `relation` 判「互不遮蔽」⇒ 每块造一条假冲突。
+   *
+   * 判据：两台设备各自从同一份快照冷启动，**冲突必须为零**。
+   */
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  // 只改本地、不 push：这些格在快照里就是 ANCIENT
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('从没推过'))))
+  await a.engine.snapshot()
+  for (const n of remote.packs()) await remote.delete(n)
+
+  // 两台设备各自从这份快照冷启动
+  const forestC = new BlockStore([])
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC })
+  const rc = await c.engine.bootstrap()
+
+  const forestD = new BlockStore([])
+  const d = device({ dev: 'dev-d', store: remote, rootKey, forest: forestD })
+  const rd = await d.engine.bootstrap()
+
+  // bootstrap 的返回里没有 conflicts 计数；用「快照里有没有 _conflicts」判
+  const conflictCount = (forest: BlockStore) =>
+    forest.blocks.reduce((n, b) => n + (Array.isArray(b.props?._conflicts) ? b.props._conflicts.length : 0), 0)
+  assert.equal(conflictCount(forestC), 0, `第一台设备不该造冲突（实得 ${conflictCount(forestC)}）`)
+  assert.equal(conflictCount(forestD), 0, `第二台设备不该造冲突（实得 ${conflictCount(forestD)}）`)
+  assert.equal(forestFingerprint(forestC.blocks), forestFingerprint(forestD.blocks), '两台设备结果必须一致')
+})
+
 test('bootstrap 用 manifest.cur 起游标：不重放被快照覆盖的旧包', async () => {
   const remote = new MemoryStore()
   const rootKey = newRootKey()
@@ -445,7 +481,7 @@ test('bootstrap 用 manifest.cur 起游标：不重放被快照覆盖的旧包',
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('快照前'))))
   await pushAll(a.engine, a.forest, () => a.clock.tick())
-  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  await a.engine.snapshot()
   a.kb.tx((tx) => tx.patch('b2', (blk) => writeBlockContent(blk, textRuns('快照后'))))
   await pushAll(a.engine, a.forest, () => a.clock.tick())
 
@@ -472,7 +508,7 @@ test('截断：被快照覆盖且过宽限期的包被删，收敛仍成立', as
   assert.equal(forestFingerprint(forestB.blocks), forestFingerprint(forestA.blocks))
 
   // A 拍快照（覆盖到自己的 #1）
-  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  await a.engine.snapshot()
 
   // 宽限期内：不删
   now += 100
@@ -510,7 +546,7 @@ test('截断：没被快照覆盖的包不能删（否则丢数据）', async ()
   await pushAll(b.engine, b.forest, () => b.clock.tick())
 
   // A 拍快照：A 从没收到过 B 的包 ⇒ cur 里没有 b
-  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  await a.engine.snapshot()
 
   now += 100_000
   const r = await a.engine.collect({ graceMs: 10_000 })
@@ -528,7 +564,7 @@ test('截断幂等：删两次结果相同', async () => {
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('x'))))
   await pushAll(a.engine, a.forest, () => a.clock.tick())
-  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  await a.engine.snapshot()
 
   now += 100_000
   const first = await a.engine.collect({ graceMs: 10_000 })
@@ -559,7 +595,7 @@ test('引擎累计自上次快照以来的包字节；快照之后归零', async
   const expected = r2.pushed ? r1.bytes + r2.bytes : r1.bytes
   assert.equal(a.engine.logBytesSinceLastSnapshot(), expected, '多推一包就多记一份')
 
-  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  await a.engine.snapshot()
   assert.equal(a.engine.logBytesSinceLastSnapshot(), 0, '快照替掉了那段日志 ⇒ 累计归零')
 })
 
@@ -570,7 +606,7 @@ test('快照：一个 root 一个分片；同一状态再快照只传 manifest�
   const rootKey = newRootKey()
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
 
-  const r1 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  const r1 = await a.engine.snapshot()
   assert.equal(r1.segments, 3, '3 个 root ⇒ 3 个分片（分片永不跨 root）')
   assert.ok(r1.cells > 0)
   assert.equal(remote.snaps().length, 1, 'manifest 已写')
@@ -580,7 +616,7 @@ test('快照：一个 root 一个分片；同一状态再快照只传 manifest�
 
   const putsAfterFirst = remote.puts
   a.lib.rootPageCalls.length = 0
-  const r2 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  const r2 = await a.engine.snapshot()
   assert.deepEqual(a.lib.rootPageCalls, [], '同一状态一个 root 都不重建')
   assert.equal(r2.segments, r1.segments)
   assert.equal(remote.puts - putsAfterFirst - 1, 0, '同一状态所有分片字节相同 ⇒ 一片都不重传')
@@ -591,12 +627,12 @@ test('快照：改一块只重传它所在的 root 的那一个分片，其它 r
   const rootKey = newRootKey()
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
 
-  const r1 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  const r1 = await a.engine.snapshot()
   const putsAfterFirst = remote.puts
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('改一处'))))
   a.book.setSnapshotDirty(['b1'])
   a.lib.rootPageCalls.length = 0
-  const r2 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  const r2 = await a.engine.snapshot()
   assert.equal(r2.segments, r1.segments)
   assert.deepEqual(a.lib.rootPageCalls, ['b1'], '只重建脏 root；干净 root 一个块都不读')
   assert.equal(remote.puts - putsAfterFirst - 1, 1, '只有 b1 那一片变了 ⇒ 只传一片')
@@ -614,7 +650,7 @@ test('快照：大 root 按块数拆子分片；块不跨片、父先于子、�
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest })
 
   // 13 块 / 每片 4 块 ⇒ 4 片
-  const r = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { segmentBlocks: 4 })
+  const r = await a.engine.snapshot({ segmentBlocks: 4 })
   assert.equal(r.segments, 4, '13 块按 4 块/片 ⇒ 4 片')
   const m = manifestOf(remote, rootKey, remote.snaps()[0]!)
   assert.equal(m.roots.length, 1, '只有一个 root')
@@ -653,15 +689,14 @@ test('快照：改大 root 内部一块，只重传它所在的子分片（块�
   normalizeOrds(forest.blocks)
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest })
 
-  const r1 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { segmentBlocks: 4 })
+  const r1 = await a.engine.snapshot({ segmentBlocks: 4 })
   assert.ok(r1.segments >= 5, '大 root 4 片 ＋ other 1 片')
   const putsAfterFirst = remote.puts
-
   // 改大 root 的最后一个子块；正文变长不影响块数 ⇒ 分片边界不漂
   a.kb.tx((tx) => tx.patch('big.11', (blk) => writeBlockContent(blk, textRuns('改了而且更长'.repeat(20)))))
   a.book.setSnapshotDirty(['big'])
   a.lib.rootPageCalls.length = 0
-  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { segmentBlocks: 4 })
+  await a.engine.snapshot({ segmentBlocks: 4 })
   assert.deepEqual(a.lib.rootPageCalls, ['big'], '只重读脏 root')
   assert.equal(remote.puts - putsAfterFirst - 1, 1, '块数边界稳定 ⇒ 只有含改动那块的子分片变了，只传一片')
 })
@@ -684,7 +719,7 @@ test('冷启动：版本查询按窗口批量，不按分片（边界成本不�
   const forest = new BlockStore(roots as never[])
   normalizeOrds(forest.blocks)
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest })
-  const r = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { segmentBlocks: 2 })
+  const r = await a.engine.snapshot({ segmentBlocks: 2 })
   assert.ok(r.segments >= 40, '至少一个 root 一个分片')
 
   // 冷启动的簿记只读：数 `versionsOf` 调用次数
@@ -714,11 +749,11 @@ test('bootstrap({ name })：从**指定的**那份 manifest 恢复，不回退�
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA, now: () => now })
 
   const at1 = forestFingerprint(forestA.blocks)
-  const first = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  const first = await a.engine.snapshot()
 
   now += 10_000
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('快照之后'))))
-  const second = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  const second = await a.engine.snapshot()
   assert.notEqual(first.name, second.name)
 
   const forestC = new BlockStore([])
@@ -770,7 +805,7 @@ test('恢复之后的首推不重传整库：快照格的哈希已在簿记里',
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('基线'))))
   await pushAll(a.engine, a.forest, () => a.clock.tick())
-  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  await a.engine.snapshot()
   for (const n of remote.packs()) await remote.delete(n)
 
   // 恢复：新库从快照重建（fork 出来的新写入者）
@@ -839,7 +874,7 @@ test('collect：连拍多份后 manifest 与分片都真的收敛（不是只删
     now += 1000
     a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns(`第 ${i} 版`))))
     a.book.setSnapshotDirty(['b1'])
-    await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+    await a.engine.snapshot()
   }
   const manifestsBefore = remote.names().filter((n) => n.startsWith('snapshots/')).length
   const segmentsBefore = remote.names().filter((n) => n.startsWith('segments/')).length
@@ -861,7 +896,7 @@ test('collect：删掉不可达且过宽限期的分片，引用中的与太新�
   const rootKey = newRootKey()
   let now = 1_000_000
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed(), now: () => now })
-  const first = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  const first = await a.engine.snapshot()
   const firstSegs = new Set(remote.names().filter((n) => n.startsWith('segments/')))
   assert.ok(firstSegs.size > 0)
 
@@ -869,7 +904,7 @@ test('collect：删掉不可达且过宽限期的分片，引用中的与太新�
   now += 10_000
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('改过'))))
   a.book.setSnapshotDirty(['b1'])
-  const second = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  const second = await a.engine.snapshot()
   const afterSecond = new Set(remote.names().filter((n) => n.startsWith('segments/')))
   const orphans = [...afterSecond].filter((n) => !firstSegs.has(n) ? false : true)
   // 第一份快照的分片仍在：它自己的 manifest 还引用它们
@@ -905,11 +940,11 @@ test('collect：保留量按设备各算 —— 两台设备连拍后各留 2 �
     now += 10_000
     a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns(`A${i}`))))
     a.book.setSnapshotDirty(['b1'])
-    await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+    await a.engine.snapshot()
     now += 10_000
     b.kb.tx((tx) => tx.patch('b2', (blk) => writeBlockContent(blk, textRuns(`B${i}`))))
     b.book.setSnapshotDirty(['b2'])
-    await b.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+    await b.engine.snapshot()
   }
   const count = (prefix: string) => remote.names().filter((n) => n.startsWith(prefix)).length
   assert.equal(count('snapshots/'), 12, '两台设备各 6 份')
@@ -930,7 +965,7 @@ test('deleteSnapshot：只删 manifest，分片与其它快照不受影响', asy
   const rootKey = newRootKey()
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
 
-  const first = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  const first = await a.engine.snapshot()
   const segmentsBefore = remote.names().filter((n) => n.startsWith('segments/'))
   assert.ok(segmentsBefore.length > 0, '快照确实写了分片（否则下面的断言是空的）')
   await a.engine.deleteSnapshot(first.name)

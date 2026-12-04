@@ -107,6 +107,22 @@ export function resolveCell(
   ctxOf: (dev: string, seq: number) => PackCtx | undefined,
 ): CellResolution {
   if (candidates.length === 0) return { winner: undefined, conflicts: [] }
+  /**
+   * **同一个版本 ⇒ 同一条格，不是并发**（先于一切判据）。
+   *
+   * 两个候选的 `(hlc, seq)` 完全相同，说明它们来自同一次写、只是被两台设备各自
+   * 物化了一遍。冷启动时本地那份由 `cellsOfBlock` 从块重算、入站那份来自快照分片，
+   * 两边值的键序可能不同，但**语义相同**。不先短路的话，`relation` 找不到 carrier
+   * （`dev` 为空）⇒ 判「互不遮蔽」⇒ 每格造一条假冲突：实测 100 万块的冷启动里
+   * 80 万条，纯属浪费（`fnv1a64` 占 27% 的 CPU）。
+   *
+   * 版本相同时取**第一个**候选：它们代表同一个状态。若值真的分叉（版本相同但内容
+   * 不同），那也只可能是伪造或 bug，取哪个都改变不了用户看到的东西。
+   */
+  const sameVersion = candidates.every(
+    (c) => c.v.seq === candidates[0]!.v.seq && compareHlc(c.v.hlc, candidates[0]!.v.hlc) === 0,
+  )
+  if (sameVersion) return { winner: candidates[0], conflicts: [] }
   // ① 因果遮蔽
   const live = candidates.filter((v) => {
     for (const w of candidates) {

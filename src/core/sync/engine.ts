@@ -1076,11 +1076,41 @@ export class SyncEngine {
    * - 分片先写、manifest 最后写；不删日志（截断是单独一步）。
    */
   async snapshot(
-    fallback: CellVersion,
-    opts: { segmentBlocks?: number; label?: string; ack?: { dirtySeq?: number; finishFull?: boolean }; onBlocks?: (hit: readonly Block[]) => void } = {},
+    opts: {
+      segmentBlocks?: number
+      label?: string
+      ack?: { dirtySeq?: number; finishFull?: boolean }
+      onBlocks?: (hit: readonly Block[]) => void
+      /**
+       * 「从没同步过的格」的版本。缺省按**块自己的 `modified`** 派生（见下面）。
+       *
+       * ⚠️ **不能用 `ANCIENT`**（`{-1,-1,''}`）：那是「没有版本」的哨兵。两台设备
+       * 各自从同一份快照冷启动时，本地那份与入站那份**都**是 ANCIENT、HLC 完全相等、
+       * 又没有 carrier 可判因果 ⇒ `relation` 判「互不遮蔽」⇒ 每块造一条假冲突。
+       * 假冲突最终被值相同过滤掉，但造它的成本是真的：实测 100 万块的冷启动里
+       * **27% 的 CPU** 花在这上面。
+       *
+       * ⚠️ **也不能用「本轮的 HLC」**：那会让每次快照给所有未同步的格一个新版本，
+       * 分片字节随之改变 ⇒ 内容寻址失效，**每次快照重传整库**。版本必须与内容一样
+       * 跨快照稳定。
+       *
+       * ⇒ 用块自己的 `modified`（墙钟毫秒）：它只在块真的被写过时变，且两台设备
+       * 对同一块算出同一个值（`modified` 随格同步）。`dev` 留空，表示「这不是某个
+       * 包的版本」——但它有确定的墙钟，所以两个不同状态的格不会判成同一版本。
+       */
+      fallback?: (block: Block) => CellVersion
+    } = {},
   ): Promise<SnapshotResult> {
     const snap = await this.bookSnapshot()
     const seq = this.nextSeq
+    /**
+     * 未同步格的默认版本：块的 `modified`（稳定、只在真写时变）。
+     *
+     * `seq` 必须是**常量**（0），不能取本轮快照序号：`seq` 参与格版本，
+     * 每份快照给它一个新值会让所有未同步格的版本都变 ⇒ 分片字节变 ⇒ 内容寻址失效。
+     */
+    const fallbackOf: (block: Block) => CellVersion =
+      opts.fallback ?? ((block) => ({ hlc: { wall: block.modified, counter: 0, dev: '' }, seq: 0 }))
     const cur = this.fullCursors(snap)
     const segmentBlocks = Math.max(1, opts.segmentBlocks ?? SEGMENT_TARGET_BLOCKS)
     let segmentsWritten = 0
@@ -1171,7 +1201,7 @@ export class SyncEngine {
     const cellsOfEntries = async (entries: readonly SyncBlockEntry[]): Promise<CellValue[][]> => {
       if (entries.length === 0) return []
       opts.onBlocks?.(entries.map((e) => e.block))
-      const groups = entries.map((e) => cellsOfBlock(e.block, fallback, undefined, undefined, e.place))
+      const groups = entries.map((e) => cellsOfBlock(e.block, fallbackOf(e.block), undefined, undefined, e.place))
       const keys: string[] = []
       for (const g of groups) for (const c of g) keys.push(c.key)
       const versions = await this.book.versionsOf(keys)

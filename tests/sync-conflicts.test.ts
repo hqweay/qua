@@ -347,7 +347,7 @@ test('冲突格随普通格同步：新设备冷启动也能看到（不靠输�
   await b.engine.pull()
 
   // A 拍一份快照（带上冲突格），再从零冷启动一台新设备
-  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  await a.engine.snapshot()
   const forestC = new BlockStore([])
   const c = device({ dev: 'dev-c', store: remote, forest: forestC, wall: 3000 })
   await c.engine.bootstrap()
