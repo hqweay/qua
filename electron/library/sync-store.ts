@@ -22,6 +22,7 @@ import type { HlcState } from '../../src/core/sync/hlc.ts'
 import type { CellVersion } from '../../src/core/sync/cells.ts'
 import type { Db } from './sqlite.ts'
 import { DB_TABLES } from '../../src/core/identity/library.ts'
+import { resetDirty } from './dirty.ts'
 
 /**
  * **记下一个收到的包**：它的 `(dev, seq)` → 它的游标向量。
@@ -126,9 +127,12 @@ export function hasBookkeeping(db: Db): boolean {
  *
  * 三张表都是远端状态的推导缓存：世代一换，hash/游标/时钟全陈旧，
  * 留着会让 push 把「上次记过」误当成「远端还在」而静默不推。
+ *
+ * 读面也要跟着回到「全量」：旧脏行指向的块与旧格哈希不再描述任何远端状态，
+ * 清掉并置 `dirty_all`，下一次同步才会按当前内容重推一遍。
  */
 export function clearBookkeeping(db: Db): void {
-  db.exec(`delete from ${DB_TABLES.syncCellVersion}`)
+  resetDirty(db)
   db.exec(`delete from ${DB_TABLES.syncPackCtx}`)
   db.exec(`delete from ${DB_TABLES.syncClock}`)
 }

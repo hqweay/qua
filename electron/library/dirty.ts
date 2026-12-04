@@ -1,0 +1,216 @@
+/**
+ * **同步的读面：脏块表与按块读簿记**（主进程，`node:sqlite`）。
+ *
+ * ## 一句话
+ *
+ * 写路径（`applyRowWrites` 的同一个事务）只记「哪些块变过」；push 读脏块、
+ * 用 `sync_cell_version` 的**按块前缀范围**挑出真正变了的格。删除键不靠写路径记录。
+ *
+ * ## 为什么粒度是块，不是格
+ *
+ * 一格是「块行 ＋ 属性行 ＋ 地址行 ＋ 露面行 ＋ 落点」的纯函数。要判断「这一格现在
+ * 是什么、哪些格消失了」，必须拥有整块的当前状态——所以块是重算的最小单位。
+ * 块内再按持久哈希差集过滤，只发变了的格；写路径因此**不需要知道格编码**
+ * （那会逼主进程复写 `cellsOfBlock`）。
+ *
+ * ## 为什么块 id 从行写入里取
+ *
+ * `applyRowWrites` 是内容写入的唯一入口。四张内容表的键列就指向块：
+ * `Block.id`、`BlockProperty.block`、`BlockList.block`、`BlockAlias.block`
+ * （⚠️ 地址的 upsert 主键是 `name`，块 id 在 `values.block`）。
+ * 派生表 / FTS / meta 不参与。这样任何一条未来新增的写路径只要经过同一个入口，
+ * 就不会漏标。
+ *
+ * ## 水位与并发
+ *
+ * 同一批写共用一个 `dirty_seq`；take 时记下 `upTo`，ack 只删 `seq <= upTo`。
+ * push 期间的新写会得到更大的 seq，于是留在表里、下一轮再发——不会丢。
+ *
+ * 这些函数都**不开事务**：标脏在行写入的事务里，ack 在簿记写回的事务里。
+ */
+import type { CellVersion } from '../../src/core/sync/cells.ts'
+import type { RowWrite } from '../../src/core/storage/db-rows.ts'
+import { DB_TABLES } from '../../src/core/identity/library.ts'
+import type { Db } from './sqlite.ts'
+
+const D = DB_TABLES.syncDirty
+const S = DB_TABLES.syncState
+const V = DB_TABLES.syncCellVersion
+
+/** 同步读面的单行状态 */
+export interface DirtyState {
+  /** 脏标记水位（最近一次标脏用的序号） */
+  dirtySeq: number
+  /** 需要一次分页全量 */
+  dirtyAll: boolean
+  /** 全量断点：`null` 未开始／`''` 已开始尚无页／上一页最后一个块 id */
+  fullAfter: string | null
+  /** 本轮全量开始时的水位（收尾只删 `<= fullStart` 的脏行） */
+  fullStart: number
+  /** 自上次快照以来推出去的明文包字节数 */
+  logBytes: number
+}
+
+/** 读单行状态（表在 v22 建好，行由 DDL 的 `insert or ignore` 保证） */
+export function readDirtyState(db: Db): DirtyState {
+  const row = db.prepare(`select dirty_seq, dirty_all, full_after, full_start, log_bytes from ${S} where id = 1`).get() as
+    | { dirty_seq: number; dirty_all: number; full_after: string | null; full_start: number; log_bytes: number }
+    | undefined
+  if (!row) return { dirtySeq: 0, dirtyAll: false, fullAfter: null, fullStart: 0, logBytes: 0 }
+  return {
+    dirtySeq: Number(row.dirty_seq) || 0,
+    dirtyAll: Number(row.dirty_all) === 1,
+    fullAfter: typeof row.full_after === 'string' ? row.full_after : null,
+    fullStart: Number(row.full_start) || 0,
+    logBytes: Number(row.log_bytes) || 0,
+  }
+}
+
+/**
+ * **一批行写入碰到的块 id**（去重；派生表/FTS/meta 不参与）。
+ *
+ * 单独导出是为了可单测：四张表的键列口径只有这一份，`applyRowWrites` 与测试共用。
+ */
+export function dirtyBlockIdsOfWrites(writes: readonly RowWrite[]): string[] {
+  const ids = new Set<string>()
+  for (const w of writes) {
+    switch (w.table) {
+      case 'Block': {
+        const id = w.key.id
+        if (typeof id === 'string' && id !== '') ids.add(id)
+        break
+      }
+      case 'BlockProperty':
+      case 'BlockList': {
+        const block = w.key.block
+        if (typeof block === 'string' && block !== '') ids.add(block)
+        break
+      }
+      case 'BlockAlias': {
+        // upsert 的主键是 name（块 id 在 values），整块清空的主键是 block
+        const block = w.key.block ?? w.values?.block
+        if (typeof block === 'string' && block !== '') ids.add(block)
+        break
+      }
+      default:
+        break
+    }
+  }
+  return [...ids]
+}
+
+/**
+ * **标脏**（调用方已在事务里）。同一批共用一个序号；已存在的块只推进它的 seq。
+ *
+ * `at` 只用于诊断（「这块什么时候最后一次变」），不参与任何判据。
+ */
+export function markDirty(db: Db, ids: readonly string[], at: number): void {
+  if (ids.length === 0) return
+  const row = db.prepare(`select dirty_seq from ${S} where id = 1`).get() as { dirty_seq: number } | undefined
+  const seq = (Number(row?.dirty_seq) || 0) + 1
+  db.prepare(`update ${S} set dirty_seq = ? where id = 1`).run(seq)
+  const stmt = db.prepare(
+    `insert into ${D} (block_id, seq, at) values (?, ?, ?)
+     on conflict(block_id) do update set seq = excluded.seq, at = excluded.at`,
+  )
+  for (const id of ids) stmt.run(id, seq, at)
+}
+
+/**
+ * **取这一轮要考察的脏块**（不删；成功写回后 `ackDirty`）。
+ *
+ * 返回**全部**脏块而不是一页：脏集是「自上次 push 以来的编辑」，量级跟改动走；
+ * 渲染层按块读时自己分片（`blocks`/`tree` 的 IPC 有单次上限）。全量开关打开时
+ * `ids` 为空——走分页扫描，别把整库 id 一次搬过去。
+ */
+export function takeDirty(db: Db): { ids: string[]; watermark: number; all: boolean; fullAfter: string | null } {
+  const st = readDirtyState(db)
+  if (st.dirtyAll) return { ids: [], watermark: st.dirtySeq, all: true, fullAfter: st.fullAfter }
+  const rows = db.prepare(`select block_id from ${D} where seq <= ? order by seq, block_id`).all(st.dirtySeq) as {
+    block_id: string
+  }[]
+  return { ids: rows.map((r) => r.block_id), watermark: st.dirtySeq, all: false, fullAfter: null }
+}
+
+/** **确认水位**（调用方已在事务里）：删掉已被成功推送的脏行 */
+export function ackDirty(db: Db, upTo: number): void {
+  db.prepare(`delete from ${D} where seq <= ?`).run(upTo)
+}
+
+/** **置全量开关**（升级、整份替换、远端世代切换） */
+export function setDirtyAll(db: Db): void {
+  db.prepare(`update ${S} set dirty_all = 1, full_after = null, full_start = 0 where id = 1`).run()
+}
+
+/** **清脏表并置全量**（整份替换：旧脏行指向的块已经不存在了） */
+export function resetDirty(db: Db): void {
+  db.prepare(`delete from ${D}`).run()
+  db.prepare(`delete from ${V}`).run()
+  setDirtyAll(db)
+}
+
+/** **开始一轮全量**：记下起始水位（收尾只清这之前的脏行），返回它 */
+export function beginFull(db: Db): number {
+  const st = readDirtyState(db)
+  db.prepare(`update ${S} set full_start = ?, full_after = '' where id = 1`).run(st.dirtySeq)
+  return st.dirtySeq
+}
+
+/** **推进全量游标**（调用方已在事务里；`after` 是上一页最后一个块 id） */
+export function advanceFull(db: Db, after: string | null): void {
+  db.prepare(`update ${S} set full_after = ? where id = 1`).run(after)
+}
+
+/**
+ * **结束全量**（调用方已在事务里）：清掉扫描开始前的脏行、关开关。
+ * 扫描期间的新脏行（`seq > full_start`）留着，由增量支补发。
+ */
+export function finishFull(db: Db): void {
+  const st = readDirtyState(db)
+  db.prepare(`delete from ${D} where seq <= ?`).run(st.fullStart)
+  db.prepare(`update ${S} set dirty_all = 0, full_after = null, full_start = 0 where id = 1`).run()
+}
+
+/** **记/读/清「自上次快照以来的包字节」**（跨引擎实例，快照判据要用） */
+export function addLogBytes(db: Db, n: number): void {
+  if (n <= 0) return
+  db.prepare(`update ${S} set log_bytes = log_bytes + ? where id = 1`).run(n)
+}
+
+export function resetLogBytes(db: Db): void {
+  db.prepare(`update ${S} set log_bytes = 0 where id = 1`).run()
+}
+
+/**
+ * **一批块在簿记里的值哈希**（`cell_key` 前缀范围；每块一次点查）。
+ *
+ * 为什么按块：push 只需要「这一轮考察的块」的旧哈希；全表读在 10 万块时是 60 万行、
+ * 约 200MB 堆。范围 `[b:<id>#, b:<id>$)` 吃 `cell_key` 主键索引——实测 500 块 1.9ms。
+ */
+export function hashesOfBlocks(db: Db, ids: readonly string[]): { key: string; hash: string }[] {
+  if (ids.length === 0) return []
+  const stmt = db.prepare(
+    `select cell_key, value_hash from ${V}
+     where cell_key >= ? and cell_key < ? and value_hash is not null`,
+  )
+  const out: { key: string; hash: string }[] = []
+  for (const id of new Set(ids)) {
+    if (id === '') continue
+    const rows = stmt.all(`b:${id}#`, `b:${id}$`) as { cell_key: string; value_hash: string }[]
+    for (const r of rows) out.push({ key: r.cell_key, hash: r.value_hash })
+  }
+  return out
+}
+
+/** **一批格的当前版本**（pull 合并前按包取；`cell_key` 主键点查） */
+export function versionsOf(db: Db, keys: readonly string[]): { key: string; v: CellVersion }[] {
+  const uniq = [...new Set(keys.filter((k) => typeof k === 'string' && k !== ''))]
+  if (uniq.length === 0) return []
+  const out: { key: string; v: CellVersion }[] = []
+  const stmt = db.prepare(`select cell_key, wall, counter, dev, seq from ${V} where cell_key = ?`)
+  for (const key of uniq) {
+    const r = stmt.get(key) as { cell_key: string; wall: number; counter: number; dev: string; seq: number } | undefined
+    if (r) out.push({ key: r.cell_key, v: { hlc: { wall: r.wall, counter: r.counter, dev: r.dev }, seq: r.seq } })
+  }
+  return out
+}

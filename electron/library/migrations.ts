@@ -415,6 +415,20 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    to: 22,
+    up: (db) => {
+      /**
+       * **加同步读面两张表**（`sync_dirty`／`sync_state`）。
+       *
+       * 只加表、不动内容，与 v9／v11／v12／v15／v20 同类。升级库置 `dirty_all=1`：
+       * 下一次同步做一次分页全量，把「升级前就存在、但同步层没见过」的块补上；
+       * `sync_cell_version` 里的哈希还在，所以全量读只会**上传真变过的格**。
+       */
+      db.exec(DDL)
+      db.prepare(`update ${DB_TABLES.syncState} set dirty_all = 1, full_after = null where id = 1`).run()
+    },
+  },
 ]
 
 /**

@@ -50,6 +50,7 @@ import {
 import { DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
 import { MIGRATIONS, type Migration } from './migrations.ts'
 import { readMeta, writeMeta } from './meta.ts'
+import { dirtyBlockIdsOfWrites, markDirty, resetDirty } from './dirty.ts'
 
 export type Db = DatabaseSync
 
@@ -502,6 +503,12 @@ export function applyRowWrites(
      */
     const oplog = opts.oplog ?? []
     if (oplog.length > 0 && opts.deviceId) appendLocalOpsInner(db, opts.deviceId, oplog)
+    /**
+     * **同步读面：同一事务记「哪些块变过」**。粒度是块——块内的格由同步层用
+     * `sync_cell_version` 的按块前缀差集挑出来，写路径不需要知道格编码。
+     * 行写入是内容变化的唯一入口，所以这一句不会被未来的写路径绕过。
+     */
+    markDirty(db, dirtyBlockIdsOfWrites(writes), Date.now())
   })
   return changed
 }
@@ -542,6 +549,11 @@ export function replaceContentRows(
     changed += applyRowWritesInner(db, writes)
     db.prepare(`delete from ${DB_TABLES.opLog}`).run()
     db.prepare(`delete from ${DB_TABLES.meta} where key = ?`).run(META_KEYS.seq)
+    /**
+     * **整份替换＝新基线**：旧脏行与旧格哈希描述的内容已经不在盘上了。
+     * 清脏、清格哈希、置全量——下一次同步按新内容重发（哈希没了 ⇒ 不跳过任何格）。
+     */
+    resetDirty(db)
     const oplog = opts.oplog ?? []
     if (oplog.length > 0 && opts.deviceId) appendLocalOpsInner(db, opts.deviceId, oplog)
   })

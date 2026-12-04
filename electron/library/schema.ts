@@ -238,6 +238,31 @@ create table if not exists ${DB_TABLES.syncCellVersion} (
   seq integer not null,
   value_hash text
 );
+-- Sync read face: blocks touched since the last successful push. One row per block;
+-- seq is the global mark order shared by one write batch. push reads this instead of
+-- walking the whole library. Derived and droppable: losing it costs one full resend.
+-- The cell addresses are not recorded here -- they come from the per-block prefix
+-- range over sync_cell_version, so the write path never has to know cell encoding.
+create table if not exists ${DB_TABLES.syncDirty} (
+  block_id text primary key,
+  seq integer not null,
+  at integer not null
+);
+create index if not exists idx_sync_dirty_seq on ${DB_TABLES.syncDirty}(seq);
+-- Single-row state for the read face: the dirty watermark, the full-scan switch and
+-- cursor, and the bytes pushed since the last snapshot. dirty_all=1 asks for one
+-- paged full pass (upgraded library, whole-library replace, remote generation change).
+-- full_after is the resume point: '' means started without a page yet, null means
+-- not started.
+create table if not exists ${DB_TABLES.syncState} (
+  id integer primary key check (id = 1),
+  dirty_seq integer not null default 0,
+  dirty_all integer not null default 0,
+  full_after text,
+  full_start integer not null default 0,
+  log_bytes integer not null default 0
+);
+insert or ignore into ${DB_TABLES.syncState} (id) values (1);
 `
 
 /**

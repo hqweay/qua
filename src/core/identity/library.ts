@@ -76,12 +76,16 @@ export const LIBRARY_FORMAT = 1
  * `sync_cell_version.value_hash`（每格当前值的哈希）。它们让「引擎每轮新建后 seq 回到 1」
  * 与「重启后全量重发」两个静默错误不再发生：两者都是同步层自己的状态，可丢，
  * 丢了只退化成旧行为（重发/同名覆盖），不丢内容。
+ * v22 加**同步读面**两张表（`sync_dirty`／`sync_state`）：写入侧在同事务里记「哪些块脏了」，
+ * push 只读脏块、不再遍历整库；`sync_state.dirty_all` 是「需要一次分页全量」的开关
+ * （升级库与整份替换都置 1）。两张表都是同步层的推导物：可丢、不进内容表；
+ * 丢了最坏退化成「一次全量重发」，不丢内容。
  *
  * **不写数据迁移**：原型不做旧数据迁移，旧库作废重 seed（`judgeDbVersion` 判到
  * `migrate` 时跑 `MIGRATIONS` 里那一步**只丢旧形状、不搬数据**的 DDL）。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 21
+export const DB_SCHEMA_VERSION = 22
 
 /**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。
@@ -194,6 +198,23 @@ export const DB_TABLES = {
    * 可丢（丢了只会让远端改动被当成更新，方向正确）；所以它不进内容表。
    */
   syncCellVersion: 'sync_cell_version',
+  /**
+   * **同步读面：自上次 push 以来变过的块**（`block_id` 主键）。
+   *
+   * 一行一块，`seq` 是全局标记序（同一批写共用一个）。push 读它决定「这一轮考察谁」，
+   * 成功写回时按水位删。它是同步层的推导物：丢了最坏退化成一次全量重发。
+   *
+   * 为什么粒度是块不是格：格是块行＋属性＋地址＋露面＋落点的纯函数，块脏了整块重算，
+   * 块内再靠 `sync_cell_version` 的哈希差集挑出真正变了的格——写路径不需要知道格编码。
+   */
+  syncDirty: 'sync_dirty',
+  /**
+   * **同步读面的单行状态**：脏标记水位、全量开关与游标、自上次快照以来的包字节数。
+   *
+   * `dirty_all=1` ⇒ 需要一次分页全量（升级库、整份替换、远端世代切换）。
+   * `full_after` 是全量扫描的断点（`''` ＝ 已开始、尚无页；`null` ＝ 未开始）。
+   */
+  syncState: 'sync_state',
   /**
    * 资产元信息：一行一份字节（`hash` 是主键，也是正文里引用的地址）。
    *
