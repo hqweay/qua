@@ -284,6 +284,8 @@ const secondMs = performance.now() - t1
 const incrementalPuts = store.puts - putsBefore
 const secondBytes = await store.get(second.name)
 const secondManifest = parseManifest(secondBytes)
+// 增量快照的上传量：manifest 是每次必写的整份清单，脏 root 的分片只是零头
+const secondSegmentBytes = secondManifest.roots.reduce((n, r) => n + r.p.reduce((m, x) => m + x.z, 0), 0)
 
 /* 干净 root 的分片名必须与上一份逐字一致 */
 let reusedOk = true
@@ -345,6 +347,7 @@ const rows = [
   ['manifest', `${+(manifestBytesLen/1024).toFixed(0)}KB`, '', `${firstManifest.roots.length} roots`],
   ['增量快照（1 个脏 root）', `rootPage ${stats.rootPages} 次 / 读 ${stats.blocksRead} 块`, `${Math.round(secondMs)}ms`, `PUT ${incrementalPuts} 分片`],
   ['冷启动（bootstrap）', `应用 ${cold.ops} op / ${cold.packs} 包`, `${Math.round(coldMs)}ms`, `GET ${coldGets}（manifest ${coldManifestGets} + 分片 ${coldSegmentGets}）/ LIST ${coldLists} / 版本查询 ${coldVersionCalls}`],
+  ['增量上传字节', `manifest ${(secondBytes.length / 1024).toFixed(0)}KB + 分片 ${(secondSegmentBytes / 1024).toFixed(0)}KB`, '', `manifest 占 ${((secondBytes.length / (secondBytes.length + secondSegmentBytes)) * 100).toFixed(1)}%`],
   ['截断＋回收（2500 包）', `删 ${tr.deleted.length} 包 / ${tr.expired.length} 旧快照 / ${tr.segments.length} 分片`, `${Math.round(truncMs)}ms`, `GET 包 ${truncPackGets} · manifest ${truncManifestGets} 份（一趟）· deleteMany ${truncDeletes}`],
 ]
 console.log(`\n1M 合成基准：${ROOTS} roots × ${PER_ROOT} 块（共 ${ROOTS * PER_ROOT} 块）\n`)
