@@ -82,6 +82,7 @@ import { walkForest } from './core/model/walk.ts'
 import { assetRefsOfForest } from './core/sync/asset-refs.ts'
 import { shouldSnapshot } from './core/sync/snapshot.ts'
 import { SyncEngine, type SyncBlockEntry } from './core/sync/engine.ts'
+import { pushDirty, pushFullPass, type ReadFaceDeps } from './app/sync/read-face.ts'
 import type { Hlc } from './core/sync/cells.ts'
 import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge } from './core/sync/ipc-ports.ts'
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
@@ -1781,12 +1782,35 @@ async function runSyncOnce(): Promise<
       | { ok?: boolean; ids?: string[]; watermark?: number; all?: boolean; fullAfter?: string | null }
       | undefined
     if (!changes?.ok) return { ok: false, reason: 'changes-read' }
+    /**
+     * 编排的依赖：读面（模型优先/库行）、结构序、引擎 push、全量开始、孤儿哈希。
+     * 分页/ack/断点/收尾的判据在 `app/sync/read-face.ts`（单测钉住），这里只接线。
+     */
+    const readFace: ReadFaceDeps = {
+      readEntries: readSyncEntries,
+      order: getSyncOrder,
+      push: (t, input) => engine.push(t, input),
+      beginFull: async () => {
+        const b = (await bridge.syncBeginFull?.()) as { ok?: boolean } | undefined
+        return b?.ok === true
+      },
+      orphanHashes: async () => {
+        const r = (await bridge.syncOrphanHashes?.()) as
+          | { ok?: boolean; ids?: string[]; rows?: { key: string; hash: string }[] }
+          | undefined
+        if (r && r.ok === false) throw new Error('sync: orphan read failed')
+        return { ids: r?.ids ?? [], rows: r?.rows ?? [] }
+      },
+    }
+    const collect = (hit: readonly Block[]): void => {
+      for (const b of hit) syncScope.set(b.id, b)
+    }
     let pushedPacks = 0
     if (changes.all) {
-      pushedPacks = await pushFullPass(bridge, engine, tick, changes.fullAfter ?? null, syncScope)
+      pushedPacks = await pushFullPass(readFace, tick, changes.fullAfter ?? null, collect)
     } else {
       const ids = changes.ids ?? []
-      if (ids.length > 0) pushedPacks = await pushDirty(engine, tick, ids, changes.watermark ?? 0, syncScope)
+      if (ids.length > 0) pushedPacks = await pushDirty(readFace, tick, ids, changes.watermark ?? 0, collect)
     }
     const pulled = await engine.pull()
     if (pulled.packs > 0 || pulled.ops > 0) refreshAfterExternalWrite()
@@ -1951,94 +1975,6 @@ function decodeSyncRows(raw: RawLibraryRows): SyncBlockEntry[] {
     { includeDeleted: true },
   )
   return out
-}
-
-/**
- * **push 脏块**：按批读、按批推；最后一批带脏水位确认。
- *
- * 脏集是「自上次 push 以来的编辑」，量级跟改动走；分页只为限制单次回包与包大小
- * （存档页 200 块 ≈ 一千多格）。中途失败 ⇒ 不确认水位，下一轮整批重来（幂等）。
- */
-async function pushDirty(
-  engine: SyncEngine,
-  tick: () => Hlc,
-  ids: readonly string[],
-  watermark: number,
-  scope: Map<string, Block>,
-): Promise<number> {
-  const PAGE = 200
-  let packs = 0
-  for (let i = 0; i < ids.length; i += PAGE) {
-    const page = ids.slice(i, i + PAGE)
-    const entries = await readSyncEntries(page)
-    for (const e of entries) scope.set(e.block.id, e.block)
-    const last = i + PAGE >= ids.length
-    const r = await engine.push(tick, {
-      blockIds: page,
-      blocks: entries,
-      ack: last ? { dirtySeq: watermark } : undefined,
-    })
-    if (r.pushed) packs++
-  }
-  return packs
-}
-
-/**
- * **首同步 / dirty_all 的分页全量**。
- *
- * 结构序（父先于子）是硬要求：收端造块时父必须已经在——子块 id 可能小于父块
- * （先建块、后建页、再搬进去）。每页一个/多个包；断点随包写回（`fullAfter` =
- * 这一页最后一个 id），重启可续。
- *
- * 收尾先补一次**孤儿哈希**（扫描前就被清除的块：簿记里有格哈希、`Block` 里已没有），
- * 再在同一事务里关掉全量开关并清扫描前的脏行。收尾失败 ⇒ `dirty_all` 仍开着，下一轮重扫。
- */
-async function pushFullPass(
-  bridge: NonNullable<typeof LIBRARY_BRIDGE>,
-  engine: SyncEngine,
-  tick: () => Hlc,
-  fullAfter: string | null,
-  scope: Map<string, Block>,
-): Promise<number> {
-  if (!bridge.syncBeginFull) throw new Error('sync: bridge has no full-pass start')
-  if (fullAfter === null) {
-    const b = (await bridge.syncBeginFull()) as { ok?: boolean } | undefined
-    if (!b?.ok) throw new Error('sync: full-pass start failed')
-  }
-  const order = await getSyncOrder()
-  let start = 0
-  if (fullAfter !== null && fullAfter !== '') {
-    const i = order.indexOf(fullAfter)
-    // 断点找不到（那一块在扫描期间被清除）⇒ 从头再扫；hash 过滤让重复发送无害
-    start = i >= 0 ? i + 1 : 0
-  }
-  const PAGE = 200
-  let packs = 0
-  for (let i = start; i < order.length; i += PAGE) {
-    const page = order.slice(i, i + PAGE)
-    const entries = await readSyncEntries(page)
-    for (const e of entries) scope.set(e.block.id, e.block)
-    const r = await engine.push(tick, {
-      blockIds: page,
-      blocks: entries,
-      ack: { fullAfter: page[page.length - 1] ?? null },
-    })
-    if (r.pushed) packs++
-  }
-  const orphans = (await bridge.syncOrphanHashes?.()) as
-    | { ok?: boolean; ids?: string[]; rows?: { key: string; hash: string }[] }
-    | undefined
-  if (orphans && orphans.ok === false) throw new Error('sync: orphan read failed')
-  const orphanIds = orphans?.ids ?? []
-  const hashes = new Map((orphans?.rows ?? []).map((r) => [r.key, r.hash]))
-  const tail = await engine.push(tick, {
-    blockIds: orphanIds,
-    blocks: [],
-    ...(orphanIds.length > 0 ? { hashes } : {}),
-    ack: { finishFull: true },
-  })
-  if (tail.pushed) packs++
-  return packs
 }
 
 /**
