@@ -295,7 +295,13 @@ export class LibraryManager {
     const session = opened.session
     this.sessions.set(id, session)
     this.ensureSyncService(session)
+    if (restoreName !== undefined) {
+      const svc = this.syncServices.get(id)
+      if (!svc || !svc.markRestorePending(restoreName)) {
+        this.remove(id)
         return { status: 'failed', failure: { reason: 'io', dir, detail: 'restore marker' } }
+      }
+    }
     const entry: LibraryEntry = parentDir ? { id, name, path: parentDir } : { id, name }
     const next = markOpened(
       { ...loaded.registry, libraries: [...loaded.registry.libraries.filter((l) => l.id !== id), entry] },
