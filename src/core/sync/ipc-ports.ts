@@ -13,11 +13,12 @@
  * |---|---|---|
  * | `Sealer` | 一整个包 | 一次 push／一个远端包一次 |
  * | `RemoteStore` | 一整个对象 | 每个对象一次 |
- * | `SyncBookkeeping` | **整份快照 / 整份增量** | 一轮同步两次 |
+ * | `SyncBookkeeping` | **一小半 / 本轮碰到的格与包** | 一轮同步两次 ＋ 每包一次 |
  *
- * 最后一行是关键：合并时每格都要问「本地版本是什么」，若按需跨进程就是 O(格数)。
- * 所以簿记 `load()` 一次读全、`flush()` 一次写回——与存储层「一次编辑只写动过的行」
- * 同一条纪律：**边界成本必须与库体量脱钩。**
+ * 最后一行是关键：合并时每格都要问「本地版本是什么」，若逐格跨进程就是 O(格数)。
+ * 所以按**包**批量取（`versionsOf`／`ctxsOf`）、按**块**取哈希（`hashesOfBlocks`），
+ * 一轮一次写回——与存储层「一次编辑只写动过的行」同一条纪律：
+ * **边界成本必须与库体量脱钩。**
  *
  * ## 为什么加解密不批量攒
  *
@@ -41,9 +42,16 @@ export interface SyncBridge {
   syncOpen(kind: string, epoch: number, dev: string | null, seq: number | null, bytes: ArrayBuffer): Promise<unknown>
   syncStorePut(name: string, bytes: ArrayBuffer): Promise<unknown>
   syncStoreGet(name: string): Promise<unknown>
-  syncStoreList(prefix: string): Promise<unknown>
+  /** `startAfter` 只对第一页生效（渲染层只传游标，翻页归主进程/服务端） */
+  syncStoreList(prefix: string, startAfter?: string): Promise<unknown>
+  /** 只列直接子段（`delimiter='/'`）；旧宿主没有 ⇒ 端口层退化成「列前缀再切名」 */
+  syncStoreListPrefixes?(prefix: string): Promise<unknown>
   syncStoreDelete(name: string): Promise<unknown>
+  /** 批量删（1000/请求）；旧宿主没有 ⇒ 端口层退化成逐个删 */
+  syncStoreDeleteMany?(names: string[]): Promise<unknown>
   syncBookLoad(): Promise<unknown>
+  /** 一批 carrier 的包游标（合并前按包取）；旧宿主没有 ⇒ 空表（保守：多报冲突） */
+  syncBookCtxs?(pairs: { dev: string; seq: number }[]): Promise<unknown>
   syncBookFlush(delta: unknown): Promise<unknown>
   /** 快照增量状态（脏 root ＋ 必须全量）；旧宿主没有 ⇒ 引擎按全量处理 */
   syncSnapshotState?(): Promise<unknown>
@@ -132,15 +140,47 @@ export function createIpcStore(bridge: SyncBridge): RemoteStore {
       }
       return b
     },
-    async list(prefix) {
-      const r = await bridge.syncStoreList(prefix)
+    async list(prefix, opts) {
+      const r = await bridge.syncStoreList(prefix, opts?.startAfter)
       if (!okOf(r)) throw new Error('sync: list failed')
-      const names = (r as { names?: unknown }).names
+      const reply = r as Record<string, unknown> // okOf 已验过是对象；字段逐个校验
+      const names = reply.names
       return Array.isArray(names) ? names.filter((n): n is string => typeof n === 'string') : []
+    },
+    async listPrefixes(prefix) {
+      if (bridge.syncStoreListPrefixes) {
+        const r = await bridge.syncStoreListPrefixes(prefix)
+        if (!okOf(r)) throw new Error('sync: list prefixes failed')
+        const reply = r as Record<string, unknown> // okOf 已验过是对象；字段逐个校验
+        const prefixes = reply.prefixes
+        return Array.isArray(prefixes) ? prefixes.filter((n): n is string => typeof n === 'string') : []
+      }
+      // 旧宿主：没有 delimiter ⇒ 列名字再切第一段（多列一份，但语义相同）
+      const names = await this.list(prefix)
+      const out = new Set<string>()
+      for (const name of names) {
+        const rest = name.slice(prefix.length)
+        const i = rest.indexOf('/')
+        if (i > 0) out.add(`${prefix}${rest.slice(0, i + 1)}`)
+      }
+      return [...out].sort()
     },
     async delete(name) {
       const r = await bridge.syncStoreDelete(name)
       if (!okOf(r)) throw new Error(`sync: delete ${name} failed`)
+    },
+    async deleteMany(names) {
+      if (names.length === 0) return
+      if (bridge.syncStoreDeleteMany) {
+        const r = await bridge.syncStoreDeleteMany([...names])
+        if (!okOf(r)) throw new Error('sync: delete many failed')
+        return
+      }
+      // 旧宿主：逐个删（协议相同，只是多几次往返）
+      for (const name of names) {
+        const r = await bridge.syncStoreDelete(name)
+        if (!okOf(r)) throw new Error(`sync: delete ${name} failed`)
+      }
     },
   }
 }
@@ -148,32 +188,21 @@ export function createIpcStore(bridge: SyncBridge): RemoteStore {
 /**
  * **簿记**：`load()` 读「小半份」，`flush()` 一次写回。
  *
- * 格版本与值哈希不再随 `load` 整表进内存：push 按块取哈希（删除判据），
- * pull 按包取版本（合并判据）。读表的大小回到「本轮碰到的格」，与库体量脱钩。
+ * 三张按需读面都不随库/历史线性增长：
+ *   · 格版本 —— pull 按包取（`versionsOf`，合并判据）；
+ *   · 值哈希 —— push 按块取（`hashesOfBlocks`，删除判据）；
+ *   · 包游标 —— 合并按 carrier 取（`ctxsOf`，因果判据）。
  */
 export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
   return {
     async load(): Promise<BookkeepingSnapshot> {
       const r = await bridge.syncBookLoad()
       if (!okOf(r)) throw new Error('sync: bookkeeping load failed')
-      const ctxs = (r as { ctxs?: unknown }).ctxs
-      const cursors = (r as { cursors?: unknown }).cursors
-      const ownSeqRaw = (r as { ownSeq?: unknown }).ownSeq
-      const hlcRaw = (r as { hlc?: unknown }).hlc
-      const logBytesRaw = (r as { logBytes?: unknown }).logBytes
-      // 折成内存表：合并期间不再跨进程（「载批」那条纪律的落点）
-      const ctxMap = new Map<string, PackCtx>()
-      if (ctxs !== null && typeof ctxs === 'object') {
-        for (const [k, v] of Object.entries(ctxs as Record<string, unknown>)) {
-          if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
-            const bag: Record<string, number> = {}
-            for (const [d, n] of Object.entries(v as Record<string, unknown>)) {
-              if (typeof n === 'number') bag[d] = n
-            }
-            ctxMap.set(k, bag)
-          }
-        }
-      }
+      const reply = r as Record<string, unknown> // okOf 已验过是对象；字段逐个校验
+      const cursors = reply.cursors
+      const ownSeqRaw = reply.ownSeq
+      const hlcRaw = reply.hlc
+      const logBytesRaw = reply.logBytes
       const ownSeq = typeof ownSeqRaw === 'number' && Number.isInteger(ownSeqRaw) ? ownSeqRaw : 0
       const hlc = hlcRaw !== null && typeof hlcRaw === 'object'
         && typeof (hlcRaw as { wall?: unknown }).wall === 'number'
@@ -189,12 +218,35 @@ export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
       const logBytes =
         typeof logBytesRaw === 'number' && Number.isFinite(logBytesRaw) && logBytesRaw >= 0 ? logBytesRaw : 0
       return {
-        ctxOf: (dev, seq) => ctxMap.get(`${dev}:${seq}`),
         cursors: () => cursorBag,
         ownSeq: () => ownSeq,
         hlc: () => hlc,
         logBytes: () => logBytes,
       }
+    },
+    async ctxsOf(pairs): Promise<Map<string, PackCtx>> {
+      if (pairs.length === 0) return new Map()
+      const out = new Map<string, PackCtx>()
+      // 旧宿主没有这个读面：返回空表（合并按「没看到」处理——多报冲突，不丢数据）
+      if (!bridge.syncBookCtxs) return out
+      const r = await bridge.syncBookCtxs([...pairs])
+      if (!okOf(r)) throw new Error('sync: pack ctxs read failed')
+      const reply = r as Record<string, unknown> // okOf 已验过是对象；字段逐个校验
+      const rows = reply.rows
+      if (!Array.isArray(rows)) return out
+      for (const row of rows) {
+        if (row === null || typeof row !== 'object') continue
+        const o = row as Record<string, unknown>
+        const ctx = o.ctx
+        if (typeof o.dev !== 'string' || typeof o.seq !== 'number') continue
+        if (ctx === null || typeof ctx !== 'object' || Array.isArray(ctx)) continue
+        const bag: Record<string, number> = {}
+        for (const [dev, seq] of Object.entries(ctx as Record<string, unknown>)) {
+          if (typeof seq === 'number') bag[dev] = seq
+        }
+        out.set(`${o.dev}:${o.seq}`, bag)
+      }
+      return out
     },
     async snapshotState() {
       if (!bridge.syncSnapshotState) return { roots: [], all: true }

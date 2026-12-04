@@ -35,7 +35,7 @@ import { blockIdOf, cellsOfBlock, mergeCtx, PACK_FORMAT, type BlockPlace, type P
 import { mergeCells, type PackCtx } from './merge.ts'
 import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey, sameValue } from './conflicts.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
-import { coveredBy, mergeCoverage, type PackCoord, type SnapshotCoverage } from './snapshot.ts'
+import { mergeCoverage, snapshotAged, type SnapshotCoverage } from './snapshot.ts'
 import {
   manifestName,
   PAGE_TARGET_CELLS,
@@ -51,12 +51,32 @@ import {
 
 /* ------------------------------------------------------------ 端口 */
 
-/** **哑存储**：三个动作，不认识内容。S3 / 内存 / 文件系统都长这样。 */
+/** `list` 的限度：只列名字**严格大于**这个的对象（S3 的 `start-after`） */
+export interface ListOptions {
+  /**
+   * 游标列举：不列 ≤ 它的名字。
+   *
+   * 为什么它是协议的一部分而不是优化：包名零填充，字典序即序号序；
+   * 「已应用到 `seq`」之下没有新东西——从那里开始列，成本只与**新增**同阶，
+   * 而不是与整个日志区同阶（1M 目标的「普通一轮 = 2 个 LIST」）。
+   */
+  startAfter?: string
+}
+
+/** **哑存储**：五个动作，不认识内容。S3 / 内存 / 文件系统都长这样。 */
 export interface RemoteStore {
   put(name: string, bytes: Uint8Array): Promise<void>
   get(name: string): Promise<Uint8Array | undefined>
   /** 按前缀列名字（字典序；S3 的 `ListObjectsV2` 同形） */
-  list(prefix: string): Promise<string[]>
+  list(prefix: string, opts?: ListOptions): Promise<string[]>
+  /**
+   * **只列直接子段**（`<prefix><seg>/`）：S3 的 `delimiter='/'` ＋ `CommonPrefixes`。
+   *
+   * 用途只有一个、但很关键：**枚举设备**。`logs/` 下每个设备一个目录，
+   * 不知道设备名就没法用 `start-after` 按游标取每个设备的包——只能把整个
+   * 日志区列一遍再筛（O(收到的包数)）。
+   */
+  listPrefixes(prefix: string): Promise<string[]>
   /**
    * 删一个对象（GC 用）。
    *
@@ -65,6 +85,13 @@ export interface RemoteStore {
    * 删一个不存在的对象必须**成功**（幂等）——GC 会重删，那不是错误。
    */
   delete(name: string): Promise<void>
+  /**
+   * **批量删**：实现按服务端能力分批（S3 的 `DeleteObjects`，单请求 ≤1000）。
+   *
+   * 截断在 1M 库上要删几千个包；逐对象一次请求会把 ~120 次往返变成几千次。
+   * 幂等口径与 `delete` 相同：不存在的名字必须成功。
+   */
+  deleteMany(names: readonly string[]): Promise<void>
 }
 
 /**
@@ -100,12 +127,23 @@ export interface Sealer {
  */
 export interface SyncBookkeeping {
   /**
-   * **读「小半份」**：包游标向量、水位、HLC、自上次快照以来的包字节。
+   * **读「小半份」**：水位、HLC、自上次快照以来的包字节。
    *
-   * 格版本与值哈希不在这里：它们按「本轮碰到的格」读（`versionsOf`／`hashesOfBlocks`）。
-   * 整表读在 10 万块时是 60 万行——读面换掉的第一件事。
+   * 格版本、值哈希、包游标都不在这里：它们按「本轮碰到的格 / 包」读
+   * （`versionsOf`／`hashesOfBlocks`／`ctxsOf`）。整表读在 1M 块时是 600 万行，
+   * 包游标也会随收到的包数线性长大——读面的成本必须与体量脱钩。
    */
   load(): Promise<BookkeepingSnapshot>
+  /**
+   * **一批 carrier 的包游标向量**（`(dev, seq)` → 那个包的 `cur`）。
+   *
+   * 合并只对「候选格的 carrier」问因果（`merge.ts` 的 `carrierOf`）。按包取，
+   * 而不是整表读：一次 pull 的 carrier 集合就是这一包碰到的格的版本来源，
+   * 与历史包数无关。
+   *
+   * 找不到（没收到过 / 已剪枝）⇒ 不在结果里；合并按「没看到」处理（保守：多报冲突）。
+   */
+  ctxsOf(pairs: readonly { dev: string; seq: number }[]): Promise<Map<string, PackCtx>>
   /** **一批格的本地版本**（pull 合并前按包取；从没应用过 ⇒ 不在结果里） */
   versionsOf(keys: readonly string[]): Promise<Map<string, CellVersion>>
   /**
@@ -131,10 +169,8 @@ export interface SyncBookkeeping {
   snapshotState?(): Promise<{ roots: readonly string[]; all: boolean }>
 }
 
-/** 簿记的只读快照（纯内存；合并全靠它，不再跨进程） */
+/** 簿记的只读快照（纯内存；开库读一次，一轮内不再跨进程） */
 export interface BookkeepingSnapshot {
-  /** 某个包的游标向量；`undefined` ＝ 没收到过（合并按「没看到」处理） */
-  ctxOf(dev: string, seq: number): PackCtx | undefined
   /** 我已应用到哪个水位（每设备最大 seq） */
   cursors(): PackCtx
   /** 本设备已写出的最大包序号；引擎每轮新建时从它接上 */
@@ -267,6 +303,21 @@ export interface SnapshotResult {
   bytes: number
 }
 
+/** 远端已有一份快照的读数（「快照列表」；只来自 manifest，不碰页） */
+export interface SnapshotInfo {
+  /** manifest 的对象名（恢复时原样传回 `bootstrap({ name })`） */
+  name: string
+  dev: string
+  seq: number
+  /** 快照时刻（墙钟；列表按它倒序） */
+  at: number
+  /** 用户起的名字；自动基线没有 */
+  label: string | null
+  cells: number
+  bytes: number
+  pages: number
+}
+
 /** 一次 pull 的结果 */
 export interface PullResult {
   /** 收下并应用了几个包 */
@@ -341,13 +392,13 @@ export class SyncEngine {
   /**
    * **自上次快照以来推出去的包字节数**（明文）。
    *
-   * 快照判据要比「日志体积 vs 快照体积」（`shouldSnapshot`）；日志体积本来只有远端
+   * 快照的触发判据是「自上次快照以来的日志字节 > 阈值」；日志体积本来只有远端
    * 知道，但**每个包从这台机器发出去时都经过这里**——累计它，判据就有了零成本的输入，
    * 不必为它加一个「列对象大小」的跨进程端口。
    *
    * 计数在这里而不在调用方：调用方只看得到「这轮推了几包」，看不到包多大。
    * **跨引擎实例**：初值从簿记读（`snap.logBytes()`），否则引擎每轮新建会让它归零，
-   * 第一份快照之后 `shouldSnapshot` 永远不成立（实测过这个静默停摆）。
+   * 第一份快照之后判据永远不成立（实测过这个静默停摆）。
    * `snapshot()` 成功后归零（此后要被替代的是新的这段日志）。
    */
   private logBytesSinceSnapshot = 0
@@ -591,41 +642,57 @@ export class SyncEngine {
    * **把别人的包拉下来合并**。
    *
    * 只拉**别的设备**的前缀：自己的包已经在本地（那是本地状态，不是远端）。
-   * 每设备按游标往后读，字典序即序号序（名字零填充保证）。
+   *
+   * 两次列举：**一次设备前缀**（`delimiter='/'`，与设备数同阶）＋ **每设备一次
+   * `start-after`**（从自己的游标之后开始，与新增包数同阶）。旧写法把整个日志区
+   * 列一遍再筛——成本随历史线性增长，而历史正是截断要对付的东西。
    */
   async pull(opts: { includeOwn?: boolean } = {}): Promise<PullResult> {
     const snap = await this.bookSnapshot()
     const cursors = snap.cursors()
-    const packs = await this.store.list('logs/')
+    const prefixes = await this.store.listPrefixes('logs/')
     const conflicts = new Map<string, CellValue[]>()
     let applied = 0
     let opsApplied = 0
 
-    for (const name of packs) {
-      // 名字形如 `logs/<设备 id>/<seq12>`：只认这一层，跳过别的
-      const parsed = parsePackName(name)
-      if (!parsed) continue
-      const { dev, seq } = parsed
+    for (const prefix of prefixes) {
+      const dev = deviceOfLogPrefix(prefix)
+      if (dev === null) continue
       // bootstrap（本地刚清空）要连自己设备的旧包一起拉；增量 pull 则跳过自己的包
       if (!opts.includeOwn && dev === this.opts.dev) continue
-      if ((cursors[dev] ?? 0) >= seq) continue
-
-      const bytes = await this.store.get(name)
-      if (!bytes) continue
-      const plain = await this.sealer.openUnique('pack', this.opts.epoch, bytes, dev, seq)
-      if (!plain) continue // 解不开：不是我们的库，或 epoch 不对——跳过而不是炸掉整轮
-      const pack = parsePack(plain)
-      if (!pack) continue
-
+      const cursor = cursors[dev] ?? 0
       /**
-       * **合并前按包取本地版本**：只有这一包碰到的格，不再整表读。
-       * 版本表的键是格地址，`cell_key` 主键点查；包多大就取多少。
+       * 名字零填充 ⇒ 字典序即序号序。`start-after` 是**严格大于**，所以用游标本身
+       * 当起点（不是游标 +1）；游标为 0 时不带它（前缀本身已限定范围）。
        */
-      const versions = await this.book.versionsOf(pack.cells.map((c) => c.key))
-      const result = await this.applyPack(pack, snap, true, versions)
-      applied++
-      opsApplied += result.ops
-      for (const [k, v] of result.conflicts) conflicts.set(k, v)
+      const names = await this.store.list(
+        prefix,
+        cursor > 0 ? { startAfter: `${prefix}${String(cursor).padStart(12, '0')}` } : undefined,
+      )
+      for (const name of names) {
+        // 名字形如 `logs/<设备 id>/<seq12>`：只认这一层，跳过别的
+        const parsed = parsePackName(name)
+        if (!parsed || parsed.dev !== dev) continue
+        const { seq } = parsed
+        if (cursor >= seq) continue
+
+        const bytes = await this.store.get(name)
+        if (!bytes) continue
+        const plain = await this.sealer.openUnique('pack', this.opts.epoch, bytes, dev, seq)
+        if (!plain) continue // 解不开：不是我们的库，或 epoch 不对——跳过而不是炸掉整轮
+        const pack = parsePack(plain)
+        if (!pack) continue
+
+        /**
+         * **合并前按包取本地版本**：只有这一包碰到的格，不再整表读。
+         * 版本表的键是格地址，`cell_key` 主键点查；包多大就取多少。
+         */
+        const versions = await this.book.versionsOf(pack.cells.map((c) => c.key))
+        const result = await this.applyPack(pack, true, versions)
+        applied++
+        opsApplied += result.ops
+        for (const [k, v] of result.conflicts) conflicts.set(k, v)
+      }
     }
 
     /**
@@ -667,7 +734,6 @@ export class SyncEngine {
    */
   private async applyPack(
     pack: Pack,
-    snap: BookkeepingSnapshot,
     prefetch: boolean,
     versions: ReadonlyMap<string, CellVersion>,
     opts: { recordCtx?: boolean } = {},
@@ -718,16 +784,39 @@ export class SyncEngine {
     /**
      * **合并用的 `ctxOf` 必须含当前包自己的 `cur`**（不只是簿记里已有的包）。
      *
-     * `rememberPack` 只写进这一轮要 flush 的增量，`snap` 是开库时读的快照、不会跟着变。
-     * 若合并时只问 `snap.ctxOf`，**这一包自己的格永远找不到自己的上下文** ⇒
-     * 包里的每个格都跟本地判成「互不遮蔽」⇒ 每个首次到达的包都造出一批假冲突。
+     * 若只查簿记，**这一包自己的格永远找不到自己的上下文** ⇒ 包里的每个格都跟本地
+     * 判成「互不遮蔽」⇒ 每个首次到达的包都造出一批假冲突。
      * 包里所有格共享同一个 `cur`，所以只需为「这一包」补一条。
+     *
+     * **按 carrier 惰性取**（`ctxsOf`）：合并只问候选格版本所属的 `(dev, seq)`，
+     * 与「收到过多少个包」无关。本地全是基线格（`versions` 为空）时一个都不用取——
+     * 那些格没有真实版本，因果判不出任何东西（远端赢、且不报冲突）。
      */
+    const carriers = new Map<string, { dev: string; seq: number }>()
+    for (const c of localCells) {
+      if (c.v.hlc.dev === '') continue // ANCIENT：基线格，没有真正的 carrier
+      carriers.set(`${c.v.hlc.dev}:${c.v.seq}`, { dev: c.v.hlc.dev, seq: c.v.seq })
+    }
+    for (const c of pack.cells) carriers.set(`${c.v.hlc.dev}:${c.v.seq}`, { dev: c.v.hlc.dev, seq: c.v.seq })
+    // 这一包自己与本轮已应用的包已经有 cur，不必再问簿记
+    const asked = [...carriers.values()].filter(
+      (p) =>
+        !(p.dev === pack.dev && p.seq === pack.seq) &&
+        !this.delta.packs.some((q) => q.dev === p.dev && q.seq === p.seq),
+    )
+    /**
+     * **本地全是基线格时不查**（`versions.size === 0`）：
+     * 每格只有一个真实候选（远端那一份），因果判不出也改不了结果；本地那份是
+     * `ANCIENT`，按 HLC 必输、又已被 `baselineKeys` 排除在冲突之外。
+     * 冷启动（1M 块 ≈ 1000 页）因此不需要逐页查历史 carrier。
+     */
+    const ctxs = asked.length > 0 && versions.size > 0 ? await this.book.ctxsOf(asked) : new Map<string, PackCtx>()
+
     // ctxOf 也要带上本轮已应用的包：同轮多包互不遮蔽时才不会漏判因果
     const ctxOf = (dev: string, seq: number): PackCtx | undefined => {
       if (dev === pack.dev && seq === pack.seq) return pack.cur
       const applied = this.delta.packs.find((p) => p.dev === dev && p.seq === seq)
-      return applied ? applied.cur : snap.ctxOf(dev, seq)
+      return applied ? applied.cur : ctxs.get(`${dev}:${seq}`)
     }
 
     const merged = mergeCells(localCells, pack.cells, ctxOf)
@@ -896,13 +985,14 @@ export class SyncEngine {
      * 为什么必须是本设备的 manifest：别的设备的快照可能含本机还没拉到的格；
      * 复用它会把「本机没见过的状态」写进本机快照。
      *
-     * `roots/rootPage` 缺省（测试夹具）或 `all`（整份替换/世代切换）⇒ 走全量。
+     * `roots/rootPage` 缺省（测试夹具）⇒ 退回 `blockPage` 全量；有它们时**首份快照也按 root
+     * 构建**（`prev === null` ⇒ 每个 root 都算脏，不读、也不复制页名）。
      */
     const state = (await this.book.snapshotState?.()) ?? { roots: [], all: true }
     const dirty = new Set(state.roots)
     const prev = state.all ? null : await this.previousManifest()
     const prevByRoot = new Map((prev?.roots ?? []).map((r) => [r.id, r]))
-    if (prev !== null && this.lib.roots !== undefined && this.lib.rootPage !== undefined) {
+    if (this.lib.roots !== undefined && this.lib.rootPage !== undefined) {
       for (const id of await this.lib.roots()) {
         const p = prevByRoot.get(id)
         if (p !== undefined && !dirty.has(id) && typeof p.last === 'string' && p.last !== '' && p.pages.length > 0) {
@@ -992,29 +1082,82 @@ export class SyncEngine {
     return { name, pages, cells: totalCells, bytes: totalBytes }
   }
 
-  /** 本设备上一份 v2 manifest（增量快照的复用基；没有 ⇒ 全量） */
-  private async previousManifest(): Promise<SnapshotManifest | null> {
-    const names = (await this.store.list('snapshots/')).filter((n) => {
-      const p = parseManifestName(n)
-      return p !== null && p.dev === this.opts.dev
-    })
-    let best: { m: SnapshotManifest; seq: number } | null = null
-    for (const name of names) {
-      const parsed = parseManifestName(name)!
+  /**
+   * **列远端已有的快照**（新 → 旧）：manifest 的名字、时刻、标签与体量。
+   *
+   * 只读 manifest（几十 KB），不碰页与包——用户点开「快照」不该触发一次 1GB 下载。
+   * 解不开/坏 manifest 跳过：它不能用于恢复，列出来只会让用户选到一条死路。
+   */
+  async snapshots(): Promise<SnapshotInfo[]> {
+    const out: SnapshotInfo[] = []
+    for (const name of await this.store.list('snapshots/')) {
+      const parsed = parseManifestName(name)
+      if (!parsed) continue
       const bytes = await this.store.get(name)
       if (!bytes) continue
       const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, parsed.dev, parsed.seq)
       const m = plain ? parseManifest(plain) : null
       if (!m) continue
-      if (best === null || m.seq > best.seq) best = { m, seq: m.seq }
+      out.push({
+        name,
+        dev: m.dev,
+        seq: m.seq,
+        at: m.at,
+        label: typeof m.label === 'string' && m.label !== '' ? m.label : null,
+        cells: m.totalCells,
+        bytes: m.totalBytes,
+        pages: m.roots.reduce((n, r) => n + r.pages.length, 0),
+      })
     }
-    return best?.m ?? null
+    return out.sort((a, b) => b.at - a.at)
   }
 
-  /** 远端有没有内容（logs 包或 v2 manifest）；空桶首推用它决定写快照而不是初始日志包 */
+  /** 本设备上一份 v2 manifest（增量快照的复用基；没有 ⇒ 全量） */
+  private async previousManifest(): Promise<SnapshotManifest | null> {
+    // 名字零填充：本设备前缀下字典序**最后**的那个就是最新 seq，只需读这一份 manifest
+    const names = (await this.store.list(`snapshots/${this.opts.dev}/`)).filter((n) => parseManifestName(n) !== null)
+    const name = names[names.length - 1]
+    if (name === undefined) return null
+    const parsed = parseManifestName(name)!
+    const bytes = await this.store.get(name)
+    if (!bytes) return null
+    const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, parsed.dev, parsed.seq)
+    return plain ? parseManifest(plain) : null
+  }
+
+  /** 读一份 manifest（名字已校验）；不存在／解不开 ⇒ `null` */
+  private async manifestAt(name: string): Promise<SnapshotManifest | null> {
+    const parsed = parseManifestName(name)
+    if (!parsed) return null
+    const bytes = await this.store.get(name)
+    if (!bytes) return null
+    const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, parsed.dev, parsed.seq)
+    return plain ? parseManifest(plain) : null
+  }
+
+  /**
+   * **每台设备的最新 manifest**（冷启动按 `at` 挑最新的那份）。
+   *
+   * 一台设备的历史是 `snapshots/<dev>/<seq>/manifest`，字典序最后＝最新 seq；
+   * 只读这一份，不读该设备的全部历史（快照多了不该让冷启动变慢）。
+   */
+  private async latestManifests(): Promise<SnapshotManifest[]> {
+    const out: SnapshotManifest[] = []
+    for (const prefix of await this.store.listPrefixes('snapshots/')) {
+      const names = (await this.store.list(prefix)).filter((n) => parseManifestName(n) !== null)
+      const name = names[names.length - 1]
+      if (name === undefined) continue
+      const m = await this.manifestAt(name)
+      if (m) out.push(m)
+    }
+    return out
+  }
+
+  /** 远端有没有内容（logs 或 v2 manifest）；空桶首推用它决定写快照而不是初始日志包 */
   async remoteHasContent(): Promise<boolean> {
-    const [logs, snapshots] = await Promise.all([this.store.list('logs/'), this.store.list('snapshots/')])
-    return logs.some((n) => parsePackName(n) !== null) || snapshots.some((n) => parseManifestName(n) !== null)
+    // 设备前缀存在 ⇒ 日志区非空；不需要把包名列一遍（成本与设备数同阶）
+    const [logPrefixes, snapshots] = await Promise.all([this.store.listPrefixes('logs/'), this.store.list('snapshots/')])
+    return logPrefixes.length > 0 || snapshots.some((n) => parseManifestName(n) !== null)
   }
 
   /**
@@ -1023,52 +1166,49 @@ export class SyncEngine {
    * 快照按 `at` 选（名字按设备分目录，字典序最大的 dev 可能是一台慢机器的旧快照）。
    * 页必须完整：缺页／解不开 ⇒ 抛错，让这一轮失败可见——半份快照不能当基线。
    *
+   * `opts.name` 指定某一份 manifest（**恢复即 fork**：新库从用户选的那一时刻起）。
+   * 指定的 manifest 不存在 ⇒ 抛错，不回退到最新——「恢复成功」不能变成一个别的状态。
+   *
    * ⚠️ **快照应用之后必须记下每格版本**（`applyPack` 已经做了）——否则本地格
    * 全都没有版本，下一次合并会把整库当成「极旧」再覆盖一遍。
    */
-  async bootstrap(): Promise<{ snapshot: boolean; packs: number; ops: number; remotePacks: number }> {
-    const snap = await this.bookSnapshot()
-    const names = (await this.store.list('snapshots/')).filter((n) => parseManifestName(n) !== null)
+  async bootstrap(opts: { name?: string } = {}): Promise<{ snapshot: boolean; packs: number; ops: number; remotePacks: number }> {
+    let chosen: SnapshotManifest | null = null
+    if (opts.name !== undefined) {
+      chosen = await this.manifestAt(opts.name)
+      // 指定了却不在了：不回退到「最新」——那会让「恢复成功」悄悄变成另一个状态
+      if (!chosen) throw new Error(`sync: snapshot not found (${opts.name})`)
+    } else {
+      for (const m of await this.latestManifests()) if (chosen === null || m.at > chosen.at) chosen = m
+    }
     let usedSnapshot = false
     let snapshotCur: PackCtx | null = null
     let ops = 0
 
-    if (names.length > 0) {
-      let best: { manifest: SnapshotManifest; at: number } | null = null
-      for (const name of names) {
-        const parsed = parseManifestName(name)!
-        const bytes = await this.store.get(name)
-        if (!bytes) continue
-        const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, parsed.dev, parsed.seq)
-        const manifest = plain ? parseManifest(plain) : null
-        if (!manifest) continue
-        if (best === null || manifest.at > best.at) best = { manifest, at: manifest.at }
-      }
-      if (best) {
-        const m = best.manifest
-        for (const root of m.roots) {
-          for (const p of root.pages) {
-            const bytes = await this.store.get(`blobs/${p.name}`)
-            if (!bytes) throw new Error(`sync: snapshot page missing (${p.name})`)
-            const plain = await this.sealer.openContent('blob', this.opts.epoch, bytes, p.name)
-            const page = plain ? parsePage(plain) : null
-            if (!page) throw new Error(`sync: snapshot page unreadable (${p.name})`)
-            const versions = await this.book.versionsOf(page.cells.map((c) => c.key))
-            const pack: Pack = {
-              f: PACK_FORMAT,
-              dev: m.dev,
-              seq: m.seq,
-              cur: m.cur,
-              cells: page.cells,
-              schema: m.schema,
-              at: m.at,
-            }
-            ops += (await this.applyPack(pack, snap, false, versions, { recordCtx: false })).ops
-            usedSnapshot = true
+    if (chosen !== null) {
+      const m = chosen
+      for (const root of m.roots) {
+        for (const p of root.pages) {
+          const bytes = await this.store.get(`blobs/${p.name}`)
+          if (!bytes) throw new Error(`sync: snapshot page missing (${p.name})`)
+          const plain = await this.sealer.openContent('blob', this.opts.epoch, bytes, p.name)
+          const page = plain ? parsePage(plain) : null
+          if (!page) throw new Error(`sync: snapshot page unreadable (${p.name})`)
+          const versions = await this.book.versionsOf(page.cells.map((c) => c.key))
+          const pack: Pack = {
+            f: PACK_FORMAT,
+            dev: m.dev,
+            seq: m.seq,
+            cur: m.cur,
+            cells: page.cells,
+            schema: m.schema,
+            at: m.at,
           }
+          ops += (await this.applyPack(pack, false, versions, { recordCtx: false })).ops
+          usedSnapshot = true
         }
-        snapshotCur = m.cur
       }
+      snapshotCur = m.cur
     }
 
     /**
@@ -1086,28 +1226,27 @@ export class SyncEngine {
     // 本地刚清空：自己设备的旧包正是要拉的内容，不能跳过
     const tail = await this.pull({ includeOwn: true })
     // 远端到底有没有内容：join 判据要用它区分「空桶首次」与「有内容却拉不到」
-    const remoteLogs = (await this.store.list('logs/')).filter((n) => parsePackName(n) !== null)
-    return { snapshot: usedSnapshot, packs: tail.packs, ops: ops + tail.ops, remotePacks: remoteLogs.length }
+    const remotePacks = (await this.store.listPrefixes('logs/')).filter((p) => deviceOfLogPrefix(p) !== null).length
+    return { snapshot: usedSnapshot, packs: tail.packs, ops: ops + tail.ops, remotePacks }
   }
 
   /**
-   * **截断日志**：删掉已被快照覆盖、且过了宽限期的包。
+   * **截断日志**：删掉已被快照覆盖、且快照过了宽限期的包。
    *
-   * 判据见 `snapshot.ts` 的 `coveredBy`：`cur[dev] ≥ seq` **且** 过了宽限期。
-   * 两条缺一不可——只按 `cur` 会删掉「刚上传、别人还没读到」的包；
+   * 判据见 `snapshot.ts`：覆盖 `cur[dev] ≥ seq` ＋ **快照**过宽限期。
+   * 两条缺一不可——只按 `cur` 会删掉「刚写完快照、包却刚上传」的包；
    * 只按时间会删掉「还没被任何快照覆盖」的包（那是真丢数据）。
    *
-   * 这是**客户端**的活（E2EE 下服务器算不出可达性），而且**幂等**：
-   * 对象不可变、名字即地址，重删一次不产生任何效果。
+   * 读面只有三类：**manifest**（几十 KB）、**设备前缀**、**包名**。
+   * 不再逐包 GET／解密读 `at`——1M 库上那是几千次往返；包的年龄由快照因果给（见 §头注）。
+   * 删除按 1000/请求批量发（`DeleteObjects`），幂等。
    */
   async truncate(opts: { graceMs: number }): Promise<{ deleted: string[] }> {
-    // 日志与快照各在一个顶层命名空间：两处都列，后面对照覆盖关系
-    const names = [...(await this.store.list('logs/')), ...(await this.store.list('snapshots/'))]
-    const manifests = names.filter((n) => parseManifestName(n) !== null)
+    const manifests = (await this.store.list('snapshots/')).filter((n) => parseManifestName(n) !== null)
     if (manifests.length === 0) return { deleted: [] }
 
     /**
-     * **覆盖证明只读 manifest**（小）：不再下载整份快照读 `cur`。
+     * **覆盖证明只读 manifest**（小）：不下载任何页。
      * 1M 库的快照是 ~1GB；截断如果把它整份拉下来，光读面就退化成分钟级。
      */
     const coverage: SnapshotCoverage[] = []
@@ -1121,29 +1260,28 @@ export class SyncEngine {
     }
     if (coverage.length === 0) return { deleted: [] }
 
-    const packs: (PackCoord & { name: string })[] = []
-    for (const n of names) {
-      const p = parsePackName(n)
-      if (!p) continue
-      const bytes = await this.store.get(n)
-      if (!bytes) continue
-      const plain = await this.sealer.openUnique('pack', this.opts.epoch, bytes, p.dev, p.seq)
-      const pack = plain ? parsePack(plain) : null
-      if (pack) packs.push({ dev: pack.dev, seq: pack.seq, at: pack.at, name: n })
-    }
+    // 只有**过了宽限期**的快照才算覆盖证据；每份各自判（不取最新那份的年龄）
+    const aged = coverage.filter((s) => snapshotAged(s, { now: this.opts.now(), graceMs: opts.graceMs }))
+    if (aged.length === 0) return { deleted: [] }
+    const merged = mergeCoverage(aged)
 
-    const merged = mergeCoverage(coverage)
-    const doomed = coveredBy(
-      packs.map((p) => ({ dev: p.dev, seq: p.seq, at: p.at })),
-      { dev: this.opts.dev, seq: 0, cur: merged, at: Math.max(...coverage.map((c) => c.at)) },
-      { now: this.opts.now(), graceMs: opts.graceMs },
-    )
-    const doomedSet = new Set(doomed.map((d) => `${d.dev}:${d.seq}`))
     const deleted: string[] = []
-    for (const p of packs) {
-      if (!doomedSet.has(`${p.dev}:${p.seq}`)) continue
-      await this.store.delete(p.name)
-      deleted.push(p.name)
+    for (const prefix of await this.store.listPrefixes('logs/')) {
+      const dev = deviceOfLogPrefix(prefix)
+      if (dev === null) continue
+      const cur = merged[dev] ?? 0
+      if (cur <= 0) continue
+      // 名字零填充 ⇒ 名字序即序号序；覆盖判据是纯比较，不需要读包体
+      const names = await this.store.list(prefix)
+      const doomed = names.filter((n) => {
+        const p = parsePackName(n)
+        return p !== null && p.dev === dev && p.seq <= cur
+      })
+      for (let i = 0; i < doomed.length; i += DELETE_BATCH) {
+        const batch = doomed.slice(i, i + DELETE_BATCH)
+        await this.store.deleteMany(batch)
+        deleted.push(...batch)
+      }
     }
     return { deleted }
   }
@@ -1160,6 +1298,9 @@ const ANCIENT: CellVersion = { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }
 /** 快照分页的页大小（块数）；与首同步的页一致 */
 const SNAPSHOT_PAGE = 500
 
+/** 截断时单个 `DeleteObjects` 请求的上限（S3 协议固定 1000） */
+const DELETE_BATCH = 1000
+
 /** 包的存储名 → `{dev, seq}`；不是包名 ⇒ `null` */
 export function parsePackName(name: string): { dev: string; seq: number } | null {
   const m = /^logs\/([^/]+)\/(\d{12})$/.exec(name)
@@ -1167,6 +1308,12 @@ export function parsePackName(name: string): { dev: string; seq: number } | null
   const seq = Number(m[2])
   if (!Number.isInteger(seq) || seq < 1) return null
   return { dev: m[1]!, seq }
+}
+
+/** 设备前缀（`logs/<dev>/`）→ 设备 id；不是这一层 ⇒ `null` */
+function deviceOfLogPrefix(prefix: string): string | null {
+  const m = /^logs\/([^/]+)\/$/.exec(prefix)
+  return m ? m[1]! : null
 }
 
 /** 一块上已有的冲突格地址（去重用；坏项跳过） */

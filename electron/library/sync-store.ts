@@ -15,6 +15,10 @@
  * 丢掉 `sync_clock` 的后果是重启后版本可能回到旧值——所以它**必须**落库，
  * 但那仍然是「同步层自己的状态」，不是内容。
  *
+ * 包游标按 carrier **惰性取**（`packCtxOf`），并在快照成功后**剪枝**（`prunePackCtx`）：
+ * 没有活格版本再引用 `(dev, seq)` 的行是死重。判据是「还有人引用它」，不是时间、
+ * 也不是快照覆盖——被覆盖但某格仍以它为 carrier 的包，合并时还要问它。
+ *
  * ⇒ 它们不进 `DB_CONTENT_TABLES`：换库／重 seed 时跟着清，不需要迁移。
  */
 import type { PackCtx } from '../../src/core/sync/merge.ts'
@@ -38,13 +42,11 @@ export function writePackCtx(db: Db, dev: string, seq: number, ctx: PackCtx): vo
 }
 
 /**
- * **造一个 `ctxOf` 查询器**（`merge.ts` 要的形状）。
+ * **造一个 `ctxOf` 查询器**（`merge.ts` 要的形状）：整表读进内存。
  *
- * 一次开库读全表，之后纯内存查：合并一次要问很多次「这个 carrier 的 ctx 是什么」，
- * 每问一次走 SQL 会让合并变成 O(格数 × SQL)。
- *
- * 全表有多大：一行一个包，几十字节。一年重度编辑按每天 100 个包算 ≈ 3.6 万行 ≈ 几 MB。
- * 真到了要剪枝的规模，判据是「它引用的格值都已被快照覆盖」（见协议档 §8.2）。
+ * 只服务测试与少量旧调用点——生产合并走 `packCtxOf`（按 carrier 点查），
+ * 因为整表读的成本随收到的包数增长。剪枝判据见 `prunePackCtx`：
+ * 「没有活格版本再引用 `(dev, seq)`」，不是时间、也不是快照覆盖。
  */
 export function packCtxLookup(db: Db): (dev: string, seq: number) => PackCtx | undefined {
   const rows = db.prepare(`select device_id, seq, ctx_json from ${DB_TABLES.syncPackCtx}`).all() as {
@@ -64,6 +66,69 @@ export function packCtxLookup(db: Db): (dev: string, seq: number) => PackCtx | u
     }
   }
   return (dev, seq) => table.get(`${dev}:${seq}`)
+}
+
+/**
+ * **一批 carrier 的包游标**（合并前按包取；`(device_id, seq)` 主键点查）。
+ *
+ * 与 `packCtxLookup` 的区别：后者整表读（只服务测试与旧调用点），这里只读这一包
+ * 候选格版本所属的那些包——不随「收到过多少个包」增长。
+ */
+export function packCtxOf(db: Db, pairs: readonly { dev: string; seq: number }[]): { dev: string; seq: number; ctx: PackCtx }[] {
+  const stmt = db.prepare(`select ctx_json from ${DB_TABLES.syncPackCtx} where device_id = ? and seq = ?`)
+  const out: { dev: string; seq: number; ctx: PackCtx }[] = []
+  const seen = new Set<string>()
+  for (const p of pairs) {
+    const key = `${p.dev}:${p.seq}`
+    if (p.dev === '' || seen.has(key)) continue
+    seen.add(key)
+    const row = stmt.get(p.dev, p.seq) as { ctx_json: string } | undefined
+    if (!row) continue
+    try {
+      const parsed = JSON.parse(row.ctx_json) as unknown
+      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        out.push({ dev: p.dev, seq: p.seq, ctx: parsed as PackCtx })
+      }
+    } catch {
+      // 坏行当「没看到」（保守方向）
+    }
+  }
+  return out
+}
+
+/**
+ * **剪枝包游标**：没有**活格版本**再引用 `(dev, seq)` 的包，它的 `cur` 不再被合并询问。
+ *
+ * 判据只有一条（不按快照覆盖、不按时间）：合并的 `ctxOf` 只对候选格的 carrier 问
+ * 「这个包看到了什么」；一格都不再来自某个包 ⇒ 那行是死重。
+ *
+ * ⚠️ **先搬游标再删**：`readCursors` 从 `sync_pack_ctx ∪ sync_cursors` 取每设备最大值；
+ * 直接删会让水位回退（重拉旧包、新包的 `cur` 还会变弱）。所以先把每设备最高 seq
+ * upsert 进 `sync_cursors`，再删。
+ *
+ * 调用点：一轮写回里带 `snapshotDone` 时（快照之后格版本已是最新，剪枝最有意义）。
+ * 成本 = 每个包一行 × 索引点查（`idx_sync_cell_version_carrier`），与包数同阶。
+ */
+export function prunePackCtx(db: Db): number {
+  const rows = db.prepare(`select device_id, seq from ${DB_TABLES.syncPackCtx}`).all() as {
+    device_id: string
+    seq: number
+  }[]
+  // 每设备的水位先落进 sync_cursors（与包 ctx 分开的那张表）
+  const max = new Map<string, number>()
+  for (const r of rows) if ((max.get(r.device_id) ?? 0) < r.seq) max.set(r.device_id, r.seq)
+  writeStartCursors(db, Object.fromEntries(max))
+  const info = db
+    .prepare(
+      `delete from ${DB_TABLES.syncPackCtx}
+       where not exists (
+         select 1 from ${DB_TABLES.syncCellVersion}
+         where ${DB_TABLES.syncCellVersion}.dev = ${DB_TABLES.syncPackCtx}.device_id
+           and ${DB_TABLES.syncCellVersion}.seq = ${DB_TABLES.syncPackCtx}.seq
+       )`,
+    )
+    .run()
+  return Number(info.changes) || 0
 }
 
 /** 读本设备的 HLC 水位；从没写过 ⇒ 零 */

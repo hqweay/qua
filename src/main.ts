@@ -82,7 +82,7 @@ import { walkForest } from './core/model/walk.ts'
 import { assetRefsOfForest } from './core/sync/asset-refs.ts'
 import { snapshotRootsOfIds, snapshotRootsOfOps } from './core/sync/snapshot-roots.ts'
 import type { SyncRootRange } from './core/storage/sync-order.ts'
-import { SyncEngine, type SyncBlockEntry } from './core/sync/engine.ts'
+import { SyncEngine, type SnapshotInfo, type SyncBlockEntry } from './core/sync/engine.ts'
 import { pushDirty, pushFullPass, type ReadFaceDeps } from './app/sync/read-face.ts'
 import type { Hlc } from './core/sync/cells.ts'
 import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge } from './core/sync/ipc-ports.ts'
@@ -1716,6 +1716,29 @@ async function runSyncOnce(): Promise<
   if (!engine) return { ok: false, reason: 'no-engine' }
   try {
     /**
+     * **恢复待办**（fork 出来的新库）：第一轮同步先把用户选的那份快照应用进来，
+     * 再照常拉尾巴（`bootstrap` 内部最后一步就是 `pull({ includeOwn: true })`）。
+     *
+     * 失败**保留待办**：下一轮重试；bootstrap 的每一页应用都是幂等合并，
+     * 半途失败留下的只是已合并的格，不会被当成「恢复完成」。
+     */
+    const restoreRaw = (await bridge.syncRestorePending?.()) as { ok?: boolean; name?: unknown } | undefined
+    if (restoreRaw?.ok && typeof restoreRaw.name === 'string' && restoreRaw.name !== '') {
+      const boot = await engine.bootstrap({ name: restoreRaw.name })
+      const bootRefs = assetRefsOfForest([...syncScope.values()], { isAssetProp: isAssetKindProp })
+      const bootAssets = (await bridge.syncAssets?.(bootRefs)) as
+        | { ok?: boolean; missing?: string[] }
+        | undefined
+      if (bootAssets?.ok && bootAssets.missing && bootAssets.missing.length > 0) {
+        app.toast(t('ui.sync.assetsMissing', { n: String(bootAssets.missing.length) }), 'warn')
+      }
+      if (boot.packs > 0 || boot.ops > 0) refreshAfterExternalWrite()
+      hasSyncedBefore = true
+      await bridge.syncClearRestorePending?.()
+      await bridge.syncMarkSynced?.(Date.now())
+      return { ok: true, packs: boot.packs + (boot.ops > 0 ? 1 : 0), conflicts: 0 }
+    }
+    /**
      * **冷启动走 bootstrap**（快照 ＋ 尾巴），之后走 push/pull。
      *
      * 判据是「本地库是不是空的」：空库意味着从没同步过，重放全部日志会很慢。
@@ -1888,6 +1911,79 @@ async function runSyncOnce(): Promise<
 }
 
 
+
+/**
+ * **快照列表**（只读 manifest）：新库选恢复点、用户确认远端有什么。
+ *
+ * 不下载页：manifest 几十 KB，1M 库的快照是 ~1GB。解不开/坏的跳过（不能用于恢复）。
+ */
+async function listSnapshots(): Promise<{ ok: true; snapshots: SnapshotInfo[] } | { ok: false; reason: string }> {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge) return { ok: false, reason: 'no-bridge' }
+  const engine = buildSyncEngine(bridge)
+  if (!engine) return { ok: false, reason: 'no-engine' }
+  try {
+    return { ok: true, snapshots: await engine.snapshots() }
+  } catch (err) {
+    return { ok: false, reason: errText(err) }
+  }
+}
+
+/**
+ * **立即快照**：先同步一轮，再拍。
+ *
+ * 为什么不直接拍：快照描述的是**已发布的状态**。本地还没推出去的编辑在簿记里没有
+ * 真实版本（只有 `fallback`），直接进快照等于把「尚未发布」写成基线。
+ * 先跑一轮 push/pull 让版本与远端对齐，再写 manifest。
+ */
+async function snapshotNow(
+  label: string,
+): Promise<{ ok: true; cells: number; pages: number } | { ok: false; reason: string }> {
+  if (syncRuntime.busy) return { ok: false, reason: 'busy' }
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge) return { ok: false, reason: 'no-bridge' }
+  syncRuntime.busy = true
+  paintSync()
+  try {
+    const sync = await runSyncOnce()
+    if (!sync.ok) return { ok: false, reason: sync.reason }
+    const engine = buildSyncEngine(bridge)
+    if (!engine) return { ok: false, reason: 'no-engine' }
+    const r = await engine.snapshot(
+      { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 },
+      label !== '' ? { label } : {},
+    )
+    return { ok: true, cells: r.cells, pages: r.pages }
+  } catch (err) {
+    return { ok: false, reason: errText(err) }
+  } finally {
+    syncRuntime.busy = false
+    await refreshSyncStatus()
+    paintSync()
+  }
+}
+
+/**
+ * **从一份快照恢复 = fork 一个新库**（主进程建目录、复制钥匙与连接器）。
+ *
+ * 当前库一个字节不动：回退后的状态会被下一次 pull 合并回来，唯一的收敛形状是新库。
+ * 恢复本身的读页与应用发生在那个新库的**第一轮同步**（渲染层才有模型）。
+ */
+async function forkSnapshot(
+  snapshotName: string,
+): Promise<{ ok: true; libraryId: string } | { ok: false; reason: string }> {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.syncForkSnapshot) return { ok: false, reason: 'no-bridge' }
+  try {
+    const r = (await bridge.syncForkSnapshot(snapshotName, '')) as
+      | { status?: unknown; libraryId?: unknown; reason?: unknown }
+      | undefined
+    if (r?.status === 'ok' && typeof r.libraryId === 'string') return { ok: true, libraryId: r.libraryId }
+    return { ok: false, reason: typeof r?.reason === 'string' ? r.reason : 'fork-failed' }
+  } catch (err) {
+    return { ok: false, reason: errText(err) }
+  }
+}
 
 /**
  * **本轮的结构序缓存**（首同步/全量/快照用）。
@@ -2232,6 +2328,9 @@ const syncConfigBase = (): SyncConfigDeps => {
     keychainSecure: () => syncStatusCache.keychainSecure,
     available: () => LIBRARY_BRIDGE?.syncStatus !== undefined,
     join: (raw) => joinExisting(raw),
+    snapshots: () => listSnapshots(),
+    snapshotNow: (label) => snapshotNow(label),
+    forkSnapshot: (snapshotName) => forkSnapshot(snapshotName),
     toast: (text, kind) => app.toast(text, kind),
   }
 }

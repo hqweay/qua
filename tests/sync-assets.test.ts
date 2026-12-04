@@ -32,11 +32,26 @@ class MemoryStore implements RemoteStore {
   async get(name: string): Promise<Uint8Array | undefined> {
     return this.objects.get(name)
   }
-  async list(prefix: string): Promise<string[]> {
-    return [...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort()
+  async list(prefix: string, opts?: { startAfter?: string }): Promise<string[]> {
+    const all = [...this.objects.keys()].filter((k) => k.startsWith(prefix))
+    const after = opts?.startAfter
+    return (after === undefined ? all : all.filter((k) => k > after)).sort()
   }
   async delete(name: string): Promise<void> {
     this.objects.delete(name)
+  }
+  async deleteMany(names: readonly string[]): Promise<void> {
+    for (const n of names) this.objects.delete(n)
+  }
+  async listPrefixes(prefix: string): Promise<string[]> {
+    const out = new Set<string>()
+    for (const k of this.objects.keys()) {
+      if (!k.startsWith(prefix)) continue
+      const rest = k.slice(prefix.length)
+      const i = rest.indexOf("/")
+      if (i > 0) out.add(prefix + rest.slice(0, i + 1))
+    }
+    return [...out].sort()
   }
   names(): string[] {
     return [...this.objects.keys()].sort()

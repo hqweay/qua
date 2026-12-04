@@ -25,6 +25,7 @@ import { join } from 'node:path'
 import { SyncService } from '../sync/service.ts'
 import {
   handleBeginFull,
+  handleBookCtxs,
   handleBookFlush,
   handleBookLoad,
   handleChangesTake,
@@ -34,8 +35,10 @@ import {
   handleSeal,
   handleSnapshotState,
   handleStoreDelete,
+  handleStoreDeleteMany,
   handleStoreGet,
   handleStoreList,
+  handleStoreListPrefixes,
   handleStorePut,
   handleVersions,
   type SyncIpcDeps,
@@ -51,7 +54,8 @@ import { findLibraryDirsById, hasLibraryManifest, libraryDir, loadRegistry, mark
 import { openSession, readAliasTargets, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRows, readRelations, readRoots, readSyncBlocks, readSyncOrder, readSyncRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
 import { hasContent, readSeq, searchFts, snapshotLibrary, type RowWrite } from './sqlite.ts'
 import { readMeta } from './meta.ts'
-import { META_KEYS } from '../../src/core/identity/library.ts'
+import { META_KEYS, libraryId as mintLibraryId } from '../../src/core/identity/library.ts'
+import { t } from '../../src/core/infra/msg.ts'
 import { isCandidatePlan } from '../../src/core/storage/library-reads.ts'
 import { isDerivedPlan, type DerivedPlan } from '../../src/core/storage/derived-plans.ts'
 import { S3_FIELDS, type S3Values } from '../../src/core/sync/s3-config.ts'
@@ -292,6 +296,44 @@ export class LibraryManager {
     this.windows.set(id, win)
     this.bind(win, session)
     return { status: 'ok', window: win }
+  }
+
+  /**
+   * **从一份远端快照恢复 = fork 一个新库**（v1 的恢复形状）。
+   *
+   * 为什么不原地回退：回退后的本地状态会被下一次 pull 用**更晚的包**合并回来
+   * （LWW 不会让时间倒流）。唯一不与合并代数打架的形状是「新库」：
+   * 新目录、新库 id、新写入者（日志前缀不撞），复制**读能力**（钥匙 ＋ 连接器），
+   * 把「先从这份 manifest 恢复」写成新库的待办；它第一轮同步执行
+   * `bootstrap({ name })`，然后照常拉尾巴。
+   *
+   * 失败时把刚建的库摘掉：不留一个「空着且打不开远端」的库在用户面前。
+   */
+  forkFromSnapshot(
+    sourceId: string,
+    snapshotName: string,
+    preferredName?: string,
+  ): { status: 'ok'; libraryId: string } | { status: 'failed'; reason: string } {
+    const svc = this.syncServices.get(sourceId)
+    const material = svc?.forkMaterial()
+    if (!material) return { status: 'failed', reason: 'locked' }
+    if (!/^snapshots\/[^/]+\/\d{12}\/manifest$/.test(snapshotName)) return { status: 'failed', reason: 'bad-args' }
+
+    const source = loadRegistry(this.deps.io).registry.libraries.find((l) => l.id === sourceId)
+    const id = mintLibraryId()
+    const name =
+      typeof preferredName === 'string' && preferredName.trim() !== ''
+        ? preferredName.trim().slice(0, 64)
+        : t('ui.sync.snapshotForkName', { name: source?.name ?? sourceId })
+    const created = this.create(id, name)
+    if (created.status === 'failed') return { status: 'failed', reason: 'create' }
+
+    const target = this.syncServices.get(id)
+    if (!target || !target.adoptFork({ ...material, restoreName: snapshotName })) {
+      this.remove(id)
+      return { status: 'failed', reason: 'adopt' }
+    }
+    return { status: 'ok', libraryId: id }
   }
 
   /**
@@ -1081,9 +1123,14 @@ export class LibraryManager {
       return d ? handleStoreGet(d, name) : { ok: false, error: 'no-library' }
     })
 
-    ipcMain.handle('qua:sync/store-list', async (e, prefix) => {
+    ipcMain.handle('qua:sync/store-list', async (e, prefix, startAfter) => {
       const d = ipcDepsOf(e)
-      return d ? handleStoreList(d, prefix) : { ok: false, error: 'no-library' }
+      return d ? handleStoreList(d, prefix, startAfter) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/store-list-prefixes', async (e, prefix) => {
+      const d = ipcDepsOf(e)
+      return d ? handleStoreListPrefixes(d, prefix) : { ok: false, error: 'no-library' }
     })
 
     ipcMain.handle('qua:sync/store-delete', async (e, name) => {
@@ -1091,9 +1138,41 @@ export class LibraryManager {
       return d ? handleStoreDelete(d, name) : { ok: false, error: 'no-library' }
     })
 
+    ipcMain.handle('qua:sync/store-delete-many', async (e, names) => {
+      const d = ipcDepsOf(e)
+      return d ? handleStoreDeleteMany(d, names) : { ok: false, error: 'no-library' }
+    })
+
     ipcMain.handle('qua:sync/book-load', (e) => {
       const d = ipcDepsOf(e)
       return d ? handleBookLoad(d) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/book-ctxs', (e, pairs) => {
+      const d = ipcDepsOf(e)
+      return d ? handleBookCtxs(d, pairs) : { ok: false, error: 'no-library' }
+    })
+
+    /** 快照恢复的待办标记（fork 的新库第一轮同步读它、清它） */
+    ipcMain.handle('qua:sync/restore-pending', (e) => {
+      const s = sessionOf(e)
+      const svc = s ? this.syncServices.get(s.id) : undefined
+      return svc ? { ok: true, name: svc.restorePending() } : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/clear-restore-pending', (e) => {
+      const s = sessionOf(e)
+      const svc = s ? this.syncServices.get(s.id) : undefined
+      if (!svc) return { ok: false, error: 'no-library' }
+      svc.clearRestorePending()
+      return { ok: true }
+    })
+
+    /** **恢复即 fork**：从一份远端快照造一个新库（新目录／新写入者／复制读能力） */
+    ipcMain.handle('qua:sync/fork-snapshot', (e, snapshotName, name) => {
+      const s = sessionOf(e)
+      if (!s || typeof snapshotName !== 'string') return { status: 'failed', reason: 'bad-args' }
+      return this.forkFromSnapshot(s.id, snapshotName, typeof name === 'string' ? name : undefined)
     })
 
     ipcMain.handle('qua:sync/book-flush', (e, delta) => {

@@ -101,10 +101,22 @@ export interface LibraryBridge {
   syncOpen?(kind: string, epoch: number, dev: string | null, seq: number | null, bytes: ArrayBuffer): Promise<unknown>
   syncStorePut?(name: string, bytes: ArrayBuffer): Promise<unknown>
   syncStoreGet?(name: string): Promise<unknown>
-  syncStoreList?(prefix: string): Promise<unknown>
+  /** `startAfter` 是游标列举（名字严格大于它）；翻页归主进程 */
+  syncStoreList?(prefix: string, startAfter?: string): Promise<unknown>
+  /** 只列直接子段（`delimiter='/'`）：设备枚举 */
+  syncStoreListPrefixes?(prefix: string): Promise<unknown>
   syncStoreDelete?(name: string): Promise<unknown>
+  /** 批量删（截断；主进程按 1000/请求分批） */
+  syncStoreDeleteMany?(names: string[]): Promise<unknown>
   syncBookLoad?(): Promise<unknown>
+  /** 一批 carrier 的包游标（合并前按包取） */
+  syncBookCtxs?(pairs: { dev: string; seq: number }[]): Promise<unknown>
   syncBookFlush?(delta: unknown): Promise<unknown>
+  /** 快照恢复待办（fork 出来的新库第一轮同步读它，成功清它） */
+  syncRestorePending?(): Promise<unknown>
+  syncClearRestorePending?(): Promise<unknown>
+  /** 从一份远端快照恢复 = fork 一个新库（当前库不动） */
+  syncForkSnapshot?(snapshotName: string, name: string): Promise<unknown>
   /** 同步读面：脏块／全量开始／按块哈希／按包版本／孤儿哈希 */
   syncChangesTake?(): Promise<unknown>
   syncBeginFull?(): Promise<unknown>

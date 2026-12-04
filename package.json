@@ -35,6 +35,7 @@
     "gate:fast": "node scripts/gate.mjs --fast",
     "gate:queued": "node scripts/gate-queued.mjs",
     "gate:bundle": "pnpm gate && pnpm check:bundle",
+    "perf:sync-1m": "node --expose-gc scripts/perf-sync-1m.mjs",
     "build:win": "pnpm build && pnpm build:electron && node scripts/build-win.mjs"
   },
   "devDependencies": {

@@ -441,6 +441,18 @@ export const MIGRATIONS: Migration[] = [
       db.exec(BASE_DDL)
     },
   },
+  {
+    to: 24,
+    up: (db) => {
+      /**
+       * **给 `sync_cell_version` 加 `(dev, seq)` 索引**。
+       *
+       * 只加索引、不动内容；索引可由表重建，可丢。它服务两条按 carrier 的查法：
+       * 合并前惰性取包游标（`ctxsOf`），以及剪枝包游标时问「还有没有活格引用它」。
+       */
+      db.exec(BASE_DDL)
+    },
+  },
 ]
 
 /**

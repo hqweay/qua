@@ -28,7 +28,7 @@ import {
 } from '../src/core/sync/engine.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
-import { coveredBy, mergeCoverage, parseSnapshotName, shouldSnapshot } from '../src/core/sync/snapshot.ts'
+import { coveredBy, mergeCoverage, parseSnapshotName, shouldSnapshot, snapshotAged } from '../src/core/sync/snapshot.ts'
 import { parseManifestName } from '../src/core/sync/snapshot-v2.ts'
 import { deriveSubkeys, initCrypto, newRootKey, open, sealContent, sealUnique } from '../electron/sync/envelope.ts'
 import { blockPageOf, pushAll, rootPageOf, rootsOf } from './sync-fixtures.ts'
@@ -42,14 +42,31 @@ class MemoryStore implements RemoteStore {
     this.puts++
     this.objects.set(name, bytes)
   }
+  readonly getNames: string[] = []
   async get(name: string): Promise<Uint8Array | undefined> {
+    this.getNames.push(name)
     return this.objects.get(name)
   }
-  async list(prefix: string): Promise<string[]> {
-    return [...this.objects.keys()].filter((k) => k.startsWith(prefix)).sort()
+  async list(prefix: string, opts?: { startAfter?: string }): Promise<string[]> {
+    const all = [...this.objects.keys()].filter((k) => k.startsWith(prefix))
+    const after = opts?.startAfter
+    return (after === undefined ? all : all.filter((k) => k > after)).sort()
   }
   async delete(name: string): Promise<void> {
     this.objects.delete(name)
+  }
+  async deleteMany(names: readonly string[]): Promise<void> {
+    for (const n of names) this.objects.delete(n)
+  }
+  async listPrefixes(prefix: string): Promise<string[]> {
+    const out = new Set<string>()
+    for (const k of this.objects.keys()) {
+      if (!k.startsWith(prefix)) continue
+      const rest = k.slice(prefix.length)
+      const i = rest.indexOf("/")
+      if (i > 0) out.add(prefix + rest.slice(0, i + 1))
+    }
+    return [...out].sort()
   }
   names(): string[] {
     return [...this.objects.keys()].sort()
@@ -106,7 +123,6 @@ class MemoryBook implements SyncBookkeeping {
   private clock: { wall: number; counter: number } = { wall: 0, counter: 0 }
   async load(): Promise<BookkeepingSnapshot> {
     return {
-      ctxOf: (dev, seq) => this.ctx.get(`${dev}:${seq}`),
       cursors: () => {
         const out: Record<string, number> = {}
         for (const k of this.ctx.keys()) {
@@ -126,6 +142,15 @@ class MemoryBook implements SyncBookkeeping {
       hlc: () => ({ ...this.clock }),
       logBytes: () => 0,
     }
+  }
+  async ctxsOf(pairs: readonly { dev: string; seq: number }[]): Promise<Map<string, PackCtx>> {
+    const out = new Map<string, PackCtx>()
+    for (const p of pairs) {
+      const key = `${p.dev}:${p.seq}`
+      const c = this.ctx.get(key)
+      if (c) out.set(key, c)
+    }
+    return out
   }
   async versionsOf(keys: readonly string[]): Promise<Map<string, CellVersion>> {
     const out = new Map<string, CellVersion>()
@@ -226,31 +251,40 @@ function device(args: {
 
 /* ------------------------------------------------------------ 纯函数判据 */
 
-test('coveredBy：覆盖 + 过宽限期才可删', () => {
+test('coveredBy：只按 cur 判覆盖；宽限期由快照年龄判', () => {
   const packs = [
-    { dev: 'a', seq: 1, at: 1000 },
-    { dev: 'a', seq: 5, at: 1000 },
-    { dev: 'b', seq: 3, at: 1000 },
+    { dev: 'a', seq: 1 },
+    { dev: 'a', seq: 5 },
+    { dev: 'b', seq: 3 },
   ]
   const snap = { dev: 'a', seq: 10, cur: { a: 5, b: 2 }, at: 1000 }
-  const now = 100_000
-  const doomed = coveredBy(packs, snap, { now, graceMs: 1000 })
   // a:1 与 a:5 被覆盖；b:3 没被覆盖（cur.b = 2 < 3）
-  assert.deepEqual(doomed.map((p) => `${p.dev}:${p.seq}`).sort(), ['a:1', 'a:5'])
+  assert.deepEqual(coveredBy(packs, snap.cur).map((p) => `${p.dev}:${p.seq}`).sort(), ['a:1', 'a:5'])
+  // 宽限期内（now - at = 100）⇒ 不删；超过 ⇒ 可删
+  assert.equal(snapshotAged(snap, { now: 1100, graceMs: 1000 }), false)
+  assert.equal(snapshotAged(snap, { now: 100_000, graceMs: 1000 }), true)
 })
 
-test('coveredBy：宽限期内一个都不删', () => {
-  const packs = [{ dev: 'a', seq: 1, at: 1000 }]
-  const snap = { dev: 'a', seq: 10, cur: { a: 5 }, at: 1000 }
-  // now 距快照 at 只有 100ms < 宽限期 1000ms
-  assert.deepEqual(coveredBy(packs, snap, { now: 1100, graceMs: 1000 }), [])
-})
+test('截断：不读包体 —— 包的 at 不参与判据，请求只有 manifest/列举/批量删', async () => {
+  let now = 100_000
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA, now: () => now })
 
-test('coveredBy：包自己的 at 也要过宽限期（防「刚写完就删」）', () => {
-  const packs = [{ dev: 'a', seq: 1, at: 99_900 }]
-  const snap = { dev: 'a', seq: 10, cur: { a: 5 }, at: 1000 }
-  // 快照早过了宽限期，但包是刚写的
-  assert.deepEqual(coveredBy(packs, snap, { now: 100_000, graceMs: 1000 }), [], '刚上传的包不能被删')
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('x'))))
+  await pushAll(a.engine, a.forest, () => a.clock.tick()) // 包 at = 100000（墙钟偏快的一侧）
+
+  // 快照在「更早」的时刻拍下（覆盖了这个包：cur 里已有它）
+  now = 1000
+  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+
+  now = 100_000
+  remote.getNames.length = 0
+  const r = await a.engine.truncate({ graceMs: 10_000 })
+  assert.ok(r.deleted.length > 0, '快照已过宽限期 ⇒ 被它覆盖的包可删（不再看包自己的 at）')
+  assert.equal(remote.getNames.filter((n) => n.startsWith('logs/')).length, 0, '截断不许逐包 GET')
+  assert.equal(remote.getNames.length, 1, '只读了那一份 manifest')
 })
 
 test('mergeCoverage：多个快照取每设备最大（不能只信最新那个）', () => {
@@ -394,9 +428,11 @@ test('截断：被快照覆盖且过宽限期的包被删，收敛仍成立', as
   assert.deepEqual(early.deleted, [], '宽限期内一个都不删')
   assert.ok(remote.packs().length > 0)
 
-  // 过了宽限期：删（快照与包都要过 —— 快照刚拍就删会让「还没读到它的设备」失去基线）
+  // 过了宽限期：删（快照刚拍就删会让「还没读到它的设备」失去基线）
   now += 20_000
+  remote.getNames.length = 0
   const late = await a.engine.truncate({ graceMs: 10_000 })
+  assert.equal(remote.getNames.filter((n) => n.startsWith('logs/')).length, 0, '截断只读 manifest，不读包')
   assert.ok(late.deleted.length > 0, '过了宽限期该删')
   assert.equal(remote.packs().length, 0, '被覆盖的包都删了')
   assert.equal(remote.snaps().length, 1, '快照不能删')
@@ -513,4 +549,60 @@ test('v2 快照：改一块只重传它所在的那一页', async () => {
   assert.deepEqual(a.lib.rootPageCalls, ['b1'], '只重建脏 root；干净的 root 不读')
   const pagePuts = remote.puts - putsAfterFirst - 1
   assert.equal(pagePuts, 1, '只有 b1 所在页变了 ⇒ 只传一页')
+})
+
+test('bootstrap({ name })：从**指定的**那份 manifest 恢复，不回退到最新', async () => {
+  let now = 1000
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA, now: () => now })
+
+  const at1 = forestFingerprint(forestA.blocks)
+  const first = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+
+  now += 10_000
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('快照之后'))))
+  const second = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  assert.notEqual(first.name, second.name)
+
+  const forestC = new BlockStore([])
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC, now: () => now })
+  const r = await c.engine.bootstrap({ name: first.name })
+  assert.equal(r.snapshot, true)
+  assert.equal(forestFingerprint(forestC.blocks), at1, '恢复的是选中的那一刻，不是最新')
+
+  const forestD = new BlockStore([])
+  const d = device({ dev: 'dev-d', store: remote, rootKey, forest: forestD, now: () => now })
+  await assert.rejects(() => d.engine.bootstrap({ name: 'snapshots/dev-a/000000000099/manifest' }), /not found/)
+})
+
+test('pull：按游标 start-after 列举 —— 已应用过的包不再 GET', async () => {
+  let now = 1000
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA, now: () => now })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB, now: () => now })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('一'))))
+  await pushAll(a.engine, a.forest, () => a.clock.tick())
+  await b.engine.pull()
+  assert.equal(forestFingerprint(forestB.blocks), forestFingerprint(forestA.blocks))
+
+  // 第二轮：B 的游标已经到那个包 ⇒ 一个包都不该 GET
+  remote.getNames.length = 0
+  const again = await b.engine.pull()
+  assert.equal(again.packs, 0)
+  assert.equal(remote.getNames.filter((n) => n.startsWith('logs/')).length, 0, '游标之后的包才可读')
+
+  // A 再写一包：B 只拉这一包
+  now += 10
+  a.kb.tx((tx) => tx.patch('b2', (blk) => writeBlockContent(blk, textRuns('二'))))
+  await pushAll(a.engine, a.forest, () => a.clock.tick())
+  remote.getNames.length = 0
+  const third = await b.engine.pull()
+  assert.equal(third.packs, 1)
+  assert.equal(remote.getNames.filter((n) => n.startsWith('logs/')).length, 1, '只 GET 新增的那一个包')
 })

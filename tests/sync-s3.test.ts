@@ -275,3 +275,63 @@ test('probe 失败码：403 凭据/区域、404 桶/端点、非 S3 错归网络
     (err: unknown) => probeFailureReason(err) === 's3 418',
   )
 })
+
+/* ------------------------------------------------------------ 游标列举 / 子段 / 批量删 */
+
+test('list：start-after 只随第一页发（后续页由 continuation-token 接着走）', async () => {
+  const page1 = `<ListBucketResult><IsTruncated>true</IsTruncated>
+    <NextContinuationToken>tok1</NextContinuationToken>
+    <Contents><Key>logs/a/000000000004</Key></Contents>
+  </ListBucketResult>`
+  const page2 = `<ListBucketResult><IsTruncated>false</IsTruncated>
+    <Contents><Key>logs/a/000000000005</Key></Contents>
+  </ListBucketResult>`
+  const { fetch, calls } = fakeFetch([() => new Response(page1), () => new Response(page2)])
+  const s3 = new S3Store(cfg(), { fetch })
+  const names = await s3.list('logs/a/', { startAfter: 'logs/a/000000000003' })
+  assert.deepEqual(names, ['logs/a/000000000004', 'logs/a/000000000005'])
+  assert.match(decodeURIComponent(calls[0]!.url), /start-after=logs\/a\/000000000003/)
+  assert.doesNotMatch(decodeURIComponent(calls[1]!.url), /start-after=/, '翻页后不再带 start-after')
+  assert.match(calls[1]!.url, /continuation-token=tok1/)
+})
+
+test('listPrefixes：delimiter=/ 只取 CommonPrefixes（设备枚举）', async () => {
+  const xml = `<ListBucketResult><IsTruncated>false</IsTruncated>
+    <CommonPrefixes><Prefix>logs/a/</Prefix></CommonPrefixes>
+    <CommonPrefixes><Prefix>logs/b/</Prefix></CommonPrefixes>
+    <Contents><Key>logs/index-only</Key></Contents>
+  </ListBucketResult>`
+  const { fetch, calls } = fakeFetch([() => new Response(xml)])
+  const s3 = new S3Store(cfg(), { fetch })
+  assert.deepEqual(await s3.listPrefixes('logs/'), ['logs/a/', 'logs/b/'])
+  assert.match(decodeURIComponent(calls[0]!.url), /delimiter=\//)
+})
+
+test('deleteMany：一个 DeleteObjects 请求带走一批（POST ?delete= ＋ XML ＋ MD5）', async () => {
+  const { fetch, calls } = fakeFetch([() => new Response('<DeleteResult></DeleteResult>', { status: 200 })])
+  const s3 = new S3Store(cfg(), { fetch })
+  await s3.deleteMany(['logs/a/000000000001', 'logs/a/000000000002'])
+  assert.equal(calls.length, 1, '两个键一个请求')
+  assert.equal(calls[0]!.init?.method, 'POST')
+  assert.match(calls[0]!.url, /^https:\/\/s3\.example\.test\/my-bucket\?delete=$/)
+  const body = new TextDecoder().decode(calls[0]!.init?.body as Uint8Array)
+  assert.match(body, /<Key>logs\/a\/000000000001<\/Key>/)
+  assert.match(body, /<Quiet>true<\/Quiet>/)
+  const auth = (calls[0]!.init?.headers as Record<string, string>).authorization!
+  assert.match(auth, /SignedHeaders=content-md5;content-type;host;x-amz-content-sha256;x-amz-date,/)
+})
+
+test('deleteMany：超过 1000 个键切成多个请求（S3 协议上限）', async () => {
+  const { fetch, calls } = fakeFetch([() => new Response('<DeleteResult></DeleteResult>', { status: 200 })])
+  const s3 = new S3Store(cfg(), { fetch })
+  const names = Array.from({ length: 1001 }, (_, i) => `logs/a/${String(i + 1).padStart(12, '0')}`)
+  await s3.deleteMany(names)
+  assert.equal(calls.length, 2, '1001 个键 = 1000 + 1')
+})
+
+test('deleteMany：200 里的逐键 <Error> 必须抛（不能静默当删掉）', async () => {
+  const xml = `<DeleteResult><Error><Key>logs/a/000000000001</Key><Code>AccessDenied</Code></Error></DeleteResult>`
+  const { fetch } = fakeFetch([() => new Response(xml, { status: 200 })])
+  const s3 = new S3Store(cfg(), { fetch })
+  await assert.rejects(() => s3.deleteMany(['logs/a/000000000001']), (e: unknown) => e instanceof S3Error)
+})

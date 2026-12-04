@@ -19,7 +19,19 @@ import type { Db } from '../library/sqlite.ts'
 import type { LibraryKeyState } from './keys.ts'
 import { deriveSubkeys, initCrypto, open, sealContent, sealUnique } from './envelope.ts'
 import type { S3Store } from './s3-store.ts'
-import { cellVersionStore, packCtxLookup, readCursors, readClock, readOwnSeq, writeClock, writeOwnSeq, writePackCtx, writeStartCursors } from '../library/sync-store.ts'
+import {
+  cellVersionStore,
+  packCtxLookup,
+  packCtxOf,
+  prunePackCtx,
+  readCursors,
+  readClock,
+  readOwnSeq,
+  writeClock,
+  writeOwnSeq,
+  writePackCtx,
+  writeStartCursors,
+} from '../library/sync-store.ts'
 import {
   ackDirty,
   advanceFull,
@@ -165,12 +177,27 @@ export async function handleStoreGet(deps: SyncIpcDeps, name: unknown): Promise<
   }
 }
 
-export async function handleStoreList(deps: SyncIpcDeps, prefix: unknown): Promise<unknown> {
+export async function handleStoreList(deps: SyncIpcDeps, prefix: unknown, startAfterRaw?: unknown): Promise<unknown> {
+  if (typeof prefix !== 'string') return { ok: false, error: 'bad-args' }
+  if (startAfterRaw !== undefined && startAfterRaw !== null && typeof startAfterRaw !== 'string') {
+    return { ok: false, error: 'bad-args' }
+  }
+  const store = deps.store()
+  if (!store) return { ok: false, error: 'no-connector' }
+  try {
+    const startAfter = typeof startAfterRaw === 'string' && startAfterRaw !== '' ? startAfterRaw : undefined
+    return { ok: true, names: await store.list(prefix, startAfter !== undefined ? { startAfter } : undefined) }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+export async function handleStoreListPrefixes(deps: SyncIpcDeps, prefix: unknown): Promise<unknown> {
   if (typeof prefix !== 'string') return { ok: false, error: 'bad-args' }
   const store = deps.store()
   if (!store) return { ok: false, error: 'no-connector' }
   try {
-    return { ok: true, names: await store.list(prefix) }
+    return { ok: true, prefixes: await store.listPrefixes(prefix) }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }
@@ -188,6 +215,26 @@ export async function handleStoreDelete(deps: SyncIpcDeps, name: unknown): Promi
   }
 }
 
+/**
+ * **批量删**（截断用）：名字清单一次交出去，服务端按 1000/请求分批。
+ *
+ * 上限 10,000：截断自己按 1000 切，再大就是调用方没分页；跨进程一次搬几千个
+ * 字符串只占几十 KB，不值得为它加协议。
+ */
+export async function handleStoreDeleteMany(deps: SyncIpcDeps, namesRaw: unknown): Promise<unknown> {
+  if (!Array.isArray(namesRaw) || namesRaw.length > 10_000 || !namesRaw.every((x) => typeof x === 'string' && x !== '')) {
+    return { ok: false, error: 'bad-args' }
+  }
+  const store = deps.store()
+  if (!store) return { ok: false, error: 'no-connector' }
+  try {
+    await store.deleteMany(namesRaw as string[])
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
 /* ------------------------------------------------------------ 簿记 */
 
 /**
@@ -197,30 +244,33 @@ export async function handleStoreDelete(deps: SyncIpcDeps, name: unknown): Promi
  * （`versionsOf`）。整表读在 10 万块时是 60 万行、约 200MB 堆——这是读面换掉的第一件事。
  */
 export function handleBookLoad(deps: SyncIpcDeps): unknown {
-  const ctxRows = deps.db.prepare('select device_id, seq, ctx_json from sync_pack_ctx').all() as {
-    device_id: string
-    seq: number
-    ctx_json: string
-  }[]
-  const ctxs: Record<string, PackCtx> = {}
-  for (const r of ctxRows) {
-    try {
-      const parsed = JSON.parse(r.ctx_json) as unknown
-      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        ctxs[`${r.device_id}:${r.seq}`] = parsed as PackCtx
-      }
-    } catch {
-      // 坏行当「没看到」（保守方向：多报冲突，不静默丢）
-    }
-  }
+  // 包游标不进这份读面：合并按 carrier 惰性取（`handleBookCtxs`），
+  // 整表读会让「一轮同步的成本」随收到的包数线性增长。
   return {
     ok: true,
-    ctxs,
     cursors: readCursors(deps.db),
     ownSeq: readOwnSeq(deps.db),
     hlc: readClock(deps.db),
     logBytes: readDirtyState(deps.db).logBytes,
   }
+}
+
+/**
+ * **一批 carrier 的包游标**（合并前按包取）：`(dev, seq)` 主键点查。
+ *
+ * 上限 20,000：一页快照 ~4000 格、每个格一个 carrier 去重后通常只有几十个；
+ * 取到几万说明调用方没去重，宁可拒绝也不做 O(格数) 的往返。
+ */
+export function handleBookCtxs(deps: SyncIpcDeps, pairsRaw: unknown): unknown {
+  if (!Array.isArray(pairsRaw) || pairsRaw.length > 20_000) return { ok: false, error: 'bad-args' }
+  const pairs: { dev: string; seq: number }[] = []
+  for (const p of pairsRaw) {
+    if (p === null || typeof p !== 'object') return { ok: false, error: 'bad-args' }
+    const o = p as Record<string, unknown>
+    if (typeof o.dev !== 'string' || typeof o.seq !== 'number') return { ok: false, error: 'bad-args' }
+    pairs.push({ dev: o.dev, seq: o.seq })
+  }
+  return { ok: true, rows: packCtxOf(deps.db, pairs) }
 }
 
 /** **拍照那一刻的快照增量状态**（现读；脏 root ＋ 必须全量） */
@@ -324,9 +374,17 @@ export function handleBookFlush(deps: SyncIpcDeps, deltaRaw: unknown): unknown {
     if (dirtyAck !== undefined) ackDirty(deps.db, dirtyAck)
     if (logBytes !== undefined) writeLogBytes(deps.db, logBytes)
     if (cursors !== null) writeStartCursors(deps.db, cursors)
-    if (snapshotDone) clearSnapshotDirty(deps.db)
+    let pruned = 0
+    if (snapshotDone) {
+      clearSnapshotDirty(deps.db)
+      /**
+       * **剪枝包游标**：快照成功后格版本已是最新，没有活格版本再引用 `(dev, seq)`
+       * 的包不再被合并询问，它的 `cur` 行可以走（水位先搬进 `sync_cursors`）。
+       */
+      pruned = prunePackCtx(deps.db)
+    }
     deps.db.exec('commit')
-    return { ok: true }
+    return { ok: true, pruned }
   } catch (err) {
     try {
       deps.db.exec('rollback')

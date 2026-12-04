@@ -20,6 +20,12 @@
  *   · `S.cur[P.dev] ≥ P.seq`：P 的全部格都已在 S 里（否则删了就丢数据）；
  *   · 过宽限期：防「刚上传还没被任何人读到就被另一个客户端删掉」。
  *
+ * **宽限期按快照的 `at`，不按每个包的 `at`**：快照的 `cur` 是「我确实见过这些包」的
+ * 证据——能覆盖 P 的快照，其作者必须先把 P 拉下来 ⇒ **S 在因果上晚于 P**。
+ * 用 `now - S.at` 当「P 至少存在了多久」是**可靠的**；反过来，包的 `at` 由各设备
+ * 的墙钟写，时钟偏快的设备可以把刚上传的包写成未来，读数只会**说谎**。
+ * 代价：不读包体就知道覆盖（截断不再逐包 GET/解密，1M 库从几千次 GET 变成纯列举）。
+ *
  * **不需要设备注册表、不需要 ack 水位**：一台离线设备回来发现自己的包没了，
  * 从快照重基线即可（只换读起点，不换写序号）。
  *
@@ -110,33 +116,30 @@ export interface SnapshotCoverage {
   at: number
 }
 
-/** 一个包的坐标 */
+/** 一个包的坐标（截断只需要身份：'at' 不参与判据，见下） */
 export interface PackCoord {
   dev: string
   seq: number
-  at: number
 }
 
 /**
- * **哪些包可以被这个快照覆盖**。
+ * **快照是否已过宽限期**。
  *
- * 判据（两条都要）：`cur[dev] ≥ seq` **且** 已过宽限期。
- *
- * 为什么宽限期按**包自己的 `at`** 而不是「现在减多久」：被删的是包，
- * 而「这个包有没有被充分读到」由它存在了多久决定。用快照的 `at` 会让
- * 「刚写完快照就立刻删掉刚上传的包」成为合法操作——那正是要防的。
+ * 只按快照自己的 `at`：能被这份快照覆盖的包，快照作者一定先拉过它们 ⇒
+ * 快照的年龄是「这些包至少存在了多久」的下界（见文件头）。
  */
-export function coveredBy(
-  packs: readonly PackCoord[],
-  snapshot: SnapshotCoverage,
-  opts: { now: number; graceMs: number },
-): PackCoord[] {
-  if (opts.now - snapshot.at < opts.graceMs) return [] // 快照自己还在宽限期内：先别删任何东西
-  return packs.filter((p) => {
-    const covered = (snapshot.cur[p.dev] ?? 0) >= p.seq
-    const old = opts.now - p.at >= opts.graceMs
-    return covered && old
-  })
+export function snapshotAged(snapshot: SnapshotCoverage, opts: { now: number; graceMs: number }): boolean {
+  return opts.now - snapshot.at >= opts.graceMs
+}
+
+/**
+ * **哪些包被快照的 `cur` 覆盖**（纯覆盖判据；时间判据走 `snapshotAged`）。
+ *
+ * 两条都要：`cur[dev] ≥ seq` 且快照已过宽限期。分开是因为调用方把多份快照的
+ * 覆盖**并集**起来、只对最新的年龄判一次（保守：任一快照还新 ⇒ 不删）。
+ */
+export function coveredBy(packs: readonly PackCoord[], cur: PackCtx): PackCoord[] {
+  return packs.filter((p) => (cur[p.dev] ?? 0) >= p.seq)
 }
 
 /**

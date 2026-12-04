@@ -96,7 +96,7 @@ export interface SignedRequest {
  * 把它藏在 `S3Store` 里就只能靠「跑真桶」验证，而那条路用户要自己走。
  */
 export function signRequest(args: {
-  method: 'GET' | 'PUT' | 'DELETE'
+  method: 'GET' | 'PUT' | 'DELETE' | 'POST'
   /** 完整 URL（已含 bucket） */
   url: string
   /** 已排序的查询串（不含 `?`）；空 ⇒ 空串 */
@@ -221,19 +221,21 @@ export class S3Store implements RemoteStore {
   }
 
   private async send(args: {
-    method: 'GET' | 'PUT' | 'DELETE'
+    method: 'GET' | 'PUT' | 'DELETE' | 'POST'
     key: string
     query?: string
     body?: Uint8Array
+    headers?: Record<string, string>
   }): Promise<Response> {
-    const url = this.urlOf(args.key)
+    // 桶级请求（`?delete`）没有对象键：地址是桶根本身，不能多一个尾斜杠（签名按 pathname 算）
+    const url = args.key === '' ? this.bucketRoot() : this.urlOf(args.key)
     const bodyHash = args.body ? sha256Hex(args.body) : EMPTY_SHA256
     const { amzDate, dateStamp } = amzDates(this.now())
     const signed = signRequest({
       method: args.method,
       url,
       query: args.query ?? '',
-      headers: {},
+      headers: args.headers ?? {},
       bodyHash,
       accessKeyId: this.cfg.accessKeyId,
       secretAccessKey: this.cfg.secretAccessKey,
@@ -241,7 +243,9 @@ export class S3Store implements RemoteStore {
       amzDate,
       dateStamp,
     })
-    return this.fetchImpl(signed.url, {
+    // 查询串参与签名，也必须真的发出去（`?delete` 是删除请求的语义位）
+    const requestUrl = args.query ? `${signed.url}?${args.query}` : signed.url
+    return this.fetchImpl(requestUrl, {
       method: args.method,
       headers: signed.headers,
       body: args.body,
@@ -265,12 +269,18 @@ export class S3Store implements RemoteStore {
    * **列一个前缀下的键**（`ListObjectsV2`，自动翻页）。
    *
    * `prefix` 是桶内的真实前缀（`logs/`）；返回的键就是桶内路径。
+   *
+   * `opts.startAfter` 只在**第一页**发（S3：带 continuation-token 时忽略 start-after）；
+   * 协议语义是严格大于，正好对上「已应用到 seq」——包名零填充，名字序即序号序。
    */
-  async list(prefix: string): Promise<string[]> {
+  async list(prefix: string, opts: { startAfter?: string } = {}): Promise<string[]> {
     const out: string[] = []
     let token: string | undefined
+    let startAfter = opts.startAfter
     for (;;) {
-      const xml = await this.listPage(prefix, token, 1000)
+      const xml = await this.listPage(prefix, token, 1000, { startAfter })
+      // start-after 只对第一页有意义（后续页由 continuation-token 接着走）
+      startAfter = undefined
       for (const m of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) {
         out.push(decodeXmlEntities(m[1]!))
       }
@@ -281,6 +291,30 @@ export class S3Store implements RemoteStore {
       token = decodeXmlEntities(next[1]!)
     }
     return out.sort()
+  }
+
+  /**
+   * **只列直接子段**（`delimiter=%2F` ⇒ `CommonPrefixes`）：`logs/` → `logs/<dev>/`。
+   *
+   * 用它枚举设备，比「列全日志区再切名字」少一个数量级：子段数与设备数同阶，
+   * 与包数无关。返回带尾斜杠的前缀，按字典序去重。
+   */
+  async listPrefixes(prefix: string): Promise<string[]> {
+    const out = new Set<string>()
+    let token: string | undefined
+    for (;;) {
+      const xml = await this.listPage(prefix, token, 1000, { delimiter: '/' })
+      for (const block of xml.matchAll(/<CommonPrefixes>([\s\S]*?)<\/CommonPrefixes>/g)) {
+        const m = /<Prefix>([^<]*)<\/Prefix>/.exec(block[1]!)
+        if (m) out.add(decodeXmlEntities(m[1]!))
+      }
+      const truncated = /<IsTruncated>true<\/IsTruncated>/.test(xml)
+      if (!truncated) break
+      const next = /<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(xml)
+      if (!next) break
+      token = decodeXmlEntities(next[1]!)
+    }
+    return [...out].sort()
   }
 
   /**
@@ -307,7 +341,12 @@ export class S3Store implements RemoteStore {
   }
 
   /** 发一页 ListObjectsV2（签名 ＋ GET）；不合法状态抛 `S3Error` */
-  private async listPage(prefix: string, token: string | undefined, maxKeys: number): Promise<string> {
+  private async listPage(
+    prefix: string,
+    token: string | undefined,
+    maxKeys: number,
+    opts: { startAfter?: string; delimiter?: string } = {},
+  ): Promise<string> {
     const params: [string, string][] = [
       ['list-type', '2'],
       ['max-keys', String(maxKeys)],
@@ -315,6 +354,9 @@ export class S3Store implements RemoteStore {
     // 空前缀（探针／列桶根）就别发这个参数：`prefix=` 与「没有前缀」语义相同，少一段噪音
     if (prefix !== '') params.push(['prefix', prefix])
     if (token) params.push(['continuation-token', token])
+    // 带 continuation-token 时 S3 忽略 start-after，所以调用方只在第一页传
+    if (opts.startAfter !== undefined && opts.startAfter !== '') params.push(['start-after', opts.startAfter])
+    if (opts.delimiter !== undefined) params.push(['delimiter', opts.delimiter])
     params.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     const query = params.map(([k, v]) => `${uriEncode(k)}=${uriEncode(v)}`).join('&')
 
@@ -342,6 +384,51 @@ export class S3Store implements RemoteStore {
     // 204 与 404 都算成功：GC 重删不是错误
     if (!r.ok && r.status !== 404) throw new S3Error(r.status, 'DeleteObject', await r.text())
   }
+
+  /**
+   * **批量删**（`DeleteObjects`，单请求 ≤1000）。
+   *
+   * 为什么值得单开而不是循环 `delete`：截断一次常要删几千个包，逐对象在 1M 库上
+   * 是几千次签名往返。S3 的批量接口是 `POST /?delete` ＋ XML 体，
+   * 必须带 `Content-MD5`（服务端据此判完整），`Quiet` 只回失败项。
+   *
+   * 幂等口径与单删相同：不存在的键在成功后不报错（`Deleted` 里有它）。
+   */
+  async deleteMany(names: readonly string[]): Promise<void> {
+    const BATCH = 1000
+    for (let i = 0; i < names.length; i += BATCH) {
+      const batch = names.slice(i, i + BATCH)
+      if (batch.length === 0) continue
+      const body = new TextEncoder().encode(
+        `<?xml version="1.0" encoding="UTF-8"?><Delete><Quiet>true</Quiet>${batch
+          .map((n) => `<Object><Key>${xmlEscape(n)}</Key></Object>`)
+          .join('')}</Delete>`,
+      )
+      const md5 = createHash('md5').update(body).digest('base64')
+      // 查询串按签名规则排序（只有一个参数）；`delete` 无值 ⇒ `delete=`
+      const r = await this.send({
+        method: 'POST',
+        key: '',
+        query: 'delete=',
+        body,
+        headers: { 'content-md5': md5, 'content-type': 'application/xml' },
+      })
+      if (!r.ok) throw new S3Error(r.status, 'DeleteObjects', await r.text())
+      const text = await r.text()
+      // 200 也可能带逐键失败（`<Error>`）；静默当作删掉了会让截断永远清不干净
+      if (/<Error>/.test(text)) throw new S3Error(200, 'DeleteObjects', text)
+    }
+  }
+}
+
+/** XML 文本转义（键只含 `[A-Za-z0-9/_.-]`，仍按最坏情况转义） */
+function xmlEscape(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
 }
 
 /** XML 里的五个实体（S3 的 key 只可能出现这几种） */

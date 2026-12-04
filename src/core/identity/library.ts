@@ -83,12 +83,15 @@ export const LIBRARY_FORMAT = 1
  * v23 加快照增量两张小表：`sync_snapshot_dirty`（自上次成功快照以来变过的顶层 root）
  * 与 `sync_cursors`（bootstrap 从 manifest 的 `cur` 起，不重放被覆盖的旧包）。
  * 两张都是同步层推导物，可丢（丢了只退化成一次全量快照/重放），不丢内容。
+ * v24 给 `sync_cell_version` 加 `(dev, seq)` 索引：包的**因果上下文**改成按 carrier
+ * 惰性取（`ctxsOf`），剪枝包游标也按同一坐标问「有没有活格版本引用它」。
+ * 只加索引、不动内容；索引由内容重建，可丢。
  *
  * **不写数据迁移**：原型不做旧数据迁移，旧库作废重 seed（`judgeDbVersion` 判到
  * `migrate` 时跑 `MIGRATIONS` 里那一步**只丢旧形状、不搬数据**的 DDL）。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 23
+export const DB_SCHEMA_VERSION = 24
 
 /**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。

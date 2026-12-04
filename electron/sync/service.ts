@@ -57,6 +57,7 @@ import {
 } from './assets-sync.ts'
 import { deriveSubkeys, initCrypto, keyIdOf, open, sealContent } from './envelope.ts'
 import type { Sealer } from '../../src/core/sync/engine.ts'
+import { RESTORE_SNAPSHOT_SETTING } from '../../src/core/sync/snapshot-v2.ts'
 import {
   mergeAssetRefs,
   parsePendingAssets,
@@ -693,6 +694,64 @@ export class SyncService {
   revoke(): void {
     this.rootKey = null
     clearKeychain({ userDataDir: this.userDataDir }, this.libraryId)
+  }
+
+  /* ------------------------------------------------------------ 快照（用户面） */
+
+  /** 这个库还等着从哪份快照恢复（manifest 名）；没有 ⇒ `null` */
+  restorePending(): string | null {
+    const v = this.getSetting(RESTORE_SNAPSHOT_SETTING)
+    return v !== null && v !== '' ? v : null
+  }
+
+  /** 恢复完成：清掉待办标记 */
+  clearRestorePending(): void {
+    this.setSetting(RESTORE_SNAPSHOT_SETTING, '')
+  }
+
+  /**
+   * **fork 的原料**：钥匙状态、RK、连接器配置与密钥（另一个库要复用它读快照）。
+   *
+   * 只交给主进程里的 fork 流程；渲染层永远拿不到这些值（`rootKeyOrNull` 只在主进程用）。
+   */
+  forkMaterial():
+    | { keyState: LibraryKeyState; rootKey: Uint8Array; s3: { stored: S3Stored; secret: string } | null }
+    | null {
+    const keyState = this.keyState()
+    const rootKey = this.rootKey
+    if (!keyState || !rootKey) return null
+    const stored = this.s3Stored()
+    const secret = this.s3Secret()
+    return { keyState, rootKey, s3: stored && secret !== null ? { stored, secret } : null }
+  }
+
+  /**
+   * **收养一份 fork 原料**（新库从旧库分出来，能读同一份远端快照）。
+   *
+   * 复制的是**读能力**（钥匙 ＋ 连接器），不是身份：`library_id`（逻辑库）与
+   * `writer_id` 都不复制——新库第一次同步会在桶里 meta 的权威下收敛逻辑 id，
+   * 但它的日志前缀（writer）必须是新的，否则两台「自己」会互相跳过对方的包。
+   */
+  adoptFork(args: {
+    keyState: LibraryKeyState
+    rootKey: Uint8Array
+    s3: { stored: S3Stored; secret: string } | null
+    restoreName: string
+  }): boolean {
+    try {
+      writeKeyState(this.libraryDir, args.keyState)
+      writeKeychain({ userDataDir: this.userDataDir }, this.libraryId, args.rootKey)
+      if (args.s3) {
+        this.setSetting(SYNC_S3_SETTING, JSON.stringify(args.s3.stored))
+        writeSyncSecret({ userDataDir: this.userDataDir }, this.libraryId, args.s3.secret)
+      }
+      this.setSetting(RESTORE_SNAPSHOT_SETTING, args.restoreName)
+      this.rootKey = args.rootKey
+      this.store = null
+      return true
+    } catch {
+      return false
+    }
   }
 
   /** 供装配层：库目录里有没有 `sync-key.json`（不读内容，只判存在） */

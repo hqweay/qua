@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openLibraryDb } from '../electron/library/sqlite.ts'
-import { cellVersionStore, clearBookkeeping, hasBookkeeping, packCtxLookup, readClock, readCursors, readOwnSeq, writeClock, writeOwnSeq, writePackCtx } from '../electron/library/sync-store.ts'
+import { cellVersionStore, clearBookkeeping, hasBookkeeping, packCtxLookup, packCtxOf, prunePackCtx, readClock, readCursors, readOwnSeq, writeClock, writeOwnSeq, writePackCtx } from '../electron/library/sync-store.ts'
 import { hashesOfBlocks, versionsOf } from '../electron/library/dirty.ts'
 import { handleBookFlush, handleBookLoad } from '../electron/sync/ipc-handlers.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
@@ -199,5 +199,55 @@ test('世代切换：clearBookkeeping 一次清掉三张缓存表（清桶后不
   assert.equal(cellVersionStore(db).hashOf('b:b1#content'), undefined, '值哈希清了（下次 push 会全量发）')
   assert.deepEqual(readClock(db), { wall: 0, counter: 0 }, '时钟清了')
   assert.equal(readOwnSeq(db), 0, '序号水位清了')
+  db.close()
+})
+
+test('packCtxOf：只读这一包 carrier 的游标（不整表读）', () => {
+  const file = tmpDb()
+  const db = opened(file)
+  writePackCtx(db, 'a', 1, { b: 1 })
+  writePackCtx(db, 'a', 2, { c: 3 })
+  writePackCtx(db, 'b', 9, {})
+  const rows = packCtxOf(db, [{ dev: 'a', seq: 2 }, { dev: 'a', seq: 7 }, { dev: '', seq: 0 }])
+  assert.deepEqual(rows, [{ dev: 'a', seq: 2, ctx: { c: 3 } }], '没有的当「没看到」；空设备名不问')
+  db.close()
+})
+
+test('prunePackCtx：没有活格版本引用的包行被删；水位先搬进 sync_cursors', () => {
+  const file = tmpDb()
+  const db = opened(file)
+  writePackCtx(db, 'a', 1, {})
+  writePackCtx(db, 'a', 2, {})
+  writePackCtx(db, 'a', 3, {})
+  writePackCtx(db, 'b', 4, {})
+  // 只剩两条格版本：一格来自 a:2，一格来自 b:4
+  const vs = cellVersionStore(db)
+  vs.set('b:x#content', { hlc: { wall: 1, counter: 0, dev: 'a' }, seq: 2 }, 'h1')
+  vs.set('b:y#content', { hlc: { wall: 1, counter: 0, dev: 'b' }, seq: 4 }, 'h2')
+  vs.flush()
+
+  assert.equal(prunePackCtx(db), 2, 'a:1 与 a:3 无人引用')
+  const ctxOf = packCtxLookup(db)
+  assert.deepEqual(ctxOf('a', 2), {}, '被引用的留着')
+  assert.deepEqual(ctxOf('b', 4), {}, '被引用的留着')
+  assert.equal(ctxOf('a', 1), undefined)
+  assert.equal(ctxOf('a', 3), undefined, 'a 的水位行删了，但游标不能回退')
+  assert.deepEqual(readCursors(db), { a: 3, b: 4 }, '水位搬进 sync_cursors 后再删 ctx')
+  db.close()
+})
+
+test('book flush 带 snapshotDone ⇒ 顺带剪枝（同一事务）', () => {
+  const file = tmpDb()
+  const db = opened(file)
+  writePackCtx(db, 'a', 1, {})
+  writePackCtx(db, 'a', 2, {})
+  const vs = cellVersionStore(db)
+  vs.set('b:x#content', { hlc: { wall: 1, counter: 0, dev: 'a' }, seq: 2 }, 'h')
+  vs.flush()
+  const r = handleBookFlush({ db, store: () => null, rootKey: () => null, keyState: () => null }, { snapshotDone: true })
+  assert.equal((r as { ok: boolean }).ok, true)
+  assert.equal((r as { pruned: number }).pruned, 1)
+  assert.equal(packCtxLookup(db)('a', 1), undefined, '快照成功后死重被清')
+  assert.deepEqual(readCursors(db), { a: 2 })
   db.close()
 })

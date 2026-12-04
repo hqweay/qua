@@ -9,6 +9,7 @@
  */
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { syncPhaseOf, type SyncFacts, type SyncPhase } from '../../core/sync/sync-phase.ts'
+import type { SnapshotInfo } from '../../core/sync/engine.ts'
 import { emptyS3Values, S3_FIELDS, type S3Key, type S3Values } from '../../core/sync/s3-config.ts'
 
 /** 配置面板要用的事实与动作（装配层给；面不认识存储与 IPC） */
@@ -43,6 +44,12 @@ export interface SyncConfigDeps {
    * 返回一句给用户的话（成功/失败都由装配层组织文案）。
    */
   join?: (raw: string) => Promise<{ ok: true; message: string } | { ok: false; message: string }>
+  /** 远端快照（新 → 旧）；没有就不画快照节 */
+  snapshots?: () => Promise<{ ok: true; snapshots: SnapshotInfo[] } | { ok: false; reason: string }>
+  /** 立即拍一份快照（装配层先同步一轮，再让引擎写 manifest） */
+  snapshotNow?: (label: string) => Promise<{ ok: true; cells: number; pages: number } | { ok: false; reason: string }>
+  /** 从一份快照恢复 = fork 一个新库（当前库不动） */
+  forkSnapshot?: (snapshotName: string) => Promise<{ ok: true; libraryId: string } | { ok: false; reason: string }>
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
 }
 
@@ -62,6 +69,12 @@ export class SyncConfigPanel {
   private joinOpen = false
   /** 上次画出来的阶段；保存成功后用它判「要不要重画」（phase 变了才重画，避免打断输入） */
   private renderedPhase: SyncPhase | null = null
+  /** 快照列表的读面状态（`null` ＝ 还没读；读失败单独一格，不把两种状态混在一起） */
+  private snapshotRows: SnapshotInfo[] | null = null
+  private snapshotError: string | null = null
+  private snapshotLoading = false
+  /** 拍快照/恢复正在跑：按钮禁用，不重入 */
+  private snapshotBusy = false
 
   /** 当前 S3 表单的整份保存（失焦/测试/切页共用；dispose 兜底最后一个没失焦的字段） */
   private pendingPersist: (() => Promise<boolean>) | null = null
@@ -94,7 +107,10 @@ export class SyncConfigPanel {
     const facts = this.deps.facts()
     const phase = syncPhaseOf(facts)
     this.renderedPhase = phase.phase
-    this.root.replaceChildren(this.sectionS3(), this.sectionKey(facts, phase))
+    const parts = [this.sectionS3(), this.sectionKey(facts, phase)]
+    // 快照只在一切就绪时出现：读 manifest 要锁已解开、桶已配置可连
+    if (phase.phase === 'ready' && this.deps.snapshots) parts.push(this.sectionSnapshots())
+    this.root.replaceChildren(...parts)
   }
 
   dispose(): void {
@@ -513,6 +529,151 @@ export class SyncConfigPanel {
     } catch (err) {
       this.deps.toast?.(String(err), 'warn')
     }
+  }
+
+  /* ---------------------------------------------------------- 快照 */
+
+  /**
+   * **快照节**：立即拍一份、列远端已有的、从某一份恢复成新库。
+   *
+   * 三件事的读面都很小（只读 manifest）：快照页是 1GB 级的，但**列表与恢复选择**
+   * 不该拉页——恢复在 fork 出来的新库第一轮同步里做（`bootstrap({ name })`）。
+   */
+  private sectionSnapshots(): HTMLElement {
+    const sec = this.section('ui.sync.snapshot')
+    sec.dataset.sync = 'snapshots'
+    const hint = document.createElement('p')
+    hint.className = 'sync-hint'
+    hint.textContent = t('ui.sync.snapshotHint')
+    sec.append(hint)
+
+    if (!this.snapshotLoading && this.snapshotRows === null && this.snapshotError === null) {
+      void this.loadSnapshots()
+    }
+
+    // 立即快照：名字可选（自动基线没有名字）
+    const takeRow = document.createElement('div')
+    takeRow.className = 'sync-actions-row'
+    const label = document.createElement('input')
+    label.className = 'ui-field'
+    label.type = 'text'
+    label.dataset.syncSnapshot = 'label'
+    label.placeholder = t('ui.sync.snapshotLabel')
+    label.maxLength = 64
+    const take = document.createElement('button')
+    take.type = 'button'
+    take.className = 'ui-btn sync-primary'
+    take.dataset.syncSnapshot = 'take'
+    take.textContent = t('ui.sync.snapshotTake')
+    take.disabled = this.snapshotBusy
+    take.addEventListener('click', () => {
+      if (this.snapshotBusy) return
+      this.snapshotBusy = true
+      take.disabled = true
+      label.disabled = true
+      void this.deps.snapshotNow?.(label.value.trim()).then((r) => {
+        this.snapshotBusy = false
+        if (this.disposed) return
+        if (!r) return
+        if (r.ok) {
+          this.deps.toast?.(t('ui.sync.snapshotTaken', { cells: String(r.cells), pages: String(r.pages) }), 'ok')
+          // 列表重读（新快照排最前面）
+          this.snapshotRows = null
+          this.snapshotError = null
+          this.render()
+          return
+        }
+        take.disabled = false
+        label.disabled = false
+        this.deps.toast?.(t('ui.sync.snapshotTakeFailed', { reason: r.reason }), 'warn')
+      })
+    })
+    takeRow.append(label, take)
+    sec.append(takeRow)
+
+    if (this.snapshotLoading) {
+      const loading = document.createElement('p')
+      loading.className = 'sync-hint'
+      loading.textContent = t('ui.sync.snapshotLoading')
+      sec.append(loading)
+      return sec
+    }
+    if (this.snapshotError !== null) {
+      const err = document.createElement('p')
+      err.className = 'sync-hint sync-hint--warn'
+      err.textContent = t('ui.sync.snapshotLoadFailed', { reason: this.snapshotError })
+      sec.append(err)
+      return sec
+    }
+    const rows = this.snapshotRows ?? []
+    if (rows.length === 0) {
+      const none = document.createElement('p')
+      none.className = 'sync-hint'
+      none.textContent = t('ui.sync.snapshotNone')
+      sec.append(none)
+      return sec
+    }
+    for (const row of rows) {
+      sec.append(this.snapshotRow(row))
+    }
+    return sec
+  }
+
+  /** 一份快照一行：时刻 ＋ 名字（或「自动基线」）＋ 体量 ＋ 恢复按钮 */
+  private snapshotRow(row: SnapshotInfo): HTMLElement {
+    const line = document.createElement('div')
+    line.className = 'sync-snapshot-row'
+    line.dataset.syncSnapshot = 'row'
+    const when = document.createElement('span')
+    when.className = 'sync-hint'
+    when.textContent = new Date(row.at).toLocaleString()
+    const name = document.createElement('span')
+    name.className = 'sync-snapshot-name'
+    name.textContent = row.label ?? t('ui.sync.snapshotAuto')
+    const size = document.createElement('span')
+    size.className = 'sync-hint'
+    size.textContent = t('ui.sync.snapshotCells', { cells: String(row.cells) })
+    const restore = document.createElement('button')
+    restore.type = 'button'
+    restore.className = 'ui-btn'
+    restore.dataset.syncSnapshot = 'restore'
+    restore.textContent = t('ui.sync.snapshotRestore')
+    restore.disabled = this.snapshotBusy
+    restore.addEventListener('click', () => {
+      if (this.snapshotBusy) return
+      if (!window.confirm(t('ui.sync.snapshotRestoreConfirm', { when: when.textContent ?? '' }))) return
+      this.snapshotBusy = true
+      restore.disabled = true
+      void this.deps.forkSnapshot?.(row.name).then((r) => {
+        this.snapshotBusy = false
+        if (this.disposed) return
+        if (!r) return
+        if (r.ok) {
+          this.deps.toast?.(t('ui.sync.snapshotRestoreDone'), 'ok')
+          return
+        }
+        restore.disabled = false
+        this.deps.toast?.(t('ui.sync.snapshotRestoreFailed', { reason: r.reason }), 'warn')
+      })
+    })
+    line.append(when, name, size, restore)
+    return line
+  }
+
+  /** 读一次远端快照列表（成功后重画；失败保留原因，不吞成空列表） */
+  private async loadSnapshots(): Promise<void> {
+    if (this.snapshotLoading || !this.deps.snapshots) return
+    this.snapshotLoading = true
+    const r = await this.deps.snapshots()
+    this.snapshotLoading = false
+    if (this.disposed) return
+    if (r.ok) {
+      this.snapshotRows = r.snapshots
+      this.snapshotError = null
+    } else {
+      this.snapshotError = r.reason
+    }
+    this.render()
   }
 
   /** 一个 section 骨架（标题 ＋ 身体） */

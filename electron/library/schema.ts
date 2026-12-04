@@ -238,6 +238,11 @@ create table if not exists ${DB_TABLES.syncCellVersion} (
   seq integer not null,
   value_hash text
 );
+-- Carrier index: merge asks "which pack produced this cell's version?" for every
+-- candidate cell, and pruning pack cursors asks "does any live cell still point at
+-- this pack?". Both are (dev, seq) lookups; without this index they scan the whole
+-- cell table (millions of rows at 1M blocks).
+create index if not exists idx_sync_cell_version_carrier on ${DB_TABLES.syncCellVersion}(dev, seq);
 -- Sync read face: blocks touched since the last successful push. One row per block;
 -- seq is the global mark order shared by one write batch. push reads this instead of
 -- walking the whole library. Derived and droppable: losing it costs one full resend.

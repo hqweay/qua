@@ -45,6 +45,15 @@ export const PAGE_TARGET_CELLS = 4000
  */
 export const SNAPSHOT_ALL_SETTING = 'sync-snapshot-all'
 
+/**
+ * **「这个库要先从某份快照恢复」的库设置键**（fork 恢复的待办标记）。
+ *
+ * 值是一份 manifest 的对象名；第一次同步用它 `bootstrap({ name })`，成功后清空。
+ * 为什么是「待办」而不是在新建库时直接应用：快照的格要走渲染层的模型与落盘队列
+ * （主进程不理解块），所以恢复发生在那个库的**第一轮同步**里。
+ */
+export const RESTORE_SNAPSHOT_SETTING = 'sync-restore-snapshot'
+
 /** manifest 里的一页：对象名（`sealContent` 的 HMAC）＋ 格数 ＋ 明文字节数 */
 export interface SnapshotPageRef {
   name: string

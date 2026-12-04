@@ -224,10 +224,20 @@ const qua = {
     ipcRenderer.invoke('qua:sync/open', kind, epoch, dev, seq, bytes),
   syncStorePut: (name: string, bytes: ArrayBuffer): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-put', name, bytes),
   syncStoreGet: (name: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-get', name),
-  syncStoreList: (prefix: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-list', prefix),
+  syncStoreList: (prefix: string, startAfter?: string): Promise<unknown> =>
+    ipcRenderer.invoke('qua:sync/store-list', prefix, startAfter),
+  syncStoreListPrefixes: (prefix: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-list-prefixes', prefix),
   syncStoreDelete: (name: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-delete', name),
+  syncStoreDeleteMany: (names: string[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-delete-many', names),
   syncBookLoad: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/book-load'),
+  syncBookCtxs: (pairs: { dev: string; seq: number }[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/book-ctxs', pairs),
   syncBookFlush: (delta: unknown): Promise<unknown> => ipcRenderer.invoke('qua:sync/book-flush', delta),
+  /** 快照恢复待办：fork 出来的新库第一轮同步读它（`bootstrap({ name })` 后清） */
+  syncRestorePending: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/restore-pending'),
+  syncClearRestorePending: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/clear-restore-pending'),
+  /** 恢复即 fork：从一份远端快照造一个新库（主进程建目录、复制钥匙与连接器） */
+  syncForkSnapshot: (snapshotName: string, name: string): Promise<unknown> =>
+    ipcRenderer.invoke('qua:sync/fork-snapshot', snapshotName, name),
   syncSnapshotState: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/snapshot-state'),
   /** 同步读面：脏块／全量开始／按块哈希／按包版本／孤儿哈希 */
   syncChangesTake: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/changes-take'),

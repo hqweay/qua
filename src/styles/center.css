@@ -909,6 +909,17 @@
   flex-wrap: wrap;
   gap: var(--ui-gap-2);
 }
+/* 快照列表：一行一份（时刻 · 名字 · 体量 · 恢复按钮） */
+.sync-snapshot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+}
+.sync-snapshot-name {
+  font-size: var(--ui-fs-sm);
+}
 /* 恢复码：等宽、可选中、留足行高 —— 用户要把它抄到纸上或密码管理器里 */
 .sync-recovery {
   display: flex;
