@@ -19,16 +19,19 @@ import type { Db } from '../library/sqlite.ts'
 import type { LibraryKeyState } from './keys.ts'
 import { deriveSubkeys, initCrypto, open, sealContent, sealUnique } from './envelope.ts'
 import type { S3Store } from './s3-store.ts'
-import { cellVersionStore, packCtxLookup, readCursors, readClock, readOwnSeq, writeClock, writeOwnSeq, writePackCtx } from '../library/sync-store.ts'
+import { cellVersionStore, packCtxLookup, readCursors, readClock, readOwnSeq, writeClock, writeOwnSeq, writePackCtx, writeStartCursors } from '../library/sync-store.ts'
 import {
   ackDirty,
   advanceFull,
   beginFull,
+  clearSnapshotDirty,
   finishFull,
   hashesOfBlocks,
   orphanHashes,
   readDirtyState,
+  readSnapshotAll,
   takeDirty,
+  takeSnapshotRoots,
   versionsOf,
   writeLogBytes,
 } from '../library/dirty.ts'
@@ -220,6 +223,11 @@ export function handleBookLoad(deps: SyncIpcDeps): unknown {
   }
 }
 
+/** **拍照那一刻的快照增量状态**（现读；脏 root ＋ 必须全量） */
+export function handleSnapshotState(deps: SyncIpcDeps): unknown {
+  return { ok: true, roots: takeSnapshotRoots(deps.db), all: readSnapshotAll(deps.db) }
+}
+
 /**
  * **本轮的脏块**（push 的读面）：块 id ＋ 水位 ＋ 全量开关/游标。
  *
@@ -280,6 +288,15 @@ export function handleBookFlush(deps: SyncIpcDeps, deltaRaw: unknown): unknown {
   const finish = delta.finishFull === true
   const logBytes =
     typeof delta.logBytes === 'number' && Number.isFinite(delta.logBytes) && delta.logBytes >= 0 ? delta.logBytes : undefined
+  const snapshotDone = delta.snapshotDone === true
+  let cursors: PackCtx | null = null
+  if (delta.cursors !== null && typeof delta.cursors === 'object' && !Array.isArray(delta.cursors)) {
+    const bag: Record<string, number> = {}
+    for (const [dev, seq] of Object.entries(delta.cursors as Record<string, unknown>)) {
+      if (typeof seq === 'number' && Number.isInteger(seq) && seq >= 0) bag[dev] = seq
+    }
+    cursors = bag
+  }
   try {
     deps.db.exec('begin')
     for (const p of packs) {
@@ -306,6 +323,8 @@ export function handleBookFlush(deps: SyncIpcDeps, deltaRaw: unknown): unknown {
     if (finish) finishFull(deps.db)
     if (dirtyAck !== undefined) ackDirty(deps.db, dirtyAck)
     if (logBytes !== undefined) writeLogBytes(deps.db, logBytes)
+    if (cursors !== null) writeStartCursors(deps.db, cursors)
+    if (snapshotDone) clearSnapshotDirty(deps.db)
     deps.db.exec('commit')
     return { ok: true }
   } catch (err) {

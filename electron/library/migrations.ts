@@ -429,6 +429,18 @@ export const MIGRATIONS: Migration[] = [
       db.prepare(`update ${DB_TABLES.syncState} set dirty_all = 1, full_after = null where id = 1`).run()
     },
   },
+  {
+    to: 23,
+    up: (db) => {
+      /**
+       * **加快照增量两张小表**（`sync_snapshot_dirty`／`sync_cursors`）。
+       *
+       * 只加表、不动内容；两张都是同步层推导物（丢了只退化成一次全量快照/重放）。
+       * 升级库的第一份 v2 快照没有本地上一份 manifest，会全量构建——不需要置 `dirty_all`。
+       */
+      db.exec(BASE_DDL)
+    },
+  },
 ]
 
 /**

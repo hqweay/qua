@@ -31,7 +31,7 @@ import type { PackCtx } from '../src/core/sync/merge.ts'
 import { coveredBy, mergeCoverage, parseSnapshotName, shouldSnapshot } from '../src/core/sync/snapshot.ts'
 import { parseManifestName } from '../src/core/sync/snapshot-v2.ts'
 import { deriveSubkeys, initCrypto, newRootKey, open, sealContent, sealUnique } from '../electron/sync/envelope.ts'
-import { blockPageOf, pushAll } from './sync-fixtures.ts'
+import { blockPageOf, pushAll, rootPageOf, rootsOf } from './sync-fixtures.ts'
 
 await initCrypto()
 
@@ -89,6 +89,16 @@ function realSealer(rootKey: Uint8Array): Sealer {
  * 真实现落 SQLite（`electron/library/sync-store.ts`），这里只是同一份语义的内存版。
  */
 class MemoryBook implements SyncBookkeeping {
+  private readonly start = new Map<string, number>()
+  private snapRoots: string[] = []
+  private snapAll = false
+  setSnapshotDirty(roots: string[], all = false): void {
+    this.snapRoots = roots
+    this.snapAll = all
+  }
+  async snapshotState(): Promise<{ roots: readonly string[]; all: boolean }> {
+    return { roots: this.snapRoots, all: this.snapAll }
+  }
   private readonly ctx = new Map<string, PackCtx>()
   private readonly versions = new Map<string, CellVersion>()
   private readonly hashes = new Map<string, string>()
@@ -103,6 +113,9 @@ class MemoryBook implements SyncBookkeeping {
           const [dev, seq] = k.split(':')
           const n = Number(seq)
           if ((out[dev!] ?? 0) < n) out[dev!] = n
+        }
+        for (const [dev, n] of this.start) {
+          if ((out[dev] ?? 0) < n) out[dev] = n
         }
         return out
       },
@@ -138,12 +151,22 @@ class MemoryBook implements SyncBookkeeping {
     for (const h of delta.valueHashes) this.hashes.set(h.key, h.hash)
     if (delta.ownSeq !== undefined) this.own = delta.ownSeq
     if (delta.hlc) this.clock = { ...delta.hlc }
+    if (delta.cursors) {
+      for (const [dev, n] of Object.entries(delta.cursors)) {
+        this.start.set(dev, Math.max(this.start.get(dev) ?? 0, n))
+      }
+    }
+    if (delta.snapshotDone === true) {
+      this.snapRoots = []
+      this.snapAll = false
+    }
   }
 }
 
 
-function localOf(store: BlockStore): LocalLibrary {
-  return {
+function localOf(store: BlockStore): LocalLibrary & { rootPageCalls: string[] } {
+  const rootPageCalls: string[] = []
+  const lib: LocalLibrary & { rootPageCalls: string[] } = {
     place: (id) => {
       const l = store.undoLookup()
       const b = l.get(id)
@@ -158,10 +181,17 @@ function localOf(store: BlockStore): LocalLibrary {
       store.apply(ops)
     },
     blockPage: blockPageOf(store),
+    roots: async () => rootsOf(store),
+    rootPage: async (root, after, limit) => {
+      rootPageCalls.push(root)
+      return rootPageOf(store)(root, after, limit)
+    },
     /** 测试夹具的模型就是整库：预取是 no-op；落盘是内存，恒成功 */
     ensure: async () => {},
     flush: async () => true,
   }
+  lib.rootPageCalls = rootPageCalls
+  return lib
 }
 
 function seed(): BlockStore {
@@ -183,14 +213,15 @@ function device(args: {
 }) {
   const book = args.book ?? new MemoryBook()
   const clock = new HlcClock(args.dev, { wall: 0, counter: 0 })
+  const lib = localOf(args.forest)
   const engine = new SyncEngine({
     store: args.store,
     sealer: realSealer(args.rootKey),
     book,
-    lib: localOf(args.forest),
+    lib,
     opts: { dev: args.dev, schema: 19, epoch: 1, now: args.now ?? (() => Date.now()) },
   })
-  return { engine, book, clock, forest: args.forest, kb: new MemoryKb(args.forest) }
+  return { engine, book, clock, forest: args.forest, kb: new MemoryKb(args.forest), lib }
 }
 
 /* ------------------------------------------------------------ 纯函数判据 */
@@ -289,6 +320,26 @@ test('快照 ＋ 尾巴：快照之后又写了新包，新设备两个都拉到
   assert.equal(r.snapshot, true)
   assert.ok(r.packs >= 1, '快照之后的尾巴必须补上')
   assert.equal(forestFingerprint(forestC.blocks), forestFingerprint(forestA.blocks), '快照 ＋ 尾巴必须等于源库')
+})
+
+test('bootstrap 用 manifest.cur 起游标：不重放被快照覆盖的旧包', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('快照前'))))
+  await pushAll(a.engine, a.forest, () => a.clock.tick())
+  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  a.kb.tx((tx) => tx.patch('b2', (blk) => writeBlockContent(blk, textRuns('快照后'))))
+  await pushAll(a.engine, a.forest, () => a.clock.tick())
+
+  const forestC = new BlockStore([])
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC })
+  const r = await c.engine.bootstrap()
+  assert.equal(r.snapshot, true)
+  assert.equal(r.packs, 1, '只拉快照之后的尾巴；被覆盖的旧包不重放')
+  assert.equal(forestFingerprint(forestC.blocks), forestFingerprint(forestA.blocks))
 })
 
 test('截断：被快照覆盖且过宽限期的包被删，收敛仍成立', async () => {
@@ -409,7 +460,9 @@ test('v2 快照：分页上传；同一状态再快照只传 manifest（未变�
   assert.equal(parseManifestName(remote.snaps()[0]!) !== null, true)
 
   const putsAfterFirst = remote.puts
+  a.lib.rootPageCalls.length = 0
   const r2 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { pageCells: 2 })
+  assert.deepEqual(a.lib.rootPageCalls, [], '同一状态一个 root 都不重建')
   assert.equal(r2.pages, r1.pages, '同一状态页数相同')
   const pagePuts = remote.puts - putsAfterFirst - 1 // 减去新 manifest
   assert.equal(pagePuts, 0, '同一状态的所有页内容相同 ⇒ 一页都不重传')
@@ -424,8 +477,11 @@ test('v2 快照：改一块只重传它所在的那一页', async () => {
   const r1 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { pageCells: 2 })
   const putsAfterFirst = remote.puts
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('改一处'))))
+  a.book.setSnapshotDirty(['b1'])
+  a.lib.rootPageCalls.length = 0
   const r2 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { pageCells: 2 })
   assert.equal(r2.pages, r1.pages)
+  assert.deepEqual(a.lib.rootPageCalls, ['b1'], '只重建脏 root；干净的 root 不读')
   const pagePuts = remote.puts - putsAfterFirst - 1
   assert.equal(pagePuts, 1, '只有 b1 所在页变了 ⇒ 只传一页')
 })

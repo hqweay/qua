@@ -31,11 +31,13 @@
 import type { CellVersion } from '../../src/core/sync/cells.ts'
 import type { RowWrite } from '../../src/core/storage/db-rows.ts'
 import { DB_TABLES } from '../../src/core/identity/library.ts'
+import { SNAPSHOT_ALL_SETTING } from '../../src/core/sync/snapshot-v2.ts'
 import type { Db } from './sqlite.ts'
 
 const D = DB_TABLES.syncDirty
 const S = DB_TABLES.syncState
 const V = DB_TABLES.syncCellVersion
+const SD = DB_TABLES.syncSnapshotDirty
 
 /** 同步读面的单行状态 */
 export interface DirtyState {
@@ -142,12 +144,61 @@ export function setDirtyAll(db: Db): void {
   db.prepare(`update ${S} set dirty_all = 1, full_after = null, full_start = 0 where id = 1`).run()
 }
 
+/** **置「下一次快照必须全量」**（整份替换／世代切换；快照成功后清） */
+export function setSnapshotAll(db: Db): void {
+  db.prepare(
+    `insert into ${DB_TABLES.settings} (key, value) values (?, '1')
+     on conflict(key) do update set value = excluded.value`,
+  ).run(SNAPSHOT_ALL_SETTING)
+}
+
 /** **清脏表并置全量**（整份替换：旧脏行指向的块已经不存在了） */
 export function resetDirty(db: Db): void {
   db.prepare(`delete from ${D}`).run()
   db.prepare(`delete from ${V}`).run()
+  db.prepare(`delete from ${SD}`).run()
   db.prepare(`update ${S} set log_bytes = 0 where id = 1`).run()
   setDirtyAll(db)
+  setSnapshotAll(db)
+}
+
+/* ------------------------------------------------------------ 快照增量 root */
+
+/**
+ * **标脏顶层 root**（快照增量用；调用方已在行写入的事务里）。
+ *
+ * 键是 root 不是块：一个 root 里的 N 次编辑也只占一行；快照按 root 复用页。
+ * 只有快照成功后清（`clearSnapshotDirty`），push 的 ack 不清它。
+ */
+export function markSnapshotDirty(db: Db, roots: readonly string[], at: number): void {
+  if (roots.length === 0) return
+  const stmt = db.prepare(
+    `insert into ${SD} (root_id, at) values (?, ?)
+     on conflict(root_id) do update set at = excluded.at`,
+  )
+  for (const id of new Set(roots)) {
+    if (id !== '') stmt.run(id, at)
+  }
+}
+
+/** **取自上次成功快照以来脏的 root**（快照构建器用；成功后清） */
+export function takeSnapshotRoots(db: Db): string[] {
+  const rows = db.prepare(`select root_id from ${SD} order by root_id`).all() as { root_id: string }[]
+  return rows.map((r) => r.root_id).filter((id) => typeof id === 'string' && id !== '')
+}
+
+/** **快照成功**：清脏 root＋「必须全量」标志 */
+export function clearSnapshotDirty(db: Db): void {
+  db.prepare(`delete from ${SD}`).run()
+  db.prepare(`delete from ${DB_TABLES.settings} where key = ?`).run(SNAPSHOT_ALL_SETTING)
+}
+
+/** **下一次快照是否必须全量**（整份替换/世代切换/升级后） */
+export function readSnapshotAll(db: Db): boolean {
+  const row = db.prepare(`select value from ${DB_TABLES.settings} where key = ?`).get(SNAPSHOT_ALL_SETTING) as
+    | { value: string }
+    | undefined
+  return row?.value === '1'
 }
 
 /** **开始一轮全量**：记下起始水位（收尾只清这之前的脏行），返回它 */

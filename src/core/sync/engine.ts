@@ -121,6 +121,14 @@ export interface SyncBookkeeping {
    * 中途崩了重来一轮即可（写回是幂等的）。
    */
   flush(delta: BookkeepingDelta): Promise<void>
+  /**
+   * **拍照那一刻的快照增量状态**（现读，不用 `load` 的缓存）。
+   *
+   * `roots` 是自上次成功快照以来变过的顶层 root；`all` 表示必须全量
+   * （整份替换／远端世代切换）。缺省（测试夹具）⇒ 引擎按「全量」处理，
+   * 保证不会拿旧页拼出一份不完整的快照。
+   */
+  snapshotState?(): Promise<{ roots: readonly string[]; all: boolean }>
 }
 
 /** 簿记的只读快照（纯内存；合并全靠它，不再跨进程） */
@@ -156,6 +164,10 @@ export interface BookkeepingDelta {
   fullAfter?: string | null
   /** 全量结束：清扫描前的脏行、关开关 */
   finishFull?: boolean
+  /** 起始游标（bootstrap 应用 manifest 后写；与包 ctx 分开） */
+  cursors?: PackCtx
+  /** 快照成功：清脏 root 与「必须全量」标志 */
+  snapshotDone?: boolean
 }
 
 /** **本地库**：引擎需要的全部读面与唯一写面。 */
@@ -188,6 +200,18 @@ export interface LocalLibrary {
    * 顺序由装配层保证（`orderBlockIds`），引擎只按页取；`next=null` ＝ 到底。
    */
   blockPage(after: string | null, limit: number): Promise<{ entries: readonly SyncBlockEntry[]; next: string | null }>
+  /**
+   * **顶层 root 的 id（结构序）**；提供它才启用增量快照。
+   *
+   * 缺省（测试夹具）⇒ 快照回退到 `blockPage` 全量；生产装配必须给。
+   */
+  roots?(): Promise<readonly string[]>
+  /**
+   * **一个 root 的分页**（父先于子）：`after=null` 从 root 头开始，`next=null` ＝ 到底。
+   *
+   * 干净 root 不该被读——增量快照靠它跳过整棵子树；脏 root 只读自己。
+   */
+  rootPage?(root: string, after: string | null, limit: number): Promise<{ entries: readonly SyncBlockEntry[]; next: string | null }>
 }
 
 /** 一块在同步读面上的形状：块 ＋ 它的落点（父已在库里不存在 ⇒ parent=null） */
@@ -376,6 +400,8 @@ export class SyncEngine {
       this.delta.ownSeq === undefined &&
       this.delta.hlc === undefined &&
       this.delta.logBytes === undefined &&
+      this.delta.cursors === undefined &&
+      this.delta.snapshotDone !== true &&
       !hasReadAck
     ) {
       return
@@ -390,6 +416,8 @@ export class SyncEngine {
       ...(this.delta.dirtyAck !== undefined ? { dirtyAck: this.delta.dirtyAck } : {}),
       ...(this.delta.fullAfter !== undefined ? { fullAfter: this.delta.fullAfter } : {}),
       ...(this.delta.finishFull === true ? { finishFull: true } : {}),
+      ...(this.delta.cursors !== undefined ? { cursors: this.delta.cursors } : {}),
+      ...(this.delta.snapshotDone === true ? { snapshotDone: true } : {}),
     })
     this.delta = { packs: [], versions: [], valueHashes: [] }
     this.versionDelta.clear()
@@ -784,7 +812,7 @@ export class SyncEngine {
    */
   async snapshot(
     fallback: CellVersion,
-    opts: { pageCells?: number; label?: string } = {},
+    opts: { pageCells?: number; label?: string; ack?: { dirtySeq?: number; finishFull?: boolean }; onBlocks?: (hit: readonly Block[]) => void } = {},
   ): Promise<SnapshotResult> {
     const snap = await this.bookSnapshot()
     const seq = this.nextSeq
@@ -815,34 +843,27 @@ export class SyncEngine {
       pageCells = []
     }
 
-    let after: string | null = null
-    do {
-      const page = await this.lib.blockPage(after, SNAPSHOT_PAGE)
-      /**
-       * **先取这一页所有块的格与版本**（一批读，不逐块 IPC）。
-       * 版本只来自簿记，缺的才用 `fallback`（极早）。
-       */
+    let lastId: string | null = null
+    const closeRoot = (): void => {
+      if (!root) return
+      if (lastId !== null) root.last = lastId
+      roots.push(root)
+      root = null
+    }
+    /** 一页块的格与版本（一批读）；版本只来自簿记，缺的才用 `fallback` */
+    const addEntries = async (entries: readonly SyncBlockEntry[]): Promise<void> => {
+      if (entries.length === 0) return
+      opts.onBlocks?.(entries.map((e) => e.block))
       const cellsByBlock = new Map<string, CellValue[]>()
       const keys: string[] = []
-      for (const e of page.entries) {
+      for (const e of entries) {
         const cells = cellsOfBlock(e.block, fallback, undefined, undefined, e.place)
         cellsByBlock.set(e.block.id, cells)
         for (const c of cells) keys.push(c.key)
       }
       const versions = await this.book.versionsOf(keys)
-      for (const e of page.entries) {
-        /**
-         * **结构序是 DFS ⇒ 见到顶层块就开新 root**。页永远不跨 root：
-         * 一个 root 的改动只影响它自己的页（增量重建的单位）。
-         */
-        if (e.place.parent === null) {
-          await flushPage()
-          if (root) roots.push(root)
-          root = { id: e.block.id, pages: [] }
-        } else if (!root) {
-          // 全量扫描必然从顶层块开始；走到这里说明装配层给的不是 DFS 序
-          throw new Error(`sync: snapshot order is not root-first (${e.block.id})`)
-        }
+      for (const e of entries) {
+        lastId = e.block.id
         for (const c of cellsByBlock.get(e.block.id) ?? []) {
           const knownV = this.versionDelta.get(c.key) ?? versions.get(c.key)
           pageCells.push(knownV ? { ...c, v: knownV } : c)
@@ -850,10 +871,76 @@ export class SyncEngine {
         // **只在块边界 flush**：一块的格永远在同一页（place 格与其它格不能分家）
         if (pageCells.length >= target) await flushPage()
       }
-      after = page.next
-    } while (after !== null)
-    await flushPage()
-    if (root) roots.push(root)
+    }
+
+    /**
+     * **增量**：只读脏 root；干净 root 直接复制上一份**本设备** manifest 的页名。
+     *
+     * 为什么必须是本设备的 manifest：别的设备的快照可能含本机还没拉到的格；
+     * 复用它会把「本机没见过的状态」写进本机快照。
+     *
+     * `roots/rootPage` 缺省（测试夹具）或 `all`（整份替换/世代切换）⇒ 走全量。
+     */
+    const state = (await this.book.snapshotState?.()) ?? { roots: [], all: true }
+    const dirty = new Set(state.roots)
+    const prev = state.all ? null : await this.previousManifest()
+    const prevByRoot = new Map((prev?.roots ?? []).map((r) => [r.id, r]))
+    if (prev !== null && this.lib.roots !== undefined && this.lib.rootPage !== undefined) {
+      for (const id of await this.lib.roots()) {
+        const p = prevByRoot.get(id)
+        if (p !== undefined && !dirty.has(id) && typeof p.last === 'string' && p.last !== '' && p.pages.length > 0) {
+          const pagesCopy = p.pages.map((x) => ({ ...x }))
+          roots.push({ id, last: p.last, pages: pagesCopy })
+          for (const x of pagesCopy) {
+            totalCells += x.cells
+            totalBytes += x.bytes
+            pages++
+          }
+          continue
+        }
+        root = { id, pages: [] }
+        lastId = null
+        let after: string | null = null
+        for (;;) {
+          const page = await this.lib.rootPage(id, after, SNAPSHOT_PAGE)
+          await addEntries(page.entries)
+          after = page.next
+          if (after === null) break
+        }
+        await flushPage()
+        closeRoot()
+      }
+    } else {
+      let after: string | null = null
+      do {
+        const page = await this.lib.blockPage(after, SNAPSHOT_PAGE)
+        let group: SyncBlockEntry[] = []
+        for (const e of page.entries) {
+          /**
+           * **结构序是 DFS ⇒ 见到顶层块就开新 root**。页永远不跨 root：
+           * 一个 root 的改动只影响它自己的页（增量重建的单位）。
+           */
+          if (e.place.parent === null) {
+            if (group.length > 0) {
+              await addEntries(group)
+              group = []
+            }
+            await flushPage()
+            closeRoot()
+            root = { id: e.block.id, pages: [] }
+            lastId = null
+          } else if (!root) {
+            // 全量扫描必然从顶层块开始；走到这里说明装配层给的不是 DFS 序
+            throw new Error(`sync: snapshot order is not root-first (${e.block.id})`)
+          }
+          group.push(e)
+        }
+        if (group.length > 0) await addEntries(group)
+        after = page.next
+      } while (after !== null)
+      await flushPage()
+      closeRoot()
+    }
 
     const manifest: SnapshotManifest = {
       f: SNAPSHOT_FORMAT,
@@ -880,8 +967,37 @@ export class SyncEngine {
     this.logBytesSinceSnapshot = 0
     this.delta.logBytes = 0
     this.delta.ownSeq = seq
+    // 快照成功：清脏 root 与「必须全量」标志（与 ownSeq/logBytes 同一笔）
+    this.delta.snapshotDone = true
+    if (opts.ack?.dirtySeq !== undefined) this.delta.dirtyAck = opts.ack.dirtySeq
+    if (opts.ack?.finishFull === true) this.delta.finishFull = true
     await this.commit()
     return { name, pages, cells: totalCells, bytes: totalBytes }
+  }
+
+  /** 本设备上一份 v2 manifest（增量快照的复用基；没有 ⇒ 全量） */
+  private async previousManifest(): Promise<SnapshotManifest | null> {
+    const names = (await this.store.list('snapshots/')).filter((n) => {
+      const p = parseManifestName(n)
+      return p !== null && p.dev === this.opts.dev
+    })
+    let best: { m: SnapshotManifest; seq: number } | null = null
+    for (const name of names) {
+      const parsed = parseManifestName(name)!
+      const bytes = await this.store.get(name)
+      if (!bytes) continue
+      const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, parsed.dev, parsed.seq)
+      const m = plain ? parseManifest(plain) : null
+      if (!m) continue
+      if (best === null || m.seq > best.seq) best = { m, seq: m.seq }
+    }
+    return best?.m ?? null
+  }
+
+  /** 远端有没有内容（logs 包或 v2 manifest）；空桶首推用它决定写快照而不是初始日志包 */
+  async remoteHasContent(): Promise<boolean> {
+    const [logs, snapshots] = await Promise.all([this.store.list('logs/'), this.store.list('snapshots/')])
+    return logs.some((n) => parsePackName(n) !== null) || snapshots.some((n) => parseManifestName(n) !== null)
   }
 
   /**
@@ -897,6 +1013,7 @@ export class SyncEngine {
     const snap = await this.bookSnapshot()
     const names = (await this.store.list('snapshots/')).filter((n) => parseManifestName(n) !== null)
     let usedSnapshot = false
+    let snapshotCur: PackCtx | null = null
     let ops = 0
 
     if (names.length > 0) {
@@ -933,7 +1050,20 @@ export class SyncEngine {
             usedSnapshot = true
           }
         }
+        snapshotCur = m.cur
       }
+    }
+
+    /**
+     * **先落盘、再写起始游标**：manifest 的 `cur` 一旦写进簿记，pull 就会跳过
+     * 它覆盖的旧包；若这时快照的格还没落盘，崩溃后重开就是「游标说看过、盘上没有」。
+     */
+    if (usedSnapshot) {
+      const saved = await this.lib.flush()
+      if (!saved) throw new Error('sync: local save failed; snapshot cursors not advanced')
+      this.appliedDirty = false
+      if (snapshotCur !== null) this.delta.cursors = snapshotCur
+      await this.commit()
     }
 
     // 本地刚清空：自己设备的旧包正是要拉的内容，不能跳过

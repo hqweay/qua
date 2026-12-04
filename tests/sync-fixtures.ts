@@ -57,3 +57,37 @@ export function blockPageOf(store: BlockStore) {
     return { entries, next }
   }
 }
+
+/** 顶层 root（DFS 序；与 `rootsOfOrder` 同一条判据） */
+export function rootsOf(store: BlockStore): string[] {
+  return allEntries(store)
+    .blocks.filter((e) => e.place.parent === null)
+    .map((e) => e.block.id)
+}
+
+/** 一个 root 的分页：结构序里 root 子树连续，切到下一个顶层为止 */
+export function rootPageOf(store: BlockStore) {
+  return async (
+    root: string,
+    after: string | null,
+    limit: number,
+  ): Promise<{ entries: readonly SyncBlockEntry[]; next: string | null }> => {
+    const { blockIds, blocks } = allEntries(store)
+    const byId = new Map(blocks.map((e) => [e.block.id, e]))
+    const parentOf = new Map(blocks.map((e) => [e.block.id, e.place.parent]))
+    const start = blockIds.indexOf(root)
+    if (start < 0) return { entries: [], next: null }
+    let end = start
+    while (end + 1 < blockIds.length && parentOf.get(blockIds[end + 1]!) !== null) end++
+    let from = start
+    if (after !== null) {
+      const i = blockIds.indexOf(after, start)
+      if (i >= 0 && i <= end) from = i + 1
+    }
+    const to = Math.min(from + limit, end + 1)
+    const page = blockIds.slice(from, to)
+    const entries = page.map((id) => byId.get(id)).filter((e): e is SyncBlockEntry => e !== undefined)
+    const next = to <= end ? (page[page.length - 1] ?? null) : null
+    return { entries, next }
+  }
+}

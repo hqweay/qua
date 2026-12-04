@@ -64,6 +64,8 @@ export interface LibraryBridge {
       oplog?: { at: number; opJson: string }[]
       derived?: boolean
       plans?: readonly unknown[]
+      snapshotRoots?: readonly string[]
+      snapshotAll?: boolean
     },
   ): Promise<unknown>
 
@@ -113,6 +115,8 @@ export interface LibraryBridge {
   syncBlocks?(ids: readonly string[]): Promise<unknown>
   /** 同步读面：全库结构序（父先于子；首同步/快照分页） */
   syncOrder?(): Promise<unknown>
+  /** 同步读面：结构序里每个顶层 root 的区间（快照按 root 分页） */
+  syncRoots?(): Promise<unknown>
 
   /**
    * 全文检索查询。`match` 由渲染层编译（含列过滤与 phrase），主进程只把它当参数绑定。
@@ -194,6 +198,8 @@ export function createIpcAdapter(bridge: LibraryBridge): StoragePort {
             replace: batch.replace === true,
             oplog,
             plans: batch.plans ?? [],
+            ...(batch.snapshotRoots !== undefined ? { snapshotRoots: batch.snapshotRoots } : {}),
+            ...(batch.snapshotAll === true ? { snapshotAll: true } : {}),
           })) as
             | { ok?: boolean; error?: unknown }
             | null

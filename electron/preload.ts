@@ -140,6 +140,7 @@ const qua = {
    */
   syncBlocks: (ids: readonly string[]): Promise<unknown> => ipcRenderer.invoke('qua:library/sync-blocks', ids),
   syncOrder: (): Promise<unknown> => ipcRenderer.invoke('qua:library/sync-order'),
+  syncRoots: (): Promise<unknown> => ipcRenderer.invoke('qua:library/sync-roots'),
   /** 一页候选 id（按文档序的 keyset：`after` 是上一页最后一条的 path）；主进程只执行 */
   candidates: (plan: unknown, after: string | null, limit: number): Promise<unknown> =>
     ipcRenderer.invoke('qua:library/candidates', plan, after, limit),
@@ -227,6 +228,7 @@ const qua = {
   syncStoreDelete: (name: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-delete', name),
   syncBookLoad: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/book-load'),
   syncBookFlush: (delta: unknown): Promise<unknown> => ipcRenderer.invoke('qua:sync/book-flush', delta),
+  syncSnapshotState: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/snapshot-state'),
   /** 同步读面：脏块／全量开始／按块哈希／按包版本／孤儿哈希 */
   syncChangesTake: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/changes-take'),
   syncBeginFull: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/begin-full'),

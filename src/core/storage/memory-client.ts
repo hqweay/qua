@@ -23,6 +23,7 @@
  * 行进 `rowsToWorkspace` 时两边同解。
  */
 import { walkForest } from '../model/walk.ts'
+import { rootsOfOrder, type SyncRootRange } from './sync-order.ts'
 import { DELETED_AT_PROP, aliasesOf, hasList, isDeleted, type Block } from '../model/model.ts'
 import { isJournal, journalDate } from '../identity/journal.ts'
 import { normalizeAlias } from '../identity/address-key.ts'
@@ -336,6 +337,17 @@ export function createMemoryLibraryClient(deps: MemoryLibraryDeps): LibraryClien
         ids.push(b.id)
       }, { includeDeleted: true })
       return ok(ids)
+    },
+
+    /** 同步读面：结构序里每个顶层 root 的区间（快照按 root 分页） */
+    async syncRoots(): Promise<LibraryReadResult<SyncRootRange[]>> {
+      const ids: string[] = []
+      const parent = new Map<string, string | null>()
+      walkForest(forest(), (b, ctx) => {
+        ids.push(b.id)
+        parent.set(b.id, ctx.parent?.id ?? null)
+      }, { includeDeleted: true })
+      return ok(rootsOfOrder(ids, (id) => parent.get(id) ?? null))
     },
 
     async catalog(): Promise<LibraryReadResult<LibraryCatalog>> {

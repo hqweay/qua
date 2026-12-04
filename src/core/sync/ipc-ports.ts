@@ -45,6 +45,8 @@ export interface SyncBridge {
   syncStoreDelete(name: string): Promise<unknown>
   syncBookLoad(): Promise<unknown>
   syncBookFlush(delta: unknown): Promise<unknown>
+  /** 快照增量状态（脏 root ＋ 必须全量）；旧宿主没有 ⇒ 引擎按全量处理 */
+  syncSnapshotState?(): Promise<unknown>
   /** 同步读面（可选：web 宿主没有；缺了 ⇒ 走整库读面的退化由调用方决定） */
   syncChangesTake?(): Promise<unknown>
   syncBeginFull?(): Promise<unknown>
@@ -192,6 +194,16 @@ export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
         ownSeq: () => ownSeq,
         hlc: () => hlc,
         logBytes: () => logBytes,
+      }
+    },
+    async snapshotState() {
+      if (!bridge.syncSnapshotState) return { roots: [], all: true }
+      const r = await bridge.syncSnapshotState()
+      if (!okOf(r)) throw new Error('sync: snapshot state failed')
+      const roots = (r as { roots?: unknown }).roots
+      return {
+        roots: Array.isArray(roots) ? roots.filter((x): x is string => typeof x === 'string') : [],
+        all: (r as { all?: unknown }).all === true,
       }
     },
     async versionsOf(keys): Promise<Map<string, CellVersion>> {

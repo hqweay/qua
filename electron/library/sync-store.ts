@@ -116,6 +116,7 @@ export function hasBookkeeping(db: Db): boolean {
       `select
          (select count(*) from ${DB_TABLES.syncCellVersion}) +
          (select count(*) from ${DB_TABLES.syncPackCtx}) +
+         (select count(*) from ${DB_TABLES.syncCursors}) +
          coalesce((select own_seq from ${DB_TABLES.syncClock} where id = 1), 0) as n`,
     )
     .get() as { n: number } | undefined
@@ -135,17 +136,41 @@ export function clearBookkeeping(db: Db): void {
   resetDirty(db)
   db.exec(`delete from ${DB_TABLES.syncPackCtx}`)
   db.exec(`delete from ${DB_TABLES.syncClock}`)
+  db.exec(`delete from ${DB_TABLES.syncCursors}`)
 }
 
 /**
- * **本设备已应用到哪个水位**：每设备取 `max(seq)`。
+ * **写入起始游标**（bootstrap 应用 manifest 后调；与包的 ctx 分开）。
+ *
+ * 为什么要单独一张表：`sync_pack_ctx` 的一行代表「收到过这个包」，
+ * 而 manifest 的 `cur` 不是任何一个包——往那里塞合成行会让合并把一个不存在的包
+ * 当成因果证据。`readCursors` 取两边的每设备最大值。
+ */
+export function writeStartCursors(db: Db, cur: PackCtx): void {
+  const stmt = db.prepare(
+    `insert into ${DB_TABLES.syncCursors} (device_id, seq) values (?, ?)
+     on conflict(device_id) do update set seq = max(seq, excluded.seq)`,
+  )
+  for (const [dev, seq] of Object.entries(cur)) {
+    if (typeof seq === 'number' && Number.isInteger(seq) && seq >= 0) stmt.run(dev, seq)
+  }
+}
+
+/**
+ * **本设备已应用到哪个水位**：每设备取 `max(seq)`（包 ctx ∪ 起始游标）。
  *
  * 这是「我收到了哪些包」的汇总，用来算下一个包的 `cur`（见 `pack.ts` 的 `advanceCtx`）。
  * 它与 `sync_pack_ctx` 的区别：后者记「每个包看到了什么」，这里只记「我看到哪个包了」。
  */
 export function readCursors(db: Db): PackCtx {
   const rows = db
-    .prepare(`select device_id, max(seq) as seq from ${DB_TABLES.syncPackCtx} group by device_id`)
+    .prepare(
+      `select device_id, max(seq) as seq from (
+         select device_id, seq from ${DB_TABLES.syncPackCtx}
+         union all
+         select device_id, seq from ${DB_TABLES.syncCursors}
+       ) group by device_id`,
+    )
     .all() as { device_id: string; seq: number }[]
   const out: Record<string, number> = {}
   for (const r of rows) out[r.device_id] = r.seq

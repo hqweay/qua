@@ -81,6 +81,8 @@ import { DB_SCHEMA_VERSION, type LibraryEntry } from './core/identity/library.ts
 import { walkForest } from './core/model/walk.ts'
 import { assetRefsOfForest } from './core/sync/asset-refs.ts'
 import { shouldSnapshot } from './core/sync/snapshot.ts'
+import { snapshotRootsOfIds, snapshotRootsOfOps } from './core/sync/snapshot-roots.ts'
+import type { SyncRootRange } from './core/storage/sync-order.ts'
 import { SyncEngine, type SyncBlockEntry } from './core/sync/engine.ts'
 import { pushDirty, pushFullPass, type ReadFaceDeps } from './app/sync/read-face.ts'
 import type { Hlc } from './core/sync/cells.ts'
@@ -1807,7 +1809,21 @@ async function runSyncOnce(): Promise<
     }
     let pushedPacks = 0
     if (changes.all) {
-      pushedPacks = await pushFullPass(readFace, tick, changes.fullAfter ?? null, collect)
+      /**
+       * **空远端首推 = 基线快照**：初始状态是基线，不是「变化」；先写日志包再写快照
+       * 等于同一份 1GB 传两遍。已有远端仍走日志包——对端只读日志、不读快照。
+       */
+      const emptyRemote = !(await engine.remoteHasContent())
+      if (emptyRemote) {
+        const made = await engine.snapshot(
+          { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 },
+          { ack: { dirtySeq: changes.watermark ?? 0, finishFull: true }, onBlocks: collect },
+        )
+        lastSnapshotSize = made.bytes
+        packsSinceSnapshot = 0
+      } else {
+        pushedPacks = await pushFullPass(readFace, tick, changes.fullAfter ?? null, collect)
+      }
     } else {
       const ids = changes.ids ?? []
       if (ids.length > 0) pushedPacks = await pushDirty(readFace, tick, ids, changes.watermark ?? 0, collect)
@@ -1881,6 +1897,7 @@ async function runSyncOnce(): Promise<
   } finally {
     // 结构序只服务「这一轮的全量/快照」：不留在内存里跨轮（10 万块 ≈ 几个 MB）
     syncOrderCache = null
+    syncRootsCache = null
   }
 }
 
@@ -1893,6 +1910,8 @@ async function runSyncOnce(): Promise<
  * 不留 10 万条 id 在内存里跨轮。
  */
 let syncOrderCache: string[] | null = null
+/** 本轮的 root 区间缓存（快照按 root 分页用；与结构序同轮释放） */
+let syncRootsCache: SyncRootRange[] | null = null
 
 /**
  * 取全库结构序（父先于子）。
@@ -1910,6 +1929,18 @@ async function getSyncOrder(): Promise<string[]> {
   }
   syncOrderCache = r.value
   return syncOrderCache
+}
+
+/** 取本轮的结构序 root 区间（快照按 root 分页；失败同样带原因） */
+async function getSyncRoots(): Promise<SyncRootRange[]> {
+  if (syncRootsCache) return syncRootsCache
+  if (!libraryClient) throw new Error('sync: roots read failed (no library client)')
+  const r = await libraryClient.syncRoots()
+  if (r.status !== 'ok') {
+    throw new Error(`sync: roots read failed (${r.status === 'error' ? r.error : r.status})`)
+  }
+  syncRootsCache = r.value
+  return syncRootsCache
 }
 
 /**
@@ -1998,6 +2029,9 @@ function buildSyncEngine(
   /** 分页游标缓存：顺序翻页时 O(1)；跨重启/跳页时退回一次 indexOf */
   let pageAfter: string | null = null
   let pageStart = -1
+  /** rootPage 的顺序游标缓存（同一 root 内逐页 O(1)） */
+  let rootPageAfter: string | null = null
+  let rootPageIndex = -1
   return new SyncEngine({
     store: createIpcStore(ports),
     sealer: createIpcSealer(ports),
@@ -2043,6 +2077,8 @@ function buildSyncEngine(
       },
       apply: (ops) => {
         if (ops.length === 0) return
+        /** purge 的旧 root 只有前态知道；普通编辑/新块也由它一并算出 */
+        const snapRoots = snapshotRootsOfOps(ops, blocks.undoLookup())
         applyOps(blocks.blocks, ops, blocks.undoLookup())
         blocks.apply(ops)
         /**
@@ -2063,7 +2099,7 @@ function buildSyncEngine(
           }
           if (hit.length > 0) onBlocks(hit)
         }
-        addOps(ops)
+        addOps(ops, { snapshotRoots: snapRoots.roots, snapshotAll: snapRoots.all })
         scheduleSave()
       },
       /** 引擎推进包游标前会等它：落盘失败 ⇒ 这一轮 pull 失败、游标不动 */
@@ -2087,6 +2123,30 @@ function buildSyncEngine(
         const next = start + limit < order.length ? (page[page.length - 1] ?? null) : null
         pageAfter = page[page.length - 1] ?? null
         pageStart = start + page.length - 1
+        return { entries, next }
+      },
+      /** **顶层 root（结构序）**：增量快照只重建脏 root 的页 */
+      roots: async () => (await getSyncRoots()).map((r) => r.id),
+      /** **一个 root 的分页**（root 的子树在结构序里是连续区间） */
+      rootPage: async (root, after, limit) => {
+        const ranges = await getSyncRoots()
+        const range = ranges.find((r) => r.id === root)
+        if (!range) return { entries: [], next: null }
+        const order = await getSyncOrder()
+        let start = range.start
+        if (after !== null) {
+          if (after === rootPageAfter) start = rootPageIndex + 1
+          else {
+            const i = order.indexOf(after, range.start)
+            if (i >= 0 && i <= range.end) start = i + 1
+          }
+        }
+        const end = Math.min(start + limit, range.end + 1)
+        const page = order.slice(start, end)
+        const entries = await readSyncEntries(page)
+        const next = end <= range.end ? (page[page.length - 1] ?? null) : null
+        rootPageAfter = page[page.length - 1] ?? null
+        rootPageIndex = end - 1
         return { entries, next }
       },
     },
@@ -2892,9 +2952,11 @@ const app: App = {
           return
         }
       }
+      /** purge 前的前态 root：块 purge 后就不在模型里了，旧 root 只有这里拿得到 */
+      const snapRoots = snapshotRootsOfIds(ids, blocks.undoLookup())
       const ops = kb.purgeTrash(ids)
       if (ops.length === 0) return
-      addOps(ops)
+      addOps(ops, { snapshotRoots: snapRoots.roots, snapshotAll: snapRoots.all })
       scheduleSave()
       app.toast(t('ui.toast.trashPurged', { count: String(ops.length) }))
     })

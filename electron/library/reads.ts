@@ -29,7 +29,7 @@ import {
   type LibraryDocWindow,
   type RawLibraryRows,
 } from '../../src/core/storage/library-reads.ts'
-import { orderBlockIds } from '../../src/core/storage/sync-order.ts'
+import { orderBlockIds, rootsOfOrder, type SyncRootRange } from '../../src/core/storage/sync-order.ts'
 import { DERIVED_PATH_VERSION, META_KEYS } from '../../src/core/identity/library.ts'
 import { readMeta } from './meta.ts'
 
@@ -166,6 +166,14 @@ function rowsOfBlockSet(db: DatabaseSync, blockSql: string, blockIds: readonly s
 export function readSyncOrder(db: DatabaseSync): string[] {
   const rows = db.prepare(LIBRARY_READS.syncParents).all() as { id: string; parent: string | null }[]
   return orderBlockIds(rows)
+}
+
+/** **同步读面：结构序里每个顶层 root 的区间**（快照按 root 分页用；与 `syncOrder` 同一次算） */
+export function readSyncRoots(db: DatabaseSync): SyncRootRange[] {
+  const rows = db.prepare(LIBRARY_READS.syncParents).all() as { id: string; parent: string | null }[]
+  const ids = orderBlockIds(rows)
+  const parent = new Map(rows.map((r) => [r.id, r.parent] as const))
+  return rootsOfOrder(ids, (id) => parent.get(id) ?? null)
 }
 
 /** 默认槽要显示的全局身份摘要（页列表不在这里：它是查询视图，按页查） */

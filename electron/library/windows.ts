@@ -32,6 +32,7 @@ import {
   handleOpen,
   handleOrphanHashes,
   handleSeal,
+  handleSnapshotState,
   handleStoreDelete,
   handleStoreGet,
   handleStoreList,
@@ -47,7 +48,7 @@ import {
   type LibraryEntry,
 } from '../../src/core/identity/library.ts'
 import { findLibraryDirsById, hasLibraryManifest, libraryDir, loadRegistry, markOpened, removeLibrary, saveRegistry, type RegistryIo } from './registry.ts'
-import { openSession, readAliasTargets, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRows, readRelations, readRoots, readSyncBlocks, readSyncOrder, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
+import { openSession, readAliasTargets, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRows, readRelations, readRoots, readSyncBlocks, readSyncOrder, readSyncRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
 import { hasContent, readSeq, searchFts, snapshotLibrary, type RowWrite } from './sqlite.ts'
 import { readMeta } from './meta.ts'
 import { META_KEYS } from '../../src/core/identity/library.ts'
@@ -575,7 +576,7 @@ export class LibraryManager {
       const s = sessionOf(e)
       if (!s) return { ok: false, error: 'no-library' }
       if (!Array.isArray(writes)) return { ok: false, error: 'bad-args' }
-      const o = opts as { replace?: unknown; oplog?: unknown; derived?: unknown; plans?: unknown } | null
+      const o = opts as { replace?: unknown; oplog?: unknown; derived?: unknown; plans?: unknown; snapshotRoots?: unknown; snapshotAll?: unknown } | null
       const replace = Boolean(o?.replace)
       const derived = Boolean(o?.derived)
       /**
@@ -600,8 +601,12 @@ export class LibraryManager {
         if (!Array.isArray(o.plans) || !o.plans.every(isDerivedPlan)) return { ok: false, error: 'bad-args' }
         plans.push(...(o.plans as DerivedPlan[]))
       }
+      const snapshotRoots = Array.isArray(o?.snapshotRoots)
+        ? (o!.snapshotRoots as unknown[]).filter((x): x is string => typeof x === 'string' && x !== '')
+        : undefined
+      const snapshotAll = o?.snapshotAll === true
       try {
-        const changed = saveContent(s, writes as RowWrite[], { replace, oplog, derived, plans })
+        const changed = saveContent(s, writes as RowWrite[], { replace, oplog, derived, plans, snapshotRoots, snapshotAll })
         return { ok: true, changed }
       } catch (err) {
         return { ok: false, error: String(err) }
@@ -690,6 +695,16 @@ export class LibraryManager {
       if (!s) return { status: 'no-library' }
       try {
         return { status: 'ok', ids: readSyncOrder(s) }
+      } catch (err) {
+        return { status: 'error', error: String(err) }
+      }
+    })
+
+    ipcMain.handle('qua:library/sync-roots', (e) => {
+      const s = sessionOf(e)
+      if (!s) return { status: 'no-library' }
+      try {
+        return { status: 'ok', roots: readSyncRoots(s) }
       } catch (err) {
         return { status: 'error', error: String(err) }
       }
@@ -1084,6 +1099,11 @@ export class LibraryManager {
     ipcMain.handle('qua:sync/book-flush', (e, delta) => {
       const d = ipcDepsOf(e)
       return d ? handleBookFlush(d, delta) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/snapshot-state', (e) => {
+      const d = ipcDepsOf(e)
+      return d ? handleSnapshotState(d) : { ok: false, error: 'no-library' }
     })
 
     /** **同步读面**：脏块、全量开始、按块哈希、按包版本、孤儿哈希（都只读，除 begin-full） */

@@ -69,3 +69,36 @@ export function orderBlockIds(rows: readonly BlockParentRow[]): string[] {
   }
   return out
 }
+
+/** 结构序里一个顶层 root 的区间（`start`/`end` 是 ids 下标，含两端） */
+export interface SyncRootRange {
+  id: string
+  start: number
+  end: number
+}
+
+/**
+ * **结构序里每个顶层 root 的区间**（快照按 root 分页用）。
+ *
+ * 判据与 `orderBlockIds` 同一条：`parent === null`，或父不在本序里（孤儿按顶层）。
+ * root 的子树在 DFS 序里连续，所以区间是连续的。
+ */
+export function rootsOfOrder(
+  ids: readonly string[],
+  parentOf: (id: string) => string | null,
+): SyncRootRange[] {
+  const present = new Set(ids)
+  const out: SyncRootRange[] = []
+  let cur: SyncRootRange | null = null
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i]!
+    const p = parentOf(id)
+    if (p === null || !present.has(p)) {
+      cur = { id, start: i, end: i }
+      out.push(cur)
+    } else if (cur) {
+      cur.end = i
+    }
+  }
+  return out
+}

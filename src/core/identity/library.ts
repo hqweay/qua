@@ -80,12 +80,15 @@ export const LIBRARY_FORMAT = 1
  * push 只读脏块、不再遍历整库；`sync_state.dirty_all` 是「需要一次分页全量」的开关
  * （升级库与整份替换都置 1）。两张表都是同步层的推导物：可丢、不进内容表；
  * 丢了最坏退化成「一次全量重发」，不丢内容。
+ * v23 加快照增量两张小表：`sync_snapshot_dirty`（自上次成功快照以来变过的顶层 root）
+ * 与 `sync_cursors`（bootstrap 从 manifest 的 `cur` 起，不重放被覆盖的旧包）。
+ * 两张都是同步层推导物，可丢（丢了只退化成一次全量快照/重放），不丢内容。
  *
  * **不写数据迁移**：原型不做旧数据迁移，旧库作废重 seed（`judgeDbVersion` 判到
  * `migrate` 时跑 `MIGRATIONS` 里那一步**只丢旧形状、不搬数据**的 DDL）。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 22
+export const DB_SCHEMA_VERSION = 23
 
 /**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。
@@ -215,6 +218,20 @@ export const DB_TABLES = {
    * `full_after` 是全量扫描的断点（`''` ＝ 已开始、尚无页；`null` ＝ 未开始）。
    */
   syncState: 'sync_state',
+  /**
+   * **快照增量：自上次成功快照以来变过的顶层 root**（`root_id` 主键）。
+   *
+   * 与 `sync_dirty` 分开：后者按 push 的 ack 清，前者只有快照成功后才清。
+   * 快照按 root 复用页；一个 root 一行，N 次编辑也只占一行。
+   */
+  syncSnapshotDirty: 'sync_snapshot_dirty',
+  /**
+   * **起始游标**：bootstrap 从 manifest 的 `cur` 起，不重放被快照覆盖的旧包。
+   *
+   * 与 `sync_pack_ctx` 分开：后者是「每个包看到了什么」，这里是「我已经看到到哪」；
+   * 合成包行会把一个不存在的包塞进因果表，反而污染合并。
+   */
+  syncCursors: 'sync_cursors',
   /**
    * 资产元信息：一行一份字节（`hash` 是主键，也是正文里引用的地址）。
    *

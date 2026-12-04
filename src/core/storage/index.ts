@@ -53,7 +53,7 @@ export interface WorkspaceStore {
   commit: (
     ws: Workspace,
     ops: readonly Op[],
-    opts?: { replace?: boolean },
+    opts?: { replace?: boolean; snapshotRoots?: readonly string[]; snapshotAll?: boolean },
   ) => Promise<{ ok: true } | { ok: false; error: unknown }>
   /**
    * **派生行的批量落盘**（流式重建用）：与常规提交共用一条串行队列，但不产 op、
@@ -136,6 +136,8 @@ export function createWorkspaceStore(port: StoragePort, fts?: FtsCommitSource, h
           ops: [...ops],
           changes: ops.length === 0 ? WHOLE_LIBRARY_CHANGES : changesOf(ops),
           savedAt: ws.savedAt,
+          ...(opts.snapshotRoots !== undefined ? { snapshotRoots: [...opts.snapshotRoots] } : {}),
+          ...(opts.snapshotAll === true ? { snapshotAll: true } : {}),
         }
         /**
          * **按适配器的 `consumes` 准备载荷**：接库只要「这批 op 说到的那些格的行」，

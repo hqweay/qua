@@ -9,6 +9,7 @@ import type { FoldState } from '../../core/index.ts'
 import type { Op, Tx, Change } from '../../core/kb/types.ts'
 import type { UndoCapture } from '../../core/kb/scoped.ts'
 import type { BlockStore } from '../../core/model/store.ts'
+import { snapshotRootsOfOps } from '../../core/sync/snapshot-roots.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import { diff } from '../../core/kb/diff.ts'
 import type { DeviceState, DeviceStore, Workspace, WorkspaceStore } from '../../core/infra/workspace.ts'
@@ -123,12 +124,21 @@ export function setupPersistence(deps: PersistenceDeps) {
    * `replace` 的判据是**森林有没有被整份换掉**（种子／换库），不是「这批 op 空不空」：
    * 换落点也是零 op，而它只需要写 `meta` 两格。混成一件事，每次翻页都要整库重写一遍。
    */
-  function persist(ops: readonly Op[], replace = false, force = false) {
+  function persist(
+    ops: readonly Op[],
+    replace = false,
+    force = false,
+    snapshot: { roots: readonly string[]; all: boolean } = { roots: [], all: false },
+  ) {
     if (deps.bootState.readOnly && !force) return Promise.resolve({ ok: true as const })
     syncSections()
     const ws = deps.getWs()
     ws.savedAt = Date.now()
-    return store.commit(ws, ops, { replace })
+    return store.commit(ws, ops, {
+      replace,
+      ...(snapshot.roots.length > 0 ? { snapshotRoots: snapshot.roots } : {}),
+      ...(snapshot.all ? { snapshotAll: true } : {}),
+    })
   }
 
   /**
@@ -157,6 +167,12 @@ export function setupPersistence(deps: PersistenceDeps) {
    * ⚠️ 非空 ⇒ 库与盘上不再一致，所以**换库前必须清空**（旧库的 op 落到新库就是脏写）。
    */
   let pendingOps: Op[] = deps.loadedFromDisk ? [...deps.bootOps] : []
+  /** 与 `pendingOps` 同一生命周期的快照增量：这批 op 碰到的顶层 root */
+  const pendingSnapshotRoots = new Set<string>()
+  /** 需要一次全量快照（找不到旧 root 的 purge / 整份替换）；与 roots 一起清 */
+  let pendingSnapshotAll = false
+  /** 期间又置了一次「全量」的代数：在途批次成功时不误清新来的 */
+  let snapshotAllGen = 0
   /**
    * **最近一次事务的 op**（诊断用，只给 dev 面看）。
    *
@@ -204,6 +220,9 @@ export function setupPersistence(deps: PersistenceDeps) {
      */
     const batch = first ? diff([], deps.getWs().blocks) : pendingOps
     if (!first) pendingOps = []
+    const batchRoots = [...pendingSnapshotRoots]
+    const batchAll = pendingSnapshotAll
+    const allGenAtStart = snapshotAllGen
     /**
      * **整份替换的判据**只剩两条：第一笔 genesis，或者森林被整片换过（换库）。
      * 零 op 但森林没换（例如只换了落点）⇒ 照常增量，只写 meta 两格。
@@ -227,7 +246,7 @@ export function setupPersistence(deps: PersistenceDeps) {
       warnSaveFailed(error)
     }
     const p = Promise.resolve()
-      .then(() => persist(batch, replace))
+      .then(() => persist(batch, replace, false, { roots: batchRoots, all: batchAll }))
       .then(
         (saved) => {
           // 跨了换库：这一批属于旧库，状态推进与回填都不许碰新库
@@ -240,6 +259,8 @@ export function setupPersistence(deps: PersistenceDeps) {
             window.clearTimeout(retryTimer)
             retryTimer = null
           }
+          for (const r of batchRoots) pendingSnapshotRoots.delete(r)
+          if (batchAll && snapshotAllGen === allGenAtStart) pendingSnapshotAll = false
           genesis = false
           savedSwap = swapAtStart
           // 落盘期间又攒了 op：再排一批（防抖窗口会把连续编辑并回去）
@@ -439,9 +460,29 @@ export function setupPersistence(deps: PersistenceDeps) {
      *
      * 为什么不在这里 `scheduleSave()`：撤销紧接着还会重画、刷角标，排期由调用方统一做
      * （`main.ts` 的 `undoOps` 一处），免得同一批 op 被排两次。
+     *
+     * `snapshotRoots` 显式给定时**只认它**（调用方拿的是 applyOps 之前的前态）；
+     * 缺省按当前模型算；块已不在模型里 ⇒ 下一次快照全量。
      */
-    addOps: (ops: readonly Op[]) => {
+    addOps: (
+      ops: readonly Op[],
+      opts: { snapshotRoots?: readonly string[]; snapshotAll?: boolean } = {},
+    ) => {
       pendingOps.push(...ops)
+      if (opts.snapshotRoots !== undefined) {
+        for (const r of opts.snapshotRoots) if (r !== '') pendingSnapshotRoots.add(r)
+        if (opts.snapshotAll === true) {
+          pendingSnapshotAll = true
+          snapshotAllGen++
+        }
+        return
+      }
+      const s = snapshotRootsOfOps(ops, blocks.undoLookup())
+      for (const r of s.roots) pendingSnapshotRoots.add(r)
+      if (s.all) {
+        pendingSnapshotAll = true
+        snapshotAllGen++
+      }
     },
     saveNow,
     flushSave,
@@ -456,6 +497,9 @@ export function setupPersistence(deps: PersistenceDeps) {
     /** 换库前清空：旧库的 op 带过河就是脏写；代数加一让在途保存的状态推进失效 */
     clearPendingOps: () => {
       pendingOps = []
+      pendingSnapshotRoots.clear()
+      pendingSnapshotAll = false
+      snapshotAllGen++
       epoch++
       saveQueued = false
       if (retryTimer !== null) {

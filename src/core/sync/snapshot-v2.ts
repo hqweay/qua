@@ -36,6 +36,14 @@ export const PAGE_FORMAT = 1
 /** 一页的目标格数（≈0.6–1MB 明文；实际字节记在 manifest 里） */
 export const PAGE_TARGET_CELLS = 4000
 
+/**
+ * **「下一次快照必须全量」的库设置键**。
+ *
+ * 整份替换／远端世代切换/升级后，本地的上一份 manifest 已不再描述当前库；
+ * 置 1 让快照忽略它、全量重建，成功后由 book flush 清掉。
+ */
+export const SNAPSHOT_ALL_SETTING = 'sync-snapshot-all'
+
 /** manifest 里的一页：对象名（`sealContent` 的 HMAC）＋ 格数 ＋ 明文字节数 */
 export interface SnapshotPageRef {
   name: string
@@ -46,6 +54,13 @@ export interface SnapshotPageRef {
 /** manifest 里的一个 root：顶层块 id ＋ 它的页（按结构序） */
 export interface SnapshotRoot {
   id: string
+  /**
+   * 这个 root 子树在结构序里的最后一个块 id。
+   *
+   * 增量构建靠它跳过**整个干净 root**：不读它的块，只复制它的页，然后把游标
+   * 推到 `last`。缺它（旧 manifest）⇒ 这个 root 只能重建。
+   */
+  last?: string
   pages: SnapshotPageRef[]
 }
 
@@ -166,6 +181,7 @@ export function parseManifest(bytes: Uint8Array): SnapshotManifest | null {
       if (r === null || typeof r !== 'object') return null
       const ro = r as Record<string, unknown>
       if (typeof ro.id !== 'string' || !Array.isArray(ro.pages)) return null
+      if (ro.last !== undefined && typeof ro.last !== 'string') return null
       const pages: SnapshotPageRef[] = []
       for (const p of ro.pages) {
         if (p === null || typeof p !== 'object') return null
@@ -175,7 +191,7 @@ export function parseManifest(bytes: Uint8Array): SnapshotManifest | null {
         totalCells += po.cells
         totalBytes += po.bytes
       }
-      roots.push({ id: ro.id, pages })
+      roots.push({ id: ro.id, ...(typeof ro.last === 'string' && ro.last !== '' ? { last: ro.last } : {}), pages })
     }
     return {
       f: SNAPSHOT_FORMAT,

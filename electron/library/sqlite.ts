@@ -50,7 +50,7 @@ import {
 import { DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
 import { MIGRATIONS, type Migration } from './migrations.ts'
 import { readMeta, writeMeta } from './meta.ts'
-import { dirtyBlockIdsOfWrites, markDirty, resetDirty } from './dirty.ts'
+import { dirtyBlockIdsOfWrites, markDirty, markSnapshotDirty, resetDirty, setSnapshotAll } from './dirty.ts'
 
 export type Db = DatabaseSync
 
@@ -488,6 +488,10 @@ export function applyRowWrites(
     deviceId?: string
     oplog?: readonly { at: number; opJson: string }[]
     plans?: readonly DerivedPlan[]
+    /** 快照增量：这批 op 碰到的顶层 root（渲染层按前态算好的） */
+    snapshotRoots?: readonly string[]
+    /** 这一笔之后必须全量快照（整份替换） */
+    snapshotAll?: boolean
   } = {},
 ): number {
   const plans = opts.plans ?? []
@@ -509,6 +513,8 @@ export function applyRowWrites(
      * 行写入是内容变化的唯一入口，所以这一句不会被未来的写路径绕过。
      */
     markDirty(db, dirtyBlockIdsOfWrites(writes), Date.now())
+    if (opts.snapshotAll === true) setSnapshotAll(db)
+    if (opts.snapshotRoots !== undefined) markSnapshotDirty(db, opts.snapshotRoots, Date.now())
   })
   return changed
 }

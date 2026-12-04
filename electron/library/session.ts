@@ -56,6 +56,7 @@ import {
   readIndexRows as readIndexRowsFor,
   readSyncBlocks as readSyncBlocksFor,
   readSyncOrder as readSyncOrderFor,
+  readSyncRoots as readSyncRootsFor,
   planIsDense,
   readRelationsFor,
   readRootIds,
@@ -368,6 +369,11 @@ export function readSyncOrder(session: RepoSession): string[] {
   return readSyncOrderFor(session.db)
 }
 
+/** **同步读面：结构序里每个顶层 root 的区间**（快照按 root 分页用） */
+export function readSyncRoots(session: RepoSession): ReturnType<typeof readSyncRootsFor> {
+  return readSyncRootsFor(session.db)
+}
+
 /** 槽要显示的全局身份摘要（页列表不在这里：它是查询视图，按页查）：与 Doc 分开计行 */
 export function readCatalog(session: RepoSession): LibraryCatalog {
   const catalog = readCatalogRows(session.db)
@@ -403,6 +409,8 @@ export function saveContent(
     derived?: boolean
     /** 派生表的整片改写计划：同一个事务、行写入之后执行（见 `derived-plans.ts`） */
     plans?: readonly DerivedPlan[]
+    snapshotRoots?: readonly string[]
+    snapshotAll?: boolean
   } = {},
 ): number {
   /**
@@ -412,7 +420,13 @@ export function saveContent(
    */
   const changed = opts.replace
     ? replaceContentRows(session.db, writes, { deviceId: session.deviceId, oplog: opts.oplog })
-    : applyRowWrites(session.db, writes, { deviceId: session.deviceId, oplog: opts.oplog, plans: opts.plans })
+    : applyRowWrites(session.db, writes, {
+        deviceId: session.deviceId,
+        oplog: opts.oplog,
+        plans: opts.plans,
+        snapshotRoots: opts.snapshotRoots,
+        snapshotAll: opts.snapshotAll,
+      })
   /**
    * **派生索引的构建成本单独记账**：它不是「一次用户动作写了多少行」。
    * 同一个计数器里混进 100k 重建的 20 万行，会让「打一个字写几行」永远测不出来。

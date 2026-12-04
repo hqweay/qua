@@ -30,6 +30,7 @@ import type {
   LibraryDocWindow,
   RawLibraryRows,
 } from './library-reads.ts'
+import type { SyncRootRange } from './sync-order.ts'
 
 /** 桥面：桌面由 preload 提供；web 宿主根本没有库面（`undefined`） */
 export interface LibraryReadBridge {
@@ -43,6 +44,8 @@ export interface LibraryReadBridge {
   syncBlocks?(ids: readonly string[]): Promise<unknown>
   /** 同步读面：全库结构序（父先于子） */
   syncOrder?(): Promise<unknown>
+  /** 同步读面：结构序里每个顶层 root 的区间（快照按 root 分页） */
+  syncRoots?(): Promise<unknown>
   /** 一页候选 id（计划 JSON 由 core 编译；`after` 是上一页最后一条的 path） */
   candidates?(plan: unknown, after: string | null, limit: number): Promise<unknown>
   /** 候选装载：块＋全部祖先链（可选一层子级） */
@@ -121,6 +124,8 @@ export interface LibraryClient {
   syncBlocks(ids: readonly string[]): Promise<LibraryReadResult<RawLibraryRows>>
   /** **同步读面：全库结构序**（父先于子；首同步/快照分页）。O(库) 一次，低频 */
   syncOrder(): Promise<LibraryReadResult<string[]>>
+  /** **同步读面：结构序里每个顶层 root 的区间**（快照按 root 分页） */
+  syncRoots(): Promise<LibraryReadResult<SyncRootRange[]>>
   catalog(): Promise<LibraryReadResult<LibraryCatalog>>
   /**
    * **按名点查归属**：这批归一化名字各自归谁（不在结果里的 ＝ 库里没有）。
@@ -178,6 +183,8 @@ interface ReadReply {
   rows?: unknown
   /** 同步读面的结构序（`library/sync-order`） */
   ids?: unknown
+  /** 同步读面的 root 区间（`library/sync-roots`） */
+  roots?: unknown
   error?: unknown
 }
 
@@ -509,6 +516,32 @@ function createClient(bridge: LibraryReadBridge): LibraryClient {
         return clientError('library/sync-order', 'bad reply shape')
       }
       return { status: 'ok', value: r.ids as string[] }
+    },
+
+    async syncRoots() {
+      if (!bridge.syncRoots) return clientError('library/sync-roots', 'bridge has no sync roots read')
+      let raw: unknown
+      try {
+        raw = await bridge.syncRoots()
+      } catch (e) {
+        return clientError('library/sync-roots', e instanceof Error ? e.message : String(e))
+      }
+      const r = replyStatus(raw)
+      if (r.status === 'no-library') return { status: 'no-library' }
+      if (r.status === 'error') return clientError('library/sync-roots', String(r.error ?? 'unknown'))
+      if (r.status !== 'ok') return clientError('library/sync-roots', `bad reply status: ${String(r.status)}`)
+      const roots = r.roots
+      if (!Array.isArray(roots)) return clientError('library/sync-roots', 'bad reply shape')
+      const out: SyncRootRange[] = []
+      for (const x of roots) {
+        if (x === null || typeof x !== 'object') return clientError('library/sync-roots', 'bad root shape')
+        const o = x as Record<string, unknown>
+        if (typeof o.id !== 'string' || typeof o.start !== 'number' || typeof o.end !== 'number') {
+          return clientError('library/sync-roots', 'bad root shape')
+        }
+        out.push({ id: o.id, start: o.start, end: o.end })
+      }
+      return { status: 'ok', value: out }
     },
 
     async catalog() {

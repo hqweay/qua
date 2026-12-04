@@ -263,6 +263,20 @@ create table if not exists ${DB_TABLES.syncState} (
   log_bytes integer not null default 0
 );
 insert or ignore into ${DB_TABLES.syncState} (id) values (1);
+-- Snapshot increment: the top-level roots touched since the last successful snapshot.
+-- One row per root (not per block): a snapshot rebuilds whole roots, and a hundred
+-- edits inside one page still cost one row. Cleared only after the manifest lands.
+create table if not exists ${DB_TABLES.syncSnapshotDirty} (
+  root_id text primary key,
+  at integer not null
+);
+-- Starting cursors: after applying a snapshot, pull must resume at the manifest's
+-- cur, not at 0 (otherwise it replays every pack the snapshot already covers).
+-- Kept apart from sync_pack_ctx: a synthetic pack row would pollute the causal table.
+create table if not exists ${DB_TABLES.syncCursors} (
+  device_id text primary key,
+  seq integer not null
+);
 `
 
 /**

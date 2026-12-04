@@ -81,6 +81,10 @@ export interface CommitBatch {
    *    「行要不要整份重写」与「这批算不算历史」是两个问题，各由一个字段回答。
    */
   replace?: boolean
+  /** 快照增量：这批 op 碰到的顶层 root（渲染层按前态算好的；只有行后端消费） */
+  snapshotRoots?: readonly string[]
+  /** 这一笔之后必须全量快照（整份替换） */
+  snapshotAll?: boolean
   /** 跟这批一起记的自描述时间（落盘形状的一部分，见 `parseWorkspace`） */
   savedAt: number
 }
