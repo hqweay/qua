@@ -131,6 +131,79 @@ export function prunePackCtx(db: Db): number {
   return Number(info.changes) || 0
 }
 
+/* ------------------------------------------------------------ purge 墓碑 */
+
+/**
+ * **记下墓碑**（与内容行同一个事务；调用方已在事务里）。
+ *
+ * 只由**明确的 purge 意图**调用（`purgeTrash` 的批与远端包的 `purged`），
+ * 不从所有 `exist{purged}` op 反推：撤销一次插入也产同一种 op，但那个 id 可重做。
+ *
+ * 同一笔清掉这些块的 `sync_cell_version` 行（按块前缀）：行已经没了，哈希差集
+ * 不再需要它们；留着还会被全量收尾的孤儿哈希反复补发删除格。
+ *
+ * `pushed=0` ＝ 本设备还没把它发出去；远端学到时传 `pushed=1`（不再转发）。
+ * 墓碑单调：重复写取最早的 `at`、`pushed` 取或（一旦发过就保持发过）。
+ */
+export function markPurged(db: Db, ids: readonly string[], at: number, pushed = 0): void {
+  if (ids.length === 0) return
+  const ins = db.prepare(
+    `insert into ${DB_TABLES.syncPurged} (block_id, at, pushed) values (?, ?, ?)
+     on conflict(block_id) do update set at = min(${DB_TABLES.syncPurged}.at, excluded.at),
+       pushed = max(${DB_TABLES.syncPurged}.pushed, excluded.pushed)`,
+  )
+  const del = db.prepare(
+    `delete from ${DB_TABLES.syncCellVersion} where cell_key >= ? and cell_key < ?`,
+  )
+  for (const id of new Set(ids)) {
+    if (id === '') continue
+    ins.run(id, at, pushed ? 1 : 0)
+    del.run(`b:${id}#`, `b:${id}$`)
+  }
+}
+
+/** 本设备还没发出去的墓碑（push 随包带走）；按 id 排序保证输出确定 */
+export function pendingPurged(db: Db): string[] {
+  const rows = db
+    .prepare(`select block_id from ${DB_TABLES.syncPurged} where pushed = 0 order by block_id`)
+    .all() as { block_id: string }[]
+  return rows.map((r) => r.block_id)
+}
+
+/** 全量墓碑（快照清单与入站过滤用）；按 id 排序 */
+export function purgedIds(db: Db): string[] {
+  const rows = db.prepare(`select block_id from ${DB_TABLES.syncPurged} order by block_id`).all() as {
+    block_id: string
+  }[]
+  return rows.map((r) => r.block_id)
+}
+
+/** 把一批墓碑标记为「已发出去」（PUT 成功后的同一笔写回） */
+export function markPurgedPushed(db: Db, ids: readonly string[]): void {
+  if (ids.length === 0) return
+  const stmt = db.prepare(`update ${DB_TABLES.syncPurged} set pushed = 1 where block_id = ?`)
+  for (const id of ids) if (id !== '') stmt.run(id)
+}
+
+/** 记下含墓碑的包坐标（本设备写出的 / 远端收到的）；截断永不删它们 */
+export function markPurgePacks(db: Db, coords: readonly { dev: string; seq: number }[]): void {
+  if (coords.length === 0) return
+  const stmt = db.prepare(
+    `insert into ${DB_TABLES.syncPurgePack} (device_id, seq) values (?, ?)
+     on conflict(device_id, seq) do nothing`,
+  )
+  for (const c of coords) if (c.dev !== '' && Number.isInteger(c.seq) && c.seq >= 1) stmt.run(c.dev, c.seq)
+}
+
+/** 已知含墓碑的包坐标（截断的保留集；快照清单也带这一列） */
+export function purgedPacks(db: Db): { dev: string; seq: number }[] {
+  const rows = db.prepare(`select device_id, seq from ${DB_TABLES.syncPurgePack} order by device_id, seq`).all() as {
+    device_id: string
+    seq: number
+  }[]
+  return rows.map((r) => ({ dev: r.device_id, seq: r.seq }))
+}
+
 /** 读本设备的 HLC 水位；从没写过 ⇒ 零 */
 export function readClock(db: Db): HlcState {
   const row = db.prepare(`select wall, counter from ${DB_TABLES.syncClock} where id = 1`).get() as
@@ -182,6 +255,7 @@ export function hasBookkeeping(db: Db): boolean {
          (select count(*) from ${DB_TABLES.syncCellVersion}) +
          (select count(*) from ${DB_TABLES.syncPackCtx}) +
          (select count(*) from ${DB_TABLES.syncCursors}) +
+         (select count(*) from ${DB_TABLES.syncPurged}) +
          coalesce((select own_seq from ${DB_TABLES.syncClock} where id = 1), 0) as n`,
     )
     .get() as { n: number } | undefined
@@ -202,6 +276,7 @@ export function clearBookkeeping(db: Db): void {
   db.exec(`delete from ${DB_TABLES.syncPackCtx}`)
   db.exec(`delete from ${DB_TABLES.syncClock}`)
   db.exec(`delete from ${DB_TABLES.syncCursors}`)
+  // 墓碑由 `resetDirty` 一起清（同一份「换世代就换内容」的口径）
 }
 
 /**

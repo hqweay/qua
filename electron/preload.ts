@@ -231,6 +231,7 @@ const qua = {
   syncStoreDeleteMany: (names: string[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-delete-many', names),
   syncBookLoad: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/book-load'),
   syncBookCtxs: (pairs: { dev: string; seq: number }[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/book-ctxs', pairs),
+  syncSubtreeIds: (ids: string[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/subtree-ids', ids),
   syncBookFlush: (delta: unknown): Promise<unknown> => ipcRenderer.invoke('qua:sync/book-flush', delta),
   /** 快照恢复待办：fork 出来的新库第一轮同步读它（`bootstrap({ name })` 后清） */
   syncRestorePending: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/restore-pending'),

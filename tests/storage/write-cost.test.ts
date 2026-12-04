@@ -123,3 +123,17 @@ test('撤销：小库与大库的落盘行数**相同**（撤销不再整库重�
   assert.equal(small, large, `撤销的 Block 行数必须与库体量无关：10 块 ⇒ ${small} 行，400 块 ⇒ ${large} 行`)
   assert.ok(small > 0, '撤销确实写了东西（不是零行假绿）')
 })
+
+test('门面：purge 墓碑只随增量批走；整份替换不消费它', async () => {
+  const { port, batch } = capturePort('rows')
+  const store = createWorkspaceStore(port)
+  await store.commit(ws(), [], { purged: ['gone-1'] })
+  assert.deepEqual(batch()!.purged, ['gone-1'], '增量批次带上墓碑（同一事务落库）')
+
+  await store.commit(ws(), [], { replace: true, purged: ['gone-1'] })
+  assert.equal(batch()!.purged, undefined, '替换写的是模型；墓碑是历史，留给下一次增量')
+
+  // 没有墓碑的批次不带这个字段（不是空数组）
+  await store.commit(ws(), [])
+  assert.equal(batch()!.purged, undefined)
+})

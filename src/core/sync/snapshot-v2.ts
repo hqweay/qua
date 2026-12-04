@@ -85,6 +85,19 @@ export interface SnapshotManifest {
   roots: SnapshotRoot[]
   totalCells: number
   totalBytes: number
+  /**
+   * **全量 purge 墓碑**（排序去重）。快照是冷启动的完整基线，墓碑也必须全量——
+   * 旧日志截断后，新设备就再也学不到这些 id 已经终结。
+   */
+  purged?: string[]
+  /**
+   * **含墓碑的包坐标**（`{dev, seq}`）：截断永不删这些包。
+   *
+   * 为什么清单要带它：截断按 429 的口径**不读包体**（只信快照年龄），所以
+   * 「哪些包里有墓碑」只能由写过/收到过它的设备记下来，再随清单传给读清单的设备。
+   * 没有它，离线设备补墓碑的那几个包会被当成普通旧包删掉。
+   */
+  purgePacks?: { dev: string; seq: number }[]
   /** 用户给这次快照起的名字（自动基线没有） */
   label?: string
 }
@@ -98,6 +111,13 @@ export interface SnapshotPage {
 /** manifest 的对象名（唯一对象；AAD 绑 dev/seq） */
 export function manifestName(dev: string, seq: number): string {
   return `snapshots/${dev}/${String(seq).padStart(12, '0')}/manifest`
+}
+
+/** 清单里的 purge 包坐标：形状坏 ⇒ 整列当没有（不让坏字段炸整份清单） */
+function isPurgePackCoord(v: unknown): boolean {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false
+  const o = v as Record<string, unknown>
+  return typeof o.dev === 'string' && o.dev !== '' && typeof o.seq === 'number' && Number.isInteger(o.seq) && o.seq >= 1
 }
 
 /** 名字 → `{dev, seq}`；不是 v2 manifest ⇒ `null`（旧单对象名字会被忽略） */
@@ -218,6 +238,12 @@ export function parseManifest(bytes: Uint8Array): SnapshotManifest | null {
       totalCells,
       totalBytes,
       ...(typeof o.label === 'string' && o.label !== '' ? { label: o.label } : {}),
+      ...(Array.isArray(o.purged) && o.purged.every((x) => typeof x === 'string' && x !== '')
+        ? { purged: o.purged as string[] }
+        : {}),
+      ...(Array.isArray(o.purgePacks) && o.purgePacks.every(isPurgePackCoord)
+        ? { purgePacks: o.purgePacks as { dev: string; seq: number }[] }
+        : {}),
     }
   } catch {
     return null

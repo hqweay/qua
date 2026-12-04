@@ -453,6 +453,19 @@ export const MIGRATIONS: Migration[] = [
       db.exec(BASE_DDL)
     },
   },
+  {
+    to: 25,
+    up: (db) => {
+      /**
+       * **加 purge 墓碑两张表**（`sync_purged`／`sync_purge_pack`）。
+       *
+       * 只加表、不动内容；两张都是同步层推导物（丢了只退化成「对端留鬼影」，
+       * 不影响任何内容行）。升级前已经发生的 purge 无法补发——信息在旧版本写入时
+       * 就丢了，这一点如实登记在决策里。
+       */
+      db.exec(BASE_DDL)
+    },
+  },
 ]
 
 /**

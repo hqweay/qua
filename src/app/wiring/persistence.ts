@@ -129,6 +129,7 @@ export function setupPersistence(deps: PersistenceDeps) {
     replace = false,
     force = false,
     snapshot: { roots: readonly string[]; all: boolean } = { roots: [], all: false },
+    purged: readonly string[] = [],
   ) {
     if (deps.bootState.readOnly && !force) return Promise.resolve({ ok: true as const })
     syncSections()
@@ -138,6 +139,7 @@ export function setupPersistence(deps: PersistenceDeps) {
       replace,
       ...(snapshot.roots.length > 0 ? { snapshotRoots: snapshot.roots } : {}),
       ...(snapshot.all ? { snapshotAll: true } : {}),
+      ...(purged.length > 0 ? { purged } : {}),
     })
   }
 
@@ -173,6 +175,14 @@ export function setupPersistence(deps: PersistenceDeps) {
   let pendingSnapshotAll = false
   /** 期间又置了一次「全量」的代数：在途批次成功时不误清新来的 */
   let snapshotAllGen = 0
+  /**
+   * **还没落库的 purge 墓碑**（与 `pendingOps` 同一生命周期）。
+   *
+   * 为什么单独一格：删除格已经在行里（`exist{purged}` 删行），墓碑是另一个事实
+   * （「这个 id 永久终结」）。保存失败时两者都要重排——只回填 op 不回填墓碑，
+   * 下一次就成了「行删了、墓碑没写」的静默丢删除。
+   */
+  const pendingPurged = new Set<string>()
   /**
    * **最近一次事务的 op**（诊断用，只给 dev 面看）。
    *
@@ -224,10 +234,15 @@ export function setupPersistence(deps: PersistenceDeps) {
     const batchAll = pendingSnapshotAll
     const allGenAtStart = snapshotAllGen
     /**
+     * **替换批次不消费墓碑**：它写的是模型，墓碑是「谁被彻底删过」的历史。
+     * 成功之后若仍有待发墓碑，再排一笔（空 op 的增量只落墓碑）。
+     */
+    /**
      * **整份替换的判据**只剩两条：第一笔 genesis，或者森林被整片换过（换库）。
-     * 零 op 但森林没换（例如只换了落点）⇒ 照常增量，只写 meta 两格。
+     * 零 op 但森林没换（例如只换了落点）⇒ 常增量，只写 meta 两格。
      */
     const replace = first || swapAtStart !== savedSwap
+    const batchPurged = replace ? [] : [...pendingPurged]
     /** 失败收口：只碰还在同一代、且这一批确实属于本库的状态 */
     const onFailure = (error: unknown): void => {
       if (epochAtStart !== epoch) return
@@ -246,7 +261,7 @@ export function setupPersistence(deps: PersistenceDeps) {
       warnSaveFailed(error)
     }
     const p = Promise.resolve()
-      .then(() => persist(batch, replace, false, { roots: batchRoots, all: batchAll }))
+      .then(() => persist(batch, replace, false, { roots: batchRoots, all: batchAll }, batchPurged))
       .then(
         (saved) => {
           // 跨了换库：这一批属于旧库，状态推进与回填都不许碰新库
@@ -261,8 +276,11 @@ export function setupPersistence(deps: PersistenceDeps) {
           }
           for (const r of batchRoots) pendingSnapshotRoots.delete(r)
           if (batchAll && snapshotAllGen === allGenAtStart) pendingSnapshotAll = false
+          for (const id of batchPurged) pendingPurged.delete(id)
           genesis = false
           savedSwap = swapAtStart
+          // 替换批次不消费墓碑；在途期间也可能来了新的：排一笔只落墓碑的增量
+          if (pendingPurged.size > 0) scheduleSave()
           // 落盘期间又攒了 op：再排一批（防抖窗口会把连续编辑并回去）
           if (pendingOps.length > 0) scheduleSave()
           return true
@@ -310,7 +328,7 @@ export function setupPersistence(deps: PersistenceDeps) {
    */
   async function flushSave(): Promise<boolean> {
     if (deps.bootState.readOnly) return false
-    if (pendingOps.length === 0 && !genesis && inFlight === null && saveTimer === null) return true
+    if (pendingOps.length === 0 && pendingPurged.size === 0 && !genesis && inFlight === null && saveTimer === null) return true
     saveNow()
     let ok = true
     while (inFlight) {
@@ -466,9 +484,18 @@ export function setupPersistence(deps: PersistenceDeps) {
      */
     addOps: (
       ops: readonly Op[],
-      opts: { snapshotRoots?: readonly string[]; snapshotAll?: boolean } = {},
+      opts: { snapshotRoots?: readonly string[]; snapshotAll?: boolean; purge?: boolean } = {},
     ) => {
       pendingOps.push(...ops)
+      /**
+       * **只收明确的 purge 意图**：撤销一次插入也产 `exist{purged}`，但那个 id 可重做，
+       * 不能成为永久墓碑。`purge` 由 `purgeTrash` 与引擎的远端 purge 批传入。
+       */
+      if (opts.purge === true) {
+        for (const op of ops) {
+          if (op.e === 'block' && op.op === 'exist' && op.state === 'purged') pendingPurged.add(op.id)
+        }
+      }
       if (opts.snapshotRoots !== undefined) {
         for (const r of opts.snapshotRoots) if (r !== '') pendingSnapshotRoots.add(r)
         if (opts.snapshotAll === true) {
@@ -499,6 +526,7 @@ export function setupPersistence(deps: PersistenceDeps) {
       pendingOps = []
       pendingSnapshotRoots.clear()
       pendingSnapshotAll = false
+      pendingPurged.clear()
       snapshotAllGen++
       epoch++
       saveQueued = false

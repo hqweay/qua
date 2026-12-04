@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
 import { canWriteText } from '../src/core/model/types.ts'
 import { normalizeOrds } from '../src/core/model/order.ts'
+import { parseManifest, parseManifestName } from '../src/core/sync/snapshot-v2.ts'
 import { walkForest } from '../src/core/model/walk.ts'
 import { textRuns } from '../src/core/model/runs.ts'
 import { applyOps, forestFingerprint } from '../src/core/kb/diff.ts'
@@ -126,6 +127,17 @@ class MemoryBook implements SyncBookkeeping {
   private readonly ctx = new Map<string, PackCtx>()
   private readonly versions = new Map<string, CellVersion>()
   private readonly hashes = new Map<string, string>()
+  /** purge 墓碑（测试里的本地清空 / 远端学到的）：pushed 与 pending 分开，和真实现同形 */
+  private readonly purgedIds = new Set<string>()
+  private readonly purgedPending = new Set<string>()
+  private readonly purgePackCoords: { dev: string; seq: number }[] = []
+  /** 测试专用：模拟一次**本地**清空回收站（引擎从 `pendingPurged` 取它随包发） */
+  notePurged(ids: readonly string[]): void {
+    for (const id of ids) {
+      this.purgedIds.add(id)
+      this.purgedPending.add(id)
+    }
+  }
   private own = 0
   private clock: { wall: number; counter: number } = { wall: 0, counter: 0 }
   async load(): Promise<BookkeepingSnapshot> {
@@ -145,6 +157,9 @@ class MemoryBook implements SyncBookkeeping {
       ownSeq: () => this.own,
       hlc: () => ({ ...this.clock }),
       logBytes: () => 0,
+      purged: () => new Set(this.purgedIds),
+      pendingPurged: () => [...this.purgedPending].sort(),
+      purgePacks: () => this.purgePackCoords.slice(),
     }
   }
   async ctxsOf(pairs: readonly { dev: string; seq: number }[]): Promise<Map<string, PackCtx>> {
@@ -180,6 +195,14 @@ class MemoryBook implements SyncBookkeeping {
     for (const h of delta.valueHashes) this.hashes.set(h.key, h.hash)
     if (delta.ownSeq !== undefined) this.own = delta.ownSeq
     if (delta.hlc) this.clock = { ...delta.hlc }
+    for (const id of delta.purged ?? []) {
+      this.purgedIds.add(id)
+      this.purgedPending.delete(id)
+    }
+    for (const id of delta.purgeAck ?? []) this.purgedPending.delete(id)
+    for (const p of delta.purgePacks ?? []) {
+      if (!this.purgePackCoords.some((x) => x.dev === p.dev && x.seq === p.seq)) this.purgePackCoords.push(p)
+    }
   }
 }
 
@@ -200,6 +223,17 @@ function localOf(store: BlockStore): LocalLibrary {
       store.apply(ops)
     },
     blockPage: blockPageOf(store),
+    /** 一棵子树的 id（含软删后代）：远端 purge 的级联读面 */
+    subtreeIds: async (ids) => {
+      const l = store.undoLookup()
+      const out = new Set<string>()
+      for (const id of ids) {
+        const b = l.get(id)
+        if (!b) continue
+        walkForest([b], (x) => out.add(x.id), { includeDeleted: true })
+      }
+      return [...out]
+    },
     /** 测试夹具的模型就是整库：预取是 no-op；落盘是内存，恒成功 */
     ensure: async () => {},
     flush: async () => true,
@@ -566,4 +600,150 @@ test('格的 seq 等于包的 seq（否则「谁看到过谁」全错）', async
     }
   }
   assert.deepEqual(seen.sort(), [1, 2], '两轮的包序号必须是 1 和 2')
+})
+
+
+/* ---------------- purge：彻底删除是库级事实（决策 428 / S1–S5） ---------------- */
+
+/** 解一个远端包（真加密） */
+function decodedPack(remote: MemoryStore, rootKey: Uint8Array, name: string): Pack {
+  const parsed = parsePackName(name)!
+  const r = open(deriveSubkeys(rootKey), 'pack', 1, remote.raw(name)!, { dev: parsed.dev, seq: parsed.seq })
+  assert.equal(r.ok, true)
+  return JSON.parse(new TextDecoder().decode((r as { plain: Uint8Array }).plain)) as Pack
+}
+
+/** 直接改一台设备的模型并宣布（测试里不需要事务的编辑语义） */
+function applyRaw(store: BlockStore, ops: readonly Op[]): void {
+  applyOps(store.blocks, ops, store.undoLookup())
+  store.apply(ops)
+}
+
+/** 在 A 上软删 `id`，同步到 B（B 得到「回收站里的鬼影」） */
+async function ghostOnB(a: ReturnType<typeof device>, b: ReturnType<typeof device>): Promise<void> {
+  a.kb.tx((tx) => tx.remove('b1'))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await b.engine.pull()
+  assert.ok(b.store.undoLookup().get('b1'), '前置：B 上有一份可恢复的软删块')
+}
+
+/** 在 A 上清空回收站（不推）；墓碑进 A 的簿记 */
+function purgeOnA(a: ReturnType<typeof device>): string[] {
+  const ops = a.kb.purgeTrash(['b1'])
+  const ids = ops.map((o) => o.id)
+  assert.ok(ids.includes('b1'))
+  a.book.notePurged(ids)
+  return ids
+}
+
+test('purge：A 清空回收站 → B 拉后块消失；包里 cells 为空、带墓碑', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+  await ghostOnB(a, b)
+  purgeOnA(a)
+
+  const pushed = await pushAll(a.engine, a.store, () => a.clock.tick())
+  assert.equal(pushed.cells, 0, 'purge 之后没有要发的格')
+  assert.equal(pushed.purged, 1)
+  const pack = decodedPack(remote, rootKey, remote.packs().at(-1)!)
+  assert.deepEqual(pack.purged, ['b1'])
+  assert.deepEqual(pack.cells, [])
+
+  await b.engine.pull()
+  assert.equal(b.store.undoLookup().get('b1'), undefined, 'B 上不该再留下鬼影')
+})
+
+test('purge：B 先恢复并新建子块，A 拉 B 的包 ⇒ 不复活、不炸（S2/S5）', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+  await ghostOnB(a, b)
+  purgeOnA(a)
+
+  // B（还不知道被 purge）恢复 b1 并挂一个新子块
+  applyRaw(b.store, [{ e: 'block', id: 'b1', op: 'exist', state: 'present', at: 2 }])
+  const ghost = b.store.undoLookup().get('b1')!
+  ghost.children.push({ ...mkBlock('新子块', { created: 5, modified: 5 }), id: 'new1' })
+  await pushAll(b.engine, b.store, () => b.clock.tick())
+
+  // A 拉：整包被墓碑过滤，不许抛、也不许复活
+  const before = a.store.blocks.length
+  const pulled = await a.engine.pull()
+  assert.equal(pulled.ops, 0, '墓碑下的格应全部丢弃')
+  assert.equal(a.store.undoLookup().get('b1'), undefined, '身份不许复活')
+  assert.equal(a.store.undoLookup().get('new1'), undefined, '挂在新墓碑下的子块也不许出现')
+  assert.equal(a.store.blocks.length, before, '模型规模不变')
+})
+
+test('purge：B 只恢复（不移动）再推，A 拉后不复活（S3）', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+  await ghostOnB(a, b)
+  purgeOnA(a)
+
+  applyRaw(b.store, [{ e: 'block', id: 'b1', op: 'exist', state: 'present', at: 2 }])
+  await pushAll(b.engine, b.store, () => b.clock.tick())
+
+  const pulled = await a.engine.pull()
+  assert.equal(pulled.ops, 0)
+  assert.equal(a.store.undoLookup().get('b1'), undefined)
+})
+
+test('purge：新设备 bootstrap（快照 ＋ 尾巴）无鬼影；快照清单带墓碑', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  a.kb.tx((tx) => tx.remove('b1'))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  purgeOnA(a)
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  const snap = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+
+  const forestC = new BlockStore([])
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC })
+  const r = await c.engine.bootstrap()
+  assert.equal(r.snapshot, true)
+  assert.equal(forestC.undoLookup().get('b1'), undefined, '冷启动不许把已终结的 id 装回来')
+
+  // 清单带全量墓碑与 purge 包坐标（截断靠它保住载体）
+  const meta = parseManifestName(snap.name)!
+  const opened = open(deriveSubkeys(rootKey), 'snapshot', 1, remote.raw(snap.name)!, { dev: meta.dev, seq: meta.seq })
+  assert.equal(opened.ok, true)
+  const m = parseManifest((opened as { plain: Uint8Array }).plain)!
+  assert.ok(m, 'manifest 必须能解析')
+  assert.deepEqual(m.purged, ['b1'])
+  assert.equal(m.purgePacks?.length, 1, '清单要知道哪个包带着墓碑')
+})
+
+test('purge：截断保留含墓碑的包，删掉普通旧包', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  a.kb.tx((tx) => tx.remove('b1'))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  purgeOnA(a)
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+
+  // 含墓碑的包：解开看哪个包的 `purged` 非空（不依赖簿记内部字段）
+  const withPurged = remote.packs().filter((n) => (decodedPack(remote, rootKey, n).purged?.length ?? 0) > 0)
+  assert.equal(withPurged.length, 1)
+  const name = withPurged[0]!
+  const r = await a.engine.truncate({ graceMs: 0 })
+  assert.ok(r.deleted.length > 0, '普通旧包该删')
+  assert.equal(r.deleted.includes(name), false, '含墓碑的包永不截断')
+  assert.ok(remote.packs().includes(name))
 })

@@ -69,7 +69,16 @@ function fakeBridge(replies: {
     },
     async syncBookLoad() {
       calls.push('bookLoad')
-      return replies.bookLoad?.() ?? { ok: true, cursors: { a: 1 }, logBytes: 42 }
+      return (
+        replies.bookLoad?.() ?? {
+          ok: true,
+          cursors: { a: 1 },
+          logBytes: 42,
+          purged: ['gone'],
+          pendingPurged: ['gone2'],
+          purgePacks: [{ dev: 'a', seq: 2 }],
+        }
+      )
     },
     async syncBookCtxs(pairs) {
       calls.push('bookCtxs')
@@ -105,6 +114,9 @@ test('簿记：load 只读「小半份」；格版本/值哈希/包游标按需�
   assert.equal(calls.length, 1, '只一次往返')
   assert.deepEqual(snap.cursors(), { a: 1 })
   assert.equal(snap.logBytes(), 42)
+  assert.deepEqual([...snap.purged()], ['gone'], '全量墓碑随「小半份」读（快照/合并过滤）')
+  assert.deepEqual(snap.pendingPurged(), ['gone2'], '待发墓碑随 push 走')
+  assert.deepEqual(snap.purgePacks(), [{ dev: 'a', seq: 2 }], '截断保留集的坐标')
   assert.equal(
     (snap as unknown as { versionOf?: unknown }).versionOf,
     undefined,

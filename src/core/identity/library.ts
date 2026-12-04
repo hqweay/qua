@@ -86,12 +86,15 @@ export const LIBRARY_FORMAT = 1
  * v24 给 `sync_cell_version` 加 `(dev, seq)` 索引：包的**因果上下文**改成按 carrier
  * 惰性取（`ctxsOf`），剪枝包游标也按同一坐标问「有没有活格版本引用它」。
  * 只加索引、不动内容；索引由内容重建，可丢。
+ * v25 加 **purge 墓碑两张表**（`sync_purged`／`sync_purge_pack`）：彻底删除成为库级事实，
+ * 随包与快照清单传播；两张都是同步层推导物（丢了只退化成「对端留鬼影」的下线，
+ * 不影响内容行）。只加表、不搬内容。
  *
  * **不写数据迁移**：原型不做旧数据迁移，旧库作废重 seed（`judgeDbVersion` 判到
  * `migrate` 时跑 `MIGRATIONS` 里那一步**只丢旧形状、不搬数据**的 DDL）。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 24
+export const DB_SCHEMA_VERSION = 25
 
 /**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。
@@ -235,6 +238,23 @@ export const DB_TABLES = {
    * 合成包行会把一个不存在的包塞进因果表，反而污染合并。
    */
   syncCursors: 'sync_cursors',
+  /**
+   * **purge 墓碑**（`block_id` 主键）：彻底删除的 id 集合，只增、永不复活。
+   *
+   * 为什么它是库级事实而不是本地动作：`exist` 是 LWW 寄存器，后来的 `present` 会翻案；
+   * 而 purge 必须不可翻案。它也不能由「所有 `exist{purged}` op」反推——撤销一次插入
+   * 也产同一种 op，但那个 id 可重做。写入源只有**明确的 purge 意图**（`purgeTrash`
+   * 与远端包里的 `purged`）。`pushed=0` ＝ 还没随包发出去。
+   */
+  syncPurged: 'sync_purged',
+  /**
+   * **含墓碑的包坐标**（`PK(device_id, seq)`）：截断时这些包永不删除。
+   *
+   * 为什么需要记：截断按 429 的要求**不读包体**（只信快照年龄），所以不能现场查
+   * 「这个包有没有 purged」。而离线设备补墓碑靠的正是 purge 包；快照清单也带这一列，
+   * 于是读清单的设备与写过包的设备都不会误删它。
+   */
+  syncPurgePack: 'sync_purge_pack',
   /**
    * 资产元信息：一行一份字节（`hash` 是主键，也是正文里引用的地址）。
    *

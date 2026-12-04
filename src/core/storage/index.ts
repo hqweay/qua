@@ -53,7 +53,7 @@ export interface WorkspaceStore {
   commit: (
     ws: Workspace,
     ops: readonly Op[],
-    opts?: { replace?: boolean; snapshotRoots?: readonly string[]; snapshotAll?: boolean },
+    opts?: { replace?: boolean; snapshotRoots?: readonly string[]; snapshotAll?: boolean; purged?: readonly string[] },
   ) => Promise<{ ok: true } | { ok: false; error: unknown }>
   /**
    * **派生行的批量落盘**（流式重建用）：与常规提交共用一条串行队列，但不产 op、
@@ -146,6 +146,11 @@ export function createWorkspaceStore(port: StoragePort, fts?: FtsCommitSource, h
          */
         if (port.consumes === 'rows') {
           batch.replace = replace
+          /**
+           * **墓碑只随增量批次落**（整份替换不消费）：替换写的是模型，墓碑是「谁被彻底删过」
+           * 的历史，不能被一次整份写入抹掉；调用方把它留给下一次增量。
+           */
+          if (!replace && opts.purged !== undefined && opts.purged.length > 0) batch.purged = [...opts.purged]
           batch.writes = replace ? workspaceToRowWrites(ws) : rowWritesFor(ws, ops)
           /**
            * **派生关系行与内容行同一批**（层 2）： prune 在前、upsert 在后，

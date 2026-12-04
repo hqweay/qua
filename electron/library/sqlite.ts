@@ -51,6 +51,7 @@ import { DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
 import { MIGRATIONS, type Migration } from './migrations.ts'
 import { readMeta, writeMeta } from './meta.ts'
 import { dirtyBlockIdsOfWrites, markDirty, markSnapshotDirty, resetDirty, setSnapshotAll } from './dirty.ts'
+import { markPurged } from './sync-store.ts'
 
 export type Db = DatabaseSync
 
@@ -492,10 +493,16 @@ export function applyRowWrites(
     snapshotRoots?: readonly string[]
     /** 这一笔之后必须全量快照（整份替换） */
     snapshotAll?: boolean
+    /**
+     * **这一批要落的 purge 墓碑**（只有明确的 purge 意图：清空回收站 / 远端 `pack.purged`）。
+     * 与行写入同一个事务：崩溃不会留下「行删了、墓碑没写」的半状态。
+     */
+    purged?: readonly string[]
   } = {},
 ): number {
   const plans = opts.plans ?? []
-  if (writes.length === 0 && plans.length === 0) return 0
+  const purged = opts.purged ?? []
+  if (writes.length === 0 && plans.length === 0 && purged.length === 0) return 0
   let changed = 0
   inTransaction(db, () => {
     for (const w of writes) changed += runWrite(db, w)
@@ -513,6 +520,11 @@ export function applyRowWrites(
      * 行写入是内容变化的唯一入口，所以这一句不会被未来的写路径绕过。
      */
     markDirty(db, dirtyBlockIdsOfWrites(writes), Date.now())
+    /**
+     * **墓碑与行写入同一个事务**（D3）。同时清掉这些块的格版本：行已经没了，
+     * 哈希差集不再需要它们。`pushed=0` ＝ 等着随下一个包发出去。
+     */
+    if (purged.length > 0) markPurged(db, purged, Date.now())
     if (opts.snapshotAll === true) setSnapshotAll(db)
     if (opts.snapshotRoots !== undefined) markSnapshotDirty(db, opts.snapshotRoots, Date.now())
   })

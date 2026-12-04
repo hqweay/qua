@@ -21,9 +21,15 @@ import { deriveSubkeys, initCrypto, open, sealContent, sealUnique } from './enve
 import type { S3Store } from './s3-store.ts'
 import {
   cellVersionStore,
+  markPurgePacks,
+  markPurged,
+  markPurgedPushed,
   packCtxLookup,
   packCtxOf,
+  pendingPurged,
   prunePackCtx,
+  purgedIds,
+  purgedPacks,
   readCursors,
   readClock,
   readOwnSeq,
@@ -252,6 +258,10 @@ export function handleBookLoad(deps: SyncIpcDeps): unknown {
     ownSeq: readOwnSeq(deps.db),
     hlc: readClock(deps.db),
     logBytes: readDirtyState(deps.db).logBytes,
+    // purge 墓碑：全量（合并过滤/快照）、待发（push）、含墓碑的包坐标（截断保留集）
+    purged: purgedIds(deps.db),
+    pendingPurged: pendingPurged(deps.db),
+    purgePacks: purgedPacks(deps.db),
   }
 }
 
@@ -339,6 +349,25 @@ export function handleBookFlush(deps: SyncIpcDeps, deltaRaw: unknown): unknown {
   const logBytes =
     typeof delta.logBytes === 'number' && Number.isFinite(delta.logBytes) && delta.logBytes >= 0 ? delta.logBytes : undefined
   const snapshotDone = delta.snapshotDone === true
+  const purgedRaw = delta.purged
+  const purged = Array.isArray(purgedRaw)
+    ? purgedRaw.filter((x): x is string => typeof x === 'string' && x !== '')
+    : []
+  const purgeAckRaw = delta.purgeAck
+  const purgeAck = Array.isArray(purgeAckRaw)
+    ? purgeAckRaw.filter((x): x is string => typeof x === 'string' && x !== '')
+    : []
+  const purgePacksRaw = delta.purgePacks
+  const purgePacks: { dev: string; seq: number }[] = []
+  if (Array.isArray(purgePacksRaw)) {
+    for (const x of purgePacksRaw) {
+      if (x === null || typeof x !== 'object') continue
+      const o = x as Record<string, unknown>
+      if (typeof o.dev === 'string' && o.dev !== '' && typeof o.seq === 'number' && Number.isInteger(o.seq) && o.seq >= 1) {
+        purgePacks.push({ dev: o.dev, seq: o.seq })
+      }
+    }
+  }
   let cursors: PackCtx | null = null
   if (delta.cursors !== null && typeof delta.cursors === 'object' && !Array.isArray(delta.cursors)) {
     const bag: Record<string, number> = {}
@@ -374,6 +403,10 @@ export function handleBookFlush(deps: SyncIpcDeps, deltaRaw: unknown): unknown {
     if (dirtyAck !== undefined) ackDirty(deps.db, dirtyAck)
     if (logBytes !== undefined) writeLogBytes(deps.db, logBytes)
     if (cursors !== null) writeStartCursors(deps.db, cursors)
+    // purge 墓碑：收到的记为已发过（不再转发）；发出去的本轮置 pushed=1；坐标进保留集
+    if (purged.length > 0) markPurged(deps.db, purged, Date.now(), 1)
+    if (purgeAck.length > 0) markPurgedPushed(deps.db, purgeAck)
+    if (purgePacks.length > 0) markPurgePacks(deps.db, purgePacks)
     let pruned = 0
     if (snapshotDone) {
       clearSnapshotDirty(deps.db)

@@ -11,9 +11,28 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { openLibraryDb } from '../electron/library/sqlite.ts'
-import { cellVersionStore, clearBookkeeping, hasBookkeeping, packCtxLookup, packCtxOf, prunePackCtx, readClock, readCursors, readOwnSeq, writeClock, writeOwnSeq, writePackCtx } from '../electron/library/sync-store.ts'
-import { hashesOfBlocks, versionsOf } from '../electron/library/dirty.ts'
+import { applyRowWrites, openLibraryDb } from '../electron/library/sqlite.ts'
+import {
+  cellVersionStore,
+  clearBookkeeping,
+  hasBookkeeping,
+  markPurgePacks,
+  markPurged,
+  markPurgedPushed,
+  packCtxLookup,
+  packCtxOf,
+  pendingPurged,
+  prunePackCtx,
+  purgedIds,
+  purgedPacks,
+  readClock,
+  readCursors,
+  readOwnSeq,
+  writeClock,
+  writeOwnSeq,
+  writePackCtx,
+} from '../electron/library/sync-store.ts'
+import { hashesOfBlocks, markDirty, resetDirty, takeDirty, versionsOf } from '../electron/library/dirty.ts'
 import { handleBookFlush, handleBookLoad } from '../electron/sync/ipc-handlers.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import type { Db } from '../electron/library/sqlite.ts'
@@ -249,5 +268,78 @@ test('book flush 带 snapshotDone ⇒ 顺带剪枝（同一事务）', () => {
   assert.equal((r as { pruned: number }).pruned, 1)
   assert.equal(packCtxLookup(db)('a', 1), undefined, '快照成功后死重被清')
   assert.deepEqual(readCursors(db), { a: 2 })
+  db.close()
+})
+
+test('purge 墓碑：清格版本、pending→pushed 单调、包坐标可查', () => {
+  const file = tmpDb()
+  const db = opened(file)
+  const vs = cellVersionStore(db)
+  vs.set('b:x#content', { hlc: { wall: 1, counter: 0, dev: 'a' }, seq: 1 }, 'h')
+  vs.flush()
+
+  markPurged(db, ['x'], 1000)
+  assert.deepEqual(pendingPurged(db), ['x'], '还没发出去')
+  assert.deepEqual(purgedIds(db), ['x'])
+  assert.deepEqual(hashesOfBlocks(db, ['x']), [], '行没了，格版本/哈希也清掉')
+  assert.deepEqual(versionsOf(db, ['b:x#content']), [])
+
+  markPurgedPushed(db, ['x'])
+  assert.deepEqual(pendingPurged(db), [], '发出去之后不再重发')
+
+  // 单调：远端再报一次（pushed=1）或用更早的 at 写，都不会让它退回待发
+  markPurged(db, ['x'], 500, 0)
+  assert.deepEqual(pendingPurged(db), [], 'pushed 不能被普通写降回 0')
+
+  markPurgePacks(db, [{ dev: 'a', seq: 3 }])
+  assert.deepEqual(purgedPacks(db), [{ dev: 'a', seq: 3 }])
+  db.close()
+})
+
+test('purge 墓碑：takeDirty 排除它；resetDirty/clearBookkeeping 清空它', () => {
+  const file = tmpDb()
+  const db = opened(file)
+  markDirty(db, ['x', 'y'], 1000)
+  markPurged(db, ['x'], 1000)
+  const dirty = takeDirty(db)
+  assert.deepEqual(dirty.ids, ['y'], '墓碑 id 的行已经没了，不进 push 考察集')
+
+  resetDirty(db)
+  assert.deepEqual(purgedIds(db), [])
+  assert.deepEqual(purgedPacks(db), [])
+  assert.equal(hasBookkeeping(db), false)
+  db.close()
+})
+
+test('book flush：收到的墓碑记 pushed=1；purgeAck 置已发；包坐标进保留集', () => {
+  const file = tmpDb()
+  const db = opened(file)
+  writePackCtx(db, 'a', 1, {})
+  const r1 = handleBookFlush(
+    { db, store: () => null, rootKey: () => null, keyState: () => null },
+    { purged: ['x'], purgePacks: [{ dev: 'a', seq: 2 }] },
+  )
+  assert.equal((r1 as { ok: boolean }).ok, true)
+  assert.deepEqual(purgedIds(db), ['x'])
+  assert.deepEqual(pendingPurged(db), [], '收到即视为已发过')
+  assert.deepEqual(purgedPacks(db), [{ dev: 'a', seq: 2 }])
+
+  markPurged(db, ['z'], 1000, 0)
+  assert.deepEqual(pendingPurged(db), ['z'])
+  handleBookFlush({ db, store: () => null, rootKey: () => null, keyState: () => null }, { purgeAck: ['z'] })
+  assert.deepEqual(pendingPurged(db), [])
+  db.close()
+})
+
+test('行写入路径：purged 与行同一个事务（空行批也能落墓碑）', () => {
+  const file = tmpDb()
+  const db = opened(file)
+  const vs = cellVersionStore(db)
+  vs.set('b:z#content', { hlc: { wall: 1, counter: 0, dev: 'a' }, seq: 1 }, 'h')
+  vs.flush()
+
+  applyRowWrites(db, [], { purged: ['z'] })
+  assert.deepEqual(pendingPurged(db), ['z'], '没有行写入也要落墓碑（清空回收站的一批通常就没有行）')
+  assert.deepEqual(hashesOfBlocks(db, ['z']), [], '同事务清掉该块的格版本')
   db.close()
 })

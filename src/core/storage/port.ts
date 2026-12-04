@@ -52,6 +52,11 @@ export interface CommitBatch {
   /** 这批 op 动过的块的行（只有 `consumes: 'rows'` 的适配器要；编码见 `db-rows.ts`） */
   writes?: RowWrite[]
   /**
+   * **这批要落的 purge 墓碑**（只由明确的 purge 意图给，不从 `exist{purged}` op 反推：
+   * 撤销一次插入也产同一种 op，但那个 id 可重做）。行写入与墓碑同一个事务。
+   */
+  purged?: readonly string[]
+  /**
    * **派生表的整片改写计划**（前缀改写／清除／hidden 重算）：与 `writes` 同一个事务、
    * 在行之后执行（`recomputeHidden` 读的 `deleted` 必须是这批已经落盘的值）。
    *

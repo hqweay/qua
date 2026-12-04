@@ -119,6 +119,17 @@ class MemoryBook implements SyncBookkeeping {
   private readonly ctx = new Map<string, PackCtx>()
   private readonly versions = new Map<string, CellVersion>()
   private readonly hashes = new Map<string, string>()
+  /** purge 墓碑（测试里的本地清空 / 远端学到的）：pushed 与 pending 分开，和真实现同形 */
+  private readonly purgedIds = new Set<string>()
+  private readonly purgedPending = new Set<string>()
+  private readonly purgePackCoords: { dev: string; seq: number }[] = []
+  /** 测试专用：模拟一次**本地**清空回收站（引擎从 `pendingPurged` 取它随包发） */
+  notePurged(ids: readonly string[]): void {
+    for (const id of ids) {
+      this.purgedIds.add(id)
+      this.purgedPending.add(id)
+    }
+  }
   private own = 0
   private clock: { wall: number; counter: number } = { wall: 0, counter: 0 }
   async load(): Promise<BookkeepingSnapshot> {
@@ -141,6 +152,9 @@ class MemoryBook implements SyncBookkeeping {
       ownSeq: () => this.own,
       hlc: () => ({ ...this.clock }),
       logBytes: () => 0,
+      purged: () => new Set(this.purgedIds),
+      pendingPurged: () => [...this.purgedPending].sort(),
+      purgePacks: () => this.purgePackCoords.slice(),
     }
   }
   async ctxsOf(pairs: readonly { dev: string; seq: number }[]): Promise<Map<string, PackCtx>> {
@@ -176,6 +190,14 @@ class MemoryBook implements SyncBookkeeping {
     for (const h of delta.valueHashes) this.hashes.set(h.key, h.hash)
     if (delta.ownSeq !== undefined) this.own = delta.ownSeq
     if (delta.hlc) this.clock = { ...delta.hlc }
+    for (const id of delta.purged ?? []) {
+      this.purgedIds.add(id)
+      this.purgedPending.delete(id)
+    }
+    for (const id of delta.purgeAck ?? []) this.purgedPending.delete(id)
+    for (const p of delta.purgePacks ?? []) {
+      if (!this.purgePackCoords.some((x) => x.dev === p.dev && x.seq === p.seq)) this.purgePackCoords.push(p)
+    }
     if (delta.cursors) {
       for (const [dev, n] of Object.entries(delta.cursors)) {
         this.start.set(dev, Math.max(this.start.get(dev) ?? 0, n))

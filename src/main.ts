@@ -2157,7 +2157,7 @@ function buildSyncEngine(
         const l = blocks.undoLookup()
         return { block: l.get(id), parent: l.parentOf(id) }
       },
-      apply: (ops) => {
+      apply: (ops, opts) => {
         if (ops.length === 0) return
         /** purge 的旧 root 只有前态知道；普通编辑/新块也由它一并算出 */
         const snapRoots = snapshotRootsOfOps(ops, blocks.undoLookup())
@@ -2181,11 +2181,21 @@ function buildSyncEngine(
           }
           if (hit.length > 0) onBlocks(hit)
         }
-        addOps(ops, { snapshotRoots: snapRoots.roots, snapshotAll: snapRoots.all })
+        addOps(ops, { snapshotRoots: snapRoots.roots, snapshotAll: snapRoots.all, purge: opts?.purge })
         scheduleSave()
       },
       /** 引擎推进包游标前会等它：落盘失败 ⇒ 这一轮 pull 失败、游标不动 */
       flush: () => flushSave(),
+      /**
+       * **一棵子树的 id（含已软删的后代）**：远端 purge 要级联到本地多出来的后代，
+       * 否则它们的行会变成「父行删了、自己还在」的孤儿（与本地 `purgeTrash` 同一个洞）。
+       */
+      subtreeIds: async (ids) => {
+        if (!bridge.syncSubtreeIds || ids.length === 0) return []
+        const r = (await bridge.syncSubtreeIds([...ids])) as { ok?: boolean; ids?: unknown } | undefined
+        if (r?.ok !== true || !Array.isArray(r.ids)) throw new Error('sync: subtree read failed')
+        return r.ids.filter((x): x is string => typeof x === 'string' && x !== '')
+      },
       /**
        * **分页枚举块**（首同步／全量／快照）：按结构序（父先于子）切页，
        * 每页用 `readSyncEntries` 取「块＋落点」。`next=null` ＝ 到底。
@@ -3036,7 +3046,11 @@ const app: App = {
       const snapRoots = snapshotRootsOfIds(ids, blocks.undoLookup())
       const ops = kb.purgeTrash(ids)
       if (ops.length === 0) return
-      addOps(ops, { snapshotRoots: snapRoots.roots, snapshotAll: snapRoots.all })
+      /**
+       * **明确的 purge 意图**：这些 id 成为只增墓碑（`{purge:true}`），
+       * 与行删除同一个事务落库并随下一个包传给其他设备。
+       */
+      addOps(ops, { snapshotRoots: snapRoots.roots, snapshotAll: snapRoots.all, purge: true })
       scheduleSave()
       app.toast(t('ui.toast.trashPurged', { count: String(ops.length) }))
     })

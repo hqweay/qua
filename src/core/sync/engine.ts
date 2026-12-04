@@ -179,6 +179,12 @@ export interface BookkeepingSnapshot {
   hlc(): HlcState
   /** 自上次快照以来推出去的明文包字节（跨引擎实例；`shouldSnapshot` 的输入） */
   logBytes(): number
+  /** **全量 purge 墓碑**（本地已知的永久删除 id）：合并过滤 + 快照全量 */
+  purged(): ReadonlySet<string>
+  /** **还没随包发出去的墓碑**（push 每轮带走） */
+  pendingPurged(): readonly string[]
+  /** **已知含墓碑的包坐标**（截断的保留集；快照清单也带这一列） */
+  purgePacks(): readonly { dev: string; seq: number }[]
 }
 
 /** 一轮同步要写回的增量（与快照的形状对称：只有新增/变化） */
@@ -204,6 +210,17 @@ export interface BookkeepingDelta {
   cursors?: PackCtx
   /** 快照成功：清脏 root 与「必须全量」标志 */
   snapshotDone?: boolean
+  /**
+   * **收到的墓碑**：记录为「已发过」（pushed=1）。
+   *
+   * 为什么收到也要记：否则本设备会把自己从没产出过的墓碑再转发一遍；更糟的是
+   * 「本机不知道这个 id 已经终结」时，下一次任意写入可能让它复活。
+   */
+  purged?: string[]
+  /** **本设备刚发出去的墓碑**（PUT 成功后同一笔置 pushed=1） */
+  purgeAck?: string[]
+  /** **含墓碑的包坐标**（本设备写出 / 远端收到的；截断永不删它们） */
+  purgePacks?: { dev: string; seq: number }[]
 }
 
 /** **本地库**：引擎需要的全部读面与唯一写面。 */
@@ -220,8 +237,13 @@ export interface LocalLibrary {
   ensure(ids: readonly string[]): Promise<void>
   /** 按 id 读**含软删**的块（`ForestLookup` 的同一条判据） */
   lookup(id: string): LocalBlock
-  /** 应用一批 op（走现有的 `applyOps` ＋ `store.apply`） */
-  apply(ops: readonly Op[]): void
+  /**
+   * 应用一批 op（走现有的 `applyOps` ＋ `store.apply`）。
+   *
+   * `purge: true` 表示这批是**远端墓碑的级联**：落库时要同时记墓碑（只增集合），
+   * 不能按「撤销一次插入」处理（那种 purged 可重做）。
+   */
+  apply(ops: readonly Op[], opts?: { purge?: boolean }): void
   /**
    * **把已应用的 op 落盘**（pull 推进游标前调）。
    *
@@ -248,6 +270,13 @@ export interface LocalLibrary {
    * 干净 root 不该被读——增量快照靠它跳过整棵子树；脏 root 只读自己。
    */
   rootPage?(root: string, after: string | null, limit: number): Promise<{ entries: readonly SyncBlockEntry[]; next: string | null }>
+  /**
+   * **一棵（或多棵）子树的 id**（含已软删的后代）：远端 purge 的级联读面。
+   *
+   * 缺省（测试夹具）⇒ 只清墓碑 id 自己；生产装配必须给（否则本地多出来的后代
+   * 会留成「父行删了、自己还在」的孤儿）。
+   */
+  subtreeIds?(ids: readonly string[]): Promise<readonly string[]>
 }
 
 /** 一块在同步读面上的形状：块 ＋ 它的落点（父已在库里不存在 ⇒ parent=null） */
@@ -293,6 +322,8 @@ export interface PushResult {
   cells: number
   /** 这一个包**明文**的字节数（`pushed: false` 时是 0）——快照判据要用它 */
   bytes: number
+  /** 这个包带走的墓碑数（只有 purge 的一轮 `cells` 为 0） */
+  purged?: number
 }
 
 /** 一次快照的结果：manifest 名字、页数、格数与明文字节数 */
@@ -403,6 +434,13 @@ export class SyncEngine {
    */
   private logBytesSinceSnapshot = 0
   private logBytesRestored = false
+  /**
+   * **本轮已知的墓碑集合**（本地 + 本轮收到）：入站格按它过滤。
+   *
+   * 为什么是实例状态而不是每包重读：一次 pull 会连续应用多个包，后一个包里的格
+   * 可能挂在前一个包刚墓碑掉的父下；不带着走就漏过滤（S5 的 `parent does not exist`）。
+   */
+  private readonly roundPurged = new Set<string>()
 
   constructor(args: {
     store: RemoteStore
@@ -428,6 +466,7 @@ export class SyncEngine {
   private async bookSnapshot(): Promise<BookkeepingSnapshot> {
     if (!this.snap) {
       this.snap = await this.book.load()
+      for (const id of this.snap.purged()) this.roundPurged.add(id)
       if (!this.seqRestored) {
         this.nextSeq = Math.max(this.nextSeq, this.snap.ownSeq() + 1)
         this.seqRestored = true
@@ -470,6 +509,9 @@ export class SyncEngine {
       this.delta.logBytes === undefined &&
       this.delta.cursors === undefined &&
       this.delta.snapshotDone !== true &&
+      this.delta.purged === undefined &&
+      this.delta.purgeAck === undefined &&
+      this.delta.purgePacks === undefined &&
       !hasReadAck
     ) {
       return
@@ -486,6 +528,9 @@ export class SyncEngine {
       ...(this.delta.finishFull === true ? { finishFull: true } : {}),
       ...(this.delta.cursors !== undefined ? { cursors: this.delta.cursors } : {}),
       ...(this.delta.snapshotDone === true ? { snapshotDone: true } : {}),
+      ...(this.delta.purged !== undefined ? { purged: this.delta.purged } : {}),
+      ...(this.delta.purgeAck !== undefined ? { purgeAck: this.delta.purgeAck } : {}),
+      ...(this.delta.purgePacks !== undefined ? { purgePacks: this.delta.purgePacks } : {}),
     })
     this.delta = { packs: [], versions: [], valueHashes: [] }
     this.versionDelta.clear()
@@ -580,8 +625,13 @@ export class SyncEngine {
       return hashes.get(c.key) !== hashOfCell(c.value)
     })
 
+    /**
+     * **待发墓碑随包走，即使这一轮没有格**：purge 之后本来就没有要发的格；
+     * 漏掉「只有墓碑」的那一轮，对端就永远收不到。
+     */
+    const pendingPurged = [...snap.pendingPurged()]
     this.applyAck(input.ack)
-    if (changed.length === 0) {
+    if (changed.length === 0 && pendingPurged.length === 0) {
       // 没有脏格也要写回：时钟水位、脏行确认、全量断点都在这一个事务里
       await this.commit()
       return { pushed: false, seq: this.nextSeq - 1, cells: 0, bytes: 0 }
@@ -597,6 +647,7 @@ export class SyncEngine {
       cells,
       schema: this.opts.schema,
       at: this.opts.now(),
+      ...(pendingPurged.length > 0 ? { purged: pendingPurged } : {}),
     }
     const plain = new TextEncoder().encode(JSON.stringify(pack))
     const sealed = await this.sealer.sealUnique('pack', this.opts.epoch, this.opts.dev, seq, plain)
@@ -614,9 +665,17 @@ export class SyncEngine {
     // 记账用**明文**长度：判据比的是「快照替掉多少内容」，与加密开销无关
     this.logBytesSinceSnapshot += plain.length
     this.delta.logBytes = this.logBytesSinceSnapshot
+    if (pendingPurged.length > 0) {
+      /**
+       * **PUT 成功后才确认墓碑**：半上传不能把 pushed 置 1（否则对端永远收不到）。
+       * 同时记下这个包含墓碑：截断永不删它（离线设备靠它补墓碑）。
+       */
+      this.delta.purgeAck = pendingPurged
+      this.delta.purgePacks = [...(this.delta.purgePacks ?? []), { dev: this.opts.dev, seq }]
+    }
     // 与 pull 同一条纪律：自己收尾，调用方不必知道「增量」这回事
     await this.commit()
-    return { pushed: true, seq, cells: cells.length, bytes: plain.length }
+    return { pushed: true, seq, cells: cells.length, bytes: plain.length, purged: pendingPurged.length }
   }
 
   /** 把调用方的读面推进并进本轮 delta（push 的写回事务） */
@@ -718,6 +777,49 @@ export class SyncEngine {
   }
 
   /**
+   * **墓碑落成 op**：`ids` ＋ 本地已装载的整棵子树（含软删后代），每块一条
+   * `exist{purged}`，并以 `purge` 意图交给本地库（写墓碑、清格版本，同一事务）。
+   *
+   * 为什么先查子树：发送端不知道收端多出来的后代（例如收端离线时在已删子树下
+   * 新建过块）。只清发送端列的 id，会让那些后代留成「父行删了、自己还在」的孤儿。
+   */
+  private async applyIncomingPurge(ids: readonly string[]): Promise<void> {
+    const known = ids.filter((id) => id !== '' && !this.roundPurged.has(id))
+    if (known.length === 0) return
+    const subtree = this.lib.subtreeIds !== undefined ? await this.lib.subtreeIds(known) : known
+    const all = [...new Set([...known, ...subtree])].filter((id) => id !== '')
+    const fresh = all.filter((id) => !this.roundPurged.has(id))
+    if (fresh.length === 0) return
+    for (const id of fresh) this.roundPurged.add(id)
+    const at = this.opts.now()
+    const ops: Op[] = fresh.map((id) => ({ e: 'block', id, op: 'exist', state: 'purged', at }))
+    this.lib.apply(ops, { purge: true })
+    this.appliedDirty = true
+    /**
+     * **本轮已攒的版本/哈希也要清**：那些格属于刚被终结的块；写回它们会重新长出
+     * `sync_cell_version` 行（与写路径的清账打架）。purge 罕见，逐 key 清可以接受。
+     */
+    for (const id of fresh) {
+      const prefix = `b:${id}#`
+      for (const key of [...this.versionDelta.keys()]) if (key.startsWith(prefix)) this.versionDelta.delete(key)
+      for (const key of [...this.hashDelta.keys()]) if (key.startsWith(prefix)) this.hashDelta.delete(key)
+    }
+  }
+
+  /** 入站格的墓碑过滤：块 id ∈ 墓碑，或 `place.parent` ∈ 墓碑 */
+  private filterPurgedCells(cells: readonly CellValue[]): CellValue[] {
+    if (this.roundPurged.size === 0) return [...cells]
+    return cells.filter((c) => {
+      const id = blockIdOf(c.key)
+      if (id === null) return true
+      if (this.roundPurged.has(id)) return false
+      if (!c.key.endsWith('#place')) return true
+      const parent = (c.value as PlaceValue | undefined)?.parent
+      return !(typeof parent === 'string' && this.roundPurged.has(parent))
+    })
+  }
+
+  /**
    * **把一个包应用进本地库**（pull 的核心）。
    *
    * 步骤：① 预取包碰到的块 → ② 记下它的 `cur` → ③ 取本地格 → ④ 合并 → ⑤ 翻成 op → ⑥ 应用。
@@ -742,12 +844,43 @@ export class SyncEngine {
     // 快照页不是包：不记 `(dev,seq)` 的 ctx（页共用 manifest 的 dev/seq，记了会互相覆盖）
     if (opts.recordCtx !== false) this.rememberPack(pack.dev, pack.seq, pack.cur)
 
+    /**
+     * **先墓碑，再格**（D5）。
+     *
+     * ① 这一包带来的新墓碑 → 按 `Block.parent` 查本地整棵子树，对每个 id 补
+     *    `exist{purged}` op（含发送端不知道的本地后代；缺了它们行会变成孤儿）。
+     * ② 入站格按两条过滤：块 id ∈ 墓碑，或 `place.parent` ∈ 墓碑。后者同时根治
+     *    「父已终结、子块还在包里」导致的 `parent does not exist` 整批拒绝。
+     *
+     * 收到墓碑只记「已发过」（pushed=1）：本设备不该把它再转发一遍。
+     */
+    const incomingPurged = pack.purged ?? []
+    if (incomingPurged.length > 0) {
+      await this.applyIncomingPurge(incomingPurged)
+      this.delta.purged = [...new Set([...(this.delta.purged ?? []), ...incomingPurged])]
+      this.delta.purgePacks = [...(this.delta.purgePacks ?? []), { dev: pack.dev, seq: pack.seq }]
+    }
+    if (this.roundPurged.size > 0) {
+      // 包里挂在新墓碑父下的块：本地也要级联终结（发送端可能不知道这些后代）
+      const cascaded: string[] = []
+      for (const c of pack.cells) {
+        if (!c.key.endsWith('#place')) continue
+        const id = blockIdOf(c.key)
+        const parent = (c.value as PlaceValue | undefined)?.parent
+        if (id !== null && typeof parent === 'string' && parent !== '' && this.roundPurged.has(parent)) {
+          cascaded.push(id)
+        }
+      }
+      if (cascaded.length > 0) await this.applyIncomingPurge(cascaded)
+    }
+    const incoming = this.filterPurgedCells(pack.cells)
+
     // ② 本地这一批块此刻的格（与包的格同键，供合并取候选）
     const localCells: CellValue[] = []
     /** 本地版本未知（簿记里没有）的格：它们是**同步层从没见过的基线**，不是并发编辑 */
     const baselineKeys = new Set<string>()
     const touched = new Set<string>()
-    for (const c of pack.cells) {
+    for (const c of incoming) {
       const id = blockIdOf(c.key)
       if (id === null || touched.has(id)) continue
       touched.add(id)
@@ -797,7 +930,7 @@ export class SyncEngine {
       if (c.v.hlc.dev === '') continue // ANCIENT：基线格，没有真正的 carrier
       carriers.set(`${c.v.hlc.dev}:${c.v.seq}`, { dev: c.v.hlc.dev, seq: c.v.seq })
     }
-    for (const c of pack.cells) carriers.set(`${c.v.hlc.dev}:${c.v.seq}`, { dev: c.v.hlc.dev, seq: c.v.seq })
+    for (const c of incoming) carriers.set(`${c.v.hlc.dev}:${c.v.seq}`, { dev: c.v.hlc.dev, seq: c.v.seq })
     // 这一包自己与本轮已应用的包已经有 cur，不必再问簿记
     const asked = [...carriers.values()].filter(
       (p) =>
@@ -819,9 +952,9 @@ export class SyncEngine {
       return applied ? applied.cur : ctxs.get(`${dev}:${seq}`)
     }
 
-    const merged = mergeCells(localCells, pack.cells, ctxOf)
+    const merged = mergeCells(localCells, incoming, ctxOf)
     // ④ 只翻这一包碰到的格（别的格没变，翻它们只会白写）
-    const winners = pack.cells.map((c) => merged.winners.get(c.key)).filter((c): c is CellValue => c !== undefined)
+    const winners = incoming.map((c) => merged.winners.get(c.key)).filter((c): c is CellValue => c !== undefined)
     const { ops } = cellsToOps(winners, (id) => this.lib.lookup(id))
     if (ops.length > 0) {
       this.lib.apply(ops)
@@ -1049,6 +1182,8 @@ export class SyncEngine {
       closeRoot()
     }
 
+    const allPurged = [...snap.purged()].sort()
+    const purgePacks = [...snap.purgePacks()].sort((a, b) => (a.dev < b.dev ? -1 : a.dev > b.dev ? 1 : a.seq - b.seq))
     const manifest: SnapshotManifest = {
       f: SNAPSHOT_FORMAT,
       dev: this.opts.dev,
@@ -1059,6 +1194,8 @@ export class SyncEngine {
       roots,
       totalCells,
       totalBytes,
+      ...(allPurged.length > 0 ? { purged: allPurged } : {}),
+      ...(purgePacks.length > 0 ? { purgePacks } : {}),
       ...(opts.label !== undefined && opts.label !== '' ? { label: opts.label } : {}),
     }
     const plain = serializeManifest(manifest)
@@ -1187,6 +1324,17 @@ export class SyncEngine {
 
     if (chosen !== null) {
       const m = chosen
+      /**
+       * **快照清单带全量墓碑**：先把它落成 op（含本地后代级联），再读页。
+       * 页里的格若挂在已终结的父下，`filterPurgedCells` 会挡掉。
+       */
+      if (m.purged !== undefined && m.purged.length > 0) {
+        await this.applyIncomingPurge(m.purged)
+        this.delta.purged = [...new Set([...(this.delta.purged ?? []), ...m.purged])]
+      }
+      if (m.purgePacks !== undefined && m.purgePacks.length > 0) {
+        this.delta.purgePacks = [...(this.delta.purgePacks ?? []), ...m.purgePacks]
+      }
       for (const root of m.roots) {
         for (const p of root.pages) {
           const bytes = await this.store.get(`blobs/${p.name}`)
@@ -1242,6 +1390,12 @@ export class SyncEngine {
    * 删除按 1000/请求批量发（`DeleteObjects`），幂等。
    */
   async truncate(opts: { graceMs: number }): Promise<{ deleted: string[] }> {
+    const snap = await this.bookSnapshot()
+    /**
+     * **含墓碑的包永不截断**：离线设备补墓碑靠它们（D6）。截断不读包体，
+     * 所以「哪些包有墓碑」只能来自本地记录与快照清单里的 `purgePacks`。
+     */
+    const keepPacks = new Set(snap.purgePacks().map((p) => `${p.dev}:${p.seq}`))
     const manifests = (await this.store.list('snapshots/')).filter((n) => parseManifestName(n) !== null)
     if (manifests.length === 0) return { deleted: [] }
 
@@ -1256,7 +1410,9 @@ export class SyncEngine {
       if (!bytes) continue
       const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, p.dev, p.seq)
       const m = plain ? parseManifest(plain) : null
-      if (m) coverage.push({ dev: m.dev, seq: m.seq, cur: m.cur, at: m.at })
+      if (!m) continue
+      coverage.push({ dev: m.dev, seq: m.seq, cur: m.cur, at: m.at })
+      for (const k of m.purgePacks ?? []) keepPacks.add(`${k.dev}:${k.seq}`)
     }
     if (coverage.length === 0) return { deleted: [] }
 
@@ -1275,7 +1431,7 @@ export class SyncEngine {
       const names = await this.store.list(prefix)
       const doomed = names.filter((n) => {
         const p = parsePackName(n)
-        return p !== null && p.dev === dev && p.seq <= cur
+        return p !== null && p.dev === dev && p.seq <= cur && !keepPacks.has(`${p.dev}:${p.seq}`)
       })
       for (let i = 0; i < doomed.length; i += DELETE_BATCH) {
         const batch = doomed.slice(i, i + DELETE_BATCH)
@@ -1350,6 +1506,12 @@ function parsePack(plain: Uint8Array): Pack | null {
     if (v === null || typeof v !== 'object') return null
     const p = v as Pack
     if (p.f !== PACK_FORMAT || typeof p.dev !== 'string' || !Array.isArray(p.cells)) return null
+    // 墓碑：形状坏当没有（不让坏字段炸整轮）；去重排序保证同一包的解释确定
+    const purged = Array.isArray(p.purged)
+      ? [...new Set(p.purged.filter((x): x is string => typeof x === 'string' && x !== ''))].sort()
+      : []
+    if (purged.length > 0) p.purged = purged
+    else delete p.purged
     return p
   } catch {
     return null

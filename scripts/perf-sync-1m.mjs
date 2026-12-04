@@ -194,6 +194,9 @@ class Book {
       ownSeq: () => this.own,
       hlc: () => ({ wall: 0, counter: 0 }),
       logBytes: () => 0,
+      purged: () => new Set(),
+      pendingPurged: () => [],
+      purgePacks: () => [],
     }
   }
   async ctxsOf() {

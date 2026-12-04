@@ -65,6 +65,14 @@ export interface Pack {
   cur: PackCtx
   /** 这一批格 */
   cells: CellValue[]
+  /**
+   * **这一批带上的 purge 墓碑**（排序去重）。
+   *
+   * `purge` 不是格：它是只增集合，任何后续写入都不能让 id 复活（`merge.ts` 的
+   * `mergePurged`）。所以它住在包字段里而不是 `cells` 里——做成格就落进 LWW，
+   * 后来的 `present` 会把墓碑盖掉。没有 purge 的包不带这个字段。
+   */
+  purged?: string[]
   /** 库模型版本（跨版本长存；不兼容时开新 epoch，见协议档） */
   schema: number
   /**

@@ -282,6 +282,26 @@ create table if not exists ${DB_TABLES.syncCursors} (
   device_id text primary key,
   seq integer not null
 );
+-- Purge tombstones: ids that were permanently deleted. Grow-only and never
+-- overridden by any later write (the only semantics that cannot be LWW). Written
+-- only for an explicit purge intent (emptying the trash), not for every
+-- exist{purged} op -- undoing an insertion produces the same op but its id can be
+-- redone. pushed=0 means the tombstone has not been sent in a pack yet.
+create table if not exists ${DB_TABLES.syncPurged} (
+  block_id text primary key,
+  at integer not null,
+  pushed integer not null default 0
+);
+create index if not exists idx_sync_purged_pending on ${DB_TABLES.syncPurged}(pushed) where pushed = 0;
+-- Packs that carry tombstones. Truncation never deletes them: an offline device
+-- learns purges from these packs, and truncation deliberately does not read pack
+-- bodies (it trusts the snapshot's age). Snapshots list the same coordinates, so a
+-- device that only reads manifests also knows which packs to keep.
+create table if not exists ${DB_TABLES.syncPurgePack} (
+  device_id text not null,
+  seq integer not null,
+  primary key (device_id, seq)
+);
 `
 
 /**

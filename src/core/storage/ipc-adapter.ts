@@ -66,6 +66,7 @@ export interface LibraryBridge {
       plans?: readonly unknown[]
       snapshotRoots?: readonly string[]
       snapshotAll?: boolean
+      purged?: readonly string[]
     },
   ): Promise<unknown>
 
@@ -111,6 +112,8 @@ export interface LibraryBridge {
   syncBookLoad?(): Promise<unknown>
   /** 一批 carrier 的包游标（合并前按包取） */
   syncBookCtxs?(pairs: { dev: string; seq: number }[]): Promise<unknown>
+  /** 一棵（或多棵）子树的 id（含已软删的后代）：远端 purge 级联用 */
+  syncSubtreeIds?(ids: string[]): Promise<unknown>
   syncBookFlush?(delta: unknown): Promise<unknown>
   /** 快照恢复待办（fork 出来的新库第一轮同步读它，成功清它） */
   syncRestorePending?(): Promise<unknown>

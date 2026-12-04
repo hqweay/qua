@@ -204,6 +204,24 @@ export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
       const hlcRaw = reply.hlc
       const logBytesRaw = reply.logBytes
       const ownSeq = typeof ownSeqRaw === 'number' && Number.isInteger(ownSeqRaw) ? ownSeqRaw : 0
+      const purgedRaw = reply.purged
+      const purgedSet = new Set<string>(
+        Array.isArray(purgedRaw) ? purgedRaw.filter((x): x is string => typeof x === 'string' && x !== '') : [],
+      )
+      const pendingRaw = reply.pendingPurged
+      const pendingPurged = Array.isArray(pendingRaw)
+        ? pendingRaw.filter((x): x is string => typeof x === 'string' && x !== '')
+        : []
+      const purgePacksRaw = reply.purgePacks
+      const purgePacks = Array.isArray(purgePacksRaw)
+        ? purgePacksRaw
+            .filter((x): x is { dev: string; seq: number } => {
+              if (x === null || typeof x !== 'object') return false
+              const o = x as { dev?: unknown; seq?: unknown }
+              return typeof o.dev === 'string' && o.dev !== '' && typeof o.seq === 'number'
+            })
+            .map((x) => ({ dev: x.dev, seq: x.seq }))
+        : []
       const hlc = hlcRaw !== null && typeof hlcRaw === 'object'
         && typeof (hlcRaw as { wall?: unknown }).wall === 'number'
         && typeof (hlcRaw as { counter?: unknown }).counter === 'number'
@@ -222,6 +240,9 @@ export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
         ownSeq: () => ownSeq,
         hlc: () => hlc,
         logBytes: () => logBytes,
+        purged: () => purgedSet,
+        pendingPurged: () => pendingPurged,
+        purgePacks: () => purgePacks,
       }
     },
     async ctxsOf(pairs): Promise<Map<string, PackCtx>> {

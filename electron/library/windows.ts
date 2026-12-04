@@ -51,7 +51,7 @@ import {
   type LibraryEntry,
 } from '../../src/core/identity/library.ts'
 import { findLibraryDirsById, hasLibraryManifest, libraryDir, loadRegistry, markOpened, removeLibrary, saveRegistry, type RegistryIo } from './registry.ts'
-import { openSession, readAliasTargets, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRows, readRelations, readRoots, readSyncBlocks, readSyncOrder, readSyncRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
+import { openSession, readAliasTargets, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRows, readRelations, readRoots, readSubtreeIds, readSyncBlocks, readSyncOrder, readSyncRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
 import { hasContent, readSeq, searchFts, snapshotLibrary, type RowWrite } from './sqlite.ts'
 import { readMeta } from './meta.ts'
 import { META_KEYS, libraryId as mintLibraryId } from '../../src/core/identity/library.ts'
@@ -618,7 +618,7 @@ export class LibraryManager {
       const s = sessionOf(e)
       if (!s) return { ok: false, error: 'no-library' }
       if (!Array.isArray(writes)) return { ok: false, error: 'bad-args' }
-      const o = opts as { replace?: unknown; oplog?: unknown; derived?: unknown; plans?: unknown; snapshotRoots?: unknown; snapshotAll?: unknown } | null
+      const o = opts as { replace?: unknown; oplog?: unknown; derived?: unknown; plans?: unknown; snapshotRoots?: unknown; snapshotAll?: unknown; purged?: unknown } | null
       const replace = Boolean(o?.replace)
       const derived = Boolean(o?.derived)
       /**
@@ -647,8 +647,16 @@ export class LibraryManager {
         ? (o!.snapshotRoots as unknown[]).filter((x): x is string => typeof x === 'string' && x !== '')
         : undefined
       const snapshotAll = o?.snapshotAll === true
+      /**
+       * **purge 墓碑**：只认非空字符串的数组（上限 10,000；一次清空回收站远小于它）。
+       * 整份替换不消费墓碑（写的是模型，墓碑是历史）——调用方会留到下一次增量。
+       */
+      const purged =
+        !replace && Array.isArray(o?.purged)
+          ? (o!.purged as unknown[]).filter((x): x is string => typeof x === 'string' && x !== '').slice(0, 10_000)
+          : undefined
       try {
-        const changed = saveContent(s, writes as RowWrite[], { replace, oplog, derived, plans, snapshotRoots, snapshotAll })
+        const changed = saveContent(s, writes as RowWrite[], { replace, oplog, derived, plans, snapshotRoots, snapshotAll, purged })
         return { ok: true, changed }
       } catch (err) {
         return { ok: false, error: String(err) }
@@ -1151,6 +1159,19 @@ export class LibraryManager {
     ipcMain.handle('qua:sync/book-ctxs', (e, pairs) => {
       const d = ipcDepsOf(e)
       return d ? handleBookCtxs(d, pairs) : { ok: false, error: 'no-library' }
+    })
+
+    /** 一棵子树的 id（含软删后代）：远端 purge 级联 */
+    ipcMain.handle('qua:sync/subtree-ids', (e, ids) => {
+      const s = sessionOf(e)
+      if (!s || !Array.isArray(ids) || !ids.every((x) => typeof x === 'string' && x !== '')) {
+        return { ok: false, error: 'bad-args' }
+      }
+      try {
+        return { ok: true, ids: readSubtreeIds(s.db, ids) }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
     })
 
     /** 快照恢复的待办标记（fork 的新库第一轮同步读它、清它） */

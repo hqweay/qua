@@ -128,9 +128,17 @@ export function markDirty(db: Db, ids: readonly string[], at: number): void {
 export function takeDirty(db: Db): { ids: string[]; watermark: number; all: boolean; fullAfter: string | null } {
   const st = readDirtyState(db)
   if (st.dirtyAll) return { ids: [], watermark: st.dirtySeq, all: true, fullAfter: st.fullAfter }
-  const rows = db.prepare(`select block_id from ${D} where seq <= ? order by seq, block_id`).all(st.dirtySeq) as {
-    block_id: string
-  }[]
+  /**
+   * **墓碑 id 不进 push 的考察集**：它们的行已经没了，格差集没有意义；
+   * 墓碑本身由 `sync_purged` 的待发集合随包走（`engine.push`）。
+   */
+  const rows = db
+    .prepare(
+      `select block_id from ${D} where seq <= ?
+       and block_id not in (select block_id from ${DB_TABLES.syncPurged})
+       order by seq, block_id`,
+    )
+    .all(st.dirtySeq) as { block_id: string }[]
   return { ids: rows.map((r) => r.block_id), watermark: st.dirtySeq, all: false, fullAfter: null }
 }
 
@@ -157,6 +165,9 @@ export function resetDirty(db: Db): void {
   db.prepare(`delete from ${D}`).run()
   db.prepare(`delete from ${V}`).run()
   db.prepare(`delete from ${SD}`).run()
+  // 墓碑随远端世代走：换了一份库就是换了一份「谁被彻底删过」
+  db.prepare(`delete from ${DB_TABLES.syncPurged}`).run()
+  db.prepare(`delete from ${DB_TABLES.syncPurgePack}`).run()
   db.prepare(`update ${S} set log_bytes = 0 where id = 1`).run()
   setDirtyAll(db)
   setSnapshotAll(db)

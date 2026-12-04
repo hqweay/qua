@@ -31,6 +31,7 @@ import {
   ASSETS_DIR,
   BACKUPS_DIR,
   DB_FILE,
+  DB_TABLES,
   LIBRARY_KIND,
   MANIFEST_FILE,
   META_KEYS,
@@ -411,6 +412,8 @@ export function saveContent(
     plans?: readonly DerivedPlan[]
     snapshotRoots?: readonly string[]
     snapshotAll?: boolean
+    /** 这一批的 purge 墓碑（只由明确的 purge 意图给；替换批次不消费，见 `applyRowWrites`） */
+    purged?: readonly string[]
   } = {},
 ): number {
   /**
@@ -426,6 +429,7 @@ export function saveContent(
         plans: opts.plans,
         snapshotRoots: opts.snapshotRoots,
         snapshotAll: opts.snapshotAll,
+        purged: opts.purged,
       })
   /**
    * **派生索引的构建成本单独记账**：它不是「一次用户动作写了多少行」。
@@ -437,6 +441,29 @@ export function saveContent(
   // 基数变了 ⇒ 上一批「走哪条路」的判断可能不再成立（只影响快慢，不影响答案）
   session.candidateRoute.clear()
   return changed
+}
+
+/**
+ * **一棵（或多棵）子树的 id**（含已软删的后代）：远端 purge 级联的读面。
+ *
+ * 为什么含软删：本地 `purgeTrash` 级联的是**整棵子树**（含不带删除标记的后代）；
+ * 远端 purge 必须对本地多出来的后代补同样的账，否则它们的行留成「父行删了、自己还在」
+ * 的孤儿（下次装载会被当成顶层根冒出来）。递归走 `Block.parent`，与结构同一条边。
+ */
+export function readSubtreeIds(db: Db, roots: readonly string[]): string[] {
+  const ids = [...new Set(roots.filter((id) => typeof id === 'string' && id !== ''))].slice(0, 2000)
+  if (ids.length === 0) return []
+  const rows = db
+    .prepare(
+      `with recursive sub(id) as (
+         select id from ${DB_TABLES.block} where id in (${ids.map(() => '?').join(',')})
+         union
+         select b.id from ${DB_TABLES.block} b join sub on b.parent = sub.id
+       )
+       select id from sub`,
+    )
+    .all(...ids) as { id: string }[]
+  return rows.map((r) => r.id)
 }
 
 /** 每库设置（窗口 bounds / 槽布局 / 折叠态）：存的是块 id，必须跟着库走 */
