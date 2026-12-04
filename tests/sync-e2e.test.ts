@@ -747,3 +747,22 @@ test('purge：截断保留含墓碑的包，删掉普通旧包', async () => {
   assert.equal(r.deleted.includes(name), false, '含墓碑的包永不截断')
   assert.ok(remote.packs().includes(name))
 })
+
+test('purge：没有脏块的 push 也要把墓碑发出去（空批次的判据）', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  a.kb.tx((tx) => tx.remove('b1'))
+  const ops = a.kb.purgeTrash(['b1'])
+  a.book.notePurged(ops.map((o) => o.id))
+
+  // 编排层在 purge 之后会给出零脏块（墓碑 id 被 takeDirty 排除）——引擎仍须发一个包
+  const r = await a.engine.push(() => a.clock.tick(), { blockIds: [], blocks: [] })
+  assert.equal(r.pushed, true)
+  assert.equal(r.cells, 0)
+  assert.equal(r.purged, 1)
+  const pack = decodedPack(remote, rootKey, remote.packs().at(-1)!)
+  assert.deepEqual(pack.purged, ['b1'])
+  assert.deepEqual(pack.cells, [])
+})

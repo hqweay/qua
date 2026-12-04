@@ -1846,8 +1846,13 @@ async function runSyncOnce(): Promise<
         pushedPacks = await pushFullPass(readFace, tick, changes.fullAfter ?? null, collect)
       }
     } else {
+      /**
+       * **零脏块也要进 push**：purge 之后没有格可发，但墓碑必须随包走
+       * （`takeDirty` 把墓碑 id 过滤掉了，ids 会是空的）。`pushDirty` 内部会补一次
+       * 空批次；没有墓碑时它只多一次内存级调用，不产生包。
+       */
       const ids = changes.ids ?? []
-      if (ids.length > 0) pushedPacks = await pushDirty(readFace, tick, ids, changes.watermark ?? 0, collect)
+      pushedPacks = await pushDirty(readFace, tick, ids, changes.watermark ?? 0, collect)
     }
     const pulled = await engine.pull()
     if (pulled.packs > 0 || pulled.ops > 0) refreshAfterExternalWrite()

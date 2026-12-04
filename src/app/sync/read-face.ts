@@ -62,6 +62,15 @@ export async function pushDirty(
     })
     if (r.pushed) packs++
   }
+  /**
+   * **零脏块也要推一次**：purge 之后没有要发的格（脏行还被墓碑过滤掉了），
+   * 但**墓碑本身必须随包走**，而且那批墓碑脏行也要 ack 掉。漏掉这一推，
+   * 对端永远收不到「这块被彻底删了」。
+   */
+  if (ids.length === 0) {
+    const r = await deps.push(tick, { blockIds: [], blocks: [], ack: { dirtySeq: watermark } })
+    if (r.pushed) packs++
+  }
   return packs
 }
 

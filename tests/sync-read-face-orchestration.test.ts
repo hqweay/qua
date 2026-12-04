@@ -63,6 +63,16 @@ test('无变化的页不算包（快照计数按实际包数）', async () => {
   assert.equal(f.calls.length, 3, '页照样推（引擎自己过滤），只是没有包')
 })
 
+test('零脏块：仍推一次空批次（purge 墓碑随包走，同时 ack 墓碑脏行）', async () => {
+  const f = fakeDeps(ids(0), { pushed: false })
+  const packs = await pushDirty(f.deps, tick, [], 9)
+  assert.equal(f.calls.length, 1)
+  assert.deepEqual(f.calls[0]!.blockIds, [])
+  assert.deepEqual(f.calls[0]!.blocks, [])
+  assert.deepEqual(f.calls[0]!.ack, { dirtySeq: 9 })
+  assert.equal(packs, 0)
+})
+
 test('全量首轮：begin 一次；每页推进断点；最后孤儿收尾并关开关', async () => {
   const f = fakeDeps(ids(3))
   const packs = await pushFullPass(f.deps, tick, null)
