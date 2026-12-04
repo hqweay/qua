@@ -22,8 +22,9 @@
  * ## 页的字节必须确定
  *
  * 页名由明文算（`sealContent`）。同一份格在两个快照里必须产出同一份字节，否则去重失效。
- * 所以：格按 `key` 排序、对象的键排序、`undefined` 值**省略**（与 JSON 语义一致，
- * 读回时按「没有 value」解析成 `undefined`）。
+ * 所以：**保持构建器的 DFS 结构序（父先于子）**、对象的键排序、`undefined` 值**省略**
+ * （与 JSON 语义一致，读回时按「没有 value」解析成 `undefined`）。别按格地址排序——
+ * 那会把子块排到父块前面，收端 genesis 找不到父。
  */
 import type { CellValue } from './cells.ts'
 import type { PackCtx } from './merge.ts'
@@ -114,14 +115,18 @@ function stableJson(v: unknown): string {
 }
 
 /**
- * **一页的明文**：格按地址排序、值按键排序、`undefined` 值省略。
+ * **一页的明文**：格保持**结构序（父先于子）**、值按键排序、`undefined` 值省略。
+ *
+ * ⚠️ **不能按格地址排序**：收端 `cellsToOps` 按格首次出现的顺序逐块造 genesis，
+ * 子块的 `place` 若排在父块前面，`placeAt` 会抛 `missing parent`（实测：一页里
+ * 子块 id 排序在父页之前，整页装不进来）。确定性改由两件事保证：
+ * 构建器给的就是 DFS 结构序；块内的值由 `stableJson` 键排序。
  *
  * 省略 `value` 不是省字节，是保持与 `JSON.stringify` 同一个语义：
  * 删除格的值就是 `undefined`，读回时「没有 value 键」＝ `undefined`。
  */
 export function serializePage(cells: readonly CellValue[]): Uint8Array {
-  const sorted = [...cells].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
-  const body = sorted
+  const body = cells
     .map((c) => {
       const value = c.value === undefined ? '' : `,"value":${stableJson(c.value)}`
       return `{"key":${JSON.stringify(c.key)}${value},"v":${stableJson(c.v)}}`

@@ -273,6 +273,35 @@ test('shouldSnapshot：日志比快照小 ⇒ 不拍', () => {
   assert.equal(shouldSnapshot({ logBytes: 10_000, snapshotBytes: 1000, packsSinceSnapshot: 20 }), true)
 })
 
+function nestedSeed(): BlockStore {
+  const page = { ...mkBlock('页', { created: 1, modified: 1 }), id: 'p1' }
+  const child = { ...mkBlock('子', { created: 2, modified: 2 }), id: 'c1' }
+  const leaf = { ...mkBlock('孙', { created: 3, modified: 3 }), id: 'g1' }
+  child.children = [leaf]
+  page.children = [child]
+  const forest = [page]
+  normalizeOrds(forest)
+  return new BlockStore(forest)
+}
+
+test('v2 快照：嵌套页冷启动保留子树（父先于子不能靠 id 排序）', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: nestedSeed() })
+  await pushAll(a.engine, a.forest, () => a.clock.tick())
+  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  for (const n of remote.packs()) await remote.delete(n)
+
+  const forestC = new BlockStore([])
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC })
+  const r = await c.engine.bootstrap()
+  assert.equal(r.snapshot, true)
+  assert.equal(forestFingerprint(forestC.blocks), forestFingerprint(a.forest.blocks))
+  const page = forestC.blocks.find((b) => b.id === 'p1')
+  assert.equal(page?.children[0]?.id, 'c1')
+  assert.equal(page?.children[0]?.children[0]?.id, 'g1')
+})
+
 /* ------------------------------------------------------------ 端到端 */
 
 test('冷启动：新设备只拉快照 ＋ 尾巴，指纹与源库相等', async () => {
