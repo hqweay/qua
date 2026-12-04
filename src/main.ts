@@ -1864,23 +1864,10 @@ async function runSyncOnce(): Promise<
     if (wantSnapshot) {
       try {
         const made = await engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
-        if (made.skipped) {
-          /**
-           * **超过字节闸**：单对象快照对超大库不可行，这一轮不拍。
-           * 把量到的大小当 `snapshotBytes`：`shouldSnapshot` 自然不会再每轮重试；
-           * 用户看一次提示，知道「日志会继续长」是当前状态而不是同步坏了。
-           */
-          lastSnapshotSize = made.bytes
-          if (!snapshotCapWarned) {
-            snapshotCapWarned = true
-            app.toast(t('ui.sync.snapshotSkipped', { mb: String(Math.round(made.bytes / 1048576)) }), 'warn')
-          }
-        } else {
-          lastSnapshotSize = made.bytes
-          packsSinceSnapshot = 0
-          // 拍完快照之后可以截断：被它覆盖、且过了宽限期的包
-          await engine.truncate({ graceMs: TRUNCATE_GRACE_MS })
-        }
+        lastSnapshotSize = made.bytes
+        packsSinceSnapshot = 0
+        // 拍完快照之后可以截断：被它覆盖、且过了宽限期的包
+        await engine.truncate({ graceMs: TRUNCATE_GRACE_MS })
       } catch (err) {
         // 快照／截断失败不影响这一轮同步（它们是优化，不是正确性）
         console.warn('[sync] snapshot/truncate failed:', err)
@@ -2008,6 +1995,9 @@ function buildSyncEngine(
     return null
   }
   const ports = bridge as unknown as SyncBridge
+  /** 分页游标缓存：顺序翻页时 O(1)；跨重启/跳页时退回一次 indexOf */
+  let pageAfter: string | null = null
+  let pageStart = -1
   return new SyncEngine({
     store: createIpcStore(ports),
     sealer: createIpcSealer(ports),
@@ -2086,12 +2076,17 @@ function buildSyncEngine(
         const order = await getSyncOrder()
         let start = 0
         if (after !== null) {
-          const i = order.indexOf(after)
-          if (i >= 0) start = i + 1
+          if (after === pageAfter) start = pageStart + 1
+          else {
+            const i = order.indexOf(after)
+            if (i >= 0) start = i + 1
+          }
         }
         const page = order.slice(start, start + limit)
         const entries = await readSyncEntries(page)
         const next = start + limit < order.length ? (page[page.length - 1] ?? null) : null
+        pageAfter = page[page.length - 1] ?? null
+        pageStart = start + page.length - 1
         return { entries, next }
       },
     },
@@ -2118,8 +2113,6 @@ let packsSinceSnapshot = 0
  * 「还没拍过」处理（`shouldSnapshot` 用一个下界放它先拍一次），不必为它落盘。
  */
 let lastSnapshotSize: number | null = null
-/** 字节闸提示只弹一次（每次会话）——它是状态，不是每轮都要喊的错 */
-let snapshotCapWarned = false
 /** 截断的宽限期：包与快照都要过它才可删 */
 const TRUNCATE_GRACE_MS = 7 * 24 * 60 * 60 * 1000
 

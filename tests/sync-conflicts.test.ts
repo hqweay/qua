@@ -59,15 +59,24 @@ class MemoryStore implements RemoteStore {
 
 /** 明文档封：只为让引擎跑起来（加密本身已被 `sync-envelope` 钉住） */
 function plainSealer(): Sealer {
+  /** 内容名必须由明文决定：v2 快照按页去重，所有页同名会互相覆盖 */
+  const fnv = (bytes: Uint8Array): string => {
+    let h = 0x811c9dc5
+    for (let i = 0; i < bytes.length; i++) {
+      h ^= bytes[i]!
+      h = Math.imul(h, 0x01000193)
+    }
+    return (h >>> 0).toString(16).padStart(8, '0')
+  }
   return {
     async sealContent(_kind, _epoch, plain) {
-      return { name: 'x', bytes: plain }
+      return { name: `c${fnv(plain)}`, bytes: plain }
     },
     async openContent(_kind, _epoch, bytes) {
       return bytes
     },
-    async sealUnique(_kind, _epoch, _dev, _seq, plain) {
-      return { name: 'x', bytes: plain }
+    async sealUnique(_kind, _epoch, dev, seq, plain) {
+      return { name: `u-${dev}-${seq}`, bytes: plain }
     },
     async openUnique(_kind, _epoch, bytes) {
       return bytes
@@ -299,7 +308,7 @@ test('冲突格随普通格同步：新设备冷启动也能看到（不靠输�
   await c.engine.bootstrap()
 
   const conflicts = conflictsOf(forestC, 'b1')
-  assert.equal(conflicts.length, 1, '新设备从快照里读到冲突记录 —— 输家不依赖原设备在线')
+    assert.equal(conflicts.length, 1, '新设备从快照里读到冲突记录 —— 输家不依赖原设备在线')
   assert.equal(plainText((conflicts[0]!.value as { runs: Parameters<typeof plainText>[0] }).runs), 'B 版')
 })
 

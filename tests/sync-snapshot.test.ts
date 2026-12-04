@@ -29,14 +29,17 @@ import {
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
 import { coveredBy, mergeCoverage, parseSnapshotName, shouldSnapshot } from '../src/core/sync/snapshot.ts'
-import { deriveSubkeys, initCrypto, newRootKey, open, sealUnique } from '../electron/sync/envelope.ts'
+import { parseManifestName } from '../src/core/sync/snapshot-v2.ts'
+import { deriveSubkeys, initCrypto, newRootKey, open, sealContent, sealUnique } from '../electron/sync/envelope.ts'
 import { blockPageOf, pushAll } from './sync-fixtures.ts'
 
 await initCrypto()
 
 class MemoryStore implements RemoteStore {
   private readonly objects = new Map<string, Uint8Array>()
+  puts = 0
   async put(name: string, bytes: Uint8Array): Promise<void> {
+    this.puts++
     this.objects.set(name, bytes)
   }
   async get(name: string): Promise<Uint8Array | undefined> {
@@ -55,7 +58,7 @@ class MemoryStore implements RemoteStore {
     return this.names().filter((n) => /^logs\/[^/]+\/\d{12}$/.test(n))
   }
   snaps(): string[] {
-    return this.names().filter((n) => /^snapshots\/[^/]+\/\d{12}$/.test(n))
+    return this.names().filter((n) => /^snapshots\/[^/]+\/\d{12}\/manifest$/.test(n))
   }
 }
 
@@ -63,11 +66,12 @@ function realSealer(rootKey: Uint8Array): Sealer {
   const keys = deriveSubkeys(rootKey)
   return {
     async sealContent(kind, epoch, plain) {
-      const s = sealUnique(keys, 'blob', epoch, 'x', 1, plain)
+      const s = sealContent(keys, kind, epoch, plain)
       return { name: s.name, bytes: s.bytes }
     },
-    async openContent() {
-      return null
+    async openContent(kind, epoch, bytes, expectName) {
+      const r = open(keys, kind, epoch, bytes, undefined, expectName)
+      return r.ok ? r.plain : null
     },
     async sealUnique(kind, epoch, dev, seq, plain) {
       const s = sealUnique(keys, kind, epoch, dev, seq, plain)
@@ -391,20 +395,37 @@ test('引擎累计自上次快照以来的包字节；快照之后归零', async
   assert.equal(a.engine.logBytesSinceLastSnapshot(), 0, '快照替掉了那段日志 ⇒ 累计归零')
 })
 
-/* ------------------------------------------------------------ 字节闸 */
+/* ------------------------------------------------------------ v2 分页 */
 
-test('快照字节闸：超过上限就跳过，不上传、不推进包号', async () => {
+test('v2 快照：分页上传；同一状态再快照只传 manifest（未变页不重传）', async () => {
   const remote = new MemoryStore()
   const rootKey = newRootKey()
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
 
-  const skipped = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { maxBytes: 10 })
-  assert.equal(skipped.skipped, true)
-  assert.ok(skipped.bytes > 10, '要量到实际大小（调用方拿它当 snapshotBytes，避免每轮重试）')
-  assert.deepEqual(remote.snaps(), [], '跳过时不许上传半份快照')
+  const r1 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { pageCells: 2 })
+  assert.ok(r1.pages > 1, 'pageCells=2 必须切出多页')
+  assert.ok(r1.cells > 0)
+  assert.equal(remote.snaps().length, 1, 'manifest 已写')
+  assert.equal(parseManifestName(remote.snaps()[0]!) !== null, true)
 
-  const made = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { maxBytes: 10 * 1024 * 1024 })
-  assert.equal(made.skipped, false)
-  assert.equal(remote.snaps().length, 1)
-  assert.ok(made.cells > 0)
+  const putsAfterFirst = remote.puts
+  const r2 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { pageCells: 2 })
+  assert.equal(r2.pages, r1.pages, '同一状态页数相同')
+  const pagePuts = remote.puts - putsAfterFirst - 1 // 减去新 manifest
+  assert.equal(pagePuts, 0, '同一状态的所有页内容相同 ⇒ 一页都不重传')
+  assert.equal(remote.snaps().length, 2, 'manifest 每次都写（它是快照的身份）')
+})
+
+test('v2 快照：改一块只重传它所在的那一页', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
+
+  const r1 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { pageCells: 2 })
+  const putsAfterFirst = remote.puts
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('改一处'))))
+  const r2 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { pageCells: 2 })
+  assert.equal(r2.pages, r1.pages)
+  const pagePuts = remote.puts - putsAfterFirst - 1
+  assert.equal(pagePuts, 1, '只有 b1 所在页变了 ⇒ 只传一页')
 })

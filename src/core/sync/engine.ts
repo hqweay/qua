@@ -35,14 +35,19 @@ import { blockIdOf, cellsOfBlock, mergeCtx, PACK_FORMAT, type BlockPlace, type P
 import { mergeCells, type PackCtx } from './merge.ts'
 import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey, sameValue } from './conflicts.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
+import { coveredBy, mergeCoverage, type PackCoord, type SnapshotCoverage } from './snapshot.ts'
 import {
-  coveredBy,
-  mergeCoverage,
-  parseSnapshotName,
-  snapshotName,
-  type PackCoord,
-  type SnapshotCoverage,
-} from './snapshot.ts'
+  manifestName,
+  PAGE_TARGET_CELLS,
+  parseManifest,
+  parseManifestName,
+  parsePage,
+  serializeManifest,
+  serializePage,
+  SNAPSHOT_FORMAT,
+  type SnapshotManifest,
+  type SnapshotRoot,
+} from './snapshot-v2.ts'
 
 /* ------------------------------------------------------------ 端口 */
 
@@ -230,10 +235,10 @@ export interface PushResult {
   bytes: number
 }
 
-/** 一次快照的结果；`skipped` ＝ 超过字节闸、没有上传（`bytes` 是量到的明文大小） */
+/** 一次快照的结果：manifest 名字、页数、格数与明文字节数 */
 export interface SnapshotResult {
-  skipped: boolean
   name: string
+  pages: number
   cells: number
   bytes: number
 }
@@ -620,9 +625,11 @@ export class SyncEngine {
     snap: BookkeepingSnapshot,
     prefetch: boolean,
     versions: ReadonlyMap<string, CellVersion>,
+    opts: { recordCtx?: boolean } = {},
   ): Promise<{ ops: number; conflicts: Map<string, CellValue[]> }> {
     if (prefetch) await this.lib.ensure(idsTouchedByPack(pack))
-    this.rememberPack(pack.dev, pack.seq, pack.cur)
+    // 快照页不是包：不记 `(dev,seq)` 的 ctx（页共用 manifest 的 dev/seq，记了会互相覆盖）
+    if (opts.recordCtx !== false) this.rememberPack(pack.dev, pack.seq, pack.cur)
 
     // ② 本地这一批块此刻的格（与包的格同键，供合并取候选）
     const localCells: CellValue[] = []
@@ -765,61 +772,104 @@ export class SyncEngine {
   /* ------------------------------------------------------------ 快照与截断 */
 
   /**
-   * **上传一份快照**（全量格 ＋ 每格版本 ＋ 当前 `cur`）。
+   * **上传一份 v2 快照**（manifest ＋ 内容寻址页）。
    *
-   * 它让新设备不必重放全部日志。**版本必须忠实**：每一格用簿记里记的真实版本，
-   * 只有从没同步过的格才用 `fallback`（极早）。若给所有格统一打新版本，
-   * 一台只有旧数据的设备上传快照后就会覆盖掉别人后来的改动。
+   * 页按结构序切、**不跨 root、不拆块**：见到顶层块就开新 root；每块的全部格进同一页
+   * （genesis 的 place 格不能与它的其它格分家）。页内容是确定性的，页名内容寻址 ⇒
+   * 跨快照去重、失败重试跳过已传页。
    *
-   * 写入顺序：先 PUT 快照、**不删日志**——截断是单独一步（`truncate`），
-   * 因为「快照存在」与「日志可以删了」是两件事（后者还要宽限期）。
+   * **版本必须忠实**：每一格用簿记里记的真实版本，只有从没同步过的格才用 `fallback`。
+   *
+   * 写入顺序：页先、manifest 最后；**不删日志**——截断是单独一步（`truncate`）。
    */
-  async snapshot(fallback: CellVersion, opts: { maxBytes?: number } = {}): Promise<SnapshotResult> {
-    const cap = opts.maxBytes ?? SNAPSHOT_MAX_BYTES
+  async snapshot(
+    fallback: CellVersion,
+    opts: { pageCells?: number; label?: string } = {},
+  ): Promise<SnapshotResult> {
     const snap = await this.bookSnapshot()
     const seq = this.nextSeq
     const cur = this.fullCursors(snap)
-    /**
-     * **分页建**：不把整库装进模型。页序由装配层给（父先于子），每页展开后立刻取
-     * 这批格的真实版本——版本只来自簿记，缺的才用 `fallback`（极早）。
-     * 这样 10 万块的库只需要 O(页) 的块对象，留下的只有格数组与最终的 JSON。
-     *
-     * **字节闸**：边建边量（每页 `JSON.stringify` 一次，比最终那份略小）。超过上限
-     * 就直接放弃，不 seal／不 PUT——单对象快照对超大库不可行，硬做会把渲染层内存打爆。
-     * 返回量到的大小：调用方拿它当 `snapshotBytes`，`shouldSnapshot` 自然不会每轮重试。
-     */
-    const cells: CellValue[] = []
-    let approx = 0
+    const target = Math.max(1, opts.pageCells ?? PAGE_TARGET_CELLS)
+    /** 已经存在的页名（`blobs/` 与资产共用）：内容寻址 ⇒ 已传过的不再 PUT */
+    const known = new Set(await this.store.list('blobs/'))
+    const roots: SnapshotRoot[] = []
+    let root: SnapshotRoot | null = null
+    let pageCells: CellValue[] = []
+    let pages = 0
+    let totalCells = 0
+    let totalBytes = 0
+    const flushPage = async (): Promise<void> => {
+      if (pageCells.length === 0) return
+      if (!root) throw new Error('sync: snapshot page outside a root')
+      const plain = serializePage(pageCells)
+      const sealed = await this.sealer.sealContent('blob', this.opts.epoch, plain)
+      const name = `blobs/${sealed.name}`
+      if (!known.has(name)) {
+        await this.store.put(name, sealed.bytes)
+        known.add(name)
+      }
+      root.pages.push({ name: sealed.name, cells: pageCells.length, bytes: plain.length })
+      totalCells += pageCells.length
+      totalBytes += plain.length
+      pages++
+      pageCells = []
+    }
+
     let after: string | null = null
     do {
       const page = await this.lib.blockPage(after, SNAPSHOT_PAGE)
-      const pageCells: CellValue[] = []
+      /**
+       * **先取这一页所有块的格与版本**（一批读，不逐块 IPC）。
+       * 版本只来自簿记，缺的才用 `fallback`（极早）。
+       */
+      const cellsByBlock = new Map<string, CellValue[]>()
+      const keys: string[] = []
       for (const e of page.entries) {
-        pageCells.push(...cellsOfBlock(e.block, fallback, undefined, undefined, e.place))
+        const cells = cellsOfBlock(e.block, fallback, undefined, undefined, e.place)
+        cellsByBlock.set(e.block.id, cells)
+        for (const c of cells) keys.push(c.key)
       }
-      const versions = await this.book.versionsOf(pageCells.map((c) => c.key))
-      const versioned: CellValue[] = []
-      for (const c of pageCells) {
-        const known = this.versionDelta.get(c.key) ?? versions.get(c.key)
-        versioned.push(known ? { ...c, v: known } : c)
+      const versions = await this.book.versionsOf(keys)
+      for (const e of page.entries) {
+        /**
+         * **结构序是 DFS ⇒ 见到顶层块就开新 root**。页永远不跨 root：
+         * 一个 root 的改动只影响它自己的页（增量重建的单位）。
+         */
+        if (e.place.parent === null) {
+          await flushPage()
+          if (root) roots.push(root)
+          root = { id: e.block.id, pages: [] }
+        } else if (!root) {
+          // 全量扫描必然从顶层块开始；走到这里说明装配层给的不是 DFS 序
+          throw new Error(`sync: snapshot order is not root-first (${e.block.id})`)
+        }
+        for (const c of cellsByBlock.get(e.block.id) ?? []) {
+          const knownV = this.versionDelta.get(c.key) ?? versions.get(c.key)
+          pageCells.push(knownV ? { ...c, v: knownV } : c)
+        }
+        // **只在块边界 flush**：一块的格永远在同一页（place 格与其它格不能分家）
+        if (pageCells.length >= target) await flushPage()
       }
-      cells.push(...versioned)
-      approx += JSON.stringify(versioned).length
-      if (approx > cap) return { skipped: true, name: '', cells: 0, bytes: approx }
       after = page.next
     } while (after !== null)
-    const pack: Pack = {
-      f: PACK_FORMAT,
+    await flushPage()
+    if (root) roots.push(root)
+
+    const manifest: SnapshotManifest = {
+      f: SNAPSHOT_FORMAT,
       dev: this.opts.dev,
       seq,
-      cur,
-      cells,
-      schema: this.opts.schema,
       at: this.opts.now(),
+      schema: this.opts.schema,
+      cur,
+      roots,
+      totalCells,
+      totalBytes,
+      ...(opts.label !== undefined && opts.label !== '' ? { label: opts.label } : {}),
     }
-    const plain = new TextEncoder().encode(JSON.stringify(pack))
+    const plain = serializeManifest(manifest)
     const sealed = await this.sealer.sealUnique('snapshot', this.opts.epoch, this.opts.dev, seq, plain)
-    const name = snapshotName(this.opts.dev, seq)
+    const name = manifestName(this.opts.dev, seq)
     await this.store.put(name, sealed.bytes)
     this.nextSeq = seq + 1
     /**
@@ -831,42 +881,58 @@ export class SyncEngine {
     this.delta.logBytes = 0
     this.delta.ownSeq = seq
     await this.commit()
-    return { skipped: false, name, cells: cells.length, bytes: sealed.bytes.length }
+    return { name, pages, cells: totalCells, bytes: totalBytes }
   }
 
   /**
-   * **冷启动**：拉最新的快照应用，再补各设备的尾巴。
+   * **冷启动**：拉最新的 v2 快照（manifest ＋ 页）应用，再补各设备的尾巴。
    *
-   * 为什么「最新快照 ＋ 尾巴」而不是「重放全部日志」：日志可能是几个月的量，
-   * 而快照是「某一刻的全量」。快照的 `cur` 告诉我们要从哪之后补。
+   * 快照按 `at` 选（名字按设备分目录，字典序最大的 dev 可能是一台慢机器的旧快照）。
+   * 页必须完整：缺页／解不开 ⇒ 抛错，让这一轮失败可见——半份快照不能当基线。
    *
    * ⚠️ **快照应用之后必须记下每格版本**（`applyPack` 已经做了）——否则本地格
    * 全都没有版本，下一次合并会把整库当成「极旧」再覆盖一遍。
    */
   async bootstrap(): Promise<{ snapshot: boolean; packs: number; ops: number; remotePacks: number }> {
     const snap = await this.bookSnapshot()
-    const snaps = (await this.store.list('snapshots/')).filter((n) => parseSnapshotName(n) !== null)
+    const names = (await this.store.list('snapshots/')).filter((n) => parseManifestName(n) !== null)
     let usedSnapshot = false
     let ops = 0
 
-    if (snaps.length > 0) {
-      /**
-       * **按快照自己的时刻选，不按名字**：名字按设备分目录，字典序最大的 dev
-       * 可能是一台慢机器的旧快照。打开每个快照读 `at`，取真正最新的那份。
-       */
-      let best: { name: string; pack: Pack; at: number } | null = null
-      for (const name of snaps) {
-        const parsed = parseSnapshotName(name)!
+    if (names.length > 0) {
+      let best: { manifest: SnapshotManifest; at: number } | null = null
+      for (const name of names) {
+        const parsed = parseManifestName(name)!
         const bytes = await this.store.get(name)
         if (!bytes) continue
         const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, parsed.dev, parsed.seq)
-        const pack = plain ? parsePack(plain) : null
-        if (!pack) continue
-        if (best === null || pack.at > best.at) best = { name, pack, at: pack.at }
+        const manifest = plain ? parseManifest(plain) : null
+        if (!manifest) continue
+        if (best === null || manifest.at > best.at) best = { manifest, at: manifest.at }
       }
       if (best) {
-        ops += (await this.applyPack(best.pack, snap, false, new Map())).ops
-        usedSnapshot = true
+        const m = best.manifest
+        for (const root of m.roots) {
+          for (const p of root.pages) {
+            const bytes = await this.store.get(`blobs/${p.name}`)
+            if (!bytes) throw new Error(`sync: snapshot page missing (${p.name})`)
+            const plain = await this.sealer.openContent('blob', this.opts.epoch, bytes, p.name)
+            const page = plain ? parsePage(plain) : null
+            if (!page) throw new Error(`sync: snapshot page unreadable (${p.name})`)
+            const versions = await this.book.versionsOf(page.cells.map((c) => c.key))
+            const pack: Pack = {
+              f: PACK_FORMAT,
+              dev: m.dev,
+              seq: m.seq,
+              cur: m.cur,
+              cells: page.cells,
+              schema: m.schema,
+              at: m.at,
+            }
+            ops += (await this.applyPack(pack, snap, false, versions, { recordCtx: false })).ops
+            usedSnapshot = true
+          }
+        }
       }
     }
 
@@ -890,17 +956,21 @@ export class SyncEngine {
   async truncate(opts: { graceMs: number }): Promise<{ deleted: string[] }> {
     // 日志与快照各在一个顶层命名空间：两处都列，后面对照覆盖关系
     const names = [...(await this.store.list('logs/')), ...(await this.store.list('snapshots/'))]
-    const snaps = names.filter((n) => parseSnapshotName(n) !== null)
-    if (snaps.length === 0) return { deleted: [] }
+    const manifests = names.filter((n) => parseManifestName(n) !== null)
+    if (manifests.length === 0) return { deleted: [] }
 
+    /**
+     * **覆盖证明只读 manifest**（小）：不再下载整份快照读 `cur`。
+     * 1M 库的快照是 ~1GB；截断如果把它整份拉下来，光读面就退化成分钟级。
+     */
     const coverage: SnapshotCoverage[] = []
-    for (const n of snaps) {
-      const p = parseSnapshotName(n)!
+    for (const n of manifests) {
+      const p = parseManifestName(n)!
       const bytes = await this.store.get(n)
       if (!bytes) continue
       const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, p.dev, p.seq)
-      const pack = plain ? parsePack(plain) : null
-      if (pack) coverage.push({ dev: pack.dev, seq: pack.seq, cur: pack.cur, at: pack.at })
+      const m = plain ? parseManifest(plain) : null
+      if (m) coverage.push({ dev: m.dev, seq: m.seq, cur: m.cur, at: m.at })
     }
     if (coverage.length === 0) return { deleted: [] }
 
@@ -942,14 +1012,6 @@ const ANCIENT: CellVersion = { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }
 
 /** 快照分页的页大小（块数）；与首同步的页一致 */
 const SNAPSHOT_PAGE = 500
-
-/**
- * **单对象快照的字节上限**（明文，256MiB）。
- *
- * 10 万块约 94MB、1M 块约 1GB：单对象格式在百万块上不可行。超过就跳过快照并在界面上
- * 说一次；日志继续增长、同步与正确性不受影响（快照只服务冷启动速度与日志截断）。
- */
-const SNAPSHOT_MAX_BYTES = 256 * 1024 * 1024
 
 /** 包的存储名 → `{dev, seq}`；不是包名 ⇒ `null` */
 export function parsePackName(name: string): { dev: string; seq: number } | null {
