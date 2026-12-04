@@ -199,7 +199,12 @@ test('成本：真库上落一次打字，`changes` 数也只有常数行（不�
   )
   const after = (db.prepare('select total_changes() as n').all() as { n: number }[])[0]!.n
   assert.ok(changed <= 3, `一次打字最多写 3 行，实际 ${changed}`)
-  assert.ok(after - before <= 3, `SQLite 侧的变更行数也必须 <= 3，实际 ${after - before}（301 块的库）`)
+  /**
+   * SQLite 侧的变更行数：3 行内容写入（块 ＋ 2 行 meta）＋ 2 行同步读面
+   * （`sync_state.dirty_seq` 水位 ＋ 本块在 `sync_dirty` 的一行）。
+   * 判据是**常数**、不随库体量增长——不是「恰好 3」；脏表那一行是 push 只读变更块的代价。
+   */
+  assert.ok(after - before <= 5, `SQLite 侧的变更行数也必须 <= 5（3 行内容 + 2 行同步读面），实际 ${after - before}（301 块的库）`)
   db.close()
 })
 
