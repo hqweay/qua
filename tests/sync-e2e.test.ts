@@ -311,6 +311,8 @@ function device(args: {
   rootKey: Uint8Array
   forest: ReturnType<typeof seed>
   book?: MemoryBook
+  /** 这台设备的墙钟偏移（毫秒）：用来造「一台快一天」这种偏斜 */
+  wallSkew?: number
 }) {
   const book = args.book ?? new MemoryBook()
   const clock = new HlcClock(args.dev, { wall: 0, counter: 0 })
@@ -320,7 +322,7 @@ function device(args: {
     sealer: realSealer(args.rootKey),
     book,
     lib,
-    opts: { dev: args.dev, schema: 19, epoch: 1, now: () => Date.now() },
+    opts: { dev: args.dev, schema: 19, epoch: 1, now: () => Date.now() + (args.wallSkew ?? 0) },
   })
   return { engine, book, clock, store: args.forest, kb: new MemoryKb(args.forest), lib }
 }
@@ -506,6 +508,38 @@ test('一轮 pull 只查一次版本表（成本与包数脱钩）', async () =>
   const pulled = await b.engine.pull()
   assert.ok(pulled.packs >= 3, `必须收到至少 3 个包（实际 ${pulled.packs}）`)
   assert.equal(b.book.versionCalls.length, 1, `三个包只该查一次版本，实际 ${b.book.versionCalls.length} 次`)
+})
+
+test('设备时钟偏斜一天：慢钟设备后来写的仍能覆盖，快钟的旧写不冒充新', async () => {
+  /**
+   * 设备级偏斜从没测过——单元层测的是「同一组候选按 HLC 选」，而真实形状是
+   * **整台设备的墙钟差一天**：一台快 24h，另一台正常。
+   *
+   * 判据是因果，不是墙钟：快钟设备先写、慢钟设备后写（看到过快钟的包），
+   * 那么慢钟的写必须赢——它的墙钟数字更小，但它在因果上更晚。
+   */
+  const DAY = 24 * 60 * 60 * 1000
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestFast = seed()
+  const forestSlow = seed()
+  const fast = device({ dev: 'dev-fast', store: remote, rootKey, forest: forestFast, wallSkew: DAY })
+  const slow = device({ dev: 'dev-slow', store: remote, rootKey, forest: forestSlow, wallSkew: 0 })
+
+  // 快钟设备先写（墙钟数字比慢钟大一天）
+  fast.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('快钟先写'))))
+  await pushAll(fast.engine, fast.store, () => fast.clock.tick())
+
+  // 慢钟设备拉到它，再写（因果上更晚，墙钟更小）
+  await slow.engine.pull()
+  slow.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('慢钟后写'))))
+  await pushAll(slow.engine, slow.store, () => slow.clock.tick())
+
+  // 快钟设备拉慢钟的包：慢钟的写是「看到过我之后写的」，必须赢
+  await fast.engine.pull()
+  const text = (f: typeof forestFast): string => plainText(f.blocks.find((x) => x.id === 'b1')!.content)
+  assert.equal(text(forestFast), '慢钟后写', '因果上更晚的写必须赢，哪怕墙钟更小')
+  assert.equal(text(forestSlow), '慢钟后写')
 })
 
 test('三设备收敛：并发写同一块 + 各改一块，三方最终一致', async () => {
