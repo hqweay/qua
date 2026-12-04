@@ -776,20 +776,30 @@ export class SyncEngine {
         prefix,
         cursor > 0 ? { startAfter: `${prefix}${String(cursor).padStart(12, '0')}` } : undefined,
       )
-      for (const name of names) {
-        // 名字形如 `logs/<设备 id>/<seq12>`：只认这一层，跳过别的
-        const parsed = parsePackName(name)
-        if (!parsed || parsed.dev !== dev) continue
-        const { seq } = parsed
-        if (cursor >= seq) continue
-
+      /**
+       * **先并发取/解/解析，再按序应用**。
+       *
+       * 应用必须按序（`applyPack` 改本地状态，且同一块的后一包要看到前一包写下的版本），
+       * 但取包、解密、解析三段彼此独立，串着跑就是 N 个 RTT 首尾相接。
+       * 离线几天后一轮可能有几十个包；并发把这段等待折叠成「包数 / 并发度」。
+       *
+       * 坏包（缺、解不开、形状不对）**跳过而不是整轮失败**——这是原本的语义
+       * （不是我们的库、或 epoch 不对），并发版本用 `null` 占位保留它。
+       */
+      const candidates = names
+        .map((name) => ({ name, parsed: parsePackName(name) }))
+        .filter((x): x is { name: string; parsed: { dev: string; seq: number } } =>
+          x.parsed !== null && x.parsed.dev === dev && cursor < x.parsed.seq,
+        )
+      const loaded = await mapBoundedStrict(candidates, PULL_CONCURRENCY, async ({ name, parsed }) => {
         const bytes = await this.store.get(name)
-        if (!bytes) continue
-        const plain = await this.sealer.openUnique('pack', this.opts.epoch, bytes, dev, seq)
-        if (!plain) continue // 解不开：不是我们的库，或 epoch 不对——跳过而不是炸掉整轮
-        const pack = parsePack(plain)
-        if (!pack) continue
-
+        if (!bytes) return null
+        const plain = await this.sealer.openUnique('pack', this.opts.epoch, bytes, parsed.dev, parsed.seq)
+        if (!plain) return null // 解不开：不是我们的库，或 epoch 不对
+        return parsePack(plain)
+      })
+      for (const pack of loaded) {
+        if (pack === null) continue
         /**
          * **合并前按包取本地版本**：只有这一包碰到的格，不再整表读。
          * 版本表的键是格地址，`cell_key` 主键点查；包多大就取多少。
@@ -1768,6 +1778,12 @@ const BOOTSTRAP_BYTES = 8 * 1024 * 1024
  * 字节窗口保证峰值内存，这个上限保证不把对端打成限流。
  */
 const BOOTSTRAP_CONCURRENCY = 8
+
+/**
+ * **一轮 pull 里同时在飞的包数**。取 8：与冷启动同档。
+ * 包比快照分片小（一个包是「一轮改动」的格），8 个在飞的字节量很小。
+ */
+const PULL_CONCURRENCY = 8
 
 /** 截断时单个 `DeleteObjects` 请求的上限（S3 协议固定 1000） */
 const DELETE_BATCH = 1000

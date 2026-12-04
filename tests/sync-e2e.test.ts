@@ -54,8 +54,18 @@ class MemoryStore implements RemoteStore {
     this.puts++
     this.objects.set(name, bytes)
   }
+  /**
+   * 让 GET 的完成顺序与调用顺序相反：并发取包时，若应用也按完成序，
+   * 「父先于子」就会破。用来钉住「并发取、按序应用」。
+   */
+  reverseGetDelay = false
   async get(name: string): Promise<Uint8Array | undefined> {
     this.gets++
+    if (this.reverseGetDelay) {
+      const seq = Number(/(\d{12})$/.exec(name)?.[1] ?? '0')
+      // 序号越大，回得越快 ⇒ 完成序与 seq 序相反
+      await new Promise<void>((r) => setTimeout(r, Math.max(0, 20 - seq * 10)))
+    }
     return this.objects.get(name)
   }
   async list(prefix: string, opts?: { startAfter?: string }): Promise<string[]> {
@@ -401,6 +411,74 @@ test('双库收敛：A 改正文，B 拉下来后指纹相等', async () => {
   assert.ok(pulled.ops > 0, '必须真的应用了 op')
 
   assert.equal(forestFingerprint(forestB.blocks), forestFingerprint(forestA.blocks), 'B 必须与 A 逐字节相同')
+})
+
+test('并发取包时，应用仍按 seq 序（完成序反转也不乱）', async () => {
+  /**
+   * 并发取包之后，应用仍按 seq 序。这里让 GET 的完成顺序与 seq 相反，验证
+   * 最终状态仍与源库一致。
+   *
+   * ⚠️ **它钉不住「中间态」**：三个包都改已有块，彼此没有父子依赖，所以即使
+   * 反序应用，合并代数也会收敛到同一状态（实测：把应用改成反序，这条仍绿）。
+   * 真正的中间态风险在「一个包里新建的父块与子块跨包」——那需要构造跨包父子，
+   * 目前没有用例覆盖；这条测试只保证「并发取不会把最终结果搞乱」。
+   */
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+
+  // A 连做三次改动 ⇒ 三个包（seq 1/2/3）
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('第一次'))))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('第二次'))))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  a.kb.tx((tx) => tx.patch('b2', (blk) => writeBlockContent(blk, textRuns('第三次'))))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+
+  remote.reverseGetDelay = true
+  await b.engine.pull()
+  assert.equal(
+    forestFingerprint(forestB.blocks),
+    forestFingerprint(forestA.blocks),
+    '即使 GET 乱序返回，最终状态也必须与 A 相同（应用按 seq 序）',
+  )
+})
+
+test('跨包父子：父块在包 1、子块在包 2，反序完成仍建得出整棵树', async () => {
+  /**
+   * 这是「按 seq 序应用」真正保护的那一格：子块的 `place.parent` 指向一个
+   * **更早的包里才出现**的父块。若应用按完成序（GET 乱序时可能后包先到），
+   * 子块会找不到父 —— 而 `applyOps` 对「父不存在」是抛错，不是静默跳过。
+   *
+   * 判据：最终状态与源库逐字节相同，且过程中没有丢块。
+   */
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = new BlockStore([])
+  const kbA = new MemoryKb(forestA)
+  const forestB = new BlockStore([])
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+
+  // 包 1：新建父块（顶层）
+  kbA.tx((tx) => tx.insert(mkBlock('父块', { created: 1, modified: 1 }), null, 0))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  const parentId = forestA.blocks[0]!.id
+
+  // 包 2：在父块下建子块（place.parent 指向包 1 才出现的父）
+  kbA.tx((tx) => tx.insert(mkBlock('子块', { created: 2, modified: 2 }), parentId, 0))
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+
+  remote.reverseGetDelay = true
+  await b.engine.pull()
+  assert.equal(
+    forestFingerprint(forestB.blocks),
+    forestFingerprint(forestA.blocks),
+    '跨包父子必须建得出整棵树',
+  )
 })
 
 test('嵌套结构：子块的 place 也要发包，对端才造得出整棵树', async () => {
