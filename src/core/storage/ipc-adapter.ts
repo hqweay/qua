@@ -103,6 +103,16 @@ export interface LibraryBridge {
   syncStoreDelete?(name: string): Promise<unknown>
   syncBookLoad?(): Promise<unknown>
   syncBookFlush?(delta: unknown): Promise<unknown>
+  /** 同步读面：脏块／全量开始／按块哈希／按包版本／孤儿哈希 */
+  syncChangesTake?(): Promise<unknown>
+  syncBeginFull?(): Promise<unknown>
+  syncHashes?(ids: string[]): Promise<unknown>
+  syncVersions?(keys: string[]): Promise<unknown>
+  syncOrphanHashes?(): Promise<unknown>
+  /** 同步读面：一批块的行＋解析过的落点父（push 按脏块批读） */
+  syncBlocks?(ids: readonly string[]): Promise<unknown>
+  /** 同步读面：全库结构序（父先于子；首同步/快照分页） */
+  syncOrder?(): Promise<unknown>
 
   /**
    * 全文检索查询。`match` 由渲染层编译（含列过滤与 phrase），主进程只把它当参数绑定。

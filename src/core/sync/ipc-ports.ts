@@ -24,6 +24,8 @@
  * 包本身就是批量的（一次 flush 的所有格在一个包里），再攒一层只会让
  * 「一个包失败」变成「一批包都失败」，而失败时我们要能说清是哪一个。
  */
+import type { CellVersion } from './cells.ts'
+import type { PackCtx } from './merge.ts'
 import type {
   BookkeepingDelta,
   BookkeepingSnapshot,
@@ -43,6 +45,12 @@ export interface SyncBridge {
   syncStoreDelete(name: string): Promise<unknown>
   syncBookLoad(): Promise<unknown>
   syncBookFlush(delta: unknown): Promise<unknown>
+  /** 同步读面（可选：web 宿主没有；缺了 ⇒ 走整库读面的退化由调用方决定） */
+  syncChangesTake?(): Promise<unknown>
+  syncBeginFull?(): Promise<unknown>
+  syncHashes?(ids: string[]): Promise<unknown>
+  syncVersions?(keys: string[]): Promise<unknown>
+  syncOrphanHashes?(): Promise<unknown>
 }
 
 /** 桥的回复折成结果；形状不对 ⇒ 当成失败（不猜） */
@@ -136,10 +144,10 @@ export function createIpcStore(bridge: SyncBridge): RemoteStore {
 }
 
 /**
- * **簿记**：`load()` 一次读全，`flush()` 一次写回。
+ * **簿记**：`load()` 读「小半份」，`flush()` 一次写回。
  *
- * 主进程侧把它折成「快照 ＋ 增量」两半：读时把三张表拼成一个只读对象，
- * 写时按增量逐行 upsert（一轮一次事务）。
+ * 格版本与值哈希不再随 `load` 整表进内存：push 按块取哈希（删除判据），
+ * pull 按包取版本（合并判据）。读表的大小回到「本轮碰到的格」，与库体量脱钩。
  */
 export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
   return {
@@ -147,13 +155,12 @@ export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
       const r = await bridge.syncBookLoad()
       if (!okOf(r)) throw new Error('sync: bookkeeping load failed')
       const ctxs = (r as { ctxs?: unknown }).ctxs
-      const versions = (r as { versions?: unknown }).versions
       const cursors = (r as { cursors?: unknown }).cursors
-      const valueHashes = (r as { valueHashes?: unknown }).valueHashes
       const ownSeqRaw = (r as { ownSeq?: unknown }).ownSeq
       const hlcRaw = (r as { hlc?: unknown }).hlc
-      // 折成内存表：合并期间不再跨进程（这是「载批」那条纪律的落点）
-      const ctxMap = new Map<string, Record<string, number>>()
+      const logBytesRaw = (r as { logBytes?: unknown }).logBytes
+      // 折成内存表：合并期间不再跨进程（「载批」那条纪律的落点）
+      const ctxMap = new Map<string, PackCtx>()
       if (ctxs !== null && typeof ctxs === 'object') {
         for (const [k, v] of Object.entries(ctxs as Record<string, unknown>)) {
           if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
@@ -163,25 +170,6 @@ export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
             }
             ctxMap.set(k, bag)
           }
-        }
-      }
-      const verMap = new Map<string, { hlc: { wall: number; counter: number; dev: string }; seq: number }>()
-      if (versions !== null && typeof versions === 'object') {
-        for (const [k, v] of Object.entries(versions as Record<string, unknown>)) {
-          if (v === null || typeof v !== 'object') continue
-          const o = v as Record<string, unknown>
-          const hlc = o.hlc
-          if (hlc === null || typeof hlc !== 'object') continue
-          const h = hlc as Record<string, unknown>
-          if (typeof h.wall !== 'number' || typeof h.counter !== 'number' || typeof h.dev !== 'string') continue
-          if (typeof o.seq !== 'number') continue
-          verMap.set(k, { hlc: { wall: h.wall, counter: h.counter, dev: h.dev }, seq: o.seq })
-        }
-      }
-      const hashMap = new Map<string, string>()
-      if (valueHashes !== null && typeof valueHashes === 'object') {
-        for (const [k, v] of Object.entries(valueHashes as Record<string, unknown>)) {
-          if (typeof v === 'string') hashMap.set(k, v)
         }
       }
       const ownSeq = typeof ownSeqRaw === 'number' && Number.isInteger(ownSeqRaw) ? ownSeqRaw : 0
@@ -196,16 +184,55 @@ export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
           if (typeof n === 'number') cursorBag[d] = n
         }
       }
-
+      const logBytes =
+        typeof logBytesRaw === 'number' && Number.isFinite(logBytesRaw) && logBytesRaw >= 0 ? logBytesRaw : 0
       return {
         ctxOf: (dev, seq) => ctxMap.get(`${dev}:${seq}`),
         cursors: () => cursorBag,
-        versionOf: (key) => verMap.get(key),
-        valueHashOf: (key) => hashMap.get(key),
-        hashedKeys: () => hashMap.keys(),
         ownSeq: () => ownSeq,
         hlc: () => hlc,
+        logBytes: () => logBytes,
       }
+    },
+    async versionsOf(keys): Promise<Map<string, CellVersion>> {
+      if (keys.length === 0) return new Map()
+      if (!bridge.syncVersions) throw new Error('sync: bridge has no versions read')
+      const r = await bridge.syncVersions([...keys])
+      if (!okOf(r)) throw new Error('sync: versions read failed')
+      const rows = (r as { rows?: unknown }).rows
+      const out = new Map<string, CellVersion>()
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          if (row === null || typeof row !== 'object') continue
+          const o = row as Record<string, unknown>
+          const v = o.v
+          if (typeof o.key !== 'string' || v === null || typeof v !== 'object') continue
+          const vo = v as Record<string, unknown>
+          const h = vo.hlc
+          if (h === null || typeof h !== 'object') continue
+          const ho = h as Record<string, unknown>
+          if (typeof ho.wall !== 'number' || typeof ho.counter !== 'number' || typeof ho.dev !== 'string') continue
+          if (typeof vo.seq !== 'number') continue
+          out.set(o.key, { hlc: { wall: ho.wall, counter: ho.counter, dev: ho.dev }, seq: vo.seq })
+        }
+      }
+      return out
+    },
+    async hashesOfBlocks(ids): Promise<Map<string, string>> {
+      if (ids.length === 0) return new Map()
+      if (!bridge.syncHashes) throw new Error('sync: bridge has no hashes read')
+      const r = await bridge.syncHashes([...ids])
+      if (!okOf(r)) throw new Error('sync: hashes read failed')
+      const rows = (r as { rows?: unknown }).rows
+      const out = new Map<string, string>()
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          if (row === null || typeof row !== 'object') continue
+          const o = row as Record<string, unknown>
+          if (typeof o.key === 'string' && typeof o.hash === 'string') out.set(o.key, o.hash)
+        }
+      }
+      return out
     },
     async flush(delta: BookkeepingDelta): Promise<void> {
       const r = await bridge.syncBookFlush(delta)

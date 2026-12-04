@@ -1,0 +1,59 @@
+/**
+ * **同步测试的共享夹具**：把「整库在模型里」的假本地库折成新的读面形状。
+ *
+ * - `pushAll(engine, store, tick)`：测试大多要「把整库推一遍」，这里按
+ *   `SyncBlockEntry` 的形状给出全部块（生产里由脏表给 scope）；
+ * - `blockPageOf(store)`：快照分页的假实现（DFS 即父先于子）。
+ *
+ * 两者都只服务测试，不进产品构建。
+ */
+import { walkForest } from '../src/core/model/walk.ts'
+import type { BlockStore } from '../src/core/model/store.ts'
+import type { Hlc } from '../src/core/sync/cells.ts'
+import type { SyncBlockEntry, SyncEngine } from '../src/core/sync/engine.ts'
+import type { BlockPlace } from '../src/core/sync/pack.ts'
+
+/** 整库的「块＋落点」（DFS；父先于子） */
+export function allEntries(store: BlockStore): { blockIds: string[]; blocks: SyncBlockEntry[] } {
+  const places = new Map<string, BlockPlace>()
+  walkForest(
+    store.blocks,
+    (b, ctx) => {
+      places.set(b.id, { parent: ctx.parent?.id ?? null, ord: b.ord })
+    },
+    { includeDeleted: true },
+  )
+  const blockIds: string[] = []
+  const blocks: SyncBlockEntry[] = []
+  walkForest(
+    store.blocks,
+    (b) => {
+      blockIds.push(b.id)
+      blocks.push({ block: b, place: places.get(b.id)! })
+    },
+    { includeDeleted: true },
+  )
+  return { blockIds, blocks }
+}
+
+/** 测试专用：一轮推整库（等价于生产里「脏表把所有块都给了」） */
+export function pushAll(engine: SyncEngine, store: BlockStore, tick: () => Hlc) {
+  const { blockIds, blocks } = allEntries(store)
+  return engine.push(tick, { blockIds, blocks })
+}
+
+/** 快照分页的假实现：DFS 序、按 id 游标切页（夹具都很小，现算即可） */
+export function blockPageOf(store: BlockStore) {
+  return async (
+    after: string | null,
+    limit: number,
+  ): Promise<{ entries: readonly SyncBlockEntry[]; next: string | null }> => {
+    const { blockIds, blocks } = allEntries(store)
+    const start = after === null ? 0 : blockIds.indexOf(after) + 1
+    const page = blockIds.slice(start, start + limit)
+    const byId = new Map(blocks.map((e) => [e.block.id, e]))
+    const entries = page.map((id) => byId.get(id)).filter((e): e is SyncBlockEntry => e !== undefined)
+    const next = start + limit < blockIds.length ? (page[page.length - 1] ?? null) : null
+    return { entries, next }
+  }
+}

@@ -20,9 +20,20 @@ import type { LibraryKeyState } from './keys.ts'
 import { deriveSubkeys, initCrypto, open, sealContent, sealUnique } from './envelope.ts'
 import type { S3Store } from './s3-store.ts'
 import { cellVersionStore, packCtxLookup, readCursors, readClock, readOwnSeq, writeClock, writeOwnSeq, writePackCtx } from '../library/sync-store.ts'
+import {
+  ackDirty,
+  advanceFull,
+  beginFull,
+  finishFull,
+  hashesOfBlocks,
+  orphanHashes,
+  readDirtyState,
+  takeDirty,
+  versionsOf,
+  writeLogBytes,
+} from '../library/dirty.ts'
 import type { BookkeepingDelta } from '../../src/core/sync/engine.ts'
 import type { PackCtx } from '../../src/core/sync/merge.ts'
-import type { CellVersion } from '../../src/core/sync/cells.ts'
 
 /** handler 的依赖（每会话一份） */
 export interface SyncIpcDeps {
@@ -177,10 +188,10 @@ export async function handleStoreDelete(deps: SyncIpcDeps, name: unknown): Promi
 /* ------------------------------------------------------------ 簿记 */
 
 /**
- * **读整份簿记**（三张表拼成一个只读快照）。
+ * **读簿记的「小半份」**：包游标向量、水位、HLC、自上次快照以来的包字节。
  *
- * 为什么一次读全：合并每处理一格都要问 `versionOf`／`ctxOf`，跨进程按需问
- * 就是 O(格数) 次往返。一次读全把边界成本压到一次。
+ * 格版本与值哈希**不再整表读**：push 按块取（`hashesOfBlocks`），pull 按包取
+ * （`versionsOf`）。整表读在 10 万块时是 60 万行、约 200MB 堆——这是读面换掉的第一件事。
  */
 export function handleBookLoad(deps: SyncIpcDeps): unknown {
   const ctxRows = deps.db.prepare('select device_id, seq, ctx_json from sync_pack_ctx').all() as {
@@ -199,29 +210,47 @@ export function handleBookLoad(deps: SyncIpcDeps): unknown {
       // 坏行当「没看到」（保守方向：多报冲突，不静默丢）
     }
   }
-  const verRows = deps.db.prepare('select cell_key, wall, counter, dev, seq, value_hash from sync_cell_version').all() as {
-    cell_key: string
-    wall: number
-    counter: number
-    dev: string
-    seq: number
-    value_hash: string | null
-  }[]
-  const versions: Record<string, CellVersion> = {}
-  const valueHashes: Record<string, string> = {}
-  for (const r of verRows) {
-    versions[r.cell_key] = { hlc: { wall: r.wall, counter: r.counter, dev: r.dev }, seq: r.seq }
-    if (r.value_hash !== null) valueHashes[r.cell_key] = r.value_hash
-  }
   return {
     ok: true,
     ctxs,
-    versions,
-    valueHashes,
     cursors: readCursors(deps.db),
     ownSeq: readOwnSeq(deps.db),
     hlc: readClock(deps.db),
+    logBytes: readDirtyState(deps.db).logBytes,
   }
+}
+
+/**
+ * **本轮的脏块**（push 的读面）：块 id ＋ 水位 ＋ 全量开关/游标。
+ *
+ * 全量开关打开时 `ids` 为空——渲染层走分页扫描（`syncOrder` 的父先于子序），
+ * 不把整库 id 一次搬过去。
+ */
+export function handleChangesTake(deps: SyncIpcDeps): unknown {
+  return { ok: true, ...takeDirty(deps.db) }
+}
+
+/** **开始一轮全量**：记下起始水位（返回它）；下一次 take 会带 `fullAfter=''` */
+export function handleBeginFull(deps: SyncIpcDeps): unknown {
+  return { ok: true, start: beginFull(deps.db) }
+}
+
+/** **按块取值哈希**（push 的删除判据；每块一次主键范围查询） */
+export function handleHashes(deps: SyncIpcDeps, idsRaw: unknown): unknown {
+  if (!Array.isArray(idsRaw) || !idsRaw.every((x) => typeof x === 'string')) return { ok: false, error: 'bad-args' }
+  return { ok: true, rows: hashesOfBlocks(deps.db, idsRaw as string[]) }
+}
+
+/** **按包取本地格版本**（合并前一次批量；`cell_key` 主键点查） */
+export function handleVersions(deps: SyncIpcDeps, keysRaw: unknown): unknown {
+  if (!Array.isArray(keysRaw) || !keysRaw.every((x) => typeof x === 'string')) return { ok: false, error: 'bad-args' }
+  return { ok: true, rows: versionsOf(deps.db, keysRaw as string[]) }
+}
+
+/** **全量收尾的孤儿哈希**：格簿记里有、`Block` 里已经没有的块（扫描前就被清除的） */
+export function handleOrphanHashes(deps: SyncIpcDeps): unknown {
+  const r = orphanHashes(deps.db)
+  return { ok: true, ids: r.ids, rows: r.rows }
 }
 
 /**
@@ -229,6 +258,10 @@ export function handleBookLoad(deps: SyncIpcDeps): unknown {
  *
  * 为什么增量而不是整份覆盖：整份覆盖会重写几万行没变的格；
  * 而增量天然幂等（同一批写两次结果相同），所以中途崩了重来一轮即可。
+ *
+ * 读面的推进也在这个事务里：`dirtyAck`（删已推送的脏行）、`fullAfter`（全量断点）、
+ * `finishFull`（关全量并清扫描前的脏行）、`logBytes`（快照判据的输入）。分开写会留下
+ * 「包发出去了、脏行没删」或「全量关了、断点没落」的半状态。
  */
 export function handleBookFlush(deps: SyncIpcDeps, deltaRaw: unknown): unknown {
   if (deltaRaw === null || typeof deltaRaw !== 'object') return { ok: false, error: 'bad-args' }
@@ -241,6 +274,12 @@ export function handleBookFlush(deps: SyncIpcDeps, deltaRaw: unknown): unknown {
   const hlc = hlcRaw !== null && typeof hlcRaw === 'object' && typeof hlcRaw.wall === 'number' && typeof hlcRaw.counter === 'number'
     ? { wall: hlcRaw.wall, counter: hlcRaw.counter }
     : null
+  const dirtyAck =
+    typeof delta.dirtyAck === 'number' && Number.isInteger(delta.dirtyAck) && delta.dirtyAck >= 0 ? delta.dirtyAck : undefined
+  const fullAfter = delta.fullAfter === null ? null : typeof delta.fullAfter === 'string' ? delta.fullAfter : undefined
+  const finish = delta.finishFull === true
+  const logBytes =
+    typeof delta.logBytes === 'number' && Number.isFinite(delta.logBytes) && delta.logBytes >= 0 ? delta.logBytes : undefined
   try {
     deps.db.exec('begin')
     for (const p of packs) {
@@ -263,6 +302,10 @@ export function handleBookFlush(deps: SyncIpcDeps, deltaRaw: unknown): unknown {
     vs.flush()
     if (ownSeq !== null) writeOwnSeq(deps.db, ownSeq)
     if (hlc !== null) writeClock(deps.db, hlc)
+    if (fullAfter !== undefined) advanceFull(deps.db, fullAfter)
+    if (finish) finishFull(deps.db)
+    if (dirtyAck !== undefined) ackDirty(deps.db, dirtyAck)
+    if (logBytes !== undefined) writeLogBytes(deps.db, logBytes)
     deps.db.exec('commit')
     return { ok: true }
   } catch (err) {

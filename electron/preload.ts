@@ -221,6 +221,12 @@ const qua = {
   syncStoreDelete: (name: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-delete', name),
   syncBookLoad: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/book-load'),
   syncBookFlush: (delta: unknown): Promise<unknown> => ipcRenderer.invoke('qua:sync/book-flush', delta),
+  /** 同步读面：脏块／全量开始／按块哈希／按包版本／孤儿哈希 */
+  syncChangesTake: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/changes-take'),
+  syncBeginFull: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/begin-full'),
+  syncHashes: (ids: string[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/hashes', ids),
+  syncVersions: (keys: string[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/versions', keys),
+  syncOrphanHashes: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/orphan-hashes'),
 
   /** 资产（内容寻址；字节走 ArrayBuffer；地址由主进程的 `qua-asset://` 协议接住） */
   assetIndex: (): Promise<unknown> => ipcRenderer.invoke('qua:assets/index'),

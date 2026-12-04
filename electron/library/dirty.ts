@@ -146,6 +146,7 @@ export function setDirtyAll(db: Db): void {
 export function resetDirty(db: Db): void {
   db.prepare(`delete from ${D}`).run()
   db.prepare(`delete from ${V}`).run()
+  db.prepare(`update ${S} set log_bytes = 0 where id = 1`).run()
   setDirtyAll(db)
 }
 
@@ -179,6 +180,31 @@ export function addLogBytes(db: Db, n: number): void {
 
 export function resetLogBytes(db: Db): void {
   db.prepare(`update ${S} set log_bytes = 0 where id = 1`).run()
+}
+
+/** **写「自上次快照以来的包字节」的绝对值**（引擎在 push/snapshot 的写回里带它） */
+export function writeLogBytes(db: Db, n: number): void {
+  db.prepare(`update ${S} set log_bytes = ? where id = 1`).run(Math.max(0, Math.trunc(n)))
+}
+
+/**
+ * **已清除块的残留哈希**（全量收尾用）：格簿记里有、`Block` 里已经没有的块。
+ *
+ * 只在一个全量扫描结束时问一次：全量按 `Block` 枚举，枚举不到的是「扫描前就被清除」
+ * 的块；它们今天靠全局 `hashedKeys` 对账发属性/元素删除格，分页后要用这条差集补回来。
+ * 一次全表扫（`sync_cell_version` 的 `cell_key` 主键），与库大小同阶、但只发生一次。
+ */
+export function orphanHashes(db: Db): { ids: string[]; rows: { key: string; hash: string }[] } {
+  const rows = db
+    .prepare(
+      `select distinct substr(cell_key, 3, instr(cell_key, '#') - 3) as block_id
+       from ${V}
+       where cell_key like 'b:%' and instr(cell_key, '#') > 3
+         and substr(cell_key, 3, instr(cell_key, '#') - 3) not in (select id from ${DB_TABLES.block})`,
+    )
+    .all() as { block_id: string }[]
+  const ids = rows.map((r) => r.block_id).filter((id) => typeof id === 'string' && id !== '')
+  return { ids, rows: hashesOfBlocks(db, ids) }
 }
 
 /**

@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openLibraryDb } from '../electron/library/sqlite.ts'
 import { cellVersionStore, clearBookkeeping, hasBookkeeping, packCtxLookup, readClock, readCursors, readOwnSeq, writeClock, writeOwnSeq, writePackCtx } from '../electron/library/sync-store.ts'
+import { hashesOfBlocks, versionsOf } from '../electron/library/dirty.ts'
 import { handleBookFlush, handleBookLoad } from '../electron/sync/ipc-handlers.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import type { Db } from '../electron/library/sqlite.ts'
@@ -139,7 +140,7 @@ test('value_hash：随版本写回，重启后读得出；只更新版本时保�
   db2.close()
 })
 
-test('book load/flush 往返：ownSeq / valueHashes / hlc 经真 SQLite 不丢', () => {
+test('book load/flush 往返：ownSeq / hlc / logBytes 经真 SQLite 不丢；格哈希/版本按需读', () => {
   const file = tmpDb()
   const db = opened(file)
   const deps = { db, store: () => null, rootKey: () => null, keyState: () => null }
@@ -149,12 +150,23 @@ test('book load/flush 往返：ownSeq / valueHashes / hlc 经真 SQLite 不丢',
     valueHashes: [{ key: 'b:b1#content', hash: 'deadbeef' }],
     ownSeq: 3,
     hlc: { wall: 5000, counter: 9 },
+    logBytes: 1234,
   }
   assert.equal((handleBookFlush(deps, delta) as { ok: boolean }).ok, true)
-  const loaded = handleBookLoad(deps) as { ownSeq: number; hlc: { wall: number; counter: number }; valueHashes: Record<string, string> }
+  const loaded = handleBookLoad(deps) as {
+    ownSeq: number
+    hlc: { wall: number; counter: number }
+    logBytes: number
+  }
   assert.equal(loaded.ownSeq, 3)
   assert.deepEqual(loaded.hlc, { wall: 5000, counter: 9 })
-  assert.equal(loaded.valueHashes['b:b1#content'], 'deadbeef')
+  assert.equal(loaded.logBytes, 1234, '快照判据的输入要跨引擎实例')
+
+  // 格版本与值哈希不再随 load 整表读：按格/按块取
+  assert.deepEqual(versionsOf(db, ['b:b1#content', 'b:b1#missing']), [
+    { key: 'b:b1#content', v: { hlc: { wall: 5, counter: 2, dev: 'a' }, seq: 1 } },
+  ])
+  assert.deepEqual(hashesOfBlocks(db, ['b1']), [{ key: 'b:b1#content', hash: 'deadbeef' }])
   db.close()
 })
 

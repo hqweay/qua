@@ -29,6 +29,7 @@ import {
   type LibraryDocWindow,
   type RawLibraryRows,
 } from '../../src/core/storage/library-reads.ts'
+import { orderBlockIds } from '../../src/core/storage/sync-order.ts'
 import { DERIVED_PATH_VERSION, META_KEYS } from '../../src/core/identity/library.ts'
 import { readMeta } from './meta.ts'
 
@@ -136,13 +137,35 @@ export function readDocWindow(
  * 上限由调用方（IPC handler）校验：这里不做「一次问整库」的口子。
  */
 export function readBlockRows(db: DatabaseSync, blockIds: readonly string[]): RawLibraryRows {
+  return rowsOfBlockSet(db, LIBRARY_READS.blocksByIds, blockIds)
+}
+
+/**
+ * **同步读面：一批块自己的行＋解析过的落点父**（`sync_parent`）。
+ *
+ * 父块不在这批里是常态（只读脏块）：原始 `parent` 会指向一个模型里没装载的块，
+ * 而落点必须按「父在库里存不存在」解析——孤儿当根，与装载口径一致。
+ * `rowsToWorkspace` 不认 `sync_parent`（它按 `parent` 建树，本批没有父时当根），
+ * 落点由调用方从这一列取。
+ */
+export function readSyncBlocks(db: DatabaseSync, blockIds: readonly string[]): RawLibraryRows {
+  return rowsOfBlockSet(db, LIBRARY_READS.syncBlocks, blockIds)
+}
+
+function rowsOfBlockSet(db: DatabaseSync, blockSql: string, blockIds: readonly string[]): RawLibraryRows {
   if (blockIds.length === 0) return { blocks: [], props: [], aliases: [], lists: [], meta: {} }
   const idJson = JSON.stringify([...new Set(blockIds)])
-  const blocks = db.prepare(LIBRARY_READS.blocksByIds).all(idJson) as Row[]
+  const blocks = db.prepare(blockSql).all(idJson) as Row[]
   const props = db.prepare(LIBRARY_READS.docProps).all(idJson) as Row[]
   const aliases = db.prepare(LIBRARY_READS.docAliases).all(idJson) as Row[]
   const lists = db.prepare(LIBRARY_READS.docLists).all(idJson) as Row[]
   return { blocks, props, aliases, lists, meta: {} }
+}
+
+/** **同步读面：全库的结构序**（父先于子；环/孤儿按 id 当顶层补在末尾） */
+export function readSyncOrder(db: DatabaseSync): string[] {
+  const rows = db.prepare(LIBRARY_READS.syncParents).all() as { id: string; parent: string | null }[]
+  return orderBlockIds(rows)
 }
 
 /** 默认槽要显示的全局身份摘要（页列表不在这里：它是查询视图，按页查） */

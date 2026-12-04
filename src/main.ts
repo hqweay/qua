@@ -81,7 +81,8 @@ import { DB_SCHEMA_VERSION, type LibraryEntry } from './core/identity/library.ts
 import { walkForest } from './core/model/walk.ts'
 import { assetRefsOfForest } from './core/sync/asset-refs.ts'
 import { shouldSnapshot } from './core/sync/snapshot.ts'
-import { SyncEngine } from './core/sync/engine.ts'
+import { SyncEngine, type SyncBlockEntry } from './core/sync/engine.ts'
+import type { Hlc } from './core/sync/cells.ts'
 import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge } from './core/sync/ipc-ports.ts'
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
 import { setupPages, type TabInfo } from './app/wiring/pages.ts'
@@ -124,7 +125,7 @@ import { WORKSPACE_VERSION } from './core/infra/workspace.ts'
 import { createLibraryClient, type LibraryClient, type LibraryReadBridge } from './core/storage/library-client.ts'
 import { createMemoryLibraryClient } from './core/storage/memory-client.ts'
 import { Workset, worksetClosureIds } from './core/storage/workset.ts'
-import type { RawLibraryRows } from './core/storage/db-rows.ts'
+import { rowsToWorkspace, type RawLibraryRows } from './core/storage/db-rows.ts'
 import { indexReadsOf, indexWritesOf, type IndexReads } from './core/storage/index-rows.ts'
 import { AliasClaimError } from './core/kb/unsupported.ts'
 import { deferAliasGate } from './core/kb/alias-gate.ts'
@@ -1531,8 +1532,6 @@ async function joinReset(): Promise<{ ok: true; backupKey: string | null } | { o
   device.prefs.journalMounts = []
   device.prefs.mountViews = {}
   swapWorkspace(joinWorkspace(), false)
-  // 换成了「只有今天一行」的新工作区：整库标记必须作废，下一次同步才会重新装全
-  wholeForestLoaded = false
   const r = await forceReplaceNow()
   if (!r.ok) return { ok: false, message: t('ui.sync.joinResetFailed', { message: errText(r.error) }) }
   bootState.notice = null
@@ -1704,7 +1703,14 @@ async function runSyncOnce(): Promise<
    */
   if (meta?.ok === false) return { ok: false, reason: meta.reason ?? 'meta-failed' }
 
-  const engine = buildSyncEngine(bridge)
+  /**
+   * 本轮同步碰到的块（push 的 scope ＋ pull 应用到的块），资产引用只收这一份。
+   * 用 Map 而不是数组：同一块在多个包里出现只算一次。
+   */
+  const syncScope = new Map<string, Block>()
+  const engine = buildSyncEngine(bridge, (hit) => {
+    for (const b of hit) syncScope.set(b.id, b)
+  })
   if (!engine) return { ok: false, reason: 'no-engine' }
   try {
     /**
@@ -1728,7 +1734,7 @@ async function runSyncOnce(): Promise<
         return { ok: false, reason: 'join-nothing-pulled' }
       }
       // bootstrap 拉下的格可能带资产引用：这一轮就要把字节同步下来，不留到下次
-      const bootRefs = assetRefsOfForest(blocks.blocks, { isAssetProp: isAssetKindProp })
+      const bootRefs = assetRefsOfForest([...syncScope.values()], { isAssetProp: isAssetKindProp })
       const bootAssets = (await bridge.syncAssets?.(bootRefs)) as
         | { ok?: boolean; missing?: string[] }
         | undefined
@@ -1746,12 +1752,6 @@ async function runSyncOnce(): Promise<
       return { ok: true, packs: boot.packs + (boot.ops > 0 ? 1 : 0), conflicts: 0 }
     }
     hasSyncedBefore = true
-    /**
-     * **push／snapshot 的前置：整库在模型里**。引擎这两条读面以「整片森林」为契约，
-     * 而桌面工作集只装首屏。bootstrap 那支只拉不推，不需要它；只有这一支要。
-     * （这是当前的兜底；改成从库里按变更读格之后，这个函数应当整体退场。）
-     */
-    if (!(await loadWholeForestForSync())) return { ok: false, reason: 'forest-load' }
     /**
      * **push 前把 pendingOps 落盘**：推上去的版本要与盘上同源。
      *
@@ -1771,7 +1771,22 @@ async function runSyncOnce(): Promise<
       wall: typeof bookRaw?.hlc?.wall === 'number' ? bookRaw.hlc.wall : 0,
       counter: typeof bookRaw?.hlc?.counter === 'number' ? bookRaw.hlc.counter : 0,
     })
-    await engine.push(() => clock.tick())
+    const tick = (): Hlc => clock.tick()
+    /**
+     * **push 的读面**：只考察「自上次同步以来变过的块」；`dirty_all` 走分页全量。
+     * 这是「同步成本与库大小脱钩」的落点——不再整库装载、不再 walkForest。
+     * 全量开关由升级／整份替换／远端世代切换打开，读完一次就关。
+     */
+    const changes = (await bridge.syncChangesTake?.()) as
+      | { ok?: boolean; ids?: string[]; watermark?: number; all?: boolean; fullAfter?: string | null }
+      | undefined
+    if (!changes?.ok) return { ok: false, reason: 'changes-read' }
+    if (changes.all) {
+      await pushFullPass(bridge, engine, tick, changes.fullAfter ?? null, syncScope)
+    } else {
+      const ids = changes.ids ?? []
+      if (ids.length > 0) await pushDirty(engine, tick, ids, changes.watermark ?? 0, syncScope)
+    }
     const pulled = await engine.pull()
     if (pulled.packs > 0 || pulled.ops > 0) refreshAfterExternalWrite()
 
@@ -1792,7 +1807,7 @@ async function runSyncOnce(): Promise<
      * 反过来（块先到、字节后到）的中间态是「引用在、字节缺」，显示为
      * 「资产缺失」，一个有名有姓的状态。
      */
-    const referenced = assetRefsOfForest(blocks.blocks, { isAssetProp: isAssetKindProp })
+    const referenced = assetRefsOfForest([...syncScope.values()], { isAssetProp: isAssetKindProp })
     const assets = (await bridge.syncAssets?.(referenced)) as
       | { ok?: boolean; uploaded?: number; downloaded?: number; missing?: string[] }
       | undefined
@@ -1838,44 +1853,164 @@ async function runSyncOnce(): Promise<
     return { ok: true, packs: pulled.packs + 1, conflicts: pulled.conflicts.size }
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+  } finally {
+    // 结构序只服务「这一轮的全量/快照」：不留在内存里跨轮（10 万块 ≈ 几个 MB）
+    syncOrderCache = null
   }
 }
 
 
 
 /**
- * **同步前把整库装进工作集**（每会话一次，返回能不能同步）。
+ * **本轮的结构序缓存**（首同步/全量/快照用）。
  *
- * 工作集按首屏装载，而引擎的读面是「一片完整的森林」：只拿已加载的块去算格，
- * 没加载的块不会进包、进快照——接收方看到的就是「同步缺内容」。
- *
- * 装法：顶层根分批 `doc`（主进程单次上限 512，这里用更小的批以限制单次回包）；
- * 子树含软删块，`markChildrenKnown` 把「这一窗读到底」告诉工作集。
- * 装一次后这次运行不再装：之后的编辑都发生在已加载的块上，增量比较足够。
- *
- * 代价：第一次同步的读量 = 整库。这与同步本身的成本同阶（push 要为整库算格），
- * 但大库首轮会有一次内存峰值——真正的长期解是「同步直接从库里流式读格」，
- * 那是另一条读面；在那之前，宁可慢/占用，也不能静默只同步首屏。
+ * 父先于子由 core 的 `orderBlockIds` 算；一轮结束释放（`runSyncOnce` 的 finally），
+ * 不留 10 万条 id 在内存里跨轮。
  */
-async function loadWholeForestForSync(): Promise<boolean> {
-  if (wholeForestLoaded) return true
-  if (!libraryClient || !workset) {
-    // web／种子：模型本来就是整库，没有「装载」这回事
-    wholeForestLoaded = true
-    return true
+let syncOrderCache: string[] | null = null
+
+/** 取全库结构序（父先于子）；读失败返回 null（调用方让同步失败，不猜一个顺序） */
+async function getSyncOrder(): Promise<string[] | null> {
+  if (syncOrderCache) return syncOrderCache
+  if (!libraryClient) return null
+  const r = await libraryClient.syncOrder()
+  if (r.status !== 'ok') return null
+  syncOrderCache = r.value
+  return syncOrderCache
+}
+
+/**
+ * **同步读面：一批块的「块＋落点」**（模型优先的混合读）。
+ *
+ * - 已装载且祖先链完整（`workset.isComplete`）⇒ 读模型：它可能带着未落盘的编辑，
+ *   库行是旧的；
+ * - 否则读库行（`sync_parent` 已把「父在库里不存在」解析成 null）。未装载的块不可能
+ *   有未落盘编辑（编辑必须先装载），所以库行就是最新。
+ */
+async function readSyncEntries(ids: readonly string[]): Promise<SyncBlockEntry[]> {
+  const out: SyncBlockEntry[] = []
+  const needRows: string[] = []
+  const l = blocks.undoLookup()
+  for (const id of ids) {
+    if (workset?.isComplete(id)) {
+      const b = l.get(id)
+      if (b) {
+        out.push({ block: b, place: { parent: l.parentOf(id), ord: b.ord } })
+        continue
+      }
+    }
+    needRows.push(id)
   }
-  const roots = await libraryClient.roots()
-  if (roots.status !== 'ok') return false
-  const BATCH = 100
-  for (let i = 0; i < roots.value.length; i += BATCH) {
-    const ids = roots.value.slice(i, i + BATCH)
-    const r = await libraryClient.doc(ids)
-    if (r.status !== 'ok') return false
-    workset.loadDoc(r.value.rows, ids)
-    workset.markChildrenKnown([...ids, ...blockRowIds(r.value.rows)])
+  if (needRows.length === 0 || !libraryClient) return out
+  const r = await libraryClient.syncBlocks(needRows)
+  if (r.status !== 'ok') {
+    throw new Error(`sync: block read failed (${r.status === 'error' ? r.error : r.status})`)
   }
-  wholeForestLoaded = true
-  return true
+  out.push(...decodeSyncRows(r.value))
+  return out
+}
+
+/** 库行 → 块＋落点（`rowsToWorkspace` 是唯一的行解码；`sync_parent` 已解析过） */
+function decodeSyncRows(raw: RawLibraryRows): SyncBlockEntry[] {
+  const ws = rowsToWorkspace(raw)
+  const places = new Map<string, string | null>()
+  for (const row of raw.blocks) {
+    const id = typeof row.id === 'string' ? row.id : ''
+    if (id === '') continue
+    places.set(id, typeof row.sync_parent === 'string' ? row.sync_parent : null)
+  }
+  const out: SyncBlockEntry[] = []
+  walkForest(
+    ws.blocks,
+    (b) => {
+      if (!places.has(b.id)) return
+      out.push({ block: b, place: { parent: places.get(b.id) ?? null, ord: b.ord } })
+    },
+    { includeDeleted: true },
+  )
+  return out
+}
+
+/**
+ * **push 脏块**：按批读、按批推；最后一批带脏水位确认。
+ *
+ * 脏集是「自上次 push 以来的编辑」，量级跟改动走；分页只为限制单次回包与包大小
+ * （存档页 200 块 ≈ 一千多格）。中途失败 ⇒ 不确认水位，下一轮整批重来（幂等）。
+ */
+async function pushDirty(
+  engine: SyncEngine,
+  tick: () => Hlc,
+  ids: readonly string[],
+  watermark: number,
+  scope: Map<string, Block>,
+): Promise<void> {
+  const PAGE = 200
+  for (let i = 0; i < ids.length; i += PAGE) {
+    const page = ids.slice(i, i + PAGE)
+    const entries = await readSyncEntries(page)
+    for (const e of entries) scope.set(e.block.id, e.block)
+    const last = i + PAGE >= ids.length
+    await engine.push(tick, {
+      blockIds: page,
+      blocks: entries,
+      ack: last ? { dirtySeq: watermark } : undefined,
+    })
+  }
+}
+
+/**
+ * **首同步 / dirty_all 的分页全量**。
+ *
+ * 结构序（父先于子）是硬要求：收端造块时父必须已经在——子块 id 可能小于父块
+ * （先建块、后建页、再搬进去）。每页一个/多个包；断点随包写回（`fullAfter` =
+ * 这一页最后一个 id），重启可续。
+ *
+ * 收尾先补一次**孤儿哈希**（扫描前就被清除的块：簿记里有格哈希、`Block` 里已没有），
+ * 再在同一事务里关掉全量开关并清扫描前的脏行。收尾失败 ⇒ `dirty_all` 仍开着，下一轮重扫。
+ */
+async function pushFullPass(
+  bridge: NonNullable<typeof LIBRARY_BRIDGE>,
+  engine: SyncEngine,
+  tick: () => Hlc,
+  fullAfter: string | null,
+  scope: Map<string, Block>,
+): Promise<void> {
+  if (!bridge.syncBeginFull) throw new Error('sync: bridge has no full-pass start')
+  if (fullAfter === null) {
+    const b = (await bridge.syncBeginFull()) as { ok?: boolean } | undefined
+    if (!b?.ok) throw new Error('sync: full-pass start failed')
+  }
+  const order = await getSyncOrder()
+  if (!order) throw new Error('sync: order read failed')
+  let start = 0
+  if (fullAfter !== null && fullAfter !== '') {
+    const i = order.indexOf(fullAfter)
+    // 断点找不到（那一块在扫描期间被清除）⇒ 从头再扫；hash 过滤让重复发送无害
+    start = i >= 0 ? i + 1 : 0
+  }
+  const PAGE = 200
+  for (let i = start; i < order.length; i += PAGE) {
+    const page = order.slice(i, i + PAGE)
+    const entries = await readSyncEntries(page)
+    for (const e of entries) scope.set(e.block.id, e.block)
+    await engine.push(tick, {
+      blockIds: page,
+      blocks: entries,
+      ack: { fullAfter: page[page.length - 1] ?? null },
+    })
+  }
+  const orphans = (await bridge.syncOrphanHashes?.()) as
+    | { ok?: boolean; ids?: string[]; rows?: { key: string; hash: string }[] }
+    | undefined
+  if (orphans && orphans.ok === false) throw new Error('sync: orphan read failed')
+  const orphanIds = orphans?.ids ?? []
+  const hashes = new Map((orphans?.rows ?? []).map((r) => [r.key, r.hash]))
+  await engine.push(tick, {
+    blockIds: orphanIds,
+    blocks: [],
+    ...(orphanIds.length > 0 ? { hashes } : {}),
+    ack: { finishFull: true },
+  })
 }
 
 /**
@@ -1883,8 +2018,14 @@ async function loadWholeForestForSync(): Promise<boolean> {
  *
  * `LocalLibrary` 是唯一不跨进程的那个：模型就在这一层。
  * 其余三个由 `ipc-ports.ts` 折成引擎认识的形状——引擎不知道自己在跨进程。
+ *
+ * `onBlocks` 收「本轮碰到的块」：push 的 scope 与 pull 应用到的块都经它，
+ * 供资产引用收集（不再为它扫整库）。
  */
-function buildSyncEngine(bridge: NonNullable<typeof LIBRARY_BRIDGE>): SyncEngine | null {
+function buildSyncEngine(
+  bridge: NonNullable<typeof LIBRARY_BRIDGE>,
+  onBlocks?: (hit: readonly Block[]) => void,
+): SyncEngine | null {
   if (!bridge.syncSeal || !bridge.syncOpen || !bridge.syncStorePut || !bridge.syncStoreGet || !bridge.syncStoreList || !bridge.syncStoreDelete || !bridge.syncBookLoad || !bridge.syncBookFlush) {
     return null
   }
@@ -1894,8 +2035,6 @@ function buildSyncEngine(bridge: NonNullable<typeof LIBRARY_BRIDGE>): SyncEngine
     sealer: createIpcSealer(ports),
     book: createIpcBookkeeping(ports),
     lib: {
-      forest: () => blocks.blocks,
-      places: () => placesOfForest(blocks.blocks),
       /**
        * **单块落点**（合并逐块问它）。`place` 只在 pull 用，走 `undoLookup` 的单块口径
        * ——不再为合并造一份全库落点表。
@@ -1943,11 +2082,41 @@ function buildSyncEngine(bridge: NonNullable<typeof LIBRARY_BRIDGE>): SyncEngine
          * 刷新后拉下来的内容全没，而簿记已经把包游标推进了 ⇒ 之后也不会再拉一遍。
          * 与本地编辑走同一条批量写路径（不记撤销：同步不是用户的一步操作）。
          */
+        if (onBlocks) {
+          const l = blocks.undoLookup()
+          const seen = new Set<string>()
+          const hit: Block[] = []
+          for (const op of ops) {
+            const id = op.e === 'block' ? op.id : op.block
+            if (seen.has(id)) continue
+            seen.add(id)
+            const b = l.get(id)
+            if (b) hit.push(b)
+          }
+          if (hit.length > 0) onBlocks(hit)
+        }
         addOps(ops)
         scheduleSave()
       },
       /** 引擎推进包游标前会等它：落盘失败 ⇒ 这一轮 pull 失败、游标不动 */
       flush: () => flushSave(),
+      /**
+       * **分页枚举块**（首同步／全量／快照）：按结构序（父先于子）切页，
+       * 每页用 `readSyncEntries` 取「块＋落点」。`next=null` ＝ 到底。
+       */
+      blockPage: async (after, limit) => {
+        const order = await getSyncOrder()
+        if (!order) throw new Error('sync: order read failed')
+        let start = 0
+        if (after !== null) {
+          const i = order.indexOf(after)
+          if (i >= 0) start = i + 1
+        }
+        const page = order.slice(start, start + limit)
+        const entries = await readSyncEntries(page)
+        const next = start + limit < order.length ? (page[page.length - 1] ?? null) : null
+        return { entries, next }
+      },
     },
     opts: {
       // 写入者 id 是库级的（每个库独立），不再是装机的 deviceId——
@@ -1963,13 +2132,6 @@ function buildSyncEngine(bridge: NonNullable<typeof LIBRARY_BRIDGE>): SyncEngine
 
 /** 从没同步过（冷启动要 bootstrap） */
 let hasSyncedBefore = false
-/**
- * **这次运行是否已把整库装进工作集**（见 `loadWholeForestForSync`）。
- *
- * 工作集按首屏装载；而同步的读面是「整库」。第一次同步前整装一次，
- * 之后这次运行的改动都发生在已加载的块上，增量同步按格比较即可。
- */
-let wholeForestLoaded = false
 /** 距上一次快照又攒了几个包 */
 let packsSinceSnapshot = 0
 /**
@@ -1994,19 +2156,6 @@ const TRUNCATE_GRACE_MS = 7 * 24 * 60 * 60 * 1000
 function isAssetKindProp(name: string): boolean {
   const def = kb.propDefs().find((d) => d.id === name)
   return def !== undefined && propKindOf(def) === 'asset'
-}
-
-/** 每块的落点（`parent` ＋ `ord`）——格要靠它才完整 */
-function placesOfForest(forest: readonly Block[]): Map<string, { parent: string | null; ord?: string }> {
-  const out = new Map<string, { parent: string | null; ord?: string }>()
-  walkForest(
-    forest,
-    (b, ctx) => {
-      out.set(b.id, { parent: ctx.parent?.id ?? null, ord: b.ord })
-    },
-    { includeDeleted: true },
-  )
-  return out
 }
 
 /** 同步**配置**的半边：S3 字段与钥匙；不含运行状态与动作 */

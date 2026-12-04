@@ -29,6 +29,7 @@ import type { CellValue, CellVersion } from '../src/core/sync/cells.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
 import type { BlockPlace } from '../src/core/sync/pack.ts'
 import type { Op } from '../src/core/kb/types.ts'
+import { blockPageOf, pushAll } from './sync-fixtures.ts'
 
 /* ------------------------------------------------------------ 假件 */
 
@@ -88,7 +89,26 @@ class MemoryBook implements SyncBookkeeping {
       hashedKeys: () => this.hashes.keys(),
       ownSeq: () => this.own,
       hlc: () => ({ ...this.clock }),
+      logBytes: () => 0,
     }
+  }
+
+  async versionsOf(keys: readonly string[]): Promise<Map<string, CellVersion>> {
+    const out = new Map<string, CellVersion>()
+    for (const k of keys) {
+      const v = this.versions.get(k)
+      if (v) out.set(k, v)
+    }
+    return out
+  }
+
+  async hashesOfBlocks(ids: readonly string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>()
+    for (const id of ids) {
+      const prefix = `b:${id}#`
+      for (const [k, h] of this.hashes) if (k.startsWith(prefix)) out.set(k, h)
+    }
+    return out
   }
 
   async flush(delta: BookkeepingDelta): Promise<void> {
@@ -115,9 +135,8 @@ function placesOf(forest: readonly ReturnType<typeof mkBlock>[]): Map<string, Bl
 /** 整库在模型里（push 侧用；它的读面不参与本回归） */
 function fullLibrary(store: BlockStore): LocalLibrary {
   return {
-    forest: () => store.blocks,
-    places: () => placesOf(store.blocks),
     place: (id) => placesOf(store.blocks).get(id),
+    blockPage: blockPageOf(store),
     ensure: async () => {},
     lookup: (id) => {
       const l = store.undoLookup()
@@ -143,14 +162,9 @@ class PartialLibrary implements LocalLibrary {
   constructor(store: BlockStore, flushOk = true) {
     this.store = store
     this.flushOk = flushOk
+    this.blockPage = blockPageOf(store)
   }
 
-  forest(): readonly ReturnType<typeof mkBlock>[] {
-    return this.store.blocks
-  }
-  places(): Map<string, BlockPlace> {
-    return placesOf(this.store.blocks)
-  }
   place(id: string): BlockPlace | undefined {
     if (!this.loaded.has(id)) return undefined
     return placesOf(this.store.blocks).get(id)
@@ -170,6 +184,7 @@ class PartialLibrary implements LocalLibrary {
   async flush(): Promise<boolean> {
     return this.flushOk
   }
+  blockPage: ReturnType<typeof blockPageOf>
 }
 
 const B0 = 'b00000000000000000000000000000001'
@@ -206,14 +221,14 @@ test('未装载的块收到只含正文的增量包：pull 先预取，正文必
 
   // A 第一次同步：全量包（含 place/created/exist）
   const a1 = engineOf({ dev: 'dev-a', remote, book: bookA, lib: fullLibrary(storeA) })
-  const p1 = await a1.engine.push(() => a1.clock.tick())
+  const p1 = await pushAll(a1.engine, storeA, () => a1.clock.tick())
   assert.equal(p1.cells, 4, '首包应含 content/created/place/exist 四格')
 
   // A 改正文；新引擎（生产形状：每轮新建）⇒ base 为空，靠值哈希过滤
   storeA.blocks[0]!.content = textRuns('改过')
   storeA.blocks[0]!.modified = 2
   const a2 = engineOf({ dev: 'dev-a', remote, book: bookA, lib: fullLibrary(storeA) })
-  const p2 = await a2.engine.push(() => a2.clock.tick())
+  const p2 = await pushAll(a2.engine, storeA, () => a2.clock.tick())
   assert.equal(p2.cells, 1, '第二次只应发正文一格（place/created/exist 未变）')
 
   // B：盘上已有 b1（原文），但工作集没装它；簿记已推进到 A:1 ⇒ 只拉第二包
@@ -236,7 +251,7 @@ test('落盘失败：pull 必须失败，包游标不推进', async () => {
   const bookA = new MemoryBook()
   const storeA = seedStore('原文')
   const a = engineOf({ dev: 'dev-a', remote, book: bookA, lib: fullLibrary(storeA) })
-  await a.engine.push(() => a.clock.tick())
+  await pushAll(a.engine, storeA, () => a.clock.tick())
 
   const storeB = seedStore('原文')
   const bookB = new MemoryBook()

@@ -24,14 +24,19 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SyncService } from '../sync/service.ts'
 import {
+  handleBeginFull,
   handleBookFlush,
   handleBookLoad,
+  handleChangesTake,
+  handleHashes,
   handleOpen,
+  handleOrphanHashes,
   handleSeal,
   handleStoreDelete,
   handleStoreGet,
   handleStoreList,
   handleStorePut,
+  handleVersions,
   type SyncIpcDeps,
 } from '../sync/ipc-handlers.ts'
 import { clearBookkeeping, hasBookkeeping } from './sync-store.ts'
@@ -42,7 +47,7 @@ import {
   type LibraryEntry,
 } from '../../src/core/identity/library.ts'
 import { findLibraryDirsById, hasLibraryManifest, libraryDir, loadRegistry, markOpened, removeLibrary, saveRegistry, type RegistryIo } from './registry.ts'
-import { openSession, readAliasTargets, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRows, readRelations, readRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
+import { openSession, readAliasTargets, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRows, readRelations, readRoots, readSyncBlocks, readSyncOrder, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
 import { hasContent, readSeq, searchFts, snapshotLibrary, type RowWrite } from './sqlite.ts'
 import { readMeta } from './meta.ts'
 import { META_KEYS } from '../../src/core/identity/library.ts'
@@ -658,6 +663,39 @@ export class LibraryManager {
     })
 
     /**
+     * **同步读面：一批块的行＋解析过的落点父**。
+     *
+     * 与 `library/blocks` 同一形状与上限；多一列 `sync_parent`（父在库里不存在 ⇒ null）。
+     * push 按脏块批读时父块可能不在这批里，落点必须按库里的存在性解析，不能拿原始 parent。
+     */
+    ipcMain.handle('qua:library/sync-blocks', (e, ids: unknown) => {
+      const s = sessionOf(e)
+      if (!s) return { status: 'no-library' }
+      if (!isRootList(ids)) return { status: 'bad-args' }
+      try {
+        return { status: 'ok', rows: readSyncBlocks(s, ids) }
+      } catch (err) {
+        return { status: 'error', error: String(err) }
+      }
+    })
+
+    /**
+     * **同步读面：全库结构序**（父先于子；环/孤儿当顶层补在末尾）。
+     *
+     * 首同步与快照把整库拆成多包发，收端造块要求父先到。返回的是 id 序列，
+     * 结构判定在 core（`orderBlockIds`），主进程只执行具名查询。
+     */
+    ipcMain.handle('qua:library/sync-order', (e) => {
+      const s = sessionOf(e)
+      if (!s) return { status: 'no-library' }
+      try {
+        return { status: 'ok', ids: readSyncOrder(s) }
+      } catch (err) {
+        return { status: 'error', error: String(err) }
+      }
+    })
+
+    /**
      * **查询候选 id**：计划由 `core/storage` 从条件树编译（超集语义），这里只执行 SQL。
      * 参数形状校验（`isCandidatePlan`）挡的是「任意计划过桥」，值全是绑定参数。
      */
@@ -1046,6 +1084,32 @@ export class LibraryManager {
     ipcMain.handle('qua:sync/book-flush', (e, delta) => {
       const d = ipcDepsOf(e)
       return d ? handleBookFlush(d, delta) : { ok: false, error: 'no-library' }
+    })
+
+    /** **同步读面**：脏块、全量开始、按块哈希、按包版本、孤儿哈希（都只读，除 begin-full） */
+    ipcMain.handle('qua:sync/changes-take', (e) => {
+      const d = ipcDepsOf(e)
+      return d ? handleChangesTake(d) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/begin-full', (e) => {
+      const d = ipcDepsOf(e)
+      return d ? handleBeginFull(d) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/hashes', (e, ids) => {
+      const d = ipcDepsOf(e)
+      return d ? handleHashes(d, ids) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/versions', (e, keys) => {
+      const d = ipcDepsOf(e)
+      return d ? handleVersions(d, keys) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/orphan-hashes', (e) => {
+      const d = ipcDepsOf(e)
+      return d ? handleOrphanHashes(d) : { ok: false, error: 'no-library' }
     })
 
     ipcMain.handle('qua:settings/get', (e, key: unknown) => {

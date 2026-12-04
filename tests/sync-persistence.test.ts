@@ -18,6 +18,7 @@ import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { applyOps, forestFingerprint } from '../src/core/kb/diff.ts'
 import { deriveSubkeys, initCrypto, newRootKey, open, sealContent, sealUnique } from '../electron/sync/envelope.ts'
+import { blockPageOf, pushAll } from './sync-fixtures.ts'
 
 await initCrypto()
 
@@ -88,8 +89,27 @@ class MemoryBook implements SyncBookkeeping {
       hashedKeys: () => this.hashes.keys(),
       ownSeq: () => this.own,
       hlc: () => ({ ...this.clock }),
+      logBytes: () => 0,
     }
   }
+  async versionsOf(keys: readonly string[]): Promise<Map<string, CellVersion>> {
+    const out = new Map<string, CellVersion>()
+    for (const k of keys) {
+      const v = this.versions.get(k)
+      if (v) out.set(k, v)
+    }
+    return out
+  }
+
+  async hashesOfBlocks(ids: readonly string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>()
+    for (const id of ids) {
+      const prefix = `b:${id}#`
+      for (const [k, h] of this.hashes) if (k.startsWith(prefix)) out.set(k, h)
+    }
+    return out
+  }
+
   async flush(delta: BookkeepingDelta): Promise<void> {
     for (const p of delta.packs) this.ctx.set(`${p.dev}:${p.seq}`, p.cur)
     for (const v of delta.versions) this.versions.set(v.key, v.v)
@@ -110,12 +130,6 @@ function seed(): BlockStore {
 
 function localOf(store: BlockStore): LocalLibrary {
   return {
-    forest: () => store.blocks,
-    places: () => {
-      const out = new Map<string, { parent: string | null; ord?: string }>()
-      for (const b of store.blocks) out.set(b.id, { parent: null, ord: b.ord })
-      return out
-    },
     place: (id) => {
       const l = store.undoLookup()
       const b = l.get(id)
@@ -123,6 +137,7 @@ function localOf(store: BlockStore): LocalLibrary {
     },
     lookup: (id) => { const l = store.undoLookup(); return { block: l.get(id), parent: l.parentOf(id) } },
     apply: (ops: readonly Op[]) => { applyOps(store.blocks, ops, store.undoLookup()); store.apply(ops) },
+    blockPage: blockPageOf(store),
     /** 测试夹具的模型就是整库：预取是 no-op；落盘是内存，恒成功 */
     ensure: async () => {},
     flush: async () => true,
@@ -157,11 +172,11 @@ test('每轮新建引擎：seq 递增，两个包不同名（D2/F2）', async ()
   const book = new MemoryBook()
   const a = device({ dev: 'dev-a', store: remote, book, rootKey })
   a.kb.tx((tx) => tx.patch('b1', (b) => writeBlockContent(b, textRuns('第一轮'))))
-  await a.engine.push(() => ({ wall: 100, counter: 0, dev: 'dev-a' }))
+  await pushAll(a.engine, a.forest, () => ({ wall: 100, counter: 0, dev: 'dev-a' }))
 
   const a2 = device({ dev: 'dev-a', store: remote, book: new MemoryBook(book), rootKey, forest: a.forest })
   a2.kb.tx((tx) => tx.patch('b2', (b) => writeBlockContent(b, textRuns('第二轮'))))
-  const r2 = await a2.engine.push(() => ({ wall: 200, counter: 0, dev: 'dev-a' }))
+  const r2 = await pushAll(a2.engine, a2.forest, () => ({ wall: 200, counter: 0, dev: 'dev-a' }))
 
   assert.equal(r2.seq, 2, '第二轮必须从持久水位接上，不能又是 1')
   assert.equal(remote.packNames().length, 2, '两个包必须不同名，不能同名覆盖')
@@ -173,15 +188,15 @@ test('重启后只发真实脏格，不重发全库（F3）', async () => {
   const forest = seed()
   const book = new MemoryBook()
   const e1 = device({ dev: 'dev-a', store: remote, book, rootKey, forest })
-  await e1.engine.push(() => ({ wall: 100, counter: 0, dev: 'dev-a' }))
+  await pushAll(e1.engine, e1.forest, () => ({ wall: 100, counter: 0, dev: 'dev-a' }))
 
   const e2 = device({ dev: 'dev-a', store: remote, book: new MemoryBook(book), rootKey, forest })
-  const r2 = await e2.engine.push(() => ({ wall: 200, counter: 0, dev: 'dev-a' }))
+  const r2 = await pushAll(e2.engine, e2.forest, () => ({ wall: 200, counter: 0, dev: 'dev-a' }))
   assert.equal(r2.cells, 0, '没有改动 ⇒ 一个格都不发')
 
   e2.kb.tx((tx) => tx.patch('b2', (b) => writeBlockContent(b, textRuns('改了'))))
   const e3 = device({ dev: 'dev-a', store: remote, book: new MemoryBook(book), rootKey, forest })
-  const r3 = await e3.engine.push(() => ({ wall: 300, counter: 0, dev: 'dev-a' }))
+  const r3 = await pushAll(e3.engine, e3.forest, () => ({ wall: 300, counter: 0, dev: 'dev-a' }))
   const pack = readPack(remote, rootKey, remote.packNames().at(-1)!)
   assert.ok(r3.cells > 0 && r3.cells < 18, '只发改动那一块的格')
   assert.ok(pack.cells.every((c) => c.key.includes('b2')), `包里只能有 b2 的格，实得 ${pack.cells.map((c) => c.key)}`)
@@ -193,7 +208,7 @@ test('HLC 水位写回簿记（F4）：重启后能读到、且单调', async ()
   const forest = seed()
   const book = new MemoryBook()
   const e1 = device({ dev: 'dev-a', store: remote, book, rootKey, forest })
-  await e1.engine.push(() => ({ wall: 5000, counter: 3, dev: 'dev-a' }))
+  await pushAll(e1.engine, e1.forest, () => ({ wall: 5000, counter: 3, dev: 'dev-a' }))
   // 引擎把 tick 的水位写回簿记；装配层下次读它建 clock（见 main.ts）
   const restarted = new MemoryBook(book)
   const snap = await restarted.load()
@@ -205,7 +220,7 @@ test('bootstrap includeOwn：同 dev 也能拉到旧包（D1/F1b）', async () =
   const remote = new MemoryStore()
   const rootKey = newRootKey()
   const source = device({ dev: 'dev-a', store: remote, book: new MemoryBook(), rootKey })
-  await source.engine.push(() => ({ wall: 100, counter: 0, dev: 'dev-a' }))
+  await pushAll(source.engine, source.forest, () => ({ wall: 100, counter: 0, dev: 'dev-a' }))
 
   const joinForest = new BlockStore([])
   const join = device({ dev: 'dev-a', store: remote, book: new MemoryBook(), rootKey, forest: joinForest })
@@ -221,7 +236,7 @@ test('一轮 pull 多包并发同格：报冲突不静默覆盖', async () => {
   for (const [dev, text] of [['dev-a', 'A版'], ['dev-b', 'B版']]) {
     const d = device({ dev, store: remote, book: new MemoryBook(), rootKey })
     d.kb.tx((tx) => tx.patch('b1', (b) => writeBlockContent(b, textRuns(text))))
-    await d.engine.push(() => ({ wall: 100, counter: 0, dev }))
+    await pushAll(d.engine, d.forest, () => ({ wall: 100, counter: 0, dev }))
   }
   const c = device({ dev: 'dev-c', store: remote, book: new MemoryBook(), rootKey })
   const pulled = await c.engine.pull()

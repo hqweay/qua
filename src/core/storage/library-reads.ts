@@ -67,6 +67,24 @@ export const LIBRARY_READS = {
    */
   blocksByIds: `select ${BLOCK_COLUMNS} from ${B} b where b.id in (select value from json_each(?1))`,
 
+  /**
+   * **同步读面：一批块自己的行＋解析过的落点父**。
+   *
+   * 与 `blocksByIds` 只差一列：`sync_parent` 把「父指向一个已不存在的块」解析成
+   * `null`（与 `rowsToWorkspace` 的孤儿当根同口径）。push 按批读脏块时，父块可能
+   * 不在这一批里——拿原始 `parent` 会把一个正常子块写成顶层。
+   */
+  syncBlocks: `select ${BLOCK_COLUMNS},
+      case when exists (select 1 from ${B} p where p.id = b.parent) then b.parent else null end as sync_parent
+    from ${B} b where b.id in (select value from json_each(?1))`,
+
+  /**
+   * **同步读面：全库的 (id, parent)**（首同步/快照的结构序输入）。
+   *
+   * 只两列：结构序由 core 的 `orderBlockIds` 算，主进程不解释树。
+   */
+  syncParents: `select id, parent from ${B} order by id`,
+
   /** 子树里的属性行（一格一行；顺序由 pos 表达） */
   docProps: `select block, name, pos, multi, value from ${P} where block in (select value from json_each(?1))`,
 

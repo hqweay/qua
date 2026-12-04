@@ -31,6 +31,7 @@ import type { BlockPlace } from '../src/core/sync/pack.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
 import { coveredBy, mergeCoverage, parseSnapshotName, shouldSnapshot } from '../src/core/sync/snapshot.ts'
 import { deriveSubkeys, initCrypto, newRootKey, open, sealUnique } from '../electron/sync/envelope.ts'
+import { blockPageOf, pushAll } from './sync-fixtures.ts'
 
 await initCrypto()
 
@@ -107,8 +108,27 @@ class MemoryBook implements SyncBookkeeping {
       hashedKeys: () => this.hashes.keys(),
       ownSeq: () => this.own,
       hlc: () => ({ ...this.clock }),
+      logBytes: () => 0,
     }
   }
+  async versionsOf(keys: readonly string[]): Promise<Map<string, CellVersion>> {
+    const out = new Map<string, CellVersion>()
+    for (const k of keys) {
+      const v = this.versions.get(k)
+      if (v) out.set(k, v)
+    }
+    return out
+  }
+
+  async hashesOfBlocks(ids: readonly string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>()
+    for (const id of ids) {
+      const prefix = `b:${id}#`
+      for (const [k, h] of this.hashes) if (k.startsWith(prefix)) out.set(k, h)
+    }
+    return out
+  }
+
   async flush(delta: BookkeepingDelta): Promise<void> {
     for (const p of delta.packs) this.ctx.set(`${p.dev}:${p.seq}`, p.cur)
     for (const v of delta.versions) this.versions.set(v.key, v.v)
@@ -132,8 +152,6 @@ function placesOf(forest: readonly ReturnType<typeof mkBlock>[]): Map<string, Bl
 
 function localOf(store: BlockStore): LocalLibrary {
   return {
-    forest: () => store.blocks,
-    places: () => placesOf(store.blocks),
     place: (id) => {
       const l = store.undoLookup()
       const b = l.get(id)
@@ -147,6 +165,7 @@ function localOf(store: BlockStore): LocalLibrary {
       applyOps(store.blocks, ops, store.undoLookup())
       store.apply(ops)
     },
+    blockPage: blockPageOf(store),
     /** 测试夹具的模型就是整库：预取是 no-op；落盘是内存，恒成功 */
     ensure: async () => {},
     flush: async () => true,
@@ -241,9 +260,9 @@ test('冷启动：新设备只拉快照 ＋ 尾巴，指纹与源库相等', asy
 
   // A 先写两次，然后拍快照
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('第一次'))))
-  await a.engine.push(() => a.clock.tick())
+  await pushAll(a.engine, a.forest, () => a.clock.tick())
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('第二次'))))
-  await a.engine.push(() => a.clock.tick())
+  await pushAll(a.engine, a.forest, () => a.clock.tick())
   const snap = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
   assert.ok(snap.cells > 0)
 
@@ -266,11 +285,11 @@ test('快照 ＋ 尾巴：快照之后又写了新包，新设备两个都拉到
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('快照前'))))
-  await a.engine.push(() => a.clock.tick())
+  await pushAll(a.engine, a.forest, () => a.clock.tick())
   await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
 
   a.kb.tx((tx) => tx.patch('b2', (blk) => writeBlockContent(blk, textRuns('快照后'))))
-  await a.engine.push(() => a.clock.tick())
+  await pushAll(a.engine, a.forest, () => a.clock.tick())
 
   const forestC = new BlockStore([])
   const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC })
@@ -290,7 +309,7 @@ test('截断：被快照覆盖且过宽限期的包被删，收敛仍成立', as
   const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB, now: () => now })
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 改的'))))
-  await a.engine.push(() => a.clock.tick())
+  await pushAll(a.engine, a.forest, () => a.clock.tick())
   await b.engine.pull()
   assert.equal(forestFingerprint(forestB.blocks), forestFingerprint(forestA.blocks))
 
@@ -328,7 +347,7 @@ test('截断：没被快照覆盖的包不能删（否则丢数据）', async ()
 
   // B 先写（A 的快照不会覆盖 B 的包）
   b.kb.tx((tx) => tx.patch('b2', (blk) => writeBlockContent(blk, textRuns('B 改的'))))
-  await b.engine.push(() => b.clock.tick())
+  await pushAll(b.engine, b.forest, () => b.clock.tick())
 
   // A 拍快照：A 从没收到过 B 的包 ⇒ cur 里没有 b
   await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
@@ -348,7 +367,7 @@ test('截断幂等：删两次结果相同', async () => {
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA, now: () => now })
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('x'))))
-  await a.engine.push(() => a.clock.tick())
+  await pushAll(a.engine, a.forest, () => a.clock.tick())
   await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
 
   now += 100_000
@@ -371,12 +390,12 @@ test('引擎累计自上次快照以来的包字节；快照之后归零', async
 
   assert.equal(a.engine.logBytesSinceLastSnapshot(), 0, '一开始没有待替代的日志')
 
-  const r1 = await a.engine.push(() => a.clock.tick())
+  const r1 = await pushAll(a.engine, a.forest, () => a.clock.tick())
   assert.ok(r1.pushed)
   assert.ok(r1.bytes > 0, 'push 回报这个包多大')
   assert.equal(a.engine.logBytesSinceLastSnapshot(), r1.bytes, '累计等于刚推出去那一包')
 
-  const r2 = await a.engine.push(() => a.clock.tick())
+  const r2 = await pushAll(a.engine, a.forest, () => a.clock.tick())
   const expected = r2.pushed ? r1.bytes + r2.bytes : r1.bytes
   assert.equal(a.engine.logBytesSinceLastSnapshot(), expected, '多推一包就多记一份')
 

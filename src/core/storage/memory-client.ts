@@ -324,6 +324,20 @@ export function createMemoryLibraryClient(deps: MemoryLibraryDeps): LibraryClien
       return ok(rowsFor(ids))
     },
 
+    /** 同步读面：web 单库没有「父在库里不存在」这回事，与 `blocks` 同形 */
+    async syncBlocks(ids): Promise<LibraryReadResult<Rows>> {
+      return ok(rowsFor(ids))
+    },
+
+    /** 同步读面：整库结构序（DFS 即父先于子） */
+    async syncOrder(): Promise<LibraryReadResult<string[]>> {
+      const ids: string[] = []
+      walkForest(forest(), (b) => {
+        ids.push(b.id)
+      }, { includeDeleted: true })
+      return ok(ids)
+    },
+
     async catalog(): Promise<LibraryReadResult<LibraryCatalog>> {
       const ws = deps.ws()
       const journals: { id: string; date: string; deleted: number | null }[] = []

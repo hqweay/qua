@@ -37,6 +37,7 @@ import type { PackCtx } from '../src/core/sync/merge.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import { entriesOf, conflictCellKey, type ConflictEntry } from '../src/core/sync/conflicts.ts'
 import { applyResolution, forkPropsOf } from '../src/core/sync/resolve.ts'
+import { blockPageOf, pushAll } from './sync-fixtures.ts'
 
 /* ------------------------------------------------------------ 三个假件 */
 
@@ -99,8 +100,27 @@ class MemoryBook implements SyncBookkeeping {
       hashedKeys: () => this.hashes.keys(),
       ownSeq: () => this.own,
       hlc: () => ({ ...this.clock }),
+      logBytes: () => 0,
     }
   }
+  async versionsOf(keys: readonly string[]): Promise<Map<string, CellVersion>> {
+    const out = new Map<string, CellVersion>()
+    for (const k of keys) {
+      const v = this.versions.get(k)
+      if (v) out.set(k, v)
+    }
+    return out
+  }
+
+  async hashesOfBlocks(ids: readonly string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>()
+    for (const id of ids) {
+      const prefix = `b:${id}#`
+      for (const [k, h] of this.hashes) if (k.startsWith(prefix)) out.set(k, h)
+    }
+    return out
+  }
+
   async flush(delta: BookkeepingDelta): Promise<void> {
     for (const p of delta.packs) this.ctx.set(`${p.dev}:${p.seq}`, p.cur)
     for (const v of delta.versions) this.versions.set(v.key, v.v)
@@ -124,8 +144,6 @@ function placesOf(forest: readonly Block[]): Map<string, BlockPlace> {
 
 function localOf(store: BlockStore): LocalLibrary {
   return {
-    forest: () => store.blocks,
-    places: () => placesOf(store.blocks),
     place: (id) => {
       const l = store.undoLookup()
       const b = l.get(id)
@@ -139,6 +157,7 @@ function localOf(store: BlockStore): LocalLibrary {
       applyOps(store.blocks, ops, store.undoLookup())
       store.apply(ops)
     },
+    blockPage: blockPageOf(store),
     /** 测试夹具的模型就是整库：预取是 no-op；落盘是内存，恒成功 */
     ensure: async () => {},
     flush: async () => true,
@@ -194,8 +213,8 @@ test('两台各改同一块正文：交换后两边都看到两个版本', async
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 的版本'))))
   b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 的版本'))))
 
-  await a.engine.push(() => a.clock.tick())
-  await b.engine.push(() => b.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
 
   // 交换
   const pulledByA = await a.engine.pull()
@@ -230,12 +249,12 @@ test('顺序编辑不产生冲突格：B 看到 A 之后改', async () => {
   const b = device({ dev: 'dev-b', store: remote, forest: forestB, wall: 2000 })
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 改'))))
-  await a.engine.push(() => a.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
 
   // B 先拉到 A 的包，再改（B 的包 cur 里带 a:1）
   await b.engine.pull()
   b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 接着改'))))
-  await b.engine.push(() => b.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
 
   // A 拉 B 的包：B 是在看到 A 的前提下改的，不是并发
   const pulled = await a.engine.pull()
@@ -254,8 +273,8 @@ test('幂等：重复交换不增长冲突（同一条冲突按同一个格去�
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
   b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
-  await a.engine.push(() => a.clock.tick())
-  await b.engine.push(() => b.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
 
   await a.engine.pull()
   await b.engine.pull()
@@ -280,8 +299,8 @@ test('冲突格随普通格同步：新设备冷启动也能看到（不靠输�
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
   b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
-  await a.engine.push(() => a.clock.tick())
-  await b.engine.push(() => b.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
   await a.engine.pull()
   await b.engine.pull()
 
@@ -305,8 +324,8 @@ test('冲突格形状：值是 {cellKey, value, hlc, carrier}，版本派生自�
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
   b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
-  await a.engine.push(() => a.clock.tick())
-  await b.engine.push(() => b.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
   await a.engine.pull()
 
   const entry = conflictsOf(forestA, 'b1')[0]!
@@ -327,8 +346,8 @@ test('冲突格地址是确定性哈希：不含正文，且两台设备算出�
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 的版本'))))
   b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 的版本'))))
-  await a.engine.push(() => a.clock.tick())
-  await b.engine.push(() => b.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
   await a.engine.pull()
   await b.engine.pull()
 
@@ -356,13 +375,13 @@ test('集合属性删光：折回空集删键，两端指纹一致（不留 `[]`
 
   // 先给这块挂一个标签，同步到两端（折回要有一个「非空的集合」才有删光的动作）
   a.kb.tx((tx) => tx.setTags('b1', ['t1']))
-  await a.engine.push(() => a.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
   await b.engine.pull()
   assert.deepEqual(forestB.undoLookup().get('b1')!.props?._tags, ['t1'], '基线：两端都有这个标签')
 
   // 再删光：本地摘键，折回必须也发删除
   a.kb.tx((tx) => tx.setTags('b1', []))
-  await a.engine.push(() => a.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
   await b.engine.pull()
 
   assert.equal(forestA.undoLookup().get('b1')!.props?._tags, undefined, 'A 上键被摘掉')
@@ -379,15 +398,15 @@ test('解决冲突：清掉 `_conflicts` 之后，另一台拉到也一并清掉
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
   b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
-  await a.engine.push(() => a.clock.tick())
-  await b.engine.push(() => b.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
   await a.engine.pull()
   await b.engine.pull()
   assert.equal(conflictsOf(forestA, 'b1').length, 1, '先确认冲突存在')
 
   // A 解决冲突（清空 `_conflicts`），再推一轮
   a.kb.tx((tx) => tx.setProp('b1', '_conflicts', []))
-  await a.engine.push(() => a.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
   await b.engine.pull()
 
   assert.equal(conflictsOf(forestA, 'b1').length, 0, 'A 上冲突已清')
@@ -403,8 +422,8 @@ test('非正文格也走同一条路：并发改同一属性各存一份', async
 
   a.kb.tx((tx) => tx.setProp('b1', '_icon', 'lucide:star'))
   b.kb.tx((tx) => tx.setProp('b1', '_icon', 'lucide:heart'))
-  await a.engine.push(() => a.clock.tick())
-  await b.engine.push(() => b.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
   await a.engine.pull()
   await b.engine.pull()
 
@@ -426,8 +445,8 @@ test('相邻块不受牵连：只有被并发改的那块带冲突记录', async
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
   b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
-  await a.engine.push(() => a.clock.tick())
-  await b.engine.push(() => b.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
   await a.engine.pull()
   await b.engine.pull()
 
@@ -444,8 +463,8 @@ test('解决冲突（两个都留）跨设备收敛：条目清空，另一台�
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
   b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
-  await a.engine.push(() => a.clock.tick())
-  await b.engine.push(() => b.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
   await a.engine.pull()
   await b.engine.pull()
   assert.equal(conflictsOf(forestA, 'b1').length, 1, '先确认冲突存在')
@@ -460,7 +479,7 @@ test('解决冲突（两个都留）跨设备收敛：条目清空，另一台�
   assert.equal(forestA.blocks.length, 3, 'A 多出一个兄弟块')
 
   // 推给 B：B 拉到的是「条目删除 ＋ 新块 genesis」两件事
-  await a.engine.push(() => a.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
   await b.engine.pull()
 
   assert.equal(conflictsOf(forestB, 'b1').length, 0, 'B 上的冲突也清掉了（删除是同步的格）')
@@ -521,8 +540,8 @@ test('解决冲突后换新引擎 push：删除格照样发出去（生产形状
 
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 版'))))
   b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 版'))))
-  await a.engine.push(() => a.clock.tick())
-  await b.engine.push(() => b.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
   await b.engine.pull()
   assert.equal(conflictsOf(forestB, 'b1').length, 1)
 
@@ -541,7 +560,7 @@ test('解决冲突后换新引擎 push：删除格照样发出去（生产形状
     opts: { dev: 'dev-b', schema: 19, epoch: 1, now: () => 1000 },
   })
   const clock2 = new HlcClock('dev-b', { wall: 0, counter: 0 }, () => 1000)
-  await engine2.push(() => clock2.tick())
+  await pushAll(engine2, forestB, () => clock2.tick())
 
   await a.engine.pull()
   assert.equal(conflictsOf(forestA, 'b1').length, 0, 'A 上的冲突必须被那条删除格带走')
@@ -564,8 +583,8 @@ test('一边删、一边改：两边的编辑都以冲突条目保存，且「�
 
   a.kb.tx((tx) => tx.remove('b1'))
   b.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('B 改的'))))
-  await a.engine.push(() => a.clock.tick())
-  await b.engine.push(() => b.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
+  await pushAll(b.engine, b.store, () => b.clock.tick())
   await a.engine.pull()
   await b.engine.pull()
 
@@ -596,7 +615,7 @@ test('一边删、一边改：两边的编辑都以冲突条目保存，且「�
   assert.equal(contentRest.cellKey, 'b:b1#content')
   a.kb.tx((tx) => applyResolution(tx, { block: after, entry: contentRest, action: 'take' }))
   assert.equal(plainText(forestA.undoLookup().get('b1')!.content), 'B 改的', '改用另一版 ⇒ B 的编辑拿回来')
-  await a.engine.push(() => a.clock.tick())
+  await pushAll(a.engine, a.store, () => a.clock.tick())
   await b.engine.pull()
   assert.equal(entriesOf(forestB.undoLookup().get('b1')!).length, 0, 'B 也清空了')
   assert.equal(isDeleted(forestB.undoLookup().get('b1')!), false, 'B 上这块也回到可见树里')

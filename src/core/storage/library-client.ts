@@ -39,6 +39,10 @@ export interface LibraryReadBridge {
   docWindow?(root: string, after: string | null, limit: number): Promise<unknown>
   /** 一批块自己的行（**不带子树**；引用目标/标签/定义按 id 装一块） */
   blocks?(ids: readonly string[]): Promise<unknown>
+  /** 同步读面：一批块的行＋解析过的落点父 */
+  syncBlocks?(ids: readonly string[]): Promise<unknown>
+  /** 同步读面：全库结构序（父先于子） */
+  syncOrder?(): Promise<unknown>
   /** 一页候选 id（计划 JSON 由 core 编译；`after` 是上一页最后一条的 path） */
   candidates?(plan: unknown, after: string | null, limit: number): Promise<unknown>
   /** 候选装载：块＋全部祖先链（可选一层子级） */
@@ -108,6 +112,15 @@ export interface LibraryClient {
    * 「这批目标都可读」，半批会让引用一半能解析一半不能）。
    */
   blocks(ids: readonly string[]): Promise<LibraryReadResult<RawLibraryRows>>
+  /**
+   * **同步读面：一批块的行＋解析过的落点父**（`sync_parent`）。
+   *
+   * 与 `blocks` 同一分片口径。父块不在这批里是常态（只读脏块），落点必须按
+   * 「父在库里存不存在」解析——原始 `parent` 会把一个正常子块写成顶层。
+   */
+  syncBlocks(ids: readonly string[]): Promise<LibraryReadResult<RawLibraryRows>>
+  /** **同步读面：全库结构序**（父先于子；首同步/快照分页）。O(库) 一次，低频 */
+  syncOrder(): Promise<LibraryReadResult<string[]>>
   catalog(): Promise<LibraryReadResult<LibraryCatalog>>
   /**
    * **按名点查归属**：这批归一化名字各自归谁（不在结果里的 ＝ 库里没有）。
@@ -163,6 +176,8 @@ interface ReadReply {
   doc?: unknown
   catalog?: unknown
   rows?: unknown
+  /** 同步读面的结构序（`library/sync-order`） */
+  ids?: unknown
   error?: unknown
 }
 
@@ -470,32 +485,30 @@ function createClient(bridge: LibraryReadBridge): LibraryClient {
 
     async blocks(ids) {
       if (!bridge.blocks) return clientError('library/blocks', 'bridge has no blocks read')
-      const uniq = [...new Set(ids.filter((x) => typeof x === 'string' && x !== ''))]
-      if (uniq.length === 0) {
-        return { status: 'ok', value: { blocks: [], props: [], aliases: [], lists: [], meta: {} } }
+      return fetchBlockRows(ids, 'library/blocks', (chunk) => bridge.blocks!(chunk))
+    },
+
+    async syncBlocks(ids) {
+      if (!bridge.syncBlocks) return clientError('library/sync-blocks', 'bridge has no sync blocks read')
+      return fetchBlockRows(ids, 'library/sync-blocks', (chunk) => bridge.syncBlocks!(chunk))
+    },
+
+    async syncOrder() {
+      if (!bridge.syncOrder) return clientError('library/sync-order', 'bridge has no sync order read')
+      let raw: unknown
+      try {
+        raw = await bridge.syncOrder()
+      } catch (e) {
+        return clientError('library/sync-order', e instanceof Error ? e.message : String(e))
       }
-      const out: RawLibraryRows = { blocks: [], props: [], aliases: [], lists: [], meta: {} }
-      for (let i = 0; i < uniq.length; i += BLOCKS_CHUNK) {
-        const chunk = uniq.slice(i, i + BLOCKS_CHUNK)
-        let raw: unknown
-        try {
-          raw = await bridge.blocks(chunk)
-        } catch (e) {
-          return clientError('library/blocks', e instanceof Error ? e.message : String(e))
-        }
-        const r = replyStatus(raw)
-        if (r.status === 'no-library') return { status: 'no-library' }
-        if (r.status === 'bad-args') return { status: 'bad-args' }
-        if (r.status === 'error') return clientError('library/blocks', String(r.error ?? 'unknown'))
-        if (r.status !== 'ok') return clientError('library/blocks', `bad reply status: ${String(r.status)}`)
-        if (!isBlockRows(r.rows)) return clientError('library/blocks', 'bad reply shape')
-        out.blocks.push(...(r.rows as RawLibraryRows).blocks)
-        out.props.push(...(r.rows as RawLibraryRows).props)
-        out.aliases.push(...(r.rows as RawLibraryRows).aliases)
-        out.lists.push(...(r.rows as RawLibraryRows).lists)
-        Object.assign(out.meta, (r.rows as RawLibraryRows).meta)
+      const r = replyStatus(raw)
+      if (r.status === 'no-library') return { status: 'no-library' }
+      if (r.status === 'error') return clientError('library/sync-order', String(r.error ?? 'unknown'))
+      if (r.status !== 'ok') return clientError('library/sync-order', `bad reply status: ${String(r.status)}`)
+      if (!Array.isArray(r.ids) || !r.ids.every((x: unknown) => typeof x === 'string')) {
+        return clientError('library/sync-order', 'bad reply shape')
       }
-      return { status: 'ok', value: out }
+      return { status: 'ok', value: r.ids as string[] }
     },
 
     async catalog() {
@@ -557,4 +570,39 @@ function createClient(bridge: LibraryReadBridge): LibraryClient {
  */
 export function createLibraryClient(bridge: LibraryReadBridge): LibraryClient {
   return createClient(bridge)
+}
+
+/**
+ * **按 id 批读块（分片）**：`blocks` 与同步读面共用同一条装配口径。
+ * 任何一片失败都让整次失败——半批会让调用方一半看得到、一半看不到。
+ */
+async function fetchBlockRows(
+  ids: readonly string[],
+  label: string,
+  call: (ids: readonly string[]) => Promise<unknown>,
+): Promise<LibraryReadResult<RawLibraryRows>> {
+  const uniq = [...new Set(ids.filter((x) => typeof x === 'string' && x !== ''))]
+  if (uniq.length === 0) return { status: 'ok', value: { blocks: [], props: [], aliases: [], lists: [], meta: {} } }
+  const out: RawLibraryRows = { blocks: [], props: [], aliases: [], lists: [], meta: {} }
+  for (let i = 0; i < uniq.length; i += BLOCKS_CHUNK) {
+    const chunk = uniq.slice(i, i + BLOCKS_CHUNK)
+    let raw: unknown
+    try {
+      raw = await call(chunk)
+    } catch (e) {
+      return clientError(label, e instanceof Error ? e.message : String(e))
+    }
+    const r = replyStatus(raw)
+    if (r.status === 'no-library') return { status: 'no-library' }
+    if (r.status === 'bad-args') return { status: 'bad-args' }
+    if (r.status === 'error') return clientError(label, String(r.error ?? 'unknown'))
+    if (r.status !== 'ok') return clientError(label, `bad reply status: ${String(r.status)}`)
+    if (!isBlockRows(r.rows)) return clientError(label, 'bad reply shape')
+    out.blocks.push(...(r.rows as RawLibraryRows).blocks)
+    out.props.push(...(r.rows as RawLibraryRows).props)
+    out.aliases.push(...(r.rows as RawLibraryRows).aliases)
+    out.lists.push(...(r.rows as RawLibraryRows).lists)
+    Object.assign(out.meta, (r.rows as RawLibraryRows).meta)
+  }
+  return { status: 'ok', value: out }
 }

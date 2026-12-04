@@ -54,6 +54,8 @@ import {
   readIndexChildren as readIndexChildrenFor,
   readIndexFollowing as readIndexFollowingFor,
   readIndexRows as readIndexRowsFor,
+  readSyncBlocks as readSyncBlocksFor,
+  readSyncOrder as readSyncOrderFor,
   planIsDense,
   readRelationsFor,
   readRootIds,
@@ -347,6 +349,23 @@ export function readBlocks(session: RepoSession, blockIds: readonly string[]): R
   session.reads.blockRows +=
     rows.blocks.length + rows.props.length + rows.aliases.length + rows.lists.length
   return rows
+}
+
+/**
+ * **同步读面：一批块自己的行＋解析过的落点父**（父块可能不在这批里）。
+ * 与 `readBlocks` 分开记账：同步按脏块批读，和「打开视图要装什么」不是一件事。
+ */
+export function readSyncBlocks(session: RepoSession, blockIds: readonly string[]): RawLibraryRows {
+  const rows = readSyncBlocksFor(session.db, blockIds)
+  session.reads.blocks += 1
+  session.reads.blockRows +=
+    rows.blocks.length + rows.props.length + rows.aliases.length + rows.lists.length
+  return rows
+}
+
+/** **同步读面：全库结构序**（父先于子；首同步/快照分页用） */
+export function readSyncOrder(session: RepoSession): string[] {
+  return readSyncOrderFor(session.db)
 }
 
 /** 槽要显示的全局身份摘要（页列表不在这里：它是查询视图，按页查）：与 Doc 分开计行 */

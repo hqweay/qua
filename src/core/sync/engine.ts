@@ -27,7 +27,6 @@
  * - 包的到达顺序无关：`mergeCells` 只依赖候选集合（`merge.ts` 已证）。
  */
 import type { Block } from '../model/model.ts'
-import { walkForest } from '../model/walk.ts'
 import type { Op } from '../kb/types.ts'
 import type { CellValue, CellVersion, Hlc } from './cells.ts'
 import { cellValueHash, parseElemKey } from './cells.ts'
@@ -41,7 +40,6 @@ import {
   mergeCoverage,
   parseSnapshotName,
   snapshotName,
-  snapshotOf,
   type PackCoord,
   type SnapshotCoverage,
 } from './snapshot.ts'
@@ -97,13 +95,20 @@ export interface Sealer {
  */
 export interface SyncBookkeeping {
   /**
-   * **开一次库**：把「因果上下文 ＋ 游标 ＋ 每格版本」整份读进内存。
+   * **读「小半份」**：包游标向量、水位、HLC、自上次快照以来的包字节。
    *
-   * 为什么整份读而不是按需问：合并每处理一格就要问一次 `versionOf`／`ctxOf`，
-   * 跨进程的话那是 O(格数) 次往返。整份读把边界成本压到**一次**，
-   * 与库体量脱钩——与存储层「一次编辑只写动过的那几行」同一条纪律。
+   * 格版本与值哈希不在这里：它们按「本轮碰到的格」读（`versionsOf`／`hashesOfBlocks`）。
+   * 整表读在 10 万块时是 60 万行——读面换掉的第一件事。
    */
   load(): Promise<BookkeepingSnapshot>
+  /** **一批格的本地版本**（pull 合并前按包取；从没应用过 ⇒ 不在结果里） */
+  versionsOf(keys: readonly string[]): Promise<Map<string, CellVersion>>
+  /**
+   * **一批块的值哈希**（push 的删除判据，按块前缀范围取）。
+   *
+   * 删除不需要写路径记录格地址：某格记过哈希、这一轮本块的格集合里却没有它 ⇒ 删了。
+   */
+  hashesOfBlocks(ids: readonly string[]): Promise<Map<string, string>>
   /**
    * **一轮同步末写回一次**（只写变了的那些）。
    *
@@ -119,21 +124,12 @@ export interface BookkeepingSnapshot {
   ctxOf(dev: string, seq: number): PackCtx | undefined
   /** 我已应用到哪个水位（每设备最大 seq） */
   cursors(): PackCtx
-  /** 本地这一格的最后应用版本；从没应用过 ⇒ `undefined` */
-  versionOf(cellKey: string): CellVersion | undefined
-  /** 本地这一格上次同步时的值哈希（跨重启持久）；从没记过 ⇒ `undefined` */
-  valueHashOf(cellKey: string): string | undefined
-  /**
-   * **所有记过值哈希的格地址**。
-   *
-   * 它是「删除」的跨重启判据：某格记过 hash、这一轮的格集合里却没有它 ⇒ 本地删了它。
-   * 只用 `valueHashOf` 回答不了这个方向（没有「全部键」就没法发现缺席）。
-   */
-  hashedKeys(): Iterable<string>
   /** 本设备已写出的最大包序号；引擎每轮新建时从它接上 */
   ownSeq(): number
   /** 本设备的 HLC 水位；重启后从它接上，慢时钟设备才不会永远判输 */
   hlc(): HlcState
+  /** 自上次快照以来推出去的明文包字节（跨引擎实例；`shouldSnapshot` 的输入） */
+  logBytes(): number
 }
 
 /** 一轮同步要写回的增量（与快照的形状对称：只有新增/变化） */
@@ -147,20 +143,19 @@ export interface BookkeepingDelta {
   /** 本轮 tick 后的 HLC 水位；写回后重启不清零 */
   hlc?: HlcState
   ownSeq?: number
+  /** 自上次快照以来推出去的明文包字节（绝对值；跨引擎实例） */
+  logBytes?: number
+  /** 删掉 `seq <= dirtyAck` 的脏行（与包的写回同一事务） */
+  dirtyAck?: number
+  /** 全量扫描断点（上一页最后一个块 id；`null` ＝ 收尾） */
+  fullAfter?: string | null
+  /** 全量结束：清扫描前的脏行、关开关 */
+  finishFull?: boolean
 }
 
 /** **本地库**：引擎需要的全部读面与唯一写面。 */
 export interface LocalLibrary {
-  /** 当前森林（含软删块） */
-  forest(): readonly Block[]
-  /** 每块的落点（`parent` ＋ `ord`）；格要靠它才完整 */
-  places(): Map<string, BlockPlace>
-  /**
-   * **一块的落点**（单块版）。合并逐块问它，O(1)。
-   *
-   * 与 `places()` 的整份 Map 并存到 push 换读面为止：pull 不需要整片森林，
-   * 而「为合并造一份全库落点表」正是工作集模式要避免的。
-   */
+  /** 一块的落点（`parent` ＋ `ord`）；格要靠它才完整。未装载 ⇒ `undefined` */
   place(id: string): BlockPlace | undefined
   /**
    * **保证这批块（连祖先链）在本地模型里**（合并前调；幂等、批量）。
@@ -182,6 +177,33 @@ export interface LocalLibrary {
    * 返回 `false` ⇒ 这批没落盘，本轮 pull 必须以失败收场（不 commit 游标）。
    */
   flush(): Promise<boolean>
+  /**
+   * **分页枚举块**（首同步／全量／快照用）：父先于子、`after=null` 从头。
+   *
+   * 顺序由装配层保证（`orderBlockIds`），引擎只按页取；`next=null` ＝ 到底。
+   */
+  blockPage(after: string | null, limit: number): Promise<{ entries: readonly SyncBlockEntry[]; next: string | null }>
+}
+
+/** 一块在同步读面上的形状：块 ＋ 它的落点（父已在库里不存在 ⇒ parent=null） */
+export interface SyncBlockEntry {
+  block: Block
+  place: BlockPlace
+}
+
+/** 一次 push 要考察的块（脏块 / 全量的一页 / 收尾的空数组） */
+export interface PushInput {
+  /**
+   * 这一次考察的块 id（**含已清除的块**：它们没有 block 行，但簿记里有旧哈希，
+   * 删除格要从哈希差集里发出去）。
+   */
+  blockIds: readonly string[]
+  /** 这些块的当前状态（只含存在的块；用 `cellsOfBlock` 展开） */
+  blocks: readonly SyncBlockEntry[]
+  /** 覆盖簿记读（全量收尾的孤儿哈希用）；缺省 ⇒ `book.hashesOfBlocks(blockIds)` */
+  hashes?: ReadonlyMap<string, string>
+  /** 与包同事务写回的读面推进 */
+  ack?: { dirtySeq?: number; fullAfter?: string | null; finishFull?: boolean }
 }
 
 /* ------------------------------------------------------------ 引擎 */
@@ -262,15 +284,6 @@ export class SyncEngine {
   /** 下一次 push 用的序号；首轮由簿记的 ownSeq 复位 */
   private nextSeq: number = 1
   private seqRestored = false
-  /** 上一次同步时的本地快照（算脏格的 base）；缺省 ＝ 还没同步过 */
-  private base: Map<string, Block> | null = null
-  /**
-   * 与 `base` 同一时刻的落点表。
-   *
-   * 落点不在 `Block` 上（`parent` 在树上），只拿 `base` 判不出「这一块挪没挪」。
-   * 缺省同样表示「还没同步过」。
-   */
-  private basePlaces: Map<string, BlockPlace> | null = null
   /**
    * **自上次快照以来推出去的包字节数**（明文）。
    *
@@ -279,9 +292,12 @@ export class SyncEngine {
    * 不必为它加一个「列对象大小」的跨进程端口。
    *
    * 计数在这里而不在调用方：调用方只看得到「这轮推了几包」，看不到包多大。
+   * **跨引擎实例**：初值从簿记读（`snap.logBytes()`），否则引擎每轮新建会让它归零，
+   * 第一份快照之后 `shouldSnapshot` 永远不成立（实测过这个静默停摆）。
    * `snapshot()` 成功后归零（此后要被替代的是新的这段日志）。
    */
   private logBytesSinceSnapshot = 0
+  private logBytesRestored = false
 
   constructor(args: {
     store: RemoteStore
@@ -311,6 +327,10 @@ export class SyncEngine {
         this.nextSeq = Math.max(this.nextSeq, this.snap.ownSeq() + 1)
         this.seqRestored = true
       }
+      if (!this.logBytesRestored) {
+        this.logBytesSinceSnapshot = this.snap.logBytes()
+        this.logBytesRestored = true
+      }
     }
     return this.snap
   }
@@ -334,12 +354,16 @@ export class SyncEngine {
   async commit(): Promise<void> {
     const versions = [...this.versionDelta]
     const valueHashes = [...this.hashDelta]
+    const hasReadAck =
+      this.delta.dirtyAck !== undefined || this.delta.fullAfter !== undefined || this.delta.finishFull === true
     if (
       this.delta.packs.length === 0 &&
       versions.length === 0 &&
       valueHashes.length === 0 &&
       this.delta.ownSeq === undefined &&
-      this.delta.hlc === undefined
+      this.delta.hlc === undefined &&
+      this.delta.logBytes === undefined &&
+      !hasReadAck
     ) {
       return
     }
@@ -349,6 +373,10 @@ export class SyncEngine {
       valueHashes: valueHashes.map(([key, hash]) => ({ key, hash })),
       ...(this.delta.hlc ? { hlc: this.delta.hlc } : {}),
       ...(this.delta.ownSeq !== undefined ? { ownSeq: this.delta.ownSeq } : {}),
+      ...(this.delta.logBytes !== undefined ? { logBytes: this.delta.logBytes } : {}),
+      ...(this.delta.dirtyAck !== undefined ? { dirtyAck: this.delta.dirtyAck } : {}),
+      ...(this.delta.fullAfter !== undefined ? { fullAfter: this.delta.fullAfter } : {}),
+      ...(this.delta.finishFull === true ? { finishFull: true } : {}),
     })
     this.delta = { packs: [], versions: [], valueHashes: [] }
     this.versionDelta.clear()
@@ -388,92 +416,41 @@ export class SyncEngine {
    * 让调用方给会让两者分叉：所有格都写 `seq: 1` 时，别人见过**任何一个**包之后
    * 这些格就全被判成「已被看到」，于是它们永远被遮蔽——静默丢改动。
    */
-  async push(tick: () => Hlc): Promise<PushResult> {
+  async push(tick: () => Hlc, input: PushInput): Promise<PushResult> {
     const snap = await this.bookSnapshot()
-    const forest = this.lib.forest()
-    const places = this.lib.places()
     const seq = this.nextSeq
     const hlc = tick()
     const v: CellVersion = { hlc, seq }
     this.delta.hlc = { wall: hlc.wall, counter: hlc.counter }
-
     /**
-     * **发格要遍历整棵树**，不是只遍历顶层根。
+     * **只考察这一轮给的块**（脏块 / 全量的一页 / 收尾的空数组）。
      *
-     * `cellsOfForest` 已经走子树；落点格是额外补的，也必须每块都补。
-     * 只补顶层根 ⇒ 子块在收端没有 place，造不出来（页面只剩名字、点开是空的）。
-     *
-     * 「落点还没发过的块 ⇒ 整块全发」：旧包可能只发了内容格、没发 place，
-     * 收端因此跳过这块；它的内容 hash 却已被记为「发过」——不整块重发，永远补不齐。
+     * 格照旧由 `cellsOfBlock` 展开（唯一编码）；`hashes` 是这些块在簿记里的旧值哈希，
+     * 缺省按块前缀范围取。删除判据 = 「旧哈希里有、这一轮本块的格集合里没有」。
      */
+    const hashes = input.hashes ?? (await this.book.hashesOfBlocks(input.blockIds))
     const cells: CellValue[] = []
-    if (this.base === null) {
-      walkForest(
-        forest,
-        (b) => {
-          cells.push(...cellsOfBlock(b, v))
-          const p = places.get(b.id)
-          if (p && p.ord !== undefined) {
-            cells.push({ key: `b:${b.id}#place`, value: { parent: p.parent, ord: p.ord }, v })
-          }
-        },
-        { includeDeleted: true },
-      )
-    } else {
-      walkForest(
-        forest,
-        (b) => {
-          const p = places.get(b.id)
-          const firstPlace = p !== undefined && p.ord !== undefined && snap.valueHashOf(`b:${b.id}#place`) === undefined
-          cells.push(
-            ...cellsOfBlock(
-              b,
-              v,
-              firstPlace ? undefined : this.base!.get(b.id),
-              undefined,
-              p,
-              firstPlace ? undefined : this.basePlaces?.get(b.id),
-            ),
-          )
-        },
-        { includeDeleted: true },
-      )
+    for (const entry of input.blocks) {
+      cells.push(...cellsOfBlock(entry.block, v, undefined, undefined, entry.place))
     }
     /**
-     * **删除也是格**：某格以前发过（簿记里有值哈希）、现在整片森林里却没有它 ⇒ 本地删了它。
-     *
-     * 为什么必须在这里补：引擎每轮同步新建，`base` 恒为空（生产形状）；空 base 的
-     * `cellsOfBlock` 只能回答「现在有什么」。不补这一步，删属性／摘标签／解决冲突
-     * 在**下一轮同步**里都发不出去（同一引擎实例里 `base` 还在，测试会误以为没问题——
-     * 真实表现是「乙解决了冲突，甲同步后又报同一冲突」）。
+     * **删除也是格**：某格以前发过（簿记里有值哈希）、这一轮本块的格集合里却没有它
+     * ⇒ 本地删了它。范围**只到这一轮的块**：别的块的哈希不在 `hashes` 里，不会被误判。
      *
      * 结构格的缺席不在这里表达（整块删除是 `exist`）：给收端发 `undefined` 的
      * `#content`／`#place` 会被当成一次写入，而不是「这块没了」。
-     *
-     * 「现在有什么」按**整片森林**算，不能拿这一轮要发的 `cells` 当全集：
-     * 增量分支只装脏格，没发的格不是被删了。生产里每轮新引擎（base 为空）时
-     * `cells` 本来就是全量；这里只为增量分支补一次全键扫描。
      */
     const outgoing = new Set(cells.map((c) => c.key))
-    const present =
-      this.base === null
-        ? outgoing
-        : (() => {
-            const keys = new Set<string>()
-            walkForest(forest, (b) => { for (const c of cellsOfBlock(b, v)) keys.add(c.key) }, { includeDeleted: true })
-            return keys
-          })()
-    for (const key of snap.hashedKeys()) {
+    for (const [key, oldHash] of hashes) {
       // 这一轮已经要发它（哪怕是删除格）就不重复发：元素删格的两种值形状
       // （带/不带 ord）混在一批里会被合并层判成两个版本，反而造出假冲突。
       if (outgoing.has(key)) continue
-      if (present.has(key)) continue
       const field = key.slice(key.indexOf('#') + 1)
       if (field === 'content' || field === 'created' || field === 'place' || field === 'exist') continue
       // 集合元素格的「不在」有专用值形状；发 undefined 会让收端 `applyElemCells` 炸
       const value = parseElemKey(key) !== null ? { present: false } : undefined
       // 已经发过同一种「不在」就不再重发（元素格的值不是 undefined，要按值比）
-      if (snap.valueHashOf(key) === hashOfCell(value)) continue
+      if (oldHash === hashOfCell(value)) continue
       cells.push({ key, value, v })
     }
 
@@ -482,21 +459,21 @@ export class SyncEngine {
     for (const c of cells) {
       if (!c.key.endsWith('#place')) continue
       const id = blockIdOf(c.key)
-      if (id !== null && snap.valueHashOf(c.key) === undefined) firstPlaceBlocks.add(id)
+      if (id !== null && hashes.get(c.key) === undefined) firstPlaceBlocks.add(id)
     }
     /**
-     * **跨重启的脏格判据**：`base` 跟着引擎实例生灭，重启后必然为空 ⇒ 全量重发。
-     * 值哈希表是持久的：即使 `base === null`，hash 相同的格也跳过，只发真正变过的。
-     * 这补上设计稿 §7.1 的脏格队列表——不改写路径，只在这里比对。
+     * **跨重启的脏格判据**：值哈希是持久的——hash 相同的格跳过，只发真正变过的。
+     * 这正是设计稿 §7.1 的脏格队列，只是「哪些块要考察」由本地脏表给（`input.blockIds`）。
      */
     const changed = cells.filter((c) => {
       const id = blockIdOf(c.key)
       if (id !== null && firstPlaceBlocks.has(id)) return true
-      return snap.valueHashOf(c.key) !== hashOfCell(c.value)
+      return hashes.get(c.key) !== hashOfCell(c.value)
     })
 
+    this.applyAck(input.ack)
     if (changed.length === 0) {
-      // 没有脏格也要把 tick 推进的时钟水位落库（重启后版本才单调）
+      // 没有脏格也要写回：时钟水位、脏行确认、全量断点都在这一个事务里
       await this.commit()
       return { pushed: false, seq: this.nextSeq - 1, cells: 0, bytes: 0 }
     }
@@ -519,19 +496,26 @@ export class SyncEngine {
     // 成功之后才推进：半上传不留「本地以为发出去了」的状态
     this.delta.ownSeq = seq
     this.nextSeq = seq + 1
-    this.base = forestSnapshotOf(forest)
-    this.basePlaces = new Map(places)
     /**
      * **本地写出的格也要记版本**：否则下一次 pull 时这些格在本地没有版本，
      * 会被判成「与远端同版本」。push 与 pull 必须走同一本版本账。
      */
     for (const c of cells) this.rememberVersion(c.key, c.v)
     for (const c of cells) this.rememberHash(c.key, hashOfCell(c.value))
-    // 与 pull 同一条纪律：自己收尾，调用方不必知道「增量」这回事
-    await this.commit()
     // 记账用**明文**长度：判据比的是「快照替掉多少内容」，与加密开销无关
     this.logBytesSinceSnapshot += plain.length
+    this.delta.logBytes = this.logBytesSinceSnapshot
+    // 与 pull 同一条纪律：自己收尾，调用方不必知道「增量」这回事
+    await this.commit()
     return { pushed: true, seq, cells: cells.length, bytes: plain.length }
+  }
+
+  /** 把调用方的读面推进并进本轮 delta（push 的写回事务） */
+  private applyAck(ack: PushInput['ack']): void {
+    if (!ack) return
+    if (ack.dirtySeq !== undefined) this.delta.dirtyAck = ack.dirtySeq
+    if (ack.fullAfter !== undefined) this.delta.fullAfter = ack.fullAfter
+    if (ack.finishFull === true) this.delta.finishFull = true
   }
 
   /**
@@ -575,24 +559,15 @@ export class SyncEngine {
       const pack = parsePack(plain)
       if (!pack) continue
 
-      const result = await this.applyPack(pack, snap, true)
+      /**
+       * **合并前按包取本地版本**：只有这一包碰到的格，不再整表读。
+       * 版本表的键是格地址，`cell_key` 主键点查；包多大就取多少。
+       */
+      const versions = await this.book.versionsOf(pack.cells.map((c) => c.key))
+      const result = await this.applyPack(pack, snap, true, versions)
       applied++
       opsApplied += result.ops
       for (const [k, v] of result.conflicts) conflicts.set(k, v)
-    }
-
-    /**
-     * **pull 之后也要刷新脏格基线**：pull 改的是本地模型，下一次 push 的「未变的不发」
-     * 要以 pull 后的状态为基线。
-     *
-     * 不刷新的后果是**删除发不出去**（实测）：冲突解决＝清空 `_conflicts`，
-     * 若 `base` 还停在「冲突产生之前」的快照，`conflictCellsOfBlock` 的 `base` 里
-     * 没有那条冲突 ⇒ 「base 有、现在没有」的删除格永远发不出来 ⇒ 另一台永远看得见旧冲突。
-     * 这条对普通属性删除同样成立，只是冲突把它暴露得最清楚。
-     */
-    if (applied > 0) {
-      this.base = forestSnapshotOf(this.lib.forest())
-      this.basePlaces = new Map(this.lib.places())
     }
 
     /**
@@ -628,11 +603,15 @@ export class SyncEngine {
    *
    * `prefetch` 由调用方给：增量包按包预取；bootstrap 的快照包不预取——快照对每个块
    * 都带 `place`，冷启动本来就该走 genesis，而为一份整库快照逐个 id 走 IPC 是 O(库) 往返。
+   *
+   * `versions` 是这一包碰到的格的本地版本（调用方按包取）。bootstrap 的快照包传空表：
+   * 新设备本地没有版本，全部按 `ANCIENT` 处理、远端赢，这是正确方向。
    */
   private async applyPack(
     pack: Pack,
     snap: BookkeepingSnapshot,
     prefetch: boolean,
+    versions: ReadonlyMap<string, CellVersion>,
   ): Promise<{ ops: number; conflicts: Map<string, CellValue[]> }> {
     if (prefetch) await this.lib.ensure(idsTouchedByPack(pack))
     this.rememberPack(pack.dev, pack.seq, pack.cur)
@@ -667,7 +646,7 @@ export class SyncEngine {
       const cells = cellsOfBlock(local.block, ANCIENT, undefined, undefined, p)
       for (const cell of cells) {
         // 同一轮里前一个包刚写的版本要看得见（否则并发同格被误判成基线、静默覆盖）
-        const known = this.versionDelta.get(cell.key) ?? snap.versionOf(cell.key)
+        const known = this.versionDelta.get(cell.key) ?? versions.get(cell.key)
         if (known) localCells.push({ ...cell, v: known })
         else {
           localCells.push(cell)
@@ -790,25 +769,51 @@ export class SyncEngine {
   async snapshot(fallback: CellVersion): Promise<{ name: string; cells: number; bytes: number }> {
     const snap = await this.bookSnapshot()
     const seq = this.nextSeq
-    const pack = snapshotOf({
-      forest: this.lib.forest(),
-      places: this.lib.places(),
-      versions: (key) => snap.versionOf(key),
-      fallback,
+    const cur = this.fullCursors(snap)
+    /**
+     * **分页建**：不把整库装进模型。页序由装配层给（父先于子），每页展开后立刻取
+     * 这批格的真实版本——版本只来自簿记，缺的才用 `fallback`（极早）。
+     * 这样 10 万块的库只需要 O(页) 的块对象，留下的只有格数组与最终的 JSON。
+     */
+    const cells: CellValue[] = []
+    let after: string | null = null
+    do {
+      const page = await this.lib.blockPage(after, SNAPSHOT_PAGE)
+      const pageCells: CellValue[] = []
+      for (const e of page.entries) {
+        pageCells.push(...cellsOfBlock(e.block, fallback, undefined, undefined, e.place))
+      }
+      const versions = await this.book.versionsOf(pageCells.map((c) => c.key))
+      for (const c of pageCells) {
+        const known = this.versionDelta.get(c.key) ?? versions.get(c.key)
+        cells.push(known ? { ...c, v: known } : c)
+      }
+      after = page.next
+    } while (after !== null)
+    const pack: Pack = {
+      f: PACK_FORMAT,
       dev: this.opts.dev,
       seq,
-      cur: this.fullCursors(snap),
+      cur,
+      cells,
       schema: this.opts.schema,
       at: this.opts.now(),
-    })
+    }
     const plain = new TextEncoder().encode(JSON.stringify(pack))
     const sealed = await this.sealer.sealUnique('snapshot', this.opts.epoch, this.opts.dev, seq, plain)
     const name = snapshotName(this.opts.dev, seq)
     await this.store.put(name, sealed.bytes)
     this.nextSeq = seq + 1
-    // 这一份快照把此前推出去的那段日志替掉了：累计从这里重新开始
+    /**
+     * 这一份快照把此前推出去的那段日志替掉了：累计从这里重新开始。
+     * **ownSeq 也要随这一笔落库**：不落的话重启后包序号回到快照之前，
+     * 新包会被快照的 `cur` 误判成「已被覆盖」——截断可能把它们当成可删的旧包。
+     */
     this.logBytesSinceSnapshot = 0
-    return { name, cells: pack.cells.length, bytes: sealed.bytes.length }
+    this.delta.logBytes = 0
+    this.delta.ownSeq = seq
+    await this.commit()
+    return { name, cells: cells.length, bytes: sealed.bytes.length }
   }
 
   /**
@@ -842,7 +847,7 @@ export class SyncEngine {
         if (best === null || pack.at > best.at) best = { name, pack, at: pack.at }
       }
       if (best) {
-        ops += (await this.applyPack(best.pack, snap, false)).ops
+        ops += (await this.applyPack(best.pack, snap, false, new Map())).ops
         usedSnapshot = true
       }
     }
@@ -917,6 +922,9 @@ export class SyncEngine {
  */
 const ANCIENT: CellVersion = { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }
 
+/** 快照分页的页大小（块数）；与首同步的页一致 */
+const SNAPSHOT_PAGE = 500
+
 /** 包的存储名 → `{dev, seq}`；不是包名 ⇒ `null` */
 export function parsePackName(name: string): { dev: string; seq: number } | null {
   const m = /^logs\/([^/]+)\/(\d{12})$/.exec(name)
@@ -954,15 +962,6 @@ function idsTouchedByPack(pack: Pack): string[] {
   return [...ids]
 }
 
-/** 一片森林的快照（算脏格的 base） */
-function forestSnapshotOf(forest: readonly Block[]): Map<string, Block> {
-  const out = new Map<string, Block>()
-  // 走树一律经 `walkForest`（唯一的块树遍历入口，arch-check [22] 拦自写递归）
-  walkForest(forest, (b) => void out.set(b.id, structuredClone(b)), { includeDeleted: true })
-  return out
-}
-
-/** 包的字节 → `Pack`；坏形状 ⇒ `null`（跳过，不炸整轮） */
 function parsePack(plain: Uint8Array): Pack | null {
   try {
     const v = JSON.parse(new TextDecoder().decode(plain)) as unknown

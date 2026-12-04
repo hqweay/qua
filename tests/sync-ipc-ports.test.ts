@@ -27,6 +27,8 @@ function fakeBridge(replies: {
   list?: (prefix: string) => unknown
   bookLoad?: () => unknown
   bookFlush?: (delta: unknown) => unknown
+  versions?: (keys: string[]) => unknown
+  hashes?: (ids: string[]) => unknown
 } = {}): { bridge: SyncBridge; calls: string[] } {
   const calls: string[] = []
   const bytes = (n: number): ArrayBuffer => new Uint8Array([n]).buffer
@@ -57,94 +59,57 @@ function fakeBridge(replies: {
     },
     async syncBookLoad() {
       calls.push('bookLoad')
-      return (
-        replies.bookLoad?.() ?? {
-          ok: true,
-          ctxs: { 'a:1': { b: 2 } },
-          versions: { 'b:x#content': { hlc: { wall: 100, counter: 0, dev: 'a' }, seq: 1 } },
-          cursors: { a: 1 },
-        }
-      )
+      return replies.bookLoad?.() ?? { ok: true, ctxs: { 'a:1': { b: 2 } }, cursors: { a: 1 }, logBytes: 42 }
     },
     async syncBookFlush(delta) {
       calls.push('bookFlush')
       return replies.bookFlush?.(delta) ?? { ok: true }
     },
+    async syncVersions(keys) {
+      calls.push('versions')
+      return (
+        replies.versions?.(keys) ?? {
+          ok: true,
+          rows: [{ key: 'b:x#content', v: { hlc: { wall: 100, counter: 0, dev: 'a' }, seq: 1 } }],
+        }
+      )
+    },
+    async syncHashes(ids) {
+      calls.push('hashes')
+      return replies.hashes?.(ids) ?? { ok: true, rows: [{ key: 'b:x#content', hash: 'h1' }] }
+    },
   }
   return { bridge, calls }
 }
 
-/* ------------------------------------------------------------ 封印 */
-
-test('封印：内容对象不传位置，唯一对象传位置', async () => {
-  const { bridge, calls } = fakeBridge()
-  const sealer = createIpcSealer(bridge)
-  await sealer.sealContent('blob', 1, new Uint8Array([9]))
-  await sealer.sealUnique('pack', 1, 'dev-a', 7, new Uint8Array([9]))
-  assert.deepEqual(calls, ['seal:blob', 'seal:pack'])
-})
-
-test('封印：内容对象必须有名字（拿不到名字要抛，不能空名 PUT）', async () => {
-  const { bridge } = fakeBridge({ seal: () => ({ ok: true, bytes: new Uint8Array([1]).buffer }) })
-  const sealer = createIpcSealer(bridge)
-  await assert.rejects(() => sealer.sealContent('blob', 1, new Uint8Array([1])), /sealContent failed/)
-})
-
-test('封印：解不开 ⇒ null（不是抛：那是「不是这个库」，调用方跳过它）', async () => {
-  const { bridge } = fakeBridge({ open: () => ({ ok: false, error: 'wrong-key' }) })
-  const sealer = createIpcSealer(bridge)
-  assert.equal(await sealer.openUnique('pack', 1, new Uint8Array([1]), 'dev-a', 1), null)
-})
-
-test('封印：字节用 ArrayBuffer 传（结构化克隆搬 buffer，不搬 view）', async () => {
-  const { bridge } = fakeBridge()
-  const sealer = createIpcSealer(bridge)
-  // 传一个带偏移的视图：折过去必须只搬它自己那段
-  const buf = new Uint8Array([0, 0, 7, 0])
-  const view = buf.subarray(1, 3)
-  const r = await sealer.sealContent('blob', 1, view)
-  assert.ok(r.bytes instanceof Uint8Array)
-})
-
-/* ------------------------------------------------------------ 存储 */
-
-test('存储：「没有」与「读失败」分开', async () => {
-  const { bridge } = fakeBridge({ get: (n) => (n === 'absent' ? { ok: false, missing: true } : { ok: false, error: 'boom' }) })
-  const store = createIpcStore(bridge)
-  assert.equal(await store.get('absent'), undefined, '没有 ⇒ undefined')
-  await assert.rejects(() => store.get('broken'), /get broken failed/, '读失败 ⇒ 抛')
-})
-
-test('存储：list 只收字符串名字', async () => {
-  const { bridge } = fakeBridge({ list: () => ({ ok: true, names: ['a', 42, null, 'b'] }) })
-  const store = createIpcStore(bridge)
-  assert.deepEqual(await store.list('logs/'), ['a', 'b'])
-})
-
-test('存储：put/delete 失败要抛（不能假装存上了）', async () => {
-  const { bridge } = fakeBridge()
-  const failing: SyncBridge = { ...bridge, syncStorePut: async () => ({ ok: false, error: 'nope' }) }
-  const store = createIpcStore(failing)
-  await assert.rejects(() => store.put('x', new Uint8Array([1])), /put x failed/)
-})
-
 /* ------------------------------------------------------------ 簿记（载批不载件） */
 
-test('簿记：一次 load 拿到三张表（合并期间不再跨进程）', async () => {
+test('簿记：load 只读「小半份」，格版本/值哈希按需取', async () => {
   const { bridge, calls } = fakeBridge()
   const book = createIpcBookkeeping(bridge)
   const snap = await book.load()
   assert.equal(calls.length, 1, '只一次往返')
   assert.deepEqual(snap.ctxOf('a', 1), { b: 2 })
   assert.deepEqual(snap.cursors(), { a: 1 })
-  assert.deepEqual(snap.versionOf('b:x#content'), { hlc: { wall: 100, counter: 0, dev: 'a' }, seq: 1 })
+  assert.equal(snap.logBytes(), 42)
+  assert.equal(
+    (snap as unknown as { versionOf?: unknown }).versionOf,
+    undefined,
+    '整表格版本不再随 load 进内存（10 万块 = 60 万行）',
+  )
+
+  const versions = await book.versionsOf(['b:x#content'])
+  assert.deepEqual(versions.get('b:x#content'), { hlc: { wall: 100, counter: 0, dev: 'a' }, seq: 1 })
+  const hashes = await book.hashesOfBlocks(['x'])
+  assert.equal(hashes.get('b:x#content'), 'h1')
+  assert.deepEqual(calls, ['bookLoad', 'versions', 'hashes'], '两次按需读各一次往返')
 })
 
-test('簿记：快照是纯内存 —— 查一万次也不再多一次往返', async () => {
+test('簿记：load 的快照是纯内存 —— 查一万次也不再多一次往返', async () => {
   const { bridge, calls } = fakeBridge()
   const book = createIpcBookkeeping(bridge)
   const snap = await book.load()
-  for (let i = 0; i < 10_000; i++) snap.versionOf(`cell-${i}`)
+  for (let i = 0; i < 10_000; i++) snap.ctxOf(`d${i}`, i)
   assert.equal(calls.length, 1, '这是「载批不载件」的判据：边界成本与格数脱钩')
 })
 
@@ -158,6 +123,7 @@ test('簿记：flush 只发一次（一轮同步一次，不是每格一次）',
       key: `cell-${i}`,
       v: { hlc: { wall: 1, counter: 0, dev: 'a' }, seq: 1 },
     })),
+    valueHashes: [],
   }
   await book.flush(delta)
   assert.equal(calls.filter((c) => c === 'bookFlush').length, 1, '500 格也只发一次')
@@ -169,19 +135,23 @@ test('簿记：坏行被跳过（当「没看到」，保守方向）', async ()
     bookLoad: () => ({
       ok: true,
       ctxs: { 'a:1': 'not-an-object', 'a:2': { b: 1 } },
-      versions: {
-        'bad:1': { hlc: { wall: 'x', counter: 0, dev: 'a' }, seq: 1 },
-        'good:1': { hlc: { wall: 5, counter: 0, dev: 'a' }, seq: 2 },
-      },
       cursors: { a: 2 },
+    }),
+    versions: () => ({
+      ok: true,
+      rows: [
+        { key: 'bad:1', v: { hlc: { wall: 'x', counter: 0, dev: 'a' }, seq: 1 } },
+        { key: 'good:1', v: { hlc: { wall: 5, counter: 0, dev: 'a' }, seq: 2 } },
+      ],
     }),
   })
   const book = createIpcBookkeeping(bridge)
   const snap = await book.load()
   assert.equal(snap.ctxOf('a', 1), undefined, '坏 ctx 当没看到')
   assert.deepEqual(snap.ctxOf('a', 2), { b: 1 }, '好的照收')
-  assert.equal(snap.versionOf('bad:1'), undefined)
-  assert.deepEqual(snap.versionOf('good:1'), { hlc: { wall: 5, counter: 0, dev: 'a' }, seq: 2 })
+  const versions = await book.versionsOf(['bad:1', 'good:1'])
+  assert.equal(versions.get('bad:1'), undefined, '形状不对的版本行跳过')
+  assert.deepEqual(versions.get('good:1'), { hlc: { wall: 5, counter: 0, dev: 'a' }, seq: 2 })
 })
 
 test('簿记：flush 失败要抛（否则调用方以为写回了）', async () => {
