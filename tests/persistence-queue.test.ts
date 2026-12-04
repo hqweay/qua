@@ -42,7 +42,12 @@ function harness(
     },
     deviceStore: { save: async () => ({ ok: true as const }), settle: async () => {} },
     device: { folded: {} },
-    blocks: { blocks: [], swapCount: 0 },
+    /**
+     * 落盘路径要按 op 算「脏的顶层 root」（`snapshotRootsOfOps`），它需要一个
+     * 按 id 读块的查表。测试只碰落盘队列，块树是空的 ⇒ 查表恒返回 undefined，
+     * 于是每个新块都被当成自己的 root（这正是空库的形状）。
+     */
+    blocks: { blocks: [], swapCount: 0, undoLookup: () => ({ get: () => undefined, parentOf: () => null }) },
     kb: {},
     bootState: { readOnly: false, notice: null as string | null },
     loadedFromDisk: opts.loadedFromDisk !== false,
