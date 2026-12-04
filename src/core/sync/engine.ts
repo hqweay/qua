@@ -30,6 +30,7 @@ import type { Block } from '../model/model.ts'
 import type { Op } from '../kb/types.ts'
 import type { CellValue, CellVersion, Hlc } from './cells.ts'
 import { cellValueHash, parseElemKey } from './cells.ts'
+import { mapBounded } from './bounded.ts'
 import type { HlcState } from './hlc.ts'
 import { blockIdOf, cellsOfBlock, mergeCtx, PACK_FORMAT, type BlockPlace, type Pack, type PlaceValue } from './pack.ts'
 import { mergeCells, type PackCtx } from './merge.ts'
@@ -1162,16 +1163,38 @@ export class SyncEngine {
       return n
     }
 
-    /** 写一个分片（已传过的同名分片跳过 PUT）；返回分片名与明文字节数 */
-    const putSegment = async (parts: readonly string[], _cells: number): Promise<{ name: string; bytes: number }> => {
+    /**
+     * **两阶段写分片：先封（算名字、攒密文），再并发上传**。
+     *
+     * 串行上传的代价与分片数成正比：首份快照 4096 片 × 一次 RTT，就是几分钟的纯等待，
+     * 而这段时间里 CPU 完全空转。并发让这段等待折叠成「分片数 / 并发度」。
+     *
+     * 分片名是内容寻址的，所以「同内容只传一次」可以**在封的阶段用集合去重**——
+     * 同一个名字进 pending 只会有一次 PUT，与串行时的语义完全一致。
+     *
+     * 内存代价：pending 里是「本次真正要传」的密文，不是全库；已传过的同名分片
+     * 一个字节都不留（只留名字）。
+     */
+    const pending = new Map<string, Uint8Array>()
+    const sealSegment = async (parts: readonly string[]): Promise<{ name: string; bytes: number }> => {
       const plain = serializeEncodedSegment(parts)
       const sealed = await this.sealer.sealContent('blob', this.opts.epoch, plain)
       const name = `${SEGMENT_PREFIX}${sealed.name}`
-      if (!known.has(name)) {
-        await this.store.put(name, sealed.bytes)
-        known.add(name)
-      }
+      if (!known.has(name) && !pending.has(name)) pending.set(name, sealed.bytes)
       return { name: sealed.name, bytes: plain.length }
+    }
+
+    /** 把攒下的分片并发传上去（构建全部结束后调一次） */
+    const flushSegments = async (): Promise<void> => {
+      if (pending.size === 0) return
+      const items: [string, Uint8Array][] = [...pending.entries()]
+      const results = await mapBounded(items, SEGMENT_PUT_CONCURRENCY, ([name, bytes]) =>
+        this.store.put(name, bytes),
+      )
+      const failed = results.find((r) => !r.ok)
+      if (failed !== undefined && !failed.ok) throw failed.error
+      for (const [name] of items) known.add(name)
+      pending.clear()
     }
 
     /**
@@ -1190,7 +1213,7 @@ export class SyncEngine {
       let rootBytes = 0
       const flush = async (): Promise<void> => {
         if (parts.length === 0) return
-        const seg = await putSegment(parts, cells)
+        const seg = await sealSegment(parts)
         segments.push({ n: seg.name, z: seg.bytes })
         rootCells += cells
         rootBytes += seg.bytes
@@ -1302,6 +1325,12 @@ export class SyncEngine {
         segmentsWritten += ref.p.length
       }
     }
+
+    /**
+     * **先把分片全部传完，再写 manifest**：manifest 是提交记录，它引用的分片
+     * 必须已经在远端。并发上传到这里统一收口，构建期间只攒不传。
+     */
+    await flushSegments()
 
     const allPurged = [...snap.purged()].sort()
     const purgePacks = [...snap.purgePacks()].sort((a, b) => (a.dev < b.dev ? -1 : a.dev > b.dev ? 1 : a.seq - b.seq))
@@ -1713,6 +1742,12 @@ const KEEP_SNAPSHOTS_PER_DEVICE = 2
 
 /** 快照读面的每页块数（`rootPage` 的 limit）；与首同步一致 */
 const SNAPSHOT_PAGE = 500
+
+/**
+ * **快照分片的上传并发度**。取 8：与资产下载同档，写比读保守但快照分片较大
+ * （每个 0.3-1MB），8 个在飞 ≈ 8MB 未确认，对端与内存都可接受。
+ */
+const SEGMENT_PUT_CONCURRENCY = 8
 
 /**
  * **冷启动一个并行窗口的字节上限**（取完一块、按序应用一块）。

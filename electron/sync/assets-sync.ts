@@ -37,7 +37,7 @@
 import { createHash } from 'node:crypto'
 import { chunkOf, sliceOf, cutPoints, DEFAULT_CDC } from '../../src/core/sync/cdc.ts'
 import type { RemoteStore, Sealer } from '../../src/core/sync/engine.ts'
-import { mapBounded } from './bounded.ts'
+import { mapBounded } from '../../src/core/sync/bounded.ts'
 
 /** 资产块的上传/下载并发上限（写更容易撞限流，取得比读保守） */
 const PUT_CONCURRENCY = 4

@@ -38,8 +38,11 @@ await initCrypto()
 class MemoryStore implements RemoteStore {
   private readonly objects = new Map<string, Uint8Array>()
   puts = 0
+  /** PUT 的先后次序：用来断言「分片先于 manifest」 */
+  readonly putOrder: string[] = []
   async put(name: string, bytes: Uint8Array): Promise<void> {
     this.puts++
+    this.putOrder.push(name)
     this.objects.set(name, bytes)
   }
   readonly getNames: string[] = []
@@ -748,6 +751,31 @@ test('冷启动：版本查询按窗口批量，不按分片（边界成本不�
     `版本查询 ${versionCalls} 次，分片 ${r.segments} 个——应按窗口批量，而不是每片一次`,
   )
   assert.equal(forestFingerprint(coldForest.blocks), forestFingerprint(a.forest.blocks), '批量不影响结果')
+})
+
+test('快照：分片全部上传完才写 manifest（manifest 是提交记录）', async () => {
+  /**
+   * 判据：manifest 引用的分片必须已经在远端。否则冷启动会读到一个
+   * 「manifest 在、分片缺」的半份快照——那正是 `bootstrap` 要抛错挡掉的形状。
+   *
+   * 构建改成「先攒、后并发传」之后，这条顺序靠的是 `flushSegments()` 在
+   * 写 manifest 之前被调用；改掉那一行不会让任何行为测试变红，只会让崩溃窗口回来。
+   */
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
+  await a.engine.snapshot()
+
+  const order = remote.putOrder
+  const manifestAt = order.findIndex((n) => n.endsWith('/manifest'))
+  assert.ok(manifestAt >= 0, '必须写了 manifest')
+  const segmentPuts = order.filter((n) => n.startsWith('segments/'))
+  assert.ok(segmentPuts.length > 0, '必须有分片')
+  assert.equal(manifestAt, order.length - 1, 'manifest 必须是最后一次写入（它提交了前面那些分片）')
+  assert.ok(
+    order.slice(0, manifestAt).every((n) => n.startsWith('segments/')),
+    'manifest 之前只该有分片写入',
+  )
 })
 
 test('bootstrap：分片缺失时整轮失败，且不留下半份快照的游标', async () => {

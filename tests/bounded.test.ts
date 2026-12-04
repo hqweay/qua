@@ -7,7 +7,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mapBounded, mapBoundedStrict } from '../electron/sync/bounded.ts'
+import { mapBounded, mapBoundedStrict } from '../src/core/sync/bounded.ts'
 
 /** 一个能观测「同时在飞几个」的任务：进入时 +1，退出时 -1 */
 function tracker() {
