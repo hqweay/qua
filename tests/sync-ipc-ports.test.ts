@@ -13,8 +13,6 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   createIpcBookkeeping,
-  createIpcSealer,
-  createIpcStore,
   type SyncBridge,
 } from '../src/core/sync/ipc-ports.ts'
 import type { BookkeepingDelta } from '../src/core/sync/engine.ts'

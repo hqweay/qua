@@ -15,7 +15,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isDeleted, mkBlock, writeBlockContent, type Block } from '../src/core/model/model.ts'
+import { isDeleted, mkBlock, writeBlockContent } from '../src/core/model/model.ts'
 import { normalizeOrds } from '../src/core/model/order.ts'
 import { plainText, textRuns } from '../src/core/model/runs.ts'
 import { applyOps, forestFingerprint } from '../src/core/kb/diff.ts'
@@ -32,7 +32,6 @@ import {
   type Sealer,
   type SyncBookkeeping,
 } from '../src/core/sync/engine.ts'
-import type { BlockPlace } from '../src/core/sync/pack.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import { entriesOf, conflictCellKey, type ConflictEntry } from '../src/core/sync/conflicts.ts'

@@ -27,7 +27,6 @@ import {
   type SyncBookkeeping,
 } from '../src/core/sync/engine.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
-import type { BlockPlace } from '../src/core/sync/pack.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
 import { coveredBy, mergeCoverage, parseSnapshotName, shouldSnapshot } from '../src/core/sync/snapshot.ts'
 import { deriveSubkeys, initCrypto, newRootKey, open, sealUnique } from '../electron/sync/envelope.ts'

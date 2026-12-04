@@ -24,7 +24,6 @@ import {
   hashesOfBlocks,
   markDirty,
   readDirtyState,
-  resetDirty,
   takeDirty,
   versionsOf,
 } from '../electron/library/dirty.ts'

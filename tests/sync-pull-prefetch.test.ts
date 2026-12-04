@@ -25,7 +25,7 @@ import {
   type SyncBookkeeping,
 } from '../src/core/sync/engine.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
-import type { CellValue, CellVersion } from '../src/core/sync/cells.ts'
+import type { CellVersion } from '../src/core/sync/cells.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
 import type { BlockPlace } from '../src/core/sync/pack.ts'
 import type { Op } from '../src/core/kb/types.ts'
