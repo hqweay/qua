@@ -725,6 +725,13 @@ function commandDecls() {
      */
     /^(\.\.\/)+src\/core\/sync\/s3-config(\.ts)?$/,
     /**
+     * `src/core/sync/pending-assets.ts` 是**资产重试列表的纯字符串判据**（零依赖）：
+     * 设置值的解析、本轮引用与上轮缺口的并集、持久化上限。
+     * 主进程要读写库设置里的这个列表，而收集引用的 `asset-refs.ts` 拖着块模型——
+     * 判据必须单列在叶子上，两进程共用同一份。
+     */
+    /^(\.\.\/)+src\/core\/sync\/pending-assets(\.ts)?$/,
+    /**
      * `src/core/identity/address-key.ts` 是**存储键的派生**：只有一个纯字符串函数
      * （地址的归一化，无块模型／无 DOM／无存储）。库里那一列键（`BlockAlias.norm`，
      * 迁移回填与按名查询的索引）与内存里的地址表必须逐字同解 —— 两处各写一份

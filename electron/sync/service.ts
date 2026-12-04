@@ -57,6 +57,12 @@ import {
 } from './assets-sync.ts'
 import { deriveSubkeys, initCrypto, keyIdOf, open, sealContent } from './envelope.ts'
 import type { Sealer } from '../../src/core/sync/engine.ts'
+import {
+  mergeAssetRefs,
+  parsePendingAssets,
+  PENDING_ASSETS_LIMIT,
+  PENDING_ASSETS_SETTING,
+} from '../../src/core/sync/pending-assets.ts'
 
 /** 一次同步的结果（给 UI 的形状：不抛异常） */
 export type SyncRunResult = { ok: true; packs: number; ops: number } | { ok: false; reason: string }
@@ -577,7 +583,13 @@ export class SyncService {
     if (!rk) return { uploaded: 0, downloaded: 0, missing: [] }
     // 资产 manifest 是内容对象（sealContent）：与 ensureRemoteMeta 同一条边界
     await initCrypto()
-    return syncAssets({
+    /**
+     * **上一轮没拉全的引用并进这一轮**：`referenced` 只收「本轮碰到的块」，
+     * 一块不再改动就不会再被碰到；一次下载失败若只靠下一轮的 `referenced`，
+     * 就永远不重试。并集让失败变成「下一轮再试」，直到成功或引用被删。
+     */
+    const pending = parsePendingAssets(this.getSetting(PENDING_ASSETS_SETTING))
+    const result = await syncAssets({
       deps: {
         store,
         sealer: this.sealerFor(rk),
@@ -588,8 +600,11 @@ export class SyncService {
         remoteManifests: () => this.readAssetManifests(store),
         writeManifest: (m) => this.writeAssetManifestTo(store, rk, m),
       },
-      referenced: deps.referenced,
+      referenced: mergeAssetRefs(deps.referenced, pending),
     })
+    // 只留这一轮仍然缺的；上限防「删了引用但一直缺」的无界增长
+    this.setSetting(PENDING_ASSETS_SETTING, JSON.stringify(result.missing.slice(0, PENDING_ASSETS_LIMIT)))
+    return result
   }
 
   /**

@@ -230,6 +230,14 @@ export interface PushResult {
   bytes: number
 }
 
+/** 一次快照的结果；`skipped` ＝ 超过字节闸、没有上传（`bytes` 是量到的明文大小） */
+export interface SnapshotResult {
+  skipped: boolean
+  name: string
+  cells: number
+  bytes: number
+}
+
 /** 一次 pull 的结果 */
 export interface PullResult {
   /** 收下并应用了几个包 */
@@ -766,7 +774,8 @@ export class SyncEngine {
    * 写入顺序：先 PUT 快照、**不删日志**——截断是单独一步（`truncate`），
    * 因为「快照存在」与「日志可以删了」是两件事（后者还要宽限期）。
    */
-  async snapshot(fallback: CellVersion): Promise<{ name: string; cells: number; bytes: number }> {
+  async snapshot(fallback: CellVersion, opts: { maxBytes?: number } = {}): Promise<SnapshotResult> {
+    const cap = opts.maxBytes ?? SNAPSHOT_MAX_BYTES
     const snap = await this.bookSnapshot()
     const seq = this.nextSeq
     const cur = this.fullCursors(snap)
@@ -774,8 +783,13 @@ export class SyncEngine {
      * **分页建**：不把整库装进模型。页序由装配层给（父先于子），每页展开后立刻取
      * 这批格的真实版本——版本只来自簿记，缺的才用 `fallback`（极早）。
      * 这样 10 万块的库只需要 O(页) 的块对象，留下的只有格数组与最终的 JSON。
+     *
+     * **字节闸**：边建边量（每页 `JSON.stringify` 一次，比最终那份略小）。超过上限
+     * 就直接放弃，不 seal／不 PUT——单对象快照对超大库不可行，硬做会把渲染层内存打爆。
+     * 返回量到的大小：调用方拿它当 `snapshotBytes`，`shouldSnapshot` 自然不会每轮重试。
      */
     const cells: CellValue[] = []
+    let approx = 0
     let after: string | null = null
     do {
       const page = await this.lib.blockPage(after, SNAPSHOT_PAGE)
@@ -784,10 +798,14 @@ export class SyncEngine {
         pageCells.push(...cellsOfBlock(e.block, fallback, undefined, undefined, e.place))
       }
       const versions = await this.book.versionsOf(pageCells.map((c) => c.key))
+      const versioned: CellValue[] = []
       for (const c of pageCells) {
         const known = this.versionDelta.get(c.key) ?? versions.get(c.key)
-        cells.push(known ? { ...c, v: known } : c)
+        versioned.push(known ? { ...c, v: known } : c)
       }
+      cells.push(...versioned)
+      approx += JSON.stringify(versioned).length
+      if (approx > cap) return { skipped: true, name: '', cells: 0, bytes: approx }
       after = page.next
     } while (after !== null)
     const pack: Pack = {
@@ -813,7 +831,7 @@ export class SyncEngine {
     this.delta.logBytes = 0
     this.delta.ownSeq = seq
     await this.commit()
-    return { name, cells: cells.length, bytes: sealed.bytes.length }
+    return { skipped: false, name, cells: cells.length, bytes: sealed.bytes.length }
   }
 
   /**
@@ -924,6 +942,14 @@ const ANCIENT: CellVersion = { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }
 
 /** 快照分页的页大小（块数）；与首同步的页一致 */
 const SNAPSHOT_PAGE = 500
+
+/**
+ * **单对象快照的字节上限**（明文，256MiB）。
+ *
+ * 10 万块约 94MB、1M 块约 1GB：单对象格式在百万块上不可行。超过就跳过快照并在界面上
+ * 说一次；日志继续增长、同步与正确性不受影响（快照只服务冷启动速度与日志截断）。
+ */
+const SNAPSHOT_MAX_BYTES = 256 * 1024 * 1024
 
 /** 包的存储名 → `{dev, seq}`；不是包名 ⇒ `null` */
 export function parsePackName(name: string): { dev: string; seq: number } | null {

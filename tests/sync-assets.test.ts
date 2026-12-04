@@ -338,3 +338,21 @@ test('syncAssets：另一台机器靠 manifest 能把资产拉回来（闭环）
   assert.deepEqual(landed.get(hash), bytes, '拉回来的字节必须与原文相同')
   assert.deepEqual(r.missing, [], '不该有缺失')
 })
+
+/* ------------------------------------------------------------ 重试列表（missing 不丢） */
+
+test('pending 列表：坏值/旧形状当空，重试列表丢了只会少一次重试', async () => {
+  const { parsePendingAssets } = await import('../src/core/sync/pending-assets.ts')
+  assert.deepEqual(parsePendingAssets(undefined), [])
+  assert.deepEqual(parsePendingAssets(''), [])
+  assert.deepEqual(parsePendingAssets('not json'), [])
+  assert.deepEqual(parsePendingAssets('{"a":1}'), [])
+  assert.deepEqual(parsePendingAssets('["a","a","","b",3,null]'), ['a', 'b'])
+})
+
+test('本轮引用并上轮缺口：失败变成「下一轮再试」，且去重稳定', async () => {
+  const { mergeAssetRefs } = await import('../src/core/sync/pending-assets.ts')
+  assert.deepEqual(mergeAssetRefs(['b', 'a'], ['c', 'a']), ['a', 'b', 'c'])
+  assert.deepEqual(mergeAssetRefs([], []), [])
+  assert.deepEqual(mergeAssetRefs(['x'], []), ['x'], '没有缺口时只发本轮引用')
+})

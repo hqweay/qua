@@ -1771,6 +1771,7 @@ export const MSG = {
   'ui.sync.hint.locked': '这个库的密钥不在这台机器上。输入恢复码解锁。',
   'ui.sync.assetsMissing': '有 {n} 份资产没拉全（会显示「资产缺失」）',
   'ui.sync.conflictsFound': '有 {n} 处内容在两台设备上各改了一版，两个版本都留着',
+  'ui.sync.snapshotSkipped': '库太大，这次没有生成快照（{mb}MB）：日志会继续增长，同步不受影响',
 
   /* ---------------------------------------------------------------- 冲突解决 */
   'ui.conflict.badgeTip': '有 {count} 处两版并存，点开决定留哪一版',

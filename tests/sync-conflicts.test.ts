@@ -130,17 +130,6 @@ class MemoryBook implements SyncBookkeeping {
   }
 }
 
-function placesOf(forest: readonly Block[]): Map<string, BlockPlace> {
-  const out = new Map<string, BlockPlace>()
-  const walk = (list: readonly Block[], parent: string | null) => {
-    for (const b of list) {
-      out.set(b.id, { parent, ord: b.ord })
-      walk(b.children, b.id)
-    }
-  }
-  walk(forest, null)
-  return out
-}
 
 function localOf(store: BlockStore): LocalLibrary {
   return {

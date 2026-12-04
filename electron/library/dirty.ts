@@ -172,17 +172,7 @@ export function finishFull(db: Db): void {
   db.prepare(`update ${S} set dirty_all = 0, full_after = null, full_start = 0 where id = 1`).run()
 }
 
-/** **记/读/清「自上次快照以来的包字节」**（跨引擎实例，快照判据要用） */
-export function addLogBytes(db: Db, n: number): void {
-  if (n <= 0) return
-  db.prepare(`update ${S} set log_bytes = log_bytes + ? where id = 1`).run(n)
-}
-
-export function resetLogBytes(db: Db): void {
-  db.prepare(`update ${S} set log_bytes = 0 where id = 1`).run()
-}
-
-/** **写「自上次快照以来的包字节」的绝对值**（引擎在 push/snapshot 的写回里带它） */
+/** **写「自上次快照以来的包字节」的绝对值**（引擎在 push/snapshot 的写回里带它；跨引擎实例） */
 export function writeLogBytes(db: Db, n: number): void {
   db.prepare(`update ${S} set log_bytes = ? where id = 1`).run(Math.max(0, Math.trunc(n)))
 }

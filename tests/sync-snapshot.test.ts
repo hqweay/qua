@@ -138,17 +138,6 @@ class MemoryBook implements SyncBookkeeping {
   }
 }
 
-function placesOf(forest: readonly ReturnType<typeof mkBlock>[]): Map<string, BlockPlace> {
-  const out = new Map<string, BlockPlace>()
-  const walk = (list: readonly ReturnType<typeof mkBlock>[], parent: string | null) => {
-    for (const b of list) {
-      out.set(b.id, { parent, ord: b.ord })
-      walk(b.children, b.id)
-    }
-  }
-  walk(forest, null)
-  return out
-}
 
 function localOf(store: BlockStore): LocalLibrary {
   return {
@@ -401,4 +390,22 @@ test('引擎累计自上次快照以来的包字节；快照之后归零', async
 
   await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
   assert.equal(a.engine.logBytesSinceLastSnapshot(), 0, '快照替掉了那段日志 ⇒ 累计归零')
+})
+
+/* ------------------------------------------------------------ 字节闸 */
+
+test('快照字节闸：超过上限就跳过，不上传、不推进包号', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
+
+  const skipped = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { maxBytes: 10 })
+  assert.equal(skipped.skipped, true)
+  assert.ok(skipped.bytes > 10, '要量到实际大小（调用方拿它当 snapshotBytes，避免每轮重试）')
+  assert.deepEqual(remote.snaps(), [], '跳过时不许上传半份快照')
+
+  const made = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { maxBytes: 10 * 1024 * 1024 })
+  assert.equal(made.skipped, false)
+  assert.equal(remote.snaps().length, 1)
+  assert.ok(made.cells > 0)
 })
