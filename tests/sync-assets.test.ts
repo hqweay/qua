@@ -115,8 +115,8 @@ test('上传：首次传全部块，manifest 记下顺序', async () => {
   assert.equal(r.manifest.size, bytes.byteLength)
   assert.equal(r.manifest.chunks.length, r.uploaded, '首次全传：块数 = 上传数')
   assert.equal(r.manifest.plainHashes.length, r.manifest.chunks.length, '名字与明文 hash 一一对应')
-  // 桶里只有 blobs/ 前缀的对象
-  for (const n of store.names()) assert.ok(n.startsWith('blobs/'), `名字必须在 blobs/ 下：${n}`)
+  // 桶里只有 chunks/ 前缀的对象（快照分片在 segments/）
+  for (const n of store.names()) assert.ok(n.startsWith('chunks/'), `名字必须在 chunks/ 下：${n}`)
 })
 
 test('上传：同一份字节再传一次 ⇒ 一个块都不传（内容寻址去重）', async () => {
@@ -209,7 +209,7 @@ test('下载：缺一块 ⇒ null（不产出半份资产）', async () => {
 
   // 删掉中间一块（chunks 存的是对象名）
   const victim = manifest.chunks[Math.floor(manifest.chunks.length / 2)]!
-  await store.delete(`blobs/${victim}`)
+  await store.delete(`chunks/${victim}`)
 
   assert.equal(await downloadAsset({ store, sealer, epoch: 1, manifest }), null, '缺块必须给 null，不能拼半份')
 })
@@ -223,7 +223,7 @@ test('下载：块内容被换 ⇒ null（块级校验挡住）', async () => {
   // 把第一块的密文换成另一份内容的密文（名字仍是原来的）
   const victim = manifest.chunks[0]!
   const other = await sealer.sealContent('blob', 1, imageBytes(1000, 42))
-  await store.put(`blobs/${victim}`, other.bytes)
+  await store.put(`chunks/${victim}`, other.bytes)
 
   assert.equal(await downloadAsset({ store, sealer, epoch: 1, manifest }), null, '块内容与名字不符必须被发现')
 })

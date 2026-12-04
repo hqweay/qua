@@ -165,7 +165,7 @@ function amzDates(now: Date): { amzDate: string; dateStamp: string } {
  *
  * 键就是桶内路径：**一个桶服务一个库**（同思源的 S3 同步——它也没有可配的前缀，
  * 多工作区靠换桶而不是换目录）。桶根的固定命名空间：`logs/`、`snapshots/`、
- * `blobs/`、`assets/`、`lib/meta`。
+ * `logs/`、`snapshots/`、`chunks/`（资产块）、`segments/`（快照分片）、`assets/`（资产清单）、`lib/meta`。
  */
 export class S3Store implements RemoteStore {
   private readonly cfg: S3Config

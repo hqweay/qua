@@ -57,19 +57,19 @@ export interface AssetManifest {
   hash: string
   mime: string
   size: number
-  /** 按序的**对象名**（`HMAC(sha256(明文))`；可直接拼成 `blobs/<name>` 去 GET） */
+  /** 按序的**对象名**（`HMAC(sha256(明文))`；可直接拼成 `chunks/<name>` 去 GET） */
   chunks: string[]
   /** 按序的**明文 hash**（解开每块后校验它；与 `chunks` 同序同长） */
   plainHashes: string[]
 }
 
 /** 资产在桶里的前缀（与包／快照分开：它们是不可变对象，这套也是） */
-const ASSET_PREFIX = 'blobs/'
+const ASSET_PREFIX = 'chunks/'
 
 /**
  * **manifest 的前缀**：`assets/<资产hash>`。
  *
- * 为什么 manifest 不放在 `blobs/` 下：`blobs/` 的名字由**内容**算（HMAC），
+ * 为什么 manifest 不放在 `chunks/` 下：`chunks/` 的名字由**内容**算（HMAC），
  * 不可逆 ⇒ 无法「按资产 hash 找到它的 manifest」。
  * 而下载时手里只有资产 hash（正文里引用的那个），所以 manifest 必须以它为名。
  *
@@ -313,9 +313,10 @@ export async function syncAssets(args: {
   // ① 上传：本地有、远端没有的
   const uploadHashes = assetsToUpload([...localMap.keys()], new Set(remote.keys()))
   /**
-   * **没有要上传的资产就不列 `blobs/`**。
+   * **没有要上传的资产就不列 `chunks/`**。
    *
-   * `blobs/` 与快照页共用命名空间；一份 10k 页的库会让这次 LIST 变成 10 个请求。
+   * `chunks/` 只装资产块（快照分片在 `segments/`）：一个前缀一个家族，这次 LIST
+   * 只看见资产，不会被十万个快照分片拖成上百个请求。
    * 而「这一轮没有新资产」是常态（资产只在首次引用时上传一次）——不为一次空上传
    * 付整段列举。下载路径不依赖这个集合（它按 `assets/` manifest 拉）。
    */

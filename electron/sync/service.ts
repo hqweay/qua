@@ -611,7 +611,7 @@ export class SyncService {
   /**
    * **远端有哪些资产 manifest**。
    *
-   * 每个 manifest 是一个内容对象（`blobs/<HMAC>`），名字由内容算——
+   * 每个 manifest 是一个内容对象（`assets/<hash>`），名字由内容算——
    * 但「按内容算名字」需要先有内容，所以 manifest 不能靠名字找到。
    * ⇒ manifest 存在**唯一对象**命名空间（`assets/<hash>`），hash 就是资产 hash。
    */
