@@ -106,6 +106,8 @@ export interface LibraryBridge {
   syncStoreList?(prefix: string, startAfter?: string): Promise<unknown>
   /** 只列直接子段（`delimiter='/'`）：设备枚举 */
   syncStoreListPrefixes?(prefix: string): Promise<unknown>
+  /** 列名字与写入时刻（分片 GC 的对象年龄） */
+  syncStoreListWithTime?(prefix: string): Promise<unknown>
   syncStoreDelete?(name: string): Promise<unknown>
   /** 批量删（截断；主进程按 1000/请求分批） */
   syncStoreDeleteMany?(names: string[]): Promise<unknown>

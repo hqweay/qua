@@ -198,6 +198,24 @@ export async function handleStoreList(deps: SyncIpcDeps, prefix: unknown, startA
   }
 }
 
+/**
+ * **列名字与写入时刻**（分片 GC 的对象年龄来源）。
+ *
+ * 宿主不支持 `listWithTime`（旧 store）⇒ 回 `{ok:true, items:[]}` 而不是报错：
+ * GC 看到空候选集就不删，保守方向正确；报错会让整轮同步失败。
+ */
+export async function handleStoreListWithTime(deps: SyncIpcDeps, prefix: unknown): Promise<unknown> {
+  if (typeof prefix !== 'string') return { ok: false, error: 'bad-args' }
+  const store = deps.store()
+  if (!store) return { ok: false, error: 'no-connector' }
+  if (typeof store.listWithTime !== 'function') return { ok: true, items: [] }
+  try {
+    return { ok: true, items: await store.listWithTime(prefix) }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
 export async function handleStoreListPrefixes(deps: SyncIpcDeps, prefix: unknown): Promise<unknown> {
   if (typeof prefix !== 'string') return { ok: false, error: 'bad-args' }
   const store = deps.store()

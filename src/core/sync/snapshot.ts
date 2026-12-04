@@ -65,3 +65,51 @@ export function mergeCoverage(snapshots: readonly SnapshotCoverage[]): PackCtx {
   for (const s of snapshots) out = mergeCtx(out, s.cur)
   return out
 }
+
+/* ------------------------------------------------------------ 分片 GC */
+
+/** 桶里的一个分片对象：名字（`segments/` 之后那一段）与写入时刻 */
+export interface StoredSegment {
+  name: string
+  /** 对象写入时刻（墙钟毫秒；来自 `ListObjectsV2` 的 `LastModified`） */
+  at: number
+}
+
+/**
+ * **哪些分片可以删**（纯函数）。
+ *
+ * > 分片 S 可删 ⟺ **没有任何 manifest 引用它**，且 **它已存在超过宽限期**。
+ *
+ * 两条都要，缺一不可：
+ *
+ * ① **不被引用**是「没有快照会需要它」。内容寻址的分片只被 manifest 的
+ *    `roots[].p[].n` 引用；一份 manifest 落了就是一份可恢复的基线。没有被任何
+ *    manifest 引用的分片，要么是被更新的快照取代的旧版本，要么是写到一半就失败的残留。
+ *
+ * ② **过宽限期**防的是**另一台设备正在写**：设备 B 写快照时先 PUT 分片、最后才 PUT
+ *    manifest（顺序是判据的一部分——manifest 是提交记录）。在 B 的 manifest 落盘之前，
+ *    A 看不到任何引用它；若 A 当场就删，B 的快照就会指向已消失的分片，**恢复时整份坏掉**。
+ *    用「分片至少存在了多久」当闸门：`now - at >= graceMs`。
+ *
+ * ⚠️ **年龄只能来自对象时间，不能来自 manifest**：被引用的分片可能比 manifest 还老
+ *    （增量快照复用干净 root 的旧分片），所以「manifest 的时间」不是分片年龄的上界，
+ *    也不是下界——它根本不描述这个对象。只有存储层给的 `LastModified` 是真的。
+ *
+ * ⚠️ **保守方向是「少删」**：任何一处判不准（时间缺失、manifest 读不出来），都当成
+ *    「还活着」。多留一版孤儿只是占空间，删错一份会让某台设备恢复失败。
+ */
+export function unreachableSegments(
+  stored: readonly StoredSegment[],
+  referenced: ReadonlySet<string>,
+  opts: { now: number; graceMs: number },
+): string[] {
+  const doomed: string[] = []
+  for (const s of stored) {
+    if (referenced.has(s.name)) continue
+    // 时间不可信（NaN／未来时钟）⇒ 不删：宽限期算不出来就不能证明它够老
+    if (!Number.isFinite(s.at)) continue
+    if (opts.now - s.at < opts.graceMs) continue
+    doomed.push(s.name)
+  }
+  return doomed
+}

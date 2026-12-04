@@ -28,7 +28,7 @@ import {
 } from '../src/core/sync/engine.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
-import { mergeCoverage, snapshotAged } from '../src/core/sync/snapshot.ts'
+import { mergeCoverage, snapshotAged, unreachableSegments } from '../src/core/sync/snapshot.ts'
 import { parseManifest, parseManifestName } from '../src/core/sync/snapshot-v2.ts'
 import { deriveSubkeys, initCrypto, newRootKey, open, sealContent, sealUnique } from '../electron/sync/envelope.ts'
 import { allEntries, blockPageOf, pushAll, rootPageOf, rootsOf } from './sync-fixtures.ts'
@@ -67,6 +67,19 @@ class MemoryStore implements RemoteStore {
       if (i > 0) out.add(prefix + rest.slice(0, i + 1))
     }
     return [...out].sort()
+  }
+  /** 写入时刻：默认「很久以前」；`setTime` 覆盖单个对象（GC 测试用） */
+  private readonly times = new Map<string, number>()
+  setTime(name: string, at: number): void {
+    this.times.set(name, at)
+  }
+  async listWithTime(prefix: string): Promise<{ name: string; at: number }[]> {
+    const out: { name: string; at: number }[] = []
+    for (const k of this.objects.keys()) {
+      if (!k.startsWith(prefix)) continue
+      out.push({ name: k, at: this.times.get(k) ?? 0 })
+    }
+    return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   }
   /** 同步取回对象字节（测试断言用；`get` 是异步端口） */
   getSync(name: string): Uint8Array | undefined {
@@ -292,6 +305,28 @@ test('snapshotAged：宽限期内不删，过了才可删', () => {
   const snap = { dev: 'a', seq: 10, cur: { a: 5, b: 2 }, at: 1000 }
   assert.equal(snapshotAged(snap, { now: 1100, graceMs: 1000 }), false, '宽限期内（now - at = 100）')
   assert.equal(snapshotAged(snap, { now: 100_000, graceMs: 1000 }), true, '超过宽限期')
+})
+
+test('unreachableSegments：只有「不被引用」且「过了宽限期」才删', () => {
+  const now = 10_000_000
+  const grace = 1000
+  const stored = [
+    { name: 'referenced-old', at: now - 500_000 }, // 老，但被引用 ⇒ 留
+    { name: 'orphan-old', at: now - 500_000 }, // 老、无引用 ⇒ 删
+    { name: 'orphan-fresh', at: now - 100 }, // 无引用但太新 ⇒ 留（对端可能正在写）
+    { name: 'orphan-bad-time', at: Number.NaN }, // 时间不可信 ⇒ 留（保守）
+    { name: 'orphan-future', at: now + 100_000 }, // 未来时钟 ⇒ 留
+  ]
+  const referenced = new Set(['referenced-old'])
+  const doomed = unreachableSegments(stored, referenced, { now, graceMs: grace })
+  assert.deepEqual(doomed, ['orphan-old'])
+})
+
+test('unreachableSegments：宽限期边界（够久即删）', () => {
+  const now = 10_000
+  const stored = [{ name: 's', at: now - 1000 }]
+  assert.deepEqual(unreachableSegments(stored, new Set(), { now, graceMs: 1000 }), ['s'], '恰好够久 ⇒ 删')
+  assert.deepEqual(unreachableSegments(stored, new Set(), { now, graceMs: 1001 }), [], '差 1ms ⇒ 还不够久')
 })
 
 test('截断：不读包体 —— 包的 at 不参与判据，请求只有 manifest/列举/批量删', async () => {
@@ -751,6 +786,41 @@ test('恢复之后的首推不重传整库：快照格的哈希已在簿记里',
   const pushed = await pushAll(c.engine, c.forest, () => c.clock.tick())
   assert.equal(pushed.pushed, false, '恢复后首推不该产生新包（哈希已覆盖全部格）')
   assert.equal(remote.puts, putsBefore, '一个对象都不该上传')
+})
+
+test('collectSegments：删掉不可达且过宽限期的分片，引用中的与太新的一律留', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  let now = 1_000_000
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed(), now: () => now })
+  const first = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  const firstSegs = new Set(remote.names().filter((n) => n.startsWith('segments/')))
+  assert.ok(firstSegs.size > 0)
+
+  // 改一块 → 新快照，产生孤儿分片（旧版本那份不再被引用）
+  now += 10_000
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('改过'))))
+  a.book.setSnapshotDirty(['b1'])
+  const second = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  const afterSecond = new Set(remote.names().filter((n) => n.startsWith('segments/')))
+  const orphans = [...afterSecond].filter((n) => !firstSegs.has(n) ? false : true)
+  // 第一份快照的分片仍在：它自己的 manifest 还引用它们
+  assert.ok([...firstSegs].every((n) => afterSecond.has(n)), '第一份快照的分片仍被它引用')
+
+  // 造一个真正的孤儿：直接 PUT 一个没人引用的分片，时间设为「刚刚」（引擎的 now 也是 now）
+  await remote.put('segments/deadbeef', new TextEncoder().encode('x'))
+  remote.setTime('segments/deadbeef', now)
+
+  // 宽限期很大 ⇒ 太新，什么都不删
+  const noop = await a.engine.collectSegments({ graceMs: 10 * 60 * 1000 })
+  assert.deepEqual(noop.deleted, [], '宽限期内不删')
+  assert.ok(remote.names().includes('segments/deadbeef'), '孤儿还在')
+
+  // 宽限期 0 ⇒ 孤儿被删；被引用的分片一个不动
+  const r = await a.engine.collectSegments({ graceMs: 0 })
+  assert.ok(r.deleted.includes('segments/deadbeef'), '孤儿被删')
+  assert.equal(remote.names().includes('segments/deadbeef'), false)
+  for (const n of afterSecond) assert.ok(remote.names().includes(n), `引用中的分片必须留：${n}`)
 })
 
 test('deleteSnapshot：只删 manifest，分片与其它快照不受影响', async () => {

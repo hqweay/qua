@@ -238,6 +238,7 @@ const qua = {
   syncStoreList: (prefix: string, startAfter?: string): Promise<unknown> =>
     ipcRenderer.invoke('qua:sync/store-list', prefix, startAfter),
   syncStoreListPrefixes: (prefix: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-list-prefixes', prefix),
+  syncStoreListWithTime: (prefix: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-list-with-time', prefix),
   syncStoreDelete: (name: string): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-delete', name),
   syncStoreDeleteMany: (names: string[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/store-delete-many', names),
   syncBookLoad: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/book-load'),

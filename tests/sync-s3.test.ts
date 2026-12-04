@@ -171,6 +171,22 @@ test('list：XML 实体解码（键里出现 &amp; 这类）', async () => {
   assert.equal(names[0], 'logs/a/000000000001')
 })
 
+test('listWithTime：解析 LastModified；缺失或坏格式 ⇒ NaN（GC 的保守分支）', async () => {
+  const xml = `<ListBucketResult><IsTruncated>false</IsTruncated>
+    <Contents><Key>segments/aaa</Key><LastModified>2026-12-04T10:00:00.000Z</LastModified></Contents>
+    <Contents><Key>segments/bbb</Key></Contents>
+    <Contents><Key>segments/ccc</Key><LastModified>not-a-date</LastModified></Contents>
+  </ListBucketResult>`
+  const { fetch } = fakeFetch([() => new Response(xml)])
+  const s3 = new S3Store(cfg(), { fetch })
+  const items = await s3.listWithTime('segments/')
+  assert.equal(items.length, 3)
+  assert.equal(items[0]!.name, 'segments/aaa')
+  assert.equal(items[0]!.at, Date.parse('2026-12-04T10:00:00.000Z'))
+  assert.ok(Number.isNaN(items[1]!.at), '缺 LastModified ⇒ NaN（不删）')
+  assert.ok(Number.isNaN(items[2]!.at), '坏格式 ⇒ NaN（不删）')
+})
+
 test('虚拟主机风格：桶进 host 而不是路径', async () => {
   const { fetch, calls } = fakeFetch([() => new Response('', { status: 200 })])
   const s3 = new S3Store(cfg({ forcePathStyle: false }), { fetch })

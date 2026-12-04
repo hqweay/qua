@@ -294,6 +294,37 @@ export class S3Store implements RemoteStore {
   }
 
   /**
+   * **按前缀列名字与写入时刻**（`LastModified`）：分片 GC 用。
+   *
+   * 为什么单开而不是复用 `list`：GC 判据要「对象年龄」，而年龄只能来自存储层。
+   * 逐个 `get` 拿时间会把十万分片全下载（1GB）；`ListObjectsV2` 本来就在
+   * `<Contents>` 里带 `LastModified`，一次列举免费给。
+   */
+  async listWithTime(prefix: string): Promise<{ name: string; at: number }[]> {
+    const out: { name: string; at: number }[] = []
+    let token: string | undefined
+    for (;;) {
+      const xml = await this.listPage(prefix, token, 1000)
+      // 每个 `<Contents>` 一个对象：`<Key>` 与 `<LastModified>` 成对
+      for (const block of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
+        const body = block[1]!
+        const key = /<Key>([^<]*)<\/Key>/.exec(body)
+        if (!key) continue
+        const when = /<LastModified>([^<]*)<\/LastModified>/.exec(body)
+        // 解析不了 ⇒ NaN：GC 的纯判据会把它当「不可信、不删」（保守方向）
+        const at = when ? Date.parse(when[1]!) : Number.NaN
+        out.push({ name: decodeXmlEntities(key[1]!), at })
+      }
+      const truncated = /<IsTruncated>true<\/IsTruncated>/.test(xml)
+      if (!truncated) break
+      const next = /<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(xml)
+      if (!next) break
+      token = decodeXmlEntities(next[1]!)
+    }
+    return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  }
+
+  /**
    * **只列直接子段**（`delimiter=%2F` ⇒ `CommonPrefixes`）：`logs/` → `logs/<dev>/`。
    *
    * 用它枚举设备，比「列全日志区再切名字」少一个数量级：子段数与设备数同阶，

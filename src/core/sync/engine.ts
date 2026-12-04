@@ -35,7 +35,7 @@ import { blockIdOf, cellsOfBlock, mergeCtx, PACK_FORMAT, type BlockPlace, type P
 import { mergeCells, type PackCtx } from './merge.ts'
 import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey, sameValue } from './conflicts.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
-import { mergeCoverage, snapshotAged, type SnapshotCoverage } from './snapshot.ts'
+import { mergeCoverage, snapshotAged, unreachableSegments, type SnapshotCoverage, type StoredSegment } from './snapshot.ts'
 import {
   encodeCell,
   manifestName,
@@ -72,6 +72,17 @@ export interface RemoteStore {
   get(name: string): Promise<Uint8Array | undefined>
   /** 按前缀列名字（字典序；S3 的 `ListObjectsV2` 同形） */
   list(prefix: string, opts?: ListOptions): Promise<string[]>
+  /**
+   * **按前缀列名字与写入时刻**（`LastModified`）。
+   *
+   * 只有分片 GC 用：判据是「不被任何 manifest 引用 **且** 已存在超过宽限期」，
+   * 后者需要对象年龄。为什么不复用 `list` 再逐个 `get`：那会把 10 万个分片全下载
+   * 一遍（1GB）；ListObjectsV2 一次就给 `LastModified`，是唯一的免费来源。
+   *
+   * 缺省（旧宿主／测试夹具）⇒ 实现方应退回 `list` 并把时间当成「很老」还是「很新」，
+   * 取决于安全方向：GC 宁可少删。见 `collectSegments` 的兜底。
+   */
+  listWithTime?(prefix: string): Promise<{ name: string; at: number }[]>
   /**
    * **只列直接子段**（`<prefix><seg>/`）：S3 的 `delimiter='/'` ＋ `CommonPrefixes`。
    *
@@ -1088,7 +1099,7 @@ export class SyncEngine {
      * 上一份 manifest 恰好就是「本机已经写过的分片」的精确集合。
      */
     const known = new Set<string>()
-    for (const r of prev?.roots ?? []) for (const seg of r.p) known.add(`segments/${seg.n}`)
+    for (const r of prev?.roots ?? []) for (const seg of r.p) known.add(`${SEGMENT_PREFIX}${seg.n}`)
 
     const bytesOfSegments = (segs: readonly SnapshotSegmentRef[]): number => {
       let n = 0
@@ -1100,7 +1111,7 @@ export class SyncEngine {
     const putSegment = async (parts: readonly string[], _cells: number): Promise<{ name: string; bytes: number }> => {
       const plain = serializeEncodedSegment(parts)
       const sealed = await this.sealer.sealContent('blob', this.opts.epoch, plain)
-      const name = `segments/${sealed.name}`
+      const name = `${SEGMENT_PREFIX}${sealed.name}`
       if (!known.has(name)) {
         await this.store.put(name, sealed.bytes)
         known.add(name)
@@ -1438,7 +1449,7 @@ export class SyncEngine {
         // 只做只读的取/解密/解析；任何一个分片坏掉都让整轮失败（半份快照不是基线）
         const loaded = await Promise.all(
           window.map(async (segmentName) => {
-            const bytes = await this.store.get(`segments/${segmentName}`)
+            const bytes = await this.store.get(`${SEGMENT_PREFIX}${segmentName}`)
             if (!bytes) throw new Error(`sync: snapshot segment missing (${segmentName})`)
             const plain = await this.sealer.openContent('blob', this.opts.epoch, bytes, segmentName)
             const segment = plain ? parseSegment(plain) : null
@@ -1559,6 +1570,63 @@ export class SyncEngine {
     }
     return { deleted }
   }
+
+  /**
+   * **回收不可达的快照分片**（内容寻址对象的 GC）。
+   *
+   * ## 判据
+   *
+   * 分片可删 ⟺ **没有任何 manifest 引用它**，且 **它已存在超过宽限期**
+   * （推导与并发理由见 `snapshot.ts` 的 `unreachableSegments`）。
+   *
+   * ## 读面
+   *
+   * - **引用集**：只读 manifest（每份几十 KB–7MB），不读分片；
+   * - **候选集**：`listWithTime('segments/')`，一次列举带 `LastModified`。
+   *   没有它（旧宿主）⇒ **不删**：算不出年龄就不能证明它够老，宁可留孤儿。
+   *
+   * ## 为什么不在这里算「哪些 manifest 还活着」
+   *
+   * 不删 manifest 是 `deleteSnapshot` 的活。一份 manifest 存在即代表一份可恢复的
+   * 基线，它的分片就必须留着——哪怕它很旧。删 manifest 的人负责之后回收它的分片。
+   */
+  async collectSegments(opts: { graceMs: number }): Promise<{ deleted: string[]; scanned: number; referenced: number }> {
+    if (this.store.listWithTime === undefined) return { deleted: [], scanned: 0, referenced: 0 }
+
+    /**
+     * **引用集 = 所有 manifest 的分片名并集**。
+     *
+     * 解不开／坏掉的 manifest 跳过：它不能用于恢复，所以它的分片不必留；
+     * 但**跳过它也不能因此多删**——坏 manifest 的分片本来就不在任何好 manifest 里，
+     * 删掉是对的（那份快照已经不可用了）。这里的安全边界在「宽限期」，不在它。
+     */
+    const referenced = new Set<string>()
+    for (const name of await this.store.list('snapshots/')) {
+      const p = parseManifestName(name)
+      if (p === null) continue
+      const bytes = await this.store.get(name)
+      if (!bytes) continue
+      const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, p.dev, p.seq)
+      const m = plain ? parseManifest(plain) : null
+      if (!m) continue
+      for (const root of m.roots) for (const seg of root.p) referenced.add(seg.n)
+    }
+
+    const stored: StoredSegment[] = []
+    for (const e of await this.store.listWithTime('segments/')) {
+      const name = e.name.startsWith(SEGMENT_PREFIX) ? e.name.slice(SEGMENT_PREFIX.length) : e.name
+      if (name !== '') stored.push({ name, at: e.at })
+    }
+
+    const doomed = unreachableSegments(stored, referenced, { now: this.opts.now(), graceMs: opts.graceMs })
+    const deleted: string[] = []
+    for (let i = 0; i < doomed.length; i += DELETE_BATCH) {
+      const batch = doomed.slice(i, i + DELETE_BATCH).map((n) => `${SEGMENT_PREFIX}${n}`)
+      await this.store.deleteMany(batch)
+      deleted.push(...batch)
+    }
+    return { deleted, scanned: stored.length, referenced: referenced.size }
+  }
 }
 
 /**
@@ -1568,6 +1636,14 @@ export class SyncEngine {
  * 任何真实版本，且同墙钟时也输——这是「本地这份是旧状态」的物化。
  */
 const ANCIENT: CellVersion = { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }
+
+/**
+ * **快照分片的对象前缀**。
+ *
+ * 与资产块（`chunks/`）、资产清单（`assets/`）分开：一个前缀一个家族，各自的
+ * LIST 只看见自己的对象——资产去重列 `chunks/` 时不会顺带列出全库快照分片。
+ */
+const SEGMENT_PREFIX = 'segments/'
 
 /** 快照读面的每页块数（`rootPage` 的 limit）；与首同步一致 */
 const SNAPSHOT_PAGE = 500

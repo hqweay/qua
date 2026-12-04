@@ -1911,6 +1911,8 @@ async function runSyncOnce(): Promise<
         packsSinceSnapshot = 0
         // 拍完快照之后可以截断：被它覆盖、且过了宽限期的包
         await engine.truncate({ graceMs: TRUNCATE_GRACE_MS })
+        // 同一时刻回收被新快照取代的分片（不可达且过宽限期；见 collectSegments）
+        await engine.collectSegments({ graceMs: TRUNCATE_GRACE_MS })
       } catch (err) {
         // 快照／截断失败不影响这一轮同步（它们是优化，不是正确性）
         console.warn('[sync] snapshot/truncate failed:', err)

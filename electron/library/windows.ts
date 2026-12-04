@@ -39,6 +39,7 @@ import {
   handleStoreGet,
   handleStoreList,
   handleStoreListPrefixes,
+  handleStoreListWithTime,
   handleStorePut,
   handleVersions,
   type SyncIpcDeps,
@@ -1165,6 +1166,11 @@ export class LibraryManager {
     ipcMain.handle('qua:sync/store-list-prefixes', async (e, prefix) => {
       const d = ipcDepsOf(e)
       return d ? handleStoreListPrefixes(d, prefix) : { ok: false, error: 'no-library' }
+    })
+
+    ipcMain.handle('qua:sync/store-list-with-time', async (e, prefix) => {
+      const d = ipcDepsOf(e)
+      return d ? handleStoreListWithTime(d, prefix) : { ok: false, error: 'no-library' }
     })
 
     ipcMain.handle('qua:sync/store-delete', async (e, name) => {

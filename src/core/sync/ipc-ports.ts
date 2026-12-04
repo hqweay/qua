@@ -46,6 +46,8 @@ export interface SyncBridge {
   syncStoreList(prefix: string, startAfter?: string): Promise<unknown>
   /** 只列直接子段（`delimiter='/'`）；旧宿主没有 ⇒ 端口层退化成「列前缀再切名」 */
   syncStoreListPrefixes?(prefix: string): Promise<unknown>
+  /** 列名字与写入时刻（分片 GC 的对象年龄）；旧宿主没有 ⇒ 引擎不删分片 */
+  syncStoreListWithTime?(prefix: string): Promise<unknown>
   syncStoreDelete(name: string): Promise<unknown>
   /** 批量删（1000/请求）；旧宿主没有 ⇒ 端口层退化成逐个删 */
   syncStoreDeleteMany?(names: string[]): Promise<unknown>
@@ -164,6 +166,22 @@ export function createIpcStore(bridge: SyncBridge): RemoteStore {
         if (i > 0) out.add(`${prefix}${rest.slice(0, i + 1)}`)
       }
       return [...out].sort()
+    },
+    async listWithTime(prefix) {
+      // 宿主没有这个面（旧桥）⇒ 空候选集：引擎看到「没有可删的」就不删（保守方向）
+      if (bridge.syncStoreListWithTime === undefined) return []
+      const r = await bridge.syncStoreListWithTime(prefix)
+      if (!okOf(r)) throw new Error('sync: list with time failed')
+      const items = (r as Record<string, unknown>).items
+      if (!Array.isArray(items)) return []
+      const out: { name: string; at: number }[] = []
+      for (const raw of items) {
+        if (raw === null || typeof raw !== 'object') continue
+        const o = raw as Record<string, unknown>
+        if (typeof o.name !== 'string' || typeof o.at !== 'number') continue
+        out.push({ name: o.name, at: o.at })
+      }
+      return out
     },
     async delete(name) {
       const r = await bridge.syncStoreDelete(name)
