@@ -295,7 +295,7 @@ export interface KdfParams {
 }
 
 /**
- * 默认参数（与调研实测一致：moderate，约 550–700ms）。
+ * 默认参数（实测：moderate 档，约 550–700ms）。
  *
  * 为什么是**函数**而不是常量：这两个值住在 WASM 里，`ready` 之前读不到。
  * 写成常量会在模块加载时静默拿到 `undefined`，然后 Argon2id 用一个非法参数跑

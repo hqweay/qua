@@ -79,7 +79,7 @@ export class RenderOps {
    * **可点导轨的祖先表**：`blockId → [祖先 id…]`（index = 层级 k）。
    *
    * ⚠️ 它对**全量可见行**算，不对 `applyWindow` 的 slice 算——否则窗口从中间开始时，
-   *    第一行的祖先全丢（调研 点名的唯一易错处）。所以只在
+   *    第一行的祖先全丢。所以只在
    *    `renderAll` / `applyWindow` / `renderBlock` 入口重建，渲染单行时查表。
    */
   private ancestors = new Map<string, string[]>()

@@ -158,7 +158,7 @@ export function depthOf(doc: Doc, id: string): number {
  * 我们没有 children 容器（扁平 DOM），所以线只能按行画段、由段拼成整条。
  *
  * ⚠️ **必须对全量可见行算，不能对虚拟化窗口的 slice 算**：
- *    窗口从中间开始时，slice 的第一行祖先全丢（2026-10-20 调研 的点）。
+ *    窗口从中间开始时，slice 的第一行祖先全丢。
  *    所以调用方在 `renderAll` / `applyWindow` 入口算一次，渲染单个 slice 时查表。
  *
  * 为什么不判 `hasChildren`：没有子块的块不会出现在任何人的祖先栈里
@@ -1647,7 +1647,7 @@ export function toggleBodyCollapsed(doc: Doc, id: string): boolean {
 }
 
 /**
- * **折 / 展一个块的全部直接子块**（调研 ；对的修订）。
+ * **折 / 展一个块的全部直接子块**。
  *
  * 与 `toggleCollapsed` 的分工（这条边界是「点线 ≠ 点三角」的落点）：
  *   · `toggleCollapsed`        —— 折**该块自己**（折叠三角、`mod+.`）；

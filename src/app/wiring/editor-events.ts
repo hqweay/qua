@@ -403,7 +403,6 @@ function viewEvents(
     const vh = getPanels().mountBlockView(block, into, active, 'inline')
     return { root: vh.root, dispose: () => { vh.dispose(); vh.root.remove() } }
   })
-  /** 代码岛的实例缓存：同一块跨行重画不重建；语言变了才换实例（高亮要跟着换） */
   /**
    * **代码身体的实例缓存**：同一块跨行重画不重建；语言变了才换实例（投影要跟着换）。
    * 壳管读/写两态（默认读态、点开才有一台 CM6），这里只管实例生命周期与装配回调。

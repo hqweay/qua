@@ -8,12 +8,12 @@
  *
  * ## 为什么必须 CDC，不能定长
  *
- * 实测（本仓调研档）：8MiB 真实 markdown，在 offset 4KiB 插 1KiB——
+ * 实测：8MiB 真实 markdown，在 offset 4KiB 插 1KiB——
  *   定长 16KiB 去重 **0%**（边界全错位，每一块都变了）；
  *   CDC(avg 16KiB) 去重 **99.63%**。
  * 资产同步的全部意义就在这个差里。
  *
- * ## 参数（承调研实测）
+ * ## 参数（数字来自上面的实测）
  *
  * `avg 16KiB`（min 4K / max 64K）。avg 小 ⇒ 去重率高但对象多（8MiB ≈ 465 个对象）；
  * avg 大 ⇒ 对象少但去重差。16K 是实测的甜点。
@@ -21,7 +21,7 @@
  * ## 为什么自己实现，不用 npm 的 `fastcdc`
  *
  * 那个包是 neon 原生模块：`npm install` 默认拦 install script，未编译时报
- * `Cannot find module './index.node'`（本仓调研实测）。为一个 40 行的纯函数
+ * `Cannot find module './index.node'`（实测）。为一个 40 行的纯函数
  * 引入原生依赖，会让打包与 CI 都要额外处理预编译产物。
  *
  * ## 判据：**确定性**
@@ -40,7 +40,7 @@ export interface CdcParams {
   maxSize: number
 }
 
-/** 默认参数：avg 16KiB（min 4K / max 64K），与调研实测一致 */
+/** 默认参数：avg 16KiB（min 4K / max 64K），数字见文件头的实测 */
 export const DEFAULT_CDC: CdcParams = { minSize: 4 * 1024, avgSize: 16 * 1024, maxSize: 64 * 1024 }
 
 /**

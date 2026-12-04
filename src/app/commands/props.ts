@@ -80,7 +80,7 @@ function textFormatLabel(format: string | undefined): string {
  *
  * 为什么校验放在命令这一侧、而不是控件里：值的形状是**模型**的事
  * （查询算子全靠它正确），控件只是入口之一；只在校验控件里做，
- * 换一个入口（表格、命令面、将来的同步）就能落进坏值。
+ * 换一个入口（表格、命令面、同步）就能落进坏值。
  */
 export function propValueIssue(def: Block | undefined, value: unknown): string | null {
   if (!def || value === undefined || value === null) return null
@@ -302,7 +302,7 @@ export function propsCommands(
      *
      * 为什么校验放在命令这一侧、而不是控件里：值的形状是**模型**的事
      * （查询算子全靠它正确），控件只是入口之一；只在校验控件里做，
-     * 换一个入口（表格、命令面、将来的同步）就能落进坏值。
+     * 换一个入口（表格、命令面、同步）就能落进坏值。
      * 拒写时不静默：给一句提示，用户知道刚才那次没生效。
      */
     setPropValue: (blockId, propId, value) => {
