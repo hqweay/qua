@@ -161,6 +161,36 @@ export function canWriteText(b: Block): boolean {
 }
 
 /**
+ * **这一格的 content 能不能出现在同步流里**（发送侧 / 接收侧 / 落库前共用这一条）。
+ *
+ * ## 为什么它不能就是 `canWriteText`
+ *
+ * `canWriteText` 的主语是**块**（「这一行有没有可写的正文」），而同步四层要回答的是
+ * 「**这一格**（某块的 content）该不该被写出去 / 收下来 / 落库」。两个问题在「块已存在
+ * 且是普通块」时重合，在另外两种情况下不重合：
+ *
+ * - **新块 genesis**：块还不存在，没有「受保护的正文」可言——正文随构造给定；
+ * - **字段定义改名**：它的正文**就是名字**，走的是整行命名路径（`tx.renameDef`），
+ *   与普通打字是两件事。
+ *
+ * 主语错位的代价是实测过的：这条判据曾在四处各写一遍，且已经漂移（有的带新块豁免、
+ * 有的带字段定义豁免、有的用否定的合取）。加一条豁免要记住改四处，漏一处就是静默
+ * 数据问题——所以差异必须**进签名**，不能进实现。
+ *
+ * @param pre 本地已有的这一块；`undefined` ⇒ 这是 genesis（新块），放行
+ * @param opts.allowPropDefRename 是否放行字段定义的正文（发送侧/接收侧/落库前都为 true：
+ *        它走的是整行改名，不是普通内容写）
+ */
+export function canCarryContent(
+  pre: Block | undefined,
+  opts: { allowPropDefRename: boolean },
+): boolean {
+  if (pre === undefined) return true // genesis：块还没有身份，正文随构造给定
+  if (canWriteText(pre)) return true
+  return opts.allowPropDefRename && isPropDefBlock(pre)
+}
+
+/**
  * **这一行的正文能不能按区间改写**（把命中的词换成引用、把选区转成引用……）。
  *
  * 与 `canWriteText` 回答的不是同一个问题，别合并：

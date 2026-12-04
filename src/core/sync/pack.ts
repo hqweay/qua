@@ -29,8 +29,8 @@
  *
  * 零 DOM、零持久化、零 store：能直接单测。
  */
-import { DELETED_AT_PROP, CONFLICTS_PROP, isPropDefBlock, prop, type Block } from '../model/model.ts'
-import { canWriteText } from '../model/types.ts'
+import { DELETED_AT_PROP, CONFLICTS_PROP, prop, type Block } from '../model/model.ts'
+import { canCarryContent } from '../model/types.ts'
 import type { Run } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import {
@@ -169,12 +169,12 @@ export function cellsOfBlock(
    *    `modified` 仍随正文一起走（一次编辑一条账），但它不是「正文变没变」的判据。
    */
   /**
-   * **正文格只发「正文可写」的块**：日记的正文是日期投影，只读类型的正文不是内容。
-   * 把它们发出去，收端会拿它去 patch 一块受保护的正文——`applyOps` 直接拒掉整批
-   * （`content is protected`）。字段定义是唯一的例外：它的正文就是名字，收端允许
-   * 走「整行改名」那条路径。
+   * **正文格只发「这一格能出现在同步流里」的块**（判据只有一份：`canCarryContent`）。
+   * 日记的正文是日期投影、只读类型的正文不是内容——发出去会让收端 patch 一块受保护的
+   * 正文，`applyOps` 整批拒收（`content is protected`）。字段定义的正文就是名字，
+   * 走整行改名，放行。
    */
-  const writableText = canWriteText(b) || isPropDefBlock(b)
+  const writableText = canCarryContent(b, { allowPropDefRename: true })
   if (writableText && (!base || !sameJsonValue(base.content, b.content))) {
     out.push({
       key: scalarKey(id, 'content'),

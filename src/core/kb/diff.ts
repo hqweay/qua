@@ -39,7 +39,7 @@
 import { DELETED_AT_PROP, type Block } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
 import type { Anno } from '../model/runs.ts'
-import { canWriteText } from '../model/types.ts'
+import { canCarryContent } from '../model/types.ts'
 import { systemPropViolation } from '../props/system-props.ts'
 import type { Op, ForestLookup, BlockPatch } from './types.ts'
 import { validate } from './validate.ts'
@@ -256,7 +256,11 @@ export function existingBlockOps(old: BlockCells, block: Block, placement?: Plac
      * 新块不走这里（`newBlockOps`——`mkBlock` 造出来的块还没有身份）。
      *
      */
-    if (!renameDef && !canWriteText({ ...block, props: old.props })) {
+    /**
+     * 判据只有一份：`canCarryContent`。判的是**改前**的属性袋——同一事务里
+     * 「先摘身份再写字」也要拦。`renameDef` 是字段定义改名路径，作为签名里的差异传入。
+     */
+    if (!canCarryContent({ ...block, props: old.props }, { allowPropDefRename: renameDef })) {
       throw new Error(`kb: block "${block.id}": content is protected (journal/prop-def/query/readonly text)`)
     }
     out.push({

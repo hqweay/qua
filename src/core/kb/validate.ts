@@ -32,8 +32,8 @@
  * ⚠️ 本文件零 DOM、零持久化：它只读森林，所以能直接单测。
  */
 import { walkForest } from '../model/walk.ts'
-import { isPropDefBlock, type Block } from '../model/model.ts'
-import { canWriteText } from '../model/types.ts'
+import type { Block } from '../model/model.ts'
+import { canCarryContent } from '../model/types.ts'
 import { systemPropViolation } from '../props/system-props.ts'
 import type { Op, ForestLookup } from './types.ts'
 
@@ -124,7 +124,8 @@ export function validate(forest: readonly Block[], ops: readonly Op[], lookup?: 
            * 字段定义的整行改名由 `tx.renameDef` 发（写侧唯一路径）：正文就是名字，
            * 收端按整行改名放行；普通打字/粘贴仍被 `canWriteText` 挡在写侧。
            */
-          if (pre && !canWriteText(pre) && !isPropDefBlock(pre)) {
+          // 判据只有一份：`canCarryContent`（新块 genesis 在它里面已放行；这里 `pre` 存在）
+          if (!canCarryContent(pre, { allowPropDefRename: true })) {
             out.push({ index: i, blockId: op.id, reason: 'content is protected (journal/prop-def/query/readonly text)' })
           }
         }
