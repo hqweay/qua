@@ -107,6 +107,84 @@ function fakeFetch(responses: (() => Response)[]): { fetch: typeof fetch; calls:
   return { fetch: impl, calls }
 }
 
+/** 可控时钟：不真的睡，时间手动推进——重试测试要跑几十次也不慢 */
+function fakeClock(): { clock: { sleep(ms: number): Promise<void>; now(): number }; slept: number[] } {
+  const slept: number[] = []
+  let t = 0
+  return {
+    slept,
+    clock: {
+      sleep: async (ms: number) => {
+        slept.push(ms)
+        t += ms
+      },
+      now: () => t,
+    },
+  }
+}
+
+test('重试：5xx 会重试，最终成功就返回成功', async () => {
+  let n = 0
+  const { fetch } = fakeFetch([
+    () => new Response('boom', { status: 500 }),
+    () => new Response('', { status: 200 }),
+  ])
+  const { clock, slept } = fakeClock()
+  const s3 = new S3Store(cfg(), { fetch, clock, retry: { attempts: 3, baseDelayMs: 10, maxDelayMs: 100, totalMs: 10_000 } })
+  await s3.put('k', new Uint8Array([1]))
+  assert.equal(slept.length, 1, '一次失败 ⇒ 一次退避')
+  void n
+})
+
+test('重试：4xx（除 429）立刻上抛，不消耗次数', async () => {
+  const { fetch, calls } = fakeFetch([() => new Response('denied', { status: 403 })])
+  const { clock, slept } = fakeClock()
+  const s3 = new S3Store(cfg(), { fetch, clock, retry: { attempts: 5, baseDelayMs: 10, maxDelayMs: 100, totalMs: 10_000 } })
+  await assert.rejects(() => s3.put('k', new Uint8Array([1])), (e: unknown) => e instanceof S3Error && e.status === 403)
+  assert.equal(calls.length, 1, '403 只该发一次')
+  assert.equal(slept.length, 0, '不重试就不该退避')
+})
+
+test('重试：429 限流算可重试', async () => {
+  const { fetch, calls } = fakeFetch([
+    () => new Response('slow down', { status: 429 }),
+    () => new Response('', { status: 200 }),
+  ])
+  const { clock } = fakeClock()
+  const s3 = new S3Store(cfg(), { fetch, clock, retry: { attempts: 3, baseDelayMs: 1, maxDelayMs: 10, totalMs: 10_000 } })
+  await s3.put('k', new Uint8Array([1]))
+  assert.equal(calls.length, 2)
+})
+
+test('重试：次数用尽后抛最后一次的错误', async () => {
+  const { fetch, calls } = fakeFetch([() => new Response('boom', { status: 503 })])
+  const { clock, slept } = fakeClock()
+  const s3 = new S3Store(cfg(), { fetch, clock, retry: { attempts: 3, baseDelayMs: 1, maxDelayMs: 10, totalMs: 10_000 } })
+  await assert.rejects(() => s3.get('k'), (e: unknown) => e instanceof S3Error && e.status === 503)
+  assert.equal(calls.length, 3, 'attempts=3 ⇒ 共 3 次请求')
+  assert.equal(slept.length, 2, '第一次与第二次失败后各退避一次')
+})
+
+test('重试：总时长封顶会提前放弃（慢重试不把同步拖成卡住）', async () => {
+  const { fetch, calls } = fakeFetch([() => new Response('boom', { status: 500 })])
+  const { clock } = fakeClock()
+  // 每次退避 1000ms，总预算只有 1500ms ⇒ 第二次重试前就放弃
+  const s3 = new S3Store(cfg(), {
+    fetch,
+    clock,
+    retry: { attempts: 10, baseDelayMs: 1000, maxDelayMs: 1000, totalMs: 1500 },
+  })
+  await assert.rejects(() => s3.get('k'))
+  assert.ok(calls.length < 10, `总时长封顶应提前放弃，实际发了 ${calls.length} 次`)
+})
+
+test('超时：请求带 AbortSignal（挂起的连接不会永远占着同步）', async () => {
+  const { fetch, calls } = fakeFetch([() => new Response('', { status: 200 })])
+  const s3 = new S3Store(cfg(), { fetch, timeoutMs: 1234 })
+  await s3.put('k', new Uint8Array([1]))
+  assert.ok(calls[0]!.init?.signal instanceof AbortSignal, '每次请求都必须带超时信号')
+})
+
 test('get：404 返回 undefined（「没有」不是「失败」）', async () => {
   const { fetch } = fakeFetch([() => new Response('', { status: 404 })])
   const s3 = new S3Store(cfg(), { fetch })

@@ -28,6 +28,7 @@
  */
 import { createHash, createHmac } from 'node:crypto'
 import type { RemoteStore } from '../../src/core/sync/engine.ts'
+import { withRetry, type RetryBudget, type RetryClock } from './retry.ts'
 
 /** 连接配置（未来由「连接器」面板填；这里只定形状） */
 export interface S3Config {
@@ -172,10 +173,27 @@ export class S3Store implements RemoteStore {
   private readonly now: () => Date
   private readonly fetchImpl: typeof fetch
 
-  constructor(cfg: S3Config, opts: { now?: () => Date; fetch?: typeof fetch } = {}) {
+  /** 单次请求的超时（毫秒）：没有它，一个挂起的连接会让整轮同步永远 busy */
+  private readonly timeoutMs: number
+  private readonly retry: RetryBudget
+  private readonly clock: RetryClock | undefined
+
+  constructor(
+    cfg: S3Config,
+    opts: {
+      now?: () => Date
+      fetch?: typeof fetch
+      timeoutMs?: number
+      retry?: RetryBudget
+      clock?: RetryClock
+    } = {},
+  ) {
     this.cfg = cfg
     this.now = opts.now ?? (() => new Date())
     this.fetchImpl = opts.fetch ?? fetch
+    this.timeoutMs = opts.timeoutMs ?? 30_000
+    this.retry = opts.retry ?? { attempts: 3, baseDelayMs: 500, maxDelayMs: 8_000, totalMs: 20_000 }
+    this.clock = opts.clock
   }
 
   /**
@@ -245,20 +263,53 @@ export class S3Store implements RemoteStore {
     })
     // 查询串参与签名，也必须真的发出去（`?delete` 是删除请求的语义位）
     const requestUrl = args.query ? `${signed.url}?${args.query}` : signed.url
+    /**
+     * **每次请求都有超时**：`fetch` 自己不会超时，一个不响应的连接会挂住整轮同步。
+     * 超时用 `AbortSignal.timeout`（它抛 `TimeoutError`，`classifyFailure` 认得）。
+     */
     return this.fetchImpl(requestUrl, {
       method: args.method,
       headers: signed.headers,
       body: args.body,
+      signal: AbortSignal.timeout(this.timeoutMs),
     })
   }
 
+  /**
+   * **带重试地跑一次请求**。
+   *
+   * 重试放在这一层而不是每个调用点：`put`/`get`/`list`/`delete` 的幂等性由协议保证
+   * （键是内容寻址或 `(dev, seq)`，同名覆盖安全；DELETE 对不存在的键返回 204），
+   * 所以它们可以共用同一条重试策略。
+   */
+  private sendRetrying(args: Parameters<S3Store['send']>[0]): Promise<Response> {
+    /**
+     * 判据「要不要重试」需要看状态码，而 `send` 只返回 `Response`——所以在这里把
+     * 可重试的响应转成错误，让重试层能分类。**4xx 不转**（除 429）：调用方对 404
+     * 有自己的语义（`get` 返回 undefined、`delete` 算成功），提前抛会毁掉它们。
+     */
+    return withRetry(
+      async () => {
+        const r = await this.send(args)
+        if (r.status === 429 || r.status >= 500) {
+          throw new S3Error(r.status, `${args.method}Object`, await r.text())
+        }
+        return r
+      },
+      {
+        budget: this.retry,
+        ...(this.clock !== undefined ? { clock: this.clock } : {}),
+      },
+    )
+  }
+
   async put(name: string, bytes: Uint8Array): Promise<void> {
-    const r = await this.send({ method: 'PUT', key: name, body: bytes })
+    const r = await this.sendRetrying({ method: 'PUT', key: name, body: bytes })
     if (!r.ok) throw new S3Error(r.status, 'PutObject', await r.text())
   }
 
   async get(name: string): Promise<Uint8Array | undefined> {
-    const r = await this.send({ method: 'GET', key: name })
+    const r = await this.sendRetrying({ method: 'GET', key: name })
     // 404 ＝ 没有这个对象，不是错误（协议里「没收到」与「读失败」是两件事）
     if (r.status === 404) return undefined
     if (!r.ok) throw new S3Error(r.status, 'GetObject', await r.text())
@@ -411,7 +462,7 @@ export class S3Store implements RemoteStore {
   }
 
   async delete(name: string): Promise<void> {
-    const r = await this.send({ method: 'DELETE', key: name })
+    const r = await this.sendRetrying({ method: 'DELETE', key: name })
     // 204 与 404 都算成功：GC 重删不是错误
     if (!r.ok && r.status !== 404) throw new S3Error(r.status, 'DeleteObject', await r.text())
   }
@@ -437,7 +488,7 @@ export class S3Store implements RemoteStore {
       )
       const md5 = createHash('md5').update(body).digest('base64')
       // 查询串按签名规则排序（只有一个参数）；`delete` 无值 ⇒ `delete=`
-      const r = await this.send({
+      const r = await this.sendRetrying({
         method: 'POST',
         key: '',
         query: 'delete=',

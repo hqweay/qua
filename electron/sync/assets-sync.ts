@@ -37,6 +37,14 @@
 import { createHash } from 'node:crypto'
 import { chunkOf, sliceOf, cutPoints, DEFAULT_CDC } from '../../src/core/sync/cdc.ts'
 import type { RemoteStore, Sealer } from '../../src/core/sync/engine.ts'
+import { mapBounded } from './bounded.ts'
+
+/** 资产块的上传/下载并发上限（写更容易撞限流，取得比读保守） */
+const PUT_CONCURRENCY = 4
+const GET_CONCURRENCY = 8
+
+/** 内部哨兵：缺块/解不开/校验不过都归成「这一份拉不全」 */
+class MissingChunk extends Error {}
 
 const sha = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex')
 
@@ -120,14 +128,17 @@ export async function uploadAsset(args: {
    */
   const known = args.known ?? (await knownChunkNames(args.store))
 
-  let uploaded = 0
-  for (let i = 0; i < sealedChunks.length; i++) {
-    const sealed = sealedChunks[i]!
-    if (known.has(sealed.name)) continue // 服务端已有这份字节（名字由明文算，同名即同内容）
-    await args.store.put(`${ASSET_PREFIX}${sealed.name}`, sealed.bytes)
-    uploaded++
-  }
-  return { uploaded, manifest }
+  /**
+   * **缺失的块并发上传（有上限）**：串行会让几十个 RTT 首尾相接，无界并发会被限流。
+   * 写比读更容易撞限流，所以上限取得比 GET 保守。
+   */
+  const missing = sealedChunks.filter((sealed) => !known.has(sealed.name))
+  const results = await mapBounded(missing, PUT_CONCURRENCY, (sealed) =>
+    args.store.put(`${ASSET_PREFIX}${sealed.name}`, sealed.bytes),
+  )
+  const failed = results.find((r) => !r.ok)
+  if (failed !== undefined && !failed.ok) throw failed.error
+  return { uploaded: missing.length, manifest }
 }
 
 /**
@@ -156,17 +167,25 @@ export async function downloadAsset(args: {
   epoch: number
   manifest: AssetManifest
 }): Promise<Uint8Array | null> {
-  const parts: Uint8Array[] = []
   const { chunks, plainHashes } = args.manifest
   if (chunks.length !== plainHashes.length) return null // 坏 manifest
-  for (let i = 0; i < chunks.length; i++) {
-    const bytes = await args.store.get(`${ASSET_PREFIX}${chunks[i]!}`)
-    if (!bytes) return null // 缺块：拉不全，返回 null（调用方报「资产缺失」）
+  /**
+   * **并发取块、按序拼**：结果顺序由 `mapBounded` 保证（按输入下标），所以校验与拼接
+   * 仍按 manifest 序。任一块缺/解不开/校验不过 ⇒ 整体 `null`（语义与串行时一致：
+   * 半份资产不是资产）。
+   */
+  const fetched = await mapBounded(chunks, GET_CONCURRENCY, async (name, i) => {
+    const bytes = await args.store.get(`${ASSET_PREFIX}${name}`)
+    if (!bytes) throw new MissingChunk()
     const plain = await args.sealer.openContent('blob', args.epoch, bytes)
-    if (!plain) return null // 解不开：不是这个库／epoch 不对
-    // ① 块级校验：解开后的明文必须与 manifest 声称的这块一致
-    if (sha(plain) !== plainHashes[i]) return null
-    parts.push(plain)
+    if (!plain) throw new MissingChunk()
+    if (sha(plain) !== plainHashes[i]) throw new MissingChunk()
+    return plain
+  })
+  const parts: Uint8Array[] = []
+  for (const r of fetched) {
+    if (!r.ok) return null
+    parts.push(r.value)
   }
   const total = parts.reduce((n, p) => n + p.byteLength, 0)
   // ③ 长度校验
