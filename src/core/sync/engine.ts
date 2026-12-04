@@ -49,6 +49,7 @@ import {
   SNAPSHOT_FORMAT,
   type SnapshotManifest,
   type SnapshotRootRef,
+  type SnapshotSegmentRef,
 } from './snapshot-v2.ts'
 
 /* ------------------------------------------------------------ 端口 */
@@ -1087,7 +1088,13 @@ export class SyncEngine {
      * 上一份 manifest 恰好就是「本机已经写过的分片」的精确集合。
      */
     const known = new Set<string>()
-    for (const r of prev?.roots ?? []) for (const name of r.p) known.add(`segments/${name}`)
+    for (const r of prev?.roots ?? []) for (const seg of r.p) known.add(`segments/${seg.n}`)
+
+    const bytesOfSegments = (segs: readonly SnapshotSegmentRef[]): number => {
+      let n = 0
+      for (const s of segs) n += s.z
+      return n
+    }
 
     /** 写一个分片（已传过的同名分片跳过 PUT）；返回分片名与明文字节数 */
     const putSegment = async (parts: readonly string[], _cells: number): Promise<{ name: string; bytes: number }> => {
@@ -1108,7 +1115,7 @@ export class SyncEngine {
      * 边装边量字节（每格先编码、累加长度），不把候选分片整体序列化一遍。
      */
     const newRootSegments = () => {
-      const names: string[] = []
+      const segments: SnapshotSegmentRef[] = []
       let parts: string[] = []
       let bytes = SEGMENT_OVERHEAD
       let cells = 0
@@ -1117,10 +1124,10 @@ export class SyncEngine {
       let rootBytes = 0
       const flush = async (): Promise<void> => {
         if (parts.length === 0) return
-        const page = await putSegment(parts, cells)
-        names.push(page.name)
+        const seg = await putSegment(parts, cells)
+        segments.push({ n: seg.name, z: seg.bytes })
         rootCells += cells
-        rootBytes += page.bytes
+        rootBytes += seg.bytes
         parts = []
         bytes = SEGMENT_OVERHEAD
         cells = 0
@@ -1142,9 +1149,9 @@ export class SyncEngine {
           cells += encoded.length
           blocks++
         },
-        async finish(): Promise<{ names: string[]; cells: number; bytes: number }> {
+        async finish(): Promise<{ segments: SnapshotSegmentRef[]; cells: number; bytes: number }> {
           await flush()
-          return { names, cells: rootCells, bytes: rootBytes }
+          return { segments, cells: rootCells, bytes: rootBytes }
         },
       }
     }
@@ -1176,7 +1183,7 @@ export class SyncEngine {
         if (after === null) break
       }
       const done = await sink.finish()
-      return { i: id, p: done.names, c: done.cells, z: done.bytes }
+      return { i: id, p: done.segments, c: done.cells }
     }
 
     /** 只有分片预算没变的上一份 manifest 才能复用（预算变了分片边界全变） */
@@ -1188,16 +1195,16 @@ export class SyncEngine {
         const old = prevByRoot.get(id)
         if (old !== undefined && !dirty.has(id) && old.p.length > 0) {
           // 干净 root：只复制分片名（不读、不序列化、不上传）
-          roots.push({ i: id, p: [...old.p], c: old.c, z: old.z })
+          roots.push({ i: id, p: old.p.map((s) => ({ ...s })), c: old.c })
           totalCells += old.c
-          totalBytes += old.z
+          totalBytes += bytesOfSegments(old.p)
           segmentsWritten += old.p.length
           continue
         }
         const built = await buildRoot(id)
         roots.push(built)
         totalCells += built.c
-        totalBytes += built.z
+        totalBytes += bytesOfSegments(built.p)
         segmentsWritten += built.p.length
       }
     } else {
@@ -1222,10 +1229,10 @@ export class SyncEngine {
         const sink = newRootSegments()
         for (const cells of await cellsOfEntries(g.entries)) await sink.addBlock(cells)
         const done = await sink.finish()
-        const ref: SnapshotRootRef = { i: g.id, p: done.names, c: done.cells, z: done.bytes }
+        const ref: SnapshotRootRef = { i: g.id, p: done.segments, c: done.cells }
         roots.push(ref)
         totalCells += ref.c
-        totalBytes += ref.z
+        totalBytes += bytesOfSegments(ref.p)
         segmentsWritten += ref.p.length
       }
     }
@@ -1410,19 +1417,22 @@ export class SyncEngine {
        *
        * **窗口按字节封顶，不按分片数**：分片体量由「一片装几块」决定（约 0.3–1MB），
        * 按个数封顶会让窗口内存随分片大小漂（16 × 1MB 还行，100 片就爆）。
-       * 用 manifest 里现成的 `z`（每个 root 的明文字节）累加到 `BOOTSTRAP_BYTES`
+       * 用 manifest 里每个分片自己的字节数（`p[].z`）累加到 `BOOTSTRAP_BYTES`
        * 为止，峰值内存就与分片大小无关。
+       *
+       * ⚠️ **必须是每片的字节，不能拿 root 总量冒充**：一个 root 拆 n 片时，
+       * 用总量会让它被记成 n 倍体量，窗口只剩 1/n 的并行度。
        *
        * 分片序**就是**应用序：按 manifest 摊平后切窗口，不重排。
        */
-      const segments: { name: string; bytes: number }[] = []
-      for (const root of m.roots) for (const name of root.p) segments.push({ name, bytes: root.z })
+      const segments: SnapshotSegmentRef[] = []
+      for (const root of m.roots) for (const seg of root.p) segments.push(seg)
       for (let i = 0; i < segments.length; ) {
         const window: string[] = []
         let bytes = 0
-        while (i < segments.length && (window.length === 0 || bytes + segments[i]!.bytes <= BOOTSTRAP_BYTES)) {
-          window.push(segments[i]!.name)
-          bytes += segments[i]!.bytes
+        while (i < segments.length && (window.length === 0 || bytes + segments[i]!.z <= BOOTSTRAP_BYTES)) {
+          window.push(segments[i]!.n)
+          bytes += segments[i]!.z
           i++
         }
         // 只做只读的取/解密/解析；任何一个分片坏掉都让整轮失败（半份快照不是基线）

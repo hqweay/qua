@@ -47,7 +47,7 @@ import type { CellValue } from './cells.ts'
 import type { PackCtx } from './merge.ts'
 
 /** 快照格式版本（只写在 manifest；分片有自己的 SEGMENT_FORMAT） */
-export const SNAPSHOT_FORMAT = 3
+export const SNAPSHOT_FORMAT = 4
 /** 分片格式版本 */
 export const SEGMENT_FORMAT = 1
 
@@ -77,20 +77,29 @@ export const SNAPSHOT_ALL_SETTING = 'sync-snapshot-all'
 export const RESTORE_SNAPSHOT_SETTING = 'sync-restore-snapshot'
 
 /**
- * manifest 里的一个 root：顶层块 id ＋ 它的分片（按结构序）＋ 聚合量。
+ * manifest 里的一个 root：顶层块 id ＋ 它的分片（按结构序）＋ 格数。
  *
- * 键短是因为 10 万 root 的 manifest 只由这些条目组成（每条约 110B）。
- * `c`/`z` 让「干净 root 直接复制分片名」时不必读分片就能算总量。
+ * 键短是因为 10 万 root 的 manifest 只由这些条目组成。
+ *
+ * **每个分片带自己的字节数**（`p: [{n,z}]`），不是每个 root 一个总数：
+ * 冷启动按字节切并行窗口，要的是「这一片多大」。用 root 总量冒充会让一个拆成
+ * 3 片的 root 被记成 3 倍体量（实测虚高 3×），窗口只剩 1/3 的并行度——恰好
+ * 把这个字段要服务的指标打坏。多出来的字节在 10 万 root 上是 ~0.5MB（7.0→7.5MB）。
  */
+export interface SnapshotSegmentRef {
+  /** 分片名（`sealContent` 的 HMAC） */
+  n: string
+  /** 这一片的明文页字节数（窗口记账用） */
+  z: number
+}
+
 export interface SnapshotRootRef {
   /** 顶层块 id */
   i: string
-  /** 分片名（`sealContent` 的 HMAC），按结构序 */
-  p: string[]
+  /** 分片（按结构序） */
+  p: SnapshotSegmentRef[]
   /** 这个 root 的格数 */
   c: number
-  /** 这个 root 的明文分片字节数 */
-  z: number
 }
 
 /** 一份快照的 manifest */
@@ -178,21 +187,9 @@ export function encodeCell(c: CellValue): string {
 /** 分片开销：`{"f":1,"cells":[]}` 的字节数（ASCII ⇒ 长度即字节数） */
 export const SEGMENT_OVERHEAD = '{"f":1,"cells":[]}'.length
 
-/** 用已编码的格拼一个分片（唯一产地：`serializeSegment` 与构建器的流式切片共用） */
+/** 用已编码的格拼一个分片（唯一产地：构建器的流式切片与测试） */
 export function serializeEncodedSegment(parts: readonly string[]): Uint8Array {
   return new TextEncoder().encode(`{"f":${SEGMENT_FORMAT},"cells":[${parts.join(',')}]}`)
-}
-
-/**
- * **一个分片的明文**：格保持**结构序（父先于子）**、值按键排序、`undefined` 值省略。
- *
- * ⚠️ **不能按格地址排序**：收端 `cellsToOps` 按格首次出现的顺序逐块造 genesis，
- * 子块的 `place` 若排在父块前面，`placeAt` 会抛 `missing parent`（实测：一个分片里
- * 子块 id 排序在父分片之前，整片装不进来）。确定性改由两件事保证：
- * 构建器给的就是 DFS 结构序；块内的值由 `stableJson` 键排序。
- */
-export function serializeSegment(cells: readonly CellValue[]): Uint8Array {
-  return serializeEncodedSegment(cells.map(encodeCell))
 }
 
 /** manifest 的明文（唯一对象，不需要内容去重；数组顺序已由构建器定死） */
@@ -247,15 +244,20 @@ export function parseManifest(bytes: Uint8Array): SnapshotManifest | null {
       if (raw === null || typeof raw !== 'object') return null
       const ro = raw as Record<string, unknown>
       if (typeof ro.i !== 'string' || ro.i === '' || !Array.isArray(ro.p)) return null
-      if (typeof ro.c !== 'number' || typeof ro.z !== 'number') return null
-      const pages: string[] = []
-      for (const p of ro.p) {
-        if (typeof p !== 'string' || p === '') return null
-        pages.push(p)
+      if (typeof ro.c !== 'number') return null
+      const segments: SnapshotSegmentRef[] = []
+      let rootBytes = 0
+      for (const raw of ro.p) {
+        if (raw === null || typeof raw !== 'object') return null
+        const seg = raw as Record<string, unknown>
+        if (typeof seg.n !== 'string' || seg.n === '') return null
+        if (typeof seg.z !== 'number' || !Number.isFinite(seg.z) || seg.z < 0) return null
+        segments.push({ n: seg.n, z: seg.z })
+        rootBytes += seg.z
       }
-      roots.push({ i: ro.i, p: pages, c: ro.c, z: ro.z })
+      roots.push({ i: ro.i, p: segments, c: ro.c })
       totalCells += ro.c
-      totalBytes += ro.z
+      totalBytes += rootBytes
     }
     return {
       f: SNAPSHOT_FORMAT,

@@ -585,6 +585,20 @@ test('快照：大 root 按块数拆子分片；块不跨片、父先于子、�
   assert.equal(m.roots.length, 1, '只有一个 root')
   assert.equal(m.roots[0]!.p.length, 4, '该 root 4 片')
 
+  /**
+   * **每个分片记自己的字节，不是整个 root 的总量**。
+   *
+   * 冷启动按字节切并行窗口。若拿 root 总量冒充每片字节，一个拆成 4 片的 root
+   * 会被记成 4 倍体量 ⇒ 窗口只剩 1/4 并行度，恰好打坏这个字段要服务的指标。
+   */
+  const perSegment = m.roots[0]!.p.map((seg) => seg.z)
+  const rootTotal = perSegment.reduce((a, b) => a + b, 0)
+  assert.ok(perSegment.every((z) => z > 0), '每片字节必须为正')
+  assert.ok(
+    Math.max(...perSegment) < rootTotal,
+    `单片字节 ${Math.max(...perSegment)} 必须小于 root 总量 ${rootTotal}——不能拿总量冒充每片`,
+  )
+
   // 冷启动：分片按序应用后指纹相等（父先于子）
   const forestC = new BlockStore([])
   const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC })
