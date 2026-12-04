@@ -559,6 +559,48 @@ test('截断：被快照覆盖且过宽限期的包被删，收敛仍成立', as
   assert.equal(forestFingerprint(forestC.blocks), forestFingerprint(forestA.blocks), '删了日志之后仍能从快照重建')
 })
 
+test('截断后离线设备回来：已同步过的设备再 pull 不会缺内容', async () => {
+  /**
+   * 上一条测的是「新设备从快照重建」。真实形状还有另一种：**B 已经同步过、
+   * 游标停在旧包上，A 拍快照并截断了那些包**，B 隔天再 pull。
+   *
+   * 这时 B 的游标指向一个已经不存在的包。它不该报错，也不该缺内容——
+   * 快照是完整基线，但 B 不是从零开始，所以这条路径和 bootstrap 不同。
+   *
+   * ⚠️ 实测：这条测试**抓不住「缺包就抛错」那种回归**——`list` 用 `startAfter`
+   * 游标，已删的包根本不在结果里，`get` 压根不会被调用。它钉住的是「截断不会让
+   * 已同步设备丢内容」这个结果，不是「缺包时怎么处理」这个分支（那个分支在
+   * 正常流程里不可达）。要测分支得手造一个 list 里有、get 拿不到的形状。
+   */
+  let now = 1000
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA, now: () => now })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB, now: () => now })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 改的'))))
+  await pushAll(a.engine, a.forest, () => a.clock.tick())
+  await b.engine.pull()
+  assert.equal(forestFingerprint(forestB.blocks), forestFingerprint(forestA.blocks))
+
+  // A 拍快照、过宽限期、截断掉 B 游标所指的包
+  await a.engine.snapshot()
+  now += 20_000
+  const late = await a.engine.collect({ graceMs: 10_000 })
+  assert.ok(late.deleted.length > 0, '该删的包要删掉')
+
+  // B 再 pull：包没了，游标停在旧位置——不该报错，也不该把内容弄丢
+  const again = await b.engine.pull()
+  assert.equal(again.packs, 0, '包已被删，拉不到新包')
+  assert.equal(
+    forestFingerprint(forestB.blocks),
+    forestFingerprint(forestA.blocks),
+    'B 已经有的内容不该因为远端删包而消失',
+  )
+})
+
 test('截断：没被快照覆盖的包不能删（否则丢数据）', async () => {
   let now = 1000
   const remote = new MemoryStore()
