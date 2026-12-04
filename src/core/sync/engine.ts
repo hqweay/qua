@@ -531,6 +531,17 @@ export class SyncEngine {
     return this.snap
   }
 
+  /**
+   * **一格此刻该用哪个版本**：本轮刚写下的优先，其次才是批量查到的。
+   *
+   * 三处都要这条判据（合并本地格、快照造格、快照回填），各自写一遍就会漂——
+   * 而它漂了不会报错，只会让「本轮已应用的版本」被旧值盖掉，表现为跨包父子丢块
+   * 或快照把未发布的状态写进基线。判据只有一份，放在这里。
+   */
+  private versionFor(key: string, versions: ReadonlyMap<string, CellVersion>): CellVersion | undefined {
+    return this.versionDelta.get(key) ?? versions.get(key)
+  }
+
   /** 记下「这一格的版本变成了 v」（增量，flush 时写回） */
   private rememberVersion(key: string, v: CellVersion): void {
     this.versionDelta.set(key, v)
@@ -988,7 +999,7 @@ export class SyncEngine {
       const cells = cellsOfBlock(local.block, ANCIENT, undefined, undefined, p)
       for (const cell of cells) {
         // 同一轮里前一个包刚写的版本要看得见（否则并发同格被误判成基线、静默覆盖）
-        const known = this.versionDelta.get(cell.key) ?? versions.get(cell.key)
+        const known = this.versionFor(cell.key, versions)
         if (known) localCells.push({ ...cell, v: known })
         else {
           localCells.push(cell)
@@ -1294,7 +1305,7 @@ export class SyncEngine {
       const groups = entries.map((e) => cellsOfBlock(e.block, fallbackOf(e.block), undefined, undefined, e.place))
       return groups.map((g) =>
         g.map((c) => {
-          const knownV = this.versionDelta.get(c.key) ?? versions.get(c.key)
+          const knownV = this.versionFor(c.key, versions)
           return knownV ? { ...c, v: knownV } : c
         }),
       )
@@ -1323,7 +1334,7 @@ export class SyncEngine {
       const sink = newRootSegments()
       for (const g of groups) {
         await sink.addBlock(g.map((c) => {
-          const knownV = this.versionDelta.get(c.key) ?? versions.get(c.key)
+          const knownV = this.versionFor(c.key, versions)
           return knownV ? { ...c, v: knownV } : c
         }))
       }
