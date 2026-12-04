@@ -116,8 +116,16 @@ function localOf(store: BlockStore): LocalLibrary {
       for (const b of store.blocks) out.set(b.id, { parent: null, ord: b.ord })
       return out
     },
+    place: (id) => {
+      const l = store.undoLookup()
+      const b = l.get(id)
+      return b ? { parent: l.parentOf(id), ord: b.ord } : undefined
+    },
     lookup: (id) => { const l = store.undoLookup(); return { block: l.get(id), parent: l.parentOf(id) } },
     apply: (ops: readonly Op[]) => { applyOps(store.blocks, ops, store.undoLookup()); store.apply(ops) },
+    /** 测试夹具的模型就是整库：预取是 no-op；落盘是内存，恒成功 */
+    ensure: async () => {},
+    flush: async () => true,
   }
 }
 

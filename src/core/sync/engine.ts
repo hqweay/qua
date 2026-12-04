@@ -32,7 +32,7 @@ import type { Op } from '../kb/types.ts'
 import type { CellValue, CellVersion, Hlc } from './cells.ts'
 import { cellValueHash, parseElemKey } from './cells.ts'
 import type { HlcState } from './hlc.ts'
-import { cellsOfBlock, mergeCtx, PACK_FORMAT, type BlockPlace, type Pack } from './pack.ts'
+import { blockIdOf, cellsOfBlock, mergeCtx, PACK_FORMAT, type BlockPlace, type Pack, type PlaceValue } from './pack.ts'
 import { mergeCells, type PackCtx } from './merge.ts'
 import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey, sameValue } from './conflicts.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
@@ -155,10 +155,33 @@ export interface LocalLibrary {
   forest(): readonly Block[]
   /** 每块的落点（`parent` ＋ `ord`）；格要靠它才完整 */
   places(): Map<string, BlockPlace>
+  /**
+   * **一块的落点**（单块版）。合并逐块问它，O(1)。
+   *
+   * 与 `places()` 的整份 Map 并存到 push 换读面为止：pull 不需要整片森林，
+   * 而「为合并造一份全库落点表」正是工作集模式要避免的。
+   */
+  place(id: string): BlockPlace | undefined
+  /**
+   * **保证这批块（连祖先链）在本地模型里**（合并前调；幂等、批量）。
+   *
+   * 为什么合并前必须：`cellsToOps` 要拿本地块算「新块还是旧块」「集合折回什么数组」，
+   * 块不在模型里时，只有带 `place` 的格才能造出它——一条只改正文的增量包会被
+   * **静默丢掉**（实测）。整库装载时代这个缺口被掩盖了。
+   */
+  ensure(ids: readonly string[]): Promise<void>
   /** 按 id 读**含软删**的块（`ForestLookup` 的同一条判据） */
   lookup(id: string): LocalBlock
   /** 应用一批 op（走现有的 `applyOps` ＋ `store.apply`） */
   apply(ops: readonly Op[]): void
+  /**
+   * **把已应用的 op 落盘**（pull 推进游标前调）。
+   *
+   * 为什么游标必须等它：`apply` 只改内存 + 排队（防抖 250ms）。若先推进包游标、
+   * 崩溃在落盘前，这批内容就既不在盘上、也不会再被拉一次——静默丢数据。
+   * 返回 `false` ⇒ 这批没落盘，本轮 pull 必须以失败收场（不 commit 游标）。
+   */
+  flush(): Promise<boolean>
 }
 
 /* ------------------------------------------------------------ 引擎 */
@@ -226,6 +249,14 @@ export class SyncEngine {
    */
   private readonly versionDelta = new Map<string, CellVersion>()
   private readonly hashDelta = new Map<string, string>()
+  /**
+   * 本轮有没有「已应用、还没落盘」的远端 op。
+   *
+   * `pull` 在推进游标前必须 `lib.flush()` 把它落盘；`bootstrap` 先应用快照、
+   * 再调 `pull`，所以这个标记比 `pull` 自己的 `applied` 计数更准：尾包为空时，
+   * 快照的 op 也必须落盘。
+   */
+  private appliedDirty = false
   private readonly lib: LocalLibrary
   private readonly opts: SyncOptions
   /** 下一次 push 用的序号；首轮由簿记的 ownSeq 复位 */
@@ -450,7 +481,7 @@ export class SyncEngine {
     const firstPlaceBlocks = new Set<string>()
     for (const c of cells) {
       if (!c.key.endsWith('#place')) continue
-      const id = blockIdOfCell(c.key)
+      const id = blockIdOf(c.key)
       if (id !== null && snap.valueHashOf(c.key) === undefined) firstPlaceBlocks.add(id)
     }
     /**
@@ -459,7 +490,7 @@ export class SyncEngine {
      * 这补上设计稿 §7.1 的脏格队列表——不改写路径，只在这里比对。
      */
     const changed = cells.filter((c) => {
-      const id = blockIdOfCell(c.key)
+      const id = blockIdOf(c.key)
       if (id !== null && firstPlaceBlocks.has(id)) return true
       return snap.valueHashOf(c.key) !== hashOfCell(c.value)
     })
@@ -544,7 +575,7 @@ export class SyncEngine {
       const pack = parsePack(plain)
       if (!pack) continue
 
-      const result = this.applyPack(pack, snap)
+      const result = await this.applyPack(pack, snap, true)
       applied++
       opsApplied += result.ops
       for (const [k, v] of result.conflicts) conflicts.set(k, v)
@@ -565,6 +596,17 @@ export class SyncEngine {
     }
 
     /**
+     * **游标推进前先落盘**：`apply` 只改内存、把 op 排进防抖队列；先 `commit` 游标
+     * 再落盘，崩溃在中间就是「游标说拉过了、盘上没有、也不会再拉」——静默丢数据。
+     * 落盘失败 ⇒ 整轮 pull 失败，游标不动，下一轮重拉（幂等）。
+     */
+    if (this.appliedDirty) {
+      const ok = await this.lib.flush()
+      if (!ok) throw new Error('sync: local save failed; pull cursor not advanced')
+      this.appliedDirty = false
+    }
+
+    /**
      * **pull 自己收尾**：把这一轮收到的包写回簿记。
      *
      * 为什么不让调用方 commit：漏掉它的后果是**下一轮重复应用同一批包**
@@ -578,13 +620,21 @@ export class SyncEngine {
   /**
    * **把一个包应用进本地库**（pull 的核心）。
    *
-   * 步骤：① 记下它的 `cur`（之后合并要读）→ ② 取本地格 → ③ 合并 → ④ 翻成 op → ⑤ 应用。
+   * 步骤：① 预取包碰到的块 → ② 记下它的 `cur` → ③ 取本地格 → ④ 合并 → ⑤ 翻成 op → ⑥ 应用。
    *
    * 顺序有讲究：**先记 `cur` 再合并**。反过来的话，这一包自己的格在合并时读不到
    * 自己的上下文（`ctxOf` 会返回 undefined ⇒ 保守判成「没看到」⇒ 自己内部的前后编辑
    * 被判成并发）。包里所有格共享 `cur`，所以记一次就够。
+   *
+   * `prefetch` 由调用方给：增量包按包预取；bootstrap 的快照包不预取——快照对每个块
+   * 都带 `place`，冷启动本来就该走 genesis，而为一份整库快照逐个 id 走 IPC 是 O(库) 往返。
    */
-  private applyPack(pack: Pack, snap: BookkeepingSnapshot): { ops: number; conflicts: Map<string, CellValue[]> } {
+  private async applyPack(
+    pack: Pack,
+    snap: BookkeepingSnapshot,
+    prefetch: boolean,
+  ): Promise<{ ops: number; conflicts: Map<string, CellValue[]> }> {
+    if (prefetch) await this.lib.ensure(idsTouchedByPack(pack))
     this.rememberPack(pack.dev, pack.seq, pack.cur)
 
     // ② 本地这一批块此刻的格（与包的格同键，供合并取候选）
@@ -593,12 +643,12 @@ export class SyncEngine {
     const baselineKeys = new Set<string>()
     const touched = new Set<string>()
     for (const c of pack.cells) {
-      const id = blockIdOfCell(c.key)
+      const id = blockIdOf(c.key)
       if (id === null || touched.has(id)) continue
       touched.add(id)
       const local = this.lib.lookup(id)
       if (!local.block) continue
-      const p = this.lib.places().get(id)
+      const p = this.lib.place(id)
       /**
        * **本地格的版本只有一个来源：本地簿记，且逐格取。**
        *
@@ -645,7 +695,10 @@ export class SyncEngine {
     // ④ 只翻这一包碰到的格（别的格没变，翻它们只会白写）
     const winners = pack.cells.map((c) => merged.winners.get(c.key)).filter((c): c is CellValue => c !== undefined)
     const { ops } = cellsToOps(winners, (id) => this.lib.lookup(id))
-    if (ops.length > 0) this.lib.apply(ops)
+    if (ops.length > 0) {
+      this.lib.apply(ops)
+      this.appliedDirty = true
+    }
     // ⑤ 记下每格现在的版本（下一次合并要用它判本地与远端）
     for (const [key, cell] of merged.winners) {
       this.rememberVersion(key, cell.v)
@@ -677,7 +730,7 @@ export class SyncEngine {
       // 本地版本未知 ⇒ 本地那份是**基线**（同步层从没发过它），不是并发编辑
       if (baselineKeys.has(key)) continue
       const winner = merged.winners.get(key)
-      const id = blockIdOfCell(key)
+      const id = blockIdOf(key)
       const local = id === null ? { block: undefined } : this.lib.lookup(id)
       if (!local.block) continue
       const existing = new Set(localConflictTags(local.block))
@@ -692,7 +745,10 @@ export class SyncEngine {
     }
     if (conflictCells.length > 0) {
       const { ops: conflictOps } = cellsToOps(conflictCells, (id) => this.lib.lookup(id))
-      if (conflictOps.length > 0) this.lib.apply(conflictOps)
+      if (conflictOps.length > 0) {
+        this.lib.apply(conflictOps)
+        this.appliedDirty = true
+      }
       for (const c of conflictCells) {
         this.rememberVersion(c.key, c.v)
         this.rememberHash(c.key, hashOfCell(c.value))
@@ -786,7 +842,7 @@ export class SyncEngine {
         if (best === null || pack.at > best.at) best = { name, pack, at: pack.at }
       }
       if (best) {
-        ops += this.applyPack(best.pack, snap).ops
+        ops += (await this.applyPack(best.pack, snap, false)).ops
         usedSnapshot = true
       }
     }
@@ -878,10 +934,24 @@ function localConflictTags(b: Block): string[] {
 }
 
 /** 格地址 → 块 id */
-function blockIdOfCell(key: string): string | null {
-  if (!key.startsWith('b:')) return null
-  const hash = key.indexOf('#')
-  return hash < 0 ? null : key.slice(2, hash)
+/**
+ * **一个包会碰到的本地块**（预取的 id 集合）。
+ *
+ * 不只有格里直接出现的块：`#place` 的 `parent` 也要——一个**新块**的父可能不在包里
+ * （父没变），而 `applyOps` 落位时找不到父会抛 `missing parent`。把父也装进来，
+ * `cellsToOps` 的 genesis 与 `placeAt` 才都能落地。
+ */
+function idsTouchedByPack(pack: Pack): string[] {
+  const ids = new Set<string>()
+  for (const c of pack.cells) {
+    const id = blockIdOf(c.key)
+    if (id !== null) ids.add(id)
+    if (c.key.endsWith('#place')) {
+      const parent = (c.value as PlaceValue | undefined)?.parent
+      if (typeof parent === 'string' && parent !== '') ids.add(parent)
+    }
+  }
+  return [...ids]
 }
 
 /** 一片森林的快照（算脏格的 base） */

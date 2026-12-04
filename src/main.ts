@@ -1753,6 +1753,14 @@ async function runSyncOnce(): Promise<
      */
     if (!(await loadWholeForestForSync())) return { ok: false, reason: 'forest-load' }
     /**
+     * **push 前把 pendingOps 落盘**：推上去的版本要与盘上同源。
+     *
+     * 不落就推的后果是「远端有、本地没有」——一次崩溃后本地从盘上读回来的是旧值，
+     * 而同步层记的值哈希已经说「这格发过了」。落盘失败就不推，让这一轮可见地失败
+     * （模型仍在内存里，用户可以重试），而不是把没保存的状态发出去。
+     */
+    if (!(await flushSave())) return { ok: false, reason: 'save-failed' }
+    /**
      * **时钟从簿记的水位接上，写入者 id 用库级的**：重启后不回零（慢时钟设备才不会
      * 永远判输），tie-break 也不会因为两个库共用装机 deviceId 而撞车。
      * 引擎在 push 后把 tick 的水位写回簿记（见 `BookkeepingDelta.hlc`）。
@@ -1888,6 +1896,40 @@ function buildSyncEngine(bridge: NonNullable<typeof LIBRARY_BRIDGE>): SyncEngine
     lib: {
       forest: () => blocks.blocks,
       places: () => placesOfForest(blocks.blocks),
+      /**
+       * **单块落点**（合并逐块问它）。`place` 只在 pull 用，走 `undoLookup` 的单块口径
+       * ——不再为合并造一份全库落点表。
+       */
+      place: (id) => {
+        const l = blocks.undoLookup()
+        const b = l.get(id)
+        if (!b) return undefined
+        return { parent: l.parentOf(id), ord: b.ord }
+      },
+      /**
+       * **pull 前预取包碰到的块**（连祖先链）。
+       *
+       * 只装「祖先链还不完整」的块：已在工作集且 complete 的块以模型为准
+       * （它可能带着未落盘的编辑，库行是旧的）。主进程单次上限 512，这里按 256 切；
+       * 任何一片失败都让整次失败——半批会让合并一半看得到、一半看不到。
+       */
+      ensure: async (ids) => {
+        if (!libraryClient || !workset || ids.length === 0) return
+        const missing = [...new Set(ids)].filter((id) => !workset!.isComplete(id))
+        if (missing.length === 0) return
+        const CHUNK = 256
+        for (let i = 0; i < missing.length; i += CHUNK) {
+          const chunk = missing.slice(i, i + CHUNK)
+          const loadedBefore = new Set(chunk.filter((id) => blocks.isLoaded(id)))
+          const r = await libraryClient.tree(chunk, false)
+          if (r.status !== 'ok') {
+            throw new Error(`sync: prefetch failed (${r.status === 'error' ? r.error : r.status})`)
+          }
+          workset.loadBlocks(r.value, true)
+          // tree 只给块自己的行：新装进来的块子树还没读，别让它被当成真叶子
+          workset.markChildrenUnknown(blockRowIds(r.value).filter((id) => !loadedBefore.has(id)))
+        }
+      },
       lookup: (id) => {
         const l = blocks.undoLookup()
         return { block: l.get(id), parent: l.parentOf(id) }
@@ -1904,6 +1946,8 @@ function buildSyncEngine(bridge: NonNullable<typeof LIBRARY_BRIDGE>): SyncEngine
         addOps(ops)
         scheduleSave()
       },
+      /** 引擎推进包游标前会等它：落盘失败 ⇒ 这一轮 pull 失败、游标不动 */
+      flush: () => flushSave(),
     },
     opts: {
       // 写入者 id 是库级的（每个库独立），不再是装机的 deviceId——
@@ -2087,6 +2131,7 @@ const surface = setupSurface({
 const {
   syncSections,
   saveNow,
+  flushSave,
   scheduleSave,
   forceReplaceNow,
   saveDeviceNow,

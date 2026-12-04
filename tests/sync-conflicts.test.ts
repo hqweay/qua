@@ -126,6 +126,11 @@ function localOf(store: BlockStore): LocalLibrary {
   return {
     forest: () => store.blocks,
     places: () => placesOf(store.blocks),
+    place: (id) => {
+      const l = store.undoLookup()
+      const b = l.get(id)
+      return b ? { parent: l.parentOf(id), ord: b.ord } : undefined
+    },
     lookup: (id) => {
       const l = store.undoLookup()
       return { block: l.get(id), parent: l.parentOf(id) }
@@ -134,6 +139,9 @@ function localOf(store: BlockStore): LocalLibrary {
       applyOps(store.blocks, ops, store.undoLookup())
       store.apply(ops)
     },
+    /** 测试夹具的模型就是整库：预取是 no-op；落盘是内存，恒成功 */
+    ensure: async () => {},
+    flush: async () => true,
   }
 }
 

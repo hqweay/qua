@@ -169,7 +169,7 @@ export function setupPersistence(deps: PersistenceDeps) {
    * **在途保存**。同一时刻只允许一批在途：两批并发会各自「拿走」同一份
    * `pendingOps` 的前缀，落盘顺序与 op 顺序不再一致。
    */
-  let inFlight: Promise<void> | null = null
+  let inFlight: Promise<boolean> | null = null
   /** 在途期间又来了 `saveNow()`：这批落完立刻再落下一批，不丢一次排期 */
   let saveQueued = false
   /**
@@ -193,7 +193,7 @@ export function setupPersistence(deps: PersistenceDeps) {
    * 之前的实现先关 genesis、先清 pendingOps、先推进 savedSwap，再 `void persist(...)`：
    * 一次失败就永久丢掉这批（以及「盘上还没这份模型」这个事实）。
    */
-  function startSave(): Promise<void> {
+  function startSave(): Promise<boolean> {
     const first = genesis
     const swapAtStart = blocks.swapCount
     const epochAtStart = epoch
@@ -231,10 +231,10 @@ export function setupPersistence(deps: PersistenceDeps) {
       .then(
         (saved) => {
           // 跨了换库：这一批属于旧库，状态推进与回填都不许碰新库
-          if (epochAtStart !== epoch) return
+          if (epochAtStart !== epoch) return false
           if (!saved.ok) {
             onFailure(saved.error)
-            return
+            return false
           }
           if (retryTimer !== null) {
             window.clearTimeout(retryTimer)
@@ -244,10 +244,14 @@ export function setupPersistence(deps: PersistenceDeps) {
           savedSwap = swapAtStart
           // 落盘期间又攒了 op：再排一批（防抖窗口会把连续编辑并回去）
           if (pendingOps.length > 0) scheduleSave()
+          return true
         },
         // 只接 `persist` 的拒绝（同步 throw 也被 `Promise.resolve().then` 转成拒绝）；
         // 成功分支里的异常不在这里被误判成「这批没落盘」
-        (error: unknown) => onFailure(error),
+        (error: unknown) => {
+          onFailure(error)
+          return false
+        },
       )
       .finally(() => {
         inFlight = null
@@ -272,6 +276,27 @@ export function setupPersistence(deps: PersistenceDeps) {
       return
     }
     void startSave()
+  }
+
+  /**
+   * **把待落盘的 op 立刻落完**（同步等它；返回这批成了没有）。
+   *
+   * 为什么同步要等：push 读的是「已落盘 + 未落盘的模型」的混合，落盘失败时把模型推上去
+   * 等于让远端成为唯一副本；pull 更硬——游标推进前必须确认远端 op 已在盘上。
+   *
+   * 循环而不是单次 `await inFlight`：`saveNow()` 在途时只记 `saveQueued`，由上一批的
+   * finally 接上下一批；`inFlight` 会在 await 期间被换成新的一笔。
+   */
+  async function flushSave(): Promise<boolean> {
+    if (deps.bootState.readOnly) return false
+    if (pendingOps.length === 0 && !genesis && inFlight === null && saveTimer === null) return true
+    saveNow()
+    let ok = true
+    while (inFlight) {
+      const saved = await inFlight
+      if (!saved) ok = false
+    }
+    return ok
   }
 
   function scheduleSave(): void {
@@ -419,6 +444,7 @@ export function setupPersistence(deps: PersistenceDeps) {
       pendingOps.push(...ops)
     },
     saveNow,
+    flushSave,
     scheduleSave,
     forceReplaceNow,
     saveDeviceNow,
