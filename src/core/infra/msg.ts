@@ -1779,6 +1779,7 @@ export const MSG = {
   'ui.sync.snapshotRestoreConfirm': '从 {when} 的快照新建一个库？当前库保持原样。',
   'ui.sync.snapshotRestoreDone': '已新建库，正在从快照恢复',
   'ui.sync.snapshotRestoreFailed': '恢复失败：{reason}',
+  'ui.sync.snapshotRestoreNoBridge': '同步接口还是旧的：重启应用后再试（这次更新了桌面壳）',
   'ui.sync.snapshotForkName': '{name} · 快照副本',
   'ui.sync.done': '同步完成（{packs} 个包）',
   'ui.sync.failed': '同步失败：{reason}',

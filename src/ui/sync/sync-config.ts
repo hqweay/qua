@@ -653,7 +653,12 @@ export class SyncConfigPanel {
           return
         }
         restore.disabled = false
-        this.deps.toast?.(t('ui.sync.snapshotRestoreFailed', { reason: r.reason }), 'warn')
+        /**
+         * **旧壳的桥面缺这个方法**（`pnpm dev` 只在启动时编译 `electron/*.ts`）：
+         * 不是恢复逻辑失败，给一句能行动的话——重启应用，不是改配置。
+         */
+        const reason = r.reason === 'no-bridge' ? t('ui.sync.snapshotRestoreNoBridge') : r.reason
+        this.deps.toast?.(t('ui.sync.snapshotRestoreFailed', { reason }), 'warn')
       })
     })
     line.append(when, name, size, restore)

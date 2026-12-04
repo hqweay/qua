@@ -142,6 +142,7 @@ export const EN4 = {
   'ui.sync.snapshotRestoreConfirm': 'Create a new library from the snapshot taken at {when}? The current library stays as it is.',
   'ui.sync.snapshotRestoreDone': 'New library created; restoring from the snapshot',
   'ui.sync.snapshotRestoreFailed': 'Restore failed: {reason}',
+  'ui.sync.snapshotRestoreNoBridge': 'The sync bridge is from an older build: restart the app (the desktop shell was updated)',
   'ui.sync.snapshotForkName': '{name} · snapshot copy',
   'ui.sync.done': 'Synced ({packs} packs)',
   'ui.sync.failed': 'Sync failed: {reason}',
