@@ -487,10 +487,12 @@ test('快照里「从没同步过的格」带 ANCIENT ⇒ 两台设备各自拉�
   const forestC = new BlockStore([])
   const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC })
   const rc = await c.engine.bootstrap()
+  assert.equal(rc.snapshot, true, '冷启动必须走快照')
 
   const forestD = new BlockStore([])
   const d = device({ dev: 'dev-d', store: remote, rootKey, forest: forestD })
   const rd = await d.engine.bootstrap()
+  assert.equal(rd.snapshot, true, '第二个冷启动设备也必须走快照')
 
   // bootstrap 的返回里没有 conflicts 计数；用「快照里有没有 _conflicts」判
   const conflictCount = (forest: BlockStore) =>
@@ -1103,6 +1105,7 @@ test('collect：删掉不可达且过宽限期的分片，引用中的与太新�
   const first = await a.engine.snapshot()
   const firstSegs = new Set(remote.names().filter((n) => n.startsWith('segments/')))
   assert.ok(firstSegs.size > 0)
+  assert.ok(first.segments > 0, '首份快照必须写出分片')
 
   // 改一块 → 新快照，产生孤儿分片（旧版本那份不再被引用）
   now += 10_000
@@ -1110,7 +1113,7 @@ test('collect：删掉不可达且过宽限期的分片，引用中的与太新�
   a.book.setSnapshotDirty(['b1'])
   const second = await a.engine.snapshot()
   const afterSecond = new Set(remote.names().filter((n) => n.startsWith('segments/')))
-  const orphans = [...afterSecond].filter((n) => !firstSegs.has(n) ? false : true)
+  assert.ok(second.segments > 0, '第二份快照也要写分片')
   // 第一份快照的分片仍在：它自己的 manifest 还引用它们
   assert.ok([...firstSegs].every((n) => afterSecond.has(n)), '第一份快照的分片仍被它引用')
 

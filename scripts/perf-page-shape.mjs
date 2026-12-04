@@ -142,7 +142,7 @@ function shapeBucket(roots, target, totalBytes) {
     buckets.get(idx).push(r)
   }
   const pages = []
-  for (const [idx, rs] of [...buckets.entries()].sort((a, b) => a[0] - b[0])) {
+  for (const [, rs] of [...buckets.entries()].sort((a, b) => a[0] - b[0])) {
     rs.sort((a, b) => (roots[a].id < roots[b].id ? -1 : 1))
     const entries = []
     for (const r of rs) for (let b = 0; b < roots[r].blocks.length; b++) entries.push({ r, b })

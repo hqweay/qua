@@ -109,7 +109,7 @@ function shapeHashBucket(roots, bucketCount, pageTarget) {
     else buckets.set(b, [r])
   }
   const pages = []
-  for (const [b, list] of [...buckets].sort((x, y) => x[0] - y[0])) {
+  for (const [, list] of [...buckets].sort((x, y) => x[0] - y[0])) {
     list.sort((x, y) => (x.id < y.id ? -1 : 1))
     for (const p of paginate(list, pageTarget)) pages.push(p)
   }
@@ -123,7 +123,7 @@ function shapeRange(roots, pageTarget) {
 
 /* ------------------------------------------------------------ 度量 */
 
-function manifestBytes(shape, roots) {
+function manifestBytes(shape) {
   /**
    * manifest 只列页、不列 root：每页一条 `{n,z}`（名字 ＋ 字节）。
    * 名字是 32 hex（内容寻址）或页号；这里按 32 hex ＋ 两个数字量。
@@ -175,7 +175,7 @@ for (const target of PAGE_TARGETS) {
       shape: shape.name,
       pages,
       objects: pages,
-      manifestKB: (manifestBytes(shape, roots) / 1024).toFixed(0),
+      manifestKB: (manifestBytes(shape) / 1024).toFixed(0),
       coldGets: pages,
       coldMB: (totalBytes / 1048576).toFixed(0),
       editKB: (edit.pageBytes / 1024).toFixed(0),

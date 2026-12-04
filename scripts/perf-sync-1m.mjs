@@ -254,7 +254,6 @@ function synthLibrary(stats) {
 /* ------------------------------------------------------------ 内存取样 */
 
 global.gc?.()
-const baseRss = process.memoryUsage().rss
 const baseHeap = process.memoryUsage().heapUsed
 const stats = { rootPages: 0, blocksRead: 0, peakRss: 0, peakHeap: 0, peakLive: 0, samples: 0 }
 /**
@@ -342,7 +341,6 @@ const first = await engine.snapshot()
 const firstMs = performance.now() - t0
 const firstPutBytes = store.putBytes
 const firstVersionCalls = book.vCalls ?? 0
-const firstPeak = mb(stats.peakRss - baseRss)
 const firstLive = mb(stats.peakLive - baseHeap)
 
 // 首份 manifest：先按真信封解开，再解析（基准要测真实上传字节，不能用假加密）
@@ -384,7 +382,6 @@ const coldStats = { rootPages: 0, blocksRead: 0, peakRss: 0, peakHeap: 0 }
 const coldStore = new DiskStore(dir, store.index)
 coldStore.sample = () => sampleMem(coldStats)
 const coldBook = new Book()
-const versionsCallsBefore = 0
 const coldLib = realLibrary()
 const coldEngine = new SyncEngine({
   store: coldStore,
@@ -393,7 +390,6 @@ const coldEngine = new SyncEngine({
   lib: coldLib,
   opts: { dev: 'dev-cold', schema: 24, epoch: 1, now: () => Date.now() },
 })
-const baseColdRss = process.memoryUsage().rss
 const t2 = performance.now()
 const cold = await coldEngine.bootstrap()
 const coldVersionCalls = coldBook.vCalls ?? 0
@@ -401,7 +397,6 @@ const coldMs = performance.now() - t2
 const coldGets = coldStore.gets
 const coldManifestGets = coldStore.getNames.filter((n) => n.endsWith('/manifest')).length
 const coldSegmentGets = coldGets - coldManifestGets
-const coldPeak = mb(coldStats.peakRss - baseColdRss)
 const coldLists = coldStore.lists
 
 /* 截断：预置 2500 个包名（覆盖在快照 cur 内），数请求 */

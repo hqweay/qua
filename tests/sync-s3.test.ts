@@ -411,7 +411,10 @@ test('deleteMany：一个 DeleteObjects 请求带走一批（POST ?delete= ＋ X
   const body = new TextDecoder().decode(calls[0]!.init?.body as Uint8Array)
   assert.match(body, /<Key>logs\/a\/000000000001<\/Key>/)
   assert.match(body, /<Quiet>true<\/Quiet>/)
-  const auth = (calls[0]!.init?.headers as Record<string, string>).authorization!
+  const headers = calls[0]!.init?.headers
+  assert.ok(headers !== undefined, '请求必须带 headers')
+  const auth = (headers as Record<string, string>).authorization
+  assert.ok(typeof auth === 'string', '必须带 Authorization')
   assert.match(auth, /SignedHeaders=content-md5;content-type;host;x-amz-content-sha256;x-amz-date,/)
 })
 

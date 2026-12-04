@@ -15,9 +15,6 @@
  *   node scripts/probe-cold-real.mjs
  *   QUA_REAL_ROOTS=20000 node scripts/probe-cold-real.mjs
  */
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
 import { textRuns } from '../src/core/model/runs.ts'
 import { SyncEngine } from '../src/core/sync/engine.ts'
@@ -95,7 +92,7 @@ const sealer = {
  * 只实现冷启动路径用到的面（place/lookup/ensure/apply/flush/blockPage/roots/rootPage）。
  * `roots`/`rootPage` 只在**构建**快照时用，冷启动不需要。
  */
-function realLibrary(store) {
+function realLibrary() {
   const blocks = new Map() // id → { block, parent }
   return {
     stats: { lookups: 0, applies: 0 },
@@ -211,7 +208,7 @@ const segCount = manifest.roots.reduce((n, r) => n + r.p.length, 0)
 
 /* 冷启动：空库、真实 lib */
 const coldStore = store // 共享同一份对象（模拟「同一个桶」）
-const coldLib = realLibrary(coldStore)
+const coldLib = realLibrary()
 const coldBook = new Book()
 const coldEngine = new SyncEngine({
   store: coldStore,
