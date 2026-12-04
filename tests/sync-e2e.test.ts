@@ -603,7 +603,7 @@ test('格的 seq 等于包的 seq（否则「谁看到过谁」全错）', async
 })
 
 
-/* ---------------- purge：彻底删除是库级事实（决策 428 / S1–S5） ---------------- */
+/* ---------------- purge：彻底删除是库级事实（对端 / 恢复 / 冷启动 / 截断） ---------------- */
 
 /** 解一个远端包（真加密） */
 function decodedPack(remote: MemoryStore, rootKey: Uint8Array, name: string): Pack {
