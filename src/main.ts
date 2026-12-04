@@ -1781,11 +1781,12 @@ async function runSyncOnce(): Promise<
       | { ok?: boolean; ids?: string[]; watermark?: number; all?: boolean; fullAfter?: string | null }
       | undefined
     if (!changes?.ok) return { ok: false, reason: 'changes-read' }
+    let pushedPacks = 0
     if (changes.all) {
-      await pushFullPass(bridge, engine, tick, changes.fullAfter ?? null, syncScope)
+      pushedPacks = await pushFullPass(bridge, engine, tick, changes.fullAfter ?? null, syncScope)
     } else {
       const ids = changes.ids ?? []
-      if (ids.length > 0) await pushDirty(engine, tick, ids, changes.watermark ?? 0, syncScope)
+      if (ids.length > 0) pushedPacks = await pushDirty(engine, tick, ids, changes.watermark ?? 0, syncScope)
     }
     const pulled = await engine.pull()
     if (pulled.packs > 0 || pulled.ops > 0) refreshAfterExternalWrite()
@@ -1827,7 +1828,7 @@ async function runSyncOnce(): Promise<
      * （固定开销摊不薄）。只数包数会让「几个很大的包」与「十六个很小的包」得到同一个
      * 结论，而前者早该拍了。
      */
-    packsSinceSnapshot++
+    packsSinceSnapshot += pushedPacks
     const lastSnapshotBytes = lastSnapshotSize
     const wantSnapshot = shouldSnapshot({
       logBytes: engine.logBytesSinceLastSnapshot(),
@@ -1956,19 +1957,22 @@ async function pushDirty(
   ids: readonly string[],
   watermark: number,
   scope: Map<string, Block>,
-): Promise<void> {
+): Promise<number> {
   const PAGE = 200
+  let packs = 0
   for (let i = 0; i < ids.length; i += PAGE) {
     const page = ids.slice(i, i + PAGE)
     const entries = await readSyncEntries(page)
     for (const e of entries) scope.set(e.block.id, e.block)
     const last = i + PAGE >= ids.length
-    await engine.push(tick, {
+    const r = await engine.push(tick, {
       blockIds: page,
       blocks: entries,
       ack: last ? { dirtySeq: watermark } : undefined,
     })
+    if (r.pushed) packs++
   }
+  return packs
 }
 
 /**
@@ -1987,7 +1991,7 @@ async function pushFullPass(
   tick: () => Hlc,
   fullAfter: string | null,
   scope: Map<string, Block>,
-): Promise<void> {
+): Promise<number> {
   if (!bridge.syncBeginFull) throw new Error('sync: bridge has no full-pass start')
   if (fullAfter === null) {
     const b = (await bridge.syncBeginFull()) as { ok?: boolean } | undefined
@@ -2002,15 +2006,17 @@ async function pushFullPass(
     start = i >= 0 ? i + 1 : 0
   }
   const PAGE = 200
+  let packs = 0
   for (let i = start; i < order.length; i += PAGE) {
     const page = order.slice(i, i + PAGE)
     const entries = await readSyncEntries(page)
     for (const e of entries) scope.set(e.block.id, e.block)
-    await engine.push(tick, {
+    const r = await engine.push(tick, {
       blockIds: page,
       blocks: entries,
       ack: { fullAfter: page[page.length - 1] ?? null },
     })
+    if (r.pushed) packs++
   }
   const orphans = (await bridge.syncOrphanHashes?.()) as
     | { ok?: boolean; ids?: string[]; rows?: { key: string; hash: string }[] }
@@ -2018,12 +2024,14 @@ async function pushFullPass(
   if (orphans && orphans.ok === false) throw new Error('sync: orphan read failed')
   const orphanIds = orphans?.ids ?? []
   const hashes = new Map((orphans?.rows ?? []).map((r) => [r.key, r.hash]))
-  await engine.push(tick, {
+  const tail = await engine.push(tick, {
     blockIds: orphanIds,
     blocks: [],
     ...(orphanIds.length > 0 ? { hashes } : {}),
     ack: { finishFull: true },
   })
+  if (tail.pushed) packs++
+  return packs
 }
 
 /**
