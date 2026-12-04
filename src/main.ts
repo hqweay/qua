@@ -309,6 +309,12 @@ let worksetBoot: Extract<WorksetBootResult, { status: 'ok' }> | null = null
  * 库可以拷给别人，机器不会。装载时读一次，之后用缓存。
  */
 let syncDeviceId = 'unknown-device'
+/**
+ * **这个库正在等一份快照恢复**（fork 出来的副本）。
+ *
+ * 判据来自主进程的库信息：恢复完成前不 seed 演示内容（见下面 seed 分支）。
+ */
+let restoreAtBoot = false
 
 /** 装机 device id 只作兜底：写入者 id 用库级的（见 writerId） */
 
@@ -317,9 +323,16 @@ let boot: LoadedWorkspace
   const info =
     libraryClient && LIBRARY_BRIDGE
       ? ((await LIBRARY_BRIDGE.libraryInfo().catch(() => null)) as
-          | { status?: string; hasContent?: boolean; deviceId?: string }
+          | { status?: string; hasContent?: boolean; deviceId?: string; restorePending?: string | null }
           | null)
       : null
+  /**
+   * **恢复中的库不 seed 演示内容**：fork 出来的副本在快照应用之前是空库，
+   * 但它的未来内容是那份快照，不是欢迎页。seed 会先落成 genesis，快照再合并进来 ⇒
+   * 演示内容留在副本里，下一次同步还会把它推回同一个桶。
+   * 空工作区照常走下面的「物化今天」——那是可写的落点，不是演示数据。
+   */
+  restoreAtBoot = typeof info?.restorePending === 'string' && info.restorePending !== ''
   /**
    * **设备 id 从库信息里取**（HLC 的 tie-break 要用它）。
    *
@@ -451,7 +464,7 @@ const bootState = {
 /** 种子造规则那一刻交出的 id；装配层等落盘端口就位后走同一条写路径配库态 ⌘↵ */
 let seededTaskRuleId: string | undefined
 if (!worksetBoot) {
-  ws = boot.status === 'ok' ? boot.ws : seedWorkspace((id) => { seededTaskRuleId = id })
+  ws = boot.status === 'ok' ? boot.ws : restoreAtBoot ? { ...ws, blocks: [] } : seedWorkspace((id) => { seededTaskRuleId = id })
   // 整库路：这份模型就是库本身（换库语义清掉可能残留的工作集状态）
   blocks.reset(ws.blocks)
   // web 单库的读面：内存全量实现（代价登记见 `memory-client.ts`）。
@@ -486,7 +499,7 @@ blocks.setDocLoader(ensureDocsLoaded)
  * 只在「这一份库是刚种出来的」时给：旧库作废重 seed 也算一次全新开始，
  * 而两个仓都空着的时候（第一次打开）更该看到那一栏与那只盘。
  */
-if (boot.status !== 'ok') {
+if (boot.status !== 'ok' && !restoreAtBoot) {
   device.prefs.journalMounts = seedJournalMounts()
   device.prefs.dock = seedDock()
 }

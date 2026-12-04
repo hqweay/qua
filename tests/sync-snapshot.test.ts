@@ -608,3 +608,29 @@ test('pull：按游标 start-after 列举 —— 已应用过的包不再 GET', 
   assert.equal(third.packs, 1)
   assert.equal(remote.getNames.filter((n) => n.startsWith('logs/')).length, 1, '只 GET 新增的那一个包')
 })
+
+test('恢复之后的首推不重传整库：快照格的哈希已在簿记里', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('基线'))))
+  await pushAll(a.engine, a.forest, () => a.clock.tick())
+  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  for (const n of remote.packs()) await remote.delete(n)
+
+  // 恢复：新库从快照重建（fork 出来的新写入者）
+  const forestC = new BlockStore([])
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC })
+  await c.engine.bootstrap()
+
+  /**
+   * **判据**：把整库当脏块推一遍，一个格都不该重发。
+   * 快照页应用时每格都记了值哈希；若漏记，恢复一个 1M 库就会把整库重传一遍。
+   */
+  const putsBefore = remote.puts
+  const pushed = await pushAll(c.engine, c.forest, () => c.clock.tick())
+  assert.equal(pushed.pushed, false, '恢复后首推不该产生新包（哈希已覆盖全部格）')
+  assert.equal(remote.puts, putsBefore, '一个对象都不该上传')
+})

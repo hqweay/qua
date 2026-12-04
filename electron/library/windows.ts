@@ -596,6 +596,14 @@ export class LibraryManager {
          */
         hasContent: hasContent(s.db),
         /**
+         * **这个库还等着从一份快照恢复**（fork 出来的副本）。
+         *
+         * 空库不能一律当成「新库」去 seed 演示内容：恢复出来的库在快照应用之前也是空的，
+         * 而 seed 会先落成 genesis，再被快照合并进来——演示内容就混进了副本，
+         * 还会在下一次同步被推回同一个桶。
+         */
+        restorePending: this.syncServices.get(s.id)?.restorePending() ?? null,
+        /**
          * 这个库到目前为止**写过多少行**（`saveContent` 累加）。
          *
          * 给诊断面与自检脚本用：`rows` 是「写成本」的直接证据 ——
