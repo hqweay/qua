@@ -311,8 +311,16 @@ export async function syncAssets(args: {
   const missing: string[] = []
 
   // ① 上传：本地有、远端没有的
-  const knownChunks = await knownChunkNames(deps.store)
-  for (const hash of assetsToUpload([...localMap.keys()], new Set(remote.keys()))) {
+  const uploadHashes = assetsToUpload([...localMap.keys()], new Set(remote.keys()))
+  /**
+   * **没有要上传的资产就不列 `blobs/`**。
+   *
+   * `blobs/` 与快照页共用命名空间；一份 10k 页的库会让这次 LIST 变成 10 个请求。
+   * 而「这一轮没有新资产」是常态（资产只在首次引用时上传一次）——不为一次空上传
+   * 付整段列举。下载路径不依赖这个集合（它按 `assets/` manifest 拉）。
+   */
+  const knownChunks = uploadHashes.length > 0 ? await knownChunkNames(deps.store) : new Set<string>()
+  for (const hash of uploadHashes) {
     const mime = localMap.get(hash)
     const bytes = deps.read(hash)
     if (!mime || !bytes) continue // 行在文件不在：跳过（那是本地的事，不是同步的）
