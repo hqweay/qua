@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
 import { canWriteText } from '../src/core/model/types.ts'
 import { normalizeOrds } from '../src/core/model/order.ts'
+import { plainText } from '../src/core/model/runs.ts'
 import { parseManifest, parseManifestName } from '../src/core/sync/snapshot-v2.ts'
 import { walkForest } from '../src/core/model/walk.ts'
 import { textRuns } from '../src/core/model/runs.ts'
@@ -505,6 +506,53 @@ test('一轮 pull 只查一次版本表（成本与包数脱钩）', async () =>
   const pulled = await b.engine.pull()
   assert.ok(pulled.packs >= 3, `必须收到至少 3 个包（实际 ${pulled.packs}）`)
   assert.equal(b.book.versionCalls.length, 1, `三个包只该查一次版本，实际 ${b.book.versionCalls.length} 次`)
+})
+
+test('三设备收敛：并发写同一块 + 各改一块，三方最终一致', async () => {
+  /**
+   * 两台设备的并发早就有测试（冲突格、幂等），但**三台从没测过**。三台是「每台都
+   * 可能看到不同的合并顺序」的最小形状：并发写同一格时按 HLC 判赢（同 wall 再按
+   * dev 序），三台必须各自独立得出同一个赢家。
+   *
+   * ⚠️ 这条测试来自一个踩过的坑：写探针时 `lib.apply` 只调了 `store.apply(ops)`、
+   * 漏了 `applyOps(blocks, ops, lookup)`——**模型根本没被改**，于是看起来「三台不收敛」，
+   * 像是引擎 bug。生产的 apply 是两步：先改模型、再记 revision。
+   */
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const forestC = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC })
+
+  a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('A 写的'))))
+  b.kb.tx((tx) => tx.patch('b2', (blk) => writeBlockContent(blk, textRuns('B 写的'))))
+  c.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('C 写的'))))
+
+  /** 只推被改过的块：生产按脏块推，整库推会让三份相同的基线格互相竞争 */
+  const pushDirty = async (d: typeof a, ids: string[]) => {
+    const lookup = d.store.undoLookup()
+    const blocks = ids.map((id) => {
+      const blk = lookup.get(id)!
+      return { block: blk, place: { parent: lookup.parentOf(id), ord: blk.ord } }
+    })
+    return d.engine.push(() => d.clock.tick(), { blockIds: ids, blocks })
+  }
+  await pushDirty(a, ['b1'])
+  await pushDirty(b, ['b2'])
+  await pushDirty(c, ['b1'])
+
+  for (const d of [a, b, c]) await d.engine.pull()
+
+  const fa = forestFingerprint(forestA.blocks)
+  assert.equal(forestFingerprint(forestB.blocks), fa, 'B 必须与 A 一致')
+  assert.equal(forestFingerprint(forestC.blocks), fa, 'C 必须与 A 一致')
+  // 赢家按 HLC 定：同一格并发写时三台各自独立得出同一个（不能各留各的）
+  const b1Text = (f: typeof forestA): string => plainText(f.blocks.find((x) => x.id === 'b1')!.content)
+  assert.equal(b1Text(forestB), b1Text(forestA))
+  assert.equal(b1Text(forestC), b1Text(forestA))
 })
 
 test('跨包父子：父块在包 1、子块在包 2，反序完成仍建得出整棵树', async () => {
