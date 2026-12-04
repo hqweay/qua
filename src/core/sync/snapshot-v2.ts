@@ -14,7 +14,7 @@
  * ## 孤儿分片
  *
  * 分片是内容寻址的、不可变的：一次编辑让一个 root 的旧分片不再被新 manifest 引用。
- * 这些孤儿由 `engine.collectSegments` 回收——判据是「不被任何 manifest 引用 **且**
+ * 这些孤儿由 `engine.collect` 回收——判据是「不被任何 manifest 引用 **且**
  * 已存在超过宽限期」（见 `snapshot.ts` 的 `unreachableSegments`）。宽限期防的是
  * 另一台设备正在写快照（分片已 PUT、manifest 未落），不是本地时序。
  *

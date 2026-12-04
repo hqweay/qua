@@ -35,7 +35,7 @@ import { blockIdOf, cellsOfBlock, mergeCtx, PACK_FORMAT, type BlockPlace, type P
 import { mergeCells, type PackCtx } from './merge.ts'
 import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey, sameValue } from './conflicts.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
-import { expiredSnapshots, mergeCoverage, snapshotAged, unreachableSegments, type SnapshotAge, type SnapshotCoverage, type StoredSegment } from './snapshot.ts'
+import { expiredSnapshots, mergeCoverage, snapshotAged, unreachableSegments, type SnapshotAge, type StoredSegment } from './snapshot.ts'
 import {
   encodeCell,
   manifestName,
@@ -80,7 +80,7 @@ export interface RemoteStore {
    * 一遍（1GB）；ListObjectsV2 一次就给 `LastModified`，是唯一的免费来源。
    *
    * 缺省（旧宿主／测试夹具）⇒ 实现方应退回 `list` 并把时间当成「很老」还是「很新」，
-   * 取决于安全方向：GC 宁可少删。见 `collectSegments` 的兜底。
+   * 取决于安全方向：GC 宁可少删。见 `collect` 的兜底。
    */
   listWithTime?(prefix: string): Promise<{ name: string; at: number }[]>
   /**
@@ -1508,154 +1508,126 @@ export class SyncEngine {
   }
 
   /**
-   * **截断日志**：删掉已被快照覆盖、且快照过了宽限期的包。
+   * **回收旧的自动快照、截断已被覆盖的包、回收不可达的分片**（一趟扫描）。
    *
-   * 判据见 `snapshot.ts`：覆盖 `cur[dev] ≥ seq` ＋ **快照**过宽限期。
-   * 两条缺一不可——只按 `cur` 会删掉「刚写完快照、包却刚上传」的包；
-   * 只按时间会删掉「还没被任何快照覆盖」的包（那是真丢数据）。
+   * ## 为什么合成一个方法
    *
-   * 读面只有三类：**manifest**（几十 KB）、**设备前缀**、**包名**。
-   * 不再逐包 GET／解密读 `at`——1M 库上那是几千次往返；包的年龄由快照因果给（见 §头注）。
-   * 删除按 1000/请求批量发（`DeleteObjects`），幂等。
-   */
-  async truncate(opts: { graceMs: number }): Promise<{ deleted: string[] }> {
-    const snap = await this.bookSnapshot()
-    /**
-     * **含墓碑的包永不截断**：离线设备补墓碑靠它们（D6）。截断不读包体，
-     * 所以「哪些包有墓碑」只能来自本地记录与快照清单里的 `purgePacks`。
-     */
-    const keepPacks = new Set(snap.purgePacks().map((p) => `${p.dev}:${p.seq}`))
-    const manifests = (await this.store.list('snapshots/')).filter((n) => parseManifestName(n) !== null)
-    if (manifests.length === 0) return { deleted: [] }
-
-    /**
-     * **覆盖证明只读 manifest**（小）：不下载任何分片。
-     * 1M 库的快照是 ~1GB；截断如果把它整份拉下来，光读面就退化成分钟级。
-     */
-    const coverage: SnapshotCoverage[] = []
-    for (const n of manifests) {
-      const p = parseManifestName(n)!
-      const bytes = await this.store.get(n)
-      if (!bytes) continue
-      const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, p.dev, p.seq)
-      const m = plain ? parseManifest(plain) : null
-      if (!m) continue
-      coverage.push({ dev: m.dev, seq: m.seq, cur: m.cur, at: m.at })
-      for (const k of m.purgePacks ?? []) keepPacks.add(`${k.dev}:${k.seq}`)
-    }
-    if (coverage.length === 0) return { deleted: [] }
-
-    // 只有**过了宽限期**的快照才算覆盖证据；每份各自判（不取最新那份的年龄）
-    const aged = coverage.filter((s) => snapshotAged(s, { now: this.opts.now(), graceMs: opts.graceMs }))
-    if (aged.length === 0) return { deleted: [] }
-    const merged = mergeCoverage(aged)
-
-    const deleted: string[] = []
-    for (const prefix of await this.store.listPrefixes('logs/')) {
-      const dev = deviceOfLogPrefix(prefix)
-      if (dev === null) continue
-      const cur = merged[dev] ?? 0
-      if (cur <= 0) continue
-      // 名字零填充 ⇒ 名字序即序号序；覆盖判据是纯比较，不需要读包体
-      const names = await this.store.list(prefix)
-      const doomed = names.filter((n) => {
-        const p = parsePackName(n)
-        return p !== null && p.dev === dev && p.seq <= cur && !keepPacks.has(`${p.dev}:${p.seq}`)
-      })
-      for (let i = 0; i < doomed.length; i += DELETE_BATCH) {
-        const batch = doomed.slice(i, i + DELETE_BATCH)
-        await this.store.deleteMany(batch)
-        deleted.push(...batch)
-      }
-    }
-    return { deleted }
-  }
-
-  /**
-   * **回收旧的自动快照与不可达的分片**（内容寻址对象图的 GC）。
+   * 三件事都需要「所有 manifest 的清单＋覆盖证据＋分片引用集」。分开做就要把每份
+   * manifest 各 GET + 解密一遍：截断一遍、保留决策一遍、引用集一遍。manifest 是
+   * O(root) 的（100k root ≈ 7.5MB/份），三遍是数 GB 的读放大。这里只读一遍，
+   * 三件事共用同一次解析结果。
    *
-   * ## 两步，顺序是判据的一部分
+   * ## 顺序是判据的一部分
    *
-   * ① **先按保留期删自动快照 manifest**：留最近 `retentionDays` 天内每天
-   *    `retentionPerDay` 份；手动命名的永久。
-   * ② **再删没有任何 manifest 引用的分片**。
+   * ① **先删过期的自动快照**（每设备留 `KEEP_SNAPSHOTS_PER_DEVICE` 份；手动永久）；
+   * ② **再截断**：覆盖证明只取「留下来的 ＋ 过宽限期的」快照；
+   * ③ **最后收分片**：引用集只算留下来的 manifest。
    *
-   * ⚠️ 只做 ② 是死代码：manifest 是唯一对象、不去重，每份都钉住自己的分片，
-   * 「不被引用」**永远为假**——每个旧 manifest 都还在引用它。所以 ① 是 ② 的前提。
+   * ⚠️ **只做 ③ 是死代码**：manifest 不去重，每份都钉住自己的分片，「不被引用」
+   * 永远为假。必须先有 ① 才谈得上回收。
    *
-   * ## 为什么先删 manifest 是安全的
+   * ## 删旧 manifest 的安全性
    *
-   * 一份 manifest 的作用有两个：可恢复的基线，以及「这些包已被覆盖」的证据。
-   * 前者：保留期内的（尤其最近一份）都留着，用户能选的历史视野不变。
-   * 后者：截断只认**过宽限期**的快照；被保留的快照的 `cur` 只增不减（游标向量按设备取最大），
-   * 所以删掉更旧的 manifest 不会让任何包失去覆盖证明。
+   * - **覆盖证据**：`cur` 是「我见过这些包」的向量，每设备只增不减。留下的每设备
+   *   最新那份 ⊇ 任何被删的旧份的水位。某设备的水位只出现在被删份里 ⇒ 它那几个包
+   *   **不再被截断**（留垃圾，不丢数据）——保守方向。
+   * - **墓碑保护**：`purgePacks` 来自库内全表查询，每份快照都带**全集**，
+   *   删旧份不会让任何含墓碑的包失去保护。
+   * - **并发**：宽限期挡住「对端正在读这份 manifest 做冷启动」。
    *
    * ## 读面
    *
-   * - manifest 只读不解分片；分片候选来自 `listWithTime`（`LastModified`），不下载。
-   * - 旧宿主没有 `listWithTime` ⇒ 不删分片（算不出年龄），但 manifest 保留期照做。
+   * manifest 只读不解分片；分片候选来自 `listWithTime`（`LastModified`），不下载。
+   * 旧宿主没有它 ⇒ 不删分片，但 manifest 保留期与截断照做。
    */
-  async collectSegments(opts: {
-    graceMs: number
-    retentionDays?: number
-    retentionPerDay?: number
-  }): Promise<{ deleted: string[]; expired: string[]; scanned: number; referenced: number }> {
+  async collect(opts: { graceMs: number; keepPerDevice?: number }): Promise<{
+    deleted: string[]
+    expired: string[]
+    segments: string[]
+    scanned: number
+    referenced: number
+  }> {
     const now = this.opts.now()
-    const retention = {
-      now,
-      retentionDays: opts.retentionDays ?? DEFAULT_RETENTION_DAYS,
-      retentionPerDay: opts.retentionPerDay ?? DEFAULT_RETENTION_PER_DAY,
-      graceMs: opts.graceMs,
-    }
+    const keepPerDevice = opts.keepPerDevice ?? KEEP_SNAPSHOTS_PER_DEVICE
 
-    // ① 自动快照按保留期回收（手动命名永久）
-    const snapshots: SnapshotAge[] = []
-    const manifests: string[] = []
+    // ── 一趟：每份 manifest 只 GET + 解密一次
+    const ages: SnapshotAge[] = []
+    const manifests: {
+      name: string
+      dev: string
+      seq: number
+      at: number
+      cur: PackCtx
+      purgePacks: { dev: string; seq: number }[]
+      segments: string[]
+    }[] = []
     for (const name of await this.store.list('snapshots/')) {
       const p = parseManifestName(name)
       if (p === null) continue
-      manifests.push(name)
       const bytes = await this.store.get(name)
       if (!bytes) continue
       const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, p.dev, p.seq)
       const m = plain ? parseManifest(plain) : null
       if (!m) continue
-      snapshots.push({ name, at: m.at, label: typeof m.label === 'string' && m.label !== '' ? m.label : null })
+      const segments: string[] = []
+      for (const root of m.roots) for (const seg of root.p) segments.push(seg.n)
+      manifests.push({ name, dev: m.dev, seq: m.seq, at: m.at, cur: m.cur, purgePacks: m.purgePacks ?? [], segments })
+      ages.push({ name, at: m.at, label: typeof m.label === 'string' && m.label !== '' ? m.label : null })
     }
-    const expired = expiredSnapshots(snapshots, retention)
+
+    // ① 过期的自动快照（手动命名永久）
+    const expired = expiredSnapshots(ages, { now, keepPerDevice, graceMs: opts.graceMs })
     if (expired.length > 0) await this.store.deleteMany(expired)
-
-    // ② 剩下的 manifest 的引用集 → 删不可达且过宽限期的分片
-    if (this.store.listWithTime === undefined) {
-      return { deleted: [], expired, scanned: 0, referenced: 0 }
-    }
     const gone = new Set(expired)
-    const referenced = new Set<string>()
-    for (const name of manifests) {
-      if (gone.has(name)) continue
-      const p = parseManifestName(name)!
-      const bytes = await this.store.get(name)
-      if (!bytes) continue
-      const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, p.dev, p.seq)
-      const m = plain ? parseManifest(plain) : null
-      if (!m) continue
-      for (const root of m.roots) for (const seg of root.p) referenced.add(seg.n)
+    const kept = manifests.filter((m) => !gone.has(m.name))
+
+    // ② 截断：覆盖证据只取留下来的、且过宽限期的快照
+    const snap = await this.bookSnapshot()
+    const keepPacks = new Set(snap.purgePacks().map((p) => `${p.dev}:${p.seq}`))
+    for (const m of kept) for (const k of m.purgePacks) keepPacks.add(`${k.dev}:${k.seq}`)
+    const aged = kept.filter((m) =>
+      snapshotAged({ dev: m.dev, seq: m.seq, cur: m.cur, at: m.at }, { now, graceMs: opts.graceMs }),
+    )
+    const deleted: string[] = []
+    if (aged.length > 0) {
+      const merged = mergeCoverage(aged.map((m) => ({ dev: m.dev, seq: m.seq, cur: m.cur, at: m.at })))
+      for (const prefix of await this.store.listPrefixes('logs/')) {
+        const dev = deviceOfLogPrefix(prefix)
+        if (dev === null) continue
+        const cur = merged[dev] ?? 0
+        if (cur <= 0) continue
+        const names = await this.store.list(prefix)
+        const doomed = names.filter((n) => {
+          const p = parsePackName(n)
+          return p !== null && p.dev === dev && p.seq <= cur && !keepPacks.has(`${p.dev}:${p.seq}`)
+        })
+        for (let i = 0; i < doomed.length; i += DELETE_BATCH) {
+          const batch = doomed.slice(i, i + DELETE_BATCH)
+          await this.store.deleteMany(batch)
+          deleted.push(...batch)
+        }
+      }
     }
 
+    // ③ 分片：引用集 = 留下来的 manifest 的分片并集
+    if (this.store.listWithTime === undefined) {
+      return { deleted, expired, segments: [], scanned: 0, referenced: 0 }
+    }
+    const referenced = new Set<string>()
+    for (const m of kept) for (const n of m.segments) referenced.add(n)
     const stored: StoredSegment[] = []
     for (const e of await this.store.listWithTime('segments/')) {
       const name = e.name.startsWith(SEGMENT_PREFIX) ? e.name.slice(SEGMENT_PREFIX.length) : e.name
       if (name !== '') stored.push({ name, at: e.at })
     }
-
     const doomed = unreachableSegments(stored, referenced, { now, graceMs: opts.graceMs })
-    const deleted: string[] = []
+    const segments: string[] = []
     for (let i = 0; i < doomed.length; i += DELETE_BATCH) {
       const batch = doomed.slice(i, i + DELETE_BATCH).map((n) => `${SEGMENT_PREFIX}${n}`)
       await this.store.deleteMany(batch)
-      deleted.push(...batch)
+      segments.push(...batch)
     }
-    return { deleted, expired, scanned: stored.length, referenced: referenced.size }
+    return { deleted, expired, segments, scanned: stored.length, referenced: referenced.size }
   }
 }
 
@@ -1675,10 +1647,14 @@ const ANCIENT: CellVersion = { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }
  */
 const SEGMENT_PREFIX = 'segments/'
 
-/** 自动快照的保留期（天）；手动命名的永久保留 */
-const DEFAULT_RETENTION_DAYS = 180
-/** 保留期内每天最多留几份自动快照（当天全留会随使用量无限涨） */
-const DEFAULT_RETENTION_PER_DAY = 2
+/**
+ * **每台设备保留几份自动快照**（手动命名的永久保留）。
+ *
+ * 一份 manifest 是 O(root 数)（20k root ≈ 1.5MB、100k ≈ 7.5MB），所以保留量必须按
+ * **份数**定而不是按天数——否则 manifest 总量随库增长无界。2 是下限：一份做冷启动
+ * 基线，另一份迟早过宽限期，截断才有覆盖证据。
+ */
+const KEEP_SNAPSHOTS_PER_DEVICE = 2
 
 /** 快照读面的每页块数（`rootPage` 的 limit）；与首同步一致 */
 const SNAPSHOT_PAGE = 500

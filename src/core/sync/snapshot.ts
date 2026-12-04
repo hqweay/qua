@@ -129,47 +129,55 @@ export interface SnapshotAge {
 /**
  * **哪些自动快照可以删**（纯函数）。
  *
- * > 自动快照（无 `label`）按**保留期**回收：留最近 `retentionDays` 天内每天
- * > 最新 `retentionPerDay` 份；更早的一律可删。**手动命名／pin 的永久保留。**
+ * 判据：**每台设备留最近 `keepPerDevice` 份自动快照**，手动命名的永久保留。
  *
- * 为什么必须有这一条：manifest 是**唯一对象**（`sealUnique`，不去重），每份都钉住
- * 它引用的分片。只回收「不被引用的分片」而不回收 manifest，那个条件**永远为假**——
- * 每个旧 manifest 都还在引用自己的分片。所以 manifest 的保留期是分片 GC 的前提。
+ * ## 为什么按「份数」而不是「天数」
  *
- * 为什么按「天」分桶而不是「最近 N 份」：自动快照由日志字节触发，密度随使用量漂
- * （一天可能拍 5 份，也可能两周一份）。按份数保留会让「活跃的一周」吃掉全部额度，
- * 而真正的历史视野（「上周三长什么样」）反而没有。按天＋每天若干份，时间跨度稳定。
+ * 一份 manifest 的成本是 **O(root 数)**，不是常数：实测 20k root ≈ 1.5MB、
+ * 100k root ≈ 7.5MB。按天保留（「180 天 × 每天 2 份」= 360 份）会让 manifest 总量
+ * 随 root 数线性爆炸——100k root 时 **2.7GB**，比它要保护的快照分片还大，而且每次
+ * GC 都要把这些 manifest 全部 GET + 解密一遍。按份数保留，总量是
+ * `设备数 × 份数 × 单份大小`，与使用时长脱钩。
  *
- * 宽限期与截断共用：一份 manifest 是「这些包已被快照覆盖」的证据，删太早会让
- * 离线设备回来时既没有包、也没有快照。
+ * ## 为什么每设备各留
+ *
+ * 快照按设备分目录（`snapshots/<dev>/<seq>/manifest`）。冷启动与增量快照的复用基
+ * 都只读**本设备最新那份**；截断的覆盖证据需要**每设备**的水位。留一份旧的做恢复点，
+ * 留最新一份做基线。
+ *
+ * ## 为什么不能全删到只剩一份
+ *
+ * 截断只认**过宽限期**的快照。只留最新一份时，它一旦被新快照取代就总是「太新」，
+ * 截断永远等不到证据，日志会无界增长。留两份：较旧那份迟早过宽限期。
+ *
+ * ## 宽限期
+ *
+ * 删除仍要求 `now - at >= graceMs`：另一台设备可能正在读这份 manifest 做冷启动。
  */
 export function expiredSnapshots(
   snapshots: readonly SnapshotAge[],
-  opts: { now: number; retentionDays: number; retentionPerDay: number; graceMs: number },
+  opts: { now: number; keepPerDevice: number; graceMs: number },
 ): string[] {
-  const dayMs = 24 * 60 * 60 * 1000
-  const cutoff = opts.now - opts.retentionDays * dayMs
-  // 每「天」桶里保留最近的若干份；手动命名的整桶跳过
-  const byDay = new Map<number, SnapshotAge[]>()
-  for (const s of snapshots) {
-    if (s.label !== null && s.label !== '') continue // 手动命名／pin：永久
+  // 手动命名／pin：永久（名字是用户的意图，不能替他丢）
+  const automatic = snapshots.filter((s) => s.label === null || s.label === '')
+  const keep = Math.max(1, opts.keepPerDevice)
+
+  // 每设备保留最近 `keep` 份；设备从名字里取（`snapshots/<dev>/<seq>/manifest`）
+  const byDev = new Map<string, SnapshotAge[]>()
+  for (const s of automatic) {
     if (!Number.isFinite(s.at)) continue // 时间不可信 ⇒ 不删（保守）
-    const day = Math.floor(s.at / dayMs)
-    const bucket = byDay.get(day)
+    const dev = s.name.split('/')[1] ?? ''
+    const bucket = byDev.get(dev)
     if (bucket) bucket.push(s)
-    else byDay.set(day, [s])
+    else byDev.set(dev, [s])
   }
+
   const doomed: string[] = []
-  for (const [day, bucket] of byDay) {
+  for (const bucket of byDev.values()) {
     bucket.sort((a, b) => b.at - a.at) // 新 → 旧
-    for (let i = 0; i < bucket.length; i++) {
+    for (let i = keep; i < bucket.length; i++) {
       const s = bucket[i]!
-      // 当天内超出额度的：可删，但仍要过宽限期（它可能是别的设备刚写的）
-      const overQuota = i >= Math.max(1, opts.retentionPerDay)
-      // 超出保留期天数的：整桶可删（同样要过宽限期）
-      const tooOld = day * dayMs < cutoff
-      if (!overQuota && !tooOld) continue
-      if (opts.now - s.at < opts.graceMs) continue
+      if (opts.now - s.at < opts.graceMs) continue // 对端可能正在读它
       doomed.push(s.name)
     }
   }

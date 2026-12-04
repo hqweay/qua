@@ -742,7 +742,7 @@ test('purge：截断保留含墓碑的包，删掉普通旧包', async () => {
   const withPurged = remote.packs().filter((n) => (decodedPack(remote, rootKey, n).purged?.length ?? 0) > 0)
   assert.equal(withPurged.length, 1)
   const name = withPurged[0]!
-  const r = await a.engine.truncate({ graceMs: 0 })
+  const r = await a.engine.collect({ graceMs: 0 })
   assert.ok(r.deleted.length > 0, '普通旧包该删')
   assert.equal(r.deleted.includes(name), false, '含墓碑的包永不截断')
   assert.ok(remote.packs().includes(name))

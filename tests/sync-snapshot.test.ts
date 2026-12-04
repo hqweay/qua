@@ -345,7 +345,7 @@ test('截断：不读包体 —— 包的 at 不参与判据，请求只有 mani
 
   now = 100_000
   remote.getNames.length = 0
-  const r = await a.engine.truncate({ graceMs: 10_000 })
+  const r = await a.engine.collect({ graceMs: 10_000 })
   assert.ok(r.deleted.length > 0, '快照已过宽限期 ⇒ 被它覆盖的包可删（不再看包自己的 at）')
   assert.equal(remote.getNames.filter((n) => n.startsWith('logs/')).length, 0, '截断不许逐包 GET')
   assert.equal(remote.getNames.length, 1, '只读了那一份 manifest')
@@ -476,14 +476,14 @@ test('截断：被快照覆盖且过宽限期的包被删，收敛仍成立', as
 
   // 宽限期内：不删
   now += 100
-  const early = await a.engine.truncate({ graceMs: 10_000 })
+  const early = await a.engine.collect({ graceMs: 10_000 })
   assert.deepEqual(early.deleted, [], '宽限期内一个都不删')
   assert.ok(remote.packs().length > 0)
 
   // 过了宽限期：删（快照刚拍就删会让「还没读到它的设备」失去基线）
   now += 20_000
   remote.getNames.length = 0
-  const late = await a.engine.truncate({ graceMs: 10_000 })
+  const late = await a.engine.collect({ graceMs: 10_000 })
   assert.equal(remote.getNames.filter((n) => n.startsWith('logs/')).length, 0, '截断只读 manifest，不读包')
   assert.ok(late.deleted.length > 0, '过了宽限期该删')
   assert.equal(remote.packs().length, 0, '被覆盖的包都删了')
@@ -513,7 +513,7 @@ test('截断：没被快照覆盖的包不能删（否则丢数据）', async ()
   await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
 
   now += 100_000
-  const r = await a.engine.truncate({ graceMs: 10_000 })
+  const r = await a.engine.collect({ graceMs: 10_000 })
   const bPacks = remote.packs().filter((n) => n.includes('/dev-b/'))
   assert.ok(bPacks.length > 0, 'B 的包没被快照覆盖 ⇒ 必须留着')
   assert.equal(r.deleted.some((n) => n.includes('/dev-b/')), false)
@@ -531,8 +531,8 @@ test('截断幂等：删两次结果相同', async () => {
   await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
 
   now += 100_000
-  const first = await a.engine.truncate({ graceMs: 10_000 })
-  const second = await a.engine.truncate({ graceMs: 10_000 })
+  const first = await a.engine.collect({ graceMs: 10_000 })
+  const second = await a.engine.collect({ graceMs: 10_000 })
   assert.ok(first.deleted.length > 0)
   assert.deepEqual(second.deleted, [], '第二次没有可删的（幂等）')
 })
@@ -788,48 +788,45 @@ test('恢复之后的首推不重传整库：快照格的哈希已在簿记里',
   assert.equal(remote.puts, putsBefore, '一个对象都不该上传')
 })
 
-test('expiredSnapshots：手动命名永久；自动按天留额度；宽限期内不动', () => {
-  const day = 24 * 60 * 60 * 1000
-  const now = 1_000 * day
+test('expiredSnapshots：手动命名永久；每设备留最近 N 份；宽限期内不动', () => {
+  const now = 1_000_000
+  const name = (dev: string, seq: number) => `snapshots/${dev}/${String(seq).padStart(12, '0')}/manifest`
   const snaps = [
-    { name: 'named', at: now - 900 * day, label: '发布前' }, // 手动 ⇒ 永久
-    { name: 'd0-a', at: now - 60_000, label: null }, // 今天，最新
-    { name: 'd0-b', at: now - 120_000, label: null }, // 今天，次新
-    { name: 'd0-c', at: now - 180_000, label: null }, // 今天，超额度
-    { name: 'old', at: now - 400 * day, label: null }, // 超保留期
+    { name: name('dev-a', 1), at: now - 90_000, label: null },
+    { name: name('dev-a', 2), at: now - 60_000, label: null },
+    { name: name('dev-a', 3), at: now - 30_000, label: null }, // 最新
+    { name: name('dev-b', 1), at: now - 80_000, label: null }, // 别的设备，各自算
+    { name: name('dev-c', 1), at: now - 100_000, label: '发布前' }, // 手动 ⇒ 永久
   ]
-  const doomed = expiredSnapshots(snaps, { now, retentionDays: 180, retentionPerDay: 2, graceMs: 0 })
-  assert.ok(!doomed.includes('named'), '手动命名永不删')
-  assert.ok(!doomed.includes('d0-a'), '当天最新保留')
-  assert.ok(!doomed.includes('d0-b'), '当天次新保留（额度 2）')
-  assert.ok(doomed.includes('d0-c'), '当天超额度删')
-  assert.ok(doomed.includes('old'), '超保留期删')
+  const doomed = expiredSnapshots(snaps, { now, keepPerDevice: 2, graceMs: 0 })
+  assert.ok(!doomed.includes(name('dev-a', 3)), '最新一份留')
+  assert.ok(!doomed.includes(name('dev-a', 2)), '第二新留（keep 2）')
+  assert.equal(doomed.includes(name('dev-a', 1)), true, '第三新删')
+  assert.equal(doomed.includes(name('dev-b', 1)), false, '别的设备各自算额度，它只有一份')
+  assert.equal(doomed.includes(name('dev-c', 1)), false, '手动命名永不删')
 })
 
 test('expiredSnapshots：宽限期挡住「刚写的」', () => {
-  const day = 24 * 60 * 60 * 1000
-  const now = 1_000 * day
-  const snaps = [{ name: 'fresh', at: now - 1000, label: null }]
-  // 同一天 3 份、额度 1 ⇒ 较旧的超额度；但都太新 ⇒ 宽限期挡住
+  const now = 1_000_000
+  const name = (seq: number) => `snapshots/dev-a/${String(seq).padStart(12, '0')}/manifest`
   const three = [
-    { name: 'a', at: now - 1000, label: null },
-    { name: 'b', at: now - 2000, label: null },
-    { name: 'c', at: now - 3000, label: null },
+    { name: name(1), at: now - 3000, label: null },
+    { name: name(2), at: now - 2000, label: null },
+    { name: name(3), at: now - 1000, label: null },
   ]
-  assert.deepEqual(expiredSnapshots(snaps, { now, retentionDays: 180, retentionPerDay: 1, graceMs: 0 }), [])
   assert.deepEqual(
-    expiredSnapshots(three, { now, retentionDays: 180, retentionPerDay: 1, graceMs: 60_000 }),
+    expiredSnapshots(three, { now, keepPerDevice: 1, graceMs: 60_000 }),
     [],
-    '宽限期 1 分钟内都不删',
+    '宽限期 1 分钟内都不删（对端可能正在读）',
   )
   assert.deepEqual(
-    expiredSnapshots(three, { now, retentionDays: 180, retentionPerDay: 1, graceMs: 0 }),
-    ['b', 'c'],
-    '过了宽限期，超额度的两份可删',
+    expiredSnapshots(three, { now, keepPerDevice: 1, graceMs: 0 }),
+    [name(2), name(1)],
+    '过了宽限期，超出的两份可删（新 → 旧）',
   )
 })
 
-test('collectSegments：连拍多份后 manifest 与分片都真的收敛（不是只删孤儿）', async () => {
+test('collect：连拍多份后 manifest 与分片都真的收敛（不是只删孤儿）', async () => {
   /**
    * 这条钉的是「GC 不是死代码」：manifest 是唯一对象、每份都引用自己的分片，
    * 所以只删「不被引用的分片」永远删不掉东西。必须先按保留期删 manifest。
@@ -851,7 +848,7 @@ test('collectSegments：连拍多份后 manifest 与分片都真的收敛（不�
   assert.ok(segmentsBefore > 3, `六份快照累积了分片（${segmentsBefore}），旧版本没被回收`)
 
   // 同一天、额度 1 ⇒ 留最新一份，其余可删（宽限期 0）
-  const r = await a.engine.collectSegments({ graceMs: 0, retentionPerDay: 1 })
+  const r = await a.engine.collect({ graceMs: 0, keepPerDevice: 1 })
   assert.equal(r.expired.length, 5, '五份旧 manifest 过期')
   assert.equal(remote.names().filter((n) => n.startsWith('snapshots/')).length, 1, 'manifest 收敛到 1')
   const segmentsAfter = remote.names().filter((n) => n.startsWith('segments/')).length
@@ -859,7 +856,7 @@ test('collectSegments：连拍多份后 manifest 与分片都真的收敛（不�
   assert.ok(segmentsAfter < segmentsBefore, `分片必须真的减少（${segmentsBefore} → ${segmentsAfter}）`)
 })
 
-test('collectSegments：删掉不可达且过宽限期的分片，引用中的与太新的一律留', async () => {
+test('collect：删掉不可达且过宽限期的分片，引用中的与太新的一律留', async () => {
   const remote = new MemoryStore()
   const rootKey = newRootKey()
   let now = 1_000_000
@@ -883,15 +880,49 @@ test('collectSegments：删掉不可达且过宽限期的分片，引用中的�
   remote.setTime('segments/deadbeef', now)
 
   // 宽限期很大 ⇒ 太新，什么都不删
-  const noop = await a.engine.collectSegments({ graceMs: 10 * 60 * 1000 })
-  assert.deepEqual(noop.deleted, [], '宽限期内不删')
+  const noop = await a.engine.collect({ graceMs: 10 * 60 * 1000 })
+  assert.deepEqual(noop.segments, [], '宽限期内不删分片')
   assert.ok(remote.names().includes('segments/deadbeef'), '孤儿还在')
 
   // 宽限期 0 ⇒ 孤儿被删；被引用的分片一个不动
-  const r = await a.engine.collectSegments({ graceMs: 0 })
-  assert.ok(r.deleted.includes('segments/deadbeef'), '孤儿被删')
+  const r = await a.engine.collect({ graceMs: 0 })
+  assert.ok(r.segments.includes('segments/deadbeef'), '孤儿被删')
   assert.equal(remote.names().includes('segments/deadbeef'), false)
   for (const n of afterSecond) assert.ok(remote.names().includes(n), `引用中的分片必须留：${n}`)
+})
+
+test('collect：保留量按设备各算 —— 两台设备连拍后各留 2 份，谁都不被对方挤掉', async () => {
+  /**
+   * 判据是「每设备留 N 份」而不是「全局留 N 份」：快照按设备分目录，冷启动与增量
+   * 复用基只读本设备最新那份；按全局算会让一台勤快的设备把另一台的基线全挤掉。
+   */
+  let now = 1_000_000
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed(), now: () => now })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: seed(), now: () => now })
+  for (let i = 0; i < 6; i++) {
+    now += 10_000
+    a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns(`A${i}`))))
+    a.book.setSnapshotDirty(['b1'])
+    await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+    now += 10_000
+    b.kb.tx((tx) => tx.patch('b2', (blk) => writeBlockContent(blk, textRuns(`B${i}`))))
+    b.book.setSnapshotDirty(['b2'])
+    await b.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  }
+  const count = (prefix: string) => remote.names().filter((n) => n.startsWith(prefix)).length
+  assert.equal(count('snapshots/'), 12, '两台设备各 6 份')
+
+  const r = await a.engine.collect({ graceMs: 0, keepPerDevice: 2 })
+  assert.equal(r.expired.length, 8, '每台设备各删 4 份')
+  assert.equal(count('snapshots/'), 4, '两台设备各留 2 份')
+  // 每台设备的最新一份都还在 ⇒ 谁的冷启动基线与增量复用都没丢
+  for (const dev of ['dev-a', 'dev-b']) {
+    const names = remote.names().filter((n) => n.startsWith(`snapshots/${dev}/`))
+    assert.ok(names.some((n) => n.includes('000000000006')), `${dev} 的最新一份必须留着`)
+  }
+  assert.ok(count('segments/') > 0, '分片没被清空（引用集还在）')
 })
 
 test('deleteSnapshot：只删 manifest，分片与其它快照不受影响', async () => {

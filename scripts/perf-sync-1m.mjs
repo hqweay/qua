@@ -15,7 +15,7 @@
  *   ① 首份快照峰值 < 200MB；
  *   ② 增量快照只 rootPage 脏 root（干净 root 一个块都不读），PUT 只发生在脏 root 的分片；
  *   ③ 冷启动 GET = 1 manifest + 分片数（不逐包、不重放旧包），版本查询按窗口批量；
- *   ④ 截断：不 GET 任何包（只读 manifest）、删除按 1000/请求。
+ *   ④ 截断＋回收：不 GET 任何包；manifest 只读一趟（保留期＋截断＋分片共用）；删除按 1000/请求。
  *   ⑤ 分片不跨 root：分片数 = 各 root 的 ceil(块数/分片预算) 之和。
  *
  * 用法：
@@ -332,9 +332,10 @@ await store.put(second.name, new TextEncoder().encode(JSON.stringify(forged)))
 store.seedPackNames.push(...packNames)
 const truncStoreGets = store.getNames.length
 const t3 = performance.now()
-const tr = await engine.truncate({ graceMs: 0 })
+const tr = await engine.collect({ graceMs: 0 })
 const truncMs = performance.now() - t3
 const truncPackGets = store.getNames.slice(truncStoreGets).filter((n) => n.startsWith('logs/')).length
+const truncManifestGets = store.getNames.slice(truncStoreGets).filter((n) => n.endsWith('/manifest')).length
 const truncDeletes = store.deleteManyCalls
 
 /* ------------------------------------------------------------ 报告 */
@@ -344,7 +345,7 @@ const rows = [
   ['manifest', `${+(manifestBytesLen/1024).toFixed(0)}KB`, '', `${firstManifest.roots.length} roots`],
   ['增量快照（1 个脏 root）', `rootPage ${stats.rootPages} 次 / 读 ${stats.blocksRead} 块`, `${Math.round(secondMs)}ms`, `PUT ${incrementalPuts} 分片`],
   ['冷启动（bootstrap）', `应用 ${cold.ops} op / ${cold.packs} 包`, `${Math.round(coldMs)}ms`, `GET ${coldGets}（manifest ${coldManifestGets} + 分片 ${coldSegmentGets}）/ LIST ${coldLists} / 版本查询 ${coldVersionCalls}`],
-  ['截断（2500 包）', `删 ${tr.deleted.length}`, `${Math.round(truncMs)}ms`, `GET 包 ${truncPackGets} / deleteMany ${truncDeletes}`],
+  ['截断＋回收（2500 包）', `删 ${tr.deleted.length} 包 / ${tr.expired.length} 旧快照 / ${tr.segments.length} 分片`, `${Math.round(truncMs)}ms`, `GET 包 ${truncPackGets} · manifest ${truncManifestGets} 份（一趟）· deleteMany ${truncDeletes}`],
 ]
 console.log(`\n1M 合成基准：${ROOTS} roots × ${PER_ROOT} 块（共 ${ROOTS * PER_ROOT} 块）\n`)
 for (const [a, b, c, d] of rows) console.log(`  ${a.padEnd(24)} ${b.padEnd(34)} ${c.padEnd(7)} ${d}`)
@@ -368,6 +369,11 @@ if (coldVersionCalls > manifestSegments / 10) fail.push(`冷启动版本查询 $
 const expectSegments = ROOTS * Math.ceil(PER_ROOT / firstManifest.segmentBlocks)
 if (manifestSegments !== expectSegments) fail.push(`分片数 ${manifestSegments} ≠ Σceil(块数/${firstManifest.segmentBlocks}) = ${expectSegments}`)
 if (truncPackGets !== 0) fail.push(`截断 GET 了 ${truncPackGets} 个包（应只读 manifest）`)
+// 保留期、截断、分片回收共用一趟 manifest 扫描：读次数 = manifest 数（不是 3 倍）
+const manifestCount = (await store.list('snapshots/')).filter((n) => n.endsWith('/manifest')).length
+if (truncManifestGets > manifestCount) {
+  fail.push(`回收读了 ${truncManifestGets} 份 manifest，桶里只有 ${manifestCount} 份（应一趟读一次）`)
+}
 if (truncDeletes !== Math.ceil(tr.deleted.length / 1000)) fail.push(`deleteMany 次数 ${truncDeletes} ≠ 分批数`)
 
 rmSync(dir, { recursive: true, force: true })
@@ -377,4 +383,4 @@ if (fail.length > 0) {
   for (const f of fail) console.error(`  · ${f}`)
   process.exit(1)
 }
-console.log('基准通过：活堆 <200MB · 增量只读脏 root · 冷启动 GET 与分片数相等、版本查询按窗口 · 截断不读包体。')
+console.log('基准通过：活堆 <200MB · 增量只读脏 root · 冷启动 GET 与分片数相等、版本查询按窗口 · 截断不读包体 · 回收一趟读 manifest。')
