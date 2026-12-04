@@ -201,8 +201,36 @@ export interface BookkeepingSnapshot {
   purgePacks(): readonly { dev: string; seq: number }[]
 }
 
-/** 一轮同步要写回的增量（与快照的形状对称：只有新增/变化） */
-export interface BookkeepingDelta {
+/**
+ * **一轮同步要写回的增量**（与快照的形状对称：只有新增/变化）。
+ *
+ * ## 它其实是两样东西，不该混在一个类型里
+ *
+ * 十四个字段分两类，主语不同：
+ *
+ * - **事实**（`packs`／`versions`／`valueHashes`／`hlc`／`ownSeq`／`logBytes`／
+ *   `cursors`／`purged`／`purgePacks`／`fullAfter`）：**我记住了什么**。
+ *   它们是持久状态，下一轮要从这里接着走。
+ * - **命令**（`dirtyAck`／`finishFull`／`snapshotDone`／`purgeAck`）：**这一轮要做什么**。
+ *   它们执行完就没有意义，不是状态——写进同一个对象会让读者以为它们要「保住」。
+ *
+ * 分成 `BookkeepingWrites`（事实）与 `BookkeepingCommands`（命令）后，签名自己会回答
+ * 「这个字段该不该在下一轮被读到」。
+ *
+ * ## 为什么没有一个是可派生的
+ *
+ * 逐个量过（判据：能从已有持久状态重算、成本同阶、且不被截断/剪枝/GC 改变）：
+ *
+ * | 字段 | 为什么不能派生 |
+ * |---|---|
+ * | `cursors` | 看似 = `max(packs.seq)`，但 bootstrap 时 manifest 的 `cur` 覆盖的包**一行都还没到**——它是「我没收到但知道已被覆盖」，pack 行表达不了 |
+ * | `ownSeq` | 截断会删掉本设备的旧包 ⇒ `max(远端包名)` 会**回退** |
+ * | `valueHashes` | 可由格值重算，但那样每轮 push 要重算全库哈希——成本从 O(脏格) 变 O(库) |
+ * | `hlc` | 墙钟可回退，单调性不能从结果重建 |
+ * | `purged`／`purgePacks` | 只增集合，删了无法重建；且它们是截断的保留集 |
+ * | `logBytes`／`fullAfter` | 一个是跨轮计数、一个是断点，都只能存 |
+ */
+export interface BookkeepingWrites {
   /** 这一轮收到的包：`(dev, seq) → cur` */
   packs: { dev: string; seq: number; cur: PackCtx }[]
   /** 这一轮变过的格：`cellKey → 新版本` */
@@ -211,31 +239,38 @@ export interface BookkeepingDelta {
   valueHashes: { key: string; hash: string }[]
   /** 本轮 tick 后的 HLC 水位；写回后重启不清零 */
   hlc?: HlcState
+  /** 本设备已写出的最大包序号（截断后不能靠远端包名重建） */
   ownSeq?: number
   /** 自上次快照以来推出去的明文包字节（绝对值；跨引擎实例） */
   logBytes?: number
-  /** 删掉 `seq <= dirtyAck` 的脏行（与包的写回同一事务） */
-  dirtyAck?: number
   /** 全量扫描断点（上一页最后一个块 id；`null` ＝ 收尾） */
   fullAfter?: string | null
-  /** 全量结束：清扫描前的脏行、关开关 */
-  finishFull?: boolean
   /** 起始游标（bootstrap 应用 manifest 后写；与包 ctx 分开） */
   cursors?: PackCtx
-  /** 快照成功：清脏 root 与「必须全量」标志 */
-  snapshotDone?: boolean
-  /**
-   * **收到的墓碑**：记录为「已发过」（pushed=1）。
-   *
-   * 为什么收到也要记：否则本设备会把自己从没产出过的墓碑再转发一遍；更糟的是
-   * 「本机不知道这个 id 已经终结」时，下一次任意写入可能让它复活。
-   */
+  /** 收到的墓碑：记录为「已发过」（pushed=1） */
   purged?: string[]
-  /** **本设备刚发出去的墓碑**（PUT 成功后同一笔置 pushed=1） */
-  purgeAck?: string[]
-  /** **含墓碑的包坐标**（本设备写出 / 远端收到的；截断永不删它们） */
+  /** 含墓碑的包坐标（本设备写出 / 远端收到的；截断永不删它们） */
   purgePacks?: { dev: string; seq: number }[]
 }
+
+/**
+ * **这一轮要执行的写入命令**（执行完即无意义，不是状态）。
+ *
+ * 与 `BookkeepingWrites` 分家的理由见那边：混在一起会让「命令」看起来像「要保住的事实」。
+ */
+export interface BookkeepingCommands {
+  /** 删掉 `seq <= dirtyAck` 的脏行（与包的写回同一事务） */
+  dirtyAck?: number
+  /** 全量结束：清扫描前的脏行、关开关 */
+  finishFull?: boolean
+  /** 快照成功：清脏 root 与「必须全量」标志 */
+  snapshotDone?: boolean
+  /** 本设备刚发出去的墓碑（PUT 成功后同一笔置 pushed=1） */
+  purgeAck?: string[]
+}
+
+/** 一轮同步要写回的增量：事实 ＋ 命令（形状见两个分类型） */
+export type BookkeepingDelta = BookkeepingWrites & BookkeepingCommands
 
 /** **本地库**：引擎需要的全部读面与唯一写面。 */
 export interface LocalLibrary {
@@ -514,22 +549,18 @@ export class SyncEngine {
   async commit(): Promise<void> {
     const versions = [...this.versionDelta]
     const valueHashes = [...this.hashDelta]
-    const hasReadAck =
-      this.delta.dirtyAck !== undefined || this.delta.fullAfter !== undefined || this.delta.finishFull === true
-    if (
-      this.delta.packs.length === 0 &&
-      versions.length === 0 &&
-      valueHashes.length === 0 &&
-      this.delta.ownSeq === undefined &&
-      this.delta.hlc === undefined &&
-      this.delta.logBytes === undefined &&
-      this.delta.cursors === undefined &&
-      this.delta.snapshotDone !== true &&
-      this.delta.purged === undefined &&
-      this.delta.purgeAck === undefined &&
-      this.delta.purgePacks === undefined &&
-      !hasReadAck
-    ) {
+    /**
+     * **「有没有东西要写」由字段自己回答**，不靠一串手写合取。
+     *
+     * 那串合取最危险的不是长，是**加字段时容易漏**：漏了就会在「只有这一项变了」
+     * 的那一轮直接 return，改动静默丢失。这里改成「除 `packs`/`versions`/`valueHashes`
+     * 这三个恒在的之外，还有没有任何一项被设过」——加字段自动被覆盖。
+     */
+    const d = this.delta
+    const changed = Object.entries(d).some(([k, v]) =>
+      k === 'packs' || k === 'versions' || k === 'valueHashes' ? false : v !== undefined,
+    )
+    if (!changed && d.packs.length === 0 && versions.length === 0 && valueHashes.length === 0) {
       return
     }
     await this.book.flush({
