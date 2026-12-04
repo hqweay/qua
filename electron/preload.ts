@@ -121,7 +121,10 @@ const qua = {
   backupLibrary: (label?: string): Promise<unknown> => ipcRenderer.invoke('qua:library/backup', label ?? 'manual'),
 
   /** 落一批行写入（增量或整份替换；编码归渲染层） */
-  save: (writes: unknown[], opts?: { replace?: boolean; oplog?: unknown[]; derived?: boolean }): Promise<unknown> =>
+  save: (
+    writes: unknown[],
+    opts?: { replace?: boolean; oplog?: unknown[]; derived?: boolean; purged?: readonly string[] },
+  ): Promise<unknown> =>
     ipcRenderer.invoke('qua:storage/save', writes, opts ?? {}),
 
   /**

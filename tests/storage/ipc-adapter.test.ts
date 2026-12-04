@@ -24,9 +24,9 @@ const assetFace = {
 /** 一个记下「收到了什么」的假桥 */
 function fakeBridge(): {
   bridge: LibraryBridge
-  saves: { writes: unknown[]; opts?: { replace?: boolean } }[]
+  saves: { writes: unknown[]; opts?: { replace?: boolean; purged?: readonly string[] } }[]
 } {
-  const saves: { writes: unknown[]; opts?: { replace?: boolean } }[] = []
+  const saves: { writes: unknown[]; opts?: { replace?: boolean; purged?: readonly string[] } }[] = []
   return {
     saves,
     bridge: {
@@ -90,6 +90,26 @@ test('commit：送的是**行写入**（不是整份字节），`replace` 一起
   assert.equal(saves.length, 1)
   assert.deepEqual(saves[0]!.writes, writes)
   assert.equal(saves[0]!.opts?.replace, true, '整份替换必须如实转过去（否则增量写会漏掉模型里没被 op 说到的那部分）')
+})
+
+test('commit：purge 墓碑必须过桥（否则对端永远收不到删除）', async () => {
+  const { bridge, saves } = fakeBridge()
+  const port = createIpcAdapter(bridge)
+  await port.commit({
+    ops: [],
+    changes: [{ kind: 'blocks', id: '*' }],
+    writes: [],
+    purged: ['gone-1', 'gone-2'],
+    savedAt: 7,
+  })
+  assert.deepEqual(
+    saves[0]!.opts?.purged,
+    ['gone-1', 'gone-2'],
+    '墓碑随这批一起交给主进程（与行写入同一事务）；漏了它是静默分叉，不是慢一点',
+  )
+  // 没有墓碑的批次不带这个字段（不是空数组：空数组会让主进程白开一次 markPurged）
+  await port.commit({ ops: [], changes: [{ kind: 'blocks', id: '*' }], writes: [], savedAt: 8 })
+  assert.equal(saves[1]!.opts?.purged, undefined)
 })
 
 test('commit：主进程说失败 ⇒ 如实返回失败（不许假装存上）', async () => {

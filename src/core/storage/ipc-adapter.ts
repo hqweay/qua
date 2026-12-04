@@ -215,6 +215,12 @@ export function createIpcAdapter(bridge: LibraryBridge): StoragePort {
             plans: batch.plans ?? [],
             ...(batch.snapshotRoots !== undefined ? { snapshotRoots: batch.snapshotRoots } : {}),
             ...(batch.snapshotAll === true ? { snapshotAll: true } : {}),
+            /**
+             * **墓碑必须过桥**：`CommitBatch.purged` 是「这个 id 永久终结」的历史，
+             * 落库侧靠它写 `sync_purged`（与行写入同一事务），push 再靠它随包发出去。
+             * 漏这一格不会报错——行删了、墓碑没了，对端永远收不到删除（静默分叉）。
+             */
+            ...(batch.purged !== undefined && batch.purged.length > 0 ? { purged: batch.purged } : {}),
           })) as
             | { ok?: boolean; error?: unknown }
             | null
