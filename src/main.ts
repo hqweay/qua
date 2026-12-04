@@ -80,7 +80,6 @@ import { applyOps } from './core/kb/diff.ts'
 import { DB_SCHEMA_VERSION, type LibraryEntry } from './core/identity/library.ts'
 import { walkForest } from './core/model/walk.ts'
 import { assetRefsOfForest } from './core/sync/asset-refs.ts'
-import { shouldSnapshot } from './core/sync/snapshot.ts'
 import { snapshotRootsOfIds, snapshotRootsOfOps } from './core/sync/snapshot-roots.ts'
 import type { SyncRootRange } from './core/storage/sync-order.ts'
 import { SyncEngine, type SyncBlockEntry } from './core/sync/engine.ts'
@@ -1815,11 +1814,10 @@ async function runSyncOnce(): Promise<
        */
       const emptyRemote = !(await engine.remoteHasContent())
       if (emptyRemote) {
-        const made = await engine.snapshot(
+        await engine.snapshot(
           { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 },
           { ack: { dirtySeq: changes.watermark ?? 0, finishFull: true }, onBlocks: collect },
         )
-        lastSnapshotSize = made.bytes
         packsSinceSnapshot = 0
       } else {
         pushedPacks = await pushFullPass(readFace, tick, changes.fullAfter ?? null, collect)
@@ -1858,29 +1856,17 @@ async function runSyncOnce(): Promise<
     }
 
     /**
-     * **值得才拍快照**（让日志可以被截断、新设备不用重放全部）。
+     * **值得才拍快照**：日志涨到阈值就拍，不再和「上一份快照多大」比。
      *
-     * 判据是 `snapshot.ts` 的 `shouldSnapshot`，两个输入都现成：
-     *   · `logBytes` ＝ 引擎累计的「自上次快照以来推出去的明文字节」（`push` 时顺手记）；
-     *   · `snapshotBytes` ＝ 上一份快照的字节数（第一份没有 ⇒ 用一个下界让它先拍一次）。
-     *
-     * 判据本身回答「拍它能不能替掉更多要重放的东西」——包数只是它的一个必要条件
-     * （固定开销摊不薄）。只数包数会让「几个很大的包」与「十六个很小的包」得到同一个
-     * 结论，而前者早该拍了。
+     * 内容寻址后，后续快照的边际上传只是变更页；按 root 增量后，构建也只看脏 root。
+     * 用「日志字节 > 32MB」当判据，让日志有界、冷启动不用重放整段历史；
+     * 包数只是必要条件（固定开销摊不薄）。
      */
     packsSinceSnapshot += pushedPacks
-    const lastSnapshotBytes = lastSnapshotSize
-    const wantSnapshot = shouldSnapshot({
-      logBytes: engine.logBytesSinceLastSnapshot(),
-      // 从没拍过 ⇒ 假装「替得掉很多」：第一份快照的价值在「新设备不用重放全部日志」，
-      // 与它自身多大无关。之后用真实大小判。
-      snapshotBytes: lastSnapshotBytes ?? 0,
-      packsSinceSnapshot,
-    })
+    const wantSnapshot = engine.logBytesSinceLastSnapshot() > SNAPSHOT_LOG_BYTES && packsSinceSnapshot >= 16
     if (wantSnapshot) {
       try {
-        const made = await engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
-        lastSnapshotSize = made.bytes
+        await engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
         packsSinceSnapshot = 0
         // 拍完快照之后可以截断：被它覆盖、且过了宽限期的包
         await engine.truncate({ graceMs: TRUNCATE_GRACE_MS })
@@ -2166,13 +2152,8 @@ function buildSyncEngine(
 let hasSyncedBefore = false
 /** 距上一次快照又攒了几个包 */
 let packsSinceSnapshot = 0
-/**
- * **上一份快照的字节数**（`shouldSnapshot` 的 `snapshotBytes`）。
- *
- * 进程内记：它是「这份快照大概多大」的最近观测。重启后为 `null` ⇒ 第一轮按
- * 「还没拍过」处理（`shouldSnapshot` 用一个下界放它先拍一次），不必为它落盘。
- */
-let lastSnapshotSize: number | null = null
+/** 自上次快照以来的日志字节阈值：涨到它就拍（内容寻址后边际上传只是变更页） */
+const SNAPSHOT_LOG_BYTES = 32 * 1024 * 1024
 /** 截断的宽限期：包与快照都要过它才可删 */
 const TRUNCATE_GRACE_MS = 7 * 24 * 60 * 60 * 1000
 
