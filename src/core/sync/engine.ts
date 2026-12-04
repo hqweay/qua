@@ -1281,13 +1281,17 @@ export class SyncEngine {
     }
 
     /** 一批块 → 各自的格（版本只来自簿记，缺的才用 `fallback`） */
-    const cellsOfEntries = async (entries: readonly SyncBlockEntry[]): Promise<CellValue[][]> => {
+    /**
+     * **一批块 → 各自的格**。版本表由调用方成批查好传进来（见窗口循环）。
+     * 版本只来自簿记，缺的才用块自己的 `fallback`。
+     */
+    const cellsOfEntries = async (
+      entries: readonly SyncBlockEntry[],
+      versions: ReadonlyMap<string, CellVersion>,
+    ): Promise<CellValue[][]> => {
       if (entries.length === 0) return []
       opts.onBlocks?.(entries.map((e) => e.block))
       const groups = entries.map((e) => cellsOfBlock(e.block, fallbackOf(e.block), undefined, undefined, e.place))
-      const keys: string[] = []
-      for (const g of groups) for (const c of g) keys.push(c.key)
-      const versions = await this.book.versionsOf(keys)
       return groups.map((g) =>
         g.map((c) => {
           const knownV = this.versionDelta.get(c.key) ?? versions.get(c.key)
@@ -1297,14 +1301,31 @@ export class SyncEngine {
     }
 
     /** 一个 root 的全部块（结构序：父先于子）流进它的分片装配器 */
-    const buildRoot = async (id: string): Promise<SnapshotRootRef> => {
-      const sink = newRootSegments()
+    /** 读完一个 root 的所有页（结构序；父先于子） */
+    const readRootEntries = async (id: string): Promise<SyncBlockEntry[]> => {
+      const entries: SyncBlockEntry[] = []
       let after: string | null = null
       for (;;) {
         const page = await this.lib.rootPage!(id, after, SNAPSHOT_PAGE)
-        for (const cells of await cellsOfEntries(page.entries)) await sink.addBlock(cells)
+        for (const e of page.entries) entries.push(e)
         after = page.next
         if (after === null) break
+      }
+      return entries
+    }
+
+    /** 一个 root 已造好的格流进它的分片装配器（版本由窗口循环成批回填） */
+    const buildRoot = async (
+      id: string,
+      groups: readonly CellValue[][],
+      versions: ReadonlyMap<string, CellVersion>,
+    ): Promise<SnapshotRootRef> => {
+      const sink = newRootSegments()
+      for (const g of groups) {
+        await sink.addBlock(g.map((c) => {
+          const knownV = this.versionDelta.get(c.key) ?? versions.get(c.key)
+          return knownV ? { ...c, v: knownV } : c
+        }))
       }
       const done = await sink.finish()
       return { i: id, p: done.segments, c: done.cells }
@@ -1315,7 +1336,43 @@ export class SyncEngine {
     const roots: SnapshotRootRef[] = []
 
     if (this.lib.roots !== undefined && this.lib.rootPage !== undefined) {
-      for (const id of await this.lib.roots()) {
+      /**
+       * **按窗口读页、攒格、查一次版本**。
+       *
+       * 逐页造格会让版本查询变成「页数 × 一次跨进程读」——1M 库是十万次，全在构建的
+       * 串行路径上。这里一窗只读页（本地，便宜）、攒成一批、查一次版本，再造格。
+       *
+       * 干净 root 不进这一批：它们只复制分片名，一个版本都不用查。
+       * 内存 O(窗口)，与库体量脱钩。
+       */
+      const allRoots = await this.lib.roots()
+      const pending: { id: string; entries: SyncBlockEntry[] }[] = []
+      const flushWindow = async (): Promise<void> => {
+        if (pending.length === 0) return
+        /**
+         * 三步：**造格（纯 CPU，先把键拿全）→ 一次查版本（跨进程，一窗一次）→ 回填**。
+         *
+         * 造格比一次 IPC 便宜得多，所以「先造后查」比「先算键再查再造」更省：
+         * 算键要把 `cellsOfBlock` 的判据抄一遍，而那是第二份真相源。
+         */
+        const built: { id: string; groups: CellValue[][] }[] = []
+        const keys: string[] = []
+        for (const p of pending) {
+          const groups = await cellsOfEntries(p.entries, new Map())
+          built.push({ id: p.id, groups })
+          for (const g of groups) for (const c of g) keys.push(c.key)
+        }
+        const got = keys.length > 0 ? await this.book.versionsOf(keys) : new Map<string, CellVersion>()
+        for (const { id, groups } of built) {
+          const ref = await buildRoot(id, groups, got)
+          roots.push(ref)
+          totalCells += ref.c
+          totalBytes += bytesOfSegments(ref.p)
+          segmentsWritten += ref.p.length
+        }
+        pending.length = 0
+      }
+      for (const id of allRoots) {
         const old = prevByRoot.get(id)
         if (old !== undefined && !dirty.has(id) && old.p.length > 0) {
           // 干净 root：只复制分片名（不读、不序列化、不上传）
@@ -1325,12 +1382,10 @@ export class SyncEngine {
           segmentsWritten += old.p.length
           continue
         }
-        const built = await buildRoot(id)
-        roots.push(built)
-        totalCells += built.c
-        totalBytes += bytesOfSegments(built.p)
-        segmentsWritten += built.p.length
+        pending.push({ id, entries: await readRootEntries(id) })
+        if (pending.length >= SNAPSHOT_VERSION_WINDOW) await flushWindow()
       }
+      await flushWindow()
     } else {
       /**
        * **测试夹具**：没有「按 root 分页」的读面，退回单趟结构序扫描。
@@ -1349,15 +1404,27 @@ export class SyncEngine {
         else if (groups.length === 0) throw new Error(`sync: snapshot order is not root-first (${e.block.id})`)
         else groups[groups.length - 1]!.entries.push(e)
       }
-      for (const g of groups) {
-        const sink = newRootSegments()
-        for (const cells of await cellsOfEntries(g.entries)) await sink.addBlock(cells)
-        const done = await sink.finish()
-        const ref: SnapshotRootRef = { i: g.id, p: done.segments, c: done.cells }
-        roots.push(ref)
-        totalCells += ref.c
-        totalBytes += bytesOfSegments(ref.p)
-        segmentsWritten += ref.p.length
+      /**
+       * 夹具路径也按窗口批：造格 → 一次查版本 → 回填。
+       * 与生产路径同一形状，否则「版本查询次数」在两边含义不同。
+       */
+      for (let w = 0; w < groups.length; w += SNAPSHOT_VERSION_WINDOW) {
+        const window = groups.slice(w, w + SNAPSHOT_VERSION_WINDOW)
+        const built: { id: string; groups: CellValue[][] }[] = []
+        const keys: string[] = []
+        for (const g of window) {
+          const cellGroups = await cellsOfEntries(g.entries, new Map())
+          built.push({ id: g.id, groups: cellGroups })
+          for (const cg of cellGroups) for (const c of cg) keys.push(c.key)
+        }
+        const versions = keys.length > 0 ? await this.book.versionsOf(keys) : new Map<string, CellVersion>()
+        for (const { id, groups: cellGroups } of built) {
+          const ref = await buildRoot(id, cellGroups, versions)
+          roots.push(ref)
+          totalCells += ref.c
+          totalBytes += bytesOfSegments(ref.p)
+          segmentsWritten += ref.p.length
+        }
       }
     }
 
@@ -1782,6 +1849,12 @@ const KEEP_SNAPSHOTS_PER_DEVICE = 2
 
 /** 快照读面的每页块数（`rootPage` 的 limit）；与首同步一致 */
 const SNAPSHOT_PAGE = 500
+
+/**
+ * **构建快照时一批查多少个 root 的版本**。取 32：一窗的键数（生产每 root 十几块、
+ * 每块 2-4 格）约几千，一次跨进程查得动；再大就把单次请求撑肥了。
+ */
+const SNAPSHOT_VERSION_WINDOW = 32
 
 /**
  * **快照分片的上传并发度**。取 8：与资产下载同档，写比读保守但快照分片较大

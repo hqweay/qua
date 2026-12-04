@@ -208,7 +208,10 @@ class MemoryBook implements SyncBookkeeping {
     }
     return out
   }
+  /** 版本查询次数与每次键数：用来断言「构建期按窗口批量」 */
+  versionCalls: number[] = []
   async versionsOf(keys: readonly string[]): Promise<Map<string, CellVersion>> {
+    this.versionCalls.push(keys.length)
     const out = new Map<string, CellVersion>()
     for (const k of keys) {
       const v = this.versions.get(k)
@@ -789,6 +792,28 @@ test('冷启动：同时在飞的分片请求有上限（不把对端打成限�
   await c.engine.bootstrap()
   assert.ok(remote.peakGets > 1, '必须真的并发（否则测不到上限）')
   assert.ok(remote.peakGets <= 8, `峰值并发 ${remote.peakGets} 超过了上限 8`)
+})
+
+test('快照构建：版本查询按窗口批量，不按 root/页逐次查', async () => {
+  /**
+   * `versionsOf` 在生产是一次跨进程读。逐 root 查 = 「root 数 × 一次 IPC」，
+   * 1M 库十万次，全在构建的串行路径上。判据：多个 root 只查一次（一个窗口内）。
+   *
+   * 窗口是 32 个 root；40 个 root ⇒ 2 次（32 + 8），而不是 40 次。
+   */
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forest = new BlockStore([])
+  const kb0 = new MemoryKb(forest)
+  kb0.tx((tx) => {
+    for (let i = 0; i < 40; i++) tx.insert(mkBlock(`root ${i}`, { created: 10 + i, modified: 10 + i }), null, i)
+  })
+  const book = new MemoryBook()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest, book })
+
+  book.versionCalls.length = 0
+  await a.engine.snapshot()
+  assert.equal(book.versionCalls.length, 2, `40 个 root 应按窗口查 2 次，实际 ${book.versionCalls.length} 次`)
 })
 
 test('快照：分片全部上传完才写 manifest（manifest 是提交记录）', async () => {

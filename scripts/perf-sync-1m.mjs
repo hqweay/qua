@@ -341,6 +341,7 @@ const t0 = performance.now()
 const first = await engine.snapshot()
 const firstMs = performance.now() - t0
 const firstPutBytes = store.putBytes
+const firstVersionCalls = book.vCalls ?? 0
 const firstPeak = mb(stats.peakRss - baseRss)
 const firstLive = mb(stats.peakLive - baseHeap)
 
@@ -422,7 +423,7 @@ const truncDeletes = store.deleteManyCalls
 /* ------------------------------------------------------------ 报告 */
 
 const rows = [
-  ['首份快照', `${first.segments} 分片 / ${first.cells} 格 / 明文 ${mb(first.bytes)}MB`, `${Math.round(firstMs)}ms`, `上传 ${mb(firstPutBytes)}MB（${(100 * firstPutBytes / first.bytes).toFixed(0)}%）· 峰值活堆 +${firstLive}MB`],
+  ['首份快照', `${first.segments} 分片 / ${first.cells} 格 / 明文 ${mb(first.bytes)}MB`, `${Math.round(firstMs)}ms`, `上传 ${mb(firstPutBytes)}MB（${(100 * firstPutBytes / first.bytes).toFixed(0)}%）· 版本查询 ${firstVersionCalls} · 峰值活堆 +${firstLive}MB`],
   ['manifest', `${+(manifestBytesLen/1024).toFixed(0)}KB`, '', `${firstManifest.roots.length} roots`],
   ['增量快照（1 个脏 root）', `rootPage ${stats.rootPages} 次 / 读 ${stats.blocksRead} 块`, `${Math.round(secondMs)}ms`, `PUT ${incrementalPuts} 分片`],
   ['冷启动（bootstrap）', `应用 ${cold.ops} op / ${cold.packs} 包 · lookup ${coldLib.stats.lookups} / apply ${coldLib.stats.applies}`, `${Math.round(coldMs)}ms`, `GET ${coldGets}（manifest ${coldManifestGets} + 分片 ${coldSegmentGets}）/ LIST ${coldLists} / 版本查询 ${coldVersionCalls}`],
