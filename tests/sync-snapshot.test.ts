@@ -780,7 +780,7 @@ test('冷启动：同时在飞的分片请求有上限（不把对端打成限�
   const forest = new BlockStore([])
   const kb0 = new MemoryKb(forest)
   kb0.tx((tx) => {
-    for (let i = 0; i < 40; i++) tx.insert(mkBlock(`root ${i}`, { created: 10 + i, modified: 10 + i }), null, i)
+    for (let i = 0; i < 80; i++) tx.insert(mkBlock(`root ${i}`, { created: 10 + i, modified: 10 + i }), null, i)
   })
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest })
   await a.engine.snapshot({ segmentBlocks: 1 })
@@ -790,8 +790,12 @@ test('冷启动：同时在飞的分片请求有上限（不把对端打成限�
   const coldForest = new BlockStore([])
   const c = device({ dev: 'dev-c', store: remote, rootKey, forest: coldForest })
   await c.engine.bootstrap()
-  assert.ok(remote.peakGets > 1, '必须真的并发（否则测不到上限）')
-  assert.ok(remote.peakGets <= 8, `峰值并发 ${remote.peakGets} 超过了上限 8`)
+  /**
+   * 两条一起钉：**用满**（峰值接近上限，证明不是退化成串行）与**不超**（上限真的生效）。
+   * 只钉「不超」的话，把上限调小或退化成串行都不会红。
+   */
+  assert.ok(remote.peakGets > 16, `必须真的并发到接近上限，实际峰值 ${remote.peakGets}`)
+  assert.ok(remote.peakGets <= 32, `峰值并发 ${remote.peakGets} 超过了上限 32`)
 })
 
 test('快照构建：版本查询按窗口批量，不按 root/页逐次查', async () => {
