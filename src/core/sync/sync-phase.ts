@@ -69,3 +69,53 @@ export function syncPhaseOf(facts: SyncFacts): SyncPhaseResult {
   }
   return { phase: 'ready', hint: null, canSync: true }
 }
+
+/* ------------------------------------------------------------ 一轮同步走哪条路 */
+
+/**
+ * **一轮同步的形态**（由事实推出，不靠 `if` 的交错）。
+ *
+ * 三种形态互斥且穷尽：
+ *
+ * ```
+ * restore     用户选了一份快照恢复（fork 出来的新库）⇒ 先应用它，再拉尾巴
+ * bootstrap   本地空库 / 刚加入已有库 ⇒ 先拉快照，不 push
+ * incremental 正常一轮 ⇒ push 本地脏格，再 pull 别人的包
+ * ```
+ *
+ * ## 为什么它要是一个推导，而不是散在 `runSyncOnce` 里的 `if`
+ *
+ * 三种形态的决定**分散在四个条件里**（`restoreRaw?.ok`、`joinPending`、
+ * `!hasSyncedBefore && blocks.length === 0`、否则增量），而且每个分支各自重复
+ * 「同步资产 → refresh → 清标记 → markSynced → return」这五步。改一处很容易漏掉
+ * 另一处（实测：restore 与 bootstrap 两支的资产同步是逐字重复的）。
+ *
+ * 推导出来之后，编排只剩「按形态跑那一条路」，加形态不可能忘记接线。
+ */
+export type SyncMode = 'restore' | 'bootstrap' | 'incremental'
+
+/** 推导所需的事实（每一项都由调用方从真实来源取，不由本函数去问） */
+export interface SyncModeFacts {
+  /** 主进程有没有「待恢复的快照」标记（用户点了恢复） */
+  restorePending: boolean
+  /** 主进程有没有「刚加入已有库」标记（这一轮必须 bootstrap，且不能 push） */
+  joinPending: boolean
+  /** 本进程这一轮之前同步过没有 */
+  syncedThisSession: boolean
+  /** 本地森林是不是空的（空 ⇒ 从没同步过，重放全部日志会很慢） */
+  localEmpty: boolean
+}
+
+/**
+ * **算这一轮该走哪条路**。
+ *
+ * 顺序即优先级：恢复是用户显式动作，压过一切；加入已有库次之（它必须 bootstrap
+ * 且禁止 push，否则会把本地「今天一行」当内容推上去覆盖远端）；最后才是「空库冷
+ * 启动」与「正常增量」。
+ */
+export function syncModeOf(facts: SyncModeFacts): SyncMode {
+  if (facts.restorePending) return 'restore'
+  if (facts.joinPending) return 'bootstrap'
+  if (!facts.syncedThisSession && facts.localEmpty) return 'bootstrap'
+  return 'incremental'
+}

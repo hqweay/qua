@@ -72,7 +72,7 @@ import { setupOwners } from './app/wiring/owners.ts'
 import { SearchFace, type SearchFaceDeps } from './ui/search/search-face.ts'
 import type { SettingsFaceDeps, SettingsUpdateStatus } from './ui/settings/settings-face.ts'
 import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
-import { syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
+import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
 import type { S3Values } from './core/sync/s3-config.ts'
 import { HlcClock } from './core/sync/hlc.ts'
@@ -1736,8 +1736,30 @@ async function runSyncOnce(): Promise<
      * 半途失败留下的只是已合并的格，不会被当成「恢复完成」。
      */
     const restoreRaw = (await bridge.syncRestorePending?.()) as { ok?: boolean; name?: unknown } | undefined
-    if (restoreRaw?.ok && typeof restoreRaw.name === 'string' && restoreRaw.name !== '') {
-      const boot = await engine.bootstrap({ name: restoreRaw.name })
+    const restoreName =
+      restoreRaw?.ok && typeof restoreRaw.name === 'string' && restoreRaw.name !== '' ? restoreRaw.name : null
+
+    /**
+     * **这一轮走哪条路由事实推出**（`syncModeOf`，纯函数、单测钉住），不在下面用
+     * 交错的 `if` 现判。三种形态的分支都要做同一串收尾（同步资产 → refresh → 清标记
+     * → markSynced → 返回），那是**一个函数的形状**，不是三个分支各抄一遍。
+     */
+    const mode = syncModeOf({
+      restorePending: restoreName !== null,
+      joinPending: syncStatusCache.joinPending === true,
+      syncedThisSession: hasSyncedBefore,
+      localEmpty: blocks.blocks.length === 0,
+    })
+
+    /**
+     * **bootstrap 家族的收尾**（restore 与 bootstrap 共用）。
+     *
+     * 为什么合成一个：两支原本逐字重复了「同步资产 → refresh → 清标记 → markSynced →
+     * 返回」五步，改一处漏另一处只是时间问题。差异只有两条（用哪份快照、清哪个标记），
+     * 进参数。
+     */
+    const finishBootstrap = async (boot: Awaited<ReturnType<typeof engine.bootstrap>>, clearMarker: () => Promise<void>) => {
+      // bootstrap 拉下的格可能带资产引用：这一轮就要把字节同步下来，不留到下次
       const bootRefs = assetRefsOfForest([...syncScope.values()], { isAssetProp: isAssetKindProp })
       const bootAssets = (await bridge.syncAssets?.(bootRefs)) as
         | { ok?: boolean; missing?: string[] }
@@ -1747,9 +1769,17 @@ async function runSyncOnce(): Promise<
       }
       if (boot.packs > 0 || boot.ops > 0) refreshAfterExternalWrite()
       hasSyncedBefore = true
-      await bridge.syncClearRestorePending?.()
+      await clearMarker()
       await bridge.syncMarkSynced?.(Date.now())
-      return { ok: true, packs: boot.packs + (boot.ops > 0 ? 1 : 0), conflicts: 0 }
+      // 快照里的格也是「云端内容」：只数 tail 包数会让「只拉到快照」的 join 被误报成空
+      return { ok: true as const, packs: boot.packs + (boot.ops > 0 ? 1 : 0), conflicts: 0 }
+    }
+
+    if (mode === 'restore') {
+      const boot = await engine.bootstrap({ name: restoreName! })
+      return await finishBootstrap(boot, async () => {
+        await bridge.syncClearRestorePending?.()
+      })
     }
     /**
      * **冷启动走 bootstrap**（快照 ＋ 尾巴），之后走 push/pull。
@@ -1761,7 +1791,7 @@ async function runSyncOnce(): Promise<
      * bootstrap（拉快照＋尾巴），且不能把本地内容 push 上去。标记由主进程落盘，
      * 中途退出后下次同步仍走这一支。
      */
-    if (syncStatusCache.joinPending || (!hasSyncedBefore && blocks.blocks.length === 0)) {
+    if (mode === 'bootstrap') {
       const boot = await engine.bootstrap()
       /**
        * **join 判据**：远端有日志却一个包都没拉到 ⇒ 不是「空桶首次」，是配置/钥匙不对
@@ -1771,23 +1801,12 @@ async function runSyncOnce(): Promise<
       if (syncStatusCache.joinPending && boot.remotePacks > 0 && boot.packs === 0 && !boot.snapshot) {
         return { ok: false, reason: 'join-nothing-pulled' }
       }
-      // bootstrap 拉下的格可能带资产引用：这一轮就要把字节同步下来，不留到下次
-      const bootRefs = assetRefsOfForest([...syncScope.values()], { isAssetProp: isAssetKindProp })
-      const bootAssets = (await bridge.syncAssets?.(bootRefs)) as
-        | { ok?: boolean; missing?: string[] }
-        | undefined
-      if (bootAssets?.ok && bootAssets.missing && bootAssets.missing.length > 0) {
-        app.toast(t('ui.sync.assetsMissing', { n: String(bootAssets.missing.length) }), 'warn')
-      }
-      if (boot.packs > 0 || boot.ops > 0) refreshAfterExternalWrite()
-      hasSyncedBefore = true
-      if (syncStatusCache.joinPending) {
-        await bridge.syncClearJoinPending?.()
-        syncStatusCache.joinPending = false
-      }
-      await bridge.syncMarkSynced?.(Date.now())
-      // 快照里的格也是「云端内容」：只数 tail 包数会让「只拉到快照」的 join 被误报成空
-      return { ok: true, packs: boot.packs + (boot.ops > 0 ? 1 : 0), conflicts: 0 }
+      return await finishBootstrap(boot, async () => {
+        if (syncStatusCache.joinPending) {
+          await bridge.syncClearJoinPending?.()
+          syncStatusCache.joinPending = false
+        }
+      })
     }
     hasSyncedBefore = true
     /**

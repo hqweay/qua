@@ -7,7 +7,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { syncPhaseOf, type SyncFacts } from '../src/core/sync/sync-phase.ts'
+import { syncModeOf, syncPhaseOf, type SyncFacts } from '../src/core/sync/sync-phase.ts'
 
 const base: SyncFacts = {
   hasS3Config: true,
@@ -59,4 +59,45 @@ test('顺序：没配 S3 时，即使也没钥匙，先说「填 S3」', () => {
 test('顺序：S3 不全时，即使也没钥匙，先说「补全 S3」', () => {
   const r = syncPhaseOf({ hasS3Config: true, s3Complete: false, hasKeyState: false, unlocked: false })
   assert.equal(r.phase, 's3-incomplete', '钥匙晚于桶配置 —— 否则用户填完钥匙才发现桶填错了')
+})
+
+/* ------------------------------------------------------------ 一轮走哪条路 */
+
+test('syncModeOf：恢复压过一切（用户显式动作）', () => {
+  assert.equal(
+    syncModeOf({ restorePending: true, joinPending: true, syncedThisSession: false, localEmpty: true }),
+    'restore',
+  )
+})
+
+test('syncModeOf：加入已有库压过空库冷启动（都必须 bootstrap，但不能 push）', () => {
+  assert.equal(
+    syncModeOf({ restorePending: false, joinPending: true, syncedThisSession: false, localEmpty: true }),
+    'bootstrap',
+  )
+})
+
+test('syncModeOf：本会话第一次且本地空 ⇒ 冷启动', () => {
+  assert.equal(
+    syncModeOf({ restorePending: false, joinPending: false, syncedThisSession: false, localEmpty: true }),
+    'bootstrap',
+  )
+})
+
+test('syncModeOf：本会话同步过 ⇒ 增量（即使库此刻是空的，也不该重新 bootstrap）', () => {
+  /**
+   * 判据是「**这一轮之前**同步过没有」，不是「库空不空」：同步过又变空（用户清空）
+   * 仍走增量——重新 bootstrap 会把远端内容拉回来，等于撤销用户的清空。
+   */
+  assert.equal(
+    syncModeOf({ restorePending: false, joinPending: false, syncedThisSession: true, localEmpty: true }),
+    'incremental',
+  )
+})
+
+test('syncModeOf：本地非空 ⇒ 增量（冷启动判据是空库，不是「没同步过」）', () => {
+  assert.equal(
+    syncModeOf({ restorePending: false, joinPending: false, syncedThisSession: false, localEmpty: false }),
+    'incremental',
+  )
 })
