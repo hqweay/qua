@@ -28,7 +28,7 @@ import {
 } from '../src/core/sync/engine.ts'
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
-import { coveredBy, mergeCoverage, parseSnapshotName, shouldSnapshot, snapshotAged } from '../src/core/sync/snapshot.ts'
+import { mergeCoverage, snapshotAged } from '../src/core/sync/snapshot.ts'
 import { parseManifestName } from '../src/core/sync/snapshot-v2.ts'
 import { deriveSubkeys, initCrypto, newRootKey, open, sealContent, sealUnique } from '../electron/sync/envelope.ts'
 import { blockPageOf, pushAll, rootPageOf, rootsOf } from './sync-fixtures.ts'
@@ -273,18 +273,10 @@ function device(args: {
 
 /* ------------------------------------------------------------ 纯函数判据 */
 
-test('coveredBy：只按 cur 判覆盖；宽限期由快照年龄判', () => {
-  const packs = [
-    { dev: 'a', seq: 1 },
-    { dev: 'a', seq: 5 },
-    { dev: 'b', seq: 3 },
-  ]
+test('snapshotAged：宽限期内不删，过了才可删', () => {
   const snap = { dev: 'a', seq: 10, cur: { a: 5, b: 2 }, at: 1000 }
-  // a:1 与 a:5 被覆盖；b:3 没被覆盖（cur.b = 2 < 3）
-  assert.deepEqual(coveredBy(packs, snap.cur).map((p) => `${p.dev}:${p.seq}`).sort(), ['a:1', 'a:5'])
-  // 宽限期内（now - at = 100）⇒ 不删；超过 ⇒ 可删
-  assert.equal(snapshotAged(snap, { now: 1100, graceMs: 1000 }), false)
-  assert.equal(snapshotAged(snap, { now: 100_000, graceMs: 1000 }), true)
+  assert.equal(snapshotAged(snap, { now: 1100, graceMs: 1000 }), false, '宽限期内（now - at = 100）')
+  assert.equal(snapshotAged(snap, { now: 100_000, graceMs: 1000 }), true, '超过宽限期')
 })
 
 test('截断：不读包体 —— 包的 at 不参与判据，请求只有 manifest/列举/批量删', async () => {
@@ -315,18 +307,6 @@ test('mergeCoverage：多个快照取每设备最大（不能只信最新那个�
     { dev: 'b', seq: 20, cur: { a: 2, b: 20 }, at: 2 },
   ])
   assert.deepEqual(merged, { a: 10, b: 20 }, '并集才是我确实见过的完整证据')
-})
-
-test('parseSnapshotName：只认 snapshots/ 一层', () => {
-  assert.deepEqual(parseSnapshotName('snapshots/a/000000000003'), { dev: 'a', seq: 3 })
-  assert.equal(parseSnapshotName('logs/a/000000000003'), null)
-  assert.equal(parseSnapshotName('snapshots/a/3'), null)
-})
-
-test('shouldSnapshot：日志比快照小 ⇒ 不拍', () => {
-  assert.equal(shouldSnapshot({ logBytes: 100, snapshotBytes: 1000, packsSinceSnapshot: 100 }), false)
-  assert.equal(shouldSnapshot({ logBytes: 10_000, snapshotBytes: 1000, packsSinceSnapshot: 3 }), false, '包太少')
-  assert.equal(shouldSnapshot({ logBytes: 10_000, snapshotBytes: 1000, packsSinceSnapshot: 20 }), true)
 })
 
 function nestedSeed(): BlockStore {
@@ -509,7 +489,7 @@ test('截断幂等：删两次结果相同', async () => {
 
 test('引擎累计自上次快照以来的包字节；快照之后归零', async () => {
   /**
-   * 这是 `shouldSnapshot` 的 `logBytes` 输入。它必须由引擎自己累计：
+   * 这是快照触发判据的 `logBytes` 输入。它必须由引擎自己累计：
    * 调用方只看得到「这轮推了几包」，看不到包多大；而为它加一个「列对象大小」的
    * 跨进程端口，成本远大于让引擎顺手记一笔（包在 `push` 里已经序列化好了）。
    */

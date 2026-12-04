@@ -177,7 +177,7 @@ export interface BookkeepingSnapshot {
   ownSeq(): number
   /** 本设备的 HLC 水位；重启后从它接上，慢时钟设备才不会永远判输 */
   hlc(): HlcState
-  /** 自上次快照以来推出去的明文包字节（跨引擎实例；`shouldSnapshot` 的输入） */
+  /** 自上次快照以来推出去的明文包字节（跨引擎实例；快照触发判据的输入） */
   logBytes(): number
   /** **全量 purge 墓碑**（本地已知的永久删除 id）：合并过滤 + 快照全量 */
   purged(): ReadonlySet<string>
@@ -687,7 +687,7 @@ export class SyncEngine {
   }
 
   /**
-   * **自上次快照以来推出去的日志字节数**（明文）——`shouldSnapshot` 的 `logBytes`。
+   * **自上次快照以来推出去的日志字节数**（明文）——快照触发判据的 `logBytes` 输入。
    *
    * 为什么是「这台机器自己推出去的」而不是「远端日志区总大小」：判据要回答的是
    * 「现在拍一份快照，能替掉多少要重放的东西」。本地这一路日志是**我**造成的增量，

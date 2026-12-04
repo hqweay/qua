@@ -152,7 +152,6 @@ export const EN4 = {
   'ui.sync.hint.locked': 'This library\'s key is not on this machine. Enter the recovery code to unlock.',
   'ui.sync.assetsMissing': '{n} asset(s) could not be fetched (shown as missing)',
   'ui.sync.conflictsFound': '{n} place(s) were changed on two devices; both versions are kept',
-  'ui.sync.snapshotSkipped': 'Library too large; no snapshot this time ({mb} MB). The log keeps growing; sync is unaffected',
   'ui.conflict.badgeTip': '{count} cell(s) have two versions; open to decide which to keep',
   'ui.conflict.title': 'Two devices changed the same cell',
   'ui.conflict.current': 'Current',
