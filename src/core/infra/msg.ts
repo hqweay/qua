@@ -1768,7 +1768,7 @@ export const MSG = {
   'ui.sync.snapshotHint': '快照是某一刻的整库基线：新设备不用重放整段日志。列表只读清单，不会下载内容。',
   'ui.sync.snapshotLabel': '名字（可选）',
   'ui.sync.snapshotTake': '立即快照',
-  'ui.sync.snapshotTaken': '快照已上传（{cells} 格 / {pages} 页）',
+  'ui.sync.snapshotTaken': '快照已上传（{cells} 格 / {segments} 个分片）',
   'ui.sync.snapshotTakeFailed': '快照失败：{reason}',
   'ui.sync.snapshotLoading': '正在读取快照…',
   'ui.sync.snapshotLoadFailed': '读不到快照列表：{reason}',

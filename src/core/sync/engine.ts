@@ -37,16 +37,18 @@ import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey, s
 import { cellsToOps, type LocalBlock } from './translate.ts'
 import { mergeCoverage, snapshotAged, type SnapshotCoverage } from './snapshot.ts'
 import {
+  encodeCell,
   manifestName,
-  PAGE_TARGET_CELLS,
+  SEGMENT_OVERHEAD,
+  SEGMENT_TARGET_BLOCKS,
   parseManifest,
   parseManifestName,
-  parsePage,
+  parseSegment,
+  serializeEncodedSegment,
   serializeManifest,
-  serializePage,
   SNAPSHOT_FORMAT,
   type SnapshotManifest,
-  type SnapshotRoot,
+  type SnapshotRootRef,
 } from './snapshot-v2.ts'
 
 /* ------------------------------------------------------------ 端口 */
@@ -164,7 +166,7 @@ export interface SyncBookkeeping {
    *
    * `roots` 是自上次成功快照以来变过的顶层 root；`all` 表示必须全量
    * （整份替换／远端世代切换）。缺省（测试夹具）⇒ 引擎按「全量」处理，
-   * 保证不会拿旧页拼出一份不完整的快照。
+   * 保证不会拿旧分片拼出一份不完整的快照。
    */
   snapshotState?(): Promise<{ roots: readonly string[]; all: boolean }>
 }
@@ -326,15 +328,16 @@ export interface PushResult {
   purged?: number
 }
 
-/** 一次快照的结果：manifest 名字、页数、格数与明文字节数 */
+/** 一次快照的结果：manifest 名字、分片数、格数与明文字节数 */
 export interface SnapshotResult {
   name: string
-  pages: number
+  /** 写出的分片数（一个 root 至少一片；大 root 按块数拆多片） */
+  segments: number
   cells: number
   bytes: number
 }
 
-/** 远端已有一份快照的读数（「快照列表」；只来自 manifest，不碰页） */
+/** 远端已有一份快照的读数（「快照列表」；只来自 manifest，不碰分片） */
 export interface SnapshotInfo {
   /** manifest 的对象名（恢复时原样传回 `bootstrap({ name })`） */
   name: string
@@ -346,7 +349,8 @@ export interface SnapshotInfo {
   label: string | null
   cells: number
   bytes: number
-  pages: number
+  /** 分片数（一个 root 至少一片） */
+  segments: number
 }
 
 /** 一次 pull 的结果 */
@@ -841,7 +845,7 @@ export class SyncEngine {
     opts: { recordCtx?: boolean } = {},
   ): Promise<{ ops: number; conflicts: Map<string, CellValue[]> }> {
     if (prefetch) await this.lib.ensure(idsTouchedByPack(pack))
-    // 快照页不是包：不记 `(dev,seq)` 的 ctx（页共用 manifest 的 dev/seq，记了会互相覆盖）
+    // 快照分片不是包：不记 `(dev,seq)` 的 ctx（分片共用 manifest 的 dev/seq，记了会互相覆盖）
     if (opts.recordCtx !== false) this.rememberPack(pack.dev, pack.seq, pack.cur)
 
     /**
@@ -941,7 +945,7 @@ export class SyncEngine {
      * **本地全是基线格时不查**（`versions.size === 0`）：
      * 每格只有一个真实候选（远端那一份），因果判不出也改不了结果；本地那份是
      * `ANCIENT`，按 HLC 必输、又已被 `baselineKeys` 排除在冲突之外。
-     * 冷启动（1M 块 ≈ 1000 页）因此不需要逐页查历史 carrier。
+     * 冷启动（1M 块 ≈ 1000 个分片）因此不需要逐片查历史 carrier。
      */
     const ctxs = asked.length > 0 && versions.size > 0 ? await this.book.ctxsOf(asked) : new Map<string, PackCtx>()
 
@@ -1039,147 +1043,191 @@ export class SyncEngine {
   /* ------------------------------------------------------------ 快照与截断 */
 
   /**
-   * **上传一份 v2 快照**（manifest ＋ 内容寻址页）。
+   * **上传一份快照**（manifest ＋ 内容寻址分片）。
    *
-   * 页按结构序切、**不跨 root、不拆块**：见到顶层块就开新 root；每块的全部格进同一页
-   * （genesis 的 place 格不能与它的其它格分家）。页内容是确定性的，页名内容寻址 ⇒
-   * 跨快照去重、失败重试跳过已传页。
+   * ## 形状（推导见 `snapshot-v2.ts` 头注）
    *
-   * **版本必须忠实**：每一格用簿记里记的真实版本，只有从没同步过的格才用 `fallback`。
+   * **分片永远不跨 root**：root 是失效单位，一片装多个 root 会让每次快照按「每片几个
+   * root」放大上传量。一个 root 按块数切成若干分片——正文编辑不改块数 ⇒ 分片边界稳定
+   * ⇒ 内容寻址的分片名不变 ⇒ 只重传真正变了的那一片。
    *
-   * 写入顺序：页先、manifest 最后；**不删日志**——截断是单独一步（`truncate`）。
+   * ## 增量
+   *
+   * 脏 root 重建；干净 root 直接复制上一份**本设备** manifest 的分片名（不读、不序列化、
+   * 不上传）。为什么必须是本设备的 manifest：别的设备的快照可能含本机还没拉到的格，
+   * 复用它会把「本机没见过的状态」写进本机快照。
+   *
+   * ## 不变量
+   *
+   * - 分片内容确定：root 内结构序（父先于子），块不可拆（place 格不能与其它格分家）；
+   * - 版本必须忠实：用簿记里的真实版本，只有从没同步过的格才用 `fallback`；
+   * - 分片先写、manifest 最后写；不删日志（截断是单独一步）。
    */
   async snapshot(
     fallback: CellVersion,
-    opts: { pageCells?: number; label?: string; ack?: { dirtySeq?: number; finishFull?: boolean }; onBlocks?: (hit: readonly Block[]) => void } = {},
+    opts: { segmentBlocks?: number; label?: string; ack?: { dirtySeq?: number; finishFull?: boolean }; onBlocks?: (hit: readonly Block[]) => void } = {},
   ): Promise<SnapshotResult> {
     const snap = await this.bookSnapshot()
     const seq = this.nextSeq
     const cur = this.fullCursors(snap)
-    const target = Math.max(1, opts.pageCells ?? PAGE_TARGET_CELLS)
-    /** 已经存在的页名（`blobs/` 与资产共用）：内容寻址 ⇒ 已传过的不再 PUT */
-    const known = new Set(await this.store.list('blobs/'))
-    const roots: SnapshotRoot[] = []
-    let root: SnapshotRoot | null = null
-    let pageCells: CellValue[] = []
-    let pages = 0
+    const segmentBlocks = Math.max(1, opts.segmentBlocks ?? SEGMENT_TARGET_BLOCKS)
+    let segmentsWritten = 0
     let totalCells = 0
     let totalBytes = 0
-    const flushPage = async (): Promise<void> => {
-      if (pageCells.length === 0) return
-      if (!root) throw new Error('sync: snapshot page outside a root')
-      const plain = serializePage(pageCells)
+
+    const state = (await this.book.snapshotState?.()) ?? { roots: [], all: true }
+    const dirty = new Set(state.roots)
+    const prev = state.all ? null : await this.previousManifest()
+    /**
+     * **已知分片名只取上一份本设备 manifest 的分片**，不 LIST `segments/`。
+     *
+     * 为什么：LIST 是「边界成本绑库体量」的那一类动作（1M 库十万个对象、上百个
+     * 请求、几十 MB 临时数组），换来的只是「跳过重传若干未变分片」。内容寻址意味着
+     * 重复 PUT 同一份字节是幂等的（同名同内容），所以漏判只会多传一片，不会错。
+     * 上一份 manifest 恰好就是「本机已经写过的分片」的精确集合。
+     */
+    const known = new Set<string>()
+    for (const r of prev?.roots ?? []) for (const name of r.p) known.add(`segments/${name}`)
+
+    /** 写一个分片（已传过的同名分片跳过 PUT）；返回分片名与明文字节数 */
+    const putSegment = async (parts: readonly string[], _cells: number): Promise<{ name: string; bytes: number }> => {
+      const plain = serializeEncodedSegment(parts)
       const sealed = await this.sealer.sealContent('blob', this.opts.epoch, plain)
-      const name = `blobs/${sealed.name}`
+      const name = `segments/${sealed.name}`
       if (!known.has(name)) {
         await this.store.put(name, sealed.bytes)
         known.add(name)
       }
-      root.pages.push({ name: sealed.name, cells: pageCells.length, bytes: plain.length })
-      totalCells += pageCells.length
-      totalBytes += plain.length
-      pages++
-      pageCells = []
-    }
-
-    let lastId: string | null = null
-    const closeRoot = (): void => {
-      if (!root) return
-      if (lastId !== null) root.last = lastId
-      roots.push(root)
-      root = null
-    }
-    /** 一页块的格与版本（一批读）；版本只来自簿记，缺的才用 `fallback` */
-    const addEntries = async (entries: readonly SyncBlockEntry[]): Promise<void> => {
-      if (entries.length === 0) return
-      opts.onBlocks?.(entries.map((e) => e.block))
-      const cellsByBlock = new Map<string, CellValue[]>()
-      const keys: string[] = []
-      for (const e of entries) {
-        const cells = cellsOfBlock(e.block, fallback, undefined, undefined, e.place)
-        cellsByBlock.set(e.block.id, cells)
-        for (const c of cells) keys.push(c.key)
-      }
-      const versions = await this.book.versionsOf(keys)
-      for (const e of entries) {
-        lastId = e.block.id
-        for (const c of cellsByBlock.get(e.block.id) ?? []) {
-          const knownV = this.versionDelta.get(c.key) ?? versions.get(c.key)
-          pageCells.push(knownV ? { ...c, v: knownV } : c)
-        }
-        // **只在块边界 flush**：一块的格永远在同一页（place 格与其它格不能分家）
-        if (pageCells.length >= target) await flushPage()
-      }
+      return { name: sealed.name, bytes: plain.length }
     }
 
     /**
-     * **增量**：只读脏 root；干净 root 直接复制上一份**本设备** manifest 的页名。
+     * **一个 root 的分片装配器**：按块数切片，块不可拆。
      *
-     * 为什么必须是本设备的 manifest：别的设备的快照可能含本机还没拉到的格；
-     * 复用它会把「本机没见过的状态」写进本机快照。
-     *
-     * `roots/rootPage` 缺省（测试夹具）⇒ 退回 `blockPage` 全量；有它们时**首份快照也按 root
-     * 构建**（`prev === null` ⇒ 每个 root 都算脏，不读、也不复制页名）。
+     * 流式：读到一块就追加、到块边界才 flush——峰值内存 O(一个分片)，不是 O(root)。
+     * 边装边量字节（每格先编码、累加长度），不把候选分片整体序列化一遍。
      */
-    const state = (await this.book.snapshotState?.()) ?? { roots: [], all: true }
-    const dirty = new Set(state.roots)
-    const prev = state.all ? null : await this.previousManifest()
-    const prevByRoot = new Map((prev?.roots ?? []).map((r) => [r.id, r]))
+    const newRootSegments = () => {
+      const names: string[] = []
+      let parts: string[] = []
+      let bytes = SEGMENT_OVERHEAD
+      let cells = 0
+      let blocks = 0
+      let rootCells = 0
+      let rootBytes = 0
+      const flush = async (): Promise<void> => {
+        if (parts.length === 0) return
+        const page = await putSegment(parts, cells)
+        names.push(page.name)
+        rootCells += cells
+        rootBytes += page.bytes
+        parts = []
+        bytes = SEGMENT_OVERHEAD
+        cells = 0
+        blocks = 0
+      }
+      return {
+        /** 一块的全部格（原子：绝不跨片） */
+        async addBlock(cellList: readonly CellValue[]): Promise<void> {
+          if (cellList.length === 0) return
+          const encoded = cellList.map(encodeCell)
+          let add = 0
+          for (const e of encoded) add += e.length
+          // 块数到预算就换分片；块永远不拆（即使单块超过预算）
+          if (blocks > 0 && blocks + 1 > segmentBlocks) await flush()
+          // 格之间的逗号：分片里已有格时每格前一个；空分片时块内格之间
+          const sep = parts.length > 0 ? encoded.length : encoded.length - 1
+          for (const e of encoded) parts.push(e)
+          bytes += add + sep
+          cells += encoded.length
+          blocks++
+        },
+        async finish(): Promise<{ names: string[]; cells: number; bytes: number }> {
+          await flush()
+          return { names, cells: rootCells, bytes: rootBytes }
+        },
+      }
+    }
+
+    /** 一批块 → 各自的格（版本只来自簿记，缺的才用 `fallback`） */
+    const cellsOfEntries = async (entries: readonly SyncBlockEntry[]): Promise<CellValue[][]> => {
+      if (entries.length === 0) return []
+      opts.onBlocks?.(entries.map((e) => e.block))
+      const groups = entries.map((e) => cellsOfBlock(e.block, fallback, undefined, undefined, e.place))
+      const keys: string[] = []
+      for (const g of groups) for (const c of g) keys.push(c.key)
+      const versions = await this.book.versionsOf(keys)
+      return groups.map((g) =>
+        g.map((c) => {
+          const knownV = this.versionDelta.get(c.key) ?? versions.get(c.key)
+          return knownV ? { ...c, v: knownV } : c
+        }),
+      )
+    }
+
+    /** 一个 root 的全部块（结构序：父先于子）流进它的分片装配器 */
+    const buildRoot = async (id: string): Promise<SnapshotRootRef> => {
+      const sink = newRootSegments()
+      let after: string | null = null
+      for (;;) {
+        const page = await this.lib.rootPage!(id, after, SNAPSHOT_PAGE)
+        for (const cells of await cellsOfEntries(page.entries)) await sink.addBlock(cells)
+        after = page.next
+        if (after === null) break
+      }
+      const done = await sink.finish()
+      return { i: id, p: done.names, c: done.cells, z: done.bytes }
+    }
+
+    /** 只有分片预算没变的上一份 manifest 才能复用（预算变了分片边界全变） */
+    const prevByRoot = new Map((prev !== null && prev.segmentBlocks === segmentBlocks ? prev.roots : []).map((r) => [r.i, r]))
+    const roots: SnapshotRootRef[] = []
+
     if (this.lib.roots !== undefined && this.lib.rootPage !== undefined) {
       for (const id of await this.lib.roots()) {
-        const p = prevByRoot.get(id)
-        if (p !== undefined && !dirty.has(id) && typeof p.last === 'string' && p.last !== '' && p.pages.length > 0) {
-          const pagesCopy = p.pages.map((x) => ({ ...x }))
-          roots.push({ id, last: p.last, pages: pagesCopy })
-          for (const x of pagesCopy) {
-            totalCells += x.cells
-            totalBytes += x.bytes
-            pages++
-          }
+        const old = prevByRoot.get(id)
+        if (old !== undefined && !dirty.has(id) && old.p.length > 0) {
+          // 干净 root：只复制分片名（不读、不序列化、不上传）
+          roots.push({ i: id, p: [...old.p], c: old.c, z: old.z })
+          totalCells += old.c
+          totalBytes += old.z
+          segmentsWritten += old.p.length
           continue
         }
-        root = { id, pages: [] }
-        lastId = null
-        let after: string | null = null
-        for (;;) {
-          const page = await this.lib.rootPage(id, after, SNAPSHOT_PAGE)
-          await addEntries(page.entries)
-          after = page.next
-          if (after === null) break
-        }
-        await flushPage()
-        closeRoot()
+        const built = await buildRoot(id)
+        roots.push(built)
+        totalCells += built.c
+        totalBytes += built.z
+        segmentsWritten += built.p.length
       }
     } else {
+      /**
+       * **测试夹具**：没有「按 root 分页」的读面，退回单趟结构序扫描。
+       * 内存 O(库)——生产装配永远给 `roots`／`rootPage`，走上面的路径。
+       */
+      const all: SyncBlockEntry[] = []
       let after: string | null = null
       do {
         const page = await this.lib.blockPage(after, SNAPSHOT_PAGE)
-        let group: SyncBlockEntry[] = []
-        for (const e of page.entries) {
-          /**
-           * **结构序是 DFS ⇒ 见到顶层块就开新 root**。页永远不跨 root：
-           * 一个 root 的改动只影响它自己的页（增量重建的单位）。
-           */
-          if (e.place.parent === null) {
-            if (group.length > 0) {
-              await addEntries(group)
-              group = []
-            }
-            await flushPage()
-            closeRoot()
-            root = { id: e.block.id, pages: [] }
-            lastId = null
-          } else if (!root) {
-            // 全量扫描必然从顶层块开始；走到这里说明装配层给的不是 DFS 序
-            throw new Error(`sync: snapshot order is not root-first (${e.block.id})`)
-          }
-          group.push(e)
-        }
-        if (group.length > 0) await addEntries(group)
+        all.push(...page.entries)
         after = page.next
       } while (after !== null)
-      await flushPage()
-      closeRoot()
+      const groups: { id: string; entries: SyncBlockEntry[] }[] = []
+      for (const e of all) {
+        if (e.place.parent === null) groups.push({ id: e.block.id, entries: [e] })
+        else if (groups.length === 0) throw new Error(`sync: snapshot order is not root-first (${e.block.id})`)
+        else groups[groups.length - 1]!.entries.push(e)
+      }
+      for (const g of groups) {
+        const sink = newRootSegments()
+        for (const cells of await cellsOfEntries(g.entries)) await sink.addBlock(cells)
+        const done = await sink.finish()
+        const ref: SnapshotRootRef = { i: g.id, p: done.names, c: done.cells, z: done.bytes }
+        roots.push(ref)
+        totalCells += ref.c
+        totalBytes += ref.z
+        segmentsWritten += ref.p.length
+      }
     }
 
     const allPurged = [...snap.purged()].sort()
@@ -1191,6 +1239,7 @@ export class SyncEngine {
       at: this.opts.now(),
       schema: this.opts.schema,
       cur,
+      segmentBlocks,
       roots,
       totalCells,
       totalBytes,
@@ -1216,13 +1265,13 @@ export class SyncEngine {
     if (opts.ack?.dirtySeq !== undefined) this.delta.dirtyAck = opts.ack.dirtySeq
     if (opts.ack?.finishFull === true) this.delta.finishFull = true
     await this.commit()
-    return { name, pages, cells: totalCells, bytes: totalBytes }
+    return { name, segments: segmentsWritten, cells: totalCells, bytes: totalBytes }
   }
 
   /**
    * **列远端已有的快照**（新 → 旧）：manifest 的名字、时刻、标签与体量。
    *
-   * 只读 manifest（几十 KB），不碰页与包——用户点开「快照」不该触发一次 1GB 下载。
+   * 只读 manifest（几十 KB），不碰分片与包——用户点开「快照」不该触发一次 1GB 下载。
    * 解不开/坏 manifest 跳过：它不能用于恢复，列出来只会让用户选到一条死路。
    */
   async snapshots(): Promise<SnapshotInfo[]> {
@@ -1243,7 +1292,7 @@ export class SyncEngine {
         label: typeof m.label === 'string' && m.label !== '' ? m.label : null,
         cells: m.totalCells,
         bytes: m.totalBytes,
-        pages: m.roots.reduce((n, r) => n + r.pages.length, 0),
+        segments: m.roots.reduce((n, r) => n + r.p.length, 0),
       })
     }
     return out.sort((a, b) => b.at - a.at)
@@ -1252,8 +1301,8 @@ export class SyncEngine {
   /**
    * **删掉一份快照的 manifest**（用户显式动作）。
    *
-   * 只删 manifest，不删页：页是内容寻址的、与资产共用命名空间，且别的快照可能引用
-   * 同一份页。没有 manifest 的页只是垃圾，由页 GC（可达集）统一收——在这里逐页删
+   * 只删 manifest，不删分片：分片是内容寻址的，且别的快照可能引用同一份分片。
+   * 没有 manifest 的分片只是垃圾，由分片 GC（可达集）统一收——在这里逐个删
    * 会把「另一份快照还引用着它」的那一份拆坏，而那要读所有 manifest 才算得清。
    *
    * 删完这份快照就不再是基线：它不再覆盖任何日志包（截断会保守地保留），
@@ -1314,10 +1363,10 @@ export class SyncEngine {
   }
 
   /**
-   * **冷启动**：拉最新的 v2 快照（manifest ＋ 页）应用，再补各设备的尾巴。
+   * **冷启动**：拉最新的快照（manifest ＋ 分片）应用，再补各设备的尾巴。
    *
    * 快照按 `at` 选（名字按设备分目录，字典序最大的 dev 可能是一台慢机器的旧快照）。
-   * 页必须完整：缺页／解不开 ⇒ 抛错，让这一轮失败可见——半份快照不能当基线。
+   * 分片必须完整：缺片／解不开 ⇒ 抛错，让这一轮失败可见——半份快照不能当基线。
    *
    * `opts.name` 指定某一份 manifest（**恢复即 fork**：新库从用户选的那一时刻起）。
    * 指定的 manifest 不存在 ⇒ 抛错，不回退到最新——「恢复成功」不能变成一个别的状态。
@@ -1341,8 +1390,8 @@ export class SyncEngine {
     if (chosen !== null) {
       const m = chosen
       /**
-       * **快照清单带全量墓碑**：先把它落成 op（含本地后代级联），再读页。
-       * 页里的格若挂在已终结的父下，`filterPurgedCells` 会挡掉。
+       * **快照清单带全量墓碑**：先把它落成 op（含本地后代级联），再读分片。
+       * 分片里的格若挂在已终结的父下，`filterPurgedCells` 会挡掉。
        */
       if (m.purged !== undefined && m.purged.length > 0) {
         await this.applyIncomingPurge(m.purged)
@@ -1351,24 +1400,67 @@ export class SyncEngine {
       if (m.purgePacks !== undefined && m.purgePacks.length > 0) {
         this.delta.purgePacks = [...(this.delta.purgePacks ?? []), ...m.purgePacks]
       }
-      for (const root of m.roots) {
-        for (const p of root.pages) {
-          const bytes = await this.store.get(`blobs/${p.name}`)
-          if (!bytes) throw new Error(`sync: snapshot page missing (${p.name})`)
-          const plain = await this.sealer.openContent('blob', this.opts.epoch, bytes, p.name)
-          const page = plain ? parsePage(plain) : null
-          if (!page) throw new Error(`sync: snapshot page unreadable (${p.name})`)
-          const versions = await this.book.versionsOf(page.cells.map((c) => c.key))
+      /**
+       * **取分片并发、应用按序**。
+       *
+       * 一个分片冷启动的成本有三段，彼此不依赖：网络 GET、解密、`parseSegment`（CPU），
+       * 以及按本地簿记查版本（IPC）。串着跑时三段互相等待，1M 库就是 10 万个往返
+       * 首尾相接；并行取分片只让「应用」保持顺序（父先于子，且 `applyPack` 改本地
+       * 状态，本来就不能并发）。
+       *
+       * **窗口按字节封顶，不按分片数**：分片体量由「一片装几块」决定（约 0.3–1MB），
+       * 按个数封顶会让窗口内存随分片大小漂（16 × 1MB 还行，100 片就爆）。
+       * 用 manifest 里现成的 `z`（每个 root 的明文字节）累加到 `BOOTSTRAP_BYTES`
+       * 为止，峰值内存就与分片大小无关。
+       *
+       * 分片序**就是**应用序：按 manifest 摊平后切窗口，不重排。
+       */
+      const segments: { name: string; bytes: number }[] = []
+      for (const root of m.roots) for (const name of root.p) segments.push({ name, bytes: root.z })
+      for (let i = 0; i < segments.length; ) {
+        const window: string[] = []
+        let bytes = 0
+        while (i < segments.length && (window.length === 0 || bytes + segments[i]!.bytes <= BOOTSTRAP_BYTES)) {
+          window.push(segments[i]!.name)
+          bytes += segments[i]!.bytes
+          i++
+        }
+        // 只做只读的取/解密/解析；任何一个分片坏掉都让整轮失败（半份快照不是基线）
+        const loaded = await Promise.all(
+          window.map(async (segmentName) => {
+            const bytes = await this.store.get(`segments/${segmentName}`)
+            if (!bytes) throw new Error(`sync: snapshot segment missing (${segmentName})`)
+            const plain = await this.sealer.openContent('blob', this.opts.epoch, bytes, segmentName)
+            const segment = plain ? parseSegment(plain) : null
+            if (!segment) throw new Error(`sync: snapshot segment unreadable (${segmentName})`)
+            return segment
+          }),
+        )
+        /**
+         * **版本查询按窗口批量**，不按分片。
+         *
+         * 每片一次 `versionsOf` 在生产是**一次跨进程 DB 查询**：10 万片就是 10 万次
+         * IPC 往返，而每次只问几十个键。窗口内一次问一批，成本降一个量级，
+         * 且与分片数脱钩（同一条纪律：边界成本不随库体量线性涨）。
+         *
+         * 传**整个窗口**的版本表给每个分片是安全的：`applyPack` 按 key 取，
+         * 而且本轮已写进 `versionDelta` 的版本优先级更高（`??` 左侧），不会读到旧值。
+         */
+        const windowKeys: string[] = []
+        for (const segment of loaded) for (const c of segment.cells) windowKeys.push(c.key)
+        const windowVersions = windowKeys.length > 0 ? await this.book.versionsOf(windowKeys) : new Map<string, CellVersion>()
+        // 应用必须按 manifest 序：块不可拆且父先于子
+        for (const segment of loaded) {
           const pack: Pack = {
             f: PACK_FORMAT,
             dev: m.dev,
             seq: m.seq,
             cur: m.cur,
-            cells: page.cells,
+            cells: segment.cells,
             schema: m.schema,
             at: m.at,
           }
-          ops += (await this.applyPack(pack, false, versions, { recordCtx: false })).ops
+          ops += (await this.applyPack(pack, false, windowVersions, { recordCtx: false })).ops
           usedSnapshot = true
         }
       }
@@ -1416,7 +1508,7 @@ export class SyncEngine {
     if (manifests.length === 0) return { deleted: [] }
 
     /**
-     * **覆盖证明只读 manifest**（小）：不下载任何页。
+     * **覆盖证明只读 manifest**（小）：不下载任何分片。
      * 1M 库的快照是 ~1GB；截断如果把它整份拉下来，光读面就退化成分钟级。
      */
     const coverage: SnapshotCoverage[] = []
@@ -1467,8 +1559,17 @@ export class SyncEngine {
  */
 const ANCIENT: CellVersion = { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }
 
-/** 快照分页的页大小（块数）；与首同步的页一致 */
+/** 快照读面的每页块数（`rootPage` 的 limit）；与首同步一致 */
 const SNAPSHOT_PAGE = 500
+
+/**
+ * **冷启动一个并行窗口的字节上限**（取完一块、按序应用一块）。
+ *
+ * 分片之间没有依赖，并行度直接决定新设备的等待时间；窗口同时决定峰值内存
+ * （窗口内每个分片的字节都要在场）。8MB 在 1MB 分片上是 8 个、在 0.3MB 分片上是
+ * 26 个，两种分布下峰值都封在 ~8MB 明文（加上解压/对象开销仍远低于一个分片预算）。
+ */
+const BOOTSTRAP_BYTES = 8 * 1024 * 1024
 
 /** 截断时单个 `DeleteObjects` 请求的上限（S3 协议固定 1000） */
 const DELETE_BATCH = 1000

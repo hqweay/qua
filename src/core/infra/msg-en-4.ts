@@ -131,7 +131,7 @@ export const EN4 = {
   'ui.sync.snapshotHint': 'A snapshot is the whole library at one moment, so a new device does not replay the entire log. Listing reads manifests only, never the content.',
   'ui.sync.snapshotLabel': 'Name (optional)',
   'ui.sync.snapshotTake': 'Snapshot now',
-  'ui.sync.snapshotTaken': 'Snapshot uploaded ({cells} cells / {pages} pages)',
+  'ui.sync.snapshotTaken': 'Snapshot uploaded ({cells} cells / {segments} segments)',
   'ui.sync.snapshotTakeFailed': 'Snapshot failed: {reason}',
   'ui.sync.snapshotLoading': 'Loading snapshots...',
   'ui.sync.snapshotLoadFailed': 'Could not read snapshots: {reason}',

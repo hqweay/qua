@@ -29,9 +29,9 @@ import {
 import { HlcClock } from '../src/core/sync/hlc.ts'
 import type { PackCtx } from '../src/core/sync/merge.ts'
 import { mergeCoverage, snapshotAged } from '../src/core/sync/snapshot.ts'
-import { parseManifestName } from '../src/core/sync/snapshot-v2.ts'
+import { parseManifest, parseManifestName } from '../src/core/sync/snapshot-v2.ts'
 import { deriveSubkeys, initCrypto, newRootKey, open, sealContent, sealUnique } from '../electron/sync/envelope.ts'
-import { blockPageOf, pushAll, rootPageOf, rootsOf } from './sync-fixtures.ts'
+import { allEntries, blockPageOf, pushAll, rootPageOf, rootsOf } from './sync-fixtures.ts'
 
 await initCrypto()
 
@@ -68,6 +68,10 @@ class MemoryStore implements RemoteStore {
     }
     return [...out].sort()
   }
+  /** 同步取回对象字节（测试断言用；`get` 是异步端口） */
+  getSync(name: string): Uint8Array | undefined {
+    return this.objects.get(name)
+  }
   names(): string[] {
     return [...this.objects.keys()].sort()
   }
@@ -99,6 +103,16 @@ function realSealer(rootKey: Uint8Array): Sealer {
       return r.ok ? r.plain : null
     },
   }
+}
+
+/** 读回一份快照 manifest（真加密：按 dev/seq 解） */
+function manifestOf(remote: MemoryStore, rootKey: Uint8Array, name: string) {
+  const meta = parseManifestName(name)!
+  const opened = open(deriveSubkeys(rootKey), 'snapshot', 1, remote.getSync(name)!, { dev: meta.dev, seq: meta.seq })
+  assert.equal(opened.ok, true)
+  const m = parseManifest((opened as { plain: Uint8Array }).plain)
+  assert.ok(m)
+  return m
 }
 
 /**
@@ -229,6 +243,7 @@ function localOf(store: BlockStore): LocalLibrary & { rootPageCalls: string[] } 
     },
     blockPage: blockPageOf(store),
     roots: async () => rootsOf(store),
+    blockCount: async () => allEntries(store).blockIds.length,
     rootPage: async (root, after, limit) => {
       rootPageCalls.push(root)
       return rootPageOf(store)(root, after, limit)
@@ -513,44 +528,133 @@ test('引擎累计自上次快照以来的包字节；快照之后归零', async
   assert.equal(a.engine.logBytesSinceLastSnapshot(), 0, '快照替掉了那段日志 ⇒ 累计归零')
 })
 
-/* ------------------------------------------------------------ v2 分页 */
+/* ------------------------------------------------------------ 切片（root → 分片） */
 
-test('v2 快照：分页上传；同一状态再快照只传 manifest（未变页不重传）', async () => {
+test('快照：一个 root 一个分片；同一状态再快照只传 manifest（未变分片不重传）', async () => {
   const remote = new MemoryStore()
   const rootKey = newRootKey()
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
 
-  const r1 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { pageCells: 2 })
-  assert.ok(r1.pages > 1, 'pageCells=2 必须切出多页')
+  const r1 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  assert.equal(r1.segments, 3, '3 个 root ⇒ 3 个分片（分片永不跨 root）')
   assert.ok(r1.cells > 0)
   assert.equal(remote.snaps().length, 1, 'manifest 已写')
-  assert.equal(parseManifestName(remote.snaps()[0]!) !== null, true)
+  const m1 = manifestOf(remote, rootKey, remote.snaps()[0]!)
+  assert.deepEqual(m1.roots.map((r) => r.i).sort(), ['b1', 'b2', 'tag1'], '清单按 root 列分片')
+  for (const r of m1.roots) assert.equal(r.p.length, 1, '小 root 一个分片')
 
   const putsAfterFirst = remote.puts
   a.lib.rootPageCalls.length = 0
-  const r2 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { pageCells: 2 })
+  const r2 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
   assert.deepEqual(a.lib.rootPageCalls, [], '同一状态一个 root 都不重建')
-  assert.equal(r2.pages, r1.pages, '同一状态页数相同')
-  const pagePuts = remote.puts - putsAfterFirst - 1 // 减去新 manifest
-  assert.equal(pagePuts, 0, '同一状态的所有页内容相同 ⇒ 一页都不重传')
-  assert.equal(remote.snaps().length, 2, 'manifest 每次都写（它是快照的身份）')
+  assert.equal(r2.segments, r1.segments)
+  assert.equal(remote.puts - putsAfterFirst - 1, 0, '同一状态所有分片字节相同 ⇒ 一片都不重传')
 })
 
-test('v2 快照：改一块只重传它所在的那一页', async () => {
+test('快照：改一块只重传它所在的 root 的那一个分片，其它 root 不读', async () => {
   const remote = new MemoryStore()
   const rootKey = newRootKey()
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
 
-  const r1 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { pageCells: 2 })
+  const r1 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
   const putsAfterFirst = remote.puts
   a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns('改一处'))))
   a.book.setSnapshotDirty(['b1'])
   a.lib.rootPageCalls.length = 0
-  const r2 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { pageCells: 2 })
-  assert.equal(r2.pages, r1.pages)
-  assert.deepEqual(a.lib.rootPageCalls, ['b1'], '只重建脏 root；干净的 root 不读')
-  const pagePuts = remote.puts - putsAfterFirst - 1
-  assert.equal(pagePuts, 1, '只有 b1 所在页变了 ⇒ 只传一页')
+  const r2 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
+  assert.equal(r2.segments, r1.segments)
+  assert.deepEqual(a.lib.rootPageCalls, ['b1'], '只重建脏 root；干净 root 一个块都不读')
+  assert.equal(remote.puts - putsAfterFirst - 1, 1, '只有 b1 那一片变了 ⇒ 只传一片')
+})
+
+test('快照：大 root 按块数拆子分片；块不跨片、父先于子、分片字节有界', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const root = { ...mkBlock('根', { created: 1, modified: 1 }), id: 'big', children: [] as unknown[] }
+  for (let i = 0; i < 12; i++) {
+    root.children.push({ ...mkBlock('子块正文'.repeat(40), { created: 2, modified: 2 }), id: 'big.' + String(i).padStart(2, '0'), children: [] })
+  }
+  const forest = new BlockStore([root] as never[])
+  normalizeOrds(forest.blocks)
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest })
+
+  // 13 块 / 每片 4 块 ⇒ 4 片
+  const r = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { segmentBlocks: 4 })
+  assert.equal(r.segments, 4, '13 块按 4 块/片 ⇒ 4 片')
+  const m = manifestOf(remote, rootKey, remote.snaps()[0]!)
+  assert.equal(m.roots.length, 1, '只有一个 root')
+  assert.equal(m.roots[0]!.p.length, 4, '该 root 4 片')
+
+  // 冷启动：分片按序应用后指纹相等（父先于子）
+  const forestC = new BlockStore([])
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: forestC })
+  await c.engine.bootstrap()
+  assert.equal(forestFingerprint(forestC.blocks), forestFingerprint(a.forest.blocks), '大 root 子分片冷启动完整')
+})
+
+test('快照：改大 root 内部一块，只重传它所在的子分片（块数边界稳定）', async () => {
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const root = { ...mkBlock('根', { created: 1, modified: 1 }), id: 'big', children: [] as unknown[] }
+  for (let i = 0; i < 12; i++) {
+    root.children.push({ ...mkBlock('子块正文'.repeat(40), { created: 2, modified: 2 }), id: 'big.' + String(i).padStart(2, '0'), children: [] })
+  }
+  const other = { ...mkBlock('另一个 root', { created: 3, modified: 3 }), id: 'other', children: [] }
+  const forest = new BlockStore([root, other] as never[])
+  normalizeOrds(forest.blocks)
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest })
+
+  const r1 = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { segmentBlocks: 4 })
+  assert.ok(r1.segments >= 5, '大 root 4 片 ＋ other 1 片')
+  const putsAfterFirst = remote.puts
+
+  // 改大 root 的最后一个子块；正文变长不影响块数 ⇒ 分片边界不漂
+  a.kb.tx((tx) => tx.patch('big.11', (blk) => writeBlockContent(blk, textRuns('改了而且更长'.repeat(20)))))
+  a.book.setSnapshotDirty(['big'])
+  a.lib.rootPageCalls.length = 0
+  await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { segmentBlocks: 4 })
+  assert.deepEqual(a.lib.rootPageCalls, ['big'], '只重读脏 root')
+  assert.equal(remote.puts - putsAfterFirst - 1, 1, '块数边界稳定 ⇒ 只有含改动那块的子分片变了，只传一片')
+})
+
+test('冷启动：版本查询按窗口批量，不按分片（边界成本不随分片数线性涨）', async () => {
+  /**
+   * 每片一次 `versionsOf` 在生产是**一次跨进程 DB 查询**：10 万分片就是 10 万次 IPC。
+   * 这条断言钉住「按窗口批量」——它不看性能，只看调用次数与分片数的关系。
+   */
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const roots: unknown[] = []
+  for (let i = 0; i < 40; i++) {
+    const root = { ...mkBlock(`根 ${i}`, { created: i + 1, modified: i + 1 }), id: `r${i}`, children: [] as unknown[] }
+    for (let k = 0; k < 3; k++) {
+      root.children.push({ ...mkBlock(`子 ${i}.${k}`, { created: 1, modified: 1 }), id: `r${i}.${k}`, children: [] })
+    }
+    roots.push(root)
+  }
+  const forest = new BlockStore(roots as never[])
+  normalizeOrds(forest.blocks)
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest })
+  const r = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 }, { segmentBlocks: 2 })
+  assert.ok(r.segments >= 40, '至少一个 root 一个分片')
+
+  // 冷启动的簿记只读：数 `versionsOf` 调用次数
+  const coldForest = new BlockStore([])
+  let versionCalls = 0
+  const coldBook = new MemoryBook()
+  const origVersionsOf = coldBook.versionsOf.bind(coldBook)
+  coldBook.versionsOf = async (keys: readonly string[]) => {
+    versionCalls++
+    return origVersionsOf(keys)
+  }
+  const c = device({ dev: 'dev-c', store: remote, rootKey, forest: coldForest, book: coldBook })
+  await c.engine.bootstrap()
+  assert.ok(versionCalls > 0, '确实查了版本')
+  assert.ok(
+    versionCalls < r.segments / 4,
+    `版本查询 ${versionCalls} 次，分片 ${r.segments} 个——应按窗口批量，而不是每片一次`,
+  )
+  assert.equal(forestFingerprint(coldForest.blocks), forestFingerprint(a.forest.blocks), '批量不影响结果')
 })
 
 test('bootstrap({ name })：从**指定的**那份 manifest 恢复，不回退到最新', async () => {
@@ -627,7 +731,7 @@ test('恢复之后的首推不重传整库：快照格的哈希已在簿记里',
 
   /**
    * **判据**：把整库当脏块推一遍，一个格都不该重发。
-   * 快照页应用时每格都记了值哈希；若漏记，恢复一个 1M 库就会把整库重传一遍。
+   * 快照分片应用时每格都记了值哈希；若漏记，恢复一个 1M 库就会把整库重传一遍。
    */
   const putsBefore = remote.puts
   const pushed = await pushAll(c.engine, c.forest, () => c.clock.tick())
@@ -635,20 +739,20 @@ test('恢复之后的首推不重传整库：快照格的哈希已在簿记里',
   assert.equal(remote.puts, putsBefore, '一个对象都不该上传')
 })
 
-test('deleteSnapshot：只删 manifest，页与其它快照不受影响', async () => {
+test('deleteSnapshot：只删 manifest，分片与其它快照不受影响', async () => {
   const remote = new MemoryStore()
   const rootKey = newRootKey()
   const a = device({ dev: 'dev-a', store: remote, rootKey, forest: seed() })
 
   const first = await a.engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
-  const pagesBefore = remote.names().filter((n) => n.startsWith('blobs/'))
-  assert.ok(pagesBefore.length > 0, '快照确实写了页（否则下面的断言是空的）')
+  const segmentsBefore = remote.names().filter((n) => n.startsWith('segments/'))
+  assert.ok(segmentsBefore.length > 0, '快照确实写了分片（否则下面的断言是空的）')
   await a.engine.deleteSnapshot(first.name)
   assert.equal(remote.snaps().includes(first.name), false, 'manifest 被删')
   assert.deepEqual(
-    remote.names().filter((n) => n.startsWith('blobs/')),
-    pagesBefore,
-    '页一个都不删（与资产共用命名空间；可达集 GC 才收得干净）',
+    remote.names().filter((n) => n.startsWith('segments/')),
+    segmentsBefore,
+    '分片一个都不删（别的快照可能引用同一份；可达集 GC 才收得干净）',
   )
   assert.deepEqual(await a.engine.snapshots(), [], '列表里不再出现它')
 

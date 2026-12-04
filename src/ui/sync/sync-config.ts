@@ -47,7 +47,7 @@ export interface SyncConfigDeps {
   /** 远端快照（新 → 旧）；没有就不画快照节 */
   snapshots?: () => Promise<{ ok: true; snapshots: SnapshotInfo[] } | { ok: false; reason: string }>
   /** 立即拍一份快照（装配层先同步一轮，再让引擎写 manifest） */
-  snapshotNow?: (label: string) => Promise<{ ok: true; cells: number; pages: number } | { ok: false; reason: string }>
+  snapshotNow?: (label: string) => Promise<{ ok: true; cells: number; segments: number } | { ok: false; reason: string }>
   /** 从一份快照恢复 = fork 一个新库（当前库不动） */
   forkSnapshot?: (snapshotName: string) => Promise<{ ok: true; libraryId: string } | { ok: false; reason: string }>
   /** 删掉一份远端快照（只删 manifest；页由页 GC 收） */
@@ -578,7 +578,7 @@ export class SyncConfigPanel {
         if (this.disposed) return
         if (!r) return
         if (r.ok) {
-          this.deps.toast?.(t('ui.sync.snapshotTaken', { cells: String(r.cells), pages: String(r.pages) }), 'ok')
+          this.deps.toast?.(t('ui.sync.snapshotTaken', { cells: String(r.cells), segments: String(r.segments) }), 'ok')
           // 列表重读（新快照排最前面）
           this.snapshotRows = null
           this.snapshotError = null

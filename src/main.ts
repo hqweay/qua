@@ -1956,7 +1956,7 @@ async function listSnapshots(): Promise<{ ok: true; snapshots: SnapshotInfo[] } 
  */
 async function snapshotNow(
   label: string,
-): Promise<{ ok: true; cells: number; pages: number } | { ok: false; reason: string }> {
+): Promise<{ ok: true; cells: number; segments: number } | { ok: false; reason: string }> {
   if (syncRuntime.busy) return { ok: false, reason: 'busy' }
   const bridge = LIBRARY_BRIDGE
   if (!bridge) return { ok: false, reason: 'no-bridge' }
@@ -1971,7 +1971,7 @@ async function snapshotNow(
       { hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 },
       label !== '' ? { label } : {},
     )
-    return { ok: true, cells: r.cells, pages: r.pages }
+    return { ok: true, cells: r.cells, segments: r.segments }
   } catch (err) {
     return { ok: false, reason: errText(err) }
   } finally {

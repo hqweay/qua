@@ -1,41 +1,63 @@
 /**
- * **v2 快照：manifest ＋ 内容寻址页**（纯函数，零 I/O）。
+ * **快照格式：manifest ＋ 内容寻址分片**（纯函数，零 I/O）。
  *
  * ## 一句话
  *
- * 快照 = 一份小的 manifest（身份、时刻、`cur`、root 列表、页引用）＋ 若干**内容寻址页**
- * （`blobs/<HMAC>`，与资产共用命名空间）。页先写、manifest 最后写——没有 manifest 的页
- * 只是垃圾，不会被当成基线。
+ * 快照 = 一份小的 manifest（身份、时刻、`cur`、root→分片引用）＋ 若干**内容寻址分片**
+ * （`segments/<HMAC>`）。分片先写、manifest 最后写——没有 manifest 的分片只是垃圾，
+ * 不会被当成基线。
  *
- * ## 为什么不是单对象
+ * 为什么用 `segments/` 而不是和资产共用 `blobs/`：资产去重靠「列出服务端已有的块名」，
+ * 若两者同前缀，这一步会顺带列出全库快照分片（1M 库十万条），边界成本重新绑上库体量。
+ * 一个前缀一个家族，各自的 LIST 只看见自己的对象。
  *
- * 1M 块 ≈ 6.3M 格 ≈ 1GB 明文。单对象要把整库格攒在内存、一次 `JSON.stringify`、
- * 一次加密、一次 PUT：峰值 5–6GB，1M 必 OOM；失败一次从头再来。分页把内存压到
- * O(页)，并让页可去重、可重试、可跳过（内容寻址名字相同 ⇒ 不必重传）。
+ * ## 为什么切分片（而不是单对象）
  *
- * ## 为什么页按 root 分组
+ * 1M 块 ≈ 4–6M 格 ≈ 0.5–1.6GB 明文。单对象要把整库格攒在内存、一次 `JSON.stringify`、
+ * 一次加密、一次 PUT：峰值 5–6GB，1M 必 OOM；失败一次从头再来。切分片把内存压到
+ * O(分片)，并让分片可去重、可重试、可跳过（内容寻址名字相同 ⇒ 不必重传）。
  *
- * 树里唯一稳定、自包含、天然父先于子的单位是**顶层 root 的子树**：一次改动只失效
- * 它所在的 root。构建时结构序已经是 DFS（root 先、后代随后），所以不需要额外查询：
- * 见到 `parent === null` 就开一个新 root，页永远不跨 root。
+ * ## 为什么分片不跨 root（也不合并 root）
  *
- * ## 页的字节必须确定
+ * 树的失效单位是**顶层 root**：一次编辑只脏它所在的 root（写路径记的就是 root）。
+ * 分片是传输单位，若一片装 m 个 root，一次快照要重传「含脏 root 的整片」——
+ * 设库 L 字节、分片 S 字节、一次快照周期脏 N 个 root，则上传量
  *
- * 页名由明文算（`sealContent`）。同一份格在两个快照里必须产出同一份字节，否则去重失效。
- * 所以：**保持构建器的 DFS 结构序（父先于子）**、对象的键排序、`undefined` 值**省略**
- * （与 JSON 语义一致，读回时按「没有 value」解析成 `undefined`）。别按格地址排序——
- * 那会把子块排到父块前面，收端 genesis 找不到父。
+ *     C = L·(1 − e^(−N·S/L)) ≈ m × 脏数据量
+ *
+ * **放大倍数恒等于「每片装几个 root」**。这是对每一次写入永久抽的税；合并唯一的好处
+ * 是冷启动 GET 少 m 倍，那是一次性事件。⇒ **不合并**：分片永远不跨 root，上传放大恒为 1×。
+ * 代价（诚实登记）：对象数 ≈ root 数；「一篇笔记一个 root」的 1M 块 = 10 万 root ⇒ 10 万对象、
+ * manifest ~7MB、冷启动 10 万 GET（并行取分片把它压到一个可接受的一次性等待）。
+ *
+ * ## 为什么分片内按「块数」切
+ *
+ * 正文编辑不改变块数 ⇒ 分片边界稳定 ⇒ 内容寻址的分片名不变 ⇒ 只重传真正变了的那一片。
+ * 按字节切会让正文长几十字节就推走后续所有分片的边界，等于重传整个 root。
+ * 代价是分片字节随文字密度浮动（500 块 ≈ 0.31MB 短笔记 / 0.82MB 长文本）——有界即可。
+ *
+ * ## 分片的字节必须确定
+ *
+ * 分片名由明文算（`sealContent`）。同一份格在两个快照里必须产出同一份字节，否则去重失效。
+ * 所以：**root 内保持结构序（父先于子）**、对象的键排序、`undefined` 值**省略**
+ * （与 JSON 语义一致，读回时按「没有 value」解析成 `undefined`）。
+ * 别按格地址排序——那会把子块排到父块前面，收端 genesis 找不到父。
  */
 import type { CellValue } from './cells.ts'
 import type { PackCtx } from './merge.ts'
 
-/** 快照格式版本（只写在 manifest；页有自己的 PAGE_FORMAT） */
-export const SNAPSHOT_FORMAT = 2
-/** 页格式版本 */
-export const PAGE_FORMAT = 1
+/** 快照格式版本（只写在 manifest；分片有自己的 SEGMENT_FORMAT） */
+export const SNAPSHOT_FORMAT = 3
+/** 分片格式版本 */
+export const SEGMENT_FORMAT = 1
 
-/** 一页的目标格数（≈0.6–1MB 明文；实际字节记在 manifest 里） */
-export const PAGE_TARGET_CELLS = 4000
+/**
+ * **一个分片的目标块数**（不是格数，也不是字节数——见头注）。
+ *
+ * 500 块 ≈ 0.31MB（短笔记）/ 0.82MB（长文本）明文；1M 块 ⇒ 约 2000 个分片。
+ * 这个数同时决定两件事：单对象体量（PUT/内存）与「改一块」的重传粒度（≤1 片）。
+ */
+export const SEGMENT_TARGET_BLOCKS = 500
 
 /**
  * **「下一次快照必须全量」的库设置键**。
@@ -54,24 +76,21 @@ export const SNAPSHOT_ALL_SETTING = 'sync-snapshot-all'
  */
 export const RESTORE_SNAPSHOT_SETTING = 'sync-restore-snapshot'
 
-/** manifest 里的一页：对象名（`sealContent` 的 HMAC）＋ 格数 ＋ 明文字节数 */
-export interface SnapshotPageRef {
-  name: string
-  cells: number
-  bytes: number
-}
-
-/** manifest 里的一个 root：顶层块 id ＋ 它的页（按结构序） */
-export interface SnapshotRoot {
-  id: string
-  /**
-   * 这个 root 子树在结构序里的最后一个块 id。
-   *
-   * 增量构建靠它跳过**整个干净 root**：不读它的块，只复制它的页，然后把游标
-   * 推到 `last`。缺它（旧 manifest）⇒ 这个 root 只能重建。
-   */
-  last?: string
-  pages: SnapshotPageRef[]
+/**
+ * manifest 里的一个 root：顶层块 id ＋ 它的分片（按结构序）＋ 聚合量。
+ *
+ * 键短是因为 10 万 root 的 manifest 只由这些条目组成（每条约 110B）。
+ * `c`/`z` 让「干净 root 直接复制分片名」时不必读分片就能算总量。
+ */
+export interface SnapshotRootRef {
+  /** 顶层块 id */
+  i: string
+  /** 分片名（`sealContent` 的 HMAC），按结构序 */
+  p: string[]
+  /** 这个 root 的格数 */
+  c: number
+  /** 这个 root 的明文分片字节数 */
+  z: number
 }
 
 /** 一份快照的 manifest */
@@ -82,7 +101,9 @@ export interface SnapshotManifest {
   at: number
   schema: number
   cur: PackCtx
-  roots: SnapshotRoot[]
+  /** 构建时的分片预算（块数）；与本地设置不一致 ⇒ 复用失效，全量重建 */
+  segmentBlocks: number
+  roots: SnapshotRootRef[]
   totalCells: number
   totalBytes: number
   /**
@@ -93,7 +114,7 @@ export interface SnapshotManifest {
   /**
    * **含墓碑的包坐标**（`{dev, seq}`）：截断永不删这些包。
    *
-   * 为什么清单要带它：截断按 429 的口径**不读包体**（只信快照年龄），所以
+   * 为什么清单要带它：截断按设计**不读包体**（只信快照年龄），所以
    * 「哪些包里有墓碑」只能由写过/收到过它的设备记下来，再随清单传给读清单的设备。
    * 没有它，离线设备补墓碑的那几个包会被当成普通旧包删掉。
    */
@@ -102,8 +123,8 @@ export interface SnapshotManifest {
   label?: string
 }
 
-/** 一页的明文 */
-export interface SnapshotPage {
+/** 一个分片的明文 */
+export interface SnapshotSegment {
   f: number
   cells: CellValue[]
 }
@@ -120,7 +141,7 @@ function isPurgePackCoord(v: unknown): boolean {
   return typeof o.dev === 'string' && o.dev !== '' && typeof o.seq === 'number' && Number.isInteger(o.seq) && o.seq >= 1
 }
 
-/** 名字 → `{dev, seq}`；不是 v2 manifest ⇒ `null`（旧单对象名字会被忽略） */
+/** 名字 → `{dev, seq}`；不是 manifest ⇒ `null`（旧单对象名字会被忽略） */
 export function parseManifestName(name: string): { dev: string; seq: number } | null {
   const m = /^snapshots\/([^/]+)\/(\d{12})\/manifest$/.exec(name)
   if (!m) return null
@@ -144,38 +165,48 @@ function stableJson(v: unknown): string {
 }
 
 /**
- * **一页的明文**：格保持**结构序（父先于子）**、值按键排序、`undefined` 值省略。
+ * **一格的 JSON**（不带逗号/包裹）。
  *
- * ⚠️ **不能按格地址排序**：收端 `cellsToOps` 按格首次出现的顺序逐块造 genesis，
- * 子块的 `place` 若排在父块前面，`placeAt` 会抛 `missing parent`（实测：一页里
- * 子块 id 排序在父页之前，整页装不进来）。确定性改由两件事保证：
- * 构建器给的就是 DFS 结构序；块内的值由 `stableJson` 键排序。
- *
- * 省略 `value` 不是省字节，是保持与 `JSON.stringify` 同一个语义：
- * 删除格的值就是 `undefined`，读回时「没有 value 键」＝ `undefined`。
+ * 单独导出是为了让构建器**边装边量字节**：分片的明文长度 = 分片开销 + 各格长度 + 逗号，
+ * 装分片时不必把候选分片整体序列化一遍（那会让切片变成 O(分片²)）。
  */
-export function serializePage(cells: readonly CellValue[]): Uint8Array {
-  const body = cells
-    .map((c) => {
-      const value = c.value === undefined ? '' : `,"value":${stableJson(c.value)}`
-      return `{"key":${JSON.stringify(c.key)}${value},"v":${stableJson(c.v)}}`
-    })
-    .join(',')
-  return new TextEncoder().encode(`{"f":${PAGE_FORMAT},"cells":[${body}]}`)
+export function encodeCell(c: CellValue): string {
+  const value = c.value === undefined ? '' : `,"value":${stableJson(c.value)}`
+  return `{"key":${JSON.stringify(c.key)}${value},"v":${stableJson(c.v)}}`
 }
 
-/** manifest 的明文（唯一对象，不需要内容去重；仍按稳定顺序写） */
+/** 分片开销：`{"f":1,"cells":[]}` 的字节数（ASCII ⇒ 长度即字节数） */
+export const SEGMENT_OVERHEAD = '{"f":1,"cells":[]}'.length
+
+/** 用已编码的格拼一个分片（唯一产地：`serializeSegment` 与构建器的流式切片共用） */
+export function serializeEncodedSegment(parts: readonly string[]): Uint8Array {
+  return new TextEncoder().encode(`{"f":${SEGMENT_FORMAT},"cells":[${parts.join(',')}]}`)
+}
+
+/**
+ * **一个分片的明文**：格保持**结构序（父先于子）**、值按键排序、`undefined` 值省略。
+ *
+ * ⚠️ **不能按格地址排序**：收端 `cellsToOps` 按格首次出现的顺序逐块造 genesis，
+ * 子块的 `place` 若排在父块前面，`placeAt` 会抛 `missing parent`（实测：一个分片里
+ * 子块 id 排序在父分片之前，整片装不进来）。确定性改由两件事保证：
+ * 构建器给的就是 DFS 结构序；块内的值由 `stableJson` 键排序。
+ */
+export function serializeSegment(cells: readonly CellValue[]): Uint8Array {
+  return serializeEncodedSegment(cells.map(encodeCell))
+}
+
+/** manifest 的明文（唯一对象，不需要内容去重；数组顺序已由构建器定死） */
 export function serializeManifest(manifest: SnapshotManifest): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(manifest))
 }
 
-/** 读一页；形状坏 ⇒ `null`（调用方按「缺页」处理，不静默半份） */
-export function parsePage(bytes: Uint8Array): SnapshotPage | null {
+/** 读一个分片；形状坏 ⇒ `null`（调用方按「缺片」处理，不静默半份） */
+export function parseSegment(bytes: Uint8Array): SnapshotSegment | null {
   try {
     const v = JSON.parse(new TextDecoder().decode(bytes)) as unknown
     if (v === null || typeof v !== 'object') return null
     const o = v as Record<string, unknown>
-    if (o.f !== PAGE_FORMAT || !Array.isArray(o.cells)) return null
+    if (o.f !== SEGMENT_FORMAT || !Array.isArray(o.cells)) return null
     const cells: CellValue[] = []
     for (const raw of o.cells) {
       if (raw === null || typeof raw !== 'object') return null
@@ -187,7 +218,7 @@ export function parsePage(bytes: Uint8Array): SnapshotPage | null {
         v: c.v as CellValue['v'],
       })
     }
-    return { f: PAGE_FORMAT, cells }
+    return { f: SEGMENT_FORMAT, cells }
   } catch {
     return null
   }
@@ -203,29 +234,28 @@ export function parseManifest(bytes: Uint8Array): SnapshotManifest | null {
     if (typeof o.dev !== 'string' || typeof o.seq !== 'number' || !Number.isInteger(o.seq) || o.seq < 1) return null
     if (typeof o.at !== 'number' || typeof o.schema !== 'number') return null
     if (o.cur === null || typeof o.cur !== 'object' || Array.isArray(o.cur)) return null
+    if (typeof o.segmentBlocks !== 'number' || !Number.isInteger(o.segmentBlocks) || o.segmentBlocks < 1) return null
     if (!Array.isArray(o.roots)) return null
     const cur: Record<string, number> = {}
     for (const [k, n] of Object.entries(o.cur as Record<string, unknown>)) {
       if (typeof n === 'number' && Number.isInteger(n) && n >= 0) cur[k] = n
     }
-    const roots: SnapshotRoot[] = []
+    const roots: SnapshotRootRef[] = []
     let totalCells = 0
     let totalBytes = 0
-    for (const r of o.roots) {
-      if (r === null || typeof r !== 'object') return null
-      const ro = r as Record<string, unknown>
-      if (typeof ro.id !== 'string' || !Array.isArray(ro.pages)) return null
-      if (ro.last !== undefined && typeof ro.last !== 'string') return null
-      const pages: SnapshotPageRef[] = []
-      for (const p of ro.pages) {
-        if (p === null || typeof p !== 'object') return null
-        const po = p as Record<string, unknown>
-        if (typeof po.name !== 'string' || typeof po.cells !== 'number' || typeof po.bytes !== 'number') return null
-        pages.push({ name: po.name, cells: po.cells, bytes: po.bytes })
-        totalCells += po.cells
-        totalBytes += po.bytes
+    for (const raw of o.roots) {
+      if (raw === null || typeof raw !== 'object') return null
+      const ro = raw as Record<string, unknown>
+      if (typeof ro.i !== 'string' || ro.i === '' || !Array.isArray(ro.p)) return null
+      if (typeof ro.c !== 'number' || typeof ro.z !== 'number') return null
+      const pages: string[] = []
+      for (const p of ro.p) {
+        if (typeof p !== 'string' || p === '') return null
+        pages.push(p)
       }
-      roots.push({ id: ro.id, ...(typeof ro.last === 'string' && ro.last !== '' ? { last: ro.last } : {}), pages })
+      roots.push({ i: ro.i, p: pages, c: ro.c, z: ro.z })
+      totalCells += ro.c
+      totalBytes += ro.z
     }
     return {
       f: SNAPSHOT_FORMAT,
@@ -234,6 +264,7 @@ export function parseManifest(bytes: Uint8Array): SnapshotManifest | null {
       at: o.at,
       schema: o.schema,
       cur,
+      segmentBlocks: o.segmentBlocks,
       roots,
       totalCells,
       totalBytes,
