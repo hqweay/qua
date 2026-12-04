@@ -439,9 +439,12 @@ page.evaluate: TypeError: port.postMessage is not a function
 
 ### 4.6 devtools
 
-- dev：`openDevTools({ mode: 'detach' })`，菜单里也有 `role: toggleDevTools`（`⌥⌘I`）。
-- 打包后：菜单里**没有** devtools 项，但 `F12` 的 `before-input-event` 仍然挂着——
-  **这是个口子**：本地自用无妨，真发布前应该要么去掉、要么跟着 `isDev` 一起关掉。
+- 自动打开只跟着 dev server：`pnpm dev` 注入 `KB_DEV_SERVER_URL` ⇒ `DEV_URL` 为真 ⇒
+  建窗时 `loadURL(DEV_URL)` + `openDevTools({ mode: 'detach' })`；打包后没有这个环境变量，
+  走 `loadFile(dist/index.html)`，**不会**自动弹 devtools。
+- dev：`⌥⌘I` 菜单项（`role: toggleDevTools`）和 `F12`（`before-input-event`）都在 `DEV_URL` 分支里。
+- 打包后：菜单里**没有** devtools 项，`F12` 的 `before-input-event` 也不挂——
+  发布形态不留隐藏的调试入口。
 - **本机实测**：`⌥⌘I` 之类的**真实系统按键注入不可用**——
   `osascript -e 'tell application "System Events" to keystroke "m" using command down'`
   报 `System Events 遇到一个错误：发生权限违例 (-10004)`（TCC 没给辅助功能权限，当前环境也不允许弹授权框）。
