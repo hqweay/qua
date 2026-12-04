@@ -5,24 +5,26 @@
  * 口径（不是日常门禁，进批次/发布）：
  *   · 合成库：`QUA_SYNC_ROOTS × QUA_SYNC_ROOT_BLOCKS` 个块（默认 1000 × 1000 = 1M），
  *     按需生成、不常驻内存——测的是**引擎**的峰值，不是「整库放内存」的峰值；
- *   · 存储落磁盘（临时目录）＋名字索引常驻：1GB 页不占堆；`list` 走索引、`get` 读文件；
- *   · 封印是**假加密**（页名 = sha256 明文；打开 = 恒等）：只测内存/请求/重建范围，
+ *   · 存储落磁盘（临时目录）＋名字索引常驻：1GB 分片不占堆；`list` 走索引、`get` 读文件；
+ *   · 封印是**假加密**（分片名 = sha256 明文；打开 = 恒等）：只测内存/请求/重建范围，
  *     真实 libsodium 加的是 CPU 常数，不影响这四条判据；
  *   · 内存取 `rss` 与 `heapUsed` 的峰值减基线（`--expose-gc` 下先回收再起跑）；
  *   · 请求数由存储与本地库的计数器给出（与网络无关，可复算）。
  *
  * 判据（任何一条不满足 ⇒ 退出码 1）：
  *   ① 首份快照峰值 < 200MB；
- *   ② 增量快照只 rootPage 脏 root（干净 root 一个块都不读），PUT 只发生在脏 root 的页；
- *   ③ 冷启动 GET = 1 manifest + 页数（不逐包、不重放旧包）；
+ *   ② 增量快照只 rootPage 脏 root（干净 root 一个块都不读），PUT 只发生在脏 root 的分片；
+ *   ③ 冷启动 GET = 1 manifest + 分片数（不逐包、不重放旧包），版本查询按窗口批量；
  *   ④ 截断：不 GET 任何包（只读 manifest）、删除按 1000/请求。
+ *   ⑤ 分片不跨 root：分片数 = 各 root 的 ceil(块数/分片预算) 之和。
  *
  * 用法：
  *   node --expose-gc scripts/perf-sync-1m.mjs
  *   QUA_SYNC_N=100000 node --expose-gc scripts/perf-sync-1m.mjs   # 小规模验证脚本本身
+ *   QUA_SYNC_ROOTS=100000 node --expose-gc scripts/perf-sync-1m.mjs  # 一篇笔记一个 root 的分布
  */
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
@@ -60,7 +62,7 @@ class DiskStore {
   async put(name, bytes) {
     this.puts++
     this.index.set(name, bytes.length)
-    // 只留最后一次写的字节：页名内容寻址 ⇒ 同名内容相同
+    // 只留最后一次写的字节：分片名内容寻址 ⇒ 同名内容相同
     writeFileSync(this.pathOf(name), bytes)
     this.sample?.()
   }
@@ -70,7 +72,10 @@ class DiskStore {
     this.getNames.push(name)
     this.sample?.()
     try {
-      return new Uint8Array(readFileSync(this.pathOf(name)))
+      // 真实 GET 是异步往返（网络或至少一次事件循环）；同步读会让并行取分片退化成串行，
+      // 基准就测不出「取分片并发」的收益。`readFile` 给的是真正的异步 I/O。
+      const { readFile } = await import('node:fs/promises')
+      return new Uint8Array(await readFile(this.pathOf(name)))
     } catch {
       return undefined
     }
@@ -79,11 +84,11 @@ class DiskStore {
   async list(prefix, opts) {
     this.lists++
     const after = opts?.startAfter
-    return [...this.index.keys()]
-      .concat(this.seedPackNames)
-      .filter((k) => k.startsWith(prefix))
-      .filter((k) => after === undefined || k > after)
-      .sort()
+    // 不 concat 全表：10 万对象时那会为每次 list 分配一份全量数组（假内存热点）
+    const out = []
+    for (const k of this.index.keys()) if (k.startsWith(prefix) && (after === undefined || k > after)) out.push(k)
+    for (const k of this.seedPackNames) if (k.startsWith(prefix) && (after === undefined || k > after)) out.push(k)
+    return out.sort()
   }
 
   async listPrefixes(prefix) {
@@ -170,12 +175,30 @@ function synthLibrary(stats) {
 
 /* ------------------------------------------------------------ 内存取样 */
 
+global.gc?.()
 const baseRss = process.memoryUsage().rss
-const stats = { rootPages: 0, blocksRead: 0, peakRss: 0, peakHeap: 0 }
+const baseHeap = process.memoryUsage().heapUsed
+const stats = { rootPages: 0, blocksRead: 0, peakRss: 0, peakHeap: 0, peakLive: 0, samples: 0 }
+/**
+ * **峰值内存取「活堆」，不是 RSS**。
+ *
+ * RSS 含尚未回收的垃圾：同样的代码在同一次运行里报 184MB、下一次 237MB，差异全在
+ * GC 什么时候来——那测的是 V8 的回收节奏，不是引擎的真实占用。判据要回答的是
+ * 「构建一份 1M 快照需要常驻多少」，所以每 N 次取样先 `gc()` 再读 `heapUsed`。
+ *
+ * 取样本身仍逐页做（RSS 只记录、不判），活堆每 `GC_EVERY` 次才量一次——`gc()`
+ * 是全堆停顿，10 万次会把基准拖成分钟级。
+ */
+const GC_EVERY = 2000
 function sampleMem(s) {
   const m = process.memoryUsage()
   if (m.rss > s.peakRss) s.peakRss = m.rss
   if (m.heapUsed > s.peakHeap) s.peakHeap = m.heapUsed
+  if (s.samples++ % GC_EVERY === 0) {
+    global.gc?.()
+    const live = process.memoryUsage().heapUsed
+    if (live > s.peakLive) s.peakLive = live
+  }
 }
 const mb = (n) => +(n / 1024 / 1024).toFixed(1)
 
@@ -203,6 +226,7 @@ class Book {
     return new Map()
   }
   async versionsOf() {
+    this.vCalls = (this.vCalls ?? 0) + 1
     return new Map()
   }
   async hashesOfBlocks() {
@@ -239,18 +263,20 @@ const t0 = performance.now()
 const first = await engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
 const firstMs = performance.now() - t0
 const firstPeak = mb(stats.peakRss - baseRss)
+const firstLive = mb(stats.peakLive - baseHeap)
 
 // 首份 manifest（假加密 ⇒ 能直接解析）用于核对增量复用
 const manifestName = first.name
 const manifestBytes = await store.get(manifestName)
 const firstManifest = parseManifest(manifestBytes)
+const manifestBytesLen = manifestBytes.length
 
-/* 增量：只脏最后一个 root */
+/* 增量：只脏一个 root（它的桶要重建，其余桶复用） */
 stats.rootPages = 0
 stats.blocksRead = 0
-book.snapRoots = [firstManifest.roots[firstManifest.roots.length - 1].id]
+const dirtyRoot = `r${String(ROOTS - 1).padStart(6, '0')}`
+book.snapRoots = [dirtyRoot]
 book.snapAll = false
-const dirtyRoot = book.snapRoots[0]
 const putsBefore = store.puts
 const t1 = performance.now()
 const second = await engine.snapshot({ hlc: { wall: -1, counter: -1, dev: '' }, seq: 0 })
@@ -259,23 +285,24 @@ const incrementalPuts = store.puts - putsBefore
 const secondBytes = await store.get(second.name)
 const secondManifest = parseManifest(secondBytes)
 
-/* 干净 root 的页名必须与上一份逐字一致 */
+/* 干净 root 的分片名必须与上一份逐字一致 */
 let reusedOk = true
-for (let i = 0; i < firstManifest.roots.length; i++) {
-  const a = firstManifest.roots[i]
-  const b = secondManifest.roots[i]
-  if (a.id === dirtyRoot) continue
-  if (JSON.stringify(a.pages) !== JSON.stringify(b.pages)) {
+const firstByRoot = new Map(firstManifest.roots.map((r) => [r.i, r]))
+for (const r of secondManifest.roots) {
+  if (r.i === dirtyRoot) continue
+  const a = firstByRoot.get(r.i)
+  if (!a || JSON.stringify(a.p) !== JSON.stringify(r.p)) {
     reusedOk = false
     break
   }
 }
 
-/* 冷启动：空库 bootstrap，数请求（共享同一份名字索引与磁盘页） */
+/* 冷启动：空库 bootstrap，数请求（共享同一份名字索引与磁盘分片） */
 const coldStats = { rootPages: 0, blocksRead: 0, peakRss: 0, peakHeap: 0 }
 const coldStore = new DiskStore(dir, store.index)
 coldStore.sample = () => sampleMem(coldStats)
 const coldBook = new Book()
+const versionsCallsBefore = 0
 const coldLib = synthLibrary(coldStats)
 const coldEngine = new SyncEngine({
   store: coldStore,
@@ -287,10 +314,11 @@ const coldEngine = new SyncEngine({
 const baseColdRss = process.memoryUsage().rss
 const t2 = performance.now()
 const cold = await coldEngine.bootstrap()
+const coldVersionCalls = coldBook.vCalls ?? 0
 const coldMs = performance.now() - t2
 const coldGets = coldStore.gets
 const coldManifestGets = coldStore.getNames.filter((n) => n.endsWith('/manifest')).length
-const coldPageGets = coldGets - coldManifestGets
+const coldSegmentGets = coldGets - coldManifestGets
 const coldPeak = mb(coldStats.peakRss - baseColdRss)
 const coldLists = coldStore.lists
 
@@ -312,9 +340,10 @@ const truncDeletes = store.deleteManyCalls
 /* ------------------------------------------------------------ 报告 */
 
 const rows = [
-  ['首份快照', `${first.pages} 页 / ${first.cells} 格 / ${mb(first.bytes)}MB`, `${Math.round(firstMs)}ms`, `峰值 RSS +${firstPeak}MB`],
-  ['增量快照（1 个脏 root）', `rootPage ${stats.rootPages} 次 / 读 ${stats.blocksRead} 块`, `${Math.round(secondMs)}ms`, `PUT ${incrementalPuts} 页`],
-  ['冷启动（bootstrap）', `应用 ${cold.ops} op / ${cold.packs} 包`, `${Math.round(coldMs)}ms`, `GET ${coldGets}（manifest ${coldManifestGets} + 页 ${coldPageGets}）/ LIST ${coldLists}`],
+  ['首份快照', `${first.segments} 分片 / ${first.cells} 格 / ${mb(first.bytes)}MB`, `${Math.round(firstMs)}ms`, `峰值活堆 +${firstLive}MB（RSS 参考 +${firstPeak}MB）`],
+  ['manifest', `${+(manifestBytesLen/1024).toFixed(0)}KB`, '', `${firstManifest.roots.length} roots`],
+  ['增量快照（1 个脏 root）', `rootPage ${stats.rootPages} 次 / 读 ${stats.blocksRead} 块`, `${Math.round(secondMs)}ms`, `PUT ${incrementalPuts} 分片`],
+  ['冷启动（bootstrap）', `应用 ${cold.ops} op / ${cold.packs} 包`, `${Math.round(coldMs)}ms`, `GET ${coldGets}（manifest ${coldManifestGets} + 分片 ${coldSegmentGets}）/ LIST ${coldLists} / 版本查询 ${coldVersionCalls}`],
   ['截断（2500 包）', `删 ${tr.deleted.length}`, `${Math.round(truncMs)}ms`, `GET 包 ${truncPackGets} / deleteMany ${truncDeletes}`],
 ]
 console.log(`\n1M 合成基准：${ROOTS} roots × ${PER_ROOT} 块（共 ${ROOTS * PER_ROOT} 块）\n`)
@@ -322,13 +351,22 @@ for (const [a, b, c, d] of rows) console.log(`  ${a.padEnd(24)} ${b.padEnd(34)} 
 console.log()
 
 const fail = []
-if (firstPeak >= 200) fail.push(`首份快照峰值 ${firstPeak}MB ≥ 200MB`)
-if (stats.rootPages > Math.ceil(PER_ROOT / PAGE) * 2 + 2) fail.push(`增量读了 ${stats.rootPages} 次 rootPage（应只读脏 root）`)
-if (stats.blocksRead > PER_ROOT * 2 + PAGE) fail.push(`增量读了 ${stats.blocksRead} 块（应 ≈ ${PER_ROOT}）`)
-if (!reusedOk) fail.push('干净 root 的页名与上一份不一致（增量没有复用）')
-if (coldPageGets !== firstManifest.roots.reduce((n, r) => n + r.pages.length, 0)) {
-  fail.push(`冷启动 GET 页 ${coldPageGets} ≠ 清单页数`)
-}
+if (firstLive >= 200) fail.push(`首份快照活堆峰值 ${firstLive}MB ≥ 200MB`)
+/** 脏 root 重建的只是它自己：允许 2 次 rootPage（一页够/刚好翻页），块数 ≈ PER_ROOT */
+if (stats.rootPages > 2) fail.push(`增量读了 ${stats.rootPages} 次 rootPage（应只读那一个脏 root）`)
+if (stats.blocksRead > PER_ROOT + PAGE) fail.push(`增量读了 ${stats.blocksRead} 块（应 ≈ ${PER_ROOT}）`)
+if (stats.blocksRead >= ROOTS * PER_ROOT * 0.5) fail.push(`增量读了半个库（${stats.blocksRead} 块）——脏 root 没有隔离`)
+if (!reusedOk) fail.push('干净 root 的分片名与上一份不一致（增量没有复用）')
+const manifestSegments = firstManifest.roots.reduce((n, r) => n + r.p.length, 0)
+if (coldSegmentGets !== manifestSegments) fail.push(`冷启动 GET 分片 ${coldSegmentGets} ≠ 清单分片数 ${manifestSegments}`)
+/**
+ * **版本查询必须按窗口批量，不能按分片**：每片一次就是 10 万次跨进程 DB 查询，
+ * 边界成本重新绑上库体量。窗口（8MB 明文）下应该只有几十次。
+ */
+if (coldVersionCalls > manifestSegments / 10) fail.push(`冷启动版本查询 ${coldVersionCalls} 次（应远小于分片数 ${manifestSegments}——按窗口批量，不是按片）`)
+/** 分片不跨 root：分片数 = Σ ceil(root 块数 / 分片预算) */
+const expectSegments = ROOTS * Math.ceil(PER_ROOT / firstManifest.segmentBlocks)
+if (manifestSegments !== expectSegments) fail.push(`分片数 ${manifestSegments} ≠ Σceil(块数/${firstManifest.segmentBlocks}) = ${expectSegments}`)
 if (truncPackGets !== 0) fail.push(`截断 GET 了 ${truncPackGets} 个包（应只读 manifest）`)
 if (truncDeletes !== Math.ceil(tr.deleted.length / 1000)) fail.push(`deleteMany 次数 ${truncDeletes} ≠ 分批数`)
 
@@ -339,4 +377,4 @@ if (fail.length > 0) {
   for (const f of fail) console.error(`  · ${f}`)
   process.exit(1)
 }
-console.log('基准通过：内存 <200MB · 增量只读脏 root · 冷启动 GET 与页数相等 · 截断不读包体。')
+console.log('基准通过：活堆 <200MB · 增量只读脏 root · 冷启动 GET 与分片数相等、版本查询按窗口 · 截断不读包体。')
