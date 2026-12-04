@@ -220,8 +220,10 @@ class MemoryBook implements SyncBookkeeping {
 }
 
 /** **一台设备的本地库**（接真 BlockStore） */
-function localOf(store: BlockStore): LocalLibrary {
+function localOf(store: BlockStore): LocalLibrary & { ensureCalls: number[] } {
+  const ensureCalls: number[] = []
   return {
+    ensureCalls,
     place: (id) => {
       const l = store.undoLookup()
       const b = l.get(id)
@@ -248,7 +250,9 @@ function localOf(store: BlockStore): LocalLibrary {
       return [...out]
     },
     /** 测试夹具的模型就是整库：预取是 no-op；落盘是内存，恒成功 */
-    ensure: async () => {},
+    ensure: async (ids: readonly string[]) => {
+      ensureCalls.push(ids.length)
+    },
     flush: async () => true,
   }
 }
@@ -309,14 +313,15 @@ function device(args: {
 }) {
   const book = args.book ?? new MemoryBook()
   const clock = new HlcClock(args.dev, { wall: 0, counter: 0 })
+  const lib = localOf(args.forest)
   const engine = new SyncEngine({
     store: args.store,
     sealer: realSealer(args.rootKey),
     book,
-    lib: localOf(args.forest),
+    lib,
     opts: { dev: args.dev, schema: 19, epoch: 1, now: () => Date.now() },
   })
-  return { engine, book, clock, store: args.forest, kb: new MemoryKb(args.forest) }
+  return { engine, book, clock, store: args.forest, kb: new MemoryKb(args.forest), lib }
 }
 
 /* ------------------------------------------------------------ 判据 */
@@ -450,6 +455,32 @@ test('并发取包时，应用仍按 seq 序（完成序反转也不乱）', asy
   )
 })
 
+test('一轮 pull 只预取一次（预取也是跨进程读）', async () => {
+  /**
+   * `ensure` 把块从库里读进模型，生产是跨进程读。逐包预取 = 包数 × 一次 IPC，
+   * 而它就在串行应用路径上。判据：多个包也只预取一次。
+   *
+   * 提前一次拿全集的 id 是逐包拿的超集——`isComplete` 会跳过已在工作集的块，
+   * 所以不会多读；而包之间「前一个刚造出的父」本来就不在库里，不影响。
+   */
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+
+  for (const text of ['一', '二', '三']) {
+    a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns(text))))
+    await pushAll(a.engine, a.store, () => a.clock.tick())
+  }
+
+  b.lib.ensureCalls.length = 0
+  const pulled = await b.engine.pull()
+  assert.ok(pulled.packs >= 3, `必须收到至少 3 个包（实际 ${pulled.packs}）`)
+  assert.equal(b.lib.ensureCalls.length, 1, `三个包只该预取一次，实际 ${b.lib.ensureCalls.length} 次`)
+})
+
 test('一轮 pull 只查一次版本表（成本与包数脱钩）', async () => {
   /**
    * `versionsOf` 在生产是一次跨进程查询。按包查就是「包数 × 一次往返」，
@@ -470,7 +501,7 @@ test('一轮 pull 只查一次版本表（成本与包数脱钩）', async () =>
     await pushAll(a.engine, a.store, () => a.clock.tick())
   }
 
-  b.book.versionCalls = []
+  b.book.versionCalls.length = 0
   const pulled = await b.engine.pull()
   assert.ok(pulled.packs >= 3, `必须收到至少 3 个包（实际 ${pulled.packs}）`)
   assert.equal(b.book.versionCalls.length, 1, `三个包只该查一次版本，实际 ${b.book.versionCalls.length} 次`)

@@ -814,9 +814,23 @@ export class SyncEngine {
               loaded.flatMap((pack) => (pack === null ? [] : pack.cells.map((c) => c.key))),
             )
           : new Map<string, CellVersion>()
+      /**
+       * **预取也一次做完**：`ensure` 是「把块从库里读进模型」，纯读、不改状态，
+       * 所以可以拿所有包的 id 合成一批——`isComplete` 会跳过已在工作集的块，
+       * 提前拿全集的 id 是逐包拿的超集，语义不变。
+       *
+       * 逐包预取的问题是它在串行应用路径上多出「包数 × 一次 IPC」，而这一批
+       * 本来可以一次问完。
+       */
+      if (loaded.length > 0) {
+        const ids: string[] = []
+        for (const pack of loaded) if (pack !== null) ids.push(...idsTouchedByPack(pack))
+        await this.lib.ensure(ids)
+      }
       for (const pack of loaded) {
         if (pack === null) continue
-        const result = await this.applyPack(pack, true, packVersions)
+        // 预取已在上方一次做完
+        const result = await this.applyPack(pack, false, packVersions)
         applied++
         opsApplied += result.ops
         for (const [k, v] of result.conflicts) conflicts.set(k, v)
