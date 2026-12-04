@@ -216,6 +216,16 @@ export class SyncEngine {
   private snap: BookkeepingSnapshot | null = null
   /** 这一轮要写回的增量（flush 时一次交出去） */
   private delta: BookkeepingDelta = { packs: [], versions: [], valueHashes: [] }
+  /**
+   * 本轮要写回的格版本／值哈希。
+   *
+   * 为什么是 Map 而不是直接在 `delta.versions` 数组上 `findIndex`：首推／全量一轮要记
+   * 全库的格（1 万块约 6.3 万格），数组查找是 O(格²)——实测 1 万块首推因此从 ~0.2s
+   * 涨到 10.2s，10 万块按二次律到分钟级。Map 把它压回 O(格)。
+   * `BookkeepingDelta` 仍是数组：跨进程 flush 的形状不变，这里只是攒批的实现。
+   */
+  private readonly versionDelta = new Map<string, CellVersion>()
+  private readonly hashDelta = new Map<string, string>()
   private readonly lib: LocalLibrary
   private readonly opts: SyncOptions
   /** 下一次 push 用的序号；首轮由簿记的 ownSeq 复位 */
@@ -276,16 +286,12 @@ export class SyncEngine {
 
   /** 记下「这一格的版本变成了 v」（增量，flush 时写回） */
   private rememberVersion(key: string, v: CellVersion): void {
-    const i = this.delta.versions.findIndex((x) => x.key === key)
-    if (i >= 0) this.delta.versions[i] = { key, v }
-    else this.delta.versions.push({ key, v })
+    this.versionDelta.set(key, v)
   }
 
   /** 记下「这一格的值哈希变成了 h」（push 时写回，供下轮跳过未变的格） */
   private rememberHash(key: string, hash: string): void {
-    const i = this.delta.valueHashes.findIndex((x) => x.key === key)
-    if (i >= 0) this.delta.valueHashes[i] = { key, hash }
-    else this.delta.valueHashes.push({ key, hash })
+    this.hashDelta.set(key, hash)
   }
 
   /** 记下「收到了这个包」 */
@@ -295,9 +301,27 @@ export class SyncEngine {
 
   /** **把这一轮的增量写回**（一轮同步结束时调一次） */
   async commit(): Promise<void> {
-    if (this.delta.packs.length === 0 && this.delta.versions.length === 0 && this.delta.valueHashes.length === 0 && this.delta.ownSeq === undefined && this.delta.hlc === undefined) return
-    await this.book.flush(this.delta)
+    const versions = [...this.versionDelta]
+    const valueHashes = [...this.hashDelta]
+    if (
+      this.delta.packs.length === 0 &&
+      versions.length === 0 &&
+      valueHashes.length === 0 &&
+      this.delta.ownSeq === undefined &&
+      this.delta.hlc === undefined
+    ) {
+      return
+    }
+    await this.book.flush({
+      packs: this.delta.packs,
+      versions: versions.map(([key, v]) => ({ key, v })),
+      valueHashes: valueHashes.map(([key, hash]) => ({ key, hash })),
+      ...(this.delta.hlc ? { hlc: this.delta.hlc } : {}),
+      ...(this.delta.ownSeq !== undefined ? { ownSeq: this.delta.ownSeq } : {}),
+    })
     this.delta = { packs: [], versions: [], valueHashes: [] }
+    this.versionDelta.clear()
+    this.hashDelta.clear()
     // 快照要跟上刚写回的内容，否则同一会话的下一轮会读到旧值
     this.snap = await this.book.load()
   }
@@ -593,7 +617,7 @@ export class SyncEngine {
       const cells = cellsOfBlock(local.block, ANCIENT, undefined, undefined, p)
       for (const cell of cells) {
         // 同一轮里前一个包刚写的版本要看得见（否则并发同格被误判成基线、静默覆盖）
-        const known = this.delta.versions.find((x) => x.key === cell.key)?.v ?? snap.versionOf(cell.key)
+        const known = this.versionDelta.get(cell.key) ?? snap.versionOf(cell.key)
         if (known) localCells.push({ ...cell, v: known })
         else {
           localCells.push(cell)
