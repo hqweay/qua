@@ -181,7 +181,10 @@ class MemoryBook implements SyncBookkeeping {
     }
     return out
   }
+  /** 版本查询次数与每次的键数：用来断言「一轮 pull 只查一次」 */
+  versionCalls: number[] = []
   async versionsOf(keys: readonly string[]): Promise<Map<string, CellVersion>> {
+    this.versionCalls.push(keys.length)
     const out = new Map<string, CellVersion>()
     for (const k of keys) {
       const v = this.versions.get(k)
@@ -445,6 +448,32 @@ test('并发取包时，应用仍按 seq 序（完成序反转也不乱）', asy
     forestFingerprint(forestA.blocks),
     '即使 GET 乱序返回，最终状态也必须与 A 相同（应用按 seq 序）',
   )
+})
+
+test('一轮 pull 只查一次版本表（成本与包数脱钩）', async () => {
+  /**
+   * `versionsOf` 在生产是一次跨进程查询。按包查就是「包数 × 一次往返」，
+   * 而那一串恰好卡在串行应用路径上。判据：多个包也只查一次。
+   *
+   * 安全性的前提是「本轮已写下的版本优先于这份提前查到的」——由跨包父子那条覆盖。
+   */
+  const remote = new MemoryStore()
+  const rootKey = newRootKey()
+  const forestA = seed()
+  const forestB = seed()
+  const a = device({ dev: 'dev-a', store: remote, rootKey, forest: forestA })
+  const b = device({ dev: 'dev-b', store: remote, rootKey, forest: forestB })
+
+  // 三个包
+  for (const text of ['一', '二', '三']) {
+    a.kb.tx((tx) => tx.patch('b1', (blk) => writeBlockContent(blk, textRuns(text))))
+    await pushAll(a.engine, a.store, () => a.clock.tick())
+  }
+
+  b.book.versionCalls = []
+  const pulled = await b.engine.pull()
+  assert.ok(pulled.packs >= 3, `必须收到至少 3 个包（实际 ${pulled.packs}）`)
+  assert.equal(b.book.versionCalls.length, 1, `三个包只该查一次版本，实际 ${b.book.versionCalls.length} 次`)
 })
 
 test('跨包父子：父块在包 1、子块在包 2，反序完成仍建得出整棵树', async () => {

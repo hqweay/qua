@@ -798,14 +798,25 @@ export class SyncEngine {
         if (!plain) return null // 解不开：不是我们的库，或 epoch 不对
         return parsePack(plain)
       })
+      /**
+       * **版本一次查完，不按包查**。
+       *
+       * `versionsOf` 在生产是一次跨进程查询；按包查就是「包数 × 一次往返」，而这一串
+       * 恰好卡在串行应用路径上。全部键合成一次查询，成本与包数脱钩。
+       *
+       * **安全**：应用时读的是 `versionDelta.get(key) ?? versions.get(key)`——
+       * 本轮前面某包刚写下的版本在 `versionDelta` 里，优先级更高，不会被这份
+       * 提前查到的旧值盖掉。跨包父子依赖的正是这个优先级。
+       */
+      const packVersions =
+        loaded.length > 0
+          ? await this.book.versionsOf(
+              loaded.flatMap((pack) => (pack === null ? [] : pack.cells.map((c) => c.key))),
+            )
+          : new Map<string, CellVersion>()
       for (const pack of loaded) {
         if (pack === null) continue
-        /**
-         * **合并前按包取本地版本**：只有这一包碰到的格，不再整表读。
-         * 版本表的键是格地址，`cell_key` 主键点查；包多大就取多少。
-         */
-        const versions = await this.book.versionsOf(pack.cells.map((c) => c.key))
-        const result = await this.applyPack(pack, true, versions)
+        const result = await this.applyPack(pack, true, packVersions)
         applied++
         opsApplied += result.ops
         for (const [k, v] of result.conflicts) conflicts.set(k, v)
