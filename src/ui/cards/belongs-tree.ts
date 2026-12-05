@@ -194,7 +194,7 @@ export class BelongsTree {
         wrap.addEventListener('contextmenu', (e) => {
           e.preventDefault()
           e.stopPropagation()
-          this.deps.showMenu(row.block.id, row.parentId, new DOMRect(e.clientX, e.clientY, 0, 0), wrap)
+          this.deps.showMenu(row.block.id, row.parentId, wrap.getBoundingClientRect(), wrap)
         })
         if (linkable) {
           wrap.draggable = true

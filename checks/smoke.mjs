@@ -12567,9 +12567,15 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
   await page.waitForTimeout(200)
   const menuText = () => page.evaluate(() =>
     [...document.querySelectorAll('.layer-item')].map((e) => e.textContent ?? ''))
-  await page.locator('#dock-left .belongs-row[data-depth="1"]').first().click({ button: 'right' })
+  const childRow = page.locator('#dock-left .belongs-row[data-depth="1"]').first()
+  const childRowBox = await childRow.boundingBox()
+  // 在行**右沿**右键：菜单仍应贴行左沿开，而不是跟鼠标点走（旧行为是 x≈右沿）
+  await page.mouse.click(childRowBox.x + childRowBox.width - 6, childRowBox.y + childRowBox.height / 2, { button: 'right' })
   await page.waitForSelector('.layer-item')
   const childMenu = await menuText()
+  const childMenuX = await page.evaluate(() => Math.round(document.querySelector('.layer').getBoundingClientRect().x))
+  assert(Math.abs(childMenuX - Math.round(childRowBox.x)) < 16,
+    `目录菜单应贴行左沿、不跟鼠标点：${JSON.stringify({ menuX: childMenuX, rowX: Math.round(childRowBox.x) })}`)
   assert(childMenu.some((s) => s.includes('移除一条归属')), `子行右键应有移除归属：${JSON.stringify(childMenu)}`)
   assert(childMenu.some((s) => s.includes('看属性')), `块菜单（看属性）应在同一菜单里：${JSON.stringify(childMenu)}`)
   // 身份面专属动作按 when 现算：页行有「取消页标记」，没有「取消标签标记」
