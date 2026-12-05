@@ -290,10 +290,9 @@ export class BlockStore {
   }
 
   /**
-   * 名字事实是「问过一次就算定论」，但那条定论可能指向一个**后来被同步清掉的块**。
-   * 地址被写：按名字收窄失效；存在状态被写（删/恢复/purge）：指向该块的事实和
-   * 「这个名字没人占」的事实都可能反转，无法按当前 op 反推旧名字 ⇒ 整表作废。
-   * 这些是低频显式写，不是打字路径；不为它们保留第二份「名字 → id」索引。
+   * 地址被写：新地址按名字失效；旧地址不在 op 里（set 替换整组、delete 只带名字），
+   * 连同指向该块的旧事实一起弃掉。存在状态被写（删/恢复/purge）同理整表作废：
+   * 「没人占」的事实可能反转，无法按 op 反推旧名字。都是低频显式写，不进打字路径。
    */
   private syncAliasFacts(ops: readonly Op[]): void {
     if (this.aliasFacts.size === 0) return
@@ -301,11 +300,17 @@ export class BlockStore {
       this.aliasFacts.clear()
       return
     }
+    const changed = new Set<string>()
     for (const op of ops) {
-      if (op.e === 'prop' && op.name === ALIASES_PROP && op.op === 'set' && Array.isArray(op.value)) {
-        for (const raw of op.value) if (typeof raw === 'string') this.aliasFacts.delete(normalizeAlias(raw))
+      if (op.e === 'prop' && op.name === ALIASES_PROP) {
+        changed.add(op.block)
+        if (op.op === 'set' && Array.isArray(op.value)) {
+          for (const raw of op.value) if (typeof raw === 'string') this.aliasFacts.delete(normalizeAlias(raw))
+        }
       }
     }
+    if (changed.size === 0) return
+    for (const [norm, id] of this.aliasFacts) if (id !== null && changed.has(id)) this.aliasFacts.delete(norm)
   }
 
   apply(ops: readonly Op[], source?: unknown): void {
