@@ -69,8 +69,11 @@ export interface AssetStore {
    *
    * 幂等：同一份字节第二次落不重写（内容寻址的意义）。
    * `mime` 由调用方给（远端 manifest 里有它）——落盘的后缀是人话投影，不是身份。
+   *
+   * 返回**落库后的那一行**：下载发生在主进程，而渲染层的资产索引是装载时的快照；
+   * 不把行交回去，引用它的块会一直按 `missing` 画到下次刷新。
    */
-  putByHash(hash: string, bytes: Uint8Array, mime: string): void
+  putByHash(hash: string, bytes: Uint8Array, mime: string): AssetMeta
   /**
    * 从目录重建索引（导入 / 修复 / 旧库迁移）。
    *
@@ -218,6 +221,7 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
         upsert(meta)
         metas.set(hash, meta)
       }
+      return metas.get(hash)!
     },
 
     reindex() {

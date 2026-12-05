@@ -82,6 +82,18 @@ export function primeAsset(meta: AssetMeta): void {
   gone.delete(meta.hash)
 }
 
+/**
+ * **一批字节刚从别的进程写进库**（同步下载）：登记后逐个通知引用它们的面重画。
+ *
+ * 与 `primeAsset` 分开：本机贴图那条路紧接着会走命令路径写 run（那条路自己重画），
+ * 而同步下载在渲染层没有任何写路径——不通知，引用了这些 hash 的块会一直按
+ * `missing` 画到用户刷新整个页面。
+ */
+export function primeFetchedAssets(metas: readonly AssetMeta[]): void {
+  for (const meta of metas) primeAsset(meta)
+  for (const meta of metas) notify(meta.hash)
+}
+
 /** 这份 hash 的元信息（详情浮层用）；没有就是 `null`。 */
 export function assetMetaOf(hash: string): AssetMeta | null {
   return rows.get(hash) ?? null

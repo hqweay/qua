@@ -344,7 +344,10 @@ test('syncAssets：另一台机器靠 manifest 能把资产拉回来（闭环）
       epoch: 1,
       local: () => new Map(),
       read: () => null,
-      write: (h, b) => landed.set(h, b),
+      write: (h, b, m) => {
+        landed.set(h, b)
+        return { hash: h, mime: m, size: b.byteLength, createdAt: 1 }
+      },
       remoteAssetNames: async () => new Set(manifests.keys()),
       readManifest: async (h) => manifests.get(h) ?? null,
       writeManifest: async () => {},
@@ -354,6 +357,11 @@ test('syncAssets：另一台机器靠 manifest 能把资产拉回来（闭环）
 
   assert.equal(r.downloaded, 1, 'B 必须拉回来')
   assert.deepEqual(landed.get(hash), bytes, '拉回来的字节必须与原文相同')
+  assert.deepEqual(
+    r.fetched.map((m) => m.hash),
+    [hash],
+    '落库后的行必须交回调用方：渲染层的资产索引是装载快照，不共享主进程的表',
+  )
   assert.deepEqual(r.missing, [], '不该有缺失')
 })
 

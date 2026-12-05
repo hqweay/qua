@@ -39,6 +39,26 @@ export interface AssetView {
   h?: number
 }
 
+/**
+ * **从外部拿到的元信息只信形状对的**（IPC 回信、同步回报都可能不是我们写的那一份）。
+ *
+ * 坏形状当「没有元信息」：一处放宽、另一处收紧，会让同一份坏行在一个面上显示、
+ * 在另一个面上缺失——而两者都看起来正常。
+ */
+export function assetMetaFrom(value: unknown): AssetMeta | null {
+  if (!value || typeof value !== 'object') return null
+  const m = value as Record<string, unknown>
+  if (typeof m.hash !== 'string' || typeof m.mime !== 'string' || typeof m.size !== 'number') return null
+  return {
+    hash: m.hash,
+    mime: m.mime,
+    size: m.size,
+    ...(typeof m.w === 'number' ? { w: m.w } : {}),
+    ...(typeof m.h === 'number' ? { h: m.h } : {}),
+    createdAt: typeof m.createdAt === 'number' ? m.createdAt : 0,
+  }
+}
+
 /** 图片入库上限：挡住误贴的超大文件，不拿内存和配额赌博。 */
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024
 /** 解码后的像素上限：压缩炸弹的字节可能很小，但解码会吃内存。 */

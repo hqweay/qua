@@ -14,6 +14,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -114,6 +115,23 @@ test('② 不留临时文件（写完目录里只有那份字节）', async () =
   const meta = await store.put(bytes('no tmp'), 'image/png')
   const names = readdirSync(join(lib.assets, meta.hash.slice(0, 2)))
   assert.deepEqual(names.filter((n) => n.includes('.tmp-')), [], `不该留下临时文件：${names.join(',')}`)
+  lib.close()
+})
+
+test('putByHash：返回落库后的那一行（同步下载要靠它登记渲染层索引）', () => {
+  const lib = tmpLibrary()
+  const store = createFolderAssetStore(lib.db, lib.assets)
+  const b = bytes('downloaded asset')
+  const hash = createHash('sha256').update(b).digest('hex')
+
+  const meta = store.putByHash(hash, b, 'application/octet-stream')
+  assert.equal(meta.hash, hash)
+  assert.equal(meta.mime, 'application/octet-stream')
+  assert.equal(meta.size, b.byteLength)
+  assert.equal(store.locate(hash)?.mime, 'application/octet-stream')
+
+  // 幂等：同一份字节第二次落不重写，返回的仍是同一行
+  assert.deepEqual(store.putByHash(hash, b, 'application/octet-stream'), meta)
   lib.close()
 })
 

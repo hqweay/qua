@@ -36,6 +36,7 @@
  */
 import { createHash } from 'node:crypto'
 import { chunkOf, sliceOf, cutPoints, DEFAULT_CDC } from '../../src/core/sync/cdc.ts'
+import type { AssetMeta } from '../../src/core/infra/assets.ts'
 import type { RemoteStore, Sealer } from '../../src/core/sync/engine.ts'
 import { mapBounded } from '../../src/core/sync/bounded.ts'
 
@@ -283,8 +284,8 @@ export interface AssetSyncDeps {
   local: () => Map<string, string>
   /** 读本地一份资产的字节；没有 ⇒ `null` */
   read: (hash: string) => Uint8Array | null
-  /** 落一份远端资产到本地 */
-  write: (hash: string, bytes: Uint8Array, mime: string) => void
+  /** 落一份远端资产到本地，返回**落库后的那一行**（渲染层要拿它登记地址） */
+  write: (hash: string, bytes: Uint8Array, mime: string) => AssetMeta
   /**
    * **远端有哪些资产的名字**（一次 LIST `assets/`，不读内容）。
    *
@@ -314,6 +315,13 @@ export interface AssetSyncResult {
   uploaded: number
   downloaded: number
   /**
+   * **这一轮真正落进本地库的行**（不是 hash 名单：元信息是渲染层登记地址要用的）。
+   *
+   * 为什么随结果交回而不是让渲染层事后重读索引：主进程写库与渲染层的那份装载快照
+   * 没有共享内存；重读是 O(全部资产)，而这一轮变了的只有这几行。
+   */
+  fetched: AssetMeta[]
+  /**
    * **远端还没有这个名字**的引用。多半是持有原件的那台还没同步，它一同步就补上；
    * 这些每一轮都重试，在界面上显示「资产缺失」。
    */
@@ -329,7 +337,7 @@ export interface AssetSyncResult {
 
 /** 没有存储／没有钥匙时的一轮：什么都没做，两个名单都是空的 */
 export function noAssetSyncResult(): AssetSyncResult {
-  return { uploaded: 0, downloaded: 0, missing: [], unreadable: [] }
+  return { uploaded: 0, downloaded: 0, fetched: [], missing: [], unreadable: [] }
 }
 
 /**
@@ -353,6 +361,7 @@ export async function syncAssets(args: {
   const localMap = deps.local()
   let uploaded = 0
   let downloaded = 0
+  const fetched: AssetMeta[] = []
   const missing: string[] = []
   const unreadable: string[] = []
 
@@ -412,9 +421,9 @@ export async function syncAssets(args: {
       unreadable.push(hash) // 块缺了／校验不过：manifest 在、内容交不出
       continue
     }
-    deps.write(hash, bytes, manifest.mime)
+    fetched.push(deps.write(hash, bytes, manifest.mime))
     downloaded++
   }
 
-  return { uploaded, downloaded, missing, unreadable }
+  return { uploaded, downloaded, fetched, missing, unreadable }
 }

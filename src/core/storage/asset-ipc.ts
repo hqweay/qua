@@ -16,7 +16,7 @@
  * 非 `ok` ⇒ **reject**。「库本身打不开」必须让 `loadAssetIndex()` 把整个库标成
  * `unavailable`（用户看到「资产库不可用」，而不是一片假装没有图的空白）。
  */
-import { assetUrl, type AssetMeta } from '../infra/assets.ts'
+import { assetMetaFrom, assetUrl, type AssetMeta } from '../infra/assets.ts'
 import type { AssetStorePort } from './asset-port.ts'
 import { prepareAssetBlob } from './asset-prepare.ts'
 import type { LibraryBridge } from './ipc-adapter.ts'
@@ -33,21 +33,6 @@ interface Envelope {
 
 function envelope(r: unknown): Envelope {
   return (r && typeof r === 'object' ? r : {}) as Envelope
-}
-
-/** 信封里的 meta 只信形状对的：坏形状按「库那边出了问题」处理（reject），不当成功 */
-function asMeta(v: unknown): AssetMeta | null {
-  if (!v || typeof v !== 'object') return null
-  const m = v as Record<string, unknown>
-  if (typeof m.hash !== 'string' || typeof m.mime !== 'string' || typeof m.size !== 'number') return null
-  return {
-    hash: m.hash,
-    mime: m.mime,
-    size: m.size,
-    ...(typeof m.w === 'number' ? { w: m.w } : {}),
-    ...(typeof m.h === 'number' ? { h: m.h } : {}),
-    createdAt: typeof m.createdAt === 'number' ? m.createdAt : 0,
-  }
 }
 
 export function createIpcAssetStore(bridge: AssetBridge): AssetStorePort {
@@ -68,7 +53,7 @@ export function createIpcAssetStore(bridge: AssetBridge): AssetStorePort {
         ),
       )
       if (r.status !== 'ok') throw new Error(`asset put failed: ${String(r.status ?? 'unknown')}`)
-      const meta = asMeta(r.meta)
+      const meta = assetMetaFrom(r.meta)
       if (!meta) throw new Error('asset put reply has no meta')
       /**
        * 两侧各自算 hash（渲染层 WebCrypto，主进程 node:crypto）—— 不一致就是
@@ -89,7 +74,7 @@ export function createIpcAssetStore(bridge: AssetBridge): AssetStorePort {
       }
       const rows: AssetMeta[] = []
       for (const raw of r.rows) {
-        const meta = asMeta(raw)
+        const meta = assetMetaFrom(raw)
         // 坏行**不 reject 整库**：只是一份资产显示 missing，其余照常
         if (meta) rows.push(meta)
       }

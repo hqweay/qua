@@ -103,10 +103,9 @@ import { taskRuleKeyId } from './core/fixtures/task-status-rule.ts'
 import { createIdbAssetStore } from './core/storage/asset-idb.ts'
 import { createIpcAssetStore } from './core/storage/asset-ipc.ts'
 import { ensureSeedAssets } from './core/storage/seed-assets.ts'
-import { assetClickActionOf, assetViewOf, loadAssetIndex, markAssetMissing, useAssetStore } from './view/asset-views.ts'
+import { assetClickActionOf, assetViewOf, loadAssetIndex, markAssetMissing, primeFetchedAssets, useAssetStore } from './view/asset-views.ts'
 import { drawAssetBody } from './view/editor/asset-body.ts'
-import {
-} from './core/infra/assets.ts'
+import { assetMetaFrom, type AssetMeta } from './core/infra/assets.ts'
 import { createIpcAdapter, type LibraryBridge } from './core/storage/ipc-adapter.ts'
 import { familyOf } from './core/infra/diag-events.ts'
 import type { FtsCommitSource } from './core/storage/fts-port.ts'
@@ -1684,6 +1683,25 @@ function toastAssetGaps(result: unknown): void {
 }
 
 /**
+ * **这一轮同步真正落进本地库的行**（主进程在 IPC 回信里带回来）。
+ *
+ * 同步下载不经过渲染层的 `AssetStorePort.put`（那条路会 `primeAsset`），而渲染层
+ * 手里的资产索引是随库装载的**快照**——主进程写完库，它并不知道。少了这一步，
+ * 引用了新字节的块会一直按 `missing` 画，直到用户刷新整个页面。
+ */
+function fetchedAssetMetasOf(result: unknown): AssetMeta[] {
+  if (result === null || typeof result !== 'object' || !('fetched' in result)) return []
+  const raw = result.fetched
+  if (!Array.isArray(raw)) return []
+  const out: AssetMeta[] = []
+  for (const v of raw) {
+    const meta = assetMetaFrom(v)
+    if (meta) out.push(meta)
+  }
+  return out
+}
+
+/**
  * **非编辑器面写完之后的整屏重画**（同步 pull、冲突浮层……）。
  *
  * 两类写入都不是「编辑器里敲字」：一次 pull 可能加一整棵树，冲突的「两个都留」
@@ -1753,6 +1771,30 @@ async function runSyncOnce(): Promise<
     for (const b of hit) syncScope.set(b.id, b)
   })
   if (!engine) return { ok: false, reason: 'no-engine' }
+
+  /**
+   * **跑一轮资产同步，并把新落库的行登记进渲染层的索引**。
+   *
+   * 主进程只搬字节、写库；渲染层的索引是随库装载的快照（`view/asset-views.ts`），
+   * 不共享主进程的内存表。登记后必须重画：这一轮之前引用了这些 hash 的块
+   * 刚刚还按 `missing` 画过，不重画就停在占位符上（刷新才变真图，方向不对）。
+   */
+  const syncAssetsNow = async (refs: string[]): Promise<void> => {
+    const result = await bridge.syncAssets?.(refs)
+    toastAssetGaps(result)
+    const fetched = fetchedAssetMetasOf(result)
+    if (fetched.length === 0) return
+    /**
+     * 两条收尾各管一面，缺一条就有一种「图到了、屏幕还说缺失」：
+     *   · `primeFetchedAssets` 登记索引并通知——每台活编辑器（主屏／槽里的窗口）与
+     *     查询卡订阅的是这条「资产就绪」，它们只重画引用这个 hash 的那一行；
+     *   · `refreshAfterExternalWrite` 重画视图体与槽卡——它们不挂在编辑器的行集合上，
+     *     与 pull 之后的那次收尾共用同一份判据。
+     */
+    primeFetchedAssets(fetched)
+    refreshAfterExternalWrite()
+  }
+
   try {
     /**
      * **恢复待办**（fork 出来的新库）：第一轮同步先把用户选的那份快照应用进来，
@@ -1787,7 +1829,7 @@ async function runSyncOnce(): Promise<
     const finishBootstrap = async (boot: Awaited<ReturnType<typeof engine.bootstrap>>, clearMarker: () => Promise<void>) => {
       // bootstrap 拉下的格可能带资产引用：这一轮就要把字节同步下来，不留到下次
       const bootRefs = assetRefsOfForest([...syncScope.values()], { isAssetProp: isAssetKindProp })
-      toastAssetGaps(await bridge.syncAssets?.(bootRefs))
+      await syncAssetsNow(bootRefs)
       if (boot.packs > 0 || boot.ops > 0) refreshAfterExternalWrite()
       hasSyncedBefore = true
       await clearMarker()
@@ -1926,7 +1968,7 @@ async function runSyncOnce(): Promise<
      */
     const referenced = assetRefsOfForest([...syncScope.values()], { isAssetProp: isAssetKindProp })
     // 拉不全的资产不阻塞同步，但要让用户知道（它们会显示「资产缺失」）
-    toastAssetGaps(await bridge.syncAssets?.(referenced))
+    await syncAssetsNow(referenced)
 
     /**
      * **值得才拍快照**：日志涨到阈值就拍，不再和「上一份快照多大」比。
