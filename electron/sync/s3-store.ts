@@ -177,6 +177,11 @@ export class S3Store implements RemoteStore {
   private readonly timeoutMs: number
   private readonly retry: RetryBudget
   private readonly clock: RetryClock | undefined
+  /**
+   * 退避抖动的随机源。生产留空 ＝ `Math.random`；测试注入确定值，
+   * 否则 `backoffMs` 的全抖动可能一直抽到 0，总时长预算永远不触发。
+   */
+  private readonly random: (() => number) | undefined
 
   constructor(
     cfg: S3Config,
@@ -186,6 +191,7 @@ export class S3Store implements RemoteStore {
       timeoutMs?: number
       retry?: RetryBudget
       clock?: RetryClock
+      random?: () => number
     } = {},
   ) {
     this.cfg = cfg
@@ -194,6 +200,7 @@ export class S3Store implements RemoteStore {
     this.timeoutMs = opts.timeoutMs ?? 30_000
     this.retry = opts.retry ?? { attempts: 3, baseDelayMs: 500, maxDelayMs: 8_000, totalMs: 20_000 }
     this.clock = opts.clock
+    this.random = opts.random
   }
 
   /**
@@ -299,6 +306,7 @@ export class S3Store implements RemoteStore {
       {
         budget: this.retry,
         ...(this.clock !== undefined ? { clock: this.clock } : {}),
+        ...(this.random !== undefined ? { random: this.random } : {}),
       },
     )
   }

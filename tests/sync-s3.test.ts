@@ -168,10 +168,12 @@ test('重试：次数用尽后抛最后一次的错误', async () => {
 test('重试：总时长封顶会提前放弃（慢重试不把同步拖成卡住）', async () => {
   const { fetch, calls } = fakeFetch([() => new Response('boom', { status: 500 })])
   const { clock } = fakeClock()
-  // 每次退避 1000ms，总预算只有 1500ms ⇒ 第二次重试前就放弃
+  // 每次退避 1000ms，总预算只有 1500ms ⇒ 第二次重试前就放弃。
+  // 随机源取 1：全抖动的上界就是 baseDelayMs，退避不会抽到 0 让预算永不触发。
   const s3 = new S3Store(cfg(), {
     fetch,
     clock,
+    random: () => 1,
     retry: { attempts: 10, baseDelayMs: 1000, maxDelayMs: 1000, totalMs: 1500 },
   })
   await assert.rejects(() => s3.get('k'))
