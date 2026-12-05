@@ -78,7 +78,8 @@ jobs:
           node-version-file: '.node-version'
           cache: pnpm
 
-      # Electron 二进制走 npm postinstall；`pnpm-workspace.yaml` 里已经放行
+      # `pnpm i` 不下 Electron 二进制：`electron` 包没有安装脚本，`check:electron` 与打包
+      # 第一次用到时才下载。
       - run: pnpm i --frozen-lockfile
 
       # 先验：真壳断言（窗口、原生菜单、nativeTheme）在发货平台上跑一遍（同 gate.yml）

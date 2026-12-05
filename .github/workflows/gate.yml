@@ -64,7 +64,8 @@ jobs:
           node-version-file: '.node-version'
           cache: pnpm
 
-      # Electron 二进制是 npm postinstall 下的；`pnpm-workspace.yaml` 里已经放行了
+      # `pnpm i` 不下 Electron 二进制：`electron` 包没有安装脚本，下面 `check:electron`
+      # 第一次用到时才下载。
       - run: pnpm i --frozen-lockfile
 
       # ⚠️ 只跑 Electron 那一环（其余在 `web` job 里已经跑过）。

@@ -11,10 +11,13 @@ storeDir: .pnpm-store
 # ⚠️ 只认驼峰拼写：短横线的 verify-deps-before-run 在本文件里会被静默忽略，退回自动安装。
 verifyDepsBeforeRun: error
 
-# vite 依赖 esbuild 的原生二进制；pnpm 11 默认拦截 postinstall ⇒ 显式放行
-# electron 的 postinstall 才是**真正下载 Electron 二进制**（数百 MB）的那一步：
-# 不放行就会得到一个「装上了但一跑就报 Electron failed to install correctly」的空壳。
-# electron-winstaller 只在 Windows 的 Squirrel 目标下用得到，macOS 上明确**不放行**（pnpm 11 会替你写这行，写死它免得每次 install 都被问）。
+# pnpm 11 默认不跑依赖的安装脚本：要的显式放行，不要的显式写死（不写死就每次 install 被问）。
+# esbuild：postinstall 落原生二进制，不放行 vite 起不来。
+# electron：这一版没有安装脚本，放行不放行都不下载二进制——二进制是第一次被 require 时才下的
+# （`pnpm dev`／`pnpm check:electron`），`pnpm i` 一个字节都不下。但这一项要留着：
+# 已有检出里把它从名单拿掉，`pnpm install` 会以 ERR_PNPM_IGNORED_BUILDS 结束，pnpm 还会往
+# 本文件里塞一行占位（全新 clone 里没有这一项倒不报）。
+# electron-winstaller：只在 Windows 的 Squirrel 目标下用得到，明确不放行。
 allowBuilds:
   esbuild: true
   electron: true

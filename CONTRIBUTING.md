@@ -22,16 +22,10 @@ pnpm i
 pnpm dev        # 起来之后光标已在第一块，先敲几个字确认输入面正常
 ```
 
-首次 `pnpm i` 会下载 Electron 二进制（数百 MB）。仓库里的 `.npmrc` 默认指向国内镜像
-（npmmirror），在中国大陆会快很多。**海外网络请改成本地源**：
+`pnpm i` 不下载 Electron 二进制（一百多 MB）：`electron` 包没有安装脚本，它第一次被用到时
+（`pnpm dev`、`pnpm check:electron`）才下载，之后走缓存。
 
-```bash
-# 临时（不改仓库文件）
-pnpm i --config.electron_mirror=https://github.com/electron/electron/releases/download/
-# 或直接删掉 .npmrc 里那两行（不要提交这个改动）
-```
-
-只改界面、不启 Electron 的话用 `pnpm dev:web`，不需要下载那份二进制。
+只改界面、不启 Electron 的话用 `pnpm dev:web`，不会触发那次下载。
 
 ---
 

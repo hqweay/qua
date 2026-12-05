@@ -149,11 +149,15 @@ contenteditable 的原生文本撤销栈——那个栈不懂块结构（拆块�
 
 ### 2.1 Electron 二进制下载
 
+`electron@44.9.0` **没有安装脚本**：`pnpm i` 不下载二进制，装完 `node_modules/electron/dist/`
+不存在是正常的。它在第一次被 `require('electron')` 时下载（`pnpm dev`、`pnpm check:electron`；
+浏览器冒烟与纯构建都不触发），zip 缓存在 `<HOME>/Library/Caches/electron`，之后不再下。
+
 | 坑 | 现象 | 处理 |
 |---|---|---|
-| pnpm 11 默认拦 postinstall | `node_modules/electron/dist/` **不存在**，装上了一个空壳；一跑就 `Electron failed to install correctly` | `pnpm-workspace.yaml` 的 `allowBuilds` 里放行 `electron: true`（`electron-winstaller` 是 Windows 用的，明确写 `false`，免得每次 install 被问） |
+| 以为安装阶段会带上二进制 | 装完 `dist/` 不存在，第一次启动要多等一次下载 | 不用处理；想提前下：`pnpm exec install-electron` |
 | 缓存目录不可写（**在沙箱化/Caches 不可写的环境里**） | `EPERM: operation not permitted, mkdir '<HOME>/Library/Caches/electron'` | `electron_config_cache=<仓内路径>`（electron 的 `install.js` 直接读这个 env）。另见 2.2 |
-| 国内直连 GitHub | 慢/断 | `.npmrc` 里 `electron_mirror=https://npmmirror.com/mirrors/electron/`（实测 pnpm install 阶段**秒级**成功） |
+| 国内直连 GitHub | 慢/断 | `.npmrc` 里的 `electron_mirror` **到不了这一步**——没有任何东西把它带进下载时的环境（见 2.2 坑 C） |
 
 **下载体量**：`electron-v44.9.0-darwin-arm64.zip` 解包后 `.cache/electron` 约 **128MB**；
 最终 `相.app` **291MB**。第一次冷构建（含下载）约 **4~5 分钟**，预热后 **10.7 秒**。
@@ -492,7 +496,7 @@ page.evaluate: TypeError: port.postMessage is not a function
 
 ```bash
 cd qua
-pnpm i                    # 装依赖（electron 的 postinstall 会下 ~128MB 二进制）
+pnpm i                    # 装依赖（不下 Electron 二进制；它第一次被用到时才下，见 §2.1）
 pnpm dev                  # vite + electron 一起起
 pnpm build:mac            # ⇒ release/mac-arm64/相.app
 pnpm check                # 16/16（真 Chrome 冒烟）—— 一个不变量都没少

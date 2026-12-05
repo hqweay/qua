@@ -133,6 +133,8 @@ let sandboxRetried = false
 
 function startElectron(extraArgs = [...(ensureWritableUserData() ?? [])]) {
   const startedAt = Date.now()
+  // `require('electron')` 在 Node 里返回可执行文件的路径；二进制不在时它会当场下载
+  // （`electron` 包没有安装脚本，这是它唯一的下载时机——所以 `pnpm i` 之后第一次起会慢）。
   const child = spawn(require('electron'), [root, ...extraArgs], {
     stdio: ['inherit', 'pipe', 'pipe'],
     cwd: root,
