@@ -598,7 +598,8 @@ export class SyncService {
         local: deps.assets,
         read: deps.read,
         write: deps.write,
-        remoteManifests: () => this.readAssetManifests(store),
+        remoteAssetNames: () => this.readAssetNames(store),
+        readManifest: (hash) => this.readAssetManifest(store, rk, hash),
         writeManifest: (m) => this.writeAssetManifestTo(store, rk, m),
       },
       referenced: mergeAssetRefs(deps.referenced, pending),
@@ -609,33 +610,41 @@ export class SyncService {
   }
 
   /**
-   * **远端有哪些资产 manifest**。
+   * **远端有哪些资产的名字**（一次 LIST `assets/`）。
    *
-   * 每个 manifest 是一个内容对象（`assets/<hash>`），名字由内容算——
-   * 但「按内容算名字」需要先有内容，所以 manifest 不能靠名字找到。
-   * ⇒ manifest 存在**唯一对象**命名空间（`assets/<hash>`），hash 就是资产 hash。
+   * 每个 manifest 是一个内容对象（`assets/<hash>`），hash 就是资产 hash——
+   * 所以「远端有没有这份资产」由名字回答，不需要把正文读回来。
+   * 读正文只在真要下载某一份时才需要（见 `readAssetManifest`）。
    */
-  private async readAssetManifests(store: S3Store): Promise<Map<string, AssetManifest>> {
-    const out = new Map<string, AssetManifest>()
-    const names = await store.list(ASSET_MANIFEST_PREFIX)
-    const sealer = this.sealerFor(this.rootKey!)
-    const epoch = this.keyState()?.epoch ?? 1
-    for (const name of names) {
-      // 名字形如 `assets/<资产hash>`；取 hash 那一段
+  private async readAssetNames(store: S3Store): Promise<Set<string>> {
+    const out = new Set<string>()
+    for (const name of await store.list(ASSET_MANIFEST_PREFIX)) {
       const hash = name.slice(ASSET_MANIFEST_PREFIX.length)
-      if (hash === '') continue
-      const bytes = await store.get(`${ASSET_MANIFEST_PREFIX}${hash}`)
-      if (!bytes) continue
-      const plain = await sealer.openContent('blob', epoch, bytes)
-      if (!plain) continue
-      try {
-        const m = JSON.parse(new TextDecoder().decode(plain)) as AssetManifest
-        if (typeof m.hash === 'string' && Array.isArray(m.chunks)) out.set(m.hash, m)
-      } catch {
-        // 坏 manifest：跳过（那份资产会被当成「远端没有」，重新上传）
-      }
+      if (hash !== '') out.add(hash)
     }
     return out
+  }
+
+  /**
+   * **读一份 manifest**（`assets/<hash>`）；没有/坏 ⇒ `null`。
+   *
+   * 只为这一轮真要下载的 hash 调。坏 manifest 当「远端没有」：那份资产会被重传，
+   * 而不是让整轮同步失败。
+   */
+  private async readAssetManifest(store: S3Store, rk: Uint8Array, hash: string): Promise<AssetManifest | null> {
+    const bytes = await store.get(`${ASSET_MANIFEST_PREFIX}${hash}`)
+    if (!bytes) return null
+    const sealer = this.sealerFor(rk)
+    const epoch = this.keyState()?.epoch ?? 1
+    const plain = await sealer.openContent('blob', epoch, bytes)
+    if (!plain) return null
+    try {
+      const m = JSON.parse(new TextDecoder().decode(plain)) as AssetManifest
+      if (typeof m.hash !== 'string' || !Array.isArray(m.chunks)) return null
+      return m
+    } catch {
+      return null
+    }
   }
 
   /** 写一份 manifest（`assets/<资产hash>`，内容寻址加密、以 hash 命名） */

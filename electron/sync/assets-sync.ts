@@ -285,8 +285,20 @@ export interface AssetSyncDeps {
   read: (hash: string) => Uint8Array | null
   /** 落一份远端资产到本地 */
   write: (hash: string, bytes: Uint8Array, mime: string) => void
-  /** 远端有哪些资产（由 manifest 决定；见下） */
-  remoteManifests: () => Promise<Map<string, AssetManifest>>
+  /**
+   * **远端有哪些资产的名字**（一次 LIST `assets/`，不读内容）。
+   *
+   * 上传判据只需要「这个 hash 在不在远端」，而名字本身就是 hash——列名字就够，
+   * 不需要 manifest 的正文（那是下载时才要的「怎么拼」）。
+   */
+  remoteAssetNames: () => Promise<Set<string>>
+  /**
+   * **读一份 manifest**；远端没有 ⇒ `null`。
+   *
+   * 只为**这一轮真要下载的 hash** 调：manifest 是下载的必需输入（块名与校验都在里面），
+   * 与「远端一共有多少资产」无关。整份读回来会让每轮同步付 O(资产数) 次 GET。
+   */
+  readManifest: (hash: string) => Promise<AssetManifest | null>
   /**
    * **写一份 manifest 到远端**。
    *
@@ -324,13 +336,18 @@ export async function syncAssets(args: {
 }): Promise<AssetSyncResult> {
   const { deps } = args
   const localMap = deps.local()
-  const remote = await deps.remoteManifests()
   let uploaded = 0
   let downloaded = 0
   const missing: string[] = []
 
-  // ① 上传：本地有、远端没有的
-  const uploadHashes = assetsToUpload([...localMap.keys()], new Set(remote.keys()))
+  /**
+   * **上传判据只要名字，不要 manifest 正文**。
+   *
+   * 名字就是资产 hash（内容寻址），所以「远端有没有这份资产」＝「这个名字在不在」。
+   * 这里若整份读回 manifest，每轮同步要付「一个 LIST ＋ 每个资产一次 GET ＋ 解密」，
+   * 而这条路径与「这一轮有没有新资产」无关——常态是一份都没有。
+   */
+  const uploadHashes = assetsToUpload([...localMap.keys()], await deps.remoteAssetNames())
   /**
    * **没有要上传的资产就不列 `chunks/`**。
    *
@@ -362,8 +379,12 @@ export async function syncAssets(args: {
   }
 
   // ② 下载：被引用、本地没有的
+  /**
+   * **只为要下的那几份读 manifest**：`assetsToDownload` 已是「引用里本地缺的」，
+   * 空集时连一次 GET 都不发——这是「另一台机器还没同步过资产」之外的常态。
+   */
   for (const hash of assetsToDownload(args.referenced, new Set(localMap.keys()))) {
-    const manifest = remote.get(hash)
+    const manifest = await deps.readManifest(hash)
     if (!manifest) {
       missing.push(hash) // 远端也没有：引用悬空
       continue

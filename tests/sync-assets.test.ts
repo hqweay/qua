@@ -291,7 +291,8 @@ test('syncAssets：上传之后 manifest 必须写进桶（否则块是孤儿）
       local: () => local,
       read: (h) => (h === hash ? bytes : null),
       write: () => {},
-      remoteManifests: async () => manifests,
+      remoteAssetNames: async () => new Set(manifests.keys()),
+      readManifest: async (h) => manifests.get(h) ?? null,
       writeManifest: async (m) => {
         manifests.set(m.hash, m)
         // 真的落桶（与主进程实现同形）
@@ -323,7 +324,8 @@ test('syncAssets：另一台机器靠 manifest 能把资产拉回来（闭环）
       local: () => new Map([[hash, 'image/png']]),
       read: () => bytes,
       write: () => {},
-      remoteManifests: async () => manifests,
+      remoteAssetNames: async () => new Set(manifests.keys()),
+      readManifest: async (h) => manifests.get(h) ?? null,
       writeManifest: async (m) => {
         manifests.set(m.hash, m)
         const sealed = await sealer.sealContent('blob', 1, new TextEncoder().encode(JSON.stringify(m)))
@@ -343,7 +345,8 @@ test('syncAssets：另一台机器靠 manifest 能把资产拉回来（闭环）
       local: () => new Map(),
       read: () => null,
       write: (h, b) => landed.set(h, b),
-      remoteManifests: async () => manifests,
+      remoteAssetNames: async () => new Set(manifests.keys()),
+      readManifest: async (h) => manifests.get(h) ?? null,
       writeManifest: async () => {},
     },
     referenced: [hash],
@@ -354,8 +357,50 @@ test('syncAssets：另一台机器靠 manifest 能把资产拉回来（闭环）
   assert.deepEqual(r.missing, [], '不该有缺失')
 })
 
-/* ------------------------------------------------------------ 重试列表（missing 不丢） */
+/* ------------------------------------------------------------ 常态成本：不读用不到的 manifest */
 
+test('syncAssets：没有新资产、没有引用时，一次 manifest 都不读', async () => {
+  /**
+   * **判据是「远端有 N 份资产时，一轮空同步读几次 manifest」**。
+   *
+   * 上传判据只需要名字（hash 即名字），下载判据只需要「引用里本地缺的」——
+   * 两边都不需要「远端全部 manifest 的正文」。这条若退化成整份读回，
+   * 每轮同步就要付 O(资产数) 次 GET（实测 2000 份 ≈ 2.8s 本地、10ms RTT 下 23s），
+   * 而这条路径与「这一轮有没有新资产」无关，常态是一份都没有。
+   */
+  const store = new MemoryStore()
+  const sealer = realSealer(newRootKey())
+  let manifestReads = 0
+  const remoteNames = new Set<string>()
+  for (let i = 0; i < 200; i++) remoteNames.add(`h${i}`)
+
+  const local = new Map<string, string>()
+  for (const h of remoteNames) local.set(h, 'image/png')
+
+  const r = await syncAssets({
+    deps: {
+      store,
+      sealer,
+      epoch: 1,
+      local: () => local,
+      read: () => null,
+      write: () => {},
+      remoteAssetNames: async () => remoteNames,
+      readManifest: async () => {
+        manifestReads++
+        return null
+      },
+      writeManifest: async () => {},
+    },
+    referenced: [],
+  })
+
+  assert.equal(r.uploaded, 0, '远端已有的不该重传')
+  assert.equal(r.downloaded, 0, '没有引用就不下载')
+  assert.equal(manifestReads, 0, '空同步不该读任何 manifest')
+})
+
+/* ------------------------------------------------------------ 重试列表（missing 不丢） */
 test('pending 列表：坏值/旧形状当空，重试列表丢了只会少一次重试', async () => {
   const { parsePendingAssets } = await import('../src/core/sync/pending-assets.ts')
   assert.deepEqual(parsePendingAssets(undefined), [])
