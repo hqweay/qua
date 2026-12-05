@@ -23,6 +23,7 @@
 import type { Block, BlockStore, OpenAction, ViewConfig, ViewRecord } from '../../core/index.ts'
 import { clickModsOf } from '../../core/index.ts'
 import {
+  blockRefsAsset,
   cardinalityOf,
   choicesOf,
   clockLabel,
@@ -40,6 +41,7 @@ import { bindCellBrowseKeys, bindCellKeys, type CellNav, type SurfaceEditor } fr
 import { buildMarker } from '../../view/editor/marker.ts'
 import { clipboardImageFiles } from '../../view/clipboard-files.ts'
 import { makeCellEditor, pasteAssetFiles, syncAssetCell } from '../block-ui/properties.ts'
+import { onAssetsChange } from '../../view/asset-views.ts'
 import type { AssetSourceRequest, ConfirmRequest } from '../block-ui/properties.ts'
 import { mentionDerivedOf, renderMentionField } from './mention-field.ts'
 import {
@@ -200,6 +202,14 @@ export class ViewTable {
   /** 列头文案（一次算好：同名属性带声明来源；仍重名带短 id） */
   private propLabels = new Map<string, string>()
   /**
+   * 资产就绪时补画引用了这些 hash 的行。
+   *
+   * 表格是**缓存型**视图体（跨行重画搬回不重建），不吃编辑器的行重画；
+   * 而单元格里的缩略图是资产索引的投影。不订阅，同步下来的图会停在「缺失」，
+   * 直到下一次因别的原因整表重排（与主屏图片块的症状相同，只是慢一步显形）。
+   */
+  private readonly offAssets: () => void
+  /**
    * 一格里要用的查找（**一次算好，不逐格扫库**）。
    *
    * 含软删的块与标签：当前值可能指向一个已删的选项，控件要显示它的旧名。
@@ -209,6 +219,11 @@ export class ViewTable {
 
   constructor(deps: ViewTableDeps) {
     this.deps = deps
+    this.offAssets = onAssetsChange((hashes) => {
+      for (const r of this.rows) {
+        if (hashes.some((hash) => blockRefsAsset(r.block, hash))) this.patch(r.block.id)
+      }
+    })
     this.root = document.createElement('div')
     this.root.className = 'tv'
     this.scroll = document.createElement('div')
@@ -253,6 +268,7 @@ export class ViewTable {
   }
 
   dispose(): void {
+    this.offAssets()
     this.foot.remove()
     this.scroll.removeEventListener('scroll', this.onScroll)
     this.root.remove()

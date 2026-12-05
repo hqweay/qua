@@ -14,9 +14,9 @@
  *    「分组了但排成网格」这种没有消费者的组合，也会让「下拉选了分组、屏幕没变成列」再度发生。
  */
 import {
-  ASSET_PROP,
   assetRefKindOf,
   belowFieldsFor,
+  blockRefsAsset,
   cardLayoutOf,
   clickModsOf,
   constrainBelowFields,
@@ -55,7 +55,7 @@ import { renderBlockRows } from '../block-ui/block-rows.ts'
 import { fieldRowText, renderPropsLine } from '../block-ui/props-line.ts'
 import { rowActFrom, type RowAct } from '../../view/editor/row-acts.ts'
 import { bindDropTarget, clearDragBlock, dropZone, isRefDrag, setDragBlock, zoneHint } from '../../view/dnd.ts'
-import { assetRefView, markAssetMissing, onAssetChange } from '../../view/asset-views.ts'
+import { assetRefView, markAssetMissing, onAssetsChange } from '../../view/asset-views.ts'
 import { t } from '../../core/infra/msg.ts'
 import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, GROUP_UNSET, type BucketizeOptions, type GroupBucket } from './grouping.ts'
 import { viewNote } from './view-note.ts'
@@ -193,10 +193,10 @@ export class ViewCards {
     this.kbFind = (id) => deps.store.find(id)
     this.root = document.createElement('section')
     this.root.className = 'vcards'
-    this.offAsset = onAssetChange((hash) => {
+    this.offAsset = onAssetsChange((hashes) => {
       const ids = this.deps
         .records()
-        .filter((r) => blockRefsAsset(r.block, hash))
+        .filter((r) => hashes.some((hash) => blockRefsAsset(r.block, hash)))
         .map((r) => r.block.id)
       if (ids.length > 0) this.sync(ids)
     })
@@ -1052,7 +1052,7 @@ export class ViewCards {
     img.alt = ''
     img.src = asset.url
     /**
-     * 字节不在由 `<img>` 回答：内态上锁后 `onAssetChange` 重画这一张；这一格
+     * 字节不在由 `<img>` 回答：内态上锁后 `onAssetsChange` 重画这一张；这一格
      * 仍留着（封面位是版式的一部分），只把破图摘掉——不把整张卡缩回文字形。
      */
     img.addEventListener(
@@ -1326,11 +1326,3 @@ function nativeRatioOf(w?: number, h?: number): string {
   return String(Math.round(r * 1000) / 1000)
 }
 
-/** 这一块是否引用了这份资产（正文 run／`_asset` 身体槽／属性值）——与装配层重画判据同形 */
-function blockRefsAsset(b: Block, hash: string): boolean {
-  if (b.props?.[ASSET_PROP] === hash) return true
-  if (b.content.some((r) => r.t === 'asset' && r.asset === hash)) return true
-  return Object.values(b.props ?? {}).some((v) =>
-    typeof v === 'string' ? v === hash : Array.isArray(v) && v.includes(hash),
-  )
-}

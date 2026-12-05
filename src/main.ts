@@ -1785,14 +1785,12 @@ async function runSyncOnce(): Promise<
     const fetched = fetchedAssetMetasOf(result)
     if (fetched.length === 0) return
     /**
-     * 两条收尾各管一面，缺一条就有一种「图到了、屏幕还说缺失」：
-     *   · `primeFetchedAssets` 登记索引并通知——每台活编辑器（主屏／槽里的窗口）与
-     *     查询卡订阅的是这条「资产就绪」，它们只重画引用这个 hash 的那一行；
-     *   · `refreshAfterExternalWrite` 重画视图体与槽卡——它们不挂在编辑器的行集合上，
-     *     与 pull 之后的那次收尾共用同一份判据。
+     * 只登记 + 通知，**不整屏重画**：资产到达不是结构变化，订阅者已经只重画
+     * 引用了这些 hash 的那几行（所有活编辑器、查询卡、抽屉、角标）。
+     * 整屏 `renderAll` 对视图体没有增量——查询体是跨重画搬回不重建的实例——
+     * 却会打断正在输入的那一行，并多付一次全屏测量。
      */
     primeFetchedAssets(fetched)
-    refreshAfterExternalWrite()
   }
 
   try {

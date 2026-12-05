@@ -18,6 +18,7 @@
  * ⚠️ 本文件零 DOM：属性面板只消费这里的派生结果，写入通过命令。
  */
 import {
+  ASSET_PROP,
   COLOR_PROP,
   ICON_PROP,
   isDeleted,
@@ -570,6 +571,22 @@ export function isAssetRef(v: unknown): boolean {
  */
 export function assetRefsOf(value: unknown): string[] {
   return valueListOf(value).filter((ref) => assetRefKindOf(ref) !== null)
+}
+
+/**
+ * **这一块引用了这份资产吗**：图片块身体槽 `_asset`／正文行内原子／属性值
+ * （单值与多值同一条读法）。
+ *
+ * 三个「资产就绪要重画哪里」的判据共用它：装配层扫森林、卡片视图只同步引用的卡、
+ * 平表只补引用的行。三处各写一遍时，`_asset` 身体槽曾只在其中两处判断——
+ * 「图块引用的字节到了，但表格里那一行不重画」就活了下来。
+ */
+export function blockRefsAsset(b: Block, hash: string): boolean {
+  if (b.props?.[ASSET_PROP] === hash) return true
+  if (b.content.some((r) => r.t === 'asset' && r.asset === hash)) return true
+  return Object.values(b.props ?? {}).some((v) =>
+    typeof v === 'string' ? v === hash : Array.isArray(v) && v.includes(hash),
+  )
 }
 
 

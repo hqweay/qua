@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import { mkBlock, type Block } from '../src/core/model/model.ts'
 import { normalizeOrds } from '../src/core/model/order.ts'
 import { assetRefsOfForest } from '../src/core/sync/asset-refs.ts'
+import { blockRefsAsset } from '../src/core/props/props.ts'
 
 const H1 = 'a'.repeat(32)
 const H2 = 'b'.repeat(32)
@@ -83,4 +84,23 @@ test('子树里的块也收（不是只扫顶层）', () => {
   const parent = mkBlock('父')
   parent.children.push(child)
   assert.deepEqual(assetRefsOfForest(forest(parent)), [H2])
+})
+
+test('blockRefsAsset：三种露面共用一条判据（身体槽／正文原子／属性值）', () => {
+  /**
+   * 判据是「画面上有没有引用这份字节」，不是「这种块类型通常怎么引用」：
+   * 三处重画面（装配层扫森林、卡片视图、平表）必须对同一块给出同一答案，
+   * 否则图到了而某一面不重画——症状就是「刷新后才显示」的那一类。
+   */
+  const body = mkBlock('图')
+  body.props = { _asset: H1 }
+  const inline = mkBlock([{ id: 'r1', t: 'asset', asset: H2 }])
+  const prop = mkBlock('块')
+  prop.props = { note: H3, many: [H2] }
+
+  assert.equal(blockRefsAsset(body, H1), true, '图片块的身体槽')
+  assert.equal(blockRefsAsset(inline, H2), true, '正文行内原子')
+  assert.equal(blockRefsAsset(prop, H3), true, '单值属性')
+  assert.equal(blockRefsAsset(prop, H2), true, '多值属性里的一项')
+  assert.equal(blockRefsAsset(prop, H1), false, '没引用的 hash 不算')
 })

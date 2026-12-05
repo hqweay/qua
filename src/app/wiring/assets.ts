@@ -10,9 +10,9 @@ import { checkExternalUrl, rejectText } from '../../core/relations/link.ts'
 import { IMAGE_MIME_ALLOWLIST, MAX_IMAGE_BYTES, sniffImageMime, type AssetMeta } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App } from '../../core/infra/ports.ts'
-import { flatten } from '../../core/index.ts'
+import { blockRefsAsset, flatten } from '../../core/index.ts'
 import type { AssetStorePort } from '../../core/storage/asset-port.ts'
-import { assetsAvailable, onAssetChange, primeAsset } from '../../view/asset-views.ts'
+import { assetsAvailable, onAssetsChange, primeAsset } from '../../view/asset-views.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 
@@ -252,15 +252,10 @@ export function setupAssets(deps: AssetsDeps) {
    * 「地址就绪」，以及 `<img>` 报错时的「判定缺失」。只重画**引用了这个 hash 的块**：
    * 重排整页会打断正在输入的那一行。
    */
-  onAssetChange((hash) => {
+  onAssetsChange((hashes) => {
     const hit = new Set<string>()
     for (const b of flatten({ roots: blocks.blocks })) {
-      /** 正文的一枚资产 run，或**属性值**（单值／多值）指向这个 hash */
-      const inContent = b.content.some((r) => r.t === 'asset' && r.asset === hash)
-      const inProps = Object.values(b.props ?? {}).some((v) =>
-        typeof v === 'string' ? v === hash : Array.isArray(v) && v.includes(hash),
-      )
-      if (inContent || inProps) hit.add(b.id)
+      if (hashes.some((hash) => blockRefsAsset(b, hash))) hit.add(b.id)
     }
     for (const id of hit) deps.repaintBlock(id)
     /**

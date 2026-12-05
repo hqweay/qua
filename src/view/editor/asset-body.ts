@@ -94,7 +94,7 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
   }
   /**
    * 字节到底在不在由浏览器回答（索引里有这一行，不代表文件还在）。
-   * 上锁之后 `onAssetChange` 会重画引用了这个 hash 的行 —— 这里**不自己重画**，
+   * 上锁之后 `onAssetsChange` 会重画引用了这个 hash 的行 —— 这里**不自己重画**，
    * 否则同一次失败会被画两遍。
    */
   img.addEventListener('error', () => markAssetMissing(hash), { once: true })

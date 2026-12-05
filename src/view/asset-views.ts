@@ -31,13 +31,14 @@ let broken = false
 const rows = new Map<string, AssetMeta>()
 /** 行在、文件没了（`<img>` 报错过的 hash）。一次上锁，重开库时重来。 */
 const gone = new Set<string>()
-/** 需要重画的订阅者（地址就绪／文件判定缺失时）。 */
-const listeners = new Set<(hash: string) => void>()
+/** 需要重画的订阅者（地址就绪／文件判定缺失时）。**一批一次**：同步会一次到多份。 */
+const listeners = new Set<(hashes: readonly string[]) => void>()
 /** 与**实现**之间的那一条订阅（换库时要退掉，否则旧实现还会往新库的订阅者里打事件）。 */
 let unsubPort: (() => void) | null = null
 
-function notify(hash: string): void {
-  for (const fn of listeners) fn(hash)
+function notify(hashes: readonly string[]): void {
+  if (hashes.length === 0) return
+  for (const fn of listeners) fn(hashes)
 }
 
 /**
@@ -53,7 +54,7 @@ export function useAssetStore(port: AssetStorePort | null): void {
   broken = false
   rows.clear()
   gone.clear()
-  unsubPort = port?.onAddressChange((hash) => notify(hash)) ?? null
+  unsubPort = port?.onAddressChange((hash) => notify([hash])) ?? null
 }
 
 /**
@@ -91,7 +92,7 @@ export function primeAsset(meta: AssetMeta): void {
  */
 export function primeFetchedAssets(metas: readonly AssetMeta[]): void {
   for (const meta of metas) primeAsset(meta)
-  for (const meta of metas) notify(meta.hash)
+  notify(metas.map((meta) => meta.hash))
 }
 
 /** 这份 hash 的元信息（详情浮层用）；没有就是 `null`。 */
@@ -108,7 +109,7 @@ export function assetMetaOf(hash: string): AssetMeta | null {
 export function markAssetMissing(hash: string): void {
   if (gone.has(hash)) return
   gone.add(hash)
-  notify(hash)
+  notify([hash])
 }
 
 /** 资产库此刻可用吗（装配层判「能不能贴图」）。 */
@@ -162,8 +163,14 @@ export function assetRefView(ref: string): AssetView {
   return assetViewOf(ref)
 }
 
-/** 地址就绪（或某份被判定缺失）时回调。返回取消订阅。 */
-export function onAssetChange(fn: (hash: string) => void): () => void {
+/**
+ * **一批资产地址就绪（或判定缺失）时回调**。返回取消订阅。
+ *
+ * 判据是「一批一次」：同步会一次落好几份字节，逐个 hash 通知会让每个订阅者
+ * 各自把整片森林扫一遍（实测 2 万块 × 100 份 ≈ 112ms 主线程）——扫描的输入
+ * 本来就是一组 hash，接口按组给。
+ */
+export function onAssetsChange(fn: (hashes: readonly string[]) => void): () => void {
   listeners.add(fn)
   return () => listeners.delete(fn)
 }

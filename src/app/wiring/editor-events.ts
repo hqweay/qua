@@ -525,7 +525,7 @@ function viewEvents(
    *
    * 内容是**投影不是缓存**：搬家时按此刻的真相重画一次（`refresh`）——旧块下属性行
    * 每次行重画都现画，这一档不能比它更旧。不这么做的症状：资产地址就绪只重画行、
-   * 不推进块修订号（`asset-views.ts` 的 `onAssetChange`）⇒ 行脸永远停在「图片不可用」。
+   * 不推进块修订号（`asset-views.ts` 的 `onAssetsChange`）⇒ 行脸永远停在「图片不可用」。
    */
   const manageBodies = createRowBodyCache((block, into) => {
     const holder = document.createElement('div')
