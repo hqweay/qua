@@ -405,9 +405,10 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
         }
         rows.push({ id: 'atom/replace', label: t('ui.atomMenu.replaceWith'), icon: 'lucide:arrow-left-right', children: replaceRows })
       }
-      if (isPageRef && writable && target && targetBlock) {
+      if (!isMention && writable && target && targetBlock) {
         /**
-         * **与原块交换…**：主语是块结构（换位置），不是这一处的显示。
+         * **与原块交换…**：主语是块结构（换位置），不是这一处的显示，
+         * 所以不按「目标是不是实例记录」分边——带归属的记录目标照样能换。
          * 守卫：双方都在本文档、都有父（不换段根）、都是可写内容块、互不为祖先。
          * 任一不成立就不列这一行——不给一个点了才报错的入口。
          */

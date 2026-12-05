@@ -16193,6 +16193,96 @@ await check('T145h 与原块交换：只换这一行（子块留原位）/ 连�
   return `与原块交换：只换行（子块留原位）/ 连同子块（子树随行）；引用仍指向目标；一步撤销`
 })
 
+await check('T145j 与原块交换：实例记录目标也有入口；日期/定义目标无入口；一步撤销', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const setup = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const root = window.__qua.blocks()[0].id
+    const at = Date.now()
+    const mk = (id, content, props) => ({
+      id, content, children: [], created: at, modified: at,
+      ...(props ? { props } : {}),
+    })
+    const ref = (id, to, label) => ({ id, t: 'ref', to, label })
+    window.__qua.forceForest(() => {
+      ed.store.find(root).children.push(
+        mk('swap-obj', [{ t: 'text', v: '实例记录' }], { _tags: ['smoke-swap-tag'] }),
+        mk('swap-def', [{ t: 'text', v: '字段定义' }], { _kind: 'text' }),
+        mk('swap-date', [{ t: 'text', v: '日期' }], { _date: '2026-12-05' }),
+        mk('swap-host', [
+          { t: 'text', v: '宿主' },
+          ref('swap-atom-obj', 'swap-obj', '实例记录'),
+          ref('swap-atom-def', 'swap-def', '字段定义'),
+          ref('swap-atom-date', 'swap-date', '日期'),
+        ]),
+      )
+    })
+    window.__qua.focusBlock('swap-host', 0)
+    const kids = ed.store.find(root).children.map((b) => b.id)
+    return { root, hostIdx: kids.indexOf('swap-host'), objIdx: kids.indexOf('swap-obj') }
+  })
+  assert(setup.hostIdx >= 0 && setup.objIdx >= 0, `前置：宿主与实例记录应同父：${JSON.stringify(setup)}`)
+  await page.waitForTimeout(150)
+
+  const openAtomMenu = (runId) =>
+    page.evaluate((rid) => {
+      const el = document.querySelector(`#editor [data-atom-id="${rid}"]`)
+      if (!el) return false
+      el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
+      return true
+    }, runId)
+  const rowIds = () =>
+    page.evaluate(() => [...document.querySelectorAll('.layer-item')].map((el) => el.getAttribute('data-id')))
+  const pickRow = async (id) => {
+    await page.evaluate((rid) => {
+      const row = document.querySelector(`.layer-item[data-id="${rid}"]`)
+      row?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    }, id)
+    await page.waitForTimeout(220)
+  }
+  const order = () =>
+    page.evaluate((root) => window.__qua.__editor.store.find(root)?.children.map((b) => b.id) ?? [], setup.root)
+  const refTo = (runId) =>
+    page.evaluate((rid) => {
+      const atom = window.__qua.atoms().find((a) => a.id === rid)
+      const host = atom ? window.__qua.__editor.store.find(atom.blockId) : undefined
+      return host?.content.find((r) => r.id === rid)?.to ?? ''
+    }, runId)
+
+  // ① 实例记录目标：带归属的引用也有交换入口；换完引用仍指向目标，一步撤销
+  assert(await openAtomMenu('swap-atom-obj'), '前置：实例记录引用的 DOM 应在编辑区里')
+  await page.waitForTimeout(180)
+  const objRows = await rowIds()
+  assert(objRows.includes('atom/swap'), `实例记录目标应有交换入口：${JSON.stringify(objRows)}`)
+  await pickRow('atom/swap')
+  await pickRow('atom/swap-row')
+  const swapped = await order()
+  assert(
+    swapped[setup.hostIdx] === 'swap-obj' && swapped[setup.objIdx] === 'swap-host',
+    `只换行：两行位置互换：${JSON.stringify(swapped)}`,
+  )
+  assert((await refTo('swap-atom-obj')) === 'swap-obj', `交换后引用仍指向目标：${await refTo('swap-atom-obj')}`)
+  await page.evaluate(() => window.__qua.__editor.undoStep())
+  await page.waitForTimeout(150)
+  const back = await order()
+  assert(
+    back[setup.hostIdx] === 'swap-host' && back[setup.objIdx] === 'swap-obj',
+    `一步撤销应回到原序：${JSON.stringify(back)}`,
+  )
+
+  // ② 日期/定义目标：目标侧 canRewriteContent 守卫仍在，不给点了才报错的入口
+  for (const [runId, kind] of [['swap-atom-date', '日期'], ['swap-atom-def', '定义']]) {
+    assert(await openAtomMenu(runId), `前置：${kind}引用的 DOM 应在编辑区里`)
+    await page.waitForTimeout(180)
+    const ids = await rowIds()
+    assert(ids.length > 0 && !ids.includes('atom/swap'), `${kind}目标不该有交换入口：${JSON.stringify(ids)}`)
+  }
+
+  await ctx.close()
+  return `与原块交换：实例记录目标有入口（换完仍指向目标、一步撤销）；日期/定义目标无入口`
+})
+
 await check('T146 锚文本：目标被删 ⇒ dangling 仍显示 anchor（`anchor ?? label`，不是空白）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
