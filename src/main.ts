@@ -1057,6 +1057,14 @@ let ed: BlockEditor
 let mainEd: BlockEditor
 /** **这一屏的筛选**（顶栏漏斗）：按当前对象分格的会话状态；编辑器造好之后才装配 */
 let outlineFilter: OutlineFilter | null = null
+/**
+ * 日记流「把视口补满」的入口（`setupFeed` 装配后才赋值）。
+ *
+ * 筛选一变、换到一屏之后就要再补一次：筛完可能只剩几行，页面比视口还短 ⇒
+ * 滚动条消失 ⇒ 下滚加载的触发条件（滚动事件）永远不成立，更早那些满足条件的天
+ * 再也加载不出来。这里只留一个可空引用，避免让筛选装配反过来依赖 feed 的构造顺序。
+ */
+let fillFeed: () => void = () => {}
 let registry: Registry
 /** 截图/自检时静音 toast（产品行为不变，只是不弹提示） */
 let quiet = false
@@ -2893,7 +2901,11 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
     // 表面让位/回来都会改变「这一屏」是什么：漏斗的可见性跟着换
     outlineFilter?.render()
   },
-  onLoaded: () => outlineFilter?.render(),
+  onLoaded: () => {
+    outlineFilter?.render()
+    // 换到一屏之后也补满：这一屏可能带着筛选（只剩几行），没有滚动条就加载不了更早的天
+    fillFeed()
+  },
 })
 
 /**
@@ -4034,6 +4046,7 @@ outlineFilter = setupOutlineFilter({
   editor: () => mainEd,
   surfaceShown: () => surface.showing() !== null,
   revision: () => blocks.revision,
+  loadEpoch: () => blocks.loadedCount,
   openConditionEditor: (anchor, current, apply, onClose) => {
     viewMenus.openSpecPopover({
       owner: { kind: 'block', blockId: ws.activeId },
@@ -4057,6 +4070,7 @@ outlineFilter = setupOutlineFilter({
     prefs().filterPresets = prefs().filterPresets.filter((p) => p.id !== id)
     scheduleDeviceSave()
   },
+  filterChanged: () => fillFeed(),
 })
 outlineFilter.install()
 /**
@@ -4667,7 +4681,7 @@ async function loadOlderFeedDays(limit: number, loaded: ReadonlySet<string>): Pr
   })
 }
 
-setupFeed({
+const feed = setupFeed({
   blankAreaEl: chrome.blankAreaEl,
   markBooted,
   getMainEd: () => mainEd,
@@ -4675,3 +4689,4 @@ setupFeed({
   loadOlder: loadOlderFeedDays,
   materialize: materializeEditableRoots,
 })
+fillFeed = feed.fill

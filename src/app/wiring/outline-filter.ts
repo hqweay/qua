@@ -73,6 +73,14 @@ export interface OutlineFilterDeps {
   /** 库的内容修订号：筛选判定走查询引擎，结果要跟着内容变 */
   revision: () => number
   /**
+   * **工作集装载了多少块**（整库模式恒为全书块数）。
+   *
+   * 为什么筛选缓存要盯它：查询只看得见**已装载**的块。日记流往下滚会把更早的天装进来，
+   * 那一步**不推 `revision`**（装载不是内容编辑）——只用 revision 当键，`include`
+   * 集就会停在装载前那一刻：更早的天里明明满足条件的行，会被判成「不命中」而藏掉。
+   */
+  loadEpoch: () => number
+  /**
    * 打开完整条件树（任意嵌套／算子／属性）。中心页筛选与查询块共用同一台编辑器，
    * 这里只给「挂在哪、改哪份条件、应用时交回什么」。
    */
@@ -88,6 +96,14 @@ export interface OutlineFilterDeps {
   saveFilter: (name: string, where: QueryNode) => void
   /** 删除一颗预设 */
   deleteFilter: (id: string) => void
+  /**
+   * **筛选条件变了之后**（应用/清除/换页）。
+   *
+   * 为什么筛选要有这个回调：筛完可能只剩几行，内容比视口还短 ⇒ 滚动条消失
+   * ⇒ 日记流的下滚加载再也触发不了，更早那些**满足条件的天**永远加载不出来。
+   * 这里只报「变了」，补什么由装配层决定（与「补满视口」的实现解耦）。
+   */
+  filterChanged?: () => void
 }
 
 export interface OutlineFilter {
@@ -117,10 +133,12 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
    * 字段表按修订号缓存：判属性 chip 与收属性候选都要它，而 `fieldTableOf` 要扫两趟森林。
    * 同一批重画里逐行现建会把面板退化成 O(行 × 库)。
    */
-  let fieldCache: { rev: number; table: FieldTable } | null = null
+  let fieldCache: { rev: number; loaded: number; table: FieldTable } | null = null
   const fieldTableNow = (): FieldTable => {
     const rev = deps.revision()
-    if (!fieldCache || fieldCache.rev !== rev) fieldCache = { rev, table: fieldTableOf(deps.kb.roots()) }
+    const loaded = deps.loadEpoch()
+    if (!fieldCache || fieldCache.rev !== rev || fieldCache.loaded !== loaded)
+      fieldCache = { rev, loaded, table: fieldTableOf(deps.kb.roots()) }
     return fieldCache.table
   }
 
@@ -141,13 +159,15 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
   let predCache: {
     node: QueryNode
     rev: number
+    loaded: number
     spec: RowFilter
   } | null = null
   const predicate = (): RowFilter | null => {
     const node = activeNode()
     if (!filterNodeActive(node)) return null
     const rev = deps.revision()
-    if (predCache && predCache.node === node && predCache.rev === rev) return predCache.spec
+    const loaded = deps.loadEpoch()
+    if (predCache && predCache.node === node && predCache.rev === rev && predCache.loaded === loaded) return predCache.spec
     const opts = { selfId: deps.activeId(), today: todayISO() }
     const parts = quickFilterParts(node)
     const include = parts.include
@@ -168,7 +188,7 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
       ? (block: Block): boolean => include.has(block.id) && passThroughRefTarget(block) !== null
       : undefined
     const spec: RowFilter = { verdict, ...(expandRoots ? { expandRoots } : {}) }
-    predCache = { node, rev, spec }
+    predCache = { node, rev, loaded, spec }
     return spec
   }
 
@@ -449,6 +469,7 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
       deps.editor().renderAll()
       paintButton()
       if (open) paintPanel()
+      deps.filterChanged?.()
     },
 
     clear: () => {
@@ -457,6 +478,7 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
       deps.editor().renderAll()
       paintButton()
       if (open) paintPanel()
+      deps.filterChanged?.()
     },
   }
   return api

@@ -24,7 +24,18 @@ export interface FeedDeps {
   materialize: (days: Block[]) => void
 }
 
-export function setupFeed(deps: FeedDeps): void {
+export interface Feed {
+  /**
+   * **把视口补满**：反复追加更早的天，直到能滚动或到上限。
+   *
+   * 为什么要公开它：筛选会把行整个藏掉——筛完只剩今天时 `scrollHeight == clientHeight`，
+   * 滚动条消失 ⇒ 下滚加载的触发条件（滚动）永远不成立，更早那些**满足条件的天**
+   * 就再也加载不出来。所以「补满视口」不能只做在启动那一拍，筛选条件一变就要再做。
+   */
+  fill: () => void
+}
+
+export function setupFeed(deps: FeedDeps): Feed {
   const { blankAreaEl, markBooted, getMainEd, activeBlock, materialize } = deps
 
   /**
@@ -53,32 +64,85 @@ export function setupFeed(deps: FeedDeps): void {
     return true
   }
 
-  {
-    let appending = false
-    blankAreaEl.addEventListener(
-      'scroll',
-      () => {
-        if (appending) return
-        if (blankAreaEl.scrollTop + blankAreaEl.clientHeight < blankAreaEl.scrollHeight - 120) return
-        appending = true
-        void appendMoreFeed().finally(() => {
-          appending = false
-        })
-      },
-      { passive: true },
-    )
+  /**
+   * **追加的一把闸**：滚到底与「补满视口」可能同时想追加。
+   *
+   * 两边各建一个布尔闸不够：它们只在**各自的入口**互斥，两个入口之间仍会并发。
+   * 并发后果不是慢，是错：两次 `loadOlder` 拿同一份「已装载」快照，算出同一批天，
+   * `appendRoots` 就把同一批天追加两遍（T29 的「不出现重复的天」断言）。
+   */
+  let appending = false
+  const appendOnce = async (): Promise<boolean> => {
+    if (appending) return false
+    appending = true
+    try {
+      return await appendMoreFeed()
+    } finally {
+      appending = false
+    }
   }
+
+  /**
+   * **还停在底部吗**（离底 120px 内）。
+   *
+   * 这一个判据同时覆盖两种「要更多」：页面比视口短（没有滚动条时它恒为真）、
+   * 页面够长但用户已经滚到底。**不要**换成「页面比视口短」——那样在
+   * 「页面很长、用户停在底部、追加的一批又被筛选整批藏掉」时会死：追加不改变
+   * 高度，滚动位置也不再变化，没有新的滚动事件可发，用户永远停在底部。
+   */
+  const atBottom = (): boolean =>
+    blankAreaEl.scrollTop + blankAreaEl.clientHeight >= blankAreaEl.scrollHeight - 120
+
+  /**
+   * 补满视口的唯一实现（启动那一拍、滚到底、筛选变了都调它）。
+   *
+   * 三个必须一起处理的点：
+   * ① **串行**：上一次还没补完时再来一次只置欠账，不并发追加（两次 `loadOlder`
+   *    会算出同一批天数，`appendRoots` 就会把同一批天追加两遍）。
+   * ② **补完再判**：`appendRoots` 会重排 DOM，高度要等渲染落地才准；每一轮
+   *    循环头重读 `scrollHeight`，量的就是上一轮 `appendRoots` 落地后的高度。
+   * ③ **上限与「没有更早的天」都停**：`appendOnce` 背后的 `appendMoreFeed` 会为这两件事返回 false。
+   */
+  let filling = false
+  let refill = false
+  const fill = (): void => {
+    if (filling) {
+      refill = true
+      return
+    }
+    filling = true
+    requestAnimationFrame(() => {
+      void (async () => {
+        try {
+          // `i` 只是兜底，真正的停止条件是「不再停在底部」或「没有更早的天 / 到上限」
+          for (let i = 0; i < 12; i++) {
+            if (!atBottom()) break
+            if (!(await appendOnce())) break
+          }
+        } finally {
+          filling = false
+          if (refill) {
+            refill = false
+            fill()
+          }
+        }
+      })()
+    })
+  }
+
+  blankAreaEl.addEventListener(
+    'scroll',
+    () => {
+      if (atBottom()) fill()
+    },
+    { passive: true },
+  )
 
   markBooted()
 
   // 首屏填满：如果 3 天还撑不满视口（短日记），补到能滚为止 —— 否则「下滚加载」没有触发条件。
   // 教训：初始只装 1 条连第一屏都撑不满，用户不会去「加载更多」。
-  requestAnimationFrame(() => {
-    void (async () => {
-      for (let i = 0; i < 6; i++) {
-        if (blankAreaEl.scrollHeight > blankAreaEl.clientHeight + 8) break
-        if (!(await appendMoreFeed())) break
-      }
-    })()
-  })
+  fill()
+
+  return { fill }
 }

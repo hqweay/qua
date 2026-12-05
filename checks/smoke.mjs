@@ -18993,6 +18993,65 @@ await check('T412 双击行侧空白：整块选中该行（日期行按单击�
   return '行外/行内空白双击都只选中那一行；正文双击不产生块选区；日期行上方双击落到首个内容块'
 })
 
+await check('T414 日记流先筛选再往下看：筛后比视口短也要把更早的天补进来', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(500)
+
+  const snap = () =>
+    page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const s = document.querySelector('#scroll')
+      return {
+        dates: ed.doc.roots.map((r) => r.props?._date ?? '?'),
+        rows: ed.rows().map((r) => (r.block.content?.[0]?.v ?? '').slice(0, 48)),
+        scroll: { h: s.clientHeight, sh: s.scrollHeight, top: s.scrollTop },
+      }
+    })
+
+  const before = await snap()
+  assert(before.dates.length === 3, `前置：日记流初始应是 3 天，实际 ${JSON.stringify(before.dates)}`)
+
+  // 打开漏斗，选一颗**页** chip：今天的行与更早一天都引用了它（种子里的「写作示范」）
+  await page.locator('#center-filter').click()
+  await page.waitForTimeout(250)
+  const picked = await page.evaluate(() => {
+    const btn = [...document.querySelectorAll('.quick-filter-candidate .quick-filter-chip, .quick-filter-group .quick-filter-chip')].find((c) => {
+      const t = c.textContent ?? ''
+      return t.includes('Writing Samples') || t.includes('写作示范')
+    })
+    if (!btn) return null
+    btn.click()
+    return btn.textContent
+  })
+  assert(picked, '前置：漏斗的「页」候选里应有被今天与更早一天共同引用的页')
+
+  // 筛后页面只剩几行（比视口短、没有滚动条）——仍然必须自动把更早的天补进来
+  await page
+    .waitForFunction(() => window['__qua'].__editor.doc.roots.length > 3, null, { timeout: 6000 })
+    .catch(() => {})
+  await page.waitForTimeout(200)
+  const after = await snap()
+  assert(after.dates.length > 3, `筛后应自动补进更早的天：${JSON.stringify(after.dates)}`)
+  assert(
+    after.rows.some((t) => t.includes('reading notes') || t.includes('读书笔记')),
+    `更早一天里那条命中行必须出现：${JSON.stringify(after.rows.slice(0, 8))}`,
+  )
+
+  // 清掉筛选：行回来，且不需要把刚补的天丢掉（面板此时仍开着，清空按钮在脚上）
+  await page.evaluate(() => {
+    const clear = [...document.querySelectorAll('.quick-filter-clear')][0]
+    clear?.click()
+  })
+  await page.waitForTimeout(600)
+  const cleared = await snap()
+  assert(cleared.rows.length > after.rows.length, `清掉筛选后行应回来：${after.rows.length} → ${cleared.rows.length}`)
+  assert(cleared.dates.length >= after.dates.length, '清掉筛选不该把已装载的更早天丢回去')
+
+  await ctx.close()
+  return `筛后没有滚动条也补进更早的天（${before.dates.length} → ${after.dates.length} 天、${after.rows.length} 行）；清筛后行回来`
+})
+
 await check('T413 折叠把光标所在行藏起来：光标回收进可见可写行，块选区收窄到可见行', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
