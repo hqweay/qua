@@ -1,8 +1,8 @@
 /**
  * 目录卡的面内过滤与显示排序判据（零 DOM）。
  *
- * 钉的是决策的形状：过滤只按块名、空白词放行；排序只按名/时间、同值按 id 稳定；
- * `default` 不改索引先序（归属树的顺序由调用方保留，不进这里）。
+ * 钉的是决策的形状：过滤只按块名、空白词放行；排序按一级段——根之间按名/时间、
+ * 子树整段跟随，平铺面每行一段即全排；同值按 id 稳定；`default` 不改索引先序。
  * 行对象原样穿过——多父块在归属树里出现多次，按 id 重建会塌成一行。
  */
 import test from 'node:test'
@@ -62,4 +62,31 @@ test('目录排序：按名用块名，同值按 id 稳定', () => {
 test('目录排序：按时间用 created，同值按 id 稳定', () => {
   const timed = [rowOf(named('late', 'A', 200)), rowOf(named('early', 'B', 100)), rowOf(named('tie', 'C', 200))]
   assert.deepEqual(ids(sortDirectoryRows(timed, 'time')), ['early', 'late', 'tie'])
+})
+
+test('目录排序：一级段整段跟随根，子树内部次序不变', () => {
+  // 先序：Z(root)+z1(child), A(root)+a1(child)。按名排 ⇒ A 段到前，段内仍 a1 跟 A。
+  const zRoot = named('z', 'Zulu'), zKid = named('zk', 'z kid')
+  const aRoot = named('a', 'Alpha'), aKid = named('ak', 'a kid')
+  const rows = [
+    { block: zRoot, depth: 0 },
+    { block: zKid, depth: 1 },
+    { block: aRoot, depth: 0 },
+    { block: aKid, depth: 1 },
+  ]
+  assert.deepEqual(ids(sortDirectoryRows(rows, 'name')), ['a', 'ak', 'z', 'zk'])
+  assert.deepEqual(sortDirectoryRows(rows, 'name').map((r) => r.depth), [0, 1, 0, 1], '每棵树的深度结构不变')
+})
+
+test('目录排序：过滤后的孤儿行留在原位，不参与排', () => {
+  // 根 P 被过滤掉，只剩它的孩子 c（depth=1）在前；根 A 在后。按名排 A 仍不能越过孤儿。
+  const orphan = named('c', 'aaa orphan'), root = named('a', 'zzz root')
+  const rows = [{ block: orphan, depth: 1 }, { block: root, depth: 0 }]
+  const out = sortDirectoryRows(rows, 'name')
+  assert.deepEqual(ids(out), ['c', 'a'], '孤儿段留在最前')
+})
+
+test('目录排序：平铺面每行一段 ⇒ 全排', () => {
+  const flat = [rowOf(named('1', 'beta')), rowOf(named('2', 'Alpha')), rowOf(named('3', 'mid'))]
+  assert.deepEqual(ids(sortDirectoryRows(flat, 'name')), ['2', '1', '3'])
 })

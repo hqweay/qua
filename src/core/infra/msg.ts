@@ -595,7 +595,7 @@ export const MSG = {
   'ui.belongs.sortDefault': '先序',
   'ui.belongs.sortName': '按名',
   'ui.belongs.sortTime': '按时间',
-  'ui.belongs.sortTitle': '排序（仅属性／自动化）',
+  'ui.belongs.sortTitle': '排序：根之间换序，子树跟随',
   'ui.belongs.add': '＋ 添加归属',
   'ui.belongs.pickTitle': '归属到哪',
   'ui.belongs.pickEmpty': '库里还没有页或标签',

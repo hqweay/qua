@@ -50,7 +50,7 @@ export const EN2 = {
   'ui.belongs.sortDefault': 'Order',
   'ui.belongs.sortName': 'By name',
   'ui.belongs.sortTime': 'By time',
-  'ui.belongs.sortTitle': 'Sort (fields and automations only)',
+  'ui.belongs.sortTitle': 'Sort: reorder roots, subtrees follow',
   'ui.belongs.add': '+ Add belonging',
   'ui.belongs.pickTitle': 'Belong to where',
   'ui.belongs.pickEmpty': 'No pages or tags in the library yet',

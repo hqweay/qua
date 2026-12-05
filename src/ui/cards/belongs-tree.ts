@@ -12,7 +12,7 @@
  *
  * 面内过滤与排序是本卡的**视图状态**（实例内、切面清空），判据在
  * `core/views/directory-rows.ts`：过滤只按块名（不搜正文，那是 ⌘O 的活），
- * 排序只给平铺两面（归属树的深度是它唯一的结构信息，排序会打乱它）。
+ * 排序按一级段——根之间按名/时间换序、子树整段跟随（平铺面每行一段即全排）。
  * 列表封顶内滚：短目录自然高、长目录不撑爆槽。
  */
 import type { BelongsRow } from '../../core/relations/hierarchy.ts'
@@ -35,8 +35,7 @@ import { bindDropTarget, setDragBlock } from '../../view/dnd.ts'
 export type DirectoryFace = Extract<IdentityKind, 'page' | 'tag' | 'schema' | 'automation'>
 export const DIRECTORY_FACES: readonly DirectoryFace[] = ['page', 'tag', 'schema', 'automation']
 
-/** 只有平铺的两面吃显示排序；归属树不动。 */
-const isFlatFace = (face: DirectoryFace): boolean => face === 'schema' || face === 'automation'
+
 
 export interface BelongsTreeDeps {
   /**
@@ -120,7 +119,7 @@ export class BelongsTree {
     filter.value = this.query
     body.appendChild(filter)
 
-    // 排序切换：只平铺两面有；归属树不动。切换同样局部重画，保住过滤框焦点。
+    // 排序切换：四面都有。排的是一级——根之间按名/时间，子树整段跟随；局部重画保住过滤框焦点。
     const sortBar = document.createElement('div')
     sortBar.className = 'belongs-sort'
     sortBar.title = t('ui.belongs.sortTitle')
@@ -150,7 +149,7 @@ export class BelongsTree {
       })
       sortBar.appendChild(btn)
     }
-    if (isFlatFace(this.face)) body.appendChild(sortBar)
+    body.appendChild(sortBar)
 
     const list = cardList('belongs-list')
     body.appendChild(list)
@@ -161,13 +160,12 @@ export class BelongsTree {
       find: this.deps.find,
     }
 
-    // 本面的有效行：先按名字过滤，平铺面再按显示序；归属树保持先序与深度
+    // 本面的有效行：先按名字过滤，再按一级段排序——根之间换序、子树整段跟随；
+    // 平铺面每行 depth=0，各自成段，自然就是全排。一个算法覆盖两种面。
     const visibleRows = (): readonly BelongsRow[] => {
       const all = this.deps.rows(this.face)
       const matched = filterDirectoryRows(all, this.query, this.deps.find)
-      return isFlatFace(this.face)
-        ? sortDirectoryRows(matched, this.sort, this.deps.find)
-        : matched
+      return sortDirectoryRows(matched, this.sort, this.deps.find)
     }
 
     // 局部重画列表：过滤/排序都不动输入框与卡壳，焦点留在原处

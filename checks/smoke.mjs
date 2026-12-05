@@ -12487,7 +12487,7 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
       `过滤只留名字含「${query}」的行：${JSON.stringify(filtered)}`)
   }
 
-  // 切回页（归属树）面：过滤词清空、排序控件消失（视图状态随面重置）
+  // 切回页（归属树）面：过滤词清空；排序控件仍在（四面都有）——排的是一级，子树跟随
   await page.locator('#dock-left .belongs-tab[data-face="page"]').click()
   await page.waitForTimeout(250)
   const treeChrome = await page.evaluate(() => ({
@@ -12495,7 +12495,49 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
     sortBtns: document.querySelectorAll('#dock-left .belongs-sort-btn').length,
   }))
   assert(treeChrome.filterValue === '', `切面应清空过滤词：${JSON.stringify(treeChrome)}`)
-  assert(treeChrome.sortBtns === 0, `归属树面不该有排序控件：${JSON.stringify(treeChrome)}`)
+  assert(treeChrome.sortBtns === 3, `归属树面也有排序控件：${JSON.stringify(treeChrome)}`)
+
+  // 一级排序：排完每棵树的「根→子」配对不变（子树整段跟随），且根按名字换序
+  const treeRows = () => page.evaluate(() =>
+    [...document.querySelectorAll('#dock-left .belongs-row')].map((r) => ({
+      id: r.dataset.belongsId ?? '',
+      depth: Number(r.dataset.depth ?? '0'),
+      text: r.querySelector('.p-title')?.textContent ?? '',
+    })))
+  const pairsOf = (rows) => {
+    const pairs = {}
+    let root = ''
+    for (const r of rows) {
+      if (r.depth === 0) root = r.id
+      else pairs[r.id] = root
+    }
+    return pairs
+  }
+  const beforeSortTree = await treeRows()
+  await page.locator('#dock-left .belongs-sort-btn[data-sort="name"]').click()
+  await page.waitForTimeout(250)
+  const afterSortTree = await treeRows()
+  assert(
+    JSON.stringify(pairsOf(beforeSortTree)) === JSON.stringify(pairsOf(afterSortTree)),
+    `排一级根后每棵树的根→子配对不变：${JSON.stringify({ before: beforeSortTree, after: afterSortTree })}`,
+  )
+  // 根顺序按 app 自己的 blockLabel 键排（含露面前缀，不等于裸 .p-title 文本）：
+  // 断言「排序确实改变了根次序」且「再排一次结果一致」（确定性），不拿另一套键重算。
+  const beforeRoots = beforeSortTree.filter((r) => r.depth === 0).map((r) => r.id)
+  const afterRoots = afterSortTree.filter((r) => r.depth === 0).map((r) => r.id)
+  assert(
+    JSON.stringify(beforeRoots) !== JSON.stringify(afterRoots),
+    `按名应改变根次序：${JSON.stringify({ before: beforeRoots, after: afterRoots })}`,
+  )
+  await page.locator('#dock-left .belongs-sort-btn[data-sort="default"]').click()
+  await page.waitForTimeout(150)
+  await page.locator('#dock-left .belongs-sort-btn[data-sort="name"]').click()
+  await page.waitForTimeout(250)
+  const resortedRoots = (await treeRows()).filter((r) => r.depth === 0).map((r) => r.id)
+  assert(
+    JSON.stringify(resortedRoots) === JSON.stringify(afterRoots),
+    `同一键排序应确定性：${JSON.stringify({ after: afterRoots, resorted: resortedRoots })}`,
+  )
 
   const lostHeads = await page.evaluate(() =>
     [...document.querySelectorAll('#dock-left .dock-card[data-card-id] .dock-card-head')]
@@ -12506,7 +12548,7 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
       .map((h) => h.closest('.dock-card')?.dataset.cardId ?? '?'))
   assert(lostHeads.length === 0, `整槽重画不该重建卡壳 header：${JSON.stringify(lostHeads)}`)
   await ctx.close()
-  return `页/标签走归属树；属性/自动化按索引平铺且不可拖；四面齐全；面内过滤＋平铺面排序＋封顶内滚；点行打开、跨类只由属性区回答`
+  return `页/标签走归属树；属性/自动化按索引平铺且不可拖；四面齐全；面内过滤＋一级排序（子树跟随）＋封顶内滚；点行打开、跨类只由属性区回答`
 })
 
 /* ------------------------------------------------- 拖拽的一条缝（载荷跨组件） */
