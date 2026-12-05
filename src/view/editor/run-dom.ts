@@ -7,7 +7,7 @@
  * 两份契约各自集中一处才守得住；值控件的表格/卡片/选择器也直接吃这一族
  * （`view-table`／`view-cards`／`mark-picker`），不必先造一行。
  */
-import { identityColorCss, type RefView } from '../../core/index.ts'
+import { identityColorCss, showsTargetName, type RefView } from '../../core/index.ts'
 import { isHexColor, type AssetRun, type MarkKind, type RunWithId } from '../../core/model/runs.ts'
 import type { AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -190,24 +190,32 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
     el.append(text)
   } else {
     /**
-     * **页引用＝`[[名]]`**：括号是**种类标记**（与标签的 `#` 同一条语法），不是目标的脸——
-     * 所以它按关系统一、不随对象的脸变。名字粗体、默认跟随正文色；下划线只在悬停时出现。
-     * ⚠️ 括号留在显示里：它是引用自己的词法记号，划选/复制到外部也还认得出这是引用；
-     *    粗体让它从正文里立起来，色只留给用户显式配置的身份色。
+     * **页引用＝`[[名]]`**：括号是**种类标记**（与标签的 `#` 同一条语法），也是
+     * 「这是目标的名字」的断言。名字粗体、默认跟随正文色；下划线只在悬停时出现。
+     *
+     * ⚠️ 用户写了显示名（alias）之后，显示的是这一处的字、不是目标的名字：再包
+     *    `[[ ]]` 会读成「一个叫 X 的页」（`[[*]]` 尤其假）。此时只画名字，种类由
+     *    粗体、悬停与 tooltip（tooltip 报目标名）承担；判据在 `showsTargetName`。
+     * ⚠️ 显示目标名自身时括号仍留在显示里：划选/复制到外部也还认得出这是引用。
      * ⚠️ **不前置目标的脸**：脸只在块自身与导航列表出现；名字已经唯一确定目标。
      */
     const text = document.createElement('span')
     text.className = 'atom-label'
-    const open = document.createElement('span')
-    open.className = 'atom-bracket'
-    open.textContent = '[['
     const name = document.createElement('span')
     name.className = 'atom-name'
     name.textContent = label
-    const close = document.createElement('span')
-    close.className = 'atom-bracket'
-    close.textContent = ']]'
-    text.append(open, name, close)
+    if (showsTargetName(r, view)) {
+      const open = document.createElement('span')
+      open.className = 'atom-bracket'
+      open.textContent = '[['
+      const close = document.createElement('span')
+      close.className = 'atom-bracket'
+      close.textContent = ']]'
+      text.append(open, name, close)
+    } else {
+      el.classList.add('atom-alias')
+      text.append(name)
+    }
     el.append(text)
   }
   return el

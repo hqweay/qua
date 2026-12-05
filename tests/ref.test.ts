@@ -15,7 +15,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Block } from '../src/core/index.ts'
 import { writeBlockContent } from '../src/core/model/model.ts'
-import { renameAlias, blockLabel, blockSummary, summaryText, copyTextOf, resolveRef, resolveRefs, danglingView, anchorWriteOf } from '../src/core/index.ts'
+import { renameAlias, blockLabel, blockSummary, summaryText, copyTextOf, resolveRef, resolveRefs, danglingView, anchorWriteOf, showsTargetName } from '../src/core/index.ts'
 import { displayTextOf } from '../src/core/identity/alias.ts'
 import { journalDateLabel } from '../src/core/identity/journal.ts'
 import { textRuns, type RefRun, type Run } from '../src/core/model/runs.ts'
@@ -444,4 +444,19 @@ test('C4 targetLabel：显示名被覆盖后，目标自己的名字仍可读（
   const gone = resolveRef(find, ref({ to: 'gone', anchor: '*' }))
   assert.equal(gone.state, 'dangling')
   assert.equal(gone.targetLabel, undefined)
+})
+
+test('C5 括号只在显示目标名时成立：alias（尤其 *）不画 [[ ]]', () => {
+  const target = named('t', '项目计划')
+  const find = finder([target])
+  // 显示名覆盖成符号：不是目标的名字 ⇒ 不画括号
+  const shown = resolveRef(find, ref({ to: 't', anchor: '*' }))
+  assert.equal(showsTargetName({ anchor: '*' }, shown), false)
+  // 没有覆盖：显示的就是目标名 ⇒ 画括号
+  assert.equal(showsTargetName({}, resolveRef(find, ref({ to: 't' }))), true)
+  // 固定成目标当前名：显示结果仍是目标名 ⇒ 括号成立（跟随/固定不改变外观）
+  assert.equal(showsTargetName({ anchor: '项目计划' }, resolveRef(find, ref({ to: 't', anchor: '项目计划' }))), true)
+  // dangling：无 anchor 是快照（画括号）；有 anchor 是别名（不画）
+  assert.equal(showsTargetName({}, resolveRef(find, ref({ to: 'gone' }))), true)
+  assert.equal(showsTargetName({ anchor: '*' }, resolveRef(find, ref({ to: 'gone', anchor: '*' }))), false)
 })

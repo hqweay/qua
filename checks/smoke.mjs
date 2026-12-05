@@ -15256,13 +15256,18 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单，锚
   await page.keyboard.press('Enter')
   await page.waitForTimeout(180)
   const written = await page.evaluate(
-    ({ id, runId }) => ({
-      anchor: window.__qua.__editor.store.find(id).content.find((r) => r.id === runId)?.anchor,
-      dom: document.querySelector(`#editor [data-atom-id="${runId}"]`)?.textContent ?? '',
-    }),
+    ({ id, runId }) => {
+      const el = document.querySelector(`#editor [data-atom-id="${runId}"]`)
+      return {
+        anchor: window.__qua.__editor.store.find(id).content.find((r) => r.id === runId)?.anchor,
+        dom: el?.textContent ?? '',
+        brackets: el?.querySelectorAll('.atom-bracket').length ?? 0,
+      }
+    },
     { id: setup.blockId, runId: setup.runId },
   )
   assert(written.anchor === '右键写的名字', `右键入口应写到同一枚 run：${JSON.stringify(written)}`)
+  assert(written.brackets === 0 && written.dom === '右键写的名字', `改名后是 alias，不应再包 [[ ]]：${JSON.stringify(written)}`)
   assert(written.dom.includes('右键写的名字'), `行内应显示新名字：${written.dom}`)
 
   // ③ 已有锚文本时，菜单多一条「恢复默认显示名」；点了 ⇒ 键被删掉
@@ -15515,11 +15520,19 @@ await check('T145d 插入时命名：@ ⇧↵ 开第二段列表（*／默认名
     const ed = window.__qua.__editor
     const atom = window.__qua.atoms().filter((a) => a.blockId === id).at(-1)
     const run = ed.store.find(id)?.content.find((r) => r.id === atom?.id)
-    return { atom, anchor: run?.anchor, text: window.__qua.blocks().find((b) => b.id === id)?.text ?? '' }
+    const el = document.querySelector(`#editor [data-atom-id="${atom?.id ?? ''}"]`)
+    return {
+      atom,
+      anchor: run?.anchor,
+      text: window.__qua.blocks().find((b) => b.id === id)?.text ?? '',
+      domText: el?.textContent ?? '',
+      brackets: el?.querySelectorAll('.atom-bracket').length ?? 0,
+    }
   }, stage1.id)
   assert(named.atom?.target?.id === pg.id, `应插入指向那一页的引用：${JSON.stringify(named)}`)
   assert(named.anchor === '自定义名', `输入的文字应写成 anchor：${JSON.stringify(named)}`)
   assert(named.text === '', `触发词应被抹掉：${JSON.stringify(named)}`)
+  assert(named.domText === '自定义名' && named.brackets === 0, `文本 alias 不应再包 [[ ]]：${JSON.stringify(named)}`)
 
   // ② 空输入 + ↵ ⇒ `*`；hover 仍报目标名（不是 `*`）
   const stage2 = await openStage()
@@ -15532,11 +15545,18 @@ await check('T145d 插入时命名：@ ⇧↵ 开第二段列表（*／默认名
     const atom = window.__qua.atoms().filter((a) => a.blockId === id).at(-1)
     const run = ed.store.find(id)?.content.find((r) => r.id === atom?.id)
     const el = document.querySelector(`#editor [data-atom-id="${atom?.id ?? ''}"]`)
-    return { atom, anchor: run?.anchor, tip: el?.getAttribute('data-tip') ?? '' }
+    return {
+      atom,
+      anchor: run?.anchor,
+      tip: el?.getAttribute('data-tip') ?? '',
+      domText: el?.textContent ?? '',
+      brackets: el?.querySelectorAll('.atom-bracket').length ?? 0,
+    }
   }, stage2.id)
   assert(marked.atom?.target?.id === pg.id, `↵ 也应插入：${JSON.stringify(marked)}`)
   assert(marked.anchor === '*', `空输入 ↵ 应落 * 标记：${JSON.stringify(marked)}`)
   assert(marked.tip.includes(pg.title), `hover 应指向目标名（不是 *）：${JSON.stringify(marked)}`)
+  assert(marked.domText === '*' && marked.brackets === 0, `* alias 不应被 [[ ]] 包住：${JSON.stringify(marked)}`)
 
   // ③ 空输入 + ↓ ⇒ 默认名（不写 anchor，继续跟随）
   const stage3 = await openStage()
@@ -15549,11 +15569,19 @@ await check('T145d 插入时命名：@ ⇧↵ 开第二段列表（*／默认名
     const ed = window.__qua.__editor
     const atom = window.__qua.atoms().filter((a) => a.blockId === id).at(-1)
     const run = ed.store.find(id)?.content.find((r) => r.id === atom?.id)
-    return { atom, hasAnchor: run !== undefined && 'anchor' in run, text: window.__qua.blocks().find((b) => b.id === id)?.text ?? '' }
+    const el = document.querySelector(`#editor [data-atom-id="${atom?.id ?? ''}"]`)
+    return {
+      atom,
+      hasAnchor: run !== undefined && 'anchor' in run,
+      text: window.__qua.blocks().find((b) => b.id === id)?.text ?? '',
+      domText: el?.textContent ?? '',
+      brackets: el?.querySelectorAll('.atom-bracket').length ?? 0,
+    }
   }, stage3.id)
   assert(plain.atom?.target?.id === pg.id, `默认行 ↵ 也应插入：${JSON.stringify(plain)}`)
   assert(plain.hasAnchor === false, `默认行不应写 anchor（继续跟随改名）：${JSON.stringify(plain)}`)
   assert(plain.text === '', `触发词应被抹掉：${JSON.stringify(plain)}`)
+  assert(plain.domText.includes('[[') && plain.brackets === 2, `显示目标名时仍应有 [[ ]]：${JSON.stringify(plain)}`)
 
   // ④ ⌘⇧K 那条路：页行 ⇧↵ 开同一第二段
   const stage4 = await page.evaluate(() => {
@@ -15620,8 +15648,9 @@ await check('T145e 文本 + 标记：引用 ⇒ 目标文本 + * 标记，一笔
     const ed = window.__qua.__editor
     const runs = ed.store.find(host).content.map((r) => ({ t: r.t, v: r.v, to: r.to, anchor: r.anchor }))
     const atom = window.__qua.atoms().filter((a) => a.blockId === host).at(-1)
+    const el = document.querySelector(`#editor [data-atom-id="${atom?.id ?? ''}"]`)
     const text = window.__qua.blocks().find((b) => b.id === host)?.text ?? ''
-    return { runs, atom, text }
+    return { runs, atom, text, domText: el?.textContent ?? '', brackets: el?.querySelectorAll('.atom-bracket').length ?? 0 }
   }, setup)
   assert(made.runs.length === 2, `应换成两枚 run：${JSON.stringify(made)}`)
   assert(made.runs[0].t === 'text' && made.runs[0].v === setup.label, `第一枚是目标文本：${JSON.stringify(made)}`)
@@ -15630,6 +15659,7 @@ await check('T145e 文本 + 标记：引用 ⇒ 目标文本 + * 标记，一笔
     `第二枚是指向源的 * 标记：${JSON.stringify(made)}`,
   )
   assert(made.atom?.label === '*', `行内应显示 *：${JSON.stringify(made)}`)
+  assert(made.domText === '*' && made.brackets === 0, `* 标记不应被 [[ ]] 包住：${JSON.stringify(made)}`)
   assert(made.text === setup.label, `正文文本留下目标名：${JSON.stringify(made)}`)
 
   // 一笔事务：撤销一次回到原来那枚引用

@@ -111,6 +111,24 @@ export function anchorWriteOf(anchor: string | undefined, shown: string, typed: 
 }
 
 /**
+ * **这一处显示的是目标自己的名字吗**——页引用的括号只在此时成立。
+ *
+ * 括号是页引用的种类记号，也是「这是目标的名字」的断言。用户写了显示名（alias）之后，
+ * 显示的是**这一处的字**，不是目标的名字——尤其 `*`：`[[*]]` 会读成「一个叫 `*` 的页」。
+ * 判据与 tooltip 同源：`label` 是这一处读作什么，`targetLabel` 是它指向谁；两者分叉
+ * （且 resolved）⇒ 别名，不画括号。
+ *
+ * dangling 没有目标名：有 anchor 是别名（不画），没有 anchor 是快照（仍画）。
+ */
+export function showsTargetName(
+  run: { anchor?: string },
+  view?: Pick<RefView, 'state' | 'label' | 'targetLabel'>,
+): boolean {
+  if ((run.anchor ?? '') === '') return true
+  return view?.state === 'resolved' && view.label === view.targetLabel
+}
+
+/**
  * **呈现摘要**：一列 run 读出来是什么（`plainText` 的呈现层兄弟）。
  *
  * 三个投影三分，别混：
