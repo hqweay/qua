@@ -418,6 +418,12 @@ export interface EditorBridge {
    */
   placeCaretAtEdge: (blockId: string, edge: 'start' | 'end') => void
   /**
+   * **双击行侧空白＝整块选中这一行**：与 Esc 选中当前块同一口径（只这一行，不含子树）。
+   * `blockId` 是单击会把光标落进去的那一块（日期/定义行已由 `caretTargetOf` 重定向），
+   * 事件层不另算一份「这一行能不能选」。
+   */
+  selectBlockRow: (blockId: string) => void
+  /**
    * 打开一个块：`place` 已把 Shift／⌘/Ctrl 翻译好，事件层不再认识侧槽与 tab。
    * 省略 ⇒ 非中心落点什么都不做（与「缺入口就让它看得见地缺」同一条）。
    */
@@ -954,6 +960,16 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     if (!hit) return
     const plan = caretTargetOf(rowHost, hit)
     if (plan.kind === 'focus') return
+    /**
+     * **双击 = 对「单击会把光标落进去的那一块」按 Esc**：整块选中这一行。
+     * 判据复用 `caretTargetOf`，不另立一份「这一行能不能选」——日期/定义行的
+     * 单击本来就重定向到首个内容块，双击选中的也是它（同一片空白、同一落点）。
+     */
+    if (e.detail === 2) {
+      br.selectBlockRow(plan.id)
+      e.preventDefault()
+      return
+    }
     const target = rowOfId(plan.id)
     if (!target) return
     const tx = target.el.querySelector<HTMLElement>(':scope > .tx')
@@ -1429,8 +1445,18 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      */
     const bareRow = target.closest<HTMLElement>('.blk[data-block-id]')
     if (bareRow?.dataset.blockId && (target === bareRow || target.classList.contains('left'))) {
-      const hit = bareRow.dataset.blockId ? rowOfId(bareRow.dataset.blockId) : undefined
+      const hit = rowOfId(bareRow.dataset.blockId)
       const plan = hit ? caretTargetOf(rowHost, hit) : undefined
+      /**
+       * **双击行侧空白＝整块选中这一行**（与 Esc 同一口径）：命中面与单击落光标
+       * 完全相同，落点也复用 `caretTargetOf`（日期/定义行重定向到首个内容块）。
+       * 必须先于下面的落光标/拖选起手：那两步都会清掉刚建好的块选区。
+       */
+      if (e.detail === 2) {
+        if (plan?.kind === 'caret') br.selectBlockRow(plan.id)
+        e.preventDefault()
+        return
+      }
       if (plan?.kind === 'caret') {
         const target = rowOfId(plan.id)
         const rowTx = target?.el.querySelector<HTMLElement>(':scope > .tx')

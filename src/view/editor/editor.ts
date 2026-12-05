@@ -3883,6 +3883,14 @@ export class BlockEditor {
         this.container.focus({ preventScroll: true })
         this.placeCaret(id, edge === 'start' ? 0 : plainLen(b.content))
       },
+      /**
+       * 双击行侧空白：整块选中这一行（与 Esc 的 `selectCurrentBlock` 同一口径）。
+       * 只选这一行、不代选子树——删除本来就会级联，选区画的是「这一屏看得见的行」。
+       */
+      selectBlockRow: (id) => {
+        this.commitLeavingLine(id)
+        this.bsel.selectIds([id], id)
+      },
       // 打开落点（Shift／⌘）由装配层分流；事件层只把 place 交上去
       // ⚠️ 没接就不做事（不再退化成中心 zoom：那会让缺入口看起来像成功）
       openBlock: (id, place) => this.events.openBlock?.(id, place),

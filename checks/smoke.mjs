@@ -18922,6 +18922,77 @@ await check('T405 无子内容的属性定义块聚焦：标题与左侧空白�
   return '属性定义标题和左侧空白都走聚焦；不再落进只读标题'
 })
 
+await check('T412 双击行侧空白：整块选中该行（日期行按单击同一落点）；正文双击仍选词', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(250)
+
+  // ① 日期行上方的空白：单击落首个内容块 ⇒ 双击选中的也是这一块（同一份重定向）
+  const day = await page.evaluate(() => {
+    const scroll = document.querySelector('#scroll')?.getBoundingClientRect()
+    const rows = [...document.querySelectorAll('#editor .blk[data-block-id]')]
+    const at = rows.findIndex((el) => el.dataset.role === 'journal')
+    const first = rows[at + 1]
+    if (!scroll || at < 0 || !first) return null
+    return { first: first.dataset.blockId, x: scroll.left + 8, y: scroll.top + 8 }
+  })
+  assert(day, '前置：需要一条日记日期行与内容行')
+  await page.mouse.dblclick(day.x, day.y)
+  await page.waitForTimeout(120)
+  const daySel = await page.evaluate(() => window.__qua.__editor.bsel.blockSelectionIds())
+  assert(daySel.length === 1 && daySel[0] === day.first, `日期行上方双击应选中首个内容块：${JSON.stringify({ daySel, day })}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(80)
+
+  await openFirstPage(page)
+  const geom = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#editor .blk[data-block-id]')]
+      .filter((el) => el.querySelector('.tx')?.textContent?.trim())
+      .slice(0, 3)
+    const scroll = document.querySelector('#scroll')?.getBoundingClientRect()
+    if (!scroll || rows.length < 3) return null
+    const y = (i) => {
+      const r = rows[i].getBoundingClientRect()
+      return (r.top + r.bottom) / 2
+    }
+    const tx = rows[1].querySelector(':scope > .tx').getBoundingClientRect()
+    return {
+      second: rows[1].dataset.blockId,
+      outerX: scroll.left + 8,
+      innerX: rows[1].getBoundingClientRect().left + 4,
+      y2: y(1),
+      txX: (tx.left + tx.right) / 2,
+      txY: (tx.top + tx.bottom) / 2,
+    }
+  })
+  assert(geom, '前置：要有一列可见行与可点的左侧空白')
+
+  // ② 行外空白双击 ⇒ 只选中这一行
+  await page.mouse.dblclick(geom.outerX, geom.y2)
+  await page.waitForTimeout(120)
+  const outer = await page.evaluate(() => window.__qua.__editor.bsel.blockSelectionIds())
+  assert(outer.length === 1 && outer[0] === geom.second, `行外空白双击应选中该行：${JSON.stringify({ outer, geom })}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(80)
+
+  // ③ 行内 gutter 空白双击 ⇒ 同一行
+  await page.mouse.dblclick(geom.innerX, geom.y2)
+  await page.waitForTimeout(120)
+  const inner = await page.evaluate(() => window.__qua.__editor.bsel.blockSelectionIds())
+  assert(inner.length === 1 && inner[0] === geom.second, `行内空白双击应选中该行：${JSON.stringify({ inner, geom })}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(80)
+
+  // ④ 正文双击仍是原生选词，不产生块选区
+  await page.mouse.dblclick(geom.txX, geom.txY)
+  await page.waitForTimeout(80)
+  const textCount = await page.evaluate(() => window.__qua.__editor.bsel.blockSelectionCount())
+  assert(textCount === 0, `正文双击不应选中整块：${textCount}`)
+
+  await ctx.close()
+  return '行外/行内空白双击都只选中那一行；正文双击不产生块选区；日期行上方双击落到首个内容块'
+})
+
 await check('T406 拖选越过末行下方：选区夹在末行，不缩回起点', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
