@@ -1979,6 +1979,16 @@ await check('E15 全文检索：索引建好后 ⌘K 可搜、拼音可搜、编
     }
     return false
   }
+  /** 轮询一个返回 null 表示「还没到」的探针，直到拿到结果或超时。 */
+  const waitFor = async (probe, timeout = 10000) => {
+    const t0 = Date.now()
+    while (Date.now() - t0 < timeout) {
+      const got = await probe()
+      if (got) return got
+      await page.waitForTimeout(200)
+    }
+    return null
+  }
   const contentRows = async () => (await page.evaluate(() => window.qua.libraryInfo()))?.writes?.rows ?? 0
 
   // 先让 seed 真正落盘：桌面壳在窗口还没显示时会把启动期的写盘/定时器推迟到第一次交互。
@@ -2081,9 +2091,13 @@ await check('E15 全文检索：索引建好后 ⌘K 可搜、拼音可搜、编
     const st = await page.evaluate(() => ({ status: window.__qua.search.status(), mode: window.__qua.search.mode() }))
     throw new Error(`编辑之后索引没有回到 ready：${JSON.stringify(st)}`)
   }
-  const hit = await page.evaluate((text) => window.__qua.search.query(text, 5), unique)
-  assert(hit?.mode === 'fts', `索引 ready 之后新词查询应当走 FTS：${JSON.stringify(hit)}`)
-  assert((hit?.hits ?? []).some((h) => h.blockId === target), `新词应命中刚编辑的块：${JSON.stringify(hit)}`)
+  // 索引 ready 只说明 worker 可用，增量行落进 FTS 可能再晚一帧；等「命中」这个判据本身，
+  // 而不是 ready 之后立刻抽样一次（CI runner 上后者会偶发空 hits）。
+  const hit = await waitFor(async () => {
+    const r = await page.evaluate((text) => window.__qua.search.query(text, 5), unique)
+    return r?.mode === 'fts' && (r?.hits ?? []).some((h) => h.blockId === target) ? r : null
+  }, 10000)
+  assert(hit, `新词应命中刚编辑的块：${JSON.stringify(await page.evaluate((text) => window.__qua.search.query(text, 5), unique))}`)
 
   // ④ 属性值进索引：值可搜、属性名本身不把使用块带出来（属性名可搜未做）
   const propLabel = '检索字段探针'
@@ -2103,9 +2117,11 @@ await check('E15 全文检索：索引建好后 ⌘K 可搜、拼音可搜、编
   // 查询会把重建排上（若索引刚被 replace 作废）；等回 ready 再验 FTS 的那一份
   await page.evaluate((text) => window.__qua.search.query(text, 5), propValue)
   if (!(await stableReady(15000))) throw new Error('写属性之后索引没有回到 ready')
-  const byValue = await page.evaluate((text) => window.__qua.search.query(text, 5), propValue)
-  assert(byValue?.mode === 'fts', `属性值查询应当走 FTS：${JSON.stringify(byValue)}`)
-  assert((byValue?.hits ?? []).some((h) => h.blockId === target), `属性值应命中使用块：${JSON.stringify(byValue)}`)
+  const byValue = await waitFor(async () => {
+    const r = await page.evaluate((text) => window.__qua.search.query(text, 5), propValue)
+    return r?.mode === 'fts' && (r?.hits ?? []).some((h) => h.blockId === target) ? r : null
+  }, 10000)
+  assert(byValue, `属性值应命中使用块：${JSON.stringify(await page.evaluate((text) => window.__qua.search.query(text, 5), propValue))}`)
   const byName = await page.evaluate((text) => window.__qua.search.query(text, 5), propLabel)
   assert(!(byName?.hits ?? []).some((h) => h.blockId === target), '属性名本身不把使用块带出来')
 
