@@ -56,6 +56,32 @@ function markerOf(dir: string): string | undefined {
   }
 }
 
+/* ------------------------------------------------------------ 新库不做全量推送 */
+
+test('新建库的 dirty_all 是 0：从快照恢复出来的库不该被当成「要整库重推」', () => {
+  /**
+   * 恢复（fork）出来的是**空库 + 快照格**：钥匙与连接器是复制的，同步簿记是全新的。
+   * 如果新库默认置 `dirty_all=1`，下一轮同步就会按 200 块一页把整库重读一遍
+   * （1M ≈ 5,000 次分页往返），而读完之后一个包都不发——纯浪费。
+   *
+   * 这条钉的是那个前提本身：`dirty_all` 只在「远端换世代」与「整份替换」时置 1，
+   * 建库路径不置。少了它，任何人都可能凭「新库当然要全量」这句话把整库重读加回来。
+   */
+  const root = tmpRoot()
+  const { dir } = makeLibrary(root, 'lib-fresh', 'x')
+  const db = new DatabaseSync(join(dir, DB_FILE))
+  try {
+    const row = db.prepare('select dirty_all, full_start from sync_state where id = 1').get() as
+      | { dirty_all: number; full_start: number }
+      | undefined
+    assert.ok(row !== undefined, '新建库必须有 sync_state 那一行')
+    assert.equal(Number(row.dirty_all), 0, '新库不是「整库重推」')
+    assert.equal(Number(row.full_start), 0, '没有开始过全量扫描')
+  } finally {
+    db.close()
+  }
+})
+
 /* ------------------------------------------------------------ ② 内容真的换了 */
 
 test('restoreFromBackup：把旧快照放回去之后，内容真的回到那一刻', () => {
