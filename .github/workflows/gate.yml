@@ -54,6 +54,10 @@ jobs:
   electron:
     name: 门禁（真 Electron）
     runs-on: macos-latest
+    env:
+      # CI 在海外，直连源站：盖掉 package.json `config` 里的国内镜像。要盖就得用这个变量名——
+      # 那个默认值排在 `ELECTRON_MIRROR` 前面。
+      NPM_CONFIG_ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
     steps:
       - uses: actions/checkout@v4
 

@@ -23,7 +23,14 @@ pnpm dev        # 起来之后光标已在第一块，先敲几个字确认输�
 ```
 
 `pnpm i` 不下载 Electron 二进制（一百多 MB）：`electron` 包没有安装脚本，它第一次被用到时
-（`pnpm dev`、`pnpm check:electron`）才下载，之后走缓存。
+（`pnpm dev`、`pnpm check:electron`）才下载，之后走缓存。下载默认走国内镜像 npmmirror
+（默认值在 `package.json` 的 `config`），在中国大陆会快很多。**海外网络请盖回源站**——
+注意不是 `ELECTRON_MIRROR`，那个会被上面的默认值挡住：
+
+```bash
+# 临时（不改仓库文件；Windows PowerShell 里写成 $env:NPM_CONFIG_ELECTRON_MIRROR='…'）
+NPM_CONFIG_ELECTRON_MIRROR=https://github.com/electron/electron/releases/download/ pnpm dev
+```
 
 只改界面、不启 Electron 的话用 `pnpm dev:web`，不会触发那次下载。
 

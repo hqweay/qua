@@ -155,9 +155,9 @@ contenteditable 的原生文本撤销栈——那个栈不懂块结构（拆块�
 
 | 坑 | 现象 | 处理 |
 |---|---|---|
-| 以为安装阶段会带上二进制 | 装完 `dist/` 不存在，第一次启动要多等一次下载 | 不用处理；想提前下：`pnpm exec install-electron` |
+| 以为安装阶段会带上二进制 | 装完 `dist/` 不存在，第一次启动要多等一次下载（实测 16 秒，缓存 128MB） | 不用处理——第一次用到时它自己下，走 `package.json` `config` 里的镜像 |
 | 缓存目录不可写（**在沙箱化/Caches 不可写的环境里**） | `EPERM: operation not permitted, mkdir '<HOME>/Library/Caches/electron'` | `electron_config_cache=<仓内路径>`（electron 的 `install.js` 直接读这个 env）。另见 2.2 |
-| 国内直连 GitHub | 慢/断 | `.npmrc` 里的 `electron_mirror` **到不了这一步**——没有任何东西把它带进下载时的环境（见 2.2 坑 C） |
+| 国内直连 GitHub | 慢/断 | 默认镜像在 `package.json` 的 `config`（`electron_mirror`），`pnpm dev`／`pnpm check:electron` 会把它带进下载时的环境。海外网络要盖回源站：`NPM_CONFIG_ELECTRON_MIRROR=https://github.com/electron/electron/releases/download/ pnpm dev`（为什么不是 `ELECTRON_MIRROR`，见 2.2 坑 C） |
 
 **下载体量**：`electron-v44.9.0-darwin-arm64.zip` 解包后 `.cache/electron` 约 **128MB**；
 最终 `相.app` **291MB**。第一次冷构建（含下载）约 **4~5 分钟**，预热后 **10.7 秒**。
@@ -200,23 +200,32 @@ contenteditable 的原生文本撤销栈——那个栈不懂块结构（拆块�
 `os.homedir()` 和 `env-paths` 都读 `HOME`，所以 electron-builder 与 `@electron/get` 的默认缓存会**一起**落到仓里，
 不用去分别找各自的 env 开关。**普通机器上这段是空转**（探测成功就直接用真实 HOME）。
 
-**坑 C｜`fetch failed`：`.npmrc` 的小写镜像键不够，打包要显式 env（2026-11-22 定论）**
+**坑 C｜`fetch failed`：镜像键写在 `.npmrc` 里到不了下载这一步（2026-11-22 踩到，2026-12-05 读源码定论）**
 
 - 症状：`packaging` 之后 `⨯ fetch failed`（TypeError），日志上一行是
   `no custom electronDist provided, unpacking default Electron distribution`——死在下 Electron 包那一步。
-- 实测（2026-11-22 晨）：`.npmrc` 里 `electron_mirror`／`electron_builder_binaries_mirror` 两个小写键都在，
+- 经过（2026-11-22 晨）：`.npmrc` 里 `electron_mirror`／`electron_builder_binaries_mirror` 两个小写键都在，
   **仍然红**；同一时刻 `curl -I` GitHub release CDN **20s 超时**、`api.github.com` 403、
-  npmmirror 302 ⇒ 这台机器此刻只能走镜像。
-- 处置：构建时显式给两个大写 env，`build:mac`／`build:win` 都一次通过（electron 包会按 mirror 的
-  缓存键重下一次，所以「缓存里有 zip」不代表不走网络）：
+  npmmirror 302 ⇒ 这台机器此刻只能走镜像。当天靠构建时显式给两个大写 env 过关。
+- 机制（读了 `@electron/get` 5.1.0 与 app-builder-lib 26.15.3 的源码）：两者都只从**环境变量**取镜像，
+  认的是同一组名字——`npm_config_electron_*`、`NPM_CONFIG_ELECTRON_*`、`npm_package_config_electron_*`、
+  `ELECTRON_*`，前三个都排在 `ELECTRON_*` 前面。`.npmrc` 的键只在包管理器跑**生命周期脚本**时才会
+  变成 `npm_config_*`，而 `electron@44.9.0` 没有安装脚本，二进制是在 `pnpm dev`／`check:electron`
+  的脚本进程里下载的——pnpm 11 不把 `.npmrc` 的键带进这个环境（实测逐个变量为空），那两行谁也没告诉。
+- 处理：默认镜像搬进 `package.json` 的 `config`。`pnpm run` 会把它导出成 `npm_package_config_*`，
+  两个读取方都认这个通道 ⇒ 开发二进制与打包两条下载路走同一份默认值，不必再手工给 env。
+  （`pnpm exec` 不导出它，所以别把下载写进 `exec` 命令；脚本里再起的子进程会继承。）
+  代价是优先级：它排在 `ELECTRON_MIRROR` **之前**，想临时盖回源站要用 `NPM_CONFIG_*`（CI 的三个
+  Electron job 就是这样写的）：
   ```bash
-  ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ \
-  ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ \
+  NPM_CONFIG_ELECTRON_MIRROR=https://github.com/electron/electron/releases/download/ \
+  NPM_CONFIG_ELECTRON_BUILDER_BINARIES_MIRROR=https://github.com/electron-userland/electron-builder-binaries/releases/download/ \
   pnpm build:mac
   ```
-- 机制（**推断，未读 @electron/get v5 源码**）：它只认大写 env，不吃 `.npmrc` 转出来的小写配置。
-  早先那条「镜像在 100% 报错、GitHub 直连反而成功」的观察，是**网络侧当时能连 GitHub**，
-  不是镜像坏——两个方向都遇到过，别把任一侧当定论；判据永远是当场 `curl -I` 一下。
+  ⚠️ 辅助二进制那项要写**完整的**基地址（含 `…/releases/download/`）：读取方原样往后拼。
+- electron 包会按 mirror 的缓存键重下一个，所以「缓存里有 zip」不代表不走网络。
+- 网络侧的两个方向都遇到过（镜像 100% 报错、GitHub 直连反而成功），别把任一侧当定论；
+  判据永远是当场 `curl -I` 一下。
 
 **坑 D｜`ELECTRON_RUN_AS_NODE=1`（**某些 agent 宿主环境特有，但值得记一辈子**）**
 

@@ -68,6 +68,10 @@ jobs:
     name: macOS（先验后包）
     needs: gate
     runs-on: macos-latest
+    env:
+      # CI 在海外，直连源站：盖掉 package.json `config` 里的两个国内镜像（见 gate.yml）
+      NPM_CONFIG_ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+      NPM_CONFIG_ELECTRON_BUILDER_BINARIES_MIRROR: https://github.com/electron-userland/electron-builder-binaries/releases/download/
     steps:
       - uses: actions/checkout@v4
 
@@ -100,6 +104,10 @@ jobs:
     name: Windows（NSIS x64）
     needs: gate
     runs-on: windows-latest
+    env:
+      # 同 mac：CI 在海外，直连源站
+      NPM_CONFIG_ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+      NPM_CONFIG_ELECTRON_BUILDER_BINARIES_MIRROR: https://github.com/electron-userland/electron-builder-binaries/releases/download/
     steps:
       - uses: actions/checkout@v4
 
