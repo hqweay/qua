@@ -386,7 +386,7 @@ export async function syncAssets(args: {
   for (const hash of assetsToDownload(args.referenced, new Set(localMap.keys()))) {
     const manifest = await deps.readManifest(hash)
     if (!manifest) {
-      missing.push(hash) // 远端也没有：引用悬空
+      missing.push(hash) // 远端没有、或 manifest 坏：引用悬空（会一直缺，没有自动修复）
       continue
     }
     const bytes = await downloadAsset({ store: deps.store, sealer: deps.sealer, epoch: deps.epoch, manifest })
