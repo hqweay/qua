@@ -23,7 +23,17 @@ import {
   toggleCollapsed,
   type VisibleRow,
 } from '../src/core/index.ts'
-import { VIEW_BODY_GAP, VIEW_BODY_H, VIEW_BODY_INSET, hasInlineBody, rowHasInlineViewBody, visibleRowHeight } from '../src/view/editor/block-dom.ts'
+import {
+  CODE_BODY_LINE_H,
+  CODE_BODY_MAX_H,
+  CODE_BODY_PAD_H,
+  VIEW_BODY_GAP,
+  VIEW_BODY_H,
+  VIEW_BODY_INSET,
+  hasInlineBody,
+  rowHasInlineViewBody,
+  visibleRowHeight,
+} from '../src/view/editor/block-dom.ts'
 
 const query = (): ReturnType<typeof mkBlock> => mkBlock('本页的待办', { props: { _query: { where: { any: [] } } } })
 
@@ -94,4 +104,16 @@ test('visibleRowHeight：带身体的行占位多算「典型身体高 ＋ 缝�
    * 不是估算的余量：少算它，带身体的行越多、长文档的滚动条就偏得越多。
    */
   assert.ok(VIEW_BODY_INSET > 0, '底缝是正数：身体的面与下一行的面之间必须有缝')
+})
+
+test('visibleRowHeight：代码身体的占位也含同一条底缝（面与下一行之间）', () => {
+  const code = mkBlock('', { props: { _type: 'core/code', _code: 'a\nb' } })
+  const withBody = visibleRowHeight(code, 0, false, 0, 0, true)
+  const withoutBody = visibleRowHeight(code, 0, false, 0, 0, false)
+  const box = Math.min(2 * CODE_BODY_LINE_H + CODE_BODY_PAD_H, CODE_BODY_MAX_H)
+  assert.equal(
+    withBody - withoutBody,
+    box + VIEW_BODY_INSET,
+    '代码身体占位＝盒高（按物理行估，封顶）＋底缝：少算底缝，每个代码身体都偏短 4px',
+  )
 })

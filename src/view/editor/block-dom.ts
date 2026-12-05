@@ -281,10 +281,17 @@ export function visibleRowHeight(
 ): number {
   const aliasHead = aliasesOf(b).length > 0 && prop<string>(b, DISPLAY_PROP) !== 'text' ? 1 : 0
   const extra = viewBody ? VIEW_BODY_H + VIEW_BODY_GAP + VIEW_BODY_INSET : 0
+  /**
+   * 代码身体：盒高（语言对应的封顶值）＋ **同一道底缝**（`VIEW_BODY_INSET`）。
+   *
+   * 底缝是身体盒的下外边距，但它落在这一行的矩形之内（身体是行的 flex 项）⇒
+   * 占位也必须算上它，否则每个代码身体都少估 4px，长文档的滚动条系统性偏短。
+   */
   const codeExtra = codeBody
-    ? canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid'
-      ? DIAGRAM_BODY_H
-      : Math.min(codeTextOf(b).split('\n').length * CODE_BODY_LINE_H + CODE_BODY_PAD_H, CODE_BODY_MAX_H)
+    ? (canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid'
+        ? DIAGRAM_BODY_H
+        : Math.min(codeTextOf(b).split('\n').length * CODE_BODY_LINE_H + CODE_BODY_PAD_H, CODE_BODY_MAX_H)) +
+      VIEW_BODY_INSET
     : 0
   return (
     LINE_H +

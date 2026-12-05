@@ -2585,27 +2585,33 @@
   overflow: hidden;
 }
 /*
- * **一切「行下身体」的底缝**：行内体、定义体、露面投影。
+ * **一切「行下身体」的底缝**：行内体、定义体、露面投影、代码身体。
  *
- * 这三族在屏幕上就是同一种东西（这一行下面挂的一块面），而下一行可能是任何东西
+ * 这四族在屏幕上就是同一种东西（这一行下面挂的一块面），而下一行可能是任何东西
  * （带标签的行、另一块面、普通文字）。不补这条底缝时，面板的圆角底边就落在这一行的
  * 行底上，而下一行行尾的标签 chip 也在自己的行顶附近 —— 两者之间只剩 chip 在行盒里
- * 那点内缩（实测 3.3px），两块填充色读作「咬在一起」。
+ * 那点内缩（实测 3.3px），两块填充色读作「咬在一起」。代码块与折叠态代码标题
+ * （`.tx` 自己就是一块面板）相邻时更直接：两块灰面 **0px** 相接。
  *
  * 判据不是「两个盒子的间距」而是**两种材质的间距**：面与文字之间 4px 就够
  * （正文墨迹顶距行顶就是 4px），面与面之间要更大 —— 4px 的底内缩给出 7.2px。
  *
  * ⚠️ 这是**渲染器的 inset**，不是块的 margin/padding：`A2` 断言量的是 `.blk`
  *    自己的 padding-block/margin（必须为 0），这一格长在身体容器上；行间距仍是
- *    容器那 1px（`A1` 量的就是它）。
+ *    容器那 1px（`A1` 量的就是它）。底缝落在行的矩形之内（身体在行里），
+ *    所以 A1 的相邻行间距仍然全等。
  * ⚠️ 只挂在**最外那层身体容器**上：`.blk-def-body`／`.blk-auto`／`.queryview` 都住在
  *    `.blk-view-body` 里，给它们也加一条就得到 8px（实测），与「一条缝」的口径不符。
- *    三族合成一条选择器是必要的（分三处写必有一处漏），但**祖先与后代不能都算**。
+ *    代码身体不走 `.blk-view-body`（它是编辑岛宿主，几何自己一套），所以单独列一条 ——
+ *    四族合成一条选择器是必要的（分几处写必有一处漏），但**祖先与后代不能都算**。
+ * ⚠️ 代码身体的折叠是 `display:none`（见下方 `[data-folded='1']`）：盒不在，缝也不在，
+ *    收起态的行高不会被这条规则撑开。
  * ⚠️ 与 `VIEW_BODY_GAP`／`VIEW_BODY_INSET` 同源：视觉走 token，虚拟化走那个常量，
- *    改这里要一起改（`visibleRowHeight` 的 `extra`）。
+ *    改这里要一起改（`visibleRowHeight` 的 `extra` 与代码身体的 `codeExtra`）。
  */
 .blk-view-body,
-.blk-embed-body[data-embed-body='view'] {
+.blk-embed-body[data-embed-body='view'],
+.blk-code-body {
   margin-block-end: var(--ui-gap-2);
 }
 /* 折叠态：只藏，不卸载（所有位置的查询身体都折这一格） */
@@ -4284,6 +4290,8 @@ button.blk-auto-chip {
 .blk[data-collapsed='1'][data-code='1'] > .tx,
 .blk[data-body-collapsed='1'][data-code='1'] > .tx {
   padding: var(--ui-gap-2) var(--ui-gap-4);
+  /* 与展开态身体的底缝同一条：代码盒的下沿永远离下一块一格（面与面不咬合） */
+  margin-block-end: var(--ui-gap-2);
   background: var(--ui-code-bg);
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-md);
@@ -4293,7 +4301,9 @@ button.blk-auto-chip {
 .blk[data-code='1'] > .tx {
   font-family: var(--ui-font-mono);
 }
-.blk-code-host[data-folded='1'] > .blk-code-body {
+/* 折叠态：只藏，不卸载。藏**宿主**而不是里面的身体：宿主若还是一条 flex 项，
+   折起的身体会留出一条零高换行 ＋ `row-gap`（实测 2px），收起行的行高就多出这一格。 */
+.blk-code-host[data-folded='1'] {
   display: none;
 }
 .blk-code-host {

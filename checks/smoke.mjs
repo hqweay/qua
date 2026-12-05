@@ -39493,6 +39493,69 @@ await check('T410 代码块长文档：预览在盒内滚到末行，不被上�
   return '盒高仍在，读态滚到末行；短代码无滚动'
 })
 
+/**
+ * **T411 代码盒与下一块之间必须有底缝**：展开的身体与收起的面板是同一块「面」，
+ * 两个面直接相接就被读成一只盒子（实测 0px）。判据量几何：盒底到下一行顶、
+ * 面板底到下一块面板顶都要有一格；同时 `.blk` 自己仍是零 padding/margin（S2）。
+ */
+await check('T411 代码盒的下沿与下一块之间有一格缝（展开/收起两种面都不咬合）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const ids = await page.evaluate(() => {
+    const q = window.__qua
+    q.invoke('core.page/create')
+    const ed = q.__editor
+    const root = ed.doc.roots[0]
+    const mk = (afterId, code) => {
+      const id = ed.insert.insertBlockAfter(afterId, '代码块')
+      q.invoke('core.block/set-type', { blockId: id, type: 'core/code', lang: 'ts' })
+      if (code) q.invoke('core.props/set-value', { blockId: id, propId: '_code', value: code })
+      return id
+    }
+    const first = root.children?.[0]?.id ?? root.id
+    const a = mk(first, 'const a = 1\nconst b = 2')
+    const b = mk(a, 'const c = 1')
+    const c = mk(b, 'const d = 1')
+    ed.toggleBodyCollapse(b)
+    ed.toggleBodyCollapse(c)
+    return { a, b, c }
+  })
+  await page.waitForTimeout(650)
+  const geom = await page.evaluate((ids) => {
+    const box = (sel) => {
+      const el = document.querySelector(sel)
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return { top: r.top, bottom: r.bottom }
+    }
+    const row = (id) => box(`.blk[data-block-id="${id}"]`)
+    const cs = getComputedStyle(document.querySelector(`.blk[data-block-id="${ids.b}"]`))
+    return {
+      aBody: box(`.blk[data-block-id="${ids.a}"] .blk-code-body`),
+      aRow: row(ids.a),
+      bRow: row(ids.b),
+      bFace: box(`.blk[data-block-id="${ids.b}"] > .tx`),
+      cRow: row(ids.c),
+      cFace: box(`.blk[data-block-id="${ids.c}"] > .tx`),
+      blockPadding: `${cs.paddingTop}/${cs.paddingBottom}`,
+      blockMargin: `${cs.marginTop}/${cs.marginBottom}`,
+    }
+  }, ids)
+  assert(geom.aBody && geom.bRow && geom.bFace && geom.cFace, `前置：三块都应挂出且后两块收起：${JSON.stringify(geom)}`)
+  assert(
+    geom.bRow.top - geom.aBody.bottom >= 4,
+    `展开的身体底到下一行顶必须有一格（否则两块灰面 0px 相接）：${JSON.stringify(geom)}`,
+  )
+  assert(
+    geom.cFace.top - geom.bFace.bottom >= 4,
+    `收起的两个代码面之间也必须有一格：${JSON.stringify(geom)}`,
+  )
+  assert(geom.blockPadding === '0px/0px' && geom.blockMargin === '0px/0px', `底缝是身体/盒面的 inset，不是块的 padding/margin：${JSON.stringify(geom)}`)
+
+  await ctx.close()
+  return '展开/收起两种代码面都与下一块有一格缝；块的 padding/margin 仍为 0'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
