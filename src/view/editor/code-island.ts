@@ -183,7 +183,15 @@ const islandTheme = EditorView.theme({
   },
   '.cm-content': { padding: 'var(--ui-gap-4) 0' },
   '.cm-gutters': {
-    backgroundColor: 'var(--ui-code-bg)',
+    /*
+     * 行号槽**必须不透明**：它 sticky 在滚动内容之上（CM6 默认 `position: sticky;
+     * z-index: 200`），横向滚动时代码从它底下经过。代码底 `--ui-code-bg` 是半透明色
+     * （5% 黑，靠叠在页面上取观感），照抄给行号槽就会让滚过来的代码从数字下面透出来
+     * ——读作「代码和行号重叠」。所以这一层按代码身体的做法现场合成：先铺不透明的
+     * 页面底，再叠同一份半透明色，颜色与身体完全相同而不透。
+     */
+    backgroundColor: 'var(--ui-surface)',
+    backgroundImage: 'linear-gradient(var(--ui-code-bg), var(--ui-code-bg))',
     color: 'var(--ui-text-tertiary)',
   },
   '.cm-activeLine': { backgroundColor: 'var(--ui-code-bg)' },
