@@ -1559,6 +1559,8 @@ export const MSG = {
   'menu.group.debugLook': '外观',
   'menu.group.debugTheme': '主题',
   'menu.group.debugState': '演示状态',
+  'menu.group.debugData': '数据',
+  'menu.group.debugDiag': '诊断',
 
   /* ------------------------------------------------------------ 命令 expose 描述 */
   'menu.expose.insertPageRef': '在光标处插入一条指向页或标签的行内引用',

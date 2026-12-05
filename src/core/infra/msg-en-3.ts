@@ -465,6 +465,8 @@ export const EN3 = {
   'menu.group.debugLook': 'Appearance',
   'menu.group.debugTheme': 'Theme',
   'menu.group.debugState': 'Demo state',
+  'menu.group.debugData': 'Data',
+  'menu.group.debugDiag': 'Diagnostics',
   'menu.expose.insertPageRef': 'Insert an inline reference to a page or tag at the cursor',
   'menu.expose.insertLink': 'Insert an external link at the cursor (http / https only)',
   'err.when.unclosedString': 'when: unterminated string @{i}',

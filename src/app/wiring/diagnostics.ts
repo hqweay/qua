@@ -401,6 +401,8 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
       { id: 'theme-system', label: t('ui.theme.mode.system'), hint: '', icon: pick(th === 'system', 'lucide:monitor'), group: 'dbg/1-theme', command: 'core.view/set-theme', args: { mode: 'system' } },
       { id: 'theme-light', label: t('ui.theme.mode.light'), hint: '', icon: pick(th === 'light', 'lucide:sun'), group: 'dbg/1-theme', command: 'core.view/set-theme', args: { mode: 'light' } },
       { id: 'theme-dark', label: t('ui.theme.mode.dark'), hint: '', icon: pick(th === 'dark', 'lucide:moon'), group: 'dbg/1-theme', command: 'core.view/set-theme', args: { mode: 'dark' } },
+      // 诊断面自己的动作也走同一条命令，不在菜单里再造一次复制逻辑
+      { id: 'copy-diagnostics', label: t('cmd.diagnostics.copy-report'), hint: '', icon: 'lucide:clipboard-copy', group: 'dbg/4-diag', command: 'core/diagnostics/copy-report' },
     ]
     /**
      * 演示状态那几行**只在测试面存在**：它们换的是整份库（并立刻落盘）。

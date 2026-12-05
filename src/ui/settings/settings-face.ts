@@ -598,6 +598,13 @@ export class SettingsFace {
     } else {
       this.aboutBtnEl = null
     }
+    const diag = document.createElement('button')
+    diag.type = 'button'
+    diag.className = 'ui-btn'
+    diag.dataset.aboutDiag = ''
+    diag.textContent = t('cmd.diagnostics.copy-report')
+    diag.addEventListener('click', () => this.deps.invoke('core/diagnostics/copy-report', {}))
+    update.append(diag)
     this.aboutStatusEl = line
     sec.append(update)
 
