@@ -37,3 +37,10 @@ test('组合结束之后回到普通输入状态', () => {
   assert.equal(gate.compositionEnd('拼音'), true)
   assert.equal(gate.input('拼音x'), true, '组合期已结束，后续输入照常过滤')
 })
+
+test('reset：换面清空后，同一个词能再次输入（不被上次的值吞掉）', () => {
+  const gate = new QueryGate()
+  assert.equal(gate.input('目录'), true)
+  gate.reset()
+  assert.equal(gate.input('目录'), true, '换面后重打同一个词要再过滤一次')
+})

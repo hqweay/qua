@@ -560,6 +560,59 @@ button.ghost.wide {
   text-decoration-thickness: 2px;
   text-underline-offset: 3px;
 }
+/* 面内过滤：一个轻量输入，跟面 tab 同一条内缩，不能抢走列表的视觉重量 */
+.belongs-filter {
+  display: block;
+  width: calc(100% - var(--ui-gap-3) * 2);
+  margin: 0 var(--ui-gap-3) var(--ui-gap-2);
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: var(--ui-fs-2xs);
+}
+.belongs-filter::placeholder {
+  color: var(--ui-text-tertiary);
+}
+.belongs-filter:focus {
+  outline: none;
+  border-color: var(--ui-accent);
+}
+/* 排序切换：三个小按钮，跟面 tab 同构；只在平铺两面出现 */
+.belongs-sort {
+  display: flex;
+  gap: var(--ui-gap-1);
+  padding: 0 var(--ui-gap-3) var(--ui-gap-2);
+}
+.belongs-sort-btn {
+  appearance: none;
+  border: none;
+  background: none;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  border-radius: var(--ui-radius-pill);
+  font: inherit;
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+}
+.belongs-sort-btn:hover {
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text);
+}
+.belongs-sort-btn[data-active='1'] {
+  color: var(--ui-text);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+/* 封顶内滚：短目录自然高，长目录不撑爆槽。封顶一档，不量 DOM。 */
+.belongs-tree .belongs-list {
+  max-height: min(46vh, 420px);
+  overflow-y: auto;
+}
 .belongs-row {
   padding-inline-start: calc(var(--ui-indent) * var(--depth, 0));
 }

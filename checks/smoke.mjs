@@ -12454,6 +12454,48 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
     assert(got.rows === expected, `${face} 行数应等于索引列表 ${expected}：${JSON.stringify(got)}`)
     assert(got.draggable === 0, `身份面不该可拖（加边写不进任何读路径）：${JSON.stringify(got)}`)
   }
+  // 面内过滤（只按块名、切面清空）＋平铺面显示排序＋列表封顶：目录是只读发现面，顺序不是它的职责
+  // 循环停在本地面最后一面 = automation，正好是平铺面。
+  const flatChrome = await page.evaluate(() => ({
+    filter: !!document.querySelector('#dock-left .belongs-filter'),
+    sortBtns: document.querySelectorAll('#dock-left .belongs-sort-btn').length,
+    maxH: getComputedStyle(document.querySelector('#dock-left .belongs-list')).maxHeight,
+  }))
+  assert(flatChrome.filter, '目录卡应有面内过滤输入框')
+  assert(flatChrome.sortBtns === 3, `平铺面应有三个排序键：${JSON.stringify(flatChrome)}`)
+  assert(flatChrome.maxH !== 'none', `列表应封顶一档：${JSON.stringify(flatChrome)}`)
+
+  // 按名排序：行序等于浏览器 localeCompare 的字典序（同一运行时比，不跨 locale 假设）
+  await page.locator('#dock-left .belongs-sort-btn[data-sort="name"]').click()
+  await page.waitForTimeout(200)
+  const sortedOk = await page.evaluate(() => {
+    const names = [...document.querySelectorAll('#dock-left .belongs-row .p-title')].map((e) => e.textContent ?? '')
+    const expected = names.slice().sort((a, b) => a.localeCompare(b))
+    return { ok: JSON.stringify(names) === JSON.stringify(expected), names }
+  })
+  assert(sortedOk.ok, `按名排序后应按字典序：${JSON.stringify(sortedOk.names)}`)
+
+  // 面内过滤：只留名字命中的行；词是首行名字的前两字，保证有命中
+  const beforeFilter = sortedOk.names.length
+  const query = (sortedOk.names[0] ?? '').slice(0, 2)
+  if (beforeFilter > 0 && query !== '') {
+    await page.locator('#dock-left .belongs-filter').fill(query)
+    await page.waitForTimeout(200)
+    const filtered = await page.evaluate(() =>
+      [...document.querySelectorAll('#dock-left .belongs-row .p-title')].map((e) => e.textContent ?? ''))
+    assert(filtered.length <= beforeFilter && filtered.every((s) => s.includes(query)),
+      `过滤只留名字含「${query}」的行：${JSON.stringify(filtered)}`)
+  }
+
+  // 切回页（归属树）面：过滤词清空、排序控件消失（视图状态随面重置）
+  await page.locator('#dock-left .belongs-tab[data-face="page"]').click()
+  await page.waitForTimeout(250)
+  const treeChrome = await page.evaluate(() => ({
+    filterValue: document.querySelector('#dock-left .belongs-filter')?.value ?? '?',
+    sortBtns: document.querySelectorAll('#dock-left .belongs-sort-btn').length,
+  }))
+  assert(treeChrome.filterValue === '', `切面应清空过滤词：${JSON.stringify(treeChrome)}`)
+  assert(treeChrome.sortBtns === 0, `归属树面不该有排序控件：${JSON.stringify(treeChrome)}`)
 
   const lostHeads = await page.evaluate(() =>
     [...document.querySelectorAll('#dock-left .dock-card[data-card-id] .dock-card-head')]
@@ -12464,7 +12506,7 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
       .map((h) => h.closest('.dock-card')?.dataset.cardId ?? '?'))
   assert(lostHeads.length === 0, `整槽重画不该重建卡壳 header：${JSON.stringify(lostHeads)}`)
   await ctx.close()
-  return `页/标签走归属树；属性/自动化按索引平铺且不可拖；四面齐全；点行打开、跨类只由属性区回答`
+  return `页/标签走归属树；属性/自动化按索引平铺且不可拖；四面齐全；面内过滤＋平铺面排序＋封顶内滚；点行打开、跨类只由属性区回答`
 })
 
 /* ------------------------------------------------- 拖拽的一条缝（载荷跨组件） */

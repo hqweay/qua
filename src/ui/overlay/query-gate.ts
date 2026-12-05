@@ -13,6 +13,12 @@ export class QueryGate {
   private composing = false
   private last = ''
 
+  /** 丢弃上一次的值（换面清空搜索框后，同一个词要能再次输入） */
+  reset(): void {
+    this.composing = false
+    this.last = ''
+  }
+
   /** 组合开始：**忽略**随后到达的 `input`（包括候选窗更新的每一次） */
   compositionStart(): void {
     this.composing = true

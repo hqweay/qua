@@ -9,19 +9,34 @@
  * ⚠️ 两种判据共用一行导航的形状，但只有前两面接拖拽：给身份块「归到它下面」写不进
  *    任何读路径（身份按 id 找、不看位置），亮起来的落点会是半个件。
  * ⚠️ 这里的行不是可编辑的块：`renderBlock` 只出图标＋名字，没有 `contenteditable`。
+ *
+ * 面内过滤与排序是本卡的**视图状态**（实例内、切面清空），判据在
+ * `core/views/directory-rows.ts`：过滤只按块名（不搜正文，那是 ⌘O 的活），
+ * 排序只给平铺两面（归属树的深度是它唯一的结构信息，排序会打乱它）。
+ * 列表封顶内滚：短目录自然高、长目录不撑爆槽。
  */
 import type { BelongsRow } from '../../core/relations/hierarchy.ts'
+import type { OpenAction } from '../../core/index.ts'
 import { blockLabel, type Block, type FindBlock } from '../../core/index.ts'
 import type { IdentityKind } from '../../core/model/model.ts'
 import { t } from '../../core/infra/msg.ts'
+import {
+  filterDirectoryRows,
+  sortDirectoryRows,
+  type DirectorySort,
+} from '../../core/views/directory-rows.ts'
 import { renderBlock, type BlockRenderCtx } from '../block-ui/block-renderers.ts'
 import { cardList, cardNote } from '../chrome/card-parts.ts'
 import type { DockCard } from '../dock/dock.ts'
+import { QueryGate } from '../overlay/query-gate.ts'
 import { bindDropTarget, setDragBlock } from '../../view/dnd.ts'
 
 /** 面顺序只在这里；新增身份要显式进来，不会从 `IDENTITY_KINDS` 自动漏入。 */
 export type DirectoryFace = Extract<IdentityKind, 'page' | 'tag' | 'schema' | 'automation'>
 export const DIRECTORY_FACES: readonly DirectoryFace[] = ['page', 'tag', 'schema', 'automation']
+
+/** 只有平铺的两面吃显示排序；归属树不动。 */
+const isFlatFace = (face: DirectoryFace): boolean => face === 'schema' || face === 'automation'
 
 export interface BelongsTreeDeps {
   /**
@@ -31,7 +46,7 @@ export interface BelongsTreeDeps {
   rows: (face: DirectoryFace) => readonly BelongsRow[]
   activeId: () => string
   /** 点一行：打开它（页/标签都是块，落点由 `place` 说） */
-  open: (id: string, place?: import('../../core/index.ts').OpenAction) => void
+  open: (id: string, place?: OpenAction) => void
   /** 换面之后重画这一槽（槽内容由装配层排，组件自己不动别人的 DOM） */
   refresh: () => void
   /** 把一个块归到另一个块下面（拖入的落点含义；由装配层转成命令） */
@@ -43,13 +58,19 @@ export interface BelongsTreeDeps {
 export class BelongsTree {
   /** 当前看哪一面（**视图状态**：只在这一屏里，不落库、不落设备偏好） */
   private face: DirectoryFace = 'page'
+  /** 面内过滤词（视图状态，切面清空） */
+  private query = ''
+  /** 平铺面的显示排序（视图状态，切面回先序） */
+  private sort: DirectorySort = 'default'
+  /** 输入法组合闸：组合期不过滤，组合结束只发一次 */
+  private readonly gate = new QueryGate()
   private readonly deps: BelongsTreeDeps
 
   constructor(deps: BelongsTreeDeps) {
     this.deps = deps
   }
 
-  /** 每次整槽重画都从这里取一张卡：面由实例记住，不随 DOM 重建丢失 */
+  /** 每次整槽重画都从这里取一张卡：面/过滤词/排序键由实例记住，不随 DOM 重建丢失 */
   card(): DockCard {
     const body = document.createElement('div')
     body.className = 'belongs-tree'
@@ -66,6 +87,8 @@ export class BelongsTree {
       schema: t('ui.belongs.emptyDefs'),
       automation: t('ui.belongs.emptyAutomations'),
     }
+
+    // 面 tab：换面即清过滤与排序（视图状态随面重置），重画交给装配层
     const tabs = document.createElement('div')
     tabs.className = 'belongs-tabs'
     for (const face of DIRECTORY_FACES) {
@@ -79,12 +102,58 @@ export class BelongsTree {
       btn.addEventListener('click', () => {
         if (this.face === face) return
         this.face = face
-        // 面变了 ⇒ 行与根集合都跟着变；重画交给装配层（槽是它排的）
+        this.query = ''
+        this.sort = 'default'
+        this.gate.reset()
         this.deps.refresh()
       })
       tabs.appendChild(btn)
     }
     body.appendChild(tabs)
+
+    // 面内过滤：一个输入框，只按块名筛当前面。输入走 IME 闸、局部重画列表
+    // （不调 refresh——整槽重画会换掉这个输入框、丢焦点与光标）。
+    const filter = document.createElement('input')
+    filter.type = 'search'
+    filter.className = 'belongs-filter'
+    filter.placeholder = t('ui.belongs.filter')
+    filter.value = this.query
+    body.appendChild(filter)
+
+    // 排序切换：只平铺两面有；归属树不动。切换同样局部重画，保住过滤框焦点。
+    const sortBar = document.createElement('div')
+    sortBar.className = 'belongs-sort'
+    sortBar.title = t('ui.belongs.sortTitle')
+    const sortDefs: readonly { key: DirectorySort; label: string }[] = [
+      { key: 'default', label: t('ui.belongs.sortDefault') },
+      { key: 'name', label: t('ui.belongs.sortName') },
+      { key: 'time', label: t('ui.belongs.sortTime') },
+    ]
+    for (const def of sortDefs) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'belongs-sort-btn'
+      btn.dataset.sort = def.key
+      btn.textContent = def.label
+      if (def.key === this.sort) btn.dataset.active = '1'
+      btn.setAttribute('aria-pressed', def.key === this.sort ? 'true' : 'false')
+      btn.addEventListener('click', () => {
+        if (this.sort === def.key) return
+        this.sort = def.key
+        for (const other of sortBar.querySelectorAll('button')) {
+          const on = other === btn
+          if (on) other.dataset.active = '1'
+          else delete other.dataset.active
+          other.setAttribute('aria-pressed', on ? 'true' : 'false')
+        }
+        paint()
+      })
+      sortBar.appendChild(btn)
+    }
+    if (isFlatFace(this.face)) body.appendChild(sortBar)
+
+    const list = cardList('belongs-list')
+    body.appendChild(list)
 
     const ctx: BlockRenderCtx = {
       isActive: (id) => id === this.deps.activeId(),
@@ -92,37 +161,66 @@ export class BelongsTree {
       find: this.deps.find,
     }
 
-    const rows = this.deps.rows(this.face)
-    if (rows.length === 0) body.appendChild(cardNote(empties[this.face]))
-    const list = cardList()
-    // 身份块不参与归属组织：给它亮一个「归到它下面」的落点，写了也不改变任何读路径
-    const linkable = this.face === 'page' || this.face === 'tag'
-    for (const row of rows) {
-      const wrap = document.createElement('div')
-      wrap.className = 'belongs-row'
-      wrap.dataset.depth = String(row.depth)
-      wrap.dataset.belongsId = row.block.id
-      wrap.style.setProperty('--depth', String(row.depth))
-      wrap.appendChild(renderRow(row.block, ctx))
-      if (linkable) {
-        wrap.draggable = true
-        wrap.addEventListener('dragstart', (e) => setDragBlock(e.dataTransfer, row.block.id))
-        const name = blockLabel(row.block, this.deps.find)
-        bindDropTarget(wrap, {
-          effect: 'link',
-          targetId: () => row.block.id,
-          // 自己落自己没意思（命令层也会拒，但悬停就不该亮）
-          accept: (id) => id !== row.block.id,
-          hint: () => t('ui.dnd.linkTo', { name }),
-          onDrop: (childId, parentId) => {
-            if (parentId) this.deps.link(childId, parentId)
-          },
-        })
-      }
-      list.appendChild(wrap)
+    // 本面的有效行：先按名字过滤，平铺面再按显示序；归属树保持先序与深度
+    const visibleRows = (): readonly BelongsRow[] => {
+      const all = this.deps.rows(this.face)
+      const matched = filterDirectoryRows(all, this.query, this.deps.find)
+      return isFlatFace(this.face)
+        ? sortDirectoryRows(matched, this.sort, this.deps.find)
+        : matched
     }
-    body.appendChild(list)
 
+    // 局部重画列表：过滤/排序都不动输入框与卡壳，焦点留在原处
+    const paint = (): void => {
+      list.replaceChildren()
+      const rows = visibleRows()
+      if (rows.length === 0) {
+        list.appendChild(cardNote(empties[this.face]))
+        return
+      }
+      // 身份块不参与归属组织：给它亮一个「归到它下面」的落点，写了也不改变任何读路径
+      const linkable = this.face === 'page' || this.face === 'tag'
+      for (const row of rows) {
+        const wrap = document.createElement('div')
+        wrap.className = 'belongs-row'
+        wrap.dataset.depth = String(row.depth)
+        wrap.dataset.belongsId = row.block.id
+        wrap.style.setProperty('--depth', String(row.depth))
+        wrap.appendChild(renderRow(row.block, ctx))
+        if (linkable) {
+          wrap.draggable = true
+          wrap.addEventListener('dragstart', (e) => setDragBlock(e.dataTransfer, row.block.id))
+          const name = blockLabel(row.block, this.deps.find)
+          bindDropTarget(wrap, {
+            effect: 'link',
+            targetId: () => row.block.id,
+            // 自己落自己没意思（命令层也会拒，但悬停就不该亮）
+            accept: (id) => id !== row.block.id,
+            hint: () => t('ui.dnd.linkTo', { name }),
+            onDrop: (childId, parentId) => {
+              if (parentId) this.deps.link(childId, parentId)
+            },
+          })
+        }
+        list.appendChild(wrap)
+      }
+    }
+
+    filter.addEventListener('compositionstart', () => this.gate.compositionStart())
+    filter.addEventListener('compositionend', () => {
+      if (this.gate.compositionEnd(filter.value)) {
+        this.query = filter.value
+        paint()
+      }
+    })
+    filter.addEventListener('input', () => {
+      if (this.gate.input(filter.value)) {
+        this.query = filter.value
+        paint()
+      }
+    })
+
+    paint()
     return { id: 'belongs', title: t('ui.belongs.treeTitle'), body }
   }
 }
