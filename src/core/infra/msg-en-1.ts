@@ -62,6 +62,7 @@ export const EN1 = {
   'cmd.editor.set-anchor': 'Set display name for this ref (anchor text)',
   'cmd.editor.set-link': 'Edit link label and URL',
   'cmd.editor.atom-to-text': 'Convert to text',
+  'cmd.editor.atom-to-text-alias': 'Convert to text + marker',
   'cmd.editor.repair-ref': 'Repair broken ref (restore target or create a block with the same name)',
   'cmd.props.set-value': 'Set property value',
   'cmd.props.clear-value': 'Clear property value',

@@ -360,6 +360,10 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       }
       if (writable) {
         add('atom/to-text', t('ui.atomMenu.toText'), 'core.editor/atom-to-text', { atomId: run.id }, 'lucide:type')
+        // 文本 + 标记：文字留在原处，指向源的边也留着（`#` 提及与实例不给——显示名对它们不成立）
+        if (!isMention && !isObj && target) {
+          add('atom/to-text-alias', t('ui.atomMenu.toTextAlias'), 'core.editor/atom-to-text-alias', { atomId: run.id }, 'lucide:asterisk')
+        }
         const label = isMention ? t('ui.atomMenu.removeMention') : t('ui.atomMenu.removeRef')
         add('atom/remove', label, 'core.editor/remove-atom', { atomId: run.id }, 'lucide:trash-2')
       }

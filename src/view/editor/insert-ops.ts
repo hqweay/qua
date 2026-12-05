@@ -31,6 +31,8 @@ import {
   writeBlockContent,
   uuidv7Hex,
   blockLabel,
+  resolveRef,
+  REF_MARKER,
   dropInsertSite,
   dropMoveExternal,
   descendants,
@@ -49,6 +51,7 @@ import {
   type AssetRun,
   type LinkRun,
   type RefRun,
+  type Run,
   type RunWithId,
 } from '../../core/model/runs.ts'
 import type { Tx } from '../../core/kb/types.ts'
@@ -728,6 +731,34 @@ export class InsertOps {
    */
   insertRef(opts: { to: string; label: string; flavor?: '#'; anchor?: string }): string | null {
     return this.insertRun(refRunOf(opts.to, opts.label, opts.flavor, opts.anchor))
+  }
+
+  /**
+   * **把一枚引用换成「目标文本 + 标记引用」**：文字留在原处，指向源的边也留着。
+   *
+   * 用途：想改写／续写这段文字，又不想丢掉指向源的边。文本取目标**此刻**的名字
+   * （`targetLabel`，不是这一处的 anchor——用户要的是源上的文字），标记是同一目标上
+   * 一枚 `anchor = '*'` 的引用；两枚 run 同笔事务、一次撤销。
+   *
+   * 只对普通块引用（非 `#`）且目标可解析时成立：`#` 的语义是「提及」，给它换显示名
+   * 会把 `#X` 读成 `#自定义`；dangling 没有文本可搬。
+   */
+  runToTextAlias(runId: string): boolean {
+    const hit = this.ed.findRun(runId)
+    if (!hit || hit.run.t !== 'ref' || hit.run.flavor === '#' || !hit.run.to) return false
+    const view = resolveRef((id) => this.ed.store.find(id), hit.run)
+    const source = view.targetLabel ?? ''
+    if (view.state !== 'resolved' || source === '') return false
+    const marks = hit.run.marks
+    const text: Run = { t: 'text', v: source, ...(marks ? { marks } : {}) }
+    const marker: RefRun = {
+      ...refRunOf(hit.run.to, source, undefined, REF_MARKER),
+      ...(marks ? { marks } : {}),
+    }
+    const next = hit.block.content.flatMap((r) => (r.t !== 'text' && r.id === runId ? [text, marker] : [r]))
+    this.ed.beginUndoEntry()
+    this.ed.commitContent(hit.block.id, next, 'other')
+    return true
   }
 
   /**

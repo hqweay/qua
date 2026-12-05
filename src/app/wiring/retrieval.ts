@@ -388,6 +388,8 @@ function openTrigger(ch: TriggerChar, query: string, anchor: DOMRect | null, tit
     searchable: false,
     focusSearch: false,
     emptyText: trigger.emptyText,
+    // `@` 的页/块行多一条 ⇧↵（命名或标记）：列表底部一行提示，不给每行挂徽标
+    footer: ch === '@' ? t('ui.refPicker.shiftHint', { key: isMac() ? '⇧↵' : 'Shift+↵' }) : undefined,
     // ⚠️ `ch` 走闭包而不是读全局：`closeMenu` 会在 `onPick` 之前回调 `onClose` 把状态清掉，
     //    读全局就会读到「已经没开着了」，于是这次选中什么都不做（真实踩过）。
     onPick: (row, mods) => pickRow(ch, row, mods),

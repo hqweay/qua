@@ -15454,7 +15454,7 @@ await check('T145c 行内原子转文本：引用/行内标签/外链都能取�
   return `引用→名字、#提及→#名字、外链→显示文字；外链两键一次写回（旧值预填、右键直落输入框）；实例右键直开记录字段卡`
 })
 
-await check('T145d 插入时命名：@ ⇧↵ 预填当前名并全选；改名 ⇒ 带 anchor 插入；原样 ↵ ⇒ 继续跟随', async () => {
+await check('T145d 插入时命名：@ ⇧↵ 开第二段列表（*／默认名／输入），并带底部提示', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
 
@@ -15475,28 +15475,40 @@ await check('T145d 插入时命名：@ ⇧↵ 预填当前名并全选；改名 
     const rows = await layerRows(page)
     const at = rows.findIndex((r) => r.label.includes(query))
     assert(at >= 0, `候选里应有那一页：${JSON.stringify(rows.slice(0, 6))}`)
+    const footer = await page.evaluate(() => document.querySelector('.layer-foot')?.textContent ?? '')
+    assert(footer.includes('命名或标记'), `@ 弹窗底部应提示 ⇧↵：${JSON.stringify(footer)}`)
     for (let i = 0; i < at; i++) await page.keyboard.press('ArrowDown')
     return { id, row: rows[at] }
   }
 
-  // ① ⇧↵ ⇒ 命名框：预填普通插入会显示的名字，且整段选中
+  /** 第二段菜单的可读状态：标题、输入框、行 */
+  const nameStage = () =>
+    page.evaluate(() => {
+      const input = document.querySelector('.layer-input')
+      return {
+        layers: document.querySelectorAll('.layer').length,
+        head: document.querySelector('.layer-head')?.textContent ?? '',
+        inputValue: input?.value ?? '',
+        focused: document.activeElement === input,
+        rows: [...document.querySelectorAll('.layer-item .layer-label')].map((x) => x.textContent ?? ''),
+        hints: [...document.querySelectorAll('.layer-item .layer-hint')].map((x) => x.textContent ?? ''),
+      }
+    })
+
+  // ① ⇧↵ ⇒ 第二段是列表（不是输入弹窗）：空输入 ⇒ `*` + 默认名；输入 ⇒ 单行「使用…」
   const stage1 = await openStage()
   await page.keyboard.press('Shift+Enter')
-  await page.waitForTimeout(180)
-  const prompt = await page.evaluate(() => {
-    const input = document.querySelector('.popover [data-name-prompt]')
-    return {
-      has: input !== null,
-      value: input?.value ?? '',
-      focused: document.activeElement === input,
-      selectedAll: input !== null && input.selectionStart === 0 && input.selectionEnd === input.value.length,
-    }
-  })
-  assert(prompt.has && prompt.focused, `⇧↵ 应打开命名框并聚焦：${JSON.stringify(prompt)}`)
-  assert(prompt.value === stage1.row.label, `预填应是普通插入会显示的名字（${stage1.row.label}）：${JSON.stringify(prompt)}`)
-  assert(prompt.selectedAll, `预填名应整段选中：${JSON.stringify(prompt)}`)
+  await page.waitForTimeout(220)
+  const picker = await nameStage()
+  assert(picker.layers === 1 && picker.head.includes('显示名'), `⇧↵ 应开第二段列表：${JSON.stringify(picker)}`)
+  assert(picker.inputValue === '' && picker.focused, `输入框应为空且聚焦（值不是搜索）：${JSON.stringify(picker)}`)
+  assert(picker.rows[0] === '*' && picker.rows[1] === '用默认显示名', `空输入应列 * 与默认名：${JSON.stringify(picker)}`)
+  assert(picker.hints[1] === stage1.row.label, `默认行应写出它会显示的名字：${JSON.stringify(picker)}`)
 
   await page.keyboard.type('自定义名')
+  await page.waitForTimeout(160)
+  const typed = await nameStage()
+  assert(typed.rows.length === 1 && typed.rows[0] === '使用「自定义名」', `输入后只留「使用…」一行：${JSON.stringify(typed)}`)
   await page.keyboard.press('Enter')
   await page.waitForTimeout(220)
   const named = await page.evaluate((id) => {
@@ -15506,13 +15518,31 @@ await check('T145d 插入时命名：@ ⇧↵ 预填当前名并全选；改名 
     return { atom, anchor: run?.anchor, text: window.__qua.blocks().find((b) => b.id === id)?.text ?? '' }
   }, stage1.id)
   assert(named.atom?.target?.id === pg.id, `应插入指向那一页的引用：${JSON.stringify(named)}`)
-  assert(named.anchor === '自定义名', `应把用户打的名字写成 anchor（随插入一笔落下）：${JSON.stringify(named)}`)
+  assert(named.anchor === '自定义名', `输入的文字应写成 anchor：${JSON.stringify(named)}`)
   assert(named.text === '', `触发词应被抹掉：${JSON.stringify(named)}`)
 
-  // ② ⇧↵ 后原样 ↵ ⇒ 不写 anchor（普通插入，继续跟随目标改名）
+  // ② 空输入 + ↵ ⇒ `*`；hover 仍报目标名（不是 `*`）
   const stage2 = await openStage()
   await page.keyboard.press('Shift+Enter')
-  await page.waitForTimeout(180)
+  await page.waitForTimeout(220)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(220)
+  const marked = await page.evaluate((id) => {
+    const ed = window.__qua.__editor
+    const atom = window.__qua.atoms().filter((a) => a.blockId === id).at(-1)
+    const run = ed.store.find(id)?.content.find((r) => r.id === atom?.id)
+    const el = document.querySelector(`#editor [data-atom-id="${atom?.id ?? ''}"]`)
+    return { atom, anchor: run?.anchor, tip: el?.getAttribute('data-tip') ?? '' }
+  }, stage2.id)
+  assert(marked.atom?.target?.id === pg.id, `↵ 也应插入：${JSON.stringify(marked)}`)
+  assert(marked.anchor === '*', `空输入 ↵ 应落 * 标记：${JSON.stringify(marked)}`)
+  assert(marked.tip.includes(pg.title), `hover 应指向目标名（不是 *）：${JSON.stringify(marked)}`)
+
+  // ③ 空输入 + ↓ ⇒ 默认名（不写 anchor，继续跟随）
+  const stage3 = await openStage()
+  await page.keyboard.press('Shift+Enter')
+  await page.waitForTimeout(220)
+  await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
   await page.waitForTimeout(220)
   const plain = await page.evaluate((id) => {
@@ -15520,13 +15550,13 @@ await check('T145d 插入时命名：@ ⇧↵ 预填当前名并全选；改名 
     const atom = window.__qua.atoms().filter((a) => a.blockId === id).at(-1)
     const run = ed.store.find(id)?.content.find((r) => r.id === atom?.id)
     return { atom, hasAnchor: run !== undefined && 'anchor' in run, text: window.__qua.blocks().find((b) => b.id === id)?.text ?? '' }
-  }, stage2.id)
-  assert(plain.atom?.target?.id === pg.id, `原样 ↵ 也应插入：${JSON.stringify(plain)}`)
-  assert(plain.hasAnchor === false, `原样提交不应写 anchor（否则就不再跟随改名）：${JSON.stringify(plain)}`)
+  }, stage3.id)
+  assert(plain.atom?.target?.id === pg.id, `默认行 ↵ 也应插入：${JSON.stringify(plain)}`)
+  assert(plain.hasAnchor === false, `默认行不应写 anchor（继续跟随改名）：${JSON.stringify(plain)}`)
   assert(plain.text === '', `触发词应被抹掉：${JSON.stringify(plain)}`)
 
-  // ③ ⌘⇧K 那条路：页候选 ⇧↵ 也走同一命名步（命令带 anchor 落在同一枚 run）
-  const stage3 = await page.evaluate(() => {
+  // ④ ⌘⇧K 那条路：页行 ⇧↵ 开同一第二段
+  const stage4 = await page.evaluate(() => {
     const ed = window.__qua.__editor
     const made = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
     window.__qua.focusBlock(made, 0)
@@ -15536,33 +15566,83 @@ await check('T145d 插入时命名：@ ⇧↵ 预填当前名并全选；改名 
   await page.waitForTimeout(220)
   await page.keyboard.type(query)
   await page.waitForTimeout(220)
-  const rows3 = await layerRows(page)
-  const at3 = rows3.findIndex((r) => r.label.includes(query) && !r.label.startsWith('#'))
-  assert(at3 >= 0, `⌘⇧K 候选里应有那一页：${JSON.stringify(rows3.slice(0, 6))}`)
-  for (let i = 0; i < at3; i++) await page.keyboard.press('ArrowDown')
+  const rows4 = await layerRows(page)
+  const at4 = rows4.findIndex((r) => r.label.includes(query) && !r.label.startsWith('#'))
+  assert(at4 >= 0, `⌘⇧K 候选里应有那一页：${JSON.stringify(rows4.slice(0, 6))}`)
+  for (let i = 0; i < at4; i++) await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Shift+Enter')
-  await page.waitForTimeout(180)
-  const prompt3 = await page.evaluate(() => {
-    const input = document.querySelector('.popover [data-name-prompt]')
-    return { has: input !== null, value: input?.value ?? '' }
-  })
-  assert(prompt3.has, `⌘⇧K 的页行 ⇧↵ 也应打开命名框：${JSON.stringify(prompt3)}`)
-  await page.keyboard.type('选择器命名')
+  await page.waitForTimeout(220)
+  const picker4 = await nameStage()
+  assert(picker4.head.includes('显示名') && picker4.rows[0] === '*', `⌘⇧K 页行也应开同一第二段：${JSON.stringify(picker4)}`)
   await page.keyboard.press('Enter')
   await page.waitForTimeout(220)
-  const named3 = await page.evaluate((id) => {
+  const named4 = await page.evaluate((id) => {
     const ed = window.__qua.__editor
     const atom = window.__qua.atoms().filter((a) => a.blockId === id).at(-1)
     const run = ed.store.find(id)?.content.find((r) => r.id === atom?.id)
     return { atom, anchor: run?.anchor }
-  }, stage3)
-  assert(
-    named3.atom?.target?.id === pg.id && named3.anchor === '选择器命名',
-    `⌘⇧K 命名插入应写 anchor：${JSON.stringify(named3)}`,
-  )
+  }, stage4)
+  assert(named4.atom?.target?.id === pg.id && named4.anchor === '*', `⌘⇧K 空 ↵ 也应落 *：${JSON.stringify(named4)}`)
 
   await ctx.close()
-  return `@ ⇧↵：预填「${stage1.row.label}」并全选；改名 ⇒ anchor=自定义名；原样 ↵ ⇒ 无 anchor；⌘⇧K ⇧↵ ⇒ 同一命名步`
+  return `@/⌘⇧K ⇧↵：第二段列表（*／默认名／输入）；* 的 hover 仍报目标名；默认行不写 anchor`
+})
+
+await check('T145e 文本 + 标记：引用 ⇒ 目标文本 + * 标记，一笔事务可撤销', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+
+  const setup = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const target = window.__qua.pages()[1].id
+    const host = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+    window.__qua.focusBlock(host, 0)
+    window.__qua.invoke('core.editor/insert-page-ref', { pageId: target })
+    const atom = window.__qua.atoms().filter((a) => a.blockId === host).at(-1)
+    return { host, target, runId: atom?.id ?? '', label: atom?.label ?? '' }
+  })
+  assert(setup.runId, '前置：应插入一枚引用')
+
+  await page.evaluate((runId) => {
+    const el = document.querySelector(`#editor [data-atom-id="${runId}"]`)
+    el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 140 }))
+  }, setup.runId)
+  await page.waitForTimeout(180)
+  const rows = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((x) => x.textContent ?? ''))
+  assert(rows.includes('文本 + 标记'), `引用菜单应有「文本 + 标记」：${JSON.stringify(rows)}`)
+  await page.evaluate(() => {
+    const item = [...document.querySelectorAll('.layer-item')].find((el) => el.textContent?.includes('文本 + 标记'))
+    item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(220)
+
+  const made = await page.evaluate(({ host }) => {
+    const ed = window.__qua.__editor
+    const runs = ed.store.find(host).content.map((r) => ({ t: r.t, v: r.v, to: r.to, anchor: r.anchor }))
+    const atom = window.__qua.atoms().filter((a) => a.blockId === host).at(-1)
+    const text = window.__qua.blocks().find((b) => b.id === host)?.text ?? ''
+    return { runs, atom, text }
+  }, setup)
+  assert(made.runs.length === 2, `应换成两枚 run：${JSON.stringify(made)}`)
+  assert(made.runs[0].t === 'text' && made.runs[0].v === setup.label, `第一枚是目标文本：${JSON.stringify(made)}`)
+  assert(
+    made.runs[1].t === 'ref' && made.runs[1].to === setup.target && made.runs[1].anchor === '*',
+    `第二枚是指向源的 * 标记：${JSON.stringify(made)}`,
+  )
+  assert(made.atom?.label === '*', `行内应显示 *：${JSON.stringify(made)}`)
+  assert(made.text === setup.label, `正文文本留下目标名：${JSON.stringify(made)}`)
+
+  // 一笔事务：撤销一次回到原来那枚引用
+  await page.evaluate(() => window.__qua.__editor.undoStep())
+  await page.waitForTimeout(180)
+  const undone = await page.evaluate(({ host }) => {
+    const ed = window.__qua.__editor
+    return { runs: ed.store.find(host).content.map((r) => ({ t: r.t, id: r.id })) }
+  }, setup)
+  assert(undone.runs.length === 1 && undone.runs[0].t === 'ref' && undone.runs[0].id === setup.runId, `一次撤销应回到原来那枚引用：${JSON.stringify(undone)}`)
+
+  await ctx.close()
+  return `引用 → 目标文本（${setup.label}）+ * 标记；一次撤销回到原引用`
 })
 
 await check('T146 锚文本：目标被删 ⇒ dangling 仍显示 anchor（`anchor ?? label`，不是空白）', async () => {

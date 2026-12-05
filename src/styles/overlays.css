@@ -153,6 +153,14 @@
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-sm);
 }
+/* 列表底部的一行键位提示：与列表同宽、小字、压一条上分隔线（不抢候选行） */
+.layer-foot {
+  padding: var(--ui-gap-2) var(--ui-gap-4);
+  border-top: 1px solid var(--ui-border);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  letter-spacing: 0.02em;
+}
 
 /*
   划选气泡（2026-10-19）：**顶部工具栏的替代品**。

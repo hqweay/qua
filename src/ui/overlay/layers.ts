@@ -126,6 +126,13 @@ export interface MenuOpts {
   anchor: DOMRect | null
   title?: string
   /**
+   * 列表底部的一行提示（键位帮助之类）。不给＝没有这一行。
+   *
+   * 它只解释「这个面还能怎么按」，不是状态、不可点；放在列表外，避免每行挂同一枚徽标
+   * （那会把可选动作读成主操作）。
+   */
+  footer?: string
+  /**
    * 浮层期望宽度（px）。缺省 430 是命令面板/块菜单的宽度；
    * 贴着按钮的下拉（视图切换）要窄一些，否则一颗 80px 的按钮弹出一整条 430 的菜单。
    */
@@ -408,6 +415,12 @@ export class Layers {
     list.setAttribute('role', 'listbox')
     box.appendChild(list)
     this.listEl = list
+    if (o.footer) {
+      const foot = document.createElement('div')
+      foot.className = 'layer-foot'
+      foot.textContent = o.footer
+      box.appendChild(foot)
+    }
     this.el = box
     document.body.appendChild(box)
     this.open = true

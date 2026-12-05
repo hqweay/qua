@@ -125,6 +125,12 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
   // ⚠️ 解析后的显示名**另存一份到 `data-ref-label`**：标签的 `.atom-label` 带 `#` 装饰
   //    （页引用是纯名字），而 run 上的名字快照是过期的 —— 给探针一个「此刻真的在显示什么」的读点。
   if (r.t === 'ref' || r.t === 'link' || r.t === 'asset') el.dataset.refLabel = label
+  /**
+   * **tooltip 回答「指向谁」，不回答「这一处读作什么」**：显示名可以是 `*` 这类符号，
+   * 用 `label` 做悬停提示等于让用户悬停出一枚 `*`。resolved 引用改用目标自己的名字
+   * （`targetLabel`）；dangling 没有目标名，才退回显示名/快照。
+   */
+  const tipLabel = r.t === 'ref' && view?.state === 'resolved' ? (view.targetLabel ?? label) : label
   el.dataset.tip =
     r.t === 'asset'
       ? t(
@@ -136,10 +142,10 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
           { label },
         )
       : kind === 'obj'
-        ? t(view?.state === 'dangling' ? 'ui.atom.objDanglingTitle' : 'ui.atom.objTitle', { label })
+        ? t(view?.state === 'dangling' ? 'ui.atom.objDanglingTitle' : 'ui.atom.objTitle', { label: tipLabel })
         : kind === 'tag'
-          ? t(view?.state === 'dangling' ? 'ui.atom.tagDanglingTitle' : 'ui.atom.tagTitle', { label })
-          : t(view?.state === 'dangling' ? 'ui.atom.pageDanglingTitle' : 'ui.atom.pageTitle', { label })
+          ? t(view?.state === 'dangling' ? 'ui.atom.tagDanglingTitle' : 'ui.atom.tagTitle', { label: tipLabel })
+          : t(view?.state === 'dangling' ? 'ui.atom.pageDanglingTitle' : 'ui.atom.pageTitle', { label: tipLabel })
   if (kind === 'tag' || kind === 'obj') {
     /**
      * **行内标签**保留 `#名`；**行内实例只显示名字**（空心胶囊就是它的种类标记）。

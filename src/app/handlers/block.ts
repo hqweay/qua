@@ -547,6 +547,8 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
 
   /** 行内原子 → 纯文本：字留在原处，取消的是它作为一个对象的身份 */
   'core.editor/atom-to-text': (a, app) => app.ed.runToText(S(a.atomId)),
+  /** 引用 → 目标文本 + 标记引用：文字留在原处，指向源的边也留着（一笔事务） */
+  'core.editor/atom-to-text-alias': (a, app) => app.ed.insert.runToTextAlias(S(a.atomId)),
 
   /**
    * 打开一枚外链：`atomId` ⇒ 去正文里读它**此刻**的 url（run 是唯一事实源，

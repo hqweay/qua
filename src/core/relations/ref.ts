@@ -55,6 +55,14 @@ export interface RefView {
    */
   icon?: string
   /**
+   * **目标自己的名字**（不含 `anchor` 覆盖）：tooltip 这类「指向谁」的读点用它。
+   *
+   * `label` 回答「这一处读作什么」（anchor 优先），`targetLabel` 回答「它指向谁」——
+   * 两者在用户改了显示名（尤其显示成 `*` 这类符号）之后会分叉，合并就会让悬停失去信息。
+   * 只在 resolved 时给；dangling 没有可解析的目标名。
+   */
+  targetLabel?: string
+  /**
    * 目标有没有任何字段（标签声明 ∪ 自有槽）——呈现层据此决定「有没有 body 可披露」。
    * 由视图层用 FieldTable 合并进来（`resolveRef` 只看块，不扫森林）；不是落盘字段。
    */
@@ -79,6 +87,16 @@ function refSnapshot(a: { anchor?: string; label?: string }): string {
   const anchor = a.anchor === '' ? undefined : a.anchor
   return anchor ?? a.label ?? ''
 }
+
+/**
+ * **别名/脚注标记的默认显示文字**：引用显示成 `*`。
+ *
+ * 它是排版里的脚注惯例：与正文同源（继承字色/字重）、不抢注意力。产品只给这一个
+ * 预设符号；想要别的文字（`†`、`※`、自定义）走同一条输入框，不另立类型。
+ * 住 `core`（不是 UI 常量）的理由：编辑器把引用换成「文本 + 标记」时用的也是它——
+ * 那是内容形状的一部分，与「选择器里给什么预设」是同一句话。
+ */
+export const REF_MARKER = '*'
 
 /**
  * **改名输入提交时真正要写的 `anchor`**：和「此刻显示的名字」相同 ⇒ 维持原状。
@@ -287,8 +305,10 @@ export function resolveRef(
   // （`identityColorCss` 过一次），core 存 CSS 串会让渲染层没法再判「这是槽名还是 hex」。
   const c = colorOfByFind(b, find)
   const icon = faceOfByFind(b, find)
+  const targetLabel = blockLabel(b, find, budget)
   return {
-    label: anchor ?? blockLabel(b, find, budget),
+    label: anchor ?? targetLabel,
+    targetLabel,
     state: 'resolved',
     kind: refKindOf(b),
     color: c.kind === 'solid' ? c.color : c.kind === 'ring' ? c.colors[0] : undefined,

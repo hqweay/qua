@@ -80,6 +80,7 @@ export const MSG = {
   'cmd.editor.set-anchor': '设置这一处引用的显示名（锚文本）',
   'cmd.editor.set-link': '修改链接的显示文字与地址',
   'cmd.editor.atom-to-text': '转换为文本',
+  'cmd.editor.atom-to-text-alias': '转换为文本 + 标记',
   'cmd.editor.repair-ref': '修复失效引用（恢复目标或新建同名块）',
   'cmd.props.set-value': '设置属性值',
   'cmd.props.clear-value': '删除属性值',
@@ -1898,6 +1899,7 @@ export const MSG = {
   'ui.retrieval.refCount': '{n} 处引用',
   'ui.refPicker.empty': '没有可引用的页或标签',
   'ui.refPicker.blocks': '{count} 块',
+  'ui.refPicker.shiftHint': '{key} 命名或标记',
 
   /* ---------------------------------------------------------------- 块（view） */
   'ui.block.foldExpand': '展开（点击）',
@@ -1972,9 +1974,14 @@ export const MSG = {
   'ui.popover.anchorApply': '用作显示名',
   'ui.popover.anchorHint': '这一处显示的名字（留空 ⇒ 用目标现在的名字）',
   'ui.popover.anchorNote': '只改这一处显示什么：目标的地址、反链与提及都不变。',
-  /* 插入引用时的命名步（选择器 ⇧↵）：名字随插入一笔落下；原样/留空 ⇒ 跟随目标名 */
+  /* 插入引用时的显示名步（选择器 ⇧↵）：输入框是值；名字/标记随插入一笔落下 */
   'ui.refName.title': '显示名',
-  'ui.refName.insert': '插入',
+  'ui.refName.titleFor': '显示名 · {name}',
+  'ui.refName.placeholder': '输入显示名…',
+  'ui.refName.use': '使用「{name}」',
+  'ui.refName.asName': '作为显示名',
+  'ui.refName.markerHint': '脚注标记',
+  'ui.refName.default': '用默认显示名',
   'ui.popover.refTitle': '行内引用 · {label}',
   'ui.popover.objTitle': '实例：{label}',
   'ui.popover.objNoFields': '这个标签还没有标签属性——去标签页给它的成员加属性。',
@@ -2001,6 +2008,7 @@ export const MSG = {
   'ui.atomMenu.editLink': '编辑链接…',
   'ui.atomMenu.fields': '配置属性…',
   'ui.atomMenu.toText': '转换为文本',
+  'ui.atomMenu.toTextAlias': '文本 + 标记',
   'ui.atomMenu.clearAnchor': '恢复默认显示名',
   'ui.atomMenu.removeRef': '删除这处引用',
   'ui.atomMenu.removeMention': '删除这一处',

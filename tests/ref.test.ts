@@ -430,3 +430,18 @@ test('C3 改名输入的原样提交不覆盖：预填名原样回车 ⇒ 继续
   // dangling：快照名原样提交同样不覆盖
   assert.equal(anchorWriteOf(undefined, '旧名字', '旧名字'), '')
 })
+
+test('C4 targetLabel：显示名被覆盖后，目标自己的名字仍可读（tooltip 用它）', () => {
+  const target = named('t', '项目计划')
+  const find = finder([target])
+  const shown = resolveRef(find, ref({ to: 't', anchor: '*' }))
+  assert.equal(shown.label, '*', '这一处读作符号')
+  assert.equal(shown.targetLabel, '项目计划', '指向谁仍读得出来')
+  const plain = resolveRef(find, ref({ to: 't' }))
+  assert.equal(plain.label, '项目计划')
+  assert.equal(plain.targetLabel, '项目计划')
+  // dangling 没有可解析的目标名：不给 targetLabel，退回显示名/快照
+  const gone = resolveRef(find, ref({ to: 'gone', anchor: '*' }))
+  assert.equal(gone.state, 'dangling')
+  assert.equal(gone.targetLabel, undefined)
+})
