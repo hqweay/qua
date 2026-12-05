@@ -129,8 +129,13 @@ export function key(k) {
     .join('+')
 }
 
-export async function launch() {
-  return chromium.launch({ executablePath: CHROME, headless: true })
+/**
+ * 冒烟默认带 Playwright 的 `--hide-scrollbars`（滚动条不占布局）。
+ * 要验「滚动条出现后布局不许变」的用例必须把它剥掉，否则那条断言恒真：
+ * `ignoreDefaultArgs: ['--hide-scrollbars']`。
+ */
+export async function launch(opts = {}) {
+  return chromium.launch({ executablePath: CHROME, headless: true, ...opts })
 }
 
 /**

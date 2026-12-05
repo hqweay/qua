@@ -258,7 +258,9 @@ await check('A18 小卡按列均分、整排右缘与大卡对齐；高度固定
     return {
       tiles,
       rightTiles: document.querySelectorAll('#dock-right-stack > .dock-tile').length,
-      stack: { left: +sr.left.toFixed(1), right: +sr.right.toFixed(1), width: +sr.width.toFixed(1) },
+      // 内容盒右缘按 `clientWidth` 算：栈常驻滚动条沟（`scrollbar-gutter: stable`），
+      // 边框盒右缘比内容盒多出那条沟的宽
+      stack: { left: +sr.left.toFixed(1), right: +sr.left.toFixed(1) + stack.clientWidth },
       padL: parseFloat(cs.paddingLeft),
       padR: parseFloat(cs.paddingRight),
       gap: parseFloat(cs.gap),
@@ -294,7 +296,7 @@ await check('A18 小卡按列均分、整排右缘与大卡对齐；高度固定
   }
 
   assert(m.card.top >= m.tiles[0].top + 44, `大卡应换到小卡下一行：${JSON.stringify(m)}`)
-  assert(Math.abs(m.card.width - (m.stack.width - m.padL - m.padR)) <= 1, `大卡应跨整行：${JSON.stringify(m)}`)
+  assert(Math.abs(m.card.width - (m.stack.right - m.stack.left - m.padL - m.padR)) <= 1, `大卡应跨整行：${JSON.stringify(m)}`)
 
   /** 设槽宽 → 等 ResizeObserver 重算列数 → 量一次几何 */
   const tileLayout = async (width) => {
@@ -312,7 +314,8 @@ await check('A18 小卡按列均分、整排右缘与大卡对齐；高度固定
         tiles,
         cols: Number(cs.getPropertyValue('--dock-tile-cols')) || 0,
         contentLeft: sr.left + parseFloat(cs.paddingLeft),
-        contentRight: sr.right - parseFloat(cs.paddingRight),
+        // 内容盒右缘按 `clientWidth`（＝边框盒减去常驻滚动条沟），不是边框盒右缘
+        contentRight: sr.left + stack.clientWidth - parseFloat(cs.paddingRight),
       }
     })
   }
@@ -563,6 +566,56 @@ await check('A18t 收纳盘：盘内小卡贴**盘内容盒**右缘（A18 口径
 
   await ctx.close()
   return `盘内 5 张换行、首行贴内容盒右缘（${firstRowLast.right}＝${geo.bandRight}）、列数 4、缝恒等；收起 ${h4}px（普通卡收起 ${calH}px、1 张时 ${h1}px，均同高）；三颗按钮同列`
+})
+
+/* ---------------------------------------------------------------- A18g */
+
+await check('A18g 滚动条出现不改变槽的内容宽度与列数（常驻滚动条沟；经典滚动条平台）', async () => {
+  /**
+   * 判据：**同一槽宽下，「溢出／不溢出」两种状态的列数与格宽必须相同。**
+   *
+   * 列数由装配层用 `clientWidth` 算；经典滚动条一出现就吃掉 11px 内容盒宽度 ⇒
+   * 容量掉一列 ⇒ 整排小卡重排，卡少一张滚动条消失又翻回来。这是一次真实的观感 bug
+   * （加/删一张卡，一排小卡集体换位）。
+   *
+   * ⚠️ 必须用**会画滚动条**的浏览器：门禁默认带 `--hide-scrollbars`，
+   * 那条沟恒为 0，断言会恒真（假绿）。所以这里自己起一只剥掉该开关的浏览器。
+   */
+  const sbBrowser = await launch({ ignoreDefaultArgs: ['--hide-scrollbars'] })
+  const { ctx, page } = await freshPage(sbBrowser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => document.getElementById('app').style.setProperty('--dock-left-w', '236px'))
+  await page.waitForTimeout(200)
+
+  const read = () =>
+    page.evaluate(() => {
+      const stack = document.getElementById('dock-left-stack')
+      const cs = getComputedStyle(stack)
+      const tile = stack.querySelector(':scope > .dock-tile')
+      return {
+        offsetW: stack.offsetWidth,
+        clientW: stack.clientWidth,
+        gutterW: stack.offsetWidth - stack.clientWidth,
+        cols: Number(cs.getPropertyValue('--dock-tile-cols')) || 0,
+        tileW: tile ? +tile.getBoundingClientRect().width.toFixed(2) : 0,
+        overflowing: stack.scrollHeight > stack.clientHeight,
+      }
+    })
+
+  const tall = await read()
+  assert(tall.gutterW > 0, `前置：这只浏览器应画经典滚动条（沟宽 > 0），实际 ${tall.gutterW}`)
+  await page.setViewportSize({ width: 1440, height: 320 })
+  await page.waitForTimeout(400)
+  const short = await read()
+  assert(short.overflowing !== tall.overflowing, `前置：两次测量的溢出状态必须不同：${JSON.stringify({ tall, short })}`)
+
+  assert(short.clientW === tall.clientW, `内容宽度不该随滚动条出现而变：${tall.clientW} → ${short.clientW}`)
+  assert(short.cols === tall.cols, `列数不该随滚动条出现而变（这正是「一排小卡集体换位」的来源）：${tall.cols} → ${short.cols}`)
+  assert(Math.abs(short.tileW - tall.tileW) <= 0.5, `格宽不该随滚动条出现而变：${tall.tileW} → ${short.tileW}`)
+
+  await ctx.close()
+  await sbBrowser.close()
+  return `沟 ${tall.gutterW}px 常驻：溢出前后 clientW ${tall.clientW}、列数 ${tall.cols}、格宽 ${tall.tileW}px 均不变`
 })
 
 /* ---------------------------------------------------------------- 保底 */

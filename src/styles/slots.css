@@ -84,6 +84,14 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden; /* 槽内禁横向 */
+  /*
+   * 滚动条沟常驻：列数是装配层用 `clientWidth` 算的（`syncTileCols`），而经典滚动条
+   * 一出现就把内容盒吃掉 11px ⇒ 容量少一列 ⇒ 整片小卡重排；卡再少一张、滚动条消失，
+   * 又翻回来——用户看到的是「加/删一张，一排小卡集体换位」的闪烁。
+   * 常驻沟让内容盒宽度与「有没有滚动条」无关，列数只跟槽宽走；
+   * overlay 滚动条平台（mac 默认）本来不占布局，无副作用。
+   */
+  scrollbar-gutter: stable;
   display: grid;
   grid-template-columns: repeat(var(--dock-tile-cols, 1), minmax(var(--ui-tile-min), 1fr));
   /*
