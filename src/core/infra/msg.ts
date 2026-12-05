@@ -1796,7 +1796,8 @@ export const MSG = {
   'ui.sync.hint.s3Incomplete': 'S3 配置还不全：补上缺的字段或密钥。',
   'ui.sync.hint.noKey': '生成一把密钥 —— 有了它，桶里存的东西只有你能读。',
   'ui.sync.hint.locked': '这个库的密钥不在这台机器上。输入恢复码解锁。',
-  'ui.sync.assetsMissing': '有 {n} 份资产没拉全（会显示「资产缺失」）',
+  'ui.sync.assetsMissing': '有 {n} 份资产还不在桶里（会显示「资产缺失」）',
+  'ui.sync.assetsUnreadable': '有 {n} 份资产在桶里却读不出来，不会自己好：到桶里删掉它们，再在有原件的设备上同步一次',
   'ui.sync.conflictsFound': '有 {n} 处内容在两台设备上各改了一版，两个版本都留着',
 
   /* ---------------------------------------------------------------- 冲突解决 */

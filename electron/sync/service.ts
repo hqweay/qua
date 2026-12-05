@@ -50,6 +50,7 @@ import {
 import { isLogicalLibraryId, logicalLibraryId } from '../../src/core/identity/library.ts'
 import {
   ASSET_MANIFEST_PREFIX,
+  noAssetSyncResult,
   syncAssets,
   type AssetManifest,
   type AssetSyncDeps,
@@ -61,7 +62,7 @@ import { RESTORE_SNAPSHOT_SETTING } from '../../src/core/sync/snapshot-v2.ts'
 import {
   mergeAssetRefs,
   parsePendingAssets,
-  PENDING_ASSETS_LIMIT,
+  pendingAssetsOf,
   PENDING_ASSETS_SETTING,
 } from '../../src/core/sync/pending-assets.ts'
 
@@ -579,13 +580,13 @@ export class SyncService {
    */
   async syncAssets(deps: { assets: AssetSyncDeps['local']; read: AssetSyncDeps['read']; write: AssetSyncDeps['write']; referenced: readonly string[] }): Promise<AssetSyncResult> {
     const store = this.currentStore()
-    if (!store) return { uploaded: 0, downloaded: 0, missing: [] }
+    if (!store) return noAssetSyncResult()
     const rk = this.rootKey
-    if (!rk) return { uploaded: 0, downloaded: 0, missing: [] }
+    if (!rk) return noAssetSyncResult()
     // 资产 manifest 是内容对象（sealContent）：与 ensureRemoteMeta 同一条边界
     await initCrypto()
     /**
-     * **上一轮没拉全的引用并进这一轮**：`referenced` 只收「本轮碰到的块」，
+     * **上一轮没到齐的引用并进这一轮**：`referenced` 只收「本轮碰到的块」，
      * 一块不再改动就不会再被碰到；一次下载失败若只靠下一轮的 `referenced`，
      * 就永远不重试。并集让失败变成「下一轮再试」，直到成功或引用被删。
      */
@@ -604,8 +605,15 @@ export class SyncService {
       },
       referenced: mergeAssetRefs(deps.referenced, pending),
     })
-    // 只留这一轮仍然缺的；上限防「删了引用但一直缺」的无界增长
-    this.setSetting(PENDING_ASSETS_SETTING, JSON.stringify(result.missing.slice(0, PENDING_ASSETS_LIMIT)))
+    // 只留这一轮仍然缺的（哪些算缺、为什么「读不出」也重试，见 `pendingAssetsOf`）
+    this.setSetting(PENDING_ASSETS_SETTING, JSON.stringify(pendingAssetsOf(result)))
+    if (result.unreadable.length > 0) {
+      // 「对象在、内容读不出」唯一会被看见的地方：上传侧只看名字，永远发现不了
+      console.warn(
+        `[sync] ${result.unreadable.length} referenced asset(s) exist remotely but cannot be read:`,
+        result.unreadable.slice(0, 5),
+      )
+    }
     return result
   }
 
@@ -639,8 +647,8 @@ export class SyncService {
    * ⚠️ **坏 manifest 不会被自动修复**。这个函数只在下行被调用，而调用它的设备
    * 正是本地缺这份字节的设备——它没有内容可以重传。上传侧的判据只看名字
    * （见 `readAssetNames`），名字在场就跳过，于是「对象在、内容读不出」会一直
-   * 停在「资产缺失」。要自愈，上传侧就得知道内容可不可读——那笔账记在
-   * `readAssetNames`。
+   * 停在「资产缺失」。下载侧会把它归进结果的 `unreadable` 报出去，上传侧无从发现。
+   * 要自愈，上传侧就得知道内容可不可读——那笔账记在 `readAssetNames`。
    */
   private async readAssetManifest(store: S3Store, rk: Uint8Array, hash: string): Promise<AssetManifest | null> {
     const bytes = await store.get(`${ASSET_MANIFEST_PREFIX}${hash}`)

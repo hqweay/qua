@@ -6,7 +6,7 @@
  * 两进程共用同一份「解析/并集」判据，且都只碰字符串。
  */
 
-/** 库设置里「上轮没拉全的资产」的键（missing 重试；跟库走，不跟设备走） */
+/** 库设置里「上轮没到齐的资产」的键（重试名单；跟库走，不跟设备走） */
 export const PENDING_ASSETS_SETTING = 'sync-missing-assets'
 
 /**
@@ -25,7 +25,7 @@ export function parsePendingAssets(raw: string | null | undefined): string[] {
 }
 
 /**
- * **本轮要下载的资产引用** ＝ 本轮碰到的 ∪ 上轮没拉全的。
+ * **本轮要下载的资产引用** ＝ 本轮碰到的 ∪ 上轮没到齐的。
  *
  * 为什么要并上 pending：`referenced` 只收「本轮同步碰到的块」，一块不再改动就不会
  * 再被碰到；一次下载失败（网络/远端缺块）若只靠下一轮的 `referenced`，就永远不重试。
@@ -37,3 +37,15 @@ export function mergeAssetRefs(referenced: readonly string[], pending: readonly 
 
 /** pending 列表的持久化上限（防御性：只增不减的失败引用不该无限长） */
 export const PENDING_ASSETS_LIMIT = 200
+
+/**
+ * **这一轮结束后仍要重试的资产**：还不在桶里的 ＋ 在桶里却读不出的。
+ *
+ * 「读不出」也留下重试：它可能是瞬时的（刚写完还列不到、网络抖动），
+ * 不重试就是把一次抖动当成永久缺失。
+ *
+ * 一个 hash 只会落进其中一边（判据是「名字在不在远端」），所以拼接即并集。
+ */
+export function pendingAssetsOf(gaps: { missing: readonly string[]; unreadable: readonly string[] }): string[] {
+  return [...gaps.missing, ...gaps.unreadable].slice(0, PENDING_ASSETS_LIMIT)
+}

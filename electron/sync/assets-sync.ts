@@ -313,8 +313,23 @@ export interface AssetSyncDeps {
 export interface AssetSyncResult {
   uploaded: number
   downloaded: number
-  /** 拉不全的资产（缺块／解不开）——它们会在界面上显示「资产缺失」 */
+  /**
+   * **远端还没有这个名字**的引用。多半是持有原件的那台还没同步，它一同步就补上；
+   * 这些每一轮都重试，在界面上显示「资产缺失」。
+   */
   missing: string[]
+  /**
+   * **远端有这个名字，却交不出内容**：manifest 读不出（对象坏了，或不是这把钥匙
+   * 写的），或者块缺了、校验不过。这一类不会自己好——上传侧只看名字，名字在场
+   * 就不重传。和 `missing` 分开报：合成一句「没拉全」，「等一等都好」就会一直
+   * 掩盖「等不好」，而后者是唯一需要人动手的状态。
+   */
+  unreadable: string[]
+}
+
+/** 没有存储／没有钥匙时的一轮：什么都没做，两个名单都是空的 */
+export function noAssetSyncResult(): AssetSyncResult {
+  return { uploaded: 0, downloaded: 0, missing: [], unreadable: [] }
 }
 
 /**
@@ -339,6 +354,7 @@ export async function syncAssets(args: {
   let uploaded = 0
   let downloaded = 0
   const missing: string[] = []
+  const unreadable: string[] = []
 
   /**
    * **上传判据只要名字，不要 manifest 正文**。
@@ -347,7 +363,8 @@ export async function syncAssets(args: {
    * 这里若整份读回 manifest，每轮同步要付「一个 LIST ＋ 每个资产一次 GET ＋ 解密」，
    * 而这条路径与「这一轮有没有新资产」无关——常态是一份都没有。
    */
-  const uploadHashes = assetsToUpload([...localMap.keys()], await deps.remoteAssetNames())
+  const remoteNames = await deps.remoteAssetNames()
+  const uploadHashes = assetsToUpload([...localMap.keys()], remoteNames)
   /**
    * **没有要上传的资产就不列 `chunks/`**。
    *
@@ -386,17 +403,18 @@ export async function syncAssets(args: {
   for (const hash of assetsToDownload(args.referenced, new Set(localMap.keys()))) {
     const manifest = await deps.readManifest(hash)
     if (!manifest) {
-      missing.push(hash) // 远端没有、或 manifest 坏：引用悬空（会一直缺，没有自动修复）
+      if (remoteNames.has(hash)) unreadable.push(hash) // 对象在、读不出：上传侧不会再传，不会自己好
+      else missing.push(hash) // 名字不在：持有原件的那台还没同步，它一同步就补上
       continue
     }
     const bytes = await downloadAsset({ store: deps.store, sealer: deps.sealer, epoch: deps.epoch, manifest })
     if (!bytes) {
-      missing.push(hash) // 缺块／坏数据
+      unreadable.push(hash) // 块缺了／校验不过：manifest 在、内容交不出
       continue
     }
     deps.write(hash, bytes, manifest.mime)
     downloaded++
   }
 
-  return { uploaded, downloaded, missing }
+  return { uploaded, downloaded, missing, unreadable }
 }

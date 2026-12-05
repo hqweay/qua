@@ -74,6 +74,7 @@ import type { SettingsFaceDeps, SettingsUpdateStatus } from './ui/settings/setti
 import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
+import { assetGapNoticesOf } from './core/sync/asset-gaps.ts'
 import type { S3Values } from './core/sync/s3-config.ts'
 import { HlcClock } from './core/sync/hlc.ts'
 import { applyOps } from './core/kb/diff.ts'
@@ -1673,6 +1674,15 @@ async function refreshSyncStatus(): Promise<void> {
 }
 
 /**
+ * **资产没到齐时该提的几句**：哪几句由 `assetGapNoticesOf` 判，这里只管翻译与弹。
+ *
+ * 冷启动与正常一轮各调一次——判据只写在那一份里，这里不复制。
+ */
+function toastAssetGaps(result: unknown): void {
+  for (const notice of assetGapNoticesOf(result)) app.toast(t(notice.key, notice.args), 'warn')
+}
+
+/**
  * **非编辑器面写完之后的整屏重画**（同步 pull、冲突浮层……）。
  *
  * 两类写入都不是「编辑器里敲字」：一次 pull 可能加一整棵树，冲突的「两个都留」
@@ -1776,12 +1786,7 @@ async function runSyncOnce(): Promise<
     const finishBootstrap = async (boot: Awaited<ReturnType<typeof engine.bootstrap>>, clearMarker: () => Promise<void>) => {
       // bootstrap 拉下的格可能带资产引用：这一轮就要把字节同步下来，不留到下次
       const bootRefs = assetRefsOfForest([...syncScope.values()], { isAssetProp: isAssetKindProp })
-      const bootAssets = (await bridge.syncAssets?.(bootRefs)) as
-        | { ok?: boolean; missing?: string[] }
-        | undefined
-      if (bootAssets?.ok && bootAssets.missing && bootAssets.missing.length > 0) {
-        app.toast(t('ui.sync.assetsMissing', { n: String(bootAssets.missing.length) }), 'warn')
-      }
+      toastAssetGaps(await bridge.syncAssets?.(bootRefs))
       if (boot.packs > 0 || boot.ops > 0) refreshAfterExternalWrite()
       hasSyncedBefore = true
       await clearMarker()
@@ -1919,13 +1924,8 @@ async function runSyncOnce(): Promise<
      * 「资产缺失」，一个有名有姓的状态。
      */
     const referenced = assetRefsOfForest([...syncScope.values()], { isAssetProp: isAssetKindProp })
-    const assets = (await bridge.syncAssets?.(referenced)) as
-      | { ok?: boolean; uploaded?: number; downloaded?: number; missing?: string[] }
-      | undefined
-    if (assets?.ok && assets.missing && assets.missing.length > 0) {
-      // 拉不全的资产：不阻塞同步，但要让用户知道（它们会显示「资产缺失」）
-      app.toast(t('ui.sync.assetsMissing', { n: String(assets.missing.length) }), 'warn')
-    }
+    // 拉不全的资产不阻塞同步，但要让用户知道（它们会显示「资产缺失」）
+    toastAssetGaps(await bridge.syncAssets?.(referenced))
 
     /**
      * **值得才拍快照**：日志涨到阈值就拍，不再和「上一份快照多大」比。

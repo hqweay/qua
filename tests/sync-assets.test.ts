@@ -416,3 +416,93 @@ test('本轮引用并上轮缺口：失败变成「下一轮再试」，且去�
   assert.deepEqual(mergeAssetRefs([], []), [])
   assert.deepEqual(mergeAssetRefs(['x'], []), ['x'], '没有缺口时只发本轮引用')
 })
+
+test('重试列表：读不出的也留下，两类共用同一个上限', async () => {
+  /**
+   * **判据是「还欠着的都重试」，不分前途**。
+   *
+   * 「读不出」可能是瞬时的（刚写完还列不到、网络抖动），不重试就是把一次抖动
+   * 当成永久缺失；真读不出的那些重试也拉不到，留着只为下一次分类时再报一遍。
+   */
+  const { pendingAssetsOf, PENDING_ASSETS_LIMIT } = await import('../src/core/sync/pending-assets.ts')
+  assert.deepEqual(pendingAssetsOf({ missing: ['a', 'b'], unreadable: ['x'] }), ['a', 'b', 'x'])
+  assert.deepEqual(pendingAssetsOf({ missing: [], unreadable: ['x'] }), ['x'], '读不出的不能被当成「不用再试」')
+  const many = Array.from({ length: PENDING_ASSETS_LIMIT + 100 }, (_, i) => `h${i}`)
+  assert.equal(pendingAssetsOf({ missing: many, unreadable: [] }).length, PENDING_ASSETS_LIMIT)
+})
+
+/* ------------------------------------------------------------ 缺口分类：等得到 ／ 等不到 */
+test('syncAssets：名字不在远端 ⇒ missing；名字在却读不出 ⇒ unreadable', async () => {
+  /**
+   * **判据是「名字在不在远端」，不是「这一轮拉没拉到」**。
+   *
+   * 两类的前途不同：还不在桶里的，持有原件的那台一同步就补上；在桶里却读不出的，
+   * 上传侧只看名字、不会重传，等不好。合成一个列表，界面就只能一律说「等一等」。
+   */
+  const r = await syncAssets({
+    deps: {
+      store: new MemoryStore(),
+      sealer: realSealer(newRootKey()),
+      epoch: 1,
+      local: () => new Map(),
+      read: () => null,
+      write: () => {},
+      remoteAssetNames: async () => new Set(['present-but-broken']),
+      readManifest: async () => null,
+      writeManifest: async () => {},
+    },
+    referenced: ['not-there-yet', 'present-but-broken'],
+  })
+  assert.deepEqual(r.missing, ['not-there-yet'])
+  assert.deepEqual(r.unreadable, ['present-but-broken'])
+  assert.equal(r.downloaded, 0)
+})
+
+test('syncAssets：manifest 读得出、块缺了 ⇒ unreadable（不是「远端还没有」）', async () => {
+  const store = new MemoryStore()
+  const sealer = realSealer(newRootKey())
+  const bytes = imageBytes(200_000, 11)
+  const hash = sha(bytes)
+  const manifests = new Map<string, AssetManifest>()
+
+  // ① A 机器上传（块 ＋ manifest 进桶）
+  await syncAssets({
+    deps: {
+      store,
+      sealer,
+      epoch: 1,
+      local: () => new Map([[hash, 'image/png']]),
+      read: () => bytes,
+      write: () => {},
+      remoteAssetNames: async () => new Set(manifests.keys()),
+      readManifest: async (h) => manifests.get(h) ?? null,
+      writeManifest: async (m) => {
+        manifests.set(m.hash, m)
+        const sealed = await sealer.sealContent('blob', 1, new TextEncoder().encode(JSON.stringify(m)))
+        await store.put(`assets/${m.hash}`, sealed.bytes)
+      },
+    },
+    referenced: [],
+  })
+  const manifest = manifests.get(hash)
+  assert.ok(manifest, 'A 必须写下 manifest')
+  await store.delete(`chunks/${manifest.chunks[0]!}`)
+
+  // ② B 机器：manifest 读得到，但有一块取不回来
+  const r = await syncAssets({
+    deps: {
+      store,
+      sealer,
+      epoch: 1,
+      local: () => new Map(),
+      read: () => null,
+      write: () => {},
+      remoteAssetNames: async () => new Set(manifests.keys()),
+      readManifest: async (h) => manifests.get(h) ?? null,
+      writeManifest: async () => {},
+    },
+    referenced: [hash],
+  })
+  assert.deepEqual(r.unreadable, [hash], '名字在、内容交不出 ⇒ 读不出')
+  assert.deepEqual(r.missing, [], '名字在远端，不能报成「还没到」')
+})
