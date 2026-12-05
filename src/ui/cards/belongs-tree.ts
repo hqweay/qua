@@ -54,6 +54,7 @@ export interface BelongsTreeDeps {
   sortOf: (face: DirectoryFace) => DirectorySort
   /** 写排序键偏好（default = 删掉那一格，不写盘） */
   setSort: (face: DirectoryFace, sort: DirectorySort) => void
+  showMenu: (blockId: string, parentId: string | undefined, anchor: DOMRect, trigger: HTMLElement) => void
   /** 引用解析用（行名现算引用目标的名字）；不给 ⇒ 引用退回快照名 */
   find?: FindBlock
 }
@@ -189,6 +190,12 @@ export class BelongsTree {
         wrap.dataset.belongsId = row.block.id
         wrap.style.setProperty('--depth', String(row.depth))
         wrap.appendChild(renderRow(row.block, ctx))
+        // 右键：块操作 + 这一行的归属边（parentId 只有页/标签树里的非根行有）
+        wrap.addEventListener('contextmenu', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          this.deps.showMenu(row.block.id, row.parentId, new DOMRect(e.clientX, e.clientY, 0, 0), wrap)
+        })
         if (linkable) {
           wrap.draggable = true
           wrap.addEventListener('dragstart', (e) => setDragBlock(e.dataTransfer, row.block.id))

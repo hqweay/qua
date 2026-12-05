@@ -1390,6 +1390,7 @@ export const MSG = {
   'menu.group.blockKind': '块类型',
   'menu.group.language': '语言',
   'menu.group.identity': '身份与露面',
+  'menu.group.belongs': '归属',
   'menu.group.inline': '行内',
   'menu.group.viewNav': '视图与导航',
   'menu.group.delete': '删除',

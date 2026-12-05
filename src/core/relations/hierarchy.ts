@@ -249,10 +249,12 @@ export function cyclePathLabels(path: readonly string[], adj: Adjacency, shortId
 
 /* ------------------------------------------------------------ 归属树（读法） */
 
-/** 归属树的一行：块 ＋ 缩进层级 */
+/** 归属树的一行：块 ＋ 缩进层级 ＋ 这一行代表的那条边的父 id（根没有） */
 export interface BelongsRow {
   block: Block
   depth: number
+  /** 本树内把这块挂起来的上级；根／平铺面没有（无归属边可摘） */
+  parentId?: string
 }
 
 /**
@@ -276,12 +278,13 @@ export function belongsToTree(adj: Adjacency, face: BlockList): BelongsRow[] {
   const rows: BelongsRow[] = []
   // 有**任意一个**本树内的可见父 ⇒ 不是根（多父也只需要一个父把它挂起来）
   const roots = nodes.filter((b) => !parentsOf(b, adj).some(inTree))
-  const down = (b: Block, depth: number, path: Set<string>): void => {
-    rows.push({ block: b, depth })
+  const down = (b: Block, depth: number, path: Set<string>, parentId?: string): void => {
+    rows.push({ block: b, depth, ...(parentId ? { parentId } : {}) })
+
     path.add(b.id)
     for (const kid of childrenIn(b.id, adj)) {
       if (!inTree(kid) || path.has(kid.id)) continue
-      down(kid, depth + 1, path)
+      down(kid, depth + 1, path, b.id)
     }
     path.delete(b.id)
   }

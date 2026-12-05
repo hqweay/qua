@@ -304,6 +304,7 @@ export const EN3 = {
   'menu.group.blockKind': 'Block type',
   'menu.group.language': 'Language',
   'menu.group.identity': 'Identity and embeds',
+  'menu.group.belongs': 'Belongs to',
   'menu.group.inline': 'Inline',
   'menu.group.viewNav': 'View and navigation',
   'menu.group.delete': 'Delete',

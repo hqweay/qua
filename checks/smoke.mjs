@@ -12555,6 +12555,41 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
   await page.waitForTimeout(200)
   assert(await activeSort() === 'default', `标签面应是先序（没选过）：${await activeSort()}`)
 
+  // 右键：子行有「移除这条归属」，根行没有（不是造菜单，命令 + parentId 现成）
+  await page.locator('#dock-left .belongs-tab[data-face="page"]').click()
+  await page.waitForTimeout(200)
+  const menuText = () => page.evaluate(() =>
+    [...document.querySelectorAll('.layer-item')].map((e) => e.textContent ?? ''))
+  await page.locator('#dock-left .belongs-row[data-depth="1"]').first().click({ button: 'right' })
+  await page.waitForSelector('.layer-item')
+  const childMenu = await menuText()
+  assert(childMenu.some((s) => s.includes('移除一条归属')), `子行右键应有移除归属：${JSON.stringify(childMenu)}`)
+  assert(childMenu.some((s) => s.includes('看属性')), `块菜单（看属性）应在同一菜单里：${JSON.stringify(childMenu)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+  await page.locator('#dock-left .belongs-row[data-depth="0"]').first().click({ button: 'right' })
+  await page.waitForSelector('.layer-item')
+  const rootMenu = await menuText()
+  assert(!rootMenu.some((s) => s.includes('移除一条归属')), `根行没有归属边可摘：${JSON.stringify(rootMenu)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+
+  // 点「移除一条归属」应真的摘掉那一条边（参数 childId/parentId 都要对）
+  const childId = await page.evaluate(() =>
+    document.querySelector('#dock-left .belongs-row[data-depth="1"]')?.dataset.belongsId ?? '')
+  await page.locator('#dock-left .belongs-row[data-depth="1"]').first().click({ button: 'right' })
+  await page.waitForSelector('.layer-item')
+  await page.locator('.layer-item', { hasText: '移除一条归属' }).first().click()
+  await page.waitForTimeout(300)
+  const edgeGone = await page.evaluate((id) => {
+    const b = window.__qua.allBlocks().find((x) => x.id === id)
+    const rows = [...document.querySelectorAll('#dock-left .belongs-row')]
+    return { parents: b?.props?._belongsTo ?? [], rowDepth: rows.find((r) => r.dataset.belongsId === id)?.dataset.depth }
+  }, childId)
+  assert(!edgeGone.parents.includes(ids.a) && edgeGone.rowDepth === '0',
+    `移除后该边消失、行升级为根：${JSON.stringify(edgeGone)}`)
+
+
   const lostHeads = await page.evaluate(() =>
     [...document.querySelectorAll('#dock-left .dock-card[data-card-id] .dock-card-head')]
       .filter((h) => {

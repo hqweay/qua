@@ -101,6 +101,8 @@ export type DocksDeps = {
   ) => void
   /** 右键命令小卡：收进新收纳盘等动作；与快捷卡菜单同一条浮层路径 */
   showTileMenu: (side: 'left' | 'right', command: string, anchor: DOMRect, trigger?: HTMLElement) => void
+  /** 右键目录行：块操作 + 这一行的归属边（parentId 为空＝根） */
+  showDirectoryMenu: (blockId: string, parentId: string | undefined, anchor: DOMRect, trigger: HTMLElement) => void
   /** 目标块不在了：点它不能静默没反应，得说一句为什么 */
   toast: (msg: string, kind?: 'ok' | 'warn' | 'info') => void
   /**
@@ -305,6 +307,7 @@ export function setupDocks(deps: DocksDeps) {
       else sorts[face] = sort
       deps.scheduleDeviceSave()
     },
+    showMenu: deps.showDirectoryMenu,
   })
 
   /* ------------------------------------------------------------ 状态 */

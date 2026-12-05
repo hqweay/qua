@@ -270,6 +270,8 @@ test('归属树：空边 ⇒ 根；多父 ⇒ 同一块出现两次（DAG 本来
   edge(C, B)
   const rows = belongsToTree(buildAdjacency(forest), 'page')
   assert.deepEqual(rows.map((r) => `${r.block.id}@${r.depth}`), ['A@0', 'C@1', 'B@0', 'C@1'])
+  // 每行带它代表的那条边的父 id：同一块的两行分别指向 A、B，根行没有
+  assert.deepEqual(rows.map((r) => r.parentId ?? null), [null, 'A', null, 'B'])
 })
 
 test('归属树：补上露面之后位置当场就变（根不能缓存成源点集合）', () => {

@@ -17,6 +17,7 @@ import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
 import { dockKey, openAxisOf, validSurfaceRef } from './core/index.ts'
 import type { Op } from './core/kb/types.ts'
+import type { MenuRow } from './core/infra/ports.ts'
 import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, setRefBadgeSource } from './view/editor/editor.ts'
 import { refreshCodeBodies } from './view/editor/code-body.ts'
 import { inputSession } from './view/editor/input-session.ts'
@@ -1093,6 +1094,8 @@ const { keyHints, uiCtx } = setupKeys({
 
 /** 卡头菜单／画廊／窗口卡依赖／槽宽拖拽的家什；赋值在 panels/app 之后（见那一节的注释） */
 let menus: ReturnType<typeof setupCardMenus>
+/** 目录行右键菜单（检索层的 showMenu 在 setupRetrieval 之后才就绪，这里用前向引用） */
+let showDirectoryMenu: (blockId: string, parentId: string | undefined, anchor: DOMRect, trigger: HTMLElement) => void
 const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename } = setupDocks({
   kb,
   prefs,
@@ -1110,6 +1113,7 @@ const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, add
   showCardMenu: (side, key, anchor, trigger) => menus.showCardMenu(side, key, anchor, trigger),
   showShortcutMenu: (side, blockId, anchor, trigger) => menus.showShortcutMenu(side, blockId, anchor, trigger),
   showTileMenu: (side, command, anchor, trigger) => menus.showTileMenu(side, command, anchor, trigger),
+  showDirectoryMenu: (blockId, parentId, anchor, trigger) => showDirectoryMenu(blockId, parentId, anchor, trigger),
   toast: (msg, kind) => app.toast(msg, kind),
   confirm: (o) => layers.confirm(o),
   /**
@@ -2590,6 +2594,47 @@ const {
   getPanels: () => panels,
   scheduleDeviceSave,
 })
+
+/**
+ * 目录行的右键菜单：**块操作复用记录面块菜单**（同一份 `surface:'record'` 分域，
+ * inspect/delete 等都在里面），再把**这一行的归属边操作**作为 extraRows 并入。
+ * `parentId` 决定"摘哪条边"——多父块有多行，右键只摘这一行代表的那条；
+ * 根（无 parentId）没有边可摘，那一行就不出现。清理失效归属只在真有 gone 边时条件出现。
+ */
+showDirectoryMenu = (blockId, parentId, anchor, trigger) => {
+  const b = kb.get(blockId)
+  if (!b) return
+  const extra: MenuRow[] = []
+  if (parentId) {
+    extra.push({
+      id: 'removeEdge',
+      label: t('cmd.belongs.remove'),
+      hint: '',
+      command: 'core.belongs-to/remove',
+      args: { childId: blockId, parentId },
+      group: 'block/0-belongs',
+    })
+  }
+  if (danglingOf(b, adjacency()).gone.length > 0) {
+    extra.push({
+      id: 'pruneEdges',
+      label: t('cmd.belongs.prune'),
+      hint: '',
+      command: 'core.belongs-to/prune',
+      args: { childId: blockId },
+      group: 'block/0-belongs',
+    })
+  }
+  showMenu({
+    kind: 'menu',
+    prefix: 'block/',
+    anchor,
+    trigger,
+    title: t('menu.title.block'),
+    target: { blockId, surface: 'record' },
+    ...(extra.length ? { extraRows: extra } : {}),
+  })
+}
 
 /**
  * 键位覆盖的**唯一写点**：按行的派生归属进对应的那份偏好（落盘）＋ 注入绑定层（读时生效）。
