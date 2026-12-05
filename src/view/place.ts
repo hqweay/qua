@@ -24,8 +24,12 @@ export interface Placement {
   vh: number
   /** 锚点矩形；`null` ＝ 没有锚点（居中落位） */
   anchor: { left: number; top: number; right: number; bottom: number } | null
-  /** 期望落在锚点哪一侧；那一侧放不下就**翻到另一侧** */
-  side: 'below' | 'above'
+  /**
+   * 期望落在锚点哪一侧；那一侧放不下就**翻到另一侧**。
+   * `over`＝**原位替换**：浮层顶对齐锚点顶（A→B 换面时 B 落在 A 原来的位置），
+   * 只按视口夹竖向、横向仍按 `align`。
+   */
+  side: 'below' | 'above' | 'over'
   /** 水平对齐：贴锚点左边 / 居中 / 贴右边 */
   align: 'left' | 'center' | 'right'
   /** 浮层与锚点的间隙 */
@@ -79,6 +83,11 @@ export function placeNear(p: Placement): PlacementResult {
   const left = clamp(rawLeft, pad, vw - boxW - pad)
 
   // ---- 竖直：优先放 side，放不下翻面，两面都放不下就夹 ----
+  // `over`＝原位替换：顶对齐锚点顶，只夹进视口（不翻面——换面就是"在这块地方"）
+  if (side === 'over') {
+    const top = clamp(anchor.top, pad, vh - boxH - pad)
+    return { left, top, flipped: false, clamped: top !== anchor.top }
+  }
   const below = anchor.bottom + gap
   const above = anchor.top - boxH - gap
   const preferBelow = side === 'below'

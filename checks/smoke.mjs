@@ -12631,19 +12631,27 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
   await page.keyboard.press('Escape')
   await page.waitForTimeout(150)
 
-  // 从目录行打开块配置：浮层贴着这一行，不落到屏幕正中
+  // 从菜单点「块配置」：B 原位替换 A——贴 A 的矩形（不跟行、不跳鼠标、不居中）
   const cfgRow = page.locator('#dock-left .belongs-row').first()
-  const cfgRowBox = await cfgRow.boundingBox()
   await cfgRow.click({ button: 'right' })
   await page.waitForSelector('.layer-item')
+  const aRect = await page.evaluate(() => {
+    const r = document.querySelector('.layer:not(.layer-sub)').getBoundingClientRect()
+    return { x: Math.round(r.x), y: Math.round(r.y) }
+  })
   await page.locator('.layer-item', { hasText: '块配置' }).first().click()
   await page.waitForSelector('.popover')
-  const cfgPos = await page.evaluate(() => {
+  const cfg = await page.evaluate(() => {
     const r = document.querySelector('.popover').getBoundingClientRect()
-    return { x: Math.round(r.x), y: Math.round(r.y), cx: Math.round(innerWidth / 2), cy: Math.round(innerHeight / 2) }
+    return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), cx: Math.round(innerWidth / 2), vw: innerWidth, vh: innerHeight }
   })
-  assert(Math.abs(cfgPos.x - Math.round(cfgRowBox.x)) < 40 && Math.abs(cfgPos.x - cfgPos.cx) > 100,
-    `块配置浮层应贴着目录行（不居中）：${JSON.stringify({ ...cfgPos, rowX: Math.round(cfgRowBox.x) })}`)
+  const lo = 8
+  const hi = Math.max(lo, cfg.vh - cfg.h - lo)
+  const expectTop = Math.min(Math.max(aRect.y, lo), hi)
+  assert(Math.abs(cfg.x - aRect.x) < 6 && Math.abs(cfg.x - cfg.cx) > 100,
+    `配置浮层应与菜单左沿对齐（原位替换、不居中）：${JSON.stringify({ cfgX: cfg.x, menuX: aRect.x, center: cfg.cx })}`)
+  assert(Math.abs(cfg.y - expectTop) < 6,
+    `配置浮层竖向应贴菜单位置（超视口则上夹）：${JSON.stringify({ cfgY: cfg.y, menuY: aRect.y, expectTop })}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(150)
 

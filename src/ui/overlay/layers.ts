@@ -239,7 +239,7 @@ export class Layers {
    * 这一层从锚点的哪一侧开。缺省 `below`（信息浮层的老形状）；
    * 窄容器（右槽）用 `left`——面板往主内容一侧开，不盖住被调的那一列。
    */
-  private popPlacement: 'below' | 'left' | 'right' = 'below'
+  private popPlacement: 'below' | 'left' | 'right' | 'over' = 'below'
   /** 菜单打开之前焦点在哪（关闭时归还；见 `ui/focus-return.ts`） */
   private menuFocus: FocusReturn | null = null
   /** 信息浮层打开之前焦点在哪（同上） */
@@ -1197,7 +1197,7 @@ export class Layers {
     anchor: DOMRect | null | (() => DOMRect | null),
     onClose?: () => void,
     trigger?: { el?: HTMLElement; key?: string },
-    placement: 'below' | 'left' | 'right' = 'below',
+    placement: 'below' | 'left' | 'right' | 'over' = 'below',
     opts?: { hostsMenus?: boolean },
   ): void {
     /**
@@ -1263,14 +1263,14 @@ export class Layers {
       return
     }
     const at =
-      this.popPlacement === 'below'
+      this.popPlacement === 'over' || this.popPlacement === 'below'
         ? placeNear({
             boxW: box.offsetWidth,
             boxH: box.offsetHeight,
             vw: window.innerWidth,
             vh: window.innerHeight,
             anchor,
-            side: 'below',
+            side: this.popPlacement,
             align: 'left',
             gap: 8,
             pad: 8,

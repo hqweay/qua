@@ -103,6 +103,22 @@ test('side=above 的偏好也被尊重（划选气泡要贴在选区上方）', 
   assert.equal(r.flipped, false)
 })
 
+test('side=over：顶对齐锚点顶（A→B 原位换面，不翻面）', () => {
+  const r = placeNear(base({ side: 'over', anchor: rect(120, 300, 0, 40) }))
+  assert.equal(r.left, 120)
+  assert.equal(r.top, 300)
+  assert.equal(r.flipped, false)
+  assert.equal(r.clamped, false)
+})
+
+test('side=over：锚点太靠底 ⇒ 上夹进视口，仍不翻面', () => {
+  const r = placeNear(base({ side: 'over', boxH: 400, anchor: rect(120, 700, 0, 40) }))
+  assert.equal(r.left, 120)
+  assert.equal(r.top, VH - 400 - 8)
+  assert.equal(r.flipped, false)
+  assert.equal(r.clamped, true)
+})
+
 test('浮层比视口还宽 ⇒ 夹到左边留白，不产生负坐标', () => {
   const r = placeNear(base({ boxW: VW + 100, anchor: rect(700, 100) }))
   assert.equal(r.left, 8)

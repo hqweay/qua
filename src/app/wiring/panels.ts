@@ -711,7 +711,12 @@ export function setupPanels(deps: PanelsDeps) {
    */
   const openBlockConfig = (
     blockId: string,
-    opts: { anchor?: DOMRect | HTMLElement | null; autofocus?: boolean } = {},
+    opts: {
+      anchor?: DOMRect | HTMLElement | null
+      autofocus?: boolean
+      /** 落位方式：默认 below；从菜单换进来传 over＝原位替换菜单 */
+      placement?: 'below' | 'left' | 'right' | 'over'
+    } = {},
   ): void => {
     if (!findInForest(deps.getWs().blocks, blockId)) return
     /**
@@ -750,6 +755,7 @@ export function setupPanels(deps: PanelsDeps) {
       anchor instanceof HTMLElement ? liveAnchor(anchor) : anchor,
       undefined,
       anchor instanceof HTMLElement ? { el: anchor } : undefined,
+      opts.placement ?? 'below',
     )
   }
 

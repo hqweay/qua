@@ -2625,6 +2625,12 @@ showDirectoryMenu = (blockId, parentId, anchor, trigger) => {
       group: 'block/0-belongs',
     })
   }
+  /**
+   * 菜单出出口的 B 要"从 A 的位置长出来"：A 的矩形只能在菜单**画完之后**量
+   * （pickActive 在 onPick 之前就 closeMenu，回调里已经量不到了）。
+   * 所以先开菜单、再抓它的 rect，存给 onPick 用——onPick 是点击时才跑，读得到最终值。
+   */
+  let menuRect: DOMRect | null = null
   showMenu({
     kind: 'menu',
     prefix: 'block/',
@@ -2647,18 +2653,22 @@ showDirectoryMenu = (blockId, parentId, anchor, trigger) => {
     ],
     ...(extra.length ? { extraRows: extra } : {}),
     /**
-     * 块配置的浮层靠锚点落位；命令处理器只收到可序列化的参数，带不了 DOM。
-     * 这里在菜单出口把这一行盖成锚点（用行矩形，不用右键那一点），
-     * 其余命令仍走注册表——不为一处落点改命令声明。
+     * 块配置是"换任务"：菜单 A 关掉，配置浮层 B **原位替换**（贴 A 的矩形顶），
+     * 不从行/鼠标处跳。其余命令仍走注册表——不为一处落点改命令声明。
      */
     onPick: (row) => {
       if (row.command === 'core.block/configure') {
-        panels.openBlockConfig(blockId, { anchor: trigger.getBoundingClientRect() })
+        panels.openBlockConfig(blockId, {
+          anchor: menuRect ?? trigger.getBoundingClientRect(),
+          placement: 'over',
+        })
         return
       }
       if (row.command) registry.invoke(row.command, (row.args as Record<string, unknown>) ?? {}, 'menu')
     },
   })
+  // 菜单此刻已在文档里落好位（openMenu 同步量尺寸），抓它的矩形给 onPick
+  menuRect = document.querySelector('.layer:not(.layer-sub)')?.getBoundingClientRect() ?? null
 }
 
 /**
