@@ -5,7 +5,7 @@
  * 只经 `App` 门面改状态（`app.ed.*`），不碰 DOM。
  */
 import { t } from '../../core/infra/msg.ts'
-import { checkExternalUrl, isColorMarkValue, isHexColor, isJournalDate, journalDateLabel, rejectText } from '../../core/index.ts'
+import { checkExternalUrl, isColorMarkValue, isHexColor, isJournalDate, journalDateLabel, rejectText, resolveRef } from '../../core/index.ts'
 import { CODE_TYPE } from '../../core/index.ts'
 import { MISSING_ASSET_HASH, SEED_ASSET_HASH } from '../../core/fixtures/assets.ts'
 import type { App, Handler } from '../../core/infra/ports.ts'
@@ -549,6 +549,25 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.editor/atom-to-text': (a, app) => app.ed.runToText(S(a.atomId)),
   /** 引用 → 目标文本 + 标记引用：文字留在原处，指向源的边也留着（一笔事务） */
   'core.editor/atom-to-text-alias': (a, app) => app.ed.insert.runToTextAlias(S(a.atomId)),
+  /**
+   * **复制这一处引用**：文本味与载荷都带上**这一处的显示名**（anchor），
+   * 贴回 Qua 还是同一处（目标＋显示名）；贴到外部得到眼前这段字。
+   * `#` 提及不带 flavor 载荷，暂不走这条（会静默丢 `#`）。
+   */
+  'core.editor/copy-atom-ref': (a, app) => {
+    const runId = S(a.atomId)
+    if (!runId) return false
+    const hit = app.ed.findRun(runId)
+    if (!hit || hit.run.t !== 'ref' || hit.run.flavor === '#' || !hit.run.to) return false
+    if (!app.ed.store.find(hit.run.to)) return false
+    const view = resolveRef((id) => app.ed.store.find(id), hit.run)
+    const text = view.label
+    if (text === '') return false
+    const anchor = (hit.run.anchor ?? '').trim()
+    const ref = { ids: [hit.run.to], ...(anchor === '' ? {} : { anchor }) }
+    app.copyFlavors({ text, html: buildCopyHtml(text, ref), clip: ref }, t('ui.toast.refCopied'))
+    return true
+  },
 
   /**
    * 打开一枚外链：`atomId` ⇒ 去正文里读它**此刻**的 url（run 是唯一事实源，

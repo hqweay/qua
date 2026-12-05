@@ -37,6 +37,11 @@ export interface Row {
   command?: string
   /** 这一行开下一层菜单（分组前缀）；与 `command` 恰有一个 */
   submenu?: string
+  /**
+   * **动态子菜单的行**（与 `submenu` 二选一）：行在开菜单时已经算好，渲染层直接级联。
+   * 原子菜单这类带 atomId 的行走这一格——它们不是绑定表里的静态前缀。
+   */
+  children?: Row[]
   args?: unknown
   keyHint?: string
   disabled?: boolean
@@ -153,6 +158,11 @@ export interface MenuOpts {
    */
   onPick: (row: Row, mods: PickMods) => void
   /**
+   * **绑定表子菜单的行来源**：行上写了 `submenu`（前缀）时，开子面板前用这一份解析。
+   * 动态子菜单不走它（行上直接给 `children`）——原子菜单的子行带 atomId，不是静态前缀。
+   */
+  resolveSubmenu?: (row: Row) => Row[]
+  /**
    * **选中后不关**（多选取值用）：每点一行还留在原地，由调用方 `setRows` 更新勾选态。
    * 缺省 `false`：菜单是一次性动作面板，选完即关。
    */
@@ -169,20 +179,51 @@ export interface MenuOpts {
   trigger?: HTMLElement
 }
 
-export class Layers {
-  private el: HTMLElement | null = null
-  private listEl: HTMLElement | null = null
-  private inputEl: HTMLInputElement | null = null
-  private rows: Row[] = []
+/**
+ * **菜单栈的一层**（root 或级联子面板）。
+ *
+ * 为什么是栈而不是「单面板替换」：级联要保留父级上下文，Esc 能退一层；同一套栈在
+ * 窄窗/触屏上**换一种呈现**（只显示最上面一层）就是原来的下钻，不需要第二套状态机。
+ * 每层自带 rows/active/输入框/搜索闸门——子面板的搜索不应该改父面板的候选。
+ */
+interface MenuLevel {
+  el: HTMLElement
+  listEl: HTMLElement
+  inputEl: HTMLInputElement | null
+  rows: Row[]
   /** 未过滤的全部行（过滤必须从这里取，否则第二次搜索会搜「上一次的结果」） */
-  private allRows: Row[] = []
-  private active = 0
+  allRows: Row[]
+  active: number
+  gate: QueryGate
+  child: MenuLevel | null
+  parent: { level: MenuLevel; row: Row; rowEl: HTMLElement } | null
+  /** 这一层的过滤：root 用调用方给的外部过滤；子面板为 `null` ⇒ 本地过滤 */
+  onQuery: ((q: string) => void) | null
+  emptyText: string
+  searchable: boolean
+  width: number
+}
+
+/** 子菜单行数超过它才给搜索框（几十行的语言单子靠滚动找名字太慢） */
+const SUBMENU_SEARCH_MIN = 12
+/** 悬停开子菜单的意图延迟 */
+const HOVER_OPEN_MS = 120
+/** 离开父行/子面板到收起之间的宽限（给斜向移动留时间） */
+const HOVER_CLOSE_MS = 220
+/** 级联最多叠几层（超过就走下钻呈现，避免横向铺满） */
+const CASCADE_MAX_LEVELS = 4
+/** 子面板的宽度：比 root 窄一档，让两张 430 的面板在常见窗口里并排得下 */
+const SUBMENU_WIDTH = 360
+
+export class Layers {
+  /** 菜单栈：root 在 0，级联子面板依次追加；下钻呈现时祖先面板只是 hidden */
+  private levels: MenuLevel[] = []
   private opts: MenuOpts | null = null
-  /**
-   * 输入框的「什么时候真的过滤」：组合期不过滤、同值只放行一次。
-   * 每次开菜单换一份新状态（上一次的查询词不该影响这一次）。
-   */
-  private gate = new QueryGate()
+  private menuOverHost = false
+  private hoverOpenTimer: ReturnType<typeof setTimeout> | null = null
+  private hoverCloseTimer: ReturnType<typeof setTimeout> | null = null
+  /** 程序性收子面板后的短暂悬停抑制：面板在指针底下重新出现时不能立刻又自己打开 */
+  private hoverSuppressedUntil = 0
   private drawerEl: HTMLElement | null = null
   private toastEl: HTMLElement | null = null
   private popEl: HTMLElement | null = null
@@ -256,7 +297,8 @@ export class Layers {
           return
         }
         if (action === 'close') {
-          this.closeMenu()
+          // 级联里 Esc 退一层：子面板在就回父层，已在 root 才整关
+          this.closeTop()
           return
         }
         this.move(action === 'up' || action === 'tab-prev' ? -1 : 1)
@@ -266,7 +308,8 @@ export class Layers {
     document.addEventListener('mousedown', (e) => {
       if (!this.open) return
       const t = e.target as Node
-      if (this.el?.contains(t)) return
+      // 级联的每一层都是「里面」：点在任一子面板上不关
+      if (this.levels.some((l) => l.el.contains(t))) return
       /**
        * 按住**宿主面**里的别处（另一个结果行、预览的空白）＝换一件事 ⇒ 菜单该收起。
        * 宿主面不随菜单一起拆（见 `openMenu`），所以它此刻还在文档里 —— 不能因为
@@ -370,127 +413,198 @@ export class Layers {
      */
     this.menuFocus = captureFocus()
     this.opts = o
-    this.allRows = o.rows
-    this.rows = o.rows
-    this.active = 0
-    this.gate = new QueryGate()
-    const box = document.createElement('div')
-    box.className = 'layer'
-    // 宿主面上的菜单要压住宿主（`.popover` 的 z 比普通菜单高），语义与取值见 CSS token
-    if (overHost) box.classList.add('layer-over-host')
-    box.setAttribute('role', 'dialog')
-    /**
-     * **换题不重播入场**：旧面在同一帧里已被摘掉，再淡入一次就是「闪一下」。
-     * 同一帧内完成替换时浏览器只画最终态，视觉上是干净的内容切换。
-     */
-    if (replacing) box.style.animation = 'none'
-    if (o.title) {
-      const head = document.createElement('div')
-      head.className = 'layer-head'
-      head.textContent = o.title
-      box.appendChild(head)
-    }
-    if (o.searchable !== false) {
-      const input = document.createElement('input')
-      input.className = 'layer-input'
-      input.placeholder = o.placeholder ?? t('ui.search.placeholder')
-      input.spellcheck = false
-      if (o.initialQuery !== undefined) input.value = o.initialQuery
-      // 组合期的输入法中间态不重建候选；组合结束只发一次（与随后的同值 input 合并）
-      input.addEventListener('compositionstart', () => this.gate.compositionStart())
-      input.addEventListener('compositionend', () => {
-        if (this.gate.compositionEnd(input.value)) this.applyQuery(input.value)
-      })
-      input.addEventListener('input', () => {
-        if (this.gate.input(input.value)) this.applyQuery(input.value)
-      })
-      input.addEventListener('keydown', (e) => e.stopPropagation())
-      box.appendChild(input)
-      this.inputEl = input
-    } else {
-      this.inputEl = null
-    }
-    const list = document.createElement('div')
-    list.className = 'layer-list'
-    list.setAttribute('role', 'listbox')
-    box.appendChild(list)
-    this.listEl = list
-    if (o.footer) {
-      const foot = document.createElement('div')
-      foot.className = 'layer-foot'
-      foot.textContent = o.footer
-      box.appendChild(foot)
-    }
-    this.el = box
-    document.body.appendChild(box)
+    this.menuOverHost = overHost
+    // 新面板可能正好出现在指针底下：给悬停一个短暂的冷静期（点击/Enter 不受限）
+    this.hoverSuppressedUntil = Date.now() + 150
+    const width = Math.min(o.width ?? 430, window.innerWidth - 16)
+    const root = this.makeLevel({
+      rows: o.rows,
+      title: o.title,
+      searchable: o.searchable !== false,
+      onQuery: o.onQuery ?? null,
+      emptyText: o.emptyText ?? t('ui.search.empty'),
+      width,
+      parent: null,
+      overHost,
+      sub: false,
+      footer: o.footer,
+      initialQuery: o.initialQuery,
+      animate: !replacing,
+      placeholder: o.placeholder,
+    })
+    this.levels = [root]
     this.open = true
-    this.renderRows()
-    this.place(box, o.anchor)
-    if (o.searchable !== false && o.focusSearch !== false) {
-      const input = this.inputEl
+    this.place(root.el, o.anchor)
+    if (root.searchable && o.focusSearch !== false && root.inputEl) {
+      const input = root.inputEl
       requestAnimationFrame(() => {
-        input?.focus()
-        if (o.initialQuery) input?.select()
+        input.focus()
+        if (o.initialQuery) input.select()
       })
     }
   }
 
   /** 斜杠菜单：编辑器里继续打字 ⇒ 只更新行，不重建、不抢焦点 */
   setRows(rows: Row[], query?: string): void {
-    if (!this.open || !this.opts) return
-    this.allRows = rows
-    this.rows = rows
-    this.active = Math.min(this.active, Math.max(0, rows.length - 1))
-    if (query !== undefined && this.inputEl) this.inputEl.value = query
-    this.renderRows()
+    const root = this.levels[0]
+    if (!this.open || !root) return
+    root.allRows = rows
+    root.rows = rows
+    root.active = Math.min(root.active, Math.max(0, rows.length - 1))
+    if (query !== undefined && root.inputEl) root.inputEl.value = query
+    this.renderRows(root)
   }
 
   /**
    * 换空态文案（搜索框用：没输入时说「输入关键词」，输入了没命中才说「没有匹配项」）。
-   * 只改文案，不重排已有行；列表为空时立刻重画一次。
+   * 只改文案、不重排已有行；列表为空时立刻重画一次。
    */
   setEmptyText(text: string): void {
-    if (!this.opts) return
-    this.opts.emptyText = text
-    if (this.rows.length === 0) this.renderRows()
+    const root = this.levels[0]
+    if (!root) return
+    root.emptyText = text
+    if (root.rows.length === 0) this.renderRows(root)
   }
 
-  private applyQuery(q: string): void {
-    this.opts?.onQuery?.(q)
-    if (!this.opts?.onQuery) {
-      const s = q.trim().toLowerCase()
-      this.rows = s === '' ? this.allRows : this.allRows.filter((r) => `${r.label} ${r.hint ?? ''} ${r.command ?? ''}`.toLowerCase().includes(s))
-      this.active = 0
-      this.renderRows()
+  /**
+   * 建一层菜单面板（root 或级联子面板）：每层自带行、输入框与搜索闸门。
+   *
+   * 子面板没有 footer、没有外部过滤；搜索按行数自己决定（几十行的语言单子靠滚动找
+   * 名字太慢，短子菜单也不平白多一个输入框）。
+   */
+  private makeLevel(o: {
+    rows: Row[]
+    title?: string
+    searchable: boolean
+    onQuery: ((q: string) => void) | null
+    emptyText: string
+    width: number
+    parent: MenuLevel['parent']
+    overHost: boolean
+    sub: boolean
+    footer?: string
+    initialQuery?: string
+    animate?: boolean
+    placeholder?: string
+  }): MenuLevel {
+    const box = document.createElement('div')
+    box.className = o.sub ? 'layer layer-sub' : 'layer'
+    if (o.overHost) box.classList.add('layer-over-host')
+    box.setAttribute('role', 'dialog')
+    box.style.width = `${o.width}px`
+    if (o.title) {
+      const head = document.createElement('div')
+      head.className = 'layer-head'
+      head.textContent = o.title
+      box.appendChild(head)
     }
+    let input: HTMLInputElement | null = null
+    if (o.searchable) {
+      input = document.createElement('input')
+      input.className = 'layer-input'
+      input.placeholder = o.placeholder ?? t('ui.search.placeholder')
+      input.spellcheck = false
+      if (o.initialQuery !== undefined) input.value = o.initialQuery
+      box.appendChild(input)
+    }
+    const list = document.createElement('div')
+    list.className = 'layer-list'
+    list.setAttribute('role', 'listbox')
+    // 没搜索框的子面板要能把键盘焦点收进来（防止打字漏回编辑器）
+    list.tabIndex = -1
+    box.appendChild(list)
+    if (o.footer) {
+      const foot = document.createElement('div')
+      foot.className = 'layer-foot'
+      foot.textContent = o.footer
+      box.appendChild(foot)
+    }
+    const level: MenuLevel = {
+      el: box,
+      listEl: list,
+      inputEl: input,
+      rows: o.rows,
+      allRows: o.rows,
+      active: 0,
+      gate: new QueryGate(),
+      child: null,
+      parent: o.parent,
+      onQuery: o.onQuery,
+      emptyText: o.emptyText,
+      searchable: o.searchable,
+      width: o.width,
+    }
+    if (input) {
+      const el = input
+      // 组合期的输入法中间态不重建候选；组合结束只发一次（与随后的同值 input 合并）
+      el.addEventListener('compositionstart', () => level.gate.compositionStart())
+      el.addEventListener('compositionend', () => {
+        if (level.gate.compositionEnd(el.value)) this.applyQuery(level, el.value)
+      })
+      el.addEventListener('input', () => {
+        if (level.gate.input(el.value)) this.applyQuery(level, el.value)
+      })
+      el.addEventListener('keydown', (e) => e.stopPropagation())
+    }
+    /**
+     * 悬停收起只认「离开这一层」：指针从父层移进子层时父层会先 leave，子层的 enter
+     * 立刻把宽限撤掉（斜向移动的滑轨不需要安全三角那么重）。
+     */
+    box.addEventListener('mouseenter', () => this.clearHoverTimers())
+    box.addEventListener('mouseleave', () => this.onPanelLeave(level))
+    if (o.animate === false) box.style.animation = 'none'
+    document.body.appendChild(box)
+    this.renderRows(level)
+    return level
   }
 
-  private renderRows(): void {
-    if (!this.listEl) return
-    this.listEl.textContent = ''
-    if (this.rows.length === 0) {
+  /** 这一行会不会开下一层（绑定前缀或动态 children） */
+  private hasChildren(row: Row): boolean {
+    return (row.children?.length ?? 0) > 0 || row.submenu !== undefined
+  }
+
+  private childrenOf(row: Row): Row[] {
+    if (row.children !== undefined) return row.children
+    if (!row.submenu) return []
+    return this.opts?.resolveSubmenu?.(row) ?? []
+  }
+
+  private applyQuery(level: MenuLevel, q: string): void {
+    if (level.onQuery) {
+      level.onQuery(q)
+      return
+    }
+    const s = q.trim().toLowerCase()
+    level.rows = s === '' ? level.allRows : level.allRows.filter((r) => `${r.label} ${r.hint ?? ''} ${r.command ?? ''}`.toLowerCase().includes(s))
+    level.active = 0
+    this.renderRows(level)
+  }
+
+  private renderRows(level: MenuLevel): void {
+    level.listEl.textContent = ''
+    if (level.rows.length === 0) {
       const d = document.createElement('div')
       d.className = 'layer-empty'
-      d.textContent = this.opts?.emptyText ?? t('ui.search.empty')
-      this.listEl.appendChild(d)
+      d.textContent = level.emptyText
+      level.listEl.appendChild(d)
       return
     }
     let lastGroup = ''
-    this.rows.forEach((r, i) => {
+    level.rows.forEach((r, i) => {
       const g = groupTitle(r.group)
       if (g && g !== lastGroup) {
         lastGroup = g
         const h = document.createElement('div')
         h.className = 'layer-group'
         h.textContent = g
-        this.listEl!.appendChild(h)
+        level.listEl.appendChild(h)
       }
       const item = document.createElement('button')
       item.type = 'button'
       item.className = 'layer-item'
       item.dataset.index = String(i)
       item.dataset.id = r.id
-      if (i === this.active) item.dataset.active = '1'
+      if (i === level.active) item.dataset.active = '1'
       if (r.disabled) item.disabled = true
       const ico = document.createElement('span')
       ico.className = 'layer-ico'
@@ -500,8 +614,7 @@ export class Layers {
       if (r.icon) {
         renderIcon(ico, r.icon, 'circle-help')
         if (r.iconColor) ico.style.setProperty('--value-c', r.iconColor)
-      }
-      else if (r.icon !== undefined) { /* 空白但占位 */ }
+      } else if (r.icon !== undefined) { /* 空白但占位 */ }
       else ico.textContent = '·'
       const label = document.createElement('span')
       label.className = 'layer-label ui-ellipsis ui-ellipsis-grow'
@@ -528,43 +641,71 @@ export class Layers {
         key.textContent = r.keyHint
         item.appendChild(key)
       }
+      if (this.hasChildren(r)) {
+        // 会开下一层：行尾一枚箭头（别让用户点了才发现还有一层）
+        item.setAttribute('aria-haspopup', 'menu')
+        item.setAttribute('aria-expanded', 'false')
+        const chev = document.createElement('span')
+        chev.className = 'layer-chev'
+        chev.textContent = '›'
+        chev.setAttribute('aria-hidden', 'true')
+        item.appendChild(chev)
+      }
       item.addEventListener('mouseenter', () => {
-        this.active = i
-        this.renderActive()
+        this.clearHoverTimers()
+        level.active = i
+        this.renderActive(level)
+        if (!r.disabled) this.onRowEnter(level, r, item)
       })
+      item.addEventListener('mouseleave', () => this.onRowLeave(level, r))
       item.addEventListener('mousedown', (e) => {
         e.preventDefault()
         e.stopPropagation()
-        this.active = i
+        this.closeDeeper(level)
+        level.active = i
+        this.renderActive(level)
         this.pickActive({ altKey: e.altKey, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey })
       })
-      this.listEl!.appendChild(item)
+      level.listEl.appendChild(item)
     })
-    this.scrollActiveIntoView()
+    this.scrollActiveIntoView(level)
   }
 
-  private renderActive(): void {
-    for (const el of Array.from(this.listEl?.querySelectorAll<HTMLElement>('.layer-item') ?? [])) {
-      if (Number(el.dataset.index) === this.active) el.dataset.active = '1'
+  private renderActive(level: MenuLevel): void {
+    for (const el of Array.from(level.listEl.querySelectorAll<HTMLElement>('.layer-item'))) {
+      if (Number(el.dataset.index) === level.active) el.dataset.active = '1'
       else delete el.dataset.active
     }
   }
 
-  private scrollActiveIntoView(): void {
-    const el = this.listEl?.querySelector<HTMLElement>(`.layer-item[data-index="${this.active}"]`)
+  private scrollActiveIntoView(level: MenuLevel): void {
+    const el = level.listEl.querySelector<HTMLElement>(`.layer-item[data-index="${level.active}"]`)
     el?.scrollIntoView({ block: 'nearest' })
   }
 
   private move(delta: number): void {
-    if (this.rows.length === 0) return
-    this.active = (this.active + delta + this.rows.length) % this.rows.length
-    this.renderActive()
-    this.scrollActiveIntoView()
+    const level = this.topLevel()
+    if (!level || level.rows.length === 0) return
+    level.active = (level.active + delta + level.rows.length) % level.rows.length
+    this.renderActive(level)
+    this.scrollActiveIntoView(level)
+  }
+
+  private topLevel(): MenuLevel | null {
+    return this.levels[this.levels.length - 1] ?? null
   }
 
   private pickActive(mods: PickMods = NO_MODS): void {
-    const row = this.rows[this.active]
+    const level = this.topLevel()
+    if (!level) return
+    const row = level.rows[level.active]
     if (!row || row.disabled) return
+    const children = this.childrenOf(row)
+    if (children.length > 0) {
+      const rowEl = level.listEl.querySelector<HTMLElement>(`.layer-item[data-index="${level.active}"]`)
+      if (rowEl) this.openChild(level, row, rowEl)
+      return
+    }
     const onPick = this.opts?.onPick
     const keep = this.opts?.keepOpen === true
     if (!keep) this.closeMenu()
@@ -584,24 +725,174 @@ export class Layers {
     }
   }
 
+  /** 在 `parent` 下面开一层：级联放得下就并排，放不下/触屏就换成下钻呈现 */
+  private openChild(parent: MenuLevel, row: Row, rowEl: HTMLElement): void {
+    const rows = this.childrenOf(row)
+    if (rows.length === 0) return
+    if (parent.child?.parent?.row.id === row.id) return
+    this.clearHoverTimers()
+    this.closeChild(parent)
+    parent.el.style.display = ''
+    const width = Math.min(parent.width, SUBMENU_WIDTH)
+    const level = this.makeLevel({
+      rows,
+      title: row.label,
+      searchable: rows.length > SUBMENU_SEARCH_MIN,
+      onQuery: null,
+      emptyText: t('ui.search.empty'),
+      width,
+      parent: { level: parent, row, rowEl },
+      overHost: this.menuOverHost,
+      sub: true,
+      animate: false,
+    })
+    parent.child = level
+    this.levels.push(level)
+    rowEl.setAttribute('aria-expanded', 'true')
+    if (this.canCascade(rowEl, width)) {
+      this.placeSub(level.el, rowEl)
+    } else {
+      // 下钻呈现：祖先都藏起来，子面板落在 root 的锚点上（和原来的二级菜单同形）
+      for (const l of this.levels) if (l !== level) l.el.style.display = 'none'
+      this.place(level.el, this.opts?.anchor ?? null)
+    }
+    this.focusLevel(level)
+  }
+
+  /** 收掉这一层下面所有子面板（指针离开/换父行/点父层时） */
+  private closeChild(level: MenuLevel): void {
+    const child = level.child
+    if (!child) return
+    this.hoverSuppressedUntil = Date.now() + 350
+    level.child = null
+    child.parent?.rowEl.setAttribute('aria-expanded', 'false')
+    const idx = this.levels.indexOf(child)
+    if (idx >= 0) for (const l of this.levels.splice(idx)) l.el.remove()
+    // 下钻呈现里子面板是唯一可见的一层：收掉它要把父层亮回来
+    level.el.style.display = ''
+  }
+
+  /** Esc 退一层：子面板在就收子面板并回到父层；已在 root ⇒ 整关 */
+  private closeTop(): void {
+    if (this.levels.length <= 1) {
+      this.closeMenu()
+      return
+    }
+    const top = this.topLevel()
+    const parent = top?.parent?.level
+    if (parent) {
+      this.closeChild(parent)
+      this.focusLevel(parent)
+    }
+  }
+
+  /** 点了某一层的行：把它下面的子面板先收掉（点击的落点是这一层） */
+  private closeDeeper(level: MenuLevel): void {
+    this.closeChild(level)
+  }
+
+  private focusLevel(level: MenuLevel): void {
+    if (level.inputEl) {
+      level.inputEl.focus()
+      return
+    }
+    const row = level.listEl.querySelector<HTMLElement>(`.layer-item[data-index="${level.active}"]`)
+    if (row) row.focus({ preventScroll: true })
+    else level.listEl.focus({ preventScroll: true })
+  }
+
+  private canCascade(rowEl: HTMLElement, width: number): boolean {
+    if (this.levels.length >= CASCADE_MAX_LEVELS) return false
+    // 触屏没有 hover，级联只能靠点击开；直接用下钻呈现更稳
+    if (!window.matchMedia('(pointer: fine)').matches) return false
+    const r = rowEl.getBoundingClientRect()
+    const gap = 6
+    const pad = 8
+    const room = Math.max(window.innerWidth - r.right - gap - pad, r.left - gap - pad)
+    return room >= width
+  }
+
+  private onRowEnter(level: MenuLevel, row: Row, item: HTMLElement): void {
+    if (Date.now() < this.hoverSuppressedUntil) return
+    if (this.hasChildren(row)) {
+      if (level.child?.parent?.row.id === row.id) return
+      this.hoverOpenTimer = setTimeout(() => this.openChild(level, row, item), HOVER_OPEN_MS)
+      return
+    }
+    // 悬停到叶子：给子面板一个宽限再收（斜向移进子面板时由 panel enter 撤掉）
+    if (level.child) this.hoverCloseTimer = setTimeout(() => this.closeChild(level), HOVER_CLOSE_MS)
+  }
+
+  private onRowLeave(level: MenuLevel, row: Row): void {
+    this.clearHoverTimers()
+    if (level.child?.parent?.row.id === row.id) {
+      this.hoverCloseTimer = setTimeout(() => this.closeChild(level), HOVER_CLOSE_MS)
+    }
+  }
+
+  private onPanelLeave(level: MenuLevel): void {
+    if (!level.child) return
+    this.clearHoverTimers()
+    this.hoverCloseTimer = setTimeout(() => this.closeChild(level), HOVER_CLOSE_MS)
+  }
+
+  private clearHoverTimers(): void {
+    if (this.hoverOpenTimer) {
+      clearTimeout(this.hoverOpenTimer)
+      this.hoverOpenTimer = null
+    }
+    if (this.hoverCloseTimer) {
+      clearTimeout(this.hoverCloseTimer)
+      this.hoverCloseTimer = null
+    }
+  }
+
   closeMenu(notify = true): void {
     if (!this.open) return
-    const box = this.el
-    this.el?.remove()
-    this.el = null
-    this.listEl = null
-    this.inputEl = null
-    this.rows = []
-    this.allRows = []
+    this.clearHoverTimers()
+    const focusLevel = this.levels.find((l) => l.el.contains(document.activeElement))
+    const overlay = focusLevel?.el ?? this.levels[0]?.el ?? null
+    for (const l of this.levels) l.el.remove()
+    this.levels = []
     this.open = false
     this.menuTrigger = null
+    this.menuOverHost = false
     const cb = this.opts?.onClose
     this.opts = null
     // 先归还焦点再回调：回调里可能立刻打开另一个覆盖层（那会重新记一次焦点）
     const fr = this.menuFocus
     this.menuFocus = null
-    fr?.restore(box)
+    fr?.restore(overlay)
     if (notify) cb?.()
+  }
+
+  /** 子面板落位：贴着父行右侧；放不下就翻左（`placeBeside` 同一份判据） */
+  private placeSub(box: HTMLElement, rowEl: HTMLElement): void {
+    const rowRect = rowEl.getBoundingClientRect()
+    const at = placeBeside({
+      boxW: box.offsetWidth,
+      boxH: box.offsetHeight,
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+      anchor: rowRect,
+      side: 'right',
+      align: 'start',
+      gap: 6,
+      pad: 8,
+    })
+    box.style.left = `${at.left}px`
+    box.style.top = `${at.top}px`
+    /**
+     * **安全楔**：去子菜单的斜线会切过父面板的下一行，那一行会抢走 hover、开错子菜单。
+     * 楔子挂在**子菜单自己**身上（属于它的命中区），CSS 削成「父行中线 → 子菜单边缘」的
+     * 三角形：指针经过它时仍算在子菜单里，父行的收起宽限被撤掉；下一行也摸不到指针。
+     *
+     * apex 按**实际落位**算（子菜单可能被视口夹住，不能写死 18px）。
+     */
+    box.dataset.subSide = at.flipped ? 'left' : 'right'
+    const mid = rowRect.top + rowRect.height / 2
+    const apex = Math.max(10, Math.min(box.offsetHeight - 10, mid - at.top))
+    box.style.setProperty('--layer-sub-apex', `${apex}px`)
   }
 
   /**
@@ -612,7 +903,7 @@ export class Layers {
    */
   private place(box: HTMLElement, anchor: DOMRect | null): void {
     const pad = 8
-    const w = Math.min(this.opts?.width ?? 430, window.innerWidth - pad * 2)
+    const w = Math.min(Number.parseFloat(box.style.width) || (this.opts?.width ?? 430), window.innerWidth - pad * 2)
     box.style.width = `${w}px`
     const at = placeNear({
       boxW: w,

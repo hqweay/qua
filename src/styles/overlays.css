@@ -91,6 +91,38 @@
   overscroll-behavior: contain;
   padding: var(--ui-gap-2);
 }
+/* 键盘焦点可以落在列表本身（无搜索框的子面板）：列表不是控件，不画焦点框 */
+.layer-list:focus {
+  outline: none;
+}
+/* 级联子面板：同一帧里从父行长出来，不重播入场（否则读作闪烁） */
+.layer.layer-sub {
+  animation: none;
+  /* 安全楔要伸出面板外；面板自身的圆角/背景由盒子画，子内容不越界 */
+  overflow: visible;
+}
+/*
+  **安全楔**：去子菜单的斜线会切过父面板的下一行，那一行会抢走 hover、开错子菜单。
+  楔子挂在子菜单身上（属于它的命中区），削成「父行中线 → 子菜单边缘」的三角形：
+  指针经过它时仍算在子菜单里，父行的收起宽限被撤掉；下一行也摸不到指针。
+  `--layer-sub-apex` 由 JS 按实际落位算（子菜单可能被视口夹住）。
+*/
+.layer-sub[data-sub-side]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  height: 100%;
+  width: 200px;
+  pointer-events: auto;
+}
+.layer-sub[data-sub-side='right']::before {
+  right: 100%;
+  clip-path: polygon(100% 0, 100% 100%, 0 var(--layer-sub-apex, 18px));
+}
+.layer-sub[data-sub-side='left']::before {
+  left: 100%;
+  clip-path: polygon(0 0, 0 100%, 100% var(--layer-sub-apex, 18px));
+}
 .layer-group {
   padding: var(--ui-gap-3) var(--ui-gap-3) var(--ui-gap-1);
   color: var(--ui-text-tertiary);
@@ -146,6 +178,14 @@
   color: var(--ui-text-secondary);
   font-size: var(--ui-fs-xs);
   font-family: var(--ui-font-mono);
+}
+/* 会开下一层的行尾箭头：只是「还有一层」的信号，不参与点击
+   （点击整行＝开子菜单；再给箭头挂事件就是同一动作的第二个入口） */
+.layer-chev {
+  flex: 0 0 auto;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+  line-height: 1;
 }
 .layer-empty {
   padding: var(--ui-gap-5);

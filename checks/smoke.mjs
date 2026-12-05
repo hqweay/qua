@@ -1903,9 +1903,12 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
   })
   await page.waitForTimeout(150)
   const copySub = await page.evaluate(() =>
-    [...document.querySelectorAll('.layer-item .layer-label')].map((r) => r.textContent),
+    [...document.querySelectorAll('.layer-sub .layer-item .layer-label')].map((r) => r.textContent),
   )
   assert(copySub.some((t) => t.includes('复制块')), `「复制」子菜单应含「复制块」：${JSON.stringify(copySub)}`)
+  // 级联：Esc 先退子菜单、再 Esc 才关整张菜单
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(150)
   // 重开块菜单，后续断言基于顶层行
@@ -2002,6 +2005,150 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
   assert(!t.some((x) => x.includes('/图')), `` + `斜杠查询词应从文本里抹掉：${JSON.stringify(t.slice(-2))}`)
   await ctx.close()
   return `块菜单 ${viaClick.length} 项 / ${grouped.length} 组；斜杠「/图」→ 选文件 ⇒ 空行变身图片块（资产落 _asset）`
+})
+
+await check('T9b 级联菜单：hover 开子面板、Esc 退一层、点外关整栈、窄窗降级下钻', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base.replace(/\/$/, '') })
+
+  const id = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const made = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '级联菜单测试块')
+    window.__qua.focusBlock(made, 0)
+    return made
+  })
+  await page.waitForTimeout(150)
+
+  const openMenu = async () => {
+    await page.evaluate((bid) => window.__qua.openBlockMenu(bid), id)
+    await page.waitForTimeout(250)
+  }
+  const layerCount = () => page.locator('.layer').count()
+  const visibleLayers = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('.layer')].filter((el) => getComputedStyle(el).display !== 'none').length,
+    )
+  const copyIndex = async () => {
+    const rows = await layerRows(page)
+    const at = rows.findIndex((r) => r.label === '复制')
+    assert(at >= 0, `块菜单应有「复制」：${JSON.stringify(rows.map((r) => r.label))}`)
+    return at
+  }
+
+  // ① hover 开子面板：父面板保留、会开下一层的行带行尾箭头
+  await openMenu()
+  const at = await copyIndex()
+  const copyRow = page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${at}"]`)
+  assert((await copyRow.locator('.layer-chev').count()) === 1, '会开下一层的行应有行尾箭头')
+  await copyRow.hover()
+  await page.waitForTimeout(260)
+  assert((await layerCount()) === 2, `hover 应开第二张面板：${await layerCount()}`)
+  const sub = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-sub .layer-item .layer-label')].map((r) => r.textContent),
+  )
+  assert(sub.some((t) => t.includes('复制块')), `子面板里应有「复制块」：${JSON.stringify(sub)}`)
+
+  // ② Esc 退一层：子面板收、父面板还在；再 Esc 整关
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(180)
+  assert((await layerCount()) === 1, `Esc 应先收子面板：${await layerCount()}`)
+  assert((await page.locator('.layer-item').count()) > 0, '父面板应还在')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(180)
+  assert((await layerCount()) === 0, '再 Esc 应关掉整张菜单')
+
+  // ③ 点子面板叶子：命令真的执行（复制块 ⇒ 剪贴板是这一块正文）
+  await openMenu()
+  await page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${await copyIndex()}"]`).click()
+  await page.waitForTimeout(220)
+  await page.locator('.layer-sub .layer-item', { hasText: '复制块' }).first().click()
+  await page.waitForTimeout(250)
+  const clip = await page.evaluate(() => navigator.clipboard.readText().catch(() => ''))
+  assert(clip.includes('级联菜单测试块'), `子面板叶子应执行（剪贴板是这一块正文）：${JSON.stringify(clip)}`)
+  assert((await layerCount()) === 0, '选了叶子应关掉整栈')
+
+  // ④ 点外关整栈
+  await openMenu()
+  await page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${await copyIndex()}"]`).click()
+  await page.waitForTimeout(220)
+  assert((await layerCount()) === 2, '前置：子面板应已开')
+  await page.mouse.click(8, 8)
+  await page.waitForTimeout(180)
+  assert((await layerCount()) === 0, '点外应关掉整栈（含子面板）')
+
+  // ⑤ 窄窗：同一套栈降级为下钻（只显示最上面一层），Esc 回到父层
+  await page.setViewportSize({ width: 700, height: 800 })
+  await page.waitForTimeout(200)
+  await openMenu()
+  const narrowAt = await copyIndex()
+  await page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${narrowAt}"]`).click()
+  await page.waitForTimeout(250)
+  assert(
+    (await layerCount()) === 2 && (await visibleLayers()) === 1,
+    `窄窗应只显示一层（下钻）：${await layerCount()} / ${await visibleLayers()}`,
+  )
+  assert((await page.locator('.layer-sub .layer-item').count()) > 0, '下钻层应是子面板')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(180)
+  const backState = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer')].map((el) => ({
+      sub: el.classList.contains('layer-sub'),
+      display: getComputedStyle(el).display,
+    })),
+  )
+  assert(
+    (await layerCount()) === 1 && (await visibleLayers()) === 1,
+    `Esc 应回到父层并只显示它：${JSON.stringify(backState)}`,
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(180)
+  await page.setViewportSize({ width: 1280, height: 800 })
+
+  await ctx.close()
+  return `hover 开子面板、Esc 退一层、叶子执行（剪贴板）、点外整栈关、窄窗降级下钻`
+})
+
+await check('T9c 级联子面板自己的搜索框：长清单（语言）按本层过滤，选了叶子只改该块', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const id = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const made = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, 'let x = 1')
+    window.__qua.focusBlock(made, 0)
+    window.__qua.invoke('core.block/set-type', { blockId: made, type: 'core/code' })
+    window.__qua.focusBlock(made, 0)
+    return made
+  })
+  await page.waitForTimeout(200)
+
+  await page.evaluate((bid) => window.__qua.openBlockMenu(bid), id)
+  await page.waitForTimeout(250)
+  const rows = await layerRows(page)
+  const at = rows.findIndex((r) => r.label.includes('语言'))
+  assert(at >= 0, `代码块菜单应有「语言…」：${JSON.stringify(rows.map((r) => r.label))}`)
+  await page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${at}"]`).click()
+  await page.waitForTimeout(250)
+  assert((await page.locator('.layer').count()) === 2, '语言应开级联子面板')
+  const input = page.locator('.layer-sub .layer-input')
+  assert((await input.count()) === 1, '长清单子面板应自带搜索框')
+  await input.fill('python')
+  await page.waitForTimeout(180)
+  const narrowed = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-sub .layer-item .layer-label')].map((r) => r.textContent),
+  )
+  assert(narrowed.length === 1 && narrowed[0] === 'Python', `子面板应按本层过滤：${JSON.stringify(narrowed)}`)
+  await page.locator('.layer-sub .layer-item', { hasText: 'Python' }).first().click()
+  await page.waitForTimeout(250)
+  const lang = await page.evaluate((bid) => {
+    const b = window.__qua.__editor.store.find(bid)
+    return { lang: b?.props?._lang ?? '', layers: document.querySelectorAll('.layer').length }
+  }, id)
+  assert(lang.lang === 'python', `选语言应改那一块：${JSON.stringify(lang)}`)
+  assert(lang.layers === 0, `选叶子应关掉整栈：${JSON.stringify(lang)}`)
+
+  await ctx.close()
+  return `语言子面板：自带搜索框、按本层过滤到 Python、选中后关栈并写 _lang`
 })
 
 /* ------------------------------------------------------- 持久化 / 状态 */
@@ -15192,7 +15339,7 @@ await check('T145 锚文本：清空 ⇒ 回到现算名（空串＝删键，不
   return `清锚文本：键被删掉、行内回到现算名（${cleared.label}）`
 })
 
-await check('T145b 右键行内原子：引用/标签各有自己的菜单，锚文本入口同一浮层且直落输入框', async () => {
+await check('T145b 右键行内原子：引用/标签各有自己的菜单；变换收进「替换为…」，显示名走同一选择器', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
   const setup = await seedPageRef(page)
@@ -15220,39 +15367,49 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单，锚
     await page.waitForTimeout(180)
   }
 
-  // ① 右键那枚引用 ⇒ **行内原子**菜单（不是块菜单：它不该出现「删除块」这类项）
+  // ① 右键那枚引用 ⇒ **行内原子**菜单；变换收进「替换为…」，顶层只留动作
   const refMenu = await openMenuAt(`#editor [data-atom-id="${setup.runId}"]`)
   assert(!refMenu.missing, '前置：引用的 DOM 应在编辑区里')
   assert(refMenu.title === '行内原子', `右键引用应开行内原子菜单：${JSON.stringify(refMenu)}`)
-  assert(refMenu.rows.includes('修改显示名…'), `引用菜单应有锚文本入口：${JSON.stringify(refMenu.rows)}`)
+  assert(refMenu.rows.includes('替换为…'), `引用菜单应有「替换为…」：${JSON.stringify(refMenu.rows)}`)
+  assert(refMenu.rows.includes('复制这处引用'), `引用菜单应能复制这一处：${JSON.stringify(refMenu.rows)}`)
   assert(refMenu.rows.includes('删除这处引用'), `引用菜单应能删这一处：${JSON.stringify(refMenu.rows)}`)
+  assert(!refMenu.rows.includes('修改显示名…'), `变换行不该占顶层：${JSON.stringify(refMenu.rows)}`)
   assert(!refMenu.rows.includes('删除块'), `别让块菜单抢了这枚原子：${JSON.stringify(refMenu.rows)}`)
 
-  // ② 点「修改显示名…」⇒ 与 ⌥ 点击**同一个浮层**，且焦点直接落在输入框
+  // ② 替换为… ⇒ 二级菜单；点「修改显示名…」⇒ 与插入时同一个显示名选择器
+  await pickMenuRow('替换为…')
+  const replaceRows = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-sub .layer-item .layer-label')].map((x) => x.textContent),
+  )
+  assert(
+    replaceRows.includes('镜像') && replaceRows.includes('大纲表格'),
+    `替换为里应有嵌入两种看法：${JSON.stringify(replaceRows)}`,
+  )
+  assert(
+    replaceRows.includes('文本') && replaceRows.includes('修改显示名…') && replaceRows.includes('文本 + 标记'),
+    `替换为里应有文本／显示名／文本+标记：${JSON.stringify(replaceRows)}`,
+  )
   await pickMenuRow('修改显示名…')
-  const focused = await page.evaluate((runId) => {
-    const a = document.activeElement
+  const picker = await page.evaluate(() => {
+    const input = document.querySelector('.layer-input')
     return {
-      popover: document.querySelectorAll('.popover').length,
-      tag: a?.tagName ?? '',
-      anchorFor: a instanceof HTMLElement ? (a.dataset.anchorInput ?? '') : '',
-      value: a instanceof HTMLInputElement ? a.value : '',
-      selectedAll:
-        a instanceof HTMLInputElement && a.selectionStart === 0 && a.selectionEnd === a.value.length,
-      shown: window.__qua.atoms().find((x) => x.id === runId)?.label ?? '',
-      runId,
+      menus: document.querySelectorAll('.layer').length,
+      sub: document.querySelectorAll('.layer-sub').length,
+      focused: document.activeElement === input,
+      value: input?.value ?? '',
+      rows: [...document.querySelectorAll('.layer-item .layer-label')].map((x) => x.textContent),
     }
-  }, setup.runId)
-  assert(focused.popover === 1, `应打开同一个锚文本浮层：${JSON.stringify(focused)}`)
-  assert(
-    focused.tag === 'INPUT' && focused.anchorFor === focused.runId,
-    `焦点应直落锚文本输入框（右键入口少一步点击）：${JSON.stringify(focused)}`,
-  )
-  assert(
-    focused.value === focused.shown && focused.selectedAll,
-    `输入框应预填此刻显示的名字并整段选中（改一个名字不用重打）：${JSON.stringify(focused)}`,
-  )
+  })
+  assert(picker.menus === 1 && picker.sub === 0, `显示名选择器应是独立浮层（不做第三层）：${JSON.stringify(picker)}`)
+  assert(picker.focused && picker.value === '', `输入框应空并聚焦：${JSON.stringify(picker)}`)
+  assert(picker.rows[0] === '*' && picker.rows[1] === '用默认显示名', `选择器默认列 * 与默认名：${JSON.stringify(picker)}`)
   await page.keyboard.type('右键写的名字')
+  await page.waitForTimeout(120)
+  const typedRow = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-item .layer-label')].map((x) => x.textContent),
+  )
+  assert(typedRow.length === 1 && typedRow[0] === '使用「右键写的名字」', `输入后只留「使用…」：${JSON.stringify(typedRow)}`)
   await page.keyboard.press('Enter')
   await page.waitForTimeout(180)
   const written = await page.evaluate(
@@ -15266,14 +15423,17 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单，锚
     },
     { id: setup.blockId, runId: setup.runId },
   )
-  assert(written.anchor === '右键写的名字', `右键入口应写到同一枚 run：${JSON.stringify(written)}`)
+  assert(written.anchor === '右键写的名字', `显示名选择器应写到同一枚 run：${JSON.stringify(written)}`)
   assert(written.brackets === 0 && written.dom === '右键写的名字', `改名后是 alias，不应再包 [[ ]]：${JSON.stringify(written)}`)
-  assert(written.dom.includes('右键写的名字'), `行内应显示新名字：${written.dom}`)
 
-  // ③ 已有锚文本时，菜单多一条「恢复默认显示名」；点了 ⇒ 键被删掉
-  await page.keyboard.press('Escape')
+  // ③ 已有锚文本时，「替换为…」里多一条「恢复默认显示名」；点了 ⇒ 键被删掉
   const anchoredMenu = await openMenuAt(`#editor [data-atom-id="${setup.runId}"]`)
-  assert(anchoredMenu.rows.includes('恢复默认显示名'), `有锚文本时应给清除项：${JSON.stringify(anchoredMenu.rows)}`)
+  assert(anchoredMenu.rows.includes('替换为…'), `有锚文本时顶层仍是替换为…：${JSON.stringify(anchoredMenu.rows)}`)
+  await pickMenuRow('替换为…')
+  const clearRows = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-sub .layer-item .layer-label')].map((x) => x.textContent),
+  )
+  assert(clearRows.includes('恢复默认显示名'), `有锚文本时应给清除项：${JSON.stringify(clearRows)}`)
   await pickMenuRow('恢复默认显示名')
   const cleared = await page.evaluate(
     ({ id, runId }) => {
@@ -15309,7 +15469,7 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单，锚
   assert(tagGone.chips === 0, `摘了归属后 chip 应消失：${JSON.stringify(tagGone)}`)
 
   await ctx.close()
-  return `右键引用 → 行内原子菜单（改锚文本直落输入框／清除／删除）；右键 chip → 摘归属（_tags 清零、chip 消失）`
+  return `右键引用 → 行内原子菜单（替换为… → 显示名选择器／恢复默认；复制这处引用；删除）；右键 chip → 摘归属（_tags 清零、chip 消失）`
 })
 
 await check('T145c 行内原子转文本：引用/行内标签/外链都能取消对象身份；外链可改文字与地址', async () => {
@@ -15337,8 +15497,13 @@ await check('T145c 行内原子转文本：引用/行内标签/外链都能取�
     ref.runId,
   )
   const refMenu = await openMenuAt(`#editor [data-atom-id="${ref.runId}"]`)
-  assert(refMenu.rows.includes('转换为文本'), `引用菜单应有「转换为文本」：${JSON.stringify(refMenu.rows)}`)
-  await pickRow('转换为文本')
+  assert(refMenu.rows.includes('替换为…'), `引用菜单应有「替换为…」：${JSON.stringify(refMenu.rows)}`)
+  await pickRow('替换为…')
+  const replaceRows = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-sub .layer-item .layer-label')].map((x) => x.textContent ?? ''),
+  )
+  assert(replaceRows.includes('文本'), `替换为里应有「文本」：${JSON.stringify(replaceRows)}`)
+  await pickRow('文本')
   const refText = await page.evaluate(
     ({ id, runId }) => ({
       atom: document.querySelector(`#editor [data-atom-id="${runId}"]`) !== null,
@@ -15637,9 +15802,22 @@ await check('T145e 文本 + 标记：引用 ⇒ 目标文本 + * 标记，一笔
   }, setup.runId)
   await page.waitForTimeout(180)
   const rows = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((x) => x.textContent ?? ''))
-  assert(rows.includes('文本 + 标记'), `引用菜单应有「文本 + 标记」：${JSON.stringify(rows)}`)
+  assert(rows.includes('替换为…'), `引用菜单应有「替换为…」：${JSON.stringify(rows)}`)
   await page.evaluate(() => {
-    const item = [...document.querySelectorAll('.layer-item')].find((el) => el.textContent?.includes('文本 + 标记'))
+    const item = [...document.querySelectorAll('.layer-item')].find(
+      (el) => el.querySelector('.layer-label')?.textContent === '替换为…',
+    )
+    item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(200)
+  const replaceRows = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-sub .layer-item .layer-label')].map((x) => x.textContent ?? ''),
+  )
+  assert(replaceRows.includes('文本 + 标记'), `替换为里应有「文本 + 标记」：${JSON.stringify(replaceRows)}`)
+  await page.evaluate(() => {
+    const item = [...document.querySelectorAll('.layer-sub .layer-item')].find(
+      (el) => el.querySelector('.layer-label')?.textContent === '文本 + 标记',
+    )
     item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
   })
   await page.waitForTimeout(220)
@@ -15673,6 +15851,62 @@ await check('T145e 文本 + 标记：引用 ⇒ 目标文本 + * 标记，一笔
 
   await ctx.close()
   return `引用 → 目标文本（${setup.label}）+ * 标记；一次撤销回到原引用`
+})
+
+await check('T145f 复制这处引用：文本是眼前的名字；载荷保留目标+显示名，贴回来还是这一处', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base.replace(/\/$/, '') })
+  const setup = await seedPageRef(page)
+
+  const copyIt = async () => {
+    await page.evaluate((runId) => {
+      const el = document.querySelector(`#editor [data-atom-id="${runId}"]`)
+      el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
+    }, setup.runId)
+    await page.waitForTimeout(180)
+    await page.evaluate(() => {
+      const item = [...document.querySelectorAll('.layer-item')].find(
+        (el) => el.querySelector('.layer-label')?.textContent === '复制这处引用',
+      )
+      item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    })
+    await page.waitForTimeout(220)
+  }
+
+  await copyIt()
+  const plainText = await page.evaluate(() => navigator.clipboard.readText().catch(() => ''))
+  const shown = await page.evaluate((id) => window.__qua.atoms().find((a) => a.id === id)?.label ?? '', setup.runId)
+  assert(plainText === shown, `普通引用复制眼前的名字：${JSON.stringify(plainText)} ≠ ${shown}`)
+
+  // 设成 * 再复制：文本是 *，载荷带 anchor=*
+  await page.evaluate((runId) => window.__qua.invoke('core.editor/set-anchor', { atomId: runId, text: '*' }), setup.runId)
+  await page.waitForTimeout(150)
+  await copyIt()
+  const starText = await page.evaluate(() => navigator.clipboard.readText().catch(() => ''))
+  assert(starText === '*', `别名复制眼前的符号：${JSON.stringify(starText)}`)
+
+  // 贴回一个空块：得到同一处（目标＋显示名）
+  const host = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const made = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+    window.__qua.focusBlock(made, 0)
+    return made
+  })
+  await page.waitForTimeout(120)
+  await page.keyboard.press(kbd('mod+v'))
+  await page.waitForTimeout(300)
+  const pasted = await page.evaluate((id) => {
+    const runs = window.__qua.__editor.store.find(id)?.content ?? []
+    return runs.map((r) => ({ t: r.t, to: r.to, anchor: r.anchor }))
+  }, host)
+  assert(
+    pasted.length === 1 && pasted[0].t === 'ref' && pasted[0].to === setup.target && pasted[0].anchor === '*',
+    `贴回来应是同一处（目标＋显示名）：${JSON.stringify(pasted)}`,
+  )
+
+  await ctx.close()
+  return `复制这处引用：文本=眼前名字，载荷带 anchor；贴回来还是同一处`
 })
 
 await check('T146 锚文本：目标被删 ⇒ dangling 仍显示 anchor（`anchor ?? label`，不是空白）', async () => {

@@ -81,6 +81,7 @@ export const MSG = {
   'cmd.editor.set-link': '修改链接的显示文字与地址',
   'cmd.editor.atom-to-text': '转换为文本',
   'cmd.editor.atom-to-text-alias': '转换为文本 + 标记',
+  'cmd.editor.copy-atom-ref': '复制这处引用',
   'cmd.editor.repair-ref': '修复失效引用（恢复目标或新建同名块）',
   'cmd.props.set-value': '设置属性值',
   'cmd.props.clear-value': '删除属性值',
@@ -2005,6 +2006,9 @@ export const MSG = {
   'ui.popover.openPage': '打开目标',
   'ui.popover.deleteRef': '删除这个引用',
   /* 行内原子右键菜单：三类身份各用各的词（提及 ≠ 归属 ≠ 原子本身） */
+  'ui.atomMenu.replaceWith': '替换为…',
+  'ui.atomMenu.asText': '文本',
+  'ui.atomMenu.copyRef': '复制这处引用',
   'ui.atomMenu.editAnchor': '修改显示名…',
   'ui.atomMenu.editLink': '编辑链接…',
   'ui.atomMenu.fields': '配置属性…',

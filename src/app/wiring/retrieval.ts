@@ -612,15 +612,6 @@ function pickRow(ch: TriggerChar, row: Row, mods: PickMods): void {
 const RECENT_COMMANDS_MAX = 12
 
 /**
- * 子菜单超过这个行数就配一个搜索框。
- *
- * 一屏大约放得下十二三行；再多「滚动找」就开始比「打两个字过滤」慢。
- * 定在这里而不是让每个子菜单自己声明：它问的是**这一层有多少行**，
- * 那件事渲染层现算得到，入口说了也不算（清单会随绑定表一起长）。
- */
-const SUBMENU_SEARCH_MIN = 12
-
-/**
  * 记一笔「最近执行」（设备态，不进库）：只认**从面板成功执行**的命令——
  * 失败与「未处理」不进名单。最新在前、去重、封顶；名单只是面板顶部的「再来一次」。
  */
@@ -771,32 +762,18 @@ function showMenu(req: MenuRequest): void {
       // 短菜单多它一次就是「弹出来先得按 Esc 才能用方向键」
       searchable: req.searchable === true,
       focusSearch: req.searchable === true,
+      /**
+       * **子菜单的行来源**：绑定表按前缀解析，与 root 行同一份 target 戳与 hint 口径。
+       * 渲染层负责「怎么开」（级联/下钻），这里只回答「下一层有哪些行」。
+       */
+      resolveSubmenu: (row) => {
+        if (!row.submenu) return []
+        const sub = resolveBindings('menu', ctx, { prefix: row.submenu }).filter(
+          (b) => rowAllowed(b, surface) && !(b.command && omitted.has(b.command)),
+        )
+        return rowsFromBindings(sub, keyHints()).map((r) => stampTarget({ ...r, hint: r.hint ?? '' }, req.target))
+      },
       onPick: (row) => {
-        /**
-         * **子菜单是菜单的结构，不是命令**：带着同一个 target/ctx 再开一层。
-         * 写成命令（旧 `core.menu/sub`）会让 handler 去找 DOM 锚点，而记录面没有
-         * 编辑器元素可找。锚点沿用父菜单：钻进去是「换一页」，不是另开一张浮层。
-         */
-        if (row.submenu) {
-          /**
-           * **一屏放不下的子菜单给搜索框**：语言单子已经是几十行，「滚动找名字」
-           * 比「打两个字过滤」慢一个数量级。判据按**这一层有多少行**现算——
-           * 入口不必各自声明自己长不长，短子菜单也不会平白多一个输入框。
-           */
-          const subRows = resolveBindings('menu', ctx, { prefix: row.submenu }).filter(
-            (b) => rowAllowed(b, surface) && !(b.command && omitted.has(b.command)),
-          )
-          showMenu({
-            kind: 'menu',
-            prefix: row.submenu,
-            anchor: req.anchor,
-            ...(req.trigger ? { trigger: req.trigger } : {}),
-            title: row.label,
-            ...(req.target ? { target: req.target } : {}),
-            ...(subRows.length > SUBMENU_SEARCH_MIN ? { searchable: true } : {}),
-          })
-          return
-        }
         req.before?.()
         if (req.onPick) req.onPick(row, row.command ? getRegistry().decl(row.command) : undefined)
         else if (row.command) getRegistry().invoke(row.command, (row.args as Record<string, unknown>) ?? {}, 'menu', ctx)

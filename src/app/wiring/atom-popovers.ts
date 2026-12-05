@@ -35,6 +35,7 @@ import {
   type PanelDeps,
 } from '../../ui/overlay/panels.ts'
 import type { Layers, Row } from '../../ui/overlay/layers.ts'
+import { promptRefName } from './ref-name.ts'
 import type { MenuRequest, PanelKind } from '../../core/infra/ports.ts'
 import type { Registry } from '../../core/commands/index.ts'
 
@@ -348,22 +349,62 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
         }
       }
       if (isObj) rows.push({ id: ATOM_ROW_FIELDS, label: t('ui.atomMenu.fields'), icon: 'lucide:list' })
-      if (!isMention && !isObj && writable) {
-        rows.push({ id: ATOM_ROW_EDIT_ANCHOR, label: t('ui.atomMenu.editAnchor'), icon: 'lucide:pencil' })
-        if (run.anchor !== undefined) {
-          add('atom/clear-anchor', t('ui.atomMenu.clearAnchor'), 'core.editor/set-anchor', { atomId: run.id, text: '' }, 'lucide:rotate-ccw')
-        }
-      }
       // 行内 # 是**提及**：只有当这块本来就有这份归属时，才多给一条「摘归属」
       if (isMention && writable && target && host && hasTag(host, target)) {
         add('atom/remove-tag-inline', t('ui.atomMenu.removeTag'), 'core.tags/remove', { blockId: hit.blockId, tagId: target }, 'lucide:tag')
       }
-      if (writable) {
-        add('atom/to-text', t('ui.atomMenu.toText'), 'core.editor/atom-to-text', { atomId: run.id }, 'lucide:type')
-        // 文本 + 标记：文字留在原处，指向源的边也留着（`#` 提及与实例不给——显示名对它们不成立）
-        if (!isMention && !isObj && target) {
-          add('atom/to-text-alias', t('ui.atomMenu.toTextAlias'), 'core.editor/atom-to-text-alias', { atomId: run.id }, 'lucide:asterisk')
+      const isPageRef = !isMention && !isObj
+      if (isPageRef && writable) {
+        /**
+         * **替换为…**：改的是**这一处**的形态（embed／文本／显示名／文本+标记／恢复），
+         * 所以收进一张子菜单，顶层只留动作入口。一次只问一个问题。
+         */
+        const replaceRows: Row[] = []
+        if (target) {
+          replaceRows.push({
+            id: 'atom/embed-mirror',
+            label: t('ui.embed.asMirror'),
+            command: 'core.embed/from-atom',
+            args: { atomId: run.id, view: 'mirror' },
+            icon: 'lucide:columns-2',
+          })
+          replaceRows.push({
+            id: 'atom/embed-table',
+            label: t('ui.embed.asTable'),
+            command: 'core.embed/from-atom',
+            args: { atomId: run.id, view: 'table' },
+            icon: 'lucide:table',
+          })
         }
+        replaceRows.push({ id: 'atom/to-text', label: t('ui.atomMenu.asText'), command: 'core.editor/atom-to-text', args: { atomId: run.id }, icon: 'lucide:type' })
+        replaceRows.push({ id: ATOM_ROW_EDIT_ANCHOR, label: t('ui.atomMenu.editAnchor'), icon: 'lucide:pencil' })
+        if (target) {
+          replaceRows.push({
+            id: 'atom/to-text-alias',
+            label: t('ui.atomMenu.toTextAlias'),
+            command: 'core.editor/atom-to-text-alias',
+            args: { atomId: run.id },
+            icon: 'lucide:asterisk',
+          })
+        }
+        if (run.anchor !== undefined) {
+          replaceRows.push({
+            id: 'atom/clear-anchor',
+            label: t('ui.atomMenu.clearAnchor'),
+            command: 'core.editor/set-anchor',
+            args: { atomId: run.id, text: '' },
+            icon: 'lucide:rotate-ccw',
+          })
+        }
+        rows.push({ id: 'atom/replace', label: t('ui.atomMenu.replaceWith'), icon: 'lucide:arrow-left-right', children: replaceRows })
+      }
+      // 复制这处引用：保留**这一处**（目标＋显示名）；`#` 提及的 flavor 载荷表达不了，暂不给
+      if (isPageRef && target) {
+        add('atom/copy-ref', t('ui.atomMenu.copyRef'), 'core.editor/copy-atom-ref', { atomId: run.id }, 'lucide:copy')
+      }
+      if (writable) {
+        // 提及/实例没有「替换为…」：文本转换留在顶层；页引用已收进子菜单
+        if (!isPageRef) add('atom/to-text', t('ui.atomMenu.toText'), 'core.editor/atom-to-text', { atomId: run.id }, 'lucide:type')
         const label = isMention ? t('ui.atomMenu.removeMention') : t('ui.atomMenu.removeRef')
         add('atom/remove', label, 'core.editor/remove-atom', { atomId: run.id }, 'lucide:trash-2')
       }
@@ -391,8 +432,21 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       onPick: (row) => {
         if (row.id === ATOM_ROW_EDIT_ANCHOR) {
           if (run?.t !== 'ref') return
-          // 与 ⌥ 点击开的是**同一个浮层**（锚文本只有一个写入口）；焦点直接落在输入框
-          showAtomPopover(run, anchorOf(el), { focus: 'anchor' })
+          /**
+           * **与插入时的第二段同一个显示名选择器**：`*` / 用默认显示名 / 输入。
+           * 这是一次「值选择」，不是动作列表——菜单先收，再以独立浮层打开（不做第三层级联）。
+           * 默认行清掉 anchor（跟随目标改名）；`onAdopt('')` 就是这条路径。
+           */
+          const tgt = run.to ? findInForest(deps.getWs().blocks, run.to) : undefined
+          const base = tgt
+            ? blockLabel(tgt, (id) => findInForest(deps.getWs().blocks, id) ?? deps.getMainEd().store.find(id))
+            : (run.anchor ?? run.label ?? '')
+          promptRefName(deps.layers, {
+            base,
+            anchor: anchorOf(el)(),
+            onAdopt: (text) => void deps.getRegistry().invoke('core.editor/set-anchor', { atomId: run.id, text }, 'menu'),
+            onCancel: () => {},
+          })
           return
         }
         if (row.id === ATOM_ROW_EDIT_LINK) {
