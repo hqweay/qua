@@ -82,11 +82,6 @@ export function conflictActions(kind: ConflictKind, canWrite: boolean): Conflict
   return ['keep']
 }
 
-/** 一条冲突能不能在界面上解决（有些格只给「保留当前」） */
-export function isActionable(kind: ConflictKind, canWrite: boolean): boolean {
-  return conflictActions(kind, canWrite).length > 1
-}
-
 /** 输家那一版若是正文：取出 run 序列（形状不对 ⇒ `null`，调用方按不可用处理） */
 export function contentOf(entry: ConflictEntry): { runs: readonly Run[]; modified: number } | null {
   const v = entry.value

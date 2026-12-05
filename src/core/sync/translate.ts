@@ -20,11 +20,10 @@
  *
  * 零 DOM、零持久化、零 store：能直接单测。
  */
-import type { Block, BlockList } from '../model/model.ts'
+import type { Block } from '../model/model.ts'
 import type { Op, BlockPatch } from '../kb/types.ts'
-import { ALIASES_PROP, CONFLICTS_PROP, DELETED_AT_PROP, LISTS_PROP } from '../model/model.ts'
+import { CONFLICTS_PROP } from '../model/model.ts'
 import { canCarryContent } from '../model/types.ts'
-import { TAGS_PROP } from '../identity/tags.ts'
 import {
   applyElemCells,
   parseElemKey,
@@ -243,13 +242,3 @@ function atOf(c: CellValue | undefined, fallback?: CellValue): number {
   return c?.v.hlc.wall ?? fallback?.v.hlc.wall ?? 0
 }
 
-/** 供断言用：集合属性的合法取值（`_lists` 只有两个成员） */
-export function isBlockList(v: unknown): v is BlockList {
-  return v === 'page' || v === 'tag'
-}
-
-/** 供断言用：这些属性名在模型里是「有序集合」，同步时按元素格寻址 */
-export const SET_PROP_NAMES = [TAGS_PROP, LISTS_PROP, ALIASES_PROP] as const
-
-/** 供断言用：删除标记不是格 */
-export const NOT_CELL_PROP = DELETED_AT_PROP

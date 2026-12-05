@@ -43,7 +43,7 @@
  *
  * 零 DOM、零持久化、零 store：能直接单测。
  */
-import { compareHlc, type CellValue, type ElemValue, type Hlc } from './cells.ts'
+import { compareHlc, type CellValue } from './cells.ts'
 
 /** 一个包的游标向量：`{deviceId: seq}` ＝ 生产它时已应用到的各设备水位 */
 export type PackCtx = Readonly<Record<string, number>>
@@ -226,12 +226,3 @@ export function resolveElems(
   return out
 }
 
-/** 元素格「在不在」：赢家的 `present` 位 */
-export function elemPresent(r: CellResolution): boolean {
-  return r.winner !== undefined && (r.winner.value as ElemValue).present === true
-}
-
-/** 供断言用：一格的 HLC（没有赢家 ⇒ `null`） */
-export function hlcOf(c: CellValue | undefined): Hlc | null {
-  return c ? c.v.hlc : null
-}
