@@ -9,8 +9,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   assetViewOf,
+  markAssetsPending,
   onAssetsChange,
   primeFetchedAssets,
+  settlePendingAssets,
   useAssetStore,
 } from '../src/view/asset-views.ts'
 import type { AssetMeta, AssetStorePort } from '../src/core/index.ts'
@@ -46,6 +48,32 @@ test('同步下载的资产：登记进索引并通知引用者重画（否则�
     assert.equal(view.state, 'ready')
     assert.equal(view.url, `asset://${HASH}`)
     assert.equal(assetViewOf(HASH2).state, 'ready')
+  } finally {
+    off()
+    useAssetStore(null)
+  }
+})
+
+test('同步在途：先 pending，落盘转 ready，回合结束仍缺才 missing', () => {
+  useAssetStore(fakePort())
+  const changed: string[][] = []
+  const off = onAssetsChange((hashes) => changed.push([...hashes]))
+  try {
+    markAssetsPending([HASH, HASH2])
+    assert.deepEqual(
+      [assetViewOf(HASH).state, assetViewOf(HASH2).state],
+      ['pending', 'pending'],
+      '引用先到、字节未到：这是在途，不是「图片不可用」',
+    )
+    assert.deepEqual(changed, [[HASH, HASH2]], '登记只通知一次（订阅者按整组扫描）')
+
+    primeFetchedAssets([meta])
+    assert.equal(assetViewOf(HASH).state, 'ready', '落盘的那份当场变真图')
+    assert.equal(assetViewOf(HASH2).state, 'pending', '没落盘的仍在途')
+
+    settlePendingAssets([HASH, HASH2])
+    assert.equal(assetViewOf(HASH).state, 'ready', '已落盘的不受回合收尾影响')
+    assert.equal(assetViewOf(HASH2).state, 'missing', '回合结束仍没到才收敛成缺失')
   } finally {
     off()
     useAssetStore(null)

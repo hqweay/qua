@@ -103,7 +103,16 @@ import { taskRuleKeyId } from './core/fixtures/task-status-rule.ts'
 import { createIdbAssetStore } from './core/storage/asset-idb.ts'
 import { createIpcAssetStore } from './core/storage/asset-ipc.ts'
 import { ensureSeedAssets } from './core/storage/seed-assets.ts'
-import { assetClickActionOf, assetViewOf, loadAssetIndex, markAssetMissing, primeFetchedAssets, useAssetStore } from './view/asset-views.ts'
+import {
+  assetClickActionOf,
+  assetViewOf,
+  loadAssetIndex,
+  markAssetMissing,
+  markAssetsPending,
+  primeFetchedAssets,
+  settlePendingAssets,
+  useAssetStore,
+} from './view/asset-views.ts'
 import { drawAssetBody } from './view/editor/asset-body.ts'
 import { assetMetaFrom, type AssetMeta } from './core/infra/assets.ts'
 import { createIpcAdapter, type LibraryBridge } from './core/storage/ipc-adapter.ts'
@@ -1781,17 +1790,30 @@ async function runSyncOnce(): Promise<
    * 刚刚还按 `missing` 画过，不重画就停在占位符上（刷新才变真图，方向不对）。
    */
   const syncAssetsNow = async (refs: string[]): Promise<void> => {
+    /**
+     * **先声明在途，再下载**：引用这些 hash 的块上屏时，字节还没到——那不是
+     * 「图片不可用」，是「正在同步」。登记成 `pending` 让占位说出真话；落盘的
+     * 由 `primeFetchedAssets` 转真图，回合结束 `settlePendingAssets` 把仍然没到
+     * 的收敛成 `missing`（与同步缺口提示同一份事实）。
+     */
+    markAssetsPending(refs)
     const result = await bridge.syncAssets?.(refs)
     toastAssetGaps(result)
     const fetched = fetchedAssetMetasOf(result)
-    if (fetched.length === 0) return
+    if (fetched.length > 0) {
+      /**
+       * 只登记 + 通知，**不整屏重画**：资产到达不是结构变化，订阅者已经只重画
+       * 引用了这些 hash 的那几行（所有活编辑器、查询卡、抽屉、角标）。
+       * 整屏 `renderAll` 对视图体没有增量——查询体是跨重画搬回不重建的实例——
+       * 却会打断正在输入的那一行，并多付一次全屏测量。
+       */
+      primeFetchedAssets(fetched)
+    }
     /**
-     * 只登记 + 通知，**不整屏重画**：资产到达不是结构变化，订阅者已经只重画
-     * 引用了这些 hash 的那几行（所有活编辑器、查询卡、抽屉、角标）。
-     * 整屏 `renderAll` 对视图体没有增量——查询体是跨重画搬回不重建的实例——
-     * 却会打断正在输入的那一行，并多付一次全屏测量。
+     * 不在 `fetched` 里的引用结束了「在途」：远端没有、读不出、或这一轮没轮到。
+     * 它们要按缺失画——等下一轮 pending 并集再拉到时，会重新登记在途。
      */
-    primeFetchedAssets(fetched)
+    settlePendingAssets(refs)
   }
 
   try {

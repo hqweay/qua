@@ -62,12 +62,14 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
      * 真要看它，走行内原子那一条（lightbox／详情）或未来的文件块。
      */
     const text =
-      view.state === 'missing'
-        ? t('ui.asset.blockMissing')
-        : view.state === 'unavailable'
-          ? t('ui.asset.blockUnavailable')
-          : (view.mime ?? '')
-    into.appendChild(placeholder(view.state === 'ready' ? 'file' : 'image-off', text))
+      view.state === 'pending'
+        ? t('ui.asset.blockPending')
+        : view.state === 'missing'
+          ? t('ui.asset.blockMissing')
+          : view.state === 'unavailable'
+            ? t('ui.asset.blockUnavailable')
+            : (view.mime ?? '')
+    into.appendChild(placeholder(view.state === 'ready' ? 'file' : view.state === 'pending' ? 'clock' : 'image-off', text))
     return
   }
   const fig = document.createElement('span')
@@ -176,7 +178,7 @@ function resizeGrip(
   return grip
 }
 
-function placeholder(icon: 'image-off' | 'file', text: string): HTMLElement {
+function placeholder(icon: 'image-off' | 'file' | 'clock', text: string): HTMLElement {
   const box = document.createElement('span')
   box.className = 'asset-block-placeholder'
   box.contentEditable = 'false'

@@ -31,6 +31,11 @@ let broken = false
 const rows = new Map<string, AssetMeta>()
 /** 行在、文件没了（`<img>` 报错过的 hash）。一次上锁，重开库时重来。 */
 const gone = new Set<string>()
+/**
+ * **同步声明过、这一轮字节还没落**的 hash。与 `gone` 分开：一个是「还没到」，
+ * 一个是「到了但取不出」。前者有明确生命周期（同步出口登记/清除），后者只由 `<img>` 报错上锁。
+ */
+const pending = new Set<string>()
 /** 需要重画的订阅者（地址就绪／文件判定缺失时）。**一批一次**：同步会一次到多份。 */
 const listeners = new Set<(hashes: readonly string[]) => void>()
 /** 与**实现**之间的那一条订阅（换库时要退掉，否则旧实现还会往新库的订阅者里打事件）。 */
@@ -54,6 +59,7 @@ export function useAssetStore(port: AssetStorePort | null): void {
   broken = false
   rows.clear()
   gone.clear()
+  pending.clear()
   unsubPort = port?.onAddressChange((hash) => notify([hash])) ?? null
 }
 
@@ -81,6 +87,7 @@ export async function loadAssetIndex(): Promise<void> {
 export function primeAsset(meta: AssetMeta): void {
   rows.set(meta.hash, meta)
   gone.delete(meta.hash)
+  pending.delete(meta.hash)
 }
 
 /**
@@ -139,7 +146,8 @@ export function assetRowCount(): number {
 export function assetViewOf(hash: string): AssetView {
   if (!store || broken) return { state: 'unavailable' }
   const meta = rows.get(hash)
-  if (!meta || gone.has(hash)) return { state: 'missing' }
+  if (!meta) return gone.has(hash) ? { state: 'missing' } : pending.has(hash) ? { state: 'pending' } : { state: 'missing' }
+  if (gone.has(hash)) return { state: 'missing' }
   const url = store.urlOf(hash)
   return {
     state: 'ready',
@@ -148,6 +156,39 @@ export function assetViewOf(hash: string): AssetView {
     ...(meta.w !== undefined ? { w: meta.w } : {}),
     ...(meta.h !== undefined ? { h: meta.h } : {}),
   }
+}
+
+/**
+ * **同步声明一批资产在途**：引用已到、本轮的字节还没落。
+ *
+ * 生命周期由同步出口掌握：`syncAssetsNow` 在跑资产同步前登记整批引用，
+ * 落盘的转 `ready`（`primeFetchedAssets`），仍缺的转 `missing`（`settlePendingAssets`）。
+ * 登记与清除都通知订阅者：正在画的占位要从「缺」换成「在途」再换回真图。
+ */
+export function markAssetsPending(hashes: readonly string[]): void {
+  let changed = false
+  const hit: string[] = []
+  for (const hash of hashes) {
+    if (rows.has(hash) || gone.has(hash) || pending.has(hash)) continue
+    if (hash === '') continue
+    pending.add(hash)
+    hit.push(hash)
+    changed = true
+  }
+  if (changed) notify(hit)
+}
+
+/**
+ * **一轮资产同步结束**：在途的不再在途——落了盘的上一步已经进 `rows`，
+ * 仍没有元信息的按缺失画。不在这里 `markAssetMissing`：那只归 `<img>` 报错，
+ * 这里只是把「不知道」收敛成「事实」。
+ */
+export function settlePendingAssets(hashes: readonly string[]): void {
+  const hit: string[] = []
+  for (const hash of hashes) {
+    if (pending.delete(hash) && !rows.has(hash)) hit.push(hash)
+  }
+  if (hit.length > 0) notify(hit)
 }
 
 /**

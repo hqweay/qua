@@ -20,15 +20,20 @@ import { renderIcon } from '../../view/icons.ts'
 /** 两种尺寸：块下属性行贴着文字走（不改行高），面板与表格格子给一枚可缩略图 */
 export type AssetThumbSize = 'line' | 'panel'
 
-function failedChip(state: 'missing' | 'unavailable'): HTMLElement {
+function failedChip(state: 'pending' | 'missing' | 'unavailable'): HTMLElement {
   const chip = document.createElement('span')
   chip.className = `prop-asset-chip prop-asset-chip--${state}`
   const icon = document.createElement('span')
   icon.className = 'prop-asset-chip-ico'
-  renderIcon(icon, undefined, 'image-off', 'sm')
+  renderIcon(icon, undefined, state === 'pending' ? 'clock' : 'image-off', 'sm')
   const text = document.createElement('span')
   text.className = 'prop-asset-chip-text'
-  text.textContent = t(state === 'missing' ? 'ui.props.assetMissing' : 'ui.props.assetUnavailable')
+  text.textContent =
+    state === 'pending'
+      ? t('ui.props.assetPending')
+      : state === 'missing'
+        ? t('ui.props.assetMissing')
+        : t('ui.props.assetUnavailable')
   chip.append(icon, text)
   return chip
 }
@@ -75,6 +80,7 @@ export function assetRefSummary(ref: string): string {
   }
   const view = assetRefView(ref)
   if (view.state === 'unavailable') return t('ui.props.assetUnavailable')
+  if (view.state === 'pending') return t('ui.props.assetPending')
   if (view.state === 'missing') return `${t('ui.props.assetMissing')} · ${ref.slice(0, 8)}…`
   const parts: string[] = []
   if (view.mime !== undefined) parts.push(mimeLabelOf(view.mime))

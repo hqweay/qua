@@ -437,6 +437,7 @@ export const MSG = {
   'ui.props.assetRemoveApply': '移除',
   'ui.props.assetAlt': '附件图片',
   'ui.props.assetMissing': '图片不可用',
+  'ui.props.assetPending': '图片同步中…',
   'ui.props.assetUnavailable': '资产库不可用',
   'ui.props.valueShapeInvalid': '{kind}的值形状不对，没有写入',
   'ui.props.formatInvalid': '不符合「{format}」格式，没有写入',
@@ -1928,6 +1929,7 @@ export const MSG = {
   /** 查询/自动化块的行是名字：空行提示按字段叫法走，不借用「标题」 */
   'ui.block.nameAdd': '添加名称',
   /** 图片块身体的三态占位（与行内原子同一套口径：missing 与 unavailable 给的动作不同） */
+  'ui.asset.blockPending': '图片正在同步…',
   'ui.asset.blockMissing': '图片缺失（资产库里没有这份字节）',
   'ui.asset.blockUnavailable': '资产库打不开，图片暂时看不了',
   'ui.asset.blockNoHash': '这一块没有指向任何资产',
@@ -1957,8 +1959,10 @@ export const MSG = {
   'ui.surface.grip': '拖动这块面板',
   'ui.surface.close': '收起面板',
   'ui.atom.imageTitle': '图片：{label}（左键看大图，⌥ 看资产信息）',
+  'ui.atom.assetPendingTitle': '图片同步中：{label}（稍候会自动出现，点击看详情）',
   'ui.atom.assetMissingTitle': '资产缺失：{label}（字节不在库里，点击看详情）',
   'ui.atom.assetUnavailableTitle': '资产库不可用：{label}（存储打不开，点击看详情）',
+  'ui.atom.assetPendingLabel': '{label}（同步中）',
   'ui.atom.assetMissingLabel': '{label}（缺失）',
   'ui.atom.assetUnavailableLabel': '{label}（库不可用）',
 
@@ -2049,6 +2053,7 @@ export const MSG = {
   'ui.popover.assetHash': '资产 hash（内容寻址）',
   'ui.popover.size': '尺寸',
   'ui.popover.mimeBytes': 'mime / 字节',
+  'ui.popover.assetPendingNote': '图片正在同步：引用已经到了，字节还在路上。稍候会自动变成真图，不用处理。',
   'ui.popover.assetMissingNote': '字节不在资产库里：状态是 missing，不是错误。等同步、找回原文件，或重新粘贴一次。',
   'ui.popover.assetUnavailableNote': '资产库本身打不开：状态是 unavailable。换环境或修存储之后，图会自己回来。',
   'ui.popover.assetNoMeta': '（元信息不可用）',

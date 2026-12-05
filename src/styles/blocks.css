@@ -1318,6 +1318,8 @@
   white-space: nowrap;
 }
 .prop-asset-chip-ico { display: inline-flex; }
+/* 在途用次级文字色（不是错误色），缺失/不可用才警示：三种状态给的动作不同 */
+.prop-asset-chip--pending { color: var(--ui-text-secondary); }
 .prop-asset-remove {
   /* 缩略图列是横向裁切容器（overflow-x ⇒ overflow-y 也按 auto 算）：× 不许
      挂在盒外，否则上沿／右沿会被裁掉。落在图自己的右上角里，hover 才显形。 */
@@ -3090,14 +3092,20 @@
   padding: 0 4px 0 2px;
 }
 /*
-  **行内资产的两个失败态**：占位与「库不可用」必须长得不一样。
+  **行内资产的失败三态**：占位与「库不可用」必须长得不一样。
+  · `pending` —— 引用到了、字节还在同步（等一两秒自己变真图，不是错误）；
   · `missing` —— 库里没有这份字节（等同步／找回文件）；
   · `unavailable` —— 资产库本身打不开（换环境／修存储）。
-  两种都用**虚线**（「这里本该有东西」），但颜色不同：缺失偏警示、不可用偏中性。
-  不用同一套灰：那会把两种完全不同的建议压成一句「坏了」。
+  都用**虚线**（「这里本该有东西」），但颜色不同：在途中性、缺失警示、不可用中性。
+  不用同一套颜色：那会把三种完全不同的建议压成一句「坏了」。
 */
 .atom-file {
   padding: 0 6px 0 3px;
+}
+.atom-file.pending {
+  background: transparent;
+  border: 1px dashed var(--ui-border);
+  color: var(--ui-text-secondary);
 }
 .atom-file.missing {
   background: transparent;

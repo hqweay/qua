@@ -29,11 +29,15 @@ export interface AssetMeta {
  *
  * `state` 是派生值，不落盘：`missing` 是「库里没有这份 hash」，`unavailable`
  * 是「资产库本身打不开」——两者给用户的建议不同，不能压成一个。
+ *
+ * `pending` 是**同步在途**：引用它的块已经到了、这一轮的字节还没落。把它当 missing 说
+ * 「图片不可用」是在拿「不知道」冒充「没有」，用户会去找一张其实正在下载的图。
+ * 它由同步出口显式登记，落盘完成转 `ready`，回合结束仍缺才转 `missing`。
  */
 export interface AssetView {
-  state: 'ready' | 'missing' | 'unavailable'
+  state: 'ready' | 'pending' | 'missing' | 'unavailable'
   mime?: string
-  /** 已解析的对象 URL；缺失/不可用时没有 */
+  /** 已解析的对象 URL；pending/缺失/不可用时没有 */
   url?: string
   w?: number
   h?: number

@@ -1040,7 +1040,8 @@ export class ViewCards {
     }
     const asset = assetRefView(ref)
     if (asset.state !== 'ready' || !asset.url) {
-      box.classList.add('vcard-cover-empty')
+      // 在途与缺失都还用空封面位占版式，但给在途一枚自己的类：探针与样式能分清
+      box.classList.add(asset.state === 'pending' ? 'vcard-cover-pending' : 'vcard-cover-empty')
       return box
     }
     if ((g?.coverRatio ?? '16:9') === 'native') {

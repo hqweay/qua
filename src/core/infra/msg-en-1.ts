@@ -365,6 +365,7 @@ export const EN1 = {
   'ui.props.assetRemoveApply': 'Remove',
   'ui.props.assetAlt': 'Attachment image',
   'ui.props.assetMissing': 'Image unavailable',
+  'ui.props.assetPending': 'Image is syncing…',
   'ui.props.assetUnavailable': 'Asset library unavailable',
   'ui.props.valueShapeInvalid': 'Invalid value shape for {kind}; not saved',
   'ui.props.formatInvalid': 'Does not match "{format}" format; not saved',

@@ -813,11 +813,13 @@ export function showAtomPopover(
     const note = document.createElement('div')
     note.className = 'popover-note'
     note.textContent =
-      view.state === 'missing'
-        ? t('ui.popover.assetMissingNote')
-        : view.state === 'unavailable'
-          ? t('ui.popover.assetUnavailableNote')
-          : t('ui.popover.assetNote')
+      view.state === 'pending'
+        ? t('ui.popover.assetPendingNote')
+        : view.state === 'missing'
+          ? t('ui.popover.assetMissingNote')
+          : view.state === 'unavailable'
+            ? t('ui.popover.assetUnavailableNote')
+            : t('ui.popover.assetNote')
     const row = document.createElement('div')
     row.className = 'row'
     const del = document.createElement('button')

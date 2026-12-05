@@ -81,7 +81,7 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
   const assetPresentsAsImage =
     r.t === 'asset' && assetState === 'ready' && (asset?.mime ?? '').startsWith('image/')
   if (r.t === 'asset') el.classList.add(assetPresentsAsImage ? 'atom-image' : 'atom-file')
-  if (assetState && assetState !== 'ready') el.classList.add(assetState === 'missing' ? 'missing' : 'unavailable')
+  if (assetState && assetState !== 'ready') el.classList.add(assetState === 'pending' ? 'pending' : assetState === 'missing' ? 'missing' : 'unavailable')
   el.contentEditable = 'false'
   /**
    * **原子必须自己声明「不可拖」**：contenteditable 里拖一枚原子会把它的 DOM 搬到
@@ -134,11 +134,13 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
   el.dataset.tip =
     r.t === 'asset'
       ? t(
-          assetState === 'missing'
-            ? 'ui.atom.assetMissingTitle'
-            : assetState === 'unavailable'
-              ? 'ui.atom.assetUnavailableTitle'
-              : 'ui.atom.imageTitle',
+          assetState === 'pending'
+            ? 'ui.atom.assetPendingTitle'
+            : assetState === 'missing'
+              ? 'ui.atom.assetMissingTitle'
+              : assetState === 'unavailable'
+                ? 'ui.atom.assetUnavailableTitle'
+                : 'ui.atom.imageTitle',
           { label },
         )
       : kind === 'obj'
@@ -296,15 +298,17 @@ function assetAtomContent(
   box.className = `asset-chip asset-${state}`
   const ico = document.createElement('span')
   ico.className = 'asset-chip-ico'
-  ico.appendChild(createIcon(state === 'ready' ? 'file' : 'image-off', 'sm'))
+  ico.appendChild(createIcon(state === 'ready' ? 'file' : state === 'pending' ? 'clock' : 'image-off', 'sm'))
   const text = document.createElement('span')
   text.className = 'asset-chip-label'
   text.textContent =
     state === 'ready'
       ? label
-      : state === 'missing'
-        ? t('ui.atom.assetMissingLabel', { label })
-        : t('ui.atom.assetUnavailableLabel', { label })
+      : state === 'pending'
+        ? t('ui.atom.assetPendingLabel', { label })
+        : state === 'missing'
+          ? t('ui.atom.assetMissingLabel', { label })
+          : t('ui.atom.assetUnavailableLabel', { label })
   box.append(ico, text)
   return [box]
 }
