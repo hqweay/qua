@@ -6,8 +6,9 @@ storeDir: .pnpm-store
 # 对不上就自己跑一次安装——目录被移动过、改过本文件的设置、拉了改 lockfile 的分支、新 clone 都算。
 # 于是一次「跑脚本」会悄悄改写 node_modules：并行会话里改的是别人正在用的那份；它若来自
 # 另一个检出（store 路径不同），非交互终端下每条 pnpm 命令都以
-# ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY 中止。error ⇒ 不动手，停下并提示装一次；
-# 非交互终端里重装要带 `CI=true`。
+# ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY 中止。error ⇒ 不动手，停下并提示装一次。
+# 装的那一步若判定要清掉重装、而终端不是交互式的，它会以同一个错误码中止——确认可以清
+# （并行会话共用这份 node_modules）再用 `CI=true pnpm install`：那等于替它确认了清库。
 # ⚠️ 只认驼峰拼写：短横线的 verify-deps-before-run 在本文件里会被静默忽略，退回自动安装。
 verifyDepsBeforeRun: error
 

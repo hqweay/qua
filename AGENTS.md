@@ -233,7 +233,9 @@ core ← view ← ui ← app ← host
 > **依赖只在有人明说 `pnpm install` 时才装**（`pnpm-workspace.yaml` 的 `verifyDepsBeforeRun: error`）：
 > `pnpm run` 发现 node_modules 与 lockfile 或工作区设置对不上会**停下**并提示
 > （`ERR_PNPM_VERIFY_DEPS_BEFORE_RUN`）——换了一棵 worktree、拉了改 lockfile 的分支之后都会遇到一次，
-> 照提示装一次即可（非交互终端里要 `CI=true pnpm install`）。不让一次「跑脚本」顺手改写别人正在用的 node_modules。
+> 照提示装一次即可；只有它报 `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`（要清掉重装、而终端不是
+> 交互式的）时才用 `CI=true pnpm install`——那等于替它确认了清库，并行会话共用这份 node_modules 时先打招呼。
+> 不让一次「跑脚本」顺手改写别人正在用的 node_modules。
 
 ```bash
 pnpm gate           # ★ 收工门禁（全量）：lint + 静态 + 单测 + 构建 + 冒烟 + 布局 + 真 Electron
