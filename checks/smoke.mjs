@@ -12565,6 +12565,9 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
   const childMenu = await menuText()
   assert(childMenu.some((s) => s.includes('移除一条归属')), `子行右键应有移除归属：${JSON.stringify(childMenu)}`)
   assert(childMenu.some((s) => s.includes('看属性')), `块菜单（看属性）应在同一菜单里：${JSON.stringify(childMenu)}`)
+  // 身份面专属动作按 when 现算：页行有「取消页标记」，没有「取消标签标记」
+  assert(childMenu.some((s) => s.includes('取消页标记')), `页行应有取消页标记：${JSON.stringify(childMenu)}`)
+  assert(!childMenu.some((s) => s.includes('取消标签标记')), `页行不该有取消标签标记：${JSON.stringify(childMenu)}`)
   // 口味钉住：目录菜单是窄面专用形状——≤6 行、宽 ≤280、不含块编辑器专属能力
   const shape = await page.evaluate(() => {
     const layer = document.querySelector('.layer')
@@ -12576,8 +12579,8 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
       text: [...document.querySelectorAll('.layer-item')].map((e) => e.textContent ?? '').join('|'),
     }
   })
-  assert(shape.rows <= 6 && shape.w <= 280 && shape.h <= 300,
-    `目录菜单应窄而短（≤6 行、≤280 宽、≤300 高）：${JSON.stringify(shape)}`)
+  assert(shape.rows <= 6 && shape.w <= 280 && shape.h <= 320,
+    `目录菜单应窄而短（≤6 行、≤280 宽、≤320 高）：${JSON.stringify(shape)}`)
   assert(!/复制|视图|聚焦|标记为标签|在右槽打开/.test(shape.text),
     `目录菜单不该含块编辑器专属能力：${JSON.stringify(shape.text)}`)
   await page.keyboard.press('Escape')
@@ -12603,6 +12606,17 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
   }, childId)
   assert(!edgeGone.parents.includes(ids.a) && edgeGone.rowDepth === '0',
     `移除后该边消失、行升级为根：${JSON.stringify(edgeGone)}`)
+
+  // 标签面：when 现算出「取消标签标记」，且没有「取消页标记」——同一份菜单按面换动作
+  await page.locator('#dock-left .belongs-tab[data-face="tag"]').click()
+  await page.waitForTimeout(250)
+  await page.locator('#dock-left .belongs-row').first().click({ button: 'right' })
+  await page.waitForSelector('.layer-item')
+  const tagMenu = await menuText()
+  assert(tagMenu.some((s) => s.includes('取消标签标记')), `标签行应有取消标签标记：${JSON.stringify(tagMenu)}`)
+  assert(!tagMenu.some((s) => s.includes('取消页标记')), `标签行不该有取消页标记：${JSON.stringify(tagMenu)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
 
 
   const lostHeads = await page.evaluate(() =>

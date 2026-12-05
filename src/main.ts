@@ -2634,14 +2634,14 @@ showDirectoryMenu = (blockId, parentId, anchor, trigger) => {
     title: t('menu.title.block'),
     target: { blockId, surface: 'record' },
     /**
-     * 目录行是导航落点，不是块编辑器：只留「看属性／删除」（块级）＋归属边行。
-     * 其余块能力（复制/插入/转为/视图/聚焦/打开/快捷）在这一面要么是第二套入口
-     * （打开已有左键/⇧点），要么要先到块里做才有意义。收窄走既有 omitCommands，
-     * 不复制行表、不造新前缀。
+     * 目录行管的是身份／归属：身份组全留（取消页/标签标记、配置、看属性——按块现算的
+     * `when` 让它们在对应面才出现），删除组也留——身份块删除走命令面：整棵子树软删、回收站可恢复
+     * 其余块能力在这一面要么是第二套入口（打开已有左键/⇧点），要么要先到块里做
+     * 才有意义（复制/插入/转为/视图/聚焦/快捷）。收窄走既有 omitCommands，不复制行表。
      */
     omitCommands: [
       'blockCopy/', 'core.automation/menu', 'core.block/open-parent', 'core.block/move-to',
-      'core.block/unpage', 'core.block/as-tag', 'core.block/configure',
+      'core.block/as-tag',
       'core.view/menu', 'core.view/options', 'core.block/focus-block',
       'core.dock/open-block', 'core.dock/add-shortcut',
     ],
