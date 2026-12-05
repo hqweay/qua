@@ -16,7 +16,7 @@
  */
 import { UndoStack, type DeviceUndoStep, type UndoKind } from './undo.ts'
 import type { Block } from './model.ts'
-import { DELETED_AT_PROP, isDeleted } from './model.ts'
+import { ALIASES_PROP, DELETED_AT_PROP, isDeleted } from './model.ts'
 import { changedRefTargets, refTargetCountsOfEdges, type RelationEdge } from '../relations/relations.ts'
 import type { Sel } from './selection.ts'
 import { applyOps as patchIndex, blockIdByAlias, indexInsertedSubtrees, lookupBlock, rebuild, type Index } from '../infra/index-port.ts'
@@ -289,6 +289,29 @@ export class BlockStore {
     }
   }
 
+  /**
+   * 名字事实是「问过一次就算定论」，但那条定论可能指向一个**后来被同步清掉的块**。
+   * 写入口按 op 收窄失效：名字被写就重问名字，块被清就弃掉指向它的事实。
+   * 不在这里失效 ⇒ 远端 purge 一个未装载的标签后，本地一直说「名字有人占」。
+   */
+  private syncAliasFacts(ops: readonly Op[]): void {
+    if (this.aliasFacts.size === 0) return
+    const gone = new Set<string>()
+    for (const op of ops) {
+      if (op.e === 'prop' && op.name === ALIASES_PROP) {
+        if (op.op === 'set' && Array.isArray(op.value)) {
+          for (const raw of op.value) if (typeof raw === 'string') this.aliasFacts.delete(normalizeAlias(raw))
+        } else gone.add(op.block)
+        continue
+      }
+      if (op.e === 'block' && op.op === 'exist' && (op.state === 'purged' || op.state === 'deleted')) gone.add(op.id)
+    }
+    if (gone.size === 0) return
+    for (const [norm, id] of this.aliasFacts) {
+      if (id !== null && gone.has(id)) this.aliasFacts.delete(norm)
+    }
+  }
+
   apply(ops: readonly Op[], source?: unknown): void {
     if (ops.length > 0) this.revision++
     const structural = structuralOf(ops)
@@ -307,6 +330,7 @@ export class BlockStore {
     const relations =
       ops.length > 0 ? relationDeltaOf(index, sources, before, index.relationsResetRevision !== resetBefore) : undefined
     const ids = [...new Set(changesOf(ops).map((c) => c.id))]
+    this.syncAliasFacts(ops)
     this.syncCatalogJournals(ids)
     this.notify(source, ids, structural, relations)
   }

@@ -15,6 +15,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { applyOps } from '../src/core/kb/diff.ts'
+import type { Op } from '../src/core/kb/types.ts'
 import { mkBlock } from '../src/core/model/model.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { ensureTagInTx } from '../src/core/kb/ensure-tag.ts'
@@ -158,4 +160,36 @@ test('④ 闸：未核定 ⇒ 先问再重放；问不到 ⇒ 不重放（别在
   await new Promise((r) => setTimeout(r, 0))
   assert.equal(replays, 1, '问不到 ⇒ 不重放')
   assert.deepEqual(store.aliasState('又问一次'), { kind: 'unchecked' })
+})
+
+test('② 外部写入让名字事实过期：远端删／清块与改名都退回 unchecked', async () => {
+  const { store } = worksetStore()
+  const remoteId = 'remote-tag'
+  store.setAliasResolver(async () => new Map([['远端名', remoteId]]))
+  await store.prepareAlias(['远端名'])
+  assert.equal(store.aliasState('远端名').kind, 'owned')
+
+  // 远端同步走 applyOps ＋ store.apply：块不在工作集，但事实指向它 ⇒ 必须失效
+  const ops: Op[] = [{ e: 'block', id: remoteId, op: 'exist', state: 'deleted', at: 1 }]
+  applyOps(store.blocks, ops, store.undoLookup())
+  store.apply(ops)
+  assert.deepEqual(store.aliasState('远端名'), { kind: 'unchecked' }, '远端删掉事实指向的块 ⇒ 重问，不拿旧 id 拒建')
+
+  // 远端给一个块加上同名地址 ⇒ 名字事实同样当场作废（purge 后不能回到旧的 absent）
+  store.setAliasResolver(async () => new Map())
+  await store.prepareAlias(['新远端名'])
+  assert.equal(store.aliasState('新远端名').kind, 'absent')
+  const remote = mkBlock('远端块')
+  remote.id = 'remote-2'
+  store.blocks.push(remote)
+  const add: Op[] = [
+    { e: 'block', id: remote.id, op: 'upsert', value: { parent: null, prev: null, created: 1, modified: 1, content: [] }, at: 1 },
+    { e: 'prop', block: remote.id, name: '_aliases', op: 'set', value: ['新远端名'], at: 1 },
+  ]
+  applyOps(store.blocks, add, store.undoLookup())
+  store.apply(add)
+  const purge: Op[] = [{ e: 'block', id: remote.id, op: 'exist', state: 'purged', at: 2 }]
+  applyOps(store.blocks, purge, store.undoLookup())
+  store.apply(purge)
+  assert.deepEqual(store.aliasState('新远端名'), { kind: 'unchecked' }, '远端刚写的名字 ⇒ 重问，别把 absent 当定论')
 })
