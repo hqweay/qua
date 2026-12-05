@@ -1683,6 +1683,9 @@ function toastAssetGaps(result: unknown): void {
 }
 
 /**
+ * 日记流与日历问的是启动那一刻的 catalog 摘要；同步拉下来的天已经落库、也进了工作集，
+ * 但摘要不跟着变 ⇒ 日记流只看见首屏那几天，下滚也问同一张旧表，旧的日期永远装不出来。
+ * 外部写入后先重读目录，再让各面重画——两件事都在同一处收口。
  * **非编辑器面写完之后的整屏重画**（同步 pull、冲突浮层……）。
  *
  * 两类写入都不是「编辑器里敲字」：一次 pull 可能加一整棵树，冲突的「两个都留」
@@ -1690,7 +1693,12 @@ function toastAssetGaps(result: unknown): void {
  * 而 `runTx` 的 source 是主编辑器，编辑器自己会把它当成「自己的编辑」跳过重画。
  * ⇒ 由发起方显式整屏来一次；侧槽／挂载区／顶栏角标一起刷新——它们读同一份森林。
  */
-function refreshAfterExternalWrite(): void {
+async function refreshAfterExternalWrite(): Promise<void> {
+  if (libraryClient && worksetBoot) {
+    const r = await libraryClient.catalog()
+    if (r.status === 'ok') kb.setCatalog(r.value)
+    else if (r.status !== 'no-library') console.warn('[sync] catalog refresh failed:', r.status === 'error' ? r.error : r.status)
+  }
   mainEd.renderAll()
   if (ed !== mainEd) ed.renderAll()
   panels?.scheduleDrawer()
@@ -1787,7 +1795,7 @@ async function runSyncOnce(): Promise<
       // bootstrap 拉下的格可能带资产引用：这一轮就要把字节同步下来，不留到下次
       const bootRefs = assetRefsOfForest([...syncScope.values()], { isAssetProp: isAssetKindProp })
       toastAssetGaps(await bridge.syncAssets?.(bootRefs))
-      if (boot.packs > 0 || boot.ops > 0) refreshAfterExternalWrite()
+      if (boot.packs > 0 || boot.ops > 0) await refreshAfterExternalWrite()
       hasSyncedBefore = true
       await clearMarker()
       await bridge.syncMarkSynced?.(Date.now())
@@ -1904,7 +1912,7 @@ async function runSyncOnce(): Promise<
       pushedPacks = await pushDirty(readFace, tick, ids, changes.watermark ?? 0, collect)
     }
     const pulled = await engine.pull()
-    if (pulled.packs > 0 || pulled.ops > 0) refreshAfterExternalWrite()
+    if (pulled.packs > 0 || pulled.ops > 0) await refreshAfterExternalWrite()
 
     /**
      * **真并发的输家已经落成 `#conflict:*` 格**（引擎侧，`applyPack` 里做的），
