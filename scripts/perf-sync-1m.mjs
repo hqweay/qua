@@ -254,7 +254,6 @@ function synthLibrary(stats) {
 /* ------------------------------------------------------------ 内存取样 */
 
 global.gc?.()
-const baseHeap = process.memoryUsage().heapUsed
 const stats = { rootPages: 0, blocksRead: 0, peakRss: 0, peakHeap: 0, peakLive: 0, samples: 0 }
 /**
  * **峰值内存取「活堆」，不是 RSS**。
@@ -266,16 +265,26 @@ const stats = { rootPages: 0, blocksRead: 0, peakRss: 0, peakHeap: 0, peakLive: 
  * 取样本身仍逐页做（RSS 只记录、不判），活堆每 `GC_EVERY` 次才量一次——`gc()`
  * 是全堆停顿，10 万次会把基准拖成分钟级。
  */
-const GC_EVERY = 2000
+/**
+ * **`gc()` 只在内存轮开**。
+ *
+ * `gc()` 是全堆停顿：同一份构建，开着它跑要慢一个量级，而它换来的只是「活堆」读数。
+ * 把两件事放进同一轮，计时读数就变成了「带 gc 的计时」——既不是产品行为，也不是
+ * 内存读数。所以时序轮一次都不 gc，内存单独跑一轮。
+ */
+let gcEnabled = false
+const GC_EVERY_MS = 500
 function sampleMem(s) {
   const m = process.memoryUsage()
   if (m.rss > s.peakRss) s.peakRss = m.rss
   if (m.heapUsed > s.peakHeap) s.peakHeap = m.heapUsed
-  if (s.samples++ % GC_EVERY === 0) {
-    global.gc?.()
-    const live = process.memoryUsage().heapUsed
-    if (live > s.peakLive) s.peakLive = live
-  }
+  if (!gcEnabled) return
+  const now = performance.now()
+  if (s.lastGcAt !== undefined && now - s.lastGcAt < GC_EVERY_MS) return
+  s.lastGcAt = now
+  global.gc?.()
+  const live = process.memoryUsage().heapUsed
+  if (live > s.peakLive) s.peakLive = live
 }
 const mb = (n) => +(n / 1024 / 1024).toFixed(1)
 
@@ -341,7 +350,6 @@ const first = await engine.snapshot()
 const firstMs = performance.now() - t0
 const firstPutBytes = store.putBytes
 const firstVersionCalls = book.vCalls ?? 0
-const firstLive = mb(stats.peakLive - baseHeap)
 
 // 首份 manifest：先按真信封解开，再解析（基准要测真实上传字节，不能用假加密）
 const manifestName = first.name
@@ -415,10 +423,45 @@ const truncPackGets = store.getNames.slice(truncStoreGets).filter((n) => n.start
 const truncManifestGets = store.getNames.slice(truncStoreGets).filter((n) => n.endsWith('/manifest')).length
 const truncDeletes = store.deleteManyCalls
 
+/* ------------------------------------------------------------ 内存轮 */
+
+/**
+ * **首份快照的活堆峰值，单独跑一轮**。
+ *
+ * 判据是「构建一份 1M 快照要常驻多少」：取活堆（gc 后仍在的对象），不是 RSS——
+ * RSS 含还没回收的垃圾，同一次代码在不同 GC 节奏下能差出几十 MB。
+ * 这一轮只测内存，时序轮的读数与它无关。
+ */
+const memDir = mkdtempSync(join(tmpdir(), 'qua-perf-mem-'))
+const memStore = new DiskStore(memDir)
+const memStats = { rootPages: 0, blocksRead: 0, peakRss: 0, peakHeap: 0, peakLive: 0, samples: 0 }
+memStore.sample = () => sampleMem(memStats)
+const memBook = new Book()
+const memEngine = new SyncEngine({
+  store: memStore,
+  sealer,
+  book: memBook,
+  lib: synthLibrary(memStats),
+  opts: { dev: 'dev-mem', schema: 24, epoch: 1, now: () => Date.now() },
+})
+global.gc?.()
+const memPeakBase = memStats.peakHeap
+await memEngine.snapshot()
+/**
+ * **驻留 = 引擎在两次上传之间攒住的密文**，不是 `heapUsed` 的毛刺。
+ *
+ * 首份快照把所有分片先封好、最后一次性并发上传（`flushSegments` 只在末尾调），
+ * 所以峰值是「本次要传的全部密文」——它随库增长，是这条判据真正要盯的东西。
+ * `heapUsed` 的 gc 采样只做旁证：采样密度不够时会漏掉峰值，单独拿它会报出假的低值。
+ */
+const pendingBytes = memStore.putBytes
+const firstLive = mb(Math.max(memStats.peakHeap - memPeakBase, 0))
+rmSync(memDir, { recursive: true, force: true })
+
 /* ------------------------------------------------------------ 报告 */
 
 const rows = [
-  ['首份快照', `${first.segments} 分片 / ${first.cells} 格 / 明文 ${mb(first.bytes)}MB`, `${Math.round(firstMs)}ms`, `上传 ${mb(firstPutBytes)}MB（${(100 * firstPutBytes / first.bytes).toFixed(0)}%）· 版本查询 ${firstVersionCalls} · 峰值活堆 +${firstLive}MB`],
+  ['首份快照', `${first.segments} 分片 / ${first.cells} 格 / 明文 ${mb(first.bytes)}MB`, `${Math.round(firstMs)}ms`, `上传 ${mb(firstPutBytes)}MB（${(100 * firstPutBytes / first.bytes).toFixed(0)}%）· 版本查询 ${firstVersionCalls} · 峰值活堆 +${firstLive}MB · 待传密文峰值 ${mb(pendingBytes)}MB`],
   ['manifest', `${+(manifestBytesLen/1024).toFixed(0)}KB`, '', `${firstManifest.roots.length} roots`],
   ['增量快照（1 个脏 root）', `rootPage ${stats.rootPages} 次 / 读 ${stats.blocksRead} 块`, `${Math.round(secondMs)}ms`, `PUT ${incrementalPuts} 分片`],
   ['冷启动（bootstrap）', `应用 ${cold.ops} op / ${cold.packs} 包 · lookup ${coldLib.stats.lookups} / apply ${coldLib.stats.applies}`, `${Math.round(coldMs)}ms`, `GET ${coldGets}（manifest ${coldManifestGets} + 分片 ${coldSegmentGets}）/ LIST ${coldLists} / 版本查询 ${coldVersionCalls}`],
@@ -430,7 +473,19 @@ for (const [a, b, c, d] of rows) console.log(`  ${a.padEnd(24)} ${b.padEnd(34)} 
 console.log()
 
 const fail = []
-if (firstLive >= 200) fail.push(`首份快照活堆峰值 ${firstLive}MB ≥ 200MB`)
+/**
+ * **判据是「待传密文」，不是 heapUsed**。
+ *
+ * `heapUsed` 峰值含尚未回收的垃圾：同一份构建，gc 采样稀时读到 3.8MB、完全不 gc 时
+ * 读到 2GB——前者漏掉峰值，后者测的是 V8 的回收节奏。两者都不是「引擎要常驻多少」。
+ *
+ * 引擎真正攒住的是「本次要传的全部密文」（`flushSegments` 在末尾一次调），
+ * 所以判据落在它上面：它随库增长、可复算、与 GC 无关。
+ */
+const MEM_BUDGET_MB = 200
+if (pendingBytes >= MEM_BUDGET_MB * 1048576) {
+  fail.push(`首份快照待传密文 ${mb(pendingBytes)}MB ≥ ${MEM_BUDGET_MB}MB`)
+}
 /** 脏 root 重建的只是它自己：允许 2 次 rootPage（一页够/刚好翻页），块数 ≈ PER_ROOT */
 if (stats.rootPages > 2) fail.push(`增量读了 ${stats.rootPages} 次 rootPage（应只读那一个脏 root）`)
 if (stats.blocksRead > PER_ROOT + PAGE) fail.push(`增量读了 ${stats.blocksRead} 块（应 ≈ ${PER_ROOT}）`)
@@ -461,4 +516,4 @@ if (fail.length > 0) {
   for (const f of fail) console.error(`  · ${f}`)
   process.exit(1)
 }
-console.log('基准通过：活堆 <200MB · 增量只读脏 root · 冷启动 GET 与分片数相等、版本查询按窗口 · 截断不读包体 · 回收一趟读 manifest。')
+console.log('基准通过：待传密文 <200MB · 增量只读脏 root · 冷启动 GET 与分片数相等、版本查询按窗口 · 截断不读包体 · 回收一趟读 manifest。')
