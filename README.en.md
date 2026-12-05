@@ -18,11 +18,13 @@ In Qua, every line is an independently actionable block: tag it, give it propert
 
 The desktop app uses SQLite and full-text search, with a more complete feature set than the browser version. While it is running, it checks for updates every 4 hours; when a new version is available, a red dot appears in the header — click it to view or download the installer (the final install step is still manual). You can also check manually in Settings → About.
 
+On desktop you can sync a library to your own S3-compatible storage (Settings → Sync): content is encrypted before upload, the key stays on this machine, and conflicts are resolved cell by cell. There is no official account or hosted service, and sync runs manually or once at startup — not on a background timer.
+
 ### About the beta
 
-- **Old data may not survive a version upgrade.** When the data format changes, we switch straight to the new format rather than writing a migration. Before a format change, the desktop app leaves a `backups/` snapshot in the library directory; to be extra safe, copy the whole library directory ("Documents/Qua") before upgrading.
-- No file import/export or cloud sync yet; pasting Markdown and rich text is the editor's input surface, not file import.
-- The app checks for a new version every 5 hours and mentions it in the menu.
+- **Upgrades migrate the data format automatically.** This release only adds sync bookkeeping tables; content and placement are untouched. A full-library snapshot is written to `backups/` before migration, and migration aborts if that snapshot fails. For extra safety, copy the whole library directory ("Documents/Qua") before upgrading.
+- File import/export is not supported; Markdown can be copied to the clipboard from the command palette.
+- The app checks for updates every 4 hours in the background and shows a red dot in the header; Settings → About can check manually.
 - If you run into problems, open an [issue](https://github.com/hqweay/qua/issues).
 
 ---
@@ -35,7 +37,7 @@ There are no rigid boundaries between pages, daily notes, tags, and views: a pag
 - **Values are separate from categories.** Tags categorize, fields hold values. A tag can declare fields for its members, and each member fills them independently.
 - **Views are separate from data.** The same content can be read as an outline, table, board, gallery, calendar, or mind map; switching views never rearranges your data.
 - **Names are separate from the body.** Page and tag names are addresses; the body is a description. References always show the target's current name.
-- **A library is just a folder.** No account, no server; copying the whole folder is a complete backup.
+- **A library is just a folder.** No Qua account or hosted service; sync writes to your own S3-compatible bucket, and copying the folder is still a complete local backup.
 
 The model is documented in [`docs/模型-一切皆块.md`](docs/模型-一切皆块.md) (Chinese); you don't need it to use Qua.
 
@@ -43,7 +45,7 @@ The model is documented in [`docs/模型-一切皆块.md`](docs/模型-一切皆
 
 ## What you can do
 
-**Write.** The body is an editable tree of blocks. Bold, italic, highlight, inline code, and colors travel with the text; `[[references]]`, `#tags`, `@names`, links, and images are self-contained inline units, so adding or deleting them never damages nearby characters. Select text to add a **note** (comments follow the text). Cross-block selections move, delete, and indent as one group; `⌘⇧A` turns "this line's text" into "these blocks", and `⌘A` widens the selection by containment.
+**Write.** The body is an editable tree of blocks. Bold, italic, highlight, inline code, and colors travel with the text; `[[references]]`, `#tags`, `@names`, links, and images are self-contained inline units, so adding or deleting them never damages nearby characters. Select text to add a **note** (comments follow the text). Cross-block selections move, delete, and indent as one group; `⌘⇧A` selects all blocks on the current screen, and `⌘A` widens the selection by containment.
 
 **Paste.** `⌘⌥V` pastes Markdown: headings, lists, quotes, and fenced code become a block tree. Structured rich text copied from a web page also lands as headings, lists, and quotes on a normal paste; bare URLs in pasted text become links.
 
@@ -84,7 +86,7 @@ Switching views never rearranges content, and changing a view never touches data
 | `⌘B` / `⌘I` / `⌘E` / `` ⌘` `` | bold / italic / highlight / inline code |
 | `⌘⇧K` / `@` / `#` | insert a reference / reference a page or block / insert an inline tag |
 | `/` | insert menu at line start: to-do, callout, code block, query, image… |
-| `⌘⇧A` / `⌘A` | select this line → these blocks / widen selection by containment |
+| `⌘⇧A` / `⌘A` | select all blocks on screen / widen selection by containment |
 | `⌘⌥V` | paste Markdown (`⌘V` stays plain paste) |
 | `⌘P` / `⌘K` | command palette / global search |
 | `⌘T` / `⌘⇧R` | back to today's journal / review the last three days |
