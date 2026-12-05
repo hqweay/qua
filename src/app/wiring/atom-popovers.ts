@@ -14,6 +14,7 @@ import {
   blockLabel,
   tagIdsOf,
   trashOf,
+  REF_MARKER,
   type Block,
   type CtxKeys,
   type OpenAction,
@@ -368,15 +369,18 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
             args: { atomId: run.id, view: 'mirror' },
             icon: 'lucide:columns-2',
           })
-          replaceRows.push({
-            id: 'atom/embed-table',
-            label: t('ui.embed.asTable'),
-            command: 'core.embed/from-atom',
-            args: { atomId: run.id, view: 'table' },
-            icon: 'lucide:table',
-          })
         }
         replaceRows.push({ id: 'atom/to-text', label: t('ui.atomMenu.asText'), command: 'core.editor/atom-to-text', args: { atomId: run.id }, icon: 'lucide:type' })
+        // 一键标记：Roam 的 Alias 同款（不必再进选择器按一次回车）；已经是 * 就不再列一条空操作
+        if (run.anchor !== REF_MARKER) {
+          replaceRows.push({
+            id: 'atom/to-marker',
+            label: t('ui.atomMenu.asMarker', { marker: REF_MARKER }),
+            command: 'core.editor/set-anchor',
+            args: { atomId: run.id, text: REF_MARKER },
+            icon: 'lucide:asterisk',
+          })
+        }
         replaceRows.push({ id: ATOM_ROW_EDIT_ANCHOR, label: t('ui.atomMenu.editAnchor'), icon: 'lucide:pencil' })
         if (target) {
           replaceRows.push({

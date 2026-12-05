@@ -338,6 +338,7 @@ export const EN4 = {
   'ui.popover.deleteRef': 'Delete this reference',
   'ui.atomMenu.replaceWith': 'Replace with...',
   'ui.atomMenu.asText': 'Text',
+  'ui.atomMenu.asMarker': 'Marker {marker}',
   'ui.atomMenu.copyRef': 'Copy this reference',
   'ui.atomMenu.editAnchor': 'Edit display name...',
   'ui.atomMenu.editLink': 'Edit link...',

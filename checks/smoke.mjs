@@ -15383,12 +15383,15 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单；变
     [...document.querySelectorAll('.layer-sub .layer-item .layer-label')].map((x) => x.textContent),
   )
   assert(
-    replaceRows.includes('镜像') && replaceRows.includes('大纲表格'),
-    `替换为里应有嵌入两种看法：${JSON.stringify(replaceRows)}`,
+    replaceRows.includes('镜像') && !replaceRows.includes('大纲表格'),
+    `替换为只列镜像（表格只是看法，不单独列）：${JSON.stringify(replaceRows)}`,
   )
   assert(
-    replaceRows.includes('文本') && replaceRows.includes('修改显示名…') && replaceRows.includes('文本 + 标记'),
-    `替换为里应有文本／显示名／文本+标记：${JSON.stringify(replaceRows)}`,
+    replaceRows.includes('文本') &&
+      replaceRows.includes('标记 *') &&
+      replaceRows.includes('修改显示名…') &&
+      replaceRows.includes('文本 + 标记'),
+    `替换为里应有文本／标记／显示名／文本+标记：${JSON.stringify(replaceRows)}`,
   )
   await pickMenuRow('修改显示名…')
   const picker = await page.evaluate(() => {
@@ -15879,9 +15882,26 @@ await check('T145f 复制这处引用：文本是眼前的名字；载荷保留�
   const shown = await page.evaluate((id) => window.__qua.atoms().find((a) => a.id === id)?.label ?? '', setup.runId)
   assert(plainText === shown, `普通引用复制眼前的名字：${JSON.stringify(plainText)} ≠ ${shown}`)
 
-  // 设成 * 再复制：文本是 *，载荷带 anchor=*
-  await page.evaluate((runId) => window.__qua.invoke('core.editor/set-anchor', { atomId: runId, text: '*' }), setup.runId)
-  await page.waitForTimeout(150)
+  // 走菜单「替换为… → 标记 *」：一键标记（Roam 的 Alias 同款），不是命令面
+  await page.evaluate((runId) => {
+    const el = document.querySelector(`#editor [data-atom-id="${runId}"]`)
+    el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
+  }, setup.runId)
+  await page.waitForTimeout(180)
+  await page.evaluate(() => {
+    const item = [...document.querySelectorAll('.layer-item')].find(
+      (el) => el.querySelector('.layer-label')?.textContent === '替换为…',
+    )
+    item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(180)
+  await page.evaluate(() => {
+    const item = [...document.querySelectorAll('.layer-sub .layer-item')].find(
+      (el) => el.querySelector('.layer-label')?.textContent === '标记 *',
+    )
+    item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(200)
   await copyIt()
   const starText = await page.evaluate(() => navigator.clipboard.readText().catch(() => ''))
   assert(starText === '*', `别名复制眼前的符号：${JSON.stringify(starText)}`)

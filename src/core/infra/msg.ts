@@ -2008,6 +2008,7 @@ export const MSG = {
   /* 行内原子右键菜单：三类身份各用各的词（提及 ≠ 归属 ≠ 原子本身） */
   'ui.atomMenu.replaceWith': '替换为…',
   'ui.atomMenu.asText': '文本',
+  'ui.atomMenu.asMarker': '标记 {marker}',
   'ui.atomMenu.copyRef': '复制这处引用',
   'ui.atomMenu.editAnchor': '修改显示名…',
   'ui.atomMenu.editLink': '编辑链接…',
