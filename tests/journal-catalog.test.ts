@@ -17,7 +17,6 @@ import { applyOps } from '../src/core/kb/diff.ts'
 import type { Op } from '../src/core/kb/types.ts'
 
 const DAY = '2026-01-01'
-const OLDER = '2025-12-31'
 
 function storeWithCatalog(): { store: BlockStore; kb: MemoryKb; today: string; older: string } {
   const store = new BlockStore([])
