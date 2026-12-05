@@ -617,9 +617,9 @@ export class SyncService {
    * 读正文只在真要下载某一份时才需要（见 `readAssetManifest`）。
    *
    * ⚠️ **判据是「名字在场」，不是「内容可读」**。远端对象坏了、或换了钥解不开，
-   * 这里仍然算「有」——上传侧不会补。要验内容就得每轮读回全部 manifest，
-   * 那是 O(资产数) 次 GET（实测 20k 份 ≈ 20k 次）。两条路的取舍写在这里，
-   * 不留给读代码的人自己猜。
+   * 这里仍然算「有」——上传侧不会补。要验内容，至少得每次启动（或每换一代钥匙）
+   * 把全部 manifest 读一遍：每份一次 GET、彼此串行（实测 1000 份、每个请求 40ms
+   * 往返 ⇒ 44 秒）。两条路的取舍写在这里，不留给读代码的人自己猜。
    */
   private async readAssetNames(store: S3Store): Promise<Set<string>> {
     const out = new Set<string>()
@@ -638,9 +638,9 @@ export class SyncService {
    *
    * ⚠️ **坏 manifest 不会被自动修复**。这个函数只在下行被调用，而调用它的设备
    * 正是本地缺这份字节的设备——它没有内容可以重传。上传侧的判据只看名字
-   * （见 `remoteAssetNames`），名字在场就跳过，于是「对象在、内容读不出」会一直
-   * 停在「资产缺失」。代价是「每轮把全部 manifest 读回来验一遍」，
-   * 那正是这条路径要避开的 O(资产数) 次 GET。
+   * （见 `readAssetNames`），名字在场就跳过，于是「对象在、内容读不出」会一直
+   * 停在「资产缺失」。要自愈，上传侧就得知道内容可不可读——那笔账记在
+   * `readAssetNames`。
    */
   private async readAssetManifest(store: S3Store, rk: Uint8Array, hash: string): Promise<AssetManifest | null> {
     const bytes = await store.get(`${ASSET_MANIFEST_PREFIX}${hash}`)
