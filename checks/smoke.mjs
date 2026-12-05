@@ -18993,6 +18993,87 @@ await check('T412 双击行侧空白：整块选中该行（日期行按单击�
   return '行外/行内空白双击都只选中那一行；正文双击不产生块选区；日期行上方双击落到首个内容块'
 })
 
+await check('T413 折叠把光标所在行藏起来：光标回收进可见可写行，块选区收窄到可见行', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(250)
+
+  // 光标放进行深 2 的内容块，再点日记那一行最外层的线：整棵子树被收起，那一行整行卸下
+  const geom = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#editor .blk[data-block-id]')]
+    const day = rows.find((el) => el.dataset.role === 'journal')
+    const self = day?.querySelector(':scope > .rail-self')
+    const r = self?.getBoundingClientRect()
+    const deep = rows.find((el) => Number(el.dataset.depth) === 2 && el.querySelector(':scope > .tx')?.textContent?.trim())
+    return day && r && deep ? { x: r.left + r.width / 2, y: r.top + r.height - 10, deepId: deep.dataset.blockId, ids: rows.filter((el) => Number(el.dataset.depth) >= 1).map((el) => el.dataset.blockId) } : null
+  })
+  assert(geom, '前置：需要日记行最外层线与一行深 2 的内容块')
+
+  await page.evaluate((id) => window.__qua.__editor.placeCaret(id, 3), geom.deepId)
+  await page.waitForTimeout(120)
+  await page.mouse.click(geom.x, geom.y)
+  await page.waitForTimeout(400)
+
+  const after = await page.evaluate(() => {
+    const s = window.__qua.snapshot()
+    const n = document.getSelection()?.anchorNode
+    const el = n?.nodeType === 3 ? n.parentElement : n
+    return {
+      sel: s.selection,
+      inTx: Boolean(el?.closest?.('.tx')),
+      visible: window.__qua.__editor.rows().map((r) => r.block.id),
+      visibleRows: [...document.querySelectorAll('#editor .blk[data-block-id]')].length,
+    }
+  })
+  assert(after.sel, '折叠后应收出一个模型光标（不是挂在容器上的空选区）')
+  assert(after.visible.includes(after.sel.aBlock), `光标必须落在可见行里：${JSON.stringify({ sel: after.sel, rows: after.visible.length })}`)
+  assert(after.inTx, '回收后的插入点必须在可写正文槽里（否则接着打字静默丢）')
+
+  // 接着打字必须进模型（这一条才是这个 bug 的用户可见后果）
+  const beforeText = await page.evaluate((id) => {
+    const b = window.__qua.__editor.store.find(id)
+    return b ? b.content.map((r) => (r.t === 'text' ? r.v : '<a>')).join('') : null
+  }, after.sel.aBlock)
+  await page.keyboard.type('Q')
+  await page.waitForTimeout(250)
+  const afterText = await page.evaluate((id) => {
+    const b = window.__qua.__editor.store.find(id)
+    return b ? b.content.map((r) => (r.t === 'text' ? r.v : '<a>')).join('') : null
+  }, after.sel.aBlock)
+  assert(beforeText !== afterText, `折叠回收后打字必须进模型：${JSON.stringify({ beforeText: beforeText?.slice(0, 20), afterText: afterText?.slice(0, 20) })}`)
+
+  // 块选区：折叠把选中的行藏起来 ⇒ 收窄到可见行，删不到看不见的块
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(100)
+  // 先展开回来（同一条线再点一次），再让选区盖住全部可见行
+  await page.mouse.click(geom.x, geom.y)
+  await page.waitForTimeout(400)
+  const visibleIds = await page.evaluate(() => window.__qua.__editor.rows().map((r) => r.block.id))
+  await page.evaluate((ids) => window.__qua.__editor.bsel.selectIds(ids, ids[0]), visibleIds)
+  const picked = await page.evaluate(() => {
+    const vis = window.__qua.__editor.rows().map((r) => r.block.id)
+    const ids = window.__qua.__editor.bsel.blockSelectionIds()
+    return { count: ids.length, allVisible: ids.every((id) => vis.includes(id)) }
+  })
+  // 只读身份行（日记日期／字段定义）不进块选区 ⇒ 选中数 ≤ 可见行数
+  const selectedAll = picked.count
+  assert(selectedAll > 0 && picked.allVisible, `前置：选区应涵盖可见范围内的行（${selectedAll}/${visibleIds.length}）`)
+  const beforeRows = await page.evaluate(() => window.__qua.__editor.rows().length)
+  await page.mouse.click(geom.x, geom.y)
+  await page.waitForTimeout(400)
+  const pruned = await page.evaluate(() => {
+    const vis = window.__qua.__editor.rows().map((r) => r.block.id)
+    const ids = window.__qua.__editor.bsel.blockSelectionIds()
+    return { rows: vis.length, count: ids.length, allVisible: ids.every((id) => vis.includes(id)) }
+  })
+  assert(pruned.rows < beforeRows, `前置：这一下应真的折掉了一些行：${beforeRows} → ${pruned.rows}`)
+  assert(pruned.count < selectedAll, `折叠后选区应收窄：${selectedAll} → ${pruned.count}`)
+  assert(pruned.allVisible, `选区不能留着看不见的行：${JSON.stringify(pruned)}`)
+
+  await ctx.close()
+  return `光标从被藏的行收到可见可写行（打字进模型）；选区 ${selectedAll} → ${pruned.count} 全在可见行内`
+})
+
 await check('T406 拖选越过末行下方：选区夹在末行，不缩回起点', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
