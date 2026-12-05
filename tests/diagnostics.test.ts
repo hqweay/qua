@@ -23,6 +23,7 @@ import { mkdtempSync, readFileSync, rmSync, existsSync, statSync } from 'node:fs
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRecorder, DIAG_LIMIT_BYTES, type DiagEvent } from '../electron/diagnostics/recorder.ts'
+import { familyOf, isErrorFamily, isErrorWhere } from '../src/core/infra/diag-events.ts'
 
 const dirs: string[] = []
 function tmpDir(): string {
@@ -195,4 +196,63 @@ test('记录器：未知的崩溃原因降级成 `unknown`（不把外部字符�
   assert.ok(!raw.includes('/Users/me'), `外部 reason 不许透传：${raw}`)
   const ev = JSON.parse(lines(dir)[0]!) as Record<string, unknown>
   assert.equal(ev.reason, 'unknown')
+})
+
+/* ═══════════════════════════════════════════════════════
+   ⑥ 运行关联 ＋ 用户拿到的报告
+   ═══════════════════════════════════════════════════════ */
+
+test('记录器：同一场运行共用 runId，每条事件都带它', () => {
+  const dir = tmpDir()
+  const r = createRecorder({ dir })
+  r.launch({ version: '1.0.0', platform: 'darwin', isolated: false })
+  r.push({ kind: 'count', what: 'blocks', n: 7 })
+  r.flush()
+  const evs = lines(dir).map((l) => JSON.parse(l) as Record<string, unknown>)
+  assert.equal(evs.length, 2)
+  const runId = evs[0]!.runId
+  assert.equal(typeof runId, 'string')
+  assert.ok((runId as string).length >= 8)
+  assert.equal(evs[1]!.runId, runId)
+})
+
+test('报告：本次＋上次都在，且搜不到喂进错误里的私密正文', () => {
+  const dir = tmpDir()
+  const SECRET = '私密日记正文-never-leak'
+  const r1 = createRecorder({ dir })
+  r1.launch({ version: '1.0.0', platform: 'darwin', isolated: false })
+  r1.error('uncaught', new Error(SECRET))
+  r1.orderlyExit()
+
+  const r2 = createRecorder({ dir })
+  r2.launch({ version: '1.0.0', platform: 'darwin', isolated: false })
+  r2.errorShape('renderer-error', 'io')
+  const report = r2.report()
+  assert.ok(report.includes('Qua diagnostic report'))
+  assert.ok(report.includes('[current]'))
+  assert.ok(report.includes('[previous]'))
+  assert.ok(report.includes('"where":"renderer-error"'))
+  assert.ok(!report.includes(SECRET), `报告不许带错误 message：${report}`)
+  assert.ok(!report.includes('私密日记'), `报告不许带笔记正文：${report}`)
+})
+
+test('桥面载荷过封闭枚举才落盘：产生端算族、主进程校验、报告里只剩形状', () => {
+  const dir = tmpDir()
+  const r = createRecorder({ dir })
+  const where = 'renderer-rejection'
+  const family = familyOf(Object.assign(new Error('x'), { code: 'ENOENT' }))
+  assert.equal(family, 'io')
+  assert.equal(isErrorWhere(where), true)
+  assert.equal(isErrorFamily(family), true)
+  if (isErrorWhere(where) && isErrorFamily(family)) r.errorShape(where, family)
+
+  // 造一个带内容/带路径的假词，主进程那一关必须拒掉
+  assert.equal(isErrorFamily('io"; secret' as unknown), false)
+  assert.equal(isErrorWhere('renderer-error/Users/me' as unknown), false)
+
+  r.flush()
+  const raw = readFileSync(join(dir, 'history.jsonl'), 'utf8')
+  assert.ok(!raw.includes('secret'))
+  assert.ok(!raw.includes('/Users/me'))
+  assert.ok(raw.includes('"where":"renderer-rejection"'))
 })

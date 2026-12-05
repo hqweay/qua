@@ -36,6 +36,10 @@ export interface LibraryBridge {
   onUpdatesChanged?: (cb: (status: unknown) => void) => (() => void) | void
   /** 壳的「关于」菜单：打开设置·关于（内容只有一份） */
   onOpenSettings?(cb: (section: string) => void): void
+  /** 诊断报告：只含封闭事件的文本，用户手动贴进反馈渠道 */
+  diagReport?(): Promise<unknown>
+  /** 渲染层错误只送封闭枚举；主进程再校验一次才落盘 */
+  diagError?(where: string, family: string): void
   libraryInfo(): Promise<unknown>
   /** 本机库注册表（只读）；库卡列条目、标当前库 */
   libraryList?(): Promise<unknown>

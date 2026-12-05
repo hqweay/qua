@@ -45,17 +45,12 @@
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { familyOf, type ErrorFamily, type ErrorWhere } from '../../src/core/infra/diag-events.ts'
 
 /** 事件文件上限：1 MiB（含换行）。超了就留一条 `truncated` 标记并停止追加。 */
 export const DIAG_LIMIT_BYTES = 1024 * 1024
 
-/**
- * 错误族：**封闭枚举**。
- *
- * 判据是「排障时这三个字够不够分类」——不够就该加一个新成员（一次显式动作），
- * 而不是把 message 记下来让人自己看。
- */
-export type ErrorFamily = 'unknown' | 'io' | 'network' | 'parse' | 'assert' | 'budget'
 
 /** 崩溃的进程：主进程还是渲染进程（只有这两个）。 */
 export type CrashProcess = 'main' | 'renderer'
@@ -89,22 +84,23 @@ export type SlowWhere = 'boot' | 'open-library' | 'migrate' | 'fts-rebuild' | 'l
 /**
  * 事件的**封闭联合**。加一个成员＝一次显式动作（`push` 的 kind 白名单也要跟着加）。
  *
- * 每条都带 `schemaVersion` 与 `elapsedMs`（由 `push` 统一补），所以读报告的人
- * 能对上版本、也能算「这件事发生在启动后多久」。
- */
+ * 每条都带 `schemaVersion`、`elapsedMs` 与随机 `runId`（由 `push` 统一补），所以读报告的人
+ * 能对上版本、算「这件事发生在启动后多久」，并把同一场运行的事件归成一束。
+ *
+*/
 export type DiagEvent =
   | { kind: 'launch'; version: string; platform: string; isolated: boolean }
-  | { kind: 'error'; family: ErrorFamily; where: string }
+  | { kind: 'error'; family: ErrorFamily; where: ErrorWhere }
   | { kind: 'crash'; process: CrashProcess; reason: CrashReason }
   | { kind: 'count'; what: CountWhat; n: number }
   | { kind: 'slow'; where: SlowWhere; ms: number }
   | { kind: 'exit'; orderly: true }
   | { kind: 'truncated'; limitBytes: number }
 
-/** 落盘时统一补的两个字段 */
-type Envelope = DiagEvent & { schemaVersion: number; elapsedMs: number }
+/** 落盘时统一补的三个字段；`runId` 是本次运行的随机短 id（不是设备 id） */
+type Envelope = DiagEvent & { schemaVersion: number; elapsedMs: number; runId: string }
 
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
 
 /** 事件种类的白名单（与 `DiagEvent` 的 `kind` 一一对应；漏一个 ⇒ `push` 会拒它）。 */
 const KINDS: ReadonlySet<string> = new Set<DiagEvent['kind']>([
@@ -117,23 +113,6 @@ const KINDS: ReadonlySet<string> = new Set<DiagEvent['kind']>([
   'truncated',
 ])
 
-/**
- * 从错误对象里判**族**，不读 message 的内容做分支。
- *
- * 判据落在 `code`（Node 的结构化字段）与错误类型上——`code` 是枚举，
- * 而 message 是自由文本（按 message 子串分派还有它自己的问题：措辞一改就静默失配）。
- */
-export function familyOf(e: unknown): ErrorFamily {
-  const code = (e as { code?: unknown } | null)?.code
-  if (typeof code === 'string') {
-    if (code === 'ENOENT' || code === 'EACCES' || code === 'EPERM' || code === 'ENOSPC' || code === 'EBUSY') return 'io'
-    if (code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'ETIMEDOUT' || code === 'ECONNRESET') return 'network'
-  }
-  if (e instanceof SyntaxError) return 'parse'
-  if (e instanceof TypeError || e instanceof RangeError) return 'assert'
-  if (e instanceof Error && /^(AssertionError)$/.test(e.name)) return 'assert'
-  return 'unknown'
-}
 
 /**
  * 把 Electron 给的 `reason` 映射进封闭枚举。认不出 ⇒ `unknown`（**绝不透传**）。
@@ -159,7 +138,9 @@ export interface Recorder {
    */
   push(ev: DiagEvent): boolean
   launch(info: { version: string; platform: string; isolated: boolean }): void
-  error(where: 'uncaught' | 'unhandled' | 'rejection' | 'window', e: unknown): void
+  error(where: ErrorWhere, e: unknown): void
+  /** 渲染层送来的错误已过封闭枚举校验；这里只落形状，不读 message */
+  errorShape(where: ErrorWhere, family: ErrorFamily): void
   crash(process: CrashProcess, reason: unknown): void
   count(what: CountWhat, n: number): void
   slow(where: SlowWhere, ms: number): void
@@ -171,6 +152,8 @@ export interface Recorder {
   previousEvents(): Envelope[]
   /** 启动时 `session-active` 存在 ⇒ 上次没有正常退出 */
   readonly previousExitUnclean: boolean
+  /** 给用户贴进反馈渠道的报告：本次＋上次事件，纯形状 */
+  report(): string
 }
 
 export interface RecorderOptions {
@@ -193,6 +176,7 @@ export function createRecorder(opts: RecorderOptions): Recorder {
   const { dir } = opts
   const now = opts.now ?? Date.now
   const t0 = now()
+  const runId = randomBytes(4).toString('hex')
   const historyFile = join(dir, 'history.jsonl')
   const activeFile = join(dir, 'session-active')
 
@@ -240,12 +224,12 @@ export function createRecorder(opts: RecorderOptions): Recorder {
   const push = (ev: DiagEvent): boolean => {
     if (!KINDS.has(ev.kind)) return false
     if (truncated) return true // 已经截断：安静接受，不再追加（状态已诚实登记）
-    const full: Envelope = { ...ev, schemaVersion: SCHEMA_VERSION, elapsedMs: Math.max(0, now() - t0) }
+    const full: Envelope = { ...ev, schemaVersion: SCHEMA_VERSION, elapsedMs: Math.max(0, now() - t0), runId }
     const line = serialize(full)
     if (bytes + line.length > DIAG_LIMIT_BYTES) {
       // **诚实标记**：不静默丢，也不让文件无限长
       truncated = true
-      const mark = serialize({ kind: 'truncated', limitBytes: DIAG_LIMIT_BYTES, schemaVersion: SCHEMA_VERSION, elapsedMs: Math.max(0, now() - t0) })
+      const mark = serialize({ kind: 'truncated', limitBytes: DIAG_LIMIT_BYTES, schemaVersion: SCHEMA_VERSION, elapsedMs: Math.max(0, now() - t0), runId })
       events.push(JSON.parse(mark) as Envelope)
       bytes += mark.length
       writeAll()
@@ -274,6 +258,9 @@ export function createRecorder(opts: RecorderOptions): Recorder {
       // ⚠️ 只取族，**不取 message**（见文件头）
       push({ kind: 'error', family: familyOf(e), where })
     },
+    errorShape(where, family) {
+      push({ kind: 'error', family, where })
+    },
     crash(process, reason) {
       push({ kind: 'crash', process, reason: crashReasonOf(reason) })
     },
@@ -295,6 +282,26 @@ export function createRecorder(opts: RecorderOptions): Recorder {
     flush: writeAll,
     previousEvents: () => previous,
     previousExitUnclean,
+    report() {
+      const launch = events.find((e) => e.kind === 'launch') as
+        | (Envelope & { version: string; platform: string; isolated: boolean })
+        | undefined
+      return [
+        'Qua diagnostic report',
+        `schemaVersion: ${SCHEMA_VERSION}`,
+        `runId: ${runId}`,
+        `version: ${launch?.version ?? 'unknown'}`,
+        `platform: ${launch?.platform ?? 'unknown'}`,
+        `previousExit: ${previousExitUnclean ? 'unclean' : 'clean'}`,
+        'shape-only: no note text, paths, messages or query strings',
+        '',
+        '[current]',
+        ...events.map((e) => JSON.stringify(e)),
+        '',
+        '[previous]',
+        ...previous.map((e) => JSON.stringify(e)),
+      ].join('\n')
+    },
   }
 }
 

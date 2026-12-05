@@ -210,4 +210,8 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
     app.showPanel('model')
     return true
   },
+  'core/diagnostics/copy-report': (_a, app) => {
+    app.copyDiagnostics()
+    return true
+  },
 }

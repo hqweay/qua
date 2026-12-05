@@ -1065,6 +1065,8 @@ export interface App {
   closeLayers(): void
   showPanel(kind: PanelKind): void
   copy(text: string, label?: string): void
+  /** 取一份纯形状的诊断报告并写进剪贴板（用户手动贴进 Issue/QQ/微信） */
+  copyDiagnostics(): void
   /**
    * **把一块（通常是一页）读成 Markdown 并写进剪贴板**。
    *

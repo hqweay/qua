@@ -119,6 +119,10 @@ const qua = {
   openLibraryAt: (dir: string): Promise<unknown> => ipcRenderer.invoke('qua:library/open-at', dir),
   /** 整库快照到 `<库目录>/backups/`；渲染层的显式清库动作把它当回退面 */
   backupLibrary: (label?: string): Promise<unknown> => ipcRenderer.invoke('qua:library/backup', label ?? 'manual'),
+  /** 用户主动取一份诊断报告：主进程组装纯形状文本，页面只负责写剪贴板 */
+  diagReport: (): Promise<unknown> => ipcRenderer.invoke('qua:diag/report'),
+  /** 渲染层只送封闭枚举里的错误族；message 与堆栈不过桥 */
+  diagError: (where: string, family: string): void => ipcRenderer.send('qua:diag/error', where, family),
 
   /** 落一批行写入（增量或整份替换；编码归渲染层） */
   save: (

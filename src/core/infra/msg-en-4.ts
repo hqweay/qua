@@ -419,6 +419,7 @@ export const EN4 = {
   'ui.toast.joinBackupFailed': 'Backing up the original database failed; joining aborted: {message}',
   'ui.toast.copied': 'Copied',
   'ui.toast.markdownCopied': 'Markdown copied',
+  'ui.toast.diagCopied': 'Diagnostic report copied',
   'ui.toast.stateLoaded': 'Loaded: {state}',
   'ui.toast.virtOn': 'Virtualization on (window radius {radius} lines): DOM node count will be lower than block count',
   'ui.toast.virtOff': 'Virtualization off: all blocks are mounted in the DOM',

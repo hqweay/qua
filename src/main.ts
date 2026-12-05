@@ -106,6 +106,7 @@ import { drawAssetBody } from './view/editor/asset-body.ts'
 import {
 } from './core/infra/assets.ts'
 import { createIpcAdapter, type LibraryBridge } from './core/storage/ipc-adapter.ts'
+import { familyOf } from './core/infra/diag-events.ts'
 import type { FtsCommitSource } from './core/storage/fts-port.ts'
 import { createSearchService, type SearchService, type SearchSnapshot } from './app/search/service.ts'
 import { FTS_SOURCES, ftsRowKey, type FtsSource } from './core/search/sources.ts'
@@ -177,6 +178,20 @@ const LIBRARY_BRIDGE: LibraryBridge | null =
   typeof window !== 'undefined' && typeof (window as unknown as { qua?: LibraryBridge }).qua === 'object'
     ? (window as unknown as { qua: LibraryBridge }).qua
     : null
+
+/**
+ * 渲染层的错误也进同一本记录器：主进程看不见 `window.onerror`，
+ * 而用户说的「点了没反应」绝大多数发生在这里。只送错误族，不送 message。
+ */
+if (LIBRARY_BRIDGE?.diagError) {
+  const diagBridge = LIBRARY_BRIDGE
+  window.addEventListener('error', (ev) => {
+    diagBridge.diagError!('renderer-error', familyOf((ev as ErrorEvent).error))
+  })
+  window.addEventListener('unhandledrejection', (ev) => {
+    diagBridge.diagError!('renderer-rejection', familyOf((ev as PromiseRejectionEvent).reason))
+  })
+}
 
 /**
  * **网页顶栏就是窗口标题栏**：系统那条已隐藏，但原生窗口控件还浮在内容上。
@@ -3620,6 +3635,23 @@ const app: App = {
   showPanel: (kind) => popovers.openDrawerFor(kind),
   /* —— 剪贴板五件住 `wiring/clipboard.ts`：多味载体与会话账的产地 —— */
   ...clipboard,
+  copyDiagnostics: () => {
+    if (!LIBRARY_BRIDGE?.diagReport) {
+      app.toast(t('err.diagUnavailable'), 'warn')
+      return
+    }
+    void LIBRARY_BRIDGE.diagReport().then(
+      (raw) => {
+        const text = typeof raw === 'string' ? raw : ''
+        if (!text) {
+          app.toast(t('err.diagEmpty'), 'warn')
+          return
+        }
+        app.copy(text, t('ui.toast.diagCopied'))
+      },
+      () => app.toast(t('err.diagFailed'), 'warn'),
+    )
+  },
   copyMarkdown: (id, format) => {
     void loadSubtreeForExport(id)
       .then((root) => {

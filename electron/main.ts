@@ -33,6 +33,7 @@ import { pathToFileURL } from 'node:url'
 import { setLocale, t } from '../src/core/infra/msg'
 import { ASSET_SCHEME, isAssetHash } from '../src/core/infra/assets.ts'
 import { DB_SCHEMA_VERSION, libraryId } from '../src/core/identity/library.ts'
+import { isErrorFamily, isErrorWhere } from '../src/core/infra/diag-events.ts'
 import { loadRegistry } from './library/registry.ts'
 import { restoreFromBackup } from './library/restore.ts'
 import { createRecorder } from './diagnostics/recorder.ts'
@@ -40,6 +41,7 @@ import type { OpenFailure } from './library/session.ts'
 import { LibraryManager } from './library/windows.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
 import { initCrypto } from './sync/envelope.ts'
+const BOOT_T0 = Date.now()
 
 /**
  * 资产协议必须在 `app.ready` **之前**登记特权（登记晚了不生效，且没有报错）。
@@ -703,6 +705,14 @@ ipcMain.handle('qua:updates/set-auto', (_e, enabled: unknown) => {
   return { status: 'ok' }
 })
 
+/** 诊断：桥面不可信，渲染层送来的两个词再过一次封闭枚举才落盘 */
+ipcMain.on('qua:diag/error', (_e, where: unknown, family: unknown) => {
+  if (!isErrorWhere(where) || !isErrorFamily(family)) return
+  diag.errorShape(where, family)
+  diag.flush()
+})
+ipcMain.handle('qua:diag/report', () => diag.report())
+
 /* ------------------------------------------------------------ 选库（首次启动 / 菜单） */
 
 /** 打开/建库失败都弹这一句：给原因，不给「什么都没发生」 */
@@ -889,6 +899,7 @@ if (!app.requestSingleInstanceLock()) {
      */
     await initCrypto()
     diag.launch({ version: app.getVersion(), platform: process.platform, isolated: ISOLATED })
+    diag.slow('boot', Date.now() - BOOT_T0)
     if (diag.previousExitUnclean) {
       // 上次没走 orderly exit（崩溃／被 kill／断电）。**只记一条**，不打扰用户：
       // 「上次异常退出」本身不是错误，但它是解释「为什么少了一句话」的上下文。
