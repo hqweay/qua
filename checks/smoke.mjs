@@ -39436,6 +39436,63 @@ await check('T409 代码块折行：缺省读写一致；徽章菜单切成横�
   return '缺省两态都折行；切横向滚动后两态一起横滚；重开仍在'
 })
 
+/**
+ * **T410 长代码的读态不静默截断**：身体的高度上限还在（不撑开整页），
+ * 但封顶盒里的内容必须够得着——读态在盒内滚，末行可达；短代码不占滚动条。
+ */
+await check('T410 代码块长文档：预览在盒内滚到末行，不被上限静默截断', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const codeId = await page.evaluate(() => {
+    const q = window.__qua
+    q.invoke('core.page/create')
+    const ed = q.__editor
+    const root = ed.doc.roots[0]
+    const code = ed.insert.insertBlockAfter(root.children?.[0]?.id ?? root.id, '代码块')
+    q.invoke('core.block/set-type', { blockId: code, type: 'core/code', lang: 'ts' })
+    // 80 行：远超 60vh 的盒高，旧行为会在盒子下沿把内容切掉
+    const lines = Array.from({ length: 80 }, (_, i) => `const line${i + 1} = ${i + 1}`).join('\n')
+    q.invoke('core.props/set-value', { blockId: code, propId: '_code', value: lines })
+    return code
+  })
+  await page.waitForTimeout(600)
+  const long = await page.evaluate((id) => {
+    const body = document.querySelector(`.blk[data-block-id="${id}"] .blk-code-body`)
+    const pre = body?.querySelector('.blk-code-read')
+    if (!pre) return null
+    // 滚到底：末行必须真的露出来（不是只有 scrollHeight 数字大）
+    pre.scrollTop = pre.scrollHeight
+    return {
+      bodyClient: body.clientHeight,
+      preClient: pre.clientHeight,
+      preScroll: pre.scrollHeight,
+      scrollTop: pre.scrollTop,
+      overflowY: getComputedStyle(pre).overflowY,
+      lastLine: pre.textContent?.trimEnd().split('\n').at(-1) ?? '',
+    }
+  }, codeId)
+  assert(long, '前置：代码块读态应挂出')
+  assert(long.overflowY === 'auto', `封顶盒内的读态必须可滚（只封顶＝静默截断）：${JSON.stringify(long)}`)
+  assert(long.preScroll > long.preClient, `80 行必须超出盒高（否则这条用例没测到截断）：${JSON.stringify(long)}`)
+  assert(long.preClient <= long.bodyClient, `读态自己的滚动条不能被身体的 overflow:hidden 裁掉：${JSON.stringify(long)}`)
+  assert(
+    long.scrollTop > 0 && long.scrollTop + long.preClient >= long.preScroll - 2,
+    `滚到底必须真的到末行：${JSON.stringify(long)}`,
+  )
+  assert(long.lastLine === 'const line80 = 80', `末行是第 80 行：${JSON.stringify(long.lastLine)}`)
+  // 短代码不占滚动条：去掉上限之外的副作用
+  await page.evaluate((id) => window.__qua.invoke('core.props/set-value', { blockId: id, propId: '_code', value: 'const a = 1\nconst b = 2' }), codeId)
+  await page.waitForTimeout(350)
+  const short = await page.evaluate((id) => {
+    const pre = document.querySelector(`.blk[data-block-id="${id}"] .blk-code-read`)
+    return pre ? { client: pre.clientHeight, scroll: pre.scrollHeight } : null
+  }, codeId)
+  assert(short && short.scroll <= short.client, `短代码不该出现滚动：${JSON.stringify(short)}`)
+
+  await ctx.close()
+  return '盒高仍在，读态滚到末行；短代码无滚动'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
