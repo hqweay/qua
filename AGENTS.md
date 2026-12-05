@@ -229,6 +229,11 @@ core ← view ← ui ← app ← host
 ## 2 命令
 
 > **node 必须是 26.x**（`.node-version` 钉住；旧版会让 rollup 原生模块 dlopen 失败）。
+>
+> **依赖只在有人明说 `pnpm install` 时才装**（`pnpm-workspace.yaml` 的 `verifyDepsBeforeRun: error`）：
+> `pnpm run` 发现 node_modules 与 lockfile 或工作区设置对不上会**停下**并提示
+> （`ERR_PNPM_VERIFY_DEPS_BEFORE_RUN`）——换了一棵 worktree、拉了改 lockfile 的分支之后都会遇到一次，
+> 照提示装一次即可（非交互终端里要 `CI=true pnpm install`）。不让一次「跑脚本」顺手改写别人正在用的 node_modules。
 
 ```bash
 pnpm gate           # ★ 收工门禁（全量）：lint + 静态 + 单测 + 构建 + 冒烟 + 布局 + 真 Electron
