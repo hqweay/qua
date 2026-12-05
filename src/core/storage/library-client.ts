@@ -572,9 +572,17 @@ function createClient(bridge: LibraryReadBridge): LibraryClient {
       if (!bridge.indexRows) return clientError('library/index-rows', 'bridge has no index-rows read')
       const uniq = [...new Set(ids.filter((x) => typeof x === 'string' && x !== ''))]
       if (uniq.length === 0) return { status: 'ok', value: [] }
-      return invoke('library/index-rows', () => bridge.indexRows!(uniq), (r) =>
-        isIndexRowList(r.rows) ? r.rows : undefined,
-      )
+      // 与 blocks 同一上限：一次同步落盘能碰到几百个块，父/前兄弟再加一倍；
+      // 一片超限会让整批索引写跳过（内容照常落盘），正是「刷新后块不见」的形状。
+      const out: BlockIndexRow[] = []
+      for (let i = 0; i < uniq.length; i += BLOCKS_CHUNK) {
+        const r = await invoke('library/index-rows', () => bridge.indexRows!(uniq.slice(i, i + BLOCKS_CHUNK)), (r) =>
+          isIndexRowList(r.rows) ? r.rows : undefined,
+        )
+        if (r.status !== 'ok') return r
+        out.push(...r.value)
+      }
+      return { status: 'ok', value: out }
     },
 
     async indexFollowing(parent, left) {

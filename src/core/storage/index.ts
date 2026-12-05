@@ -111,10 +111,10 @@ export function createWorkspaceStore(port: StoragePort, fts?: FtsCommitSource, h
    * 把规划也放进队列，映射的推进顺序就与事务顺序一致。
    */
   let tail: Promise<unknown> = Promise.resolve()
-  const pendingMeta = (): { table: 'meta'; op: 'upsert'; key: { key: string }; values: { value: string } } => ({
+  const pendingMeta = (key: string = META_KEYS.ftsState): { table: 'meta'; op: 'upsert'; key: { key: string }; values: { value: string } } => ({
     table: 'meta',
     op: 'upsert',
-    key: { key: META_KEYS.ftsState },
+    key: { key },
     values: { value: 'pending' },
   })
 
@@ -174,8 +174,15 @@ export function createWorkspaceStore(port: StoragePort, fts?: FtsCommitSource, h
               const indexWrites = await hooks.indexWrites(ops)
               if (indexWrites.writes.length > 0) batch.writes.push(...indexWrites.writes)
               if (indexWrites.plans.length > 0) batch.plans = indexWrites.plans
+              /**
+               * 有位置没算出来（父链在库里也断着）⇒ 派生表不能再自称 ready：
+               * 与 FTS 同一条纪律，内容照常落盘，但下一轮启动重建一次。
+               * 不标的话，缺的行要等下一次碰巧写同一块才会补，日记/查询会一直少行。
+               */
+              if (indexWrites.incomplete) batch.writes.push(pendingMeta(META_KEYS.derivedState))
             } catch (e) {
               console.warn(`[derived] index writes skipped; saving content without index rows: ${e instanceof Error ? e.message : String(e)}`)
+              batch.writes.push(pendingMeta(META_KEYS.derivedState))
             }
           }
 

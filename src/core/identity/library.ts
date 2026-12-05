@@ -103,10 +103,13 @@ export const DB_SCHEMA_VERSION = 25
  * 开始」改成「按文档序整层唯一」），存量 `BlockIndex.path` 整体作废——即使
  * `derived_state` 还是 `ready`，也不能按 `path` 分页/取窗。启动时版本不符 ⇒ 重建一次。
  *
+ * v2：早期增量维护会跳过「父块未装进工作集」的同步落点，存量表可能缺行而仍写着
+ * `ready`。v2 让这些库在升级后重建一次；之后的漏行由写入侧 `incomplete` 标 pending 兜底。
+ *
  * 为什么不塞进 `DB_SCHEMA_VERSION`：迁移是「只丢旧形状、不搬数据」，而这张表能由内容
  * 重算；把重算挂到迁移上会让开库变成一次同步大计算。
  */
-export const DERIVED_PATH_VERSION = '1'
+export const DERIVED_PATH_VERSION = '2'
 
 /** `meta` 表里被代码解释的键（其余键归将来，不在这里登记）。 */
 export const META_KEYS = {

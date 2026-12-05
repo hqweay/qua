@@ -488,3 +488,32 @@ test('同一批里「多笔落点 ＋ 一块搬走」：搬走的那块只按自
   assertMatchesModel(lib, '多笔落点 ＋ 一块搬走')
   assertMatchesFullRebuild(lib, '多笔落点 ＋ 一块搬走')
 })
+
+test('同步落点：父块没装进工作集，子块仍按库里的父路径写位置行', async () => {
+  const lib = library([mk('p', 'P')])
+  const parentRow = allIndex(lib.db).find((r) => r.block === 'p')!
+  // 内存里只有同步拉下来的子块；父块不在工作集，但库里的派生行在。
+  const view = new BlockStore([mk('c', '子块')])
+  view.index.parentOfAll.set('c', 'p')
+  const ops: Op[] = [
+    { e: 'block', id: 'c', op: 'upsert', value: { parent: 'p', prev: null, created: 100, modified: 100, content: textRuns('子块') } },
+  ]
+  const derived = await indexWritesOf(view.index, ops, lib.reads)
+  const row = derived.writes.find((w) => w.table === 'BlockIndex' && w.key.block === 'c')
+  assert.ok(row, `父块未装载也必须写子块的位置行：${JSON.stringify(derived.writes)}`)
+  assert.equal(row!.values?.root, parentRow.root)
+  assert.ok(String(row!.values?.path).startsWith(parentRow.path), '路径必须挂在父路径之下')
+  assert.equal(derived.incomplete, false)
+})
+
+test('父链在库里也断了：不写错行，但把派生表标成不完整（重启重建）', async () => {
+  const lib = library([])
+  const view = new BlockStore([mk('c', '子块')])
+  view.index.parentOfAll.set('c', 'missing-parent')
+  const ops: Op[] = [
+    { e: 'block', id: 'c', op: 'upsert', value: { parent: 'missing-parent', prev: null, created: 100, modified: 100, content: textRuns('子块') } },
+  ]
+  const derived = await indexWritesOf(view.index, ops, lib.reads)
+  assert.equal(derived.writes.some((w) => w.table === 'BlockIndex'), false, '父路径不可知时不写半条错行')
+  assert.equal(derived.incomplete, true, '缺行必须让派生表失去 ready')
+})

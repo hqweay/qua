@@ -231,7 +231,8 @@ const store = createWorkspaceStore(
     // 派生位置行（root/path/hidden）：同一批、同一事务。它要读库里的存量段（中点/后继），
     // 所以是异步的——读在 store 的串行队列里，看到的是上一批已落盘的状态。
     // 没有读面的宿主（web 单库）整条不接。
-    indexWrites: async (ops) => (indexReads ? indexWritesOf(blocks.index, ops, indexReads) : { writes: [], plans: [] }),
+    indexWrites: async (ops) =>
+      indexReads ? indexWritesOf(blocks.index, ops, indexReads) : { writes: [], plans: [], incomplete: false },
   },
 )
 /**

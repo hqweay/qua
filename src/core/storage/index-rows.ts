@@ -80,13 +80,17 @@ export function indexReadsOf(client: LibraryClient): IndexReads | null {
   }
 }
 
-/** 一批派生位置写：行（新块）＋ 片（前缀改写／清除／hidden 重算） */
+/**
+ * 一批派生位置写：行（新块）＋ 片（前缀改写／清除／hidden 重算）。
+ * `incomplete` ＝ 这批里有位置没算出来（父链在库里也断着）⇒ 派生表不能继续自称 ready。
+ */
 export interface IndexWriteBatch {
   writes: RowWrite[]
   plans: DerivedPlan[]
+  incomplete: boolean
 }
 
-const EMPTY: IndexWriteBatch = { writes: [], plans: [] }
+const EMPTY: IndexWriteBatch = { writes: [], plans: [], incomplete: false }
 
 /** 一次落点（`block.upsert` 带 `parent`） */
 interface Placement {
@@ -121,15 +125,13 @@ export async function indexWritesOf(
 
   const parentOf = (id: string): string | null | undefined => index.parentOfAll.get(id)
 
-  /** 祖先链是否**完整**（一路走到森林顶层）：root／路径前缀都要求它，缺一段就不写 */
-  const chainLoaded = (id: string): boolean => {
-    let cur = parentOf(id)
-    while (cur !== undefined && cur !== null) {
-      if (!index.all.has(cur)) return false
-      cur = parentOf(cur)
-    }
-    return cur === null
-  }
+  /**
+   * 父路径在**库里的派生行**已经写全了 root/path/hidden；内存祖先链没装只是工作集的形状，
+   * 不是库里缺这一段。同步拉新块时父块往往没进工作集，旧判据把这种块整批跳过 ⇒
+   * 内容落了、`BlockIndex` 没落，日记/查询按索引取行就看不到它。
+   * 真正的门槛是后面 `prefixOf(parent)` 能不能从这批读里拿到前缀：拿不到就在 pending 循环停住，
+   * 不会写一份算错的根/路径。
+   */
 
   /** 这一批里祖上也动过 ⇒ 跟着祖先的计划走，不单独算（同一批先移父后在新位置建子块） */
   const coveredByAncestor = (id: string, marks: ReadonlySet<string>): boolean => {
@@ -143,7 +145,7 @@ export async function indexWritesOf(
   const roots: string[] = []
   for (const id of placedIds) {
     if (coveredByAncestor(id, placedIds)) continue
-    if (!index.all.has(id) || !chainLoaded(id)) continue
+    if (!index.all.has(id)) continue
     roots.push(id)
   }
 
@@ -173,7 +175,7 @@ export async function indexWritesOf(
 
   /* ------------------------------------------------------------------ 写 */
 
-  const batch: IndexWriteBatch = { writes: [], plans: [] }
+  const batch: IndexWriteBatch = { writes: [], plans: [], incomplete: false }
   /** 这一批里算出了新前缀的子树根（子块的父前缀取它，而不是库里的旧值） */
   const newPath = new Map<string, string>()
   const newHidden = new Map<string, boolean>()
@@ -417,10 +419,13 @@ export async function indexWritesOf(
       if (group.length > 1) await resolveLevel(pl.parent, group, prefix)
       else await resolveOne(id, prefix, pl)
     }
-    // 父链在库里和这一批里都断着：宁可不动，也不写一份算错的行
-    if (!progressed) break
+    // 父链在库里和这一批里都断着：宁可不动，也不写一份算错的行。
+    // 但不能让派生表继续挂 ready：否则重启不会重建，缺的行要等下一次碰巧写入才补。
+    if (!progressed) {
+      batch.incomplete = true
+      break
+    }
   }
-
   /* ---------------------------------------------------------------- 存在 */
 
   for (const e of exists) {
@@ -438,7 +443,7 @@ export async function indexWritesOf(
       hiddenAbove: hiddenAboveOf(typeof parent === 'string' ? parent : null) ? 1 : 0,
     })
   }
-
-  if (batch.writes.length === 0 && batch.plans.length === 0) return EMPTY
+  if (pending.size > 0) batch.incomplete = true
+  if (batch.writes.length === 0 && batch.plans.length === 0 && !batch.incomplete) return EMPTY
   return batch
 }
