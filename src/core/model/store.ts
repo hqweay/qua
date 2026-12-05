@@ -278,12 +278,14 @@ export class BlockStore {
     const catalog = this.catalogJournals
     if (catalog === null || ids.length === 0) return
     for (const id of ids) {
-      const at = catalog.findIndex((j) => j.id === id)
+      const at = catalog.get(id)
       const b = this.index.all.get(id)
       const date = b ? journalDate(b) : ''
-      if (at >= 0 && date === '') catalog.splice(at, 1)
-      else if (at >= 0) catalog[at] = { id, date, deleted: b && isDeleted(b) ? Number(b.props?.[DELETED_AT_PROP] ?? 0) : null }
-      else if (date !== '') catalog.push({ id, date, deleted: b && isDeleted(b) ? Number(b.props?.[DELETED_AT_PROP] ?? 0) : null })
+      if (at && date === '') catalog.delete(id)
+      else if (at && date !== '') {
+        at.date = date
+        at.deleted = b && isDeleted(b) ? Number(b.props?.[DELETED_AT_PROP] ?? 0) : null
+      } else if (date !== '') catalog.set(id, { id, date, deleted: b && isDeleted(b) ? Number(b.props?.[DELETED_AT_PROP] ?? 0) : null })
     }
   }
 
@@ -583,10 +585,10 @@ export class BlockStore {
    * **全局**问题，而工作集只有当前视图的闭包。store 是编辑器、命令、读门面
    * 共同持有的唯一对象——把摘要放这里，三层都不必各自传一份。
    */
-  private catalogJournals: { id: string; date: string; deleted: number | null }[] | null = null
+  private catalogJournals: Map<string, { id: string; date: string; deleted: number | null }> | null = null
 
   setCatalog(catalog: { journals: readonly { id: string; date: string; deleted: number | null }[] } | null): void {
-    this.catalogJournals = catalog === null ? null : [...catalog.journals]
+    this.catalogJournals = catalog === null ? null : new Map(catalog.journals.map((j) => [j.id, { ...j }]))
   }
 
   /* ------------------------------------------------------------ 按 id 补装载（工作集全局能力） */
@@ -699,7 +701,7 @@ export class BlockStore {
   /** 这一天在库里的记录（含软删）；catalog 在场回答全库，不在场走含软删的索引块表 */
   journalRecord(date: string): { id: string; deleted: number | null } | undefined {
     if (this.catalogJournals) {
-      const hit = this.catalogJournals.find((j) => j.date === date)
+      const hit = [...this.catalogJournals.values()].find((j) => j.date === date)
       return hit ? { id: hit.id, deleted: hit.deleted } : undefined
     }
     for (const b of this.index.all.values()) {
@@ -713,7 +715,7 @@ export class BlockStore {
   /** 全部可见日记天（升序）；catalog 在场回答全库（工作集只有当前窗口） */
   journalDates(): readonly string[] {
     if (this.catalogJournals) {
-      return [...new Set(this.catalogJournals.filter((j) => j.deleted === null).map((j) => j.date))].sort()
+      return [...new Set([...this.catalogJournals.values()].filter((j) => j.deleted === null).map((j) => j.date))].sort()
     }
     return [...this.index.journals.keys()].sort()
   }
