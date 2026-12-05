@@ -273,19 +273,33 @@ export class BlockStore {
    * 写进来的天回答「这一天刚出现／刚删掉」。摘要必须跟 op 一起走，否则每条写路径都要
    * 记得回头重读库——同步出口补一次重读救不了本地物化／删除，那条洞第二次还会踩。
    * 落点就在 `apply`：本地事务、撤销重做、同步合并、purge 都经这里，一份投影全包。
+   *
+   * ⚠️ **未装载 ≠ 不存在**：工作集里查不到块时不能摘掉摘要行。今天之所以安全，是因为
+   * 写路径先保证 touched id 已装载、purge 另走 undoLookup；这些都是入口前提，不是读面
+   * 自己的判据。所以摘行只认 `exist{purged}` 这条显式 op，其他情况在 `index.all` 缺失时
+   * 一律不动——将来出现「未装载块上的非 purge op」也只会留下旧摘要，不会静默丢一天。
    */
-  private syncCatalogJournals(ids: readonly string[]): void {
+  private syncCatalogJournals(ids: readonly string[], ops: readonly Op[]): void {
     const catalog = this.catalogJournals
     if (catalog === null || ids.length === 0) return
+    const purged = new Set<string>()
+    for (const op of ops) {
+      if (op.e === 'block' && op.op === 'exist' && op.state === 'purged') purged.add(op.id)
+    }
     for (const id of ids) {
       const at = catalog.get(id)
       const b = this.index.all.get(id)
-      const date = b ? journalDate(b) : ''
+      if (!b) {
+        // 没装载的块只能由 purge op 证明「全库里也没了」；其它 op 不碰摘要。
+        if (purged.has(id)) catalog.delete(id)
+        continue
+      }
+      const date = journalDate(b)
       if (at && date === '') catalog.delete(id)
       else if (at && date !== '') {
         at.date = date
-        at.deleted = b && isDeleted(b) ? Number(b.props?.[DELETED_AT_PROP] ?? 0) : null
-      } else if (date !== '') catalog.set(id, { id, date, deleted: b && isDeleted(b) ? Number(b.props?.[DELETED_AT_PROP] ?? 0) : null })
+        at.deleted = isDeleted(b) ? Number(b.props?.[DELETED_AT_PROP] ?? 0) : null
+      } else if (date !== '') catalog.set(id, { id, date, deleted: isDeleted(b) ? Number(b.props?.[DELETED_AT_PROP] ?? 0) : null })
     }
   }
 
@@ -332,7 +346,7 @@ export class BlockStore {
       ops.length > 0 ? relationDeltaOf(index, sources, before, index.relationsResetRevision !== resetBefore) : undefined
     const ids = [...new Set(changesOf(ops).map((c) => c.id))]
     this.syncAliasFacts(ops)
-    this.syncCatalogJournals(ids)
+    this.syncCatalogJournals(ids, ops)
     this.notify(source, ids, structural, relations)
   }
 
