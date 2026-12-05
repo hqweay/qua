@@ -2646,6 +2646,18 @@ showDirectoryMenu = (blockId, parentId, anchor, trigger) => {
       'core.dock/open-block', 'core.dock/add-shortcut',
     ],
     ...(extra.length ? { extraRows: extra } : {}),
+    /**
+     * 块配置的浮层靠锚点落位；命令处理器只收到可序列化的参数，带不了 DOM。
+     * 这里在菜单出口把这一行盖成锚点（用行矩形，不用右键那一点），
+     * 其余命令仍走注册表——不为一处落点改命令声明。
+     */
+    onPick: (row) => {
+      if (row.command === 'core.block/configure') {
+        panels.openBlockConfig(blockId, { anchor: trigger.getBoundingClientRect() })
+        return
+      }
+      if (row.command) registry.invoke(row.command, (row.args as Record<string, unknown>) ?? {}, 'menu')
+    },
   })
 }
 

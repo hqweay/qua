@@ -12618,6 +12618,22 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
   await page.keyboard.press('Escape')
   await page.waitForTimeout(150)
 
+  // 从目录行打开块配置：浮层贴着这一行，不落到屏幕正中
+  const cfgRow = page.locator('#dock-left .belongs-row').first()
+  const cfgRowBox = await cfgRow.boundingBox()
+  await cfgRow.click({ button: 'right' })
+  await page.waitForSelector('.layer-item')
+  await page.locator('.layer-item', { hasText: '块配置' }).first().click()
+  await page.waitForSelector('.popover')
+  const cfgPos = await page.evaluate(() => {
+    const r = document.querySelector('.popover').getBoundingClientRect()
+    return { x: Math.round(r.x), y: Math.round(r.y), cx: Math.round(innerWidth / 2), cy: Math.round(innerHeight / 2) }
+  })
+  assert(Math.abs(cfgPos.x - Math.round(cfgRowBox.x)) < 40 && Math.abs(cfgPos.x - cfgPos.cx) > 100,
+    `块配置浮层应贴着目录行（不居中）：${JSON.stringify({ ...cfgPos, rowX: Math.round(cfgRowBox.x) })}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+
 
   const lostHeads = await page.evaluate(() =>
     [...document.querySelectorAll('#dock-left .dock-card[data-card-id] .dock-card-head')]
