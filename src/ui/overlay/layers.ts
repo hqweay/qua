@@ -725,10 +725,12 @@ export class Layers {
     }
   }
 
-  /** 在 `parent` 下面开一层：级联放得下就并排，放不下/触屏就换成下钻呈现 */
+  /** 在 `parent` 那一行的右侧开一层子面板：子菜单是父行的延续，不是替换 */
   private openChild(parent: MenuLevel, row: Row, rowEl: HTMLElement): void {
     const rows = this.childrenOf(row)
     if (rows.length === 0) return
+    if (this.levels.length >= CASCADE_MAX_LEVELS) return
+
     if (parent.child?.parent?.row.id === row.id) return
     this.clearHoverTimers()
     this.closeChild(parent)
@@ -749,13 +751,10 @@ export class Layers {
     parent.child = level
     this.levels.push(level)
     rowEl.setAttribute('aria-expanded', 'true')
-    if (this.canCascade(rowEl, width)) {
-      this.placeSub(level.el, rowEl)
-    } else {
-      // 下钻呈现：祖先都藏起来，子面板落在 root 的锚点上（和原来的二级菜单同形）
-      for (const l of this.levels) if (l !== level) l.el.style.display = 'none'
-      this.place(level.el, this.opts?.anchor ?? null)
-    }
+    // 子面板永远贴父行落位（placeBeside 自己翻边＋夹视口）：父子空间相邻，
+    // 用户始终看得见「我是从哪一行展开的」。旧的下钻呈现藏祖先＋落到鼠标锚点，
+    // 既丢了上下文又跳到了不相干的位置——那不是"放不下"该付的代价。
+    this.placeSub(level.el, rowEl)
     this.focusLevel(level)
   }
 
@@ -801,16 +800,6 @@ export class Layers {
     else level.listEl.focus({ preventScroll: true })
   }
 
-  private canCascade(rowEl: HTMLElement, width: number): boolean {
-    if (this.levels.length >= CASCADE_MAX_LEVELS) return false
-    // 触屏没有 hover，级联只能靠点击开；直接用下钻呈现更稳
-    if (!window.matchMedia('(pointer: fine)').matches) return false
-    const r = rowEl.getBoundingClientRect()
-    const gap = 6
-    const pad = 8
-    const room = Math.max(window.innerWidth - r.right - gap - pad, r.left - gap - pad)
-    return room >= width
-  }
 
   private onRowEnter(level: MenuLevel, row: Row, item: HTMLElement): void {
     if (Date.now() < this.hoverSuppressedUntil) return

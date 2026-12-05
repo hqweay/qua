@@ -2007,7 +2007,7 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
   return `块菜单 ${viaClick.length} 项 / ${grouped.length} 组；斜杠「/图」→ 选文件 ⇒ 空行变身图片块（资产落 _asset）`
 })
 
-await check('T9b 级联菜单：hover 开子面板、Esc 退一层、点外关整栈、窄窗降级下钻', async () => {
+await check('T9b 级联菜单：hover 开子面板、Esc 退一层、点外关整栈、窄窗父子同屏贴行', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base.replace(/\/$/, '') })
@@ -2077,18 +2077,25 @@ await check('T9b 级联菜单：hover 开子面板、Esc 退一层、点外关�
   await page.waitForTimeout(180)
   assert((await layerCount()) === 0, '点外应关掉整栈（含子面板）')
 
-  // ⑤ 窄窗：同一套栈降级为下钻（只显示最上面一层），Esc 回到父层
+  // ⑤ 窄窗：父子同屏（不再藏父层），子面板贴父行落位；Esc 退一层
   await page.setViewportSize({ width: 700, height: 800 })
   await page.waitForTimeout(200)
   await openMenu()
   const narrowAt = await copyIndex()
-  await page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${narrowAt}"]`).click()
+  const parentRow = page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${narrowAt}"]`)
+  const rowBox = await parentRow.boundingBox()
+  await parentRow.click()
   await page.waitForTimeout(250)
   assert(
-    (await layerCount()) === 2 && (await visibleLayers()) === 1,
-    `窄窗应只显示一层（下钻）：${await layerCount()} / ${await visibleLayers()}`,
+    (await layerCount()) === 2 && (await visibleLayers()) === 2,
+    `窄窗父子应同屏可见：${await layerCount()} / ${await visibleLayers()}`,
   )
-  assert((await page.locator('.layer-sub .layer-item').count()) > 0, '下钻层应是子面板')
+  const subBox = await page.locator('.layer-sub').boundingBox()
+  assert(
+    Math.abs(subBox.y - rowBox.y) < 40,
+    `子面板应贴父行落位（不跳回鼠标锚点）：${JSON.stringify({ subY: Math.round(subBox.y), rowY: Math.round(rowBox.y) })}`,
+  )
+  assert((await page.locator('.layer-sub .layer-item').count()) > 0, '子面板应有子菜单行')
   await page.keyboard.press('Escape')
   await page.waitForTimeout(180)
   const backState = await page.evaluate(() =>
@@ -2106,7 +2113,7 @@ await check('T9b 级联菜单：hover 开子面板、Esc 退一层、点外关�
   await page.setViewportSize({ width: 1280, height: 800 })
 
   await ctx.close()
-  return `hover 开子面板、Esc 退一层、叶子执行（剪贴板）、点外整栈关、窄窗降级下钻`
+  return `hover 开子面板、Esc 退一层、叶子执行（剪贴板）、点外整栈关、窄窗父子同屏且子面板贴父行`
 })
 
 await check('T9c 级联子面板自己的搜索框：长清单（语言）按本层过滤，选了叶子只改该块', async () => {
