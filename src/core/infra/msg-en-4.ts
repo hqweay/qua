@@ -307,6 +307,8 @@ export const EN4 = {
   'ui.popover.anchorApply': 'Use as display name',
   'ui.popover.anchorHint': 'The name shown here (leave empty to use the target current name)',
   'ui.popover.anchorNote': 'Only changes what is shown here: the target address, backlinks, and mentions are unchanged.',
+  'ui.refName.title': 'Display name',
+  'ui.refName.insert': 'Insert',
   'ui.popover.refTitle': 'Inline reference · {label}',
   'ui.popover.objTitle': 'Instance: {label}',
   'ui.popover.objNoFields': 'This tag has no tag properties yet: go to the tag page to add properties for its members.',

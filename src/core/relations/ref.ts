@@ -81,6 +81,18 @@ function refSnapshot(a: { anchor?: string; label?: string }): string {
 }
 
 /**
+ * **改名输入提交时真正要写的 `anchor`**：和「此刻显示的名字」相同 ⇒ 维持原状。
+ *
+ * 输入框预填的是**此刻显示的名字**（`anchor ?? 目标现算名`），所以「没改就回车」必须
+ * 读成「不覆盖」而不是「把现算名冻成快照」——否则打开一次再确认，这一处就再也不
+ * 跟随目标改名了。已有 anchor 且原样提交 ⇒ 原值（写入口自己判无变化、不产 op）。
+ */
+export function anchorWriteOf(anchor: string | undefined, shown: string, typed: string): string {
+  const next = typed.trim()
+  return next === shown.trim() ? (anchor ?? '') : next
+}
+
+/**
  * **呈现摘要**：一列 run 读出来是什么（`plainText` 的呈现层兄弟）。
  *
  * 三个投影三分，别混：

@@ -75,7 +75,7 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.selection/move-down', title: t('cmd.selection.move-down'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { dir: { type: 'number' } }, hidden: true },
 
   /* ---- 行内原子 ---- */
-  { name: 'core.editor/insert-page-ref', title: t('cmd.editor.insert-page-ref'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { pageId: { type: 'string' } }, keywords: ['ref', 'link', t('menu.kw.ref'), 'chip'], expose: { http: { description: t('menu.expose.insertPageRef') } } },
+  { name: 'core.editor/insert-page-ref', title: t('cmd.editor.insert-page-ref'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { pageId: { type: 'string' }, anchor: { type: 'string', description: 'display name for this occurrence (explicit user naming; omitted = follow the target name)' } }, keywords: ['ref', 'link', t('menu.kw.ref'), 'chip'], expose: { http: { description: t('menu.expose.insertPageRef') } } },
   // 日期引用：不带 `date` ⇒ 开日历选择器；目标＝那天的 journal 块（物化只发生在日记命令那一处）
   { name: 'core.editor/insert-date-ref', title: t('cmd.editor.insert-date-ref'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { date: { type: 'string' } }, keywords: ['date', 'day', 'journal', t('menu.kw.date')] },
   // `preset` 只是验收/演示用的旁路（`ready` / `missing`）；不传 ⇒ 选一张真图入库

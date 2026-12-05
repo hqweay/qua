@@ -47,6 +47,7 @@ import type { BlockEditor, ViewState } from '../../view/editor/editor.ts'
 import { rootsFor, rootsForMany } from '../commands/roots.ts'
 import { whenDocLoaded } from '../doc-load.ts'
 import { datePicker } from '../../ui/overlay/date-picker.ts'
+import { promptRefName } from './ref-name.ts'
 import type { PageDeps } from '../commands-impl.ts'
 
 export type PagesDeps = {
@@ -873,7 +874,28 @@ export function setupPages(deps: PagesDeps) {
         emptyText: t('ui.refPicker.empty'),
         onPick:
           onPick ??
-          ((row) => {
+          ((row, mods) => {
+            /**
+             * 页行按 `⇧↵` ＝ **插入并命名**：先问这一处显示什么，再带着 anchor 一次插入。
+             * 同一行 `↵` 不变（普通插入），所以常用路径不多一步。
+             */
+            if (mods.shiftKey && row.pick?.kind === 'page') {
+              const pick = row.pick
+              promptRefName(layers, {
+                base: pick.name,
+                anchor: deps.getEd().caretRect(),
+                onAdopt: (anchor) =>
+                  deps.getRegistry().invoke(
+                    'core.editor/insert-page-ref',
+                    { pageId: pick.id, ...(anchor === '' ? {} : { anchor }) },
+                    'menu',
+                    uiCtx(),
+                  ),
+                // 选择器已经关掉；取消命名＝这次不插（与 `@` 第一段的 Esc 同一口径）
+                onCancel: () => {},
+              })
+              return
+            }
             /**
              * 行自带 `command` ＋ `args` 就分发那条命令；没带 `command` 的行
              * （页/标签引用候选）按引用插入这条走。分发而不是在调用方手写插入：

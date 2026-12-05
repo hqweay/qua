@@ -15236,6 +15236,10 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单，锚
       popover: document.querySelectorAll('.popover').length,
       tag: a?.tagName ?? '',
       anchorFor: a instanceof HTMLElement ? (a.dataset.anchorInput ?? '') : '',
+      value: a instanceof HTMLInputElement ? a.value : '',
+      selectedAll:
+        a instanceof HTMLInputElement && a.selectionStart === 0 && a.selectionEnd === a.value.length,
+      shown: window.__qua.atoms().find((x) => x.id === runId)?.label ?? '',
       runId,
     }
   }, setup.runId)
@@ -15243,6 +15247,10 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单，锚
   assert(
     focused.tag === 'INPUT' && focused.anchorFor === focused.runId,
     `焦点应直落锚文本输入框（右键入口少一步点击）：${JSON.stringify(focused)}`,
+  )
+  assert(
+    focused.value === focused.shown && focused.selectedAll,
+    `输入框应预填此刻显示的名字并整段选中（改一个名字不用重打）：${JSON.stringify(focused)}`,
   )
   await page.keyboard.type('右键写的名字')
   await page.keyboard.press('Enter')
@@ -15444,6 +15452,117 @@ await check('T145c 行内原子转文本：引用/行内标签/外链都能取�
 
   await ctx.close()
   return `引用→名字、#提及→#名字、外链→显示文字；外链两键一次写回（旧值预填、右键直落输入框）；实例右键直开记录字段卡`
+})
+
+await check('T145d 插入时命名：@ ⇧↵ 预填当前名并全选；改名 ⇒ 带 anchor 插入；原样 ↵ ⇒ 继续跟随', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+
+  const pg = await page.evaluate(() => window.__qua.pages()[0])
+  const query = pg.title.split(/\s/)[0] || pg.title
+
+  /** 造一个空块、敲 `@查询词`、把活动行移到目标行；返回那一行显示的名字 */
+  const openStage = async () => {
+    const id = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const made = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+      window.__qua.focusBlock(made, 0)
+      return made
+    })
+    await page.waitForTimeout(80)
+    await page.keyboard.type(`@${query}`)
+    await page.waitForTimeout(220)
+    const rows = await layerRows(page)
+    const at = rows.findIndex((r) => r.label.includes(query))
+    assert(at >= 0, `候选里应有那一页：${JSON.stringify(rows.slice(0, 6))}`)
+    for (let i = 0; i < at; i++) await page.keyboard.press('ArrowDown')
+    return { id, row: rows[at] }
+  }
+
+  // ① ⇧↵ ⇒ 命名框：预填普通插入会显示的名字，且整段选中
+  const stage1 = await openStage()
+  await page.keyboard.press('Shift+Enter')
+  await page.waitForTimeout(180)
+  const prompt = await page.evaluate(() => {
+    const input = document.querySelector('.popover [data-name-prompt]')
+    return {
+      has: input !== null,
+      value: input?.value ?? '',
+      focused: document.activeElement === input,
+      selectedAll: input !== null && input.selectionStart === 0 && input.selectionEnd === input.value.length,
+    }
+  })
+  assert(prompt.has && prompt.focused, `⇧↵ 应打开命名框并聚焦：${JSON.stringify(prompt)}`)
+  assert(prompt.value === stage1.row.label, `预填应是普通插入会显示的名字（${stage1.row.label}）：${JSON.stringify(prompt)}`)
+  assert(prompt.selectedAll, `预填名应整段选中：${JSON.stringify(prompt)}`)
+
+  await page.keyboard.type('自定义名')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(220)
+  const named = await page.evaluate((id) => {
+    const ed = window.__qua.__editor
+    const atom = window.__qua.atoms().filter((a) => a.blockId === id).at(-1)
+    const run = ed.store.find(id)?.content.find((r) => r.id === atom?.id)
+    return { atom, anchor: run?.anchor, text: window.__qua.blocks().find((b) => b.id === id)?.text ?? '' }
+  }, stage1.id)
+  assert(named.atom?.target?.id === pg.id, `应插入指向那一页的引用：${JSON.stringify(named)}`)
+  assert(named.anchor === '自定义名', `应把用户打的名字写成 anchor（随插入一笔落下）：${JSON.stringify(named)}`)
+  assert(named.text === '', `触发词应被抹掉：${JSON.stringify(named)}`)
+
+  // ② ⇧↵ 后原样 ↵ ⇒ 不写 anchor（普通插入，继续跟随目标改名）
+  const stage2 = await openStage()
+  await page.keyboard.press('Shift+Enter')
+  await page.waitForTimeout(180)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(220)
+  const plain = await page.evaluate((id) => {
+    const ed = window.__qua.__editor
+    const atom = window.__qua.atoms().filter((a) => a.blockId === id).at(-1)
+    const run = ed.store.find(id)?.content.find((r) => r.id === atom?.id)
+    return { atom, hasAnchor: run !== undefined && 'anchor' in run, text: window.__qua.blocks().find((b) => b.id === id)?.text ?? '' }
+  }, stage2.id)
+  assert(plain.atom?.target?.id === pg.id, `原样 ↵ 也应插入：${JSON.stringify(plain)}`)
+  assert(plain.hasAnchor === false, `原样提交不应写 anchor（否则就不再跟随改名）：${JSON.stringify(plain)}`)
+  assert(plain.text === '', `触发词应被抹掉：${JSON.stringify(plain)}`)
+
+  // ③ ⌘⇧K 那条路：页候选 ⇧↵ 也走同一命名步（命令带 anchor 落在同一枚 run）
+  const stage3 = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const made = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+    window.__qua.focusBlock(made, 0)
+    window.__qua.invoke('core.editor/insert-page-ref')
+    return made
+  })
+  await page.waitForTimeout(220)
+  await page.keyboard.type(query)
+  await page.waitForTimeout(220)
+  const rows3 = await layerRows(page)
+  const at3 = rows3.findIndex((r) => r.label.includes(query) && !r.label.startsWith('#'))
+  assert(at3 >= 0, `⌘⇧K 候选里应有那一页：${JSON.stringify(rows3.slice(0, 6))}`)
+  for (let i = 0; i < at3; i++) await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Shift+Enter')
+  await page.waitForTimeout(180)
+  const prompt3 = await page.evaluate(() => {
+    const input = document.querySelector('.popover [data-name-prompt]')
+    return { has: input !== null, value: input?.value ?? '' }
+  })
+  assert(prompt3.has, `⌘⇧K 的页行 ⇧↵ 也应打开命名框：${JSON.stringify(prompt3)}`)
+  await page.keyboard.type('选择器命名')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(220)
+  const named3 = await page.evaluate((id) => {
+    const ed = window.__qua.__editor
+    const atom = window.__qua.atoms().filter((a) => a.blockId === id).at(-1)
+    const run = ed.store.find(id)?.content.find((r) => r.id === atom?.id)
+    return { atom, anchor: run?.anchor }
+  }, stage3)
+  assert(
+    named3.atom?.target?.id === pg.id && named3.anchor === '选择器命名',
+    `⌘⇧K 命名插入应写 anchor：${JSON.stringify(named3)}`,
+  )
+
+  await ctx.close()
+  return `@ ⇧↵：预填「${stage1.row.label}」并全选；改名 ⇒ anchor=自定义名；原样 ↵ ⇒ 无 anchor；⌘⇧K ⇧↵ ⇒ 同一命名步`
 })
 
 await check('T146 锚文本：目标被删 ⇒ dangling 仍显示 anchor（`anchor ?? label`，不是空白）', async () => {

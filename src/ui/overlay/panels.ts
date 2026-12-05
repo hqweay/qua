@@ -9,7 +9,7 @@
  */
 import { blockLabel, isAssetRef, openActionOf, type Block, type CtxKeys, type FieldRow, type OpenAction } from '../../core/index.ts'
 import type { RunWithId } from '../../core/model/runs.ts'
-import { resolveRef } from '../../core/relations/ref.ts'
+import { resolveRef, anchorWriteOf } from '../../core/relations/ref.ts'
 import { checkExternalUrl, rejectText } from '../../core/relations/link.ts'
 import { markDescriptors, plainText } from '../../core/model/runs.ts'
 import { ALL_COMMANDS } from '../../core/commands/index.ts'
@@ -352,7 +352,11 @@ export interface NamePromptDeps {
   placeholder: string
   submitText: string
   cancelText: string
-  /** 空名**不提交**（提交空名等于「恢复默认名」是另一条语义，由调用方决定要不要给） */
+  /**
+   * 空名**不提交**（提交空名等于「恢复默认名」是另一条语义，由调用方决定要不要给）。
+   * `allowEmpty` 给「留空＝普通插入」那一族（插入引用时命名）：空串本身是合法答案。
+   */
+  allowEmpty?: boolean
   onSubmit: (name: string) => void
   onCancel: () => void
 }
@@ -387,7 +391,7 @@ export function renderNamePrompt(host: HTMLElement, deps: NamePromptDeps): void 
   form.addEventListener('submit', (e) => {
     e.preventDefault()
     const name = input.value.trim()
-    if (name === '') {
+    if (name === '' && deps.allowEmpty !== true) {
       input.focus()
       return
     }
@@ -515,8 +519,10 @@ export function renderAssetSource(host: HTMLElement, deps: AssetSourceDeps): voi
 /**
  * 锚文本那一行：**输入框 ＋ 一句说明**。
  *
- * `placeholder` 给的是目标此刻的名字（现算），不是 run 上的快照——
- * 「留空就显示现算名」这句话要能被看见，否则用户不知道空着意味着什么。
+ * 输入框预填**此刻显示的名字**（`anchor ?? 目标现算名`），和 Finder 重命名一样整段选中：
+ * 「修改」是改这段字，不是从空白重打。原样提交 ⇒ 不写 anchor（继续跟随目标改名，
+ * 判据在 `core/relations/ref.ts` 的 `anchorWriteOf`）；清空 ⇒ 删键、回到跟随。
+ * `placeholder` 给的是同一个名字，清空之后还看得见「空着意味着什么」。
  *
  * 提交时机：回车（表单 submit）与失焦后值变了（change）。改一次是**一轮撤销**，
  * 所以不按每一次键入都写——那样撤销栈会被一次命名填成十几层。
@@ -529,7 +535,7 @@ function anchorRow(a: { id: string; anchor?: string }, resolvedLabel: string, de
   input.className = 'popover-anchor-input ui-field'
   input.dataset.anchorInput = a.id
   input.type = 'text'
-  input.value = a.anchor ?? ''
+  input.value = resolvedLabel
   input.placeholder = resolvedLabel
   input.spellcheck = false
   input.dataset.tip = t('ui.popover.anchorHint')
@@ -541,7 +547,7 @@ function anchorRow(a: { id: string; anchor?: string }, resolvedLabel: string, de
   submit.className = 'ui-btn'
   submit.textContent = t('ui.popover.anchorApply')
   const commit = (): void => {
-    deps.setAnchor(a.id, input.value)
+    deps.setAnchor(a.id, anchorWriteOf(a.anchor, resolvedLabel, input.value))
     // 写回之后把自己的值调成真正的形态（空串 ⇒ 键被删掉，输入框跟着空）
     input.value = input.value.trim()
   }
@@ -831,8 +837,16 @@ export function showAtomPopover(
   /**
    * 等这一帧挂好再聚焦：`openPopover` 里的 render 是同步跑的，但浮层的位置
    * 在 append 之后才由 `placePopover` 写；先焦点后落位会让浏览器按旧位置滚一下。
+   *
+   * 改名入口（`focus: 'anchor'`）顺带**全选**：预填的是现在的名字，用户来这里是为了
+   * 换掉它——直接打字就是替换，要微调按 ←/→。详情入口（`⌥` 点击）不抢焦点、不选。
    */
-  if (opts?.focus) requestAnimationFrame(() => focusEl?.focus())
+  if (opts?.focus) {
+    requestAnimationFrame(() => {
+      focusEl?.focus()
+      if (opts.focus === 'anchor') focusEl?.select()
+    })
+  }
 }
 
 export function openDrawerFor(deps: PanelDeps, kind: PanelKind): void {

@@ -436,7 +436,10 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     }
     const page = app.listPages().find((p) => p.id === pageId)
     if (!page) return false
-    app.ed.insert.insertRef({ to: page.id, label: page.title || t('ui.page.untitled') })
+    // `anchor` 只来自显式命名入口（选择器 ⇧↵）：名字随插入同一笔事务落下，
+    // 不经过「先插再改名」；没给就继续跟随目标改名。
+    const anchor = S(a.anchor).trim()
+    app.ed.insert.insertRef({ to: page.id, label: page.title || t('ui.page.untitled'), ...(anchor === '' ? {} : { anchor }) })
     return true
   },
   /**

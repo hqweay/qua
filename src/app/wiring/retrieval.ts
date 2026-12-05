@@ -7,7 +7,7 @@
  * 编辑器事件表与「关闭所有浮层」要从外面清它——状态只此一份，不许复制成两份。
  * 森林与 registry 都是**现取**的：换库之后这里必须看到新库；装配顺序晚于本片的也照此办理。
  */
-import { paletteRows, rowsFromBindings, type PickMods, type Row } from '../../ui/overlay/layers.ts'
+import { paletteRows, rowsFromBindings, type PickMods, type Row, type RowPick } from '../../ui/overlay/layers.ts'
 import { createTriggers, memberRows, type MemberTagRef, type TriggerDeps } from '../../app/retrieval/triggers.ts'
 import { pagePickerRows } from '../../app/retrieval/mention-rows.ts'
 import { selectionRefRows } from '../../app/retrieval/selection-ref-rows.ts'
@@ -16,6 +16,7 @@ import { type ActsOn, type MenuRequest, type MenuTarget, type Registry } from '.
 import { blockMenuCtxOf, findInForest, inboundRefCount, type ColorAxis, type CtxKeys, type TriggerChar } from '../../core/index.ts'
 import { projectManualAutomations, type AutomationEntry } from '../../core/automation/projection.ts'
 import { Layers } from '../../ui/overlay/layers.ts'
+import { promptRefName } from './ref-name.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { TriggerQuery } from '../../view/editor/editor-events.ts'
 import type { Prefs, Workspace } from '../../core/infra/workspace.ts'
@@ -29,6 +30,12 @@ type TriggerDismissed = Pick<TriggerQuery, 'blockId' | 'ch' | 'from'>
 export interface TriggerState {
   triggerCh: TriggerChar | null
   readonly stageTag: MemberTagRef | null
+  /**
+   * 「插入时命名」那一步开着：编辑器上报的触发一律忽略。
+   * 与 `stageTag` 同一条理由——此刻焦点在浮层，正文不该有输入；不挡的话
+   * 第一段的状态机会把刚关掉的候选面又弹回来（盖住命名框）。
+   */
+  refNameStage: boolean
   lastQuery: string
   /** 最近一次上报的触发（关浮层时要靠它认出「否掉的是哪一次」；词没了 ⇒ null） */
   lastHit: TriggerQuery | null
@@ -166,6 +173,7 @@ export function setupRetrieval(deps: RetrievalDeps) {
   // 会话状态（唯一持有者；外面经 triggerState 读写，不许复制成两份）
   let triggerCh: TriggerChar | null = null
   let stageTag: MemberTagRef | null = null
+  let refNameStage = false
   let lastQuery = ''
   let lastHit: TriggerQuery | null = null
   let dismissed: TriggerDismissed | null = null
@@ -427,6 +435,39 @@ function openMemberStage(tag: MemberTagRef): void {
   })
 }
 
+/** `@` 里能「插入并命名」的行：页与块（标签/新建页各自的身份另有落点） */
+type NamedRefPick = Extract<RowPick, { kind: 'page' } | { kind: 'block' }>
+
+/**
+ * **`@` 选中页/块且按了 ⇧↵：插入前问这一处显示什么**（`ref-name.ts` 的那个面）。
+ *
+ * 名字与插入是**同一笔事务**（`acceptTrigger` 带 `anchor`，与别名点名同一条路）：
+ * 不经过「先插再改」，撤销一次就回到插入前。
+ * 预填＝普通插入会显示的名字；原样提交／留空 ⇒ 不写 anchor（继续跟随目标改名）。
+ * Esc／点外 ⇒ 取消这次插入（`@词` 原样留在正文里，与第一段 Esc 同一口径）。
+ */
+function openRefNameStage(ch: TriggerChar, pick: NamedRefPick): void {
+  const currentAnchor = pick.kind === 'page' ? pick.anchor : undefined
+  refNameStage = true
+  triggerCh = null
+  promptRefName(layers, {
+    base: currentAnchor ?? pick.name,
+    currentAnchor,
+    anchor: getEd().caretRect(),
+    onAdopt: (anchor) => {
+      refNameStage = false
+      getEd().triggers.acceptTrigger({
+        ch,
+        pick: { kind: 'ref', to: pick.id, label: pick.name, ...(anchor === '' ? {} : { anchor }) },
+      })
+    },
+    onCancel: () => {
+      refNameStage = false
+      dismissCurrent()
+    },
+  })
+}
+
 /**
  * **页候选浮层**（「新建页」这个键打开的那一面）：输入即找页，`↵` 落第一行。
  *
@@ -488,6 +529,12 @@ function pickRow(ch: TriggerChar, row: Row, mods: PickMods): void {
   }
 
   if (pick.kind === 'page' || pick.kind === 'block') {
+    // ⇧↵ ＝ 插入并命名：先在光标处问「这一处显示什么」，名字随插入一笔落下。
+    // ↵ 不变（普通插入），所以常用路径不多一步。
+    if (mods.shiftKey) {
+      openRefNameStage(ch, pick)
+      return
+    }
     // 页行被别名点名时带 `anchor`（行显的就是它，落进正文读同一个名字）；
     // 主名与块行（正文命中）不带——引用继续跟随块名，不冻快照。
     getEd().triggers.acceptTrigger({
@@ -764,6 +811,8 @@ function showMenu(req: MenuRequest): void {
     get triggerCh() { return triggerCh },
     set triggerCh(v) { triggerCh = v },
     get stageTag() { return stageTag },
+    get refNameStage() { return refNameStage },
+    set refNameStage(v) { refNameStage = v },
     get lastQuery() { return lastQuery },
     set lastQuery(v) { lastQuery = v },
     get lastHit() { return lastHit },

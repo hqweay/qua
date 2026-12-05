@@ -15,7 +15,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Block } from '../src/core/index.ts'
 import { writeBlockContent } from '../src/core/model/model.ts'
-import { renameAlias, blockLabel, blockSummary, summaryText, copyTextOf, resolveRef, resolveRefs, danglingView } from '../src/core/index.ts'
+import { renameAlias, blockLabel, blockSummary, summaryText, copyTextOf, resolveRef, resolveRefs, danglingView, anchorWriteOf } from '../src/core/index.ts'
 import { displayTextOf } from '../src/core/identity/alias.ts'
 import { journalDateLabel } from '../src/core/identity/journal.ts'
 import { textRuns, type RefRun, type Run } from '../src/core/model/runs.ts'
@@ -416,4 +416,17 @@ test('C2 借色借形同一资格：目标自己的缺席、恰一个有显式�
   const multi = named('mm', '多签', '', { props: { _tags: ['tg', 'tg2'] } })
   const find2 = finder([tag, tag2, multi])
   assert.equal(resolveRef(find2, ref({ to: 'mm' })).color, 'blue')
+})
+
+test('C3 改名输入的原样提交不覆盖：预填名原样回车 ⇒ 继续跟随目标（不写 anchor）', () => {
+  // 没有 anchor：输入框预填的是目标现算名，原样提交 ⇒ 空串（维持「不覆盖」）
+  assert.equal(anchorWriteOf(undefined, '项目计划', '项目计划'), '')
+  // 已有 anchor：此刻显示的就是它，原样提交 ⇒ 原值（写入口判无变化，不产 op）
+  assert.equal(anchorWriteOf('合同第三版', '合同第三版', '合同第三版'), '合同第三版')
+  // 真改了 ⇒ 写用户打的字（两侧空白去掉）
+  assert.equal(anchorWriteOf(undefined, '项目计划', '  这个方案 '), '这个方案')
+  // 清空 ⇒ 删键（回到跟随）
+  assert.equal(anchorWriteOf('合同第三版', '合同第三版', ''), '')
+  // dangling：快照名原样提交同样不覆盖
+  assert.equal(anchorWriteOf(undefined, '旧名字', '旧名字'), '')
 })

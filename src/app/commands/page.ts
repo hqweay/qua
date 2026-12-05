@@ -375,15 +375,20 @@ export function pageCommands(d: PageDeps): Pick<
        *    列表撑爆。引用日期有**专用入口**——斜杠菜单「日期」（日历选择），
        *    那一条负责把「哪天」问清楚。
        */
-      const pageRow = (p: Block): Row => ({
-        id: `pick/${p.id}`,
-        label: d.pageTitle(p).trim() === '' ? t('ui.page.untitled') : d.pageTitle(p),
-        hint: t('ui.refPicker.blocks', { count: count(p) }),
-        icon: d.pageIcon(p),
-        group: 'pick/1',
-        command: 'core.editor/insert-page-ref',
-        args: { pageId: p.id },
-      })
+      const pageRow = (p: Block): Row => {
+        const label = d.pageTitle(p).trim() === '' ? t('ui.page.untitled') : d.pageTitle(p)
+        return {
+          id: `pick/${p.id}`,
+          label,
+          hint: t('ui.refPicker.blocks', { count: count(p) }),
+          icon: d.pageIcon(p),
+          group: 'pick/1',
+          command: 'core.editor/insert-page-ref',
+          args: { pageId: p.id },
+          // ⇧↵ 的「插入并命名」用这一行当标的：`name` 就是普通插入会显示的名字
+          pick: { kind: 'page', id: p.id, name: label },
+        }
+      }
       const tagRow = (tag: Block): Row => ({
         id: `pick/${tag.id}`,
         label: `#${displayNameOf(tag)}`,

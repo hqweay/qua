@@ -722,11 +722,12 @@ export class InsertOps {
    * 在光标处插一枚引用 run（页引用／行内标签共用；标签带 `flavor:'#'`）。
    * 返回 run id。
    *
-   * ⚠️ **不写 `anchor`**：锚文本是用户事后显式改的那一处名字，插入路径
-   *    一律不带它（否则「这一处显示什么」就有了两个书写入口，且其中一个无人负责同步）。
+   * `anchor` **只由显式命名入口给**（按别名点名、插入时用户自己打的名字）：
+   * 那是「用户想让这一处叫什么」，不是插入时刻的静默快照。没给 ⇒ 不写
+   * （继续跟随目标改名；否则「这一处显示什么」会有两个书写入口且无人负责同步）。
    */
-  insertRef(opts: { to: string; label: string; flavor?: '#' }): string | null {
-    return this.insertRun(refRunOf(opts.to, opts.label, opts.flavor))
+  insertRef(opts: { to: string; label: string; flavor?: '#'; anchor?: string }): string | null {
+    return this.insertRun(refRunOf(opts.to, opts.label, opts.flavor, opts.anchor))
   }
 
   /**
@@ -864,11 +865,11 @@ export class InsertOps {
  * 为什么收成一个函数：形状写两遍，`flavor`／`anchor` 这类字段的口径迟早有一处漏掉，
  * 而漏掉的表现是「同一个引用在两处长得不一样」。
  *
- * ⚠️ **不写 `anchor`**：锚文本是用户事后显式改的那一处名字，插入路径一律不带它
- *    （否则「这一处显示什么」就有了两个书写入口，且其中一个无人负责同步）。
+ * `anchor` 只有**显式命名入口**会传（按别名点名、插入时用户自己打的名字）；空串等于没写。
  */
-function refRunOf(to: string, label: string, flavor?: '#'): RefRun {
-  return { id: uuidv7Hex(), t: 'ref', to, ...(flavor ? { flavor } : {}), label }
+function refRunOf(to: string, label: string, flavor?: '#', anchor?: string): RefRun {
+  const text = anchor?.trim() ?? ''
+  return { id: uuidv7Hex(), t: 'ref', to, ...(flavor ? { flavor } : {}), ...(text === '' ? {} : { anchor: text }), label }
 }
 
 /**

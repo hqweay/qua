@@ -1968,6 +1968,9 @@ export const MSG = {
   'ui.popover.anchorApply': '用作显示名',
   'ui.popover.anchorHint': '这一处显示的名字（留空 ⇒ 用目标现在的名字）',
   'ui.popover.anchorNote': '只改这一处显示什么：目标的地址、反链与提及都不变。',
+  /* 插入引用时的命名步（选择器 ⇧↵）：名字随插入一笔落下；原样/留空 ⇒ 跟随目标名 */
+  'ui.refName.title': '显示名',
+  'ui.refName.insert': '插入',
   'ui.popover.refTitle': '行内引用 · {label}',
   'ui.popover.objTitle': '实例：{label}',
   'ui.popover.objNoFields': '这个标签还没有标签属性——去标签页给它的成员加属性。',
