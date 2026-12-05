@@ -68,6 +68,12 @@ export interface Prefs {
    * 存成内容就会跨设备跟着走、还会多一份能分叉的配置。键见 `mountViewKey`。
    */
   mountGroups: Record<string, string>
+  /**
+   * 目录卡各面的排序键（**偏好**，跟库走）：键是 `DirectoryFace`，值是 `name`／`time`。
+   * `default` 不写盘——「没选过」与「选了先序」不是一回事，与 `mountViews` 的 `outline` 同口径。
+   */
+
+  directorySorts: Partial<Record<'page' | 'tag' | 'schema' | 'automation', 'name' | 'time'>>
   /** 三槽的开关与宽度；入口条已作废 */
   dock: DockPrefs
   virtualize: boolean
@@ -260,6 +266,7 @@ export const DEFAULT_PREFS: Prefs = {
   palettePins: [],
   filterPresets: [],
   mountViews: {},
+  directorySorts: {},
   mountGroups: {},
   dock: DEFAULT_DOCK,
   virtualize: false,
@@ -438,6 +445,15 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
       if (typeof k === 'string' && k !== '' && typeof v === 'string' && v !== '') mountGroups[k] = v
     }
   }
+  // 目录卡排序偏好：面是闭集、值只有 name/time（default 不落盘）；坏项丢掉 ⇒ 那一面回先序
+  const directorySorts: NonNullable<Prefs['directorySorts']> = {}
+  const DIRECTORY_FACES = ['page', 'tag', 'schema', 'automation'] as const
+  if (p.directorySorts && typeof p.directorySorts === 'object' && !Array.isArray(p.directorySorts)) {
+    for (const face of DIRECTORY_FACES) {
+      const v = (p.directorySorts as Record<string, unknown>)[face]
+      if (v === 'name' || v === 'time') directorySorts[face] = v
+    }
+  }
 
   // 用户键位覆盖：身份非空、值是键位串或「摘掉」（null）。别的形状丢掉，不猜
   const keyShape = (p: unknown): Record<string, string | null> => {
@@ -530,6 +546,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     // 日记面板的栏：逐项重建（坏项丢掉），与 `_mounts` 共用同一份判据
     journalMounts: canonicalMountEntries(p.journalMounts),
     mountViews,
+    directorySorts,
     mountGroups,
     keys,
     libraryKeys,

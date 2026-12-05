@@ -50,6 +50,10 @@ export interface BelongsTreeDeps {
   refresh: () => void
   /** 把一个块归到另一个块下面（拖入的落点含义；由装配层转成命令） */
   link: (childId: string, parentId: string) => void
+  /** 当前面的排序键（偏好，从 prefs 读；default = 没选过） */
+  sortOf: (face: DirectoryFace) => DirectorySort
+  /** 写排序键偏好（default = 删掉那一格，不写盘） */
+  setSort: (face: DirectoryFace, sort: DirectorySort) => void
   /** 引用解析用（行名现算引用目标的名字）；不给 ⇒ 引用退回快照名 */
   find?: FindBlock
 }
@@ -59,8 +63,7 @@ export class BelongsTree {
   private face: DirectoryFace = 'page'
   /** 面内过滤词（视图状态，切面清空） */
   private query = ''
-  /** 平铺面的显示排序（视图状态，切面回先序） */
-  private sort: DirectorySort = 'default'
+
   /** 输入法组合闸：组合期不过滤，组合结束只发一次 */
   private readonly gate = new QueryGate()
   private readonly deps: BelongsTreeDeps
@@ -69,7 +72,7 @@ export class BelongsTree {
     this.deps = deps
   }
 
-  /** 每次整槽重画都从这里取一张卡：面/过滤词/排序键由实例记住，不随 DOM 重建丢失 */
+  /** 每次整槽重画都从这里取一张卡：面与过滤词在实例里；排序键从 prefs 读（偏好，跟库走） */
   card(): DockCard {
     const body = document.createElement('div')
     body.className = 'belongs-tree'
@@ -102,7 +105,7 @@ export class BelongsTree {
         if (this.face === face) return
         this.face = face
         this.query = ''
-        this.sort = 'default'
+
         this.gate.reset()
         this.deps.refresh()
       })
@@ -134,11 +137,12 @@ export class BelongsTree {
       btn.className = 'belongs-sort-btn'
       btn.dataset.sort = def.key
       btn.textContent = def.label
-      if (def.key === this.sort) btn.dataset.active = '1'
-      btn.setAttribute('aria-pressed', def.key === this.sort ? 'true' : 'false')
+      const active = this.deps.sortOf(this.face)
+      if (def.key === active) btn.dataset.active = '1'
+      btn.setAttribute('aria-pressed', def.key === active ? 'true' : 'false')
       btn.addEventListener('click', () => {
-        if (this.sort === def.key) return
-        this.sort = def.key
+        if (this.deps.sortOf(this.face) === def.key) return
+        this.deps.setSort(this.face, def.key)
         for (const other of sortBar.querySelectorAll('button')) {
           const on = other === btn
           if (on) other.dataset.active = '1'
@@ -165,7 +169,7 @@ export class BelongsTree {
     const visibleRows = (): readonly BelongsRow[] => {
       const all = this.deps.rows(this.face)
       const matched = filterDirectoryRows(all, this.query, this.deps.find)
-      return sortDirectoryRows(matched, this.sort, this.deps.find)
+      return sortDirectoryRows(matched, this.deps.sortOf(this.face), this.deps.find)
     }
 
     // 局部重画列表：过滤/排序都不动输入框与卡壳，焦点留在原处

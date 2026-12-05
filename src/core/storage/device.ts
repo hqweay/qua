@@ -3,7 +3,7 @@
  *
  * 归属判据一句话：**引用块 id 或指涉某个库布局的状态跟着库走；纯外观与设备能力留设备。**
  *
- *   · **跟库走**（dock 整格、折叠表、露面视图 `mountViews`、日记栏 `journalMounts`、
+ *   · **跟库走**（dock 整格、折叠表、露面视图 `mountViews`、目录排序 `directorySorts`、日记栏 `journalMounts`、
  *     面板固定 `palettePins`）：它们的值全是块 id 或「这个库的槽里摆了什么」——留在
  *     设备键上，第二个库一开就会把 A 库的 id 指到 B 库的行上。它们住**库的 `settings`
  *     表**（`LIBRARY_STATE_KEY`，桌面宿主经库面读写；web 宿主是单库演示，没有第二个库，
@@ -54,6 +54,8 @@ export interface LibraryState {
   /** 只收身体那一层（与 `folded` 并列的第二张表） */
   bodyFolded?: FoldState
   mountViews: Prefs['mountViews']
+  /** 目录卡各面的排序键（视图配置，跟库走） */
+  directorySorts: Prefs['directorySorts']
   journalMounts: Prefs['journalMounts']
   /** 命令面板固定（常用）的手动自动化 id；引用库对象，跟库走 */
   palettePins: Prefs['palettePins']
@@ -207,6 +209,7 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
           folded: state.folded,
           bodyFolded: state.bodyFolded,
           mountViews: state.prefs.mountViews,
+          directorySorts: state.prefs.directorySorts,
           journalMounts: state.prefs.journalMounts,
           palettePins: state.prefs.palettePins,
           filterPresets: state.prefs.filterPresets,
@@ -234,6 +237,7 @@ function mergeLibraryState(prefsRaw: Partial<Prefs> | undefined, lib: Partial<Li
       ...(prefsRaw ?? {}),
       dock: lib?.dock as Prefs['dock'] | undefined,
       mountViews: lib?.mountViews as Prefs['mountViews'] | undefined,
+      directorySorts: lib?.directorySorts as Prefs['directorySorts'] | undefined,
       journalMounts: lib?.journalMounts as Prefs['journalMounts'] | undefined,
       palettePins: lib?.palettePins as Prefs['palettePins'] | undefined,
       filterPresets: lib?.filterPresets as Prefs['filterPresets'] | undefined,

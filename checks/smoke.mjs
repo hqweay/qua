@@ -12539,6 +12539,22 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
     `同一键排序应确定性：${JSON.stringify({ after: afterRoots, resorted: resortedRoots })}`,
   )
 
+  // 排序是偏好：切到别的面再回来，页面仍是按名（不再切面重置）
+  const activeSort = () => page.evaluate(() =>
+    document.querySelector('#dock-left .belongs-sort-btn[data-active="1"]')?.dataset.sort ?? '?')
+  await page.locator('#dock-left .belongs-tab[data-face="tag"]').click()
+  await page.waitForTimeout(150)
+  await page.locator('#dock-left .belongs-tab[data-face="page"]').click()
+  await page.waitForTimeout(250)
+  assert(await activeSort() === 'name', `切面回来排序键仍是按名：${await activeSort()}`)
+  const backRoots = (await treeRows()).filter((r) => r.depth === 0).map((r) => r.id)
+  assert(JSON.stringify(backRoots) === JSON.stringify(afterRoots), `切面回来根次序不变：${JSON.stringify(backRoots)}`)
+
+  // 按面各记一份：标签面没选过 ⇒ 先序，不被页面的按名串过去
+  await page.locator('#dock-left .belongs-tab[data-face="tag"]').click()
+  await page.waitForTimeout(200)
+  assert(await activeSort() === 'default', `标签面应是先序（没选过）：${await activeSort()}`)
+
   const lostHeads = await page.evaluate(() =>
     [...document.querySelectorAll('#dock-left .dock-card[data-card-id] .dock-card-head')]
       .filter((h) => {

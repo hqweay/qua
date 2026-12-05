@@ -63,6 +63,7 @@ import { SearchCard } from '../../ui/cards/search-card.ts'
 import { calendarCard } from '../../ui/cards/calendar-card.ts'
 import { BelongsTree, type DirectoryFace } from '../../ui/cards/belongs-tree.ts'
 import type { BelongsRow } from '../../core/relations/hierarchy.ts'
+import type { DirectorySort } from '../../core/views/directory-rows.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { bindDropTarget, setDragCard } from '../../view/dnd.ts'
 import { bindWindowDrop } from '../../ui/dock/dock-windows.ts'
@@ -296,6 +297,13 @@ export function setupDocks(deps: DocksDeps) {
     refresh: () => renderDocks(),
     link: (childId, parentId) => {
       void deps.getRegistry().invoke('core.belongs-to/add', { childId, parentId }, 'dock')
+    },
+    sortOf: (face) => deps.prefs().directorySorts[face] ?? 'default',
+    setSort: (face, sort: DirectorySort) => {
+      const sorts = deps.prefs().directorySorts
+      if (sort === 'default') delete sorts[face]
+      else sorts[face] = sort
+      deps.scheduleDeviceSave()
     },
   })
 
