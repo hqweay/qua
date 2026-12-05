@@ -278,6 +278,7 @@ export const EN3 = {
   'cmd.help.shortcuts': 'Keyboard shortcuts',
   'cmd.debug.dump-model': 'Export current page model as JSON',
   'cmd.diagnostics.copy-report': 'Copy diagnostic report',
+  'cmd.updates.check': 'Check for updates',
   'cmd.dev.load-state': 'Load demo state',
   'cmd.dev.simulate-ime': 'Simulate keypress during IME composition (guard self-check)',
   'cmd.dev.reset-all': 'Back up and rebuild local workspace',

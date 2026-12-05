@@ -810,6 +810,11 @@ export interface App {
     ref: { kind: 'derived' | 'utility'; id: string },
     opts?: { section?: SettingsSection },
   ): boolean
+  /**
+   * 主动检查更新：走壳提供的那一次检查（发现新版本由主进程弹框），web 宿主返回 false。
+   * 命令层只报「查一次」，不自己拿桥、不碰 DOM。
+   */
+  checkUpdates(): boolean
   nextTab(): boolean
   prevTab(): boolean
   /** 退回该容器所在的顶层块（面包屑的「根」） */

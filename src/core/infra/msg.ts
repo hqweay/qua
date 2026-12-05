@@ -1354,6 +1354,7 @@ export const MSG = {
   'cmd.help.shortcuts': '键盘速查',
   'cmd.debug.dump-model': '导出当前页模型 JSON',
   'cmd.diagnostics.copy-report': '复制诊断信息',
+  'cmd.updates.check': '检查更新',
   'cmd.dev.load-state': '载入演示状态',
   'cmd.dev.simulate-ime': '模拟 IME 组合期按键（守卫自检）',
   'cmd.dev.reset-all': '备份并重建本地库',

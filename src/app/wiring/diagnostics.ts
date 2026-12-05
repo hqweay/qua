@@ -120,6 +120,8 @@ export type DiagnosticsDeps = {
   openDrawerFor: (kind: PanelKind) => void
   firstEditableRoot: (first: Block | undefined) => Block | null
   stateMenuBtn: HTMLElement
+  /** 壳有没有更新检查（web 宿主没有 ⇒ 调试菜单不摆这一行） */
+  updatesAvailable: boolean
   /** `ed` 随焦点切换；`ws` 换库整体替换——一律现取 */
   getWs: () => Workspace
   getMainEd: () => BlockEditor
@@ -404,6 +406,16 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
       // 诊断面自己的动作也走同一条命令，不在菜单里再造一次复制逻辑
       { id: 'copy-diagnostics', label: t('cmd.diagnostics.copy-report'), hint: '', icon: 'lucide:clipboard-copy', group: 'dbg/4-diag', command: 'core/diagnostics/copy-report' },
     ]
+      if (deps.updatesAvailable) {
+        rows.push({
+          id: 'check-updates',
+          label: t('cmd.updates.check'),
+          hint: '',
+          icon: 'lucide:refresh-cw',
+          group: 'dbg/4-diag',
+          command: 'core/updates/check',
+        })
+      }
     /**
      * 演示状态那几行**只在测试面存在**：它们换的是整份库（并立刻落盘）。
      * 产品构建里那一行根本没注册，摆出来点下去只会得到「命令未注册」—— 不如不摆。

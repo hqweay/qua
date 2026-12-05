@@ -3456,6 +3456,12 @@ const app: App = {
     }
     return openSurfaceTab(valid)
   },
+  checkUpdates: () => {
+    const bridge = LIBRARY_BRIDGE
+    if (!bridge?.updatesCheck) return false
+    void bridge.updatesCheck()
+    return true
+  },
   newTab: () => newTab(),
   closeTab: (id) => closeTab(id),
   nextTab: () => nextTab(),
@@ -4444,6 +4450,7 @@ diag = setupDiagnostics({
   openDrawerFor: popovers.openDrawerFor,
   firstEditableRoot,
   stateMenuBtn,
+  updatesAvailable: LIBRARY_BRIDGE?.updatesCheck !== undefined,
   getWs: () => ws,
   getMainEd: () => mainEd,
   getEd: () => ed,

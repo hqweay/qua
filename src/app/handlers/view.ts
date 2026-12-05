@@ -50,6 +50,8 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
       isSettingsSection(a.section) ? { section: a.section } : undefined,
     ),
   'core.sync/open': (_a, app) => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'sync' }),
+  // 调试菜单那一行与顶栏红点、设置·关于共用主进程同一次检查
+  'core/updates/check': (_a, app) => app.checkUpdates(),
   /**
    * 移动到…：先选块（光标 / 选区），再弹目标选择器。
    *

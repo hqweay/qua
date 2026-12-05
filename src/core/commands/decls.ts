@@ -364,6 +364,7 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core/help/shortcuts', title: t('cmd.help.shortcuts'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.diag') },
   { name: 'core/debug/dump-model', title: t('cmd.debug.dump-model'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.diag') },
   { name: 'core/diagnostics/copy-report', title: t('cmd.diagnostics.copy-report'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.diag'), keywords: ['diagnostics', 'report', 'log', 'feedback'] },
+  { name: 'core/updates/check', title: t('cmd.updates.check'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.diag'), keywords: ['update', 'release', 'version'] },
 ]
 
 /**
