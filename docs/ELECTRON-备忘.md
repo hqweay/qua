@@ -209,9 +209,9 @@ contenteditable 的原生文本撤销栈——那个栈不懂块结构（拆块�
   npmmirror 302 ⇒ 这台机器此刻只能走镜像。当天靠构建时显式给两个大写 env 过关。
 - 机制（读了 `@electron/get` 5.1.0 与 app-builder-lib 26.15.3 的源码）：两者都只从**环境变量**取镜像，
   认的是同一组名字——`npm_config_electron_*`、`NPM_CONFIG_ELECTRON_*`、`npm_package_config_electron_*`、
-  `ELECTRON_*`，前三个都排在 `ELECTRON_*` 前面。`.npmrc` 的键只在包管理器跑**生命周期脚本**时才会
-  变成 `npm_config_*`，而 `electron@44.9.0` 没有安装脚本，二进制是在 `pnpm dev`／`check:electron`
-  的脚本进程里下载的——pnpm 11 不把 `.npmrc` 的键带进这个环境（实测逐个变量为空），那两行谁也没告诉。
+  `ELECTRON_*`，前三个都排在 `ELECTRON_*` 前面。`.npmrc` 里的自定义键要靠包管理器带进脚本的环境才会被读到，
+  而 pnpm 11.8 谁也不带：依赖的安装脚本、`pnpm run` 的脚本里实测都为空（npm 会带给生命周期脚本，
+  那条惯例是 npm 的）。那两行在这个包管理器下谁也没告诉过。
 - 处理：默认镜像搬进 `package.json` 的 `config`。`pnpm run` 会把它导出成 `npm_package_config_*`，
   两个读取方都认这个通道 ⇒ 开发二进制与打包两条下载路走同一份默认值，不必再手工给 env。
   （`pnpm exec` 不导出它，所以别把下载写进 `exec` 命令；脚本里再起的子进程会继承。）
