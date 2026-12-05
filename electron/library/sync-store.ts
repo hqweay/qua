@@ -27,6 +27,7 @@ import type { CellVersion } from '../../src/core/sync/cells.ts'
 import type { Db } from './sqlite.ts'
 import { DB_TABLES } from '../../src/core/identity/library.ts'
 import { resetDirty } from './dirty.ts'
+import { packId } from '../../src/core/sync/pack.ts'
 
 /**
  * **记下一个收到的包**：它的 `(dev, seq)` → 它的游标向量。
@@ -59,13 +60,13 @@ export function packCtxLookup(db: Db): (dev: string, seq: number) => PackCtx | u
     try {
       const parsed = JSON.parse(r.ctx_json) as unknown
       if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        table.set(`${r.device_id}:${r.seq}`, parsed as PackCtx)
+        table.set(packId({ dev: r.device_id, seq: r.seq }), parsed as PackCtx)
       }
     } catch {
       // 坏行当「没看到」：保守方向（多报冲突，不静默丢）
     }
   }
-  return (dev, seq) => table.get(`${dev}:${seq}`)
+  return (dev, seq) => table.get(packId({ dev, seq }))
 }
 
 /**
@@ -79,7 +80,7 @@ export function packCtxOf(db: Db, pairs: readonly { dev: string; seq: number }[]
   const out: { dev: string; seq: number; ctx: PackCtx }[] = []
   const seen = new Set<string>()
   for (const p of pairs) {
-    const key = `${p.dev}:${p.seq}`
+    const key = packId(p)
     if (p.dev === '' || seen.has(key)) continue
     seen.add(key)
     const row = stmt.get(p.dev, p.seq) as { ctx_json: string } | undefined

@@ -32,7 +32,7 @@ import type { CellValue, CellVersion, Hlc } from './cells.ts'
 import { cellValueHash, parseElemKey } from './cells.ts'
 import { mapBounded, mapBoundedStrict } from './bounded.ts'
 import type { HlcState } from './hlc.ts'
-import { blockIdOf, cellsOfBlock, mergeCtx, PACK_FORMAT, type BlockPlace, type Pack, type PlaceValue } from './pack.ts'
+import { blockIdOf, cellsOfBlock, mergeCtx, packId, PACK_FORMAT, type BlockPlace, type Pack, type PlaceValue } from './pack.ts'
 import { mergeCells, type PackCtx } from './merge.ts'
 import { conflictCellKey, conflictCellOf, entryFrom, entriesOf, isConflictKey, sameValue } from './conflicts.ts'
 import { cellsToOps, type LocalBlock } from './translate.ts'
@@ -1022,9 +1022,9 @@ export class SyncEngine {
     const carriers = new Map<string, { dev: string; seq: number }>()
     for (const c of localCells) {
       if (c.v.hlc.dev === '') continue // ANCIENT：基线格，没有真正的 carrier
-      carriers.set(`${c.v.hlc.dev}:${c.v.seq}`, { dev: c.v.hlc.dev, seq: c.v.seq })
+      carriers.set(packId({ dev: c.v.hlc.dev, seq: c.v.seq }), { dev: c.v.hlc.dev, seq: c.v.seq })
     }
-    for (const c of incoming) carriers.set(`${c.v.hlc.dev}:${c.v.seq}`, { dev: c.v.hlc.dev, seq: c.v.seq })
+    for (const c of incoming) carriers.set(packId({ dev: c.v.hlc.dev, seq: c.v.seq }), { dev: c.v.hlc.dev, seq: c.v.seq })
     // 这一包自己与本轮已应用的包已经有 cur，不必再问簿记
     const asked = [...carriers.values()].filter(
       (p) =>
@@ -1043,7 +1043,7 @@ export class SyncEngine {
     const ctxOf = (dev: string, seq: number): PackCtx | undefined => {
       if (dev === pack.dev && seq === pack.seq) return pack.cur
       const applied = this.delta.packs.find((p) => p.dev === dev && p.seq === seq)
-      return applied ? applied.cur : ctxs.get(`${dev}:${seq}`)
+      return applied ? applied.cur : ctxs.get(packId({ dev, seq }))
     }
 
     const merged = mergeCells(localCells, incoming, ctxOf)
@@ -1492,12 +1492,7 @@ export class SyncEngine {
   async snapshots(): Promise<SnapshotInfo[]> {
     const out: SnapshotInfo[] = []
     for (const name of await this.store.list('snapshots/')) {
-      const parsed = parseManifestName(name)
-      if (!parsed) continue
-      const bytes = await this.store.get(name)
-      if (!bytes) continue
-      const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, parsed.dev, parsed.seq)
-      const m = plain ? parseManifest(plain) : null
+      const m = await this.manifestAt(name)
       if (!m) continue
       out.push({
         name,
@@ -1531,15 +1526,7 @@ export class SyncEngine {
 
   /** 本设备上一份 v2 manifest（增量快照的复用基；没有 ⇒ 全量） */
   private async previousManifest(): Promise<SnapshotManifest | null> {
-    // 名字零填充：本设备前缀下字典序**最后**的那个就是最新 seq，只需读这一份 manifest
-    const names = (await this.store.list(`snapshots/${this.opts.dev}/`)).filter((n) => parseManifestName(n) !== null)
-    const name = names[names.length - 1]
-    if (name === undefined) return null
-    const parsed = parseManifestName(name)!
-    const bytes = await this.store.get(name)
-    if (!bytes) return null
-    const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, parsed.dev, parsed.seq)
-    return plain ? parseManifest(plain) : null
+    return this.latestIn(`snapshots/${this.opts.dev}/`)
   }
 
   /** 读一份 manifest（名字已校验）；不存在／解不开 ⇒ `null` */
@@ -1553,6 +1540,19 @@ export class SyncEngine {
   }
 
   /**
+   * **某个前缀下最新的一份 manifest**。
+   *
+   * 名字是 `snapshots/<dev>/<seq 零填充>/manifest`：字典序最后＝最新 seq。
+   * 只读这一份，不读全部历史——快照多了不该让冷启动或增量快照变慢。
+   */
+  private async latestIn(prefix: string): Promise<SnapshotManifest | null> {
+    const names = (await this.store.list(prefix)).filter((n) => parseManifestName(n) !== null)
+    const name = names[names.length - 1]
+    if (name === undefined) return null
+    return this.manifestAt(name)
+  }
+
+  /**
    * **每台设备的最新 manifest**（冷启动按 `at` 挑最新的那份）。
    *
    * 一台设备的历史是 `snapshots/<dev>/<seq>/manifest`，字典序最后＝最新 seq；
@@ -1561,10 +1561,7 @@ export class SyncEngine {
   private async latestManifests(): Promise<SnapshotManifest[]> {
     const out: SnapshotManifest[] = []
     for (const prefix of await this.store.listPrefixes('snapshots/')) {
-      const names = (await this.store.list(prefix)).filter((n) => parseManifestName(n) !== null)
-      const name = names[names.length - 1]
-      if (name === undefined) continue
-      const m = await this.manifestAt(name)
+      const m = await this.latestIn(prefix)
       if (m) out.push(m)
     }
     return out
@@ -1764,12 +1761,7 @@ export class SyncEngine {
       segments: string[]
     }[] = []
     for (const name of await this.store.list('snapshots/')) {
-      const p = parseManifestName(name)
-      if (p === null) continue
-      const bytes = await this.store.get(name)
-      if (!bytes) continue
-      const plain = await this.sealer.openUnique('snapshot', this.opts.epoch, bytes, p.dev, p.seq)
-      const m = plain ? parseManifest(plain) : null
+      const m = await this.manifestAt(name)
       if (!m) continue
       const segments: string[] = []
       for (const root of m.roots) for (const seg of root.p) segments.push(seg.n)
@@ -1785,8 +1777,8 @@ export class SyncEngine {
 
     // ② 截断：覆盖证据只取留下来的、且过宽限期的快照
     const snap = await this.bookSnapshot()
-    const keepPacks = new Set(snap.purgePacks().map((p) => `${p.dev}:${p.seq}`))
-    for (const m of kept) for (const k of m.purgePacks) keepPacks.add(`${k.dev}:${k.seq}`)
+    const keepPacks = new Set(snap.purgePacks().map(packId))
+    for (const m of kept) for (const k of m.purgePacks) keepPacks.add(packId(k))
     const aged = kept.filter((m) =>
       snapshotAged({ dev: m.dev, seq: m.seq, cur: m.cur, at: m.at }, { now, graceMs: opts.graceMs }),
     )
@@ -1801,7 +1793,7 @@ export class SyncEngine {
         const names = await this.store.list(prefix)
         const doomed = names.filter((n) => {
           const p = parsePackName(n)
-          return p !== null && p.dev === dev && p.seq <= cur && !keepPacks.has(`${p.dev}:${p.seq}`)
+          return p !== null && p.dev === dev && p.seq <= cur && !keepPacks.has(packId(p))
         })
         for (let i = 0; i < doomed.length; i += DELETE_BATCH) {
           const batch = doomed.slice(i, i + DELETE_BATCH)

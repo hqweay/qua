@@ -283,7 +283,7 @@ export function createIpcBookkeeping(bridge: SyncBridge): SyncBookkeeping {
         for (const [dev, seq] of Object.entries(ctx as Record<string, unknown>)) {
           if (typeof seq === 'number') bag[dev] = seq
         }
-        out.set(`${o.dev}:${o.seq}`, bag)
+        out.set(`${String(o.dev)}:${String(o.seq)}`, bag)
       }
       return out
     },
