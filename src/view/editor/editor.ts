@@ -2938,6 +2938,58 @@ export class BlockEditor {
    *    记快照会让 `⌘Z` 把折叠撤回去 —— 用户想撤销的是刚才那几个字，不是「我折了一行」。
    *    代价明写：展开/收起之后按 `⌘Z` 撤的是**上一次内容改动**（与折叠无关）。
    */
+  /**
+   * **折叠之后，光标不能留在被藏起来的行里。**
+   *
+   * 折叠改变可见行集合 ⇒ 光标所在那一行可能整行卸下。那一刻模型选区还指着它，
+   * 而 DOM 选区被浏览器丢到容器上：插入点既不在任何 `.tx` 里，`reclaimCaret`
+   * 也收不回来（目标行已经没有 DOM 可以放）——界面露出一条不属于任何块的竖线，
+   * 接着打字既进不了模型也进不了 DOM。
+   * 判据只看模型：`rowOf(aBlock)` 没了就是藏起来了（折叠位已改，缓存按
+   * `doc.folded` 的新身份换代）。
+   */
+  private caretLostByFold(): boolean {
+    const s = this.sel
+    return Boolean(s && !this.rowOf(s.aBlock))
+  }
+
+  /**
+   * 把光标落到折叠后这一屏还看得见、落得进去的地方：
+   * **折叠块自己 → 向后 → 向前**，取最近的可写行。
+   *
+   * 折叠块排第一，因为它是用户刚点的那一行（视线在那儿，接着写就从那儿起）；
+   * 向下找到的行落行首、向上找到的落行尾，都是「朝折叠处继续」的一端。
+   * 一屏再没有可写行（整篇日记被收起来）⇒ 光标不存在：
+   * 落一个不属于任何块的位置比没有光标更糟（它会在任意位置画出竖线、吞掉输入）。
+   */
+  private settleCaretAfterFold(foldId: string): void {
+    const rows = this.rows()
+    const at = rows.findIndex((r) => r.block.id === foldId)
+    const writable = (id: string): boolean => {
+      const tx = this.txEl(id)
+      return Boolean(tx && !tx.closest('[data-readonly]'))
+    }
+    const land = (i: number): boolean => {
+      const id = rows[i]!.block.id
+      if (!writable(id)) return false
+      const b = this.store.find(id)
+      this.placeCaret(id, i > at ? 0 : b ? plainLen(b.content) : 0)
+      this.events.selChange?.()
+      return true
+    }
+    if (at >= 0) {
+      if (land(at)) return
+      for (let d = 1; d < rows.length; d++) {
+        if (at + d < rows.length && land(at + d)) return
+        if (at - d >= 0 && land(at - d)) return
+      }
+    }
+    this.sel = null
+    document.getSelection()?.removeAllRanges()
+    this.markCaret()
+    this.events.selChange?.()
+  }
+
   toggleCollapse(id: string): void {
     const loc = locate(this.doc, id)
     if (!loc) return
@@ -2948,6 +3000,13 @@ export class BlockEditor {
     const bodyOnly = !hasLiveChildren(loc.block)
     if (bodyOnly && !this.bodyFoldable(loc.block)) return
     if (!toggleCollapsed(this.doc, id)) return
+    /**
+     * 折叠是编辑边界：点的是 `contenteditable=false` 的线/三角，不派发 `focusout`，
+     * 当前行的正文改动必须在这里交出去（与块标/原子/面包屑同一条纪律）。
+     */
+    this.commitLeavingLine()
+    /** 折之前先记：折完 `rowOf(光标行)` 没了 ＝ 这一次折叠把它藏起来了 */
+    const lostCaret = this.caretLostByFold()
     /**
      * 身体折起来**不重排整屏**：只改这一行的折叠标记与身体的 `data-folded`。
      * 重排会重建 ViewHost（冻结结果与滚动位置都丢），而折一下并没有改变可见行集合。
@@ -2982,6 +3041,8 @@ export class BlockEditor {
       return
     }
     this.renderAll()
+    this.bsel.pruneToVisible()
+    if (lostCaret) this.settleCaretAfterFold(id)
     this.emitChange('view')
   }
 
@@ -3076,7 +3137,15 @@ export class BlockEditor {
       return
     }
     if (toggleChildrenCollapsed(this.doc, id) === null) return
+    /**
+     * 与 `toggleCollapse` 同一条编辑边界与同一个回收判据：这一下折的是 `id` 的
+     * 直接子块，光标可能正住在其中一棵子树里。
+     */
+    this.commitLeavingLine()
+    const lostCaret = this.caretLostByFold()
     this.renderAll()
+    this.bsel.pruneToVisible()
+    if (lostCaret) this.settleCaretAfterFold(id)
     this.emitChange('view')
   }
 

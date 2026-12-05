@@ -216,6 +216,28 @@ export class BlockSelection {
     this.ed.events.selChange?.()
   }
 
+  /**
+   * **可见行集合变了之后把选区收窄到还看得见的行**（折叠就是这种变化）。
+   *
+   * 块选区的契约是「**这一屏看得见的行**的区间」：折叠把它选中的行整行卸下之后，
+   * 选区若照旧保留那些 id，用户看不见任何高亮，却会在按删除时把看不见的块一起删掉
+   * ——爆炸半径与画面不一致。这里只裁剪、不改变锚（锚还在就留着，没了取首个幸存者）。
+   *
+   * 全部被藏起来 ⇒ 选区清空（没有「看得见」的区间可言）。
+   * @returns 是否真的改过（调用方据此决定要不要重画）
+   */
+  pruneToVisible(): boolean {
+    const sel = this.blockSel
+    if (!sel) return false
+    const visible = new Set(this.visibleIds())
+    const ids = sel.ids.filter((id) => visible.has(id))
+    if (ids.length === sel.ids.length) return false
+    this.blockSel = ids.length === 0 ? null : { ids, anchor: visible.has(sel.anchor) ? sel.anchor : ids[0]! }
+    this.paintBlockSel()
+    this.ed.events.selChange?.()
+    return true
+  }
+
   /** 由显式 id 建块选区：岛界交回外层时用，判据与键盘/拖选同一份可见行集合 */
   selectIds(ids: readonly string[], anchor?: string): boolean {
     const visible = new Set(this.visibleIds())
