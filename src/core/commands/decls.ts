@@ -100,6 +100,8 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.editor/atom-to-text', title: t('cmd.editor.atom-to-text'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' } }, keywords: ['unlink', 'text', t('menu.kw.ref')], hidden: true },
   { name: 'core.editor/atom-to-text-alias', title: t('cmd.editor.atom-to-text-alias'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' } }, keywords: ['unlink', 'text', 'alias', 'marker', t('menu.kw.ref')], hidden: true },
   { name: 'core.editor/copy-atom-ref', title: t('cmd.editor.copy-atom-ref'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' } }, keywords: ['copy', 'ref', 'alias', t('menu.kw.ref')], hidden: true },
+  { name: 'core.editor/apply-ref-children', title: t('cmd.editor.apply-ref-children'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' }, mode: { type: 'string', enum: ['text', 'ref'] } }, keywords: ['ref', 'children', 'copy'], hidden: true },
+  { name: 'core.editor/swap-ref-host', title: t('cmd.editor.swap-ref-host'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' }, mode: { type: 'string', enum: ['row', 'subtree'] } }, keywords: ['ref', 'swap', 'move'], hidden: true },
 
   /* ---- 行内格式（run 上的属性） ---- */
   { name: 'core.anno/toggle-bold', title: t('cmd.anno.toggle-bold'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.format'), keywords: ['bold', 'strong', 'b'] },

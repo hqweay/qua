@@ -573,6 +573,12 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     app.copyFlavors({ text, html: buildCopyHtml(text, ref), clip: ref }, t('ui.toast.refCopied'))
     return true
   },
+  /** 应用子块：把目标子块复制到宿主下（`text` 快照递归 / `ref` 直接子块引用） */
+  'core.editor/apply-ref-children': (a, app) =>
+    app.ed.insert.applyRefChildren(S(a.atomId), S(a.mode) === 'ref' ? 'ref' : 'text'),
+  /** 与原块交换：只换两行（子块留原位）/ 连同子树 */
+  'core.editor/swap-ref-host': (a, app) =>
+    app.ed.insert.swapRefHost(S(a.atomId), S(a.mode) === 'subtree' ? 'subtree' : 'row'),
 
   /**
    * 打开一枚外链：`atomId` ⇒ 去正文里读它**此刻**的 url（run 是唯一事实源，

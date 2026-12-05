@@ -31,6 +31,9 @@ import {
   writeBlockContent,
   uuidv7Hex,
   blockLabel,
+  copyTextOf,
+  canRewriteContent,
+  liveChildren,
   resolveRef,
   REF_MARKER,
   dropInsertSite,
@@ -758,6 +761,98 @@ export class InsertOps {
     const next = hit.block.content.flatMap((r) => (r.t !== 'text' && r.id === runId ? [text, marker] : [r]))
     this.ed.beginUndoEntry()
     this.ed.commitContent(hit.block.id, next, 'other')
+    return true
+  }
+
+  /**
+   * **应用子块**：把引用目标的子块**复制**到宿主块下（最前面，挨着这一行）。
+   *
+   * 两档：
+   *   · `ref` —— 每个直接子块造一枚**引用块**（指针：源改它跟）；
+   *   · `text` —— 每个子块造一个**文本块**，并**递归**它的活子块（快照：源改它不跟）。
+   *     文本取这一行的可读投影（引用读成名字），空行退回显示名；代码/查询的**身体**
+   *     不是这一行的字，不搬。
+   *
+   * 源块不动（这是复制，不是移动）；整批一笔事务、一次撤销；新块统一落在
+   * `children[0..]`，原有的子块让到后面。
+   */
+  applyRefChildren(atomId: string, mode: 'text' | 'ref'): boolean {
+    const hit = this.ed.findRun(atomId)
+    if (!hit || hit.run.t !== 'ref' || hit.run.flavor === '#' || !hit.run.to) return false
+    const host = hit.block
+    if (!canRewriteContent(host)) return false
+    const target = this.ed.store.find(hit.run.to)
+    if (!target || target.id === host.id) return false
+    const kids = liveChildren(target)
+    if (kids.length === 0) return false
+    const find = (id: string) => this.ed.store.find(id)
+    const textOf = (b: Block): string => {
+      const line = copyTextOf(b.content, find)
+      return line !== '' ? line : blockLabel(b, find)
+    }
+    const buildText = (b: Block): Block => {
+      const made = mkBlock(textOf(b))
+      made.children = liveChildren(b).map(buildText)
+      return made
+    }
+    const made = mode === 'ref'
+      ? kids.map((k) => mkBlock([refRunOf(k.id, blockLabel(k, find))]))
+      : kids.map(buildText)
+    this.ed.beginUndoEntry()
+    const ok = this.ed.write((tx) => {
+      made.forEach((b, i) => tx.insert(b, host.id, i))
+      return true
+    })
+    if (!ok) {
+      this.ed.abortUndoEntry()
+      return false
+    }
+    this.ed.structTail(null, [host.id, ...made.map((b) => b.id)])
+    return true
+  }
+
+  /**
+   * **与原块交换**：把「带着这枚引用的这一行（宿主块）」和引用目标交换位置。
+   *
+   *   · `row`  —— 只换两行；双方的**直接子块留在原位**，改认新来的父
+   *               （`h*` 留在宿主的老位置、归目标；`s*` 留在目标的老位置、归宿主）。
+   *   · `subtree` —— 整棵子树一起换（子块跟着自己的父走）。
+   *
+   * 守卫（菜单与命令各判一次，命令面对 HTTP/自动化也安全）：宿主与目标都在**当前文档**、
+   * 都有父（不换段根）、都是可写内容块（页/日记/标签这类身份块的正文是名字，不能当货物搬）、
+   * 互不为祖先、不是同一块。引用 run 留在宿主里，交换后仍指向目标（目标已到宿主的老位置）。
+   */
+  swapRefHost(atomId: string, mode: 'row' | 'subtree'): boolean {
+    const hit = this.ed.findRun(atomId)
+    if (!hit || hit.run.t !== 'ref' || hit.run.flavor === '#' || !hit.run.to) return false
+    const host = hit.block
+    const target = this.ed.store.find(hit.run.to)
+    if (!target || target.id === host.id) return false
+    if (!canRewriteContent(host) || !canRewriteContent(target)) return false
+    const doc = this.ed.doc
+    const hLoc = locate(doc, host.id)
+    const sLoc = locate(doc, target.id)
+    if (!hLoc?.parent || !sLoc?.parent) return false
+    if (hasDescendant(doc, host.id, target.id) || hasDescendant(doc, target.id, host.id)) return false
+    const hKids = liveChildren(host)
+    const sKids = liveChildren(target)
+    this.ed.beginUndoEntry()
+    const ok = this.ed.write((tx) => {
+      tx.move(target.id, hLoc.parent!.id, hLoc.index)
+      tx.move(host.id, sLoc.parent!.id, sLoc.index)
+      if (mode === 'row') {
+        // 子块留在原位：把双方的直接子块交给新来的父（各自的子树跟着子块走）
+        hKids.forEach((k, i) => tx.move(k.id, target.id, i))
+        sKids.forEach((k, i) => tx.move(k.id, host.id, i))
+      }
+      return true
+    })
+    if (!ok) {
+      this.ed.abortUndoEntry()
+      return false
+    }
+    const off = this.ed.sel?.aBlock === host.id ? (this.ed.sel?.aOff ?? 0) : 0
+    this.ed.structTail({ id: host.id, off }, [host.id, target.id, ...hKids.map((k) => k.id), ...sKids.map((k) => k.id)])
     return true
   }
 

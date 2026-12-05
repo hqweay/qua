@@ -15904,7 +15904,7 @@ await check('T145e 文本 + 标记：引用 ⇒ 目标文本 + * 标记，一笔
   return `引用 → 目标文本（${setup.label}）+ * 标记；一次撤销回到原引用`
 })
 
-await check('T145f 复制这处引用：文本是眼前的名字；载荷保留目标+显示名，贴回来还是这一处', async () => {
+await check('T145i 复制这处引用：文本是眼前的名字；载荷保留目标+显示名，贴回来还是这一处', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base.replace(/\/$/, '') })
@@ -15930,7 +15930,7 @@ await check('T145f 复制这处引用：文本是眼前的名字；载荷保留�
   const shown = await page.evaluate((id) => window.__qua.atoms().find((a) => a.id === id)?.label ?? '', setup.runId)
   assert(plainText === shown, `普通引用复制眼前的名字：${JSON.stringify(plainText)} ≠ ${shown}`)
 
-  // 走菜单「替换为… → 标记 *」：一键标记（Roam 的 Alias 同款），不是命令面
+  // 走菜单「替换为… → 标记 *」：一键标记（显示名落 *，即按目标现算名显示），不是命令面
   await page.evaluate((runId) => {
     const el = document.querySelector(`#editor [data-atom-id="${runId}"]`)
     el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
@@ -15975,6 +15975,222 @@ await check('T145f 复制这处引用：文本是眼前的名字；载荷保留�
 
   await ctx.close()
   return `复制这处引用：文本=眼前名字，载荷带 anchor；贴回来还是同一处`
+})
+
+await check('T145g 应用子块：作为引用/文本（递归孙块）落在宿主最前；源不动；一步撤销；无子块禁用', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const setup = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const root = window.__qua.blocks()[0].id
+    const host = ed.insert.insertBlockAfter(root, '宿主')
+    const target = ed.insert.insertBlockAfter(host, '源')
+    const c1 = ed.insert.insertChild(target)
+    ed.editBlock(c1, 0, 0, '子一')
+    const c2 = ed.insert.insertBlockAfter(c1, '子二')
+    const c2a = ed.insert.insertChild(c2)
+    ed.editBlock(c2a, 0, 0, '孙')
+    window.__qua.focusBlock(host, 0)
+    ed.insert.insertRef({ to: target, label: '源' })
+    const atom = window.__qua.atoms().filter((a) => a.blockId === host).at(-1)
+    return { root, host, target, runId: atom?.id ?? '', c1, c2, c2a }
+  })
+  assert(setup.runId, '前置：宿主里应插入引用')
+  await page.waitForTimeout(120)
+
+  const openAtomMenu = async () => {
+    await page.evaluate((runId) => {
+      const el = document.querySelector(`#editor [data-atom-id="${runId}"]`)
+      el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
+    }, setup.runId)
+    await page.waitForTimeout(180)
+  }
+  const pickRow = async (id) => {
+    await page.evaluate((rid) => {
+      const row = document.querySelector(`.layer-item[data-id="${rid}"]`)
+      row?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    }, id)
+    await page.waitForTimeout(220)
+  }
+  const hostKidIds = () =>
+    page.evaluate((hid) => window.__qua.__editor.store.find(hid)?.children.map((b) => b.id) ?? [], setup.host)
+
+  await openAtomMenu()
+  await pickRow('atom/apply')
+  await pickRow('atom/apply-ref')
+  const refKids = await page.evaluate((hid) => {
+    const kids = window.__qua.__editor.store.find(hid)?.children ?? []
+    return kids.map((b) => ({ t: b.content[0]?.t, to: b.content[0]?.to }))
+  }, setup.host)
+  assert(
+    refKids.length === 2 &&
+      refKids[0]?.t === 'ref' &&
+      refKids[0]?.to === setup.c1 &&
+      refKids[1]?.t === 'ref' &&
+      refKids[1]?.to === setup.c2,
+    `作为引用：宿主最前应是两枚指向源子块的引用：${JSON.stringify(refKids)}`,
+  )
+  const src = await page.evaluate((tid) => window.__qua.__editor.store.find(tid)?.children.map((b) => b.id) ?? [], setup.target)
+  assert(JSON.stringify(src) === JSON.stringify([setup.c1, setup.c2]), `源子块不动（复制不是移动）：${JSON.stringify(src)}`)
+  await page.evaluate(() => window.__qua.__editor.undoStep())
+  await page.waitForTimeout(150)
+  assert((await hostKidIds()).length === 0, '一次撤销应收回这批子块')
+
+  await openAtomMenu()
+  await pickRow('atom/apply')
+  await pickRow('atom/apply-text')
+  const textKids = await page.evaluate((hid) => {
+    const kids = window.__qua.__editor.store.find(hid)?.children ?? []
+    return kids.map((b) => ({ v: b.content[0]?.v ?? '', kids: b.children.map((k) => k.content[0]?.v ?? '') }))
+  }, setup.host)
+  assert(
+    textKids.length === 2 && textKids[0]?.v === '子一' && textKids[1]?.v === '子二',
+    `作为文本：宿主最前应是两行文本：${JSON.stringify(textKids)}`,
+  )
+  assert(JSON.stringify(textKids[1]?.kids) === JSON.stringify(['孙']), `作为文本应递归孙块：${JSON.stringify(textKids)}`)
+  await page.evaluate(() => window.__qua.__editor.undoStep())
+  await page.waitForTimeout(150)
+
+  const empty = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const root = window.__qua.blocks()[0].id
+    const host2 = ed.insert.insertBlockAfter(root, '空宿主')
+    const target2 = ed.insert.insertBlockAfter(host2, '无子块源')
+    window.__qua.focusBlock(host2, 0)
+    ed.insert.insertRef({ to: target2, label: '无子块源' })
+    const atom = window.__qua.atoms().filter((a) => a.blockId === host2).at(-1)
+    return { host2, target2, runId: atom?.id ?? '' }
+  })
+  assert(empty.runId, '前置：空宿主里应插入引用')
+  await page.waitForTimeout(120)
+  await page.evaluate((runId) => {
+    const el = document.querySelector(`#editor [data-atom-id="${runId}"]`)
+    el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
+  }, empty.runId)
+  await page.waitForTimeout(180)
+  const applyRow = await page.evaluate(() => {
+    const row = document.querySelector('.layer-item[data-id="atom/apply"]')
+    return { found: row !== null, disabled: row?.disabled === true, hint: row?.querySelector('.layer-hint')?.textContent ?? '' }
+  })
+  assert(applyRow.found && applyRow.disabled, `源无子块时「应用子块」应禁用：${JSON.stringify(applyRow)}`)
+  assert(applyRow.hint.includes('没有子块'), `禁用行应说明原因：${JSON.stringify(applyRow)}`)
+  await pickRow('atom/apply')
+  assert((await page.locator('.layer').count()) === 1, '禁用行不应开子菜单')
+
+  await ctx.close()
+  return `应用子块：引用/文本（递归孙块）落在宿主最前；源不动；一步撤销；无子块禁用`
+})
+
+await check('T145h 与原块交换：只换这一行（子块留原位）/ 连同子块；引用仍指向目标；一步撤销', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const setup = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const root = window.__qua.blocks()[0].id
+    const host = ed.insert.insertBlockAfter(root, '宿主')
+    const target = ed.insert.insertBlockAfter(host, '源')
+    const h1 = ed.insert.insertChild(host)
+    ed.editBlock(h1, 0, 0, '宿子')
+    const s1 = ed.insert.insertChild(target)
+    ed.editBlock(s1, 0, 0, '源子一')
+    const s2 = ed.insert.insertBlockAfter(s1, '源子二')
+    window.__qua.focusBlock(host, 2)
+    ed.insert.insertRef({ to: target, label: '源' })
+    const atom = window.__qua.atoms().filter((a) => a.blockId === host).at(-1)
+    const rootKids = ed.store.find(root).children.map((b) => b.id)
+    return {
+      root,
+      host,
+      target,
+      h1,
+      s1,
+      s2,
+      runId: atom?.id ?? '',
+      hostIdx: rootKids.indexOf(host),
+      targetIdx: rootKids.indexOf(target),
+    }
+  })
+  assert(setup.runId && setup.hostIdx >= 0 && setup.targetIdx >= 0, `前置：宿主/源应在同一父下：${JSON.stringify(setup)}`)
+  await page.waitForTimeout(120)
+
+  const openAtomMenu = async () => {
+    await page.evaluate((runId) => {
+      const el = document.querySelector(`#editor [data-atom-id="${runId}"]`)
+      el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
+    }, setup.runId)
+    await page.waitForTimeout(180)
+  }
+  const pickRow = async (id) => {
+    await page.evaluate((rid) => {
+      const row = document.querySelector(`.layer-item[data-id="${rid}"]`)
+      row?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    }, id)
+    await page.waitForTimeout(220)
+  }
+  const order = () =>
+    page.evaluate((root) => window.__qua.__editor.store.find(root)?.children.map((b) => b.id) ?? [], setup.root)
+  const kidsOf = (id) =>
+    page.evaluate((bid) => window.__qua.__editor.store.find(bid)?.children.map((b) => b.id) ?? [], id)
+  const refTo = () =>
+    page.evaluate((runId) => {
+      const atom = window.__qua.atoms().find((a) => a.id === runId)
+      const host = atom ? window.__qua.__editor.store.find(atom.blockId) : undefined
+      return host?.content.find((r) => r.id === runId)?.to ?? ''
+    }, setup.runId)
+
+  // 只换这一行：两行互换；子块留在原位、改认新来的父
+  await openAtomMenu()
+  await pickRow('atom/swap')
+  await pickRow('atom/swap-row')
+  const only = await order()
+  assert(
+    only[setup.hostIdx] === setup.target && only[setup.targetIdx] === setup.host,
+    `只换行：两行位置互换：${JSON.stringify(only)}`,
+  )
+  assert(
+    JSON.stringify(await kidsOf(setup.host)) === JSON.stringify([setup.s1, setup.s2]),
+    `只换行：宿主承接源子块（子块不跟着走）：${JSON.stringify(await kidsOf(setup.host))}`,
+  )
+  assert(
+    JSON.stringify(await kidsOf(setup.target)) === JSON.stringify([setup.h1]),
+    `只换行：源承接宿主子块（子块留在原位）：${JSON.stringify(await kidsOf(setup.target))}`,
+  )
+  assert((await refTo()) === setup.target, `引用仍指向目标（目标已到宿主老位置）：${await refTo()}`)
+  await page.evaluate(() => window.__qua.__editor.undoStep())
+  await page.waitForTimeout(150)
+  const back = await order()
+  assert(
+    back[setup.hostIdx] === setup.host && back[setup.targetIdx] === setup.target,
+    `撤销应回到原序：${JSON.stringify({ host: setup.host, target: setup.target, hostIdx: setup.hostIdx, targetIdx: setup.targetIdx, back })}`,
+  )
+
+  // 连同子块：子树跟着行走
+  await openAtomMenu()
+  await pickRow('atom/swap')
+  await pickRow('atom/swap-subtree')
+  const along = await order()
+  assert(
+    along[setup.hostIdx] === setup.target && along[setup.targetIdx] === setup.host,
+    `连同子块：两行位置互换：${JSON.stringify(along)}`,
+  )
+  assert(
+    JSON.stringify(await kidsOf(setup.host)) === JSON.stringify([setup.h1]),
+    `连同子块：宿主的子块跟着宿主走：${JSON.stringify(await kidsOf(setup.host))}`,
+  )
+  assert(
+    JSON.stringify(await kidsOf(setup.target)) === JSON.stringify([setup.s1, setup.s2]),
+    `连同子块：源的子块跟着源走：${JSON.stringify(await kidsOf(setup.target))}`,
+  )
+  await page.evaluate(() => window.__qua.__editor.undoStep())
+  await page.waitForTimeout(150)
+  const alongBack = await order()
+  assert(
+    alongBack[setup.hostIdx] === setup.host && alongBack[setup.targetIdx] === setup.target,
+    `连同子块：撤销应回到原序：${JSON.stringify(alongBack)}`,
+  )
+
+  await ctx.close()
+  return `与原块交换：只换行（子块留原位）/ 连同子块（子树随行）；引用仍指向目标；一步撤销`
 })
 
 await check('T146 锚文本：目标被删 ⇒ dangling 仍显示 anchor（`anchor ?? label`，不是空白）', async () => {

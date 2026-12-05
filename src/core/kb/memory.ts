@@ -541,6 +541,24 @@ export class MemoryKb implements KbClient {
       touched.set(b.id, { block: b, before: null, afterPlacement: placement })
     }
 
+    /**
+     * 每层兄弟列表**在本事务第一次被改动前**的 id 序。
+     *
+     * 为什么要快照：改前落点必须回答「这一笔开始前它挨着谁」。当场读不够——
+     * 同一笔里先移动 A 会把 B 挤动，等轮到 B 时现场已经是中间态，B 的净移动
+     * 可能被判成零（交换两块就是这种形状：撤销会退回一半）。快照按**数组身份**
+     * 取，和 `siblings` 返回的是同一份 children 数组，不另建一份父链。
+     */
+    const listSnapshots = new Map<Block[], string[]>()
+    const snapshotOf = (list: Block[]): string[] => {
+      let ids = listSnapshots.get(list)
+      if (!ids) {
+        ids = list.map((b) => b.id)
+        listSnapshots.set(list, ids)
+      }
+      return ids
+    }
+
     // `this` 是 **MemoryKb**：事务句柄要同步改内存（`siblings`／`parentOf` 都在外层）
     const self = this
     return {
@@ -582,6 +600,8 @@ export class MemoryKb implements KbClient {
         const list = siblings(self.store, parentId)
         if (!list) throw new Error(`kb: no such parent "${parentId}"`)
         const at_ = Math.max(0, Math.min(index, list.length))
+        // 先留改前序：这一层里已有块之后若被移动，它的改前落点仍按插入前的邻居算
+        snapshotOf(list)
         insertAt(list, block, at_)
         normalizeSubtreeOrds(block)
         // 回滚＝把它从列表里摘掉（新子树里的块本来就不在树上，摘根即可）
@@ -630,9 +650,20 @@ export class MemoryKb implements KbClient {
         // 先摘再夹取下标：`index` 是**最终**位置，同列表往后挪时调用方不必自己减一
         const fromIndex = from.indexOf(b)
         const beforeOrd = b.ord
+        // 改前落点取**本事务开始前**的邻居：同笔里先前那几次移动可能已经把它挤动了
+        const fromAtStart = snapshotOf(from)
+        snapshotOf(list)
+        const startIndex = fromAtStart.indexOf(id)
         const beforePlacement: Placement = {
           parent: parentBefore,
-          prev: fromIndex === 0 ? null : (from[fromIndex - 1]?.id ?? null),
+          prev:
+            startIndex >= 0
+              ? startIndex === 0
+                ? null
+                : (fromAtStart[startIndex - 1] ?? null)
+              : fromIndex === 0
+                ? null
+                : (from[fromIndex - 1]?.id ?? null),
           ord: beforeOrd,
         }
         removeAt(from, fromIndex)

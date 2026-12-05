@@ -15,6 +15,9 @@ import {
   tagIdsOf,
   trashOf,
   REF_MARKER,
+  liveChildren,
+  locate,
+  hasDescendant,
   type Block,
   type CtxKeys,
   type OpenAction,
@@ -371,7 +374,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
           })
         }
         replaceRows.push({ id: 'atom/to-text', label: t('ui.atomMenu.asText'), command: 'core.editor/atom-to-text', args: { atomId: run.id }, icon: 'lucide:type' })
-        // 一键标记：Roam 的 Alias 同款（不必再进选择器按一次回车）；已经是 * 就不再列一条空操作
+        // 一键标记：显示名直接落 *（不必再进选择器按一次回车）；已经是 * 就不再列一条空操作
         if (run.anchor !== REF_MARKER) {
           replaceRows.push({
             id: 'atom/to-marker',
@@ -401,6 +404,80 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
           })
         }
         rows.push({ id: 'atom/replace', label: t('ui.atomMenu.replaceWith'), icon: 'lucide:arrow-left-right', children: replaceRows })
+      }
+      if (isPageRef && writable && target && targetBlock) {
+        /**
+         * **与原块交换…**：主语是块结构（换位置），不是这一处的显示。
+         * 守卫：双方都在本文档、都有父（不换段根）、都是可写内容块、互不为祖先。
+         * 任一不成立就不列这一行——不给一个点了才报错的入口。
+         */
+        const doc = deps.getMainEd().doc
+        const hLoc = locate(doc, hit.blockId)
+        const sLoc = locate(doc, target)
+        if (
+          hLoc?.parent &&
+          sLoc?.parent &&
+          canRewriteContent(targetBlock) &&
+          hit.blockId !== target &&
+          !hasDescendant(doc, hit.blockId, target) &&
+          !hasDescendant(doc, target, hit.blockId)
+        ) {
+          rows.push({
+            id: 'atom/swap',
+            label: t('ui.atomMenu.swapWithTarget'),
+            icon: 'lucide:shuffle',
+            children: [
+              {
+                id: 'atom/swap-row',
+                label: t('ui.atomMenu.swapRow'),
+                hint: t('ui.atomMenu.swapRowHint'),
+                command: 'core.editor/swap-ref-host',
+                args: { atomId: run.id, mode: 'row' },
+                icon: 'lucide:rows-2',
+              },
+              {
+                id: 'atom/swap-subtree',
+                label: t('ui.atomMenu.swapSubtree'),
+                hint: t('ui.atomMenu.swapSubtreeHint'),
+                command: 'core.editor/swap-ref-host',
+                args: { atomId: run.id, mode: 'subtree' },
+                icon: 'lucide:list-tree',
+              },
+            ],
+          })
+        }
+      }
+      if (isPageRef && writable && targetBlock) {
+        /**
+         * **应用子块…**：把目标的子块复制到宿主下。源没有子块 ⇒ **禁用**（不是隐藏）：
+         * 灰着的一行解释了「这里为什么点不动」——菜单形状不随源块有无子块跳动。
+         */
+        const kidCount = liveChildren(targetBlock).length
+        rows.push({
+          id: 'atom/apply',
+          label: t('ui.atomMenu.applyChildren'),
+          icon: 'lucide:list-plus',
+          disabled: kidCount === 0,
+          ...(kidCount === 0 ? { hint: t('ui.atomMenu.applyChildrenEmpty') } : {}),
+          children: [
+            {
+              id: 'atom/apply-text',
+              label: t('ui.atomMenu.applyAsText'),
+              hint: t('ui.atomMenu.applyAsTextHint'),
+              command: 'core.editor/apply-ref-children',
+              args: { atomId: run.id, mode: 'text' },
+              icon: 'lucide:type',
+            },
+            {
+              id: 'atom/apply-ref',
+              label: t('ui.atomMenu.applyAsRefs'),
+              hint: t('ui.atomMenu.applyAsRefsHint'),
+              command: 'core.editor/apply-ref-children',
+              args: { atomId: run.id, mode: 'ref' },
+              icon: 'lucide:link',
+            },
+          ],
+        })
       }
       // 复制这处引用：保留**这一处**（目标＋显示名）；`#` 提及的 flavor 载荷表达不了，暂不给
       if (isPageRef && target) {

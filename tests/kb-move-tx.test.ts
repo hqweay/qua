@@ -75,3 +75,26 @@ test('多次 move 之后抛错：整笔回滚，森林逐字节等于进门时',
   )
   assert.equal(forestFingerprint(store.blocks), before, '抛错之后整片森林必须逐字节等于进门时')
 })
+
+test('同一笔里交换两块：改前落点取进门时，撤销回原序、重做回新序', () => {
+  const { kb, store, a, b, d } = fixture()
+  // 顶层 [甲, 乙, 丁]；交换甲与丁（不相邻，中间隔着乙）
+  const order = (): string[] => store.blocks.map(text)
+
+  const r = kb.tx((tx) => {
+    tx.move(d.id, null, 0)
+    tx.move(a.id, null, 2)
+  })
+  store.record(r.undo, null, 'structural', Date.now())
+  assert.deepEqual(order(), ['丁', '乙', '甲'], `交换后：${JSON.stringify(order())}`)
+
+  /**
+   * 先移动丁会把甲挤到 1；等轮到甲时现场已是中间态，甲的「改前」若按现场取
+   * 就等于「改后」⇒ 甲的净移动不进 op，撤销只退一半。这条钉的是**事务开始态**。
+   */
+  store.undo('me', null)
+  assert.deepEqual(order(), ['甲', '乙', '丁'], `撤销应回到原序：${JSON.stringify(order())}`)
+  store.redo('me', null)
+  assert.deepEqual(order(), ['丁', '乙', '甲'], `重做应回到新序：${JSON.stringify(order())}`)
+  assert.equal(b.children.length, 0, '乙没有子块，不该被交换波及')
+})
