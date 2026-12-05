@@ -18,10 +18,20 @@ import {
 } from '../electron/sync/assets-sync.ts'
 import { deriveSubkeys, initCrypto, newRootKey, open, sealContent } from '../electron/sync/envelope.ts'
 import type { RemoteStore, Sealer } from '../src/core/sync/engine.ts'
+import type { AssetMeta } from '../src/core/infra/assets.ts'
 
 await initCrypto()
 
 const sha = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex')
+
+/** 本地行（同步只读 mime 与尺寸；size/createdAt 这组测试不判） */
+const localMeta = (hash: string, mime = 'image/png', dims?: { w: number; h: number }): AssetMeta => ({
+  hash,
+  mime,
+  size: 1,
+  createdAt: 1,
+  ...dims,
+})
 
 /** 内存哑存储（只三个动作 ＋ delete） */
 class MemoryStore implements RemoteStore {
@@ -101,6 +111,24 @@ function imageBytes(n: number, seed = 1): Uint8Array {
   return out
 }
 
+/** 一份最小 PNG 头（96×60）：够 `sniffImageDims` 读尺寸，不是能解码的图 */
+function pngBytes(w = 96, h = 60): Uint8Array {
+  const b = new Uint8Array(33)
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0)
+  b.set([0, 0, 0, 13], 8)
+  b.set(new TextEncoder().encode('IHDR'), 12)
+  const put = (o: number, v: number): void => {
+    b[o] = (v >>> 24) & 0xff
+    b[o + 1] = (v >>> 16) & 0xff
+    b[o + 2] = (v >>> 8) & 0xff
+    b[o + 3] = v & 0xff
+  }
+  put(16, w)
+  put(20, h)
+  b.set([8, 2, 0, 0, 0], 24)
+  return b
+}
+
 /* ------------------------------------------------------------ 上传 */
 
 test('上传：首次传全部块，manifest 记下顺序', async () => {
@@ -109,10 +137,19 @@ test('上传：首次传全部块，manifest 记下顺序', async () => {
   const bytes = imageBytes(300_000)
   const hash = sha(bytes)
 
-  const r = await uploadAsset({ store, sealer, epoch: 1, hash, mime: 'image/png', bytes })
+  const r = await uploadAsset({
+    store,
+    sealer,
+    epoch: 1,
+    hash,
+    mime: 'image/png',
+    dims: { w: 800, h: 600 },
+    bytes,
+  })
   assert.ok(r.uploaded > 1, '300KB 应当切出多块')
   assert.equal(r.manifest.hash, hash)
   assert.equal(r.manifest.size, bytes.byteLength)
+  assert.deepEqual([r.manifest.w, r.manifest.h], [800, 600], '尺寸随 manifest 走：下载侧不重新解码也能占位')
   assert.equal(r.manifest.chunks.length, r.uploaded, '首次全传：块数 = 上传数')
   assert.equal(r.manifest.plainHashes.length, r.manifest.chunks.length, '名字与明文 hash 一一对应')
   // 桶里只有 chunks/ 前缀的对象（快照分片在 segments/）
@@ -282,7 +319,7 @@ test('syncAssets：上传之后 manifest 必须写进桶（否则块是孤儿）
   const hash = sha(bytes)
 
   const manifests = new Map<string, AssetManifest>()
-  const local = new Map([[hash, 'image/png']])
+  const local = new Map([[hash, localMeta(hash)]])
   const r = await syncAssets({
     deps: {
       store,
@@ -321,7 +358,7 @@ test('syncAssets：另一台机器靠 manifest 能把资产拉回来（闭环）
       store,
       sealer,
       epoch: 1,
-      local: () => new Map([[hash, 'image/png']]),
+      local: () => new Map([[hash, localMeta(hash, 'image/png', { w: 1024, h: 768 })]]),
       read: () => bytes,
       write: () => {},
       remoteAssetNames: async () => new Set(manifests.keys()),
@@ -344,9 +381,9 @@ test('syncAssets：另一台机器靠 manifest 能把资产拉回来（闭环）
       epoch: 1,
       local: () => new Map(),
       read: () => null,
-      write: (h, b, m) => {
+      write: (h, b, m, d) => {
         landed.set(h, b)
-        return { hash: h, mime: m, size: b.byteLength, createdAt: 1 }
+        return { hash: h, mime: m, size: b.byteLength, ...d, createdAt: 1 }
       },
       remoteAssetNames: async () => new Set(manifests.keys()),
       readManifest: async (h) => manifests.get(h) ?? null,
@@ -362,7 +399,68 @@ test('syncAssets：另一台机器靠 manifest 能把资产拉回来（闭环）
     [hash],
     '落库后的行必须交回调用方：渲染层的资产索引是装载快照，不共享主进程的表',
   )
+  assert.deepEqual(
+    [r.fetched[0]?.w, r.fetched[0]?.h],
+    [1024, 768],
+    '尺寸随 manifest 落到下载端：首帧行高不该先塌再弹',
+  )
   assert.deepEqual(r.missing, [], '不该有缺失')
+})
+
+test('下载旧 manifest（没有尺寸）：从字节头补，首帧仍有占位', async () => {
+  /**
+   * 升级前上传的图片没有尺寸那两格。若下载侧只信 manifest，已同步过的存量图
+   * 在新设备上永远没有 `aspect-ratio`（行高先塌再弹）；补空格的方向只此一条：
+   * 有就用，没有就从字节头读（读不出也不阻塞入库）。
+   */
+  const store = new MemoryStore()
+  const sealer = realSealer(newRootKey())
+  const bytes = pngBytes(96, 60)
+  const hash = sha(bytes)
+  const manifests = new Map<string, AssetManifest>()
+
+  // ① 旧版上传：本地行没有尺寸 ⇒ manifest 也没有
+  await syncAssets({
+    deps: {
+      store,
+      sealer,
+      epoch: 1,
+      local: () => new Map([[hash, localMeta(hash)]]),
+      read: () => bytes,
+      write: () => {},
+      remoteAssetNames: async () => new Set(manifests.keys()),
+      readManifest: async (h) => manifests.get(h) ?? null,
+      writeManifest: async (m) => {
+        manifests.set(m.hash, m)
+        const sealed = await sealer.sealContent('blob', 1, new TextEncoder().encode(JSON.stringify(m)))
+        await store.put(`assets/${m.hash}`, sealed.bytes)
+      },
+    },
+    referenced: [],
+  })
+  assert.equal(manifests.get(hash)?.w, undefined, '旧 manifest 确实没有尺寸')
+
+  // ② 新设备下载：尺寸从字节头补（PNG 可读）
+  let got: { w?: number; h?: number } | undefined
+  const r = await syncAssets({
+    deps: {
+      store,
+      sealer,
+      epoch: 1,
+      local: () => new Map(),
+      read: () => null,
+      write: (h, b, m, d) => {
+        got = d
+        return { hash: h, mime: m, size: b.byteLength, ...d, createdAt: 1 }
+      },
+      remoteAssetNames: async () => new Set(manifests.keys()),
+      readManifest: async (h) => manifests.get(h) ?? null,
+      writeManifest: async () => {},
+    },
+    referenced: [hash],
+  })
+  assert.equal(r.downloaded, 1)
+  assert.deepEqual(got, { w: 96, h: 60 }, '旧 manifest 缺的尺寸从字节头补回来')
 })
 
 /* ------------------------------------------------------------ 常态成本：不读用不到的 manifest */
@@ -382,8 +480,8 @@ test('syncAssets：没有新资产、没有引用时，一次 manifest 都不读
   const remoteNames = new Set<string>()
   for (let i = 0; i < 200; i++) remoteNames.add(`h${i}`)
 
-  const local = new Map<string, string>()
-  for (const h of remoteNames) local.set(h, 'image/png')
+  const local = new Map<string, AssetMeta>()
+  for (const h of remoteNames) local.set(h, localMeta(h))
 
   const r = await syncAssets({
     deps: {
@@ -479,7 +577,7 @@ test('syncAssets：manifest 读得出、块缺了 ⇒ unreadable（不是「远�
       store,
       sealer,
       epoch: 1,
-      local: () => new Map([[hash, 'image/png']]),
+      local: () => new Map([[hash, localMeta(hash, 'image/png', { w: 1024, h: 768 })]]),
       read: () => bytes,
       write: () => {},
       remoteAssetNames: async () => new Set(manifests.keys()),

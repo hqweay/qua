@@ -219,6 +219,12 @@ function makeSession(id: string, dir: string, db: Db, deviceId: string): RepoSes
       )
     }
   }
+  /**
+   * **存量行补尺寸**：升级前同步下载写下的行只有 mime／size（manifest 没带尺寸）。
+   * 只读那几行对应的文件头，不扫目录；补过一次后这一格不再命中，正常启动只是一趟判空。
+   */
+  const dims = assets.fillMissingDims()
+  if (dims.filled > 0) console.log(`[assets] filled dimensions for ${dims.filled} asset(s)`)
   return {
     id,
     dir,

@@ -1084,9 +1084,9 @@ export class LibraryManager {
       const refs = Array.isArray(referenced) ? referenced.filter((x): x is string => typeof x === 'string') : []
       try {
         const r = await svc.syncAssets({
-          assets: () => new Map(s.assets.rows().map((m) => [m.hash, m.mime])),
+          assets: () => new Map(s.assets.rows().map((m) => [m.hash, m])),
           read: (hash) => s.assets.read(hash),
-          write: (hash, bytes, mime) => s.assets.putByHash(hash, bytes, mime),
+          write: (hash, bytes, mime, dims) => s.assets.putByHash(hash, bytes, mime, dims),
           referenced: refs,
         })
         return { ok: true, ...r }

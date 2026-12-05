@@ -72,8 +72,19 @@ export interface AssetStore {
    *
    * 返回**落库后的那一行**：下载发生在主进程，而渲染层的资产索引是装载时的快照；
    * 不把行交回去，引用它的块会一直按 `missing` 画到下次刷新。
+   *
+   * `dims` 是布局提示（远端 manifest 带回来、或下载侧从字节头补的）：
+   * 已有行只补空着的尺寸，不覆盖本机解码得到的那一份。
    */
-  putByHash(hash: string, bytes: Uint8Array, mime: string): AssetMeta
+  putByHash(hash: string, bytes: Uint8Array, mime: string, dims?: { w?: number; h?: number }): AssetMeta
+  /**
+   * **给缺尺寸的存量行补尺寸**（一次性修复：升级前同步下载写下的行只有 mime／size）。
+   *
+   * 只读**缺格且能读头**的那几行对应的文件，不扫目录；填过之后不再命中，
+   * 正常启动只是 O(资产行) 的判空循环。读不出（文件不在／AVIF）就跳过——
+   * 尺寸是布局提示，不是「这份资产是否可用」的判据。
+   */
+  fillMissingDims(): { filled: number }
   /**
    * 从目录重建索引（导入 / 修复 / 旧库迁移）。
    *
@@ -85,6 +96,14 @@ export interface AssetStore {
 /** hash 的前两位分桶：一个目录里不会堆几万个文件（Finder 与 readdir 都会变慢） */
 function bucketOf(hash: string): string {
   return hash.slice(0, 2)
+}
+
+/** `sniffImageDims` 能读头的类型（AVIF 的 `ispe` 位置不固定 ⇒ 不猜，留给正常入库时的解码） */
+const DIMS_SNIFFABLE: Record<string, true> = {
+  'image/png': true,
+  'image/jpeg': true,
+  'image/gif': true,
+  'image/webp': true,
 }
 
 /** 一行的列清单：`hydrate` 与「写完重读」共用一份，免得两处各列一遍再漂开 */
@@ -200,7 +219,7 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
       }
     },
 
-    putByHash(hash, bytes, mime) {
+    putByHash(hash, bytes, mime, dims = {}) {
       /**
        * **先校验字节与 hash 相符**：内容寻址的全部意义就在这里。
        * 收一份「名字说是 X、内容是 Y」的字节等于接受一次静默污染，
@@ -215,13 +234,42 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
         writeFileSync(tmp, bytes)
         renameSync(tmp, dest)
       }
-      // 行补上（元信息来自 manifest；尺寸由调用方给不了就先空着，读侧按空处理）
-      if (!metas.has(hash)) {
-        const meta: AssetMeta = { hash, mime, size: bytes.byteLength, createdAt: Date.now() }
-        upsert(meta)
-        metas.set(hash, meta)
+      /**
+       * 行补上。**已有行也走 upsert**：冲突分支只做 `w = coalesce(w, excluded.w)`，
+       * 正好把「旧行缺的尺寸」补回来而不覆盖第一次入库的值。
+       */
+      upsert({
+        hash,
+        mime,
+        size: bytes.byteLength,
+        ...(dims.w !== undefined ? { w: dims.w } : {}),
+        ...(dims.h !== undefined ? { h: dims.h } : {}),
+        createdAt: Date.now(),
+      })
+      const kept = readMeta(hash) ?? metas.get(hash)!
+      metas.set(hash, kept)
+      return kept
+    },
+
+    fillMissingDims() {
+      let filled = 0
+      for (const [hash, meta] of metas) {
+        if (meta.w !== undefined && meta.h !== undefined) continue
+        if (!DIMS_SNIFFABLE[meta.mime]) continue
+        try {
+          const dims = sniffImageDims(new Uint8Array(readFileSync(pathOf(hash, meta.mime))))
+          if (!dims) continue
+          db.prepare(
+            `update ${DB_TABLES.assets} set w = coalesce(w, ?), h = coalesce(h, ?) where hash = ?`,
+          ).run(dims.w, dims.h, hash)
+          const kept = readMeta(hash)
+          if (kept) metas.set(hash, kept)
+          filled++
+        } catch {
+          // 文件不在／读不出是「字节丢了」的状态，由读侧显示 missing；这里不负责找文件
+        }
       }
-      return metas.get(hash)!
+      return { filled }
     },
 
     reindex() {

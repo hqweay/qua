@@ -37,6 +37,7 @@
 import { createHash } from 'node:crypto'
 import { chunkOf, sliceOf, cutPoints, DEFAULT_CDC } from '../../src/core/sync/cdc.ts'
 import type { AssetMeta } from '../../src/core/infra/assets.ts'
+import { sniffImageDims } from '../../src/core/infra/assets.ts'
 import type { RemoteStore, Sealer } from '../../src/core/sync/engine.ts'
 import { mapBounded } from '../../src/core/sync/bounded.ts'
 
@@ -66,6 +67,15 @@ export interface AssetManifest {
   hash: string
   mime: string
   size: number
+  /**
+   * **显示尺寸（布局提示，不是身份）**：正常入库时解码得到（EXIF 已校正）。
+   *
+   * 为什么随 manifest 走：下载侧写行时拿不到本地解码结果，不带上这一格，
+   * 新设备上的行就是空的 ⇒ 图加载前没有 `aspect-ratio` 占位，行高先塌再弹。
+   * 旧 manifest 没有这两格 ⇒ 下载侧从字节头补（PNG/GIF/JPEG/WebP；AVIF 不猜）。
+   */
+  w?: number
+  h?: number
   /** 按序的**对象名**（`HMAC(sha256(明文))`；可直接拼成 `chunks/<name>` 去 GET） */
   chunks: string[]
   /** 按序的**明文 hash**（解开每块后校验它；与 `chunks` 同序同长） */
@@ -97,6 +107,8 @@ export async function uploadAsset(args: {
   epoch: number
   hash: string
   mime: string
+  /** 本地行里的显示尺寸；缺省 ⇒ manifest 不带（下载侧按字节头补） */
+  dims?: { w?: number; h?: number }
   bytes: Uint8Array
   /** 服务端已有的块名集合（来自 LIST）；缺省 ⇒ 现查一次 */
   known?: ReadonlySet<string>
@@ -113,6 +125,8 @@ export async function uploadAsset(args: {
     hash: args.hash,
     mime: args.mime,
     size: args.bytes.byteLength,
+    ...(args.dims?.w !== undefined ? { w: args.dims.w } : {}),
+    ...(args.dims?.h !== undefined ? { h: args.dims.h } : {}),
     chunks: sealedChunks.map((s) => s.name),
     plainHashes: chunks.map((c) => c.hash),
   }
@@ -280,12 +294,12 @@ export interface AssetSyncDeps {
   store: RemoteStore
   sealer: Sealer
   epoch: number
-  /** 本地有哪些资产（hash → mime） */
-  local: () => Map<string, string>
+  /** 本地有哪些资产（hash → 行；mime 与尺寸都从这一份读） */
+  local: () => Map<string, AssetMeta>
   /** 读本地一份资产的字节；没有 ⇒ `null` */
   read: (hash: string) => Uint8Array | null
-  /** 落一份远端资产到本地，返回**落库后的那一行**（渲染层要拿它登记地址） */
-  write: (hash: string, bytes: Uint8Array, mime: string) => AssetMeta
+  /** 落一份远端资产到本地（含远端带来的尺寸），返回**落库后的那一行** */
+  write: (hash: string, bytes: Uint8Array, mime: string, dims?: { w?: number; h?: number }) => AssetMeta
   /**
    * **远端有哪些资产的名字**（一次 LIST `assets/`，不读内容）。
    *
@@ -384,15 +398,16 @@ export async function syncAssets(args: {
    */
   const knownChunks = uploadHashes.length > 0 ? await knownChunkNames(deps.store) : new Set<string>()
   for (const hash of uploadHashes) {
-    const mime = localMap.get(hash)
+    const meta = localMap.get(hash)
     const bytes = deps.read(hash)
-    if (!mime || !bytes) continue // 行在文件不在：跳过（那是本地的事，不是同步的）
+    if (!meta || !bytes) continue // 行在文件不在：跳过（那是本地的事，不是同步的）
     const r = await uploadAsset({
       store: deps.store,
       sealer: deps.sealer,
       epoch: deps.epoch,
       hash,
-      mime,
+      mime: meta.mime,
+      dims: meta.w !== undefined || meta.h !== undefined ? { w: meta.w, h: meta.h } : undefined,
       bytes,
       known: knownChunks,
     })
@@ -421,7 +436,18 @@ export async function syncAssets(args: {
       unreadable.push(hash) // 块缺了／校验不过：manifest 在、内容交不出
       continue
     }
-    fetched.push(deps.write(hash, bytes, manifest.mime))
+    /**
+     * 尺寸优先用 manifest（上传机解码过，EXIF 已校正）。旧 manifest 没有这两格
+     * 就从字节头补；补不到（AVIF 的 ispe 位置不固定）也不阻塞入库——尺寸是布局提示。
+     */
+    const dims =
+      typeof manifest.w === 'number' &&
+      typeof manifest.h === 'number' &&
+      manifest.w > 0 &&
+      manifest.h > 0
+        ? { w: manifest.w, h: manifest.h }
+        : (sniffImageDims(bytes) ?? undefined)
+    fetched.push(deps.write(hash, bytes, manifest.mime, dims))
     downloaded++
   }
 

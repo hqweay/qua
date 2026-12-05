@@ -118,20 +118,44 @@ test('② 不留临时文件（写完目录里只有那份字节）', async () =
   lib.close()
 })
 
-test('putByHash：返回落库后的那一行（同步下载要靠它登记渲染层索引）', () => {
+test('putByHash：返回落库后的那一行，并带上尺寸（同步下载要靠它登记渲染层索引）', async () => {
   const lib = tmpLibrary()
   const store = createFolderAssetStore(lib.db, lib.assets)
   const b = bytes('downloaded asset')
   const hash = createHash('sha256').update(b).digest('hex')
 
-  const meta = store.putByHash(hash, b, 'application/octet-stream')
+  const meta = store.putByHash(hash, b, 'application/octet-stream', { w: 320, h: 200 })
   assert.equal(meta.hash, hash)
   assert.equal(meta.mime, 'application/octet-stream')
   assert.equal(meta.size, b.byteLength)
+  assert.deepEqual([meta.w, meta.h], [320, 200], '布局尺寸随行返回，首帧就能占位')
   assert.equal(store.locate(hash)?.mime, 'application/octet-stream')
 
   // 幂等：同一份字节第二次落不重写，返回的仍是同一行
   assert.deepEqual(store.putByHash(hash, b, 'application/octet-stream'), meta)
+  // 已有尺寸不被后来的值覆盖（与 reindex 同一条「只补空格」方向）
+  assert.deepEqual([store.putByHash(hash, b, 'application/octet-stream', { w: 9, h: 9 }).w], [320])
+
+  // 旧行缺尺寸时，下一次带尺寸的落库把空格补上
+  const old = await store.put(bytes('old row'), 'application/octet-stream')
+  assert.equal(old.w, undefined)
+  const filled = store.putByHash(old.hash, bytes('old row'), 'application/octet-stream', { w: 10, h: 20 })
+  assert.deepEqual([filled.w, filled.h], [10, 20])
+  lib.close()
+})
+
+test('fillMissingDims：存量行缺的尺寸从字节头补回，且只补一次', async () => {
+  const lib = tmpLibrary()
+  const store = createFolderAssetStore(lib.db, lib.assets)
+  const meta = await store.put(pngHead(), 'image/png')
+  assert.equal(meta.w, undefined, '升级前的行只有 mime／size')
+
+  // 重开库（模拟升级后下一次启动）：行还在、尺寸还空着
+  const reopened = createFolderAssetStore(lib.db, lib.assets)
+  assert.equal(reopened.fillMissingDims().filled, 1)
+  const [row] = reopened.rows()
+  assert.deepEqual([row.w, row.h], [96, 60], '尺寸来自字节头，不需要侧车')
+  assert.equal(reopened.fillMissingDims().filled, 0, '填过之后不再命中（启动只跑一趟判空）')
   lib.close()
 })
 
