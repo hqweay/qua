@@ -717,7 +717,8 @@ function showMenu(req: MenuRequest): void {
     const omitted = new Set(req.omitCommands ?? [])
     const bound = rowsFromBindings(
       resolveBindings('menu', ctx, { prefix: req.prefix }).filter(
-        (b) => rowAllowed(b, surface) && !(b.command && omitted.has(b.command)),
+        // 子菜单行没有 command，只有 submenu——省略一个入口按「命令或子菜单」两者的 id 判
+        (b) => rowAllowed(b, surface) && !(b.command && omitted.has(b.command)) && !(b.submenu && omitted.has(b.submenu)),
       ),
       keyHints(),
     )
@@ -757,6 +758,7 @@ function showMenu(req: MenuRequest): void {
       rows,
       anchor: req.anchor,
       ...(req.trigger ? { trigger: req.trigger } : {}),
+      width: req.width,
       title: req.title,
       // 搜索框只给点名的长清单（见 `MenuRequest.searchable`）：搜索框抢焦点，
       // 短菜单多它一次就是「弹出来先得按 Esc 才能用方向键」

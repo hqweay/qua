@@ -176,6 +176,11 @@ export interface MenuRequest {
   anchor: DOMRect | null
   title?: string
   prefix?: string
+  /**
+   * 浮层宽度（px）。缺省走 layers 的 430（命令面板/块菜单）；
+   * 贴着导航行的窄菜单传 260，避免一整条命令面板宽压在一行上。
+   */
+  width?: number
   query?: string
   ctx?: CtxKeys
   /** 这一次菜单对谁做事（见 `MenuTarget`）；不给＝沿用旧行为（光标/环境） */

@@ -12565,6 +12565,21 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
   const childMenu = await menuText()
   assert(childMenu.some((s) => s.includes('移除一条归属')), `子行右键应有移除归属：${JSON.stringify(childMenu)}`)
   assert(childMenu.some((s) => s.includes('看属性')), `块菜单（看属性）应在同一菜单里：${JSON.stringify(childMenu)}`)
+  // 口味钉住：目录菜单是窄面专用形状——≤6 行、宽 ≤280、不含块编辑器专属能力
+  const shape = await page.evaluate(() => {
+    const layer = document.querySelector('.layer')
+    return {
+      w: Math.round(layer?.getBoundingClientRect().width ?? 0),
+      h: Math.round(layer?.getBoundingClientRect().height ?? 0),
+      rows: document.querySelectorAll('.layer-item').length,
+      groups: document.querySelectorAll('.layer-group').length,
+      text: [...document.querySelectorAll('.layer-item')].map((e) => e.textContent ?? '').join('|'),
+    }
+  })
+  assert(shape.rows <= 6 && shape.w <= 280 && shape.h <= 300,
+    `目录菜单应窄而短（≤6 行、≤280 宽、≤300 高）：${JSON.stringify(shape)}`)
+  assert(!/复制|视图|聚焦|标记为标签|在右槽打开/.test(shape.text),
+    `目录菜单不该含块编辑器专属能力：${JSON.stringify(shape.text)}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(150)
   await page.locator('#dock-left .belongs-row[data-depth="0"]').first().click({ button: 'right' })
