@@ -40,6 +40,7 @@ import { Layers } from './ui/overlay/layers.ts'
 import { DockWindows } from './ui/dock/dock-windows.ts'
 import { LibraryCard } from './ui/cards/library-card.ts'
 import { SearchCard } from './ui/cards/search-card.ts'
+import type { DirectoryFace } from './ui/cards/belongs-tree.ts'
 import { mountDockSlot } from './ui/dock/dock.ts'
 import { createIcon } from './view/icons.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
@@ -1095,7 +1096,7 @@ const { keyHints, uiCtx } = setupKeys({
 /** 卡头菜单／画廊／窗口卡依赖／槽宽拖拽的家什；赋值在 panels/app 之后（见那一节的注释） */
 let menus: ReturnType<typeof setupCardMenus>
 /** 目录行右键菜单（检索层的 showMenu 在 setupRetrieval 之后才就绪，这里用前向引用） */
-let showDirectoryMenu: (blockId: string, parentId: string | undefined, anchor: DOMRect, trigger: HTMLElement) => void
+let showDirectoryMenu: (blockId: string, parentId: string | undefined, anchor: DOMRect, trigger: HTMLElement, face: DirectoryFace) => void
 const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename } = setupDocks({
   kb,
   prefs,
@@ -1113,7 +1114,7 @@ const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, add
   showCardMenu: (side, key, anchor, trigger) => menus.showCardMenu(side, key, anchor, trigger),
   showShortcutMenu: (side, blockId, anchor, trigger) => menus.showShortcutMenu(side, blockId, anchor, trigger),
   showTileMenu: (side, command, anchor, trigger) => menus.showTileMenu(side, command, anchor, trigger),
-  showDirectoryMenu: (blockId, parentId, anchor, trigger) => showDirectoryMenu(blockId, parentId, anchor, trigger),
+  showDirectoryMenu: (blockId, parentId, anchor, trigger, face) => showDirectoryMenu(blockId, parentId, anchor, trigger, face),
   toast: (msg, kind) => app.toast(msg, kind),
   confirm: (o) => layers.confirm(o),
   /**
@@ -2601,7 +2602,7 @@ const {
  * `parentId` 决定"摘哪条边"——多父块有多行，右键只摘这一行代表的那条；
  * 根（无 parentId）没有边可摘，那一行就不出现。清理失效归属只在真有 gone 边时条件出现。
  */
-showDirectoryMenu = (blockId, parentId, anchor, trigger) => {
+showDirectoryMenu = (blockId, parentId, anchor, trigger, face) => {
   const b = kb.get(blockId)
   if (!b) return
   const extra: MenuRow[] = []
@@ -2626,6 +2627,22 @@ showDirectoryMenu = (blockId, parentId, anchor, trigger) => {
     })
   }
   /**
+   * 身份动作按**面**收窄（不是按块的 when——when 只知道这块有没有露面，不知道看的是哪一面）：
+   *   · 页面：加标签露面（标记为标签）＋摘页露面（取消页标记）；**不给**取消标签标记——
+   *     页面的主任务是管"页"，标签那边的事去标签面做。
+   *   · 标签面：对称——加页露面＋摘标签露面；不给取消页标记。
+   *   · 属性/自动化面：身份由 `_kind`/`_automation` 派生，没有可摘的露面，也不需要
+   *     "把它变成页/标签"——四个身份动作全不给。
+   * 其余块能力（复制/插入/转为/视图/聚焦/打开/快捷/移动到/自动化菜单）一律收窄。
+   */
+  const IDENTITY = ['core.block/as-page', 'core.block/unpage', 'core.block/as-tag', 'core.block/untag']
+  const identityOmit =
+    face === 'page'
+      ? ['core.block/untag']
+      : face === 'tag'
+        ? ['core.block/unpage']
+        : IDENTITY
+  /**
    * 菜单出出口的 B 要"从 A 的位置长出来"：A 的矩形只能在菜单**画完之后**量
    * （pickActive 在 onPick 之前就 closeMenu，回调里已经量不到了）。
    * 所以先开菜单、再抓它的 rect，存给 onPick 用——onPick 是点击时才跑，读得到最终值。
@@ -2639,17 +2656,11 @@ showDirectoryMenu = (blockId, parentId, anchor, trigger) => {
     width: 260,
     title: t('menu.title.block'),
     target: { blockId, surface: 'record' },
-    /**
-     * 目录行管的是身份／归属：身份组全留（取消页/标签标记、配置、看属性——按块现算的
-     * `when` 让它们在对应面才出现），删除组也留——身份块删除走命令面：整棵子树软删、回收站可恢复
-     * 其余块能力在这一面要么是第二套入口（打开已有左键/⇧点），要么要先到块里做
-     * 才有意义（复制/插入/转为/视图/聚焦/快捷）。收窄走既有 omitCommands，不复制行表。
-     */
     omitCommands: [
       'blockCopy/', 'core.automation/menu', 'core.block/open-parent', 'core.block/move-to',
-      'core.block/as-tag',
       'core.view/menu', 'core.view/options', 'core.block/focus-block',
       'core.dock/open-block', 'core.dock/add-shortcut',
+      ...identityOmit,
     ],
     ...(extra.length ? { extraRows: extra } : {}),
     /**

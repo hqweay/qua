@@ -54,7 +54,7 @@ export interface BelongsTreeDeps {
   sortOf: (face: DirectoryFace) => DirectorySort
   /** 写排序键偏好（default = 删掉那一格，不写盘） */
   setSort: (face: DirectoryFace, sort: DirectorySort) => void
-  showMenu: (blockId: string, parentId: string | undefined, anchor: DOMRect, trigger: HTMLElement) => void
+  showMenu: (blockId: string, parentId: string | undefined, anchor: DOMRect, trigger: HTMLElement, face: DirectoryFace) => void
   /** 引用解析用（行名现算引用目标的名字）；不给 ⇒ 引用退回快照名 */
   find?: FindBlock
 }
@@ -194,7 +194,7 @@ export class BelongsTree {
         wrap.addEventListener('contextmenu', (e) => {
           e.preventDefault()
           e.stopPropagation()
-          this.deps.showMenu(row.block.id, row.parentId, wrap.getBoundingClientRect(), wrap)
+          this.deps.showMenu(row.block.id, row.parentId, wrap.getBoundingClientRect(), wrap, this.face)
         })
         if (linkable) {
           wrap.draggable = true

@@ -12578,8 +12578,9 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
     `目录菜单应贴行左沿、不跟鼠标点：${JSON.stringify({ menuX: childMenuX, rowX: Math.round(childRowBox.x) })}`)
   assert(childMenu.some((s) => s.includes('移除一条归属')), `子行右键应有移除归属：${JSON.stringify(childMenu)}`)
   assert(childMenu.some((s) => s.includes('看属性')), `块菜单（看属性）应在同一菜单里：${JSON.stringify(childMenu)}`)
-  // 身份面专属动作按 when 现算：页行有「取消页标记」，没有「取消标签标记」
+  // 身份面专属动作按 when 现算：页行有「取消页标记」＋「标记为标签」，没有「取消标签标记」
   assert(childMenu.some((s) => s.includes('取消页标记')), `页行应有取消页标记：${JSON.stringify(childMenu)}`)
+  assert(childMenu.some((s) => s.includes('标记为标签')), `页行应有标记为标签：${JSON.stringify(childMenu)}`)
   assert(!childMenu.some((s) => s.includes('取消标签标记')), `页行不该有取消标签标记：${JSON.stringify(childMenu)}`)
   // 口味钉住：目录菜单是窄面专用形状——≤6 行、宽 ≤280、不含块编辑器专属能力
   const shape = await page.evaluate(() => {
@@ -12592,9 +12593,9 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
       text: [...document.querySelectorAll('.layer-item')].map((e) => e.textContent ?? '').join('|'),
     }
   })
-  assert(shape.rows <= 6 && shape.w <= 280 && shape.h <= 320,
-    `目录菜单应窄而短（≤6 行、≤280 宽、≤320 高）：${JSON.stringify(shape)}`)
-  assert(!/复制|视图|聚焦|标记为标签|在右槽打开/.test(shape.text),
+  assert(shape.rows <= 6 && shape.w <= 280 && shape.h <= 400,
+    `目录菜单应窄而短（≤6 行、≤280 宽、≤400 高）：${JSON.stringify(shape)}`)
+  assert(!/复制|视图|聚焦|在右槽打开/.test(shape.text),
     `目录菜单不该含块编辑器专属能力：${JSON.stringify(shape.text)}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(150)
@@ -12627,8 +12628,28 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
   await page.waitForSelector('.layer-item')
   const tagMenu = await menuText()
   assert(tagMenu.some((s) => s.includes('取消标签标记')), `标签行应有取消标签标记：${JSON.stringify(tagMenu)}`)
+  assert(tagMenu.some((s) => s.includes('标记为页')), `标签行应有标记为页：${JSON.stringify(tagMenu)}`)
   assert(!tagMenu.some((s) => s.includes('取消页标记')), `标签行不该有取消页标记：${JSON.stringify(tagMenu)}`)
   await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+
+  // 属性/自动化面：身份由派生身份给，没有可摘的露面——四个身份动作全不给
+  const IDENTITY_LABELS = ['取消页标记', '标记为页', '取消标签标记', '标记为标签']
+  for (const face of ['schema', 'automation']) {
+    await page.locator(`#dock-left .belongs-tab[data-face="${face}"]`).click()
+    await page.waitForTimeout(200)
+    const hasRow = (await page.locator('#dock-left .belongs-row').count()) > 0
+    if (!hasRow) continue
+    await page.locator('#dock-left .belongs-row').first().click({ button: 'right' })
+    await page.waitForSelector('.layer-item')
+    const faceMenu = await menuText()
+    assert(!IDENTITY_LABELS.some((l) => faceMenu.some((s) => s.includes(l))),
+      `${face} 面不该有身份标记动作：${JSON.stringify(faceMenu)}`)
+    assert(faceMenu.some((s) => s.includes('看属性')), `${face} 面仍应有看属性：${JSON.stringify(faceMenu)}`)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(150)
+  }
+  await page.locator('#dock-left .belongs-tab[data-face="tag"]').click()
   await page.waitForTimeout(150)
 
   // 从菜单点「块配置」：B 原位替换 A——贴 A 的矩形（不跟行、不跳鼠标、不居中）
