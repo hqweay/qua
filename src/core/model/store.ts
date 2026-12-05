@@ -21,6 +21,7 @@ import { changedRefTargets, refTargetCountsOfEdges, type RelationEdge } from '..
 import type { Sel } from './selection.ts'
 import { applyOps as patchIndex, blockIdByAlias, indexInsertedSubtrees, lookupBlock, rebuild, type Index } from '../infra/index-port.ts'
 import { normalizeAlias } from '../identity/alias.ts'
+import { journalDate } from '../identity/journal.ts'
 import { applyOps } from '../kb/diff.ts'
 import type { UndoCapture } from '../kb/scoped.ts'
 import { scopedOps } from '../kb/scoped.ts'
@@ -267,6 +268,25 @@ export class BlockStore {
    * ⚠️ 索引是**增量修补**，不是整库作废：一批 op 之后与全量重建逐字节一致
    * （`tests/index-port.test.ts` 的等式断言钉住）。
    */
+  /**
+   * catalog 的日记表是**全库身份摘要**，不是一次性快照：工作集外的天回答「哪些天存在」，
+   * 写进来的天回答「这一天刚出现／刚删掉」。摘要必须跟 op 一起走，否则每条写路径都要
+   * 记得回头重读库——同步出口补一次重读救不了本地物化／删除，那条洞第二次还会踩。
+   * 落点就在 `apply`：本地事务、撤销重做、同步合并、purge 都经这里，一份投影全包。
+   */
+  private syncCatalogJournals(ids: readonly string[]): void {
+    const catalog = this.catalogJournals
+    if (catalog === null || ids.length === 0) return
+    for (const id of ids) {
+      const at = catalog.findIndex((j) => j.id === id)
+      const b = this.index.all.get(id)
+      const date = b ? journalDate(b) : ''
+      if (at >= 0 && date === '') catalog.splice(at, 1)
+      else if (at >= 0) catalog[at] = { id, date, deleted: b && isDeleted(b) ? Number(b.props?.[DELETED_AT_PROP] ?? 0) : null }
+      else if (date !== '') catalog.push({ id, date, deleted: b && isDeleted(b) ? Number(b.props?.[DELETED_AT_PROP] ?? 0) : null })
+    }
+  }
+
   apply(ops: readonly Op[], source?: unknown): void {
     if (ops.length > 0) this.revision++
     const structural = structuralOf(ops)
@@ -285,6 +305,7 @@ export class BlockStore {
     const relations =
       ops.length > 0 ? relationDeltaOf(index, sources, before, index.relationsResetRevision !== resetBefore) : undefined
     const ids = [...new Set(changesOf(ops).map((c) => c.id))]
+    this.syncCatalogJournals(ids)
     this.notify(source, ids, structural, relations)
   }
 
@@ -738,6 +759,8 @@ export class BlockStore {
     this.structureRevision++
     this.propsRevision++
     this.blocks = blocks
+    /** 摘要属于上一份库：catalog 的 id 与这一份森林没有对应关系，留着会把旧天当全库答案 */
+    this.catalogJournals = null
     /**
      * **换库回到整库模式**：`reset` 的输入是一份完整模型（种子／演示状态），
      * 它没有「未加载」这部分语义。工作集模式下的 pin/loaded 若留着，会把整库
