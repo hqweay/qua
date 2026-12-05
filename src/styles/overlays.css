@@ -455,7 +455,11 @@
   white-space: nowrap;
   min-width: 0;
 }
-.note-popover-open {
+/* 备注浮窗的「在侧栏打开」是一颗**文字链**：浮层里的通用 `.popover button`（三个类）
+   会把它画成带框按钮，所以带容器类 ＋ button 打平（本段在后面取胜）。
+   否则 hover 也是通用背景盖掉下划线。 */
+.note-popover-open,
+.popover .note-popover-head button.note-popover-open {
   flex: none;
   border: none;
   background: none;
@@ -464,7 +468,8 @@
   color: var(--ui-accent);
   cursor: pointer;
 }
-.note-popover-open:hover {
+.note-popover-open:hover,
+.popover .note-popover-head button.note-popover-open:hover {
   text-decoration: underline;
 }
 
@@ -859,8 +864,8 @@
 .callout-type-row[data-deleted='1'] {
   opacity: var(--ui-soft);
 }
-.popover .callout-types .callout-type-face,
-.popover .callout-types .callout-type-btn {
+.popover.callout-types button.callout-type-face,
+.popover.callout-types button.callout-type-btn {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
@@ -872,21 +877,21 @@
   border-radius: var(--ui-radius-sm);
   cursor: pointer;
 }
-.popover .callout-types .callout-type-face {
+.popover.callout-types .callout-type-face {
   width: 24px;
   height: 24px;
 }
-.popover .callout-types .callout-type-btn {
+.popover.callout-types .callout-type-btn {
   width: 20px;
   height: 20px;
 }
-.popover .callout-types .callout-type-btn:hover,
-.popover .callout-types .callout-type-face:hover {
+.popover.callout-types button.callout-type-btn:hover,
+.popover.callout-types button.callout-type-face:hover {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-.popover .callout-types .callout-type-btn:disabled,
-.popover .callout-types .callout-type-face:disabled {
+.popover.callout-types button.callout-type-btn:disabled,
+.popover.callout-types button.callout-type-face:disabled {
   opacity: var(--ui-soft);
   cursor: default;
   background: none;
@@ -1549,7 +1554,7 @@
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
 }
-.popover .icon-picker-cell {
+.popover .icon-picker button.icon-picker-cell {
   /* 格子随列宽走（aspect-ratio 保方）：命中区不小于 32px 由面宽保证 */
   width: auto;
   height: auto;
@@ -1571,15 +1576,15 @@
   font-size: 20px;
   line-height: 1;
 }
-.popover .icon-picker-cell:hover {
+.popover .icon-picker button.icon-picker-cell:hover {
   background: var(--ui-bg-hover);
 }
-.popover .icon-picker-cell[data-active='1'] {
+.popover .icon-picker button.icon-picker-cell[data-active='1'] {
   background: var(--ui-accent-soft);
   outline: 1.5px solid var(--ui-accent);
   outline-offset: -1.5px;
 }
-.popover .icon-picker-cell[data-none='1'] {
+.popover .icon-picker button.icon-picker-cell[data-none='1'] {
   color: var(--ui-text-tertiary);
 }
 .popover .icon-picker-manual {
@@ -1594,8 +1599,10 @@
 }
 /* 颜色行：⊘ 中性 ＋ 色板封闭集；色点用各自的 token（不在这里写色值）。
    悬停**不吃**通用按钮的底色——色点自己的颜色就是它的悬停态（换底色＝变色）。
-   ⚠️ 选择器必须带 button：通用 `.popover button` 在静息态比双类选择器多一个类型词，
-   到 :hover 又反过来输给本规则——一进一出改长宽，指针卡在两色之间就反复闪。 */
+   ⚠️ 选择器要压过**静息态**的通用 `.popover button:not(.ui-btn):not(.prop-clear)`：
+   那条有两个 `:not()`（各算一个类），双类选择器仍输给它 ⇒ 静息是通用矩形、hover 才换成
+   药丸，指针一进一出改长宽就闪。带上 `.icon-picker` 容器类才在静息态与它打平，
+   靠本段在后面取胜；hover 再高一个类。 */
 .popover .icon-picker-colors {
   position: relative; /* 原生色盘 input 的定位宿主 */
   display: flex;
@@ -1603,8 +1610,8 @@
   gap: var(--ui-gap-2);
   align-items: center;
 }
-.popover button.icon-picker-swatch,
-.popover button.icon-picker-swatch:hover {
+.popover .icon-picker button.icon-picker-swatch,
+.popover .icon-picker button.icon-picker-swatch:hover {
   width: 18px;
   box-sizing: border-box;
   height: 18px;
@@ -1614,19 +1621,23 @@
   cursor: pointer;
   background: var(--swatch, var(--ui-text-tertiary));
 }
-.popover button.icon-picker-swatch[data-none='1'],
-.popover button.icon-picker-swatch[data-none='1']:hover {
+.popover .icon-picker button.icon-picker-swatch[data-none='1'],
+.popover .icon-picker button.icon-picker-swatch[data-none='1']:hover {
   background: none;
   border: 1.5px dashed var(--ui-border);
 }
-.popover button.icon-picker-swatch[data-on='1'] {
+.popover .icon-picker button.icon-picker-swatch[data-on='1'] {
   box-shadow: 0 0 0 2px var(--ui-surface-raised), 0 0 0 3.5px var(--ui-text);
 }
 
 /* 脸入口（别名配置头与页属性面板共用一套语言）：按钮是当前值的样子（脸＋色点），
-   点开就地展开选择器（内嵌面板，不另开一层 popover） */
+   点开就地展开选择器（内嵌面板，不另开一层 popover）。
+   ⚠️ 配置头住在浮层里：通用 `.popover button:not(.ui-btn):not(.prop-clear)`（三个类）
+   会把它画成带框的普通按钮，而属性抽屉里的同一颗是 ghost——同一组件两个样子。
+   带 `.alias-head` ＋ `button` 的选择器才与通用规则打平（本段在后面取胜）。 */
 .alias-face-btn,
-.prop-face-btn {
+.prop-face-btn,
+.popover .alias-head button.alias-face-btn {
   display: inline-flex;
   align-items: center;
   gap: var(--ui-gap-2);
@@ -1638,7 +1649,8 @@
   color: var(--ui-text-secondary);
 }
 .alias-face-btn:hover,
-.prop-face-btn:hover {
+.prop-face-btn:hover,
+.popover .alias-head button.alias-face-btn:hover {
   background: var(--ui-bg-hover);
 }
 .prop-face-dot,
@@ -1660,9 +1672,9 @@
 }
 
 /* 分类导航（emoji tab）：**单行**横向滚（换行会吃掉三行高度，整窗显得庞大），
-   选中 accent——与 tab 同语言但小一号。选择器带 button 才能压住静息态的通用按钮
-   规则（否则只有 hover 才换成这套紧凑药丸，长宽一跳，指针卡在两枚之间就闪）；
-   悬停只叠一层中性底色，不动几何。 */
+   选中 accent——与 tab 同语言但小一号。选择器要靠 `.icon-picker` 容器类压过静息态的
+   通用按钮规则（见色点那段：双类仍输给两个 `:not()`，否则只有 hover 才换成药丸、
+   长宽一跳）；悬停只叠一层中性底色，不动几何。 */
 .popover .icon-picker-cats {
   display: flex;
   flex-wrap: nowrap;
@@ -1670,8 +1682,8 @@
   overflow-x: auto;
   scrollbar-width: none;
 }
-.popover button.icon-picker-cat,
-.popover button.icon-picker-cat:hover {
+.popover .icon-picker button.icon-picker-cat,
+.popover .icon-picker button.icon-picker-cat:hover {
   flex: 0 0 auto;
   border: none;
   background: none;
@@ -1681,11 +1693,11 @@
   color: var(--ui-text-secondary);
   cursor: pointer;
 }
-.popover button.icon-picker-cat:hover {
+.popover .icon-picker button.icon-picker-cat:hover {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-.popover button.icon-picker-cat[data-on='1'] {
+.popover .icon-picker button.icon-picker-cat[data-on='1'] {
   background: var(--ui-accent-soft);
   color: var(--ui-accent);
 }
@@ -1697,8 +1709,8 @@
   background: var(--ui-border);
   margin: 0 2px;
 }
-.popover button.icon-picker-custom,
-.popover button.icon-picker-custom:hover {
+.popover .icon-picker button.icon-picker-custom,
+.popover .icon-picker button.icon-picker-custom:hover {
   background: none;
   border: 1.5px dashed var(--ui-border);
 }

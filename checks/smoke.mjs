@@ -32136,6 +32136,55 @@ await check('T304 图标选择器：选项入口网格化；块配置弹窗（�
   assert(await page.locator('.block-config .props-belong-add').count() > 0, '弹窗里应有所属段（＋ 添加归属）')
   await page.click('.block-config .alias-face-btn')
   await page.waitForSelector('.block-config .icon-picker', { timeout: 3000 })
+  /**
+   * **悬停只换底色，不改形状**：通用 `.popover button:not(.ui-btn):not(.prop-clear)`
+   * 有两个 `:not()`（各算一个类），双类选择器在**静息态**仍输给它 ⇒ 静止是通用矩形、
+   * hover 才切到组件自己的药丸，长宽一跳就是「指针一进一出就闪」。
+   * 判据量盒子几何：静止与 hover 的宽高/圆角/描边/内距必须一致，且组件形状压过通用描边。
+   */
+  const boxOf = (sel) =>
+    page.evaluate((sel) => {
+      const el = document.querySelector(sel)
+      if (!el) return null
+      const s = getComputedStyle(el)
+      const r = el.getBoundingClientRect()
+      return {
+        w: Math.round(r.width * 10) / 10,
+        h: Math.round(r.height * 10) / 10,
+        radius: s.borderRadius,
+        border: s.borderWidth,
+        pad: s.padding,
+      }
+    }, sel)
+  await page.waitForSelector('.block-config .icon-picker-cats .icon-picker-cat', { timeout: 3000 })
+  for (const sel of [
+    '.block-config .icon-picker-colors .icon-picker-swatch:nth-child(2)',
+    '.block-config .icon-picker-cats .icon-picker-cat:nth-child(2)',
+    '.block-config .icon-picker .icon-picker-cell',
+  ]) {
+    await page.mouse.move(2, 2)
+    await page.waitForTimeout(120)
+    const rest = await boxOf(sel)
+    await page.locator(sel).first().hover()
+    await page.waitForTimeout(150)
+    const hot = await boxOf(sel)
+    assert(rest && hot, `前置：${sel} 应存在`)
+    assert(
+      rest.w === hot.w && rest.h === hot.h && rest.radius === hot.radius && rest.border === hot.border && rest.pad === hot.pad,
+      `悬停不能改形状（${sel}）：${JSON.stringify({ rest, hot })}`,
+    )
+    assert(rest.border === '0px', `组件自己的形状要压过通用按钮描边（${sel}）：${JSON.stringify(rest)}`)
+  }
+  await page.mouse.move(2, 2)
+  /**
+   * 同一颗脸入口在两个宿主里必须同一套形状：配置头住在浮层里，通用 `.popover button`
+   * 曾把它画成带框按钮（属性抽屉里的同一颗是 ghost）。
+   */
+  const configFace = await boxOf('.block-config .alias-face-btn')
+  assert(
+    configFace && configFace.border === '0px' && configFace.pad === '2px 4px',
+    `配置头的脸入口不该被通用按钮规则画成带框按钮：${JSON.stringify(configFace)}`,
+  )
   await page.fill('.block-config .icon-picker .icon-picker-search', 'target')
   await page.click('.block-config .icon-picker-tabs .icon-picker-tab:nth-child(2)')
   await page.waitForTimeout(120)
@@ -32159,6 +32208,11 @@ await check('T304 图标选择器：选项入口网格化；块配置弹窗（�
   // 身份段（脸／名字／露面）住在**属性抽屉**里
   await openPropsDrawer(page, pageId)
   await page.waitForSelector('.props-drawer .prop-face-btn', { timeout: 3000 })
+  const drawerFace = await boxOf('.props-drawer .prop-face-btn')
+  assert(
+    drawerFace && drawerFace.border === '0px' && drawerFace.pad === '2px 4px' && drawerFace.radius === configFace.radius,
+    `抽屉里的同一颗脸入口应与配置头同形（同一组件，不是两套）：${JSON.stringify({ drawerFace, configFace })}`,
+  )
   // 面板与弹窗同体：名字／露面段也在面板里（一套段、两个宿主）
   assert(await page.locator('.props-drawer .prop-names .alias-input').count() > 0, '面板里应有名字段（添加别名输入框）')
   assert(await page.locator('.props-drawer .prop-lists .alias-check').count() === 2, '面板里应有露面段（页/标签两个列表位）')

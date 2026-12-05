@@ -58,6 +58,9 @@ export function openCalloutTypesManager(o: CalloutTypesManagerOpts): void {
   o.layers.openPopover((host) => {
     // 开合状态挂在宿主上：重画是整棵重画，局部变量活不过一次渲染（与块配置头的脸位同一条）
     host.dataset.calloutTypes = '1'
+    // 样式表按 `.callout-types` 写（行的行头/动作组几何）；此前只有 dataset、没有这个类，
+    // 于是那组规则全落空，行内小按钮退回浮层通用按钮（带框、被撑大）。
+    host.classList.add('callout-types')
     const redraw = (): void => renderManager(host, o, redraw)
     redraw()
   }, o.anchor)
