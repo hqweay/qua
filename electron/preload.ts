@@ -220,8 +220,6 @@ const qua = {
 
   /** 跑一轮资产同步（主进程持有字节与存储；referenced 由渲染层从格算） */
   syncAssets: (referenced: string[]): Promise<unknown> => ipcRenderer.invoke('qua:sync/assets', referenced),
-  /** 写一份资产 manifest */
-  syncAssetManifest: (manifest: unknown): Promise<unknown> => ipcRenderer.invoke('qua:sync/asset-manifest', manifest),
 
   /** 能不能同步（渲染层跑引擎之前问一次） */
   syncReady: (): Promise<unknown> => ipcRenderer.invoke('qua:sync/ready'),

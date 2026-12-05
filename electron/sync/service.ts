@@ -658,15 +658,6 @@ export class SyncService {
     }
   }
 
-  /** 写一份 manifest（`assets/<资产hash>`，内容寻址加密、以 hash 命名） */
-  async writeAssetManifest(manifest: AssetManifest): Promise<void> {
-    const store = this.currentStore()
-    const rk = this.rootKey
-    if (!store || !rk) return
-    await initCrypto()
-    await this.writeAssetManifestTo(store, rk, manifest)
-  }
-
   private async writeAssetManifestTo(store: S3Store, rk: Uint8Array, manifest: AssetManifest): Promise<void> {
     const sealer = this.sealerFor(rk)
     const plain = new TextEncoder().encode(JSON.stringify(manifest))

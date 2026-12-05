@@ -98,7 +98,6 @@ export interface LibraryBridge {
   /** 测这个库的 S3 配置（主进程发一次探针） */
   syncTestConnector?(): Promise<unknown>
   syncAssets?(referenced: string[]): Promise<unknown>
-  syncAssetManifest?(manifest: unknown): Promise<unknown>
   syncReady?(): Promise<unknown>
   syncMarkSynced?(at: number): Promise<unknown>
   /** 引擎的六个端口（字节走 ArrayBuffer） */

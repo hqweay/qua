@@ -1095,18 +1095,6 @@ export class LibraryManager {
       }
     })
 
-    /** 写一份资产 manifest（资产同步自己收尾时调） */
-    ipcMain.handle('qua:sync/asset-manifest', async (e, manifest: unknown) => {
-      const svc = syncOf(e)
-      if (!svc || manifest === null || typeof manifest !== 'object') return { ok: false, error: 'bad-args' }
-      try {
-        await svc.writeAssetManifest(manifest as never)
-        return { ok: true }
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
-      }
-    })
-
     /**
      * **能不能同步**（渲染层跑引擎之前问一次）。
      *
