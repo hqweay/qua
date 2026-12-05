@@ -434,12 +434,17 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
       app.showRefPicker()
       return true
     }
-    const page = app.listPages().find((p) => p.id === pageId)
-    if (!page) return false
-    // `anchor` 只来自显式命名入口（选择器 ⇧↵）：名字随插入同一笔事务落下，
-    // 不经过「先插再改名」；没给就继续跟随目标改名。
-    const anchor = S(a.anchor).trim()
-    app.ed.insert.insertRef({ to: page.id, label: page.title || t('ui.page.untitled'), ...(anchor === '' ? {} : { anchor }) })
+    const target = app.listRefTargets().find((t) => t.id === pageId)
+    if (!target) return false
+    // 标签行的引用是「提及这个标签」（`#名`）：显示名跟随目标，不收显式显示名。
+    const flavor = target.kind === 'tag' ? '#' : undefined
+    const anchor = flavor === undefined ? S(a.anchor).trim() : ''
+    app.ed.insert.insertRef({
+      to: target.id,
+      label: target.title || t('ui.page.untitled'),
+      ...(flavor === undefined ? {} : { flavor }),
+      ...(anchor === '' ? {} : { anchor }),
+    })
     return true
   },
   /**

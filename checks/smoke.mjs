@@ -15784,6 +15784,54 @@ await check('T145d 插入时命名：@ ⇧↵ 开第二段列表（*／默认名
   return `@/⌘⇧K ⇧↵：第二段列表（*／默认名／输入）；* 的 hover 仍报目标名；默认行不写 anchor`
 })
 
+await check('T145f ⌘⇧K 标签行：点一下插 `#名` 提及（flavor:#、无 anchor），不是死行', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+
+  const tagIds = await page.evaluate(() =>
+    window.__qua.allBlocks().filter((b) => b.lists.includes('tag')).map((b) => b.id),
+  )
+  assert(tagIds.length > 0, '前置：演示库里应有标签块')
+  const host = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const made = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+    window.__qua.focusBlock(made, 0)
+    window.__qua.invoke('core.editor/insert-page-ref')
+    return made
+  })
+  await page.waitForTimeout(200)
+  const clicked = await page.evaluate(() => {
+    const item = [...document.querySelectorAll('.layer-item')].find((el) =>
+      el.querySelector('.layer-label')?.textContent?.startsWith('#'),
+    )
+    if (!item) return false
+    item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    return true
+  })
+  assert(clicked, '引用选择器里应有标签行')
+  await page.waitForTimeout(220)
+
+  const made = await page.evaluate((hostId) => {
+    const ed = window.__qua.__editor
+    const atom = window.__qua.atoms().filter((a) => a.blockId === hostId).at(-1)
+    const run = atom ? ed.store.find(atom.blockId)?.content.find((r) => r.id === atom.id) : undefined
+    const el = document.querySelector(`#editor [data-atom-id="${atom?.id ?? ''}"]`)
+    return {
+      atom,
+      flavor: run?.flavor,
+      anchor: run?.anchor,
+      domText: el?.textContent ?? '',
+    }
+  }, host)
+  assert(made.atom?.kind === 'tag' && made.flavor === '#', `标签行应插 #提及：${JSON.stringify(made)}`)
+  assert(tagIds.includes(made.atom?.target?.id ?? ''), `应指向选择器里的标签块：${JSON.stringify(made)}`)
+  assert(made.anchor === undefined, `#提及不该写 anchor：${JSON.stringify(made)}`)
+  assert(made.domText.startsWith('#'), `屏幕上应显示 #名：${JSON.stringify(made)}`)
+
+  await ctx.close()
+  return `⌘⇧K 标签行点一下：插 #提及，不写 anchor，不是死行`
+})
+
 await check('T145e 文本 + 标记：引用 ⇒ 目标文本 + * 标记，一笔事务可撤销', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)

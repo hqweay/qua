@@ -9,7 +9,6 @@ import {
   flatten,
   hasList,
   hasTag,
-  iconOf,
   isEmbedBlock,
   isJournal,
   isPropDefBlock,
@@ -34,7 +33,7 @@ import { ensureTagInTx } from '../../core/kb/ensure-tag.ts'
 import { deferAliasGate } from '../../core/kb/alias-gate.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
 import { t } from '../../core/infra/msg.ts'
-import type { App } from '../../core/infra/ports.ts'
+import type { App, RefPickerTarget } from '../../core/infra/ports.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 import { rootsFor, rootsForMany, takenWhere } from './roots.ts'
 import { whenDocLoaded } from '../doc-load.ts'
@@ -44,6 +43,7 @@ import type { PageDeps } from './types.ts'
 export function pageCommands(d: PageDeps): Pick<
   App,
   | 'listPages'
+  | 'listRefTargets'
   | 'activePageId'
   | 'newPage'
   | 'openPage'
@@ -169,10 +169,32 @@ export function pageCommands(d: PageDeps): Pick<
     }
   }
 
+  /**
+   * 引用目标的唯一清单：页与标签都是可引用的身份块，选择器与 handler 读同一份。
+   * `listPages` 仍只数页——「页数」不因标签兼位而变。
+   */
+  const refTargets = (): RefPickerTarget[] => [
+    ...pages().map((p) => ({
+      id: p.id,
+      title: d.pageTitle(p),
+      icon: d.pageIcon(p),
+      blocks: count(p),
+      kind: 'page' as const,
+    })),
+    ...d.kb.tags().map((tag) => ({
+      id: tag.id,
+      title: d.pageTitle(tag),
+      icon: d.pageIcon(tag),
+      blocks: count(tag),
+      kind: 'tag' as const,
+    })),
+  ]
+
   /** 命令面对象：闸的重放要按名字重入同一个入口 */
   const cmds: Pick<
     App,
     | 'listPages'
+    | 'listRefTargets'
     | 'activePageId'
     | 'newPage'
     | 'openPage'
@@ -188,6 +210,7 @@ export function pageCommands(d: PageDeps): Pick<
     // ⚠️ **只列 `page` 露面**：journal 也是一块，但它不是「页」的不变量是「一天一个」），
     //    混进来会让「页数」「下一页」这类语义变成说不清的数。
     listPages: () => pages().map((p) => ({ id: p.id, title: d.pageTitle(p), icon: d.pageIcon(p), blocks: count(p) })),
+    listRefTargets: refTargets,
     activePageId: () => d.activeId(),
 
     newPage: () => {
@@ -375,30 +398,25 @@ export function pageCommands(d: PageDeps): Pick<
        *    列表撑爆。引用日期有**专用入口**——斜杠菜单「日期」（日历选择），
        *    那一条负责把「哪天」问清楚。
        */
-      const pageRow = (p: Block): Row => {
-        const label = d.pageTitle(p).trim() === '' ? t('ui.page.untitled') : d.pageTitle(p)
+      const rows: Row[] = refTargets().map((target) => {
+        const label =
+          target.kind === 'tag'
+            ? `#${target.title}`
+            : target.title.trim() === ''
+              ? t('ui.page.untitled')
+              : target.title
         return {
-          id: `pick/${p.id}`,
+          id: `pick/${target.id}`,
           label,
-          hint: t('ui.refPicker.blocks', { count: count(p) }),
-          icon: d.pageIcon(p),
-          group: 'pick/1',
+          hint: target.kind === 'page' ? t('ui.refPicker.blocks', { count: target.blocks }) : '',
+          icon: target.icon,
+          group: target.kind === 'page' ? 'pick/1' : 'pick/2',
           command: 'core.editor/insert-page-ref',
-          args: { pageId: p.id },
-          // ⇧↵ 的「插入并命名」用这一行当标的：`name` 就是普通插入会显示的名字
-          pick: { kind: 'page', id: p.id, name: label },
+          args: { pageId: target.id },
+          // `⇧↵` 的「插入并命名」只对页开放：标签是提及，显示名不能自定义
+          ...(target.kind === 'page' ? { pick: { kind: 'page' as const, id: target.id, name: label } } : {}),
         }
-      }
-      const tagRow = (tag: Block): Row => ({
-        id: `pick/${tag.id}`,
-        label: `#${displayNameOf(tag)}`,
-        // 标签的脸改一处全库跟随：显式图标优先，缺省 hash（指位链）
-        icon: iconOf(tag) ?? '',
-        group: 'pick/2',
-        command: 'core.editor/insert-page-ref',
-        args: { pageId: tag.id },
       })
-      const rows: Row[] = [...pages().map(pageRow), ...d.kb.tags().map(tagRow)]
       d.openRefPicker(rows)
     },
 

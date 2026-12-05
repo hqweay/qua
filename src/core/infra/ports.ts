@@ -213,6 +213,15 @@ export interface MenuRequest {
 /** 引用这一跳的覆盖：跟随源块 / 强制开 / 强制关 */
 export type ChildPropsFollowMode = 'follow' | 'on' | 'off'
 
+/** 可引用的身份目标：引用选择器列谁，插入 handler 就认谁 */
+export interface RefPickerTarget {
+  id: string
+  title: string
+  icon: string
+  blocks: number
+  kind: 'page' | 'tag'
+}
+
 /** 命令处理器拿到的「受管门面」 */
 export interface App {
   ed: BlockEditor
@@ -234,6 +243,8 @@ export interface App {
   leaveCodeIsland(dir: -1 | 1): boolean
   /* 页面 */
   listPages(): { id: string; title: string; icon: string; blocks: number }[]
+  /** 引用目标＝页＋标签；纯标签不是页，但同样能被行内引用 */
+  listRefTargets(): RefPickerTarget[]
   activePageId(): string
   /**
    * 建一个未命名页并打开它（`未命名-<id>` 占位地址）。
