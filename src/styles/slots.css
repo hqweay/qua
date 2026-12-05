@@ -95,6 +95,13 @@
   display: grid;
   grid-template-columns: repeat(var(--dock-tile-cols, 1), minmax(var(--ui-tile-min), 1fr));
   /*
+   * 右内边距要**扣掉沟宽**：沟画在边框盒内侧、内容盒外侧，若照旧留满 10px，
+   * 卡右缘离槽沿就是「10 ＋ 沟宽」，左边却只有 10 —— 看完头整片卡区像被推向左。
+   * 沟宽只有平台量得出（经典滚动条一档、overlay 为 0），由装配层写进 `--dock-sb`。
+   * 减到 0 就到头：沟本身至少一档宽，再往下压没有意义（会与滚动条贴死）。
+   */
+  padding: var(--ui-gap-4) calc(var(--ui-gap-4) - min(var(--dock-sb, 0px), var(--ui-gap-4))) var(--ui-gap-4) var(--ui-gap-4);
+  /*
    * 行必须显式按**内容**取值（max-content），不能用缺省的 auto：
    * 容器定高时，auto 轨道被「塞满容器」的分配行为拿走，卡异步长高（窗口编辑器装载、
    * 树渲染都晚于首次排版）后行不跟着重算——卡溢出行框，多张卡就叠在一起。
@@ -108,7 +115,6 @@
    */
   row-gap: var(--ui-gap-4);
   column-gap: var(--ui-gap-2);
-  padding: var(--ui-gap-4);
 }
 /*
  * **右下角让给常驻角标**：`#badge` 是 fixed 贴右下的诊断 chrome（横跨右槽整宽、贴着窗口底边）。

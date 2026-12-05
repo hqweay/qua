@@ -833,6 +833,14 @@ export function setupDocks(deps: DocksDeps) {
    * min(容量, 0) 经 Math.max(1, …) 收敛到 1，按构造不会超容器。
    */
   function syncTileCols(stack: HTMLElement): void {
+    /*
+     * 滚动条沟宽先写进 `--dock-sb`：栈的右内边距按 `gap - 沟宽` 收缩，
+     * 让卡区离槽沿左右同宽（沟画在内容盒之外，不扣就要多出那一档）。
+     * 边框盒与内容盒之差＝边框＋沟；栈没有边框，量到的就是沟宽（overlay 平台为 0）。
+     * 先写它再读 `clientWidth`：下一帧的 padding 已经把它抵消回来。
+     */
+    const sb = `${Math.max(0, stack.offsetWidth - stack.clientWidth)}px`
+    if (stack.style.getPropertyValue('--dock-sb') !== sb) stack.style.setProperty('--dock-sb', sb)
     const tiles = stack.querySelectorAll(':scope > .dock-tile').length
     const cs = getComputedStyle(stack)
     const inner = stack.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
