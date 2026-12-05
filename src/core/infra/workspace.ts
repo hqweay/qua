@@ -17,7 +17,7 @@
  */
 import type { Block } from '../model/model.ts'
 
-export { DEFAULT_DOCK, DEFAULT_PREFS, normalizePrefs } from '../storage/prefs.ts'
+export { DEFAULT_DOCK, DEFAULT_PREFS, codeWrapsOf, normalizePrefs } from '../storage/prefs.ts'
 export type { DockPrefs, DockSlotPrefs, Prefs, ThemeMode } from '../storage/prefs.ts'
 export { pageDoc, parseWorkspace, WORKSPACE_VERSION } from '../storage/shape.ts'
 export type { ParseResult, Workspace } from '../storage/shape.ts'

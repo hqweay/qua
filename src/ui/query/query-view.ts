@@ -308,6 +308,11 @@ export interface ViewHostDeps {
   mountDefBody?: (block: Block, into: HTMLElement) => (() => void) | void
   /** 代码块语言徽章的菜单（与岛内同一扇门；via 归这一面） */
   codeLangMenu?: (blockId: string, anchor: DOMRect, trigger: HTMLElement) => void
+  /**
+   * **这一块代码折不折行**（与正文同一份判据，装配层从设备偏好现取）：
+   * 读态投影与写态岛都只问这一处，卡片与正文才不会两个答案。
+   */
+  codeWraps?: (blockId: string) => boolean
   /** 点标题里的引用/原子（与正文同一条口径） */
   refClick: (hit: { to: string; runId?: string }, el: HTMLElement, mods: ClickMods) => void
   onAtomClick?: (atom: { runId: string; kind: string; hash?: string }, el: HTMLElement, mods: ClickMods) => void
@@ -628,6 +633,7 @@ export class ViewHost {
           else this.deps.toast?.(t('ui.code.diagram.linkMissing', { name }), 'warn')
         },
         onExternalLink: (url) => this.deps.openUrl(url),
+        wrap: () => this.deps.codeWraps?.(block.id) ?? true,
       }),
     (b) => `${b.id}\u0000${prop<string>(b, LANG_PROP) ?? ''}`,
   )

@@ -4325,6 +4325,15 @@ button.blk-auto-chip {
   cursor: text;
   outline: none;
 }
+/*
+ * **这一块不折行**（单块 opt-out）：与写态同一个答案（CM6 的 `lineWrapping` 也关掉）。
+ * 折行是缺省，所以只在 opt-out 这一支写规则。
+ */
+.blk-code-read[data-wrap='0'] {
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
 /* 空身体的占位：走 data-ph 契约（与标题行同一条），占位不是内容，进不了拖选 */
 .blk-code-read[data-empty='1'] {
   cursor: pointer;

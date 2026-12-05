@@ -1411,11 +1411,15 @@ export const MSG = {
   'menu.label.insertBelow': '在下方新建块',
   'menu.label.insertAbove': '在上方新建块',
   'menu.label.language': '语言…',
+  'menu.label.wrap': '换行…',
   'ui.code.lang.plain': '纯文本',
   // 空标题的代码块在非可编辑面（卡片/搜索/引用）读什么：首选首行代码，空文档才用这句
   'ui.code.untitled': '未命名代码',
   // 徽章的悬停提示：说的是「它是什么 ＋ 点它干什么」——只报语言名等于没说它可点
   'ui.code.langTip': '代码语言：{label}（点击切换）',
+  // 这一块的源怎么读：折行是缺省，横向滚动是这一块的显式选择（勾标当前那一档）
+  'ui.code.wrap': '折行',
+  'ui.code.noWrap': '横向滚动',
   // 代码身体默认是读态：空身体的占位就是一句可点的话（点击进写态）
   'ui.code.clickToEdit': '点击编辑',
   // 图表块的呈现名：插入入口、静态面兜底名读同一个词（界面上不出现第三个叫法）
@@ -1550,6 +1554,7 @@ export const MSG = {
   'menu.title.palette': '命令面板 · 一切命令可搜、可无绑定执行',
   'menu.title.palettePlain': '命令面板',
   'menu.title.block': '块菜单',
+  'menu.title.code': '代码块',
   'menu.title.copy': '复制',
   'menu.title.insert': '插入',
   'menu.title.atom': '行内原子',

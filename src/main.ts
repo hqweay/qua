@@ -17,7 +17,8 @@ import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
 import { dockKey, openAxisOf, validSurfaceRef } from './core/index.ts'
 import type { Op } from './core/kb/types.ts'
-import { BlockEditor, clearRefBadgeCache, refreshRefBadges, setRefBadgeSource } from './view/editor/editor.ts'
+import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, setRefBadgeSource } from './view/editor/editor.ts'
+import { refreshCodeBodies } from './view/editor/code-body.ts'
 import { inputSession } from './view/editor/input-session.ts'
 import { editorRun } from './view/editor/editor-run.ts'
 import { fillBlockText } from './view/editor/block-dom.ts'
@@ -3479,6 +3480,14 @@ const app: App = {
      * `reloadFromStore` 会按 store 重建 roots，把正在阅读的位置与选区一起丢掉。
      */
     refreshLayout: () => ed.applyWindow(),
+    /**
+     * 代码块折行变了：壳就地重读（读写两态、每份实例），再重测这一行的高度。
+     * 不重挂 DOM —— 正在编辑的那台 CM6 与它的光标/撤销栈都不该被折行开关打断。
+     */
+    refreshCodeWrap: (blockId) => {
+      refreshCodeBodies(blockId)
+      remeasureBlockInLiveEditors(blockId)
+    },
     scheduleBadge,
     // 语言切换必须整页重载：命令表在 import 时就取走了文案
     flushDevice: saveDeviceNow,

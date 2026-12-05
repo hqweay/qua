@@ -12,7 +12,14 @@ export function viewCommands(
   d: ViewDeps,
 ): Pick<
   App,
-  'setTheme' | 'toggleTheme' | 'setLocale' | 'toggleDock' | 'journalFeedLayout' | 'setPropsDensity' | 'setPropsLineMode'
+  | 'setTheme'
+  | 'toggleTheme'
+  | 'setLocale'
+  | 'toggleDock'
+  | 'journalFeedLayout'
+  | 'setPropsDensity'
+  | 'setPropsLineMode'
+  | 'setCodeWrap'
 > {
   return {
     /**
@@ -119,6 +126,28 @@ export function viewCommands(
       d.prefs().propsLineMode = next
       d.scheduleDeviceSave()
       d.refreshLayout()
+      d.scheduleBadge()
+    },
+
+    /**
+     * **这一块代码折不折行**（设备态读者偏好，不进撤销）：只记「不折的」，
+     * 折行是缺省（与读态投影一直以来的样子一致）。
+     *
+     * 三件事一起做，缺一件就是「点了没反应」：
+     *   ① 写偏好并落盘；
+     *   ② 让屏幕上的每一份壳就地重读（正文、卡片、镜像各一份，读写两态都换）；
+     *   ③ 重测这一行的高度并回写占位——折行会改行高，不重测滚动条就偏。
+     *
+     * 不重画行：重画会把正在输入的 CM6 摘下来（光标、撤销栈都在那台身上）。
+     */
+    setCodeWrap: (blockId, wrap) => {
+      if (blockId === '') return
+      const next = { ...d.prefs().codeNoWrap }
+      if (wrap) delete next[blockId]
+      else next[blockId] = true
+      d.prefs().codeNoWrap = next
+      d.scheduleDeviceSave()
+      d.refreshCodeWrap(blockId)
       d.scheduleBadge()
     },
   }

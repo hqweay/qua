@@ -116,6 +116,19 @@ let activeBody: CodeBodyHandle | null = null
 /** 正挂着的那几份壳（按块 id 找实例）：键盘导航进身体要用它 */
 const liveBodies = new Set<CodeBodyHandle>()
 
+/**
+ * **所有活着的壳**（含只读面）。与 `liveBodies` 分开：那一张只收接写态手势的壳。
+ *
+ * 折行是读者偏好：改一次要就地重读屏幕上的每一份壳（正文、卡片、镜像各一份），
+ * 而不是等下一次行重画——否则同一块在两处会有两个答案。
+ */
+const allBodies = new Set<CodeBodyHandle>()
+
+/** 偏好改了：让这一块（不给 id ＝ 全部）的壳按此刻的判据就地重读，不重画行、不重建岛 */
+export function refreshCodeBodies(blockId?: string): void {
+  for (const body of allBodies) if (blockId === undefined || body.blockId === blockId) body.refresh()
+}
+
 export interface CodeBodyOptions {
   /**
    * **写态协调者**（interactive 时必填）：CM6 岛的写事务与模型光标都走它。
@@ -147,6 +160,13 @@ export interface CodeBodyOptions {
   onExternalLink?: (url: string) => void
   /** 读/写切换的那一刻（高度实测作废走这里；壳不认识高度缓存） */
   onModeChange?: (editing: boolean) => void
+  /**
+   * **这一块此刻折不折行**（缺省折行）。
+   *
+   * 给的是 **getter 而不是值**：偏好改了，壳由 `refreshCodeBodies` 就地重读一次，
+   * 不重画行、不重建岛（重建会踢掉正在输入的光标）。读态投影与写态岛吃这同一份答案。
+   */
+  wrap?: () => boolean
 }
 
 export interface CodeBodyHandle {
@@ -176,6 +196,8 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
   let lastOffset: number | undefined
   /** 现挂的投影是不是文本：点击映射只对它有意义（SVG 里没有可数的字） */
   let projIsText = false
+  /** 折行判据的唯一入口：读态投影与写态岛都问它（偏好变了由 `refreshCodeBodies` 重读） */
+  const wraps = () => opts.wrap?.() ?? true
 
   const block = (): Block | undefined => (opts.store ?? opts.getEd!().store).find(blockId)
   /** 只读壳没有编辑器可协调：订阅与取块走 store 门面，写态入口显式不存在 */
@@ -199,7 +221,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
             onInternalLink: opts.onInternalLink,
             onExternalLink: opts.onExternalLink,
           })
-        : mountCodeTextProjection(b)
+        : mountCodeTextProjection(b, wraps)
     root.appendChild(proj.el)
   }
 
@@ -299,6 +321,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
       onToggleTask: opts.onToggleTask,
       onExit: opts.onExit,
       initialOffset: resolveEditOffset(initialOffset, lastOffset),
+      wrap: wraps(),
     })
     island.root.addEventListener('keydown', onIslandKey, true)
     island.root.addEventListener('focusout', onIslandFocusOut)
@@ -360,7 +383,13 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
     enterEdit,
     exitEdit,
     refresh() {
-      if (disposed || editing) return
+      if (disposed) return
+      // 写态：岛在原地换扩展位（不重建 ⇒ 光标与撤销栈都在）；读态：投影重画一次
+      // 就会按同一个 getter 写上 `data-wrap`。
+      if (editing) {
+        island?.setWrap(wraps())
+        return
+      }
       const b = block()
       if (b) proj?.update(b)
     },
@@ -368,6 +397,7 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
       if (disposed) return
       disposed = true
       liveBodies.delete(handle)
+      allBodies.delete(handle)
       exitEdit()
       unsubscribe()
       root.removeEventListener('mousedown', onReadMouseDown)
@@ -381,6 +411,8 @@ export function mountCodeBody(opts: CodeBodyOptions): CodeBodyHandle {
 
   // 只读壳不进「活动写态」注册表：键盘导航不能进一只永远进不了写态的壳
   if (!readOnly) liveBodies.add(handle)
+  // 但折行这类读者偏好对只读面同样成立：每一份壳都要能被就地重读
+  allBodies.add(handle)
 
   // 插入命令的「要写」意图：挂载即进写态并聚焦（挂载一律读态的唯一例外）
   if (!readOnly && takePendingEdit(blockId)) enterEdit(true)

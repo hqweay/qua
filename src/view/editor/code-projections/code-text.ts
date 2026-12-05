@@ -35,7 +35,13 @@ export function paintEmptyBody(el: HTMLElement, empty: boolean): void {
   else delete el.dataset.empty
 }
 
-export function mountCodeTextProjection(block: Block): CodeProjection {
+/**
+ * 读态的代码文本投影。
+ *
+ * `wraps` 是**这一块此刻折不折行**（缺省折行）：读态与写态吃同一份判据——
+ * 读态只把它写成 `data-wrap`（CSS 决定 `pre-wrap`／横滚），不在 JS 里算换行位置。
+ */
+export function mountCodeTextProjection(block: Block, wraps: () => boolean = () => true): CodeProjection {
   const pre = document.createElement('pre')
   pre.className = 'blk-code-read'
   pre.tabIndex = 0
@@ -55,6 +61,9 @@ export function mountCodeTextProjection(block: Block): CodeProjection {
     pre.dataset.codeLang = lang
     const text = codeTextOf(b)
     lastText = text
+    // 折行是缺省：属性缺席就是折行，少一个 DOM 状态
+    if (wraps()) delete pre.dataset.wrap
+    else pre.dataset.wrap = '0'
     paintEmptyBody(pre, text === '')
     if (text === '') {
       pre.textContent = ''

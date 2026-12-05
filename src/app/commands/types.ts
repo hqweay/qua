@@ -246,6 +246,8 @@ export interface ViewDeps {
     propsDensity: 'summary' | 'list'
     /** 单块显式覆盖（设备态；没有键＝跟随默认），双向 */
     propsLineMode: Record<string, 'summary' | 'list'>
+    /** 不折行的代码块（设备态；只记偏离折行缺省的那一档） */
+    codeNoWrap: Record<string, true>
   }
   applyChrome: () => void
   /**
@@ -264,6 +266,14 @@ export interface ViewDeps {
    * 不重排就会「可见区对了、滚动条不对」。与主题那种只换 token 的偏好不同。
    */
   refreshLayout: () => void
+  /**
+   * **代码块的折行偏好变了**：屏幕上的每一份壳就地重读（读写两态、正文/卡片/镜像），
+   * 并重测这一行的高度（折行改行高，占位要跟上）。
+   *
+   * 与 `refreshLayout` 分开：那条会重挂整窗 DOM，正在输入的 CM6 会被摘下来；
+   * 折行只改这一行的高度，不必整屏换 DOM。
+   */
+  refreshCodeWrap: (blockId: string) => void
   /** 换语言后整页重载——命令表在 import 时就取走了文案，就地换档只会换一半 */
   reloadWindow: () => void
   /** 切换语言这类「立刻重载」的动作：在重载前把防抖的设备写入发出去 */

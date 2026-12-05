@@ -78,6 +78,7 @@ import type { CandidateLoadStep, CandidateWindowRequest } from '../../core/stora
 import type { Tx } from '../../core/kb/types.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 import type { Prefs, Workspace } from '../../core/infra/workspace.ts'
+import { codeWrapsOf } from '../../core/storage/prefs.ts'
 import type { Layers, Row } from '../../ui/overlay/layers.ts'
 import { openIconPicker } from '../../ui/overlay/icon-picker.ts'
 import { openChoicePicker } from '../choice-picker.ts'
@@ -1366,6 +1367,7 @@ export function setupPanels(deps: PanelsDeps) {
         return () => body.dispose()
       },
       codeLangMenu: deps.rowBodyMounts.codeLangMenu('query'),
+      codeWraps: (blockId) => codeWrapsOf(deps.prefs(), blockId),
       refClick: (hit, el, mods) => deps.refClick(hit, mods, el),
       ...(deps.atomClick ? { onAtomClick: (atom, el, mods) => deps.atomClick!(atom, el, mods) } : {}),
       openBlock: (id, place) => deps.openBlock(id, place),

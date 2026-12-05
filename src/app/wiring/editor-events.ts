@@ -50,6 +50,7 @@ import {
 import { t } from '../../core/infra/msg.ts'
 import { takenWhere } from '../../app/commands-impl.ts'
 import { resolveKey } from '../../core/infra/bindings.ts'
+import { codeWrapsOf } from '../../core/storage/prefs.ts'
 import { openChoicePicker } from '../../app/choice-picker.ts'
 import { openCalloutTypeCreator, openCalloutTypesManager } from '../../ui/overlay/callout-types.ts'
 import { renderPropsLine } from '../../ui/block-ui/props-line.ts'
@@ -321,31 +322,56 @@ export function createEditorEvents(deps: EditorEventsDeps) {
   }
 
   /**
-   * **代码块语言徽章的菜单**（编辑器无关，via 归调用面）：点开一张语言单子，
-   * 选中即写 `_lang`。行由 `core/infra/code-lang.ts` 那张表生成（与块菜单里
-   * 那一族行同源），当前语言打勾。单子可搜索：语言表是几十行，按名字过滤
-   * 比滚动快一个数量级。
+   * **代码块那一枚徽章的菜单**（编辑器无关，via 归调用面）：换行 ＋ 语言。
+   *
+   * 语言行由 `core/infra/code-lang.ts` 那张表生成（与块菜单里那一族行同源），
+   * 当前语言打勾。换行是**一行级联**（折行／横向滚动），行上的右列写着这一块此刻
+   * 是哪一档，判据是 `codeWrapsOf`——与读写两面同一份，勾选态不会与屏幕分叉。
+   *
+   * 为什么级联而不是两条平铺：语言单子几十行，换行平铺在末尾要滚到底才看得见、
+   * 放最前又会把「换语言」这个主用途压下去；一行级联把「这一块的源怎么读」
+   * 留在首屏，同时不占语言列表的位置。
    */
   const codeLangMenuOf =
     (via: string) =>
     (blockId: string, anchor: DOMRect, trigger: HTMLElement): void => {
       const b = kb.get(blockId)
       const current = canonicalLang(b ? prop<string>(b, LANG_PROP) : undefined)
+      const wraps = codeWrapsOf(prefs(), blockId)
       layers.openMenu({
-        rows: CODE_LANG_DECLS.map((d) => ({
-          id: `lang/${d.id}`,
-          label: codeLangLabel(d.id),
-          // 勾选态是「这一块此刻是什么」：同一张单子既能读也能改。
-          // 未选中的行给空串（占位不留 `·`）：一列 `·` 只是噪声，勾只该出现在一行上
-          icon: d.id === current ? 'lucide:check' : '',
-          group: 'codeLang/1',
-        })),
+        rows: [
+          {
+            id: 'wrap',
+            label: t('menu.label.wrap'),
+            // 与语言行同一档：空串＝空白占位（缺省会画 `·`，那只是命令行占位）
+            icon: '',
+            // 右列就是状态：点开之前先读到当前是哪一档
+            hint: wraps ? t('ui.code.wrap') : t('ui.code.noWrap'),
+            children: [
+              { id: 'wrap/on', label: t('ui.code.wrap'), icon: wraps ? 'lucide:check' : '' },
+              { id: 'wrap/off', label: t('ui.code.noWrap'), icon: wraps ? '' : 'lucide:check' },
+            ],
+          },
+          ...CODE_LANG_DECLS.map((d) => ({
+            id: `lang/${d.id}`,
+            label: codeLangLabel(d.id),
+            // 勾选态是「这一块此刻是什么」：同一张单子既能读也能改。
+            // 未选中的行给空串（占位不留 `·`）：一列 `·` 只是噪声，勾只该出现在一行上
+            icon: d.id === current ? 'lucide:check' : '',
+            group: 'codeLang/1',
+          })),
+        ],
         anchor,
         trigger,
-        title: t('menu.label.language'),
+        title: t('menu.title.code'),
         width: 260,
         searchable: true,
         onPick: (row) => {
+          if (row.id.startsWith('wrap/')) {
+            // 这不是一条命令：写的是**读者偏好**（设备态），与语言写入（块内容）两条路
+            getApp().setCodeWrap(blockId, row.id === 'wrap/on')
+            return
+          }
           const lang = row.id.slice('lang/'.length)
           void getRegistry().invoke('core.block/set-lang', { blockId, lang }, via)
         },
@@ -458,6 +484,8 @@ function viewEvents(
         onExternalLink: (url) => getApp().openExternal(url),
         // 读/写两态的高度不同：切换那一刻作废实测，虚拟化按新形状重估
         onModeChange: () => active().render.heights.forget(block.id),
+        // 折行判据（读写两面同一份）：偏好改了由 `refreshCodeBodies` 就地重读
+        wrap: () => codeWrapsOf(prefs(), block.id),
       })
       return { root: body.root, dispose: () => body.dispose() }
     },

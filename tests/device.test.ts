@@ -16,6 +16,7 @@ import {
   DEFAULT_PREFS,
   DEVICE_KEY,
   LIBRARY_STATE_KEY,
+  codeWrapsOf,
   normalizePrefs,
   type LibrarySettingsPort,
   type Prefs,
@@ -111,6 +112,22 @@ test('device: 面板固定是库态 id 列表：非空串才收、去重、保�
   const p = normalizePrefs({ palettePins: ['a', 'b', 'a', '', 3] as unknown as Prefs['palettePins'] })
   assert.deepEqual(p.palettePins, ['a', 'b'])
   assert.deepEqual(normalizePrefs(undefined).palettePins, [], '缺字段 ⇒ 空')
+})
+
+test('device: 不折行的代码块只记「不折」这一档（缺省折行，坏值丢掉）', () => {
+  const p = normalizePrefs({
+    codeNoWrap: {
+      a: true,
+      // 坏值/坏键：丢掉 ⇒ 那一块回到折行（折行是缺省，不必显式记 true）
+      b: false,
+      c: 'yes',
+      '': true,
+    },
+  } as unknown as Partial<Prefs>)
+  assert.deepEqual(p.codeNoWrap, { a: true }, '只收 true；false 与「不在表里」同义')
+  assert.equal(codeWrapsOf(p, 'a'), false, '记下的这一块横滚')
+  assert.equal(codeWrapsOf(p, 'nope'), true, '没记的块缺省折行')
+  assert.equal(codeWrapsOf(normalizePrefs(undefined), 'x'), true, '从没存过也折行')
 })
 
 test('device: 筛选预设只收名字/条件完整的项，条件 canonical 化', () => {

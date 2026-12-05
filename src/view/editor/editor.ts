@@ -232,6 +232,15 @@ export function repaintBlockInLiveEditors(id: string): void {
   for (const ed of liveEditors) ed.renderBlock(id)
 }
 
+/**
+ * 一行的内容形状变了但**不换 DOM**（代码块折行开关）：每台画着它的编辑器
+ * 重测这一行的高度并回写占位。与 `repaintBlockInLiveEditors` 分开——
+ * 重画会把正在输入的岛摘下来，这里要的只是占位跟上。
+ */
+export function remeasureBlockInLiveEditors(id: string): void {
+  for (const ed of liveEditors) if (ed.blockEl(id)) ed.render.remeasureRow(id)
+}
+
 /** 并发的几台编辑器共用一次在飞的批查；没查到（未 ready）不写空缓存 */
 async function loadRefBadges(ids: readonly string[]): Promise<void> {
   const source = refBadgeSource

@@ -141,8 +141,29 @@ export interface Prefs {
    *    默认值不该替用户撤销它（与「换主题不清块折叠」同一条纪律）。
    */
   propsLineMode: Record<string, PropsLineDensity>
+  /**
+   * **不折行的代码块**（设备态，与块的 `folded` 同一族：按块 id 记、只记偏离默认的那一档）。
+   *
+   * 缺省折行：代码身体的读态投影一直是 `pre-wrap`（同一个盒子里的字本来就按宽度读），
+   * 写态跟上它，同一块读写两面才不是两个答案。少数「布局本身有意义」的代码
+   * （宽表、对齐画）折行会把列拆散 ⇒ 这一块显式换成横向滚动。
+   *
+   * 为什么是设备态而不是块上的属性：它回答「**我**怎么读这一段」，随屏幕宽度与人变
+   * （与 `propsDensity` 同一条判据）；写进块里会跟着库同步到另一台机器，
+   * 而那块代码的内容没有因此改变。
+   */
+  codeNoWrap: Record<string, true>
 }
 
+/**
+ * 这一块代码折不折行：只记「不折的」，缺省折行。
+ *
+ * 读写两面（读态投影的 `data-wrap`、写态岛的 `lineWrapping`）**共用这一份判据**——
+ * 各算一遍的典型症状是「点进编辑就变横滚」。
+ */
+export function codeWrapsOf(prefs: Pick<Prefs, 'codeNoWrap'>, blockId: string): boolean {
+  return prefs.codeNoWrap[blockId] !== true
+}
 
 /** 单个槽的本地状态：宽度/开关归物理槽，卡片按 tab 分成几份 */
 export interface DockSlotPrefs {
@@ -254,6 +275,7 @@ export const DEFAULT_PREFS: Prefs = {
   // 块下属性默认**一行摘要**：正文是主角，属性是注记；长页里一栏一行会把长度翻倍
   propsDensity: 'summary',
   propsLineMode: {},
+  codeNoWrap: {},
 }
 
 /**
@@ -493,6 +515,15 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
         for (const [k, v] of Object.entries(raw)) {
           if (k !== '' && (v === 'summary' || v === 'list')) out[k] = v
         }
+      }
+      return out
+    })(),
+    // 不折行的代码块：只收 `true`（坏值丢掉 ⇒ 那一块回到折行，不猜）
+    codeNoWrap: (() => {
+      const out: Record<string, true> = {}
+      const raw = p.codeNoWrap
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        for (const [k, v] of Object.entries(raw)) if (k !== '' && v === true) out[k] = true
       }
       return out
     })(),

@@ -39350,6 +39350,92 @@ await check('T396 页根行打字：别名头仍在正文那一行之上，块�
   return `打字后序=${geom.order.join('>')}；头底 ${geom.alias.y + geom.alias.h} ≤ 块标顶 ${geom.left.y}；正文与块标同行`
 })
 
+/**
+ * **T409 代码块折行**：读写两面是同一个答案（这是「点进编辑就变横滚」的防线）。
+ *
+ * 缺省折行（读态投影一直如此）；徽章菜单里切成「横向滚动」= 这一块的显式选择，
+ * 存设备态（读者偏好，不进块内容），重开后仍在。
+ */
+await check('T409 代码块折行：缺省读写一致；徽章菜单切成横向滚动后两面一起横滚，重开仍在', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const q = window.__qua
+    q.invoke('core.page/create')
+    const ed = q.__editor
+    q.focusBlock(ed.doc.roots[0].children[0].id, 0)
+    q.invoke('core.editor/insert-block', { type: 'code', lang: 'ts' })
+  })
+  await page.waitForTimeout(400)
+  // 一条长到必须横滚的行：折行时读态/写态都不该有横向溢出
+  await page.keyboard.insertText(`const value = "${'x'.repeat(160)}"\nconst second = 2`)
+  await page.waitForTimeout(250)
+  const codeId = await page.evaluate(() => window.__qua.__editor.sel?.aBlock ?? '')
+  assert(codeId, '前置：代码块已建出')
+  const write = () =>
+    page.evaluate(() => {
+      const sc = document.querySelector('.cm-scroller')
+      return sc
+        ? {
+            editors: document.querySelectorAll('.cm-editor').length,
+            wrapped: Boolean(document.querySelector('.cm-lineWrapping')),
+            overflow: sc.scrollWidth > sc.clientWidth + 1,
+          }
+        : null
+    })
+  const read = () =>
+    page.evaluate(() => {
+      const pre = document.querySelector('.blk-code-read')
+      return pre
+        ? {
+            attr: pre.dataset.wrap ?? null,
+            whiteSpace: getComputedStyle(pre).whiteSpace,
+            overflow: pre.scrollWidth > pre.clientWidth + 1,
+          }
+        : null
+    })
+  // 缺省：写态折行（读态在不编辑时才能看到）
+  const w1 = await write()
+  assert(w1 && w1.editors === 1 && w1.wrapped && !w1.overflow, `写态缺省应折行且没有横向溢出：${JSON.stringify(w1)}`)
+  const title = await page.evaluate((id) => {
+    const r = document.querySelector(`.blk[data-block-id="${id}"] > .tx`).getBoundingClientRect()
+    return { x: r.left + 4, y: r.top + r.height / 2 }
+  }, codeId)
+  await page.mouse.click(title.x, title.y)
+  await page.waitForTimeout(350)
+  const r1 = await read()
+  assert(r1 && r1.attr === null && !r1.overflow, `读态缺省应折行（属性缺席就是折行）：${JSON.stringify(r1)}`)
+  // 徽章菜单：换行是首屏一行级联（右列先报当前档），展开后选「横向滚动」
+  await page.click(`.blk[data-block-id="${codeId}"] > .blk-code-lang`)
+  await page.waitForTimeout(200)
+  const wrapRow = await page.evaluate(() => document.querySelector('.layer-item[data-id="wrap"]')?.textContent ?? '')
+  assert(wrapRow.includes('折行'), `换行行应先在右列报出当前档（缺省折行）：${JSON.stringify(wrapRow)}`)
+  await page.click('.layer-item[data-id="wrap"]')
+  await page.waitForTimeout(200)
+  await page.click('.layer-item[data-id="wrap/off"]')
+  await page.waitForTimeout(350)
+  const r2 = await read()
+  assert(
+    r2 && r2.attr === '0' && r2.whiteSpace === 'pre' && r2.overflow,
+    `切成横向滚动后读态应横滚（pre ＋ 溢出）：${JSON.stringify(r2)}`,
+  )
+  // 同一答案：点进写态也是横滚
+  await page.click('.blk-code-read')
+  await page.waitForTimeout(350)
+  const w2 = await write()
+  assert(w2 && w2.editors === 1 && !w2.wrapped && w2.overflow, `写态应跟读态一样横滚：${JSON.stringify(w2)}`)
+  // 设备态偏好：重开还在（不进块内容、不进撤销）
+  await page.waitForTimeout(600)
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForFunction(() => Boolean(window.__qua))
+  await page.waitForTimeout(600)
+  const r3 = await read()
+  assert(r3 && r3.attr === '0' && r3.overflow, `重开后这一块仍应横滚（设备偏好落盘）：${JSON.stringify(r3)}`)
+
+  await ctx.close()
+  return '缺省两态都折行；切横向滚动后两态一起横滚；重开仍在'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

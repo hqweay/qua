@@ -234,6 +234,11 @@ export interface CodeIslandMount {
   onExit?: (dir: -1 | 1) => boolean
   /** 进写态时主光标的落点（源码偏移）：点击映射给一个点，图标／键盘走壳的兜底链 */
   initialOffset?: number
+  /**
+   * 折行（缺省 true）：与读态投影吃**同一份判据**。false ＝ 长行横向滚动，
+   * 行号槽遮住滚过来的代码（`.cm-gutters` 不透明，见岛主题）。
+   */
+  wrap?: boolean
 }
 
 /**
@@ -251,10 +256,12 @@ export interface CodeIslandHandle {
   focus(): void
   /** 当前主光标的源码偏移：壳在退写态那一刻记下，作下一次的「上次位置」 */
   caretOffset(): number
+  /** 折行开关变了（不重建编辑器）：读／写两面共用判据，面板那一次动作当场生效 */
+  setWrap(wrap: boolean): void
   dispose(): void
 }
 
-export function mountCodeIsland({ getEd, blockId, into, onCopyBlock, onCutBlock, onCopyBlockText, onContextMenu, onToggleTask, onExit, initialOffset }: CodeIslandMount): CodeIslandHandle {
+export function mountCodeIsland({ getEd, blockId, into, onCopyBlock, onCutBlock, onCopyBlockText, onContextMenu, onToggleTask, onExit, initialOffset, wrap = true }: CodeIslandMount): CodeIslandHandle {
   const ed = getEd()
   const initial = ed.store.find(blockId)
   const doc = initial ? codeTextOf(initial) : ''
@@ -295,6 +302,12 @@ export function mountCodeIsland({ getEd, blockId, into, onCopyBlock, onCutBlock,
     run()
   }
 
+  /**
+   * 折行是**可重建的扩展位**（Compartment）：同一块读写两面共用判据，
+   * 面板里换一次档不该把正在编辑的那台 CM6 拆掉重建（光标、撤销栈全在那台身上）。
+   */
+  const wrapCompartment = new Compartment()
+
   const view = new EditorView({
     parent: root,
     state: EditorState.create({
@@ -302,6 +315,7 @@ export function mountCodeIsland({ getEd, blockId, into, onCopyBlock, onCutBlock,
       // 点击映射给的落点：越界由 clamp 挡（回 CM6 默认＝开头），合法就落在点的那个字前
       selection: initialOffset !== undefined ? clampCaretOffset(initialOffset, doc.length) : undefined,
       extensions: [
+        wrapCompartment.of(wrap ? EditorView.lineWrapping : []),
         lineNumbers(),
         highlightActiveLineGutter(),
         drawSelection(),
@@ -465,6 +479,10 @@ export function mountCodeIsland({ getEd, blockId, into, onCopyBlock, onCutBlock,
     },
     caretOffset() {
       return view.state.selection.main.head
+    },
+    setWrap(next: boolean) {
+      if (disposed) return
+      view.dispatch({ effects: wrapCompartment.reconfigure(next ? EditorView.lineWrapping : []) })
     },
     dispose() {
       if (disposed) return

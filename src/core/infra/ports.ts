@@ -847,6 +847,13 @@ export interface App {
    * 默认档一切到 list 就把每块永久锁死在全显。
    */
   setPropsLineMode(blockId: string, mode: string): void
+  /**
+   * **这一块代码折不折行**（设备态，不进撤销）：折行是缺省，`false` ＝ 显式切成横向滚动。
+   *
+   * 屏幕上的每一份壳当场重读（读写两态、正文/卡片/镜像），并重测这一行的高度——
+   * 折行会改行高，虚拟化的占位不跟上，滚动条就偏。
+   */
+  setCodeWrap(blockId: string, wrap: boolean): void
   /** 开/关一个槽（槽的开关归槽自己；`side` 只有左右，中心槽常驻） */
   toggleDock(side: 'left' | 'right'): void
   /**

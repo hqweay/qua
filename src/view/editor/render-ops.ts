@@ -387,6 +387,19 @@ export class RenderOps {
   }
 
   /**
+   * 一行**内容形状**变了但 DOM 没换（代码块折行开关）：作废这一行的实测高，
+   * 立刻重测并回写头尾占位。
+   *
+   * 不重画行是有意的：重画会把正在输入的那台 CM6 摘下来，光标与撤销栈全丢；
+   * 折行只改这一行的高度，占位跟上就够。
+   */
+  remeasureRow(id: string): void {
+    this.forgetHeight(id)
+    this.measureRows([id])
+    this.refreshPlaceholderHeights()
+  }
+
+  /**
    * 给**光标所在行**打 `data-caret="1"`。
    *
    * 为什么需要它：空块的占位符是 `::before` 生成内容（`data-ph`），浏览器把光标放在
