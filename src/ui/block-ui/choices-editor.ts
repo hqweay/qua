@@ -347,7 +347,7 @@ export class ChoicesEditor {
         users.dataset.choiceUsers = '1'
         users.dataset.tip = t('ui.props.choice.usersTitle')
         users.textContent =
-          used < 0 ? t('ui.props.choice.usersUnknown') : t('ui.props.choice.users', { count: String(used) })
+          used < 0 ? t('ui.props.choice.checkUsers') : t('ui.props.choice.users', { count: String(used) })
         users.addEventListener('click', () => {
           void this.deps.write.showUsers(choice.id, users).then(() => this.render())
         })

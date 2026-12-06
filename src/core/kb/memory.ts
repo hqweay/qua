@@ -151,6 +151,11 @@ export class MemoryKb implements KbClient {
     return this.store.blocks
   }
 
+  /** 内存文档的修订号：任何写入递增；派生事实据此失效，不必逐写路径挂钩 */
+  revision(): number {
+    return this.store.revision
+  }
+
   parentOf(id: string): Block | undefined {
     const parentId = this.store.index.parentOf.get(id)
     if (parentId === undefined || parentId === null) return undefined

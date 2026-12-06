@@ -1,6 +1,7 @@
 /**
  * **零引用判据不能只看内存**：工作集模式下没装载的依赖方不算不存在。
- * 整库模式仍走同步内存扫描；工作集模式未核定返回 null，库读面核定后才给名单。
+ * 整库模式仍走同步内存扫描；工作集模式未核定返回 null，库读面核定后才给名单；
+ * 核定之后任何写入都让事实过期，不拿旧名单冒充真相。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -10,14 +11,26 @@ import { choiceUsageIds, prepareChoiceUsage } from '../src/app/choice-usage.ts'
 const choiceId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 const loadedUser = mkBlock('loaded', { props: { status: choiceId } })
 
+function partialKb() {
+  let rev = 0
+  return {
+    roots: () => [loadedUser],
+    partial: true,
+    revision: () => rev,
+    bump: () => {
+      rev++
+    },
+  }
+}
+
 test('整库模式：内存扫描就是权威，不需要库读面', async () => {
-  const kb = { roots: () => [loadedUser], partial: false }
+  const kb = { roots: () => [loadedUser], partial: false, revision: () => 0 }
   assert.deepEqual(choiceUsageIds(kb, choiceId), [loadedUser.id])
   assert.deepEqual(await prepareChoiceUsage(undefined, kb, choiceId), [loadedUser.id])
 })
 
 test('工作集模式：未核定不给零，库读面查到未装载用户后给完整名单', async () => {
-  const kb = { roots: () => [loadedUser], partial: true }
+  const kb = partialKb()
   const hiddenId = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
   let asked = 0
   const read = async () => {
@@ -32,7 +45,16 @@ test('工作集模式：未核定不给零，库读面查到未装载用户后�
 
 test('工作集模式：库读失败不记事实，继续保持未核定', async () => {
   const other = 'cccccccccccccccccccccccccccccccc'
-  const kb = { roots: () => [loadedUser], partial: true }
+  const kb = partialKb()
   assert.equal(await prepareChoiceUsage(async () => null, kb, other), null)
   assert.equal(choiceUsageIds(kb, other), null)
+})
+
+test('工作集模式：核定之后的任何写入都让事实过期', async () => {
+  const kb = partialKb()
+  const other = 'dddddddddddddddddddddddddddddddd'
+  await prepareChoiceUsage(async () => ({ content: [], tag: [], prop: [] }), kb, other)
+  assert.deepEqual(choiceUsageIds(kb, other), [], '刚核定为零')
+  kb.bump()
+  assert.equal(choiceUsageIds(kb, other), null, '写入后回到未核定，绝不拿旧零当真')
 })

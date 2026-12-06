@@ -6,7 +6,8 @@
  *   · 整库模式（内存索引覆盖全库）⇒ 内存扫描就是答案；
  *   · 工作集模式 ⇒ 只有库读面核定过的 id 列表才算答案，未核定返回 `null`。
  *
- * 核定过的事实只对这一次打开有效（换库／重开要重新问），与 alias gate 同档。
+ * 核定事实带**文档修订号**：这次核定之后任何写入都让它过期。值一改就回到
+ * 「未核定」，绝不拿旧名单冒充真相；不必逐个写路径挂失效钩子。
  */
 import { valueListOf, walkForest, type Block } from '../core/index.ts'
 
@@ -19,9 +20,13 @@ export type LibraryDependents = (id: string) => Promise<{
 type UsageWorld = {
   roots(): readonly Block[]
   partial: boolean
+  /** 任何写入递增；核定事实据它失效 */
+  revision(): number
 }
 
-const facts = new Map<string, readonly string[]>()
+type UsageFact = { ids: readonly string[]; rev: number }
+
+const facts = new Map<string, UsageFact>()
 
 /** 内存扫描：整库模式下是权威；工作集模式下只用于「已核定」之后的兜底显示 */
 export function choiceConsumerIds(blocks: readonly Block[], choiceId: string): string[] {
@@ -37,10 +42,16 @@ export function choiceConsumerIds(blocks: readonly Block[], choiceId: string): s
   return [...out]
 }
 
-/** `null` ＝ 还没核定（工作集模式），调用方必须拒写而不是当零 */
+/** `null` ＝ 还没核定（工作集模式），或核定之后文档又变过 */
 export function choiceUsageIds(kb: UsageWorld, choiceId: string): readonly string[] | null {
   if (!kb.partial) return choiceConsumerIds(kb.roots(), choiceId)
-  return facts.get(choiceId) ?? null
+  const fact = facts.get(choiceId)
+  if (fact === undefined) return null
+  if (fact.rev !== kb.revision()) {
+    facts.delete(choiceId)
+    return null
+  }
+  return fact.ids
 }
 
 /** 点「使用者」时走库读面核定；问不到就不记事实，purge 继续保持拒绝 */
@@ -50,12 +61,12 @@ export async function prepareChoiceUsage(
   choiceId: string,
 ): Promise<readonly string[] | null> {
   if (!kb.partial) return choiceConsumerIds(kb.roots(), choiceId)
-  const cached = facts.get(choiceId)
-  if (cached !== undefined) return cached
+  const cached = choiceUsageIds(kb, choiceId)
+  if (cached !== null) return cached
   if (!read) return null
   const found = await read(choiceId)
   if (found === null) return null
   const ids = [...new Set([...found.prop, ...found.tag, ...found.content])]
-  facts.set(choiceId, ids)
+  facts.set(choiceId, { ids, rev: kb.revision() })
   return ids
 }
