@@ -154,34 +154,55 @@ await scene('overlay-斜杠菜单', async (p) => {
  * **同一个查询，七种看法**。条件只有一条（`#任务`），成员始终是那四块；
  * 看法只决定怎么画——这一组图要说明的正是「换看法不重查」。
  */
-const taskPage = async (p, kinds) => {
-  // 「还没做完的」：`{prop:{eq:false}}` 与「不是任务」是两件事（勾选框没有「未填」态），
-  // 所以条件写成「是任务 ＋ 任务状态 ＝ 否」两条都要。那张表/看板的分组列因此只有一个值。
-  const TASK_STATUS = await p.evaluate(() => window.__qua.propDefs()[0].id)
-  await p.evaluate((propId) =>
+const taskPage = async (p, kind) => {
+  // 条件里的 `{tag}` 收的是**标签块 id**，不是名字：按名字找块再取 id，
+  // 不按下标（`propDefs()`／块列表的次序会随种子变化，按下标取会静默指到别的标签）。
+  const ids = await p.evaluate(() => {
+    const all = window.__qua.allBlocks()
+    // 归属标签：带 `_tags` 的块里取第一个。按标签名找标签块不行——`allBlocks` 的
+    // `text` 是块正文，标签块那段文本与「任务」不一定逐字相同；而成员自己带着归属 id。
+    const tagged = all.find((b) => (b.props?._tags ?? []).length > 0)
+    return { tag: tagged?.props?._tags?.[0] ?? '' }
+  })
+  if (!ids.tag) throw new Error('no tagged block in the seed')
+  await p.evaluate((tagId) => {
     window.__qua.invoke('core.query/create', {
       name: '任务总览',
-      spec: { where: { all: [{ tag: '任务' }, { prop: { id: propId, eq: false } }] }, scope: 'all' },
-    }),
-    TASK_STATUS,
-  )
+      spec: { where: { tag: tagId }, scope: 'all' },
+    })
+  }, ids.tag)
   const id = await p.evaluate(() => String(window.__qua.snapshot().activeId))
   await p.waitForTimeout(120)
-  for (const kind of kinds) {
+  // 看板＝卡片按值分组：kind 仍是 `cards`，分组键单写（`board` 不是 kind——写错会静默
+  // 落到「未知看法」，图里就只剩一行空结果）。
+  const statusProp = await p.evaluate(
+    () => window.__qua.propDefs().find((d) => d.label === '任务状态')?.id ?? '',
+  )
+  await p.evaluate(
+    ([owner, kind]) => window.__qua.invoke('core.view/add', { owner, kind }),
+    [{ kind: 'block', blockId: id }, kind],
+  )
+  if (kind === 'cards' && statusProp) {
+    const viewId = await p.evaluate(
+      (bid) => window.__qua.allBlocks().find((b) => b.id === bid)?.props?._activeView ?? '',
+      id,
+    )
     await p.evaluate(
-      ([owner, k]) => window.__qua.invoke('core.view/add', { owner, kind: k }),
-      [{ kind: 'block', blockId: id }, kind],
+      ([owner, viewId, groupBy]) =>
+        window.__qua.invoke('core.view/set-group', { owner, viewId, groupBy }),
+      [{ kind: 'block', blockId: id }, viewId, statusProp],
     )
   }
   // 整屏打开的查询默认摊开条件树；图里让它收成一条 chip，结果区占满一屏
   await p.evaluate(() => document.querySelectorAll('[data-qt="close"]').forEach((b) => b.click()))
   await p.waitForTimeout(150)
+  return id
 }
 
 await scene(
   'view-表格',
   async (p) => {
-    await taskPage(p, ['table'])
+    await taskPage(p, 'table')
     await p.waitForTimeout(150)
   },
   { theme: 'light' },
@@ -190,8 +211,13 @@ await scene(
 await scene(
   'view-看板',
   async (p) => {
-    await taskPage(p, ['board'])
-    await p.waitForTimeout(150)
+    const id = await taskPage(p, 'cards')
+    // 看板按值分列，列数比正文列宽：换宽屏档位（两侧槽收起、阅读宽度放开）才有完整的列。
+    // 换档位会重装这一屏 ⇒ 先换档、再聚焦，否则焦点在重装里丢掉（与思维导图同一顺序）。
+    await p.evaluate(() => window.__qua.invoke('core.view/axis-to', { mode: 'wide' }))
+    await p.waitForTimeout(300)
+    await p.evaluate((bid) => window.__qua.invoke('core.block/focus-block', { blockId: bid }), id)
+    await p.waitForTimeout(300)
   },
   { theme: 'light' },
 )
