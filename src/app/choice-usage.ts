@@ -20,8 +20,8 @@ export type LibraryDependents = (id: string) => Promise<{
 type UsageWorld = {
   roots(): readonly Block[]
   partial: boolean
-  /** 任何写入递增；核定事实据它失效 */
-  revision(): number
+  /** 属性写入的修订号：值变了才让核定事实失效，纯正文编辑不失效 */
+  propsRevision(): number
 }
 
 type UsageFact = { ids: readonly string[]; rev: number }
@@ -47,7 +47,7 @@ export function choiceUsageIds(kb: UsageWorld, choiceId: string): readonly strin
   if (!kb.partial) return choiceConsumerIds(kb.roots(), choiceId)
   const fact = facts.get(choiceId)
   if (fact === undefined) return null
-  if (fact.rev !== kb.revision()) {
+  if (fact.rev !== kb.propsRevision()) {
     facts.delete(choiceId)
     return null
   }
@@ -64,9 +64,12 @@ export async function prepareChoiceUsage(
   const cached = choiceUsageIds(kb, choiceId)
   if (cached !== null) return cached
   if (!read) return null
+  const rev = kb.propsRevision()
   const found = await read(choiceId)
   if (found === null) return null
+  // 读库期间值又变了 ⇒ 这份结果已经不是当下真相，不缓存、保持未核定
+  if (kb.propsRevision() !== rev) return null
   const ids = [...new Set([...found.prop, ...found.tag, ...found.content])]
-  facts.set(choiceId, { ids, rev: kb.revision() })
+  facts.set(choiceId, { ids, rev })
   return ids
 }

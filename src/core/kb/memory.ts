@@ -156,6 +156,11 @@ export class MemoryKb implements KbClient {
     return this.store.revision
   }
 
+  /** 属性写入的修订号：值/别名/露面等 prop op 才递增；纯正文编辑不会让选项事实失效 */
+  propsRevision(): number {
+    return this.store.propsRevision
+  }
+
   parentOf(id: string): Block | undefined {
     const parentId = this.store.index.parentOf.get(id)
     if (parentId === undefined || parentId === null) return undefined

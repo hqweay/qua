@@ -16,7 +16,7 @@ function partialKb() {
   return {
     roots: () => [loadedUser],
     partial: true,
-    revision: () => rev,
+    propsRevision: () => rev,
     bump: () => {
       rev++
     },
@@ -24,7 +24,7 @@ function partialKb() {
 }
 
 test('整库模式：内存扫描就是权威，不需要库读面', async () => {
-  const kb = { roots: () => [loadedUser], partial: false, revision: () => 0 }
+  const kb = { roots: () => [loadedUser], partial: false, propsRevision: () => 0 }
   assert.deepEqual(choiceUsageIds(kb, choiceId), [loadedUser.id])
   assert.deepEqual(await prepareChoiceUsage(undefined, kb, choiceId), [loadedUser.id])
 })
@@ -50,11 +50,22 @@ test('工作集模式：库读失败不记事实，继续保持未核定', async
   assert.equal(choiceUsageIds(kb, other), null)
 })
 
-test('工作集模式：核定之后的任何写入都让事实过期', async () => {
+test('工作集模式：核定之后的任何属性写入都让事实过期', async () => {
   const kb = partialKb()
   const other = 'dddddddddddddddddddddddddddddddd'
   await prepareChoiceUsage(async () => ({ content: [], tag: [], prop: [] }), kb, other)
   assert.deepEqual(choiceUsageIds(kb, other), [], '刚核定为零')
   kb.bump()
   assert.equal(choiceUsageIds(kb, other), null, '写入后回到未核定，绝不拿旧零当真')
+})
+
+test('工作集模式：读库期间发生属性写入，不缓存这份结果', async () => {
+  const kb = partialKb()
+  const other = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'
+  const result = await prepareChoiceUsage(async () => {
+    kb.bump()
+    return { content: [], tag: [], prop: [] }
+  }, kb, other)
+  assert.equal(result, null, '读到的是写入前的库，不能当当前')
+  assert.equal(choiceUsageIds(kb, other), null, '不缓存，下次重新核定')
 })
