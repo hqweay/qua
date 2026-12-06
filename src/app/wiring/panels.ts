@@ -69,6 +69,7 @@ import {
   type ViewSurface,
   systemFieldChoices,
 } from '../../core/index.ts'
+import { choiceConsumerIds } from '../commands/props.ts'
 import type { PropCreateMode, PropTarget } from '../../core/infra/ports.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { RefClickHit, RefClickMods } from '../../view/editor/editor-events.ts'
@@ -888,6 +889,8 @@ export function setupPanels(deps: PanelsDeps) {
         setUiPosition: (defId, position) => propWrite('core.props/set-ui-position', { defId, position }),
         remove: (choiceId) => propWrite('core.props/delete-choice', { choiceId }),
         restore: (choiceId) => propWrite('core.props/restore-choice', { choiceId }),
+        purge: (choiceId) => propWrite('core.props/purge-choice', { choiceId }),
+        usage: (choiceId) => choiceConsumerIds(kb.roots(), choiceId).length,
       },
       setFormat: (defId, format) => propWrite('core.props/set-format', { defId, format }),
       /**

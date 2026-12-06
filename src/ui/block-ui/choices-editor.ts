@@ -47,6 +47,10 @@ export interface ChoiceActions {
   remove: (choiceId: string) => void
   /** 恢复一条被删的选项（撤墓碑；值一个字节不动） */
   restore: (choiceId: string) => void
+  /** 只清零引用的已删除记录；返回 false 表示仍被使用 */
+  purge: (choiceId: string) => void
+  /** 仍有多少块的值指向它：UI 只给零引用的墓碑露彻底删除 */
+  usage: (choiceId: string) => number
 }
 
 export interface ChoicesEditorDeps {
@@ -323,6 +327,8 @@ export class ChoicesEditor {
       const name = document.createElement('span')
       name.className = 'choice-name choice-name--static'
       name.textContent = choice.label.trim() || choice.id.slice(-6)
+      const used = this.deps.write.usage(choice.id)
+      if (used > 0) name.dataset.tip = t('ui.props.choice.inUse', { count: String(used) })
       const restore = document.createElement('button')
       restore.type = 'button'
       restore.className = 'choice-restore'
@@ -333,6 +339,19 @@ export class ChoicesEditor {
         this.render()
       })
       row.append(name, restore)
+      if (used === 0) {
+        const purge = document.createElement('button')
+        purge.type = 'button'
+        purge.className = 'choice-purge'
+        purge.dataset.choicePurge = '1'
+        purge.dataset.tip = t('ui.props.choice.purge')
+        purge.textContent = t('ui.props.choice.purge')
+        purge.addEventListener('click', () => {
+          this.deps.write.purge(choice.id)
+          this.render()
+        })
+        row.appendChild(purge)
+      }
       box.appendChild(row)
     }
     return box

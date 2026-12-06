@@ -40347,6 +40347,73 @@ await check('T418 选值浮层新建选项并切换：一笔撤销、软删复�
   return '取值浮层可建选项并切换（一笔撤销），软删同名复活原 id，命令面同路径可用'
 })
 
+/**
+ * **彻底删除只收零引用墓碑**：定义页只给无引用的行露入口；仍被引用的命令直接拒，
+ * 先清值再 purge 才成立。两笔写都各自可撤销，purge 不碰值。
+ */
+await check('T419 彻底删除已删除选项：仅零引用可清，仍被引用的拒绝', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const setup = await page.evaluate(() => {
+    const host = window.__qua.blocks().find((b) => b.roles.length === 0 && b.text.trim().length > 1)
+    window.__qua.invoke('core.props/create-def', { blockId: host.id, label: '清理选项', kind: 'select', target: 'own' })
+    const defId = window.__qua.propDefs().find((d) => d.label === '清理选项')?.id ?? ''
+    for (const label of ['甲', '乙', '丙']) window.__qua.invoke('core.props/add-choice', { defId, label })
+    const choices = window.__qua.fields(host.id).find((f) => f.propId === defId)?.choices ?? []
+    const ids = Object.fromEntries(choices.map((c) => [c.label, c.id]))
+    window.__qua.invoke('core.props/set-value', { blockId: host.id, propId: defId, value: ids['甲'] })
+    window.__qua.invoke('core.props/delete-choice', { choiceId: ids['乙'] })
+    window.__qua.invoke('core.props/delete-choice', { choiceId: ids['丙'] })
+    window.__qua.invoke('core.props/set-value', { blockId: host.id, propId: defId, value: ids['丙'] })
+    return { hostId: host.id, defId, ...ids }
+  })
+  assert(setup.defId !== '' && setup['乙'] && setup['丙'], `前置：定义与墓碑都应就位：${JSON.stringify(setup)}`)
+  await page.waitForSelector('.choices-deleted .choice-row[data-choice-deleted="1"]')
+  const records = () =>
+    page.evaluate((defId) => {
+      const def = window.__qua.__editor.store.blocks.find((b) => b.id === defId)
+      return (def?.props?._choices ?? []).map((c) => ({ label: c.label, deleted: c.deleted === true }))
+    }, setup.defId)
+
+  // 零引用的乙露入口；仍被引用的丙不露，行上给「仍被 1 块使用」
+  const rows = await page.evaluate(() =>
+    [...document.querySelectorAll('.choices-deleted .choice-row')].map((r) => ({
+      label: r.querySelector('.choice-name')?.textContent ?? '',
+      purge: Boolean(r.querySelector('[data-choice-purge]')),
+      tip: r.querySelector('.choice-name')?.getAttribute('data-tip') ?? '',
+    })),
+  )
+  const yi = rows.find((r) => r.label === '乙')
+  const bing = rows.find((r) => r.label === '丙')
+  assert(yi?.purge === true, `零引用墓碑应给彻底删除：${JSON.stringify(rows)}`)
+  assert(bing?.purge === false && bing.tip.includes('仍被 1 块使用'), `仍被引用的不该露入口：${JSON.stringify(rows)}`)
+
+  // 清掉乙：一笔撤销，值一个字节不动
+  const undoBefore = await page.evaluate(() => window.__qua.snapshot().undoDepth)
+  await page.locator(`.choices-deleted .choice-row[data-choice-id="${setup['乙']}"] [data-choice-purge]`).click()
+  await page.waitForTimeout(300)
+  assert(!(await records()).some((c) => c.label === '乙'), `乙应从 _choices 移除：${JSON.stringify(await records())}`)
+  const valueAfter = await page.evaluate((s) =>
+    window.__qua.fields(s.hostId).find((f) => f.propId === s.defId)?.value ?? '', setup)
+  assert(valueAfter === setup['丙'], `purge 不动值：${valueAfter}`)
+  assert((await page.evaluate(() => window.__qua.snapshot().undoDepth)) === undoBefore + 1, 'purge 应是一笔撤销')
+
+  // 命令面对被引用的丙直接拒绝；清值后才成立
+  const refused = await page.evaluate((s) =>
+    window.__qua.invoke('core.props/purge-choice', { choiceId: s['丙'] }), setup)
+  assert(refused.handled === false, `仍被引用时命令应拒绝：${JSON.stringify(refused)}`)
+  await page.evaluate((s) => {
+    window.__qua.invoke('core.props/clear-value', { blockId: s.hostId, propId: s.defId })
+    window.__qua.invoke('core.props/purge-choice', { choiceId: s['丙'] })
+  }, setup)
+  await page.waitForTimeout(300)
+  assert(!(await records()).some((c) => c.label === '丙'), `清值后丙才可清：${JSON.stringify(await records())}`)
+
+  await ctx.close()
+  return '零引用墓碑可彻底删除且不动值、一笔撤销；仍被引用的先拒绝，清值后才可清'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

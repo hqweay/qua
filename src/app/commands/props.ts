@@ -99,6 +99,19 @@ export function propValueIssue(def: Block | undefined, value: unknown): string |
   return null
 }
 
+/** 哪些块的值指向这条选项：purge 的零引用判据与改名后的重画共用同一份扫描 */
+export function choiceConsumerIds(blocks: readonly Block[], choiceId: string): string[] {
+  const out = new Set<string>()
+  walkForest(blocks, (b) => {
+    for (const value of Object.values(b.props ?? {})) {
+      if (valueListOf(value).includes(choiceId)) {
+        out.add(b.id)
+        break
+      }
+    }
+  })
+  return [...out]
+}
 export function propsCommands(
   d: PropsDeps,
 ): Pick<
@@ -125,6 +138,7 @@ export function propsCommands(
   | 'setChildPropsForRefs'
   | 'deleteChoice'
   | 'restoreChoice'
+  | 'purgeChoice'
   | 'setPropFormat'
   | 'setPropRefView'
   | 'setPropRefDomain'
@@ -284,17 +298,8 @@ export function propsCommands(
    * 定义块自己也进表，兼容不从属性面板发起的写口。
    */
   const repaintChoiceConsumers = (choiceId: string): void => {
-    const consumers: string[] = []
-    walkForest(d.kb.roots(), (b) => {
-      for (const value of Object.values(b.props ?? {})) {
-        if (valueListOf(value).includes(choiceId)) {
-          consumers.push(b.id)
-          break
-        }
-      }
-    })
     const def = defOfChoice(choiceId)
-    d.repaintBlocks([...(def ? [def.id] : []), ...new Set(consumers)])
+    d.repaintBlocks([...(def ? [def.id] : []), ...choiceConsumerIds(d.kb.roots(), choiceId)])
   }
 
   return {
@@ -891,6 +896,25 @@ export function propsCommands(
         ),
       )
       repaintChoiceConsumers(choiceId)
+    },
+    /**
+     * 彻底删除一条**已删除**的记录：只在零引用时成立。
+     * 还有值指着它就拒绝——清值是不可逆的第二个动作，不能藏进 purge。
+     */
+    purgeChoice: (choiceId) => {
+      const def = defOfChoice(choiceId)
+      if (!def) return false
+      const record = allChoicesOf(def).find((c) => c.id === choiceId)
+      if (!record || record.deleted !== true) return false
+      const used = choiceConsumerIds(d.kb.roots(), choiceId)
+      if (used.length > 0) {
+        d.toast(t('ui.props.choice.inUse', { count: String(used.length) }), 'warn')
+        return false
+      }
+      d.run((tx) =>
+        tx.patch(def.id, (b) => setChoices(b, allChoicesOf(b).filter((c) => c.id !== choiceId))),
+      )
+      return true
     },
   }
 }

@@ -126,6 +126,11 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     if (!blockId || !propId || label.trim() === '') return false
     return app.createChoiceAndSet(blockId, propId, label)
   },
+  /** 只清零引用的墓碑；仍有块选着它就由命令层拒绝并说清数量 */
+  'core.props/purge-choice': (a, app) => {
+    const choiceId = S(a.choiceId)
+    return choiceId !== '' && app.purgeChoice(choiceId)
+  },
   'core.props/set-choice-label': (a, app) => {
     const choiceId = S(a.choiceId)
     const label = S(a.label)

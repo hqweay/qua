@@ -476,6 +476,7 @@ export const EN3 = {
   'menu.expose.insertPageRef': 'Insert an inline reference to a page or tag at the cursor',
   'menu.expose.insertLink': 'Insert an external link at the cursor (http / https only)',
   'menu.expose.createChoiceAndSet': 'Create a choice and switch the current block to it (reuse an existing name, revive a removed one)',
+  'menu.expose.purgeChoice': 'Remove a deleted choice when no block references it (undoable)',
   'err.when.unclosedString': 'when: unterminated string @{i}',
   'err.when.unclosedRegex': 'when: unterminated regex @{i}',
   'err.when.badChar': 'when: unrecognized character {ch} @{i}',

@@ -532,6 +532,8 @@ export interface App {
    * 取值浮层与机器接口共用这一条语义；返回 false 表示没写。
    */
   createChoiceAndSet(blockId: string, propId: string, label: string): boolean
+  /** 只清零引用的已删除选项；返回 false 表示仍被使用或记录不存在 */
+  purgeChoice(choiceId: string): boolean
   /** 改选项名（**零值迁移**：值存的是 id） */
   setChoiceLabel(choiceId: string, label: string): void
   /** 重排选项：把它移到 `beforeId` 之前（空串＝末尾） */
