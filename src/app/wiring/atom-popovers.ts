@@ -119,12 +119,24 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
      * 锚点元素可能已经被**重画**摘掉（改锚文本／改链接都会 `renderBlock`，原子是重建的）。
      * 此时按 atom id 找**当前那一枚**：同一个浮层还在改，不该因为一次写回就自己关掉。
      * 找不到才返回 `null`（目标真的没了 —— 那时关掉浮层是对的）。
+     *
+     * 标签字段卡的锚点是 chip 上的字段三角，它**没有** atom id，但带着宿主＋标签两格
+     * （`data-tag-fields-for`／`-tag`）——写值会重画宿主行、三角是新的节点，按这两格
+     * 找回同一枚，与「按 atom id 找回」同一条判据。
      */
     const live =
       el.isConnected || !el.dataset.atomId
         ? el
         : document.querySelector<HTMLElement>(`[data-atom-id="${el.dataset.atomId}"]`)
-    return live?.isConnected ? live.getBoundingClientRect() : null
+    const found =
+      live?.isConnected === true
+        ? live
+        : el.dataset.tagFieldsFor && el.dataset.tagFieldsTag
+          ? document.querySelector<HTMLElement>(
+              `[data-tag-fields-for="${el.dataset.tagFieldsFor}"][data-tag-fields-tag="${el.dataset.tagFieldsTag}"]`,
+            )
+          : null
+    return found?.isConnected ? found.getBoundingClientRect() : null
   }
 
   const showAtomPopover = (

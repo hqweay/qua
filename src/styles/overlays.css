@@ -201,6 +201,59 @@
   font-size: var(--ui-fs-xs);
   letter-spacing: 0.02em;
 }
+/* 子表单层（属性值等）：没有候选行，自己排值控件与动作；父层仍在栈里 */
+.layer-form-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  max-height: 50vh;
+  overflow: auto;
+  padding: var(--ui-gap-4);
+}
+.layer-form-value {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.layer-form-value .prop-input,
+.layer-form-value select {
+  width: 100%;
+}
+.layer-form-note {
+  margin: 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
+.layer-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ui-gap-2);
+  padding-top: var(--ui-gap-2);
+}
+.layer-form-actions button {
+  padding: var(--ui-gap-2) var(--ui-gap-4);
+  border-radius: var(--ui-radius-sm);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-text);
+  background: transparent;
+  cursor: pointer;
+}
+.layer-form-actions button:hover {
+  background: var(--ui-bg-hover);
+}
+.layer-form-actions .layer-form-primary {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.layer-form-actions .layer-form-primary:hover {
+  background: var(--ui-accent-soft);
+  filter: brightness(1.05);
+}
+.layer-form-actions .layer-form-primary:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
+}
 
 /*
   划选气泡（2026-10-19）：**顶部工具栏的替代品**。
@@ -513,7 +566,6 @@
 .popover-fields {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-2);
   margin-top: var(--ui-gap-2);
   max-height: 46vh;
   overflow: auto;
@@ -521,31 +573,121 @@
   overscroll-behavior: contain;
 }
 .popover.popover-obj {
-  min-width: 300px;
+  min-width: 320px;
   max-width: 420px;
 }
-/* 抬头是这张卡的主体名（字号角色表里的「主体名」档）：比字段行大一号并加半粗，
-   两个 fs-sm 同重时读不出主次；仅字段卡用这一档，其余信息浮层仍是普通 h4。 */
+/* 抬头是这张卡的主体名：比行大一号并加半粗。名字前那枚点是**标签自己的身份色**
+   （与正文 chip／块标同一条信号）；未配色回落中性点，和 chip 一样不替标签发言。 */
 .popover-obj > h4 {
-  font-size: var(--ui-fs-lg);
+  font-size: var(--ui-fs-md);
   font-weight: var(--ui-fw-medium);
+  margin-bottom: var(--ui-gap-3);
 }
-/* 一行只装一条字段：不折行；值吃掉剩余宽度，清空键定宽跟在最后。
-   名称列收成固定窄列（长名省略）——值控件贴着名称走，而不是被 40% 基准推到卡中间。 */
+.popover-obj-dot {
+  flex: none;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--identity-c, var(--ui-text-tertiary));
+}
+/*
+  字段卡是**就地改几个值**的地方：值是内容，读成文字；名称是 chrome，退一档。
+  带框的值控件属于「还没定」的表单，四行都带框会读成一排互不相干的部件；
+  行与行之间一条细分隔线承担扫视，名称列定宽让值落在同一列。
+*/
+.popover-fields .prop-row {
+  padding: var(--ui-gap-1) 0;
+}
+.popover-fields .prop-row + .prop-row {
+  border-top: 1px solid var(--ui-border-subtle);
+}
 .popover-fields .prop-row:not([data-stack='1']) {
   flex-wrap: nowrap;
 }
+.popover-fields .prop-row .prop-label {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
 .popover-fields .prop-row:not([data-stack='1']) .prop-label {
-  flex: 0 1 5.5em;
+  flex: 0 0 5.6em;
+  min-width: 0;
+  overflow: hidden;
 }
 .popover-fields .prop-value {
   min-width: 0;
 }
-/* 清空键是 ghost 动作、不是按钮：常显但无框，退到 tertiary，悬停才亮到正文色。
-   ghost 的基样式在 blocks.css；这里只负责「浮层里有空间 ⇒ 常显」与「不参与收缩」。 */
+/* 值槽统一到同一行高：文本/日期/下拉/勾选四种控件高度不同（勾选框只有一行字的
+   高），不垫齐时扫一列字段会读成「有一行矮了一截」。富值行（图/chips）按内容走。 */
+.popover-fields .prop-row:not([data-stack='1']) .prop-value {
+  min-block-size: var(--ui-row-h);
+  align-items: center;
+}
+/* 值控件的「静息无框」：边框留着但透明（聚焦才上色），宽度不随状态跳。
+   单选值同一个形状——文字＋尾部 ▾，点开是取值浮层。
+   ⚠️ `.prop-select-pick` 是 button：宿主通用 `.popover button:not():not()` 是 0,3,1，
+   双类只有 0,2,0 ⇒ 要三个类＋类型（`.popover.popover-obj … button.x` = 0,4,1）才在静息与 hover 两态都赢。 */
+.popover.popover-obj .popover-fields input.prop-input {
+  width: 100%;
+  min-width: 0;
+  /* 行高统一：文本/日期/下拉三种控件同高，扫一列字段时行与行不差一两个像素 */
+  block-size: var(--ui-row-h);
+  min-height: var(--ui-row-h);
+  background: none;
+  border-color: transparent;
+  padding-inline: var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+}
+.popover.popover-obj .popover-fields button.prop-select-pick {
+  width: 100%;
+  min-width: 0;
+  block-size: var(--ui-row-h);
+  min-height: var(--ui-row-h);
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  text-align: start;
+  justify-content: flex-start;
+  background: none;
+  border-color: transparent;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-text);
+}
+.popover.popover-obj .popover-fields .prop-input:hover,
+.popover.popover-obj .popover-fields button.prop-select-pick:hover {
+  background: var(--ui-bg-hover);
+}
+.popover.popover-obj .popover-fields .prop-input:focus {
+  background: var(--ui-surface-sunken);
+  border-color: var(--ui-accent);
+}
+.popover-fields .prop-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.popover.popover-obj .popover-fields button.prop-select-pick::after {
+  content: '▾';
+  margin-left: auto;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+}
+.popover.popover-obj .popover-fields .prop-row[data-pending='1'] button.prop-select-pick {
+  color: var(--ui-text-tertiary);
+}
+.popover-fields .prop-input::placeholder {
+  color: var(--ui-text-tertiary);
+}
+/* 一颗清空键：值自带的 × 与行尾 × 是同一个动作（这一行我不要了）——
+   浮层里只留行尾那颗。空行只在「本块自有字段」时留键：那时 × 是**删这一栏**，
+   是空行上唯一可做的动作；标签声明来的空行没有可做之事，画键等于给假动作。 */
+.popover-fields .prop-pick > .prop-chip-x {
+  display: none;
+}
 .popover-fields .prop-clear {
-  visibility: visible;
   flex: none;
+}
+.popover-fields .prop-row[data-pending='1'] .prop-clear[data-drop-field='0'] {
+  display: none;
 }
 .popover-fields .prop-ref {
   text-align: start;
@@ -554,6 +696,33 @@
 /* 空态说明仍是旁注：比字段行小一档、退一档灰度（解释性的 note 已退到抬头 ⓘ）。 */
 .popover-fields .popover-note {
   font-size: var(--ui-fs-2xs);
+}
+/*
+  底栏是**出口**，不是主按钮：这张卡的主语是上面那几行值，「打开属性」只是
+  「这些值背后的完整面板在那边」。所以它读成一条文字链，与字段区共用同一条
+  分隔线；描边/大内距/31px 高是通用按钮兜底画的，这里逐条复位（三要素
+  选择器压过 `.popover button:not():not()`）。
+*/
+.popover.popover-obj > .row {
+  margin-top: 0;
+  padding-top: var(--ui-gap-2);
+  border-top: 1px solid var(--ui-border-subtle);
+  gap: var(--ui-gap-3);
+}
+.popover.popover-obj > .row button.popover-obj-link,
+.popover.popover-obj > .row button.popover-obj-link:hover {
+  border: 0;
+  background: none;
+  border-radius: var(--ui-radius-sm);
+  padding: 0 var(--ui-gap-1);
+  height: auto;
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
+}
+.popover.popover-obj > .row button.popover-obj-link:hover {
+  color: var(--ui-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 /* 通用按钮只服务「浮层里没挂原语、也不是 ghost 清空键」的那颗：
    `.ui-btn` 由原语定几何，`.prop-clear` 由它自己的 ghost 样式定几何 ——

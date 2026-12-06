@@ -8,6 +8,7 @@
  * ⚠️ 分层：本文件在 `ui` 层，只依赖 core 的类型与函数，**不 import view/装配层**。
  */
 import { blockLabel, isAssetRef, openActionOf, type Block, type CtxKeys, type FieldRow, type OpenAction } from '../../core/index.ts'
+import { COLOR_PROP, identityColorCss, isColorValue, prop } from '../../core/index.ts'
 import type { RunWithId } from '../../core/model/runs.ts'
 import { resolveRef, anchorWriteOf } from '../../core/relations/ref.ts'
 import { checkExternalUrl, rejectText } from '../../core/relations/link.ts'
@@ -137,6 +138,8 @@ function renderFieldPanel(
     dataName: string
     dataValue: string
     note: string
+    /** 抬头的身份色（标签卡用标签自己的 `_color`；没有 ⇒ 中性点） */
+    dot?: string
     shortId: (id: string) => string
     footer: (actions: HTMLElement) => void
   },
@@ -145,7 +148,14 @@ function renderFieldPanel(
     host.replaceChildren()
     host.classList.add('popover-obj')
     const h = document.createElement('h4')
-    h.textContent = opts.title
+    if (opts.dot !== undefined) {
+      const dot = document.createElement('span')
+      dot.className = 'popover-obj-dot'
+      dot.setAttribute('aria-hidden', 'true')
+      if (opts.dot !== '') dot.style.setProperty('--identity-c', identityColorCss(opts.dot))
+      h.appendChild(dot)
+    }
+    h.appendChild(document.createTextNode(opts.title))
     // 说明是解释不是内容：退到抬头的 ⓘ（悬停/聚焦出 tip），不占字段下方一整行
     h.appendChild(sectionInfo(opts.note))
     const body = document.createElement('div')
@@ -196,6 +206,8 @@ function renderFieldPanel(
     const actions = document.createElement('div')
     actions.className = 'row'
     opts.footer(actions)
+    // 底栏是出口不是主按钮：挂一个类，让浮层宿主里那条通用按钮兜底规则压不过它
+    for (const b of actions.querySelectorAll('button')) b.classList.add('popover-obj-link')
     host.appendChild(actions)
   }
   draw()
@@ -275,6 +287,10 @@ export function showTagFieldsPopover(
         dataName: 'tagFieldsOf',
         dataValue: tagId,
         note: t('ui.popover.tagFieldsNote'),
+        dot: (() => {
+          const c = prop<string>(tag, COLOR_PROP)
+          return c !== undefined && isColorValue(c) ? c : ''
+        })(),
         shortId: deps.shortId,
         footer: (actions) => {
           const open = document.createElement('button')
