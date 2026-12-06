@@ -40369,6 +40369,7 @@ await check('T419 彻底删除已删除选项：仅零引用可清，仍被引�
     return { hostId: host.id, defId, ...ids }
   })
   assert(setup.defId !== '' && setup['乙'] && setup['丙'], `前置：定义与墓碑都应就位：${JSON.stringify(setup)}`)
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), setup.defId)
   await page.waitForSelector('.choices-deleted .choice-row[data-choice-deleted="1"]')
   const records = () =>
     page.evaluate((defId) => {
