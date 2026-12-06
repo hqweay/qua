@@ -86,6 +86,16 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     return app.setAssetAlign(id, align)
   },
   /**
+   * **只建标签块**（不写归属、不留行内出现）：目录卡按名字新建走这里。
+   * `#` 那条路会把出现写进正文，`core.tags/add` 要宿主块——都不是「建一个身份」本身。
+   */
+  'core.tag/create': (a, app) => {
+    const name = S(a.name, '').trim()
+    if (name === '') return false
+    app.createTag(name)
+    return true
+  },
+  /**
    * **块级标签的两个入口**（属性面板用）。
    *
    * 只写归属：与正文里敲 `#名`（那是提及，不写 `_tags`）是两件事，不会互相代替。

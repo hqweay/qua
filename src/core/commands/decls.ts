@@ -129,6 +129,7 @@ export const COMMANDS: CommandDecl[] = [
      `automation: true` ＝ 可以作为自动化步骤引用；args 里的 `required`／`ref`
      是步骤编辑器画表单的唯一来源（契约见 ports.ts 的 CommandDecl）。 */
   { name: 'core.tags/add', title: t('cmd.tags.add'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['blockId'], blockId: { type: 'string', ref: 'block' }, tagId: { type: 'string', ref: 'tag', description: 'tag id (preferred — ids do not drift)' }, name: { type: 'string', ref: 'tag', description: 'tag name; resolved or created (steps should store tagId instead)' } }, keywords: ['tag', t('menu.kw.tag')], hidden: true, automation: true },
+  { name: 'core.tag/create', title: t('cmd.tag.create'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['name'], name: { type: 'string', ref: 'tag', description: 'tag name; reuse the address when it already exists' } }, keywords: ['tag', t('menu.kw.tag')], hidden: true },
   { name: 'core.tags/remove', title: t('cmd.tags.remove'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['blockId', 'tagId'], blockId: { type: 'string', ref: 'block' }, tagId: { type: 'string', ref: 'tag' } }, keywords: ['tag', t('menu.kw.tag'), 'remove'], hidden: true, automation: true },
   /**
    * 重排一个块的归属序（`_tags` 数组序）。只许换序不许增删（集合必须一致）——

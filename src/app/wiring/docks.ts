@@ -22,6 +22,7 @@ import {
   dockKey,
   findDock,
   findInForest,
+  findByAlias,
   ICON_PROP,
   isCardCollapsed,
   isLeafEntry,
@@ -297,6 +298,14 @@ export function setupDocks(deps: DocksDeps) {
     open: (id, place) => deps.openBlock(id, place ?? 'center', { center: 'keep' }),
     find: (id) => kb.get(id),
     refresh: () => renderDocks(),
+    // 「无同名项」才给新建行：判据与所有写路径共用同一张地址表（不是只看当前面）
+    hasName: (name) =>
+      findByAlias(deps.getWs().blocks, name) !== undefined || kb.aliasState(name).kind === 'owned',
+    create: (face, name) => {
+      const cmd = face === 'page' ? 'core.page/create' : 'core.tag/create'
+      deps.getRegistry().invoke(cmd, { name }, 'dock')
+      renderDocks()
+    },
     link: (childId, parentId) => {
       void deps.getRegistry().invoke('core.belongs-to/add', { childId, parentId }, 'dock')
     },

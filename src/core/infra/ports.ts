@@ -447,6 +447,8 @@ export interface App {
    *    拆成两步又会让「建了标签但没写上归属」这种半截状态成为可能。
    */
   insertTag(tag: string): void
+  /** 只建标签块（同名地址复用）；目录卡按名字新建走这里 */
+  createTag(name: string): void
   /**
    * **把一处提及转成引用**（提及栏片段行的高亮按钮是唯一入口）。
    *

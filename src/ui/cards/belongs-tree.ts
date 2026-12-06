@@ -55,6 +55,10 @@ export interface BelongsTreeDeps {
   /** 写排序键偏好（default = 删掉那一格，不写盘） */
   setSort: (face: DirectoryFace, sort: DirectorySort) => void
   showMenu: (blockId: string, parentId: string | undefined, anchor: DOMRect, trigger: HTMLElement, face: DirectoryFace) => void
+  /** 名字是否已被任何地址占用（不是只看当前面）：决定要不要给「新建」行 */
+  hasName: (name: string) => boolean
+  /** 当前面按名字建身份块；ui 只报意图，命令与事务都在装配层 */
+  create: (face: 'page' | 'tag', name: string) => void
   /** 引用解析用（行名现算引用目标的名字）；不给 ⇒ 引用退回快照名 */
   find?: FindBlock
 }
@@ -119,7 +123,12 @@ export class BelongsTree {
     const filter = document.createElement('input')
     filter.type = 'search'
     filter.className = 'belongs-filter'
-    filter.placeholder = t('ui.belongs.filter')
+    filter.placeholder =
+      this.face === 'page'
+        ? t('ui.page.pickerPlaceholder')
+        : this.face === 'tag'
+          ? t('ui.belongs.tagFilter')
+          : t('ui.belongs.filter')
     filter.value = this.query
     body.appendChild(filter)
 
@@ -173,12 +182,35 @@ export class BelongsTree {
       return sortDirectoryRows(matched, this.deps.sortOf(this.face), this.deps.find)
     }
 
+    // 没命中且名字没被占用时的那一行：它是列表的最后一行，不是第二个表单
+    const createRow = (name: string): HTMLElement => {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'belongs-create'
+      btn.dataset.createName = name
+      btn.textContent = t('ui.belongs.create', { name })
+      btn.addEventListener('click', () => submitCreate(filter, name))
+      return btn
+    }
+    const submitCreate = (input: HTMLInputElement, name: string): void => {
+      const face = this.face
+      if (face !== 'page' && face !== 'tag') return
+      if (name === '' || this.deps.hasName(name)) return
+      this.query = ''
+      input.value = ''
+      this.deps.create(face, name)
+    }
+
     // 局部重画列表：过滤/排序都不动输入框与卡壳，焦点留在原处
     const paint = (): void => {
       list.replaceChildren()
       const rows = visibleRows()
+      const name = this.query.trim()
+      const creatable =
+        (this.face === 'page' || this.face === 'tag') && name !== '' && !this.deps.hasName(name)
       if (rows.length === 0) {
-        list.appendChild(cardNote(empties[this.face]))
+        if (creatable) list.appendChild(createRow(name))
+        else list.appendChild(cardNote(empties[this.face]))
         return
       }
       // 身份块不参与归属组织：给它亮一个「归到它下面」的落点，写了也不改变任何读路径
@@ -213,6 +245,7 @@ export class BelongsTree {
         }
         list.appendChild(wrap)
       }
+      if (creatable) list.appendChild(createRow(name))
     }
 
     filter.addEventListener('compositionstart', () => this.gate.compositionStart())
@@ -227,6 +260,13 @@ export class BelongsTree {
         this.query = filter.value
         paint()
       }
+    })
+    filter.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.isComposing) return
+      const name = this.query.trim()
+      if (name === '' || (this.face !== 'page' && this.face !== 'tag') || this.deps.hasName(name)) return
+      e.preventDefault()
+      submitCreate(filter, name)
     })
 
     paint()

@@ -12461,7 +12461,7 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
     assert(got.rows === expected, `${face} 行数应等于索引列表 ${expected}：${JSON.stringify(got)}`)
     assert(got.draggable === 0, `身份面不该可拖（加边写不进任何读路径）：${JSON.stringify(got)}`)
   }
-  // 面内过滤（只按块名、切面清空）＋平铺面显示排序＋列表封顶：目录是只读发现面，顺序不是它的职责
+  // 面内过滤（只按块名、切面清空）＋平铺面显示排序＋列表封顶：目录是发现面，行不可编辑、顺序不是它的职责
   // 循环停在本地面最后一面 = automation，正好是平铺面。
   const flatChrome = await page.evaluate(() => ({
     filter: !!document.querySelector('#dock-left .belongs-filter'),
@@ -40131,6 +40131,62 @@ await check('T416 卡片内定义块的选项输入框：点它打字进输入�
 
   await ctx.close()
   return '卡片里的选项输入框能打字；点身体不进子树编辑'
+})
+
+/**
+ * **目录按名字新建**：过滤框打字前就说自己能建，没命中时长出「新建」行。
+ * 页/标签收口到同一张地址表；属性面不该出现假承诺。两条落点（Enter／点行）都验。
+ */
+await check('T417 目录过滤框按名字新建页/标签：提示可见、新建行可落地、同名不再给', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const filter = page.locator('#dock-left .belongs-filter')
+  const createRow = page.locator('#dock-left .belongs-create')
+
+  // 页：placeholder 先报能力；输入无同名项 ⇒ 新建行；Enter 建页并出现在目录
+  assert((await filter.getAttribute('placeholder')) === '找页，或输入新名字', '页面板提示应说明可输入新名字')
+  const pageName = '目录新页甲'
+  await filter.fill(pageName)
+  await page.waitForTimeout(220)
+  assert((await createRow.count()) === 1 && (await createRow.textContent()).includes(pageName), '无同名项应给新建行')
+  await filter.press('Enter')
+  await page.waitForTimeout(400)
+  const madePage = await page.evaluate((name) => ({
+    pages: window.__qua.pages().map((p) => p.title),
+    rows: [...document.querySelectorAll('#dock-left .belongs-row .p-title')].map((e) => e.textContent ?? ''),
+  }), pageName)
+  assert(madePage.pages.includes(pageName), `页应建出来：${JSON.stringify(madePage)}`)
+  assert(madePage.rows.includes(pageName), `新页应出现在目录：${JSON.stringify(madePage)}`)
+  await page.locator('#dock-left .belongs-filter').fill(pageName)
+  await page.waitForTimeout(200)
+  assert((await createRow.count()) === 0, '同名地址在场时不能再给新建行')
+
+  // 标签：换面后提示跟着换；点新建行（不是 Enter）也应建顶层标签块
+  await page.locator('#dock-left .belongs-tab[data-face="tag"]').click()
+  await page.waitForTimeout(250)
+  assert((await page.locator('#dock-left .belongs-filter').getAttribute('placeholder')) === '找标签，或输入新名字', '标签面提示应说明可输入新名字')
+  const tagName = '目录新标签甲'
+  await page.locator('#dock-left .belongs-filter').fill(tagName)
+  await page.waitForTimeout(220)
+  assert((await createRow.count()) === 1, '标签面无同名项应给新建行')
+  await createRow.click()
+  await page.waitForTimeout(400)
+  const madeTag = await page.evaluate((name) => ({
+    tags: window.__qua.allBlocks().filter((b) => b.lists.includes('tag') && b.aliases.includes(name)).length,
+    rows: [...document.querySelectorAll('#dock-left .belongs-row .p-title')].map((e) => e.textContent ?? ''),
+  }), tagName)
+  assert(madeTag.tags === 1 && madeTag.rows.includes(tagName), `标签应建出来并出现在目录：${JSON.stringify(madeTag)}`)
+
+  // 属性面：不能靠名字建块 ⇒ 提示与行为都不变
+  await page.locator('#dock-left .belongs-tab[data-face="schema"]').click()
+  await page.waitForTimeout(250)
+  assert((await page.locator('#dock-left .belongs-filter').getAttribute('placeholder')) === '在这一面里按名字找…', '属性面不该暗示可新建')
+  await page.locator('#dock-left .belongs-filter').fill('绝不会存在的属性名')
+  await page.waitForTimeout(200)
+  assert((await createRow.count()) === 0, '属性面不能出现新建行')
+
+  await ctx.close()
+  return '目录页/标签面提示可见，Enter 与点行都能按名字建根块，同名与属性面不给新建'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

@@ -46,6 +46,7 @@ export function pageCommands(d: PageDeps): Pick<
   | 'listRefTargets'
   | 'activePageId'
   | 'newPage'
+  | 'createTag'
   | 'openPage'
   | 'renamePage'
   | 'focusTitle'
@@ -197,6 +198,7 @@ export function pageCommands(d: PageDeps): Pick<
     | 'listRefTargets'
     | 'activePageId'
     | 'newPage'
+    | 'createTag'
     | 'openPage'
     | 'renamePage'
     | 'focusTitle'
@@ -233,6 +235,34 @@ export function pageCommands(d: PageDeps): Pick<
       d.refreshTitle()
       d.saveNow()
       d.focusFirstBlock()
+    },
+    /**
+     * 只建标签块：目录卡按名字新建走这里。与 `insertTag` 同一份 `ensureTagInTx`
+     * （同名地址复用、alias gate），但不写任何块的归属、也不留行内出现。
+     */
+    createTag: (name) => {
+      const trimmed = name.trim()
+      if (trimmed === '') return
+      if (deferAliasGate(d.kb, trimmed, () => cmds.createTag(trimmed))) return
+      const wasTag = d.kb.findTag(trimmed) !== undefined
+      const wasAddress = wasTag || d.kb.aliasState(trimmed).kind === 'owned'
+      try {
+        const id = d.run((tx) => ensureTagInTx(d.kb, trimmed, tx)?.id ?? '').result
+        if (id === '') {
+          d.toast(t('ui.toast.tagEmpty'), 'warn')
+          return
+        }
+        if (!wasAddress) d.toast(t('ui.toast.tagCreated', { tag: trimmed }))
+        else if (!wasTag) d.toast(t('ui.toast.tagReused', { tag: trimmed }), 'info')
+      } catch (e) {
+        if (e instanceof AliasClaimError) {
+          d.toast(t('ui.toast.aliasUnloaded'), 'warn')
+          return
+        }
+        throw e
+      }
+      d.refreshList()
+      d.saveNow()
     },
 
     openPage: (id) => openPageNow(id),

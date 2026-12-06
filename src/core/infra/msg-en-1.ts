@@ -93,6 +93,7 @@ export const EN1 = {
   'cmd.props.delete-choice': 'Delete choice',
   'cmd.props.restore-choice': 'Restore choice',
   'cmd.tags.add': 'Add tag to block',
+  'cmd.tag.create': 'Create tag (by name)',
   'cmd.tags.remove': 'Remove tag from block',
   'cmd.belongs.add': 'Set as child of a block (belongs to)',
   'cmd.belongs.remove': 'Remove a belongs-to link',
