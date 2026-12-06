@@ -15,7 +15,7 @@
 ```
 electron/main.ts     窗口 / 菜单 / 生命周期 / 数据目录 / port 中转骨架   ← 一行业务逻辑都没有
 electron/preload.ts  最小面：kb.shellInfo() + kb.kernel.attach()        ← 页面拿不到 Node
-src/**               编辑器、命令表、绑定表、localStorage               ← 全在这里，一个字节没改
+src/**               编辑器、命令表、绑定表、存储端口（桌面经 IPC 落主进程 SQLite；浏览器 localStorage） ← 全在这里
 ```
 
 主进程**没有 import `src/` 里的任何东西**。这条是「主进程不含业务逻辑」架构约束的直接体现，也是桌面壳唯一必须守住的形状。
@@ -39,7 +39,8 @@ src/**               编辑器、命令表、绑定表、localStorage           
   `xattr -dr com.apple.quarantine "<...>/相.app"`。本机自己 build 的产物一般可直接双击。
 - **持久化：桌面版是每个库目录里的 `qua.db`**（SQLite，主进程单写者，WAL）。块拆成行
   （`Block`／`BlockProperty`／`BlockAlias`／`BlockList`），一次编辑只写动过的那几块。
-  浏览器端（含在线演示）仍是 `localStorage`，落在 `<userData>/Local Storage/leveldb/`。
+  浏览器端（含在线演示）仍是 `localStorage`；桌面壳里它只装设备偏好（键 `qua.device`），
+  落在 `<userData>/Local Storage/leveldb/`。
   编码只有一份定义（`src/core/storage/db-rows.ts`）；主进程只做通用 SQL（表名/列名白名单）。
   ⇒ 「一个块长成哪几行」要改，只改编码层；别在主进程里写块语义（`arch-check [2+]` 会拦）。
 - 壳级硬化：`contextIsolation: true` ＋ `nodeIntegration: false` ＋ `sandbox: true`；
@@ -295,8 +296,10 @@ FATAL:content/browser/gpu/gpu_data_manager_impl_private.cc:417] GPU process isn'
 ### 2.4 数据目录布局
 
 `<userData>/{kb,logs,cache,plugins,backups,tmp}/`（全英文小写）＋ 两份 README：
-- `<userData>/README.md` 说明六个目录各自放什么；
-- `<userData>/kb/README.md` 专门说「v1 数据其实在 localStorage 里，落在 `<userData>/Local Storage/leveldb/`」。
+- `<userData>/README.md` 说明六个目录各自放什么，以及目录外的 `window-state.json`／钥匙串／诊断目录；
+- `<userData>/kb/README.md` 说明**库本体不在 userData 下**：每个库是「文稿/Qua/repos/<库 id>/」
+  （`library.json` ＋ `qua.db` ＋ `assets/` ＋ `backups/`），只有设备偏好留在
+  `<userData>/Local Storage/leveldb/` 的 `qua.device` 键里。
 
 这两份 README 是从 **asar 里读出来**写的（`electron/userdata/**`），
 **所以最容易被「打包 `files` 白名单漏了一行」悄悄弄坏** ⇒ `pnpm check:bundle` B3 专门钉它。
@@ -304,7 +307,7 @@ FATAL:content/browser/gpu/gpu_data_manager_impl_private.cc:417] GPU process isn'
 另外把 `logs` / `crashDumps` 也收进了数据目录（默认它们散在 `~/Library/Logs` 下）。
 建目录失败**不致命**（warn 后继续跑，只是本次没有持久化）——起不来比存不下严重得多。
 
-**v1 现状：除 `logs/` 外只有 `kb/` 有明确语义，其余四个是「先把形状占住」。**
+**现状：`logs/` 与 `cache/`（更新检查缓存）有写入者；`kb/`／`plugins/`／`backups/`／`tmp/` 仍是占位。**
 
 ### 2.5 首次打开要「右键 → 打开」
 
@@ -425,29 +428,25 @@ page.evaluate: TypeError: port.postMessage is not a function
 - 「主进程只做 port 中转，不含业务」这条形状**现在就是这样**：它不解析消息、不回答业务、只是在没有内核时回声一句
   `kb/ping/stub-echo`，好让这条通道当场可验证。
 
-### 4.4 CSP：**现在没有，这是已知缺口**
+### 4.4 CSP：**已有 meta，dev 口径仍待收紧**
 
-- 现状：`index.html` 里**没有** CSP meta；主进程也**没有**用 `session.webRequest.onHeadersReceived` 注入 CSP。
-- 为什么没顺手加：
-  1. dev 模式要跑 vite 的 HMR（websocket + 动态 import），一份严格 CSP 很容易把 dev 打瘸；
-  2. 生产是 `file://` 加载，**没有响应头**，只能在 `index.html` 里加 meta——
-     而那份 HTML 同时也是浏览器版 `pnpm check` 的载体（浏览器冒烟跑的就是它），**加错会一起弄红**；
-  3. 这个 app 只加载**自己的**本地资源，`webSecurity` / `contextIsolation` / `sandbox` 都在，
-     且导航与新窗都被禁（见 4.5），风险面本来就窄。
-- **该加的形状**（下一步，别忘）：生产构建时注入
-  `default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'`
-  （`style-src` 的 `'unsafe-inline'` 是因为本仓有内联样式写入；`connect-src 'none'` 对纯本地 app 是合适的）。
-  dev 与 prod 用不同策略，别共用一份。
-- **`img-src` 必须有 `blob:`**：行内资产的字节从资产库读出来是 Blob，经 `URL.createObjectURL`
-  变成 blob URL 才能交给 `<img>`。少了它，真实图片被静默拦下——页面一片空白，只有 console 里
-  一条 error（实测：`data:` 能过、`blob:` 不能）。这条与 `index.html` 的 meta 是**同一份口径**，
-  改一处就要改另一处。
+- 现状：`index.html` 里有 CSP meta（`default-src 'self'`；`script-src 'self' 'wasm-unsafe-eval'`；
+  `img-src 'self' data: blob: qua-asset: http: https:`；`connect-src 'self' ws://127.0.0.1:5180`）。
+  dev 与 prod 共用这一份；`connect-src` 的 ws 只有 dev 的 HMR 用得上，prod 未单独收紧。
+- 为什么当年没一次加严：dev 要跑 vite HMR（websocket ＋ 动态 import），而 prod 是 `file://`
+  加载、没有响应头，只能靠 meta；这份 HTML 同时是浏览器冒烟（`pnpm check`）的载体，加错会一起弄红。
+- 剩下的缺口：`connect-src` 在 prod 仍是 `'self'` 而非 `'none'`；没有按 dev／prod 分两份策略。
+- **`img-src` 要有 `qua-asset:`（桌面）与 `blob:`（浏览器）**：桌面版资产地址是常量
+  `qua-asset://<hash>`（壳的协议处理器映射到库目录里的文件），不走对象 URL；浏览器版
+  没有库目录，字节从 IndexedDB 读出后经 `URL.createObjectURL` 变成 blob URL。少了对应的白名单，
+  真实图片被静默拦下——页面一片空白，只有 console 里一条 error（实测：`data:` 能过、`blob:` 不能）。
+  这条与 `index.html` 的 meta 是**同一份口径**，改一处就要改另一处。
 
 ### 4.5 导航与新窗：一律关掉
 
 - `setWindowOpenHandler`：`deny`，并且 `http(s)` 外链交给 `shell.openExternal`（否则会开出一个**没有菜单的裸 Chromium**）。
 - `will-navigate`：只允许 dev server 前缀（dev）或 `file://`（prod），其它 `preventDefault`。
-- 单实例锁 `requestSingleInstanceLock()`：防止从 Finder 双击两次起了两个 app 抢同一份 localStorage。
+- 单实例锁 `requestSingleInstanceLock()`：防止从 Finder 双击两次起了两个 app 抢同一批库目录（SQLite 单写者）。
   第二次双击走 `second-instance`，把已有窗口 `restore + focus`。
 
 ### 4.6 devtools
@@ -586,6 +585,7 @@ Qua/
   `prefers-color-scheme` 是否跟随系统（当前环境测不出，见 1.5）；
   `dmg`/`exe` 在 GitHub Release 附件侧的下载表现（中文文件名已绕开，ASCII 未验）；
   **在别的 macOS 版本/别的机器上首次打开**（Gatekeeper 拦截的实际表现）。
-- **存档（顺带发现，不属于本次范围）**：`localStorage` 的键是 `qua.workspace`（`src/core/infra/workspace.ts`），
-  **改名时故意没动它**——换键等于把已有数据静默丢掉。它在 Chromium profile 里，位置：
-  `<userData>/Local Storage/leveldb/`。将来换 DbClient 时一并处理。
+- **存档：`localStorage` 的键**——浏览器版正文用 `qua.workspace`（`src/core/infra/workspace.ts`，
+  不可改：换键等于把已有数据静默丢掉）；桌面壳只把设备偏好写 `qua.device`，正文在库目录的
+  `qua.db`。浏览器里的两份都在 Chromium profile：`<userData>/Local Storage/leveldb/`
+  （设备偏好）与 IndexedDB（`qua.assets` 的图片字节）。

@@ -1,29 +1,22 @@
-# `kb/` —— 知识库本体（v1：还没有落盘）
+# `kb/` —— 预留目录（库本体不在这里）
 
-## 现状：数据在 localStorage 里，**不在这里**
-
-v1 的持久化仍然是 `localStorage`（`src/core/infra/workspace.ts`，键 `qua.workspace`）。
-它落在 Chromium 的 profile 目录里，也就是：
+桌面版的库**不放在 `userData` 下**：每个库是一个用户可见的目录：
 
 ```
-<userData>/Local Storage/leveldb/
+~/Documents/Qua/
+  app.json                 # 库列表 ＋ 这台机器的设备 id
+  repos/<库 id>/
+    library.json           # 库身份（kind／format／id）
+    qua.db                 # 内容：块、属性、地址、露面、设置、变更流、派生索引
+    qua.db-wal / -shm      # SQLite 的伴生文件
+    assets/<hash 前2>/<hash>.<ext>   # 图片与附件字节（内容寻址）
+    backups/*.db           # 整库快照（升级/恢复/手动）
+    sync-key.json          # 同步钥匙状态（kid／salt／包裹后的钥匙；能公开）
 ```
 
-（`<userData>` = `~/Library/Application Support/net.leay.qua/`）
-—— 所以数据**确实**跟着 app 走、确实天然持久，只是**没有出现在 `kb/` 下面**。
+所以备份一个库＝拷贝它的整个目录（图一起走）。`userData/kb/` 只为兼容旧布局保留，
+当前是空目录。
 
-## 将来：这个目录放什么
-
-```
-kb/
-  main.sqlite          ← 库本体（将来接内核后的事务落点）
-  main.sqlite-wal
-  main.sqlite-shm
-  assets/<hash>        ← 图片/附件的原文件（库里只存 hash 与尺寸）
-```
-
-## 换实现时**写入通道的形状不变**
-
-现在的写入是一句 `localStorage.setItem(键, JSON.stringify(workpace))`；
-将来换成内核事务 `ctx.tx.run(...)`——**调用点的形状（一次提交一整份 workspace）不变**，
-变的是背后的实现。见 `src/core/infra/workspace.ts` 顶部的注释与 app 根 `README.md` 的 `TODO: 换 DbClient`。
+设备级状态（主题、语言、键位…）住在 `<userData>/Local Storage/leveldb/` 的
+`qua.device` 键里，不进库、不参与同步。浏览器版（在线演示）没有库目录，正文与结构
+仍在 `localStorage` 的 `qua.workspace`，图片在 IndexedDB 的 `qua.assets`。
