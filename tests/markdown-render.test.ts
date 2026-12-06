@@ -10,7 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkBlock, markdownDocumentOf, markdownOutlineOf, renderMarkdown } from '../src/core/index.ts'
-import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, EMBED_TYPE } from '../src/core/model/types.ts'
+import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, EMBED_TYPE, QUOTE_TYPE } from '../src/core/model/types.ts'
 import type { Block } from '../src/core/index.ts'
 
 const page = (name: string, children: Block[] = []): Block => {
@@ -114,4 +114,34 @@ test('格式注册表：两个 id 都可用，未知 id 不硬塞', () => {
   assert.equal(renderMarkdown('markdown-outline', root), markdownOutlineOf(root))
   assert.equal(renderMarkdown('markdown-document', root), markdownDocumentOf(root))
   assert.equal(renderMarkdown('markdown-outline', root).includes('- 一行'), true)
+})
+
+test('文档模式同样不吞子块：页/标签/镜像/引号/分割线', () => {
+  const nestedPage = page('页名', [mkBlock('页里的一行')])
+  const tag = mkBlock('标签名', { props: { _aliases: ['标签名'], _lists: ['tag'] } })
+  tag.children = [mkBlock('标签下的一行')]
+  const mirror = mkBlock('', { props: { _type: EMBED_TYPE, _embed: { block: nestedPage.id } } })
+  mirror.children = [mkBlock('镜像下的一行')]
+  const quote = mkBlock('引用', { props: { _type: QUOTE_TYPE } })
+  quote.children = [mkBlock('引用里的一行')]
+  const divider = mkBlock('', { props: { _type: DIVIDER_TYPE } })
+  divider.children = [mkBlock('分割线后的一行')]
+
+  const root = page('根', [tag, mirror, quote, divider])
+
+  const md = markdownOutlineOf(root, {
+    find: findOf([nestedPage, tag, mirror, quote, divider]),
+  })
+  // 镜像只读成源链接，不把源的子块搬进来——钉的是「镜像自己的子块不丢」。
+  for (const text of ['标签下的一行', '镜像下的一行', '引用里的一行', '分割线后的一行']) {
+    assert.match(md, new RegExp(text), `大纲模式漏了「${text}」：${JSON.stringify(md)}`)
+  }
+  assert.doesNotMatch(md, /页里的一行/, `镜像不该复制源的子块：${JSON.stringify(md)}`)
+
+  const doc = markdownDocumentOf(root, {
+    find: findOf([nestedPage, tag, mirror, quote, divider]),
+  })
+  for (const text of ['标签下的一行', '镜像下的一行', '引用里的一行', '分割线后的一行']) {
+    assert.match(doc, new RegExp(text), `文档模式漏了「${text}」：${JSON.stringify(doc)}`)
+  }
 })

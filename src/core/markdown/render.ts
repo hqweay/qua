@@ -286,15 +286,20 @@ function renderDocumentChildren(children: readonly Block[], level: number, find?
   for (const b of children) {
     if (isDeleted(b)) continue
     if (isSubpage(b)) {
+      // 页只把自己读成一行链接；它的子块仍是内容，照常往下摊。
       out.push(linkToBlock(b, find), '')
+      out.push(...renderDocumentChildren(childBlocks(b), level, find))
       continue
     }
     const kids = childBlocks(b)
+    // 特殊身体只决定这一行怎么读，不决定它有没有子块；只有引号容器已在身体里递归过子树。
     const special = specialBodyOf(b, find, '')
     if (special && blockTypeOf(b) !== CODE_TYPE) {
       out.push(...special, '')
-      // 图片块可以带子块；引号已在 specialBodyOf 里递归，别的特殊块没有子块内容。
-      if (blockTypeOf(b) === ASSET_TYPE) out.push(...renderDocumentChildren(kids, level, find))
+      if (!isQuoteContainer(b)) {
+        const childLevel = blockTypeOf(b) === DIVIDER_TYPE ? level : level + 1
+        out.push(...renderDocumentChildren(kids, childLevel, find))
+      }
       continue
     }
     const title = titleOf(b, find).trim()
