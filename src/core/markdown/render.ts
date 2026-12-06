@@ -250,6 +250,21 @@ export function markdownOutlineOf(root: Block, opts: MarkdownOptions = {}): stri
   return trimBlank(lines).join('\n')
 }
 
+/**
+ * **多根大纲**：一条块序列读成 Markdown（每根带上自己的子树）。
+ *
+ * 与 `markdownOutlineOf` 的唯一差别是入口：那一个收一整页并替它写 `#` 页标题，
+ * 这一个收一组块——「复制选中的块」要的正是一组，页面身份不在这次复制里。
+ * 行的产生仍然只有 `renderOutlineChildren` 这一份（bullet、代码围栏、引用、
+ * 图片、镜像、标签全在里面），所以复制出来的东西与「复制为 Markdown（大纲）」
+ * 逐行同源，不存在第二套序列化规则。
+ *
+ * 调用方负责先按祖先关系归一到最上层根：同一棵树进两次会把子树抄两遍。
+ */
+export function markdownOutlineOfRoots(roots: readonly Block[], opts: MarkdownOptions = {}): string {
+  return trimBlank(renderOutlineChildren(roots, 0, opts.find)).join('\n')
+}
+
 /* ------------------------------------------------------------ 文档 */
 
 /**

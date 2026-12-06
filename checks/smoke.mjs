@@ -38142,10 +38142,15 @@ await check('T371 镜像岛里 ⇧↑ 越界选中宿主：复制引用落源 id
   assert(state.activeIsMain, '岛界越权交回外层编辑器')
   assert(state.ids.includes(fx.host), `⇧↑ 应选中这次露面的宿主：${JSON.stringify(state)}`)
   assert(state.refs.includes(fx.src) && !state.refs.includes(fx.host), `复制引用应落源 id 而非宿主：${JSON.stringify(state)}`)
-  assert(state.text.includes('露面引用'), `文本味不该冒充源正文：${JSON.stringify(state)}`)
+  // 文本味是 Markdown：露面写成 `[源块名](qua://block/<源>)`——名字取源、id 指向源，
+  // 不把镜像自己当源、也不展开源正文（序列化在 core，与导出同一份）
+  assert(
+    state.text === `- [源二](qua://block/${fx.src})`,
+    `文本味应是「源块名 + 源 id」的露面链接：${JSON.stringify(state)}`,
+  )
 
   await ctx.close()
-  return '镜像岛 ⇧↑ 选中宿主，复制引用落源 id，文本标明是露面引用'
+  return '镜像岛 ⇧↑ 选中宿主，复制引用落源 id，文本是露面链接'
 })
 
 await check('T372 单行正文任意位置 ↑ 选中查询屏根，↓ 回正文恢复光标，再 ↑ 仍可选中', async () => {

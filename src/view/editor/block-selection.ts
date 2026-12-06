@@ -579,7 +579,7 @@ export class BlockSelection {
     return ok
   }
 
-  /** 选中的块 → 大纲文本（缩进 2 空格；代码块带身体，露面只给引用；子树随块走） */
+  /** 选中的块 → 大纲 Markdown（子树随块走；与批量条的「复制选中的块」同一份投影） */
   selectedBlocksText(): string {
     return this.ed.clip.selectedOutlineText(this.blockSelRoots().map((b) => b.id))
   }

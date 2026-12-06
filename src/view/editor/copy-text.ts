@@ -11,7 +11,6 @@ import {
   CODE_TYPE,
   copyTextOf,
   readEmbed,
-  walkForest,
   type Block,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -39,21 +38,22 @@ export function copyTextOfBlock(b: Block | undefined, find: (id: string) => Bloc
 }
 
 /**
- * **多块的大纲文本**：每块带整棵子树、按深度缩进 2 空格。
+ * **多块的大纲文本**：一条块序列读成 Markdown，每根带上自己的子树。
  *
- * 一份投影喂两个入口：块选区的 ⌘C/右键菜单，与查询视图批量条的「复制选中的块（大纲文本）」
- * ——后者此前只拼各块自己的正文，子块整片丢掉，与菜单上写的「大纲文本」对不上。
+ * 序列化不在这里做：行由 core 的 `markdownOutlineOfRoots` 产生（bullet、代码围栏、
+ * 引用、图片、镜像、标签同一份规则），与「复制为 Markdown（大纲）」逐行同源。
+ * 这里只回答一个问题——**哪些块是这次复制的最上层根**。
  *
  * 目标先按祖先关系归一到最上层根：查询结果可能同时命中父子，逐个展开会把子块抄两遍。
  * `parentOf` 读森林下标（不依赖当前视图装了什么）。
  */
-export function outlineTextOf(
+export function outlineRootsOf(
   ids: readonly string[],
   find: (id: string) => Block | undefined,
   parentOf: (id: string) => string | null | undefined,
-): string {
+): Block[] {
   const set = new Set(ids)
-  const roots = [...set]
+  return [...set]
     .map((id) => find(id))
     .filter((b): b is Block => b !== undefined)
     .filter((block) => {
@@ -68,10 +68,4 @@ export function outlineTextOf(
       }
       return true
     })
-  if (roots.length === 0) return ''
-  const lines: string[] = []
-  walkForest(roots, (b, ctx) => {
-    lines.push(`${'  '.repeat(ctx.path.length - 1)}${copyTextOfBlock(b, find)}`)
-  })
-  return lines.join('\n')
 }
