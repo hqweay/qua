@@ -301,6 +301,7 @@ export const EN1 = {
   'ui.props.choice.usersTitle': 'Blocks still using this choice',
   'ui.props.choice.usersEmpty': 'No block uses it',
   'ui.props.choice.checkUsers': 'Check users',
+  'ui.props.choice.usersUnreadable': 'Could not check users — try again',
   'ui.props.choice.unchecked': 'Users not checked yet — choose "Check users" to query the library',
   'ui.props.choice.addButton': 'Add',
   'ui.props.choice.deletedSection': 'Deleted choices',

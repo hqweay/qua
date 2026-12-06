@@ -40428,6 +40428,45 @@ await check('T419 彻底删除已删除选项：仅零引用可清，仍被引�
   return '零引用墓碑可彻底删除且不动值、一笔撤销；仍被引用的先拒绝，清值后才可清'
 })
 
+/**
+ * **未核定且零使用者**：点「查看使用者」只完成核定，不弹一个空列表；
+ * 行重画后直接露出「彻底删除」。用 work set 模式模拟桌面（web 默认是整库模式）。
+ */
+await check('T420 未核定零引用：点查看使用者不弹空列表，直接露彻底删除', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+  const setup = await page.evaluate(() => {
+    const st = window.__qua.__editor.store
+    const host = window.__qua.blocks().find((b) => b.roles.length === 0 && b.text.trim().length > 1)
+    window.__qua.invoke('core.props/create-def', { blockId: host.id, label: '零用户探针', kind: 'select', target: 'own' })
+    const defId = window.__qua.propDefs().find((d) => d.label === '零用户探针')?.id ?? ''
+    window.__qua.invoke('core.props/add-choice', { defId, label: '弃' })
+    const choiceId = window.__qua.fields(host.id).find((f) => f.propId === defId)?.choices.find((c) => c.label === '弃')?.id ?? ''
+    window.__qua.invoke('core.props/delete-choice', { choiceId })
+    st.setWorkset(st.blocks, new Set(st.blocks.map((b) => b.id)))
+    return { hostId: host.id, defId }
+  })
+  assert(setup.defId !== '', '前置：定义与墓碑应就位')
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), setup.defId)
+  await page.waitForTimeout(450)
+  const before = await page.evaluate(() => ({
+    partial: window.__qua.__editor.store.partial,
+    label: document.querySelector('.choices-deleted [data-choice-users]')?.textContent ?? '',
+    purge: Boolean(document.querySelector('.choices-deleted [data-choice-purge]')),
+  }))
+  assert(before.partial && before.label === '查看使用者' && !before.purge, `未核定应先给动作、不给删除：${JSON.stringify(before)}`)
+  await page.locator('.choices-deleted [data-choice-users]').click()
+  await page.waitForTimeout(400)
+  const after = await page.evaluate(() => ({
+    layers: document.querySelectorAll('.layer').length,
+    purge: Boolean(document.querySelector('.choices-deleted [data-choice-purge]')),
+  }))
+  assert(after.layers === 0 && after.purge, `零使用者不该弹空列表，直接露删除：${JSON.stringify(after)}`)
+  await ctx.close()
+  return '未核定零引用：点击只核定，不弹空列表，行直接露出彻底删除'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

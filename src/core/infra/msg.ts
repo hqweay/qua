@@ -373,6 +373,7 @@ export const MSG = {
   'ui.props.choice.deletedSection': '已删除的选项',
   'ui.props.choice.restore': '恢复',
   'ui.props.choice.checkUsers': '查看使用者',
+  'ui.props.choice.usersUnreadable': '查不到使用者，请稍后再试',
   'ui.props.choice.unchecked': '还没核定使用者，先点「查看使用者」查库',
   'ui.props.choice.sharedReadonly': '选项对所有标签生效；改名/删除去属性定义页',
   'ui.props.choice.moveUp': '上移',

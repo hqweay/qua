@@ -899,6 +899,12 @@ export function setupPanels(deps: PanelsDeps) {
         },
         showUsers: async (choiceId, trigger) => {
           const ids = await deps.prepareChoiceUsage(choiceId)
+          // 查询本身就是一次动作：零使用不弹空列表，行重画后直接露「彻底删除」
+          if (ids === null) {
+            deps.app.toast(t('ui.props.choice.usersUnreadable'), 'warn')
+            return
+          }
+          if (ids.length === 0) return
           openNameChoice({
             layers,
             forest: kb.roots(),
