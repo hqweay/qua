@@ -41156,6 +41156,17 @@ await check('T425 搜索书签：点图标直接保存、搜索框下 chip 切�
   await page.evaluate(() => window.__qua.invoke('core.search/open', {}, 'api'))
   await page.waitForSelector('.popover.search-overlay .search-face-input')
 
+  // 种子库里现在自带两条演示书签：先钉住「它们真的出现在搜索框下」（种子→设备态的接线），
+  // 再清掉它们——这条用例只量「保存→切换→删除」这一条链，不该被种子条数牵连。
+  const seededStrip = page.locator('.popover.search-overlay .search-saved-strip')
+  if (await seededStrip.isVisible()) {
+    const seeded = await page.locator('.popover.search-overlay .search-chip-pick').allTextContents()
+    assert(seeded.length >= 2, `种子库应带演示书签：${JSON.stringify(seeded)}`)
+    await page.locator('.popover.search-overlay .search-saved-clear').click()
+    await page.waitForTimeout(150)
+    assert(!(await seededStrip.isVisible()), '清空后 chip 带应收起')
+  }
+
   const query = '保存探针QQ'
   await page.fill('.popover.search-overlay .search-face-input', query)
   await page.waitForTimeout(200)
