@@ -150,6 +150,13 @@
   flex: 1;
 }
 
+/*
+  ⚠️ **伪元素挂不上类**：`::before`/`::after` 上的省略（占位文案、生成内容）只能在落点重写
+  这几条（`overflow`/`text-overflow`/`white-space`），写时回指本原语的判据，别让它长成第 12 处
+  逐字抄写（实测一处：代码块收起面的占位，`blocks.css` 搜 `[data-ph]::before`）。
+  另见 contenteditable 的坑：空编辑槽里有残留 `<br>`，占位件用 `block` 会多撑一行 ⇒ 行内块＋顶对齐。
+*/
+
 
 /*
   **说明层**（`data-tip` → `ui/overlay/tip.ts`）：替代原生 `title` 的那一条。
