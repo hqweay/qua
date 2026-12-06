@@ -53,6 +53,16 @@ export const SEED_EN: Record<string, string> = {
   '任务': 'Task',
   '发布': 'Publish',
   '证据': 'Evidence',
+  '查询结果能整批操作：最左列勾选、抬头全选，批量加标签、删块、复制；一次撤销全回。':
+    'Query results can be handled in bulk: tick the leftmost column or select all from the header, then tag, delete, or copy together — one undo restores everything.',
+  '块标签只看名字，三角紧挨在名字左侧，点开就地填值；正文里的提及仍带井号。':
+    'Block tag chips show just the name with the caret right beside it, opening the fields in place; mentions in the text still carry the hash sign.',
+  '搜索面更顺手：左列平铺、片段两行，报错单独一条；常用查询存成书签，就在搜索框下。':
+    'The search panel reads better: flat rows, two-line snippets, errors in their own strip; save frequent queries as bookmarks right under the search box.',
+  '属性抽屉多了一页「视图」：当前看法、管理菜单、选项面板在一处，不用再挨个开浮层。':
+    'The properties drawer now has a View page: current view, management menu, and options panel in one place, no more opening overlays one by one.',
+  '左槽「目录」能按名字新建：输入框里没有同名项时出一行「新建」，页、标签、字段、自动化都行。':
+    'The directory card creates by name: when nothing matches, a "New" row appears — for pages, tags, fields, and automations alike.',
   '这一版多了两种行：引述块有七种语气，代码块常显语言徽章——斜杠菜单里都能造。':
     'This build adds two new row kinds: quote callouts with seven tones, and code blocks with an always-visible language badge — both live in the slash menu.',
   '自动化能写多条分支：不同标签命中不同动作，先写的先执行；多选几块一起运行，每块各走一次。':
@@ -338,6 +348,17 @@ export const SEED_EN: Record<string, string> = {
   '新版提示': 'Update Notice',
   '收尾：任务完成，功能落地': 'Wrap up: finish tasks, ship features',
   '推进功能状态：探索 → 已落地': 'Advance Feature Status: Exploring → Shipped',
+  '查询批量操作': 'Batch Actions in Query Views',
+  '抽屉视图页': 'View Page in the Drawer',
+  '搜索书签': 'Saved Searches',
+  '目录按名字新建': 'Create From the Directory',
+  '目录排序': 'Directory Sorting',
+  '归属边右键摘除': 'Right-Click to Remove a Belonging Edge',
+  '选项彻底删除': 'Purge Unused Choices',
+  '复制为 Markdown': 'Copy as Markdown',
+  '搜索命中显示来路': 'Show Where a Hit Came From',
+  '双击行选整块': 'Double-Click to Select the Row',
+  '筛选后日记流补更早': 'Filtered Feed Keeps Filling',
   '多分支自动化': 'Multi-branch Automations',
   '选项循环白名单': 'Cycle Whitelists',
   '手动运行多选': 'Run on Multiple Blocks',

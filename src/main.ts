@@ -102,7 +102,7 @@ import { HANDLERS } from './app/handlers.ts'
 import { t, type MsgId } from './core/infra/msg.ts'
 import { buildCopyHtml } from './view/editor/clipboard-flavor.ts'
 import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, renderMarkdown } from './core/index.ts'
-import { joinWorkspace, seedDock, seedJournalMounts, seedWorkspace } from './core/infra/seed.ts'
+import { joinWorkspace, seedDock, seedJournalMounts, seedSavedSearches, seedWorkspace } from './core/infra/seed.ts'
 import { blankWorkspace } from './core/fixtures/states.ts'
 import { taskRuleKeyId } from './core/fixtures/task-status-rule.ts'
 import { createIdbAssetStore } from './core/storage/asset-idb.ts'
@@ -534,6 +534,7 @@ blocks.setDocLoader(ensureDocsLoaded)
 if (boot.status !== 'ok' && !restoreAtBoot) {
   device.prefs.journalMounts = seedJournalMounts()
   device.prefs.dock = seedDock()
+  device.prefs.savedSearches = seedSavedSearches()
 }
 
 /**

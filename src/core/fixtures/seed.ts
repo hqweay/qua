@@ -159,6 +159,11 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
     { text: '把这份欢迎页改成自己的笔记', tags: ['任务', '发布'], task: false },
     { text: '把斜杠菜单和命令面板各试一遍', tags: ['任务', '证据'], task: true },
     ...filler([
+      '查询结果能整批操作：最左列勾选、抬头全选，批量加标签、删块、复制；一次撤销全回。',
+      '块标签只看名字，三角紧挨在名字左侧，点开就地填值；正文里的提及仍带井号。',
+      '搜索面更顺手：左列平铺、片段两行，报错单独一条；常用查询存成书签，就在搜索框下。',
+      '属性抽屉多了一页「视图」：当前看法、管理菜单、选项面板在一处，不用再挨个开浮层。',
+      '左槽「目录」能按名字新建：输入框里没有同名项时出一行「新建」，页、标签、字段、自动化都行。',
       '这一版多了两种行：引述块有七种语气，代码块常显语言徽章——斜杠菜单里都能造。',
       '自动化能写多条分支：不同标签命中不同动作，先写的先执行；多选几块一起运行，每块各走一次。',
       '选项循环可以限定白名单：只在你指定的几个值里轮换，别的值不参与。',
@@ -821,6 +826,18 @@ function featureInstances(tagId: string): Block[] {
     record(s('卡片固定列'), FEATURE_STATUS_SHIPPED_ID, '2026-12-02'),
     record(s('统一视图面板'), FEATURE_STATUS_SHIPPED_ID, '2026-12-02'),
     record(s('拖拽跨缝隙'), FEATURE_STATUS_SHIPPED_ID, '2026-12-03'),
+    // beta.18 之后的新功能：查询批量、抽屉视图页、搜索书签、目录新建与排序、复制为 Markdown…
+    record(s('查询批量操作'), FEATURE_STATUS_SHIPPED_ID, '2026-12-06'),
+    record(s('抽屉视图页'), FEATURE_STATUS_SHIPPED_ID, '2026-12-06'),
+    record(s('搜索书签'), FEATURE_STATUS_SHIPPED_ID, '2026-12-07'),
+    record(s('目录按名字新建'), FEATURE_STATUS_SHIPPED_ID, '2026-12-06'),
+    record(s('目录排序'), FEATURE_STATUS_SHIPPED_ID, '2026-12-05'),
+    record(s('归属边右键摘除'), FEATURE_STATUS_SHIPPED_ID, '2026-12-05'),
+    record(s('选项彻底删除'), FEATURE_STATUS_SHIPPED_ID, '2026-12-06'),
+    record(s('复制为 Markdown'), FEATURE_STATUS_SHIPPED_ID, '2026-12-07'),
+    record(s('搜索命中显示来路'), FEATURE_STATUS_SHIPPED_ID, '2026-12-07'),
+    record(s('双击行选整块'), FEATURE_STATUS_SHIPPED_ID, '2026-12-06'),
+    record(s('筛选后日记流补更早'), FEATURE_STATUS_SHIPPED_ID, '2026-12-06'),
     record(s('命令面板'), FEATURE_STATUS_SHIPPED_ID, '2026-09-30'),
     record(s('行内图片'), FEATURE_STATUS_SHIPPED_ID, '2026-10-27'),
     record(s('多库与库根'), FEATURE_STATUS_SHIPPED_ID, '2026-11-05'),
@@ -921,6 +938,20 @@ export function seedJournalMounts(): MountEntry[] {
  *    动这里（或默认槽布局）前先盘点 smoke/dock-smoke 的初始布局钉子，改写按捕获 key 精确认。
  * 成员按确定性 id 指块（见顶部常量）；id 立不住的后果与所有快捷卡相同——置灰，不炸。
  */
+/**
+ * **演示库的保存搜索**（`Prefs.savedSearches` 的种子）＝ 搜索书签的样本。
+ *
+ * 为什么是设备/库态而不是库里的块：保存的搜索是「这个库的常用入口」，不是内容——
+ * 它随库走、不进回收站、不参与复制。演示里放两条**真的能命中 DEMO 内容**的词，
+ * 访客点开 ⌘K 就能看到书签怎么出现、怎么回填。
+ */
+export function seedSavedSearches(): { id: string; query: string }[] {
+  return [
+    { id: derivedId('search', 'seed/query-automation'), query: s('自动化') },
+    { id: derivedId('search', 'seed/query-view'), query: s('视图') },
+  ]
+}
+
 export function seedDock(): DockPrefs {
   const d = DEFAULT_DOCK
   const leftTab = d.left.tabs[0]!

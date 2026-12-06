@@ -22,8 +22,8 @@ On desktop you can sync a library to your own S3-compatible storage (Settings �
 
 ### About the beta
 
-- **Upgrades migrate the data format automatically.** This release only adds sync bookkeeping tables; content and placement are untouched. A full-library snapshot is written to `backups/` before migration, and migration aborts if that snapshot fails. For extra safety, copy the whole library directory ("Documents/Qua") before upgrading.
-- File import/export is not supported; Markdown can be copied to the clipboard from the command palette.
+- **Upgrades migrate the data format automatically.** This release changes no on-disk format (content, placement and sync bookkeeping all stay put). A full-library snapshot is still written to `backups/` before migration, and migration aborts if that snapshot fails. For extra safety, copy the whole library directory ("Documents/Qua") before upgrading.
+- File import/export is not supported; Markdown can be copied to the clipboard from the command palette (and from a block selection).
 - The app checks for updates every 4 hours in the background and shows a red dot in the header; Settings → About can check manually.
 - If you run into problems, open an [issue](https://github.com/hqweay/qua/issues).
 
@@ -51,15 +51,19 @@ The model is documented in [`docs/模型-一切皆块.md`](docs/模型-一切皆
 
 **Block kinds.** A callout is a row container with seven tones and user-created types. A code block shows its language in a badge, reads by default, and edits in place when clicked; switch the language to Mermaid and it draws a diagram. An image block owns a whole row: the row is the caption, the body is the image, foldable from the row head and resizable from the edge.
 
-**Organize.** A block can belong to several tags. There are seven property types: text, number, date, switch, option, reference, and attachment; focusing a block opens its property bar, with empty fields folded into one line. Options carry their own icon and color, and multi-values show as chips. When references point at the wrong target, "Retarget…" in the backlinks or members header moves the whole batch, undoable in one step.
+**Organize.** A block can belong to several tags. There are seven property types: text, number, date, switch, option, reference, and attachment; focusing a block opens its property bar, with empty fields folded into one line. Options carry their own icon and color, and multi-values show as chips. When references point at the wrong target, "Retarget…" in the backlinks or members header moves the whole batch, undoable in one step. The four directory faces (pages / tags / fields / automations) create by name — when nothing matches the filter, a "New" row appears; the first two faces accept drops to add a belonging edge, right-clicking a row removes one, and each face remembers its own sort per library. Deleted options stay listed with the blocks still using them; only zero-reference ones can be purged.
 
 **Automation.** An automation is a block that reads "if … then …". Triggers can be manual, a property change, a tag being added or removed, or a new child under a block (limited to direct children if you wish, so adding a note to a grandchild won't fire the rule); "if" uses the same condition language as queries to circle up targets; "then" is a small closed set of built-in actions: set/clear a property, add/remove a tag, insert a child, move. One rule can hold **several branches**, first match wins; a manual run can target **several selected blocks**, and manual automations are reachable from "My automations…" in the block menu, with the ones you use most pinned to the top of the command palette; option cycling can be limited to a whitelist. Disabled/active is part of the definition and travels with the library, so a rule you got from somewhere else never starts firing on its own. Each run is one transaction—a failure rolls the whole batch back, and one undo reverses the run.
 
-**Read.** The direct children of a page (or any block) can be shown in seven ways: outline, table, outline table, cards / board / gallery, calendar, mind map, and tabs. Query results switch among outline, table, cards, and calendar. Each view's options panel gathers sorting, filtering, grouping, and display; card grids can pin a fixed number of columns, and the calendar has year/month/week/day scales.
+**Read.** The direct children of a page (or any block) can be shown in seven ways: outline, table, outline table, cards / board / gallery, calendar, mind map, and tabs. Query results switch among outline, table, cards, and calendar. Each view's options panel gathers sorting, filtering, grouping, and display; card grids can pin a fixed number of columns, and the calendar has year/month/week/day scales. The properties drawer now has a View page: current view, management menu and the same options panel in one place.
+
+**Batch.** Query results can be handled in bulk: a hover selection column on the left of tables and a tri-state header select, `Shift` for ranges, corner checkboxes on cards, and the existing block selection in outlines. A batch bar appears above the results (N selected · actions · ×) with value (add/remove tags), produce (copy text/references) and structure (delete) groups; deleting asks once for the combined cost and every action is a single undo. Batch property set/clear can cascade to children, each its own undo step.
 
 ![Condition tree: one condition per line, reading like a sentence; nothing is written until you click Apply](shots/query-条件树.png)
 
-**Find.** Desktop full-text search runs on a SQLite index (Chinese word segmentation + pinyin); `⌘K` finds blocks and lets you preview and edit hits in place. `⌘P` opens the command palette, and every command's keybinding can be changed in Settings.
+**Find.** Desktop full-text search runs on a SQLite index (Chinese word segmentation + pinyin); `⌘K` finds blocks and lets you preview and edit hits in place. `⌘P` opens the command palette, and every command's keybinding can be changed in Settings. Search results are flat rows with two-line snippets, and when a hit comes from a reference anchor, a tag, a property or a file name, the row says where it came from instead of showing a blank line. Click the bookmark icon to save the current query as a library bookmark; saved queries live in a chip strip under the search box (click to refill and rerun, × to delete), never in the results list. A failed query shows its own error strip under the search box instead of pretending to be "no matches".
+
+**Export.** "Copy as Markdown (outline / document)" in the command palette projects the current block to Markdown on the clipboard: outline mode is a heading plus nested bullets, document mode only turns nodes with children into headings, child pages become links, and blocks with a special body (page, tag, mirror, query…) still carry their children along. Copying a block selection exports the whole subtrees.
 
 ---
 
@@ -94,7 +98,7 @@ Switching views never rearranges content, and changing a view never touches data
 | `⌘⇧L` / `⌘,` | toggle theme / Settings |
 | `⌘⇧?` | binding table |
 
-Mouse: the block handle sits to the left of each row and turns into a drag grip on hover; left-click focuses, right-click opens the menu, drag reorders. Drop slots name their level: a same-level gap shows one "Move here" line, de-indent gaps show two. `Shift+click` opens a window in the side dock, `⌥+click` shows property details in place.
+Mouse: the block handle sits to the left of each row and turns into a drag grip on hover; left-click focuses, right-click opens the menu, drag reorders. Drop slots name their level: a same-level gap shows one "Move here" line, de-indent gaps show two. `Shift+click` opens a window in the side dock, `⌥+click` shows property details in place; **double-clicking a row's side blank selects that block** (same rule as `Esc`, the row only, not its subtree).
 
 ![Slash menu: type / at the start of a line to insert a to-do, callout, code block, query, or image in place](shots/overlay-斜杠菜单.png)
 

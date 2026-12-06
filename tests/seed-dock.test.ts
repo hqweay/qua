@@ -8,9 +8,9 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { seedDock, seedWorkspace } from '../src/core/infra/seed.ts'
+import { seedDock, seedSavedSearches, seedWorkspace } from '../src/core/infra/seed.ts'
 import { SEED_FEATURE_BOARD_ID, SEED_INPUT_NOTES_ID, SEED_TRAY_ID } from '../src/core/fixtures/seed.ts'
-import { DEFAULT_DOCK, type DockEntry } from '../src/core/storage/prefs.ts'
+import { DEFAULT_DOCK, DEFAULT_PREFS, type DockEntry } from '../src/core/storage/prefs.ts'
 import { dockKey } from '../src/core/views/dock.ts'
 
 test('演示 dock：默认布局追加一只收纳盘，位置在快捷排与库卡之间', () => {
@@ -50,4 +50,19 @@ test('演示盘是追加，不是改写：共享的 `DEFAULT_DOCK` 不被污染'
   seedDock()
   assert.equal(DEFAULT_DOCK.left.tabs[0]!.cards.some((e) => e.kind === 'tray'), false, '默认布局不该长出演示盘')
   assert.equal(DEFAULT_DOCK.left.tabs[0]!.cards.length, 8, '默认左槽是五颗快捷＋库／日历／归属树')
+})
+
+test('演示书签：两条真的能搜到东西的词，id 稳定、不重复', () => {
+  const saved = seedSavedSearches()
+  assert.ok(saved.length >= 2, `演示库应有保存的搜索：${JSON.stringify(saved)}`)
+  const ids = new Set(saved.map((s) => s.id))
+  const queries = new Set(saved.map((s) => s.query))
+  assert.equal(ids.size, saved.length, '每条书签的 id 唯一（否则删一条会连坐）')
+  assert.equal(queries.size, saved.length, '同一查询只留一条')
+  for (const s of saved) assert.ok(s.query.trim() !== '' && s.id !== '', `书签的形状要完整：${JSON.stringify(s)}`)
+})
+
+test('演示书签是设备/库态追加：共享的 `DEFAULT_PREFS` 不被污染', () => {
+  seedSavedSearches()
+  assert.deepEqual(DEFAULT_PREFS.savedSearches, [], '默认偏好不该长出演示书签')
 })
