@@ -57,7 +57,7 @@ import {
 import type { ClipboardRefs } from './clipboard-flavor.ts'
 import { parseStructuredHtml } from './clipboard-html.ts'
 import { linkRunOf } from './insert-ops.ts'
-import { copySourceIdOf, copyTextOfBlock } from './copy-text.ts'
+import { copySourceIdOf, copyTextOfBlock, outlineTextOf } from './copy-text.ts'
 import type { BlockEditor } from './editor.ts'
 
 export class ClipboardOps {
@@ -333,6 +333,20 @@ export class ClipboardOps {
   plainTextOf(id: string): string {
     const b = locate(this.ed.doc, id)?.block ?? this.ed.store.find(id)
     return copyTextOfBlock(b, (rid) => this.ed.store.find(rid))
+  }
+
+  /**
+   * **多块的大纲文本**：每块带整棵子树，按深度缩进 2 空格——「复制选中的块（大纲文本）」
+   * 在块选区与批量菜单里必须是同一份投影（后者此前只拼各块自己的正文，子块被整片漏掉）。
+   *
+   * 目标先按祖先关系归一到最上层根：查询结果可能同时命中父子，逐个展开会把子块抄两遍。
+   */
+  selectedOutlineText(ids: readonly string[]): string {
+    return outlineTextOf(
+      ids,
+      (id) => this.ed.store.find(id),
+      (id) => this.ed.store.parentIdInTree(id),
+    )
   }
 
   /** 造一枚指向 `rid` 的行内引用原子；目标不在（已删/别库）⇒ dangling，照实显示 */

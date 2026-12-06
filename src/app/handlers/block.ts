@@ -401,7 +401,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     copyRefs(app, snap.ids, snap.text)
     return true
   },
-  /** 批量复制：`text` ＝每块正文味；`refs` ＝引用味（与单块复制同一份载荷） */
+  /** 批量复制：`text` ＝大纲文本（子树随块、按深度缩进）；`refs` ＝引用味（与单块复制同一份载荷） */
   'core.editor/copy-blocks': (a, app) => {
     const ids = targetIdsOf(a.targetIds).filter((id) => app.ed.store.find(id) !== undefined)
     if (ids.length === 0) return false
@@ -409,10 +409,12 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
       copyRefs(app, ids)
       return true
     }
-    const text = ids
-      .map((id) => app.ed.clip.plainTextOf(id))
-      .filter(Boolean)
-      .join('\n')
+    /**
+     * 菜单这一行叫「复制选中的块（大纲文本）」，编辑器里同名的 `selectedBlocksText()`
+     * 一直带子树——批量路径只拼各块自己的正文，子块整片丢掉，两条投影对不上。
+     * 收敛到 `outlineTextOf`（祖先归一去重、按深度缩进）。
+     */
+    const text = app.ed.clip.selectedOutlineText(ids)
     if (text === '') return false
     app.copyFlavors({ text }, null)
     app.confirmGrab(ids, t('ui.toast.blocksCopied'))

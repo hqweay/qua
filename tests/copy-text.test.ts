@@ -12,7 +12,7 @@ import {
   setBlockType,
   textRuns,
 } from '../src/core/index.ts'
-import { copySourceIdOf, copyTextOfBlock } from '../src/view/editor/copy-text.ts'
+import { copySourceIdOf, copyTextOfBlock, outlineTextOf } from '../src/view/editor/copy-text.ts'
 
 test('代码块复制得到标题与代码，不再二选一', () => {
   const b = mkBlock('代码题')
@@ -63,4 +63,59 @@ test('悬空引用回落到插入时的名字快照，不静默丢失', () => {
     ...textRuns('一下'),
   ])
   assert.equal(copyTextOfBlock(host, () => undefined), '被删的页一下')
+})
+
+/* ------------------------------------------------- 大纲文本（多块） */
+
+const tree = (): { root: Block; find: (id: string) => Block | undefined; parentOf: (id: string) => string | null | undefined } => {
+  const child = mkBlock('子块')
+  const grand = mkBlock('孙块')
+  child.children = [grand]
+  const sibling = mkBlock('兄弟块')
+  const root = mkBlock('父块')
+  root.children = [child, sibling]
+  const all = [root, child, grand, sibling]
+  const byId = new Map(all.map((b) => [b.id, b]))
+  const parent = new Map([
+    [child.id, root.id],
+    [grand.id, child.id],
+    [sibling.id, root.id],
+  ])
+  return {
+    root,
+    find: (id) => byId.get(id),
+    parentOf: (id) => parent.get(id),
+  }
+}
+
+test('大纲文本带子树并按深度缩进', () => {
+  const { root, find, parentOf } = tree()
+  assert.equal(outlineTextOf([root.id], find, parentOf), '父块\n  子块\n    孙块\n  兄弟块')
+})
+
+test('同时选中父子只从最上层根展开一次，不重复抄子块', () => {
+  const { root, find, parentOf } = tree()
+  const childId = root.children[0]!.id
+  assert.equal(outlineTextOf([root.id, childId], find, parentOf), '父块\n  子块\n    孙块\n  兄弟块')
+})
+
+test('多棵互不相连的选中各自成根，按传入顺序', () => {
+  const { root, find, parentOf } = tree()
+  const other = mkBlock('另一棵树')
+  const withOther = (id: string) => (id === other.id ? other : find(id))
+  assert.equal(outlineTextOf([other.id, root.id], withOther, parentOf), '另一棵树\n父块\n  子块\n    孙块\n  兄弟块')
+})
+
+test('祖先链成环时不死循环', () => {
+  const a = mkBlock('A')
+  const b = mkBlock('B')
+  const ring = new Map([[a.id, b.id], [b.id, a.id]])
+  const find = (id: string) => [a, b].find((x) => x.id === id)
+  assert.equal(outlineTextOf([a.id], find, (id) => ring.get(id)), 'A')
+})
+
+test('空集合与不存在的 id 得到空串', () => {
+  const { find, parentOf } = tree()
+  assert.equal(outlineTextOf([], find, parentOf), '')
+  assert.equal(outlineTextOf(['missing'], find, parentOf), '')
 })

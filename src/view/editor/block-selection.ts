@@ -7,7 +7,6 @@
  */
 import { flatten, hasBody, locate, pathTo, plainLen, runShiftTarget, walkForest, type Block } from '../../core/index.ts'
 import type { BlockEditor } from './editor.ts'
-import { copyTextOfBlock } from './copy-text.ts'
 import { enterCodeBody } from './code-body.ts'
 import { offsetAtPoint } from './hit-paint.ts'
 import { rowHitById, rowHitByY, rowSelectable, type RowHost } from './row-hit.ts'
@@ -582,13 +581,7 @@ export class BlockSelection {
 
   /** 选中的块 → 大纲文本（缩进 2 空格；代码块带身体，露面只给引用；子树随块走） */
   selectedBlocksText(): string {
-    const roots = this.blockSelRoots()
-    if (roots.length === 0) return ''
-    const lines: string[] = []
-    walkForest(roots, (b, ctx) => {
-      lines.push(`${'  '.repeat(ctx.path.length - 1)}${copyTextOfBlock(b, (id) => this.ed.store.find(id))}`)
-    })
-    return lines.join('\n')
+    return this.ed.clip.selectedOutlineText(this.blockSelRoots().map((b) => b.id))
   }
 
   /** 把 `data-blocksel` 刷到当前挂载的 `.blk` 上（虚拟化下只染已挂载行） */
