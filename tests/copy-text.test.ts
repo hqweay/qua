@@ -5,12 +5,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  ALIASES_PROP,
   CODE_TEXT_PROP,
   CODE_TYPE,
+  DIVIDER_TYPE,
   EMBED_PROP,
+  LISTS_PROP,
+  QUOTE_TYPE,
   mkBlock,
   setBlockType,
   textRuns,
+  type Block,
 } from '../src/core/index.ts'
 import { copySourceIdOf, outlineRootsOf } from '../src/view/editor/copy-text.ts'
 import { markdownOutlineOfRoots } from '../src/core/index.ts'
@@ -154,4 +159,43 @@ test('代码块带围栏、镜像给源链接：复制与导出用同一份序�
   // 围栏缩在代码块自己的 bullet 下：这是列表里嵌代码块的标准写法
   assert.match(text, /- 示例\n  ```\n  const x = 1\n  ```/, `代码围栏应在：${JSON.stringify(text)}`)
   assert.match(text, /\[源标题\]\(qua:\/\/block\//, `镜像应给源链接：${JSON.stringify(text)}`)
+})
+
+test('页、标签、镜像、查询等特殊身体也带子块：复制不会只剩一块自己', () => {
+  const kid = (text: string): Block => mkBlock(text)
+  const withKid = (b: Block): Block => {
+    b.children = [kid('子块')]
+    return b
+  }
+
+  const page = withKid(mkBlock('描述'))
+  page.props = { ...page.props, [ALIASES_PROP]: ['页名'], [LISTS_PROP]: ['page'] }
+
+  const tag = withKid(mkBlock('标签名'))
+  tag.props = { ...tag.props, [ALIASES_PROP]: ['标签名'], [LISTS_PROP]: ['tag'] }
+
+  const source = mkBlock('源')
+  const mirror = withKid(mkBlock(''))
+  mirror.props = { ...mirror.props, [EMBED_PROP]: { block: source.id, view: '' } }
+
+  const quote = withKid(mkBlock('引用'))
+  setBlockType(quote, QUOTE_TYPE)
+
+  const divider = withKid(mkBlock(''))
+  setBlockType(divider, DIVIDER_TYPE)
+
+  const all = [page, tag, source, mirror, quote, divider]
+  const find = (id: string) => all.find((b) => b.id === id)
+  const text = outlineOf([page.id, tag.id, mirror.id, quote.id, divider.id], find, () => undefined)
+
+  // 每个根都要带出自己的子块：判据是「子块出现次数」＝ 五个根各一次
+  assert.equal(
+    text.split('子块').length - 1,
+    5,
+    `特殊身体不该吞掉子块：${JSON.stringify(text)}`,
+  )
+  // 分割线没有可承载层级的语法：子块按同级续写，不留缩进
+  assert.match(text, /---\n- 子块/, `分割线的子块应是同级：${JSON.stringify(text)}`)
+  // 引号容器在自己的 `> ` 里递归，不再重复摊一遍
+  assert.match(text, /> 引用\n> - 子块/, `引号的子块应在引用体内：${JSON.stringify(text)}`)
 })

@@ -206,16 +206,26 @@ function renderOutlineChildren(children: readonly Block[], depth: number, find?:
   for (const b of children) {
     if (isDeleted(b)) continue
     if (isSubpage(b)) {
+      // 页在这一行只露面成链接；**它的子块仍是内容**（页是容器），照常摊在下层。
       out.push(`${indent}- ${linkToBlock(b, find)}`)
+      out.push(...renderOutlineChildren(childBlocks(b), depth + 1, find))
       continue
     }
     const special = specialBodyOf(b, find, indent)
     if (special) {
       out.push(...special)
-      // 代码块可以有子块；引号已在 specialBodyOf 里递归，不能再走一遍。
-      if (blockTypeOf(b) === CODE_TYPE || blockTypeOf(b) === ASSET_TYPE) {
-        out.push(...renderOutlineChildren(childBlocks(b), depth + 1, find))
-      }
+      /**
+       * 特殊身体只决定**这一行**怎么读，不决定它有没有子块。
+       * 以前这里按白名单（代码／图片）才摊子块，于是页、标签、镜像、查询、自动化、
+       * 定义、日记这些根的子块整段消失——可见症状是「复制出来只有这一块自己」。
+       * 判据改成结构性的：**除了引号容器（它已经在 `specialBodyOf` 里递归过子块），
+       * 一律摊开自己的子树**。
+       *
+       * 分割线是行内语法、没有「它下面的子项」这回事（`---` 之后缩进列表在 Markdown 里
+       * 读不回层级），它的子块按同级续写。
+       */
+      const childDepth = blockTypeOf(b) === DIVIDER_TYPE ? depth : depth + 1
+      if (!isQuoteContainer(b)) out.push(...renderOutlineChildren(childBlocks(b), childDepth, find))
       continue
     }
     const line = markdownInlineOf(b.content, { find })
