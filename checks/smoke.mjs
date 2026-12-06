@@ -40043,6 +40043,56 @@ await check('T411 代码盒的下沿与下一块之间有一格缝（展开/收�
   return '展开/收起两种代码面都与下一块有一格缝；块的 padding/margin 仍为 0'
 })
 
+/**
+ * **定义身体里的输入框不能被正文抢焦点**：定义块有子内容时，正文把「点定义名」
+ * 翻译成「落首个子块」；那颗 click 监听挂在滚动层上，身体岛里的点击也会冒上来。
+ * 实测症状：正文留一个空块，点「新选项的名字」后光标仍在空块，打的字全进正文。
+ * 断言落在「字进输入框、选项真加上、正文一字不动」，不只断言 activeElement。
+ */
+await check('T415 点定义身体里的「新选项的名字」：焦点不被正文空块抢走，字进输入框并能加选项', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+  const defId = await page.evaluate(() => {
+    const tag = window.__qua.allBlocks().find((b) => b.lists.includes('tag') && b.aliases.includes('任务'))
+    window.__qua.invoke('core.props/create-def', { blockId: tag.id, label: '焦点选项定义', kind: 'select', target: 'declared' })
+    return window.__qua.propDefs().find((d) => d.label === '焦点选项定义')?.id ?? ''
+  })
+  assert(defId !== '', `前置：select 定义应建出来：${defId}`)
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), defId)
+  await page.waitForSelector('.blk-def-body .choices-editor .choice-add-name')
+  // 拆一个空块并把光标留在那里——正是会被抢焦点的那个面
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(220)
+  const before = await page.evaluate(() => window.__qua.text())
+  assert(before[before.length - 1] === '', `前置：末尾应是空块：${JSON.stringify(before)}`)
+
+  const box = await page.locator('.blk-def-body .choices-editor .choice-add-name').boundingBox()
+  assert(box !== null, '前置：输入框应可见')
+  await page.mouse.click(box.x + 20, box.y + box.height / 2)
+  await page.keyboard.type('焦点选项')
+  await page.waitForTimeout(220)
+  const typed = await page.evaluate(() => ({
+    focused: document.activeElement?.classList.contains('choice-add-name') ?? false,
+    value: document.querySelector('.blk-def-body .choices-editor .choice-add-name')?.value ?? '',
+    text: window.__qua.text(),
+  }))
+  assert(typed.focused, `焦点应留在输入框：${JSON.stringify(typed)}`)
+  assert(typed.value === '焦点选项', `字应进输入框：${JSON.stringify(typed)}`)
+  assert(JSON.stringify(typed.text) === JSON.stringify(before), `正文一个字都不能多：${JSON.stringify(typed)}`)
+
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(260)
+  const added = await page.evaluate((id) => ({
+    names: [...document.querySelectorAll('.blk-def-body .choices-editor .choice-name')].map((e) => e.value),
+    records: window.__qua.__editor.store.blocks.find((b) => b.id === id)?.props?._choices?.length ?? 0,
+  }), defId)
+  assert(added.names.includes('焦点选项') && added.records === 1, `Enter 应真的加上选项：${JSON.stringify(added)}`)
+
+  await ctx.close()
+  return '真鼠标点选项输入框后焦点不被正文空块抢走；打的字进输入框，Enter 加上选项，正文不变'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

@@ -506,6 +506,8 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     /**
      * 只给**委托到容器**的处理器加岛界（document／window 级的全局机械——按下期间
      * 冻结重排、选区同步——对所有编辑器都要照常跑，不筛）。
+     * 更外层的 `blankArea` 不在这里筛：那里既有外层 chrome（`.sec-mount` 的 ＋）
+     * 也有行语义，得按语义在分支前让路（见下面的 click）。
      */
     const listener: EventListener =
       target === c && !opts?.foreignOk
@@ -1216,6 +1218,13 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       zoomOrOpen(marker.dataset.focusFor)
     }
 
+    /**
+     * 下面的「点标题＝落首个子块」与「点行侧空白＝落光标」只解释本视图自己的行。
+     * 身体岛里的点击虽然路径上也有 `.blk`（宿主行），命中的却是别人的地盘：
+     * 不放行的话，刚聚焦的输入框会被 `placeCaretAtEdge` 抢回正文空块。
+     * 上面那些外层 chrome（`.sec-mount` 里的 ＋、面包屑等）先于这道判据分派，照旧。
+     */
+    if (inForeignIsland(e)) return
     /**
      * 标题行统一走模型身份：journal 日期＝那一天的标题；属性定义名＝定义名。
      * 两者都是只读投影——journal 点它打开那一天，属性定义有子内容就落第一条内容，
