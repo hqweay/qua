@@ -1151,10 +1151,11 @@ export class ViewCards {
       // 属性行自己开面板（那是它的点击语义）；卡片那一层也认这一格、不会打开块
       if (target.closest('.blk-props-line')) return
       // 查询/自动化/定义的身体是**自己的交互面**（它自己的行、表单、按钮）：
-      // 点击归它，不进这张卡的子树岛。⚠️ 判据是「点在身体里」而不是
-      // `closest('.blk-view-body')`——卡片视图自己可能就长在别处的
-      // `.blk-view-body` 里（行内查询体），那一层不能拦截本卡的点击。
-      if (target.closest('.blk-view-body') && !target.closest('.block-rows')) return
+      // 点击归它，不进这张卡的子树岛。判据是「这块身体属于本卡的哪些行」——
+      // 卡片自己也可能长在别人的 `.blk-view-body` 里（行内查询体），那只外层
+      // 身体不属于本卡，不能拿它当让路理由；反过来，本卡行里的嵌套身体必须让。
+      const nestedBody = target.closest<HTMLElement>('.blk-view-body')
+      if (nestedBody && rows.el.contains(nestedBody)) return
       // 修饰键仍是「打开」（Shift＝右槽、⌘＝新页签）：不因为正文可编辑就吞掉
       if (e.shiftKey || e.altKey || e.metaKey || e.ctrlKey) return
       e.stopPropagation()

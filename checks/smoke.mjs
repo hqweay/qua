@@ -40093,6 +40093,46 @@ await check('T415 点定义身体里的「新选项的名字」：焦点不被�
   return '真鼠标点选项输入框后焦点不被正文空块抢走；打的字进输入框，Enter 加上选项，正文不变'
 })
 
+/**
+ * **卡片里的定义身体**：那一格有自己的表单，点它不能被「点卡片任意一行＝进子树编辑」吞掉。
+ * 实测修前焦点落到子树编辑器、字进不去；修后焦点留在输入框。判据钉打字进输入框。
+ */
+await check('T416 卡片内定义块的选项输入框：点它打字进输入框，不进卡片子树编辑器', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const ids = await page.evaluate(() => {
+    const P = window.__qua.pages()[0]
+    window.__qua.invoke('core.page/open', { pageId: P.id })
+    const tag = window.__qua.allBlocks().find((b) => b.lists.includes('tag') && b.aliases.includes('任务'))
+    window.__qua.invoke('core.props/create-def', { blockId: tag.id, label: '卡片焦点定义', kind: 'select', target: 'declared' })
+    const def = window.__qua.propDefs().find((d) => d.label === '卡片焦点定义')
+    window.__qua.invoke('core.block/move-to', { blockId: def.id, targetId: P.id })
+    return { P: P.id, def: def.id }
+  })
+  assert(ids.def !== '', '前置：应建出 select 定义并移进本页')
+  await page.evaluate((p) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: p }, kind: 'cards' }), ids.P)
+  await page.waitForTimeout(600)
+
+  const input = page.locator(`.vcard[data-block-id="${ids.def}"] .choice-add-name`).first()
+  await input.scrollIntoViewIfNeeded()
+  await page.waitForTimeout(200)
+  const box = await input.boundingBox()
+  assert(box !== null, '前置：卡片里的选项输入框应可见')
+  await page.mouse.click(box.x + 20, box.y + box.height / 2)
+  await page.keyboard.type('ABC')
+  await page.waitForTimeout(250)
+  const typed = await page.evaluate(() => ({
+    focused: document.activeElement?.classList.contains('choice-add-name') ?? false,
+    value: document.querySelector('.vcard .choice-add-name')?.value ?? '',
+    subtreeEditors: document.querySelectorAll('.inline-editor').length,
+  }))
+  assert(typed.focused && typed.value === 'ABC', `字应进输入框：${JSON.stringify(typed)}`)
+  assert(typed.subtreeEditors === 0, `点身体不该进卡片子树编辑：${JSON.stringify(typed)}`)
+
+  await ctx.close()
+  return '卡片里的选项输入框能打字；点身体不进子树编辑'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
