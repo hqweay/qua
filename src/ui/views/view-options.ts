@@ -57,6 +57,34 @@ export interface ViewOptionsDeps {
   onClose?: () => void
 }
 
+/**
+ * **宿主面提供的那组事实**：读哪张视图、哪些记录、哪些字段、候选怎么解析。
+ *
+ * 这是宿主之间**允许不同**的部分（屏幕上的冻结结果 vs 抽屉里的现算结果）；
+ * 轴的写口、面板装配与 section 组装只有 `ViewOptionsPanel` 一份。
+ */
+export interface ViewOptionsSurface {
+  read: ViewOptionsDeps['read']
+  fields: ViewOptionsDeps['fields']
+  records: ViewOptionsDeps['records']
+  filterCandidates: ViewOptionsDeps['filterCandidates']
+  candidates?: ViewOptionsDeps['candidates']
+  atomLabel: ViewOptionsDeps['atomLabel']
+  cardinalityOf?: ViewOptionsDeps['cardinalityOf']
+  displayDefaults?: ViewOptionsDeps['displayDefaults']
+}
+
+export interface ViewOptionsArgs {
+  owner: ViewOwnerRef
+  viewId: () => string
+  invoke: ViewOptionsDeps['invoke']
+  surface: ViewOptionsSurface
+  openChildProps?: ViewOptionsDeps['openChildProps']
+  openFilterTree?: ViewOptionsDeps['openFilterTree']
+  afterApply?: ViewOptionsDeps['afterApply']
+  onClose?: ViewOptionsDeps['onClose']
+}
+
 export class ViewOptionsPanel {
   readonly root: HTMLElement
   private readonly deps: ViewOptionsDeps
@@ -177,4 +205,36 @@ export class ViewOptionsPanel {
     this.render()
     this.deps.afterApply?.()
   }
+}
+
+
+/**
+ * **唯一装配点**：把「宿主面事实」拼成面板依赖。
+ *
+ * 身体透镜、块菜单浮层与抽屉视图页都走这一处；新加轴/新加回调只改这里，
+ * 不在两个宿主里各拼一遍 deps。宿主差异（冻结记录 vs 现算记录）留在 surface。
+ */
+export function makeViewOptionsDeps(args: ViewOptionsArgs): ViewOptionsDeps {
+  return {
+    owner: args.owner,
+    viewId: args.viewId,
+    invoke: args.invoke,
+    read: args.surface.read,
+    fields: args.surface.fields,
+    records: args.surface.records,
+    filterCandidates: args.surface.filterCandidates,
+    ...(args.surface.candidates ? { candidates: args.surface.candidates } : {}),
+    atomLabel: args.surface.atomLabel,
+    ...(args.surface.cardinalityOf ? { cardinalityOf: args.surface.cardinalityOf } : {}),
+    ...(args.surface.displayDefaults ? { displayDefaults: args.surface.displayDefaults } : {}),
+    ...(args.openChildProps ? { openChildProps: args.openChildProps } : {}),
+    ...(args.openFilterTree ? { openFilterTree: args.openFilterTree } : {}),
+    ...(args.afterApply ? { afterApply: args.afterApply } : {}),
+    ...(args.onClose ? { onClose: args.onClose } : {}),
+  }
+}
+
+/** 面板构造的唯一入口（`new ViewOptionsPanel` 只在这里出现） */
+export function createViewOptionsPanel(args: ViewOptionsArgs): ViewOptionsPanel {
+  return new ViewOptionsPanel(makeViewOptionsDeps(args))
 }

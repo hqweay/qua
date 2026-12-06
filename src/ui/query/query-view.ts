@@ -129,7 +129,7 @@ import { queryChips } from './query-builder.ts'
 import { ViewSelection } from './view-selection.ts'
 import { QueryTree, treeSummary } from './query-tree.ts'
 import { scrollParentOf } from '../scroll.ts'
-import { ViewOptionsPanel } from '../views/view-options.ts'
+import { createViewOptionsPanel, type ViewOptionsPanel } from '../views/view-options.ts'
 import { ViewCards } from '../views/view-cards.ts'
 import { ViewTabs } from '../views/view-tabs.ts'
 import { ViewCalendar } from '../views/view-calendar.ts'
@@ -2013,25 +2013,44 @@ export class ViewHost {
     let cachedCandidates: { records: readonly ViewRecord[]; chips: QuickFilterCandidates } | null = null
     const candidates = () => (cachedCandidates ??= this.filterCandidates())
     if (!this.optionsUi) {
-      this.optionsUi = new ViewOptionsPanel({
+      this.optionsUi = createViewOptionsPanel({
         owner: this.writeOwner,
         viewId: () => this.view?.id ?? '',
-        read: () => ({
-          view: this.view,
-          source: this.source,
-          filter: this.activeFilter,
-          display: this.view ? this.view.displayProps : this.deps.owners.read(this.writeOwner)?.defaultDisplayProps,
-          // 行首路径／分段是缺省层的两个位：seg 现读；不接这两条就永远停在「显示／不分段」
-          pathsHidden: this.pathsHidden,
-          pathsGrouped: !this.view && this.deps.owners.read(this.writeOwner)?.defaultGroup === PAGE_COLUMN,
-        }),
-        fields: () => this.deps.fields(this.source.kind === 'query' ? this.source.spec : undefined),
-        records: () => this.records(),
-        filterCandidates: () => candidates().records,
-        candidates: () => candidates().chips,
-        atomLabel: (atom) => this.atomLabel(atom),
-        cardinalityOf: (id) => this.cardinalityOf(id),
         invoke: (name, args) => this.deps.invoke(name, args),
+        surface: {
+          read: () => ({
+            view: this.view,
+            source: this.source,
+            filter: this.activeFilter,
+            display: this.view ? this.view.displayProps : this.deps.owners.read(this.writeOwner)?.defaultDisplayProps,
+            // 行首路径／分段是缺省层的两个位：seg 现读；不接这两条就永远停在「显示／不分段」
+            pathsHidden: this.pathsHidden,
+            pathsGrouped: !this.view && this.deps.owners.read(this.writeOwner)?.defaultGroup === PAGE_COLUMN,
+          }),
+          fields: () => this.deps.fields(this.source.kind === 'query' ? this.source.spec : undefined),
+          records: () => this.records(),
+          filterCandidates: () => candidates().records,
+          candidates: () => candidates().chips,
+          atomLabel: (atom) => this.atomLabel(atom),
+          cardinalityOf: (id) => this.cardinalityOf(id),
+          // 自定义编辑态的预选基线：表格＝计算列；rich 看法＝这批记录里真有值的键
+          displayDefaults: () => {
+            if (this.view?.kind === 'table') {
+              return defaultDisplayPropsFor(this.source, this.deps.kb, { hits: this.frozen?.hits ?? [] })
+            }
+            const keys = new Set<string>()
+            for (const r of this.records()) {
+              for (const [k, val] of Object.entries(r.values)) {
+                // 系统槽（`_aliases`／`_lists`／`_tags`…）不是「这一面能露的属性」：
+                // 它们会把首次勾选的基线带脏，写进白名单就是没人能画的键
+                if (k.startsWith('_')) continue
+                if (val !== undefined && val !== null && val !== '' && !(Array.isArray(val) && val.length === 0)) keys.add(k)
+              }
+              if (r.tags.length > 0) keys.add(TAGS_COLUMN)
+            }
+            return [...keys]
+          },
+        },
         ...(this.deps.openChildProps ? { openChildProps: this.deps.openChildProps } : {}),
         ...(this.deps.openSlice
           ? {
@@ -2039,23 +2058,6 @@ export class ViewHost {
                 this.deps.openSlice?.(this.writeOwner, this.view?.id ?? '', anchor.getBoundingClientRect()),
             }
           : {}),
-        // 自定义编辑态的预选基线：表格＝计算列；rich 看法＝这批记录里真有值的键
-        displayDefaults: () => {
-          if (this.view?.kind === 'table') {
-            return defaultDisplayPropsFor(this.source, this.deps.kb, { hits: this.frozen?.hits ?? [] })
-          }
-          const keys = new Set<string>()
-          for (const r of this.records()) {
-            for (const [k, val] of Object.entries(r.values)) {
-              // 系统槽（`_aliases`／`_lists`／`_tags`…）不是「这一面能露的属性」：
-              // 它们会把首次勾选的基线带脏，写进白名单就是没人能画的键
-              if (k.startsWith('_')) continue
-              if (val !== undefined && val !== null && val !== '' && !(Array.isArray(val) && val.length === 0)) keys.add(k)
-            }
-            if (r.tags.length > 0) keys.add(TAGS_COLUMN)
-          }
-          return [...keys]
-        },
         afterApply: () => this.refocusBody(),
       })
     }

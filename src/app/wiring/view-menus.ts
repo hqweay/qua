@@ -9,7 +9,7 @@
  */
 import { collatorLocale } from '../../core/infra/locale.ts'
 import { QueryTree } from '../../ui/query/query-tree.ts'
-import { ViewOptionsPanel } from '../../ui/views/view-options.ts'
+import { createViewOptionsPanel } from '../../ui/views/view-options.ts'
 import { renderLinkComposer, renderNamePrompt } from '../../ui/overlay/panels.ts'
 import { openTagChoice } from '../../app/retrieval/name-choice.ts'
 import { Layers, type Row } from '../../ui/overlay/layers.ts'
@@ -495,33 +495,35 @@ function openViewMenu(
           return b !== undefined && hasList(b, 'tag')
         },
       }))
-    const panel = new ViewOptionsPanel({
+    const panel = createViewOptionsPanel({
       owner,
       viewId: () => readViewSet(owners.read(owner) ?? { views: [] }).active?.id ?? '',
-      read: readSource,
-      fields,
-      records,
-      filterCandidates: candidateRecords,
-      candidates: () => chips(),
-      atomLabel: (atom) => {
-        const b = kb.get(quickFilterAtomId(atom))
-        const label = b ? blockLabel(b, kbGet) : t('ui.page.untitled')
-        return quickFilterAtomIsUnder(atom) ? `${label} ${t('ui.filter.underSuffix')}` : label
-      },
-      cardinalityOf: (id) => fields().find((f) => f.id === id)?.cardinality ?? 'one',
       invoke: (name, args) => void getRegistry().invoke(name, args, 'menu'),
-      // 自定义编辑态的预选基线（与抬头选项面板同一口径）：表格＝计算列；rich＝有值的键
-      displayDefaults: () => {
-        const { view, source } = readSource()
-        if (view?.kind === 'table') return defaultDisplayPropsFor(source, kb)
-        const keys = new Set<string>()
-        for (const r of records()) {
-          for (const [k, val] of Object.entries(r.values)) {
-            if (val !== undefined && val !== null && val !== '' && !(Array.isArray(val) && val.length === 0)) keys.add(k)
+      surface: {
+        read: readSource,
+        fields,
+        records,
+        filterCandidates: candidateRecords,
+        candidates: () => chips(),
+        atomLabel: (atom) => {
+          const b = kb.get(quickFilterAtomId(atom))
+          const label = b ? blockLabel(b, kbGet) : t('ui.page.untitled')
+          return quickFilterAtomIsUnder(atom) ? `${label} ${t('ui.filter.underSuffix')}` : label
+        },
+        cardinalityOf: (id) => fields().find((f) => f.id === id)?.cardinality ?? 'one',
+        // 自定义编辑态的预选基线（与抬头选项面板同一口径）：表格＝计算列；rich＝有值的键
+        displayDefaults: () => {
+          const { view, source } = readSource()
+          if (view?.kind === 'table') return defaultDisplayPropsFor(source, kb)
+          const keys = new Set<string>()
+          for (const r of records()) {
+            for (const [k, val] of Object.entries(r.values)) {
+              if (val !== undefined && val !== null && val !== '' && !(Array.isArray(val) && val.length === 0)) keys.add(k)
+            }
+            if (r.tags.length > 0) keys.add(TAGS_COLUMN)
           }
-          if (r.tags.length > 0) keys.add(TAGS_COLUMN)
-        }
-        return [...keys]
+          return [...keys]
+        },
       },
       ...(owner.kind === 'block' ? { openChildProps: (blockId: string) => showChildPropsPicker(blockId) } : {}),
       openFilterTree: (trigger: HTMLElement) => {
