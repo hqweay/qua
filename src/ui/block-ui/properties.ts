@@ -488,7 +488,7 @@ export class PropertiesPanel {
      */
     const labels = this.deps.propLabels()
     // hold 期间值段（含正被编辑的岛）原样保留：不重建、不搬移，其余段照常换新
-    if (!islandHold) this.els.body.appendChild(this.fields.render(target, rows, labels))
+    if (!islandHold) this.els.body.appendChild(this.fields.render(target, rows, labels, { disambiguateSource: true }))
 
     /**
      * **标签属性**（字段声明）与**定义块的值配置**：两段已抽成宿主无关段

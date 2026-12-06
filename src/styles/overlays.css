@@ -642,11 +642,6 @@
   min-width: 0;
   block-size: var(--ui-row-h);
   min-height: var(--ui-row-h);
-  display: flex;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  text-align: start;
-  justify-content: flex-start;
   background: none;
   border-color: transparent;
   padding: var(--ui-gap-1) var(--ui-gap-2);
@@ -664,12 +659,6 @@
 .popover-fields .prop-pick {
   flex: 1 1 auto;
   min-width: 0;
-}
-.popover.popover-obj .popover-fields button.prop-select-pick::after {
-  content: '▾';
-  margin-left: auto;
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-2xs);
 }
 .popover.popover-obj .popover-fields .prop-row[data-pending='1'] button.prop-select-pick {
   color: var(--ui-text-tertiary);

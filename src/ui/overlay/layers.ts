@@ -403,13 +403,19 @@ export class Layers {
      * 不这么分的后果是「右键一下，整面结果先没了」——那时菜单虽然开出来，命令的落点
      * 也已经随宿主一起拆掉，改的是别的一块（或什么都没改）。
      *
+     * 抽屉同理：属性抽屉里点一个选项值，取值菜单是**在这一格里选值**，抽屉必须留着
+     * （关掉抽屉＝关掉那个值的上下文）。抽屉的 z（65）比菜单（60）高，所以菜单还要
+     * 抬到 `over-host` 那一层，否则菜单开在抽屉底下——看起来像「点了没反应」。
+     *
      * 其余情况维持**瞬时面互斥**：菜单与信息浮层同屏只留最后打开的那一个。
      * 两层各有各的 z（浮层 70 > 菜单 60），同时开着时新打开的那一层反而被旧的盖住：
      * 「编辑默认」从视图选项浮层里开子块属性选择器，结果选择器在浮层 **下面**，
      * 看起来灰着、按了也没反应。替换而不是叠放，理由与「菜单是一次性动作面板」同一条：
      * 用户点第二下是要换面，不是要在旧面上再叠一张。
      */
-    const overHost = this.popEl !== null && this.popHostsMenus
+    const overPopover = this.popEl !== null && this.popHostsMenus
+    const overDrawer = this.drawerEl !== null
+    const overHost = overPopover || overDrawer
     if (!overHost) this.closePopover()
     /** 下钻（见 `pickActive`）：这次开的是同一张面换题，不重播入场 */
     const replacing = this.picking

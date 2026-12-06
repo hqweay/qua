@@ -11,6 +11,7 @@ import type { Block, FieldRow, PropKind } from '../../core/index.ts'
 import { clickModsOf, COLOR_PROP, enginePropText, identityColorCss, isColorValue, isEngineProp } from '../../core/index.ts'
 import { allowsMany, displayNameOf, prop, refViewOf } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
+import { renderIcon } from '../../view/icons.ts'
 import type { PropCreateMode } from '../../core/infra/ports.ts'
 import { sectionHead } from './props-chrome.ts'
 import type { PropsAddFormDeps, PropsDraftState } from './props-add-form.ts'
@@ -88,7 +89,13 @@ export class FieldsSection {
    * 新行落末尾），点 ＋ 后草稿行在原位出现，反馈不跳变；入口本身也跟着落点走
    * （它不是卡级控件，卡体底部的旧位置看起来像在给别的段加东西）。
    */
-  render(target: Block, rows: readonly FieldRow[], labels: ReadonlyMap<string, string>): HTMLElement {
+  render(
+    target: Block,
+    rows: readonly FieldRow[],
+    labels: ReadonlyMap<string, string>,
+    /** 单来源行不画来源徽章（消歧用，不是装饰）。缺省＝照画 */
+    opts: { disambiguateSource?: boolean } = {},
+  ): HTMLElement {
     const fields = document.createElement('section')
     fields.className = 'props-section prop-fields props-section--primary'
     const fieldsHead = sectionHead('lucide:list', t('ui.block.properties'), rows.length)
@@ -105,8 +112,20 @@ export class FieldsSection {
     const labelCount = new Map<string, number>()
     for (const r of rows) labelCount.set(r.label, (labelCount.get(r.label) ?? 0) + 1)
 
+    /**
+     * 来源徽章是**消歧**用的，不是每行必带的装饰：一个标签只声明这几条时，
+     * 每行重复「●#名」不增加任何信息，反而把名称列挤成噪音。多标签才需要说清
+     * 「这条值归谁管」。
+     */
     for (const row of rows) {
-      fields.appendChild(makeFieldRow(row, target, this.deps, { labelCount, labels }))
+      const rowEl = makeFieldRow(row, target, this.deps, {
+        labelCount,
+        labels,
+        showSource: opts.disambiguateSource ? row.sources.length > 1 : true,
+      })
+      // 抽屉会把名称列压到定宽：长名走共用的省略原语（不在组件里重写几何）
+      if (opts.disambiguateSource) rowEl.querySelector('.prop-name')?.classList.add('ui-ellipsis')
+      fields.appendChild(rowEl)
     }
     // 草稿行在行清单末尾（新行落点）与追加入口之间；收起时入口独占段尾
     if (this.deps.add) {
@@ -261,20 +280,26 @@ export function makeFieldRow(
   )
 
   /**
-   * **这一行的删除键**（`×`）。
+   * **这一行的删除键**。
    *
    * 语义按行的来源分：**本块自有** ⇒ 删掉这一栏（值连同自有槽）；**标签声明来的** ⇒
    * 只清值 —— 声明在标签上，这里删不掉它，行会留着（那才是「待填」）。
    * 两件事共用这颗按钮是因为它们对用户是同一个动作（「这条我不要了」）；
    * 分开做成两颗按钮只会让用户在「清空」与「删除」之间猜。
+   *
+   * ⚠️ 字形要和多值 chip 上那颗 ×（移除列表里的一项）区分开：同一个 `×` 出现在
+   *    两个不同粒度上（清整格值／摘一项），读起来像同一个动作。清值是橡皮、
+   *    删栏是垃圾桶；摘一项仍是 `×`。
    */
   const own = row.sources.length === 0
   const clear = document.createElement('button')
   clear.type = 'button'
   clear.className = 'prop-clear ghost'
   clear.dataset.dropField = own ? '1' : '0'
-  clear.dataset.tip = t(own ? 'ui.props.dropField' : 'ui.props.clear')
-  clear.textContent = '×'
+  const tip = t(own ? 'ui.props.dropField' : 'ui.props.clear')
+  clear.dataset.tip = tip
+  clear.setAttribute('aria-label', tip)
+  renderIcon(clear, own ? 'lucide:trash-2' : 'lucide:eraser', 'x', 'sm')
   clear.addEventListener('click', () => deps.clearValue(target, row.propId, own ? { drop: true } : undefined))
 
   el.append(label, value, clear)
