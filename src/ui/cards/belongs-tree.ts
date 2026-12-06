@@ -58,7 +58,7 @@ export interface BelongsTreeDeps {
   /** 名字是否已被任何地址占用（不是只看当前面）：决定要不要给「新建」行 */
   hasName: (name: string) => boolean
   /** 当前面按名字建身份块；ui 只报意图，命令与事务都在装配层 */
-  create: (face: 'page' | 'tag', name: string) => void
+  create: (face: DirectoryFace, name: string) => void
   /** 引用解析用（行名现算引用目标的名字）；不给 ⇒ 引用退回快照名 */
   find?: FindBlock
 }
@@ -94,6 +94,12 @@ export class BelongsTree {
       schema: t('ui.belongs.emptyDefs'),
       automation: t('ui.belongs.emptyAutomations'),
     }
+    const placeholders: Record<DirectoryFace, string> = {
+      page: t('ui.page.pickerPlaceholder'),
+      tag: t('ui.belongs.tagFilter'),
+      schema: t('ui.belongs.schemaFilter'),
+      automation: t('ui.belongs.automationFilter'),
+    }
 
     // 面 tab：换面即清过滤与排序（视图状态随面重置），重画交给装配层
     const tabs = document.createElement('div')
@@ -123,12 +129,7 @@ export class BelongsTree {
     const filter = document.createElement('input')
     filter.type = 'search'
     filter.className = 'belongs-filter'
-    filter.placeholder =
-      this.face === 'page'
-        ? t('ui.page.pickerPlaceholder')
-        : this.face === 'tag'
-          ? t('ui.belongs.tagFilter')
-          : t('ui.belongs.filter')
+    filter.placeholder = placeholders[this.face]
     filter.value = this.query
     body.appendChild(filter)
 
@@ -193,12 +194,10 @@ export class BelongsTree {
       return btn
     }
     const submitCreate = (input: HTMLInputElement, name: string): void => {
-      const face = this.face
-      if (face !== 'page' && face !== 'tag') return
       if (name === '' || this.deps.hasName(name)) return
       this.query = ''
       input.value = ''
-      this.deps.create(face, name)
+      this.deps.create(this.face, name)
     }
 
     // 局部重画列表：过滤/排序都不动输入框与卡壳，焦点留在原处
@@ -206,8 +205,7 @@ export class BelongsTree {
       list.replaceChildren()
       const rows = visibleRows()
       const name = this.query.trim()
-      const creatable =
-        (this.face === 'page' || this.face === 'tag') && name !== '' && !this.deps.hasName(name)
+      const creatable = name !== '' && !this.deps.hasName(name)
       if (rows.length === 0) {
         if (creatable) list.appendChild(createRow(name))
         else list.appendChild(cardNote(empties[this.face]))
@@ -264,7 +262,7 @@ export class BelongsTree {
     filter.addEventListener('keydown', (e: KeyboardEvent) => {
       if (e.key !== 'Enter' || e.isComposing) return
       const name = this.query.trim()
-      if (name === '' || (this.face !== 'page' && this.face !== 'tag') || this.deps.hasName(name)) return
+      if (name === '' || this.deps.hasName(name)) return
       e.preventDefault()
       submitCreate(filter, name)
     })

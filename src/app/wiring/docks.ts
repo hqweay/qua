@@ -30,6 +30,7 @@ import {
   parseCardInstanceId,
   pinDefaultFor,
   prop,
+  plainText,
   pruneEphemeralWindows,
   uuidv7Hex,
   type DerivedCardId,
@@ -298,13 +299,39 @@ export function setupDocks(deps: DocksDeps) {
     open: (id, place) => deps.openBlock(id, place ?? 'center', { center: 'keep' }),
     find: (id) => kb.get(id),
     refresh: () => renderDocks(),
-    // 「无同名项」才给新建行：判据与所有写路径共用同一张地址表（不是只看当前面）
-    hasName: (name) =>
-      findByAlias(deps.getWs().blocks, name) !== undefined || kb.aliasState(name).kind === 'owned',
+    // 「无同名项」才给新建行：地址块查地址表，定义/自动化按各自身份列表的显示名查
+    hasName: (name) => {
+      const trimmed = name.trim()
+      return (
+        findByAlias(kb.roots(), name) !== undefined ||
+        kb.propDefs().some((b) => plainText(b.content).trim() === trimmed) ||
+        kb.automations().some((b) => plainText(b.content).trim() === trimmed) ||
+        kb.aliasState(name).kind === 'owned'
+      )
+    },
     create: (face, name) => {
-      const cmd = face === 'page' ? 'core.page/create' : 'core.tag/create'
-      deps.getRegistry().invoke(cmd, { name }, 'dock')
+      const reg = deps.getRegistry()
+      const identity = face === 'schema' ? kb.propDefs() : face === 'automation' ? kb.automations() : null
+      const before = identity === null ? null : new Set(identity.map((b) => b.id))
+      if (face === 'schema') {
+        // 默认 kind 的空壳定义：不挂任何拥有者，建完在定义身体里补全格式/选项
+        reg.invoke('core.props/create-def', { blockId: '', label: name, kind: 'text', target: 'own' }, 'dock')
+      } else if (face === 'automation') {
+        // `createAutomation` 自带空 def，正文里就是「加第一条分支」的补全入口
+        reg.invoke('core.automation/create', { name }, 'dock')
+      } else {
+        const cmd = face === 'page' ? 'core.page/create' : 'core.tag/create'
+        reg.invoke(cmd, { name }, 'dock')
+      }
       renderDocks()
+      // 定义/自动化块没有地址，按「这一次新增的身份块」找，不按名字找
+      const id =
+        identity === null || before === null
+          ? ''
+          : (face === 'schema' ? kb.propDefs() : kb.automations()).find(
+              (b) => !before.has(b.id) && plainText(b.content).trim() === name.trim(),
+            )?.id ?? ''
+      if (id !== '') reg.invoke('core.block/focus-block', { blockId: id }, 'dock')
     },
     link: (childId, parentId) => {
       void deps.getRegistry().invoke('core.belongs-to/add', { childId, parentId }, 'dock')

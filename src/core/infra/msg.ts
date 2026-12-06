@@ -595,6 +595,8 @@ export const MSG = {
   'ui.belongs.filter': '在这一面里按名字找…',
   'ui.belongs.tagFilter': '找标签，或输入新名字',
   'ui.belongs.create': '新建「{name}」',
+  'ui.belongs.schemaFilter': '找属性，或输入新名字',
+  'ui.belongs.automationFilter': '找自动化，或输入新名字',
   'ui.belongs.sortDefault': '先序',
   'ui.belongs.sortName': '按名',
   'ui.belongs.sortTime': '按时间',

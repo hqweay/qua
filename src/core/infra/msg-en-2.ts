@@ -49,6 +49,8 @@ export const EN2 = {
   'ui.belongs.filter': 'Find by name in this face…',
   'ui.belongs.tagFilter': 'Find a tag, or type a new name',
   'ui.belongs.create': 'Create "{name}"',
+  'ui.belongs.schemaFilter': 'Find a field, or type a new name',
+  'ui.belongs.automationFilter': 'Find an automation, or type a new name',
   'ui.belongs.sortDefault': 'Order',
   'ui.belongs.sortName': 'By name',
   'ui.belongs.sortTime': 'By time',
