@@ -119,6 +119,7 @@ test('切库：A 库的 dock 卡片与日记栏**不落到 B 库**', async () =>
           },
         },
         journalMounts: [{ id: A_BLOCK, kind: 'derived', source: 'refs' }],
+        savedSearches: [{ id: 's-a', query: '&A&' }],
       },
       folded: {},
     })
@@ -128,6 +129,7 @@ test('切库：A 库的 dock 卡片与日记栏**不落到 B 库**', async () =>
     assert.equal(loadedB.prefs.dock.left.width, null, 'B 库的槽宽应是默认（不是 A 库的 333）')
     assert.equal(loadedB.prefs.dock.left.open, true, 'B 库的槽开关应是默认')
     assert.deepEqual(loadedB.prefs.journalMounts, [], 'B 库的日记栏不该有 A 库的块 id')
+    assert.deepEqual(loadedB.prefs.savedSearches, [], 'B 库不该看到 A 库的保存搜索')
   } finally {
     a.close()
     b.close()

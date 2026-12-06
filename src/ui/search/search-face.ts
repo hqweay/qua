@@ -36,6 +36,8 @@ import { DebouncedInput } from '../../core/infra/debounced-input.ts'
 import { isDeleted, isOwnEdit, openActionOf, type BlockStore, type OpenAction } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import type { FtsSource } from '../../core/search/sources.ts'
+import type { SavedSearch } from '../../core/storage/prefs.ts'
+import type { MenuOpts, Row } from '../overlay/layers.ts'
 import type { BlockEditor, Run } from '../../view/editor/editor.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { HitView } from '../../app/search/hits.ts'
@@ -84,6 +86,12 @@ export interface SearchFaceDeps {
   copyRef: (blockId: string) => void
   /** 空态的「最近更新」：模型直取，按修改时间倒序 */
   recents: (limit: number) => HitView[]
+  /** 保存的搜索（库态；只存原始查询串） */
+  savedSearches: () => readonly SavedSearch[]
+  saveSearch: (query: string) => void
+  removeSearch: (id: string) => void
+  /** 搜索栏里的书签菜单（复用应用浮层，不另造一层下拉） */
+  openMenu: (opts: MenuOpts) => void
   /** 刷新之后说一句（移除了几条 / 失败保留旧结果）：与查询视图同一个出口 */
   toast: (text: string, kind?: 'ok' | 'warn' | 'info') => void
   /**
@@ -114,6 +122,7 @@ export class SearchFace {
   private readonly input: HTMLInputElement
   private readonly modeEl: HTMLElement
   private readonly staleEl: HTMLElement
+  private readonly savedBtn: HTMLButtonElement
   private readonly refreshBtn: HTMLButtonElement
   /** 「展开为面板」（只有紧凑形态有；其余形态是 null） */
   private readonly expandBtn: HTMLButtonElement | null
@@ -187,6 +196,18 @@ export class SearchFace {
     // 输入法组合期不查：每敲一个拼音字母都发一次查询，而那时词还是中间态
     this.input.addEventListener('compositionstart', () => this.debounce.compositionStart())
     this.input.addEventListener('compositionend', () => this.debounce.compositionEnd(this.input.value))
+    /**
+     * 搜索书签：入口只有这一颗按钮。菜单里能保存当前词、切换已保存的词；
+     * 删除在空态列表里（那里有每条的 ×，不把删除混进切换菜单）。
+     */
+    this.savedBtn = document.createElement('button')
+    this.savedBtn.type = 'button'
+    this.savedBtn.className = 'search-face-saved'
+    this.savedBtn.dataset.tip = t('ui.search.savedTitle')
+    this.savedBtn.setAttribute('aria-label', t('ui.search.savedTitle'))
+    renderIcon(this.savedBtn, 'lucide:bookmark', 'bookmark')
+    this.savedBtn.addEventListener('click', () => this.openSavedMenu())
+
     this.input.addEventListener('keydown', (e) => {
       // Enter 立即查：别让「打完就按回车」看到的是旧列表
       if (e.key === 'Enter') this.debounce.flush()
@@ -281,7 +302,7 @@ export class SearchFace {
     this.refreshBtn.textContent = t('ui.query.refresh')
     this.refreshBtn.addEventListener('click', () => this.refresh())
 
-    bar.append(this.input, this.staleEl, this.refreshBtn)
+    bar.append(this.input, this.savedBtn, this.staleEl, this.refreshBtn)
     if (promote) bar.append(promote)
     if (expand) bar.append(expand)
     bar.append(this.modeEl)
@@ -343,6 +364,7 @@ export class SearchFace {
 
     this.subscribeStore()
     this.renderRecents()
+    this.syncSavedState()
   }
 
   /**
@@ -411,6 +433,7 @@ export class SearchFace {
     // 已经按这个词查了（或别的口径已接手）⇒ 丢掉还挂着的防抖定时器，避免补发一枪
     this.debounce.cancel()
     if (this.input.value !== term) this.input.value = term
+    this.syncSavedState()
     const q = term.trim()
     const mine = ++this.seq
     if (q === '') {
@@ -505,6 +528,93 @@ export class SearchFace {
     return this.input.value.trim()
   }
 
+  /** 当前词是不是已保存：只影响书签按钮的点亮，不参与搜索语义 */
+  private syncSavedState(): void {
+    const q = this.term()
+    if (q !== '' && this.deps.savedSearches().some((s) => s.query === q)) this.savedBtn.dataset.saved = '1'
+    else delete this.savedBtn.dataset.saved
+  }
+
+  /**
+   * 搜索书签菜单：保存当前词 ＋ 切换已保存的词。
+   * 删除只在空态列表里，让「切换」和「管理」不共用同一条动作。
+   */
+  private openSavedMenu(): void {
+    const q = this.term()
+    const saved = this.deps.savedSearches()
+    const rows: Row[] = []
+    if (q !== '' && !saved.some((s) => s.query === q)) {
+      rows.push({
+        id: 'saved-search/save',
+        label: t('ui.search.saveCurrent'),
+        icon: 'lucide:bookmark-plus',
+        onActivate: () => {
+          this.deps.saveSearch(q)
+          this.syncSavedState()
+        },
+      })
+    }
+    for (const item of saved) {
+      rows.push({
+        id: `saved-search/${item.id}`,
+        label: item.name ?? item.query,
+        ...(item.name && item.name !== item.query ? { hint: item.query } : {}),
+        icon: 'lucide:bookmark',
+        onActivate: () => this.applySaved(item),
+      })
+    }
+    if (rows.length === 0) {
+      rows.push({ id: 'saved-search/empty', label: t('ui.search.savedEmpty'), icon: 'lucide:bookmark', disabled: true })
+    }
+    this.deps.openMenu({
+      rows,
+      anchor: this.savedBtn.getBoundingClientRect(),
+      trigger: this.savedBtn,
+      title: t('ui.search.savedTitle'),
+      searchable: false,
+      width: 320,
+      onPick: () => {},
+    })
+  }
+
+  private applySaved(item: SavedSearch): void {
+    this.input.value = item.query
+    this.setTerm(item.query)
+    this.input.focus()
+  }
+
+  /** 空态里的「保存的查询」组：切换 ＋ 逐条删除；不做卡片，和结果列表同一套行距 */
+  private savedSection(saved: readonly SavedSearch[]): HTMLElement {
+    const box = document.createElement('div')
+    box.className = 'search-saved-group'
+    box.appendChild(groupHeader(t('ui.search.saved')))
+    for (const item of saved) {
+      const row = document.createElement('div')
+      row.className = 'search-saved-row'
+      const pick = document.createElement('button')
+      pick.type = 'button'
+      pick.className = 'search-saved-item ui-ellipsis'
+      pick.textContent = item.name ?? item.query
+      pick.dataset.tip = item.name && item.name !== item.query ? item.query : (item.name ?? item.query)
+      pick.addEventListener('click', () => this.applySaved(item))
+      const del = document.createElement('button')
+      del.type = 'button'
+      del.className = 'search-saved-del'
+      del.textContent = '×'
+      del.dataset.tip = t('ui.search.deleteSaved')
+      del.setAttribute('aria-label', t('ui.search.deleteSaved'))
+      del.addEventListener('click', (e) => {
+        e.stopPropagation()
+        this.deps.removeSearch(item.id)
+        this.syncSavedState()
+        if (this.term() === '') this.renderRecents()
+      })
+      row.append(pick, del)
+      box.appendChild(row)
+    }
+    return box
+  }
+
   /* ------------------------------------------------------------ 列表 */
 
   private setRows(views: HitView[], key: string): void {
@@ -596,15 +706,18 @@ export class SearchFace {
     this.queriedTerm = ''
     this.frozen = new Set()
     this.clearStale()
+    const saved = this.deps.savedSearches()
     const views = this.deps.recents(20)
     if (views.length === 0) {
       this.setRows([], 'recents')
       this.listEl.replaceChildren()
-      this.listEl.appendChild(this.emptyNote(t('ui.search.empty')))
+      this.listEl.appendChild(saved.length > 0 ? this.savedSection(saved) : this.emptyNote(t('ui.search.empty')))
       this.pane.sync(this.queriedTerm)
       return
     }
     this.paint(views, t('ui.search.recents'), 'recents')
+    // 保存的查询是空态的第一组：先「回到常去的查询」，再「最近更新」
+    if (saved.length > 0) this.listEl.prepend(this.savedSection(saved))
   }
 
   private renderResults(r: SearchResult, q: string): void {

@@ -24,6 +24,21 @@ import type { PropsLineDensity } from '../props/props.ts'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 
+/**
+ * 一条**保存的搜索**：用户主动保存的原始查询串。
+ *
+ * `query` 原样保存（只削外层空白）：未来的作用域语法由搜索服务在运行时解析，
+ * 保存层不认识它、也不在保存时把它编译成 AST。这样语法升级不需要迁移旧书签，
+ * 一条查询的含义也不会被保存那一刻的解析器冻住。
+ *
+ * `name` 是可选的显示名；缺省直接用 `query`。
+ */
+export interface SavedSearch {
+  id: string
+  query: string
+  name?: string
+}
+
 export interface Prefs {
   /** 主题三档；设备状态，不入 KB */
   theme: ThemeMode
@@ -57,6 +72,13 @@ export interface Prefs {
    * 不是块内容、不进撤销栈，也不是「这一台机器」的偏好。
    */
   filterPresets: FilterPreset[]
+  /**
+   * **保存的搜索**（库态）：搜索框里用户主动留下的原始查询串，最近保存的在前。
+   *
+   * 它是「这个库的常用入口」，换机器还在、换库不串；不是块内容，不进撤销栈。
+   * 只存原文，不存结果快照，也不在保存时解析语法。
+   */
+  savedSearches: SavedSearch[]
   /**
    * 派生栏（引用／同类／提及）的看法；键的形状见 `mountViewKey`。
    */
@@ -265,6 +287,7 @@ export const DEFAULT_PREFS: Prefs = {
   journalMounts: [],
   palettePins: [],
   filterPresets: [],
+  savedSearches: [],
   mountViews: {},
   directorySorts: {},
   mountGroups: {},
@@ -494,6 +517,27 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     }
   }
 
+  // **保存的搜索**：库态书签。query 原样（只削外层空白）；id/query 缺一不可，
+  // 同一查询只留第一条。名字可选，空名不落键。保存层不解析未来语法。
+  const savedSearches: SavedSearch[] = []
+  if (Array.isArray(p.savedSearches)) {
+    const ids = new Set<string>()
+    const queries = new Set<string>()
+    for (const raw of p.savedSearches) {
+      if (!raw || typeof raw !== 'object') continue
+      const item = raw as { id?: unknown; query?: unknown; name?: unknown }
+      if (typeof item.id !== 'string' || item.id === '' || ids.has(item.id)) continue
+      if (typeof item.query !== 'string') continue
+      const query = item.query.trim()
+      if (query === '' || queries.has(query)) continue
+      const name = typeof item.name === 'string' ? item.name.trim() : ''
+      ids.add(item.id)
+      queries.add(query)
+      savedSearches.push({ id: item.id, query, ...(name === '' ? {} : { name }) })
+      if (savedSearches.length >= 100) break
+    }
+  }
+
   // 最近使用的图标值：非空串才收，去重、封顶（24 ≈ 两屏网格的一行量）——它是选择器的快捷行
   const recentIcons = Array.isArray(p.recentIcons)
     ? [...new Set(p.recentIcons.filter((n): n is string => typeof n === 'string' && n !== ''))].slice(0, 24)
@@ -555,6 +599,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     recentColors,
     palettePins,
     filterPresets,
+    savedSearches,
     dock: {
       // `legacyPinned` 只在归一内部用，不进落盘形状
       left: { open: left.open, width: left.width, tabs: left.tabs, activeTab: left.activeTab },

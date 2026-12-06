@@ -305,6 +305,22 @@
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
+/* 搜索书签：栏内小动作，与刷新同一档；有点亮态（当前词已保存） */
+.search-face-saved {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-text-tertiary);
+}
+.search-face-saved:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.search-face-saved[data-saved='1'] {
+  color: var(--ui-accent);
+}
 
 /*
   两列：左列表只放摘要（4 份），右预览是真正的块（6 份）。
@@ -390,6 +406,42 @@
 }
 .search-face-create:hover {
   background: var(--ui-accent-soft);
+  color: var(--ui-text);
+}
+/* 空态的保存查询组：与结果行同一条平铺列表语言，不是第二套卡片 */
+.search-saved-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+}
+.search-saved-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: var(--ui-radius-sm);
+}
+.search-saved-row:hover {
+  background: var(--ui-bg-hover);
+}
+.search-saved-item {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  text-align: start;
+  color: var(--ui-text);
+}
+.search-saved-del {
+  flex: 0 0 auto;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  color: var(--ui-text-tertiary);
+  opacity: 0;
+}
+.search-saved-row:hover .search-saved-del,
+.search-saved-del:focus-visible {
+  opacity: 1;
+}
+.search-saved-del:hover {
   color: var(--ui-text);
 }
 

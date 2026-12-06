@@ -41018,6 +41018,42 @@ await check('T423 派生成员大纲：行首 checkbox/抬头三态/批量属性
   return `成员大纲 ${headSel.boxes} 行 · 行首 checkbox/抬头三态 · 批量属性一次撤销`
 })
 
+await check('T425 搜索书签：保存当前查询、空态一键切回、逐条删除', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => window.__qua.invoke('core.search/open', {}, 'api'))
+  await page.waitForSelector('.popover.search-overlay .search-face-input')
+
+  const query = '保存探针QQ'
+  await page.fill('.popover.search-overlay .search-face-input', query)
+  await page.waitForTimeout(250)
+  await page.locator('.popover.search-overlay .search-face-saved').click()
+  await page.waitForSelector('.layer .layer-item[data-id="saved-search/save"]')
+  await page.locator('.layer .layer-item[data-id="saved-search/save"]').click()
+  await page.waitForTimeout(200)
+
+  await page.fill('.popover.search-overlay .search-face-input', '')
+  await page.waitForSelector('.popover.search-overlay .search-saved-item')
+  const saved = await page.locator('.popover.search-overlay .search-saved-item').allTextContents()
+  assert(saved.includes(query), `空态应列出刚保存的查询：${JSON.stringify(saved)}`)
+
+  await page.locator('.popover.search-overlay .search-saved-item', { hasText: query }).click()
+  await page.waitForTimeout(350)
+  const restored = await page.locator('.popover.search-overlay .search-face-input').inputValue()
+  assert(restored === query, `点保存项应回填并重跑：${restored}`)
+
+  await page.fill('.popover.search-overlay .search-face-input', '')
+  await page.waitForSelector('.popover.search-overlay .search-saved-item')
+  const row = page.locator('.popover.search-overlay .search-saved-row', { hasText: query })
+  await row.hover()
+  await row.locator('.search-saved-del').click()
+  await page.waitForTimeout(250)
+  assert((await page.locator('.popover.search-overlay .search-saved-item').count()) === 0, '删除后空态不该再列这条查询')
+
+  await ctx.close()
+  return '保存当前查询 → 空态列出 → 一键回填重跑 → 逐条删除'
+})
+
 await check(
   'T424 抽屉视图页：属性/视图 tab、轴延迟挂载、当前视图切换、管理菜单不重复开轴',
   async () => {

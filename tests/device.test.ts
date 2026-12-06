@@ -158,6 +158,24 @@ test('device: 筛选预设只收名字/条件完整的项，条件 canonical 化
   assert.deepEqual(normalizePrefs(undefined).filterPresets, [], '缺字段 ⇒ 空')
 })
 
+test('device: 保存的搜索原样保留查询串；id/query 必需，重复查询只留第一条', () => {
+  const p = normalizePrefs({
+    savedSearches: [
+      { id: 'a', query: '  同步  ', name: '  同步旧名  ' },
+      { id: 'b', query: '同步' }, // 同一查询：丢掉
+      { id: 'a', query: '另一条' }, // 同一 id：丢掉
+      { id: 'c', query: '&项目&' }, // 未来的作用域语法：保存层不拆、不改写
+      { id: 'd', query: '   ' },
+      { id: 42, query: '坏 id' },
+    ],
+  } as unknown as Partial<Prefs>)
+  assert.deepEqual(p.savedSearches, [
+    { id: 'a', query: '同步', name: '同步旧名' },
+    { id: 'c', query: '&项目&' },
+  ])
+  assert.deepEqual(normalizePrefs(undefined).savedSearches, [], '缺字段 ⇒ 空')
+})
+
 
 test('device: 新默认卡只补一次——用户移出后，下一次装载不再复活', () => {
   const oldDock = {
@@ -553,6 +571,7 @@ test('库侧状态：存了再读，库格从库侧回来；主题等设备格�
       directorySorts: { page: 'name' },
       journalMounts: [{ id: 'j1', kind: 'derived', source: 'refs' }],
       palettePins: ['a1'],
+      savedSearches: [{ id: 's1', query: '&任务&' }],
     },
     folded: { b1: true },
   })
@@ -561,12 +580,13 @@ test('库侧状态：存了再读，库格从库侧回来；主题等设备格�
   // 库侧字节确实落在库的 settings（这份键的第一个消费者）
   const raw = lib.map.get(LIBRARY_STATE_KEY)
   assert(typeof raw === 'string', '库侧状态应当写进库的 settings')
-  const parsed = JSON.parse(raw!) as { dock?: unknown; folded?: unknown; mountViews?: unknown; directorySorts?: unknown; journalMounts?: unknown; palettePins?: unknown }
+  const parsed = JSON.parse(raw!) as { dock?: unknown; folded?: unknown; mountViews?: unknown; directorySorts?: unknown; journalMounts?: unknown; palettePins?: unknown; savedSearches?: unknown }
   assert.deepEqual(parsed.folded, { b1: true })
   assert.deepEqual(parsed.mountViews, { 'journal:refs': 'table' })
   assert.deepEqual(parsed.directorySorts, { page: 'name' })
   assert.deepEqual(parsed.journalMounts, [{ id: 'j1', kind: 'derived', source: 'refs' }])
   assert.deepEqual(parsed.palettePins, ['a1'])
+  assert.deepEqual(parsed.savedSearches, [{ id: 's1', query: '&任务&' }])
   assert.ok((parsed.dock as { left?: { width?: unknown } }).left?.width === 260, 'dock 整格一起走（不拆形状）')
 
   // 把设备键换成一份**没有**这些库格的字节：库格仍从库侧回来，主题跟着设备键走
@@ -584,6 +604,7 @@ test('库侧状态：存了再读，库格从库侧回来；主题等设备格�
   assert.deepEqual(loaded.prefs.directorySorts, { page: 'name' }, '目录排序偏好是库格：从库侧回来')
   assert.deepEqual(loaded.prefs.journalMounts, [{ id: 'j1', kind: 'derived', source: 'refs' }])
   assert.deepEqual(loaded.prefs.palettePins, ['a1'], '面板固定是库格：从库侧回来')
+  assert.deepEqual(loaded.prefs.savedSearches, [{ id: 's1', query: '&任务&' }], '保存的搜索是库格：从库侧回来')
 })
 
 test('库侧状态：库侧写失败 ⇒ save 如实报失败（不许假装存上了）', async () => {

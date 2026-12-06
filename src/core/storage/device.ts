@@ -61,6 +61,8 @@ export interface LibraryState {
   palettePins: Prefs['palettePins']
   /** 已保存筛选预设（条件引用库对象，跟库走） */
   filterPresets: Prefs['filterPresets']
+  /** 保存的搜索（搜索词的库级书签，跟库走） */
+  savedSearches: Prefs['savedSearches']
   /** 自动化投影的键位覆盖（身份带 automationId，引用库对象，跟库走） */
   keys: Prefs['libraryKeys']
 }
@@ -213,6 +215,7 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
           journalMounts: state.prefs.journalMounts,
           palettePins: state.prefs.palettePins,
           filterPresets: state.prefs.filterPresets,
+          savedSearches: state.prefs.savedSearches,
           keys: state.prefs.libraryKeys,
         }
         const lr = await library.set(LIBRARY_STATE_KEY, JSON.stringify(libState))
@@ -241,6 +244,7 @@ function mergeLibraryState(prefsRaw: Partial<Prefs> | undefined, lib: Partial<Li
       journalMounts: lib?.journalMounts as Prefs['journalMounts'] | undefined,
       palettePins: lib?.palettePins as Prefs['palettePins'] | undefined,
       filterPresets: lib?.filterPresets as Prefs['filterPresets'] | undefined,
+      savedSearches: lib?.savedSearches as Prefs['savedSearches'] | undefined,
       libraryKeys: lib?.keys as Prefs['libraryKeys'] | undefined,
     }),
     folded: normalizeFoldState(lib?.folded),

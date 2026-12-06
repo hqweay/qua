@@ -2294,6 +2294,11 @@ export const MSG = {
   /* ------------------------------------------------------ 搜索面（中心 tab） */
   'ui.search.expand': '展开为面板',
   'ui.search.recents': '最近更新',
+  'ui.search.saved': '保存的查询',
+  'ui.search.savedTitle': '保存的查询',
+  'ui.search.saveCurrent': '保存当前查询',
+  'ui.search.savedEmpty': '还没有保存的查询',
+  'ui.search.deleteSaved': '删除这条保存的查询',
   'ui.search.degraded': '索引还没建好——这次按检索文档扫描',
   'ui.search.via': '经由{via}',
   'ui.search.via.content': '正文',

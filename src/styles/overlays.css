@@ -849,6 +849,19 @@
   border: 0;
   padding: var(--ui-gap-1);
 }
+/* 书签按钮与保存列表同样是搜索面的列表件，不是通用弹窗按钮 */
+.popover.search-overlay button.search-face-saved {
+  border: 0;
+  padding: var(--ui-gap-2);
+}
+.popover.search-overlay button.search-saved-item {
+  border: 0;
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+}
+.popover.search-overlay button.search-saved-del {
+  border: 0;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+}
 /*
   查询预览的路径格就是普通面包屑的 `.crumb`，不是「浮层里的通用按钮」。
   `.popover button:not(.ui-btn):not(.prop-clear)` 会把它的 2/4 内距改成 4/10、

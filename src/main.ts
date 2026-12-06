@@ -1330,6 +1330,23 @@ const searchFaceDeps = (): SearchFaceDeps => {
       recentBlocks({ roots: ws.blocks }, limit)
         .map((b) => describeHit(kb, { blockId: b.id, score: 0 }, ''))
         .filter((v): v is HitView => v !== null),
+    // 保存的搜索是**库态**：换机器还在、换库不串；只存原始查询串，未来语法原样保存
+    savedSearches: () => prefs().savedSearches,
+    saveSearch: (query) => {
+      const q = query.trim()
+      if (q === '') return
+      if (prefs().savedSearches.some((s) => s.query === q)) return
+      prefs().savedSearches = [
+        { id: crypto.randomUUID(), query: q },
+        ...prefs().savedSearches,
+      ].slice(0, 100)
+      scheduleDeviceSave()
+    },
+    removeSearch: (id) => {
+      prefs().savedSearches = prefs().savedSearches.filter((s) => s.id !== id)
+      scheduleDeviceSave()
+    },
+    openMenu: (opts) => layers.openMenu(opts),
   }
 }
 
