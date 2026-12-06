@@ -330,16 +330,6 @@ export class ChoicesEditor {
       name.className = 'choice-name choice-name--static'
       name.textContent = choice.label.trim() || choice.id.slice(-6)
       const used = this.deps.write.usage(choice.id)
-      if (used > 0) {
-        const users = document.createElement('button')
-        users.type = 'button'
-        users.className = 'choice-users'
-        users.dataset.choiceUsers = '1'
-        users.dataset.tip = t('ui.props.choice.usersTitle')
-        users.textContent = t('ui.props.choice.users', { count: String(used) })
-        users.addEventListener('click', () => this.deps.write.showUsers(choice.id, users))
-        row.appendChild(users)
-      }
       const restore = document.createElement('button')
       restore.type = 'button'
       restore.className = 'choice-restore'
@@ -350,6 +340,16 @@ export class ChoicesEditor {
         this.render()
       })
       row.append(name, restore)
+      if (used > 0) {
+        const users = document.createElement('button')
+        users.type = 'button'
+        users.className = 'choice-users'
+        users.dataset.choiceUsers = '1'
+        users.dataset.tip = t('ui.props.choice.usersTitle')
+        users.textContent = t('ui.props.choice.users', { count: String(used) })
+        users.addEventListener('click', () => this.deps.write.showUsers(choice.id, users))
+        row.appendChild(users)
+      }
       if (used === 0) {
         const purge = document.createElement('button')
         purge.type = 'button'
