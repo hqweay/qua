@@ -10563,7 +10563,7 @@ await check(
 )
 
 await check(
-  'T83 摘标签走同一笔事务：只有归属 1 条 prop.set（chip 露面没有正文原子），一次撤销归属回来',
+  'T83 摘标签只摘归属：正文里的 #名 不动；同一笔 1 条 prop.delete(_tags)，一次撤销归属回来',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -10571,11 +10571,17 @@ await check(
     const target = await pickLeaf(page)
     assert(target, '第一页里应有可编辑的内容块')
 
-    // 前置：挂一个标签（setup 的 op 不参与断言）
+    // 前置：挂一个标签，并在正文里放一枚指向它的 `#名`（setup 的 op 不参与断言）
     await page.evaluate((t) => window.__qua.__editor.addTag(t.id, '冒烟摘除标签'), target)
     await page.waitForTimeout(120)
     const tagId = await page.evaluate((t) => window.__qua.__editor.store.find(t.id)?.props?._tags?.[0] ?? '', target)
     assert(tagId, '前置：标签应挂上')
+    await page.evaluate((t) => {
+      window.__qua.__editor.write((tx) => tx.patch(t.id, (b) => {
+        b.content = [{ t: 'text', v: '正文 ' }, { id: 'ref-t83', t: 'ref', to: t.tagId, flavor: '#' }]
+      }))
+    }, { ...target, tagId })
+    await page.waitForTimeout(120)
 
     await page.evaluate((t) => window.__qua.__editor.removeTag(t.id, t.tagId), { ...target, tagId })
     await page.waitForTimeout(120)
@@ -10585,6 +10591,11 @@ await check(
       ops[0].e === 'prop' && ops[0].op === 'delete' && ops[0].block === target.id && ops[0].name === '_tags',
       `那一条应是 _tags 的 prop.delete（空集合＝没有这一格）：${JSON.stringify(ops)}`,
     )
+    const kept = await page.evaluate((t) => {
+      const b = window.__qua.__editor.store.find(t.id)
+      return (b?.content ?? []).some((r) => r.t === 'ref' && r.flavor === '#' && r.to === t.tagId)
+    }, { ...target, tagId })
+    assert(kept, '正文里的 #名 是提及：摘块标签不应删它')
 
     await page.evaluate(() => window.__qua.invoke('core.history/undo'))
     await page.waitForTimeout(150)
@@ -10592,7 +10603,7 @@ await check(
     assert(back.length === 1 && back[0] === tagId, `一次撤销归属应回来：${JSON.stringify(back)}`)
 
     await ctx.close()
-    return `removeTag ⇒ 1 条 prop.set{_tags:[]}；⌘Z 归属回来`
+    return `removeTag ⇒ 1 条 prop.delete(_tags)；正文 #名 留着；⌘Z 归属回来`
   },
 )
 

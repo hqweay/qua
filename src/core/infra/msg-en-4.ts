@@ -364,6 +364,7 @@ export const EN4 = {
   'ui.atomMenu.removeMention': 'Delete this mention',
   'ui.atomMenu.removeAtom': 'Delete this atom',
   'ui.atomMenu.removeTag': 'Remove tag from this block',
+  'ui.atomMenu.removeTagFields': 'Remove tag and clear its properties…',
   'ui.atomMenu.restoreTarget': 'Restore "{name}"',
   'ui.atomMenu.rebuildTarget': 'Create a new block named "{name}"',
   'ui.atomMenu.openLink': 'Open link',

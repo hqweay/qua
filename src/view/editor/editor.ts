@@ -51,6 +51,8 @@ import {
   relationsTo,
   fieldTableOf,
   setValue,
+  clearValue,
+  cleanableValues,
   canWriteText,
   isOwnEdit,
   type Block,
@@ -77,7 +79,6 @@ import {
   plainLen,
   plainText,
   removeRunById,
-  refRunsOf,
   runById,
   sameRuns,
   sliceRuns,
@@ -2770,30 +2771,27 @@ export class BlockEditor {
   }
 
   /**
-   * **摘掉一个标签的归属**（连带收掉它在正文里的露面）。
+   * **摘掉一个标签的归属**：只写 `_tags`；正文里的 `#名` 是内容，不动。
    *
-   * ⚠️ 为什么连露面一起收：不知道「归属没了、正文里还留着一枚 `#名`」该怎么显示 ——
-   *    画成标签是撒谎（查询已经找不到它），画成文字又要多一条渲染分支。
-   *    收掉最干净；同一笔撤销能把它恢复回来。
+   * 归属与正文是两条轴：`#名` 是正文里的一次提及/原子，删它由正文的删除路径负责。
+   * 早先连正文露面一起收，是把「归属没了、正文里还留着一枚标签」当成矛盾；现在口径是
+   * 「标签 chip 是归属，正文里的 `#名` 是提及」——摘 chip 只摘归属，正文留作提及。
+   *
+   * `clearFields` 是同一个用户动作的第二档（chip 菜单的「摘除并清空」）：清掉这条标签
+   * 为这一块声明、且没有别的标签声明的值；与摘归属同一笔事务、一次撤销。
+   * 本块自有字段、标签自身的字段定义、其他成员、正文里的提及都不动。
    */
-  removeTag(blockId: string, tagId: string): boolean {
+  removeTag(blockId: string, tagId: string, opts: { clearFields?: boolean } = {}): boolean {
     const loc = locate(this.doc, blockId)
     const b = loc?.block ?? this.store.find(blockId)
-    if (!b) return false
-    // 正文里的露面 ＝ 带 `#` 风味、指向这个标签的引用 run（整枚收，顺序无关）
-    const hits = refRunsOf(b.content).filter((r) => r.flavor === '#' && r.to === tagId)
-    if (hits.length === 0 && !hasTag(b, tagId)) return false
+    if (!b || !hasTag(b, tagId)) return false
+    const tag = this.store.find(tagId)
+    const fields = opts.clearFields && tag ? cleanableValues(b, tag, this.store.blocks) : []
     this.beginUndoEntry()
-    /**
-     * ⚠️ 露面住在**块自己的内容**里 —— 与「这一块此刻画没画在屏上」无关。
-     *    所以不按 `locate` 决定收不收：目标块不在本视图里时也要收，
-     *    否则换个视图打开它，会看到一枚「属于标签、但归属里已经没有它」的僵尸露面。
-     */
-    const strip = (content: readonly InlineRun[]): InlineRun[] => hits.reduce((acc: InlineRun[], h) => removeRunById(acc, h.id), [...content])
-    // 收露面与摘归属是同一件事 ⇒ 同一笔；内容没变的块 patch 不发 op
+    // 摘归属与清值是同一笔：⌘Z 一次全回来。
     this.write((tx) => {
-      tx.patch(blockId, (bb) => writeBlockContent(bb, strip(bb.content)))
       tx.setTags(blockId, tagIdsOf(b).filter((t) => t !== tagId))
+      for (const pid of fields) tx.patch(blockId, (bb) => clearValue(bb, pid, { keepField: false }))
     })
     this.finishUndoEntry('delete')
     if (loc) this.renderAll()

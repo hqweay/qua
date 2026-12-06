@@ -277,7 +277,7 @@ test('闭集：投影命令（automation/<id>）与未知命令都不是可引�
   assert.throws(() => runAutomationSteps(kb, target.id, steps), /not a step-capable command/)
 })
 
-test('remove-tag：归属连正文里的 `#名` 露面一起收（同一笔 tx）', () => {
+test('remove-tag：只摘归属；正文里的 `#名` 是提及，不动（同一笔 tx）', () => {
   const tag = mkBlock('待办')
   tag.props = { _aliases: ['待办'], _lists: ['tag'] }
   const target = mkBlock('被标块的正文')
@@ -290,7 +290,7 @@ test('remove-tag：归属连正文里的 `#名` 露面一起收（同一笔 tx�
   assert.ok(r)
   const after = kb.get(target.id)!
   assert.equal(after.props?._tags, undefined, '归属摘掉（属性袋不留空壳）')
-  assert.equal(after.content.some((x) => 'to' in x && x.to === tag.id), false, '正文里的 `#名` 一并收掉')
+  assert.equal(after.content.some((x) => 'to' in x && x.to === tag.id), true, '正文里的 `#名` 是提及，留着不动')
 })
 
 test('insert-child 与 move：建子块纯文本、移动受「不能进自己子树」约束', () => {

@@ -8,7 +8,9 @@
  */
 import {
   canRewriteContent,
+  cleanableValues,
   findInForest,
+  fieldRows,
   hasTag,
   openActionOf,
   blockLabel,
@@ -310,6 +312,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
   const ATOM_ROW_EDIT_ANCHOR = 'atom/edit-anchor'
   const ATOM_ROW_EDIT_LINK = 'atom/edit-link'
   const ATOM_ROW_FIELDS = 'atom/fields'
+  const ATOM_ROW_REMOVE_TAG_FIELDS = 'atom/remove-tag-fields'
   const ATOM_ROW_DETAILS = 'atom/details'
   const ANNO_ROW_OPEN = 'anno/open'
   const ANNO_ROW_SIDEBAR = 'anno/sidebar'
@@ -340,6 +343,14 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       // chip ＝ 归属：打开标签 / 从本块摘掉这一格归属（摘归属不删正文里的任何字）
       if (target) add('atom/open-tag', t('ui.popover.openPage'), 'core.block/focus-block', { blockId: target }, 'lucide:arrow-up-right')
       if (writable) add('atom/remove-tag', t('ui.atomMenu.removeTag'), 'core.tags/remove', { blockId: hit.blockId, tagId: hit.tagId }, 'lucide:x')
+      /**
+       * 第二档只在真有「这一块、由这条标签声明、且没有别的标签声明」的值时出现：
+       * 没有可清的值时多一行只会造出一个空确认。预览在 onPick 里现算（不是菜单打开时的快照）。
+       */
+      const tagBlock = target ? findInForest(deps.getWs().blocks, target) : undefined
+      if (writable && host && tagBlock && cleanableValues(host, tagBlock, deps.getWs().blocks).length > 0) {
+        rows.push({ id: ATOM_ROW_REMOVE_TAG_FIELDS, label: t('ui.atomMenu.removeTagFields'), icon: 'lucide:eraser' })
+      }
     } else if (run?.t === 'ref') {
       const isMention = run.flavor === '#'
       const targetBlock = target ? findInForest(deps.getWs().blocks, target) : undefined
@@ -558,6 +569,23 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
         if (row.id === ATOM_ROW_DETAILS) {
           if (run?.t !== 'asset') return
           showAssetDetails(run.id, run.asset, el)
+          return
+        }
+        if (row.id === ATOM_ROW_REMOVE_TAG_FIELDS) {
+          if (!host || !target) return
+          const tagBlock = findInForest(deps.getWs().blocks, target)
+          if (!tagBlock) return
+          const fields = cleanableValues(host, tagBlock, deps.getWs().blocks)
+          if (fields.length === 0) return
+          const labels = fieldRows(host, deps.getWs().blocks)
+            .filter((r) => fields.includes(r.propId))
+            .map((r) => r.label)
+          deps.layers.confirm({
+            title: t('ui.tagCleanup.title', { tag: blockLabel(tagBlock) }),
+            body: `${t('ui.tagCleanup.fields', { fields: labels.join('、') })} ${t('ui.tagCleanup.body')}`,
+            confirmLabel: t('ui.tagCleanup.clean'),
+            onConfirm: () => void deps.getRegistry().invoke('core.tags/remove-with-fields', { blockId: hit.blockId, tagId: hit.tagId }, 'menu'),
+          })
           return
         }
         if (row.command) void deps.getRegistry().invoke(row.command, (row.args as Record<string, unknown>) ?? {}, 'menu')

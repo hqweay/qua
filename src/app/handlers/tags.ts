@@ -142,6 +142,12 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     if (blockId === '' || tagId === '') return false
     return app.ed.removeTag(blockId, tagId)
   },
+  'core.tags/remove-with-fields': (a, app) => {
+    const blockId = S(a.blockId, '')
+    const tagId = S(a.tagId, '')
+    if (blockId === '' || tagId === '') return false
+    return app.ed.removeTag(blockId, tagId, { clearFields: true })
+  },
   'core.tags/remove-many': (a, app) => {
     const ids = targetIdsOf(a.targetIds)
     const tagId = S(a.tagId, '')

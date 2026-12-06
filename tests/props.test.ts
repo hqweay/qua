@@ -161,7 +161,7 @@ test('⑥ fieldsOf 只算直接标签：只打 #演员 不含 #人物 的字段'
   assert.deepEqual(fieldIdsOf(target, forest), [], '#演员 没声明字段 ⇒ 属性区没有它')
 })
 
-test('摘标签清理：只算「有值 ∩ 被摘标签声明 ∩ 剩余标签都不声明」', () => {
+test('摘标签清理：只算「有值 ∩ 被摘标签声明 ∩ 剩余标签都不声明 ∩ 非本块自有」', () => {
   const shared = mkPropDef('评分')
   const onlyBook = mkPropDef('页数')
   const book = mkTagBlock('书')
@@ -181,6 +181,9 @@ test('摘标签清理：只算「有值 ∩ 被摘标签声明 ∩ 剩余标签�
   )
   const forest: Block[] = [shared, onlyBook, book, film, target]
   assert.deepEqual(cleanableValues(target, book, forest), [onlyBook.id], '评分还被 #电影 声明 ⇒ 不清')
+
+  declareOwnProp(target, onlyBook.id)
+  assert.deepEqual(cleanableValues(target, book, forest), [], '用户自己加的那条字段不随标签清')
 })
 
 test('解除声明只动这一条，值留在块上（值留存）', () => {

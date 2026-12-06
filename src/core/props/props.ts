@@ -1500,7 +1500,8 @@ export function clearValue(block: Block, propId: string, opts: { keepField?: boo
  * 摘掉一个标签后，**可清理**的值有哪些。
  *
  * 判据（与「值留存」口径配套）：
- *   · 该标签声明了它；② 块上有值；③ **剩余标签都不声明它**（被别处声明 ⇒ 不是这一节的值）。
+ *   ① 该标签声明了它；② 块上有值；③ **剩余标签都不声明它**（被别处声明 ⇒ 不是这一节的值）；
+ *   ④ 它不是**本块自有字段**（用户自己加的那条属性是两件事，不随标签走）。
  * 摘标签**默认不清理**（值留存）—— 本函数只回答「清理的话会清哪些」，由用户决定。
  */
 export function cleanableValues(block: Block, removedTag: Block, forest: readonly Block[]): string[] {
@@ -1508,7 +1509,8 @@ export function cleanableValues(block: Block, removedTag: Block, forest: readonl
   if (declared.length === 0) return []
   const remaining = resolveTagIds(block, tagsById(forest)).filter((t) => t.id !== removedTag.id)
   const stillDeclared = new Set(remaining.flatMap((t) => declaredFieldIds(t)))
-  return declared.filter((pid) => hasValue(block, pid) && !stillDeclared.has(pid))
+  const own = new Set(ownPropIds(block))
+  return declared.filter((pid) => hasValue(block, pid) && !stillDeclared.has(pid) && !own.has(pid))
 }
 
 /* ------------------------------------------------------------ 任务状态词汇 */

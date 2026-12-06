@@ -14,13 +14,12 @@
  *    负责把它变成 toast 与撤销记账。
  */
 import { isAutomationBlock, isDeleted, isJournalBlock, isPropDefBlock, mkBlock, type Block } from '../model/model.ts'
-import { writeBlockContent } from '../model/model.ts'
 import { dateOfMs } from '../identity/journal.ts'
 import { hasTag, tagIdsOf } from '../identity/tags.ts'
 import { ensureTagInTx, type TagLookup } from '../kb/ensure-tag.ts'
 import { formatOf, propKindOf, valuesOk } from '../props/props.ts'
 import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
-import { removeRunById, refRunsOf, textRuns, type Run } from '../model/runs.ts'
+import { textRuns } from '../model/runs.ts'
 import type { AutomationBranch, AutomationDef, AutomationStep } from './automation.ts'
 import { firstMatchingBranch } from './automation.ts'
 import type { QueryNode } from '../query/query.ts'
@@ -456,15 +455,7 @@ function runStepInTx(
       const tagId = String(resolveArg(a.tagId, ctx) ?? '')
       const b = kb.get(blockId)
       if (!b) throw new Error(`automation step: no such block "${blockId}"`)
-      // 与 `core.tags/remove` 同一条语义：归属连正文里的 `#名` 露面一起收（画成标签却查不到＝撒谎）
-      const hits = refRunsOf(b.content).filter((r) => r.flavor === '#' && r.to === tagId)
-      if (hits.length > 0) {
-        const stripped: Run[] = hits.reduce(
-          (acc: Run[], h) => removeRunById(acc, h.id),
-          [...b.content] as Run[],
-        )
-        tx.patch(blockId, (bb) => writeBlockContent(bb, stripped))
-      }
+      // 只摘归属；正文里的 `#名` 是内容里的提及，不随标签归注销掉。
       if (hasTag(b, tagId)) tx.setTags(blockId, tagIdsOf(b).filter((t) => t !== tagId))
       return
     }
