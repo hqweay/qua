@@ -40125,6 +40125,64 @@ await check('T411 代码盒的下沿与下一块之间有一格缝（展开/收�
 })
 
 /**
+ * **T427 收起态的代码面是一行**：空标题的代码块收起后，标题槽里显示的是代码首行
+ * （这一块的脸），而首行可以很长——终端框头、长语句。它是脸、不是正文 ⇒ 一行装下，
+ * 装不下省略；折成两行会被读成「标题取了代码的前两行」。
+ * 判据量几何：收起面的高度 ＝ 一个行盒 ＋ 盒子自己的内边距与描边，与首行长短无关。
+ * 只量盒间缝隙的 T411 抓不到「面多长出一行」——缝隙照旧有一格。
+ */
+await check('T427 收起态的代码面是一行：代码首行再长也不折，短首行的面高度不变', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const ids = await page.evaluate(() => {
+    const q = window.__qua
+    q.invoke('core.page/create')
+    const ed = q.__editor
+    const root = ed.doc.roots[0]
+    const mk = (afterId, code) => {
+      const id = ed.insert.insertBlockAfter(afterId, '')
+      q.invoke('core.block/set-type', { blockId: id, type: 'core/code', lang: 'ts' })
+      q.invoke('core.props/set-value', { blockId: id, propId: '_code', value: code })
+      return id
+    }
+    const first = root.children?.[0]?.id ?? root.id
+    // 终端框头：尾部那串画线字符整段不可断——真折行时整段掉到第二行
+    const header = '╭─ /demo 这一行终端框头足够长，收起的代码面装不下它的整个上沿 ' + '─'.repeat(34) + '╮'
+    const long = mk(first, header + '\n│ 正文\n╰──╯')
+    const short = mk(long, 'const c = 1')
+    ed.toggleBodyCollapse(long)
+    ed.toggleBodyCollapse(short)
+    return { long, short }
+  })
+  await page.waitForTimeout(650)
+  const geom = await page.evaluate((ids) => {
+    const face = (id) => {
+      const tx = document.querySelector(`.blk[data-block-id="${id}"] > .tx`)
+      if (!tx) return null
+      const cs = getComputedStyle(tx)
+      const px = (v) => parseFloat(v)
+      return {
+        h: tx.getBoundingClientRect().height,
+        oneLine: px(cs.lineHeight) + px(cs.paddingTop) + px(cs.paddingBottom) + px(cs.borderTopWidth) + px(cs.borderBottomWidth),
+        phLen: (tx.dataset.ph ?? '').length,
+      }
+    }
+    return { long: face(ids.long), short: face(ids.short) }
+  }, ids)
+  assert(geom.long && geom.short, `前置：两块都应挂出且收起：${JSON.stringify(geom)}`)
+  assert(geom.long.phLen > 60 && geom.short.phLen < 20, `前置：长首行与短首行各一块，面都读代码首行：${JSON.stringify(geom)}`)
+  for (const [name, f] of Object.entries(geom)) {
+    assert(
+      Math.abs(f.h - f.oneLine) < 1,
+      `收起的代码面必须恰好一行（首行再长也不折）：${name} ${JSON.stringify(geom)}`,
+    )
+  }
+
+  await ctx.close()
+  return '长首行与短首行的收起面都恰好一行；首行尾部不折到第二行'
+})
+
+/**
  * **定义身体里的输入框不能被正文抢焦点**：定义块有子内容时，正文把「点定义名」
  * 翻译成「落首个子块」；那颗 click 监听挂在滚动层上，身体岛里的点击也会冒上来。
  * 实测症状：正文留一个空块，点「新选项的名字」后光标仍在空块，打的字全进正文。

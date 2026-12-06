@@ -4460,6 +4460,26 @@ button.blk-auto-chip {
 .blk[data-code='1'] > .tx {
   font-family: var(--ui-font-mono);
 }
+/*
+ * **盒面上的占位是代码首行**，而代码行可以很长（终端框头、长语句）。标题槽按正文折行，
+ * 但这一格是「这一块的脸」、不是正文：折成两行就读成「标题取了代码的前两行」——
+ * 首行尾部那一串画线字符整段不可断，会整段掉到第二行。
+ * ⇒ 一行装下，装不下省略，要看全文就展开身体。
+ * 只管占位：写上去的标题仍是普通正文槽，照常折行。
+ * `pre` 而不是 `nowrap`：首行里的连续空格是代码的一部分（对齐、缩进），不许被合并。
+ * 省略的几条与 `.ui-ellipsis` 原语同义——伪元素挂不上类，只能写在这里。
+ * 行内块而不是块级：空标题槽里有一个编辑器留下的 `<br>`，占位一旦独占一行，它就跟着多撑一行。
+ * 顶对齐：`overflow` 不是 `visible` 的行内块基线在底边，不对齐占位文字会比正文浮起一截。
+ */
+.blk[data-collapsed='1'][data-code='1'] > .tx[data-ph]::before,
+.blk[data-body-collapsed='1'][data-code='1'] > .tx[data-ph]::before {
+  display: inline-block;
+  vertical-align: top;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
 /* 折叠态：只藏，不卸载。藏**宿主**而不是里面的身体：宿主若还是一条 flex 项，
    折起的身体会留出一条零高换行 ＋ `row-gap`（实测 2px），收起行的行高就多出这一格。 */
 .blk-code-host[data-folded='1'] {
