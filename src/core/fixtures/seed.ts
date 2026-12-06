@@ -504,6 +504,8 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
    */
   const featureBoard = mkQueryBlock({
     name: s('功能看板'),
+    // ⚠️ 这里的名字只是占位：标签块要到 `coreVocabulary()` 之后才存在，条件在装配段
+    //    换成真实的标签 id（`{tag}` 只认 id，名字形态零命中——见装配段那段注释）。
     spec: { where: { tag: s(FEATURE_TAG_LABEL) } },
     views: [
       {
