@@ -288,7 +288,6 @@ export function setupPanels(deps: PanelsDeps) {
       anchor: anchor ?? deps.getEd().caretRect(),
       labelOf: (c) => choiceDisplayLabel(c, def),
       onPick,
-      allowCreate: true,
       onCreate: (label) => {
         deps.getRegistry().invoke('core.props/create-choice-and-set', { blockId: _b.id, propId, label }, 'ui')
         return allChoicesOf(kb.get(propId) ?? def).find((c) => c.label.trim() === label.trim())?.id ?? ''
@@ -321,7 +320,6 @@ export function setupPanels(deps: PanelsDeps) {
         onPick: (next) => {
           void deps.getRegistry().invoke('core.props/set-value', { blockId, propId, value: next }, 'queryview')
         },
-        allowCreate: true,
         onCreate: (label) => {
           deps.getRegistry().invoke('core.props/create-choice-and-set', { blockId, propId, label }, 'queryview')
           return allChoicesOf(kb.get(propId) ?? def).find((c) => c.label.trim() === label.trim())?.id ?? ''

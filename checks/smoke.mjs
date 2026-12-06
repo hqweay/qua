@@ -40326,6 +40326,22 @@ await check('T418 选值浮层新建选项并切换：一笔撤销、软删复�
     }
   }, setup)
   assert(Array.isArray(multi.value) && multi.ji !== '' && multi.value.includes(multi.ji), `多值应追加不覆盖：${JSON.stringify(multi)}`)
+  // ⑥ 多选浮层里建选项：菜单不关，新行带 ✓
+  await page.evaluate((id) => {
+    document
+      .querySelector(`.blk[data-block-id="${id}"] .prop-multi`)
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  }, setup.hostId)
+  await page.waitForTimeout(350)
+  await page.locator('.layer-input').fill('庚')
+  await page.waitForTimeout(200)
+  await page.locator('.layer-item').filter({ hasText: '新建「庚」' }).first().click()
+  await page.waitForTimeout(350)
+  const uiMulti = await page.evaluate(() => {
+    const row = [...document.querySelectorAll('.layer-item')].find((e) => e.textContent.includes('庚'))
+    return { text: row?.textContent ?? '', layers: document.querySelectorAll('.layer').length }
+  })
+  assert(uiMulti.layers === 1 && uiMulti.text.includes('庚') && uiMulti.text.includes('✓'), `多选建完应留在原地面且新行打勾：${JSON.stringify(uiMulti)}`)
 
   await ctx.close()
   return '取值浮层可建选项并切换（一笔撤销），软删同名复活原 id，命令面同路径可用'

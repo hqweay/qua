@@ -878,7 +878,6 @@ function viewEvents(
           current,
           anchor,
           labelOf: (c) => choiceDisplayLabel(c, def),
-          allowCreate: true,
           onCreate: (label) => {
             void getRegistry().invoke('core.props/create-choice-and-set', { blockId, propId, label }, via)
             return allChoicesOf(kb.get(propId) ?? def).find((c) => c.label.trim() === label.trim())?.id ?? ''

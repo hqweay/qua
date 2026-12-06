@@ -29,15 +29,14 @@ export interface ChoicePickerOpts {
   labelOf?: (choice: PropChoice) => string
   /** 选中后写回：单选给 string，多选给 string[]（顺序＝选项序） */
   onPick: (next: string | string[]) => void
-  /** 写面才给「输入不存在的名字 ⇒ 建并切」；读/配条件面关掉 */
-  allowCreate?: boolean
-  /** 新建或复活同名软删项后，由调用点走同一条写命令 */
+  /** 新建或复活同名软删项后，由调用点走同一条写命令；不给 ＝ 这个面不能建选项 */
   onCreate?: (label: string) => string | void
   title?: string
 }
 
 /** 打开取值菜单；多选时保持打开，每点一行写一次（每次一次撤销） */
 export function openChoicePicker(o: ChoicePickerOpts): void {
+  let choices = [...o.choices]
   const multi = cardinalityOf(o.def) === 'many'
   // 呈现摘要：记录自带 label（遗留选项块的投影也带），不露裸 id
   const labelOf = o.labelOf ?? ((c: PropChoice) => c.label)
@@ -57,7 +56,7 @@ export function openChoicePicker(o: ChoicePickerOpts): void {
   let query = ''
 
   const rows = (): Row[] => {
-    const visible = o.choices
+    const visible = choices
       .filter((c) => query === '' || termsMatch(labelOf(c), query))
       .map((c) => {
         const icon = iconOf(c)
@@ -71,7 +70,7 @@ export function openChoicePicker(o: ChoicePickerOpts): void {
         }
       })
     const name = query.trim()
-    if (o.allowCreate === false || !o.onCreate || name === '') return visible
+    if (!o.onCreate || name === '') return visible
     // 活着的同名项已在列表里 ⇒ 不选它却给「新建」，等于制造第二个同名身份
     const exact = allChoicesOf(o.def).find((c) => c.label.trim() === name)
     if (exact && exact.deleted !== true) return visible
@@ -102,7 +101,12 @@ export function openChoicePicker(o: ChoicePickerOpts): void {
     onPick: (row) => {
       const id = String(row.id)
       if (id.startsWith('choice/new:')) {
-        const created = o.onCreate?.(id.slice('choice/new:'.length))
+        const name = id.slice('choice/new:'.length)
+        const created = o.onCreate!(name)
+        if (created && !choices.some((c) => c.id === created)) {
+          choices = [...choices, { id: created, label: name }]
+          known.add(created)
+        }
         if (multi && created) selected.add(created)
         if (multi) o.layers.setRows(rows())
         return
