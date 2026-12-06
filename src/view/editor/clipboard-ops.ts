@@ -58,7 +58,7 @@ import {
 import type { ClipboardRefs } from './clipboard-flavor.ts'
 import { parseStructuredHtml } from './clipboard-html.ts'
 import { linkRunOf } from './insert-ops.ts'
-import { copySourceIdOf, copyTextOfBlock, outlineRootsOf } from './copy-text.ts'
+import { copySourceIdOf, outlineRootsOf } from './copy-text.ts'
 import type { BlockEditor } from './editor.ts'
 
 export class ClipboardOps {
@@ -310,30 +310,22 @@ export class ClipboardOps {
    */
   copySnapshot(): { ids: string[]; text: string } | null {
     if (this.ed.bsel.hasBlockSelection()) {
-      const ids = this.ed.bsel
-        .selectedRootIds()
-        .map((id) => copySourceIdOf(this.ed.store.find(id)))
-        .filter(Boolean)
+      const sel = this.ed.bsel.selectedRootIds()
+      const ids = sel.map((id) => copySourceIdOf(this.ed.store.find(id))).filter(Boolean)
       if (ids.length === 0) return null
-      return { ids, text: this.ed.bsel.selectedBlocksText() }
+      return { ids, text: this.selectedOutlineText(sel) }
     }
     const id = this.ed.sel?.aBlock ?? this.ed.rows()[0]?.block.id
     if (!id) return null
     const b = locate(this.ed.doc, id)?.block
     if (!b) return null
-    return { ids: [copySourceIdOf(b)], text: copyTextOfBlock(b, (rid) => this.ed.store.find(rid)) }
+    return { ids: [copySourceIdOf(b)], text: this.selectedOutlineText([id]) }
   }
 
   /** 划选快照（⌘⇧C 的锚文本）：`selectionSpot` 已把「单块纯文本」的判据收在一处 */
   anchorSnapshot(): { id: string; text: string } | null {
     const spot = this.ed.selectionSpot()
     return spot ? { id: spot.blockId, text: spot.text } : null
-  }
-
-  /** 单块的正文味（复制块链接用：软外拿到的是块文本，不是 `((id))` 记号） */
-  plainTextOf(id: string): string {
-    const b = locate(this.ed.doc, id)?.block ?? this.ed.store.find(id)
-    return copyTextOfBlock(b, (rid) => this.ed.store.find(rid))
   }
 
   /**

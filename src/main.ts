@@ -100,7 +100,8 @@ import { setupDiagnostics } from './app/wiring/diagnostics.ts'
 import { HANDLERS } from './app/handlers.ts'
 // 用户可见文案一律走 t；字典是零依赖叶子，Electron 主进程也 import 同一份
 import { t, type MsgId } from './core/infra/msg.ts'
-import { ensurePageInTx, isDeleted, renderMarkdown } from './core/index.ts'
+import { buildCopyHtml } from './view/editor/clipboard-flavor.ts'
+import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, renderMarkdown } from './core/index.ts'
 import { joinWorkspace, seedDock, seedJournalMounts, seedWorkspace } from './core/infra/seed.ts'
 import { blankWorkspace } from './core/fixtures/states.ts'
 import { taskRuleKeyId } from './core/fixtures/task-status-rule.ts'
@@ -3893,6 +3894,32 @@ const app: App = {
       },
       () => app.toast(t('err.diagFailed'), 'warn'),
     )
+  },
+  copyBlocksMarkdown: (ids, opts) => {
+    const roots = [...new Set(ids)]
+    if (roots.length === 0) return
+    void loadSubtreesForExport(roots)
+      .then((loaded) => {
+        if (loaded.length === 0) return
+        const md = markdownOutlineOfRoots(loaded, { find: (x) => kb.get(x) })
+        if (md.trim() === '') return
+        /**
+         * 引用味与正文味同时写：软内粘贴读 `text/html` 的载荷（贴成引用），
+         * 软外拿到 `text/plain`（正文）。`refs.ids` 由调用方给（露面复制要落源 id），
+         * 不给就只写正文味。
+         */
+        const refs = opts?.refs
+        app.copyFlavors(
+          refs
+            ? { text: md, html: buildCopyHtml(md, { ids: [...refs.ids], ...(refs.move ? { move: true } : {}), ...(refs.anchor ? { anchor: refs.anchor } : {}) }), clip: { ...refs, ids: [...refs.ids] } }
+            : { text: md },
+          opts?.label === undefined ? t('ui.toast.blocksCopied') : opts.label,
+        )
+      })
+      .catch((err: unknown) => {
+        console.warn('[copy] markdown failed:', err instanceof Error ? err.message : String(err))
+        app.toast(t('err.clipboardFailed'), 'warn')
+      })
   },
   copyMarkdown: (id, format) => {
     void loadSubtreesForExport([id])

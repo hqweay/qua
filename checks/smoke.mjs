@@ -38092,6 +38092,77 @@ await check('T370 查询块作为屏根也能整块选中：Esc→⇧↑ 跨到�
   return '查询块作为屏根可被 Esc→⇧↑ 整块选中，复制引用落它的 id'
 })
 
+await check('T428 复制块：四条入口共用同一份 Markdown，都带子块', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  /**
+   * 复制是读操作：少一截只可能是「没装载」或「投影不是同一份」。
+   * 这条钉后半：⌘C／⌘⇧C／批量条／⌘X 四条入口必须给出逐字相同的文本，
+   * 且都包含子块——任何一条自己拼字符串都会在这里分叉。
+   */
+  const ids = await page.evaluate(() => {
+    const q = window.__qua
+    q.invoke('core.page/open', { pageId: q.pages()[0].id })
+    const ed = q.__editor
+    const root = ed.doc.roots[0]?.id
+    const parent = ed.insert.insertBlockAfter(root, 'T428 父块')
+    const kid = ed.insert.insertBlockAfter(parent, 'T428 子块')
+    ed.struct.indent(kid)
+    q.focusBlock(parent, 2)
+    return { parent, kid }
+  })
+  assert(ids.parent && ids.kid, '前置：父子块应建出来')
+  await page.waitForTimeout(450)
+
+  const expected = '- T428 父块\n  - T428 子块'
+  /**
+   * 不读系统剪贴板（无头环境的读权限不保证）：把 `navigator.clipboard.write(|writeText)`
+   * 换成一个记录器，断言**写出去的文本**——那是产品与外部应用的接缝，
+   * 也正是「四条入口是否共用同一份投影」要钉的东西。
+   */
+  const texts = await page.evaluate(async (ids) => {
+    const q = window.__qua
+    const written = []
+    const clip = navigator.clipboard
+    const realWrite = clip.write?.bind(clip)
+    const realWriteText = clip.writeText.bind(clip)
+    clip.writeText = async (text) => { written.push(text) }
+    if (realWrite) {
+      clip.write = async (items) => {
+        const item = items?.[0]
+        const blob = item?.getType ? await item.getType('text/plain') : null
+        written.push(blob ? await blob.text() : '')
+      }
+    }
+    const out = {}
+    try {
+      for (const [name, call] of [
+        ['copy-block', () => q.invoke('core.editor/copy-block', { blockId: ids.parent })],
+        ['copy-block-text', () => q.invoke('core.editor/copy-block-text', { blockId: ids.parent })],
+        ['copy-blocks', () => q.invoke('core.editor/copy-blocks', { targetIds: [ids.parent], mode: 'text' })],
+        ['cut-blocks', () => q.invoke('core.editor/cut-blocks', { blockId: ids.parent })],
+      ]) {
+        const before = written.length
+        call()
+        // 门面是异步收尾（补读子树后才写剪贴板）
+        await new Promise((r) => setTimeout(r, 400))
+        out[name] = written.length > before ? written[written.length - 1] : ''
+      }
+    } finally {
+      clip.writeText = realWriteText
+      if (realWrite) clip.write = realWrite
+    }
+    return out
+  }, ids)
+  for (const [name, text] of Object.entries(texts)) {
+    assert(text === expected, `${name} 应输出带子块的大纲 Markdown：${JSON.stringify(text)}`)
+  }
+  assert(new Set(Object.values(texts)).size === 1, `四条入口必须逐字相同：${JSON.stringify(texts)}`)
+
+  await ctx.close()
+  return '⌘C／⌘⇧C／批量条／⌘X 同文本、都带子块'
+})
+
 await check('T371 镜像岛里 ⇧↑ 越界选中宿主：复制引用落源 id，文本不冒充源正文', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))

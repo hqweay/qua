@@ -304,17 +304,17 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.editor/copy-block': (a, app) => {
     /**
      * 显式目标（块菜单／记录面）⇒ 只复制那一块；不带目标（键位）⇒ 沿用
-     * 编辑器的选区快照（块选区多块 / 光标单块）。`plainTextOf` 对不在本视图的块
-     * 回落到 store，记录面因此不用另写一条复制路径。
+     * 编辑器的选区快照（块选区多块 / 光标单块）。正文由门面按 `needsDoc` 补读后
+     * 序列化，记录面不用另写一条复制路径。
      */
     const id = S(a.blockId)
     if (id) {
-      copyRefs(app, [id], app.ed.clip.plainTextOf(id))
+      copyRefs(app, [id])
       return true
     }
     const snap = app.ed.clip.copySnapshot()
     if (!snap) return false
-    copyRefs(app, snap.ids, snap.text)
+    copyRefs(app, snap.ids)
     return true
   },
   /**
@@ -324,14 +324,14 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.editor/copy-block-text': (a, app) => {
     const id = S(a.blockId)
     if (id) {
-      app.copyFlavors({ text: app.ed.clip.plainTextOf(id) }, null)
+      app.copyBlocksMarkdown([id])
       app.confirmGrab([id], t('ui.toast.blocksCopied'))
       return true
     }
     const snap = app.ed.clip.copySnapshot()
     if (!snap) return false
     // 与 ⌘C 同一条确认通道（行抖，reduced-motion 退回提示）——抓的是同一块，不按味分通道
-    app.copyFlavors({ text: snap.text }, null)
+    app.copyBlocksMarkdown(snap.ids)
     app.confirmGrab(snap.ids, t('ui.toast.blocksCopied'))
     return true
   },
@@ -358,10 +358,9 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
      * 不能靠 `app.ed.clip.copySnapshot()` 的隐式选区。键位路径仍走选区快照。
      */
     const id = S(a.blockId)
-    const snap = id ? { ids: [id], text: app.ed.clip.plainTextOf(id) } : app.ed.clip.copySnapshot()
+    const snap = id ? { ids: [id] } : app.ed.clip.copySnapshot()
     if (!snap) return false
-    const html = buildCopyHtml(snap.text, { ids: snap.ids, move: true })
-    app.copyFlavors({ text: snap.text, html, clip: { ids: snap.ids, move: true } }, null)
+    copyRefs(app, snap.ids, { move: true })
     app.confirmGrab(snap.ids, t('ui.toast.cutBlocks'))
     return true
   },
@@ -397,17 +396,17 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.editor/indent-selected-blocks': (_a, app) => app.ed.bsel.indentSelectedBlocks(),
   'core.editor/outdent-selected-blocks': (_a, app) => app.ed.bsel.outdentSelectedBlocks(),
   'core.editor/copy-selected-blocks': (_a, app) => {
-    const text = app.ed.bsel.selectedBlocksText()
-    if (!text) return false
+    const ids = app.ed.bsel.selectedRootIds()
+    if (ids.length === 0) return false
     // 与剪切同一条确认通道（行抖，reduced-motion 退回提示）：块选区复制/剪切是同一手势的两档
-    app.copyFlavors({ text }, null)
-    app.confirmGrab(app.ed.bsel.selectedRootIds(), t('ui.toast.blocksCopied'))
+    app.copyBlocksMarkdown(ids)
+    app.confirmGrab(ids, t('ui.toast.blocksCopied'))
     return true
   },
   'core.editor/copy-selected-block-refs': (_a, app) => {
     const snap = app.ed.clip.copySnapshot()
     if (!snap) return false
-    copyRefs(app, snap.ids, snap.text)
+    copyRefs(app, snap.ids)
     return true
   },
   /**
@@ -423,9 +422,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
       copyRefs(app, ids)
       return true
     }
-    const text = app.ed.clip.selectedOutlineText(ids)
-    if (text === '') return false
-    app.copyFlavors({ text }, null)
+    app.copyBlocksMarkdown(ids)
     app.confirmGrab(ids, t('ui.toast.blocksCopied'))
     return true
   },
