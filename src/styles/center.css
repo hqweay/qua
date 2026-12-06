@@ -42,10 +42,6 @@
   background: var(--ui-accent-soft);
   color: var(--ui-text);
 }
-.crumb-sep {
-  color: var(--ui-text-tertiary);
-  user-select: none;
-}
 /* ---------------------------------------------------------- 顶栏里的漏斗
    按钮在顶栏；面板是锚定弹层（`Layers`），不再占正文的几何。
    这里只管按钮自己的状态。 */
@@ -324,6 +320,8 @@
   overflow: auto;
   /* 两列各自滚、嵌在中心表面的滚动里：滚到边界不把滚动传给外层 */
   overscroll-behavior: contain;
+  /* 行是扫读单元，不是一张张卡片：靠行距与选中底分组，不再给每行加边框 */
+  gap: var(--ui-gap-1);
   padding-bottom: var(--ui-gap-7);
   scrollbar-gutter: stable;
 }
@@ -380,10 +378,14 @@
   color: var(--ui-text);
 }
 
-/* 结果行：命中片段 ＋ 住哪 一条线上，来路标注与行尾动作贴右 */
+/*
+  结果行：片段是主内容，住哪是它的下一行，来路/动作贴右。
+  左列是**扫读列表**，不是卡片墙：片段的命中词要比边框先被看见，
+  所以行自身不画框，选中态只给一层 accent-soft。
+*/
 .search-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
 }
@@ -395,19 +397,26 @@
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
-  align-items: baseline;
-  gap: var(--ui-gap-3);
-  padding: var(--ui-gap-1) var(--ui-gap-2);
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: var(--ui-gap-2) var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
   text-align: start;
 }
 /*
-  片段先占满、住哪随后让位：两格都 `flex: 0 1 auto` 时它们**按内容比例**平分宽度，
-  于是片段被「产品设…」这种长路径挤成一截——而片段才是这一行要读的东西。
+  片段先读：最多两行，命中窗口由 `highlightSnippet` 保证落在窗口里；
+  住哪不再和它抢横向宽度，而是作为第二行元信息。
 */
 .search-row-text {
   flex: 1 1 auto;
   min-width: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  text-overflow: clip;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   color: var(--ui-text);
 }
 .search-row-text mark {
@@ -416,8 +425,9 @@
   font-weight: 600;
 }
 .search-row-hint {
-  flex: 0 1 auto;
-  max-width: 40%;
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: none;
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
 }
@@ -426,6 +436,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--ui-gap-1);
+  padding-top: var(--ui-gap-1);
 }
 .search-row-via {
   color: var(--ui-text-tertiary);
@@ -456,6 +467,13 @@
 .search-row[data-selected='1'] .search-row-copy,
 .search-row-copy:focus-visible {
   opacity: 1;
+}
+/* 行自身不画框；hover 用中性底，选中用 accent-soft，两者不叠成第二层卡片 */
+.search-row:hover .search-row-select {
+  background: var(--ui-bg-hover);
+}
+.search-row[data-selected='1'] .search-row-select {
+  background: transparent;
 }
 .search-row-copy:hover {
   background: var(--ui-bg-hover);

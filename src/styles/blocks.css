@@ -106,7 +106,8 @@
   flex: 0 0 100%;
   display: flex;
   align-items: center;
-  gap: var(--ui-gap-1);
+  /* 面包屑的层级由顺序与间距表达；分隔符不画（见下） */
+  gap: var(--ui-gap-3);
   min-width: 0;
   overflow: hidden;
   font-size: var(--ui-fs-xs);
@@ -125,11 +126,6 @@
 .blk-context-cell:hover,
 .blk-context-cell:focus-visible {
   color: var(--ui-accent);
-}
-.blk-context-sep {
-  flex: 0 0 auto;
-  color: var(--ui-text-tertiary);
-  opacity: var(--ui-quiet);
 }
 /*
   **来源说明**（`Doc.rootNotes`）：这一行为什么出现在这一屏里。

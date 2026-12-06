@@ -25641,6 +25641,15 @@ await check('T228 ⌘K 搜索：输入正文词出结果、命中高亮、↵ �
   assert(first.id !== '' && !first.id.startsWith('search/'), `结果行带块身份（不是合成行）：${first.id}`)
   assert(first.text.includes('内容寻址'), `结果片段包含查询词：${JSON.stringify(first.text)}`)
   assert(first.marks > 0, '命中词在片段里高亮')
+  const rowChrome = await page.evaluate(() => {
+    const row = document.querySelector('.popover.search-overlay .search-row-select')
+    const text = document.querySelector('.popover.search-overlay .search-row-text')
+    return {
+      border: row ? getComputedStyle(row).borderTopWidth : '',
+      clamp: text ? getComputedStyle(text).webkitLineClamp : '',
+    }
+  })
+  assert(rowChrome.border === '0px' && rowChrome.clamp === '2', `浮层行也应是平铺两行片段：${JSON.stringify(rowChrome)}`)
   const target = first.id
   const beforeOpen = await page.evaluate(() => window.__qua.snapshot().activeId)
   /**
@@ -26192,6 +26201,23 @@ await check('T234 ⌘P 浮层「展开为面板」⇒ 中心搜索 tab：词带�
   assert(
     sharedHint.rows >= 2 && sharedHint.hints.length === 0 && sharedHint.group.includes('·'),
     `同一处的整批命中：住哪提进分组标题、行里不再重复：${JSON.stringify(sharedHint)}`,
+  )
+  /**
+   * 观感口径：左列是平铺扫读列表（行不画卡片框）、片段最多两行、
+   * 面包屑不再有分隔符节点。断言机制，不写截图 diff。
+   */
+  const panelChrome = await page.evaluate(() => {
+    const row = document.querySelector('#center-surface .search-row-select')
+    const text = document.querySelector('#center-surface .search-row-text')
+    return {
+      rowBorder: row ? getComputedStyle(row).borderTopWidth : '',
+      clamp: text ? getComputedStyle(text).webkitLineClamp : '',
+      sep: document.querySelector('#center-surface .blk-context-sep') === null,
+    }
+  })
+  assert(
+    panelChrome.rowBorder === '0px' && panelChrome.clamp === '2' && panelChrome.sep,
+    `搜索列表应为平铺两行片段、面包屑无分隔符：${JSON.stringify(panelChrome)}`,
   )
 
   /**

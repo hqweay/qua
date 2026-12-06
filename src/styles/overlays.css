@@ -838,11 +838,15 @@
   color: inherit;
   background: transparent;
 }
+/* 行本身是列表行，不是卡片：通用 `.popover button` 的边框在这里必须复位。
+   选择器要与 `.popover button:not(.ui-btn):not(.prop-clear)` 同权重，且写在其后。 */
 .popover.search-overlay button.search-row-select {
-  padding: var(--ui-gap-1) var(--ui-gap-2);
+  border: 0;
+  padding: var(--ui-gap-2) var(--ui-gap-2);
 }
 .popover.search-overlay button.search-row-goto,
 .popover.search-overlay button.search-row-copy {
+  border: 0;
   padding: var(--ui-gap-1);
 }
 .popover.search-overlay button.search-face-create {
