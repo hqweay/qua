@@ -5,7 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Block } from '../../src/core/index.ts'
-import { mkBlock } from '../../src/core/index.ts'
+import { CODE_TYPE, mkBlock } from '../../src/core/index.ts'
 import { describeHit } from '../../src/app/search/hits.ts'
 import type { KbClient } from '../../src/core/kb/types.ts'
 
@@ -72,6 +72,37 @@ test('命中行是呈现投影：引用锚文本/目标名进入片段，不被 
   assert.equal(view.parts.map((p) => p.text).join(''), '同步一下', '锚文本要出现在行内片段里')
   assert.deepEqual(view.parts.filter((p) => p.mark).map((p) => p.text), ['同步'], '命中的锚文本要打标')
   assert.equal(view.source, 'anchor', '来路仍应标出锚文本')
+})
+
+test('命中行是来源摘要：标签/属性/代码命中都显示命中的来源文本', () => {
+  const page = mkBlock('来源探针页')
+  page.props = { ...page.props, _aliases: ['来源探针页'] }
+  const tag = mkBlock('标签探针')
+  tag.props = { ...tag.props, _aliases: ['标签探针'] }
+  const def = mkBlock('属性定义')
+  def.props = { ...def.props, _kind: 'text' }
+  const tagged = mkBlock('标签归属行')
+  tagged.props = { ...tagged.props, _tags: [tag.id] }
+  const withProp = mkBlock('属性值行')
+  withProp.props = { ...withProp.props, [def.id]: '属性探针' }
+  const code = mkBlock('代码块标题', { props: { _type: CODE_TYPE, _code: '代码探针' } })
+  page.children.push(tagged, withProp, code)
+  const kb = client([page, tag, def])
+
+  const tagView = describeHit(kb, { blockId: tagged.id, score: 0, source: 'tag' }, '标签探针')
+  assert.ok(tagView)
+  assert.deepEqual(tagView.parts.map((p) => p.text), ['标签探针'], '标签命中要显示标签名')
+  assert.deepEqual(tagView.parts.filter((p) => p.mark).map((p) => p.text), ['标签探针'])
+
+  const propView = describeHit(kb, { blockId: withProp.id, score: 0, source: 'prop' }, '属性探针')
+  assert.ok(propView)
+  assert.deepEqual(propView.parts.map((p) => p.text), ['属性探针'], '属性命中要显示属性值')
+  assert.deepEqual(propView.parts.filter((p) => p.mark).map((p) => p.text), ['属性探针'])
+
+  const codeView = describeHit(kb, { blockId: code.id, score: 0, source: 'content' }, '代码探针')
+  assert.ok(codeView)
+  assert.ok(codeView.parts.map((p) => p.text).join('').includes('代码探针'), '代码身体命中要显示代码文本')
+  assert.deepEqual(codeView.parts.filter((p) => p.mark).map((p) => p.text), ['代码探针'], '代码词要打标')
 })
 
 test('正文为空的块整行用块名（顶层块的「住哪」是它自己的名字）', () => {

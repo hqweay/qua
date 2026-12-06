@@ -19,6 +19,7 @@ import {
   iconOf,
   isAddressable,
   plainText,
+  summaryText,
   type Block,
 } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
@@ -86,9 +87,11 @@ export function runTargetRows(deps: RunTargetRowsDeps): (query: string) => Row[]
         if (textHits >= CAP) break
         if (hasList(b, 'page') || hasList(b, 'tag') || isAddressable(b)) continue
         const text = plainText(b.content)
+        // 过滤仍走 `plainText`（匹配语义）；行显示走呈现投影，引用锚文本才不会丢。
         if (text.trim() === '' || !termsMatch(text, raw)) continue
         textHits++
-        rows.push(rowOf(b, snippet(text), highlightSnippet(text, raw, 72), 'pick/3-text', trailOf(b)))
+        const shown = summaryText(b.content, find)
+        rows.push(rowOf(b, snippet(shown), highlightSnippet(shown, raw, 72), 'pick/3-text', trailOf(b)))
       }
     }
     return rows

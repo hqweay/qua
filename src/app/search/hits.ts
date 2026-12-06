@@ -7,7 +7,7 @@
 import { blockLabel, summaryText, type Block } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { matchedNameOf, matchSourcesOf } from '../../core/search/match-source.ts'
-import { highlightSnippet } from '../../core/search/query.ts'
+import { highlightSnippet, termsMatch } from '../../core/search/query.ts'
 import type { FtsSource } from '../../core/search/sources.ts'
 import type { SearchHit } from './service.ts'
 
@@ -40,20 +40,31 @@ export function describeHit(kb: KbClient, hit: SearchHit, term: string): HitView
    * 的机器口径），拿它画行会让 `[[同步]]一下` 只剩「一下」。
    */
   const text = summaryText(b.content, kbGet)
+  const hasLineHit = term.trim() !== '' && termsMatch(text, term)
   /**
    * 来路：FTS 命中时索引已经告诉我们哪一行命中了；扫描降级没有这一格 ⇒ **按同一份
    * 来源投影现算**（走读门面的 id 查表，不遍历森林）。
+   *
+   * 来源文本同时是**片段的兜底**：标签归属、属性值、代码身体这类命中的字不在行内
+   * `summaryText` 里，若仍拿行画片段，查询词就没有落点。先看行；行里没有命中，
+   * 才读命中来源自己的文本。别名仍单独走 `matchedNameOf`（它给的是命中名，不是整行）。
    */
-  const source =
-    hit.source ?? (term.trim() !== '' ? matchSourcesOf((id) => kb.get(id), b.id, term)[0]?.source : undefined)
+  const needSourceText = term.trim() !== '' && (hit.source === undefined || !hasLineHit)
+  const matches = needSourceText ? matchSourcesOf((id) => kb.get(id), b.id, term) : []
+  const source = hit.source ?? matches[0]?.source
+  const sourceText = matches.find((x) => x.source === source)?.text ?? matches[0]?.text
   // 别名命中 ⇒ 行显**命中的名字**（高亮落在它上面），不是不含词的正文片段——
   // 用户搜的是这个名字，正文里没有它；「住哪」一栏仍给主名（块名的唯一现算处）。
   const named = source === 'alias' ? matchedNameOf(b, term) : null
+  const body =
+    text.trim() === ''
+      ? (sourceText?.trim() || blockLabel(b, kbGet))
+      : hasLineHit || !sourceText || sourceText.trim() === ''
+        ? text
+        : sourceText
   const parts = named
     ? highlightSnippet(named.text, term)
-    : text.trim() === ''
-      ? [{ text: blockLabel(b, kbGet) }]
-      : highlightSnippet(text, term)
+    : highlightSnippet(body, term)
   const trail = kb
     .pathOf(b.id)
     .slice(0, -1)

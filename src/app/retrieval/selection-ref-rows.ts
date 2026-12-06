@@ -23,6 +23,7 @@ import {
   iconOf,
   isAddressable,
   plainText,
+  summaryText,
   type Block,
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -125,18 +126,20 @@ export function selectionRefRows(deps: SelectionRefRowsDeps): (query: string) =>
       }
       const text = plainText(b.content)
       if (text.trim() === '') continue
+      // 过滤仍走 `plainText`（匹配语义）；行显示走呈现投影，引用锚文本才不会丢。
       if (!termsMatch(text, raw)) continue
       if (textBlocks.length >= CAP) continue
-      const parts = raw === '' ? [{ text: snippet(text) }] : highlightSnippet(text, raw, 72)
+      const shown = summaryText(b.content, find)
+      const parts = raw === '' ? [{ text: snippet(shown) }] : highlightSnippet(shown, raw, 72)
       textBlocks.push({
         id: `selref/block/${b.id}`,
-        label: snippet(text),
+        label: snippet(shown),
         parts,
         hint: trailOf(b),
         // 普通块＝空白但占位：页/块的区分由有图标/无图标承载
         icon: iconOf(b) ?? '',
         group: 'retrieval/2-block',
-        pick: { kind: 'block', id: b.id, name: snippet(text) },
+        pick: { kind: 'block', id: b.id, name: snippet(shown) },
       })
     }
     rows.push(...[...namedBlocks, ...textBlocks].slice(0, CAP))

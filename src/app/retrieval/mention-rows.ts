@@ -27,6 +27,7 @@ import {
   isAddressable,
   isJournal,
   plainText,
+  summaryText,
   walkForest,
   type Block,
 } from '../../core/index.ts'
@@ -230,20 +231,22 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
       }
     }
     if (text.trim() === '') return
-    // 多词是 AND（与全局搜索/扫描同一份语义）：空格不再被当成字面字符
+    // 多词是 AND（与全局搜索/扫描同一份语义）：空格不再被当成字面字符。
+    // 过滤仍走 `plainText`（匹配语义）；**行显示**换呈现投影，引用锚文本才不会丢。
     if (!termsMatch(text, raw)) return
     if (textBlocks.length >= MENTION_CAP) return
+    const shownText = summaryText(b.content, (id) => findInForest(forest, id))
     textBlocks.push({
       id: `retrieval/block/${b.id}`,
-      label: snippet(text),
+      label: snippet(shownText),
       // 片段以**首个命中**为中心开窗并标出全部词——行必须自证为什么命中：
       // 只截正文头 N 字时，命中靠后的行看起来根本不含查询词。空查询没有命中可标，
       // 保留头部摘要（`label` 兜底），不必为一屏「全部」多算一份高亮。
-      ...(raw === '' ? {} : { parts: highlightSnippet(text, raw, 72) }),
+      ...(raw === '' ? {} : { parts: highlightSnippet(shownText, raw, 72) }),
       hint: blockHint(b, ctx.path[0], deps),
       icon: 'lucide:list-tree',
       group: 'retrieval/2-block',
-      pick: { kind: 'block', id: b.id, name: snippet(text) },
+      pick: { kind: 'block', id: b.id, name: snippet(shownText) },
     })
   })
   /**

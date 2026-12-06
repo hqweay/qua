@@ -65,6 +65,21 @@ test('正文命中：结构化高亮 ＋ 面包屑；名字命中的页按身份
   assert.ok(child?.hint?.includes('宿主页'), `子块的「住哪」要有祖先链：${JSON.stringify(child?.hint)}`)
 })
 
+test('正文命中片段用呈现投影：引用锚文本不被 plainText 丢掉', () => {
+  const target = b('target', '目标', { props: { _aliases: ['目标'] } })
+  const source = b('source', '')
+  source.content = [
+    { id: 'r1', t: 'ref', to: target.id, anchor: '同步' },
+    { t: 'text', v: '一下' },
+  ]
+  const kb = new MemoryKb(new BlockStore([target, source]))
+  const rows = selectionRefRows({ kb, selfId: 'host' })('一下')
+  const hit = rows.find((r) => r.id === 'selref/block/source')
+  assert.ok(hit, `正文命中应进候选：${JSON.stringify(rows.map((r) => r.id))}`)
+  assert.equal(hit!.label, '同步一下', '行要显示呈现投影，而不是只剩纯文本')
+  assert.deepEqual(hit!.parts?.filter((p) => p.mark).map((p) => p.text), ['一下'], '查询词仍要打标')
+})
+
 test('宿主自己不进候选；空查询词不给新建行', () => {
   const rows = fixture()('现在')
   assert.ok(!rows.some((r) => r.id.endsWith('/host')), '引用自己没有意义')

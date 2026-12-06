@@ -109,6 +109,20 @@ test('正在打字的自己：既不在页组，也不会被置顶', () => {
   assert.equal(rows.length, 0)
 })
 
+test('正文命中行的显示投影：引用锚文本不被 plainText 丢掉', () => {
+  const target = b('target', '目标', { props: { _aliases: ['目标'] } })
+  const source = b('source', '')
+  source.content = [
+    { id: 'r1', t: 'ref', to: target.id, anchor: '同步' },
+    { t: 'text', v: '一下' },
+  ]
+  const rows = rowsOf([target, source], '一下')
+  const hit = rows.find((r) => r.id === 'retrieval/block/source')
+  assert.ok(hit, `正文命中应进候选：${JSON.stringify(rows.map((r) => r.id))}`)
+  assert.equal(hit!.label, '同步一下', '行要显示呈现投影，而不是只剩纯文本')
+  assert.deepEqual(hit!.parts?.filter((p) => p.mark).map((p) => p.text), ['一下'], '查询词仍要打标')
+})
+
 test('空查询：没有「最匹配」组（精确命中要有一个词）', () => {
   const rows = rowsOf(forestWithExactPage(), '')
   assert.ok(rows.every((r) => r.group !== 'retrieval/1-exact'))
