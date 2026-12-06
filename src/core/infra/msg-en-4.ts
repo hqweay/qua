@@ -379,6 +379,8 @@ export const EN4 = {
   'ui.popover.assetNoMeta': '(metadata unavailable)',
   'ui.popover.assetNote': 'Inline image = inline atom + asset reference; bytes are not stored in SQLite and use content addressing.',
   'ui.popover.deleteImage': 'Delete this image atom',
+  'ui.drawer.tabProps': 'Properties',
+  'ui.drawer.tabView': 'View',
   'ui.drawer.contextTitle': 'Inspect Context Keys',
   'ui.drawer.contextIntro': '`when` only reads this set of keys. Keys marked with ◆ are referenced by the binding table; plugins can extend with the acme.* prefix (core.* is reserved).',
   'ui.drawer.contextTableHead': '<tr><th>Key</th><th>Value</th><th>Referenced by bindings</th></tr>',

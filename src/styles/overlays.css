@@ -1178,6 +1178,68 @@
 .props-drawer-title {
   display: none;
 }
+
+/* 抽屉的两页：属性 / 视图。tab 条在滚动体之外，纵长轴面板滚走时它不跟着走 */
+.drawer-subhead[hidden] {
+  display: none;
+}
+.drawer-tabs {
+  display: flex;
+  gap: var(--ui-gap-4);
+  padding: 0 var(--ui-gap-4);
+}
+.drawer-tab {
+  padding: var(--ui-gap-3) 0 calc(var(--ui-gap-3) - var(--ui-gap-1));
+  border: 0;
+  border-bottom: var(--ui-gap-1) solid transparent;
+  background: none;
+  color: var(--ui-text-tertiary);
+  font: inherit;
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-medium);
+  cursor: pointer;
+}
+.drawer-tab[aria-selected='true'] {
+  color: var(--ui-text);
+  border-bottom-color: var(--ui-accent);
+}
+.drawer-pane[hidden] {
+  display: none;
+}
+/* 视图页：当前视图切换 + 管理入口 + 轴面板宿主 */
+.viewtab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+}
+.viewtab-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.viewtab-kicker {
+  flex: 0 0 auto;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
+.viewtab-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.viewtab-manage {
+  flex: 0 0 auto;
+  font-size: var(--ui-fs-xs);
+}
+.viewtab-hint {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  line-height: 1.5;
+}
+.viewtab-options {
+  display: flex;
+  flex-direction: column;
+}
 .drawer-body h5 {
   margin: var(--ui-gap-5) 0 var(--ui-gap-3);
   font-size: var(--ui-fs-xs);

@@ -4266,6 +4266,7 @@ const {
   blocks,
   kb,
   app,
+  mountViewOptions: viewMenus.mountViewOptions,
   layers,
   owners,
   loadCandidateWindow,

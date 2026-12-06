@@ -1233,6 +1233,9 @@ export const MSG = {
   'ui.view.deleteColumn': '删除这一列',
   'ui.view.deleteItem': '删除这一项',
   'ui.view.current': '当前',
+  'ui.view.currentView': '当前视图',
+  'ui.view.manage': '管理视图…',
+  'ui.view.tabHint': '配置只作用于这张视图；块的查询条件仍在正文里。',
   'ui.view.noSource': '这个视图还没有内容来源',
   'ui.view.slice': '切片',
   'ui.view.sliceChip': '切片：{text}',
@@ -2094,6 +2097,8 @@ export const MSG = {
   'ui.popover.deleteImage': '删除这个图片原子',
 
   /* ------------------------------------------------------------------ 抽屉 */
+  'ui.drawer.tabProps': '属性',
+  'ui.drawer.tabView': '视图',
   'ui.drawer.contextTitle': '检查上下文键 · Inspect Context Keys',
   'ui.drawer.contextIntro':
     '`when` 只读这套键。带 ◆ 的是被绑定表引用到的键；插件可用 acme.* 前缀扩展（core.* 保留）。',

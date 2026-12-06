@@ -63,7 +63,7 @@ import {
 import { t } from '../../core/infra/msg.ts'
 import { readAutomation, withBranchWhen, type AutomationDef, type AutomationTrigger } from '../../core/automation/automation.ts'
 import { topUpOf, triggerQueryFromWhen, validateTriggerQuery, withUp } from '../../core/automation/trigger-query.ts'
-import type { App } from '../../core/infra/ports.ts'
+import type { App, ViewOptionsMount } from '../../core/infra/ports.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import type { OwnerStore } from '../../app/wiring/owners.ts'
@@ -225,7 +225,12 @@ function openSpecPopover(opts: {
 }
 
 
-function openViewMenu(owner: ViewOwnerRef, dropdownAnchor?: DOMRect | null, trigger?: HTMLElement): void {
+function openViewMenu(
+  owner: ViewOwnerRef,
+  dropdownAnchor?: DOMRect | null,
+  trigger?: HTMLElement,
+  opts?: { hideOptions?: boolean },
+): void {
   /**
    * **露面块不拥有视图配置**：`_embed = { block, view }` 只有一格选择。
    * 同一个「视图…」入口在露面块上编辑的是**那根指针**（跟随源／大纲／源的命名视图）——
@@ -302,12 +307,14 @@ function openViewMenu(owner: ViewOwnerRef, dropdownAnchor?: DOMRect | null, trig
         })
       }
     }
-    rows.push({
-      id: 'view/options',
-      label: t('ui.view.options'),
-      icon: 'lucide:sliders-horizontal',
-      group: 'view/7-manage',
-    })
+    if (!opts?.hideOptions) {
+      rows.push({
+        id: 'view/options',
+        label: t('ui.view.options'),
+        icon: 'lucide:sliders-horizontal',
+        group: 'view/7-manage',
+      })
+    }
     rows.push({ id: 'view/rename', label: t('ui.view.rename'), icon: 'lucide:pencil', group: 'view/7-manage' })
     if (source.kind === 'query') {
       rows.push({
@@ -442,21 +449,18 @@ function openViewMenu(owner: ViewOwnerRef, dropdownAnchor?: DOMRect | null, trig
   /**
    * **视图选项**（四轴一个面）：块菜单入口落在浮层里（默认大纲没有抬头可挂），
    * 抬头的「选项」按钮与这里共用同一台组件——一个轴在两个落点里说法必须一致。
+   *
+   * 抽屉把同一台面板挂进自己的 tab：浮层/抽屉只是宿主不同，配置读写与候选来源只有这一份。
    */
-function showViewOptions(owner: ViewOwnerRef): void {
-  const data = owners.read(owner)
-  if (!data) return
-  const host = owner.kind === 'block' ? blocks.find(owner.blockId) : undefined
-  const anchor =
-    owner.kind === 'block' ? (getEd().blockEl(owner.blockId)?.getBoundingClientRect() ?? null) : getEd().caretRect()
-  layers.openPopover((box) => {
+  function mountViewOptions(owner: ViewOwnerRef, host: HTMLElement): ViewOptionsMount {
+    const block = owner.kind === 'block' ? blocks.find(owner.blockId) : undefined
     const readSource = () => {
       const d = owners.read(owner)
       if (!d) return { view: null, source: { kind: 'children', blockId: '' } as const, filter: null, display: undefined }
       const view = readViewSet(d).active
       return {
         view,
-        source: sourceOfOwner(owner, d, host ?? undefined),
+        source: sourceOfOwner(owner, d, block ?? undefined),
         filter: view ? (view.filter ?? null) : (d.defaultFilter ?? null),
         display: view ? view.displayProps : d.defaultDisplayProps,
         // 行首路径只有默认大纲有面（命名视图没有大纲）；缺省显示，false 才落笔。
@@ -522,17 +526,22 @@ function showViewOptions(owner: ViewOwnerRef): void {
       ...(owner.kind === 'block' ? { openChildProps: (blockId: string) => showChildPropsPicker(blockId) } : {}),
       openFilterTree: (trigger: HTMLElement) => {
         layers.closePopover()
-        openViewSlice(
-          owner,
-          readViewSet(owners.read(owner) ?? { views: [] }).active?.id ?? '',
-          trigger.getBoundingClientRect(),
-        )
+        openViewSlice(owner, readViewSet(owners.read(owner) ?? { views: [] }).active?.id ?? '', trigger.getBoundingClientRect())
       },
     })
-    box.append(panel.root)
+    host.append(panel.root)
     panel.render()
-  }, anchor)
-}
+    return { render: () => panel.render(), dispose: () => panel.root.remove() }
+  }
+
+  function showViewOptions(owner: ViewOwnerRef): void {
+    if (!owners.read(owner)) return
+    const anchor =
+      owner.kind === 'block' ? (getEd().blockEl(owner.blockId)?.getBoundingClientRect() ?? null) : getEd().caretRect()
+    layers.openPopover((box) => {
+      mountViewOptions(owner, box)
+    }, anchor)
+  }
 
 /**
  * **派生栏的切片编辑器**：基条件只读展示，树只编辑叠加层。
@@ -907,6 +916,7 @@ function showTagPicker(): void {
     openEmbedViewMenu,
     openSpecPopover,
     openViewMenu,
+    mountViewOptions,
     showViewOptions,
     openViewSlice,
     openDerivedSlice,

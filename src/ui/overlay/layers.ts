@@ -1360,7 +1360,11 @@ export class Layers {
 
   /* ------------------------------------------------------------ 抽屉面板 */
 
-  openDrawer(title: string, render: (host: HTMLElement) => void): void {
+  openDrawer(
+    title: string,
+    render: (host: HTMLElement) => void,
+    opts?: { subhead?: (host: HTMLElement) => void },
+  ): void {
     this.closeDrawer(false)
     /**
      * **宿主面上的抽屉**：搜索面里点一行属性会开属性抽屉——它是在这一面里做事，
@@ -1382,10 +1386,15 @@ export class Layers {
     close.textContent = '✕'
     close.addEventListener('click', () => this.closeDrawer())
     head.append(t, close)
+    const subhead = opts?.subhead ? document.createElement('div') : null
+    if (subhead) {
+      subhead.className = 'drawer-subhead'
+      opts?.subhead?.(subhead)
+    }
     const body = document.createElement('div')
     body.className = 'drawer-body'
     render(body)
-    box.append(head, body)
+    box.append(head, ...(subhead ? [subhead] : []), body)
     document.body.appendChild(box)
     this.drawerEl = box
     this.drawerOverHost = overHost

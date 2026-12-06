@@ -32,6 +32,17 @@ import type { MarkdownFormat } from '../markdown/render.ts'
 export type Capability = 'read' | 'write' | 'admin' | 'plugin'
 
 /**
+ * 把一张视图的轴面板挂进一个宿主，返回重画与卸载句柄。
+ *
+ * 面板本身仍是 `ViewOptionsPanel`（UI）；契约只暴露「挂／重画／摘」三件事，
+ * 于是抽屉、浮层与命令层都不需要认识它的类。
+ */
+export interface ViewOptionsMount {
+  render(): void
+  dispose(): void
+}
+
+/**
  * **这条命令作用于什么**——菜单分域的唯一判据。
  *
  *   · `block`     —— 目标是一块，只要有块 id 就能执行（打开/看属性/身份/删除/复制/视图配置）。
@@ -1028,7 +1039,13 @@ export interface App {
     anchor?: DOMRect | null,
   ): void
   /** 「视图…」菜单：列出默认看法 ＋ 已有视图 ＋ 新建…（**纯 UI**，落在装配层） */
-  openViewMenu(owner: ViewOwnerRef, anchor?: DOMRect | null, trigger?: HTMLElement): void
+  openViewMenu(
+    owner: ViewOwnerRef,
+    anchor?: DOMRect | null,
+    trigger?: HTMLElement,
+    /** 已经在一个显示轴的宿主里时藏掉「视图选项」行，避免再开一张浮层 */
+    opts?: { hideOptions?: boolean },
+  ): void
   /**
    * 块菜单「我的自动化…」：对给定块列出手动自动化。
    *

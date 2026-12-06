@@ -37,6 +37,10 @@ import {
   prop,
   isJournal,
   isViewRoot,
+  isEmbedBlock,
+  hasLiveChildren,
+  activeView,
+  readViewSet,
   journalDate,
   mountHostOf,
   viewOwnerKey,
@@ -69,7 +73,7 @@ import {
   type ViewSurface,
   systemFieldChoices,
 } from '../../core/index.ts'
-import type { PropCreateMode, PropTarget } from '../../core/infra/ports.ts'
+import type { PropCreateMode, PropTarget, ViewOptionsMount } from '../../core/infra/ports.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { RefClickHit, RefClickMods } from '../../view/editor/editor-events.ts'
 import type { App, Registry } from '../../core/commands/index.ts'
@@ -90,6 +94,7 @@ import { renderBlockConfig, type BlockConfigDeps } from '../../ui/block-ui/block
 import type { ConfigSectionsCtx } from '../../ui/block-ui/config-sections.ts'
 import type { DerivedMode } from '../../ui/query/query-view.ts'
 import { createViewHostEls, openQueryTreeFor, ViewHost } from '../../ui/query/query-view.ts'
+import { ViewTab } from '../../ui/views/view-tab.ts'
 
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 import type { BlockEditor, RowBodyOverrides } from '../../view/editor/editor.ts'
@@ -112,6 +117,8 @@ export type PanelsDeps = {
   /** 设备状态变了要落盘（`qua.device`，与库那条队列分开） */
   scheduleDeviceSave: () => void
   app: App
+  /** 把某张视图的轴面板挂进任意宿主（抽屉视图 tab；浮层与它共用同一份 deps） */
+  mountViewOptions: (owner: ViewOwnerRef, host: HTMLElement) => ViewOptionsMount
   shortId: (id: string) => string
   activeBlock: () => Block
   run: <R>(fn: (tx: Tx) => R, source?: unknown) => R
@@ -1017,27 +1024,153 @@ export function setupPanels(deps: PanelsDeps) {
   let drawerRootEl: HTMLElement | null = null
   /** 抽屉当前聚焦的属性栏（带 `focusPropId` 的入口喂进来）；「同一栏再点一次＝收起」靠它判 */
   let drawerFocusPropId: string | null = null
+  /**
+   * 抽屉的两页：属性（默认）与视图。视图页只给**真正拥有视图**的块
+   * （query / children）；embed 只有一个指针，铺轴会写到没人读的 `_views`。
+   */
+  let drawerTab: 'props' | 'view' = 'props'
+  let drawerSubheadEl: HTMLElement | null = null
+  let drawerTabsEl: HTMLElement | null = null
+  let drawerPropsBtn: HTMLButtonElement | null = null
+  let drawerViewBtn: HTMLButtonElement | null = null
+  let drawerBodyEl: HTMLElement | null = null
+  let drawerPropsPane: HTMLElement | null = null
+  let drawerViewPane: HTMLElement | null = null
+  let drawerViewTab: ViewTab | null = null
+  /** 视图页钉在哪个块上；换块必须 dispose 旧轴面板（它的读闭包还指着旧 owner） */
+  let drawerViewOwnerId: string | null = null
+
+  const drawerBlock = (): Block | undefined =>
+    drawerBlockId ? findInForest(deps.getWs().blocks, drawerBlockId) : undefined
+
+  const canDrawerView = (b: Block): boolean =>
+    !isEmbedBlock(b) && (isQueryBlock(b) || hasLiveChildren(b) || activeView(b) !== null)
+
+  function disposeDrawerViews(): void {
+    drawerViewTab?.dispose()
+    drawerViewTab = null
+    drawerViewOwnerId = null
+  }
+
+  function clearDrawerState(): void {
+    disposeDrawerViews()
+    drawerPanel = null
+    drawerBlockId = null
+    drawerRootEl = null
+    drawerFocusPropId = null
+    drawerTab = 'props'
+    drawerSubheadEl = null
+    drawerTabsEl = null
+    drawerPropsBtn = null
+    drawerViewBtn = null
+    drawerBodyEl = null
+    drawerPropsPane = null
+    drawerViewPane = null
+  }
+
+  /** 视图页的当前视图 / 轴面板：延迟到真的切到这一页才构造（属性抽屉不付查询求值的税） */
+  function buildViewTab(owner: ViewOwnerRef): ViewTab {
+    drawerViewOwnerId = owner.kind === 'block' ? owner.blockId : null
+    const vt = new ViewTab({
+      read: () => {
+        const cur = drawerBlock()
+        if (!cur) return { views: [], activeId: '', sourceKey: '', configKey: '' }
+        const d = owners.read(owner)
+        const set = d ? readViewSet(d) : { views: [], active: null }
+        const active = set.active ?? null
+        const configKey = active
+          ? JSON.stringify(active)
+          : JSON.stringify({
+              filter: d?.defaultFilter ?? null,
+              display: d?.defaultDisplayProps ?? null,
+              paths: d?.defaultShowPaths ?? null,
+              group: d?.defaultGroup ?? null,
+            })
+        return {
+          views: set.views,
+          activeId: active?.id ?? '',
+          sourceKey: `${cur.id}:${isQueryBlock(cur) ? 'query' : 'children'}`,
+          configKey,
+        }
+      },
+      switchTo: (viewId) => {
+        deps.getRegistry().invoke('core.view/set-active', { owner, viewId }, 'drawer')
+      },
+      manage: (anchor, trigger) => deps.app.openViewMenu(owner, anchor, trigger, { hideOptions: true }),
+      mount: (host) => deps.mountViewOptions(owner, host),
+    })
+    drawerViewPane?.append(vt.root)
+    return vt
+  }
+
+  function setDrawerTab(tab: 'props' | 'view'): void {
+    if (!drawerPropsPane || !drawerViewPane) return
+    if (tab === 'view' && !(drawerBlock() !== undefined && canDrawerView(drawerBlock()!))) return
+    drawerTab = tab
+    const selected = (el: HTMLButtonElement | null, on: boolean): void => {
+      if (!el) return
+      el.setAttribute('aria-selected', on ? 'true' : 'false')
+    }
+    selected(drawerPropsBtn, tab === 'props')
+    selected(drawerViewBtn, tab === 'view')
+    drawerPropsPane.hidden = tab !== 'props'
+    drawerViewPane.hidden = tab !== 'view'
+    if (drawerBodyEl) drawerBodyEl.scrollTop = 0
+    if (tab === 'view') {
+      const b = drawerBlock()
+      if (!b) return
+      if (drawerViewTab && drawerViewOwnerId !== b.id) disposeDrawerViews()
+      if (!drawerViewTab) drawerViewTab = buildViewTab({ kind: 'block', blockId: b.id })
+      drawerViewTab.sync()
+    }
+  }
+
+  function syncDrawerTabs(): void {
+    const b = drawerBlock()
+    const can = b !== undefined && canDrawerView(b)
+    if (drawerSubheadEl) drawerSubheadEl.hidden = !can
+    if (drawerViewBtn) drawerViewBtn.hidden = !can
+    if (!can && drawerTab === 'view') setDrawerTab('props')
+  }
+
+  function buildDrawerTabs(subhead: HTMLElement): void {
+    drawerSubheadEl = subhead
+    subhead.hidden = true
+    drawerTabsEl = document.createElement('div')
+    drawerTabsEl.className = 'drawer-tabs'
+    drawerTabsEl.setAttribute('role', 'tablist')
+    const mk = (tab: 'props' | 'view', label: string): HTMLButtonElement => {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'drawer-tab'
+      btn.setAttribute('role', 'tab')
+      btn.dataset.tab = tab
+      btn.textContent = label
+      btn.addEventListener('click', () => setDrawerTab(tab))
+      drawerTabsEl?.append(btn)
+      return btn
+    }
+    drawerPropsBtn = mk('props', t('ui.drawer.tabProps'))
+    drawerViewBtn = mk('view', t('ui.drawer.tabView'))
+    subhead.append(drawerTabsEl)
+  }
 
   /** 库一变就跟着刷；抽屉已被关掉就顺手清状态 */
   function renderDrawer(): void {
     if (!layers.drawerOpen()) {
-      drawerPanel = null
-      drawerBlockId = null
-      drawerRootEl = null
-      drawerFocusPropId = null
+      clearDrawerState()
       return
     }
     if (!drawerPanel) return
-    const b = drawerBlockId ? findInForest(deps.getWs().blocks, drawerBlockId) : undefined
+    const b = drawerBlock()
     if (!b) {
       layers.closeDrawer()
-      drawerPanel = null
-      drawerBlockId = null
-      drawerRootEl = null
-      drawerFocusPropId = null
+      clearDrawerState()
       return
     }
+    syncDrawerTabs()
     drawerPanel.render()
+    if (drawerTab === 'view') drawerViewTab?.sync()
   }
 
   /**
@@ -1061,52 +1194,83 @@ export function setupPanels(deps: PanelsDeps) {
      * 「点了没反应」（先关再开同内容）在用户眼里等于坏了。另一块＝换内容。
      * 带 `focusPropId` 的入口同样 toggle，判的是**栏**：同一栏再点一次＝收起，
      * 另一栏＝把焦点挪过去——入口按钮就是开关，这条判据与不带栏的入口同一条。
+     *
+     * 例外：抽屉正停在「视图」页时，从属性入口点进来切回属性页，不关闭——
+     * 用户点的是「属性」，不是开关；关抽屉仍有 ✕ / Esc。
      */
-    if (drawerBlockId === blockId && layers.drawerOpen() && (!focusPropId || drawerFocusPropId === focusPropId)) {
+    if (drawerBlockId === blockId && layers.drawerOpen()) {
+      if (focusPropId) {
+        if (drawerTab === 'props' && drawerFocusPropId === focusPropId) {
+          layers.closeDrawer()
+          clearDrawerState()
+          return
+        }
+        setDrawerTab('props')
+        if (drawerRootEl) focusPropRow(drawerRootEl, focusPropId)
+        drawerFocusPropId = focusPropId
+        return
+      }
+      if (drawerTab === 'view') {
+        setDrawerTab('props')
+        return
+      }
       layers.closeDrawer()
-      drawerBlockId = null
-      drawerPanel = null
-      drawerRootEl = null
-      drawerFocusPropId = null
+      clearDrawerState()
       return
     }
-    /**
-     * **抽屉已经开着同一块 ⇒ 不重建，只把焦点送到那一栏**。
-     * `openDrawer` 是先关再开：对已开着的抽屉重建一遍，等于每次点值都让面板
-     * 拆掉重滑进来一次——内容没变，用户看到的却是一闪。
-     */
-    if (focusPropId && drawerBlockId === blockId && layers.drawerOpen() && drawerRootEl) {
-      focusPropRow(drawerRootEl, focusPropId)
-      drawerFocusPropId = focusPropId
-      return
-    }
+    disposeDrawerViews()
+    drawerTab = 'props'
     drawerBlockId = blockId
     drawerFocusPropId = focusPropId ?? null
-    layers.openDrawer(blockLabel(b, (id) => kb.get(id)), (host) => {
-      const root = document.createElement('div')
-      root.className = 'props-drawer'
-      const titleEl = document.createElement('span')
-      titleEl.className = 'props-drawer-title'
-      const body = document.createElement('div')
-      body.className = 'properties-body'
-      const add = document.createElement('button')
-      add.type = 'button'
-      add.className = 'props-add'
-      root.append(titleEl, body, add)
-      const panel = new PropertiesPanel(
-        { root, title: titleEl, body, add },
-        {
-          ...makePropertiesDeps(() => (drawerBlockId ? findInForest(deps.getWs().blocks, drawerBlockId) : null)),
-        },
-        // ref 值一律画引用 chip（与行下管理档同一个默认）：inline 岛的机器
-        // （`RefIslandDeps` ＋ `inlineRefIsland` 开关）整包留着——真要做原地编辑时
-        // 只在这里打开，不在两条路径上各写一套值行。
-      )
-      drawerPanel = panel
-      drawerRootEl = root
-      host.appendChild(root)
-      panel.render()
-    })
+    drawerSubheadEl = null
+    drawerTabsEl = null
+    drawerPropsBtn = null
+    drawerViewBtn = null
+    drawerBodyEl = null
+    drawerPropsPane = null
+    drawerViewPane = null
+    // 稳定管理面打开时，先撤掉瞬态的视图浮层：两份面板同时改同一个 owner 会互相盖住
+    layers.closePopover()
+    layers.openDrawer(
+      blockLabel(b, (id) => kb.get(id)),
+      (host) => {
+        const root = document.createElement('div')
+        root.className = 'props-drawer'
+        const titleEl = document.createElement('span')
+        titleEl.className = 'props-drawer-title'
+        const body = document.createElement('div')
+        body.className = 'properties-body'
+        const add = document.createElement('button')
+        add.type = 'button'
+        add.className = 'props-add'
+        root.append(titleEl, body, add)
+        const propsPane = document.createElement('div')
+        propsPane.className = 'drawer-pane drawer-pane-props'
+        propsPane.append(root)
+        const viewPane = document.createElement('div')
+        viewPane.className = 'drawer-pane drawer-pane-view'
+        viewPane.hidden = true
+        drawerBodyEl = host
+        drawerPropsPane = propsPane
+        drawerViewPane = viewPane
+        const panel = new PropertiesPanel(
+          { root, title: titleEl, body, add },
+          {
+            ...makePropertiesDeps(() => (drawerBlockId ? findInForest(deps.getWs().blocks, drawerBlockId) : null)),
+          },
+          // ref 值一律画引用 chip（与行下管理档同一个默认）：inline 岛的机器
+          // （`RefIslandDeps` ＋ `inlineRefIsland` 开关）整包留着——真要做原地编辑时
+          // 只在这里打开，不在两条路径上各写一套值行。
+        )
+        drawerPanel = panel
+        drawerRootEl = propsPane
+        host.append(propsPane, viewPane)
+        panel.render()
+        syncDrawerTabs()
+        setDrawerTab('props')
+      },
+      { subhead: buildDrawerTabs },
+    )
     // 抽屉此时已挂进文档（`openDrawer` 同步 append），焦点才落得住
     if (focusPropId && drawerRootEl) focusPropRow(drawerRootEl, focusPropId)
   }
