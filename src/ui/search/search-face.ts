@@ -37,7 +37,6 @@ import { isDeleted, isOwnEdit, openActionOf, type BlockStore, type OpenAction } 
 import type { KbClient } from '../../core/kb/types.ts'
 import type { FtsSource } from '../../core/search/sources.ts'
 import type { SavedSearch } from '../../core/storage/prefs.ts'
-import type { MenuOpts, Row } from '../overlay/layers.ts'
 import type { BlockEditor, Run } from '../../view/editor/editor.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { HitView } from '../../app/search/hits.ts'
@@ -90,8 +89,7 @@ export interface SearchFaceDeps {
   savedSearches: () => readonly SavedSearch[]
   saveSearch: (query: string) => void
   removeSearch: (id: string) => void
-  /** 搜索栏里的书签菜单（复用应用浮层，不另造一层下拉） */
-  openMenu: (opts: MenuOpts) => void
+  clearSearches: () => void
   /** 刷新之后说一句（移除了几条 / 失败保留旧结果）：与查询视图同一个出口 */
   toast: (text: string, kind?: 'ok' | 'warn' | 'info') => void
   /**
@@ -123,6 +121,11 @@ export class SearchFace {
   private readonly modeEl: HTMLElement
   private readonly staleEl: HTMLElement
   private readonly savedBtn: HTMLButtonElement
+  /** 查询报错：住在搜索框下，**不进结果列表**（列表空不代表没有匹配） */
+  private readonly errorEl: HTMLElement
+  /** 保存的查询：搜索框下的 chip 带；列表只放命中/最近更新 */
+  private readonly savedStrip: HTMLElement
+  private readonly savedList: HTMLElement
   private readonly refreshBtn: HTMLButtonElement
   /** 「展开为面板」（只有紧凑形态有；其余形态是 null） */
   private readonly expandBtn: HTMLButtonElement | null
@@ -192,21 +195,23 @@ export class SearchFace {
     this.input.className = 'search-face-input'
     this.input.placeholder = t('ui.search.placeholderBlock')
     this.input.spellcheck = false
-    this.input.addEventListener('input', () => this.debounce.input(this.input.value))
+    this.input.addEventListener('input', () => {
+      this.debounce.input(this.input.value)
+      // 书签的点亮/可用不必等防抖：当前词一变就对
+      this.syncSavedState()
+    })
     // 输入法组合期不查：每敲一个拼音字母都发一次查询，而那时词还是中间态
     this.input.addEventListener('compositionstart', () => this.debounce.compositionStart())
     this.input.addEventListener('compositionend', () => this.debounce.compositionEnd(this.input.value))
     /**
-     * 搜索书签：入口只有这一颗按钮。菜单里能保存当前词、切换已保存的词；
-     * 删除在空态列表里（那里有每条的 ×，不把删除混进切换菜单）。
+     * 搜索书签：**只做保存**，不弹第二层菜单。已保存的词用 chip 带切换，删除也在那里；
+     * 搜索框里这一颗按钮只有一个动作，点下去就是“收进保存”。
      */
     this.savedBtn = document.createElement('button')
     this.savedBtn.type = 'button'
     this.savedBtn.className = 'search-face-saved'
-    this.savedBtn.dataset.tip = t('ui.search.savedTitle')
-    this.savedBtn.setAttribute('aria-label', t('ui.search.savedTitle'))
     renderIcon(this.savedBtn, 'lucide:bookmark', 'bookmark')
-    this.savedBtn.addEventListener('click', () => this.openSavedMenu())
+    this.savedBtn.addEventListener('click', () => this.saveCurrent())
 
     this.input.addEventListener('keydown', (e) => {
       // Enter 立即查：别让「打完就按回车」看到的是旧列表
@@ -308,6 +313,35 @@ export class SearchFace {
     bar.append(this.modeEl)
     this.expandBtn = expand
 
+    // 报错区：搜索失败时只动这一条，不在结果列表里写“没有匹配项”
+    this.errorEl = document.createElement('div')
+    this.errorEl.className = 'search-face-error'
+    this.errorEl.hidden = true
+    this.errorEl.setAttribute('role', 'alert')
+
+    // 保存的查询：搜索框下的 chip 带，空词时出现（有词时让位给结果）
+    this.savedStrip = document.createElement('div')
+    this.savedStrip.className = 'search-saved-strip'
+    this.savedStrip.hidden = true
+    const savedHead = document.createElement('div')
+    savedHead.className = 'search-saved-head'
+    const savedLabel = document.createElement('span')
+    savedLabel.className = 'search-saved-label'
+    savedLabel.textContent = t('ui.search.saved')
+    const savedClear = document.createElement('button')
+    savedClear.type = 'button'
+    savedClear.className = 'search-saved-clear'
+    savedClear.textContent = t('ui.search.clearSaved')
+    savedClear.addEventListener('click', () => {
+      this.deps.clearSearches()
+      this.syncSavedState()
+      this.renderSavedStrip()
+    })
+    savedHead.append(savedLabel, savedClear)
+    this.savedList = document.createElement('div')
+    this.savedList.className = 'search-saved-chips'
+    this.savedStrip.append(savedHead, this.savedList)
+
     this.listEl = document.createElement('div')
     this.listEl.className = 'search-face-list'
 
@@ -349,7 +383,7 @@ export class SearchFace {
 
     this.bodyEl.append(this.listEl, this.pane.root)
 
-    this.root.append(bar, this.bodyEl)
+    this.root.append(bar, this.errorEl, this.savedStrip, this.bodyEl)
 
     /**
      * **整面级失焦**（不是预览级）：焦点离开 `.search-face` 才把活动编辑器交回。
@@ -365,6 +399,7 @@ export class SearchFace {
     this.subscribeStore()
     this.renderRecents()
     this.syncSavedState()
+    this.renderSavedStrip()
   }
 
   /**
@@ -434,6 +469,7 @@ export class SearchFace {
     this.debounce.cancel()
     if (this.input.value !== term) this.input.value = term
     this.syncSavedState()
+    this.setQueryError(null)
     const q = term.trim()
     const mine = ++this.seq
     if (q === '') {
@@ -448,7 +484,7 @@ export class SearchFace {
       })
       .catch(() => {
         if (this.disposed || mine !== this.seq) return
-        this.renderNoResults(q)
+        this.failQuery(q)
       })
   }
 
@@ -499,8 +535,8 @@ export class SearchFace {
       })
       .catch(() => {
         if (this.disposed || mine !== this.seq) return
-        // 刷新失败保留旧结果 + 说一句（不静默清空——那会看起来像「搜索全丢了」）
-        this.deps.toast(t('ui.query.refreshFailed', { message: t('ui.search.queryFailed') }), 'warn')
+        // 刷新失败保留旧结果，把原因写在搜索框下（不塞进列表，也不静默清空）
+        this.setQueryError(t('ui.query.refreshFailed', { message: t('ui.search.queryFailed') }))
       })
   }
 
@@ -528,53 +564,29 @@ export class SearchFace {
     return this.input.value.trim()
   }
 
-  /** 当前词是不是已保存：只影响书签按钮的点亮，不参与搜索语义 */
+  /**
+   * 当前词与书签按钮的关系：空词不可保存；已保存只点亮，不重复写。
+   * 提示词跟着状态走，按钮本身仍只有一个动作。
+   */
   private syncSavedState(): void {
     const q = this.term()
-    if (q !== '' && this.deps.savedSearches().some((s) => s.query === q)) this.savedBtn.dataset.saved = '1'
+    const saved = q !== '' && this.deps.savedSearches().some((s) => s.query === q)
+    this.savedBtn.disabled = q === ''
+    const tip = saved ? t('ui.search.savedState') : t('ui.search.saveCurrent')
+    this.savedBtn.dataset.tip = tip
+    this.savedBtn.setAttribute('aria-label', tip)
+    if (saved) this.savedBtn.dataset.saved = '1'
     else delete this.savedBtn.dataset.saved
   }
 
-  /**
-   * 搜索书签菜单：保存当前词 ＋ 切换已保存的词。
-   * 删除只在空态列表里，让「切换」和「管理」不共用同一条动作。
-   */
-  private openSavedMenu(): void {
+  /** 书签按钮的唯一动作：把当前词收进保存；已有同词 ⇒ 不重复写 */
+  private saveCurrent(): void {
     const q = this.term()
-    const saved = this.deps.savedSearches()
-    const rows: Row[] = []
-    if (q !== '' && !saved.some((s) => s.query === q)) {
-      rows.push({
-        id: 'saved-search/save',
-        label: t('ui.search.saveCurrent'),
-        icon: 'lucide:bookmark-plus',
-        onActivate: () => {
-          this.deps.saveSearch(q)
-          this.syncSavedState()
-        },
-      })
-    }
-    for (const item of saved) {
-      rows.push({
-        id: `saved-search/${item.id}`,
-        label: item.name ?? item.query,
-        ...(item.name && item.name !== item.query ? { hint: item.query } : {}),
-        icon: 'lucide:bookmark',
-        onActivate: () => this.applySaved(item),
-      })
-    }
-    if (rows.length === 0) {
-      rows.push({ id: 'saved-search/empty', label: t('ui.search.savedEmpty'), icon: 'lucide:bookmark', disabled: true })
-    }
-    this.deps.openMenu({
-      rows,
-      anchor: this.savedBtn.getBoundingClientRect(),
-      trigger: this.savedBtn,
-      title: t('ui.search.savedTitle'),
-      searchable: false,
-      width: 320,
-      onPick: () => {},
-    })
+    if (q === '') return
+    if (this.deps.savedSearches().some((s) => s.query === q)) return
+    this.deps.saveSearch(q)
+    this.syncSavedState()
+    this.renderSavedStrip()
   }
 
   private applySaved(item: SavedSearch): void {
@@ -583,23 +595,31 @@ export class SearchFace {
     this.input.focus()
   }
 
-  /** 空态里的「保存的查询」组：切换 ＋ 逐条删除；不做卡片，和结果列表同一套行距 */
-  private savedSection(saved: readonly SavedSearch[]): HTMLElement {
-    const box = document.createElement('div')
-    box.className = 'search-saved-group'
-    box.appendChild(groupHeader(t('ui.search.saved')))
+  /**
+   * **保存的查询住在搜索框下，不在结果列表里**：
+   *   · 它是输入侧的快捷入口（点一下把词送回去），不是搜索结果；
+   *   · 结果列表只回答「这个词命中了什么」，空态也不替它承担导航；
+   *   · 有保存就显示，不要求先清空输入——保存当前词后能立刻在下面看到它。
+   *
+   * 每枚 chip 自带删除，另外给一条「清空」；没有菜单，也没有第二层。
+   */
+  private renderSavedStrip(): void {
+    const saved = this.deps.savedSearches()
+    this.savedStrip.hidden = saved.length === 0
+    this.savedList.replaceChildren()
+    if (saved.length === 0) return
     for (const item of saved) {
-      const row = document.createElement('div')
-      row.className = 'search-saved-row'
+      const chip = document.createElement('span')
+      chip.className = 'search-chip'
       const pick = document.createElement('button')
       pick.type = 'button'
-      pick.className = 'search-saved-item ui-ellipsis'
+      pick.className = 'search-chip-pick ui-ellipsis'
       pick.textContent = item.name ?? item.query
       pick.dataset.tip = item.name && item.name !== item.query ? item.query : (item.name ?? item.query)
       pick.addEventListener('click', () => this.applySaved(item))
       const del = document.createElement('button')
       del.type = 'button'
-      del.className = 'search-saved-del'
+      del.className = 'search-chip-x'
       del.textContent = '×'
       del.dataset.tip = t('ui.search.deleteSaved')
       del.setAttribute('aria-label', t('ui.search.deleteSaved'))
@@ -607,12 +627,40 @@ export class SearchFace {
         e.stopPropagation()
         this.deps.removeSearch(item.id)
         this.syncSavedState()
-        if (this.term() === '') this.renderRecents()
+        this.renderSavedStrip()
       })
-      row.append(pick, del)
-      box.appendChild(row)
+      chip.append(pick, del)
+      this.savedList.appendChild(chip)
     }
-    return box
+  }
+
+  /** 查询报错：只占搜索框下这一条；null ⇒ 收起 */
+  private setQueryError(message: string | null): void {
+    if (message === null) {
+      this.errorEl.hidden = true
+      this.errorEl.textContent = ''
+      return
+    }
+    this.errorEl.textContent = message
+    this.errorEl.hidden = false
+  }
+
+  /**
+   * 一次查询失败**不是「没有匹配」**：把列表清空、报错写在搜索框下，
+   * 不往结果区塞一句会读成「搜过了，确实没有」的空态。
+   */
+  private failQuery(q: string): void {
+    this.setQueryError(t('ui.search.queryFailed'))
+    this.modeEl.hidden = true
+    this.resultMode = false
+    this.queriedTerm = q
+    this.frozen = new Set()
+    this.rows = []
+    this.selectedId = ''
+    this.clearStale()
+    this.listEl.replaceChildren()
+    this.syncExpand()
+    this.pane.sync(q)
   }
 
   /* ------------------------------------------------------------ 列表 */
@@ -702,25 +750,24 @@ export class SearchFace {
   private renderRecents(): void {
     this.modeEl.hidden = true
     this.resultMode = false
+    this.setQueryError(null)
     // 最近更新不是一次查询：没有冻结集、没有「移除几条」、也不该有 stale
     this.queriedTerm = ''
     this.frozen = new Set()
     this.clearStale()
-    const saved = this.deps.savedSearches()
     const views = this.deps.recents(20)
     if (views.length === 0) {
       this.setRows([], 'recents')
       this.listEl.replaceChildren()
-      this.listEl.appendChild(saved.length > 0 ? this.savedSection(saved) : this.emptyNote(t('ui.search.empty')))
+      this.listEl.appendChild(this.emptyNote(t('ui.search.empty')))
       this.pane.sync(this.queriedTerm)
       return
     }
     this.paint(views, t('ui.search.recents'), 'recents')
-    // 保存的查询是空态的第一组：先「回到常去的查询」，再「最近更新」
-    if (saved.length > 0) this.listEl.prepend(this.savedSection(saved))
   }
 
   private renderResults(r: SearchResult, q: string): void {
+    this.setQueryError(null)
     // 降级要明说：只有索引 ready 才信 FTS；扫描只搜正文（行上也不会有「经由」可标）
     this.modeEl.hidden = r.mode !== 'scan'
     this.modeEl.textContent = t('ui.search.degraded')
@@ -737,6 +784,7 @@ export class SearchFace {
   }
 
   private renderNoResults(q: string): void {
+    this.setQueryError(null)
     this.resultMode = true
     this.queriedTerm = q
     this.frozen = new Set()

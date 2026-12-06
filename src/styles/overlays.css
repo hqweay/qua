@@ -854,13 +854,21 @@
   border: 0;
   padding: var(--ui-gap-2);
 }
-.popover.search-overlay button.search-saved-item {
-  border: 0;
-  padding: var(--ui-gap-2) var(--ui-gap-3);
-}
-.popover.search-overlay button.search-saved-del {
+/* 保存 chip 是搜索面的列表件，不是通用弹窗按钮 */
+.popover.search-overlay button.search-saved-clear {
   border: 0;
   padding: var(--ui-gap-1) var(--ui-gap-2);
+  background: transparent;
+}
+.popover.search-overlay button.search-chip-pick {
+  border: 0;
+  padding: var(--ui-gap-1) var(--ui-gap-2) var(--ui-gap-1) var(--ui-gap-3);
+  background: transparent;
+}
+.popover.search-overlay button.search-chip-x {
+  border: 0;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  background: transparent;
 }
 /*
   查询预览的路径格就是普通面包屑的 `.crumb`，不是「浮层里的通用按钮」。

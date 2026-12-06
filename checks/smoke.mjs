@@ -41018,7 +41018,7 @@ await check('T423 派生成员大纲：行首 checkbox/抬头三态/批量属性
   return `成员大纲 ${headSel.boxes} 行 · 行首 checkbox/抬头三态 · 批量属性一次撤销`
 })
 
-await check('T425 搜索书签：保存当前查询、空态一键切回、逐条删除', async () => {
+await check('T425 搜索书签：点图标直接保存、搜索框下 chip 切换/删除、不弹二级菜单', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => window.__qua.invoke('core.search/open', {}, 'api'))
@@ -41026,32 +41026,29 @@ await check('T425 搜索书签：保存当前查询、空态一键切回、逐�
 
   const query = '保存探针QQ'
   await page.fill('.popover.search-overlay .search-face-input', query)
-  await page.waitForTimeout(250)
-  await page.locator('.popover.search-overlay .search-face-saved').click()
-  await page.waitForSelector('.layer .layer-item[data-id="saved-search/save"]')
-  await page.locator('.layer .layer-item[data-id="saved-search/save"]').click()
   await page.waitForTimeout(200)
+  await page.locator('.popover.search-overlay .search-face-saved').click()
+  await page.waitForTimeout(150)
 
-  await page.fill('.popover.search-overlay .search-face-input', '')
-  await page.waitForSelector('.popover.search-overlay .search-saved-item')
-  const saved = await page.locator('.popover.search-overlay .search-saved-item').allTextContents()
-  assert(saved.includes(query), `空态应列出刚保存的查询：${JSON.stringify(saved)}`)
+  assert((await page.locator('.layer .layer-item[data-id^="saved-search/"]').count()) === 0, '点书签不应再开二级菜单')
+  assert((await page.locator('.popover.search-overlay .search-face-saved').getAttribute('data-saved')) === '1', '保存后书签应点亮')
+  const strip = page.locator('.popover.search-overlay .search-saved-strip')
+  assert(await strip.isVisible(), '保存后 chip 带应出现在搜索框下')
+  assert(!(await page.evaluate(() => Boolean(document.querySelector('.search-face-list .search-saved-strip')))), '保存的查询不该住进结果列表')
+  const chips = await page.locator('.popover.search-overlay .search-chip-pick').allTextContents()
+  assert(chips.includes(query), `chip 带应列出刚保存的词：${JSON.stringify(chips)}`)
 
-  await page.locator('.popover.search-overlay .search-saved-item', { hasText: query }).click()
-  await page.waitForTimeout(350)
+  await page.locator('.popover.search-overlay .search-chip-pick', { hasText: query }).click()
+  await page.waitForTimeout(300)
   const restored = await page.locator('.popover.search-overlay .search-face-input').inputValue()
-  assert(restored === query, `点保存项应回填并重跑：${restored}`)
+  assert(restored === query, `点 chip 应回填并重跑：${restored}`)
 
-  await page.fill('.popover.search-overlay .search-face-input', '')
-  await page.waitForSelector('.popover.search-overlay .search-saved-item')
-  const row = page.locator('.popover.search-overlay .search-saved-row', { hasText: query })
-  await row.hover()
-  await row.locator('.search-saved-del').click()
-  await page.waitForTimeout(250)
-  assert((await page.locator('.popover.search-overlay .search-saved-item').count()) === 0, '删除后空态不该再列这条查询')
+  await page.locator('.popover.search-overlay .search-chip', { hasText: query }).locator('.search-chip-x').click()
+  await page.waitForTimeout(200)
+  assert(!(await strip.isVisible()), '删掉最后一条后 chip 带应收起')
 
   await ctx.close()
-  return '保存当前查询 → 空态列出 → 一键回填重跑 → 逐条删除'
+  return '点图标直接保存 · chip 在搜索框下 · 一键回填 · 逐条删除 · 无二级菜单'
 })
 
 await check(

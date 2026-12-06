@@ -1346,7 +1346,11 @@ const searchFaceDeps = (): SearchFaceDeps => {
       prefs().savedSearches = prefs().savedSearches.filter((s) => s.id !== id)
       scheduleDeviceSave()
     },
-    openMenu: (opts) => layers.openMenu(opts),
+    clearSearches: () => {
+      if (prefs().savedSearches.length === 0) return
+      prefs().savedSearches = []
+      scheduleDeviceSave()
+    },
   }
 }
 

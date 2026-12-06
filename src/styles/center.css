@@ -293,6 +293,20 @@
 .search-face-stale[hidden] {
   display: none;
 }
+/* 查询报错：搜索框下的状态条，不占结果列表（列表空≠没有匹配） */
+.search-face-error {
+  display: flex;
+  align-items: center;
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  border: 1px solid var(--ui-warn-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-yellow-soft);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+}
+.search-face-error[hidden] {
+  display: none;
+}
 /* 刷新：与查询视图同一个动作，长得也像同一种「小动作」 */
 .search-face-refresh {
   flex: 0 0 auto;
@@ -320,6 +334,10 @@
 }
 .search-face-saved[data-saved='1'] {
   color: var(--ui-accent);
+}
+.search-face-saved:disabled {
+  opacity: var(--ui-quiet);
+  cursor: default;
 }
 
 /*
@@ -408,40 +426,79 @@
   background: var(--ui-accent-soft);
   color: var(--ui-text);
 }
-/* 空态的保存查询组：与结果行同一条平铺列表语言，不是第二套卡片 */
-.search-saved-group {
+/*
+  保存的查询是**输入侧的快捷带**：住在搜索框下，不混进结果列表。
+  形状参考“最近搜索”的平铺 chip，但这里是常驻件：有保存就显示，
+  点词回填、× 删除、右侧可清空；最多两行，其余滚动，不抢结果的空间。
+*/
+.search-saved-strip {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-1);
+  gap: var(--ui-gap-2);
   min-width: 0;
 }
-.search-saved-row {
+.search-saved-strip[hidden] {
+  display: none;
+}
+.search-saved-head {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-gap-3);
   min-width: 0;
+}
+.search-saved-label {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
+.search-saved-clear {
+  flex: 0 0 auto;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
 }
-.search-saved-row:hover {
+.search-saved-clear:hover {
   background: var(--ui-bg-hover);
-}
-.search-saved-item {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: var(--ui-gap-2) var(--ui-gap-3);
-  text-align: start;
   color: var(--ui-text);
 }
-.search-saved-del {
+.search-saved-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  max-height: calc(var(--ui-row-h) * 2.4);
+  overflow-y: auto;
+}
+.search-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-raised);
+  overflow: hidden;
+}
+.search-chip-pick {
+  min-width: 0;
+  max-width: 240px;
+  padding: var(--ui-gap-1) var(--ui-gap-2) var(--ui-gap-1) var(--ui-gap-3);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+  text-align: start;
+}
+.search-chip-pick:hover {
+  color: var(--ui-text);
+}
+.search-chip-x {
   flex: 0 0 auto;
   padding: var(--ui-gap-1) var(--ui-gap-2);
   color: var(--ui-text-tertiary);
-  opacity: 0;
+  font-size: var(--ui-fs-sm);
 }
-.search-saved-row:hover .search-saved-del,
-.search-saved-del:focus-visible {
-  opacity: 1;
-}
-.search-saved-del:hover {
+.search-chip-x:hover {
+  background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
 
