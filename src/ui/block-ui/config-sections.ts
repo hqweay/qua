@@ -349,7 +349,7 @@ export function tagsContent(ctx: ConfigSectionsCtx): HTMLElement {
     }
     const text = document.createElement('span')
     const name = displayNameOf(tag)
-    text.textContent = `#${name}`
+    text.textContent = name
     /**
      * **只有名字可点**，`×` 不在里面：一枚 chip 上两个命中区会互相抢 ——
      * 点「摘掉」时顺手把标签页也打开了是最烦的一种。摘除仍只有 `×` 一个入口。

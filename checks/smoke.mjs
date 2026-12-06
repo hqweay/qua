@@ -4204,7 +4204,7 @@ await check('T40 标签＝块级归属：写进块上、渲染成行尾 chip、�
   assert(it.tag.text === '回归标签', `标签名字就是它的正文，且不带 #：${JSON.stringify(it.tag)}`)
   assert(!it.text.includes('#回归标签'), `标签归属不占正文（投影不含 #名）：${JSON.stringify(it.text)}`)
 
-  // ② 呈现：标签槽里一枚 `#名` chip，**槽在正文槽之外**，且 chip 不参与读数
+  // ② 呈现：标签槽里一枚「名」chip（位置即归属，不再带 #），**槽在正文槽之外**，且 chip 不参与读数
   const shown = await page.evaluate(
     ({ blockId, tagId }) => {
       const chip = document.querySelector(`.blk[data-block-id="${blockId}"] .blk-tags .tag-chip[data-tag-id="${tagId}"]`)
@@ -4216,7 +4216,7 @@ await check('T40 标签＝块级归属：写进块上、渲染成行尾 chip、�
     },
     { blockId: it.blockId, tagId: it.tag.id },
   )
-  assert(shown.chip === '#回归标签', `标签应显示成 #名（引用才是 [[名]]）：${JSON.stringify(shown)}`)
+  assert(shown.chip === '回归标签', `标签应只显示名字（位置即归属；行内提及才带 #）：${JSON.stringify(shown)}`)
   assert(!shown.inTx, `chip 应住在标签槽（.blk-tags）里，不该在正文槽里：${JSON.stringify(shown)}`)
   assert(shown.read === it.text, `chip 不属于正文：读数应仍是原正文 —— ${JSON.stringify(shown)}`)
 
@@ -5873,8 +5873,8 @@ await check('T58b 属性面板挂/摘块标签：只写归属，正文不动', a
     }
   }, pageId)
   assert(added.tags.length === 1, '面板挂标签应写进块上的归属：' + JSON.stringify(added))
-  assert(added.chips.length === 1 && added.chips[0] === '#项目', '块级标签应渲染成标签槽里的 chip：' + JSON.stringify(added.chips))
-  assert(added.panel.some((s) => s.includes('#项目')), '面板这一行应显示刚挂上的标签：' + JSON.stringify(added.panel))
+  assert(added.chips.length === 1 && added.chips[0] === '项目', '块级标签应渲染成标签槽里的不带 # 的 chip：' + JSON.stringify(added.chips))
+  assert(added.panel.some((s) => s.includes('项目')), '面板这一行应显示刚挂上的标签：' + JSON.stringify(added.panel))
   assert(!added.text.includes('项目'), '属性面板入口**不碰正文**：' + JSON.stringify(added.text))
 
   await page.click('.props-drawer .prop-tags .props-tag-x')
@@ -5892,7 +5892,7 @@ await check('T58b 属性面板挂/摘块标签：只写归属，正文不动', a
   assert(removed.panel === 0, '面板那一行也应跟着消失：' + JSON.stringify(removed))
 
   await ctx.close()
-  return `面板挂 #项目 ⇒ 归属＋chip（正文不动）；点 × ⇒ 归属与 chip 一起没了`
+  return `面板挂 项目 ⇒ 归属＋chip（正文不动）；点 × ⇒ 归属与 chip 一起没了`
 })
 
 await check('T59 `ref` 类型的值走选择器：显示目标**名字**、能换目标、不让人手打 id', async () => {
@@ -7942,8 +7942,8 @@ await check('T51 属性区：定义的独立块 / 平铺一行 / 来源标注 / 
     },
     { blockId: hostId, tagId: tag.tagId },
   )
-  assert(chip.text === '#任务', `成员块标签槽里应有一枚 #任务 chip：${JSON.stringify(chip)}`)
-  assert(!chip.read.includes('#任务'), `chip 不该进正文读数：${JSON.stringify(chip)}`)
+  assert(chip.text === '任务', `成员块标签槽里应有一枚「任务」chip（不带 #）：${JSON.stringify(chip)}`)
+  assert(!chip.read.includes('任务'), `chip 不该进正文读数：${JSON.stringify(chip)}`)
 
   await ctx.close()
   return `定义 ${defs[0].id.slice(-6)} 被 #任务 声明；成员值「已完成」；行尾 chip ${JSON.stringify(chip.text)} 不进读数`
@@ -14441,7 +14441,7 @@ await check('T126 行尾 chip / 属性区标签名点名字 ⇒ 打开标签块�
  *   ② 打开字段卡 ⇒ `aria-expanded=true`、图标转 90°；再点 ⇒ 复位、卡片关；
  *   ③ 卡片写值会重画宿主行、三角是重建的 —— 新三角仍须朝下（状态按宿主+标签记着）。
  */
-await check('T350 块标签字段三角在左侧、开合翻转；写值重画后朝向不丢', async () => {
+await check('T350 块标签字段三角在左侧、token 内无额外 gap；开合翻转；写值重画后朝向不丢', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -14482,6 +14482,8 @@ await check('T350 块标签字段三角在左侧、开合翻转；写值重画�
       chip: Boolean(chip),
       caret: Boolean(caret),
       caretFirst: chip ? chip.firstElementChild === caret : false,
+      text: chip?.textContent ?? '',
+      gap: chip ? Number.parseFloat(getComputedStyle(chip).gap) : NaN,
       expanded: caret?.getAttribute('aria-expanded') ?? null,
       transform: caret ? getComputedStyle(caret.querySelector('.ico')).transform : '',
       color: chip ? getComputedStyle(chip).color : '',
@@ -14492,6 +14494,8 @@ await check('T350 块标签字段三角在左侧、开合翻转；写值重画�
   }, chipSel)
   assert(rest.chip && rest.caret, `前置：声明了字段的标签 chip 要有字段三角：${JSON.stringify(rest)}`)
   assert(rest.caretFirst, `三角应在名字左侧（披露控件统一在起点）：${JSON.stringify(rest)}`)
+  assert(rest.text === tagName, `三角是控件，不是名字的一部分：chip 只显示标签名：${JSON.stringify(rest)}`)
+  assert(rest.gap === 0, `三角命中区自带留白，token 内部不再加 gap（否则读成两枚）：${JSON.stringify(rest)}`)
   // 未配色的标签默认中性：不是 accent，也没有行上的 `--chip-c`
   assert(rest.chipC === '' && rest.color === rest.secondary && rest.color !== rest.accent, `未配色 chip 应回落中性：${JSON.stringify(rest)}`)
   assert(!rest.expanded || rest.expanded === 'false', `静息态不是展开：${JSON.stringify(rest)}`)
@@ -14535,7 +14539,7 @@ await check('T350 块标签字段三角在左侧、开合翻转；写值重画�
   assert(!closed.expanded || closed.expanded === 'false', `收起后三角应复位：${JSON.stringify(closed)}`)
 
   await ctx.close()
-  return `三角在名字左侧；点开 aria-expanded=true＋旋转，再点收起复位；未配色中性；写值重画后朝向不丢`
+  return `三角在名字左侧、chip 内无额外 gap；点开 aria-expanded=true＋旋转，再点收起复位；未配色中性；写值重画后朝向不丢`
 })
 
 
@@ -32323,7 +32327,7 @@ await check('T300 划选气泡颜色值轴：主条只放轴、二级向上展�
  * 出现 N 次）没有区分力，成员行的块标已经借了这张脸。显式图标用带外改动
  * 写入：这一条要验的是**读路径怎么跟随**，不是写入口。
  */
-await check('T302 块标＝脸位：标签行块标画 hash 且行无第二枚身份图标；改标签图标后块标/候选行全跟随；chip 一律只显 #名', async () => {
+await check('T302 块标＝脸位：标签行块标画 hash 且行无第二枚身份图标；改标签图标后块标/候选行全跟随；chip 一律只显名', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
 
@@ -32354,12 +32358,12 @@ await check('T302 块标＝脸位：标签行块标画 hash 且行无第二枚�
   assert(row.faceIcon === 'lucide:hash' && row.face, `标签行的块标应画 hash（faceOf 的结构旗）：${JSON.stringify(row)}`)
   assert(!row.extraMark, `hash 并进块标后，行里不应再有第二枚身份图标：${JSON.stringify(row)}`)
 
-  // ② 成员行的 chip：标签没显式图标 ⇒ 不上 hash（只有 #名）
+  // ② 成员行的 chip：标签没显式图标 ⇒ 不上 hash（只显名）
   const plainChip = await page.evaluate((blockId) => {
     const chip = document.querySelector(`.blk[data-block-id="${blockId}"] .blk-tags .tag-chip`)
     return { text: chip?.textContent ?? '', hasIco: Boolean(chip?.querySelector('.tag-chip-ico')) }
   }, tagInfo.blockId)
-  assert(plainChip.text === '#脸位标签' && !plainChip.hasIco, `缺省 hash 不上 chip（只有 #名）：${JSON.stringify(plainChip)}`)
+  assert(plainChip.text === '脸位标签' && !plainChip.hasIco, `缺省 hash 不上 chip（只显名）：${JSON.stringify(plainChip)}`)
 
   // ③ 给标签配显式图标 ⇒ 块标 / chip / 候选行三处全跟随
   await page.evaluate((tagId) => {
@@ -32380,8 +32384,8 @@ await check('T302 块标＝脸位：标签行块标画 hash 且行无第二枚�
     }
   }, tagInfo)
   assert(follow.markerIcon === 'lucide:target', `块标应换成显式图标（脸赢过结构旗）：${JSON.stringify(follow)}`)
-  // chip 是归属的标记，不画标签的脸：有脸的 chip 也只显 #名（脸的舞台是块标/选择器/标签页）
-  assert(follow.chipIcon === '' && follow.chipText === '#脸位标签', `chip 不画标签的脸（只显 #名）：${JSON.stringify(follow)}`)
+  // chip 是归属的标记，不画标签的脸：有脸的 chip 也只显名（脸的舞台是块标/选择器/标签页）
+  assert(follow.chipIcon === '' && follow.chipText === '脸位标签', `chip 不画标签的脸（只显名）：${JSON.stringify(follow)}`)
 
   // 候选行跟随：打开标签选择器，那一行的图标也是 target
   await page.evaluate(() => {

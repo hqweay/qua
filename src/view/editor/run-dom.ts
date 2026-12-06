@@ -333,12 +333,13 @@ export function makeTagChipEl(tagId: string, name: string, color?: string): HTML
   el.dataset.tagId = tagId
   el.dataset.refTo = tagId
   el.contentEditable = 'false'
-  // chip 只显 `#名`，不画标签的脸：chip 是**归属的标记**，不是块的卡片——
-  // 这个尺寸只放得下两个信号（这是什么类＝`#` 形状、哪一个＝名）。脸的舞台
-  // 是它能区分对象的地方（块标借形、选择器、标签页）；同一视野里 chip 重复的
-  // 是同一张脸（同一标签出现 N 次），重复而不区分＝噪音，且成员行的块标已经
-  // 借了这张脸，再上 chip 是同屏两处重复计数
-  el.appendChild(document.createTextNode(`#${name}`))
+  // chip 只显名字，不画标签的脸：chip 是**归属的标记**，不是块的卡片——
+  // 这个尺寸只放得下两个信号（这是什么类＝实底 chip 与标签槽的位置、哪一个＝名）。
+  // 正文里的 `#名` 是「提及」的形状，归属不需要在同一枚 chip 上再说一遍。
+  // 脸的舞台是它能区分对象的地方（块标借形、选择器、标签页）；同一视野里 chip
+  // 重复的是同一张脸（同一标签出现 N 次），重复而不区分＝噪音，且成员行的块标
+  // 已经借了这张脸，再上 chip 是同屏两处重复计数
+  el.appendChild(document.createTextNode(name))
   // **chip 染各染各的标签色**（soft 底＋solid 字）：标签显式配了 `_color` 才染；
   // 未配色的维持 accent 现状——色是叠加的身份通道，永远不是唯一载体
   if (color !== undefined && color !== '') {

@@ -1994,8 +1994,8 @@ export const MSG = {
   'ui.atom.objTitle': '实例：{label}（左键打开，⌥ 点击看信息）',
   'ui.atom.objDanglingTitle': '实例：{label}（目标不存在，点击看信息）',
   'ui.atom.fieldsTitle': '改字段（点击）',
-  'ui.chip.tagTitle': '标签：#{label}（左键打开，Shift+左键在右槽打开）',
-  'ui.chip.fieldsTitle': '改 #{label} 的字段（点击）',
+  'ui.chip.tagTitle': '标签：{label}（左键打开，Shift+左键在右槽打开）',
+  'ui.chip.fieldsTitle': '改 {label} 的字段（点击）',
   /* 行尾引用数徽标：只报次数。「来源／来源块」是内部实现词，不进 UI——
      浮层里就是可编辑的引用块，用户自己数得出来，不用在徽标上再并列一个口径。 */
   'ui.refs.badgeTip': '改这里会影响 {count} 处引用 · 点击打开反链',
@@ -2045,7 +2045,7 @@ export const MSG = {
   'ui.popover.objTitle': '实例：{label}',
   'ui.popover.objNoFields': '这个标签还没有标签属性——去标签页给它的成员加属性。',
   'ui.popover.objNote': '值属于这一条实例；删正文里那一枚只摘引用，不删值。',
-  'ui.popover.tagFieldsTitle': '#{label} 的字段',
+  'ui.popover.tagFieldsTitle': '{label} 的字段',
   'ui.popover.tagFieldsNote': '值写在这一块上；字段声明在标签页。',
   'ui.popover.openProperties': '打开属性',
   'ui.popover.openObject': '打开记录',
