@@ -12,7 +12,7 @@ import type { App, Handler } from '../../core/infra/ports.ts'
 import { buildCopyHtml } from '../../view/editor/clipboard-flavor.ts'
 import { copySourceIdOf } from '../../view/editor/copy-text.ts'
 import { enterCodeBody, requestCodeEdit } from '../../view/editor/code-body.ts'
-import { curBlock, S, targetBlock } from './shared.ts'
+import { curBlock, S, targetBlock, targetIdsOf } from './shared.ts'
 
 /**
  * 块复制的多味载体（引用意图）：正文味给外部应用，HTML 载荷给本应用
@@ -401,6 +401,25 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     copyRefs(app, snap.ids, snap.text)
     return true
   },
+  /** 批量复制：`text` ＝每块正文味；`refs` ＝引用味（与单块复制同一份载荷） */
+  'core.editor/copy-blocks': (a, app) => {
+    const ids = targetIdsOf(a.targetIds).filter((id) => app.ed.store.find(id) !== undefined)
+    if (ids.length === 0) return false
+    if (a.mode === 'refs') {
+      copyRefs(app, ids)
+      return true
+    }
+    const text = ids
+      .map((id) => app.ed.clip.plainTextOf(id))
+      .filter(Boolean)
+      .join('\n')
+    if (text === '') return false
+    app.copyFlavors({ text }, null)
+    app.confirmGrab(ids, t('ui.toast.blocksCopied'))
+    return true
+  },
+  /** 批量删除：目标集显式；祖先去重、确认合计、一笔事务都在门面（`App.deleteBlocks`） */
+  'core.blocks/delete-many': (a, app) => app.deleteBlocks(targetIdsOf(a.targetIds)),
   'core.selection/clear': (_a, app) => {
     const had = app.ed.bsel.hasBlockSelection()
     app.ed.bsel.clearBlockSelection()

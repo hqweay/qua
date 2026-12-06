@@ -48,7 +48,7 @@ export interface DeleteDeps {
   openParent: (id: string) => void
 }
 
-export function deleteCommands(d: PageDeps, x: DeleteDeps): Pick<App, 'deleteBlock'> {
+export function deleteCommands(d: PageDeps, x: DeleteDeps): Pick<App, 'deleteBlock' | 'deleteBlocks'> {
   /**
    * 落点：**邻位页 → 任一页 → 今日**。
    *
@@ -188,5 +188,84 @@ export function deleteCommands(d: PageDeps, x: DeleteDeps): Pick<App, 'deleteBlo
     return true
   }
 
-  return { deleteBlock }
+  /**
+   * **批量删除**：目标集在执行时固化，**一笔事务、一步撤销**；祖先去重（删父亲就带走孩子）。
+   *
+   * 与单块删除的分工：单块要「摘行／库级软删／换落点」三档按现场分派；批量只问
+   * 「这些块还在不在库里」，一次 `tx.remove` 全部落库软删——查询/派生栏本来就不是
+   * 可写树，摘行那一档不适用。落点只在**当前打开的对象也被删**时换一次。
+   * 确认按合计代价问一次（单块逐个问会把一次批量变成一串弹窗）。
+   */
+  const deleteBlocks = (ids: readonly string[]): boolean => {
+    const unique = [...new Set(ids)]
+    const set = new Set(unique)
+    if (set.size === 0) return false
+    const roots = unique.filter((id) => {
+      const path = d.kb.pathOf(id)
+      return path.length > 0 && !path.slice(0, -1).some((p) => set.has(p.id))
+    })
+    const allowed: Block[] = []
+    for (const id of roots) {
+      const b = d.kb.get(id)
+      if (!b) continue
+      if (isJournal(b) && journalDate(b) === todayISO()) {
+        d.toast(t('ui.toast.todayUndeletable'), 'warn')
+        continue
+      }
+      if (removableBySplice(b) && d.daySoleBlock(id)) {
+        d.toast(t('ui.toast.dayLastBlock'), 'warn')
+        continue
+      }
+      allowed.push(b)
+    }
+    if (allowed.length === 0) return false
+    const costs = allowed.map((b) => deletionCostOf(b, d.kb.roots()))
+    const need = allowed.some((b, i) => needsConfirm(b, costs[i]!))
+    const go = (): void => {
+      const active = d.activeId()
+      const activePath = d.kb.pathOf(active)
+      const activeDeleted = activePath.some((p) => allowed.some((b) => b.id === p.id))
+      const parent = activePath.length > 1 ? activePath[activePath.length - 2]! : undefined
+      d.run((tx) => {
+        for (const b of allowed) tx.remove(b.id)
+      })
+      d.refreshList()
+      d.refreshTitle()
+      d.saveNow()
+      if (activeDeleted) {
+        if (parent && !allowed.some((b) => b.id === parent.id) && d.kb.get(parent.id)) x.openParent(parent.id)
+        else x.openTodayFeed()
+      }
+      d.toast(t('ui.toast.deleted'))
+    }
+    if (!need) {
+      go()
+      return true
+    }
+    const total = costs.reduce(
+      (acc, c) => ({
+        blocks: acc.blocks + c.blocks,
+        members: acc.members + c.members,
+        declarations: acc.declarations + c.declarations,
+        values: acc.values + c.values,
+      }),
+      { blocks: 0, members: 0, declarations: 0, values: 0 },
+    )
+    const parts: string[] = []
+    const extraBlocks = Math.max(0, total.blocks - allowed.length)
+    if (extraBlocks > 0) parts.push(t('ui.confirm.deleteBlocks', { count: String(extraBlocks) }))
+    if (total.members > 0) parts.push(t('ui.confirm.deleteMembers', { count: String(total.members) }))
+    if (total.declarations > 0) parts.push(t('ui.confirm.deleteDecls', { count: String(total.declarations) }))
+    if (total.values > 0) parts.push(t('ui.confirm.deleteValues', { count: String(total.values) }))
+    d.confirm({
+      title: t('ui.confirm.deleteBlocksTitle', { count: String(allowed.length) }),
+      body: parts.join('') + t('ui.confirm.deleteUndo'),
+      confirmLabel: t('ui.confirm.delete'),
+      danger: true,
+      onConfirm: go,
+    })
+    return true
+  }
+
+  return { deleteBlock, deleteBlocks }
 }

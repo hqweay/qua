@@ -1291,6 +1291,85 @@ export function setupPanels(deps: PanelsDeps) {
     return b ? displayNameOf(b) : id.slice(-6)
   }
 
+  /**
+   * **查询/派生栏的批量菜单**：选择条上的「操作」开它。
+   *
+   * 目标集在**开菜单这一刻**固化（`targets`）；标签选择器打开后菜单已关，回调仍用
+   * 同一份 id —— 不会因为用户中途滚动/刷新把目标换掉。每个动作一条命令，
+   * 批量写与一次撤销在命令内部收口（标签/删除各自有 `-many` 命令）。
+   */
+  const openViewSelectionMenu = (ids: readonly string[], anchor: DOMRect, trigger: HTMLElement): void => {
+    const targets = [...new Set(ids)].filter((id) => kb.get(id) !== undefined)
+    if (targets.length === 0) return
+    const count = targets.length
+    const run = (name: string, args: Record<string, unknown>): void => {
+      void deps.getRegistry().invoke(name, args, 'queryview')
+    }
+    const rows: Row[] = [
+      { id: 'sel/tag-add', label: t('cmd.tags.add'), icon: 'lucide:hash', group: 'viewSel/1-value' },
+      { id: 'sel/tag-remove', label: t('cmd.tags.remove'), icon: 'lucide:hash', group: 'viewSel/1-value' },
+      { id: 'sel/copy-text', label: t('cmd.editor.copy-selected-blocks'), icon: 'lucide:clipboard', group: 'viewSel/2-copy' },
+      { id: 'sel/copy-refs', label: t('cmd.editor.copy-selected-block-refs'), icon: 'lucide:link', group: 'viewSel/2-copy' },
+      { id: 'sel/delete', label: `${t('cmd.editor.delete-selected-blocks')} · ${count}`, icon: 'lucide:trash', group: 'viewSel/3-delete' },
+    ]
+    layers.openMenu({
+      rows,
+      anchor,
+      trigger,
+      title: t('ui.view.selectionActions'),
+      width: 300,
+      searchable: false,
+      onPick: (row) => {
+        if (row.id === 'sel/tag-add') {
+          openTagChoice({
+            layers,
+            forest: kb.roots(),
+            anchor,
+            title: t('cmd.tags.add'),
+            emptyText: t('ui.props.pickTagEmpty'),
+            idPrefix: 'seltag',
+            onPick: (pick) => {
+              if (pick.kind === 'tag') run('core.tags/add-many', { targetIds: targets, tagId: pick.id })
+              else run('core.tags/add-many', { targetIds: targets, name: pick.name })
+            },
+          })
+          return
+        }
+        if (row.id === 'sel/tag-remove') {
+          const present = new Set<string>()
+          for (const id of targets) for (const tag of kb.tagsOf(id)) present.add(tag.id)
+          if (present.size === 0) {
+            app.toast(t('ui.props.pickTagEmpty'), 'info')
+            return
+          }
+          openTagChoice({
+            layers,
+            forest: kb.roots(),
+            anchor,
+            title: t('cmd.tags.remove'),
+            emptyText: t('ui.props.pickTagEmpty'),
+            allowCreate: false,
+            onlyIds: present,
+            idPrefix: 'seltagrm',
+            onPick: (pick) => {
+              if (pick.kind === 'tag') run('core.tags/remove-many', { targetIds: targets, tagId: pick.id })
+            },
+          })
+          return
+        }
+        if (row.id === 'sel/copy-text') {
+          run('core.editor/copy-blocks', { targetIds: targets, mode: 'text' })
+          return
+        }
+        if (row.id === 'sel/copy-refs') {
+          run('core.editor/copy-blocks', { targetIds: targets, mode: 'refs' })
+          return
+        }
+        if (row.id === 'sel/delete') run('core.blocks/delete-many', { targetIds: targets })
+      },
+    })
+  }
+
   function createView(
     owner: ViewOwnerRef,
     host: Block,
@@ -1356,6 +1435,7 @@ export function setupPanels(deps: PanelsDeps) {
         deps.wireEditor(editor, change, 'query', false, opts?.source?.() ?? edOfMount(hostId)),
       toast: (text, kind) => app.toast(text, kind),
       invoke: (name, args) => void deps.getRegistry().invoke(name, args, 'queryview'),
+      openSelectionMenu: (ids, anchor, trigger) => openViewSelectionMenu(ids, anchor, trigger),
       /** 表粘贴等一批写：同一台编辑器开组、走它的 write 捕获，⌘Z 一步回 */
       batch: (fn) => {
         const ed = opts?.source?.() ?? edOfMount(hostId) ?? deps.getEd()

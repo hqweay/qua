@@ -10,6 +10,10 @@ import type { MountHost, ViewOwnerRef } from '../../core/index.ts'
 
 export const S = (v: unknown, d = ''): string => (typeof v === 'string' ? v : d)
 
+/** 批量命令的目标集：去重、去空；不认识的值不许进模型写 */
+export const targetIdsOf = (v: unknown): string[] =>
+  Array.isArray(v) ? [...new Set(v.map(String).filter(Boolean))] : []
+
 /** 当前块（没有就退回第一块；空库返回 null） */
 export function curBlock(app: App): string | null {
   return app.ed.caretBlock() ?? app.ed.rows()[0]?.block.id ?? null

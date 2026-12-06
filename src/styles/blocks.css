@@ -2151,10 +2151,50 @@
 .queryview-hidden,
 .queryview-views,
 .queryview-options,
+.queryview-selall,
 .queryview-refresh,
 .queryview-foldall,
 .queryview-newrow {
   flex: none;
+}
+/* 批量条：有选择才出现；只占一行 chrome，不浮在内容上 */
+.queryview-selbar {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-height: var(--ui-row-h);
+  margin-bottom: var(--ui-gap-2);
+  padding: 0 var(--ui-gap-3);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-sunken);
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
+}
+.queryview-selbar[hidden] {
+  display: none;
+}
+.queryview-selcount {
+  flex: 1;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text);
+}
+.queryview-selops,
+.queryview-selclear,
+.queryview-selall {
+  border: 0;
+  background: none;
+  padding: 0 var(--ui-gap-1);
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+}
+.queryview-selops:hover,
+.queryview-selclear:hover,
+.queryview-selall:hover {
+  color: var(--ui-text);
 }
 .queryview-title {
   font-weight: 600;

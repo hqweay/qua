@@ -149,6 +149,27 @@ export interface ViewTableDeps {
   refLabel: (targetId: string) => string
   /** 标签名解析（`select` 选项显示名里的 `#名`）；省略时显示短 id */
   tagName?: (id: string) => string
+  /**
+   * **行选择**（查询/派生栏的批量目标集）；省略 ⇒ 不画选择列。
+   *
+   * 行 checkbox 只在 hover/已选时显形：阅读与编辑是
+   * 主任务，选择是第二任务，不该让常驻复选框压过内容。选中态读 id 集，不读 DOM——
+   * 窗口化只画一窗行，状态仍在整张表上。
+   */
+  selection?: {
+    has: (id: string) => boolean
+    /** `extend` ＝ Shift 连选；`order` ＝ 用户看见的行序（排序后的） */
+    pick: (id: string, extend: boolean, order: readonly string[]) => void
+    selectAll: (order: readonly string[]) => void
+    clear: () => void
+    allSelected: (order: readonly string[]) => boolean
+    someSelected: (order: readonly string[]) => boolean
+  }
+  /**
+   * 分组表里「全选」的作用域：完整记录序（省略 ⇒ 本表行序）。
+   * 每个组的表只画自己那一段；没有这一格时表头全选会只选一组，读起来像坏了。
+   */
+  selectionOrder?: () => readonly string[]
 }
 
 /** 一列的绘制参数：键 ＋ 宽度（宽度＝布局元数据，住在 `view.table.widths`） */
@@ -227,6 +248,7 @@ export class ViewTable {
     })
     this.root = document.createElement('div')
     this.root.className = 'tv'
+    if (this.deps.selection) this.root.dataset.sel = '1'
     this.scroll = document.createElement('div')
     this.scroll.className = 'tv-scroll'
     this.scroll.addEventListener('scroll', this.onScroll, { passive: true })
@@ -610,6 +632,7 @@ export class ViewTable {
       el.className = `tv-cell ui-ellipsis ${cls}`
       return el
     }
+    if (this.deps.selection) this.head.appendChild(this.selectionHead())
     const gutter = cell('tv-gutter')
     this.head.appendChild(gutter)
     const sort = this.deps.view().sort ?? []
@@ -642,6 +665,71 @@ export class ViewTable {
     if (this.deps.createColumn && this.deps.promptName) actions.appendChild(this.addColumnButton())
     this.head.appendChild(actions)
     this.sortSig = this.sortSignature(this.deps.view())
+  }
+
+  /** 全选作用域：分组表用完整记录序；平表用当前显示序（排序后的 `this.rows`） */
+  private selectionOrder(): readonly string[] {
+    return this.deps.selectionOrder?.() ?? this.rows.map((r) => r.block.id)
+  }
+
+  private selectionHead(): HTMLElement {
+    const el = document.createElement('div')
+    el.className = 'tv-cell tv-sel tv-sel-head'
+    const input = document.createElement('input')
+    input.type = 'checkbox'
+    input.setAttribute('aria-label', t('cmd.selection.select-all-blocks'))
+    input.dataset.tip = t('cmd.selection.select-all-blocks')
+    input.addEventListener('pointerdown', (e) => e.stopPropagation())
+    input.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const sel = this.deps.selection
+      if (!sel) return
+      const order = this.selectionOrder()
+      if (sel.allSelected(order)) sel.clear()
+      else sel.selectAll(order)
+      this.syncSelection()
+    })
+    el.appendChild(input)
+    return el
+  }
+
+  private selectionCell(id: string): HTMLElement {
+    const el = document.createElement('div')
+    el.className = 'tv-cell tv-sel'
+    const input = document.createElement('input')
+    input.type = 'checkbox'
+    input.checked = this.deps.selection?.has(id) === true
+    input.setAttribute('aria-label', t('ui.view.selectRow'))
+    input.dataset.tip = t('ui.view.selectRow')
+    input.addEventListener('pointerdown', (e) => e.stopPropagation())
+    input.addEventListener('click', (e) => {
+      e.stopPropagation()
+      this.deps.selection?.pick(id, e.shiftKey, this.selectionOrder())
+      this.syncSelection()
+    })
+    el.appendChild(input)
+    return el
+  }
+
+  /**
+   * 选择态变了：只改**已渲染行**的 checkbox 与表头三态，不重排整表。
+   * 窗口外行没有 DOM 无妨——它们滚进来时 `makeRow` 按同一份 id 集画。
+   */
+  syncSelection(): void {
+    const sel = this.deps.selection
+    if (!sel) return
+    for (const [id, els] of this.rendered) {
+      const on = sel.has(id)
+      els.row.dataset.selected = on ? '1' : '0'
+      const box = els.row.querySelector<HTMLInputElement>('.tv-sel > input')
+      if (box) box.checked = on
+    }
+    const head = this.head.querySelector<HTMLInputElement>('.tv-sel-head > input')
+    if (head) {
+      const order = this.selectionOrder()
+      head.checked = sel.allSelected(order)
+      head.indeterminate = !head.checked && sel.someSelected(order)
+    }
   }
 
   private paintHeadState(): void {
@@ -812,6 +900,7 @@ export class ViewTable {
     }
     this.renderFoot()
     this.applyDragLock()
+    this.syncSelection()
   }
 
   private makeRow(r: ViewRecord): HTMLElement {
@@ -819,6 +908,8 @@ export class ViewTable {
     row.className = 'tv-row'
     row.dataset.blockId = r.block.id
     row.dataset.depth = '0'
+
+    if (this.deps.selection) row.appendChild(this.selectionCell(r.block.id))
 
     const gutter = document.createElement('div')
     gutter.className = 'tv-cell tv-gutter'

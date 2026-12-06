@@ -5,8 +5,27 @@
  * （`core.belongs-to/*`）——两件事，两个区段。
  */
 import { canConvertBlockType, CODE_TYPE, QUOTE_TYPE } from '../../core/index.ts'
-import type { Handler } from '../../core/infra/ports.ts'
-import { curBlock, S } from './shared.ts'
+import type { App, Handler } from '../../core/infra/ports.ts'
+import { curBlock, S, targetIdsOf } from './shared.ts'
+
+/**
+ * 给一块挂标签（`id` 优先，名字回落）——单块与批量共用的唯一一份判据。
+ * 批量时只在外面包一次撤销组；这里不关心「是不是批量」。
+ */
+const addTagOne = (app: App, blockId: string, tagId: string, name: string): boolean => {
+  if (blockId === '') return false
+  if (tagId !== '') {
+    const tag = app.ed.store.find(tagId)
+    const aliases = tag?.props?._aliases
+    const displayName = Array.isArray(aliases) ? aliases[0] : undefined
+    if (typeof displayName !== 'string' || displayName === '') return false
+    return app.ed.addTag(blockId, displayName)
+  }
+  const trimmed = name.trim()
+  if (trimmed === '') return false
+  return app.ed.addTag(blockId, trimmed)
+}
+
 export const TAGS_HANDLERS: Record<string, Handler> = {
   /* ---- 角色 ---- */
   'core.block/as-page': (a, app) => {
@@ -101,27 +120,41 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
    * 只写归属：与正文里敲 `#名`（那是提及，不写 `_tags`）是两件事，不会互相代替。
    * 撤销由编辑器记（一次挂/摘＝一笔撤销），所以这里不再包一层事务。
    */
-  'core.tags/add': (a, app) => {
-    const blockId = S(a.blockId, '')
-    if (blockId === '') return false
-    // id 优先（id 不漂——步骤存 id）；只给名字（旧调用面）按名字找到或创建
+  'core.tags/add': (a, app) => addTagOne(app, S(a.blockId, ''), S(a.tagId, ''), S(a.name, '')),
+  'core.tags/add-many': (a, app) => {
+    const ids = targetIdsOf(a.targetIds)
     const tagId = S(a.tagId, '')
-    if (tagId !== '') {
-      const tag = app.ed.store.find(tagId)
-      const aliases = tag?.props?._aliases
-      const displayName = Array.isArray(aliases) ? aliases[0] : undefined
-      if (typeof displayName !== 'string' || displayName === '') return false
-      return app.ed.addTag(blockId, displayName)
+    const name = S(a.name, '')
+    if (ids.length === 0 || (tagId === '' && name.trim() === '')) return false
+    const ed = app.ed
+    let changed = false
+    ed.beginUndoGroup()
+    try {
+      for (const id of ids) changed = addTagOne(app, id, tagId, name) || changed
+    } finally {
+      ed.endUndoGroup('other')
     }
-    const name = S(a.name, '').trim()
-    if (name === '') return false
-    return app.ed.addTag(blockId, name)
+    return changed
   },
   'core.tags/remove': (a, app) => {
     const blockId = S(a.blockId, '')
     const tagId = S(a.tagId, '')
     if (blockId === '' || tagId === '') return false
     return app.ed.removeTag(blockId, tagId)
+  },
+  'core.tags/remove-many': (a, app) => {
+    const ids = targetIdsOf(a.targetIds)
+    const tagId = S(a.tagId, '')
+    if (ids.length === 0 || tagId === '') return false
+    const ed = app.ed
+    let changed = false
+    ed.beginUndoGroup()
+    try {
+      for (const id of ids) changed = app.ed.removeTag(id, tagId) || changed
+    } finally {
+      ed.endUndoGroup('other')
+    }
+    return changed
   },
   /** 重排归属序：只许换序（集合一致性判在编辑器里），顺序喂块标的借形/借色 */
   'core.tags/reorder': (a, app) => {

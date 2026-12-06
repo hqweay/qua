@@ -84,6 +84,7 @@ export const EN2 = {
   'ui.confirm.deleteTitle': 'Delete "{name}" ({where})?',
   'ui.confirm.deleteNamedTitle': 'Delete "{name}"?',
   'ui.confirm.deleteSheetTitle': 'Delete this block?',
+  'ui.confirm.deleteBlocksTitle': 'Delete {count} blocks?',
   'ui.confirm.deleteBlocks': '{count} blocks go with it.',
   'ui.confirm.deleteMembers': 'The tag will disappear from {count} blocks; restoring brings it back.',
   'ui.confirm.deleteDecls': '{count} field declarations will stop applying; restoring brings them back.',

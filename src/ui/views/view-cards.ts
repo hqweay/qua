@@ -136,6 +136,18 @@ export interface ViewCardsDeps {
   defBody?: (block: Block, into: HTMLElement) => (() => void) | void
   /** 语言徽章（活的：点它换语言，与岛内同一扇门） */
   codeLangMenu?: (blockId: string, anchor: DOMRect, trigger: HTMLElement) => void
+  /**
+   * **卡片选择**（查询/派生栏的批量目标集）；省略 ⇒ 不画勾选角标。
+   * 角标只在 hover/已选时显形；选中态读 id 集，跨重画活着。
+   */
+  selection?: {
+    has: (id: string) => boolean
+    pick: (id: string, extend: boolean, order: readonly string[]) => void
+    selectAll: (order: readonly string[]) => void
+    clear: () => void
+    allSelected: (order: readonly string[]) => boolean
+    someSelected: (order: readonly string[]) => boolean
+  }
 }
 
 /** 「未设置」这一列的内部键与分桶口径都住在 `grouping.ts`（表格的分组共用） */
@@ -312,6 +324,7 @@ export class ViewCards {
     this.root.replaceChildren()
     if (layout === 'columns') this.renderColumns(view)
     else this.renderGrid(view)
+    this.syncSelection()
   }
 
   /**
@@ -922,6 +935,46 @@ export class ViewCards {
   }
 
 
+  /** 卡片的选择序：记录自身的顺序（网格/列都从这一份来；Shift 连选按它走） */
+  private selectionOrder(): readonly string[] {
+    return this.deps.records().map((r) => r.block.id)
+  }
+
+  /**
+   * 卡角的选择框：只在 hover/已选时显形（与表格行同一判据——阅读是主任务）。
+   * 它自己吞掉按下与点击：卡的主点击是「打开那一块」，不该被一次选择顺带触发。
+   */
+  private selectionCheckbox(id: string): HTMLElement | null {
+    const sel = this.deps.selection
+    if (!sel) return null
+    const label = document.createElement('label')
+    label.className = 'vcard-sel'
+    const input = document.createElement('input')
+    input.type = 'checkbox'
+    input.checked = sel.has(id)
+    input.setAttribute('aria-label', t('ui.view.selectRow'))
+    input.dataset.tip = t('ui.view.selectRow')
+    input.addEventListener('pointerdown', (e) => e.stopPropagation())
+    input.addEventListener('click', (e) => {
+      e.stopPropagation()
+      sel.pick(id, e.shiftKey, this.selectionOrder())
+      this.syncSelection()
+    })
+    label.appendChild(input)
+    return label
+  }
+
+  /** 选择态变了：只改已渲染卡的勾选，不重画卡片 */
+  syncSelection(): void {
+    const sel = this.deps.selection
+    if (!sel) return
+    for (const card of this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')) {
+      const id = card.dataset.blockId ?? ''
+      const box = card.querySelector<HTMLInputElement>('.vcard-sel > input')
+      if (box) box.checked = sel.has(id)
+    }
+  }
+
   private card(r: ViewRecord, o: { draggable: boolean }): HTMLElement {
     return this.isGallery() ? this.galleryCard(r, o) : this.blockCard(r, o)
   }
@@ -936,6 +989,9 @@ export class ViewCards {
     const card = document.createElement('article')
     card.className = 'vcard vcard-gallery'
     card.dataset.blockId = r.block.id
+
+    const sel = this.selectionCheckbox(r.block.id)
+    if (sel) card.appendChild(sel)
 
     const view = this.deps.view()
     const cover = this.galleryCover(r, view?.cards?.gallery)
@@ -1011,7 +1067,7 @@ export class ViewCards {
      */
     card.addEventListener('click', (e) => {
       const target = e.target as HTMLElement | null
-      if (target?.closest('.vcard-grip')) return
+      if (target?.closest('.vcard-grip') || target?.closest('.vcard-sel')) return
       e.preventDefault()
       e.stopPropagation()
       this.deps.openBlock(r.block.id, openActionOf(e))
@@ -1076,6 +1132,9 @@ export class ViewCards {
     const card = document.createElement('article')
     card.className = 'vcard'
     card.dataset.blockId = r.block.id
+
+    const sel = this.selectionCheckbox(r.block.id)
+    if (sel) card.appendChild(sel)
 
     /**
      * **卡片的身体就是这一块**：行、身体、子块、块下属性行，全由正文那一份行渲染器画
@@ -1275,7 +1334,7 @@ export class ViewCards {
       const target = e.target as HTMLElement | null
       // 属性行 / 拖拽手柄不触发「打开这一块」；行内的**普通**点击是编辑（body 已吞），
       // 但带修饰键的行内点击是「打开」（⇧ 右槽／⌘ 新页签）——不能被 `.blk` 挡掉
-      if (target?.closest('.blk-props-line, .vcard-grip')) return
+      if (target?.closest('.blk-props-line, .vcard-grip, .vcard-sel')) return
       const mod = e.shiftKey || e.altKey || e.metaKey || e.ctrlKey
       if (!mod && target?.closest('.blk')) return
       this.deps.openBlock(r.block.id, openActionOf(e))

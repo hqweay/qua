@@ -86,6 +86,14 @@ export interface EditableBlockDeps {
   /** 获得焦点：装配层把「活动编辑器」切过来（键位走命令层，认的是它） */
   onFocus: (ed: BlockEditor) => void
   /**
+   * **块选区变了**（ids ＝ 当前可见行的整块选区；空数组＝没有块选区）。
+   *
+   * 与 `onChange` 分开：选区不是内容写，不该落盘/刷角标；消费者只拿它更新
+   * 这一面自己的选择态（查询视图的批量条）。光标每动一次都会回调，消费者自己
+   * 按集合判等去重。
+   */
+  onBlockSelection?: (ids: readonly string[]) => void
+  /**
    * 结构动作能在哪一层寻址（见 `ViewOpts.structuralScope`）。
    * 反链/查询结果/镜像的根是派生的，传 `'roots'`；正文不传。
    */
@@ -284,6 +292,18 @@ export class EditableBlock {
       },
       this.deps.rowBodies,
     )
+    /**
+     * 块选区的回声：`wire` 先把 `selChange` 接到角标/菜单上，这里在它之后**包一层**——
+     * 不能替换，否则正文那块「选区变了」的既有回声全丢。
+     */
+    if (this.deps.onBlockSelection) {
+      const prev = ed.events.selChange
+      const report = this.deps.onBlockSelection
+      ed.events.selChange = () => {
+        prev?.()
+        report(ed.bsel.blockSelectionIds())
+      }
+    }
     /**
      * **首帧在 `wire` 之前就画完了**（`BlockEditor` 构造函数末尾 `renderAll()`），
      * 而身体回调（图片/代码/露面）住在 `ed.events` 里 ⇒ 不补这一拍，岛里的图片块

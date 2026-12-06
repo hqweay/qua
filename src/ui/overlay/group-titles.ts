@@ -16,6 +16,10 @@ const GROUP_TITLES: Record<string, string> = {
   'block/6-delete': t('menu.group.delete'),
   // 多选菜单的删除组：与单块菜单同一条判据——危险动作压轴、带标题分节（复用同一个词典键）
   'blockSel/2-delete': t('menu.group.delete'),
+  // 查询/派生栏的选择条：值 / 复制 / 删除，与块选区菜单同一套分组名
+  'viewSel/1-value': t('menu.group.value'),
+  'viewSel/2-copy': t('menu.group.copy'),
+  'viewSel/3-delete': t('menu.group.delete'),
   'blockCopy/1': t('menu.group.copy'),
   'blockInsert/1': t('menu.group.insert'),
   'blockKind/1': t('menu.group.blockKind'),

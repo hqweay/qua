@@ -32,6 +32,7 @@ export const COMMANDS: CommandDecl[] = [
    * 确认按**这次删的连带代价**算（没代价不问）。
    */
   { name: 'core.block/delete', title: t('cmd.block.delete'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, keywords: ['delete', 'remove', 'page', 'tag', 'journal', 'day', 'trash', t('menu.kw.delete')], actsOn: 'block' },
+  { name: 'core.blocks/delete-many', title: t('cmd.editor.delete-selected-blocks'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { required: ['targetIds'], targetIds: { type: 'array' } }, hidden: true, keywords: ['delete', 'batch'] },
   { name: 'core.editor/insert-block', title: t('cmd.editor.insert-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { type: { type: 'string', enum: ['paragraph', 'divider', 'quote', 'code'] }, text: { type: 'string' }, lang: { type: 'string' }, variant: { type: 'string' }, reuseBlank: { type: 'boolean' } }, keywords: ['insert', 'new block'] },
   // 空行按「这一行已经是空块」复用，是斜杠入口的口径；显式「在上下新建块」传 reuseBlank:false，
   // 否则引述里的空首行按一下菜单只会把光标放回原处（用户读到的是按钮坏了）
@@ -56,6 +57,7 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.editor/outdent-selected-blocks', title: t('cmd.editor.outdent-selected-blocks'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), hidden: true },
   { name: 'core.editor/copy-selected-blocks', title: t('cmd.editor.copy-selected-blocks'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), hidden: true },
   { name: 'core.editor/copy-selected-block-refs', title: t('cmd.editor.copy-selected-block-refs'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), hidden: true },
+  { name: 'core.editor/copy-blocks', title: t('cmd.editor.copy-selected-blocks'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { required: ['targetIds'], targetIds: { type: 'array' }, mode: { type: 'string', enum: ['text', 'refs'] } }, hidden: true, keywords: ['copy', 'batch'] },
   { name: 'core.editor/copy-block', title: t('cmd.editor.copy-block'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, hidden: true, keywords: ['copy', 'ref'], actsOn: 'block' },
   { name: 'core.editor/copy-block-text', title: t('cmd.editor.copy-block-text'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, hidden: true, keywords: ['copy', 'text'], actsOn: 'block' },
   // 导出是**单向投影**：只读当前页，写剪贴板；不进撤销、不改库。
@@ -129,8 +131,10 @@ export const COMMANDS: CommandDecl[] = [
      `automation: true` ＝ 可以作为自动化步骤引用；args 里的 `required`／`ref`
      是步骤编辑器画表单的唯一来源（契约见 ports.ts 的 CommandDecl）。 */
   { name: 'core.tags/add', title: t('cmd.tags.add'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['blockId'], blockId: { type: 'string', ref: 'block' }, tagId: { type: 'string', ref: 'tag', description: 'tag id (preferred — ids do not drift)' }, name: { type: 'string', ref: 'tag', description: 'tag name; resolved or created (steps should store tagId instead)' } }, keywords: ['tag', t('menu.kw.tag')], hidden: true, automation: true },
+  { name: 'core.tags/add-many', title: t('cmd.tags.add'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['targetIds'], targetIds: { type: 'array' }, tagId: { type: 'string', ref: 'tag' }, name: { type: 'string', ref: 'tag' } }, hidden: true, keywords: ['tag', 'batch', t('menu.kw.tag')] },
   { name: 'core.tag/create', title: t('cmd.tag.create'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['name'], name: { type: 'string', ref: 'tag', description: 'tag name; reuse the address when it already exists' } }, keywords: ['tag', t('menu.kw.tag')], hidden: true },
   { name: 'core.tags/remove', title: t('cmd.tags.remove'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['blockId', 'tagId'], blockId: { type: 'string', ref: 'block' }, tagId: { type: 'string', ref: 'tag' } }, keywords: ['tag', t('menu.kw.tag'), 'remove'], hidden: true, automation: true },
+  { name: 'core.tags/remove-many', title: t('cmd.tags.remove'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['targetIds', 'tagId'], targetIds: { type: 'array' }, tagId: { type: 'string', ref: 'tag' } }, hidden: true, keywords: ['tag', 'batch', 'remove'] },
   /**
    * 重排一个块的归属序（`_tags` 数组序）。只许换序不许增删（集合必须一致）——
    * 顺序喂着块标的借形/借色取「第一个」，是用户可编辑的真实数据，不是打标先打的偶然。

@@ -22,12 +22,17 @@ export interface ViewGroupedDeps {
   /** **段头的值名解析**（ref 等值是块 id 的字段）：段头不露裸 id（判据见 grouping.ts） */
   valueLabel?: (propId: string, raw: unknown) => string | undefined
   /** 造一个装某组记录的段身（宿主决定用哪台渲染器） */
-  makeBody: (records: () => ViewRecord[]) => { root: HTMLElement; render(): void; dispose(): void }
+  makeBody: (records: () => ViewRecord[]) => {
+    root: HTMLElement
+    render(): void
+    dispose(): void
+    syncSelection?(): void
+  }
 }
 
 interface Slot {
   records: ViewRecord[]
-  body: { root: HTMLElement; render(): void; dispose(): void }
+  body: { root: HTMLElement; render(): void; dispose(): void; syncSelection?(): void }
   wrap: HTMLElement
   count: HTMLElement
 }
@@ -47,6 +52,11 @@ export class ViewGrouped {
   dispose(): void {
     for (const s of this.slots.values()) s.body.dispose()
     this.slots.clear()
+  }
+
+  /** 选择态变了：每段自己的表把 checkbox 对齐（段体可能是窗口化的，不能整段重画） */
+  syncSelection(): void {
+    for (const s of this.slots.values()) s.body.syncSelection?.()
   }
 
   render(): void {

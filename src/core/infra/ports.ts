@@ -278,6 +278,11 @@ export interface App {
    * @returns 真的删了
    */
   deleteBlock(id: string): boolean
+  /**
+   * **批量删除**：目标集在按下那一刻固化，祖先去重，一笔事务／一步撤销。
+   * 落点只在「当前打开的对象也被删」时换一次；确认按合计代价问一次。
+   */
+  deleteBlocks(ids: readonly string[]): boolean
   /** 复制一块（含子树，原子换新 id）到它自己后面；返回新块 id。 */
   duplicateBlock(id: string): string | null
   /**

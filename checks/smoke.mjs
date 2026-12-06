@@ -40467,6 +40467,116 @@ await check('T420 未核定零引用：点查看使用者不弹空列表，直�
   return '未核定零引用：点击只核定，不弹空列表，行直接露出彻底删除'
 })
 
+await check('T421 查询面板批量选择：表格全选/行选、批量菜单、卡片角标与大纲块选区共用一份选择态', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const qid = await page.evaluate(() => {
+    const p = window.__qua.pages()[0]
+    window.__qua.invoke('core.page/open', { pageId: p.id })
+    const before = new Set(window.__qua.allBlocks().map((b) => b.id))
+    window.__qua.invoke('core.query/create', {
+      name: '批量选择探针',
+      spec: { where: { any: [{ text: 'the' }] } },
+      parentId: p.id,
+    })
+    return window.__qua.allBlocks().find((b) => b.text === '批量选择探针' && !before.has(b.id))?.id ?? ''
+  })
+  assert(qid, '前置：查询块应建出来')
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), qid)
+  await page.waitForTimeout(450)
+  const qsel = `.queryview[data-view-owner="b:${qid}"]`
+  assert((await page.locator(qsel).count()) === 1, '前置：查询块应有一台 ViewHost')
+
+  await page.evaluate((id) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'table' }), qid)
+  await page.waitForTimeout(450)
+  const table = await page.evaluate((qsel) => {
+    const q = document.querySelector(qsel)
+    return {
+      sel: q?.querySelector('.tv')?.dataset.sel ?? '',
+      rows: q?.querySelectorAll('.tv-row').length ?? 0,
+      header: Boolean(q?.querySelector('.tv-sel-head input')),
+    }
+  }, qsel)
+  assert(table.sel === '1' && table.rows > 1 && table.header, `表格应有选择列与行：${JSON.stringify(table)}`)
+
+  await page.locator(`${qsel} .tv-sel-head input`).click()
+  await page.waitForTimeout(250)
+  const all = await page.evaluate((qsel) => {
+    const q = document.querySelector(qsel)
+    return {
+      bar: q?.querySelector('.queryview-selcount')?.textContent ?? '',
+      checked: [...q.querySelectorAll('.tv-row .tv-sel input')].filter((x) => x.checked).length,
+      head: q?.querySelector('.tv-sel-head input')?.checked ?? false,
+    }
+  }, qsel)
+  assert(all.bar.includes(String(table.rows)) && all.checked === table.rows && all.head, `全选应覆盖整张表：${JSON.stringify(all)}`)
+
+  await page.locator(`${qsel} .tv-row:nth-child(1) .tv-sel input`).click()
+  await page.waitForTimeout(250)
+  const partial = await page.evaluate((qsel) => {
+    const q = document.querySelector(qsel)
+    const head = q?.querySelector('.tv-sel-head input')
+    return {
+      bar: q?.querySelector('.queryview-selcount')?.textContent ?? '',
+      head: head?.checked ?? false,
+      indeterminate: head?.indeterminate ?? false,
+    }
+  }, qsel)
+  assert(partial.bar.includes(String(table.rows - 1)) && partial.indeterminate && !partial.head, `取消一项后表头三态应成立：${JSON.stringify(partial)}`)
+
+  await page.locator(`${qsel} .queryview-selops`).click()
+  await page.waitForTimeout(250)
+  const menu = await page.evaluate(() => [...document.querySelectorAll('.layer .layer-item')].map((e) => e.dataset.id ?? ''))
+  assert(
+    menu.includes('sel/tag-add') && menu.includes('sel/tag-remove') && menu.includes('sel/delete'),
+    `批量菜单应有值/删除：${JSON.stringify(menu)}`,
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+
+  await page.evaluate((id) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'cards' }), qid)
+  await page.waitForTimeout(450)
+  const cards = await page.evaluate((qsel) => {
+    const q = document.querySelector(qsel)
+    return {
+      cards: q?.querySelectorAll('.vcard').length ?? 0,
+      boxes: q?.querySelectorAll('.vcard-sel').length ?? 0,
+      all: Boolean(q && !q.querySelector('.queryview-selall')?.hidden),
+    }
+  }, qsel)
+  assert(cards.cards > 1 && cards.boxes === cards.cards && cards.all, `卡片应有角标与全选：${JSON.stringify(cards)}`)
+  await page.locator(`${qsel} .vcard:first-child`).hover()
+  await page.waitForTimeout(150)
+  await page.locator(`${qsel} .vcard:first-child .vcard-sel input`).click()
+  await page.waitForTimeout(250)
+  const cardSelected = await page.evaluate((qsel) => document.querySelector(`${qsel} .queryview-selcount`)?.textContent ?? '', qsel)
+  assert(cardSelected.includes('1'), `点卡角应选中一张：${cardSelected}`)
+
+  await page.locator(`${qsel} .qv-view-btn`).click()
+  await page.waitForTimeout(250)
+  await page.locator('.layer .layer-item[data-id="view//outline"]').click()
+  await page.waitForTimeout(450)
+  await page.locator(`${qsel} .queryview-editor .blk .tx`).first().click()
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  const outline = await page.evaluate((qsel) => {
+    const q = document.querySelector(qsel)
+    return {
+      bar: q?.querySelector('.queryview-selcount')?.textContent ?? '',
+      hidden: q?.querySelector('.queryview-selbar')?.hidden ?? true,
+    }
+  }, qsel)
+  assert(!outline.hidden && outline.bar.includes('1'), `大纲块选区应推给批量条：${JSON.stringify(outline)}`)
+
+  await page.evaluate((id) => {
+    window.__qua.invoke('core.blocks/delete-many', { targetIds: [id] })
+    window.__qua.invoke('core.trash/purge', { ids: id })
+  }, qid)
+  await page.waitForTimeout(300)
+  await ctx.close()
+  return `表格全选 ${table.rows} 行 · 取消一项表头三态 · 批量菜单 · 卡片角标 · 大纲块选区`
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

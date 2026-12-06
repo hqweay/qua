@@ -103,6 +103,29 @@ function stub(
       roots: () => live,
       pages: () => pages,
       parentOf: (id: string) => opts.parent?.(id),
+      pathOf: (id: string) => {
+        const walk = (list: readonly Block[], path: Block[]): Block[] | null => {
+          for (const b of list) {
+            const next = [...path, b]
+            if (b.id === id) return next
+            const hit = walk(b.children, next)
+            if (hit) return hit
+          }
+          return null
+        }
+        return walk(live, []) ?? []
+      },
+    },
+    run: (fn: (tx: unknown) => unknown) => {
+      log.push('run')
+      const tx = {
+        remove: (id: string) => {
+          log.push(`txRemove:${id}`)
+          live = live.filter((b) => b.id !== id)
+          pages = pages.filter((b) => b.id !== id)
+        },
+      }
+      return { ops: [], result: fn(tx) }
     },
     spliceOut: () => {
       log.push('splice')
@@ -265,6 +288,49 @@ test('一天的最后一块：拒绝并说一句（删了写入漏斗会当场�
   day2.children.push(second, other)
   const s2 = stub([day2], { daySoleBlock: (id) => id === other.id })
   assert.equal(deleteCommands(s2.deps, landing(s2)).deleteBlock(second.id), true)
+})
+
+test('批量删除：祖先去重、一笔事务、一次确认', () => {
+  const p = withKids(page('大页'), 2)
+  const leaf = mkBlock('叶子')
+  const s = stub([p, leaf])
+  const cmds = deleteCommands(s.deps, landing(s))
+  assert.equal(cmds.deleteBlocks([p.id, p.children[0]!.id, leaf.id]), true)
+  assert.equal(s.log.filter((x) => x === 'run').length, 1, '整批只开一笔事务')
+  assert.ok(s.log.includes(`txRemove:${p.id}`), `父块真删：${JSON.stringify(s.log)}`)
+  assert.ok(!s.log.includes(`txRemove:${p.children[0]!.id}`), '祖先已删，子块不再重复删')
+  assert.ok(s.log.includes(`txRemove:${leaf.id}`), `同级叶子也删：${JSON.stringify(s.log)}`)
+  assert.equal(s.log.filter((x) => x === 'confirm').length, 1, '一次批量只问一次')
+})
+
+test('批量删除：今天跳过、其余照删（拒绝说得出口）', () => {
+  const today = mkBlock('', { props: { _date: todayISO() } })
+  const past = mkBlock('', { props: { _date: '2020-01-02' } })
+  const s = stub([today, past])
+  const cmds = deleteCommands(s.deps, landing(s))
+  assert.equal(cmds.deleteBlocks([today.id, past.id]), true)
+  assert.ok(!s.log.includes(`txRemove:${today.id}`), `今天不删：${JSON.stringify(s.log)}`)
+  assert.ok(s.log.includes(`txRemove:${past.id}`), `过去的天照删：${JSON.stringify(s.log)}`)
+  assert.ok(s.log.some((x) => x.startsWith('toast:')), '拒绝今天要给一句实话')
+})
+
+test('批量删除：删掉当前打开的对象 ⇒ 只换一次落点', () => {
+  const a = page('A')
+  const b = page('B')
+  const s = stub([a, b], { pages: [a, b], activeId: a.id, roots: [a.id] })
+  const cmds = deleteCommands(s.deps, landing(s))
+  assert.equal(cmds.deleteBlocks([a.id, b.id]), true)
+  const landings = s.log.filter((x) => x.startsWith('active:') || x === 'today' || x.startsWith('parent:'))
+  assert.equal(landings.length, 1, `一次批量只换一次落点：${JSON.stringify(s.log)}`)
+  assert.ok(s.log.includes('today'), `没有页可落就回今日：${JSON.stringify(s.log)}`)
+})
+
+test('批量删除：空集与全不存在 ⇒ false（不留下空事务）', () => {
+  const s = stub([mkBlock('在')])
+  const cmds = deleteCommands(s.deps, landing(s))
+  assert.equal(cmds.deleteBlocks([]), false)
+  assert.equal(cmds.deleteBlocks(['missing']), false)
+  assert.ok(!s.log.includes('run'), '没有目标就不许开事务')
 })
 
 test('journalId 是确定性派生的：删除后复活靠它认同一块（这里只钉住「同一天同一个 id」）', () => {
