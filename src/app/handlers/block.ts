@@ -16,14 +16,23 @@ import { curBlock, S, targetBlock, targetIdsOf } from './shared.ts'
 
 /**
  * 块复制的多味载体（引用意图）：正文味给外部应用，HTML 载荷给本应用
- * （软内 ⌘V 贴成引用）。`text` 缺省时按 id 现取块正文。
- * 确认不弹话：被抄的行抖一下（`confirmGrab`，reduced-motion 退回提示）；
- * 「抓的是这一块」一族共用这条通道，写入失败的警告照弹。
+ * （软内 ⌘V 贴成引用）。
+ *
+ * 正文与序列化都交给门面（`copyBlocksMarkdown`）：它先按 `needsDoc` 把子树补读全，
+ * 再用导出的那个 Markdown 序列化器——同步读会静默少一截子树，那是复制不能接受的。
+ * 引用味的 id 落**源**（露面复制不拿镜子自己当目标）。
+ * 确认不弹话：被抄的行抖一下（`confirmGrab`，reduced-motion 退回提示）。
  */
-const copyRefs = (app: App, ids: readonly string[], text?: string): void => {
+const copyRefs = (app: App, ids: readonly string[], opts?: { move?: boolean; anchor?: string; plain?: boolean }): void => {
   const refs = ids.map((id) => copySourceIdOf(app.ed.store.find(id))).filter((id) => id !== '')
-  const body = text ?? refs.map((id) => app.ed.clip.plainTextOf(id)).filter(Boolean).join('\n')
-  app.copyFlavors({ text: body, html: buildCopyHtml(body, { ids: refs }), clip: { ids: refs } }, null)
+  if (opts?.plain || refs.length === 0) {
+    app.copyBlocksMarkdown(ids)
+    return
+  }
+  app.copyBlocksMarkdown(ids, {
+    refs: { ids: refs, ...(opts?.move ? { move: true } : {}), ...(opts?.anchor ? { anchor: opts.anchor } : {}) },
+    label: null,
+  })
   app.confirmGrab([...ids], t('ui.toast.blockRefCopied'))
 }
 /** 岛首行的源块是岛自己的根：向上越界的对象是这次露面，不是源树里不存在的上一行 */

@@ -12,14 +12,27 @@ import {
   setBlockType,
   textRuns,
 } from '../src/core/index.ts'
-import { copySourceIdOf, copyTextOfBlock, outlineRootsOf } from '../src/view/editor/copy-text.ts'
+import { copySourceIdOf, outlineRootsOf } from '../src/view/editor/copy-text.ts'
 import { markdownOutlineOfRoots } from '../src/core/index.ts'
+
+const findOf = (blocks: readonly Block[]) => (id: string) => blocks.find((b) => b.id === id)
+
+/** 一份块序列 → 大纲 Markdown（与产品路径同两步：挑根 → 序列化） */
+const outlineOf = (
+  ids: readonly string[],
+  find: (id: string) => Block | undefined,
+  parentOf: (id: string) => string | null | undefined,
+): string => {
+  const roots = outlineRootsOf(ids, find, parentOf)
+  return roots.length === 0 ? '' : markdownOutlineOfRoots(roots, { find })
+}
+
 
 test('代码块复制得到标题与代码，不再二选一', () => {
   const b = mkBlock('代码题')
   setBlockType(b, CODE_TYPE)
   b.props = { ...b.props, [CODE_TEXT_PROP]: 'const x = 1' }
-  assert.equal(copyTextOfBlock(b, () => undefined), '代码题\nconst x = 1')
+  assert.equal(outlineOf([b.id], findOf([b]), () => undefined), '- 代码题\n  ```\n  const x = 1\n  ```')
 })
 
 test('露面复制指向源 id，文本不冒充源正文', () => {
@@ -27,16 +40,16 @@ test('露面复制指向源 id，文本不冒充源正文', () => {
   src.content = textRuns('源标题')
   const host = mkBlock('')
   host.props = { ...host.props, [EMBED_PROP]: { block: src.id, view: '' } }
-  const find = (id: string) => (id === src.id ? src : undefined)
+  const find = findOf([host, src])
   assert.equal(copySourceIdOf(host), src.id)
-  assert.match(copyTextOfBlock(host, find), /露面引用.*源标题/)
-  assert.notEqual(copyTextOfBlock(host, find), '源标题')
+  assert.match(outlineOf([host.id], find, () => undefined), /\[源标题\]\(qua:\/\/block\//)
+  assert.notEqual(outlineOf([host.id], find, () => undefined), '源标题')
 })
 
 test('普通块仍复制正文', () => {
   const b = mkBlock('')
   b.content = textRuns('一行字')
-  assert.equal(copyTextOfBlock(b, () => undefined), '一行字')
+  assert.equal(outlineOf([b.id], findOf([b]), () => undefined), '- 一行字')
 })
 
 test('正文里的行内原子不会被复制丢掉：引用、链接、图片都在', () => {
@@ -45,8 +58,8 @@ test('正文里的行内原子不会被复制丢掉：引用、链接、图片�
     { t: 'ref', id: 'run-1', to: target.id },
     ...textRuns('一下'),
   ])
-  const find = (id: string) => (id === target.id ? target : undefined)
-  assert.equal(copyTextOfBlock(host, find), '同步一下')
+  const find = findOf([host, target])
+  assert.equal(outlineOf([host.id], find, () => undefined), '- 同步一下')
 
   // 链接与图片是同一条判据下的另外两种原子：复制读显示文本/文件名快照
   const mixed = mkBlock([
@@ -55,7 +68,10 @@ test('正文里的行内原子不会被复制丢掉：引用、链接、图片�
     ...textRuns(' '),
     { t: 'asset', id: 'run-3', asset: 'abc123', label: '截图.png' },
   ])
-  assert.equal(copyTextOfBlock(mixed, () => undefined), '看图 文档 截图.png')
+  assert.equal(
+    outlineOf([mixed.id], findOf([mixed]), () => undefined),
+    '- 看图 [文档](<https://example.com>) ![截图.png](qua-asset://abc123)',
+  )
 })
 
 test('悬空引用回落到插入时的名字快照，不静默丢失', () => {
@@ -63,7 +79,7 @@ test('悬空引用回落到插入时的名字快照，不静默丢失', () => {
     { t: 'ref', id: 'run-4', to: 'gone', label: '被删的页' },
     ...textRuns('一下'),
   ])
-  assert.equal(copyTextOfBlock(host, () => undefined), '被删的页一下')
+  assert.equal(outlineOf([host.id], findOf([host]), () => undefined), '- 被删的页一下')
 })
 
 /* ------------------------------------------------- 大纲 Markdown（多块） */
@@ -92,15 +108,6 @@ const tree = (): { root: Block; find: (id: string) => Block | undefined; parentO
     find: (id) => byId.get(id),
     parentOf: (id) => parent.get(id),
   }
-}
-
-const outlineOf = (
-  ids: readonly string[],
-  find: (id: string) => Block | undefined,
-  parentOf: (id: string) => string | null | undefined,
-): string => {
-  const roots = outlineRootsOf(ids, find, parentOf)
-  return roots.length === 0 ? '' : markdownOutlineOfRoots(roots, { find })
 }
 
 test('大纲复制是 Markdown：bullet ＋ 两格嵌套，子树随块', () => {

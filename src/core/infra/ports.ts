@@ -1134,6 +1134,19 @@ export interface App {
   /** 取一份纯形状的诊断报告并写进剪贴板（用户手动贴进 Issue/QQ/微信） */
   copyDiagnostics(): void
   /**
+   * **把一组块读成 Markdown 并写进剪贴板**（复制块正文／批量复制共用）。
+   *
+   * 异步在门面里收尾：工作集模式下这些块可能只装了根行（`childrenKnown` 为假），
+   * 同步读会静默少一截子树。判据与打开页面同一条（`needsDoc`），补读完再序列化——
+   * 序列化器就是导出用的那一个，所以复制与导出的内容逐行同源。
+   *
+   * `html`／`clip` 只给「复制为引用」那一档；不给就是纯正文味。
+   */
+  copyBlocksMarkdown(
+    ids: readonly string[],
+    opts?: { refs?: { ids: readonly string[]; move?: boolean; anchor?: string }; label?: string | null },
+  ): void
+  /**
    * **把一块（通常是一页）读成 Markdown 并写进剪贴板**。
    *
    * 异步在门面里收尾：工作集模式要先按需把子树读全，纯函数才看得到完整层级；

@@ -736,12 +736,18 @@ function ensureDocsLoaded(ids: readonly string[], then: () => void): void {
 }
 
 /**
- * **导出前的子树装载**：工作集模式下按层把子树读全，纯函数才看得到完整层级。
+ * **按层把子树读全**（工作集模式）：纯函数（导出、复制）才看得到完整层级。
+ *
  * 判据与打开入口同一条（`needsDoc` 看的是「块在不在 ＋ children 知不知道」），
- * 不能用 `children.length === 0` 猜「真叶子」。
+ * 不能用 `children.length === 0` 猜「真叶子」——那会让真叶子被反复补读，
+ * 也会让「装了裸块」这种半装状态被当成装完。
+ *
+ * 传多根是同一个遍历：批量复制一次要读的可能是若干棵互不相连的树。
+ * 返回的顺序与传入一致（读不到的跳过），交出去之前按 id 再取一次当前对象——
+ * 装载会替换块对象。
  */
-async function loadSubtreeForExport(id: string): Promise<Block | null> {
-  const pending = [id]
+async function loadSubtreesForExport(ids: readonly string[]): Promise<Block[]> {
+  const pending = [...ids]
   while (pending.length > 0) {
     const cur = pending.pop()!
     if (kb.needsDoc(cur)) {
@@ -752,9 +758,9 @@ async function loadSubtreeForExport(id: string): Promise<Block | null> {
     if (!b || isDeleted(b)) continue
     for (const child of b.children) if (!isDeleted(child)) pending.push(child.id)
   }
-  // 装载可能替换了块对象；交出去之前按 id 再取一次当前那一份。
-  return kb.get(id) ?? null
+  return ids.map((id) => kb.get(id)).filter((b): b is Block => b !== undefined)
 }
+
 
 /**
  * 装载主体：首窗落地即 `onFirst`，余下窗口读完后投影并重画。
@@ -3889,8 +3895,8 @@ const app: App = {
     )
   },
   copyMarkdown: (id, format) => {
-    void loadSubtreeForExport(id)
-      .then((root) => {
+    void loadSubtreesForExport([id])
+      .then(([root]) => {
         if (!root) {
           app.toast(t('err.exportNoPage'), 'warn')
           return
