@@ -42,6 +42,13 @@
   background: var(--ui-accent-soft);
   color: var(--ui-text);
 }
+/* 相邻格之间的路径关系；一个共享 class，中心面包屑与块上下文同一套。 */
+.crumb-sep {
+  flex: 0 0 auto;
+  color: var(--ui-text-tertiary);
+  opacity: var(--ui-quiet);
+  user-select: none;
+}
 /* ---------------------------------------------------------- 顶栏里的漏斗
    按钮在顶栏；面板是锚定弹层（`Layers`），不再占正文的几何。
    这里只管按钮自己的状态。 */

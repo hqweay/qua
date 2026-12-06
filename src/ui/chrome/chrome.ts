@@ -135,7 +135,19 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
       return
     }
     trailEl.hidden = false
-    for (const b of trail) trailEl.appendChild(mkCrumb(b, find))
+    for (const [i, b] of trail.entries()) {
+      // 分隔符只在**相邻两格之间**：它是路径关系，不是可删的装饰。
+      if (i > 0) trailEl.appendChild(mkSep())
+      trailEl.appendChild(mkCrumb(b, find))
+    }
+  }
+
+  function mkSep(): HTMLElement {
+    const s = document.createElement('span')
+    s.className = 'crumb-sep'
+    s.setAttribute('aria-hidden', 'true')
+    s.textContent = '›'
+    return s
   }
 
   /** 面包屑一格：**可点**（点它＝聚焦到那个祖先 ⇒ 退回） */

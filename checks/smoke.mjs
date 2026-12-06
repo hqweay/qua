@@ -26228,7 +26228,8 @@ await check('T234 ⌘P 浮层「展开为面板」⇒ 中心搜索 tab：词带�
     return {
       rowBorder: row ? getComputedStyle(row).borderTopWidth : '',
       clamp: text ? getComputedStyle(text).webkitLineClamp : '',
-      sep: document.querySelector('#center-surface .blk-context-sep') === null,
+      crumbs: document.querySelectorAll('#center-surface .search-face-preview .blk-context-cell').length,
+      sep: document.querySelector('#center-surface .search-face-preview .blk-context .crumb-sep')?.textContent ?? '',
       crumb: crumb
         ? {
             shared: crumb.classList.contains('crumb'),
@@ -26239,14 +26240,17 @@ await check('T234 ⌘P 浮层「展开为面板」⇒ 中心搜索 tab：词带�
     }
   })
   assert(
-    panelChrome.rowBorder === '0px' && panelChrome.clamp === '2' && panelChrome.sep,
-    `搜索列表应为平铺两行片段、面包屑无分隔符：${JSON.stringify(panelChrome)}`,
+    panelChrome.rowBorder === '0px' && panelChrome.clamp === '2',
+    `搜索列表应为平铺两行片段、面包屑沿用相邻分隔符：${JSON.stringify(panelChrome)}`,
   )
   if (panelChrome.crumb) {
     assert(
       panelChrome.crumb.shared && panelChrome.crumb.border === '0px' && panelChrome.crumb.padding === '2px 4px',
       `中心搜索预览的路径格要与普通面包屑同一把尺：${JSON.stringify(panelChrome.crumb)}`,
     )
+  }
+  if (panelChrome.crumbs > 1) {
+    assert(panelChrome.sep === '›', `相邻路径格之间要有共享的 crumb-sep：${JSON.stringify(panelChrome)}`)
   }
 
   /**
