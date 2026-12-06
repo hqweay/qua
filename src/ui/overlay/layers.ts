@@ -1517,6 +1517,16 @@ export class Layers {
   }
 
   /**
+   * 当前信息浮层是不是**宿主面**（住着真编辑器的工作面，如搜索浮层）。
+   *
+   * 判据与 `openMenu`／`openDrawer` 的 `overHost` 同一条：宿主面里开出的面住它上面，
+   * 不能把宿主拆掉。打开稳定管理面（属性抽屉）时据此让出宿主，只撤瞬态浮层。
+   */
+  popoverHostsMenus(): boolean {
+    return this.popEl !== null && this.popHostsMenus
+  }
+
+  /**
    * 这个节点是不是在当前信息气泡里（点气泡内的按钮不该被「点外面关闭」吞掉）
    */
   popoverContains(node: Node | null): boolean {

@@ -10,6 +10,7 @@ const GROUP_TITLES: Record<string, string> = {
   'block/1-basic': t('menu.group.basic'),
   'block/2-structure': t('menu.group.structure'),
   'block/3-role': t('menu.group.identity'),
+  'block/4-inline': t('menu.group.inline'),
 
   'block/0-belongs': t('menu.group.belongs'),
   'block/5-view': t('menu.group.viewNav'),

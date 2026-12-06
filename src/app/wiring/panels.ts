@@ -1235,8 +1235,9 @@ export function setupPanels(deps: PanelsDeps) {
     drawerBodyEl = null
     drawerPropsPane = null
     drawerViewPane = null
-    // 稳定管理面打开时，先撤掉瞬态的视图浮层：两份面板同时改同一个 owner 会互相盖住
-    layers.closePopover()
+    // 稳定管理面打开时，先撤掉瞬态的视图浮层：两份面板同时改同一个 owner 会互相盖住。
+    // 宿主面（搜索浮层这类常驻工作面）不撤——抽屉是住在它上面做事，拆掉宿主等于点了没反应。
+    if (!layers.popoverHostsMenus()) layers.closePopover()
     layers.openDrawer(
       blockLabel(b, (id) => kb.get(id)),
       (host) => {

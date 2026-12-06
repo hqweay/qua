@@ -20964,9 +20964,13 @@ await check('B1 条件树就地展开在抬头下一格；折叠后只剩一条 
   const open = await page.evaluate(() => {
     const root = document.querySelector('.queryview')
     const tree = root?.querySelector('.queryview-tree')
+    // 抬头与树之间只许夹着**隐藏的槽**（批量选择条平时 `hidden`）：
+    // 「贴抬头下一格」讲的是可见顺序，不是 `previousElementSibling` 恰好是谁。
+    let prev = tree?.previousElementSibling ?? null
+    while (prev instanceof HTMLElement && prev.hidden) prev = prev.previousElementSibling
     return {
       treeVisible: Boolean(tree) && tree?.hidden === false,
-      directlyUnderHead: tree?.previousElementSibling?.classList.contains('queryview-head') ?? false,
+      directlyUnderHead: prev?.classList.contains('queryview-head') ?? false,
       groups: root?.querySelectorAll('.queryview-tree .qt-group').length ?? 0,
       popover: Boolean(document.querySelector('.popover')),
       chipsHidden: root?.querySelector('.queryview-filters')?.hidden ?? null,
@@ -40363,9 +40367,9 @@ await check('T417 目录过滤框按名字新建四面身份块：提示可见�
   assert((await createRow.count()) === 1 && (await createRow.textContent()).includes(pageName), '页面无同名项应给新建行')
   await filter.press('Enter')
   await page.waitForTimeout(400)
-  const madePage = await page.evaluate((name) => ({
+  const madePage = await page.evaluate(() => ({
     pages: window.__qua.pages().map((p) => p.title),
-  }), pageName)
+  }))
   assert(madePage.pages.includes(pageName) && (await rowsNow()).includes(pageName), `新页应建出并出现在目录：${JSON.stringify(madePage)}`)
   await page.locator('#dock-left .belongs-filter').fill(pageName)
   await page.waitForTimeout(200)
@@ -40920,7 +40924,7 @@ await check('T422 批量属性：级联菜单不销毁一级；设置/清除各�
     return { pageId: p.id, blocks, propId, qid, label }
   })
   assert(setup?.qid && setup.propId && setup.blocks.every(Boolean), `前置：查询与文本属性应建出来：${JSON.stringify(setup)}`)
-  const { pageId, blocks, propId, qid, label } = setup
+  const { pageId, blocks, propId, qid } = setup
   await page.waitForTimeout(450)
   const qsel = `.queryview[data-view-owner="b:${qid}"]`
   assert((await page.locator(qsel).count()) === 1, '前置：查询块应有一台 ViewHost')
@@ -41063,7 +41067,6 @@ await check('T423 派生成员大纲：行首 checkbox/抬头三态/批量属性
     await page.waitForTimeout(450)
   }
   const headSel = await page.evaluate(() => {
-    const q = window.__qua
     const boxes = [...document.querySelectorAll('.mount-editor .blk-sel')].length
     const rows = [...document.querySelectorAll('.mount-editor .blk[data-block-id]')].length
     const all = document.querySelector('.mount-derived-head .queryview-selall')
@@ -41182,48 +41185,10 @@ await check('T425 搜索书签：点图标直接保存、搜索框下 chip 切�
 
 await check('T426 搜索失败不冒充空结果：报错在搜索框下、结果列表为空', async () => {
   const { ctx, page } = await freshPage(browser, base)
-  const out = await page.evaluate(async () => {
-    const { SearchFace } = await import('/src/ui/search/search-face.ts')
-    const host = document.createElement('div')
-    document.body.append(host)
-    const noop = () => {}
-    const face = new SearchFace({
-      kb: { resolveAlias: () => undefined },
-      store: { subscribe: () => noop },
-      write: (fn) => fn?.(),
-      wire: noop,
-      onFocus: noop,
-      onDispose: noop,
-      onChange: noop,
-      query: () => Promise.reject(new Error('forced search failure')),
-      describe: () => null,
-      openBlock: noop,
-      promote: () => '',
-      createPage: noop,
-      copyRef: noop,
-      recents: () => [],
-      savedSearches: () => [],
-      saveSearch: noop,
-      removeSearch: noop,
-      clearSearches: noop,
-      toast: noop,
-      compact: true,
-    })
-    host.append(face.root)
-    face.setTerm('bad')
-    await new Promise((resolve) => setTimeout(resolve, 30))
-    const error = host.querySelector('.search-face-error')
-    const list = host.querySelector('.search-face-list')
-    const result = {
-      errorVisible: error instanceof HTMLElement && !error.hidden,
-      errorText: error?.textContent ?? '',
-      listText: list?.textContent ?? '',
-      listHasNote: Boolean(list?.querySelector('.search-face-note')),
-    }
-    face.dispose()
-    host.remove()
-    return result
-  })
+  // 走装配层给的失败态自检（见 `probeSearchFailure`）：构建产物的冒烟伺服 dist，
+  // 不能现 import `/src/...`；这里验的仍是组件在同一份真实依赖下的读数。
+  const out = await page.evaluate(() => window.__qua.searchFaceFailure())
+  assert(out, '前置：测试面应挂出搜索失败态自检')
   assert(out.errorVisible && out.errorText.trim() !== '', `搜索失败应有独立报错条：${JSON.stringify(out)}`)
   assert(out.listText.trim() === '' && !out.listHasNote, `搜索失败不该在结果列表冒充空结果：${JSON.stringify(out)}`)
   await ctx.close()

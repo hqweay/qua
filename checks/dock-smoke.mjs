@@ -582,7 +582,8 @@ await check('A18g 滚动条出现不改变槽的内容宽度与列数（常驻�
    * 那条沟恒为 0，断言会恒真（假绿）。所以这里自己起一只剥掉该开关的浏览器。
    */
   const sbBrowser = await launch({ ignoreDefaultArgs: ['--hide-scrollbars'] })
-  const { ctx, page } = await freshPage(sbBrowser, base, { viewport: { width: 1440, height: 900 } })
+  // 视口够高 ⇒ 默认演示盘（快捷排＋收纳盘＋库／日历／归属树）不溢出：这是「滚动条没出现」那一面
+  const { ctx, page } = await freshPage(sbBrowser, base, { viewport: { width: 1440, height: 1200 } })
   await page.evaluate(() => window.__qua.quiet(true))
   await page.evaluate(() => document.getElementById('app').style.setProperty('--dock-left-w', '236px'))
   await page.waitForTimeout(200)

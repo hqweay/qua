@@ -301,6 +301,44 @@ async function cycleSearchFace(
   }
 }
 
+/**
+ * **自检专用**：用一份会失败的查询造一台紧凑搜索面，验「失败是状态、不是空结果」。
+ *
+ * 为什么住在诊断面而不是冒烟里现 import 组件：构建产物的冒烟伺服的是 `dist/`，
+ * `import('/src/ui/search/search-face.ts')` 在产物里根本没有这个模块。测试关心的是
+ * 「查询失败时这一面怎么读」，那是组件行为，不该由冒烟自己重装一份依赖表——那既会漂，
+ * 也测不到装配层真正给的那组依赖。
+ */
+async function probeSearchFailure(build: () => SearchFaceDeps): Promise<{
+  errorVisible: boolean
+  errorText: string
+  listText: string
+  listHasNote: boolean
+}> {
+  const host = document.createElement('div')
+  host.hidden = true
+  document.body.appendChild(host)
+  const face = new SearchFace({
+    ...build(),
+    query: () => Promise.reject(new Error('forced search failure')),
+    compact: true,
+  })
+  face.mount(host)
+  face.setTerm('bad')
+  await new Promise((r) => window.setTimeout(r, 60))
+  const error = host.querySelector('.search-face-error')
+  const list = host.querySelector('.search-face-list')
+  const out = {
+    errorVisible: error instanceof HTMLElement && !error.hidden,
+    errorText: error?.textContent ?? '',
+    listText: list?.textContent ?? '',
+    listHasNote: Boolean(list?.querySelector('.search-face-note')),
+  }
+  face.dispose()
+  host.remove()
+  return out
+}
+
 
 /** 诊断面的两个派生枚举：格式段（投影坐标）与原子 run（plain 坐标；**整片森林**，与旧库级数组同口径） */
 function markSegments(ed: BlockEditor): { type: string; blockId: string; start: number; end: number }[] {
@@ -956,6 +994,12 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
       const compact = await cycleSearchFace(build, true, term)
       const tab = await cycleSearchFace(build, false, term)
       return { compact, tab }
+    },
+    /** 搜索面失败态自检：报错在框下、结果列表不冒充空结果（见 `probeSearchFailure`） */
+    searchFaceFailure: async () => {
+      const build = deps.searchFaceDeps
+      if (!build) return null
+      return probeSearchFailure(build)
     },
     __registry: registry,
     __layers: layers,
