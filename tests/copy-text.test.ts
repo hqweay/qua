@@ -37,3 +37,30 @@ test('普通块仍复制正文', () => {
   b.content = textRuns('一行字')
   assert.equal(copyTextOfBlock(b, () => undefined), '一行字')
 })
+
+test('正文里的行内原子不会被复制丢掉：引用、链接、图片都在', () => {
+  const target = mkBlock('同步')
+  const host = mkBlock([
+    { t: 'ref', id: 'run-1', to: target.id },
+    ...textRuns('一下'),
+  ])
+  const find = (id: string) => (id === target.id ? target : undefined)
+  assert.equal(copyTextOfBlock(host, find), '同步一下')
+
+  // 链接与图片是同一条判据下的另外两种原子：复制读显示文本/文件名快照
+  const mixed = mkBlock([
+    ...textRuns('看图 '),
+    { t: 'link', id: 'run-2', v: '文档', url: 'https://example.com' },
+    ...textRuns(' '),
+    { t: 'asset', id: 'run-3', asset: 'abc123', label: '截图.png' },
+  ])
+  assert.equal(copyTextOfBlock(mixed, () => undefined), '看图 文档 截图.png')
+})
+
+test('悬空引用回落到插入时的名字快照，不静默丢失', () => {
+  const host = mkBlock([
+    { t: 'ref', id: 'run-4', to: 'gone', label: '被删的页' },
+    ...textRuns('一下'),
+  ])
+  assert.equal(copyTextOfBlock(host, () => undefined), '被删的页一下')
+})
