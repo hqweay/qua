@@ -105,9 +105,19 @@ export function batchRunGuards(def: AutomationDef | null): AutomationGuards {
   if (!def) return { ok: false, reason: 'noManual' }
   if (!def.enabled) return { ok: false, reason: 'disabled' }
   if (!def.triggers.some((tr) => tr === 'manual')) return { ok: false, reason: 'noManual' }
-  if (!def.branches.some((b) => b.when !== undefined)) return { ok: false, reason: 'needWhen' }
+  if (targetWhens(def).length === 0) return { ok: false, reason: 'needWhen' }
   if (def.branches.every((b) => b.steps.length === 0)) return { ok: false, reason: 'noSteps' }
   return { ok: true }
+}
+
+/**
+ * 批量目标的条件（分支书写顺序）：选择器的候选与批量运行的目标集共用这一份，
+ * 两处各自从定义里挑 `when` 会漏掉「新增分支时只改了一处」。
+ */
+export function targetWhens(def: AutomationDef): QueryNode[] {
+  const out: QueryNode[] = []
+  for (const b of def.branches) if (b.when !== undefined) out.push(b.when)
+  return out
 }
 
 /**

@@ -26,6 +26,11 @@ const GROUP_TITLES: Record<string, string> = {
   'sel/2-ref': t('menu.group.ref'),
   'pick/1': t('menu.group.pickPage'),
   'pick/2': t('menu.group.pickTag'),
+  // 自动化运行选择器：命中集与「任意块」搜索是两组不同的结果来源
+  'pick/1-match': t('menu.group.matched'),
+  'pick/1-identity': t('menu.group.pickPage'),
+  'pick/2-named': t('menu.group.block'),
+  'pick/3-text': t('menu.group.textHit'),
   // 块选择器的两组：分组 id 不是用户语言，别把 `ref/1-page` 露到浮层里
   'ref/1-page': t('menu.group.pickPage'),
   'ref/2-block': t('menu.group.block'),

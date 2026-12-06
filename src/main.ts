@@ -12,6 +12,7 @@ document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
 import './styles.css'
 import { assetOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasLiveChildren, isJournal, journalId, locate, mkBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { readAutomation, automationName } from './core/automation/automation.ts'
+import { matchesAutomationWhen, targetWhens } from './core/automation/run.ts'
 import { plainText } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
@@ -152,10 +153,11 @@ import { rebuildDerivedTables } from './app/boot/derived-rebuild.ts'
 import { DERIVED_PATH_VERSION } from './core/identity/library.ts'
 import { ensureDerivedLoaded } from './app/boot/derived-load.ts'
 import { loadCandidateWindow as loadCandidateWindowOf } from './app/boot/query-load.ts'
+import { loadAutomationTargetBlocks, loadAutomationTargets } from './app/boot/automation-targets.ts'
 import type { CandidateLoadStep, CandidateWindowRequest } from './core/storage/library-client.ts'
 import { rebuildFtsStreaming } from './app/boot/fts-rebuild.ts'
 import { FTS_TOKENIZER_VERSION } from './core/search/tokenizer.ts'
-import type { QueryContext, QuerySpec } from './core/query/query.ts'
+import type { QueryContext, QueryNode, QuerySpec } from './core/query/query.ts'
 import type { LoadedWorkspace } from './core/storage/index.ts'
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T
@@ -3118,6 +3120,18 @@ const viewMenus = setupViewMenus({
   blockName,
 })
 
+/**
+ * 自动化目标解析的依赖（与选择器/开跑共用一份）：判定走单块 matcher，
+ * 整库模式走 `query`。只在装配层拼一次，两个入口不各拼一份。
+ */
+const automationTargetDeps = (automationId: string) => ({
+  client: libraryClient,
+  workset,
+  store: blocks,
+  matches: (when: QueryNode, b: Block) => matchesAutomationWhen(kb, when, b),
+  query: (when: QueryNode) => kb.query({ where: when }, { excludeIds: [automationId] }).map((h) => h.blockId),
+})
+
 const { viewEvents, wireViewEditor, rowBodyMounts } = createEditorEvents({
   getRegistry: () => registry,
   uiCtx,
@@ -3156,6 +3170,17 @@ const { viewEvents, wireViewEditor, rowBodyMounts } = createEditorEvents({
   refreshSelectionBar,
   triggers,
   getPanels: () => panels,
+  /**
+   * 自动化「运行…」的目标集：**全库口径**（工作集里只有当前视图那几块）。
+   * 候选由库读面分页流来、matcher 判命中；开跑前再把目标块装回来——内存不随库长。
+   */
+  resolveAutomationTargets: async (automationId) => {
+    const block = kb.get(automationId)
+    const def = block ? readAutomation(block) : null
+    if (!def) return []
+    return loadAutomationTargets(automationTargetDeps(automationId), targetWhens(def), [automationId])
+  },
+  loadAutomationTargetsBlocks: (ids) => loadAutomationTargetBlocks({ client: libraryClient, workset, store: blocks }, ids),
 })
 
 const app: App = {

@@ -1075,8 +1075,11 @@ export interface App {
   runAutomation(automationId: string, targetId?: string): boolean
   /** 显式目标集运行（多选）：逐块选分支、整批一步撤销；目标已按 selectedRootIds 去重父子 */
   runAutomationTargets(automationId: string, targetIds: readonly string[]): { ok: number; failed: number } | null
-  /** 批量运行：对满足「如果」的每一块各跑一遍（每块独立事务、整批一步撤销） */
-  runAutomationBatch(automationId: string): { ok: number; failed: number } | null
+  /**
+   * 批量运行：对满足「如果」的每一块各跑一遍（每块独立事务、整批一步撤销）。
+   * `targetIds` 是**全库解析**好的目标集（选择器算出来的）；缺省＝按内存工作集现查。
+   */
+  runAutomationBatch(automationId: string, targetIds?: readonly string[]): { ok: number; failed: number } | null
   /** 启停一条自动化（`on` 缺省＝翻转） */
   toggleAutomation(automationId: string, on?: boolean): boolean
   /** 整份定义写回（块身体的编辑面落点；一次编辑＝一笔事务＝一步撤销） */

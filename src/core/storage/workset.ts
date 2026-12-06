@@ -145,6 +145,16 @@ export class Workset {
     this.store.pin(ids)
   }
 
+  /** 摘掉钉住（与 `pin` 成对：临时钉住的一批算完就放回去） */
+  unpin(ids: Iterable<string>): void {
+    this.store.unpin(ids)
+  }
+
+  /** 这一块被钉住了没有（临时钉住的那一批要只摘自己加的，别把视图的根一起放走） */
+  isPinned(id: string): boolean {
+    return this.store.isPinned(id)
+  }
+
   /** 按预算淘汰，并把被淘汰块的行从缓存里裁掉 */
   trim(budget: number): number {
     const evicted = this.store.trimWorkset(budget)

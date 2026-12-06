@@ -277,6 +277,12 @@ export class Layers {
    * 窗口里开的菜单是下钻，不重播入场动画。
    */
   private picking = false
+  /**
+   * **菜单打开的代次**（只增）。异步把行算回来的调用方（候选要从库里读）在开菜单时
+   * 记下它，回来时发现代次变了（用户换了面／又开了一张）就不该往别人的菜单里塞行。
+   * 判据只有一处递增点：每次 `openMenu` 与 `closeMenu` 都算新的一代会话。
+   */
+  private menuGeneration = 0
   open = false
 
   constructor(private isMac: () => boolean) {
@@ -390,6 +396,7 @@ export class Layers {
       return
     }
     this.closeMenu(false)
+    this.menuGeneration++
     /**
      * **宿主面上的菜单**：浮层声明了 `hostsMenus`（搜索面这种常驻工作面）⇒ 菜单是
      * 在它内部做事，宿主留着，菜单住到它上面（`.layer-over-host` 抬高一层）。
@@ -442,6 +449,14 @@ export class Layers {
         if (o.initialQuery) input.select()
       })
     }
+  }
+
+  /**
+   * 当前菜单的代次（异步算行的调用方据此判断「我回来时还是不是那张菜单」）。
+   * 取一次、回来再比一次；不相等就什么都不做。
+   */
+  generation(): number {
+    return this.menuGeneration
   }
 
   /** 斜杠菜单：编辑器里继续打字 ⇒ 只更新行，不重建、不抢焦点 */
@@ -844,6 +859,7 @@ export class Layers {
     for (const l of this.levels) l.el.remove()
     this.levels = []
     this.open = false
+    this.menuGeneration++
     this.menuTrigger = null
     this.menuOverHost = false
     const cb = this.opts?.onClose

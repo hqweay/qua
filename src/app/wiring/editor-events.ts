@@ -62,6 +62,7 @@ import { PropsDraftState } from '../../ui/block-ui/props-add-form.ts'
 import { ManageFieldsSection } from '../../ui/block-ui/manage-fields.ts'
 import { runTargetRows } from '../../app/retrieval/run-target-rows.ts'
 import { readAutomation } from '../../core/automation/automation.ts'
+import { targetWhens } from '../../core/automation/run.ts'
 import { type Registry, type MenuRequest } from '../../core/commands/index.ts'
 import { Layers, type Row } from '../../ui/overlay/layers.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
@@ -108,10 +109,20 @@ export interface EditorEventsDeps {
   isFocusRoot: (id: string) => boolean
   uiCtx: () => CtxKeys
   isMac: () => boolean
+  /**
+   * 自动化的目标集（**全库口径**）：条件命中的块大多还没装进工作集。
+   * 解析完会把命中块装进工作集（点其中一块要能跑），所以调用方可以直接按 id 取块。
+   */
+  resolveAutomationTargets: (automationId: string) => Promise<readonly string[]>
+  /** 把这些目标块（连一层子级）装进工作集：写步骤要真实的兄弟序 */
+  loadAutomationTargetsBlocks: (ids: readonly string[]) => Promise<void>
 }
 
+/** 运行选择器最多铺几行（命中可能很多；列表只预装这一段） */
+const RUN_PICK_ROWS = 50
+
 export function createEditorEvents(deps: EditorEventsDeps) {
-  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshSelectionBar, triggers, isFocusRoot, uiCtx, isMac } = deps
+  const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshSelectionBar, triggers, isFocusRoot, uiCtx, isMac, resolveAutomationTargets, loadAutomationTargetsBlocks } = deps
 
   /* ---- 编辑器无关的身体挂载（升到面级：静态面与各编辑岛共用同一批实例） ---- */
 
@@ -120,6 +131,10 @@ export function createEditorEvents(deps: EditorEventsDeps) {
    * 有条件 ⇒ 第一行「全部运行 · N」（补收存量），下面列每一块命中（单跑其中一块）；
    * 没条件 ⇒ 每块都算数，全库可搜（同「关联到…」一族），没有「全部」（那是全库）。
    * 单跑与批跑从两颗按钮统一成一个面：规则的候选从来就是条件的命中。
+   *
+   * ⚠️ 命中集是**全库**的（工作集里往往只装了当前视图那几块）：候选由库读面流式解析，
+   *    `deps.resolveAutomationTargets` 异步算回来。命中的块随之装进工作集——点其中
+   *    一块要能跑。
    */
   const pickRunTarget = (automationId: string): void => {
     const block = kb.get(automationId)
@@ -127,8 +142,8 @@ export function createEditorEvents(deps: EditorEventsDeps) {
     const runOne = (blockId: string): void => {
       void getRegistry().invoke('core.automation/run', { automationId, blockId }, 'ui')
     }
-    const when = def?.branches[0]?.when
-    if (when === undefined) {
+    const whens = def ? targetWhens(def) : []
+    if (whens.length === 0) {
       const rows = runTargetRows({ kb, automationId })
       layers.openMenu({
         rows: rows(''),
@@ -143,35 +158,25 @@ export function createEditorEvents(deps: EditorEventsDeps) {
       })
       return
     }
-    const hits = kb.query({ where: when }, { excludeIds: [automationId] })
-    const rows: Row[] = []
-    if (hits.length > 0) {
-      rows.push({
-        id: 'run/all',
-        label: t('ui.automation.runAllRow', { count: hits.length }),
-        hint: t('ui.automation.runAllRowHint'),
-        icon: 'lucide:zap',
-        group: 'pick/0-all',
-      })
-    }
-    for (const hit of hits) {
-      const b = kb.get(hit.blockId)
-      if (!b) continue
+    const rowOf = (id: string): Row | null => {
+      const b = kb.get(id)
+      if (!b) return null
       const trail = kb
-        .pathOf(hit.blockId)
+        .pathOf(id)
         .slice(0, -1)
         .map((x) => blockLabel(x, kbGet))
         .filter((x) => x !== '')
-      rows.push({
-        id: hit.blockId,
+      return {
+        id,
         label: blockLabel(b, kbGet),
         hint: trail.length > 0 ? trail.join(' › ') : '',
         icon: iconOf(b) ?? '',
         group: 'pick/1-match',
-      })
+      }
     }
+    /** 先开一张「正在找」的面：目标集要从库里读，可能不止一页 */
     layers.openMenu({
-      rows,
+      rows: [{ id: 'run/loading', label: t('ui.automation.runPickLoading'), icon: 'lucide:loader-circle', disabled: true }],
       title: t('ui.automation.runPickTitle'),
       anchor: null,
       searchable: false,
@@ -179,12 +184,64 @@ export function createEditorEvents(deps: EditorEventsDeps) {
       emptyText: t('ui.automation.runPickNoMatch'),
       onPick: (row) => {
         if (row.id === 'run/all') {
-          void getRegistry().invoke('core.automation/run-batch', { automationId }, 'ui')
+          const ids = resolved
+          if (ids === null) return
+          void (async () => {
+            /** 开跑前把**全部**命中装进来：写与撤销都按块对象走（列表只预装了前几行） */
+            await loadAutomationTargetsBlocks(ids)
+            void getRegistry().invoke('core.automation/run-batch', { automationId, targetIds: [...ids] }, 'ui')
+          })()
           return
         }
+        if (row.id === 'run/loading' || row.id === 'run/more') return
         runOne(row.id)
       },
     })
+    const gen = layers.generation()
+    let resolved: readonly string[] | null = null
+    void (async () => {
+      let ids: readonly string[]
+      try {
+        ids = await resolveAutomationTargets(automationId)
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e)
+        if (layers.generation() === gen) {
+          // 先换空态文案再清行：反过来的话会先画一帧「没有块满足条件」
+          layers.setEmptyText(t('ui.automation.runPickFailed', { message: msg }))
+          layers.setRows([])
+        }
+        return
+      }
+      if (layers.generation() !== gen) return
+      resolved = ids
+      /** 列表只铺前一段：命中可能很多，而整库装回来会把「看一眼 N」变成一次全量装载 */
+      const preview = ids.slice(0, RUN_PICK_ROWS)
+      await loadAutomationTargetsBlocks(preview)
+      if (layers.generation() !== gen) return
+      const rows: Row[] = []
+      if (ids.length > 0) {
+        rows.push({
+          id: 'run/all',
+          label: t('ui.automation.runAllRow', { count: ids.length }),
+          hint: t('ui.automation.runAllRowHint'),
+          icon: 'lucide:zap',
+        })
+      }
+      for (const id of preview) {
+        const row = rowOf(id)
+        if (row) rows.push(row)
+      }
+      if (ids.length > preview.length) {
+        // 列表是预览：说清还有多少，别让「只有 50 行」读成「只命中 50 块」
+        rows.push({
+          id: 'run/more',
+          label: t('ui.automation.runPickMore', { count: ids.length - preview.length }),
+          group: 'pick/1-match',
+          disabled: true,
+        })
+      }
+      layers.setRows(rows)
+    })()
   }
 
   /**

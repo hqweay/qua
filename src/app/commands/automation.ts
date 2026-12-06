@@ -21,7 +21,7 @@ import {
   readAutomation,
   type AutomationDef,
 } from '../../core/automation/automation.ts'
-import { batchRunGuards, explicitTargetsGuards, manualRunGuards, matchesAutomationWhen, moveIdentityConstraint, runAutomationSteps, type AutomationKb } from '../../core/automation/run.ts'
+import { batchRunGuards, explicitTargetsGuards, manualRunGuards, matchesAutomationWhen, moveIdentityConstraint, runAutomationSteps, targetWhens, type AutomationKb } from '../../core/automation/run.ts'
 import { t } from '../../core/infra/msg.ts'
 
 /** 新建自动化的出生定义：手动触发、**默认停用**（分享来的规则不自觉生效）、空步骤 */
@@ -176,7 +176,11 @@ export function automationCommands(d: AutomationDeps) {
    * 的分支各跑一遍。每块一笔独立事务——失败的跳过、不影响别的（§9.4 场景3 的
    * 执行模型）；整批共用一个撤销条目。没有条件分支就是全库，拒跑并说明。
    */
-  const runAutomationBatch = (automationId: string): { ok: number; failed: number } | null => {
+  const runAutomationBatch = (
+    automationId: string,
+    /** 调用方已解析好的全库目标集（选择器走 SQL 候选流解析）；缺省＝按内存工作集现查 */
+    targetIds?: readonly string[],
+  ): { ok: number; failed: number } | null => {
     const block = d.kb.get(automationId)
     if (!block || !isAutomationBlock(block)) return null
     const def = readAutomation(block)
@@ -185,15 +189,23 @@ export function automationCommands(d: AutomationDeps) {
       d.toast(t(`ui.automation.blocked.${g.reason ?? 'noManual'}`, { name: automationName(block) }), 'warn')
       return null
     }
-    // 目标集＝各条件分支命中集的并集：分支书写顺序优先，其次查询顺序；重复块只跑一次
+    // 目标集＝各条件分支命中集的并集：分支书写顺序优先，其次文档序；重复块只跑一次
     const seen = new Set<string>()
-    const hits: { blockId: string }[] = []
-    for (const b of def.branches) {
-      if (b.when === undefined) continue
-      for (const hit of d.kb.query({ where: b.when }, { excludeIds: [automationId] })) {
-        if (seen.has(hit.blockId)) continue
-        seen.add(hit.blockId)
-        hits.push(hit)
+    const hits: string[] = []
+    if (targetIds !== undefined) {
+      for (const id of targetIds) {
+        if (id === automationId || seen.has(id)) continue
+        seen.add(id)
+        hits.push(id)
+      }
+    } else {
+      // 兜底：整库模式（工作集就是全库）或内部调用没给目标集时，仍按内存求值
+      for (const b of targetWhens(def)) {
+        for (const hit of d.kb.query({ where: b }, { excludeIds: [automationId] })) {
+          if (seen.has(hit.blockId)) continue
+          seen.add(hit.blockId)
+          hits.push(hit.blockId)
+        }
       }
     }
     if (hits.length === 0) {
@@ -203,16 +215,16 @@ export function automationCommands(d: AutomationDeps) {
     let ok = 0
     let failed = 0
     d.runGroup(() => {
-      for (const hit of hits) {
+      for (const id of hits) {
         try {
-          const targetBlock = d.kb.get(hit.blockId)
+          const targetBlock = d.kb.get(id)
           if (!targetBlock) {
             failed++
             continue
           }
           const branch = firstMatchingBranch(def.branches, (when) => matchesAutomationWhen(d.kb, when, targetBlock))
           if (!branch) continue // 命中集过期：无分支选中就不写
-          runAutomationSteps(runnerKb, hit.blockId, branch.steps, { lookup: d.kb })
+          runAutomationSteps(runnerKb, id, branch.steps, { lookup: d.kb })
           ok++
         } catch {
           // 每块独立失败：跳过，不让一块的错拦住整批
@@ -220,7 +232,7 @@ export function automationCommands(d: AutomationDeps) {
         }
       }
     })
-    d.repaintBlocks(hits.map((h) => h.blockId))
+    d.repaintBlocks(hits)
     d.toast(
       failed === 0
         ? t('ui.automation.batchRan', { name: automationName(block), count: ok })

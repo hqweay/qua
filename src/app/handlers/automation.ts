@@ -54,10 +54,13 @@ export const AUTOMATION_HANDLERS: Record<string, Handler> = {
     if (automationId === '' || !Array.isArray(ids) || ids.length === 0) return false
     return app.runAutomationTargets(automationId, ids.map(String)) !== null
   },
+  /** 批量运行：选择器算好的全库目标集按 `args.targetIds` 传入；缺省退回内存工作集口径 */
   'core.automation/run-batch': (a, app) => {
     const automationId = S(a.automationId)
     if (automationId === '') return false
-    return app.runAutomationBatch(automationId) !== null
+    const ids = a.targetIds
+    const targets = Array.isArray(ids) ? ids.map(String) : undefined
+    return app.runAutomationBatch(automationId, targets) !== null
   },
   'core.automation/toggle-enabled': (a, app) => {
     const automationId = S(a.automationId)

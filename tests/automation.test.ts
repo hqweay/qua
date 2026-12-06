@@ -428,6 +428,36 @@ test('批量运行：没有「如果」就拒跑（没有选择器就是全库�
   assert.ok(toasts.some((x) => x.includes('条件')), '拒绝说清为什么')
 })
 
+test('批量运行：显式 targetIds（选择器算好的全库目标集）只跑这一批，不再按内存现查', () => {
+  const num = mkPropDef('数', 'number')
+  const a = mkBlock('A')
+  const b = mkBlock('B')
+  const rule = mkAutomationBlock({
+    name: '显式目标规则',
+    def: {
+      enabled: true,
+      triggers: ['manual'],
+      branches: [
+        { when: { is: a.id }, steps: [{ cmd: 'core.props/set-value', args: { propId: num.id, value: 1 } }] },
+        { steps: [{ cmd: 'core.props/set-value', args: { propId: num.id, value: 9 } }] },
+      ],
+    },
+  })
+  const { kb } = fixture([num, a, b, rule])
+  const cmd = automationCommands({
+    kb,
+    tx: (fn) => kb.tx(fn),
+    runGroup: (fn) => fn(),
+    repaintBlocks: () => {},
+    openBlock: () => {},
+    toast: () => {},
+  })
+  // 只点名 A：B 也在内存里且能命中兜底，但不在目标集里就不该被写
+  assert.deepEqual(cmd.runAutomationBatch(rule.id, [a.id]), { ok: 1, failed: 0 })
+  assert.equal(kb.get(a.id)?.props?.[num.id], 1, 'A 按第一条命中的分支跑')
+  assert.equal(kb.get(b.id)?.props?.[num.id], undefined, 'B 不在目标集 ⇒ 不写')
+})
+
 /* ------------------------------------------------------------ 事件引擎（执行序④） */
 
 import { createAutomationEngine } from '../src/core/automation/engine.ts'
