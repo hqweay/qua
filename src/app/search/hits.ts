@@ -4,12 +4,11 @@
  * 单独成一份的原因：⌘K 浮层与中心搜索面是**同一份搜索的两个尺寸**——
  * 行怎么说只有这一份答案；两处各拼一遍，高亮口径与「住哪」的兜底迟早分叉。
  */
-import { blockLabel, type Block } from '../../core/index.ts'
+import { blockLabel, summaryText, type Block } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { matchedNameOf, matchSourcesOf } from '../../core/search/match-source.ts'
 import { highlightSnippet } from '../../core/search/query.ts'
 import type { FtsSource } from '../../core/search/sources.ts'
-import { plainText } from '../../core/model/runs.ts'
 import type { SearchHit } from './service.ts'
 
 export interface HitView {
@@ -35,7 +34,12 @@ export function describeHit(kb: KbClient, hit: SearchHit, term: string): HitView
   const b: Block | undefined = kb.get(hit.blockId)
   if (!b) return null
   const kbGet = (id: string) => kb.get(id)
-  const text = plainText(b.content)
+  /**
+   * 命中行是**给人读的摘要**，不是机器投影：引用要显示锚文本/目标现算名，
+   * 外链要显示文字，图片要显示文件名。`plainText` 有意让原子贡献 0（搜索/引文
+   * 的机器口径），拿它画行会让 `[[同步]]一下` 只剩「一下」。
+   */
+  const text = summaryText(b.content, kbGet)
   /**
    * 来路：FTS 命中时索引已经告诉我们哪一行命中了；扫描降级没有这一格 ⇒ **按同一份
    * 来源投影现算**（走读门面的 id 查表，不遍历森林）。

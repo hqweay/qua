@@ -56,6 +56,24 @@ test('命中行：正文命中给高亮片段，祖先链当「住哪」', () =>
   assert.equal(view.hint, '产品', `子块的「住哪」是祖先链：${view.hint}`)
 })
 
+test('命中行是呈现投影：引用锚文本/目标名进入片段，不被 plainText 丢掉', () => {
+  const page = mkBlock('产品')
+  page.props = { ...page.props, _aliases: ['产品'] }
+  const target = mkBlock('目标')
+  target.props = { ...target.props, _aliases: ['目标'] }
+  const child = mkBlock([
+    { id: 'r1', t: 'ref', to: target.id, anchor: '同步', label: '旧名' },
+    { t: 'text', v: '一下' },
+  ])
+  page.children.push(child)
+  const kb = client([page, target])
+  const view = describeHit(kb, { blockId: child.id, score: 0 }, '同步')
+  assert.ok(view)
+  assert.equal(view.parts.map((p) => p.text).join(''), '同步一下', '锚文本要出现在行内片段里')
+  assert.deepEqual(view.parts.filter((p) => p.mark).map((p) => p.text), ['同步'], '命中的锚文本要打标')
+  assert.equal(view.source, 'anchor', '来路仍应标出锚文本')
+})
+
 test('正文为空的块整行用块名（顶层块的「住哪」是它自己的名字）', () => {
   const { kb, page } = seed()
   const view = describeHit(kb, { blockId: page.id, score: 0 }, '')
