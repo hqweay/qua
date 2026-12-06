@@ -1111,6 +1111,18 @@
   outline: none;
   border-color: var(--ui-accent);
 }
+/* 单选也走取值浮层：按钮就是「当前选项」，尾键清空；两种选择共用一套语法 */
+.prop-pick {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+}
+.prop-select-pick {
+  appearance: none;
+  text-align: start;
+  min-height: var(--ui-row-h);
+  cursor: pointer;
+}
 /* 引用值：名字是可点开的露面，换目标是一枚独立的尾键（看它/改它是两件事） */
 .prop-ref-value {
   display: flex;

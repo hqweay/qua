@@ -8,8 +8,9 @@
  * 单选/多选不是两个菜单：行、图标、空态都一样，差别只有「选中后关不关」与
  * 「写回 string 还是 string[]」。这个差别由定义的 `_cardinality` 决定，不由调用方猜。
  */
-import { choiceColorCss, ICON_PROP, cardinalityOf, choicesOf, prop, type Block, type PropChoice } from '../core/index.ts'
+import { allChoicesOf, choiceColorCss, ICON_PROP, cardinalityOf, choicesOf, prop, type Block, type PropChoice } from '../core/index.ts'
 import { t } from '../core/infra/msg.ts'
+import { termsMatch } from '../core/search/query.ts'
 import type { Layers, Row } from '../ui/overlay/layers.ts'
 
 export interface ChoicePickerOpts {
@@ -28,6 +29,10 @@ export interface ChoicePickerOpts {
   labelOf?: (choice: PropChoice) => string
   /** 选中后写回：单选给 string，多选给 string[]（顺序＝选项序） */
   onPick: (next: string | string[]) => void
+  /** 写面才给「输入不存在的名字 ⇒ 建并切」；读/配条件面关掉 */
+  allowCreate?: boolean
+  /** 新建或复活同名软删项后，由调用点走同一条写命令 */
+  onCreate?: (label: string) => string | void
   title?: string
 }
 
@@ -49,21 +54,36 @@ export function openChoicePicker(o: ChoicePickerOpts): void {
         ? []
         : [String(o.current)],
   )
+  let query = ''
 
-  const rows = (): Row[] =>
-    o.choices.map((c) => {
-      const icon = iconOf(c)
-      const tint = choiceColorCss(c)
-      return {
-        id: `choice/${c.id}`,
-        label: labelOf(c),
-        ...(icon ? { icon } : {}),
-        ...(tint ? { iconColor: tint } : {}),
-        ...(selected.has(c.id)
-          ? { keyHint: multi ? '✓' : t('ui.props.choice.current') }
-          : {}),
-      }
-    })
+  const rows = (): Row[] => {
+    const visible = o.choices
+      .filter((c) => query === '' || termsMatch(labelOf(c), query))
+      .map((c) => {
+        const icon = iconOf(c)
+        const tint = choiceColorCss(c)
+        return {
+          id: `choice/${c.id}`,
+          label: labelOf(c),
+          ...(icon ? { icon } : {}),
+          ...(tint ? { iconColor: tint } : {}),
+          ...(selected.has(c.id) ? { keyHint: multi ? '✓' : t('ui.props.choice.current') } : {}),
+        }
+      })
+    const name = query.trim()
+    if (o.allowCreate === false || !o.onCreate || name === '') return visible
+    // 活着的同名项已在列表里 ⇒ 不选它却给「新建」，等于制造第二个同名身份
+    const exact = allChoicesOf(o.def).find((c) => c.label.trim() === name)
+    if (exact && exact.deleted !== true) return visible
+    return [
+      ...visible,
+      {
+        id: `choice/new:${name}`,
+        label: t(exact ? 'ui.props.choice.revive' : 'ui.props.choice.create', { name }),
+        icon: 'lucide:plus',
+      },
+    ]
+  }
 
   o.layers.openMenu({
     rows: rows(),
@@ -75,14 +95,25 @@ export function openChoicePicker(o: ChoicePickerOpts): void {
     emptyText: t('ui.props.choice.empty'),
     // 多选：勾一项不关，继续勾；单选沿用「选中即关」
     ...(multi ? { keepOpen: true } : {}),
+    onQuery: (q) => {
+      query = q
+      o.layers.setRows(rows())
+    },
     onPick: (row) => {
-      const id = String(row.id).slice('choice/'.length)
-      if (!multi) {
-        o.onPick(id)
+      const id = String(row.id)
+      if (id.startsWith('choice/new:')) {
+        const created = o.onCreate?.(id.slice('choice/new:'.length))
+        if (multi && created) selected.add(created)
+        if (multi) o.layers.setRows(rows())
         return
       }
-      if (selected.has(id)) selected.delete(id)
-      else selected.add(id)
+      const choiceId = id.slice('choice/'.length)
+      if (!multi) {
+        o.onPick(choiceId)
+        return
+      }
+      if (selected.has(choiceId)) selected.delete(choiceId)
+      else selected.add(choiceId)
       /**
        * 写回的顺序＝**选项序**（不是勾选顺序）：多值是一个集合，
        * 顺序再承载语义就得维护第二份 order，而选项的顺序已经有一份了。

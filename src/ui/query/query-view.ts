@@ -336,12 +336,12 @@ export interface ViewHostDeps {
    * 卡片读态把它画出来的图标交给这一条——画了就必须能点。
    */
   pickGutter: (blockId: string, propId: string, anchor: DOMRect) => void
-  /** 多值 select 的选值浮层（与属性卡共用；省略 ⇒ 多值格只读） */
+  /** select 的选值浮层（与属性卡共用；省略 ⇒ 该列只读） */
   pickChoice?: (
     owner: Block,
     propId: string,
-    current: readonly string[],
-    onPick: (next: string[]) => void,
+    current: string | readonly string[],
+    onPick: (next: string | string[]) => void,
     anchor?: DOMRect,
     trigger?: HTMLElement,
   ) => void

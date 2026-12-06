@@ -19620,20 +19620,21 @@ await check(
     assert(added.kids === 0, `选项不进森林：${JSON.stringify(added)}`)
     assert(JSON.stringify(added.names) === JSON.stringify(['待办', '完成']), `顺序＝插入顺序：${JSON.stringify(added.names)}`)
 
-    // 成员块：下拉里的项来自 choicesFor（空占位 ＋ 两条）。
-    // 没填值的栏收在待填里：先展开（行脸只全显有值的行），下拉才在场。
+    // 成员块：选项来自 choicesFor；单选也走同一份取值浮层（按钮上有「待填」文字）
     await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), setup.memberId)
     await page.waitForTimeout(240)
     await page.evaluate(() => document.querySelector('.blk-props-manage .blk-manage-pending')?.click())
     await page.waitForTimeout(150)
-    const options = await page.evaluate((propId) => {
-      const sel = document.querySelector(`.prop-row[data-prop-id="${propId}"] select`)
-      return sel ? [...sel.options].map((o) => ({ value: o.value, text: o.textContent })) : null
-    }, setup.defId)
-    assert(options && options.length === 3, `成员块下拉＝空占位＋两条选项：${JSON.stringify(options)}`)
+    const options = await page.evaluate((s) => {
+      const row = window.__qua.fields(s.memberId).find((f) => f.propId === s.defId)
+      return (row?.choices ?? []).map((c) => ({ value: c.id, text: c.label }))
+    }, setup)
+    assert(options.length === 2, `成员块应能看到两条选项：${JSON.stringify(options)}`)
 
-    const pick = options[1]
-    await page.selectOption(`.prop-row[data-prop-id="${setup.defId}"] select`, pick.value)
+    const pick = options[0]
+    await page.locator(`.prop-row[data-prop-id="${setup.defId}"] .prop-select-pick`).click()
+    await page.waitForTimeout(200)
+    await page.locator('.layer-item').filter({ hasText: pick.text }).first().click()
     await page.waitForTimeout(240)
     const wrote = await page.evaluate(
       (s) => window.__qua.fields(s.memberId).find((f) => f.propId === s.defId)?.value ?? null,
@@ -19754,14 +19755,13 @@ await check(
 
     await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), setup.memberId)
     await page.waitForTimeout(240)
-    const missing = await page.evaluate((propId) => {
-      const sel = document.querySelector(`.prop-row[data-prop-id="${propId}"] select`)
-      const o = sel?.querySelector('option[data-missing="1"]')
-      return { value: sel?.value ?? '', text: o?.textContent ?? '', missing: Boolean(o), deleted: o?.dataset.deleted ?? '' }
-    }, setup.defId)
-    assert(missing.missing && missing.value === setup.choiceId, `当前值仍选中：${JSON.stringify(missing)}`)
-    assert(missing.text.includes('会被删的选项') && missing.text.includes('已删除'), `旧名 ＋ 「已删除」：${JSON.stringify(missing)}`)
-    assert(missing.deleted === '1', `这一项要带 deleted 标记（不是「不在作用域」）：${JSON.stringify(missing)}`)
+    const missing = await page.evaluate((s) => {
+      const btn = document.querySelector(`.prop-row[data-prop-id="${s.defId}"] .prop-select-pick`)
+      const row = window.__qua.fields(s.memberId).find((f) => f.propId === s.defId)
+      return { value: row?.value ?? '', text: btn?.textContent ?? '' }
+    }, setup)
+    assert(missing.value === setup.choiceId, `墓碑不清值：${JSON.stringify(missing)}`)
+    assert(missing.text.includes('会被删的选项') && missing.text.includes('已删除'), `按钮仍显示旧名＋已删除：${JSON.stringify(missing)}`)
 
     await page.evaluate((id) => window.__qua.invoke('core.props/restore-choice', { choiceId: id }), setup.choiceId)
     await page.waitForTimeout(260)
@@ -20146,17 +20146,19 @@ await check(
     assert(perms.readOnly === true, `标签视角只读：${JSON.stringify(perms)}`)
     assert(perms.deletes === 0 && perms.hides === 0, `没有删除/隐藏入口：${JSON.stringify(perms)}`)
 
-    // 块上的下拉与派生同一份：不是「面板里有、控件里没有」。
-    // 没填值的栏收在待填里：先展开，下拉才在场。
+    // 块上的选值浮层与派生同一份：不是「面板里有、控件里没有」。
+    // 没填值的栏收在待填里：先展开，按钮才在场。
     await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), setup.a)
     await page.waitForTimeout(220)
     await page.evaluate(() => document.querySelector('.blk-props-manage .blk-manage-pending')?.click())
     await page.waitForTimeout(150)
-    const dom = await page.evaluate((propId) => {
-      const sel = document.querySelector(`.prop-row[data-prop-id="${propId}"] select`)
-      return sel ? [...sel.options].map((o) => o.textContent) : null
-    }, setup.defId)
-    assert(dom && dom.includes('新项') && dom.includes('全局项'), `块上下拉应列出两项：${JSON.stringify(dom)}`)
+    await page.locator(`.prop-row[data-prop-id="${setup.defId}"] .prop-select-pick`).click()
+    await page.waitForTimeout(200)
+    const dom = await page.evaluate(() =>
+      [...document.querySelectorAll('.layer-item .layer-label')].map((e) => e.textContent ?? ''),
+    )
+    assert(dom.includes('新项') && dom.includes('全局项'), `块上选值浮层应列出两项：${JSON.stringify(dom)}`)
+    await page.keyboard.press('Escape')
 
     // 属性抽屉走**同一份组件**：抽屉里就地展开，仍然只有一层
     await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), setup.tagA)
@@ -40219,6 +40221,114 @@ await check('T417 目录过滤框按名字新建四面身份块：提示可见�
 
   await ctx.close()
   return '目录四面提示可见、新建行可落地；页/标签复用既有写路径，属性/自动化建空壳并打开身体'
+})
+
+/**
+ * **取值浮层按名字建选项并切过去**：一次动作一笔撤销（同一 tx），软删同名复活原 id，
+ * 命令面也提供同一条能力（第三方走的就是它）。单选/多选共用同一份浮层。
+ */
+await check('T418 选值浮层新建选项并切换：一笔撤销、软删复活、命令面可用', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const setup = await page.evaluate(() => {
+    const host = window.__qua.blocks().find((b) => b.roles.length === 0 && b.text.trim().length > 1)
+    if (!host) return { hostId: '', defId: '', yi: '' }
+    window.__qua.invoke('core.props/create-def', { blockId: host.id, label: '切换并新建', kind: 'select', target: 'own' })
+    const defId = window.__qua.propDefs().find((d) => d.label === '切换并新建')?.id ?? ''
+    window.__qua.invoke('core.props/add-choice', { defId, label: '甲' })
+    window.__qua.invoke('core.props/add-choice', { defId, label: '乙' })
+    const row = window.__qua.fields(host.id).find((f) => f.propId === defId)
+    const yi = row?.choices.find((c) => c.label === '乙')?.id ?? ''
+    window.__qua.invoke('core.props/set-ui-position', { defId, position: 'block-left' })
+    window.__qua.invoke('core.props/set-value', { blockId: host.id, propId: defId, value: row?.choices.find((c) => c.label === '甲')?.id ?? '' })
+    window.__qua.focusBlock(host.id)
+    return { hostId: host.id, defId, yi }
+  })
+  assert(setup.hostId !== '' && setup.yi !== '', `前置：块/定义/选项都应就位：${JSON.stringify(setup)}`)
+  await page.waitForTimeout(300)
+  const openPicker = async () => {
+    await page.evaluate((id) => {
+      document
+        .querySelector(`.blk[data-block-id="${id}"] .prop-mark`)
+        ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    }, setup.hostId)
+    await page.waitForTimeout(350)
+  }
+  const rowOf = () =>
+    page.evaluate((s) => {
+      const row = window.__qua.fields(s.hostId).find((f) => f.propId === s.defId)
+      return {
+        labels: row?.choices.map((c) => c.label) ?? [],
+        value: row?.value ?? '',
+      }
+    }, setup)
+
+  // ① 输入不存在的名字 ⇒ 新建行；点它 ⇒ 建＋切成一次撤销
+  const undoBefore = await page.evaluate(() => window.__qua.snapshot().undoDepth)
+  await openPicker()
+  await page.locator('.layer-input').fill('丙')
+  await page.waitForTimeout(200)
+  const createRow = page.locator('.layer-item').filter({ hasText: '新建「丙」' })
+  assert((await createRow.count()) === 1, '无同名项时应给新建行')
+  await createRow.first().click()
+  await page.waitForTimeout(350)
+  const made = await rowOf()
+  const bingId = await page.evaluate((s) =>
+    window.__qua.fields(s.hostId).find((f) => f.propId === s.defId)?.choices.find((c) => c.label === '丙')?.id ?? '', setup)
+  assert(made.labels.includes('丙') && made.value === bingId, `建完应切到新选项：${JSON.stringify({ made, bingId })}`)
+  const undoAfter = await page.evaluate(() => window.__qua.snapshot().undoDepth)
+  assert(undoAfter === undoBefore + 1, `建选项与切值应是一笔撤销：${undoBefore} → ${undoAfter}`)
+
+  // ② 活着的同名项不再给新建行
+  await openPicker()
+  await page.locator('.layer-input').fill('丙')
+  await page.waitForTimeout(200)
+  assert((await page.locator('.layer-item').filter({ hasText: '新建「丙」' }).count()) === 0, '同名活选项在场时不该重复建')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+
+  // ③ 软删同名 ⇒ 复活原 id 并切过去
+  await page.evaluate((s) => {
+    window.__qua.invoke('core.props/delete-choice', { choiceId: s.yi })
+    window.__qua.invoke('core.props/set-value', { blockId: s.hostId, propId: s.defId, value: s.yi })
+  }, setup)
+  await page.waitForTimeout(300)
+  await openPicker()
+  await page.locator('.layer-input').fill('乙')
+  await page.waitForTimeout(200)
+  const reviveRow = page.locator('.layer-item').filter({ hasText: '恢复「乙」并切换' })
+  assert((await reviveRow.count()) === 1, '软删同名应给恢复行，不是再造一条')
+  await reviveRow.first().click()
+  await page.waitForTimeout(350)
+  const revived = await rowOf()
+  assert(revived.value === setup.yi && revived.labels.includes('乙'), `复活应保留原 id：${JSON.stringify(revived)}`)
+
+  // ④ 命令面同一条能力：第三方调用建「戊」并切过去
+  await page.evaluate((s) =>
+    window.__qua.invoke('core.props/create-choice-and-set', { blockId: s.hostId, propId: s.defId, label: '戊' }), setup)
+  await page.waitForTimeout(300)
+  const api = await rowOf()
+  const wuId = await page.evaluate((s) =>
+    window.__qua.fields(s.hostId).find((f) => f.propId === s.defId)?.choices.find((c) => c.label === '戊')?.id ?? '', setup)
+  assert(api.labels.includes('戊') && api.value === wuId, `命令面应建选项并切值：${JSON.stringify({ api, wuId })}`)
+  // ⑤ 多值档同一条命令：追加而不是覆盖
+  await page.evaluate((s) => {
+    window.__qua.invoke('core.props/set-choice-cardinality', { defId: s.defId, cardinality: 'many' })
+    window.__qua.invoke('core.props/create-choice-and-set', { blockId: s.hostId, propId: s.defId, label: '己' })
+  }, setup)
+  await page.waitForTimeout(300)
+  const multi = await page.evaluate((s) => {
+    const row = window.__qua.fields(s.hostId).find((f) => f.propId === s.defId)
+    return {
+      value: row?.value ?? [],
+      ji: row?.choices.find((c) => c.label === '己')?.id ?? '',
+    }
+  }, setup)
+  assert(Array.isArray(multi.value) && multi.ji !== '' && multi.value.includes(multi.ji), `多值应追加不覆盖：${JSON.stringify(multi)}`)
+
+  await ctx.close()
+  return '取值浮层可建选项并切换（一笔撤销），软删同名复活原 id，命令面同路径可用'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

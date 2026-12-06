@@ -272,8 +272,8 @@ export function setupPanels(deps: PanelsDeps) {
   const pickChoiceValue = (
     _b: Block,
     propId: string,
-    current: readonly string[],
-    onPick: (next: string[]) => void,
+    current: string | readonly string[],
+    onPick: (next: string | string[]) => void,
     anchor?: DOMRect,
     trigger?: HTMLElement,
   ): void => {
@@ -287,7 +287,12 @@ export function setupPanels(deps: PanelsDeps) {
       ...(trigger ? { trigger } : {}),
       anchor: anchor ?? deps.getEd().caretRect(),
       labelOf: (c) => choiceDisplayLabel(c, def),
-      onPick: (next) => onPick(Array.isArray(next) ? next : [next]),
+      onPick,
+      allowCreate: true,
+      onCreate: (label) => {
+        deps.getRegistry().invoke('core.props/create-choice-and-set', { blockId: _b.id, propId, label }, 'ui')
+        return allChoicesOf(kb.get(propId) ?? def).find((c) => c.label.trim() === label.trim())?.id ?? ''
+      },
     })
   }
 
@@ -315,6 +320,11 @@ export function setupPanels(deps: PanelsDeps) {
         labelOf: (c) => choiceDisplayLabel(c, def),
         onPick: (next) => {
           void deps.getRegistry().invoke('core.props/set-value', { blockId, propId, value: next }, 'queryview')
+        },
+        allowCreate: true,
+        onCreate: (label) => {
+          deps.getRegistry().invoke('core.props/create-choice-and-set', { blockId, propId, label }, 'queryview')
+          return allChoicesOf(kb.get(propId) ?? def).find((c) => c.label.trim() === label.trim())?.id ?? ''
         },
       }),
     )
@@ -1391,7 +1401,7 @@ export function setupPanels(deps: PanelsDeps) {
           target: { blockId, surface: 'record' },
         }),
       pickRef: (b, propId, current, onPick, anchor, trigger, opts) => pickRefValue(b, propId, current, onPick, anchor, trigger, opts),
-      pickChoice: (b, propId, current, onPick, anchor, trigger) => pickChoiceValue(b, propId, current, onPick, anchor, trigger),
+      pickChoice: (b: Block, propId: string, current: string | readonly string[], onPick: (next: string | string[]) => void, anchor?: DOMRect, trigger?: HTMLElement) => pickChoiceValue(b, propId, current, onPick, anchor, trigger),
       pickAsset: (onPick) => app.pickAssetValue(onPick),
       ingestAssetFiles: (files, onPick) => app.ingestAssetFiles(files, onPick),
       openAssetSource: openAssetSourceMenu,

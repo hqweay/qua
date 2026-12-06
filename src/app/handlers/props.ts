@@ -116,6 +116,16 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     if (!defId || !label) return false
     return app.addChoice(defId, label) !== ''
   },
+  /**
+   * 建选项并切值：一笔事务；同名复用、软删复活都在命令实现里判，入口只转意图。
+   */
+  'core.props/create-choice-and-set': (a, app) => {
+    const blockId = S(a.blockId)
+    const propId = S(a.propId)
+    const label = S(a.label)
+    if (!blockId || !propId || label.trim() === '') return false
+    return app.createChoiceAndSet(blockId, propId, label)
+  },
   'core.props/set-choice-label': (a, app) => {
     const choiceId = S(a.choiceId)
     const label = S(a.label)

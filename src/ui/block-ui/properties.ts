@@ -184,14 +184,14 @@ export interface PropertiesDeps {
    */
   pickRef: (b: Block, propId: string, current: string, onPick: (targetId: string) => void, anchor?: DOMRect, trigger?: HTMLElement) => void
   /**
-   * **多值属性选值**（选中不关、逐项勾）。单选走原生 `<select>`，多选必须开浮层：
-   * 原生 `<select multiple>` 的交互（Ctrl/⌘ 点）不是这套 UI 的语言。
+   * **属性选值浮层**：单选/多选共用，单项既能切换也能在写面当场建选项。
+   * 原生 `<select>` 没有「输入不存在的名字」这一格，所以两档都走这里。
    */
   pickChoice: (
     b: Block,
     propId: string,
-    current: readonly string[],
-    onPick: (next: string[]) => void,
+    current: string | readonly string[],
+    onPick: (next: string | string[]) => void,
     anchor?: DOMRect,
     trigger?: HTMLElement,
   ) => void

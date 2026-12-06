@@ -113,6 +113,7 @@ export function propsCommands(
   | 'addProp'
   | 'undeclareProp'
   | 'addChoice'
+  | 'createChoiceAndSet'
   | 'setChoiceLabel'
   | 'moveChoice'
   | 'setChoiceColor'
@@ -578,6 +579,47 @@ export function propsCommands(
       return id
     },
 
+    /**
+     * 建选项并切值：一笔 `tx` 同时 patch 定义的 `_choices` 与宿主的值。
+     * 同名活选项复用、软删同名复活（撤墓碑、id 不变）；两个写分开会让撤销栈里
+     * 出现「建了选项但值还没切」的中间态，命令层也拿不到 add-choice 的新 id。
+     */
+    createChoiceAndSet: (blockId, propId, label) => {
+      const name = label.trim()
+      if (name === '') {
+        d.toast(t('ui.props.needLabel'), 'warn')
+        return false
+      }
+      const b = find(blockId)
+      const def = find(propId) ?? d.kb.propDefs().find((x) => x.id === propId)
+      if (!b || !def || propKindOf(def) !== 'select') return false
+      const found = allChoicesOf(def).find((c) => c.label.trim() === name)
+      const choiceId = found?.id ?? newChoiceId()
+      const current = valueListOf(b.props?.[propId])
+      const next = cardinalityOf(def) === 'many'
+        ? current.includes(choiceId)
+          ? current
+          : [...current, choiceId]
+        : choiceId
+      d.run((tx) => {
+        if (!found) {
+          tx.patch(def.id, (x) => setChoices(x, [...allChoicesOf(x), { id: choiceId, label: name }]))
+        } else if (found.deleted === true) {
+          tx.patch(def.id, (x) =>
+            setChoices(
+              x,
+              patchChoice(allChoicesOf(x), choiceId, (c) => {
+                const revived = { ...c }
+                delete revived.deleted
+                return revived
+              }),
+            ),
+          )
+        }
+        tx.patch(b.id, (x) => setValue(x, propId, next))
+      })
+      return true
+    },
     /** 改选项名：名字就是记录里的 `label`，值存的是 id ⇒ **零值迁移** */
     setChoiceLabel: (choiceId, label) => {
       const name = label.trim()

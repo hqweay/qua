@@ -95,6 +95,7 @@ export const MSG = {
   'cmd.props.add-field': '添加块属性',
   'cmd.props.undeclare': '解除标签属性',
   'cmd.props.add-choice': '添加选项',
+  'cmd.props.createChoiceAndSet': '新建选项并切换',
   'cmd.props.set-choice-label': '重命名选项',
   'cmd.props.move-choice': '移动选项',
   'cmd.props.set-choice-icon': '设置选项图标',
@@ -360,6 +361,8 @@ export const MSG = {
   'ui.props.choice.empty': '这个属性还没有选项',
   'ui.props.choice.name': '选项名',
   'ui.props.choice.addPlaceholder': '新选项的名字',
+  'ui.props.choice.create': '新建「{name}」',
+  'ui.props.choice.revive': '恢复「{name}」并切换',
   'ui.props.choice.addButton': '添加',
   'ui.props.choice.deletedSection': '已删除的选项',
   'ui.props.choice.restore': '恢复',
@@ -1585,6 +1588,7 @@ export const MSG = {
   /* ------------------------------------------------------------ 命令 expose 描述 */
   'menu.expose.insertPageRef': '在光标处插入一条指向页或标签的行内引用',
   'menu.expose.insertLink': '在光标处插入一枚外链（只收 http / https）',
+  'menu.expose.createChoiceAndSet': '新建一条选项并把当前块的值切过去（同名复用，软删恢复）',
 
   /* --------------------------------------------------------------- 错误（err.*） */
   'err.when.unclosedString': 'when: 未闭合的字符串 @{i}',

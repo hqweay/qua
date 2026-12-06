@@ -125,13 +125,14 @@ export interface ViewTableDeps {
   cell: SurfaceEditor
   /** `ref` 值的选择器（属性区那一份复用；省略 ＝ ref 列只读） */
   pickRef?: (owner: Block, propId: string, current: string, onPick: (targetId: string) => void, anchor?: DOMRect) => void
-  /** 多值 select 的选值浮层（与属性卡共用；省略 ⇒ 多值格只读） */
+  /** select 的选值浮层（与属性卡共用；省略 ⇒ 该列只读） */
   pickChoice?: (
     owner: Block,
     propId: string,
-    current: readonly string[],
-    onPick: (next: string[]) => void,
+    current: string | readonly string[],
+    onPick: (next: string | string[]) => void,
     anchor?: DOMRect,
+    trigger?: HTMLElement,
   ) => void
   /** `asset` 值选本地文件（与属性卡共用；省略 ⇒ asset 格不给选文件按钮） */
   pickAsset?: (onPick: (hash: string) => void) => void

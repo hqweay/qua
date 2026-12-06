@@ -511,14 +511,43 @@ export function makeCellEditor(
     return box
   }
   if (kind === 'select') {
+    const choices = row.choices ?? []
+    const current = row.value === undefined || row.value === null ? '' : String(row.value)
+    if (deps?.pickChoice && owner) {
+      const chosen = (row.choices ?? []).find((c) => c.id === current)
+      const box = document.createElement('span')
+      box.className = 'prop-pick'
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'prop-input prop-select-pick'
+      btn.dataset.tip = t('ui.props.pickChoice')
+      btn.textContent = current === '' ? t('ui.props.pending') : row.currentChoiceDeleted ? t('ui.props.choice.deletedNamed', { label: row.currentChoiceLabel ?? current }) : row.currentChoiceLabel ?? chosen?.label ?? current
+      btn.addEventListener('click', (e) => {
+        e.preventDefault()
+        deps.pickChoice!(owner, row.propId, current, (v) => send(v === '' ? undefined : v), btn.getBoundingClientRect(), btn)
+      })
+      box.appendChild(btn)
+      if (current !== '') {
+        const clear = document.createElement('button')
+        clear.type = 'button'
+        clear.className = 'prop-chip-x'
+        clear.dataset.tip = t('ui.props.multiRemove')
+        clear.textContent = '×'
+        clear.addEventListener('click', (e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          send(undefined)
+        })
+        box.appendChild(clear)
+      }
+      return box
+    }
     const sel = document.createElement('select')
     sel.className = 'prop-input'
     /**
      * 选项只从 `row.choices` 来（派生好的一份）：UI 不认识「选项目录存在哪」，
      * 也就不会出现「属性面板与表格各读一处、两处能不一致」。
      */
-    const choices = row.choices ?? []
-    const current = row.value === undefined || row.value === null ? '' : String(row.value)
     
     const empty = document.createElement('option')
     empty.value = ''

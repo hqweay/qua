@@ -527,6 +527,11 @@ export interface App {
   /* 选项（`select`）：选项＝定义块 `_choices` 里的记录（不进森林），值＝记录 id */
   /** 给定义加一条选项记录；返回新记录的 id（空串＝没写） */
   addChoice(defId: string, label: string): string
+  /**
+   * 建一条选项并把块的值切过去（同名复用、软删复活），**一笔事务一次撤销**。
+   * 取值浮层与机器接口共用这一条语义；返回 false 表示没写。
+   */
+  createChoiceAndSet(blockId: string, propId: string, label: string): boolean
   /** 改选项名（**零值迁移**：值存的是 id） */
   setChoiceLabel(choiceId: string, label: string): void
   /** 重排选项：把它移到 `beforeId` 之前（空串＝末尾） */
