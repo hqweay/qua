@@ -41051,6 +41051,56 @@ await check('T425 搜索书签：点图标直接保存、搜索框下 chip 切�
   return '点图标直接保存 · chip 在搜索框下 · 一键回填 · 逐条删除 · 无二级菜单'
 })
 
+await check('T426 搜索失败不冒充空结果：报错在搜索框下、结果列表为空', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const out = await page.evaluate(async () => {
+    const { SearchFace } = await import('/src/ui/search/search-face.ts')
+    const host = document.createElement('div')
+    document.body.append(host)
+    const noop = () => {}
+    const face = new SearchFace({
+      kb: { resolveAlias: () => undefined },
+      store: { subscribe: () => noop },
+      write: (fn) => fn?.(),
+      wire: noop,
+      onFocus: noop,
+      onDispose: noop,
+      onChange: noop,
+      query: () => Promise.reject(new Error('forced search failure')),
+      describe: () => null,
+      openBlock: noop,
+      promote: () => '',
+      createPage: noop,
+      copyRef: noop,
+      recents: () => [],
+      savedSearches: () => [],
+      saveSearch: noop,
+      removeSearch: noop,
+      clearSearches: noop,
+      toast: noop,
+      compact: true,
+    })
+    host.append(face.root)
+    face.setTerm('bad')
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    const error = host.querySelector('.search-face-error')
+    const list = host.querySelector('.search-face-list')
+    const result = {
+      errorVisible: error instanceof HTMLElement && !error.hidden,
+      errorText: error?.textContent ?? '',
+      listText: list?.textContent ?? '',
+      listHasNote: Boolean(list?.querySelector('.search-face-note')),
+    }
+    face.dispose()
+    host.remove()
+    return result
+  })
+  assert(out.errorVisible && out.errorText.trim() !== '', `搜索失败应有独立报错条：${JSON.stringify(out)}`)
+  assert(out.listText.trim() === '' && !out.listHasNote, `搜索失败不该在结果列表冒充空结果：${JSON.stringify(out)}`)
+  await ctx.close()
+  return '失败报错在搜索框下 · 结果列表不出现“没有匹配”空态'
+})
+
 await check(
   'T424 抽屉视图页：属性/视图 tab、轴延迟挂载、当前视图切换、管理菜单不重复开轴',
   async () => {
