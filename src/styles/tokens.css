@@ -282,7 +282,10 @@
   /* 块标那一列的**起始槽宽**：`.blk` 的 padding-left 与文档头的面包屑共用它，
      两者必须同源 —— 否则「页名比正文左移 6px」这种偏差只能靠手工微调。
      12px 同时给「三角留出块外空间」：三角绝对定位在块标左侧 10px，不占布局。 */
-  --ui-blk-gutter: 12px;
+  --ui-blk-gutter-base: 12px;
+  --ui-blk-gutter: var(--ui-blk-gutter-base);
+  /* 查询大纲的行首选择列（只在接了批量面的视图里让出；表格自己另有 --tv-sel-w） */
+  --ui-select-w: 20px;
   --ui-line-h: 28px;
   --ui-editor-w: 760px;
   /* 宽屏档正文容器的宽度上限（表格下限 560、看板/画廊要横向空间 ⇒ 取它的两倍余） */

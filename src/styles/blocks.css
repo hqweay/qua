@@ -251,6 +251,39 @@
   position: relative;
 }
 
+/* 查询大纲的行首选择列：只在接了批量面的视图里让出 20px；块标/导轨的 x
+   随同一个 --ui-blk-gutter 平移，行首几何仍只有一条来源。 */
+.queryview-editor[data-sel='1'],
+.mount-editor[data-sel='1'] {
+  --ui-blk-gutter: calc(var(--ui-blk-gutter-base) + var(--ui-select-w));
+}
+.blk-sel {
+  position: absolute;
+  /* 行首选择列在整个 indent 之外（与表格的选择列同一位置）：深度不改变它，
+     也不会盖住祖先导轨。 */
+  left: calc(-1 * (var(--ui-blk-gutter) + var(--depth, 0) * var(--ui-indent)));
+  top: 0;
+  height: 100%;
+  width: var(--ui-select-w);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+}
+.blk:hover > .left > .blk-sel,
+.blk-sel:has(input:checked),
+.blk-sel:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+.blk-sel input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  cursor: pointer;
+}
+
 /* ══════════════════════════════════════════════════════════════════
    **可点导轨**（扁平 DOM）
 
@@ -2234,8 +2267,7 @@
   color: var(--ui-text);
 }
 .queryview-selops,
-.queryview-selclear,
-.queryview-selall {
+.queryview-selclear {
   border: 0;
   background: none;
   padding: 0 var(--ui-gap-1);
@@ -2245,9 +2277,14 @@
   align-items: center;
 }
 .queryview-selops:hover,
-.queryview-selclear:hover,
-.queryview-selall:hover {
+.queryview-selclear:hover {
   color: var(--ui-text);
+}
+.queryview-selall {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  cursor: pointer;
 }
 .queryview-title {
   font-weight: 600;

@@ -54,6 +54,11 @@ import {
   queryFieldsOf,
   evaluateQuerySpec,
   fieldCoverageOf,
+  fieldRows,
+  rowDeriveOf,
+  hasValue,
+  formatOf,
+  choicesForDef,
   resolveRows,
   readMountView,
   refDomainIds,
@@ -61,6 +66,7 @@ import {
   todayISO,
   type Block,
   type ClickMods,
+  type FieldRow,
   type DerivedLens,
   type DerivedSource,
   type DerivedViewKind,
@@ -88,7 +94,7 @@ import { openIconPicker } from '../../ui/overlay/icon-picker.ts'
 import { openChoicePicker } from '../choice-picker.ts'
 import { createNameChoice, openNameChoice, openTagChoice } from '../retrieval/name-choice.ts'
 import { BUILTIN_LABEL, MountArea, type ViewBodyHost } from '../../ui/chrome/mount-area.ts'
-import { PropertiesPanel, type AssetSourceRequest, type PropertiesDeps } from '../../ui/block-ui/properties.ts'
+import { PropertiesPanel, makeCellEditor, type AssetSourceRequest, type PropertiesDeps } from '../../ui/block-ui/properties.ts'
 import { activateAssetRef } from '../../ui/block-ui/asset-value.ts'
 import { renderBlockConfig, type BlockConfigDeps } from '../../ui/block-ui/block-config.ts'
 import type { ConfigSectionsCtx } from '../../ui/block-ui/config-sections.ts'
@@ -1469,9 +1475,241 @@ export function setupPanels(deps: PanelsDeps) {
     const run = (name: string, args: Record<string, unknown>): void => {
       void deps.getRegistry().invoke(name, args, 'queryview')
     }
+    const batchKinds = new Set<PropKind>(['text', 'number', 'date', 'checkbox', 'select'])
+    const batchSettable = (def: Block): boolean =>
+      cardinalityOf(def) === 'one' && batchKinds.has(propKindOf(def))
+    const propLabelOf = (def: Block): string => propLabel(def) || displayNameOf(def) || def.id.slice(-6)
+
+    const openTagAdd = (): void => {
+      openTagChoice({
+        layers,
+        forest: kb.roots(),
+        anchor,
+        title: t('cmd.tags.add'),
+        emptyText: t('ui.props.pickTagEmpty'),
+        idPrefix: 'seltag',
+        asChild: true,
+        onPick: (pick) => {
+          if (pick.kind === 'tag') run('core.tags/add-many', { targetIds: targets, tagId: pick.id })
+          else run('core.tags/add-many', { targetIds: targets, name: pick.name })
+        },
+      })
+    }
+    const openTagRemove = (): void => {
+      const present = new Set<string>()
+      for (const id of targets) for (const tag of kb.tagsOf(id)) present.add(tag.id)
+      if (present.size === 0) {
+        app.toast(t('ui.props.pickTagEmpty'), 'info')
+        return
+      }
+      openTagChoice({
+        layers,
+        forest: kb.roots(),
+        anchor,
+        title: t('cmd.tags.remove'),
+        emptyText: t('ui.props.pickTagEmpty'),
+        allowCreate: false,
+        onlyIds: present,
+        idPrefix: 'seltagrm',
+        asChild: true,
+        onPick: (pick) => {
+          if (pick.kind === 'tag') run('core.tags/remove-many', { targetIds: targets, tagId: pick.id })
+        },
+      })
+    }
+
+    /** 选属性 → 值表单：两级都在一级菜单之上，父层不销毁 */
+    const openPropertyValueForm = (def: Block): void => {
+      const owner = targets[0] ? kb.get(targets[0]) : undefined
+      if (!owner || !batchSettable(def)) return
+      const kind = propKindOf(def)
+      const row: FieldRow = {
+        propId: def.id,
+        label: propLabelOf(def),
+        kind,
+        ...(formatOf(def) !== undefined ? { format: formatOf(def) } : {}),
+        cardinality: 'one',
+        value: undefined,
+        filled: false,
+        def,
+        sources: [],
+        order: 0,
+        ...(kind === 'select' ? { choices: choicesForDef(def) } : {}),
+      }
+      let value: unknown = undefined
+      const overwrite = targets.reduce((n, id) => {
+        const b = kb.get(id)
+        return n + (b !== undefined && hasValue(b, def.id) ? 1 : 0)
+      }, 0)
+      const propDeps = makePropertiesDeps(() => owner)
+      layers.openChildForm({
+        title: row.label,
+        render: (host, api) => {
+          const valueHost = document.createElement('div')
+          valueHost.className = 'layer-form-value'
+          const note = document.createElement('p')
+          note.className = 'layer-form-note'
+          note.textContent = t('ui.view.propertyOverwrite', { count: overwrite })
+          const actions = document.createElement('div')
+          actions.className = 'layer-form-actions'
+          const cancel = document.createElement('button')
+          cancel.type = 'button'
+          cancel.className = 'layer-form-cancel'
+          cancel.textContent = t('ui.props.cancel')
+          cancel.addEventListener('click', () => api.close())
+          const apply = document.createElement('button')
+          apply.type = 'button'
+          apply.className = 'layer-form-primary'
+          apply.textContent = t('ui.view.propertyApply', { count })
+          apply.disabled = true
+          /**
+           * select 在批量表单里用**原生下拉**，不走属性行那套二级 picker：
+           * 那套会再开一张根菜单，把一级批量菜单顶掉；这里同屏保住父层。
+           */
+          const editor =
+            kind === 'select'
+              ? (() => {
+                  const sel = document.createElement('select')
+                  sel.className = 'prop-input'
+                  const empty = document.createElement('option')
+                  empty.value = ''
+                  empty.textContent = t('ui.props.pending')
+                  sel.appendChild(empty)
+                  for (const choice of row.choices ?? []) {
+                    const opt = document.createElement('option')
+                    opt.value = choice.id
+                    opt.textContent = choiceDisplayLabel(choice, def)
+                    sel.appendChild(opt)
+                  }
+                  sel.addEventListener('change', () => {
+                    if (sel.value === '') {
+                      value = undefined
+                      apply.disabled = true
+                      return
+                    }
+                    value = sel.value
+                    apply.disabled = false
+                  })
+                  return sel
+                })()
+              : makeCellEditor(
+                  row,
+                  (v) => {
+                    value = v
+                    apply.disabled = false
+                  },
+                  propDeps,
+                  owner,
+                  'panel',
+                )
+          valueHost.appendChild(editor)
+          actions.append(cancel, apply)
+          host.append(valueHost, note, actions)
+          apply.addEventListener('click', () => {
+            if (value === undefined) return
+            run('core.props/set-value-many', { targetIds: targets, propId: def.id, value })
+            api.closeAll()
+          })
+        },
+      })
+    }
+
+    const openPropertyPicker = (): void => {
+      const rows: Row[] = kb
+        .propDefs()
+        .filter(batchSettable)
+        .sort((a, b) => propLabelOf(a).localeCompare(propLabelOf(b)))
+        .map((def) => ({
+          id: `selprop/${def.id}`,
+          label: propLabelOf(def),
+          hint: t(`ui.props.kind.${propKindOf(def)}`),
+          icon: 'lucide:list-filter',
+          group: 'viewSel/1-value',
+          opensChild: true,
+          onActivate: () => openPropertyValueForm(def),
+        }))
+      layers.openChildMenu({
+        rows,
+        title: t('ui.view.propertyPickTitle'),
+        searchable: true,
+        emptyText: t('ui.view.propertyPickEmpty'),
+        keepOpen: true,
+      })
+    }
+
+    const openPropertyClear = (): void => {
+      const forest = kb.roots()
+      const derive = rowDeriveOf(forest)
+      const present = new Map<string, { label: string; n: number }>()
+      for (const id of targets) {
+        const b = kb.get(id)
+        if (!b) continue
+        for (const row of fieldRows(b, forest, derive)) {
+          const hit = present.get(row.propId)
+          if (hit) hit.n += 1
+          else present.set(row.propId, { label: row.label, n: 1 })
+        }
+      }
+      if (present.size === 0) {
+        app.toast(t('ui.view.propertyClearEmpty'), 'info')
+        return
+      }
+      const rows: Row[] = [...present.entries()]
+        .sort((a, b) => a[1].label.localeCompare(b[1].label))
+        .map(([propId, info]) => ({
+          id: `selprop-clear/${propId}`,
+          label: info.label,
+          hint: String(info.n),
+          icon: 'lucide:list-filter',
+          group: 'viewSel/1-value',
+          onActivate: () =>
+            run('core.props/clear-value-many', { targetIds: targets, propId, drop: true }),
+        }))
+      layers.openChildMenu({
+        rows,
+        title: t('ui.view.propertyClearTitle'),
+        searchable: true,
+        emptyText: t('ui.view.propertyClearEmpty'),
+      })
+    }
+
     const rows: Row[] = [
-      { id: 'sel/tag-add', label: t('cmd.tags.add'), icon: 'lucide:hash', group: 'viewSel/1-value' },
-      { id: 'sel/tag-remove', label: t('cmd.tags.remove'), icon: 'lucide:hash', group: 'viewSel/1-value' },
+      {
+        id: 'sel/tag-add',
+        label: t('cmd.tags.add'),
+        icon: 'lucide:hash',
+        group: 'viewSel/1-value',
+        keepOpen: true,
+        opensChild: true,
+        onActivate: openTagAdd,
+      },
+      {
+        id: 'sel/tag-remove',
+        label: t('cmd.tags.remove'),
+        icon: 'lucide:hash',
+        group: 'viewSel/1-value',
+        keepOpen: true,
+        opensChild: true,
+        onActivate: openTagRemove,
+      },
+      {
+        id: 'sel/prop-set',
+        label: t('ui.view.setProperty'),
+        icon: 'lucide:list-filter',
+        group: 'viewSel/1-value',
+        keepOpen: true,
+        opensChild: true,
+        onActivate: openPropertyPicker,
+      },
+      {
+        id: 'sel/prop-clear',
+        label: t('ui.view.clearProperty'),
+        icon: 'lucide:list-filter',
+        group: 'viewSel/1-value',
+        keepOpen: true,
+        opensChild: true,
+        onActivate: openPropertyClear,
+      },
       { id: 'sel/copy-text', label: t('cmd.editor.copy-selected-blocks'), icon: 'lucide:clipboard', group: 'viewSel/2-copy' },
       { id: 'sel/copy-refs', label: t('cmd.editor.copy-selected-block-refs'), icon: 'lucide:link', group: 'viewSel/2-copy' },
       { id: 'sel/delete', label: `${t('cmd.editor.delete-selected-blocks')} · ${count}`, icon: 'lucide:trash', group: 'viewSel/3-delete' },
@@ -1484,43 +1722,6 @@ export function setupPanels(deps: PanelsDeps) {
       width: 300,
       searchable: false,
       onPick: (row) => {
-        if (row.id === 'sel/tag-add') {
-          openTagChoice({
-            layers,
-            forest: kb.roots(),
-            anchor,
-            title: t('cmd.tags.add'),
-            emptyText: t('ui.props.pickTagEmpty'),
-            idPrefix: 'seltag',
-            onPick: (pick) => {
-              if (pick.kind === 'tag') run('core.tags/add-many', { targetIds: targets, tagId: pick.id })
-              else run('core.tags/add-many', { targetIds: targets, name: pick.name })
-            },
-          })
-          return
-        }
-        if (row.id === 'sel/tag-remove') {
-          const present = new Set<string>()
-          for (const id of targets) for (const tag of kb.tagsOf(id)) present.add(tag.id)
-          if (present.size === 0) {
-            app.toast(t('ui.props.pickTagEmpty'), 'info')
-            return
-          }
-          openTagChoice({
-            layers,
-            forest: kb.roots(),
-            anchor,
-            title: t('cmd.tags.remove'),
-            emptyText: t('ui.props.pickTagEmpty'),
-            allowCreate: false,
-            onlyIds: present,
-            idPrefix: 'seltagrm',
-            onPick: (pick) => {
-              if (pick.kind === 'tag') run('core.tags/remove-many', { targetIds: targets, tagId: pick.id })
-            },
-          })
-          return
-        }
         if (row.id === 'sel/copy-text') {
           run('core.editor/copy-blocks', { targetIds: targets, mode: 'text' })
           return
@@ -1895,6 +2096,7 @@ export function setupPanels(deps: PanelsDeps) {
       closePopover: () => layers.closePopover(),
       // 派生栏的看法下拉：与视图宿主那条「视图…」同一张菜单渲染器（行由挂载区现画）
       openMenu: (o) => layers.openMenu(o),
+      openSelectionMenu: (ids, anchor, trigger) => openViewSelectionMenu(ids, anchor, trigger),
       onRetarget: (surface, anchor, trigger) => handleRetarget(spec, surface, anchor, trigger),
       // 大纲分支的切换下拉：与视图宿主那条同一个菜单（装配层现画行，这里只给锚点）
       derivedKind: (hostBlock, source) => {

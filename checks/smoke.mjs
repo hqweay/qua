@@ -40478,21 +40478,35 @@ await check('T420 未核定零引用：点查看使用者不弹空列表，直�
   return '未核定零引用：点击只核定，不弹空列表，行直接露出彻底删除'
 })
 
-await check('T421 查询面板批量选择：表格全选/行选、批量菜单、卡片角标与大纲块选区共用一份选择态', async () => {
+await check('T421 查询面板统一选择：抬头三态 + 行首/卡角 checkbox；大纲块选区仍是加速器', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
-  const qid = await page.evaluate(() => {
-    const p = window.__qua.pages()[0]
-    window.__qua.invoke('core.page/open', { pageId: p.id })
-    const before = new Set(window.__qua.allBlocks().map((b) => b.id))
-    window.__qua.invoke('core.query/create', {
+  const fixture = await page.evaluate(() => {
+    const q = window.__qua
+    const p = q.pages()[0]
+    q.invoke('core.page/open', { pageId: p.id })
+    // 一个命中父块 + 一个**不命中**的子块：大纲不得给上下文子块画选择框
+    const ed = q.__editor
+    const root = ed.doc.roots[0]?.id
+    if (!root) return { qid: '', parentId: '', childId: '', foldParentId: '', hitChildId: '' }
+    const parentId = ed.insert.insertBlockAfter(root, '批量父块 the')
+    const childId = ed.insert.insertBlockAfter(parentId, '批量上下文子块')
+    ed.struct.indent(childId)
+    // 第二个夹具：**命中父块**里再放一个命中子块；折叠父块能把子命中藏起来
+    const foldParentId = ed.insert.insertBlockAfter(root, '批量父块二 the')
+    const hitChildId = ed.insert.insertBlockAfter(foldParentId, '批量命中子块 the')
+    ed.struct.indent(hitChildId)
+    const before = new Set(q.allBlocks().map((b) => b.id))
+    q.invoke('core.query/create', {
       name: '批量选择探针',
       spec: { where: { any: [{ text: 'the' }] } },
       parentId: p.id,
     })
-    return window.__qua.allBlocks().find((b) => b.text === '批量选择探针' && !before.has(b.id))?.id ?? ''
+    const qid = q.allBlocks().find((b) => b.text === '批量选择探针' && !before.has(b.id))?.id ?? ''
+    return { qid, parentId, childId, foldParentId, hitChildId }
   })
-  assert(qid, '前置：查询块应建出来')
+  const { qid, parentId, childId, foldParentId, hitChildId } = fixture
+  assert(qid && parentId && childId && foldParentId && hitChildId, `前置：查询块与父/子夹具应建出来：${JSON.stringify(fixture)}`)
   await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), qid)
   await page.waitForTimeout(450)
   const qsel = `.queryview[data-view-owner="b:${qid}"]`
@@ -40505,28 +40519,32 @@ await check('T421 查询面板批量选择：表格全选/行选、批量菜单�
     return {
       sel: q?.querySelector('.tv')?.dataset.sel ?? '',
       rows: q?.querySelectorAll('.tv-row').length ?? 0,
-      header: Boolean(q?.querySelector('.tv-sel-head input')),
+      header: Boolean(q?.querySelector('.queryview-selall')),
+      tableHeaderBlank: !q?.querySelector('.tv-sel-head input'),
     }
   }, qsel)
-  assert(table.sel === '1' && table.rows > 1 && table.header, `表格应有选择列与行：${JSON.stringify(table)}`)
+  assert(
+    table.sel === '1' && table.rows > 1 && table.header && table.tableHeaderBlank,
+    `表格应有选择列、抬头三态，表头不再另有一颗：${JSON.stringify(table)}`,
+  )
 
-  await page.locator(`${qsel} .tv-sel-head input`).click()
+  await page.locator(`${qsel} .queryview-selall`).click()
   await page.waitForTimeout(250)
   const all = await page.evaluate((qsel) => {
     const q = document.querySelector(qsel)
     return {
       bar: q?.querySelector('.queryview-selcount')?.textContent ?? '',
       checked: [...q.querySelectorAll('.tv-row .tv-sel input')].filter((x) => x.checked).length,
-      head: q?.querySelector('.tv-sel-head input')?.checked ?? false,
+      head: q?.querySelector('.queryview-selall')?.checked ?? false,
     }
   }, qsel)
-  assert(all.bar.includes(String(table.rows)) && all.checked === table.rows && all.head, `全选应覆盖整张表：${JSON.stringify(all)}`)
+  assert(all.bar.includes(String(table.rows)) && all.checked === table.rows && all.head, `抬头三态应覆盖整张表：${JSON.stringify(all)}`)
 
   await page.locator(`${qsel} .tv-row:nth-child(1) .tv-sel input`).click()
   await page.waitForTimeout(250)
   const partial = await page.evaluate((qsel) => {
     const q = document.querySelector(qsel)
-    const head = q?.querySelector('.tv-sel-head input')
+    const head = q?.querySelector('.queryview-selall')
     return {
       bar: q?.querySelector('.queryview-selcount')?.textContent ?? '',
       head: head?.checked ?? false,
@@ -40543,6 +40561,8 @@ await check('T421 查询面板批量选择：表格全选/行选、批量菜单�
     `批量菜单应有值/删除：${JSON.stringify(menu)}`,
   )
   await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+  await page.locator(`${qsel} .queryview-selclear`).click()
   await page.waitForTimeout(200)
 
   await page.evaluate((id) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'cards' }), qid)
@@ -40567,26 +40587,484 @@ await check('T421 查询面板批量选择：表格全选/行选、批量菜单�
   await page.waitForTimeout(250)
   await page.locator('.layer .layer-item[data-id="view//outline"]').click()
   await page.waitForTimeout(450)
-  await page.locator(`${qsel} .queryview-editor .blk .tx`).first().click()
+  const outline = await page.evaluate((qsel) => {
+    const q = document.querySelector(qsel)
+    return {
+      boxes: q?.querySelectorAll('.queryview-editor .blk-sel').length ?? 0,
+      rows: q?.querySelectorAll('.queryview-editor .blk').length ?? 0,
+      selAll: Boolean(q && !q.querySelector('.queryview-selall')?.hidden),
+    }
+  }, qsel)
+  assert(
+    outline.boxes > 1 && outline.selAll && outline.rows > outline.boxes,
+    `大纲只给命中行画 checkbox，上下文子块不画：${JSON.stringify(outline)}`,
+  )
+
+  const firstOutlineRow = page.locator(`${qsel} .queryview-editor .blk:has(.blk-sel)`).first()
+  await firstOutlineRow.hover()
+  await page.waitForTimeout(150)
+  await firstOutlineRow.locator('.blk-sel input').click()
+  await page.waitForTimeout(250)
+  const rowOne = await page.evaluate((qsel) => {
+    const q = document.querySelector(qsel)
+    const head = q?.querySelector('.queryview-selall')
+    return {
+      bar: q?.querySelector('.queryview-selcount')?.textContent ?? '',
+      checked: [...q.querySelectorAll('.blk-sel input')].filter((x) => x.checked).length,
+      indeterminate: head?.indeterminate ?? false,
+    }
+  }, qsel)
+  assert(rowOne.bar.includes('1') && rowOne.checked === 1 && rowOne.indeterminate, `点行首 checkbox 应选中一行：${JSON.stringify(rowOne)}`)
+
+  await page.locator(`${qsel} .queryview-selall`).click()
+  await page.waitForTimeout(300)
+  const outlineAll = await page.evaluate((qsel) => {
+    const q = document.querySelector(qsel)
+    const head = q?.querySelector('.queryview-selall')
+    return {
+      bar: q?.querySelector('.queryview-selcount')?.textContent ?? '',
+      checked: [...q.querySelectorAll('.blk-sel input')].filter((x) => x.checked).length,
+      head: head?.checked ?? false,
+    }
+  }, qsel)
+  assert(
+    outlineAll.bar.includes(String(outline.boxes)) && outlineAll.checked === outline.boxes && outlineAll.head,
+    `大纲抬头三态应覆盖全部命中行：${JSON.stringify(outlineAll)}`,
+  )
+
+  await page.locator(`${qsel} .queryview-selclear`).click()
+  await page.waitForTimeout(200)
+  const contextRow = page.locator(`${qsel} .queryview-editor .blk[data-block-id="${foldParentId}"]`)
+  await contextRow.hover()
+  await contextRow.locator('.fold').click()
+  await page.waitForTimeout(350)
+  const folded = await page.evaluate((qsel) => {
+    const q = document.querySelector(qsel)
+    return {
+      boxes: q?.querySelectorAll('.blk-sel').length ?? 0,
+      rows: q?.querySelectorAll('.queryview-editor .blk').length ?? 0,
+    }
+  }, qsel)
+  assert(folded.boxes < outline.boxes, `折叠命中父块应藏起一个命中子块：${JSON.stringify(folded)}`)
+  await page.locator(`${qsel} .queryview-selall`).click()
+  await page.waitForTimeout(350)
+  const foldedAll = await page.evaluate((qsel) => {
+    const q = document.querySelector(qsel)
+    const head = q?.querySelector('.queryview-selall')
+    return {
+      bar: q?.querySelector('.queryview-selcount')?.textContent ?? '',
+      checked: [...q.querySelectorAll('.blk-sel input')].filter((x) => x.checked).length,
+      head: head?.checked ?? false,
+      indeterminate: head?.indeterminate ?? false,
+    }
+  }, qsel)
+  assert(
+    foldedAll.bar.includes(String(outline.boxes)) &&
+      foldedAll.checked === folded.boxes &&
+      foldedAll.head &&
+      !foldedAll.indeterminate,
+    `抬头全选应仍包含被折叠藏起的命中：${JSON.stringify(foldedAll)}`,
+  )
+
+  await page.locator(`${qsel} .queryview-selclear`).click()
+  await page.waitForTimeout(200)
+  await firstOutlineRow.locator('.tx').click()
   await page.keyboard.press('Escape')
   await page.waitForTimeout(300)
-  const outline = await page.evaluate((qsel) => {
+  const shortcut = await page.evaluate((qsel) => {
     const q = document.querySelector(qsel)
     return {
       bar: q?.querySelector('.queryview-selcount')?.textContent ?? '',
       hidden: q?.querySelector('.queryview-selbar')?.hidden ?? true,
+      checked: [...q.querySelectorAll('.blk-sel input')].filter((x) => x.checked).length,
     }
   }, qsel)
-  assert(!outline.hidden && outline.bar.includes('1'), `大纲块选区应推给批量条：${JSON.stringify(outline)}`)
+  assert(!shortcut.hidden && shortcut.bar.includes('1') && shortcut.checked === 1, `大纲块选区仍应推给批量条并回写行首：${JSON.stringify(shortcut)}`)
 
-  await page.evaluate((id) => {
-    window.__qua.invoke('core.blocks/delete-many', { targetIds: [id] })
-    window.__qua.invoke('core.trash/purge', { ids: id })
-  }, qid)
+  await page.evaluate(({ id, parentId, childId, foldParentId, hitChildId }) => {
+    const ids = [id, parentId, childId, foldParentId, hitChildId]
+    window.__qua.invoke('core.blocks/delete-many', { targetIds: ids })
+    window.__qua.invoke('core.trash/purge', { ids: ids.join(',') })
+  }, { id: qid, parentId, childId, foldParentId, hitChildId })
   await page.waitForTimeout(300)
   await ctx.close()
-  return `表格全选 ${table.rows} 行 · 取消一项表头三态 · 批量菜单 · 卡片角标 · 大纲块选区`
+  return `表格抬头三态 ${table.rows} 行 · 取消一项三态 · 批量菜单 · 卡片角标 · 大纲只给命中行画 checkbox 与块选区加速器`
 })
+
+await check('T422 批量属性：级联菜单不销毁一级；设置/清除各一次撤销', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const setup = await page.evaluate(() => {
+    const q = window.__qua
+    const p = q.pages()[0]
+    q.invoke('core.page/open', { pageId: p.id })
+    const ed = q.__editor
+    const root = ed.doc.roots[0]?.id
+    if (!root) return null
+    const blocks = [
+      ed.insert.insertBlockAfter(root, 'T422BATCH one'),
+      '',
+      '',
+    ]
+    blocks[1] = ed.insert.insertBlockAfter(blocks[0], 'T422BATCH two')
+    blocks[2] = ed.insert.insertBlockAfter(blocks[1], 'T422BATCH three')
+    const label = 'T422 Batch Text'
+    const beforeDefs = new Set(q.propDefs().map((d) => d.id))
+    q.invoke('core.props/create-def', { blockId: p.id, label, kind: 'text', target: 'own' })
+    const propId = q.propDefs().find((d) => d.label === label && !beforeDefs.has(d.id))?.id ?? ''
+    const before = new Set(q.allBlocks().map((b) => b.id))
+    q.invoke('core.query/create', {
+      name: 'T422 批量属性探针',
+      spec: { where: { any: [{ text: 'T422BATCH' }] } },
+      parentId: p.id,
+    })
+    const qid = q.allBlocks().find((b) => b.text === 'T422 批量属性探针' && !before.has(b.id))?.id ?? ''
+    q.invoke('core.block/focus-block', { blockId: qid })
+    return { pageId: p.id, blocks, propId, qid, label }
+  })
+  assert(setup?.qid && setup.propId && setup.blocks.every(Boolean), `前置：查询与文本属性应建出来：${JSON.stringify(setup)}`)
+  const { pageId, blocks, propId, qid, label } = setup
+  await page.waitForTimeout(450)
+  const qsel = `.queryview[data-view-owner="b:${qid}"]`
+  assert((await page.locator(qsel).count()) === 1, '前置：查询块应有一台 ViewHost')
+  await page.evaluate((id) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'table' }), qid)
+  await page.waitForTimeout(450)
+  const rowsOf = async () =>
+    page.evaluate((sel) => document.querySelectorAll(`${sel} .tv-row`).length, qsel)
+  assert((await rowsOf()) === 3, '前置：查询应命中三块')
+  const values = async () =>
+    page.evaluate((id) => window.__qua.allBlocks().filter((b) => b.props?.[id] !== undefined).length, propId)
+  const firstLevel = () => page.locator('.layer:not(.layer-sub):not(.layer-form)')
+  const openOps = async () => {
+    const all = page.locator(`${qsel} .queryview-selall`)
+    if (!(await all.isChecked())) await all.click()
+    await page.waitForTimeout(250)
+    await page.locator(`${qsel} .queryview-selops`).click()
+    await page.waitForTimeout(250)
+  }
+
+  await openOps()
+  const menuIds = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer:not(.layer-sub):not(.layer-form) .layer-item')].map((e) => e.dataset.id ?? ''),
+  )
+  assert(
+    menuIds.includes('sel/prop-set') && menuIds.includes('sel/prop-clear') && !menuIds.some((id) => id.includes('todo')),
+    `一级批量菜单应有属性项且没有单独待办项：${JSON.stringify(menuIds)}`,
+  )
+
+  // ① 标签二级：一级不消失，Esc 只退二级
+  await page.locator('.layer:not(.layer-sub):not(.layer-form) .layer-item[data-id="sel/tag-add"]').click()
+  await page.waitForTimeout(300)
+  assert((await page.locator('.layer').count()) === 2 && (await page.locator('.layer-sub').count()) === 1, '标签二级应与一级同栈')
+  assert(await firstLevel().isVisible(), '标签二级打开时一级仍应可见')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(250)
+  assert((await page.locator('.layer').count()) === 1, 'Esc 只退二级，不销毁一级')
+
+  // ② 属性二级 + 值表单：三级同栈；先验 Esc 回退，再真设置
+  const openPropertyForm = async () => {
+    await page.locator('.layer:not(.layer-sub):not(.layer-form) .layer-item[data-id="sel/prop-set"]').click()
+    await page.waitForTimeout(300)
+    await page.locator(`.layer-sub .layer-item[data-id="selprop/${propId}"]`).click()
+    await page.waitForTimeout(300)
+  }
+  await openPropertyForm()
+  assert(
+    (await page.locator('.layer').count()) === 3 && (await page.locator('.layer-form').count()) === 1,
+    '属性值表单应作为第三层，前两层仍在',
+  )
+  assert(await firstLevel().isVisible(), '属性值表单打开时一级仍应可见')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(250)
+  assert((await page.locator('.layer').count()) === 2 && (await page.locator('.layer-form').count()) === 0, 'Esc 关表单回到属性层')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(250)
+  assert((await page.locator('.layer').count()) === 1, '再按 Esc 回到一级')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+  assert((await page.locator('.layer').count()) === 0, '第三次 Esc 关闭一级')
+
+  await openOps()
+  await openPropertyForm()
+  await page.locator('.layer-form input').fill('T422 batched')
+  await page.keyboard.press('Tab')
+  await page.waitForTimeout(200)
+  assert((await page.locator('.layer-form-primary').isEnabled()), '填值后应用键应可用')
+  await page.locator('.layer-form-primary').click()
+  await page.waitForTimeout(450)
+  assert((await page.locator('.layer').count()) === 0, '应用后菜单应关闭')
+  assert((await values()) === 3, '批量设置应落到三个命中块')
+  await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+  await page.waitForTimeout(400)
+  assert((await values()) === 0, '批量设置应一次撤销回到写前')
+
+  // ③ 清除属性：直接先造值，再走菜单清除；一次撤销恢复
+  await page.evaluate(
+    (args) => window.__qua.invoke('core.props/set-value-many', args),
+    { targetIds: blocks, propId, value: 'T422 clear' },
+  )
+  await page.waitForTimeout(350)
+  assert((await values()) === 3, '前置：清除测试的初始值应写进去')
+  await openOps()
+  await page.locator('.layer:not(.layer-sub):not(.layer-form) .layer-item[data-id="sel/prop-clear"]').click()
+  await page.waitForTimeout(300)
+  assert((await page.locator('.layer').count()) === 2, '清除属性列表应与一级同栈')
+  await page.locator(`.layer-sub .layer-item[data-id="selprop-clear/${propId}"]`).click()
+  await page.waitForTimeout(400)
+  assert((await values()) === 0, '批量清除应把所有命中格清掉')
+  await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+  await page.waitForTimeout(400)
+  assert((await values()) === 3, '批量清除应一次撤销恢复')
+
+  await page.evaluate(
+    (args) => {
+      const q = window.__qua
+      q.invoke('core.props/clear-value', { blockId: args.pageId, propId: args.propId, drop: true })
+      const ids = [...args.blocks, args.qid, args.propId]
+      q.invoke('core.blocks/delete-many', { targetIds: ids })
+      q.invoke('core.trash/purge', { ids: ids.join(',') })
+    },
+    { pageId, blocks, propId, qid },
+  )
+  await page.waitForTimeout(300)
+  await ctx.close()
+  return '一级不销毁 · 标签/属性二级同栈 · 文本属性设置/清除各一次撤销 · 无单独待办项'
+})
+
+await check('T423 派生成员大纲：行首 checkbox/抬头三态/批量属性一次撤销', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const setup = await page.evaluate(() => {
+    const q = window.__qua
+    const p = q.pages()[0]
+    q.invoke('core.page/open', { pageId: p.id })
+    const ed = q.__editor
+    const root = ed.doc.roots[0]?.id
+    if (!root) return null
+    const tagId = ed.insert.insertBlockAfter(root, 'T423TAG')
+    q.invoke('core.block/as-tag', { blockId: tagId })
+    const members = [
+      ed.insert.insertBlockAfter(tagId, 'T423 member one'),
+      '',
+      '',
+    ]
+    members[1] = ed.insert.insertBlockAfter(members[0], 'T423 member two')
+    members[2] = ed.insert.insertBlockAfter(members[1], 'T423 member three')
+    for (const m of members) q.invoke('core.tags/add', { blockId: m, tagId })
+    const label = 'T423 Member Text'
+    const beforeDefs = new Set(q.propDefs().map((d) => d.id))
+    q.invoke('core.props/create-def', { blockId: members[0], label, kind: 'text', target: 'own' })
+    const propId = q.propDefs().find((d) => d.label === label && !beforeDefs.has(d.id))?.id ?? ''
+    q.invoke('core.block/focus-block', { blockId: tagId })
+    return { pageId: p.id, tagId, members, propId, label }
+  })
+  assert(setup?.tagId && setup.propId && setup.members.every(Boolean), `前置：标签、成员与属性定义应建出来：${JSON.stringify(setup)}`)
+  const { pageId, tagId, members, propId } = setup
+  await page.waitForTimeout(900)
+  if (!(await page.locator('.mount-editor').isVisible())) {
+    await page.locator('.mount-tab').first().click()
+    await page.waitForTimeout(450)
+  }
+  const headSel = await page.evaluate(() => {
+    const q = window.__qua
+    const boxes = [...document.querySelectorAll('.mount-editor .blk-sel')].length
+    const rows = [...document.querySelectorAll('.mount-editor .blk[data-block-id]')].length
+    const all = document.querySelector('.mount-derived-head .queryview-selall')
+    return {
+      boxes,
+      rows,
+      allVisible: all instanceof HTMLElement && !all.hidden,
+      editorSel: document.querySelector('.mount-editor')?.dataset.sel ?? '',
+      ids: [...document.querySelectorAll('.mount-editor .blk[data-block-id]')].map((e) => e.dataset.blockId ?? ''),
+    }
+  })
+  assert(
+    headSel.boxes > 1 && headSel.boxes === headSel.rows && headSel.allVisible && headSel.editorSel === '1',
+    `成员大纲应有行首 checkbox 与抬头三态：${JSON.stringify({ ...headSel, ids: undefined })}`,
+  )
+  const values = async () =>
+    page.evaluate(
+      ({ ids, propId }) =>
+        window.__qua.allBlocks().filter((b) => ids.includes(b.id) && b.props?.[propId] !== undefined).length,
+      { ids: headSel.ids, propId },
+    )
+  const before = await values()
+  await page.locator('.mount-derived-head .queryview-selall').click()
+  await page.waitForTimeout(300)
+  const barSel = '.mount-body > .queryview-selbar'
+  const selected = await page.evaluate(
+    (bar) => {
+      const el = document.querySelector(bar)
+      return {
+        hidden: el instanceof HTMLElement ? el.hidden : true,
+        bar: el?.querySelector('.queryview-selcount')?.textContent ?? '',
+        checked: [...document.querySelectorAll('.mount-editor .blk-sel input')].filter((x) => x.checked).length,
+      }
+    },
+    barSel,
+  )
+  assert(
+    !selected.hidden && selected.bar.includes(String(headSel.boxes)) && selected.checked === headSel.boxes,
+    `成员抬头三态应覆盖全部可见成员：${JSON.stringify(selected)}`,
+  )
+  await page.locator(`${barSel} .queryview-selops`).click()
+  await page.waitForTimeout(300)
+  const menuIds = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer:not(.layer-sub):not(.layer-form) .layer-item')].map((e) => e.dataset.id ?? ''),
+  )
+  assert(menuIds.includes('sel/prop-set') && menuIds.includes('sel/prop-clear'), `成员批量菜单应有属性项：${JSON.stringify(menuIds)}`)
+  await page.locator('.layer:not(.layer-sub):not(.layer-form) .layer-item[data-id="sel/prop-set"]').click()
+  await page.waitForTimeout(300)
+  await page.locator(`.layer-sub .layer-item[data-id="selprop/${propId}"]`).click()
+  await page.waitForTimeout(300)
+  assert((await page.locator('.layer').count()) === 3 && (await page.locator('.layer-form').count()) === 1, '成员属性值表单应保留前两层')
+  await page.locator('.layer-form input').fill('T423 batched')
+  await page.keyboard.press('Tab')
+  await page.waitForTimeout(200)
+  assert((await page.locator('.layer-form-primary').isEnabled()), '填值后应用键应可用')
+  await page.locator('.layer-form-primary').click()
+  await page.waitForTimeout(500)
+  assert((await page.locator('.layer').count()) === 0, '成员批量设值后菜单应关闭')
+  assert((await values()) === headSel.boxes, `成员批量设值应覆盖全部选中成员：${await values()}/${headSel.boxes}`)
+  await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+  await page.waitForTimeout(450)
+  assert((await values()) === before, `成员批量设值应一次撤销回到写前：${await values()} vs ${before}`)
+  const still = await page.evaluate((bar) => ({
+    boxes: document.querySelectorAll('.mount-editor .blk-sel input').length,
+    checked: [...document.querySelectorAll('.mount-editor .blk-sel input')].filter((x) => x.checked).length,
+    hidden: document.querySelector(bar) instanceof HTMLElement ? document.querySelector(bar).hidden : true,
+  }), barSel)
+  assert(still.boxes === headSel.boxes && still.checked === headSel.boxes && !still.hidden, `撤销后成员选择仍应在：${JSON.stringify(still)}`)
+  await page.evaluate(
+    (args) => {
+      const q = window.__qua
+      q.invoke('core.props/clear-value', { blockId: args.members[0], propId: args.propId, drop: true })
+      const ids = [args.tagId, ...args.members, args.propId]
+      q.invoke('core.blocks/delete-many', { targetIds: ids })
+      q.invoke('core.trash/purge', { ids: ids.join(',') })
+    },
+    { pageId, tagId, members, propId },
+  )
+  await page.waitForTimeout(300)
+  await ctx.close()
+  return `成员大纲 ${headSel.boxes} 行 · 行首 checkbox/抬头三态 · 批量属性一次撤销`
+})
+
+await check(
+  'T424 抽屉视图页：属性/视图 tab、轴延迟挂载、当前视图切换、管理菜单不重复开轴',
+  async () => {
+    const { ctx, page } = await freshPage(browser, base)
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+    const setup = await page.evaluate(() => {
+      const q = window.__qua
+      const p = q.pages()[0]
+      q.invoke('core.page/open', { pageId: p.id })
+      const before = new Set(q.allBlocks().map((b) => b.id))
+      q.invoke('core.query/create', {
+        name: 'T424 抽屉视图',
+        spec: { where: { any: [{ text: 'Feature' }] } },
+        parentId: p.id,
+      })
+      const qid = q.allBlocks().find((b) => b.text === 'T424 抽屉视图' && !before.has(b.id))?.id ?? ''
+      if (!qid) return null
+      q.invoke('core.view/add', { owner: { kind: 'block', blockId: qid }, kind: 'table' })
+      q.invoke('core.view/add', { owner: { kind: 'block', blockId: qid }, kind: 'cards' })
+      const views = q.allBlocks().find((b) => b.id === qid)?.props?._views ?? []
+      const tableId = views.find((v) => v.kind === 'table')?.id ?? ''
+      const cardsId = views.find((v) => v.kind === 'cards')?.id ?? ''
+      q.invoke('core.view/set-active', { owner: { kind: 'block', blockId: qid }, viewId: tableId })
+      const plainId = q.__editor.insert.insertBlockAfter(qid, 'T424 plain')
+      return { pageId: p.id, qid, tableId, cardsId, plainId }
+    })
+    assert(setup?.qid && setup.tableId && setup.cardsId && setup.plainId, `前置：查询/两张视图/普通块应建出来：${JSON.stringify(setup)}`)
+    const { qid, tableId, cardsId, plainId } = setup
+
+    await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), qid)
+    await page.waitForTimeout(600)
+    const opened = await page.evaluate(() => {
+      const sub = document.querySelector('.drawer-subhead')
+      const tabs = [...document.querySelectorAll('.drawer-tab')]
+      return {
+        drawer: Boolean(document.querySelector('.drawer')),
+        subHidden: sub instanceof HTMLElement ? sub.hidden : true,
+        tabs: tabs.map((b) => ({ tab: b.dataset.tab ?? '', sel: b.getAttribute('aria-selected'), hidden: b.hidden })),
+        propsHidden: document.querySelector('.drawer-pane-props') instanceof HTMLElement ? document.querySelector('.drawer-pane-props').hidden : true,
+        viewHidden: document.querySelector('.drawer-pane-view') instanceof HTMLElement ? document.querySelector('.drawer-pane-view').hidden : true,
+        viewtab: Boolean(document.querySelector('.viewtab')),
+        vopt: Boolean(document.querySelector('.viewtab .vopt')),
+      }
+    })
+    assert(opened.drawer && !opened.subHidden, `拥有视图的块：抽屉应有可见 tab 条：${JSON.stringify(opened)}`)
+    assert(opened.tabs.length === 2 && opened.tabs[0].tab === 'props' && opened.tabs[0].sel === 'true' && opened.tabs[1].tab === 'view', `tab 应为 属性/视图 且属性当前：${JSON.stringify(opened.tabs)}`)
+    assert(!opened.propsHidden && opened.viewHidden && !opened.viewtab && !opened.vopt, `默认落属性；轴面板必须延迟到视图 tab 才挂：${JSON.stringify(opened)}`)
+
+    await page.locator('.drawer-tab[data-tab="view"]').click()
+    await page.waitForTimeout(700)
+    const view = await page.evaluate(() => {
+      const sel = document.querySelector('.viewtab-select')
+      return {
+        propsHidden: document.querySelector('.drawer-pane-props') instanceof HTMLElement ? document.querySelector('.drawer-pane-props').hidden : true,
+        viewHidden: document.querySelector('.drawer-pane-view') instanceof HTMLElement ? document.querySelector('.drawer-pane-view').hidden : true,
+        vopt: Boolean(document.querySelector('.viewtab .vopt')),
+        opts: sel instanceof HTMLSelectElement ? [...sel.options].map((o) => o.value) : [],
+        active: sel instanceof HTMLSelectElement ? sel.value : '',
+      }
+    })
+    assert(view.propsHidden && !view.viewHidden && view.vopt, `切到视图页：属性隐藏、视图可见、轴面板已挂：${JSON.stringify(view)}`)
+    assert(view.opts.includes('') && view.opts.includes(tableId) && view.opts.includes(cardsId), `当前视图下拉应列 默认/表格/卡片：${JSON.stringify(view.opts)}`)
+    assert(view.active === tableId, `默认配置的当前视图应是表格：${JSON.stringify(view.active)}`)
+
+    await page.locator('.viewtab-manage').click()
+    await page.waitForTimeout(350)
+    const menu = await page.evaluate(() => ({
+      layers: document.querySelectorAll('.layer').length,
+      ids: [...document.querySelectorAll('.layer .layer-item')].map((e) => e.dataset.id ?? ''),
+    }))
+    assert(menu.layers === 1 && menu.ids.includes('view/rename') && !menu.ids.includes('view/options'), `抽屉内管理菜单应列出视图动作、不重复视图选项：${JSON.stringify(menu)}`)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(250)
+    assert((await page.locator('.layer').count()) === 0, 'Esc 应只关管理菜单，抽屉仍在')
+
+    await page.locator('.viewtab-select').selectOption(cardsId)
+    await page.waitForTimeout(600)
+    const switched = await page.evaluate((id) => {
+      const b = window.__qua.allBlocks().find((x) => x.id === id)
+      return { active: b?.props?._activeView ?? '', vopt: Boolean(document.querySelector('.viewtab .vopt')) }
+    }, qid)
+    assert(switched.active === cardsId && switched.vopt, `下拉切视图应写 owner 并换轴面板：${JSON.stringify(switched)}`)
+
+    await page.locator('.drawer-tab[data-tab="props"]').click()
+    await page.waitForTimeout(250)
+    assert((await page.evaluate(() => document.querySelector('.drawer-pane-props')?.hidden === false)), '属性 tab 应回到属性页')
+    await page.locator('.drawer-tab[data-tab="view"]').click()
+    await page.waitForTimeout(250)
+    assert((await page.evaluate(() => document.querySelector('.drawer-pane-view')?.hidden === false)), '视图 tab 应保留视图页')
+
+    await page.locator('.drawer-head .ghost').click()
+    await page.waitForTimeout(250)
+    assert((await page.locator('.drawer').count()) === 0, '✕ 应关掉抽屉')
+
+    await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), plainId)
+    await page.waitForTimeout(450)
+    const plain = await page.evaluate(() => ({
+      subHidden: document.querySelector('.drawer-subhead') instanceof HTMLElement ? document.querySelector('.drawer-subhead').hidden : false,
+      viewtab: Boolean(document.querySelector('.viewtab')),
+    }))
+    assert(plain.subHidden && !plain.viewtab, `没有视图配置的块不出现空 tab/视图页：${JSON.stringify(plain)}`)
+    await page.locator('.drawer-head .ghost').click()
+    await page.waitForTimeout(200)
+
+    await page.evaluate((ids) => {
+      const q = window.__qua
+      q.invoke('core.blocks/delete-many', { targetIds: ids })
+      q.invoke('core.trash/purge', { ids: ids.join(',') })
+    }, [qid, plainId])
+    await page.waitForTimeout(250)
+    await ctx.close()
+    return `抽屉双 tab · 轴延迟挂载 · 当前视图切换 · 管理菜单不重复选项`
+  },
+)
 
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length

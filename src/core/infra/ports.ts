@@ -490,6 +490,8 @@ export interface App {
   showSelectionRefPicker(): void
   /* 属性（属性是块第一公民；值在块上 `props[propId]`，一块一槽） */
   setPropValue(blockId: string, propId: string, value: unknown): void
+  /** 批量设同一格值：一笔事务、一次撤销；值形状走与单格同一条闸 */
+  setPropValueMany(blockIds: readonly string[], propId: string, value: unknown): boolean
   /** 循环一格值：checkbox 翻布尔；select 单值按活选项序循环（多值/非法属性拒绝） */
   cyclePropValue(blockId: string, propId: string): boolean
   /**
@@ -503,6 +505,8 @@ export interface App {
    *    （声明在标签上），`drop` 对它只清值 —— 那是正确行为，不是失败。
    */
   clearPropValue(blockId: string, propId: string, opts?: { drop?: boolean }): void
+  /** 批量清同一格值：一笔事务、一次撤销；`drop` 与单格同一条语义 */
+  clearPropValueMany(blockIds: readonly string[], propId: string, drop?: boolean): boolean
   /**
    * 新建字段定义，并按 `target` 挂到该块上；返回 `propId`（空串＝没建）。
    *

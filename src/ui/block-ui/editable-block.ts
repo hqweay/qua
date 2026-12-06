@@ -94,6 +94,16 @@ export interface EditableBlockDeps {
    */
   onBlockSelection?: (ids: readonly string[]) => void
   /**
+   * **行首选择槽**（查询视图的批量面）：给 `has/pick` 就交给编辑器在每行画一个
+   * hover checkbox；省略＝不画。全选与批量动作归承载它的视图宿主。
+   */
+  rowSelection?: {
+    has: (id: string) => boolean
+    /** 只在这些 id 上画 checkbox（省略 ⇒ 每一行都画） */
+    target?: (id: string) => boolean
+    pick: (id: string, extend: boolean) => void
+  }
+  /**
    * 结构动作能在哪一层寻址（见 `ViewOpts.structuralScope`）。
    * 反链/查询结果/镜像的根是派生的，传 `'roots'`；正文不传。
    */
@@ -260,6 +270,7 @@ export class EditableBlock {
       // 记录视图：没有「视图级同级」——不画段边插入标记。删段根默认放行
       //（根是真实块，删除＝软删，面按 store 重算收尾）；绑定单一块的岛显式关闭
       allowInsertMarks: false,
+      ...(this.deps.rowSelection ? { rowSelection: this.deps.rowSelection } : {}),
       allowRootRemove: this.deps.allowRootRemove !== false,
       rootRemoveFill: this.deps.rootRemoveFill !== false,
       // 重载节奏归本组件（唯一一条路径），编辑器不再自己跟随 store
@@ -299,9 +310,17 @@ export class EditableBlock {
     if (this.deps.onBlockSelection) {
       const prev = ed.events.selChange
       const report = this.deps.onBlockSelection
+      let last: string[] = []
       ed.events.selChange = () => {
         prev?.()
-        report(ed.bsel.blockSelectionIds())
+        const ids = ed.bsel.blockSelectionIds()
+        /**
+         * 只在「有块选区」或「块选区刚消失」时推。光标在正文里移动（一直空）
+         * 不该清掉用行首 checkbox 建的选择——那是一次显式的批量目标，不是光标状态。
+         */
+        if (ids.length > 0) report(ids)
+        else if (last.length > 0) report([])
+        last = ids
       }
     }
     /**

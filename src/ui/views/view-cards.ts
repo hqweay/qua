@@ -143,10 +143,6 @@ export interface ViewCardsDeps {
   selection?: {
     has: (id: string) => boolean
     pick: (id: string, extend: boolean, order: readonly string[]) => void
-    selectAll: (order: readonly string[]) => void
-    clear: () => void
-    allSelected: (order: readonly string[]) => boolean
-    someSelected: (order: readonly string[]) => boolean
   }
 }
 

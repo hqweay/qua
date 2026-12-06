@@ -3,7 +3,7 @@
  */
 import type { RefDomain } from '../../core/props/ref-domain.ts'
 import type { Handler, PropTarget } from '../../core/infra/ports.ts'
-import { curBlock, S } from './shared.ts'
+import { curBlock, S, targetIdsOf } from './shared.ts'
 
 /**
  * 属性挂到块上的两个去处（`own` / `declared`）。
@@ -23,12 +23,24 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     app.setPropValue(blockId, propId, a.value)
     return true
   },
+  'core.props/set-value-many': (a, app) => {
+    const propId = S(a.propId)
+    const ids = targetIdsOf(a.targetIds)
+    if (!propId || ids.length === 0) return false
+    return app.setPropValueMany(ids, propId, a.value)
+  },
   'core.props/clear-value': (a, app) => {
     const blockId = S(a.blockId)
     const propId = S(a.propId)
     if (!blockId || !propId) return false
     app.clearPropValue(blockId, propId, a.drop === true ? { drop: true } : undefined)
     return true
+  },
+  'core.props/clear-value-many': (a, app) => {
+    const propId = S(a.propId)
+    const ids = targetIdsOf(a.targetIds)
+    if (!propId || ids.length === 0) return false
+    return app.clearPropValueMany(ids, propId, a.drop === true)
   },
   /** 循环一格值：目标缺省当前块（键位/机器面可省 blockId） */
   'core.props/cycle': (a, app) => {

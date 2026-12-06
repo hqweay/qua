@@ -86,6 +86,7 @@ import { clearHits, offsetAtPoint, paintHits, rangeAtSpan, spanAt, type PlainSpa
 import { claimHighlightKey, releaseHighlightKey } from '../search/highlight-key.ts'
 import { bindDropTarget, setDragTab } from '../../view/dnd.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { ViewSelection } from '../query/view-selection.ts'
 import { placeNear } from '../../view/place.ts'
 import { keepScrollWhile, scrollParentOf } from '../scroll.ts'
 import type { MenuOpts } from '../overlay/layers.ts'
@@ -118,6 +119,8 @@ export interface MountAreaDeps {
   onChange: (kind: string) => void
   /** 获得焦点（编辑器已建好才可能发生）：装配层把「活动编辑器」切过来 */
   onFocus: (editor: BlockEditor) => void
+  /** 派生大纲（成员/引用/提及…）选中后开同一份批量菜单（装配层持有） */
+  openSelectionMenu?: (ids: readonly string[], anchor: DOMRect, trigger: HTMLElement) => void
   /**
    * **接上与正文同一套编辑器事件**（点引用/点块标/右键块菜单/`#`·`@` 补全…）。
    *
@@ -339,6 +342,15 @@ export class MountArea {
    * 「这一栏是什么」是它唯一能说清自己的地方，而「切看法」写的是设备状态。
    */
   private readonly derivedHeadEl: HTMLElement
+  /** 派生大纲的批量条：与查询视图同一套样式/菜单；表格/卡片那半边归 ViewHost */
+  private readonly derivedSelBar: HTMLElement
+  private readonly derivedSelCount: HTMLElement
+  private derivedSelAll: HTMLInputElement | null = null
+  private readonly selection: ViewSelection = new ViewSelection(() => this.paintSelection())
+  private derivedRecordIds = new Set<string>()
+  private derivedRecordOrder: string[] = []
+  private derivedOutline = false
+  private selectionKey = ''
   /** 折叠时那一行摘要（只有「引用 N」——同类／提及的计数要现算，折叠时不值得算） */
   private readonly summaryEl: HTMLButtonElement
   /**
@@ -492,6 +504,33 @@ export class MountArea {
     this.derivedHeadEl.className = 'mount-derived-head'
     this.derivedHeadEl.hidden = true
 
+    const selBar = document.createElement('div')
+    selBar.className = 'queryview-selbar'
+    selBar.hidden = true
+    const selCount = document.createElement('span')
+    selCount.className = 'queryview-selcount'
+    const selOps = document.createElement('button')
+    selOps.type = 'button'
+    selOps.className = 'queryview-selops'
+    renderIcon(selOps, 'lucide:ellipsis', 'ellipsis')
+    selOps.dataset.tip = t('ui.view.selectionActions')
+    selOps.setAttribute('aria-label', t('ui.view.selectionActions'))
+    const selClear = document.createElement('button')
+    selClear.type = 'button'
+    selClear.className = 'queryview-selclear'
+    renderIcon(selClear, 'lucide:x', 'x')
+    selClear.dataset.tip = t('cmd.selection.clear')
+    selClear.setAttribute('aria-label', t('cmd.selection.clear'))
+    selBar.append(selCount, selOps, selClear)
+    selOps.addEventListener('click', () => {
+      const ids = this.selection.idsNow()
+      if (ids.length === 0) return
+      this.deps.openSelectionMenu?.(ids, selOps.getBoundingClientRect(), selOps)
+    })
+    selClear.addEventListener('click', () => this.selection.clear())
+    this.derivedSelBar = selBar
+    this.derivedSelCount = selCount
+
     this.block = new EditableBlock({
       host: this.editorEl,
       store: deps.store,
@@ -516,6 +555,15 @@ export class MountArea {
         }
         this.render()
       },
+      // 派生大纲的行首 checkbox：目标集＝这一栏现算出来的派生记录
+      rowSelection: {
+        has: (id) => this.selection.has(id),
+        target: (id) => this.derivedRecordIds.has(id),
+        pick: (id, extend) => {
+          this.selection.pick(id, extend, this.derivedRecordOrder)
+          this.block.ed?.bsel.clearBlockSelection()
+        },
+      },
       // 挂载区的一行是查询/派生结果：根是派生的，只能往下编辑，不能当兄弟序搬
       structuralScope: 'roots',
       wire: (editor, change) => deps.wire(editor, change),
@@ -534,7 +582,7 @@ export class MountArea {
       },
     })
 
-    this.bodyEl.append(this.derivedHeadEl, this.emptyEl, this.block.root, this.viewEl)
+    this.bodyEl.append(this.derivedHeadEl, this.derivedSelBar, this.emptyEl, this.block.root, this.viewEl)
 
     this.hitObserver = new MutationObserver(() => this.scheduleHitPaint())
     this.hitObserver.observe(this.editorEl, { subtree: true, childList: true, characterData: true })
@@ -594,6 +642,29 @@ export class MountArea {
     const kind = this.deps.derivedKind?.(host, entry.source) ?? 'outline'
     const { filtered, records } = this.displayedDerivedRecords(host, entry.source)
     this.renderDerivedHead(host, entry, kind, records.length, filtered)
+    this.paintSelection()
+  }
+
+  /**
+   * 派生大纲的选择投影：批量条、抬头三态、行首 checkbox。
+   *
+   * 表格/卡片那半边已经归 `ViewHost`（它自己有同一条）；这里只服务**大纲**
+   * ——与查询视图大纲同一套样式与菜单，成员/引用/提及都能批量。
+   */
+  private paintSelection(): void {
+    const show = this.derivedOutline
+    const n = this.selection.size
+    this.derivedSelBar.hidden = !show || n === 0
+    if (n > 0) this.derivedSelCount.textContent = t('ui.view.selectedCount', { count: n })
+    const order = this.derivedRecordOrder
+    const all = this.derivedSelAll
+    if (all) {
+      all.hidden = !show || order.length === 0
+      all.checked = order.length > 0 && this.selection.allOf(order)
+      all.indeterminate = !all.checked && this.selection.someOf(order)
+    }
+    this.editorEl.dataset.sel = show ? '1' : ''
+    this.block.ed?.paintRowSelection()
   }
 
   /** 摘掉实例（装配层在段根换人时调）：退订 store、卸事件，别让游离容器继续被重画 */
@@ -1258,6 +1329,12 @@ export class MountArea {
        * 是同一个根因——两台身体各画各的。
        */
       this.derivedHeadEl.hidden = true
+      this.selection.clear()
+      this.selectionKey = ''
+      this.derivedOutline = false
+      this.derivedRecordOrder = []
+      this.derivedRecordIds.clear()
+      this.paintSelection()
       this.showView(host, entry)
     }
     /**
@@ -1334,6 +1411,13 @@ export class MountArea {
 
   private loadDerived(host: Block, entry: Extract<MountEntry, { kind: 'derived' }>, focusHint?: string): void {
     const kind = this.deps.derivedKind?.(host, entry.source) ?? 'outline'
+    const view = this.viewOf(entry)
+    const key = `${entry.id}:${kind}:${view ? 'view' : 'outline'}`
+    if (this.selectionKey !== key) {
+      this.selectionKey = key
+      this.selection.clear()
+    }
+    this.derivedOutline = view === null && kind === 'outline'
     /**
      * **维度不存在**（这一块没有标签 ⇒ 同类；没有可读文本 ⇒ 提及）：tab 常驻，
      * body 里说**原因**，而不是走「条件没匹配到」那套通用空态。
@@ -1343,8 +1427,12 @@ export class MountArea {
       entry.source !== 'notes' &&
       derivedSpecOf(host, this.deps.kb.roots(), entry.source) === null
     ) {
+      this.derivedRecordOrder = []
+      this.derivedRecordIds.clear()
+      this.selection.clear()
       this.detachView()
       this.renderDerivedHead(host, entry, kind, 0)
+      this.paintSelection()
       this.showEmpty(
         t(
           entry.source === 'same'
@@ -1357,6 +1445,9 @@ export class MountArea {
       return
     }
     const { filtered, records } = this.displayedDerivedRecords(host, entry.source)
+    this.derivedRecordOrder = records.map((r) => r.block.id)
+    this.derivedRecordIds = new Set(this.derivedRecordOrder)
+    this.selection.prune(this.derivedRecordIds)
     this.renderDerivedHead(host, entry, kind, records.length, filtered)
     /**
      * 提及栏的命中区间：**同一份派生记录**里已经算好了（`derived.mentionSpots`），
@@ -1371,9 +1462,10 @@ export class MountArea {
       this.mentionWord = displayTextOf(host)
       this.syncMentionHits(this.block.ed)
     }
-    const view = this.viewOf(entry)
     if (view) {
+      this.derivedOutline = false
       this.showView(host, entry)
+      this.paintSelection()
       return
     }
     this.detachView()
@@ -1387,9 +1479,11 @@ export class MountArea {
     if (kind === 'outline' && (this.deps.derivedGroup?.(host, entry.source) ?? '') === PAGE_COLUMN) {
       const prepared = this.prepareGroupedOutline(entry.id, { roots, contexts }, focusHint)
       this.loadOutline(entry, { roots, contexts }, focusHint, empty, prepared)
+      this.paintSelection()
       return
     }
     this.loadOutline(entry, { roots, contexts }, focusHint, empty)
+    this.paintSelection()
   }
 
   /** 分段的折叠组（会话态，按栏记；刷新回全开——密度出口不是结构） */
@@ -1639,6 +1733,21 @@ export class MountArea {
     head.hidden = false
     head.replaceChildren()
 
+    const selAll = document.createElement('input')
+    selAll.type = 'checkbox'
+    selAll.className = 'queryview-selall'
+    selAll.hidden = true
+    selAll.dataset.tip = t('cmd.selection.select-all-blocks')
+    selAll.setAttribute('aria-label', t('cmd.selection.select-all-blocks'))
+    selAll.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const order = this.derivedRecordOrder
+      if (this.selection.allOf(order)) this.selection.clear()
+      else this.selection.selectAll(order)
+      this.paintSelection()
+    })
+    this.derivedSelAll = selAll
+
     const num = document.createElement('span')
     num.className = 'mount-derived-count'
     num.textContent = t('ui.mount.count', { count })
@@ -1651,7 +1760,7 @@ export class MountArea {
     why.className = 'mount-derived-why ui-ellipsis'
     why.textContent = t(DERIVED_WHY[entry.source])
     why.dataset.tip = why.textContent
-    head.append(num, why)
+    head.append(selAll, num, why)
 
     const actions = document.createElement('div')
     actions.className = 'mount-derived-actions'
@@ -1734,6 +1843,7 @@ export class MountArea {
     lens.addEventListener('click', () => this.openDerivedLens(host, entry, lens))
     actions.appendChild(lens)
     head.appendChild(actions)
+    this.paintSelection()
   }
 
   /** 派生看法的人话名（与镜头弹层、视图菜单同一份字典） */

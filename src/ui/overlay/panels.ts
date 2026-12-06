@@ -78,6 +78,8 @@ export interface PanelDeps {
     trigger?: { el?: HTMLElement; key?: string },
     /** 浮层关闭时的回调（开关型触发者用它回写 `aria-expanded` 之类的开合状态） */
     onClose?: () => void,
+    /** 这一层是**宿主面**：从它里面开出的菜单住在它上面、开菜单不拆它（字段卡选值要用） */
+    opts?: { hostsMenus?: boolean },
   ) => void
   openDrawer: (title: string, render: (host: HTMLElement) => void) => void
 }
@@ -307,6 +309,8 @@ export function showTagFieldsPopover(
     anchor,
     trigger,
     onClose,
+    // 这张卡里要**选值**（选项/引用）：取值菜单是这一格的动作，卡必须留着
+    { hostsMenus: true },
   )
 }
 
@@ -847,7 +851,11 @@ export function showAtomPopover(
     })
     row.appendChild(del)
     host.append(h, dl, note, row)
-  }, rect, opts?.trigger)
+    /**
+     * 引用类浮层里**要选值**（记录字段卡的下拉、引用换目标）：取值菜单是这一格的动作，
+     * 卡必须留着。传 `hostsMenus` 让它成为菜单的宿主面（菜单抬到宿主之上，不拆卡）。
+     */
+  }, rect, opts?.trigger, undefined, { hostsMenus: a.t === 'ref' })
   /**
    * 等这一帧挂好再聚焦：`openPopover` 里的 render 是同步跑的，但浮层的位置
    * 在 append 之后才由 `placePopover` 写；先焦点后落位会让浏览器按旧位置滚一下。

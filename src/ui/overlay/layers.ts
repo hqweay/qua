@@ -46,6 +46,19 @@ export interface Row {
   keyHint?: string
   disabled?: boolean
   /**
+   * 这一行自己的动作（动态行用）。给了它，就不走打开菜单时传的根 `onPick`。
+   * 例：批量条的「加标签」行在根菜单里打开一个**子菜单**，动作属于这一行，
+   * 不属于整张批量菜单。
+   */
+  onActivate?: (row: Row, mods: PickMods) => void
+  /**
+   * 选中这一行后**不关整张菜单**（子级菜单/表单的入口用；叶子动作不设）。
+   * 与 `MenuOpts.keepOpen` 不同：那个是整张菜单的多选模式。
+   */
+  keepOpen?: boolean
+  /** 这一行会开下一层（子菜单或表单），只为画行尾箭头；动作仍在 `onActivate` */
+  opensChild?: boolean
+  /**
    * 同一组内的排序位（只用于命令面板；缺省 100）。固定项排在前面、更多入口压轴，
    * 靠它而不是靠标题字面量——标题会漂，序号不会。
    */
@@ -180,6 +193,39 @@ export interface MenuOpts {
 }
 
 /**
+ * 从当前菜单的一行打开**子层**（不换根）。
+ *
+ * 与 `openMenu` 的区别是父层留在 `levels` 里：宽面并排可见，窄面退成栈；
+ * Esc/返回只退这一层，一级菜单不被销毁。批量条的标签/属性选择器走这一条。
+ */
+export interface ChildMenuOpts {
+  rows: Row[]
+  title?: string
+  width?: number
+  searchable?: boolean
+  placeholder?: string
+  emptyText?: string
+  /** 子层自己的选中动作；省略＝根菜单的 `onPick` */
+  onPick?: (row: Row, mods: PickMods) => void
+  /** 子层自己的查询过滤（异步候选/新建行）；省略＝本地过滤 */
+  onQuery?: (q: string) => void
+  /** 子层选中后不关整张菜单（还要接下一问时用） */
+  keepOpen?: boolean
+}
+
+/** 表单子层的收口能力：关这一层 / 关整张菜单 */
+export interface ChildFormApi {
+  close: () => void
+  closeAll: () => void
+}
+
+export interface ChildFormOpts {
+  title?: string
+  width?: number
+  render: (host: HTMLElement, api: ChildFormApi) => void
+}
+
+/**
  * **菜单栈的一层**（root 或级联子面板）。
  *
  * 为什么是栈而不是「单面板替换」：级联要保留父级上下文，Esc 能退一层；同一套栈在
@@ -199,6 +245,12 @@ interface MenuLevel {
   parent: { level: MenuLevel; row: Row; rowEl: HTMLElement } | null
   /** 这一层的过滤：root 用调用方给的外部过滤；子面板为 `null` ⇒ 本地过滤 */
   onQuery: ((q: string) => void) | null
+  /** 这一层自己的选中动作；缺省回落到根菜单的 `onPick` */
+  onPick: ((row: Row, mods: PickMods) => void) | null
+  /** 这一层选中后不关整张菜单（属性选择器等要接下一问的子层） */
+  keepOpen: boolean
+  /** 这一层是表单（无行）；按键交给表单自己，仅 Esc 退层 */
+  form: boolean
   emptyText: string
   searchable: boolean
   width: number
@@ -291,6 +343,13 @@ export class Layers {
       (e) => {
         if (!this.open) return
         const ke = e as KeyboardEvent
+        /**
+         * 表单层里输入框的按键归表单：只让 Esc 退层；否则 ↵/方向键会被菜单
+         * 当成选行吞掉，输入框永远提交不了。判据是「落点在表单层内」，
+         * 不是「焦点在不在某个 input」——表单里还有 select/button。
+         */
+        const top = this.topLevel()
+        if (top?.form && ke.key !== 'Escape' && ke.target instanceof Node && top.el.contains(ke.target)) return
         const action = menuKeyAction(ke)
         // 组合期一律不接（`↵` 是在确认候选，不是在选行）；认不出的键交给别人
         if (action === 'ignore' || action === 'pass') return
@@ -498,6 +557,12 @@ export class Layers {
     title?: string
     searchable: boolean
     onQuery: ((q: string) => void) | null
+    /** 这一层自己的选中动作；缺省回落到根菜单的 onPick */
+    onPick?: ((row: Row, mods: PickMods) => void) | null
+    keepOpen?: boolean
+    /** 表单层：无行，body 自己画；按键交给表单（仅 Esc 退层） */
+    form?: boolean
+    body?: (host: HTMLElement, api: ChildFormApi) => void
     emptyText: string
     width: number
     parent: MenuLevel['parent']
@@ -510,6 +575,7 @@ export class Layers {
   }): MenuLevel {
     const box = document.createElement('div')
     box.className = o.sub ? 'layer layer-sub' : 'layer'
+    if (o.form) box.classList.add('layer-form')
     if (o.overHost) box.classList.add('layer-over-host')
     box.setAttribute('role', 'dialog')
     box.style.width = `${o.width}px`
@@ -520,7 +586,7 @@ export class Layers {
       box.appendChild(head)
     }
     let input: HTMLInputElement | null = null
-    if (o.searchable) {
+    if (o.searchable && !o.form) {
       input = document.createElement('input')
       input.className = 'layer-input'
       input.placeholder = o.placeholder ?? t('ui.search.placeholder')
@@ -529,8 +595,8 @@ export class Layers {
       box.appendChild(input)
     }
     const list = document.createElement('div')
-    list.className = 'layer-list'
-    list.setAttribute('role', 'listbox')
+    list.className = o.form ? 'layer-form-body' : 'layer-list'
+    if (!o.form) list.setAttribute('role', 'listbox')
     // 没搜索框的子面板要能把键盘焦点收进来（防止打字漏回编辑器）
     list.tabIndex = -1
     box.appendChild(list)
@@ -551,6 +617,9 @@ export class Layers {
       child: null,
       parent: o.parent,
       onQuery: o.onQuery,
+      onPick: o.onPick ?? null,
+      keepOpen: o.keepOpen === true,
+      form: o.form === true,
       emptyText: o.emptyText,
       searchable: o.searchable,
       width: o.width,
@@ -575,13 +644,26 @@ export class Layers {
     box.addEventListener('mouseleave', () => this.onPanelLeave(level))
     if (o.animate === false) box.style.animation = 'none'
     document.body.appendChild(box)
-    this.renderRows(level)
+    if (level.form) {
+      const parent = level.parent?.level ?? null
+      const api: ChildFormApi = {
+        close: () => {
+          if (!parent) return
+          this.closeChild(parent)
+          this.focusLevel(parent)
+        },
+        closeAll: () => this.closeMenu(),
+      }
+      o.body?.(list, api)
+    } else {
+      this.renderRows(level)
+    }
     return level
   }
 
-  /** 这一行会不会开下一层（绑定前缀或动态 children） */
+  /** 这一行会不会开下一层（绑定前缀、动态 children，或 onActivate 声明的子层入口） */
   private hasChildren(row: Row): boolean {
-    return (row.children?.length ?? 0) > 0 || row.submenu !== undefined
+    return (row.children?.length ?? 0) > 0 || row.submenu !== undefined || row.opensChild === true
   }
 
   private childrenOf(row: Row): Row[] {
@@ -727,8 +809,8 @@ export class Layers {
       if (rowEl) this.openChild(level, row, rowEl)
       return
     }
-    const onPick = this.opts?.onPick
-    const keep = this.opts?.keepOpen === true
+    const onPick = row.onActivate ?? level.onPick ?? this.opts?.onPick
+    const keep = this.opts?.keepOpen === true || level.keepOpen || row.keepOpen === true
     if (!keep) this.closeMenu()
     /**
      * **下钻＝同一张面换题，不是新面出生。**
@@ -792,6 +874,91 @@ export class Layers {
     level.el.style.display = ''
   }
 
+  /**
+   * 从**当前顶层菜单的选中行**打开子菜单，父层留在栈里。
+   *
+   * 与 `openMenu` 的差别是生命周期：这里不 `closeMenu`，Esc 只退这一层；
+   * 批量条的标签/属性选择器用它，用户始终看得见一级菜单从哪一行长出来的。
+   */
+  openChildMenu(o: ChildMenuOpts): void {
+    const parent = this.topLevel()
+    if (!parent || parent.form || this.levels.length >= CASCADE_MAX_LEVELS) return
+    const row = parent.rows[parent.active]
+    const rowEl = row ? parent.listEl.querySelector<HTMLElement>(`.layer-item[data-index="${parent.active}"]`) : null
+    if (!row || !rowEl) return
+    this.clearHoverTimers()
+    this.closeChild(parent)
+    parent.el.style.display = ''
+    const width = Math.min(parent.width, o.width ?? SUBMENU_WIDTH)
+    const level = this.makeLevel({
+      rows: o.rows,
+      title: o.title,
+      searchable: o.searchable ?? o.rows.length > SUBMENU_SEARCH_MIN,
+      onQuery: o.onQuery ?? null,
+      onPick: o.onPick ?? null,
+      keepOpen: o.keepOpen === true,
+      emptyText: o.emptyText ?? t('ui.search.empty'),
+      width,
+      parent: { level: parent, row, rowEl },
+      overHost: this.menuOverHost,
+      sub: true,
+      animate: false,
+      ...(o.placeholder !== undefined ? { placeholder: o.placeholder } : {}),
+    })
+    parent.child = level
+    this.levels.push(level)
+    rowEl.setAttribute('aria-expanded', 'true')
+    this.placeSub(level.el, rowEl)
+    this.focusLevel(level)
+  }
+
+  /**
+   * 从当前顶层菜单的选中行打开**表单子层**（无行，render 自己画）。
+   * 父层（以及再上一级）仍在栈里；Esc/取消退这一层，父层不消失。
+   */
+  openChildForm(o: ChildFormOpts): void {
+    const parent = this.topLevel()
+    if (!parent || parent.form || this.levels.length >= CASCADE_MAX_LEVELS) return
+    const row = parent.rows[parent.active]
+    const rowEl = row ? parent.listEl.querySelector<HTMLElement>(`.layer-item[data-index="${parent.active}"]`) : null
+    if (!row || !rowEl) return
+    this.clearHoverTimers()
+    this.closeChild(parent)
+    parent.el.style.display = ''
+    const width = Math.min(parent.width, o.width ?? SUBMENU_WIDTH)
+    const level = this.makeLevel({
+      rows: [],
+      title: o.title,
+      searchable: false,
+      onQuery: null,
+      onPick: null,
+      form: true,
+      body: (host, api) => o.render(host, api),
+      emptyText: t('ui.search.empty'),
+      width,
+      parent: { level: parent, row, rowEl },
+      overHost: this.menuOverHost,
+      sub: true,
+      animate: false,
+    })
+    parent.child = level
+    this.levels.push(level)
+    rowEl.setAttribute('aria-expanded', 'true')
+    this.placeSub(level.el, rowEl)
+    this.focusLevel(level)
+  }
+
+  /** 子菜单的异步/动态行：更新顶层子菜单（不重建父层） */
+  setChildRows(rows: Row[], query?: string): void {
+    const level = this.topLevel()
+    if (!this.open || !level || level.form) return
+    level.allRows = rows
+    level.rows = rows
+    level.active = Math.min(level.active, Math.max(0, rows.length - 1))
+    if (query !== undefined && level.inputEl) level.inputEl.value = query
+    this.renderRows(level)
+  }
+
   /** Esc 退一层：子面板在就收子面板并回到父层；已在 root ⇒ 整关 */
   private closeTop(): void {
     if (this.levels.length <= 1) {
@@ -814,6 +981,12 @@ export class Layers {
   private focusLevel(level: MenuLevel): void {
     if (level.inputEl) {
       level.inputEl.focus()
+      return
+    }
+    if (level.form) {
+      const first = level.el.querySelector<HTMLElement>('input, textarea, select, button')
+      if (first) first.focus({ preventScroll: true })
+      else level.listEl.focus({ preventScroll: true })
       return
     }
     const row = level.listEl.querySelector<HTMLElement>(`.layer-item[data-index="${level.active}"]`)

@@ -302,6 +302,19 @@ export interface ViewOpts {
   store?: BlockStore
   /** 是否画段边的插入标记（＋）；反链/查询记录视图设为 false（视图序不是真实兄弟序） */
   allowInsertMarks?: boolean
+  /**
+   * **行首选择槽**（查询视图的批量面）：给 `has/pick` 就在每一可见行画一个
+   * hover 才显形的 checkbox。省略＝不画（正文、搜索、卡片等不接这一面）。
+   *
+   * 它只回答「这一行在被选中的集合里吗」与「点了要不要连选」；全选与批量动作
+   * 归承载这一台编辑器的视图宿主（同一个 `ViewSelection`）。
+   */
+  rowSelection?: {
+    has: (id: string) => boolean
+    /** 只在这些 id 上画 checkbox（省略 ⇒ 每一行都画） */
+    target?: (id: string) => boolean
+    pick: (id: string, extend: boolean) => void
+  }
   /** 是否允许删除 section 根；反链视图设为 false（删源块走命令面） */
   allowRootRemove?: boolean
   /**
@@ -822,6 +835,12 @@ export class BlockEditor {
    *    与段尾槽里那颗＋，连离屏预量那条路径也要带上——否则量出来的行高会比真行短 16px。
    */
   readonly allowInsertMarks: boolean
+  /** 行首选择槽（查询视图的批量面；省略＝不画） */
+  readonly rowSelection?: {
+    has: (id: string) => boolean
+    target?: (id: string) => boolean
+    pick: (id: string, extend: boolean) => void
+  }
   /** 关掉的实例不许删装载根；协作对象 `StructOps.remove` 也要读它 */
   allowRootRemove: boolean
   /** 删空窗口时补一块空块；协作对象 `StructOps.remove` 也要读它 */
@@ -910,6 +929,7 @@ export class BlockEditor {
     this.container = o.container
     this.blankArea = o.blankArea ?? o.container
     this.allowInsertMarks = o.allowInsertMarks !== false
+    this.rowSelection = o.rowSelection
     this.allowRootRemove = o.allowRootRemove !== false
     this.rootRemoveFill = o.rootRemoveFill !== false
     this.structuralScope = o.structuralScope ?? 'document'
@@ -1664,6 +1684,18 @@ export class BlockEditor {
    */
   renderBlock(id: string, keepGutter = false): void {
     this.render.renderBlock(id, keepGutter)
+  }
+
+  /** 选择态变了：只改已渲染行的 checkbox，不重排内容（光标/滚动/编辑岛都不动） */
+  paintRowSelection(): void {
+    const sel = this.rowSelection
+    if (!sel) return
+    for (const el of this.container.querySelectorAll<HTMLElement>('.blk[data-block-id]')) {
+      // 只改**这台编辑器自己的行**：行内身体/嵌套岛里的 .blk 属于另一台，别拿这一份选择去覆盖
+      if (el.closest('.blk[data-block-id]') !== el) continue
+      const box = el.querySelector<HTMLInputElement>('.blk-sel > input')
+      if (box) box.checked = sel.has(el.dataset.blockId ?? '')
+    }
   }
 
   applyWindow(centerId?: string): void {

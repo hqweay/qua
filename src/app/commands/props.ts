@@ -105,7 +105,9 @@ export function propsCommands(
 ): Pick<
   App,
   | 'setPropValue'
+  | 'setPropValueMany'
   | 'clearPropValue'
+  | 'clearPropValueMany'
   | 'cyclePropValue'
   | 'renamePropDef'
   | 'createPropDef'
@@ -133,6 +135,8 @@ export function propsCommands(
   | 'createPropRefTarget'
 > {
   const find = (id: string): Block | undefined => d.kb.get(id)
+  const liveTargets = (ids: readonly string[]): Block[] =>
+    [...new Set(ids)].map(find).filter((b): b is Block => b !== undefined)
 
   /**
    * 写/摘一个系统键，并保持「属性袋不留空壳」的既有形状（`{}` 与「没有属性」是两件事）。
@@ -313,6 +317,28 @@ export function propsCommands(
     },
 
     /**
+     * 批量设同一格值：**一笔事务、一次撤销**。
+     *
+     * 值形状与单格走同一道闸（`propValueIssue`）——批量不是第二种写路径，
+     * 只是同一个 `setValue` 在同一笔事务里落 N 次。拒写时一个都不写并给提示。
+     */
+    setPropValueMany: (blockIds, propId, value) => {
+      const def = d.kb.propDefs().find((x) => x.id === propId)
+      const issue = propValueIssue(def, value)
+      if (issue) {
+        d.toast(issue, 'warn')
+        return false
+      }
+      const targets = liveTargets(blockIds)
+      if (targets.length === 0) return false
+      d.run((tx) => {
+        for (const b of targets) tx.patch(b.id, (blk) => setValue(blk, propId, value))
+      })
+      d.repaintBlocks(targets.map((b) => b.id))
+      return true
+    },
+
+    /**
      * **循环一格值**（命令与自动化步骤共用 `nextCycleValue`）。
      *
      * checkbox 翻布尔；select 单值按活选项数组序循环（末项回绕）。多值/非法属性
@@ -358,6 +384,19 @@ export function propsCommands(
        */
       const keepField = opts?.drop === true ? false : clearKeepsField(def)
       d.write(blockId, () => clearValue(b, propId, { keepField }))
+    },
+
+    /** 批量清同一格值：一笔事务、一次撤销；`drop` 与单格同一条语义 */
+    clearPropValueMany: (blockIds, propId, drop = false) => {
+      const def = d.kb.propDefs().find((x) => x.id === propId)
+      const keepField = drop ? false : clearKeepsField(def)
+      const targets = liveTargets(blockIds)
+      if (targets.length === 0) return false
+      d.run((tx) => {
+        for (const b of targets) tx.patch(b.id, (blk) => clearValue(blk, propId, { keepField }))
+      })
+      d.repaintBlocks(targets.map((b) => b.id))
+      return true
     },
 
     /**

@@ -103,7 +103,8 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
     // 把这一枚引用摊开成块：与「粘贴为镜像／表格」同一条命令（看法写在露面块自己身上）
     embedAtom: (atomId, view) => void deps.getRegistry().invoke('core.embed/from-atom', { atomId, view }, 'popover'),
     closePopover: () => deps.layers.closePopover(),
-    openPopover: (render, anchor, trigger, onClose) => deps.layers.openPopover(render, anchor, onClose, trigger),
+    openPopover: (render, anchor, trigger, onClose, opts) =>
+      deps.layers.openPopover(render, anchor, onClose, trigger, 'below', opts),
     openDrawer: (title, render) => deps.layers.openDrawer(title, render),
   }
 

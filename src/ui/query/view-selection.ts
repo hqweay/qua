@@ -42,6 +42,12 @@ export class ViewSelection {
     this.onChange()
   }
 
+  /** 点一行（`extend` ＝ Shift 连选）：表格/卡片/大纲行首 checkbox 共用这一条 */
+  pick(id: string, extend: boolean, order: readonly string[]): void {
+    if (extend) this.extendTo(id, order)
+    else this.toggle(id)
+  }
+
   /** Shift 连选：从锚点到 `id` 的可见区间；没有锚点就退化成单击 */
   extendTo(id: string, order: readonly string[]): void {
     const from = this.anchor

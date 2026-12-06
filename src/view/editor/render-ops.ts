@@ -1334,6 +1334,7 @@ export class RenderOps {
         bodyFolded: this.ed.doc.bodyFolded,
         gutter,
         find,
+        rowSelection: this.ed.rowSelection,
         /**
          * **行尾派生徽标**（同一格、按序）：引用数读共享 store 的入向边表（索引查表，
          * 不是全库扫描），与浮层列表、引用栏抬头共用 `core/views/ref-sources.ts` 那一份聚合；

@@ -160,10 +160,6 @@ export interface ViewTableDeps {
     has: (id: string) => boolean
     /** `extend` ＝ Shift 连选；`order` ＝ 用户看见的行序（排序后的） */
     pick: (id: string, extend: boolean, order: readonly string[]) => void
-    selectAll: (order: readonly string[]) => void
-    clear: () => void
-    allSelected: (order: readonly string[]) => boolean
-    someSelected: (order: readonly string[]) => boolean
   }
   /**
    * 分组表里「全选」的作用域：完整记录序（省略 ⇒ 本表行序）。
@@ -632,7 +628,7 @@ export class ViewTable {
       el.className = `tv-cell ui-ellipsis ${cls}`
       return el
     }
-    if (this.deps.selection) this.head.appendChild(this.selectionHead())
+    if (this.deps.selection) this.head.appendChild(cell('tv-sel tv-sel-head'))
     const gutter = cell('tv-gutter')
     this.head.appendChild(gutter)
     const sort = this.deps.view().sort ?? []
@@ -667,30 +663,9 @@ export class ViewTable {
     this.sortSig = this.sortSignature(this.deps.view())
   }
 
-  /** 全选作用域：分组表用完整记录序；平表用当前显示序（排序后的 `this.rows`） */
-  private selectionOrder(): readonly string[] {
+  /** 全选/连选的作用域：分组表用完整记录序；平表用当前显示序（排序后的 `this.rows`） */
+  selectionOrder(): readonly string[] {
     return this.deps.selectionOrder?.() ?? this.rows.map((r) => r.block.id)
-  }
-
-  private selectionHead(): HTMLElement {
-    const el = document.createElement('div')
-    el.className = 'tv-cell tv-sel tv-sel-head'
-    const input = document.createElement('input')
-    input.type = 'checkbox'
-    input.setAttribute('aria-label', t('cmd.selection.select-all-blocks'))
-    input.dataset.tip = t('cmd.selection.select-all-blocks')
-    input.addEventListener('pointerdown', (e) => e.stopPropagation())
-    input.addEventListener('click', (e) => {
-      e.stopPropagation()
-      const sel = this.deps.selection
-      if (!sel) return
-      const order = this.selectionOrder()
-      if (sel.allSelected(order)) sel.clear()
-      else sel.selectAll(order)
-      this.syncSelection()
-    })
-    el.appendChild(input)
-    return el
   }
 
   private selectionCell(id: string): HTMLElement {
@@ -712,7 +687,7 @@ export class ViewTable {
   }
 
   /**
-   * 选择态变了：只改**已渲染行**的 checkbox 与表头三态，不重排整表。
+   * 选择态变了：只改**已渲染行**的 checkbox，不重排整表。
    * 窗口外行没有 DOM 无妨——它们滚进来时 `makeRow` 按同一份 id 集画。
    */
   syncSelection(): void {
@@ -723,12 +698,6 @@ export class ViewTable {
       els.row.dataset.selected = on ? '1' : '0'
       const box = els.row.querySelector<HTMLInputElement>('.tv-sel > input')
       if (box) box.checked = on
-    }
-    const head = this.head.querySelector<HTMLInputElement>('.tv-sel-head > input')
-    if (head) {
-      const order = this.selectionOrder()
-      head.checked = sel.allSelected(order)
-      head.indeterminate = !head.checked && sel.someSelected(order)
     }
   }
 

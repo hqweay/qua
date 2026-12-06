@@ -313,6 +313,11 @@ export interface OpenNameChoiceOpts extends NameChoiceOpts {
   onPick: (pick: NameChoicePick) => void
   /** 入口按钮：给了它，同一颗按钮再点一次就是收起（与其它值选择器同一条手势） */
   trigger?: HTMLElement
+  /**
+   * 从**当前菜单的选中行**开子菜单（父层不关）；批量条的标签选择器用。
+   * 非批量入口（属性行、触发补全）照旧开根菜单。
+   */
+  asChild?: boolean
 }
 
 /**
@@ -322,6 +327,32 @@ export interface OpenNameChoiceOpts extends NameChoiceOpts {
  */
 export function openNameChoice(o: OpenNameChoiceOpts): void {
   const choice = createNameChoice(o.forest, o)
+  const pick = (row: Row): void => {
+    const p = row.pick
+    if (p?.kind === 'tag') {
+      o.onPick({ kind: 'tag', id: p.id, name: p.name })
+      return
+    }
+    if (p?.kind === 'block') {
+      o.onPick({ kind: 'block', id: p.id, name: p.name })
+      return
+    }
+    if (p?.kind === 'newTag') {
+      const page = pageForName(o.forest, p.name)
+      o.onPick(page ? { kind: 'create', name: p.name, pageId: page.id } : { kind: 'create', name: p.name })
+    }
+  }
+  if (o.asChild) {
+    o.layers.openChildMenu({
+      rows: choice.rows(''),
+      title: o.title,
+      searchable: true,
+      emptyText: o.emptyText,
+      onQuery: (q) => o.layers.setChildRows(choice.rows(q), q),
+      onPick: (row) => pick(row),
+    })
+    return
+  }
   o.layers.openMenu({
     rows: choice.rows(''),
     anchor: o.anchor,
@@ -331,21 +362,7 @@ export function openNameChoice(o: OpenNameChoiceOpts): void {
     focusSearch: true,
     emptyText: o.emptyText,
     onQuery: (q) => o.layers.setRows(choice.rows(q)),
-    onPick: (row) => {
-      const p = row.pick
-      if (p?.kind === 'tag') {
-        o.onPick({ kind: 'tag', id: p.id, name: p.name })
-        return
-      }
-      if (p?.kind === 'block') {
-        o.onPick({ kind: 'block', id: p.id, name: p.name })
-        return
-      }
-      if (p?.kind === 'newTag') {
-        const page = pageForName(o.forest, p.name)
-        o.onPick(page ? { kind: 'create', name: p.name, pageId: page.id } : { kind: 'create', name: p.name })
-      }
-    },
+    onPick: (row) => pick(row),
   })
 }
 

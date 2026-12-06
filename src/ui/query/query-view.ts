@@ -424,8 +424,8 @@ export interface ViewHostEls {
   selCount: HTMLElement
   selOps: HTMLButtonElement
   selClear: HTMLButtonElement
-  /** 抬头里的「全选」（卡片这类没有表头 checkbox 的看法） */
-  selAll: HTMLButtonElement
+  /** 抬头里的三态全选（查询/派生栏有行时显形） */
+  selAll: HTMLInputElement
   title: HTMLElement
   count: HTMLElement
   /** 大纲折叠时会少画几行：主数字仍是命中数，这里补一句「M 个顶层」 */
@@ -494,8 +494,8 @@ export function createViewHostEls(): ViewHostEls {
   optionsBtn.type = 'button'
   optionsBtn.className = 'queryview-options'
   optionsBtn.hidden = true
-  const selAll = document.createElement('button')
-  selAll.type = 'button'
+  const selAll = document.createElement('input')
+  selAll.type = 'checkbox'
   selAll.className = 'queryview-selall'
   selAll.hidden = true
   const selbar = document.createElement('div')
@@ -525,7 +525,7 @@ export function createViewHostEls(): ViewHostEls {
   hiddenNote.type = 'button'
   hiddenNote.className = 'queryview-hidden'
   hiddenNote.hidden = true
-  head.append(title, count, topCount, stale, filters, views, optionsBtn, selAll, hiddenNote, refresh, foldAll, newRow)
+  head.append(title, selAll, count, topCount, stale, filters, views, optionsBtn, hiddenNote, refresh, foldAll, newRow)
 
   const tree = document.createElement('div')
   tree.className = 'queryview-tree'
@@ -757,6 +757,11 @@ export class ViewHost {
   /** 这一屏的**顶层行**（`render` 时存下来：「全部收起」要有东西可收才有意义） */
   private rows: readonly Block[] = []
   /**
+   * 这一屏的**命中集合**（查询结果命中 id；大纲只给命中行画 checkbox）。
+   * 与 `records()` 同一份结果；展开出来的上下文子块不在里面。
+   */
+  private hitSet = new Set<string>()
+  /**
    * **这一面实例的选择态**（只对查询/派生栏开）。
    *
    * `null` ＝ 这一份源没有批量面（children/items：前者是另一个视图，后者删的是
@@ -824,17 +829,24 @@ export class ViewHost {
     this.els.foldAll.addEventListener('click', () => this.toggleFoldAll())
     /**
      * 批量条的三个件：条数只读；「操作」开装配层画的菜单；「×」清选择。
-     * 抬头那颗全选只给**没有表头 checkbox** 的看法（卡片）；表格的表头自己有三态。
+     * 抬头那颗三态 checkbox 是**所有视图唯一的全选入口**：表格表头不再另有一颗，
+     * 大纲的全选也落在这里（`⌘⇧A` 只是快捷键）。
      */
-    renderIcon(this.els.selAll, 'lucide:check-square', 'check-square')
     this.els.selAll.dataset.tip = t('cmd.selection.select-all-blocks')
     this.els.selAll.setAttribute('aria-label', t('cmd.selection.select-all-blocks'))
-    this.els.selAll.addEventListener('click', () => {
+    this.els.selAll.addEventListener('click', (e) => {
+      e.stopPropagation()
       const sel = this.selection
       if (!sel) return
       const order = this.selectionOrder()
-      if (sel.allOf(order)) sel.clear()
-      else sel.selectAll(order)
+      if (sel.allOf(order)) {
+        sel.clear()
+      } else {
+        sel.selectAll(order)
+      }
+      // 抬头是命中集合的全选；块选区是可见行加速器，别让它残留成第二套高亮
+      if (!this.defaultView()) this.outline?.ed?.bsel.clearBlockSelection()
+      this.paintSelection()
     })
     renderIcon(this.els.selOps, 'lucide:ellipsis', 'ellipsis')
     this.els.selOps.dataset.tip = t('ui.view.selectionActions')
@@ -847,7 +859,10 @@ export class ViewHost {
     renderIcon(this.els.selClear, 'lucide:x', 'x')
     this.els.selClear.dataset.tip = t('cmd.selection.clear')
     this.els.selClear.setAttribute('aria-label', t('cmd.selection.clear'))
-    this.els.selClear.addEventListener('click', () => this.selection?.clear())
+    this.els.selClear.addEventListener('click', () => {
+      this.selection?.clear()
+      if (!this.defaultView()) this.outline?.ed?.bsel.clearBlockSelection()
+    })
     // 空态的主动作与条件树末尾的「＋」是同一条动作：就地展开条件树（不另开命令）
     this.els.emptyAdd.textContent = `＋ ${t('ui.query.tree.add')}`
     this.els.emptyAdd.addEventListener('click', () => this.openTree())
@@ -994,52 +1009,39 @@ export class ViewHost {
     })
   }
 
-  /** 渲染器只认这四个动作；选择态的真相仍在本实例（窗口化/重画都读它） */
+  /** 渲染器只认「这一块选没选」与「点一下怎么选」；全选/清空归抬头与批量条 */
   private selectionDeps():
     | {
         has: (id: string) => boolean
         pick: (id: string, extend: boolean, order: readonly string[]) => void
-        selectAll: (order: readonly string[]) => void
-        clear: () => void
-        allSelected: (order: readonly string[]) => boolean
-        someSelected: (order: readonly string[]) => boolean
       }
     | undefined {
     const sel = this.selection
     if (!sel) return undefined
     return {
       has: (id) => sel.has(id),
-      pick: (id, extend, order) => (extend ? sel.extendTo(id, order) : sel.toggle(id)),
-      selectAll: (order) => sel.selectAll(order),
-      clear: () => sel.clear(),
-      allSelected: (order) => sel.allOf(order),
-      someSelected: (order) => sel.someOf(order),
+      pick: (id, extend, order) => sel.pick(id, extend, order),
     }
   }
 
-  /** 批量动作的目标序：记录视图＝整张表的行序；大纲＝块选区（它自己就是可见行） */
+  /** 全选/三态的作用域：查询结果命中集合（三个 tab 同一份；大纲展开的子块不是命中） */
   private selectionOrder(): readonly string[] {
     const view = this.defaultView()
-    if (!view) return this.outline?.ed?.bsel.blockSelectionIds() ?? []
+    if (view?.kind === 'table' && this.table) return this.table.selectionOrder()
     return this.records().map((r) => r.block.id)
   }
 
   /**
    * 结果集变了之后把选中集对齐：只留**当前这一屏还画得出的行**。
-   * 大纲不在这里 prune：它的真相是编辑器的块选区，由 `setFromEditor` 回声推过来。
+   * 块选区的替换/清空由编辑器回声推过来；这里只裁，不替换。
    */
   private reconcileSelection(): void {
     const sel = this.selection
     if (!sel) return
-    const view = this.defaultView()
-    if (!view) {
-      sel.setFromEditor(this.outline?.ed?.bsel.blockSelectionIds() ?? [])
-      return
-    }
-    sel.prune(new Set(this.records().map((r) => r.block.id)))
+    sel.prune(new Set(this.selectionOrder()))
   }
 
-  /** 选择态的可视投影：批量条、抬头全选、各渲染器的 checkbox（不重排内容） */
+  /** 选择态的可视投影：批量条、抬头三态、各渲染器与大纲行的 checkbox（不重排内容） */
   private paintSelection(): void {
     const sel = this.selection
     if (!sel) {
@@ -1050,16 +1052,14 @@ export class ViewHost {
     const n = sel.size
     this.els.selbar.hidden = n === 0
     if (n > 0) this.els.selCount.textContent = t('ui.view.selectedCount', { count: n })
+    const order = this.selectionOrder()
+    this.els.selAll.hidden = order.length === 0
+    this.els.selAll.checked = order.length > 0 && sel.allOf(order)
+    this.els.selAll.indeterminate = !this.els.selAll.checked && sel.someOf(order)
     this.table?.syncSelection()
     this.grouped?.syncSelection()
     this.cards?.syncSelection()
-    const kind = this.defaultView()?.kind ?? 'outline'
-    // 表格的表头自己有三态；大纲有既有 ⌘A/拖选。全选按钮只补卡片这类没有表头的看法。
-    this.els.selAll.hidden = kind !== 'cards'
-    if (!this.els.selAll.hidden) {
-      const order = this.selectionOrder()
-      this.els.selAll.setAttribute('aria-pressed', sel.allOf(order) ? 'true' : 'false')
-    }
+    this.outline?.ed?.paintRowSelection()
   }
 
   /** 视图宿主的根（装配层把它放进挂载点：行内体的容器／窗口的身体格） */
@@ -2298,6 +2298,7 @@ export class ViewHost {
       const host = document.createElement('div')
       host.className = 'queryview-editor'
       host.spellcheck = false
+      if (this.selection) host.dataset.sel = '1'
       this.outline = new EditableBlock({
         host,
         store: this.deps.store,
@@ -2334,8 +2335,28 @@ export class ViewHost {
           this.deps.onChange()
         },
         onFocus: (editor) => this.deps.onFocus(editor),
-        // 块选区是这一面批量条的唯一入口（查询大纲没有表头 checkbox）
-        onBlockSelection: (ids) => this.selection?.setFromEditor(ids),
+        // 行首 checkbox 与块选区都喂同一份选择态；块选区是加速器，不是第二个真相
+        ...(this.selection
+          ? {
+              rowSelection: {
+                has: (id: string) => this.selection!.has(id),
+                // 只给**命中行**画 checkbox；大纲展开出来的上下文子块不是结果
+                target: (id: string) => this.hitSet.has(id),
+                pick: (id: string, extend: boolean) => {
+                  const sel = this.selection!
+                  sel.pick(id, extend, this.selectionOrder())
+                  // 行首勾选不靠块选区投影：清掉残留的可见行高亮，别让两种视觉各说一套
+                  this.outline?.ed?.bsel.clearBlockSelection()
+                },
+              },
+            }
+          : {}),
+        // 块选区是**可见行**加速器：它推进命中的非空选择；清空/上下文子块不回写
+        //（批量条有 × 作唯一清除入口，别让一次点击空白把 checkbox/抬头的目标清掉）
+        onBlockSelection: (ids) => {
+          const hits = ids.filter((id) => this.hitSet.has(id))
+          if (hits.length > 0) this.selection?.setFromEditor(hits)
+        },
         onExpandContext: (ancestorId, rowId) => this.expand(ancestorId, rowId),
         onContextBack: (rootId) => this.collapse(rootId),
         // 分段大纲的组头翻折叠（扣行重装走 render）
@@ -2923,6 +2944,7 @@ export class ViewHost {
       this.expanded = new Set()
       this.covers = new Map()
       this.rows = []
+      this.hitSet.clear()
       // 空结果是**状态**不是错误：保留抬头（含刷新按钮），正文给一句实话。
       // 判据用**生效条件**（基础 ∩ 切片）：切片里有 `$self` 时「离开宿主为空」同样成立
       const spec = this.effective
@@ -2996,6 +3018,7 @@ export class ViewHost {
     this.expanded = plan.expanded
     this.covers = plan.covers
     this.rows = plan.roots
+    this.hitSet = new Set(this.records().map((r) => r.block.id))
     const folded = unfoldForContext(this.outline?.ed?.doc.folded ?? {}, plan.covers, (id) => this.deps.kb.pathOf(id))
     // 默认看法的显示白名单（`_defaultDisplayProps`）：大纲的块下行由它覆写。
     // 命名视图没有大纲，这一格只属于「没有激活视图」的那一张
@@ -3013,7 +3036,6 @@ export class ViewHost {
     })
     if (plan.focusId) this.outline?.ed?.reveal(plan.focusId)
     this.syncFoldAll()
-    this.selection?.setFromEditor(this.outline?.ed?.bsel.blockSelectionIds() ?? [])
     this.paintSelection()
   }
 

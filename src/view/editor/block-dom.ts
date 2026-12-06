@@ -824,6 +824,12 @@ export function makeBlockEl(
     quoteCtx?: QuoteCtx | null
     folded?: FoldState
     gutter?: readonly GutterField[]
+    /** 行首选择槽（查询视图的批量面）；省略 ⇒ 不画 checkbox */
+    rowSelection?: {
+      has: (id: string) => boolean
+      target?: (id: string) => boolean
+      pick: (id: string, extend: boolean) => void
+    }
     find?: FindBlock
     /** 行尾派生徽标（引用数／冲突数…，0 个不画）：与标签 chip 同槽，按顺序排在最右 */
     trailing?: readonly (HTMLElement | null)[]
@@ -1293,6 +1299,29 @@ export function makeBlockEl(
   if (left) {
     left.className = 'left'
     left.contentEditable = 'false'
+  }
+  /**
+   * **行首选择槽**：绝对定位在 `.left` 左侧的选择列里，不占 flex 流
+   * （块标/导轨的几何一个像素都不动；查询大纲用 `--ui-blk-gutter` 让出这一列）。
+   * 只在 hover/已选时显形；点击只选块，不把光标落进正文。
+   */
+  if (left && opts.rowSelection && (opts.rowSelection.target?.(b.id) ?? true)) {
+    const box = document.createElement('label')
+    box.className = 'blk-sel'
+    const input = document.createElement('input')
+    input.type = 'checkbox'
+    input.checked = opts.rowSelection.has(b.id)
+    input.setAttribute('aria-label', t('ui.view.selectRow'))
+    input.dataset.tip = t('ui.view.selectRow')
+    input.addEventListener('pointerdown', (e) => e.stopPropagation())
+    input.addEventListener('click', (e) => {
+      e.stopPropagation()
+      // 行元素可能被窗口复用：点击时以当前 data-block-id 为准，不认渲染时闭包里的旧 id
+      const row = box.closest<HTMLElement>('.blk[data-block-id]')
+      opts.rowSelection!.pick(row?.dataset.blockId ?? b.id, e.shiftKey)
+    })
+    box.appendChild(input)
+    left.appendChild(box)
   }
 
   /**
