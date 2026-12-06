@@ -49,6 +49,7 @@ import { deleteCommands, devCommands, journalCommands, mentionCommands, mountCom
 import { automationCommands } from './app/commands/automation.ts'
 import { createAutomationEngine } from './core/automation/engine.ts'
 import type { TxRun } from './app/commands/types.ts'
+import { choiceUsageIds, prepareChoiceUsage, type LibraryDependents } from './app/choice-usage.ts'
 import { setupPersistence } from './app/wiring/persistence.ts'
 import { structuralOf } from './core/kb/changes.ts'
 import { setupAssets } from './app/wiring/assets.ts'
@@ -585,6 +586,13 @@ search = createSearchService({
     return out
   },
 })
+
+/** 选项使用者的库读面：问不到就不记事实，purge 继续保持拒绝 */
+const libraryDependents: LibraryDependents = async (id) => {
+  if (!libraryClient) return null
+  const r = await libraryClient.dependents(id)
+  return r.status === 'ok' ? r.value : null
+}
 
 /**
  * **启动顺序**：先把种子资产的字节写进资产库，再拿一次全库索引，最后才渲染。
@@ -3348,6 +3356,7 @@ const app: App = {
     },
     run: runTx,
     toast: (text, kind) => app.toast(text, kind),
+    choiceUsageIds: (id) => choiceUsageIds(kb, id),
   }),
   ...calloutTypeCommands({
     kb,
@@ -4241,6 +4250,8 @@ const {
    */
   ensureDerivedLoaded: (host, source, withChildren) =>
     ensureDerivedLoaded({ client: libraryClient, workset, store: blocks }, host, source, withChildren),
+  choiceUsageIds: (id) => choiceUsageIds(kb, id),
+  prepareChoiceUsage: (id) => prepareChoiceUsage(libraryDependents, kb, id),
   journalMounts: () => prefs().journalMounts,
   prefs,
   scheduleDeviceSave: () => scheduleDeviceSave(),

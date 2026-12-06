@@ -331,6 +331,8 @@ export interface PropsDeps {
    */
   run: TxRun
   toast: (text: string, kind?: 'ok' | 'warn' | 'info') => void
+  /** 选项使用者的权威 id 列表；`null` ＝ 工作集模式下还没核定，必须拒写 */
+  choiceUsageIds: (choiceId: string) => readonly string[] | null
 }
 
 /** 引述类型表的宿主能力：记录住在隐藏单例块上，每次编辑都要一次**词汇级**重画 */

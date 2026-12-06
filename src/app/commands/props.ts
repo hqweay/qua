@@ -66,6 +66,7 @@ import { AliasClaimError } from '../../core/kb/unsupported.ts'
 import { deferAliasGate } from '../../core/kb/alias-gate.ts'
 import type { App, ChildPropsFollowMode, PropCreateMode, PropTarget } from '../../core/infra/ports.ts'
 import type { PropsDeps } from './types.ts'
+import { choiceConsumerIds } from '../choice-usage.ts'
 
 /** 文本格式的显示名（`ui.props.format.*` 的一张小表；缺省按纯文本） */
 function textFormatLabel(format: string | undefined): string {
@@ -99,19 +100,6 @@ export function propValueIssue(def: Block | undefined, value: unknown): string |
   return null
 }
 
-/** 哪些块的值指向这条选项：purge 的零引用判据与改名后的重画共用同一份扫描 */
-export function choiceConsumerIds(blocks: readonly Block[], choiceId: string): string[] {
-  const out = new Set<string>()
-  walkForest(blocks, (b) => {
-    for (const value of Object.values(b.props ?? {})) {
-      if (valueListOf(value).includes(choiceId)) {
-        out.add(b.id)
-        break
-      }
-    }
-  })
-  return [...out]
-}
 export function propsCommands(
   d: PropsDeps,
 ): Pick<
@@ -898,15 +886,19 @@ export function propsCommands(
       repaintChoiceConsumers(choiceId)
     },
     /**
-     * 彻底删除一条**已删除**的记录：只在零引用时成立。
-     * 还有值指着它就拒绝——清值是不可逆的第二个动作，不能藏进 purge。
+     * 彻底删除一条**已删除**的记录：只在权威零引用时成立。
+     * 工作集模式下内存没装全 ⇒ 没核定就拒写，不把「没看到」当「没有」。
      */
     purgeChoice: (choiceId) => {
       const def = defOfChoice(choiceId)
       if (!def) return false
       const record = allChoicesOf(def).find((c) => c.id === choiceId)
       if (!record || record.deleted !== true) return false
-      const used = choiceConsumerIds(d.kb.roots(), choiceId)
+      const used = d.choiceUsageIds(choiceId)
+      if (used === null) {
+        d.toast(t('ui.props.choice.unchecked'), 'warn')
+        return false
+      }
       if (used.length > 0) {
         d.toast(t('ui.props.choice.inUse', { count: String(used.length) }), 'warn')
         return false

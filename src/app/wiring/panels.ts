@@ -69,7 +69,6 @@ import {
   type ViewSurface,
   systemFieldChoices,
 } from '../../core/index.ts'
-import { choiceConsumerIds } from '../commands/props.ts'
 import type { PropCreateMode, PropTarget } from '../../core/infra/ports.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { RefClickHit, RefClickMods } from '../../view/editor/editor-events.ts'
@@ -190,6 +189,10 @@ export type PanelsDeps = {
    * 省略 ＝ 不装（整库模式求值天然完整）。
    */
   ensureDerivedLoaded?: (host: Block, source: DerivedSource, withChildren?: boolean) => Promise<boolean>
+  /** 选项使用者：整库模式同步给全量，工作集模式只有核定过的才给列表，未核定为 null */
+  choiceUsageIds: (choiceId: string) => readonly string[] | null
+  /** 点「使用者」时走库读面核定（未装载的依赖方也算） */
+  prepareChoiceUsage: (choiceId: string) => Promise<readonly string[] | null>
 }
 
 export function setupPanels(deps: PanelsDeps) {
@@ -890,14 +893,17 @@ export function setupPanels(deps: PanelsDeps) {
         remove: (choiceId) => propWrite('core.props/delete-choice', { choiceId }),
         restore: (choiceId) => propWrite('core.props/restore-choice', { choiceId }),
         purge: (choiceId) => propWrite('core.props/purge-choice', { choiceId }),
-        usage: (choiceId) => choiceConsumerIds(kb.roots(), choiceId).length,
-        showUsers: (choiceId, trigger) => {
-          const ids = new Set(choiceConsumerIds(kb.roots(), choiceId))
+        usage: (choiceId) => {
+          const ids = deps.choiceUsageIds(choiceId)
+          return ids === null ? -1 : ids.length
+        },
+        showUsers: async (choiceId, trigger) => {
+          const ids = await deps.prepareChoiceUsage(choiceId)
           openNameChoice({
             layers,
             forest: kb.roots(),
             kind: 'ref',
-            onlyIds: ids,
+            onlyIds: new Set(ids ?? []),
             anchor: trigger?.getBoundingClientRect() ?? null,
             ...(trigger ? { trigger } : {}),
             title: t('ui.props.choice.usersTitle'),
