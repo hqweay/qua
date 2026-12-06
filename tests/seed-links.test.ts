@@ -27,6 +27,7 @@ import {
   plainText,
   walkForest,
   checkExternalUrl,
+  runQuery,
   type Block,
   type Run,
 } from '../src/core/index.ts'
@@ -134,6 +135,19 @@ test('种子顶层的「功能看板」带四张命名看法，激活的是看�
   const kanban = views![0]!
   assert.ok(kanban.groupBy && kanban.groupBy !== '', '看板必须有分组键（否则它是画廊）')
   assert.equal(board.props?._activeView, 'seed-kanban', `激活看法应是看板：${JSON.stringify(board.props)}`)
+})
+
+test('功能看板的条件是**标签 id**，不是名字：按边判定，名字一个块都不命中', () => {
+  const ws = seedWorkspace()
+  const board = ws.blocks.find((b) => plainText(b.content).trim() === '功能看板')
+  assert.ok(board, '顶层应有「功能看板」查询块')
+  const tag = ws.blocks.find((b) => plainText(b.content).trim() === '功能' && b.props?._lists?.includes('tag'))
+  assert.ok(tag, '应有「功能」标签块')
+  const where = (board!.props?._query as { where?: { tag?: unknown } } | undefined)?.where
+  assert.deepEqual(where, { tag: tag!.id }, `条件应是标签块 id（写名字会静默零命中）：${JSON.stringify(where)}`)
+  // 真的能命中：同一份条件求值，出来的就是那几个成员
+  const hits = runQuery({ where: { tag: tag!.id } }, { blocks: ws.blocks })
+  assert.ok(hits.length >= 6, `看板条件应命中功能实例：${hits.length}`)
 })
 
 test('功能实例：普通内容块 ＋ 归属 ＋ 值（没有新实体），有一条不填状态的缺省样本', () => {

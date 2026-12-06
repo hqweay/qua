@@ -614,6 +614,16 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
 
   // 标签归属先落成 id（新标签块会在这时进森林），再解析 `[[ ]]` 与 `#标签`
   resolveSeedTags(blocks, built.flatMap((b) => b.pendingTags))
+
+  /**
+   * **功能看板的条件收成标签 id**：`{tag}` 判定按**标签块 id**找成员（`collectTags` 只认 id），
+   * 写名字的条件一个块都不命中——看板会是一条空表。建块时标签块还没立起来，
+   * 所以这里在词汇就位之后把条件换成 id（与用户从标签行「复制为查询栏」得到的字节同形）。
+   */
+  featureBoard.props = {
+    ...(featureBoard.props ?? {}),
+    _query: { where: { tag: vocab.featureTagId } },
+  }
   resolveRefs(blocks, built)
 
   // 实例样本：条数与值的分布开——看板每一列有卡、日历有落点、缺省值有一条没填的样本
