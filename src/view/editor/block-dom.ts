@@ -1088,7 +1088,7 @@ export function makeBlockEl(
        */
       const cell = document.createElement('button')
       cell.type = 'button'
-      cell.className = 'blk-context-cell ui-ellipsis'
+      cell.className = 'blk-context-cell crumb ui-ellipsis'
       cell.dataset.crumbFor = a.id
       cell.dataset.tip = t('ui.crumb.hint')
       cell.textContent = blockLabel(a, opts.find)

@@ -344,6 +344,14 @@
   /* 与字号同源：行盒 token 跟着收（见 blocks.css 的 `--blk-lh`） */
   --blk-lh: calc(var(--ui-fs-md) * var(--ui-lh-relaxed));
 }
+/*
+  预览顶部的路径头与普通聚焦面包屑同一性状：格是 `.crumb`，行高随内容
+  （普通 `#crumbs-trail` 没有定高；这里若继续钉 `--ui-head-h`，13px 的 crumb
+  会被行盒裁掉一截）。
+*/
+.search-face-preview .blk-context {
+  height: auto;
+}
 
 /* 窄屏：单列堆叠（列表在上、预览在下）。不把预览藏掉，否则「点了没反应」 */
 @media (max-width: 899px) {

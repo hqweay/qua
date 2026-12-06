@@ -25650,6 +25650,21 @@ await check('T228 ⌘K 搜索：输入正文词出结果、命中高亮、↵ �
     }
   })
   assert(rowChrome.border === '0px' && rowChrome.clamp === '2', `浮层行也应是平铺两行片段：${JSON.stringify(rowChrome)}`)
+  const crumbChrome = await page.evaluate(() => {
+    const crumb = document.querySelector('.popover.search-overlay .search-face-preview .blk-context-cell')
+    if (!crumb) return null
+    return {
+      shared: crumb.classList.contains('crumb'),
+      border: getComputedStyle(crumb).borderTopWidth,
+      padding: getComputedStyle(crumb).padding,
+    }
+  })
+  if (crumbChrome) {
+    assert(
+      crumbChrome.shared && crumbChrome.border === '0px' && crumbChrome.padding === '2px 4px',
+      `浮层预览的路径格要与普通面包屑同一把尺：${JSON.stringify(crumbChrome)}`,
+    )
+  }
   const target = first.id
   const beforeOpen = await page.evaluate(() => window.__qua.snapshot().activeId)
   /**
@@ -26209,16 +26224,30 @@ await check('T234 ⌘P 浮层「展开为面板」⇒ 中心搜索 tab：词带�
   const panelChrome = await page.evaluate(() => {
     const row = document.querySelector('#center-surface .search-row-select')
     const text = document.querySelector('#center-surface .search-row-text')
+    const crumb = document.querySelector('#center-surface .search-face-preview .blk-context-cell')
     return {
       rowBorder: row ? getComputedStyle(row).borderTopWidth : '',
       clamp: text ? getComputedStyle(text).webkitLineClamp : '',
       sep: document.querySelector('#center-surface .blk-context-sep') === null,
+      crumb: crumb
+        ? {
+            shared: crumb.classList.contains('crumb'),
+            border: getComputedStyle(crumb).borderTopWidth,
+            padding: getComputedStyle(crumb).padding,
+          }
+        : null,
     }
   })
   assert(
     panelChrome.rowBorder === '0px' && panelChrome.clamp === '2' && panelChrome.sep,
     `搜索列表应为平铺两行片段、面包屑无分隔符：${JSON.stringify(panelChrome)}`,
   )
+  if (panelChrome.crumb) {
+    assert(
+      panelChrome.crumb.shared && panelChrome.crumb.border === '0px' && panelChrome.crumb.padding === '2px 4px',
+      `中心搜索预览的路径格要与普通面包屑同一把尺：${JSON.stringify(panelChrome.crumb)}`,
+    )
+  }
 
   /**
    * 窄屏（<900px）：**单列堆叠**——列表在上、预览在下，两列都不消失。

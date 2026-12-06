@@ -849,6 +849,22 @@
   border: 0;
   padding: var(--ui-gap-1);
 }
+/*
+  查询预览的路径格就是普通面包屑的 `.crumb`，不是「浮层里的通用按钮」。
+  `.popover button:not(.ui-btn):not(.prop-clear)` 会把它的 2/4 内距改成 4/10、
+  并补一圈边框；这里用同权重的复合选择器复位，hover 仍回到 `.crumb` 的
+  accent-soft，不再吃通用按钮的中性底。
+*/
+.popover.search-overlay .search-face-preview .blk-context-cell.crumb {
+  border: 0;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  background: transparent;
+}
+.popover.search-overlay .search-face-preview .blk-context-cell.crumb:hover,
+.popover.search-overlay .search-face-preview .blk-context-cell.crumb:focus-visible {
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+}
 .popover.search-overlay button.search-face-create {
   border: 1px solid var(--ui-border);
   padding: var(--ui-gap-2) var(--ui-gap-3);

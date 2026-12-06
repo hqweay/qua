@@ -106,11 +106,11 @@
   flex: 0 0 100%;
   display: flex;
   align-items: center;
-  /* 面包屑的层级由顺序与间距表达；分隔符不画（见下） */
-  gap: var(--ui-gap-3);
+  /* 路径格与 `#crumbs-trail` 的 `.crumb` 共用一份样式：顺序/间距/字号同口径 */
+  gap: var(--ui-gap-2);
   min-width: 0;
   overflow: hidden;
-  font-size: var(--ui-fs-xs);
+  font-size: var(--ui-fs-sm);
   line-height: var(--ui-lh-tight);
   /* 与 `.blk-alias` 同一个高度出处：两者都是「行首头」，`.rail-self` 按行数跨过它们 */
   height: var(--ui-head-h);
@@ -118,14 +118,9 @@
   user-select: none;
 }
 .blk-context-cell {
-  /* 省略行为由 `.ui-ellipsis` 给 */
-  border-radius: var(--ui-radius-sm);
-  color: var(--ui-text-secondary);
+  /* 格的外观由共享的 `.crumb` 给（含 padding/圆角/hover/省略）；
+     这里只保留上下文格自己的指针反馈，不再写第二套 hover/size。 */
   cursor: pointer;
-}
-.blk-context-cell:hover,
-.blk-context-cell:focus-visible {
-  color: var(--ui-accent);
 }
 /*
   **来源说明**（`Doc.rootNotes`）：这一行为什么出现在这一屏里。
