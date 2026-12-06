@@ -12,7 +12,8 @@ import {
   setBlockType,
   textRuns,
 } from '../src/core/index.ts'
-import { copySourceIdOf, copyTextOfBlock, outlineTextOf } from '../src/view/editor/copy-text.ts'
+import { copySourceIdOf, copyTextOfBlock, outlineRootsOf } from '../src/view/editor/copy-text.ts'
+import { markdownOutlineOfRoots } from '../src/core/index.ts'
 
 test('代码块复制得到标题与代码，不再二选一', () => {
   const b = mkBlock('代码题')
@@ -65,8 +66,13 @@ test('悬空引用回落到插入时的名字快照，不静默丢失', () => {
   assert.equal(copyTextOfBlock(host, () => undefined), '被删的页一下')
 })
 
-/* ------------------------------------------------- 大纲文本（多块） */
+/* ------------------------------------------------- 大纲 Markdown（多块） */
 
+/**
+ * 投影分两步：`outlineRootsOf` 挑最上层根，`markdownOutlineOfRoots` 序列化。
+ * 序列化器是 core 里那个与「复制为 Markdown（大纲）」共用的，所以这里断言的是
+ * 「复制出去是不是标准 Markdown」——bullet、缩进、代码围栏、镜像链接都在里面。
+ */
 const tree = (): { root: Block; find: (id: string) => Block | undefined; parentOf: (id: string) => string | null | undefined } => {
   const child = mkBlock('子块')
   const grand = mkBlock('孙块')
@@ -88,22 +94,31 @@ const tree = (): { root: Block; find: (id: string) => Block | undefined; parentO
   }
 }
 
-test('大纲文本带子树并按深度缩进', () => {
+const outlineOf = (
+  ids: readonly string[],
+  find: (id: string) => Block | undefined,
+  parentOf: (id: string) => string | null | undefined,
+): string => {
+  const roots = outlineRootsOf(ids, find, parentOf)
+  return roots.length === 0 ? '' : markdownOutlineOfRoots(roots, { find })
+}
+
+test('大纲复制是 Markdown：bullet ＋ 两格嵌套，子树随块', () => {
   const { root, find, parentOf } = tree()
-  assert.equal(outlineTextOf([root.id], find, parentOf), '父块\n  子块\n    孙块\n  兄弟块')
+  assert.equal(outlineOf([root.id], find, parentOf), '- 父块\n  - 子块\n    - 孙块\n  - 兄弟块')
 })
 
 test('同时选中父子只从最上层根展开一次，不重复抄子块', () => {
   const { root, find, parentOf } = tree()
   const childId = root.children[0]!.id
-  assert.equal(outlineTextOf([root.id, childId], find, parentOf), '父块\n  子块\n    孙块\n  兄弟块')
+  assert.equal(outlineOf([root.id, childId], find, parentOf), '- 父块\n  - 子块\n    - 孙块\n  - 兄弟块')
 })
 
 test('多棵互不相连的选中各自成根，按传入顺序', () => {
   const { root, find, parentOf } = tree()
   const other = mkBlock('另一棵树')
   const withOther = (id: string) => (id === other.id ? other : find(id))
-  assert.equal(outlineTextOf([other.id, root.id], withOther, parentOf), '另一棵树\n父块\n  子块\n    孙块\n  兄弟块')
+  assert.equal(outlineOf([other.id, root.id], withOther, parentOf), '- 另一棵树\n- 父块\n  - 子块\n    - 孙块\n  - 兄弟块')
 })
 
 test('祖先链成环时不死循环', () => {
@@ -111,11 +126,25 @@ test('祖先链成环时不死循环', () => {
   const b = mkBlock('B')
   const ring = new Map([[a.id, b.id], [b.id, a.id]])
   const find = (id: string) => [a, b].find((x) => x.id === id)
-  assert.equal(outlineTextOf([a.id], find, (id) => ring.get(id)), 'A')
+  assert.equal(outlineOf([a.id], find, (id) => ring.get(id)), '- A')
 })
 
 test('空集合与不存在的 id 得到空串', () => {
   const { find, parentOf } = tree()
-  assert.equal(outlineTextOf([], find, parentOf), '')
-  assert.equal(outlineTextOf(['missing'], find, parentOf), '')
+  assert.equal(outlineOf([], find, parentOf), '')
+  assert.equal(outlineOf(['missing'], find, parentOf), '')
+})
+
+test('代码块带围栏、镜像给源链接：复制与导出用同一份序列化规则', () => {
+  const code = mkBlock('示例')
+  setBlockType(code, CODE_TYPE)
+  code.props = { ...code.props, [CODE_TEXT_PROP]: 'const x = 1' }
+  const source = mkBlock('源标题')
+  const mirror = mkBlock('')
+  mirror.props = { ...mirror.props, [EMBED_PROP]: { block: source.id, view: '' } }
+  const find = (id: string) => [code, source, mirror].find((b) => b.id === id)
+  const text = outlineOf([code.id, mirror.id], find, () => undefined)
+  // 围栏缩在代码块自己的 bullet 下：这是列表里嵌代码块的标准写法
+  assert.match(text, /- 示例\n  ```\n  const x = 1\n  ```/, `代码围栏应在：${JSON.stringify(text)}`)
+  assert.match(text, /\[源标题\]\(qua:\/\/block\//, `镜像应给源链接：${JSON.stringify(text)}`)
 })

@@ -33,7 +33,7 @@ export const EN1 = {
   'cmd.editor.delete-selected-blocks': 'Delete selected blocks',
   'cmd.editor.indent-selected-blocks': 'Indent selected blocks',
   'cmd.editor.outdent-selected-blocks': 'Outdent selected blocks',
-  'cmd.editor.copy-selected-blocks': 'Copy selected blocks (outline text)',
+  'cmd.editor.copy-selected-blocks': 'Copy selected blocks (Markdown)',
   'cmd.editor.copy-selected-block-refs': 'Copy refs of selected blocks',
   'cmd.editor.copy-block': 'Copy block (paste as ref)',
   'cmd.editor.copy-block-text': 'Copy block text',

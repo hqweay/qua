@@ -431,7 +431,7 @@ export const EN4 = {
   'ui.toast.journalReadonly': 'A journal date is read-only (to change it, delete and recreate)',
   'ui.toast.refCopied': 'Reference copied (entity id + quote snapshot exact/prefix/suffix)',
   'ui.toast.noteDeleted': 'Note deleted (⌘Z to undo)',
-  'ui.toast.blocksCopied': 'Selected blocks copied (outline text)',
+  'ui.toast.blocksCopied': 'Selected blocks copied (Markdown)',
   'ui.toast.blockRefsCopied': 'References of the selected blocks copied',
   'ui.toast.blockRefCopied': 'Block reference copied (pasting creates a reference)',
   'ui.toast.openIncomplete': "Couldn't open this block (loading didn't finish). Try again.",
