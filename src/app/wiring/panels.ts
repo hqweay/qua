@@ -891,6 +891,23 @@ export function setupPanels(deps: PanelsDeps) {
         restore: (choiceId) => propWrite('core.props/restore-choice', { choiceId }),
         purge: (choiceId) => propWrite('core.props/purge-choice', { choiceId }),
         usage: (choiceId) => choiceConsumerIds(kb.roots(), choiceId).length,
+        showUsers: (choiceId, trigger) => {
+          const ids = new Set(choiceConsumerIds(kb.roots(), choiceId))
+          openNameChoice({
+            layers,
+            forest: kb.roots(),
+            kind: 'ref',
+            onlyIds: ids,
+            anchor: trigger?.getBoundingClientRect() ?? null,
+            ...(trigger ? { trigger } : {}),
+            title: t('ui.props.choice.usersTitle'),
+            emptyText: t('ui.props.choice.usersEmpty'),
+            onPick: (pick) => {
+              if (pick.kind === 'block')
+                void deps.getRegistry().invoke('core.block/focus-block', { blockId: pick.id }, 'ui')
+            },
+          })
+        },
       },
       setFormat: (defId, format) => propWrite('core.props/set-format', { defId, format }),
       /**

@@ -51,6 +51,8 @@ export interface ChoiceActions {
   purge: (choiceId: string) => void
   /** 仍有多少块的值指向它：UI 只给零引用的墓碑露彻底删除 */
   usage: (choiceId: string) => number
+  /** 打开「仍在使用这一项的块」列表；给 trigger 复用同一颗按钮的 toggle */
+  showUsers: (choiceId: string, trigger?: HTMLElement) => void
 }
 
 export interface ChoicesEditorDeps {
@@ -328,7 +330,16 @@ export class ChoicesEditor {
       name.className = 'choice-name choice-name--static'
       name.textContent = choice.label.trim() || choice.id.slice(-6)
       const used = this.deps.write.usage(choice.id)
-      if (used > 0) name.dataset.tip = t('ui.props.choice.inUse', { count: String(used) })
+      if (used > 0) {
+        const users = document.createElement('button')
+        users.type = 'button'
+        users.className = 'choice-users'
+        users.dataset.choiceUsers = '1'
+        users.dataset.tip = t('ui.props.choice.usersTitle')
+        users.textContent = t('ui.props.choice.users', { count: String(used) })
+        users.addEventListener('click', () => this.deps.write.showUsers(choice.id, users))
+        row.appendChild(users)
+      }
       const restore = document.createElement('button')
       restore.type = 'button'
       restore.className = 'choice-restore'

@@ -3845,6 +3845,10 @@
   font-size: var(--ui-fs-2xs);
   color: var(--ui-danger);
 }
+.choice-users {
+  font: inherit;
+  font-size: var(--ui-fs-2xs);
+}
 .choices-add {
   display: flex;
   flex-wrap: wrap;

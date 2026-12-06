@@ -40377,18 +40377,31 @@ await check('T419 彻底删除已删除选项：仅零引用可清，仍被引�
       return (def?.props?._choices ?? []).map((c) => ({ label: c.label, deleted: c.deleted === true }))
     }, setup.defId)
 
-  // 零引用的乙露入口；仍被引用的丙不露，行上给「仍被 1 块使用」
+  // 零引用的乙露入口；仍被引用的丙不露删除，但给「使用者（1）」可点开名单
   const rows = await page.evaluate(() =>
     [...document.querySelectorAll('.choices-deleted .choice-row')].map((r) => ({
       label: r.querySelector('.choice-name')?.textContent ?? '',
       purge: Boolean(r.querySelector('[data-choice-purge]')),
-      tip: r.querySelector('.choice-name')?.getAttribute('data-tip') ?? '',
+      users: r.querySelector('[data-choice-users]')?.textContent ?? '',
     })),
   )
   const yi = rows.find((r) => r.label === '乙')
   const bing = rows.find((r) => r.label === '丙')
   assert(yi?.purge === true, `零引用墓碑应给彻底删除：${JSON.stringify(rows)}`)
-  assert(bing?.purge === false && bing.tip.includes('仍被 1 块使用'), `仍被引用的不该露入口：${JSON.stringify(rows)}`)
+  assert(bing?.purge === false && bing.users.includes('使用者（1）'), `仍被引用的应给使用者入口：${JSON.stringify(rows)}`)
+
+  // 点使用者 ⇒ 现成的块列表浮层只列那 1 块，点行跳过去
+  await page.locator(`.choices-deleted .choice-row[data-choice-id="${setup['丙']}"] [data-choice-users]`).click()
+  await page.waitForTimeout(250)
+  const users = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-item')].map((e) => e.querySelector('.layer-label')?.textContent ?? ''),
+  )
+  assert(users.length === 1, `使用者浮层应只列那一块：${JSON.stringify(users)}`)
+  await page.locator('.layer-item').first().click()
+  await page.waitForTimeout(300)
+  assert((await page.evaluate(() => window.__qua.snapshot().activeId)) === setup.hostId, '点使用者应跳到那块')
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), setup.defId)
+  await page.waitForTimeout(300)
 
   // 清掉乙：一笔撤销，值一个字节不动
   const undoBefore = await page.evaluate(() => window.__qua.snapshot().undoDepth)
