@@ -20,6 +20,7 @@ import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
 import { dockKey, openAxisOf, validSurfaceRef } from './core/index.ts'
 import type { Op } from './core/kb/types.ts'
+import { META_KEYS } from './core/identity/library.ts'
 import type { MenuRow } from './core/infra/ports.ts'
 import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, setRefBadgeSource } from './view/editor/editor.ts'
 import { refreshCodeBodies } from './view/editor/code-body.ts'
@@ -436,6 +437,8 @@ if (worksetBoot) kb.setCatalog(worksetBoot.catalog)
 let derivedReady =
   worksetBoot?.catalog.meta.derivedState === 'ready' &&
   worksetBoot.catalog.meta.derivedPathVersion === DERIVED_PATH_VERSION
+/** 手动重建与启动重建共用同一张表；同一时刻只跑一次，避免两批前缀改写互相踩。 */
+let reindexing = false
 
 /**
  * 引用角标的全库批查**只装一次**：正文、窗口、挂载区、查询视图的编辑器共用它。
@@ -3372,6 +3375,42 @@ const app: App = {
       scheduleSave()
       app.toast(t('ui.toast.trashPurged', { count: String(ops.length) }))
     })
+  },
+
+  /** 命令面发起的派生表重建：先落 pending，再复用启动那条流式重建，成功后恢复角标口径。 */
+  reindexDerived: () => {
+    if (reindexing) {
+      app.toast(t('ui.toast.reindexBusy'), 'warn')
+      return
+    }
+    if (!libraryClient || !worksetBoot) {
+      app.toast(t('ui.toast.reindexUnavailable'), 'warn')
+      return
+    }
+    reindexing = true
+    derivedReady = false
+    app.toast(t('ui.toast.reindexStarted'))
+    void (async () => {
+      const saved = await store.commitRaw([
+        { table: 'meta', op: 'upsert', key: { key: META_KEYS.derivedState }, values: { value: 'pending' } },
+      ])
+      if (!saved.ok) throw saved.error
+      const r = await rebuildDerivedTables({ client: libraryClient!, store })
+      if (r.ok) {
+        derivedReady = true
+        refreshRefBadges()
+        app.toast(t('ui.toast.reindexDone', { done: String(r.done), total: String(r.total) }))
+      } else {
+        app.toast(t('ui.toast.reindexFailed', { done: String(r.done), failed: String(r.failed) }), 'warn')
+      }
+    })()
+      .catch((e) => {
+        console.warn('[derived] manual rebuild failed:', e)
+        app.toast(t('ui.toast.reindexFailed', { done: '0', failed: '1' }), 'warn')
+      })
+      .finally(() => {
+        reindexing = false
+      })
   },
 
   /**

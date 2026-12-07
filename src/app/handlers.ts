@@ -26,6 +26,7 @@ import { PROPS_HANDLERS } from './handlers/props.ts'
 import { SEARCH_HANDLERS } from './handlers/search.ts'
 import { TAGS_HANDLERS } from './handlers/tags.ts'
 import { VIEW_CONFIG_HANDLERS } from './handlers/views.ts'
+import { STORAGE_HANDLERS } from './handlers/storage.ts'
 import { VIEW_HANDLERS } from './handlers/view.ts'
 
 /* ------------------------------------------------------------ 处理器 */
@@ -53,5 +54,6 @@ export const HANDLERS: Record<string, Handler> = {
   ...VIEW_HANDLERS,
   ...VIEW_CONFIG_HANDLERS,
   ...SEARCH_HANDLERS,
+  ...STORAGE_HANDLERS,
   ...(DEV_SURFACE ? DEV_HANDLERS : {}),
 }

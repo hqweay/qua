@@ -306,6 +306,11 @@ export interface App {
    * 报数与落盘都在这条门面里收口，handler 只管说「开始清了」。
    */
   purgeTrash(ids: readonly string[]): void
+  /**
+   * **重新生成派生索引**：内容一行不碰，按顶层根流式重铺 `BlockIndex`／`BlockRelation`；
+   * 先把状态标成 pending，全部成功才回到 ready。完成是异步的，handler 只发起，结果由提示回报。
+   */
+  reindexDerived(): void
   renamePage(id: string, title: string): void
   /** 把焦点交给页名（**UI 归装配层**：命令只说「要改名」，不碰 `document` — 59 ） */
   focusTitle(): void

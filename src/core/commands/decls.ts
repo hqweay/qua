@@ -377,6 +377,7 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core/debug/dump-model', title: t('cmd.debug.dump-model'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.diag') },
   { name: 'core/diagnostics/copy-report', title: t('cmd.diagnostics.copy-report'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.diag'), keywords: ['diagnostics', 'report', 'log', 'feedback'] },
   { name: 'core/updates/check', title: t('cmd.updates.check'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.diag'), keywords: ['update', 'release', 'version'] },
+  { name: 'core/storage/reindex-derived', title: t('cmd.storage.reindex-derived'), capability: 'write', undoable: false, version: '1.0', category: t('menu.cat.diag'), keywords: ['reindex', 'index', 'derived', 'rebuild'] },
 ]
 
 /**
