@@ -11,6 +11,7 @@ import { t, type MsgId } from '../../core/infra/msg.ts'
 import { syncPhaseOf, type SyncFacts, type SyncPhase } from '../../core/sync/sync-phase.ts'
 import type { SnapshotInfo } from '../../core/sync/engine.ts'
 import { emptyS3Values, S3_FIELDS, type S3Key, type S3Values } from '../../core/sync/s3-config.ts'
+import { pickOne } from '../chrome/pick-one.ts'
 
 /** 配置面板要用的事实与动作（装配层给；面不认识存储与 IPC） */
 export interface SyncConfigDeps {
@@ -153,16 +154,11 @@ export class SyncConfigPanel {
 
       let input: HTMLInputElement | HTMLSelectElement
       if (f.type === 'select' && f.options) {
-        const sel = document.createElement('select')
-        sel.className = 'ui-field'
-        for (const o of f.options) {
-          const opt = document.createElement('option')
-          opt.value = o.value
-          opt.textContent = t(o.label)
-          sel.append(opt)
-        }
-        sel.value = values[f.key] || f.default || f.options[0]?.value || ''
-        input = sel
+        input = pickOne({
+          className: 'ui-field',
+          options: f.options.map((o) => ({ value: o.value, label: t(o.label) })),
+          value: values[f.key] || f.default || f.options[0]?.value || '',
+        })
       } else {
         const inp = document.createElement('input')
         inp.className = 'ui-field'
