@@ -1975,6 +1975,7 @@ export class MountArea {
     const { filtered: all } = this.displayedDerivedRecords(host, entry.source)
     const repaint = (): void => this.renderDerivedLens(box, host, entry)
     const editable = canEditMounts(host)
+    const baseFields = queryFieldsOf(this.deps.kb.roots())
     const fields = queryFieldsOf(this.deps.kb.roots(), fieldCoverageOf(all))
     const allRecords = derivedRecordsOf(host, this.deps.kb, entry.source)
     const candidates = viewQuickFilterCandidates(allRecords, {
@@ -1990,7 +1991,9 @@ export class MountArea {
       },
     })
     const groupBy = this.groupOf(host, entry.source)
-    const dateBy = fields.find((f) => f.kind === 'date')?.id ?? '_date'
+    // 缺省日期列按库序取，不随候选的覆盖率软排序漂：排序只影响下拉的推荐位，
+    // 不该顺手改掉派生日历的默认列。
+    const dateBy = baseFields.find((f) => f.kind === 'date')?.id ?? '_date'
     const sourceSpec = derivedSpecOf(host, this.deps.kb.roots(), entry.source) ?? { where: { any: [] } }
     const view = kind === 'outline' ? null : derivedPanelView(kind, this.lensOf(host, entry.source), { dateBy, groupBy })
 
