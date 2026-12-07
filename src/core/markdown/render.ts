@@ -33,6 +33,7 @@ import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, isQuoteContainer } from '../model/
 import { isJournal, journalDateLabel } from '../identity/journal.ts'
 import { readEmbed } from '../views/embed.ts'
 import { resolveRef, type FindBlock } from '../relations/ref.ts'
+import { buildBlockLink } from '../identity/block-link.ts'
 import type { Content, Marks, Run } from '../model/runs.ts'
 
 export const MARKDOWN_FORMATS = ['markdown-outline', 'markdown-document'] as const
@@ -41,6 +42,11 @@ export type MarkdownFormat = (typeof MARKDOWN_FORMATS)[number]
 export interface MarkdownOptions {
   /** 按 id 找块；缺省 ⇒ 引用退回锚文本/快照名（不假装解析成功） */
   find?: FindBlock
+  /**
+   * 这个库的逻辑 id。有它 ⇒ 块链接带库身份，能跨库打开；
+   * 没有（web 单库 / 测试瘦调用）⇒ 保持旧的块内链接，不假造一个跨库地址。
+   */
+  logicalLibraryId?: string
 }
 
 export function isMarkdownFormat(v: unknown): v is MarkdownFormat {
@@ -154,16 +160,17 @@ function assetBlockMd(b: Block, find?: FindBlock): string {
   return `![${caption}](qua-asset://${hash})`
 }
 
-function linkToBlock(b: Block, find?: FindBlock): string {
+function linkToBlock(b: Block, find?: FindBlock, logicalLibraryId?: string): string {
   const name = escapeMd(titleOf(b, find))
-  return `[${name}](qua://block/${b.id})`
+  const href = logicalLibraryId ? buildBlockLink(logicalLibraryId, b.id) : `qua://block/${b.id}`
+  return `[${name}](${href})`
 }
 
 /**
  * 一块的**特殊身体**（代码/引号/图片/分割线/露面/查询/自动化/定义）读成 Markdown 行。
  * 返回 `null` ＝ 普通文本块，交给 bullet/heading 走法。
  */
-function specialBodyOf(b: Block, find: FindBlock | undefined, indent: string): string[] | null {
+function specialBodyOf(b: Block, find: FindBlock | undefined, indent: string, logicalLibraryId?: string): string[] | null {
   if (blockTypeOf(b) === DIVIDER_TYPE) return [`${indent}---`]
   if (blockTypeOf(b) === CODE_TYPE) {
     const line = markdownInlineOf(b.content, { find })
@@ -175,7 +182,7 @@ function specialBodyOf(b: Block, find: FindBlock | undefined, indent: string): s
     const inner: string[] = []
     const line = markdownInlineOf(b.content, { find })
     if (line.trim() !== '') inner.push(line)
-    inner.push(...renderOutlineChildren(b.children, 0, find))
+    inner.push(...renderOutlineChildren(b.children, 0, find, logicalLibraryId))
     if (inner.length === 0) return []
     return inner.map((x) => `${indent}> ${x}`)
   }
@@ -183,9 +190,11 @@ function specialBodyOf(b: Block, find: FindBlock | undefined, indent: string): s
     const ref = readEmbed(b)
     const source = ref && find ? find(ref.block) : undefined
     const name = source ? escapeMd(titleOf(source, find)) : escapeMd(titleOf(b, find))
-    return [`${indent}- [${name}](qua://block/${ref?.block ?? b.id})`]
+    const target = ref?.block ?? b.id
+    const href = logicalLibraryId ? buildBlockLink(logicalLibraryId, target) : `qua://block/${target}`
+    return [`${indent}- [${name}](${href})`]
   }
-  if (isQueryBlock(b) || isAutomationBlock(b) || isPropDefBlock(b)) return [`${indent}- ${linkToBlock(b, find)}`]
+  if (isQueryBlock(b) || isAutomationBlock(b) || isPropDefBlock(b)) return [`${indent}- ${linkToBlock(b, find, logicalLibraryId)}`]
   if (hasList(b, 'tag')) return [`${indent}- #${escapeMd(titleOf(b, find))}`]
   if (isJournal(b)) {
     const date = journalDateLabel(prop<string>(b, '_date') ?? '')
@@ -200,18 +209,18 @@ function childBlocks(b: Block): Block[] {
 
 /* ------------------------------------------------------------ 大纲 */
 
-function renderOutlineChildren(children: readonly Block[], depth: number, find?: FindBlock): string[] {
+function renderOutlineChildren(children: readonly Block[], depth: number, find?: FindBlock, logicalLibraryId?: string): string[] {
   const out: string[] = []
   const indent = '  '.repeat(depth)
   for (const b of children) {
     if (isDeleted(b)) continue
     if (isSubpage(b)) {
       // 页在这一行只露面成链接；**它的子块仍是内容**（页是容器），照常摊在下层。
-      out.push(`${indent}- ${linkToBlock(b, find)}`)
-      out.push(...renderOutlineChildren(childBlocks(b), depth + 1, find))
+      out.push(`${indent}- ${linkToBlock(b, find, logicalLibraryId)}`)
+      out.push(...renderOutlineChildren(childBlocks(b), depth + 1, find, logicalLibraryId))
       continue
     }
-    const special = specialBodyOf(b, find, indent)
+    const special = specialBodyOf(b, find, indent, logicalLibraryId)
     if (special) {
       out.push(...special)
       /**
@@ -225,12 +234,12 @@ function renderOutlineChildren(children: readonly Block[], depth: number, find?:
        * 读不回层级），它的子块按同级续写。
        */
       const childDepth = blockTypeOf(b) === DIVIDER_TYPE ? depth : depth + 1
-      if (!isQuoteContainer(b)) out.push(...renderOutlineChildren(childBlocks(b), childDepth, find))
+      if (!isQuoteContainer(b)) out.push(...renderOutlineChildren(childBlocks(b), childDepth, find, logicalLibraryId))
       continue
     }
     const line = markdownInlineOf(b.content, { find })
     out.push(`${indent}- ${line}`.trimEnd())
-    out.push(...renderOutlineChildren(childBlocks(b), depth + 1, find))
+    out.push(...renderOutlineChildren(childBlocks(b), depth + 1, find, logicalLibraryId))
   }
   return out
 }
@@ -256,7 +265,7 @@ export function markdownOutlineOf(root: Block, opts: MarkdownOptions = {}): stri
   const find = opts.find
   const lines = pagePreamble(root, find)
   if (lines.length > 0) lines.push('')
-  lines.push(...renderOutlineChildren(childBlocks(root), 0, find))
+  lines.push(...renderOutlineChildren(childBlocks(root), 0, find, opts.logicalLibraryId))
   return trimBlank(lines).join('\n')
 }
 
@@ -272,7 +281,7 @@ export function markdownOutlineOf(root: Block, opts: MarkdownOptions = {}): stri
  * 调用方负责先按祖先关系归一到最上层根：同一棵树进两次会把子树抄两遍。
  */
 export function markdownOutlineOfRoots(roots: readonly Block[], opts: MarkdownOptions = {}): string {
-  return trimBlank(renderOutlineChildren(roots, 0, opts.find)).join('\n')
+  return trimBlank(renderOutlineChildren(roots, 0, opts.find, opts.logicalLibraryId)).join('\n')
 }
 
 /* ------------------------------------------------------------ 文档 */
@@ -281,19 +290,19 @@ export function markdownOutlineOfRoots(roots: readonly Block[], opts: MarkdownOp
  * 文档模式：**只有有子块的节点成标题**，深度上限 6。
  * 叶子留 bullet；没有名字的父节点直接展开子块，不硬造「无标题」标题。
  */
-function renderDocumentChildren(children: readonly Block[], level: number, find?: FindBlock): string[] {
+function renderDocumentChildren(children: readonly Block[], level: number, find?: FindBlock, logicalLibraryId?: string): string[] {
   const out: string[] = []
   for (const b of children) {
     if (isDeleted(b)) continue
     if (isSubpage(b)) {
       // 页只把自己读成一行链接；它的子块仍是内容，照常往下摊。
-      out.push(linkToBlock(b, find), '')
-      out.push(...renderDocumentChildren(childBlocks(b), level, find))
+      out.push(linkToBlock(b, find, logicalLibraryId), '')
+      out.push(...renderDocumentChildren(childBlocks(b), level, find, logicalLibraryId))
       continue
     }
     const kids = childBlocks(b)
     // 特殊身体只决定这一行怎么读，不决定它有没有子块；只有引号容器已在身体里递归过子树。
-    const special = specialBodyOf(b, find, '')
+    const special = specialBodyOf(b, find, '', logicalLibraryId)
     if (special && blockTypeOf(b) !== CODE_TYPE) {
       out.push(...special, '')
       if (!isQuoteContainer(b)) {
@@ -312,7 +321,7 @@ function renderDocumentChildren(children: readonly Block[], level: number, find?
         const line = markdownInlineOf(b.content, { find })
         if (line.trim() !== '') out.push(line, '')
       }
-      out.push(...renderDocumentChildren(kids, level + 1, find))
+      out.push(...renderDocumentChildren(kids, level + 1, find, logicalLibraryId))
       continue
     }
     // 叶子或第 7 层以下：保留 bullet，不再发标题。
@@ -320,7 +329,7 @@ function renderDocumentChildren(children: readonly Block[], level: number, find?
       ? special
       : [`- ${markdownInlineOf(b.content, { find })}`.trimEnd()]
     out.push(...line)
-    if (kids.length > 0) out.push(...renderDocumentChildren(kids, level, find))
+    if (kids.length > 0) out.push(...renderDocumentChildren(kids, level, find, logicalLibraryId))
     out.push('')
   }
   return out
@@ -339,7 +348,7 @@ export function markdownDocumentOf(root: Block, opts: MarkdownOptions = {}): str
     const line = markdownInlineOf(root.content, { find })
     if (line.trim() !== '') lines.push(line, '')
   }
-  lines.push(...renderDocumentChildren(childBlocks(root), 2, find))
+  lines.push(...renderDocumentChildren(childBlocks(root), 2, find, opts.logicalLibraryId))
   return trimBlank(lines).join('\n')
 }
 

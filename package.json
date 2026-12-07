@@ -56,6 +56,12 @@
   },
   "build": {
     "appId": "net.leay.qua",
+    "protocols": [
+      {
+        "name": "Qua block link",
+        "schemes": ["qua"]
+      }
+    ],
     "productName": "相",
     "directories": {
       "output": "release"

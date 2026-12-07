@@ -10,6 +10,7 @@
 import { LOCALE } from './app/boot/locale.ts'
 document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
 import './styles.css'
+import { isUuidv7Hex } from './core/model/ids.ts'
 import { assetOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasLiveChildren, isJournal, journalId, locate, mkBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { readAutomation, automationName } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens } from './core/automation/run.ts'
@@ -3924,12 +3925,24 @@ const app: App = {
   },
   copyMarkdown: (id, format) => {
     void loadSubtreesForExport([id])
-      .then(([root]) => {
+      .then(async ([root]) => {
         if (!root) {
           app.toast(t('err.exportNoPage'), 'warn')
           return
         }
-        const md = renderMarkdown(format, root, { find: (x) => kb.get(x) })
+        const logical = await LIBRARY_BRIDGE?.libraryLogicalId?.().catch(() => null)
+        let logicalLibraryId: string | undefined
+        if (
+          logical !== null &&
+          typeof logical === 'object' &&
+          'status' in logical &&
+          logical.status === 'ok' &&
+          'logicalId' in logical &&
+          typeof logical.logicalId === 'string'
+        ) {
+          logicalLibraryId = logical.logicalId
+        }
+        const md = renderMarkdown(format, root, { find: (x) => kb.get(x), logicalLibraryId })
         if (md.trim() === '') {
           app.toast(t('err.exportEmpty'), 'warn')
           return
@@ -4785,3 +4798,28 @@ const feed = setupFeed({
   materialize: materializeEditableRoots,
 })
 fillFeed = feed.fill
+
+/* ------------------------------------------------- 外部块链接 */
+
+/**
+ * 链接指定的块只在当前库里找——库身份已由主进程按逻辑 id 反查并开好对应窗口，
+ * 这里绝不跨库捞块（那会把另一库的块塞进这一窗的编辑器）。
+ * 块不在库里给可见提示；不静默停在库首页让人以为链接没生效。
+ */
+function openLinkedBlock(blockId: string): void {
+  if (!isUuidv7Hex(blockId)) {
+    app.toast(t('ui.deepLink.badUrl'), 'warn')
+    return
+  }
+  if (!kb.get(blockId) && !kb.needsDoc(blockId)) {
+    app.toast(t('ui.toast.blockLinkMissing'), 'warn')
+    return
+  }
+  app.openBlock(blockId, 'center')
+}
+
+// 已开窗口：主进程推块 id。新窗的块 id 随首帧 URL 一起到，没有投递时序问题。
+LIBRARY_BRIDGE?.onOpenBlock?.(openLinkedBlock)
+LIBRARY_BRIDGE?.deepLinkReady?.()
+const linkedBlock = new URLSearchParams(location.search).get('block')
+if (linkedBlock) openLinkedBlock(linkedBlock)

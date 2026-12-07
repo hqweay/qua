@@ -614,4 +614,7 @@ export const EN4 = {
   'ui.filter.emptyEditor': 'Everything is filtered out',
   'ui.filter.emptyWrite': 'Start writing here',
   'ui.filter.clear': 'Clear filter',
+  'ui.deepLink.badUrl': 'That block link is malformed and cannot be opened',
+  'ui.deepLink.libraryMissing': 'The library holding this block has not been added — add it, then open the link again',
+  'ui.toast.blockLinkMissing': 'The linked block is not in this library (deleted, or not synced yet)',
 } as const satisfies Partial<Record<MsgId, string>>

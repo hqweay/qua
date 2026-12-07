@@ -31,6 +31,7 @@ import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 // 文案字典与 renderer **共用同一份**（`src/core/msg.ts` 是零依赖叶子）。菜单是用户可见文案，
 import { setLocale, t } from '../src/core/infra/msg'
+import { BLOCK_LINK_SCHEME, parseBlockLink } from '../src/core/identity/block-link.ts'
 import { ASSET_SCHEME, isAssetHash } from '../src/core/infra/assets.ts'
 import { DB_SCHEMA_VERSION, libraryId } from '../src/core/identity/library.ts'
 import { isErrorFamily, isErrorWhere } from '../src/core/infra/diag-events.ts'
@@ -308,8 +309,11 @@ const ISOLATED = argvUserDataDir !== undefined || argvDataDir !== undefined
 /**
  * 建一扇库窗口。`libraryId` 交给 renderer 走 `qua.libraryInfo()` 取（不从 URL 传：
  * URL 会被用户/插件看见，而库身份该由主进程按 sender 路由）。
+ *
+ * `blockId` 是**导航目标**，不是库身份：新窗从 URL query 读它，渲染层 boot 完自己
+ * 调 `openBlock`；已开窗口走 IPC 推（见 `LibraryManager.open`，未就绪时先存着）。
  */
-function createWindow(_libraryId?: string, title?: string): BrowserWindow {
+function createWindow(_libraryId?: string, title?: string, blockId?: string): BrowserWindow {
   const st = readState()
 
   /**
@@ -379,10 +383,10 @@ function createWindow(_libraryId?: string, title?: string): BrowserWindow {
   if (downloading !== null) w.setProgressBar(downloading)
 
   if (DEV_URL) {
-    void w.loadURL(DEV_URL)
+    void w.loadURL(blockId ? `${DEV_URL}?block=${encodeURIComponent(blockId)}` : DEV_URL)
     w.webContents.openDevTools({ mode: 'detach' })
   } else {
-    void w.loadFile(join(__dirname, '..', 'dist', 'index.html'))
+    void w.loadFile(join(__dirname, '..', 'dist', 'index.html'), blockId ? { query: { block: blockId } } : {})
   }
 
   // 「先藏后显」：等首帧画完再显示，避免白屏一闪。
@@ -544,13 +548,54 @@ function buildMenu(): Menu {
  */
 const manager = new LibraryManager({
   io: REGISTRY_IO,
-  createWindow: (libraryId, title) => createWindow(libraryId, title),
+  createWindow: (libraryId, title, blockId) => createWindow(libraryId, title, blockId),
   readBounds: readState,
   writeBounds: (w) => scheduleWriteState(w),
   userDataDir: app.getPath('userData'),
 })
 
 manager.installIpc()
+
+/* ------------------------------------------------------------ 块链接：外部 deep link */
+
+/** 只在桌面壳里有意义；web 单库留着地址形状但不注册协议。 */
+app.setAsDefaultProtocolClient(BLOCK_LINK_SCHEME)
+
+/** macOS 的 URL 走 `open-url`，且必须在 ready 之前挂上。 */
+if (process.platform === 'darwin') {
+  app.on('open-url', (event, url) => {
+    event.preventDefault()
+    handleBlockLink(url)
+  })
+}
+
+/** `open-url` 可能落在 crypto 初始化／开库之前；先存着，等 whenReady 里开完库再处理。 */
+let pendingLinkBeforeReady: string | undefined
+let bootReady = false
+
+/** Windows/Linux 的冷启动 URL 在 argv 里（进程已经起来时走 `second-instance`）。 */
+function initialBlockLink(): string | undefined {
+  return pendingLinkBeforeReady ?? process.argv.find((a) => a.startsWith(`${BLOCK_LINK_SCHEME}://`))
+}
+
+function handleBlockLink(raw: string): void {
+  if (!bootReady) {
+    pendingLinkBeforeReady = raw
+    return
+  }
+  const parsed = parseBlockLink(raw)
+  if (parsed.status !== 'ok') {
+    void dialog.showMessageBox({ type: 'warning', message: t('ui.deepLink.badUrl') })
+    return
+  }
+  const localId = manager.findByLogicalId(parsed.link.logicalLibraryId)
+  if (!localId) {
+    void dialog.showMessageBox({ type: 'warning', message: t('ui.deepLink.libraryMissing') })
+    return
+  }
+  const r = manager.open(localId, parsed.link.blockId)
+  if (r.status === 'failed') failBox(r.failure)
+}
 
 /* ------------------------------------------------------------ 库卡管理动作 */
 
@@ -878,7 +923,12 @@ function watchRendererCrash(w: BrowserWindow): void {
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_e, commandLine) => {
+    const link = commandLine.find((a) => a.startsWith(`${BLOCK_LINK_SCHEME}://`))
+    if (link) {
+      handleBlockLink(link)
+      return
+    }
     // v1：聚焦最后聚焦的那扇窗口（恢复「上次全部窗口」后置）
     const wins = BrowserWindow.getAllWindows()
     const w = wins[wins.length - 1]
@@ -911,6 +961,9 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(buildMenu())
     protocol.handle(ASSET_SCHEME, serveAsset)
     bootLibraries()
+    bootReady = true
+    const initial = initialBlockLink()
+    if (initial) handleBlockLink(initial)
 
     app.on('activate', () => {
       // macOS：点 Dock 图标且没有窗口时重开最后库

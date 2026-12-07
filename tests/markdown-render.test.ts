@@ -105,8 +105,15 @@ test('图片块/分割线/镜像：图片保说明，镜像只给源链接不展
   const md = markdownOutlineOf(page('混合', [asset, divider, mirror]), { find: findOf([source, asset, divider, mirror]) })
   assert.match(md, /!\[图说\]\(qua-asset:\/\/abc\)/)
   assert.match(md, /^---$/m)
-  assert.match(md, new RegExp(`\\[源页\\]\\(qua://block/${source.id}\\)`))
+  assert.match(md, new RegExp(`\\[源页\\]\\(qua://block/${source.id}\\)`), '没给逻辑库 id 时保持旧形状，不假造跨库地址')
   assert.doesNotMatch(md, /源里的字/, '镜像不把源内容复制进导出')
+
+  const lib = '01a240a7282e7001a5f23fcfa35225e9'
+  const linked = markdownOutlineOf(page('混合', [mirror]), {
+    find: findOf([source, mirror]),
+    logicalLibraryId: lib,
+  })
+  assert.match(linked, new RegExp(`\\[源页\\]\\(qua://${lib}/${source.id}\\)`))
 })
 
 test('格式注册表：两个 id 都可用，未知 id 不硬塞', () => {

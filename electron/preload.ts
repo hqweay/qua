@@ -103,6 +103,16 @@ const qua = {
     ipcRenderer.on('qua:open-settings', (_e, section, expandNotes) => cb(String(section), expandNotes === true))
   },
 
+  /** 外部块链接：已开窗口由主进程推块 id；新窗从 URL query 自己读 */
+  onOpenBlock: (cb: (blockId: string) => void): void => {
+    ipcRenderer.on('qua:open-block', (_e, blockId) => {
+      if (typeof blockId === 'string' && blockId !== '') cb(blockId)
+    })
+  },
+  /** 导出串里的逻辑库 id（权威在桶 meta；主进程惰性生成后缓存） */
+  libraryLogicalId: (): Promise<unknown> => ipcRenderer.invoke('qua:library/logical-id'),
+  /** 订阅已挂好：主进程把欠着的块 id 投过来（冷启动那几秒不丢链接） */
+  deepLinkReady: (): void => ipcRenderer.send('qua:deep-link-ready'),
   /** 这个窗口订阅的是哪个库（没有库 ⇒ `status:'no-library'`，走欢迎页） */
   libraryInfo: (): Promise<unknown> => ipcRenderer.invoke('qua:library/info'),
   libraryList: (): Promise<unknown> => ipcRenderer.invoke('qua:library/list'),

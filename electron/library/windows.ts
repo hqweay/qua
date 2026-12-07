@@ -20,6 +20,7 @@
  * 不握手＝「关掉重开少最后一句」。
  */
 import { BrowserWindow, app, ipcMain, shell, type WebContents } from 'electron'
+import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SyncService } from '../sync/service.ts'
@@ -46,11 +47,14 @@ import {
 } from '../sync/ipc-handlers.ts'
 import { clearBookkeeping, hasBookkeeping } from './sync-store.ts'
 import {
+  DB_FILE,
   DB_SCHEMA_VERSION,
   MANIFEST_FILE,
   parseManifest,
+  isLogicalLibraryId,
   type LibraryEntry,
 } from '../../src/core/identity/library.ts'
+import { LIBRARY_ID_SETTING } from '../sync/meta.ts'
 import { findLibraryDirsById, hasLibraryManifest, libraryDir, loadRegistry, markOpened, removeLibrary, saveRegistry, type RegistryIo } from './registry.ts'
 import { openSession, readAliasTargets, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRows, readRelations, readRoots, readSubtreeIds, readSyncBlocks, readSyncOrder, readSyncRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
 import { hasContent, readSeq, searchFts, snapshotLibrary, type RowWrite } from './sqlite.ts'
@@ -138,7 +142,7 @@ function isNullableId(v: unknown): v is string | null {
 export interface LibraryManagerDeps {
   io: RegistryIo
   /** 建一个库窗口；`libraryId` 是它订阅的库 */
-  createWindow: (libraryId: string, title: string) => BrowserWindow
+  createWindow: (libraryId: string, title: string, blockId?: string) => BrowserWindow
   /** 读窗口位置记忆（主进程自己的 `window-state.json`） */
   readBounds: () => { x?: number; y?: number; width: number; height: number; maximized?: boolean }
   writeBounds: (win: BrowserWindow) => void
@@ -168,6 +172,9 @@ export class LibraryManager {
   private readonly syncServices = new Map<string, SyncService>()
   /** `webContents.id → libraryId`。IPC 只按这一条路由。 */
   private readonly ofContents = new Map<number, string>()
+  /** 渲染层订阅好块链接之后的就绪集合；未就绪的投递先存着，不丢消息 */
+  private readonly deepLinkReady = new Set<number>()
+  private readonly pendingDeepLinks = new Map<number, string>()
   /** `libraryId → 窗口`。同库再打开＝聚焦这一扇。 */
   private readonly windows = new Map<string, BrowserWindow>()
   /** 正在关闭的窗口：`close` 里 preventDefault 之后走到这里，避免重入 */
@@ -189,16 +196,49 @@ export class LibraryManager {
   /* ------------------------------------------------------------ 打开 */
 
   /**
+   * 逻辑库 id → 本机注册表里的库 id（跨库链接落点）。
+   *
+   * 只读打开每个库的 `qua.db` 读一行 `settings['lib-id']`，不建会话、不迁移、
+   * 不改盘：反查是偶尔一次的点链接动作，不值得为它添第二份真相（注册表字段）。
+   */
+  findByLogicalId(logicalId: string): string | null {
+    if (!isLogicalLibraryId(logicalId)) return null
+    const loaded = loadRegistry(this.deps.io)
+    for (const entry of loaded.registry.libraries) {
+      const dir = libraryDir(this.deps.io, entry)
+      if (!hasLibraryManifest(dir)) continue
+      let db: DatabaseSync | null = null
+      try {
+        db = new DatabaseSync(join(dir, DB_FILE), { readOnly: true })
+        const rows = db.prepare('select value from settings where key = ?').all(LIBRARY_ID_SETTING) as { value: string }[]
+        if (isLogicalLibraryId(rows[0]?.value) && rows[0]!.value === logicalId) return entry.id
+      } catch {
+        // 单个库读不了不挡别的库：链接可能指向另一扇窗
+      } finally {
+        db?.close()
+      }
+    }
+    return null
+  }
+
+  /**
    * 打开一个库（已有窗口就聚焦）。
    *
    * 返回失败原因时**不建窗口**：让调用方决定怎么说（欢迎页／对话框）。
    */
-  open(id: string): { status: 'ok'; window: BrowserWindow } | { status: 'failed'; failure: OpenFailure } {
+  open(id: string, blockId?: string): { status: 'ok'; window: BrowserWindow } | { status: 'failed'; failure: OpenFailure } {
     const existing = this.windows.get(id)
     if (existing && !existing.isDestroyed()) {
       if (existing.isMinimized()) existing.restore()
       existing.show()
       existing.focus()
+      // 已开窗口可能还在 boot（top-level await 没走完 ⇒ 订阅还没挂）。
+      // 没就绪就先存着，等渲染层的 ready 信号到达再投，避免静默丢链接。
+      if (blockId) {
+        const wcId = existing.webContents.id
+        if (this.deepLinkReady.has(wcId)) existing.webContents.send('qua:open-block', blockId)
+        else this.pendingDeepLinks.set(wcId, blockId)
+      }
       return { status: 'ok', window: existing }
     }
 
@@ -236,7 +276,7 @@ export class LibraryManager {
     saveRegistry(this.deps.io, markOpened(registry, id))
     this.deps.onRegistryChanged?.()
 
-    const win = this.deps.createWindow(id, entry.name)
+    const win = this.deps.createWindow(id, entry.name, blockId)
     this.windows.set(id, win)
     this.bind(win, session)
 
@@ -454,6 +494,8 @@ export class LibraryManager {
 
     wc.on('destroyed', () => {
       this.ofContents.delete(wc.id)
+      this.deepLinkReady.delete(wc.id)
+      this.pendingDeepLinks.delete(wc.id)
       session.windows.delete(wc.id)
     })
 
@@ -1355,10 +1397,28 @@ export class LibraryManager {
       }
     })
 
-    ipcMain.handle('qua:library/open', (_e, id: unknown) => {
+    /** 渲染层订阅好 `qua:open-block` 后报到；先把欠着的块 id 投出去。 */
+    ipcMain.on('qua:deep-link-ready', (e) => {
+      this.deepLinkReady.add(e.sender.id)
+      const blockId = this.pendingDeepLinks.get(e.sender.id)
+      if (blockId) {
+        this.pendingDeepLinks.delete(e.sender.id)
+        e.sender.send('qua:open-block', blockId)
+      }
+    })
+    ipcMain.handle('qua:library/open', (_e, id: unknown, blockId: unknown) => {
       if (typeof id !== 'string') return { status: 'failed', reason: 'bad-args' }
-      const r = this.open(id)
+      if (blockId !== undefined && typeof blockId !== 'string') return { status: 'failed', reason: 'bad-args' }
+      const r = this.open(id, blockId)
       return r.status === 'ok' ? { status: 'ok' } : { status: 'failed', failure: r.failure }
+    })
+
+    /** 导出串要带逻辑库 id；渲染层不自己生成（桶 meta 才是权威）。 */
+    ipcMain.handle('qua:library/logical-id', (e) => {
+      const id = this.ofContents.get(e.sender.id)
+      const svc = id ? this.syncServices.get(id) : undefined
+      if (!svc) return { status: 'failed', reason: 'no-library' }
+      return { status: 'ok', logicalId: svc.logicalId() }
     })
 
     ipcMain.handle('qua:library/create', (_e, id: unknown, name: unknown, dir: unknown) => {

@@ -26,6 +26,12 @@ export interface LibraryBridge {
   platform?: string
   /** 壳的架构（只读常量）：关于页的版本行要它 */
   arch?: string
+  /** 外部块链接落到这扇窗时，主进程推来的块 id（已开窗走这条，新窗走 URL query） */
+  onOpenBlock?(cb: (blockId: string) => void): void
+  /** 这个库的逻辑 id（导出串用；权威在桶 meta，这里只读） */
+  libraryLogicalId?(): Promise<unknown>
+  /** 订阅已挂好：主进程把欠着的块 id 投过来（冷启动那几秒不丢链接） */
+  deepLinkReady?(): void
   onFlush?(cb: () => void | Promise<void>): void
   /** 更新（设置·关于）：静默拉状态 / 用户主动检查（后者弹原生框） */
   updatesStatus?: (force: boolean) => Promise<unknown>
