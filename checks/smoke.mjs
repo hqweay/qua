@@ -41652,7 +41652,7 @@ await check('T429 `@` 候选同档内最近选中优先，且存档为设备态'
   assert(saved[0] === setup.b, `选中即记账（最新在前）：${JSON.stringify(saved)}`)
 
   // 再敲一次同一个查询词：选过的乙应排到块组第一
-  const next = await page.evaluate(() => {
+  await page.evaluate(() => {
     const ed = window.__qua.__editor
     const id = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
     window.__qua.focusBlock(id, 0)

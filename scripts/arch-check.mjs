@@ -2204,7 +2204,7 @@ function commandDecls() {
    */
   const hits = []
   /** 一个表达式里有没有「直接出现的层级数字」（不是读 token 得来的） */
-  const hasBareLevel = (n, sf) => {
+  const hasBareLevel = (n) => {
     if (!n) return false
     let bad = false
     const visit = (x) => {
@@ -2227,7 +2227,7 @@ function commandDecls() {
       // ① `style.zIndex = <数字>`
       if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
         const left = n.left
-        if (ts.isPropertyAccessExpression(left) && left.name.text === 'zIndex' && hasBareLevel(n.right, sf)) {
+        if (ts.isPropertyAccessExpression(left) && left.name.text === 'zIndex' && hasBareLevel(n.right)) {
           hits.push(`${path}:${lineOf(n)}  \`zIndex\` 直接写数字`)
         }
       }
@@ -2238,7 +2238,7 @@ function commandDecls() {
         n.expression.name.text === 'setProperty'
       ) {
         const key = n.arguments[0]
-        if (key && ts.isStringLiteral(key) && key.text === 'z-index' && hasBareLevel(n.arguments[1], sf)) {
+        if (key && ts.isStringLiteral(key) && key.text === 'z-index' && hasBareLevel(n.arguments[1])) {
           hits.push(`${path}:${lineOf(n)}  \`setProperty('z-index', …)\` 直接写数字`)
         }
       }
