@@ -2999,6 +2999,27 @@ await check('T194b 引用含属性引用：kind 过滤可切；标签页默认�
   assert(!back.open, `选完看法菜单应收起：${JSON.stringify(back)}`)
   assert(back.rows > 0 && back.tableRows === 0, `身体应切回大纲：${JSON.stringify(back)}`)
 
+  // 大纲的成员顺序没被轴面板的统一 gate 吃掉：镜头里仍有入口，落回这一栏的 sort
+  await page.locator('#editor .mount-derived-lens').first().click()
+  await page.waitForTimeout(200)
+  const memberSortTitles = await page.evaluate(() =>
+    [...document.querySelectorAll('.popover.lenspop .vopt-section')].map(
+      (s) => (s.querySelector('.vopt-title')?.textContent ?? '').trim(),
+    ),
+  )
+  assert(
+    memberSortTitles.some((x) => x.includes('成员顺序')),
+    `大纲镜头应有「成员顺序」：${JSON.stringify(memberSortTitles)}`,
+  )
+  await page.locator('.popover.lenspop .qsp-add').first().selectOption('modified')
+  await page.locator('.popover.lenspop .qsp-apply').first().click()
+  await page.waitForTimeout(300)
+  const memberSort = await page.evaluate((id) => {
+    const host = window.__qua.__editor.store.find(id)
+    const entry = (host?.props?._mounts ?? []).find((e) => e.kind === 'derived' && e.source === 'refs')
+    return entry?.sort ?? null
+  }, setup.P)
+  assert(memberSort?.[0]?.by === 'modified', `成员顺序要落回镜头：${JSON.stringify(memberSort)}`)
   // 「编辑条件…」住镜头弹层的筛选节里：看法下拉选完收层，先开镜头再点
   await page.locator('#editor .mount-derived-lens').first().click()
   await page.waitForTimeout(200)
@@ -30391,6 +30412,15 @@ await check('T281 快速筛选：新建查询默认不查询；查询块的漏�
   await page.waitForTimeout(200)
   const tags = page.locator('.queryview-optionspanel .quick-filter-tags .quick-filter-chip')
   assert((await tags.count()) > 0, '面板候选里有标签')
+  const ownerSort = await page.evaluate(() =>
+    [...document.querySelectorAll('.queryview-optionspanel .vopt-section')].map((s) =>
+      (s.querySelector('.vopt-title')?.textContent ?? '').trim(),
+    ),
+  )
+  assert(
+    ownerSort.some((x) => x.includes('成员顺序')),
+    `查询默认大纲的选项面板应有「成员顺序」：${JSON.stringify(ownerSort)}`,
+  )
   await tags.first().click()
   await page.waitForTimeout(400)
   const includeLabel = await page.evaluate(

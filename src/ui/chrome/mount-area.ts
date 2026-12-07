@@ -1999,6 +1999,8 @@ export class MountArea {
           source: { kind: 'query', spec: sourceSpec },
           view,
           filter: lens.filter ?? null,
+          // 大纲没有 view.sort：成员顺序住镜头，单独交给轴面板（与显示序不是一回事）
+          memberSort: lens.sort ?? [],
           ...(lens.displayProps ? { display: lens.displayProps } : {}),
           ...(kind === 'outline'
             ? { pathsHidden: lens.showPaths === false, pathsGrouped: groupBy === PAGE_COLUMN }

@@ -54,12 +54,14 @@ export interface ViewAxesRead {
   display?: string[]
   pathsHidden?: boolean
   pathsGrouped?: boolean
+  /** 默认大纲（query 源）的成员顺序：与 view.sort 是两件事，走查询／镜头的 sort */
+  memberSort?: readonly SortKey[]
 }
 
 export interface ViewAxesWrite {
   filter: (next: QueryNode | null) => void
   sort: (next: SortKey[]) => void
-  /** 默认大纲的成员顺序（没有显示序可写）；派生栏有 `view`，走 `sort` */
+  /** 默认大纲的成员顺序（没有显示序可写）；派生栏大纲走镜头 sort，命名看法走 `sort` */
   memberSort?: (next: SortKey[]) => void
   group: (next: { groupBy: string; structure?: true }) => void
   display: (props: string[] | null) => void
@@ -119,14 +121,19 @@ export class ViewAxesPanel {
 
   /** 按 `axesFor` 现画支持的轴；`inserts` 让宿主在某一轴前塞自己的专属段 */
   render(inserts: readonly ViewAxesInsert[] = []): void {
-    const { source, view } = this.deps.read()
+    const { source, view, memberSort } = this.deps.read()
     const axes = axesFor(source, view?.kind ?? 'outline')
+    /**
+     * 「排序」这一格有两个互不相干的位：看法自己的显示序（视图轴）与查询的成员顺序
+     * （取哪些、按什么序）。矩阵只管前者；后者在默认大纲里没有 `view`，不能跟着 gate 一起消失。
+     */
+    const memberKeys = view === null && source.kind === 'query' ? memberSort ?? [] : undefined
     this.root.replaceChildren()
     for (const axis of AXIS_ORDER) {
-      if (!axes.includes(axis)) continue
+      if (!axes.includes(axis) && !(axis === 'sort' && memberKeys !== undefined)) continue
       for (const ins of inserts) if (ins.before === axis) ins.render(this.root)
       if (axis === 'filter') this.renderFilter()
-      else if (axis === 'sort') this.renderSort()
+      else if (axis === 'sort') this.renderSort(memberKeys)
       else if (axis === 'group') this.renderGroup()
       else if (axis === 'time') this.renderTime()
       else if (axis === 'paths') this.renderPaths()
@@ -225,20 +232,24 @@ export class ViewAxesPanel {
     ]
   }
 
-  private renderSort(): void {
-    const { source, view } = this.deps.read()
-    if (view !== null && view.kind !== 'list-table') {
-      const body = this.section(t('ui.view.opt.sort'), t('ui.view.opt.sortHint'), 'lucide:arrow-up-down')
-      paintSortRows(body, this.sortKeys(), (view.sort ?? []).map((s) => ({ ...s })), (draft) => {
-        this.deps.write.sort(draft)
+  /**
+   * `memberKeys` 在场时画「成员顺序」（改查询本身）；否则画看法的显示序。
+   * 两者共用行编辑器，但写口与可见条件分开——混成一条 gate 正是排序入口消失的原因。
+   */
+  private renderSort(memberKeys?: readonly SortKey[]): void {
+    if (memberKeys !== undefined) {
+      const body = this.section(t('ui.view.opt.memberSort'), t('ui.view.opt.memberSortHint'), 'lucide:arrow-up-down')
+      paintSortRows(body, this.sortKeys(), memberKeys.map((s) => ({ ...s })), (draft) => {
+        this.deps.write.memberSort?.(draft)
         this.refresh()
       })
       return
     }
-    if (view === null && source.kind === 'query') {
-      const body = this.section(t('ui.view.opt.memberSort'), t('ui.view.opt.memberSortHint'), 'lucide:arrow-up-down')
-      paintSortRows(body, this.sortKeys(), (source.spec.sort ?? []).map((s) => ({ ...s })), (draft) => {
-        this.deps.write.memberSort?.(draft)
+    const { view } = this.deps.read()
+    if (view !== null && view.kind !== 'list-table') {
+      const body = this.section(t('ui.view.opt.sort'), t('ui.view.opt.sortHint'), 'lucide:arrow-up-down')
+      paintSortRows(body, this.sortKeys(), (view.sort ?? []).map((s) => ({ ...s })), (draft) => {
+        this.deps.write.sort(draft)
         this.refresh()
       })
     }

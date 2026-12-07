@@ -99,6 +99,8 @@ export class ViewOptionsPanel {
           source: r.source,
           view: r.view,
           filter: r.filter,
+          // 默认大纲的成员顺序住在查询 spec 里，不是视图的显示序
+          memberSort: r.source.kind === 'query' ? r.source.spec.sort : undefined,
           ...(r.display !== undefined ? { display: r.display } : {}),
           ...(r.pathsHidden !== undefined ? { pathsHidden: r.pathsHidden } : {}),
           ...(r.pathsGrouped !== undefined ? { pathsGrouped: r.pathsGrouped } : {}),
