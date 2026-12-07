@@ -1006,12 +1006,22 @@ button.queryview-chip:hover {
 .vcard {
   transition: border-color var(--ui-dur-1) var(--ui-ease-out), box-shadow var(--ui-dur-1) var(--ui-ease-out);
 }
-/* 卡角选择框：只在 hover/已选时显形。放右上角是为了不压块标（左上角是行首）。 */
-.vcard-sel {
+/* 卡角：**一个槽位，两件独立的件**。手柄是手势（静置可见、hover 满亮），选择框是状态
+   （hover 才显形、选中就常显）。两件各自声明 `top/right` 会叠在同一格：选择框 z 更高，
+   手柄左半边点不动。容器贴右边锚定 ⇒ 最后一枚（手柄）永远贴卡角，选择框只往左长。 */
+.vcard-corner {
   position: absolute;
   top: var(--ui-gap-2);
   right: var(--ui-gap-2);
   z-index: var(--ui-z-rail);
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  /* 两格之间的空气不该吃掉卡身的点击（格自己声明 pointer-events） */
+  pointer-events: none;
+}
+/* 卡角选择框：只在 hover/已选时显形。放右上角是为了不压块标（左上角是行首）。 */
+.vcard-sel {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1042,6 +1052,11 @@ button.queryview-chip:hover {
 .vcard:focus-within {
   border-color: var(--ui-accent);
   box-shadow: var(--ui-shadow-mid);
+}
+/* 选中是**卡自己的状态**，不是 hover 的副产物：底色落 accent-soft，与 hover 的中性反馈分家。
+   指针走了、卡被重画了（`repaintCard`）都还在。 */
+.vcard[data-selected='1'] {
+  background: var(--ui-accent-soft);
 }
 /* 卡片的身体＝这一块：行／身体／子树／块下属性行，全由正文那一份行渲染器画
    （`renderBlockRows`）。读态与编辑态同一份行，所以点下去字不挪位。 */
@@ -1076,11 +1091,9 @@ button.queryview-chip:hover {
   font-size: var(--ui-fs-xs);
   line-height: var(--ui-lh-tight);
 }
-/* 拖卡的手柄：卡身是编辑器，拖它等于选字 ⇒ 拖拽只能从这里发起 */
+/* 拖卡的手柄：卡身是编辑器，拖它等于选字 ⇒ 拖拽只能从这里发起。
+   它住在卡角槽里（`.vcard-corner`），不再自己绝对定位。 */
 .vcard-grip {
-  position: absolute;
-  top: var(--ui-gap-2);
-  right: var(--ui-gap-2);
   padding: 0 var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
   /* 手柄压在内容上：给一层底，别让图标和正文糊在一起 */
@@ -1091,6 +1104,7 @@ button.queryview-chip:hover {
   cursor: grab;
   opacity: var(--ui-quiet);
   user-select: none;
+  pointer-events: auto;
 }
 .vcard:hover .vcard-grip {
   opacity: 1;

@@ -961,19 +961,43 @@ export class ViewCards {
     return label
   }
 
+  /**
+   * **卡角只有一个槽位，里面是两件独立的件**：拖拽手柄是手势（静置就可见），选择框是
+   * 状态（hover 才显形、选中就常显）。它们曾经各自声明 `top/right`，叠在同一格里——
+   * 选择框 z 更高，手柄左半边点不动。
+   *
+   * 顺序固定为 `[选择框][手柄]`：容器贴右边锚定，最后一枚（手柄）永远贴着卡角；
+   * 选择框显形只往左长，不推手柄，静置面与 hover 面的手柄位置逐像素相同。
+   */
+  private corner(r: ViewRecord, o: { draggable: boolean }): HTMLElement | null {
+    const sel = this.selectionCheckbox(r.block.id)
+    if (!sel && !o.draggable) return null
+    const host = document.createElement('div')
+    host.className = 'vcard-corner'
+    if (sel) host.appendChild(sel)
+    if (o.draggable) host.appendChild(this.grip(r))
+    return host
+  }
+
   /** 选择态变了：只改已渲染卡的勾选，不重画卡片 */
   syncSelection(): void {
     const sel = this.deps.selection
     if (!sel) return
     for (const card of this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')) {
       const id = card.dataset.blockId ?? ''
+      const on = sel.has(id)
       const box = card.querySelector<HTMLInputElement>('.vcard-sel > input')
-      if (box) box.checked = sel.has(id)
+      if (box) box.checked = on
+      if (on) card.dataset.selected = '1'
+      else delete card.dataset.selected
     }
   }
 
   private card(r: ViewRecord, o: { draggable: boolean }): HTMLElement {
-    return this.isGallery() ? this.galleryCard(r, o) : this.blockCard(r, o)
+    const el = this.isGallery() ? this.galleryCard(r, o) : this.blockCard(r, o)
+    // 选中态是**卡的状态**：重画一张卡也要把它带回来（checkbox 的勾只在框里，卡自己的脸也在说）
+    if (this.deps.selection?.has(r.block.id)) el.dataset.selected = '1'
+    return el
   }
 
   /**
@@ -986,9 +1010,6 @@ export class ViewCards {
     const card = document.createElement('article')
     card.className = 'vcard vcard-gallery'
     card.dataset.blockId = r.block.id
-
-    const sel = this.selectionCheckbox(r.block.id)
-    if (sel) card.appendChild(sel)
 
     const view = this.deps.view()
     const cover = this.galleryCover(r, view?.cards?.gallery)
@@ -1056,7 +1077,8 @@ export class ViewCards {
     if (props.childElementCount > 0) summary.appendChild(props)
     card.appendChild(summary)
 
-    if (o.draggable) card.appendChild(this.grip(r))
+    const corner = this.corner(r, o)
+    if (corner) card.appendChild(corner)
 
     /**
      * 点卡＝打开/聚焦那一块（普通中心／⇧ 右槽／⌘ 新页签）。
@@ -1129,9 +1151,6 @@ export class ViewCards {
     const card = document.createElement('article')
     card.className = 'vcard'
     card.dataset.blockId = r.block.id
-
-    const sel = this.selectionCheckbox(r.block.id)
-    if (sel) card.appendChild(sel)
 
     /**
      * **卡片的身体就是这一块**：行、身体、子块、块下属性行，全由正文那一份行渲染器画
@@ -1325,7 +1344,8 @@ export class ViewCards {
     })
     card.appendChild(body)
 
-    if (o.draggable) card.appendChild(this.grip(r))
+    const corner = this.corner(r, o)
+    if (corner) card.appendChild(corner)
 
     card.addEventListener('click', (e) => {
       const target = e.target as HTMLElement | null
