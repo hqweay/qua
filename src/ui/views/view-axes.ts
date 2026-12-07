@@ -12,7 +12,7 @@ import { renderIcon } from '../../view/icons.ts'
 import { renderQuickFilter } from '../chrome/quick-filter.ts'
 import { renderCalendarTime, type CalendarTimeValue } from './calendar-time.ts'
 import { pickOne } from '../chrome/pick-one.ts'
-import { paintSortRows } from './sort-rows.ts'
+import { paintSortRows, type SortRowField } from './sort-rows.ts'
 import {
   EMPTY_QUICK_FILTER,
   chipsOfFilter,
@@ -87,7 +87,7 @@ export interface ViewAxesDeps {
   write: ViewAxesWrite
   /** 写成功后重画这一面（拥有者重画选项面板，派生栏重画镜头） */
   refresh: () => void
-  fields: () => readonly { id: string; label: string; kind?: string }[]
+  fields: () => readonly { id: string; label: string; kind?: string; count?: number; total?: number }[]
   records: () => readonly ViewRecord[]
   filterCandidates: () => readonly ViewRecord[]
   candidates?: () => QuickFilterCandidates
@@ -240,14 +240,18 @@ export class ViewAxesPanel {
 
   /* ---------------------------------------------------------- 排序 */
 
-  private sortKeys(): readonly { id: string; label: string }[] {
+  private sortKeys(): readonly SortRowField[] {
     return [
       { id: 'created', label: t('ui.query.sortKey.created') },
       { id: 'modified', label: t('ui.query.sortKey.modified') },
       { id: '_date', label: t('ui.query.sortKey.date') },
       { id: 'refCount', label: t('ui.query.sortKey.refCount') },
       { id: 'random', label: t('ui.query.sortKey.random') },
-      ...this.deps.fields().map((f) => ({ id: f.id, label: f.label })),
+      ...this.deps.fields().map((f) => ({
+        id: f.id,
+        label: f.label,
+        ...(f.count !== undefined && f.total !== undefined ? { count: f.count, total: f.total } : {}),
+      })),
     ]
   }
 

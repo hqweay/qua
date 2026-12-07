@@ -11,10 +11,17 @@ import { renderIcon } from '../../view/icons.ts'
 import type { SortKey } from '../../core/index.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 
-/** 一行候选：排序键 ＋ 显示名 */
+/** 一行候选：排序键 ＋ 显示名；`count/total` 是当前结果覆盖率，只在有批次时出现 */
 export interface SortRowField {
   id: string
   label: string
+  count?: number
+  total?: number
+}
+
+/** 选项标签：覆盖率软排序不隐藏零覆盖键，但要在名字后面露出「n／m」 */
+function labelOf(f: SortRowField): string {
+  return f.count !== undefined && f.total !== undefined ? `${f.label}（${f.count}／${f.total}）` : f.label
 }
 
 /** 图标按钮：可见只有图标，名字在 tip / aria-label 里 */
@@ -44,7 +51,7 @@ export function paintSortRows(
     row.className = 'qsp-row'
     const col = pickOne({
       className: 'qsp-field ui-input',
-      options: fields.map((f) => ({ value: f.id, label: f.label })),
+      options: fields.map((f) => ({ value: f.id, label: labelOf(f) })),
       value: s.by,
       onChange: (value) => {
         draft[i] = { ...s, by: value }
@@ -91,7 +98,7 @@ export function paintSortRows(
   const unused = fields.filter((f) => !draft.some((s) => s.by === f.id))
   const add = pickOne({
     className: 'qsp-add ui-input',
-    options: unused.map((f) => ({ value: f.id, label: f.label })),
+    options: unused.map((f) => ({ value: f.id, label: labelOf(f) })),
     value: '',
     placeholder: { value: '', label: t('ui.query.sortAdd') },
     disabled: unused.length === 0,

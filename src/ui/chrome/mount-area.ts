@@ -52,6 +52,7 @@ import {
   passThroughRefTarget,
   readViewSet,
   fieldTableOf,
+  fieldCoverageOf,
   queryFieldsOf,
   unfoldForContext,
   EMPTY_QUICK_FILTER,
@@ -1974,7 +1975,7 @@ export class MountArea {
     const { filtered: all } = this.displayedDerivedRecords(host, entry.source)
     const repaint = (): void => this.renderDerivedLens(box, host, entry)
     const editable = canEditMounts(host)
-    const fields = queryFieldsOf(this.deps.kb.roots())
+    const fields = queryFieldsOf(this.deps.kb.roots(), fieldCoverageOf(all))
     const allRecords = derivedRecordsOf(host, this.deps.kb, entry.source)
     const candidates = viewQuickFilterCandidates(allRecords, {
       table: fieldTableOf(this.deps.kb.roots()),

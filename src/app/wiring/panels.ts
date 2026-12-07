@@ -1766,6 +1766,7 @@ export function setupPanels(deps: PanelsDeps) {
      * ⇒ 全量平铺。`owners` 里没有 query ⇒ 这台宿主不是查询视图，批次无从谈起。
      */
     const fieldsFor = (batch: QuerySpec | undefined) => {
+      if (derived) return queryFieldsOf(kb.roots(), fieldCoverageOf(derived.records()))
       if (!batch || owners.read(owner)?.query === undefined) return queryFieldsOf(kb.roots())
       return queryFieldsOf(kb.roots(), fieldCoverageOf(resolveRows(evaluateQuerySpec(batch, kb, evalContext), kb)))
     }
