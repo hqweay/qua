@@ -22027,6 +22027,22 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   assert(footerRead.includes('创建于'), `读卡的属性行应画白名单里的引擎行：${JSON.stringify(footerRead)}`)
   const titleBox = await page.locator(`.vcard[data-block-id="${editedId}"] .block-rows > .blk[data-block-id="${editedId}"] .tx`).first().boundingBox()
   assert(titleBox, '前置：卡片标题要有可点的盒子')
+  /**
+   * 模拟「宿主容器的行高不是正文那一档」（侧槽／宽屏页）：换行越多的卡越明显——
+   * 投影行自己是 `--ui-lh-relaxed`，编辑岛若 `line-height: inherit`，整卡每行矮一档。
+   */
+  await page.evaluate((id) => {
+    const body = document.querySelector(`.vcard[data-block-id="${id}"] .vcard-body`)
+    if (body) body.style.lineHeight = '1.6'
+  }, editedId)
+  const readMetrics = await page.evaluate((id) => {
+    const card = document.querySelector(`.vcard[data-block-id="${id}"]`)
+    const blk = card?.querySelector('.vcard-body .blk')
+    return {
+      cardH: +(card?.getBoundingClientRect().height ?? 0).toFixed(2),
+      lh: blk ? +parseFloat(getComputedStyle(blk).lineHeight).toFixed(2) : 0,
+    }
+  }, editedId)
   await page.mouse.click(titleBox.x + 6, titleBox.y + titleBox.height / 2)
   await page.waitForTimeout(250)
   const inCard = await page.evaluate((id) => {
@@ -22040,6 +22056,22 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   assert(inCard.editorInside, `编辑器要装在卡片里，而不是浮层上：${JSON.stringify(inCard)}`)
   assert(inCard.activeInCard, `焦点要落在卡片里的编辑器上：${JSON.stringify(inCard)}`)
   assert(!inCard.floating, `卡片不该复用表格那台浮层编辑器：${JSON.stringify(inCard)}`)
+  const editMetrics = await page.evaluate((id) => {
+    const card = document.querySelector(`.vcard[data-block-id="${id}"]`)
+    const blk = card?.querySelector('.vcard-body .blk')
+    return {
+      cardH: +(card?.getBoundingClientRect().height ?? 0).toFixed(2),
+      lh: blk ? +parseFloat(getComputedStyle(blk).lineHeight).toFixed(2) : 0,
+    }
+  }, editedId)
+  assert(
+    Math.abs(editMetrics.lh - readMetrics.lh) <= 0.5,
+    `进编辑行高应等于投影（宿主行高不许漏进来）：${JSON.stringify({ readMetrics, editMetrics })}`,
+  )
+  assert(
+    Math.abs(editMetrics.cardH - readMetrics.cardH) <= 0.6,
+    `进编辑卡片高度不该变（宿主行高不许漏进来）：${JSON.stringify({ readMetrics, editMetrics })}`,
+  )
   const footerEdit = await page.evaluate(
     (id) => document.querySelector(`.vcard[data-block-id="${id}"] .blk-props-line`)?.textContent ?? '',
     editedId,
