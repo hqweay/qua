@@ -14,6 +14,7 @@
  * 格式改动**不动任何值**：值仍是同一个字符串，只是校验与输入框类型变了。
  */
 import type { Block, ClickMods } from '../../core/index.ts'
+import { pickOne } from '../chrome/pick-one.ts'
 import {
   allowsMany,
   blockLabel,
@@ -236,17 +237,13 @@ export class DefConfigSection {
     name.className = 'prop-name'
     name.textContent = t('ui.props.format.label')
     label.append(name)
-    const sel = document.createElement('select')
-    sel.className = 'prop-input'
+    const sel = pickOne({
+      className: 'prop-input',
+      options: spec.formats.map((f) => ({ value: f, label: formatLabelOf(f) })),
+      // 没写过 `_format` 时显示该 kind 的第一个格式（text 的 plain／asset 的 image）
+      value: formatOf(def) ?? spec.formats[0] ?? '',
+    })
     sel.dataset.defFormat = '1'
-    for (const f of spec.formats) {
-      const o = document.createElement('option')
-      o.value = f
-      o.textContent = formatLabelOf(f)
-      sel.appendChild(o)
-    }
-    // 没写过 `_format` 时显示该 kind 的第一个格式（text 的 plain／asset 的 image）
-    sel.value = formatOf(def) ?? spec.formats[0] ?? ''
     sel.addEventListener('change', () => this.deps.setFormat(def.id, sel.value))
     row.append(label, sel)
     return row
@@ -273,22 +270,17 @@ export class DefConfigSection {
     value.className = 'prop-value prop-ref-domain'
     value.dataset.refDomain = '1'
 
-    const sel = document.createElement('select')
-    sel.className = 'prop-input prop-ref-mode'
+    const sel = pickOne({
+      className: 'prop-input prop-ref-mode',
+      options: [
+        { value: 'any', label: t('ui.props.refDomain.any') },
+        { value: 'tags', label: t('ui.props.refDomain.mode.tags') },
+        { value: 'blocks', label: t('ui.props.refDomain.mode.blocks') },
+        { value: 'query', label: t('ui.props.refDomain.mode.query') },
+      ],
+      value: mode,
+    })
     sel.dataset.refDomainMode = '1'
-    const modes = [
-      ['any', 'ui.props.refDomain.any'],
-      ['tags', 'ui.props.refDomain.mode.tags'],
-      ['blocks', 'ui.props.refDomain.mode.blocks'],
-      ['query', 'ui.props.refDomain.mode.query'],
-    ] as const
-    for (const [m, key] of modes) {
-      const o = document.createElement('option')
-      o.value = m
-      o.textContent = t(key)
-      sel.appendChild(o)
-    }
-    sel.value = mode
     sel.dataset.tip = t(
       mode === 'tags'
         ? 'ui.props.refDomain.hint.tags'
