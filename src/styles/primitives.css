@@ -44,6 +44,27 @@
   border-color: var(--ui-accent);
 }
 
+/* ------------------------------------------------ 行内单选 */
+
+/*
+  一行里的「当场改一格值」控件：原生 `<select>` 的统一形状。
+
+  为什么它是原语：此前多数 select 只挂着一个没有独立定义的 `.ui-input`，边框、底色、
+  焦点全由浏览器决定，同一个应用里于是并存系统灰框与自定义字段框两种说法。原语只给
+  边框、底色、文字、圆角和焦点环——不放 padding／flex：那是宿主行的排版，不是控件语义。
+
+  ⚠️ 句子行里的词（`.qt-*` ＋ `field-sizing: content`）是**同一原语的变体**，不并进来：
+     它们平时不带框、宽度跟着当前词走，靠 hover 底色与 focus 描边示意可点；套上普通
+     字段的框，「一句话」立刻读回「一张表单」。形状同源，状态语言不同。
+*/
+.ui-pick {
+  border: var(--ui-sep) solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  font: inherit;
+}
+
 /* ------------------------------------------------ 小按钮 */
 
 /*
@@ -111,7 +132,7 @@
   · 环画在**内侧**（offset -1px）：密集列表里相邻按钮的环不会互相压，
     也永远不会被容器裁掉。
 */
-:where(button, [tabindex]):focus-visible {
+:where(button, [tabindex], select.ui-pick):focus-visible {
   outline: 2px solid var(--ui-accent);
   outline-offset: -1px;
 }
