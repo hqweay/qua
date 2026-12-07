@@ -2033,7 +2033,15 @@ export class BlockEditor {
     // 插入点跑到正文槽之外时先收回来（否则下面的读数会把一处「不存在的位置」当成偏移）
     if (this.reclaimCaret()) return
     const s = this.readSel()
-    if (!s) return
+    if (!s) {
+      /**
+       * **DOM 选区还在，但落在正文槽之外**（点了折叠键/块标/按钮这类不可编辑件）：
+       * 浏览器不把选区放回 `.tx`，也没有 `focusout`。模型记忆留着供命令用，但视觉上
+       * 没有活光标 ⇒ 撤掉标记，空标题的占位才会回来（用户报的就是这条路）。
+       */
+      this.render.clearCaretMark()
+      return
+    }
     /**
      * **光标换到另一块 ＝ 上一次编辑的结束。**
      *

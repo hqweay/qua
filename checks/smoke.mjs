@@ -41607,6 +41607,7 @@ await check('T430 折叠的空标题占位随焦点恢复：点进标题再让�
         return {
           ph: tx?.getAttribute('data-ph') ?? null,
           before: tx ? getComputedStyle(tx, '::before').content : null,
+          caret: tx?.closest('.blk')?.getAttribute('data-caret') ?? null,
         }
       }
       return { code: ph('t430-code'), asset: ph('t430-asset'), query: ph('t430-query') }
@@ -41662,7 +41663,27 @@ await check('T430 折叠的空标题占位随焦点恢复：点进标题再让�
     qafter.query.before === before.query.before,
     `焦点离开后查询块名字占位要恢复：${JSON.stringify({ before: before.query, after: qafter.query })}`,
   )
-  return `折叠标题占位：进入隐藏、离开恢复（代码「${before.code.ph}」/ 图片「${before.asset.ph}」/ 查询「${before.query.ph}」）`
+  // 再点**不可编辑件**（折叠键）：选区不落在正文槽里 ⇒ 没有活光标，占位必须回来
+  const codeAgain = await page.evaluate(() => {
+    const r = document.querySelector('.blk[data-block-id="t430-code"] .tx').getBoundingClientRect()
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+  })
+  await page.mouse.click(codeAgain.x, codeAgain.y)
+  await page.waitForTimeout(200)
+  const armed = await read()
+  assert(armed.code.caret === '1', `点进标题应重新打光标标记：${JSON.stringify(armed.code)}`)
+  await page.evaluate(() => document.querySelector('.blk[data-block-id="t430-code"] .blk-acts .blk-act')?.click())
+  await page.waitForTimeout(400)
+  const afterFold = await read()
+  assert(
+    afterFold.code.caret === null,
+    `点折叠键后选区离开正文槽，光标标记必须撤：${JSON.stringify(afterFold.code)}`,
+  )
+  assert(
+    afterFold.code.before !== 'none' && afterFold.code.before !== '',
+    `点折叠键后空标题占位必须回来（不是只有失焦才恢复）：${JSON.stringify(afterFold.code)}`,
+  )
+  return `折叠标题占位：进入隐藏、离开恢复（代码「${before.code.ph}」/ 图片「${before.asset.ph}」/ 查询「${before.query.ph}」；不可编辑件同判据）`
 })
 
 const known = results.filter((r) => !r.ok && r.known)

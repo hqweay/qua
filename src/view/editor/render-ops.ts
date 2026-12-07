@@ -1441,7 +1441,48 @@ export class RenderOps {
 
   /** 供协作对象（块选区）在收掉模型选区时同步重打光标标记 */
   markCaret(): void {
-    const id = this.ed.ownFocus() ? (this.ed.sel?.aBlock ?? '') : ''
+    /**
+     * 判据是「浏览器此刻有没有在这一行画光标」，所以读**活的 DOM 选区**：
+     *   · 焦点不在本编辑视图（里层岛/按钮）⇒ 没有；
+     *   · 选区落在正文槽之外（点折叠键/块标这类不可编辑件）⇒ 没有；
+     *   · DOM 选区暂时丢了（rangeCount 0，覆盖层关闭/重画途中）⇒ 模型记忆仍是权威，
+     *     按 `sel` 标（`syncSel` 的 restoreSel 分支会把它投影回来）。
+     */
+    if (!this.ed.ownFocus()) {
+      this.paintCaretMark('')
+      return
+    }
+    const dom = document.getSelection()
+    if (dom && dom.rangeCount > 0) {
+      const node = dom.anchorNode
+      const el = node instanceof Element ? node : node?.parentElement ?? null
+      const tx = el?.closest<HTMLElement>('.tx')
+      if (!tx) {
+        this.paintCaretMark('')
+        return
+      }
+      const row = tx.closest<HTMLElement>('.blk[data-block-id]')
+      if (row?.dataset.blockId) {
+        this.paintCaretMark(row.dataset.blockId)
+        return
+      }
+    }
+    this.paintCaretMark(this.ed.sel?.aBlock ?? '')
+  }
+
+  /**
+   * **没有活选区了**（焦点在非编辑件上，或 DOM 选区落到正文槽之外）⇒ 撤掉「这一行有光标」。
+   *
+   * 模型选区（`sel`）是命令的最后落点，必须留着；但视觉标记只回答「浏览器此刻有没有
+   * 在这一行画光标」。点击折叠键/块标这类不可编辑件时浏览器可能既不清焦点、也不把
+   * 选区放回 `.tx`——只读 `sel` 会让空标题的占位一直被藏住（用户报「点别的不可编辑
+   * 区域，标题不恢复」）。
+   */
+  clearCaretMark(): void {
+    this.paintCaretMark('')
+  }
+
+  private paintCaretMark(id: string): void {
     if (id === this.caretMarks) return
     this.caretMarks = id
     for (const el of Array.from(this.ed.container.querySelectorAll<HTMLElement>('.blk'))) {
