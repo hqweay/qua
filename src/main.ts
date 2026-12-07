@@ -11,7 +11,7 @@ import { LOCALE } from './app/boot/locale.ts'
 document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
 import './styles.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { assetOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasLiveChildren, isJournal, journalId, locate, mkBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { assetOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasLiveChildren, insertJournalDay, isJournal, journalId, locate, mkBlock, propKindOf, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens } from './core/automation/run.ts'
@@ -909,7 +909,7 @@ if (worksetBoot && libraryClient) {
       if (!hadToday) {
         // 删过就复活原块（同 id、同位置），不要新建第二个今天
         if (todayTomb) tx.restore(todayId)
-        else tx.insert(mkJournalBlock(todayISO()), null, blocks.blocks.length)
+        else insertJournalDay(tx, blocks.blocks, todayISO())
       }
       for (const day of days) {
         if (!hasLiveChildren(day)) tx.insert(mkBlock(''), day.id, 0)
@@ -943,7 +943,7 @@ if (worksetBoot && libraryClient) {
     const r = kb.tx((tx) => {
       if (!hadToday) {
         if (todayTomb) tx.restore(todayId)
-        else tx.insert(mkJournalBlock(todayISO()), null, blocks.blocks.length)
+        else insertJournalDay(tx, blocks.blocks, todayISO())
       }
       for (const day of feedDays(ws.blocks, FEED_INITIAL)) {
         if (!hasLiveChildren(day)) tx.insert(mkBlock(''), day.id, 0)

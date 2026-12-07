@@ -11,6 +11,7 @@ import { derivedId, pad } from '../model/ids.ts'
 import { intlLocale } from '../infra/locale.ts'
 import { walkForest } from '../model/walk.ts'
 import { isEmptyContent } from '../model/runs.ts'
+import type { Tx } from '../kb/types.ts'
 export function todayISO(now: Date = new Date()): string {
   const y = now.getFullYear()
   const m = String(now.getMonth() + 1).padStart(2, '0')
@@ -159,6 +160,16 @@ export function mkJournalBlock(date: string): Block {
     modified: now,
     props: { _date: date },
   }
+}
+
+/**
+ * 新日记块的唯一落点：追加到顶层末尾。
+ * 插到最前会让装载时归一化出的 ord 不落库，库里的后继仍是旧首根 ⇒ 顶层段撞车。
+ */
+export function insertJournalDay(tx: Tx, roots: readonly Block[], date: string): Block {
+  const block = mkJournalBlock(date)
+  tx.insert(block, null, roots.length)
+  return block
 }
 
 /**

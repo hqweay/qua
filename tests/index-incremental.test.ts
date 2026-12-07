@@ -251,10 +251,6 @@ test('日记命令连续物化新的一天：顶层段不撞车', async () => {
       ops.push(...r.ops)
       return r
     },
-    insertBlock: (block, parent, index) => {
-      const r = lib.kb.tx((tx) => tx.insert(block, parent, index))
-      ops.push(...r.ops)
-    },
   } as unknown as PageDeps
   const { ensureJournal } = journalCommands(deps)
   for (const date of ['2026-12-08', '2026-12-09']) ensureJournal(date)

@@ -1,7 +1,7 @@
 /**
  * 日记命令：翻日与「回今日」。
  */
-import { FEED_INITIAL, isJournal, journalDate, journalId, mkJournalBlock, shiftISO, todayISO, type Block, type SecLayout, type ShellCol } from '../../core/index.ts'
+import { FEED_INITIAL, insertJournalDay, isJournal, journalDate, journalId, shiftISO, todayISO, type Block, type SecLayout, type ShellCol } from '../../core/index.ts'
 import type { App } from '../../core/infra/ports.ts'
 import { rootsFor, rootsForMany } from './roots.ts'
 import type { PageDeps } from './types.ts'
@@ -44,10 +44,10 @@ export function journalCommands(d: PageDeps): Pick<App, 'journalToday' | 'journa
       return id
     }
     /**
-     * 追加到顶层末尾：插到最前会让装载时归一化出的 ord 不落库，
-     * 库里的「后继」仍是旧首根 ⇒ 新的一天反复拿到同一个顶层段，派生路径撞车。
+     * 落点由 `insertJournalDay` 一处决定：追加到顶层末尾，避免库里的 ord 链
+     * 与内存序分叉后让新的一天反复拿到同一个顶层段。
      */
-    d.insertBlock(mkJournalBlock(date), null, d.kb.roots().length)
+    d.run((tx) => insertJournalDay(tx, d.kb.roots(), date))
     return id
   }
 
