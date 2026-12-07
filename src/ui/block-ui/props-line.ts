@@ -391,3 +391,27 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps, pendingText
   })
   return pair
 }
+
+/**
+ * **块的「属性行怎么排」变了** —— 投影面的失效通道。
+ *
+ * 档位住在设备偏好里，写点（视图选项 / 行尾 `⋯`）会走 `refreshLayout`，那条路重画
+ * 的是**编辑器**；卡片读态不是编辑器（它是一份投影），没人告诉它重画 ⇒ 改了档卡片
+ * 还按旧档画（摘要 vs 一栏一行，进编辑那一下高度跳一行）。写到 pref 的那一处发一条，
+ * 读面自己决定重画哪一张。
+ *
+ * `blockId === null` ⇒ 默认档变了，所有块都受影响。
+ */
+type PropsLineModeListener = (blockId: string | null) => void
+const modeListeners = new Set<PropsLineModeListener>()
+
+export function onPropsLineModeChange(fn: PropsLineModeListener): () => void {
+  modeListeners.add(fn)
+  return () => {
+    modeListeners.delete(fn)
+  }
+}
+
+export function notifyPropsLineModeChange(blockId: string | null): void {
+  for (const fn of [...modeListeners]) fn(blockId)
+}

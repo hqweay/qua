@@ -190,6 +190,13 @@ export interface SurfaceEditorDeps {
    * 编辑态当同一个视图，退出编辑后读态按同一张表画。
    */
   onClose: (blockId: string, fold?: RowFoldSnapshot) => void
+  /**
+   * **这一面此刻的显示白名单**（视图的 `displayProps`）。子树编辑（卡片）与读态投影
+   * 吃同一份：读卡按白名单画块下属性行（可能含引擎的创建/修改时间，也可能是一栏
+   * 待填），编辑态拿不到就只能退回「声明/自有」那一份——属性行会换内容甚至整行消失，
+   * 卡片高度跟着跳。单格编辑（`edit`）不吃它：格子外已经有那一行。
+   */
+  displayProps?: () => readonly string[] | undefined
 }
 
 export class SurfaceEditor {
@@ -386,12 +393,15 @@ export class SurfaceEditor {
     if (!root) return
     const host = document.createElement('div')
     host.className = 'inline-editor'
+    // 属性行的**行集**与读态同一份：白名单在编辑一开始取一次（改视图配置会重画这一面）
+    const displayProps = this.deps.displayProps?.()
     const island = new EditableBlock({
       host,
       store: this.deps.store,
       write: this.deps.write,
       // 这一格装的是「这一块的树」：子块照画（与 `edit` 的唯一实质差别）
       initialRoots: [root],
+      ...(displayProps !== undefined ? { displayProps } : {}),
       // 读态的折态原样带进来（同一张卡的两个态是同一个视图）
       ...(fold?.bodyFolded !== undefined ? { initialBodyFolded: fold.bodyFolded } : {}),
       ...(fold?.folded !== undefined ? { initialFolded: fold.folded } : {}),

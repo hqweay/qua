@@ -3185,7 +3185,7 @@ const automationTargetDeps = (automationId: string) => ({
   query: (when: QueryNode) => kb.query({ where: when }, { excludeIds: [automationId] }).map((h) => h.blockId),
 })
 
-const { viewEvents, wireViewEditor, rowBodyMounts } = createEditorEvents({
+const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = createEditorEvents({
   getRegistry: () => registry,
   uiCtx,
   isMac,
@@ -4442,6 +4442,8 @@ const {
     wireViewEditor(editor, change, via, inlineViewBodies, owner, bodies),
   // 面级身体的编辑器无关挂载（卡片读态与岛共用实例；语言菜单按面绑 via）
   rowBodyMounts,
+  // 读态卡的块下属性行：与编辑器同一份渲染器（密度/「怎么排」/白名单一份）
+  propsLine: viewPropsLine,
   getWs: () => ws,
   getEd: () => ed,
   setEd: (next) => {

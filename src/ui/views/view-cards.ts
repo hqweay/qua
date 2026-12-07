@@ -52,7 +52,7 @@ import {
 } from '../../core/index.ts'
 import type { RowFoldSnapshot, SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { renderBlockRows } from '../block-ui/block-rows.ts'
-import { fieldRowText, renderPropsLine } from '../block-ui/props-line.ts'
+import { fieldRowText, onPropsLineModeChange } from '../block-ui/props-line.ts'
 import { rowActFrom, type RowAct } from '../../view/editor/row-acts.ts'
 import { bindDropTarget, clearDragBlock, dropZone, isRefDrag, setDragBlock, zoneHint } from '../../view/dnd.ts'
 import { assetRefView, markAssetMissing, onAssetsChange } from '../../view/asset-views.ts'
@@ -69,6 +69,12 @@ export interface ViewCardsDeps {
   cell: SurfaceEditor
   /** 一行正文的**投影**（与正文同一条路：run/marks/引用/行内图） */
   project: (block: Block, into: HTMLElement) => void
+  /**
+   * **块下属性行**：与编辑器/岛**同一个渲染器**（装配层注入）。
+   * 密度、「怎么排」入口、显示白名单都在那一份里——这里再配一遍就会漂：
+   * 读卡摘要、编辑态一栏一行，进编辑卡片高度跳一行。
+   */
+  propsLine: (block: Block, data: BelowFields, into: HTMLElement) => void
   /** 图片块的身体（装配层给画法：查地址、画 `<img>`／缺字节的占位） */
   assetBody: (block: Block, into: HTMLElement) => void
   /** 读门面：块下属性行要整片森林（`belowFieldsFor` 一次算一批） */
@@ -176,6 +182,8 @@ export class ViewCards {
    * 占位。只重画引用了这个 hash 的卡（与装配层那份判据同形）。
    */
   private readonly offAsset: () => void
+  /** 「属性行怎么排」变了：投影面不是编辑器，靠这一条重画受影响的卡 */
+  private readonly offMode: () => void
   /**
    * **每张卡「只收身体」的那张表**（`Doc.bodyFolded` 的快照）：读态与编辑态是同一张卡
    * 的两个面，编辑里折起的图片身体退出后读态也要按它画。键＝卡的根块 id。
@@ -201,6 +209,16 @@ export class ViewCards {
     this.kbFind = (id) => deps.store.find(id)
     this.root = document.createElement('section')
     this.root.className = 'vcards'
+    this.offMode = onPropsLineModeChange((blockId) => {
+      if (!this.root.isConnected) return
+      if (blockId === null) {
+        this.render()
+        return
+      }
+      // 正在写的那张不动（岛里的那一行随下一次收尾重画）；其余按新档重画这一张
+      if (this.deps.cell.editingId === blockId) return
+      if (this.root.querySelector(`.vcard[data-block-id="${blockId}"]`)) this.repaintCard(blockId)
+    })
     this.offAsset = onAssetsChange((hashes) => {
       const ids = this.deps
         .records()
@@ -212,6 +230,7 @@ export class ViewCards {
 
   dispose(): void {
     this.offAsset()
+    this.offMode()
   }
 
   /** 一次整片画的形状签名：卡面（preset/封面）＋ 布局 ＋ 每张卡在哪一列（**不含显示排序**） */
@@ -1359,13 +1378,9 @@ export class ViewCards {
     return card
   }
 
-  /** 块下属性行的值投影（与正文那一行同一份：`renderPropsLine`） */
+  /** 块下属性行：**同一个渲染器 ＋ 同一份输入**（密度/「怎么排」/白名单都在装配层） */
   private renderProps(b: Block, data: BelowFields, into: HTMLElement): void {
-    renderPropsLine(b.id, data, into, {
-      inspect: (id, propId) => this.deps.inspect(id, propId),
-      refLabel: (id) => this.deps.refLabel(id),
-      openUrl: (u) => this.deps.openUrl(u),
-    })
+    this.deps.propsLine(b, data, into)
   }
 
   /**

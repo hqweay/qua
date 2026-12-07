@@ -22006,6 +22006,25 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
    */
   const editedId = await page.evaluate(() => document.querySelector('.vcard[data-block-id]')?.dataset.blockId ?? '')
   assert(editedId !== '', '前置：应有一张卡')
+  /**
+   * **两个态是同一份属性行**：视图的显示白名单（这里放引擎的创建/修改时间）
+   * 读态画了，编辑态也必须画——编辑态拿不到白名单就会退回「声明/自有」那一份，
+   * 行集被换掉（甚至整行消失），卡片高度在进编辑那一下跳。
+   */
+  await page.evaluate(
+    (id) => window.__qua.invoke('core.view/set-display', {
+      owner: { kind: 'block', blockId: id },
+      viewId: window.__qua.__editor.store.find(id)?.props?._views?.find((v) => v.kind === 'cards')?.id ?? '',
+      props: ['created', 'modified'],
+    }),
+    qid,
+  )
+  await page.waitForTimeout(400)
+  const footerRead = await page.evaluate(
+    (id) => document.querySelector(`.vcard[data-block-id="${id}"] .blk-props-line`)?.textContent ?? '',
+    editedId,
+  )
+  assert(footerRead.includes('创建于'), `读卡的属性行应画白名单里的引擎行：${JSON.stringify(footerRead)}`)
   const titleBox = await page.locator(`.vcard[data-block-id="${editedId}"] .block-rows > .blk[data-block-id="${editedId}"] .tx`).first().boundingBox()
   assert(titleBox, '前置：卡片标题要有可点的盒子')
   await page.mouse.click(titleBox.x + 6, titleBox.y + titleBox.height / 2)
@@ -22021,6 +22040,14 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   assert(inCard.editorInside, `编辑器要装在卡片里，而不是浮层上：${JSON.stringify(inCard)}`)
   assert(inCard.activeInCard, `焦点要落在卡片里的编辑器上：${JSON.stringify(inCard)}`)
   assert(!inCard.floating, `卡片不该复用表格那台浮层编辑器：${JSON.stringify(inCard)}`)
+  const footerEdit = await page.evaluate(
+    (id) => document.querySelector(`.vcard[data-block-id="${id}"] .blk-props-line`)?.textContent ?? '',
+    editedId,
+  )
+  assert(
+    footerEdit.includes('创建于'),
+    `进编辑后属性行应与投影同一份（白名单不能丢）：${JSON.stringify({ footerRead, footerEdit })}`,
+  )
   // 编辑中再点一下：只是放光标，不跳转、不聚焦到那一块（卡片那一层不能抢走）
   const activeBeforeSecond = await page.evaluate(() => window.__qua.snapshot().activeId)
   await page.mouse.click(titleBox.x + 20, titleBox.y + 10)
@@ -22067,6 +22094,29 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
     editedId,
   )
   assert(reverted.includes('结束仍留下'), `Esc 是结束编辑，不是回滚：${JSON.stringify(reverted)}`)
+
+  /**
+   * **档位变了，读态卡要跟着换档**：档位住在设备偏好里，写点只重画编辑器；卡片读态
+   * 是一份投影，靠一条失效信号重画（否则读卡停在摘要、进编辑是一栏一行，高度跳一行）。
+   */
+  await page.evaluate(
+    (id) => document.querySelector(`.vcard[data-block-id="${id}"] .blk-props-line .blk-prop-mode`)?.click(),
+    editedId,
+  )
+  await page.waitForFunction(() => document.querySelectorAll('.layer .layer-item').length > 0, null, { timeout: 4000 })
+  await page.evaluate(() => {
+    const item = [...document.querySelectorAll('.layer-item')].find((el) => el.textContent?.includes('一栏一行'))
+    item?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(400)
+  const density = await page.evaluate(
+    (id) => ({
+      read: document.querySelector(`.vcard[data-block-id="${id}"] .blk-props-line`)?.dataset.propsDensity ?? '',
+      editing: Boolean(document.querySelector(`.vcard[data-block-id="${id}"] .inline-editor`)),
+    }),
+    editedId,
+  )
+  assert(density.read === 'list', `改档后读态卡要按新档重画：${JSON.stringify(density)}`)
 
   // 选一个分组列 ⇒ 列（看板）。改的是**同一张视图**的分组键，不是新建一种看法
   await page.evaluate(

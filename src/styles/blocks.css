@@ -2576,12 +2576,13 @@
   justify-content: flex-end;
 }
 /*
-  **这一块怎么排**（`⋯`，三态菜单的入口）：悬停/聚焦才显形。
+   **这一块怎么排**（`⋯`，三态菜单的入口）：悬停/聚焦才显形。
 
   ⚠️ 它**不能占行**：估高按「行数 × 行高」算，多出来的任何一行都会让实际高度
-     大于占位，滚动条只在滚到底部时露馅。所以两种档各有各的摆法：
-       · `summary`：行内贴尾（`margin-inline-start: auto`）——这一行恒 1 行，挤在里面不改高度；
-       · `list`：绝对定位在最末一行右侧（不参与 flex 布局，也就不加行）。
+     大于占位，滚动条只在滚到底部时露馅。
+  ⚠️ 它也**不能占宽**：行宽是内容推的（看板列按卡片 min-content 变宽），在流里
+     多一枚按钮会让「进编辑」把整列撑宽一档。它住的那一槽已经由行尾的
+     `padding-inline-end: var(--props-mode-slot)` 留好，两档都绝对定位进去。
 */
 .blk-props-line .blk-prop-mode {
   appearance: none;
@@ -2596,7 +2597,12 @@
   flex: 0 0 auto;
 }
 .blk-props-line[data-props-density='summary'] .blk-prop-mode {
-  margin-inline-start: auto;
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: 0;
+  width: var(--props-mode-slot);
+  padding: 0;
+  text-align: center;
 }
 .blk-props-line[data-props-density='list'] .blk-prop-mode {
   position: absolute;

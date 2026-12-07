@@ -66,6 +66,7 @@ import {
   refDomainNames,
   todayISO,
   type Block,
+  type BelowFields,
   type ClickMods,
   type FieldRow,
   type DerivedLens,
@@ -155,6 +156,11 @@ export type PanelsDeps = {
     defBody: (block: Block, into: HTMLElement) => { root: HTMLElement; dispose(): void }
     codeLangMenu: (via: string) => (blockId: string, anchor: DOMRect, trigger: HTMLElement) => void
   }
+  /**
+   * **块下属性行的渲染器**（`editor-events` 那一份工厂的出口）：编辑器与读态卡片共用。
+   * 两个调用点各配一遍就会在密度/入口/白名单上各漂各的（进编辑卡片高度跳一行）。
+   */
+  propsLine: (block: Block, data: BelowFields, into: HTMLElement) => void
   /**
    * **「指向某块的露面」被点**（行内引用 / 行尾标签 chip 共用同一条口径）。
    * 由装配层注入，本层不认识「去哪」的语义；`el` 只是浮层锚点，可省。
@@ -1795,6 +1801,8 @@ export function setupPanels(deps: PanelsDeps) {
        */
       wire: (editor, change) =>
         deps.wireEditor(editor, change, 'query', false, opts?.source?.() ?? edOfMount(hostId)),
+      // 读态卡的块下属性行：与编辑器同一个渲染器（密度/「怎么排」/白名单一份）
+      propsLine: deps.propsLine,
       toast: (text, kind) => app.toast(text, kind),
       invoke: (name, args) => void deps.getRegistry().invoke(name, args, 'queryview'),
       openSelectionMenu: (ids, anchor, trigger) => openViewSelectionMenu(ids, anchor, trigger),

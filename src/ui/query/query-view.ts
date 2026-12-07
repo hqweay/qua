@@ -84,6 +84,7 @@ import {
   structureGroupsOf,
   type StructureGroup,
   type Block,
+  type BelowFields,
   type ClickMods,
   type FoldState,
   type OpenAction,
@@ -254,6 +255,11 @@ export interface ViewHostDeps {
   onFocus: (editor: BlockEditor) => void
   /** 接上与正文同一套事件（引用跳转、右键菜单、`#` 补全）；第三参递面级身体覆写 */
   wire: (editor: BlockEditor, change: (kind: string) => void, bodies?: RowBodyOverrides) => void
+  /**
+   * **读态卡的块下属性行**：装配层给的**同一个**渲染器（编辑器用的那一份）——
+   * 密度、「怎么排」入口、显示白名单都在那一层，视图这边不许再配一遍。
+   */
+  propsLine: (block: Block, data: BelowFields, into: HTMLElement) => void
   /** 提示（刷新失败、丢了几条、配置坏了） */
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
   /** 命令面（切视图、排序、增删行、写一格的属性都走它：撤销/落盘只有一条路） */
@@ -884,6 +890,8 @@ export class ViewHost {
       refClick: (hit, el, mods) => deps.refClick(hit, el, mods),
       ...(deps.onAtomClick ? { onAtomClick: deps.onAtomClick } : {}),
       area: this.els.root,
+      // 卡片里的子树编辑与读卡吃同一份显示白名单（属性行不能换一份行集：高度会跳）
+      displayProps: () => this.view?.displayProps,
       // 编辑结束：让正在画那一格的渲染器把投影放回去（只有它在场时才做）
       onClose: (blockId, fold) => {
         this.table?.afterEdit(blockId)
@@ -2455,6 +2463,7 @@ export class ViewHost {
           store: this.deps.store,
           project: (b, into) => this.deps.project(b, into),
           assetBody: (b, into) => this.deps.assetBody(b, into),
+          propsLine: this.deps.propsLine,
           records: () => this.records(),
           view: () => this.view ?? view,
           // 读态的身体＝岛的同一批面级实例（收养不重建）；代码壳是这一面养的只读份

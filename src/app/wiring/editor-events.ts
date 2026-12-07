@@ -124,6 +124,30 @@ const RUN_PICK_ROWS = 50
 export function createEditorEvents(deps: EditorEventsDeps) {
   const { getRegistry, layers, blocks, run, getPanels, getApp, focusSourceInMain, kb, kbGet, assets, clipboard, showMenu, triggerState, openPropsLineMenu, propsLineModeOf, managePendingOpenOf, toggleManagePending, refLabelOf, repaintBlock, viewMenus, getPopovers, refPeek, prefs, setEd, openTrigger, refreshSelectionBar, triggers, isFocusRoot, uiCtx, isMac, resolveAutomationTargets, loadAutomationTargetsBlocks } = deps
 
+  /**
+   * **块下属性行的唯一渲染器**：编辑器（正文／编辑岛）与读态卡片共用这一份。
+   *
+   * 两个调用点各配一遍时，输入会各漂各的：密度（摘要/一栏一行）、「怎么排」入口、
+   * 显示白名单任一处不齐，进编辑那一下属性行就换内容/换形状（实测：读卡摘要、
+   * 编辑态一栏一行 ⇒ 卡片高度跳一行）。渲染器一份，输入由装配层给同一份。
+   *
+   * 改档写的是设备偏好：写点会发一条失效信号（见 `props-line.ts`），读态卡按
+   * 那一张重画——所以读态也带 `⋯`，点了当场跟变。
+   */
+  const propsLineRenderer = (block: Block, data: BelowFields, into: HTMLElement): void => {
+    const mode = propsLineModeOf(block.id)
+    renderPropsLine(block.id, data, into, {
+      inspect: (id, propId) => getApp().openPropertiesDrawer(id, propId),
+      refLabel: refLabelOf,
+      openUrl: (url) => {
+        assets.openExternalUrl(url)
+      },
+      density: mode.effective,
+      onSetMode: (id, next) => getApp().setPropsLineMode(id, next),
+      onMenu: (id, anchor) => openPropsLineMenu(id, anchor),
+    })
+  }
+
   /* ---- 编辑器无关的身体挂载（升到面级：静态面与各编辑岛共用同一批实例） ---- */
 
   /**
@@ -873,19 +897,7 @@ function viewEvents(
      * 两者合成**这一块此刻的排布**，与虚拟化的估高（`propsRows`）吃同一份判据。
      * 点一项 ⇒ 打开属性面板并聚焦那一栏；点 `+N` ⇒ 就地展开；写入仍走同一条命令。
      */
-    propsLine: (block: Block, data, into: HTMLElement) => {
-      const mode = propsLineModeOf(block.id)
-      renderPropsLine(block.id, data, into, {
-        inspect: (id, propId) => getApp().openPropertiesDrawer(id, propId),
-        refLabel: refLabelOf,
-        openUrl: (url) => {
-          assets.openExternalUrl(url)
-        },
-        density: mode.effective,
-        onSetMode: (id, next) => getApp().setPropsLineMode(id, next),
-        onMenu: (id, anchor) => openPropsLineMenu(id, anchor),
-      })
-    },
+    propsLine: propsLineRenderer,
     /**
      * **块下属性区画几行**（虚拟化估高用）：与上面那次渲染同一个判据
      * （`belowFieldsRows`），所以「可见区」与「占位」不会各算一遍而漂。
@@ -1223,6 +1235,8 @@ function wireViewEditor(
   return {
     viewEvents,
     wireViewEditor,
+    /** 读态面（卡片）画块下属性行用：与编辑器同一份渲染器/同一份输入 */
+    propsLine: propsLineRenderer,
     rowBodyMounts: {
       automationBody: mountAutomationBody,
       defBody: mountDefBody,

@@ -7,6 +7,7 @@ import type { ThemeMode } from '../../core/infra/workspace.ts'
 import type { PropsLineDensity } from '../../core/props/props.ts'
 import type { App } from '../../core/infra/ports.ts'
 import type { ViewDeps } from './types.ts'
+import { notifyPropsLineModeChange } from '../../ui/block-ui/props-line.ts'
 
 export function viewCommands(
   d: ViewDeps,
@@ -104,6 +105,8 @@ export function viewCommands(
       d.prefs().propsDensity = m
       d.scheduleDeviceSave()
       d.refreshLayout()
+      // 投影面（卡片读态）不是编辑器：单独发一条失效，别让它们停在旧档
+      notifyPropsLineModeChange(null)
       d.scheduleBadge()
     },
 
@@ -126,6 +129,8 @@ export function viewCommands(
       d.prefs().propsLineMode = next
       d.scheduleDeviceSave()
       d.refreshLayout()
+      // 同上：这一块在所有投影面上的属性行都换了档
+      notifyPropsLineModeChange(blockId)
       d.scheduleBadge()
     },
 
