@@ -53,6 +53,7 @@ import {
 import type { RowFoldSnapshot, SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { renderBlockRows } from '../block-ui/block-rows.ts'
 import { fieldRowText, onPropsLineModeChange } from '../block-ui/props-line.ts'
+import { makeTagsEl } from '../../view/editor/block-dom.ts'
 import { rowActFrom, type RowAct } from '../../view/editor/row-acts.ts'
 import { bindDropTarget, clearDragBlock, dropZone, isRefDrag, setDragBlock, zoneHint } from '../../view/dnd.ts'
 import { assetRefView, markAssetMissing, onAssetsChange } from '../../view/asset-views.ts'
@@ -1172,6 +1173,32 @@ export class ViewCards {
     card.dataset.blockId = r.block.id
 
     /**
+     * **卡片的分类在卡头**：块标签是这一块的身份，不是正文行的一截——行尾那一格
+     * （`.blk-tags`）在窄卡里会占掉整行宽度，把每一行都压窄（实测：232 宽的卡，
+     * 标签＋两侧 gap 吃掉 59px）。卡头只在根块有标签时出现；它住在身体**外面**，
+     * 进编辑（岛替换身体）时不会跟着消失。
+     */
+    const headTags = makeTagsEl(r.block, this.kbFind)
+    if (headTags) {
+      const head = document.createElement('div')
+      head.className = 'vcard-tags'
+      head.appendChild(headTags)
+      /**
+       * 卡头的 chip 不在身体里，走不到行内那台「点击路由」——`data-ref-to` 的导航
+       * 在这里自己接（字段入口的 `data-tag-fields-for` 由 document 的 capture 先认走）。
+       */
+      head.addEventListener('click', (e) => {
+        const ref = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-ref-to]')
+        const id = ref?.dataset.refTo ?? ''
+        if (id === '') return
+        e.preventDefault()
+        e.stopPropagation()
+        this.deps.openBlock(id, openActionOf(e))
+      })
+      card.appendChild(head)
+    }
+
+    /**
      * **卡片的身体就是这一块**：行、身体、子块、块下属性行，全由正文那一份行渲染器画
      * （`renderBlockRows`）——读态与编辑态因此是**同一份行**，点下去字不挪位。
      * 身体回调与岛吃同一份面级缓存：进编辑＝收养，退编辑＝搬回来。
@@ -1370,7 +1397,7 @@ export class ViewCards {
       const target = e.target as HTMLElement | null
       // 属性行 / 拖拽手柄不触发「打开这一块」；行内的**普通**点击是编辑（body 已吞），
       // 但带修饰键的行内点击是「打开」（⇧ 右槽／⌘ 新页签）——不能被 `.blk` 挡掉
-      if (target?.closest('.blk-props-line, .vcard-grip, .vcard-sel')) return
+      if (target?.closest('.blk-props-line, .vcard-grip, .vcard-sel, .vcard-tags')) return
       const mod = e.shiftKey || e.altKey || e.metaKey || e.ctrlKey
       if (!mod && target?.closest('.blk')) return
       this.deps.openBlock(r.block.id, openActionOf(e))

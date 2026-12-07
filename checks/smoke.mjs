@@ -21932,22 +21932,49 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   assert(gallery.layout === 'grid', `卡片默认排成网格（画廊）：${JSON.stringify(gallery)}`)
   assert(gallery.cards > 0, `画廊要画出卡：${JSON.stringify(gallery)}`)
   assert(gallery.rows >= gallery.cards, `每张卡里要有这一块的行：${JSON.stringify(gallery)}`)
-  // 卡片标签 chip 与正文行同一口径：声明了字段的标签带三角，没声明的不硬造（回归：以前卡片 chip 全是裸的）
+  /**
+   * **分类在卡头，不在行尾**：行尾的标签槽是「整行高度的一列」，窄卡里会压窄每一行
+   * （实测 232 宽的卡被吃掉 59px）。卡头住在身体外面（进编辑不消失），根行的槽收起。
+   * 同时保留标签 chip 与正文行同一口径：声明了字段的标签带三角，没声明的不硬造。
+   */
   const cardChips = await page.evaluate(() => {
-    const out = []
-    document.querySelectorAll('.vcard .blk-tags .tag-chip').forEach((chip) => {
-      const caret = chip.querySelector('.tag-chip-caret')
-      out.push({ caret: !!caret, host: caret?.dataset.tagFieldsFor ?? '', tag: caret?.dataset.tagFieldsTag ?? '' })
-    })
-    return out
+    const header = document.querySelector('.vcard .vcard-tags')
+    const rootTags = document.querySelector('.vcard .vcard-body .blk[data-depth="0"] > .blk-tags')
+    const chips = [...(header?.querySelectorAll('.tag-chip') ?? [])]
+    return {
+      header: Boolean(header),
+      chips: chips.map((chip) => {
+        const caret = chip.querySelector('.tag-chip-caret')
+        return { caret: !!caret, host: caret?.dataset.tagFieldsFor ?? '', tag: caret?.dataset.tagFieldsTag ?? '' }
+      }),
+      rowTagsHidden: rootTags ? getComputedStyle(rootTags).display === 'none' : false,
+    }
   })
-  if (cardChips.length > 0) {
-    assert(cardChips.some((c) => c.caret), `带字段的标签在卡片上也该出三角：${JSON.stringify(cardChips)}`)
-    assert(
-      cardChips.every((c) => !c.caret || (c.host && c.tag)),
-      `卡片三角要带宿主/标签两格才能分派字段卡：${JSON.stringify(cardChips)}`,
-    )
-  }
+  assert(cardChips.header && cardChips.chips.length > 0, `有标签的卡要把分类画在卡头：${JSON.stringify(cardChips)}`)
+  assert(cardChips.rowTagsHidden, `根行的标签槽要收起（别在行尾占一列）：${JSON.stringify(cardChips)}`)
+  assert(cardChips.chips.some((c) => c.caret), `带字段的标签在卡片上也该出三角：${JSON.stringify(cardChips)}`)
+  assert(
+    cardChips.chips.every((c) => !c.caret || (c.host && c.tag)),
+    `卡片三角要带宿主/标签两格才能分派字段卡：${JSON.stringify(cardChips)}`,
+  )
+
+  /**
+   * 卡头的 chip 不在身体里，走不到行内那条点击路由；`data-ref-to` 的导航要在卡头自己接上。
+   * 回归：漏接时点标签名会把**这一屏的查询块**打开（而不是标签）。
+   */
+  const chipNav = await page.evaluate(() => {
+    const chip = document.querySelector('.vcard .vcard-tags .tag-chip')
+    const r = chip?.getBoundingClientRect()
+    return chip?.dataset.refTo && r ? { id: chip.dataset.refTo, x: r.x + r.width * 0.7, y: r.y + r.height / 2 } : null
+  })
+  assert(chipNav, '前置：卡头 chip 应带 data-ref-to')
+  await page.mouse.click(chipNav.x, chipNav.y)
+  await page.waitForTimeout(250)
+  const nav = await page.evaluate(() => window.__qua.snapshot().activeId)
+  assert(nav === chipNav.id, `卡头点标签名应导航到标签：${JSON.stringify({ want: chipNav.id, got: nav })}`)
+  // 导航换了中心那一屏：回到查询视图，后面的卡片断言继续在它上面跑
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), qid)
+  await page.waitForTimeout(500)
   // 文字卡也要有「一张卡」的体积（不是塌成一条）
   const cardBox = await page.locator('.vcard').first().boundingBox()
   assert(cardBox && cardBox.height >= 70, `文本卡也要有卡片体积：${JSON.stringify(cardBox)}`)
