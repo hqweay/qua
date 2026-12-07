@@ -42,6 +42,7 @@ import type { QueryNode } from '../../core/query/query.ts'
 import type { ViewRecord } from '../../core/views/records.ts'
 import type { SortKey } from '../../core/query/query.ts'
 import { t } from '../../core/infra/msg.ts'
+import { withCoverage } from '../../core/index.ts'
 
 /** 结构分组在分组下拉里的 UI-only 哨兵（落盘的是 `groupByStructure:true`，不是这个值） */
 export const STRUCTURE_GROUP = '\u0000structure'
@@ -319,7 +320,7 @@ export class ViewAxesPanel {
           const disabled = cards && c.multi
           return {
             value: c.key,
-            label: `${c.label}${multi}（${c.count}／${c.total}）`,
+            label: withCoverage(`${c.label}${multi}`, c.count, c.total),
             ...(disabled ? { disabled: true, data: { multi: '1' } } : {}),
           }
         }),

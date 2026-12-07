@@ -31,6 +31,7 @@ import {
   ENGINE_CREATED,
   ENGINE_MODIFIED,
   todayISO,
+  withCoverage,
   type Block,
   type DraftOp,
   type PropKind,
@@ -736,7 +737,7 @@ export class QueryTree {
     // 覆盖率标在选项上（与分组下拉同一格式）：只对这批结果有意义的栏才值得出现在前面
     const fieldOptions = fields.map((f) => ({
       value: f.id,
-      label: f.count !== undefined ? `${f.label}（${f.count}／${f.total}）` : f.label,
+      label: withCoverage(f.label, f.count, f.total),
       system: isQueryableSystemProp(f.id),
     }))
     if (row.field !== '' && !fields.some((f) => f.id === row.field)) {

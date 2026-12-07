@@ -39,10 +39,20 @@ export interface QueryFieldOption {
    * 仍是「块类型＝那个 id」这一事实）。
    */
   open?: true
-  /** 这批结果里多少块带着这一栏（只在给了覆盖率时出现；渲染端拼「（n／m）」标在选项上） */
+  /** 这批结果里多少块带着这一栏（只在给了覆盖率时出现；渲染端用 `withCoverage` 拼「（n／m）」标在选项上） */
   count?: number
   /** 覆盖率分母（与 `count` 成对出现） */
   total?: number
+}
+
+/**
+ * 选项标签加覆盖率尾注：`名字（n／m）`。
+ *
+ * 只有这一处拼这个形状：条件树、排序候选、分组下拉都读它。三个面各拼一遍时，
+ * 同一份覆盖率会出现两种写法，用户会以为它们数的不是同一件事。
+ */
+export function withCoverage(label: string, count?: number, total?: number): string {
+  return count !== undefined && total !== undefined ? `${label}（${count}／${total}）` : label
 }
 
 /**
