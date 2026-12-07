@@ -11,6 +11,7 @@ import { sectionInfo } from '../../view/info.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { renderQuickFilter } from '../chrome/quick-filter.ts'
 import { renderCalendarTime, type CalendarTimeValue } from './calendar-time.ts'
+import { pickOne } from '../chrome/pick-one.ts'
 import { paintSortRows } from './sort-rows.ts'
 import {
   EMPTY_QUICK_FILTER,
@@ -276,18 +277,14 @@ export class ViewAxesPanel {
     if (view === null) {
       if (source.kind !== 'query') return
       const body = this.section(t('ui.view.opt.group'), undefined, 'lucide:columns-3')
-      const select = document.createElement('select')
-      select.className = 'ui-input vopt-group'
-      for (const [value, label] of [
-        ['', 'ui.query.group.none'],
-        [PAGE_COLUMN, 'ui.query.group.pageKey'],
-      ] as const) {
-        const o = document.createElement('option')
-        o.value = value
-        o.textContent = t(label)
-        select.append(o)
-      }
-      select.value = pathsGrouped === true ? PAGE_COLUMN : ''
+      const select = pickOne({
+        className: 'ui-input vopt-group',
+        options: [
+          { value: '', label: t('ui.query.group.none') },
+          { value: PAGE_COLUMN, label: t('ui.query.group.pageKey') },
+        ],
+        value: pathsGrouped === true ? PAGE_COLUMN : '',
+      })
       select.onchange = () => {
         this.deps.write.group({ groupBy: select.value })
         this.refresh()
@@ -302,37 +299,29 @@ export class ViewAxesPanel {
       fields: this.deps.fields(),
       ...(this.deps.cardinalityOf ? { cardinalityOf: this.deps.cardinalityOf } : {}),
     })
-    const select = document.createElement('select')
-    select.className = 'ui-input vopt-group'
-    const none = document.createElement('option')
-    none.value = ''
-    none.textContent = t('ui.query.group.none')
-    select.append(none)
-    if (structureOk) {
-      const o = document.createElement('option')
-      o.value = STRUCTURE_GROUP
-      o.textContent = t('ui.query.group.structure')
-      select.append(o)
-    }
-    for (const c of choices) {
-      const o = document.createElement('option')
-      o.value = c.key
-      /**
-       * **多值键在卡片列里只列不选**：列的拖卡＝「写那格的值」，多值下没有唯一动作
-       * （加一个还是换一个？别的组里那张卡怎么办）。下拉里**留着一个禁用的候选**
-       * 而不是把它藏掉——藏掉时用户只知道「没有这个属性」，禁用的候选把理由说出来。
-       * 列表与表格没有拖卡写值，fan-out 展示无歧义 ⇒ 那里照常可选，只标一句多值。
-       */
-      const multi = c.multi ? (cards ? t('ui.query.group.multiCards') : t('ui.query.group.multi')) : ''
-      o.textContent = `${c.label}${multi}（${c.count}／${c.total}）`
-      if (cards && c.multi) {
-        o.disabled = true
-        o.dataset.multi = '1'
-      }
-      select.append(o)
-    }
-    select.value = groupsByStructure(view) ? STRUCTURE_GROUP : (view.groupBy ?? '')
-    if (![...select.options].some((o) => o.value === select.value)) select.value = ''
+    const select = pickOne({
+      className: 'ui-input vopt-group',
+      options: [
+        { value: '', label: t('ui.query.group.none') },
+        ...(structureOk ? [{ value: STRUCTURE_GROUP, label: t('ui.query.group.structure') }] : []),
+        ...choices.map((c) => {
+          /**
+           * **多值键在卡片列里只列不选**：列的拖卡＝「写那格的值」，多值下没有唯一动作
+           * （加一个还是换一个？别的组里那张卡怎么办）。下拉里**留着一个禁用的候选**
+           * 而不是把它藏掉——藏掉时用户只知道「没有这个属性」，禁用的候选把理由说出来。
+           * 列表与表格没有拖卡写值，fan-out 展示无歧义 ⇒ 那里照常可选，只标一句多值。
+           */
+          const multi = c.multi ? (cards ? t('ui.query.group.multiCards') : t('ui.query.group.multi')) : ''
+          const disabled = cards && c.multi
+          return {
+            value: c.key,
+            label: `${c.label}${multi}（${c.count}／${c.total}）`,
+            ...(disabled ? { disabled: true, data: { multi: '1' } } : {}),
+          }
+        }),
+      ],
+      value: groupsByStructure(view) ? STRUCTURE_GROUP : (view.groupBy ?? ''),
+    })
     select.onchange = () => {
       const picked = select.value
       const structure = picked === STRUCTURE_GROUP
@@ -414,20 +403,15 @@ export class ViewAxesPanel {
     // 只有网格有「每行几张」；分组列布局一行由列数决定，不显示一个不生效的旋钮
     if (cardLayoutOf(view) === 'grid') {
       const columns = view.cards?.columns
-      const select = document.createElement('select')
-      select.className = 'ui-input vopt-field'
-      select.setAttribute('aria-label', t('ui.view.opt.cardsPerRow'))
-      const auto = document.createElement('option')
-      auto.value = ''
-      auto.textContent = t('ui.view.opt.cardsAuto')
-      select.append(auto)
-      for (let n = 1; n <= 6; n += 1) {
-        const o = document.createElement('option')
-        o.value = String(n)
-        o.textContent = String(n)
-        select.append(o)
-      }
-      select.value = columns !== undefined ? String(columns) : ''
+      const select = pickOne({
+        className: 'ui-input vopt-field',
+        ariaLabel: t('ui.view.opt.cardsPerRow'),
+        options: [
+          { value: '', label: t('ui.view.opt.cardsAuto') },
+          ...Array.from({ length: 6 }, (_, i) => ({ value: String(i + 1), label: String(i + 1) })),
+        ],
+        value: columns !== undefined ? String(columns) : '',
+      })
       select.onchange = () => {
         this.deps.write.cards?.({ columns: select.value === '' ? null : Number(select.value) })
         this.refresh()
@@ -457,42 +441,32 @@ export class ViewAxesPanel {
     if (!coverOn) return
 
     const assets = this.deps.fields().filter((f) => f.kind === 'asset')
-    const pin = document.createElement('select')
-    pin.className = 'ui-input vopt-field'
-    pin.setAttribute('aria-label', t('ui.view.opt.coverField'))
-    const auto = document.createElement('option')
-    auto.value = ''
-    auto.textContent = t('ui.view.opt.coverAuto')
-    pin.append(auto)
-    for (const f of assets) {
-      const o = document.createElement('option')
-      o.value = f.id
-      o.textContent = f.label
-      pin.append(o)
-    }
-    pin.value = gallery?.coverProp ?? ''
-    if (![...pin.options].some((o) => o.value === pin.value)) pin.value = ''
+    const pin = pickOne({
+      className: 'ui-input vopt-field',
+      ariaLabel: t('ui.view.opt.coverField'),
+      options: [
+        { value: '', label: t('ui.view.opt.coverAuto') },
+        ...assets.map((f) => ({ value: f.id, label: f.label })),
+      ],
+      value: gallery?.coverProp ?? '',
+    })
     pin.onchange = () => {
       this.deps.write.cards?.({ coverProp: pin.value })
       this.refresh()
     }
     body.append(this.fieldRow('lucide:image', t('ui.view.opt.coverField'), pin))
 
-    const ratio = document.createElement('select')
-    ratio.className = 'ui-input vopt-field'
-    ratio.setAttribute('aria-label', t('ui.view.opt.coverRatio'))
-    for (const [value, label] of [
-      ['16:9', 'ui.view.opt.ratioWide'],
-      ['4:3', 'ui.view.opt.ratioFourThree'],
-      ['1:1', 'ui.view.opt.ratioSquare'],
-      ['native', 'ui.view.opt.ratioNative'],
-    ] as const) {
-      const o = document.createElement('option')
-      o.value = value
-      o.textContent = t(label)
-      ratio.append(o)
-    }
-    ratio.value = gallery?.coverRatio ?? '16:9'
+    const ratio = pickOne({
+      className: 'ui-input vopt-field',
+      ariaLabel: t('ui.view.opt.coverRatio'),
+      options: [
+        { value: '16:9', label: t('ui.view.opt.ratioWide') },
+        { value: '4:3', label: t('ui.view.opt.ratioFourThree') },
+        { value: '1:1', label: t('ui.view.opt.ratioSquare') },
+        { value: 'native', label: t('ui.view.opt.ratioNative') },
+      ],
+      value: gallery?.coverRatio ?? '16:9',
+    })
     ratio.onchange = () => {
       this.deps.write.cards?.({ coverRatio: ratio.value })
       this.refresh()
