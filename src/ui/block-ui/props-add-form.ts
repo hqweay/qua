@@ -12,6 +12,7 @@
  * ⚠️ **同名不是错**：输入已有同名同 kind 时，两个动作同时可见——
  *    复用（默认，误复用可无损改回）与新建同名属性（另一个 `propId`，各自有值）。
  */
+import { pickOne } from '../chrome/pick-one.ts'
 import type { Block, FieldRow, PropKind } from '../../core/index.ts'
 import {
   PROP_KINDS,
@@ -134,12 +135,6 @@ export function buildAddForm(
   form.className = opts.className
   form.addEventListener('submit', (e) => e.preventDefault())
 
-  const pick = document.createElement('select')
-  pick.className = 'prop-input props-pick'
-  const placeholder = document.createElement('option')
-  placeholder.value = ''
-  placeholder.textContent = opts.pick
-  pick.appendChild(placeholder)
   /**
    * **每个表单只按自己写的那个槽去重，两个槽互不占位。**
    *
@@ -181,16 +176,10 @@ export function buildAddForm(
     return declaring.some((tag) => ownIds.has(tag.id)) ? 0 : 1
   }
   const groupLabels = [t('ui.props.groupOwn'), t('ui.props.groupGlobal')]
-  const groups: HTMLOptGroupElement[] = groupLabels.map((label) => {
-    const g = document.createElement('optgroup')
-    g.label = label
-    return g
-  })
   const shownOf = (def: Block): string => labels.get(def.id) ?? (plainText(def.content).trim() || def.id)
   const otherExclusive = defs.filter((def) => groupOf(def) === 2)
 
-  for (const def of defs) {
-    if (groupOf(def) === 2) continue
+  const pickOptionOf = (def: Block) => {
     let mark = ''
     let disabled = false
     if (opts.slot === 'own') {
@@ -205,13 +194,22 @@ export function buildAddForm(
       mark = t('ui.props.declaredOn')
       disabled = true
     }
-    const o = document.createElement('option')
-    o.value = def.id
-    o.textContent = `${shownOf(def)} · ${defCatalogLabel(def)}${mark ? `（${mark}）` : ''}`
-    o.disabled = disabled
-    groups[groupOf(def)]!.appendChild(o)
+    return {
+      value: def.id,
+      label: `${shownOf(def)} · ${defCatalogLabel(def)}${mark ? `（${mark}）` : ''}`,
+      disabled,
+      group: groupLabels[groupOf(def)],
+    }
   }
-  for (const g of groups) if (g.childElementCount > 0) pick.appendChild(g)
+  const pick = pickOne({
+    className: 'prop-input props-pick',
+    placeholder: { value: '', label: opts.pick },
+    value: '',
+    options: [
+      ...defs.filter((def) => groupOf(def) === 0).map(pickOptionOf),
+      ...defs.filter((def) => groupOf(def) === 1).map(pickOptionOf),
+    ],
+  })
 
   const pickBtn = document.createElement('button')
   pickBtn.type = 'button'
@@ -242,14 +240,14 @@ export function buildAddForm(
     if (k === 'text')
       for (const f of ['url', 'email', 'phone'] as const) kindOptions.push({ value: `text:${f}`, kind: 'text', format: f })
   }
-  const kind = document.createElement('select')
-  kind.className = 'prop-input'
-  for (const opt of kindOptions) {
-    const o = document.createElement('option')
-    o.value = opt.value
-    o.textContent = opt.format ? t(`ui.props.format.${opt.format}`) : t(`ui.props.kind.${opt.kind}`)
-    kind.appendChild(o)
-  }
+  const kind = pickOne({
+    className: 'prop-input',
+    options: kindOptions.map((opt) => ({
+      value: opt.value,
+      label: opt.format ? t(`ui.props.format.${opt.format}`) : t(`ui.props.kind.${opt.kind}`),
+    })),
+    value: kindOptions[0]?.value ?? '',
+  })
 
   /** 下拉此刻选中的那条目录项（kind ＋ 可选格式） */
   const pickedOf = (): { kind: PropKind; format?: string } => {
