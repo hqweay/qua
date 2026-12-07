@@ -327,6 +327,8 @@ export class SurfaceEditor {
     if (!block) return
     const host = document.createElement('div')
     host.className = 'inline-editor'
+    // 单格：外壳格子已经给了行盒/字体，这一台只借正文那一行
+    host.dataset.inlineMode = 'cell'
     const island = new EditableBlock({
       host,
       store: this.deps.store,
@@ -393,6 +395,8 @@ export class SurfaceEditor {
     if (!root) return
     const host = document.createElement('div')
     host.className = 'inline-editor'
+    // 子树：这一格装的是一棵树，行就是投影行本身（不归零行盒/字体/块标）
+    host.dataset.inlineMode = 'subtree'
     // 属性行的**行集**与读态同一份：白名单在编辑一开始取一次（改视图配置会重画这一面）
     const displayProps = this.deps.displayProps?.()
     const island = new EditableBlock({
