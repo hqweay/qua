@@ -234,6 +234,18 @@ test('插块：前插（prev=null）与空父块下的首个子块都能落对',
   assertMatchesModel(lib, '同一批里父先子后')
 })
 
+test('顶层追加：兄弟 ord 陈旧重复时，连续追加仍拿到唯一的顶层段', async () => {
+  /** 老库存量形状：几个日记天的 ord 都是 Zz（装载归一化只在内存里改，没落库） */
+  const lib = library(['d1', 'd2', 'd3'].map((id) => mk(id, '', { ord: 'Zz' })))
+  for (const id of ['d4', 'd5']) {
+    const r = lib.kb.tx((tx) => tx.insert(mk(id, '新的一天'), null, lib.store.blocks.length))
+    await commit(lib, r.ops)
+  }
+  const top = allIndex(lib.db).filter((row) => depthOfPath(row.path) === 1)
+  assert.equal(new Set(top.map((row) => row.path)).size, top.length, '顶层段必须唯一')
+  assertMatchesFullRebuild(lib, '陈旧 ord 下追加顶层')
+})
+
 /* ------------------------------------------------------------ ③ 软删 / 恢复 */
 
 test('软删与恢复：hidden 按子树逐行重算（子树内部各自被删过的块保持 1）', async () => {

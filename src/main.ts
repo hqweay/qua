@@ -909,7 +909,7 @@ if (worksetBoot && libraryClient) {
       if (!hadToday) {
         // 删过就复活原块（同 id、同位置），不要新建第二个今天
         if (todayTomb) tx.restore(todayId)
-        else tx.insert(mkJournalBlock(todayISO()), null, 0)
+        else tx.insert(mkJournalBlock(todayISO()), null, blocks.blocks.length)
       }
       for (const day of days) {
         if (!hasLiveChildren(day)) tx.insert(mkBlock(''), day.id, 0)
@@ -943,7 +943,7 @@ if (worksetBoot && libraryClient) {
     const r = kb.tx((tx) => {
       if (!hadToday) {
         if (todayTomb) tx.restore(todayId)
-        else tx.insert(mkJournalBlock(todayISO()), null, 0)
+        else tx.insert(mkJournalBlock(todayISO()), null, blocks.blocks.length)
       }
       for (const day of feedDays(ws.blocks, FEED_INITIAL)) {
         if (!hasLiveChildren(day)) tx.insert(mkBlock(''), day.id, 0)

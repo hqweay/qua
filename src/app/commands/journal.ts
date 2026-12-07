@@ -43,7 +43,11 @@ export function journalCommands(d: PageDeps): Pick<App, 'journalToday' | 'journa
       d.run((tx) => tx.restore(id))
       return id
     }
-    d.insertBlock(mkJournalBlock(date), null, 0)
+    /**
+     * 追加到顶层末尾：插到最前会让装载时归一化出的 ord 不落库，
+     * 库里的「后继」仍是旧首根 ⇒ 新的一天反复拿到同一个顶层段，派生路径撞车。
+     */
+    d.insertBlock(mkJournalBlock(date), null, d.kb.roots().length)
     return id
   }
 
