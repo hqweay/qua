@@ -219,7 +219,7 @@ const INDEX_HTML = join(ROOT, 'index.html')
     id: 11,
     title: '不得有裸中文字符串字面量（文案一律走 msg.ts）',
     method: 'TypeScript AST 遍历 StringLiteral / 模板片段（注释不进 AST）；CSS 与 index.html 去注释后逐行扫',
-    scope: 'src/**/*.ts · src/**/*.css · electron/**/*.ts · index.html',
+    scope: `src/**/*.ts ＋ electron/**/*.ts（${codeFiles.length} 个文件）· src/**/*.css（${cssFiles.length} 个）· index.html`, 
     whitelist: `注释 · src/core/infra/msg.ts（字典本身）· src/core/fixtures/** ＋ src/core/infra/bootstrap.ts（假数据与首屏内容）· console.* 日志实参（本仓命中 ${whitelisted} 处，开发者日志不是用户文案）· checks/** + scripts/**（测试与脚本，不在扫描范围）`,
     hits: hits.length,
     detail: hits,
@@ -287,7 +287,7 @@ const ORDER = ['core', 'view', 'ui', 'app', 'host']
     id: 13,
     title: '层级依赖方向 core ← view ← ui ← app ← host（单向）；view 不得 import React',
     method: 'AST 遍历 import/export-from：目标层序高于来源层序＝违规；`react` 只允许出现在 ui/app 层',
-    scope: codeFiles.map(rel).join(' · '),
+    scope: `src/**/*.ts ＋ electron/**/*.ts（${codeFiles.length} 个文件的 import 图；${srcFiles.length} 个 src 文件逐条查方向）`,
     whitelist: `类型导入（\`import type\`，运行时被擦除；本仓 ${typeOnlyEdges.length} 条：${typeOnlyEdges.join('；') || '无'}）· 非相对路径按外部依赖处理（只查 react）`,
     hits: hits.length + reactInView.length,
     detail: [...hits, ...reactInView],
@@ -334,7 +334,7 @@ const ORDER = ['core', 'view', 'ui', 'app', 'host']
     id: 14,
     title: '原生模块白名单：只允许 better-sqlite3',
     method: '①package.json 的 dependencies 逐个探 binding.gyp / gypfile / *.node；②源码 import 的裸模块同上（electron 是壳本体，豁免）',
-    scope: 'package.json dependencies · src/**/*.ts · electron/**/*.ts 的裸 import',
+    scope: `package.json dependencies · src/**/*.ts ＋ electron/**/*.ts 的裸 import（${codeFiles.length} 个文件，${bareImports.size} 个不同模块）`,
     whitelist: 'better-sqlite3（白名单）· electron（壳本体，不是数据层原生模块）· devDependencies（esbuild/electron 等工具链，不在约束内）',
     hits: bad.length + badImports.length,
     detail: [...bad, ...badImports],
@@ -798,7 +798,7 @@ function commandDecls() {
     id: 'key',
     title: '不可逆项：localStorage 键名固定为 `qua.workspace`（换键＝静默丢数据）',
     method: '正则取 `src/core/infra/workspace.ts` 的 `STORAGE_KEY` 字面量，与钉死的值逐字比较',
-    scope: 'src/core/infra/workspace.ts',
+    scope: 'src/core/infra/workspace.ts 的 `STORAGE_KEY` 声明（1 处，逐字比对字面量）',
     whitelist: '无 —— 要换键必须先改这条断言并写迁移（不许悄悄改）',
     hits: got === FROZEN ? 0 : 1,
     detail: got === FROZEN ? [] : [`STORAGE_KEY = ${got} ≠ ${FROZEN}`],
@@ -1190,11 +1190,14 @@ function commandDecls() {
   // 构造参数」就变成「重写每个调用方」。
   const FORBIDDEN = /core\/(model\/store|kb\/memory|kb\/index)\.ts$/
   const hits = []
+  /** 真扫到的 app/ui 文件数（装配层分片另算）——scope 里报它，扫描面坏了才看得出来 */
+  let scanned = 0
   for (const f of codeFiles) {
     const r = rel(f)
     if (!(r.startsWith('src/app/') || r.startsWith('src/ui/'))) continue
     // 装配层的分片（wiring）与 main.ts 同一角色：store 实例只在这里创建并注入
     if (r.startsWith('src/app/wiring/')) continue
+    scanned++
     const { sf } = tsFile(f)
     for (const imp of importsOf(sf)) {
       if (FORBIDDEN.test(imp.spec)) hits.push(`${r}:${imp.line} import 了块存储：${imp.spec}`)
@@ -1204,7 +1207,7 @@ function commandDecls() {
     id: 23,
     title: 'app／ui 不得 import 块存储（BlockStore／MemoryKb）——数据只经注入的依赖面与读门面',
     method: `静态扫 src/app/**、src/ui/** 的 import，禁 core/model/store.ts、core/kb/memory.ts、core/kb/index.ts`,
-    scope: `src/app/** · src/ui/**`,
+    scope: `src/app/** ＋ src/ui/**（真扫 ${scanned} 个文件的 import；装配层分片不计）`,
     whitelist: 'src/view/**（编辑器就是 store 的持有者）· src/main.ts ＋ src/app/wiring/**（renderer 装配层：store 实例只在这里创建并注入）· core 内部自用',
     hits: hits.length,
     detail: hits,
@@ -1223,9 +1226,12 @@ function commandDecls() {
   // 全库派生（成环检查、日记流天数这类）由装配层算好再注入答案。
   const INJECTED_FOREST = /blocks\??\s*:\s*(?:\(\)\s*=>|Readonly<\(\) =>)/
   const hits = []
+  /** 真扫到的 app/ui 文件数——scope 里报它 */
+  let scanned = 0
   for (const f of codeFiles) {
     const r = rel(f)
     if (!(r.startsWith('src/app/') || r.startsWith('src/ui/'))) continue
+    scanned++
     const lines = readFileSync(f, 'utf8').split('\n')
     lines.forEach((line, i) => {
       if (INJECTED_FOREST.test(line)) hits.push(`${r}:${i + 1} 依赖接口注入了整片森林：${line.trim()}`)
@@ -1235,7 +1241,7 @@ function commandDecls() {
     id: 24,
     title: 'app／ui 的依赖接口不得注入「整片森林」——读走 KbClient 窄方法，全库派生由装配层算好注入',
     method: '静态扫 src/app/**、src/ui/** 的 `blocks: () =>` 形态（把森林当能力注入的口子）',
-    scope: `src/app/** · src/ui/**`,
+    scope: `src/app/** ＋ src/ui/**（真扫 ${scanned} 个文件）`,
     whitelist: 'src/main.ts（装配层是森林的持有者，它**收窄后**再注入）· src/view/**（编辑器持 store）',
     hits: hits.length,
     detail: hits,
@@ -1386,7 +1392,7 @@ function commandDecls() {
     id: '3+',
     title: '主题三档＝CSS 自定义属性 ＋ color-scheme 双轨（prefers-color-scheme ＋ data-theme），不做 JS 切类，首屏有兜底',
     method: '静态查 src/main.ts 是否有 prefers-color-scheme 的 matchMedia 监听、index.html 是否有 color-scheme 首屏兜底、JS 是否按主题切 class',
-    scope: 'src/main.ts · index.html · src/styles.css（light-dark() 取值）',
+    scope: `src/main.ts · index.html · src/styles.css（${checks.length} 项逐条查：自定义属性、color-scheme 双轨、首屏兜底）`,
     whitelist: '无',
     hits: bad.length,
     detail: bad.map((n) => `缺：${n}`),
@@ -1656,6 +1662,8 @@ function commandDecls() {
    *   · `core/props/props.ts` 的 `declareField` 里不再出现 `'page'` 这个列表值。
    */
   const hits = []
+  /** 真存在的锚点文件数——scope 里报它；文件被搬走时这个数会掉，断言才不会假装在跑 */
+  let probed = 0
   for (const [file, needle] of [
     ['src/ui/block-ui/properties.ts', 'ui.props.pageFieldsTitle'],
     ['src/core/props/props.ts', 'page'],
@@ -1665,6 +1673,7 @@ function commandDecls() {
       hits.push(`${file} 不存在（本条断言的锚点丢了）`)
       continue
     }
+    probed++
     const { sf, src } = tsFile(f)
     const at = src.indexOf(needle)
     if (at < 0) continue
@@ -1685,7 +1694,7 @@ function commandDecls() {
     id: 35,
     title: '页的「字段声明」入口不存在（能写没人读的值不许留着）',
     method: '文本查 `ui/properties.ts` 的页版标题、`core/props/props.ts` 的 `declareField` 里是否还有 page 分支',
-    scope: 'src/ui/block-ui/properties.ts · src/core/props/props.ts',
+    scope: `src/ui/block-ui/properties.ts ＋ src/core/props/props.ts（锚点文件真存在 ${probed}／2）`,
     whitelist: '无 —— 页的子块不会继承声明，所以那一格不该可写',
     hits: hits.length,
     detail: hits,
@@ -1917,7 +1926,7 @@ function commandDecls() {
     id: 39,
     title: '内容写入只许走 `writeBlockContent`（anno 区间映射的唯一维护点）',
     method: 'TypeScript AST 找 `.content = …` 赋值，按文件豁免重放／回滚／落盘编码三类恒等式与入口自身',
-    scope: 'src/**/*.ts · electron/**/*.ts（排除白名单文件）',
+    scope: `src/**/*.ts ＋ electron/**/*.ts（${codeFiles.length} 个文件，排除白名单）`,
     whitelist: 'kb/diff.ts（op 重放是恒等式，再映射一次 replay==state 会破）· kb/memory.ts（回滚恢复改前快照，含 annos 一起回）· storage/db-rows.ts（op → 行的编码，写的是 values 不是 Block）· model/model.ts（入口自身）',
     hits: hits.length,
     detail: hits,
@@ -2169,7 +2178,9 @@ function commandDecls() {
     id: 42,
     title: '指针→行映射只走 row-hit（事件层与块选区不再各自扫 `.blk[data-block-id]`）',
     method: 'TypeScript AST 扫 `editor-events.ts` / `block-selection.ts` 里 `querySelectorAll(".blk[data-block-id]")`',
-    scope: '两个指针入口文件；行元素本身的 closest/身份查找不在静态面（那是在问「点到了谁」，不是按 y 找行）',
+    scope: `两个指针入口文件（${files.length} 个）；行元素本身的 closest/身份查找不在静态面（那是在问「点到了谁」，不是按 y 找行）`,
+    whitelist:
+      '`row-hit.ts` 自己——它是「按 y 找行」的唯一实现处。另有 `querySelector(...)` 单点查找与 `.closest(...)` 身份查找不算命中：那些问的是「点到了谁」，不是「按坐标找行」',
     hits: hits.length,
     detail: hits,
     note:
@@ -2249,6 +2260,74 @@ function commandDecls() {
     detail: hits,
     note:
       '[28] 只扫 CSS，层叠逃逸到 TS 是它的盲区；失败形态同样静默（被盖住不报错）。判据是「层级数字只能来自 token」，不是「不许碰 zIndex」',
+  })
+}
+
+{
+  /**
+   * **断言自己的形状**：每条 `add({...})` 都要能失败，且失败时说得清扫了什么。
+   *
+   * 来由：一条断言的判据写错（模块搬了目录、glob 不匹配）时 `hits` 恒 0、**永远绿**——
+   * 空转比红更危险：红会有人来看，空转不会。它也要付每次门禁的时间，还让人以为覆盖了。
+   * 这一条把「断言自身」也变成可机检的契约，而不是只写在维护手册里。
+   *
+   * 三条判据（都是静态可判的）：
+   *   ① `hits` 必须是**算出来的表达式**——字面量 `0` 永远不会红（这条是空转的直接形态）；
+   *   ② `method`／`scope`／`whitelist` 必填——缺 `whitelist` 意味着「命中了都算错」，
+   *      而多数规则都有合法写法（读 token 的 z-index 就是），缺它等于把契约写成「只许一种写法」；
+   *   ③ `scope` 要报**集合人数**——人数靠扫出来的地方，扫描面一坏就归零，
+   *      报出人数让人一眼看出「这次扫到了东西没有」。
+   *
+   * ⚠️ ③ 只在 `scope` 是**模板串**（带 `${…}`）或字面量里**出现数字**时算达标：字符串拼接
+   *    出来的动态人数（`codeFiles.map(rel).join(' · ')`）读不出数，也是真实缺口，不豁免。
+   */
+  const { sf } = tsFile(fileURLToPath(import.meta.url))
+  const missing = []
+  const lineOf = (n) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+  const visit = (n) => {
+    // `add({...})` 与 `add({...})` 两种写法都认：调用名必须是 add，第一个实参必须是对象字面量
+    if (
+      ts.isCallExpression(n) &&
+      ts.isIdentifier(n.expression) &&
+      n.expression.text === 'add' &&
+      n.arguments[0] &&
+      ts.isObjectLiteralExpression(n.arguments[0])
+    ) {
+      const props = new Map()
+      for (const p of n.arguments[0].properties) {
+        if (!ts.isPropertyAssignment(p) || !p.name) continue
+        props.set(p.name.getText(sf).replace(/^['"]|['"]$/g, ''), p.initializer)
+      }
+      const id = props.has('id') ? props.get('id').getText(sf).replace(/^['"]|['"]$/g, '') : '?'
+      const where = `[${id}]（arch-check.mjs:${lineOf(n)}）`
+      const hitsNode = props.get('hits')
+      if (!hitsNode) missing.push(`${where} 缺 hits`)
+      else if (ts.isNumericLiteral(hitsNode)) missing.push(`${where} hits 是字面量 ${hitsNode.getText(sf)}（永不失败）`)
+      for (const k of ['method', 'scope', 'whitelist']) {
+        if (!props.has(k)) missing.push(`${where} 缺 ${k}`)
+      }
+      const scopeNode = props.get('scope')
+      if (scopeNode) {
+        const hasPopulation =
+          (ts.isTemplateExpression(scopeNode) && scopeNode.templateSpans.length > 0) ||
+          /\d/.test(scopeNode.getText(sf))
+        if (!hasPopulation) missing.push(`${where} scope 没报集合人数（扫描面坏了会静默归零）`)
+      }
+    }
+    ts.forEachChild(n, visit)
+  }
+  ts.forEachChild(sf, visit)
+  add({
+    id: 44,
+    title: '断言自身要能失败：`hits` 非字面量、三件套齐、`scope` 报人数',
+    method: 'TypeScript AST 扫 `scripts/arch-check.mjs` 自己的每条 `add({...})`：`hits` 是字面量 0 ⇒ 空转；缺 `method`／`scope`／`whitelist` ⇒ 契约没写全；`scope` 无人数量 ⇒ 扫描面坏了看不出来',
+    scope: `scripts/arch-check.mjs（${results.length} 条断言，本检查是第 ${results.length + 1} 条）`,
+    whitelist:
+      '无 —— 「空转」「缺件」没有合法形态。等内核那 6 条走 `KERNEL_TODO`，不走 `add()`，不在本检查的面里',
+    hits: missing.length,
+    detail: missing,
+    note:
+      '判据是「有能力失败」：红会有人来看，空转不会。反证两向——把一条的 hits 改成 0、再删掉一条的 whitelist，两处都会红；改回来即绿',
   })
 }
 
