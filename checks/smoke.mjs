@@ -2984,10 +2984,17 @@ await check('T194b 引用含属性引用：kind 过滤可切；标签页默认�
     group: Boolean(document.querySelector('.popover.lenspop .vopt-group')),
     views: [...document.querySelectorAll('.popover.lenspop [data-derived-view]')].map((e) => e.dataset.derivedView ?? ''),
     extract: Boolean(document.querySelector('.popover.lenspop [data-materialize]')),
+    sections: [...document.querySelectorAll('.popover.lenspop .vopt-section')].map(
+      (s) => (s.querySelector('.vopt-title')?.textContent ?? '').trim(),
+    ),
   }))
   assert(lens.group, '派生表格的镜头面板应有分组节')
   assert(lens.views.length === 0, `看法已提到抬头下拉，镜头弹层里不应再有看法段：${JSON.stringify(lens.views)}`)
   assert(lens.extract, '派生栏的镜头面板应有「提取为查询」动作')
+  assert(
+    lens.sections.some((x) => x.includes('排序')) && !lens.sections.some((x) => x.includes('成员顺序')),
+    `命名看法画显示序，不画成员顺序：${JSON.stringify(lens.sections)}`,
+  )
 
   // 看法切换走抬头的下拉（与查询栏「当前看法」同一颗形状、同一张菜单）：选完菜单收、身体切回大纲
   await pickDerivedView(page, 'outline')
@@ -3008,8 +3015,8 @@ await check('T194b 引用含属性引用：kind 过滤可切；标签页默认�
     ),
   )
   assert(
-    memberSortTitles.some((x) => x.includes('成员顺序')),
-    `大纲镜头应有「成员顺序」：${JSON.stringify(memberSortTitles)}`,
+    memberSortTitles.some((x) => x.includes('成员顺序')) && !memberSortTitles.some((x) => x.includes('排序')),
+    `大纲镜头画成员顺序，不画视图显示序：${JSON.stringify(memberSortTitles)}`,
   )
   await page.locator('.popover.lenspop .qsp-add').first().selectOption('modified')
   await page.locator('.popover.lenspop .qsp-apply').first().click()

@@ -72,6 +72,7 @@ import {
   type QuickFilterAtom,
   type QuickFilterState,
   type SortKey,
+  type Source,
   type ViewOwnerStore,
   type ViewConfig,
   type ViewRecord,
@@ -1995,17 +1996,16 @@ export class MountArea {
     const axes = new ViewAxesPanel({
       read: () => {
         const lens = this.lensOf(host, entry.source)
-        return {
-          source: { kind: 'query', spec: sourceSpec },
-          view,
+        const source: Extract<Source, { kind: 'query' }> = { kind: 'query', spec: sourceSpec }
+        const common = {
           filter: lens.filter ?? null,
-          // 大纲没有 view.sort：成员顺序住镜头，单独交给轴面板（与显示序不是一回事）
-          memberSort: lens.sort ?? [],
           ...(lens.displayProps ? { display: lens.displayProps } : {}),
           ...(kind === 'outline'
             ? { pathsHidden: lens.showPaths === false, pathsGrouped: groupBy === PAGE_COLUMN }
             : {}),
         }
+        // 大纲没有 view.sort：成员顺序住镜头；命名看法的视图轴位都在 view 上
+        return view === null ? { ...common, source, view, memberSort: lens.sort ?? [] } : { ...common, source, view }
       },
       write: {
         filter: (next) => {
