@@ -1,0 +1,73 @@
+/**
+ * 输入记号的判据：**哪一行字算一枚 markdown 记号**。
+ *
+ * 这组测试守的是两半：**该吃**（`>`／`》`／`＞`、` ```js `）与**不该吃**
+ * （散文里的 `>`、行内反引号、围栏后面跟字）。误吃比不吃贵得多——不吃只是多按一次
+ * 菜单，误吃是把用户的正文变成一个他没想到的形状。
+ *
+ * 两个记号的**边界不同**（空格 vs Enter）不在这个文件里：判据只回答「这行是不是记号」，
+ * 「什么时候问」是编辑层的事。这里只钉形状。
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { fenceMarkerOf, quoteMarkerOf } from '../src/core/markdown/input-rule.ts'
+
+test('引述记号：三种写法都算（中文标点态打不出半角 `>`）', () => {
+  assert.equal(quoteMarkerOf('>'), true)
+  assert.equal(quoteMarkerOf('》'), true, '拼音态 shift+. 出书名号')
+  assert.equal(quoteMarkerOf('＞'), true, '全角态出全角大于号')
+})
+
+test('引述记号：记号外面可以有空白（半角/全角空格都算）', () => {
+  assert.equal(quoteMarkerOf(' > '), true)
+  assert.equal(quoteMarkerOf('\u3000>\u3000'), true, '全角空格')
+  assert.equal(quoteMarkerOf('\t>\n'), true, '换行与制表符也是空白')
+})
+
+test('引述记号：记号后面还有字 ⇒ 不是（那是已经写好的一条引述正文）', () => {
+  assert.equal(quoteMarkerOf('> 引用一段话'), false)
+  assert.equal(quoteMarkerOf('>>'), false, '连续两个 `>` 不是一枚记号')
+  assert.equal(quoteMarkerOf('> #标签'), false)
+})
+
+test('引述记号：别的字符不算记号', () => {
+  assert.equal(quoteMarkerOf(''), false)
+  assert.equal(quoteMarkerOf(' '), false)
+  assert.equal(quoteMarkerOf('-'), false, '列表记号不在这一刀的判据里')
+  assert.equal(quoteMarkerOf('→'), false, '箭头不是大于号')
+  assert.equal(quoteMarkerOf('"'), false)
+})
+
+test('围栏记号：整行只有围栏（长短都可）', () => {
+  assert.deepEqual(fenceMarkerOf('```'), { mark: '```' })
+  assert.deepEqual(fenceMarkerOf('````'), { mark: '````' })
+  assert.deepEqual(fenceMarkerOf('~~~'), { mark: '~~~' })
+  assert.deepEqual(fenceMarkerOf('  ```  '), { mark: '```' }, '前后空白不算内容')
+})
+
+test('围栏记号：带语言（别名与特殊字符照收，归一在写侧）', () => {
+  assert.deepEqual(fenceMarkerOf('```js'), { mark: '```', lang: 'js' })
+  assert.deepEqual(fenceMarkerOf('```JavaScript'), { mark: '```', lang: 'JavaScript' })
+  assert.deepEqual(fenceMarkerOf('```c++'), { mark: '```', lang: 'c++' }, '`+` 在语言字符集里')
+  assert.deepEqual(fenceMarkerOf('```c#'), { mark: '```', lang: 'c#' }, '`#` 在语言字符集里')
+  assert.deepEqual(fenceMarkerOf('```asp.net'), { mark: '```', lang: 'asp.net' }, '`.` 在语言字符集里')
+  assert.deepEqual(fenceMarkerOf('```objective-c'), { mark: '```', lang: 'objective-c' })
+})
+
+test('围栏记号：围栏后面还跟着别的东西 ⇒ 不是（行内代码段与围栏的分界是占满整行）', () => {
+  assert.equal(fenceMarkerOf('```js 例子'), null, '围栏后面跟字 ⇒ 行内代码，不是围栏')
+  assert.equal(fenceMarkerOf('例子 ```'), null)
+  assert.equal(fenceMarkerOf('a ``` js'), null)
+})
+
+test('围栏记号：不足三个、混用两种标记都不算', () => {
+  assert.equal(fenceMarkerOf('``'), null)
+  assert.equal(fenceMarkerOf('`'), null, '单反引号是行内代码的另一半')
+  assert.equal(fenceMarkerOf('`` `'), null)
+  assert.equal(fenceMarkerOf('``` ~~~'), null, '一行里两种标记不是一段围栏')
+})
+
+test('围栏记号：语言字符集之外的符号不算语言（整行就不成立）', () => {
+  assert.equal(fenceMarkerOf('```js;'), null)
+  assert.equal(fenceMarkerOf('```js 1'), null, '空格之后还有东西 ⇒ 不是围栏行')
+})

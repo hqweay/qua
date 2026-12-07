@@ -137,6 +137,7 @@ import { EmbedBodies } from "./embed-bodies.ts"
 import { BlockSelection } from "./block-selection.ts"
 import { ClipboardOps } from './clipboard-ops.ts'
 import { TriggerOps } from './trigger-ops.ts'
+import { tryQuoteMarker } from './input-rules.ts'
 import { InsertOps } from './insert-ops.ts'
 import { StructOps } from './structure-ops.ts'
 import { RenderOps } from './render-ops.ts'
@@ -3815,6 +3816,15 @@ export class BlockEditor {
       reclaimCaret: () => this.reclaimCaret(),
       deleteAdjacentAtom: (dir) => this.deleteAdjacentAtom(dir),
       insertTextAtCaret: (text) => this.insertTextAtCaret(text),
+      /**
+       * 输入记号（空格边界）：先同步选区再问判据 —— `beforeinput` 这一刻模型选区
+       * 通常已由 `selectionchange` 更新，但那是旁证不是保证（Chrome 在插入前后
+       * 派发顺序不稳）；同步一次是幂等的。
+       */
+      inputMarker: () => {
+        this.syncSel()
+        return tryQuoteMarker(this)
+      },
       commitEdit: (id) => {
         this.commitEdit(id)
       },

@@ -11,7 +11,7 @@ import { MISSING_ASSET_HASH, SEED_ASSET_HASH } from '../../core/fixtures/assets.
 import type { App, Handler } from '../../core/infra/ports.ts'
 import { buildCopyHtml } from '../../view/editor/clipboard-flavor.ts'
 import { copySourceIdOf } from '../../view/editor/copy-text.ts'
-import { enterCodeBody, requestCodeEdit } from '../../view/editor/code-body.ts'
+import { openCodeEdit } from '../../view/editor/code-body.ts'
 import { curBlock, S, targetBlock, targetIdsOf } from './shared.ts'
 
 /**
@@ -200,13 +200,9 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
       const template = S(a.text, '')
       const created = app.ed.insert.insertEditableTypeAfter(id, CODE_TYPE, lang, template === '' ? undefined : template)
       // 插入带着「要写」的显式意图：落块即进写态并聚焦（挂载一律读态的唯一例外）。
-      // ⚠️ 登记要配合**就地补一次**：插入内部的 renderAll 已经把壳挂上了（读态），
-      // 此刻才登记 pending 会永远晚一步——已挂载的当场进写态，没挂载的（虚拟化挡在
-      // 屏外）由挂载那一刻的 pending 接住。
-      if (created) {
-        requestCodeEdit(created)
-        enterCodeBody(created, app.ed)
-      }
+      // 判据只在 `openCodeEdit` 里写一份：插入内部的 renderAll 已把壳挂上（读态）⇒
+      // 就地进；虚拟化挡在屏外时把意图留给挂载那一刻。
+      if (created) openCodeEdit(created, app.ed)
       return created !== null
     }
     /**

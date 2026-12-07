@@ -88,6 +88,19 @@ export function requestCodeEdit(blockId: string): void {
   pendingEditId = blockId
 }
 
+/**
+ * **「这个代码块现在要写」的唯一入口**：壳已挂着 ⇒ 就地进写态；还没挂（虚拟化挡在
+ * 屏外、或行刚重排完还没挂）⇒ 把意图留给随后的挂载。
+ *
+ * 为什么必须收成一个函数：两件事的**顺序有对错**。先 `requestCodeEdit` 再
+ * `enterCodeBody`，若壳已挂、就地进成功，那一格 `pendingEditId` 就没人消费，
+ * 会一直挂着，等这一行下次因滚动重新挂载时莫名进写态（「滚回来发现光标在代码里」）。
+ * 判据是「就地能进就别留意图」，留意图**只在**就地进不去时——这一句只能写一次。
+ */
+export function openCodeEdit(blockId: string, ed: BlockEditor): void {
+  if (!enterCodeBody(blockId, ed)) requestCodeEdit(blockId)
+}
+
 function takePendingEdit(blockId: string): boolean {
   if (pendingEditId !== blockId) return false
   pendingEditId = null

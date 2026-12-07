@@ -45,6 +45,7 @@ import { plainLen, spliceRuns, splitRuns } from '../../core/model/runs.ts'
 import type { Tx } from '../../core/kb/types.ts'
 import type { BlockEditor } from './editor.ts'
 import { isReadonlyBlock } from './block-dom.ts'
+import { tryFenceMarker } from './input-rules.ts'
 
 /**
  * 这一块能不能接住删除后的光标：日期只读投影没有可编辑正文，代码／露面的正文在
@@ -74,6 +75,14 @@ export class StructOps {
     this.ed.commitEdit(id)
     const loc = locate(this.ed.doc, id)
     if (!loc) return
+    /**
+     * **围栏记号（Enter 边界）**：这一行恰好是 ` ```lang ` ⇒ 换成代码块，光标进岛，
+     * 不拆块。为什么边界是 Enter 而不是「敲完 ` ``` ` 就变」：围栏后面还能跟语言
+     * （空格之后照样能补 `js`），只有 Enter 才宣告「语言到此为止」。
+     *
+     * 放在引述容器分支**之前**：` ``` ` 不可能是引述抬头，先判更省一层。
+     */
+    if (tryFenceMarker(this.ed, id, offset)) return
     /**
      * **标题不是正文的行不拆标题**：字段定义的名字 / 日记投影（正文不是内容），
      * 以及**有身体的块**（查询/自动化/代码/露面）——后者的那一行是它们的标题，

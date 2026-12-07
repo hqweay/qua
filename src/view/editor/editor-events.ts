@@ -166,6 +166,15 @@ export interface EditorBridge {
    */
   insertTextAtCaret: (text: string) => boolean
   /**
+   * **输入记号（空格边界）**：这一行恰好是一枚完整的 markdown 记号时，把这一笔
+   * 空格吃掉、把行换成对应的骨架（当前只有引述 `>`／`》`／`＞`）。
+   *
+   * 判据（哪段字算记号、为什么边界是空格）见 `view/editor/input-rules.ts`；
+   * 这里只负责在**空格落下之前**问一句。返回 `true` ＝ 接管了，调用方要
+   * `preventDefault` —— 这枚空格是记号的一部分，不进正文。
+   */
+  inputMarker: () => boolean
+  /**
    * **编辑边界**：把这一行的正文当作一次改名提交（撞名则回滚并报给装配层）。
    * 只在「离开这一行」时调 —— 逐字符校验会打死输入法。
    */
@@ -614,6 +623,25 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       !br.composing() &&
       (e.inputType === 'deleteContentBackward' || e.inputType === 'deleteContentForward') &&
       br.deleteAdjacentAtom(e.inputType === 'deleteContentBackward' ? 'back' : 'forward')
+    ) {
+      e.preventDefault()
+      return
+    }
+    /**
+     * **输入记号（空格边界）**：这一行恰好是一枚引述记号时，这一笔空格是记号的一部分
+     * ——吃掉它，把行换成引述容器。判据（为什么边界是空格而不是 Enter）在
+     * `view/editor/input-rules.ts`：`> ` 之后写什么都还是这条引述，等到 Enter 就晚了。
+     *
+     * ⚠️ 只认空白：`>` 后面跟别的字是正文（有人在笔记里写 markdown 语法）。空白用
+     *    `trim` 判，不区分半角与全角空格——两者落在记号外面都是空白。
+     * ⚠️ 组合期不碰：拦掉 `beforeinput` 会打断输入法。
+     */
+    if (
+      !br.composing() &&
+      e.inputType === 'insertText' &&
+      e.data != null &&
+      e.data.trim() === '' &&
+      br.inputMarker()
     ) {
       e.preventDefault()
       return

@@ -1,0 +1,131 @@
+/**
+ * **输入规则的落点**：两个边界（空格／Enter）各自问一句「这一行是不是一枚记号」，
+ * 是就吃掉记号、把这一行换成对应的骨架。
+ *
+ * 判据（哪段字算记号）住在 `core/markdown/input-rule.ts`；这里只管判据之外的处境
+ * 与一次写入：
+ *
+ *   1. **这一行还没有别的东西**——正文恰好只有记号，且**没有活子块、没有身体**。
+ *      有东西时不吃：用户打的可能是正文里的 `>`（在笔记里写 markdown 语法时就是这样），
+ *      把它连子树一起改成引述，改的就不是「刚敲下的一个记号」了。
+ *   2. **这一行换得了骨架**（`canConvertBlockType`）。页与标签也是普通骨架，只在露面上
+ *      不同——放过去的话，在页的描述行里打 `>` 会把**那个页**换成引述。判据与块菜单
+ *      「转为 ▸」共用一份：菜单里转不了的东西，打字也变不了。
+ *   3. **光标在行尾**。行中间按 Enter 是「在这里拆」，不是「把整行换成代码」。
+ *
+ * ⚠️ 两个记号的动作**不复用** `applyBlockType`（装配层）与 `insertQuoteAfter`（插入协作对象）：
+ *    那两处搬的是「作者写下的正文」，而这里被吃掉的记号本身就是要丢弃的东西
+ *    （`>` 不该变成引述首行里的一个 `>`）。形状看起来像，语义不同，别合成一支。
+ */
+import {
+  CODE_TYPE,
+  DEFAULT_BLOCK_TYPE,
+  LANG_PROP,
+  QUOTE_TYPE,
+  blockTypeOf,
+  canConvertBlockType,
+  fenceMarkerOf,
+  hasBody,
+  hasLiveChildren,
+  locate,
+  mkBlock,
+  normalizeStoredLang,
+  quoteMarkerOf,
+  setBlockType,
+  unfoldBlock,
+  writeBlockContent,
+  type Block,
+} from '../../core/index.ts'
+import { plainLen, plainText } from '../../core/model/runs.ts'
+import { openCodeEdit } from './code-body.ts'
+import type { BlockEditor } from './editor.ts'
+
+/**
+ * **这一行还能不能吃记号**，拿到的就是这一行的**真块**（后续写入要用同一个对象来源）。
+ *
+ * 用 `locate(doc)` 而不是 `store.find`：装载进来的子树未必在 store 的索引里，
+ * 只认 store 会让那些块上的输入规则**静默不生效**（与 `commitEdit` 同一条教训）。
+ */
+function markerHostOf(ed: BlockEditor, id: string): Block | null {
+  const b = locate(ed.doc, id)?.block ?? ed.store.find(id)
+  if (!b) return null
+  if (blockTypeOf(b) !== DEFAULT_BLOCK_TYPE) return null
+  if (!canConvertBlockType(b)) return null
+  if (hasLiveChildren(b) || hasBody(b)) return null
+  return b
+}
+
+/**
+ * 空格边界：这一行恰好是一枚引述记号 ⇒ 吃掉它、换成引述容器，光标进首行。
+ *
+ * 为什么边界是**空格**：`> ` 之后写什么都还是这条引述，语法在空格处就完整了。
+ * 等到 Enter 再转就晚了——那时正文里已经有话了，按「整行只有记号」的判据就不该转。
+ *
+ * @returns 接管了才 `true`（调用方要吃掉这一笔空格输入）
+ */
+export function tryQuoteMarker(ed: BlockEditor): boolean {
+  const s = ed.sel
+  if (!s || s.aBlock !== s.hBlock || s.aOff !== s.hOff) return false
+  const b = markerHostOf(ed, s.aBlock)
+  if (!b) return false
+  if (!quoteMarkerOf(plainText(b.content))) return false
+  if (s.aOff !== plainLen(b.content)) return false
+  ed.beginUndoEntry()
+  const line = mkBlock('')
+  const ok = ed.write((tx) => {
+    tx.patch(b.id, (x) => {
+      writeBlockContent(x, [])
+      setBlockType(x, QUOTE_TYPE)
+    })
+    // 引述是行容器：抬头只画徽章，正文住首个子块 ⇒ 和 `insertQuoteAfter` 同一个形状
+    tx.insert(line, b.id, 0)
+    return true
+  })
+  if (!ok) {
+    ed.abortUndoEntry()
+    return false
+  }
+  unfoldBlock(ed.doc, b.id)
+  ed.structTail({ id: line.id, off: 0 })
+  return true
+}
+
+/**
+ * Enter 边界：这一行恰好是一段围栏开头 ⇒ 换成代码块，光标进 CM6 岛。
+ *
+ * 为什么边界是 **Enter**：` ``` ` 后面还能跟语言，空格之后照样能补 `js`，
+ * 只有 Enter 才宣告「语言到此为止」。这与引述记号不同，是记号本身的语法长度不同。
+ *
+ * @param offset 光标在这一行里的位置——只有行尾才转（行中 Enter 是拆块）
+ * @returns 接管了才 `true`（调用方不再拆块）
+ */
+export function tryFenceMarker(ed: BlockEditor, id: string, offset: number): boolean {
+  const b = markerHostOf(ed, id)
+  if (!b) return false
+  const marker = fenceMarkerOf(plainText(b.content))
+  if (!marker) return false
+  if (offset !== plainLen(b.content)) return false
+  ed.beginUndoEntry()
+  const ok = ed.write((tx) => {
+    tx.patch(b.id, (x) => {
+      // 围栏那一行是记号，不是标题：清掉它，代码文档从空开始；语言落在 `_lang`
+      writeBlockContent(x, [])
+      setBlockType(x, CODE_TYPE)
+      const lang = normalizeStoredLang(marker.lang)
+      if (lang !== undefined) x.props = { ...(x.props ?? {}), [LANG_PROP]: lang }
+    })
+    return true
+  })
+  if (!ok) {
+    ed.abortUndoEntry()
+    return false
+  }
+  ed.structTail(null, [b.id])
+  /**
+   * 转完立刻进写态：Enter 在代码块语境里长着「换行」的脸，光标留在标题行上时
+   * 用户再按一次 Enter 会拆出新块（那一行是标题，不是代码）。
+   * 「就地进 / 留给挂载」的判据只在 `openCodeEdit` 里写一份（斜杠插入也走它）。
+   */
+  openCodeEdit(b.id, ed)
+  return true
+}

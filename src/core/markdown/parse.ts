@@ -5,6 +5,7 @@
  * 不支持的块级语法整行原样带出，行内也不转换——半转换会让同一段里两种口径并存。
  */
 import type { Marks } from '../model/runs.ts'
+import { fenceClosesLine, fenceOfLine } from './fence.ts'
 
 export type ParsedInline =
   | { t: 'text'; v: string; marks?: Marks }
@@ -135,20 +136,17 @@ export function parseMarkdown(source: string): MarkdownParse {
     }
 
     // 围栏代码：整段原样带出，语言只作提示（编辑面在另一层决定怎么落）
-    const fence = /^\s*(`{3,}|~{3,})\s*([\w+#.-]*)\s*$/.exec(line)
+    const fence = fenceOfLine(line)
     if (fence) {
       closeLists()
-      const mark = fence[1]![0]!
-      const min = fence[1]!.length
-      const close = new RegExp(`^\\s*${mark === '`' ? '`' : '~'}{${min},}\\s*$`)
       let j = i + 1
-      while (j < lines.length && !close.test(lines[j]!)) j++
+      while (j < lines.length && !fenceClosesLine(lines[j]!, fence)) j++
       const end = j < lines.length ? j : lines.length - 1
       attach({
         inline: [],
         code: lines.slice(i + 1, j < lines.length ? j : lines.length).join('\n'),
         kind: 'fence',
-        ...(fence[2] ? { lang: fence[2] } : {}),
+        ...(fence.lang ? { lang: fence.lang } : {}),
         raw: lines.slice(i, end + 1).join('\n'),
         children: [],
       })
