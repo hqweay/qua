@@ -404,8 +404,12 @@ export class RenderOps {
    *
    * 为什么需要它：空块的占位符是 `::before` 生成内容（`data-ph`），浏览器把光标放在
    * 它**之后** ⇒ 用户看到「空块|」——像是「空块」两字是正文（2026-10-20 用户实机指出）。
-   * 有了这个标记，CSS 就能在**这一行有光标时**把占位符藏掉（`.blk[data-caret] .tx[data-ph]::before`），
-   * 而不是去猜「编辑器有没有焦点」（整片容器共用一个焦点，猜不出来）。
+   * 有了这个标记，CSS 就能在**这一行有光标时**把占位符藏掉（`.blk[data-caret] .tx[data-ph]::before`）。
+   *
+   * ⚠️ **判据是「这一行有活光标」**：`sel` 是光标**记忆**，焦点离开编辑器后仍然留着
+   *    （命令还要用最后落点）。只读记忆会让空标题的占位被 CSS 一直藏住——焦点离开也不恢复
+   *    （用户报「折叠的代码块，点进标题再点走，代码首行不回来」）。`ownFocus()` 已经把
+   *    「焦点在本视图自己的行上」与「焦点在里层编辑岛/按钮上」分开，所以这里不是猜焦点。
    *
    * ⚠️ 只在**块 id 变了**时才动 DOM：`selectionchange` 在打字时很密，逐个块删属性会掉帧。
    */
@@ -1437,7 +1441,7 @@ export class RenderOps {
 
   /** 供协作对象（块选区）在收掉模型选区时同步重打光标标记 */
   markCaret(): void {
-    const id = this.ed.sel?.aBlock ?? ''
+    const id = this.ed.ownFocus() ? (this.ed.sel?.aBlock ?? '') : ''
     if (id === this.caretMarks) return
     this.caretMarks = id
     for (const el of Array.from(this.ed.container.querySelectorAll<HTMLElement>('.blk'))) {

@@ -4040,6 +4040,8 @@ export class BlockEditor {
       onFocusChanged: () => {
         // 焦点进出是编辑会话的边界：新会话从空工作集开始，离开时把所有临时豁免收回
         this.pinned = new Set()
+        // 焦点离开本视图 ⇒ 没有活光标了，占位标记要重判（否则空标题的鬼影一直不回）
+        this.markCaret()
         this.scheduleRowFilterRepaint()
       },
     })

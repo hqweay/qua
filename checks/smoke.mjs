@@ -41533,9 +41533,6 @@ await check('T429 `@` 候选同档内最近选中优先，且存档为设备态'
   return `选过的块记入设备态并在下次 @ 时排本组第一（空查询也生效）；档位边界不变`
 })
 
-const known = results.filter((r) => !r.ok && r.known)
-const fail = results.filter((r) => !r.ok && !r.known).length
-
 // 护栏②：名单里的残留条目（改名或已修复）丢弃并提示；全成残留 ⇒ 无用例可跑，按红处理
 if (failedMatched) {
   const stale = [...failedMatched.entries()].filter(([, hit]) => !hit).map(([n]) => n)
@@ -41549,6 +41546,96 @@ if (failedMatched) {
     await writeFile(ONLY_FAILED_FILE, JSON.stringify({ savedAt: new Date().toISOString(), names: kept }, null, 2))
   }
 }
+
+await check('T430 折叠的空标题占位随焦点恢复：点进标题再让编辑器失焦，代码首行/图片未命名不被鬼影藏掉', async () => {
+  const { page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const q = window.__qua
+    const now = Date.now()
+    q.forceForest((forest) => {
+      forest.length = 0
+      forest.push({
+        id: 't430-page',
+        content: [],
+        children: [
+          {
+            id: 't430-code',
+            content: [],
+            children: [],
+            props: { _type: 'core/code', _code: 'first line\nsecond line' },
+            created: now,
+            modified: now,
+          },
+          {
+            id: 't430-asset',
+            content: [],
+            children: [],
+            props: { _type: 'core/asset', _asset: 'deadbeef' },
+            created: now,
+            modified: now,
+          },
+        ],
+        props: { _aliases: ['T430'], _lists: ['page'] },
+        created: now,
+        modified: now,
+      })
+    })
+    q.invoke('core.block/focus-block', { blockId: 't430-page' })
+  })
+  await page.waitForFunction(() => Boolean(document.querySelector('.blk[data-block-id="t430-code"]')), { timeout: 5000 })
+  await page.evaluate(() => {
+    const q = window.__qua
+    for (const id of ['t430-code', 't430-asset']) {
+      const d = q.__editor.doc
+      if (!d.folded[id] && !d.bodyFolded[id]) q.__editor.toggleBodyCollapse(id)
+    }
+  })
+  await page.waitForTimeout(250)
+  const read = () =>
+    page.evaluate(() => {
+      const ph = (id) => {
+        const tx = document.querySelector(`.blk[data-block-id="${id}"] .tx`)
+        return {
+          ph: tx?.getAttribute('data-ph') ?? null,
+          before: tx ? getComputedStyle(tx, '::before').content : null,
+        }
+      }
+      return { code: ph('t430-code'), asset: ph('t430-asset') }
+    })
+  const before = await read()
+  assert(
+    typeof before.code.before === 'string' && before.code.before.includes('first line'),
+    `折叠代码块的空标题应把代码首行读成占位（不是空盒）：${JSON.stringify(before.code)}`,
+  )
+  const center = await page.evaluate(() => {
+    const r = document.querySelector('.blk[data-block-id="t430-code"] .tx').getBoundingClientRect()
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+  })
+  await page.mouse.click(center.x, center.y)
+  await page.waitForTimeout(200)
+  const focused = await read()
+  assert(
+    focused.code.before === 'none' || focused.code.before === '',
+    `光标落在标题行时占位必须隐藏（否则读成正文）：${JSON.stringify(focused.code)}`,
+  )
+  // 焦点离开编辑器（点正文外面）＝ 没有活光标了；占位必须回来
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined))
+  await page.waitForTimeout(300)
+  const after = await read()
+  assert(
+    after.code.before === before.code.before,
+    `焦点离开后代码首行占位要恢复：${JSON.stringify({ before: before.code, after: after.code })}`,
+  )
+  assert(
+    after.asset.before === before.asset.before,
+    `图片块同类占位也要恢复（不是只有代码块）：${JSON.stringify({ before: before.asset, after: after.asset })}`,
+  )
+  return `折叠标题占位：进入隐藏、离开恢复（代码「${before.code.ph}」/ 图片「${before.asset.ph}」）`
+})
+
+const known = results.filter((r) => !r.ok && r.known)
+const fail = results.filter((r) => !r.ok && !r.known).length
 
 // 护栏④：账本写入的唯一归属。部分跑（ONLY／only-failed／分片）没有资格覆盖账本。
 if (!REPORT && !SHARD && !ONLY && !ONLY_FAILED_FILE && fail > 0) {
