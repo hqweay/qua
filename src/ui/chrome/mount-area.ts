@@ -128,6 +128,12 @@ export interface MountAreaDeps {
    */
   selectable?: boolean
   /**
+   * **这一面永远按默认视图呈现**（原生大纲、默认镜头、不分组）。预览面传 true：
+   * 看法与镜头是设备/条目状态，工作面切到表格、筛掉几行，预览面跟着读却**没有
+   * 任何入口**改回来，也没有抬头解释——这是「静默少画」。预览的职业是「完整的一组引用」。
+   */
+  defaultView?: boolean
+  /**
    * **接上与正文同一套编辑器事件**（点引用/点块标/右键块菜单/`#`·`@` 补全…）。
    *
    * 为什么是「接一份」而不是在这里一项一项写：这些编辑器是同一种东西，
@@ -649,7 +655,7 @@ export class MountArea {
     if (!host) return
     const entry = this.entries.find((e) => e.id === this.active)
     if (!entry || entry.kind !== 'derived') return
-    const kind = this.deps.derivedKind?.(host, entry.source) ?? 'outline'
+    const kind = this.kindOf(host, entry.source)
     const { filtered, records } = this.displayedDerivedRecords(host, entry.source)
     this.renderDerivedHead(host, entry, kind, records.length, filtered)
     this.paintSelection()
@@ -1420,7 +1426,7 @@ export class MountArea {
   }
 
   private loadDerived(host: Block, entry: Extract<MountEntry, { kind: 'derived' }>, focusHint?: string): void {
-    const kind = this.deps.derivedKind?.(host, entry.source) ?? 'outline'
+    const kind = this.kindOf(host, entry.source)
     const view = this.viewOf(entry)
     const key = `${entry.id}:${kind}:${view ? 'view' : 'outline'}`
     if (this.selectionKey !== key) {
@@ -1486,7 +1492,7 @@ export class MountArea {
         ? 'ui.mount.empty.refsKind'
         : DERIVED_EMPTY[entry.source]
     // 分段大纲（镜头选了「所在页」）：按住处分段装载——组头 chrome ＋ 折叠组扣行
-    if (kind === 'outline' && (this.deps.derivedGroup?.(host, entry.source) ?? '') === PAGE_COLUMN) {
+    if (kind === 'outline' && this.groupOf(host, entry.source) === PAGE_COLUMN) {
       const prepared = this.prepareGroupedOutline(entry.id, { roots, contexts }, focusHint)
       this.loadOutline(entry, { roots, contexts }, focusHint, empty, prepared)
       this.paintSelection()
@@ -1559,7 +1565,7 @@ export class MountArea {
     const key = `${host.id}\u0000${entry.id}`
     if (this.kickedDerived.has(key)) return
     this.kickedDerived.add(key)
-    const kind = this.deps.derivedKind?.(host, entry.source) ?? 'outline'
+    const kind = this.kindOf(host, entry.source)
     const before = derivedIdsOf(host, this.deps.kb, entry.source)
     void load(host, entry.source, kind === 'outline')
       .then((loaded) => {
@@ -1584,7 +1590,7 @@ export class MountArea {
     host: Block,
     source: DerivedSource,
   ): { filtered: ViewRecord[]; records: ViewRecord[] } {
-    const kind = this.deps.derivedKind?.(host, source) ?? 'outline'
+    const kind = this.kindOf(host, source)
     /**
      * 快速筛选先落，类型过滤再落：chips 答的是「这一栏看谁」，kind 答的是
      * 「引用里看哪几类」——两刀同一批材料，切法有先后。抬头的计数与
@@ -1711,7 +1717,7 @@ export class MountArea {
     if (entry.kind === 'derived') {
       const host = this.deps.host()
       if (!host) return null
-      const kind = this.deps.derivedKind?.(host, entry.source) ?? 'outline'
+      const kind = this.kindOf(host, entry.source)
       return kind === 'outline' ? null : { id: `derived:${kind}`, kind }
     }
     const hostRef = this.mountHost()
@@ -1906,7 +1912,7 @@ export class MountArea {
       this.filterActive(host, source) ||
       (this.lensOf(host, source).sort?.length ?? 0) > 0 ||
       this.lensOf(host, source).showPaths === false ||
-      (this.deps.derivedGroup?.(host, source) ?? '') !== '' ||
+      this.groupOf(host, source) !== '' ||
       kind !== 'outline' ||
       (source === 'refs' && this.refKind !== 'all')
     )
@@ -1963,7 +1969,7 @@ export class MountArea {
     entry: Extract<MountEntry, { kind: 'derived' }>,
   ): void {
     box.replaceChildren()
-    const kind = this.deps.derivedKind?.(host, entry.source) ?? 'outline'
+    const kind = this.kindOf(host, entry.source)
     const { filtered: all } = this.displayedDerivedRecords(host, entry.source)
     const repaint = (): void => this.renderDerivedLens(box, host, entry)
     const editable = canEditMounts(host)
@@ -1981,7 +1987,7 @@ export class MountArea {
         return b !== undefined && hasList(b, 'tag')
       },
     })
-    const groupBy = this.deps.derivedGroup?.(host, entry.source) ?? ''
+    const groupBy = this.groupOf(host, entry.source)
     const dateBy = fields.find((f) => f.kind === 'date')?.id ?? '_date'
     const sourceSpec = derivedSpecOf(host, this.deps.kb.roots(), entry.source) ?? { where: { any: [] } }
     const view = kind === 'outline' ? null : derivedPanelView(kind, this.lensOf(host, entry.source), { dateBy, groupBy })
@@ -2184,8 +2190,22 @@ export class MountArea {
 
   /* ---------------------------------------------------------- 快速筛选 */
 
+  /**
+   * 这一面看到的看法／分组。预览面恒按默认：它没有切看法、开镜头、分组的入口，
+   * 跟随工作面的设备状态只会变成「看不到、也改不了」的隐藏状态（表格/卡片/日历
+   * 在它的小盒子里也没有表头、镜头来承载）。
+   */
+  private kindOf(host: Block, source: DerivedSource): DerivedViewKind {
+    return this.deps.defaultView ? 'outline' : (this.deps.derivedKind?.(host, source) ?? 'outline')
+  }
+
+  private groupOf(host: Block, source: DerivedSource): string {
+    return this.deps.defaultView ? '' : (this.deps.derivedGroup?.(host, source) ?? '')
+  }
+
   /** 这一栏的镜头：可编辑宿主读条目；过去的日记天读会话态（不与今天共用一格） */
   private lensOf(host: Block, source: DerivedSource): DerivedLens {
+    if (this.deps.defaultView) return {}
     if (!canEditMounts(host)) return this.sessionLenses.get(source) ?? {}
     const entry = this.entries.find(
       (e): e is Extract<MountEntry, { kind: 'derived' }> => e.kind === 'derived' && e.source === source,

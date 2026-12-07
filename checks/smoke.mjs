@@ -33011,8 +33011,36 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
   assert(jumped.head === '反链', `底部应激活反链栏：${JSON.stringify(jumped)}`)
   assert(jumped.headChip === 0, '反链栏自己就是可编辑块列，抬头不该重复挂徽标')
 
+  // ⑤ 底部反链栏切到表格：hover 浮层仍按默认大纲呈现（预览不跟随工作面的看法/镜头）
+  await page.locator('#editor .sec-mount .mount-derived-view-btn').click()
+  await page.waitForSelector('.layer .layer-item', { timeout: 3000 })
+  await page.locator('.layer .layer-item', { hasText: '表格' }).first().click()
+  await page.waitForTimeout(400)
+  const barTable = await page.evaluate(() => {
+    const mount = document.querySelector('#editor .sec-mount .mount')
+    const view = mount?.querySelector('.mount-view')
+    const editor = mount?.querySelector('.mount-editor')
+    return { viewShown: Boolean(view && !view.hidden), editorHidden: Boolean(editor?.hidden) }
+  })
+  assert(barTable.viewShown && barTable.editorHidden, `前置：底部反链栏应切成表格视图：${JSON.stringify(barTable)}`)
+  await badge.hover()
+  await page.waitForSelector('.surface.ref-peek', { timeout: 3000 })
+  const peekAfterTable = await page.evaluate(() => {
+    const box = document.querySelector('.surface.ref-peek')
+    const view = box?.querySelector('.mount-view')
+    return {
+      editable: Boolean(box?.querySelector('.mount-editor[contenteditable="true"]')),
+      viewShown: Boolean(view && !view.hidden),
+    }
+  })
+  assert(
+    peekAfterTable.editable && !peekAfterTable.viewShown,
+    `浮层应恒为大纲，不跟随底部栏的表格：${JSON.stringify(peekAfterTable)}`,
+  )
+  await page.keyboard.press('Escape')
+
   await ctx.close()
-  return 'hover 浮层是可编辑反链块（真按键可改）；焦点钉住、Esc 收；点击 zoom 到本体并开底部反链栏'
+  return 'hover 浮层是可编辑反链块（真按键可改）；焦点钉住、Esc 收；点击 zoom 到本体并开底部反链栏；底部切表格时浮层仍是大纲'
 })
 
 /**

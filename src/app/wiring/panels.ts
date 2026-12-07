@@ -2013,6 +2013,11 @@ export function setupPanels(deps: PanelsDeps) {
      * 选择与批量是一次要坐得住的多步意图；它连派生抬头（全选入口）都裁掉了。
      */
     selectable?: boolean
+    /**
+     * 这一面按默认视图呈现（原生大纲、默认镜头、不分组）。引用 peek 传 true：
+     * 它没有看法/镜头/分组入口，跟随工作面的设备状态只会变成看不到也改不了的隐藏状态。
+     */
+    defaultView?: boolean
   }
 
   /** 改指向：选一个目标块，把「指向当前宿主」的指针改过去（反链栏＝引用 kinds，成员栏＝tag） */
@@ -2082,6 +2087,8 @@ export function setupPanels(deps: PanelsDeps) {
       host: spec.host,
       // 面能力：预览面不接批量选择（判据在 `MountSurface.selectable`）
       selectable: spec.selectable !== false,
+      // 面能力：预览面恒按默认视图呈现（判据在 `MountSurface.defaultView`）
+      defaultView: spec.defaultView === true,
       onChange: () => {
         syncSections()
         scheduleSave()
@@ -2326,6 +2333,8 @@ export function setupPanels(deps: PanelsDeps) {
       expanded: true,
       // 只答「谁引用了这一块」：批量去点徽标后的底部反链栏／右槽窗口（那里是持久面）
       selectable: false,
+      // 预览永远给完整的一组引用：不跟随底部栏的看法/镜头/分组（它没有改回来的入口）
+      defaultView: true,
       refocus: refocusAfterMountOp,
       activate: (tabId) => area?.activateTab(tabId),
       renderSurface: () => area?.render(),
