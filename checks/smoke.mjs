@@ -33085,7 +33085,11 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
       propsHidden: !props || getComputedStyle(props).display === 'none',
       // 预览面不接批量选择：行首 checkbox 与批量条都不该出现（批量归底部反链栏/右槽）
       boxes: box?.querySelectorAll('.mount-editor .blk-sel').length ?? 0,
-      selbarHidden: box?.querySelector('.queryview-selbar')?.hidden ?? true,
+      // 批量条在这面不显示：它住在（被整条隐藏的）派生抬头里，`offsetParent` 判「没上屏」
+      barGone: (() => {
+        const el = box?.querySelector('.queryview-selbar')
+        return !el || el.offsetParent === null
+      })(),
     }
   })
   assert(peek.editable && peek.rows > 0, `浮层里应是可编辑块列：${JSON.stringify(peek)}`)
@@ -33093,7 +33097,7 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
   assert(peek.title === '' && !peek.foot && peek.acts === 0, `浮层不该留脚注或多余图标：${JSON.stringify(peek)}`)
   assert(peek.propsHidden, '浮层不该展示创建时间这类属性行：' + JSON.stringify(peek))
   assert(peek.atoms > 0, `块行要把引用原子原样画出来，不是替数据做摘要：${JSON.stringify(peek)}`)
-  assert(peek.boxes === 0 && peek.selbarHidden, `hover 浮层不接批量选择：${JSON.stringify(peek)}`)
+  assert(peek.boxes === 0 && peek.barGone, `hover 浮层不接批量选择：${JSON.stringify(peek)}`)
   const gaps = await page.evaluate(() => {
     const body = document.querySelector('.ref-peek .surface-body').getBoundingClientRect()
     const card = document.querySelector('.ref-peek .mount').getBoundingClientRect()
@@ -41030,7 +41034,21 @@ await check('T421 查询面板统一选择：抬头三态 + 行首/卡角 checkb
     (qsel) => document.querySelector(`${qsel} .vcard[data-block-id]`)?.getBoundingClientRect().y ?? 0,
     qsel,
   )
-  assert(Math.abs(cardY1 - cardY0) <= 1, `批量条出现不该推动内容（槽位常驻）：${cardY0} → ${cardY1}`)
+  assert(Math.abs(cardY1 - cardY0) <= 1, `选择态不该推动内容：${cardY0} → ${cardY1}`)
+  const headMode = await page.evaluate((qsel) => {
+    const head = document.querySelector(`${qsel} .queryview-head`)
+    const count = head?.querySelector('.queryview-count')
+    const sel = head?.querySelector('.queryview-selcount')
+    return {
+      selecting: head?.dataset.selecting === '1',
+      countHidden: count ? getComputedStyle(count).display === 'none' : true,
+      selVisible: sel ? getComputedStyle(sel).display !== 'none' : false,
+    }
+  }, qsel)
+  assert(
+    headMode.selecting && headMode.countHidden && headMode.selVisible,
+    `选择态应是抬头这一行换内容（条数让位、选择计数在上）：${JSON.stringify(headMode)}`,
+  )
 
   await page.locator(`${qsel} .qv-view-btn`).click()
   await page.waitForTimeout(250)
@@ -41124,11 +41142,11 @@ await check('T421 查询面板统一选择：抬头三态 + 行首/卡角 checkb
     const q = document.querySelector(qsel)
     return {
       bar: q?.querySelector('.queryview-selcount')?.textContent ?? '',
-      hidden: q?.querySelector('.queryview-selbar')?.hidden ?? true,
+      selecting: q?.querySelector('.queryview-head')?.dataset.selecting === '1',
       checked: [...q.querySelectorAll('.blk-sel input')].filter((x) => x.checked).length,
     }
   }, qsel)
-  assert(!shortcut.hidden && shortcut.bar.includes('1') && shortcut.checked === 1, `大纲块选区仍应推给批量条并回写行首：${JSON.stringify(shortcut)}`)
+  assert(shortcut.selecting && shortcut.bar.includes('1') && shortcut.checked === 1, `大纲块选区仍应推给批量条并回写行首：${JSON.stringify(shortcut)}`)
 
   await page.evaluate(({ id, parentId, childId, foldParentId, hitChildId }) => {
     const ids = [id, parentId, childId, foldParentId, hitChildId]
@@ -41337,14 +41355,37 @@ await check('T423 派生成员大纲：行首 checkbox/抬头三态/批量属性
       { ids: headSel.ids, propId },
     )
   const before = await values()
+  /** 选择态＝抬头换内容：选不选都不推下面的行（槽位不在身体里，行高在进入时钉住）。 */
+  const rowY0 = await page.evaluate(
+    () => document.querySelector('.mount-editor .blk[data-block-id]')?.getBoundingClientRect().y ?? 0,
+  )
   await page.locator('.mount-derived-head .queryview-selall').click()
   await page.waitForTimeout(300)
-  const barSel = '.mount-body > .queryview-selbar'
+  const rowY1 = await page.evaluate(
+    () => document.querySelector('.mount-editor .blk[data-block-id]')?.getBoundingClientRect().y ?? 0,
+  )
+  assert(Math.abs(rowY1 - rowY0) <= 1, `挂载栏的选择态不该推动行：${rowY0} → ${rowY1}`)
+  const headMode = await page.evaluate(() => {
+    const head = document.querySelector('.mount-derived-head')
+    const why = head?.querySelector('.mount-derived-why')
+    const bar = head?.querySelector('.queryview-selbar')
+    return {
+      selecting: head?.dataset.selecting === '1',
+      whyHidden: why ? getComputedStyle(why).display === 'none' : true,
+      barVisible: bar ? getComputedStyle(bar).display !== 'none' : false,
+    }
+  })
+  assert(
+    headMode.selecting && headMode.whyHidden && headMode.barVisible,
+    `挂载栏的选择态应是抬头换内容：${JSON.stringify(headMode)}`,
+  )
+  const barSel = '.mount-derived-head .queryview-selbar'
   const selected = await page.evaluate(
     (bar) => {
       const el = document.querySelector(bar)
+      const cs = el ? getComputedStyle(el) : null
       return {
-        hidden: el instanceof HTMLElement ? el.hidden : true,
+        visible: Boolean(cs && cs.display !== 'none' && cs.visibility !== 'hidden'),
         bar: el?.querySelector('.queryview-selcount')?.textContent ?? '',
         checked: [...document.querySelectorAll('.mount-editor .blk-sel input')].filter((x) => x.checked).length,
       }
@@ -41352,7 +41393,7 @@ await check('T423 派生成员大纲：行首 checkbox/抬头三态/批量属性
     barSel,
   )
   assert(
-    !selected.hidden && selected.bar.includes(String(headSel.boxes)) && selected.checked === headSel.boxes,
+    selected.visible && selected.bar.includes(String(headSel.boxes)) && selected.checked === headSel.boxes,
     `成员抬头三态应覆盖全部可见成员：${JSON.stringify(selected)}`,
   )
   await page.locator(`${barSel} .queryview-selops`).click()

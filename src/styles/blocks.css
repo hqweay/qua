@@ -2223,6 +2223,29 @@
 .queryview-head > * {
   white-space: nowrap;
 }
+/*
+ * **选择态是抬头这一行的第二个内容**：批量条不另起一行、也不留常驻空位——
+ * 勾选时「先看」的件（条数/看法/刷新…）让位给「对选中的东西做什么」，
+ * 条件摘要保留（它是这一屏的上下文）；抬头高度由 `min-height`（正常态撑高）
+ * ＋ 进入选择那一刻的量高钉住，行数怎么变都不推下面的内容。
+ */
+.queryview-head {
+  min-height: var(--ui-row-h);
+}
+.queryview-head[data-selecting='1'] .queryview-count,
+.queryview-head[data-selecting='1'] .queryview-topcount,
+.queryview-head[data-selecting='1'] .queryview-stale,
+.queryview-head[data-selecting='1'] .queryview-options,
+.queryview-head[data-selecting='1'] .queryview-hidden,
+.queryview-head[data-selecting='1'] .queryview-refresh,
+.queryview-head[data-selecting='1'] .queryview-foldall,
+.queryview-head[data-selecting='1'] .queryview-newrow {
+  display: none;
+}
+.queryview-head .queryview-selcount {
+  /* 行内不抢宽：让条件摘要那一格吃掉空白，把操作推到右端（与正常态同一条收缩律） */
+  flex: none;
+}
 .queryview-count,
 .queryview-stale,
 .queryview-hidden,
@@ -2234,28 +2257,26 @@
 .queryview-newrow {
   flex: none;
 }
-/* 批量条：有选择才出现；只占一行 chrome，不浮在内容上 */
+/*
+ * **批量条就是「选择态」的那一行内容**，不是第二个盒子/第二行：
+ * 谁有选择态，谁把抬头这一行换成它（查询宿主用 `data-selecting`，派生抬头同理）。
+ * 正常态完全不占位，所以没有常驻空位、也不会按下出现推内容。
+ */
 .queryview-selbar {
   display: flex;
   align-items: center;
   gap: var(--ui-gap-2);
-  min-height: var(--ui-row-h);
-  margin-bottom: var(--ui-gap-2);
-  padding: 0 var(--ui-gap-3);
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-md);
-  background: var(--ui-surface-sunken);
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-text-secondary);
+  min-width: 0;
 }
-/* 有选择才显形，**槽位常驻**：按行出现会把下面整片内容推下去（视觉跳跃）。
-   只有「这一面根本没有批量选择」（`data-off`）才整格移除。
-   ⚠️ 不能用 `hidden` 属性当「藏起来但占位」：外壳有一条 `[hidden]{display:none !important}`。 */
-.queryview-selbar[data-empty='1'] {
-  visibility: hidden;
-  pointer-events: none;
+/* 派生抬头里的批量条：正常态不占位；选择态换内容（全选保留，「这一栏是什么」让位）。 */
+.mount-derived-head > .queryview-selbar {
+  display: none;
+  flex: 1;
 }
-.queryview-selbar[data-off='1'] {
+.mount-derived-head[data-selecting='1'] > .queryview-selbar {
+  display: flex;
+}
+.mount-derived-head[data-selecting='1'] > :not(.queryview-selbar):not(.queryview-selall) {
   display: none;
 }
 .queryview-selcount {

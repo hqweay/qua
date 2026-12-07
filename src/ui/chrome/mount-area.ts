@@ -603,7 +603,7 @@ export class MountArea {
       },
     })
 
-    this.bodyEl.append(this.derivedHeadEl, this.derivedSelBar, this.emptyEl, this.block.root, this.viewEl)
+    this.bodyEl.append(this.derivedHeadEl, this.emptyEl, this.block.root, this.viewEl)
 
     this.hitObserver = new MutationObserver(() => this.scheduleHitPaint())
     this.hitObserver.observe(this.editorEl, { subtree: true, childList: true, characterData: true })
@@ -679,8 +679,16 @@ export class MountArea {
      * 两个状态分开：`data-off` ＝ 这一面没有批量条（整格移除）；`hidden` ＝ 有批量面
      * 但当下没选（**槽位常驻**，避免按行出现把下面的内容推下去）。
      */
-    this.derivedSelBar.dataset.off = show ? '' : '1'
-    this.derivedSelBar.dataset.empty = n === 0 ? '1' : ''
+    const head = this.derivedHeadEl
+    const selecting = show && n > 0
+    const wasSelecting = head.dataset.selecting === '1'
+    /**
+     * 选择态＝抬头这一行换内容：进入时量一次高度钉住（正常态与选择态的行数可能不同），
+     * 退出时放开——批量条不再是身体里的第二行，选不选都不推下面的内容。
+     */
+    if (selecting && !wasSelecting) head.style.minHeight = `${head.offsetHeight}px`
+    if (!selecting) head.style.removeProperty('min-height')
+    head.dataset.selecting = selecting ? '1' : ''
     if (n > 0) this.derivedSelCount.textContent = t('ui.view.selectedCount', { count: n })
     const order = this.derivedRecordOrder
     const all = this.derivedSelAll
@@ -1758,6 +1766,10 @@ export class MountArea {
     const head = this.derivedHeadEl
     head.hidden = false
     head.replaceChildren()
+    /**
+     * 批量条住在抬头里（不是身体里的第二行）：选择态就是抬头换内容——
+     * 见 `paintSelection` 的 `data-selecting`。它不占正常态的位置（`display:none`）。
+     */
 
     const selAll = document.createElement('input')
     selAll.type = 'checkbox'
@@ -1837,6 +1849,7 @@ export class MountArea {
      * 提到抬头（可见性对齐），行只有内置四种、写设备状态（`setDerivedKind`）。
      * 拿不到菜单外壳时退回镜头——看法仍可切，只是多一层。
      */
+    head.append(this.derivedSelBar)
     if (this.deps.openMenu) {
       const kindBtn = document.createElement('button')
       kindBtn.type = 'button'

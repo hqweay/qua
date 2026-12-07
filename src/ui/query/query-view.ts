@@ -426,7 +426,6 @@ export interface ViewHostEls {
   /** 抬头整条（派生栏由挂载区画抬头，这一条要藏起来） */
   head: HTMLElement
   /** 批量条：有选择才显形（查询/派生栏） */
-  selbar: HTMLElement
   selCount: HTMLElement
   selOps: HTMLButtonElement
   selClear: HTMLButtonElement
@@ -504,19 +503,17 @@ export function createViewHostEls(): ViewHostEls {
   selAll.type = 'checkbox'
   selAll.className = 'queryview-selall'
   selAll.hidden = true
-  const selbar = document.createElement('div')
-  selbar.className = 'queryview-selbar'
-  // 常驻槽位：空的时候只藏内容（不是 `hidden`——外壳的 `[hidden]` 是 display:none !important）
-  selbar.dataset.empty = '1'
   const selCount = document.createElement('span')
   selCount.className = 'queryview-selcount'
+  selCount.hidden = true
   const selOps = document.createElement('button')
   selOps.type = 'button'
   selOps.className = 'queryview-selops'
+  selOps.hidden = true
   const selClear = document.createElement('button')
   selClear.type = 'button'
   selClear.className = 'queryview-selclear'
-  selbar.append(selCount, selOps, selClear)
+  selClear.hidden = true
   const refresh = document.createElement('button')
   refresh.type = 'button'
   refresh.className = 'queryview-refresh'
@@ -532,7 +529,11 @@ export function createViewHostEls(): ViewHostEls {
   hiddenNote.type = 'button'
   hiddenNote.className = 'queryview-hidden'
   hiddenNote.hidden = true
-  head.append(title, selAll, count, topCount, stale, filters, views, optionsBtn, hiddenNote, refresh, foldAll, newRow)
+  /**
+   * **选择态是抬头这一行的第二个内容**：批量条不另起一行、也不占常驻空位——
+   * 勾选时这一行换成「已选 N 项 ＋ 操作」，取消后换回来（`data-selecting` 切）。
+   */
+  head.append(title, selAll, count, selCount, topCount, stale, filters, views, optionsBtn, hiddenNote, refresh, foldAll, newRow, selOps, selClear)
 
   const tree = document.createElement('div')
   tree.className = 'queryview-tree'
@@ -561,11 +562,10 @@ export function createViewHostEls(): ViewHostEls {
   emptyAdd.className = 'queryview-empty-add'
   emptyAdd.hidden = true
 
-  root.append(head, selbar, tree, body)
+  root.append(head, tree, body)
   return {
     root,
     head,
-    selbar,
     selCount,
     selOps,
     selClear,
@@ -781,9 +781,6 @@ export class ViewHost {
     this.deps = deps
     if (deps.derived || this.source.kind === 'query') {
       this.selection = new ViewSelection(() => this.paintSelection())
-    } else {
-      // 没有批量面：整格移除（不是「藏起来占位」——这一面永远不会有选择）
-      this.els.selbar.dataset.off = '1'
     }
     /**
      * 表面进 DOM：`inline` 与 `center` 的差别只在几何/抬头去重（行上已经有块名），
@@ -1057,18 +1054,26 @@ export class ViewHost {
   private paintSelection(): void {
     const sel = this.selection
     if (!sel) {
-      // 没有批量面：整格移除（不是「藏起来占位」——这一面永远不会有选择）
-      this.els.selbar.dataset.off = '1'
-      this.els.selbar.dataset.empty = '1'
+      this.els.head.dataset.selecting = ''
       this.els.selAll.hidden = true
+      this.els.selCount.hidden = true
+      this.els.selOps.hidden = true
+      this.els.selClear.hidden = true
       return
     }
-    delete this.els.selbar.dataset.off
     const n = sel.size
     /**
-     * 空的时候只藏内容、**槽位常驻**（CSS）：批量条按行出现会把下面整片内容推下去。
+     * 勾选时**同一行换内容**：批量条不再是第二行。抬头的高度在**进入选择那一刻量一次**
+     * 钉住（条件摘要换行数可能因让位而变化），退出时放开——选不选都不推下面的内容。
      */
-    this.els.selbar.dataset.empty = n === 0 ? '1' : ''
+    const head = this.els.head
+    const wasSelecting = head.dataset.selecting === '1'
+    if (n > 0 && !wasSelecting) head.style.minHeight = `${head.offsetHeight}px`
+    if (n === 0) head.style.removeProperty('min-height')
+    head.dataset.selecting = n > 0 ? '1' : ''
+    this.els.selCount.hidden = n === 0
+    this.els.selOps.hidden = n === 0
+    this.els.selClear.hidden = n === 0
     if (n > 0) this.els.selCount.textContent = t('ui.view.selectedCount', { count: n })
     const order = this.selectionOrder()
     this.els.selAll.hidden = order.length === 0
