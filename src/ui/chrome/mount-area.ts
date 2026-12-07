@@ -122,6 +122,12 @@ export interface MountAreaDeps {
   /** 派生大纲（成员/引用/提及…）选中后开同一份批量菜单（装配层持有） */
   openSelectionMenu?: (ids: readonly string[], anchor: DOMRect, trigger: HTMLElement) => void
   /**
+   * **这一面接不接批量选择**（缺省接）。hover 预览不接：它只回答「谁引用了这一块」，
+   * 行首勾选与批量条属于坐得住的工作面——预览连派生抬头（全选入口）都裁掉了，
+   * 只留逐行勾选是半个能力。批量去点徽标后的底部反链栏／右槽窗口。
+   */
+  selectable?: boolean
+  /**
    * **接上与正文同一套编辑器事件**（点引用/点块标/右键块菜单/`#`·`@` 补全…）。
    *
    * 为什么是「接一份」而不是在这里一项一项写：这些编辑器是同一种东西，
@@ -556,14 +562,18 @@ export class MountArea {
         this.render()
       },
       // 派生大纲的行首 checkbox：目标集＝这一栏现算出来的派生记录
-      rowSelection: {
-        has: (id) => this.selection.has(id),
-        target: (id) => this.derivedRecordIds.has(id),
-        pick: (id, extend) => {
-          this.selection.pick(id, extend, this.derivedRecordOrder)
-          this.block.ed?.bsel.clearBlockSelection()
-        },
-      },
+      ...(this.deps.selectable === false
+        ? {}
+        : {
+            rowSelection: {
+              has: (id) => this.selection.has(id),
+              target: (id) => this.derivedRecordIds.has(id),
+              pick: (id, extend) => {
+                this.selection.pick(id, extend, this.derivedRecordOrder)
+                this.block.ed?.bsel.clearBlockSelection()
+              },
+            },
+          }),
       // 挂载区的一行是查询/派生结果：根是派生的，只能往下编辑，不能当兄弟序搬
       structuralScope: 'roots',
       wire: (editor, change) => deps.wire(editor, change),
@@ -649,10 +659,10 @@ export class MountArea {
    * 派生大纲的选择投影：批量条、抬头三态、行首 checkbox。
    *
    * 表格/卡片那半边已经归 `ViewHost`（它自己有同一条）；这里只服务**大纲**
-   * ——与查询视图大纲同一套样式与菜单，成员/引用/提及都能批量。
+   * ——与查询视图大纲同一套样式与菜单，成员/引用/提及都能批量（预览面除外，见 `selectable`）。
    */
   private paintSelection(): void {
-    const show = this.derivedOutline
+    const show = this.derivedOutline && this.deps.selectable !== false
     const n = this.selection.size
     this.derivedSelBar.hidden = !show || n === 0
     if (n > 0) this.derivedSelCount.textContent = t('ui.view.selectedCount', { count: n })

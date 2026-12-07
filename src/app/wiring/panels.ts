@@ -2008,6 +2008,11 @@ export function setupPanels(deps: PanelsDeps) {
     activate: (tabId: string) => void
     /** 写设备/条目状态之后重画**这一面**（右槽卡、引用浮层各是不同实例） */
     renderSurface: () => void
+    /**
+     * 这一面接不接批量选择（缺省接）。引用 peek 不接：它是 hover 就看一眼的预览面，
+     * 选择与批量是一次要坐得住的多步意图；它连派生抬头（全选入口）都裁掉了。
+     */
+    selectable?: boolean
   }
 
   /** 改指向：选一个目标块，把「指向当前宿主」的指针改过去（反链栏＝引用 kinds，成员栏＝tag） */
@@ -2075,6 +2080,8 @@ export function setupPanels(deps: PanelsDeps) {
       owners,
       journalMounts: () => journalMounts(),
       host: spec.host,
+      // 面能力：预览面不接批量选择（判据在 `MountSurface.selectable`）
+      selectable: spec.selectable !== false,
       onChange: () => {
         syncSections()
         scheduleSave()
@@ -2317,6 +2324,8 @@ export function setupPanels(deps: PanelsDeps) {
       viewSurface: 'dock',
       inlineViewBodies: false,
       expanded: true,
+      // 只答「谁引用了这一块」：批量去点徽标后的底部反链栏／右槽窗口（那里是持久面）
+      selectable: false,
       refocus: refocusAfterMountOp,
       activate: (tabId) => area?.activateTab(tabId),
       renderSurface: () => area?.render(),

@@ -32937,6 +32937,9 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
       foot: Boolean(box?.querySelector('.surface-foot')),
       acts: box?.querySelectorAll('.surface-head .surface-act').length ?? 0,
       propsHidden: !props || getComputedStyle(props).display === 'none',
+      // 预览面不接批量选择：行首 checkbox 与批量条都不该出现（批量归底部反链栏/右槽）
+      boxes: box?.querySelectorAll('.mount-editor .blk-sel').length ?? 0,
+      selbarHidden: box?.querySelector('.queryview-selbar')?.hidden ?? true,
     }
   })
   assert(peek.editable && peek.rows > 0, `浮层里应是可编辑块列：${JSON.stringify(peek)}`)
@@ -32944,6 +32947,7 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
   assert(peek.title === '' && !peek.foot && peek.acts === 0, `浮层不该留脚注或多余图标：${JSON.stringify(peek)}`)
   assert(peek.propsHidden, '浮层不该展示创建时间这类属性行：' + JSON.stringify(peek))
   assert(peek.atoms > 0, `块行要把引用原子原样画出来，不是替数据做摘要：${JSON.stringify(peek)}`)
+  assert(peek.boxes === 0 && peek.selbarHidden, `hover 浮层不接批量选择：${JSON.stringify(peek)}`)
   const gaps = await page.evaluate(() => {
     const body = document.querySelector('.ref-peek .surface-body').getBoundingClientRect()
     const card = document.querySelector('.ref-peek .mount').getBoundingClientRect()
