@@ -147,9 +147,10 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 | `[39]` | **内容写入只许走 `writeBlockContent`**（`anno.range` 的唯一维护点） | `arch-check` `[39]`（AST 找 `.content = …`，豁免重放／回滚／落盘编码三类恒等式） | **跑** |
 | `[40]` | **命令调用的参数键与声明表对账**：调用的键 ⊆ `decls.ts` 的 `args` 键，声明的 `required` ⊆ 调用的键（`...spread` 跳过必需键那半） | `arch-check` `[40]`（AST：转发器 `invoke`／`run`／`propWrite` 的 `core.*` 字面量调用；动态载荷归 `Registry.invoke` 的运行时闸） | **跑** |
 | `[41]` | **卡片落点的 `dropEffect` 必须被载荷的 `effectAllowed` 允许**（失配时真拖不 drop，合成事件照样绿） | `arch-check` `[41]`（反证过：把 tab 落点改回 `effect:'copy'` 会红；`copyMove` 等价写法照样过） | **跑** |
+| `[43]` | **TS 里的层级也走 `--ui-z-*`**（`[28]` 只扫 CSS；`style.zIndex = String(1000 + n)` 这类逃逸会静默盖住菜单／确认框／提示条） | `arch-check` `[43]`（AST：`zIndex` 赋值、`setProperty('z-index', …)`、字符串里的 `z-index: <数字>`；读 token 再叠位次的写法不命中。反证过：把浮面栈改回 `1000 + n` 会红） | **跑** |
 
-**当前基线**：`pnpm arch:check` 硬断言 **34/34 过**（`[12b]` 是如实记账、不拦门的欠账；
-另有 6 条「等内核」，见 §4）。`[37]`／`[38]` 是更早补的静态对账，尚未逐条写进本表。
+**当前基线**：`pnpm arch:check` 硬断言 **36/36 过**（`[12b]` 是如实记账、不拦门的欠账；
+另有 6 条「等内核」，见 §4）。`[37]`／`[38]`／`[42]` 是更早补的静态对账，尚未逐条写进本表。
 
 ---
 

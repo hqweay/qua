@@ -2177,6 +2177,81 @@ function commandDecls() {
   })
 }
 
+{
+  /**
+   * **TS 里写 z-index 同样只能走 `--ui-z-*`**（`[28]` 只扫 CSS，这是它漏掉的那半边）。
+   *
+   * 来由是真事故：浮面栈把 `style.zIndex` 写成 `String(1000 + n)`，越过全部语义层级；
+   * 从浮面里开出的菜单、确认框、说明、提示条全被它盖住——菜单「看得到点不到」，
+   * 确认框被盖住等于那道闸没了。`[28]` 当时是绿的，因为它只读 `.css`：**层叠逃逸到
+   * TS 就是它的盲区**，而失败形态同样是静默被盖住、没有报错。
+   *
+   * 判据不是「不许碰 zIndex」——浮面栈按位次排是正当需求，正确写法是从 token 读起点
+   * （`getComputedStyle(...).getPropertyValue('--ui-z-*')`）再叠位次。所以这里只拦
+   * **数字字面量**：`zIndex = 1000`、`zIndex = String(70 + n)`、`style.setProperty('z-index', '70')`、
+   * 以及 `cssText` 里写 `z-index: <数字>`。读 token 的写法一个都不命中。
+   */
+  const hits = []
+  /** 一个表达式里有没有「直接出现的层级数字」（不是读 token 得来的） */
+  const hasBareLevel = (n, sf) => {
+    if (!n) return false
+    let bad = false
+    const visit = (x) => {
+      if (bad) return
+      // 数字字面量／纯数字串 ⇒ 裸层级；读 token 得来的是变量，不会是字面量
+      if (ts.isNumericLiteral(x) || (ts.isStringLiteral(x) && /^\s*\d+\s*$/.test(x.text))) {
+        bad = true
+        return
+      }
+      ts.forEachChild(x, visit)
+    }
+    visit(n)
+    return bad
+  }
+  for (const f of codeFiles) {
+    const { sf } = tsFile(f)
+    const path = rel(f)
+    const lineOf = (n) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+    const visit = (n) => {
+      // ① `style.zIndex = <数字>`
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        const left = n.left
+        if (ts.isPropertyAccessExpression(left) && left.name.text === 'zIndex' && hasBareLevel(n.right, sf)) {
+          hits.push(`${path}:${lineOf(n)}  \`zIndex\` 直接写数字`)
+        }
+      }
+      // ② `setProperty('z-index', <数字>)`
+      if (
+        ts.isCallExpression(n) &&
+        ts.isPropertyAccessExpression(n.expression) &&
+        n.expression.name.text === 'setProperty'
+      ) {
+        const key = n.arguments[0]
+        if (key && ts.isStringLiteral(key) && key.text === 'z-index' && hasBareLevel(n.arguments[1], sf)) {
+          hits.push(`${path}:${lineOf(n)}  \`setProperty('z-index', …)\` 直接写数字`)
+        }
+      }
+      // ③ 字符串里写 `z-index: 70`（cssText、模板串）
+      if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateExpression(n)) {
+        if (/z-index\s*:\s*\d/.test(n.getText(sf))) hits.push(`${path}:${lineOf(n)}  字符串里写 \`z-index: <数字>\``)
+      }
+      ts.forEachChild(n, visit)
+    }
+    ts.forEachChild(sf, visit)
+  }
+  add({
+    id: 43,
+    title: 'TS 里的层级也走 `--ui-z-*`（不许 `zIndex = <数字>`／字符串里的 `z-index: <数字>`）',
+    method: 'TypeScript AST 扫 src/**+electron/**：`zIndex` 赋值、`setProperty("z-index", …)`、字符串字面量里的 `z-index: <数字>`',
+    scope: `src/**/*.ts ＋ electron/**/*.ts（${codeFiles.length} 个文件）`,
+    whitelist: '从 token 读起点再叠位次的写法（`getComputedStyle(...).getPropertyValue("--ui-z-*")`）不命中——那是唯一正确形状',
+    hits: hits.length,
+    detail: hits,
+    note:
+      '[28] 只扫 CSS，层叠逃逸到 TS 是它的盲区；失败形态同样静默（被盖住不报错）。判据是「层级数字只能来自 token」，不是「不许碰 zIndex」',
+  })
+}
+
 /* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */
