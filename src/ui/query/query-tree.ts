@@ -46,6 +46,7 @@ import {
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { roleText } from './query-builder.ts'
 import { markPicker } from './mark-picker.ts'
+import { pickOne } from '../chrome/pick-one.ts'
 
 /** 字段下拉的一项（与 `core/query/query-fields.ts` 的 `QueryFieldOption` 结构相同；`kind` 可缺省） */
 type FieldOption = { id: string; label: string; kind?: PropKind; count?: number; total?: number; open?: true }
@@ -145,13 +146,6 @@ function defaultRow(kind: TreeRowKind, field: string): TreeRow {
   return { kind: 'stamp', field: ENGINE_CREATED, op: 'on', date: todayISO() }
 }
 
-function option(value: string, label: string): HTMLOptionElement {
-  const o = document.createElement('option')
-  o.value = value
-  o.textContent = label
-  return o
-}
-
 function selectEl(
   options: readonly { value: string; label: string }[],
   value: string,
@@ -159,12 +153,8 @@ function selectEl(
   cls: string,
   data?: string,
 ): HTMLSelectElement {
-  const sel = document.createElement('select')
-  sel.className = cls
+  const sel = pickOne({ className: cls, options, value, onChange })
   if (data) sel.dataset.qt = data
-  for (const o of options) sel.appendChild(option(o.value, o.label))
-  sel.value = value
-  sel.addEventListener('change', () => onChange(sel.value))
   return sel
 }
 
@@ -799,20 +789,24 @@ export class QueryTree {
     current: string,
     onChange: (next: string) => void,
   ): HTMLSelectElement {
-    const sel = document.createElement('select')
-    sel.className = 'qt-field'
+    const sel = pickOne({
+      className: 'qt-field',
+      options: [
+        ...options.filter((o) => !o.system).map((o) => ({
+          value: o.value,
+          label: o.label,
+          group: t('ui.query.fieldGroup.props'),
+        })),
+        ...options.filter((o) => o.system).map((o) => ({
+          value: o.value,
+          label: o.label,
+          group: t('ui.query.fieldGroup.system'),
+        })),
+      ],
+      value: current,
+      onChange,
+    })
     sel.dataset.qt = 'field'
-    const addGroup = (label: MsgId, opts: typeof options): void => {
-      if (opts.length === 0) return
-      const g = document.createElement('optgroup')
-      g.label = t(label)
-      for (const o of opts) g.appendChild(option(o.value, o.label))
-      sel.appendChild(g)
-    }
-    addGroup('ui.query.fieldGroup.props', options.filter((o) => !o.system))
-    addGroup('ui.query.fieldGroup.system', options.filter((o) => o.system))
-    sel.value = current
-    sel.addEventListener('change', () => onChange(sel.value))
     return sel
   }
 
@@ -859,20 +853,28 @@ export class QueryTree {
       const options = this.deps.choices?.(row.field) ?? []
       const current = row.value
       const field = this.fieldOption(row.field)
-      const sel = document.createElement('select')
-      sel.className = 'qt-value'
-      sel.dataset.qt = 'value'
-      sel.appendChild(option('', t('ui.query.builder.noValue')))
-      if (current !== '' && !options.some((c) => c.id === current)) {
-        // 值域开放（`_lang`）：未知写法是合法数据，照原文显示；闭合值域才说「已删除」
-        sel.appendChild(option(current, field?.open === true ? current : t('ui.query.choiceDeleted')))
-      }
-      for (const c of options) sel.appendChild(option(c.id, c.label))
-      sel.value = current
-      sel.addEventListener('change', () => {
-        row.value = sel.value
-        this.syncRow(sel, row)
+      const sel = pickOne({
+        className: 'qt-value',
+        options: [
+          { value: '', label: t('ui.query.builder.noValue') },
+          ...(current !== '' && !options.some((c) => c.id === current)
+            ? [
+                {
+                  value: current,
+                  // 值域开放（`_lang`）：未知写法是合法数据，照原文显示；闭合值域才说「已删除」
+                  label: field?.open === true ? current : t('ui.query.choiceDeleted'),
+                },
+              ]
+            : []),
+          ...options.map((c) => ({ value: c.id, label: c.label })),
+        ],
+        value: current,
+        onChange: (next) => {
+          row.value = next
+          this.syncRow(sel, row)
+        },
       })
+      sel.dataset.qt = 'value'
       return sel
     }
     if (kind === 'date') {
