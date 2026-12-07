@@ -49,6 +49,29 @@ export interface MentionDeps {
   refCount: (blockId: string) => number
   /** 新建页行的第二落点徽标（`⌥↵` 建普通块） */
   newPageAltHint: string
+  /** `@` 里最近选中过的 id（设备态选择历史，最新在前）；缺省＝没有历史 */
+  recentIds?: () => readonly string[]
+}
+
+/**
+ * **同档内按最近选中优先**：最近用过的先出。
+ *
+ * 只动**同一档内部**的顺序：精确地址、页/块分组、名字命中先于正文命中这些档位
+ * 回答的是「为什么这一行在这里」，最近使用只回答「同一档里先看谁」。
+ * 没记过的 id 排在记过的之后，彼此保持原来的文档序（稳定排序）。
+ */
+function byRecent(rows: Row[], recent: readonly string[]): Row[] {
+  if (rows.length < 2 || recent.length === 0) return rows
+  const idOf = (row: Row): string => {
+    const pick = row.pick
+    if (!pick) return ''
+    return pick.kind === 'page' || pick.kind === 'block' || pick.kind === 'tag' ? pick.id : ''
+  }
+  const rank = new Map(recent.map((id, i) => [id, i]))
+  return rows
+    .map((row, i) => ({ row, i, r: rank.get(idOf(row)) ?? Number.MAX_SAFE_INTEGER }))
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((x) => x.row)
 }
 
 /** 行上用一段正文当名字：截短，别把一行撑成一段 */
@@ -259,5 +282,10 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
   const newRows: Row[] = newRow ? [newRow] : []
   // 块组内：名字命中在前，正文命中在后；两组各自有上限，合并后再按组上限收一次
   const blocks = [...namedBlocks, ...textBlocks].slice(0, MENTION_CAP)
-  return [...exactRows, ...pages, ...blocks, ...newRows]
+  /**
+   * **同档内先看最近选中的**：页组与块组各自稳定重排，档位边界不动
+   * （精确行仍第一、页仍在块前、新建行仍最后）。上限在重排之前已经收过 ⇒ 覆盖面不变。
+   */
+  const recent = deps.recentIds?.() ?? []
+  return [...exactRows, ...byRecent(pages, recent), ...byRecent(blocks, recent), ...newRows]
 }

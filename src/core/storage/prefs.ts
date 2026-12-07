@@ -140,6 +140,12 @@ export interface Prefs {
    * 内置板 key 不进来（板本身常驻）；跨设备的「我的色板」要色值进 KB，另行立项。
    */
   recentColors: string[]
+  /**
+   * `@` 候选中「最近选中」的名单（设备态：这一台机器上通过 `@` 引用过谁，不进库）。
+   * 只记**在 `@` 里选中插入**过的页/块 id，最新在前、去重封顶；候选据此在同档内优先。
+   * 与 `recentCommands`／`recentIcons` 同一形状：这是选择历史，不是「最近修改」。
+   */
+  recentMentions: string[]
   /** @deprecated 2026-10-19 起的旧形状；只用于读迁移，写一律写 `dock` */
   railOpen?: boolean
   /**
@@ -302,6 +308,7 @@ export const DEFAULT_PREFS: Prefs = {
   recentCommands: [],
   recentIcons: [],
   recentColors: [],
+  recentMentions: [],
   // 块下属性默认**一行摘要**：正文是主角，属性是注记；长页里一栏一行会把长度翻倍
   propsDensity: 'summary',
   propsLineMode: {},
@@ -496,6 +503,11 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     ? [...new Set(p.recentCommands.filter((n): n is string => typeof n === 'string' && n !== ''))].slice(0, 12)
     : []
 
+  // `@` 的最近选中名单：同上（选择历史，不是「最近修改」）
+  const recentMentions = Array.isArray(p.recentMentions)
+    ? [...new Set(p.recentMentions.filter((n): n is string => typeof n === 'string' && n !== ''))].slice(0, 50)
+    : []
+
   // 面板固定：库态 id 列表，非空串才收、去重、保序（顺序就是用户固定的先后）
   const palettePins = Array.isArray(p.palettePins)
     ? [...new Set(p.palettePins.filter((id): id is string => typeof id === 'string' && id !== ''))]
@@ -597,6 +609,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     recentCommands,
     recentIcons,
     recentColors,
+    recentMentions,
     palettePins,
     filterPresets,
     savedSearches,

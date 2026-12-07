@@ -617,3 +617,20 @@ test('库侧状态：库侧写失败 ⇒ save 如实报失败（不许假装存�
   const r = await s.save({ prefs: DEFAULT_PREFS, folded: {} })
   assert.equal(r.ok, false, '库侧写不进去必须如实报')
 })
+
+test('`@` 最近选中：坏项丢掉、去重、封顶 50；缺字段 ⇒ 空', () => {
+  assert.deepEqual(normalizePrefs(undefined).recentMentions, [], '缺字段 ⇒ 空')
+  const p = normalizePrefs({
+    recentMentions: ['a', 'a', '', 42 as unknown as string, 'b', null as unknown as string],
+  } as unknown as Partial<Prefs>)
+  assert.deepEqual(p.recentMentions, ['a', 'b'], '非空串才收，保持首次出现的顺序')
+  const many = normalizePrefs({
+    recentMentions: Array.from({ length: 80 }, (_, i) => `id-${i}`),
+  } as unknown as Partial<Prefs>)
+  assert.equal(many.recentMentions.length, 50, '封顶 50（与 noteRecentMention 一致）')
+  assert.deepEqual(
+    normalizePrefs({ recentMentions: 'nope' } as unknown as Partial<Prefs>).recentMentions,
+    [],
+    '不是数组 ⇒ 空',
+  )
+})

@@ -41412,6 +41412,67 @@ await check(
   },
 )
 
+/**
+ * T429 `@` 候选的「最近选中」：在 `@` 里选过谁，下次同档内先出谁。
+ *
+ * 钉三件：① 选中页/块行即记账（设备态 `recentMentions`，含落盘）；② 下次 `@`
+ * 同一查询词时，选过的那一块在块组里排第一；③ 档位边界不动（新建行仍在最后）。
+ */
+await check('T429 `@` 候选同档内最近选中优先，且存档为设备态', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+
+  const setup = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = window.__qua.blocks()[0].id
+    const a = ed.insert.insertBlockAfter(rootId, '最近甲 检索词')
+    const b = ed.insert.insertBlockAfter(a, '最近乙 检索词')
+    const typing = ed.insert.insertBlockAfter(b, '')
+    window.__qua.focusBlock(typing, 0)
+    return { a, b, typing }
+  })
+  await page.waitForTimeout(150)
+
+  await page.keyboard.type('@检索词')
+  await page.waitForTimeout(250)
+  const rows = await layerRows(page)
+  const atA = rows.findIndex((r) => r.label.includes('最近甲'))
+  const atB = rows.findIndex((r) => r.label.includes('最近乙'))
+  assert(atA >= 0 && atB >= 0, `前置：两块都应出现在候选里：${JSON.stringify(rows.slice(0, 6))}`)
+  assert(atA < atB, `前置：没记过之前按文档序（甲在乙前）：${JSON.stringify(rows.slice(0, 6))}`)
+  await page.locator('.layer-item').nth(atB).click()
+  await page.waitForTimeout(400)
+
+  const saved = await page.evaluate(() => {
+    // 设备字节是信封形状（`{backend, envelope, data:{prefs,…}}`）：偏好住 `data.prefs`
+    const raw = localStorage.getItem('qua.device')
+    const p = raw ? JSON.parse(raw) : {}
+    return p.data?.prefs?.recentMentions ?? []
+  })
+  assert(saved[0] === setup.b, `选中即记账（最新在前）：${JSON.stringify(saved)}`)
+
+  // 再敲一次同一个查询词：选过的乙应排到块组第一
+  const next = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const id = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+    window.__qua.focusBlock(id, 0)
+    return id
+  })
+  await page.keyboard.type('@检索词')
+  await page.waitForTimeout(250)
+  const rows2 = await layerRows(page)
+  const order = rows2.map((r) => r.label)
+  const i2A = order.findIndex((x) => x.includes('最近甲'))
+  const i2B = order.findIndex((x) => x.includes('最近乙'))
+  assert(i2B >= 0 && i2B < i2A, `选过的块下次应排在本组第一：${JSON.stringify(order)}`)
+  const last = order[order.length - 1] ?? ''
+  assert(last.startsWith('新建页面'), `档位边界不变（新建行仍在最后）：${JSON.stringify(order)}`)
+
+  await ctx.close()
+  return `选过的块记入设备态并在下次 @ 时排本组第一；档位边界不变`
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

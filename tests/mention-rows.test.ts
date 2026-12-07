@@ -26,12 +26,13 @@ const b = (id: string, text: string, extra: Partial<Block> = {}): Block => ({
   ...extra,
 })
 
-function rowsOf(forest: Block[], query: string, selfId: string | null = null) {
+function rowsOf(forest: Block[], query: string, selfId: string | null = null, recent: string[] = []) {
   const deps: MentionDeps = {
     forest: () => forest,
     selfBlockId: () => selfId,
     refCount: () => 0,
     newPageAltHint: '',
+    recentIds: () => recent,
   }
   return mentionRows(query, deps)
 }
@@ -224,4 +225,55 @@ test('页仍进页面组；带地址的普通块进块组（名字不改变身�
   const rows = rowsOf(forest, '术语')
   assert.equal(rows.find((r) => r.id === 'retrieval/page/page-x')?.group, 'retrieval/1-page')
   assert.equal(rows.find((r) => r.id === 'retrieval/block/block-x')?.group, 'retrieval/2-block')
+})
+
+test('最近选中：只在同档内优先——页组内、块组内各自前移，档位边界不动', () => {
+  const forest = [
+    b('page-a', '页甲描述', { props: { _aliases: ['甲研究'], _lists: ['page'] } }),
+    b('page-b', '页乙描述', { props: { _aliases: ['乙研究'], _lists: ['page'] } }),
+    b('block-a', '研究 正文甲'),
+    b('block-b', '研究 正文乙'),
+  ]
+  // 没有历史：文档序
+  const plain = rowsOf(forest, '研究')
+  assert.deepEqual(
+    plain.map((r) => r.id),
+    [
+      'retrieval/page/page-a',
+      'retrieval/page/page-b',
+      'retrieval/block/block-a',
+      'retrieval/block/block-b',
+      'retrieval/newPage/研究',
+    ],
+  )
+  // 记过乙：页组与块组各自把乙提到前面，页仍整体在块前
+  const recent = rowsOf(forest, '研究', null, ['block-b', 'page-b'])
+  assert.deepEqual(
+    recent.map((r) => r.id),
+    [
+      'retrieval/page/page-b',
+      'retrieval/page/page-a',
+      'retrieval/block/block-b',
+      'retrieval/block/block-a',
+      'retrieval/newPage/研究',
+    ],
+  )
+})
+
+test('最近选中：不越过精确置顶，也不让新建行提前', () => {
+  const forest = forestWithExactPage()
+  const rows = rowsOf(forest, '张三', null, ['block-text', 'page-contains'])
+  assert.equal(rows[0]?.group, 'retrieval/1-exact', '精确命中仍第一')
+  const fresh = rowsOf(forest, '张三不存在', null, ['page-contains'])
+  assert.equal(fresh[fresh.length - 1]?.group, 'retrieval/3-new', '新建行仍最后')
+})
+
+test('最近选中：没记过的保持原文档序（稳定排序）', () => {
+  const forest = [b('x1', '同词 一'), b('x2', '同词 二'), b('x3', '同词 三')]
+  const rows = rowsOf(forest, '同词', null, ['x3'])
+  assert.deepEqual(
+    rows.map((r) => r.id),
+    // 新建页行恒最后（没有同名页时才有）
+    ['retrieval/block/x3', 'retrieval/block/x1', 'retrieval/block/x2', 'retrieval/newPage/同词'],
+  )
 })

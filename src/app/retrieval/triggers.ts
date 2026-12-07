@@ -68,6 +68,12 @@ export interface TriggerDeps {
    * 提供者是装配层传的（走关系索引查表）；源自己不认得索引长什么样。
    */
   refCount: (blockId: string) => number
+  /**
+   * `@` 候选的「最近选中」顺序（设备态选择历史，最新在前）。只用于**同档内**优先：
+   * 精确地址、页/块分组、名字命中先于正文命中这些档位不因它重排——档位回答
+   * 「为什么这一行在这里」，最近使用只回答「同一档里先看谁」。
+   */
+  recentIds: () => readonly string[]
 }
 
 export interface Trigger {

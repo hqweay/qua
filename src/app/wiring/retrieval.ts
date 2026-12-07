@@ -211,6 +211,8 @@ const triggerDeps: TriggerDeps = {
   selfBlockId: () => getEd().caretBlock() ?? getEd().sel?.aBlock ?? null,
   // 块行的反链数：主编辑器的 store 即共享关系索引，查表 O(这一块的边数)
   refCount: (id) => inboundRefCount(getEd().store.index, id),
+  // `@` 候选的「最近选中」排序信号（设备态选择历史；不是最近修改）
+  recentIds: () => prefs().recentMentions ?? [],
 }
 
 const triggers = createTriggers(triggerDeps)
@@ -531,6 +533,8 @@ function pickRow(ch: TriggerChar, row: Row, mods: PickMods): void {
   }
 
   if (pick.kind === 'page' || pick.kind === 'block') {
+    // 选中即记账：`@` 里引用过谁 = 候选「同档内最近优先」的信号（设备态，不进库）
+    noteRecentMention(pick.id)
     // ⇧↵ ＝ 插入并命名：先在光标处问「这一处显示什么」，名字随插入一笔落下。
     // ↵ 不变（普通插入），所以常用路径不多一步。
     if (mods.shiftKey) {
@@ -619,6 +623,23 @@ function noteRecentCommand(name: string): void {
   const prev = prefs().recentCommands ?? []
   if (prev[0] === name) return
   prefs().recentCommands = [name, ...prev.filter((n) => n !== name)].slice(0, RECENT_COMMANDS_MAX)
+  scheduleDeviceSave()
+}
+
+/** `@` 最近选中的封顶数（与 `normalizePrefs` 的裁剪一致；改一起改） */
+const RECENT_MENTIONS_MAX = 50
+
+/**
+ * 记一笔「在 `@` 里选中了谁」（设备态，不进库）。
+ *
+ * 只记**真的插入了引用的那一下**（页行／块行、含 ⇧↵ 命名那条路）——新建页与新建块
+ * 不属于「曾经选过它」。最新在前、去重、封顶；候选取它做同档内排序。
+ */
+function noteRecentMention(id: string): void {
+  if (id === '') return
+  const prev = prefs().recentMentions ?? []
+  if (prev[0] === id) return
+  prefs().recentMentions = [id, ...prev.filter((n) => n !== id)].slice(0, RECENT_MENTIONS_MAX)
   scheduleDeviceSave()
 }
 
