@@ -9,6 +9,7 @@
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { SortKey } from '../../core/index.ts'
+import { pickOne } from '../chrome/pick-one.ts'
 
 /** 一行候选：排序键 ＋ 显示名 */
 export interface SortRowField {
@@ -41,36 +42,27 @@ export function paintSortRows(
   draft.forEach((s, i) => {
     const row = document.createElement('div')
     row.className = 'qsp-row'
-    const col = document.createElement('select')
-    col.className = 'qsp-field ui-input'
-    for (const f of fields) {
-      const o = document.createElement('option')
-      o.value = f.id
-      o.textContent = f.label
-      col.append(o)
-    }
-    col.value = s.by
-    if (col.value !== s.by) col.value = ''
-    col.onchange = () => {
-      draft[i] = { ...s, by: col.value }
-      repaint()
-    }
-    const dir = document.createElement('select')
-    dir.className = 'qsp-dir ui-input'
-    for (const [v, key] of [
-      ['asc', 'ui.view.sortAsc'],
-      ['desc', 'ui.view.sortDesc'],
-    ] as const) {
-      const o = document.createElement('option')
-      o.value = v
-      o.textContent = t(key)
-      dir.append(o)
-    }
-    dir.value = s.dir
-    dir.onchange = () => {
-      draft[i] = { ...s, dir: dir.value === 'desc' ? 'desc' : 'asc' }
-      repaint()
-    }
+    const col = pickOne({
+      className: 'qsp-field ui-input',
+      options: fields.map((f) => ({ value: f.id, label: f.label })),
+      value: s.by,
+      onChange: (value) => {
+        draft[i] = { ...s, by: value }
+        repaint()
+      },
+    })
+    const dir = pickOne({
+      className: 'qsp-dir ui-input',
+      options: [
+        { value: 'asc', label: t('ui.view.sortAsc') },
+        { value: 'desc', label: t('ui.view.sortDesc') },
+      ],
+      value: s.dir,
+      onChange: (value) => {
+        draft[i] = { ...s, dir: value === 'desc' ? 'desc' : 'asc' }
+        repaint()
+      },
+    })
     const ops = document.createElement('span')
     ops.className = 'qsp-ops'
     const actions = [
@@ -97,24 +89,18 @@ export function paintSortRows(
   })
   // 添加一行：只列还没在用的字段；选了当场落一行（方向缺省升序，行内可改）
   const unused = fields.filter((f) => !draft.some((s) => s.by === f.id))
-  const add = document.createElement('select')
-  add.className = 'qsp-add ui-input'
-  const placeholder = document.createElement('option')
-  placeholder.value = ''
-  placeholder.textContent = t('ui.query.sortAdd')
-  add.append(placeholder)
-  for (const f of unused) {
-    const o = document.createElement('option')
-    o.value = f.id
-    o.textContent = f.label
-    add.append(o)
-  }
-  add.disabled = unused.length === 0
-  add.onchange = () => {
-    if (add.value === '') return
-    draft.push({ by: add.value, dir: 'asc' })
-    repaint()
-  }
+  const add = pickOne({
+    className: 'qsp-add ui-input',
+    options: unused.map((f) => ({ value: f.id, label: f.label })),
+    value: '',
+    placeholder: { value: '', label: t('ui.query.sortAdd') },
+    disabled: unused.length === 0,
+    onChange: (value) => {
+      if (value === '') return
+      draft.push({ by: value, dir: 'asc' })
+      repaint()
+    },
+  })
   body.append(add)
   const applyBtn = document.createElement('button')
   applyBtn.type = 'button'

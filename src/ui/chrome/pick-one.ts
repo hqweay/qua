@@ -1,0 +1,51 @@
+/**
+ * **行内单选原语**：从一组选项里挑一个值的原生 `<select>`。
+ *
+ * 为什么保留原生控件而不是换成浮层菜单：这里的动作是「当场改一格的值」，不是「从命令里挑一个动作」。
+ * 原生的键盘/输入法/无障碍/滚动行为由平台维护，浮层菜单（`ui/overlay/layers.ts`）负责的是
+ * 带搜索、可分级、要盖住内容的动作菜单——两者是不同语义，不因为都长得像个列表就合并。
+ *
+ * 收口的只是同一件事：选项表 → DOM → 值回写。原先每个调用点各写一遍
+ * 于是新增「覆盖率标注」「禁用项」「统一输入壳」要改 N 处。现在这些形状只有这一份。
+ */
+export interface PickOption {
+  value: string
+  label: string
+  disabled?: boolean
+}
+
+export interface PickOneArgs {
+  options: readonly PickOption[]
+  value: string
+  onChange: (value: string) => void
+  /** 宿主自己的语义类（行内词、排序字段、方向…）；原语不替它猜布局 */
+  className?: string
+  placeholder?: { value: string; label: string }
+  disabled?: boolean
+  ariaLabel?: string
+}
+
+export function pickOne(args: PickOneArgs): HTMLSelectElement {
+  const el = document.createElement('select')
+  el.className = args.className ?? 'ui-input'
+  if (args.ariaLabel) el.setAttribute('aria-label', args.ariaLabel)
+  if (args.placeholder) {
+    const p = document.createElement('option')
+    p.value = args.placeholder.value
+    p.textContent = args.placeholder.label
+    el.append(p)
+  }
+  for (const o of args.options) {
+    const option = document.createElement('option')
+    option.value = o.value
+    option.textContent = o.label
+    option.disabled = o.disabled === true
+    el.append(option)
+  }
+  el.value = args.value
+  // 选项还没进场时回落到占位项，不让浏览器随便挑第一项冒充当前值
+  if (el.value !== args.value) el.value = args.placeholder?.value ?? ''
+  el.disabled = args.disabled === true
+  el.onchange = (): void => args.onChange(el.value)
+  return el
+}
