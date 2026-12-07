@@ -22,14 +22,33 @@ import { HolderSet } from './holders.ts'
 import { solve } from './solve.ts'
 import type { Constraint, Rect, Surface, SurfaceSpec } from './types.ts'
 
-/** 全局交互面栈：z 与键盘焦点都按它排 */
+/** 全局交互面栈：同族多面的先后按它排（后到者在上，焦点进入也把它提到栈顶） */
 const stack: Surface[] = []
+
+/** 浮面层级的起点（`--ui-z-surface`，层叠语义的唯一一处定义）；只读一次 */
+let baseZ = -1
+
+/**
+ * 浮面是**借内容的工作面**，层级必须落在语义带里，且低于一切「做」的面
+ * （菜单／抽屉／信息浮层／确认／说明／提示）：从浮面里开出的菜单、`#` 补全、
+ * 确认框都要能盖住它（被盖住＝点了没反应，确认被盖住＝那道闸没了）。
+ *
+ * token 缺失时取 0 —— 浮面会落到内容之下，坏得看得见，而不是静默盖住别的面。
+ */
+function stackZ(n: number): string {
+  if (baseZ < 0) {
+    const raw = getComputedStyle(document.body).getPropertyValue('--ui-z-surface')
+    const parsed = Number.parseFloat(raw)
+    baseZ = Number.isFinite(parsed) ? parsed : 0
+  }
+  return String(baseZ + n)
+}
 
 function bringToTop(s: Surface): void {
   const i = stack.indexOf(s)
   if (i >= 0) stack.splice(i, 1)
   stack.push(s)
-  for (const [n, item] of stack.entries()) item.el.style.zIndex = String(1000 + n)
+  for (const [n, item] of stack.entries()) item.el.style.zIndex = stackZ(n)
 }
 
 function viewportRect(): Rect {
@@ -118,6 +137,8 @@ export function createSurface(spec: SurfaceSpec): Surface {
 
   const onKey = (e: KeyboardEvent): void => {
     if (e.key !== 'Escape') return
+    // 上面那一层（菜单／确认）已经吃掉的 Esc 不归浮面：一次 Esc 只收最上面那一层
+    if (e.defaultPrevented) return
     e.stopPropagation()
     dismiss()
   }

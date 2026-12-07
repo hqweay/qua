@@ -32963,6 +32963,29 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
   const after = (await tx.textContent()) ?? ''
   assert(after !== before, `浮层里的块要能打字：${JSON.stringify({ before, after })}`)
 
+  // ②b 从浮面里开出的菜单必须压在浮面之上：它是「做」的面，被浮面盖住＝点了没反应
+  const peekRow = page.locator('.ref-peek .mount-editor .blk[data-block-id]').first()
+  await peekRow.click({ button: 'right' })
+  await page.waitForSelector('.layer .layer-item', { timeout: 3000 })
+  const layered = await page.evaluate(() => {
+    const surface = document.querySelector('.surface.ref-peek')
+    const layer = document.querySelector('.layer')
+    const item = layer?.querySelector('.layer-item')
+    const r = item?.getBoundingClientRect()
+    const hit = r ? document.elementFromPoint(r.left + Math.min(12, r.width / 2), r.top + r.height / 2) : null
+    const z = (el) => Number.parseInt(el ? getComputedStyle(el).zIndex : '', 10)
+    return { onTop: Boolean(hit?.closest?.('.layer')), zLayer: z(layer), zSurface: z(surface) }
+  })
+  assert(layered.zLayer > layered.zSurface, `菜单这一档必须高于浮面：${JSON.stringify(layered)}`)
+  assert(layered.onTop, `菜单的第一行要能被点到（不能被浮面盖住）：${JSON.stringify(layered)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+  const afterMenuEsc = await page.evaluate(() => ({
+    peek: Boolean(document.querySelector('.surface.ref-peek')),
+    layer: Boolean(document.querySelector('.layer')),
+  }))
+  assert(afterMenuEsc.layer === false && afterMenuEsc.peek === true, `一次 Esc 只收菜单，浮面留下：${JSON.stringify(afterMenuEsc)}`)
+
   // ③ 焦点进去后浮层被钉住：指针挪走也不关；Esc 才收
   await page.mouse.move(10, 10)
   await page.waitForTimeout(360)

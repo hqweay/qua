@@ -5,7 +5,8 @@
 */
 .surface {
   position: fixed;
-  z-index: var(--ui-z-popover);
+  /* 浮面低于一切「做」的面：从它里面开出的菜单/确认/提示要能盖住它（见 token 注释） */
+  z-index: var(--ui-z-surface);
   max-width: 420px;
   border-radius: var(--ui-radius-float);
   background: var(--ui-surface-raised);
