@@ -952,6 +952,8 @@ export const MSG = {
   'ui.query.group.pageKey': '所在页',
   'ui.query.group.topLevel': '顶层',
   'ui.query.group.multi': ' · 多值',
+  /* 卡片列不给多值（拖卡写值没有唯一动作）：候选留着但禁用，这句是它的理由 */
+  'ui.query.group.multiCards': ' · 多值（表格可分组）',
   'ui.query.edit': '编辑条件…',
   'ui.query.label.text': '正文含「{text}」',
   'ui.query.label.noField': '（未填属性）',

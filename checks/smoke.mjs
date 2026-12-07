@@ -25831,17 +25831,29 @@ await check('T230 分组：入口按覆盖率给候选；卡片禁多值分组�
     const sel = document.querySelector('.queryview-optionspanel .vopt-group')
     return {
       visible: Boolean(sel),
-      options: [...(sel?.options ?? [])].map((o) => o.textContent ?? ''),
+      options: [...(sel?.options ?? [])].map((o) => ({
+        text: o.textContent ?? '',
+        disabled: o.disabled,
+        multi: o.dataset.multi === '1',
+      })),
     }
   })
   assert(entry.visible, '记录视图的选项面板应显示分组节')
   assert(
-    entry.options.some((o) => /（\d+／\d+）/.test(o)),
+    entry.options.some((o) => /（\d+／\d+）/.test(o.text)),
     `候选要标覆盖率（几条／共几条）：${JSON.stringify(entry.options)}`,
   )
+  /**
+   * 卡片列不给多值分组（拖卡写值没有唯一动作），但候选**留着且禁用**：
+   * 藏掉时用户只知道「没有这个标签属性」，禁用的候选项把那句理由说出来。
+   */
   assert(
-    entry.options.every((o) => !o.includes('多值')),
-    `卡片视图不提供多值分组列（拖卡写值没有唯一动作）：${JSON.stringify(entry.options)}`,
+    entry.options.every((o) => !o.text.includes('多值') || (o.disabled && o.multi)),
+    `卡片视图的多值候选只能以禁用态出现：${JSON.stringify(entry.options)}`,
+  )
+  assert(
+    entry.options.some((o) => o.multi && o.text.includes('表格可分组')),
+    `多值候选要带一句「表格可分组」：${JSON.stringify(entry.options)}`,
   )
   const dragFace = await page.evaluate(() => ({
     grip: document.querySelector('.vcard-grip')?.getAttribute('draggable') ?? null,
@@ -25880,6 +25892,29 @@ await check('T230 分组：入口按覆盖率给候选；卡片禁多值分组�
   assert(grouped.secs.length >= 2, `按标签应分出至少两段：${JSON.stringify(grouped.secs)}`)
   assert(memberSecs.length === 2, `双标签的块应进两个组（fan-out），实际 ${memberSecs.length} 段`)
   assert(memberSecs.some((x) => x.name === prep.otherName), `段头要是标签名而不是块 id：${JSON.stringify(grouped.secs)}`)
+
+  /**
+   * 表格里多值候选**可选、带尾注**：同一份候选在两个面里只差「能不能选」，
+   * 尾注说明这个键是多值（fan-out 下同一块会在多段各出现一次）。
+   * 面板可能还开着（前面点开过）：只在它没开时才点，否则这一次点击会把它关掉。
+   */
+  const lensOpen = await page.evaluate(() => Boolean(document.querySelector('.queryview-optionspanel .vopt-group')))
+  if (!lensOpen) {
+    await page.locator('.queryview-options').first().click()
+    await page.waitForTimeout(200)
+  }
+  const tableEntry = await page.evaluate(() =>
+    [...document.querySelectorAll('.queryview-optionspanel .vopt-group option')].map((o) => ({
+      text: o.textContent ?? '',
+      disabled: o.disabled,
+    })),
+  )
+  const tagOption = tableEntry.find((o) => o.text.startsWith('标签'))
+  assert(tagOption !== undefined, `表格的分组候选应有「标签」：${JSON.stringify(tableEntry)}`)
+  assert(tagOption.text.includes('多值'), `表格的多值候选要带尾注：${JSON.stringify(tagOption)}`)
+  assert(!tagOption.disabled, `表格里多值候选可选（只禁拖，不精选）：${JSON.stringify(tagOption)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
 
   // 清掉分组：配置删键，不留空串
   await page.evaluate((pid) => {

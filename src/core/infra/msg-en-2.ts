@@ -382,6 +382,7 @@ export const EN2 = {
   'ui.query.group.pageKey': 'Page it is on',
   'ui.query.group.topLevel': 'Top level',
   'ui.query.group.multi': ' · multi-value',
+  'ui.query.group.multiCards': ' · multi-value (group it in a table)',
   'ui.query.edit': 'Edit conditions…',
   'ui.query.label.text': 'Body contains "{text}"',
   'ui.query.label.noField': '(property not filled in)',

@@ -702,8 +702,9 @@ export class ViewCards {
     const key = view?.groupBy ?? ''
     /**
      * **多值键不进列分组**：列的拖卡＝「写那格的值」，多值下没有唯一动作
-     * （加一个还是换一个？别的组里那张卡怎么办）。分组下拉也不提供多值候选——
-     * 配置里存着的多值键（从别处带过来）在这里如实说明，而不是静默 fan-out。
+     * （加一个还是换一个？别的组里那张卡怎么办）。分组下拉里多值候选**列成禁用项**
+     * （理由写在选项上），配置里存着的多值键（从别处带过来）在这里如实说明，
+     * 而不是静默 fan-out。
      */
     const o = this.bucketOpts(view)
     const { multi } = bucketize(this.deps.records(), key, o)

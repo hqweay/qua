@@ -276,7 +276,7 @@ export class ViewAxesPanel {
     const choices = groupChoicesOf(this.deps.records(), {
       fields: this.deps.fields(),
       ...(this.deps.cardinalityOf ? { cardinalityOf: this.deps.cardinalityOf } : {}),
-    }).filter((c) => !(cards && c.multi))
+    })
     const select = document.createElement('select')
     select.className = 'ui-input vopt-group'
     const none = document.createElement('option')
@@ -292,7 +292,18 @@ export class ViewAxesPanel {
     for (const c of choices) {
       const o = document.createElement('option')
       o.value = c.key
-      o.textContent = `${c.label}（${c.count}／${c.total}）`
+      /**
+       * **多值键在卡片列里只列不选**：列的拖卡＝「写那格的值」，多值下没有唯一动作
+       * （加一个还是换一个？别的组里那张卡怎么办）。下拉里**留着一个禁用的候选**
+       * 而不是把它藏掉——藏掉时用户只知道「没有这个属性」，禁用的候选把理由说出来。
+       * 列表与表格没有拖卡写值，fan-out 展示无歧义 ⇒ 那里照常可选，只标一句多值。
+       */
+      const multi = c.multi ? (cards ? t('ui.query.group.multiCards') : t('ui.query.group.multi')) : ''
+      o.textContent = `${c.label}${multi}（${c.count}／${c.total}）`
+      if (cards && c.multi) {
+        o.disabled = true
+        o.dataset.multi = '1'
+      }
       select.append(o)
     }
     select.value = groupsByStructure(view) ? STRUCTURE_GROUP : (view.groupBy ?? '')
