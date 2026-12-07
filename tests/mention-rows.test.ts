@@ -302,3 +302,13 @@ test('最近选中不越过「名字命中先于正文命中」这一档', () =>
     '最近的正文命中不许跳到名字命中之上',
   )
 })
+
+test('空描述页：空查询下靠「最近选中」有一行；有查询词时只认命中', () => {
+  const forest = [b('emptyPage', '', { props: { _aliases: ['空描述页'], _lists: ['page'] } }), b('b1', '普通块')]
+  const blank = rowsOf(forest, '')
+  assert.ok(!blank.some((r) => r.id === 'retrieval/page/emptyPage'), '没记过 ⇒ 空描述页不进默认列表')
+  const withRecent = rowsOf(forest, '', null, ['emptyPage'])
+  assert.equal(withRecent[0]?.id, 'retrieval/page/emptyPage', '记过 ⇒ 空查询下排页组第一')
+  const unmatched = rowsOf(forest, '无关词', null, ['emptyPage'])
+  assert.ok(!unmatched.some((r) => r.id === 'retrieval/page/emptyPage'), '有查询词时最近不冒充命中')
+})

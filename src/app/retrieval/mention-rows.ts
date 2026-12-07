@@ -53,6 +53,13 @@ export interface MentionDeps {
   recentIds?: () => readonly string[]
 }
 
+/** 候选行指向的块 id（只认会落到块上的那几种 pick；命令行没有 id） */
+function idOfPick(row: Row): string {
+  const pick = row.pick
+  if (!pick) return ''
+  return pick.kind === 'page' || pick.kind === 'block' || pick.kind === 'tag' ? pick.id : ''
+}
+
 /**
  * **同档内按最近选中优先**：最近用过的先出。
  *
@@ -62,14 +69,9 @@ export interface MentionDeps {
  */
 function byRecent(rows: Row[], recent: readonly string[]): Row[] {
   if (rows.length < 2 || recent.length === 0) return rows
-  const idOf = (row: Row): string => {
-    const pick = row.pick
-    if (!pick) return ''
-    return pick.kind === 'page' || pick.kind === 'block' || pick.kind === 'tag' ? pick.id : ''
-  }
   const rank = new Map(recent.map((id, i) => [id, i]))
   return rows
-    .map((row, i) => ({ row, i, r: rank.get(idOf(row)) ?? Number.MAX_SAFE_INTEGER }))
+    .map((row, i) => ({ row, i, r: rank.get(idOfPick(row)) ?? Number.MAX_SAFE_INTEGER }))
     .sort((a, b) => a.r - b.r || a.i - b.i)
     .map((x) => x.row)
 }
@@ -293,6 +295,45 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
    */
   const newRow = newPageRowOf(raw, forest, deps.newPageAltHint)
   const newRows: Row[] = newRow ? [newRow] : []
+  /**
+   * **空查询时，最近用过的目标一定有一行**：它们可能压根进不了上面那几条道——
+   * 空描述页（`text.trim() === ''` 直接跳过）、刚建好还没写字的块。
+   * 空查询没有查询词，「最近引用过」是唯一能替用户收窄的理由。
+   *
+   * ⚠️ **只在空查询时补**：有查询词时「是否命中」才是入场券，拿最近使用把不命中的块
+   *    塞进来，等于让一个与这次输入无关的块冒充搜索结果。
+   */
+  if (raw === '') {
+    const landed = new Set<string>([...pages, ...namedBlocks, ...textBlocks].map(idOfPick))
+    for (const id of recent) {
+      if (landed.has(id) || id === selfId) continue
+      const b = findInForest(forest, id)
+      if (!b || hasList(b, 'tag') || isJournal(b)) continue
+      const isPage = hasList(b, 'page')
+      const name = isPage ? displayNameOf(b) : blockLabel(b, (x) => findInForest(forest, x))
+      if (name.trim() === '') continue
+      landed.add(id)
+      if (isPage) {
+        pages.push({
+          id: `retrieval/page/${b.id}`,
+          label: name,
+          hint: addressesOf(b).find((a) => a.includes('/')) ?? '',
+          icon: 'lucide:file',
+          group: 'retrieval/1-page',
+          pick: { kind: 'page', id: b.id, name },
+        })
+      } else {
+        namedBlocks.push({
+          id: `retrieval/block/${b.id}`,
+          label: name,
+          hint: blockHint(b, undefined, deps),
+          icon: 'lucide:list-tree',
+          group: 'retrieval/2-block',
+          pick: { kind: 'block', id: b.id, name },
+        })
+      }
+    }
+  }
   /**
    * **同档内先看最近选中的**：页组、名字命中、正文命中**各自**稳定重排，档位边界不动
    * （精确行仍第一、页仍在块前、名字命中仍先于正文命中、新建行仍最后），
