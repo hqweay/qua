@@ -11,6 +11,7 @@
 import { viewNameOf, type ViewConfig } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { ViewOptionsMount } from '../../core/infra/ports.ts'
+import { pickOne } from '../chrome/pick-one.ts'
 
 export interface ViewTabData {
   views: readonly ViewConfig[]
@@ -51,9 +52,12 @@ export class ViewTab {
     const kicker = document.createElement('span')
     kicker.className = 'viewtab-kicker'
     kicker.textContent = t('ui.view.currentView')
-    this.select = document.createElement('select')
-    this.select.className = 'ui-input viewtab-select'
-    this.select.setAttribute('aria-label', t('ui.view.currentView'))
+    this.select = pickOne({
+      className: 'ui-input viewtab-select',
+      ariaLabel: t('ui.view.currentView'),
+      options: [],
+      value: '',
+    })
     this.select.addEventListener('change', () => this.deps.switchTo(this.select.value))
     this.manageBtn = document.createElement('button')
     this.manageBtn.type = 'button'
