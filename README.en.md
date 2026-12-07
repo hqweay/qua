@@ -45,7 +45,7 @@ The model is documented in [`docs/模型-一切皆块.md`](docs/模型-一切皆
 
 ## What you can do
 
-**Write.** The body is an editable tree of blocks. Bold, italic, highlight, inline code, and colors travel with the text; `[[references]]`, `#tags`, `@names`, links, and images are self-contained inline units, so adding or deleting them never damages nearby characters. Select text to add a **note** (comments follow the text). Cross-block selections move, delete, and indent as one group; `⌘⇧A` selects all blocks on the current screen, and `⌘A` widens the selection by containment.
+**Write.** The body is an editable tree of blocks. Bold, italic, highlight, inline code, and colors travel with the text; `[[references]]`, `#tags`, `@names`, links, and images are self-contained inline units, so adding or deleting them never damages nearby characters. Select text to add a **note** (comments follow the text). Cross-block selections move, delete, and indent as one group; `⌘⇧A` selects all blocks on the current screen, and `⌘A` widens the selection by containment. Two markers turn a line into a block while you type: `>` (or `》` / `＞` under an IME) plus a space makes the line a quote, and ` ```lang ` plus Enter makes a code block with that language, with the caret dropping into the code face.
 
 **Paste.** `⌘⌥V` pastes Markdown: headings, lists, quotes, and fenced code become a block tree. Structured rich text copied from a web page also lands as headings, lists, and quotes on a normal paste; bare URLs in pasted text become links.
 
@@ -64,6 +64,8 @@ The model is documented in [`docs/模型-一切皆块.md`](docs/模型-一切皆
 **Find.** Desktop full-text search runs on a SQLite index (Chinese word segmentation + pinyin); `⌘K` finds blocks and lets you preview and edit hits in place. `⌘P` opens the command palette, and every command's keybinding can be changed in Settings. Search results are flat rows with two-line snippets, and when a hit comes from a reference anchor, a tag, a property or a file name, the row says where it came from instead of showing a blank line. Click the bookmark icon to save the current query as a library bookmark; saved queries live in a chip strip under the search box (click to refill and rerun, × to delete), never in the results list. A failed query shows its own error strip under the search box instead of pretending to be "no matches".
 
 **Export.** "Copy as Markdown (outline / document)" in the command palette projects the current block to Markdown on the clipboard: outline mode is a heading plus nested bullets, document mode only turns nodes with children into headings, child pages become links, and blocks with a special body (page, tag, mirror, query…) still carry their children along. Copying a block selection exports the whole subtrees.
+
+**Block links.** "Copy block link (cross-library URL)" in the block menu hands you a `qua://` address that carries the library's identity, so it can open a block in **another library**: one click switches the app to that library (offering to add it first) and jumps to the block. The library part is the logical library id, not a local folder id, so copies of the same library on different machines still resolve to the right library.
 
 ---
 
