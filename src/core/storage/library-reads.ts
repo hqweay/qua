@@ -235,6 +235,8 @@ export const LIBRARY_READS = {
    * 为什么不能只看内存：顶层根在工作集里只装了一部分，新块落到了「内存里前一个根」
    * 的右边，而库里它后面可能还有未装载的根。中点必须夹在**库里的**后继之前。
    * `(parent, ord)` 有索引（`idx_Block_parent_ord`），成本是一次定位。
+   * 顶层改按派生 path 取后继也试过：在只装一部分根的形状里与 ord 口径同解，
+   * 但强制 path 索引后同查询约慢 1.6×，没有能区分两者的真实失败用例，已回退。
    */
   indexFollowing: `select i.block, i.root, i.path, i.hidden from ${DB_TABLES.blockIndex} i
     join ${B} b on b.id = i.block
