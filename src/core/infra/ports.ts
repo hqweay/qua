@@ -1153,6 +1153,11 @@ export interface App {
    * 命令 handler 只报「要导出哪一块、哪种格式」，不碰装载与剪贴板。
    */
   copyMarkdown(blockId: string, format: MarkdownFormat): void
+  /**
+   * **把一块读成跨库 URL 并写进剪贴板**。异步在门面里收尾（逻辑 id 在主进程），
+   * 命令 handler 只报目标块；web 单库没有库身份，给一句实话而不是假地址。
+   */
+  copyBlockUrl(blockId: string): void
   /* 演示与诊断 */
   loadState(state: FixtureName): void
   /**

@@ -207,6 +207,7 @@ export const BINDINGS: Binding[] = [
   /* 复制（子菜单）：前四条是「同一块的几种味」，复制块是落进文档的副本 */
   { command: 'core.editor/copy-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 10, layer: 'core' },
   { command: 'core.editor/copy-block-text', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 20, layer: 'core' },
+  { command: 'core.editor/copy-block-url', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 35, layer: 'core' },
   { command: 'core.editor/copy-block-ref', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 40, layer: 'core' },
   { command: 'core.editor/duplicate-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 50, layer: 'core' },
   /* 插入（子菜单）：行内原子与归属，落点都是这一块的正文 */

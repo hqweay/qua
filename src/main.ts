@@ -12,6 +12,7 @@ document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
 import './styles.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
 import { assetOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasLiveChildren, isJournal, journalId, locate, mkBlock, mkJournalBlock, propKindOf, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens } from './core/automation/run.ts'
 import { plainText } from './core/model/runs.ts'
@@ -195,6 +196,25 @@ const LIBRARY_BRIDGE: LibraryBridge | null =
   typeof window !== 'undefined' && typeof (window as unknown as { qua?: LibraryBridge }).qua === 'object'
     ? (window as unknown as { qua: LibraryBridge }).qua
     : null
+
+/**
+ * 当前库的逻辑 id（跨库链接的地址段）。权威在主进程与桶 meta，渲染层只读这一格；
+ * web 单库没有库面 ⇒ 没有身份，导出串与复制命令都宁可给实话，不假造一个地址。
+ */
+async function currentLogicalLibraryId(): Promise<string | undefined> {
+  const raw = await LIBRARY_BRIDGE?.libraryLogicalId?.().catch(() => null)
+  if (
+    raw !== null &&
+    typeof raw === 'object' &&
+    'status' in raw &&
+    raw.status === 'ok' &&
+    'logicalId' in raw &&
+    typeof raw.logicalId === 'string'
+  ) {
+    return raw.logicalId
+  }
+  return undefined
+}
 
 /**
  * 渲染层的错误也进同一本记录器：主进程看不见 `window.onerror`，
@@ -3930,18 +3950,7 @@ const app: App = {
           app.toast(t('err.exportNoPage'), 'warn')
           return
         }
-        const logical = await LIBRARY_BRIDGE?.libraryLogicalId?.().catch(() => null)
-        let logicalLibraryId: string | undefined
-        if (
-          logical !== null &&
-          typeof logical === 'object' &&
-          'status' in logical &&
-          logical.status === 'ok' &&
-          'logicalId' in logical &&
-          typeof logical.logicalId === 'string'
-        ) {
-          logicalLibraryId = logical.logicalId
-        }
+        const logicalLibraryId = await currentLogicalLibraryId()
         const md = renderMarkdown(format, root, { find: (x) => kb.get(x), logicalLibraryId })
         if (md.trim() === '') {
           app.toast(t('err.exportEmpty'), 'warn')
@@ -3953,6 +3962,20 @@ const app: App = {
         console.warn('[export] markdown failed:', err instanceof Error ? err.message : String(err))
         app.toast(t('err.exportFailed'), 'warn')
       })
+  },
+
+  /**
+   * 跨库 URL 的复制落点：逻辑 id 在主进程，异步取到才拼地址；
+   * 没有库身份就给一句实话，不造一个打不开的地址。
+   */
+  copyBlockUrl: (blockId) => {
+    void currentLogicalLibraryId().then((logicalLibraryId) => {
+      if (!logicalLibraryId) {
+        app.toast(t('ui.toast.noLogicalLibrary'), 'warn')
+        return
+      }
+      app.copy(buildBlockLink(logicalLibraryId, blockId), t('ui.toast.blockUrlCopied'))
+    })
   },
 
   // 结构动作落在中心编辑器上：焦点可能在一面镜像的岛里，而露面块在正文里

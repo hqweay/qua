@@ -2376,6 +2376,9 @@ export const MSG = {
   'ui.deepLink.badUrl': '这个块链接的地址不对，打不开',
   'ui.deepLink.libraryMissing': '这个块所在的库还没加入——先加入它所在的库，再点链接',
   'ui.toast.blockLinkMissing': '链接指向的块不在这个库里（可能已删除或还没同步到）',
+  'cmd.editor.copy-block-url': '复制块链接（跨库 URL）',
+  'ui.toast.blockUrlCopied': '块链接已复制',
+  'ui.toast.noLogicalLibrary': '这个宿主没有库身份，造不出跨库链接',
 } as const
 
 /** 回调 id 就是 MSG 的键 —— 写错一个 id 会在 `pnpm typecheck` 阶段就红 */

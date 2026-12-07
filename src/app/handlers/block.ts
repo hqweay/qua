@@ -297,6 +297,18 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     return true
   },
   /**
+   * 与 `((id))` 那一味分开：这里复制的是**给外部用的跨库 URL**。
+   * 露面块落源 id（拿镜子自己当目标会指向不存在的一块），其余交给门面异步收尾。
+   */
+  'core.editor/copy-block-url': (a, app) => {
+    const id = targetBlock(a, app)
+    if (!id) return false
+    const source = copySourceIdOf(app.ed.store.find(id))
+    if (source === '') return false
+    app.copyBlockUrl(source)
+    return true
+  },
+  /**
    * 复制块（块上 ⌘C，光标无划选／块选区都归它）：多味载体——
    * 软内 ⌘V 贴成引用（HTML 载荷），软外 ⌘V 贴出正文（text/plain）。
    * 划选文本的 ⌘C 不归这里：选区非空时键位不命中，原生复制原样保留。

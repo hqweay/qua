@@ -617,4 +617,7 @@ export const EN4 = {
   'ui.deepLink.badUrl': 'That block link is malformed and cannot be opened',
   'ui.deepLink.libraryMissing': 'The library holding this block has not been added — add it, then open the link again',
   'ui.toast.blockLinkMissing': 'The linked block is not in this library (deleted, or not synced yet)',
+  'cmd.editor.copy-block-url': 'Copy block link (cross-library URL)',
+  'ui.toast.blockUrlCopied': 'Block link copied',
+  'ui.toast.noLogicalLibrary': 'This host has no library identity, so no cross-library link can be made',
 } as const satisfies Partial<Record<MsgId, string>>
