@@ -8,6 +8,7 @@
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { CalendarMode } from '../../core/views/view.ts'
+import { pickOne } from '../chrome/pick-one.ts'
 
 export interface CalendarTimeValue {
   dateBy: string
@@ -49,23 +50,15 @@ export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): v
     ...deps.fields.filter((f) => f.kind === 'date').map((f) => ({ id: f.id, label: f.label })),
   ]
 
-  const makeSelect = (withNone: boolean): HTMLSelectElement => {
-    const sel = document.createElement('select')
-    sel.className = 'ui-input vopt-field'
-    if (withNone) {
-      const none = document.createElement('option')
-      none.value = ''
-      none.textContent = t('ui.calendar.endNone')
-      sel.appendChild(none)
-    }
-    for (const o of options) {
-      const el = document.createElement('option')
-      el.value = o.id
-      el.textContent = o.label
-      sel.appendChild(el)
-    }
-    return sel
-  }
+  const makeSelect = (withNone: boolean): HTMLSelectElement =>
+    pickOne({
+      className: 'ui-input vopt-field',
+      options: [
+        ...(withNone ? [{ value: '', label: t('ui.calendar.endNone') }] : []),
+        ...options.map((o) => ({ value: o.id, label: o.label })),
+      ],
+      value: '',
+    })
 
   const start = makeSelect(false)
   start.setAttribute('aria-label', t('ui.calendar.start'))
