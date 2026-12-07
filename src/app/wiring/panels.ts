@@ -6,6 +6,7 @@
  *   · 挂载区回答「这一块下面能展开哪些查询」（单根 ＋ 日记流的每一段）。
  * 组件实例由这一节持有；装配入口只拿重画入口。
  */
+import { pickOne } from '../../ui/chrome/pick-one.ts'
 import {
   blockLabel,
   buildAdjacency,
@@ -1569,30 +1570,24 @@ export function setupPanels(deps: PanelsDeps) {
            */
           const editor =
             kind === 'select'
-              ? (() => {
-                  const sel = document.createElement('select')
-                  sel.className = 'prop-input'
-                  const empty = document.createElement('option')
-                  empty.value = ''
-                  empty.textContent = t('ui.props.pending')
-                  sel.appendChild(empty)
-                  for (const choice of row.choices ?? []) {
-                    const opt = document.createElement('option')
-                    opt.value = choice.id
-                    opt.textContent = choiceDisplayLabel(choice, def)
-                    sel.appendChild(opt)
-                  }
-                  sel.addEventListener('change', () => {
-                    if (sel.value === '') {
+              ? pickOne({
+                  className: 'prop-input',
+                  placeholder: { value: '', label: t('ui.props.pending') },
+                  options: (row.choices ?? []).map((choice) => ({
+                    value: choice.id,
+                    label: choiceDisplayLabel(choice, def),
+                  })),
+                  value: '',
+                  onChange: (next) => {
+                    if (next === '') {
                       value = undefined
                       apply.disabled = true
                       return
                     }
-                    value = sel.value
+                    value = next
                     apply.disabled = false
-                  })
-                  return sel
-                })()
+                  },
+                })
               : makeCellEditor(
                   row,
                   (v) => {
