@@ -26,6 +26,7 @@ import {
   type BlockStore,
   type FieldRow,
 } from '../../core/index.ts'
+import { pickOne } from '../chrome/pick-one.ts'
 import type { BlockEditor, Run } from '../../view/editor/editor.ts'
 import { t } from '../../core/infra/msg.ts'
 import { clipboardImageFiles } from '../../view/clipboard-files.ts'
@@ -542,43 +543,46 @@ export function makeCellEditor(
       }
       return box
     }
-    const sel = document.createElement('select')
-    sel.className = 'prop-input'
     /**
      * 选项只从 `row.choices` 来（派生好的一份）：UI 不认识「选项目录存在哪」，
      * 也就不会出现「属性面板与表格各读一处、两处能不一致」。
      */
-    
-    const empty = document.createElement('option')
-    empty.value = ''
-    empty.textContent = t('ui.props.pending')
-    sel.appendChild(empty)
-    for (const c of choices) {
-      const o = document.createElement('option')
-      o.value = c.id
-      o.textContent = row.def ? choiceDisplayLabel(c, row.def) : c.label.trim() || c.id.slice(-6)
-      sel.appendChild(o)
-    }
-    /**
-     * **当前值不在可见选项里**（作用域隐藏 / 选项软删 / 值来自另一个库）时，
-     * 仍然画出来并保持选中：值在模型里还在，控件不许替用户把它丢掉。
-     * 用户可显式切走或清空 —— 那是他的动作，不是这一次渲染的副作用。
-     */
-    if (current !== '' && !choices.some((c) => c.id === current)) {
-      const o = document.createElement('option')
-      o.value = current
-      const base = row.currentChoiceLabel ?? t('ui.props.choice.deleted')
-      // 软删的选项**保留旧名**再标「已删除」：用户才知道要恢复哪一条
-      o.textContent = row.currentChoiceDeleted ? t('ui.props.choice.deletedNamed', { label: base }) : base
-      o.dataset.missing = '1'
-      if (row.currentChoiceDeleted) o.dataset.deleted = '1'
-      o.dataset.tip = row.currentChoiceDeleted
-        ? t('ui.props.choice.deletedTitle', { label: base })
-        : t('ui.props.choice.unavailable')
-      sel.appendChild(o)
-    }
-    sel.value = current
-    sel.addEventListener('change', () => send(sel.value === '' ? undefined : sel.value))
+    const sel = pickOne({
+      className: 'prop-input',
+      options: [
+        { value: '', label: t('ui.props.pending') },
+        ...choices.map((c) => ({
+          value: c.id,
+          label: row.def ? choiceDisplayLabel(c, row.def) : c.label.trim() || c.id.slice(-6),
+        })),
+        /**
+         * **当前值不在可见选项里**（作用域隐藏 / 选项软删 / 值来自另一个库）时，
+         * 仍然画出来并保持选中：值在模型里还在，控件不许替用户把它丢掉。
+         * 用户可显式切走或清空 —— 那是他的动作，不是这一次渲染的副作用。
+         */
+        ...(current !== '' && !choices.some((c) => c.id === current)
+          ? [
+              {
+                value: current,
+                label: row.currentChoiceDeleted
+                  ? t('ui.props.choice.deletedNamed', {
+                      label: row.currentChoiceLabel ?? t('ui.props.choice.deleted'),
+                    })
+                  : row.currentChoiceLabel ?? t('ui.props.choice.deleted'),
+                data: {
+                  missing: '1',
+                  ...(row.currentChoiceDeleted ? { deleted: '1' } : {}),
+                  tip: row.currentChoiceDeleted
+                    ? t('ui.props.choice.deletedTitle', { label: row.currentChoiceLabel ?? t('ui.props.choice.deleted') })
+                    : t('ui.props.choice.unavailable'),
+                },
+              },
+            ]
+          : []),
+      ],
+      value: current,
+      onChange: (next) => send(next === '' ? undefined : next),
+    })
     // 属性行不画选项图标（它画在块标与菜单里），select 直接占满值槽——
     // 曾有一层只设颜色、不渲染图标的空壳，白占 2px gap 让 select 比输入框窄一截。
     return sel
