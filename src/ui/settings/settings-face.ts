@@ -142,6 +142,8 @@ export class SettingsFace {
   private aboutStatusEl: HTMLElement | null = null
   private aboutBtnEl: HTMLButtonElement | null = null
   private aboutNotesEl: HTMLElement | null = null
+  /** 「查看更新说明」带过来的意图：说明一到就展开一次（随后清掉） */
+  private wantNotesOpen = false
 
   constructor(deps: SettingsFaceDeps) {
     this.deps = deps
@@ -161,10 +163,15 @@ export class SettingsFace {
     this.render()
   }
 
-  /** 命令带页名进来时用（同步入口落「连接」页）；面没挂着也只是记下页名 */
-  openSection(tab: SettingsSection): void {
+  /**
+   * 命令带页名进来时用（同步入口落「连接」页）；面没挂着也只是记下页名。
+   * `expandNotes` ＝ 进来就把发布说明展开（「查看更新说明」这条入口用），
+   * 不再让用户落到关于页后自己再点一次状态行。
+   */
+  openSection(tab: SettingsSection, opts?: { expandNotes?: boolean }): void {
     this.leaveSyncPanel(tab)
     this.activeTab = tab
+    this.wantNotesOpen = opts?.expandNotes === true
     if (this.root.isConnected) this.render()
     this.bodyEl.scrollTop = 0
   }
@@ -180,6 +187,7 @@ export class SettingsFace {
     this.aboutStatusEl = null
     this.aboutBtnEl = null
     this.aboutNotesEl = null
+    this.wantNotesOpen = false
     this.tabButtons.clear()
     this.root.replaceChildren()
   }
@@ -242,6 +250,7 @@ export class SettingsFace {
       this.aboutStatusEl = null
       this.aboutBtnEl = null
       this.aboutNotesEl = null
+      this.wantNotesOpen = false
     }
     switch (this.activeTab) {
       case 'interface':
@@ -714,7 +723,18 @@ export class SettingsFace {
     const notes = this.aboutNotesEl
     if (notes) {
       notes.textContent = notesText
-      if (notesText === '') notes.hidden = true
+      if (notesText === '') {
+        notes.hidden = true
+        // 这一版真的没有说明（状态已经落地、不是「还没拉到」）：意图到此为止
+        if (this.aboutStatus && this.aboutStatus.state !== 'idle' && this.aboutStatus.state !== 'checking') {
+          this.wantNotesOpen = false
+        }
+      } else if (this.wantNotesOpen) {
+        // 「查看更新说明」带过来的意图：说明一到位就展开，用完即弃
+        //（只消费一次——之后用户收起来就是收起来了，不该被下一次重画再撑开）
+        notes.hidden = false
+        this.wantNotesOpen = false
+      }
       line.setAttribute('aria-expanded', String(!notes.hidden))
     }
     const btn = this.aboutBtnEl

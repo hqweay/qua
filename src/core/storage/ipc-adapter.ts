@@ -34,8 +34,8 @@ export interface LibraryBridge {
   updatesSetAuto?: (enabled: boolean) => Promise<unknown>
   /** 后台发现新版本时推送状态；返回取消订阅 */
   onUpdatesChanged?: (cb: (status: unknown) => void) => (() => void) | void
-  /** 壳的「关于」菜单：打开设置·关于（内容只有一份） */
-  onOpenSettings?(cb: (section: string) => void): void
+  /** 壳的「关于」菜单与更新框的「查看更新说明」：打开设置·关于（`expandNotes` 顺带展开说明） */
+  onOpenSettings?(cb: (section: string, expandNotes: boolean) => void): void
   /** 诊断报告：只含封闭事件的文本，用户手动贴进反馈渠道 */
   diagReport?(): Promise<unknown>
   /** 渲染层错误只送封闭枚举；主进程再校验一次才落盘 */

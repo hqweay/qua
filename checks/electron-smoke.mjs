@@ -329,10 +329,11 @@ await check('E3b 菜单 role 与它背后的窗口动作（外加一条 Electron
 /* ═══════════════════════════════════════════════════ E3c 关于页的更新 */
 
 /**
- * 关于页是更新的**唯一**入口（菜单项已退役）。两条真断言（都不联网）：
+ * 关于页是更新的**唯一**入口（菜单项已退役）。三条真断言（都不联网）：
  *   E3c  打开「关于」静默检查：状态行直接给结论，**一次弹窗都不许弹**；点按钮才弹框，
- *        弹窗里有版本号与发布说明；应用菜单里不该再有更新项。
- *   E3d  （合并进 E3c）同一页的身份行：版本与平台来自壳，不是写死的。
+ *        弹窗只说版本与动作（发布说明**不进**原生框——框里不能滚动，长文会把按钮顶出屏幕）；
+ *        应用菜单里不该再有更新项；身份行（版本与平台）来自壳。
+ *   E3d  弹窗里的「查看更新说明」落到关于页并**当场展开**说明全文。
  * 载荷走 `QUA_UPDATE_FEED`（自检专用注入点）。运行期检查另由 E3g 覆盖。
  */
 const UPDATE_FEED = join(CACHE, 'update-feed.json')
@@ -354,6 +355,14 @@ writeFileSync(
  * 主进程里把 dialog 换成录音机（按队列回答，不真弹框、不打开浏览器），
  * 同时把系统进度条换成录音机（验证下载真的驱动了 Dock／任务栏）。
  */
+/**
+ * 主进程里把 dialog 换成录音机（按队列回答，不真弹框、不打开浏览器），
+ * 同时把系统进度条换成录音机（验证下载真的驱动了 Dock／任务栏）。
+ *
+ * 队列里每一项是**按钮标签**或下标：更新框的按钮会随「有没有安装包／有没有说明」
+ * 增减，写死下标会在改按钮时静默点到旁边那一条（实测：原本的 `1` 从「稍后」
+ * 漂成「打开发布页」，于是一次本该什么都别做的自检去打开了浏览器）。
+ */
 async function installUpdateStubs(app, responses) {
   await app.evaluate(({ BrowserWindow, dialog }, res) => {
     globalThis.__updateBoxes = []
@@ -367,9 +376,15 @@ async function installUpdateStubs(app, responses) {
     }
     let n = 0
     dialog.showMessageBox = (...args) => {
-      globalThis.__updateBoxes.push(args[args.length - 1])
-      const response = res[Math.min(n, res.length - 1)]
+      const options = args[args.length - 1]
+      globalThis.__updateBoxes.push(options)
+      const want = res[Math.min(n, res.length - 1)]
       n += 1
+      const byLabel = typeof want === 'string' ? (options.buttons ?? []).indexOf(want) : -1
+      // 认不出的标签落到**取消钮**（不做事的那一颗），而不是第 0 颗：
+      // 第 0 颗在这个框里通常是「下载安装包／查看更新说明」，点错会真的产生副作用
+      const cancel = typeof options.cancelId === 'number' ? options.cancelId : (options.buttons ?? []).length - 1
+      const response = byLabel >= 0 ? byLabel : typeof want === 'number' ? want : cancel
       return Promise.resolve({ response, checkboxChecked: false })
     }
   }, responses)
@@ -404,7 +419,7 @@ const aboutStatusText = (page) => page.evaluate(() => document.querySelector('[d
 
 await check('E3c 关于页：打开即静默检查（不弹框），点按钮才弹框；菜单里不再有更新项', async () => {
   const { app, page } = await launch('update-manual', { env: { QUA_UPDATE_FEED: UPDATE_FEED } })
-  await installUpdateStubs(app, [1])
+  await installUpdateStubs(app, ['稍后'])
   await openAboutFromMenu(app, page)
 
   // 身份行：版本与平台来自壳（不是写死的）
@@ -457,11 +472,54 @@ await check('E3c 关于页：打开即静默检查（不弹框），点按钮才
   assert(run.boxes.length === 1, `手动检查应当只弹一次框，实际 ${run.boxes.length} 次`)
   const box = run.boxes[0]
   assert(box.message.includes('9.9.9'), `弹窗标题该带版本号，实际「${box.message}」`)
-  assert(box.detail.includes('fixture notes'), `弹窗正文该带发布说明，实际「${box.detail}」`)
+  // 发布说明**不进**原生框：框的 detail 不能滚动，长文会把框撑高到按钮点不到
+  assert(!box.detail.includes('fixture notes'), `弹窗正文不该带发布说明全文，实际「${box.detail}」`)
   assert(box.detail.includes('不会动你的库'), `弹窗正文该说清「装新版不动库」，实际「${box.detail}」`)
-  assert(box.buttons[0] === '打开发布页', `第一个按钮应当是「打开发布页」，实际「${box.buttons[0]}」`)
+  assert(box.buttons.includes('查看更新说明'), `有发布说明时弹窗该给「查看更新说明」，实际「${box.buttons.join('｜')}」`)
+  assert(box.buttons.includes('打开发布页'), `弹窗该保留「打开发布页」，实际「${box.buttons.join('｜')}」`)
+  assert(box.buttons.at(-1) === '稍后', `弹窗最后一颗应当是「稍后」，实际「${box.buttons.at(-1)}」`)
   assert(statusAfter.includes('9.9.9'), `检查后状态行该保留「发现新版本 9.9.9」，实际「${statusAfter}」`)
-  return `「${meta}」→ 静默检查 0 框 → 点状态行展开发布说明 → 点检查 → 弹窗「${box.message}」/「${box.buttons.join('｜')}」；状态「${statusAfter}」`
+  return `「${meta}」→ 静默检查 0 框 → 点状态行展开发布说明 → 点检查 → 弹窗「${box.message}」/「${box.buttons.join('｜')}」（说明不在框里）；状态「${statusAfter}」`
+})
+
+/* ═══════════════════════════════════════════════════ E3d 查看更新说明 */
+
+/**
+ * 判据：原生框只说版本与动作，「查看更新说明」把它送到关于页并**当场展开**说明
+ * ——说明全文住那块可滚动的说明区，用户不需要再点一次状态行。
+ * 这一版夹具没有资产 ⇒ 框里按钮是「查看更新说明｜打开发布页｜稍后」，第一颗就是它。
+ */
+await check('E3d 「查看更新说明」弹窗按钮落到关于页，并直接展开说明', async () => {
+  const { app, page } = await launch('update-view-notes', { env: { QUA_UPDATE_FEED: UPDATE_FEED } })
+  await installUpdateStubs(app, ['查看更新说明'])
+  await openAboutFromMenu(app, page)
+  await page.waitForFunction(
+    () => (document.querySelector('[data-about-status]')?.textContent ?? '').includes('9.9.9'),
+    null,
+    { timeout: 8000 },
+  )
+  // 默认收起：说明区的可见性由用户（或这颗按钮）决定
+  const before = await page.evaluate(() => document.querySelector('[data-about-notes]')?.hidden ?? true)
+
+  await page.locator('[data-about-check]').click()
+  await waitForBoxes(app, 1)
+  await page.waitForFunction(
+    () => document.querySelector('[data-about-notes]')?.hidden === false,
+    null,
+    { timeout: 8000 },
+  )
+  const run = await readUpdateStubs(app)
+  const after = await page.evaluate(() => {
+    const el = document.querySelector('[data-about-notes]')
+    return { hidden: el?.hidden ?? true, text: el?.textContent ?? '' }
+  })
+  await app.close()
+
+  assert(before === true, '关于页默认不该自动展开说明')
+  assert(run.boxes[0].buttons[0] === '查看更新说明', `夹具下第一颗按钮应是「查看更新说明」，实际「${run.boxes[0].buttons[0]}」`)
+  assert(after.hidden === false, '点「查看更新说明」应当让说明当场展开')
+  assert(after.text.includes('fixture notes'), `展开区该是这一版的说明，实际「${after.text}」`)
+  return `默认收起 → 点「${run.boxes[0].buttons[0]}」→ 关于页说明已展开（${after.text.length} 字）`
 })
 
 /* ═══════════════════════════════════════════════════ E3g 运行期检查与顶栏红点 */
@@ -475,7 +533,7 @@ await check('E3g 运行期检查：不开关于页也能发现新版本；顶栏
   const { app, page } = await launch('update-background', {
     env: { QUA_UPDATE_FEED: UPDATE_FEED, QUA_UPDATE_FIRST_MS: '800' },
   })
-  await installUpdateStubs(app, [1])
+  await installUpdateStubs(app, ['稍后'])
 
   await page.waitForSelector('#topbar-update:not([hidden])', { state: 'visible', timeout: 8000 })
   const boxesBefore = await app.evaluate(() => globalThis.__updateBoxes.length)
@@ -592,7 +650,7 @@ await check('E3e 应用内下载：安装包落到下载目录（字节数与摘
   })
   let run
   try {
-    run = await clickUpdateAndWatch(app, page, [0, 1])
+    run = await clickUpdateAndWatch(app, page, ['下载安装包', '稍后'])
   } finally {
     await app.close()
   }
@@ -630,7 +688,7 @@ await check('E3f 下载失败：说清原因、不留半截文件、关于页回
   })
   let run
   try {
-    run = await clickUpdateAndWatch(app, page, [0, 1])
+    run = await clickUpdateAndWatch(app, page, ['下载安装包', '稍后'])
   } finally {
     await app.close()
   }

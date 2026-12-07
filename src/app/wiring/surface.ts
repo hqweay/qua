@@ -48,6 +48,8 @@ export function setupSurface(deps: SurfaceDeps) {
   let pendingTerm: string | null = null
   /** 设置面带过来的页名：面没开着就记着，构造时消费（同 `pendingTerm` 的一条路） */
   let pendingSettingsSection: SettingsSection | null = null
+  /** 同一条路带过来的「进来就展开说明」：只有「查看更新说明」会用 */
+  let pendingSettingsNotes = false
 
   const dockDeps: DockContentDeps = {
     kb: deps.kb,
@@ -131,8 +133,9 @@ export function setupSurface(deps: SurfaceDeps) {
       const face = new SettingsFace(deps.settingsDeps())
       if (pendingSettingsSection) {
         // 先落页名再挂载：挂载那一帧就画在目标页上，不闪一下「界面」
-        face.openSection(pendingSettingsSection)
+        face.openSection(pendingSettingsSection, { expandNotes: pendingSettingsNotes })
         pendingSettingsSection = null
+        pendingSettingsNotes = false
       }
       settingsFace = face
       el.replaceChildren()
@@ -184,9 +187,12 @@ export function setupSurface(deps: SurfaceDeps) {
       pendingTerm = term
     },
     /** 设置面要落哪一页：面开着就当场切，没开就记到构造那一刻 */
-    requestSettingsSection(section: SettingsSection): void {
-      if (settingsFace) settingsFace.openSection(section)
-      else pendingSettingsSection = section
+    requestSettingsSection(section: SettingsSection, expandNotes = false): void {
+      if (settingsFace) settingsFace.openSection(section, { expandNotes })
+      else {
+        pendingSettingsSection = section
+        pendingSettingsNotes = expandNotes
+      }
     },
     refreshIfShown,
     /** 现在前面是不是一张面（tab 状态层与诊断用） */

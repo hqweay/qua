@@ -889,6 +889,8 @@
 .settings-about-status[data-about-expandable='1']:hover {
   color: var(--ui-text);
 }
+/* 发布说明：整段铺开，滚动归设置页那唯一一个滚动区（`.settings-body`）。
+   不要再加 `max-height`＋内滚——两层同轴滚动读长文要把手在两条滚动条之间来回换。 */
 .settings-about-notes {
   margin: 0;
   padding: var(--ui-gap-3);
@@ -897,8 +899,7 @@
   color: var(--ui-text-secondary);
   font-size: var(--ui-fs-sm);
   white-space: pre-wrap;
-  max-height: 18em;
-  overflow: auto;
+  overflow-wrap: anywhere;
 }
 .settings-about-auto {
   display: inline-flex;

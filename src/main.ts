@@ -3682,7 +3682,7 @@ const app: App = {
     if (!valid) return false
     // 设置面带页名：面没开着就记着、开着就当场切页（同步入口落「连接」）
     if (valid.kind === 'utility' && valid.face === 'settings' && opts?.section) {
-      surface.requestSettingsSection(opts.section)
+      surface.requestSettingsSection(opts.section, opts.expandNotes === true)
     }
     return openSurfaceTab(valid)
   },
@@ -4050,9 +4050,12 @@ const app: App = {
 /**
  * 壳的「关于 相」菜单项只做**入口**：打开设置·关于，不再弹一整套原生面板。
  * 关于的内容（版本、来源、更新）只有一份；平台习惯的那一条只是走到它的近路。
+ * 更新框的「查看更新说明」走同一条通道，并带上 `expandNotes`。
  */
-LIBRARY_BRIDGE?.onOpenSettings?.((section) => {
-  if (section === 'about') app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'about' })
+LIBRARY_BRIDGE?.onOpenSettings?.((section, expandNotes) => {
+  if (section === 'about') {
+    app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'about', expandNotes })
+  }
 })
 
 /**

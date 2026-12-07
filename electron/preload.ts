@@ -96,11 +96,11 @@ const qua = {
     return () => ipcRenderer.removeListener('qua:updates/changed', listener)
   },
   /**
-   * 壳的「关于」菜单项：只做入口，打开设置·关于。
-   * 关于的内容只有一份——不再有第二套原生面板。
+   * 壳的「关于」菜单项与更新框的「查看更新说明」：只做入口，打开设置·关于。
+   * 关于的内容只有一份——不再有第二套原生面板；`expandNotes` 表示进去就把说明展开。
    */
-  onOpenSettings: (cb: (section: string) => void): void => {
-    ipcRenderer.on('qua:open-settings', (_e, section) => cb(String(section)))
+  onOpenSettings: (cb: (section: string, expandNotes: boolean) => void): void => {
+    ipcRenderer.on('qua:open-settings', (_e, section, expandNotes) => cb(String(section), expandNotes === true))
   },
 
   /** 这个窗口订阅的是哪个库（没有库 ⇒ `status:'no-library'`，走欢迎页） */

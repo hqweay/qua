@@ -276,18 +276,29 @@ export function createUpdater(opts: {
     })
   }
 
+  /**
+   * 说明全文的家是「设置·关于」页里那块可滚动的说明区。
+   *
+   * 原生框的 `detail` **不能滚动**：几百字发布说明会把框撑得高过屏幕，底部按钮点不到
+   * （实测）。所以弹窗只说版本与动作，长文只在这一页出现；下面那颗「查看更新说明」
+   * 就是走过去的路。
+   */
+  function openAboutPage(): void {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0] ?? null
+    win?.webContents.send('qua:open-settings', 'about', true)
+  }
+
   async function report(result: UpdateCheck): Promise<void> {
     if (result.kind === 'available') {
       // 挑不到本平台的安装包（比如资产命名变了）⇒ 不推一个走不通的下载，退回发布页
       const canDownload = result.asset !== null
-      const buttons = canDownload
-        ? [t('update.download'), t('update.openRelease'), t('update.later')]
-        : [t('update.openRelease'), t('update.later')]
-      const detail = t('update.availableDetail', {
-        current: result.current,
-        next: result.next,
-        notes: result.notes || t('update.noNotes'),
-      })
+      // 有说明才给这颗按钮：空说明跳过去只会看到一行「没有发布说明」
+      const hasNotes = result.notes !== ''
+      const buttons: string[] = []
+      if (canDownload) buttons.push(t('update.download'))
+      if (hasNotes) buttons.push(t('update.viewNotes'))
+      buttons.push(t('update.openRelease'), t('update.later'))
+      const detail = t('update.availableDetail', { current: result.current, next: result.next })
       const r = await ask({
         type: 'info',
         title: t('app.name'),
@@ -298,12 +309,17 @@ export function createUpdater(opts: {
         cancelId: buttons.length - 1,
         noLink: true,
       })
-      const openIndex = canDownload ? 1 : 0
-      if (canDownload && r.response === 0) {
+      // 按**标签**认动作而不是按下标：按钮随「有没有安装包／有没有说明」增减，下标会漂
+      const picked = buttons[r.response] ?? ''
+      if (canDownload && picked === t('update.download')) {
         await beginDownload(result)
         return
       }
-      if (r.response === openIndex) await openRelease(result.url)
+      if (picked === t('update.viewNotes')) {
+        openAboutPage()
+        return
+      }
+      if (picked === t('update.openRelease')) await openRelease(result.url)
       return
     }
     if (result.kind === 'up-to-date') {

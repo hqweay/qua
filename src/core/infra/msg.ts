@@ -2257,11 +2257,11 @@ export const MSG = {
 
   /* -------------------------------------------------- 更新（通知 ＋ 应用内下载） */
   'update.availableTitle': '发现新版本 {next}',
-  'update.availableDetail': '当前 {current} → {next}\n\n{notes}\n\n装新版只会替换程序本身，不会动你的库；换数据格式时版本自己会先留一份快照。',
-  'update.noNotes': '（这一版没有发布说明）',
+  'update.availableDetail': '当前 {current} → {next}\n\n装新版只会替换程序本身，不会动你的库；换数据格式时版本自己会先留一份快照。',
   'update.upToDate': '已是最新版本',
   'update.upToDateDetail': '当前 {current} 就是已发布的最新版本。',
   'update.download': '下载安装包',
+  'update.viewNotes': '查看更新说明',
   'update.downloadHint': '点「下载安装包」会把它下到「下载」文件夹并自动打开；打开后按提示完成安装，装完重新打开相。',
   'update.downloadedTitle': '安装包已下载',
   'update.downloadedDetail': '安装包在：{path}\n\n现在退出相并打开安装包吗？退出后按提示完成安装。',

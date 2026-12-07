@@ -41,9 +41,6 @@ export interface Version {
   pre: readonly string[]
 }
 
-/** 发布说明在弹窗里占的行数是有上限的：截断是**故意**的，不是没读到 */
-const NOTES_LIMIT = 800
-
 /**
  * 解析 semver 的**够用子集**：三段数字 + 可选预发布段（tag 形状的 `v` 前缀先剥掉）。
  *
@@ -167,15 +164,18 @@ export function pickLatest(raw: unknown, current: string, target?: AssetTarget):
     current,
     next: String(best.item.tag_name).trim().replace(/^[vV]/, ''),
     url,
-    notes: clipNotes(best.item.body),
+    notes: notesText(best.item.body),
     publishedAt: typeof best.item.published_at === 'string' ? best.item.published_at : '',
     asset: target ? pickAsset(best.item.assets, target) : null,
   }
 }
 
-function clipNotes(body: unknown): string {
+/**
+ * 发布说明**整段**留下，不截断：它的读者是「设置·关于」页里那块可滚动的说明区，
+ * 不是原生框。截断过（800 字）是因为当时唯一的读者是弹窗的 `detail`，而原生框长不高；
+ * 现在弹窗只说版本与动作，全文归页面 ⇒ 截断只会让「完整说明」变成半句话。
+ */
+function notesText(body: unknown): string {
   if (typeof body !== 'string') return ''
-  const flat = body.replace(/\r\n/g, '\n').trim()
-  if (flat.length <= NOTES_LIMIT) return flat
-  return `${flat.slice(0, NOTES_LIMIT).trimEnd()}…`
+  return body.replace(/\r\n/g, '\n').trim()
 }

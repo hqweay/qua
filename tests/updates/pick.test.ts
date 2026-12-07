@@ -7,7 +7,9 @@
  *   ③ 预发布段的数字按**数值**比（`beta.10 > beta.6`），否则第 10 个 beta 会被判成旧版；
  *   ④ 比的是最高版本，不是列表首个（API 返回序不是契约）；
  *   ⑤ 坏载荷一律降级成 `unavailable`，**不抛**（启动路径不许因为 GitHub 改字段就断）。
- * 外加 ⑥：安装包按平台/架构挑，挑不到只让 `asset` 为空，不推翻「有新版」。
+ * 外加 ⑥：安装包按平台/架构挑，挑不到只让 `asset` 为空，不推翻「有新版」；
+ * ⑦ 发布说明**整段**留下，不截断（它的读者是「关于」页里可滚动的说明区，不是原生框——
+ *    原生框的 `detail` 不能滚动，长文会把框撑高到按钮点不到）。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -163,4 +165,22 @@ test('⑥ 安装包按平台/架构挑，挑不到只影响 asset、不影响「
   const plain = pickLatest(feed, '0.1.0-beta.8')
   assert.equal(plain.kind, 'available')
   assert.equal(plain.kind === 'available' && plain.asset, null)
+})
+
+/**
+ * ⑦ 发布说明不截断：长文整段落回状态，交给关于页那块可滚动的说明区。
+ *    截断曾在弹窗的 `detail` 里——原生框不能滚动，长文明说读不全还会把按钮顶出屏幕。
+ */
+test('⑦ 发布说明整段保留：长 notes 不截断，换行归一化', () => {
+  const long = Array.from({ length: 80 }, (_, i) => `- 改动 ${i + 1}：这一条足够长，用来撑过曾经的 800 字上限`).join('\r\n')
+  assert(long.length > 800, `夹具要真的超过旧的 800 字上限，实际 ${long.length}`)
+
+  const hit = pickLatest([rel('v0.1.0-beta.7', { body: long })], '0.1.0-beta.6')
+  assert.equal(hit.kind, 'available')
+  assert.equal(hit.kind === 'available' && hit.notes, long.replace(/\r\n/g, '\n').trim())
+  assert(hit.kind === 'available' && !hit.notes.endsWith('…'), '说明不该被截断成省略号')
+
+  // 非字符串体（GitHub 没写说明）⇒ 空串，调用方据此不画「查看更新说明」
+  const empty = pickLatest([rel('v0.1.0-beta.7', { body: undefined })], '0.1.0-beta.6')
+  assert.equal(empty.kind === 'available' && empty.notes, '')
 })

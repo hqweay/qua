@@ -842,7 +842,7 @@ export interface App {
    */
   openSurface(
     ref: { kind: 'derived' | 'utility'; id: string },
-    opts?: { section?: SettingsSection },
+    opts?: { section?: SettingsSection; expandNotes?: boolean },
   ): boolean
   /**
    * 主动检查更新：走壳提供的那一次检查（发现新版本由主进程弹框），web 宿主返回 false。
