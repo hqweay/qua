@@ -287,3 +287,18 @@ test('最近选中不受每组上限挤掉：排在文档序 20 条之外的最�
   assert.equal(rows.length, 20, '显示上限不变')
   assert.equal(rows[0]?.id, 'retrieval/block/x25', '最近的块要进来，并排第一')
 })
+
+test('最近选中不越过「名字命中先于正文命中」这一档', () => {
+  const forest = [
+    b('named', '无关正文', { props: { _aliases: ['项目甲乙'] } }),
+    b('texty', '项目甲乙 的正文'),
+  ]
+  const plain = rowsOf(forest, '项目')
+  assert.deepEqual(plain.map((r) => r.id).slice(0, 2), ['retrieval/block/named', 'retrieval/block/texty'])
+  const recent = rowsOf(forest, '项目', null, ['texty'])
+  assert.deepEqual(
+    recent.map((r) => r.id).slice(0, 2),
+    ['retrieval/block/named', 'retrieval/block/texty'],
+    '最近的正文命中不许跳到名字命中之上',
+  )
+})

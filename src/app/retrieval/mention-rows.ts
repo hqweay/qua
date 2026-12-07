@@ -293,17 +293,18 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
    */
   const newRow = newPageRowOf(raw, forest, deps.newPageAltHint)
   const newRows: Row[] = newRow ? [newRow] : []
-  // 块组内：名字命中在前，正文命中在后；两组各自有上限，合并后再按组上限收一次
-  const blocks = [...namedBlocks, ...textBlocks]
   /**
-   * **同档内先看最近选中的**：页组与块组各自稳定重排，档位边界不动
-   * （精确行仍第一、页仍在块前、新建行仍最后），然后才按显示上限收——
-   * 顺序反过来的话，最近用过的块会被文档序前 20 名挤掉。
+   * **同档内先看最近选中的**：页组、名字命中、正文命中**各自**稳定重排，档位边界不动
+   * （精确行仍第一、页仍在块前、名字命中仍先于正文命中、新建行仍最后），
+   * 然后才按显示上限收——顺序反过来的话，最近用过的块会被文档序前 20 名挤掉。
+   *
+   * ⚠️ 名字命中与正文命中必须**分开**重排：合并后再重排，一个最近的正文命中会跳到
+   *    名字命中之上，那正是「档位回答为什么这一行在这里」被最近使用盖掉。
    */
   return [
     ...exactRows,
     ...byRecent(pages, recent).slice(0, MENTION_CAP),
-    ...byRecent(blocks, recent).slice(0, MENTION_CAP),
+    ...[...byRecent(namedBlocks, recent), ...byRecent(textBlocks, recent)].slice(0, MENTION_CAP),
     ...newRows,
   ]
 }
