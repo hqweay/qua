@@ -203,6 +203,19 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
   const textBlocks: Row[] = []
   const selfId = deps.selfBlockId()
   /**
+   * **最近选中过的 id 不受上限挤掉**：上限是「候选面别滚不到底」，不是「先到先得」。
+   *
+   * 空查询尤其需要这条：没有查询词，「最近选中」是唯一能替用户收窄的信号；
+   * 先按文档序收满 20 条再排序，会让最近用过的块永远进不来（实测第 21 块之后全不可见）。
+   */
+  const recent = deps.recentIds?.() ?? []
+  /**
+   * 收集时**最近用过的块不受上限约束**：它们排在文档序很后面时也得先进来，
+   * 排序后再按显示上限收。放宽的是**收集**，不是**显示**（显示仍是 20 行）。
+   */
+  const recentSet = new Set(recent)
+  const room = (n: number, id: string): boolean => n < MENTION_CAP || recentSet.has(id)
+  /**
    * **精确地址置顶**：查询词逐字等于某个地址 ⇒ 这个对象是这次输入最强的信号，
    * 比「名字 / 正文包含这几个字」强。与划选转引用的候选同一判据（那边叫「最匹配」）。
    *
@@ -227,7 +240,7 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
     const text = plainText(b.content)
     const named = hasList(b, 'page') ? matchedNameOf(b, raw) : null
     if (named) {
-      if (pages.length < MENTION_CAP) pages.push(pageRowOf(b, raw, named, forest))
+      if (room(pages.length, b.id)) pages.push(pageRowOf(b, raw, named, forest))
       return
     }
     if (hasList(b, 'tag') || isJournal(b)) return
@@ -239,7 +252,7 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
     if (isAddressable(b)) {
       const hit = matchedNameOf(b, raw)
       if (hit) {
-        if (namedBlocks.length < MENTION_CAP) {
+        if (room(namedBlocks.length, b.id)) {
           namedBlocks.push({
             id: `retrieval/block/${b.id}`,
             label: hit.text,
@@ -257,7 +270,7 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
     // 多词是 AND（与全局搜索/扫描同一份语义）：空格不再被当成字面字符。
     // 过滤仍走 `plainText`（匹配语义）；**行显示**换呈现投影，引用锚文本才不会丢。
     if (!termsMatch(text, raw)) return
-    if (textBlocks.length >= MENTION_CAP) return
+    if (!room(textBlocks.length, b.id)) return
     const shownText = summaryText(b.content, (id) => findInForest(forest, id))
     textBlocks.push({
       id: `retrieval/block/${b.id}`,
@@ -281,11 +294,16 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
   const newRow = newPageRowOf(raw, forest, deps.newPageAltHint)
   const newRows: Row[] = newRow ? [newRow] : []
   // 块组内：名字命中在前，正文命中在后；两组各自有上限，合并后再按组上限收一次
-  const blocks = [...namedBlocks, ...textBlocks].slice(0, MENTION_CAP)
+  const blocks = [...namedBlocks, ...textBlocks]
   /**
    * **同档内先看最近选中的**：页组与块组各自稳定重排，档位边界不动
-   * （精确行仍第一、页仍在块前、新建行仍最后）。上限在重排之前已经收过 ⇒ 覆盖面不变。
+   * （精确行仍第一、页仍在块前、新建行仍最后），然后才按显示上限收——
+   * 顺序反过来的话，最近用过的块会被文档序前 20 名挤掉。
    */
-  const recent = deps.recentIds?.() ?? []
-  return [...exactRows, ...byRecent(pages, recent), ...byRecent(blocks, recent), ...newRows]
+  return [
+    ...exactRows,
+    ...byRecent(pages, recent).slice(0, MENTION_CAP),
+    ...byRecent(blocks, recent).slice(0, MENTION_CAP),
+    ...newRows,
+  ]
 }

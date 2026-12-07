@@ -41468,9 +41468,32 @@ await check('T429 `@` 候选同档内最近选中优先，且存档为设备态'
   assert(i2B >= 0 && i2B < i2A, `选过的块下次应排在本组第一：${JSON.stringify(order)}`)
   const last = order[order.length - 1] ?? ''
   assert(last.startsWith('新建页面'), `档位边界不变（新建行仍在最后）：${JSON.stringify(order)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+
+  /**
+   * 空查询（只敲 `@`，不打查询词）：默认列表是「全部块」的文档序前 20 条——
+   * 刚引用过的那一块不能因为排在文档序后面就从默认列表里消失。
+   */
+  const blank = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const id = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+    window.__qua.focusBlock(id, 0)
+    return id
+  })
+  assert(Boolean(blank), '前置：应能建一个空块来敲 @')
+  await page.keyboard.type('@')
+  await page.waitForTimeout(300)
+  const emptyRows = await layerRows(page)
+  assert(emptyRows.length > 0, `只敲 @ 应列出默认候选：${JSON.stringify(emptyRows.slice(0, 5))}`)
+  assert(
+    (emptyRows[0]?.label ?? '').includes('最近乙'),
+    `空查询也应把最近引用过的块排在最前：${JSON.stringify(emptyRows.slice(0, 5))}`,
+  )
+  await page.keyboard.press('Escape')
 
   await ctx.close()
-  return `选过的块记入设备态并在下次 @ 时排本组第一；档位边界不变`
+  return `选过的块记入设备态并在下次 @ 时排本组第一（空查询也生效）；档位边界不变`
 })
 
 const known = results.filter((r) => !r.ok && r.known)

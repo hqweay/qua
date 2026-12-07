@@ -277,3 +277,13 @@ test('最近选中：没记过的保持原文档序（稳定排序）', () => {
     ['retrieval/block/x3', 'retrieval/block/x1', 'retrieval/block/x2', 'retrieval/newPage/同词'],
   )
 })
+
+test('最近选中不受每组上限挤掉：排在文档序 20 条之外的最近项仍能进来并排第一', () => {
+  const forest = Array.from({ length: 30 }, (_, i) => b(`x${i}`, `块${i}`))
+  const plain = rowsOf(forest, '')
+  assert.equal(plain.length, 20, '空查询显示上限仍是 20')
+  assert.ok(!plain.some((r) => r.id === 'retrieval/block/x25'), '没记过 ⇒ 第 26 块在 20 条之外')
+  const rows = rowsOf(forest, '', null, ['x25'])
+  assert.equal(rows.length, 20, '显示上限不变')
+  assert.equal(rows[0]?.id, 'retrieval/block/x25', '最近的块要进来，并排第一')
+})
