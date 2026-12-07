@@ -41575,6 +41575,14 @@ await check('T430 折叠的空标题占位随焦点恢复：点进标题再让�
             created: now,
             modified: now,
           },
+          {
+            id: 't430-query',
+            content: [],
+            children: [],
+            props: { _query: { where: { any: [] } } },
+            created: now,
+            modified: now,
+          },
         ],
         props: { _aliases: ['T430'], _lists: ['page'] },
         created: now,
@@ -41601,7 +41609,7 @@ await check('T430 折叠的空标题占位随焦点恢复：点进标题再让�
           before: tx ? getComputedStyle(tx, '::before').content : null,
         }
       }
-      return { code: ph('t430-code'), asset: ph('t430-asset') }
+      return { code: ph('t430-code'), asset: ph('t430-asset'), query: ph('t430-query') }
     })
   const before = await read()
   assert(
@@ -41631,7 +41639,30 @@ await check('T430 折叠的空标题占位随焦点恢复：点进标题再让�
     after.asset.before === before.asset.before,
     `图片块同类占位也要恢复（不是只有代码块）：${JSON.stringify({ before: before.asset, after: after.asset })}`,
   )
-  return `折叠标题占位：进入隐藏、离开恢复（代码「${before.code.ph}」/ 图片「${before.asset.ph}」）`
+  assert(
+    typeof before.query.before === 'string' && before.query.before !== 'none' && before.query.before !== '',
+    `查询块的名称占位在初始态应可见：${JSON.stringify(before.query)}`,
+  )
+  // 查询块同一类：点进名字 → 占位隐藏；失焦 → 占位回来
+  const qcenter = await page.evaluate(() => {
+    const r = document.querySelector('.blk[data-block-id="t430-query"] .tx').getBoundingClientRect()
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+  })
+  await page.mouse.click(qcenter.x, qcenter.y)
+  await page.waitForTimeout(200)
+  const qfocused = await read()
+  assert(
+    qfocused.query.before === 'none' || qfocused.query.before === '',
+    `光标落在查询块名字行时占位必须隐藏：${JSON.stringify(qfocused.query)}`,
+  )
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined))
+  await page.waitForTimeout(300)
+  const qafter = await read()
+  assert(
+    qafter.query.before === before.query.before,
+    `焦点离开后查询块名字占位要恢复：${JSON.stringify({ before: before.query, after: qafter.query })}`,
+  )
+  return `折叠标题占位：进入隐藏、离开恢复（代码「${before.code.ph}」/ 图片「${before.asset.ph}」/ 查询「${before.query.ph}」）`
 })
 
 const known = results.filter((r) => !r.ok && r.known)
