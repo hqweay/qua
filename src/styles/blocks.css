@@ -2248,7 +2248,14 @@
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-secondary);
 }
-.queryview-selbar[hidden] {
+/* 有选择才显形，**槽位常驻**：按行出现会把下面整片内容推下去（视觉跳跃）。
+   只有「这一面根本没有批量选择」（`data-off`）才整格移除。
+   ⚠️ 不能用 `hidden` 属性当「藏起来但占位」：外壳有一条 `[hidden]{display:none !important}`。 */
+.queryview-selbar[data-empty='1'] {
+  visibility: hidden;
+  pointer-events: none;
+}
+.queryview-selbar[data-off='1'] {
   display: none;
 }
 .queryview-selcount {
@@ -2759,6 +2766,12 @@
   同一条左边缘时，读者会把结果读成「这块自己的内容」。抬一层底色 ＋ 圆角 ＋ 边线，
   让它和上面那一行（查询块本身）分成「问题」与「答案」两层。
 */
+/* 挂载面＝非中心表面（与侧槽同一档）：tab 条就是这一栏的抬头，不再叠 24px 让位，
+   结构线仍在（与 `.mount-derived-head` 同一套几何，切栏不跳变）。 */
+.queryview[data-surface='mount'] {
+  margin-top: var(--ui-gap-3);
+  padding-top: var(--ui-gap-2);
+}
 .queryview[data-surface='inline'] {
   margin-top: 0;
   padding: var(--ui-gap-2) var(--ui-gap-3);
@@ -2962,9 +2975,10 @@
   flex-wrap: wrap;
   gap: var(--ui-gap-3);
   /* 与查询栏的抬头同一套骨架（.queryview 的分隔线 ＋ .queryview-head 的排版）：
-     24px 让位、一条结构线、12px 喘息、sm 字号——两种栏激活时抬头不跳变 */
-  margin-top: var(--ui-gap-6);
-  padding-top: var(--ui-gap-3);
+     让位、一条结构线、喘息、sm 字号——两种栏激活时抬头不跳变。
+     挂载面与侧槽同档（非中心表面）：tab 条自己就是抬头，6＋4 而不是 24＋6。 */
+  margin-top: var(--ui-gap-3);
+  padding-top: var(--ui-gap-2);
   border-top: 1px solid var(--ui-border-subtle);
   margin-bottom: var(--ui-gap-2);
   font-size: var(--ui-fs-sm);

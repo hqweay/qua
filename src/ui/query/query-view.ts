@@ -506,7 +506,8 @@ export function createViewHostEls(): ViewHostEls {
   selAll.hidden = true
   const selbar = document.createElement('div')
   selbar.className = 'queryview-selbar'
-  selbar.hidden = true
+  // 常驻槽位：空的时候只藏内容（不是 `hidden`——外壳的 `[hidden]` 是 display:none !important）
+  selbar.dataset.empty = '1'
   const selCount = document.createElement('span')
   selCount.className = 'queryview-selcount'
   const selOps = document.createElement('button')
@@ -780,6 +781,9 @@ export class ViewHost {
     this.deps = deps
     if (deps.derived || this.source.kind === 'query') {
       this.selection = new ViewSelection(() => this.paintSelection())
+    } else {
+      // 没有批量面：整格移除（不是「藏起来占位」——这一面永远不会有选择）
+      this.els.selbar.dataset.off = '1'
     }
     /**
      * 表面进 DOM：`inline` 与 `center` 的差别只在几何/抬头去重（行上已经有块名），
@@ -1053,12 +1057,18 @@ export class ViewHost {
   private paintSelection(): void {
     const sel = this.selection
     if (!sel) {
-      this.els.selbar.hidden = true
+      // 没有批量面：整格移除（不是「藏起来占位」——这一面永远不会有选择）
+      this.els.selbar.dataset.off = '1'
+      this.els.selbar.dataset.empty = '1'
       this.els.selAll.hidden = true
       return
     }
+    delete this.els.selbar.dataset.off
     const n = sel.size
-    this.els.selbar.hidden = n === 0
+    /**
+     * 空的时候只藏内容、**槽位常驻**（CSS）：批量条按行出现会把下面整片内容推下去。
+     */
+    this.els.selbar.dataset.empty = n === 0 ? '1' : ''
     if (n > 0) this.els.selCount.textContent = t('ui.view.selectedCount', { count: n })
     const order = this.selectionOrder()
     this.els.selAll.hidden = order.length === 0

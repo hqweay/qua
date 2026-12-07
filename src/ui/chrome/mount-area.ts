@@ -520,7 +520,10 @@ export class MountArea {
 
     const selBar = document.createElement('div')
     selBar.className = 'queryview-selbar'
-    selBar.hidden = true
+    // 常驻槽位＋初始「这一面没有批量条」：不用 `hidden`（外壳的 `[hidden]` 是 display:none !important）
+    selBar.dataset.empty = '1'
+    // 大纲面才用这条；卡片/表格那半边归 ViewHost（这一条整格移除，不占位）
+    selBar.dataset.off = '1'
     const selCount = document.createElement('span')
     selCount.className = 'queryview-selcount'
     const selOps = document.createElement('button')
@@ -672,7 +675,12 @@ export class MountArea {
   private paintSelection(): void {
     const show = this.derivedOutline && this.deps.selectable !== false
     const n = this.selection.size
-    this.derivedSelBar.hidden = !show || n === 0
+    /**
+     * 两个状态分开：`data-off` ＝ 这一面没有批量条（整格移除）；`hidden` ＝ 有批量面
+     * 但当下没选（**槽位常驻**，避免按行出现把下面的内容推下去）。
+     */
+    this.derivedSelBar.dataset.off = show ? '' : '1'
+    this.derivedSelBar.dataset.empty = n === 0 ? '1' : ''
     if (n > 0) this.derivedSelCount.textContent = t('ui.view.selectedCount', { count: n })
     const order = this.derivedRecordOrder
     const all = this.derivedSelAll

@@ -41013,12 +41013,24 @@ await check('T421 查询面板统一选择：抬头三态 + 行首/卡角 checkb
     }
   }, qsel)
   assert(cards.cards > 1 && cards.boxes === cards.cards && cards.all, `卡片应有角标与全选：${JSON.stringify(cards)}`)
+  /**
+   * **批量条出现不推内容**：它的槽位常驻（空时只藏内容），按行出现会让下面整片内容下移。
+   */
+  const cardY0 = await page.evaluate(
+    (qsel) => document.querySelector(`${qsel} .vcard[data-block-id]`)?.getBoundingClientRect().y ?? 0,
+    qsel,
+  )
   await page.locator(`${qsel} .vcard:first-child`).hover()
   await page.waitForTimeout(150)
   await page.locator(`${qsel} .vcard:first-child .vcard-sel input`).click()
   await page.waitForTimeout(250)
   const cardSelected = await page.evaluate((qsel) => document.querySelector(`${qsel} .queryview-selcount`)?.textContent ?? '', qsel)
   assert(cardSelected.includes('1'), `点卡角应选中一张：${cardSelected}`)
+  const cardY1 = await page.evaluate(
+    (qsel) => document.querySelector(`${qsel} .vcard[data-block-id]`)?.getBoundingClientRect().y ?? 0,
+    qsel,
+  )
+  assert(Math.abs(cardY1 - cardY0) <= 1, `批量条出现不该推动内容（槽位常驻）：${cardY0} → ${cardY1}`)
 
   await page.locator(`${qsel} .qv-view-btn`).click()
   await page.waitForTimeout(250)
