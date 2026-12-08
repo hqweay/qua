@@ -51,9 +51,15 @@ export interface AiPrefs {
   configs: AiConfig[]
   /** 键是场景 id（见 `scenes.ts`）；没有这一格 ⇒ 用第一条配置 */
   scenes: Record<string, AiScenePick>
+  /**
+   * Event-triggered AI authorization. `ask` means an explicit dialog before the
+   * outbound call; `off` means event rules never call AI. Silent AI is not a
+   * supported value: an event alone is not authorization.
+   */
+  authMode: 'ask' | 'off'
 }
 
-export const EMPTY_AI_PREFS: AiPrefs = { configs: [], scenes: {} }
+export const EMPTY_AI_PREFS: AiPrefs = { configs: [], scenes: {}, authMode: 'ask' }
 
 /* ------------------------------------------------------------ 校验 */
 
@@ -171,7 +177,7 @@ export function normalizeAiPrefs(raw: unknown): AiPrefs {
       scenes[scene] = { configId: p.configId, ...(model !== '' ? { model } : {}) }
     }
   }
-  return { configs, scenes }
+  return { configs, scenes, authMode: bag.authMode === 'off' ? 'off' : 'ask' }
 }
 
 /* ------------------------------------------------------------ 解析 */

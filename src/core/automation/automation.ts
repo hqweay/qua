@@ -73,10 +73,15 @@ export interface AutomationBranch {
 }
 
 export interface AutomationDef {
-  /** 停用的自动化不执行（手动投影里也不列）；默认停用——分享来的规则不自觉生效 */
+  /** 停用：自动化不执行（手动投影里也不列）；默认停用——分享来的规则不自觉生效 */
   enabled: boolean
   triggers: AutomationTrigger[]
   branches: AutomationBranch[]
+  /**
+   * Stable id of the saved AI recipe that owns this rule, when present.
+   * Content-side metadata only: never a model/key reference.
+   */
+  recipeId?: string
 }
 
 /* ------------------------------------------------------------ 判定 */
@@ -131,6 +136,7 @@ export function isAutomationDef(v: unknown): v is AutomationDef {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false
   const d = v as Partial<AutomationDef>
   if (typeof d.enabled !== 'boolean') return false
+  if (d.recipeId !== undefined && typeof d.recipeId !== 'string') return false
   if (!Array.isArray(d.triggers) || d.triggers.length === 0) return false
   if (!d.triggers.every(isAutomationTrigger)) return false
   if (!Array.isArray(d.branches) || d.branches.length === 0) return false
@@ -259,7 +265,13 @@ export function canonicalAutomation(def: AutomationDef): AutomationDef {
     ...(b.when !== undefined ? { when: canonicalNode(b.when) } : {}),
     steps: b.steps.map((s) => ({ cmd: s.cmd, args: { ...s.args } })),
   }))
-  return { enabled: def.enabled, triggers, branches }
+  const recipeId = typeof def.recipeId === 'string' && def.recipeId !== '' ? def.recipeId : undefined
+  return {
+    enabled: def.enabled,
+    triggers,
+    branches,
+    ...(recipeId === undefined ? {} : { recipeId }),
+  }
 }
 
 /* ------------------------------------------------------------ 造块 */
@@ -270,8 +282,15 @@ export function canonicalAutomation(def: AutomationDef): AutomationDef {
  * 正文＝名字——它没有别名入口，在这一行打字是唯一的改名路径
  * （判据见 `canWriteText`：名字就是那一行，与其他行同一条写路径）。
  */
-export function mkAutomationBlock(opts: { name: string; def: AutomationDef; icon?: string }): Block {
-  const props: Block['props'] = { _automation: canonicalAutomation(opts.def) }
+export function mkAutomationBlock(opts: {
+  name: string
+  def: AutomationDef
+  icon?: string
+  /** Stable AI recipe id to persist with this rule. */
+  recipeId?: string
+}): Block {
+  const def = opts.recipeId === undefined ? opts.def : { ...opts.def, recipeId: opts.recipeId }
+  const props: Block['props'] = { _automation: canonicalAutomation(def) }
   if (opts.icon !== undefined && opts.icon !== '') props._icon = opts.icon
   return mkBlock(textRuns(opts.name), { props })
 }

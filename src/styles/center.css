@@ -1261,3 +1261,104 @@
   flex: 1 1 auto;
   min-width: 0;
 }
+
+/* AI recipes: restrained cards; entry runs once, editor expansion uses a grid track. */
+.ai-recipe-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  padding: var(--ui-gap-4);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-lg);
+  background: var(--ui-surface);
+  box-shadow: var(--ui-shadow-low);
+  animation: ai-recipe-in var(--ui-dur-2) var(--ui-ease-out) both;
+}
+.ai-recipe-card:hover {
+  border-color: var(--ui-accent);
+  background: var(--ui-bg-hover);
+}
+.ai-recipe-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--ui-gap-3);
+}
+.ai-recipe-title {
+  min-width: 0;
+  font-size: var(--ui-fs-md);
+  font-weight: 600;
+  color: var(--ui-text);
+}
+.ai-recipe-badges {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-1);
+}
+.ai-recipe-badge {
+  padding: 2px var(--ui-gap-2);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-sunken);
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
+}
+.ai-recipe-badge[data-ai-recipe-default] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.ai-recipe-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+}
+.ai-recipe-empty {
+  padding: var(--ui-gap-3);
+  border: 1px dashed var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-tertiary);
+  text-align: center;
+}
+.ai-recipe-editor {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--ui-dur-2) var(--ui-ease-out);
+}
+.ai-recipe-editor[data-open] {
+  grid-template-rows: 1fr;
+}
+.ai-recipe-editor-inner {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+}
+.ai-recipe-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+}
+.ai-recipe-field .ui-field {
+  width: 100%;
+}
+.ai-recipe-preview {
+  margin: 0;
+  padding: var(--ui-gap-3);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@keyframes ai-recipe-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-recipe-card { animation: none; }
+  .ai-recipe-editor { transition: none; }
+}

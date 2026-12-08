@@ -111,14 +111,17 @@ test('归一：没有 defaultModel 时取模型表第一个；表也空就留空
   assert.equal(ai.configs[1]!.defaultModel, '')
 })
 
-test('归一：认不出的整格 ⇒ 空（不抛）', () => {
-  assert.deepEqual(normalizeAiPrefs(undefined), { configs: [], scenes: {} })
-  assert.deepEqual(normalizeAiPrefs('nope'), { configs: [], scenes: {} })
-  assert.deepEqual(normalizeAiPrefs({ configs: 'nope', scenes: [] }), { configs: [], scenes: {} })
+test('归一：认不出的整格 ⇒ 空（不抛）；授权档缺省 ask', () => {
+  const empty = { configs: [], scenes: {}, authMode: 'ask' as const }
+  assert.deepEqual(normalizeAiPrefs(undefined), empty)
+  assert.deepEqual(normalizeAiPrefs('nope'), empty)
+  assert.deepEqual(normalizeAiPrefs({ configs: 'nope', scenes: [] }), empty)
+  assert.equal(normalizeAiPrefs({ authMode: 'off' }).authMode, 'off')
+  assert.equal(normalizeAiPrefs({ authMode: 'silent' }).authMode, 'ask')
 })
 
 test('解析：显式场景 → 第一条配置 → null，三条回落顺序固定', () => {
-  const ai: AiPrefs = { configs: [cfg(), cfg({ id: ID_B, name: 'B', defaultModel: 'b1' })], scenes: {} }
+  const ai: AiPrefs = { configs: [cfg(), cfg({ id: ID_B, name: 'B', defaultModel: 'b1' })], scenes: {}, authMode: 'ask' }
   // 没挑 ⇒ 第一条
   assert.deepEqual(resolveAiTarget(ai, 'icon'), { config: ai.configs[0], model: 'm1' })
   // 挑了第二条

@@ -702,6 +702,7 @@ export interface App {
   openAiStepProposals(
     ids: readonly string[],
     onApply: (steps: readonly AutomationStep[], saveAsRule: boolean, approvedOverwrites: readonly number[]) => void,
+    recipeId?: string,
   ): void
   /** 一次事务执行 AI 提案的步骤；`approvedOverwrites` 是审阅时明确勾选的步号 */
   applyAiSteps(steps: readonly AutomationStep[], approvedOverwrites?: readonly number[]): boolean

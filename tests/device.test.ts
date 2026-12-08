@@ -607,6 +607,63 @@ test('库侧状态：存了再读，库格从库侧回来；主题等设备格�
   assert.deepEqual(loaded.prefs.savedSearches, [{ id: 's1', query: '&任务&' }], '保存的搜索是库格：从库侧回来')
 })
 
+test('库侧状态：AI 配方与场景选择跟库；旧库缺字段回空（内置配方由代码兜底）', async () => {
+  resetMemoryLocalStorage()
+  const key = freshKey()
+  const lib = fakeLibrary()
+  const s = createDeviceStore(createLocalStorageAdapter(key), lib.port)
+  const recipe = {
+    id: 'custom/tidy',
+    name: 'Tidy',
+    scene: 'organize' as const,
+    kind: 'steps' as const,
+    system: 'You tidy blocks.',
+    user: '{{blocks}}',
+    context: { blocks: true, children: false, tags: false, candidates: false, properties: [] },
+    budget: { maxBlocks: 20, maxChildren: 6, maxChars: 80 },
+  }
+  const saved = await s.save({
+    prefs: { ...DEFAULT_PREFS, aiRecipes: [recipe], aiRecipePicks: { organize: recipe.id } },
+    folded: {},
+  })
+  assert.equal(saved.ok, true)
+  const raw = lib.map.get(LIBRARY_STATE_KEY)
+  assert(typeof raw === 'string')
+  const parsed = JSON.parse(raw!) as { aiRecipes?: unknown; aiRecipePicks?: unknown }
+  assert.deepEqual(parsed.aiRecipes, [recipe])
+  assert.deepEqual(parsed.aiRecipePicks, { organize: recipe.id })
+
+  const loaded = await s.load()
+  assert.deepEqual(loaded.prefs.aiRecipes, [recipe])
+  assert.deepEqual(loaded.prefs.aiRecipePicks, { organize: recipe.id })
+
+  // 旧库 settings 没有这两格：空数组/空表，内置配方由 recipe.ts 的 builtins 兜底
+  const legacy = fakeLibrary()
+  legacy.map.set(LIBRARY_STATE_KEY, JSON.stringify({ dock: DEFAULT_DOCK }))
+  const old = await createDeviceStore(createLocalStorageAdapter(freshKey()), legacy.port).load()
+  assert.deepEqual(old.prefs.aiRecipes, [])
+  assert.deepEqual(old.prefs.aiRecipePicks, {})
+})
+
+test('device: AI 配方坏项丢掉；场景选择只收合法 scene', () => {
+  const recipe = {
+    id: 'custom/ok',
+    name: 'Ok',
+    scene: 'icon' as const,
+    kind: 'icon' as const,
+    system: 'Pick icons.',
+    user: '{{blocks}}',
+    context: { blocks: true, children: false, tags: false, candidates: false, properties: [] },
+    budget: { maxBlocks: 20, maxChildren: 6, maxChars: 80 },
+  }
+  const p = normalizePrefs({
+    aiRecipes: [recipe, { ...recipe, id: '' }, { ...recipe, id: 'builtin/icon' }],
+    aiRecipePicks: { icon: 'custom/ok', organize: 'custom/ok', bogus: 'x' },
+  })
+  assert.deepEqual(p.aiRecipes, [recipe])
+  assert.deepEqual(p.aiRecipePicks, { icon: 'custom/ok', organize: 'custom/ok' })
+})
+
 test('库侧状态：库侧写失败 ⇒ save 如实报失败（不许假装存上了）', async () => {
   resetMemoryLocalStorage()
   const failing: LibrarySettingsPort = {

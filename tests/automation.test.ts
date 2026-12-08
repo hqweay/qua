@@ -92,6 +92,14 @@ test('isAutomationDef：触发器、分支与步骤的形状判据（写侧唯�
   )
 })
 
+test('isAutomationDef：recipeId 只收字符串（空串合法，非字符串拒绝）', () => {
+  const base: AutomationDef = { enabled: true, triggers: ['manual'], branches: [{ steps: [] }] }
+  assert.equal(isAutomationDef({ ...base, recipeId: 'recipe-1' }), true)
+  assert.equal(isAutomationDef({ ...base, recipeId: '' }), true, 'empty string is still a string')
+  assert.equal(isAutomationDef({ ...base, recipeId: 7 }), false)
+  assert.equal(isAutomationDef({ ...base, recipeId: { id: 'recipe-1' } }), false)
+})
+
 test('自动化块是身份块：hasIdentity 认它、外观标记带 automation、名字就是这一行', () => {
   const b = mkAutomationBlock({ name: '收尾归档', def: MANUAL_DEF })
   assert.equal(isAutomationBlock(b), true)
@@ -153,6 +161,28 @@ test('canonicalAutomation：键序固定（定义变没变的比较不受字面�
     '分支键序固定为 when/steps',
   )
   assert.equal(JSON.stringify(canonicalAutomation(withWhen)), JSON.stringify(withWhen), '带 when 的 canonical 也幂等')
+})
+
+test('canonicalAutomation：recipeId 非空保留，空串/缺省省掉；mkAutomationBlock 写入', () => {
+  const def: AutomationDef = {
+    enabled: true,
+    triggers: ['manual'],
+    branches: [{ steps: [{ cmd: 'c', args: {} }] }],
+    recipeId: 'recipe-1',
+  }
+  assert.deepEqual(canonicalAutomation(def), def)
+  assert.equal(
+    JSON.stringify(canonicalAutomation(def)),
+    JSON.stringify({ enabled: true, triggers: ['manual'], branches: [{ steps: [{ cmd: 'c', args: {} }] }], recipeId: 'recipe-1' }),
+    'recipe id is appended after the existing keys',
+  )
+  assert.equal('recipeId' in canonicalAutomation({ ...def, recipeId: '' }), false, 'empty recipe id is omitted')
+  assert.equal('recipeId' in canonicalAutomation({ ...def, recipeId: undefined }), false, 'absent recipe id stays absent')
+
+  const withoutRecipe: AutomationDef = { enabled: true, triggers: ['manual'], branches: [{ steps: [] }] }
+  const block = mkAutomationBlock({ name: 'AI rule', def: withoutRecipe, recipeId: 'recipe-2' })
+  assert.equal(readAutomation(block)?.recipeId, 'recipe-2', 'mkAutomationBlock writes the recipe id into the stored def')
+  assert.equal(JSON.stringify(canonicalAutomation(readAutomation(block)!)), JSON.stringify(readAutomation(block)), 'stored def is canonical')
 })
 
 test('readAutomation：坏形状给 null（降级显示），不猜不修', () => {
@@ -500,6 +530,59 @@ test('事件①：属性触发器——值真变才跑，规则写入并入同�
   assert.equal(hasTag(kb.get(target.id)!, doneTag.id), true, '反应并入触发事务')
   const tagOps = r.ops.filter((o) => o.e === 'prop' && (o as { name?: string }).name === '_tags')
   assert.equal(tagOps.length, 1, '规则的写与用户的写在同一批 op 里（同一次撤销）')
+})
+
+test('事件 recipe：一次通知带去重目标；recipe 规则不跑步骤，普通规则照跑', () => {
+  const state = mkPropDef('状态', 'select')
+  state.props = { ...state.props, _choices: [{ id: 'done', label: '完成' }] }
+  const flag = mkPropDef('标记', 'select')
+  flag.props = { ...flag.props, _choices: [{ id: 'yes', label: '是' }] }
+  const recipeTag = mkBlock('RecipeTag')
+  recipeTag.props = { _aliases: ['RecipeTag'], _lists: ['tag'] }
+  const normalTag = mkBlock('NormalTag')
+  normalTag.props = { _aliases: ['NormalTag'], _lists: ['tag'] }
+
+  const targetA = mkBlock('目标A')
+  const targetB = mkBlock('目标B')
+  const recipeRule = mkAutomationBlock({
+    name: 'AI recipe rule',
+    def: {
+      enabled: true,
+      triggers: [
+        { on: 'entered', query: { prop: { id: state.id, eq: 'done' } } },
+        { on: 'entered', query: { prop: { id: flag.id, eq: 'yes' } } },
+      ],
+      branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: recipeTag.id } }] }],
+    },
+    recipeId: 'recipe-ai-1',
+  })
+  const normalRule = mkAutomationBlock({
+    name: 'normal rule',
+    def: {
+      enabled: true,
+      triggers: [{ on: 'entered', query: { prop: { id: state.id, eq: 'done' } } }],
+      branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: normalTag.id } }] }],
+    },
+  })
+
+  const hits: { ruleId: string; recipeId: string; targetIds: string[] }[] = []
+  const { kb } = fixture([state, flag, recipeTag, normalTag, targetA, targetB, recipeRule, normalRule])
+  const engine = createAutomationEngine({ kb, lookup: kb, onAiRecipeHit: (hit) => hits.push(hit) })
+  kb.setReactor((ctx) => engine.react(ctx))
+
+  kb.tx((tx) => {
+    tx.setProp(targetA.id, state.id, 'done')
+    tx.setProp(targetA.id, flag.id, 'yes')
+    tx.setProp(targetB.id, state.id, 'done')
+  })
+
+  assert.deepEqual(hits, [
+    { ruleId: recipeRule.id, recipeId: 'recipe-ai-1', targetIds: [targetA.id, targetB.id] },
+  ], 'one notification per recipe rule, with dedup targets in touched order')
+  assert.equal(hasTag(kb.get(targetA.id)!, recipeTag.id), false, 'recipe rule must not run deterministic steps')
+  assert.equal(hasTag(kb.get(targetB.id)!, recipeTag.id), false)
+  assert.equal(hasTag(kb.get(targetA.id)!, normalTag.id), true, 'normal rules keep running')
+  assert.equal(hasTag(kb.get(targetB.id)!, normalTag.id), true)
 })
 
 test('事件②：child.added——A 之下新建子块自动打标；重放与撤销路径不触发', () => {

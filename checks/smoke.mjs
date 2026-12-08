@@ -22487,6 +22487,130 @@ await check('M3i AI 整理：审阅期间值变了，执行前拦住', async () 
   return '执行前重新对账；审阅期间被改过的格没有明确同意就不写'
 })
 
+/**
+ * **M3j AI 配方**：设置页出现内置配方卡；复制后改 prompt 会保存；
+ * 事件授权档缺省「调用前确认」，静默档不存在。
+ */
+await check('M3j AI 配方：卡片可见、可复制编辑、事件授权缺省调用前确认', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  await ctx.addInitScript(() => {
+    window.qua = {
+      platform: 'web',
+      libraryInfo: async () => ({ status: 'ok', id: 'demo', name: 'demo', hasContent: true }),
+      save: async () => ({ ok: true }),
+      aiProbe: async () => ({ ok: true, models: ['alpha-1'] }),
+    }
+  })
+  const { page } = await openPage(browser, ctx, base)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+  await page.locator('[data-settings="ai-recipes"]').waitFor({ timeout: 5000 })
+
+  const builtins = await page.evaluate(() =>
+    [...document.querySelectorAll('[data-ai-recipe]')].map((e) => e.dataset.aiRecipe ?? ''),
+  )
+  assert(builtins.includes('builtin/icon') && builtins.includes('builtin/organize'), `内置配方卡要出现：${JSON.stringify(builtins)}`)
+  const auth = await page.evaluate(() => document.querySelector('[data-ai-recipe-auth-mode]')?.value ?? '')
+  assert(auth === 'ask', `事件 AI 授权缺省必须是调用前确认：${auth}`)
+
+  await page.locator('[data-ai-recipe="builtin/organize"] [data-ai-recipe-action="copy"]').click()
+  await page.waitForTimeout(200)
+  const customCount = await page.evaluate(() => document.querySelectorAll('[data-ai-recipe]:not([data-ai-recipe^="builtin/"])').length)
+  assert(customCount === 1, `复制应生成一张自定义卡：${customCount}`)
+
+  const card = page.locator('[data-ai-recipe]:not([data-ai-recipe^="builtin/"])').first()
+  await card.locator('[data-ai-recipe-field="name"] input').fill('我的整理')
+  await card.locator('[data-ai-recipe-action="save"]').click()
+  await page.waitForTimeout(200)
+  const names = await page.evaluate(() =>
+    [...document.querySelectorAll('[data-ai-recipe]:not([data-ai-recipe^="builtin/"]) .ai-recipe-title')].map((e) => e.textContent ?? ''),
+  )
+  assert(names.includes('我的整理'), `改名要保存：${JSON.stringify(names)}`)
+
+  await ctx.close()
+  return 'AI 设置页有内置配方卡；可复制改名保存；事件授权缺省调用前确认'
+})
+
+/**
+ * **M3k 事件授权**：规则命中只排队；确认前零 AI 请求，点「调用 AI」后才请求并进入审阅。
+ * 这是静默外发的反向验证——只看设置页档位不够。
+ */
+await check('M3k AI 配方：事件命中先弹确认，点击前零请求、点击后才调用', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  await ctx.addInitScript(() => {
+    window.__aiCalls = 0
+    window.qua = {
+      platform: 'web',
+      libraryInfo: async () => ({ status: 'ok', id: 'demo', name: 'demo', hasContent: true }),
+      save: async () => ({ ok: true }),
+      aiProbe: async () => ({ ok: true, models: ['alpha-1'] }),
+      aiChat: async (req) => {
+        window.__aiCalls += 1
+        const q = JSON.parse(req.user)
+        return {
+          ok: true,
+          text: JSON.stringify({
+            steps: [{ id: q.blocks[0].id, cmd: 'core.block/set-icon', icon: 'rocket' }],
+          }),
+        }
+      },
+      aiHasSecret: async () => ({ ok: true, has: true }),
+      aiSetSecret: async () => ({ ok: true }),
+    }
+  })
+  const { page } = await openPage(browser, ctx, base)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+  await page.waitForTimeout(300)
+  await page.locator('[data-ai-add]').click()
+  await page.waitForTimeout(200)
+  await page.locator('[data-ai-field="baseUrl"]').fill('https://api.example.test')
+  await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
+  await page.locator('[data-ai-field="defaultModel"]').blur()
+  await page.waitForTimeout(250)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(250)
+
+  const ids = await page.evaluate(() => {
+    const hex = (n) => n.toString(16).padStart(32, '0')
+    const tagId = hex(0xa3c001)
+    const targetId = hex(0xa3c002)
+    const ruleId = hex(0xa3c003)
+    const mk = (id, content, props = {}) => ({ id, content, children: [], created: 1, modified: 1, props })
+    window.__qua.forceForest((forest) => {
+      forest.push(mk(tagId, [{ t: 'text', v: '事件配方标签' }], { _aliases: ['事件配方标签'], _lists: ['tag'] }))
+      forest.push(mk(targetId, [{ t: 'text', v: '事件配方目标' }]))
+      forest.push(mk(ruleId, [{ t: 'text', v: '事件配方规则' }], {
+        _automation: {
+          enabled: true,
+          triggers: [{ on: 'entered', query: { tag: tagId } }],
+          branches: [{ steps: [] }],
+          recipeId: 'builtin/organize',
+        },
+      }))
+    })
+    return { tagId, targetId, ruleId }
+  })
+  await page.waitForTimeout(300)
+  await page.evaluate(({ tagId, targetId }) => window.__qua.invoke('core.tags/add', { blockId: targetId, tagId }), ids)
+  await page.locator('.confirm').waitFor({ timeout: 5000 })
+
+  const before = await page.evaluate(() => ({
+    calls: window.__aiCalls,
+    title: document.querySelector('.confirm-title')?.textContent ?? '',
+    body: document.querySelector('.confirm-body')?.textContent ?? '',
+  }))
+  assert(before.calls === 0, `确认前不许调用 AI：${before.calls}`)
+  assert(before.title.includes('确认'), `应弹调用前确认：${before.title}`)
+  assert(before.body.includes('事件配方目标'), `确认要显示将发内容：${before.body.slice(0, 200)}`)
+
+  await page.locator('.confirm-ok').click()
+  await page.locator('[data-ai-steps-ready]').waitFor({ timeout: 5000 })
+  const after = await page.evaluate(() => window.__aiCalls)
+  assert(after === 1, `点击确认后才调用一次 AI：${after}`)
+
+  await ctx.close()
+  return '事件命中先弹确认；点击前零请求；点击后一次请求并进入步骤审阅'
+})
+
 /* ---------------------------------------------------------------- 全部页面（role 谓词） */
 
 /**

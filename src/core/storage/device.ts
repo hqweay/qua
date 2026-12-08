@@ -65,6 +65,9 @@ export interface LibraryState {
   savedSearches: Prefs['savedSearches']
   /** 自动化投影的键位覆盖（身份带 automationId，引用库对象，跟库走） */
   keys: Prefs['libraryKeys']
+  /** User-editable AI recipes and scene choices (library-scoped configuration). */
+  aiRecipes: Prefs['aiRecipes']
+  aiRecipePicks: Prefs['aiRecipePicks']
 }
 
 /**
@@ -217,6 +220,8 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
           filterPresets: state.prefs.filterPresets,
           savedSearches: state.prefs.savedSearches,
           keys: state.prefs.libraryKeys,
+          aiRecipes: state.prefs.aiRecipes,
+          aiRecipePicks: state.prefs.aiRecipePicks,
         }
         const lr = await library.set(LIBRARY_STATE_KEY, JSON.stringify(libState))
         if (!lr.ok) return { ok: false, error: lr.error }
@@ -246,6 +251,8 @@ function mergeLibraryState(prefsRaw: Partial<Prefs> | undefined, lib: Partial<Li
       filterPresets: lib?.filterPresets as Prefs['filterPresets'] | undefined,
       savedSearches: lib?.savedSearches as Prefs['savedSearches'] | undefined,
       libraryKeys: lib?.keys as Prefs['libraryKeys'] | undefined,
+      aiRecipes: lib?.aiRecipes as Prefs['aiRecipes'] | undefined,
+      aiRecipePicks: lib?.aiRecipePicks as Prefs['aiRecipePicks'] | undefined,
     }),
     folded: normalizeFoldState(lib?.folded),
     bodyFolded: normalizeFoldState(lib?.bodyFolded),

@@ -14,6 +14,8 @@
  *    内建只保留一种「中性现代大纲」。观感要调就改 token，不再按皮肤分叉。
  */
 import { EMPTY_AI_PREFS, normalizeAiPrefs, type AiPrefs } from '../ai/config.ts'
+import { normalizeAiRecipes, type AiRecipe } from '../ai/recipe.ts'
+import { isAiScene } from '../ai/scenes.ts'
 import type { SecLayout } from '../query/feed.ts'
 import { canonicalNode, isQueryNode } from '../query/query.ts'
 import type { DerivedViewKind } from '../views/view.ts'
@@ -197,6 +199,13 @@ export interface Prefs {
    * （换机器那条引用就悬空，而悬空引用还躺在会同步的库内容里）。
    */
   ai: AiPrefs
+  /**
+   * User-editable AI recipes (library state): prompt templates, selected context
+   * and budget. Built-ins stay in code and are merged for display only.
+   */
+  aiRecipes: AiRecipe[]
+  /** Scene -> chosen recipe id; absent means the built-in default for that scene. */
+  aiRecipePicks: Record<string, string>
 }
 
 /**
@@ -324,6 +333,8 @@ export const DEFAULT_PREFS: Prefs = {
   propsLineMode: {},
   codeNoWrap: {},
   ai: EMPTY_AI_PREFS,
+  aiRecipes: [],
+  aiRecipePicks: {},
 }
 
 /**
@@ -626,6 +637,17 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     savedSearches,
     // 模型配置：整格重建（坏项丢掉），密钥不在这一格里
     ai: normalizeAiPrefs(p.ai),
+    aiRecipes: normalizeAiRecipes(p.aiRecipes),
+    aiRecipePicks: (() => {
+      const out: Record<string, string> = {}
+      const raw = p.aiRecipePicks
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        for (const [scene, id] of Object.entries(raw)) {
+          if (isAiScene(scene) && typeof id === 'string' && id !== '') out[scene] = id
+        }
+      }
+      return out
+    })(),
     dock: {
       // `legacyPinned` 只在归一内部用，不进落盘形状
       left: { open: left.open, width: left.width, tabs: left.tabs, activeTab: left.activeTab },

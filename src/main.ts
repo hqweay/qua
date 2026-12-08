@@ -84,10 +84,11 @@ import type { SettingsFaceDeps, SettingsUpdateStatus } from './ui/settings/setti
 import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
 import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
 import { resolveAiTarget } from './core/ai/config.ts'
-import { buildIconPrompt, buildIconRetryPrompt, composePromptText, parseIconProposals } from './core/ai/icon-proposals.ts'
+import { buildIconRetryPrompt, composePromptText, parseIconProposals } from './core/ai/icon-proposals.ts'
 import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
 import { openIconProposalsPending, type IconProposalsPending } from './ui/overlay/icon-proposals.ts'
-import { buildApplyStepsPrompt, parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './core/ai/apply-steps.ts'
+import { parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './core/ai/apply-steps.ts'
+import { resolveAiRecipe, renderAiRecipePrompt, type AiRecipe, type AiRecipeValues } from './core/ai/recipe.ts'
 import { newlyConflictedSteps, stepCurrentView, type AiStepCurrentDeps } from './core/ai/step-current.ts'
 import { openAiStepsPending, type AiStepsPending, type AiStepCandidates, type AiStepRow } from './ui/overlay/ai-steps.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
@@ -329,14 +330,21 @@ const device = await deviceStore.load()
 let ws: Workspace = { version: WORKSPACE_VERSION, blocks: [], activeId: '', savedAt: 0 }
 const blocks = new BlockStore(ws.blocks)
 const kb = new MemoryKb(blocks)
+const aiRecipeHitQueue: { ruleId: string; recipeId: string; targetIds: string[] }[] = []
+let aiRecipeHitTimer: number | null = null
 /**
  * **事件引擎接进写路径**（tx 出口第四口）：数据变了就跑的那一半。
  * 引擎自兜每条规则的错（预检＋捕获），用户的写永远不会被规则失败回滚；
  * 规则失败 v1 落 console（「最近运行」记录另立项）。
  */
-const automationEngine = createAutomationEngine({ kb, lookup: kb, onError: ({ ruleId, targetId, error }) => {
-  console.warn(`[automation] rule ${ruleId} on ${targetId} failed:`, error)
-} })
+const automationEngine = createAutomationEngine({
+  kb,
+  lookup: kb,
+  onError: ({ ruleId, targetId, error }) => {
+    console.warn(`[automation] rule ${ruleId} on ${targetId} failed:`, error)
+  },
+  onAiRecipeHit: (hit) => queueAiRecipeHit(hit),
+})
 kb.setReactor((ctx) => automationEngine.react(ctx))
 /**
  * **库读端口的窄面**：只把工作集读面（doc/blocks/catalog）交出去——
@@ -1533,6 +1541,22 @@ const aiConfigBase = (): AiConfigDeps => ({
   toast: (text, kind) => app.toast(text, kind),
   confirm: (o) => layers.confirm(o),
   newId: () => uuidv7Hex(),
+  aiRecipes: () => prefs().aiRecipes,
+  saveAiRecipes: (next) => {
+    prefs().aiRecipes = [...next]
+    scheduleDeviceSave()
+  },
+  aiRecipePicks: () => prefs().aiRecipePicks,
+  saveAiRecipePicks: (next) => {
+    prefs().aiRecipePicks = { ...next }
+    scheduleDeviceSave()
+  },
+  newRecipeId: () => uuidv7Hex(),
+  aiAuthMode: () => prefs().ai.authMode === 'off' ? 'off' : 'ask',
+  saveAiAuthMode: (next) => {
+    prefs().ai = { ...prefs().ai, authMode: next }
+    scheduleDeviceSave()
+  },
   /**
    * 这一页要不要画：**看探针**，不看对话。
    *
@@ -1541,6 +1565,90 @@ const aiConfigBase = (): AiConfigDeps => ({
    */
   available: () => LIBRARY_BRIDGE?.aiProbe !== undefined,
 })
+function aiRecipeFor(scene: 'icon' | 'organize', recipeId?: string): AiRecipe | null {
+  const id = recipeId ?? prefs().aiRecipePicks[scene]
+  return resolveAiRecipe(prefs().aiRecipes, { scene, ...(id !== undefined ? { id } : {}) })
+}
+
+function aiRecipeValues(ids: readonly string[], candidates?: AiApplyCandidates, recipe?: AiRecipe): AiRecipeValues {
+  const properties: Record<string, unknown> = {}
+  for (const id of recipe?.context.properties ?? []) {
+    for (const blockId of ids) {
+      const value = kb.get(blockId)?.props?.[id]
+      if (value !== undefined) {
+        properties[id] = value
+        break
+      }
+    }
+  }
+  return {
+    blocks: ids.map((id) => ({
+      id,
+      text: app.blockPromptText(id),
+      children: (kb.get(id)?.children ?? []).map((child) => authoredTextOf(child)),
+    })),
+    tags: allTags(ws.blocks).map((b) => ({ id: b.id, name: displayNameOf(b) })).filter((x) => x.name !== ''),
+    candidates: candidates ? { tags: candidates.tags, properties: candidates.propDefs } : undefined,
+    properties,
+  }
+}
+
+function renderRecipeOrToast(recipe: AiRecipe, values: AiRecipeValues): { system: string; user: string } | null {
+  try {
+    return renderAiRecipePrompt(recipe, values)
+  } catch {
+    app.toast(t('ui.ai.recipeInvalid', { issues: 'render' }), 'warn')
+    return null
+  }
+}
+
+/* Event hits are queued until after startup; the network call happens only after explicit confirmation. */
+function queueAiRecipeHit(hit: { ruleId: string; recipeId: string; targetIds: string[] }): void {
+  if (prefs().ai.authMode === 'off') return
+  aiRecipeHitQueue.push({ ...hit, targetIds: [...hit.targetIds] })
+  if (aiRecipeHitTimer !== null) return
+  aiRecipeHitTimer = window.setTimeout(() => {
+    aiRecipeHitTimer = null
+    flushAiRecipeHits()
+  }, 0)
+}
+
+function flushAiRecipeHits(): void {
+  while (aiRecipeHitQueue.length > 0) {
+    const hit = aiRecipeHitQueue.shift()!
+    const rule = kb.get(hit.ruleId)
+    const recipe = resolveAiRecipe(prefs().aiRecipes, { id: hit.recipeId })
+    if (!rule || !recipe) {
+      app.toast(t('ui.ai.eventNoRecipe'), 'warn')
+      continue
+    }
+    const values = aiRecipeValues(hit.targetIds, undefined, recipe)
+    const preview = renderRecipeOrToast(recipe, values)
+    if (!preview) continue
+    const body = [
+      t('ui.ai.eventConfirmBody', {
+        rule: automationName(rule),
+        n: String(hit.targetIds.length),
+        recipe: recipe.name,
+      }),
+      values.blocks.map((b) => b.text).filter((x) => x !== '').join('\n\n'),
+      preview.system,
+      preview.user,
+    ].join('\n\n')
+    layers.confirm({
+      title: t('ui.ai.eventConfirmTitle'),
+      body,
+      confirmLabel: t('ui.ai.eventConfirmApply'),
+      onConfirm: () => {
+        app.openAiStepProposals(hit.targetIds, (steps, _saveAsRule, approvedOverwrites) => {
+          app.applyAiSteps(steps, approvedOverwrites)
+        }, hit.recipeId)
+        window.setTimeout(flushAiRecipeHits, 0)
+      },
+    })
+    break
+  }
+}
 
 /** AI 失败码 → 一句能行动的话（设置面与批量命令共用同一份，别各翻一遍） */
 function aiReasonText(code: string | undefined): string {
@@ -3869,7 +3977,11 @@ const app: App = {
         reason: typeof reason === 'string' ? reason : undefined,
       }
     }
-    const prompt = buildIconPrompt(items)
+    const recipe = aiRecipeFor('icon')
+    if (!recipe) return { ok: false, reason: 'recipe-missing' as const }
+    const rendered = renderRecipeOrToast(recipe, aiRecipeValues(items.map((i) => i.id), undefined, recipe))
+    if (!rendered) return { ok: false, reason: 'recipe-invalid' as const }
+    const prompt = rendered
     const r = await chat(prompt.system, prompt.user)
     if (!r) return { ok: false, reason: 'network' }
     if (r.ok !== true || r.text === undefined) return { ok: false, reason: r.reason ?? 'bad-response' }
@@ -3953,7 +4065,7 @@ const app: App = {
    * **AI 整理**：模型产出的是一组 `AutomationStep`，审阅面显示的也是这组步骤。
    * 这里只做「取候选 → 问模型 → 本地收窄 → 交给审阅面」；执行与存规则都走既有口。
    */
-  openAiStepProposals: (ids, onApply) => {
+  openAiStepProposals: (ids, onApply, recipeId) => {
     const anchor = mainEd.blockEl(ids[0] ?? '')?.getBoundingClientRect() ?? null
     let cancelled = false
     let pending: AiStepsPending | null = null
@@ -3992,7 +4104,14 @@ const app: App = {
             cancelled = true
           },
         })
-        const prompt = buildApplyStepsPrompt(items, aiCandidates)
+        const recipe = aiRecipeFor('organize', recipeId)
+        if (!recipe) {
+          pending?.fail(t('ui.ai.recipeMissing'), () => app.openAiStepProposals(ids, onApply, recipeId))
+          return
+        }
+        const rendered = renderRecipeOrToast(recipe, aiRecipeValues(ids, aiCandidates, recipe))
+        if (!rendered) return
+        const prompt = rendered
         const raw: unknown = await aiChat({
           configId: scene.config.id,
           baseUrl: scene.config.baseUrl,
@@ -4005,12 +4124,12 @@ const app: App = {
         const r = raw !== null && typeof raw === 'object' ? (raw as { ok?: unknown; text?: unknown; reason?: unknown }) : null
         if (!r || r.ok !== true || typeof r.text !== 'string') {
           const reason = typeof r?.reason === 'string' ? r.reason : 'bad-response'
-          pending?.fail(aiReasonText(reason), () => app.openAiStepProposals(ids, onApply))
+          pending?.fail(aiReasonText(reason), () => app.openAiStepProposals(ids, onApply, recipeId))
           return
         }
         const proposal = parseApplySteps(r.text, ids, aiCandidates)
         if (proposal.steps.length === 0) {
-          pending?.fail(t('ui.ai.steps.none'), () => app.openAiStepProposals(ids, onApply))
+          pending?.fail(t('ui.ai.steps.none'), () => app.openAiStepProposals(ids, onApply, recipeId))
           return
         }
         const rows: AiStepRow[] = proposal.steps.map((step) => {
@@ -4034,7 +4153,7 @@ const app: App = {
           skipped: proposal.skipped,
           candidates,
           onApply,
-          onRetry: () => app.openAiStepProposals(ids, onApply),
+          onRetry: () => app.openAiStepProposals(ids, onApply, recipeId),
         })
       })()
     }
@@ -4070,9 +4189,14 @@ const app: App = {
   saveAiStepsAsRule: (steps, name) => {
     if (steps.length === 0) return null
     const reusable = stepsAsReusableRule(steps)
-    const def: AutomationDef = { enabled: true, triggers: ['manual'], branches: [{ steps: reusable }] }
+    const recipe = aiRecipeFor('organize')
+    const def: AutomationDef = {
+      enabled: true,
+      triggers: ['manual'],
+      branches: [{ steps: reusable }],
+      ...(recipe && !recipe.id.startsWith('builtin/') ? { recipeId: recipe.id } : {}),
+    }
     const block = mkAutomationBlock({ name: name.trim() === '' ? t('ui.ai.steps.ruleName') : name.trim(), def })
-    runTx((tx) => tx.insert(block, null, kb.roots().length))
     app.toast(t('ui.ai.steps.saved', { name: automationName(block) }), 'ok')
     return block.id
   },
