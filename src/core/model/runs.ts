@@ -244,6 +244,10 @@ export function plainText(content: Content): string {
  * 为什么不拿它重写 `plainText`：后者在每一次按键的坐标路径上，热路径保持紧循环；
  * 而「新增一种 run 类型时，每个 reader 各补一格」的重复只发生在冷路径。
  * 访问器只回答「按序遇到什么」，拼接策略仍归每个读者自己（摘要保留空格、复制加 `#`）。
+ *
+ * 字段可选是刻意的：读者可以只关心其中几类（摘要不关心 `anchor`）。但**「不关心」
+ * 必须是一次显式的省略**，不能是「忘了补」——所以 `visitRuns` 的 switch 以
+ * `never` 收尾：新增一种 run 类型时这里先红，逼迫实现者回答「这一类读者要不要它」。
  */
 export interface RunVisitor {
   text?: (v: string, marks: Marks | undefined) => void
@@ -267,6 +271,12 @@ export function visitRuns(content: Content, visitor: RunVisitor): void {
       case 'asset':
         visitor.asset?.(r)
         break
+      default: {
+        // 漏补一种 run 时**编译报错**，而不是静默跳过它。
+        // 静默跳过读起来和「这一类读者本来就不关心」一模一样，但前者是 bug。
+        const unhandled: never = r
+        void unhandled
+      }
     }
   }
 }

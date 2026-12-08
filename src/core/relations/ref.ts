@@ -129,6 +129,63 @@ export function showsTargetName(
 }
 
 /**
+ * 行内投影的**两个格式**：同一列 run，两种「读出来是什么」。
+ *
+ * 它们只差两格——这不是两个函数，是同一件事的两个格式（与 BO1 的「一张注册表 ×
+ * 一个格式维度」同一条判据）。两个差异都有语义，不是风格：
+ *
+ * | 轴 | `display`（摘要） | `copy`（复制） |
+ * |---|---|---|
+ * | 首尾空白 | **trim**——摘要是呈现层的话，不该带选区的空白 | **保留**——那是用户选中的内容 |
+ * | 行内标签的 `#` | **不加**——屏幕上 `#` 是书写标记，摘要读的是名字 | **加**——贴到外部应用时要保住 `#名` |
+ *
+ * 第三个差异是**共享**的：引用一律读成**现解析**的目标名（改名要传播）。
+ * 所以它不是格式轴上的格，是这条投影的共同前提。
+ *
+ * 刻意不导出：现在只有两个格式，多一个导出就是多一格没人验证的公开面。
+ * 第三个格式（例如给模型看的、原子读成带 id 的占位）真出现时再开。
+ */
+interface InlineTextFormat {
+  /** 首尾空白要不要 trim */
+  trim: boolean
+  /** 行内标签（`flavor:'#'`）要不要带 `#` */
+  tagHash: boolean
+}
+
+/**
+ * 行内文本投影的**唯一实现**。`plainText` 刻意不在这一族里（见 `summaryText` 注释）：
+ * 它在每一次按键的坐标路径上，热路径不许套注册表查找。
+ *
+ * 拼接策略（保留哪些空白、加不加 `#`）由 `format` 给；**怎么解析一个原子**只有这一份
+ * ——`resolveRef` 的名字优先级不在这里重写，否则两个格式会各自演化出两套改名传播。
+ */
+function inlineTextOf(
+  content: Content,
+  find: FindBlock | undefined,
+  budget: number,
+  format: InlineTextFormat,
+): string {
+  const parts: string[] = []
+  visitRuns(content, {
+    text: (v) => parts.push(v),
+    link: (r) => parts.push(r.v),
+    asset: (r) => parts.push(r.label ?? t('ui.atom.image')),
+    ref: (r) => {
+      const view = find && budget > 0 ? resolveRef(find, r, budget - 1) : null
+      const name = view?.label ?? refSnapshot(r)
+      // `#` 只属于标签类；实例（`kind === 'obj'`）在屏幕上没有它，任何格式都不该多出来
+      const withHash = format.tagHash && r.flavor === '#' && view?.kind !== 'obj'
+      parts.push(withHash ? `#${name}` : name)
+    },
+  })
+  const joined = parts.join('')
+  return format.trim ? joined.trim() : joined
+}
+
+const INLINE_DISPLAY: InlineTextFormat = { trim: true, tagHash: false }
+const INLINE_COPY: InlineTextFormat = { trim: false, tagHash: true }
+
+/**
  * **呈现摘要**：一列 run 读出来是什么（`plainText` 的呈现层兄弟）。
  *
  * 三个投影三分，别混：
@@ -140,45 +197,26 @@ export function showsTargetName(
  *     而引用／图片／链接本身就是内容——读不出来就只剩「无标题」。
  *
  * 逐 run 的读法：text/link → 文本；asset → 文件名快照（缺失 ⇒ 占位「图片」）；
- * ref → **现解析**（改名要传播，理由见文件头）。
+ * ref → **现解析**（改名要传播，理由见文件头）。格式＝`display`（见 `InlineTextFormat`）。
  *
  * ⚠️ 解析带**预算**（`budget`）：每追一层引用扣一格，扣完退回快照。
  *    预算不是「追几层刚好」的精调值，是**环终止的安全阀**：互引（A 引 B、B 引 A）
  *    在有限格内必然落回快照。真实链追到预算尽头仍取快照，是可接受的退化。
  */
 export function summaryText(content: Content, find?: FindBlock, budget = 2): string {
-  const parts: string[] = []
-  visitRuns(content, {
-    text: (v) => parts.push(v),
-    link: (r) => parts.push(r.v),
-    asset: (r) => parts.push(r.label ?? t('ui.atom.image')),
-    ref: (r) => parts.push(find && budget > 0 ? resolveRef(find, r, budget - 1).label : refSnapshot(r)),
-  })
-  return parts.join('').trim()
+  return inlineTextOf(content, find, budget, INLINE_DISPLAY)
 }
 
 /**
  * **划选复制投影**：一段 run 读成「贴到外部应用该出现的字」。
  *
- * 与 `summaryText` 的差别是有意的：复制要让**选中的首尾空格原样保留**（那是用户选的内容），
- * `#` 行内标签带 `#`（屏幕上那一格就是 `#名`）；**行内实例不带 `#`**（屏幕上它只有名字，
- * 空心胶囊是种类标记，`#` 是标签的书写标记）；引用读成现解析目标名（改名要传播）。
- * 名字的优先级仍只有 `resolveRef` 那一份，这里不另写一套。
+ * 与 `summaryText` 共用同一份实现，只换格式（`copy`）：**选中的首尾空格原样保留**
+ * （那是用户选的内容），`#` 行内标签带 `#`（屏幕上那一格就是 `#名`）；**行内实例不带
+ * `#`**（屏幕上它只有名字，空心胶囊是种类标记，`#` 是标签的书写标记）。
+ * 名字的优先级仍只有 `resolveRef` 那一份。
  */
 export function copyTextOf(content: Content, find?: FindBlock, budget = 2): string {
-  const parts: string[] = []
-  visitRuns(content, {
-    text: (v) => parts.push(v),
-    link: (r) => parts.push(r.v),
-    asset: (r) => parts.push(r.label ?? t('ui.atom.image')),
-    ref: (r) => {
-      const view = find && budget > 0 ? resolveRef(find, r, budget - 1) : null
-      const name = view?.label ?? refSnapshot(r)
-      // `#` 只属于标签类；实例（`kind === 'obj'`）在屏幕上没有它，复制也不该多出来
-      parts.push(r.flavor === '#' && view?.kind !== 'obj' ? `#${name}` : name)
-    },
-  })
-  return parts.join('')
+  return inlineTextOf(content, find, budget, INLINE_COPY)
 }
 
 /**
