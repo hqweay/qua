@@ -41,7 +41,7 @@ import type { BlockEditor, Run } from '../../view/editor/editor.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { HitView } from '../../app/search/hits.ts'
 import type { SearchHit, SearchResult } from '../../app/search/service.ts'
-import { pickAfterRemoval, pickSelection, sharedHintOf } from './selection.ts'
+import { pickAfterRemoval, pickSelection, sharedHintOf, sharedHintPrefix } from './selection.ts'
 import { faceChrome } from './face-chrome.ts'
 import { claimHighlightKey } from './highlight-key.ts'
 import { PreviewPane } from './preview-pane.ts'
@@ -152,6 +152,8 @@ export class SearchFace {
    * 它又把刚提走的「住哪」吐回来，行宽当场变窄。
    */
   private sharedHint = ''
+  /** 公共前缀提走后，每行的余下差异段（按行号取；空表 ＝ 本次没有前缀提取） */
+  private remainders: ((i: number) => string) | null = null
   /** 这一份列表是不是「搜索命中」（不是最近更新）：决定分组标题与它的计数 */
   private resultMode = false
   /**
@@ -199,6 +201,8 @@ export class SearchFace {
       this.debounce.input(this.input.value)
       // 书签的点亮/可用不必等防抖：当前词一变就对
       this.syncSavedState()
+      // 保存条同一条收放判据（有词让位给结果）也不等防抖：结果出来前它就该让开
+      this.savedStrip.hidden = this.deps.savedSearches().length === 0 || this.input.value !== ''
     })
     // 输入法组合期不查：每敲一个拼音字母都发一次查询，而那时词还是中间态
     this.input.addEventListener('compositionstart', () => this.debounce.compositionStart())
@@ -285,9 +289,15 @@ export class SearchFace {
       })
     }
 
+    /**
+     * 降级说明是**系统状态**，不是操作提示：收成杆尾一枚图标，全文挂 tooltip——
+     * 一句 342px 的说明常驻在操作行里，是把实现细节漏到界面上（界面少字判据）。
+     */
     this.modeEl = document.createElement('span')
     this.modeEl.className = 'search-face-mode'
+    this.modeEl.dataset.tip = ''
     this.modeEl.hidden = true
+    renderIcon(this.modeEl, 'lucide:info', 'circle-help')
 
     /**
      * 「结果可能已过期」：只是提示，不拦编辑、不重排列表。
@@ -296,9 +306,12 @@ export class SearchFace {
      * 列表、把正在输入的那一行换掉）。冻结而没有刷新出口，就是「列表永远停在搜出来的
      * 那一刻，而用户看不到任何说明」。
      */
+    /** 「结果可能已过期」同理收成图标＋tooltip；刷新按钮仍在杆内做出口 */
     this.staleEl = document.createElement('span')
     this.staleEl.className = 'search-face-stale'
+    this.staleEl.dataset.tip = ''
     this.staleEl.hidden = true
+    renderIcon(this.staleEl, 'lucide:clock-alert', 'clock')
 
     this.refreshBtn = document.createElement('button')
     this.refreshBtn.type = 'button'
@@ -529,7 +542,7 @@ export class SearchFace {
         const views = r.hits.map((hit) => this.deps.describe(hit, q)).filter((v): v is HitView => v !== null)
         const after = new Set(views.map((v) => v.blockId))
         const dropped = [...before].filter((id) => !after.has(id)).length
-        this.paint(views, t('ui.search.results', { count: views.length }), q)
+        this.paint(views, q, q)
         this.clearStale()
         if (dropped > 0) this.deps.toast(t('ui.query.dropped', { count: dropped }), 'ok')
       })
@@ -543,7 +556,7 @@ export class SearchFace {
   /** 「结果可能已过期」：只是提示，不改列表、不拦编辑 */
   private paintStale(): void {
     this.staleEl.hidden = false
-    this.staleEl.textContent = t('ui.query.stale')
+    this.staleEl.dataset.tip = t('ui.query.stale')
   }
 
   private clearStale(): void {
@@ -605,7 +618,9 @@ export class SearchFace {
    */
   private renderSavedStrip(): void {
     const saved = this.deps.savedSearches()
-    this.savedStrip.hidden = saved.length === 0
+    // 保存条是「从哪开始」的入口：有词时结果已经开始渲染，它再占一行就是跟结果抢面积
+    // （与「空查询带最近执行段、有查询词收起」同一判据的搜索面版）
+    this.savedStrip.hidden = saved.length === 0 || this.term() !== ''
     this.savedList.replaceChildren()
     if (saved.length === 0) return
     for (const item of saved) {
@@ -729,19 +744,32 @@ export class SearchFace {
     this.setRows(views, key)
     // 冻结集就是「这一份结果里有哪些块」：外部动过其中任何一块 ⇒ 点亮 stale
     this.frozen = new Set(views.map((v) => v.blockId))
+    // 分组标题不带数量：列表就在下面，一眼能数；「N 个结果」是把冗余数重复两遍。
+    // 标题承载的是「这是哪一份列表」（最近更新/查询词）＋ 提走的公共祖先。
     /**
      * **公共祖先只说一次**。
      *
      * 命中常常整批来自同一页（`住哪` 逐行都是同一句），逐行重复既不携带信息，
      * 又把片段挤成一截（实测左列 299px 里它占 47px、片段只剩 178px）。
-     * 判据是「是不是同一个」：全一样 ⇒ 提进分组标题、行里不再重复；
-     * 不一样 ⇒ 每行各说各的（那才是有用的信息）。
+     * 提取分两档：
+     *   · **全等**（`sharedHintOf`）：整批同处 ⇒ 提走整条，行里不再有「住哪」；
+     *   · **公共前缀**（`sharedHintPrefix`）：大半行共享「祖先 › …」的前几段（最近更新
+     *     里同一天的一批）⇒ 提走前缀，行里只说余下的差异段——同页但不同子树时
+     *     差异段仍是定位信息，全删是过头。
+     * 两档都不成立 ⇒ 每行各说各的（那才是有用的信息）。
      */
-    const shared = sharedHintOf(views.map((v) => v.hint))
+    const hints = views.map((v) => v.hint)
+    const exact = sharedHintOf(hints)
+    const prefix = exact === '' ? sharedHintPrefix(hints) : null
+    const shared = exact !== '' ? exact : (prefix?.shared ?? '')
     this.sharedHint = shared
+    this.remainders = prefix && shared !== '' ? prefix.remainderOf : null
     this.listEl.replaceChildren()
-    if (header !== null) this.listEl.appendChild(groupHeader(shared === '' ? header : `${header} · ${shared}`))
-    for (const view of views) this.listEl.appendChild(this.row(view, shared !== ''))
+    const head = header !== null && shared !== '' ? `${header} · ${shared}` : header
+    if (head !== null) this.listEl.appendChild(groupHeader(head))
+    views.forEach((view, i) =>
+      this.listEl.appendChild(this.row(view, shared !== '', this.remainders?.(i))),
+    )
     this.renderSelection()
     this.pane.sync(this.queriedTerm)
   }
@@ -763,6 +791,8 @@ export class SearchFace {
       this.pane.sync(this.queriedTerm)
       return
     }
+    // 「公共祖先只说一次」对最近更新同样成立（同一个判据的第二个调用点）：
+    // 空词列表里大半行住的是同一天/同一页，逐行重复把片段挤成一截（paint 内做 sharedHintOf）
     this.paint(views, t('ui.search.recents'), 'recents')
   }
 
@@ -770,7 +800,7 @@ export class SearchFace {
     this.setQueryError(null)
     // 降级要明说：只有索引 ready 才信 FTS；扫描只搜正文（行上也不会有「经由」可标）
     this.modeEl.hidden = r.mode !== 'scan'
-    this.modeEl.textContent = t('ui.search.degraded')
+    this.modeEl.dataset.tip = t('ui.search.degraded')
     this.resultMode = true
     // 刷新按**这个词**重跑（输入框里可能已经改了半截，那不是刷新要用的词）
     this.queriedTerm = q
@@ -780,7 +810,7 @@ export class SearchFace {
       this.renderNoResults(q)
       return
     }
-    this.paint(views, t('ui.search.results', { count: views.length }), q)
+    this.paint(views, q, q)
   }
 
   private renderNoResults(q: string): void {
@@ -807,7 +837,7 @@ export class SearchFace {
     this.pane.sync(this.queriedTerm)
   }
 
-  private row(view: HitView, hideHint = false): HTMLElement {
+  private row(view: HitView, hideHint = false, remainder?: string): HTMLElement {
     const row = document.createElement('div')
     row.className = 'search-row'
     // 读数契约：冒烟与探针按这个属性取「搜索面里有哪些结果」
@@ -822,7 +852,7 @@ export class SearchFace {
     // 双击＝打开（单击预览、双击打开：两个动作各有一个可见出口，行尾那颗图标是打开的入口）。
     // 修饰键跟块打开同一份判据：Shift＝右槽窗口、⌘/Ctrl＝新 tab
     pick.addEventListener('dblclick', (e) => this.deps.openBlock(view.blockId, openActionOf(e)))
-    fillRowText(pick, view, hideHint)
+    fillRowText(pick, view, hideHint, remainder)
 
     const tail = document.createElement('span')
     tail.className = 'search-row-tail'
@@ -873,7 +903,6 @@ export class SearchFace {
     if (at >= 0) this.rows.splice(at, 1)
     this.listEl.querySelector(`.search-row[data-search-row="${id}"]`)?.remove()
     if (this.selectedId === id) this.selectedId = pickAfterRemoval(this.rows.map((v) => v.blockId), at)
-    this.updateGroupCount()
     this.syncExpand()
     this.renderSelection()
     // 只同步「右列在不在」：装载下一块由调用点（或 `PreviewPane` 自己）继续
@@ -923,13 +952,11 @@ export class SearchFace {
     this.rows[at] = view
     const row = this.listEl.querySelector<HTMLElement>(`.search-row[data-search-row="${id}"]`)
     const pick = row?.querySelector<HTMLElement>('.search-row-select')
-    if (pick) fillRowText(pick, view, this.sharedHint !== '')
-  }
-
-  private updateGroupCount(): void {
-    if (!this.resultMode) return
-    const head = this.listEl.querySelector<HTMLElement>('.search-face-group')
-    if (head) head.textContent = t('ui.search.results', { count: this.rows.length })
+    if (pick) {
+      // 与整批渲染同一条判据（sharedHint/remainders 由 paint 算一次）：局部更新若用
+      // 另一条判据，一改那一行它就把刚提走的「住哪」吐回来，行宽当场变窄
+      fillRowText(pick, view, this.sharedHint !== '', this.remainders?.(at))
+    }
   }
 
   private emptyNote(text: string): HTMLElement {
@@ -941,7 +968,7 @@ export class SearchFace {
 }
 
 /** 一行里「命中片段 ＋ 住哪」：初次画与编辑后的局部更新共用这一份 */
-function fillRowText(host: HTMLElement, view: HitView, hideHint = false): void {
+function fillRowText(host: HTMLElement, view: HitView, hideHint = false, remainder?: string): void {
   const label = document.createElement('span')
   label.className = 'search-row-text ui-ellipsis'
   for (const p of view.parts) {
@@ -953,14 +980,15 @@ function fillRowText(host: HTMLElement, view: HitView, hideHint = false): void {
       label.appendChild(document.createTextNode(p.text))
     }
   }
-  // 「住哪」提进分组标题时不在这里重复（同一句话逐行说 N 遍＝没有信息，还挤掉片段）
+  // 「住哪」提进分组标题时不在这里重复（同一句话逐行说 N 遍＝没有信息，还挤掉片段）；
+  // 公共前缀提走后行里说**余下的差异段**（空 ＝ 整条就是公共段，同前缀已足够定位）
   if (hideHint) {
     host.replaceChildren(label)
     return
   }
   const hint = document.createElement('span')
   hint.className = 'search-row-hint ui-ellipsis'
-  hint.textContent = view.hint
+  hint.textContent = remainder ?? view.hint
   host.replaceChildren(label, hint)
 }
 

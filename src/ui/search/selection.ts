@@ -37,3 +37,35 @@ export function sharedHintOf(hints: readonly string[]): string {
   if (first === '') return ''
   return hints.every((h) => h === first) ? first : ''
 }
+
+/**
+ * **公共前缀**提取：住哪是一条「祖先 › 祖先 › 父」的链路，同页的行共享前几段。
+ * 全等的提取（`sharedHintOf`）只接得住「整批同一处」；最近更新那种「大半行同一天、
+ * 余下各处」的分布里，逐行重复的是**前缀**而不是全串——把公共前缀提进分组标题，
+ * 行里只说余下的差异段（空 ⇒ 行里不再有「住哪」，同前缀就足够定位）。
+ *
+ * 返回 `{ shared, remainderOf }`：shared 是提走的公共段（含尾部 › ），remainderOf(i)
+ * 是第 i 行提走后的余下部分（空串 ＝ 整条就是公共段）。少于 2 行或没有公共段 ⇒ shared 为空串。
+ */
+export function sharedHintPrefix(hints: readonly string[]): {
+  shared: string
+  remainderOf: (i: number) => string
+} {
+  if (hints.length < 2) return { shared: '', remainderOf: () => '' }
+  const segs = hints.map((h) => h.split(' › '))
+  const first = segs[0]!
+  let n = 0
+  while (n < first.length) {
+    const seg = first[n]!
+    if (segs.some((s) => s.length <= n || s[n] !== seg)) break
+    n++
+  }
+  // 公共段只有一段时仍值得提（同页命中整批的「住哪」就一段）；零段才不提
+  if (n === 0) return { shared: '', remainderOf: () => '' }
+  const shared = first.slice(0, n).join(' › ')
+  const remainderOf = (i: number): string => {
+    const rest = segs[i]!.slice(n)
+    return rest.length === 0 ? '' : rest.join(' › ')
+  }
+  return { shared, remainderOf }
+}

@@ -241,15 +241,19 @@
 .search-face-input {
   flex: 1 1 auto;
   min-width: 0;
-  padding: var(--ui-gap-2) var(--ui-gap-3);
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-md);
-  background: var(--ui-surface-raised);
+  /* 「提问处」的原生形状（与 `.layer-input` 同一条判据）：无边框、下分隔线承载焦点，
+     字号上到 md——它是这一面上唯一的提问处，不是嵌在密集行里的一格 */
+  font-size: var(--ui-fs-md);
+  padding: var(--ui-gap-3) var(--ui-gap-1);
+  border: 0;
+  border-bottom: 1px solid var(--ui-border-subtle);
+  border-radius: 0;
+  background: transparent;
   color: var(--ui-text);
 }
 .search-face-input:focus {
   outline: none;
-  border-color: var(--ui-accent);
+  border-bottom-color: var(--ui-accent);
 }
 .search-face-promote {
   display: inline-flex;
@@ -279,16 +283,24 @@
 }
 .search-face-mode {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
   color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-xs);
-  white-space: nowrap;
+  /* 降级说明收成图标＋tooltip：系统状态不是操作提示，一句话常驻杆里是把
+     实现细节漏到界面上（界面少字判据）；全文读 data-tip */
 }
-/* 「结果可能已过期」：只是提示，不拦编辑、不改排版（与查询视图同一条口径） */
+.search-face-mode[data-tip] {
+  cursor: help;
+}
+/* 「结果可能已过期」：同理收成图标＋tooltip；刷新按钮仍是显式出口 */
 .search-face-stale {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
   color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-xs);
-  white-space: nowrap;
+}
+.search-face-stale[data-tip] {
+  cursor: help;
 }
 .search-face-stale[hidden] {
   display: none;
@@ -512,6 +524,11 @@
   align-items: flex-start;
   gap: var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
+  /* 悬停是中性的「指针恰好在这儿」（与 `--ui-bg-hover` 的语义判据同一条）；
+     选中仍归 accent-soft——两者同底色就分不清哪个是自己选的 */
+}
+.search-row:hover {
+  background: var(--ui-bg-hover);
 }
 /* 选中态与右列预览一一对应：一个属性说「选的是哪一条」 */
 .search-row[data-selected='1'] {
@@ -523,8 +540,9 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 2px;
-  padding: var(--ui-gap-2) var(--ui-gap-2);
+  gap: var(--ui-gap-1);
+  /* 扫读密度：片段两行 + 住哪一行靠行距分组，不靠框（与命令面板行 30px 同一档逻辑） */
+  padding: var(--ui-gap-1) var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
   text-align: start;
 }

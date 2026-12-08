@@ -1425,6 +1425,7 @@ export const MSG = {
 
   /* --------------------------------------- 菜单 / 斜杠 / 划选气泡 分组标题 */
   'menu.group.basic': '基础',
+  'menu.group.clearSelect': '选择',
   'menu.group.structure': '结构',
   'menu.group.blockKind': '块类型',
   'menu.group.language': '语言',
@@ -2321,7 +2322,6 @@ export const MSG = {
   'ui.search.copyRef': '复制引用',
   'ui.search.open': '打开',
   'ui.search.createPage': '新建页「{name}」',
-  'ui.search.results': '{count} 个结果',
   'ui.search.queryFailed': '搜索失败',
   'cmd.block.convert-mention': '把提及转成引用',
   'cmd.editor.selection-to-ref': '把选中文本转为引用',

@@ -9,7 +9,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pickAfterRemoval, pickSelection, sharedHintOf } from '../../src/ui/search/selection.ts'
+import { pickAfterRemoval, pickSelection, sharedHintOf, sharedHintPrefix } from '../../src/ui/search/selection.ts'
 
 test('结果集变化：旧选中还在就保留（刷新不该把用户选的那条换掉）', () => {
   assert.equal(pickSelection(['a', 'b', 'c'], 'b'), 'b')
@@ -43,4 +43,33 @@ test('住哪：来自不同处 ⇒ 每行各说各的（那才是有用的信息
 test('住哪：只有一条命中时不提取（没有「公共」可言，标题里重复一次是噪音）', () => {
   assert.equal(sharedHintOf(['产品设计 · 决策日志']), '')
   assert.equal(sharedHintOf([]), '')
+})
+
+test('住哪前缀：同一天的一批共享前几段 ⇒ 提走前缀、行里说差异段', () => {
+  const r = sharedHintPrefix(['周二 › 决策日志', '周二 › 输入面笔记', '周二 › 决策日志'])
+  assert.equal(r.shared, '周二')
+  assert.equal(r.remainderOf(0), '决策日志')
+  assert.equal(r.remainderOf(1), '输入面笔记')
+  assert.equal(r.remainderOf(2), '决策日志')
+})
+
+test('住哪前缀：整条全等时由 sharedHintOf 接管（前缀档不必再跑）', () => {
+  // 调用侧先跑 sharedHintOf；这里只钉前缀档自己的行为：全等 ⇒ 余下全空
+  const r = sharedHintPrefix(['周二 › 决策日志', '周二 › 决策日志'])
+  assert.equal(r.shared, '周二 › 决策日志')
+  assert.equal(r.remainderOf(0), '')
+  assert.equal(r.remainderOf(1), '')
+})
+
+test('住哪前缀：没有公共段 ⇒ 空串（每行各说各的）', () => {
+  const r = sharedHintPrefix(['产品设计', '输入面笔记'])
+  assert.equal(r.shared, '')
+})
+
+test('住哪前缀：少于两条不提取；一条链路整批相同也提走整条', () => {
+  assert.equal(sharedHintPrefix(['甲']).shared, '')
+  assert.equal(sharedHintPrefix([]).shared, '')
+  const one = sharedHintPrefix(['甲', '甲'])
+  assert.equal(one.shared, '甲')
+  assert.equal(one.remainderOf(0), '')
 })

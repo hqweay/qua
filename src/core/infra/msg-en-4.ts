@@ -565,7 +565,6 @@ export const EN4 = {
   'ui.search.copyRef': 'Copy reference',
   'ui.search.open': 'Open',
   'ui.search.createPage': 'New page "{name}"',
-  'ui.search.results': '{count} results',
   'ui.search.queryFailed': 'Search failed',
   'cmd.block.convert-mention': 'Convert mention to reference',
   'cmd.editor.selection-to-ref': 'Convert selected text to a reference',

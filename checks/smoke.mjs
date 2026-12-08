@@ -4981,6 +4981,37 @@ await check('T35 跨块拖拽选块 / Shift+拖拽选文本 / 多块菜单删除
   assert(blocks.count === 3 && blocks.painted === 3, `A→C 应选 3 块：${JSON.stringify(blocks)}`)
   assert(blocks.textSel === '', `块选区时不应残留文本选区：${JSON.stringify(blocks.textSel)}`)
 
+  // ③ 前置：单块菜单的每一行都有图标（顶层的四行子菜单入口 + 自动化 + 视图等）
+  const blockMenuIcons = await page.evaluate(async () => {
+    window.__qua.openBlockMenu(window.__qua.blocks()[0]?.id)
+    await new Promise((r) => setTimeout(r, 150))
+    const rows = [...document.querySelectorAll('.layer-item')]
+    const out = {
+      rows: rows.length,
+      iconless: rows.filter((e) => !e.querySelector('.layer-ico svg, .layer-ico img')).map((e) => e.textContent ?? ''),
+      groups: [...document.querySelectorAll('.layer-group')].map((e) => e.textContent ?? ''),
+    }
+    window.__qua.invoke('core.layer/close')
+    return out
+  })
+  await page.waitForTimeout(80)
+  assert(blockMenuIcons.rows > 0, '前置：块菜单要有行')
+  assert(blockMenuIcons.iconless.length === 0, `块菜单每行都该有图标：${JSON.stringify(blockMenuIcons.iconless)}`)
+  assert(
+    !blockMenuIcons.groups.some((g) => /^[a-z]+\/[0-9]/.test(g)),
+    `块菜单分组标题不该是裸 id：${JSON.stringify(blockMenuIcons.groups)}`,
+  )
+
+  // ③ 前置：单块菜单的宽度（与多选同一档；两面行形状相同，忽宽忽窄只是噪声）
+  const blockMenuW = await page.evaluate(async () => {
+    window.__qua.openBlockMenu(window.__qua.blocks()[0]?.id)
+    await new Promise((r) => setTimeout(r, 120))
+    const w = Math.round(document.querySelector('.layer')?.getBoundingClientRect().width ?? 0)
+    window.__qua.invoke('core.layer/close')
+    return w
+  })
+  await page.waitForTimeout(80)
+
   // ③ 右键选中块 = 多块菜单（不是单块菜单）
   await page.mouse.click(rb.x, rb.y, { button: 'right' })
   await page.waitForTimeout(80)
@@ -4990,6 +5021,23 @@ await check('T35 跨块拖拽选块 / Shift+拖拽选文本 / 多块菜单删除
   }))
   assert(menu.title === '块选择', `右键选中块应开多块菜单：${JSON.stringify(menu)}`)
   assert(menu.items.some((x) => x.includes('删除选中的块')), `多块菜单应有删除：${JSON.stringify(menu)}`)
+  /**
+   * 多选菜单的形状：**比块菜单窄**（行都是短句，没有子菜单长标题），
+   * 且每一行都有图标、分组标题全是人话（裸 `blockSel/1-basic` 就是打不开的引用）。
+   */
+  const shape = await page.evaluate(() => {
+    const layer = document.querySelector('.layer')
+    const items = [...document.querySelectorAll('.layer-item')]
+    return {
+      w: Math.round(layer?.getBoundingClientRect().width ?? 0),
+      groups: [...document.querySelectorAll('.layer-group')].map((e) => e.textContent ?? ''),
+      iconless: items.filter((e) => !e.querySelector('.layer-ico svg')).map((e) => e.textContent ?? ''),
+    }
+  })
+  assert(shape.w > 200 && shape.w <= 320, `多选菜单宽度应在块菜单同一档（201–320）：${JSON.stringify(shape)}`)
+  assert(Math.abs(blockMenuW - shape.w) <= 1, `单选与多选菜单应同宽：块菜单 ${blockMenuW} vs 多选 ${shape.w}`)
+  assert(!shape.groups.some((g) => /^[a-z]+\/[0-9]/.test(g)), `分组标题不该是裸 id：${JSON.stringify(shape.groups)}`)
+  assert(shape.iconless.length === 0, `每一行都该有图标：${JSON.stringify(shape.iconless)}`)
 
   // ④ 菜单删除 → 三块消失；一次 ⌘Z 复原
   //    用 locator（会先滚进可视区）：多选菜单比单块菜单长，删除压轴可能在 44vh 的滚动区外。
@@ -8229,7 +8277,10 @@ await check('T53 列表露面：输入名字建标签、同名页兼作标签、
   // 「标记为页」的入口是块菜单（标签页 footer 已收成挂载区，不再有那一颗按钮）
   await page.locator(`.blk[data-block-id="${tagTemp.id}"] > .left > .marker`).first().click({ button: 'right' })
   await page.waitForSelector('.layer-item')
-  await page.locator('.layer-item', { hasText: '标记为页' }).first().click()
+  /** 身份动作收在「身份与露面 ▸」子菜单里 */
+  await page.locator('.layer:not(.layer-sub) .layer-item', { hasText: '身份与露面' }).first().click({ force: true })
+  await page.waitForTimeout(180)
+  await page.locator('.layer-sub .layer-item', { hasText: '标记为页' }).first().click()
   await page.waitForTimeout(250)
   const afterPage = await page.evaluate((id) => {
     const b = window.__qua.allBlocks().find((x) => x.id === id)
@@ -8266,14 +8317,20 @@ await check('T53 列表露面：输入名字建标签、同名页兼作标签、
     return id
   }, plainText)
   await page.waitForTimeout(150)
-  const plainMenu = await page.evaluate((id) => {
+  await page.evaluate((id) => {
     const el = document.querySelector(`.blk[data-block-id="${id}"] .handle`)
     el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
-    return [...document.querySelectorAll('.layer-item .layer-label')].map((r) => r.textContent)
   }, plainId)
+  await page.waitForSelector('.layer-item')
+  /** 身份动作住在「身份与露面 ▸」子菜单里，顶层只留那一行入口 */
+  await page.locator('.layer:not(.layer-sub) .layer-item', { hasText: '身份与露面' }).first().click({ force: true })
+  await page.waitForTimeout(180)
+  const plainMenu = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-sub .layer-item .layer-label')].map((r) => r.textContent),
+  )
   assert(plainMenu.some((x) => x.includes('标记为标签')), `无名块也该能直接标记为标签：${JSON.stringify(plainMenu)}`)
   assert(plainMenu.some((x) => x.includes('标记为页')), `块菜单应能标记为页：${JSON.stringify(plainMenu)}`)
-  await page.locator('.layer-item', { hasText: '标记为标签' }).click()
+  await page.locator('.layer-sub .layer-item', { hasText: '标记为标签' }).click()
   await page.waitForTimeout(200)
   const direct = await page.evaluate((id) => {
     const b = window.__qua.allBlocks().find((x) => x.id === id)
@@ -12604,8 +12661,25 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
   // 右键：子行有「移除这条归属」，根行没有（不是造菜单，命令 + parentId 现成）
   await page.locator('#dock-left .belongs-tab[data-face="page"]').click()
   await page.waitForTimeout(200)
+  /** 顶层行文字 */
   const menuText = () => page.evaluate(() =>
     [...document.querySelectorAll('.layer-item')].map((e) => e.textContent ?? ''))
+  /**
+   * 身份动作住在「身份与露面 ▸」子菜单里（低频、成组出现）。
+   * 开那一路再读子面板的行——顶层不再直出这些标签。
+   */
+  const identityMenu = async () => {
+    await page.evaluate(() => {
+      const row = [...document.querySelectorAll('.layer:not(.layer-sub) .layer-item')].find((e) =>
+        (e.textContent ?? '').includes('身份与露面'),
+      )
+      if (!row) throw new Error(`顶层应有「身份与露面 ▸」：${JSON.stringify([...document.querySelectorAll('.layer-item')].map((e) => e.textContent))}`)
+      row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    })
+    await page.waitForTimeout(180)
+    return page.evaluate(() =>
+      [...document.querySelectorAll('.layer-sub .layer-item')].map((e) => e.textContent ?? ''))
+  }
   const childRow = page.locator('#dock-left .belongs-row[data-depth="1"]').first()
   const childRowBox = await childRow.boundingBox()
   // 在行**右沿**右键：菜单仍应贴行左沿开，而不是跟鼠标点走（旧行为是 x≈右沿）
@@ -12618,9 +12692,15 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
   assert(childMenu.some((s) => s.includes('移除一条归属')), `子行右键应有移除归属：${JSON.stringify(childMenu)}`)
   assert(childMenu.some((s) => s.includes('看属性')), `块菜单（看属性）应在同一菜单里：${JSON.stringify(childMenu)}`)
   // 身份面专属动作按 when 现算：页行有「取消页标记」＋「标记为标签」，没有「取消标签标记」
-  assert(childMenu.some((s) => s.includes('取消页标记')), `页行应有取消页标记：${JSON.stringify(childMenu)}`)
-  assert(childMenu.some((s) => s.includes('标记为标签')), `页行应有标记为标签：${JSON.stringify(childMenu)}`)
-  assert(!childMenu.some((s) => s.includes('取消标签标记')), `页行不该有取消标签标记：${JSON.stringify(childMenu)}`)
+  const childIdentity = await identityMenu()
+  assert(childIdentity.some((s) => s.includes('取消页标记')), `页行应有取消页标记：${JSON.stringify(childIdentity)}`)
+  assert(childIdentity.some((s) => s.includes('标记为标签')), `页行应有标记为标签：${JSON.stringify(childIdentity)}`)
+  assert(!childIdentity.some((s) => s.includes('取消标签标记')), `页行不该有取消标签标记：${JSON.stringify(childIdentity)}`)
+  /** 一 Esc 收子面板、再一 Esc 收整张菜单：留着父层会挡住下面的点 */
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(120)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
   // 口味钉住：目录菜单是窄面专用形状——≤6 行、宽 ≤280、不含块编辑器专属能力
   const shape = await page.evaluate(() => {
     const layer = document.querySelector('.layer')
@@ -12665,10 +12745,12 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
   await page.waitForTimeout(250)
   await page.locator('#dock-left .belongs-row').first().click({ button: 'right' })
   await page.waitForSelector('.layer-item')
-  const tagMenu = await menuText()
-  assert(tagMenu.some((s) => s.includes('取消标签标记')), `标签行应有取消标签标记：${JSON.stringify(tagMenu)}`)
-  assert(tagMenu.some((s) => s.includes('标记为页')), `标签行应有标记为页：${JSON.stringify(tagMenu)}`)
-  assert(!tagMenu.some((s) => s.includes('取消页标记')), `标签行不该有取消页标记：${JSON.stringify(tagMenu)}`)
+  const tagIdentity = await identityMenu()
+  assert(tagIdentity.some((s) => s.includes('取消标签标记')), `标签行应有取消标签标记：${JSON.stringify(tagIdentity)}`)
+  assert(tagIdentity.some((s) => s.includes('标记为页')), `标签行应有标记为页：${JSON.stringify(tagIdentity)}`)
+  assert(!tagIdentity.some((s) => s.includes('取消页标记')), `标签行不该有取消页标记：${JSON.stringify(tagIdentity)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(120)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(150)
 
@@ -12683,8 +12765,13 @@ await check('T104 目录卡：页/标签走归属树、属性/自动化平铺且
     await page.waitForSelector('.layer-item')
     const faceMenu = await menuText()
     assert(!IDENTITY_LABELS.some((l) => faceMenu.some((s) => s.includes(l))),
-      `${face} 面不该有身份标记动作：${JSON.stringify(faceMenu)}`)
+      `${face} 面不该在顶层出现身份标记动作：${JSON.stringify(faceMenu)}`)
+    const faceIdentity = await identityMenu()
+    assert(!IDENTITY_LABELS.some((l) => faceIdentity.some((s) => s.includes(l))),
+      `${face} 面不该有身份标记动作：${JSON.stringify(faceIdentity)}`)
     assert(faceMenu.some((s) => s.includes('看属性')), `${face} 面仍应有看属性：${JSON.stringify(faceMenu)}`)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(120)
     await page.keyboard.press('Escape')
     await page.waitForTimeout(150)
   }
@@ -24023,9 +24110,21 @@ await check('T206 右键块标开菜单：菜单项打在**块标绑定的那一
    * 打开前的光标块 —— 若落点只住在「打开那一刻的 sel」上，命令就会打到 A。
    * 用「新建子块」验证：子块应长在 B 下，A 的子块数不变。
    */
+  /**
+   * 「新建子块」住在**新建块 ▸** 子菜单里（顶层只留骨架动作，同一件事的做法收进子菜单）。
+   * 先点开那一行，再点叶子——两级都是真实点击，不绕渲染层。
+   */
   await page.evaluate(() => {
-    const item = [...document.querySelectorAll('.layer .layer-item')].find((x) => x.textContent.includes('新建子块'))
-    if (!item) throw new Error('块菜单应有「新建子块」')
+    const top = [...document.querySelectorAll('.layer:not(.layer-sub) .layer-item')].find((x) =>
+      x.textContent.includes('新建块'),
+    )
+    if (!top) throw new Error(`块菜单应有「新建块 ▸」：${JSON.stringify([...document.querySelectorAll('.layer-item')].map((x) => x.textContent))}`)
+    top.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(200)
+  await page.evaluate(() => {
+    const item = [...document.querySelectorAll('.layer-sub .layer-item')].find((x) => x.textContent.includes('新建子块'))
+    if (!item) throw new Error(`新建块子菜单应有「新建子块」：${JSON.stringify([...document.querySelectorAll('.layer-sub .layer-item')].map((x) => x.textContent))}`)
     item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
   })
   await page.waitForTimeout(250)
@@ -25971,7 +26070,12 @@ await check('T228 ⌘K 搜索：输入正文词出结果、命中高亮、↵ �
     groups: [...document.querySelectorAll('.popover.search-overlay .search-face-group')].map((e) => e.textContent ?? ''),
     rows: document.querySelectorAll('.popover.search-overlay .search-row').length,
   }))
-  assert(initial.rows > 0 && initial.groups.includes('最近更新'), `空输入给最近更新：${JSON.stringify(initial)}`)
+  // 「公共祖先只说一次」对最近更新同样成立：同一天的一批把「住哪」提进标题
+  // ⇒ 标题是「最近更新 · 2026年12月8日周二」这种前缀形，判据用 startsWith 不用全等
+  assert(
+    initial.rows > 0 && initial.groups.some((g) => g.startsWith('最近更新')),
+    `空输入给最近更新：${JSON.stringify(initial)}`,
+  )
 
   await page.keyboard.type('内容寻址')
   await page.waitForFunction(
@@ -25984,8 +26088,8 @@ await check('T228 ⌘K 搜索：输入正文词出结果、命中高亮、↵ �
   )
   // 降级说明：web 没有 SQLite，面自己把「按正文扫描」说出来（不是索引坏了）。
   // 最近更新不是一次查询，所以这句只在真的查过一次之后才有——读它必须在结果行出来之后。
-  const mode = await page.locator('.popover.search-overlay .search-face-mode').textContent()
-  assert(mode?.includes('扫描'), `web 搜索要标明扫描降级：${mode}`)
+  const mode = await page.locator('.popover.search-overlay .search-face-mode').getAttribute('data-tip')
+  assert(mode?.includes('扫描'), `web 搜索要标明扫描降级（收成图标＋tooltip，全文读 data-tip）：${mode}`)
 
   const first = await page.evaluate(() => {
     const el = document.querySelector('.popover.search-overlay .search-row[data-search-row]')
@@ -26962,7 +27066,7 @@ await check('T236 空态＝最近更新（非空且含最新改动的块）；�
     rows: [...document.querySelectorAll('#center-surface [data-search-row]')].map((e) => e.dataset.searchRow),
   }))
   assert(now.term === '', '前置：面开着、词为空')
-  assert(now.groups.includes('最近更新'), `空态应给最近更新：${JSON.stringify(now.groups)}`)
+  assert(now.groups.some((g) => g.startsWith('最近更新')), `空态应给最近更新（标题可能带提走的公共祖先）：${JSON.stringify(now.groups)}`)
   assert(now.rows.length > 0 && now.rows.includes(probeId), `最近更新非空且含最新改动的块：${JSON.stringify(now.rows.slice(0, 5))}`)
 
   /**
@@ -27599,7 +27703,7 @@ await check('T242 搜索面冻结与刷新：外部改命中块 ⇒ 只点亮 st
     now.rows.length === 1 && !now.rows.includes(ids.a),
     `刷新按当前库重算：不再匹配的那条消失：${JSON.stringify(now.rows)}`,
   )
-  assert(now.group.includes('1'), `抬头计数跟着刷新：${now.group}`)
+  assert(now.group.includes('FROZENPROBE'), `抬头说这份列表是哪个词的结果（数量由列表自己说）：${now.group}`)
   assert(!now.stale, `刷新之后提示要收掉：${JSON.stringify(now)}`)
   const toast = await page.evaluate(() => [...document.querySelectorAll('.toast')].map((e) => e.textContent ?? '').join(' | '))
   assert(toast.includes('1'), `刷新要报告移除了几条（静默少一条会被当成搜索漏了）：${toast}`)
@@ -27608,7 +27712,7 @@ await check('T242 搜索面冻结与刷新：外部改命中块 ⇒ 只点亮 st
   await page.fill('.search-face-input', '')
   await page.waitForTimeout(350)
   now = await state()
-  assert(now.group.includes('最近更新'), `空词走最近更新：${now.group}`)
+  assert(now.group.startsWith('最近更新'), `空词走最近更新（标题可能带提走的公共祖先）：${now.group}`)
   assert(!now.stale, `最近更新不是查询，不该标过期：${JSON.stringify(now)}`)
 
   await ctx.close()
@@ -41681,7 +41785,11 @@ await check('T425 搜索书签：点图标直接保存、搜索框下 chip 切�
   assert((await page.locator('.layer .layer-item[data-id^="saved-search/"]').count()) === 0, '点书签不应再开二级菜单')
   assert((await page.locator('.popover.search-overlay .search-face-saved').getAttribute('data-saved')) === '1', '保存后书签应点亮')
   const strip = page.locator('.popover.search-overlay .search-saved-strip')
-  assert(await strip.isVisible(), '保存后 chip 带应出现在搜索框下')
+  // 保存条是「从哪开始」的入口：有词时让位给结果（与空查询带最近执行段同一收放判据）。
+  // 保存的词要看得见 ⇒ 清词回到空态，chip 带在那里出现。
+  await page.fill('.popover.search-overlay .search-face-input', '')
+  await page.waitForTimeout(150)
+  assert(await strip.isVisible(), '清词后保存的 chip 带应出现在搜索框下（有词时它让位给结果）')
   assert(!(await page.evaluate(() => Boolean(document.querySelector('.search-face-list .search-saved-strip')))), '保存的查询不该住进结果列表')
   const chips = await page.locator('.popover.search-overlay .search-chip-pick').allTextContents()
   assert(chips.includes(query), `chip 带应列出刚保存的词：${JSON.stringify(chips)}`)
