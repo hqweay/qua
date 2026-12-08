@@ -2303,7 +2303,6 @@ export const MSG = {
 
   /* ------------------------------------------------------ 搜索面（中心 tab） */
   'ui.search.expand': '展开为面板',
-  'ui.search.recents': '最近更新',
   'ui.search.saved': '保存的查询',
   'ui.search.saveCurrent': '保存当前查询',
   'ui.search.savedState': '已保存',

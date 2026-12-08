@@ -565,7 +565,7 @@ export class SearchFace {
         const views = r.hits.map((hit) => this.deps.describe(hit, q)).filter((v): v is HitView => v !== null)
         const after = new Set(views.map((v) => v.blockId))
         const dropped = [...before].filter((id) => !after.has(id)).length
-        this.paint(views, q, q)
+        this.paint(views, q)
         this.clearStale()
         if (dropped > 0) this.deps.toast(t('ui.query.dropped', { count: dropped }), 'ok')
       })
@@ -771,7 +771,7 @@ export class SearchFace {
     at?.scrollIntoView({ block: 'nearest' })
   }
 
-  private paint(views: HitView[], header: string | null, key: string): void {
+  private paint(views: HitView[], key: string): void {
     this.setRows(views, key)
     // 冻结集就是「这一份结果里有哪些块」：外部动过其中任何一块 ⇒ 点亮 stale
     this.frozen = new Set(views.map((v) => v.blockId))
@@ -795,12 +795,14 @@ export class SearchFace {
     const shared = exact !== '' ? exact : (prefix?.shared ?? '')
     this.sharedHint = shared
     this.remainders = prefix && shared !== '' ? prefix.remainderOf : null
-    const head = header !== null && shared !== '' ? `${header} · ${shared}` : header
+    // 这行只承担「住哪只说一次」：列表名由输入框说（空词＝最近更新，有词＝查询词），
+    // 标题不再重复它——那一重复正是打字时「最近更新」四个字突兀消失的来源。
+    const head = shared !== '' ? shared : null
     const swap = this.swapped
     this.swapped = false
     if (swap) {
       // 身份切换（recents↔results）：旧内容留一帧影子淡出、新内容同时淡入，
-      // 不经过「整列空白」那一帧；"最近更新" 也随影子一起退场。
+      // 不经过「整列空白」那一帧；公共祖先标题也随影子一起退场。
       this.crossFade()
       this.listLayer.replaceChildren()
       if (head !== null) this.listLayer.appendChild(groupHeader(head))
@@ -869,9 +871,13 @@ export class SearchFace {
     if (head !== null) {
       if (!header) {
         header = groupHeader(head)
+        header.classList.add('is-swapping')
         this.listLayer.appendChild(header)
       } else if (header.textContent !== head) {
         header.textContent = head
+        header.classList.remove('is-swapping')
+        void header.offsetWidth
+        header.classList.add('is-swapping')
       }
     } else if (header) {
       header.remove()
@@ -950,7 +956,7 @@ export class SearchFace {
     }
     // 「公共祖先只说一次」对最近更新同样成立（同一个判据的第二个调用点）：
     // 空词列表里大半行住的是同一天/同一页，逐行重复把片段挤成一截（paint 内做 sharedHintOf）
-    this.paint(views, t('ui.search.recents'), 'recents')
+    this.paint(views, 'recents')
   }
 
   private renderResults(r: SearchResult, q: string): void {
@@ -966,7 +972,7 @@ export class SearchFace {
       this.renderNoResults(q)
       return
     }
-    this.paint(views, q, q)
+    this.paint(views, q)
   }
 
   private renderNoResults(q: string): void {

@@ -546,7 +546,6 @@ export const EN4 = {
   'menu.kw.surface': 'Tab',
   'ui.surface.search': 'Search',
   'ui.search.expand': 'Expand as panel',
-  'ui.search.recents': 'Recently updated',
   'ui.search.saved': 'Saved searches',
   'ui.search.saveCurrent': 'Save current search',
   'ui.search.savedState': 'Saved',

@@ -480,8 +480,19 @@
 @media (prefers-reduced-motion: reduce) {
   .search-list-ghost,
   .search-list-layer.is-entering,
-  .search-row.is-new {
+  .search-row.is-new,
+  .search-face-group.is-swapping {
     animation: none;
+  }
+}
+
+/* 公共祖先标题换字时淡入一次：同列换词的局部更新不整列动画，但这段文字不能瞬跳 */
+.search-face-group.is-swapping {
+  animation: search-group-in var(--ui-dur-1) var(--ui-ease-out);
+}
+@keyframes search-group-in {
+  from {
+    opacity: 0;
   }
 }
 

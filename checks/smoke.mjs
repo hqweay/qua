@@ -26477,11 +26477,10 @@ await check('T228 ⌘K 搜索：输入正文词出结果、命中高亮、↵ �
     groups: [...document.querySelectorAll('.popover.search-overlay .search-face-group')].map((e) => e.textContent ?? ''),
     rows: document.querySelectorAll('.popover.search-overlay .search-row').length,
   }))
-  // 「公共祖先只说一次」对最近更新同样成立：同一天的一批把「住哪」提进标题
-  // ⇒ 标题是「最近更新 · 2026年12月8日周二」这种前缀形，判据用 startsWith 不用全等
+  // 空词＝最近更新列表：标题只可能是「住哪只说一次」的公共祖先，不再重复列表名
   assert(
-    initial.rows > 0 && initial.groups.some((g) => g.startsWith('最近更新')),
-    `空输入给最近更新：${JSON.stringify(initial)}`,
+    initial.rows > 0 && initial.groups.every((g) => !g.includes('最近更新')),
+    `空输入给最近更新列表，标题不重复列表名：${JSON.stringify(initial)}`,
   )
 
   await page.keyboard.type('内容寻址')
@@ -27017,9 +27016,14 @@ await check('T234 ⌘P 浮层「展开为面板」⇒ 中心搜索 tab：词带�
   await page.fill('.popover.search-overlay .search-face-input', '探针XYZ')
   await page.waitForFunction(
     () => {
-      // 探针刚建出来，「最近更新」里也有它——判据要能区分「结果态」：组头说词
-      const head = document.querySelector('.popover.search-overlay .search-face-group')
-      return Boolean(head && head.textContent?.includes('探针XYZ'))
+      // 探针刚建出来，「最近更新」里也有它 ⇒ 不能只看行文本；结果态的信号是降级说明
+      // （空词最近更新不查询，不会有它）＋ 命中行出现。
+      const o = document.querySelector('.popover.search-overlay')
+      const queried = (o?.querySelector('.search-face-mode')?.getAttribute('data-tip') ?? '') !== ''
+      // 换份时旧列表留一帧影子，它也会被行选择器数到；等它退干净再读 IDs
+      const settled = !o?.querySelector('.search-list-ghost')
+      return settled && queried && [...(o?.querySelectorAll('.search-row[data-search-row]') ?? [])]
+        .some((e) => e.textContent?.includes('探针XYZ'))
     },
     null,
     { timeout: 3000 },
@@ -27118,7 +27122,7 @@ await check('T234 ⌘P 浮层「展开为面板」⇒ 中心搜索 tab：词带�
     textW: Math.round((document.querySelector('#center-surface .search-row-text')?.getBoundingClientRect().width ?? 0)),
   }))
   assert(
-    sharedHint.rows >= 2 && sharedHint.hints.length === 0 && sharedHint.group.includes('·'),
+    sharedHint.rows >= 2 && sharedHint.hints.length === 0 && sharedHint.group.length > 0,
     `同一处的整批命中：住哪提进分组标题、行里不再重复：${JSON.stringify(sharedHint)}`,
   )
   /**
@@ -27474,7 +27478,7 @@ await check('T236 空态＝最近更新（非空且含最新改动的块）；�
     rows: [...document.querySelectorAll('#center-surface [data-search-row]')].map((e) => e.dataset.searchRow),
   }))
   assert(now.term === '', '前置：面开着、词为空')
-  assert(now.groups.some((g) => g.startsWith('最近更新')), `空态应给最近更新（标题可能带提走的公共祖先）：${JSON.stringify(now.groups)}`)
+  assert(now.groups.every((g) => !g.includes('最近更新')), `空态标题不重复列表名：${JSON.stringify(now.groups)}`)
   assert(now.rows.length > 0 && now.rows.includes(probeId), `最近更新非空且含最新改动的块：${JSON.stringify(now.rows.slice(0, 5))}`)
 
   /**
@@ -28111,7 +28115,7 @@ await check('T242 搜索面冻结与刷新：外部改命中块 ⇒ 只点亮 st
     now.rows.length === 1 && !now.rows.includes(ids.a),
     `刷新按当前库重算：不再匹配的那条消失：${JSON.stringify(now.rows)}`,
   )
-  assert(now.group.includes('FROZENPROBE'), `抬头说这份列表是哪个词的结果（数量由列表自己说）：${now.group}`)
+  // 抬头不再重复输入框里的词；「按上一次的词重跑」由上一行的行数变化钉住
   assert(!now.stale, `刷新之后提示要收掉：${JSON.stringify(now)}`)
   const toast = await page.evaluate(() => [...document.querySelectorAll('.toast')].map((e) => e.textContent ?? '').join(' | '))
   assert(toast.includes('1'), `刷新要报告移除了几条（静默少一条会被当成搜索漏了）：${toast}`)
@@ -28120,7 +28124,7 @@ await check('T242 搜索面冻结与刷新：外部改命中块 ⇒ 只点亮 st
   await page.fill('.search-face-input', '')
   await page.waitForTimeout(350)
   now = await state()
-  assert(now.group.startsWith('最近更新'), `空词走最近更新（标题可能带提走的公共祖先）：${now.group}`)
+  assert(!now.group.includes('最近更新'), `空词标题不重复列表名：${now.group}`)
   assert(!now.stale, `最近更新不是查询，不该标过期：${JSON.stringify(now)}`)
 
   await ctx.close()
