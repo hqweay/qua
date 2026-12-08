@@ -299,6 +299,7 @@ export const EN2 = {
   'ui.automation.pickTagTitle': 'Which tag',
   'ui.automation.pickMoveTo': 'Move to which page…',
   'ui.automation.pickMoveTitle': 'Move to which page',
+  'ui.automation.pickIcon': 'Pick an icon…',
   'ui.automation.enterText': 'Enter text…',
   'ui.automation.valueInput': 'Enter a value, press Enter to confirm',
   'ui.automation.dateInput': 'Pick a date',

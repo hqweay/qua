@@ -4247,6 +4247,12 @@
 .blk-auto-chip-label {
   min-width: 0;
 }
+/* 图标格：格子里只画图标本身（名字不进 UI，图标就是它的脸） */
+.blk-auto-chip-ico {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
 button.blk-auto-chip {
   cursor: pointer;
 }

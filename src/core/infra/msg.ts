@@ -866,6 +866,7 @@ export const MSG = {
   'ui.automation.pickTagTitle': '哪个标签',
   'ui.automation.pickMoveTo': '移到哪一页…',
   'ui.automation.pickMoveTitle': '移到哪一页',
+  'ui.automation.pickIcon': '选图标…',
   'ui.automation.enterText': '输入文字…',
   'ui.automation.valueInput': '输入值，回车确认',
   'ui.automation.dateInput': '选日期',

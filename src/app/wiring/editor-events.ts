@@ -274,6 +274,8 @@ export function createEditorEvents(deps: EditorEventsDeps) {
    * 输入焦点与展开的行内输入框都要活下来。
    */
   const mountAutomationBody = (block: Block, into: HTMLElement): RowBody => {
+    // 步骤参数格与属性区共用同一份 picker（图标目录只有一份）
+    const caps = getPanels().propDeps(() => kb.get(block.id) ?? undefined)
     const body = createAutomationBody({
       blockId: block.id,
       getBlock: () => kb.get(block.id),
@@ -283,6 +285,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
         layers.openMenu({ rows, title, onPick, anchor: null, searchable: false, focusSearch: false, keepOpen })
         return { setRows: (next) => layers.setRows(next) }
       },
+      pickIcon: caps.pickIcon,
       onRun: () => pickRunTarget(block.id),
       onToggle: (on) => {
         void getRegistry().invoke('core.automation/toggle-enabled', { automationId: block.id, on }, 'ui')

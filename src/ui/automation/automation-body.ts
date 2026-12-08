@@ -67,6 +67,11 @@ export interface AutomationBodyDeps {
   /** 打开一个选择菜单（行由组件造；浮层归装配层）；keepOpen 时回执可刷新勾选态 */
   openMenu(rows: Row[], onPick: (row: Row) => void, title: string, keepOpen?: boolean): MenuHandle
   /**
+   * 图标选择器（装配层开网格浮层，与块的脸／选项图标同一份目录）。
+   * 选到 `''` ＝ 「没配图标」；「设图标」步骤的 `icon` 参数按缺键处理。
+   */
+  pickIcon(anchor: DOMRect, current: string, onPick: (icon: string) => void, trigger?: HTMLElement): void
+  /**
    * 运行（目标选择也在装配层）：打开的选择器**就是「如果」的命中集**——
    * 有条件列命中块（外加「全部运行」一行），没条件才是全库可搜（每块都算数）。
    */
@@ -801,6 +806,10 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         cells.push(moveTargetCell(step))
         break
       }
+      case 'core.block/set-icon': {
+        cells.push(iconCell(step))
+        break
+      }
       default:
         break
     }
@@ -1007,6 +1016,32 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         t('ui.automation.pickMoveTitle'),
       )
     })
+  }
+
+  /**
+   * 「设图标」的图标格：选完写 `args.icon`；⊘ 摘掉键（＝ 还没配，run 时会被守卫拒）。
+   * 图标名表与块脸共用同一份目录，这里只负责「点的是哪一步、选完写哪一格」。
+   * 格子里只画图标本身（名字不进 UI：图标就是它的脸，名字只是选择器的检索词）。
+   */
+  const iconCell = (step: AutomationStep): HTMLElement => {
+    const raw = typeof step.args.icon === 'string' ? step.args.icon.trim() : ''
+    const filled = raw !== ''
+    const cell = chip(filled ? '' : t('ui.automation.pickIcon'), filled ? 'is-arg' : 'is-empty', () => {
+      deps.pickIcon(cell.getBoundingClientRect(), raw, (next) => {
+        withStep(step, (args) => {
+          const { icon: _drop, ...rest } = args
+          return next === '' ? rest : { ...rest, icon: next }
+        })
+      }, cell)
+    }, t('ui.automation.pickIcon'))
+    cell.dataset.arg = 'icon'
+    if (filled) {
+      const ico = document.createElement('span')
+      ico.className = 'blk-auto-chip-ico'
+      renderIcon(ico, raw, 'image', 'sm')
+      cell.insertBefore(ico, cell.firstChild)
+    }
+    return cell
   }
 
   /* ---- 加步骤：菜单来自命令契约（automation 标记 ＋ title），不在这里硬编码第二份 ---- */
