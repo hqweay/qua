@@ -857,11 +857,11 @@
   padding: var(--ui-gap-3) var(--ui-gap-4) 0;
 }
 /*
-  base `.popover button` 给所有按钮加了边框与左右内边距；搜索面自己的行内控件
-  不想要那一层。面内各控件的内边距在下面按件补回（base 的 `(0,1,1)` 比它们本来的
-  `(0,1,0)` 高一条，所以这里必须用带 `button` 的复合选择器才压得住）。
+  base `.popover button:not(.ui-btn):not(.prop-clear)` 给所有按钮加了边框与左右内边距；
+  搜索面自己的行内控件不想要那一层。选择器要与它**同权重**（`:not()` 两条补回），
+  且写在其后——权重低一条时整面按钮都带一圈边框（refresh/expand 实测中招）。
 */
-.popover.search-overlay button {
+.popover.search-overlay button:not(.ui-btn):not(.prop-clear) {
   border: 0;
   padding: 0;
   color: inherit;

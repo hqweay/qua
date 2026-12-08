@@ -337,10 +337,11 @@
 /* 刷新：与查询视图同一个动作，长得也像同一种「小动作」 */
 .search-face-refresh {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
   padding: var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
   color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-xs);
 }
 .search-face-refresh:hover {
   background: var(--ui-bg-hover);
@@ -505,13 +506,14 @@
 }
 .search-saved-clear {
   flex: 0 0 auto;
-  /* 贴行尾：head 行里它排在 chips 之后，margin-left:auto 把它推到右缘——
-     空白留在 chips 与它之间也读作「流的余白」，不读作布局断层 */
+  display: inline-flex;
+  align-items: center;
+  /* 贴行尾（margin-left:auto）：清空是**条带级**动作，行尾是它的家——贴流时
+     它读作第三枚 chip（与 chip 内的单条 × 同一档），行尾才把「删的是全部」说清 */
   margin-left: auto;
   padding: var(--ui-gap-1) var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
   color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-xs);
 }
 .search-saved-clear:hover {
   background: var(--ui-bg-hover);

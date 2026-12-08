@@ -320,8 +320,11 @@ export class SearchFace {
     this.refreshBtn = document.createElement('button')
     this.refreshBtn.type = 'button'
     this.refreshBtn.className = 'search-face-refresh'
-    // 与查询视图同一个动作、同一句文案（`ui.query.refresh`）——它也需要「看得见」才可发现
-    this.refreshBtn.textContent = t('ui.query.refresh')
+    // 与查询视图同一个动作、同一颗图标（`rotate-ccw` + tip）——同一个动作在两个面
+    // 长两种样子才是漂移；文案进 tooltip 与 aria-label，杆里不留名词
+    renderIcon(this.refreshBtn, 'lucide:rotate-ccw', 'rotate-ccw')
+    this.refreshBtn.dataset.tip = t('ui.query.refresh')
+    this.refreshBtn.setAttribute('aria-label', t('ui.query.refresh'))
     this.refreshBtn.addEventListener('click', () => this.refresh())
 
     bar.append(this.input, this.savedBtn, this.staleEl, this.refreshBtn)
@@ -349,7 +352,10 @@ export class SearchFace {
     const savedClear = document.createElement('button')
     savedClear.type = 'button'
     savedClear.className = 'search-saved-clear'
-    savedClear.textContent = t('ui.search.clearSaved')
+    // 与 chip × 同档：删除类动作认图形就够（同一条删除语义在同一个条带里长两种样子才是漂移）
+    renderIcon(savedClear, 'lucide:eraser', 'circle-x')
+    savedClear.dataset.tip = t('ui.search.clearSaved')
+    savedClear.setAttribute('aria-label', t('ui.search.clearSaved'))
     savedClear.addEventListener('click', () => {
       this.deps.clearSearches()
       this.syncSavedState()
