@@ -84,7 +84,7 @@ import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
 import { resolveAiTarget } from './core/ai/config.ts'
 import { buildIconPrompt, buildIconRetryPrompt, composePromptText, parseIconProposals } from './core/ai/icon-proposals.ts'
 import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
-import { openIconProposals } from './ui/overlay/icon-proposals.ts'
+import { openIconProposalsPending, type IconProposalsPending } from './ui/overlay/icon-proposals.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
 import { assetGapNoticesOf } from './core/sync/asset-gaps.ts'
@@ -3827,7 +3827,7 @@ const app: App = {
      * 「正在问模型…」只在这一刻弹：上面那几条早退（没配置／没桥／全是空块）都不发请求，
      * 弹了进度再弹失败会读成两句话叠在一起，第一句还是假的。
      */
-    opts?.onStart?.()
+    opts?.onStart?.(items.length)
     /** 桥面返回 `unknown`：在这里一次收窄，后面的读法才不用各自断言 */
     const chat = async (system: string, user: string): Promise<{ ok?: boolean; text?: string; reason?: string } | null> => {
       const raw: unknown = await aiChat({
@@ -3885,13 +3885,33 @@ const app: App = {
   /**
    * **图标提案的审阅面**：问模型 → 浮层逐块给候选 → 用户勾选 → `onApply`。
    *
-   * 问的过程先给一句 toast——批量问模型要几秒，期间没有任何反馈会让人以为按坏了。
+   * 进度面就是结果面：点下命令**立刻**在锚点开一张「正在问模型」的表，回来后
+   * **就地**换成提案（失败就换成原因 ＋ 重试）。不用 toast：toast 2.2s 就淡出，
+   * 而模型调用常常更久——进度先消失、结果后到，会被读成「按坏了」。
+   *
+   * 关掉浮层＝不再等：IPC 调用没有中断通道，结果回来直接丢（`cancelled`）。
    */
   openIconProposals: (ids, onApply) => {
     const anchor = mainEd.blockEl(ids[0] ?? '')?.getBoundingClientRect() ?? null
-    void app.proposeIcons(ids, { onStart: () => app.toast(t('ui.ai.progress'), 'info') }).then((r) => {
+    let cancelled = false
+    let pending: IconProposalsPending | null = null
+    void app.proposeIcons(ids, {
+      onStart: (count) => {
+        pending = openIconProposalsPending({
+          layers,
+          anchor,
+          count,
+          onCancel: () => {
+            cancelled = true
+          },
+        })
+      },
+    }).then((r) => {
+      if (cancelled) return
       if (!r.ok) {
-        app.toast(aiReasonText(r.reason), 'warn')
+        const text = aiReasonText(r.reason)
+        if (pending?.fail(text, () => app.openIconProposals(ids, onApply))) return
+        app.toast(text, 'warn')
         return
       }
       const rows = r.proposals
@@ -3900,16 +3920,12 @@ const app: App = {
       if (rows.length === 0) {
         // 「没正文可判」和「问了没给」是两句话：前者根本没发请求，说成模型失败是假话
         const asked = r.proposals.some((p) => p.reason !== 'no-content')
-        app.toast(t(asked ? 'ui.ai.icons.none' : 'ui.ai.icons.noContent'), 'info')
+        const text = t(asked ? 'ui.ai.icons.none' : 'ui.ai.icons.noContent')
+        if (pending?.fail(text, () => app.openIconProposals(ids, onApply))) return
+        app.toast(text, 'info')
         return
       }
-      openIconProposals({
-        layers,
-        anchor,
-        rows,
-        failed: r.proposals.filter((p) => p.reason === 'none').length,
-        onApply,
-      })
+      pending?.fill({ rows, failed: r.proposals.filter((p) => p.reason === 'none').length, onApply })
     })
   },
   openBlockConfig: (blockId, opts) => panels.openBlockConfig(blockId, opts),

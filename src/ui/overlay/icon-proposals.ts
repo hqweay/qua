@@ -14,7 +14,7 @@
  *   ③ **一次写**：点「写入 N 个」把勾上的那批交给调用方——**一笔撤销**。
  */
 import { t } from '../../core/infra/msg.ts'
-import { renderIcon, isIconRef } from '../../view/icons.ts'
+import { createIcon, renderIcon, isIconRef } from '../../view/icons.ts'
 import type { Layers } from './layers.ts'
 import { renderIconPicker } from './icon-picker.ts'
 
@@ -26,11 +26,8 @@ export interface IconProposalRow {
   icon: string
 }
 
-export interface IconProposalsOpts {
-  layers: Layers
-  /** 锚点（块选区菜单那一处） */
-  anchor: DOMRect | null
-  trigger?: HTMLElement
+/** 结果面要的数据（进度面回来后用同一份就地换） */
+export interface IconProposalsReady {
   rows: readonly IconProposalRow[]
   /** 问模型失败/跳过的块数（说一句实话，不静默） */
   failed: number
@@ -40,21 +37,128 @@ export interface IconProposalsOpts {
   onRetry?: () => void
 }
 
+export interface IconProposalsPendingOpts {
+  layers: Layers
+  /** 锚点（块选区菜单那一处） */
+  anchor: DOMRect | null
+  trigger?: HTMLElement
+  /** 正在问的块数（说清范围：等的是这 N 块，不是一个无名请求） */
+  count: number
+  /** 用户关掉浮层：调用方丢弃结果（IPC 调用不可中断） */
+  onCancel: () => void
+}
+
+export interface IconProposalsPending {
+  /** 结果回来：同一块地方换成提案表；浮层已被关掉 ⇒ false */
+  fill(ready: IconProposalsReady): boolean
+  /** 失败：同一块地方换成原因 ＋ 重试；浮层已被关掉 ⇒ false */
+  fail(text: string, onRetry?: () => void): boolean
+}
+
 /** 显示值：矢量图标引用（`lucide` 前缀）或 emoji 都是合法图标值 */
 function isRenderableIcon(v: string): boolean {
   return isIconRef(v) || v.trim() !== ''
 }
 
-export function openIconProposals(o: IconProposalsOpts): void {
+/**
+ * **进度面就是结果面**：点下命令立刻在锚点开一张「正在问模型」的表，
+ * 回来后**就地**换成提案。
+ *
+ * 为什么不是 toast：toast 是瞬时面（2.2s 就淡出），而模型调用常常更久；
+ * 进度先消失、结果后到，用户只会读成「按坏了，然后莫名其妙弹出一张表」。
+ * 放在锚点还有第二个好处：点击后一帧内就有变化，等的是哪一块、这一批几块都看得见。
+ *
+ * 「关闭」＝不再等：主进程的 IPC 调用没有中断通道，关闭只丢弃结果（`onCancel`）。
+ */
+export function openIconProposalsPending(o: IconProposalsPendingOpts): IconProposalsPending {
+  let host: HTMLElement | null = null
+  let closed = false
   o.layers.openPopover(
-    (host) => renderIconProposals(host, o),
+    (box) => {
+      host = box
+      renderPending(box, o.count, o.layers)
+    },
     o.anchor,
-    undefined,
+    () => {
+      closed = true
+      o.onCancel()
+    },
     o.trigger ? { el: o.trigger } : undefined,
   )
+  return {
+    fill: (ready) => {
+      if (closed || !host) return false
+      host.removeAttribute('aria-busy')
+      host.replaceChildren()
+      renderIconProposals(host, { ...ready, layers: o.layers })
+      return true
+    },
+    fail: (text, onRetry) => {
+      if (closed || !host) return false
+      host.removeAttribute('aria-busy')
+      host.replaceChildren()
+      renderFailure(host, text, onRetry, o.layers)
+      return true
+    },
+  }
 }
 
-function renderIconProposals(host: HTMLElement, o: IconProposalsOpts): void {
+function renderPending(host: HTMLElement, count: number, layers: Layers): void {
+  host.classList.add('icon-proposals')
+  host.setAttribute('aria-busy', 'true')
+  const title = document.createElement('div')
+  title.className = 'icon-proposals-title'
+  title.textContent = t('ui.ai.icons.title')
+  const status = document.createElement('p')
+  status.className = 'icon-proposals-hint icon-proposals-status'
+  const spinner = createIcon('loader-circle', 'sm')
+  spinner.classList.add('icon-proposals-spinner')
+  status.append(spinner, document.createTextNode(t('ui.ai.icons.pending', { n: String(count) })))
+  const footer = document.createElement('div')
+  footer.className = 'icon-proposals-footer'
+  const cancel = document.createElement('button')
+  cancel.type = 'button'
+  cancel.className = 'ui-btn'
+  cancel.dataset.aiIconsCancel = ''
+  cancel.textContent = t('ui.ai.icons.cancel')
+  cancel.addEventListener('click', () => layers.closePopover())
+  footer.append(cancel)
+  host.append(title, status, footer)
+}
+
+function renderFailure(host: HTMLElement, text: string, onRetry: (() => void) | undefined, layers: Layers): void {
+  host.classList.add('icon-proposals')
+  const title = document.createElement('div')
+  title.className = 'icon-proposals-title'
+  title.textContent = t('ui.ai.icons.title')
+  const hint = document.createElement('p')
+  hint.className = 'icon-proposals-hint'
+  hint.textContent = text
+  const footer = document.createElement('div')
+  footer.className = 'icon-proposals-footer'
+  if (onRetry) {
+    const retry = document.createElement('button')
+    retry.type = 'button'
+    retry.className = 'ui-btn'
+    retry.dataset.aiIconsRetry = ''
+    retry.textContent = t('ui.ai.icons.retry')
+    retry.addEventListener('click', () => {
+      layers.closePopover()
+      onRetry()
+    })
+    footer.append(retry)
+  }
+  const close = document.createElement('button')
+  close.type = 'button'
+  close.className = 'ui-btn'
+  close.dataset.aiIconsClose = ''
+  close.textContent = t('ui.ai.icons.close')
+  close.addEventListener('click', () => layers.closePopover())
+  footer.append(close)
+  host.append(title, hint, footer)
+}
+
+function renderIconProposals(host: HTMLElement, o: IconProposalsReady & { layers: Layers }): void {
   host.classList.add('icon-proposals')
   const state = new Map<string, { icon: string; checked: boolean }>()
   for (const row of o.rows) state.set(row.blockId, { icon: row.icon, checked: true })

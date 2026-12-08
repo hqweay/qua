@@ -2008,6 +2008,24 @@
   font-size: var(--ui-fs-sm);
   color: var(--ui-text-tertiary);
 }
+/*
+ * 进度态：一行「正在问模型」＋ 一个转圈。它是**常驻**的——请求回来之前不会自己消失；
+ * 回来后在原位换成提案表（进度面就是结果面）。转圈复用 shell 的 `qua-spin`。
+ */
+.icon-proposals-status {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.icon-proposals-spinner {
+  flex: none;
+  animation: qua-spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .icon-proposals-spinner {
+    animation: none;
+  }
+}
 .icon-proposals-list {
   display: flex;
   flex-direction: column;

@@ -21904,6 +21904,8 @@ await check('M3e AI：单块菜单有 AI 子菜单；单块能配图标；提示
       // 记下用户消息，供断言「提示词里有没有子块」
       aiChat: async (req) => {
         window.__aiAsked = req
+        // 延迟回来：给「请求期间进度面常驻」留出断言窗口（toast 2.2s 就消失，够不着）
+        await new Promise((resolve) => setTimeout(resolve, 600))
         return { ok: true, text: JSON.stringify([{ id: req.user.match(/"id":"([^"]+)"/)?.[1] ?? '', icon: 'rocket' }]) }
       },
       aiHasSecret: async () => ({ ok: true, has: true }),
@@ -21969,7 +21971,14 @@ await check('M3e AI：单块菜单有 AI 子菜单；单块能配图标；提示
   await page.getByText('AI', { exact: false }).last().click()
   await page.waitForTimeout(400)
   await page.getByText('用 AI 配图标', { exact: false }).last().click()
-  await page.waitForTimeout(1000)
+  // 请求还没回来：进度面必须常驻（本轮修的就是「toast 淡出后以为按坏了」）
+  await page.waitForTimeout(200)
+  const pending = await page.evaluate(() => ({
+    status: document.querySelectorAll('.icon-proposals-status').length,
+    cancel: document.querySelectorAll('[data-ai-icons-cancel]').length,
+  }))
+  assert(pending.status === 1 && pending.cancel === 1, `请求期间要有常驻进度面：${JSON.stringify(pending)}`)
+  await page.waitForTimeout(900)
 
   const asked = await page.evaluate(() => window.__aiAsked ?? null)
   assert(asked, '单块也要真的发出请求（不能只有多选那条路能用）')
@@ -21981,7 +21990,7 @@ await check('M3e AI：单块菜单有 AI 子菜单；单块能配图标；提示
   assert(proposals === 1, `提案面要出现一块：${proposals}`)
 
   await ctx.close()
-  return '单块菜单有 AI 组；单块能配图标；提示词带缩进子块'
+  return '单块菜单有 AI 组；单块能配图标；提示词带缩进子块；请求期间进度面常驻'
 })
 
 /* ---------------------------------------------------------------- 全部页面（role 谓词） */

@@ -681,7 +681,7 @@ export interface App {
    */
   proposeIcons(
     ids: readonly string[],
-    opts?: { onStart?: () => void },
+    opts?: { onStart?: (count: number) => void },
   ): Promise<
     | { ok: true; proposals: { blockId: string; icon: string | null; reason?: 'no-content' | 'none' }[] }
     | { ok: false; reason: string }
