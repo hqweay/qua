@@ -701,10 +701,10 @@ export interface App {
    */
   openAiStepProposals(
     ids: readonly string[],
-    onApply: (steps: readonly AutomationStep[], saveAsRule: boolean) => void,
+    onApply: (steps: readonly AutomationStep[], saveAsRule: boolean, approvedOverwrites: readonly number[]) => void,
   ): void
-  /** 一次事务执行 AI 提案的步骤（多块多动作仍是一笔撤销） */
-  applyAiSteps(steps: readonly AutomationStep[]): boolean
+  /** 一次事务执行 AI 提案的步骤；`approvedOverwrites` 是审阅时明确勾选的步号 */
+  applyAiSteps(steps: readonly AutomationStep[], approvedOverwrites?: readonly number[]): boolean
   /** 把确认后的步骤存成一条手动自动化（不执行、不保存模型选择） */
   saveAiStepsAsRule(steps: readonly AutomationStep[], name: string): string | null
   /** 一块的正文（给提案读；`authoredTextOf` 的投影，空块给空串） */

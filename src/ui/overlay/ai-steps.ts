@@ -42,7 +42,7 @@ export interface AiStepsReady {
   skipped: number
   candidates: AiStepCandidates
   /** `saveAsRule`：存成普通自动化块，不执行；否则执行后清空 */
-  onApply: (steps: AutomationStep[], saveAsRule: boolean) => void
+  onApply: (steps: AutomationStep[], saveAsRule: boolean, approvedOverwrites: readonly number[]) => void
   onRetry?: () => void
 }
 
@@ -280,10 +280,18 @@ function renderSteps(host: HTMLElement, o: AiStepsReady, layers: Layers): void {
   save.dataset.aiStepsSave = ''
   save.textContent = t('ui.ai.steps.save')
 
-  const picked = (): AutomationStep[] =>
-    state.filter((s) => s.checked).map((s) => ({ cmd: s.step.cmd, args: { ...s.step.args } }))
+  const picked = (): { steps: AutomationStep[]; overwrites: number[] } => {
+    const steps: AutomationStep[] = []
+    const overwrites: number[] = []
+    for (let i = 0; i < state.length; i++) {
+      if (!state[i]!.checked) continue
+      if (o.rows[i]!.conflict) overwrites.push(steps.length)
+      steps.push({ cmd: state[i]!.step.cmd, args: { ...state[i]!.step.args } })
+    }
+    return { steps, overwrites }
+  }
   const repaint = (): void => {
-    const n = picked().length
+    const n = picked().steps.length
     apply.textContent = t('ui.ai.steps.apply', { n: String(n) })
     apply.disabled = n === 0
     save.disabled = n === 0
@@ -370,16 +378,16 @@ function renderSteps(host: HTMLElement, o: AiStepsReady, layers: Layers): void {
   }
 
   apply.addEventListener('click', () => {
-    const steps = picked()
+    const { steps, overwrites } = picked()
     if (steps.length === 0) return
     layers.closePopover()
-    o.onApply(steps, false)
+    o.onApply(steps, false, overwrites)
   })
   save.addEventListener('click', () => {
-    const steps = picked()
+    const { steps, overwrites } = picked()
     if (steps.length === 0) return
     layers.closePopover()
-    o.onApply(steps, true)
+    o.onApply(steps, true, overwrites)
   })
   footer.append(apply, save)
   if (o.onRetry) {

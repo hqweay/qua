@@ -711,4 +711,5 @@ export const EN4 = {
   'ui.ai.steps.overwriteTip': 'Checked: this will overwrite the current value',
   'ui.ai.steps.currentTip': 'Current: {text}',
   'ui.ai.steps.currentIcon': 'Current icon',
+  'ui.ai.steps.changedSinceReview': 'A value changed while you were reviewing; nothing was written. Run AI tidy again.',
 } as const satisfies Partial<Record<MsgId, string>>

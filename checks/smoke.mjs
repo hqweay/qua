@@ -22378,6 +22378,63 @@ await check('M3h AI 整理：已有值默认保留，勾上才覆盖', async () 
   return '现状→提案；已有值默认保留；勾选才覆盖；一次撤销回原值'
 })
 
+/**
+ * **M3i 审阅期间值变了**：当时空着的格在点头前被写入，执行前必须重新对账；
+ * 没有明确覆盖同意就整批不写，并说清原因。
+ */
+await check('M3i AI 整理：审阅期间值变了，执行前拦住', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  await ctx.addInitScript(() => {
+    window.qua = {
+      platform: 'web',
+      libraryInfo: async () => ({ status: 'ok', id: 'demo', name: 'demo', hasContent: true }),
+      save: async () => ({ ok: true }),
+      aiProbe: async () => ({ ok: true, models: ['alpha-1'] }),
+      aiChat: async (req) => ({
+        ok: true,
+        text: JSON.stringify({ steps: [{ id: JSON.parse(req.user).blocks[0].id, cmd: 'core.block/set-icon', icon: 'flag' }] }),
+      }),
+      aiHasSecret: async () => ({ ok: true, has: true }),
+      aiSetSecret: async () => ({ ok: true }),
+    }
+  })
+  const { page } = await openPage(browser, ctx, base)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+  await page.waitForTimeout(350)
+  await page.locator('[data-ai-add]').click()
+  await page.waitForTimeout(250)
+  await page.locator('[data-ai-field="baseUrl"]').fill('https://api.example.test')
+  await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
+  await page.locator('[data-ai-field="defaultModel"]').blur()
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+
+  const target = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('.blk[data-block-id]')].find((e) => !e.querySelector('.blk-tags .tag-chip'))
+    return el ? el.dataset.blockId : null
+  })
+  assert(target, '前置：要有一块可写块')
+  await page.evaluate((id) => window.__qua.invoke('core.ai/apply-steps', { targetIds: [id] }), target)
+  await page.locator('[data-ai-steps-ready]').waitFor({ timeout: 5000 })
+  const checked = await page.evaluate(() => document.querySelector('[data-ai-steps-row] input[type="checkbox"]')?.checked)
+  assert(checked === true, '当时没值：默认就该勾上')
+
+  // 审阅还没点头：外部写入同一格
+  await page.evaluate((id) => window.__qua.invoke('core.block/set-icon', { blockId: id, icon: 'lucide:rocket' }), target)
+  await page.waitForTimeout(200)
+  await page.locator('[data-ai-steps-apply]').click()
+  await page.waitForTimeout(400)
+  const after = await page.evaluate((id) => ({
+    icon: window.__qua.__editor.store.find(id)?.props?._icon ?? '',
+    toast: [...document.querySelectorAll('.toast')].map((e) => e.textContent ?? '').join(' '),
+  }), target)
+  assert(after.icon === 'lucide:rocket', `审阅期间变值后不许覆盖：${JSON.stringify(after)}`)
+  assert(after.toast.includes('没有写入'), `要说明为什么没写：${JSON.stringify(after)}`)
+  await ctx.close()
+  return '执行前重新对账；审阅期间被改过的格没有明确同意就不写'
+})
+
 /* ---------------------------------------------------------------- 全部页面（role 谓词） */
 
 /**

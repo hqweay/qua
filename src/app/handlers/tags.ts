@@ -111,12 +111,12 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
       app.toast(t('ui.ai.steps.noSelection'), 'info')
       return false
     }
-    app.openAiStepProposals(ids, (steps, saveAsRule) => {
+    app.openAiStepProposals(ids, (steps, saveAsRule, approvedOverwrites) => {
       if (saveAsRule) {
         app.saveAiStepsAsRule(steps, t('ui.ai.steps.ruleName'))
         return
       }
-      app.applyAiSteps(steps)
+      app.applyAiSteps(steps, approvedOverwrites)
     })
     return true
   },

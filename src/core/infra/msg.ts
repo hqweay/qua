@@ -2479,6 +2479,7 @@ export const MSG = {
   'ui.ai.steps.overwriteTip': '勾上了，会覆盖当前值',
   'ui.ai.steps.currentTip': '当前值：{text}',
   'ui.ai.steps.currentIcon': '当前图标',
+  'ui.ai.steps.changedSinceReview': '审阅期间有值被改过，这次没有写入；请重新整理。',
 } as const
 
 /** 回调 id 就是 MSG 的键 —— 写错一个 id 会在 `pnpm typecheck` 阶段就红 */

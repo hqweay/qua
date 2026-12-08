@@ -62,3 +62,20 @@ export function stepCurrentView(step: AutomationStep, deps: AiStepCurrentDeps): 
   }
   return { conflict: false }
 }
+
+/**
+ * 审阅结束后重新对账：哪些格在这段时间里被别人填上/改掉了。
+ * `approvedOverwrites` 是用户在审阅面明确勾选过的那几步，允许覆盖，不算过期。
+ */
+export function newlyConflictedSteps(
+  steps: readonly AutomationStep[],
+  approvedOverwrites: readonly number[],
+  deps: AiStepCurrentDeps,
+): number[] {
+  const approved = new Set(approvedOverwrites)
+  const stale: number[] = []
+  for (let i = 0; i < steps.length; i++) {
+    if (stepCurrentView(steps[i]!, deps).conflict && !approved.has(i)) stale.push(i)
+  }
+  return stale
+}

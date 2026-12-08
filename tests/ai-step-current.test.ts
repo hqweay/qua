@@ -3,7 +3,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { stepCurrentView, type AiStepCurrentDeps } from '../src/core/ai/step-current.ts'
+import { newlyConflictedSteps, stepCurrentView, type AiStepCurrentDeps } from '../src/core/ai/step-current.ts'
 
 const deps = (props: Record<string, unknown>): AiStepCurrentDeps => ({
   blockProps: () => props,
@@ -36,4 +36,20 @@ test('打标签是加元素：露出现状但不要求覆盖', () => {
   const step = { cmd: 'core.tags/add', args: { blockId: 'b', tagId: 't2' } } as const
   const r = stepCurrentView(step, deps({ _tags: ['t1'] }))
   assert.deepEqual(r, { current: { kind: 'text', display: '项目A' }, conflict: false })
+})
+
+test('审阅期间值被改过 ⇒ 没有明确覆盖同意的那一步先拦住', () => {
+  const steps = [
+    { cmd: 'core.props/set-value', args: { blockId: 'b', propId: 'state', value: 'todo' } },
+    { cmd: 'core.block/set-icon', args: { blockId: 'b', icon: 'lucide:flag' } },
+  ] as const
+  const deps = (props: Record<string, unknown>) => ({
+    blockProps: () => props,
+    propDef: (id: string) => (id === 'state' ? { id, kind: 'select' as const } : undefined),
+    choices: () => [{ id: 'done', label: '已完成' }],
+    tagName: (id: string) => id,
+  })
+  assert.deepEqual(newlyConflictedSteps(steps, [], deps({ state: 'done', _icon: 'lucide:rocket' })), [0, 1])
+  assert.deepEqual(newlyConflictedSteps(steps, [0], deps({ state: 'done', _icon: 'lucide:rocket' })), [1])
+  assert.deepEqual(newlyConflictedSteps(steps, [0, 1], deps({ state: 'done', _icon: 'lucide:rocket' })), [])
 })

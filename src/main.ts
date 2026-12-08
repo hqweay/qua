@@ -88,7 +88,7 @@ import { buildIconPrompt, buildIconRetryPrompt, composePromptText, parseIconProp
 import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
 import { openIconProposalsPending, type IconProposalsPending } from './ui/overlay/icon-proposals.ts'
 import { buildApplyStepsPrompt, parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './core/ai/apply-steps.ts'
-import { stepCurrentView } from './core/ai/step-current.ts'
+import { newlyConflictedSteps, stepCurrentView, type AiStepCurrentDeps } from './core/ai/step-current.ts'
 import { openAiStepsPending, type AiStepsPending, type AiStepCandidates, type AiStepRow } from './ui/overlay/ai-steps.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
@@ -3316,6 +3316,22 @@ const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = 
   loadAutomationTargetsBlocks: (ids) => loadAutomationTargetBlocks({ client: libraryClient, workset, store: blocks }, ids),
 })
 
+/** AI 审阅面共用的「现值」读口：审阅与执行前对账必须问同一份判据 */
+const aiStepDeps = (): AiStepCurrentDeps => ({
+  blockProps: (id) => kb.get(id)?.props,
+  propDef: (id) => {
+    const def = kb.propDefs().find((d) => d.id === id)
+    return def ? { id, kind: propKindOf(def) } : undefined
+  },
+  choices: (id) => {
+    const def = kb.propDefs().find((d) => d.id === id)
+    return def ? choicesOf(def).map((c) => ({ id: c.id, label: c.label })) : []
+  },
+  tagName: (id) => {
+    const b = kb.get(id)
+    return b ? displayNameOf(b) : id
+  },
+})
 const app: App = {
   get ed() {
     return ed
@@ -3998,21 +4014,7 @@ const app: App = {
           return
         }
         const rows: AiStepRow[] = proposal.steps.map((step) => {
-          const view = stepCurrentView(step, {
-            blockProps: (id) => kb.get(id)?.props,
-            propDef: (id) => {
-              const def = kb.propDefs().find((d) => d.id === id)
-              return def ? { id, kind: propKindOf(def) } : undefined
-            },
-            choices: (id) => {
-              const def = kb.propDefs().find((d) => d.id === id)
-              return def ? choicesOf(def).map((c) => ({ id: c.id, label: c.label })) : []
-            },
-            tagName: (id) => {
-              const b = kb.get(id)
-              return b ? displayNameOf(b) : id
-            },
-          })
+          const view = stepCurrentView(step, aiStepDeps())
           return {
             step,
             text: app.blockPromptText(String(step.args.blockId ?? '')),
@@ -4038,8 +4040,12 @@ const app: App = {
     }
     ask()
   },
-  applyAiSteps: (steps) => {
+  applyAiSteps: (steps, approvedOverwrites = []) => {
     if (steps.length === 0) return false
+    if (newlyConflictedSteps(steps, approvedOverwrites, aiStepDeps()).length > 0) {
+      app.toast(t('ui.ai.steps.changedSinceReview'), 'warn')
+      return false
+    }
     const runnerKb: AutomationKb = {
       get: (id) => kb.get(id),
       matchesSpec: (spec, block, opts) => kb.matchesSpec(spec, block, opts),
