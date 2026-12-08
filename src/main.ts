@@ -1524,7 +1524,13 @@ const aiConfigBase = (): AiConfigDeps => ({
   toast: (text, kind) => app.toast(text, kind),
   confirm: (o) => layers.confirm(o),
   newId: () => uuidv7Hex(),
-  available: () => LIBRARY_BRIDGE?.aiChat !== undefined,
+  /**
+   * 这一页要不要画：**看探针**，不看对话。
+   *
+   * 配置页要做的事只有「填、测、拉列表」——都走 `aiProbe`。要求 `aiChat` 会把它
+   * 卡成一个更严的门：宿主只要没有对话口，连配置都填不了，而配置本身不含任何调用。
+   */
+  available: () => LIBRARY_BRIDGE?.aiProbe !== undefined,
 })
 
 /** AI 失败码 → 一句能行动的话（设置面与批量命令共用同一份，别各翻一遍） */

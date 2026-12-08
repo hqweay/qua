@@ -169,7 +169,7 @@ export class AiConfigPanel {
     card.className = 'ai-card'
     card.dataset.aiConfig = cfg.id
 
-    const inputs = new Map<AiField, HTMLInputElement>()
+    const inputs = new Map<AiField, HTMLInputElement | HTMLSelectElement>()
     const rows = new Map<AiField, HTMLElement>()
     const issues = document.createElement('p')
     issues.className = 'sync-hint sync-hint--warn'
@@ -189,6 +189,10 @@ export class AiConfigPanel {
         models: current.models,
         defaultModel: inputs.get('defaultModel')!.value.trim(),
       }
+      /**
+       * 校验拿 `this.deps.ai().configs`（现读）：同一张卡上两条配置可能刚被改名，
+       * 用渲染时的快照会把「重名」判在已经不存在的旧名字上。
+       */
       const found = validateAiConfig(patch, this.deps.ai().configs)
       for (const row of rows.values()) row.classList.remove('sync-row--bad')
       if (found.length > 0) {
@@ -201,6 +205,19 @@ export class AiConfigPanel {
       const next = this.deps.ai()
       this.deps.saveAi({ ...next, configs: next.configs.map((c) => (c.id === cfg.id ? patch : c)) })
       return true
+    }
+
+    /**
+     * **校验不过时按钮也要说话**。
+     *
+     * 只把那一行标红是不够的：红边框在四行里很容易被忽略，用户读到的是「点了没反应」。
+     * 按钮类动作（拉取模型／测试）在返回前给一句汇总，行内红框仍然保留（指出是哪一格）。
+     */
+    const persistOrExplain = (): boolean => {
+      if (persist()) return true
+      const text = issues.textContent ?? ''
+      this.deps.toast?.(text !== '' ? text : t('ui.ai.errIncomplete'), 'warn')
+      return false
     }
 
     const field = (
@@ -267,7 +284,59 @@ export class AiConfigPanel {
     })
     keyRow.append(keyLabel, keyInput)
     card.append(keyRow)
-    field('defaultModel', t('ui.ai.defaultModel'), cfg.defaultModel, { placeholder: t('ui.ai.defaultModelPlaceholder') })
+    /**
+     * **默认模型**：有列表就用下拉，没有就手填。
+     *
+     * 两个都要，不是二选一：`/models` 是便利（省得记名字），但有的端点不提供它，
+     * 或者列表里没有你要的那个（自建别名、刚上线的模型）——那时手填是唯一的路。
+     * 所以「拉取模型」的产出不是「一个值」，是**把这一格换成下拉**。
+     */
+    const modelRow = document.createElement('div')
+    modelRow.className = 'sync-row'
+    modelRow.dataset.aiFieldRow = 'defaultModel'
+    const modelLabel = document.createElement('label')
+    modelLabel.className = 'sync-label'
+    modelLabel.textContent = t('ui.ai.defaultModel')
+    const models = this.deps.ai().configs.find((c) => c.id === cfg.id)?.models ?? cfg.models
+    let modelInput: HTMLInputElement | HTMLSelectElement
+    if (models.length > 0) {
+      const sel = pickOne({
+        options: [
+          ...models.map((m) => ({ value: m, label: m })),
+          // 当前值是手填的、不在列表里 ⇒ 留着它（不静默把用户的输入换成第一个）
+          ...(cfg.defaultModel !== '' && !models.includes(cfg.defaultModel)
+            ? [{ value: cfg.defaultModel, label: cfg.defaultModel }]
+            : []),
+        ],
+        value: cfg.defaultModel !== '' ? cfg.defaultModel : (models[0] ?? ''),
+        className: 'ui-field',
+        ariaLabel: t('ui.ai.defaultModel'),
+        onChange: (v) => {
+          const next = this.deps.ai()
+          this.deps.saveAi({
+            ...next,
+            configs: next.configs.map((c) => (c.id === cfg.id ? { ...c, defaultModel: v } : c)),
+          })
+        },
+      })
+      sel.dataset.aiField = 'defaultModel'
+      modelInput = sel
+    } else {
+      const inp = document.createElement('input')
+      inp.className = 'ui-field'
+      inp.type = 'text'
+      inp.value = cfg.defaultModel
+      inp.placeholder = t('ui.ai.defaultModelPlaceholder')
+      inp.dataset.aiField = 'defaultModel'
+      inp.addEventListener('blur', () => {
+        persist()
+      })
+      modelInput = inp
+    }
+    rows.set('defaultModel', modelRow)
+    inputs.set('defaultModel', modelInput)
+    modelRow.append(modelLabel, modelInput)
+    card.append(modelRow)
 
     card.append(issues)
 
@@ -280,7 +349,7 @@ export class AiConfigPanel {
     fetchBtn.dataset.aiFetch = ''
     fetchBtn.textContent = t('ui.ai.fetchModels')
     fetchBtn.addEventListener('click', () => {
-      if (!persist()) return
+      if (!persistOrExplain()) return
       fetchBtn.disabled = true
       fetchBtn.textContent = t('ui.ai.fetching')
       const now = this.deps.ai().configs.find((c) => c.id === cfg.id) ?? cfg
@@ -293,7 +362,12 @@ export class AiConfigPanel {
         }
         const models = r.models ?? []
         if (models.length === 0) {
-          this.deps.toast?.(t('ui.ai.fetchFail', { reason: t('ui.ai.errBadResponse') }), 'warn')
+          /**
+           * **端点不提供 `/models`**（不少本地推理服务如此）。这不是失败：探针已经通了，
+           * 只是没有清单可列。这时该说的是「手填模型名」，而不是报一个「拉不到」让用户
+           * 以为配置错了——那会把一条正常的端点判成坏的。
+           */
+          this.deps.toast?.(t('ui.ai.fetchNoList'), 'info')
           return
         }
         const next = this.deps.ai()
@@ -306,7 +380,8 @@ export class AiConfigPanel {
           ),
         })
         this.deps.toast?.(t('ui.ai.fetchOk', { n: String(models.length) }), 'ok')
-        this.render()
+        // 面板可能在请求期间被切页拆掉：那时不重画（`render` 会往游离树里画）
+        if (!this.disposed) this.render()
       })
     })
 
@@ -316,7 +391,7 @@ export class AiConfigPanel {
     testBtn.dataset.aiTest = ''
     testBtn.textContent = t('ui.ai.test')
     testBtn.addEventListener('click', () => {
-      if (!persist()) return
+      if (!persistOrExplain()) return
       testBtn.disabled = true
       testBtn.textContent = t('ui.ai.testing')
       const now = this.deps.ai().configs.find((c) => c.id === cfg.id) ?? cfg

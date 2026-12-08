@@ -60,12 +60,7 @@ export const EMPTY_AI_PREFS: AiPrefs = { configs: [], scenes: {} }
 /** 一条校验失败（与 S3 配置同形：字段 ＋ 一句话的 id） */
 export interface AiIssue {
   field: AiField | null
-  message:
-    | 'ui.ai.error.required'
-    | 'ui.ai.error.badUrl'
-    | 'ui.ai.error.badId'
-    | 'ui.ai.error.duplicate'
-    | 'ui.ai.error.badModel'
+  message: 'ui.ai.error.required' | 'ui.ai.error.badUrl' | 'ui.ai.error.badId' | 'ui.ai.error.duplicate'
 }
 
 export type AiField = 'id' | 'name' | 'baseUrl' | 'defaultModel'
@@ -102,6 +97,12 @@ export function isAiConfigId(v: unknown): v is string {
  * 只判「填得对不对」（必填、URL 形状、id 形状、重名），不做连通性测试——
  * 那是「测试」按钮的事（要发网络请求），不在打字路径上跑。
  * 密钥不在这里判：它住钥匙串，表单只报「有没有」。
+ *
+ * ⚠️ **默认模型不是必填**。它有两种来源（拉取模型列表里选、或手填），
+ * 而「拉取」这一步本身要先能发请求——把它判成必填就成了自己绊自己：
+ * 新配置的默认模型是空的，于是点「拉取模型」时第一道校验就拦下了，
+ * 请求一次都没发出去，用户看到的是一颗没反应的按钮。
+ * 它「还没配」由 `resolveAiTarget` 返回 `null` 兜住（调用点说「先去配一个模型」）。
  */
 export function validateAiConfig(cfg: Partial<AiConfig>, others: readonly AiConfig[] = []): AiIssue[] {
   const out: AiIssue[] = []
@@ -109,8 +110,6 @@ export function validateAiConfig(cfg: Partial<AiConfig>, others: readonly AiConf
   const baseUrl = normalizeBaseUrl(cfg.baseUrl ?? '')
   if (baseUrl === '') out.push({ field: 'baseUrl', message: 'ui.ai.error.required' })
   else if (!isHttpUrl(baseUrl)) out.push({ field: 'baseUrl', message: 'ui.ai.error.badUrl' })
-  const model = (cfg.defaultModel ?? '').trim()
-  if (model === '') out.push({ field: 'defaultModel', message: 'ui.ai.error.required' })
   /**
    * 重名只判**显示名**（不是端点）：同一台机器连同一个服务商的正式环境与测试环境是常态，
    * 端点相同不构成冲突；而两条配置同名，用户在场景下拉里就分不出选的是哪条。

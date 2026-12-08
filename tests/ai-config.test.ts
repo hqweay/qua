@@ -47,7 +47,6 @@ test('校验：必填逐项报；重名只判显示名，端点相同不算冲�
   const empty = validateAiConfig(emptyAiConfig(ID_A), [])
   const fields = empty.map((i) => i.field)
   assert.ok(fields.includes('baseUrl'))
-  assert.ok(fields.includes('defaultModel'))
 
   const ok = validateAiConfig(cfg(), [cfg()])
   assert.deepEqual(ok, [], '同一条配置自己不算重名')
@@ -58,6 +57,23 @@ test('校验：必填逐项报；重名只判显示名，端点相同不算冲�
   // 端点相同、名字不同 ⇒ 合法（正式环境与测试环境是常态）
   const sameUrl = validateAiConfig(cfg({ id: ID_B, name: 'Test' }), [cfg()])
   assert.deepEqual(sameUrl, [])
+})
+
+/**
+ * **默认模型不是必填**（回归：它曾被判必填，于是「拉取模型」按钮第一道校验就返回，
+ * 请求一次都没发出去，用户看到一颗没反应的按钮）。
+ *
+ * 判据：拉取模型要先能发请求，而新配置的默认模型必然是空的——把「还没有模型」
+ * 判成「填错了」就是自己绊自己。「还没配」由 `resolveAiTarget` 返回 null 兜住。
+ */
+test('校验：默认模型留空不算填错（拉取模型要能先发请求）', () => {
+  const issues = validateAiConfig(
+    { id: ID_A, name: 'New', baseUrl: 'https://api.example.test', models: [], defaultModel: '' },
+    [],
+  )
+  assert.deepEqual(issues, [])
+  // 但它确实还不能用：解析给 null，调用点据此说「先去配一个模型」
+  assert.equal(resolveAiTarget({ configs: [{ id: ID_A, name: '', baseUrl: 'https://a.test', models: [], defaultModel: '' }], scenes: {} }, 'icon'), null)
 })
 
 test('校验：id 形状不对要报（钥匙串条目按它派生，坏 id 会写到错误的条目上）', () => {

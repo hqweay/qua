@@ -21826,6 +21826,66 @@ await check('M3c 设置 AI 页：单独一页；web 无桥只说一句；无配�
   return 'AI 页独立成页；web 无桥时给一句实话；无配置时批量命令给可行动的提示'
 })
 
+/**
+ * **M3d 拉取模型之后要有列表可选**（回归：这一格曾只是纯文本框，且「默认模型必填」
+ * 让「拉取模型」第一道校验就返回——按钮点了没反应，请求一次都没发出去）。
+ *
+ * 用一个**假桥**驱动，不打真网络：`window.qua.aiProbe` 回一份模型表，`aiHasSecret` 回「有」。
+ * 这样验的是「按钮 → 探测 → 落库 → 这一格换成下拉」这条路本身，与哪家服务商无关。
+ */
+await check('M3d AI 配置：拉取模型后默认模型变成下拉（不必先手填）', async () => {
+  /**
+   * **假桥要在页面加载前注入**：`LIBRARY_BRIDGE` 在启动那一刻定值，
+   * 加载后再往 `window.qua` 上补方法，装配层读到的仍是空的那一份
+   * （实测：面板只画了「这个宿主没有 AI 调用能力」）。
+   */
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  await ctx.addInitScript(() => {
+    // 用一个极简的库面：存储仍走 localStorage（web 宿主那条路），只补 AI 三条
+    window.qua = {
+      platform: 'web',
+      libraryInfo: async () => ({ status: 'ok', id: 'demo', name: 'demo', hasContent: true }),
+      save: async () => ({ ok: true }),
+      aiProbe: async () => ({ ok: true, models: ['alpha-1', 'beta-2'] }),
+      aiChat: async () => ({ ok: true, text: '[]' }),
+      aiHasSecret: async () => ({ ok: true, has: true }),
+      aiSetSecret: async () => ({ ok: true }),
+    }
+  })
+  const { page } = await openPage(browser, ctx, base)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+  await page.waitForTimeout(300)
+  // 加一条配置（默认模型留空——这正是曾经的死点）
+  await page.locator('[data-ai-add]').click()
+  await page.waitForTimeout(250)
+  await page.locator('[data-ai-field="baseUrl"]').fill('https://api.example.test')
+  await page.locator('[data-ai-field="baseUrl"]').blur()
+  await page.waitForTimeout(250)
+
+  const before = await page.evaluate(() => ({
+    tag: document.querySelector('[data-ai-field="defaultModel"]')?.tagName ?? '',
+    btn: document.querySelector('[data-ai-fetch]')?.textContent ?? '',
+  }))
+  assert(before.tag === 'INPUT', `拉取之前默认模型是手填框：${JSON.stringify(before)}`)
+
+  await page.locator('[data-ai-fetch]').click()
+  await page.waitForTimeout(600)
+  const after = await page.evaluate(() => {
+    const el = document.querySelector('[data-ai-field="defaultModel"]')
+    return {
+      tag: el?.tagName ?? '',
+      options: el ? [...el.querySelectorAll('option')].map((o) => o.value) : [],
+      value: el?.value ?? '',
+    }
+  })
+  assert(after.tag === 'SELECT', `拉取之后要变成下拉（不是只弹一句 toast）：${JSON.stringify(after)}`)
+  assert(after.options.includes('alpha-1') && after.options.includes('beta-2'), `下拉里要有拉到的模型：${JSON.stringify(after)}`)
+  assert(after.value === 'alpha-1', `默认模型要落到第一个：${JSON.stringify(after)}`)
+
+  await ctx.close()
+  return '拉取模型 → 默认模型换成下拉；默认模型留空不拦拉取'
+})
+
 /* ---------------------------------------------------------------- 全部页面（role 谓词） */
 
 /**
