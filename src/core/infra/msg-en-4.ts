@@ -220,7 +220,7 @@ export const EN4 = {
   'ui.search.titleScan': 'Search · Web version scans text',
   'ui.search.placeholderBlock': 'Search content; ↑↓ to select, ↵ to open',
   'ui.search.needQuery': 'Type a keyword to start searching',
-  'ui.palette.placeholder': 'Type a command name, title, or alias...',
+  'ui.palette.placeholder': 'Search commands…',
   'ui.palette.empty': 'No matching commands',
   'ui.slash.empty': 'No matching slash commands',
   'ui.retrieval.tagTitle': 'Tags and instances · Keep typing to filter',

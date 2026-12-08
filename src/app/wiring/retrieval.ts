@@ -718,7 +718,9 @@ function showMenu(req: MenuRequest): void {
     layers.openMenu({
       rows: buildRows(''),
       anchor: null,
-      title: req.title ?? t('menu.title.palettePlain'),
+      // 抬头不画（req.title 也不透传）：面板的头是输入框，解释性文本没有界面之外的信息增量
+      // 独立面板：带微缩进场（菜单是即时出现——见 `.layer-panel` 的口径）
+      panel: true,
       searchable: true,
       focusSearch: true,
       placeholder: t('ui.palette.placeholder'),

@@ -15,7 +15,8 @@ body {
   background: var(--ui-surface);
   color: var(--ui-text);
   font: var(--ui-fs-md) / var(--ui-lh-normal) var(--ui-font-body);
-  -webkit-font-smoothing: antialiased;
+  /* 不写 `-webkit-font-smoothing: antialiased`：它把字画得比平台原生细一档，是「网页味」
+     的单一最大来源；retina 上 Chromium 默认（subpixel-antialiased）更接近原生应用的墨量。 */
   overflow: hidden;
 }
 ::selection {

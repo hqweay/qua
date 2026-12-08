@@ -115,6 +115,29 @@ export interface PickMods {
 
 const NO_MODS: PickMods = { altKey: false, metaKey: false, ctrlKey: false, shiftKey: false }
 
+/**
+ * 命令面板的**类别 → 图标**闭集：图标是**类别**的脸，不是逐命令挑——
+ * 13 个 category 一张纯数据表（与 group-titles 同格：纯数据、可被测试 import）。
+ * 查不到的类别不给图标（渲染层回落成占位），新类别进表才算配齐。
+ */
+export const CATEGORY_ICONS: Record<string, string> = {
+  [t('menu.cat.page')]: 'lucide:file',
+  [t('menu.cat.journal')]: 'lucide:calendar',
+  [t('menu.cat.editor')]: 'lucide:list',
+  [t('menu.cat.inline')]: 'lucide:link',
+  [t('menu.cat.format')]: 'lucide:type',
+  [t('menu.cat.props')]: 'lucide:sliders-horizontal',
+  [t('menu.cat.view')]: 'lucide:layout-grid',
+  [t('menu.cat.layer')]: 'lucide:panel-top',
+  [t('menu.cat.history')]: 'lucide:clock',
+  [t('menu.cat.automation')]: 'lucide:zap',
+  [t('menu.cat.mount')]: 'lucide:puzzle',
+  [t('menu.cat.diag')]: 'lucide:stethoscope',
+  [t('menu.cat.dev')]: 'lucide:flask-conical',
+  [t('menu.cat.widget')]: 'lucide:square-kanban',
+  [t('menu.cat.export')]: 'lucide:download',
+}
+
 /** 绑定 → 行（菜单/斜杠/工具栏/面板都用它；标题来自**命令表**，绑定只负责挂载点） */
 export function rowsFromBindings(
   bs: Binding[],
@@ -165,6 +188,11 @@ export interface MenuOpts {
    * 一打开就看到默认结果，直接打字就改写它。不给＝空输入框，其余入口不变。
    */
   initialQuery?: string
+  /**
+   * 这一面是**独立面板**（命令面板）：带微缩进场。锚定菜单（块菜单/斜杠/选择器）不给——
+   * 原生菜单的手感是即时出现，「弹得快」本身就是原生感的一半。
+   */
+  panel?: boolean
   /**
    * 选中一行。`mods` 是**按下时的修饰键**：同一个对象在不同按键下可以落到不同结果
    * （`#名` 按 `Enter` 插进正文、按 `⌥Enter` 归到本块），所以这枚参数必须在选中那一刻取。
@@ -337,7 +365,12 @@ export class Layers {
   private menuGeneration = 0
   open = false
 
-  constructor(private isMac: () => boolean) {
+  // 不用参数属性（`constructor(private isMac)`）：node --test 的 strip-only 模式不认，
+  // 这条 import 链现在被 node 测试引用（command-surface 的图标闭集断言）；同款先例见 `when.ts`。
+  private isMac: () => boolean
+
+  constructor(isMac: () => boolean) {
+    this.isMac = isMac
     document.addEventListener(
       'keydown',
       (e) => {
@@ -503,6 +536,7 @@ export class Layers {
       initialQuery: o.initialQuery,
       animate: !replacing,
       placeholder: o.placeholder,
+      panel: o.panel === true,
     })
     this.levels = [root]
     this.open = true
@@ -572,9 +606,12 @@ export class Layers {
     initialQuery?: string
     animate?: boolean
     placeholder?: string
+    /** 独立面板（命令面板）：带微缩进场，与锚定菜单的「即时出现」分家（见 CSS `.layer-panel`） */
+    panel?: boolean
   }): MenuLevel {
     const box = document.createElement('div')
     box.className = o.sub ? 'layer layer-sub' : 'layer'
+    if (o.panel) box.classList.add('layer-panel')
     if (o.form) box.classList.add('layer-form')
     if (o.overHost) box.classList.add('layer-over-host')
     box.setAttribute('role', 'dialog')
@@ -736,7 +773,9 @@ export class Layers {
       }
       const hint = document.createElement('span')
       hint.className = 'layer-hint ui-ellipsis'
-      hint.textContent = r.hint ?? (r.keyHint ? '' : (r.command ?? ''))
+      // 右列不放命令名：机器名是给搜索召回的（title+name+keywords 进过滤），不是给眼睛的。
+      // 「没有 hint」就留空——回落成 `r.command` 会让整列挂同一串 `core.*`（上一轮否掉的噪声）。
+      hint.textContent = r.hint ?? ''
       item.append(ico, label, hint)
       if (r.keyHint) {
         const key = document.createElement('span')
@@ -1762,9 +1801,9 @@ export function paletteRows(
   const row = (d: CommandDecl, id: string): Row => ({
     id,
     label: d.title,
-    // hint 放**命令名**：命令面板列的是命令表本身，键位只是右边的一个提示
-    hint: d.name,
-    icon: '›',
+    // 右列只放**键位**：命令名 hint 每行挂一串 `core.*` 是噪声，搜得到靠召回（title+name+keywords
+    // 都进过滤），不靠每行展示机器名。键位是这行「还有更快的路」的信号，才值得占右列。
+    icon: CATEGORY_ICONS[d.category],
     group: `palette/${d.category}`,
     command: d.name,
     keyHint: keyHints.get(d.name),
@@ -1784,7 +1823,9 @@ export function paletteRows(
     q === '' ? !r.searchOnly : r.label.toLowerCase().includes(q),
   )
   const rest = [...visibleDecls
-    .filter((d) => q === '' || `${d.title} ${d.name}`.toLowerCase().includes(q))
+    // 召回面：标题＋命令名＋搜索别名（keywords 一直在册却只在斜杠菜单里用——
+    // 「加粗/bold」搜不到是同一条召回的两个面，这里收掉这个不对称）
+    .filter((d) => q === '' || `${d.title} ${d.name} ${(d.keywords ?? []).join(' ')}`.toLowerCase().includes(q))
     .map((d) => row(d, d.name)), ...extra]
     .sort(
       (a, b) =>

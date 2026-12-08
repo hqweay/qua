@@ -169,7 +169,9 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
 
   /* ---- 浮层 ---- */
   'core.command-palette/show': (_a, app) => {
-    app.showMenu({ kind: 'palette', anchor: null, title: t('menu.title.palette') })
+    // 抬头不画：面板的头是输入框（`layer-input`），「命令面板 · 一切命令可搜…」这类
+    // 解释性文本在界面之外没有信息增量——搜索能到哪些命令，按下去才知道。
+    app.showMenu({ kind: 'palette', anchor: null })
     return true
   },
   'core.menu/block': (a, app) => {

@@ -1430,6 +1430,7 @@ export const MSG = {
   'menu.group.language': '语言',
   'menu.group.identity': '身份与露面',
   'menu.group.belongs': '归属',
+  'menu.group.appearance': '这一次露面',
   'menu.group.inline': '行内',
   'menu.group.viewNav': '视图与导航',
   'menu.group.delete': '删除',
@@ -1437,6 +1438,8 @@ export const MSG = {
   'menu.group.value': '值',
   'menu.group.copy': '复制',
   'menu.group.insert': '插入',
+  'menu.group.newBlock': '新建块',
+  'menu.group.position': '位置',
   'menu.group.mark': '格式',
   'menu.group.inlineAtom': '行内原子',
   'menu.group.block': '块',
@@ -1601,8 +1604,6 @@ export const MSG = {
   'menu.kw.mermaid': '图表 流程图',
 
   /* ---------------------------------------------------------------- 浮层标题 */
-  'menu.title.palette': '命令面板 · 一切命令可搜、可无绑定执行',
-  'menu.title.palettePlain': '命令面板',
   'menu.title.block': '块菜单',
   'menu.title.code': '代码块',
   'menu.title.copy': '复制',
@@ -1935,7 +1936,7 @@ export const MSG = {
   'ui.search.titleScan': '搜索 · 网页版按文本扫描',
   'ui.search.placeholderBlock': '搜索正文；↑↓ 选择，↵ 打开',
   'ui.search.needQuery': '输入关键词开始搜索',
-  'ui.palette.placeholder': '输入命令名、中文标题或别名…',
+  'ui.palette.placeholder': '搜索命令…',
   'ui.palette.empty': '没有匹配的命令',
   'ui.slash.empty': '没有匹配的斜杠命令',
   /* ------------------------------------------------------------ 检索浮层 */

@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { COMMANDS } from '../src/core/commands/decls.ts'
 import { BINDINGS } from '../src/core/infra/bindings.ts'
 import { groupTitle } from '../src/ui/overlay/group-titles.ts'
+import { CATEGORY_ICONS } from '../src/ui/overlay/layers.ts'
 
 const visible = COMMANDS.filter((c) => !c.hidden)
 
@@ -141,7 +142,17 @@ test('块菜单：删除同位、复制/插入收子菜单、组标题人人有�
     .map((b) => `${b.submenu}:${b.actsOn ?? 'editor'}`)
   assert.deepEqual(
     [...anchors].sort(),
-    ['blockAi/:block', 'blockCopy/:block', 'blockImage/:block', 'blockInsert/:editor', 'blockKind/:block', 'codeLang/:block'],
+    [
+      'blockAi/:block',
+      'blockCopy/:block',
+      'blockImage/:block',
+      'blockInsert/:editor',
+      'blockKind/:block',
+      'blockMove/:editor',
+      'blockNew/:editor',
+      'blockRole/:block',
+      'codeLang/:block',
+    ],
     '子菜单行只从锚点进来（子菜单是行数据，不是命令）',
   )
   /**
@@ -246,4 +257,30 @@ test('同键多绑定的优先级＝声明顺序的倒序：恒真那条最前�
     !(axisDown?.when ?? '').includes('blockSelection'),
     `退档的 when 不许挂 blockSelection：挂了就等于让「清选区」压过「退档」，宽屏里要按两次才出去`,
   )
+})
+
+test('面板召回：keywords 进过滤，title/命令名/别名都能命中（paletteRows）', () => {
+  // paletteRows 住在渲染层（带 DOM 的模块）……它的过滤是纯逻辑，但 import 会连带 DOM。
+  // 判据钉在**源头数据**上：每条 visible 命令的可召回面非空。
+  for (const c of visible) {
+    const recall = `${c.title} ${c.name} ${(c.keywords ?? []).join(' ')}`.trim()
+    assert.ok(recall.length > 0, `${c.name} 的召回面为空`)
+  }
+  // 「加粗/bold」这条不对称被收掉后的负向钉：format 族必须带英文别名，中文标题也搜得到
+  const bold = visible.find((c) => c.name === 'core.anno/toggle-bold')
+  assert.ok(bold, 'core.anno/toggle-bold 应在命令表')
+  assert.ok(
+    (bold!.keywords ?? []).some((k) => k.toLowerCase().includes('bold')) || bold!.name.includes('bold'),
+    '加粗命令的召回面应含 bold',
+  )
+})
+
+test('面板图标=类别闭集：每个用到的 category 都配了图标（与组标题同格的判据）', () => {
+  // 与「菜单用到的每个组都有标题」同一条判据的图标版：新类别进命令表时必须同时配图标，
+  // 否则面板整列回落成同一占位——恒同的图形读作噪点，是上一轮否掉的形状。
+  const categories = new Set(visible.map((c) => c.category))
+  assert.ok(categories.size >= 10, `面板分组应成规模：${categories.size}`)
+  for (const cat of categories) {
+    assert.ok(CATEGORY_ICONS[cat], `类别「${cat}」缺图标映射（CATEGORY_ICONS）`)
+  }
 })

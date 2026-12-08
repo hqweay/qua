@@ -1,14 +1,21 @@
 /* ============================================================ 浮层 */
 
 /*
-  浮层的**进场**。菜单/信息浮层只淡入（`overlay-in` 是纯 opacity，不搬几何——
-  它们锚在某个位置上，动位置只会读成「飘」）；抽屉从边缘滑入。
-  退场不是这里的对称物：入场是「新元素带上 animation」自己会跑，
+  浮层的**进场**。原生菜单是**即时出现**的（0ms）——「弹得快」本身就是原生感的一半；
+  只有独立面板（命令面板这类不属于任何一处的浮层）保留一段微缩进场（`panel-in`，
+  从原点 scale .98 ＋ 淡入，锚在视口上部，几何不搬家所以不读作「飘」）。
+  抽屉从边缘滑入。退场不是这里的对称物：入场是「新元素带上 animation」自己会跑，
   退场时元素马上要被摘掉，得由 `ui/overlay-dismiss.ts` 等它走完再摘。
 */
 @keyframes overlay-in {
   from {
     opacity: 0;
+  }
+}
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98) translateY(-3px);
   }
 }
 @keyframes drawer-in {
@@ -53,7 +60,16 @@
   border-radius: var(--ui-radius-float);
   box-shadow: var(--ui-shadow-float);
   overflow: hidden;
-  animation: overlay-in var(--ui-dur-2) var(--ui-ease-out);
+  /* 菜单默认**不进场**（即时出现）；独立面板由 `.layer-panel` 带微缩进场（见下） */
+}
+/*
+  **独立面板**（命令面板）：不属于任何一处的整窗级浮层，保留一段微缩进场——
+  140ms（`--ui-dur-1` 档），transform-origin 在顶部（placeNear 无锚点时落在视口上部）。
+  菜单（锚定、上下文）不用它：原生菜单的手感是「指哪来哪、立刻在」。
+*/
+.layer.layer-panel {
+  animation: panel-in var(--ui-dur-1) var(--ui-ease-out);
+  transform-origin: 50% 0;
 }
 /*
   **宿主面上的派生面**（搜索浮层里右键块、`#` 补全、属性抽屉…）：宿主面自己是一层
@@ -75,8 +91,10 @@
 .layer-input {
   width: 100%;
   border: 0;
-  border-bottom: 1px solid var(--ui-border);
-  padding: var(--ui-gap-4);
+  border-bottom: 1px solid var(--ui-border-subtle);
+  /* 输入行是面板的**头**：字号上到 md（它是这一面上唯一的提问处），padding 给足呼吸 */
+  font-size: var(--ui-fs-md);
+  padding: var(--ui-gap-5) var(--ui-gap-4) var(--ui-gap-3);
   background: transparent;
   outline: none;
 }
@@ -89,7 +107,13 @@
   overflow: auto;
   /* 菜单体嵌在页面滚动之上：滚到边界不把滚动传给外层 */
   overscroll-behavior: contain;
-  padding: var(--ui-gap-2);
+  padding: var(--ui-gap-2) var(--ui-gap-3) var(--ui-gap-3);
+  /* 浮层里滚动是**键盘/滚轮动作**不是视觉定位：条不画（`*` 的 thin 覆盖到这里也藏掉）。
+     键盘可达性由 ↑↓＋scrollActiveIntoView 承担，可见的滚动条是多余的 chrome。 */
+  scrollbar-width: none;
+}
+.layer-list::-webkit-scrollbar {
+  display: none;
 }
 /* 键盘焦点可以落在列表本身（无搜索框的子面板）：列表不是控件，不画焦点框 */
 .layer-list:focus {
@@ -124,18 +148,21 @@
   clip-path: polygon(0 0, 0 100%, 100% var(--layer-sub-apex, 18px));
 }
 .layer-group {
-  padding: var(--ui-gap-3) var(--ui-gap-3) var(--ui-gap-1);
-  color: var(--ui-text-tertiary);
+  /* 中文不加字距（原生应用不给 CJK 加 tracking，加了读散）；比正文小一档、退半档灰即可 */
+  padding: var(--ui-gap-4) var(--ui-gap-3) var(--ui-gap-1);
+  color: var(--ui-text-secondary);
   font-size: var(--ui-fs-xs);
-  letter-spacing: 0.06em;
 }
 .layer-item {
   display: flex;
   align-items: center;
-  gap: var(--ui-gap-3);
+  gap: var(--ui-gap-4);
   width: 100%;
-  padding: var(--ui-gap-3) var(--ui-gap-3);
-  border-radius: var(--ui-radius-sm);
+  height: 30px;
+  padding: 0 var(--ui-gap-3);
+  margin-inline: var(--ui-gap-1);
+  /* 行自身圆角比浮层壳小一档：高亮块贴着壳里缘转角，不与壳的圆角打架 */
+  border-radius: var(--ui-radius-md);
   text-align: left;
   color: var(--ui-text);
 }
@@ -147,11 +174,11 @@
   cursor: default;
 }
 .layer-ico {
-  width: var(--ui-icon-lg);
+  width: var(--ui-icon-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--value-c, var(--ui-text-tertiary));
+  color: var(--value-c, var(--ui-text-secondary));
   font-family: var(--ui-font-mono);
   font-size: var(--ui-fs-sm);
 }
@@ -230,25 +257,28 @@
   gap: var(--ui-gap-2);
   padding-top: var(--ui-gap-2);
 }
+/* 表单按钮**填充化**：透明底＋1px 边框是 web 表单件的样子，原生弹窗的次级件是
+   sunken 底 ＋ 无边框、主件是 accent 实底。宿主只收浮层表单内（编辑器里的按钮不动）。 */
 .layer-form-actions button {
   padding: var(--ui-gap-2) var(--ui-gap-4);
-  border-radius: var(--ui-radius-sm);
-  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  border: 0;
+  box-shadow: 0 0 0 0.5px var(--ui-border-subtle);
   color: var(--ui-text);
-  background: transparent;
+  background: var(--ui-surface-sunken);
   cursor: pointer;
 }
 .layer-form-actions button:hover {
-  background: var(--ui-bg-hover);
+  background: var(--ui-border-subtle);
 }
 .layer-form-actions .layer-form-primary {
-  border-color: var(--ui-accent);
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent);
+  box-shadow: none;
+  background: var(--ui-accent);
+  color: var(--ui-surface-raised);
 }
 .layer-form-actions .layer-form-primary:hover {
-  background: var(--ui-accent-soft);
-  filter: brightness(1.05);
+  background: var(--ui-accent);
+  filter: brightness(1.06);
 }
 .layer-form-actions .layer-form-primary:disabled {
   opacity: var(--ui-faint);
