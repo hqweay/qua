@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AI_APPLY_MAX_STEPS, buildApplyStepsPrompt, parseApplySteps, type AiApplyCandidates } from '../src/core/ai/apply-steps.ts'
+import { AI_APPLY_MAX_STEPS, buildApplyStepsPrompt, parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from '../src/core/ai/apply-steps.ts'
 
 const candidates: AiApplyCandidates = {
   tags: [{ id: 'tag-a', name: '项目A' }],
@@ -80,4 +80,17 @@ test('成本闸：steps 最多 40 条', () => {
   const many = Array.from({ length: 60 }, () => ({ id: 'b1', cmd: 'core.tags/add', tagId: 'tag-a' }))
   const r = parseApplySteps(JSON.stringify({ steps: many }), ids, candidates)
   assert.equal(r.steps.length, AI_APPLY_MAX_STEPS)
+})
+
+test('存成规则：字面量目标换成运行时目标，参数原样留着', () => {
+  const steps = [
+    { cmd: 'core.tags/add', args: { blockId: 'b1', tagId: 'tag-a' } },
+    { cmd: 'core.props/set-value', args: { blockId: 'b2', propId: 'def-score', value: 7 } },
+  ] as const
+  const reused = stepsAsReusableRule(steps)
+  assert.deepEqual(reused, [
+    { cmd: 'core.tags/add', args: { blockId: { ref: 'target' }, tagId: 'tag-a' } },
+    { cmd: 'core.props/set-value', args: { blockId: { ref: 'target' }, propId: 'def-score', value: 7 } },
+  ])
+  assert.deepEqual(steps[0].args.blockId, 'b1', '不改动原提案：执行仍按字面量目标走')
 })

@@ -159,8 +159,9 @@ export interface AutomationKb
 
 /** 步骤里显式指到别的块时，那一块必须活着（缺省目标在 guards 里已查过） */
 function stepTarget(kb: AutomationKb, targetId: string, raw: unknown): string {
-  if (raw === undefined || raw === null) return targetId
-  const id = String(raw)
+  const resolved = resolveArg(raw, { targetId, nowMs: 0 })
+  if (resolved === undefined || resolved === null) return targetId
+  const id = String(resolved)
   if (id === '' || id === targetId) return targetId
   if (!kb.get(id)) throw new Error(`automation step: no such block "${id}"`)
   return id
@@ -174,7 +175,8 @@ function stepTarget(kb: AutomationKb, targetId: string, raw: unknown): string {
  * remove-tag 的标签**不走它**——清理旧引用是合法路径（按 id 直接摘）。
  */
 function presentStepTarget(kb: AutomationKb, targetId: string, raw: unknown, what = 'block'): string {
-  const rawId = raw === undefined || raw === null ? targetId : String(raw)
+  const resolved = resolveArg(raw, { targetId, nowMs: 0 })
+  const rawId = resolved === undefined || resolved === null ? targetId : String(resolved)
   const id = rawId === '' || rawId === targetId ? targetId : rawId
   const b = kb.get(id)
   if (!b) throw new Error(`automation step: no such ${what} "${id}"`)

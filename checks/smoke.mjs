@@ -22212,6 +22212,77 @@ await check('M3f AI 整理：产出步骤 → 人审 → 一次执行 → 一次
   return 'AI 步骤审阅面可改参数；执行一次写入；一次撤销全回'
 })
 
+/**
+ * **M3g 存成规则**：一次性提案存成规则后，目标必须跟着运行时选中的块走。
+ * 钉的是「规则不重放那一夜」：旧块不再被写，新块才被写。
+ */
+await check('M3g AI 整理：存成规则后按运行时目标执行', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  await ctx.addInitScript(() => {
+    window.qua = {
+      platform: 'web',
+      libraryInfo: async () => ({ status: 'ok', id: 'demo', name: 'demo', hasContent: true }),
+      save: async () => ({ ok: true }),
+      aiProbe: async () => ({ ok: true, models: ['alpha-1'] }),
+      aiChat: async (req) => {
+        const q = JSON.parse(req.user)
+        const tag = q.tags[0]
+        window.__aiStepsAsked = { blockId: q.blocks[0].id, tagId: tag.id }
+        return { ok: true, text: JSON.stringify({ steps: [{ id: q.blocks[0].id, cmd: 'core.tags/add', tagId: tag.id }] }) }
+      },
+      aiHasSecret: async () => ({ ok: true, has: true }),
+      aiSetSecret: async () => ({ ok: true }),
+    }
+  })
+  const { page } = await openPage(browser, ctx, base)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+  await page.waitForTimeout(350)
+  await page.locator('[data-ai-add]').click()
+  await page.waitForTimeout(250)
+  await page.locator('[data-ai-field="baseUrl"]').fill('https://api.example.test')
+  await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
+  await page.locator('[data-ai-field="defaultModel"]').blur()
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+
+  const pair = await page.evaluate(() => {
+    const els = [...document.querySelectorAll('.blk[data-block-id]')].filter(
+      (e) => (e.textContent ?? '').trim() !== '' && e.querySelectorAll('.blk-tags .tag-chip').length === 0,
+    )
+    return els.slice(0, 2).map((e) => e.dataset.blockId)
+  })
+  assert(pair.length === 2, `前置：要两块都没有标签 chip：${JSON.stringify(pair)}`)
+  await page.evaluate((id) => window.__qua.invoke('core.ai/apply-steps', { targetIds: [id] }), pair[0])
+  await page.locator('[data-ai-steps-ready]').waitFor({ timeout: 5000 })
+  await page.locator('[data-ai-steps-save]').click()
+  await page.waitForTimeout(400)
+  const asked = await page.evaluate(() => window.__aiStepsAsked ?? null)
+  const rule = await page.evaluate((tagId) => {
+    const b = window.__qua.__editor.store.blocks.find((x) => {
+      const def = x.props?._automation
+      return def?.enabled === true && def?.branches?.some((br) => br.steps?.some((s) => s.cmd === 'core.tags/add' && s.args?.tagId === tagId && s.args?.blockId?.ref === 'target'))
+    })
+    return b ? { id: b.id } : null
+  }, asked.tagId)
+  assert(rule, '存成规则：步骤里的目标必须是运行时引用，不是旧块 id')
+  await page.evaluate(({ automationId, blockId }) => window.__qua.invoke('core.automation/run', { automationId, blockId }), {
+    automationId: rule.id,
+    blockId: pair[1],
+  })
+  await page.waitForTimeout(400)
+  const chips = await page.evaluate(
+    ({ first, second, tagId }) =>
+      [first, second].map(
+        (id) => document.querySelectorAll(`.blk[data-block-id="${id}"] .blk-tags .tag-chip[data-tag-id="${tagId}"]`).length,
+      ),
+    { first: pair[0], second: pair[1], tagId: asked.tagId },
+  )
+  assert(JSON.stringify(chips) === '[0,1]', `规则只写运行时目标，不写提案当时的块：${JSON.stringify(chips)}`)
+  await ctx.close()
+  return '存成规则后目标跟随运行时选中块；旧块不再被写'
+})
+
 /* ---------------------------------------------------------------- 全部页面（role 谓词） */
 
 /**

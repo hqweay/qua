@@ -150,3 +150,21 @@ export function parseApplySteps(
   }
   return { steps, drafts, skipped }
 }
+
+/**
+ * 一次性提案 → 可复用规则：把步骤里的字面量 `blockId` 换成运行时目标。
+ *
+ * 不换的话，存下来的规则每次都写回当时那几块——用户选中新块跑它，看到的却是旧块被改，
+ * 而且不报错。规则回答的是「对当前目标做什么」，不是「重放那一夜的整理」。
+ */
+export function stepsAsReusableRule(steps: readonly AutomationStep[]): AutomationStep[] {
+  return steps.map((s) => ({
+    cmd: s.cmd,
+    args: Object.fromEntries(
+      Object.entries(s.args).map(([key, value]) => [
+        key,
+        key === 'blockId' && typeof value === 'string' && value !== '' ? { ref: 'target' } : value,
+      ]),
+    ) as AutomationStep['args'],
+  }))
+}

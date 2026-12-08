@@ -87,7 +87,7 @@ import { resolveAiTarget } from './core/ai/config.ts'
 import { buildIconPrompt, buildIconRetryPrompt, composePromptText, parseIconProposals } from './core/ai/icon-proposals.ts'
 import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
 import { openIconProposalsPending, type IconProposalsPending } from './ui/overlay/icon-proposals.ts'
-import { buildApplyStepsPrompt, parseApplySteps, type AiApplyCandidates } from './core/ai/apply-steps.ts'
+import { buildApplyStepsPrompt, parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './core/ai/apply-steps.ts'
 import { openAiStepsPending, type AiStepsPending, type AiStepCandidates, type AiStepRow } from './ui/overlay/ai-steps.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
@@ -4043,7 +4043,8 @@ const app: App = {
   },
   saveAiStepsAsRule: (steps, name) => {
     if (steps.length === 0) return null
-    const def: AutomationDef = { enabled: true, triggers: ['manual'], branches: [{ steps: steps.map((s) => ({ cmd: s.cmd, args: { ...s.args } })) }] }
+    const reusable = stepsAsReusableRule(steps)
+    const def: AutomationDef = { enabled: true, triggers: ['manual'], branches: [{ steps: reusable }] }
     const block = mkAutomationBlock({ name: name.trim() === '' ? t('ui.ai.steps.ruleName') : name.trim(), def })
     runTx((tx) => tx.insert(block, null, kb.roots().length))
     app.toast(t('ui.ai.steps.saved', { name: automationName(block) }), 'ok')
