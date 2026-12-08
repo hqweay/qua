@@ -21721,7 +21721,7 @@ await check('M3 设置面：⌘, 开且去重；捕获键位立即生效且重�
  * `core.sync/open` 直达同步页；关于页在 web 上只讲身份与来源，不画更新入口。
  * 面已经开着时再叫一次，仍落同一张设置 tab，页名跟着换。
  */
-await check('M3b 设置四页：同步独立页；连接器页退役；core.sync/open 直达；关于页 web 降级', async () => {
+await check('M3b 设置页：同步独立页；连接器页退役；core.sync/open 直达；关于页 web 降级', async () => {
   const { ctx, page } = await freshPage(browser, base)
 
   await page.evaluate(() => window.__qua.invoke('core.sync/open'))
@@ -21775,6 +21775,55 @@ await check('M3b 设置四页：同步独立页；连接器页退役；core.sync
 
   await ctx.close()
   return 'core.sync/open 落同步页；连接器页已退役；已开着时切页不新开 tab'
+})
+
+/**
+ * **设置 · AI 页**：它是**设备级**资源，单独一页（不塞进同步页——那是库级）。
+ * web 宿主没有模型桥 ⇒ 说一句实话，不画一屏点不动的控件。
+ */
+await check('M3c 设置 AI 页：单独一页；web 无桥只说一句；无配置时命令给可行动提示', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+  await page.waitForTimeout(300)
+  const opened = await page.evaluate(() => ({
+    face: document.querySelector('#center-surface')?.dataset.face ?? '',
+    tab: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
+    hasTab: document.querySelector('[data-settings-tab="ai"]') !== null,
+    body: document.querySelector('[data-settings="ai"]')?.textContent ?? '',
+    syncGone: document.querySelector('[data-settings="sync"]') === null,
+  }))
+  assert(opened.face === 'settings', `AI 页要落在设置面里：${JSON.stringify(opened)}`)
+  assert(opened.hasTab, '设置面要有 AI 页签')
+  assert(opened.tab === 'ai', `settings/open 要落 AI 页：${JSON.stringify(opened)}`)
+  assert(opened.syncGone, '切到 AI 页后同步页的身体不该留着')
+  // web 没有模型桥：一句实话，不画半屏点不动的控件
+  assert(!opened.body.includes('添加配置'), `web 上不该画「添加配置」：${JSON.stringify(opened.body.slice(0, 80))}`)
+  assert(opened.body.trim() !== '', 'web 上要给一句话，不是空白页')
+
+  /**
+   * **批量配图标在没有配置时的表现**：选中几块 → 跑命令 ⇒ 一句「先去设置加一条」。
+   *
+   * 这条钉的是「失败要可见」：没有配置时不能静默什么都不发生（用户会以为命令没生效）。
+   * 有配置时那条路要发真网络请求，归真机手测。
+   */
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(250)
+  const ids = await page.evaluate(() =>
+    window.__qua
+      .blocks()
+      .filter((b) => typeof b.text === 'string' && b.text.trim() !== '' && !(b.roles ?? []).includes('journal'))
+      .slice(0, 2)
+      .map((b) => b.id),
+  )
+  assert(ids.length >= 2, `前置：种子里要有可选的块：${JSON.stringify(ids)}`)
+  await page.evaluate((list) => window.__qua.invoke('core.ai/set-icons', { targetIds: list }), ids)
+  await page.waitForTimeout(600)
+  const toast = await page.evaluate(() => document.querySelector('.toast')?.textContent ?? '')
+  assert(toast.includes('模型配置'), `没有配置时要给一句能行动的话：${JSON.stringify(toast)}`)
+
+  await ctx.close()
+  return 'AI 页独立成页；web 无桥时给一句实话；无配置时批量命令给可行动的提示'
 })
 
 /* ---------------------------------------------------------------- 全部页面（role 谓词） */

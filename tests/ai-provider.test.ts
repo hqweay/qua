@@ -1,0 +1,119 @@
+/**
+ * AI 的请求形状与输出解析（纯判据，零 I/O）。
+ *
+ * 钉三件事：
+ *   ① 端点路径只补不猜（`/v1` 由用户填的 baseUrl 决定）；
+ *   ② 模型的图标输出要过**白名单**（写 tool 收 id 不收自由文本的同一条纪律）；
+ *   ③ 整批输出按 `id` 对回，不按位置——一次错位会把所有图标配到别的块上。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { buildChatBody, chatCompletionsUrl, modelsUrl, readChatText, readModelIds } from '../src/core/ai/provider.ts'
+import { iconFromModelText, isSingleGrapheme, parseIconCandidate } from '../src/core/ai/icon-value.ts'
+import { buildIconPrompt, extractJson, parseIconProposals } from '../src/core/ai/icon-proposals.ts'
+
+const known = (name: string): boolean => name === 'rocket' || name === 'book-open'
+
+test('端点路径：只补不猜（/v1 由用户填的 baseUrl 决定）', () => {
+  assert.equal(chatCompletionsUrl('https://api.deepseek.com'), 'https://api.deepseek.com/chat/completions')
+  assert.equal(chatCompletionsUrl('http://localhost:11434/v1'), 'http://localhost:11434/v1/chat/completions')
+  assert.equal(chatCompletionsUrl('https://a.test///'), 'https://a.test/chat/completions')
+  assert.equal(modelsUrl('https://a.test/'), 'https://a.test/models')
+})
+
+test('请求体：system 可选、json 只在要时带、temperature 不传就不出现', () => {
+  const minimal = buildChatBody({ baseUrl: 'https://a.test', model: 'm', user: 'hi' })
+  assert.deepEqual(minimal, { model: 'm', messages: [{ role: 'user', content: 'hi' }] })
+
+  const full = buildChatBody({ baseUrl: 'https://a.test', model: 'm', user: 'hi', system: 'sys', json: true, temperature: 0 })
+  assert.deepEqual(full, {
+    model: 'm',
+    messages: [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'hi' },
+    ],
+    temperature: 0,
+    response_format: { type: 'json_object' },
+  })
+})
+
+test('读回复：认不出 ⇒ null（不把 undefined 拼进用户文案）', () => {
+  assert.equal(readChatText({ choices: [{ message: { content: 'ok' } }] }), 'ok')
+  assert.equal(readChatText({ choices: [{ message: { content: '' } }] }), '', '空串是合法回答，不是「认不出」')
+  assert.equal(readChatText({ choices: [] }), null)
+  assert.equal(readChatText({}), null)
+  assert.equal(readChatText(null), null)
+})
+
+test('读模型表：兼容 {data:[{id}]} 与 {models:[...]} 两种形态', () => {
+  assert.deepEqual(readModelIds({ data: [{ id: 'a' }, { id: 'b' }] }), ['a', 'b'])
+  assert.deepEqual(readModelIds({ models: ['x', 'y'] }), ['x', 'y'])
+  assert.deepEqual(readModelIds({ data: [{ id: 1 }, { nope: true }] }), [])
+  assert.deepEqual(readModelIds(null), [])
+})
+
+test('图标值：三种写法都收（lucide 前缀、裸名、单字素），认不出给原因', () => {
+  assert.deepEqual(parseIconCandidate('lucide:rocket', known), { icon: 'lucide:rocket' })
+  assert.deepEqual(parseIconCandidate('rocket', known), { icon: 'lucide:rocket' }, '裸名先当矢量图标查')
+  assert.deepEqual(parseIconCandidate('`book-open`', known), { icon: 'lucide:book-open' }, '反引号要剥')
+  assert.deepEqual(parseIconCandidate('🚀', known), { icon: '🚀' })
+  assert.deepEqual(parseIconCandidate('', known), { icon: null, reason: 'empty' })
+  assert.deepEqual(parseIconCandidate('lucide:not-a-real-icon', known), { icon: null, reason: 'unknown' })
+  assert.deepEqual(parseIconCandidate('a whole sentence', known), { icon: null, reason: 'not-icon' })
+})
+
+test('单字素：emoji 组合序列算一个（按码点切会切碎）', () => {
+  assert.equal(isSingleGrapheme('🚀'), true)
+  assert.equal(isSingleGrapheme('a'), true)
+  assert.equal(isSingleGrapheme('ab'), false)
+  assert.equal(isSingleGrapheme('👨‍👩‍👧'), true, 'ZWJ 组合序列是一个字素')
+})
+
+test('从一句话里取图标：先认反引号包住的那段，没有再收第一行', () => {
+  assert.deepEqual(iconFromModelText('推荐 `rocket`，因为它表示发布', known), { icon: 'lucide:rocket' })
+  assert.deepEqual(iconFromModelText('rocket', known), { icon: 'lucide:rocket' })
+  assert.deepEqual(iconFromModelText('a long explanation\nmore', known), { icon: null, reason: 'not-icon' })
+})
+
+test('取 JSON：剥代码围栏，再退到括号区间', () => {
+  assert.deepEqual(extractJson('```json\n[{"a":1}]\n```'), [{ a: 1 }])
+  assert.deepEqual(extractJson('好的：\n[{"a":1}]\n以上'), [{ a: 1 }])
+  assert.deepEqual(extractJson('{"icons":[]}'), { icons: [] })
+  assert.equal(extractJson('没有 JSON'), null)
+})
+
+test('整批提案按 id 对回：多回的丢掉、拼错的丢掉、没给到的留 null', () => {
+  const ids = ['b1', 'b2', 'b3']
+  const text = JSON.stringify([
+    { id: 'b1', icon: 'rocket' },
+    { id: 'b2', icon: 'not-an-icon-name-here' },
+    { id: 'b3', icon: '🚀' },
+    { id: 'b1', icon: 'book-open' }, // 重复：先到的为准
+    { id: 'ghost', icon: 'rocket' }, // 不在目标集里
+  ])
+  const out = parseIconProposals(text, ids, known)
+  assert.deepEqual(
+    out.map((p) => [p.blockId, p.candidate.icon]),
+    [
+      ['b1', 'lucide:rocket'],
+      ['b2', null],
+      ['b3', '🚀'],
+    ],
+  )
+})
+
+test('整批提案：一条坏不影响别的（按块容错，不整批失败）', () => {
+  const text = '[{"id":"b1","icon":"rocket"},{"id":"b2"},not json]'
+  const out = parseIconProposals(text, ['b1', 'b2'], known)
+  // 整段 JSON 坏掉 ⇒ 一条都拿不到，但仍返回「每块一条 null」，调用方照样能报「都没给」
+  assert.equal(out.length, 2)
+  assert.ok(out.every((p) => p.candidate.icon === null))
+})
+
+test('提示词：只认 id 与图标名，明确说「不解释、跳过就留空」', () => {
+  const p = buildIconPrompt([{ id: 'b1', text: '发布流程' }])
+  assert.match(p.system, /JSON only/)
+  assert.match(p.system, /Lucide icon name/)
+  assert.match(p.system, /Do not explain/)
+  assert.deepEqual(JSON.parse(p.user), [{ id: 'b1', text: '发布流程' }])
+})

@@ -28,6 +28,7 @@ import type { CalendarMode, CardsPreset, CoverRatio, TabsDirection, ViewConfig }
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
 import type { MarkdownFormat } from '../markdown/render.ts'
+import type { AiScene } from '../ai/scenes.ts'
 
 export type Capability = 'read' | 'write' | 'admin' | 'plugin'
 
@@ -145,7 +146,18 @@ export interface CommandDecl {
    * `view/icons.ts` 降级成占位，不会静默消失。
    */
   tile?: { icon: string }
-  expose?: { http?: { description: string }; cli?: { aliases: string[] } }
+  /**
+   * **这条命令能被 AI 调用**，以及它属于哪个场景（`core/ai/scenes.ts` 的封闭集）。
+   *
+   * 与 `automation` 是**两根轴**：那个说「能被自动化当步骤调」（收 tx 句柄的共享原语），
+   * 这个说「能由模型产出调用」。场景清单从这一格派生——加一个 AI 功能 = 加一条命令，
+   * 设置面的「按场景选模型」自动多一行，不需要第二份会漂的候选表。
+   */
+  expose?: {
+    http?: { description: string }
+    cli?: { aliases: string[] }
+    ai?: { scene: AiScene }
+  }
 }
 
 /** 菜单行（结构上与 `ui/layers.ts` 的 `Row` 一致；这里只声明命令侧需要的字段） */
@@ -656,6 +668,28 @@ export interface App {
    * `lucide:<name>` 或字面文本都收，读侧画不出的名字降级占位。
    */
   setBlockIcon(blockId: string, icon: string | null): boolean
+  /**
+   * **问一次模型，给这些块提案图标**（AI 的第一条真调用路径）。
+   *
+   * 只问、不写：返回值是每块的候选（`icon: null` ＝ 这块没给）。写由调用方
+   * 在用户点头之后走 `setBlockIcon`，整批收在一个撤销条目里。
+   *
+   * 失败带一个封闭码（`no-config`／`no-key`／`auth`／`network`…），由调用方翻成人话。
+   */
+  proposeIcons(
+    ids: readonly string[],
+    opts?: { onStart?: () => void },
+  ): Promise<{ ok: true; proposals: { blockId: string; icon: string | null }[] } | { ok: false; reason: string }>
+  /**
+   * **打开图标提案的审阅面**（浮层）：问模型 → 逐块给候选 → 用户勾选 → `onApply`。
+   *
+   * UI 归装配层（命令只说「要提案了」，与 `showRefPicker` 同一条分工）：
+   * 命令 handler 不许碰 DOM，而这里要开浮层、要点图标换一个。
+   * `onApply` 拿到的是勾上的那批——调用方负责一次写入与一个撤销条目。
+   */
+  openIconProposals(ids: readonly string[], onApply: (picks: { blockId: string; icon: string }[]) => void): void
+  /** 一块的正文（给提案读；`authoredTextOf` 的投影，空块给空串） */
+  blockText(blockId: string): string
   /**
    * **提取为页**：补 `page` 露面 ＋ 搬到森林顶层 ＋ 原位置留一枚引用。
    *

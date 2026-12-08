@@ -103,6 +103,22 @@ export interface LibraryBridge {
   syncS3Set?(values: unknown): Promise<unknown>
   /** 测这个库的 S3 配置（主进程发一次探针） */
   syncTestConnector?(): Promise<unknown>
+  /**
+   * **AI 调用**（主进程发请求；CSP 的 `connect-src 'self'` 让渲染层到不了外部端点）。
+   * 密钥从钥匙串进主进程、**不回渲染层**：这里只回「连接正常」或失败原因。
+   */
+  aiProbe?(cfg: { id: string; baseUrl: string; model?: string }): Promise<unknown>
+  aiChat?(req: {
+    configId: string
+    baseUrl: string
+    model: string
+    user: string
+    system?: string
+    json?: boolean
+    temperature?: number
+  }): Promise<unknown>
+  aiSetSecret?(configId: string, secret: string): Promise<unknown>
+  aiHasSecret?(configId: string): Promise<unknown>
   syncAssets?(referenced: string[]): Promise<unknown>
   syncReady?(): Promise<unknown>
   syncMarkSynced?(at: number): Promise<unknown>

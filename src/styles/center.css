@@ -1091,3 +1091,38 @@
   font-family: var(--ui-font-mono);
   resize: vertical;
 }
+
+/* ------------------------------------------------------------ 设置 · AI */
+
+/*
+ * 一条配置一张卡：卡里一行一字段（与同步页的 S3 表单同一套 `sync-row`），
+ * 卡与卡之间用结构线分开——它们是并列的实例，不是一节里的几行。
+ */
+.ai-config {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-5);
+}
+.ai-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-3);
+  padding: var(--ui-gap-4);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+}
+/* 场景行：标签在左、下拉在右（与设置面「一决定一行」同一条） */
+.ai-scene-row {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--ui-gap-3);
+}
+.ai-scene-row .sync-label {
+  flex: 0 0 auto;
+  min-width: 6em;
+}
+.ai-scene-row .ui-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+}

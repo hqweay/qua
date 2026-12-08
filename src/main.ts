@@ -11,7 +11,7 @@ import { LOCALE } from './app/boot/locale.ts'
 document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
 import './styles.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { assetOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasLiveChildren, insertJournalDay, isJournal, journalId, locate, mkBlock, propKindOf, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { assetOf, authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasLiveChildren, insertJournalDay, isJournal, journalId, locate, mkBlock, propKindOf, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens } from './core/automation/run.ts'
@@ -80,6 +80,10 @@ import { setupOwners } from './app/wiring/owners.ts'
 import { SearchFace, type SearchFaceDeps } from './ui/search/search-face.ts'
 import type { SettingsFaceDeps, SettingsUpdateStatus } from './ui/settings/settings-face.ts'
 import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
+import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
+import { resolveAiTarget } from './core/ai/config.ts'
+import { buildIconPrompt, parseIconProposals } from './core/ai/icon-proposals.ts'
+import { isKnownIconName, openIconProposals } from './ui/overlay/icon-proposals.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
 import { assetGapNoticesOf } from './core/sync/asset-gaps.ts'
@@ -1484,7 +1488,68 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
   toast: (text, kind) => app.toast(text, kind),
   // 同步配置（库态）：装配层给，面不认识存储
   createSyncPanel: () => new SyncConfigPanel(syncConfigBase()),
+  // 模型配置（设备态）：密钥走主进程钥匙串，面只问「有没有」
+  createAiPanel: () => new AiConfigPanel(aiConfigBase()),
 })
+
+/**
+ * **AI 配置面板的依赖**（设备态）。
+ *
+ * 配置住 `prefs.ai`（不含密钥）；密钥走主进程：写入是 `aiSetSecret`，读面只有
+ * 「有没有」。于是这个面板**在类型上就拿不到密钥**——不需要靠自觉。
+ */
+const aiConfigBase = (): AiConfigDeps => ({
+  ai: () => prefs().ai,
+  saveAi: (next) => {
+    prefs().ai = next
+    scheduleDeviceSave()
+  },
+  hasSecret: async (configId) => {
+    const r = (await LIBRARY_BRIDGE?.aiHasSecret?.(configId).catch(() => null)) as { ok?: boolean; has?: boolean } | null
+    return r?.ok === true && r.has === true
+  },
+  setSecret: async (configId, secret) => {
+    if (!LIBRARY_BRIDGE?.aiSetSecret) return { ok: false }
+    const r = (await LIBRARY_BRIDGE.aiSetSecret(configId, secret).catch(() => null)) as { ok?: boolean } | null
+    return { ok: r?.ok === true }
+  },
+  probe: async (cfg) => {
+    if (!LIBRARY_BRIDGE?.aiProbe) return { ok: false, reason: 'no-config' }
+    const r = (await LIBRARY_BRIDGE.aiProbe(cfg).catch(() => null)) as
+      | { ok?: boolean; models?: string[]; reason?: string }
+      | null
+    if (!r) return { ok: false, reason: 'network' }
+    return r.ok === true ? { ok: true, models: r.models ?? [] } : { ok: false, reason: r.reason }
+  },
+  toast: (text, kind) => app.toast(text, kind),
+  confirm: (o) => layers.confirm(o),
+  newId: () => uuidv7Hex(),
+  available: () => LIBRARY_BRIDGE?.aiChat !== undefined,
+})
+
+/** AI 失败码 → 一句能行动的话（设置面与批量命令共用同一份，别各翻一遍） */
+function aiReasonText(code: string | undefined): string {
+  switch (code) {
+    case 'no-config':
+      return t('ui.ai.noConfig')
+    case 'no-key':
+      return t('ui.ai.noKey')
+    case 'auth':
+      return t('ui.ai.errAuth')
+    case 'bad-model':
+      return t('ui.ai.errBadModel')
+    case 'rate-limited':
+      return t('ui.ai.errRateLimited')
+    case 'network':
+      return t('ui.ai.errNetwork')
+    case 'timeout':
+      return t('ui.ai.errTimeout')
+    case 'bad-response':
+      return t('ui.ai.errBadResponse')
+    default:
+      return t('ui.ai.errIncomplete')
+  }
+}
 
 /** 探针失败码 → 一句人话；认不出的原始码照给（不猜） */
 function testConnectorReason(code: string | undefined): string {
@@ -3710,6 +3775,74 @@ const app: App = {
   removeBlockRole: (blockId, role) => removeBlockRole(blockId, role),
   setBlockColor: (blockId, color) => setBlockColor(blockId, color),
   setBlockIcon: (blockId, icon) => setBlockIcon(blockId, icon),
+  blockText: (blockId) => {
+    const b = kb.get(blockId)
+    return b ? authoredTextOf(b) : ''
+  },
+  /**
+   * **问一次模型，给这些块提案图标**。
+   *
+   * 只问不写：写由调用方在用户点头之后走 `setBlockIcon`（整批一个撤销条目）。
+   * 场景解析、提示词、解析都在 `core/ai/`；这里只做「取配置 → 发一次 → 对回 id」。
+   */
+  proposeIcons: async (ids, opts) => {
+    const scene = resolveAiTarget(prefs().ai, 'icon')
+    if (!scene) return { ok: false, reason: 'no-config' }
+    const bridge = LIBRARY_BRIDGE
+    if (!bridge?.aiChat) return { ok: false, reason: 'no-config' }
+    const items = ids
+      .map((id) => ({ id, text: kb.get(id) ? authoredTextOf(kb.get(id)!) : '' }))
+      .filter((i) => i.text.trim() !== '')
+    if (items.length === 0) return { ok: true, proposals: ids.map((blockId) => ({ blockId, icon: null })) }
+    /**
+     * 「正在问模型…」只在这一刻弹：上面那几条早退（没配置／没桥／全是空块）都不发请求，
+     * 弹了进度再弹失败会读成两句话叠在一起，第一句还是假的。
+     */
+    opts?.onStart?.()
+    const prompt = buildIconPrompt(items)
+    const r = (await bridge
+      .aiChat({
+        configId: scene.config.id,
+        baseUrl: scene.config.baseUrl,
+        model: scene.model,
+        system: prompt.system,
+        user: prompt.user,
+        json: true,
+      })
+      .catch(() => null)) as { ok?: boolean; text?: string; reason?: string } | null
+    if (!r) return { ok: false, reason: 'network' }
+    if (r.ok !== true || typeof r.text !== 'string') return { ok: false, reason: r.reason ?? 'bad-response' }
+    const proposals = parseIconProposals(r.text, items.map((i) => i.id), isKnownIconName)
+    // 没进提示词的块（空块）也补一条 null，调用方据此说「跳过」
+    const got = new Set(proposals.map((p) => p.blockId))
+    for (const id of ids) if (!got.has(id)) proposals.push({ blockId: id, candidate: { icon: null, reason: 'empty' } })
+    return {
+      ok: true,
+      proposals: proposals.map((p) => ({ blockId: p.blockId, icon: p.candidate.icon })),
+    }
+  },
+  /**
+   * **图标提案的审阅面**：问模型 → 浮层逐块给候选 → 用户勾选 → `onApply`。
+   *
+   * 问的过程先给一句 toast——批量问模型要几秒，期间没有任何反馈会让人以为按坏了。
+   */
+  openIconProposals: (ids, onApply) => {
+    const anchor = mainEd.blockEl(ids[0] ?? '')?.getBoundingClientRect() ?? null
+    void app.proposeIcons(ids, { onStart: () => app.toast(t('ui.ai.progress'), 'info') }).then((r) => {
+      if (!r.ok) {
+        app.toast(aiReasonText(r.reason), 'warn')
+        return
+      }
+      const rows = r.proposals
+        .filter((p): p is { blockId: string; icon: string } => typeof p.icon === 'string' && p.icon !== '')
+        .map((p) => ({ blockId: p.blockId, text: app.blockText(p.blockId), icon: p.icon }))
+      if (rows.length === 0) {
+        app.toast(t('ui.ai.icons.none'), 'info')
+        return
+      }
+      openIconProposals({ layers, anchor, rows, failed: r.proposals.length - rows.length, onApply })
+    })
+  },
   openBlockConfig: (blockId, opts) => panels.openBlockConfig(blockId, opts),
   openPropertiesDrawer: (blockId, focusPropId) => panels.openPropertiesDrawer(blockId, focusPropId),
   /** 页候选（输入即找页、`↵` 建页或打开）：查空与落点都在检索那一侧，门面只转一手 */

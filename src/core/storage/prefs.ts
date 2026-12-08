@@ -13,6 +13,7 @@
  * ⚠️ **不再有 `skin`**（2026-10-20）：甲／乙／丙三套内建皮肤整体删除，
  *    内建只保留一种「中性现代大纲」。观感要调就改 token，不再按皮肤分叉。
  */
+import { EMPTY_AI_PREFS, normalizeAiPrefs, type AiPrefs } from '../ai/config.ts'
 import type { SecLayout } from '../query/feed.ts'
 import { canonicalNode, isQueryNode } from '../query/query.ts'
 import type { DerivedViewKind } from '../views/view.ts'
@@ -187,6 +188,15 @@ export interface Prefs {
    * 而那块代码的内容没有因此改变。
    */
   codeNoWrap: Record<string, true>
+  /**
+   * **模型配置**（设备态：这一台机器用谁的额度、哪个模型）。
+   *
+   * 配置里有凭据的影子——钥匙本身住系统钥匙串（按配置 id），不在这份 JSON 里。
+   * 库会同步、会整体导出，凭据跟着库走就等于跟着每台设备走；所以这一格
+   * 与它的场景映射都留在本机。判据的反面同样成立：**库态的值不许按 id 引用它**
+   * （换机器那条引用就悬空，而悬空引用还躺在会同步的库内容里）。
+   */
+  ai: AiPrefs
 }
 
 /**
@@ -313,6 +323,7 @@ export const DEFAULT_PREFS: Prefs = {
   propsDensity: 'summary',
   propsLineMode: {},
   codeNoWrap: {},
+  ai: EMPTY_AI_PREFS,
 }
 
 /**
@@ -613,6 +624,8 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     palettePins,
     filterPresets,
     savedSearches,
+    // 模型配置：整格重建（坏项丢掉），密钥不在这一格里
+    ai: normalizeAiPrefs(p.ai),
     dock: {
       // `legacyPinned` 只在归一内部用，不进落盘形状
       left: { open: left.open, width: left.width, tabs: left.tabs, activeTab: left.activeTab },

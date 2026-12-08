@@ -127,6 +127,56 @@ export function clearKeychain(deps: KeyStoreDeps, libraryId: string): void {
 /** 钥匙串文件名（与应用的其他状态同级） */
 const KEYCHAIN_FILE = 'sync-keychain.json'
 
+/* ------------------------------------------------------------ 模型配置的密钥 */
+
+/**
+ * **一条模型配置的密钥在钥匙串里的条目**。
+ *
+ * 与 RK／S3 同一本钥匙串文件、同一套 `safeStorage`，但按**配置 id** 分开：
+ * 配置住设备态（`prefs.ai`），密钥跟着它走。为什么按配置 id 而不是按库 id：
+ * 这条配置回答「这台机器用谁的额度」，与哪个库无关——同一台机器上开哪个库，
+ * 用的都是同一份额度。
+ *
+ * ⚠️ 条目由 id **派生**，不存引用。存下来的引用会悬空（配置删了、钥还在；
+ * 或两条配置指到同一把钥），派生不会：删配置就删这条，没有第二处要对账。
+ */
+export function aiKeyEntryFor(configId: string): string {
+  return `qua.ai.${configId}`
+}
+
+/** 读一条配置的密钥；没有／解不开 ⇒ `null`（让用户重填，不静默失败） */
+export function readAiSecret(deps: KeyStoreDeps, configId: string): string | null {
+  const path = join(deps.userDataDir, KEYCHAIN_FILE)
+  if (!existsSync(path)) return null
+  try {
+    const all = JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>
+    const raw = all[aiKeyEntryFor(configId)]
+    if (typeof raw !== 'string' || raw === '') return null
+    const parsed = JSON.parse(safeStorage.decryptString(Buffer.from(raw, 'base64'))) as unknown
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+    const secret = (parsed as { apiKey?: unknown }).apiKey
+    return typeof secret === 'string' && secret !== '' ? secret : null
+  } catch {
+    // 解不开（换了用户 / 钥匙串被清）⇒ 当作「没有」，让用户重填
+    return null
+  }
+}
+
+/** 写一条配置的密钥（**整份替换**：空串 ＝ 清空） */
+export function writeAiSecret(deps: KeyStoreDeps, configId: string, secret: string): boolean {
+  const path = join(deps.userDataDir, KEYCHAIN_FILE)
+  try {
+    const all = existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>) : {}
+    if (secret === '') delete all[aiKeyEntryFor(configId)]
+    else all[aiKeyEntryFor(configId)] = safeStorage.encryptString(JSON.stringify({ apiKey: secret })).toString('base64')
+    writeFileSync(path, JSON.stringify(all), { mode: 0o600 })
+    return true
+  } catch {
+    return false
+  }
+}
+
+
 /* ------------------------------------------------------------ 库级 S3 密钥 */
 
 /**

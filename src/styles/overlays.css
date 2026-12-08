@@ -1984,3 +1984,82 @@
   padding: 0;
   pointer-events: none;
 }
+
+/* ------------------------------------------------------------ 图标提案（AI 审阅面） */
+
+/*
+ * 一行一块：勾选框 · 图标脸 · 正文。脸是一颗按钮（点了换一个），
+ * 所以它要长得像「可点」——悬停给一层浅底，与图标选择器里那些格同一条语言。
+ */
+.icon-proposals {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  min-width: 320px;
+  max-width: 420px;
+}
+.icon-proposals-title {
+  font-size: var(--ui-fs-md);
+  font-weight: 600;
+  color: var(--ui-text);
+}
+.icon-proposals-hint {
+  margin: 0;
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-tertiary);
+}
+.icon-proposals-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.icon-proposals-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+}
+.icon-proposals-row:hover {
+  background: var(--ui-surface-sunken);
+}
+.icon-proposals-face {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-sm);
+  background: none;
+  color: var(--ui-text);
+  cursor: pointer;
+}
+.icon-proposals-face:hover {
+  border-color: var(--ui-border);
+  background: var(--ui-surface);
+}
+.icon-proposals-text {
+  font-size: var(--ui-fs-sm);
+}
+.icon-proposals-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+  padding-top: var(--ui-gap-2);
+  border-top: 1px solid var(--ui-border);
+}
+
+/* 换图标的就地选择器：嵌在提案表里，替换列表区（不另开一层浮层） */
+.icon-proposals-picker {
+  display: flex;
+  justify-content: center;
+  padding: var(--ui-gap-2) 0;
+}
+.icon-proposals-picker .icon-picker {
+  box-shadow: none;
+}

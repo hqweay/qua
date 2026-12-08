@@ -5,6 +5,7 @@
  * （`core.belongs-to/*`）——两件事，两个区段。
  */
 import { canConvertBlockType, CODE_TYPE, QUOTE_TYPE } from '../../core/index.ts'
+import { t } from '../../core/infra/msg.ts'
 import type { App, Handler } from '../../core/infra/ports.ts'
 import { curBlock, S, targetIdsOf } from './shared.ts'
 
@@ -66,8 +67,33 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     const icon = a.icon === undefined || a.icon === null ? null : String(a.icon)
     return app.setBlockIcon(id, icon)
   },
-  'core.block/configure': (a, app) => {
-    const id = S(a.blockId) || curBlock(app)
+  /**
+   * **用 AI 配图标**（批量）。
+   *
+   * 三件分工：命令只**发起**（问模型是异步的，handler 是同步契约），
+   * 审阅面归装配层（`app.openIconProposals`），写回落在这里——用户点头之后
+   * 逐块 `setBlockIcon`，整批收在**一个撤销条目**里。
+   *
+   * 目标集：显式 `targetIds` 优先；没有就取块选区（这正是批量菜单进来的形状）。
+   * 空 ⇒ 什么都不问（不拿「当前光标那一块」顶替：用户没选就是在说「不要」）。
+   */
+  'core.ai/set-icons': (a, app) => {
+    const explicit = targetIdsOf(a.targetIds)
+    const ids = explicit.length > 0 ? explicit : app.ed.bsel.blockSelectionIds()
+    if (ids.length === 0) {
+      app.toast(t('ui.ai.icons.noSelection'), 'info')
+      return false
+    }
+    app.openIconProposals(ids, (picks) => {
+      if (picks.length === 0) return
+      app.runGroup(() => {
+        for (const p of picks) app.setBlockIcon(p.blockId, p.icon)
+      }, 'other')
+      app.toast(t('ui.ai.icons.applied', { n: String(picks.length) }), 'ok')
+    })
+    return true
+  },
+  'core.block/configure': (a, app) => {    const id = S(a.blockId) || curBlock(app)
     if (!id) return false
     app.openBlockConfig(id)
     return true

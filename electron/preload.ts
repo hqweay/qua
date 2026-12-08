@@ -203,6 +203,29 @@ const qua = {
   setSetting: (key: string, value: string): Promise<unknown> => ipcRenderer.invoke('qua:settings/set', key, value),
 
   /**
+   * **AI 调用**（三条）：探针、对话、密钥的写/查。
+   *
+   * 为什么全在主进程：CSP 的 `connect-src 'self'` 让渲染层的 `fetch` 到不了外部端点；
+   * 而密钥只从钥匙串进本进程的栈、**从不回渲染层**——这里只回「连接正常」或失败原因。
+   */
+  aiProbe: (cfg: { id: string; baseUrl: string; model?: string }): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/probe', cfg),
+  aiChat: (req: {
+    configId: string
+    baseUrl: string
+    model: string
+    user: string
+    system?: string
+    json?: boolean
+    temperature?: number
+  }): Promise<unknown> => ipcRenderer.invoke('qua:ai/chat', req),
+  /** 写／清一条配置的密钥（空串＝清空）；值只往钥匙串去 */
+  aiSetSecret: (configId: string, secret: string): Promise<unknown> =>
+    ipcRenderer.invoke('qua:ai/set-secret', configId, secret),
+  /** 这条配置有没有密钥（表单只显示「有／没有」，不回显值） */
+  aiHasSecret: (configId: string): Promise<unknown> => ipcRenderer.invoke('qua:ai/has-secret', configId),
+
+  /**
    * **同步**（钥匙与一次同步）。
    *
    * 为什么全在主进程：密钥不进渲染层（这是同步的一条安全边界）。

@@ -41,6 +41,7 @@ import { createRecorder } from './diagnostics/recorder.ts'
 import type { OpenFailure } from './library/session.ts'
 import { LibraryManager } from './library/windows.ts'
 import { createUpdater, type Updater, type UpdaterStatus } from './updates/index.ts'
+import { chat as aiChat, hasSecret as aiHasSecret, probe as aiProbe, setSecret as aiSetSecret } from './ai/service.ts'
 import { initCrypto } from './sync/envelope.ts'
 const BOOT_T0 = Date.now()
 
@@ -749,6 +750,64 @@ ipcMain.handle('qua:updates/set-auto', (_e, enabled: unknown) => {
   setBackgroundUpdates(enabled === true)
   return { status: 'ok' }
 })
+
+/* ------------------------------------------------------------ AI（模型调用） */
+
+/**
+ * **模型调用面**（三条）：探针、对话、密钥的写/查。
+ *
+ * 为什么全在主进程：CSP 的 `connect-src 'self'` 让渲染层的 `fetch` 到不了外部端点。
+ * 密钥从这里进钥匙串、只在本进程的栈里活过一次请求，**从不回渲染层**——
+ * 渲染层拿到的是「连接正常」或一句失败原因。
+ *
+ * 配置本身（端点／模型／场景）住渲染层的设备偏好：它不含密钥，画表单要用。
+ */
+const aiDeps = { userDataDir: app.getPath('userData') }
+
+ipcMain.handle('qua:ai/probe', (_e, cfg: unknown) => {
+  const c = cfg && typeof cfg === 'object' ? (cfg as Record<string, unknown>) : null
+  if (!c || typeof c.id !== 'string' || typeof c.baseUrl !== 'string') return { ok: false, reason: 'bad-args' }
+  return aiProbe(aiDeps, {
+    id: c.id,
+    baseUrl: c.baseUrl,
+    ...(typeof c.model === 'string' ? { model: c.model } : {}),
+  })
+})
+
+ipcMain.handle('qua:ai/chat', (_e, req: unknown) => {
+  const r = req && typeof req === 'object' ? (req as Record<string, unknown>) : null
+  if (
+    !r ||
+    typeof r.configId !== 'string' ||
+    typeof r.baseUrl !== 'string' ||
+    typeof r.model !== 'string' ||
+    typeof r.user !== 'string'
+  ) {
+    return { ok: false, reason: 'bad-args' }
+  }
+  return aiChat(aiDeps, {
+    configId: r.configId,
+    baseUrl: r.baseUrl,
+    model: r.model,
+    user: r.user,
+    ...(typeof r.system === 'string' ? { system: r.system } : {}),
+    ...(r.json === true ? { json: true } : {}),
+    ...(typeof r.temperature === 'number' ? { temperature: r.temperature } : {}),
+  })
+})
+
+/** 写／清一条配置的密钥（空串＝清空）。值只往钥匙串去，不落别处。 */
+ipcMain.handle('qua:ai/set-secret', (_e, configId: unknown, secret: unknown) => {
+  if (typeof configId !== 'string' || typeof secret !== 'string') return { ok: false }
+  return aiSetSecret(aiDeps, configId, secret)
+})
+
+/** 这条配置有没有密钥（表单只显示「有／没有」） */
+ipcMain.handle('qua:ai/has-secret', (_e, configId: unknown) => {
+  if (typeof configId !== 'string') return { ok: false, has: false }
+  return { ok: true, has: aiHasSecret(aiDeps, configId) }
+})
+
 
 /** 诊断：桥面不可信，渲染层送来的两个词再过一次封闭枚举才落盘 */
 ipcMain.on('qua:diag/error', (_e, where: unknown, family: unknown) => {

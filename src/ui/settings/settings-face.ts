@@ -26,6 +26,9 @@ export interface SettingsSyncPanel {
   dispose: () => void
 }
 
+/** AI 配置面板的最小接口（`AiConfigPanel` 结构上满足；同上） */
+export type SettingsAiPanel = SettingsSyncPanel
+
 /**
  * 面只消费的**两格偏好**（结构最小依赖：不 import 偏好层——组件不认识落盘形状，
  * 装配层给什么就是什么，主题三档与键位覆盖在这里就是全部）。
@@ -88,6 +91,8 @@ export interface SettingsFaceDeps {
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
   /** 造一份同步配置面板（装配层给；没有就不画同步节） */
   createSyncPanel?: () => SettingsSyncPanel
+  /** 造一份 AI 配置面板（装配层给；没有就不画 AI 页） */
+  createAiPanel?: () => SettingsAiPanel
 }
 
 /** 设置面的页：偏好、同步、快捷键、关于各占一页（切法见 `renderBody`） */
@@ -96,6 +101,7 @@ export type SettingsTab = SettingsSection
 const TABS: readonly { tab: SettingsSection; label: MsgId }[] = [
   { tab: 'interface', label: 'ui.settings.tab.interface' },
   { tab: 'sync', label: 'ui.settings.tab.sync' },
+  { tab: 'ai', label: 'ui.settings.tab.ai' },
   { tab: 'keys', label: 'ui.settings.tab.keys' },
   { tab: 'about', label: 'ui.settings.tab.about' },
 ]
@@ -131,8 +137,10 @@ export class SettingsFace {
   private readonly tabsEl: HTMLElement
   private readonly bodyEl: HTMLElement
   private readonly tabButtons = new Map<SettingsSection, HTMLButtonElement>()
-  /** 同步配置面板：只在「连接」页活着；离开就收（恢复码不留在离开后的页里） */
+  /** 同步配置面板：只在「同步」页活着；离开就收（恢复码不留在离开后的页里） */
   private syncPanel: SettingsSyncPanel | null = null
+  /** AI 配置面板：同上，只在「AI」页活着 */
+  private aiPanel: SettingsAiPanel | null = null
   /** 关于页的异步状态：换页/重建时用 token 丢弃过期回复 */
   private aboutToken = 0
   private aboutBusy = false
@@ -169,7 +177,7 @@ export class SettingsFace {
    * 不再让用户落到关于页后自己再点一次状态行。
    */
   openSection(tab: SettingsSection, opts?: { expandNotes?: boolean }): void {
-    this.leaveSyncPanel(tab)
+    this.leavePanels(tab)
     this.activeTab = tab
     this.wantNotesOpen = opts?.expandNotes === true
     if (this.root.isConnected) this.render()
@@ -181,6 +189,8 @@ export class SettingsFace {
     this.confirmConflict = null
     this.syncPanel?.dispose()
     this.syncPanel = null
+    this.aiPanel?.dispose()
+    this.aiPanel = null
     // 关于页的异步回复到此作废（面已经拆了，不能再往里画）
     this.aboutToken += 1
     this.aboutBusy = false
@@ -226,7 +236,7 @@ export class SettingsFace {
 
   private selectTab(tab: SettingsSection): void {
     if (tab === this.activeTab) return
-    this.leaveSyncPanel(tab)
+    this.leavePanels(tab)
     this.activeTab = tab
     // 只换身体：tab 按钮原地更新，焦点不因切页丢掉
     this.paintTabs()
@@ -234,11 +244,18 @@ export class SettingsFace {
     this.bodyEl.scrollTop = 0
   }
 
-  /** 离开「同步」页就收掉同步面板：恢复码与解锁输入不跟着页带走 */
-  private leaveSyncPanel(next: SettingsSection): void {
+  /**
+   * 离开某页就收掉那一页的**有状态面板**：同步页的恢复码与解锁输入、
+   * AI 页正在填的密钥，都不跟着页带走。
+   */
+  private leavePanels(next: SettingsSection): void {
     if (this.activeTab === 'sync' && next !== 'sync') {
       this.syncPanel?.dispose()
       this.syncPanel = null
+    }
+    if (this.activeTab === 'ai' && next !== 'ai') {
+      this.aiPanel?.dispose()
+      this.aiPanel = null
     }
   }
 
@@ -261,6 +278,9 @@ export class SettingsFace {
         return
       case 'sync':
         this.bodyEl.replaceChildren(this.sectionSync())
+        return
+      case 'ai':
+        this.bodyEl.replaceChildren(this.sectionAi())
         return
       case 'about':
         this.bodyEl.replaceChildren(this.sectionAbout())
@@ -560,8 +580,38 @@ export class SettingsFace {
     return sec
   }
 
-  /* ---------------------------------------------------------- 关于 */
+  /* ---------------------------------------------------------- AI */
 
+  /**
+   * **模型配置**（设备态）单独一页。
+   *
+   * 为什么不是同步页里的一节：同步是**库**往哪个桶去，AI 是**这台机器**用谁的额度。
+   * 两层混在一页，就是「配置与选择分居两层」那类 bug 的温床（同步页的 S3 曾经因此改过一轮）。
+   */
+  private sectionAi(): HTMLElement {
+    const sec = document.createElement('section')
+    sec.className = 'settings-sec'
+    sec.dataset.settings = 'ai'
+    if (!this.deps.createAiPanel) {
+      const hint = document.createElement('p')
+      hint.className = 'settings-hint'
+      hint.textContent = t('ui.ai.noBridge')
+      sec.append(hint)
+      return sec
+    }
+    if (!this.aiPanel) {
+      this.aiPanel = this.deps.createAiPanel()
+      this.aiPanel.render()
+      // 密钥「有没有」是异步问主进程的：先画一帧，问到再重画
+      void this.aiPanel.refresh()
+    } else {
+      this.aiPanel.render()
+    }
+    sec.append(this.aiPanel.root)
+    return sec
+  }
+
+  /* ---------------------------------------------------------- 关于 */
   /**
    * 关于 ＝「我在跑什么」＋「它从哪来」：身份、更新、来源。
    * 更新页是**拉取式**的：进来静默拉一次（5 小时缓存），点按钮才走原生检查/下载。

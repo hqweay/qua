@@ -361,6 +361,9 @@ export const BINDINGS: Binding[] = [
   { command: 'core.notes/create', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 25, layer: 'core', icon: 'lucide:message-circle', label: t('menu.label.writeNote') },
   { command: 'core.editor/copy-selected-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 20, layer: 'core' },
   { command: 'core.editor/copy-selected-block-refs', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 30, layer: 'core', keywords: ['ref', t('menu.kw.ref')] },
+  // 用 AI 配图标：批量动作里唯一零数据丢失风险的一条（只写一个可见的字符串），
+  // 也是「提案 → 点头 → 一笔撤销」这条管道的入口
+  { command: 'core.ai/set-icons', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 32, layer: 'core', keywords: ['icon', 'ai'] },
   // 剪切：⌘X 有键位，菜单补的是指针用户的路（与复制同处一组；移动发生在粘贴那一刻）
   { command: 'core.editor/cut-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 40, layer: 'core', keywords: ['cut', 'move'] },
   { command: 'core.selection/clear', kind: 'menu', when: 'blockSelection', group: 'blockSel/2-clear', order: 10, layer: 'core' },
