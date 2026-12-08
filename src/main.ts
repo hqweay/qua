@@ -46,7 +46,7 @@ import { LibraryCard } from './ui/cards/library-card.ts'
 import { SearchCard } from './ui/cards/search-card.ts'
 import type { DirectoryFace } from './ui/cards/belongs-tree.ts'
 import { mountDockSlot } from './ui/dock/dock.ts'
-import { createIcon } from './view/icons.ts'
+import { createIcon, hasIconName, searchIconNames } from './view/icons.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
 import { deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
@@ -82,8 +82,9 @@ import type { SettingsFaceDeps, SettingsUpdateStatus } from './ui/settings/setti
 import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
 import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
 import { resolveAiTarget } from './core/ai/config.ts'
-import { buildIconPrompt, composePromptText, parseIconProposals } from './core/ai/icon-proposals.ts'
-import { isKnownIconName, openIconProposals } from './ui/overlay/icon-proposals.ts'
+import { buildIconPrompt, buildIconRetryPrompt, composePromptText, parseIconProposals } from './core/ai/icon-proposals.ts'
+import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
+import { openIconProposals } from './ui/overlay/icon-proposals.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
 import { assetGapNoticesOf } from './core/sync/asset-gaps.ts'
@@ -186,6 +187,9 @@ const stateMenuBtn = $('state-menu-btn')
 
 
 /* ------------------------------------------------------------ 状态 */
+
+/** 图标名表：`core` 收判据，数据住 `view`（AI 提案的解析与第二轮候选都走这一份） */
+const ICON_CATALOG: IconCatalog = { has: hasIconName, search: searchIconNames }
 
 /**
  * **存储端口**：装配层是它的唯一持有者。
@@ -3802,42 +3806,80 @@ const app: App = {
    * **问一次模型，给这些块提案图标**。
    *
    * 只问不写：写由调用方在用户点头之后走 `setBlockIcon`（整批一个撤销条目）。
-   * 场景解析、提示词、解析都在 `core/ai/`；这里只做「取配置 → 发一次 → 对回 id」。
+   * 场景解析、提示词、解析都在 `core/ai/`；这里只做「取配置 → 发 → 对回 id」。
+   *
+   * 两轮：第一轮按语义给名字（写法先归一、唯一近似名先收下）；仍有剩下的块
+   * 才发第二轮，把本地候选摊给它**选**，选不出退 emoji。第二轮只补第一轮的空，
+   * 不覆盖已给出的；第二轮网络失败也保留第一轮结果。
    */
   proposeIcons: async (ids, opts) => {
     const scene = resolveAiTarget(prefs().ai, 'icon')
     if (!scene) return { ok: false, reason: 'no-config' }
-    const bridge = LIBRARY_BRIDGE
-    if (!bridge?.aiChat) return { ok: false, reason: 'no-config' }
+    const aiChat = LIBRARY_BRIDGE?.aiChat
+    if (!aiChat) return { ok: false, reason: 'no-config' }
     const items = ids
       .map((id) => ({ id, text: app.blockPromptText(id) }))
       .filter((i) => i.text.trim() !== '')
-    if (items.length === 0) return { ok: true, proposals: ids.map((blockId) => ({ blockId, icon: null })) }
+    if (items.length === 0) {
+      return { ok: true, proposals: ids.map((blockId) => ({ blockId, icon: null, reason: 'no-content' as const })) }
+    }
     /**
      * 「正在问模型…」只在这一刻弹：上面那几条早退（没配置／没桥／全是空块）都不发请求，
      * 弹了进度再弹失败会读成两句话叠在一起，第一句还是假的。
      */
     opts?.onStart?.()
-    const prompt = buildIconPrompt(items)
-    const r = (await bridge
-      .aiChat({
+    /** 桥面返回 `unknown`：在这里一次收窄，后面的读法才不用各自断言 */
+    const chat = async (system: string, user: string): Promise<{ ok?: boolean; text?: string; reason?: string } | null> => {
+      const raw: unknown = await aiChat({
         configId: scene.config.id,
         baseUrl: scene.config.baseUrl,
         model: scene.model,
-        system: prompt.system,
-        user: prompt.user,
+        system,
+        user,
         json: true,
-      })
-      .catch(() => null)) as { ok?: boolean; text?: string; reason?: string } | null
+      }).catch(() => null)
+      if (raw === null || typeof raw !== 'object') return null
+      const ok = 'ok' in raw ? raw.ok : undefined
+      const text = 'text' in raw ? raw.text : undefined
+      const reason = 'reason' in raw ? raw.reason : undefined
+      return {
+        ok: typeof ok === 'boolean' ? ok : undefined,
+        text: typeof text === 'string' ? text : undefined,
+        reason: typeof reason === 'string' ? reason : undefined,
+      }
+    }
+    const prompt = buildIconPrompt(items)
+    const r = await chat(prompt.system, prompt.user)
     if (!r) return { ok: false, reason: 'network' }
-    if (r.ok !== true || typeof r.text !== 'string') return { ok: false, reason: r.reason ?? 'bad-response' }
-    const proposals = parseIconProposals(r.text, items.map((i) => i.id), isKnownIconName)
-    // 没进提示词的块（空块）也补一条 null，调用方据此说「跳过」
-    const got = new Set(proposals.map((p) => p.blockId))
-    for (const id of ids) if (!got.has(id)) proposals.push({ blockId: id, candidate: { icon: null, reason: 'empty' } })
+    if (r.ok !== true || r.text === undefined) return { ok: false, reason: r.reason ?? 'bad-response' }
+    const byId = new Map(
+      parseIconProposals(r.text, items.map((i) => i.id), ICON_CATALOG).map((p) => [p.blockId, p]),
+    )
+    const misses = [...byId.values()].filter((p) => p.candidate.icon === null)
+    if (misses.length > 0) {
+      const retryItems = misses.map((p) => ({
+        id: p.blockId,
+        text: app.blockPromptText(p.blockId),
+        candidates: searchIconNames(normalizeIconName(p.raw), 12),
+      }))
+      const retry = buildIconRetryPrompt(retryItems)
+      const r2 = await chat(retry.system, retry.user)
+      if (r2?.ok === true && r2.text !== undefined) {
+        for (const p of parseIconProposals(r2.text, retryItems.map((i) => i.id), ICON_CATALOG)) {
+          const prev = byId.get(p.blockId)
+          if (prev && prev.candidate.icon === null && p.candidate.icon !== null) byId.set(p.blockId, p)
+        }
+      }
+    }
     return {
       ok: true,
-      proposals: proposals.map((p) => ({ blockId: p.blockId, icon: p.candidate.icon })),
+      proposals: ids.map((blockId) => {
+        const p = byId.get(blockId)
+        if (!p) return { blockId, icon: null, reason: 'no-content' as const }
+        return p.candidate.icon !== null
+          ? { blockId, icon: p.candidate.icon }
+          : { blockId, icon: null, reason: 'none' as const }
+      }),
     }
   },
   /**
@@ -3856,10 +3898,18 @@ const app: App = {
         .filter((p): p is { blockId: string; icon: string } => typeof p.icon === 'string' && p.icon !== '')
         .map((p) => ({ blockId: p.blockId, text: app.blockPromptText(p.blockId), icon: p.icon }))
       if (rows.length === 0) {
-        app.toast(t('ui.ai.icons.none'), 'info')
+        // 「没正文可判」和「问了没给」是两句话：前者根本没发请求，说成模型失败是假话
+        const asked = r.proposals.some((p) => p.reason !== 'no-content')
+        app.toast(t(asked ? 'ui.ai.icons.none' : 'ui.ai.icons.noContent'), 'info')
         return
       }
-      openIconProposals({ layers, anchor, rows, failed: r.proposals.length - rows.length, onApply })
+      openIconProposals({
+        layers,
+        anchor,
+        rows,
+        failed: r.proposals.filter((p) => p.reason === 'none').length,
+        onApply,
+      })
     })
   },
   openBlockConfig: (blockId, opts) => panels.openBlockConfig(blockId, opts),

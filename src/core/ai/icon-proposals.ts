@@ -11,12 +11,14 @@
  * 模型很容易把顺序搞错（尤其输出被截断时）。按 `id` 对回去，顺序错了也无害；
  * 按位置对，一次错位就把所有图标配到别的块上——那是静默的错，且很难看出来。
  */
-import { iconFromModelText, type IconCandidate } from './icon-value.ts'
+import { iconFromModelText, type IconCandidate, type IconCatalog } from './icon-value.ts'
 
 /** 一块的提案（`icon: null` ⇒ 这块没给，界面标「跳过」，不是整批失败） */
 export interface IconProposal {
   blockId: string
   candidate: IconCandidate
+  /** 模型原话（`icon` 的原文）——第二轮据此在本地找候选名 */
+  raw: string
 }
 
 /**
@@ -54,24 +56,30 @@ export function extractJson(text: string): unknown {
 export function parseIconProposals(
   text: string,
   ids: readonly string[],
-  isKnownIcon: (name: string) => boolean,
+  catalog: IconCatalog,
 ): IconProposal[] {
   const wanted = new Set(ids)
-  const got = new Map<string, IconCandidate>()
+  const got = new Map<string, { candidate: IconCandidate; raw: string }>()
   const parsed = extractJson(text)
-  const list = Array.isArray(parsed)
-    ? parsed
-    : parsed && typeof parsed === 'object' && Array.isArray((parsed as { icons?: unknown }).icons)
-      ? ((parsed as { icons: unknown[] }).icons)
-      : []
+  let list: unknown[] = []
+  if (Array.isArray(parsed)) list = parsed
+  else if (parsed && typeof parsed === 'object' && 'icons' in parsed && Array.isArray(parsed.icons)) list = parsed.icons
   for (const item of list) {
     if (!item || typeof item !== 'object') continue
     const o = item as { id?: unknown; icon?: unknown }
     if (typeof o.id !== 'string' || !wanted.has(o.id) || got.has(o.id)) continue
     const raw = typeof o.icon === 'string' ? o.icon : ''
-    got.set(o.id, raw === '' ? { icon: null, reason: 'empty' } : iconFromModelText(raw, isKnownIcon))
+    got.set(o.id, {
+      candidate: raw === '' ? { icon: null, reason: 'empty' } : iconFromModelText(raw, catalog),
+      raw,
+    })
   }
-  return ids.map((blockId) => ({ blockId, candidate: got.get(blockId) ?? { icon: null, reason: 'empty' } }))
+  return ids.map((blockId) => {
+    const hit = got.get(blockId)
+    return hit
+      ? { blockId, candidate: hit.candidate, raw: hit.raw }
+      : { blockId, candidate: { icon: null, reason: 'empty' }, raw: '' }
+  })
 }
 
 /**
@@ -109,7 +117,33 @@ export function buildIconPrompt(items: readonly { id: string; text: string }[]):
     system:
       'You pick icons for outline blocks. Reply with JSON only: an array of {"id": string, "icon": string}. ' +
       'The icon must be one Lucide icon name (lowercase, hyphenated, e.g. "rocket", "book-open") or a single emoji. ' +
+      'Only use names you are sure exist; if you are unsure of the exact name, reply with a single emoji instead. ' +
       'Skip any block that has no clear meaning by leaving it out of the array. Do not explain.',
     user: JSON.stringify(items.map((i) => ({ id: i.id, text: i.text }))),
+  }
+}
+
+/** 第二轮的一块：正文 ＋ 本地搜出的候选名（可能为空） */
+export interface IconRetryItem {
+  id: string
+  text: string
+  candidates: readonly string[]
+}
+
+/**
+ * **第二轮的提示词**：第一轮没给上的块，把本地候选摊给它**选**。
+ *
+ * 模型失败几乎都是「名字不在表里」，不是「没有合适的图标」——再问一次开卷回忆
+ * 只会再错一次。所以这一轮是封闭选择：从候选里挑一个，挑不出回一个 emoji。
+ * 两种输出都必然可写进 `_icon`，命中率不再取决于模型记不记得 2356 个专名。
+ */
+export function buildIconRetryPrompt(items: readonly IconRetryItem[]): { system: string; user: string } {
+  return {
+    system:
+      'You pick icons for outline blocks. The previous answer was missing or used Lucide names that do not exist. ' +
+      'For each block, reply with exactly one name from that block\'s "candidates" list; if the list is empty ' +
+      'or none of the candidates fits, reply with a single emoji. ' +
+      'Reply with JSON only: an array of {"id": string, "icon": string}. Do not invent icon names. Do not explain.',
+    user: JSON.stringify(items.map((i) => ({ id: i.id, text: i.text, candidates: i.candidates }))),
   }
 }

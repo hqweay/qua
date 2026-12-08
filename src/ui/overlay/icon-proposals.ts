@@ -14,7 +14,7 @@
  *   ③ **一次写**：点「写入 N 个」把勾上的那批交给调用方——**一笔撤销**。
  */
 import { t } from '../../core/infra/msg.ts'
-import { renderIcon, ICON_PATHS, isIconRef } from '../../view/icons.ts'
+import { renderIcon, isIconRef } from '../../view/icons.ts'
 import type { Layers } from './layers.ts'
 import { renderIconPicker } from './icon-picker.ts'
 
@@ -38,11 +38,6 @@ export interface IconProposalsOpts {
   onApply: (picks: { blockId: string; icon: string }[]) => void
   /** 用户点了「重试」（可选；没有就不画那颗钮） */
   onRetry?: () => void
-}
-
-/** 图标名表判据（`core` 不能 import `view`，由这里注入） */
-export function isKnownIconName(name: string): boolean {
-  return name in ICON_PATHS
 }
 
 /** 显示值：矢量图标引用（`lucide` 前缀）或 emoji 都是合法图标值 */

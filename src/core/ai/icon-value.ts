@@ -20,29 +20,63 @@
 /** 模型输出 → 可写进 `_icon` 的值；认不出 ⇒ `null`（不猜、不截断） */
 export type IconCandidate = { icon: string } | { icon: null; reason: 'empty' | 'unknown' | 'not-icon' }
 
+/**
+ * **图标名表**（由调用方注入：`core` 不能 import `view`，数据住 `view/icon-catalog.ts`）。
+ *
+ * `has` 是准入判据；`search` 只用来**收敛写法**——模型给的名字不在表里时，
+ * 本地找近似名，唯一候选才采纳，多个候选交给第二轮让模型选。
+ */
+export interface IconCatalog {
+  has(name: string): boolean
+  search(query: string, limit?: number): readonly string[]
+}
+
 /** `lucide:` 前缀（与 `view/icons.ts` 的 `isIconRef` 同一个词） */
 const LUCIDE_PREFIX = 'lucide:'
 
 /**
+ * **把模型给的一段话收成候选图标名**（小写、连字符）。
+ *
+ * 模型给的名字常带方言：`Book Open`、`book_open`、`lucide-rocket`、
+ * `Lucide: rocket`、句尾标点、前面一句中文。这些都只差一层归一；
+ * 归一后仍要过表——放宽的是**写法**，不是准入。
+ */
+export function normalizeIconName(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/^lucide[:\-_\s]+/, '')
+    .replace(/^icon[:\-_\s]+/, '')
+    .replace(/[^a-z0-9\s_-]+/g, ' ')
+    .trim()
+    .replace(/[\s_]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
+/**
  * **把模型的一句话收成一个图标值**。
  *
- * 接受三种写法（模型三种都常给）：`lucide:rocket`、`rocket`（裸名）、单个 emoji。
- * 裸名先当矢量图标名查；查不到再看它是不是**单个字素**（emoji/字符）——
- * 这条顺序重要：`rocket` 既是可能的图标名，也是七个字母，不该被当成文本。
+ * 四步：归一写法 → 精确查表 → 单字素当字面 → 唯一近似名采纳。
  *
- * `isKnownIcon` 只回答「这个裸名是不是已知矢量图标」。
+ * 顺序里有两条判据：① 单字符先查表（表里有一个 `x`，`x` 是图标不是字母），
+ * 查不到才按字面保留原样；② 近似名**只收唯一候选**——多个说明有歧义
+ * （`note` 会命中一排 `sticky-note-*`），交给第二轮让模型选，不在本地猜：
+ * 写入是一键批量，猜错比不给更难发现。
  */
-export function parseIconCandidate(raw: string, isKnownIcon: (name: string) => boolean): IconCandidate {
+export function parseIconCandidate(raw: string, catalog: IconCatalog): IconCandidate {
   const s = raw.trim().replace(/^["'`]|["'`]$/g, '').trim()
   if (s === '') return { icon: null, reason: 'empty' }
-  if (s.startsWith(LUCIDE_PREFIX)) {
-    const name = s.slice(LUCIDE_PREFIX.length).trim()
-    return isKnownIcon(name) ? { icon: `${LUCIDE_PREFIX}${name}` } : { icon: null, reason: 'unknown' }
-  }
-  if (isKnownIcon(s)) return { icon: `${LUCIDE_PREFIX}${s}` }
+  const name = normalizeIconName(s)
+  if (name !== '' && catalog.has(name)) return { icon: `${LUCIDE_PREFIX}${name}` }
   // 单字素（emoji 或单个字符）：`[...s]` 按码点切，`👨‍👩‍👧` 这类组合序列会被切成多段 ⇒ 用 Intl.Segmenter 判
   if (isSingleGrapheme(s)) return { icon: s }
-  return { icon: null, reason: 'not-icon' }
+  if (name !== '') {
+    const hits = catalog.search(name, 2)
+    if (hits.length === 1) return { icon: `${LUCIDE_PREFIX}${hits[0]}` }
+  }
+  const looksLikeRef = /^lucide[:\-_\s]/i.test(s)
+  return { icon: null, reason: looksLikeRef ? 'unknown' : 'not-icon' }
 }
 
 /** 这一段是不是**恰好一个字素**（emoji 组合序列算一个） */
@@ -67,12 +101,12 @@ export function isSingleGrapheme(s: string): boolean {
  * 没有再整段收。找不到可用的 ⇒ `null` 的候选（调用点把它标成「这一块跳过」，
  * 不是整批失败）。
  */
-export function iconFromModelText(text: string, isKnownIcon: (name: string) => boolean): IconCandidate {
+export function iconFromModelText(text: string, catalog: IconCatalog): IconCandidate {
   const quoted = /`([^`]+)`/.exec(text)
   if (quoted?.[1]) {
-    const c = parseIconCandidate(quoted[1], isKnownIcon)
+    const c = parseIconCandidate(quoted[1], catalog)
     if (c.icon !== null) return c
   }
   const firstLine = text.split(/\r?\n/, 1)[0] ?? ''
-  return parseIconCandidate(firstLine, isKnownIcon)
+  return parseIconCandidate(firstLine, catalog)
 }

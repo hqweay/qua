@@ -59,6 +59,35 @@ export function isIconRef(v: string): boolean {
   return v.startsWith('lucide:')
 }
 
+/** 这个名字在 catalog 里吗（`Object.hasOwn`：原型链上的 `constructor` 不是图标名） */
+export function hasIconName(name: string): boolean {
+  return Object.hasOwn(ICON_PATHS, name)
+}
+
+/**
+ * **按名字里的词找近似图标名**（相关度从高到低）。
+ *
+ * 只服务 AI 提案的解析：模型给 `rocket-launch` 时，表里唯一的 `rocket`
+ * 就能本地收下；`note` 会命中一排 `sticky-note-*`，多个候选说明有歧义，
+ * 调用方据此不做本地猜测。共用整词算分，整名互为前缀再加一档，
+ * 同分短名优先（更通用的那张脸）。
+ */
+export function searchIconNames(query: string, limit = 20): string[] {
+  const q = query.trim().toLowerCase()
+  if (q === '') return []
+  const qTokens = q.split('-').filter(Boolean)
+  const scored: { name: string; score: number }[] = []
+  for (const name of Object.keys(ICON_PATHS)) {
+    let shared = 0
+    for (const token of name.split('-')) if (qTokens.includes(token)) shared += 1
+    if (shared === 0) continue
+    const prefix = name.startsWith(q) || q.startsWith(name) ? 2 : 0
+    scored.push({ name, score: shared * 10 + prefix })
+  }
+  scored.sort((a, b) => b.score - a.score || a.name.length - b.name.length || a.name.localeCompare(b.name))
+  return scored.slice(0, limit).map((s) => s.name)
+}
+
 /**
  * **图标槽的唯一解析点**：清空宿主 → 写 `data-icon`（给门禁/主题读）→ 放 SVG 或字面文本。
  *
@@ -88,7 +117,7 @@ export function renderIcon(
     return
   }
   const name = raw.slice('lucide:'.length)
-  if (name in ICON_PATHS) {
+  if (hasIconName(name)) {
     host.appendChild(createIcon(name as IconName, size))
     return
   }

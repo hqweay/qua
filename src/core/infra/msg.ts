@@ -2441,6 +2441,7 @@ export const MSG = {
   'ui.ai.icons.apply': '写入 {n} 个',
   'ui.ai.icons.applied': '已写入 {n} 个图标',
   'ui.ai.icons.none': '模型没给出可用的图标',
+  'ui.ai.icons.noContent': '这些块没有正文，没东西可判断',
   'ui.ai.icons.skipped': '{n} 个没给图标',
   'ui.ai.icons.failed': '{n} 个问失败',
   'ui.ai.icons.retry': '重试',

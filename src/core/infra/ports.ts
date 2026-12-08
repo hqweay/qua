@@ -674,12 +674,18 @@ export interface App {
    * 只问、不写：返回值是每块的候选（`icon: null` ＝ 这块没给）。写由调用方
    * 在用户点头之后走 `setBlockIcon`，整批收在一个撤销条目里。
    *
+   * `reason` 把两种「没给」分开：`no-content` ＝ 这块没有正文，压根没问；
+   * `none` ＝ 问了（含第二轮）但没给出可用图标。报文案时不能混为一谈。
+   *
    * 失败带一个封闭码（`no-config`／`no-key`／`auth`／`network`…），由调用方翻成人话。
    */
   proposeIcons(
     ids: readonly string[],
     opts?: { onStart?: () => void },
-  ): Promise<{ ok: true; proposals: { blockId: string; icon: string | null }[] } | { ok: false; reason: string }>
+  ): Promise<
+    | { ok: true; proposals: { blockId: string; icon: string | null; reason?: 'no-content' | 'none' }[] }
+    | { ok: false; reason: string }
+  >
   /**
    * **打开图标提案的审阅面**（浮层）：问模型 → 逐块给候选 → 用户勾选 → `onApply`。
    *

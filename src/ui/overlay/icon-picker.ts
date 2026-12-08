@@ -16,7 +16,7 @@
  *     点了立即生效不关浮层——色与脸是两条轴，一次只动一条。
  */
 import { IDENTITY_COLORS } from '../../core/index.ts'
-import { ICON_PATHS, createIcon, isIconRef } from '../../view/icons.ts'
+import { ICON_PATHS, createIcon, hasIconName, isIconRef } from '../../view/icons.ts'
 import { identityColorCss } from '../../core/identity/faces.ts'
 import type { Layers } from './layers.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -271,7 +271,7 @@ export function renderIconPicker(host: HTMLElement, o: IconPickerOpts): void {
       b.dataset.icon = value
       if (isIconRef(value)) {
         const name = value.slice('lucide:'.length)
-        if (name in ICON_PATHS) host.appendChild(createIcon(name as keyof typeof ICON_PATHS, 'lg'))
+        if (hasIconName(name)) host.appendChild(createIcon(name as keyof typeof ICON_PATHS, 'lg'))
         else host.appendChild(createIcon('circle-help', 'lg'))
       } else {
         host.textContent = value
@@ -322,7 +322,7 @@ export function renderIconPicker(host: HTMLElement, o: IconPickerOpts): void {
     recentRow.replaceChildren()
     for (const v of recentOf()) {
       // 名字已不在 catalog 的（vendor 升级后改名）不画——画出来只会是占位问号
-      if (isIconRef(v) && !(v.slice('lucide:'.length) in ICON_PATHS)) continue
+      if (isIconRef(v) && !hasIconName(v.slice('lucide:'.length))) continue
       recentRow.appendChild(mkCell(v, v.startsWith('lucide:') ? v.slice('lucide:'.length) : v).el)
     }
   }

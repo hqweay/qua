@@ -675,6 +675,7 @@ export const EN4 = {
   'ui.ai.icons.apply': 'Write {n}',
   'ui.ai.icons.applied': 'Wrote {n} icons',
   'ui.ai.icons.none': 'The model gave no usable icon',
+  'ui.ai.icons.noContent': 'These blocks have no text to judge',
   'ui.ai.icons.skipped': '{n} got no icon',
   'ui.ai.icons.failed': '{n} failed',
   'ui.ai.icons.retry': 'Retry',

@@ -9,10 +9,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildChatBody, chatCompletionsUrl, modelsUrl, readChatText, readModelIds } from '../src/core/ai/provider.ts'
-import { iconFromModelText, isSingleGrapheme, parseIconCandidate } from '../src/core/ai/icon-value.ts'
-import { buildIconPrompt, composePromptText, extractJson, parseIconProposals, PROMPT_CHILD_LIMIT } from '../src/core/ai/icon-proposals.ts'
+import { iconFromModelText, isSingleGrapheme, normalizeIconName, parseIconCandidate, type IconCatalog } from '../src/core/ai/icon-value.ts'
+import { buildIconPrompt, buildIconRetryPrompt, composePromptText, extractJson, parseIconProposals, PROMPT_CHILD_LIMIT } from '../src/core/ai/icon-proposals.ts'
 
-const known = (name: string): boolean => name === 'rocket' || name === 'book-open'
+const catalog: IconCatalog = {
+  has: (name) => name === 'rocket' || name === 'book-open' || name === 'x',
+  search: (q) => (q === 'launch' ? ['rocket'] : q === 'note' ? ['sticky-note', 'sticky-note-check'] : []),
+}
 
 test('端点路径：只补不猜（/v1 由用户填的 baseUrl 决定）', () => {
   assert.equal(chatCompletionsUrl('https://api.deepseek.com'), 'https://api.deepseek.com/chat/completions')
@@ -52,14 +55,30 @@ test('读模型表：兼容 {data:[{id}]} 与 {models:[...]} 两种形态', () =
   assert.deepEqual(readModelIds(null), [])
 })
 
-test('图标值：三种写法都收（lucide 前缀、裸名、单字素），认不出给原因', () => {
-  assert.deepEqual(parseIconCandidate('lucide:rocket', known), { icon: 'lucide:rocket' })
-  assert.deepEqual(parseIconCandidate('rocket', known), { icon: 'lucide:rocket' }, '裸名先当矢量图标查')
-  assert.deepEqual(parseIconCandidate('`book-open`', known), { icon: 'lucide:book-open' }, '反引号要剥')
-  assert.deepEqual(parseIconCandidate('🚀', known), { icon: '🚀' })
-  assert.deepEqual(parseIconCandidate('', known), { icon: null, reason: 'empty' })
-  assert.deepEqual(parseIconCandidate('lucide:not-a-real-icon', known), { icon: null, reason: 'unknown' })
-  assert.deepEqual(parseIconCandidate('a whole sentence', known), { icon: null, reason: 'not-icon' })
+test('图标值：写法先归一，再查表（大小写/下划线/空格/前缀都收）', () => {
+  assert.equal(normalizeIconName(' Lucide: Book Open. '), 'book-open')
+  assert.deepEqual(parseIconCandidate('lucide:rocket', catalog), { icon: 'lucide:rocket' })
+  assert.deepEqual(parseIconCandidate('rocket', catalog), { icon: 'lucide:rocket' }, '裸名先当矢量图标查')
+  assert.deepEqual(parseIconCandidate('`book-open`', catalog), { icon: 'lucide:book-open' }, '反引号要剥')
+  assert.deepEqual(parseIconCandidate('Rocket', catalog), { icon: 'lucide:rocket' })
+  assert.deepEqual(parseIconCandidate('book_open', catalog), { icon: 'lucide:book-open' })
+  assert.deepEqual(parseIconCandidate('Book Open', catalog), { icon: 'lucide:book-open' })
+  assert.deepEqual(parseIconCandidate('Lucide: rocket', catalog), { icon: 'lucide:rocket' })
+  assert.deepEqual(parseIconCandidate('lucide-rocket', catalog), { icon: 'lucide:rocket' })
+  assert.deepEqual(parseIconCandidate('🚀', catalog), { icon: '🚀' })
+  assert.deepEqual(parseIconCandidate('', catalog), { icon: null, reason: 'empty' })
+  assert.deepEqual(parseIconCandidate('lucide:not-a-real-icon', catalog), { icon: null, reason: 'unknown' })
+  assert.deepEqual(parseIconCandidate('a whole sentence', catalog), { icon: null, reason: 'not-icon' })
+})
+
+test('图标值：归一后仍不认识 ⇒ 唯一近似名才本地采纳；多个候选不猜', () => {
+  assert.deepEqual(parseIconCandidate('launch', catalog), { icon: 'lucide:rocket' })
+  assert.deepEqual(parseIconCandidate('note', catalog), { icon: null, reason: 'not-icon' }, '多个候选说明有歧义')
+})
+
+test('图标值：单字素保留原样；单字符图标名先查表', () => {
+  assert.deepEqual(parseIconCandidate('A', catalog), { icon: 'A' })
+  assert.deepEqual(parseIconCandidate('x', catalog), { icon: 'lucide:x' })
 })
 
 test('单字素：emoji 组合序列算一个（按码点切会切碎）', () => {
@@ -70,9 +89,9 @@ test('单字素：emoji 组合序列算一个（按码点切会切碎）', () =>
 })
 
 test('从一句话里取图标：先认反引号包住的那段，没有再收第一行', () => {
-  assert.deepEqual(iconFromModelText('推荐 `rocket`，因为它表示发布', known), { icon: 'lucide:rocket' })
-  assert.deepEqual(iconFromModelText('rocket', known), { icon: 'lucide:rocket' })
-  assert.deepEqual(iconFromModelText('a long explanation\nmore', known), { icon: null, reason: 'not-icon' })
+  assert.deepEqual(iconFromModelText('推荐 `rocket`，因为它表示发布', catalog), { icon: 'lucide:rocket' })
+  assert.deepEqual(iconFromModelText('rocket', catalog), { icon: 'lucide:rocket' })
+  assert.deepEqual(iconFromModelText('a long explanation\nmore', catalog), { icon: null, reason: 'not-icon' })
 })
 
 test('取 JSON：剥代码围栏，再退到括号区间', () => {
@@ -91,7 +110,7 @@ test('整批提案按 id 对回：多回的丢掉、拼错的丢掉、没给到�
     { id: 'b1', icon: 'book-open' }, // 重复：先到的为准
     { id: 'ghost', icon: 'rocket' }, // 不在目标集里
   ])
-  const out = parseIconProposals(text, ids, known)
+  const out = parseIconProposals(text, ids, catalog)
   assert.deepEqual(
     out.map((p) => [p.blockId, p.candidate.icon]),
     [
@@ -100,11 +119,12 @@ test('整批提案按 id 对回：多回的丢掉、拼错的丢掉、没给到�
       ['b3', '🚀'],
     ],
   )
+  assert.equal(out[1].raw, 'not-an-icon-name-here', '原话要留着：第二轮据此找候选名')
 })
 
 test('整批提案：一条坏不影响别的（按块容错，不整批失败）', () => {
   const text = '[{"id":"b1","icon":"rocket"},{"id":"b2"},not json]'
-  const out = parseIconProposals(text, ['b1', 'b2'], known)
+  const out = parseIconProposals(text, ['b1', 'b2'], catalog)
   // 整段 JSON 坏掉 ⇒ 一条都拿不到，但仍返回「每块一条 null」，调用方照样能报「都没给」
   assert.equal(out.length, 2)
   assert.ok(out.every((p) => p.candidate.icon === null))
@@ -114,8 +134,17 @@ test('提示词：只认 id 与图标名，明确说「不解释、跳过就留�
   const p = buildIconPrompt([{ id: 'b1', text: '发布流程' }])
   assert.match(p.system, /JSON only/)
   assert.match(p.system, /Lucide icon name/)
+  assert.match(p.system, /emoji/)
   assert.match(p.system, /Do not explain/)
   assert.deepEqual(JSON.parse(p.user), [{ id: 'b1', text: '发布流程' }])
+})
+
+test('第二轮提示词：只给候选名，选不出退 emoji，不许再造名字', () => {
+  const p = buildIconRetryPrompt([{ id: 'b1', text: '发布流程', candidates: ['rocket'] }])
+  assert.match(p.system, /candidates/)
+  assert.match(p.system, /emoji/)
+  assert.match(p.system, /Do not invent/)
+  assert.deepEqual(JSON.parse(p.user), [{ id: 'b1', text: '发布流程', candidates: ['rocket'] }])
 })
 
 test('喂给模型的文本：标题 ＋ 缩进子块（缩进就是层级）', () => {
