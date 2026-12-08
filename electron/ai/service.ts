@@ -18,6 +18,7 @@
  * 渲染层拿到的是「连接正常」或一句失败原因。
  */
 import { readAiSecret, writeAiSecret, type KeyStoreDeps } from '../sync/key-store.ts'
+import type { Transport } from '../net/transport.ts'
 import {
   buildChatBody,
   chatCompletionsUrl,
@@ -51,9 +52,10 @@ function failureOf(status: number, where: 'chat' | 'models'): AiFailure {
 async function requestJson(
   url: string,
   init: RequestInit,
+  http: Transport,
 ): Promise<{ ok: true; status: number; body: unknown } | { ok: false; reason: AiFailure; detail?: string }> {
   try {
-    const res = await fetch(url, init)
+    const res = await http(url, init)
     const text = await res.text()
     let body: unknown = null
     try {
@@ -72,15 +74,18 @@ async function requestJson(
 /** 一次调用要的密钥条目：配置 id（钥匙串按它派生条目） */
 export type AiCall = AiChatRequest & { configId: string }
 
+/** 主进程侧依赖：钥匙串目录 ＋ 出站传输（组合根装 trace／夹具；不许绕过缝） */
+export type AiDeps = KeyStoreDeps & { http: Transport }
+
 /** 一次探针：先打 `/models`（最便宜，且最能判「钥匙对不对」） */
 export async function probe(
-  deps: KeyStoreDeps,
+  deps: AiDeps,
   cfg: { id: string; baseUrl: string; model?: string },
 ): Promise<AiProbeResult> {
   const key = readAiSecret(deps, cfg.id)
   if (key === null) return { ok: false, reason: 'no-key' }
   const headers: Record<string, string> = { Authorization: `Bearer ${key}` }
-  const r = await requestJson(modelsUrl(cfg.baseUrl), { headers, signal: AbortSignal.timeout(MODELS_TIMEOUT_MS) })
+  const r = await requestJson(modelsUrl(cfg.baseUrl), { headers, signal: AbortSignal.timeout(MODELS_TIMEOUT_MS) }, deps.http)
   if (!r.ok) return { ok: false, reason: r.reason, ...(r.detail !== undefined ? { detail: r.detail } : {}) }
   if (r.status === 200) {
     const models = readModelIds(r.body)
@@ -99,7 +104,7 @@ export async function probe(
 }
 
 /** 一次对话：发一段文字，收一段文字 */
-export async function chat(deps: KeyStoreDeps, req: AiCall): Promise<AiChatResult> {
+export async function chat(deps: AiDeps, req: AiCall): Promise<AiChatResult> {
   const key = readAiSecret(deps, req.configId)
   if (key === null) return { ok: false, reason: 'no-key' }
   const { configId: _configId, ...body } = req
@@ -108,7 +113,7 @@ export async function chat(deps: KeyStoreDeps, req: AiCall): Promise<AiChatResul
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
     body: JSON.stringify(buildChatBody(body)),
     signal: AbortSignal.timeout(CHAT_TIMEOUT_MS),
-  })
+  }, deps.http)
   if (!r.ok) return { ok: false, reason: r.reason, ...(r.detail !== undefined ? { detail: r.detail } : {}) }
   if (r.status !== 200) {
     const detail = typeof r.body === 'string' ? r.body.slice(0, 200) : undefined

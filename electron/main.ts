@@ -26,6 +26,7 @@ import {
   type MenuItemConstructorOptions,
   type WebContents,
 } from 'electron'
+import { createHttpTransports } from './net/transport.ts'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -542,6 +543,15 @@ function buildMenu(): Menu {
 /* ------------------------------------------------------------ 生命周期 */
 
 /**
+ * **出站 HTTP 的唯一安装点**：`fetch` 与 `net.fetch` 各一条，trace／夹具只在这里装一次。
+ * `QUA_HTTP_TRACE`（`1`／`full`）与 `QUA_HTTP_FIXTURES`（JSON 文件）的说明在 `net/transport.ts`。
+ */
+const http = createHttpTransports({
+  fetch: (input, init) => fetch(input, init),
+  net: (input, init) => net.fetch(String(input), init),
+})
+
+/**
  * 库管理器：一库一窗、会话、IPC 路由。
  *
  * 为什么在 `whenReady` 之前建：`installIpc()` 必须在任何窗口加载之前装好
@@ -553,6 +563,7 @@ const manager = new LibraryManager({
   readBounds: readState,
   writeBounds: (w) => scheduleWriteState(w),
   userDataDir: app.getPath('userData'),
+  http: http.fetch,
 })
 
 manager.installIpc()
@@ -652,6 +663,7 @@ ipcMain.handle('qua:library/create-new', (_e, name: unknown) => {
  */
 const updater: Updater = createUpdater({
   userData: USER_DATA,
+  http: http.net,
   /** 系统进度条：macOS 在 Dock 图标下、Windows 在任务栏按钮上 */
   onProgress: (progress) => {
     for (const win of BrowserWindow.getAllWindows()) win.setProgressBar(progress === null ? -1 : progress)
@@ -762,7 +774,7 @@ ipcMain.handle('qua:updates/set-auto', (_e, enabled: unknown) => {
  *
  * 配置本身（端点／模型／场景）住渲染层的设备偏好：它不含密钥，画表单要用。
  */
-const aiDeps = { userDataDir: app.getPath('userData') }
+const aiDeps = { userDataDir: app.getPath('userData'), http: http.fetch }
 
 ipcMain.handle('qua:ai/probe', (_e, cfg: unknown) => {
   const c = cfg && typeof cfg === 'object' ? (cfg as Record<string, unknown>) : null

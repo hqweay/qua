@@ -19,7 +19,7 @@ import { basename, join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
-import { net } from 'electron'
+import type { Transport } from '../net/transport.ts'
 import type { UpdateAsset } from './pick.ts'
 
 /** 一次下载的进度（`total` 用 release asset 的字节数，不信响应头） */
@@ -35,6 +35,8 @@ export interface DownloadOptions {
   onProgress?: (p: DownloadProgress) => void
   /** 请求头里的身份；GitHub 的资产 CDN 不要求，但别匿名得像爬虫 */
   userAgent: string
+  /** 出站传输（组合根装 trace／夹具） */
+  fetch: Transport
 }
 
 /** 进度回调的最小间隔：菜单重建跟着它走，不必每读一块就重建一次 */
@@ -60,7 +62,7 @@ export async function downloadUpdate(asset: UpdateAsset, opts: DownloadOptions):
   const part = `${dest}.part`
   rmSync(part, { force: true })
 
-  const res = await net.fetch(asset.url, {
+  const res = await opts.fetch(asset.url, {
     headers: { 'user-agent': opts.userAgent, accept: 'application/octet-stream' },
     redirect: 'follow',
     signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),

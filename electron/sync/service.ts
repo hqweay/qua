@@ -22,6 +22,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Transport } from '../net/transport.ts'
 import type { LibraryKeyState } from './keys.ts'
 import { createLibraryKey, importKey, keyStateFromRootKey, unlockWithCode, exportKey, type UnlockResult } from './keys.ts'
 import {
@@ -159,6 +160,8 @@ export class SyncService {
   private readonly resetBookkeeping: () => void
   /** 本地簿记是否非空（判「没记过世代的那份缓存要不要作废」） */
   private readonly hasBookkeeping: () => boolean
+  /** 出站传输（组合根装 trace／夹具）；没注入 ⇒ 用默认 `fetch` */
+  private readonly http: Transport | undefined
 
   constructor(args: {
     libraryDir: string
@@ -168,6 +171,7 @@ export class SyncService {
     setSetting: (key: string, value: string) => void
     resetBookkeeping: () => void
     hasBookkeeping: () => boolean
+    http?: Transport
   }) {
     this.libraryDir = args.libraryDir
     this.userDataDir = args.userDataDir
@@ -176,6 +180,7 @@ export class SyncService {
     this.setSetting = args.setSetting
     this.resetBookkeeping = args.resetBookkeeping
     this.hasBookkeeping = args.hasBookkeeping
+    this.http = args.http
   }
 
   /** 这个库的 S3 非密钥配置（没配 ⇒ `null`） */
@@ -230,7 +235,7 @@ export class SyncService {
     const stored = this.s3Stored()
     const secret = this.s3Secret()
     if (!stored || secret === null) return null
-    return new S3Store(s3ConfigOf(stored, secret))
+    return new S3Store(s3ConfigOf(stored, secret), this.http ? { fetch: this.http } : {})
   }
 
   currentStore(): S3Store | null {
@@ -801,6 +806,6 @@ export class SyncService {
 
   /** 供装配层：造一个指向这个库的 S3 存储（引擎要它） */
   storeFor(cfg: S3Config): S3Store {
-    return new S3Store(cfg)
+    return new S3Store(cfg, this.http ? { fetch: this.http } : {})
   }
 }

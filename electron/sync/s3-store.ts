@@ -28,6 +28,7 @@
  */
 import { createHash, createHmac } from 'node:crypto'
 import type { RemoteStore } from '../../src/core/sync/engine.ts'
+import type { Transport } from '../net/transport.ts'
 import { withRetry, type RetryBudget, type RetryClock } from './retry.ts'
 
 /** 连接配置（未来由「连接器」面板填；这里只定形状） */
@@ -171,7 +172,7 @@ function amzDates(now: Date): { amzDate: string; dateStamp: string } {
 export class S3Store implements RemoteStore {
   private readonly cfg: S3Config
   private readonly now: () => Date
-  private readonly fetchImpl: typeof fetch
+  private readonly fetchImpl: Transport
 
   /** 单次请求的超时（毫秒）：没有它，一个挂起的连接会让整轮同步永远 busy */
   private readonly timeoutMs: number
@@ -187,7 +188,7 @@ export class S3Store implements RemoteStore {
     cfg: S3Config,
     opts: {
       now?: () => Date
-      fetch?: typeof fetch
+      fetch?: Transport
       timeoutMs?: number
       retry?: RetryBudget
       clock?: RetryClock

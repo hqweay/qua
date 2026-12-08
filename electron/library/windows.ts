@@ -24,6 +24,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SyncService } from '../sync/service.ts'
+import type { Transport } from '../net/transport.ts'
 import {
   handleBeginFull,
   handleBookCtxs,
@@ -153,6 +154,8 @@ export interface LibraryManagerDeps {
   onRegistryChanged?: () => void
   /** 应用数据目录（钥匙串文件住这里，与库目录无关） */
   userDataDir: string
+  /** 出站传输（组合根装 trace／夹具）；缺省走真实 `fetch` */
+  http?: Transport
 }
 
 export interface OpenedLibrary {
@@ -306,6 +309,7 @@ export class LibraryManager {
        */
       resetBookkeeping: () => clearBookkeeping(session.db),
       hasBookkeeping: () => hasBookkeeping(session.db),
+      ...(this.deps.http ? { http: this.deps.http } : {}),
     })
     /**
      * **启动时用钥匙串自动解锁**：钥匙串里有这份库的 RK 就直接解出来缓存，

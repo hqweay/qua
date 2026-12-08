@@ -20,10 +20,11 @@
  * 由顶栏红点提示，用户点红点才走已有的「发现新版本」原生框。关于页仍可随时拉取状态。
  * 检查失败静默，下载/安装仍由用户显式触发。
  */
-import { BrowserWindow, app, dialog, net, shell, type MessageBoxOptions } from 'electron'
+import { BrowserWindow, app, dialog, shell, type MessageBoxOptions } from 'electron'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { t } from '../../src/core/infra/msg'
+import type { Transport } from '../net/transport.ts'
 import { downloadUpdate } from './download.ts'
 import { pickLatest, type UpdateCheck } from './pick.ts'
 
@@ -103,6 +104,8 @@ export interface Updater {
 
 export function createUpdater(opts: {
   userData: string
+  /** 出站传输（组合根装 trace／夹具）；更新走 `net.fetch` 那条 */
+  http: Transport
   /** 系统进度条（Dock／任务栏）；`null` ＝收掉 */
   onProgress?: (progress: number | null) => void
 }): Updater {
@@ -156,7 +159,7 @@ export function createUpdater(opts: {
       await new Promise((resolve) => setTimeout(resolve, 50))
       return JSON.parse(readFileSync(FEED_FIXTURE, 'utf8'))
     }
-    const res = await net.fetch(FEED_URL, {
+    const res = await opts.http(FEED_URL, {
       headers: { accept: 'application/vnd.github+json', 'user-agent': `qua/${app.getVersion()}` },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     })
@@ -348,6 +351,7 @@ export function createUpdater(opts: {
       path = await downloadUpdate(result.asset, {
         dir: downloadDir,
         userAgent: `qua/${app.getVersion()}`,
+        fetch: opts.http,
         onProgress: (p) => {
           const next = p.total > 0 ? Math.min(100, Math.floor((p.received / p.total) * 100)) : 0
           if (next === percent) return
