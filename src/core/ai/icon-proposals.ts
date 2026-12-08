@@ -74,6 +74,35 @@ export function parseIconProposals(
   return ids.map((blockId) => ({ blockId, candidate: got.get(blockId) ?? { icon: null, reason: 'empty' } }))
 }
 
+/**
+ * **一块喂给模型多少内容**。
+ *
+ * 读子块，因为大纲里一块的身份常常写在子块里（`发布流程` 的下一层就是它的内容）；
+ * 只读标题会让 `阶段二` 这类块完全无从判断。但子块可能很多，所以两道闸：
+ * **每块上限 6 行、每行截 80 字**——它们只限成本，不改变「读不读子块」这个判据。
+ */
+export const PROMPT_CHILD_LIMIT = 6
+export const PROMPT_LINE_LIMIT = 80
+
+/**
+ * 把一块（标题 ＋ 前几行子块）收成给模型的一段。
+ *
+ * 子块用缩进两格表示层级（模型读大纲比读扁平列表准）；超出的行省略并明说
+ * 「还有 N 行」——不说的话模型会以为看到的就是全部，然后按不完整的信息挑图标。
+ */
+export function composePromptText(title: string, childLines: readonly string[]): string {
+  const lines: string[] = []
+  if (title.trim() !== '') lines.push(title.trim().slice(0, PROMPT_LINE_LIMIT))
+  const shown = childLines.slice(0, PROMPT_CHILD_LIMIT)
+  for (const c of shown) {
+    const t = c.trim()
+    if (t !== '') lines.push(`  ${t.slice(0, PROMPT_LINE_LIMIT)}`)
+  }
+  const rest = childLines.length - shown.length
+  if (rest > 0) lines.push(`  …(+${rest})`)
+  return lines.join('\n')
+}
+
 /** 问模型的提示词（一次整批；`ids` 与正文一一对应） */
 export function buildIconPrompt(items: readonly { id: string; text: string }[]): { system: string; user: string } {
   return {

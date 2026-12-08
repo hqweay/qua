@@ -21886,6 +21886,104 @@ await check('M3d AI 配置：拉取模型后默认模型变成下拉（不必先
   return '拉取模型 → 默认模型换成下拉；默认模型留空不拦拉取'
 })
 
+/**
+ * **M3e AI 动作在块菜单里单独成组，且单块也能用**（用户反馈两件：
+ * ① 只能多选块配图标，不合适；② 用 AI 生成图标应当纳入 AI 操作子菜单）。
+ *
+ * 钉三件事：① 单块菜单里有 AI 组与它的子菜单行；② 单块走同一命令能开提案面
+ * （不另造「单块版」）；③ 喂模型的文本**带子块**（缩进两格）。
+ */
+await check('M3e AI：单块菜单有 AI 子菜单；单块能配图标；提示词带子块', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  await ctx.addInitScript(() => {
+    window.qua = {
+      platform: 'web',
+      libraryInfo: async () => ({ status: 'ok', id: 'demo', name: 'demo', hasContent: true }),
+      save: async () => ({ ok: true }),
+      aiProbe: async () => ({ ok: true, models: ['alpha-1'] }),
+      // 记下用户消息，供断言「提示词里有没有子块」
+      aiChat: async (req) => {
+        window.__aiAsked = req
+        return { ok: true, text: JSON.stringify([{ id: req.user.match(/"id":"([^"]+)"/)?.[1] ?? '', icon: 'rocket' }]) }
+      },
+      aiHasSecret: async () => ({ ok: true, has: true }),
+      aiSetSecret: async () => ({ ok: true }),
+    }
+  })
+  const { page } = await openPage(browser, ctx, base)
+  // 先在设备偏好里放一条配置（场景解析要靠它）
+  /**
+   * 走**真实路径**加一条配置（设置 · AI → 添加 → 填地址与模型）。
+   *
+   * 不直接往 localStorage 里塞：设备键是**信封形状**（`{backend, envelope, data}`），
+   * 裸写会被当坏信封丢掉；而 `reload` 会让 `beforeunload` 把内存里的旧偏好写回去。
+   * 走 UI 顺便把「保存这条链」也验了。
+   */
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+  await page.waitForTimeout(350)
+  await page.locator('[data-ai-add]').click()
+  await page.waitForTimeout(250)
+  await page.locator('[data-ai-field="baseUrl"]').fill('https://api.example.test')
+  await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
+  await page.locator('[data-ai-field="defaultModel"]').blur()
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  await page.evaluate(() => window.__qua.quiet(true))
+
+  /**
+   * 找一块**喂给模型的文本不止一行**的块（＝有子块内容）。
+   * `allBlocks()` 不给 `children`（它是扁平投影），所以用 `blockPromptText`
+   * 这个真正的消费口径来挑——顺带钉住「它确实把子块算进去了」。
+   */
+  const target = await page.evaluate(() => {
+    /**
+     * 找一块**自己带子块**的行：`data-has-children` 是渲染器给的层级事实，
+     * `data-block-id` 是它的身份（DOM 契约见 `block-dom.ts` 的注释）。
+     */
+    const el = [...document.querySelectorAll('.blk[data-has-children="1"]')].find(
+      (e) => (e.textContent ?? '').trim() !== '',
+    )
+    return el ? { id: el.dataset.blockId, text: (el.textContent ?? '').trim().slice(0, 30) } : null
+  })
+  assert(target, '前置：种子里要有一块带子块内容的块')
+
+  // 右键那一块 → 菜单里要有 AI 组与子菜单行
+  await page.evaluate((id) => {
+    const el = document.querySelector(`.blk[data-block-id="${id}"] .blk-bullet`) ?? document.querySelector(`.blk[data-block-id="${id}"]`)
+    el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 300, clientY: 300 }))
+  }, target.id)
+  await page.waitForTimeout(400)
+  const menu = await page.evaluate(() => ({
+    groups: [...document.querySelectorAll('.layer-group')].map((e) => e.textContent ?? ''),
+    rows: [...document.querySelectorAll('.layer-item')].map((e) => e.textContent ?? ''),
+  }))
+  assert(menu.groups.includes('AI'), `块菜单里要有 AI 组：${JSON.stringify(menu.groups)}`)
+
+  // 进 AI 子菜单 → 点「用 AI 配图标…」
+  /**
+   * 用**真鼠标**点，不合成事件：菜单行只认 `mousedown`（`layers.ts` 的既有实现），
+   * 而合成 `click` 不会触发它——合成事件在这里的失败形态是「什么都没发生」，
+   * 看起来像「子菜单没做」。
+   */
+  await page.getByText('AI', { exact: false }).last().click()
+  await page.waitForTimeout(400)
+  await page.getByText('用 AI 配图标', { exact: false }).last().click()
+  await page.waitForTimeout(1000)
+
+  const asked = await page.evaluate(() => window.__aiAsked ?? null)
+  assert(asked, '单块也要真的发出请求（不能只有多选那条路能用）')
+  const payload = JSON.parse(asked.user)
+  assert(payload.length === 1 && payload[0].id === target.id, `提示词要只含这一块：${asked.user}`)
+  assert(/\n  /.test(payload[0].text), `提示词要带子块（缩进两格）：${JSON.stringify(payload[0].text)}`)
+
+  const proposals = await page.evaluate(() => document.querySelectorAll('.icon-proposals-row').length)
+  assert(proposals === 1, `提案面要出现一块：${proposals}`)
+
+  await ctx.close()
+  return '单块菜单有 AI 组；单块能配图标；提示词带缩进子块'
+})
+
 /* ---------------------------------------------------------------- 全部页面（role 谓词） */
 
 /**

@@ -1433,6 +1433,7 @@ export const MSG = {
   'menu.group.inline': '行内',
   'menu.group.viewNav': '视图与导航',
   'menu.group.delete': '删除',
+  'menu.group.ai': 'AI',
   'menu.group.value': '值',
   'menu.group.copy': '复制',
   'menu.group.insert': '插入',

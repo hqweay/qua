@@ -337,6 +337,15 @@ export const BINDINGS: Binding[] = [
    * 确认不在绑定层：它按**这次删的连带代价**算，没代价就不问 —— 见命令 handler。
    */
   { command: 'core.block/delete', kind: 'menu', when: 'blockMenuTarget && blockCanDelete', group: 'block/6-delete', order: 10, layer: 'core', keywords: [t('menu.kw.delete'), 'page', 'tag', 'journal'] },
+
+  /* ---- AI：发外部请求的动作单独成组（见 group-titles 的 block/7-ai） ---- */
+  /**
+   * 单块也走同一个命令：`targetIds` 缺省就取块选区，而单块菜单进来时选区为空
+   * （打开菜单时已被清掉）⇒ 命令回落到 `blockId`。**一条命令、两个入口**，
+   * 不另造一条「单块版」——那样两份提示词与两条审阅面迟早分叉。
+   */
+  { submenu: 'blockAi/', kind: 'menu', when: 'blockMenuTarget', group: 'block/7-ai', order: 10, layer: 'core', label: t('menu.group.ai'), actsOn: 'block' },
+  { command: 'core.ai/set-icons', kind: 'menu', when: 'blockMenuTarget', group: 'blockAi/1', order: 10, layer: 'core', keywords: ['icon', 'ai'], actsOn: 'block' },
   /* 「粘贴为…」的两档：同一个命令，只差一个看法（菜单动态项由装配层现画，绑定点只给选项） */
   /**
    * ⚠️ 判据用 `blockFocused`（编辑器上下文里**有**这个键），不要用 `editorFocus`：
@@ -361,9 +370,14 @@ export const BINDINGS: Binding[] = [
   { command: 'core.notes/create', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 25, layer: 'core', icon: 'lucide:message-circle', label: t('menu.label.writeNote') },
   { command: 'core.editor/copy-selected-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 20, layer: 'core' },
   { command: 'core.editor/copy-selected-block-refs', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 30, layer: 'core', keywords: ['ref', t('menu.kw.ref')] },
-  // 用 AI 配图标：批量动作里唯一零数据丢失风险的一条（只写一个可见的字符串），
-  // 也是「提案 → 点头 → 一笔撤销」这条管道的入口
-  { command: 'core.ai/set-icons', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 32, layer: 'core', keywords: ['icon', 'ai'] },
+  /**
+   * **用 AI 配图标**（块选区）：单独成组，不混进「基础」。
+   *
+   * AI 动作与普通编辑的差别是**它会发外部请求、有成本、结果不确定**——混在一列里
+   * 会被当成「改一下这块」的同一种动作。分组是唯一便宜的分界：用户在按下之前
+   * 就该知道这一列不是本地的。
+   */
+  { command: 'core.ai/set-icons', kind: 'menu', when: 'blockSelection', group: 'blockSel/3-ai', order: 10, layer: 'core', keywords: ['icon', 'ai'] },
   // 剪切：⌘X 有键位，菜单补的是指针用户的路（与复制同处一组；移动发生在粘贴那一刻）
   { command: 'core.editor/cut-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 40, layer: 'core', keywords: ['cut', 'move'] },
   { command: 'core.selection/clear', kind: 'menu', when: 'blockSelection', group: 'blockSel/2-clear', order: 10, layer: 'core' },

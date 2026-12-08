@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildChatBody, chatCompletionsUrl, modelsUrl, readChatText, readModelIds } from '../src/core/ai/provider.ts'
 import { iconFromModelText, isSingleGrapheme, parseIconCandidate } from '../src/core/ai/icon-value.ts'
-import { buildIconPrompt, extractJson, parseIconProposals } from '../src/core/ai/icon-proposals.ts'
+import { buildIconPrompt, composePromptText, extractJson, parseIconProposals, PROMPT_CHILD_LIMIT } from '../src/core/ai/icon-proposals.ts'
 
 const known = (name: string): boolean => name === 'rocket' || name === 'book-open'
 
@@ -116,4 +116,22 @@ test('提示词：只认 id 与图标名，明确说「不解释、跳过就留�
   assert.match(p.system, /Lucide icon name/)
   assert.match(p.system, /Do not explain/)
   assert.deepEqual(JSON.parse(p.user), [{ id: 'b1', text: '发布流程' }])
+})
+
+test('喂给模型的文本：标题 ＋ 缩进子块（缩进就是层级）', () => {
+  const text = composePromptText('发布流程', ['打包', '测试', '发布'])
+  assert.deepEqual(text.split('\n'), ['发布流程', '  打包', '  测试', '  发布'])
+})
+
+test('喂给模型的文本：子块有上限，超出要明说还有几行（否则模型以为看到的就是全部）', () => {
+  const many = Array.from({ length: PROMPT_CHILD_LIMIT + 3 }, (_, i) => `子块${i}`)
+  const lines = composePromptText('标题', many).split('\n')
+  assert.equal(lines.length, 1 + PROMPT_CHILD_LIMIT + 1, '标题 ＋ 上限行 ＋ 一句「还有 N」')
+  assert.match(lines.at(-1)!, /\(\+3\)/)
+})
+
+test('喂给模型的文本：空标题只留子块；子块全空只剩标题；两者都空给空串', () => {
+  assert.deepEqual(composePromptText('', ['a']).split('\n'), ['  a'])
+  assert.equal(composePromptText('标题', []), '标题')
+  assert.equal(composePromptText('', ['', '  ']), '')
 })

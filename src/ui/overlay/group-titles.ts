@@ -15,6 +15,10 @@ const GROUP_TITLES: Record<string, string> = {
   'block/0-belongs': t('menu.group.belongs'),
   'block/5-view': t('menu.group.viewNav'),
   'block/6-delete': t('menu.group.delete'),
+  // AI 动作单独一组：它们都会发外部请求、都有成本，混进「结构」里会被当成普通编辑
+  'block/7-ai': t('menu.group.ai'),
+  'blockSel/3-ai': t('menu.group.ai'),
+  'blockAi/1': t('menu.group.ai'),
   // 多选菜单的删除组：与单块菜单同一条判据——危险动作压轴、带标题分节（复用同一个词典键）
   'blockSel/2-delete': t('menu.group.delete'),
   // 查询/派生栏的选择条：值 / 复制 / 删除，与块选区菜单同一套分组名

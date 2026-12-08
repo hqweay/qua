@@ -82,7 +82,7 @@ import type { SettingsFaceDeps, SettingsUpdateStatus } from './ui/settings/setti
 import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
 import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
 import { resolveAiTarget } from './core/ai/config.ts'
-import { buildIconPrompt, parseIconProposals } from './core/ai/icon-proposals.ts'
+import { buildIconPrompt, composePromptText, parseIconProposals } from './core/ai/icon-proposals.ts'
 import { isKnownIconName, openIconProposals } from './ui/overlay/icon-proposals.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
@@ -3786,6 +3786,19 @@ const app: App = {
     return b ? authoredTextOf(b) : ''
   },
   /**
+   * **喂给模型的那段**：标题 ＋ 前几行子块。
+   *
+   * 子块读的是**已经在内存里的那一份**：工作集模式下没装载的子树不在这里补读——
+   * 图标是一个便宜的判断，为它把子树拉进来是拿延迟换准确，而准确本身只是启发式。
+   * 判据落在 `composePromptText`（纯函数，可测），这里只负责取行。
+   */
+  blockPromptText: (blockId) => {
+    const b = kb.get(blockId)
+    if (!b) return ''
+    const lines = (b.children ?? []).map((c) => authoredTextOf(c))
+    return composePromptText(authoredTextOf(b), lines)
+  },
+  /**
    * **问一次模型，给这些块提案图标**。
    *
    * 只问不写：写由调用方在用户点头之后走 `setBlockIcon`（整批一个撤销条目）。
@@ -3797,7 +3810,7 @@ const app: App = {
     const bridge = LIBRARY_BRIDGE
     if (!bridge?.aiChat) return { ok: false, reason: 'no-config' }
     const items = ids
-      .map((id) => ({ id, text: kb.get(id) ? authoredTextOf(kb.get(id)!) : '' }))
+      .map((id) => ({ id, text: app.blockPromptText(id) }))
       .filter((i) => i.text.trim() !== '')
     if (items.length === 0) return { ok: true, proposals: ids.map((blockId) => ({ blockId, icon: null })) }
     /**
@@ -3841,7 +3854,7 @@ const app: App = {
       }
       const rows = r.proposals
         .filter((p): p is { blockId: string; icon: string } => typeof p.icon === 'string' && p.icon !== '')
-        .map((p) => ({ blockId: p.blockId, text: app.blockText(p.blockId), icon: p.icon }))
+        .map((p) => ({ blockId: p.blockId, text: app.blockPromptText(p.blockId), icon: p.icon }))
       if (rows.length === 0) {
         app.toast(t('ui.ai.icons.none'), 'info')
         return

@@ -2042,8 +2042,18 @@
   border-color: var(--ui-border);
   background: var(--ui-surface);
 }
+/*
+ * 多行（标题 ＋ 缩进子块）：`white-space: pre-line` 让 `composePromptText` 的换行与
+ * 两格缩进原样呈现——那份缩进就是层级，抹掉它读起来是一串平铺的句子。
+ * 不做省略号：这一格的用途是「看清模型看到了什么」，截断会把这个用途毁掉。
+ */
 .icon-proposals-text {
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: var(--ui-fs-sm);
+  line-height: var(--ui-lh-tight);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 .icon-proposals-footer {
   display: flex;

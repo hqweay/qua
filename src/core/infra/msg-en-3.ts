@@ -329,6 +329,7 @@ export const EN3 = {
   'menu.group.delete': 'Delete',
   'menu.group.value': 'Value',
   'menu.group.copy': 'Copy',
+  'menu.group.ai': 'AI',
   'menu.group.insert': 'Insert',
   'menu.group.mark': 'Formatting',
   'menu.group.inlineAtom': 'Inline atoms',

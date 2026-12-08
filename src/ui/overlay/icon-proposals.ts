@@ -122,7 +122,12 @@ function renderIconProposals(host: HTMLElement, o: IconProposalsOpts): void {
         list.replaceChildren(swap)
       })
       const text = document.createElement('span')
-      text.className = 'icon-proposals-text ui-ellipsis ui-ellipsis-grow'
+      text.className = 'icon-proposals-text'
+      /**
+       * 多行（标题 ＋ 缩进子块）：模型看到的就是这一份，审阅时也要看到同一份——
+       * 否则用户判的是「这块是什么」，模型判的是另一段，换图标时无从对账。
+       * 空块给一句占位（它压根没进提示词）。
+       */
       text.textContent = row.text.trim() === '' ? t('ui.ai.icons.emptyBlock') : row.text
       line.append(box, face, text)
       list.append(line)

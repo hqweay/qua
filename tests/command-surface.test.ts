@@ -141,9 +141,21 @@ test('块菜单：删除同位、复制/插入收子菜单、组标题人人有�
     .map((b) => `${b.submenu}:${b.actsOn ?? 'editor'}`)
   assert.deepEqual(
     [...anchors].sort(),
-    ['blockCopy/:block', 'blockImage/:block', 'blockInsert/:editor', 'blockKind/:block', 'codeLang/:block'],
+    ['blockAi/:block', 'blockCopy/:block', 'blockImage/:block', 'blockInsert/:editor', 'blockKind/:block', 'codeLang/:block'],
     '子菜单行只从锚点进来（子菜单是行数据，不是命令）',
   )
+  /**
+   * AI 动作单独成组：它们会发外部请求、有成本、结果不确定。
+   * 混进「基础」/「结构」里会被读成「改一下这块」的同一种动作。
+   */
+  const aiGroups = menu.filter((b) => b.group.startsWith('block/7-ai') || b.group.startsWith('blockAi/')).map((b) => b.command ?? b.submenu)
+  assert.deepEqual(aiGroups, ['blockAi/'], '块菜单的 AI 组只有子菜单锚点（命令住在子菜单里）')
+  // 子菜单里那条命令自己也要在，且带 AI 场景声明
+  const aiCmd = BINDINGS.find((b) => b.kind === 'menu' && b.command === 'core.ai/set-icons')
+  assert.ok(aiCmd, '子菜单里要有 core.ai/set-icons 这一行')
+  assert.ok((aiCmd.group ?? '').startsWith('blockAi/'), '它住在 AI 子菜单里，不在基础组')
+  const decl = COMMANDS.find((c) => c.name === 'core.ai/set-icons')
+  assert.ok(decl?.expose?.ai, '它要声明 AI 场景（设置面的「按场景选」按这一格长行）')
   // 「我的自动化…」是 basic 组的任务 hub：动态行由命令打开（菜单 opener 需要目标，面板不裸列）
   const hub = menu.find((b) => b.command === 'core.automation/menu')
   assert.ok(hub, '块菜单要有「我的自动化…」入口')
