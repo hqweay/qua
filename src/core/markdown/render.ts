@@ -125,6 +125,12 @@ export function markdownInlineOf(content: Content, opts: MarkdownOptions = {}): 
     else if (r.t === 'ref') out += refMd(r, opts.find)
     else if (r.t === 'link') out += linkMd(r)
     else if (r.t === 'asset') out += assetMd(r)
+    else {
+      // 新增一种 run 类型时**编译报错**，而不是从导出里静默消失。
+      // 导出是用户拿去别处用的产物：少一枚原子不会报错，只会让人在别处发现丢了东西。
+      const unhandled: never = r
+      void unhandled
+    }
   }
   return out
 }

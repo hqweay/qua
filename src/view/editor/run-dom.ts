@@ -190,7 +190,7 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
     text.className = 'atom-label'
     text.textContent = label
     el.append(text)
-  } else {
+  } else if (r.t === 'ref') {
     /**
      * **页引用＝`[[名]]`**：括号是**种类标记**（与标签的 `#` 同一条语法），也是
      * 「这是目标的名字」的断言。名字粗体、默认跟随正文色；下划线只在悬停时出现。
@@ -219,6 +219,15 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
       text.append(name)
     }
     el.append(text)
+  } else {
+    /**
+     * 新增一种 run 类型时**编译报错**，而不是静默掉进「页引用」那一支被画成 `[[ ]]`。
+     * 这个兜底分支原本就是页引用的家，同时顺手兜住了所有未知类型——而「画成另一种
+     * 东西」比「不画」更糟：`readRuns` 会按 DOM 把它还原成引用，模型里就多了一枚
+     * 凭空出现的原子。所以这里必须显式收尾。
+     */
+    const unhandled: never = r
+    void unhandled
   }
   return el
 }
