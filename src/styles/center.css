@@ -273,13 +273,28 @@
   padding: var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
   color: var(--ui-text-tertiary);
+  /* 常驻占位 ＋ 宽度过渡：它是打字路径上的高频出现/消失，翻面（display:none）
+     让 input 宽度每次跳 ~60px 读作杆在抖；收成 0 宽的「在场但不可用」，
+     出现读作「按钮让开的位置亮起来」，消失也有一段让位的余韵。 */
+  inline-size: 26px;
+  overflow: hidden;
+  transition: inline-size var(--ui-dur-1) var(--ui-ease-out), opacity var(--ui-dur-1) var(--ui-ease-out);
 }
 .search-face-expand:hover {
   background: var(--ui-accent-soft);
   color: var(--ui-text);
 }
 .search-face-expand[hidden] {
-  display: none;
+  /* 抢回显示权：全局 `[hidden]{display:none!important}` 是翻面（没有退出过渡），
+     这里必须也带 !important 才能压过它；隐藏语义由宽 0 + opacity 承载。
+     padding/border 都归零：border-box 下 inline-size:0 钳在 padding+border 上，
+     不归零会剩 22px 的「残宽」，input 的让位过渡就不成立 */
+  display: inline-flex !important;
+  inline-size: 0;
+  opacity: 0;
+  padding-inline: 0 !important; /* .popover.search-overlay button (0,2,1) 在同行压它，必须显式赢 */
+  border-width: 0;
+  pointer-events: none;
 }
 .search-face-mode {
   flex: 0 0 auto;
@@ -443,15 +458,39 @@
   形状是**一行流式**：label 是行首、chips 流式占中间、清空贴行尾——
   条目少时没有第二行、没有「两端各一颗、中间全空」的空洞（两行结构 × 少内容量的
   必然后果）；条目多时 chips 自动换行、条带自然长高（下限 2 行，其余滚动）。
+
+  收放走 **grid 轨道生长**（`0fr↔1fr`）而不是 `display:none` 翻面：
+  有词⇄无词是**打字路径上的高频切换**，布局瞬间跳 27px 读作内容被「抽走」——
+  过渡让结果列表跟着轨道一起让位/回来，视线不用重新找锚点。条带常挂载
+  （`[hidden]` 只收轨道不摘节点，才有退出方向的过渡；收起时也 `visibility:hidden`
+  按 duration 推迟，避免残留一帧半透明）。reduced-motion 下两条都归零＝瞬切。
 */
 .search-saved-strip {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-2);
+  display: grid;
+  grid-template-rows: 1fr;
   min-width: 0;
+  transition: grid-template-rows var(--ui-dur-1) var(--ui-ease-out);
 }
-.search-saved-strip[hidden] {
-  display: none;
+.search-saved-strip[data-collapsed='1'] {
+  /* 收放用 `data-collapsed` 而不是 `[hidden]`：全局 `[hidden]{display:none!important}`
+     是「翻面就没了」，没有退出方向的过渡；轨道 0fr 才能让结果列表跟着让位。
+     visibility 推迟到 duration 之后收，避免收起途中残留半透明一帧 */
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--ui-dur-1) var(--ui-ease-out),
+    visibility 0s linear var(--ui-dur-1);
+}
+/* 轨道塌成 0 时内层必须可裁（否则 min-content 撑住轨道，动画就是不出）；
+   行间的缝归条带自己的 padding：display:grid 后父级 gap 不参与轨道插值。
+   padding 也要跟着塌（否则收完还剩 4px 的「残底」读作布局没归零） */
+.search-saved-strip > * {
+  min-height: 0;
+  overflow: hidden;
+  padding-block-end: var(--ui-gap-2);
+}
+.search-saved-strip[data-collapsed='1'] > * {
+  padding-block-end: 0;
 }
 .search-saved-head {
   display: flex;

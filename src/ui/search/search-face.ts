@@ -201,8 +201,12 @@ export class SearchFace {
       this.debounce.input(this.input.value)
       // 书签的点亮/可用不必等防抖：当前词一变就对
       this.syncSavedState()
-      // 保存条同一条收放判据（有词让位给结果）也不等防抖：结果出来前它就该让开
-      this.savedStrip.hidden = this.deps.savedSearches().length === 0 || this.input.value !== ''
+      // 保存条同一条收放判据（有词让位给结果）也不等防抖：结果出来前它就该让开。
+      // hidden 只管「完全没有条目」（a11y 语义）；有词⇄无词的收放走 data-collapsed——
+      // 全局 [hidden] 是 display:none 翻面，没有退出方向的过渡
+      const stripGone = this.deps.savedSearches().length === 0
+      this.savedStrip.hidden = stripGone
+      this.savedStrip.dataset.collapsed = stripGone || this.input.value !== '' ? '1' : ''
     })
     // 输入法组合期不查：每敲一个拼音字母都发一次查询，而那时词还是中间态
     this.input.addEventListener('compositionstart', () => this.debounce.compositionStart())
@@ -336,6 +340,7 @@ export class SearchFace {
     this.savedStrip = document.createElement('div')
     this.savedStrip.className = 'search-saved-strip'
     this.savedStrip.hidden = true
+    this.savedStrip.dataset.collapsed = '1'
     const savedHead = document.createElement('div')
     savedHead.className = 'search-saved-head'
     const savedLabel = document.createElement('span')
@@ -621,8 +626,10 @@ export class SearchFace {
   private renderSavedStrip(): void {
     const saved = this.deps.savedSearches()
     // 保存条是「从哪开始」的入口：有词时结果已经开始渲染，它再占一行就是跟结果抢面积
-    // （与「空查询带最近执行段、有查询词收起」同一判据的搜索面版）
-    this.savedStrip.hidden = saved.length === 0 || this.term() !== ''
+    // （与「空查询带最近执行段、有查询词收起」同一判据的搜索面版）。
+    // hidden 与收放的分工同 input 侧：hidden=没有条目，收放=collapsed
+    this.savedStrip.hidden = saved.length === 0
+    this.savedStrip.dataset.collapsed = saved.length === 0 || this.term() !== '' ? '1' : ''
     this.savedList.replaceChildren()
     if (saved.length === 0) return
     for (const item of saved) {
