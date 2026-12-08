@@ -228,19 +228,6 @@ export class SearchFace {
     this.savedBtn.className = 'search-face-saved'
     renderIcon(this.savedBtn, 'lucide:bookmark', 'bookmark')
     this.savedBtn.addEventListener('click', () => this.saveCurrent())
-    // 「清空保存」与书签是一对：存当前词／清全部。住在输入杆同一行，不落在 chip 带里
-    // 当第二行的一枚孤儿图标——两行各一枚图标读起来是错位的阶梯。
-    this.savedClearBtn = document.createElement('button')
-    this.savedClearBtn.type = 'button'
-    this.savedClearBtn.className = 'search-face-saved-clear'
-    renderIcon(this.savedClearBtn, 'lucide:eraser', 'circle-x')
-    this.savedClearBtn.dataset.tip = t('ui.search.clearSaved')
-    this.savedClearBtn.setAttribute('aria-label', t('ui.search.clearSaved'))
-    this.savedClearBtn.addEventListener('click', () => {
-      this.deps.clearSearches()
-      this.syncSavedState()
-      this.renderSavedStrip()
-    })
 
     this.input.addEventListener('keydown', (e) => {
       // Enter 立即查：别让「打完就按回车」看到的是旧列表
@@ -346,7 +333,7 @@ export class SearchFace {
     this.refreshBtn.addEventListener('click', () => this.refresh())
     this.staleEl.append(this.refreshBtn)
 
-    bar.append(this.input, this.savedBtn, this.savedClearBtn, this.staleEl)
+    bar.append(this.input, this.savedBtn, this.staleEl)
     if (promote) bar.append(promote)
     if (expand) bar.append(expand)
     bar.append(this.modeEl)
@@ -368,11 +355,22 @@ export class SearchFace {
     const savedLabel = document.createElement('span')
     savedLabel.className = 'search-saved-label'
     savedLabel.textContent = t('ui.search.saved')
+    // 清空的是「保存的查询」这一带，控件就贴着这个名字站：同一行、紧跟名字，
+    // 读成「保存的查询 · 清空」。放输入杆里会被当成清空输入框——语义由邻居决定。
+    this.savedClearBtn = document.createElement('button')
+    this.savedClearBtn.type = 'button'
+    this.savedClearBtn.className = 'search-saved-clear'
+    this.savedClearBtn.textContent = t('ui.search.clearSaved')
+    this.savedClearBtn.addEventListener('click', () => {
+      this.deps.clearSearches()
+      this.syncSavedState()
+      this.renderSavedStrip()
+    })
     this.savedList = document.createElement('div')
     this.savedList.className = 'search-saved-chips'
-    // 单行流式：label 行首 → chips 贴着 label 往右。清空整带的动作住在输入杆里
-    // （与书签成对），这里不再留一枚行尾孤儿件——两行各一枚图标读起来是错位的阶梯。
-    savedHead.append(savedLabel, this.savedList)
+    // 单行流式：label → 清空 → chips。清空贴着名字，作用域自证；
+    // 输入杆上只剩「存当前」「展开」两枚图标，也不再有第二行的孤儿图标。
+    savedHead.append(savedLabel, this.savedClearBtn, this.savedList)
     this.savedStrip.append(savedHead)
 
     this.listEl = document.createElement('div')

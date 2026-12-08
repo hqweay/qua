@@ -571,16 +571,18 @@
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
 }
-/* 「清空保存」与书签成对：输入杆里的同档小动作，不再住在 chip 带里当行尾孤儿件 */
-.search-face-saved-clear {
+/* 「清空」是保存条自己的动作：贴着「保存的查询」站，作用域由邻居说清。
+   用文字不用图标——图标落在输入杆旁会被读成清空输入框。 */
+.search-saved-clear {
   flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  padding: var(--ui-gap-2);
+  padding: 0 var(--ui-gap-1);
+  border: 0;
   border-radius: var(--ui-radius-sm);
+  background: transparent;
   color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
 }
-.search-face-saved-clear:hover {
+.search-saved-clear:hover {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
