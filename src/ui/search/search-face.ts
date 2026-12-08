@@ -131,6 +131,10 @@ export class SearchFace {
   private readonly expandBtn: HTMLButtonElement | null
   private readonly bodyEl: HTMLElement
   private readonly listEl: HTMLElement
+  /** 列表内容层：换列表时整层交叉淡化，旧层留一帧影子淡出（见 `crossFade`） */
+  private readonly listLayer: HTMLElement
+  /** 清空保存的查询：与书签成对住在输入杆（同一个动作面，不落在 chip 带里当孤儿行尾件） */
+  private readonly savedClearBtn: HTMLButtonElement
   /** 右列预览（整组状态归它：见 `./preview-pane.ts`） */
   private readonly pane: PreviewPane
   /** 当前列表对应的块（选中/打开都按 id 说话） */
@@ -156,6 +160,10 @@ export class SearchFace {
   private remainders: ((i: number) => string) | null = null
   /** setRows 判定「换了列表」（recents↔results、换词）⇒ paint 淡入一次 */
   private swapped = false
+  /** 正在淡出的旧列表影子；新一次换列表先清掉它，避免连打时叠多层 */
+  private ghost: HTMLElement | null = null
+  /** 影子清理的兜底计时（animationend 因降级不来时也要摘掉） */
+  private ghostTimer: number | null = null
   /**
    * **冻结的命中集**：搜出来就不随库变化重算。
    *
@@ -220,6 +228,19 @@ export class SearchFace {
     this.savedBtn.className = 'search-face-saved'
     renderIcon(this.savedBtn, 'lucide:bookmark', 'bookmark')
     this.savedBtn.addEventListener('click', () => this.saveCurrent())
+    // 「清空保存」与书签是一对：存当前词／清全部。住在输入杆同一行，不落在 chip 带里
+    // 当第二行的一枚孤儿图标——两行各一枚图标读起来是错位的阶梯。
+    this.savedClearBtn = document.createElement('button')
+    this.savedClearBtn.type = 'button'
+    this.savedClearBtn.className = 'search-face-saved-clear'
+    renderIcon(this.savedClearBtn, 'lucide:eraser', 'circle-x')
+    this.savedClearBtn.dataset.tip = t('ui.search.clearSaved')
+    this.savedClearBtn.setAttribute('aria-label', t('ui.search.clearSaved'))
+    this.savedClearBtn.addEventListener('click', () => {
+      this.deps.clearSearches()
+      this.syncSavedState()
+      this.renderSavedStrip()
+    })
 
     this.input.addEventListener('keydown', (e) => {
       // Enter 立即查：别让「打完就按回车」看到的是旧列表
@@ -325,7 +346,7 @@ export class SearchFace {
     this.refreshBtn.addEventListener('click', () => this.refresh())
     this.staleEl.append(this.refreshBtn)
 
-    bar.append(this.input, this.savedBtn, this.staleEl)
+    bar.append(this.input, this.savedBtn, this.savedClearBtn, this.staleEl)
     if (promote) bar.append(promote)
     if (expand) bar.append(expand)
     bar.append(this.modeEl)
@@ -347,27 +368,18 @@ export class SearchFace {
     const savedLabel = document.createElement('span')
     savedLabel.className = 'search-saved-label'
     savedLabel.textContent = t('ui.search.saved')
-    const savedClear = document.createElement('button')
-    savedClear.type = 'button'
-    savedClear.className = 'search-saved-clear'
-    // 与 chip × 同档：删除类动作认图形就够（同一条删除语义在同一个条带里长两种样子才是漂移）
-    renderIcon(savedClear, 'lucide:eraser', 'circle-x')
-    savedClear.dataset.tip = t('ui.search.clearSaved')
-    savedClear.setAttribute('aria-label', t('ui.search.clearSaved'))
-    savedClear.addEventListener('click', () => {
-      this.deps.clearSearches()
-      this.syncSavedState()
-      this.renderSavedStrip()
-    })
     this.savedList = document.createElement('div')
     this.savedList.className = 'search-saved-chips'
-    // 单行流式：label 行首 → chips 流式占中间 → clear 贴行尾（margin-left:auto）。
-    // 条目少时没有第二行、没有「两端各一颗、中间全空」的空洞（两行结构 × 少内容量的必然后果）
-    savedHead.append(savedLabel, this.savedList, savedClear)
+    // 单行流式：label 行首 → chips 贴着 label 往右。清空整带的动作住在输入杆里
+    // （与书签成对），这里不再留一枚行尾孤儿件——两行各一枚图标读起来是错位的阶梯。
+    savedHead.append(savedLabel, this.savedList)
     this.savedStrip.append(savedHead)
 
     this.listEl = document.createElement('div')
     this.listEl.className = 'search-face-list'
+    this.listLayer = document.createElement('div')
+    this.listLayer.className = 'search-list-layer'
+    this.listEl.appendChild(this.listLayer)
 
     this.bodyEl = document.createElement('div')
     this.bodyEl.className = 'search-face-body'
@@ -634,6 +646,7 @@ export class SearchFace {
     // hidden 与收放的分工同 input 侧：hidden=没有条目，收放=collapsed
     this.savedStrip.hidden = saved.length === 0
     this.savedStrip.dataset.collapsed = saved.length === 0 || this.term() !== '' ? '1' : ''
+    this.savedClearBtn.hidden = saved.length === 0
     this.savedList.replaceChildren()
     if (saved.length === 0) return
     for (const item of saved) {
@@ -685,7 +698,7 @@ export class SearchFace {
     this.rows = []
     this.selectedId = ''
     this.clearStale()
-    this.listEl.replaceChildren()
+    this.listLayer.replaceChildren()
     this.syncExpand()
     this.pane.sync(q)
   }
@@ -780,26 +793,56 @@ export class SearchFace {
     const shared = exact !== '' ? exact : (prefix?.shared ?? '')
     this.sharedHint = shared
     this.remainders = prefix && shared !== '' ? prefix.remainderOf : null
-    this.listEl.replaceChildren()
     const head = header !== null && shared !== '' ? `${header} · ${shared}` : header
-    if (head !== null) this.listEl.appendChild(groupHeader(head))
+    const swap = this.swapped
+    this.swapped = false
+    // 换列表前把旧内容留成一帧影子：新内容写进 listLayer 时两者同时在场，
+    // 交叉淡化才不会经过「整列空白」那一帧（旧实现从 opacity:0 淡入＝闪烁，
+    // "最近更新" 也来不及退场就被替换）。同词的局部行更新不走这里。
+    if (swap) this.crossFade()
+    this.listLayer.replaceChildren()
+    if (head !== null) this.listLayer.appendChild(groupHeader(head))
     views.forEach((view, i) =>
-      this.listEl.appendChild(this.row(view, shared !== '', this.remainders?.(i))),
+      this.listLayer.appendChild(this.row(view, shared !== '', this.remainders?.(i))),
     )
-    // **换了列表**（recents↔results、换词）⇒ 淡入一次。判据在 setRows 记下的
-    // `swapped`（同一份列表的局部行更新/刷新不换内容，不做动画——否则打字变橡皮筋）。
-    // 时长与保存条的让位过渡同一条（dur-1 + ease-out）：让位（input 事件起）与内容
-    // 交换（render 起，晚 ~140ms 防抖）是同一动作的两半，共享同一条过渡长度才读作一拍。
-    if (this.swapped) {
-      this.swapped = false
-      this.listEl.classList.remove('search-list-swap')
-      void this.listEl.offsetWidth // 强制 reflow：让 animation 可以在同帧重启
-      this.listEl.classList.add('search-list-swap')
-    }
     this.renderSelection()
     this.pane.sync(this.queriedTerm)
   }
 
+  /**
+   * 换列表的交叉淡化：旧层留一帧影子淡出，新层同时淡入。
+   *
+   * 影子是 `listLayer` 的快照，绝对定位在原位、不吃指针；只在列表**身份**变化时造，
+   * 同词的刷新/局部行更新不调用它（否则打字变橡皮筋）。入场只动 opacity，
+   * 动画窗口里量几何也不会假绿。节点是一次性的：animationend 或兜底计时到就摘。
+   */
+  private crossFade(): void {
+    if (this.ghostTimer !== null) {
+      clearTimeout(this.ghostTimer)
+      this.ghostTimer = null
+    }
+    this.ghost?.remove()
+    this.ghost = null
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const ghost = this.listLayer.cloneNode(true) as HTMLElement
+    ghost.className = 'search-list-ghost'
+    ghost.setAttribute('aria-hidden', 'true')
+    this.listEl.insertBefore(ghost, this.listLayer)
+    this.ghost = ghost
+    this.listLayer.classList.remove('is-entering')
+    void this.listEl.offsetWidth // 让 remove 生效，下一次 add 才重新起动画
+    this.listLayer.classList.add('is-entering')
+    const done = () => {
+      ghost.remove()
+      if (this.ghost === ghost) this.ghost = null
+      if (this.ghostTimer !== null) {
+        clearTimeout(this.ghostTimer)
+        this.ghostTimer = null
+      }
+    }
+    ghost.addEventListener('animationend', done, { once: true })
+    this.ghostTimer = window.setTimeout(done, 300)
+  }
   /** 空态：最近更新（模型直取；不是一次查询，没有「结果数」可说，也不存在降级） */
   private renderRecents(): void {
     this.modeEl.hidden = true
@@ -811,8 +854,8 @@ export class SearchFace {
     const views = this.deps.recents(20)
     if (views.length === 0) {
       this.setRows([], 'recents')
-      this.listEl.replaceChildren()
-      this.listEl.appendChild(this.emptyNote(t('ui.search.empty')))
+      this.listLayer.replaceChildren()
+      this.listLayer.appendChild(this.emptyNote(t('ui.search.empty')))
       this.pane.sync(this.queriedTerm)
       return
     }
@@ -844,8 +887,8 @@ export class SearchFace {
     this.clearStale()
     this.rows = []
     this.selectedId = ''
-    this.listEl.replaceChildren()
-    this.listEl.appendChild(this.emptyNote(t('ui.search.empty')))
+    this.listLayer.replaceChildren()
+    this.listLayer.appendChild(this.emptyNote(t('ui.search.empty')))
     this.syncExpand()
     // 创建入口沿引用浮层的先例：同名地址已经存在 ⇒ 不给（建第二个同名块是假话）
     const exists = this.deps.kb.resolveAlias(q)
@@ -855,7 +898,7 @@ export class SearchFace {
       create.className = 'search-face-create'
       create.textContent = t('ui.search.createPage', { name: q })
       create.addEventListener('click', () => this.deps.createPage(q))
-      this.listEl.appendChild(create)
+      this.listLayer.appendChild(create)
     }
     this.pane.sync(this.queriedTerm)
   }

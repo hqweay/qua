@@ -881,16 +881,12 @@
   padding: var(--ui-gap-1);
 }
 /* 书签按钮与保存列表同样是搜索面的列表件，不是通用弹窗按钮 */
-.popover.search-overlay button.search-face-saved {
+.popover.search-overlay button.search-face-saved,
+.popover.search-overlay button.search-face-saved-clear {
   border: 0;
   padding: var(--ui-gap-2);
 }
 /* 保存 chip 是搜索面的列表件，不是通用弹窗按钮 */
-.popover.search-overlay button.search-saved-clear {
-  border: 0;
-  padding: var(--ui-gap-1) var(--ui-gap-2);
-  background: transparent;
-}
 .popover.search-overlay button.search-chip-pick {
   border: 0;
   padding: var(--ui-gap-1) var(--ui-gap-2) var(--ui-gap-1) var(--ui-gap-3);

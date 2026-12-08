@@ -388,6 +388,8 @@
 .search-face-list {
   display: flex;
   flex-direction: column;
+  /* 换列表的旧内容影子绝对盖在这一列上：定位参照系，且影子不吃指针 */
+  position: relative;
   min-height: 0;
   overflow: auto;
   /* 两列各自滚、嵌在中心表面的滚动里：滚到边界不把滚动传给外层 */
@@ -396,6 +398,13 @@
   gap: var(--ui-gap-1);
   padding-bottom: var(--ui-gap-7);
   scrollbar-gutter: stable;
+}
+/* 列表内容层：行与分组标题住在这里；换列表时整层交叉淡化（见下方 ghost 规则） */
+.search-list-layer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  min-height: 0;
 }
 .search-face-preview {
   min-width: 0;
@@ -442,17 +451,36 @@
   font-size: var(--ui-fs-xs);
 }
 /*
-  **换了列表**的一次淡入：recents↔results、换词时列表内容整体替换（replaceChildren
-  同帧，没有退场窗口），新内容瞬现读作与保存条的连续让位「不同节拍」——淡入
-  （与让位过渡同一条 dur-1 + ease-out）把两个时刻缝成同一动作的两半。
-  只在列表**身份**变化时触发（`setRows` 记 `swapped`）：同词的局部行更新不动画。
+  换列表（recents↔results、换词）是**同一列换内容**，不是新列出生：旧内容留一帧
+  淡出、新内容同时淡入。旧实现 replaceChildren 后从 opacity:0 淡入——那一帧整列
+  空白读成闪烁，"最近更新" 也来不及退场就直接没了。
+  影子绝对盖在原位、pointer-events 关掉，只画这一帧；入场只动 opacity，几何断言
+  在动画窗口里量也不会假绿。时长与保存条的让位过渡同一条（dur-1 + ease-out）：
+  让位与换内容是同一动作的两半。
 */
-.search-face-list.search-list-swap {
-  animation: search-list-swap var(--ui-dur-1) var(--ui-ease-out);
+.search-list-ghost {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: search-list-out var(--ui-dur-1) var(--ui-ease-out) forwards;
 }
-@keyframes search-list-swap {
+.search-list-layer.is-entering {
+  animation: search-list-in var(--ui-dur-1) var(--ui-ease-out);
+}
+@keyframes search-list-in {
   from {
     opacity: 0;
+  }
+}
+@keyframes search-list-out {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .search-list-ghost,
+  .search-list-layer.is-entering {
+    animation: none;
   }
 }
 .search-face-note {
@@ -521,21 +549,16 @@
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
 }
-.search-saved-clear {
+/* 「清空保存」与书签成对：输入杆里的同档小动作，不再住在 chip 带里当行尾孤儿件 */
+.search-face-saved-clear {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  /* 贴行尾（margin-left:auto）：清空是**条带级**动作，行尾是它的家——贴流时
-     它读作第三枚 chip（与 chip 内的单条 × 同一档），行尾才把「删的是全部」说清。
-     高度与 chip 同盒（chip 23px = 16 icon + 4×2 pad + 2 border 已去）：基线才齐，
-     不然 eraser 比药丸矮一截读作悬空 */
-  margin-left: auto;
-  inline-size: 23px;
-  justify-content: center;
-  border-radius: var(--ui-radius-pill);
+  padding: var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
   color: var(--ui-text-tertiary);
 }
-.search-saved-clear:hover {
+.search-face-saved-clear:hover {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
