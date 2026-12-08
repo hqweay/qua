@@ -1917,7 +1917,6 @@
 .props-section-title {
   font-size: var(--ui-fs-xs);
   font-weight: 600;
-  letter-spacing: 0.01em;
   color: var(--ui-text-secondary);
 }
 .props-section-count {

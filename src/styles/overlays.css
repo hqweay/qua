@@ -86,7 +86,7 @@
   border-bottom: 1px solid var(--ui-border);
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
-  letter-spacing: 0.02em;
+  /* 中文标题不加字距：原生应用不给 CJK 加 tracking（与 .layer-group 同一条判据） */
 }
 .layer-input {
   width: 100%;
@@ -226,7 +226,6 @@
   border-top: 1px solid var(--ui-border);
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
-  letter-spacing: 0.02em;
 }
 /* 子表单层（属性值等）：没有候选行，自己排值控件与动作；父层仍在栈里 */
 .layer-form-body {
@@ -1315,7 +1314,7 @@
   margin: var(--ui-gap-5) 0 var(--ui-gap-3);
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
-  letter-spacing: 0.06em;
+  /* 中文段头不加字距：原生应用不给 CJK 加 tracking（与 .layer-group 同一条判据） */
 }
 .drawer-body h5:first-child {
   margin-top: 0;

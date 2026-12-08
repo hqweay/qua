@@ -89,7 +89,7 @@
 #badge-panel h5 {
   margin: var(--ui-gap-4) 0 var(--ui-gap-2);
   color: var(--ui-text-tertiary);
-  letter-spacing: 0.06em;
+  /* 中文段头不加字距：原生应用不给 CJK 加 tracking（与 .layer-group 同一条判据） */
 }
 #badge-panel .hit {
   font-family: var(--ui-font-mono);
