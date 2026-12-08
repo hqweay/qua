@@ -302,8 +302,13 @@ export class Layers {
   private menuOverHost = false
   private hoverOpenTimer: ReturnType<typeof setTimeout> | null = null
   private hoverCloseTimer: ReturnType<typeof setTimeout> | null = null
-  /** 程序性收子面板后的短暂悬停抑制：面板在指针底下重新出现时不能立刻又自己打开 */
+  /**
+   * 开面板后的短暂悬停冷静期：面板可能正好出现在指针底下。
+   * 冷静期**推迟**悬停意图，不丢弃它——被丢掉的那一次不会再有第二次 mouseenter 来重试。
+   */
   private hoverSuppressedUntil = 0
+  /** 刚收起子面板的那一行：只有它可能「面板在指针底下重新出现」，别的行照常开 */
+  private hoverSuppressedRow: { id: string; until: number } | null = null
   private drawerEl: HTMLElement | null = null
   private toastEl: HTMLElement | null = null
   private popEl: HTMLElement | null = null
@@ -521,6 +526,7 @@ export class Layers {
     this.menuOverHost = overHost
     // 新面板可能正好出现在指针底下：给悬停一个短暂的冷静期（点击/Enter 不受限）
     this.hoverSuppressedUntil = Date.now() + 150
+    this.hoverSuppressedRow = null
     const width = Math.min(o.width ?? 430, window.innerWidth - 16)
     const root = this.makeLevel({
       rows: o.rows,
@@ -904,7 +910,8 @@ export class Layers {
   private closeChild(level: MenuLevel): void {
     const child = level.child
     if (!child) return
-    this.hoverSuppressedUntil = Date.now() + 350
+    const rowId = child.parent?.row.id
+    if (rowId) this.hoverSuppressedRow = { id: rowId, until: Date.now() + 350 }
     level.child = null
     child.parent?.rowEl.setAttribute('aria-expanded', 'false')
     const idx = this.levels.indexOf(child)
@@ -1035,10 +1042,12 @@ export class Layers {
 
 
   private onRowEnter(level: MenuLevel, row: Row, item: HTMLElement): void {
-    if (Date.now() < this.hoverSuppressedUntil) return
     if (this.hasChildren(row)) {
       if (level.child?.parent?.row.id === row.id) return
-      this.hoverOpenTimer = setTimeout(() => this.openChild(level, row, item), HOVER_OPEN_MS)
+      const now = Date.now()
+      const globalWait = Math.max(0, this.hoverSuppressedUntil - now)
+      const rowWait = this.hoverSuppressedRow?.id === row.id ? Math.max(0, this.hoverSuppressedRow.until - now) : 0
+      this.hoverOpenTimer = setTimeout(() => this.openChild(level, row, item), Math.max(globalWait, rowWait) + HOVER_OPEN_MS)
       return
     }
     // 悬停到叶子：给子面板一个宽限再收（斜向移进子面板时由 panel enter 撤掉）
@@ -1072,6 +1081,7 @@ export class Layers {
   closeMenu(notify = true): void {
     if (!this.open) return
     this.clearHoverTimers()
+    this.hoverSuppressedRow = null
     const focusLevel = this.levels.find((l) => l.el.contains(document.activeElement))
     const overlay = focusLevel?.el ?? this.levels[0]?.el ?? null
     for (const l of this.levels) l.el.remove()

@@ -2110,6 +2110,39 @@ await check('T9b 级联菜单：hover 开子面板、Esc 退一层、点外关�
   )
   await page.keyboard.press('Escape')
   await page.waitForTimeout(180)
+  // ⑥ 子面板已开时立刻 hover 另一一级行：那一行照常开自己的子面板
+  //    （冷静期只压「刚收起的那一行」，否则快速换行的第二次 hover 被吞掉）
+  await openMenu()
+  const firstAt = await copyIndex()
+  const firstRow = page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${firstAt}"]`)
+  const firstBox = await firstRow.boundingBox()
+  assert(firstBox, '应能量到菜单行')
+  await firstRow.hover()
+  await page.waitForTimeout(260)
+  assert((await page.locator('.layer-sub').count()) === 1, '前置：第一张子面板应已开')
+  const otherIdx = await page.evaluate((skip) => {
+    const rows = [...document.querySelectorAll('.layer:not(.layer-sub) .layer-item')]
+    return rows.findIndex((r, i) => i !== skip && r.getAttribute('aria-haspopup') === 'menu')
+  }, firstAt)
+  assert(otherIdx >= 0, '块菜单应有多行能开子面板')
+  const otherRow = page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${otherIdx}"]`)
+  const otherLabel = (await otherRow.locator('.layer-label').textContent()) ?? ''
+  await otherRow.hover()
+  await page.waitForFunction(
+    (label) => {
+      const subs = [...document.querySelectorAll('.layer-sub')]
+      return subs.length === 1 && subs[0].querySelector('.layer-head')?.textContent === label
+    },
+    otherLabel,
+    { timeout: 2000 },
+  )
+
+  // ⑦ 开菜单后立刻 hover（冷静期内）也不该丢：意图被推迟，不是作废
+  await page.mouse.click(8, 8)
+  await page.waitForTimeout(180)
+  await page.evaluate((bid) => window.__qua.openBlockMenu(bid), id)
+  await page.mouse.move(firstBox.x + firstBox.width / 2, firstBox.y + firstBox.height / 2)
+  await page.waitForFunction(() => document.querySelectorAll('.layer-sub').length === 1, null, { timeout: 2000 })
   await page.setViewportSize({ width: 1280, height: 800 })
 
   await ctx.close()
