@@ -712,7 +712,9 @@ export class SearchFace {
      * **换了列表** ⇒ 一律选第一条（首条自动选中是这一屏的初始态）。
      */
     const keep = key === this.listKey ? this.selectedId : ''
-    this.swapped = this.listKey !== '' && key !== this.listKey
+    // 「换份」只指身份切换（recents↔results）：那才是一列新内容，值得整列交叉淡化。
+    // results→results 换词是**同一列在更新**，走 reconcileRows 保住还在的行节点。
+    this.swapped = this.listKey !== '' && (this.listKey === 'recents') !== (key === 'recents')
     this.listKey = key
     this.selectedId = pickSelection(
       views.map((v) => v.blockId),
@@ -796,15 +798,19 @@ export class SearchFace {
     const head = header !== null && shared !== '' ? `${header} · ${shared}` : header
     const swap = this.swapped
     this.swapped = false
-    // 换列表前把旧内容留成一帧影子：新内容写进 listLayer 时两者同时在场，
-    // 交叉淡化才不会经过「整列空白」那一帧（旧实现从 opacity:0 淡入＝闪烁，
-    // "最近更新" 也来不及退场就被替换）。同词的局部行更新不走这里。
-    if (swap) this.crossFade()
-    this.listLayer.replaceChildren()
-    if (head !== null) this.listLayer.appendChild(groupHeader(head))
-    views.forEach((view, i) =>
-      this.listLayer.appendChild(this.row(view, shared !== '', this.remainders?.(i))),
-    )
+    if (swap) {
+      // 身份切换（recents↔results）：旧内容留一帧影子淡出、新内容同时淡入，
+      // 不经过「整列空白」那一帧；"最近更新" 也随影子一起退场。
+      this.crossFade()
+      this.listLayer.replaceChildren()
+      if (head !== null) this.listLayer.appendChild(groupHeader(head))
+      views.forEach((view, i) =>
+        this.listLayer.appendChild(this.row(view, shared !== '', this.remainders?.(i))),
+      )
+    } else {
+      // 同一列换词：按 id 对账，活着的节点留在原位，只有新行淡入。
+      this.reconcileRows(views, head)
+    }
     this.renderSelection()
     this.pane.sync(this.queriedTerm)
   }
@@ -842,6 +848,89 @@ export class SearchFace {
     }
     ghost.addEventListener('animationend', done, { once: true })
     this.ghostTimer = window.setTimeout(done, 300)
+  }
+
+  /**
+   * 同一份列表换词：按块 id 对账——**活着的节点留在原位**，只换片段、插新行、摘走的行。
+   *
+   * 整批 replaceChildren 把每一行都当新行，连打时整列跟着重新出生（这正是"刷新感"的来源）。
+   * 留节点才让连续输入读作「这一列在更新」，也省掉 N 次监听器重建。
+   * 只在结果↔结果换词时走这里；身份切换（recents↔results）仍由 crossFade 整列淡入。
+   */
+  private reconcileRows(
+    views: HitView[],
+    head: string | null,
+  ): void {
+    const old = new Map<string, HTMLElement>()
+    for (const el of this.listLayer.querySelectorAll<HTMLElement>('.search-row')) {
+      old.set(el.dataset.searchRow ?? '', el)
+    }
+    let header = this.listLayer.querySelector<HTMLElement>('.search-face-group')
+    if (head !== null) {
+      if (!header) {
+        header = groupHeader(head)
+        this.listLayer.appendChild(header)
+      } else if (header.textContent !== head) {
+        header.textContent = head
+      }
+    } else if (header) {
+      header.remove()
+      header = null
+    }
+
+    const keep: HTMLElement[] = []
+    if (header) keep.push(header)
+    const incoming: HTMLElement[] = []
+    views.forEach((view, i) => {
+      const remainder = this.remainders?.(i)
+      let row = old.get(view.blockId)
+      if (row) {
+        old.delete(view.blockId)
+        const pick = row.querySelector<HTMLElement>('.search-row-select')
+        if (pick) fillRowText(pick, view, this.sharedHint !== '', remainder)
+        this.syncVia(row, view)
+      } else {
+        row = this.row(view, this.sharedHint !== '', remainder)
+        incoming.push(row)
+      }
+      keep.push(row)
+    })
+    // 按目标顺序重排（只移动节点，不重建），再摘掉不在目标里的行／空态提示
+    keep.forEach((node, i) => {
+      if (this.listLayer.childNodes[i] !== node) {
+        this.listLayer.insertBefore(node, this.listLayer.childNodes[i] ?? null)
+      }
+    })
+    const keepSet = new Set<Node>(keep)
+    for (const node of [...this.listLayer.childNodes]) {
+      if (!keepSet.has(node)) this.listLayer.removeChild(node)
+    }
+    // 只有新行入场；一次 reflow 起所有动画，不逐行强制布局
+    if (incoming.length > 0) {
+      for (const row of incoming) row.classList.remove('is-new')
+      void this.listLayer.offsetWidth
+      for (const row of incoming) row.classList.add('is-new')
+    }
+  }
+
+  /** 复用的行要跟着新结果改「经由」徽标（同一块换词后可能从正文命中变成名字命中） */
+  private syncVia(row: HTMLElement, view: HitView): void {
+    const tail = row.querySelector<HTMLElement>('.search-row-tail')
+    if (!tail) return
+    const want = view.source && view.source !== 'content'
+      ? t('ui.search.via', { via: t(VIA_KEY[view.source]) })
+      : null
+    const via = tail.querySelector<HTMLElement>('.search-row-via')
+    if (want === null) {
+      via?.remove()
+    } else if (via) {
+      if (via.textContent !== want) via.textContent = want
+    } else {
+      const fresh = document.createElement('span')
+      fresh.className = 'search-row-via'
+      fresh.textContent = want
+      tail.insertBefore(fresh, tail.firstChild)
+    }
   }
   /** 空态：最近更新（模型直取；不是一次查询，没有「结果数」可说，也不存在降级） */
   private renderRecents(): void {

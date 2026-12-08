@@ -479,8 +479,19 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .search-list-ghost,
-  .search-list-layer.is-entering {
+  .search-list-layer.is-entering,
+  .search-row.is-new {
     animation: none;
+  }
+}
+
+/* 同一列换词：留下来的行不动，只有新行淡入（旧行直接摘掉，不拖高度动画） */
+.search-row.is-new {
+  animation: search-row-in var(--ui-dur-1) var(--ui-ease-out);
+}
+@keyframes search-row-in {
+  from {
+    opacity: 0;
   }
 }
 .search-face-note {
