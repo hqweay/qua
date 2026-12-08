@@ -1,3 +1,4 @@
+import type { AutomationStep } from '../automation/automation.ts'
 /**
  * 端口声明（**只有类型，零运行时代码**）。
  *
@@ -694,6 +695,18 @@ export interface App {
    * `onApply` 拿到的是勾上的那批——调用方负责一次写入与一个撤销条目。
    */
   openIconProposals(ids: readonly string[], onApply: (picks: { blockId: string; icon: string }[]) => void): void
+  /**
+   * **AI 整理**：问一次模型 → 给出一组待审阅步骤 → 人点头后执行或存成规则。
+   * 产物是 `AutomationStep[]`，审阅面改的也是它；执行走既有 runner，不是新写通道。
+   */
+  openAiStepProposals(
+    ids: readonly string[],
+    onApply: (steps: readonly AutomationStep[], saveAsRule: boolean) => void,
+  ): void
+  /** 一次事务执行 AI 提案的步骤（多块多动作仍是一笔撤销） */
+  applyAiSteps(steps: readonly AutomationStep[]): boolean
+  /** 把确认后的步骤存成一条手动自动化（不执行、不保存模型选择） */
+  saveAiStepsAsRule(steps: readonly AutomationStep[], name: string): string | null
   /** 一块的正文（给提案读；`authoredTextOf` 的投影，空块给空串） */
   blockText(blockId: string): string
   /**

@@ -13,8 +13,10 @@ import './styles.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
 import { assetOf, authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasLiveChildren, insertJournalDay, isJournal, journalId, locate, mkBlock, propKindOf, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
-import { readAutomation, automationName } from './core/automation/automation.ts'
-import { matchesAutomationWhen, targetWhens } from './core/automation/run.ts'
+import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
+import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
+import { allTags } from './core/identity/tags.ts'
+import { choicesOf } from './core/props/props.ts'
 import { plainText } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
@@ -85,6 +87,8 @@ import { resolveAiTarget } from './core/ai/config.ts'
 import { buildIconPrompt, buildIconRetryPrompt, composePromptText, parseIconProposals } from './core/ai/icon-proposals.ts'
 import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
 import { openIconProposalsPending, type IconProposalsPending } from './ui/overlay/icon-proposals.ts'
+import { buildApplyStepsPrompt, parseApplySteps, type AiApplyCandidates } from './core/ai/apply-steps.ts'
+import { openAiStepsPending, type AiStepsPending, type AiStepCandidates, type AiStepRow } from './ui/overlay/ai-steps.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
 import { assetGapNoticesOf } from './core/sync/asset-gaps.ts'
@@ -3927,6 +3931,123 @@ const app: App = {
       }
       pending?.fill({ rows, failed: r.proposals.filter((p) => p.reason === 'none').length, onApply })
     })
+  },
+  /**
+   * **AI 整理**：模型产出的是一组 `AutomationStep`，审阅面显示的也是这组步骤。
+   * 这里只做「取候选 → 问模型 → 本地收窄 → 交给审阅面」；执行与存规则都走既有口。
+   */
+  openAiStepProposals: (ids, onApply) => {
+    const anchor = mainEd.blockEl(ids[0] ?? '')?.getBoundingClientRect() ?? null
+    let cancelled = false
+    let pending: AiStepsPending | null = null
+    const scene = resolveAiTarget(prefs().ai, 'organize')
+    const aiChat = LIBRARY_BRIDGE?.aiChat
+    if (!scene || !aiChat) {
+      app.toast(t('ui.ai.noConfig'), 'warn')
+      return
+    }
+    const items = ids
+      .map((id) => ({ id, text: app.blockPromptText(id) }))
+      .filter((i) => i.text.trim() !== '')
+    if (items.length === 0) {
+      app.toast(t('ui.ai.steps.noContent'), 'info')
+      return
+    }
+    const candidates: AiStepCandidates = {
+      tags: allTags(ws.blocks)
+        .map((b) => ({ id: b.id, name: displayNameOf(b) }))
+        .filter((x) => x.name !== ''),
+      propDefs: kb.propDefs().map((d) => ({
+        id: d.id,
+        label: displayNameOf(d),
+        kind: propKindOf(d),
+        choices: choicesOf(d).map((c) => ({ id: c.id, label: c.label })),
+      })),
+    }
+    const aiCandidates: AiApplyCandidates = { ...candidates, iconCatalog: ICON_CATALOG }
+    const ask = (): void => {
+      void (async () => {
+        pending = openAiStepsPending({
+          layers,
+          anchor,
+          count: items.length,
+          onCancel: () => {
+            cancelled = true
+          },
+        })
+        const prompt = buildApplyStepsPrompt(items, aiCandidates)
+        const raw: unknown = await aiChat({
+          configId: scene.config.id,
+          baseUrl: scene.config.baseUrl,
+          model: scene.model,
+          system: prompt.system,
+          user: prompt.user,
+          json: true,
+        }).catch(() => null)
+        if (cancelled) return
+        const r = raw !== null && typeof raw === 'object' ? (raw as { ok?: unknown; text?: unknown; reason?: unknown }) : null
+        if (!r || r.ok !== true || typeof r.text !== 'string') {
+          const reason = typeof r?.reason === 'string' ? r.reason : 'bad-response'
+          pending?.fail(aiReasonText(reason), () => app.openAiStepProposals(ids, onApply))
+          return
+        }
+        const proposal = parseApplySteps(r.text, ids, aiCandidates)
+        if (proposal.steps.length === 0) {
+          pending?.fail(t('ui.ai.steps.none'), () => app.openAiStepProposals(ids, onApply))
+          return
+        }
+        const rows: AiStepRow[] = proposal.steps.map((step) => ({
+          step,
+          text: app.blockPromptText(String(step.args.blockId ?? '')),
+          label:
+            step.cmd === 'core.tags/add'
+              ? t('cmd.tags.add')
+              : step.cmd === 'core.props/set-value'
+                ? t('cmd.props.set-value')
+                : t('cmd.block.set-icon'),
+        }))
+        pending?.fill({
+          rows,
+          drafts: proposal.drafts,
+          skipped: proposal.skipped,
+          candidates,
+          onApply,
+          onRetry: () => app.openAiStepProposals(ids, onApply),
+        })
+      })()
+    }
+    ask()
+  },
+  applyAiSteps: (steps) => {
+    if (steps.length === 0) return false
+    const runnerKb: AutomationKb = {
+      get: (id) => kb.get(id),
+      matchesSpec: (spec, block, opts) => kb.matchesSpec(spec, block, opts),
+      propDefs: () => kb.propDefs(),
+      findTag: (name) => kb.findTag(name),
+      resolveAlias: (name) => kb.resolveAlias(name),
+      roots: () => kb.roots(),
+      pathOf: (id) => kb.pathOf(id),
+      tx: (fn) => runTx(fn),
+    }
+    try {
+      const r = runAutomationSteps(runnerKb, '', steps, { lookup: kb })
+      if (!r) return false
+      for (const id of new Set(steps.map((s) => String(s.args.blockId ?? '')).filter((x) => x !== ''))) repaintBlock(id)
+      app.toast(t('ui.ai.steps.applied', { n: String(r.stepsRun) }), 'ok')
+      return true
+    } catch (e) {
+      app.toast(t('ui.ai.steps.failed', { message: e instanceof Error ? e.message : String(e) }), 'warn')
+      return false
+    }
+  },
+  saveAiStepsAsRule: (steps, name) => {
+    if (steps.length === 0) return null
+    const def: AutomationDef = { enabled: true, triggers: ['manual'], branches: [{ steps: steps.map((s) => ({ cmd: s.cmd, args: { ...s.args } })) }] }
+    const block = mkAutomationBlock({ name: name.trim() === '' ? t('ui.ai.steps.ruleName') : name.trim(), def })
+    runTx((tx) => tx.insert(block, null, kb.roots().length))
+    app.toast(t('ui.ai.steps.saved', { name: automationName(block) }), 'ok')
+    return block.id
   },
   openBlockConfig: (blockId, opts) => panels.openBlockConfig(blockId, opts),
   openPropertiesDrawer: (blockId, focusPropId) => panels.openPropertiesDrawer(blockId, focusPropId),

@@ -34,6 +34,7 @@ export const STEP_COMMANDS: readonly string[] = [
   'core.tags/remove',
   'core.tree/insert-child',
   'core.tree/move',
+  'core.block/set-icon',
 ]
 
 /**
@@ -394,6 +395,12 @@ function stepGuard(
       }
       return
     }
+    case 'core.block/set-icon': {
+      const icon = resolveArg(a.icon, ctx)
+      if (typeof icon !== 'string' || icon.trim() === '') throw new Error('automation step: set-icon needs a non-empty icon')
+      presentStepTarget(kb, targetId, a.blockId)
+      return
+    }
     default:
       throw new Error(`automation step: command "${step.cmd}" is not a step-capable command`)
   }
@@ -473,6 +480,11 @@ function runStepInTx(
       const rawPos = resolveArg(a.position, ctx)
       const idx = rawPos === undefined || rawPos === null ? Number.MAX_SAFE_INTEGER : Number(rawPos)
       tx.move(blockId, parent, Number.isFinite(idx) && idx >= 0 ? idx : Number.MAX_SAFE_INTEGER)
+      return
+    }
+    case 'core.block/set-icon': {
+      const icon = String(resolveArg(a.icon, ctx) ?? '')
+      tx.setProp(stepTarget(kb, targetId, a.blockId), '_icon', icon)
       return
     }
     default:

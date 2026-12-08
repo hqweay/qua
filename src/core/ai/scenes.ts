@@ -24,13 +24,14 @@ import type { MsgId } from '../infra/msg.ts'
  * 现在只有 `icon`：**表跟着命令长**，不是先摆一排候选场景再去凑命令——
  * 那样设置面会有一堆永远不生效的下拉行。
  */
-export const AI_SCENES = ['icon'] as const
+export const AI_SCENES = ['icon', 'organize'] as const
 
 export type AiScene = (typeof AI_SCENES)[number]
 
 /** 每个场景的显示名与一句话说明（设置面按它画行） */
 export const AI_SCENE_DECLS: readonly { scene: AiScene; label: MsgId; hint: MsgId }[] = [
   { scene: 'icon', label: 'ui.ai.scene.icon', hint: 'ui.ai.scene.iconHint' },
+  { scene: 'organize', label: 'ui.ai.scene.organize', hint: 'ui.ai.scene.organizeHint' },
 ]
 
 export function isAiScene(v: unknown): v is AiScene {

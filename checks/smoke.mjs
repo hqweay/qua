@@ -22130,6 +22130,88 @@ await check('M3e AI：单块菜单有 AI 子菜单；单块能配图标；提示
   return '单块菜单有 AI 组；单块能配图标；提示词带缩进子块；请求期间进度面常驻'
 })
 
+/**
+ * **M3f AI 整理**：模型给的不是一句建议，而是一组 `AutomationStep`。
+ * 钉三件事：① 审阅面显示待执行步骤与草稿行；② 「执行」真的走既有写口（标签 chip 出现）；
+ * ③ 一次 ⌘Z 全回——多步也是一笔撤销。
+ */
+await check('M3f AI 整理：产出步骤 → 人审 → 一次执行 → 一次撤销', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  await ctx.addInitScript(() => {
+    window.qua = {
+      platform: 'web',
+      libraryInfo: async () => ({ status: 'ok', id: 'demo', name: 'demo', hasContent: true }),
+      save: async () => ({ ok: true }),
+      aiProbe: async () => ({ ok: true, models: ['alpha-1'] }),
+      aiChat: async (req) => {
+        const q = JSON.parse(req.user)
+        const block = q.blocks[0]
+        const tag = q.tags[0]
+        window.__aiStepsAsked = { blockId: block.id, tagId: tag.id, system: req.system }
+        return {
+          ok: true,
+          text: JSON.stringify({
+            steps: [{ id: block.id, cmd: 'core.tags/add', tagId: tag.id }],
+            drafts: ['建议新建标签：复盘'],
+          }),
+        }
+      },
+      aiHasSecret: async () => ({ ok: true, has: true }),
+      aiSetSecret: async () => ({ ok: true }),
+    }
+  })
+  const { page } = await openPage(browser, ctx, base)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+  await page.waitForTimeout(350)
+  await page.locator('[data-ai-add]').click()
+  await page.waitForTimeout(250)
+  await page.locator('[data-ai-field="baseUrl"]').fill('https://api.example.test')
+  await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
+  await page.locator('[data-ai-field="defaultModel"]').blur()
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+
+  const target = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('.blk[data-block-id]')].find(
+      (e) => (e.textContent ?? '').trim() !== '',
+    )
+    return el ? el.dataset.blockId : null
+  })
+  assert(target, '前置：种子里要有一块非空块')
+  await page.evaluate((id) => window.__qua.invoke('core.ai/apply-steps', { targetIds: [id] }), target)
+  await page.locator('[data-ai-steps-ready]').waitFor({ timeout: 5000 })
+  const ready = await page.evaluate(() => ({
+    rows: document.querySelectorAll('[data-ai-steps-row]').length,
+    drafts: document.querySelector('[data-ai-steps-drafts]')?.textContent ?? '',
+    arg: document.querySelector('[data-ai-steps-arg="tagId"]')?.value ?? '',
+  }))
+  assert(ready.rows === 1, `审阅面要有一条待执行步骤：${JSON.stringify(ready)}`)
+  assert(ready.drafts.includes('复盘'), `草稿行要露出来但不写库：${JSON.stringify(ready)}`)
+  assert(ready.arg !== '', '标签参数要可改（本地 select 已解析成 id）')
+
+  const asked = await page.evaluate(() => window.__aiStepsAsked ?? null)
+  assert(asked?.blockId === target, `提示词只问目标块：${JSON.stringify(asked)}`)
+  await page.locator('[data-ai-steps-apply]').click()
+  await page.waitForTimeout(400)
+  const chip = await page.evaluate(
+    ({ id, tagId }) =>
+      document.querySelectorAll(`.blk[data-block-id="${id}"] .blk-tags .tag-chip[data-tag-id="${tagId}"]`).length,
+    { id: target, tagId: asked.tagId },
+  )
+  assert(chip === 1, `执行后标签 chip 要出现：${chip}`)
+  await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+  await page.waitForTimeout(400)
+  const afterUndo = await page.evaluate(
+    ({ id, tagId }) =>
+      document.querySelectorAll(`.blk[data-block-id="${id}"] .blk-tags .tag-chip[data-tag-id="${tagId}"]`).length,
+    { id: target, tagId: asked.tagId },
+  )
+  assert(afterUndo === 0, `一次撤销要全回：${afterUndo}`)
+  await ctx.close()
+  return 'AI 步骤审阅面可改参数；执行一次写入；一次撤销全回'
+})
+
 /* ---------------------------------------------------------------- 全部页面（role 谓词） */
 
 /**

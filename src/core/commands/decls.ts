@@ -242,7 +242,7 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.block/as-tag', title: t('cmd.block.as-tag'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' } }, keywords: ['tag', 'role'], actsOn: 'block' },
   { name: 'core.block/untag', title: t('cmd.block.untag'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' } }, keywords: ['tag', 'role', 'remove'], actsOn: 'block' },
   { name: 'core.block/set-color', title: t('cmd.block.set-color'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, color: { type: 'string' } }, keywords: ['color', 'identity'], hidden: true },
-  { name: 'core.block/set-icon', title: t('cmd.block.set-icon'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, icon: { type: 'string' } }, keywords: ['icon', 'identity'], hidden: true },
+  { name: 'core.block/set-icon', title: t('cmd.block.set-icon'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, icon: { type: 'string' } }, keywords: ['icon', 'identity'], hidden: true, automation: true },
   /**
    * **用 AI 配图标**（批量）：问一次模型，给选中的每块提案一个图标，用户勾选后一次写入。
    *
@@ -251,6 +251,11 @@ export const COMMANDS: CommandDecl[] = [
    * 图标是**可见**的，所以审阅面便宜且必要——用户一眼能判对错。
    */
   { name: 'core.ai/set-icons', title: t('cmd.ai.set-icons'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { targetIds: { type: 'array' } }, keywords: ['icon', 'ai', 'batch'], actsOn: 'block', expose: { ai: { scene: 'icon' } } },
+  /**
+   * 问一次模型，给出一组**待执行的步骤**：打已有标签、填已有属性、配图标。
+   * 产物是 `AutomationStep[]`，人审后一次执行；确认后的步骤可存成普通自动化规则。
+   */
+  { name: 'core.ai/apply-steps', title: t('cmd.ai.apply-steps'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { targetIds: { type: 'array' } }, keywords: ['ai', 'steps', 'tag', 'property'], actsOn: 'block', expose: { ai: { scene: 'organize' } } },
   /**
    * 块配置弹窗（名字／露面／显示模式／脸）：一个块只有这一个配置面，
    * 脸跟名字住同一个弹窗——读路径对所有块一致，写入口也一致。

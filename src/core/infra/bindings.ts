@@ -346,6 +346,7 @@ export const BINDINGS: Binding[] = [
    */
   { submenu: 'blockAi/', kind: 'menu', when: 'blockMenuTarget', group: 'block/7-ai', order: 10, layer: 'core', label: t('menu.group.ai'), actsOn: 'block' },
   { command: 'core.ai/set-icons', kind: 'menu', when: 'blockMenuTarget', group: 'blockAi/1', order: 10, layer: 'core', keywords: ['icon', 'ai'], actsOn: 'block' },
+  { command: 'core.ai/apply-steps', kind: 'menu', when: 'blockMenuTarget', group: 'blockAi/1', order: 20, layer: 'core', keywords: ['ai', 'tag', 'property'], actsOn: 'block', icon: 'lucide:wand-sparkles' },
   /* 「粘贴为…」的两档：同一个命令，只差一个看法（菜单动态项由装配层现画，绑定点只给选项） */
   /**
    * ⚠️ 判据用 `blockFocused`（编辑器上下文里**有**这个键），不要用 `editorFocus`：

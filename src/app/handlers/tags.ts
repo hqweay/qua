@@ -97,6 +97,29 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     })
     return true
   },
+  /**
+   * **用 AI 整理**：与配图标同一条目标解析（显式列表 → 块选区 → 单块），
+   * 但产物不是图标而是「待执行步骤」。执行或存规则都由审阅面回调决定，
+   * handler 本身不碰异步、不碰 DOM、不碰数据库。
+   */
+  'core.ai/apply-steps': (a, app) => {
+    const explicit = targetIdsOf(a.targetIds)
+    const single = S(a.blockId)
+    const ids =
+      explicit.length > 0 ? explicit : app.ed.bsel.blockSelectionIds().length > 0 ? app.ed.bsel.blockSelectionIds() : single !== '' ? [single] : []
+    if (ids.length === 0) {
+      app.toast(t('ui.ai.steps.noSelection'), 'info')
+      return false
+    }
+    app.openAiStepProposals(ids, (steps, saveAsRule) => {
+      if (saveAsRule) {
+        app.saveAiStepsAsRule(steps, t('ui.ai.steps.ruleName'))
+        return
+      }
+      app.applyAiSteps(steps)
+    })
+    return true
+  },
   'core.block/configure': (a, app) => {
     const id = S(a.blockId) || curBlock(app)
     if (!id) return false
