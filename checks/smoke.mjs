@@ -2111,7 +2111,8 @@ await check('T9b 级联菜单：hover 开子面板、Esc 退一层、点外关�
   await page.keyboard.press('Escape')
   await page.waitForTimeout(180)
   // ⑥ 子面板已开时立刻 hover 另一一级行：那一行照常开自己的子面板
-  //    （冷静期只压「刚收起的那一行」，否则快速换行的第二次 hover 被吞掉）
+  //    （冷静期只压「刚收起的那一行」；宽窗下还要确认安全楔没吃掉相邻一级行的中心）
+  await page.setViewportSize({ width: 1280, height: 800 })
   await openMenu()
   const firstAt = await copyIndex()
   const firstRow = page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${firstAt}"]`)
@@ -2127,7 +2128,25 @@ await check('T9b 级联菜单：hover 开子面板、Esc 退一层、点外关�
   assert(otherIdx >= 0, '块菜单应有多行能开子面板')
   const otherRow = page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${otherIdx}"]`)
   const otherLabel = (await otherRow.locator('.layer-label').textContent()) ?? ''
-  await otherRow.hover()
+  // 真鼠标直接落到行中心：locator.hover() 会自己等可命中性，测不出安全楔吃掉 hover
+  const otherBox = await otherRow.boundingBox()
+  assert(otherBox, '应能量到另一一级行')
+  // 楔子在最宽处（父行中线）伸进父面板多少：过宽会盖住相邻一级行的中心，吞掉它的 hover
+  const reach = await page.evaluate(() => {
+    const sub = document.querySelector('.layer-sub')
+    const r = sub.getBoundingClientRect()
+    const apex = Number.parseFloat(sub.style.getPropertyValue('--layer-sub-apex')) || 0
+    const y = r.top + apex
+    let n = 0
+    for (let x = Math.round(r.left) - 1; x >= r.left - 220; x -= 2) {
+      const hit = document.elementFromPoint(x, y)
+      if (!hit?.closest('.layer-sub')) break
+      n = Math.round(r.left - x)
+    }
+    return n
+  })
+  assert(reach <= 48, `安全楔伸进父面板 ${reach}px，会盖住相邻一级行的中心`)
+  await page.mouse.move(otherBox.x + otherBox.width / 2, otherBox.y + otherBox.height / 2)
   await page.waitForFunction(
     (label) => {
       const subs = [...document.querySelectorAll('.layer-sub')]

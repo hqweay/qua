@@ -128,7 +128,9 @@
 /*
   **安全楔**：去子菜单的斜线会切过父面板的下一行，那一行会抢走 hover、开错子菜单。
   楔子挂在子菜单身上（属于它的命中区），削成「父行中线 → 子菜单边缘」的三角形：
-  指针经过它时仍算在子菜单里，父行的收起宽限被撤掉；下一行也摸不到指针。
+  指针经过它时仍算在子菜单里，父行的收起宽限被撤掉。
+  ⚠️ 宽度只够跨过父子之间那道缝、再往父行里探一小截：再宽就会盖住相邻一级行的中心，
+  hover 那一行时事件落在楔子上、它的二级永远不开。
   `--layer-sub-apex` 由 JS 按实际落位算（子菜单可能被视口夹住）。
 */
 .layer-sub[data-sub-side]::before {
@@ -136,7 +138,7 @@
   position: absolute;
   top: 0;
   height: 100%;
-  width: 200px;
+  width: 32px;
   pointer-events: auto;
 }
 .layer-sub[data-sub-side='right']::before {
