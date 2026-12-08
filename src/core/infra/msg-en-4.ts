@@ -689,7 +689,7 @@ export const EN4 = {
   'ui.ai.scene.organizeHint': 'Tag, fill existing fields and pick icons',
   'ui.ai.steps.title': 'Ready to apply',
   'ui.ai.steps.pending': 'Asking the model… ({n} block(s))',
-  'ui.ai.steps.hint': 'These are the actions to run. Edit any detail; only checked ones apply.',
+  'ui.ai.steps.hint': 'Existing values are kept by default; check to overwrite. Empty ones are filled. Edit any detail.',
   'ui.ai.steps.apply': 'Run {n} step(s)',
   'ui.ai.steps.applied': 'Ran {n} step(s)',
   'ui.ai.steps.save': 'Save as rule',
@@ -707,4 +707,8 @@ export const EN4 = {
   'ui.ai.steps.noSelection': 'Select some blocks first',
   'ui.ai.steps.failed': 'Run failed: {message}',
   'ui.ai.steps.targetTip': 'Target: {text}',
+  'ui.ai.steps.keepTip': 'Value exists, kept by default; check to overwrite',
+  'ui.ai.steps.overwriteTip': 'Checked: this will overwrite the current value',
+  'ui.ai.steps.currentTip': 'Current: {text}',
+  'ui.ai.steps.currentIcon': 'Current icon',
 } as const satisfies Partial<Record<MsgId, string>>

@@ -9,17 +9,20 @@
  * 新表另造一套类名；契约靠 `data-ai-steps-*` 区分。
  */
 import type { AutomationStep } from '../../core/automation/automation.ts'
+import type { AiStepCurrent } from '../../core/ai/step-current.ts'
 import type { PropKind } from '../../core/props/props.ts'
 import { t } from '../../core/infra/msg.ts'
-import { renderIcon } from '../../view/icons.ts'
+import { createIcon, renderIcon } from '../../view/icons.ts'
 import { renderIconPicker } from './icon-picker.ts'
 import type { Layers } from './layers.ts'
 
-/** 一条待审阅的步骤（label 是命令契约给出的标题，不是模型的话） */
+/** 一条待审阅的步骤；`current` 只用在 hover 与对照，不再把正文重复一遍 */
 export interface AiStepRow {
   step: AutomationStep
   text: string
   label: string
+  current?: AiStepCurrent
+  conflict: boolean
 }
 
 /** 参数编辑器的候选域——与产出步骤用的是同一份本地读面 */
@@ -251,9 +254,8 @@ function renderSteps(host: HTMLElement, o: AiStepsReady, layers: Layers): void {
   host.dataset.aiStepsReady = ''
   const state: RowState[] = o.rows.map((r) => ({
     step: { cmd: r.step.cmd, args: { ...r.step.args } },
-    checked: true,
+    checked: !r.conflict,
   }))
-
   const title = document.createElement('div')
   title.className = 'icon-proposals-title'
   title.textContent = t('ui.ai.steps.title')
@@ -311,19 +313,43 @@ function renderSteps(host: HTMLElement, o: AiStepsReady, layers: Layers): void {
       const line = document.createElement('div')
       line.className = 'icon-proposals-row ai-steps-row'
       line.dataset.aiStepsRow = ''
+      line.dataset.conflict = row.conflict ? '1' : '0'
+      line.dataset.keep = st.checked ? '0' : '1'
       const box = document.createElement('input')
       box.type = 'checkbox'
       box.checked = st.checked
+      box.dataset.tip = st.checked ? t('ui.ai.steps.overwriteTip') : t('ui.ai.steps.keepTip')
       box.addEventListener('change', () => {
         st.checked = box.checked
+        line.dataset.keep = box.checked ? '0' : '1'
+        box.dataset.tip = box.checked ? t('ui.ai.steps.overwriteTip') : t('ui.ai.steps.keepTip')
         repaint()
       })
       line.append(box)
-      if (row.step.cmd === 'core.block/set-icon') {
-        line.append(iconStepEditor(st, row.label, list, layers, paintRows))
-      } else {
-        line.append(kindIcon(row), argEditor(row, st, o.candidates, repaint))
+      if (row.current) {
+        const current = document.createElement('span')
+        current.className = 'ai-steps-current ui-ellipsis'
+        current.dataset.aiStepsCurrent = ''
+        if (row.current.kind === 'icon') {
+          renderIcon(current, row.current.value, 'circle', 'sm')
+          current.dataset.tip = t('ui.ai.steps.currentIcon')
+        } else {
+          current.textContent = row.current.display
+          current.dataset.tip = t('ui.ai.steps.currentTip', { text: row.current.display })
+        }
+        const arrow = document.createElement('span')
+        arrow.className = 'ai-steps-arrow'
+        arrow.append(createIcon('arrow-right', 'sm'))
+        line.append(current, arrow)
       }
+      const proposed = document.createElement('span')
+      proposed.className = 'ai-steps-proposed'
+      if (row.step.cmd === 'core.block/set-icon') {
+        proposed.append(iconStepEditor(st, row.label, list, layers, paintRows))
+      } else {
+        proposed.append(kindIcon(row), argEditor(row, st, o.candidates, repaint))
+      }
+      line.append(proposed)
       list.append(line)
     }
     repaint()

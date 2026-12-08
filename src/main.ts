@@ -88,6 +88,7 @@ import { buildIconPrompt, buildIconRetryPrompt, composePromptText, parseIconProp
 import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
 import { openIconProposalsPending, type IconProposalsPending } from './ui/overlay/icon-proposals.ts'
 import { buildApplyStepsPrompt, parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './core/ai/apply-steps.ts'
+import { stepCurrentView } from './core/ai/step-current.ts'
 import { openAiStepsPending, type AiStepsPending, type AiStepCandidates, type AiStepRow } from './ui/overlay/ai-steps.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
@@ -3996,16 +3997,35 @@ const app: App = {
           pending?.fail(t('ui.ai.steps.none'), () => app.openAiStepProposals(ids, onApply))
           return
         }
-        const rows: AiStepRow[] = proposal.steps.map((step) => ({
-          step,
-          text: app.blockPromptText(String(step.args.blockId ?? '')),
-          label:
-            step.cmd === 'core.tags/add'
-              ? t('cmd.tags.add')
-              : step.cmd === 'core.props/set-value'
-                ? t('cmd.props.set-value')
-                : t('cmd.block.set-icon'),
-        }))
+        const rows: AiStepRow[] = proposal.steps.map((step) => {
+          const view = stepCurrentView(step, {
+            blockProps: (id) => kb.get(id)?.props,
+            propDef: (id) => {
+              const def = kb.propDefs().find((d) => d.id === id)
+              return def ? { id, kind: propKindOf(def) } : undefined
+            },
+            choices: (id) => {
+              const def = kb.propDefs().find((d) => d.id === id)
+              return def ? choicesOf(def).map((c) => ({ id: c.id, label: c.label })) : []
+            },
+            tagName: (id) => {
+              const b = kb.get(id)
+              return b ? displayNameOf(b) : id
+            },
+          })
+          return {
+            step,
+            text: app.blockPromptText(String(step.args.blockId ?? '')),
+            label:
+              step.cmd === 'core.tags/add'
+                ? t('cmd.tags.add')
+                : step.cmd === 'core.props/set-value'
+                  ? t('cmd.props.set-value')
+                  : t('cmd.block.set-icon'),
+            current: view.current,
+            conflict: view.conflict,
+          }
+        })
         pending?.fill({
           rows,
           drafts: proposal.drafts,

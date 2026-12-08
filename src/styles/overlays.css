@@ -2160,3 +2160,38 @@
 .ai-steps-icon {
   color: var(--ui-accent);
 }
+
+/* 现状 → 提案：当前值退到中性色，提案才是动作；保留态整体降调但不用 opacity 掺背景 */
+.ai-steps-current {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  max-inline-size: 160px;
+  padding: 1px var(--ui-gap-1);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  /* 单行省略走 `ui-ellipsis` 原语；这里只管槽位外观 */
+}
+.ai-steps-arrow {
+  display: inline-flex;
+  flex: none;
+  color: var(--ui-text-tertiary);
+}
+.ai-steps-proposed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  color: var(--ui-text);
+}
+.ai-steps-row[data-keep='1'] .ai-steps-proposed,
+.ai-steps-row[data-keep='1'] .ai-steps-proposed input,
+.ai-steps-row[data-keep='1'] .ai-steps-proposed select {
+  color: var(--ui-text-tertiary);
+}
+.ai-steps-row[data-conflict='1'] .ai-steps-target {
+  background: var(--ui-accent-soft);
+}

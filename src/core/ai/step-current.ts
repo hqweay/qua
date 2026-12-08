@@ -1,0 +1,64 @@
+/**
+ * **「现状 → 提案」的读侧投影**（纯函数，零 I/O）：审阅面要不要默认保留一格。
+ *
+ * 写侧默认保守：一格已经有值且提案不同 ⇒ 那一步默认不勾，用户勾上才覆盖。
+ * 新增标签是加元素、不是覆盖，所以永远不占这个默认；图标与属性值才需要判断。
+ *
+ * 为什么不在 UI 里现算：现值、选项 id → 名字、标签 id → 名字这些判据都已经各有一份，
+ * 放到这里注入依赖、单测钉住，改一个显示面不会算出第三种答案。
+ */
+import type { AutomationStep } from '../automation/automation.ts'
+import { propValueText } from '../props/value-display.ts'
+import { sameValue, type PropKind } from '../props/props.ts'
+
+export type AiStepCurrent =
+  | { kind: 'icon'; value: string }
+  | { kind: 'text'; display: string }
+
+export interface AiStepCurrentView {
+  current?: AiStepCurrent
+  /** 已有值且与提案不同：审阅面默认保留，用户勾选才覆盖 */
+  conflict: boolean
+}
+
+export interface AiStepCurrentDeps {
+  blockProps(blockId: string): Record<string, unknown> | undefined
+  propDef(propId: string): { id: string; kind: PropKind } | undefined
+  choices(propId: string): readonly { id: string; label: string }[]
+  tagName(tagId: string): string
+}
+
+function textOf(raw: unknown, def: { id: string; kind: PropKind } | undefined, deps: AiStepCurrentDeps): string {
+  const one = (v: unknown): string =>
+    typeof v === 'string' && def ? propValueText(def, v, { choices: deps.choices }) ?? v : String(v)
+  return Array.isArray(raw) ? raw.map(one).join('、') : one(raw)
+}
+
+/** 一步的现值及是否占用「已有值」——审的是同一步，不能另算一套 */
+export function stepCurrentView(step: AutomationStep, deps: AiStepCurrentDeps): AiStepCurrentView {
+  const blockId = String(step.args.blockId ?? '')
+  const props = deps.blockProps(blockId)
+  if (step.cmd === 'core.block/set-icon') {
+    const raw = typeof props?._icon === 'string' ? props._icon : ''
+    const proposed = String(step.args.icon ?? '')
+    return { current: { kind: 'icon', value: raw }, conflict: raw !== '' && raw !== proposed }
+  }
+  if (step.cmd === 'core.props/set-value') {
+    const propId = String(step.args.propId ?? '')
+    const raw = props?.[propId]
+    if (raw === undefined || raw === null || raw === '') return { conflict: false }
+    const def = deps.propDef(propId)
+    return {
+      current: { kind: 'text', display: textOf(raw, def, deps) },
+      conflict: !sameValue(raw, step.args.value),
+    }
+  }
+  if (step.cmd === 'core.tags/add') {
+    const ids = Array.isArray(props?._tags) ? props._tags.filter((x): x is string => typeof x === 'string') : []
+    return {
+      current: ids.length > 0 ? { kind: 'text', display: ids.map(deps.tagName).join('、') } : undefined,
+      conflict: false,
+    }
+  }
+  return { conflict: false }
+}

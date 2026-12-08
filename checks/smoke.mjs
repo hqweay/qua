@@ -22304,6 +22304,80 @@ await check('M3g AI 整理：存成规则后按运行时目标执行', async () 
   return '存成规则后目标跟随运行时选中块；旧块不再被写'
 })
 
+/**
+ * **M3h 已有值默认保留**：审阅面把「现状 → 提案」摆出来；已有且不同时默认不勾，
+ * 用户勾选才覆盖，撤销后回到原图标。
+ */
+await check('M3h AI 整理：已有值默认保留，勾上才覆盖', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  await ctx.addInitScript(() => {
+    window.qua = {
+      platform: 'web',
+      libraryInfo: async () => ({ status: 'ok', id: 'demo', name: 'demo', hasContent: true }),
+      save: async () => ({ ok: true }),
+      aiProbe: async () => ({ ok: true, models: ['alpha-1'] }),
+      aiChat: async (req) => ({
+        ok: true,
+        text: JSON.stringify({
+          steps: [{ id: JSON.parse(req.user).blocks[0].id, cmd: 'core.block/set-icon', icon: 'flag' }],
+        }),
+      }),
+      aiHasSecret: async () => ({ ok: true, has: true }),
+      aiSetSecret: async () => ({ ok: true }),
+    }
+  })
+  const { page } = await openPage(browser, ctx, base)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+  await page.waitForTimeout(350)
+  await page.locator('[data-ai-add]').click()
+  await page.waitForTimeout(250)
+  await page.locator('[data-ai-field="baseUrl"]').fill('https://api.example.test')
+  await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
+  await page.locator('[data-ai-field="defaultModel"]').blur()
+  await page.waitForTimeout(300)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+
+  const target = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('.blk[data-block-id]')].find((e) => (e.textContent ?? '').trim() !== '')
+    return el ? el.dataset.blockId : null
+  })
+  assert(target, '前置：要有一块非空块')
+  await page.evaluate((id) => window.__qua.invoke('core.block/set-icon', { blockId: id, icon: 'lucide:rocket' }), target)
+  await page.waitForTimeout(200)
+  await page.evaluate((id) => window.__qua.invoke('core.ai/apply-steps', { targetIds: [id] }), target)
+  await page.locator('[data-ai-steps-ready]').waitFor({ timeout: 5000 })
+  const before = await page.evaluate(() => ({
+    conflict: document.querySelectorAll('[data-ai-steps-row][data-conflict="1"]').length,
+    keep: document.querySelectorAll('[data-ai-steps-row][data-keep="1"]').length,
+    current: document.querySelector('[data-ai-steps-current]')?.getAttribute('data-icon') ?? '',
+    checked: document.querySelector('[data-ai-steps-row] input[type="checkbox"]')?.checked ?? null,
+    disabled: document.querySelector('[data-ai-steps-apply]')?.disabled ?? null,
+  }))
+  assert(
+    before.conflict === 1 && before.keep === 1 && before.current === 'lucide:rocket' && before.checked === false && before.disabled === true,
+    `已有值要默认保留且不可直接覆盖：${JSON.stringify(before)}`,
+  )
+
+  await page.locator('[data-ai-steps-row] input[type="checkbox"]').check()
+  await page.waitForTimeout(150)
+  const afterCheck = await page.evaluate(() => ({
+    keep: document.querySelectorAll('[data-ai-steps-row][data-keep="1"]').length,
+    disabled: document.querySelector('[data-ai-steps-apply]')?.disabled ?? null,
+  }))
+  assert(afterCheck.keep === 0 && afterCheck.disabled === false, `勾选后才允许覆盖：${JSON.stringify(afterCheck)}`)
+  await page.locator('[data-ai-steps-apply]').click()
+  await page.waitForTimeout(400)
+  const written = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._icon ?? '', target)
+  assert(written === 'lucide:flag', `勾上后要写新图标：${written}`)
+  await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+  await page.waitForTimeout(400)
+  const restored = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._icon ?? '', target)
+  assert(restored === 'lucide:rocket', `撤销回到当前值：${restored}`)
+  await ctx.close()
+  return '现状→提案；已有值默认保留；勾选才覆盖；一次撤销回原值'
+})
+
 /* ---------------------------------------------------------------- 全部页面（role 谓词） */
 
 /**

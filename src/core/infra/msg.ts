@@ -2457,7 +2457,7 @@ export const MSG = {
   'ui.ai.scene.organizeHint': '打已有标签、填已有属性、配图标',
   'ui.ai.steps.title': '准备做的事',
   'ui.ai.steps.pending': '正在问模型…（{n} 块）',
-  'ui.ai.steps.hint': '这是准备执行的动作，可以直接改；勾上的才会写入。',
+  'ui.ai.steps.hint': '已有值默认保留，勾上才覆盖；没值的会填上。每行都能直接改。',
   'ui.ai.steps.apply': '执行 {n} 步',
   'ui.ai.steps.applied': '已执行 {n} 步',
   'ui.ai.steps.save': '存成规则',
@@ -2475,6 +2475,10 @@ export const MSG = {
   'ui.ai.steps.noSelection': '先选几块再让 AI 整理',
   'ui.ai.steps.failed': '执行失败：{message}',
   'ui.ai.steps.targetTip': '目标：{text}',
+  'ui.ai.steps.keepTip': '已有值，默认保留；勾上才覆盖',
+  'ui.ai.steps.overwriteTip': '勾上了，会覆盖当前值',
+  'ui.ai.steps.currentTip': '当前值：{text}',
+  'ui.ai.steps.currentIcon': '当前图标',
 } as const
 
 /** 回调 id 就是 MSG 的键 —— 写错一个 id 会在 `pnpm typecheck` 阶段就红 */
