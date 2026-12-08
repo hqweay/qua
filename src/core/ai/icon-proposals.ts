@@ -50,7 +50,9 @@ export function extractJson(text: string): unknown {
 /**
  * **把模型的整批回复对回块 id**。
  *
- * 只认 `ids` 里有的 id（模型多回的、拼错的都丢掉）；每块至多一条（先到的为准）。
+ * 多块时只认 `ids` 里有的 id（模型多回的、拼错的都丢掉）；每块至多一条（先到的为准）。
+ * **单块请求时位置即身份**：JSON 模式要求对象，模型常直接回 `{"id":…,"icon":…}`
+ * 甚至漏掉 id——只有一个目标，映射没有歧义。
  * 没给到的块留 `icon: null`——界面据此说「这 N 块没给图标」，而不是假装它们成功了。
  */
 export function parseIconProposals(
@@ -61,15 +63,13 @@ export function parseIconProposals(
   const wanted = new Set(ids)
   const got = new Map<string, { candidate: IconCandidate; raw: string }>()
   const parsed = extractJson(text)
-  let list: unknown[] = []
-  if (Array.isArray(parsed)) list = parsed
-  else if (parsed && typeof parsed === 'object' && 'icons' in parsed && Array.isArray(parsed.icons)) list = parsed.icons
-  for (const item of list) {
+  for (const item of proposalList(parsed)) {
     if (!item || typeof item !== 'object') continue
     const o = item as { id?: unknown; icon?: unknown }
-    if (typeof o.id !== 'string' || !wanted.has(o.id) || got.has(o.id)) continue
+    const id = typeof o.id === 'string' && wanted.has(o.id) ? o.id : ids.length === 1 ? ids[0]! : ''
+    if (id === '' || got.has(id)) continue
     const raw = typeof o.icon === 'string' ? o.icon : ''
-    got.set(o.id, {
+    got.set(id, {
       candidate: raw === '' ? { icon: null, reason: 'empty' } : iconFromModelText(raw, catalog),
       raw,
     })
@@ -80,6 +80,24 @@ export function parseIconProposals(
       ? { blockId, candidate: hit.candidate, raw: hit.raw }
       : { blockId, candidate: { icon: null, reason: 'empty' }, raw: '' }
   })
+}
+
+/**
+ * 模型回复 → 提案条目数组。
+ *
+ * 四种形状都收：裸数组、`{"icons":[…]}`、`{"items｜results｜data":[…]}`，
+ * 以及**单块时直接回一个对象**——JSON 模式要求对象，模型在只有一个目标时就这么回
+ * （实测真调用给过 `{"id":…,"icon":"🧱"}`）。
+ */
+function proposalList(parsed: unknown): unknown[] {
+  if (Array.isArray(parsed)) return parsed
+  if (parsed === null || typeof parsed !== 'object') return []
+  if ('icons' in parsed && Array.isArray(parsed.icons)) return parsed.icons
+  if ('items' in parsed && Array.isArray(parsed.items)) return parsed.items
+  if ('results' in parsed && Array.isArray(parsed.results)) return parsed.results
+  if ('data' in parsed && Array.isArray(parsed.data)) return parsed.data
+  if ('icon' in parsed) return [parsed]
+  return []
 }
 
 /**
@@ -115,10 +133,10 @@ export function composePromptText(title: string, childLines: readonly string[]):
 export function buildIconPrompt(items: readonly { id: string; text: string }[]): { system: string; user: string } {
   return {
     system:
-      'You pick icons for outline blocks. Reply with JSON only: an array of {"id": string, "icon": string}. ' +
+      'You pick icons for outline blocks. Reply with JSON only: an object {"icons": [{"id": string, "icon": string}]}. ' +
       'The icon must be one Lucide icon name (lowercase, hyphenated, e.g. "rocket", "book-open") or a single emoji. ' +
       'Only use names you are sure exist; if you are unsure of the exact name, reply with a single emoji instead. ' +
-      'Skip any block that has no clear meaning by leaving it out of the array. Do not explain.',
+      'Skip any block that has no clear meaning by leaving it out of "icons". Do not explain.',
     user: JSON.stringify(items.map((i) => ({ id: i.id, text: i.text }))),
   }
 }
@@ -143,7 +161,7 @@ export function buildIconRetryPrompt(items: readonly IconRetryItem[]): { system:
       'You pick icons for outline blocks. The previous answer was missing or used Lucide names that do not exist. ' +
       'For each block, reply with exactly one name from that block\'s "candidates" list; if the list is empty ' +
       'or none of the candidates fits, reply with a single emoji. ' +
-      'Reply with JSON only: an array of {"id": string, "icon": string}. Do not invent icon names. Do not explain.',
+      'Reply with JSON only: an object {"icons": [{"id": string, "icon": string}]}. Do not invent icon names. Do not explain.',
     user: JSON.stringify(items.map((i) => ({ id: i.id, text: i.text, candidates: i.candidates }))),
   }
 }

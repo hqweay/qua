@@ -122,6 +122,30 @@ test('整批提案按 id 对回：多回的丢掉、拼错的丢掉、没给到�
   assert.equal(out[1].raw, 'not-an-icon-name-here', '原话要留着：第二轮据此找候选名')
 })
 
+test('整批提案：单块时模型直接回一个对象（JSON 模式的真实形状）', () => {
+  const out = parseIconProposals('{"id":"b1","icon":"🧱"}', ['b1'], catalog)
+  assert.deepEqual(
+    out.map((p) => [p.blockId, p.candidate.icon]),
+    [['b1', '🧱']],
+  )
+})
+
+test('整批提案：单块时漏 id 也认（只有一个目标，位置即身份）', () => {
+  const out = parseIconProposals('{"icon":"rocket"}', ['b1'], catalog)
+  assert.deepEqual(
+    out.map((p) => [p.blockId, p.candidate.icon]),
+    [['b1', 'lucide:rocket']],
+  )
+})
+
+test('整批提案：包一层 items 也认；多块时单对象只落到它自己那块', () => {
+  const wrapped = parseIconProposals('{"items":[{"id":"b1","icon":"rocket"}]}', ['b1'], catalog)
+  assert.equal(wrapped[0]!.candidate.icon, 'lucide:rocket')
+  const multi = parseIconProposals('{"id":"b2","icon":"rocket"}', ['b1', 'b2'], catalog)
+  assert.equal(multi[0]!.candidate.icon, null)
+  assert.equal(multi[1]!.candidate.icon, 'lucide:rocket')
+})
+
 test('整批提案：一条坏不影响别的（按块容错，不整批失败）', () => {
   const text = '[{"id":"b1","icon":"rocket"},{"id":"b2"},not json]'
   const out = parseIconProposals(text, ['b1', 'b2'], catalog)
@@ -133,6 +157,7 @@ test('整批提案：一条坏不影响别的（按块容错，不整批失败�
 test('提示词：只认 id 与图标名，明确说「不解释、跳过就留空」', () => {
   const p = buildIconPrompt([{ id: 'b1', text: '发布流程' }])
   assert.match(p.system, /JSON only/)
+  assert.match(p.system, /\{"icons"/, '与 response_format=json_object 对齐：要对象不是数组')
   assert.match(p.system, /Lucide icon name/)
   assert.match(p.system, /emoji/)
   assert.match(p.system, /Do not explain/)
@@ -143,6 +168,7 @@ test('第二轮提示词：只给候选名，选不出退 emoji，不许再造�
   const p = buildIconRetryPrompt([{ id: 'b1', text: '发布流程', candidates: ['rocket'] }])
   assert.match(p.system, /candidates/)
   assert.match(p.system, /emoji/)
+  assert.match(p.system, /\{"icons"/)
   assert.match(p.system, /Do not invent/)
   assert.deepEqual(JSON.parse(p.user), [{ id: 'b1', text: '发布流程', candidates: ['rocket'] }])
 })
