@@ -440,8 +440,9 @@
 }
 /*
   保存的查询是**输入侧的快捷带**：住在搜索框下，不混进结果列表。
-  形状参考“最近搜索”的平铺 chip，但这里是常驻件：有保存就显示，
-  点词回填、× 删除、右侧可清空；最多两行，其余滚动，不抢结果的空间。
+  形状是**一行流式**：label 是行首、chips 流式占中间、清空贴行尾——
+  条目少时没有第二行、没有「两端各一颗、中间全空」的空洞（两行结构 × 少内容量的
+  必然后果）；条目多时 chips 自动换行、条带自然长高（下限 2 行，其余滚动）。
 */
 .search-saved-strip {
   display: flex;
@@ -455,9 +456,9 @@
 .search-saved-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--ui-gap-3);
   min-width: 0;
+  flex-wrap: wrap;
 }
 .search-saved-label {
   color: var(--ui-text-tertiary);
@@ -465,6 +466,9 @@
 }
 .search-saved-clear {
   flex: 0 0 auto;
+  /* 贴行尾：head 行里它排在 chips 之后，margin-left:auto 把它推到右缘——
+     空白留在 chips 与它之间也读作「流的余白」，不读作布局断层 */
+  margin-left: auto;
   padding: var(--ui-gap-1) var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
   color: var(--ui-text-tertiary);
@@ -479,6 +483,9 @@
   flex-wrap: wrap;
   gap: var(--ui-gap-2);
   min-width: 0;
+  /* 流式占中间：宽度自己撑，长了换行；滚动的上限从 max-height 改给 strip 自己
+     （strip 现在只有一行结构，裁切在这一层说一句就够） */
+  flex: 0 1 auto;
   max-height: calc(var(--ui-row-h) * 2.4);
   overflow-y: auto;
 }

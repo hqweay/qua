@@ -350,10 +350,12 @@ export class SearchFace {
       this.syncSavedState()
       this.renderSavedStrip()
     })
-    savedHead.append(savedLabel, savedClear)
     this.savedList = document.createElement('div')
     this.savedList.className = 'search-saved-chips'
-    this.savedStrip.append(savedHead, this.savedList)
+    // 单行流式：label 行首 → chips 流式占中间 → clear 贴行尾（margin-left:auto）。
+    // 条目少时没有第二行、没有「两端各一颗、中间全空」的空洞（两行结构 × 少内容量的必然后果）
+    savedHead.append(savedLabel, this.savedList, savedClear)
+    this.savedStrip.append(savedHead)
 
     this.listEl = document.createElement('div')
     this.listEl.className = 'search-face-list'
