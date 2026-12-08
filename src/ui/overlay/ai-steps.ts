@@ -11,6 +11,8 @@
 import type { AutomationStep } from '../../core/automation/automation.ts'
 import type { PropKind } from '../../core/props/props.ts'
 import { t } from '../../core/infra/msg.ts'
+import { renderIcon } from '../../view/icons.ts'
+import { renderIconPicker } from './icon-picker.ts'
 import type { Layers } from './layers.ts'
 
 /** 一条待审阅的步骤（label 是命令契约给出的标题，不是模型的话） */
@@ -166,46 +168,82 @@ function argEditor(row: AiStepRow, st: RowState, candidates: AiStepCandidates, c
     })
     return sel
   }
-  if (row.step.cmd === 'core.props/set-value') {
-    const propId = String(st.step.args.propId ?? '')
-    const def = candidates.propDefs.find((d) => d.id === propId)
-    if (def?.kind === 'select') {
-      const sel = document.createElement('select')
-      sel.dataset.aiStepsArg = 'value'
-      for (const choice of def.choices) {
-        const opt = document.createElement('option')
-        opt.value = choice.id
-        opt.textContent = choice.label
-        sel.append(opt)
-      }
-      sel.value = String(st.step.args.value ?? '')
-      sel.addEventListener('change', () => {
-        st.step.args = { ...st.step.args, value: sel.value }
-        changed()
-      })
-      return sel
+  const propId = String(st.step.args.propId ?? '')
+  const def = candidates.propDefs.find((d) => d.id === propId)
+  if (def?.kind === 'select') {
+    const sel = document.createElement('select')
+    sel.dataset.aiStepsArg = 'value'
+    for (const choice of def.choices) {
+      const opt = document.createElement('option')
+      opt.value = choice.id
+      opt.textContent = choice.label
+      sel.append(opt)
     }
-    const input = document.createElement('input')
-    input.type = def?.kind === 'number' ? 'number' : 'text'
-    input.dataset.aiStepsArg = 'value'
-    input.value = String(st.step.args.value ?? '')
-    input.addEventListener('change', () => {
-      const raw = input.value
-      const value = def?.kind === 'number' && raw.trim() !== '' ? Number(raw) : raw
-      st.step.args = { ...st.step.args, value }
+    sel.value = String(st.step.args.value ?? '')
+    sel.addEventListener('change', () => {
+      st.step.args = { ...st.step.args, value: sel.value }
       changed()
     })
-    return input
+    return sel
   }
   const input = document.createElement('input')
-  input.type = 'text'
-  input.dataset.aiStepsArg = 'icon'
-  input.value = String(st.step.args.icon ?? '')
+  input.type = def?.kind === 'number' ? 'number' : 'text'
+  input.dataset.aiStepsArg = 'value'
+  input.value = String(st.step.args.value ?? '')
   input.addEventListener('change', () => {
-    st.step.args = { ...st.step.args, icon: input.value.trim() }
+    const raw = input.value
+    const value = def?.kind === 'number' && raw.trim() !== '' ? Number(raw) : raw
+    st.step.args = { ...st.step.args, value }
     changed()
   })
   return input
+}
+
+/** 动作的“是什么”靠图标说，名字退到 hover——一行里不再重复正文 */
+function kindIcon(row: AiStepRow): HTMLElement {
+  const icon = document.createElement('span')
+  icon.className = 'ai-steps-kind'
+  icon.dataset.aiStepsKind = row.step.cmd === 'core.tags/add' ? 'tag' : 'prop'
+  icon.dataset.tip = row.label
+  renderIcon(icon, row.step.cmd === 'core.tags/add' ? 'lucide:tag' : 'lucide:list', 'circle', 'sm')
+  return icon
+}
+
+/**
+ * 图标提案：画的是**图标本身**，点它就地开选择器（不另开浮层顶掉宿主）。
+ * 选完只改这一步的参数，整张表重画——与图标提案面同一条纪律。
+ */
+function iconStepEditor(
+  st: RowState,
+  label: string,
+  list: HTMLElement,
+  layers: Layers,
+  repaint: () => void,
+): HTMLElement {
+  const face = document.createElement('button')
+  face.type = 'button'
+  face.className = 'icon-proposals-face ai-steps-icon'
+  face.dataset.aiStepsIcon = ''
+  face.dataset.tip = `${label} · ${t('ui.ai.steps.change')}`
+  renderIcon(face, String(st.step.args.icon ?? ''), 'sparkles', 'md')
+  face.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const swap = document.createElement('div')
+    swap.className = 'icon-proposals-picker'
+    renderIconPicker(swap, {
+      layers,
+      anchor: null,
+      current: String(st.step.args.icon ?? ''),
+      keepOpen: true,
+      onPick: (icon) => {
+        st.step.args = { ...st.step.args, icon }
+        repaint()
+      },
+    })
+    list.replaceChildren(swap)
+  })
+  return face
 }
 
 function renderSteps(host: HTMLElement, o: AiStepsReady, layers: Layers): void {
@@ -248,25 +286,49 @@ function renderSteps(host: HTMLElement, o: AiStepsReady, layers: Layers): void {
     apply.disabled = n === 0
     save.disabled = n === 0
   }
-  for (let i = 0; i < o.rows.length; i++) {
-    const row = o.rows[i]!
-    const st = state[i]!
-    const line = document.createElement('label')
-    line.className = 'icon-proposals-row'
-    line.dataset.aiStepsRow = ''
-    const box = document.createElement('input')
-    box.type = 'checkbox'
-    box.checked = st.checked
-    box.addEventListener('change', () => {
-      st.checked = box.checked
-      repaint()
-    })
-    const text = document.createElement('span')
-    text.className = 'icon-proposals-text'
-    text.textContent = `${row.label} · ${row.text.trim() === '' ? t('ui.ai.steps.emptyBlock') : row.text}`
-    line.append(box, text, argEditor(row, st, o.candidates, repaint))
-    list.append(line)
+  const paintRows = (): void => {
+    list.replaceChildren()
+    let lastTarget = ''
+    let targetNo = 0
+    for (let i = 0; i < o.rows.length; i++) {
+      const row = o.rows[i]!
+      const st = state[i]!
+      const target = String(row.step.args.blockId ?? '')
+      if (target !== lastTarget) {
+        lastTarget = target
+        targetNo++
+        const head = document.createElement('div')
+        head.className = 'ai-steps-group'
+        const mark = document.createElement('span')
+        mark.className = 'ai-steps-target'
+        mark.textContent = String(targetNo)
+        mark.dataset.tip = t('ui.ai.steps.targetTip', {
+          text: row.text.trim() === '' ? t('ui.ai.steps.emptyBlock') : row.text.trim().slice(0, 80),
+        })
+        head.append(mark)
+        list.append(head)
+      }
+      const line = document.createElement('div')
+      line.className = 'icon-proposals-row ai-steps-row'
+      line.dataset.aiStepsRow = ''
+      const box = document.createElement('input')
+      box.type = 'checkbox'
+      box.checked = st.checked
+      box.addEventListener('change', () => {
+        st.checked = box.checked
+        repaint()
+      })
+      line.append(box)
+      if (row.step.cmd === 'core.block/set-icon') {
+        line.append(iconStepEditor(st, row.label, list, layers, paintRows))
+      } else {
+        line.append(kindIcon(row), argEditor(row, st, o.candidates, repaint))
+      }
+      list.append(line)
+    }
+    repaint()
   }
+  paintRows()
   if (o.drafts.length > 0) {
     const drafts = document.createElement('div')
     drafts.className = 'icon-proposals-hint'

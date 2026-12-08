@@ -2474,6 +2474,7 @@ export const MSG = {
   'ui.ai.steps.emptyBlock': '空块',
   'ui.ai.steps.noSelection': '先选几块再让 AI 整理',
   'ui.ai.steps.failed': '执行失败：{message}',
+  'ui.ai.steps.targetTip': '目标：{text}',
 } as const
 
 /** 回调 id 就是 MSG 的键 —— 写错一个 id 会在 `pnpm typecheck` 阶段就红 */

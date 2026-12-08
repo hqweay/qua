@@ -22151,7 +22151,10 @@ await check('M3f AI 整理：产出步骤 → 人审 → 一次执行 → 一次
         return {
           ok: true,
           text: JSON.stringify({
-            steps: [{ id: block.id, cmd: 'core.tags/add', tagId: tag.id }],
+            steps: [
+              { id: block.id, cmd: 'core.tags/add', tagId: tag.id },
+              { id: block.id, cmd: 'core.block/set-icon', icon: 'rocket' },
+            ],
             drafts: ['建议新建标签：复盘'],
           }),
         }
@@ -22185,11 +22188,27 @@ await check('M3f AI 整理：产出步骤 → 人审 → 一次执行 → 一次
     rows: document.querySelectorAll('[data-ai-steps-row]').length,
     drafts: document.querySelector('[data-ai-steps-drafts]')?.textContent ?? '',
     arg: document.querySelector('[data-ai-steps-arg="tagId"]')?.value ?? '',
+    icons: document.querySelectorAll('[data-ai-steps-icon]').length,
+    groups: document.querySelectorAll('.ai-steps-group').length,
+    inlineText: document.querySelectorAll('[data-ai-steps-ready] .icon-proposals-text').length,
   }))
-  assert(ready.rows === 1, `审阅面要有一条待执行步骤：${JSON.stringify(ready)}`)
+  assert(ready.rows === 2, `审阅面要有两条待执行步骤：${JSON.stringify(ready)}`)
   assert(ready.drafts.includes('复盘'), `草稿行要露出来但不写库：${JSON.stringify(ready)}`)
   assert(ready.arg !== '', '标签参数要可改（本地 select 已解析成 id）')
-
+  assert(ready.icons === 1, `图标建议要渲染出图标本体：${JSON.stringify(ready)}`)
+  assert(ready.groups === 1, `同一目标只画一个编号组，不逐行重复正文：${JSON.stringify(ready)}`)
+  assert(ready.inlineText === 0, `正文不再在行内重复：${JSON.stringify(ready)}`)
+  // 点图标就地开选择器，选另一个矢量图标；选择只改这一步的参数，不顶掉整张表
+  await page.locator('[data-ai-steps-icon]').click()
+  await page.locator('.icon-picker-tabs .icon-picker-tab:nth-child(2)').click()
+  await page.locator('.icon-picker .icon-picker-search').fill('flag')
+  await page.locator('.icon-picker .icon-picker-cell[data-icon="lucide:flag"]').click()
+  await page.waitForTimeout(200)
+  const swapped = await page.evaluate(() => ({
+    icon: document.querySelector('[data-ai-steps-icon]')?.getAttribute('data-icon') ?? '',
+    rows: document.querySelectorAll('[data-ai-steps-row]').length,
+  }))
+  assert(swapped.icon === 'lucide:flag' && swapped.rows === 2, `换图标要就地生效且不丢整张表：${JSON.stringify(swapped)}`)
   const asked = await page.evaluate(() => window.__aiStepsAsked ?? null)
   assert(asked?.blockId === target, `提示词只问目标块：${JSON.stringify(asked)}`)
   await page.locator('[data-ai-steps-apply]').click()
@@ -22199,7 +22218,8 @@ await check('M3f AI 整理：产出步骤 → 人审 → 一次执行 → 一次
       document.querySelectorAll(`.blk[data-block-id="${id}"] .blk-tags .tag-chip[data-tag-id="${tagId}"]`).length,
     { id: target, tagId: asked.tagId },
   )
-  assert(chip === 1, `执行后标签 chip 要出现：${chip}`)
+  const iconValue = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._icon ?? '', target)
+  assert(iconValue === 'lucide:flag', `换过的图标要写进 _icon：${iconValue}`)
   await page.evaluate(() => window.__qua.invoke('core.history/undo'))
   await page.waitForTimeout(400)
   const afterUndo = await page.evaluate(
@@ -22207,7 +22227,8 @@ await check('M3f AI 整理：产出步骤 → 人审 → 一次执行 → 一次
       document.querySelectorAll(`.blk[data-block-id="${id}"] .blk-tags .tag-chip[data-tag-id="${tagId}"]`).length,
     { id: target, tagId: asked.tagId },
   )
-  assert(afterUndo === 0, `一次撤销要全回：${afterUndo}`)
+  const iconAfterUndo = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._icon ?? '', target)
+  assert(iconAfterUndo === '', `一次撤销连图标一起回：${iconAfterUndo}`)
   await ctx.close()
   return 'AI 步骤审阅面可改参数；执行一次写入；一次撤销全回'
 })

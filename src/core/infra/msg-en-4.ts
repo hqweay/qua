@@ -706,4 +706,5 @@ export const EN4 = {
   'ui.ai.steps.emptyBlock': 'Empty block',
   'ui.ai.steps.noSelection': 'Select some blocks first',
   'ui.ai.steps.failed': 'Run failed: {message}',
+  'ui.ai.steps.targetTip': 'Target: {text}',
 } as const satisfies Partial<Record<MsgId, string>>
