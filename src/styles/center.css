@@ -274,11 +274,14 @@
   border-radius: var(--ui-radius-sm);
   color: var(--ui-text-tertiary);
   /* 常驻占位 ＋ 宽度过渡：它是打字路径上的高频出现/消失，翻面（display:none）
-     让 input 宽度每次跳 ~60px 读作杆在抖；收成 0 宽的「在场但不可用」，
-     出现读作「按钮让开的位置亮起来」，消失也有一段让位的余韵。 */
+     让 input 宽度每次跳 ~60px 读作杆在抖；收成 0 宽的「在场但不可用」。
+     出现**不做 opacity 渐显**：按钮的出生时机是 render（防抖 140ms 后），
+     与结果列表同一帧——列表瞬现，按钮单独渐显反而是它一个人的慢动作，
+     与列表脱节（帧采样实测：单独渐显时「先静止 140ms → 再慢爬」，与列表的
+     同帧节拍互相打架，读作生硬）。宽度让位保留：杆的几何连续性归它管。 */
   inline-size: 26px;
   overflow: hidden;
-  transition: inline-size var(--ui-dur-1) var(--ui-ease-out), opacity var(--ui-dur-1) var(--ui-ease-out);
+  transition: inline-size var(--ui-dur-2) var(--ui-ease-out);
 }
 .search-face-expand:hover {
   background: var(--ui-accent-soft);
@@ -286,12 +289,12 @@
 }
 .search-face-expand[hidden] {
   /* 抢回显示权：全局 `[hidden]{display:none!important}` 是翻面（没有退出过渡），
-     这里必须也带 !important 才能压过它；隐藏语义由宽 0 + opacity 承载。
+     这里必须也带 !important 才能压过它；隐藏语义由宽 0 承载（0 宽 + overflow:hidden
+     已把内容裁没，不用 opacity——出现与列表同帧瞬现，见上）。
      padding/border 都归零：border-box 下 inline-size:0 钳在 padding+border 上，
      不归零会剩 22px 的「残宽」，input 的让位过渡就不成立 */
   display: inline-flex !important;
   inline-size: 0;
-  opacity: 0;
   padding-inline: 0 !important; /* .popover.search-overlay button (0,2,1) 在同行压它，必须显式赢 */
   border-width: 0;
   pointer-events: none;
@@ -438,6 +441,20 @@
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
 }
+/*
+  **换了列表**的一次淡入：recents↔results、换词时列表内容整体替换（replaceChildren
+  同帧，没有退场窗口），新内容瞬现读作与保存条的连续让位「不同节拍」——淡入
+  （与让位过渡同一条 dur-1 + ease-out）把两个时刻缝成同一动作的两半。
+  只在列表**身份**变化时触发（`setRows` 记 `swapped`）：同词的局部行更新不动画。
+*/
+.search-face-list.search-list-swap {
+  animation: search-list-swap var(--ui-dur-1) var(--ui-ease-out);
+}
+@keyframes search-list-swap {
+  from {
+    opacity: 0;
+  }
+}
 .search-face-note {
   padding: var(--ui-gap-3) 0;
   color: var(--ui-text-tertiary);
@@ -509,10 +526,13 @@
   display: inline-flex;
   align-items: center;
   /* 贴行尾（margin-left:auto）：清空是**条带级**动作，行尾是它的家——贴流时
-     它读作第三枚 chip（与 chip 内的单条 × 同一档），行尾才把「删的是全部」说清 */
+     它读作第三枚 chip（与 chip 内的单条 × 同一档），行尾才把「删的是全部」说清。
+     高度与 chip 同盒（chip 23px = 16 icon + 4×2 pad + 2 border 已去）：基线才齐，
+     不然 eraser 比药丸矮一截读作悬空 */
   margin-left: auto;
-  padding: var(--ui-gap-1) var(--ui-gap-2);
-  border-radius: var(--ui-radius-sm);
+  inline-size: 23px;
+  justify-content: center;
+  border-radius: var(--ui-radius-pill);
   color: var(--ui-text-tertiary);
 }
 .search-saved-clear:hover {
@@ -535,9 +555,11 @@
   align-items: center;
   max-width: 100%;
   min-width: 0;
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-md);
-  background: var(--ui-surface-raised);
+  /* 药丸形：无描边 + sunken 底 + 全圆角——chip 是**值件**不是按钮组，
+     描边框是 web 表单腔（与表单按钮填充化同一条判据）；药丸读作「一枚可摘的值」 */
+  border: 0;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-sunken);
   overflow: hidden;
 }
 .search-chip-pick {

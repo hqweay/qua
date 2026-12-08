@@ -5012,18 +5012,68 @@ await check('T35 跨块拖拽选块 / Shift+拖拽选文本 / 多块菜单删除
   })
   await page.waitForTimeout(80)
 
-  // ③ 右键选中块 = 多块菜单（不是单块菜单）
+  // ③ 右键选中块 = 同一张块菜单（选区只多几行，不是另一套面）
   await page.mouse.click(rb.x, rb.y, { button: 'right' })
   await page.waitForTimeout(80)
   const menu = await page.evaluate(() => ({
     title: document.querySelector('.layer-head')?.textContent ?? '',
     items: [...document.querySelectorAll('.layer-item .layer-label')].map((e) => e.textContent),
   }))
-  assert(menu.title === '块选择', `右键选中块应开多块菜单：${JSON.stringify(menu)}`)
-  assert(menu.items.some((x) => x.includes('删除选中的块')), `多块菜单应有删除：${JSON.stringify(menu)}`)
+  // 选区与单块共用同一张菜单（一套行，when 决定在场）——抬头就是「块菜单」
+  assert(menu.title === '块菜单', `选区与单块共用同一张菜单：${JSON.stringify(menu)}`)
+  assert(menu.items.some((x) => x.includes('删除')), `多块菜单应有删除：${JSON.stringify(menu)}`)
+  // 两档规模共用的入口必须在顶层（复制 / 位置 / 删除），独有的「取消块选择」也在场
+  for (const label of ['复制', '位置', '删除', '取消块选择']) {
+    assert(menu.items.some((x) => x.includes(label)), `多块菜单应有「${label}」：${JSON.stringify(menu.items)}`)
+  }
   /**
-   * 多选菜单的形状：**比块菜单窄**（行都是短句，没有子菜单长标题），
-   * 且每一行都有图标、分组标题全是人话（裸 `blockSel/1-basic` 就是打不开的引用）。
+   * **子菜单里的行与单块菜单同一份**：复制味（正文/链接）与位置（缩进）不是第二套实现。
+   * 悬停即开——这里用真实 hover 验证，不是直接点开（点开是另一条路，两条都要通）。
+   */
+  /**
+   * 悬停那一行 → 等它展开；返回子面板的行。
+   *
+   * ⚠️ 两件事都要照顾：① 菜单开后的 150ms 悬停冷静期（防指针底下的面板自己弹开），
+   * 指针若在这段时间里到达，这次 `mouseenter` 会被吞；② `mouseenter` 只在**进入**时
+   * 触发一次，指针停在原地的反复 `hover()` 不会再发事件。所以每一轮都先把指针移开
+   * 再移回来——这也是用户真实的动作（移进去没开，移出来再进去）。
+   */
+  const openSub = async (label) => {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await page.mouse.move(4, 4)
+      await page.waitForTimeout(40)
+      await page.locator('.layer:not(.layer-sub) .layer-item').filter({ hasText: label }).first().hover()
+      await page.waitForTimeout(500)
+      const items = await page.evaluate(() =>
+        [...document.querySelectorAll('.layer-sub .layer-item')].map((e) => e.textContent ?? ''),
+      )
+      if (items.length > 0) return items
+    }
+    throw new Error(`悬停「${label}」没有展开子面板`)
+  }
+  const copySub = await openSub('复制')
+  assert(copySub.some((x) => x.includes('复制块正文')), `复制子菜单应有正文味：${JSON.stringify(copySub)}`)
+  const moveSub = await openSub('位置')
+  assert(moveSub.some((x) => x.includes('缩进')), `位置子菜单应有缩进：${JSON.stringify(moveSub)}`)
+  // 我的自动化：悬停即开（不是「点一下再开一张」）
+  const autoSub = await openSub('我的自动化')
+  assert(autoSub.length > 0, `「我的自动化」应悬停展开：${JSON.stringify(autoSub)}`)
+  /**
+   * 派生的那一行（新建自动化…）必须在级联里——空库时它是**唯一**的行，
+   * 「悬停展开但什么都没有」就是这条判据的反面。
+   */
+  assert(autoSub.some((x) => x.includes('新建自动化')), `自动化的级联里应有新建入口：${JSON.stringify(autoSub)}`)
+  /**
+   * 收菜单**点外面**而不是按 Esc：块选区态下 Esc 的第一义是清选区（那会把菜单一起关掉，
+   * 也把「选中的三块」变成没有选中）。点空白处才是「关这张面、选区还在」。
+   */
+  await page.mouse.click(8, 8)
+  await page.waitForTimeout(180)
+  await page.mouse.click(rb.x, rb.y, { button: 'right' })
+  await page.waitForSelector('.layer-item', { timeout: 4000 })
+  /**
+   * 菜单形状：与单块菜单**同一个宽度常量**，每一行都有图标，
+   * 分组标题全是人话（裸 `block/1-basic` 就是打不开的引用）。
    */
   const shape = await page.evaluate(() => {
     const layer = document.querySelector('.layer')
@@ -5040,8 +5090,8 @@ await check('T35 跨块拖拽选块 / Shift+拖拽选文本 / 多块菜单删除
   assert(shape.iconless.length === 0, `每一行都该有图标：${JSON.stringify(shape.iconless)}`)
 
   // ④ 菜单删除 → 三块消失；一次 ⌘Z 复原
-  //    用 locator（会先滚进可视区）：多选菜单比单块菜单长，删除压轴可能在 44vh 的滚动区外。
-  await page.locator('.layer-item').filter({ hasText: '删除选中的块' }).click()
+  //    用 locator（会先滚进可视区）：删除压轴可能在 44vh 的滚动区外。
+  await page.locator('.layer-item').filter({ hasText: /^删除/ }).first().click()
   const gone = await state()
   assert(!gone.texts.includes('AAAA') && !gone.texts.includes('BBBB') && !gone.texts.includes('CCCC'), `删除后三块应消失：${JSON.stringify(gone.texts)}`)
   await page.keyboard.press(kbd('mod+z'))
@@ -5199,7 +5249,7 @@ await check('T35 跨块拖拽选块 / Shift+拖拽选文本 / 多块菜单删除
     `重开后被删的块不能回来：${JSON.stringify(persisted)}`,
   )
   await reopened.ctx.close()
-  return `单块内拖=文本；A→C=3 块；右键多块菜单删除 + 一次撤销；Shift+拖=跨块文本；Mod+Shift+A 全选块；Enter 清选区；Esc 选中当前块；Shift+↓ 边界规则；⌘A 三档（当前块→父块连子树→整屏）、整屏删除落模型且重开不回来`
+  return `单块内拖=文本；A→C=3 块；右键同一张块菜单删除 + 一次撤销；Shift+拖=跨块文本；Mod+Shift+A 全选块；Enter 清选区；Esc 选中当前块；Shift+↓ 边界规则；⌘A 三档（当前块→父块连子树→整屏）、整屏删除落模型且重开不回来`
 })
 
 /**
@@ -26605,13 +26655,14 @@ await check('T234 ⌘P 浮层「展开为面板」⇒ 中心搜索 tab：词带�
   })
   assert(secondId && secondId !== probeId, `前置：要有第二条命中：${secondId}`)
 
-  // ⌘P 浮层：出结果 ＋「展开为面板」按钮（有命中才出现）
+  // ⌘P 浮层：出结果（「展开为面板」恒常驻——等命中行出现，不是等按钮可见）
   await page.evaluate(() => window.__qua.invoke('core.search/open', {}, 'api'))
   await page.fill('.popover.search-overlay .search-face-input', '探针XYZ')
   await page.waitForFunction(
     () => {
-      const b = document.querySelector('.popover.search-overlay .search-face-expand')
-      return Boolean(b) && !b.hidden
+      // 探针刚建出来，「最近更新」里也有它——判据要能区分「结果态」：组头说词
+      const head = document.querySelector('.popover.search-overlay .search-face-group')
+      return Boolean(head && head.textContent?.includes('探针XYZ'))
     },
     null,
     { timeout: 3000 },

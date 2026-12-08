@@ -154,8 +154,8 @@ export class SearchFace {
   private sharedHint = ''
   /** 公共前缀提走后，每行的余下差异段（按行号取；空表 ＝ 本次没有前缀提取） */
   private remainders: ((i: number) => string) | null = null
-  /** 这一份列表是不是「搜索命中」（不是最近更新）：决定分组标题与它的计数 */
-  private resultMode = false
+  /** setRows 判定「换了列表」（recents↔results、换词）⇒ paint 淡入一次 */
+  private swapped = false
   /**
    * **冻结的命中集**：搜出来就不随库变化重算。
    *
@@ -286,10 +286,9 @@ export class SearchFace {
       expand.dataset.tip = t('ui.search.expand')
       expand.setAttribute('aria-label', t('ui.search.expand'))
       renderIcon(expand, 'lucide:panel-right', 'panel-right')
-      expand.hidden = true
       expand.addEventListener('click', () => {
-        const q = this.term()
-        if (q !== '') deps.expand?.(q)
+        // 空词也放行：把最近更新搬进常驻 tab（面板以空词打开 = recents），真实动作
+        deps.expand?.(this.term())
       })
     }
 
@@ -304,13 +303,11 @@ export class SearchFace {
     renderIcon(this.modeEl, 'lucide:info', 'circle-help')
 
     /**
-     * 「结果可能已过期」：只是提示，不拦编辑、不重排列表。
-     *
-     * 为什么必须和刷新按钮一起出现：搜索结果是**冻结**的（库变化不重跑——那会重排
-     * 列表、把正在输入的那一行换掉）。冻结而没有刷新出口，就是「列表永远停在搜出来的
-     * 那一刻，而用户看不到任何说明」。
+     * 「结果可能已过期」＋刷新：**成对出现**。搜索结果是**冻结**的（库变化不重跑——
+     * 那会重排列表、把正在输入的那一行换掉）；冻结而没有刷新出口，就是「列表永远停在
+     * 搜出来的那一刻」。反过来说，没过期时刷新无事可做——常驻就是死行。
+     * 判据与 expand 的常驻相反但同源：**在有用时在场，在没用时退场**。
      */
-    /** 「结果可能已过期」同理收成图标＋tooltip；刷新按钮仍在杆内做出口 */
     this.staleEl = document.createElement('span')
     this.staleEl.className = 'search-face-stale'
     this.staleEl.dataset.tip = ''
@@ -326,8 +323,9 @@ export class SearchFace {
     this.refreshBtn.dataset.tip = t('ui.query.refresh')
     this.refreshBtn.setAttribute('aria-label', t('ui.query.refresh'))
     this.refreshBtn.addEventListener('click', () => this.refresh())
+    this.staleEl.append(this.refreshBtn)
 
-    bar.append(this.input, this.savedBtn, this.staleEl, this.refreshBtn)
+    bar.append(this.input, this.savedBtn, this.staleEl)
     if (promote) bar.append(promote)
     if (expand) bar.append(expand)
     bar.append(this.modeEl)
@@ -682,7 +680,6 @@ export class SearchFace {
   private failQuery(q: string): void {
     this.setQueryError(t('ui.search.queryFailed'))
     this.modeEl.hidden = true
-    this.resultMode = false
     this.queriedTerm = q
     this.frozen = new Set()
     this.rows = []
@@ -702,6 +699,7 @@ export class SearchFace {
      * **换了列表** ⇒ 一律选第一条（首条自动选中是这一屏的初始态）。
      */
     const keep = key === this.listKey ? this.selectedId : ''
+    this.swapped = this.listKey !== '' && key !== this.listKey
     this.listKey = key
     this.selectedId = pickSelection(
       views.map((v) => v.blockId),
@@ -717,8 +715,11 @@ export class SearchFace {
    * 把同一份最近列表搬个地方。无结果时同理——展开成一个空面板没有意义。
    */
   private syncExpand(): void {
+    // **恒常驻**（不再随结果态显隐）：出现/消失这一类跳动整类消灭（0↔26px 的让位
+    // 过渡也一并退役——问题不存在就不需要过渡）。空词点它 = 把最近更新搬进常驻
+    // tab（setTerm('') → recents），是真实动作不是假条目。
     if (!this.expandBtn) return
-    this.expandBtn.hidden = !this.resultMode || this.rows.length === 0
+    this.expandBtn.hidden = false
   }
 
   private move(delta: number): void {
@@ -785,6 +786,16 @@ export class SearchFace {
     views.forEach((view, i) =>
       this.listEl.appendChild(this.row(view, shared !== '', this.remainders?.(i))),
     )
+    // **换了列表**（recents↔results、换词）⇒ 淡入一次。判据在 setRows 记下的
+    // `swapped`（同一份列表的局部行更新/刷新不换内容，不做动画——否则打字变橡皮筋）。
+    // 时长与保存条的让位过渡同一条（dur-1 + ease-out）：让位（input 事件起）与内容
+    // 交换（render 起，晚 ~140ms 防抖）是同一动作的两半，共享同一条过渡长度才读作一拍。
+    if (this.swapped) {
+      this.swapped = false
+      this.listEl.classList.remove('search-list-swap')
+      void this.listEl.offsetWidth // 强制 reflow：让 animation 可以在同帧重启
+      this.listEl.classList.add('search-list-swap')
+    }
     this.renderSelection()
     this.pane.sync(this.queriedTerm)
   }
@@ -792,7 +803,6 @@ export class SearchFace {
   /** 空态：最近更新（模型直取；不是一次查询，没有「结果数」可说，也不存在降级） */
   private renderRecents(): void {
     this.modeEl.hidden = true
-    this.resultMode = false
     this.setQueryError(null)
     // 最近更新不是一次查询：没有冻结集、没有「移除几条」、也不该有 stale
     this.queriedTerm = ''
@@ -816,7 +826,6 @@ export class SearchFace {
     // 降级要明说：只有索引 ready 才信 FTS；扫描只搜正文（行上也不会有「经由」可标）
     this.modeEl.hidden = r.mode !== 'scan'
     this.modeEl.dataset.tip = t('ui.search.degraded')
-    this.resultMode = true
     // 刷新按**这个词**重跑（输入框里可能已经改了半截，那不是刷新要用的词）
     this.queriedTerm = q
     this.clearStale()
@@ -830,7 +839,6 @@ export class SearchFace {
 
   private renderNoResults(q: string): void {
     this.setQueryError(null)
-    this.resultMode = true
     this.queriedTerm = q
     this.frozen = new Set()
     this.clearStale()
