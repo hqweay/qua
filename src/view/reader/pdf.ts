@@ -194,7 +194,10 @@ class PdfReader implements ReaderEngine {
     if (page === undefined) return
     void this.renderPage(page).then(() => {
       if (this.destroyed) return
-      this.scrollTo(page, 0, true)
+      const rect = locator.spans[0]?.rects[0]
+      // 定位到**那一段**而不是页顶：落点放在视口约 1/3 处，前后文都看得见
+      if (rect) this.scrollToRect(page, rect)
+      else this.scrollTo(page, 0, true)
       if (flash) this.flash(locator)
     })
   }
@@ -269,20 +272,39 @@ class PdfReader implements ReaderEngine {
 
   /**
    * 程序化跳转后闪一次高亮：让「回到原文」的落点自己说得出来。
-   * 只闪**已经画出来**的那一份（`goTo` 先确保页渲染完再调）。
+   *
+   * 页刚挂上来时 canvas／文本层／高亮层还在异步渲染（IntersectionObserver 先开了一笔），
+   * `goTo` 的 `renderPage` 可能立刻返回 ⇒ 这一刻一个 `.reader-cite` 都还没有。
+   * 所以这里按帧等它长出来（上限约 3s），而不是「没找到就什么都不发生」。
    */
-  private flash(locator: CiteLocator): void {
-    if (locator.kind !== 'pdf') return
+  private flash(locator: CiteLocator, tries = 0): void {
+    if (locator.kind !== 'pdf' || this.destroyed) return
     const boxes: HTMLElement[] = []
     for (const span of locator.spans) {
       const slot = this.slots[span.page - 1]
       if (!slot) continue
       for (const box of slot.cite.querySelectorAll<HTMLElement>('.reader-cite')) boxes.push(box)
     }
+    if (boxes.length === 0 && tries < 180) {
+      requestAnimationFrame(() => this.flash(locator, tries + 1))
+      return
+    }
     for (const box of boxes) box.classList.add('reader-cite-flash')
     window.setTimeout(() => {
       for (const box of boxes) box.classList.remove('reader-cite-flash')
     }, 1400)
+  }
+
+  /** 跳到某页上的一个归一化矩形（高亮的落点），并进入程序化安静期 */
+  private scrollToRect(page: number, rect: { y: number; h: number }): void {
+    const host = this.host
+    const slot = this.slots[page - 1]
+    if (!host || !slot) return
+    this.suspendScroll(320)
+    const hr = host.getBoundingClientRect()
+    const pr = slot.el.getBoundingClientRect()
+    const y = pr.top - hr.top + rect.y * pr.height
+    host.scrollTop += y - host.clientHeight * 0.3
   }
 
   private scrollTo(page: number, frac: number, programmatic: boolean): void {

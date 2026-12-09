@@ -57,6 +57,7 @@ import {
   type RefView,
   type VisibleRow,
 } from '../../core/index.ts'
+import type { CiteChipInfo } from '../../core/views/cite-chip.ts'
 import { MARK_KINDS, isEmptyContent, plainText, refRunsOf, type Marks } from '../../core/model/runs.ts'
 import type { AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -619,6 +620,7 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
   'blk-callout-label',
   'blk-tags',
   'blk-code-lang',
+  'blk-cite',
   'blk-props-line',
   'blk-props-manage',
   'blk-acts',
@@ -682,6 +684,40 @@ function makeBodyFoldToggle(blockId: string, bodyHidden: boolean, onAct: (act: B
     onAct('body-fold')
   })
   return group
+}
+
+/**
+ * **摘录的出处 chip**：`p.42–43`／「原文」；离开书页时前缀书名，书没了就灰着说「原文已删除」。
+ *
+ * 住在 `.tx` 之外、与代码语言徽章同族：落进 `.tx` 会被读回正文、光标会落到它后面打字。
+ * 点击自己收下，交回装配层开阅读面并 `goTo`——`view` 不认识引擎，也不写进度。
+ */
+function makeCiteChip(b: Block, info: CiteChipInfo, onOpen?: (blockId: string) => void): HTMLElement {
+  const el = document.createElement('span')
+  el.className = 'blk-cite'
+  el.contentEditable = 'false'
+  el.dataset.cite = info.blockId
+  if (info.dangling) el.dataset.dangling = '1'
+  el.setAttribute('role', 'button')
+  el.tabIndex = 0
+  el.textContent = info.context === '' ? info.label : `${info.context} · ${info.label}`
+  const tip = info.dangling
+    ? t('ui.reader.deletedTip')
+    : info.context === ''
+      ? t('ui.reader.citeTip')
+      : t('ui.reader.citeTipBook', { book: info.context })
+  el.dataset.tip = tip
+  el.setAttribute('aria-label', tip)
+  const open = (e: Event): void => {
+    e.preventDefault()
+    e.stopPropagation()
+    onOpen?.(b.id)
+  }
+  el.addEventListener('click', open)
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') open(e)
+  })
+  return el
 }
 
 /**
@@ -888,6 +924,9 @@ export function makeBlockEl(
      * 不接 ⇒ 不画徽章（静态投影没有可切换的东西，也不该多一颗死按钮）。
      */
     codeLangMenu?: (blockId: string, anchor: DOMRect, trigger: HTMLElement) => void
+    /** **摘录的行尾出处**（`p.42`／「原文」）：派生 chrome，点了回原文。不传 ⇒ 不画 */
+    citeChip?: CiteChipInfo | null
+    openCite?: (blockId: string) => void
     /**
      * **引述块变体徽章的落点**（点它换引述/信息/警告…）。
      * 与 `codeLangMenu` 同一条分工：`view` 只画当前变体，「换变体」是命令（写 `_callout`）。
@@ -1474,6 +1513,7 @@ export function makeBlockEl(
   let embedMount: (() => void) | null = null
   /** 代码块的语言徽章（行尾，标题行右侧）：装配层接了「换语言」才画 */
   let codeLangChip: HTMLElement | null = null
+  const citeChip = opts.citeChip ? makeCiteChip(b, opts.citeChip, opts.openCite) : null
   /** 引述变体：图标进 gutter 的属性图标格、标签进正文列（装配层接了「换变体」才画） */
   let calloutIcon: HTMLElement | null = null
   let calloutLabel: HTMLElement | null = null
@@ -1725,6 +1765,7 @@ export function makeBlockEl(
     else el.append(tx)
     // 语言徽章在标题行尾、折叠键之前（信息件靠内，鼠标 chrome 靠外）
     if (codeLangChip) el.appendChild(codeLangChip)
+    if (citeChip) el.appendChild(citeChip)
     if (embedKind === 'view') {
       /**
        * 投影没有宿主标题行：身体里的源名字行才是这一行的第一行 ⇒ 身体先占位，
@@ -1752,6 +1793,7 @@ export function makeBlockEl(
     // 变体标签进正文列（与正文行的块文本同一列）
     if (calloutLabel) el.appendChild(calloutLabel)
     el.appendChild(tx)
+    if (citeChip) el.appendChild(citeChip)
     if (kindBadge) el.appendChild(kindBadge)
     if (wantBodyFold) {
       el.appendChild(makeBodyFoldToggle(b.id, bodyHidden, (act) => opts.bodyAction!(act, b.id)))

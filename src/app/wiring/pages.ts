@@ -45,6 +45,7 @@ import type { Chrome } from '../../ui/chrome/chrome.ts'
 import { isReadonlyBlock } from '../../view/editor/block-dom.ts'
 import type { BlockEditor, ViewState } from '../../view/editor/editor.ts'
 import { rootsFor, rootsForMany } from '../commands/roots.ts'
+import type { CiteLocator } from '../../core/relations/cite.ts'
 import { whenDocLoaded } from '../doc-load.ts'
 import { datePicker } from '../../ui/overlay/date-picker.ts'
 import { promptRefName } from './ref-name.ts'
@@ -111,7 +112,7 @@ export type PagesDeps = {
    * 与 `onSurface` 分开：表面 tab 是**终点面**（没有 doc、没有历史），阅读面是
    * **同一张块 tab 的另一面**——tab 身份、doc、历史都还在，只是编辑器让位给阅读器。
    */
-  onReader?: (ref: { blockId: string } | null) => void
+  onReader?: (ref: { blockId: string; locator?: CiteLocator } | null) => void
   /**
    * **装载之后**的一拍（中心这一屏换好了）。
    *
@@ -1032,11 +1033,11 @@ export function setupPages(deps: PagesDeps) {
    * 与 `openInNewTab` 共用同一份去重（一个视图只开一张 tab）；面不参与去重——
    * 同一块的两张 tab 是去重要消灭的东西，面正是为此存在。
    */
-  function openReader(id: string): boolean {
+  function openReader(id: string, locator?: CiteLocator): boolean {
     initTabs()
     if (kb.needsDoc(id)) {
       // 裸块（按 id 预取的页/标签/引用目标）的 children 还没读：先补子树再开
-      deps.loadDocThen([id], whenDocLoaded(kb, id, () => void openReader(id)))
+      deps.loadDocThen([id], whenDocLoaded(kb, id, () => void openReader(id, locator)))
       return true
     }
     const existing = tabs.find((tab) => tab.kind === 'block' && tab.activeId === id && !tab.feed)
@@ -1049,7 +1050,7 @@ export function setupPages(deps: PagesDeps) {
       captureActive()
       tab.face = 'reader'
     }
-    deps.onReader?.({ blockId: id })
+    deps.onReader?.({ blockId: id, ...(locator ? { locator } : {}) })
     return true
   }
 

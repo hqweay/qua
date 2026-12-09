@@ -47,6 +47,7 @@ import { plainText } from '../../core/model/runs.ts'
 import { renderIcon } from '../icons.ts'
 import { HeightCache } from './height-cache.ts'
 import { RowHeightIndex } from './height-index.ts'
+import { citeChipOf } from '../../core/views/cite-chip.ts'
 import { t } from '../../core/infra/msg.ts'
 import { assetViewOf, markAssetMissing } from '../asset-views.ts'
 import { LINE_H, fillBlockText, inlineBodyKind, makeBlockEl, makeConflictBadgeEl, makeInsertMark, makeRefBadgeEl, quoteCtxOf, rowHasEmbedViewBody, rowHasInlineViewBody, visibleRowHeight } from './block-dom.ts'
@@ -1376,6 +1377,12 @@ export class RenderOps {
 
         // 身体块行头的三颗动作：行级 chrome 的点击 → 装配层同一个桥（不新增命令入口）
         bodyAction: (act, blockId) => this.ed.events.blockAction?.(act, blockId, this.ed),
+        /**
+         * 摘录的出处 chip：`_cite` 现算（不在书下就带书名，书没了就灰着）。
+         * 点击回到装配层——它开阅读面并 `goTo`，`view` 不认识引擎。
+         */
+        citeChip: citeChipOf(r.block, this.ed.store.index),
+        openCite: (blockId: string) => this.ed.events.openCite?.(blockId),
         // 代码块的语言徽章：装配层没接「换语言」就不画（静态投影面不接）
         ...(this.ed.events.codeLangMenu
           ? {

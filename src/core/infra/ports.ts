@@ -28,6 +28,7 @@ import type { SettingsSection } from '../views/surface.ts'
 import type { CalendarMode, CardsPreset, CoverRatio, TabsDirection, ViewConfig } from '../views/view.ts'
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
+import type { CiteLocator } from '../relations/cite.ts'
 import type { MarkdownFormat } from '../markdown/render.ts'
 
 export type Capability = 'read' | 'write' | 'admin' | 'plugin'
@@ -892,7 +893,12 @@ export interface App {
    * 不是书／格式还没有阅读面 ⇒ `false` 并给一句提示（不静默）。书 tab 没开就开、
    * 已开就切过去；面属于这本书，`activeId` 一变就自动回大纲。
    */
-  openReader(blockId: string): boolean
+  openReader(blockId: string, locator?: CiteLocator): boolean
+  /**
+   * **从摘录回到原文**：读这条摘录的 `_cite`，打开书的阅读面并跳到那一段。
+   * 书已删除 ⇒ 给一句实话并返回 `false`（不静默消失）。
+   */
+  openCite(blockId: string): boolean
   /** 回大纲面；当前不在阅读面 ⇒ `false`（Esc 与抬头返回键共用） */
   closeReader(): boolean
   /**

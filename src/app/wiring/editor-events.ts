@@ -1038,6 +1038,8 @@ function viewEvents(
      * 行由类型表现读（与徽章同源）：用户自定义的类型与内置的排在同一个单子里。
      * 类型多到一屏放不下时给搜索框（判据是「这一层有多少行」）。
      */
+    /** 摘录出处 chip：打开书的阅读面并跳到位置（引擎不认识这一层，装配层给） */
+    openCite: (blockId) => getApp().openCite(blockId),
     calloutMenu: (blockId, anchor, trigger) => {
       const b = kb.get(blockId)
       const types = calloutTypesOf((id) => kb.get(id))

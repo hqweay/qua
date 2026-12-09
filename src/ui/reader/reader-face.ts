@@ -38,6 +38,8 @@ export class ReaderFace {
   readonly root: HTMLElement
   private readonly deps: ReaderFaceDeps
   private readonly blockId: string
+  /** 进面时要跳的位置（来自摘录出处 chip）；一次性，消费即清 */
+  private initialLocator: CiteLocator | undefined
   private readonly scrollEl: HTMLElement
   private readonly titleEl: HTMLElement
   private readonly pageEl: HTMLElement
@@ -48,9 +50,10 @@ export class ReaderFace {
   private pendingProgress: ReadingProgress | null = null
   private disposed = false
 
-  constructor(deps: ReaderFaceDeps, blockId: string) {
+  constructor(deps: ReaderFaceDeps, blockId: string, initialLocator?: CiteLocator) {
     this.deps = deps
     this.blockId = blockId
+    this.initialLocator = initialLocator
 
     const root = document.createElement('div')
     root.className = 'reader-face'
@@ -112,7 +115,7 @@ export class ReaderFace {
       this.fail(t('ui.reader.epubUnsupported'))
       return
     }
-    const initial = this.deps.progressOf(this.blockId)
+    const initial = this.initialLocator ? undefined : this.deps.progressOf(this.blockId)
     try {
       const engine = await createReaderEngine(book.kind, { url: book.url, ...(initial ? { initial } : {}) })
       if (this.disposed) {
@@ -126,9 +129,24 @@ export class ReaderFace {
       engine.onProgress((p) => this.queueProgress(p))
       this.statusEl.hidden = true
       this.setPageLabel(initial?.page ?? 1, engine.pages)
+      const jump = this.initialLocator
+      this.initialLocator = undefined
+      if (jump) this.goTo(jump)
     } catch (e) {
       console.warn('[reader] open failed:', e)
       this.fail(t('ui.reader.failed'))
+    }
+  }
+
+  /**
+   * 跳到一处引用并闪一下。**不写阅读进度**：回跳是「查一下」，不是「读到这」——
+   * 引擎在程序化滚动期间不派发进度事件（否则回跳一次就把读到一半的位置冲掉）。
+   */
+  goTo(locator: CiteLocator): void {
+    this.engine?.goTo(locator, true)
+    if (locator.kind === 'pdf') {
+      const page = locator.spans[0]?.page
+      if (page !== undefined) this.setPageLabel(page, this.engine?.pages ?? 0)
     }
   }
 

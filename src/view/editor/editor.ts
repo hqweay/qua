@@ -581,6 +581,11 @@ export interface ViewEvents {
   /** 引述块变体徽章的落点：点它换 `_callout`（`view` 只画当前变体，`app` 接命令） */
   calloutMenu?: (blockId: string, anchor: DOMRect, trigger: HTMLElement) => void
   /**
+   * **摘录出处 chip 的落点**：点它打开书的阅读面并跳到 `_cite.locator`。
+   * `view` 只画「引自哪一页」；打开、定位、闪一下都是装配层的事。
+   */
+  openCite?: (blockId: string) => void
+  /**
    * **正文里查询块的身体**：由装配层用同一台 `ViewHost` 画（surface＝`inline`）。
    *
    * 与 `embedBody` 同一条分工（`view` 不 import `ui`）与同一条生命周期纪律

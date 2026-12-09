@@ -18,6 +18,7 @@ import { SearchFace, type SearchFaceDeps } from '../../ui/search/search-face.ts'
 import { SettingsFace, type SettingsFaceDeps } from '../../ui/settings/settings-face.ts'
 import { ReaderFace, type ReaderFaceDeps } from '../../ui/reader/reader-face.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
+import type { CiteLocator } from '../../core/relations/cite.ts'
 
 export interface SurfaceDeps {
   kb: MemoryKb
@@ -42,7 +43,7 @@ export interface SurfaceDeps {
 }
 
 /** 中心这一刻在前的「面」：表面 tab 之一，或块 tab 的阅读面 */
-type CenterFace = SurfaceRef | { kind: 'reader'; block: string }
+type CenterFace = SurfaceRef | { kind: 'reader'; block: string; locator?: CiteLocator }
 
 export function setupSurface(deps: SurfaceDeps) {
   let current: CenterFace | null = null
@@ -137,13 +138,16 @@ export function setupSurface(deps: SurfaceDeps) {
     if (current.kind === 'reader') {
       if (!readerFace || readerBook !== current.block) {
         readerFace?.dispose()
-        readerFace = new ReaderFace(deps.readerDeps(), current.block)
+        readerFace = new ReaderFace(deps.readerDeps(), current.block, current.locator)
         readerBook = current.block
         el.replaceChildren()
         el.dataset.face = 'reader'
         el.hidden = false
         chrome.scrollEl.hidden = true
         void readerFace.mount(el)
+      } else if (current.locator) {
+        // 同一本书已经在阅读面：再来一次出处 → 直接跳（点同一枚 chip 也应当重新定位/闪）
+        readerFace.goTo(current.locator)
       }
       return
     }

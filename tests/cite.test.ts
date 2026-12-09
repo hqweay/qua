@@ -9,7 +9,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CITE_PROP, citeOf, citeTargetOf, isCiteValue, type Block, type CiteRef, type CiteSpan, type RetargetKind } from '../src/core/index.ts'
+import { CITE_PROP, citeOf, citeTargetOf, isCiteValue, rebuild, type Block, type CiteRef, type CiteSpan, type RetargetKind } from '../src/core/index.ts'
+import { citeChipOf } from '../src/core/views/cite-chip.ts'
 import { systemPropViolation } from '../src/core/props/system-props.ts'
 import { textRuns } from '../src/core/model/runs.ts'
 
@@ -70,4 +71,28 @@ test('citeOf／citeTargetOf：缺槽或坏值返回 null，不静默指一个不
   assert.equal(citeTargetOf(block({ props: { [CITE_PROP]: good } })), 'book')
   assert.deepEqual(citeOf(block({ props: { [CITE_PROP]: good } })), good)
   assert.equal(citeTargetOf(block({ props: { [CITE_PROP]: { block: '', locator: good.locator } } })), null)
+})
+
+
+test('出处 chip：跨页页码、离开书页带书名、书删了变 dangling', () => {
+  const excerpt = block({
+    id: 'ex',
+    props: { [CITE_PROP]: pdf([{ page: 42, rects: [rect] }, { page: 43, rects: [rect] }]) },
+  })
+  const book = block({ id: 'book', content: textRuns('JVM 面试题'), children: [excerpt] })
+  const inBook = citeChipOf(excerpt, rebuild([book]))
+  assert.equal(inBook?.label, 'p.42–43')
+  assert.equal(inBook?.context, '', '还在书页里：不重复书名')
+  assert.equal(inBook?.dangling, false)
+
+  const page = block({ id: 'page', content: textRuns('主题页'), children: [excerpt] })
+  const away = citeChipOf(excerpt, rebuild([book, page]))
+  assert.equal(away?.context, 'JVM 面试题', '摘录被拖到别处：前缀书名说明来路')
+
+  const gone = citeChipOf(excerpt, rebuild([page]))
+  assert.equal(gone?.dangling, true)
+  assert.equal(gone?.label, '原文已删除')
+
+  const epub = block({ id: 'ex2', props: { [CITE_PROP]: { block: 'book', locator: { kind: 'epub', cfi: 'epubcfi(/6/4!/4/2)' } } } })
+  assert.equal(citeChipOf(epub, rebuild([book, block({ id: 'p2', children: [epub] })]))?.label, '原文')
 })

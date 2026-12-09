@@ -3248,7 +3248,7 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
     outlineFilter?.render()
   },
   onReader: (ref) => {
-    surface.show(ref ? { kind: 'reader', block: ref.blockId } : null)
+    surface.show(ref ? { kind: 'reader', block: ref.blockId, ...(ref.locator ? { locator: ref.locator } : {}) } : null)
     outlineFilter?.render()
   },
   onLoaded: () => {
@@ -4266,7 +4266,7 @@ const app: App = {
    * 书卡／命令／出处 chip 共用的入口。mime 从资产索引现算（与书卡分派同一份判据）——
    * 不是书的块点「阅读」给一句实话，不打开一张空面。
    */
-  openReader: (id) => {
+  openReader: (id, locator) => {
     const b = kb.get(id)
     const view = b ? assetViewOf(assetOf(b)) : null
     const kind = view?.state === 'ready' ? bookKindOf(view.mime) : null
@@ -4278,10 +4278,24 @@ const app: App = {
       app.toast(t('ui.reader.epubUnsupported'), 'warn')
       return false
     }
-    const opened = openReader(id)
+    const opened = openReader(id, locator)
     // 同 `tabWide`：进阅读面把空间给足；**不自动还原**，退档是用户的 Esc。
     if (opened) app.axisTo('wide')
     return opened
+  },
+  /**
+   * 摘录出处 chip 的唯一落点：读 `_cite` → 打开书 → 引擎 `goTo`（不写阅读进度）。
+   * 书没了就只说一句实话；不静默消失（chip 本身已经画成灰色「原文已删除」）。
+   */
+  openCite: (id) => {
+    const b = kb.get(id)
+    const cite = b ? citeOf(b) : null
+    if (!cite) return false
+    if (!kb.get(cite.block)) {
+      app.toast(t('ui.reader.deletedTip'), 'warn')
+      return false
+    }
+    return app.openReader(cite.block, cite.locator)
   },
   closeReader: () => closeReader(),
   nextTab: () => nextTab(),
