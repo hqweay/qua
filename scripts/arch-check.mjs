@@ -2313,6 +2313,53 @@ function commandDecls() {
 
 {
   /**
+   * **原生 `<select>` 只许从 `pick-one.ts` 出生**。
+   *
+   * 控件形状由候选集语义定：封闭词表走 `pickOne` 的原生下拉，开放目录（随库增长、
+   * 名字由人写）走 `dir-pick` 的按钮＋可搜索菜单。两条路都收在原语里；
+   * 绕过原语手写 select 不报错，只会让同一个目录在不同面长出两种交互
+   * （AI 步骤审阅面曾有三个裸 select 绕过 pick-one 存在，标签/字段目录在那里退回原生）。
+   * 判据是「出生点唯一」，不是「不许用 select」——pickOne 本身就是原生下拉的唯一正确出生点。
+   */
+  const OWNER = 'src/ui/chrome/pick-one.ts'
+  const hits = []
+  for (const f of codeFiles) {
+    const r = rel(f)
+    if (r === OWNER) continue
+    const { sf } = tsFile(f)
+    const visit = (n) => {
+      if (
+        ts.isCallExpression(n) &&
+        ts.isPropertyAccessExpression(n.expression) &&
+        n.expression.expression.getText(sf) === 'document' &&
+        n.expression.name.text === 'createElement' &&
+        n.arguments[0] &&
+        ts.isStringLiteral(n.arguments[0]) &&
+        n.arguments[0].text === 'select'
+      ) {
+        hits.push(
+          `${r}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}  \`document.createElement('select')\`（走 pickOne／dir-pick 原语）`,
+        )
+      }
+      ts.forEachChild(n, visit)
+    }
+    ts.forEachChild(sf, visit)
+  }
+  add({
+    id: 46,
+    title: '原生 `<select>` 只许从 `pick-one.ts` 出生（封闭词表走 pickOne、开放目录走 dir-pick）',
+    method:
+      "TypeScript AST 扫 `src/**/*.ts ＋ electron/**/*.ts`：`document.createElement('select')` 只能出现在 `src/ui/chrome/pick-one.ts`",
+    scope: `src/**/*.ts ＋ electron/**/*.ts（${codeFiles.length} 个文件）`,
+    whitelist: '只有 `src/ui/chrome/pick-one.ts`（原生下拉的唯一工厂）；开放目录用 `dir-pick.ts` 的按钮＋菜单，不在消费方另造 select',
+    hits: hits.length,
+    detail: hits,
+    note: '失败形态是静默的：裸 select 不报错，只会让同一个目录在不同面长出两种交互，且绕过覆盖率标注、禁用项与统一皮肤',
+  })
+}
+
+{
+  /**
    * **断言自己的形状**：每条 `add({...})` 都要能失败，且失败时说得清扫了什么。
    *
    * 来由：一条断言的判据写错（模块搬了目录、glob 不匹配）时 `hits` 恒 0、**永远绿**——
