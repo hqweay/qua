@@ -150,6 +150,8 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 | `[43]` | **TS 里的层级也走 `--ui-z-*`**（`[28]` 只扫 CSS；`style.zIndex = String(1000 + n)` 这类逃逸会静默盖住菜单／确认框／提示条） | `arch-check` `[43]`（AST：`zIndex` 赋值、`setProperty('z-index', …)`、字符串里的 `z-index: <数字>`；读 token 再叠位次的写法不命中。反证过：把浮面栈改回 `1000 + n` 会红） | **跑** |
 | `[44]` | **断言自身要能失败**：`hits` 不许是字面量（永不红＝空转）、`method`／`scope`／`whitelist` 必填、`scope` 要报集合人数（扫描面坏了才看得出来） | `arch-check` `[44]`（AST 扫自己：每条 `add({...})`。落地当天抓到 10 条 `scope` 不报人数、1 条缺 `whitelist`。反证两向：`hits: 0` 与删 `whitelist` 都红；`hits` 走中间变量、`scope` 用带数字的拼接都仍绿） | **跑** |
 | `[46]` | **原生 `<select>` 只许从 `pick-one.ts` 出生**：封闭词表走 pickOne、开放目录走 dir-pick 的按钮＋菜单；消费方不许绕过原语手写 select | `arch-check` `[46]`（AST：`document.createElement('select')` 只许在 `src/ui/chrome/pick-one.ts`。反证两向：临时文件写裸 select 会红并报行号，删掉即绿；全仓走原语的写法绿） | **跑** |
+| `[45]` | **阅读引擎的包只许从 `src/view/reader/` 出生**：pdf.js 与 foliate 各带一份文档生命周期，第二个 import 点不报错，只会多开一份文档／worker | `arch-check` `[45]`（AST：静态 import 与 `import()`；`pdfjs-dist`／`foliate-js` 两个包。反证两向：临时文件写 `import { EPUB } from 'foliate-js/epub.js'` 会红并报行号；放进适配器目录的等价写法仍绿） | **跑** |
+
 | `[47]` | **资产能力判定只有一个家**：`image/*` 前缀与书 mime 只许住在 `core/infra/assets.ts`（`isImageMime`／`bookKindOf`／`isBookMime`）；书卡、块标、阅读面、查询都读同一份 | `arch-check` `[47]`（AST：书 mime 字面量与 `.startsWith('image/')`；豁免判定家与 fixtures 数据。反证两向：临时文件写 3 处违规会红并报行号；换成 `isBookMime(m)`／`isImageMime(m)` 即绿） | **跑** |
 
 **当前基线**：`pnpm arch:check` 硬断言 **41/41 过**（`[12b]` 是如实记账、不拦门的欠账；
@@ -454,6 +456,12 @@ HEAD index.html 中文片段 9；找不到 1
 ```
 
 也就是说：**用户可见文案 0 处措辞改动**；唯一的一处字符串变化是 console 日志标签（§2 `[11]`）。
+
+### `[45]` 阅读引擎的包只许从 `src/view/reader/` 出生
+
+- **检查方式**：TypeScript AST 扫 `src/**/*.ts ＋ electron/**/*.ts` 的静态 import 与 `import()`：模块名以 `pdfjs-dist`／`foliate-js` 开头，且文件不在 `src/view/reader/` ⇒ 命中。
+- **判据**：引擎拿 DOM 与字节，各带自己的生命周期；阅读面只认一份 `ReaderEngine`，第二处 import 不会报错，只会多出一份 worker／解析器与一套缓存。
+- **反证两向**（已跑）：在 `src/ui/` 临时文件写 `import { EPUB } from 'foliate-js/epub.js'` ⇒ 本条红并报文件行号；把同一句放进 `src/view/reader/` 的适配器 ⇒ 绿。
 
 ### `[47]` 资产能力判定只有一个家
 

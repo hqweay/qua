@@ -224,20 +224,15 @@ function bookCard(block: Block, kind: BookKind, hooks: AssetBodyHooks): HTMLElem
 
   /**
    * **整卡是唯一点击目标**：pill 只是它的视觉动作提示（读屏与键盘都落在卡上），
-   * 不是第二个按钮。EPUB 还没有阅读面 ⇒ 不画 pill、卡不可点，用一句灰字说实话。
+   * 不是第二个按钮。pdf/epub 共用这一条入口——格式差异只在引擎里。
    */
-  const openable = kind !== 'epub' && hooks.onOpenBook !== undefined
+  const openable = hooks.onOpenBook !== undefined
   if (openable) {
     const pill = document.createElement('span')
     pill.className = 'asset-book-act'
     pill.setAttribute('aria-hidden', 'true')
     pill.textContent = t('ui.asset.bookRead')
     head.appendChild(pill)
-  } else if (kind === 'epub') {
-    const off = document.createElement('span')
-    off.className = 'asset-book-act asset-book-act-off'
-    off.textContent = t('ui.asset.bookUnsupported')
-    head.appendChild(off)
   }
   card.appendChild(head)
 

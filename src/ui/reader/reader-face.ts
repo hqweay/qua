@@ -56,6 +56,8 @@ export class ReaderFace {
   private progressTimer = 0
   private pendingProgress: ReadingProgress | null = null
   private disposed = false
+  private bookKind: BookKind = 'pdf'
+  private unsubSelection: (() => void) | null = null
 
   constructor(deps: ReaderFaceDeps, blockId: string, initialLocator?: CiteLocator) {
     this.deps = deps
@@ -102,7 +104,7 @@ export class ReaderFace {
 
     root.append(bar, status, scrollEl)
     this.root = root
-    document.addEventListener('selectionchange', this.onSelectionChange)
+
     scrollEl.addEventListener('scroll', this.onScrollClose, { passive: true })
   }
 
@@ -113,10 +115,8 @@ export class ReaderFace {
       this.fail(t('ui.reader.noFile'))
       return
     }
-    if (book.kind === 'epub') {
-      this.fail(t('ui.reader.epubUnsupported'))
-      return
-    }
+    this.bookKind = book.kind
+
     const initial = this.initialLocator ? undefined : this.deps.progressOf(this.blockId)
     try {
       const engine = await createReaderEngine(book.kind, { url: book.url, ...(initial ? { initial } : {}) })
@@ -126,6 +126,7 @@ export class ReaderFace {
       }
       this.engine = engine
       await engine.mount(this.scrollEl)
+      this.unsubSelection = engine.onSelection(this.onSelectionChange)
       if (this.disposed) return
       engine.paint(this.deps.citesOf(this.blockId))
       engine.onProgress((p) => this.queueProgress(p))
@@ -146,10 +147,7 @@ export class ReaderFace {
    */
   goTo(locator: CiteLocator): void {
     this.engine?.goTo(locator, true)
-    if (locator.kind === 'pdf') {
-      const span = locator.spans[0]
-      if (span) this.setPageLabel(span.page, this.engine?.pages ?? 0, span.rects[0]?.y ?? 0)
-    }
+
   }
 
   /** 库变了（新建摘录／删除摘录）⇒ 只重画高亮，不重挂文档、不丢阅读位置 */
@@ -160,8 +158,8 @@ export class ReaderFace {
   dispose(): void {
     this.disposed = true
     this.deps.layers.closeSelectionBar('reader')
-    document.removeEventListener('selectionchange', this.onSelectionChange)
-    this.scrollEl.removeEventListener('scroll', this.onScrollClose)
+    this.unsubSelection?.()
+    this.unsubSelection = null
     window.clearTimeout(this.progressTimer)
     this.progressTimer = 0
     // 最后一段进度也要落（防抖窗口里关掉这本书不该丢）
@@ -188,11 +186,17 @@ export class ReaderFace {
       return
     }
     if (frac === undefined) {
-      this.pageEl.textContent = t('ui.reader.pageOf', { page: String(page), pages: String(pages) })
+      this.pageEl.textContent = t(
+        this.bookKind === 'epub' ? 'ui.reader.sectionOf' : 'ui.reader.pageOf',
+        { page: String(page), pages: String(pages) },
+      )
       return
     }
     const pct = Math.round(Math.min(1, Math.max(0, (page - 1 + frac) / pages)) * 100)
-    this.pageEl.textContent = t('ui.reader.pagePct', { page: String(page), pages: String(pages), pct: String(pct) })
+    this.pageEl.textContent = t(
+      this.bookKind === 'epub' ? 'ui.reader.sectionPct' : 'ui.reader.pagePct',
+      { page: String(page), pages: String(pages), pct: String(pct) },
+    )
   }
 
   private queueProgress(p: ReadingProgress): void {
@@ -215,12 +219,12 @@ export class ReaderFace {
     ]
   }
 
-  /** `selectionchange` 是文档级事件：只认落在**这一面**里的选区 */
+  /** 选区通知由引擎给：PDF 来自父文档，EPUB 来自 iframe 文档（不冒泡） */
   private onSelectionChange = (): void => {
     if (this.disposed) return
     const hit = this.engine?.selection()
-    const rect = hit ? this.selectionRect() : null
-    if (!rect) {
+    const rect = hit?.rect
+    if (!hit || !rect || (rect.width === 0 && rect.height === 0)) {
       this.deps.layers.closeSelectionBar('reader')
       return
     }
@@ -236,13 +240,6 @@ export class ReaderFace {
   /** 滚动即关：气泡锚在矩形快照上，滚动之后它就不再指向那一段 */
   private onScrollClose = (): void => {
     this.deps.layers.closeSelectionBar('reader')
-  }
-
-  private selectionRect(): DOMRect | null {
-    const sel = window.getSelection()
-    if (!sel || sel.rangeCount === 0) return null
-    const rect = sel.getRangeAt(0).getBoundingClientRect()
-    return rect.width === 0 && rect.height === 0 ? null : rect
   }
 
   /**
@@ -263,7 +260,7 @@ export class ReaderFace {
     }
     if (id !== 'reader/excerpt') return
     if (this.deps.onExcerpt(this.blockId, hit.text, hit.locator)) {
-      window.getSelection()?.removeAllRanges()
+      this.engine?.clearSelection()
       this.deps.layers.closeSelectionBar('reader')
       this.refreshCites()
     }

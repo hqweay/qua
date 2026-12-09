@@ -47,8 +47,15 @@ export interface ReaderEngine {
   goTo(locator: CiteLocator, flash?: boolean): void
   /** 恢复「读到哪」；与 `goTo` 分开：这条**不写回**进度，也不闪 */
   restore(progress: ReadingProgress): void
-  /** 当前选区变成一次摘录的输入；没有选区／选区不在书上 ⇒ `null` */
-  selection(): { locator: CiteLocator; text: string } | null
+  /**
+   * 当前选区变成一次摘录的输入；没有选区／选区不在书上 ⇒ `null`。
+   * `rect` 是**父窗坐标系**里的矩形：EPUB 选区在 iframe 里，浮条不能拿父窗那条空选区定位。
+   */
+  selection(): { locator: CiteLocator; text: string; rect: DOMRect } | null
+  /** 选区变化的通知源：PDF 在父文档，EPUB 在 iframe 文档（不冒泡到父窗） */
+  onSelection(fn: () => void): () => void
+  /** 清掉这一面的选区；摘录完成后用，不能只清父窗那条 */
+  clearSelection(): void
   /** 重画全部高亮（创建摘录后调一次，不重挂文档） */
   paint(cites: readonly CiteHit[]): void
   /** 目录；没有目录 ⇒ 空数组 */

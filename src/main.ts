@@ -4309,10 +4309,6 @@ const app: App = {
       app.toast(t('ui.reader.noFile'), 'warn')
       return false
     }
-    if (kind === 'epub') {
-      app.toast(t('ui.reader.epubUnsupported'), 'warn')
-      return false
-    }
     const opened = openReader(id, locator)
     /**
      * 自动宽屏只在「没有第二列」时发生；回跳（带 locator）从不改档位。

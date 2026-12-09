@@ -4787,10 +4787,6 @@ button.blk-auto-chip {
   background: var(--ui-accent);
   color: var(--ui-text-inverse);
 }
-.asset-book-act-off {
-  background: var(--ui-bg-hover);
-  color: var(--ui-text-tertiary);
-}
 .asset-book-meter {
   display: flex;
   align-items: center;

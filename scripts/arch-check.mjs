@@ -1361,23 +1361,22 @@ function commandDecls() {
    * ① **`indexedDB` 只许出现在一个适配器文件里**。与 `localStorage` 同一条理由：
    *    散出去之后「换存储只改一处」就变成重写每个调用方；而且 IDB 的库名是**不可逆契约**
    *    （换名＝已有资产静默消失），必须只有一处能碰它。
-   * ② **`URL.createObjectURL` 只许出现在一个文件里**。每次渲染都建一个 URL 会一直泄漏
+   * ② **`URL.createObjectURL` 只许从一个薄产地出生**。每次渲染都建一个 URL 会一直泄漏
    *    （浏览器不回收，直到文档卸载），而泄漏不报错、只是越来越占内存。
-   *    收口到**实现内部**之后，「按 hash 缓存 + 统一 revoke」才是这个文件能自己保证的事
-   *    —— 视图层不再有机会漏。
+   *    收口到 `core/infra/blob-url.ts` 之后，资产缓存与 EPUB 临时资源都走同一处，
+   *    谁建谁还的责任留在各自生命周期里，视图层不再有机会顺手建一个不回收的地址。
    *
    * 为什么是 hard：两条都不是风格问题——一条是数据静默消失，一条是慢性泄漏。
    */
   const IDB_ADAPTER = 'src/core/storage/asset-idb.ts'
   /**
-   * 对象 URL 的产地是**适配器自己**（2026-10-29 改）。
+   * 对象 URL 的产地是那层薄封装（EPUB 适配器接进来后从适配器自己移到公共产地）。
    *
-   * 上一版它在 `view/asset-views.ts`：那是「渲染层拿到的只有字节，于是只好自己建 URL」
-   * 的形状。现在端口给的是**地址**（`urlOf`），地址的生命周期归实现 ——
-   * 浏览器端那个实现就是 `blob:` 的创建者，也就是唯一有资格回收它的人。
-   * 视图层连 `URL` 这个标识符都不该再碰。
+   * 上一版它在 `view/asset-views.ts`，再前一版收在资产适配器自己：
+   * 「渲染层拿到字节就自己建 URL」会漏 revoke，而「谁建谁还」散在两处也守不住。
+   * 现在资产缓存与 EPUB 资源都经 `blob-url.ts`，归还责任仍归各自的生命周期。
    */
-  const URL_HOME = 'src/core/storage/asset-idb.ts'
+  const URL_HOME = 'src/core/infra/blob-url.ts'
   const idbHits = []
   const urlHits = []
   for (const f of srcFiles) {
@@ -1407,11 +1406,11 @@ function commandDecls() {
     id: 26,
     title: '资产库：`indexedDB` 只在一个适配器里；`URL.createObjectURL` 只在唯一产地',
     method: 'AST 扫 src/**/*.ts 的 `indexedDB` 标识符与 `.createObjectURL` 属性访问',
-    scope: `src/**/*.ts（${srcFiles.length} 个文件；适配器 ${IDB_ADAPTER}、URL 产地 ${URL_HOME} 豁免）`,
-    whitelist: `${IDB_ADAPTER}（唯一实现）· ${URL_HOME}（唯一创建与回收处）`,
+    scope: `src/**/*.ts（${srcFiles.length} 个文件；资产适配器 ${IDB_ADAPTER}、URL 产地 ${URL_HOME} 豁免）`,
+    whitelist: `${IDB_ADAPTER}（唯一资产实现）· ${URL_HOME}（对象 URL 唯一创建处；回收责任仍归调用方的生命周期）`,
     hits: idbHits.length + urlHits.length,
     detail: [...idbHits, ...urlHits],
-    note: '库名 `qua.assets` 是新的不可逆契约（换名＝资产静默消失），与 `qua.workspace` 同级；由本条的另一半（只允许一个产地）保证它不会散出去',
+    note: '库名 `qua.assets` 是新的不可逆契约（换名＝资产静默消失），与 `qua.workspace` 同级；对象 URL 的产地收在薄封装里，调用方仍须自己归还',
   })
 }
 
@@ -2309,12 +2308,12 @@ function commandDecls() {
   /**
    * **阅读引擎的包只许住 `view/reader/`**。
    *
-   * pdf.js 携带 worker／cmaps／wasm 与整套 API，它拿 DOM、拿字节，不是模型。
-   * 放在别处（比如 ui 直接 `import { getDocument }`）会把引擎的体积与生命周期
-   * 扩散到每个消费面，最终出现「两个地方各开一份文档、各有一份 worker」。
-   * 判据同 Pele 的层级断言：一个包只能从一个目录进。
+   * 引擎拿 DOM、拿字节，还各带一份生命周期（pdf.js 的 worker／cmaps、foliate 的解析器）。
+   * 放在别处（比如 ui 直接 `import { getDocument }`）不会报错，只会多出第二份文档与缓存；
+   * 阅读面却只认一份 `ReaderEngine`，两份之间靠猜。判据同 Pele 的层级断言：一个包只能从一个目录进。
    */
   const OWNER_DIR = 'src/view/reader/'
+  const ENGINES = ['pdfjs-dist', 'foliate-js']
   const hits = []
   for (const f of codeFiles) {
     const r = rel(f)
@@ -2324,7 +2323,7 @@ function commandDecls() {
       if (
         ts.isImportDeclaration(n) &&
         ts.isStringLiteral(n.moduleSpecifier) &&
-        n.moduleSpecifier.text.startsWith('pdfjs-dist')
+        ENGINES.some((pkg) => n.moduleSpecifier.text.startsWith(pkg))
       ) {
         hits.push(`${r}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}  import ${n.moduleSpecifier.text}`)
       }
@@ -2333,7 +2332,7 @@ function commandDecls() {
         n.expression.kind === ts.SyntaxKind.ImportKeyword &&
         n.arguments[0] &&
         ts.isStringLiteral(n.arguments[0]) &&
-        n.arguments[0].text.startsWith('pdfjs-dist')
+        ENGINES.some((pkg) => n.arguments[0].text.startsWith(pkg))
       ) {
         hits.push(`${r}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}  import(${n.arguments[0].text})`)
       }
@@ -2343,13 +2342,13 @@ function commandDecls() {
   }
   add({
     id: 45,
-    title: '阅读引擎的包（`pdfjs-dist`）只许从 `src/view/reader/` import',
-    method: 'AST 扫 `src/**/*.ts ＋ electron/**/*.ts` 的静态 import 与 `import()`：模块名以 `pdfjs-dist` 开头且文件不在 `src/view/reader/` ⇒ 命中',
-    scope: `src/**/*.ts ＋ electron/**/*.ts（${codeFiles.length} 个文件）`,
-    whitelist: `只有 ${OWNER_DIR}（适配器自己）；别的层要用引擎，走 \`view/reader/index.ts\` 的分派`,
+    title: '阅读引擎的包（`pdfjs-dist`／`foliate-js`）只许从 `src/view/reader/` import',
+    method: `AST 扫 \`src/**/*.ts ＋ electron/**/*.ts\` 的静态 import 与 \`import()\`：模块名以 ${ENGINES.join('／')} 开头且文件不在 \`${OWNER_DIR}\` ⇒ 命中`,
+    scope: `src/**/*.ts ＋ electron/**/*.ts（${codeFiles.length} 个文件，${ENGINES.length} 个引擎包）`,
+    whitelist: `只有 \`${OWNER_DIR}\`（适配器自己）；别的层要用引擎，走 \`view/reader/index.ts\` 的分派`,
     hits: hits.length,
     detail: hits,
-    note: '失败形态是静默的：第二个 import 点不会报错，只会多出一份 worker 与一套文档生命周期',
+    note: '失败形态是静默的：第二个 import 点不会报错，只会多出一份 worker／解析器与一套文档生命周期',
   })
 }
 

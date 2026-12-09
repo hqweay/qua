@@ -189,3 +189,30 @@
 }
 
 /* 划选浮条本身由 `Layers` 的共享 `.selbar` 画，这一面没有自己的浮层样式 */
+
+/*
+  EPUB 不画纸框：书的样式是内容的一部分，这一层只给宽度与节间缝。
+  iframe 与父页同源、无脚本，高度按文档实测回填（只写 style.height，不改 DOM）。
+*/
+.reader-epub {
+  width: min(100%, 900px);
+  margin: 0 auto;
+  padding: var(--ui-gap-6) var(--ui-doc-pad) var(--ui-gap-7);
+}
+.reader-epub-frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: var(--ui-paper);
+}
+.reader-epub-frame + .reader-epub-frame {
+  margin-top: var(--ui-gap-5);
+}
+
+/* CSS Custom Highlight：画在书文档自己的 Range 上，不改 DOM（CFI 才能稳定） */
+::highlight(qua-reader-cite) {
+  background: var(--ui-anno-bg);
+}
+::highlight(qua-reader-flash) {
+  background: var(--ui-hit-bg);
+}

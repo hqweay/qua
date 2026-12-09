@@ -125,6 +125,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
     "@lezer/highlight": "^1.2.5",
+    "foliate-js": "1.0.1",
     "fractional-indexing": "^4.0.0",
     "jieba-wasm": "2.4.0",
     "libsodium-wrappers-sumo": "^0.8.4",

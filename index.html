@@ -15,8 +15,9 @@
         http(s) 地址（与「插入／打开外链」同一份白名单），不放行就变成「存得进去、
         画不出来」。代价：外链图片会向第三方发起请求，离线或链接腐烂时显示缺失态。
       · connect-src 的 ws 仅给 dev server 的 HMR 用（端口固定 5180）。
-      · connect-src 的 qua-asset: 是**阅读器取书**用的 fetch（img-src 只管 <img>，管不到 fetch）；
-        qua-app: 是 pdf.js 用 fetch 取 cmaps／standard_fonts／wasm 的地址（桌面版 file:// 下
+      · connect-src 的 qua-asset: 是**桌面阅读器取书**用的 fetch（img-src 只管 <img>，管不到 fetch）；
+        blob: 是同一条路在 web 端的地址（资产库给对象 URL），不是外态链接；外态书 v1 仍不支持。
+      · qua-app: 是 pdf.js 用 fetch 取 cmaps／standard_fonts／wasm 的地址（桌面版 file:// 下
         不能 fetch 本地文件，所以这些辅助资源走一条自定义协议）。
       · style-src／font-src 的 blob: 给 EPUB 书内样式表与字体（书内资源解成 blob URL）；
         父 CSP 与 iframe 内的 meta 取交集，只加 iframe 那份不够。
@@ -25,7 +26,7 @@
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: file:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: qua-asset: http: https:; font-src 'self' blob: qua-app:; connect-src 'self' ws://127.0.0.1:5180 qua-asset: qua-app:; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: file:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: qua-asset: http: https:; font-src 'self' blob: qua-app:; connect-src 'self' blob: ws://127.0.0.1:5180 qua-asset: qua-app:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <!--
       首屏兜底：在 styles.css / main.ts 到位**之前**就按系统外观定色，冷启动不闪。

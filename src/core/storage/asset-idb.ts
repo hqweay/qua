@@ -24,6 +24,7 @@
  *    `ArrayBuffer` 两个方向都原样往返；`urlOf()` 再按 mime 包回 `Blob` 建地址。
  */
 import type { AssetMeta } from '../infra/assets.ts'
+import { createBlobUrl } from '../infra/blob-url.ts'
 import { prepareAssetBlob } from './asset-prepare.ts'
 import type { AssetStorePort } from './asset-port.ts'
 
@@ -119,7 +120,7 @@ export function createIdbAssetStore(): AssetStorePort {
          * 不建地址、不抛错：**一份坏记录不该让整个资产库变成「不可用」**，
          * 那一份显示 `missing` 就够了，其余图照常。
          */
-        if (rec instanceof ArrayBuffer && !urls.has(hash)) urls.set(hash, URL.createObjectURL(new Blob([rec])))
+        if (rec instanceof ArrayBuffer && !urls.has(hash)) urls.set(hash, createBlobUrl(new Blob([rec])))
       } catch {
         /* 取不到就是取不到：`urlOf` 继续返回空串，视图停在 chip 上 */
       } finally {

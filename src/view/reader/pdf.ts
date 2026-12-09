@@ -209,7 +209,7 @@ class PdfReader implements ReaderEngine {
     })
   }
 
-  selection(): { locator: CiteLocator; text: string } | null {
+  selection(): { locator: CiteLocator; text: string; rect: DOMRect } | null {
     const host = this.host
     if (!host) return null
     const sel = window.getSelection()
@@ -242,7 +242,16 @@ class PdfReader implements ReaderEngine {
     const spans: CiteSpan[] = [...byPage.entries()]
       .sort((a, b) => a[0] - b[0])
       .map(([page, rects]) => ({ page, rects }))
-    return { locator: { kind: 'pdf', spans }, text }
+    return { locator: { kind: 'pdf', spans }, text, rect: range.getBoundingClientRect() }
+  }
+
+  onSelection(fn: () => void): () => void {
+    document.addEventListener('selectionchange', fn)
+    return () => document.removeEventListener('selectionchange', fn)
+  }
+
+  clearSelection(): void {
+    window.getSelection()?.removeAllRanges()
   }
 
   paint(cites: readonly CiteHit[]): void {
