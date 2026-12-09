@@ -112,6 +112,14 @@ export function bookKindOf(mime: string | undefined): BookKind | null {
   return null
 }
 
+/**
+ * 书的格式图标（书卡与块标共用这一份；调用方按自己的通道补前缀——
+ * `renderIcon` 要 `lucide:`，`createIcon` 要裸名）。
+ */
+export function bookIconName(kind: BookKind): 'book-open' | 'book-text' {
+  return kind === 'pdf' ? 'book-open' : 'book-text'
+}
+
 /** 64 位小写 hex：内容寻址地址的形状。 */
 export function isAssetHash(value: string): boolean {
   return /^[0-9a-f]{64}$/.test(value)

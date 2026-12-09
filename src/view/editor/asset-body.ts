@@ -27,7 +27,7 @@ import {
   plainText,
   type Block,
 } from '../../core/index.ts'
-import { bookKindOf, type BookKind } from '../../core/infra/assets.ts'
+import { bookIconName, bookKindOf, type BookKind } from '../../core/infra/assets.ts'
 import { assetMetaOf, assetViewOf, formatBytesOf, markAssetMissing } from '../asset-views.ts'
 import { createIcon } from '../icons.ts'
 
@@ -209,7 +209,7 @@ function bookCard(block: Block, kind: BookKind, hooks: AssetBodyHooks): HTMLElem
 
   const head = document.createElement('span')
   head.className = 'asset-book-head'
-  head.appendChild(createIcon(kind === 'pdf' ? 'book-open' : 'book-text', 'sm'))
+  head.appendChild(createIcon(bookIconName(kind), 'sm'))
   const badge = document.createElement('span')
   badge.className = 'asset-book-badge'
   badge.textContent = kind === 'pdf' ? 'PDF' : 'EPUB'

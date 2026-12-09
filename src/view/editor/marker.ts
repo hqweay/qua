@@ -11,6 +11,7 @@
  * 色是两者的涂料（`--identity-c`／`--identity-ring` 写在这个元素上，CSS 决定染点还是染脸）。
  */
 import {
+  assetOf,
   colorOfByFind,
   faceOfByFind,
   iconOf,
@@ -21,7 +22,9 @@ import {
   type Block,
   type FindBlock,
 } from '../../core/index.ts'
+import { bookIconName, bookKindOf } from '../../core/infra/assets.ts'
 import { createIcon, renderIcon } from '../icons.ts'
+import { assetViewOf } from '../asset-views.ts'
 import { t } from '../../core/infra/msg.ts'
 
 export interface MarkerOpts {
@@ -75,7 +78,22 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
    * ⚠️ 图标与点互斥（CSS），悬停时都让位给抓手。
    */
   const faceBlock = o.source ?? b
-  const face = faceOfByFind(faceBlock, o.find) ?? (o.source ? iconOf(o.source) : undefined)
+  let face = faceOfByFind(faceBlock, o.find) ?? (o.source ? iconOf(o.source) : undefined)
+  /**
+   * **书是资产的一个 mime 分支**：没有显式脸时用书形回答「这是哪类东西」。
+   *
+   * 判据与书卡同一份（`bookKindOf` ← 资产索引的 mime）——不落盘、不改模型：
+   * 同一份字节换个格式（不可能原地换 hash）才换脸。显式 `_icon`／借形仍优先：
+   * 用户给的脸比结构信号更具体。
+   */
+  if (face === undefined) {
+    const hash = assetOf(faceBlock)
+    if (hash !== '') {
+      const view = assetViewOf(hash)
+      const kind = view.state === 'ready' ? bookKindOf(view.mime) : null
+      if (kind !== null) face = `lucide:${bookIconName(kind)}`
+    }
+  }
   if (face !== undefined) {
     marker.classList.add(isPropDefBlock(faceBlock) ? 'marker-schema' : isQueryBlock(faceBlock) ? 'marker-query' : 'marker-face')
     const ico = document.createElement('span')
