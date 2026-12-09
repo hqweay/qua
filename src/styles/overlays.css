@@ -1714,6 +1714,7 @@
   gap: var(--ui-gap-2);
 }
 .quick-filter-saved-title {
+  margin-right: auto;
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
 }
@@ -1750,7 +1751,6 @@
   display: inline-flex;
   align-items: center;
   gap: var(--ui-gap-1);
-  margin-left: auto;
 }
 .popover.lenspop button.quick-filter-saved-name {
   padding: 0 var(--ui-gap-2);
