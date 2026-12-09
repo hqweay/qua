@@ -27,6 +27,7 @@ import {
   type FieldRow,
 } from '../../core/index.ts'
 import { pickOne } from '../chrome/pick-one.ts'
+import { dirPickButton, setDirPickLabel } from '../chrome/dir-pick.ts'
 import type { BlockEditor, Run } from '../../view/editor/editor.ts'
 import { t } from '../../core/infra/msg.ts'
 import { clipboardImageFiles } from '../../view/clipboard-files.ts'
@@ -61,7 +62,7 @@ function localDateTimeInputValue(raw: string): string {
 export type CellEditorDeps = Partial<
   Pick<
     FieldRowDeps,
-    'pickRef' | 'pickChoice' | 'pickAsset' | 'ingestAssetFiles' | 'openAssetSource' | 'confirm' | 'toast' | 'refLabel' | 'tagName' | 'openRef' | 'activateAsset' | 'refIcon'
+    'pickRef' | 'pickChoice' | 'openDirMenu' | 'pickAsset' | 'ingestAssetFiles' | 'openAssetSource' | 'confirm' | 'toast' | 'refLabel' | 'tagName' | 'openRef' | 'activateAsset' | 'refIcon'
   >
 > & {
   /** ref 值 inline 岛的装配（缺省 ⇒ 该面永远画 chip）；见 `RefIslandDeps` */
@@ -514,15 +515,21 @@ export function makeCellEditor(
   if (kind === 'select') {
     const choices = row.choices ?? []
     const current = row.value === undefined || row.value === null ? '' : String(row.value)
+    const chosen = choices.find((c) => c.id === current)
+    const currentLabel =
+      current === ''
+        ? t('ui.props.pending')
+        : row.currentChoiceDeleted
+          ? t('ui.props.choice.deletedNamed', { label: row.currentChoiceLabel ?? current })
+          : (row.currentChoiceLabel ?? chosen?.label ?? current)
     if (deps?.pickChoice && owner) {
-      const chosen = (row.choices ?? []).find((c) => c.id === current)
       const box = document.createElement('span')
       box.className = 'prop-pick'
       const btn = document.createElement('button')
       btn.type = 'button'
       btn.className = 'prop-input prop-select-pick'
       btn.dataset.tip = t('ui.props.pickChoice')
-      btn.textContent = current === '' ? t('ui.props.pending') : row.currentChoiceDeleted ? t('ui.props.choice.deletedNamed', { label: row.currentChoiceLabel ?? current }) : row.currentChoiceLabel ?? chosen?.label ?? current
+      btn.textContent = currentLabel
       btn.addEventListener('click', (e) => {
         e.preventDefault()
         deps.pickChoice!(owner, row.propId, current, (v) => send(v === '' ? undefined : v), btn.getBoundingClientRect(), btn)
@@ -542,6 +549,58 @@ export function makeCellEditor(
         box.appendChild(clear)
       }
       return box
+    }
+    /**
+     * 没有建选项能力的宿主（pickChoice 缺席）退到目录菜单：同一份选项目录、可以搜——
+     * 原生下拉只留给完全没有菜单能力的宿主（现网宿主都带选择器，此支实际不渲染）。
+     * 表格格子正是走这一支：它不给 pickChoice（格内建选项不在本轮），但目录不该因此退回原生。
+     */
+    if (deps?.openDirMenu) {
+      const openDirMenu = deps.openDirMenu
+      const missingCurrent = current !== '' && !choices.some((c) => c.id === current)
+      const options = [
+        { id: '', label: t('ui.props.pending') },
+        ...choices.map((c) => ({
+          id: c.id,
+          label: row.def ? choiceDisplayLabel(c, row.def) : c.label.trim() || c.id.slice(-6),
+        })),
+        ...(missingCurrent
+          ? [
+              {
+                id: current,
+                label: row.currentChoiceDeleted
+                  ? t('ui.props.choice.deletedNamed', {
+                      label: row.currentChoiceLabel ?? t('ui.props.choice.deleted'),
+                    })
+                  : (row.currentChoiceLabel ?? t('ui.props.choice.deleted')),
+                hint: row.currentChoiceDeleted
+                  ? t('ui.props.choice.deletedTitle', { label: row.currentChoiceLabel ?? t('ui.props.choice.deleted') })
+                  : t('ui.props.choice.unavailable'),
+              },
+            ]
+          : []),
+      ]
+      const btn = dirPickButton({
+        className: 'prop-input',
+        label: currentLabel,
+        chevron: true,
+        onOpen: (trigger) => {
+          openDirMenu({
+            trigger,
+            title: t('ui.props.pickChoice'),
+            current,
+            options,
+            onPick: (v) => {
+              send(v === '' ? undefined : v)
+              setDirPickLabel(
+                btn,
+                v === '' ? t('ui.props.pending') : (options.find((o) => o.id === v)?.label ?? currentLabel),
+              )
+            },
+          })
+        },
+      })
+      return btn
     }
     /**
      * 选项只从 `row.choices` 来（派生好的一份）：UI 不认识「选项目录存在哪」，

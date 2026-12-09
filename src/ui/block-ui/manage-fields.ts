@@ -63,6 +63,7 @@ export class ManageFieldsSection {
       clearValue: deps.clearValue,
       pickRef: deps.pickRef,
       pickChoice: deps.pickChoice,
+      openDirMenu: deps.openDirMenu,
       pickAsset: deps.pickAsset,
       ingestAssetFiles: deps.ingestAssetFiles,
       toast: deps.toast,

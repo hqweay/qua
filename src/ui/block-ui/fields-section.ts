@@ -31,6 +31,8 @@ export type FieldRowDeps = Pick<PropertiesDeps, 'shortId' | 'setValue' | 'clearV
   refIsland?: RefIslandDeps
   /** 多值选择器（省略 ⇒ 多值字段只读；行内实例浮层可以不给） */
   pickChoice?: PropertiesDeps['pickChoice']
+  /** 开放目录菜单（pickChoice 缺席时单值选项目录走它；再缺席才回落原生下拉） */
+  openDirMenu?: PropertiesDeps['openDirMenu']
   /** 本地资源入库（省略 ⇒ asset 值只显示缩略图与手填链接，不给选文件按钮） */
   pickAsset?: PropertiesDeps['pickAsset']
   /** `asset` 值直接粘贴图片（省略 ⇒ 只能选文件／手填地址） */

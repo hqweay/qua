@@ -97,6 +97,8 @@ export interface ObjFieldDeps {
   pickRef: FieldRowDeps['pickRef']
   /** 多值 select 的选值浮层（与属性卡共用；省略 ⇒ 多值字段只读） */
   pickChoice?: FieldRowDeps['pickChoice']
+  /** 开放目录菜单（pickChoice 缺席时单值目录走它；省略 ⇒ 回落原生下拉） */
+  openDirMenu?: FieldRowDeps['openDirMenu']
   /** `asset` 值选本地文件（与属性卡共用；省略 ⇒ 只渲染缩略图与手填链接） */
   pickAsset?: FieldRowDeps['pickAsset']
   /** `asset` 值直接粘贴图片（与属性卡共用；省略 ⇒ 只能选文件／手填地址） */
@@ -185,6 +187,7 @@ function renderFieldPanel(
         },
         pickRef: fields.pickRef,
         ...(fields.pickChoice ? { pickChoice: fields.pickChoice } : {}),
+        ...(fields.openDirMenu ? { openDirMenu: fields.openDirMenu } : {}),
         ...(fields.pickAsset ? { pickAsset: fields.pickAsset } : {}),
         ...(fields.ingestAssetFiles ? { ingestAssetFiles: fields.ingestAssetFiles } : {}),
         ...(fields.toast ? { toast: fields.toast } : {}),

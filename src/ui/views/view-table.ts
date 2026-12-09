@@ -41,6 +41,7 @@ import { bindCellBrowseKeys, bindCellKeys, type CellNav, type SurfaceEditor } fr
 import { buildMarker } from '../../view/editor/marker.ts'
 import { clipboardImageFiles } from '../../view/clipboard-files.ts'
 import { makeCellEditor, pasteAssetFiles, syncAssetCell } from '../block-ui/properties.ts'
+import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 import { onAssetsChange } from '../../view/asset-views.ts'
 import type { AssetSourceRequest, ConfirmRequest } from '../block-ui/properties.ts'
 import { mentionDerivedOf, renderMentionField } from './mention-field.ts'
@@ -134,6 +135,8 @@ export interface ViewTableDeps {
     anchor?: DOMRect,
     trigger?: HTMLElement,
   ) => void
+  /** 开放目录菜单（pickChoice 缺席时格内单选走它；省略 ⇒ 回落原生下拉） */
+  openDirMenu?: OpenDirMenu
   /** `asset` 值选本地文件（与属性卡共用；省略 ⇒ asset 格不给选文件按钮） */
   pickAsset?: (onPick: (hash: string) => void) => void
   /** `asset` 值直接粘贴图片（与属性卡共用；省略 ⇒ asset 格不接粘贴） */
@@ -1079,6 +1082,7 @@ export class ViewTable {
     const deps = {
       pickRef: this.deps.pickRef,
       pickChoice: this.deps.pickChoice,
+      openDirMenu: this.deps.openDirMenu,
       pickAsset: this.deps.pickAsset,
       ingestAssetFiles: this.deps.ingestAssetFiles,
       openAssetSource: this.deps.openAssetSource,

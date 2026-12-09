@@ -360,6 +360,7 @@ export class PropertiesPanel {
       // （`inlineRefIsland` 是每个面板实例的固定开关，门在装配点判一次即可）
       refIsland: this.inlineRefIsland ? this.deps.refIsland : undefined,
       pickChoice: this.deps.pickChoice,
+      openDirMenu: this.deps.openDirMenu,
       pickAsset: this.deps.pickAsset,
       ingestAssetFiles: this.deps.ingestAssetFiles,
       openAssetSource: this.deps.openAssetSource,

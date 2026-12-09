@@ -2712,6 +2712,7 @@ export class ViewHost {
       convertMention: (blockId, spot) => this.convertMention(blockId, spot),
       cell: this.cell,
       ...(this.deps.pickRef ? { pickRef: this.deps.pickRef } : {}),
+      openDirMenu: this.deps.openDirMenu,
       ...(this.deps.pickAsset ? { pickAsset: this.deps.pickAsset } : {}),
       ...(this.deps.ingestAssetFiles ? { ingestAssetFiles: this.deps.ingestAssetFiles } : {}),
       ...(this.deps.openAssetSource ? { openAssetSource: this.deps.openAssetSource } : {}),
