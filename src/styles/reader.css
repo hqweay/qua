@@ -209,10 +209,3 @@
   margin-top: var(--ui-gap-5);
 }
 
-/* CSS Custom Highlight：画在书文档自己的 Range 上，不改 DOM（CFI 才能稳定） */
-::highlight(qua-reader-cite) {
-  background: var(--ui-anno-bg);
-}
-::highlight(qua-reader-flash) {
-  background: var(--ui-hit-bg);
-}

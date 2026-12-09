@@ -120,30 +120,48 @@ function injectCsp(doc: Document): void {
 
 const XHTML_NS = 'http://www.w3.org/1999/xhtml'
 
+interface ReaderColors {
+  sel: string
+  cite: string
+  flash: string
+}
+
 /** 从父文档的 token 取**已解析**的颜色：iframe 文档不继承父文档的自定义属性 */
-function selectionColor(): string {
+function tokenColor(name: string): string {
   const probe = document.createElement('span')
   probe.style.position = 'fixed'
   probe.style.left = '-9999px'
   probe.style.width = '0'
   probe.style.height = '0'
-  probe.style.background = 'var(--ui-reader-sel)'
+  probe.style.background = `var(${name})`
   document.body.appendChild(probe)
   const color = getComputedStyle(probe).backgroundColor
   probe.remove()
   return color
 }
 
-function selectionRule(color: string): string {
-  return `::selection { background: ${color}; color: inherit; }`
+function readerColors(): ReaderColors {
+  return {
+    sel: tokenColor('--ui-reader-sel'),
+    cite: tokenColor('--ui-anno-bg'),
+    flash: tokenColor('--ui-hit-bg'),
+  }
+}
+
+function readerStyle(c: ReaderColors): string {
+  return [
+    `::selection { background: ${c.sel}; color: inherit; }`,
+    `::highlight(${CITE_HIGHLIGHT}) { background: ${c.cite}; }`,
+    `::highlight(${FLASH_HIGHLIGHT}) { background: ${c.flash}; }`,
+  ].join('\n')
 }
 
 /** 只加一条 head 里的 style：body 结构不变，CFI 仍指向同一段字 */
-function injectSelectionStyle(doc: Document, color: string): void {
-  if (!doc.head || color === '') return
+function injectReaderStyle(doc: Document, colors: ReaderColors): void {
+  if (!doc.head) return
   const style = doc.createElementNS(XHTML_NS, 'style')
-  style.setAttribute('data-qua-selection', '1')
-  style.textContent = selectionRule(color)
+  style.setAttribute('data-qua-reader-style', '1')
+  style.textContent = readerStyle(colors)
   doc.head.appendChild(style)
 }
 
@@ -176,11 +194,12 @@ interface HighlightApi {
   ctor: new (...ranges: Range[]) => object
 }
 
-/** CSS Custom Highlight 在 Electron 里有，web 降级成「没有高亮」但不影响读与摘录 */
-function highlightApi(): HighlightApi | null {
-  const css = (globalThis as { CSS?: { highlights?: HighlightApi['registry'] } }).CSS
-  const ctor = (globalThis as { Highlight?: HighlightApi['ctor'] }).Highlight
-  return css?.highlights && ctor ? { registry: css.highlights, ctor } : null
+/** CSS Custom Highlight 属于 Range 所在的文档：EPUB 必须问 iframe 的 window 要 */
+function highlightApi(win: Window): HighlightApi | null {
+  const host = win as unknown as { CSS?: { highlights?: HighlightApi['registry'] }; Highlight?: HighlightApi['ctor'] }
+  return host.CSS?.highlights && host.Highlight
+    ? { registry: host.CSS.highlights, ctor: host.Highlight }
+    : null
 }
 
 function clamp01(v: number): number {
@@ -211,7 +230,8 @@ class EpubReader implements ReaderEngine {
   private flashTimer = 0
   private pageCount = 0
   private themeObs: MutationObserver | null = null
-  private selColor = ''
+  private colors: ReaderColors = { sel: '', cite: '', flash: '' }
+  private highlightWindows = new Set<Window>()
 
   constructor(opts: ReaderEngineOptions) {
     this.url = opts.url
@@ -242,7 +262,7 @@ class EpubReader implements ReaderEngine {
     if (this.destroyed) return
     this.book = book
     this.pageCount = book.sections.length
-    this.selColor = selectionColor()
+    this.colors = readerColors()
 
     const container = document.createElement('div')
     container.className = 'reader-epub'
@@ -253,7 +273,7 @@ class EpubReader implements ReaderEngine {
       if (this.destroyed) return
     }
 
-    this.themeObs = new MutationObserver(() => this.refreshSelectionStyle())
+    this.themeObs = new MutationObserver(() => this.refreshReaderStyle())
     this.themeObs.observe(document.body, { attributes: true, attributeFilter: ['data-theme'] })
     this.resizeObs = new ResizeObserver(this.refitAll)
     this.resizeObs.observe(container)
@@ -262,11 +282,11 @@ class EpubReader implements ReaderEngine {
     if (this.initial) this.restore(this.initial)
   }
 
-  private refreshSelectionStyle(): void {
-    this.selColor = selectionColor()
+  private refreshReaderStyle(): void {
+    this.colors = readerColors()
     for (const frame of this.frames) {
-      const style = frame.contentDocument?.head?.querySelector('style[data-qua-selection="1"]')
-      if (style) style.textContent = selectionRule(this.selColor)
+      const style = frame.contentDocument?.head?.querySelector('style[data-qua-reader-style="1"]')
+      if (style) style.textContent = readerStyle(this.colors)
     }
   }
 
@@ -279,7 +299,7 @@ class EpubReader implements ReaderEngine {
     const doc = await section.createDocument()
     rewriteResources(doc, section.id, entries, this.blobs)
     injectCsp(doc)
-    injectSelectionStyle(doc, this.selColor)
+    injectReaderStyle(doc, this.colors)
     const html = new XMLSerializer().serializeToString(doc)
 
     const frame = document.createElement('iframe')
@@ -402,35 +422,57 @@ class EpubReader implements ReaderEngine {
   }
 
   paint(cites: readonly CiteHit[]): void {
-    const api = highlightApi()
-    if (!api) return
-    api.registry.delete(CITE_HIGHLIGHT)
-    const ranges: Range[] = []
+    this.clearHighlights()
+    const byFrame = new Map<number, Range[]>()
     for (const hit of cites) {
-      if (hit.locator.kind === 'epub') ranges.push(...this.rangesFor(hit.locator.cfi))
+      if (hit.locator.kind !== 'epub') continue
+      for (const found of this.rangesFor(hit.locator.cfi)) {
+        const list = byFrame.get(found.index) ?? []
+        list.push(found.range)
+        byFrame.set(found.index, list)
+      }
     }
-    if (ranges.length > 0) api.registry.set(CITE_HIGHLIGHT, new api.ctor(...ranges))
+    for (const [index, ranges] of byFrame) {
+      const win = this.frames[index]?.contentWindow
+      const api = win ? highlightApi(win) : null
+      if (!win || !api) continue
+      api.registry.set(CITE_HIGHLIGHT, new api.ctor(...ranges))
+      this.highlightWindows.add(win)
+    }
   }
 
-  private rangesFor(cfi: string): Range[] {
+  private rangesFor(cfi: string): { index: number; range: Range }[] {
     const resolved = this.book?.resolveCFI(cfi)
-    const idoc = resolved && resolved.index >= 0 ? this.frames[resolved.index]?.contentDocument : undefined
+    const index = resolved && resolved.index >= 0 ? resolved.index : -1
+    const idoc = index >= 0 ? this.frames[index]?.contentDocument : undefined
     if (!resolved || !idoc) return []
     try {
-      return [resolved.anchor(idoc)]
+      return [{ index, range: resolved.anchor(idoc) }]
     } catch {
       return []
     }
   }
 
   private flash(cfi: string): void {
-    const api = highlightApi()
-    if (!api) return
-    const ranges = this.rangesFor(cfi)
-    if (ranges.length === 0) return
-    api.registry.set(FLASH_HIGHLIGHT, new api.ctor(...ranges))
+    const found = this.rangesFor(cfi)[0]
+    const win = found ? this.frames[found.index]?.contentWindow : undefined
+    const api = win ? highlightApi(win) : null
+    if (!win || !api || !found) return
+    api.registry.set(FLASH_HIGHLIGHT, new api.ctor(found.range))
+    this.highlightWindows.add(win)
     window.clearTimeout(this.flashTimer)
-    this.flashTimer = window.setTimeout(() => api.registry.delete(FLASH_HIGHLIGHT), 1400)
+    this.flashTimer = window.setTimeout(() => {
+      highlightApi(win)?.registry.delete(FLASH_HIGHLIGHT)
+    }, 1400)
+  }
+
+  private clearHighlights(): void {
+    for (const win of this.highlightWindows) {
+      const api = highlightApi(win)
+      api?.registry.delete(CITE_HIGHLIGHT)
+      api?.registry.delete(FLASH_HIGHLIGHT)
+    }
+    this.highlightWindows.clear()
   }
 
   async outline(): Promise<TocNode[]> {
@@ -500,9 +542,7 @@ class EpubReader implements ReaderEngine {
     if (this.scrollRaf !== 0) cancelAnimationFrame(this.scrollRaf)
     window.clearTimeout(this.suspendTimer)
     window.clearTimeout(this.flashTimer)
-    const api = highlightApi()
-    api?.registry.delete(CITE_HIGHLIGHT)
-    api?.registry.delete(FLASH_HIGHLIGHT)
+    this.clearHighlights()
     for (const frame of this.frames) {
       frame.contentDocument?.removeEventListener('selectionchange', this.onFrameSelectionChange)
       frame.contentDocument?.removeEventListener('keydown', this.forwardKey)
