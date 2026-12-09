@@ -27016,7 +27016,7 @@ await check('T230 分组：入口按覆盖率给候选；卡片禁多值分组�
       disabled: e.disabled === true,
     })),
   )
-  const tagOption = tableEntry.find((o) => o.text.startsWith('标签'))
+  const tagOption = tableEntry.find((o) => o.text.includes('标签 · 多值'))
   assert(tagOption !== undefined, `表格的分组候选应有「标签」：${JSON.stringify(tableEntry)}`)
   assert(tagOption.text.includes('多值'), `表格的多值候选要带尾注：${JSON.stringify(tagOption)}`)
   assert(!tagOption.disabled, `表格里多值候选可选（只禁拖，不精选）：${JSON.stringify(tagOption)}`)
