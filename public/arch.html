@@ -220,10 +220,10 @@
   <span class="key">modified</span>: number     <span class="cmt">最后一次改动（只在编辑边界更新，并进内容那条 upsert）</span>
   <span class="key">annos?</span>: Anno[]       <span class="cmt">可引用区间：只在被引用时才存在（不写空数组）</span>
   <span class="key">props?</span>: {            <span class="cmt">属性袋：键＝定义块的 id，不是名字</span>
-    <span class="key">_type</span>?      <span class="cmt">封闭注册表：outline（缺省）· core/divider · core/view-embed · core/quote · core/code · core/asset（图片块）</span>
+    <span class="key">_type</span>?      <span class="cmt">封闭注册表：outline（缺省）· core/divider · core/view-embed · core/quote · core/code · core/asset（资产块：图／书，mime 决定身体）</span>
     <span class="key">_lang</span>?      <span class="cmt">代码块的语言提示；不认识的名字按纯文本画、原文照存</span>
     <span class="key">_code</span>?      <span class="cmt">代码文档（身体）：代码块的正文住这里，行上是标题；换骨架时清掉</span>
-    <span class="key">_asset</span>?     <span class="cmt">图片块的身体：资产 hash；行是说明，换骨架时清掉</span>
+    <span class="key">_asset</span>?     <span class="cmt">资产块的身体（图／PDF／EPUB）：资产 hash；行是说明／书名，换骨架时清掉</span>
     <span class="key">_callout</span>?   <span class="cmt">引述类型＝记录 id（值域开放）：抬头只画类型名/图标/颜色；换骨架时清掉</span>
     <span class="key">_calloutTypes</span>? <span class="cmt">引述类型表（记录数组）挂隐藏单例块；旧库回退内置七种</span>
     <span class="key">_icon</span>?      <span class="cmt">lucide:&lt;name&gt; 或字面文本</span>
@@ -240,6 +240,7 @@
     <span class="key">_views</span>?    <span class="cmt">命名视图（列/序/分组…）：这一块怎么看，换设备要一致</span>
     <span class="key">_activeView</span>? <span class="cmt">当前激活的视图 id；缺席＝这一份源的默认看法</span>
     <span class="key">_embed</span>?    <span class="cmt">露面：{ block, view } 指针。看法住在<b>源块</b>的命名视图上</span>
+    <span class="key">_cite</span>?     <span class="cmt">摘录的出处：{ block, locator }；书字节内容寻址 ⇒ 位置写一次长期有效</span>
     <span class="key">_fieldDefs</span>? · <span class="key">_choiceScope</span>? · <span class="key">_ownProps</span>? · <span class="key">_childProps</span>? · <span class="key">_uiPosition</span>?
     <span class="key">_default</span>?  <span class="cmt">定义块上的缺省值：声明了却没填的块，读侧按它取值</span>
     <span class="key">_use</span>?      <span class="cmt">属性用途：status＝库级唯一的任务状态（语义）</span>
