@@ -15,6 +15,7 @@ import { t } from '../../core/infra/msg.ts'
 import { createIcon, renderIcon } from '../../view/icons.ts'
 import { renderIconPicker } from './icon-picker.ts'
 import type { Layers } from './layers.ts'
+import { dirPickButton, openDirMenu, setDirPickLabel, type DirOption } from '../chrome/dir-pick.ts'
 
 /** 一条待审阅的步骤；`current` 只用在 hover 与对照，不再把正文重复一遍 */
 export interface AiStepRow {
@@ -81,6 +82,9 @@ export function openAiStepsPending(o: AiStepsPendingOpts): AiStepsPending {
       o.onCancel()
     },
     o.trigger ? { el: o.trigger } : undefined,
+    undefined,
+    // 参数格是开放目录（标签/字段/选项），菜单住在审阅浮层之上，不拆浮层
+    { hostsMenus: true },
   )
   return {
     fill: (ready) => {
@@ -155,62 +159,90 @@ function renderFailure(host: HTMLElement, text: string, onRetry: (() => void) | 
   host.append(title, hint, footer)
 }
 
+/**
+ * 开放目录的参数格（全库标签／全部属性定义／选项值，都随库增长）：
+ * 按钮显示当前项的人话，点开可搜索菜单；挑完就地换标签，整表不重画。
+ */
+function dirArgButton(o: {
+  arg: string
+  layers: Layers
+  options: readonly DirOption[]
+  current: string
+  apply: (id: string) => void
+}): HTMLButtonElement {
+  let current = o.current
+  const labelOf = (id: string): string => o.options.find((x) => x.id === id)?.label ?? o.options[0]?.label ?? ''
+  const btn = dirPickButton({
+    className: 'ui-field',
+    label: labelOf(current),
+    chevron: true,
+    onOpen: (trigger) => {
+      openDirMenu(o.layers, {
+        trigger,
+        current,
+        options: o.options,
+        onPick: (id) => {
+          current = id
+          o.apply(id)
+          setDirPickLabel(btn, labelOf(id))
+        },
+      })
+    },
+  })
+  btn.dataset.aiStepsArg = o.arg
+  return btn
+}
+
 /** 参数编辑器：模型给的只是起点，用户可以改到任何已有 id 或合法值 */
-function argEditor(row: AiStepRow, st: RowState, candidates: AiStepCandidates, changed: () => void): HTMLElement {
+function argEditor(
+  row: AiStepRow,
+  st: RowState,
+  candidates: AiStepCandidates,
+  layers: Layers,
+  changed: () => void,
+): HTMLElement {
   if (row.step.cmd === 'core.tags/add' || row.step.cmd === 'core.tags/remove') {
-    const sel = document.createElement('select')
-    sel.dataset.aiStepsArg = 'tagId'
     // 摘标签只能挑这块现在挂着的；加标签从全库标签表挑
     const options =
       row.step.cmd === 'core.tags/remove'
         ? (candidates.blockTags.find((b) => b.blockId === String(st.step.args.blockId ?? ''))?.tags ?? [])
         : candidates.tags
-    for (const tag of options) {
-      const opt = document.createElement('option')
-      opt.value = tag.id
-      opt.textContent = tag.name
-      sel.append(opt)
-    }
-    sel.value = String(st.step.args.tagId ?? '')
-    sel.addEventListener('change', () => {
-      st.step.args = { ...st.step.args, tagId: sel.value }
-      changed()
+    return dirArgButton({
+      arg: 'tagId',
+      layers,
+      options: options.map((tag) => ({ id: tag.id, label: tag.name })),
+      current: String(st.step.args.tagId ?? ''),
+      apply: (tagId) => {
+        st.step.args = { ...st.step.args, tagId }
+        changed()
+      },
     })
-    return sel
   }
   if (row.step.cmd === 'core.props/clear-value') {
-    const sel = document.createElement('select')
-    sel.dataset.aiStepsArg = 'propId'
-    for (const d of candidates.propDefs) {
-      const opt = document.createElement('option')
-      opt.value = d.id
-      opt.textContent = d.label
-      sel.append(opt)
-    }
-    sel.value = String(st.step.args.propId ?? '')
-    sel.addEventListener('change', () => {
-      st.step.args = { ...st.step.args, propId: sel.value }
-      changed()
+    return dirArgButton({
+      arg: 'propId',
+      layers,
+      options: candidates.propDefs.map((d) => ({ id: d.id, label: d.label })),
+      current: String(st.step.args.propId ?? ''),
+      apply: (propId) => {
+        st.step.args = { ...st.step.args, propId }
+        changed()
+      },
     })
-    return sel
   }
   const propId = String(st.step.args.propId ?? '')
   const def = candidates.propDefs.find((d) => d.id === propId)
   if (def?.kind === 'select') {
-    const sel = document.createElement('select')
-    sel.dataset.aiStepsArg = 'value'
-    for (const choice of def.choices) {
-      const opt = document.createElement('option')
-      opt.value = choice.id
-      opt.textContent = choice.label
-      sel.append(opt)
-    }
-    sel.value = String(st.step.args.value ?? '')
-    sel.addEventListener('change', () => {
-      st.step.args = { ...st.step.args, value: sel.value }
-      changed()
+    return dirArgButton({
+      arg: 'value',
+      layers,
+      options: def.choices.map((choice) => ({ id: choice.id, label: choice.label })),
+      current: String(st.step.args.value ?? ''),
+      apply: (value) => {
+        st.step.args = { ...st.step.args, value }
+        changed()
+      },
     })
-    return sel
   }
   const input = document.createElement('input')
   input.type = def?.kind === 'number' ? 'number' : 'text'
@@ -379,7 +411,7 @@ function renderSteps(host: HTMLElement, o: AiStepsReady, layers: Layers): void {
       if (row.step.cmd === 'core.block/set-icon') {
         proposed.append(iconStepEditor(st, row.label, list, layers, paintRows))
       } else {
-        proposed.append(kindIcon(row), argEditor(row, st, o.candidates, repaint))
+        proposed.append(kindIcon(row), argEditor(row, st, o.candidates, layers, repaint))
       }
       line.append(proposed)
       list.append(line)

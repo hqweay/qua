@@ -2156,7 +2156,7 @@
   color: var(--ui-accent);
 }
 .ai-steps-row input[data-ai-steps-arg],
-.ai-steps-row select[data-ai-steps-arg] {
+.ai-steps-row button[data-ai-steps-arg] {
   flex: 1 1 auto;
   min-inline-size: 0;
 }
