@@ -2198,6 +2198,7 @@ export class ViewHost {
       this.treeUi = new QueryTree(box, {
         spec: () => (this.source.kind === 'query' ? this.source.spec : { where: { any: [] } }),
         fields: (batch) => this.deps.fields(batch),
+        openDirMenu: this.deps.openDirMenu,
         choices: (propId) => this.deps.choices?.(propId) ?? [],
         ...(this.ownerBlock() ? { owner: this.ownerBlock() } : {}),
         ...(this.deps.pickRef ? { pickRef: this.deps.pickRef } : {}),

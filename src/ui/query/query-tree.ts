@@ -48,6 +48,7 @@ import { t, type MsgId } from '../../core/infra/msg.ts'
 import { roleText } from './query-builder.ts'
 import { markPicker } from './mark-picker.ts'
 import { pickOne } from '../chrome/pick-one.ts'
+import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
 
 /** 字段下拉的一项（与 `core/query/query-fields.ts` 的 `QueryFieldOption` 结构相同；`kind` 可缺省） */
 type FieldOption = { id: string; label: string; kind?: PropKind; count?: number; total?: number; open?: true }
@@ -56,6 +57,8 @@ export interface QueryTreeDeps {
   /** 当前条件（现读：可能被命令／撤销改过） */
   spec: () => QuerySpec
   fields: (batch: QuerySpec | undefined) => readonly FieldOption[]
+  /** 字段词与选项值词是开放目录：装配层开可搜索菜单（句子行的词仍是同一套皮肤） */
+  openDirMenu: OpenDirMenu
   /** `select` 属性的选项（值是选项块 id） */
   choices?: (propId: string) => readonly { id: string; label: string }[]
   /** 写条件（一次事务／一轮撤销） */
@@ -789,26 +792,31 @@ export class QueryTree {
     options: readonly { value: string; label: string; system: boolean }[],
     current: string,
     onChange: (next: string) => void,
-  ): HTMLSelectElement {
-    const sel = pickOne({
+  ): HTMLButtonElement {
+    const btn = dirPickButton({
       className: 'qt-field',
-      options: [
-        ...options.filter((o) => !o.system).map((o) => ({
-          value: o.value,
-          label: o.label,
-          group: t('ui.query.fieldGroup.props'),
-        })),
-        ...options.filter((o) => o.system).map((o) => ({
-          value: o.value,
-          label: o.label,
-          group: t('ui.query.fieldGroup.system'),
-        })),
-      ],
-      value: current,
-      onChange,
+      label: options.find((o) => o.value === current)?.label ?? current,
+      onOpen: (trigger) => {
+        // paint() 会整行重画（旧按钮被摘）：先记位序，挑完把焦点送回同位序的新按钮
+        const idx = [...this.box.querySelectorAll('[data-qt="field"]')].indexOf(btn)
+        this.deps.openDirMenu({
+          trigger,
+          current,
+          options: options.map((o) => ({
+            id: o.value,
+            label: o.label,
+            group: o.system ? 'dir/2-system' : 'dir/1-props',
+          })),
+          onPick: (next) => {
+            onChange(next)
+            const again = this.box.querySelectorAll('[data-qt="field"]')[idx]
+            if (again instanceof HTMLElement) again.focus({ preventScroll: true })
+          },
+        })
+      },
     })
-    sel.dataset.qt = 'field'
-    return sel
+    btn.dataset.qt = 'field'
+    return btn
   }
 
   private valueControl(row: Extract<TreeRow, { kind: 'prop' }>): HTMLElement {
@@ -854,29 +862,34 @@ export class QueryTree {
       const options = this.deps.choices?.(row.field) ?? []
       const current = row.value
       const field = this.fieldOption(row.field)
-      const sel = pickOne({
+      // 值域开放（`_lang`）：未知写法是合法数据，照原文显示；闭合值域才说「已删除」
+      const missingLabel = field?.open === true ? current : t('ui.query.choiceDeleted')
+      const labelOfValue = (v: string): string =>
+        v === '' ? t('ui.query.builder.noValue') : (options.find((c) => c.id === v)?.label ?? missingLabel)
+      const btn = dirPickButton({
         className: 'qt-value',
-        options: [
-          { value: '', label: t('ui.query.builder.noValue') },
-          ...(current !== '' && !options.some((c) => c.id === current)
-            ? [
-                {
-                  value: current,
-                  // 值域开放（`_lang`）：未知写法是合法数据，照原文显示；闭合值域才说「已删除」
-                  label: field?.open === true ? current : t('ui.query.choiceDeleted'),
-                },
-              ]
-            : []),
-          ...options.map((c) => ({ value: c.id, label: c.label })),
-        ],
-        value: current,
-        onChange: (next) => {
-          row.value = next
-          this.syncRow(sel, row)
+        label: labelOfValue(current),
+        onOpen: (trigger) => {
+          this.deps.openDirMenu({
+            trigger,
+            current,
+            options: [
+              { id: '', label: t('ui.query.builder.noValue') },
+              ...(current !== '' && !options.some((c) => c.id === current)
+                ? [{ id: current, label: missingLabel }]
+                : []),
+              ...options.map((c) => ({ id: c.id, label: c.label })),
+            ],
+            onPick: (next) => {
+              row.value = next
+              this.syncRow(btn, row)
+              setDirPickLabel(btn, labelOfValue(next))
+            },
+          })
         },
       })
-      sel.dataset.qt = 'value'
-      return sel
+      btn.dataset.qt = 'value'
+      return btn
     }
     if (kind === 'date') {
       if (row.value !== '' && !isJournalDate(row.value)) return this.relativeInput(row)

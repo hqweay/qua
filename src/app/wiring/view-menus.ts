@@ -192,6 +192,7 @@ function openSpecPopover(opts: {
       // 条件树的字段候选只有一份（`core/query-fields.ts`）：属性定义 ＋ 有值控件的系统槽；
       // 有覆盖率时按「这批结果里真有值的栏」排前（与分组下拉同一条原则）
       fields: (batch) => queryFieldsOf(kb.roots(), batch ? opts.coverage?.(batch) : undefined),
+      openDirMenu: (o) => openDirMenu(layers, o),
       /**
        * `select` 的选项：**定义块的直接子块，全量、排除软删**。
        * 不按某一块的可选范围收窄（`choicesForDef`）—— 查询是跨块的，
