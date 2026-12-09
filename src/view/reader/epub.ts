@@ -17,6 +17,7 @@ import type { ReadingProgress } from '../../core/storage/prefs.ts'
 import { createBlobUrl, revokeBlobUrl } from '../../core/infra/blob-url.ts'
 import type { CiteHit, ReaderEngine, ReaderEngineOptions, TocNode } from './engine.ts'
 
+import { ProgressReporter } from './progress.ts'
 /** zip 中央目录里的一条；`data` 是原始字节的视图，解压按需做（大书不一次摊开） */
 export interface ZipEntry {
   method: number
@@ -224,9 +225,7 @@ class EpubReader implements ReaderEngine {
   private progressFns = new Set<(p: ReadingProgress) => void>()
   private resizeObs: ResizeObserver | null = null
   private destroyed = false
-  private suspended = 0
-  private suspendTimer = 0
-  private scrollRaf = 0
+  private progress: ProgressReporter | null = null
   private flashTimer = 0
   private pageCount = 0
   private themeObs: MutationObserver | null = null
@@ -278,7 +277,13 @@ class EpubReader implements ReaderEngine {
     this.resizeObs = new ResizeObserver(this.refitAll)
     this.resizeObs.observe(container)
     window.addEventListener('resize', this.refitAll)
-    host.addEventListener('scroll', this.onScroll, { passive: true })
+    this.progress = new ProgressReporter({
+      host,
+      count: () => this.frames.length,
+      markAt: (i) => this.frames[i],
+      pages: () => this.pageCount,
+      emit: (p) => { for (const fn of this.progressFns) fn(p) },
+    })
     if (this.initial) this.restore(this.initial)
   }
 
@@ -360,7 +365,7 @@ class EpubReader implements ReaderEngine {
     const host = this.host
     const frame = this.frames[Math.max(0, Math.min(this.frames.length - 1, progress.page - 1))]
     if (!host || !frame) return
-    this.suspendScroll(320)
+    this.progress?.suspend()
     const hr = host.getBoundingClientRect()
     const fr = frame.getBoundingClientRect()
     host.scrollTop += fr.top - hr.top + clamp01(progress.frac) * fr.height
@@ -372,7 +377,7 @@ class EpubReader implements ReaderEngine {
     const host = this.host
     const frame = resolved && resolved.index >= 0 ? this.frames[resolved.index] : undefined
     if (!host || !frame || !resolved) return
-    this.suspendScroll(320)
+    this.progress?.suspend()
     const hr = host.getBoundingClientRect()
     const fr = frame.getBoundingClientRect()
     let y = fr.top - hr.top
@@ -499,38 +504,6 @@ class EpubReader implements ReaderEngine {
     return () => this.progressFns.delete(fn)
   }
 
-  private onScroll = (): void => {
-    if (this.suspended > 0 || this.scrollRaf !== 0) return
-    this.scrollRaf = requestAnimationFrame(() => {
-      this.scrollRaf = 0
-      this.emitProgress()
-    })
-  }
-
-  private emitProgress(): void {
-    const host = this.host
-    if (!host || this.frames.length === 0) return
-    const top = host.getBoundingClientRect().top + 4
-    let idx = this.frames.length - 1
-    for (let i = 0; i < this.frames.length; i++) {
-      if (this.frames[i].getBoundingClientRect().bottom > top) {
-        idx = i
-        break
-      }
-    }
-    const r = this.frames[idx].getBoundingClientRect()
-    const frac = r.height > 0 ? clamp01((top - r.top) / r.height) : 0
-    for (const fn of this.progressFns) fn({ page: idx + 1, frac, pages: this.pageCount })
-  }
-
-  private suspendScroll(ms: number): void {
-    this.suspended++
-    window.clearTimeout(this.suspendTimer)
-    this.suspendTimer = window.setTimeout(() => {
-      this.suspended = 0
-    }, ms)
-  }
-
   destroy(): void {
     if (this.destroyed) return
     this.destroyed = true
@@ -539,8 +512,8 @@ class EpubReader implements ReaderEngine {
     this.themeObs?.disconnect()
     this.themeObs = null
     window.removeEventListener('resize', this.refitAll)
-    if (this.scrollRaf !== 0) cancelAnimationFrame(this.scrollRaf)
-    window.clearTimeout(this.suspendTimer)
+    this.progress?.destroy()
+    this.progress = null
     window.clearTimeout(this.flashTimer)
     this.clearHighlights()
     for (const frame of this.frames) {
@@ -549,7 +522,7 @@ class EpubReader implements ReaderEngine {
       frame.remove()
     }
     this.frames = []
-    if (this.host) this.host.removeEventListener('scroll', this.onScroll)
+
     this.container?.remove()
     this.container = null
     this.host = null

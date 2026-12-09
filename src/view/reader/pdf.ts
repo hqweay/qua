@@ -17,6 +17,7 @@ import PdfWorker from 'pdfjs-dist/build/pdf.worker.mjs?worker&inline'
 import type { CiteLocator, CiteRect, CiteSpan } from '../../core/relations/cite.ts'
 import type { ReadingProgress } from '../../core/storage/prefs.ts'
 import type { CiteHit, ReaderEngine, ReaderEngineOptions, TocNode } from './engine.ts'
+import { ProgressReporter } from './progress.ts'
 
 interface PageSlot {
   el: HTMLDivElement
@@ -68,10 +69,8 @@ class PdfReader implements ReaderEngine {
   /** 页号 → 这一页上要画的高亮（摘录）；重画只动这一份 */
   private cites = new Map<number, { blockId: string; rects: readonly CiteRect[] }[]>()
   private destroyed = false
-  /** 程序化滚动的安静期：这段时间里的 scroll 事件不算「用户读到这」 */
-  private suspended = 0
-  private suspendTimer = 0
-  private scrollRaf = 0
+  /** 进度报告器：安静期与 rAF 合并都收在它自己里面 */
+  private progress: ProgressReporter | null = null
   private pageCount = 0
 
   constructor(opts: ReaderEngineOptions) {
@@ -167,7 +166,13 @@ class PdfReader implements ReaderEngine {
       { root: host, rootMargin: '120% 0%' },
     )
     for (const s of this.slots) this.observer.observe(s.el)
-    host.addEventListener('scroll', this.onScroll, { passive: true })
+    this.progress = new ProgressReporter({
+      host,
+      count: () => this.slots.length,
+      markAt: (i) => this.slots[i]?.el,
+      pages: () => this.pageCount,
+      emit: (p) => { for (const fn of this.progressFns) fn(p) },
+    })
     window.addEventListener('resize', this.applyScale)
     // 先画首屏；恢复位置/首屏都要有页高，页高的来源是 aspect-ratio（同步可量）
     if (this.initial) this.restore(this.initial)
@@ -316,7 +321,7 @@ class PdfReader implements ReaderEngine {
     const host = this.host
     const slot = this.slots[page - 1]
     if (!host || !slot) return
-    this.suspendScroll(320)
+    this.progress?.suspend()
     const hr = host.getBoundingClientRect()
     const pr = slot.el.getBoundingClientRect()
     const y = pr.top - hr.top + rect.y * pr.height
@@ -327,22 +332,10 @@ class PdfReader implements ReaderEngine {
     const host = this.host
     const slot = this.slots[Math.max(0, Math.min(this.slots.length - 1, page - 1))]
     if (!host || !slot) return
-    if (programmatic) this.suspendScroll(320)
+    if (programmatic) this.progress?.suspend()
     const hr = host.getBoundingClientRect()
     const pr = slot.el.getBoundingClientRect()
     host.scrollTop += pr.top - hr.top + Math.min(1, Math.max(0, frac)) * pr.height
-  }
-
-  /**
-   * 程序化滚动之后的安静期。没有它，`goTo`／恢复位置会被当成「用户读到这里」，
-   * 一次查摘录就把读到一半的位置冲掉。
-   */
-  private suspendScroll(ms: number): void {
-    this.suspended++
-    window.clearTimeout(this.suspendTimer)
-    this.suspendTimer = window.setTimeout(() => {
-      this.suspended = 0
-    }, ms)
   }
 
   async outline(): Promise<TocNode[]> {
@@ -391,31 +384,6 @@ class PdfReader implements ReaderEngine {
   onProgress(fn: (p: ReadingProgress) => void): () => void {
     this.progressFns.add(fn)
     return () => this.progressFns.delete(fn)
-  }
-
-  /** 滚动 → 派发「读到哪」。rAF 合并，滚动中途不重复算。 */
-  private onScroll = (): void => {
-    if (this.suspended > 0 || this.scrollRaf !== 0) return
-    this.scrollRaf = requestAnimationFrame(() => {
-      this.scrollRaf = 0
-      this.emitProgress()
-    })
-  }
-
-  private emitProgress(): void {
-    const host = this.host
-    if (!host || this.slots.length === 0) return
-    const top = host.getBoundingClientRect().top + 4
-    let idx = this.slots.length - 1
-    for (let i = 0; i < this.slots.length; i++) {
-      if (this.slots[i].el.getBoundingClientRect().bottom > top) {
-        idx = i
-        break
-      }
-    }
-    const r = this.slots[idx].el.getBoundingClientRect()
-    const frac = r.height > 0 ? Math.min(1, Math.max(0, (top - r.top) / r.height)) : 0
-    for (const fn of this.progressFns) fn({ page: idx + 1, frac, pages: this.pageCount })
   }
 
   /**
@@ -482,13 +450,12 @@ class PdfReader implements ReaderEngine {
     this.observer = null
     this.resizeObs?.disconnect()
     this.resizeObs = null
-    if (this.scrollRaf !== 0) cancelAnimationFrame(this.scrollRaf)
-    window.clearTimeout(this.suspendTimer)
+    this.progress?.destroy()
+    this.progress = null
     this.progressFns.clear()
     this.cites.clear()
     const host = this.host
     if (host) {
-      host.removeEventListener('scroll', this.onScroll)
       // `applyScale` 是 resize 监听；同一份引用才摘得掉
       window.removeEventListener('resize', this.applyScale)
     }
