@@ -22104,13 +22104,22 @@ await check('M3d AI 配置：拉取模型后默认模型变成下拉（不必先
     const el = document.querySelector('[data-ai-field="defaultModel"]')
     return {
       tag: el?.tagName ?? '',
-      options: el ? [...el.querySelectorAll('option')].map((o) => o.value) : [],
       value: el?.value ?? '',
     }
   })
-  assert(after.tag === 'SELECT', `拉取之后要变成下拉（不是只弹一句 toast）：${JSON.stringify(after)}`)
-  assert(after.options.includes('alpha-1') && after.options.includes('beta-2'), `下拉里要有拉到的模型：${JSON.stringify(after)}`)
+  assert(after.tag === 'BUTTON', `拉取之后要变成目录按钮（不是只弹一句 toast）：${JSON.stringify(after)}`)
   assert(after.value === 'alpha-1', `默认模型要落到第一个：${JSON.stringify(after)}`)
+  await page.locator('[data-ai-field="defaultModel"]').click()
+  await page.waitForTimeout(150)
+  const modelItems = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-item')].map((e) => e.dataset.id ?? ''),
+  )
+  assert(
+    modelItems.includes('alpha-1') && modelItems.includes('beta-2'),
+    `目录菜单里要有拉到的模型：${JSON.stringify(modelItems)}`,
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(100)
 
   await ctx.close()
   return '拉取模型 → 默认模型换成下拉；默认模型留空不拦拉取'
