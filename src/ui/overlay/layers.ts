@@ -14,6 +14,7 @@ import { DECL_BY_NAME, type CommandDecl } from '../../core/commands/index.ts'
 // ⚠️ 三个收敛点之三：UI 组件的文案一律走 t
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { SelectionBarOwner } from './selection-bar-owner.ts'
 import { captureFocus, type FocusReturn } from './focus-return.ts'
 import { placeBeside, placeNear } from '../../view/place.ts'
 import { dismissFloating } from './overlay-dismiss.ts'
@@ -369,6 +370,8 @@ export class Layers {
   private confirmFocus: FocusReturn | null = null
   /** 划选气泡（顶部工具栏作废后的落点，2026-10-19）*/
   private selEl: HTMLElement | null = null
+  /** 这一条气泡归哪个面（编辑器／阅读面）；关闭只关自己那条 */
+  private readonly selOwner = new SelectionBarOwner()
   /**
    * 一次「选中行 → 同步开下一问」的窗口（见 `pickActive`）。
    * 窗口里开的菜单是下钻，不重播入场动画。
@@ -1183,17 +1186,25 @@ export class Layers {
    *   2. **不进 `this.open`**：菜单的 Esc／方向键／点击外部关闭逻辑会跟它打架，
    *      且「气泡开着」不是一个"模态"状态（用户还能继续打字）；
    *   3. **锚在选区上方**（不是下方——下方会盖住刚选中的那行）。
+   *
+   * `owner` ＝ 这条气泡归哪个面（`'editor'`／`'reader'`）。开新的一条会顶掉旧的
+   * （仍是同一时刻一条），但关闭只关自己那条 —— 两个面各自的 selectionchange
+   * 不会互相拆台。
    */
-  openSelectionBar(o: {
-    rows: Row[]
-    anchor: DOMRect | null
-    activeMarks: Set<string>
-    /** 当前展开的值轴（null ＝ 只画主条）；状态由装配层持有，气泡只负责画 */
-    expandedAxis: ColorAxis | null
-    /** 最近自定义色（设备态，与块脸/图标选择器同一份账本）：展开轴里的快捷段 */
-    recentColors?: readonly string[]
-    onPick: (row: Row) => void
-  }): void {
+  openSelectionBar(
+    owner: string,
+    o: {
+      rows: Row[]
+      anchor: DOMRect | null
+      activeMarks: Set<string>
+      /** 当前展开的值轴（null ＝ 只画主条）；状态由装配层持有，气泡只负责画 */
+      expandedAxis: ColorAxis | null
+      /** 最近自定义色（设备态，与块脸/图标选择器同一份账本）：展开轴里的快捷段 */
+      recentColors?: readonly string[]
+      onPick: (row: Row) => void
+    },
+  ): void {
+    this.selOwner.claim(owner)
     const box = document.createElement('div')
     box.className = 'selbar'
     box.setAttribute('role', 'toolbar')
@@ -1430,7 +1441,12 @@ export class Layers {
     if (at.flipped) stack.style.flexDirection = 'column-reverse'
   }
 
-  closeSelectionBar(): void {
+  /**
+   * 只关 `owner` 自己那条。**参数必填**：少传一个 owner 就变成「关掉别人的」，
+   * 而那正是所有权要禁掉的事——让类型检查先拦下来。
+   */
+  closeSelectionBar(owner: string): void {
+    if (!this.selOwner.release(owner)) return
     this.selEl?.remove()
     this.selEl = null
   }
@@ -1784,7 +1800,11 @@ export class Layers {
     this.closeMenu()
     this.closePopover()
     this.closeDrawer()
-    this.closeSelectionBar()
+    // 「关掉所有浮层」不是某个面在说话：强制释放这条唯一的所有权
+    if (this.selOwner.release()) {
+      this.selEl?.remove()
+      this.selEl = null
+    }
   }
 
   anyOpen(): boolean {

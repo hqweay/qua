@@ -57,6 +57,21 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 工具条上的图标键（右槽打开本书）：与返回键同一档静息态，不写第二个词 */
+.reader-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-text-tertiary);
+}
+.reader-tool:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+}
+
 .reader-scroll {
   flex: 1 1 auto;
   min-height: 0;
@@ -146,6 +161,17 @@
   transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1));
 }
 
+/*
+  选中：文本层是透明字（字形在画布上），选中底色必须自己画——原生默认的蓝
+  在白纸上看得出但和摘录高亮（同一片区域还有一层 `--ui-anno-bg`）撞色。
+  跨页选区是多个原生矩形，浏览器自己合，不需要自绘。
+*/
+.reader-text-layer span::selection,
+.reader-text-layer::selection {
+  background: var(--ui-reader-sel);
+  color: transparent;
+}
+
 .reader-status {
   position: absolute;
   inset: 0;
@@ -162,19 +188,4 @@
   color: var(--ui-text-secondary);
 }
 
-/* 划选浮条：与正文的划选气泡同一档层，位置贴选区下沿（由面算好 left/top） */
-.reader-excerpt {
-  position: absolute;
-  transform: translateX(-50%);
-  z-index: var(--ui-z-selbar);
-  padding: var(--ui-gap-2) var(--ui-gap-4);
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-surface-raised);
-  color: var(--ui-text);
-  box-shadow: var(--ui-shadow-float);
-  font-size: var(--ui-fs-xs);
-  white-space: nowrap;
-}
-.reader-excerpt:hover {
-  background: var(--ui-accent-soft);
-}
+/* 划选浮条本身由 `Layers` 的共享 `.selbar` 画，这一面没有自己的浮层样式 */

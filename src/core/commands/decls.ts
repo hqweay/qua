@@ -198,6 +198,7 @@ export const COMMANDS: CommandDecl[] = [
   // 阅读面：书 tab 的第二个面（不是第四种 tab）。打开按块 id，回大纲也算一条命令（Esc 绑它）
   { name: 'core.reader/open', title: t('cmd.reader.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['read', 'book', 'pdf', 'epub'] },
   { name: 'core.reader/close', title: t('cmd.reader.close'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['read', 'outline', 'book'] },
+  { name: 'core.reader/dock-book', title: t('cmd.reader.dockBook'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['dock', 'side', 'right', 'notes', 'book'] },
   // 表面 tab：把一张派生面/工具面放进中心（按 kind 去重；终点面，关闭即回）
   { name: 'core.surface/open', title: t('cmd.surface.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { kind: { type: 'string', enum: ['derived', 'utility'] }, id: { type: 'string' } }, keywords: ['surface', 'panel', 'trash', t('menu.kw.surface')], hidden: true },
 

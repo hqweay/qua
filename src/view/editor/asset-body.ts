@@ -204,22 +204,51 @@ function bookCard(block: Block, kind: BookKind, hooks: AssetBodyHooks): HTMLElem
   const card = document.createElement('span')
   card.className = 'asset-book'
   card.dataset.bookKind = kind
+  card.dataset.assetAlign = assetAlignOf(block)
   card.contentEditable = 'false'
-  const label = t('ui.asset.bookOpen')
-  card.appendChild(createIcon(kind === 'pdf' ? 'book-open' : 'book-text', 'sm'))
+
+  const head = document.createElement('span')
+  head.className = 'asset-book-head'
+  head.appendChild(createIcon(kind === 'pdf' ? 'book-open' : 'book-text', 'sm'))
   const badge = document.createElement('span')
   badge.className = 'asset-book-badge'
   badge.textContent = kind === 'pdf' ? 'PDF' : 'EPUB'
-  card.appendChild(badge)
+  head.appendChild(badge)
   const meta = assetMetaOf(assetOf(block))
   if (meta) {
     const size = document.createElement('span')
-    size.className = 'asset-book-size'
+    size.className = 'asset-book-size ui-ellipsis ui-ellipsis-grow'
     size.textContent = formatBytesOf(meta.size)
-    card.appendChild(size)
+    head.appendChild(size)
   }
+
+  /**
+   * **整卡是唯一点击目标**：pill 只是它的视觉动作提示（读屏与键盘都落在卡上），
+   * 不是第二个按钮。EPUB 还没有阅读面 ⇒ 不画 pill、卡不可点，用一句灰字说实话。
+   */
+  const openable = kind !== 'epub' && hooks.onOpenBook !== undefined
+  if (openable) {
+    const pill = document.createElement('span')
+    pill.className = 'asset-book-act'
+    pill.setAttribute('aria-hidden', 'true')
+    pill.textContent = t('ui.asset.bookRead')
+    head.appendChild(pill)
+  } else if (kind === 'epub') {
+    const off = document.createElement('span')
+    off.className = 'asset-book-act asset-book-act-off'
+    off.textContent = t('ui.asset.bookUnsupported')
+    head.appendChild(off)
+  }
+  card.appendChild(head)
+
+  /**
+   * 进度行**只在这本书读过时存在**：没读过不画 0%（「没读过」与「读到开头」是两件事）。
+   * 分母来自上一次读到的总页数，与书卡之外的任何读数共用 `readingFractionOf`。
+   */
   const pct = hooks.bookProgress?.(block.id) ?? null
   if (pct !== null) {
+    const meter = document.createElement('span')
+    meter.className = 'asset-book-meter'
     const bar = document.createElement('span')
     bar.className = 'asset-book-progress'
     bar.setAttribute('role', 'progressbar')
@@ -230,18 +259,19 @@ function bookCard(block: Block, kind: BookKind, hooks: AssetBodyHooks): HTMLElem
     fill.className = 'asset-book-progress-fill'
     fill.style.width = `${Math.round(Math.min(1, Math.max(0, pct)) * 100)}%`
     bar.appendChild(fill)
-    card.appendChild(bar)
     const read = document.createElement('span')
     read.className = 'asset-book-read'
     read.textContent = `${Math.round(pct * 100)}%`
-    card.appendChild(read)
+    meter.append(bar, read)
+    card.appendChild(meter)
   }
-  if (hooks.onOpenBook) {
+
+  if (openable) {
     card.classList.add('asset-book-open')
     card.setAttribute('role', 'button')
     card.tabIndex = 0
-    card.title = label
-    card.setAttribute('aria-label', label)
+    card.title = t('ui.asset.bookOpen')
+    card.setAttribute('aria-label', t('ui.asset.bookOpen'))
     card.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()

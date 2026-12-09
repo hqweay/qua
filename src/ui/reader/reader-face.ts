@@ -1,5 +1,5 @@
 /**
- * **阅读面**一屏：工具条（回大纲／书名／页码）＋ 引擎宿主 ＋ 划选浮条。
+ * **阅读面**一屏：工具条（回大纲／书名／页码／右槽）＋ 引擎宿主。
  *
  * 它不认识格式：拿到 `mime → kind` 与一个字节地址，引擎由 `createReaderEngine` 选。
  * 「面」不写库：摘录这件事交回装配层（一笔事务、一条撤销），这里只把
@@ -16,6 +16,7 @@ import type { ReadingProgress } from '../../core/storage/prefs.ts'
 import { createIcon } from '../../view/icons.ts'
 import { createReaderEngine } from '../../view/reader/index.ts'
 import type { CiteHit, ReaderEngine } from '../../view/reader/engine.ts'
+import type { Layers, Row } from '../overlay/layers.ts'
 
 export interface ReaderFaceDeps {
   /** 这一块的书名（阅读面抬头；tab 条已经有它，这里只是同一屏内的上下文） */
@@ -30,6 +31,13 @@ export interface ReaderFaceDeps {
   citesOf: (blockId: string) => readonly CiteHit[]
   /** 选区 → 一条摘录（一笔事务、一条撤销）；成功 ⇒ `true` */
   onExcerpt: (blockId: string, text: string, locator: CiteLocator) => boolean
+  /**
+   * 划选气泡：**与正文同一份实现**（`owner='reader'`）。阅读面不开第二套浮条 —
+   * 一个选区只有一条浮条，视觉与落位只有一处答案。
+   */
+  layers: Layers
+  /** 在右槽打开这本书（工具条图标键与 ⇧⌘B 同一条路；开槽逻辑归装配层） */
+  onOpenInDock: () => void
   /** 回大纲面 */
   onExit: () => void
 }
@@ -44,7 +52,6 @@ export class ReaderFace {
   private readonly titleEl: HTMLElement
   private readonly pageEl: HTMLElement
   private readonly statusEl: HTMLElement
-  private readonly excerptBtn: HTMLButtonElement
   private engine: ReaderEngine | null = null
   private progressTimer = 0
   private pendingProgress: ReadingProgress | null = null
@@ -75,7 +82,14 @@ export class ReaderFace {
     this.titleEl.textContent = deps.bookTitle(blockId)
     this.pageEl = document.createElement('span')
     this.pageEl.className = 'reader-pageno'
-    bar.append(back, this.titleEl, this.pageEl)
+    const dockBtn = document.createElement('button')
+    dockBtn.type = 'button'
+    dockBtn.className = 'reader-tool'
+    dockBtn.dataset.tip = t('ui.reader.dockTip')
+    dockBtn.setAttribute('aria-label', t('ui.reader.dockTip'))
+    dockBtn.appendChild(createIcon('panel-right-open', 'sm'))
+    dockBtn.addEventListener('click', () => deps.onOpenInDock())
+    bar.append(back, this.titleEl, this.pageEl, dockBtn)
 
     const scrollEl = document.createElement('div')
     scrollEl.className = 'reader-scroll'
@@ -86,22 +100,10 @@ export class ReaderFace {
     status.textContent = t('ui.reader.loading')
     this.statusEl = status
 
-    const excerpt = document.createElement('button')
-    excerpt.type = 'button'
-    excerpt.className = 'reader-excerpt'
-    excerpt.hidden = true
-    excerpt.textContent = t('ui.reader.excerpt')
-    excerpt.addEventListener('mousedown', (e) => {
-      // 按下会塌掉选区：先收下这一次，再取快照
-      e.preventDefault()
-      e.stopPropagation()
-      this.takeSelection()
-    })
-    this.excerptBtn = excerpt
-
-    root.append(bar, status, scrollEl, excerpt)
+    root.append(bar, status, scrollEl)
     this.root = root
     document.addEventListener('selectionchange', this.onSelectionChange)
+    scrollEl.addEventListener('scroll', this.onScrollClose, { passive: true })
   }
 
   async mount(host: HTMLElement): Promise<void> {
@@ -128,7 +130,7 @@ export class ReaderFace {
       engine.paint(this.deps.citesOf(this.blockId))
       engine.onProgress((p) => this.queueProgress(p))
       this.statusEl.hidden = true
-      this.setPageLabel(initial?.page ?? 1, engine.pages)
+      this.setPageLabel(initial?.page ?? 1, engine.pages, initial ? initial.frac : undefined)
       const jump = this.initialLocator
       this.initialLocator = undefined
       if (jump) this.goTo(jump)
@@ -145,8 +147,8 @@ export class ReaderFace {
   goTo(locator: CiteLocator): void {
     this.engine?.goTo(locator, true)
     if (locator.kind === 'pdf') {
-      const page = locator.spans[0]?.page
-      if (page !== undefined) this.setPageLabel(page, this.engine?.pages ?? 0)
+      const span = locator.spans[0]
+      if (span) this.setPageLabel(span.page, this.engine?.pages ?? 0, span.rects[0]?.y ?? 0)
     }
   }
 
@@ -157,7 +159,9 @@ export class ReaderFace {
 
   dispose(): void {
     this.disposed = true
+    this.deps.layers.closeSelectionBar('reader')
     document.removeEventListener('selectionchange', this.onSelectionChange)
+    this.scrollEl.removeEventListener('scroll', this.onScrollClose)
     window.clearTimeout(this.progressTimer)
     this.progressTimer = 0
     // 最后一段进度也要落（防抖窗口里关掉这本书不该丢）
@@ -174,13 +178,26 @@ export class ReaderFace {
     this.statusEl.classList.add('reader-status-failed')
   }
 
-  private setPageLabel(page: number, pages: number): void {
-    this.pageEl.textContent = pages > 0 ? t('ui.reader.pageOf', { page: String(page), pages: String(pages) }) : ''
+  /**
+   * 页码 ＋ 百分比。百分比只在**知道位置**时画：没读过（`frac === undefined`）是
+   * 另一件事，不假装 0%。分母用这一次打开时读到的总页数（与书卡同一份读数）。
+   */
+  private setPageLabel(page: number, pages: number, frac?: number): void {
+    if (pages <= 0) {
+      this.pageEl.textContent = ''
+      return
+    }
+    if (frac === undefined) {
+      this.pageEl.textContent = t('ui.reader.pageOf', { page: String(page), pages: String(pages) })
+      return
+    }
+    const pct = Math.round(Math.min(1, Math.max(0, (page - 1 + frac) / pages)) * 100)
+    this.pageEl.textContent = t('ui.reader.pagePct', { page: String(page), pages: String(pages), pct: String(pct) })
   }
 
   private queueProgress(p: ReadingProgress): void {
     this.pendingProgress = p
-    this.setPageLabel(p.page, p.pages ?? this.engine?.pages ?? 0)
+    this.setPageLabel(p.page, p.pages ?? this.engine?.pages ?? 0, p.frac)
     if (this.progressTimer !== 0) return
     this.progressTimer = window.setTimeout(() => {
       this.progressTimer = 0
@@ -190,45 +207,64 @@ export class ReaderFace {
     }, 400)
   }
 
+  /** 阅读面没有 mark 轴：一个选区只有「摘录」与「复制」两行 */
+  private selectionRows(): Row[] {
+    return [
+      { id: 'reader/excerpt', label: t('ui.reader.excerpt'), icon: 'lucide:quote', group: 'reader' },
+      { id: 'reader/copy', label: t('ui.reader.copy'), icon: 'lucide:copy', group: 'reader' },
+    ]
+  }
+
   /** `selectionchange` 是文档级事件：只认落在**这一面**里的选区 */
   private onSelectionChange = (): void => {
     if (this.disposed) return
     const hit = this.engine?.selection()
-    if (!hit) {
-      this.hideExcerptBtn()
+    const rect = hit ? this.selectionRect() : null
+    if (!rect) {
+      this.deps.layers.closeSelectionBar('reader')
       return
     }
+    this.deps.layers.openSelectionBar('reader', {
+      rows: this.selectionRows(),
+      anchor: rect,
+      activeMarks: new Set(),
+      expandedAxis: null,
+      onPick: (row) => this.pick(row.id),
+    })
+  }
+
+  /** 滚动即关：气泡锚在矩形快照上，滚动之后它就不再指向那一段 */
+  private onScrollClose = (): void => {
+    this.deps.layers.closeSelectionBar('reader')
+  }
+
+  private selectionRect(): DOMRect | null {
     const sel = window.getSelection()
-    if (!sel || sel.rangeCount === 0) {
-      this.hideExcerptBtn()
-      return
-    }
+    if (!sel || sel.rangeCount === 0) return null
     const rect = sel.getRangeAt(0).getBoundingClientRect()
-    const face = this.root.getBoundingClientRect()
-    if (rect.width === 0 && rect.height === 0) {
-      this.hideExcerptBtn()
-      return
-    }
-    const x = Math.min(Math.max(rect.left + rect.width / 2 - face.left, 48), Math.max(48, face.width - 48))
-    const y = Math.min(Math.max(rect.bottom - face.top + 6, 6), Math.max(6, face.height - 40))
-    this.excerptBtn.style.left = `${x}px`
-    this.excerptBtn.style.top = `${y}px`
-    this.excerptBtn.hidden = false
+    return rect.width === 0 && rect.height === 0 ? null : rect
   }
 
-  private hideExcerptBtn(): void {
-    this.excerptBtn.hidden = true
-  }
-
-  private takeSelection(): void {
+  /**
+   * 一行动作。选区在气泡按下时仍活着（`mousedown preventDefault`），所以这里
+   * 现取一次快照 —— 复制只写剪贴板、摘录走装配层的一笔事务。
+   */
+  private pick(id: string): void {
     const hit = this.engine?.selection()
     if (!hit) {
-      this.hideExcerptBtn()
+      this.deps.layers.closeSelectionBar('reader')
       return
     }
+    if (id === 'reader/copy') {
+      // 跨行文本已由引擎折成一格空白：与粘贴多行的语义一致
+      void navigator.clipboard.writeText(hit.text).catch(() => {})
+      this.deps.layers.closeSelectionBar('reader')
+      return
+    }
+    if (id !== 'reader/excerpt') return
     if (this.deps.onExcerpt(this.blockId, hit.text, hit.locator)) {
       window.getSelection()?.removeAllRanges()
-      this.hideExcerptBtn()
+      this.deps.layers.closeSelectionBar('reader')
       this.refreshCites()
     }
   }

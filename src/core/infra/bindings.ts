@@ -195,6 +195,8 @@ export const BINDINGS: Binding[] = [
    * 第一次 Esc 先把宽度还给用户，第二次才离开这本书。
    */
   { command: 'core.reader/close', kind: 'keymap', key: 'escape', when: 'readerFace && !axisActive', layer: 'core' },
+  // 做笔记的第二列：显式开右槽，不动档位（wide 下由 `noteSlotChanged` 保留）
+  { command: 'core.reader/dock-book', kind: 'keymap', key: 'mod+shift+b', when: 'readerFace', layer: 'core' },
 
   /* ================= 块菜单（悬停左侧拖动把手 / 圆点或右键） =================
      顶层只留「对这一块做什么」的骨架动作；同一件事的多种做法收进**子菜单**

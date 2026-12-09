@@ -4705,6 +4705,116 @@ button.blk-auto-chip {
   margin-inline-start: auto;
   margin-inline-end: 0;
 }
+/**
+ * **书卡**：一句「这是什么／多厚／能不能读」。
+ *
+ * 与图片共用 `data-asset-align` 与 `--asset-w`（占多宽是块的意图，不是资产的）；
+ * 但不画 resize 把手——书卡没有「拖宽」语义。整卡是唯一点击目标，右侧 pill 只是
+ * 它的视觉动作提示（`aria-hidden`），不是第二个按钮。
+ */
+.asset-book {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  width: min(calc(100% * var(--asset-w, 1)), 420px);
+  max-width: 100%;
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-low);
+  transition: border-color var(--ui-dur-1) ease, box-shadow var(--ui-dur-1) ease;
+}
+.asset-book[data-asset-align='c'] {
+  margin-inline: auto;
+}
+.asset-book[data-asset-align='r'] {
+  margin-inline-start: auto;
+  margin-inline-end: 0;
+}
+/* 可点性只在能读的书上：EPUB 还没有阅读面，卡不假装可点 */
+.asset-book-open {
+  cursor: pointer;
+}
+.asset-book-open:hover {
+  border-color: var(--ui-accent);
+}
+.asset-book-open:active {
+  box-shadow: none;
+}
+.asset-book-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+}
+.asset-book-head > svg {
+  flex: none;
+  color: var(--ui-text-tertiary);
+}
+.asset-book-badge {
+  flex: none;
+  padding: 1px var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+  font-size: var(--ui-fs-2xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.asset-book[data-book-kind='pdf'] .asset-book-badge {
+  background: var(--ui-bg-red);
+}
+.asset-book[data-book-kind='epub'] .asset-book-badge {
+  background: var(--ui-bg-green);
+}
+.asset-book-size {
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.asset-book-act {
+  flex: none;
+  padding: 1px var(--ui-gap-3);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-size: var(--ui-fs-2xs);
+  font-weight: 500;
+  transition: background var(--ui-dur-1) ease, color var(--ui-dur-1) ease;
+}
+.asset-book-open:hover .asset-book-act,
+.asset-book-open:focus-visible .asset-book-act {
+  background: var(--ui-accent);
+  color: var(--ui-text-inverse);
+}
+.asset-book-act-off {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text-tertiary);
+}
+.asset-book-meter {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.asset-book-progress {
+  flex: 1 1 auto;
+  height: 4px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-bg-hover);
+  overflow: hidden;
+}
+.asset-book-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ui-accent);
+}
+.asset-book-read {
+  flex: none;
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
 .asset-block-img {
   display: block;
   width: 100%;

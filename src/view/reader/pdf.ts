@@ -59,6 +59,11 @@ class PdfReader implements ReaderEngine {
   private worker: Worker | null = null
   private slots: PageSlot[] = []
   private observer: IntersectionObserver | null = null
+  /**
+   * 观察列宽：打开/合上右槽、拖槽宽改变的是**中心列宽**，不是窗口尺寸。
+   * 只改 CSS 盒与文本层因子（`applyScale`），不重渲染 canvas。
+   */
+  private resizeObs: ResizeObserver | null = null
   private progressFns = new Set<(p: ReadingProgress) => void>()
   /** 页号 → 这一页上要画的高亮（摘录）；重画只动这一份 */
   private cites = new Map<number, { blockId: string; rects: readonly CiteRect[] }[]>()
@@ -148,6 +153,8 @@ class PdfReader implements ReaderEngine {
       this.slots.push({ el, canvas, text, cite, w: size.w, h: size.h, rendered: false, rendering: false })
     }
     this.applyScale()
+    this.resizeObs = new ResizeObserver(() => this.applyScale())
+    this.resizeObs.observe(pagesEl)
     this.observer = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
@@ -464,6 +471,8 @@ class PdfReader implements ReaderEngine {
     this.destroyed = true
     this.observer?.disconnect()
     this.observer = null
+    this.resizeObs?.disconnect()
+    this.resizeObs = null
     if (this.scrollRaf !== 0) cancelAnimationFrame(this.scrollRaf)
     window.clearTimeout(this.suspendTimer)
     this.progressFns.clear()

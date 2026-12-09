@@ -103,6 +103,11 @@
   */
   --ui-anno-bg: color-mix(in srgb, var(--ui-accent) 10%, transparent);
   /*
+    阅读面文本层的选中底色：比摘录高亮（10%）明显更重，白纸上两档分得开。
+    纸面恒为白（`--ui-paper`），深色主题不改这一格——书的字形在画布上，选区只是覆盖。
+  */
+  --ui-reader-sel: color-mix(in srgb, var(--ui-accent) 34%, transparent);
+  /*
     备注标记的 hover 态：加深到与命中同强度档（20%）——「这段可以点」的确认反馈。
     Custom Highlight 没有元素可挂 :hover，hover 态由 AnnoHover 命中判定驱动第二把 key。
   */

@@ -2855,6 +2855,8 @@ function readerFaceDeps(): ReaderFaceDeps {
       return out
     },
     onExcerpt: (id, text, locator) => createExcerpt(id, text, locator),
+    layers,
+    onOpenInDock: () => void app.openReaderInDock(),
     onExit: () => closeReader(),
   }
 }
@@ -4279,9 +4281,24 @@ const app: App = {
       return false
     }
     const opened = openReader(id, locator)
-    // 同 `tabWide`：进阅读面把空间给足；**不自动还原**，退档是用户的 Esc。
-    if (opened) app.axisTo('wide')
+    /**
+     * 自动宽屏只在「没有第二列」时发生；回跳（带 locator）从不改档位。
+     * 用户显式要了右槽，阅读面不能把它挤掉；`goTo` 是「查一下」，不是换布局的时机。
+     */
+    if (opened && !locator && !axis.slotOpen('right')) app.axisTo('wide')
     return opened
+  },
+  /**
+   * 在右槽打开**当前阅读面这本书**：做笔记的第二列。
+   *
+   * 不新增侧槽逻辑——解析当前书 → `openInDock('right')`（开槽/去重/闪都在那一条里；
+   * wide 下由 `noteSlotChanged` 保留）。不在阅读面 ⇒ 什么也不做。
+   */
+  openReaderInDock: () => {
+    const id = surface.showingReader()
+    if (!id) return false
+    app.openInDock(id, 'right')
+    return true
   },
   /**
    * 摘录出处 chip 的唯一落点：读 `_cite` → 打开书 → 引擎 `goTo`（不写阅读进度）。

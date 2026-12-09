@@ -899,6 +899,11 @@ export interface App {
    * 书已删除 ⇒ 给一句实话并返回 `false`（不静默消失）。
    */
   openCite(blockId: string): boolean
+  /**
+   * **在右槽打开当前阅读面这本书**（做笔记的第二列；⇧⌘B 与工具条图标键）。
+   * 复用在右槽打开块那一条路；不在阅读面 ⇒ `false`。
+   */
+  openReaderInDock(): boolean
   /** 回大纲面；当前不在阅读面 ⇒ `false`（Esc 与抬头返回键共用） */
   closeReader(): boolean
   /**

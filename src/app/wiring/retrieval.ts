@@ -277,7 +277,7 @@ function toggleColorAxis(axis: ColorAxis): void {
 
 function refreshSelectionBar(): void {
   if (selectionRefPickerOpen) {
-    layers.closeSelectionBar()
+    layers.closeSelectionBar('editor')
     selColorAxis = null
     return
   }
@@ -289,18 +289,18 @@ function refreshSelectionBar(): void {
   const rect = getEd().selectionRect()
   // 气泡开着时不要被「菜单打开」这类状态误关：选区还在就该在
   if (!rect) {
-    layers.closeSelectionBar()
+    layers.closeSelectionBar('editor')
     selColorAxis = null
     return
   }
   const ctx = uiCtx()
   const rows = rowsFromBindings(resolveBindings('selection', ctx), keyHints())
   if (rows.length === 0) {
-    layers.closeSelectionBar()
+    layers.closeSelectionBar('editor')
     selColorAxis = null
     return
   }
-  layers.openSelectionBar({
+  layers.openSelectionBar('editor', {
     rows,
     anchor: rect,
     activeMarks: new Set(getEd().marksAtSel()),
@@ -349,7 +349,7 @@ function showSelectionRefPicker(): void {
   /** `closeMenu` 在 `onPick` 之前回调 `onClose`；下一帧靠它区分「取消」与「已选」 */
   let picked = false
   selectionRefPickerOpen = true
-  layers.closeSelectionBar()
+  layers.closeSelectionBar('editor')
   layers.openMenu({
     rows: rows(spot.text),
     anchor,
