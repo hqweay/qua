@@ -3070,7 +3070,10 @@ await check('T194b 引用含属性引用：kind 过滤可切；标签页默认�
     memberSortTitles.some((x) => x.includes('成员顺序')) && !memberSortTitles.some((x) => x.includes('排序')),
     `大纲镜头画成员顺序，不画视图显示序：${JSON.stringify(memberSortTitles)}`,
   )
-  await page.locator('.popover.lenspop .qsp-add').first().selectOption('modified')
+  await page.locator('.popover.lenspop .qsp-add').first().click()
+  await page.waitForTimeout(150)
+  await page.locator('.layer-item', { hasText: '修改时间' }).first().click()
+  await page.waitForTimeout(150)
   await page.locator('.popover.lenspop .qsp-apply').first().click()
   await page.waitForTimeout(300)
   const memberSort = await page.evaluate((id) => {
@@ -8536,20 +8539,20 @@ await check(
     // ② 次级「从已有属性选」展开分组 picker；复用「评分」⇒ 行出现、草稿行关闭
     await open()
     await page.evaluate(() => document.querySelector('.props-form--own .props-browse-toggle')?.click())
-    const option = await page.evaluate((id) => {
-      const o = [...document.querySelectorAll('.props-form--own .props-pick option')].find((x) => x.value === id)
-      return o ? o.textContent : null
-    }, defId)
+    await page.evaluate(() => document.querySelector('.props-form--own .props-pick')?.click())
+    await page.waitForTimeout(100)
+    const option = await page.evaluate(() => {
+      const it = [...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('评分'))
+      return it ? it.textContent : null
+    })
     assert(option !== null, `picker 里应有「评分」这一项：${option}`)
     assert(option.includes('数字'), `已有定义的项要本地化类型（应含「数字」）：${option}`)
     assert(!option.includes('number'), `已有定义的项不该露裸类型名 number：${option}`)
 
     // 直接派发 DOM click：面板会随焦点变化重建，Playwright 的「等元素稳定」会撞上那次重建
-    await page.evaluate((id) => {
-      const sel = document.querySelector('.props-form--own .props-pick')
-      sel.value = id
-      document.querySelector('.props-form--own .props-use')?.click()
-    }, defId)
+    await page.evaluate(() => {
+      ;[...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('评分'))?.click()
+    })
     await page.waitForTimeout(150)
     // 点按钮后焦点在面板里；把光标放回刚才那块，面板目标仍是它
     await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), hostId)
@@ -8621,10 +8624,12 @@ await check(
     await page.click('.props-drawer .props-add')
     await page.waitForSelector('.props-form--own')
     await page.evaluate(() => document.querySelector('.props-form--own .props-browse-toggle')?.click())
-    const option = await page.evaluate((propId) => {
-      const o = [...document.querySelectorAll('.props-form--own .props-pick option')].find((x) => x.value === propId)
-      return o ? { text: o.textContent, disabled: o.disabled } : null
-    }, target.defId)
+    await page.evaluate(() => document.querySelector('.props-form--own .props-pick')?.click())
+    await page.waitForTimeout(100)
+    const option = await page.evaluate(() => {
+      const it = [...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('任务状态'))
+      return it ? { text: it.textContent, disabled: it.disabled === true } : null
+    })
     assert(option !== null, '已在块上的属性不该从 picker 里消失（那会让小库的下拉变空）')
     assert(option.disabled === true, `已在块上的属性应不可选：${JSON.stringify(option)}`)
     assert(option.text.includes('已在块上'), `要写明为什么不可选：${JSON.stringify(option)}`)
@@ -14330,11 +14335,13 @@ await check('T125 「新建属性」真的建出定义并当场出现那一行�
   // ① 自己的入口 ⇒ 这个标签**自己**多一行值（不是声明）
   await page.click('.props-drawer .props-add')
   await page.waitForSelector('.props-form--own')
-  // 复用走次级浏览：草稿行常开新建形态，分组下拉收在「从已有属性选」后面
+  // 复用走次级浏览：草稿行常开新建形态，目录收在「从已有属性选」后面；目录里点即用
   await page.evaluate(() => document.querySelector('.props-form--own .props-browse-toggle')?.click())
-  await page.selectOption('.props-form--own .props-pick', pickId)
-  await page.waitForTimeout(80)
-  await page.evaluate(() => document.querySelector('.props-form--own .props-use')?.click())
+  await page.evaluate(() => document.querySelector('.props-form--own .props-pick')?.click())
+  await page.waitForTimeout(100)
+  await page.evaluate(() => {
+    ;[...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('冒烟新属性'))?.click()
+  })
   await page.waitForTimeout(300)
 
   const pageOwn = await page.evaluate(() => ({
@@ -14355,14 +14362,16 @@ await check('T125 「新建属性」真的建出定义并当场出现那一行�
     return {
       toggle: Boolean(document.querySelector('.props-form--declared .props-browse-toggle')),
       browseHidden: document.querySelector('.props-form--declared .props-browse')?.hidden ?? null,
-      optCount: document.querySelectorAll('.props-form--declared .props-pick option').length,
+      pickIsButton: document.querySelector('.props-form--declared .props-pick')?.tagName ?? '',
     }
   })
   assert(dbg.toggle, '声明草稿行应有「从已有属性选」次级开关')
   assert(dbg.browseHidden === false, `点开关应展开浏览：${JSON.stringify(dbg)}`)
-  await page.selectOption('.props-form--declared .props-pick', pickId)
-  await page.waitForTimeout(80)
-  await page.evaluate(() => document.querySelector('.props-form--declared .props-use')?.click())
+  await page.evaluate(() => document.querySelector('.props-form--declared .props-pick')?.click())
+  await page.waitForTimeout(100)
+  await page.evaluate(() => {
+    ;[...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('冒烟新属性'))?.click()
+  })
   await page.waitForTimeout(300)
 
   const pageAfter = await page.evaluate(() => ({
@@ -14397,20 +14406,21 @@ await check('T125 「新建属性」真的建出定义并当场出现那一行�
    * ②' **反向**：本块已经有自己的值，仍然可以把它声明给成员。
    *
    * 曾经 `declared` 表单也按 `rows` 灰掉 ⇒ 这条路径点不了（用户报的另一半）。
-   * 判据落在 `option.disabled` 上：`select.value = id` 会绕过 disabled，验不出来。
+   * 判据落在菜单行的 disabled 上：直接派发赋值会绕过禁用，验不出来。
    */
   await page.evaluate(() => document.querySelector('[data-declare-add]')?.click())
   await page.waitForSelector('.props-form--declared')
-  const reversePick = await page.evaluate((id) => {
-    const sel = document.querySelector('.props-form--declared .props-pick')
-    const opt = [...sel.options].find((o) => o.value === id)
-    return { disabled: opt?.disabled ?? null, text: opt?.textContent ?? '' }
-  }, pickId)
-  assert(reversePick.disabled === false, `本块自己有值也要能声明给成员（选项不能灰）：${JSON.stringify(reversePick)}`)
   await page.evaluate(() => document.querySelector('.props-form--declared .props-browse-toggle')?.click())
-  await page.selectOption('.props-form--declared .props-pick', pickId)
-  await page.waitForTimeout(80)
-  await page.evaluate(() => document.querySelector('.props-form--declared .props-use')?.click())
+  await page.evaluate(() => document.querySelector('.props-form--declared .props-pick')?.click())
+  await page.waitForTimeout(100)
+  const reversePick = await page.evaluate(() => {
+    const it = [...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('冒烟新属性'))
+    return { disabled: it?.disabled === true, text: it?.textContent ?? '' }
+  })
+  assert(reversePick.disabled === false, `本块自己有值也要能声明给成员（选项不能灰）：${JSON.stringify(reversePick)}`)
+  await page.evaluate(() => {
+    ;[...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('冒烟新属性'))?.click()
+  })
   await page.waitForTimeout(300)
   const reverseAfter = await page.evaluate((blockId) => {
     const raw = window.__qua.__editor.store.find(blockId)
@@ -14430,7 +14440,7 @@ await check('T125 「新建属性」真的建出定义并当场出现那一行�
    * 标签块上点自己的入口 ⇒ `_ownProps` 里多一条；`_fieldDefs` 一字不动。
    * 只看界面「有反应」会让「两个入口写同一个槽」这种错配照样绿。
    *
-   * ⚠️ 必须断言 `option.disabled`：旧测试用 `sel.value = id` 赋值，
+   * ⚠️ 必须断言菜单行的 disabled：直接派发赋值会绕过禁用，
    *    能绕过 disabled，所以「标签属性选不了自己」一直没被抓到。
    */
   const ownDefId = await page.evaluate(() => window.__qua.propDefs().find((d) => d.label === '任务状态')?.id ?? '')
@@ -14470,16 +14480,17 @@ await check('T125 「新建属性」真的建出定义并当场出现那一行�
   })
   assert(ownPlacement.formBeforeSection, `自己的草稿行要长在「标签属性」段前面（否则像在给声明段加东西）：${JSON.stringify(ownPlacement)}`)
   assert(ownPlacement.addInSection, `「＋ 添加属性」要住进「属性」段内（段的动作跟段走，落点在段尾）：${JSON.stringify(ownPlacement)}`)
-  const ownPick = await page.evaluate((id) => {
-    const sel = document.querySelector('.props-form--own .props-pick')
-    const opt = [...sel.options].find((o) => o.value === id)
-    return { disabled: opt?.disabled ?? null, text: opt?.textContent ?? '' }
-  }, ownDefId)
-  assert(ownPick.disabled === false, `标签属性也要能给自己加（选项不能灰）：${JSON.stringify(ownPick)}`)
   await page.evaluate(() => document.querySelector('.props-form--own .props-browse-toggle')?.click())
-  await page.selectOption('.props-form--own .props-pick', ownDefId)
-  await page.waitForTimeout(80)
-  await page.evaluate(() => document.querySelector('.props-form--own .props-use')?.click())
+  await page.evaluate(() => document.querySelector('.props-form--own .props-pick')?.click())
+  await page.waitForTimeout(100)
+  const ownPick = await page.evaluate(() => {
+    const it = [...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('任务状态'))
+    return { disabled: it?.disabled === true, text: it?.textContent ?? '' }
+  })
+  assert(ownPick.disabled === false, `标签属性也要能给自己加（选项不能灰）：${JSON.stringify(ownPick)}`)
+  await page.evaluate(() => {
+    ;[...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('任务状态'))?.click()
+  })
   await page.waitForTimeout(300)
 
   const tagOwn = await page.evaluate((id) => {
@@ -21136,7 +21147,10 @@ await check('T188 条件树：就地展开、拆成一行一句话；应用一�
   const propRow = '.queryview-tree .qt-row[data-qt-row="prop"]'
   await page.selectOption(`${propRow} [data-qt="op"]`, 'eq')
   await page.waitForTimeout(150)
-  await page.selectOption(`${propRow} [data-qt="value"]`, doneId)
+  await page.locator(`${propRow} [data-qt="value"]`).click()
+  await page.waitForTimeout(150)
+  await page.locator('.layer-item', { hasText: '完成' }).first().click()
+  await page.waitForTimeout(150)
   await page.locator('.queryview-tree [data-qt="apply"]').click()
   await page.waitForTimeout(450)
   const after = await page.evaluate((id) => ({
@@ -21165,7 +21179,10 @@ await check('T188 条件树：就地展开、拆成一行一句话；应用一�
   // ④ 收起：只剩一条 chip，点它再展开（再应用一次「＝ 完成」，让收起态有内容可看）
   await page.selectOption(`${propRow} [data-qt="op"]`, 'eq')
   await page.waitForTimeout(150)
-  await page.selectOption(`${propRow} [data-qt="value"]`, doneId)
+  await page.locator(`${propRow} [data-qt="value"]`).click()
+  await page.waitForTimeout(150)
+  await page.locator('.layer-item', { hasText: '完成' }).first().click()
+  await page.waitForTimeout(150)
   await page.locator('.queryview-tree [data-qt="apply"]').click()
   await page.waitForTimeout(350)
   await page.locator('.queryview-tree [data-qt="close"]').click()
@@ -21521,16 +21538,18 @@ await check('B8 系统槽入口：字段下拉里有「日记日期」「别名�
   await ensureTree(page)
 
   await qtAdd(page, '.queryview-tree .qt-group[data-qt-depth="0"]', 'row:prop')
-  const opts = await page.evaluate(() =>
-    [...(document.querySelectorAll('.queryview-tree .qt-row[data-qt-row="prop"] [data-qt="field"] option') ?? [])].map(
-      (o) => o.textContent ?? '',
-    ),
-  )
-  assert(opts.includes('日记日期') && opts.includes('别名'), `系统槽要进下拉：${JSON.stringify(opts)}`)
-  assert(!opts.includes('创建于') && !opts.includes('修改于'), `引擎属性不进下拉（毫秒填不进日期控件）：${JSON.stringify(opts)}`)
-
   const propRow = '.queryview-tree .qt-row[data-qt-row="prop"]'
-  await page.selectOption(`${propRow} [data-qt="field"]`, '_date')
+  await page.locator(`${propRow} [data-qt="field"]`).click()
+  await page.waitForTimeout(150)
+  const opts = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-item')].map((e) => e.textContent ?? ''),
+  )
+  assert(opts.some((o) => o.includes('日记日期')) && opts.some((o) => o.includes('别名')), `系统槽要进下拉：${JSON.stringify(opts)}`)
+  assert(
+    !opts.some((o) => o.includes('创建于') || o.includes('修改于')),
+    `引擎属性不进下拉（毫秒填不进日期控件）：${JSON.stringify(opts)}`,
+  )
+  await page.locator('.layer-item', { hasText: '日记日期' }).first().click()
   await page.waitForTimeout(150)
   await page.locator(`${propRow} [data-qt="value"]`).fill('2026-10-20')
   await page.locator('.queryview-tree [data-qt="apply"]').click()
@@ -23325,12 +23344,14 @@ await check('T267 卡片按一级子块分组：组＝直接子块（有身份�
   // 分组入口收进「选项」面板：children 源的卡片应有「一级子块」候选（query 源由单测钉住「丢弃」）
   await page.locator('.queryview-options').first().click()
   await page.waitForTimeout(200)
+  await page.locator('.queryview-optionspanel .vopt-group').first().click()
+  await page.waitForTimeout(150)
   const hasStructureOption = await page.evaluate(() =>
-    [...document.querySelectorAll('.queryview-optionspanel .vopt-group option')].some(
-      (o) => o.textContent === '一级子块',
-    ),
+    [...document.querySelectorAll('.layer-item')].some((e) => (e.textContent ?? '').includes('一级子块')),
   )
   assert(hasStructureOption, 'children 源的卡片：选项面板的分组节应有「一级子块」')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(100)
 
   const viewId = await page.evaluate((rid) => {
     const v = (window.__qua.__editor.store.find(rid)?.props?._views ?? []).find((x) => x.kind === 'cards')
@@ -26904,17 +26925,16 @@ await check('T230 分组：入口按覆盖率给候选；卡片禁多值分组�
   // 分组入口收进了「选项」面板（抬头只留一颗入口）：点开再读候选
   await page.locator('.queryview-options').first().click()
   await page.waitForTimeout(200)
-  const entry = await page.evaluate(() => {
-    const sel = document.querySelector('.queryview-optionspanel .vopt-group')
-    return {
-      visible: Boolean(sel),
-      options: [...(sel?.options ?? [])].map((o) => ({
-        text: o.textContent ?? '',
-        disabled: o.disabled,
-        multi: o.dataset.multi === '1',
-      })),
-    }
-  })
+  await page.locator('.queryview-optionspanel .vopt-group').first().click()
+  await page.waitForTimeout(150)
+  const entry = await page.evaluate(() => ({
+    visible: Boolean(document.querySelector('.queryview-optionspanel .vopt-group')),
+    options: [...document.querySelectorAll('.layer-item')].map((e) => ({
+      text: e.textContent ?? '',
+      disabled: e.disabled === true,
+      multi: (e.textContent ?? '').includes('多值'),
+    })),
+  }))
   assert(entry.visible, '记录视图的选项面板应显示分组节')
   assert(
     entry.options.some((o) => /（\d+／\d+）/.test(o.text)),
@@ -26932,6 +26952,8 @@ await check('T230 分组：入口按覆盖率给候选；卡片禁多值分组�
     entry.options.some((o) => o.multi && o.text.includes('表格可分组')),
     `多值候选要带一句「表格可分组」：${JSON.stringify(entry.options)}`,
   )
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
   const dragFace = await page.evaluate(() => ({
     grip: document.querySelector('.vcard-grip')?.getAttribute('draggable') ?? null,
     card: document.querySelector('.vcard')?.getAttribute('draggable') ?? null,
@@ -26980,10 +27002,12 @@ await check('T230 分组：入口按覆盖率给候选；卡片禁多值分组�
     await page.locator('.queryview-options').first().click()
     await page.waitForTimeout(200)
   }
+  await page.locator('.queryview-optionspanel .vopt-group').first().click()
+  await page.waitForTimeout(150)
   const tableEntry = await page.evaluate(() =>
-    [...document.querySelectorAll('.queryview-optionspanel .vopt-group option')].map((o) => ({
-      text: o.textContent ?? '',
-      disabled: o.disabled,
+    [...document.querySelectorAll('.layer-item')].map((e) => ({
+      text: e.textContent ?? '',
+      disabled: e.disabled === true,
     })),
   )
   const tagOption = tableEntry.find((o) => o.text.startsWith('标签'))
