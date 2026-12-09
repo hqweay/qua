@@ -1,5 +1,5 @@
 /**
- * 机器接口两条命令的模型层验收（决策 469 D8 验收的前半）：
+ * 机器接口两条查询/写入命令的模型层验收：
  * resolver 矩阵（BlockRef/NameRef × create/read、专属优先、多义报错、journal 父块正文不动）、
  * 坏值整单零写入、created 首插非空二插空、find 前后零增量。
  */
