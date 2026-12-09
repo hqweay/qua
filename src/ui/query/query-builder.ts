@@ -26,6 +26,7 @@ import {
   propValueText,
 } from '../../core/index.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
+import type { AssetKind } from '../../core/infra/assets.ts'
 import type { DraftOp } from '../../core/query/query-draft.ts'
 
 /**
@@ -46,6 +47,19 @@ const ROLE_TEXT: Record<RoleKind, MsgId> = {
 
 export function roleText(role: RoleKind): string {
   return t(ROLE_TEXT[role])
+}
+
+/**
+ * **资产身体能力的人话**：条件行的值下拉与 chip 共用这一份。
+ * 值域封闭（`ASSET_KINDS`）；加一种身体只加一格文案。
+ */
+const ASSET_TEXT: Record<AssetKind, MsgId> = {
+  image: 'ui.query.asset.image',
+  book: 'ui.query.asset.book',
+}
+
+export function assetText(kind: AssetKind): string {
+  return t(ASSET_TEXT[kind])
 }
 
 const OP_TEXT: Record<DraftOp, MsgId> = {
@@ -169,6 +183,9 @@ function rowSentence(row: TreeRow, deps: ConditionTextDeps): string {
     case 'role':
       // 身份用名词直出（「日记」「备注」）；文案表在上方，与值下拉同源
       return roleText(row.role)
+    case 'asset':
+      // 「资产类型 · 书」：单说「书」会与同名标签混读
+      return t('ui.query.chip.asset', { kind: assetText(row.value) })
     case 'mark':
       return t('ui.query.chip.mark', { marks: markPhrase(row.value) })
     case 'link':

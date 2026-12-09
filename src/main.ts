@@ -139,7 +139,7 @@ import {
 import { drawAssetBody } from './view/editor/asset-body.ts'
 import type { ReaderFaceDeps } from './ui/reader/reader-face.ts'
 import { blockLabel } from './core/relations/ref.ts'
-import { assetMetaFrom, bookKindOf, type AssetMeta } from './core/infra/assets.ts'
+import { assetKindOf, assetMetaFrom, bookKindOf, type AssetMeta } from './core/infra/assets.ts'
 import { createIpcAdapter, type LibraryBridge } from './core/storage/ipc-adapter.ts'
 import { familyOf } from './core/infra/diag-events.ts'
 import type { FtsCommitSource } from './core/storage/fts-port.ts'
@@ -337,6 +337,17 @@ const device = await deviceStore.load()
 let ws: Workspace = { version: WORKSPACE_VERSION, blocks: [], activeId: '', savedAt: 0 }
 const blocks = new BlockStore(ws.blocks)
 const kb = new MemoryKb(blocks)
+/**
+ * `{asset}` 查询谓词的读面：资产表不在块森林里，core 不知道 mime——
+ * 这里把「hash → 身体能力」接进查询求值（唯一真相仍是资产索引；不落块）。
+ *
+ * 没有就绪的行 ⇒ `null`（不知道）：查询不命中，不把「字节还没到」说成「不是书」。
+ * 代价：资产索引未就绪时的 `{asset}` 条件是空的（与书卡同一份依赖）。
+ */
+kb.setAssetKindOf((hash) => {
+  const view = assetViewOf(hash)
+  return view.state === 'ready' ? assetKindOf(view.mime) : null
+})
 const aiRecipeHitQueue: { ruleId: string; recipeId: string; targetIds: string[] }[] = []
 let aiRecipeHitTimer: number | null = null
 /**

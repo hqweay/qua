@@ -19,6 +19,7 @@ import { normMarks, type Marks } from '../model/runs.ts'
 import { isRoleKind, SELF, isEmptyWhere, type QueryNode, type QuerySpec, type RoleKind, type SortKey } from './query.ts'
 import type { RefKind } from '../relations/relations.ts'
 import { canonicalSpec } from './query-view.ts'
+import { isAssetKind, type AssetKind } from '../infra/assets.ts'
 import { ENGINE_CREATED, ENGINE_MODIFIED } from '../props/fields.ts'
 import { TAGS_PROP } from '../identity/tags.ts'
 import { dateOfMs, dayStartMs, isJournalDate, shiftISO } from '../identity/journal.ts'
@@ -52,6 +53,11 @@ export type TreeRow =
   | { kind: 'is'; target: string }
   | { kind: 'role'; role: RoleKind }
   /**
+   * **资产身体的能力**（图 / 书）。值域封闭（`ASSET_KINDS`），拼回是 `{asset: value}`。
+   * 不是字段行：资产表不是块上的一栏（`{prop}` 会把它伪装成第二个 `_asset`）。
+   */
+  | { kind: 'asset'; value: AssetKind }
+  /**
    * **正文里有一段带这组 marks 的内容**（`{mark}` 原子，子集匹配）。
    *
    * 值是归一化前的自由态，拼回时过 `normMarks`（与 run 上的 marks 同一份口径）；
@@ -83,7 +89,7 @@ export type TreeRow =
 export type TreeRowKind = TreeRow['kind']
 
 /** 行种类下拉的顺序（与「加一条条件」的选择器分开） */
-export const TREE_ROW_KINDS: readonly TreeRowKind[] = ['tag', 'prop', 'text', 'ref', 'children', 'is', 'role', 'day', 'stamp', 'mark', 'link']
+export const TREE_ROW_KINDS: readonly TreeRowKind[] = ['tag', 'prop', 'text', 'ref', 'children', 'is', 'role', 'asset', 'day', 'stamp', 'mark', 'link']
 
 export interface TreeLeaf {
   kind: 'leaf'
@@ -320,6 +326,9 @@ export function treeRowOf(node: QueryNode): TreeRow | null {
   if ('role' in node) {
     return isRoleKind(node.role) ? { kind: 'role', role: node.role } : null
   }
+  if ('asset' in node) {
+    return isAssetKind(node.asset) ? { kind: 'asset', value: node.asset } : null
+  }
   if (!('prop' in node)) return null
 
   /**
@@ -428,6 +437,7 @@ export function treeNodeOfRow(row: TreeRow): QueryNode | null {
     return url === '' ? { link: {} } : { link: { url } }
   }
   if (row.kind === 'role') return { role: row.role }
+  if (row.kind === 'asset') return { asset: row.value }
   if (row.kind === 'day') {
     if (row.date === SELF) return { all: [{ role: 'journal' }, { prop: { id: '_date', eq: SELF } }] }
     // 相对：存表达式（`{today:{offset}}`），不把任何一天的日期写进条件

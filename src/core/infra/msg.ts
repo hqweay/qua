@@ -971,6 +971,7 @@ export const MSG = {
   'ui.query.label.notEmpty': '{name} 非空',
   'ui.query.label.cmp': '{name} {op} {value}',
   'ui.query.chipNot': '非·{text}',
+  'ui.query.chip.asset': '资产类型 · {kind}',
   /* 条件树的词：方向与条件是两轴，组头只留短词（长句在树上重复 N 次就是噪声） */
   'ui.query.kind.day': '某一天',
   'ui.query.kind.stamp': '创建／修改时间',
@@ -1001,6 +1002,9 @@ export const MSG = {
   'ui.query.tree.selfHint': '锚在宿主上（挂载栏＝这一栏挂在谁底下；正文＝所在的页）',
   'ui.query.kind.is': '这一块',
   'ui.query.kind.role': '块身份',
+  'ui.query.kind.asset': '资产类型',
+  'ui.query.asset.image': '图片',
+  'ui.query.asset.book': '书',
   'ui.query.kind.ref': '引用了',
   'ui.query.kind.mark': '格式',
   'ui.query.kind.link': '外链',
@@ -1057,6 +1061,7 @@ export const MSG = {
   'ui.query.type.embed': '露面',
   'ui.query.type.quote': '引文',
   'ui.query.type.code': '代码块',
+  'ui.query.type.asset': '图片／书',
   /* 字段下拉的两节：「属性」留给用户自己配的定义块；系统槽是块自带的问法，不借它的名字 */
   'ui.query.fieldGroup.props': '属性',
   'ui.query.fieldGroup.system': '系统',

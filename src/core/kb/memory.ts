@@ -35,6 +35,7 @@ import {
   clearValue,
 } from '../props/props.ts'
 import type { QueryHit, QuerySpec } from '../query/query.ts'
+import type { AssetKind } from '../infra/assets.ts'
 import type { BlockStore } from '../model/store.ts'
 import { changesOf } from './changes.ts'
 import { applyOps, cellsOf, diffTouched, type BeforeBlock, type Placement, type TouchedBlock } from './diff.ts'
@@ -92,6 +93,11 @@ export class MemoryKb implements KbClient {
    *    引擎自己兜住每条规则的失败（预检＋捕获）。
    */
   private reactor: ((ctx: { tx: Tx; initial: readonly TouchedBlock[] }) => void) | null = null
+  /**
+   * `{asset}` 谓词的读面（资产 hash → 身体能力）。资产表不在块森林里，core 不能自己读，
+   * 由装配层注入；缺省＝不知道（条件不命中，不冒充「不是书」）。
+   */
+  private assetKindOf: ((hash: string) => AssetKind | null) | null = null
 
   constructor(store: BlockStore, opts: { now?: () => number } = {}) {
     this.store = store
@@ -101,6 +107,11 @@ export class MemoryKb implements KbClient {
 
   setReactor(fn: ((ctx: { tx: Tx; initial: readonly TouchedBlock[] }) => void) | null): void {
     this.reactor = fn
+  }
+
+  /** 注入 `{asset}` 的读面（装配层把资产索引接进来；与 `setReactor`／`setCatalog` 同一条缝） */
+  setAssetKindOf(fn: ((hash: string) => AssetKind | null) | null): void {
+    this.assetKindOf = fn
   }
 
   /**
@@ -363,6 +374,7 @@ export class MemoryKb implements KbClient {
       selfId: opts.selfId,
       excludeIds: opts.excludeIds,
       ...(opts.today ? { today: opts.today } : {}),
+      ...(this.assetKindOf ? { assetKindOf: this.assetKindOf } : {}),
     })
   }
 
@@ -377,6 +389,7 @@ export class MemoryKb implements KbClient {
       excludeIds: opts.excludeIds,
       ...(opts.today ? { today: opts.today } : {}),
       ...(opts.blockLocalTags === true ? { blockLocalTags: true } : {}),
+      ...(this.assetKindOf ? { assetKindOf: this.assetKindOf } : {}),
     })
   }
 

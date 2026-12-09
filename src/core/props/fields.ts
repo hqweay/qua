@@ -44,7 +44,7 @@ import {
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
 import { TAGS_PROP, tagIdsOf } from '../identity/tags.ts'
 import { journalDate } from '../identity/journal.ts'
-import { CODE_TYPE, DIVIDER_TYPE, EMBED_TYPE, QUOTE_TYPE, TYPE_DECLS } from '../model/types.ts'
+import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, EMBED_TYPE, QUOTE_TYPE, TYPE_DECLS } from '../model/types.ts'
 import { DEFAULT_CALLOUT, calloutGroupChoices, calloutTypesOf, type BlockLookup } from '../infra/callout.ts'
 import { codeLangChoices, normalizeStoredLang } from '../infra/code-lang.ts'
 import { t, type MsgId } from '../infra/msg.ts'
@@ -175,6 +175,7 @@ const TYPE_VALUE_TEXT: Record<string, MsgId> = {
   [EMBED_TYPE]: 'ui.query.type.embed',
   [QUOTE_TYPE]: 'ui.query.type.quote',
   [CODE_TYPE]: 'ui.query.type.code',
+  [ASSET_TYPE]: 'ui.query.type.asset',
 }
 
 export function typeValueLabel(id: string): string {

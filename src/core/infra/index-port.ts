@@ -12,6 +12,7 @@
  * ⚠️ 本文件零 DOM、零持久化：它只吃森林，所以能直接单测。
  */
 import { aliasesOf, ALIASES_PROP, hasList, isAutomationBlock, isDeleted, isPropDefBlock, LISTS_PROP, type Block } from '../model/model.ts'
+import type { AssetKind } from './assets.ts'
 import type { Anno } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import { normalizeAlias } from '../identity/alias.ts'
@@ -1376,7 +1377,7 @@ export function queryByIndex(
   index: Index,
   forest: readonly Block[],
   spec: QuerySpec,
-  opts: { selfId?: string; excludeIds?: readonly string[]; today?: string } = {},
+  opts: { selfId?: string; excludeIds?: readonly string[]; today?: string; assetKindOf?: (hash: string) => AssetKind | null } = {},
 ): QueryHit[] {
   const { q, env } = specContextOf(index, forest, spec, opts)
   /**
@@ -1424,7 +1425,7 @@ export function queryByIndexIds(
   forest: readonly Block[],
   spec: QuerySpec,
   ids: Iterable<string>,
-  opts: { selfId?: string; excludeIds?: readonly string[]; today?: string } = {},
+  opts: { selfId?: string; excludeIds?: readonly string[]; today?: string; assetKindOf?: (hash: string) => AssetKind | null } = {},
 ): QueryHit[] | undefined {
   const { q, env } = specContextOf(index, forest, spec, opts)
   return evaluateQueryIds(q, ids, env, (id) => locateOf(index, id))
@@ -1439,7 +1440,13 @@ function specContextOf(
   index: Index,
   forest: readonly Block[],
   spec: QuerySpec,
-  opts: { selfId?: string; excludeIds?: readonly string[]; today?: string; blockLocalTags?: boolean } = {},
+  opts: {
+    selfId?: string
+    excludeIds?: readonly string[]
+    today?: string
+    blockLocalTags?: boolean
+    assetKindOf?: (hash: string) => AssetKind | null
+  } = {},
 ): { q: QuerySpec; env: QueryEnv } {
   /**
    * `'$self'` 的解析与纯函数路径**共用同一份**（`resolveSelfSpec`），
@@ -1455,6 +1462,7 @@ function specContextOf(
     ...(usesRefAny(q.where) ? { refFroms: refFromsByIndex(index) } : {}),
     tags: tagsByIndex(q.where, index),
     ...(opts.blockLocalTags === true ? { blockLocalTags: true as const } : {}),
+    ...(opts.assetKindOf ? { assetKindOf: opts.assetKindOf } : {}),
     fields,
     ...(opts.today ? { today: opts.today } : {}),
     ...(opts.excludeIds && opts.excludeIds.length > 0 ? { excludeIds: new Set(opts.excludeIds) } : {}),
@@ -1494,7 +1502,13 @@ export function blockMatchesSpec(
   forest: readonly Block[],
   spec: QuerySpec,
   block: Block,
-  opts: { selfId?: string; excludeIds?: readonly string[]; today?: string; blockLocalTags?: boolean } = {},
+  opts: {
+    selfId?: string
+    excludeIds?: readonly string[]
+    today?: string
+    blockLocalTags?: boolean
+    assetKindOf?: (hash: string) => AssetKind | null
+  } = {},
 ): boolean {
   const { q, env } = specContextOf(index, forest, spec, opts)
   return createMatcher(forest, env).matches(q.where, block)

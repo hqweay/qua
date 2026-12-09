@@ -11,7 +11,9 @@
  *    （候选迭代）共用同一份 matcher／`applySort`／回退判据；索引路径见 `index-port.ts`
  *    的 `queryByIndex`；`QuerySpec` 仍是那个 canonical JSON。
  */
-import { authoredTextOf, hasList, isAutomationBlock, isJournalBlock, isPropDefBlock, isQueryBlock, type Block, type IdentityKind } from '../model/model.ts'
+import { assetOf, authoredTextOf, blockTypeOf, hasList, isAutomationBlock, isJournalBlock, isPropDefBlock, isQueryBlock, type Block, type IdentityKind } from '../model/model.ts'
+import { ASSET_TYPE } from '../model/types.ts'
+import { isAssetKind, type AssetKind } from '../infra/assets.ts'
 import { MARK_KINDS, normMarks, type Content, type Marks } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import { findPath } from '../model/tree.ts'
@@ -145,6 +147,20 @@ export type QueryNode =
   | { tag: string | { id: string; desc?: true } }
   /** 正文包含某串；**空串拒形**（contains 空串恒真，见 `isQueryNode`），对象形态＝「有正文」 */
   | { text: string | { nonempty: true } }
+  /**
+   * **这一块的身体是什么能力**（`image` 放大看 / `book` 阅读）。
+   *
+   * 问题问的是**身体**，不是块形状：图与书都是 `core/asset`（同一个 TypeDecl），
+   * 差别只在 `_asset` 指向的字节 mime。所以它是一条派生谓词：
+   *   · 不落盘（mime 的唯一真相是资产表；写进块＝第二真相，索引未就绪时还会静默假阴性）；
+   *   · 值域是**能力**不是格式（pdf/epub 合成 book），加一种身体只加一个值，不动类型轴；
+   *   · 求值需要注入 `assetKindOf(hash)`（`QueryEnv`）；没有注入 ⇒ 不命中，
+   *     不猜一个「看起来像」的答案。
+   *
+   * 与 `{prop:{id:'_type',eq:'core/asset'}}` 的关系：那一问是「有没有身体」，
+   * 这一问是「身体是哪一类」——两问两答，不是同一件事的两种写法。
+   */
+  | { asset: AssetKind }
   /**
    * **有子级**（直接子块 ≥1，可见树口径与 `{down}` 同一条：属性定义的子树不进判定）。
    *
@@ -386,6 +402,8 @@ export interface QueryRunInput {
   selfId?: string
   /** 结果里剔除这些块（`selfId` 之外的独立一条） */
   excludeIds?: readonly string[]
+  /** `{asset}` 的读面（与 `QueryEnv.assetKindOf` 同一份）。缺省 ⇒ 该条件不命中。 */
+  assetKindOf?: (hash: string) => AssetKind | null
   /**
    * `{today}` 原子的基准日（`'YYYY-MM-DD'`，本地日历）。
    *
@@ -456,6 +474,11 @@ export interface QueryEnv {
    * 两条求值路径都必须给同一份（`core/props.ts` 的 `fieldTableOf`）。
    */
   fields: FieldTable
+  /**
+   * **资产 hash → 身体能力**（`{asset}` 谓词的读面；资产表在库里的那份真相）。
+   * 缺省＝没有资产索引：条件不命中（不把「不知道」当成「不是书」）。
+   */
+  assetKindOf?: (hash: string) => AssetKind | null
   /**
    * `{today}` 原子的基准日（调用方注入；缺省 ⇒ 相对日期不命中，不猜一个「今天」）。
    *
@@ -928,6 +951,7 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
       return matches(node.near, block) || hasAncestor(node.near, block.id) || hasDescendant(node.near, block.id)
     }
     if ('role' in node) return roleMatches(node.role, block)
+    if ('asset' in node) return assetKindMatches(node.asset, block, env)
     /**
      * 相对日期：与 `{prop:{id:'_date',eq}}` 同一条判据（`_date` 等于基准偏移 `offset` 天），
      * 只是值**现算**。没有基准（调用方没注入）⇒ 不命中——猜一个「今天」
@@ -1069,6 +1093,20 @@ const ROLE_MATCHERS: Record<RoleKind, (b: Block) => boolean> = {
 function roleMatches(role: string, b: Block): boolean {
   if (!isRoleKind(role)) return false
   return ROLE_MATCHERS[role](b)
+}
+
+/**
+ * `{asset}` 的判定：**块形状是资产**且**字节的能力**等于查询值。
+ *
+ * 只认 `core/asset` 与 `_asset` 槽：`_asset` 写歪在普通块上不构成身体（与身体分派
+ * 同一条判据——渲染与查询不许对「这块有没有身体」给两个答案）。
+ * 没有读面（资产索引没注入）⇒ 不命中：把「不知道」说成「不是」会让条件静默变空。
+ */
+function assetKindMatches(kind: string, b: Block, env: QueryEnv): boolean {
+  if (!isAssetKind(kind)) return false
+  if (blockTypeOf(b) !== ASSET_TYPE) return false
+  const hash = assetOf(b)
+  return hash !== '' && env.assetKindOf?.(hash) === kind
 }
 
 /**
@@ -1284,6 +1322,8 @@ export function isQueryNode(raw: unknown): raw is QueryNode {
     return l.url === undefined || typeof l.url === 'string'
   }
   if ('role' in n) return typeof n.role === 'string'
+  // 值域封闭：能力只有这几档；未知值拒形（与 `{mark}` 的空值同一条「写歪不许通过」）
+  if ('asset' in n) return isAssetKind(n.asset)
   if ('prop' in n) {
     const p = n.prop
     if (!p || typeof p !== 'object' || Array.isArray(p)) return false
@@ -1374,6 +1414,7 @@ export function canonicalNode(n: QueryNode): QueryNode {
   if ('down' in n) return { down: canonicalNode(n.down) }
   if ('near' in n) return { near: canonicalNode(n.near) }
   if ('today' in n) return { today: { offset: n.today.offset } }
+  if ('asset' in n) return { asset: n.asset }
   return { role: n.role }
 }
 
@@ -1415,6 +1456,7 @@ export function runQuery(spec: QuerySpec, input: QueryRunInput): QueryHit[] {
     ...(refTables && usesRefAny(q.where) ? { refFroms: refTables.froms } : {}),
     tags: collectTags(q.where, input.blocks),
     fields,
+    ...(input.assetKindOf ? { assetKindOf: input.assetKindOf } : {}),
     ...(input.today ? { today: input.today } : {}),
     ...(input.excludeIds && input.excludeIds.length > 0 ? { excludeIds: new Set(input.excludeIds) } : {}),
   }

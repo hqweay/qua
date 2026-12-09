@@ -45,7 +45,8 @@ import {
   isJournalDate,
 } from '../../core/index.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
-import { roleText } from './query-builder.ts'
+import { assetText, roleText } from './query-builder.ts'
+import { ASSET_KINDS, isAssetKind } from '../../core/infra/assets.ts'
 import { markPicker } from './mark-picker.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
@@ -113,6 +114,7 @@ const ROW_KIND_TEXT: Record<TreeRowKind, MsgId> = {
   children: 'ui.query.prefix.children',
   is: 'ui.query.prefix.is',
   role: 'ui.query.kind.role',
+  asset: 'ui.query.kind.asset',
   day: 'ui.query.kind.day',
   stamp: 'ui.query.kind.stamp',
   mark: 'ui.query.prefix.mark',
@@ -139,6 +141,8 @@ function defaultRow(kind: TreeRowKind, field: string): TreeRow {
   if (kind === 'ref') return { kind: 'ref', target: '' }
   if (kind === 'children') return { kind: 'children' }
   if (kind === 'is') return { kind: 'is', target: '' }
+  // 默认「书」：这一行最常被问的就是「所有书」；图片是另一档值
+  if (kind === 'asset') return { kind: 'asset', value: 'book' }
   if (kind === 'role') return { kind: 'role', role: 'journal' }
   if (kind === 'mark') return { kind: 'mark', value: {} }
   if (kind === 'link') return { kind: 'link', url: '' }
@@ -594,6 +598,21 @@ export class QueryTree {
         break
       case 'is':
         el.append(this.refControls(row))
+        break
+      case 'asset':
+        el.append(
+          selectEl(
+            // 值域与文案同一份（`ASSET_KINDS`／`assetText`）：加一种身体只改判据
+            ASSET_KINDS.map((k) => ({ value: k, label: assetText(k) })),
+            row.value,
+            (next) => {
+              row.value = isAssetKind(next) ? next : 'book'
+              this.paint()
+            },
+            'qt-value',
+            'asset',
+          ),
+        )
         break
       case 'role':
         el.append(

@@ -120,6 +120,27 @@ export function bookIconName(kind: BookKind): 'book-open' | 'book-text' {
   return kind === 'pdf' ? 'book-open' : 'book-text'
 }
 
+/**
+ * **资产身体的能力种类**：用户与它交互的方式（放大看 / 阅读），不是字节格式。
+ *
+ * pdf 与 epub 合成 `book`：阅读面由同一个引擎族接、同一套摘录语义；把格式漏进
+ * 条件语言，用户就会去问「哪些是 pdf」——那是资产详情，不是块的事实。
+ */
+export type AssetKind = 'image' | 'book'
+
+export const ASSET_KINDS = ['image', 'book'] as const
+
+export function isAssetKind(v: unknown): v is AssetKind {
+  return v === 'image' || v === 'book'
+}
+
+/** mime → 身体能力（查询的 `{asset}` 原子与身体分派共用这一份；不认识的格式 ⇒ `null`） */
+export function assetKindOf(mime: string | undefined): AssetKind | null {
+  if (bookKindOf(mime) !== null) return 'book'
+  if (typeof mime === 'string' && mime.startsWith('image/')) return 'image'
+  return null
+}
+
 /** 64 位小写 hex：内容寻址地址的形状。 */
 export function isAssetHash(value: string): boolean {
   return /^[0-9a-f]{64}$/.test(value)
