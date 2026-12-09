@@ -8549,9 +8549,11 @@ await check(
     assert(option.includes('数字'), `已有定义的项要本地化类型（应含「数字」）：${option}`)
     assert(!option.includes('number'), `已有定义的项不该露裸类型名 number：${option}`)
 
-    // 直接派发 DOM click：面板会随焦点变化重建，Playwright 的「等元素稳定」会撞上那次重建
+    // 直接派发 mousedown：菜单项的激活挂在 mousedown（Layers 既有口径），合成 click 不触发；
+    // 且面板会随焦点变化重建，Playwright 的「等元素稳定」会撞上那次重建
     await page.evaluate(() => {
-      ;[...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('评分'))?.click()
+      const it = [...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('评分'))
+      it?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
     })
     await page.waitForTimeout(150)
     // 点按钮后焦点在面板里；把光标放回刚才那块，面板目标仍是它
@@ -14340,7 +14342,8 @@ await check('T125 「新建属性」真的建出定义并当场出现那一行�
   await page.evaluate(() => document.querySelector('.props-form--own .props-pick')?.click())
   await page.waitForTimeout(100)
   await page.evaluate(() => {
-    ;[...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('冒烟新属性'))?.click()
+    const it = [...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('冒烟新属性'))
+    it?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
   })
   await page.waitForTimeout(300)
 
@@ -14370,7 +14373,8 @@ await check('T125 「新建属性」真的建出定义并当场出现那一行�
   await page.evaluate(() => document.querySelector('.props-form--declared .props-pick')?.click())
   await page.waitForTimeout(100)
   await page.evaluate(() => {
-    ;[...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('冒烟新属性'))?.click()
+    const it = [...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('冒烟新属性'))
+    it?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
   })
   await page.waitForTimeout(300)
 
@@ -14419,7 +14423,8 @@ await check('T125 「新建属性」真的建出定义并当场出现那一行�
   })
   assert(reversePick.disabled === false, `本块自己有值也要能声明给成员（选项不能灰）：${JSON.stringify(reversePick)}`)
   await page.evaluate(() => {
-    ;[...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('冒烟新属性'))?.click()
+    const it = [...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('冒烟新属性'))
+    it?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
   })
   await page.waitForTimeout(300)
   const reverseAfter = await page.evaluate((blockId) => {
@@ -14489,7 +14494,8 @@ await check('T125 「新建属性」真的建出定义并当场出现那一行�
   })
   assert(ownPick.disabled === false, `标签属性也要能给自己加（选项不能灰）：${JSON.stringify(ownPick)}`)
   await page.evaluate(() => {
-    ;[...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('任务状态'))?.click()
+    const it = [...document.querySelectorAll('.layer-item')].find((x) => (x.textContent ?? '').includes('任务状态'))
+    it?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
   })
   await page.waitForTimeout(300)
 
