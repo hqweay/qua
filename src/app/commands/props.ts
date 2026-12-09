@@ -29,6 +29,7 @@ import {
   hasList,
   hasTag,
   isAssetRef,
+  isPropDef,
   isCurrentPropKind,
   isExclusiveDef,
   isRefViewValue,
@@ -130,6 +131,7 @@ export function propsCommands(
   | 'restoreChoice'
   | 'purgeChoice'
   | 'setPropFormat'
+  | 'setPropKind'
   | 'setPropRefView'
   | 'setPropRefDomain'
   | 'createPropRefTarget'
@@ -781,6 +783,30 @@ export function propsCommands(
         return
       }
       d.run((tx) => tx.patch(defId, (b) => patchProp(b, FORMAT_PROP, next === '' || next === 'plain' ? undefined : next)))
+    },
+
+    /**
+     * 改一条定义的**类型**。这是目录新建那条路的另一半：建出来的 text 空壳
+     * 到这里改成真正的类型，不必删了重建。
+     *
+     * **值一个字节不动**：改的是读法的声明，不是存量数据。读侧按新 kind 重新解释，
+     * 形状对不上的值当没填（`isKindValue`）——与改格式「改配置不动值」同一条。
+     * 格式则跟随新 kind：新 kind 没有格式轴、或旧格式不在允许集里，就摘掉
+     * （否则格式下拉会拿到一个不在选项里的值）。其余 kind 专属槽（选项／候选域）
+     * 留着不删——切回来还要用，删了才叫丢数据。
+     */
+    setPropKind: (defId, kind) => {
+      const def = find(defId)
+      if (!def || !isPropDef(def) || !isCurrentPropKind(kind)) return
+      const fmt = formatOf(def)
+      const allowed = PROP_KIND_SPECS[kind].formats
+      const keepFmt = fmt !== undefined && allowed.includes(fmt)
+      d.run((tx) =>
+        tx.patch(defId, (b) => {
+          patchProp(b, '_kind', kind)
+          if (!keepFmt) patchProp(b, FORMAT_PROP, undefined)
+        }),
+      )
     },
 
     /**

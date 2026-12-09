@@ -94,6 +94,12 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     app.setPropFormat(defId, S(a.format))
     return true
   },
+  'core.props/set-kind': (a, app) => {
+    const defId = S(a.defId)
+    if (!defId) return false
+    app.setPropKind(defId, S(a.kind))
+    return true
+  },
   'core.props/set-ref-domain': (a, app) => {
     const defId = S(a.defId)
     if (!defId) return false

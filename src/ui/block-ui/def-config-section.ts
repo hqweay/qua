@@ -16,12 +16,14 @@
 import type { Block, ClickMods } from '../../core/index.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import {
+  PROP_KINDS,
   allowsMany,
   blockLabel,
   cardinalityOf,
   clickModsOf,
   exclusiveTagOf,
   formatOf,
+  type PropKind,
   isPropDef,
   PROP_KIND_SPECS,
   propKindOf,
@@ -56,6 +58,8 @@ export interface DefConfigSectionDeps {
   repaint: () => void
   /** 基数与选项的写入口（命令面；撤销/落盘都在宿主那条路上） */
   choices: ChoiceActions
+  /** 改这条定义的类型（`_kind`）：目录建出的 text 空壳到这里补成真正的类型 */
+  setKind: (defId: string, kind: PropKind) => void
   /** 定义格式的写入口（同值形状内的约束与画法；`plain` ＝ 摘键） */
   setFormat: (defId: string, format: string) => void
   /** 写候选域（`null` ＝ 不限，摘键） */
@@ -122,6 +126,7 @@ export class DefConfigSection {
     head.appendChild(sectionInfo(t('ui.props.defValuesHint')))
     config.appendChild(head)
 
+    config.appendChild(this.buildDefKind(def))
     config.appendChild(this.buildDefOwnership(def))
     const card = this.buildDefCardinality(def)
     if (card) config.appendChild(card)
@@ -224,6 +229,31 @@ export class DefConfigSection {
     return row
   }
 
+  /**
+   * **类型**（`_kind`）：这条属性的值装什么形状。
+   *
+   * 它和格式、基数并列——都是这条定义的配置，不是创建时的一次性决定。
+   * 目录新建写出的 text 空壳在这里改成真正的类型；改的是读法，值一个字节不动。
+   */
+  private buildDefKind(def: Block): HTMLElement {
+    const row = document.createElement('div')
+    row.className = 'prop-row prop-def-kind ui-row'
+    const label = document.createElement('label')
+    label.className = 'prop-label'
+    const name = document.createElement('span')
+    name.className = 'prop-name'
+    name.textContent = t('ui.props.kind.label')
+    label.append(name)
+    const sel = pickOne({
+      className: 'prop-input',
+      options: PROP_KINDS.map((k) => ({ value: k, label: t(`ui.props.kind.${k}`) })),
+      value: propKindOf(def),
+    })
+    sel.dataset.defKind = '1'
+    sel.addEventListener('change', () => this.deps.setKind(def.id, sel.value as PropKind))
+    row.append(label, sel)
+    return row
+  }
   /** 定义格式的一段（没有格式轴的 kind 返回 null：不给一个点了没用的下拉） */
   private buildDefFormat(def: Block): HTMLElement | null {
     const kind = propKindOf(def)

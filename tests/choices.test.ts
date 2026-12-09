@@ -331,6 +331,32 @@ function commandHarness(): { cmds: ReturnType<typeof propsCommands>; kb: MemoryK
   }
   return { cmds: propsCommands(deps), kb, toasts, repainted }
 }
+test('setKind：改定义的类型不碰值；旧格式不合法就摘掉；非法 kind 拒写', () => {
+  const { cmds, kb } = commandHarness()
+  // 目录建出的 text+url 空壳，挂一条值到成员块上
+  const defId = cmds.createPropDef('', '主页', 'text', 'own', 'reuse', 'url')
+  const host = blk('h1', '演员')
+  storeSeed(kb, host)
+  cmds.setPropValue(host.id, defId, 'https://example.com')
+  assert.equal(formatOf(kb.get(defId)!), 'url')
+
+  // 改成 number：_kind 换挡，值一个字节不动，url 格式随新 kind 没有格式轴而摘掉
+  cmds.setPropKind(defId, 'number')
+  const def = kb.get(defId)!
+  assert.equal(propKindOf(def), 'number', '类型确实改了')
+  assert.equal(formatOf(def), undefined, 'number 没有格式轴 ⇒ 旧 url 格式摘掉')
+  assert.equal(kb.get(host.id)!.props?.[defId], 'https://example.com', '值原样留着，改的是读法不是数据')
+
+  // 非法 kind 拒写：不把身份载体写坏
+  cmds.setPropKind(defId, 'bogus')
+  assert.equal(propKindOf(kb.get(defId)!), 'number', '非法 kind 不动 _kind')
+})
+
+function storeSeed(kb: MemoryKb, ...blocks: Block[]): void {
+  kb.tx((tx) => {
+    for (const b of blocks) tx.insert(b, null, kb.roots().length)
+  })
+}
 test('createPropDef：默认复用同名同 kind；mode:new 建第二个 propId', () => {
   const { cmds, kb } = commandHarness()
   const first = cmds.createPropDef('', '评分', 'number', 'own')

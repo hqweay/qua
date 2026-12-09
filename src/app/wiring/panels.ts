@@ -945,6 +945,7 @@ export function setupPanels(deps: PanelsDeps) {
         },
       },
       setFormat: (defId, format) => propWrite('core.props/set-format', { defId, format }),
+      setKind: (defId, kind) => propWrite('core.props/set-kind', { defId, kind }),
       /**
        * **`ref` 定义的候选标签**：浮层归这一层（与 `pickTagValue` 同一个选择器，
        * `allowCreate:false` —— 配约束是读操作的同伴，不该顺手往库里建标签）。

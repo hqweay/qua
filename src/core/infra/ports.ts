@@ -592,6 +592,11 @@ export interface App {
    */
   setPropFormat(defId: string, format: string): void
   /**
+   * 改一条属性定义的**类型**（`_kind`）：值不动，读侧按新 kind 重新解释。
+   * 非法 kind 与非定义块拒绝写入——`_kind` 是派生身份的载体，不往坏形状里写。
+   */
+  setPropKind(defId: string, kind: string): void
+  /**
    * 写/摘 `ref` 定义的**候选域**（`_refDomain`）：标签成员／锚块子树／查询块结果。
    * **软约束**——只过滤候选，不校验存量值；`null` ＝ 摘键（不限）。
    * 顺带把旧形状 `_refTags` 清掉（一槽一真值）。

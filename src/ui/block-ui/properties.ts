@@ -250,6 +250,8 @@ export interface PropertiesDeps {
   fieldDeclarations: () => ReadonlyMap<string, readonly Block[]>
   /** 选项的写入口（命令；组件不直接改块） */
   choices: ChoiceActions
+  /** 改定义的类型（`_kind`）：目录建出的 text 空壳到这里补成真正的类型 */
+  setKind: (defId: string, kind: PropKind) => void
   /** 定义格式的写入口（同值形状内的约束与画法；`plain` ＝ 摘键） */
   setFormat: (defId: string, format: string) => void
   /**
@@ -386,6 +388,7 @@ export class PropertiesPanel {
       def: () => this.deps.target() ?? undefined,
       repaint: () => this.render(),
       choices: this.deps.choices,
+      setKind: this.deps.setKind,
       setFormat: this.deps.setFormat,
       setRefDomain: this.deps.setRefDomain,
       promoteDef: this.deps.promoteDef,

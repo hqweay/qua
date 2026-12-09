@@ -376,6 +376,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
           choices: caps.choices,
           setFormat: caps.setFormat,
           setRefDomain: caps.setRefDomain,
+          setKind: caps.setKind,
           promoteDef: caps.promoteDef,
           pickRefTag: caps.pickRefTag,
           pickRefAnchor: caps.pickRefAnchor,
