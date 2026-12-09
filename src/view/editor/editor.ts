@@ -439,6 +439,12 @@ export interface ViewEvents {
    */
   refCountClick?: (hostId: string, mods: RefClickMods, el?: HTMLElement) => void
   /**
+   * **点了标签折叠的计数徽章**：就地列出被折叠掉的标签（只报宿主 id 与锚点）。
+   * 与 `refCountClick` 同族；不导航、不改中心。
+   * ⚠️ 未接 ⇒ 什么都不做（缺入口要看得见地缺，不退化成某个落点）。
+   */
+  tagCountClick?: (hostId: string, el: HTMLElement) => void
+  /**
    * **点了行尾冲突徽章**：就地打开「这一块有哪几处两版」的对照浮层。
    *
    * 与 `refCountClick` 同族（关于本块的派生记号，留在原地展开），但不是同一件事：
@@ -3976,6 +3982,11 @@ export class BlockEditor {
       onRefCountClick: (id, el, mods) => {
         this.commitLeavingLine()
         this.events.refCountClick?.(id, mods, el)
+      },
+      /** 标签折叠计数：与 `onRefCountClick` 同一套编辑边界（contenteditable=false 不派 focusout） */
+      onTagCountClick: (id, el) => {
+        this.commitLeavingLine()
+        this.events.tagCountClick?.(id, el)
       },
       /** 实例字段手柄：与 `onRefClick` 同一条编辑边界（contenteditable=false 不派 focusout） */
       onRefFields: (runId, el) => {

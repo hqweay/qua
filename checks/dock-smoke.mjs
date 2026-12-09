@@ -922,12 +922,12 @@ await check('A29 行首旁注件与首行共中线，且「行下身体的面」
       (el) => !el.closest('.queryview, .blk-embed-body'),
     )
 
-    /** ① 旁注件的中心 vs 首行行盒中心（chip / kind 徽章） */
+    /** ① 旁注件的中心 vs 首行行盒中心（标签 chip / kind 徽章；计数徽章不是标签） */
     const offs = []
     for (const el of ownRows) {
       const line = bx(el.querySelector(':scope > .left'))
       if (!line) continue
-      const chip = bx(el.querySelector(':scope > .blk-tags .tag-chip'))
+      const chip = bx(el.querySelector(':scope > .blk-tags .tag-chip[data-tag-id]'))
       const kind = bx(el.querySelector(':scope > .blk-kind'))
       const id = el.dataset.blockId
       if (chip) offs.push({ id, part: 'chip', off: +(chip.center - line.center).toFixed(2) })
@@ -945,7 +945,7 @@ await check('A29 行首旁注件与首行共中线，且「行下身体的面」
       ['a29-embed', '.embed-panel', 'a29-c4'],
     ]) {
       const face = bx(own(host)?.querySelector(hostSel))
-      const chip = bx(own(next)?.querySelector(':scope > .blk-tags .tag-chip'))
+      const chip = bx(own(next)?.querySelector(':scope > .blk-tags .tag-chip[data-tag-id]'))
       if (!face || !chip) {
         gaps.push({ host, gap: null, missing: true })
         continue

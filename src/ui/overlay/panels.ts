@@ -21,6 +21,7 @@ import { sectionInfo } from '../../view/info.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { CommandDecl, PanelKind } from '../../core/infra/ports.ts'
 import { makeFieldRow, type FieldRowDeps } from '../block-ui/properties.ts'
+import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
 
 /** 面板要用到的宿主能力（装配层注入；本文件不认识 `ws`/`ed`/`registry` 这些具体对象） */
 export interface PanelDeps {
@@ -314,6 +315,75 @@ export function showTagFieldsPopover(
     onClose,
     // 这张卡里要**选值**（选项/引用）：取值菜单是这一格的动作，卡必须留着
     { hostsMenus: true },
+  )
+}
+
+/**
+ * **标签折叠列表**：点行尾的 `+N` 就地列出被折叠掉的标签。
+ *
+ * 每一项就是行里那枚 **chip 本身**（`makeTaggedChip`）：名字点击走 `deps.openBlock`
+ * 的同一条露面路由（修饰键照旧：Shift 右槽、⌥ 属性抽屉），**标签声明了字段时
+ * 三角照旧可用**——折叠掉的标签，配置属性的入口不能跟着消失。
+ * 三角与名字的分派顺序与正文行一致：先认字段入口，再认导航。
+ * **不在这里改/删归属**：写路径仍住在字段卡／属性面板，浮层不新开第二个家。
+ */
+export function showTagListPopover(
+  deps: PanelDeps,
+  hostId: string,
+  tagIds: readonly string[],
+  anchor: DOMRect | null | (() => DOMRect | null),
+  trigger?: { el?: HTMLElement; key?: string },
+  opts?: {
+    onFields?: (tagId: string) => void
+    onMenu?: (tagId: string, el: HTMLElement, rect: DOMRect) => void
+  },
+): void {
+  if (!deps.findBlock(hostId)) return
+  deps.openPopover(
+    (host) => {
+      host.classList.add('tag-list-popover')
+      host.replaceChildren()
+      const list = document.createElement('div')
+      list.className = 'tag-list'
+      list.dataset.tagListFor = hostId
+      for (const id of tagIds) {
+        const tag = deps.findBlock(id)
+        if (!tag) continue
+        list.appendChild(makeTaggedChip(hostId, tag, blockLabel(tag, deps.findBlock)))
+      }
+      if (list.childElementCount === 0) {
+        deps.closePopover()
+        return
+      }
+      host.appendChild(list)
+      host.addEventListener('click', (e) => {
+        const target = e.target instanceof Element ? e.target : null
+        // 与正文行同一条分派顺序：字段三角先于导航
+        const caret = target?.closest<HTMLElement>('.tag-chip-caret')
+        if (caret?.dataset.tagFieldsTag) {
+          e.preventDefault()
+          e.stopPropagation()
+          deps.closePopover()
+          opts?.onFields?.(caret.dataset.tagFieldsTag)
+          return
+        }
+        const chip = target?.closest<HTMLElement>('[data-ref-to]')
+        if (!chip?.dataset.refTo) return
+        e.preventDefault()
+        deps.closePopover()
+        deps.openBlock(chip.dataset.refTo, openActionOf(e))
+      })
+      // 右键 chip 与行内同一条菜单（打开 / 摘归属 / 清字段）——折叠展示不该丢动作
+      host.addEventListener('contextmenu', (e) => {
+        const target = e.target instanceof Element ? e.target : null
+        const chip = target?.closest<HTMLElement>('.tag-chip[data-tag-id]')
+        if (!chip?.dataset.tagId) return
+        e.preventDefault()
+        opts?.onMenu?.(chip.dataset.tagId, chip, new DOMRect(e.clientX, e.clientY, 0, 0))
+      })
+    },
+    anchor,
+    trigger,
   )
 }
 

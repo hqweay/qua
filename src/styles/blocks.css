@@ -3440,19 +3440,25 @@
 
 /*
   **标签槽**：块级标签的挂载位置 —— `.blk` 下、`.tx` 外的一个不可编辑容器。
-  `.tx` 是 `flex:1` ⇒ 槽自然靠到行右端；`align-self:flex-start` 让多标签换行时贴着首行。
+  `.tx` 是 `flex:1` ⇒ 槽自然靠到行右端；`align-self:flex-start` 让多枚 chip 换行时贴着首行。
   槽不在正文槽里 ⇒ 插入点进不去，「光标落到标签后面打字」从根上不存在。
   名字 `blk-tags` 与 `tag-chip` 同属渲染契约：主题按它们上色，探针按它们找标签。
   颜色只用语义槽（主题换肤才改得动）。
 
-  ⚠️ **`min-height: var(--blk-lh)` 是这个槽对齐的唯一出处**：槽自身的高度只有 chip 那么高
-     （20px 级），而这一行的行盒是 26.8px。不补满行盒，槽就贴着行顶，
+  **位置只有一种**（2026-12-10）：无论几枚都贴行右端，锚点不随枚数变（位置是信息）。
+  **宽度有界**：>2 枚只画前 2 枚 ＋ 一枚计数徽章（`.tag-count`），点徽章列出被折叠的
+  标签——投影可以少画、不可以少报。不折叠时槽按枚数吃掉正文（实测 753px 的行
+  4 枚从 687 压到 386，900px 的行压到 168），折叠后正文只让出固定的两枚。
+  代价：看全名要点一下；改/删标签仍走标签自己的面（字段卡／属性面板）。
+
+  ⚠️ **`min-height: var(--blk-lh)` 是「与首行共中线」的唯一出处**：槽自身的高度只有 chip
+     那么高（xs 档 18px 级），而这一行的行盒是 26.8px。不补满行盒，槽就贴着行顶，
      chip 的中心比正文中线**高 3.3px**——扫一列时每枚 chip 都浮起来半档，
      而且行顶就是上一行的行底 ⇒ chip 与上一块的身体面板之间一个像素的缝都没有。
      `align-self: flex-start` ＋ 补满行盒 ＋ 内部居中＝「贴首行，且在首行里居中」；
-     换行成多行时槽跟着长，chip 仍在各自那一行里居中（不改成 `center`：
-     那样多行正文的 chip 会掉到整行的中间）。
-     ⚠️ 用 `var(--blk-lh)` 而不是 `1lh`：`1lh` 在**本元素**上求值，而槽里是 0.93em 的字，
+     槽内换行成多行时 chip 仍在各自那一行里居中（不改成 `center`：那样多行正文的 chip
+     会掉到整行的中间）。
+     ⚠️ 用 `var(--blk-lh)` 而不是 `1lh`：`1lh` 在**本元素**上求值，而槽里是 xs 档的字，
      算出来比行盒矮（`--blk-lh` 在 `.blk` 上按行字号算一次，见那里的说明）。
 */
 .blk-tags {
@@ -3470,10 +3476,9 @@
   user-select: none;
   -webkit-user-select: none;
 }
-
 /*
   **标签 chip**：标签是块级的分类字段，这枚 chip 只是把归属显示出来
-  —— 挂在行的标签槽里（`.blk-tags`），不占正文。
+  —— 挂在行的标签槽里（`.blk-tags`），不占正文的位点；宽度由槽封顶（最多两枚＋计数）。
   比引用 chip 淡一点：引用是一个可以点开的位置，标签是一个分类。
   ⚠️ 但**它可点开**：chip 是「指向标签块的一处露面」，与正文里那枚 `#名` 同一口径
      （左键开中心、Shift+左键开右槽）。能点就必须看得出来 —— 否则「点了没反应」
@@ -3491,7 +3496,8 @@
   background: var(--chip-bg, var(--ui-bg-hover));
   color: var(--chip-c, var(--ui-text-secondary));
   opacity: var(--ui-soft);
-  font-size: 0.93em;
+  /* 元信息档（与别名头同一档）：标签是分类，比正文字号小一级、比正文安静 */
+  font-size: var(--ui-fs-xs);
   font-weight: 600;
   line-height: 1.5;
   vertical-align: baseline;
@@ -3506,6 +3512,17 @@
   color: var(--chip-c, var(--ui-text));
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+/*
+  **计数徽章**（标签折叠的 `+N`）：纯文字、没有底——它打开的是**列表**，不是导航，
+  所以不画成 `ref-badge` 那种有底按钮，但保留可点的手感（悬停加深/下划线）。
+  不导航、不拖拽；改/删标签仍走标签自己的面（字段卡／属性面板）。
+*/
+.tag-chip.tag-count {
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  padding-inline: 2px;
+  font-variant-numeric: tabular-nums;
 }
 /*
   **同一枚 token 的里面，间隙不得大于 token 与 token 之间**：

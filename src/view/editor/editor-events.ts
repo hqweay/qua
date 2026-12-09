@@ -338,6 +338,12 @@ export interface EditorBridge {
    */
   onRefCountClick?: (hostId: string, el: HTMLElement, mods: RefClickMods) => void
   /**
+   * **点了标签折叠的计数徽章**（`+N`）：就地列出被折叠掉的标签。
+   * 与 `onRefCountClick` 同族：关于本块的一个计数，展开留在原地，不导航。
+   * ⚠️ 未接 ⇒ 什么都不做（缺入口要看得见地缺）。
+   */
+  onTagCountClick?: (hostId: string, el: HTMLElement) => void
+  /**
    * **点实例的字段手柄**（脸槽 hover 换手后那一枚 chevron）：打开这条记录的字段卡。
    *
    * 与 `onRefClick` 分开：那是「去哪」，这是「就地改这条记录的字段」。
@@ -1161,6 +1167,19 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const countEl = path.find((n): n is HTMLElement => n instanceof HTMLElement && n.dataset.refCountFor !== undefined)
     if (countEl?.dataset.refCountFor) {
       br.onRefCountClick?.(countEl.dataset.refCountFor, countEl, clickModsOf(e))
+      e.preventDefault()
+      return
+    }
+
+    /**
+     * **标签折叠的计数徽章**：就地列出被折叠掉的标签（不导航、不改中心）。
+     * 与引用数徽章同族——关于本块的一个计数，展开在它旁边。
+     */
+    const tagCountEl = path.find(
+      (n): n is HTMLElement => n instanceof HTMLElement && n.dataset.tagCountFor !== undefined,
+    )
+    if (tagCountEl?.dataset.tagCountFor) {
+      br.onTagCountClick?.(tagCountEl.dataset.tagCountFor, tagCountEl)
       e.preventDefault()
       return
     }

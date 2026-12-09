@@ -474,12 +474,22 @@ export function fillBlockText(
 }
 
 /**
+ * 行尾最多画几枚标签 chip（超过的收成 `+N`，点开列出剩余）。
+ * 与属性行多值投影同一个数（`PROP_VALUE_CHIPS_SHOWN`）：「少画不少报」的同一套口径。
+ */
+export const TAG_CHIPS_SHOWN = 2
+
+/**
  * **标签槽**：块级标签的显示位置 —— `.blk` 下、`.tx` 外的一个不可编辑容器。
  *
  * 为什么是独立槽而不是「拼在正文末尾」：标签是**无位点的归属**（`props._tags`），
  * 正文槽里每个位置都是潜在插入点 —— chip 留在 `.tx` 里，光标就能落到它后面，
  * 打出来的字 DOM 上排在 chip 后、模型里是正文末尾，重画后就「标签跳到文本后面」。
- * 槽挂在行右端（flex 布局，不悬浮不遮挡），插入点物理上进不去，错位从根上不存在。
+ * 槽是 `.blk` 的 flex 子项（不悬浮不遮挡），插入点物理上进不去，错位从根上不存在。
+ *
+ * **位置只有一种**：永远贴行右端（锚点不随枚数变）；**宽度有界**——最多画两枚 chip，
+ * 其余收成一枚计数徽章（点开列出被折叠的标签）。不折叠时槽按枚数吃掉正文
+ * （实测 753px 的行 4 枚把正文从 687 压到 386，900px 的行压到 168）。
  *
  * ⚠️ chip 只由归属决定：正文里 `#名` 是一次提及，不写归属，也不影响 chip。
  *    两者指同一个标签时都画 —— 提及是句中的一个位置，归属是整块的一格字段；
@@ -491,7 +501,7 @@ export function fillBlockText(
  * ⚠️ 分割线没有正文槽，也不画标签槽。
  *
  * `extra` 是同一条槽里的**第二族** chip（引用数徽标）：由调用方现算好再递进来，
- * 排在标签之后（最右端）。渲染层不认识「引用」是什么，只知道槽里多了一枚不可编辑的 chip。
+ * 排在标签之后。渲染层不认识「引用」是什么，只知道槽里多了一枚不可编辑的 chip。
  *
  * `onReorder` 给了且标签 ≥2 枚 ⇒ chips 可**拖拽重排**：拖动中实时搬 DOM 预览落点，
  * 落下按 DOM 序并回完整归属序（`mergeTagOrder`——找不到目标块的那几枚保位）整笔交回调。
@@ -512,9 +522,12 @@ export function makeTagsEl(
   const el = document.createElement('span')
   el.className = 'blk-tags'
   el.contentEditable = 'false'
+  // 行尾最多画两枚：位置固定在行尾，宽度不随枚数线性增长（点开计数徽章看剩余）
+  const shownTags = tags.length > TAG_CHIPS_SHOWN ? tags.slice(0, TAG_CHIPS_SHOWN) : tags
+  const hiddenTags = tags.slice(shownTags.length)
   const draggable = tags.length >= 2 && onReorder !== undefined
   const draggingOf = (): HTMLElement | null => el.querySelector<HTMLElement>('.tag-chip[data-dragging]')
-  for (const tagId of tags) {
+  for (const tagId of shownTags) {
     const tag = find(tagId)!
     const chip = makeTaggedChip(b.id, tag, blockLabel(tag, find))
     // 披露控件统一在**起点**：块折叠在块首，标签字段披露在 chip 首——
@@ -541,6 +554,22 @@ export function makeTagsEl(
       })
     }
     el.appendChild(chip)
+  }
+  /**
+   * **计数徽章**：报剩下的枚数，点开列出被折叠的标签（投影可以少画、不可以少报）。
+   * 它不是标签：没有 `data-tag-id`／`data-ref-to`，`data-tag-count-for` 只报宿主块；
+   * 改/删标签仍住在标签自己的面（字段卡／属性面板）。
+   */
+  if (hiddenTags.length > 0) {
+    const more = document.createElement('span')
+    more.className = 'tag-chip tag-count'
+    more.contentEditable = 'false'
+    more.dataset.tagCountFor = b.id
+    more.textContent = `+${hiddenTags.length}`
+    const names = hiddenTags.map((id) => blockLabel(find(id)!, find)).join('、')
+    more.setAttribute('aria-label', names)
+    more.setAttribute('aria-haspopup', 'dialog')
+    el.appendChild(more)
   }
   // 落下＝按预览序并回全序整笔交回调；判负（集合不一致）由调用方不写，预览随重渲染复原
   if (draggable) {
@@ -1724,7 +1753,8 @@ export function makeBlockEl(
   const canCarryActs = embedChrome !== 'island'
 
   /**
-   * **标签槽**：挂在正文槽**之后**（行右端），是 `.blk` 的直接子节点。
+   * **标签槽**：挂在正文槽**之后**（行右端），是 `.blk` 的直接子节点；
+   * 最多画两枚 chip，其余收成一枚计数徽章。
    *
    * ⚠️ 必须在 `.tx` 之外 —— 见 `makeTagsEl` 的说明：chip 在正文槽里，
    *    插入点就能落到它后面，那是「标签跳到文本后面」的全部来源。

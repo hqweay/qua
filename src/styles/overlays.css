@@ -603,6 +603,24 @@
   /* 卡体嵌在页面滚动之上：滚到边界不把滚动传给外层 */
   overscroll-behavior: contain;
 }
+/*
+  **标签折叠列表**（点行尾 `+N` 开）：一列与行里同形的 chip（名字去目标、三角配属性、
+  右键同一张原子菜单）。列表只改「画在哪」，不缩能力。
+  长标签名在这里换行（行里是 nowrap：行宽有界；浮层里让它折，别撑出屏）。
+*/
+.tag-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ui-gap-2);
+  max-height: 46vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.tag-list .tag-chip {
+  max-width: 100%;
+  white-space: normal;
+}
 .popover.popover-obj {
   min-width: 320px;
   max-width: 420px;

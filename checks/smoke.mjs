@@ -14839,6 +14839,166 @@ await check('T350 块标签字段三角在左侧、token 内无额外 gap；开�
   return `三角在名字左侧、chip 内无额外 gap；点开 aria-expanded=true＋旋转，再点收起复位；未配色中性；写值重画后朝向不丢`
 })
 
+/**
+ * T126b｜**标签固定在行尾、最多画两枚 ＋ 计数**（位置不随枚数变，宽度有界）。
+ *
+ * 旧形状：槽与正文并排、宽度随内容长（`max-width:40%`）——标签一多，正文列被压窄
+ * （实测 753px 的行 4 枚把正文从 687 压到 386；900px 的行压到 168——不设上限的行尾就是这个形状）。
+ * 新形状：>2 枚只画前 2 枚 ＋ 一枚 `+N`（点它列出被折叠的标签）——
+ * 位置永远是行尾，正文只让出固定的两枚。
+ * 判据是**正文宽度不随标签数增长** ＋ **chip 始终贴首行**，不是「槽画在哪儿」：
+ * 换一种折叠写法（槽内换 grid／别的徽章类名）只要这两条成立就该绿。
+ */
+await check('T126b 标签行尾最多两枚＋计数：正文宽度不随标签数增长', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+
+  /** 找一个可见的普通内容块（有正文、没标签；`.left` 是标准块标列，排除引述抬头那种加宽的） */
+  const blockId = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#editor .blk')]
+    return (
+      rows.find((r) => {
+        const tx = r.querySelector(':scope > .tx')
+        const left = r.querySelector(':scope > .left')
+        return (
+          tx &&
+          left &&
+          left.getBoundingClientRect().width <= 21 &&
+          (tx.textContent ?? '').trim().length >= 12 &&
+          !r.querySelector(':scope > .blk-tags')
+        )
+      })?.dataset.blockId ?? ''
+    )
+  })
+  assert(blockId !== '', '应能找到一个可见的无标签内容块')
+
+  const geom = () =>
+    page.evaluate((id) => {
+      const r = document.querySelector(`.blk[data-block-id="${id}"]`)
+      const tx = r?.querySelector(':scope > .tx')
+      const tags = r?.querySelector(':scope > .blk-tags')
+      const left = r?.querySelector(':scope > .left')
+      const box = (el) => el?.getBoundingClientRect() ?? null
+      const t = box(tx)
+      const l = box(left)
+      const chips = [...(tags?.querySelectorAll('.tag-chip[data-tag-id]') ?? [])].map((c) => {
+        const b = c.getBoundingClientRect()
+        return { center: +((b.top + b.bottom) / 2).toFixed(1), text: c.textContent ?? '' }
+      })
+      const count = tags?.querySelector('.tag-count')
+      return {
+        txW: t ? +t.width.toFixed(1) : null,
+        lineCenter: l ? +((l.top + l.bottom) / 2).toFixed(1) : null,
+        chips,
+        count: count?.textContent ?? '',
+      }
+    }, blockId)
+
+  const baseGeom = await geom()
+  assert(baseGeom.txW !== null, '前置：正文槽要画出来')
+
+  const suffix = Date.now().toString(36).slice(-3)
+  const names = ['一', '二', '三', '四', '五', '六', '七'].map((c) => `测量${c}${suffix}`)
+  const add = (name) =>
+    page.evaluate(({ id, name }) => window.__qua.__editor.addTag(id, name), { id: blockId, name })
+
+  // 1 枚：行尾、与首行共中线
+  await add(names[0])
+  await page.waitForTimeout(140)
+  const one = await geom()
+  assert(one.chips.length === 1 && one.count === '', `1 枚：只画一枚、不出计数：${JSON.stringify(one)}`)
+  assert(Math.abs(one.chips[0].center - one.lineCenter) <= 0.6, `chip 应与首行共中线：${JSON.stringify(one)}`)
+
+  // 2 枚：两枚都在、仍无计数
+  await add(names[1])
+  await page.waitForTimeout(140)
+  const two = await geom()
+  assert(two.chips.length === 2 && two.count === '', `2 枚：两枚都画、不出计数：${JSON.stringify(two)}`)
+
+  // 第 3、4 枚：只画前两枚 ＋ `+2`
+  await add(names[2])
+  await add(names[3])
+  await page.waitForTimeout(160)
+  const four = await geom()
+  assert(four.chips.length === 2, `4 枚：只画前两枚：${JSON.stringify(four)}`)
+  assert(four.count.includes('2'), `4 枚：计数徽章应报剩下的 2 枚：${JSON.stringify(four)}`)
+  assert(four.chips.every((c) => Math.abs(c.center - four.lineCenter) <= 0.6), `chip 仍应贴首行：${JSON.stringify(four)}`)
+
+  // 再加 3 枚（共 7）：计数变 `+5`，槽宽不变（同为一位数计数）⇒ 正文宽度不随 N 增长
+  await add(names[4])
+  await add(names[5])
+  await add(names[6])
+  await page.waitForTimeout(160)
+  const seven = await geom()
+  assert(seven.chips.length === 2, `7 枚：仍只画前两枚：${JSON.stringify(seven)}`)
+  assert(seven.count.includes('5'), `7 枚：计数徽章应报 5 枚：${JSON.stringify(seven)}`)
+  assert(Math.abs(seven.txW - four.txW) < 1, `正文宽度不该随标签数增长：4 枚 ${four.txW} → 7 枚 ${seven.txW}`)
+
+  // 给一枚隐藏标签声明一个字段：折叠展示后，配置属性的入口不能跟着消失
+  await page.evaluate(
+    (name) => window.__qua.invoke('core.api/ensure-property', { label: '状态', kind: 'text', ownerTag: { name } }),
+    names[2],
+  )
+  await page.waitForTimeout(200)
+
+  // 点计数徽章 ⇒ 浮层里是 5 枚与行内同形的 chip（第 3–7 枚）
+  await page.locator(`.blk[data-block-id="${blockId}"] .tag-count`).click()
+  await page.waitForTimeout(200)
+  const listed = await page.evaluate(() =>
+    [...document.querySelectorAll('.tag-list .tag-chip[data-tag-id]')].map((x) => ({
+      text: (x.textContent ?? '').trim(),
+      caret: Boolean(x.querySelector('.tag-chip-caret')),
+    })),
+  )
+  assert(listed.length === 5, `计数徽章应列出 5 枚隐藏标签：${JSON.stringify(listed)}`)
+  assert(listed.some((x) => x.text === names[2]) && listed.some((x) => x.text === names[6]), `列出的应是隐藏的标签：${JSON.stringify(listed)}`)
+  assert(listed.filter((x) => x.caret).length === 1 && listed.find((x) => x.text === names[2])?.caret === true, `声明了字段的标签在列表里也要有三角，且只有它有：${JSON.stringify(listed)}`)
+
+  // 点三角 ⇒ 字段卡（与行内 chip 同一个入口）；列表收起
+  await page.locator('.tag-list .tag-chip', { hasText: names[2] }).locator('.tag-chip-caret').click()
+  await page.waitForTimeout(250)
+  const fieldsCard = await page.evaluate(() => ({
+    list: Boolean(document.querySelector('.tag-list')),
+    rows: document.querySelectorAll('.popover .prop-row[data-prop-id]').length,
+    title: document.querySelector('.popover > h4')?.textContent ?? '',
+  }))
+  assert(!fieldsCard.list, `点三角后标签列表应收起：${JSON.stringify(fieldsCard)}`)
+  assert(fieldsCard.rows >= 1, `字段卡要列出这条标签的字段：${JSON.stringify(fieldsCard)}`)
+  assert(fieldsCard.title.includes(names[2]), `字段卡抬头应是这枚标签：${JSON.stringify(fieldsCard)}`)
+
+  // 关掉字段卡，重开列表，右键一枚 chip ⇒ 同一张原子菜单（摘归属可点、真的写回）
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+  await page.locator(`.blk[data-block-id="${blockId}"] .tag-count`).click()
+  await page.waitForTimeout(200)
+  await page.locator('.tag-list .tag-chip[data-tag-id]').first().click({ button: 'right' })
+  await page.waitForTimeout(200)
+  const removeItem = page.locator('.layer-item', { hasText: '从本块摘除标签' }).first()
+  assert((await removeItem.count()) === 1, '右键列表里的 chip 应出原子菜单（含「从本块摘除标签」）')
+  await removeItem.click()
+  await page.waitForTimeout(250)
+  const leftTags = await page.evaluate(
+    (id) => (window.__qua.__editor.store.find(id)?.props?._tags ?? []).length,
+    blockId,
+  )
+  assert(leftTags === 6, `菜单里摘标签要真的写回归属：${leftTags}`)
+
+  // 重开列表，点一枚的名字 ⇒ 中心换成那个标签块（与 chip 同一条露面路由）
+  await page.locator(`.blk[data-block-id="${blockId}"] .tag-count`).click()
+  await page.waitForTimeout(200)
+  await page.locator('.tag-list .tag-chip[data-tag-id]', { hasText: names[3] }).click()
+  await page.waitForTimeout(250)
+  const openedName = await page.evaluate(() => {
+    const id = window.__qua.snapshot().activeId
+    return window.__qua.allBlocks().find((b) => b.id === id)?.aliases?.[0] ?? ''
+  })
+  assert(openedName === names[3], `点列表里的名字应打开那个标签块：${openedName} ≠ ${names[3]}`)
+
+  await ctx.close()
+  return `1/2 枚直出；4 枚画 2＋2、7 枚画 2＋5；+N 里与行内同形：三角配属性、右键同一张菜单、名字可打开；正文宽度 ${four.txW}px 不随枚数增长`
+})
+
 
 /* ================================================================ 块底的挂载区 */
 

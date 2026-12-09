@@ -845,6 +845,8 @@ function viewEvents(
     tagFields: (hostId, tagId, el) => getPopovers().handleTagFields(hostId, tagId, el),
     /** 行尾引用数徽标：不弹预览，zoom 到本体并打开底部反链栏（预览归 hover） */
     refCountClick: (id) => refPeek.openAtBar(id),
+    /** 标签折叠计数：就地列出被折叠的标签（浮层归装配层，这里只转发） */
+    tagCountClick: (id, el) => getPopovers().openTagList(id, el),
     /** 行尾冲突徽章：打开「哪几处两版、各留哪一版」的浮层（浮层归装配层，这里只转发） */
     conflictClick: (blockId) => getApp().openConflictPopover(blockId),
     /**

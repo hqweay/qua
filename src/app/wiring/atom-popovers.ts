@@ -37,9 +37,11 @@ import {
   openDrawerFor as panelDrawer,
   showAtomPopover as panelPopover,
   showTagFieldsPopover as panelTagFields,
+  showTagListPopover,
   type ObjFieldDeps,
   type PanelDeps,
 } from '../../ui/overlay/panels.ts'
+import { TAG_CHIPS_SHOWN } from '../../view/editor/block-dom.ts'
 import type { Layers, Row } from '../../ui/overlay/layers.ts'
 import { promptRefName } from './ref-name.ts'
 import type { MenuRequest, PanelKind } from '../../core/infra/ports.ts'
@@ -126,6 +128,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
      * 标签字段卡的锚点是 chip 上的字段三角，它**没有** atom id，但带着宿主＋标签两格
      * （`data-tag-fields-for`／`-tag`）——写值会重画宿主行、三角是新的节点，按这两格
      * 找回同一枚，与「按 atom id 找回」同一条判据。
+     * 标签折叠的计数徽章同理：它只带宿主 id（`data-tag-count-for`），重画后按它找回。
      */
     const live =
       el.isConnected || !el.dataset.atomId
@@ -138,7 +141,9 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
           ? document.querySelector<HTMLElement>(
               `[data-tag-fields-for="${el.dataset.tagFieldsFor}"][data-tag-fields-tag="${el.dataset.tagFieldsTag}"]`,
             )
-          : null
+          : el.dataset.tagCountFor
+            ? document.querySelector<HTMLElement>(`[data-tag-count-for="${el.dataset.tagCountFor}"]`)
+            : null
     return found?.isConnected ? found.getBoundingClientRect() : null
   }
 
@@ -296,6 +301,8 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       { el, key: `tag-fields:${hostId}:${tagId}` },
       () => {
         clearOpenTagFields(hostId, tagId)
+        // 锚点可能是 chip 上的三角，也可能是折叠列表的计数徽章：两处一起复位
+        el.setAttribute('aria-expanded', 'false')
         document
           .querySelectorAll<HTMLElement>(`[data-tag-fields-for="${hostId}"][data-tag-fields-tag="${tagId}"]`)
           .forEach((caret) => caret.setAttribute('aria-expanded', 'false'))
@@ -645,6 +652,31 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
     })
   }
 
+  /**
+   * **点标签折叠的计数徽章**：就地列出被折叠掉的标签（不导航、不改中心）。
+   *
+   * 列表里就是行里那枚 chip（名字去目标、三角配属性）；右键与行内同一条原子菜单
+   * （打开 / 摘归属 / 清字段）——折叠只改画法，不缩能力。
+   * 三角与右键的锚点用**计数徽章**本身（列表项随浮层关闭会消失），
+   * `anchorOf` 按 `data-tag-count-for` 找回重画后的那一枚。
+   */
+  const openTagList = (hostId: string, el: HTMLElement): void => {
+    const b = findInForest(deps.getWs().blocks, hostId)
+    if (!b) return
+    const hidden = tagIdsOf(b)
+      .filter((id) => panelDeps.findBlock(id))
+      .slice(TAG_CHIPS_SHOWN)
+    if (hidden.length === 0) return
+    showTagListPopover(panelDeps, hostId, hidden, anchorOf(el), { el, key: `tag-list:${hostId}` }, {
+      onFields: (tagId) => handleTagFields(hostId, tagId, el),
+      onMenu: (tagId, chip, rect) => {
+        // 菜单层级在浮层之下：先收列表，再开同一张原子菜单（与行内右键同一个处理）
+        panelDeps.closePopover()
+        handleAtomMenu({ blockId: hostId, tagId, to: tagId }, chip, rect)
+      },
+    })
+  }
+
   return {
     showAtomPopover,
     findRunOrNull,
@@ -654,6 +686,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
     handleRefClick,
     handleRefFields,
     handleTagFields,
+    openTagList,
     openDrawerFor,
     handleAtomMenu,
     handleAnnoMenu,
