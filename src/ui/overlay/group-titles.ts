@@ -66,6 +66,12 @@ const GROUP_TITLES: Record<string, string> = {
   'view/7-manage': t('menu.group.viewManage'),
   'view/8-sort': t('menu.group.viewSort'),
   'view/9-add': t('menu.group.viewAdd'),
+  // 目录选择器的两节（条件树字段词）：标题与原生 optgroup 同一份词
+  'dir/1-props': t('ui.query.fieldGroup.props'),
+  'dir/2-system': t('ui.query.fieldGroup.system'),
+  // 添加属性「浏览已有定义」的两组：本标签的归声明范围，全局人人可复用
+  'propdef/1-own': t('ui.props.groupOwn'),
+  'propdef/2-global': t('ui.props.groupGlobal'),
 }
 
 /** 已登记的分组 id（测试据此查「改名后的孤儿」，别让映射表长出无人使用的条目） */

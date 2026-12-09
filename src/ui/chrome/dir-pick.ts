@@ -1,0 +1,126 @@
+/**
+ * **开放目录取值器**：候选随库增长、名字由人写的目录（字段/排序字段/分组键/日期列/
+ * 封面列/选项值/已有定义），单元格是一颗按钮，点开带搜索的菜单挑一个。
+ *
+ * 与 `pick-one.ts` 的原生 `<select>` 分工由**候选集语义**决定，不由当前长度决定：
+ *   · 封闭词表（升/降、比例、每行几张、粒度、是/否）有限且短，永远不会变目录 —— 留原生；
+ *   · 开放目录会随属性库变长，名字是人写的 —— 原生下拉只能按首字跳、滚长列表，中文名没法搜。
+ * 长度阈值（「超过 N 条才切搜索」）会让同一个值因数量变成两种交互，判据不稳，故不设。
+ *
+ * 交互只有一份，与属性选值浮层（`app/choice-picker.ts`）同族：
+ *   · 本地过滤用 `termsMatch`（空白切词多词 AND），经 `onQuery` 喂回去——
+ *     Layers 内置的整串子串过滤搜不了「项目 计」这样的多词查询；
+ *   · 当前值那一行带「当前」徽标；不可选的候选（如卡片的多值分组键）**禁用但留着**，
+ *     理由在标签里，不藏掉；
+ *   · 键盘/焦点归还/输入法组合期守卫全在 Layers，宿主面板要声明 `hostsMenus`
+ *     才不会被菜单拆掉（见 `ui/overlay/layers.ts` 的 openMenu）。
+ */
+import { t } from '../../core/infra/msg.ts'
+import { termsMatch } from '../../core/search/query.ts'
+import { renderIcon } from '../../view/icons.ts'
+import type { Layers, Row } from '../overlay/layers.ts'
+
+/** 目录里的一项：`id` 是要写回去的值（属性 id／分组键／选项 id…），不是显示名 */
+export interface DirOption {
+  id: string
+  label: string
+  /** 不可选（已在用／多值禁拖…）：行留着并禁用，理由写在 `label` 里 */
+  disabled?: boolean
+  /** 分组 id（在 `ui/overlay/group-titles.ts` 登记，与菜单渲染同一份） */
+  group?: string
+  /** 行尾的次要信息（覆盖率之外的补充说明）；也参与搜索词法 */
+  hint?: string
+}
+
+export interface DirPickRequest {
+  /** 点的那颗按钮：菜单锚在它上，再点一次＝收起（toggle 在 Layers） */
+  trigger: HTMLElement
+  title?: string
+  options: readonly DirOption[]
+  /** 当前值（给那一行打「当前」徽标；不在目录里时调用方应把悬挂值本身列进来） */
+  current?: string
+  width?: number
+  onPick: (id: string) => void
+}
+
+/** 组件从装配层拿到的能力：只报「用户挑了哪个 id」，开菜单/过滤/焦点全在这一侧 */
+export type OpenDirMenu = (o: DirPickRequest) => void
+
+/** 打开目录菜单（搜索常驻；当前值带徽标；多词查询按 `termsMatch` 过滤） */
+export function openDirMenu(layers: Layers, o: DirPickRequest): void {
+  const rowsFor = (q: string): Row[] => {
+    const query = q.trim()
+    return o.options
+      .filter((op) => query === '' || termsMatch(`${op.label} ${op.hint ?? ''}`, query))
+      .map((op) => ({
+        id: op.id,
+        label: op.label,
+        ...(op.hint ? { hint: op.hint } : {}),
+        ...(op.group ? { group: op.group } : {}),
+        ...(op.disabled ? { disabled: true } : {}),
+        ...(op.id === o.current ? { keyHint: t('ui.view.current') } : {}),
+      }))
+  }
+  layers.openMenu({
+    rows: rowsFor(''),
+    anchor: o.trigger.getBoundingClientRect(),
+    trigger: o.trigger,
+    ...(o.title !== undefined ? { title: o.title } : {}),
+    width: o.width ?? 300,
+    searchable: true,
+    focusSearch: true,
+    onQuery: (q) => layers.setRows(rowsFor(q)),
+    onPick: (row) => o.onPick(String(row.id)),
+  })
+}
+
+/**
+ * 单元格按钮：显示当前值的人话（与原生 select 的闭合态同义），点开目录。
+ * 皮肤归 `.ui-dirpick`（与 `.ui-pick` 同源）；句子行里的词不要箭头（`chevron` 缺省关），
+ * 可点性由 hover 底色与 focus 描边示意，与同一行的其他词一致。
+ */
+export function dirPickButton(args: {
+  className: string
+  label: string
+  ariaLabel?: string
+  disabled?: boolean
+  chevron?: boolean
+  onOpen: (btn: HTMLButtonElement) => void
+}): HTMLButtonElement {
+  const b = document.createElement('button')
+  b.type = 'button'
+  b.className = `${args.className} ui-dirpick`
+  b.dataset.dirpick = '1'
+  if (args.ariaLabel) b.setAttribute('aria-label', args.ariaLabel)
+  b.disabled = args.disabled === true
+  const span = document.createElement('span')
+  span.className = 'ui-dirpick-label'
+  span.textContent = args.label
+  b.append(span)
+  if (args.chevron === true) {
+    const ico = document.createElement('span')
+    ico.className = 'ui-dirpick-ico'
+    ico.setAttribute('aria-hidden', 'true')
+    renderIcon(ico, 'lucide:chevron-down', 'circle-help', 'sm')
+    b.append(ico)
+  }
+  b.addEventListener('click', () => args.onOpen(b))
+  return b
+}
+
+/** 就地换闭合态的人话（不重画整行时用，如条件树的选项值词） */
+export function setDirPickLabel(btn: HTMLButtonElement, label: string): void {
+  const span = btn.querySelector('.ui-dirpick-label')
+  if (span) span.textContent = label
+}
+
+/**
+ * 挑完之后把焦点送回**新画出来的那颗**按钮：菜单关时焦点先回旧按钮，
+ * 随后宿主重画会把它摘掉（焦点落空）——不接这一步，键盘流就断在「选完」那一下。
+ */
+export function focusDirPick(root: HTMLElement, key: string): boolean {
+  const el = root.querySelector<HTMLElement>(`[data-dirpick-key="${key}"]`)
+  if (!el) return false
+  el.focus({ preventScroll: true })
+  return true
+}

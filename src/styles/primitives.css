@@ -57,12 +57,40 @@
      它们平时不带框、宽度跟着当前词走，靠 hover 底色与 focus 描边示意可点；套上普通
      字段的框，「一句话」立刻读回「一张表单」。形状同源，状态语言不同。
 */
-.ui-pick {
+.ui-pick,
+.ui-dirpick {
   border: var(--ui-sep) solid var(--ui-border);
   border-radius: var(--ui-radius-sm);
   background: var(--ui-surface);
   color: var(--ui-text);
   font: inherit;
+}
+
+/* 开放目录的单元格按钮（`ui/chrome/dir-pick.ts`）：与原生 select 同皮肤，
+   差别由候选集语义定（目录会变长、要能搜），不由当前长度定。 */
+.ui-dirpick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+}
+.ui-dirpick:disabled {
+  color: var(--ui-text-tertiary);
+  cursor: default;
+}
+.ui-dirpick-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-dirpick-ico {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--ui-text-tertiary);
 }
 
 /* ------------------------------------------------ 小按钮 */
