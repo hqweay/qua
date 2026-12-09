@@ -134,6 +134,10 @@ const qua = {
   /** 渲染层只送封闭枚举里的错误族；message 与堆栈不过桥 */
   diagError: (where: string, family: string): void => ipcRenderer.send('qua:diag/error', where, family),
 
+  /** 本机接口（设置面）：端点/运行态/令牌的看与轮换（令牌住主进程，这里只过桥） */
+  apiInfo: (): Promise<unknown> => ipcRenderer.invoke('qua:api/info'),
+  apiRotateToken: (): Promise<unknown> => ipcRenderer.invoke('qua:api/rotate'),
+
   /** 落一批行写入（增量或整份替换；编码归渲染层） */
   save: (
     writes: unknown[],

@@ -80,7 +80,7 @@ import { installDispatch, setupKeys } from './app/wiring/keys.ts'
 import { dispatchKey } from './core/infra/dispatch.ts'
 import { setupOwners } from './app/wiring/owners.ts'
 import { SearchFace, type SearchFaceDeps } from './ui/search/search-face.ts'
-import type { SettingsFaceDeps, SettingsUpdateStatus } from './ui/settings/settings-face.ts'
+import type { SettingsApiInfo, SettingsFaceDeps, SettingsUpdateStatus } from './ui/settings/settings-face.ts'
 import { SyncConfigPanel, type SyncConfigDeps } from './ui/sync/sync-config.ts'
 import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
 import { resolveAiTarget } from './core/ai/config.ts'
@@ -114,6 +114,7 @@ import { renderCenterTabs as paintCenterTabs } from './ui/chrome/center-tabs.ts'
 import { openDirMenu } from './ui/chrome/dir-pick.ts'
 import { setupDiagnostics } from './app/wiring/diagnostics.ts'
 import { HANDLERS } from './app/handlers.ts'
+import { collectApiPrepare, createApiDispatcher } from './app/api-dispatch.ts'
 // 用户可见文案一律走 t；字典是零依赖叶子，Electron 主进程也 import 同一份
 import { t, type MsgId } from './core/infra/msg.ts'
 import { buildCopyHtml } from './view/editor/clipboard-flavor.ts'
@@ -1431,6 +1432,16 @@ const updatesBridge = (): SettingsFaceDeps['updates'] => {
   }
 }
 
+/** 本机接口桥（设置·机器接口）：桌面宿主才有；web 宿主整段不画令牌行。 */
+const apiBridge = (): SettingsFaceDeps['api'] => {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.apiInfo || !bridge.apiRotateToken) return undefined
+  return {
+    info: () => bridge.apiInfo!() as Promise<SettingsApiInfo | null>,
+    rotate: () => bridge.apiRotateToken!() as Promise<SettingsApiInfo | null>,
+  }
+}
+
 /* ------------------------------------------------------------ 顶栏更新红点 */
 
 /**
@@ -1496,6 +1507,7 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     arch: LIBRARY_BRIDGE?.arch,
   },
   updates: updatesBridge(),
+  api: apiBridge(),
   patchUpdatesAuto: (auto) => {
     prefs().updatesAuto = auto
     scheduleDeviceSave()
@@ -5192,6 +5204,50 @@ registry = new Registry(
   // 产物——这里只管把装配面那一份交出去，不再自己过滤一遍。
   ALL_COMMANDS,
 )
+
+/**
+ * **本机 HTTP 的渲染层一端**：主进程基座把信封经内核端口投进来，这里先等库口径定下来
+ * （幂等键的命名空间），再走 dispatcher（白名/幂等/prepare/invoke），回执按 id 沿同一
+ * 端口回去。web 宿主没有这条端口 ⇒ 不装；没接上也不假装（主进程侧回 503）。
+ */
+let apiLibraryId = 'unknown'
+const apiLibraryReady = currentLogicalLibraryId().then((v) => {
+  if (v) apiLibraryId = v
+})
+const apiDispatch = createApiDispatcher({
+  invoke: (name, args, via) => registry.invoke(name, args, via),
+  decl: (name) => registry.decl(name),
+  libraryId: () => apiLibraryId,
+  idempotency: () => prefs().apiIdempotency,
+  saveIdempotency: (entries) => {
+    prefs().apiIdempotency = entries
+    scheduleDeviceSave()
+  },
+  prepare: async (args) => {
+    const { names, ids } = collectApiPrepare(args)
+    if (names.length > 0) await kb.prepareAlias(names)
+    if (ids.length > 0) await new Promise<void>((resolve) => pageDeps.loadDocThen(ids, resolve))
+  },
+})
+interface KernelLinkLike {
+  onMessage: (cb: (data: unknown) => void) => void
+  post: (message: unknown) => void
+}
+const kernelBridge = (
+  window as unknown as { kb?: { kernel?: { attach: () => Promise<KernelLinkLike> } } }
+).kb?.kernel
+void kernelBridge
+  ?.attach()
+  .then(async (link) => {
+    await apiLibraryReady
+    link.onMessage((data) => {
+      if (!data || typeof data !== 'object') return
+      const m = data as { type?: unknown; id?: unknown; envelope?: unknown }
+      if (m.type !== 'qua/api/invoke' || typeof m.id !== 'string') return
+      void apiDispatch(m.envelope).then((reply) => link.post({ type: 'qua/api/result', id: m.id, reply }))
+    })
+  })
+  .catch(() => {})
 
 /**
  * 可配键动作表——按键解析、速查、设置面共用这一份（不存在「配了但按不动」）。

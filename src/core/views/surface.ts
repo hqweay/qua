@@ -72,13 +72,14 @@ export function surfaceTitleOf(ref: SurfaceRef): MsgId | null {
  * 设置面的**页**：命令带页名进来时用（同步入口落「连接」）。
  * 闭集住 core：命令参数与设置面的 tab 共用同一份，写错一个值在守卫处就被挡下。
  */
-export type SettingsSection = 'interface' | 'keys' | 'sync' | 'ai' | 'about'
+export type SettingsSection = 'interface' | 'keys' | 'sync' | 'ai' | 'api' | 'about'
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   'interface',
   'keys',
   'sync',
   'ai',
+  'api',
   'about',
 ]
 

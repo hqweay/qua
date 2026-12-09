@@ -62,6 +62,19 @@ export interface SettingsUpdateStatus {
   reason?: 'rate-limited' | 'network' | 'bad-payload' | 'no-release'
 }
 
+/** 本机接口的事实（主进程回执同形；面只读） */
+export interface SettingsApiInfo {
+  port: number
+  running: boolean
+  token: string | null
+}
+
+/** 本机接口桥（装配层给；web 宿主没有就不画令牌行） */
+export interface SettingsApiBridge {
+  info: () => Promise<SettingsApiInfo | null>
+  rotate: () => Promise<SettingsApiInfo | null>
+}
+
 /** 更新桥（装配层给；web 演示版没有更新，不传就不画检查按钮） */
 export interface SettingsUpdatesBridge {
   /** 静默拉状态（`force` 绕过 5 小时缓存）；不弹框 */
@@ -77,6 +90,8 @@ export interface SettingsFaceDeps {
   identity: { version: string; platform: string; arch?: string }
   /** 更新桥（可选：没有就不画「检查更新」） */
   updates?: SettingsUpdatesBridge
+  /** 本机接口桥（可选：没有就不画端点与令牌行） */
+  api?: SettingsApiBridge
   /** 写「运行期间自动检查更新」（设备态；装配层落盘并启停主进程定时器） */
   patchUpdatesAuto: (auto: boolean) => void
   /** 关于页显示了一个没看过的版本：清掉顶栏红点（设备态） */
@@ -103,6 +118,7 @@ const TABS: readonly { tab: SettingsSection; label: MsgId }[] = [
   { tab: 'sync', label: 'ui.settings.tab.sync' },
   { tab: 'ai', label: 'ui.settings.tab.ai' },
   { tab: 'keys', label: 'ui.settings.tab.keys' },
+  { tab: 'api', label: 'ui.settings.tab.api' },
   { tab: 'about', label: 'ui.settings.tab.about' },
 ]
 
@@ -142,6 +158,8 @@ export class SettingsFace {
   /** AI 配置面板：同上，只在「AI」页活着 */
   private aiPanel: SettingsAiPanel | null = null
   /** 关于页的异步状态：换页/重建时用 token 丢弃过期回复 */
+  /** 本机接口页在途读的序号（离开页面后旧回执不许往已换掉的身体里画） */
+  private apiSeq = 0
   private aboutToken = 0
   private aboutBusy = false
   /** 更新桥调用失败过：不能让「没查成」读成「还没查」 */
@@ -282,10 +300,90 @@ export class SettingsFace {
       case 'ai':
         this.bodyEl.replaceChildren(this.sectionAi())
         return
+      case 'api':
+        this.bodyEl.replaceChildren(this.sectionApi())
+        return
       case 'about':
         this.bodyEl.replaceChildren(this.sectionAbout())
         return
     }
+  }
+
+  /* ---------------------------------------------------------- 机器接口 */
+
+  /**
+   * 本机 HTTP 接口的端点与令牌：面只读、轮换走桥（令牌住主进程，面拿到的只是显示副本）。
+   * 一行一件事：端点（只读）、令牌（只读＋轮换钮）、运行态（状态行）。
+   */
+  private sectionApi(): HTMLElement {
+    const sec = document.createElement('section')
+    sec.className = 'settings-sec'
+    sec.dataset.settings = 'api'
+    const title = document.createElement('h2')
+    title.className = 'settings-sec-title'
+    title.textContent = t('ui.settings.tab.api')
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.settings.api.hint')
+    sec.append(title, hint)
+
+    const api = this.deps.api
+    if (!api) {
+      const web = document.createElement('p')
+      web.className = 'settings-hint'
+      web.textContent = t('ui.settings.api.web')
+      sec.append(web)
+      return sec
+    }
+
+    const field = (labelKey: 'ui.settings.api.endpoint' | 'ui.settings.api.token', dataset: string): HTMLInputElement => {
+      const lab = document.createElement('label')
+      lab.className = 'settings-label'
+      lab.textContent = t(labelKey)
+      const inp = document.createElement('input')
+      inp.className = 'ui-field'
+      inp.type = 'text'
+      inp.readOnly = true
+      inp.spellcheck = false
+      inp.dataset[dataset] = ''
+      sec.append(lab, inp)
+      return inp
+    }
+    const endpointEl = field('ui.settings.api.endpoint', 'apiEndpoint')
+    const tokenEl = field('ui.settings.api.token', 'apiToken')
+
+    const status = document.createElement('p')
+    status.className = 'settings-hint'
+    status.dataset.apiStatus = ''
+    status.textContent = t('ui.settings.api.loading')
+    const rotate = document.createElement('button')
+    rotate.type = 'button'
+    rotate.className = 'ui-btn'
+    rotate.dataset.apiRotate = ''
+    rotate.textContent = t('ui.settings.api.rotate')
+    sec.append(status, rotate)
+
+    const seq = ++this.apiSeq
+    const fill = (info: SettingsApiInfo | null): void => {
+      if (seq !== this.apiSeq) return
+      endpointEl.value = info ? `http://127.0.0.1:${info.port}/v1/invoke` : ''
+      tokenEl.value = info?.token ?? ''
+      status.textContent = info?.running ? t('ui.settings.api.running') : t('ui.settings.api.unavailable')
+    }
+    void api
+      .info()
+      .then(fill)
+      .catch(() => fill(null))
+    rotate.addEventListener('click', () => {
+      void api
+        .rotate()
+        .then((info) => {
+          fill(info)
+          this.deps.toast?.(t('ui.settings.api.rotated'), 'ok')
+        })
+        .catch(() => {})
+    })
+    return sec
   }
 
   /* ---------------------------------------------------------- 外观 */

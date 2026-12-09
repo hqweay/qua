@@ -1,0 +1,139 @@
+/**
+ * 本机 HTTP 基座的传输层验收：Host 白名单、Bearer、命名空间白名单、状态映射、
+ * 体积上限与无渲染层 503。业务正确性在 dispatcher/api-commands 的单测里，这里只钉传输。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { request } from 'node:http'
+import { createApiServer } from '../electron/api-server.ts'
+
+interface Resp {
+  status: number
+  body: { ok?: boolean; error?: { code?: string } }
+}
+
+function call(
+  port: number,
+  opts: { method?: string; path?: string; headers?: Record<string, string>; body?: string },
+): Promise<Resp> {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        host: '127.0.0.1',
+        port,
+        method: opts.method ?? 'POST',
+        path: opts.path ?? '/v1/invoke',
+        headers: opts.headers ?? {},
+      },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (c: Buffer) => chunks.push(c))
+        res.on('end', () => {
+          try {
+            resolve({ status: res.statusCode ?? 0, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Resp['body'] })
+          } catch {
+            resolve({ status: res.statusCode ?? 0, body: {} })
+          }
+        })
+      },
+    )
+    req.on('error', reject)
+    if (opts.body !== undefined) req.write(opts.body)
+    req.end()
+  })
+}
+
+const AUTH = { authorization: 'Bearer test-token' }
+const env = (extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ command: 'core.api/insert-markdown', args: { markdown: 'x' }, ...extra })
+
+async function withServer(fn: (port: number, calls: unknown[]) => Promise<void>): Promise<void> {
+  const calls: unknown[] = []
+  const server = createApiServer({
+    token: () => 'test-token',
+    audit: () => {},
+    forward: async (envelope) => {
+      calls.push(envelope)
+      const e = envelope as { args?: { __null?: boolean; __err?: string } }
+      if (e.args?.__null) return null
+      if (e.args?.__err) return { ok: false, error: { code: e.args.__err, message: 'm' } }
+      return { ok: true, result: { rootIds: ['r1'] } }
+    },
+  })
+  const port = await server.listen(0)
+  try {
+    await fn(port, calls)
+  } finally {
+    await server.close()
+  }
+}
+
+test('鉴权与 Host：无 token 与错 token 401、外来 Host 403（都先进不了转发）', async () => {
+  await withServer(async (port, calls) => {
+    assert.equal((await call(port, { body: env() })).status, 401)
+    assert.equal((await call(port, { headers: { authorization: 'Bearer wrong' }, body: env() })).status, 401)
+    const evil = await call(port, { headers: { ...AUTH, host: 'evil.example' }, body: env() })
+    assert.equal(evil.status, 403)
+    assert.equal(evil.body.error?.code, 'forbidden-host')
+    assert.equal(calls.length, 0)
+  })
+})
+
+test('路径与方法：非 /v1/invoke 404、非 POST 405', async () => {
+  await withServer(async (port) => {
+    assert.equal((await call(port, { headers: AUTH, path: '/v1/other', body: env() })).status, 404)
+    assert.equal((await call(port, { headers: AUTH, method: 'GET' })).status, 405)
+  })
+})
+
+test('命名空间：非 core.api 命令 403 且不转发', async () => {
+  await withServer(async (port, calls) => {
+    const r = await call(port, {
+      headers: AUTH,
+      body: JSON.stringify({ command: 'core.editor/paste-markdown', args: {} }),
+    })
+    assert.equal(r.status, 403)
+    assert.equal(r.body.error?.code, 'forbidden')
+    assert.equal(calls.length, 0)
+  })
+})
+
+test('正常往返 200；无渲染层 503；错误码映射 not-found 404 / 冲突 409', async () => {
+  await withServer(async (port) => {
+    const ok = await call(port, { headers: AUTH, body: env() })
+    assert.equal(ok.status, 200)
+    assert.equal(ok.body.ok, true)
+
+    const none = await call(port, {
+      headers: AUTH,
+      body: JSON.stringify({ command: 'core.api/insert-markdown', args: { __null: true } }),
+    })
+    assert.equal(none.status, 503)
+    assert.equal(none.body.error?.code, 'renderer-unavailable')
+
+    const nf = await call(port, {
+      headers: AUTH,
+      body: JSON.stringify({ command: 'core.api/insert-markdown', args: { __err: 'not-found' } }),
+    })
+    assert.equal(nf.status, 404)
+
+    const conflict = await call(port, {
+      headers: AUTH,
+      body: JSON.stringify({ command: 'core.api/insert-markdown', args: { __err: 'idempotency_conflict' } }),
+    })
+    assert.equal(conflict.status, 409)
+  })
+})
+
+test('体积与坏 JSON：超限 413、解析失败 400', async () => {
+  await withServer(async (port) => {
+    const big = JSON.stringify({ command: 'core.api/insert-markdown', args: { markdown: 'x'.repeat(2 * 1024 * 1024 + 16) } })
+    const tooLarge = await call(port, { headers: AUTH, body: big })
+    assert.equal(tooLarge.status, 413)
+    assert.equal(tooLarge.body.error?.code, 'payload-too-large')
+
+    const bad = await call(port, { headers: AUTH, body: '{not json' })
+    assert.equal(bad.status, 400)
+    assert.equal(bad.body.error?.code, 'bad-json')
+  })
+})

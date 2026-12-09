@@ -28,6 +28,9 @@ import {
 } from 'electron'
 import { createHttpTransports } from './net/transport.ts'
 import { textMenuTemplate } from './context-menu.ts'
+import { API_PORT, createApiServer, type ApiReplyLike, type ApiServer } from './api-server.ts'
+import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
+import { randomUUID } from 'node:crypto'
 import {
   closeSync,
   existsSync,
@@ -209,6 +212,43 @@ function scheduleWriteState(win: BrowserWindow): void {
  */
 let kernelPort: Electron.MessagePortMain | null = null
 
+/**
+ * **本机 HTTP 基座的渲染层转发**：HTTP 信封经这条内核端口送进渲染层 dispatcher，
+ * 回执按请求 id 对回。端口不在（没开窗 attach 过）⇒ `null`，基座回 503；
+ * 渲染层迟迟不回 ⇒ 30 秒超时回结构化错误，不让调用方挂死。
+ */
+const pendingApi = new Map<string, { resolve: (reply: unknown) => void; timer: NodeJS.Timeout }>()
+
+function forwardApiInvoke(envelope: unknown): Promise<ApiReplyLike | null> {
+  const port = kernelPort
+  if (!port) return Promise.resolve(null)
+  const id = randomUUID()
+  return new Promise<ApiReplyLike | null>((resolve) => {
+    const timer = setTimeout(() => {
+      pendingApi.delete(id)
+      resolve({ ok: false, error: { code: 'invoke-timeout', message: 'renderer did not reply within 30s' } })
+    }, 30_000)
+    timer.unref?.()
+    pendingApi.set(id, { resolve: (reply) => resolve(reply as ApiReplyLike), timer })
+    port.postMessage({ type: 'qua/api/invoke', id, envelope })
+  })
+}
+
+function resolvePendingApi(id: string, reply: unknown): void {
+  const hit = pendingApi.get(id)
+  if (!hit) return
+  pendingApi.delete(id)
+  clearTimeout(hit.timer)
+  hit.resolve(
+    reply ?? { ok: false, error: { code: 'invoke-failed', message: 'empty reply from renderer' } },
+  )
+}
+
+/** 本机接口服务（whenReady 里启）：token 与运行态住主进程，设置面经 IPC 看/轮换。 */
+let apiTokenStore: ApiTokenStore | null = null
+let apiServer: ApiServer | null = null
+let apiRunning = false
+
 function attachKernel(renderer: WebContents): void {
   const { port1, port2 } = new MessageChannelMain()
 
@@ -222,7 +262,12 @@ function attachKernel(renderer: WebContents): void {
   //   kernelPort = null                                          // 主进程此后**只转发、不解释**
   // 现在还没有内核 ⇒ port1 留在主进程里，只做一个**明标 stub 的回声**，好让这条通道当场可验证。
   port1.on('message', (e) => {
-    const data = e.data as { id?: unknown; type?: unknown }
+    const data = e.data as { id?: unknown; type?: unknown; reply?: unknown }
+    // 本机接口的回执走同一条端口、按 id 对回（不回声：回声会把结果再推回渲染层添乱）
+    if (data?.type === 'qua/api/result' && typeof data.id === 'string') {
+      resolvePendingApi(data.id, data.reply)
+      return
+    }
     port1.postMessage({
       id: data?.id ?? null,
       type: `${String(data?.type ?? '?')}/stub-echo`,
@@ -830,6 +875,23 @@ ipcMain.handle('qua:updates/set-auto', (_e, enabled: unknown) => {
   return { status: 'ok' }
 })
 
+/* ------------------------------------------------------------ 本机接口（设置面） */
+
+/**
+ * 设置面两条：看（端点＋token＋运行态）与轮换。
+ * token 住主进程设备态文件；这里是唯一出口——渲染层拿到才显示，不落渲染层存储。
+ */
+ipcMain.handle('qua:api/info', () => ({
+  port: API_PORT,
+  running: apiRunning,
+  token: apiTokenStore?.token() ?? null,
+}))
+ipcMain.handle('qua:api/rotate', () => ({
+  port: API_PORT,
+  running: apiRunning,
+  token: apiTokenStore?.rotate() ?? null,
+}))
+
 /* ------------------------------------------------------------ AI（模型调用） */
 
 /**
@@ -1230,6 +1292,18 @@ if (!app.requestSingleInstanceLock()) {
     protocol.handle(APP_SCHEME, serveApp)
     bootLibraries()
     bootReady = true
+    // 本机接口基座：绑不上（端口被占用）只记一笔、设置面如实说未运行，不挡开窗
+    apiTokenStore = createApiTokenStore(join(app.getPath('userData'), 'qua-api.json'))
+    apiServer = createApiServer({ token: () => apiTokenStore!.token(), forward: forwardApiInvoke })
+    void apiServer
+      .listen(API_PORT)
+      .then(() => {
+        apiRunning = true
+      })
+      .catch((e) => {
+        apiRunning = false
+        console.warn('[main] 本机接口启动失败（设置面会显示未运行）', e)
+      })
     const initial = initialBlockLink()
     if (initial) handleBlockLink(initial)
 
@@ -1252,6 +1326,7 @@ if (!app.requestSingleInstanceLock()) {
     if (quitting) return
     e.preventDefault()
     quitting = true
+    void apiServer?.close().catch(() => {})
     // 正常退出：写一条 `exit` 并删 `session-active`（否则下次启动会把它误报成非正常退出）
     diag.orderlyExit()
     void manager.quitAll().then(() => app.quit())

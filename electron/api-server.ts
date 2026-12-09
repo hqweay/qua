@@ -1,0 +1,199 @@
+/**
+ * **本机 HTTP 基座**（主进程，只是传输）：绑 `127.0.0.1`、Host 白名单、Bearer token。
+ *
+ * 只放行 `POST /v1/invoke` 且命令在 `core.api/*` 命名空间内——命名空间即白名单，
+ * 声明侧的 `expose.http` 由渲染层 dispatcher 再核一遍。业务一字不做：信封原样转发给
+ * 注入的 `forward`（渲染层经内核端口回执），回执按错误码折成 HTTP 状态。
+ * 审计只记时刻/client/命令/成败/错误码/参数指纹，不记内容。
+ */
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { createServer, type Server } from 'node:http'
+
+/** 本机接口端口（固定：设置面与调用方都按这个找；被占用时启动失败、面里如实说） */
+export const API_PORT = 31415
+
+/** 请求体上限：机器接口的载荷是 markdown 文本，2 MiB 足够且能挡住误传的整库 dump */
+const BODY_LIMIT = 2 * 1024 * 1024
+
+export type ApiReplyLike =
+  | { ok: true; result: unknown }
+  | { ok: false; error: { code: string; message: string } }
+
+export interface ApiServerDeps {
+  /** 转发渲染层：返回回执；无渲染层可达 ⇒ `null`（503） */
+  forward: (envelope: unknown) => Promise<ApiReplyLike | null>
+  /** 当前 token（主进程设备态持有；设置面可看/轮换） */
+  token: () => string
+  /** 审计落点（缺省打一行结构化日志到主进程 stdout） */
+  audit?: (entry: {
+    at: number
+    clientId: string | null
+    command: string | null
+    ok: boolean
+    error: string | null
+    fp: string | null
+  }) => void
+}
+
+/** 错误码 → HTTP 状态：契约错误在客户端这一侧（4xx），宿主问题在服务端（5xx）。 */
+const STATUS_BY_CODE: Record<string, number> = {
+  forbidden: 403,
+  'forbidden-host': 403,
+  unauthorized: 401,
+  'bad-envelope': 400,
+  'bad-json': 400,
+  'bad-args': 400,
+  'invalid-value': 400,
+  ambiguous: 400,
+  'not-found': 404,
+  'not-loaded': 409,
+  'alias-unchecked': 409,
+  idempotency_conflict: 409,
+  'prepare-failed': 500,
+  'invoke-failed': 500,
+  'invoke-timeout': 504,
+  'renderer-unavailable': 503,
+  'payload-too-large': 413,
+  'method-not-allowed': 405,
+}
+
+const statusOf = (code: string): number => STATUS_BY_CODE[code] ?? 500
+
+const digest = (s: string): Buffer => createHash('sha256').update(s).digest()
+
+/** token 比较走摘要常量时间比较（长度泄漏与逐字 timing 都不给） */
+function tokenOk(got: string | undefined, want: string): boolean {
+  if (!got) return false
+  return timingSafeEqual(digest(got), digest(want))
+}
+
+function fingerprintOf(envelope: unknown): string | null {
+  try {
+    return createHash('sha256').update(JSON.stringify(envelope)).digest('hex').slice(0, 16)
+  } catch {
+    return null
+  }
+}
+
+function sendJson(res: import('node:http').ServerResponse, status: number, body: unknown): void {
+  const text = JSON.stringify(body)
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+  res.end(text)
+}
+
+const errorReply = (code: string, message: string): ApiReplyLike => ({ ok: false, error: { code, message } })
+
+class BodyTooLarge extends Error {}
+
+async function readBody(req: import('node:http').IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length
+    if (size > BODY_LIMIT) throw new BodyTooLarge('request body too large')
+    chunks.push(chunk as Buffer)
+  }
+  return Buffer.concat(chunks)
+}
+
+export interface ApiServer {
+  /** 监听成功回实际端口；失败（端口占用等）reject，调用方如实降级 */
+  listen: (port: number) => Promise<number>
+  close: () => Promise<void>
+}
+
+export function createApiServer(deps: ApiServerDeps): ApiServer {
+  const audit =
+    deps.audit ??
+    ((entry) => {
+      console.log(`[qua-api] ${JSON.stringify(entry)}`)
+    })
+  let server: Server | null = null
+
+  const handle = async (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse): Promise<void> => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    if (url.pathname !== '/v1/invoke') {
+      sendJson(res, 404, errorReply('not-found', 'only POST /v1/invoke exists'))
+      return
+    }
+    if (req.method !== 'POST') {
+      sendJson(res, 405, errorReply('method-not-allowed', 'POST /v1/invoke only'))
+      return
+    }
+    // Host 白名单先于鉴权：DNS rebinding 的页面 host 不是本机名，token 还不能看时先挡手
+    const host = (req.headers.host ?? '').split(':')[0]
+    if (host !== '127.0.0.1' && host !== 'localhost') {
+      sendJson(res, 403, errorReply('forbidden-host', 'host not allowed'))
+      return
+    }
+    const auth = req.headers.authorization
+    const bearer = auth?.startsWith('Bearer ') ? auth.slice('Bearer '.length) : undefined
+    if (!tokenOk(bearer, deps.token())) {
+      audit({ at: Date.now(), clientId: null, command: null, ok: false, error: 'unauthorized', fp: null })
+      sendJson(res, 401, errorReply('unauthorized', 'missing or invalid bearer token'))
+      return
+    }
+
+    let envelope: unknown
+    try {
+      const buf = await readBody(req)
+      envelope = JSON.parse(buf.toString('utf8')) as unknown
+    } catch (e) {
+      const tooLarge = e instanceof BodyTooLarge
+      const code = tooLarge ? 'payload-too-large' : 'bad-json'
+      audit({ at: Date.now(), clientId: null, command: null, ok: false, error: code, fp: null })
+      sendJson(res, tooLarge ? 413 : 400, errorReply(code, tooLarge ? 'request body too large' : 'body is not valid JSON'))
+      return
+    }
+
+    const env = envelope as { command?: unknown; clientId?: unknown; args?: unknown } | null
+    const command = typeof env?.command === 'string' ? env.command : null
+    const clientId = typeof env?.clientId === 'string' ? env.clientId : null
+    const fp = fingerprintOf(envelope)
+    const done = (reply: ApiReplyLike, status: number): void => {
+      audit({ at: Date.now(), clientId, command, ok: reply.ok, error: reply.ok ? null : reply.error.code, fp })
+      sendJson(res, status, reply)
+    }
+
+    if (command === null || !command.startsWith('core.api/')) {
+      done(errorReply('forbidden', `command not in core.api namespace: ${command ?? '(none)'}`), 403)
+      return
+    }
+
+    let reply: ApiReplyLike | null
+    try {
+      reply = await deps.forward(envelope)
+    } catch (e) {
+      done(errorReply('invoke-failed', e instanceof Error ? e.message : String(e)), 500)
+      return
+    }
+    if (reply === null) {
+      done(errorReply('renderer-unavailable', 'Qua is not running (no renderer attached)'), 503)
+      return
+    }
+    done(reply, reply.ok ? 200 : statusOf(reply.error.code))
+  }
+
+  return {
+    listen: (port) =>
+      new Promise((resolve, reject) => {
+        server = createServer((req, res) => {
+          void handle(req, res).catch((e) => {
+            console.warn('[qua-api] request failed', e)
+            if (!res.headersSent) sendJson(res, 500, errorReply('invoke-failed', 'internal error'))
+          })
+        })
+        server.once('error', reject)
+        server.listen(port, '127.0.0.1', () => {
+          const addr = server!.address()
+          resolve(typeof addr === 'object' && addr !== null ? addr.port : port)
+        })
+      }),
+    close: () =>
+      new Promise((resolve) => {
+        if (!server) return resolve()
+        server.close(() => resolve())
+        server = null
+      }),
+  }
+}

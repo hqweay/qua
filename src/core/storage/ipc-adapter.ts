@@ -46,6 +46,9 @@ export interface LibraryBridge {
   diagReport?(): Promise<unknown>
   /** 渲染层错误只送封闭枚举；主进程再校验一次才落盘 */
   diagError?(where: string, family: string): void
+  /** 本机接口（设置面）：端点/运行态/令牌（令牌住主进程设备态，渲染层只过桥显示） */
+  apiInfo?(): Promise<unknown>
+  apiRotateToken?(): Promise<unknown>
   libraryInfo(): Promise<unknown>
   /** 本机库注册表（只读）；库卡列条目、标当前库 */
   libraryList?(): Promise<unknown>

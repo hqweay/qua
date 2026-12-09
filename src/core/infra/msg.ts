@@ -2424,6 +2424,16 @@ export const MSG = {
 
   /* ---------------------------------------------------------------- AI（模型配置与调用） */
   'ui.settings.tab.ai': 'AI',
+  'ui.settings.tab.api': '机器接口',
+  'ui.settings.api.hint': '只在本机运行的 HTTP 接口：绑定 127.0.0.1，凭下方令牌调用两条命令。',
+  'ui.settings.api.endpoint': '端点',
+  'ui.settings.api.token': '访问令牌',
+  'ui.settings.api.rotate': '轮换令牌',
+  'ui.settings.api.rotated': '令牌已轮换，旧令牌立即失效。',
+  'ui.settings.api.running': '运行中',
+  'ui.settings.api.unavailable': '未运行（端口被占用或启动失败）',
+  'ui.settings.api.web': '本机接口只在桌面版运行。',
+  'ui.settings.api.loading': '正在读取…',
   'ui.ai.section': '模型配置',
   'ui.ai.sectionHint': '一条配置 = 一个服务商账号（接口地址 ＋ 密钥 ＋ 它下面的模型）。密钥只存这台机器的系统钥匙串里：不进库、不同步、也不进导出。',
   'ui.ai.empty': '还没有配置。加一条，填接口地址与密钥，就能用了。',

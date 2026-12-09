@@ -645,6 +645,16 @@ export const EN4 = {
 
   /* ---------------------------------------------------------------- AI */
   'ui.settings.tab.ai': 'AI',
+  'ui.settings.tab.api': 'Machine API',
+  'ui.settings.api.hint': 'A local-only HTTP API bound to 127.0.0.1; call two commands with the token below.',
+  'ui.settings.api.endpoint': 'Endpoint',
+  'ui.settings.api.token': 'Access token',
+  'ui.settings.api.rotate': 'Rotate token',
+  'ui.settings.api.rotated': 'Token rotated. The old token stops working now.',
+  'ui.settings.api.running': 'Running',
+  'ui.settings.api.unavailable': 'Not running (port in use or startup failed)',
+  'ui.settings.api.web': 'The local API only runs in the desktop app.',
+  'ui.settings.api.loading': 'Loading…',
   'ui.ai.section': 'Model configs',
   'ui.ai.sectionHint': 'One config = one provider account (endpoint + key + the models under it). The key lives only in this machine\'s system keychain: it is never stored in the library, synced, or exported.',
   'ui.ai.empty': 'No configs yet. Add one with an endpoint and a key, and you are ready.',
