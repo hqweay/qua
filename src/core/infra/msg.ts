@@ -1634,10 +1634,6 @@ export const MSG = {
   'menu.group.debugDiag': '诊断',
 
   /* ------------------------------------------------------------ 命令 expose 描述 */
-  'menu.expose.insertPageRef': '在光标处插入一条指向页或标签的行内引用',
-  'menu.expose.insertLink': '在光标处插入一枚外链（只收 http / https）',
-  'menu.expose.createChoiceAndSet': '新建一条选项并把当前块的值切过去（同名复用，软删恢复）',
-  'menu.expose.purgeChoice': '清掉没有任何块引用的已删除选项（可撤销）',
 
   /* --------------------------------------------------------------- 错误（err.*） */
   'err.when.unclosedString': 'when: 未闭合的字符串 @{i}',

@@ -406,6 +406,48 @@ function commandDecls() {
 }
 
 /* ═══════════════════════════════════════════════════════╗
+   ║ 9 · expose.http 只有 core.api/* 能带（机器面白名单）║
+   ╚═══════════════════════════════════════════════════════ */
+
+{
+  // 本条自「等内核」激活（HTTP 基座落地）：白名单收在命名空间里，静态可判——
+  // 任何非 core.api 命令挂 expose.http 都等于在 invoke 之外多开一扇门。
+  // 双向核对：core.api/* 命令必须带 expose.http（带了白名单才完整，漏了是清单漂移）。
+  const { sf, decls } = commandDecls()
+  const hits = []
+  let exposed = 0
+  for (const d of decls) {
+    const nameNode = d.props.get('name')
+    const name = nameNode && ts.isStringLiteral(nameNode) ? nameNode.text : '?'
+    const expose = d.props.get('expose')
+    const hasHttp =
+      expose &&
+      ts.isObjectLiteralExpression(expose) &&
+      expose.properties.some(
+        (p) => ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && p.name.text === 'http',
+      )
+    if (hasHttp) exposed++
+    if (hasHttp && !name.startsWith('core.api/')) {
+      hits.push(`src/core/commands/decls.ts:${d.line} 命令 ${name} 带 expose.http——只有 core.api/* 能挂（机器面白名单）`)
+    }
+    if (!hasHttp && name.startsWith('core.api/')) {
+      hits.push(`src/core/commands/decls.ts:${d.line} 命令 ${name} 是 core.api/* 但没有 expose.http——机器面清单漂移`)
+    }
+  }
+  add({
+    id: 9,
+    title: 'expose.http 只有 `core.api/*` 能带（且 `core.api/*` 必须带）',
+    method: 'AST 扫 COMMANDS/DEV_COMMANDS 的 expose 对象有无 http 键，与命令名命名空间双向对账（挂错命令红、清单漏带也红）',
+    scope: `src/core/commands/decls.ts（${decls.length} 条命令，其中 ${exposed} 条带 expose.http）`,
+    whitelist:
+      '无——旧四条已撤下（依赖光标的 insert-page-ref/insert-link、破坏性 purge-choice、只供内部的 create-choice-and-set）；机器面只认 core.api/*，新命令要进机器面就起 core.api 名',
+    hits: hits.length,
+    detail: hits,
+    note: '反证两向：给任一非 core.api 命令临时挂 expose.http 必红并报行号；把一条 core.api 命令的 expose.http 摘掉同样红。2026-12-09 自 KERNEL_TODO 激活，计数见 scope',
+  })
+}
+
+/* ═══════════════════════════════════════════════════════╗
    ║ 19 · 组件不得直接引用基础色 --c-*              ║
    ╚═══════════════════════════════════════════════════════ */
 
@@ -2436,7 +2478,6 @@ const KERNEL_TODO = [
   ['8', '写事务必产 op-log 批', '**等内核，不在本轮**：op-log 是内核事务的一部分；renderer 的 localStorage 写入没有这个语义。'],
   ['10', '派生索引可全量重建且与增量结果逐字节一致', '**等内核，不在本轮**：派生索引（FTS 等）还没建；这条本质是集成测试，不是静态检查。'],
   ['6', 'ID 同型（32-hex UUIDv7）', '**等内核，不在本轮**：这是运行时/单测口径（uuidv7Hex 的形状），静态只能证明函数在，证明不了每个落库 id 同型。'],
-  ['9', '未 `expose` 的命令不出现在 HTTP／MCP／CLI 面', '**等内核，不在本轮**：HTTP/MCP/CLI 三个面都还没起，没有可断言的对象。'],
 ]
 
 /* ═══════════════════════════════════════════════════════╗
