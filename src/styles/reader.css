@@ -191,21 +191,29 @@
 /* 划选浮条本身由 `Layers` 的共享 `.selbar` 画，这一面没有自己的浮层样式 */
 
 /*
-  EPUB 不画纸框：书的样式是内容的一部分，这一层只给宽度与节间缝。
-  iframe 与父页同源、无脚本，高度按文档实测回填（只写 style.height，不改 DOM）。
+  EPUB 不画纸框：书的样式是内容的一部分。每节一个占位槽，只有视口附近的槽装 iframe；
+  槽高按实测缓存，卸载后仍保留高度，滚动条不抖。
 */
 .reader-epub {
   width: min(100%, 900px);
   margin: 0 auto;
   padding: var(--ui-gap-6) var(--ui-doc-pad) var(--ui-gap-7);
 }
+.reader-epub-slot {
+  --slot-h: 240;
+  position: relative;
+  height: calc(var(--slot-h) * 1px);
+}
+.reader-epub-slot + .reader-epub-slot {
+  margin-top: var(--ui-gap-5);
+}
 .reader-epub-frame {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
+  height: 100%;
   border: 0;
   background: var(--ui-paper);
-}
-.reader-epub-frame + .reader-epub-frame {
-  margin-top: var(--ui-gap-5);
 }
 

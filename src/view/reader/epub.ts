@@ -218,7 +218,14 @@ class EpubReader implements ReaderEngine {
   private readonly initial: ReadingProgress | undefined
   private host: HTMLElement | null = null
   private container: HTMLDivElement | null = null
-  private frames: HTMLIFrameElement[] = []
+  /** 每节一个占位槽；只有视口附近的槽才装 iframe，高度按实测缓存，卸载后不塌 */
+  private slots: HTMLDivElement[] = []
+  private frames: (HTMLIFrameElement | null)[] = []
+  private heights: number[] = []
+  private mounting = new Set<number>()
+  private sectionObs: IntersectionObserver | null = null
+  private entries: Map<string, ZipEntry> | null = null
+  private cites: readonly CiteHit[] = []
   private book: FoliateBook | null = null
   private blobs = new Set<string>()
   private selectionFns = new Set<() => void>()
@@ -267,11 +274,29 @@ class EpubReader implements ReaderEngine {
     container.className = 'reader-epub'
     host.appendChild(container)
     this.container = container
-    for (const [i, section] of book.sections.entries()) {
-      await this.renderSection(section, i, container, entries)
-      if (this.destroyed) return
+    this.entries = entries
+    for (let i = 0; i < book.sections.length; i++) {
+      const slot = document.createElement('div')
+      slot.className = 'reader-epub-slot'
+      slot.dataset.section = String(i)
+      // 占位高度由 CSS 的 --slot-h 默认值给，TS 只写数值，避开组件里的长度字面量
+      container.appendChild(slot)
+      this.slots.push(slot)
+      this.frames.push(null)
+      this.heights.push(240)
     }
-
+    this.sectionObs = new IntersectionObserver(
+      (changes) => {
+        for (const e of changes) {
+          const i = Number((e.target as HTMLElement).dataset.section)
+          if (!Number.isInteger(i) || i < 0) continue
+          if (e.isIntersecting) void this.mountSection(i)
+          else this.unmountSection(i)
+        }
+      },
+      { root: host, rootMargin: '100% 0%' },
+    )
+    for (const slot of this.slots) this.sectionObs.observe(slot)
     this.themeObs = new MutationObserver(() => this.refreshReaderStyle())
     this.themeObs.observe(document.body, { attributes: true, attributeFilter: ['data-theme'] })
     this.resizeObs = new ResizeObserver(this.refitAll)
@@ -279,66 +304,92 @@ class EpubReader implements ReaderEngine {
     window.addEventListener('resize', this.refitAll)
     this.progress = new ProgressReporter({
       host,
-      count: () => this.frames.length,
-      markAt: (i) => this.frames[i],
+      count: () => this.slots.length,
+      markAt: (i) => this.slots[i],
       pages: () => this.pageCount,
       emit: (p) => { for (const fn of this.progressFns) fn(p) },
     })
+    await this.mountSection(0)
+    if (this.destroyed) return
     if (this.initial) this.restore(this.initial)
   }
 
   private refreshReaderStyle(): void {
     this.colors = readerColors()
-    for (const frame of this.frames) {
-      const style = frame.contentDocument?.head?.querySelector('style[data-qua-reader-style="1"]')
+    for (let i = 0; i < this.frames.length; i++) {
+      const style = this.frames[i]?.contentDocument?.head?.querySelector('style[data-qua-reader-style="1"]')
       if (style) style.textContent = readerStyle(this.colors)
     }
   }
 
-  private async renderSection(
-    section: FoliateBook['sections'][number],
-    index: number,
-    container: HTMLDivElement,
-    entries: Map<string, ZipEntry>,
-  ): Promise<void> {
-    const doc = await section.createDocument()
-    rewriteResources(doc, section.id, entries, this.blobs)
-    injectCsp(doc)
-    injectReaderStyle(doc, this.colors)
-    const html = new XMLSerializer().serializeToString(doc)
+  private async mountSection(index: number): Promise<void> {
+    if (this.frames[index] || this.mounting.has(index) || this.destroyed) return
+    const section = this.book?.sections[index]
+    const entries = this.entries
+    const slot = this.slots[index]
+    if (!section || !entries || !slot) return
+    this.mounting.add(index)
+    try {
+      const doc = await section.createDocument()
+      rewriteResources(doc, section.id, entries, this.blobs)
+      injectCsp(doc)
+      injectReaderStyle(doc, this.colors)
+      const html = new XMLSerializer().serializeToString(doc)
 
-    const frame = document.createElement('iframe')
-    frame.className = 'reader-epub-frame'
-    frame.setAttribute('sandbox', 'allow-same-origin')
-    frame.setAttribute('scrolling', 'no')
-    frame.title = `EPUB ${index + 1}`
-    container.appendChild(frame)
-    const idoc = frame.contentDocument
-    if (!idoc) throw new Error('EPUB iframe document unavailable')
-    idoc.open()
-    idoc.write(html)
-    idoc.close()
-    idoc.addEventListener('selectionchange', this.onFrameSelectionChange)
-    idoc.addEventListener('keydown', this.forwardKey)
-    this.frames.push(frame)
-    for (let i = 0; i < 100 && !idoc.body; i++) {
-      // tsconfig 的 lib 停在 ES2022；withResolvers 还进不来，这里用等价的 rAF 闸门
-      await new Promise<void>((done) => requestAnimationFrame(() => done()))
+      const frame = document.createElement('iframe')
+      frame.className = 'reader-epub-frame'
+      frame.setAttribute('sandbox', 'allow-same-origin')
+      frame.setAttribute('scrolling', 'no')
+      frame.title = `EPUB ${index + 1}`
+      slot.replaceChildren(frame)
+      const idoc = frame.contentDocument
+      if (!idoc) throw new Error('EPUB iframe document unavailable')
+      idoc.open()
+      idoc.write(html)
+      idoc.close()
+      idoc.addEventListener('selectionchange', this.onFrameSelectionChange)
+      idoc.addEventListener('keydown', this.forwardKey)
+      this.frames[index] = frame
+      for (let i = 0; i < 100 && !idoc.body; i++) {
+        // tsconfig 的 lib 停在 ES2022；withResolvers 还进不来，这里用等价的 rAF 闸门
+        await new Promise<void>((done) => requestAnimationFrame(() => done()))
+      }
+      if (this.destroyed) return
+      this.fitFrame(index)
+      frame.addEventListener('load', () => this.fitFrame(index))
+      this.applyCitesTo(index)
+    } finally {
+      this.mounting.delete(index)
     }
-    this.fitFrame(frame)
-    frame.addEventListener('load', () => this.fitFrame(frame))
   }
 
-  private fitFrame(frame: HTMLIFrameElement): void {
+  private unmountSection(index: number): void {
+    const frame = this.frames[index]
+    if (!frame) return
+    const sel = frame.contentWindow?.getSelection()
+    if (sel && !sel.isCollapsed) return // 划选中的节不能被收走
+    frame.contentDocument?.removeEventListener('selectionchange', this.onFrameSelectionChange)
+    frame.contentDocument?.removeEventListener('keydown', this.forwardKey)
+    frame.remove()
+    this.frames[index] = null
+    if (this.heights[index] > 0) this.slots[index].style.setProperty('--slot-h', String(this.heights[index]))
+  }
+
+  private fitFrame(index: number): void {
+    const frame = this.frames[index]
+    const slot = this.slots[index]
+    if (!frame || !slot) return
     const doc = frame.contentDocument
     if (!doc) return
     const height = Math.max(120, doc.documentElement.scrollHeight || doc.body?.scrollHeight || 0)
-    frame.style.height = `${height}px`
+    this.heights[index] = height
+    slot.style.setProperty('--slot-h', String(height))
   }
 
   private refitAll = (): void => {
-    for (const frame of this.frames) this.fitFrame(frame)
+    for (let i = 0; i < this.frames.length; i++) if (this.frames[i]) this.fitFrame(i)
   }
+
 
   /** iframe 里的真按键不冒泡到父窗：重发一份给应用键位表（Esc／⌘Z 都走那条） */
   private forwardKey = (e: KeyboardEvent): void => {
@@ -363,39 +414,46 @@ class EpubReader implements ReaderEngine {
 
   restore(progress: ReadingProgress): void {
     const host = this.host
-    const frame = this.frames[Math.max(0, Math.min(this.frames.length - 1, progress.page - 1))]
-    if (!host || !frame) return
-    this.progress?.suspend()
-    const hr = host.getBoundingClientRect()
-    const fr = frame.getBoundingClientRect()
-    host.scrollTop += fr.top - hr.top + clamp01(progress.frac) * fr.height
+    const index = Math.max(0, Math.min(this.slots.length - 1, progress.page - 1))
+    if (!host || !this.slots[index]) return
+    void this.mountSection(index).then(() => {
+      if (this.destroyed) return
+      this.progress?.suspend()
+      const hr = host.getBoundingClientRect()
+      const sr = this.slots[index].getBoundingClientRect()
+      host.scrollTop += sr.top - hr.top + clamp01(progress.frac) * sr.height
+    })
   }
 
   goTo(locator: CiteLocator, flash = false): void {
     if (locator.kind !== 'epub') return
     const resolved = this.book?.resolveCFI(locator.cfi)
     const host = this.host
-    const frame = resolved && resolved.index >= 0 ? this.frames[resolved.index] : undefined
-    if (!host || !frame || !resolved) return
-    this.progress?.suspend()
-    const hr = host.getBoundingClientRect()
-    const fr = frame.getBoundingClientRect()
-    let y = fr.top - hr.top
-    const idoc = frame.contentDocument
-    if (idoc) {
-      try {
-        const rect = resolved.anchor(idoc).getBoundingClientRect()
-        if (rect.height > 0) y += rect.top
-      } catch {
-        // 锚失效就落到节首，不装作定位成功
+    const index = resolved && resolved.index >= 0 ? resolved.index : -1
+    if (!host || !resolved || index < 0 || !this.slots[index]) return
+    void this.mountSection(index).then(() => {
+      if (this.destroyed) return
+      this.progress?.suspend()
+      const hr = host.getBoundingClientRect()
+      const sr = this.slots[index].getBoundingClientRect()
+      let y = sr.top - hr.top
+      const idoc = this.frames[index]?.contentDocument
+      if (idoc) {
+        try {
+          const rect = resolved.anchor(idoc).getBoundingClientRect()
+          if (rect.height > 0) y += rect.top
+        } catch {
+          // 锚失效就落到节首，不装作定位成功
+        }
       }
-    }
-    host.scrollTop += y - host.clientHeight * 0.3
-    if (flash) this.flash(locator.cfi)
+      host.scrollTop += y - host.clientHeight * 0.3
+      if (flash) this.flashOn(index, locator.cfi)
+    })
   }
 
   selection(): { locator: CiteLocator; text: string; rect: DOMRect } | null {
     for (const [index, frame] of this.frames.entries()) {
+      if (!frame) continue
       const win = frame.contentWindow
       const idoc = frame.contentDocument
       const sel = win?.getSelection()
@@ -423,47 +481,52 @@ class EpubReader implements ReaderEngine {
   }
 
   clearSelection(): void {
-    for (const frame of this.frames) frame.contentWindow?.getSelection()?.removeAllRanges()
+    for (const frame of this.frames) frame?.contentWindow?.getSelection()?.removeAllRanges()
   }
 
   paint(cites: readonly CiteHit[]): void {
+    this.cites = cites
     this.clearHighlights()
-    const byFrame = new Map<number, Range[]>()
-    for (const hit of cites) {
+    for (let i = 0; i < this.frames.length; i++) if (this.frames[i]) this.applyCitesTo(i)
+  }
+
+  /** 一节挂上来的那一刻补画它的摘录；未挂载的节不该因为重画而被强制挂上 */
+  private applyCitesTo(index: number): void {
+    const frame = this.frames[index]
+    const win = frame?.contentWindow
+    const idoc = frame?.contentDocument
+    const api = win ? highlightApi(win) : null
+    if (!win || !idoc || !api) return
+    api.registry.delete(CITE_HIGHLIGHT)
+    const ranges: Range[] = []
+    for (const hit of this.cites) {
       if (hit.locator.kind !== 'epub') continue
-      for (const found of this.rangesFor(hit.locator.cfi)) {
-        const list = byFrame.get(found.index) ?? []
-        list.push(found.range)
-        byFrame.set(found.index, list)
+      const resolved = this.book?.resolveCFI(hit.locator.cfi)
+      if (!resolved || resolved.index !== index) continue
+      try {
+        ranges.push(resolved.anchor(idoc))
+      } catch {
+        // 锚失效不伪造位置
       }
     }
-    for (const [index, ranges] of byFrame) {
-      const win = this.frames[index]?.contentWindow
-      const api = win ? highlightApi(win) : null
-      if (!win || !api) continue
+    if (ranges.length > 0) {
       api.registry.set(CITE_HIGHLIGHT, new api.ctor(...ranges))
       this.highlightWindows.add(win)
     }
   }
 
-  private rangesFor(cfi: string): { index: number; range: Range }[] {
-    const resolved = this.book?.resolveCFI(cfi)
-    const index = resolved && resolved.index >= 0 ? resolved.index : -1
-    const idoc = index >= 0 ? this.frames[index]?.contentDocument : undefined
-    if (!resolved || !idoc) return []
-    try {
-      return [{ index, range: resolved.anchor(idoc) }]
-    } catch {
-      return []
-    }
-  }
-
-  private flash(cfi: string): void {
-    const found = this.rangesFor(cfi)[0]
-    const win = found ? this.frames[found.index]?.contentWindow : undefined
+  private flashOn(index: number, cfi: string): void {
+    const frame = this.frames[index]
+    const win = frame?.contentWindow
+    const idoc = frame?.contentDocument
     const api = win ? highlightApi(win) : null
-    if (!win || !api || !found) return
-    api.registry.set(FLASH_HIGHLIGHT, new api.ctor(found.range))
+    const resolved = this.book?.resolveCFI(cfi)
+    if (!win || !idoc || !api || !resolved) return
+    try {
+      api.registry.set(FLASH_HIGHLIGHT, new api.ctor(resolved.anchor(idoc)))
+    } catch {
+      return
+    }
     this.highlightWindows.add(win)
     window.clearTimeout(this.flashTimer)
     this.flashTimer = window.setTimeout(() => {
@@ -507,6 +570,8 @@ class EpubReader implements ReaderEngine {
   destroy(): void {
     if (this.destroyed) return
     this.destroyed = true
+    this.sectionObs?.disconnect()
+    this.sectionObs = null
     this.resizeObs?.disconnect()
     this.resizeObs = null
     this.themeObs?.disconnect()
@@ -516,12 +581,18 @@ class EpubReader implements ReaderEngine {
     this.progress = null
     window.clearTimeout(this.flashTimer)
     this.clearHighlights()
-    for (const frame of this.frames) {
+    for (let i = 0; i < this.frames.length; i++) {
+      const frame = this.frames[i]
+      if (!frame) continue
       frame.contentDocument?.removeEventListener('selectionchange', this.onFrameSelectionChange)
       frame.contentDocument?.removeEventListener('keydown', this.forwardKey)
       frame.remove()
+      this.frames[i] = null
     }
     this.frames = []
+    this.slots = []
+    this.heights = []
+
 
     this.container?.remove()
     this.container = null
