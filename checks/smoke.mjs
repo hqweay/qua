@@ -21153,7 +21153,7 @@ await check('T188 条件树：就地展开、拆成一行一句话；应用一�
   const propRow = '.queryview-tree .qt-row[data-qt-row="prop"]'
   await page.selectOption(`${propRow} [data-qt="op"]`, 'eq')
   await page.waitForTimeout(150)
-  await page.locator(`${propRow} [data-qt="value"]`).click()
+  await page.locator(`${propRow} [data-qt="value"]`).first().click()
   await page.waitForTimeout(150)
   await page.locator('.layer-item', { hasText: '完成' }).first().click()
   await page.waitForTimeout(150)
@@ -21185,7 +21185,7 @@ await check('T188 条件树：就地展开、拆成一行一句话；应用一�
   // ④ 收起：只剩一条 chip，点它再展开（再应用一次「＝ 完成」，让收起态有内容可看）
   await page.selectOption(`${propRow} [data-qt="op"]`, 'eq')
   await page.waitForTimeout(150)
-  await page.locator(`${propRow} [data-qt="value"]`).click()
+  await page.locator(`${propRow} [data-qt="value"]`).first().click()
   await page.waitForTimeout(150)
   await page.locator('.layer-item', { hasText: '完成' }).first().click()
   await page.waitForTimeout(150)
