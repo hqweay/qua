@@ -59,7 +59,9 @@
     "protocols": [
       {
         "name": "Qua block link",
-        "schemes": ["qua"]
+        "schemes": [
+          "qua"
+        ]
       }
     ],
     "productName": "相",
@@ -126,6 +128,7 @@
     "fractional-indexing": "^4.0.0",
     "jieba-wasm": "2.4.0",
     "libsodium-wrappers-sumo": "^0.8.4",
+    "pdfjs-dist": "6.5.438",
     "pele": "1.13.0",
     "pinyin-pro": "3.29.5"
   }

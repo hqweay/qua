@@ -14,7 +14,7 @@
  *   2. **键位一个都不在这里处理**——全部交给绑定表，这里只碰「输入与拖拽」。
  */
 import { bindDropTarget, dropHint, dropZone, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, type DropPlace } from '../dnd.ts'
-import { clipboardImageFiles } from '../clipboard-files.ts'
+import { clipboardAssetFiles } from '../clipboard-files.ts'
 import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland } from './block-dom.ts'
 import { refsFromHtml } from './clipboard-flavor.ts'
 import type { ClipboardRefs } from './clipboard-flavor.ts'
@@ -897,16 +897,16 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   on(c, 'paste', (e: ClipboardEvent) => {
     e.preventDefault()
     /**
-     * **先看剪贴板里有没有图**：截图粘贴是贴图的主路径，而图片只住在
-     * `clipboardData.items`（`getData` 只给文本）。有图就走图，否则照旧走文本。
+     * **先看剪贴板里有没有文件**：截图与文件粘贴走同一条路（图片／PDF／EPUB 都由
+     * 入库那唯一一处按字节判类型）。图片只住在 `clipboardData.items`（`getData` 只给文本）。
      *
      * 三条口径：
-     *   ① **v1 只取第一张**：多张的先后没有稳定语义，逐张入库还要处理部分失败；
+     *   ① 一次粘贴里的**每一份文件**都报上去（部分失败各给各的提示）；
      *   ② 落点**先捕获**（`br.caretPoint()`）：入库是异步的，插的时候光标可能已经动了；
-     *   ③ 认不出图就继续走文本 —— 剪贴板里常常同时有图与文本（复制网页内容），
+     *   ③ 没有文件就继续走文本 —— 剪贴板里常常同时有图与文本（复制网页内容），
      *      这时用户按的是「粘贴文字」的直觉。
      */
-    const files = clipboardImageFiles(e.clipboardData)
+    const files = clipboardAssetFiles(e.clipboardData)
     if (files.length > 0) {
       const point = br.caretPoint()
       /**

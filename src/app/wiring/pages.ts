@@ -106,6 +106,13 @@ export type PagesDeps = {
    */
   onSurface?: (ref: SurfaceRef | null) => void
   /**
+   * 块 tab 的**第二个面**：阅读面（`{blockId}`）或回到大纲（`null`）。
+   *
+   * 与 `onSurface` 分开：表面 tab 是**终点面**（没有 doc、没有历史），阅读面是
+   * **同一张块 tab 的另一面**——tab 身份、doc、历史都还在，只是编辑器让位给阅读器。
+   */
+  onReader?: (ref: { blockId: string } | null) => void
+  /**
    * **装载之后**的一拍（中心这一屏换好了）。
    *
    * 目前唯一的消费者是「这一屏的筛选」：它按当前对象分格，换屏之后按钮的状态与
@@ -170,6 +177,13 @@ export function setupPages(deps: PagesDeps) {
     id: string
     activeId: string
     feed: boolean
+    /**
+     * **这张 tab 的哪一个面在前**：大纲 ↔ 阅读。
+     *
+     * 面不是新 tab：身份／标题／关闭／历史全复用；`activeId` 一变就回大纲
+     * （否则回退一步会拿阅读面盖住别的块）。会话态、不写 prefs。
+     */
+    face: 'outline' | 'reader'
     doc: Doc
     shells: readonly ShellCol[]
     layout: SecLayout
@@ -263,6 +277,7 @@ export function setupPages(deps: PagesDeps) {
       id: `tab-${++tabSeq}`,
       activeId: deps.getWs().activeId || (mainEd.doc.roots[0]?.id ?? ''),
       feed: isFeedView(),
+      face: 'outline',
       doc: mainEd.doc,
       shells: mainEd.shellCols,
       layout: mainEd.layout,
@@ -324,6 +339,7 @@ export function setupPages(deps: PagesDeps) {
       id: `tab-${++tabSeq}`,
       activeId: id,
       feed,
+      face: 'outline',
       doc,
       shells: [],
       layout: feed ? deps.prefs().feedLayout : 'column',
@@ -361,6 +377,11 @@ export function setupPages(deps: PagesDeps) {
     deps.renderDocks()
     deps.scheduleSave()
     deps.scheduleBadge()
+    /**
+     * 回来时这张 tab 停在哪个面：阅读面在**编辑器装载完之后**才让位
+     * （编辑器构造/装载要量 DOM，隐藏着量会量成 0 宽）。
+     */
+    deps.onReader?.(tab.face === 'reader' ? { blockId: tab.activeId } : null)
     syncNav()
     emitTabs()
   }
@@ -506,6 +527,7 @@ export function setupPages(deps: PagesDeps) {
     nav.lock = false
     // 换库之后第一屏总是块视图：表面宿主要回到编辑器，别把旧面的身体留在中心
     deps.onSurface?.(null)
+    deps.onReader?.(null)
     emitTabs()
   }
 
@@ -576,6 +598,12 @@ export function setupPages(deps: PagesDeps) {
     const tab = cur?.kind === 'block' ? cur : undefined
     // 装载总是落进编辑器 ⇒ 表面（若在前）让位；表面不在前时这是一次幂等的空操作
     deps.onSurface?.(null)
+    /**
+     * 任何一次「换这一屏的内容」都回到大纲面：阅读面属于**这一本书**，不是 tab 的
+     * 持久属性。漏这一步，回退一步／点链接之后会拿阅读面盖住别的块。
+     */
+    if (tab) tab.face = 'outline'
+    deps.onReader?.(null)
     // 装载边界：空 journal 天在这里补首子块（经事务、一条 op）——
     // 所有「打开」命令共用的唯一归一落点，`rootsFor`／命令层只选择、不写库
     materializeEditableRoots(roots)
@@ -998,6 +1026,49 @@ export function setupPages(deps: PagesDeps) {
     return false
   }
 
+  /**
+   * **打开这本书的阅读面**：书 tab 没开就开、已开就切过去，然后把这张 tab 翻到第二个面。
+   *
+   * 与 `openInNewTab` 共用同一份去重（一个视图只开一张 tab）；面不参与去重——
+   * 同一块的两张 tab 是去重要消灭的东西，面正是为此存在。
+   */
+  function openReader(id: string): boolean {
+    initTabs()
+    if (kb.needsDoc(id)) {
+      // 裸块（按 id 预取的页/标签/引用目标）的 children 还没读：先补子树再开
+      deps.loadDocThen([id], whenDocLoaded(kb, id, () => void openReader(id)))
+      return true
+    }
+    const existing = tabs.find((tab) => tab.kind === 'block' && tab.activeId === id && !tab.feed)
+    if (existing && existing.id !== activeTabId) activateTab(existing.id)
+    else if (!existing && !openInNewTab(id, false)) return false
+    const tab = currentTab()
+    if (!tab || tab.kind !== 'block' || tab.activeId !== id) return false
+    // 进面之前先把编辑器位置收进 tab.state：回大纲时原位恢复
+    if (tab.face !== 'reader') {
+      captureActive()
+      tab.face = 'reader'
+    }
+    deps.onReader?.({ blockId: id })
+    return true
+  }
+
+  /** 回大纲面（Esc／抬头返回键共用）。当前不在阅读面 ⇒ `false`（不假装成功） */
+  function closeReader(): boolean {
+    const tab = currentTab()
+    if (!tab || tab.kind !== 'block' || tab.face !== 'reader') return false
+    tab.face = 'outline'
+    deps.onReader?.(null)
+    deps.getMainEd().restoreViewState(tab.state, { focus: false, fallbackCaret: false })
+    return true
+  }
+
+  /** 当前块 tab 是不是停在阅读面（Esc 的 `when` 与诊断用） */
+  function readerFaceBlock(): string | null {
+    const tab = currentTab()
+    return tab && tab.kind === 'block' && tab.face === 'reader' ? tab.activeId : null
+  }
+
   return {
     pageDeps,
     activeBlock,
@@ -1017,6 +1088,10 @@ export function setupPages(deps: PagesDeps) {
     openSurfaceTab,
     newTab,
     closeTab,
+    /** 块 tab 的第二个面：打开书／回大纲／问「现在是不是阅读面」 */
+    openReader,
+    closeReader,
+    readerFaceBlock,
     nextTab: () => cycleTab(1),
     prevTab: () => cycleTab(-1),
     canGoBack: () => nav.back.length > 0,

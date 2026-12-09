@@ -51,7 +51,7 @@ import {
 import { t } from '../../core/infra/msg.ts'
 import { takenWhere } from '../../app/commands-impl.ts'
 import { resolveKey } from '../../core/infra/bindings.ts'
-import { codeWrapsOf } from '../../core/storage/prefs.ts'
+import { codeWrapsOf, readingFractionOf } from '../../core/storage/prefs.ts'
 import { openChoicePicker } from '../../app/choice-picker.ts'
 import { openCalloutTypeCreator, openCalloutTypesManager } from '../../ui/overlay/callout-types.ts'
 import { renderPropsLine } from '../../ui/block-ui/props-line.ts'
@@ -901,6 +901,9 @@ function viewEvents(
           const action = assetClickActionOf(assetOf(block))
           if (action.t === 'lightbox') getPopovers().openLightbox(action, anchor)
         },
+        /** 书卡：点它进这本书的阅读面（书不是另一台编辑器，不进实例缓存） */
+        onOpenBook: (id) => getApp().openReader(id),
+        bookProgress: (id) => readingFractionOf(prefs().readingProgress[id]),
       }),
     /**
      * **正文里的查询体**：与段尾宿主同一台 `ViewHost`，只是贴在查询块那一行下面。

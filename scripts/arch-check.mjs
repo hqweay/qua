@@ -2265,6 +2265,54 @@ function commandDecls() {
 
 {
   /**
+   * **阅读引擎的包只许住 `view/reader/`**。
+   *
+   * pdf.js 携带 worker／cmaps／wasm 与整套 API，它拿 DOM、拿字节，不是模型。
+   * 放在别处（比如 ui 直接 `import { getDocument }`）会把引擎的体积与生命周期
+   * 扩散到每个消费面，最终出现「两个地方各开一份文档、各有一份 worker」。
+   * 判据同 Pele 的层级断言：一个包只能从一个目录进。
+   */
+  const OWNER_DIR = 'src/view/reader/'
+  const hits = []
+  for (const f of codeFiles) {
+    const r = rel(f)
+    if (r.startsWith(OWNER_DIR)) continue
+    const { sf } = tsFile(f)
+    const visit = (n) => {
+      if (
+        ts.isImportDeclaration(n) &&
+        ts.isStringLiteral(n.moduleSpecifier) &&
+        n.moduleSpecifier.text.startsWith('pdfjs-dist')
+      ) {
+        hits.push(`${r}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}  import ${n.moduleSpecifier.text}`)
+      }
+      if (
+        ts.isCallExpression(n) &&
+        n.expression.kind === ts.SyntaxKind.ImportKeyword &&
+        n.arguments[0] &&
+        ts.isStringLiteral(n.arguments[0]) &&
+        n.arguments[0].text.startsWith('pdfjs-dist')
+      ) {
+        hits.push(`${r}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}  import(${n.arguments[0].text})`)
+      }
+      ts.forEachChild(n, visit)
+    }
+    ts.forEachChild(sf, visit)
+  }
+  add({
+    id: 45,
+    title: '阅读引擎的包（`pdfjs-dist`）只许从 `src/view/reader/` import',
+    method: 'AST 扫 `src/**/*.ts ＋ electron/**/*.ts` 的静态 import 与 `import()`：模块名以 `pdfjs-dist` 开头且文件不在 `src/view/reader/` ⇒ 命中',
+    scope: `src/**/*.ts ＋ electron/**/*.ts（${codeFiles.length} 个文件）`,
+    whitelist: `只有 ${OWNER_DIR}（适配器自己）；别的层要用引擎，走 \`view/reader/index.ts\` 的分派`,
+    hits: hits.length,
+    detail: hits,
+    note: '失败形态是静默的：第二个 import 点不会报错，只会多出一份 worker 与一套文档生命周期',
+  })
+}
+
+{
+  /**
    * **断言自己的形状**：每条 `add({...})` 都要能失败，且失败时说得清扫了什么。
    *
    * 来由：一条断言的判据写错（模块搬了目录、glob 不匹配）时 `hits` 恒 0、**永远绿**——

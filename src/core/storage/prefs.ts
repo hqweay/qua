@@ -27,6 +27,38 @@ import type { PropsLineDensity } from '../props/props.ts'
 export type ThemeMode = 'system' | 'light' | 'dark'
 
 /**
+ * 阅读面的一次位置：第几页 ＋ 页内比例。
+ *
+ * PDF 的 locator（`_cite`）是**引用**的锚，零维护；这一格是**我自己读到哪**，
+ * 只服务「离开再回来」——两者不共用形状，也不互相写入。
+ * EPUB 接入时另加 `cfi` 分支（kind 判别），不让两种格式的位置压成半对半错的一格。
+ */
+export interface ReadingProgress {
+  page: number
+  /** 页内纵向比例（0..1）；用于比「页」更细腻的续读点 */
+  frac: number
+  /**
+   * 这本书一共几页（读到那一刻的读数）。
+   *
+   * 进度条要的是百分比，而 `page` 自己算不出百分比。它不从引擎现取：
+   * 书卡不许启引擎（那正是卡只画元数据的原因）。没读过 ⇒ 没有这一格 ⇒ 不画进度条，
+   * 不假装「0%」（「没读过」与「读到开头」是两件事）。
+   */
+  pages?: number
+}
+
+/**
+ * 「读到哪」→ 0..1 的进度（书卡进度条与未来任何阅读进度读数共用这一份）。
+ *
+ * 没有 `pages` ⇒ `null`：「没读过」不画成 0%。百分比的分母是上一次读到的总页数，
+ * 不是此刻问引擎——书卡不许启引擎。
+ */
+export function readingFractionOf(p: ReadingProgress | undefined): number | null {
+  if (!p || !p.pages || p.pages < 1) return null
+  return Math.min(1, Math.max(0, (p.page - 1 + p.frac) / p.pages))
+}
+
+/**
  * 一条**保存的搜索**：用户主动保存的原始查询串。
  *
  * `query` 原样保存（只削外层空白）：未来的作用域语法由搜索服务在运行时解析，
@@ -114,6 +146,14 @@ export interface Prefs {
    * 打开关于页或点击红点后清到当前 `next`。它不是内容，不进库、不参与同步。
    */
   updatesSeenVersion: string
+  /**
+   * **阅读进度**（设备态）：书块 id → 读到哪。
+   *
+   * 为什么跟设备不跟库：「此刻在哪」不该跨设备——换台机器从头开始，
+   * 但换一个库不该带着另一本书的位置。键是块 id，所以库没了这一格自然不再命中。
+   * 只在用户自己滚动时更新；程序化 `goTo`（回跳查摘录）不写，否则「查一下」会冲掉读到一半的位置。
+   */
+  readingProgress: Record<string, ReadingProgress>
   /**
    * 用户覆盖的键位（设备态：键位回答「这一台机器怎么用」，不进库、不参与同步）。
    *
@@ -321,6 +361,7 @@ export const DEFAULT_PREFS: Prefs = {
   badgeOpen: false,
   updatesAuto: true,
   updatesSeenVersion: '',
+  readingProgress: {},
   keys: {},
   libraryKeys: {},
   recentCommands: [],
@@ -633,6 +674,23 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     palettePins,
     filterPresets,
     savedSearches,
+    // 阅读进度：键是块 id，值是「第几页＋页内比例」；坏格丢掉（那一本回到第一页，不猜位置）
+    readingProgress: (() => {
+      const out: Record<string, ReadingProgress> = {}
+      const raw = p.readingProgress
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        for (const [k, v] of Object.entries(raw)) {
+          if (k === '' || !v || typeof v !== 'object') continue
+          const o = v as { page?: unknown; frac?: unknown; pages?: unknown }
+          if (typeof o.page !== 'number' || !Number.isInteger(o.page) || o.page < 1) continue
+          if (typeof o.frac !== 'number' || !Number.isFinite(o.frac)) continue
+          const pages =
+            typeof o.pages === 'number' && Number.isInteger(o.pages) && o.pages >= o.page ? o.pages : undefined
+          out[k] = { page: o.page, frac: Math.min(1, Math.max(0, o.frac)), ...(pages !== undefined ? { pages } : {}) }
+        }
+      }
+      return out
+    })(),
     // 模型配置：整格重建（坏项丢掉），密钥不在这一格里
     ai: normalizeAiPrefs(p.ai),
     aiRecipes: normalizeAiRecipes(p.aiRecipes),

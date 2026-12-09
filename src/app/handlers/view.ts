@@ -37,6 +37,12 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
   'core.tab/close': (_a, app) => app.closeTab(),
   'core.tab/next': (_a, app) => app.nextTab(),
   'core.tab/prev': (_a, app) => app.prevTab(),
+  // 阅读面：目标缺省＝光标所在块（块菜单/命令面板可能不带 id）
+  'core.reader/open': (a, app) => {
+    const id = typeof a.blockId === 'string' && a.blockId !== '' ? a.blockId : (app.ed.caretBlock() ?? '')
+    return id !== '' && app.openReader(id)
+  },
+  'core.reader/close': (_a, app) => app.closeReader(),
   // 表面 tab（派生/工具面）：id 归两张目录守卫，不认识的在这里挡下
   'core.surface/open': (a, app) => {
     const id = typeof a.id === 'string' ? a.id : ''

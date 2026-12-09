@@ -10,7 +10,7 @@
  * `createImageBitmap` ⇒ 尺寸读不出（`undefined`），守卫自然跳过——
  * 断言只关心 hash 与嗅探，不依赖尺寸。
  */
-import { MAX_IMAGE_PIXELS, sha256Hex, sniffImageMime } from '../infra/assets.ts'
+import { MAX_IMAGE_PIXELS, sha256Hex, sniffAssetMime, sniffImageMime } from '../infra/assets.ts'
 
 /** 一份已通过入库前检查的字节（两个 `put` 实现共用的中间形状）。 */
 export interface PreparedAsset {
@@ -54,11 +54,11 @@ export async function prepareAssetBlob(blob: Blob): Promise<PreparedAsset> {
   const bytes = new Uint8Array(buffer)
   const hash = await sha256Hex(bytes)
 
-  const sniffed = sniffImageMime(bytes)
+  const sniffed = sniffAssetMime(bytes)
   const mime = sniffed ?? (blob.type || 'application/octet-stream')
   let w: number | undefined
   let h: number | undefined
-  if (sniffed) {
+  if (sniffImageMime(bytes)) {
     const size = await imageSize(blob)
     // 像素炸弹：字节不大但解码会吃内存；宁可拒绝，不给渲染器埋雷。
     if (size && size.w * size.h > MAX_IMAGE_PIXELS) {

@@ -887,6 +887,15 @@ export interface App {
     opts?: { section?: SettingsSection; expandNotes?: boolean },
   ): boolean
   /**
+   * **打开一本书的阅读面**（块 tab 的第二个面）。
+   *
+   * 不是书／格式还没有阅读面 ⇒ `false` 并给一句提示（不静默）。书 tab 没开就开、
+   * 已开就切过去；面属于这本书，`activeId` 一变就自动回大纲。
+   */
+  openReader(blockId: string): boolean
+  /** 回大纲面；当前不在阅读面 ⇒ `false`（Esc 与抬头返回键共用） */
+  closeReader(): boolean
+  /**
    * 主动检查更新：走壳提供的那一次检查（发现新版本由主进程弹框），web 宿主返回 false。
    * 命令层只报「查一次」，不自己拿桥、不碰 DOM。
    */

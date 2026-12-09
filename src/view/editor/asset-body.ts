@@ -27,7 +27,8 @@ import {
   plainText,
   type Block,
 } from '../../core/index.ts'
-import { assetViewOf, markAssetMissing } from '../asset-views.ts'
+import { bookKindOf, type BookKind } from '../../core/infra/assets.ts'
+import { assetMetaOf, assetViewOf, formatBytesOf, markAssetMissing } from '../asset-views.ts'
 import { createIcon } from '../icons.ts'
 
 export interface AssetBodyHooks {
@@ -44,6 +45,12 @@ export interface AssetBodyHooks {
    * 不接 ⇒ 点了什么都不做（静态投影没有可放大的面）。
    */
   onOpen?: (anchor: HTMLElement) => void
+  /**
+   * 点书卡进阅读面。不接 ⇒ 书卡不可点（静态投影没有可换的面）。
+   */
+  onOpenBook?: (blockId: string) => void
+  /** 这本书的阅读进度（0..1）；没有读过／不是书 ⇒ `null`（不画进度条） */
+  bookProgress?: (blockId: string) => number | null
 }
 
 export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks = {}): void {
@@ -56,6 +63,15 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
     return
   }
   const view = assetViewOf(hash)
+  /**
+   * **书卡**：书是字节，不是字——身体只画格式徽章与进度，点它才进阅读面。
+   * 卡本身不启引擎（封面要渲首页／解压 manifest，那是阅读面的事）。
+   */
+  const bookKind = view.state === 'ready' ? bookKindOf(view.mime) : null
+  if (bookKind !== null) {
+    into.appendChild(bookCard(b, bookKind, hooks))
+    return
+  }
   if (view.state !== 'ready' || !view.url || !(view.mime ?? '').startsWith('image/')) {
     /**
      * 非图片（pdf／zip…）在这一格没有打开通道，不假装能开：画一枚带 mime 的占位。
@@ -176,6 +192,69 @@ function resizeGrip(
   grip.addEventListener('pointerup', (e) => e.stopPropagation())
   grip.addEventListener('click', (e) => e.stopPropagation())
   return grip
+}
+
+/**
+ * **书卡**：格式徽章 ＋ 字节量 ＋ 进度条。不画封面、不画书名。
+ *
+ * 书名已经是这一行的正文（正文＝这一行说的话），再画一遍就是同一句话两个位置。
+ * 卡也不画摘录数——那与大纲的「它下面有几块」二义，读数去引用栏。
+ */
+function bookCard(block: Block, kind: BookKind, hooks: AssetBodyHooks): HTMLElement {
+  const card = document.createElement('span')
+  card.className = 'asset-book'
+  card.dataset.bookKind = kind
+  card.contentEditable = 'false'
+  const label = t('ui.asset.bookOpen')
+  card.appendChild(createIcon(kind === 'pdf' ? 'book-open' : 'book-text', 'sm'))
+  const badge = document.createElement('span')
+  badge.className = 'asset-book-badge'
+  badge.textContent = kind === 'pdf' ? 'PDF' : 'EPUB'
+  card.appendChild(badge)
+  const meta = assetMetaOf(assetOf(block))
+  if (meta) {
+    const size = document.createElement('span')
+    size.className = 'asset-book-size'
+    size.textContent = formatBytesOf(meta.size)
+    card.appendChild(size)
+  }
+  const pct = hooks.bookProgress?.(block.id) ?? null
+  if (pct !== null) {
+    const bar = document.createElement('span')
+    bar.className = 'asset-book-progress'
+    bar.setAttribute('role', 'progressbar')
+    bar.setAttribute('aria-valuemin', '0')
+    bar.setAttribute('aria-valuemax', '100')
+    bar.setAttribute('aria-valuenow', String(Math.round(pct * 100)))
+    const fill = document.createElement('span')
+    fill.className = 'asset-book-progress-fill'
+    fill.style.width = `${Math.round(Math.min(1, Math.max(0, pct)) * 100)}%`
+    bar.appendChild(fill)
+    card.appendChild(bar)
+    const read = document.createElement('span')
+    read.className = 'asset-book-read'
+    read.textContent = `${Math.round(pct * 100)}%`
+    card.appendChild(read)
+  }
+  if (hooks.onOpenBook) {
+    card.classList.add('asset-book-open')
+    card.setAttribute('role', 'button')
+    card.tabIndex = 0
+    card.title = label
+    card.setAttribute('aria-label', label)
+    card.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      hooks.onOpenBook!(block.id)
+    })
+    card.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return
+      e.preventDefault()
+      e.stopPropagation()
+      hooks.onOpenBook!(block.id)
+    })
+  }
+  return card
 }
 
 function placeholder(icon: 'image-off' | 'file' | 'clock', text: string): HTMLElement {

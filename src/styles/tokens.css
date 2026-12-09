@@ -69,6 +69,11 @@
   /* 侧槽的托盘底也取这一档：槽是沉下去的纸，卡片靠 raised 浮起来。 */
   --ui-surface-sunken: var(--c-n-100);
   --ui-canvas: var(--c-n-200);
+  /*
+    内容纸面：PDF／EPUB 的页底恒为白（书的画布本来就是白底，字也是书自己的黑字）。
+    它不随主题翻转——深色主题下让纸变黑，等于把白纸黑字的书页画成黑纸黑字。
+  */
+  --ui-paper: #ffffff;
   /* 文字：三级 */
   --ui-text: var(--c-n-900);
   --ui-text-secondary: var(--c-n-700);

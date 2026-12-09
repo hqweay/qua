@@ -1,0 +1,180 @@
+/*
+  阅读面：书 tab 的第二个面（`#center-surface[data-face='reader']`）。
+
+  与搜索／设置同一条宿主契约：外框不滚、不留白，滚动归面自己的那一列。
+  这一面**只有一条滚动轴**（书的滚动），所以页面纸面按列宽自适应、页与页之间留缝。
+*/
+
+#center-surface[data-face='reader'] {
+  overflow: hidden;
+  padding: 0;
+}
+
+.reader-face {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ui-surface-sunken);
+}
+
+.reader-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-3);
+  padding: var(--ui-gap-3) var(--ui-doc-pad);
+  border-bottom: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface);
+}
+
+.reader-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  flex: none;
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+}
+.reader-back:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+}
+
+.reader-title {
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-secondary);
+}
+
+.reader-pageno {
+  flex: none;
+  white-space: nowrap;
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.reader-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.reader-pages {
+  width: min(100%, 900px);
+  margin: 0 auto;
+  padding: var(--ui-gap-6) var(--ui-doc-pad) var(--ui-gap-7);
+}
+
+/*
+  一页纸：高由 PDF 的宽高比决定（`aspect-ratio` 在 JS 里按页尺寸写）。
+  纸面恒为白——PDF 的画布是白底，跟着主题变暗会让深色主题下的书变成黑纸黑字。
+*/
+.reader-page {
+  position: relative;
+  width: 100%;
+  margin-bottom: var(--ui-gap-5);
+  background: var(--ui-paper);
+  box-shadow: var(--ui-shadow-low);
+  overflow: hidden;
+}
+
+.reader-page-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* 高亮层垫在文字层之下、画布之上（选中仍然发生在文字层） */
+.reader-cite-layer {
+  position: absolute;
+  inset: 0;
+  z-index: var(--ui-z-rail);
+  pointer-events: none;
+}
+.reader-cite {
+  position: absolute;
+  background: var(--ui-anno-bg);
+  border-radius: 2px;
+  transition: background 120ms ease;
+}
+.reader-cite-flash {
+  background: var(--ui-hit-bg);
+}
+
+/*
+  pdf.js 文本层：不可见的可选文字，按百分比定位；字号 = 基础字体高 × `--total-scale-factor`
+  （因子由引擎按「显示宽 ÷ PDF 页宽」写，窗口变宽只改因子，不重渲染画布）。
+*/
+.reader-text-layer {
+  position: absolute;
+  inset: 0;
+  z-index: var(--ui-z-sticky-cell);
+  overflow: clip;
+  /* pdf.js 在这些变量上写每个 span 的几何；这里给一组默认值，
+     静态检查才能知道 `var(--font-height)` 不是悬空引用（运行时 span 的内联值覆盖它）。 */
+  --font-height: 1px;
+  --rotate: 0deg;
+  --scale-x: 1;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: initial;
+  text-size-adjust: none;
+  transform-origin: 0 0;
+  opacity: 1;
+}
+.reader-text-layer span,
+.reader-text-layer br {
+  position: absolute;
+  white-space: pre;
+  color: transparent;
+  cursor: text;
+  transform-origin: 0 0;
+  user-select: text;
+}
+.reader-text-layer > :not(.markedContent),
+.reader-text-layer .markedContent span:not(.markedContent) {
+  font-size: calc(var(--total-scale-factor, 1) * var(--font-height, 1px));
+  transform: rotate(var(--rotate, 0deg)) scaleX(var(--scale-x, 1));
+}
+
+.reader-status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ui-gap-7);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+  text-align: center;
+  pointer-events: none;
+}
+.reader-status-failed {
+  color: var(--ui-text-secondary);
+}
+
+/* 划选浮条：与正文的划选气泡同一档层，位置贴选区下沿（由面算好 left/top） */
+.reader-excerpt {
+  position: absolute;
+  transform: translateX(-50%);
+  z-index: var(--ui-z-selbar);
+  padding: var(--ui-gap-2) var(--ui-gap-4);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-raised);
+  color: var(--ui-text);
+  box-shadow: var(--ui-shadow-float);
+  font-size: var(--ui-fs-xs);
+  white-space: nowrap;
+}
+.reader-excerpt:hover {
+  background: var(--ui-accent-soft);
+}

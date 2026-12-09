@@ -30,7 +30,7 @@ import { pickOne } from '../chrome/pick-one.ts'
 import { dirPickButton, setDirPickLabel } from '../chrome/dir-pick.ts'
 import type { BlockEditor, Run } from '../../view/editor/editor.ts'
 import { t } from '../../core/infra/msg.ts'
-import { clipboardImageFiles } from '../../view/clipboard-files.ts'
+import { clipboardAssetFiles } from '../../view/clipboard-files.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { EditableBlock } from './editable-block.ts'
@@ -969,7 +969,7 @@ export function makeCellEditor(
      */
     if (deps?.ingestAssetFiles) {
       box.addEventListener('paste', (e) => {
-        const files = clipboardImageFiles(e.clipboardData)
+        const files = clipboardAssetFiles(e.clipboardData)
         if (files.length === 0) return
         e.preventDefault()
         e.stopPropagation()

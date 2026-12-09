@@ -118,6 +118,7 @@ import { HANDLERS } from './app/handlers.ts'
 import { t, type MsgId } from './core/infra/msg.ts'
 import { buildCopyHtml } from './view/editor/clipboard-flavor.ts'
 import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, renderMarkdown } from './core/index.ts'
+import { CITE_PROP, citeOf, type CiteLocator } from './core/relations/cite.ts'
 import { joinWorkspace, seedDock, seedJournalMounts, seedSavedSearches, seedWorkspace } from './core/infra/seed.ts'
 import { blankWorkspace } from './core/fixtures/states.ts'
 import { taskRuleKeyId } from './core/fixtures/task-status-rule.ts'
@@ -135,7 +136,9 @@ import {
   useAssetStore,
 } from './view/asset-views.ts'
 import { drawAssetBody } from './view/editor/asset-body.ts'
-import { assetMetaFrom, type AssetMeta } from './core/infra/assets.ts'
+import type { ReaderFaceDeps } from './ui/reader/reader-face.ts'
+import { blockLabel } from './core/relations/ref.ts'
+import { assetMetaFrom, bookKindOf, type AssetMeta } from './core/infra/assets.ts'
 import { createIpcAdapter, type LibraryBridge } from './core/storage/ipc-adapter.ts'
 import { familyOf } from './core/infra/diag-events.ts'
 import type { FtsCommitSource } from './core/storage/fts-port.ts'
@@ -155,6 +158,7 @@ import {
   type Workspace,
 } from './core/infra/workspace.ts'
 import type { DeviceState } from './core/storage/device.ts'
+import { readingFractionOf } from './core/storage/prefs.ts'
 import { WORKSPACE_VERSION } from './core/infra/workspace.ts'
 import { createLibraryClient, type LibraryClient, type LibraryReadBridge } from './core/storage/library-client.ts'
 import { createMemoryLibraryClient } from './core/storage/memory-client.ts'
@@ -1162,6 +1166,7 @@ const { keyHints, uiCtx } = setupKeys({
   canGoBack: () => canGoBack(),
   canGoForward: () => canGoForward(),
   axisActive: () => axis.mode() !== 'normal',
+  readerFace: () => surface.showingReader() !== null,
 })
 
 /* ------------------------------------------------------------ 槽内容 */
@@ -2812,6 +2817,63 @@ window.addEventListener('focus', () => {
   void refreshSyncStatus()
 })
 
+/**
+ * 阅读面的依赖（表面宿主在构造 `ReaderFace` 时现取）。
+ *
+ * 这里只做「连接」：字节地址来自资产索引、摘录来自 `cites` 边、进度住设备偏好。
+ * 面自己不认识库，也不写库——摘录那一笔回到 `pageDeps.run`（一条撤销）。
+ */
+function readerFaceDeps(): ReaderFaceDeps {
+  return {
+    bookTitle: (id) => {
+      const b = kb.get(id)
+      return b ? blockLabel(b) : ''
+    },
+    bookAsset: (id) => {
+      const b = kb.get(id)
+      if (!b) return null
+      const view = assetViewOf(assetOf(b))
+      if (view.state !== 'ready' || !view.url) return null
+      const kind = bookKindOf(view.mime)
+      return kind ? { url: view.url, kind } : null
+    },
+    progressOf: (id) => prefs().readingProgress[id],
+    onProgress: (id, p) => {
+      prefs().readingProgress[id] = p
+      scheduleDeviceSave()
+      // 书卡进度是这一行的投影：回到大纲时立刻是对的
+      repaintBlock(id)
+    },
+    citesOf: (id) => {
+      const out: { blockId: string; locator: CiteLocator }[] = []
+      for (const src of kb.backrefBlocksOf(id)) {
+        const b = kb.get(src.blockId)
+        const cite = b ? citeOf(b) : null
+        // 反链是「谁指向我」的五类并集；这里只要摘录（`_cite` 指向这本书）
+        if (cite && cite.block === id) out.push({ blockId: src.blockId, locator: cite.locator })
+      }
+      return out
+    },
+    onExcerpt: (id, text, locator) => createExcerpt(id, text, locator),
+    onExit: () => closeReader(),
+  }
+}
+
+/**
+ * 摘录 ＝ 书的一个子块：`content` 是引文（唯一一份），`_cite` 记出处与位置。
+ *
+ * 一笔事务（`pageDeps.run` 记一条撤销）：跨行选区在面那一侧已折成一格空白。
+ * 落点是书块 children 末尾（创建序）；不按书内位置做魔法插入——那是排序/视图的事。
+ */
+function createExcerpt(bookId: string, text: string, locator: CiteLocator): boolean {
+  const book = kb.get(bookId)
+  if (!book) return false
+  const child = mkBlock(text, { props: { [CITE_PROP]: { block: bookId, locator } } })
+  pageDeps.run((tx) => tx.insert(child, bookId, book.children.length))
+  repaintBlock(bookId)
+  return true
+}
+
 const surface = setupSurface({
   kb,
   getRegistry: () => registry,
@@ -2819,6 +2881,7 @@ const surface = setupSurface({
   getChrome: () => chrome,
   searchDeps: searchFaceDeps,
   settingsDeps: settingsFaceDeps,
+  readerDeps: readerFaceDeps,
   confirm: (o) => layers.confirm(o),
 })
 
@@ -3137,7 +3200,7 @@ const dispatchEnv = installDispatch({
   editorEl,
 })
 
-const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, newTab, closeTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
+const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, newTab, closeTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
   kb,
   blocks,
   loadDocThen: ensureDocsLoaded,
@@ -3182,6 +3245,10 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   onSurface: (ref) => {
     surface.show(ref)
     // 表面让位/回来都会改变「这一屏」是什么：漏斗的可见性跟着换
+    outlineFilter?.render()
+  },
+  onReader: (ref) => {
+    surface.show(ref ? { kind: 'reader', block: ref.blockId } : null)
     outlineFilter?.render()
   },
   onLoaded: () => {
@@ -4195,6 +4262,28 @@ const app: App = {
   },
   newTab: () => newTab(),
   closeTab: (id) => closeTab(id),
+  /**
+   * 书卡／命令／出处 chip 共用的入口。mime 从资产索引现算（与书卡分派同一份判据）——
+   * 不是书的块点「阅读」给一句实话，不打开一张空面。
+   */
+  openReader: (id) => {
+    const b = kb.get(id)
+    const view = b ? assetViewOf(assetOf(b)) : null
+    const kind = view?.state === 'ready' ? bookKindOf(view.mime) : null
+    if (!kind) {
+      app.toast(t('ui.reader.noFile'), 'warn')
+      return false
+    }
+    if (kind === 'epub') {
+      app.toast(t('ui.reader.epubUnsupported'), 'warn')
+      return false
+    }
+    const opened = openReader(id)
+    // 同 `tabWide`：进阅读面把空间给足；**不自动还原**，退档是用户的 Esc。
+    if (opened) app.axisTo('wide')
+    return opened
+  },
+  closeReader: () => closeReader(),
   nextTab: () => nextTab(),
   prevTab: () => prevTab(),
 
@@ -4880,6 +4969,8 @@ const {
         const action = assetClickActionOf(assetOf(b))
         if (action.t === 'lightbox') popovers.openLightbox(action, anchor)
       },
+      onOpenBook: (id) => openReader(id),
+      bookProgress: (id) => readingFractionOf(prefs().readingProgress[id]),
     }),
   atomClick: (atom, el, mods) => popovers.handleAtomClick(atom, el, mods, 'table'),
   // 挂载区/查询结果接的是**同一份**事件表（差别只在「装载谁」）

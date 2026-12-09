@@ -7,7 +7,15 @@
  * 失败一律走 toast，不静默：用户刚按了粘贴/选了文件，「什么都没发生」是最糟的反馈。
  */
 import { checkExternalUrl, rejectText } from '../../core/relations/link.ts'
-import { IMAGE_MIME_ALLOWLIST, MAX_IMAGE_BYTES, sniffImageMime, type AssetMeta } from '../../core/infra/assets.ts'
+import {
+  BOOK_MIME_ALLOWLIST,
+  IMAGE_MIME_ALLOWLIST,
+  MAX_BOOK_BYTES,
+  MAX_IMAGE_BYTES,
+  isBookMime,
+  sniffAssetMime,
+  type AssetMeta,
+} from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App } from '../../core/infra/ports.ts'
 import { blockRefsAsset, flatten } from '../../core/index.ts'
@@ -52,19 +60,25 @@ export function setupAssets(deps: AssetsDeps) {
       deps.toast(t('ui.asset.storeUnavailable'), 'warn')
       return null
     }
-    if (blob.size > MAX_IMAGE_BYTES) {
-      deps.toast(t('ui.asset.tooLarge', { mb: String(Math.round(MAX_IMAGE_BYTES / (1024 * 1024))) }), 'warn')
-      return null
-    }
     try {
-      // 嗅探要在 put 之前判：不让不合格的字节先进库（v1 没有 GC）
-      const head = new Uint8Array(await blob.slice(0, 32).arrayBuffer())
-      if (!sniffImageMime(head)) {
+      /**
+       * 按**字节**认类型、再按类判上限：一处判据供所有入口（粘贴／选文件／将来的拖入）。
+       * 先判大小再嗅探会让「这本书 300 MB」只报「太大」而不说它是不是书——顺序反过来，
+       * 用户拿到的是「PDF 上限 200 MB」这一句有意义的话。
+       */
+      const head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer())
+      const sniffed = sniffAssetMime(head)
+      if (!sniffed) {
         deps.toast(t('ui.asset.unsupported'), 'warn')
         return null
       }
+      const limit = isBookMime(sniffed) ? MAX_BOOK_BYTES : MAX_IMAGE_BYTES
+      if (blob.size > limit) {
+        deps.toast(t('ui.asset.tooLarge', { mb: String(Math.round(limit / (1024 * 1024))) }), 'warn')
+        return null
+      }
       const meta = await assetStore.put(blob)
-      // 入库成功 ⇒ 立刻登记：正文 run 与属性值这一格的首帧都能画出图
+      // 入库成功 ⇒ 立刻登记：正文 run 与属性值这一格的首帧都能画出图／书卡
       primeAsset(meta)
       return meta
     } catch (e) {
@@ -141,7 +155,7 @@ export function setupAssets(deps: AssetsDeps) {
   function openImageFileInput(onFile: (file: File) => void): void {
     const input = document.createElement('input')
     input.type = 'file'
-    input.accept = IMAGE_MIME_ALLOWLIST.join(',')
+    input.accept = [...IMAGE_MIME_ALLOWLIST, ...BOOK_MIME_ALLOWLIST].join(',')
     input.addEventListener('change', () => {
       const file = input.files?.[0]
       input.remove()

@@ -26,6 +26,8 @@ export interface KeysDeps {
   canGoForward: () => boolean
   /** 档位轴现在在哪一档（宽屏 ⇒ Esc 绑定的 `axisActive` 为真）；晚于本节装配 ⇒ getter */
   axisActive: () => boolean
+  /** 块 tab 的阅读面在前吗（Esc 归「回大纲」）；晚于本节装配 ⇒ getter */
+  readerFace: () => boolean
 }
 
 export function setupKeys(deps: KeysDeps) {
@@ -77,6 +79,7 @@ export function setupKeys(deps: KeysDeps) {
       canGoForward: deps.canGoForward(),
       // 档位轴在宽屏/全屏上（Esc 退一档绑定的 when；常规档为假 ⇒ Esc 归关浮层那条）
       axisActive: deps.axisActive(),
+      readerFace: deps.readerFace(),
       isMac: deps.isMac(),
     }
     return ctx

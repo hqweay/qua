@@ -188,6 +188,14 @@ export const BINDINGS: Binding[] = [
   //    退档顺手清掉块选区，不需要单独一步。
   { command: 'core.view/axis-down', kind: 'keymap', key: 'escape', when: 'axisActive', layer: 'core' },
 
+  /**
+   * Esc 离开阅读面。声明在最后 ⇒ 反向遍历时它**先于**「关浮层」被看到；
+   * 浮层/菜单在场时派发层本来就不派发，所以这里不用再写一遍它们。
+   * Esc 的顺序：浮层 → 退档 → 面 ⇒ `!axisActive` 是必需的：进阅读面会一次性进 wide，
+   * 第一次 Esc 先把宽度还给用户，第二次才离开这本书。
+   */
+  { command: 'core.reader/close', kind: 'keymap', key: 'escape', when: 'readerFace && !axisActive', layer: 'core' },
+
   /* ================= 块菜单（悬停左侧拖动把手 / 圆点或右键） =================
      顶层只留「对这一块做什么」的骨架动作；同一件事的多种做法收进**子菜单**
      （锚点＝一条命令＋绑定行上的分组前缀，与动态的「视图…」同一机制）——顶层短了，

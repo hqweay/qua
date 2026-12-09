@@ -28,13 +28,22 @@ import {
 } from 'electron'
 import { createHttpTransports } from './net/transport.ts'
 import { textMenuTemplate } from './context-menu.ts'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, normalize, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 // 文案字典与 renderer **共用同一份**（`src/core/msg.ts` 是零依赖叶子）。菜单是用户可见文案，
 import { setLocale, t } from '../src/core/infra/msg'
 import { BLOCK_LINK_SCHEME, parseBlockLink } from '../src/core/identity/block-link.ts'
-import { ASSET_SCHEME, isAssetHash } from '../src/core/infra/assets.ts'
+import { APP_SCHEME, ASSET_SCHEME, isAssetHash } from '../src/core/infra/assets.ts'
 import { DB_SCHEMA_VERSION, libraryId } from '../src/core/identity/library.ts'
 import { isErrorFamily, isErrorWhere } from '../src/core/infra/diag-events.ts'
 import { loadRegistry } from './library/registry.ts'
@@ -53,9 +62,21 @@ const BOOT_T0 = Date.now()
  * `stream: true`：大图靠流式读取，不把整份字节先读进主进程内存。
  * `secure: true`：它和 `https:` 同级 —— 页面是 `file://`/`localhost` 的安全上下文，
  * 一条非 secure 的自定义协议会被混合内容规则拦掉。
+ * `corsEnabled: true`：**阅读器用 `fetch` 取书**（不是 `<img>`）。缺这一条，
+ * pdf.js 连请求都发不出去，报 `Unexpected server response (0)`，而协议处理器一次都不会被调用。
+ *
+ * `qua-app://` 同型：PDF 引擎的 cmaps／standard_fonts／wasm 也是 `fetch` 取的，
+ * 桌面版页面在 `file://` 下不能 fetch 本地文件。
  */
 protocol.registerSchemesAsPrivileged([
-  { scheme: ASSET_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  {
+    scheme: ASSET_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
+  },
+  {
+    scheme: APP_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
+  },
 ])
 
 /** dev：脚本 `scripts/dev.mjs` 把 vite 的地址塞进来；prod：加载 `dist/index.html` */
@@ -907,6 +928,51 @@ function failBox(f: OpenFailure): void {
 }
 
 /**
+ * 自定义协议响应的 CORS 头。
+ *
+ * **不是可选项**：`<img>` 不需要 CORS，但阅读器用 `fetch` 取书——自定义 scheme 的
+ * fetch 要「注册时 `corsEnabled`」与「响应带 ACAO」两条同时在场，缺一条连请求都发不出去。
+ * `content-range` 不在 safelist 里，必须显式 expose，否则 pdf.js 读不到总长。
+ */
+const ASSET_CORS: Record<string, string> = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+  'access-control-allow-headers': 'Range',
+  'access-control-expose-headers': 'content-range, content-length, accept-ranges',
+  'accept-ranges': 'bytes',
+}
+
+/**
+ * 从文件的一段里读字节（**只读请求的那一段**）。
+ *
+ * 不能用「整份读进来再 slice」：200 MB 的书按 64 KB 分块取，每次整读会把
+ * 内存与 IO 放大三个数量级。
+ */
+function readRange(path: string, start: number, end: number): Uint8Array | null {
+  let fd: number
+  try {
+    fd = openSync(path, 'r')
+  } catch {
+    return null
+  }
+  try {
+    const len = end - start + 1
+    const buf = new Uint8Array(len)
+    let off = 0
+    while (off < len) {
+      const n = readSync(fd, buf, off, len - off, start + off)
+      if (n <= 0) return null
+      off += n
+    }
+    return buf
+  } catch {
+    return null
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/**
  * `qua-asset://<hash>` → 那份字节。
  *
  * 这一小段是整个资产方案里**唯一**需要「字节从哪来」的地方：渲染层只写一个字符串，
@@ -914,22 +980,106 @@ function failBox(f: OpenFailure): void {
  *
  * - 地址就是内容，所以它可以 **immutable 缓存**：同一个 hash 永远同一份字节。
  * - 找不到 ⇒ 404。渲染层据此把那枚原子标成 `missing`（不是空白，也不是崩溃）。
+ * - **Range 206 是阅读器的前提**：pdf.js 用 `PDFDataRangeTransport` 自己发 Range
+ *   （URL 模式不对自定义协议开 Range）。按请求读写那一段，不整份载入。
  */
 async function serveAsset(request: Request): Promise<Response> {
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: ASSET_CORS })
   const hash = new URL(request.url).hostname
-  if (!isAssetHash(hash)) return new Response(null, { status: 400 })
+  if (!isAssetHash(hash)) return new Response(null, { status: 400, headers: ASSET_CORS })
   const hit = manager.assetFileOf(hash)
-  if (!hit) return new Response(null, { status: 404 })
+  if (!hit) return new Response(null, { status: 404, headers: ASSET_CORS })
+  const range = request.headers.get('range')
+  if (range) {
+    let size: number
+    try {
+      size = statSync(hit.path).size
+    } catch {
+      return new Response(null, { status: 404, headers: ASSET_CORS })
+    }
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
+    if (!m) return new Response(null, { status: 416, headers: { ...ASSET_CORS, 'content-range': `bytes */${size}` } })
+    const a = m[1] === '' ? null : Number(m[1])
+    const b = m[2] === '' ? null : Number(m[2])
+    // 后缀式（`bytes=-N`）取末 N 字节；`bytes=N-` 取到结尾
+    const start = a === null ? Math.max(0, size - (b ?? 0)) : a
+    const end = a === null || b === null ? size - 1 : Math.min(b, size - 1)
+    if (!Number.isFinite(start) || start > end || start >= size) {
+      return new Response(null, { status: 416, headers: { ...ASSET_CORS, 'content-range': `bytes */${size}` } })
+    }
+    const bytes = readRange(hit.path, start, end)
+    if (!bytes) return new Response(null, { status: 404, headers: ASSET_CORS })
+    return new Response(bytes, {
+      status: 206,
+      headers: {
+        ...ASSET_CORS,
+        'content-type': hit.mime,
+        'content-range': `bytes ${start}-${end}/${size}`,
+        'content-length': String(bytes.byteLength),
+        'cache-control': 'public, max-age=31536000, immutable',
+      },
+    })
+  }
   try {
     const file = await net.fetch(pathToFileURL(hit.path).toString())
-    if (!file.ok) return new Response(null, { status: 404 })
+    if (!file.ok) return new Response(null, { status: 404, headers: ASSET_CORS })
     return new Response(file.body, {
       status: 200,
-      headers: { 'content-type': hit.mime, 'cache-control': 'public, max-age=31536000, immutable' },
+      headers: {
+        ...ASSET_CORS,
+        'content-type': hit.mime,
+        'cache-control': 'public, max-age=31536000, immutable',
+      },
     })
   } catch {
     // 文件被删 / 没有权限：对渲染层就是「这份资产不在了」，不是壳坏了
-    return new Response(null, { status: 404 })
+    return new Response(null, { status: 404, headers: ASSET_CORS })
+  }
+}
+
+/** PDF 引擎辅助文件的类型（按后缀现算；表外一律 octet-stream，`fetch` 端不靠它判内容） */
+const APP_ASSET_TYPES: Record<string, string> = {
+  '.wasm': 'application/wasm',
+  '.bcmap': 'application/octet-stream',
+  '.pfb': 'application/octet-stream',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
+  '.json': 'application/json',
+}
+
+/**
+ * `qua-app://pdfjs/<相对路径>` → 随包发布的 PDF 引擎辅助文件。
+ *
+ * dev 从 `node_modules/pdfjs-dist` 读（Vite 构建不会替我们复制它们），
+ * 打包后读 `dist/pdfjs`（`vite.config.ts` 的 `closeBundle` 把三个目录复制进去）。
+ * 路径必须落在根内：这是壳里唯一按请求路径读文件的地方。
+ */
+async function serveApp(request: Request): Promise<Response> {
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: ASSET_CORS })
+  const url = new URL(request.url)
+  if (url.hostname !== 'pdfjs') return new Response(null, { status: 404, headers: ASSET_CORS })
+  const root = app.isPackaged
+    ? join(app.getAppPath(), 'dist', 'pdfjs')
+    : join(app.getAppPath(), 'node_modules', 'pdfjs-dist')
+  const rel = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.(\/|\\|$))+/, '')
+  const abs = join(root, rel)
+  if (abs !== root && !abs.startsWith(root + sep)) return new Response(null, { status: 403, headers: ASSET_CORS })
+  try {
+    const st = statSync(abs)
+    if (!st.isFile()) return new Response(null, { status: 404, headers: ASSET_CORS })
+    const ext = abs.slice(abs.lastIndexOf('.'))
+    return new Response(readFileSync(abs), {
+      status: 200,
+      headers: {
+        ...ASSET_CORS,
+        'content-type': APP_ASSET_TYPES[ext] ?? 'application/octet-stream',
+        'cache-control': 'public, max-age=31536000, immutable',
+      },
+    })
+  } catch {
+    return new Response(null, { status: 404, headers: ASSET_CORS })
   }
 }
 
@@ -1077,6 +1227,7 @@ if (!app.requestSingleInstanceLock()) {
 
     Menu.setApplicationMenu(buildMenu())
     protocol.handle(ASSET_SCHEME, serveAsset)
+    protocol.handle(APP_SCHEME, serveApp)
     bootLibraries()
     bootReady = true
     const initial = initialBlockLink()

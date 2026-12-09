@@ -260,7 +260,7 @@ test('块选区与单块是同一张菜单：一套行，`when` 决定在场；�
  *
  * 所以：同一键上多于一條时，顺序是**承重的**，不能靠读代码时的心算。
  */
-test('同键多绑定的优先级＝声明顺序的倒序：恒真那条最前（兜底），Esc 四层按外层意图排列', () => {
+test('同键多绑定的优先级＝声明顺序的倒序：恒真那条最前（兜底），Esc 五层按外层意图排列', () => {
   const km = BINDINGS.filter((b) => b.kind === 'keymap' && b.key)
   const byKey = new Map<string, typeof km>()
   for (const b of km) {
@@ -285,11 +285,12 @@ test('同键多绑定的优先级＝声明顺序的倒序：恒真那条最前�
   }
 
   /**
-   * ② **Esc 的四层语义按这个顺序**（后声明者优先 ⇒ 从下往上读）：
-   *    退档 ＞ 选中当前块 ＞ 清块选区 ＞ 关浮层。
+   * ② **Esc 的五层语义按这个顺序**（后声明者优先 ⇒ 从下往上读）：
+   *    退档／离开阅读面 ＞ 选中当前块 ＞ 清块选区 ＞ 关浮层。
    *
-   *    判据是**意图的外层程度**：离开一个档位是比「取消一次选区」更外层的动作，
-   *    所以 `axis-down` 必须压轴、且它的 `when` **不许**再挂 `!blockSelection`
+   *    判据是**意图的外层程度**：离开一个档位或离开阅读面，是比「取消一次选区」
+   *    更外层的动作。阅读面的绑定压在最末（它只在 `readerFace` 为真时命中，
+   *    与退档不会同屏）；`axis-down` 的 `when` **不许**再挂 `!blockSelection`
    *    （挂了就等于让清选区反过来压过退档，用户要按两次才离开一个档位）。
    *    这条断言钉的是**顺序与 when 的组合**，不是某一条绑定长什么样——
    *    想改 Esc 的语义，改完这里必须跟着改，改不动就说明你在无意中改语义。
@@ -297,8 +298,14 @@ test('同键多绑定的优先级＝声明顺序的倒序：恒真那条最前�
   const esc = (byKey.get('escape') ?? []).map((b) => b.command)
   assert.deepEqual(
     esc,
-    ['core.layer/close', 'core.selection/clear', 'core.selection/select-block', 'core.view/axis-down'],
-    `Esc 的四层按「外层意图优先」排列（反向遍历 ⇒ 数组末尾最优先）：${JSON.stringify(esc)}`,
+    [
+      'core.layer/close',
+      'core.selection/clear',
+      'core.selection/select-block',
+      'core.view/axis-down',
+      'core.reader/close',
+    ],
+    `Esc 的五层按「外层意图优先」排列（反向遍历 ⇒ 数组末尾最优先）：${JSON.stringify(esc)}`,
   )
   const axisDown = (byKey.get('escape') ?? []).find((b) => b.command === 'core.view/axis-down')
   assert.ok(

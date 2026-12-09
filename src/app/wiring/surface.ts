@@ -16,6 +16,7 @@ import type { MemoryKb } from '../../core/kb/memory.ts'
 import { trashCard, trashScope, type DockContentDeps } from '../../ui/dock/dock-content.ts'
 import { SearchFace, type SearchFaceDeps } from '../../ui/search/search-face.ts'
 import { SettingsFace, type SettingsFaceDeps } from '../../ui/settings/settings-face.ts'
+import { ReaderFace, type ReaderFaceDeps } from '../../ui/reader/reader-face.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 
 export interface SurfaceDeps {
@@ -36,10 +37,18 @@ export interface SurfaceDeps {
   searchDeps: () => SearchFaceDeps
   /** 设置面的依赖（偏好/命令面/写键位——同样全在装配层） */
   settingsDeps: () => SettingsFaceDeps
+  /** 阅读面的依赖（书字节/进度/摘录／回大纲——同样全在装配层） */
+  readerDeps: () => ReaderFaceDeps
 }
 
+/** 中心这一刻在前的「面」：表面 tab 之一，或块 tab 的阅读面 */
+type CenterFace = SurfaceRef | { kind: 'reader'; block: string }
+
 export function setupSurface(deps: SurfaceDeps) {
-  let current: SurfaceRef | null = null
+  let current: CenterFace | null = null
+  /** 阅读面实例：同一本书在前期间活着；换书/回大纲就收掉（位置住设备进度，不住实例） */
+  let readerFace: ReaderFace | null = null
+  let readerBook = ''
   /** 搜索面实例：只有当前在前时活着；离开就收掉（终点面不保留位置与词） */
   let searchFace: SearchFace | null = null
   /** 设置面实例：同一条寿命（终点面不保留状态，回来现读偏好） */
@@ -103,6 +112,12 @@ export function setupSurface(deps: SurfaceDeps) {
   function render(): void {
     const chrome = deps.getChrome()
     const el = chrome.centerSurfaceEl
+    // 离开阅读面：实例收掉（位置住设备进度，不住实例）
+    if (current?.kind !== 'reader') {
+      readerFace?.dispose()
+      readerFace = null
+      readerBook = ''
+    }
     if (!current) {
       searchFace?.dispose()
       searchFace = null
@@ -113,6 +128,23 @@ export function setupSurface(deps: SurfaceDeps) {
       // 外框的「这一面要不要整面滚」由面自己说（搜索面是主从布局，左右各自滚）
       delete el.dataset.face
       chrome.scrollEl.hidden = false
+      return
+    }
+    /**
+     * **阅读面**：块 tab 的第二个面。同一本书在前期间复用实例（不重挂文档）；
+     * 换书才重建。布局属性必须先落定再挂引擎——pdf.js 的页宽来自宿主几何。
+     */
+    if (current.kind === 'reader') {
+      if (!readerFace || readerBook !== current.block) {
+        readerFace?.dispose()
+        readerFace = new ReaderFace(deps.readerDeps(), current.block)
+        readerBook = current.block
+        el.replaceChildren()
+        el.dataset.face = 'reader'
+        el.hidden = false
+        chrome.scrollEl.hidden = true
+        void readerFace.mount(el)
+      }
       return
     }
     /**
@@ -170,6 +202,11 @@ export function setupSurface(deps: SurfaceDeps) {
    */
   function refreshIfShown(): void {
     if (current === null) return
+    // 阅读面：库变化只可能影响高亮（新建/删除摘录）——重画高亮，不重挂文档
+    if (current.kind === 'reader') {
+      readerFace?.refreshCites()
+      return
+    }
     // 工具面是**有状态的组件**，库变化不重画：搜索面重跑会打断输入（重画归面上的显式动作），
     // 设置面读的是偏好不是库——内容变了它也不该动
     if (current.kind === 'utility') return
@@ -177,8 +214,8 @@ export function setupSurface(deps: SurfaceDeps) {
   }
 
   return {
-    /** tab 状态层说「现在前面是这张面」（null ＝ 回到块编辑器） */
-    show(ref: SurfaceRef | null): void {
+    /** tab 状态层说「现在前面是这张面」（null ＝ 回到块编辑器；`{kind:'reader'}` ＝ 块 tab 的阅读面） */
+    show(ref: CenterFace | null): void {
       current = ref
       render()
     },
@@ -195,9 +232,13 @@ export function setupSurface(deps: SurfaceDeps) {
       }
     },
     refreshIfShown,
-    /** 现在前面是不是一张面（tab 状态层与诊断用） */
+    /** 现在前面是不是一张**表面 tab**（tab 状态层与诊断用；阅读面不算表面） */
     showing(): SurfaceRef | null {
-      return current
+      return current && current.kind !== 'reader' ? current : null
+    },
+    /** 现在前面是不是某本书的阅读面（Esc 的 `when` 用）；不是 ⇒ `null` */
+    showingReader(): string | null {
+      return current?.kind === 'reader' ? current.block : null
     },
   }
 }

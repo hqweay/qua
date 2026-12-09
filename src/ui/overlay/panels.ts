@@ -16,7 +16,7 @@ import { markDescriptors, plainText } from '../../core/model/runs.ts'
 import { ALL_COMMANDS } from '../../core/commands/index.ts'
 import { BINDINGS, keyLabel, keymapRows, referencedKeys } from '../../core/infra/bindings.ts'
 import { assetMetaOf, assetViewOf } from '../../view/asset-views.ts'
-import { clipboardImageFiles } from '../../view/clipboard-files.ts'
+import { clipboardAssetFiles } from '../../view/clipboard-files.ts'
 import { sectionInfo } from '../../view/info.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { CommandDecl, PanelKind } from '../../core/infra/ports.ts'
@@ -504,7 +504,7 @@ export function renderAssetSource(host: HTMLElement, deps: AssetSourceDeps): voi
   if (deps.onFiles) {
     const onFiles = deps.onFiles
     host.addEventListener('paste', (e) => {
-      const files = clipboardImageFiles(e.clipboardData)
+      const files = clipboardAssetFiles(e.clipboardData)
       if (files.length === 0) return
       e.preventDefault()
       e.stopPropagation()

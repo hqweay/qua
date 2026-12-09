@@ -18,6 +18,7 @@
 @import './styles/shell.css';
 @import './styles/slots.css';
 @import './styles/center.css';
+@import './styles/reader.css';
 @import './styles/blocks.css';
 @import './styles/view-table.css';
 @import './styles/query-tree.css';

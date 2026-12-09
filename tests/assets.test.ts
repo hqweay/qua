@@ -12,11 +12,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  bookKindOf,
+  extOf,
   isAssetHash,
   isSupportedImageMime,
+  MAX_BOOK_BYTES,
   MAX_IMAGE_BYTES,
   MAX_IMAGE_PIXELS,
   sha256Hex,
+  sniffAssetMime,
+  sniffBookMime,
   sniffImageDims,
   sniffImageMime,
 } from '../src/core/infra/assets.ts'
@@ -157,4 +162,43 @@ test('种子样本：两个 hash 都是合法地址，且「缺失」那个不�
   assert.ok(isAssetHash(SEED_ASSET_HASH))
   assert.ok(isAssetHash(MISSING_ASSET_HASH))
   assert.notEqual(MISSING_ASSET_HASH, SEED_ASSET_HASH)
+})
+
+/**
+ * 书（PDF／EPUB）的字节嗅探：它决定 `bookKindOf` 选哪个引擎。
+ * 判据只信字节——`File.type` 与文件名都由用户提供，改后缀骗不过这里。
+ */
+function epubLocalHeader(): Uint8Array {
+  const enc = new TextEncoder()
+  const name = enc.encode('mimetype')
+  const body = enc.encode('application/epub+zip')
+  const b = new Uint8Array(30 + name.length + body.length)
+  b.set([0x50, 0x4b, 0x03, 0x04, 20, 0, 0, 0]) // sig · version · flags
+  b[8] = 0 // compression = store
+  b[26] = name.length // 本地头的文件名长度（小端两字节，名字只有 8 个字符）
+  b.set(name, 30)
+  b.set(body, 30 + name.length)
+  return b
+}
+
+test('书的嗅探：PDF 看 `%PDF-`，EPUB 看 zip 首个 mimetype 条目；普通 zip 不冒充', () => {
+  const pdf = new TextEncoder().encode('%PDF-1.7\n…')
+  assert.equal(sniffBookMime(pdf), 'application/pdf')
+  assert.equal(sniffBookMime(epubLocalHeader()), 'application/epub+zip')
+  assert.equal(sniffBookMime(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 20, 0])), null)
+  assert.equal(bookKindOf('application/pdf'), 'pdf')
+  assert.equal(bookKindOf('application/epub+zip'), 'epub')
+  assert.equal(bookKindOf('image/png'), null)
+})
+
+test('资产的统一嗅探：图片仍先命中；书的两种都过同一个入口', () => {
+  assert.equal(sniffAssetMime(seedAssetBytes()), 'image/png')
+  assert.equal(sniffAssetMime(new TextEncoder().encode('%PDF-1.4')), 'application/pdf')
+  assert.equal(sniffAssetMime(epubLocalHeader()), 'application/epub+zip')
+})
+
+test('落盘后缀按 mime 投影：PDF／EPUB 不再是 `bin`（Finder 要能预览）', () => {
+  assert.equal(extOf('application/pdf'), 'pdf')
+  assert.equal(extOf('application/epub+zip'), 'epub')
+  assert.ok(MAX_BOOK_BYTES > MAX_IMAGE_BYTES)
 })

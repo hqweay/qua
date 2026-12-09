@@ -39,7 +39,7 @@ import { t } from '../../core/infra/msg.ts'
 import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
 import { bindCellBrowseKeys, bindCellKeys, type CellNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { buildMarker } from '../../view/editor/marker.ts'
-import { clipboardImageFiles } from '../../view/clipboard-files.ts'
+import { clipboardAssetFiles } from '../../view/clipboard-files.ts'
 import { makeCellEditor, pasteAssetFiles, syncAssetCell } from '../block-ui/properties.ts'
 import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 import { onAssetsChange } from '../../view/asset-views.ts'
@@ -270,7 +270,7 @@ export class ViewTable {
          * 图片粘贴归资产格：表格根只接管表形文本，别把一张图的空 text/plain
          * 当成普通粘贴吞掉（格子的委托监听在冒泡阶段接）。
          */
-        if (clipboardImageFiles(e.clipboardData).length > 0) return
+        if (clipboardAssetFiles(e.clipboardData).length > 0) return
         const el = e.target
         if (!(el instanceof HTMLElement)) return
         const cell = el.closest<HTMLElement>('.tv-cell[data-col]')
@@ -967,7 +967,7 @@ export class ViewTable {
          * 委托给格里的资产控件；文本/表格粘贴仍归根上的 TSV 处理。
          */
         cell.addEventListener('paste', (e) => {
-          const files = clipboardImageFiles(e.clipboardData)
+          const files = clipboardAssetFiles(e.clipboardData)
           if (files.length === 0) return
           if (!pasteAssetFiles(cell, files)) return
           e.preventDefault()

@@ -65,6 +65,13 @@ export function assetMetaFrom(value: unknown): AssetMeta | null {
 
 /** 图片入库上限：挡住误贴的超大文件，不拿内存和配额赌博。 */
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024
+/**
+ * 书（PDF／EPUB）的入库上限。
+ *
+ * 比图宽松一个数量级：一本 200 MB 的书是常态，而图超过 25 MB 基本是误操作。
+ * 真正约束它的是同步／备份体积与资产 GC 还没做——不是内存（阅读器按 range 取字节）。
+ */
+export const MAX_BOOK_BYTES = 200 * 1024 * 1024
 /** 解码后的像素上限：压缩炸弹的字节可能很小，但解码会吃内存。 */
 export const MAX_IMAGE_PIXELS = 50_000_000
 
@@ -83,6 +90,28 @@ export function isSupportedImageMime(mime: string): mime is ImageMime {
   return (IMAGE_MIME_ALLOWLIST as readonly string[]).includes(mime)
 }
 
+/**
+ * 书的两种格式。**书是字节，不是字**：它们只以 `_asset` 的 hash 进库，正文不进库。
+ *
+ * 判据只认字节嗅出来的 mime（不信文件名/`File.type`）——改个后缀就能让阅读器
+ * 换错引擎，而那不会报错。
+ */
+export const BOOK_MIME_ALLOWLIST = ['application/pdf', 'application/epub+zip'] as const
+
+export type BookMime = (typeof BOOK_MIME_ALLOWLIST)[number]
+export type BookKind = 'pdf' | 'epub'
+
+export function isBookMime(mime: string): mime is BookMime {
+  return (BOOK_MIME_ALLOWLIST as readonly string[]).includes(mime)
+}
+
+/** mime → 阅读引擎种类（资产身体分派与阅读面共用这一份；不认识 ⇒ `null`） */
+export function bookKindOf(mime: string | undefined): BookKind | null {
+  if (mime === 'application/pdf') return 'pdf'
+  if (mime === 'application/epub+zip') return 'epub'
+  return null
+}
+
 /** 64 位小写 hex：内容寻址地址的形状。 */
 export function isAssetHash(value: string): boolean {
   return /^[0-9a-f]{64}$/.test(value)
@@ -96,6 +125,15 @@ export function isAssetHash(value: string): boolean {
  * 「取字节 → 建 URL → 什么时候回收」那套生命周期 —— 那套东西漏一次就是内存泄漏。
  */
 export const ASSET_SCHEME = 'qua-asset'
+
+/**
+ * **应用自带静态资源的协议**（PDF 引擎的 cmaps／standard_fonts／wasm）。
+ *
+ * 为什么不走相对路径：桌面版页面是 `file://`，Chromium 不许 `fetch(file://…)`；
+ * 这些辅助文件是 pdf.js 用 `fetch` 按需取的，必须有一条可 fetch 的地址。
+ * 地址形如 `qua-app://pdfjs/cmaps/<file>`；壳把它映射到 dist 里随构建复制的那份目录。
+ */
+export const APP_SCHEME = 'qua-app'
 
 /**
  * 一份资产在桌面版的地址。
@@ -128,6 +166,10 @@ export function extOf(mime: string): string {
       return 'webp'
     case 'image/avif':
       return 'avif'
+    case 'application/pdf':
+      return 'pdf'
+    case 'application/epub+zip':
+      return 'epub'
     default:
       return 'bin'
   }
@@ -179,6 +221,50 @@ export function sniffImageMime(bytes: Uint8Array): ImageMime | null {
     return 'image/avif'
   }
   return null
+}
+
+/** 从字节头判书的格式。
+ *
+ * - PDF：`%PDF-`（规范要求偏移 0 起）；
+ * - EPUB：zip 头 ＋ 首个本地文件条目的文件名是 `mimetype` 且内容为
+ *   `application/epub+zip`。EPUB 规范要求 `mimetype` 是第一个条目、且不压缩；
+ *   有些工具会把 extra field 写出来，所以按本地头逐字段走，不按固定偏移猜。
+ *   读不出就再给一条宽松兜底：头部 4 KB 里出现那串 mime——它只可能出现在
+ *   `mimetype` 条目里（正文 ZIP 极少在开头就写这串），代价是极少数恶意混淆的 zip
+ *   会被当成 EPUB，随后解析失败会给出「打不开」而不是「看图」。
+ */
+export function sniffBookMime(bytes: Uint8Array): BookMime | null {
+  if (bytes.length >= 5 && has(bytes, 0, '%PDF-')) return 'application/pdf'
+  // ZIP 本地文件头签名（`PK\x03\x04`）。EPUB 是 zip；PDF 不是。
+  if (!(bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04)) {
+    return null
+  }
+  if (bytes.length >= 30) {
+    const comp = bytes[8] | (bytes[9] << 8)
+    const nameLen = bytes[26] | (bytes[27] << 8)
+    const extraLen = bytes[28] | (bytes[29] << 8)
+    const nameStart = 30
+    const dataStart = nameStart + nameLen + extraLen
+    if (nameLen === 'mimetype'.length && has(bytes, nameStart, 'mimetype')) {
+      if (comp === 0 && has(bytes, dataStart, 'application/epub+zip')) return 'application/epub+zip'
+    }
+  }
+  const head = bytes.subarray(0, Math.min(bytes.length, 4096))
+  const needle = 'application/epub+zip'
+  for (let i = 0; i + needle.length <= head.length; i++) {
+    if (has(head, i, needle)) return 'application/epub+zip'
+  }
+  return null
+}
+
+/**
+ * 入库时**按字节**认类型：图片五种 whitelist ＋ 两种书。
+ *
+ * 一处判据供所有入口（粘贴／选文件／拖入）：哪条路径各写一遍，就会出现「粘贴能收、
+ * 选文件拒收」这种按入口分叉的准入。
+ */
+export function sniffAssetMime(bytes: Uint8Array): ImageMime | BookMime | null {
+  return sniffImageMime(bytes) ?? sniffBookMime(bytes)
 }
 
 function be16(b: Uint8Array, o: number): number {

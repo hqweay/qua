@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
+import { join, resolve, sep } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 
 /**
@@ -29,9 +30,65 @@ function inlineWasm(): Plugin {
   }
 }
 
+/**
+ * PDF 引擎的**辅助文件**（cmaps／standard_fonts／wasm）不在代码里，是 pdf.js 用 `fetch`
+ * 按需取的静态资源。两条宿主各给一条路：
+ *
+ *   · dev（页面在 `http://127.0.0.1:5180`）⇒ 中间件直接从 `node_modules/pdfjs-dist` 读；
+ *   · 构建（页面在 `file://`）⇒ `closeBundle` 复制进 `dist/pdfjs`，由壳的 `qua-app://` 供。
+ *
+ * 为什么不在 `public/`：这三个目录约 4 MB 的第三方二进制，进仓没有意义；
+ * 构建复制与 dev 直读是同一个来源（node_modules），不会出现「开发能开、打包丢了」。
+ */
+function pdfjsAssets(): Plugin {
+  const pkgRoot = resolve(process.cwd(), 'node_modules/pdfjs-dist')
+  const TYPES: Record<string, string> = {
+    '.wasm': 'application/wasm',
+    '.bcmap': 'application/octet-stream',
+    '.pfb': 'application/octet-stream',
+    '.ttf': 'font/ttf',
+    '.otf': 'font/otf',
+    '.js': 'text/javascript',
+    '.mjs': 'text/javascript',
+    '.json': 'application/json',
+  }
+  return {
+    name: 'qua-pdfjs-assets',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const url = req.url ?? ''
+        if (!url.startsWith('/pdfjs/')) return next()
+        const rel = decodeURIComponent(url.slice('/pdfjs/'.length).split('?')[0] ?? '')
+        const file = resolve(pkgRoot, rel)
+        if (file !== pkgRoot && !file.startsWith(pkgRoot + sep)) {
+          res.statusCode = 403
+          res.end()
+          return
+        }
+        try {
+          const ext = file.slice(file.lastIndexOf('.'))
+          res.setHeader('content-type', TYPES[ext] ?? 'application/octet-stream')
+          res.end(readFileSync(file))
+        } catch {
+          res.statusCode = 404
+          res.end()
+        }
+      })
+    },
+    closeBundle() {
+      if (!existsSync(pkgRoot)) return
+      const out = resolve(process.cwd(), 'dist/pdfjs')
+      mkdirSync(out, { recursive: true })
+      for (const dir of ['cmaps', 'standard_fonts', 'wasm']) {
+        cpSync(join(pkgRoot, dir), join(out, dir), { recursive: true })
+      }
+    },
+  }
+}
+
 export default defineConfig(({ command }) => ({
   base: './',
-  plugins: [inlineWasm()],
+  plugins: [inlineWasm(), pdfjsAssets()],
   build: {
     target: 'es2022',
     outDir: 'dist',
