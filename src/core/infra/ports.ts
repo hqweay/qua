@@ -29,6 +29,7 @@ import type { CalendarMode, CardsPreset, CoverRatio, TabsDirection, ViewConfig }
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
 import type { CiteLocator } from '../relations/cite.ts'
+import type { ApiCommandReply, ApiFindResult, ApiInsertResult } from '../api/types.ts'
 import type { MarkdownFormat } from '../markdown/render.ts'
 
 export type Capability = 'read' | 'write' | 'admin' | 'plugin'
@@ -873,6 +874,14 @@ export interface App {
    * 引用的目标必须真的存在，dangling 日期引用不留给用户修。
    */
   ensureJournal(date: string): string
+  /**
+   * **机器接口·插入**（`core.api/insert-markdown` 的实现面）：markdown 纯解析后成树插入，
+   * 每棵根同笔挂同一份标签与属性值；写入**不进本地撤销栈**（外部来源与用户步分开）。
+   * 参数与结果形状住 `core/api/types.ts`；失败回稳定错误码、不抛给命令层。
+   */
+  apiInsertMarkdown(args: Record<string, unknown>): ApiCommandReply<ApiInsertResult>
+  /** **机器接口·查找**（`core.api/find-blocks`）：条件编译成既有 `QuerySpec` 走同一求值器，只读。 */
+  apiFindBlocks(args: Record<string, unknown>): ApiCommandReply<ApiFindResult>
   /** 新 tab（今日）；今日已经开着就切过去 */
   newTab(): boolean
   /** 关 tab（省略 id ＝ 当前）；关掉最后一张会补一张今日 */
@@ -1241,4 +1250,9 @@ export interface App {
   runImeProbe(): { fired: number; seq: string[] }
 }
 
-export type Handler = (args: Record<string, unknown>, app: App) => boolean | void
+/**
+ * 处理器回执：`false` ＝未处理；`void`/`true` ＝已处理无载荷；对象/数组/字符串等
+ * 非布尔值 ＝已处理且带回执载荷（机器接口的命令用它把结果交回 `InvokeResult.result`，
+ * 界面调用方不看这一格）。既有处理器全是前两态，载荷格对它们恒缺席。
+ */
+export type Handler = (args: Record<string, unknown>, app: App) => unknown

@@ -13,6 +13,7 @@
  *    改成变量再 spread 会让断言数不到（数到 0 也照样报过 —— 断言空转比红更危险）。
  */
 import type { Handler } from '../core/infra/ports.ts'
+import { API_HANDLERS } from './handlers/api.ts'
 import { AUTOMATION_HANDLERS } from './handlers/automation.ts'
 import { CALLOUT_HANDLERS } from './handlers/callout.ts'
 import { EMBED_HANDLERS } from './handlers/embed.ts'
@@ -41,6 +42,7 @@ import { VIEW_HANDLERS } from './handlers/view.ts'
 const DEV_SURFACE = __QUA_DEV_SURFACE__
 
 export const HANDLERS: Record<string, Handler> = {
+  ...API_HANDLERS,
   ...STRUCT_HANDLERS,
   ...AUTOMATION_HANDLERS,
   ...PROPS_HANDLERS,

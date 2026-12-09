@@ -38,6 +38,8 @@ export const EN1 = {
   'cmd.editor.cut-blocks': 'Cut blocks (move on paste)',
   'cmd.editor.paste-into-selection': 'Paste after selected blocks',
   'cmd.editor.paste-markdown': 'Paste Markdown',
+  'cmd.api.insertMarkdown': 'Insert Markdown (machine API)',
+  'cmd.api.findBlocks': 'Find blocks (machine API)',
   'menu.kw.richtext': 'rich text',
   'cmd.selection.clear': 'Clear block selection',
   'cmd.selection.select-all-blocks': 'Select all blocks',

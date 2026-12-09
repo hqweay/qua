@@ -67,6 +67,14 @@ export function readingFractionOf(p: ReadingProgress | undefined): number | null
  *
  * `name` 是可选的显示名；缺省直接用 `query`。
  */
+/** 幂等窗口的一条：`key` 含库口径，`fp` 是参数指纹，`reply` 是上次的整份回执。 */
+export interface ApiIdempotencyEntry {
+  key: string
+  fp: string
+  reply: unknown
+  at: number
+}
+
 export interface SavedSearch {
   id: string
   query: string
@@ -154,6 +162,13 @@ export interface Prefs {
    * 只在用户自己滚动时更新；程序化 `goTo`（回跳查摘录）不写，否则「查一下」会冲掉读到一半的位置。
    */
   readingProgress: Record<string, ReadingProgress>
+  /**
+   * **机器接口幂等窗口**（设备态）：外部带幂等键的调用回执存最近一百条。
+   *
+   * 键的形状由 dispatcher 定（库口径在键里 ⇒ 换库不串）；只存成功回执——失败不存，
+   * 否则一次暂时失败会被重放成永久失败。形状归 `normalizePrefs`（坏条目丢掉）。
+   */
+  apiIdempotency: ApiIdempotencyEntry[]
   /**
    * 用户覆盖的键位（设备态：键位回答「这一台机器怎么用」，不进库、不参与同步）。
    *
@@ -362,6 +377,7 @@ export const DEFAULT_PREFS: Prefs = {
   updatesAuto: true,
   updatesSeenVersion: '',
   readingProgress: {},
+  apiIdempotency: [],
   keys: {},
   libraryKeys: {},
   recentCommands: [],
@@ -690,6 +706,20 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
         }
       }
       return out
+    })(),
+    // 幂等窗口：逐条重建（坏条目丢掉），只留最近一百条（有界窗口的一半就是「有界」）
+    apiIdempotency: (() => {
+      const raw = p.apiIdempotency
+      if (!Array.isArray(raw)) return []
+      const out: ApiIdempotencyEntry[] = []
+      for (const e of raw) {
+        if (!e || typeof e !== 'object') continue
+        const o = e as { key?: unknown; fp?: unknown; reply?: unknown; at?: unknown }
+        if (typeof o.key !== 'string' || o.key === '' || typeof o.fp !== 'string') continue
+        if (o.reply === undefined) continue
+        out.push({ key: o.key, fp: o.fp, reply: o.reply, ...(typeof o.at === 'number' && Number.isFinite(o.at) ? { at: o.at } : { at: 0 }) })
+      }
+      return out.slice(-100)
     })(),
     // 模型配置：整格重建（坏项丢掉），密钥不在这一格里
     ai: normalizeAiPrefs(p.ai),

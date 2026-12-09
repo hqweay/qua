@@ -51,7 +51,7 @@ import { mountDockSlot } from './ui/dock/dock.ts'
 import { createIcon, hasIconName, searchIconNames } from './view/icons.ts'
 import { mountNotePopover, type NotePopoverHandle } from './ui/block-ui/note-popover.ts'
 import { renderNamePrompt, type ObjFieldDeps } from './ui/overlay/panels.ts'
-import { deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
+import { apiCommands, deleteCommands, devCommands, journalCommands, mentionCommands, mountCommands, moveCommands, pageCommands, propsCommands, calloutTypeCommands, rootsFor, rootsForMany, belongsToCommands, viewCommands, viewConfigCommands, buildFreshView, zoomCommands } from './app/commands-impl.ts'
 import { automationCommands } from './app/commands/automation.ts'
 import { createAutomationEngine } from './core/automation/engine.ts'
 import type { TxRun } from './app/commands/types.ts'
@@ -3313,10 +3313,14 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
  * 为什么在装配层：撤销条目与「重画哪一行」都需要 `ed`／`blocks`／`repaintBlock`，
  * 而命令层只声明「发生了什么」。
  */
-const runTx: TxRun = (fn) => {
+/**
+ * `runTx` 的变体工厂：`recordUndo=false` 时 op/落盘/重画不变，只不把这一步记进撤销栈
+ * （外部来源的写入与本地编辑步分开——机器接口的插入走它）。
+ */
+const runTxWith = (recordUndo: boolean): TxRun => (fn) => {
   const sel = ed.sel
   const r = txRun(fn, mainEd)
-  if (r.ops.length > 0) blocks.record(r.undo, sel, 'other', Date.now())
+  if (recordUndo && r.ops.length > 0) blocks.record(r.undo, sel, 'other', Date.now())
   if (structuralOf(r.ops)) {
     // 结构变化：行集合变了，按 id 换几行挂不上新行；保留锚点整页重画
     mainEd.reloadFromStore(true, undefined, true)
@@ -3328,6 +3332,10 @@ const runTx: TxRun = (fn) => {
   scheduleBadge()
   return r
 }
+
+const runTx: TxRun = runTxWith(true)
+/** 不记步变体：外部写入只落盘与重画，不进本地 ⌘Z 栈。 */
+const runTxNoUndo: TxRun = runTxWith(false)
 
 
 /**
@@ -3777,6 +3785,8 @@ const app: App = {
     toast: (text, kind) => app.toast(text, kind),
     choiceUsageIds: (id) => choiceUsageIds(kb, id),
   }),
+  // 机器接口：写入走不记步事务（外部来源不进本地撤销栈）
+  ...apiCommands({ kb, runNoUndo: runTxNoUndo }),
   ...calloutTypeCommands({
     kb,
     run: runTx,

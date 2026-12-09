@@ -1,0 +1,535 @@
+/**
+ * **机器接口两条命令的实现**（`core.api/insert-markdown`／`core.api/find-blocks`）。
+ *
+ * 一条 resolver 两个模式贯穿始终：`create`（参数能完整构造才 ensure）与 `read`
+ * （找不到就报空、绝不建）。插入只开**一笔**不记步的事务（外部写入不进本地撤销栈）；
+ * 查找把条件编译成既有 `QuerySpec` 走 `kb.query`——不养第二套求值器。
+ *
+ * 形状校验在开 tx 之前先跑一遍（`propValueIssue` 纯校验）：坏值整单失败、零写入；
+ * tx 内的复验只是保险，真抛错时整批回滚（事务的既有语义）。
+ */
+import {
+  allChoicesOf,
+  blockTypeOf,
+  blocksOfParsed,
+  cardinalityOf,
+  choicesOf,
+  ensurePageInTx,
+  exclusiveTagOf,
+  flatten,
+  hasList,
+  insertJournalDay,
+  isBlankPlaceholder,
+  isDeleted,
+  isPropDefBlock,
+  journalId,
+  newChoiceId,
+  parseMarkdown,
+  patchChoice,
+  plainText,
+  propKindOf,
+  propLabel,
+  setBlockType,
+  setChoices,
+  todayISO,
+  writeBlockContent,
+  type Block,
+  type BlockRef,
+  type NameRef,
+  type QueryNode,
+} from '../../core/index.ts'
+import { ensureTagInTx } from '../../core/kb/ensure-tag.ts'
+import type { KbClient, Tx } from '../../core/kb/types.ts'
+import { AliasUncheckedError, UnloadedAliasError } from '../../core/kb/unsupported.ts'
+import type { App } from '../../core/infra/ports.ts'
+import type { ApiCommandReply, ApiFindResult, ApiInsertResult } from '../../core/api/types.ts'
+import { propValueIssue } from './props.ts'
+import type { TxRun } from './types.ts'
+
+export interface ApiDeps {
+  kb: KbClient
+  /** 不记步的事务入口（装配层 `runTx` 变体）：op/落盘/重画不变，只不进撤销栈 */
+  runNoUndo: TxRun
+}
+
+/** 机器命令的预期失败：带稳定错误码，handler 边界把它折成回执而不是抛给命令层。 */
+export class ApiCommandError extends Error {
+  readonly code: string
+  constructor(code: string, message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+const badArgs = (message: string): ApiCommandError => new ApiCommandError('bad-args', message)
+const notFound = (message: string): ApiCommandError => new ApiCommandError('not-found', message)
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+const isDateStr = (s: string): boolean =>
+  /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00`))
+
+/** `BlockRef` 解析：恰一显式键；裸字符串有三种读法，拒。 */
+function parseBlockRef(v: unknown, where: string): BlockRef {
+  if (!isRecord(v)) throw badArgs(`${where} must be a BlockRef object ({id} | {alias} | {date})`)
+  const keys = Object.keys(v)
+  const present = (['id', 'alias', 'date'] as const).filter((k) => keys.includes(k))
+  if (keys.some((k) => k !== 'id' && k !== 'alias' && k !== 'date')) {
+    throw badArgs(`${where} has unknown keys: ${keys.join(', ')}`)
+  }
+  if (present.length !== 1) throw badArgs(`${where} must carry exactly one of id/alias/date`)
+  const k = present[0]!
+  const val = v[k]
+  if (typeof val !== 'string' || val.trim() === '') throw badArgs(`${where}.${k} must be a non-empty string`)
+  if (k === 'date' && !isDateStr(val)) throw badArgs(`${where}.date must be YYYY-MM-DD`)
+  return { [k]: val } as BlockRef
+}
+
+/** `NameRef` 解析：裸字符串读作 `{name}`（这一位没有第二种合法读法）。 */
+function parseNameRef(v: unknown, where: string): NameRef {
+  if (typeof v === 'string') {
+    if (v.trim() === '') throw badArgs(`${where} must not be empty`)
+    return { name: v }
+  }
+  if (!isRecord(v)) throw badArgs(`${where} must be a NameRef ({id} | {name})`)
+  const keys = Object.keys(v)
+  if (keys.some((k) => k !== 'id' && k !== 'name')) throw badArgs(`${where} has unknown keys: ${keys.join(', ')}`)
+  const present = (['id', 'name'] as const).filter((k) => keys.includes(k))
+  if (present.length !== 1) throw badArgs(`${where} must carry exactly one of id/name`)
+  const k = present[0]!
+  const val = v[k]
+  if (typeof val !== 'string' || val.trim() === '') throw badArgs(`${where}.${k} must be a non-empty string`)
+  return { [k]: val } as NameRef
+}
+
+const nameRefLabel = (r: NameRef): string => ('name' in r ? r.name : r.id)
+
+export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFindBlocks'> {
+  const kb = d.kb
+
+  /* ---------------------------------------------------------- resolver：读模式 */
+
+  const resolveBlockRead = (ref: BlockRef): Block | undefined => {
+    if ('id' in ref) return kb.get(ref.id)
+    if ('alias' in ref) return kb.resolveAlias(ref.alias)
+    return kb.journalDay(ref.date)
+  }
+
+  const resolveTagRead = (ref: NameRef): string | undefined => {
+    if ('id' in ref) {
+      const b = kb.get(ref.id)
+      return b && hasList(b, 'tag') ? b.id : undefined
+    }
+    return kb.findTag(ref.name)?.id
+  }
+
+  /**
+   * 属性定义按名（或 id）解析：专属定义只在本次标签命中其 owner 时优先，
+   * 其余只认全局；同名多个全局 ＝ 多义（报错，不猜先序第一个）。
+   */
+  const resolveDef = (key: string, tagIds: readonly string[] = []): Block | undefined => {
+    const byId = kb.get(key)
+    if (byId && isPropDefBlock(byId)) return byId
+    const cands = kb.propDefs().filter((x) => propLabel(x) === key)
+    if (cands.length === 0) return undefined
+    if (tagIds.length > 0) {
+      const excl = cands.filter((x) => {
+        const owner = exclusiveTagOf(x)
+        return owner !== undefined && tagIds.includes(owner)
+      })
+      if (excl.length === 1) return excl[0]
+      if (excl.length > 1) throw new ApiCommandError('ambiguous', `ambiguous property: ${key} (${excl.length} exclusive definitions)`)
+    }
+    const glob = cands.filter((x) => exclusiveTagOf(x) === undefined)
+    if (glob.length === 1) return glob[0]
+    if (glob.length > 1) throw new ApiCommandError('ambiguous', `ambiguous property: ${key} (${glob.length} definitions)`)
+    return undefined
+  }
+
+  /** 选项按名/id 读解析（活选项优先；按 id 连墓碑也能命中——存量值仍指向它）。 */
+  const resolveChoiceRead = (def: Block, ref: NameRef): string | undefined => {
+    if ('id' in ref) return allChoicesOf(def).some((c) => c.id === ref.id) ? ref.id : undefined
+    return choicesOf(def).find((c) => c.label.trim() === ref.name.trim())?.id
+  }
+
+  /* ---------------------------------------------------------- resolver：create 模式（事务内） */
+
+  /** 日记块的事务内物化：与日记命令同一物化路径（活着复用／软删复活／不存在新建）。 */
+  const ensureJournalInTx = (date: string, tx: Tx): { block: Block; created: boolean } => {
+    const id = journalId(date)
+    const live = kb.get(id)
+    if (live) return { block: live, created: false }
+    const rec = kb.journalRecord(date)
+    if (rec) {
+      if (rec.deleted && kb.isLoaded(id)) {
+        tx.restore(id)
+        const restored = kb.get(id)
+        if (restored) return { block: restored, created: false }
+      }
+      throw new ApiCommandError('not-loaded', `journal block exists but is not loaded: ${date}`)
+    }
+    return { block: insertJournalDay(tx, kb.roots(), date), created: true }
+  }
+
+  const resolveBlockCreate = (ref: BlockRef, tx: Tx): { block: Block; created: boolean } => {
+    if ('id' in ref) {
+      const b = kb.get(ref.id)
+      if (!b) throw notFound(`block not found: ${ref.id}`)
+      return { block: b, created: false }
+    }
+    if ('alias' in ref) {
+      const existed = kb.resolveAlias(ref.alias) !== undefined
+      const b = ensurePageInTx(kb, ref.alias, tx)
+      if (!b) throw badArgs(`alias must not be empty: ${ref.alias}`)
+      return { block: b, created: !existed }
+    }
+    return ensureJournalInTx(ref.date, tx)
+  }
+
+  const resolveTagCreate = (ref: NameRef, tx: Tx): { id: string; createdName?: string } => {
+    if ('id' in ref) {
+      const b = kb.get(ref.id)
+      if (!b || !hasList(b, 'tag')) throw notFound(`tag block not found: ${ref.id}`)
+      return { id: b.id }
+    }
+    const pre = kb.findTag(ref.name) ?? kb.resolveAlias(ref.name)
+    const b = ensureTagInTx(kb, ref.name, tx)
+    if (!b) throw badArgs(`tag name must not be empty: ${ref.name}`)
+    return { id: b.id, ...(pre ? {} : { createdName: ref.name.trim() }) }
+  }
+
+  /**
+   * 选项 create 解析：同名活选项复用、墓碑同名复活（与 `create-choice-and-set` 同一口径）；
+   * 真没有才建——新建 id 可由开 tx 前的计划预先给定（校验阶段已定形状）。
+   */
+  const resolveChoiceCreate = (
+    def: Block,
+    ref: NameRef,
+    tx: Tx,
+    planned: ReadonlyMap<string, string>,
+    createdChoices: { prop: string; label: string }[],
+  ): string => {
+    if ('id' in ref) {
+      const found = allChoicesOf(def).find((c) => c.id === ref.id)
+      if (!found) throw notFound(`choice not found in property ${propLabel(def)}: ${ref.id}`)
+      if (found.deleted === true) {
+        tx.patch(def.id, (x) =>
+          setChoices(x, patchChoice(allChoicesOf(x), found.id, (c) => {
+            const r = { ...c }
+            delete r.deleted
+            return r
+          })),
+        )
+      }
+      return found.id
+    }
+    const name = ref.name.trim()
+    const found = allChoicesOf(def).find((c) => c.label.trim() === name)
+    if (found) {
+      if (found.deleted === true) {
+        tx.patch(def.id, (x) =>
+          setChoices(x, patchChoice(allChoicesOf(x), found.id, (c) => {
+            const r = { ...c }
+            delete r.deleted
+            return r
+          })),
+        )
+      }
+      return found.id
+    }
+    const id = planned.get(`${def.id}\n${name}`) ?? newChoiceId()
+    tx.patch(def.id, (x) => setChoices(x, [...allChoicesOf(x), { id, label: name }]))
+    createdChoices.push({ prop: propLabel(def), label: name })
+    return id
+  }
+
+  /* ---------------------------------------------------------- insert-markdown */
+
+  const PLACEHOLDER_ID = '00000000000000000000000000000000'
+
+  const insert = (args: Record<string, unknown>): ApiInsertResult => {
+    const markdown = args.markdown
+    if (typeof markdown !== 'string' || markdown.trim() === '') throw badArgs('markdown is required')
+    if (args.parent === undefined) throw badArgs('parent is required')
+    const parentRef = parseBlockRef(args.parent, 'parent')
+    let index: number | undefined
+    if (args.index !== undefined) {
+      if (typeof args.index !== 'number' || !Number.isFinite(args.index) || args.index < 0) {
+        throw badArgs('index must be a non-negative number')
+      }
+      index = Math.trunc(args.index)
+    }
+    let tagRefs: NameRef[] = []
+    if (args.tags !== undefined) {
+      if (!Array.isArray(args.tags)) throw badArgs('tags must be an array')
+      tagRefs = args.tags.map((t, i) => parseNameRef(t, `tags[${i}]`))
+    }
+    let propsRaw: Record<string, unknown> = {}
+    if (args.props !== undefined) {
+      if (!isRecord(args.props)) throw badArgs('props must be an object')
+      propsRaw = args.props
+    }
+    const parsed = parseMarkdown(markdown)
+    if (parsed.blocks.length === 0) throw badArgs('markdown produced no blocks')
+
+    // 标签先读解析一遍只为专属定义优先级（要建的标签此时还没有 id，也不可能有专属定义指向它）
+    const tagIdsRead = tagRefs.map((r) => resolveTagRead(r)).filter((x): x is string => x !== undefined)
+
+    /* 开 tx 前的纯校验：定义解析＋形状/格式（`propValueIssue` 唯一值闸）。
+       create 形态先以计划值占位（新选项 id / 待建页占位 id），形状过了才进事务。 */
+    const plannedChoices = new Map<string, string>()
+    interface PropPlan { def: Block; list: unknown[] }
+    const plans: PropPlan[] = []
+    for (const [key, raw] of Object.entries(propsRaw)) {
+      const def = resolveDef(key, tagIdsRead)
+      if (!def) throw notFound(`unknown property: ${key}`)
+      const list = Array.isArray(raw) ? raw : [raw]
+      if (cardinalityOf(def) === 'one' && list.length > 1) {
+        throw new ApiCommandError('invalid-value', `property ${key} accepts a single value`)
+      }
+      if (list.length === 0) continue
+      const kind = propKindOf(def)
+      const provisional = list.map((v, i) => {
+        if (kind === 'select') {
+          const ref = parseNameRef(v, `props.${key}[${i}]`)
+          const found = resolveChoiceRead(def, ref)
+          if (found) return found
+          if ('id' in ref) throw notFound(`choice not found in property ${key}: ${ref.id}`)
+          const pk = `${def.id}\n${ref.name.trim()}`
+          const planned = plannedChoices.get(pk) ?? newChoiceId()
+          plannedChoices.set(pk, planned)
+          return planned
+        }
+        if (kind === 'ref') {
+          const ref = parseBlockRef(v, `props.${key}[${i}]`)
+          const found = resolveBlockRead(ref)
+          if (found) return found.id
+          if ('id' in ref) throw notFound(`block not found: ${ref.id}`)
+          return PLACEHOLDER_ID
+        }
+        return v
+      })
+      const stored = cardinalityOf(def) === 'many' ? provisional : provisional[0]
+      const issue = propValueIssue(def, stored)
+      if (issue) throw new ApiCommandError('invalid-value', issue)
+      plans.push({ def, list })
+    }
+
+    const created: ApiInsertResult['created'] = { parentCreated: false, tags: [], choices: [] }
+    const out = d.runNoUndo((tx) => {
+      const parentRes = resolveBlockCreate(parentRef, tx)
+      created.parentCreated = parentRes.created
+      const parent = parentRes.block
+
+      const tagIds: string[] = []
+      for (const ref of tagRefs) {
+        const r = resolveTagCreate(ref, tx)
+        tagIds.push(r.id)
+        if (r.createdName !== undefined && !created.tags.includes(r.createdName)) created.tags.push(r.createdName)
+      }
+
+      const storedProps: { propId: string; value: unknown }[] = []
+      for (const plan of plans) {
+        const kind = propKindOf(plan.def)
+        const items = plan.list.map((v, i) => {
+          if (kind === 'select') return resolveChoiceCreate(plan.def, parseNameRef(v, `props[${i}]`), tx, plannedChoices, created.choices)
+          if (kind === 'ref') return resolveBlockCreate(parseBlockRef(v, `props[${i}]`), tx).block.id
+          return v
+        })
+        const value = cardinalityOf(plan.def) === 'many' ? items : items[0]
+        const issue = propValueIssue(plan.def, value)
+        if (issue) throw new ApiCommandError('invalid-value', issue)
+        storedProps.push({ propId: plan.def.id, value })
+      }
+
+      const forest = blocksOfParsed(parsed.blocks, { find: (id) => kb.get(id) })
+      for (const root of forest) {
+        const props = { ...(root.props ?? {}) }
+        if (tagIds.length > 0) props._tags = [...tagIds]
+        for (const sp of storedProps) props[sp.propId] = sp.value
+        root.props = props
+      }
+
+      const countOf = (roots: readonly Block[]): number => flatten({ roots: [...roots] }).length
+      const rootIds: string[] = []
+      let insertedCount = 0
+      // 目标位空块占位且无子树 ⇒ 首根接管（与粘贴同一判据）；journal 的 canWriteText=false 天然不在此列
+      const takeover =
+        isBlankPlaceholder(parent) &&
+        !parent.children.some((c) => !isDeleted(c)) &&
+        (index === undefined || index === 0)
+      if (takeover) {
+        const first = forest[0]!
+        tx.patch(parent.id, (b) => {
+          setBlockType(b, blockTypeOf(first))
+          writeBlockContent(b, first.content)
+          const props = { ...(b.props ?? {}), ...(first.props ?? {}) }
+          if (tagIds.length > 0) props._tags = [...tagIds]
+          for (const sp of storedProps) props[sp.propId] = sp.value
+          if (Object.keys(props).length === 0) delete b.props
+          else b.props = props
+        })
+        rootIds.push(parent.id)
+        first.children.forEach((c, i) => tx.insert(c, parent.id, i))
+        insertedCount += countOf(first.children)
+        const rest = forest.slice(1)
+        if (rest.length > 0) {
+          const pp = kb.parentOf(parent.id)
+          const siblings = pp ? pp.children : kb.roots()
+          const at = siblings.findIndex((x) => x.id === parent.id) + 1
+          rest.forEach((r, i) => tx.insert(r, pp?.id ?? null, at + i))
+          rootIds.push(...rest.map((r) => r.id))
+          insertedCount += countOf(rest)
+        }
+      } else {
+        const at = index ?? parent.children.length
+        forest.forEach((r, i) => tx.insert(r, parent.id, at + i))
+        rootIds.push(...forest.map((r) => r.id))
+        insertedCount += countOf(forest)
+      }
+      return { rootIds, insertedCount }
+    })
+    return { ...out.result, unsupported: parsed.unsupported, created }
+  }
+
+  /* ---------------------------------------------------------- find-blocks */
+
+  const find = (args: Record<string, unknown>): ApiFindResult => {
+    const warnings: string[] = []
+    let impossible = false
+    const conditions: QueryNode[] = []
+
+    let tagRefs: NameRef[] = []
+    if (args.tags !== undefined) {
+      if (!Array.isArray(args.tags)) throw badArgs('tags must be an array')
+      tagRefs = args.tags.map((t, i) => parseNameRef(t, `tags[${i}]`))
+    }
+    const tagIds: string[] = []
+    for (const ref of tagRefs) {
+      const id = resolveTagRead(ref)
+      if (id === undefined) {
+        warnings.push(`unknown tag: ${nameRefLabel(ref)}`)
+        impossible = true
+      } else {
+        tagIds.push(id)
+        conditions.push({ tag: id })
+      }
+    }
+
+    if (args.props !== undefined) {
+      if (!isRecord(args.props)) throw badArgs('props must be an object')
+      for (const [key, raw] of Object.entries(args.props)) {
+        let def: Block | undefined
+        try {
+          def = resolveDef(key, tagIds)
+        } catch (e) {
+          if (e instanceof ApiCommandError) {
+            warnings.push(e.message)
+            impossible = true
+            continue
+          }
+          throw e
+        }
+        if (!def) {
+          warnings.push(`unknown property: ${key}`)
+          impossible = true
+          continue
+        }
+        const list = Array.isArray(raw) ? raw : [raw]
+        if (list.length === 0) throw badArgs(`props.${key} must not be empty`)
+        if (cardinalityOf(def) === 'one' && list.length > 1) {
+          throw badArgs(`property ${key} accepts a single value`)
+        }
+        const kind = propKindOf(def)
+        const items: unknown[] = []
+        let failed = false
+        for (let i = 0; i < list.length; i++) {
+          const v = list[i]
+          if (kind === 'select') {
+            const ref = parseNameRef(v, `props.${key}[${i}]`)
+            const id = resolveChoiceRead(def, ref)
+            if (id === undefined) { warnings.push(`unknown choice for ${key}: ${nameRefLabel(ref)}`); failed = true }
+            else items.push(id)
+          } else if (kind === 'ref') {
+            const b = resolveBlockRead(parseBlockRef(v, `props.${key}[${i}]`))
+            if (!b) { warnings.push(`unknown block for ${key}`); failed = true }
+            else items.push(b.id)
+          } else {
+            items.push(v)
+          }
+        }
+        if (failed) { impossible = true; continue }
+        if (cardinalityOf(def) === 'many' && items.length > 1) {
+          conditions.push({ any: items.map((v) => ({ prop: { id: def.id, eq: v } })) })
+        } else {
+          conditions.push({ prop: { id: def.id, eq: items[0] } })
+        }
+      }
+    }
+
+    if (args.textContains !== undefined) {
+      if (typeof args.textContains !== 'string' || args.textContains === '') {
+        throw badArgs('textContains must be a non-empty string')
+      }
+      conditions.push({ text: args.textContains })
+    }
+
+    if (args.block !== undefined) {
+      const ref = parseBlockRef(args.block, 'block')
+      const b = resolveBlockRead(ref)
+      if (!b) {
+        warnings.push('unknown block')
+        impossible = true
+      } else {
+        conditions.push({ is: b.id })
+      }
+    }
+
+    if (impossible) return { exists: false, total: 0, matches: [], warnings }
+    if (conditions.length === 0) throw badArgs('find-blocks requires at least one condition')
+
+    let limit = 20
+    if (args.limit !== undefined) {
+      if (typeof args.limit !== 'number' || !Number.isFinite(args.limit)) throw badArgs('limit must be a number')
+      limit = Math.min(100, Math.max(1, Math.trunc(args.limit)))
+    }
+
+    const where: QueryNode = conditions.length === 1 ? conditions[0]! : { all: conditions }
+    const hits = kb.query({ where }, { today: todayISO() })
+    const matches = hits.slice(0, limit).map((h) => {
+      const b = kb.get(h.blockId)
+      const props: Record<string, unknown> = {}
+      if (b?.props) {
+        for (const [k, v] of Object.entries(b.props)) {
+          if (!k.startsWith('_')) props[k] = v
+        }
+      }
+      return {
+        blockId: h.blockId,
+        parentId: h.path[h.path.length - 1] ?? null,
+        text: b ? plainText(b.content) : '',
+        props,
+      }
+    })
+    return { exists: hits.length > 0, total: hits.length, matches, warnings }
+  }
+
+  /* ---------------------------------------------------------- 门面（错误码折回执） */
+
+  const wrap = <T,>(fn: () => T): ApiCommandReply<T> => {
+    try {
+      return { ok: true, ...fn() }
+    } catch (e) {
+      if (e instanceof ApiCommandError) return { ok: false, error: { code: e.code, message: e.message } }
+      if (e instanceof AliasUncheckedError) return { ok: false, error: { code: 'alias-unchecked', message: e.message } }
+      if (e instanceof UnloadedAliasError) return { ok: false, error: { code: 'not-loaded', message: e.message } }
+      throw e
+    }
+  }
+
+  return {
+    apiInsertMarkdown: (args) => wrap(() => insert(args)),
+    apiFindBlocks: (args) => wrap(() => find(args)),
+  }
+}

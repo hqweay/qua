@@ -14,6 +14,8 @@ export interface InvokeResult {
   /** false ＝ 未处理，交给浏览器默认（未绑定的键 ⇒ 文本输入） */
   handled: boolean
   error?: string
+  /** 处理器的非布尔回执（机器接口用）；无载荷的处理器这一格恒缺席 */
+  result?: unknown
 }
 
 export class Registry {
@@ -88,9 +90,11 @@ export class Registry {
       return { ok: false, handled: false, error: msg }
     }
     let handled = true
+    let result: unknown
     try {
       const r = h(args, this.app)
       if (r === false) handled = false
+      else if (r !== undefined && typeof r !== 'boolean') result = r
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       this.app.toast(t('err.cmd.failed', { name, message: msg }), 'warn')
@@ -100,7 +104,7 @@ export class Registry {
     this.last = { name, via, at: Date.now(), handled }
     this.log.push({ name, via, at: Date.now() })
     this.app.ed.probe.lastCommand = { name, at: Date.now(), via }
-    return { ok: true, handled }
+    return result === undefined ? { ok: true, handled } : { ok: true, handled, result }
   }
 
   /**

@@ -56,6 +56,8 @@ export const MSG = {
   'cmd.editor.cut-blocks': '剪切块（粘贴时移动）',
   'cmd.editor.paste-into-selection': '粘贴到选中块后面',
   'cmd.editor.paste-markdown': '粘贴 Markdown',
+  'cmd.api.insertMarkdown': '插入 Markdown（机器接口）',
+  'cmd.api.findBlocks': '查找块（机器接口）',
   'menu.kw.richtext': '富文本',
   'cmd.selection.clear': '取消块选择',
   'cmd.selection.select-all-blocks': '全选块',
