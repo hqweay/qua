@@ -1,0 +1,131 @@
+/**
+ * **ParsedBlock → Block 森林**：markdown 解析结果的唯一构造者（模型层）。
+ *
+ * 粘贴（`view/editor/clipboard-ops`）与机器接口插入共用这一份——「解析出的树长成
+ * 什么块」只有一份答案，两处各拼一遍迟早会在引文／围栏／引用记号上分叉。
+ * 落点与撤销语义仍归调用方：这里只产出还没进树的块森林（引文行已是首个子块）。
+ *
+ * 引用目标的解析经注入的 `find`：找不到（或已删）⇒ `((id))` 原样留作文字，
+ * 与粘贴的既有降级同形；`annoQuote` 给了才带锚文本（粘贴路径从索引现取）。
+ */
+import { blockLabel, refTokensIn } from '../relations/ref.ts'
+import { externalUrlSpans } from '../relations/link.ts'
+import { CODE_TYPE, DIVIDER_TYPE, QUOTE_TYPE, setBlockType } from '../model/types.ts'
+import { normalizeStoredLang } from '../infra/code-lang.ts'
+import { normalizeRuns, textRuns, type Marks, type Run } from '../model/runs.ts'
+import {
+  CODE_TEXT_PROP,
+  DEFAULT_BLOCK_TYPE,
+  LANG_PROP,
+  isDeleted,
+  mkBlock,
+  type Block,
+} from '../model/model.ts'
+import { uuidv7Hex } from '../model/ids.ts'
+import type { ParsedBlock, ParsedInline } from './parse.ts'
+
+export interface ParsedBuildDeps {
+  /** 按 id 找块（引用记号解析；找不到⇒原样留文字） */
+  find: (id: string) => Block | undefined
+  /** 目标是区间锚点时的引文（锚文本）；无此需求的调用方不给 */
+  annoQuote?: (id: string) => string | undefined
+}
+
+/** 一枚外链 run 的形状（与编辑器插入外链同一份：空文本显示地址本身） */
+function linkRunOf(url: string, text?: string): Run {
+  const t = (text ?? '').trim()
+  return { id: uuidv7Hex(), t: 'link', v: t === '' ? url : t, url }
+}
+
+/** 句中 URL → link run；边界与协议白名单只有 `externalUrlSpans` 一份判据。 */
+function runsWithUrls(text: string, marks: Marks | undefined): Run[] {
+  const spans = externalUrlSpans(text)
+  if (spans.length === 0) return textRuns(text, marks)
+  const out: Run[] = []
+  let at = 0
+  for (const span of spans) {
+    if (span.start > at) out.push(...textRuns(text.slice(at, span.start), marks))
+    out.push(linkRunOf(span.url, span.text))
+    at = span.end
+  }
+  if (at < text.length) out.push(...textRuns(text.slice(at), marks))
+  return out
+}
+
+/** 正文里的 `((id))` 记号解析成引用 run；URL 扫描交给 `runsWithUrls`，不在同一处重写判据。 */
+function runsWithRefs(text: string, marks: Marks | undefined, deps: ParsedBuildDeps): Run[] {
+  const tokens = refTokensIn(text)
+  if (tokens.length === 0) return runsWithUrls(text, marks)
+  const out: Run[] = []
+  let at = 0
+  for (const t of tokens) {
+    if (t.start > at) out.push(...runsWithUrls(text.slice(at, t.start), marks))
+    const target = deps.find(t.id)
+    if (!target || isDeleted(target)) {
+      out.push(...textRuns(text.slice(t.start, t.end), marks))
+    } else {
+      // to 指向 anno ⇒ 这一处显示成引文片段，而不是宿主块的名字
+      const quote = deps.annoQuote?.(t.id)
+      out.push({
+        id: uuidv7Hex(),
+        t: 'ref',
+        to: t.id,
+        label: blockLabel(target, deps.find),
+        ...(quote ? { anchor: quote } : {}),
+      })
+    }
+    at = t.end
+  }
+  if (at < text.length) out.push(...runsWithUrls(text.slice(at), marks))
+  return out
+}
+
+function runsOf(inline: readonly ParsedInline[], deps: ParsedBuildDeps): Run[] {
+  const out: Run[] = []
+  for (const it of inline) {
+    if (it.t === 'text') out.push(...(it.marks?.code ? textRuns(it.v, it.marks) : runsWithRefs(it.v, it.marks, deps)))
+    else if (it.t === 'link') out.push(linkRunOf(it.url, it.v))
+    else {
+      const found = deps.find(it.id)
+      if (found && !isDeleted(found)) {
+        out.push({ id: uuidv7Hex(), t: 'ref', to: it.id, label: blockLabel(found, deps.find) })
+      } else {
+        out.push(...textRuns(`((${it.id}))`))
+      }
+    }
+  }
+  return normalizeRuns(out)
+}
+
+/**
+ * 解析结果是普通描述树：逐节点一块，引文是例外——它落成**行容器**（抬头只带类型，
+ * 引文正文是首个子块，每行一块可单独引用），其余子块从第 1 位接起；围栏的正文住
+ * `_code` 身体槽、行 `content` 留空（标题语义归编辑面，不在这里再造一份）。
+ */
+function blockOf(node: ParsedBlock, deps: ParsedBuildDeps): Block {
+  if (node.kind === 'quote') {
+    const b = mkBlock('')
+    setBlockType(b, QUOTE_TYPE)
+    b.children = [mkBlock(runsOf(node.inline, deps)), ...node.children.map((c) => blockOf(c, deps))]
+    return b
+  }
+  if (node.kind === 'fence') {
+    const b = mkBlock('')
+    setBlockType(b, CODE_TYPE)
+    const lang = normalizeStoredLang(node.lang)
+    b.props = { ...(b.props ?? {}), [CODE_TEXT_PROP]: node.code ?? '' }
+    if (lang) b.props[LANG_PROP] = lang
+    b.children = node.children.map((c) => blockOf(c, deps))
+    return b
+  }
+  const b = mkBlock(runsOf(node.inline, deps))
+  if (node.kind === 'divider') setBlockType(b, DIVIDER_TYPE)
+  else setBlockType(b, DEFAULT_BLOCK_TYPE)
+  b.children = node.children.map((c) => blockOf(c, deps))
+  return b
+}
+
+/** 整段解析结果 → 森林（根序即解析序；子的插入与落点归调用方的一笔事务） */
+export function blocksOfParsed(parsed: readonly ParsedBlock[], deps: ParsedBuildDeps): Block[] {
+  return parsed.map((n) => blockOf(n, deps))
+}

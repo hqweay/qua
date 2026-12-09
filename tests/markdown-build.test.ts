@@ -1,0 +1,62 @@
+/**
+ * ParsedBlock → Block 森林的构造判据：粘贴与机器接口插入共用这一份，
+ * 引文／围栏／引用记号的形状在这里钉住，两条写入路径不再各拼一遍。
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { parseMarkdown } from '../src/core/markdown/parse.ts'
+import { blocksOfParsed } from '../src/core/markdown/build.ts'
+import { blockTypeOf, mkBlock, prop } from '../src/core/model/model.ts'
+import { plainText } from '../src/core/model/runs.ts'
+import { CODE_TYPE, DIVIDER_TYPE, QUOTE_TYPE } from '../src/core/model/types.ts'
+
+const target = mkBlock('目标块')
+const find = (id: string) => (id === target.id ? target : undefined)
+
+test('普通树：正文与父子关系原样成块', () => {
+  const { blocks: parsed } = parseMarkdown('# A\n正文\n- 一\n  - 二')
+  const forest = blocksOfParsed(parsed, { find })
+  assert.equal(forest.length, 1)
+  assert.equal(plainText(forest[0]!.content), 'A')
+  assert.deepEqual(forest[0]!.children.map((c) => plainText(c.content)), ['正文', '一'])
+  assert.equal(plainText(forest[0]!.children[1]!.children[0]!.content), '二')
+})
+
+test('引文：抬头只带类型，引文正文落成首个子块', () => {
+  const { blocks: parsed } = parseMarkdown('> 一句')
+  const forest = blocksOfParsed(parsed, { find })
+  const q = forest[0]!
+  assert.equal(blockTypeOf(q), QUOTE_TYPE)
+  assert.equal(plainText(q.content), '', '引文抬头不带正文')
+  assert.equal(q.children.length, 1)
+  assert.equal(plainText(q.children[0]!.content), '一句')
+})
+
+test('围栏与分割线：代码住 _code 身体槽，行正文留空', () => {
+  const { blocks: parsed } = parseMarkdown('```ts\nconst x = 1\n```\n\n---')
+  const forest = blocksOfParsed(parsed, { find })
+  assert.equal(blockTypeOf(forest[0]!), CODE_TYPE)
+  assert.deepEqual(forest[0]!.content, [])
+  assert.equal(prop(forest[0]!, '_code'), 'const x = 1')
+  assert.equal(prop(forest[0]!, '_lang'), 'typescript', '语言存规范 id（ts 是别名）')
+  assert.equal(blockTypeOf(forest[1]!), DIVIDER_TYPE)
+})
+
+test('引用记号：目标在 ⇒ ref run 带名；不在 ⇒ 原样留文字', () => {
+  const { blocks: parsed } = parseMarkdown(`看 ((${target.id})) 与 ((0123456789abcdef))`)
+  const forest = blocksOfParsed(parsed, { find })
+  const runs = forest[0]!.content
+  const ref = runs.find((r) => r.t === 'ref')
+  assert.equal(ref?.t === 'ref' ? ref.to : undefined, target.id)
+  assert.match(plainText(runs), /\(\(0123456789abcdef\)\)/, '找不到的目标不消失')
+})
+
+test('行内：标记保留，句中网址成 link，代码段内的记号不解析', () => {
+  const { blocks: parsed } = parseMarkdown('**粗** 见 https://a.b/x 与 `((0123456789abcdef))`')
+  const forest = blocksOfParsed(parsed, { find })
+  const runs = forest[0]!.content
+  assert.ok(runs.some((r) => r.t === 'text' && r.marks?.bold === true), '粗体保留')
+  assert.ok(runs.some((r) => r.t === 'link' && r.url === 'https://a.b/x'), '网址成原子')
+  assert.ok(!runs.some((r) => r.t === 'ref'), '代码段里的 ((id)) 是字面')
+  assert.match(plainText(runs), /\(\(0123456789abcdef\)\)/)
+})

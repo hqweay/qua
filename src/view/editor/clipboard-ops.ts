@@ -10,22 +10,17 @@ import {
   bareExternalUrl,
   externalUrlSpans,
   blankRowKind,
+  blocksOfParsed,
+  blockTypeOf,
   canWriteText,
-  DEFAULT_BLOCK_TYPE,
-  DIVIDER_TYPE,
-  CODE_TYPE,
   CODE_TEXT_PROP,
   LANG_PROP,
-  QUOTE_TYPE,
   isAutomationBlock,
-  normalizeStoredLang,
   isBlankPlaceholder,
   isQueryBlock,
-  normalizeRuns,
   parseMarkdown,
   setBlockType,
   type ParsedBlock,
-  type ParsedInline,
   hasDescendant,
   isDeleted,
   isFolded,
@@ -204,92 +199,33 @@ export class ClipboardOps {
     const inserted: string[] = []
     try {
       this.ed.write((tx) => {
-        const runsOf = (inline: readonly ParsedInline[]): InlineRun[] => {
-          const out: InlineRun[] = []
-          for (const it of inline) {
-            if (it.t === 'text') out.push(...(it.marks?.code ? textRuns(it.v, it.marks) : this.runsWithRefs(it.v, it.marks)))
-            else if (it.t === 'link') out.push(linkRunOf(it.url, it.v))
-            else {
-              const found = this.ed.store.find(it.id)
-              if (found && !isDeleted(found)) {
-                out.push({ id: uuidv7Hex(), t: 'ref', to: it.id, label: blockLabel(found, (id) => this.ed.store.find(id)) })
-              } else {
-                out.push(...textRuns(`((${it.id}))`))
-              }
-            }
-          }
-          return normalizeRuns(out)
-        }
-        const make = (node: ParsedBlock): Block => {
-          // 代码文档住 `_code`（身体）；行文本是标题，围栏里的字不进 content
-          const b = mkBlock(node.kind === 'fence' ? '' : runsOf(node.inline))
-          if (node.kind === 'quote') setBlockType(b, QUOTE_TYPE)
-          else if (node.kind === 'divider') setBlockType(b, DIVIDER_TYPE)
-          else if (node.kind === 'fence') {
-            setBlockType(b, CODE_TYPE)
-            const lang = normalizeStoredLang(node.lang)
-            b.props = { ...(b.props ?? {}), [CODE_TEXT_PROP]: node.code ?? '' }
-            if (lang) b.props = { ...(b.props ?? {}), [LANG_PROP]: lang }
-          }
-          return b
-        }
-        /**
-         * 解析结果是普通描述树，按显式栈插入；块树遍历仍只走 `walkForest` 一个入口。
-         * 引述粘贴成**行容器**：抬头只带变体，引文正文落成首个子块（每行一块，可单独引用）；
-         * 抬头自己的 children 从 index 1 接起（0 被首行占了）。其余类型一节点一块。
-         */
-        const insertTree = (nodes: readonly ParsedBlock[], parentId: string | null, at: number): void => {
-          type Frame = { nodes: readonly ParsedBlock[]; parentId: string | null; at: number; i: number }
-          const stack: Frame[] = [{ nodes, parentId, at, i: 0 }]
-          while (stack.length > 0) {
-            const f = stack[stack.length - 1]!
-            if (f.i >= f.nodes.length) {
-              stack.pop()
-              continue
-            }
-            const node = f.nodes[f.i++]!
-            const b = make(node)
-            tx.insert(b, f.parentId, f.at++)
-            inserted.push(b.id)
-            if (node.kind === 'quote') {
-              writeBlockContent(b, [])
-              const line = mkBlock(runsOf(node.inline))
-              tx.insert(line, b.id, 0)
-              inserted.push(line.id)
-              if (node.children.length > 0) stack.push({ nodes: node.children, parentId: b.id, at: 1, i: 0 })
-            } else if (node.children.length > 0) {
-              stack.push({ nodes: node.children, parentId: b.id, at: 0, i: 0 })
-            }
-          }
+        // 解析树 → 块森林的构造只有一份（core），粘贴只管落点与一笔撤销
+        const forest = blocksOfParsed(blocks, {
+          find: (id) => this.ed.store.find(id),
+          annoQuote: (id) => this.ed.store.index.annos.get(id)?.anno.quote?.exact,
+        })
+        const insertForest = (nodes: readonly Block[], parentId: string | null, at: number): void => {
+          nodes.forEach((b, i) => {
+            tx.insert(b, parentId, at + i)
+            inserted.push(...flatten({ roots: [b] }).map((x) => x.id))
+          })
         }
 
         if (takeover) {
-          const first = blocks[0]!
-          if (first.kind === 'quote') {
-            // 抬头留空（只画徽章），引文正文搬进首个子块
-            tx.patch(targetId, (b) => {
-              setBlockType(b, QUOTE_TYPE)
-              writeBlockContent(b, [])
-            })
-            const line = mkBlock(runsOf(first.inline))
-            tx.insert(line, targetId, 0)
-            insertTree(first.children, targetId, 1)
-          } else {
-            tx.patch(targetId, (b) => {
-              if (first.kind === 'divider') setBlockType(b, DIVIDER_TYPE)
-              else if (first.kind === 'fence') {
-                setBlockType(b, CODE_TYPE)
-                const lang = normalizeStoredLang(first.lang)
-                if (lang) b.props = { ...(b.props ?? {}), [LANG_PROP]: lang }
-              } else setBlockType(b, DEFAULT_BLOCK_TYPE)
-              writeBlockContent(b, first.kind === 'fence' ? [] : runsOf(first.inline))
-              if (first.kind === 'fence') b.props = { ...(b.props ?? {}), [CODE_TEXT_PROP]: first.code ?? '' }
-            })
-            insertTree(first.children, targetId, 0)
-          }
-          insertTree(blocks.slice(1), floc.parent?.id ?? null, floc.index + 1)
+          const first = forest[0]!
+          // 首块接管目标行：类型与正文搬过去（围栏的 `_code`/`_lang` 只抄给了才写，与旧分支同口径）
+          tx.patch(targetId, (b) => {
+            setBlockType(b, blockTypeOf(first))
+            writeBlockContent(b, first.content)
+            const code = first.props?.[CODE_TEXT_PROP]
+            if (code !== undefined) b.props = { ...(b.props ?? {}), [CODE_TEXT_PROP]: code }
+            const lang = first.props?.[LANG_PROP]
+            if (lang !== undefined) b.props = { ...(b.props ?? {}), [LANG_PROP]: lang }
+          })
+          insertForest(first.children, targetId, 0)
+          insertForest(forest.slice(1), floc.parent?.id ?? null, floc.index + 1)
         } else {
-          insertTree(blocks, floc.parent?.id ?? null, floc.index + 1)
+          insertForest(forest, floc.parent?.id ?? null, floc.index + 1)
         }
         return true
       })
