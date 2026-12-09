@@ -76,7 +76,7 @@ export interface Index {
   /**
    * 入向关系：targetId → 指向它的边。
    *
-   * ⚠️ 关系有 kind：`inline`／`property`／`embed`／`tag`／`tagMention`／`belongsTo`／`item`。
+   * ⚠️ 关系有 kind：`inline`／`property`／`embed`／`tag`／`tagMention`／`belongsTo`／`annotates`／`cites`／`item`。
    *    不要再把「标签归属」和「正文引用」合成一张无 kind 的计数表——那会让
    *    「谁归我管」和「谁指向我」变成同一个答案。
    */

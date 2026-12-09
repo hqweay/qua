@@ -17,6 +17,7 @@ import { propKindOf, type PropKind } from '../props/props.ts'
 import { readEmbed } from '../views/embed.ts'
 import { parentIdsOf } from './hierarchy.ts'
 import { annotatesPairsOf } from './annotates.ts'
+import { citeTargetOf } from './cite.ts'
 import { walkForest } from '../model/walk.ts'
 
 /**
@@ -31,6 +32,7 @@ import { walkForest } from '../model/walk.ts'
  * | `tagMention` | 正文里 `flavor:'#'` 且目标仍是标签类的 ref run | 谁在正文里用行内标签指向我 |
  * | `belongsTo` | `_belongsTo` | 谁归在谁下面 |
  * | `annotates` | `_annotates`（备注块的指向槽） | 谁在评论我的一段 |
+ * | `cites` | `_cite.block`（摘录块的出处槽） | 谁把我摘出来／引用了 |
  * | `item` | `_items` | 谁把我收进集合 |
  */
 export type RelationKind =
@@ -41,19 +43,22 @@ export type RelationKind =
   | 'tagMention'
   | 'belongsTo'
   | 'annotates'
+  | 'cites'
 
 /**
- * 「引用」收四类：正文引用、属性引用、露面指针、**行内标签**（指向标签类的 `#名`）。
+ * 「引用」收五类：正文引用、属性引用、露面指针、**行内标签**（指向标签类的 `#名`）、
+ * **摘录**（`_cite.block` 指向书）。
  * 行内标签有指向边、点击跳目标、改名跟随，符合术语表「引用＝有指向边的出现」；
  * 它的**分类语义**由 `{tag}` 另答，不影响它作为引用被计数与查询。
+ * 摘录同理：它是一条指向书的边；「它是从书里摘的」这层语义由出处 chip／阅读面另答。
  * 标签归属（`tag`）与备注（`annotates`）是另外两种事实，不是引用。
  */
-export type RefKind = Extract<RelationKind, 'inline' | 'property' | 'embed' | 'tagMention'>
+export type RefKind = Extract<RelationKind, 'inline' | 'property' | 'embed' | 'tagMention' | 'cites'>
 
-export const REFERENCE_KINDS: readonly RefKind[] = ['inline', 'property', 'embed', 'tagMention']
+export const REFERENCE_KINDS: readonly RefKind[] = ['inline', 'property', 'embed', 'tagMention', 'cites']
 
 export function isRefKind(v: unknown): v is RefKind {
-  return v === 'inline' || v === 'property' || v === 'embed' || v === 'tagMention'
+  return v === 'inline' || v === 'property' || v === 'embed' || v === 'tagMention' || v === 'cites'
 }
 
 /** 一个边对象。同一 `(from,to,kind,propId,view,pos)` 只出现一次；`inline` 用 `count` 记次数。 */
@@ -135,6 +140,10 @@ export function relationEdgesOfBlock(
   for (const pair of annotatesPairsOf(block)) {
     out.push({ from: block.id, to: pair.block, kind: 'annotates', propId: pair.anno })
   }
+
+  // 摘录边：一条摘录 → 它引的那本书。跨页位置住 `_cite.locator`，边只记「谁指向谁」。
+  const citeTo = citeTargetOf(block)
+  if (citeTo) out.push({ from: block.id, to: citeTo, kind: 'cites' })
   return out
 }
 

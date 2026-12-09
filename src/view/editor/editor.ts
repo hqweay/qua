@@ -2934,8 +2934,9 @@ export class BlockEditor {
    * 增量维护，「谁指向我」本来就有现成答案——逐块扫 run 的写法让每次输入都遍历
    * 全部块（块越多越像「每键全树」），而它要的只是这几条入边。
    *
-   * 只认三种会**在正文里显示目标名字**的边：正文引用（`inline`）、行内标签露面
-   * （`tagMention`）、`_tags` 归属（`tag`）。属性值与嵌入的显示名由各自的身体负责，
+   * 只认会**在行上显示目标名字**的边：正文引用（`inline`）、行内标签露面
+   * （`tagMention`）、`_tags` 归属（`tag`）、摘录（`cites`——摘录离开书页时，
+   * 出处 chip 会显示书名）。属性值与嵌入的显示名由各自的身体负责，
    * 不在这行正文里——多画一遍只是白换 DOM。
    *
    * ⚠️ 只重画**本视图内**的块：别的页里也有指向它的引用，但那些 DOM 不在 `doc` 里，
@@ -2944,7 +2945,7 @@ export class BlockEditor {
   renderRefSources(id: string): void {
     const sources = new Set<string>()
     for (const e of relationsTo(this.store.index, id)) {
-      if (e.kind === 'inline' || e.kind === 'tagMention' || e.kind === 'tag') sources.add(e.from)
+      if (e.kind === 'inline' || e.kind === 'tagMention' || e.kind === 'tag' || e.kind === 'cites') sources.add(e.from)
     }
     for (const sourceId of sources) {
       if (sourceId === id) continue

@@ -1,8 +1,8 @@
 /**
- * **关系层**：引用／属性引用／标签归属／标签提及是四种不同的事实。
+ * **关系层**：正文引用／属性引用／行内标签／露面／摘录／标签归属是不同的事实。
  *
  * 这组测试钉住四件事：
- *   ① `{ref}` 默认收 inline／property／embed，**不收**标签归属与 `#标签` 分类提及；
+ *   ① `{ref}` 默认收 `REFERENCE_KINDS`（含摘录），**不收**标签归属；
  *   ② `#名` 按**目标身份**分两半：指向标签类是分类提及，指向记录（行内实例）是引用；
  *   ③ `{ref:{kind}}` 能把三种引用收窄；
  *   ④ 派生栏的「成员」「提及」与关系索引是同一份口径（不另扫一遍正文）。
@@ -99,6 +99,39 @@ test('行内实例与行内标签都是引用：#名 按目标身份分 inline�
   assert.deepEqual(mentions.map((r) => r.block.id), [], '原子不进提及栏')
   const tagRows = derivedRecordsOf(tag, kb, 'refs')
   assert.deepEqual(tagRows.map((r) => r.block.id), ['note'], '标签的引用栏收行内标签')
+})
+
+test('摘录：_cite 派生 cites 边，进引用口径与反链栏', () => {
+  const book = b('book', '一本书')
+  const quote = b('quote', '一句引文', {
+    props: { _cite: { block: 'book', locator: { kind: 'epub', cfi: 'epubcfi(/6/2)' } } },
+  })
+  const blocks = [book, quote]
+  const ids = (where: QueryNode) => runQuery({ where }, { blocks }).map((h) => h.blockId)
+  assert.deepEqual(ids({ ref: 'book' }), ['quote'], '摘录也算引用')
+  assert.deepEqual(ids({ ref: { to: 'book', kind: 'cites' } }), ['quote'], '可按 cites 收窄')
+  assert.deepEqual(ids({ ref: { to: 'book', kind: 'inline' } }), [], '摘录不是正文引用')
+
+  const idx = rebuild(blocks)
+  assert.deepEqual(
+    queryByIndex(idx, blocks, { where: { ref: 'book' } }).map((h) => h.blockId),
+    ['quote'],
+    '索引路径与纯函数路径同口径',
+  )
+
+  const kb = new MemoryKb(new BlockStore(blocks))
+  const refs = derivedRecordsOf(book, kb, 'refs')
+  assert.deepEqual(refs.map((r) => r.block.id), ['quote'], '反链栏列得出摘录')
+  assert.deepEqual(refs[0].derived?.relKindKeys, ['cites'])
+  assert.deepEqual(refs[0].derived?.relKinds, ['摘录'])
+})
+
+test('坏 _cite 不产生边：摘录退化成普通块，不静默指错', () => {
+  const book = b('book', '一本书')
+  const quote = b('quote', '一句引文', {
+    props: { _cite: { block: 'book', locator: { kind: 'pdf', spans: [] } } },
+  })
+  assert.deepEqual(runQuery({ where: { ref: 'book' } }, { blocks: [book, quote] }), [])
 })
 
 test('canonicalSpec：ref 的对象形式能存活，kind 规范成数组', () => {

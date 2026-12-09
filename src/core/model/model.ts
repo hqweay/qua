@@ -491,6 +491,12 @@ export type SystemPropId =
    */
   | '_annotates'
   /**
+   * 摘录块的出处槽：引自哪本书、哪个位置
+   * （见 `core/relations/cite.ts` 的 `citeOf`）。
+   * 与 `_annotates` 同族——槽是唯一真相，`cites` 边由索引派生、不落盘。
+   */
+  | '_cite'
+  /**
    * 这块带着哪些标签：**有序的标签块 id 列表**（见 `core/tags.ts` 的 `tagIdsOf`）。
    *
    * 存 id 不存名字：标签块能改名，归属不该跟着失效。

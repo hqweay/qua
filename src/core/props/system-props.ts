@@ -50,6 +50,7 @@ import { isAssetAlignValue, isAssetSlotValue, isAssetWidthValue, isCodeTextValue
 import { TAGS_PROP, isTagRefList } from '../identity/tags.ts'
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
 import { ANNOTATES_PROP, isAnnotatesPairs } from '../relations/annotates.ts'
+import { CITE_PROP, isCiteValue } from '../relations/cite.ts'
 import { isJournalDate } from '../identity/journal.ts'
 import { isConflictEntries } from '../sync/conflicts.ts'
 import {
@@ -159,6 +160,8 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [CONFLICTS_PROP]: isConflictEntries,
   // 备注边：备注块 → 它标注的（宿主块，区间锚）对
   [ANNOTATES_PROP]: isAnnotatesPairs,
+  // 摘录出处：摘录块 → 书块 id ＋ locator；槽是唯一真相，cites 边由它派生
+  [CITE_PROP]: isCiteValue,
   // 删除标记：正常只经 `block.exist` 走（`isPropCell` 把它挡在 prop op 外），
   // 登记在这里是收端的完整性——真有人把它当 prop.set 送来，值必须是毫秒数
   [DELETED_AT_PROP]: (v) => typeof v === 'number',

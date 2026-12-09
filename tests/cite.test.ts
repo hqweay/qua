@@ -1,0 +1,73 @@
+/**
+ * **摘录出处槽**（`_cite`）的形状判据与派生边。
+ *
+ * 钉住四件事：
+ *   ① 合法形状：PDF（单／多 span）与 EPUB CFI 都过，且只读不猜；
+ *   ② 坏形状一律拒：空书 id、未知 kind、page 0、空 rects、非有限数、非对象；
+ *   ③ 写闸登记：`systemPropViolation('_cite', …)` 与判据同一份（漏登记 ⇒ 写不进去）；
+ *   ④ `cites` 不进改指：`RetargetKind` 在类型上就排掉它（出处带 locator，改指＝伪造页码）。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { CITE_PROP, citeOf, citeTargetOf, isCiteValue, type Block, type CiteRef, type CiteSpan, type RetargetKind } from '../src/core/index.ts'
+import { systemPropViolation } from '../src/core/props/system-props.ts'
+import { textRuns } from '../src/core/model/runs.ts'
+
+type Assert<T extends true> = T
+/** 编译期断言：`cites` 不是可改指的 kind。 */
+export type CitesIsNotRetargetable = Assert<'cites' extends RetargetKind ? false : true>
+
+const block = (extra: Partial<Block> = {}): Block => ({
+  id: 'quote',
+  content: textRuns('一句引文'),
+  children: [],
+  created: 1,
+  modified: 1,
+  ...extra,
+})
+
+const pdf = (spans: readonly CiteSpan[]): CiteRef => ({
+  block: 'book',
+  locator: { kind: 'pdf', spans },
+})
+
+const rect = { x: 0.1, y: 0.2, w: 0.3, h: 0.02 }
+
+test('合法：PDF 单 span／跨页多 span／EPUB CFI 都过', () => {
+  assert.equal(isCiteValue(pdf([{ page: 42, rects: [rect] }])), true)
+  assert.equal(isCiteValue(pdf([{ page: 42, rects: [rect, { ...rect, y: 0.9 }] }, { page: 43, rects: [rect] }])), true)
+  assert.equal(isCiteValue({ block: 'book', locator: { kind: 'epub', cfi: 'epubcfi(/6/4[chap01]!/4/2,/1:0,/1:12)' } }), true)
+})
+
+test('坏形状一律拒：写闸与读判据同一份', () => {
+  const bad: unknown[] = [
+    null,
+    [],
+    'epubcfi(…)',
+    { block: '', locator: { kind: 'epub', cfi: 'epubcfi(/6/2)' } },
+    { block: 'book' },
+    { block: 'book', locator: { kind: 'mobi', cfi: 'x' } },
+    { block: 'book', locator: { kind: 'epub', cfi: '   ' } },
+    { block: 'book', locator: { kind: 'pdf', spans: [] } },
+    { block: 'book', locator: { kind: 'pdf', spans: [{ page: 0, rects: [rect] }] } },
+    { block: 'book', locator: { kind: 'pdf', spans: [{ page: 1.5, rects: [rect] }] } },
+    { block: 'book', locator: { kind: 'pdf', spans: [{ page: 1, rects: [] }] } },
+    { block: 'book', locator: { kind: 'pdf', spans: [{ page: 1, rects: [{ x: 0, y: 0, w: 0, h: 0.1 }] }] } },
+    { block: 'book', locator: { kind: 'pdf', spans: [{ page: 1, rects: [{ x: 0, y: 0, w: Number.NaN, h: 0.1 }] }] } },
+  ]
+  for (const v of bad) {
+    assert.equal(isCiteValue(v), false)
+    assert.equal(systemPropViolation(CITE_PROP, v), 'invalid value for system prop "_cite"')
+  }
+  const good = pdf([{ page: 1, rects: [rect] }])
+  assert.equal(systemPropViolation(CITE_PROP, good), null)
+})
+
+test('citeOf／citeTargetOf：缺槽或坏值返回 null，不静默指一个不存在的书', () => {
+  assert.equal(citeOf(block()), null)
+  assert.equal(citeTargetOf(block()), null)
+  const good = pdf([{ page: 42, rects: [rect] }])
+  assert.equal(citeTargetOf(block({ props: { [CITE_PROP]: good } })), 'book')
+  assert.deepEqual(citeOf(block({ props: { [CITE_PROP]: good } })), good)
+  assert.equal(citeTargetOf(block({ props: { [CITE_PROP]: { block: '', locator: good.locator } } })), null)
+})

@@ -640,7 +640,28 @@ export function outermostHits(records: readonly ViewRecord[]): {
   return { roots, contexts }
 }
 
-/** 引用行：一个来源块一行，带**次数**与**关系 kind**（正文／属性·字段名／嵌入） */
+/**
+ * 引用行上的 kind 标签：**按 RefKind 穷举**。
+ *
+ * 用 Record 而不是 if/else：新增一个 RefKind 而忘了给标签，编译就红——
+ * 否则它会落进兜底分支被静默标成别的种类（摘录差点被标成「露面」）。
+ */
+const REF_KIND_LABELS: Readonly<
+  Record<RefKind, (m: { props: ReadonlySet<string> }, names: ReadonlyMap<string, string>) => string[]>
+> = {
+  inline: () => [t('ui.mount.kind.inline')],
+  property: (m, names) => {
+    const props = [...m.props].map((id) => names.get(id) ?? '').filter((x) => x !== '')
+    return props.length === 0
+      ? [t('ui.mount.kind.property')]
+      : props.map((p) => t('ui.mount.kind.propertyWith', { name: p }))
+  },
+  embed: () => [t('ui.mount.kind.embed')],
+  tagMention: () => [t('ui.mount.kind.tagMention')],
+  cites: () => [t('ui.mount.kind.cites')],
+}
+
+/** 引用行：一个来源块一行，带**次数**与**关系 kind**（正文／属性·字段名／嵌入／行内标签／摘录） */
 function refRecords(host: Block, kb: KbClient, rows: readonly ViewRecord[]): ViewRecord[] {
   const bySource = new Map<string, { count: number; kinds: Set<RefKind>; props: Set<string> }>()
   for (const e of kb.relationsTo(host.id)) {
@@ -659,15 +680,7 @@ function refRecords(host: Block, kb: KbClient, rows: readonly ViewRecord[]): Vie
     const labels: string[] = []
     for (const kind of REFERENCE_KINDS) {
       if (!m.kinds.has(kind)) continue
-      if (kind === 'property') {
-        const props = [...m.props].map((id) => names.get(id) ?? '').filter((x) => x !== '')
-        if (props.length === 0) labels.push(t('ui.mount.kind.property'))
-        for (const p of props) labels.push(t('ui.mount.kind.propertyWith', { name: p }))
-      } else if (kind === 'tagMention') {
-        labels.push(t('ui.mount.kind.tagMention'))
-      } else {
-        labels.push(t(kind === 'inline' ? 'ui.mount.kind.inline' : 'ui.mount.kind.embed'))
-      }
+      labels.push(...REF_KIND_LABELS[kind](m, names))
     }
     return { ...r, derived: { refCount: m.count, relKinds: labels, relKindKeys: REFERENCE_KINDS.filter((k) => m.kinds.has(k)) } }
   })

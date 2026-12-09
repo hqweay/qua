@@ -1,10 +1,13 @@
 /**
  * **改指计划**：把「指向某块的一枚指针」改指到另一块。
  *
- * 一个块上持有五种指向他块的 id：正文引用（run.to）、行内标签（run.to + flavor '#'）、
- * 属性引用（props[propId]）、露面指针（_embed.block）、块标签（_tags 里的标签 id）。
- * 它们都由 `relationEdgesOfBlock` 收进同一张派生边表 —— 所以「谁指向 from」有唯一读面，
- * 按 kind 分派写回各自的槽即可。
+ * 一个块上持有六种指向他块的 id：正文引用（run.to）、行内标签（run.to + flavor '#'）、
+ * 属性引用（props[propId]）、露面指针（_embed.block）、块标签（_tags 里的标签 id）、
+ * 摘录出处（_cite.block）。它们都由 `relationEdgesOfBlock` 收进同一张派生边表 ——
+ * 所以「谁指向 from」有唯一读面，按 kind 分派写回各自的槽即可。
+ *
+ * 摘录出处**不在改指范围**：它带着 locator（`p.42` 只对那本书成立），改指会伪造页码；
+ * 要换书就删掉重摘（`RetargetKind` 已在类型上排掉 `cites`）。
  *
  * 为什么是纯计划而不是直接写：
  *   · 预览与提交要用**同一份**重算结果；提交前全量重扫、比对，不一致就零写入。
@@ -20,8 +23,15 @@ import { canRewriteContent } from '../model/types.ts'
 import type { Run } from '../model/runs.ts'
 import { isRefKind, type RelationEdge, type RefKind } from './relations.ts'
 
-/** tag 不在 RefKind 里——它是归属，由成员栏入口显式选 */
-export type RetargetKind = RefKind | 'tag'
+/**
+ * 改指的目标 kind。
+ *
+ * `tag` 不在 RefKind 里——它是归属，由成员栏入口显式选。
+ * **`cites` 被排掉**：出处是「这份字节的坐标」（`p.42` 只对那本书成立），
+ * 改指到另一块会把 locator 变成假话。换书＝删掉这条摘录重摘，或者另开
+ * 「重新挂出处」的动作；不混进通用改指。
+ */
+export type RetargetKind = Exclude<RefKind, 'cites'> | 'tag'
 
 /**
  * 一个待写补丁：只记「哪一块、改成什么」，不记怎么落盘。
@@ -50,7 +60,7 @@ export interface RetargetPlanInput {
   edges: readonly RelationEdge[]
   /** 按 id 取源块（活块；软删来源不在读面里） */
   find: (id: string) => Block | undefined
-  /** 本次要迁的 kind；缺省＝全部引用 kind（含 tagMention，不含 tag） */
+  /** 本次要迁的 kind；缺省＝全部可改指的引用 kind（不含 tag／cites） */
   kinds?: readonly RetargetKind[]
   /** 标签类块 id 集（与边层 `collectTagClassIds` 同一份）；跨类改指检查用 */
   tagClassIds: ReadonlySet<string>
@@ -92,6 +102,8 @@ export function planRetarget(fromId: string, toId: string, input: RetargetPlanIn
     if (e.to !== fromId) continue
     const kind = e.kind
     if (kind !== 'tag' && !isRefKind(kind)) continue
+    // 出处带 locator，改指会伪造页码；即使调用方把边递进来也跳过（零补丁、零计数）
+    if (kind === 'cites') continue
     if (!kinds.has(kind)) continue
     const src = input.find(e.from)
     if (!src) continue

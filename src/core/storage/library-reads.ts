@@ -779,8 +779,8 @@ function pushdownOf(plan: CandidatePlan, opts: PageSqlOpts): {
  * `opts.derived` ＝ **派生两表可信**（`derived_state === 'ready'`）。它只决定「收窄得多准」，
  * 不决定语义——两种模式都必须 ⊇ 真命中：
  *
- *   · 可信：`ref` 读 `BlockRelation`（行内／属性／嵌入三类边都在这张表里；旧的 content
- *     扫描只认行内 run，**不是超集**——属性指向与嵌入的源块会被静默丢掉），可见性读
+ *   · 可信：`ref` 读 `BlockRelation`（引用边——`REFERENCE_KINDS`——都在这张表里；旧的 content
+ *     扫描只认行内 run，**不是超集**——属性指向、嵌入与摘录的源块会被静默丢掉），可见性读
  *     物化的 `BlockIndex.hidden`（逐行的「自己或祖先被删」）。
  *   · 不可信：`ref` 退回 `visible`（宽，但真）；可见性退回根上的 `deleted` 位
  *     （软删页的后代仍算候选，多给不少给）。
