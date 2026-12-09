@@ -460,7 +460,14 @@ export interface QueryEnv {
    * ——缺省读面一个块都不命中（`NO_REF_FROMS`），不会静默放宽成「命中全库」。
    */
   refFroms?: RefFroms
-  tags: ReadonlySet<string>
+  /**
+   * `{tag}` 成员表：**按当前节点自己的标签 id 查**，不读整份 where 的并集。
+   *
+   * 并集会让两个不同标签在同一 `all` 里互相串味：`{all:[{tag:A},{tag:B}]}` 退化成
+   * `any`（只带 A 的块也命中两个原子）——与上面 `{ref}` 修复前同一族 bug。
+   * 候选层另取这些集合的并集（宽表只答 ⊇ 真命中），判定层必须逐条件精确。
+   */
+  tags: ReadonlyMap<string, ReadonlySet<string>>
   /**
    * **标签原子直读主体**（事件引擎的 before/after 主体适配专用）：置位时 `{tag}` 判定
    * 读**传入块自己的标签账**，不查 `tags` 成员集。为什么要注入位：reactor 跑在索引修补
@@ -993,7 +1000,9 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
       // 直读注入位：触发器主体的标签账（before 快照／刚写完的活块）是此刻的事实，
       // 索引成员表在这两个时刻都不可信（见 QueryEnv.blockLocalTags 的说明）
       if (env.blockLocalTags === true) return tagIdsOf(block).includes(typeof node.tag === 'string' ? node.tag : node.tag.id)
-      return env.tags.has(block.id)
+      const id = typeof node.tag === 'string' ? node.tag : node.tag.id
+      const desc = typeof node.tag === 'string' ? false : node.tag.desc === true
+      return env.tags.get(tagMemberKey(id, desc))?.has(block.id) ?? false
     }
     /**
      * 正文条件：字符串＝包含**作者文本**（行 ＋ `_code` 身体；原子不占格）；
@@ -1630,13 +1639,22 @@ const NEVER: QueryNode = { any: [] }
 
 
 /**
- * 满足 `tag` 条件的**块 id** 集合（一次性算出，避免每个块都扫一遍森林）。
+ * `{tag}` 成员表的键：同一标签的直读与「含子标签」是两种成员集，不许共用一格。
+ */
+export function tagMemberKey(id: string, desc: boolean): string {
+  return desc ? `d:${id}` : id
+}
+
+/**
+ * 按**每个 tag 条件自己**建成员表（一次性算出，避免每个块都扫一遍森林）。
  *
+ * ⚠️ 不能并成一张 `Set`：那会让 `all:[tag:A, tag:B]` 的两个原子问同一张并集表，
+ *    结果退化成 `any`。候选的并集由调用方从这些集合另取，宽表只用于候选层。
  * ⚠️ 标签名先解析成标签块 id，再按归属查：认 id 不认名字 ⇒ 标签改名不影响查询语义。
  *    名字解析不到 ⇒ **空集**（那个标签还不存在，自然没有块带它）—— 不是「当文本搜」。
  */
-function collectTags(node: QueryNode, forest: readonly Block[]): Set<string> {
-  const out = new Set<string>()
+function collectTags(node: QueryNode, forest: readonly Block[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
   /** 「含子标签」那几支共用的邻接表（`membersOf` 缺省每次现建一张） */
   let adj: Adjacency | undefined
   const visit = (n: QueryNode): void => {
@@ -1650,15 +1668,20 @@ function collectTags(node: QueryNode, forest: readonly Block[]): Set<string> {
       // 条件里的值就是**标签块 id**；id 解析不到活着的标签块 ⇒ 空集（那个标签不存在，自然没有块带它）—— 不是「当文本搜」
       const id = typeof n.tag === 'string' ? n.tag : n.tag.id
       const desc = typeof n.tag === 'string' ? false : n.tag.desc === true
+      const key = tagMemberKey(id, desc)
+      if (out.has(key)) return
       const tag = findById(forest, id)
-      if (!tag || !hasList(tag, 'tag')) return
-      if (!desc) {
-        for (const m of tagMemberIds(tag.id, forest)) out.add(m)
-        return
+      const members = new Set<string>()
+      if (tag && hasList(tag, 'tag')) {
+        if (!desc) {
+          for (const m of tagMemberIds(tag.id, forest)) members.add(m)
+        } else {
+          // 「含子标签」不在这里另写一套闭包：成员判据只有 `tag-tree.ts` 那份（同类栏／引用候选同源）
+          adj ??= buildAdjacency(forest)
+          for (const m of membersOf(tag.id, forest, adj)) members.add(m)
+        }
       }
-      // 「含子标签」不在这里另写一套闭包：成员判据只有 `tag-tree.ts` 那份（同类栏／引用候选同源）
-      adj ??= buildAdjacency(forest)
-      for (const m of membersOf(tag.id, forest, adj)) out.add(m)
+      out.set(key, members)
     }
   }
   visit(node)

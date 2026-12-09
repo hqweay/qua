@@ -1626,7 +1626,7 @@ test('候选抽取：可枚举形状走候选；不可枚举形状恰好回退�
   }
 })
 
-test('候选抽取：标签并集是当前语义（all:[A,B] 命中 A∪B，候选不能取交集丢行）', () => {
+test('标签多条件：all:[A,B] 判定是交集，候选取并集宽表；两条求值路径同解', () => {
   const tagA = mkTagBlock('甲签')
   const tagB = mkTagBlock('乙签')
   const blocks = [
@@ -1634,11 +1634,15 @@ test('候选抽取：标签并集是当前语义（all:[A,B] 命中 A∪B，候�
     tagB,
     b('onlyA', '只带甲', { props: { _tags: [tagA.id] } }),
     b('onlyB', '只带乙', { props: { _tags: [tagB.id] } }),
+    b('both', '两个都带', { props: { _tags: [tagA.id, tagB.id] } }),
     b('none', '都不带'),
   ]
-  const p = probeOf({ where: { all: [{ tag: tagA.id }, { tag: tagB.id }] } }, blocks)
+  const spec = { where: { all: [{ tag: tagA.id }, { tag: tagB.id }] } }
+  const p = probeOf(spec, blocks)
+  const walk = runQuery(spec, { blocks }).map((h) => h.blockId)
   assert.equal(p.candidate, 1)
-  assert.deepEqual(p.hits.map((x) => x.blockId), ['onlyA', 'onlyB'], '当前语义是并集，不是交集')
+  assert.deepEqual(p.hits.map((x) => x.blockId), ['both'], '两个标签在同一 all 里是 And，不是 Or')
+  assert.deepEqual(walk, ['both'], '纯函数路径与索引路径同解')
 })
 
 test('候选抽取：顶层精确日记一天一个；组合里的日记不去重', () => {
