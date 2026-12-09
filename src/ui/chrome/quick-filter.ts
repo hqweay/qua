@@ -109,6 +109,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     row.setAttribute('aria-label', deps.complexSummary ?? '')
     renderIcon(row, 'lucide:quote', 'quote', 'sm')
     row.append(document.createTextNode(deps.complexSummary ?? ''))
+    if (deps.onSavePreset) row.appendChild(savePresetButton(deps))
     host.appendChild(row)
   } else if (!active) {
     /* 没有条件就不画两列空壳：一句「显示全部」就是当前状态 */
@@ -124,6 +125,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
       filterCol('include', 'ui.filter.include', state.include, deps),
       filterCol('remove', 'ui.filter.remove', state.remove, deps),
     )
+    if (deps.onSavePreset) cols.appendChild(savePresetButton(deps))
     host.appendChild(cols)
   }
 
@@ -137,7 +139,6 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     title.className = 'quick-filter-saved-title'
     title.textContent = t('ui.filter.saved')
     head.appendChild(title)
-    if (deps.onSavePreset) head.appendChild(savePresetButton(deps))
     section.appendChild(head)
     const list = document.createElement('div')
     list.className = 'quick-filter-saved-list'
@@ -260,7 +261,6 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     })
     foot.appendChild(edit)
   }
-  if (saved.length === 0 && deps.onSavePreset) foot.appendChild(savePresetButton(deps))
   if (active && deps.onClear) {
     const clear = document.createElement('button')
     clear.type = 'button'
