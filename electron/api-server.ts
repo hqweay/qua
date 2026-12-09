@@ -75,9 +75,21 @@ function fingerprintOf(envelope: unknown): string | null {
   }
 }
 
+/**
+ * CORS 头（全响应）：浏览器扩展等页面代码要能读回执，带 Authorization 的请求还会先发
+ * 预检（OPTIONS）。放行 `*` 只解决「能不能读」，门禁仍是 Host 白名单＋Bearer token——
+ * 没有 token 的页面代码读得到 401，但拿不到任何数据。
+ */
+const CORS_HEADERS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'POST, OPTIONS',
+  'access-control-allow-headers': 'Authorization, Content-Type',
+  'access-control-max-age': '86400',
+}
+
 function sendJson(res: import('node:http').ServerResponse, status: number, body: unknown): void {
   const text = JSON.stringify(body)
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' })
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', ...CORS_HEADERS })
   res.end(text)
 }
 
@@ -114,6 +126,12 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
     if (url.pathname !== '/v1/invoke') {
       sendJson(res, 404, errorReply('not-found', 'only POST /v1/invoke exists'))
+      return
+    }
+    // 预检不带凭据、不触达数据：直接放行（真正的门禁在下面 Host＋token 两关）
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, CORS_HEADERS)
+      res.end()
       return
     }
     if (req.method !== 'POST') {

@@ -10,6 +10,7 @@ import { createApiServer } from '../electron/api-server.ts'
 interface Resp {
   status: number
   body: { ok?: boolean; error?: { code?: string } }
+  headers: Record<string, string | string[] | undefined>
 }
 
 function call(
@@ -30,9 +31,13 @@ function call(
         res.on('data', (c: Buffer) => chunks.push(c))
         res.on('end', () => {
           try {
-            resolve({ status: res.statusCode ?? 0, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Resp['body'] })
+            resolve({
+              status: res.statusCode ?? 0,
+              body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Resp['body'],
+              headers: res.headers,
+            })
           } catch {
-            resolve({ status: res.statusCode ?? 0, body: {} })
+            resolve({ status: res.statusCode ?? 0, body: {}, headers: res.headers })
           }
         })
       },
@@ -122,6 +127,16 @@ test('正常往返 200；无渲染层 503；错误码映射 not-found 404 / 冲�
       body: JSON.stringify({ command: 'core.api/insert-markdown', args: { __err: 'idempotency_conflict' } }),
     })
     assert.equal(conflict.status, 409)
+  })
+})
+
+test('CORS：OPTIONS 预检 204 且带放行头，正式响应也带 ACAO（扩展页面代码要能读回执）', async () => {
+  await withServer(async (port) => {
+    const pre = await call(port, { method: 'OPTIONS', headers: { origin: 'chrome-extension://abc', 'access-control-request-headers': 'authorization' } })
+    assert.equal(pre.status, 204)
+    assert.equal(pre.headers['access-control-allow-origin'], '*')
+    const ok = await call(port, { headers: AUTH, body: env() })
+    assert.equal(ok.headers['access-control-allow-origin'], '*')
   })
 })
 
