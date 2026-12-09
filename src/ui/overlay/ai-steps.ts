@@ -184,12 +184,15 @@ function dirArgButton(o: {
         onPick: (id) => {
           current = id
           o.apply(id)
+          btn.value = id
           setDirPickLabel(btn, labelOf(id))
         },
       })
     },
   })
   btn.dataset.aiStepsArg = o.arg
+  // 值同步到 .value：读方按控件取值时与原生下拉同一契约
+  btn.value = current
   return btn
 }
 
