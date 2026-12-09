@@ -406,6 +406,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
               fieldDeclarations: caps.fieldDeclarations,
               tagName: caps.tagName,
               toast: caps.toast,
+              openDirMenu: caps.openDirMenu,
             },
             openRef: caps.openRef,
             choices: caps.choices,
