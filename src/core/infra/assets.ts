@@ -134,10 +134,21 @@ export function isAssetKind(v: unknown): v is AssetKind {
   return v === 'image' || v === 'book'
 }
 
+/**
+ * 这份字节能不能当图显示（`<img>` 的准入）。
+ *
+ * 与 `bookKindOf` 同一层：资产能力**只在 assets.ts 判定**。渲染处各写一遍
+ * `mime.startsWith('image/')` 时，换一条规则就会有人漏改（一处认、另一处不认），
+ * 而且不报错。需要区分具体格式时再从这里分，不要回到字面量。
+ */
+export function isImageMime(mime: string | undefined): boolean {
+  return typeof mime === 'string' && mime.startsWith('image/')
+}
+
 /** mime → 身体能力（查询的 `{asset}` 原子与身体分派共用这一份；不认识的格式 ⇒ `null`） */
 export function assetKindOf(mime: string | undefined): AssetKind | null {
   if (bookKindOf(mime) !== null) return 'book'
-  if (typeof mime === 'string' && mime.startsWith('image/')) return 'image'
+  if (isImageMime(mime)) return 'image'
   return null
 }
 

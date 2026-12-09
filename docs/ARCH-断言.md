@@ -150,8 +150,9 @@ pnpm arch:check   # 只跑静态那一层（秒级）
 | `[43]` | **TS 里的层级也走 `--ui-z-*`**（`[28]` 只扫 CSS；`style.zIndex = String(1000 + n)` 这类逃逸会静默盖住菜单／确认框／提示条） | `arch-check` `[43]`（AST：`zIndex` 赋值、`setProperty('z-index', …)`、字符串里的 `z-index: <数字>`；读 token 再叠位次的写法不命中。反证过：把浮面栈改回 `1000 + n` 会红） | **跑** |
 | `[44]` | **断言自身要能失败**：`hits` 不许是字面量（永不红＝空转）、`method`／`scope`／`whitelist` 必填、`scope` 要报集合人数（扫描面坏了才看得出来） | `arch-check` `[44]`（AST 扫自己：每条 `add({...})`。落地当天抓到 10 条 `scope` 不报人数、1 条缺 `whitelist`。反证两向：`hits: 0` 与删 `whitelist` 都红；`hits` 走中间变量、`scope` 用带数字的拼接都仍绿） | **跑** |
 | `[46]` | **原生 `<select>` 只许从 `pick-one.ts` 出生**：封闭词表走 pickOne、开放目录走 dir-pick 的按钮＋菜单；消费方不许绕过原语手写 select | `arch-check` `[46]`（AST：`document.createElement('select')` 只许在 `src/ui/chrome/pick-one.ts`。反证两向：临时文件写裸 select 会红并报行号，删掉即绿；全仓走原语的写法绿） | **跑** |
+| `[47]` | **资产能力判定只有一个家**：`image/*` 前缀与书 mime 只许住在 `core/infra/assets.ts`（`isImageMime`／`bookKindOf`／`isBookMime`）；书卡、块标、阅读面、查询都读同一份 | `arch-check` `[47]`（AST：书 mime 字面量与 `.startsWith('image/')`；豁免判定家与 fixtures 数据。反证两向：临时文件写 3 处违规会红并报行号；换成 `isBookMime(m)`／`isImageMime(m)` 即绿） | **跑** |
 
-**当前基线**：`pnpm arch:check` 硬断言 **40/40 过**（`[12b]` 是如实记账、不拦门的欠账；
+**当前基线**：`pnpm arch:check` 硬断言 **41/41 过**（`[12b]` 是如实记账、不拦门的欠账；
 另有 5 条「等内核」，见 §4）。`[37]`／`[38]`／`[42]` 是更早补的静态对账，尚未逐条写进本表。
 
 ---
@@ -453,6 +454,12 @@ HEAD index.html 中文片段 9；找不到 1
 ```
 
 也就是说：**用户可见文案 0 处措辞改动**；唯一的一处字符串变化是 console 日志标签（§2 `[11]`）。
+
+### `[47]` 资产能力判定只有一个家
+
+- **检查方式**：TypeScript AST 扫 `src/**/*.ts ＋ electron/**/*.ts`：字符串/模板字面量等于 `application/pdf`／`application/epub+zip`，或调用 `.startsWith('image/')`，都只许出现在 `src/core/infra/assets.ts`（`isImageMime`／`bookKindOf`／`isBookMime` 是唯一判定面）。`src/core/fixtures/**` 豁免：种子/假数据里的 mime 是数据，不是判定。
+- **判据**：`图 / 书` 是**同一块形状的两种身体能力**，能力由资产索引的 mime 派生。渲染与查询各认一次 mime ⇒ 改一条规则漏一处，同一块在书卡、块标、阅读面、查询里出现两个答案，且不报错。
+- **反证两向**（已跑）：临时文件写书 mime 字面量＋`.startsWith('image/')` ⇒ 本条红、报 3 处行号；改用 `isBookMime(m)`／`isImageMime(m)` ⇒ 绿。等价写法（`bookKindOf(mime) === 'pdf'` 精确分格式）不命中：它不含字面量。
 
 ### `[46]` 原生 `<select>` 只许从 `pick-one.ts` 出生
 

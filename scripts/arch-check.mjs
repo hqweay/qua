@@ -413,7 +413,7 @@ function commandDecls() {
   // 本条自「等内核」激活（HTTP 基座落地）：白名单收在命名空间里，静态可判——
   // 任何非 core.api 命令挂 expose.http 都等于在 invoke 之外多开一扇门。
   // 双向核对：core.api/* 命令必须带 expose.http（带了白名单才完整，漏了是清单漂移）。
-  const { sf, decls } = commandDecls()
+  const { decls } = commandDecls()
   const hits = []
   let exposed = 0
   for (const d of decls) {
@@ -2397,6 +2397,62 @@ function commandDecls() {
     hits: hits.length,
     detail: hits,
     note: '失败形态是静默的：裸 select 不报错，只会让同一个目录在不同面长出两种交互，且绕过覆盖率标注、禁用项与统一皮肤',
+  })
+}
+
+{
+  /**
+   * **资产能力判定只有一个家**：`image/*` 与书的 mime 是资产表的事实，不是每个渲染点
+   * 自己认识的字面量。
+   *
+   * 失败形态是静默的：某处写 `mime === 'application/pdf'` 而漏了 epub，或某处用
+   * `startsWith('image/')` 判图；换一条 mime 规则时只改了一处 ⇒ 同一个块在书卡、
+   * 块标、阅读面、查询里的「是不是图／书」出现两个答案，屏幕上只是「这里不对」，
+   * 没有任何线索指向哪一处。
+   *
+   * 判据落在**去处**：问「这是不是图／书」走 `core/infra/assets.ts` 的
+   * `isImageMime`／`bookKindOf`／`isBookMime`；需要精确格式时也用它返回的 kind。
+   */
+  const BOOK_MIMES = new Set(['application/pdf', 'application/epub+zip'])
+  const MIME_HOME = 'src/core/infra/assets.ts'
+  const isFixtureData = (r) => r.startsWith('src/core/fixtures/')
+  const hits = []
+  for (const file of codeFiles) {
+    const r = rel(file)
+    if (r === MIME_HOME || isFixtureData(r)) continue
+    const { sf } = tsFile(file)
+    const visit = (n) => {
+      if (isStrLike(n) && BOOK_MIMES.has(n.text)) {
+        const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+        hits.push(`${r}:${line}  书 mime 字面量 \`${n.text}\`（走 isBookMime／bookKindOf）`)
+      }
+      if (
+        ts.isCallExpression(n) &&
+        ts.isPropertyAccessExpression(n.expression) &&
+        n.expression.name.text === 'startsWith' &&
+        n.arguments[0] &&
+        isStrLike(n.arguments[0]) &&
+        n.arguments[0].text === 'image/'
+      ) {
+        const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+        hits.push(`${r}:${line}  \`.startsWith('image/')\`（走 isImageMime）`)
+      }
+      ts.forEachChild(n, visit)
+    }
+    ts.forEachChild(sf, visit)
+  }
+  add({
+    id: 47,
+    title: '资产能力判定只有一个家：`image/*` 前缀与书 mime 只许住在 `core/infra/assets.ts`',
+    method:
+      "TypeScript AST 扫 `src/**/*.ts ＋ electron/**/*.ts`：字符串/模板字面量等于书 mime，或调用 `.startsWith('image/')`，都只许出现在 `src/core/infra/assets.ts`（`isImageMime`／`bookKindOf`／`isBookMime` 是唯一判定面）",
+    scope: `src/**/*.ts ＋ electron/**/*.ts（${codeFiles.length} 个文件；豁免判定家与 fixtures 数据）`,
+    whitelist:
+      '`src/core/infra/assets.ts`（mime → 能力的唯一定义处）· `src/core/fixtures/**`（种子/假数据的 mime 是数据，不是判定）。需要精确格式时用 `bookKindOf(mime) === \'pdf\'`，不要回到字面量',
+    hits: hits.length,
+    detail: hits,
+    note:
+      '失败形态是静默的：书卡/块标/阅读面/查询各认一次 mime，改规则时漏一处就出现两个答案。反证两向：临时文件写书 mime 字面量与 `.startsWith(\'image/\')` ⇒ 本条红并报行号；改用 `isBookMime(m)`／`isImageMime(m)` ⇒ 绿',
   })
 }
 

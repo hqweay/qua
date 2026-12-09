@@ -19,7 +19,7 @@
  *   3. **索引是唯一真相**：`mime/w/h` 都从这里来 —— 首帧就能画对，不靠「先画占位、
  *      等字节回来再重画」。
  */
-import type { AssetMeta, AssetView } from '../core/infra/assets.ts'
+import { isImageMime, type AssetMeta, type AssetView } from '../core/infra/assets.ts'
 import type { AssetStorePort } from '../core/storage/asset-port.ts'
 import { assetRefKindOf } from '../core/props/props.ts'
 
@@ -244,7 +244,7 @@ export type AssetClickAction =
 export function assetClickActionOf(ref: string): AssetClickAction {
   if (assetRefKindOf(ref) === 'external') return { t: 'external', url: ref }
   const view = assetViewOf(ref)
-  if (view.state === 'ready' && view.url && (view.mime ?? '').startsWith('image/')) {
+  if (view.state === 'ready' && view.url && isImageMime(view.mime)) {
     const meta = assetMetaOf(ref)
     const dims = view.w && view.h ? `${view.w}×${view.h}` : ''
     const size = meta ? formatBytesOf(meta.size) : ''

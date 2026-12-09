@@ -9,7 +9,7 @@
  */
 import { identityColorCss, showsTargetName, type RefView } from '../../core/index.ts'
 import { isHexColor, type AssetRun, type MarkKind, type RunWithId } from '../../core/model/runs.ts'
-import type { AssetView } from '../../core/infra/assets.ts'
+import { isImageMime, type AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
 import { createIcon, renderIcon } from '../icons.ts'
 import type { RefSummary } from '../../core/views/ref-sources.ts'
@@ -79,7 +79,7 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
    * （样式与探针按它）。两者会随字节到没到而变化，所以不能合成一个类名。
    */
   const assetPresentsAsImage =
-    r.t === 'asset' && assetState === 'ready' && (asset?.mime ?? '').startsWith('image/')
+    r.t === 'asset' && assetState === 'ready' && isImageMime(asset?.mime)
   if (r.t === 'asset') el.classList.add(assetPresentsAsImage ? 'atom-image' : 'atom-file')
   if (assetState && assetState !== 'ready') el.classList.add(assetState === 'pending' ? 'pending' : assetState === 'missing' ? 'missing' : 'unavailable')
   el.contentEditable = 'false'
@@ -275,7 +275,7 @@ function assetAtomContent(
   onAssetError?: (hash: string) => void,
 ): Node[] {
   const state = asset?.state ?? 'unavailable'
-  if (state === 'ready' && asset?.url && (asset.mime ?? '').startsWith('image/')) {
+  if (state === 'ready' && asset?.url && isImageMime(asset.mime)) {
     const img = document.createElement('img')
     img.className = 'asset-thumb'
     img.src = asset.url

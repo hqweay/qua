@@ -27,7 +27,7 @@ import {
   plainText,
   type Block,
 } from '../../core/index.ts'
-import { bookIconName, bookKindOf, type BookKind } from '../../core/infra/assets.ts'
+import { bookIconName, bookKindOf, isImageMime, type BookKind } from '../../core/infra/assets.ts'
 import { assetMetaOf, assetViewOf, formatBytesOf, markAssetMissing } from '../asset-views.ts'
 import { createIcon } from '../icons.ts'
 
@@ -72,7 +72,7 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
     into.appendChild(bookCard(b, bookKind, hooks))
     return
   }
-  if (view.state !== 'ready' || !view.url || !(view.mime ?? '').startsWith('image/')) {
+  if (view.state !== 'ready' || !view.url || !isImageMime(view.mime)) {
     /**
      * 非图片（pdf／zip…）在这一格没有打开通道，不假装能开：画一枚带 mime 的占位。
      * 真要看它，走行内原子那一条（lightbox／详情）或未来的文件块。

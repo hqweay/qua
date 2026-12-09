@@ -13,6 +13,7 @@
  */
 import { assetRefKindOf } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
+import { isImageMime } from '../../core/infra/assets.ts'
 import { assetClickActionOf, assetMetaOf, assetRefView, formatBytesOf, markAssetMissing } from '../../view/asset-views.ts'
 import { openImageLightbox } from '../overlay/lightbox.ts'
 import { renderIcon } from '../../view/icons.ts'
@@ -126,7 +127,7 @@ export function makeAssetThumb(ref: string, opts: AssetThumbOptions = {}): HTMLE
   if (view.state === 'ready' && view.url) {
     // 内态非图（文件）画不出图：给文件 chip，不画一个注定 error 的假 <img>
     const internal = assetRefKindOf(ref) === 'internal'
-    if (internal && view.mime !== undefined && !view.mime.startsWith('image/')) {
+    if (internal && view.mime !== undefined && !isImageMime(view.mime)) {
       wrap.appendChild(fileChip(view.mime))
       if (opts.onRemove) wrap.appendChild(removeButton(opts.onRemove))
       return wrap
