@@ -7,6 +7,7 @@
  * 组件实例由这一节持有；装配入口只拿重画入口。
  */
 import { pickOne } from '../../ui/chrome/pick-one.ts'
+import { openDirMenu } from '../../ui/chrome/dir-pick.ts'
 import {
   blockLabel,
   buildAdjacency,
@@ -1839,9 +1840,11 @@ export function setupPanels(deps: PanelsDeps) {
       // 视图切换是下拉：贴着按钮弹「视图…」菜单（行仍由装配层现画）
       openViewMenu: (owner, anchor, trigger) => app.openViewMenu(owner, anchor, trigger),
       openSlice: (owner, viewId, anchor) => app.openViewSlice(owner, viewId, anchor),
-      // 镜头面板：宽面下开、右槽左开（`placement` 由 ViewHost 按表面给）
+      // 镜头面板：宽面下开、右槽左开（`placement` 由 ViewHost 按表面给）；
+      // 宿主面：面板里的目录格开菜单住在面板之上，不拆面板
       openLens: ({ render, anchor, trigger, placement, onClose }) =>
-        layers.openPopover(render, anchor, onClose, { el: trigger }, placement),
+        layers.openPopover(render, anchor, onClose, { el: trigger }, placement, { hostsMenus: true }),
+      openDirMenu: (o) => openDirMenu(layers, o),
       closeLens: () => layers.closePopover(),
       // 选项面板的「编辑默认」出口：声明层选择器
       openChildProps: (blockId) => app.showChildPropsPicker(blockId),
@@ -2110,11 +2113,13 @@ export function setupPanels(deps: PanelsDeps) {
       onMaterializeTab: (id, source, _anchor, opts) => materializeDerivedTab(id, source, opts, spec),
       // 镜头面板的浮层外壳：右槽（`dock`）向主内容一侧开，不盖住这一栏的行
       surface: spec.viewSurface,
+      // 镜头面板是宿主面：里面的目录格开菜单住在面板之上，不拆面板
       openPopover: (render, anchor, trigger, placement, onClose) =>
-        layers.openPopover(render, anchor, onClose, trigger, placement),
+        layers.openPopover(render, anchor, onClose, trigger, placement, { hostsMenus: true }),
       closePopover: () => layers.closePopover(),
       // 派生栏的看法下拉：与视图宿主那条「视图…」同一张菜单渲染器（行由挂载区现画）
       openMenu: (o) => layers.openMenu(o),
+      openDirMenu: (o) => openDirMenu(layers, o),
       openSelectionMenu: (ids, anchor, trigger) => openViewSelectionMenu(ids, anchor, trigger),
       onRetarget: (surface, anchor, trigger) => handleRetarget(spec, surface, anchor, trigger),
       // 大纲分支的切换下拉：与视图宿主那条同一个菜单（装配层现画行，这里只给锚点）

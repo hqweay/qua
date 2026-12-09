@@ -13,6 +13,7 @@ import { createViewOptionsPanel } from '../../ui/views/view-options.ts'
 import { renderLinkComposer, renderNamePrompt } from '../../ui/overlay/panels.ts'
 import { openTagChoice } from '../../app/retrieval/name-choice.ts'
 import { Layers, type Row } from '../../ui/overlay/layers.ts'
+import { openDirMenu } from '../../ui/chrome/dir-pick.ts'
 import {
   blockLabel,
   canonicalNode,
@@ -499,6 +500,7 @@ function openViewMenu(
       owner,
       viewId: () => readViewSet(owners.read(owner) ?? { views: [] }).active?.id ?? '',
       invoke: (name, args) => void getRegistry().invoke(name, args, 'menu'),
+      openDirMenu: (o) => openDirMenu(layers, o),
       surface: {
         read: readSource,
         fields,
@@ -540,9 +542,10 @@ function openViewMenu(
     if (!owners.read(owner)) return
     const anchor =
       owner.kind === 'block' ? (getEd().blockEl(owner.blockId)?.getBoundingClientRect() ?? null) : getEd().caretRect()
+    // 宿主面：面板里的目录格（排序/分组/日期列/封面列）要开菜单住在面板之上，不拆面板
     layers.openPopover((box) => {
       mountViewOptions(owner, box)
-    }, anchor)
+    }, anchor, undefined, undefined, 'below', { hostsMenus: true })
   }
 
 /**

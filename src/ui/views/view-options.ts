@@ -9,6 +9,7 @@ import type { Source, ViewConfig, ViewOwnerRef, ViewRecord } from '../../core/in
 import type { QueryNode } from '../../core/query/query.ts'
 import type { QuickFilterAtom, QuickFilterCandidates } from '../../core/views/quick-filter.ts'
 import { ViewAxesPanel } from './view-axes.ts'
+import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 
 export interface ViewOptionsDeps {
   owner: ViewOwnerRef
@@ -42,6 +43,8 @@ export interface ViewOptionsDeps {
   /** 多值判据（分组候选的尾注；缺省只认 `_tags`） */
   cardinalityOf?: (propId: string) => 'one' | 'many'
   invoke: (name: string, args: Record<string, unknown>) => void
+  /** 开放目录取值（排序/分组/日期列/封面列）：装配层开可搜索菜单 */
+  openDirMenu: OpenDirMenu
   /** 「编辑默认」：声明层选择器（`_childProps` 写口不变；面板不自己画第二份） */
   openChildProps?: (blockId: string) => void
   /** 打开完整条件树（视图切片的落点是这一张视图的 `filter`，不是基础查询） */
@@ -78,6 +81,7 @@ export interface ViewOptionsArgs {
   owner: ViewOwnerRef
   viewId: () => string
   invoke: ViewOptionsDeps['invoke']
+  openDirMenu: ViewOptionsDeps['openDirMenu']
   surface: ViewOptionsSurface
   openChildProps?: ViewOptionsDeps['openChildProps']
   openFilterTree?: ViewOptionsDeps['openFilterTree']
@@ -184,6 +188,7 @@ export class ViewOptionsPanel {
         },
       },
       refresh: () => this.refresh(),
+      openDirMenu: deps.openDirMenu,
       fields: deps.fields,
       records: deps.records,
       filterCandidates: deps.filterCandidates,
@@ -222,6 +227,7 @@ export function makeViewOptionsDeps(args: ViewOptionsArgs): ViewOptionsDeps {
     owner: args.owner,
     viewId: args.viewId,
     invoke: args.invoke,
+    openDirMenu: args.openDirMenu,
     read: args.surface.read,
     fields: args.surface.fields,
     records: args.surface.records,

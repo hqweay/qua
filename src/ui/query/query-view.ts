@@ -138,6 +138,7 @@ import { ViewMindmap } from '../views/view-mindmap.ts'
 import { ViewListTable } from '../views/view-list-table.ts'
 import { ViewTable, type TableNamePrompt, type TablePasteRequest } from '../views/view-table.ts'
 import { ViewGrouped } from '../views/view-grouped.ts'
+import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 
 /**
  * 分组下拉里「按一级子块」的那一项（**UI-only 哨兵**）。
@@ -357,6 +358,8 @@ export interface ViewHostDeps {
     anchor?: DOMRect,
     trigger?: HTMLElement,
   ) => void
+  /** 开放目录取值（镜头面板排序/分组/日期列/封面列与条件树字段词/选项值）：装配层开可搜索菜单 */
+  openDirMenu: OpenDirMenu
   /** `asset` 值选本地文件（与属性卡共用；省略 ⇒ 表格里的 asset 格只渲染、不给选文件按钮） */
   pickAsset?: (onPick: (hash: string) => void) => void
   /** `asset` 值直接粘贴图片（与属性卡共用；省略 ⇒ 表格里的 asset 格不接粘贴） */
@@ -2040,6 +2043,7 @@ export class ViewHost {
         owner: this.writeOwner,
         viewId: () => this.view?.id ?? '',
         invoke: (name, args) => this.deps.invoke(name, args),
+        openDirMenu: this.deps.openDirMenu,
         surface: {
           read: () => ({
             view: this.view,

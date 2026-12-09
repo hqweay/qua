@@ -12,6 +12,7 @@ import { renderIcon } from '../../view/icons.ts'
 import { renderQuickFilter } from '../chrome/quick-filter.ts'
 import { renderCalendarTime, type CalendarTimeValue } from './calendar-time.ts'
 import { pickOne } from '../chrome/pick-one.ts'
+import { dirPickButton, focusDirPick, type OpenDirMenu } from '../chrome/dir-pick.ts'
 import { paintSortRows, type SortRowField } from './sort-rows.ts'
 import {
   EMPTY_QUICK_FILTER,
@@ -86,6 +87,8 @@ export interface ViewAxesWrite {
 export interface ViewAxesDeps {
   read: () => ViewAxesRead
   write: ViewAxesWrite
+  /** 开放目录取值（排序字段/分组键/日期列/封面列）：装配层开可搜索菜单，面板不认 Layers 实例 */
+  openDirMenu: OpenDirMenu
   /** 写成功后重画这一面（拥有者重画选项面板，派生栏重画镜头） */
   refresh: () => void
   fields: () => readonly { id: string; label: string; kind?: string; count?: number; total?: number }[]
@@ -263,7 +266,7 @@ export class ViewAxesPanel {
     paintSortRows(body, this.sortKeys(), (view.sort ?? []).map((s) => ({ ...s })), (draft) => {
       this.deps.write.sort(draft)
       this.refresh()
-    })
+    }, this.deps.openDirMenu)
   }
 
   /** 查询的成员顺序：改的是取哪些、按什么序，不是视图的显示序 */
@@ -272,7 +275,7 @@ export class ViewAxesPanel {
     paintSortRows(body, this.sortKeys(), memberKeys.map((s) => ({ ...s })), (draft) => {
       this.deps.write.memberSort?.(draft)
       this.refresh()
-    })
+    }, this.deps.openDirMenu)
   }
 
   /* ---------------------------------------------------------- 分组 */
@@ -304,39 +307,50 @@ export class ViewAxesPanel {
       fields: this.deps.fields(),
       ...(this.deps.cardinalityOf ? { cardinalityOf: this.deps.cardinalityOf } : {}),
     })
-    const select = pickOne({
+    const groupOptions = [
+      { id: '', label: t('ui.query.group.none') },
+      ...(structureOk ? [{ id: STRUCTURE_GROUP, label: t('ui.query.group.structure') }] : []),
+      ...choices.map((c) => {
+        /**
+         * **多值键在卡片列里只列不选**：列的拖卡＝「写那格的值」，多值下没有唯一动作
+         * （加一个还是换一个？别的组里那张卡怎么办）。菜单里**留着一个禁用的候选**
+         * 而不是把它藏掉——藏掉时用户只知道「没有这个属性」，禁用的候选把理由说出来。
+         * 列表与表格没有拖卡写值，fan-out 展示无歧义 ⇒ 那里照常可选，只标一句多值。
+         */
+        const multi = c.multi ? (cards ? t('ui.query.group.multiCards') : t('ui.query.group.multi')) : ''
+        const disabled = cards && c.multi
+        return {
+          id: c.key,
+          label: withCoverage(`${c.label}${multi}`, c.count, c.total),
+          ...(disabled ? { disabled: true } : {}),
+        }
+      }),
+    ]
+    const groupCurrent = groupsByStructure(view) ? STRUCTURE_GROUP : (view.groupBy ?? '')
+    const groupBtn = dirPickButton({
       className: 'ui-input vopt-group',
-      options: [
-        { value: '', label: t('ui.query.group.none') },
-        ...(structureOk ? [{ value: STRUCTURE_GROUP, label: t('ui.query.group.structure') }] : []),
-        ...choices.map((c) => {
-          /**
-           * **多值键在卡片列里只列不选**：列的拖卡＝「写那格的值」，多值下没有唯一动作
-           * （加一个还是换一个？别的组里那张卡怎么办）。下拉里**留着一个禁用的候选**
-           * 而不是把它藏掉——藏掉时用户只知道「没有这个属性」，禁用的候选把理由说出来。
-           * 列表与表格没有拖卡写值，fan-out 展示无歧义 ⇒ 那里照常可选，只标一句多值。
-           */
-          const multi = c.multi ? (cards ? t('ui.query.group.multiCards') : t('ui.query.group.multi')) : ''
-          const disabled = cards && c.multi
-          return {
-            value: c.key,
-            label: withCoverage(`${c.label}${multi}`, c.count, c.total),
-            ...(disabled ? { disabled: true, data: { multi: '1' } } : {}),
-          }
-        }),
-      ],
-      value: groupsByStructure(view) ? STRUCTURE_GROUP : (view.groupBy ?? ''),
+      label: groupOptions.find((o) => o.id === groupCurrent)?.label ?? groupCurrent,
+      chevron: true,
+      onOpen: (btn) => {
+        this.deps.openDirMenu({
+          trigger: btn,
+          title: t('ui.view.opt.group'),
+          current: groupCurrent,
+          options: groupOptions,
+          onPick: (picked) => {
+            const structure = picked === STRUCTURE_GROUP
+            this.deps.write.group({
+              groupBy: structure ? '' : picked,
+              ...(structure ? { structure: true as const } : {}),
+            })
+            this.refresh()
+            focusDirPick(this.root, 'group')
+          },
+        })
+      },
     })
-    select.onchange = () => {
-      const picked = select.value
-      const structure = picked === STRUCTURE_GROUP
-      this.deps.write.group({
-        groupBy: structure ? '' : picked,
-        ...(structure ? { structure: true as const } : {}),
-      })
-      this.refresh()
-    }
-    body.append(select)
+    groupBtn.dataset.dirpickKey = 'group'
+    body.append(groupBtn)
   }
 
   /* ---------------------------------------------------------- 时间 */
@@ -351,9 +365,12 @@ export class ViewAxesPanel {
     renderCalendarTime(body, {
       value: { dateBy, ...(cfg?.endBy !== undefined ? { endBy: cfg.endBy } : {}), mode: cfg?.mode ?? 'month' },
       fields: this.deps.fields(),
+      openDirMenu: this.deps.openDirMenu,
       apply: (next) => {
+        const startChanged = next.dateBy !== dateBy
         this.deps.write.time(next)
         this.refresh()
+        focusDirPick(this.root, startChanged ? 'cal-start' : 'cal-end')
       },
     })
   }
@@ -446,19 +463,33 @@ export class ViewAxesPanel {
     if (!coverOn) return
 
     const assets = this.deps.fields().filter((f) => f.kind === 'asset')
-    const pin = pickOne({
+    const coverCurrent = gallery?.coverProp ?? ''
+    const pin = dirPickButton({
       className: 'ui-input vopt-field',
       ariaLabel: t('ui.view.opt.coverField'),
-      options: [
-        { value: '', label: t('ui.view.opt.coverAuto') },
-        ...assets.map((f) => ({ value: f.id, label: f.label })),
-      ],
-      value: gallery?.coverProp ?? '',
+      label:
+        coverCurrent === ''
+          ? t('ui.view.opt.coverAuto')
+          : (assets.find((f) => f.id === coverCurrent)?.label ?? coverCurrent),
+      chevron: true,
+      onOpen: (btn) => {
+        this.deps.openDirMenu({
+          trigger: btn,
+          title: t('ui.view.opt.coverField'),
+          current: coverCurrent,
+          options: [
+            { id: '', label: t('ui.view.opt.coverAuto') },
+            ...assets.map((f) => ({ id: f.id, label: f.label })),
+          ],
+          onPick: (id) => {
+            this.deps.write.cards?.({ coverProp: id })
+            this.refresh()
+            focusDirPick(this.root, 'cover')
+          },
+        })
+      },
     })
-    pin.onchange = () => {
-      this.deps.write.cards?.({ coverProp: pin.value })
-      this.refresh()
-    }
+    pin.dataset.dirpickKey = 'cover'
     body.append(this.fieldRow('lucide:image', t('ui.view.opt.coverField'), pin))
 
     const ratio = pickOne({

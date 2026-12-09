@@ -95,6 +95,7 @@ import { placeNear } from '../../view/place.ts'
 import { keepScrollWhile, scrollParentOf } from '../scroll.ts'
 import type { MenuOpts } from '../overlay/layers.ts'
 import { ViewAxesPanel } from '../views/view-axes.ts'
+import type { OpenDirMenu } from './dir-pick.ts'
 
 /** 一处浮层锚点（只读的矩形形状；`DOMRect` 与普通对象都能喂） */
 type AnchorRect = { left: number; top: number; right: number; bottom: number }
@@ -244,6 +245,8 @@ export interface MountAreaDeps {
    * 缺省不给时看法下拉整颗不画（退回镜头弹层里的旧路径），不会出现点了没反应的按钮。
    */
   openMenu?: (o: MenuOpts) => void
+  /** 开放目录取值（派生栏镜头面板的排序/分组/日期列/封面列）：装配层开可搜索菜单 */
+  openDirMenu: OpenDirMenu
   /**
    * 改指向：反链栏（refs）／成员栏（members）抬头各一颗。
    * UI 只报「哪个面、锚点、触发者」，选目标与写库归装配层。
@@ -2082,6 +2085,7 @@ export class MountArea {
         },
       },
       refresh: () => repaint(),
+      openDirMenu: this.deps.openDirMenu,
       fields: () => fields,
       records: () => allRecords,
       filterCandidates: () => allRecords,

@@ -8,7 +8,7 @@
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { CalendarMode } from '../../core/views/view.ts'
-import { pickOne } from '../chrome/pick-one.ts'
+import { dirPickButton, type OpenDirMenu } from '../chrome/dir-pick.ts'
 
 export interface CalendarTimeValue {
   dateBy: string
@@ -20,6 +20,8 @@ export interface CalendarTimeDeps {
   value: CalendarTimeValue
   fields: readonly { id: string; label: string; kind?: string }[]
   apply: (next: CalendarTimeValue) => void
+  /** 日期列是开放目录（用户定义的 date 字段会变长）：走可搜索目录，不走原生下拉 */
+  openDirMenu: OpenDirMenu
 }
 
 const MODES: readonly CalendarMode[] = ['month', 'year', 'week', 'day']
@@ -50,37 +52,49 @@ export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): v
     ...deps.fields.filter((f) => f.kind === 'date').map((f) => ({ id: f.id, label: f.label })),
   ]
 
-  const makeSelect = (withNone: boolean): HTMLSelectElement =>
-    pickOne({
-      className: 'ui-input vopt-field',
-      options: [
-        ...(withNone ? [{ value: '', label: t('ui.calendar.endNone') }] : []),
-        ...options.map((o) => ({ value: o.id, label: o.label })),
-      ],
-      value: '',
-    })
+  const labelOf = (id: string): string => options.find((o) => o.id === id)?.label ?? id
 
-  const start = makeSelect(false)
-  start.setAttribute('aria-label', t('ui.calendar.start'))
-  start.value = deps.value.dateBy
-  if (![...start.options].some((o) => o.value === start.value) && start.options.length > 0) {
-    start.value = start.options[0]!.value
-  }
-  start.onchange = () => {
-    deps.apply({ dateBy: start.value, endBy: deps.value.endBy, mode })
-  }
+  const start = dirPickButton({
+    className: 'ui-input vopt-field',
+    label: labelOf(deps.value.dateBy),
+    ariaLabel: t('ui.calendar.start'),
+    chevron: true,
+    onOpen: (btn) => {
+      deps.openDirMenu({
+        trigger: btn,
+        title: t('ui.calendar.start'),
+        current: deps.value.dateBy,
+        options: options.map((o) => ({ id: o.id, label: o.label })),
+        onPick: (id) => deps.apply({ dateBy: id, endBy: deps.value.endBy, mode }),
+      })
+    },
+  })
+  start.dataset.dirpickKey = 'cal-start'
   host.appendChild(fieldRow('lucide:calendar-clock', t('ui.calendar.start'), start))
 
-  const end = makeSelect(true)
-  end.setAttribute('aria-label', t('ui.calendar.end'))
-  end.value = deps.value.endBy ?? ''
-  end.onchange = () => {
-    deps.apply({
-      dateBy: deps.value.dateBy,
-      endBy: end.value === '' ? undefined : end.value,
-      mode,
-    })
-  }
+  const endOptions = [{ id: '', label: t('ui.calendar.endNone') }, ...options]
+  const end = dirPickButton({
+    className: 'ui-input vopt-field',
+    label: deps.value.endBy ? labelOf(deps.value.endBy) : t('ui.calendar.endNone'),
+    ariaLabel: t('ui.calendar.end'),
+    chevron: true,
+    onOpen: (btn) => {
+      deps.openDirMenu({
+        trigger: btn,
+        title: t('ui.calendar.end'),
+        current: deps.value.endBy ?? '',
+        options: endOptions.map((o) => ({ id: o.id, label: o.label })),
+        onPick: (id) => {
+          deps.apply({
+            dateBy: deps.value.dateBy,
+            endBy: id === '' ? undefined : id,
+            mode,
+          })
+        },
+      })
+    },
+  })
+  end.dataset.dirpickKey = 'cal-end'
   host.appendChild(fieldRow('lucide:calendar-arrow-right', t('ui.calendar.end'), end))
 }
 

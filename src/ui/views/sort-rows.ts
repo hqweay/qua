@@ -10,6 +10,7 @@ import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { withCoverage, type SortKey } from '../../core/index.ts'
 import { pickOne } from '../chrome/pick-one.ts'
+import { dirPickButton, focusDirPick, type OpenDirMenu } from '../chrome/dir-pick.ts'
 
 /** 一行候选：排序键 ＋ 显示名；`count/total` 是当前结果覆盖率，只在有批次时出现 */
 export interface SortRowField {
@@ -36,23 +37,40 @@ export function paintSortRows(
   fields: readonly SortRowField[],
   draft: SortKey[],
   apply: (draft: SortKey[]) => void,
+  openDirMenu: OpenDirMenu,
 ): void {
   const repaint = (): void => {
     body.replaceChildren()
-    paintSortRows(body, fields, draft, apply)
+    paintSortRows(body, fields, draft, apply, openDirMenu)
   }
   draft.forEach((s, i) => {
     const row = document.createElement('div')
     row.className = 'qsp-row'
-    const col = pickOne({
+    // 悬挂的当前值（字段定义已删）也要列进目录并保持选中：值还在草稿里，控件不替用户丢掉它
+    const colOptions = fields.some((f) => f.id === s.by)
+      ? fields
+      : [...fields, { id: s.by, label: s.by }]
+    const colField = colOptions.find((f) => f.id === s.by)
+    const colLabel = colField ? withCoverage(colField.label, colField.count, colField.total) : s.by
+    const col = dirPickButton({
       className: 'qsp-field ui-input',
-      options: fields.map((f) => ({ value: f.id, label: withCoverage(f.label, f.count, f.total) })),
-      value: s.by,
-      onChange: (value) => {
-        draft[i] = { ...s, by: value }
-        repaint()
+      label: colLabel,
+      chevron: true,
+      onOpen: (btn) => {
+        openDirMenu({
+          trigger: btn,
+          title: t('ui.view.opt.sort'),
+          current: s.by,
+          options: colOptions.map((f) => ({ id: f.id, label: withCoverage(f.label, f.count, f.total) })),
+          onPick: (value) => {
+            draft[i] = { ...s, by: value }
+            repaint()
+            focusDirPick(body, `sort-field-${i}`)
+          },
+        })
       },
     })
+    col.dataset.dirpickKey = `sort-field-${i}`
     const dir = pickOne({
       className: 'qsp-dir ui-input',
       options: [
@@ -91,18 +109,25 @@ export function paintSortRows(
   })
   // 添加一行：只列还没在用的字段；选了当场落一行（方向缺省升序，行内可改）
   const unused = fields.filter((f) => !draft.some((s) => s.by === f.id))
-  const add = pickOne({
+  const add = dirPickButton({
     className: 'qsp-add ui-input',
-    options: unused.map((f) => ({ value: f.id, label: withCoverage(f.label, f.count, f.total) })),
-    value: '',
-    placeholder: { value: '', label: t('ui.query.sortAdd') },
+    label: t('ui.query.sortAdd'),
+    chevron: true,
     disabled: unused.length === 0,
-    onChange: (value) => {
-      if (value === '') return
-      draft.push({ by: value, dir: 'asc' })
-      repaint()
+    onOpen: (btn) => {
+      openDirMenu({
+        trigger: btn,
+        title: t('ui.query.sortAdd'),
+        options: unused.map((f) => ({ id: f.id, label: withCoverage(f.label, f.count, f.total) })),
+        onPick: (value) => {
+          draft.push({ by: value, dir: 'asc' })
+          repaint()
+          focusDirPick(body, 'sort-add')
+        },
+      })
     },
   })
+  add.dataset.dirpickKey = 'sort-add'
   body.append(add)
   const applyBtn = document.createElement('button')
   applyBtn.type = 'button'
