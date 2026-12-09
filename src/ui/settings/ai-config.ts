@@ -23,6 +23,7 @@ import { aiConfigLabel, emptyAiConfig, normalizeBaseUrl, validateAiConfig, type 
 import { aiRecipeLabel, allAiRecipes, builtinAiRecipes, renderAiRecipePrompt, validateAiRecipe, type AiRecipe, type AiRecipeValues } from '../../core/ai/recipe.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { pickOne } from '../chrome/pick-one.ts'
+import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
 import { PROPOSABLE_COMMANDS } from '../../core/commands/capabilities.ts'
 import { DECL_BY_NAME } from '../../core/commands/decls.ts'
 
@@ -104,6 +105,8 @@ export interface AiConfigDeps {
   saveAiMenuRecipes: (ids: readonly string[]) => void
   /** 常开多选菜单：勾选即回写，菜单不关（与自动化步骤菜单同一条原语） */
   openMenu: (rows: Row[], onPick: (row: Row) => void, title: string, keepOpen?: boolean) => { setRows(rows: Row[]): void }
+  /** 模型目录（拉取结果／手填清单，随账号增长）：可搜索目录菜单 */
+  openDirMenu: OpenDirMenu
   /** 字段定义（配方「读哪些属性」的多选候选） */
   propertyDefs?: () => readonly { id: string; label: string }[]
   /** 图标选择器（配方自己的脸；与块脸/选项图标同一份目录） */
@@ -289,7 +292,7 @@ export class AiConfigPanel {
     body.className = 'ai-config-body'
     card.append(body)
 
-    const inputs = new Map<AiField, HTMLInputElement | HTMLSelectElement>()
+    const inputs = new Map<AiField, HTMLInputElement | HTMLButtonElement>()
     const rows = new Map<AiField, HTMLElement>()
     const issues = document.createElement('p')
     issues.className = 'sync-hint sync-hint--warn'
@@ -419,29 +422,46 @@ export class AiConfigPanel {
     modelLabel.className = 'settings-label'
     modelLabel.textContent = t('ui.ai.defaultModel')
     const models = this.deps.ai().configs.find((c) => c.id === cfg.id)?.models ?? cfg.models
-    let modelInput: HTMLInputElement | HTMLSelectElement
+    let modelInput: HTMLInputElement | HTMLButtonElement
     if (models.length > 0) {
-      const sel = pickOne({
-        options: [
-          ...models.map((m) => ({ value: m, label: m })),
-          // 当前值是手填的、不在列表里 ⇒ 留着它（不静默把用户的输入换成第一个）
-          ...(cfg.defaultModel !== '' && !models.includes(cfg.defaultModel)
-            ? [{ value: cfg.defaultModel, label: cfg.defaultModel }]
-            : []),
-        ],
-        value: cfg.defaultModel !== '' ? cfg.defaultModel : (models[0] ?? ''),
+      const effective = cfg.defaultModel !== '' ? cfg.defaultModel : (models[0] ?? '')
+      const saveModel = (v: string): void => {
+        const next = this.deps.ai()
+        this.deps.saveAi({
+          ...next,
+          configs: next.configs.map((c) => (c.id === cfg.id ? { ...c, defaultModel: v } : c)),
+        })
+      }
+      const btn = dirPickButton({
         className: 'ui-field',
         ariaLabel: t('ui.ai.defaultModel'),
-        onChange: (v) => {
-          const next = this.deps.ai()
-          this.deps.saveAi({
-            ...next,
-            configs: next.configs.map((c) => (c.id === cfg.id ? { ...c, defaultModel: v } : c)),
+        label: effective,
+        chevron: true,
+        onOpen: (trigger) => {
+          this.deps.openDirMenu({
+            trigger,
+            title: t('ui.ai.defaultModel'),
+            current: effective,
+            options: [
+              ...models.map((m) => ({ id: m, label: m })),
+              // 当前值是手填的、不在列表里 ⇒ 留着它（不静默把用户的输入换成第一个）
+              ...(cfg.defaultModel !== '' && !models.includes(cfg.defaultModel)
+                ? [{ id: cfg.defaultModel, label: cfg.defaultModel }]
+                : []),
+            ],
+            onPick: (v) => {
+              saveModel(v)
+              // persist() 按 inputs 表的 .value 整份写回：按钮的值必须跟手势同步，
+              // 否则下一次 persist 会把旧默认模型写回去
+              btn.value = v
+              setDirPickLabel(btn, v)
+            },
           })
         },
       })
-      sel.dataset.aiField = 'defaultModel'
-      modelInput = sel
+      btn.value = effective
+      btn.dataset.aiField = 'defaultModel'
+      modelInput = btn
     } else {
       const inp = document.createElement('input')
       inp.className = 'ui-field'
@@ -649,12 +669,23 @@ export class AiConfigPanel {
     const pick = ai.defaultModel
     const current = pick ? `${pick.configId}|${pick.model ?? ''}` : ''
     const options = this.modelOptions(ai, t('ui.ai.modelAuto'))
-    const sel = pickOne({
-      options,
-      value: options.some((o) => o.value === current) ? current : '',
+    const sel = dirPickButton({
       className: 'ui-field',
       ariaLabel: t('ui.ai.model'),
-      onChange: (v) => this.deps.saveDefaultModel(this.pickFromModelValue(v)),
+      label: options.find((o) => o.value === current)?.label ?? (options[0]?.label ?? ''),
+      chevron: true,
+      onOpen: (btn) => {
+        this.deps.openDirMenu({
+          trigger: btn,
+          title: t('ui.ai.model'),
+          current: options.some((o) => o.value === current) ? current : '',
+          options: options.map((o) => ({ id: o.value, label: o.label })),
+          onPick: (v) => {
+            this.deps.saveDefaultModel(this.pickFromModelValue(v))
+            setDirPickLabel(btn, options.find((o) => o.value === v)?.label ?? (options[0]?.label ?? ''))
+          },
+        })
+      },
     })
     sel.dataset.aiDefaultModel = ''
     row.append(lab, sel)
@@ -844,12 +875,23 @@ export class AiConfigPanel {
     const override = this.deps.recipeModel(recipe.id)
     const current = override ? `${override.configId}|${override.model ?? ''}` : ''
     const options = this.modelOptions(this.deps.ai(), t('ui.ai.recipeModelAuto'))
-    const sel = pickOne({
-      options,
-      value: options.some((o) => o.value === current) ? current : '',
+    const sel = dirPickButton({
       className: 'ui-field',
       ariaLabel: t('ui.ai.recipeModel'),
-      onChange: (v) => this.deps.saveRecipeModel(recipe.id, this.pickFromModelValue(v)),
+      label: options.find((o) => o.value === current)?.label ?? (options[0]?.label ?? ''),
+      chevron: true,
+      onOpen: (btn) => {
+        this.deps.openDirMenu({
+          trigger: btn,
+          title: t('ui.ai.recipeModel'),
+          current: options.some((o) => o.value === current) ? current : '',
+          options: options.map((o) => ({ id: o.value, label: o.label })),
+          onPick: (v) => {
+            this.deps.saveRecipeModel(recipe.id, this.pickFromModelValue(v))
+            setDirPickLabel(btn, options.find((o) => o.value === v)?.label ?? (options[0]?.label ?? ''))
+          },
+        })
+      },
     })
     sel.dataset.aiRecipeModel = recipe.id
     row.append(lab, sel)

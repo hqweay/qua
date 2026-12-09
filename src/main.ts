@@ -111,12 +111,14 @@ import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
 import { setupPages, type TabInfo } from './app/wiring/pages.ts'
 import { setupOutlineFilter, type OutlineFilter } from './app/wiring/outline-filter.ts'
 import { renderCenterTabs as paintCenterTabs } from './ui/chrome/center-tabs.ts'
+import { openDirMenu } from './ui/chrome/dir-pick.ts'
 import { setupDiagnostics } from './app/wiring/diagnostics.ts'
 import { HANDLERS } from './app/handlers.ts'
 // 用户可见文案一律走 t；字典是零依赖叶子，Electron 主进程也 import 同一份
 import { t, type MsgId } from './core/infra/msg.ts'
 import { buildCopyHtml } from './view/editor/clipboard-flavor.ts'
 import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, renderMarkdown } from './core/index.ts'
+import { CITE_PROP, citeOf, type CiteLocator } from './core/relations/cite.ts'
 import { joinWorkspace, seedDock, seedJournalMounts, seedSavedSearches, seedWorkspace } from './core/infra/seed.ts'
 import { blankWorkspace } from './core/fixtures/states.ts'
 import { taskRuleKeyId } from './core/fixtures/task-status-rule.ts'
@@ -1568,6 +1570,7 @@ const aiConfigBase = (): AiConfigDeps => ({
     scheduleDeviceSave()
   },
   newRecipeId: () => uuidv7Hex(),
+  openDirMenu: (o) => openDirMenu(layers, o),
   aiAuthMode: () => prefs().ai.authMode === 'off' ? 'off' : 'ask',
   saveAiAuthMode: (next) => {
     prefs().ai = { ...prefs().ai, authMode: next }
@@ -4949,6 +4952,7 @@ objFieldDeps = {
     void registry.invoke('core.props/clear-value', { blockId: recordId, propId }, 'popover'),
   pickRef: pickRefValue,
   pickChoice: pickChoiceValue,
+  openDirMenu: (o) => openDirMenu(layers, o),
   pickAsset: (onPick) => app.pickAssetValue(onPick),
   ingestAssetFiles: (files, onPick) => app.ingestAssetFiles(files, onPick),
   toast: (text, kind) => app.toast(text, kind),
