@@ -52,11 +52,26 @@ const AUTH = { authorization: 'Bearer test-token' }
 const env = (extra: Record<string, unknown> = {}) =>
   JSON.stringify({ command: 'core.api/insert-markdown', args: { markdown: 'x' }, ...extra })
 
-async function withServer(fn: (port: number, calls: unknown[]) => Promise<void>): Promise<void> {
+interface AuditEntry {
+  at: number
+  clientId: string | null
+  command: string | null
+  ok: boolean
+  error: string | null
+  fp: string | null
+  args?: string
+}
+
+async function withServer(
+  fn: (port: number, calls: unknown[], audits: AuditEntry[]) => Promise<void>,
+  opts?: { logArgs?: boolean },
+): Promise<void> {
   const calls: unknown[] = []
+  const audits: AuditEntry[] = []
   const server = createApiServer({
     token: () => 'test-token',
-    audit: () => {},
+    audit: (e) => void audits.push(e),
+    ...(opts?.logArgs ? { logArgs: () => true } : {}),
     forward: async (envelope) => {
       calls.push(envelope)
       const e = envelope as { args?: { __null?: boolean; __err?: string } }
@@ -67,7 +82,7 @@ async function withServer(fn: (port: number, calls: unknown[]) => Promise<void>)
   })
   const port = await server.listen(0)
   try {
-    await fn(port, calls)
+    await fn(port, calls, audits)
   } finally {
     await server.close()
   }
@@ -143,6 +158,24 @@ test('CORS：OPTIONS 预检 204 且带放行头，正式响应也带 ACAO（扩�
     assert.equal(pre.headers['access-control-allow-origin'], '*')
     const ok = await call(port, { headers: AUTH, body: env() })
     assert.equal(ok.headers['access-control-allow-origin'], '*')
+  })
+})
+
+test('dev 入参日志：开关开时审计行带 args 预览，关时只有指纹', async () => {
+  await withServer(
+    async (port, _calls, audits) => {
+      await call(port, { headers: AUTH, body: env() })
+      assert.equal(audits.length, 1)
+      assert.match(audits[0]!.args ?? '', /core\.api\/insert-markdown|markdown/)
+      assert.match(audits[0]!.args ?? '', /"markdown":"x"/)
+    },
+    { logArgs: true },
+  )
+  await withServer(async (port, _calls, audits) => {
+    await call(port, { headers: AUTH, body: env() })
+    assert.equal(audits.length, 1)
+    assert.equal('args' in audits[0]!, false, '缺省不带入参（审计不记内容）')
+    assert.ok(audits[0]!.fp, '指纹照常记')
   })
 })
 

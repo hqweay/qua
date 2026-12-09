@@ -1294,7 +1294,12 @@ if (!app.requestSingleInstanceLock()) {
     bootReady = true
     // 本机接口基座：绑不上（端口被占用）只记一笔、设置面如实说未运行，不挡开窗
     apiTokenStore = createApiTokenStore(join(app.getPath('userData'), 'qua-api.json'))
-    apiServer = createApiServer({ token: () => apiTokenStore!.token(), forward: forwardApiInvoke })
+    apiServer = createApiServer({
+      token: () => apiTokenStore!.token(),
+      forward: forwardApiInvoke,
+      // dev 排障打印入参（审计默认只记指纹不记内容）；正式包关，环境变量可临时打开
+      logArgs: () => !app.isPackaged || process.env.QUA_API_LOG_ARGS === '1',
+    })
     void apiServer
       .listen(API_PORT)
       .then(() => {

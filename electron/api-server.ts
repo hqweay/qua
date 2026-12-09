@@ -32,7 +32,11 @@ export interface ApiServerDeps {
     ok: boolean
     error: string | null
     fp: string | null
+    /** dev 排障时带入参预览（缺省无此键） */
+    args?: string
   }) => void
+  /** dev 排障开关：为真时审计行带截断的入参预览（装配层按打包态/环境变量给） */
+  logArgs?: () => boolean
 }
 
 /** 错误码 → HTTP 状态：契约错误在客户端这一侧（4xx），宿主问题在服务端（5xx）。 */
@@ -68,6 +72,16 @@ const digest = (s: string): Buffer => createHash('sha256').update(s).digest()
 function tokenOk(got: string | undefined, want: string): boolean {
   if (!got) return false
   return timingSafeEqual(digest(got), digest(want))
+}
+
+/** 入参预览只为 dev 排障：截断长载荷（markdown 全文没必要进日志） */
+function previewArgs(args: unknown): string {
+  try {
+    const s = JSON.stringify(args) ?? ''
+    return s.length > 1000 ? `${s.slice(0, 1000)}…[truncated, ${s.length} chars]` : s
+  } catch {
+    return '[unserializable]'
+  }
 }
 
 function fingerprintOf(envelope: unknown): string | null {
@@ -172,7 +186,15 @@ export function createApiServer(deps: ApiServerDeps): ApiServer {
     const clientId = typeof env?.clientId === 'string' ? env.clientId : null
     const fp = fingerprintOf(envelope)
     const done = (reply: ApiReplyLike, status: number): void => {
-      audit({ at: Date.now(), clientId, command, ok: reply.ok, error: reply.ok ? null : reply.error.code, fp })
+      audit({
+        at: Date.now(),
+        clientId,
+        command,
+        ok: reply.ok,
+        error: reply.ok ? null : reply.error.code,
+        fp,
+        ...(deps.logArgs?.() ? { args: previewArgs(env?.args) } : {}),
+      })
       sendJson(res, status, reply)
     }
 
