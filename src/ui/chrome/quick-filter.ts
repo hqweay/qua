@@ -96,8 +96,6 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
   const keepValue = prev?.value ?? ''
   const keepStart = prev?.selectionStart ?? null
   const keepEnd = prev?.selectionEnd ?? null
-  /** 预设区折叠是纯 UI 态：重画后原样带回，不进调用方的筛选状态 */
-  const savedOpen = host.querySelector<HTMLDetailsElement>('.quick-filter-saved')?.open ?? false
   host.replaceChildren()
 
   const state = deps.state()
@@ -131,22 +129,14 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
 
   const saved = deps.saved ?? []
   if (saved.length > 0 || deps.onSavePreset) {
-    const section = document.createElement('details')
+    const section = document.createElement('div')
     section.className = 'quick-filter-saved'
-    section.open = savedOpen
-    if (saved.some((p) => p.id === deps.activePresetId)) section.dataset.active = '1'
-    const head = document.createElement('summary')
+    const head = document.createElement('div')
     head.className = 'quick-filter-saved-head'
     const title = document.createElement('span')
     title.className = 'quick-filter-saved-title'
     title.textContent = t('ui.filter.saved')
     head.appendChild(title)
-    if (saved.length > 0) {
-      const n = document.createElement('span')
-      n.className = 'quick-filter-saved-n'
-      n.textContent = String(saved.length)
-      head.appendChild(n)
-    }
     if (deps.onSavePreset) {
       const save = document.createElement('button')
       save.type = 'button'
@@ -155,7 +145,6 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
       renderIcon(save, 'lucide:bookmark-plus', 'bookmark-plus', 'sm')
       save.append(document.createTextNode(t('ui.filter.saveCurrent')))
       save.addEventListener('click', (e) => {
-        e.preventDefault()
         e.stopPropagation()
         deps.onSavePreset?.()
       })

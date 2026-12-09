@@ -1576,26 +1576,32 @@
   background: var(--ui-bg-hover);
 }
 /*
-  选中态加强同一枚信号：内圈 + 文字与边框同档，不叠底色。
-  底色会撞两处既有语义——hover 的中性 --ui-bg-hover、预设生效的 --ui-accent-soft；
-  后者只有 8% 透明，浅色主题下读不出「已选中」。
-  lenspop 宿主自己的 chip 规则特异性更高，这里显式压过——同一状态在两种宿主不能一个看得见一个看不见。
+  选中态＝淡底＋同色边框，中性文字。
+  双环加文字染色会把 chip 读成按钮框，盖过组名与计数，抢走面板主次；
+  边框负责「哪一颗、在哪一列」，底色只给填充质感（选中语义的 accent-soft）。
+  lenspop 宿主复位规则特异性更高，静息与 hover 两态都要显式压过。
 */
 .quick-filter-col[data-col='include'] .quick-filter-chip,
 .quick-filter-chip[data-on='include'],
 .popover.lenspop .quick-filter-col[data-col='include'] .quick-filter-chip,
 .popover.lenspop .quick-filter-chip[data-on='include'] {
   border-color: var(--ui-accent);
-  box-shadow: inset 0 0 0 1px var(--ui-accent);
-  color: var(--ui-accent);
+  background: var(--ui-accent-soft);
 }
 .quick-filter-col[data-col='remove'] .quick-filter-chip,
 .quick-filter-chip[data-on='remove'],
 .popover.lenspop .quick-filter-col[data-col='remove'] .quick-filter-chip,
 .popover.lenspop .quick-filter-chip[data-on='remove'] {
   border-color: var(--ui-warn);
-  box-shadow: inset 0 0 0 1px var(--ui-warn);
-  color: var(--ui-warn);
+  background: var(--ui-warn-border);
+}
+.popover.lenspop button.quick-filter-chip[data-on='include']:hover,
+.popover.lenspop .quick-filter-col[data-col='include'] .quick-filter-chip:hover {
+  background: var(--ui-accent-soft);
+}
+.popover.lenspop button.quick-filter-chip[data-on='remove']:hover,
+.popover.lenspop .quick-filter-col[data-col='remove'] .quick-filter-chip:hover {
+  background: var(--ui-warn-border);
 }
 .quick-filter-chip-n {
   color: var(--ui-text-tertiary);
@@ -1694,41 +1700,22 @@
 .quick-filter-edit:hover {
   color: var(--ui-text);
 }
-/* 已保存筛选是快捷方式而不是当前条件：原生折叠，收起时只占一行 */
+/* 已保存筛选是快捷方式，数量少就常显；独立分段线与标题已足够与当前条件分开 */
 .quick-filter-saved {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
   padding-bottom: var(--ui-gap-2);
   border-bottom: 1px solid var(--ui-border-subtle);
 }
 .quick-filter-saved-head {
   display: flex;
   align-items: center;
-  gap: var(--ui-gap-1);
-  cursor: pointer;
-  list-style: none;
-}
-.quick-filter-saved-head::-webkit-details-marker {
-  display: none;
-}
-.quick-filter-saved-head::before {
-  content: '›';
-  color: var(--ui-text-tertiary);
-}
-.quick-filter-saved[open] > .quick-filter-saved-head::before {
-  transform: rotate(90deg);
-}
-.quick-filter-saved[open] > .quick-filter-saved-head {
-  margin-bottom: var(--ui-gap-1);
+  gap: var(--ui-gap-2);
 }
 .quick-filter-saved-title {
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
-}
-.quick-filter-saved-n {
-  color: var(--ui-text-tertiary);
-  font-variant-numeric: tabular-nums;
-}
-.quick-filter-saved[data-active='1'] .quick-filter-saved-title {
-  color: var(--ui-accent);
 }
 .quick-filter-saved-list {
   display: flex;
