@@ -11,7 +11,7 @@
 import { viewNameOf, type ViewConfig } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { ViewOptionsMount } from '../../core/infra/ports.ts'
-import { pickOne } from '../chrome/pick-one.ts'
+import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
 
 export interface ViewTabData {
   views: readonly ViewConfig[]
@@ -28,19 +28,20 @@ export interface ViewTabDeps {
   switchTo: (viewId: string) => void
   manage: (anchor: DOMRect, trigger: HTMLElement) => void
   mount: (host: HTMLElement) => ViewOptionsMount
+  /** 视图名单是按块攒的目录（默认看法＋命名视图）：装配层开可搜索菜单 */
+  openDirMenu: OpenDirMenu
 }
 
 export class ViewTab {
   readonly root: HTMLElement
   private readonly deps: ViewTabDeps
-  private readonly select: HTMLSelectElement
+  private readonly select: HTMLButtonElement
   private readonly manageBtn: HTMLButtonElement
   private readonly optionsHost: HTMLElement
   private mount: ViewOptionsMount | null = null
   /** 轴面板的宿主身份（源＋激活视图）；变了就换面板，同一身份只重画 */
   private activeKey = ''
   private configKey = ''
-  private viewsKey = ''
 
   constructor(deps: ViewTabDeps) {
     this.deps = deps
@@ -52,13 +53,25 @@ export class ViewTab {
     const kicker = document.createElement('span')
     kicker.className = 'viewtab-kicker'
     kicker.textContent = t('ui.view.currentView')
-    this.select = pickOne({
+    this.select = dirPickButton({
       className: 'ui-input viewtab-select',
       ariaLabel: t('ui.view.currentView'),
-      options: [],
-      value: '',
+      label: t('ui.view.outline'),
+      chevron: true,
+      onOpen: (btn) => {
+        const data = this.deps.read()
+        this.deps.openDirMenu({
+          trigger: btn,
+          title: t('ui.view.currentView'),
+          current: data.activeId,
+          options: [
+            { id: '', label: t('ui.view.outline') },
+            ...data.views.map((v) => ({ id: v.id, label: viewNameOf(v, (k) => t(`ui.view.kind.${k}`)) })),
+          ],
+          onPick: (id) => this.deps.switchTo(id),
+        })
+      },
     })
-    this.select.addEventListener('change', () => this.deps.switchTo(this.select.value))
     this.manageBtn = document.createElement('button')
     this.manageBtn.type = 'button'
     this.manageBtn.className = 'ui-btn viewtab-manage'
@@ -86,22 +99,12 @@ export class ViewTab {
   sync(): void {
     const data = this.deps.read()
     const names = data.views
-    const viewsKey = names.map((v) => `${v.id}:${viewNameOf(v, (k) => t(`ui.view.kind.${k}`))}`).join('|')
-    if (viewsKey !== this.viewsKey) {
-      this.viewsKey = viewsKey
-      const options: HTMLOptionElement[] = []
-      const add = (value: string, label: string): void => {
-        const o = document.createElement('option')
-        o.value = value
-        o.textContent = label
-        options.push(o)
-      }
-      add('', t('ui.view.outline'))
-      for (const v of names) add(v.id, viewNameOf(v, (k) => t(`ui.view.kind.${k}`)))
-      this.select.replaceChildren(...options)
-    }
     const activeId = names.some((v) => v.id === data.activeId) ? data.activeId : ''
-    if (this.select.value !== activeId) this.select.value = activeId
+    const active = names.find((v) => v.id === activeId)
+    setDirPickLabel(
+      this.select,
+      active ? viewNameOf(active, (k) => t(`ui.view.kind.${k}`)) : t('ui.view.outline'),
+    )
 
     const activeKey = `${data.sourceKey}|${activeId}`
     if (activeKey !== this.activeKey) {

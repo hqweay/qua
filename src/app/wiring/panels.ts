@@ -1114,6 +1114,7 @@ export function setupPanels(deps: PanelsDeps) {
       },
       manage: (anchor, trigger) => deps.app.openViewMenu(owner, anchor, trigger, { hideOptions: true }),
       mount: (host) => deps.mountViewOptions(owner, host),
+      openDirMenu: (o) => openDirMenu(layers, o),
     })
     drawerViewPane?.append(vt.root)
     return vt

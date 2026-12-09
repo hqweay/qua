@@ -42538,19 +42538,23 @@ await check(
 
     await page.locator('.drawer-tab[data-tab="view"]').click()
     await page.waitForTimeout(700)
+    await page.locator('.viewtab-select').click()
+    await page.waitForTimeout(150)
     const view = await page.evaluate(() => {
-      const sel = document.querySelector('.viewtab-select')
+      const items = [...document.querySelectorAll('.layer-item')]
       return {
         propsHidden: document.querySelector('.drawer-pane-props') instanceof HTMLElement ? document.querySelector('.drawer-pane-props').hidden : true,
         viewHidden: document.querySelector('.drawer-pane-view') instanceof HTMLElement ? document.querySelector('.drawer-pane-view').hidden : true,
         vopt: Boolean(document.querySelector('.viewtab .vopt')),
-        opts: sel instanceof HTMLSelectElement ? [...sel.options].map((o) => o.value) : [],
-        active: sel instanceof HTMLSelectElement ? sel.value : '',
+        opts: items.map((e) => e.dataset.id ?? ''),
+        active: items.find((e) => (e.textContent ?? '').includes('当前'))?.dataset.id ?? '',
       }
     })
     assert(view.propsHidden && !view.viewHidden && view.vopt, `切到视图页：属性隐藏、视图可见、轴面板已挂：${JSON.stringify(view)}`)
     assert(view.opts.includes('') && view.opts.includes(tableId) && view.opts.includes(cardsId), `当前视图下拉应列 默认/表格/卡片：${JSON.stringify(view.opts)}`)
     assert(view.active === tableId, `默认配置的当前视图应是表格：${JSON.stringify(view.active)}`)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(100)
 
     await page.locator('.viewtab-manage').click()
     await page.waitForTimeout(350)
@@ -42563,7 +42567,9 @@ await check(
     await page.waitForTimeout(250)
     assert((await page.locator('.layer').count()) === 0, 'Esc 应只关管理菜单，抽屉仍在')
 
-    await page.locator('.viewtab-select').selectOption(cardsId)
+    await page.locator('.viewtab-select').click()
+    await page.waitForTimeout(150)
+    await page.locator(`.layer-item[data-id="${cardsId}"]`).click()
     await page.waitForTimeout(600)
     const switched = await page.evaluate((id) => {
       const b = window.__qua.allBlocks().find((x) => x.id === id)
