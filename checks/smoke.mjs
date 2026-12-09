@@ -31707,6 +31707,21 @@ await check('T281 快速筛选：新建查询默认不查询；查询块的漏�
   assert(filtered.rows < before.rows, `包含之后行数减少：${before.rows}→${filtered.rows}`)
   assert(filtered.caretShown, '正在编辑的那一块不许被筛掉')
   assert(filtered.active === '1', '中心漏斗显示「已筛」态')
+  // 同一颗候选再点一次 ⇒ 目标列 toggle 回未选：取消加入不必跑到顶部两列摘
+  const onBefore = await centerChips.first().getAttribute('data-on')
+  assert(onBefore === 'include', `加入后候选 chip 应有包含选中态：${onBefore}`)
+  await centerChips.first().click()
+  await page.waitForTimeout(450)
+  const toggledOff = await page.evaluate(() => ({
+    rows: document.querySelectorAll('#editor .blk').length,
+    include: document.querySelectorAll('.popover.filterpop .quick-filter-col[data-col="include"] .quick-filter-chip').length,
+    active: document.querySelector('#center-filter')?.dataset.active ?? '',
+  }))
+  assert(toggledOff.rows === before.rows, `再点一次取消加入，行数回到 ${before.rows}：${toggledOff.rows}`)
+  assert(toggledOff.include === 0 && toggledOff.active === '', `取消后两列与漏斗态都空：${JSON.stringify(toggledOff)}`)
+  assert((await centerChips.first().getAttribute('data-on')) === null, '取消后候选 chip 不再显示选中态')
+  await centerChips.first().click()
+  await page.waitForTimeout(450)
 
   // 已选 chip 的 `⋯` 是二级菜单：主手势仍是点 chip 摘除，菜单承接「移到排除／移除」
   await page.locator('.popover.filterpop .quick-filter-col[data-col="include"] .quick-filter-chip-more').first().click()

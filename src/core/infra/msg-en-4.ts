@@ -612,7 +612,7 @@ export const EN4 = {
   'ui.filter.refs': 'In-text references',
   'ui.filter.underSuffix': 'under',
   'ui.filter.fields': 'Fields',
-  'ui.filter.chipHint': 'Click to include; Shift+click to exclude',
+  'ui.filter.chipHint': 'Click to add or remove from include; Shift+click to add or remove from exclude',
   'ui.filter.activeHint': 'Click to remove; Shift+click to exclude instead',
   'ui.filter.chipHintRemove': 'Click to remove',
   'ui.filter.chipMenu': 'Filter actions',

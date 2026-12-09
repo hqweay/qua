@@ -18,6 +18,7 @@ import { renderIcon } from '../../view/icons.ts'
 import {
   quickFilterActive,
   quickFilterCandidates,
+  sameQuickFilterAtom,
   type FilterPreset,
   type QuickFilterAtom,
   type QuickFilterCandidate,
@@ -246,14 +247,17 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     renderIcon(h, icon, 'tag', 'sm')
     h.append(document.createTextNode(t(title)))
     g.appendChild(h)
+    const inColumn = (atom: QuickFilterAtom, col: 'include' | 'remove'): boolean =>
+      state[col].some((a) => sameQuickFilterAtom(a, atom))
     for (const c of items) {
-      g.appendChild(
-        chip(c.atom, c.label, c.count, {
-          click: (a) => deps.onAdd(a, 'include'),
-          shift: (a) => deps.onAdd(a, 'remove'),
-          hint: 'ui.filter.chipHint',
-        }),
-      )
+      const el = chip(c.atom, c.label, c.count, {
+        click: (a) => (inColumn(a, 'include') ? deps.onDrop(a) : deps.onAdd(a, 'include')),
+        shift: (a) => (inColumn(a, 'remove') ? deps.onDrop(a) : deps.onAdd(a, 'remove')),
+        hint: 'ui.filter.chipHint',
+      })
+      const col = inColumn(c.atom, 'include') ? 'include' : inColumn(c.atom, 'remove') ? 'remove' : ''
+      if (col !== '') el.dataset.on = col
+      g.appendChild(el)
     }
     lists.appendChild(g)
   }

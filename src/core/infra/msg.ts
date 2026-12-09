@@ -2393,7 +2393,7 @@ export const MSG = {
   'ui.filter.refs': '正文引用',
   'ui.filter.underSuffix': '之下',
   'ui.filter.fields': '属性',
-  'ui.filter.chipHint': '点击加入包含；Shift+点击加入排除',
+  'ui.filter.chipHint': '点击加入或取消包含；Shift+点击加入或取消排除',
   'ui.filter.activeHint': '点击摘除；Shift+点击改为排除',
   'ui.filter.chipHintRemove': '点击摘除',
   'ui.filter.chipMenu': '筛选操作',

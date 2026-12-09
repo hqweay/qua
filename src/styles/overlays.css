@@ -1582,12 +1582,18 @@
 .quick-filter-col[data-col='remove'] .quick-filter-chip {
   border-color: var(--ui-warn);
 }
+/* 候选 chip 的选中态与顶部两列同源：同一份条件在两处用同一套语义色 */
+.quick-filter-chip[data-on='include'] {
+  border-color: var(--ui-accent);
+}
+.quick-filter-chip[data-on='remove'] {
+  border-color: var(--ui-warn);
+}
 .quick-filter-chip-n {
   color: var(--ui-text-tertiary);
   font-variant-numeric: tabular-nums;
   min-width: 2ch;
   padding-left: var(--ui-gap-2);
-  border-left: 1px solid var(--ui-border-subtle);
   text-align: right;
 }
 /* 已选 chip 的二级动作：主 chip 仍是主手势，`⋯` 只承接这一颗的从属动作 */
