@@ -860,6 +860,8 @@ export function setupPanels(deps: PanelsDeps) {
       openAssetSource: openAssetSourceMenu,
       /** 多值 select：整份数组写回（每次勾选一次撤销） */
       pickChoice: (b, propId, current, onPick, anchor, trigger) => pickChoiceValue(b, propId, current, onPick, anchor, trigger),
+      /** 开放目录取值（「浏览已有定义」）：可搜索菜单，点即用 */
+      openDirMenu: (o) => openDirMenu(layers, o),
       /** 选项图标：同一份 catalog 现画成网格（可搜索、⊘、最近使用） */
       pickIcon: pickIconValue,
       recentColors: () => deps.prefs().recentColors,

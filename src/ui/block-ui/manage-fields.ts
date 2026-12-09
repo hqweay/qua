@@ -54,6 +54,7 @@ export class ManageFieldsSection {
       fieldDeclarations: deps.fieldDeclarations,
       tagName: deps.tagName,
       toast: deps.toast,
+      openDirMenu: deps.openDirMenu,
     }
     this.fields = new FieldsSection({
       // `add` 故意不给：行脸不提供 schema 变更的入口（见文件头判据 ②）

@@ -52,6 +52,7 @@ import {
 import { DefConfigSection } from './def-config-section.ts'
 import { DeclaredFieldsSection } from './declared-fields-section.ts'
 import { PropsDraftState, toggleDraftForm, type PropsAddFormDeps } from './props-add-form.ts'
+import type { OpenDirMenu } from '../chrome/dir-pick.ts'
 import { labeledRow, sectionHead, stackedRow } from './props-chrome.ts'
 
 /**
@@ -195,6 +196,8 @@ export interface PropertiesDeps {
     anchor?: DOMRect,
     trigger?: HTMLElement,
   ) => void
+  /** 开放目录取值（添加属性「浏览已有定义」）：装配层开可搜索菜单 */
+  openDirMenu: OpenDirMenu
   /**
    * **给选项选一个图标**（装配层弹出图标网格，选中后回调写 `_icon`）。
    *
@@ -350,6 +353,7 @@ export class PropertiesPanel {
       fieldDeclarations: this.deps.fieldDeclarations,
       tagName: this.deps.tagName,
       toast: this.deps.toast,
+      openDirMenu: this.deps.openDirMenu,
     }
     this.fields = new FieldsSection({
       // ref 值 inline 岛的门在这里：没开岛的面把装配摘掉，ref 值行照旧画引用 chip

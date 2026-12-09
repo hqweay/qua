@@ -13,6 +13,7 @@
  *    复用（默认，误复用可无损改回）与新建同名属性（另一个 `propId`，各自有值）。
  */
 import { pickOne } from '../chrome/pick-one.ts'
+import { dirPickButton, type DirOption, type OpenDirMenu } from '../chrome/dir-pick.ts'
 import type { Block, FieldRow, PropKind } from '../../core/index.ts'
 import {
   PROP_KINDS,
@@ -94,6 +95,8 @@ export interface PropsAddFormDeps {
   fieldDeclarations: () => ReadonlyMap<string, readonly Block[]>
   /** 标签显示名（专属属性组的「仅 #X」与悬空 owner 文案用） */
   tagName: (id: string) => string
+  /** 「浏览已有定义」的目录选择（开放目录：全部定义，随库增长）：装配层开可搜索菜单 */
+  openDirMenu: OpenDirMenu
   /** 拒绝/提示（空名字） */
   toast: (text: string, kind?: 'ok' | 'warn' | 'info') => void
 }
@@ -175,11 +178,10 @@ export function buildAddForm(
     const declaring = declarations.get(def.id) ?? []
     return declaring.some((tag) => ownIds.has(tag.id)) ? 0 : 1
   }
-  const groupLabels = [t('ui.props.groupOwn'), t('ui.props.groupGlobal')]
   const shownOf = (def: Block): string => labels.get(def.id) ?? (plainText(def.content).trim() || def.id)
   const otherExclusive = defs.filter((def) => groupOf(def) === 2)
 
-  const pickOptionOf = (def: Block) => {
+  const pickOptionOf = (def: Block): DirOption => {
     let mark = ''
     let disabled = false
     if (opts.slot === 'own') {
@@ -195,32 +197,33 @@ export function buildAddForm(
       disabled = true
     }
     return {
-      value: def.id,
+      id: def.id,
       label: `${shownOf(def)} · ${defCatalogLabel(def)}${mark ? `（${mark}）` : ''}`,
-      disabled,
-      group: groupLabels[groupOf(def)],
+      ...(disabled ? { disabled: true } : {}),
+      group: groupOf(def) === 0 ? 'propdef/1-own' : 'propdef/2-global',
     }
   }
-  const pick = pickOne({
+  // 目录点即用：挑中就写定义并收起草稿行（原「先选好再点✓」的暂存步随菜单一起消失——
+  // 菜单里点一行本身就是确认，再点一颗✓只是把一次点击拆成两）
+  const pick = dirPickButton({
     className: 'prop-input props-pick',
-    placeholder: { value: '', label: opts.pick },
-    value: '',
-    options: [
-      ...defs.filter((def) => groupOf(def) === 0).map(pickOptionOf),
-      ...defs.filter((def) => groupOf(def) === 1).map(pickOptionOf),
-    ],
-  })
-
-  const pickBtn = document.createElement('button')
-  pickBtn.type = 'button'
-  pickBtn.className = 'props-use props-icon-btn'
-  pickBtn.dataset.tip = opts.use
-  pickBtn.setAttribute('aria-label', opts.use)
-  renderIcon(pickBtn, 'lucide:check', 'check', 'sm')
-  pickBtn.addEventListener('click', () => {
-    if (!pick.value) return
-    opts.onUse(pick.value)
-    closeForm()
+    label: opts.pick,
+    ariaLabel: opts.pick,
+    chevron: true,
+    onOpen: (btn) => {
+      deps.openDirMenu({
+        trigger: btn,
+        title: opts.pick,
+        options: [
+          ...defs.filter((def) => groupOf(def) === 0).map(pickOptionOf),
+          ...defs.filter((def) => groupOf(def) === 1).map(pickOptionOf),
+        ],
+        onPick: (propId) => {
+          opts.onUse(propId)
+          closeForm()
+        },
+      })
+    },
   })
 
   const label = document.createElement('input')
@@ -461,7 +464,7 @@ export function buildAddForm(
 
     const cancel = iconAction('lucide:x', t('ui.props.cancel'), () => closeForm(), 'props-browse-cancel props-icon-btn')
 
-    browse.append(pick, pickBtn, cancel)
+    browse.append(pick, cancel)
     /**
      * **其他标签专属是可复制/可提升的候选源**，不是只读名录：
      *   · 复制＝新 `propId`＋本标签专属（值不复制）；
