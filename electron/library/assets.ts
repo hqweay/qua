@@ -136,9 +136,12 @@ function rowToMeta(r: AssetRow): AssetMeta {
 export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
   /** 内存索引：hash → 元信息。启动时一次读完（行数 = 资产数，不是字节数）。 */
   const metas = new Map<string, AssetMeta>()
+  /** 实际文件路径缓存（hash → 磁盘名）：后缀可能来自历史版本，见 `fileOf` */
+  const fileCache = new Map<string, string>()
 
   const hydrate = (): void => {
     metas.clear()
+    fileCache.clear()
     const rows = db.prepare(`select ${ASSET_COLS} from ${DB_TABLES.assets}`).all() as unknown as AssetRow[]
     for (const r of rows) metas.set(r.hash, rowToMeta(r))
   }
@@ -147,6 +150,43 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
   /** 路径**只在这里构造**：`(hash, mime)` 的纯函数。外面一律拿 hash 问。 */
   const pathOf = (hash: string, mime: string): string =>
     join(assetsDir, bucketOf(hash), `${hash}.${extOf(mime)}`)
+
+  /**
+   * 磁盘上的**实际**文件：后缀是类型的人话投影，历史版本可能写过别的（例如 PDF 曾落成
+   * `.bin`）。身份是 hash，不是后缀 ⇒ 找不到规范名时按 `<hash>.*` 在这个桶里认一次，
+   * 顺手改名到当前后缀（幂等；失败就本次只读）。
+   *
+   * 为什么读路径要做这件事：内容寻址的字节必须跨版本可读。换一条「后缀投影」的规则
+   * 就整库 404，而界面只会说「这本书打不开」——错误指不到真正的原因。
+   */
+  const fileOf = (hash: string, mime: string): string => {
+    const cached = fileCache.get(hash)
+    if (cached && existsSync(cached)) return cached
+    const canonical = pathOf(hash, mime)
+    if (existsSync(canonical)) {
+      fileCache.set(hash, canonical)
+      return canonical
+    }
+    try {
+      const bucket = join(assetsDir, bucketOf(hash))
+      const name = readdirSync(bucket).find((n) => n.startsWith(`${hash}.`) && !n.includes('.tmp-'))
+      if (!name) return canonical
+      const found = join(bucket, name)
+      if (found !== canonical) {
+        try {
+          renameSync(found, canonical)
+          fileCache.set(hash, canonical)
+          return canonical
+        } catch {
+          // 只读目录／被占用：本次按旧名读，下一次再试
+        }
+      }
+      fileCache.set(hash, found)
+      return found
+    } catch {
+      return canonical
+    }
+  }
 
   /**
    * 写一行；**已有的格子优先**（第一次入库是权威），只补空格。
@@ -183,7 +223,7 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
       }
 
       // ① 字节先落（幂等：同一份字节第二次入库不重写）
-      const dest = pathOf(hash, mime)
+      const dest = fileOf(hash, mime)
       mkdirSync(join(assetsDir, bucketOf(hash)), { recursive: true })
       if (!existsSync(dest)) {
         const tmp = `${dest}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
@@ -205,13 +245,13 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
     locate(hash) {
       const m = metas.get(hash)
       if (!m) return null
-      return { path: pathOf(hash, m.mime), mime: m.mime }
+      return { path: fileOf(hash, m.mime), mime: m.mime }
     },
 
     read(hash) {
       const m = metas.get(hash)
       if (!m) return null
-      const file = pathOf(hash, m.mime)
+      const file = fileOf(hash, m.mime)
       try {
         return existsSync(file) ? new Uint8Array(readFileSync(file)) : null
       } catch {
@@ -227,7 +267,7 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
        */
       const actual = hex(bytes)
       if (actual !== hash) throw new Error(`asset: hash mismatch (want ${hash}, got ${actual})`)
-      const dest = pathOf(hash, mime)
+      const dest = fileOf(hash, mime)
       mkdirSync(join(assetsDir, bucketOf(hash)), { recursive: true })
       if (!existsSync(dest)) {
         const tmp = `${dest}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
@@ -257,7 +297,7 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
         if (meta.w !== undefined && meta.h !== undefined) continue
         if (!DIMS_SNIFFABLE[meta.mime]) continue
         try {
-          const dims = sniffImageDims(new Uint8Array(readFileSync(pathOf(hash, meta.mime))))
+          const dims = sniffImageDims(new Uint8Array(readFileSync(fileOf(hash, meta.mime))))
           if (!dims) continue
           db.prepare(
             `update ${DB_TABLES.assets} set w = coalesce(w, ?), h = coalesce(h, ?) where hash = ?`,
@@ -273,6 +313,7 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
     },
 
     reindex() {
+      fileCache.clear()
       if (!existsSync(assetsDir)) return { rows: 0, renamed: 0, filled: 0 }
       let inserted = 0
       let renamed = 0

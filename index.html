@@ -20,10 +20,12 @@
         不能 fetch 本地文件，所以这些辅助资源走一条自定义协议）。
       · style-src／font-src 的 blob: 给 EPUB 书内样式表与字体（书内资源解成 blob URL）；
         父 CSP 与 iframe 内的 meta 取交集，只加 iframe 那份不够。
+      · font-src 的 qua-app: 是 pdf.js 的 standard_fonts（它把取回的字体地址再写成
+        @font-face，font-src 管的是那一步；connect-src 只管取回字节）。
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: file:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: qua-asset: http: https:; font-src 'self' blob:; connect-src 'self' ws://127.0.0.1:5180 qua-asset: qua-app:; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: file:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: qua-asset: http: https:; font-src 'self' blob: qua-app:; connect-src 'self' ws://127.0.0.1:5180 qua-asset: qua-app:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <!--
       首屏兜底：在 styles.css / main.ts 到位**之前**就按系统外观定色，冷启动不闪。

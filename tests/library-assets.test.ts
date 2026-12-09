@@ -144,6 +144,28 @@ test('putByHash：返回落库后的那一行，并带上尺寸（同步下载�
   lib.close()
 })
 
+test('历史后缀：行与字节都在、磁盘名是旧后缀 ⇒ locate 仍找得到，并顺手迁到当前后缀', async () => {
+  const lib = tmpLibrary()
+  const store = createFolderAssetStore(lib.db, lib.assets)
+  const b = bytes('%PDF-1.7 fake book')
+  const meta = await store.put(b, 'application/pdf')
+  const bucket = join(lib.assets, meta.hash.slice(0, 2))
+  const canonical = join(bucket, `${meta.hash}.pdf`)
+  const legacy = join(bucket, `${meta.hash}.bin`)
+  // 模拟「上个版本把这个 mime 投影成 bin」：行与字节都没变，只有磁盘名旧
+  renameSync(canonical, legacy)
+  assert.ok(existsSync(legacy))
+
+  const reopened = createFolderAssetStore(lib.db, lib.assets)
+  const hit = reopened.locate(meta.hash)
+  assert.equal(hit?.mime, 'application/pdf')
+  assert.equal(hit?.path, canonical, '按当前后缀给路径')
+  assert.ok(existsSync(canonical), '读路径把它迁到当前后缀（Finder 能预览）')
+  assert.ok(!existsSync(legacy), '旧名不再留下')
+  assert.equal(reopened.read(meta.hash)?.byteLength, b.byteLength)
+  lib.close()
+})
+
 test('fillMissingDims：存量行缺的尺寸从字节头补回，且只补一次', async () => {
   const lib = tmpLibrary()
   const store = createFolderAssetStore(lib.db, lib.assets)
