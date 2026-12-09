@@ -9,6 +9,9 @@
  * tx 内的复验只是保险，真抛错时整批回滚（事务的既有语义）。
  */
 import {
+  CARDINALITY_PROP,
+  FORMAT_PROP,
+  PROP_KIND_SPECS,
   allChoicesOf,
   blockTypeOf,
   blocksOfParsed,
@@ -17,13 +20,17 @@ import {
   ensurePageInTx,
   exclusiveTagOf,
   flatten,
+  formatOf,
   hasList,
   insertJournalDay,
   isBlankPlaceholder,
+  isCurrentPropKind,
   isDeleted,
   isPropDefBlock,
   journalId,
+  mkPropDef,
   newChoiceId,
+  normalizeAlias,
   parseMarkdown,
   patchChoice,
   plainText,
@@ -42,7 +49,7 @@ import { ensureTagInTx } from '../../core/kb/ensure-tag.ts'
 import type { KbClient, Tx } from '../../core/kb/types.ts'
 import { AliasUncheckedError, UnloadedAliasError } from '../../core/kb/unsupported.ts'
 import type { App } from '../../core/infra/ports.ts'
-import type { ApiCommandReply, ApiFindResult, ApiInsertResult } from '../../core/api/types.ts'
+import type { ApiCommandReply, ApiEnsurePropertyResult, ApiFindResult, ApiInsertResult } from '../../core/api/types.ts'
 import { propValueIssue } from './props.ts'
 import type { TxRun } from './types.ts'
 
@@ -105,7 +112,7 @@ function parseNameRef(v: unknown, where: string): NameRef {
 
 const nameRefLabel = (r: NameRef): string => ('name' in r ? r.name : r.id)
 
-export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFindBlocks'> {
+export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFindBlocks' | 'apiEnsureProperty'> {
   const kb = d.kb
 
   /* ---------------------------------------------------------- resolver：读模式 */
@@ -515,6 +522,72 @@ export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFin
     return { exists: hits.length > 0, total: hits.length, matches, warnings }
   }
 
+  /* ---------------------------------------------------------- ensure-property */
+
+  /**
+   * 找或建一条**全局**属性定义：kind/format/cardinality 必须显式给全（insert 里不猜 kind，
+   * 这条命令就是把构造参数补齐的那一格）。同名不同形不是「再建一个」——机器面的名字是句柄，
+   * 多义会毒化后续 insert 的解析，所以冲突响亮报错（kind/format/cardinality-conflict）。
+   * 只建全局：专属与声明是组织题，归界面；声明缺席不挡 own 值落盘（insert 同路）。
+   */
+  const ensureProperty = (args: Record<string, unknown>): ApiEnsurePropertyResult => {
+    const labelRaw = args.label
+    if (typeof labelRaw !== 'string' || labelRaw.trim() === '') throw badArgs('label is required')
+    const label = labelRaw.trim()
+    const kindRaw = args.kind
+    if (typeof kindRaw !== 'string' || kindRaw.trim() === '') throw badArgs('kind is required')
+    let kind = kindRaw.trim()
+    let formatReq: string | undefined
+    if (args.format !== undefined) {
+      if (typeof args.format !== 'string' || args.format === '') throw badArgs('format must be a non-empty string')
+      formatReq = args.format
+    }
+    if (kind === 'url') {
+      kind = 'text'
+      formatReq = formatReq ?? 'url'
+    }
+    if (!isCurrentPropKind(kind)) throw badArgs(`unknown kind: ${kindRaw}`)
+    const spec = PROP_KIND_SPECS[kind]
+    if (formatReq !== undefined && !spec.formats.includes(formatReq)) {
+      throw badArgs(`format ${formatReq} not allowed for kind ${kind}`)
+    }
+    let cardinality: 'one' | 'many' = 'one'
+    if (args.cardinality !== undefined) {
+      if (args.cardinality !== 'one' && args.cardinality !== 'many') throw badArgs('cardinality must be one or many')
+      cardinality = args.cardinality
+    }
+    if (cardinality === 'many' && !spec.many) throw badArgs(`kind ${kind} does not support multiple values`)
+
+    // text 的缺省格式是 plain（与 createPropDef 的复用对齐同口径）：没给 format 即按 plain 认
+    const effFormat = (fmt: string | undefined): string | undefined => fmt ?? (kind === 'text' ? 'plain' : undefined)
+    const wantFormat = effFormat(formatReq)
+    const cands = kb.propDefs().filter(
+      (x) => exclusiveTagOf(x) === undefined && normalizeAlias(propLabel(x)) === normalizeAlias(label),
+    )
+    const matches = cands.filter(
+      (x) => propKindOf(x) === kind && effFormat(formatOf(x)) === wantFormat && cardinalityOf(x) === cardinality,
+    )
+    if (matches.length === 1) return { propId: matches[0]!.id, created: false }
+    if (matches.length > 1) throw new ApiCommandError('ambiguous', `multiple definitions named ${label}`)
+    if (cands.length > 0) {
+      const code = !cands.some((x) => propKindOf(x) === kind)
+        ? 'kind-conflict'
+        : !cands.some((x) => effFormat(formatOf(x)) === wantFormat)
+          ? 'format-conflict'
+          : 'cardinality-conflict'
+      const dimension = code === 'kind-conflict' ? 'kind' : code === 'format-conflict' ? 'format' : 'cardinality'
+      throw new ApiCommandError(code, `property ${label} already exists with a different ${dimension}`)
+    }
+    const extra: Record<string, unknown> = {}
+    if (formatReq !== undefined) extra[FORMAT_PROP] = formatReq
+    if (cardinality === 'many') extra[CARDINALITY_PROP] = 'many'
+    const def = mkPropDef(label, kind, extra)
+    d.runNoUndo((tx) => {
+      tx.insert(def, null, kb.roots().length)
+    })
+    return { propId: def.id, created: true }
+  }
+
   /* ---------------------------------------------------------- 门面（错误码折回执） */
 
   const wrap = <T,>(fn: () => T): ApiCommandReply<T> => {
@@ -531,5 +604,6 @@ export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFin
   return {
     apiInsertMarkdown: (args) => wrap(() => insert(args)),
     apiFindBlocks: (args) => wrap(() => find(args)),
+    apiEnsureProperty: (args) => wrap(() => ensureProperty(args)),
   }
 }

@@ -53,6 +53,14 @@ export interface ApiFindResult {
   warnings: string[]
 }
 
+/** `core.api/ensure-property` 的结果：定义已就位（新建与否都说清）。 */
+export interface ApiEnsurePropertyResult {
+  /** 属性定义块 id（insert/find 的 props 用这个身份落盘） */
+  propId: string
+  /** 本次新建＝true；复用已有同名同 kind 定义＝false（兼作只读探针） */
+  created: boolean
+}
+
 /** 机器命令的失败形状（错误码稳定、文案是契约文案不是界面文案）。 */
 export interface ApiErrorPayload {
   ok: false

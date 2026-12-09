@@ -29,7 +29,7 @@ import type { CalendarMode, CardsPreset, CoverRatio, TabsDirection, ViewConfig }
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
 import type { CiteLocator } from '../relations/cite.ts'
-import type { ApiCommandReply, ApiFindResult, ApiInsertResult } from '../api/types.ts'
+import type { ApiCommandReply, ApiEnsurePropertyResult, ApiFindResult, ApiInsertResult } from '../api/types.ts'
 import type { MarkdownFormat } from '../markdown/render.ts'
 
 export type Capability = 'read' | 'write' | 'admin' | 'plugin'
@@ -882,6 +882,12 @@ export interface App {
   apiInsertMarkdown(args: Record<string, unknown>): ApiCommandReply<ApiInsertResult>
   /** **机器接口·查找**（`core.api/find-blocks`）：条件编译成既有 `QuerySpec` 走同一求值器，只读。 */
   apiFindBlocks(args: Record<string, unknown>): ApiCommandReply<ApiFindResult>
+  /**
+   * **机器接口·建定义**（`core.api/ensure-property`）：按名找或建一条**全局**属性定义
+   * （kind/format/cardinality 显式给全才建——insert 里不猜 kind）；同名不同 kind 是冲突报错。
+   * 不声明给标签、不建专属（那是组织题，归界面）；写入不记步，同 insert。
+   */
+  apiEnsureProperty(args: Record<string, unknown>): ApiCommandReply<ApiEnsurePropertyResult>
   /** 新 tab（今日）；今日已经开着就切过去 */
   newTab(): boolean
   /** 关 tab（省略 id ＝ 当前）；关掉最后一张会补一张今日 */

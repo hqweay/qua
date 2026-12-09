@@ -127,6 +127,12 @@ test('正常往返 200；无渲染层 503；错误码映射 not-found 404 / 冲�
       body: JSON.stringify({ command: 'core.api/insert-markdown', args: { __err: 'idempotency_conflict' } }),
     })
     assert.equal(conflict.status, 409)
+
+    const kindConflict = await call(port, {
+      headers: AUTH,
+      body: JSON.stringify({ command: 'core.api/ensure-property', args: { __err: 'kind-conflict' } }),
+    })
+    assert.equal(kindConflict.status, 409)
   })
 })
 
