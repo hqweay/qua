@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import type { Block } from '../src/core/index.ts'
 import {
   cardinalityOf,
+  declaredFieldIds,
   exclusiveTagOf,
   flatten,
   formatOf,
@@ -122,6 +123,81 @@ test('专属同名定义不算全局：ensure 仍建全局的；两个全局同�
   const r2 = dup.cmds.apiEnsureProperty({ label: '重名', kind: 'text' })
   assert.equal(r2.ok, false)
   if (!r2.ok) assert.equal(r2.error.code, 'ambiguous')
+})
+
+test('ownerTag 按名新建：标签顺带建、定义专属该标签且声明到成员上；二调复用零事务', () => {
+  const { cmds, kb, txCount } = setup()
+  const a = cmds.apiEnsureProperty({ label: '来源', kind: 'text', format: 'url', ownerTag: { name: '剪藏' } })
+  assert.equal(a.ok, true)
+  if (!a.ok) return
+  assert.equal(a.created, true)
+  const tagBlock = kb.findTag('剪藏')!
+  assert.ok(tagBlock, '标签已建')
+  const def = kb.get(a.propId)!
+  assert.equal(exclusiveTagOf(def), tagBlock.id, '专属定义指向新标签')
+  assert.deepEqual(declaredFieldIds(tagBlock), [a.propId], '同一笔声明给成员')
+
+  const b = cmds.apiEnsureProperty({ label: '来源', kind: 'text', format: 'url', ownerTag: '剪藏' })
+  assert.equal(b.ok, true)
+  if (b.ok) {
+    assert.equal(b.created, false)
+    assert.equal(b.propId, a.propId)
+  }
+  assert.equal(txCount(), 2, '首调两笔（先建标签、再建定义+声明），复用不开事务')
+
+  // 半批残留（专属在但没声明）⇒ 补声明、created 仍是 false（定义不是本次建的）
+  const tag2 = mkBlock('读书', { props: { _aliases: ['读书'], _lists: ['tag'] } })
+  tag2.id = 'tag-read'
+  const s2 = setup([tag2])
+  s2.cmds.apiEnsureProperty({ label: '评分', kind: 'number', ownerTag: { id: 'tag-read' } })
+  // 上一行已建并声明；手动摘声明再调，验证补声明路径
+  const ownerNow = s2.kb.get('tag-read')!
+  ownerNow.props = { ...(ownerNow.props ?? {}), _fieldDefs: [] }
+  const before = s2.txCount()
+  const c = s2.cmds.apiEnsureProperty({ label: '评分', kind: 'number', ownerTag: { id: 'tag-read' } })
+  assert.equal(c.ok, true)
+  if (c.ok) assert.equal(c.created, false)
+  assert.equal(s2.txCount(), before + 1, '补声明开一笔事务')
+  assert.ok(declaredFieldIds(s2.kb.get('tag-read')!).length >= 1)
+})
+
+test('ownerTag：全局同名不挡专属新建；kind 冲突与不存在的 owner id 报错不建', () => {
+  const tagBlock = mkBlock('剪藏', { props: { _aliases: ['剪藏'], _lists: ['tag'] } })
+  tagBlock.id = 'tag-clip'
+  const global = mkPropDef('来源', 'text', {}, 'def-global')
+  const { cmds, kb, defCount } = setup([tagBlock, global])
+  const r = cmds.apiEnsureProperty({ label: '来源', kind: 'text', ownerTag: { id: 'tag-clip' } })
+  assert.equal(r.ok, true)
+  if (!r.ok) return
+  assert.equal(r.created, true)
+  assert.notEqual(r.propId, 'def-global', '专属是另一个定义')
+  assert.equal(exclusiveTagOf(kb.get(r.propId)), 'tag-clip')
+
+  const conflict = cmds.apiEnsureProperty({ label: '来源', kind: 'number', ownerTag: { id: 'tag-clip' } })
+  assert.equal(conflict.ok, false)
+  if (!conflict.ok) assert.equal(conflict.error.code, 'kind-conflict')
+
+  const missing = cmds.apiEnsureProperty({ label: 'x', kind: 'text', ownerTag: { id: 'no-such-tag' } })
+  assert.equal(missing.ok, false)
+  if (!missing.ok) assert.equal(missing.error.code, 'not-found')
+  assert.equal(defCount(), 2, '全局＋专属各一，冲突与不存在都没建')
+})
+
+test('组合闭环（专属）：ensure 出的专属定义在 insert 里按「标签＋名」优先命中', () => {
+  const pageBlock = mkBlock('收件箱', { props: { _aliases: ['收件箱'], _lists: ['page'] } })
+  pageBlock.id = 'page-inbox'
+  const { cmds, kb } = setup([pageBlock])
+  const ensured = cmds.apiEnsureProperty({ label: '来源', kind: 'text', format: 'url', ownerTag: { name: '剪藏' } })
+  assert.equal(ensured.ok, true)
+  if (!ensured.ok) return
+  const ins = cmds.apiInsertMarkdown({
+    markdown: 'x',
+    parent: { alias: '收件箱' },
+    tags: ['剪藏'],
+    props: { 来源: 'https://a.b/c' },
+  })
+  assert.equal(ins.ok, true)
+  if (ins.ok) assert.equal(prop(kb.get(ins.rootIds[0]!)!, ensured.propId), 'https://a.b/c', '值落在专属定义上')
 })
 
 test('组合闭环：ensure 出的定义可直接被 insert 按名落值，find 按名命中', () => {

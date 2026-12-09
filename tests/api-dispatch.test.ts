@@ -103,8 +103,13 @@ test('prepare 收集：别名、日期块 id、props 里的 ref id 与 parent/bl
     tags: ['剪藏', { id: 'tag-x' }],
     props: { 关联: { alias: '某页' }, 来源: 'https://a.b' },
     block: { id: 'block-1' },
+    ownerTag: { id: 'tag-owner' },
   })
   assert.deepEqual(names.sort(), ['剪藏', '某页'])
   assert.ok(ids.includes(journalId('2026-12-09')))
   assert.ok(ids.includes('block-1'))
+  assert.ok(ids.includes('tag-owner'), 'ownerTag 的 id 也要在进事务前装好')
+
+  const bare = collectApiPrepare({ ownerTag: '读书' })
+  assert.deepEqual(bare.names, ['读书'], 'ownerTag 裸字符串按名字核定')
 })

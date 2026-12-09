@@ -883,9 +883,10 @@ export interface App {
   /** **机器接口·查找**（`core.api/find-blocks`）：条件编译成既有 `QuerySpec` 走同一求值器，只读。 */
   apiFindBlocks(args: Record<string, unknown>): ApiCommandReply<ApiFindResult>
   /**
-   * **机器接口·建定义**（`core.api/ensure-property`）：按名找或建一条**全局**属性定义
+   * **机器接口·建定义**（`core.api/ensure-property`）：按名找或建一条属性定义
    * （kind/format/cardinality 显式给全才建——insert 里不猜 kind）；同名不同 kind 是冲突报错。
-   * 不声明给标签、不建专属（那是组织题，归界面）；写入不记步，同 insert。
+   * `ownerTag` 给了 ⇒ 专属定义并声明到该标签（镜像 UI 的标签页建专属手势），不给 ⇒ 全局、
+   * 不声明；写入不记步，同 insert。
    */
   apiEnsureProperty(args: Record<string, unknown>): ApiCommandReply<ApiEnsurePropertyResult>
   /** 新 tab（今日）；今日已经开着就切过去 */

@@ -10,6 +10,7 @@
  */
 import {
   CARDINALITY_PROP,
+  EXCLUSIVE_TO_PROP,
   FORMAT_PROP,
   PROP_KIND_SPECS,
   allChoicesOf,
@@ -17,6 +18,8 @@ import {
   blocksOfParsed,
   cardinalityOf,
   choicesOf,
+  declareField,
+  declaredFieldIds,
   ensurePageInTx,
   exclusiveTagOf,
   flatten,
@@ -525,10 +528,12 @@ export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFin
   /* ---------------------------------------------------------- ensure-property */
 
   /**
-   * 找或建一条**全局**属性定义：kind/format/cardinality 必须显式给全（insert 里不猜 kind，
+   * 找或建一条属性定义：kind/format/cardinality 必须显式给全（insert 里不猜 kind，
    * 这条命令就是把构造参数补齐的那一格）。同名不同形不是「再建一个」——机器面的名字是句柄，
    * 多义会毒化后续 insert 的解析，所以冲突响亮报错（kind/format/cardinality-conflict）。
-   * 只建全局：专属与声明是组织题，归界面；声明缺席不挡 own 值落盘（insert 同路）。
+   * `ownerTag` 给了 ⇒ 这条是该标签的**专属**定义并在同一笔声明给标签成员（镜像 UI 里
+   * 「在标签页建专属」的一次手势）；不给 ⇒ 全局定义，不声明、不建专属——声明缺席不挡 own
+   * 值落盘（insert 同路），专属/全局之外的组织题才归界面。
    */
   const ensureProperty = (args: Record<string, unknown>): ApiEnsurePropertyResult => {
     const labelRaw = args.label
@@ -558,16 +563,36 @@ export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFin
     }
     if (cardinality === 'many' && !spec.many) throw badArgs(`kind ${kind} does not support multiple values`)
 
+    const ownerRef = args.ownerTag === undefined ? undefined : parseNameRef(args.ownerTag, 'ownerTag')
+    // owner 先读解析：按 id 指名而读不到＝不存在（未装载的由 dispatcher 的 prepare 先装好）；
+    // 按 name 读不到 ⇒ 事务里建标签（与 insert 的 tags 同一 create 口径），此时专属候选必然为空
+    const ownerReadId = ownerRef ? resolveTagRead(ownerRef) : undefined
+    if (ownerRef && 'id' in ownerRef && ownerReadId === undefined) {
+      throw notFound(`tag block not found: ${ownerRef.id}`)
+    }
+    const ownerToCreate = ownerRef !== undefined && ownerReadId === undefined
+
     // text 的缺省格式是 plain（与 createPropDef 的复用对齐同口径）：没给 format 即按 plain 认
     const effFormat = (fmt: string | undefined): string | undefined => fmt ?? (kind === 'text' ? 'plain' : undefined)
     const wantFormat = effFormat(formatReq)
-    const cands = kb.propDefs().filter(
-      (x) => exclusiveTagOf(x) === undefined && normalizeAlias(propLabel(x)) === normalizeAlias(label),
-    )
+    const cands = ownerToCreate
+      ? []
+      : kb.propDefs().filter(
+          (x) =>
+            (ownerReadId !== undefined ? exclusiveTagOf(x) === ownerReadId : exclusiveTagOf(x) === undefined) &&
+            normalizeAlias(propLabel(x)) === normalizeAlias(label),
+        )
     const matches = cands.filter(
       (x) => propKindOf(x) === kind && effFormat(formatOf(x)) === wantFormat && cardinalityOf(x) === cardinality,
     )
-    if (matches.length === 1) return { propId: matches[0]!.id, created: false }
+    if (matches.length === 1) {
+      const def = matches[0]!
+      // 专属定义复用时若还没声明到 owner 上（半批残留）⇒ 补声明；已声明 ⇒ 零事务
+      if (ownerReadId !== undefined && !declaredFieldIds(kb.get(ownerReadId)!).includes(def.id)) {
+        d.runNoUndo((tx) => tx.patch(ownerReadId, (b) => void declareField(b, def.id)))
+      }
+      return { propId: def.id, created: false }
+    }
     if (matches.length > 1) throw new ApiCommandError('ambiguous', `multiple definitions named ${label}`)
     if (cands.length > 0) {
       const code = !cands.some((x) => propKindOf(x) === kind)
@@ -581,10 +606,24 @@ export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFin
     const extra: Record<string, unknown> = {}
     if (formatReq !== undefined) extra[FORMAT_PROP] = formatReq
     if (cardinality === 'many') extra[CARDINALITY_PROP] = 'many'
+    if (ownerReadId !== undefined) extra[EXCLUSIVE_TO_PROP] = ownerReadId
     const def = mkPropDef(label, kind, extra)
-    d.runNoUndo((tx) => {
-      tx.insert(def, null, kb.roots().length)
-    })
+    if (ownerToCreate) {
+      // 标签要新建时分两笔：同笔事务里 patch 不到刚 insert 的块（tx 守卫），
+      // 硬绕（绕过 patch 直接改活块）对已存在块会漏发 op。先建标签、再建定义+声明；
+      // 中间的半批（有标签没定义）是良性中间态，重试即收敛，不冒充原子性。
+      const owner = d.runNoUndo((tx) => resolveTagCreate(ownerRef!, tx)).result
+      def.props = { ...(def.props ?? {}), [EXCLUSIVE_TO_PROP]: owner.id }
+      d.runNoUndo((tx) => {
+        tx.insert(def, null, kb.roots().length)
+        tx.patch(owner.id, (b) => void declareField(b, def.id))
+      })
+    } else {
+      d.runNoUndo((tx) => {
+        tx.insert(def, null, kb.roots().length)
+        if (ownerReadId !== undefined) tx.patch(ownerReadId, (b) => void declareField(b, def.id))
+      })
+    }
     return { propId: def.id, created: true }
   }
 
