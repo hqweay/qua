@@ -1055,8 +1055,19 @@ await check('T5 行内原子：引用 chip 与资产原子各占 1 格，随文�
   }))
   assert(domAtoms.page >= 3 && domAtoms.asset >= 1, `假数据 + 新插入的原子数不对：${JSON.stringify(domAtoms)}`)
   assert(domAtoms.missing >= 1, '缺失资产应有 .missing 表现（状态不是错误）')
-  // ⌥ 点击才弹信息（左键默认是「打开目标」，见 T43）
-  await page.locator('.atom-page').first().click({ modifiers: ['Alt'] })
+  // 信息归右键菜单的「查看详情」（左键默认是「打开目标」，见 T43；⌥ 是被指块的属性抽屉，见 T44）
+  await page.evaluate(() => {
+    document
+      .querySelector('.atom-page')
+      ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
+  })
+  await page.waitForTimeout(150)
+  await page.evaluate(() => {
+    ;[...document.querySelectorAll('.layer-item')]
+      .find((el) => el.textContent?.includes('查看详情'))
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(200)
   const popText = await page.locator('.popover').innerText()
   assert(popText.includes('引文快照') || popText.includes('状态'), `引用信息气泡没内容：${popText}`)
   await page.keyboard.press('Escape')
@@ -6843,7 +6854,7 @@ await check('T43 任务状态是普通 select：点图标开取值菜单、⌘�
   return `任务状态：⌘↵ 待办→进行中→点图标选完成；无 data-closure/勾选框/划线；清栏图标消失`
 })
 
-await check('T44 左键点引用直接打开目标；⌥ 才弹详情；⌘/Ctrl+⌥ 走父块打开；dangling 弹详情；图片左键 lightbox', async () => {
+await check('T44 左键点引用直接打开目标；⌥ 看被指块的属性抽屉；右键查看详情；⌘/Ctrl+⌥ 走父块打开；dangling 弹详情；图片左键 lightbox', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
 
@@ -6859,7 +6870,7 @@ await check('T44 左键点引用直接打开目标；⌥ 才弹详情；⌘/Ctrl
     }
   })
   assert(r.atomId && r.targetTitle, `应能找到一条可解析的页面引用：${JSON.stringify(r)}`)
-  assert(r.title.includes('左键打开') && r.title.includes('⌥'), `原子 title 应说明「左键打开、⌥ 详情」：${r.title}`)
+  assert(r.title.includes('左键打开') && r.title.includes('⌥') && r.title.includes('看属性'), `原子 title 应说明「左键打开、⌥ 看属性」：${r.title}`)
 
   // 左键：直接打开目标块（页面），不弹详情、不建块
   await page.locator(`#editor .atom-page[data-atom-id="${r.atomId}"]`).click()
@@ -6885,17 +6896,47 @@ await check('T44 左键点引用直接打开目标；⌥ 才弹详情；⌘/Ctrl
   assert(byParent.popover === 0, `⌘/Ctrl+⌥ 点引用不该弹详情浮层：${JSON.stringify(byParent)}`)
   assert(byParent.active === r.targetTitle, `⌘/Ctrl+⌥ 应打开目标本身（页根没有父块）：${JSON.stringify(byParent)}`)
 
-  // ⌥：仍弹原来的详情（含删除引用）
+  // ⌥：看被指块的属性抽屉（与块标同一口径），中心不动、不弹详情浮层
   await openFirstPage(page)
   await page.waitForTimeout(100)
+  const centerBeforeAlt = await page.evaluate(() => window.__qua.snapshot().activePage)
   await page.locator(`#editor .atom-page[data-atom-id="${r.atomId}"]`).click({ modifiers: ['Alt'] })
-  const pop = await page.locator('.popover').innerText()
-  assert(pop.includes('删除这个引用'), `⌥ 点击应弹详情浮层：${pop.slice(0, 60)}`)
-  // 同一枚原子再 ⌥-点一次＝收起（toggle）：入口就是这层浮层的开关，
-  // 拆掉重滑进来一次（内容没变用户看到一闪）不是这条入口该有的样子
+  await page.waitForTimeout(300)
+  const alt = await page.evaluate(() => ({
+    drawerText: document.querySelector('.drawer')?.textContent ?? '',
+    active: window.__qua.snapshot().activePage,
+    popover: document.querySelectorAll('.popover').length,
+  }))
+  assert(Boolean(alt.drawerText) && alt.drawerText.includes(r.targetTitle), `⌥ 点引用应开目标的属性抽屉：${JSON.stringify(alt)}`)
+  assert(alt.active === centerBeforeAlt, `⌥ 点引用不改中心：${centerBeforeAlt} → ${alt.active}`)
+  assert(alt.popover === 0, '⌥ 点引用不该弹详情浮层（详情归右键菜单）')
+  // 同一枚再 ⌥-点一次＝收起抽屉（toggle）：入口就是这张抽屉的开关
   await page.locator(`#editor .atom-page[data-atom-id="${r.atomId}"]`).click({ modifiers: ['Alt'] })
+  await page.waitForTimeout(200)
+  assert(!(await page.evaluate(() => Boolean(document.querySelector('.drawer')))), '同一枚再⌥点一次＝收起抽屉（toggle）')
+  await page.keyboard.press('Escape')
+
+  // 右键 ⇒ 菜单「查看详情」⇒ 原来的详情浮层（含删除引用）
+  await openFirstPage(page)
+  await page.waitForTimeout(100)
+  await page.evaluate((sel) => {
+    document
+      .querySelector(sel)
+      ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
+  }, `#editor .atom-page[data-atom-id="${r.atomId}"]`)
   await page.waitForTimeout(150)
-  assert(!(await page.evaluate(() => Boolean(document.querySelector('.popover')))), '同一枚再 ⌥-点一次＝收起（toggle）')
+  const refRows = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-item .layer-label')].map((x) => x.textContent),
+  )
+  assert(refRows.includes('查看详情'), `右键引用菜单应有「查看详情」：${JSON.stringify(refRows)}`)
+  await page.evaluate(() => {
+    ;[...document.querySelectorAll('.layer-item')]
+      .find((el) => el.textContent?.includes('查看详情'))
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(200)
+  const pop = await page.locator('.popover').innerText()
+  assert(pop.includes('删除这个引用'), `右键查看详情应弹详情浮层：${pop.slice(0, 60)}`)
   await page.keyboard.press('Escape')
 
   // dangling：左键也只能弹详情（不静默失败）
@@ -6928,7 +6969,7 @@ await check('T44 左键点引用直接打开目标；⌥ 才弹详情；⌘/Ctrl
   assert(iPop.includes('删除这个图片原子'), `⌥ 点图仍应弹资产信息：${iPop.slice(0, 60)}`)
 
   await ctx.close()
-  return `左键打开「${r.targetTitle}」；⌥/dangling 弹详情、图片左键 lightbox / ⌥ 详情；块数仍 ${opened.total}`
+  return `左键打开「${r.targetTitle}」；⌥ 开属性抽屉 / 右键查看详情 / dangling 弹详情、图片左键 lightbox / ⌥ 详情；块数仍 ${opened.total}`
 })
 
 await check('T15 角标：块数 / DOM 节点数 / 主题 / composing 都在', async () => {
@@ -13591,7 +13632,7 @@ await check(
 
 
 await check(
-  'T115 实例 ⌥ 浮层：字段行读写落在记录块，宿主零写入；Esc 关、一次撤销回滚',
+  'T115 实例字段卡：右键「配置属性…」打开，字段行读写落在记录块，宿主零写入；Esc 关、一次撤销回滚',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await page.evaluate(() => window.__qua.quiet(true))
@@ -13624,7 +13665,18 @@ await check(
     }, hostId)
     await page.waitForTimeout(320)
 
-    await page.locator(`.blk[data-block-id="${hostId}"] .atom-obj`).click({ modifiers: ['Alt'] })
+    // 字段卡的入口在右键菜单的「配置属性…」（与实例字段手柄同一张卡）；⌥ 现在是被指块的属性抽屉
+    await page.evaluate((sel) => {
+      document
+        .querySelector(sel)
+        ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
+    }, `.blk[data-block-id="${hostId}"] .atom-obj`)
+    await page.waitForTimeout(150)
+    await page.evaluate(() => {
+      ;[...document.querySelectorAll('.layer-item')]
+        .find((el) => el.textContent?.includes('配置属性…'))
+        ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+    })
     await page.waitForTimeout(320)
 
     const opened = await page.evaluate((s) => {
@@ -13638,7 +13690,7 @@ await check(
       }
     }, setup)
 
-    assert(opened.open, '⌥ 点实例应弹字段浮层（前置）')
+    assert(opened.open, '右键「配置属性…」应弹字段浮层（前置）')
     assert(opened.fieldsOf === setup.recordId, `浮层应画记录块的字段，不是宿主的：${JSON.stringify(opened)}`)
     assert(opened.rows.join('|') === '时长|状态', `应按标签声明列出两行：${JSON.stringify(opened.rows)}`)
     assert(opened.hostFields === 0, `打开浮层不该给宿主造字段：${opened.hostFields}`)
@@ -13667,7 +13719,7 @@ await check(
     assert(undone === null, `一次撤销应回滚这次字段写入：${JSON.stringify(undone)}`)
 
     await ctx.close()
-    return `⌥ 展开记录字段卡（时长/状态）、写值只落记录块、Esc 关闭、一次撤销回滚`
+    return `右键「配置属性…」展开记录字段卡（时长/状态）、写值只落记录块、Esc 关闭、一次撤销回滚`
   },
 )
 
@@ -14212,10 +14264,21 @@ await check('T124 详情浮层的「打开目标」读 Shift ⇒ 右槽窗口；
     cards: window.__qua.snapshot().dock.right.cards,
     active: window.__qua.snapshot().activeId,
   }))
-  await page.locator('#editor .atom').first().click({ modifiers: ['Alt'] })
-  await page.waitForTimeout(120)
+  // 详情浮层从右键菜单开（⌥ 现在是被指块的属性抽屉）
+  await page.evaluate(() => {
+    document
+      .querySelector('#editor .atom-page')
+      ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
+  })
+  await page.waitForTimeout(150)
+  await page.evaluate(() => {
+    ;[...document.querySelectorAll('.layer-item')]
+      .find((el) => el.textContent?.includes('查看详情'))
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(200)
   const popover = await page.evaluate(() => Boolean(document.querySelector('.popover')))
-  assert(popover, '⌥ 点原子应开详情浮层')
+  assert(popover, '右键查看详情应开详情浮层')
   await page.locator('.popover button', { hasText: '打开目标' }).click({ modifiers: ['Shift'] })
   await page.waitForTimeout(120)
   const after = await page.evaluate(() => ({
@@ -15695,7 +15758,7 @@ const seedPageRef = (page) =>
     return { blockId: b.id, target, runId: atom?.id ?? '' }
   })
 
-await check('T144 锚文本：⌥ 浮层设一次 ⇒ 行内显示它；投影／边／提及都不变，且只产一条 upsert', async () => {
+await check('T144 锚文本：右键详情浮层设一次 ⇒ 行内显示它；投影／边／提及都不变，且只产一条 upsert', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
 
@@ -15713,8 +15776,19 @@ await check('T144 锚文本：⌥ 浮层设一次 ⇒ 行内显示它；投影�
   assert(before.anchor === undefined, `插入路径**不写** anchor（否则既有引用会冻在插入时刻）：${JSON.stringify(before)}`)
   assert(before.label.length > 0, '前置：引用应显示目标的现算名')
 
-  // ⌥ 点那枚引用 ⇒ 浮层里有锚文本输入框（它是唯一入口）
-  await page.locator(`#editor [data-atom-id="${setup.runId}"]`).click({ modifiers: ['Alt'] })
+  // 右键那枚引用 ⇒「查看详情」⇒ 浮层里有锚文本输入框（详情浮层是锚文本的入口面）
+  await page.evaluate((sel) => {
+    document
+      .querySelector(sel)
+      ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
+  }, `#editor [data-atom-id="${setup.runId}"]`)
+  await page.waitForTimeout(150)
+  await page.evaluate(() => {
+    ;[...document.querySelectorAll('.layer-item')]
+      .find((el) => el.textContent?.includes('查看详情'))
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(200)
   const input = page.locator('.popover [data-anchor-input]')
   assert((await input.count()) === 1, `详情浮层应有且只有一个锚文本输入框：${await page.locator('.popover').innerText()}`)
   assert(
@@ -15845,6 +15919,7 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单；变
   assert(refMenu.rows.includes('替换为…'), `引用菜单应有「替换为…」：${JSON.stringify(refMenu.rows)}`)
   assert(refMenu.rows.includes('复制这处引用'), `引用菜单应能复制这一处：${JSON.stringify(refMenu.rows)}`)
   assert(refMenu.rows.includes('删除这处引用'), `引用菜单应能删这一处：${JSON.stringify(refMenu.rows)}`)
+  assert(refMenu.rows.includes('查看详情'), `引用菜单应有「查看详情」（详情浮层入口，不再占⌥）：${JSON.stringify(refMenu.rows)}`)
   assert(!refMenu.rows.includes('修改显示名…'), `变换行不该占顶层：${JSON.stringify(refMenu.rows)}`)
   assert(!refMenu.rows.includes('删除块'), `别让块菜单抢了这枚原子：${JSON.stringify(refMenu.rows)}`)
 
@@ -16083,6 +16158,7 @@ await check('T145c 行内原子转文本：引用/行内标签/外链都能取�
   assert(obj.ok && obj.runId && obj.recordId, `前置：应物化一条实例记录并插入提及：${JSON.stringify(obj)}`)
   const objMenu = await openMenuAt(`#editor [data-atom-id="${obj.runId}"]`)
   assert(objMenu.rows.includes('配置属性…'), `实例菜单应有配置入口：${JSON.stringify(objMenu.rows)}`)
+  assert(!objMenu.rows.includes('查看详情'), `实例的第二层是字段卡，不再多一行同内容的详情：${JSON.stringify(objMenu.rows)}`)
   await pickRow('配置属性…')
   const fieldCard = await page.evaluate(
     (recordId) => ({

@@ -425,8 +425,8 @@ export interface ViewEvents {
   /**
    * **点了一个「指向某块的露面」**：行内引用、行尾标签 chip 走同一条。
    *
-   * 装配层据此决定去哪（左键开中心／Shift 开右槽／⌥ 看详情）。
-   * `el` 只是详情浮层的锚点。
+   * 装配层据此决定去哪（左键开中心／Shift 开右槽／⌥ 看被指块的属性）。
+   * `el` 只是浮层锚点。
    * ⚠️ 未接的实例什么都不做——不静默退化成某一种（那会让「缺入口」看起来像成功）。
    */
   refClick?: (ref: RefClickHit, mods: RefClickMods, el?: HTMLElement) => void

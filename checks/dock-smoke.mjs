@@ -1546,7 +1546,7 @@ await check('A19 浮层里的输入行：输入框拿到可用的宽度，说明
    * 缺的只是容器上的 `flex-wrap`（实测：380px 浮层里输入框只剩 14px）。
    */
   const setup = await page.evaluate(() => {
-    // 先造一枚页引用，再 ⌥ 点开它的详情浮层（锚文本输入框只在这里）
+    // 先造一枚页引用，再右键「查看详情」开它的详情浮层（锚文本输入框在这里）
     const target = window.__qua.pages()[1].id
     const b = window.__qua.blocks()[0]
     window.__qua.focusBlock(b.id, 0)
@@ -1555,7 +1555,17 @@ await check('A19 浮层里的输入行：输入框拿到可用的宽度，说明
   })
   assert(setup.target, `前置：应能取到第二页：${JSON.stringify(setup)}`)
   await page.waitForTimeout(200)
-  await page.locator(`#editor .atom-page`).first().click({ modifiers: ['Alt'] })
+  await page.evaluate(() => {
+    document
+      .querySelector('#editor .atom-page')
+      ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
+  })
+  await page.waitForTimeout(150)
+  await page.evaluate(() => {
+    ;[...document.querySelectorAll('.layer-item')]
+      .find((el) => el.textContent?.includes('查看详情'))
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
   await page.waitForTimeout(200)
 
   const m = await page.evaluate(() => {
@@ -1578,7 +1588,7 @@ await check('A19 浮层里的输入行：输入框拿到可用的宽度，说明
     }
     return { anchor: read('锚文本') }
   })
-  assert(!m.anchor.missing, `⌥ 点页引用应开出带锚文本输入行的浮层：${JSON.stringify(m)}`)
+  assert(!m.anchor.missing, `右键查看详情应开出带锚文本输入行的浮层：${JSON.stringify(m)}`)
   assert(m.anchor.count >= 1, `锚文本那一行应有输入框：${JSON.stringify(m.anchor)}`)
   assert(
     m.anchor.widestInputW >= m.anchor.contentW / 2,

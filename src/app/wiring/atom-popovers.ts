@@ -231,12 +231,13 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
    * · 左键 ⇒ 打开目标块（`focus-block`，嵌套块也能进）；
    * · **Shift+左键** ⇒ 同一个「打开」，换到右槽（一张窗口）；中心不换、历史不记；
    * · **⌘/Ctrl+⌥+左键** ⇒ 在父块中打开并定位（换一层看，不是又一个落点）；
-   * · `⌥` 点击 ⇒ 弹详情浮层（诊断信息、删除引用都还在那里）；
-   * · 图片 / 外链 / dangling / 目标缺失 ⇒ 只弹浮层，**不静默失败**。
+   * · `⌥` 点击 ⇒ 目标块的属性抽屉（与块标／chip 同一口径）；
+   * · 目标不在了（dangling）⇒ 退回详情浮层（诊断、锚文本、删这一枚都还在那里），**不静默失败**。
    *
-   * ⚠️ 判据是 `ref.run` 有没有，不是「这是不是原子」：详情浮层要一枚 run 才有内容可看可删。
-   *    块级标签 chip 与属性区的标签名只有归属、没有 run —— 对它们 `⌥` 不构成第二件事，
-   *    所以退回左键那一种（而不是「按了没反应」）。
+   * ⚠️ 修饰键只认**被指的块**，不认载体形状：chip 没有 run、引用原子有 run，
+   *    但用户点的是同一种「指向 X 的露面」——⌥ 在两者上必须同答（属性抽屉）。
+   *    详情浮层的主语是「这一次露面」，入口在右键菜单的「查看详情」
+   *    （`handleAtomMenu`），不占修饰键：修饰键这一轴只回答被指块去哪／看哪一层。
    * ⚠️ 判断「目标可解析」用 `findInForest`，不是看解析状态：状态是快照，
    *    目标可能在这之后被删掉。
    * ⚠️ `el` 只是浮层的**锚点**，可省：没有 run 的露面（chip／属性区）永远不弹浮层。
@@ -244,8 +245,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
   const handleRefClick = (ref: RefClickHit, mods: RefClickMods, el?: HTMLElement): void => {
     const target = ref.to !== '' && findInForest(deps.getWs().blocks, ref.to) ? ref.to : undefined
     const action = openActionOf(mods)
-    // ⌥ 是「看这一枚自己的第二层」；⌘⌥ 已归 parent，不该被这里当成详情
-    if (target && (action !== 'inspect' || !ref.run)) {
+    if (target) {
       deps.openBlockRoute(target, action)
       return
     }
@@ -315,6 +315,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
   const ATOM_ROW_FIELDS = 'atom/fields'
   const ATOM_ROW_REMOVE_TAG_FIELDS = 'atom/remove-tag-fields'
   const ATOM_ROW_DETAILS = 'atom/details'
+  const ATOM_ROW_REF_DETAILS = 'atom/ref-details'
   const ANNO_ROW_OPEN = 'anno/open'
   const ANNO_ROW_SIDEBAR = 'anno/sidebar'
   const ANNO_ROW_TAB = 'anno/tab'
@@ -376,7 +377,15 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
           else add('atom/repair', t('ui.atomMenu.rebuildTarget', { name: label }), 'core.editor/repair-ref', { atomId: run.id }, 'lucide:plus')
         }
       }
+      /**
+       * **第二层浮层按口味分行**：实例记着字段 ⇒ 「配置属性…」开字段卡；
+       * 其余引用 ⇒ 「查看详情」开详情浮层。与浮层内部的同一份分派同源
+       * （`showAtomPopover` 里 obj 走字段卡、其余走详情）——菜单不另发明第二种问法。
+       * 详情回答「这一处引用是什么」（锚文本／状态／删这一枚），不占 ⌥：
+       * ⌥ 只回答被指块（见 `handleRefClick`）。
+       */
       if (isObj) rows.push({ id: ATOM_ROW_FIELDS, label: t('ui.atomMenu.fields'), icon: 'lucide:list' })
+      else rows.push({ id: ATOM_ROW_REF_DETAILS, label: t('ui.atomMenu.details'), icon: 'lucide:info' })
       // 行内 # 是**提及**：只有当这块本来就有这份归属时，才多给一条「摘归属」
       if (isMention && writable && target && host && hasTag(host, target)) {
         add('atom/remove-tag-inline', t('ui.atomMenu.removeTag'), 'core.tags/remove', { blockId: hit.blockId, tagId: target }, 'lucide:tag')
@@ -563,13 +572,18 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
         }
         if (row.id === ATOM_ROW_FIELDS) {
           if (run?.t !== 'ref') return
-          // 记录字段卡：与 ⌥ 点击实例是同一个浮层；值仍写记录块，不写宿主/run
+          // 记录字段卡：与实例字段手柄是同一个浮层；值仍写记录块，不写宿主/run
           showAtomPopover(run, anchorOf(el))
           return
         }
         if (row.id === ATOM_ROW_DETAILS) {
           if (run?.t !== 'asset') return
           showAssetDetails(run.id, run.asset, el)
+          return
+        }
+        if (row.id === ATOM_ROW_REF_DETAILS) {
+          if (run?.t !== 'ref') return
+          showAtomPopover(run, anchorOf(el), { trigger: { el, key: run.id } })
           return
         }
         if (row.id === ATOM_ROW_REMOVE_TAG_FIELDS) {

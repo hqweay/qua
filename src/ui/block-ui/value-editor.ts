@@ -354,7 +354,7 @@ export function makeCellEditor(
    *    值的形状仍然是「一个块 id」（模型层不变），只是入口换成了选择器。
    *
    * **带修饰键 ⇒ 去那个块**（不带＝换目标）。这一支与正文引用同一份语义：
-   * `openRef` 把 mods 原样交给 `openActionOf`（⇧ 右槽／⌘ 新 tab／⌥ 详情），
+   * `openRef` 把 mods 原样交给 `openActionOf`（⇧ 右槽／⌘ 新 tab／⌥ 看属性），
    * 这里不发明第二套「哪个键去哪儿」。编辑面（面板／表格）的主动作仍是换值——
    * 阅读面（块下行）反过来：点值就跳，见 `props-line.ts`。
    *
