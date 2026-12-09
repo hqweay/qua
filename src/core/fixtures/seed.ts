@@ -7,7 +7,7 @@
  * 以及「这一屏可以随便改」的提醒。
  * 顶层另有**属性 / 实例 / 看法**的完整样本：`功能` 标签声明两个属性、几条实例填着值、
  * 一条「功能看板」查询在四张看法（看板 / 表格 / 画廊 / 日历）之间切换；
- * 一条手动『自动化』（「收尾」）让「目录 · 自动化」那一面也有东西可点；
+ * 几条手动『自动化』（「收尾」顺带换图标、「推进状态」、一条交给 AI 配方）让「目录 · 自动化」那一面也有东西可点；
  * 另一条是**圈住父块的事件自动化**：「候选功能」下新建的每一行自动打上「功能」标签；
  * 而「候选功能」本身是一块**普通容器**，配了一张表格看法（`_views` 挂在谁身上都行）——
  * 每个已落地的能力都有一份**能摸到的数据**，而不是一句文档。
@@ -162,6 +162,10 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
       '查询结果能整批操作：最左列勾选、抬头全选，批量加标签、删块、复制；一次撤销全回。',
       '块标签只看名字，三角紧挨在名字左侧，点开就地填值；正文里的提及仍带井号。',
       '搜索面更顺手：左列平铺、片段两行，报错单独一条；常用查询存成书签，就在搜索框下。',
+      '右键块有「AI」子菜单：配图标、整理成待执行步骤。提案先列给你看，点头才写；模型配置在 设置 · AI。',
+      'AI 配方决定 AI 看什么、怎么问；模型和密钥只留在这台机器上，随库走的是做法，不是账户。',
+      '自动化也能「设置图标」：一条规则跑完，顺手给块换张脸——「收尾」就是样本。',
+      '文本框里右键是系统原生菜单：剪切、复制、粘贴、全选，和别的桌面应用一样。',
       '属性抽屉多了一页「视图」：当前看法、管理菜单、选项面板在一处，不用再挨个开浮层。',
       '左槽「目录」能按名字新建：输入框里没有同名项时出一行「新建」，页、标签、字段、自动化都行。',
       '这一版多了两种行：引述块有七种语气，代码块常显语言徽章——斜杠菜单里都能造。',
@@ -563,6 +567,8 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
           when: { tag: vocab.taskTagId },
           steps: [
             { cmd: 'core.props/set-value', args: { propId: TASK_STATUS_PROP_ID, value: TASK_STATUS_DONE_ID } },
+            // 「设置图标」也是步骤：收尾顺手把块标换成勾，不必再开一次菜单
+            { cmd: 'core.block/set-icon', args: { icon: 'lucide:circle-check-big' } },
           ],
         },
         {
@@ -605,6 +611,22 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
   advance.created = SEED_AT
   advance.modified = SEED_AT
   blocks.push(advance)
+
+  // 第三条手动规则：分支交给 AI 配方（「整理」内置配方）。手动运行本身就是显式授权，
+  // 所以不弹事件确认；没有模型配置时会提示先去「设置 · AI」加一条。
+  // 数据里只有配方 id，不存模型与密钥——模型配置是设备状态，不进库、不参与同步。
+  const aiRule = mkAutomationBlock({
+    name: s('AI 整理：把选中的块理清'),
+    icon: 'lucide:sparkles',
+    def: {
+      enabled: true,
+      triggers: ['manual'],
+      branches: [{ when: { tag: vocab.featureTagId }, recipeId: 'builtin/organize', steps: [] }],
+    },
+  })
+  aiRule.created = SEED_AT
+  aiRule.modified = SEED_AT
+  blocks.push(aiRule)
 
   // 普通手动规则：用户可改可删，没有固定 id。造出来那一刻把生成的 id 交给装配层，
   // 由它走与用户绑键同一条写路径配库态 ⌘↵——删了就删了，不重建。
@@ -848,6 +870,16 @@ function featureInstances(tagId: string): Block[] {
     record(s('选项彻底删除'), FEATURE_STATUS_SHIPPED_ID, '2026-12-06'),
     record(s('复制为 Markdown'), FEATURE_STATUS_SHIPPED_ID, '2026-12-07'),
     record(s('搜索命中显示来路'), FEATURE_STATUS_SHIPPED_ID, '2026-12-07'),
+    // beta.20 之后的新功能：AI 配图标与整理、提案审阅、AI 配方、自动化设图标、菜单按对象分组…
+    record(s('AI 配图标'), FEATURE_STATUS_SHIPPED_ID, '2026-12-08'),
+    record(s('AI 整理成步骤'), FEATURE_STATUS_SHIPPED_ID, '2026-12-08'),
+    record(s('提案审阅'), FEATURE_STATUS_SHIPPED_ID, '2026-12-08'),
+    record(s('AI 配方'), FEATURE_STATUS_SHIPPED_ID, '2026-12-09'),
+    record(s('事件规则调用 AI'), FEATURE_STATUS_SHIPPED_ID, '2026-12-09'),
+    record(s('自动化设置图标'), FEATURE_STATUS_SHIPPED_ID, '2026-12-09'),
+    record(s('菜单按对象分组'), FEATURE_STATUS_SHIPPED_ID, '2026-12-09'),
+    record(s('原生右键菜单'), FEATURE_STATUS_SHIPPED_ID, '2026-12-09'),
+    record(s('搜索换列表淡入'), FEATURE_STATUS_SHIPPED_ID, '2026-12-09'),
     record(s('双击行选整块'), FEATURE_STATUS_SHIPPED_ID, '2026-12-06'),
     record(s('筛选后日记流补更早'), FEATURE_STATUS_SHIPPED_ID, '2026-12-06'),
     record(s('命令面板'), FEATURE_STATUS_SHIPPED_ID, '2026-09-30'),

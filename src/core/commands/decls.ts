@@ -31,8 +31,7 @@ export const COMMANDS: CommandDecl[] = [
    * 差别只在机制（摘行还是库级软删＋换落点），用户在菜单上看到的是一行「删除」；
    * 确认按**这次删的连带代价**算（没代价不问）。
    */
-  { name: 'core.block/delete', title: t('cmd.block.delete'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, keywords: ['delete', 'remove', 'page', 'tag', 'journal', 'day', 'trash', t('menu.kw.delete')], actsOn: 'block' },
-  { name: 'core.blocks/delete-many', title: t('cmd.editor.delete-selected-blocks'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { required: ['targetIds'], targetIds: { type: 'array' } }, hidden: true, keywords: ['delete', 'batch'] },
+  { name: 'core.block/delete', title: t('cmd.block.delete'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' }, targetIds: { type: 'array' } }, keywords: ['delete', 'remove', 'page', 'tag', 'journal', 'day', 'trash', t('menu.kw.delete')], actsOn: 'block' },
   { name: 'core.editor/insert-block', title: t('cmd.editor.insert-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { type: { type: 'string', enum: ['paragraph', 'divider', 'quote', 'code'] }, text: { type: 'string' }, lang: { type: 'string' }, variant: { type: 'string' }, reuseBlank: { type: 'boolean' } }, keywords: ['insert', 'new block'] },
   // 空行按「这一行已经是空块」复用，是斜杠入口的口径；显式「在上下新建块」传 reuseBlank:false，
   // 否则引述里的空首行按一下菜单只会把光标放回原处（用户读到的是按钮坏了）
@@ -51,17 +50,11 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.notes/create', title: t('cmd.notes.create'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), keywords: ['note', 'annotate', 'comment'] },
   // 删除备注：右键标记的菜单项；软删可撤销，无确认（与块删除同口径）
   { name: 'core.notes/delete', title: t('cmd.notes.delete'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { noteId: { type: 'string' } }, hidden: true },
-  { name: 'core.editor/copy-block-ref', title: t('cmd.editor.copy-block-ref'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, keywords: ['ref', 'copy', 'embed'], actsOn: 'block' },
+  { name: 'core.editor/copy-block-ref', title: t('cmd.editor.copy-block-ref'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' }, targetIds: { type: 'array' } }, keywords: ['ref', 'copy', 'embed'], actsOn: 'block' },
   // 跨库 URL 味：与 `((id))` 的库内指针分开；同一个名字两种载荷会让粘贴链分叉
   { name: 'core.editor/copy-block-url', title: t('cmd.editor.copy-block-url'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, keywords: ['ref', 'copy', 'link'], actsOn: 'block' },
-  { name: 'core.editor/delete-selected-blocks', title: t('cmd.editor.delete-selected-blocks'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), hidden: true },
-  { name: 'core.editor/indent-selected-blocks', title: t('cmd.editor.indent-selected-blocks'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), hidden: true },
-  { name: 'core.editor/outdent-selected-blocks', title: t('cmd.editor.outdent-selected-blocks'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), hidden: true },
-  { name: 'core.editor/copy-selected-blocks', title: t('cmd.editor.copy-selected-blocks'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), hidden: true },
-  { name: 'core.editor/copy-selected-block-refs', title: t('cmd.editor.copy-selected-block-refs'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), hidden: true },
-  { name: 'core.editor/copy-blocks', title: t('cmd.editor.copy-selected-blocks'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { required: ['targetIds'], targetIds: { type: 'array' }, mode: { type: 'string', enum: ['text', 'refs'] } }, hidden: true, keywords: ['copy', 'batch'] },
-  { name: 'core.editor/copy-block', title: t('cmd.editor.copy-block'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, hidden: true, keywords: ['copy', 'ref'], actsOn: 'block' },
-  { name: 'core.editor/copy-block-text', title: t('cmd.editor.copy-block-text'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, hidden: true, keywords: ['copy', 'text'], actsOn: 'block' },
+  { name: 'core.editor/copy-block', title: t('cmd.editor.copy-block'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' }, targetIds: { type: 'array' } }, hidden: true, keywords: ['copy', 'ref'], actsOn: 'block' },
+  { name: 'core.editor/copy-block-text', title: t('cmd.editor.copy-block-text'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' }, targetIds: { type: 'array' } }, hidden: true, keywords: ['copy', 'text'], actsOn: 'block' },
   // 导出是**单向投影**：只读当前页，写剪贴板；不进撤销、不改库。
   { name: 'core.export/markdown-outline', title: t('cmd.export.markdown-outline'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.export'), keywords: ['markdown', 'export', 'outline', 'copy'] },
   { name: 'core.export/markdown-document', title: t('cmd.export.markdown-document'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.export'), keywords: ['markdown', 'export', 'document', 'publish', 'copy'] },
@@ -250,12 +243,13 @@ export const COMMANDS: CommandDecl[] = [
    * 命令只负责问与报，写仍然走 `core.block/set-icon`（一笔撤销）。
    * 图标是**可见**的，所以审阅面便宜且必要——用户一眼能判对错。
    */
-  { name: 'core.ai/set-icons', title: t('cmd.ai.set-icons'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { targetIds: { type: 'array' } }, keywords: ['icon', 'ai', 'batch'], actsOn: 'block', expose: { ai: { scene: 'icon' } } },
+  { name: 'core.ai/set-icons', title: t('cmd.ai.set-icons'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { targetIds: { type: 'array' } }, keywords: ['icon', 'ai', 'batch'], actsOn: 'block' },
   /**
    * 问一次模型，给出一组**待执行的步骤**：打已有标签、填已有属性、配图标。
    * 产物是 `AutomationStep[]`，人审后一次执行；确认后的步骤可存成普通自动化规则。
    */
-  { name: 'core.ai/apply-steps', title: t('cmd.ai.apply-steps'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { targetIds: { type: 'array' } }, keywords: ['ai', 'steps', 'tag', 'property'], actsOn: 'block', expose: { ai: { scene: 'organize' } } },
+  { name: 'core.ai/apply-steps', title: t('cmd.ai.apply-steps'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { targetIds: { type: 'array' } }, keywords: ['ai', 'steps', 'tag', 'property'], actsOn: 'block' },
+  { name: 'core.ai/apply-recipe', title: t('cmd.ai.applyRecipe'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['recipeId'], targetIds: { type: 'array' }, recipeId: { type: 'string' }, blockId: { type: 'string', ref: 'block' } }, keywords: ['ai', 'recipe'], hidden: true, actsOn: 'block' },
   /**
    * 块配置弹窗（名字／露面／显示模式／脸）：一个块只有这一个配置面，
    * 脸跟名字住同一个弹窗——读路径对所有块一致，写入口也一致。

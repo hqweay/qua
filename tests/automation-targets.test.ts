@@ -46,6 +46,7 @@ function harness(blocks: Block[]) {
     repaintBlocks: () => {},
     openBlock: () => {},
     toast: (text, kind) => void toasts.push({ text, kind }),
+    proposeAiRecipe: () => {},
   })
   return { kb, cmd, toasts, groups: () => groups }
 }
@@ -65,6 +66,27 @@ test('显式目标守卫：空集／自指／停用都不给跑；有兜底分�
   assert.equal(
     explicitTargetsGuards(disabled, auto.id, [target.id], (id) => (id === target.id ? target : undefined), () => false).reason,
     'disabled',
+  )
+})
+
+test('显式目标守卫：多选里有 AI 分支 ⇒ 拒整批跑，要求逐块审阅', () => {
+  const aiAuto = mkBlock('AI 多选规则', {
+    props: {
+      _automation: {
+        enabled: true,
+        triggers: ['manual'],
+        branches: [{ steps: [], recipeId: 'builtin/organize' }],
+      } satisfies AutomationDef,
+    },
+  })
+  const target = mkBlock('目标')
+  const def = aiAuto.props!._automation as AutomationDef
+  const kb = new MemoryKb(new BlockStore([aiAuto, target]))
+  assert.equal(
+    explicitTargetsGuards(def, aiAuto.id, [target.id], (id) => [aiAuto, target].find((b) => b.id === id), (when, b) =>
+      matchesAutomationWhen(kb, when, b),
+    ).reason,
+    'aiNeedsReview',
   )
 })
 

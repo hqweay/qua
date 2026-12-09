@@ -70,6 +70,11 @@ export interface AutomationBranch {
   /** 缺省＝无条件兜底（只有最后一条允许缺省） */
   when?: QueryNode
   steps: AutomationStep[]
+  /**
+   * 这份分支交给 AI 现场出步骤（库态配方 id）。有它时 `steps` 不执行——
+   * 分支就是「条件命中后做什么」的单位，AI 是一个分支的动作，不是整条规则的开关。
+   */
+  recipeId?: string
 }
 
 export interface AutomationDef {
@@ -77,11 +82,6 @@ export interface AutomationDef {
   enabled: boolean
   triggers: AutomationTrigger[]
   branches: AutomationBranch[]
-  /**
-   * Stable id of the saved AI recipe that owns this rule, when present.
-   * Content-side metadata only: never a model/key reference.
-   */
-  recipeId?: string
 }
 
 /* ------------------------------------------------------------ 判定 */
@@ -120,11 +120,12 @@ function isStep(v: unknown): v is AutomationStep {
   return Object.values(s.args).every(isArgRef)
 }
 
-/** 一条分支的形状：条件可选，步骤是数组（空数组合法，guard 挡运行） */
+/** 一条分支的形状：条件可选，步骤是数组（空数组合法，guard 挡运行）；AI 分支带配方 id */
 function isBranch(v: unknown): v is AutomationBranch {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false
   const b = v as Partial<AutomationBranch>
   if (b.when !== undefined && !isQueryNode(b.when)) return false
+  if (b.recipeId !== undefined && (typeof b.recipeId !== 'string' || b.recipeId === '')) return false
   return Array.isArray(b.steps) && b.steps.every(isStep)
 }
 
@@ -136,7 +137,6 @@ export function isAutomationDef(v: unknown): v is AutomationDef {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false
   const d = v as Partial<AutomationDef>
   if (typeof d.enabled !== 'boolean') return false
-  if (d.recipeId !== undefined && typeof d.recipeId !== 'string') return false
   if (!Array.isArray(d.triggers) || d.triggers.length === 0) return false
   if (!d.triggers.every(isAutomationTrigger)) return false
   if (!Array.isArray(d.branches) || d.branches.length === 0) return false
@@ -261,16 +261,18 @@ export function canonicalAutomation(def: AutomationDef): AutomationDef {
           ...(tr.directOnly === true ? { directOnly: true as const } : {}),
         },
   )
-  const branches: AutomationBranch[] = def.branches.map((b) => ({
-    ...(b.when !== undefined ? { when: canonicalNode(b.when) } : {}),
-    steps: b.steps.map((s) => ({ cmd: s.cmd, args: { ...s.args } })),
-  }))
-  const recipeId = typeof def.recipeId === 'string' && def.recipeId !== '' ? def.recipeId : undefined
+  const branches: AutomationBranch[] = def.branches.map((b) => {
+    const recipeId = typeof b.recipeId === 'string' && b.recipeId !== '' ? b.recipeId : undefined
+    return {
+      ...(b.when !== undefined ? { when: canonicalNode(b.when) } : {}),
+      steps: b.steps.map((s) => ({ cmd: s.cmd, args: { ...s.args } })),
+      ...(recipeId === undefined ? {} : { recipeId }),
+    }
+  })
   return {
     enabled: def.enabled,
     triggers,
     branches,
-    ...(recipeId === undefined ? {} : { recipeId }),
   }
 }
 
@@ -286,11 +288,8 @@ export function mkAutomationBlock(opts: {
   name: string
   def: AutomationDef
   icon?: string
-  /** Stable AI recipe id to persist with this rule. */
-  recipeId?: string
 }): Block {
-  const def = opts.recipeId === undefined ? opts.def : { ...opts.def, recipeId: opts.recipeId }
-  const props: Block['props'] = { _automation: canonicalAutomation(def) }
+  const props: Block['props'] = { _automation: canonicalAutomation(opts.def) }
   if (opts.icon !== undefined && opts.icon !== '') props._icon = opts.icon
   return mkBlock(textRuns(opts.name), { props })
 }

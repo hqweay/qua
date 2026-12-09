@@ -15,7 +15,6 @@
  */
 import { EMPTY_AI_PREFS, normalizeAiPrefs, type AiPrefs } from '../ai/config.ts'
 import { normalizeAiRecipes, type AiRecipe } from '../ai/recipe.ts'
-import { isAiScene } from '../ai/scenes.ts'
 import type { SecLayout } from '../query/feed.ts'
 import { canonicalNode, isQueryNode } from '../query/query.ts'
 import type { DerivedViewKind } from '../views/view.ts'
@@ -204,8 +203,8 @@ export interface Prefs {
    * and budget. Built-ins stay in code and are merged for display only.
    */
   aiRecipes: AiRecipe[]
-  /** Scene -> chosen recipe id; absent means the built-in default for that scene. */
-  aiRecipePicks: Record<string, string>
+  /** 右键菜单里展示哪些 AI 配方（库态；缺省＝两条内置） */
+  aiMenuRecipes?: string[]
 }
 
 /**
@@ -334,7 +333,6 @@ export const DEFAULT_PREFS: Prefs = {
   codeNoWrap: {},
   ai: EMPTY_AI_PREFS,
   aiRecipes: [],
-  aiRecipePicks: {},
 }
 
 /**
@@ -638,15 +636,11 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     // 模型配置：整格重建（坏项丢掉），密钥不在这一格里
     ai: normalizeAiPrefs(p.ai),
     aiRecipes: normalizeAiRecipes(p.aiRecipes),
-    aiRecipePicks: (() => {
-      const out: Record<string, string> = {}
-      const raw = p.aiRecipePicks
-      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-        for (const [scene, id] of Object.entries(raw)) {
-          if (isAiScene(scene) && typeof id === 'string' && id !== '') out[scene] = id
-        }
-      }
-      return out
+    aiMenuRecipes: (() => {
+      const raw = p.aiMenuRecipes
+      if (!Array.isArray(raw)) return undefined
+      const ids = raw.filter((x): x is string => typeof x === 'string' && x !== '')
+      return [...new Set(ids)].slice(0, 32)
     })(),
     dock: {
       // `legacyPinned` 只在归一内部用，不进落盘形状

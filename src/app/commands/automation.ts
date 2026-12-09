@@ -47,6 +47,11 @@ export interface AutomationDeps {
   /** 新建后跳到那一块（作者的下一站就是写定义） */
   openBlock: (blockId: string) => void
   toast: (text: string, kind?: 'ok' | 'warn' | 'info') => void
+  /**
+   * 分支交给 AI：打开提案审阅（手动运行本身就是显式授权，不再弹事件确认）。
+   * 必填：不能跑 AI 分支的宿主也不许退回跑可能残留的固定步骤。
+   */
+  proposeAiRecipe: (recipeId: string, targetIds: readonly string[]) => void
 }
 
 export function automationCommands(d: AutomationDeps) {
@@ -95,6 +100,10 @@ export function automationCommands(d: AutomationDeps) {
     if (!def || !branch || !g.ok) {
       d.toast(t(`ui.automation.blocked.${g.reason ?? 'noManual'}`, { name: automationName(block) }), 'warn')
       return false
+    }
+    if (branch.recipeId !== undefined) {
+      d.proposeAiRecipe(branch.recipeId, [target])
+      return true
     }
     try {
       const r = runAutomationSteps(runnerKb, target, branch.steps, { lookup: d.kb })

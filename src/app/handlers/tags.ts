@@ -13,6 +13,19 @@ import { curBlock, S, targetIdsOf } from './shared.ts'
  * 给一块挂标签（`id` 优先，名字回落）——单块与批量共用的唯一一份判据。
  * 批量时只在外面包一次撤销组；这里不关心「是不是批量」。
  */
+/**
+ * AI 动作的目标集：显式 `targetIds` → 块选区 → 显式 `blockId`。
+ * 三条都没有 ⇒ 空数组（调用方给「先选几块」的提示，不拿光标顶替）。
+ */
+const aiTargetIds = (a: Record<string, unknown>, app: App): string[] => {
+  const explicit = targetIdsOf(a.targetIds)
+  if (explicit.length > 0) return explicit
+  const selection = app.ed.bsel.blockSelectionIds()
+  if (selection.length > 0) return selection
+  const single = S(a.blockId)
+  return single !== '' ? [single] : []
+}
+
 const addTagOne = (app: App, blockId: string, tagId: string, name: string): boolean => {
   if (blockId === '') return false
   if (tagId !== '') {
@@ -70,9 +83,8 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
   /**
    * **用 AI 配图标**（单块与批量同一条命令）。
    *
-   * 三件分工：命令只**发起**（问模型是异步的，handler 是同步契约），
-   * 审阅面归装配层（`app.openIconProposals`），写回落在这里——用户点头之后
-   * 逐块 `setBlockIcon`，整批收在**一个撤销条目**里。
+   * 图标不是第二个协议：它走同一条「步骤提案」管道，只是预设配方的能力范围
+   * 只有 `core.block/set-icon`。审阅、执行、撤销与「用 AI 整理」完全同一条路。
    *
    * 目标集的三个来源，顺序固定：显式 `targetIds`（批量菜单／自动化）→
    * 块选区（批量菜单进来时的形状）→ 显式 `blockId`（单块菜单进来时的形状，
@@ -80,21 +92,12 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
    * 顶替**：光标只是「我正在打字的地方」，不是「我要改这块」的意思表示。
    */
   'core.ai/set-icons': (a, app) => {
-    const explicit = targetIdsOf(a.targetIds)
-    const single = S(a.blockId)
-    const ids =
-      explicit.length > 0 ? explicit : app.ed.bsel.blockSelectionIds().length > 0 ? app.ed.bsel.blockSelectionIds() : single !== '' ? [single] : []
+    const ids = aiTargetIds(a, app)
     if (ids.length === 0) {
       app.toast(t('ui.ai.icons.noSelection'), 'info')
       return false
     }
-    app.openIconProposals(ids, (picks) => {
-      if (picks.length === 0) return
-      app.runGroup(() => {
-        for (const p of picks) app.setBlockIcon(p.blockId, p.icon)
-      }, 'other')
-      app.toast(t('ui.ai.icons.applied', { n: String(picks.length) }), 'ok')
-    })
+    app.openAiRecipeSteps(ids, 'builtin/icon')
     return true
   },
   /**
@@ -103,21 +106,27 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
    * handler 本身不碰异步、不碰 DOM、不碰数据库。
    */
   'core.ai/apply-steps': (a, app) => {
-    const explicit = targetIdsOf(a.targetIds)
-    const single = S(a.blockId)
-    const ids =
-      explicit.length > 0 ? explicit : app.ed.bsel.blockSelectionIds().length > 0 ? app.ed.bsel.blockSelectionIds() : single !== '' ? [single] : []
+    const ids = aiTargetIds(a, app)
     if (ids.length === 0) {
       app.toast(t('ui.ai.steps.noSelection'), 'info')
       return false
     }
-    app.openAiStepProposals(ids, (steps, saveAsRule, approvedOverwrites) => {
-      if (saveAsRule) {
-        app.saveAiStepsAsRule(steps, t('ui.ai.steps.ruleName'))
-        return
-      }
-      app.applyAiSteps(steps, approvedOverwrites)
-    })
+    app.openAiRecipeSteps(ids, 'builtin/organize')
+    return true
+  },
+  /**
+   * **用一份配方**（右键菜单里配置过的 AI 动作）：与「整理」同一条管道，
+   * 只是配方 id 由菜单行给；范围、模型覆盖都跟着那份配方。
+   */
+  'core.ai/apply-recipe': (a, app) => {
+    const recipeId = S(a.recipeId)
+    if (recipeId === '') return false
+    const ids = aiTargetIds(a, app)
+    if (ids.length === 0) {
+      app.toast(t('ui.ai.steps.noSelection'), 'info')
+      return false
+    }
+    app.openAiRecipeSteps(ids, recipeId)
     return true
   },
   'core.block/configure': (a, app) => {

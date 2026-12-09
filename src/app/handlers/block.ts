@@ -51,6 +51,32 @@ const selectionOwns = (a: Record<string, unknown>, app: App): boolean => {
   return explicit === '' || app.ed.bsel.inBlockSelection(explicit)
 }
 
+/**
+ * **这一次调用作用于哪几块，以及这几块是怎么来的**。
+ *
+ * 同一条命令既服务「对一块做」也服务「对一组做」时，落点由这一份判据回答，
+ * 别在每条 handler 里各写一遍——两处分叉的那一天，同一行在两种选区下会给出
+ * 不同的目标，而不报错。
+ *
+ * `from` 不是装饰：**块选区与显式目标集不是同一种东西**。选区是「这一屏看得见的行」，
+ * 可能包含装载根——删它要删它的孩子（根自己不删，见 `BlockSelection.deletionTargets`）；
+ * 而显式目标集是「就这几块」，没有这层语义。判据共用，语义差异留在这一格上，
+ * 让调用方按它分派，而不是各自去猜「这算不算选区」。
+ */
+type CallTargets = { ids: string[]; from: 'explicit' | 'selection' | 'single' }
+const targetsOfThisCall = (a: Record<string, unknown>, app: App): CallTargets | null => {
+  const explicit = targetIdsOf(a.targetIds)
+  if (explicit.length > 0) return { ids: explicit, from: 'explicit' }
+  if (selectionOwns(a, app)) {
+    const sel = app.ed.bsel.selectedRootIds()
+    return sel.length > 0 ? { ids: sel, from: 'selection' } : null
+  }
+  const id = targetBlock(a, app)
+  return id ? { ids: [id], from: 'single' } : null
+}
+const idsOfThisCall = (a: Record<string, unknown>, app: App): string[] | null =>
+  targetsOfThisCall(a, app)?.ids ?? null
+
 export const STRUCT_HANDLERS: Record<string, Handler> = {
   /* ---- 结构 ---- */
   'core.editor/split-block': (_a, app) => {
@@ -66,16 +92,23 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   },
   // 与 ⌫ 同一条口径：块尾才接行；块内还有字时是「删下一个字符」，归原生
   'core.editor/forward-delete': (_a, app) => app.ed.struct.forwardDeleteAtCaret(),
+  /**
+   * **缩进/反缩进**：一次调用作用于一块还是整组，只由 `idsOfThisCall` 回答。
+   * 单块走 `struct`（一步 move、可 unfold），多块走批量（先算全部落点再一笔事务）；
+   * 两条实现不同不是分叉的理由——「作用在谁身上」这一层只该有一份判据。
+   */
   'core.editor/indent-block': (a, app) => {
-    const id = targetBlock(a, app)
-    if (!id) return false
-    app.ed.struct.indent(id)
+    const ids = idsOfThisCall(a, app)
+    if (!ids) return false
+    if (ids.length > 1) return app.ed.bsel.indentSelectedBlocks()
+    app.ed.struct.indent(ids[0]!)
     return true
   },
   'core.editor/outdent-block': (a, app) => {
-    const id = targetBlock(a, app)
-    if (!id) return false
-    app.ed.struct.outdent(id)
+    const ids = idsOfThisCall(a, app)
+    if (!ids) return false
+    if (ids.length > 1) return app.ed.bsel.outdentSelectedBlocks()
+    app.ed.struct.outdent(ids[0]!)
     return true
   },
   /**
@@ -84,17 +117,17 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
    * `rows()[0]`——一次「移选区」变成动屏幕第一行（安静的错目标）。
    */
   'core.editor/move-block-up': (a, app) => {
-    if (selectionOwns(a, app)) return app.ed.bsel.moveSelectedBlocks(-1)
-    const id = targetBlock(a, app)
-    if (!id) return false
-    app.ed.struct.move(id, -1)
+    const ids = idsOfThisCall(a, app)
+    if (!ids) return false
+    if (ids.length > 1) return app.ed.bsel.moveSelectedBlocks(-1)
+    app.ed.struct.move(ids[0]!, -1)
     return true
   },
   'core.editor/move-block-down': (a, app) => {
-    if (selectionOwns(a, app)) return app.ed.bsel.moveSelectedBlocks(1)
-    const id = targetBlock(a, app)
-    if (!id) return false
-    app.ed.struct.move(id, 1)
+    const ids = idsOfThisCall(a, app)
+    if (!ids) return false
+    if (ids.length > 1) return app.ed.bsel.moveSelectedBlocks(1)
+    app.ed.struct.move(ids[0]!, 1)
     return true
   },
   'core.editor/toggle-collapse': (a, app) => {
@@ -126,9 +159,20 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
    * 同一个键两个动词，用户从焦点猜不到对象会在岛边界换掉。
    * 怎么删、要不要确认、删完落到哪，全交给 `App.deleteBlock`。
    */
+  /**
+   * **删除＝一件事**：单块与块选区同一条命令（选区在场且这次调用没有点名别的块 ⇒ 删整组）。
+   *
+   * 合并的理由不是「少一条命令」，而是**同一个动作的两种规模**：目标集由调用方给
+   * （`targetIds`，批量面已经按根去重）或由此刻的选区回答；两套命令会让同一行在
+   * 两种选区下换一个名字、换一个位置，用户学到的就不是「删除」而是「删除的两种方言」。
+   */
   'core.block/delete': (a, app) => {
-    const id = targetBlock(a, app)
-    return id ? app.deleteBlock(id) : false
+    const t0 = targetsOfThisCall(a, app)
+    if (!t0) return false
+    /** 块选区：装载根不删自己、只删它被选中的孩子（见 `deletionTargets`）——交给选区那一份 */
+    if (t0.from === 'selection') return app.ed.bsel.deleteSelectedBlocks()
+    if (t0.ids.length === 1) return app.deleteBlock(t0.ids[0]!)
+    return app.deleteBlocks(t0.ids)
   },
   /**
    * 修一枚 dangling 引用：回收站里有目标 ⇒ 恢复；真没了 ⇒ 建同名块并把这一枚指过去。
@@ -286,10 +330,11 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
    * 复制成**文本记号** `((block-id))`：粘贴时会被解析成行内引用，也能被「粘贴为…」读成露面源。
    * 与 `copy-ref`（引文快照 JSON）分开：那个是给人看的引文，这个是给库内粘贴用的指针。
    */
+  /** `((id))` 记号：单块／块选区同一行（批量面给 `targetIds`；多块就是多行记号） */
   'core.editor/copy-block-ref': (a, app) => {
-    const id = targetBlock(a, app)
-    if (!id) return false
-    copyRefs(app, [id])
+    const ids = idsOfThisCall(a, app)
+    if (!ids) return false
+    copyRefs(app, ids)
     return true
   },
   /**
@@ -297,11 +342,14 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
    * 露面块落源 id（拿镜子自己当目标会指向不存在的一块），其余交给门面异步收尾。
    */
   'core.editor/copy-block-url': (a, app) => {
-    const id = targetBlock(a, app)
-    if (!id) return false
-    const source = copySourceIdOf(app.ed.store.find(id))
-    if (source === '') return false
-    app.copyBlockUrl(source)
+    const ids = idsOfThisCall(a, app)
+    if (!ids) return false
+    // 多个目标各给一条跨库链接，一行一条（粘贴时每条各自成一块）
+    const urls = ids
+      .map((id) => copySourceIdOf(app.ed.store.find(id)))
+      .filter((src) => src !== '')
+    if (urls.length === 0) return false
+    app.copyBlockUrl(urls)
     return true
   },
   /**
@@ -309,20 +357,31 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
    * 软内 ⌘V 贴成引用（HTML 载荷），软外 ⌘V 贴出正文（text/plain）。
    * 划选文本的 ⌘C 不归这里：选区非空时键位不命中，原生复制原样保留。
    */
+  /**
+   * 复制块（块上 ⌘C，光标无划选／块选区都归它）：多味载体——
+   * 软内 ⌘V 贴成引用（HTML 载荷），软外 ⌘V 贴出正文（text/plain）。
+   * 划选文本的 ⌘C 不归这里：选区非空时键位不命中，原生复制原样保留。
+   *
+   * 落点判据只有一条：**这次调用点名了哪几块**——显式目标（块菜单／记录面／批量面）
+   * 优先，否则由选区快照回答（块选区多块 / 光标单块）。正文由门面按 `needsDoc`
+   * 补读后序列化，记录面不用另写一条复制路径。
+   */
   'core.editor/copy-block': (a, app) => {
     /**
-     * 显式目标（块菜单／记录面）⇒ 只复制那一块；不带目标（键位）⇒ 沿用
-     * 编辑器的选区快照（块选区多块 / 光标单块）。正文由门面按 `needsDoc` 补读后
-     * 序列化，记录面不用另写一条复制路径。
+     * 键位路径的特殊之处在于**它不是「对一块」**：光标态复制要靠 `copySnapshot()`
+     * （它同时带出编辑器自己算好的软内/软外载荷），而块选区与显式目标都是「一组 id」。
+     * 所以这里先问选区/显式目标；都没有才交给快照——两个来源合起来仍是同一份判据，
+     * 只是快照那一档的**载荷形状**由编辑器给。
      */
-    const id = S(a.blockId)
-    if (id) {
-      copyRefs(app, [id])
+    if (targetIdsOf(a.targetIds).length === 0 && !selectionOwns(a, app)) {
+      const snap = app.ed.clip.copySnapshot()
+      if (!snap) return false
+      copyRefs(app, snap.ids)
       return true
     }
-    const snap = app.ed.clip.copySnapshot()
-    if (!snap) return false
-    copyRefs(app, snap.ids)
+    const ids = idsOfThisCall(a, app)
+    if (!ids) return false
+    copyRefs(app, ids)
     return true
   },
   /**
@@ -330,17 +389,11 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
    * 软内软外 ⌘V 行为一致，贴出来都是新块。与 ⌘C 是同一动作的两个身份档。
    */
   'core.editor/copy-block-text': (a, app) => {
-    const id = S(a.blockId)
-    if (id) {
-      app.copyBlocksMarkdown([id])
-      app.confirmGrab([id], t('ui.toast.blocksCopied'))
-      return true
-    }
-    const snap = app.ed.clip.copySnapshot()
-    if (!snap) return false
+    const ids = idsOfThisCall(a, app)
+    if (!ids) return false
     // 与 ⌘C 同一条确认通道（行抖，reduced-motion 退回提示）——抓的是同一块，不按味分通道
-    app.copyBlocksMarkdown(snap.ids)
-    app.confirmGrab(snap.ids, t('ui.toast.blocksCopied'))
+    app.copyBlocksMarkdown(ids)
+    app.confirmGrab(ids, t('ui.toast.blocksCopied'))
     return true
   },
   /** 划选 ⌘⇧C：块引＋静态锚文本（划选文本是这一处的显示名；源块改文锚不跟） */
@@ -400,42 +453,12 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
       .catch(() => app.toast(t('err.clipboardFailed'), 'warn'))
     return true
   },
-  'core.editor/delete-selected-blocks': (_a, app) => app.ed.bsel.deleteSelectedBlocks(),
-  'core.editor/indent-selected-blocks': (_a, app) => app.ed.bsel.indentSelectedBlocks(),
-  'core.editor/outdent-selected-blocks': (_a, app) => app.ed.bsel.outdentSelectedBlocks(),
-  'core.editor/copy-selected-blocks': (_a, app) => {
-    const ids = app.ed.bsel.selectedRootIds()
-    if (ids.length === 0) return false
-    // 与剪切同一条确认通道（行抖，reduced-motion 退回提示）：块选区复制/剪切是同一手势的两档
-    app.copyBlocksMarkdown(ids)
-    app.confirmGrab(ids, t('ui.toast.blocksCopied'))
-    return true
-  },
-  'core.editor/copy-selected-block-refs': (_a, app) => {
-    const snap = app.ed.clip.copySnapshot()
-    if (!snap) return false
-    copyRefs(app, snap.ids)
-    return true
-  },
   /**
    * 批量复制：`text` ＝大纲 Markdown（子树随块、可回粘成树）；`refs` ＝引用味。
    *
    * 序列化交给 core 的 `markdownOutlineOfRoots`——与「复制为 Markdown（大纲）」
    * 同一份渲染器，批量路径不再自己拼文本（自己拼的版本既丢子块、也不是 Markdown）。
    */
-  'core.editor/copy-blocks': (a, app) => {
-    const ids = targetIdsOf(a.targetIds).filter((id) => app.ed.store.find(id) !== undefined)
-    if (ids.length === 0) return false
-    if (a.mode === 'refs') {
-      copyRefs(app, ids)
-      return true
-    }
-    app.copyBlocksMarkdown(ids)
-    app.confirmGrab(ids, t('ui.toast.blocksCopied'))
-    return true
-  },
-  /** 批量删除：目标集显式；祖先去重、确认合计、一笔事务都在门面（`App.deleteBlocks`） */
-  'core.blocks/delete-many': (a, app) => app.deleteBlocks(targetIdsOf(a.targetIds)),
   'core.selection/clear': (_a, app) => {
     const had = app.ed.bsel.hasBlockSelection()
     app.ed.bsel.clearBlockSelection()

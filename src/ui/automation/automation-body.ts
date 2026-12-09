@@ -71,11 +71,13 @@ export interface AutomationBodyDeps {
    * 选到 `''` ＝ 「没配图标」；「设图标」步骤的 `icon` 参数按缺键处理。
    */
   pickIcon(anchor: DOMRect, current: string, onPick: (icon: string) => void, trigger?: HTMLElement): void
-  /**
-   * 运行（目标选择也在装配层）：打开的选择器**就是「如果」的命中集**——
-   * 有条件列命中块（外加「全部运行」一行），没条件才是全库可搜（每块都算数）。
-   */
+  /** 运行（目标选择也在装配层）：打开的选择器**就是「如果」的命中集**——
+   * 有条件列命中块（外加「全部运行」一行），没条件才是全库可搜（每块都算数）。 */
   onRun(): void
+  /** 「让 AI 现场决定」可选的配方（全部配方都是步骤协议；能力范围由配方自己带） */
+  recipes(): readonly { id: string; name: string }[]
+  /** 切到 AI 模式时默认挂哪份配方（装配层按「整理」场景的现选算好，保证可用） */
+  defaultRecipeId(): string
   onToggle(on: boolean): void
   /** 是否已固定到命令面板（库态偏好：跟库走；身体只读，写走 onPin） */
   pinned(): boolean
@@ -174,6 +176,100 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     deps.editWhen(at)
   }
 
+  /** 现取当前定义：渲染时拿到的 `def` 可能在一次撤销后已过期 */
+  const currentDef = (): AutomationDef | null => {
+    const b = deps.getBlock()
+    return b ? readAutomation(b) : null
+  }
+
+  /** 改单条分支的配方（不动别的分支）；`undefined` ＝ 这一支改回按步骤执行 */
+  const withBranchRecipe = (
+    def: AutomationDef,
+    index: number,
+    recipeId: string | undefined,
+  ): AutomationDef => {
+    const branches = def.branches.map((b, i) => {
+      if (i !== index) return b
+      const next = { ...b }
+      if (recipeId === undefined) delete next.recipeId
+      else next.recipeId = recipeId
+      return next
+    })
+    return { ...def, branches }
+  }
+
+  /** 「就」的动作二选一：这一支按步骤跑，或让 AI 现场出步骤（挂了配方才算 AI） */
+  const setBranchMode = (index: number, ai: boolean): void => {
+    const def = currentDef()
+    const branch = def?.branches[index]
+    if (!def || !branch) return
+    if (ai) {
+      if (branch.recipeId !== undefined) return
+      const id = deps.defaultRecipeId()
+      if (id === '') return
+      write(withBranchRecipe(def, index, id))
+      return
+    }
+    if (branch.recipeId === undefined) return
+    write(withBranchRecipe(def, index, undefined))
+  }
+
+  const openRecipeMenu = (index: number): void => {
+    const rows: Row[] = deps.recipes().map((r) => ({ id: r.id, label: r.name }))
+    deps.openMenu(
+      rows,
+      (row) => {
+        const def = currentDef()
+        if (!def) return
+        write(withBranchRecipe(def, index, row.id))
+      },
+      t('ui.automation.recipe'),
+    )
+  }
+
+  /** 「就」的第一行：两种动作 ＋（AI 时）当前配方 */
+  const thenHead = (def: AutomationDef, index: number): HTMLElement => {
+    const branch = def.branches[index]
+    const ai = branch?.recipeId !== undefined
+    const row = document.createElement('div')
+    row.className = 'blk-auto-chips'
+    const opt = (on: boolean, label: string, run: () => void): HTMLElement => {
+      const c = chip(label, on ? '' : 'is-muted', on ? undefined : run)
+      if (on) c.dataset.on = '1'
+      return c
+    }
+    row.append(
+      opt(!ai, t('ui.automation.modeSteps'), () => setBranchMode(index, false)),
+      opt(ai, t('ui.automation.modeAi'), () => setBranchMode(index, true)),
+    )
+    if (ai) {
+      const found = deps.recipes().find((r) => r.id === branch.recipeId)
+      row.appendChild(
+        chip(
+          found?.name ?? t('ui.automation.recipeMissing'),
+          found ? '' : 'is-empty',
+          () => openRecipeMenu(index),
+          found ? t('ui.automation.recipeChange') : t('ui.automation.recipeMissingHint'),
+        ),
+      )
+    }
+    return row
+  }
+
+  /** 「就」的内容：AI 分支只有一句提示（步骤由模型现场出），步骤分支是步骤表 */
+  const thenRows = (def: AutomationDef, index: number): HTMLElement[] => {
+    const rows: HTMLElement[] = [thenHead(def, index)]
+    if (def.branches[index]?.recipeId !== undefined) {
+      const note = document.createElement('p')
+      note.className = 'blk-auto-note'
+      note.textContent = t('ui.automation.aiHint')
+      rows.push(note)
+    } else {
+      rows.push(...stepRows(def, index))
+    }
+    return rows
+  }
+
   const render = (): void => {
     if (disposed) return
     const block = deps.getBlock()
@@ -235,7 +331,8 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       wrap.dataset.branch = String(i)
       wrap.appendChild(branchHead(def, i))
       wrap.appendChild(section('cond', t('ui.automation.secIf'), condRows(def, i)))
-      wrap.appendChild(section('steps', t('ui.automation.secThen'), stepRows(def, i)))
+      // 「就」的动作按分支选：这一支跑固定步骤，或让 AI 现场出步骤（挂了配方才算 AI）
+      wrap.appendChild(section('steps', t('ui.automation.secThen'), thenRows(def, i)))
       root.appendChild(wrap)
     })
     const footer = document.createElement('div')

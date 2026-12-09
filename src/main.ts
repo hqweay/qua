@@ -86,9 +86,10 @@ import { AiConfigPanel, type AiConfigDeps } from './ui/settings/ai-config.ts'
 import { resolveAiTarget } from './core/ai/config.ts'
 import { buildIconRetryPrompt, composePromptText, parseIconProposals } from './core/ai/icon-proposals.ts'
 import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
-import { openIconProposalsPending, type IconProposalsPending } from './ui/overlay/icon-proposals.ts'
 import { parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './core/ai/apply-steps.ts'
-import { resolveAiRecipe, renderAiRecipePrompt, type AiRecipe, type AiRecipeValues } from './core/ai/recipe.ts'
+import { DECL_BY_NAME } from './core/commands/decls.ts'
+import { capabilitySources } from './core/commands/capabilities.ts'
+import { aiRecipeLabel, resolveAiRecipe, renderAiRecipePrompt, type AiRecipe, type AiRecipeValues } from './core/ai/recipe.ts'
 import { newlyConflictedSteps, stepCurrentView, type AiStepCurrentDeps } from './core/ai/step-current.ts'
 import { openAiStepsPending, type AiStepsPending, type AiStepCandidates, type AiStepRow } from './ui/overlay/ai-steps.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
@@ -1546,9 +1547,24 @@ const aiConfigBase = (): AiConfigDeps => ({
     prefs().aiRecipes = [...next]
     scheduleDeviceSave()
   },
-  aiRecipePicks: () => prefs().aiRecipePicks,
-  saveAiRecipePicks: (next) => {
-    prefs().aiRecipePicks = { ...next }
+  aiMenuRecipes: () => prefs().aiMenuRecipes,
+  saveAiMenuRecipes: (ids) => {
+    prefs().aiMenuRecipes = [...ids]
+    scheduleDeviceSave()
+  },
+  defaultModel: () => prefs().ai.defaultModel,
+  saveDefaultModel: (pick) => {
+    prefs().ai = { ...prefs().ai, ...(pick === undefined ? {} : { defaultModel: pick }) }
+    if (pick === undefined) delete (prefs().ai as { defaultModel?: unknown }).defaultModel
+    scheduleDeviceSave()
+  },
+  recipeModel: (recipeId) => prefs().ai.recipeModels?.[recipeId],
+  saveRecipeModel: (recipeId, pick) => {
+    const recipeModels = { ...(prefs().ai.recipeModels ?? {}) }
+    if (pick === undefined) delete recipeModels[recipeId]
+    else recipeModels[recipeId] = pick
+    prefs().ai = { ...prefs().ai, ...(Object.keys(recipeModels).length === 0 ? {} : { recipeModels }) }
+    if (Object.keys(recipeModels).length === 0) delete (prefs().ai as { recipeModels?: unknown }).recipeModels
     scheduleDeviceSave()
   },
   newRecipeId: () => uuidv7Hex(),
@@ -1564,10 +1580,16 @@ const aiConfigBase = (): AiConfigDeps => ({
    * 卡成一个更严的门：宿主只要没有对话口，连配置都填不了，而配置本身不含任何调用。
    */
   available: () => LIBRARY_BRIDGE?.aiProbe !== undefined,
+  openMenu: (rows, onPick, title, keepOpen) => {
+    layers.openMenu({ rows, title, onPick, anchor: null, searchable: false, focusSearch: false, keepOpen })
+    return { setRows: (next) => layers.setRows(next) }
+  },
+  propertyDefs: () => kb.propDefs().map((d) => ({ id: d.id, label: displayNameOf(d) })),
+  pickIcon: (anchor, current, onPick, trigger) =>
+    panels.propDeps(() => undefined).pickIcon(anchor, current, onPick, trigger),
 })
-function aiRecipeFor(scene: 'icon' | 'organize', recipeId?: string): AiRecipe | null {
-  const id = recipeId ?? prefs().aiRecipePicks[scene]
-  return resolveAiRecipe(prefs().aiRecipes, { scene, ...(id !== undefined ? { id } : {}) })
+function aiRecipeFor(recipeId?: string): AiRecipe | null {
+  return resolveAiRecipe(prefs().aiRecipes, recipeId ?? 'builtin/organize')
 }
 
 function aiRecipeValues(ids: readonly string[], candidates?: AiApplyCandidates, recipe?: AiRecipe): AiRecipeValues {
@@ -1581,14 +1603,24 @@ function aiRecipeValues(ids: readonly string[], candidates?: AiApplyCandidates, 
       }
     }
   }
+  // 只喂这份配方允许范围需要的候选：图标配方不该看到全库标签表/字段定义
+  const sources = capabilitySources(recipe?.allow)
   return {
-    blocks: ids.map((id) => ({
-      id,
-      text: app.blockPromptText(id),
-      children: (kb.get(id)?.children ?? []).map((child) => authoredTextOf(child)),
-    })),
-    tags: allTags(ws.blocks).map((b) => ({ id: b.id, name: displayNameOf(b) })).filter((x) => x.name !== ''),
-    candidates: candidates ? { tags: candidates.tags, properties: candidates.propDefs } : undefined,
+    blocks: ids.map((id) => {
+      const block = kb.get(id)
+      return {
+        id,
+        text: block ? authoredTextOf(block) : '',
+        children: (block?.children ?? []).map((child) => authoredTextOf(child)),
+      }
+    }),
+    candidates: candidates
+      ? {
+          ...(sources.has('tags') ? { tags: candidates.tags } : {}),
+          ...(sources.has('blockTags') ? { blockTags: candidates.blockTags } : {}),
+          ...(sources.has('propDefs') ? { properties: candidates.propDefs } : {}),
+        }
+      : undefined,
     properties,
   }
 }
@@ -1617,7 +1649,7 @@ function flushAiRecipeHits(): void {
   while (aiRecipeHitQueue.length > 0) {
     const hit = aiRecipeHitQueue.shift()!
     const rule = kb.get(hit.ruleId)
-    const recipe = resolveAiRecipe(prefs().aiRecipes, { id: hit.recipeId })
+    const recipe = resolveAiRecipe(prefs().aiRecipes, hit.recipeId)
     if (!rule || !recipe) {
       app.toast(t('ui.ai.eventNoRecipe'), 'warn')
       continue
@@ -1629,7 +1661,7 @@ function flushAiRecipeHits(): void {
       t('ui.ai.eventConfirmBody', {
         rule: automationName(rule),
         n: String(hit.targetIds.length),
-        recipe: recipe.name,
+        recipe: aiRecipeLabel(recipe),
       }),
       values.blocks.map((b) => b.text).filter((x) => x !== '').join('\n\n'),
       preview.system,
@@ -1640,9 +1672,7 @@ function flushAiRecipeHits(): void {
       body,
       confirmLabel: t('ui.ai.eventConfirmApply'),
       onConfirm: () => {
-        app.openAiStepProposals(hit.targetIds, (steps, _saveAsRule, approvedOverwrites) => {
-          app.applyAiSteps(steps, approvedOverwrites)
-        }, hit.recipeId)
+        app.openAiRecipeSteps(hit.targetIds, hit.recipeId)
         window.setTimeout(flushAiRecipeHits, 0)
       },
     })
@@ -3932,146 +3962,32 @@ const app: App = {
     return composePromptText(authoredTextOf(b), lines)
   },
   /**
-   * **问一次模型，给这些块提案图标**。
-   *
-   * 只问不写：写由调用方在用户点头之后走 `setBlockIcon`（整批一个撤销条目）。
-   * 场景解析、提示词、解析都在 `core/ai/`；这里只做「取配置 → 发 → 对回 id」。
-   *
-   * 两轮：第一轮按语义给名字（写法先归一、唯一近似名先收下）；仍有剩下的块
-   * 才发第二轮，把本地候选摊给它**选**，选不出退 emoji。第二轮只补第一轮的空，
-   * 不覆盖已给出的；第二轮网络失败也保留第一轮结果。
-   */
-  proposeIcons: async (ids, opts) => {
-    const scene = resolveAiTarget(prefs().ai, 'icon')
-    if (!scene) return { ok: false, reason: 'no-config' }
-    const aiChat = LIBRARY_BRIDGE?.aiChat
-    if (!aiChat) return { ok: false, reason: 'no-config' }
-    const items = ids
-      .map((id) => ({ id, text: app.blockPromptText(id) }))
-      .filter((i) => i.text.trim() !== '')
-    if (items.length === 0) {
-      return { ok: true, proposals: ids.map((blockId) => ({ blockId, icon: null, reason: 'no-content' as const })) }
-    }
-    /**
-     * 「正在问模型…」只在这一刻弹：上面那几条早退（没配置／没桥／全是空块）都不发请求，
-     * 弹了进度再弹失败会读成两句话叠在一起，第一句还是假的。
-     */
-    opts?.onStart?.(items.length)
-    /** 桥面返回 `unknown`：在这里一次收窄，后面的读法才不用各自断言 */
-    const chat = async (system: string, user: string): Promise<{ ok?: boolean; text?: string; reason?: string } | null> => {
-      const raw: unknown = await aiChat({
-        configId: scene.config.id,
-        baseUrl: scene.config.baseUrl,
-        model: scene.model,
-        system,
-        user,
-        json: true,
-      }).catch(() => null)
-      if (raw === null || typeof raw !== 'object') return null
-      const ok = 'ok' in raw ? raw.ok : undefined
-      const text = 'text' in raw ? raw.text : undefined
-      const reason = 'reason' in raw ? raw.reason : undefined
-      return {
-        ok: typeof ok === 'boolean' ? ok : undefined,
-        text: typeof text === 'string' ? text : undefined,
-        reason: typeof reason === 'string' ? reason : undefined,
-      }
-    }
-    const recipe = aiRecipeFor('icon')
-    if (!recipe) return { ok: false, reason: 'recipe-missing' as const }
-    const rendered = renderRecipeOrToast(recipe, aiRecipeValues(items.map((i) => i.id), undefined, recipe))
-    if (!rendered) return { ok: false, reason: 'recipe-invalid' as const }
-    const prompt = rendered
-    const r = await chat(prompt.system, prompt.user)
-    if (!r) return { ok: false, reason: 'network' }
-    if (r.ok !== true || r.text === undefined) return { ok: false, reason: r.reason ?? 'bad-response' }
-    const byId = new Map(
-      parseIconProposals(r.text, items.map((i) => i.id), ICON_CATALOG).map((p) => [p.blockId, p]),
-    )
-    const misses = [...byId.values()].filter((p) => p.candidate.icon === null)
-    if (misses.length > 0) {
-      const retryItems = misses.map((p) => ({
-        id: p.blockId,
-        text: app.blockPromptText(p.blockId),
-        candidates: searchIconNames(normalizeIconName(p.raw), 12),
-      }))
-      const retry = buildIconRetryPrompt(retryItems)
-      const r2 = await chat(retry.system, retry.user)
-      if (r2?.ok === true && r2.text !== undefined) {
-        for (const p of parseIconProposals(r2.text, retryItems.map((i) => i.id), ICON_CATALOG)) {
-          const prev = byId.get(p.blockId)
-          if (prev && prev.candidate.icon === null && p.candidate.icon !== null) byId.set(p.blockId, p)
-        }
-      }
-    }
-    return {
-      ok: true,
-      proposals: ids.map((blockId) => {
-        const p = byId.get(blockId)
-        if (!p) return { blockId, icon: null, reason: 'no-content' as const }
-        return p.candidate.icon !== null
-          ? { blockId, icon: p.candidate.icon }
-          : { blockId, icon: null, reason: 'none' as const }
-      }),
-    }
-  },
-  /**
-   * **图标提案的审阅面**：问模型 → 浮层逐块给候选 → 用户勾选 → `onApply`。
-   *
-   * 进度面就是结果面：点下命令**立刻**在锚点开一张「正在问模型」的表，回来后
-   * **就地**换成提案（失败就换成原因 ＋ 重试）。不用 toast：toast 2.2s 就淡出，
-   * 而模型调用常常更久——进度先消失、结果后到，会被读成「按坏了」。
-   *
-   * 关掉浮层＝不再等：IPC 调用没有中断通道，结果回来直接丢（`cancelled`）。
-   */
-  openIconProposals: (ids, onApply) => {
-    const anchor = mainEd.blockEl(ids[0] ?? '')?.getBoundingClientRect() ?? null
-    let cancelled = false
-    let pending: IconProposalsPending | null = null
-    void app.proposeIcons(ids, {
-      onStart: (count) => {
-        pending = openIconProposalsPending({
-          layers,
-          anchor,
-          count,
-          onCancel: () => {
-            cancelled = true
-          },
-        })
-      },
-    }).then((r) => {
-      if (cancelled) return
-      if (!r.ok) {
-        const text = aiReasonText(r.reason)
-        if (pending?.fail(text, () => app.openIconProposals(ids, onApply))) return
-        app.toast(text, 'warn')
-        return
-      }
-      const rows = r.proposals
-        .filter((p): p is { blockId: string; icon: string } => typeof p.icon === 'string' && p.icon !== '')
-        .map((p) => ({ blockId: p.blockId, text: app.blockPromptText(p.blockId), icon: p.icon }))
-      if (rows.length === 0) {
-        // 「没正文可判」和「问了没给」是两句话：前者根本没发请求，说成模型失败是假话
-        const asked = r.proposals.some((p) => p.reason !== 'no-content')
-        const text = t(asked ? 'ui.ai.icons.none' : 'ui.ai.icons.noContent')
-        if (pending?.fail(text, () => app.openIconProposals(ids, onApply))) return
-        app.toast(text, 'info')
-        return
-      }
-      pending?.fill({ rows, failed: r.proposals.filter((p) => p.reason === 'none').length, onApply })
-    })
-  },
-  /**
    * **AI 整理**：模型产出的是一组 `AutomationStep`，审阅面显示的也是这组步骤。
    * 这里只做「取候选 → 问模型 → 本地收窄 → 交给审阅面」；执行与存规则都走既有口。
    */
+  openAiRecipeSteps: (ids, recipeId) => {
+    app.openAiStepProposals(
+      [...ids],
+      (steps, saveAsRule, approvedOverwrites) => {
+        if (saveAsRule) app.saveAiStepsAsRule(steps, t('ui.ai.steps.ruleName'))
+        else app.applyAiSteps(steps, approvedOverwrites)
+      },
+      recipeId,
+    )
+  },
   openAiStepProposals: (ids, onApply, recipeId) => {
     const anchor = mainEd.blockEl(ids[0] ?? '')?.getBoundingClientRect() ?? null
     let cancelled = false
     let pending: AiStepsPending | null = null
-    const scene = resolveAiTarget(prefs().ai, 'organize')
     const aiChat = LIBRARY_BRIDGE?.aiChat
-    if (!scene || !aiChat) {
+    const recipe = aiRecipeFor(recipeId)
+    if (!recipe) {
+      app.toast(t('ui.ai.recipeMissing'), 'warn')
+      return
+    }
+    // 模型按**配方**解析：配方级覆盖 → 默认模型 → 第一条配置
+    const target = resolveAiTarget(prefs().ai, recipe.id)
+    if (!target || !aiChat) {
       app.toast(t('ui.ai.noConfig'), 'warn')
       return
     }
@@ -4082,10 +3998,20 @@ const app: App = {
       app.toast(t('ui.ai.steps.noContent'), 'info')
       return
     }
+    const tags = allTags(ws.blocks)
+      .map((b) => ({ id: b.id, name: displayNameOf(b) }))
+      .filter((x) => x.name !== '')
+    const tagName = new Map(tags.map((t) => [t.id, t.name]))
     const candidates: AiStepCandidates = {
-      tags: allTags(ws.blocks)
-        .map((b) => ({ id: b.id, name: displayNameOf(b) }))
-        .filter((x) => x.name !== ''),
+      tags,
+      blockTags: items.map((i) => {
+        const raw = kb.get(i.id)?.props?._tags
+        const current = Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []
+        return {
+          blockId: i.id,
+          tags: current.map((id) => ({ id, name: tagName.get(id) ?? id })),
+        }
+      }),
       propDefs: kb.propDefs().map((d) => ({
         id: d.id,
         label: displayNameOf(d),
@@ -4094,6 +4020,23 @@ const app: App = {
       })),
     }
     const aiCandidates: AiApplyCandidates = { ...candidates, iconCatalog: ICON_CATALOG }
+    const chat = async (system: string, user: string): Promise<{ ok?: boolean; text?: string; reason?: string } | null> => {
+      const raw: unknown = await aiChat({
+        configId: target.config.id,
+        baseUrl: target.config.baseUrl,
+        model: target.model,
+        system,
+        user,
+        json: true,
+      }).catch(() => null)
+      if (raw === null || typeof raw !== 'object') return null
+      const r = raw as { ok?: unknown; text?: unknown; reason?: unknown }
+      return {
+        ok: typeof r.ok === 'boolean' ? r.ok : undefined,
+        text: typeof r.text === 'string' ? r.text : undefined,
+        reason: typeof r.reason === 'string' ? r.reason : undefined,
+      }
+    }
     const ask = (): void => {
       void (async () => {
         pending = openAiStepsPending({
@@ -4104,30 +4047,41 @@ const app: App = {
             cancelled = true
           },
         })
-        const recipe = aiRecipeFor('organize', recipeId)
-        if (!recipe) {
-          pending?.fail(t('ui.ai.recipeMissing'), () => app.openAiStepProposals(ids, onApply, recipeId))
-          return
-        }
         const rendered = renderRecipeOrToast(recipe, aiRecipeValues(ids, aiCandidates, recipe))
         if (!rendered) return
-        const prompt = rendered
-        const raw: unknown = await aiChat({
-          configId: scene.config.id,
-          baseUrl: scene.config.baseUrl,
-          model: scene.model,
-          system: prompt.system,
-          user: prompt.user,
-          json: true,
-        }).catch(() => null)
+        const r = await chat(rendered.system, rendered.user)
         if (cancelled) return
-        const r = raw !== null && typeof raw === 'object' ? (raw as { ok?: unknown; text?: unknown; reason?: unknown }) : null
         if (!r || r.ok !== true || typeof r.text !== 'string') {
           const reason = typeof r?.reason === 'string' ? r.reason : 'bad-response'
           pending?.fail(aiReasonText(reason), () => app.openAiStepProposals(ids, onApply, recipeId))
           return
         }
-        const proposal = parseApplySteps(r.text, ids, aiCandidates)
+        const proposal = parseApplySteps(r.text, ids, aiCandidates, recipe.allow)
+        /**
+         * 图标修复环：非法/缺失的图标名不判死，先按名字在本地图标目录里搜候选再问一次。
+         * 这是旧「图标协议」唯一值得留下的东西——现在它是步骤管道里 set-icon 的修复，
+         * 不是第二套输出合同。
+         */
+        if (proposal.iconMisses.length > 0) {
+          const retryItems = proposal.iconMisses.map((m) => ({
+            id: m.blockId,
+            text: app.blockPromptText(m.blockId),
+            candidates: searchIconNames(normalizeIconName(m.raw), 12),
+          }))
+          const retry = buildIconRetryPrompt(retryItems)
+          const r2 = await chat(retry.system, retry.user)
+          if (cancelled) return
+          const repaired = new Map<string, string>()
+          if (r2?.ok === true && typeof r2.text === 'string') {
+            for (const p of parseIconProposals(r2.text, retryItems.map((i) => i.id), ICON_CATALOG)) {
+              if (p.candidate.icon !== null) repaired.set(p.blockId, p.candidate.icon)
+            }
+          }
+          for (const [blockId, icon] of repaired) {
+            proposal.steps.push({ cmd: 'core.block/set-icon', args: { blockId, icon } })
+          }
+          proposal.skipped += proposal.iconMisses.length - repaired.size
+        }
         if (proposal.steps.length === 0) {
           pending?.fail(t('ui.ai.steps.none'), () => app.openAiStepProposals(ids, onApply, recipeId))
           return
@@ -4137,12 +4091,7 @@ const app: App = {
           return {
             step,
             text: app.blockPromptText(String(step.args.blockId ?? '')),
-            label:
-              step.cmd === 'core.tags/add'
-                ? t('cmd.tags.add')
-                : step.cmd === 'core.props/set-value'
-                  ? t('cmd.props.set-value')
-                  : t('cmd.block.set-icon'),
+            label: DECL_BY_NAME.get(step.cmd)?.title ?? step.cmd,
             current: view.current,
             conflict: view.conflict,
           }
@@ -4189,14 +4138,14 @@ const app: App = {
   saveAiStepsAsRule: (steps, name) => {
     if (steps.length === 0) return null
     const reusable = stepsAsReusableRule(steps)
-    const recipe = aiRecipeFor('organize')
     const def: AutomationDef = {
       enabled: true,
       triggers: ['manual'],
       branches: [{ steps: reusable }],
-      ...(recipe && !recipe.id.startsWith('builtin/') ? { recipeId: recipe.id } : {}),
     }
     const block = mkAutomationBlock({ name: name.trim() === '' ? t('ui.ai.steps.ruleName') : name.trim(), def })
+    // 规则是块：造出来必须落进树里（顶层身份块），否则「存成规则」只返回一个游离 id
+    runTx((tx) => tx.insert(block, null, kb.roots().length))
     app.toast(t('ui.ai.steps.saved', { name: automationName(block) }), 'ok')
     return block.id
   },
@@ -4497,13 +4446,16 @@ const app: App = {
    * 跨库 URL 的复制落点：逻辑 id 在主进程，异步取到才拼地址；
    * 没有库身份就给一句实话，不造一个打不开的地址。
    */
-  copyBlockUrl: (blockId) => {
+  copyBlockUrl: (blockIds) => {
     void currentLogicalLibraryId().then((logicalLibraryId) => {
       if (!logicalLibraryId) {
         app.toast(t('ui.toast.noLogicalLibrary'), 'warn')
         return
       }
-      app.copy(buildBlockLink(logicalLibraryId, blockId), t('ui.toast.blockUrlCopied'))
+      app.copy(
+        blockIds.map((id) => buildBlockLink(logicalLibraryId, id)).join('\n'),
+        t('ui.toast.blockUrlCopied'),
+      )
     })
   },
 
@@ -4534,6 +4486,7 @@ const app: App = {
     },
     openBlock: (id) => app.zoomTo(id),
     toast: (text, kind) => app.toast(text, kind),
+    proposeAiRecipe: (recipeId, targetIds) => app.openAiRecipeSteps(targetIds, recipeId),
   }),
 
   /**

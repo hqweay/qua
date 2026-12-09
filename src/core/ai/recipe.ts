@@ -1,18 +1,14 @@
 /**
  * AI recipe registry (pure, zero DOM).
  *
- * A recipe is data: one system persona, one user template, the context flags that
- * told the caller how to fill the template, and a budget for that fill. The output
+ * A recipe is data: one system persona, one instruction, the reads the user picked,
+ * and a budget for that call. The wire format is composed here, not authored. The output
  * envelope is deliberately NOT part of the stored data. It is appended here by
  * kind so a custom persona cannot weaken the execution contract that the rest of
  * the AI pipeline relies on.
  */
-export type AiRecipeKind = 'icon' | 'steps'
-export type AiRecipeScene = 'icon' | 'organize'
-
-const AI_RECIPE_KINDS: readonly AiRecipeKind[] = ['icon', 'steps']
-const AI_RECIPE_SCENES: readonly AiRecipeScene[] = ['icon', 'organize']
-
+import { t } from '../infra/msg.ts'
+import { allowedCommands, PROPOSABLE_COMMANDS, proposalFormsFor } from '../commands/capabilities.ts'
 export interface AiRecipeBudget {
   maxBlocks: number
   maxChildren: number
@@ -20,51 +16,59 @@ export interface AiRecipeBudget {
 }
 
 export interface AiRecipeContext {
+  /** 读不读目标块的正文 */
   blocks: boolean
+  /** 正文里带不带子块行（只在 blocks 打开时有意义） */
   children: boolean
-  tags: boolean
+  /** 带不带候选目录（标签/属性/块标签）——标签表也在这里，不再另开一格 */
   candidates: boolean
+  /** 带哪些字段的当前值 */
   properties: readonly string[]
 }
 
 export interface AiRecipe {
   id: string
   name: string
-  scene: AiRecipeScene
-  kind: AiRecipeKind
+  /** 配方自己的脸（lucide:<name> 或 emoji）；缺省按内置默认画 */
+  icon?: string
+  /** 角色说明（system）：AI 是谁、按什么口吻做 */
   system: string
-  user: string
+  /** 这次怎么问（user 的 instruction）：一句话说清要做什么；读什么由 context 决定 */
+  instruction: string
   context: AiRecipeContext
   budget: AiRecipeBudget
+  /**
+   * 这份配方最多能出哪些能力（可提案命令的子集）。缺省＝全部。
+   * 只收窄、不放宽：注册表之外的命令在验证阶段就拒收。
+   */
+  allow?: readonly string[]
 }
 
 export interface AiRecipeValues {
   blocks: readonly { id: string; text: string; children?: readonly string[] }[]
-  tags?: readonly { id: string; name: string }[]
   candidates?: unknown
   properties?: Readonly<Record<string, unknown>>
 }
 
-/** Closed token set; `prop:<id>` is accepted through its prefix, not listed here. */
-export const AI_RECIPE_PLACEHOLDERS = ['blocks', 'candidates', 'text', 'children', 'tags'] as const
-
-/** Fixed output contract for steps. Kept here, not in the recipe data. */
-const STEPS_OUTPUT_ENVELOPE =
-  'Reply with JSON only, an object {"steps": [...], "drafts": [...]}. Each step is one of: ' +
-  '{"id": blockId, "cmd": "core.tags/add", "tagId": tagId} | ' +
-  '{"id": blockId, "cmd": "core.props/set-value", "propId": propId, "value": value} | ' +
-  '{"id": blockId, "cmd": "core.block/set-icon", "icon": "lucide:<name>" or one emoji}. ' +
-  'Use only block ids, tag ids, prop ids and choice ids from the input; never invent an id. ' +
-  'For a select property the value must be a choice id. ' +
-  'If a tag, field or choice is missing, put a short suggestion in "drafts" instead of creating it. ' +
-  'Skip blocks you cannot judge. Do not explain.'
-
-/** Fixed output contract for icon proposals. */
-const ICON_OUTPUT_ENVELOPE =
-  'Reply with JSON only: an object {"icons": [{"id": string, "icon": string}]}. ' +
-  'The icon must be one Lucide icon name (lowercase, hyphenated, e.g. "rocket", "book-open") or a single emoji. ' +
-  'Only use names you are sure exist; if unsure, reply with a single emoji instead. ' +
-  'Skip any block that has no clear meaning by leaving it out of "icons". Do not explain.'
+/** 步骤输出合同：命令形式来自这份配方的允许范围（缺省＝全部可提案能力）。 */
+function stepsEnvelope(allow?: readonly string[]): string {
+  const allowed = allowedCommands(allow)
+  const forms = proposalFormsFor(allow)
+  const extras = [
+    allowed.has('core.props/set-value') ? 'For a select property the value must be a choice id.' : '',
+    allowed.has('core.tags/remove') ? 'Only remove a tag that the block currently has (its current tag ids are in the input).' : '',
+  ]
+    .filter((x) => x !== '')
+    .join(' ')
+  return (
+    'Reply with JSON only, an object {"steps": [...], "drafts": [...]}. Each step is one of: ' +
+    `${forms.join(' | ')}. ` +
+    'Use only block ids, tag ids, prop ids and choice ids from the input; never invent an id. ' +
+    (extras === '' ? '' : `${extras} `) +
+    'If a tag, property or choice is missing, put a short suggestion in "drafts" instead of creating it. ' +
+    'Skip blocks you cannot judge. Do not explain.'
+  )
+}
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -78,39 +82,31 @@ function isPositiveNumber(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v > 0
 }
 
-function placeholderTokens(...templates: string[]): string[] {
-  const out: string[] = []
-  for (const template of templates) {
-    for (const m of template.matchAll(/\{\{([^{}]*)\}\}/g)) {
-      const token = m[1]
-      if (token !== undefined) out.push(token)
-    }
-  }
-  return out
-}
-
 function iconBuiltin(): AiRecipe {
   return {
     id: 'builtin/icon',
     name: 'Icon',
-    scene: 'icon',
-    kind: 'icon',
+    icon: 'lucide:sparkles',
     system: 'You propose icons for outline blocks.',
-    user: '{{blocks}}',
-    context: { blocks: true, children: true, tags: false, candidates: false, properties: [] },
+    // 指令只说「要什么」。输出合同在 envelope、允许范围在 allow——不在这里重复
+    instruction: t('ui.ai.recipe.iconInstruction'),
+    context: { blocks: true, children: true, candidates: false, properties: [] },
     budget: { maxBlocks: 20, maxChildren: 6, maxChars: 80 },
+    // 图标预设就是「范围只有配图标」的普通步骤配方：一条协议，没有第二种输出合同
+    allow: ['core.block/set-icon'],
   }
 }
 
 function organizeBuiltin(): AiRecipe {
   return {
     id: 'builtin/organize',
-    name: 'Organize',
-    scene: 'organize',
-    kind: 'steps',
-    system: 'You prepare outline edits for a person to review.',
-    user: '{"blocks":{{blocks}},"tags":{{tags}},"candidates":{{candidates}}}',
-    context: { blocks: true, children: true, tags: true, candidates: true, properties: [] },
+    name: 'Tidy',
+    icon: 'lucide:wand-sparkles',
+    system: 'You tidy an outline for a person to review. Propose only changes they can accept or undo.',
+    // 目标级：具体能做哪些步骤由 allow 与 envelope 管；指令里列能力表会随范围变化过期
+    // 通用整理：只说目标；能出哪几步由 allow 与 envelope 管，指令里列能力表会随范围过期
+    instruction: t('ui.ai.recipe.organizeInstruction'),
+    context: { blocks: true, children: true, candidates: true, properties: [] },
     budget: { maxBlocks: 20, maxChildren: 6, maxChars: 80 },
   }
 }
@@ -121,8 +117,18 @@ export function builtinAiRecipes(): readonly AiRecipe[] {
 }
 
 /**
+ * 界面上的配方名：内置配方跟着场景名走（随语言切换），自定义配方用用户起的名字。
+ * 设置页、规则体、事件确认都用这一份——三处各写一遍就会有一处露出英文内置名。
+ */
+export function aiRecipeLabel(recipe: AiRecipe): string {
+  if (recipe.id === 'builtin/icon') return t('ui.ai.builtin.icon')
+  if (recipe.id === 'builtin/organize') return t('ui.ai.builtin.organize')
+  return recipe.name
+}
+
+/**
  * Validate one recipe. Codes are unique: one bad field must not produce two
- * copies of the same code when both a template and the context point at it.
+ * copies of the same code when the same field is wrong in two ways.
  */
 export function validateAiRecipe(v: unknown): string[] {
   const issues = new Set<string>()
@@ -135,7 +141,10 @@ export function validateAiRecipe(v: unknown): string[] {
       'bad-system',
       'bad-user',
       'bad-context',
+      'bad-property',
       'bad-budget',
+      'bad-allow',
+      'bad-icon',
     ]) {
       issues.add(code)
     }
@@ -144,28 +153,24 @@ export function validateAiRecipe(v: unknown): string[] {
 
   if (!isNonEmptyString(v.id)) issues.add('bad-id')
   if (!isNonEmptyString(v.name)) issues.add('bad-name')
-  if (!(AI_RECIPE_SCENES as readonly unknown[]).includes(v.scene)) issues.add('bad-scene')
-  if (!(AI_RECIPE_KINDS as readonly unknown[]).includes(v.kind)) issues.add('bad-kind')
+  // 旧形状（scene/kind）整条作废：不让一份图标配方在新协议下按步骤跑
+  if ('scene' in v) issues.add('bad-scene')
+  if ('kind' in v) issues.add('bad-kind')
+  if (v.icon !== undefined && !isNonEmptyString(v.icon)) issues.add('bad-icon')
   if (typeof v.system !== 'string') issues.add('bad-system')
-  if (typeof v.user !== 'string') issues.add('bad-user')
+  if (typeof v.instruction !== 'string') issues.add('bad-user')
 
   const ctx = v.context
   if (
     !isRecord(ctx) ||
     typeof ctx.blocks !== 'boolean' ||
     typeof ctx.children !== 'boolean' ||
-    typeof ctx.tags !== 'boolean' ||
     typeof ctx.candidates !== 'boolean'
   ) {
     issues.add('bad-context')
   }
-  let declared: readonly string[] = []
-  if (!isRecord(ctx) || !Array.isArray(ctx.properties)) {
+  if (!isRecord(ctx) || !Array.isArray(ctx.properties) || !ctx.properties.every(isNonEmptyString)) {
     issues.add('bad-property')
-  } else if (!ctx.properties.every(isNonEmptyString)) {
-    issues.add('bad-property')
-  } else {
-    declared = ctx.properties
   }
 
   const budget = v.budget
@@ -178,20 +183,22 @@ export function validateAiRecipe(v: unknown): string[] {
     issues.add('bad-budget')
   }
 
-  const declaredSet = new Set(declared)
-  for (const token of placeholderTokens(
-    typeof v.system === 'string' ? v.system : '',
-    typeof v.user === 'string' ? v.user : '',
-  )) {
-    if ((AI_RECIPE_PLACEHOLDERS as readonly string[]).includes(token)) continue
-    if (token.startsWith('prop:')) {
-      const id = token.slice('prop:'.length)
-      if (id === '') issues.add('unknown-placeholder')
-      else if (!declaredSet.has(id)) issues.add('bad-property')
+  // 能力范围只许收窄：非空、去重、每一项都在可提案闭集里
+  if (v.allow !== undefined) {
+    if (!Array.isArray(v.allow) || v.allow.length === 0) {
+      issues.add('bad-allow')
     } else {
-      issues.add('unknown-placeholder')
+      const seen = new Set<string>()
+      for (const cmd of v.allow) {
+        if (typeof cmd !== 'string' || !PROPOSABLE_COMMANDS.includes(cmd) || seen.has(cmd)) {
+          issues.add('bad-allow')
+          break
+        }
+        seen.add(cmd)
+      }
     }
   }
+
   return [...issues]
 }
 
@@ -211,12 +218,12 @@ export function normalizeAiRecipes(raw: unknown): AiRecipe[] {
     out.push({
       id: r.id,
       name: r.name,
-      scene: r.scene,
-      kind: r.kind,
+      ...(isNonEmptyString(r.icon) ? { icon: r.icon } : {}),
       system: r.system,
-      user: r.user,
+      instruction: r.instruction,
       context: { ...r.context, properties: [...r.context.properties] },
       budget: { ...r.budget },
+      ...(r.allow === undefined ? {} : { allow: [...r.allow] }),
     })
     if (out.length === 50) break
   }
@@ -228,76 +235,33 @@ export function allAiRecipes(custom: readonly AiRecipe[]): readonly AiRecipe[] {
   return [...builtinAiRecipes(), ...custom.filter((r) => !r.id.startsWith('builtin/'))]
 }
 
-/** Explicit id wins; a missing id falls back to the first recipe in the scene. */
-export function resolveAiRecipe(
-  custom: readonly AiRecipe[],
-  opts: { scene?: AiRecipeScene; id?: string },
-): AiRecipe | null {
-  const recipes = allAiRecipes(custom)
-  if (typeof opts.id === 'string' && opts.id !== '') {
-    return recipes.find((r) => r.id === opts.id) ?? null
-  }
-  if (opts.scene !== undefined) {
-    return recipes.find((r) => r.scene === opts.scene) ?? null
-  }
-  return null
+/** Resolve by id; the caller owns the fallback (default recipe / builtin). */
+export function resolveAiRecipe(custom: readonly AiRecipe[], id: string): AiRecipe | null {
+  return allAiRecipes(custom).find((r) => r.id === id) ?? null
 }
 
 /**
- * Fill the tokens and append the fixed envelope. The envelope is appended after
- * rendering so a custom system that mentions a token is filled too. Budgets are
- * applied before substitution; the values object is never mutated.
+ * 组装一次调用：角色说明 ＋ 固定输出合同（system），以及「这次怎么问」＋
+ * 按 context 选择读到的内容（user）。
+ *
+ * **线格式是应用的职责**：用户只写一句话和勾读取范围，不手写 JSON/占位符。
+ * 预算在组装时生效：块数、每块字数、子块行数；values 不被修改。
  */
 export function renderAiRecipePrompt(recipe: AiRecipe, values: AiRecipeValues): { system: string; user: string } {
   const maxBlocks = Math.max(0, Math.floor(recipe.budget.maxBlocks))
   const maxChildren = Math.max(0, Math.floor(recipe.budget.maxChildren))
   const maxChars = Math.max(0, Math.floor(recipe.budget.maxChars))
-  const blocks = values.blocks.slice(0, maxBlocks).map((b) => ({ id: b.id, text: b.text.slice(0, maxChars) }))
-  const blocksJson = JSON.stringify(blocks)
-  const text = blocks.map((b) => b.text).join('\n')
-  const children = values.blocks
-    .slice(0, maxBlocks)
-    .flatMap((b) => b.children ?? [])
-    .slice(0, maxChildren)
-    .join('\n')
-  const tagsJson = JSON.stringify(values.tags ?? [])
-  const candidatesJson = JSON.stringify(values.candidates ?? null)
-
-  const render = (template: string): string =>
-    template.replace(/\{\{([^{}]*)\}\}/g, (_all: string, token: string) => {
-      if ((AI_RECIPE_PLACEHOLDERS as readonly string[]).includes(token)) {
-        switch (token) {
-          case 'blocks':
-            return blocksJson
-          case 'candidates':
-            return candidatesJson
-          case 'text':
-            return text
-          case 'children':
-            return children
-          case 'tags':
-            return tagsJson
-          default:
-            throw new Error(`unknown placeholder: {{${token}}}`)
-        }
-      }
-      if (token.startsWith('prop:')) {
-        const id = token.slice('prop:'.length)
-        const props = values.properties
-        if (
-          id === '' ||
-          !props ||
-          !Object.prototype.hasOwnProperty.call(props, id) ||
-          props[id] === undefined
-        ) {
-          throw new Error(`unknown property: ${id}`)
-        }
-        const value = props[id]
-        return typeof value === 'string' ? value : JSON.stringify(value)
-      }
-      throw new Error(`unknown placeholder: {{${token}}}`)
-    })
-
-  const envelope = recipe.kind === 'steps' ? STEPS_OUTPUT_ENVELOPE : ICON_OUTPUT_ENVELOPE
-  return { system: `${render(recipe.system)}\n\n${envelope}`, user: render(recipe.user) }
+  const blocks = values.blocks.slice(0, maxBlocks).map((b) => {
+    const own = b.text.slice(0, maxChars)
+    const kids = (b.children ?? []).slice(0, maxChildren).map((c) => `  ${c.slice(0, maxChars)}`)
+    const text = recipe.context.children ? [own, ...kids].filter((x) => x !== '').join('\n') : own
+    return { id: b.id, ...(recipe.context.blocks ? { text } : {}) }
+  })
+  const user = JSON.stringify({
+    instruction: recipe.instruction,
+    blocks,
+    ...(recipe.context.candidates && values.candidates !== undefined ? { candidates: values.candidates } : {}),
+    ...(recipe.context.properties.length > 0 ? { properties: values.properties ?? {} } : {}),
+  })
+  return { system: `${recipe.system}\n\n${stepsEnvelope(recipe.allow)}`, user }
 }

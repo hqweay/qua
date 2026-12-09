@@ -61,10 +61,11 @@ import { DeclaredFieldsSection } from '../../ui/block-ui/declared-fields-section
 import { PropsDraftState } from '../../ui/block-ui/props-add-form.ts'
 import { ManageFieldsSection } from '../../ui/block-ui/manage-fields.ts'
 import { runTargetRows } from '../../app/retrieval/run-target-rows.ts'
-import { readAutomation } from '../../core/automation/automation.ts'
-import { targetWhens } from '../../core/automation/run.ts'
+import { readAutomation, firstMatchingBranch } from '../../core/automation/automation.ts'
+import { aiRecipeLabel, allAiRecipes } from '../../core/ai/recipe.ts'
+import { matchesAutomationWhen, targetWhens } from '../../core/automation/run.ts'
 import { type Registry, type MenuRequest } from '../../core/commands/index.ts'
-import { Layers, type Row } from '../../ui/overlay/layers.ts'
+import { BLOCK_MENU_WIDTH, Layers, type Row } from '../../ui/overlay/layers.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 
 export interface EditorEventsDeps {
@@ -163,7 +164,26 @@ export function createEditorEvents(deps: EditorEventsDeps) {
   const pickRunTarget = (automationId: string): void => {
     const block = kb.get(automationId)
     const def = block ? readAutomation(block) : null
+    /** 目标命中哪条分支：这一支是 AI 分支就出提案，否则跑固定步骤 */
+    const recipeForTarget = (blockId: string): string | undefined => {
+      if (!def) return undefined
+      const target = kb.get(blockId)
+      if (!target) return undefined
+      const branch = firstMatchingBranch(def.branches, (when) =>
+        matchesAutomationWhen(kb, when, target, { blockLocalTags: true }),
+      )
+      return branch?.recipeId
+    }
     const runOne = (blockId: string): void => {
+      const recipeId = recipeForTarget(blockId)
+      if (recipeId !== undefined) {
+        // 手动点运行＝显式授权，不再弹「调用前确认」；审阅面照旧
+        void (async () => {
+          await loadAutomationTargetsBlocks([blockId])
+          getApp().openAiRecipeSteps([blockId], recipeId)
+        })()
+        return
+      }
       void getRegistry().invoke('core.automation/run', { automationId, blockId }, 'ui')
     }
     const whens = def ? targetWhens(def) : []
@@ -244,12 +264,22 @@ export function createEditorEvents(deps: EditorEventsDeps) {
       if (layers.generation() !== gen) return
       const rows: Row[] = []
       if (ids.length > 0) {
-        rows.push({
-          id: 'run/all',
-          label: t('ui.automation.runAllRow', { count: ids.length }),
-          hint: t('ui.automation.runAllRowHint'),
-          icon: 'lucide:zap',
-        })
+        if (def?.branches.some((b) => b.recipeId !== undefined)) {
+          // AI 分支的提案要逐条审：批量运行会绕过审阅，所以不提供这一行
+          rows.push({
+            id: 'run/all-ai',
+            label: t('ui.automation.runAllAiHint'),
+            icon: 'lucide:sparkles',
+            disabled: true,
+          })
+        } else {
+          rows.push({
+            id: 'run/all',
+            label: t('ui.automation.runAllRow', { count: ids.length }),
+            hint: t('ui.automation.runAllRowHint'),
+            icon: 'lucide:zap',
+          })
+        }
       }
       for (const id of preview) {
         const row = rowOf(id)
@@ -287,6 +317,11 @@ export function createEditorEvents(deps: EditorEventsDeps) {
       },
       pickIcon: caps.pickIcon,
       onRun: () => pickRunTarget(block.id),
+      recipes: () => allAiRecipes(prefs().aiRecipes).map((r) => ({ id: r.id, name: aiRecipeLabel(r) })),
+      defaultRecipeId: () => {
+        const recipes = allAiRecipes(prefs().aiRecipes)
+        return recipes.find((r) => r.id === 'builtin/organize')?.id ?? recipes[0]?.id ?? ''
+      },
       onToggle: (on) => {
         void getRegistry().invoke('core.automation/toggle-enabled', { automationId: block.id, on }, 'ui')
       },
@@ -545,6 +580,7 @@ function viewEvents(
             kind: 'menu',
             prefix: 'block/',
             anchor: rect,
+            width: BLOCK_MENU_WIDTH,
             target: { blockId: block.id, surface: 'editor' },
             title: t('menu.title.block'),
           })
@@ -1055,12 +1091,13 @@ function viewEvents(
       // 菜单开在这一台身上 ⇒ 命令也作用在这一台（右键不产生焦点，不能等 onFocus）
       adoptEditor()
       const ed = active()
-      // 命中**已选中的块**（且多块）⇒ 多块菜单；否则清块选区，走原单块菜单
-      if (ed.bsel.inBlockSelection(blockId) && ed.bsel.blockSelectionCount() > 1) {
-        showMenu({ kind: 'menu', prefix: 'blockSel/', anchor: rect, title: t('menu.title.blockSel') })
-        return
-      }
-      ed.bsel.clearBlockSelection()
+      /**
+       * **选区在场时不清它**：同一张菜单的「复制 / 删除 / 缩进」在选区态要多作用于整组——
+       * 选区就是这次调用的目标集，清掉它等于把用户刚选的三块悄悄换成一块。
+       * 菜单行由 `when` 决定在场与否（选区独有的几行用 `blockSelection`），
+       * 命令自己读选区决定规模；这里只负责「这算不算对选区的操作」。
+       */
+      if (!ed.bsel.inBlockSelection(blockId)) ed.bsel.clearBlockSelection()
       /**
        * **真光标放进目标块**，而不是只把模型选区指过去：块菜单的命令落点是
        * 「当前光标块」（`curBlock` ⇒ `caretBlock()` ⇒ `sel.aBlock`），而菜单关闭时
@@ -1073,6 +1110,7 @@ function viewEvents(
         kind: 'menu',
         prefix: 'block/',
         anchor: rect,
+        width: BLOCK_MENU_WIDTH,
         // 目标进请求：命令拿到显式 blockId，不再靠「活动编辑器的光标」猜；
         // 编辑器面的 ctx 仍是这一台（右键前光标已落进目标块）。
         target: { blockId, surface: 'editor' },
@@ -1121,14 +1159,14 @@ function viewEvents(
                 {
                   id: 'appearance-insert-above',
                   label: t('menu.label.insertAbove'),
-                  group: 'block/2-structure',
+                  group: 'block/3-appearance',
                   command: 'core.editor/insert-block-before',
                   args: { blockId: appearanceHost },
                 },
                 {
                   id: 'appearance-insert-below',
                   label: t('menu.label.insertBelow'),
-                  group: 'block/2-structure',
+                  group: 'block/3-appearance',
                   command: 'core.editor/insert-block',
                   args: { type: 'paragraph', blockId: appearanceHost },
                 },

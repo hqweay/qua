@@ -52,6 +52,7 @@ function harness(blocks: Block[], opts: { now?: () => number } = {}) {
   const store = new BlockStore(blocks)
   const kb = new MemoryKb(store, { now: opts.now ?? (() => 1000) })
   const toasts: { text: string; kind?: string }[] = []
+  const proposed: { recipeId: string; ids: readonly string[] }[] = []
   const cmd = automationCommands({
     kb,
     tx: (fn) => kb.tx(fn),
@@ -59,8 +60,9 @@ function harness(blocks: Block[], opts: { now?: () => number } = {}) {
     repaintBlocks: () => {},
     openBlock: () => {},
     toast: (text, kind) => void toasts.push({ text, kind }),
+    proposeAiRecipe: (recipeId, ids) => void proposed.push({ recipeId, ids }),
   })
-  return { kb, cmd, toasts }
+  return { kb, cmd, toasts, proposed }
 }
 
 function engineFixture(blocks: Block[]) {
@@ -198,6 +200,20 @@ test('手动运行：停用的规则一个分支都不跑', () => {
 
   assert.equal(cmd.runAutomation(rule.id, target.id), false)
   assert.equal(kb.get(target.id)?.props?.[num.id], undefined)
+})
+
+test('手动运行：AI 分支出提案，不跑残留步骤、不落到「已运行 X 步」', () => {
+  const target = mkBlock('目标块')
+  const rule = branchRule({
+    name: 'AI 分支',
+    branches: [{ steps: [insertNote()], recipeId: 'builtin/organize' }],
+  })
+  const { kb, cmd, toasts, proposed } = harness([target, rule])
+
+  assert.equal(cmd.runAutomation(rule.id, target.id), true)
+  assert.deepEqual(proposed, [{ recipeId: 'builtin/organize', ids: [target.id] }], '分支交给 AI 现场出步骤')
+  assert.equal((kb.get(target.id)?.children ?? []).length, 0, 'recipeId 在场时 steps 不执行')
+  assert.ok(!toasts.some((t) => t.text.includes('已运行')), '不能报一个没发生的步骤运行')
 })
 
 test('保存闸：分支里的循环步骤指向多值属性 ⇒ 拒绝写回并提示', () => {

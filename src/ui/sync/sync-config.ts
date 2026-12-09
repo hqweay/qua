@@ -148,7 +148,7 @@ export class SyncConfigPanel {
       row.className = 'sync-row'
       row.dataset.s3FieldRow = f.key
       const label = document.createElement('label')
-      label.className = 'sync-label'
+      label.className = 'settings-label'
       label.textContent = t(f.label)
       if (f.hint) label.title = t(f.hint)
 

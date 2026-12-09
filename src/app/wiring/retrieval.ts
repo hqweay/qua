@@ -22,6 +22,7 @@ import type { TriggerQuery } from '../../view/editor/editor-events.ts'
 import type { Prefs, Workspace } from '../../core/infra/workspace.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import { t } from '../../core/infra/msg.ts'
+import { aiRecipeLabel, allAiRecipes } from '../../core/ai/recipe.ts'
 
 /** 被否掉的触发出现：Esc／点外关掉浮层后字还留着，判定再认出这一次就不弹 */
 type TriggerDismissed = Pick<TriggerQuery, 'blockId' | 'ch' | 'from'>
@@ -60,6 +61,12 @@ export interface RetrievalDeps {
 
 export function setupRetrieval(deps: RetrievalDeps) {
   const { ws, kb, layers, uiCtx, keyHints, isMac, prefs, getEd, getRegistry, getPanels, scheduleDeviceSave } = deps
+
+  /** 右键菜单里启用的 AI 配方（库态）；缺省＝两条内置 */
+  const aiMenuRecipes = (): readonly ReturnType<typeof allAiRecipes>[number][] => {
+    const enabled = prefs().aiMenuRecipes ?? ['builtin/icon', 'builtin/organize']
+    return allAiRecipes(prefs().aiRecipes).filter((r) => enabled.includes(r.id))
+  }
 
   /**
    * **自动化的面板投影**（派生的动态命令，不是第二张命令表）：
@@ -138,16 +145,26 @@ export function setupRetrieval(deps: RetrievalDeps) {
    * 行走 `core.block/focus-block` 打开定义去修（同一份投影，只是状态不同）。
    * 事件-only 不在投影里（没有手动触发＝不是手动动作）。
    */
-  const openAutomationMenu = (blockId: string): void => {
-    if (blockId === '' || !kb.get(blockId)) return
-    const entries = projectManualAutomations(kb, blockId)
+  /**
+   * 这一块（或这一组选中的块）能跑哪些手动自动化 —— **菜单行的数据，不是动作**。
+   *
+   * 同一份行既做「我的自动化…」的级联子菜单（Hover 即开，与复制/位置那些静态前缀
+   * 一条路），也做命令面板与键位入口打开的独立浮层：**两处列同一批动作，就不该有
+   * 两份构造**。差别只在「谁当容器」，行本身与选中后跑哪条命令完全一致。
+   */
+  const automationRows = (blockId: string | undefined): Row[] => {
+    const selected = getEd().bsel.selectedRootIds()
+    const targetIds = selected.length > 1 ? selected : undefined
+    const entries = projectManualAutomations(kb, blockId, targetIds)
     const rows: Row[] = entries.map((e) => ({
       id: `automation/${e.automationId}`,
       label: e.title,
       icon: e.icon,
       hint: e.reason ? t(`ui.automation.blocked.${e.reason}`, { name: e.title }) : '',
       ...(e.runnable
-        ? { command: 'core.automation/run', args: { automationId: e.automationId, blockId } }
+        ? targetIds
+          ? { command: 'core.automation/run-targets', args: { automationId: e.automationId, targetIds } }
+          : { command: 'core.automation/run', args: { automationId: e.automationId, ...(blockId !== undefined ? { blockId } : {}) } }
         : { command: 'core.block/focus-block', args: { blockId: e.automationId } }),
     }))
     rows.push({
@@ -157,8 +174,13 @@ export function setupRetrieval(deps: RetrievalDeps) {
       ...(entries.length === 0 ? { hint: t('ui.automation.menuEmptyHint') } : {}),
       command: 'core.automation/create',
     })
+    return rows
+  }
+
+  const openAutomationMenu = (blockId: string): void => {
+    if (blockId === '' || !kb.get(blockId)) return
     layers.openMenu({
-      rows,
+      rows: automationRows(blockId),
       anchor: getEd().blockEl(blockId)?.getBoundingClientRect() ?? null,
       title: t('menu.cat.automation'),
       searchable: false,
@@ -741,7 +763,12 @@ function showMenu(req: MenuRequest): void {
     const bound = rowsFromBindings(
       resolveBindings('menu', ctx, { prefix: req.prefix }).filter(
         // 子菜单行没有 command，只有 submenu——省略一个入口按「命令或子菜单」两者的 id 判
-        (b) => rowAllowed(b, surface) && !(b.command && omitted.has(b.command)) && !(b.submenu && omitted.has(b.submenu)),
+        (b) =>
+          rowAllowed(b, surface) &&
+          !(b.command && omitted.has(b.command)) &&
+          !(b.submenu && omitted.has(b.submenu)) &&
+          // 右键菜单的 AI 动作是配置出来的；一条都没启用就不摆这个空组
+          !(b.submenu === 'blockAi/' && aiMenuRecipes().length === 0),
       ),
       keyHints(),
     )
@@ -754,6 +781,15 @@ function showMenu(req: MenuRequest): void {
        * 会让每一行都挂同一串字。这里显式给空串，把回落关在面板那一档。
        */
       .map((r) => ({ ...r, hint: r.hint ?? '' }))
+      /**
+       * **「我的自动化」是级联，不是「点一下再开一张」**：行上挂 `children`，
+       * 渲染层就当它和其它 `submenu` 前缀一样——悬停即开、Esc 退一层。
+       * 名单是按块现算的（每个块能跑的规则不一样），所以走动态 `children`
+       * 而不是静态前缀；两者在渲染层是同一条路（见 `Layers.childrenOf`）。
+       */
+      .map((r) =>
+        r.command === 'core.automation/menu' ? { ...r, children: automationRows(req.target?.blockId) } : r,
+      )
     /**
      * 带 `group` 的 extraRows 归到**同组绑定行的末尾**（视图/删除这类有组标题的行），
      * 无 `group` 的仍 append（原子/备注菜单整份都是这种，行为不变）。
@@ -793,6 +829,28 @@ function showMenu(req: MenuRequest): void {
        */
       resolveSubmenu: (row) => {
         if (!row.submenu) return []
+        // AI 子菜单由「右键菜单」配置驱动：内置两条按命令走，自定义配方走通用命令
+        if (row.submenu === 'blockAi/') {
+          return aiMenuRecipes().map((r) =>
+            stampTarget(
+              {
+                id: `ai-recipe/${r.id}`,
+                label: aiRecipeLabel(r),
+                icon: r.icon ?? (r.id === 'builtin/organize' ? 'lucide:wand-sparkles' : 'lucide:sparkles'),
+                group: 'blockAi/1',
+                command:
+                  r.id === 'builtin/icon'
+                    ? 'core.ai/set-icons'
+                    : r.id === 'builtin/organize'
+                      ? 'core.ai/apply-steps'
+                      : 'core.ai/apply-recipe',
+                ...(r.id.startsWith('builtin/') ? {} : { args: { recipeId: r.id } }),
+                hint: '',
+              },
+              req.target,
+            ),
+          )
+        }
         const sub = resolveBindings('menu', ctx, { prefix: row.submenu }).filter(
           (b) => rowAllowed(b, surface) && !(b.command && omitted.has(b.command)),
         )

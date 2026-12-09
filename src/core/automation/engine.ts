@@ -47,8 +47,6 @@ import { checkStepsInTx, matchesAutomationWhen, runStepsInTx, type AutomationKb 
 interface IndexedRule {
   id: string
   def: AutomationDef
-  /** Non-empty AI recipe id: this rule delegates to a recipe instead of deterministic steps. */
-  recipeId?: string
   triggers: CompiledTrigger[]
   /** 有没有 entered 触发器——诞生边沿的候选网（entered 对「出生即满足」开火） */
   hasEntered: boolean
@@ -126,13 +124,11 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
     for (const b of list) {
       const def = readAutomation(b)
       if (!def || !def.enabled) continue
-      const recipeId = typeof def.recipeId === 'string' && def.recipeId !== '' ? def.recipeId : undefined
       const rule: IndexedRule = {
         id: b.id,
         def,
         triggers: [],
         hasEntered: false,
-        ...(recipeId === undefined ? {} : { recipeId }),
       }
       for (const tr of def.triggers) {
         if (tr === 'manual') continue
@@ -297,7 +293,8 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
       // 候选收集（touched 序）：after 已删的条目整条跳过（不对死目标动作）；
       // 诞生边沿全量进 entered 候选，原子边沿按依赖倒排收
       const hits = new Map<IndexedRule, { targetId: string; branch: AutomationBranch }[]>()
-      const aiHits = new Map<IndexedRule, string[]>()
+      // 规则 → 配方 → 目标（一条规则里可以有多条 AI 分支，各用不同配方）
+      const aiHits = new Map<IndexedRule, Map<string, string[]>>()
       const seen = new Set<string>()
       for (const entry of ctx.initial) {
         if (isDeleted(entry.block)) continue
@@ -322,10 +319,15 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
           const key = `${rule.id}\u0000${entry.block.id}`
           if (seen.has(key)) continue
           seen.add(key)
-          if (rule.recipeId !== undefined) {
-            const targets = aiHits.get(rule)
+          if (branch.recipeId !== undefined) {
+            let byRecipe = aiHits.get(rule)
+            if (!byRecipe) {
+              byRecipe = new Map()
+              aiHits.set(rule, byRecipe)
+            }
+            const targets = byRecipe.get(branch.recipeId)
             if (targets) targets.push(entry.block.id)
-            else aiHits.set(rule, [entry.block.id])
+            else byRecipe.set(branch.recipeId, [entry.block.id])
             continue
           }
           // Deterministic steps keep the original path for rules without a recipe id.
@@ -341,11 +343,11 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
       // 先序稳定序（规则在森林先序、目标在 touched 序）：两条规则写同一格时谁赢是确定的
       const nowMs = Date.now()
       for (const rule of idx.rules) {
-        const recipeId = rule.recipeId
-        if (recipeId !== undefined) {
-          const targetIds = aiHits.get(rule)
-          if (targetIds) deps.onAiRecipeHit?.({ ruleId: rule.id, recipeId, targetIds })
-          continue
+        const byRecipe = aiHits.get(rule)
+        if (byRecipe) {
+          for (const [recipeId, targetIds] of byRecipe) {
+            deps.onAiRecipeHit?.({ ruleId: rule.id, recipeId, targetIds })
+          }
         }
         const targets = hits.get(rule)
         if (!targets) continue

@@ -98,7 +98,7 @@ test('作用域切分：块级动作在记录面可用，位置/选区动作不�
   const actsOnOf = (b: Binding): string =>
     b.actsOn ?? (b.command ? (declOf(b.command)?.actsOn ?? 'editor') : 'editor')
   const menuTree = BINDINGS.filter(
-    (b) => b.kind === 'menu' && /^block(\/|Copy\/|Insert\/)/.test(b.group ?? ''),
+    (b) => b.kind === 'menu' && /^block(\/|Copy\/|Insert\/|New\/|Move\/|Role\/)/.test(b.group ?? ''),
   )
   const blockOnly = menuTree.filter((b) => actsOnOf(b) === 'block').map((b) => b.command)
 

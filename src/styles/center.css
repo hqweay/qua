@@ -982,11 +982,34 @@
   flex-direction: column;
   gap: var(--ui-gap-3);
 }
-.settings-sec-title {
+/*
+ * **设置页排版只有四个角色**（与 `tokens.css` 的字号表同源）：
+ * 段标题（fs-md/medium）／行名与值（fs-sm/正文）／旁注（fs-sm/tertiary）／控件值（fs-sm）。
+ * 加一页只挑角色，不再各页写一遍字号与字重——同一页里两种「行名」是这类问题最来源不明的一种。
+ */
+.settings-sec-title,
+.sync-sec-title {
   margin: 0;
   font-size: var(--ui-fs-md);
-  font-weight: 600;
+  font-weight: var(--ui-fw-medium);
   color: var(--ui-text);
+}
+/* 行名：快捷键命令名、同步快照名、AI 卡片名共用这一档 */
+.settings-name,
+.settings-key-name,
+.sync-snapshot-name {
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text);
+}
+/* 行标签：值左边那句「这一格是什么」，比行名小一档、退一档灰度 */
+.settings-label {
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
+}
+/* 设置页里的输入与下拉读作「一行里的值」：跟行同级 fs-sm，不吃 body 的 fs-md */
+.settings-body :is(.ui-field, .ui-pick) {
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-normal);
 }
 .settings-hint {
   margin: 0;
@@ -996,7 +1019,7 @@
 /* 关于页：身份 → 更新 → 来源。三组都用「一行字 ＋（必要时）一枚按钮」，不另造卡片 */
 .settings-about-name {
   font-size: var(--ui-fs-lg);
-  font-weight: 600;
+  font-weight: var(--ui-fw-medium);
   line-height: var(--ui-lh-tight);
   color: var(--ui-text);
 }
@@ -1074,8 +1097,6 @@
 .settings-key-name {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: var(--ui-fs-sm);
-  color: var(--ui-text);
 }
 /* 归属是派生事实：固定窄槽、弱色，不与命令名抢注意力；窄了先省略它 */
 .settings-key-scope {
@@ -1142,12 +1163,6 @@
   flex-direction: column;
   gap: var(--ui-gap-3);
 }
-.sync-sec-title {
-  margin: 0;
-  font-size: var(--ui-fs-md);
-  font-weight: 600;
-  color: var(--ui-text);
-}
 .sync-hint {
   margin: 0;
   font-size: var(--ui-fs-sm);
@@ -1164,10 +1179,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-1);
-}
-.sync-label {
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-text-secondary);
 }
 /* S3 表单：一行一字段，竖向堆叠；保存/测试在表单末尾 */
 .sync-s3-form {
@@ -1194,9 +1205,6 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--ui-gap-2);
-}
-.sync-snapshot-name {
-  font-size: var(--ui-fs-sm);
 }
 /* 恢复码：等宽、可选中、留足行高 —— 用户要把它抄到纸上或密码管理器里 */
 .sync-recovery {
@@ -1241,11 +1249,15 @@
 .ai-card {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-gap-3);
-  padding: var(--ui-gap-4);
+  gap: var(--ui-gap-2);
+  padding: var(--ui-gap-2) var(--ui-gap-3);
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-md);
   background: var(--ui-surface);
+}
+/* 折起来只剩抬头：不要为一个 0 高度的身体留间距 */
+.ai-card[data-collapsed] {
+  gap: 0;
 }
 /* 场景行：标签在左、下拉在右（与设置面「一决定一行」同一条） */
 .ai-scene-row {
@@ -1253,7 +1265,10 @@
   align-items: center;
   gap: var(--ui-gap-3);
 }
-.ai-scene-row .sync-label {
+.ai-scene-row .settings-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
   flex: 0 0 auto;
   min-width: 6em;
 }
@@ -1262,63 +1277,152 @@
   min-width: 0;
 }
 
-/* AI recipes: restrained cards; entry runs once, editor expansion uses a grid track. */
-.ai-recipe-card {
+
+.ai-sec-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.ai-info {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  color: var(--ui-text-tertiary);
+  cursor: help;
+}
+.ai-info:hover,
+.ai-info:focus-visible {
+  color: var(--ui-accent);
+}
+.ai-config-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.ai-config-face,
+.ai-config-status {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+.ai-config-face {
+  color: var(--ui-accent);
+}
+.ai-config-status[data-key='set'] {
+  color: var(--ui-ok);
+}
+.ai-config-status[data-key='missing'] {
+  color: var(--ui-text-tertiary);
+}
+.ai-config-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--ui-dur-2) var(--ui-ease-out);
+}
+.ai-config-body-inner {
+  min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-3);
-  padding: var(--ui-gap-4);
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-lg);
-  background: var(--ui-surface);
-  box-shadow: var(--ui-shadow-low);
-  animation: ai-recipe-in var(--ui-dur-2) var(--ui-ease-out) both;
 }
-.ai-recipe-card:hover {
-  border-color: var(--ui-accent);
-  background: var(--ui-bg-hover);
+.ai-card[data-collapsed] .ai-config-body {
+  grid-template-rows: 0fr;
+}
+.ai-config-toggle,
+.ai-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--ui-btn-h);
+}
+.ai-config-toggle {
+  flex: 0 0 auto;
+}
+.ai-recipe-create {
+  margin-bottom: var(--ui-gap-1);
+}
+.ai-recipe-create .ui-pick {
+  flex: 1 1 auto;
+}
+.ai-recipe-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  padding: var(--ui-gap-3);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
 }
 .ai-recipe-card-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--ui-gap-3);
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
 }
-.ai-recipe-title {
+.ai-recipe-identity {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--ui-gap-2);
   min-width: 0;
-  font-size: var(--ui-fs-md);
-  font-weight: 600;
-  color: var(--ui-text);
+}
+.ai-recipe-face {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--ui-accent);
+}
+.ai-recipe-face[data-scene='icon'] {
+  color: var(--ui-accent);
+}
+.ai-recipe-face[data-scene='organize'] {
+  color: var(--ui-ok);
+}
+.ai-recipe-meta {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+}
+.ai-recipe-model {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.ai-recipe-model .settings-label {
+  flex: 0 0 auto;
+}
+.ai-recipe-model .ui-pick {
+  flex: 0 0 10.5em;
+  width: 10.5em;
+  max-width: none;
 }
 .ai-recipe-badges {
   display: flex;
   flex: 0 0 auto;
-  flex-wrap: wrap;
+  align-items: center;
   gap: var(--ui-gap-1);
 }
 .ai-recipe-badge {
-  padding: 2px var(--ui-gap-2);
-  border-radius: var(--ui-radius-pill);
-  background: var(--ui-surface-sunken);
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-text-secondary);
+  display: inline-flex;
+  color: var(--ui-text-tertiary);
 }
 .ai-recipe-badge[data-ai-recipe-default] {
-  background: var(--ui-accent-soft);
   color: var(--ui-accent);
 }
 .ai-recipe-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--ui-gap-2);
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: var(--ui-gap-1);
 }
 .ai-recipe-empty {
-  padding: var(--ui-gap-3);
-  border: 1px dashed var(--ui-border);
-  border-radius: var(--ui-radius-md);
-  font-size: var(--ui-fs-sm);
-  color: var(--ui-text-tertiary);
-  text-align: center;
+  margin: 0;
 }
 .ai-recipe-editor {
   display: grid;
@@ -1334,6 +1438,42 @@
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-3);
+}
+.ai-recipe-advanced {
+  border-top: 1px solid var(--ui-border);
+  padding-top: var(--ui-gap-2);
+}
+.ai-recipe-advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  cursor: pointer;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+  list-style: none;
+  user-select: none;
+}
+.ai-recipe-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+.ai-adv-caret {
+  display: inline-flex;
+  transition: transform var(--ui-dur-2) var(--ui-ease-out);
+}
+.ai-recipe-advanced[open] .ai-adv-caret {
+  transform: rotate(90deg);
+}
+.ai-recipe-advanced > summary:hover {
+  color: var(--ui-text);
+}
+.ai-recipe-advanced[open] > summary {
+  margin-bottom: var(--ui-gap-2);
+}
+.ai-recipe-advanced > *:not(summary) {
+  margin-bottom: var(--ui-gap-3);
+}
+.ai-recipe-advanced > *:last-child {
+  margin-bottom: 0;
 }
 .ai-recipe-field {
   display: flex;
@@ -1354,11 +1494,61 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-@keyframes ai-recipe-in {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: none; }
-}
 @media (prefers-reduced-motion: reduce) {
-  .ai-recipe-card { animation: none; }
-  .ai-recipe-editor { transition: none; }
+  .ai-config-body,
+  .ai-recipe-editor,
+  .ai-adv-caret {
+    transition: none;
+  }
+}
+
+/* 多选行：长得像一格字段，点开是常开勾选菜单 */
+.ai-multi {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  text-align: left;
+  cursor: pointer;
+}
+.ai-multi > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 预算是一句带单位的成本上限：三个窄数字输入，不是一个字段一行 */
+.ai-budget {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-gap-1) var(--ui-gap-2);
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text-secondary);
+}
+.ai-budget-num {
+  flex: 0 0 auto;
+  width: 5ch;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  text-align: center;
+}
+.ai-budget-sep {
+  color: var(--ui-text-tertiary);
+}
+
+/* 预算一行：标签与三个窄数字同一行，不再拆成「标签行 ＋ 控件行」 */
+.ai-budget-row {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.ai-budget-row > .settings-label {
+  flex: 0 0 auto;
+}
+.ai-budget-row .ai-budget {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* 宿主规则 `.ai-recipe-field .ui-field { width: 100% }` 的优先级更高：这里按同一权重覆盖回窄格 */
+.ai-budget-row .ai-budget-num {
+  width: 5ch;
+  flex: 0 0 auto;
 }

@@ -1396,6 +1396,52 @@ await check('E9 虚拟化下选区投影与组合期两段式的 Electron 现状
   return `③ 本实现下**没能复现**投影消失（被选中的 ${selInfo0.spannedIds.length} 块滚动后仍挂着 ${selInfo1.stillMountedCount} 块）；④ 组合期滚动**未卸载**承载块（守卫生效）⇒ 提交落在目标块、无残留预编辑串、composing 已复位`
 })
 
+/* ══════════════════════════════════════════════ E9b 正文选区：右键交给系统原生菜单 */
+
+await check('E9b 正文里的文本选区右键**不被自绘菜单吞掉**（冒到主进程走系统菜单）；无选区仍走块菜单', async () => {
+  const { page } = await launch('ctx-menu')
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const first = window.__qua.blocks()[0].id
+    window.__qua.focusBlock(first, 0)
+    window.__qua.invoke('core.editor/insert-block', { type: 'paragraph', text: '选区里的字，用来右键' })
+  })
+  await new Promise((r) => setTimeout(r, 200))
+
+  /**
+   * 核心判据：**有没有 `preventDefault`**。
+   *
+   * 主进程的 `context-menu` 事件只有在 renderer 没吞掉时才会到（实测：被
+   * `preventDefault` 后完全不来）。所以「事件有没有被取消」就是「系统菜单会不会
+   * 弹」的那份代理物，比去截一张原生菜单截图稳得多。
+   */
+  const probe = await page.evaluate(() => {
+    const tx = [...document.querySelectorAll('.blk .tx')].find((el) => (el.textContent ?? '').includes('选区里的字'))
+    if (!tx) return { err: '找不到目标行' }
+    const s = document.getSelection()
+    s.removeAllRanges()
+    const r = document.createRange()
+    r.selectNodeContents(tx)
+    s.addRange(r)
+    const box = tx.getBoundingClientRect()
+    // dispatchEvent 返回 false ⇔ 有人 preventDefault 了
+    const fire = (x, y) =>
+      tx.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }))
+    // `dispatchEvent` 返回 false ⇔ 被 `preventDefault` 了
+    // ① 选区里右键：期望**不**被取消 ⇒ 系统菜单能来
+    const insideSel = fire(box.left + 4, box.top + box.height / 2)
+    // ② 清掉选区后同一处右键：期望被取消（自绘块菜单接手）
+    s.removeAllRanges()
+    const noSel = fire(box.left + 4, box.top + box.height / 2)
+    return { insideSel, noSel, menuOpen: document.querySelectorAll('.layer .layer-item').length }
+  })
+  if (probe.err) throw new Error(probe.err)
+  assert(probe.insideSel === true, `选区里右键被 preventDefault 了 ⇒ 系统菜单永远不会来：${JSON.stringify(probe)}`)
+  assert(probe.noSel === false, `没有选区时块菜单应接手（事件被取消）：${JSON.stringify(probe)}`)
+
+  return `选区里右键未被取消（交给系统原生菜单）；无选区时被取消并弹出块菜单（${probe.menuOpen} 行）`
+})
+
 /* ═══════════════════════════════════════════════════ E10 行内资产：CSP 下的真图 */
 
 await check('E10 行内资产：CSP 下真图直出（qua-asset 协议），字节落在**库目录的 assets/**（一图一行一文件）', async () => {

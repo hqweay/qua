@@ -282,6 +282,8 @@ interface MenuLevel {
   emptyText: string
   searchable: boolean
   width: number
+  /** 面板抬头（子面板＝父行标签）；行分组标题与它重复时只画一次 */
+  title?: string
 }
 
 /** 子菜单行数超过它才给搜索框（几十行的语言单子靠滚动找名字太慢） */
@@ -292,8 +294,18 @@ const HOVER_OPEN_MS = 120
 const HOVER_CLOSE_MS = 220
 /** 级联最多叠几层（超过就走下钻呈现，避免横向铺满） */
 const CASCADE_MAX_LEVELS = 4
-/** 子面板的宽度：比 root 窄一档，让两张 430 的面板在常见窗口里并排得下 */
+/** 子面板的宽度：比 root 窄一档，让两张面板在常见窗口里并排得下 */
 const SUBMENU_WIDTH = 360
+
+/**
+ * **块菜单与多选菜单共用的宽度**（同一个判据、同一个数：两面的行形状相同）。
+ *
+ * 判据是「里面最长那一行真正需要多少」，不是「菜单这一类组件的默认多宽」：
+ * 块菜单最长的一行是语言名（`MATLAB / Octave`，15 字 ≈ 195px）加图标与键位列，
+ * 320 已含余量；430 是命令面板的口径（那里有长标题与描述），漏到一列动作上
+ * 就是把「一类组件的默认值」硬套到具体面——目录卡右键菜单踩过同一条。
+ */
+export const BLOCK_MENU_WIDTH = 320
 
 export class Layers {
   /** 菜单栈：root 在 0，级联子面板依次追加；下钻呈现时祖先面板只是 hidden */
@@ -666,6 +678,7 @@ export class Layers {
       emptyText: o.emptyText,
       searchable: o.searchable,
       width: o.width,
+      ...(o.title !== undefined ? { title: o.title } : {}),
     }
     if (input) {
       const el = input
@@ -736,14 +749,21 @@ export class Layers {
       return
     }
     let lastGroup = ''
+    // 子面板的抬头已经是这一组的名字（`title: row.label`）：第一组再画一遍就是同一句话两次。
+    // 多组子菜单仍保留分隔（图片尺寸／对齐这类），只吞掉与抬头重复的那一次。
+    let firstGroupSeen = false
     level.rows.forEach((r, i) => {
       const g = groupTitle(r.group)
       if (g && g !== lastGroup) {
         lastGroup = g
-        const h = document.createElement('div')
-        h.className = 'layer-group'
-        h.textContent = g
-        level.listEl.appendChild(h)
+        const repeatOfTitle = !firstGroupSeen && level.title !== undefined && g === level.title
+        firstGroupSeen = true
+        if (!repeatOfTitle) {
+          const h = document.createElement('div')
+          h.className = 'layer-group'
+          h.textContent = g
+          level.listEl.appendChild(h)
+        }
       }
       const item = document.createElement('button')
       item.type = 'button'

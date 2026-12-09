@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { buildChatBody, chatCompletionsUrl, modelsUrl, readChatText, readModelIds } from '../src/core/ai/provider.ts'
 import { iconFromModelText, isSingleGrapheme, normalizeIconName, parseIconCandidate, type IconCatalog } from '../src/core/ai/icon-value.ts'
-import { buildIconPrompt, buildIconRetryPrompt, composePromptText, extractJson, parseIconProposals, PROMPT_CHILD_LIMIT } from '../src/core/ai/icon-proposals.ts'
+import { buildIconRetryPrompt, composePromptText, extractJson, parseIconProposals, PROMPT_CHILD_LIMIT } from '../src/core/ai/icon-proposals.ts'
 
 const catalog: IconCatalog = {
   has: (name) => name === 'rocket' || name === 'book-open' || name === 'x',
@@ -154,15 +154,6 @@ test('整批提案：一条坏不影响别的（按块容错，不整批失败�
   assert.ok(out.every((p) => p.candidate.icon === null))
 })
 
-test('提示词：只认 id 与图标名，明确说「不解释、跳过就留空」', () => {
-  const p = buildIconPrompt([{ id: 'b1', text: '发布流程' }])
-  assert.match(p.system, /JSON only/)
-  assert.match(p.system, /\{"icons"/, '与 response_format=json_object 对齐：要对象不是数组')
-  assert.match(p.system, /Lucide icon name/)
-  assert.match(p.system, /emoji/)
-  assert.match(p.system, /Do not explain/)
-  assert.deepEqual(JSON.parse(p.user), [{ id: 'b1', text: '发布流程' }])
-})
 
 test('第二轮提示词：只给候选名，选不出退 emoji，不许再造名字', () => {
   const p = buildIconRetryPrompt([{ id: 'b1', text: '发布流程', candidates: ['rocket'] }])

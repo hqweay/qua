@@ -1,0 +1,51 @@
+/**
+ * 系统原生右键菜单的**模板结构**。
+ *
+ * 这里钉的不是文案，是「哪几行在、哪几行不在」——那才是会静默出错的东西：
+ * 只读正文里多一条「剪切」按下去没反应、非 macOS 多一节空「服务」子菜单，
+ * 都是看起来对、真机上误一次的存在。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { textMenuTemplate, type MenuEntry } from '../electron/context-menu.ts'
+
+/** 词典桩：返回 id 本身，断言只关心结构与 role 的顺序 */
+const t = (id: string): string => id
+
+const roles = (x: MenuEntry[]) => x.map((e) => (e.type === 'separator' ? '|' : e.role))
+
+test('正文选区·可写：剪切/拷贝/粘贴/粘贴并匹配/全选，macOS 末尾多「服务」', () => {
+  const mac = textMenuTemplate({ isTextInput: false, isEditable: true, platform: 'darwin' }, t)
+  assert.deepEqual(roles(mac), ['cut', 'copy', 'paste', 'pasteAndMatchStyle', '|', 'selectAll', '|', 'services'])
+  const win = textMenuTemplate({ isTextInput: false, isEditable: true, platform: 'win32' }, t)
+  assert.deepEqual(roles(win), ['cut', 'copy', 'paste', 'pasteAndMatchStyle', '|', 'selectAll'])
+  // 非 macOS 不摆「服务」：那是 macOS 的系统概念，别的平台写上去就是一条空子菜单
+  assert.ok(!roles(win).includes('services'))
+})
+
+test('正文选区·只读：只有拷贝与全选，没有剪切/粘贴（按下去必然无效的行不摆）', () => {
+  const rows = textMenuTemplate({ isTextInput: false, isEditable: false, platform: 'darwin' }, t)
+  assert.deepEqual(roles(rows), ['copy', '|', 'selectAll', '|', 'services'])
+})
+
+test('文本框·可写：是表单控件的最小闭环（不含服务子菜单）', () => {
+  const rows = textMenuTemplate({ isTextInput: true, isEditable: true, platform: 'darwin' }, t)
+  assert.deepEqual(roles(rows), ['cut', 'copy', 'paste', 'pasteAndMatchStyle', '|', 'selectAll'])
+})
+
+test('文本框·只读：只剩拷贝与全选', () => {
+  const rows = textMenuTemplate({ isTextInput: true, isEditable: false, platform: 'darwin' }, t)
+  assert.deepEqual(roles(rows), ['copy', 'selectAll'])
+})
+
+test('每一行要么有 role、要么是分隔线（拼错 role 会被 Electron 静默丢掉）', () => {
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    for (const isTextInput of [true, false]) {
+      for (const isEditable of [true, false]) {
+        for (const e of textMenuTemplate({ isTextInput, isEditable, platform }, t)) {
+          assert.ok(e.type === 'separator' ? !e.role : typeof e.role === 'string', JSON.stringify({ platform, isTextInput, isEditable, e }))
+        }
+      }
+    }
+  }
+})

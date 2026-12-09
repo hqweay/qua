@@ -19,20 +19,23 @@
  * 与同步页同一条：字段失焦就把这一条配置整份写回（配置是整体，端点／模型要一起对）。
  * 成功无声——转下一个字段时不该被 toast 打断；失败才就地标红。
  */
-import { aiConfigLabel, emptyAiConfig, normalizeBaseUrl, validateAiConfig, type AiConfig, type AiField, type AiPrefs, type AiScenePick } from '../../core/ai/config.ts'
-import { allAiRecipes, renderAiRecipePrompt, validateAiRecipe, type AiRecipe } from '../../core/ai/recipe.ts'
-import { AI_SCENE_DECLS } from '../../core/ai/scenes.ts'
+import { aiConfigLabel, emptyAiConfig, normalizeBaseUrl, validateAiConfig, type AiConfig, type AiField, type AiModelPick, type AiPrefs } from '../../core/ai/config.ts'
+import { aiRecipeLabel, allAiRecipes, builtinAiRecipes, renderAiRecipePrompt, validateAiRecipe, type AiRecipe, type AiRecipeValues } from '../../core/ai/recipe.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { pickOne } from '../chrome/pick-one.ts'
+import { PROPOSABLE_COMMANDS } from '../../core/commands/capabilities.ts'
+import { DECL_BY_NAME } from '../../core/commands/decls.ts'
+
+import { renderIcon, type IconName } from '../../view/icons.ts'
+import type { Row } from '../overlay/layers.ts'
 
 type AiAuthMode = 'ask' | 'off'
-type RecipeContextKey = 'blocks' | 'children' | 'tags' | 'candidates'
+type RecipeContextKey = 'blocks' | 'children' | 'candidates'
 type RecipeBudgetKey = 'maxBlocks' | 'maxChildren' | 'maxChars'
 
 const RECIPE_CONTEXT_FIELDS: readonly { key: RecipeContextKey; label: MsgId }[] = [
   { key: 'blocks', label: 'ui.ai.recipeContext.blocks' },
   { key: 'children', label: 'ui.ai.recipeContext.children' },
-  { key: 'tags', label: 'ui.ai.recipeContext.tags' },
   { key: 'candidates', label: 'ui.ai.recipeContext.candidates' },
 ]
 
@@ -41,6 +44,37 @@ const RECIPE_BUDGET_FIELDS: readonly { key: RecipeBudgetKey; label: MsgId }[] = 
   { key: 'maxChildren', label: 'ui.ai.recipeBudget.maxChildren' },
   { key: 'maxChars', label: 'ui.ai.recipeBudget.maxChars' },
 ]
+
+/**
+ * 折叠态是**这一次会话的界面状态**，不落库也不落设备态。
+ *
+ * 但它要跟着「离开再回来」走：设置面每次露面都重建一棵（装配层每次 render 新建
+ * `SettingsFace`），放进面板实例里会让「折好 → 切走 → 回来」又全部展开。
+ * 新建的配置不在表里 ⇒ 默认展开（先填字段的那条路不能多一次点击）。
+ */
+const collapsedConfigIds = new Set<string>()
+
+function infoTip(id: MsgId): HTMLElement {
+  const el = document.createElement('span')
+  el.className = 'ai-info'
+  el.dataset.tip = t(id)
+  el.setAttribute('aria-label', t(id))
+  el.tabIndex = 0
+  renderIcon(el, 'lucide:info', 'info', 'sm')
+  return el
+}
+
+function sectionHead(titleId: MsgId, tipId: MsgId, extra?: HTMLElement): HTMLElement {
+  const head = document.createElement('div')
+  head.className = 'ai-sec-head'
+  const title = document.createElement('h2')
+  title.className = 'settings-sec-title'
+  title.textContent = t(titleId)
+  head.append(title, infoTip(tipId))
+  if (extra) head.append(extra)
+  return head
+}
+
 
 /** 面板要用的事实与动作（装配层给；面不认识存储与 IPC） */
 export interface AiConfigDeps {
@@ -65,14 +99,32 @@ export interface AiConfigDeps {
   aiRecipes: () => readonly AiRecipe[]
   /** 只写自定义配方 */
   saveAiRecipes: (next: readonly AiRecipe[]) => void
-  /** 场景 → 配方 id；缺项＝该场景用内置默认 */
-  aiRecipePicks: () => Record<string, string>
-  saveAiRecipePicks: (next: Record<string, string>) => void
+  /** 右键菜单里展示哪些 AI 配方（库态）；缺省＝两条内置 */
+  aiMenuRecipes: () => readonly string[] | undefined
+  saveAiMenuRecipes: (ids: readonly string[]) => void
+  /** 常开多选菜单：勾选即回写，菜单不关（与自动化步骤菜单同一条原语） */
+  openMenu: (rows: Row[], onPick: (row: Row) => void, title: string, keepOpen?: boolean) => { setRows(rows: Row[]): void }
+  /** 字段定义（配方「读哪些属性」的多选候选） */
+  propertyDefs?: () => readonly { id: string; label: string }[]
+  /** 图标选择器（配方自己的脸；与块脸/选项图标同一份目录） */
+  pickIcon?: (anchor: DOMRect, current: string, onPick: (icon: string) => void, trigger?: HTMLElement) => void
+  /** 这台机器的默认模型；缺省＝第一条配置 */
+  defaultModel: () => AiModelPick | undefined
+  saveDefaultModel: (pick: AiModelPick | undefined) => void
+  /** 配方级模型覆盖（设备态，按库态配方 id 索引） */
+  recipeModel: (recipeId: string) => AiModelPick | undefined
+  saveRecipeModel: (recipeId: string, pick: AiModelPick | undefined) => void
   /** 生成新配方 id（装配层给；组件不造 id） */
   newRecipeId: () => string
   /** 设备侧的问模型确认档（不进库） */
   aiAuthMode: () => AiAuthMode
   saveAiAuthMode: (next: AiAuthMode) => void
+}
+
+/** 显示名：起过名用名字、否则退到端点；两者都空（刚建、还没填）也要有字 */
+function configTitle(cfg: AiConfig): string {
+  const label = aiConfigLabel(cfg)
+  return label !== '' ? label : t('ui.ai.configUntitled')
 }
 
 /** 失败码 → 一句人话 */
@@ -105,6 +157,8 @@ export class AiConfigPanel {
   /** 每条配置的密钥「有没有」（异步问出来的；没问到按没有画） */
   private readonly hasSecret = new Map<string, boolean>()
   /** 当前展开的配方卡（一次只开一台，避免两处同时编辑） */
+  /** Newly created recipe id whose editor should open after render. */
+  private newRecipeId: string | null = null
   private openRecipeId: string | null = null
   private disposed = false
 
@@ -145,10 +199,9 @@ export class AiConfigPanel {
       return
     }
     const ai = this.deps.ai()
-    const parts: HTMLElement[] = [this.sectionConfigs(ai)]
-    if (ai.configs.length > 0) parts.push(this.sectionScenes(ai))
-    parts.push(this.sectionRecipes())
+    const parts: HTMLElement[] = [this.sectionConfigs(ai), this.sectionModel(ai), this.sectionRecipes(), this.sectionMenu()]
     this.root.replaceChildren(...parts)
+    this.afterRender()
     // 密钥状态可能是第一次进这一页才要知道的
     void this.refreshIfNeeded()
   }
@@ -165,13 +218,7 @@ export class AiConfigPanel {
     sec.className = 'settings-sec'
     sec.dataset.settings = 'ai-configs'
 
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.ai.section')
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.ai.sectionHint')
-    sec.append(title, hint)
+    sec.append(sectionHead('ui.ai.section', 'ui.ai.sectionHint'))
 
     if (ai.configs.length === 0) {
       const empty = document.createElement('p')
@@ -201,6 +248,46 @@ export class AiConfigPanel {
     const card = document.createElement('div')
     card.className = 'ai-card'
     card.dataset.aiConfig = cfg.id
+
+    const collapsed = collapsedConfigIds.has(cfg.id)
+    if (collapsed) card.dataset.collapsed = ''
+
+    const head = document.createElement('div')
+    head.className = 'ai-config-head'
+    const face = document.createElement('span')
+    face.className = 'ai-config-face'
+    renderIcon(face, 'lucide:cog', 'cog', 'sm')
+    const name = document.createElement('span')
+    name.className = 'settings-name ui-ellipsis ui-ellipsis-grow'
+    name.textContent = configTitle(cfg)
+    const status = document.createElement('span')
+    status.className = 'ai-config-status'
+    status.dataset.key = this.hasSecret.get(cfg.id) === true ? 'set' : 'missing'
+    status.dataset.tip = t(status.dataset.key === 'set' ? 'ui.ai.configKeySet' : 'ui.ai.configKeyMissing')
+    status.setAttribute('aria-label', status.dataset.tip)
+    renderIcon(status, 'lucide:key-round', 'key-round', 'sm')
+    const toggle = document.createElement('button')
+    toggle.type = 'button'
+    toggle.className = 'ui-btn ai-config-toggle'
+    toggle.dataset.aiConfigToggle = ''
+    toggle.dataset.tip = t(collapsed ? 'ui.ai.configExpand' : 'ui.ai.configCollapse')
+    toggle.setAttribute('aria-label', toggle.dataset.tip)
+    toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true')
+    renderIcon(toggle, collapsed ? 'lucide:chevron-right' : 'lucide:chevron-down', 'chevron-right', 'sm')
+    toggle.addEventListener('click', () => {
+      if (collapsedConfigIds.has(cfg.id)) collapsedConfigIds.delete(cfg.id)
+      else collapsedConfigIds.add(cfg.id)
+      this.render()
+    })
+    head.append(face, name, status, toggle)
+    card.append(head)
+
+    const body = document.createElement('div')
+    const bodyInner = document.createElement('div')
+    bodyInner.className = 'ai-config-body-inner'
+    body.append(bodyInner)
+    body.className = 'ai-config-body'
+    card.append(body)
 
     const inputs = new Map<AiField, HTMLInputElement | HTMLSelectElement>()
     const rows = new Map<AiField, HTMLElement>()
@@ -263,7 +350,7 @@ export class AiConfigPanel {
       row.className = 'sync-row'
       row.dataset.aiFieldRow = key
       const lab = document.createElement('label')
-      lab.className = 'sync-label'
+      lab.className = 'settings-label'
       lab.textContent = label
       const inp = document.createElement('input')
       inp.className = 'ui-field'
@@ -277,11 +364,12 @@ export class AiConfigPanel {
       row.append(lab, inp)
       rows.set(key, row)
       inputs.set(key, inp)
-      card.append(row)
+      bodyInner.append(row)
       return inp
     }
 
-    field('name', t('ui.ai.name'), cfg.name, { placeholder: t('ui.ai.namePlaceholder') })
+    const nameInput = field('name', t('ui.ai.name'), cfg.name, { placeholder: t('ui.ai.namePlaceholder') })
+    nameInput.addEventListener('input', () => { name.textContent = configTitle({ ...cfg, name: nameInput.value }) })
     field('baseUrl', t('ui.ai.baseUrl'), cfg.baseUrl, { placeholder: t('ui.ai.baseUrlPlaceholder') })
     /**
      * 密钥格：**永不回显**。有值就留占位，输入框永远空着（屏幕上没有明文这个泄漏面）。
@@ -294,7 +382,7 @@ export class AiConfigPanel {
     keyRow.className = 'sync-row'
     keyRow.dataset.aiFieldRow = 'apiKey'
     const keyLabel = document.createElement('label')
-    keyLabel.className = 'sync-label'
+    keyLabel.className = 'settings-label'
     keyLabel.textContent = t('ui.ai.apiKey')
     const keyInput = document.createElement('input')
     keyInput.className = 'ui-field'
@@ -316,7 +404,7 @@ export class AiConfigPanel {
       })
     })
     keyRow.append(keyLabel, keyInput)
-    card.append(keyRow)
+    bodyInner.append(keyRow)
     /**
      * **默认模型**：有列表就用下拉，没有就手填。
      *
@@ -328,7 +416,7 @@ export class AiConfigPanel {
     modelRow.className = 'sync-row'
     modelRow.dataset.aiFieldRow = 'defaultModel'
     const modelLabel = document.createElement('label')
-    modelLabel.className = 'sync-label'
+    modelLabel.className = 'settings-label'
     modelLabel.textContent = t('ui.ai.defaultModel')
     const models = this.deps.ai().configs.find((c) => c.id === cfg.id)?.models ?? cfg.models
     let modelInput: HTMLInputElement | HTMLSelectElement
@@ -369,9 +457,9 @@ export class AiConfigPanel {
     rows.set('defaultModel', modelRow)
     inputs.set('defaultModel', modelInput)
     modelRow.append(modelLabel, modelInput)
-    card.append(modelRow)
+    bodyInner.append(modelRow)
 
-    card.append(issues)
+    bodyInner.append(issues)
 
     const actions = document.createElement('div')
     actions.className = 'sync-actions-row'
@@ -444,17 +532,22 @@ export class AiConfigPanel {
       const doRemove = (): void => {
         void this.deps.setSecret(cfg.id, '').catch(() => undefined)
         const next = this.deps.ai()
-        const scenes: Record<string, AiScenePick> = {}
-        for (const [scene, pick] of Object.entries(next.scenes)) {
-          if (pick.configId !== cfg.id) scenes[scene] = pick
-        }
-        this.deps.saveAi({ ...next, configs: next.configs.filter((c) => c.id !== cfg.id), scenes })
+        const recipeModels = Object.fromEntries(
+          Object.entries(next.recipeModels ?? {}).filter(([, p]) => p.configId !== cfg.id),
+        )
+        this.deps.saveAi({
+          configs: next.configs.filter((c) => c.id !== cfg.id),
+          ...(next.defaultModel && next.defaultModel.configId !== cfg.id ? { defaultModel: next.defaultModel } : {}),
+          ...(Object.keys(recipeModels).length > 0 ? { recipeModels } : {}),
+          authMode: next.authMode,
+        })
         this.hasSecret.delete(cfg.id)
+        collapsedConfigIds.delete(cfg.id)
         this.render()
       }
       if (this.deps.confirm) {
         this.deps.confirm({
-          title: t('ui.ai.removeConfirm', { name: aiConfigLabel(cfg) }),
+          title: t('ui.ai.removeConfirm', { name: configTitle(cfg) }),
           body: t('ui.ai.removeConfirmBody'),
           confirmLabel: t('ui.ai.remove'),
           danger: true,
@@ -464,65 +557,116 @@ export class AiConfigPanel {
     })
 
     actions.append(fetchBtn, testBtn, remove)
-    card.append(actions)
+    bodyInner.append(actions)
     return card
   }
 
-  /* ---------------------------------------------------------- 场景 */
+  /* ---------------------------------------------------------- 模型 */
 
-  private sectionScenes(ai: AiPrefs): HTMLElement {
+  /** 「配置 × 模型」压成一级选项：读到的是「哪条配置的哪个模型」 */
+  private modelOptions(ai: AiPrefs, autoLabel: string): { value: string; label: string }[] {
+    const options: { value: string; label: string }[] = [{ value: '', label: autoLabel }]
+    for (const cfg of ai.configs) {
+      const label = configTitle(cfg)
+      for (const model of cfg.models.length > 0 ? cfg.models : cfg.defaultModel !== '' ? [cfg.defaultModel] : []) {
+        options.push({ value: `${cfg.id}|${model}`, label: `${label} · ${model}` })
+      }
+    }
+    return options
+  }
+
+  private pickFromModelValue(v: string): AiModelPick | undefined {
+    if (v === '') return undefined
+    const [configId, model] = v.split('|')
+    return configId ? { configId, ...(model ? { model } : {}) } : undefined
+  }
+
+  /** 多选原语：一行「标签 ＋ 已选摘要」，点开是常开勾选菜单（不改几何） */
+  private multiRow(
+    labelId: MsgId,
+    options: readonly { value: string; label: string }[],
+    initial: ReadonlySet<string>,
+    onChange: (next: Set<string>) => void,
+    dataAttr: string,
+  ): HTMLElement {
+    const row = document.createElement('div')
+    row.className = 'sync-row ai-scene-row'
+    const lab = document.createElement('span')
+    lab.className = 'settings-label'
+    lab.textContent = t(labelId)
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'ui-field ai-multi'
+    btn.dataset[dataAttr] = ''
+    btn.setAttribute('aria-label', t(labelId))
+    const text = document.createElement('span')
+    text.className = 'ui-ellipsis'
+    const chev = document.createElement('span')
+    renderIcon(chev, 'lucide:chevron-down', 'chevron-down', 'sm')
+    btn.append(text, chev)
+    const set = new Set(initial)
+    const sync = (): void => {
+      const names = options.filter((o) => set.has(o.value)).map((o) => o.label)
+      text.textContent = names.length > 0 ? names.join('、') : t('ui.ai.multiEmpty')
+      lab.title = text.textContent
+    }
+    const rows = (): Row[] =>
+      options.map((o) => ({
+        id: o.value,
+        label: o.label,
+        icon: set.has(o.value) ? 'lucide:check' : 'lucide:circle',
+      }))
+    btn.addEventListener('click', () => {
+      const handle = this.deps.openMenu(
+        rows(),
+        (picked) => {
+          if (set.has(picked.id)) set.delete(picked.id)
+          else set.add(picked.id)
+          sync()
+          onChange(new Set(set))
+          handle.setRows(rows())
+        },
+        t(labelId),
+        true,
+      )
+    })
+    sync()
+    row.append(lab, btn)
+    return row
+  }
+
+  private sectionModel(ai: AiPrefs): HTMLElement {
     const sec = document.createElement('section')
     sec.className = 'settings-sec'
-    sec.dataset.settings = 'ai-scenes'
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.ai.scenes')
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.ai.scenesHint')
-    sec.append(title, hint)
+    sec.dataset.settings = 'ai-model'
+    sec.append(sectionHead('ui.ai.model', 'ui.ai.modelHint'))
 
-    for (const decl of AI_SCENE_DECLS) {
-      const row = document.createElement('div')
-      row.className = 'sync-row ai-scene-row'
-      row.dataset.aiScene = decl.scene
-      const lab = document.createElement('label')
-      lab.className = 'sync-label'
-      lab.textContent = t(decl.label)
-      lab.title = t(decl.hint)
-      const pick = ai.scenes[decl.scene]
-      /**
-       * 选项是「配置 × 模型」的两级，但压成一级：用户读到的是「哪条配置的哪个模型」，
-       * 不是两个下拉再拼一次。值的形状 `configId|model`，解析在保存时拆开。
-       */
-      const options: { value: string; label: string }[] = [{ value: '', label: t('ui.ai.scene.useDefault') }]
-      for (const cfg of ai.configs) {
-        const label = aiConfigLabel(cfg)
-        for (const model of cfg.models.length > 0 ? cfg.models : cfg.defaultModel !== '' ? [cfg.defaultModel] : []) {
-          options.push({ value: `${cfg.id}|${model}`, label: `${label} · ${model}` })
-        }
-      }
-      const current = pick ? `${pick.configId}|${pick.model ?? ''}` : ''
-      const sel = pickOne({
-        options,
-        value: options.some((o) => o.value === current) ? current : '',
-        className: 'ui-field',
-        ariaLabel: t(decl.label),
-        onChange: (v) => {
-          const next = this.deps.ai()
-          const scenes = { ...next.scenes }
-          if (v === '') delete scenes[decl.scene]
-          else {
-            const [configId, model] = v.split('|')
-            if (configId) scenes[decl.scene] = { configId, ...(model ? { model } : {}) }
-          }
-          this.deps.saveAi({ ...next, scenes })
-          this.render()
-        },
-      })
-      row.append(lab, sel)
-      sec.append(row)
+    const row = document.createElement('div')
+    row.className = 'sync-row ai-scene-row'
+    const lab = document.createElement('label')
+    lab.className = 'settings-label'
+    lab.textContent = t('ui.ai.model')
+    const pick = ai.defaultModel
+    const current = pick ? `${pick.configId}|${pick.model ?? ''}` : ''
+    const options = this.modelOptions(ai, t('ui.ai.modelAuto'))
+    const sel = pickOne({
+      options,
+      value: options.some((o) => o.value === current) ? current : '',
+      className: 'ui-field',
+      ariaLabel: t('ui.ai.model'),
+      onChange: (v) => this.deps.saveDefaultModel(this.pickFromModelValue(v)),
+    })
+    sel.dataset.aiDefaultModel = ''
+    row.append(lab, sel)
+    sec.append(row)
+
+    if (ai.configs.length === 0) {
+      const hint = document.createElement('p')
+      hint.className = 'settings-hint'
+      hint.textContent = t('ui.ai.modelNoConfig')
+      sec.append(hint)
     }
+    sec.append(this.recipeAuthRow())
     return sec
   }
 
@@ -533,15 +677,8 @@ export class AiConfigPanel {
     sec.className = 'settings-sec'
     sec.dataset.settings = 'ai-recipes'
 
-    const title = document.createElement('h2')
-    title.className = 'settings-sec-title'
-    title.textContent = t('ui.ai.recipes')
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.ai.recipesHint')
-    sec.append(title, hint, this.recipeAuthRow())
+    sec.append(sectionHead('ui.ai.recipes', 'ui.ai.recipesHint'), this.recipeCreateRow())
 
-    const picks = this.deps.aiRecipePicks()
     const recipes = allAiRecipes(this.deps.aiRecipes())
     if (recipes.length === 0) {
       const empty = document.createElement('p')
@@ -550,8 +687,43 @@ export class AiConfigPanel {
       sec.append(empty)
       return sec
     }
-    for (const recipe of recipes) sec.append(this.recipeCard(recipe, picks))
+    for (const recipe of recipes) sec.append(this.recipeCard(recipe))
     return sec
+  }
+
+  private recipeCreateRow(): HTMLElement {
+    const row = document.createElement('div')
+    row.className = 'sync-row ai-scene-row ai-recipe-create'
+    const add = document.createElement('button')
+    add.type = 'button'
+    add.className = 'ui-btn sync-primary'
+    add.dataset.aiRecipeAdd = ''
+    add.dataset.tip = t('ui.ai.recipeAddHint')
+    add.setAttribute('aria-label', t('ui.ai.recipeAddHint'))
+    renderIcon(add, 'lucide:plus', 'plus', 'sm')
+    add.append(document.createTextNode(t('ui.ai.recipeAdd')))
+    add.addEventListener('click', () => this.addRecipe())
+    row.append(add)
+    return row
+  }
+
+  private addRecipe(): void {
+    // 空白配方跑不起来；从通用「整理」预设复制，范围与上下文由编辑器再改
+    const builtin = builtinAiRecipes().find((r) => r.id === 'builtin/organize')
+    if (!builtin) return
+    const id = this.deps.newRecipeId()
+    const next: AiRecipe = {
+      ...builtin,
+      id,
+      name: t('ui.ai.recipeNameNew'),
+      context: { ...builtin.context, properties: [...builtin.context.properties] },
+      budget: { ...builtin.budget },
+    }
+    if (builtin.allow !== undefined) next.allow = [...builtin.allow]
+    this.deps.saveAiRecipes([...this.deps.aiRecipes(), next])
+    this.newRecipeId = id
+    this.openRecipeId = id
+    this.render()
   }
 
   private recipeAuthRow(): HTMLElement {
@@ -561,7 +733,7 @@ export class AiConfigPanel {
     const row = document.createElement('div')
     row.className = 'sync-row ai-scene-row'
     const lab = document.createElement('label')
-    lab.className = 'sync-label'
+    lab.className = 'settings-label'
     lab.textContent = t('ui.ai.authMode')
     const sel = pickOne({
       options: [
@@ -575,91 +747,134 @@ export class AiConfigPanel {
     })
     sel.dataset.aiRecipeAuthMode = ''
 
-    const hint = document.createElement('p')
-    hint.className = 'settings-hint'
-    hint.textContent = t('ui.ai.authModeHint')
+    lab.append(infoTip('ui.ai.authModeHint'))
     row.append(lab, sel)
-    wrap.append(row, hint)
+    wrap.append(row)
     return wrap
   }
 
-  private recipeCard(recipe: AiRecipe, picks: Record<string, string>): HTMLElement {
+  /** 右键菜单里展示哪些配方：一个多选；空选＝菜单里没有 AI 组 */
+  private sectionMenu(): HTMLElement {
+    const sec = document.createElement('section')
+    sec.className = 'settings-sec'
+    sec.dataset.settings = 'ai-menu'
+    sec.append(sectionHead('ui.ai.menu', 'ui.ai.menuHint'))
+
+    const recipes = allAiRecipes(this.deps.aiRecipes())
+    const enabled = new Set(this.deps.aiMenuRecipes() ?? ['builtin/icon', 'builtin/organize'])
+    if (recipes.length === 0) {
+      const empty = document.createElement('p')
+      empty.className = 'ai-recipe-empty'
+      empty.textContent = t('ui.ai.recipeEmpty')
+      sec.append(empty)
+      return sec
+    }
+    sec.append(
+      this.multiRow(
+        'ui.ai.menuRecipes',
+        recipes.map((r) => ({ value: r.id, label: aiRecipeLabel(r) })),
+        enabled,
+        (next) => this.deps.saveAiMenuRecipes(recipes.map((r) => r.id).filter((id) => next.has(id))),
+        'aiMenuRecipes',
+      ),
+    )
+    return sec
+  }
+
+  private recipeCard(recipe: AiRecipe): HTMLElement {
     const card = document.createElement('div')
     card.className = 'ai-recipe-card'
     card.dataset.aiRecipe = recipe.id
 
     const builtin = recipe.id.startsWith('builtin/')
-    const isDefault = picks[recipe.scene] === recipe.id
 
     const head = document.createElement('div')
     head.className = 'ai-recipe-card-head'
-    const title = document.createElement('div')
-    title.className = 'ai-recipe-title'
-    title.textContent = builtin ? t(recipe.scene === 'icon' ? 'ui.ai.scene.icon' : 'ui.ai.scene.organize') : recipe.name
+    const identity = document.createElement('div')
+    identity.className = 'ai-recipe-identity'
+    const face = document.createElement('span')
+    face.className = 'ai-recipe-face'
+    renderIcon(face, recipe.icon, recipe.id === 'builtin/organize' ? 'wand-sparkles' : 'sparkles', 'sm')
+    const title = document.createElement('span')
+    title.className = 'settings-name ui-ellipsis ui-ellipsis-grow'
+    title.textContent = aiRecipeLabel(recipe)
+    identity.append(face, title)
+
     const badges = document.createElement('div')
     badges.className = 'ai-recipe-badges'
     const owner = document.createElement('span')
     owner.className = 'ai-recipe-badge'
-    owner.textContent = t(builtin ? 'ui.ai.recipeBuiltin' : 'ui.ai.recipeMine')
+    owner.dataset.tip = t(builtin ? 'ui.ai.recipeBuiltin' : 'ui.ai.recipeMine')
+    owner.setAttribute('aria-label', owner.dataset.tip)
+    renderIcon(owner, builtin ? 'lucide:circle' : 'lucide:circle-check', 'circle', 'sm')
     badges.append(owner)
-    if (isDefault) {
-      const badge = document.createElement('span')
-      badge.className = 'ai-recipe-badge'
-      badge.dataset.aiRecipeDefault = ''
-      badge.textContent = t('ui.ai.recipeDefault')
-      badges.append(badge)
-    }
-    head.append(title, badges)
 
     const actions = document.createElement('div')
     actions.className = 'ai-recipe-actions'
-    if (builtin) {
-      actions.append(this.recipeAction(t('ui.ai.recipeCopy'), 'copy', () => this.copyRecipe(recipe)))
-    } else {
-      const edit = this.recipeAction(t('ui.ai.recipeEdit'), 'edit', () => {
+    if (!builtin) {
+      const edit = this.recipeAction('ui.ai.recipeAction.edit', 'edit', 'pencil', () => {
         this.setRecipeEditorOpen(card, this.openRecipeId !== recipe.id)
       })
       edit.setAttribute('aria-expanded', this.openRecipeId === recipe.id ? 'true' : 'false')
       edit.setAttribute('aria-controls', `ai-recipe-editor-${recipe.id}`)
-      actions.append(
-        edit,
-        this.recipeAction(t('ui.ai.recipeCopy'), 'copy', () => this.copyRecipe(recipe)),
-      )
-      if (!isDefault) {
-        actions.append(
-          this.recipeAction(t('ui.ai.recipeSetDefault'), 'default', () => {
-            this.deps.saveAiRecipePicks({ ...this.deps.aiRecipePicks(), [recipe.scene]: recipe.id })
-            this.render()
-          }),
-        )
-      }
-      actions.append(this.recipeAction(t('ui.ai.recipeDelete'), 'delete', () => this.deleteRecipe(recipe)))
+      actions.append(edit)
+    }
+    actions.append(this.recipeAction('ui.ai.recipeAction.copy', 'copy', 'copy', () => this.copyRecipe(recipe)))
+    if (!builtin) {
+      actions.append(this.recipeAction('ui.ai.recipeAction.delete', 'delete', 'trash-2', () => this.deleteRecipe(recipe)))
     }
 
-    card.append(head, actions)
+    const meta = document.createElement('div')
+    meta.className = 'ai-recipe-meta'
+    meta.append(actions, this.recipeModelRow(recipe))
+    identity.append(badges)
+    head.append(identity, meta)
+    card.append(head)
     if (!builtin) card.append(this.recipeEditor(recipe))
     return card
   }
 
-  private recipeAction(label: string, act: string, onClick: () => void): HTMLButtonElement {
+  /** 配方级模型覆盖：设备态，共享配方不带模型（标签写明只在这台机器生效） */
+  private recipeModelRow(recipe: AiRecipe): HTMLElement {
+    const row = document.createElement('div')
+    row.className = 'ai-recipe-model'
+    const lab = document.createElement('label')
+    lab.className = 'settings-label'
+    lab.textContent = t('ui.ai.recipeModel')
+    const override = this.deps.recipeModel(recipe.id)
+    const current = override ? `${override.configId}|${override.model ?? ''}` : ''
+    const options = this.modelOptions(this.deps.ai(), t('ui.ai.recipeModelAuto'))
+    const sel = pickOne({
+      options,
+      value: options.some((o) => o.value === current) ? current : '',
+      className: 'ui-field',
+      ariaLabel: t('ui.ai.recipeModel'),
+      onChange: (v) => this.deps.saveRecipeModel(recipe.id, this.pickFromModelValue(v)),
+    })
+    sel.dataset.aiRecipeModel = recipe.id
+    row.append(lab, sel)
+    return row
+  }
+
+  private recipeAction(tipId: MsgId, act: string, icon: IconName, onClick: () => void): HTMLButtonElement {
     const btn = document.createElement('button')
     btn.type = 'button'
-    btn.className = 'ui-btn'
+    btn.className = 'ui-btn ai-icon-btn'
     btn.dataset.aiRecipeAction = act
-    btn.textContent = label
+    btn.dataset.tip = t(tipId)
+    btn.setAttribute('aria-label', t(tipId))
+    renderIcon(btn, `lucide:${icon}`, icon, 'sm')
     btn.addEventListener('click', onClick)
     return btn
   }
 
   private copyRecipe(recipe: AiRecipe): void {
     const id = this.deps.newRecipeId()
-    const label = recipe.id.startsWith('builtin/')
-      ? t(recipe.scene === 'icon' ? 'ui.ai.scene.icon' : 'ui.ai.scene.organize')
-      : recipe.name
+    const label = aiRecipeLabel(recipe)
     const next: AiRecipe = {
       ...recipe,
       id,
-      name: label,
+      name: t('ui.ai.recipeCopyName', { name: label }),
       context: { ...recipe.context, properties: [...recipe.context.properties] },
       budget: { ...recipe.budget },
     }
@@ -671,11 +886,10 @@ export class AiConfigPanel {
   private deleteRecipe(recipe: AiRecipe): void {
     const doDelete = (): void => {
       this.deps.saveAiRecipes(this.deps.aiRecipes().filter((r) => r.id !== recipe.id))
-      const picks = { ...this.deps.aiRecipePicks() }
-      if (picks[recipe.scene] === recipe.id) {
-        delete picks[recipe.scene]
-        this.deps.saveAiRecipePicks(picks)
-      }
+      const menu = this.deps.aiMenuRecipes()
+      if (menu?.includes(recipe.id) === true) this.deps.saveAiMenuRecipes(menu.filter((id) => id !== recipe.id))
+      // 配方没了，设备态的覆盖也一起清掉（悬空 id 不留在偏好里）
+      this.deps.saveRecipeModel(recipe.id, undefined)
       if (this.openRecipeId === recipe.id) this.openRecipeId = null
       this.render()
     }
@@ -718,10 +932,21 @@ export class AiConfigPanel {
     row.className = 'ai-recipe-field'
     row.dataset.aiRecipeField = key
     const span = document.createElement('span')
-    span.className = 'sync-label'
+    span.className = 'settings-label'
     span.textContent = label
     row.append(span, control)
     return row
+  }
+
+  private afterRender(): void {
+    if (this.newRecipeId === null) return
+    const card = this.root.querySelector<HTMLElement>(`[data-ai-recipe="${this.newRecipeId}"]`)
+    const editor = card?.querySelector<HTMLElement>('.ai-recipe-editor')
+    if (card && editor) {
+      editor.dataset.open = ''
+      card.querySelector<HTMLElement>('[data-ai-recipe-action="edit"]')?.setAttribute('aria-expanded', 'true')
+    }
+    this.newRecipeId = null
   }
 
   private recipeEditor(recipe: AiRecipe): HTMLElement {
@@ -735,6 +960,28 @@ export class AiConfigPanel {
     inner.className = 'ai-recipe-editor-inner'
     editor.append(inner)
 
+    let iconValue = recipe.icon ?? ''
+    const iconBtn = document.createElement('button')
+    iconBtn.type = 'button'
+    iconBtn.className = 'ui-btn'
+    iconBtn.dataset.aiRecipeIcon = ''
+    const paintIcon = (): void => {
+      iconBtn.replaceChildren()
+      const ico = document.createElement('span')
+      ico.className = 'ai-recipe-face'
+      renderIcon(ico, iconValue, 'sparkles', 'sm')
+      iconBtn.append(ico)
+      iconBtn.dataset.tip = t('ui.ai.recipeIconHint')
+      iconBtn.setAttribute('aria-label', t('ui.ai.recipeIconHint'))
+    }
+    paintIcon()
+    iconBtn.addEventListener('click', () => {
+      this.deps.pickIcon?.(iconBtn.getBoundingClientRect(), iconValue, (next) => {
+        iconValue = next
+        paintIcon()
+      }, iconBtn)
+    })
+
     const name = document.createElement('input')
     name.className = 'ui-field'
     name.type = 'text'
@@ -747,113 +994,208 @@ export class AiConfigPanel {
     system.value = recipe.system
     system.dataset.aiRecipeField = 'system'
 
-    const user = document.createElement('textarea')
-    user.className = 'ui-field'
-    user.rows = 4
-    user.value = recipe.user
-    user.dataset.aiRecipeField = 'user'
+    const instruction = document.createElement('textarea')
+    instruction.className = 'ui-field'
+    instruction.rows = 3
+    instruction.value = recipe.instruction
+    instruction.dataset.aiRecipeField = 'instruction'
+
+    const instructionHint = document.createElement('p')
+    instructionHint.className = 'settings-hint'
+    instructionHint.textContent = t('ui.ai.recipeInstructionHint')
 
     inner.append(
+      this.recipeField(t('ui.ai.recipeIcon'), iconBtn, 'icon'),
       this.recipeField(t('ui.ai.recipeName'), name, 'name'),
-      this.recipeField(t('ui.ai.recipeSystem'), system, 'system'),
-      this.recipeField(t('ui.ai.recipeUser'), user, 'user'),
+      this.recipeField(t('ui.ai.recipeUser'), instruction, 'instruction'),
+      instructionHint,
     )
 
-    const ctxHead = document.createElement('div')
-    ctxHead.className = 'ai-recipe-field'
-    const ctxLabel = document.createElement('span')
-    ctxLabel.className = 'sync-label'
-    ctxLabel.textContent = t('ui.ai.recipeContext')
-    ctxHead.append(ctxLabel)
-    inner.append(ctxHead)
+    // 读什么：一个多选；线格式由 render 组装，用户不手写 JSON/占位符
+    let contextSet = new Set<RecipeContextKey>(
+      RECIPE_CONTEXT_FIELDS.filter((f) => recipe.context[f.key] === true).map((f) => f.key),
+    )
+    inner.append(
+      this.multiRow(
+        'ui.ai.recipeContext',
+        RECIPE_CONTEXT_FIELDS.map((f) => ({ value: f.key, label: t(f.label) })),
+        contextSet,
+        (next) => {
+          contextSet = next as Set<RecipeContextKey>
+          refreshPreview()
+          syncBudgetVisibility()
+        },
+        'aiRecipeContext',
+      ),
+    )
 
-    const checks: Record<RecipeContextKey, HTMLInputElement> = {
-      blocks: document.createElement('input'),
-      children: document.createElement('input'),
-      tags: document.createElement('input'),
-      candidates: document.createElement('input'),
-    }
-    for (const f of RECIPE_CONTEXT_FIELDS) {
-      const check = checks[f.key]
-      check.type = 'checkbox'
-      check.checked = recipe.context[f.key] === true
-      check.dataset.aiRecipeContext = f.key
-      const row = document.createElement('label')
-      row.className = 'ai-recipe-field'
-      row.dataset.aiRecipeField = f.key
-      const span = document.createElement('span')
-      span.className = 'sync-label'
-      span.textContent = t(f.label)
-      row.append(check, span)
-      inner.append(row)
-    }
+    let propIds = new Set(recipe.context.properties)
+    const defs = this.deps.propertyDefs?.() ?? []
+    const propOptions = [
+      ...defs.map((d) => ({ value: d.id, label: d.label })),
+      ...[...propIds].filter((id) => !defs.some((d) => d.id === id)).map((id) => ({ value: id, label: id })),
+    ]
+    inner.append(
+      this.multiRow(
+        'ui.ai.recipeProperties',
+        propOptions,
+        propIds,
+        (next) => {
+          propIds = next
+          refreshPreview()
+        },
+        'aiRecipeProperties',
+      ),
+    )
 
-    const props = document.createElement('input')
-    props.className = 'ui-field'
-    props.type = 'text'
-    props.value = recipe.context.properties.join(', ')
-    props.dataset.aiRecipeField = 'properties'
-    inner.append(this.recipeField(t('ui.ai.recipeProperties'), props, 'properties'))
+    /**
+     * 能力范围：这份配方最多能出哪几步。全选＝不写 allow（缺省全部）。
+     * 只能收窄，不能超出注册表——验证层会拒收未知命令。
+     */
+    let allow = new Set(recipe.allow ?? PROPOSABLE_COMMANDS)
+    const scopeRow = this.multiRow(
+      'ui.ai.recipeScope',
+      PROPOSABLE_COMMANDS.map((cmd) => ({ value: cmd, label: DECL_BY_NAME.get(cmd)?.title ?? cmd })),
+      allow,
+      (next) => {
+        allow = next
+        refreshPreview()
+      },
+      'aiRecipeAllow',
+    )
 
-    const budgetHead = document.createElement('div')
-    budgetHead.className = 'ai-recipe-field'
+    // 预算是一个决定（最多读多少内容）里的三个单位，不是三张表单行：
+    // 读成一句话「最多 20 块 · 每块 6 行 / 80 字」，成本闸一眼可见
+    const budgetRow = document.createElement('div')
+    budgetRow.className = 'ai-recipe-field ai-budget-row'
     const budgetLabel = document.createElement('span')
-    budgetLabel.className = 'sync-label'
+    budgetLabel.className = 'settings-label'
     budgetLabel.textContent = t('ui.ai.recipeBudget')
-    budgetHead.append(budgetLabel)
-    inner.append(budgetHead)
-
+    budgetLabel.dataset.tip = t('ui.ai.recipeBudgetHint')
+    budgetLabel.setAttribute('aria-label', budgetLabel.dataset.tip)
+    const budgetLine = document.createElement('div')
+    budgetLine.className = 'ai-budget'
     const nums: Record<RecipeBudgetKey, HTMLInputElement> = {
       maxBlocks: document.createElement('input'),
       maxChildren: document.createElement('input'),
       maxChars: document.createElement('input'),
     }
-    for (const f of RECIPE_BUDGET_FIELDS) {
-      const num = nums[f.key]
-      num.className = 'ui-field'
-      num.type = 'number'
-      num.min = '0'
-      num.value = String(recipe.budget[f.key])
-      num.dataset.aiRecipeBudget = f.key
-      inner.append(this.recipeField(t(f.label), num, f.key))
+    const num = (key: RecipeBudgetKey): HTMLInputElement => {
+      const el = nums[key]
+      const f = RECIPE_BUDGET_FIELDS.find((x) => x.key === key)!
+      el.className = 'ui-field ai-budget-num'
+      el.type = 'number'
+      el.min = '1'
+      el.inputMode = 'numeric'
+      el.value = String(recipe.budget[key])
+      el.dataset.aiRecipeBudget = key
+      el.setAttribute('aria-label', t(f.label))
+      return el
     }
+    const word = (text: string, cls = ''): HTMLElement => {
+      const el = document.createElement('span')
+      el.className = cls
+      el.textContent = text
+      return el
+    }
+    // 子块行数只在「读取子块」时有意义；没勾就藏掉，别留一个永远不生效的预算格
+    const childBudget = document.createElement('span')
+    childBudget.className = 'ai-budget-child'
+    childBudget.append(
+      num('maxChildren'),
+      word(t('ui.ai.budget.lines')),
+      word('/', 'ai-budget-sep'),
+    )
+    budgetLine.append(
+      word(t('ui.ai.budget.max')),
+      num('maxBlocks'),
+      word(t('ui.ai.budget.blocks')),
+      word('·', 'ai-budget-sep'),
+      word(t('ui.ai.budget.perBlock')),
+      childBudget,
+      num('maxChars'),
+      word(t('ui.ai.budget.chars')),
+    )
+    function syncBudgetVisibility(): void {
+      childBudget.hidden = !contextSet.has('children')
+    }
+    budgetRow.append(budgetLabel, budgetLine)
 
     const previewHead = document.createElement('div')
     previewHead.className = 'ai-recipe-field'
     const previewLabel = document.createElement('span')
-    previewLabel.className = 'sync-label'
+    previewLabel.className = 'settings-label'
     previewLabel.textContent = t('ui.ai.recipePreview')
     previewHead.append(previewLabel)
     const preview = document.createElement('pre')
     preview.className = 'ai-recipe-preview'
     preview.dataset.aiRecipePreview = ''
-    inner.append(previewHead, preview)
+    const previewHint = document.createElement('p')
+    previewHint.className = 'settings-hint'
+    previewHint.textContent = t('ui.ai.recipePreviewHint')
 
-    const readRecipe = (): AiRecipe => ({
-      ...recipe,
-      name: name.value.trim(),
-      system: system.value,
-      user: user.value,
-      context: {
-        blocks: checks.blocks.checked,
-        children: checks.children.checked,
-        tags: checks.tags.checked,
-        candidates: checks.candidates.checked,
-        properties: props.value
-          .split(',')
-          .map((s) => s.trim())
-          .filter((s) => s !== ''),
-      },
-      budget: {
-        maxBlocks: Number(nums.maxBlocks.value),
-        maxChildren: Number(nums.maxChildren.value),
-        maxChars: Number(nums.maxChars.value),
-      },
-    })
+    // 高级面：角色、能力范围、预算、预览都是「可以不动」的决定；主面只留任务与读取
+    const advanced = document.createElement('details')
+    advanced.className = 'ai-recipe-advanced'
+    const advancedHead = document.createElement('summary')
+    const advancedCaret = document.createElement('span')
+    advancedCaret.className = 'ai-adv-caret'
+    renderIcon(advancedCaret, 'lucide:chevron-right', 'chevron-right', 'sm')
+    advancedHead.append(advancedCaret, document.createTextNode(t('ui.ai.recipeAdvanced')))
+    advanced.append(
+      advancedHead,
+      this.recipeField(t('ui.ai.recipeSystem'), system, 'system'),
+      scopeRow,
+      budgetRow,
+      previewHead,
+      preview,
+      previewHint,
+    )
+    inner.append(advanced)
+
+    /** 范围全勾＝缺省（全部可提案能力）；空集在保存前拦下 */
+    const readAllow = (): readonly string[] => PROPOSABLE_COMMANDS.filter((cmd) => allow.has(cmd))
+    const readRecipe = (): AiRecipe => {
+      const next: AiRecipe = {
+        ...recipe,
+        name: name.value.trim(),
+        system: system.value,
+        instruction: instruction.value,
+        context: {
+          blocks: contextSet.has('blocks'),
+          children: contextSet.has('children'),
+          candidates: contextSet.has('candidates'),
+          properties: propOptions.map((o) => o.value).filter((id) => propIds.has(id)),
+        },
+        budget: {
+          maxBlocks: Number(nums.maxBlocks.value),
+          maxChildren: Number(nums.maxChildren.value),
+          maxChars: Number(nums.maxChars.value),
+        },
+      }
+      const allowed = readAllow()
+      if (allowed.length === PROPOSABLE_COMMANDS.length) delete next.allow
+      else next.allow = allowed
+      if (iconValue === '') delete next.icon
+      else next.icon = iconValue
+      return next
+    }
 
     const refreshPreview = (): void => {
       try {
-        const rendered = renderAiRecipePrompt(readRecipe(), { blocks: [] })
+        const current = readRecipe()
+        // 示例值：配方没有「当前选区」，但预览必须把「会读到什么」的形状演出来；
+        // 真实调用时块/标签/属性会换成当前库里的实体。
+        const sample: AiRecipeValues = {
+          blocks: [{ id: 'blockId', text: t('ui.ai.recipe.sampleBlock'), children: [t('ui.ai.recipe.sampleChild')] }],
+          candidates: {
+            tags: [{ id: 'tagId', name: t('ui.ai.recipe.sampleTag') }],
+            blockTags: [{ blockId: 'blockId', tags: [] }],
+            properties: [{ id: 'propId', label: t('ui.ai.recipe.sampleProp'), kind: 'text', choices: [] }],
+          },
+          properties: Object.fromEntries(current.context.properties.map((id) => [id, t('ui.ai.recipe.sampleValue')])),
+        }
+        const rendered = renderAiRecipePrompt(current, sample)
         preview.textContent = `${rendered.system}\n\n${rendered.user}`
       } catch {
         preview.textContent = ''
@@ -865,7 +1207,11 @@ export class AiConfigPanel {
 
     const actions = document.createElement('div')
     actions.className = 'ai-recipe-actions'
-    const save = this.recipeAction(t('ui.ai.recipeSave'), 'save', () => {
+    const save = this.recipeAction('ui.ai.recipeSave', 'save', 'circle-check', () => {
+      if (readAllow().length === 0) {
+        this.deps.toast?.(t('ui.ai.recipeScopeEmpty'), 'warn')
+        return
+      }
       const candidate = readRecipe()
       const issues = validateAiRecipe(candidate)
       if (issues.length > 0) {
@@ -882,15 +1228,17 @@ export class AiConfigPanel {
         return
       }
       this.deps.saveAiRecipes([...this.deps.aiRecipes().filter((r) => r.id !== candidate.id), candidate])
+      this.newRecipeId = null
       this.openRecipeId = candidate.id
       this.render()
     })
-    const cancel = this.recipeAction(t('ui.ai.recipeCancel'), 'cancel', () => {
+    const cancel = this.recipeAction('ui.ai.recipeCancel', 'cancel', 'x', () => {
       const card = editor.closest<HTMLElement>('.ai-recipe-card')
       if (card) this.setRecipeEditorOpen(card, false)
     })
     actions.append(save, cancel)
     inner.append(actions)
+
 
     return editor
   }

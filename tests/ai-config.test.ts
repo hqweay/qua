@@ -73,7 +73,7 @@ test('校验：默认模型留空不算填错（拉取模型要能先发请求�
   )
   assert.deepEqual(issues, [])
   // 但它确实还不能用：解析给 null，调用点据此说「先去配一个模型」
-  assert.equal(resolveAiTarget({ configs: [{ id: ID_A, name: '', baseUrl: 'https://a.test', models: [], defaultModel: '' }], scenes: {} }, 'icon'), null)
+  assert.equal(resolveAiTarget({ configs: [{ id: ID_A, name: '', baseUrl: 'https://a.test', models: [], defaultModel: '' }], authMode: 'ask' }), null)
 })
 
 test('校验：id 形状不对要报（钥匙串条目按它派生，坏 id 会写到错误的条目上）', () => {
@@ -90,14 +90,14 @@ test('归一：坏项整条丢掉；模型表去重保序；默认模型不在�
       cfg({ id: ID_A, name: 'dupe' }), // 重复 id ⇒ 丢
       cfg({ id: '0192a0b1c2d3e4f50617283940a5b6c9', models: ['x', 'x', ' y '], defaultModel: 'hand-typed' }),
     ],
-    scenes: { icon: { configId: ID_A, model: 'm2' }, broken: { configId: '' }, tag: { configId: ID_B } },
+    defaultModel: { configId: ID_A, model: 'm2' },
+    recipeModels: { 'custom/x': { configId: ID_B }, broken: { configId: '' } },
   })
   assert.equal(ai.configs.length, 2)
   assert.deepEqual(ai.configs[1]!.models, ['x', 'y'])
   assert.equal(ai.configs[1]!.defaultModel, 'hand-typed')
-  assert.deepEqual(ai.scenes.icon, { configId: ID_A, model: 'm2' })
-  assert.equal(ai.scenes.broken, undefined, 'configId 空 ⇒ 丢')
-  assert.deepEqual(ai.scenes.tag, { configId: ID_B }, '配置没了但场景还在——由解析回落兜底')
+  assert.deepEqual(ai.defaultModel, { configId: ID_A, model: 'm2' })
+  assert.deepEqual(ai.recipeModels, { 'custom/x': { configId: ID_B } }, 'configId 空 ⇒ 丢；悬空配方 id 解析时回默认')
 })
 
 test('归一：没有 defaultModel 时取模型表第一个；表也空就留空串', () => {
@@ -112,40 +112,45 @@ test('归一：没有 defaultModel 时取模型表第一个；表也空就留空
 })
 
 test('归一：认不出的整格 ⇒ 空（不抛）；授权档缺省 ask', () => {
-  const empty = { configs: [], scenes: {}, authMode: 'ask' as const }
+  const empty = { configs: [], authMode: 'ask' as const }
   assert.deepEqual(normalizeAiPrefs(undefined), empty)
   assert.deepEqual(normalizeAiPrefs('nope'), empty)
-  assert.deepEqual(normalizeAiPrefs({ configs: 'nope', scenes: [] }), empty)
+  assert.deepEqual(normalizeAiPrefs({ configs: 'nope', defaultModel: 'bad', recipeModels: [] }), empty)
   assert.equal(normalizeAiPrefs({ authMode: 'off' }).authMode, 'off')
   assert.equal(normalizeAiPrefs({ authMode: 'silent' }).authMode, 'ask')
 })
 
-test('解析：显式场景 → 第一条配置 → null，三条回落顺序固定', () => {
-  const ai: AiPrefs = { configs: [cfg(), cfg({ id: ID_B, name: 'B', defaultModel: 'b1' })], scenes: {}, authMode: 'ask' }
+test('解析：配方覆盖 → 默认模型 → 第一条配置，顺序固定', () => {
+  const ai: AiPrefs = { configs: [cfg(), cfg({ id: ID_B, name: 'B', defaultModel: 'b1' })], authMode: 'ask' }
   // 没挑 ⇒ 第一条
-  assert.deepEqual(resolveAiTarget(ai, 'icon'), { config: ai.configs[0], model: 'm1' })
-  // 挑了第二条
+  assert.deepEqual(resolveAiTarget(ai), { config: ai.configs[0], model: 'm1' })
+  // 默认模型挑第二条
   assert.deepEqual(
-    resolveAiTarget({ ...ai, scenes: { icon: { configId: ID_B } } }, 'icon'),
+    resolveAiTarget({ ...ai, defaultModel: { configId: ID_B } }),
     { config: ai.configs[1], model: 'b1' },
   )
-  // 场景覆盖模型
+  // 默认模型覆盖模型
   assert.deepEqual(
-    resolveAiTarget({ ...ai, scenes: { icon: { configId: ID_B, model: 'm2' } } }, 'icon'),
+    resolveAiTarget({ ...ai, defaultModel: { configId: ID_B, model: 'm2' } }),
     { config: ai.configs[1], model: 'm2' },
   )
-  // 悬空引用 ⇒ 回落第一条（删掉一条配置后剩下的直接接上，不是每个场景都报错）
+  // 配方覆盖优先于默认
   assert.deepEqual(
-    resolveAiTarget({ ...ai, scenes: { icon: { configId: 'gone' } } }, 'icon'),
+    resolveAiTarget({ ...ai, defaultModel: { configId: ID_B }, recipeModels: { r1: { configId: ID_B, model: 'm3' } } }, 'r1'),
+    { config: ai.configs[1], model: 'm3' },
+  )
+  // 悬空引用 ⇒ 回落第一条（删掉一条配置后剩下的直接接上，不是每份配方都报错）
+  assert.deepEqual(
+    resolveAiTarget({ ...ai, defaultModel: { configId: 'gone' } }),
     { config: ai.configs[0], model: 'm1' },
   )
   // 一条都没有
-  assert.equal(resolveAiTarget({ configs: [], scenes: {} }, 'icon'), null)
+  assert.equal(resolveAiTarget({ configs: [], authMode: 'ask' }), null)
 })
 
 test('解析：模型全空 ⇒ null（发不出请求，不如当场说「还没配」）', () => {
-  const ai: AiPrefs = { configs: [cfg({ models: [], defaultModel: '' })], scenes: {} }
-  assert.equal(resolveAiTarget(ai, 'icon'), null)
+  const ai: AiPrefs = { configs: [cfg({ models: [], defaultModel: '' })], authMode: 'ask' }
+  assert.equal(resolveAiTarget(ai), null)
 })
 
 test('显示名：没起名就显示端点（下拉里永远有东西可读）', () => {

@@ -53,12 +53,27 @@ export function stepCurrentView(step: AutomationStep, deps: AiStepCurrentDeps): 
       conflict: !sameValue(raw, step.args.value),
     }
   }
+  if (step.cmd === 'core.props/clear-value') {
+    const propId = String(step.args.propId ?? '')
+    const raw = props?.[propId]
+    if (raw === undefined || raw === null || raw === '') return { conflict: false }
+    const def = deps.propDef(propId)
+    // 删掉一个已有值＝与现状不同 ⇒ 占「已有值默认保留」，用户勾上才清
+    return { current: { kind: 'text', display: textOf(raw, def, deps) }, conflict: true }
+  }
   if (step.cmd === 'core.tags/add') {
     const ids = Array.isArray(props?._tags) ? props._tags.filter((x): x is string => typeof x === 'string') : []
     return {
       current: ids.length > 0 ? { kind: 'text', display: ids.map(deps.tagName).join('、') } : undefined,
       conflict: false,
     }
+  }
+  if (step.cmd === 'core.tags/remove') {
+    const ids = Array.isArray(props?._tags) ? props._tags.filter((x): x is string => typeof x === 'string') : []
+    const tagId = String(step.args.tagId ?? '')
+    // 摘标签永远是「加/减元素」，不占「已有值默认保留」那套；已不在场时不报冲突（执行是幂等 no-op）
+    if (!ids.includes(tagId)) return { conflict: false }
+    return { current: { kind: 'text', display: deps.tagName(tagId) }, conflict: false }
   }
   return { conflict: false }
 }

@@ -4265,6 +4265,17 @@ button.blk-auto-chip {
   color: var(--ui-text-tertiary);
   border-style: dashed;
 }
+/* 执行方式的当前档：只染边框与底色，不改几何（悬停/切换不跳） */
+.blk-auto-chip[data-on='1'] {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.blk-auto-note {
+  margin: 0;
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
 .blk-auto-step {
   display: flex;
   flex-wrap: wrap;

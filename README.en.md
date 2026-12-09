@@ -20,6 +20,8 @@ The desktop app uses SQLite and full-text search, with a more complete feature s
 
 On desktop you can sync a library to your own S3-compatible storage (Settings → Sync): content is encrypted before upload, the key stays on this machine, and conflicts are resolved cell by cell. There is no official account or hosted service, and sync runs manually or once at startup — not on a background timer.
 
+Desktop can also talk to your own model service (Settings → AI, OpenAI-compatible): the key goes into the system keychain and never leaves this machine. The browser build has no AI.
+
 ### About the beta
 
 - **Upgrades migrate the data format automatically.** This release changes no on-disk format (content, placement and sync bookkeeping all stay put). A full-library snapshot is still written to `backups/` before migration, and migration aborts if that snapshot fails. For extra safety, copy the whole library directory ("Documents/Qua") before upgrading.
@@ -38,6 +40,7 @@ There are no rigid boundaries between pages, daily notes, tags, and views: a pag
 - **Views are separate from data.** The same content can be read as an outline, table, board, gallery, calendar, or mind map; switching views never rearranges your data.
 - **Names are separate from the body.** Page and tag names are addresses; the body is a description. References always show the target's current name.
 - **A library is just a folder.** No Qua account or hosted service; sync writes to your own S3-compatible bucket, and copying the folder is still a complete local backup.
+- **AI proposes, never writes directly.** The model produces reviewable steps; writes still go through the same commands, transactions, and undo. A recipe changes how the model is asked, not how results are written.
 
 The model is documented in [`docs/模型-一切皆块.md`](docs/模型-一切皆块.md) (Chinese); you don't need it to use Qua.
 
@@ -53,7 +56,15 @@ The model is documented in [`docs/模型-一切皆块.md`](docs/模型-一切皆
 
 **Organize.** A block can belong to several tags. There are seven property types: text, number, date, switch, option, reference, and attachment; focusing a block opens its property bar, with empty fields folded into one line. Options carry their own icon and color, and multi-values show as chips. When references point at the wrong target, "Retarget…" in the backlinks or members header moves the whole batch, undoable in one step. The four directory faces (pages / tags / fields / automations) create by name — when nothing matches the filter, a "New" row appears; the first two faces accept drops to add a belonging edge, right-clicking a row removes one, and each face remembers its own sort per library. Deleted options stay listed with the blocks still using them; only zero-reference ones can be purged.
 
-**Automation.** An automation is a block that reads "if … then …". Triggers can be manual, a property change, a tag being added or removed, or a new child under a block (limited to direct children if you wish, so adding a note to a grandchild won't fire the rule); "if" uses the same condition language as queries to circle up targets; "then" is a small closed set of built-in actions: set/clear a property, add/remove a tag, insert a child, move. One rule can hold **several branches**, first match wins; a manual run can target **several selected blocks**, and manual automations are reachable from "My automations…" in the block menu, with the ones you use most pinned to the top of the command palette; option cycling can be limited to a whitelist. Disabled/active is part of the definition and travels with the library, so a rule you got from somewhere else never starts firing on its own. Each run is one transaction—a failure rolls the whole batch back, and one undo reverses the run.
+**Automation.** An automation is a block that reads "if … then …". Triggers can be manual, a property change, a tag being added or removed, or a new child under a block (limited to direct children if you wish, so adding a note to a grandchild won't fire the rule); "if" uses the same condition language as queries to circle up targets; "then" is a small closed set of built-in actions: set/clear a property, add/remove a tag, insert a child, move, set an icon. One rule can hold **several branches**, first match wins; a manual run can target **several selected blocks**, and manual automations are reachable from "My automations…" in the block menu, with the ones you use most pinned to the top of the command palette; option cycling can be limited to a whitelist. Disabled/active is part of the definition and travels with the library, so a rule you got from somewhere else never starts firing on its own. Each run is one transaction—a failure rolls the whole batch back, and one undo reverses the run. A branch can also hand off to an **AI recipe** (below): a manual run goes straight to proposal review, while an event hit shows a confirmation card before anything is sent.
+
+**AI.** Desktop can talk to your own model service: add a config in Settings → AI (OpenAI-compatible base URL, model, key). The key goes into the system keychain and is used only in the main process, never returned to the renderer; model configs belong to this machine, not to the library, and never sync. Right-click a block for the AI submenu: **pick icons** (by meaning, falling back to an emoji) and **tidy into reviewable steps**.
+
+![The AI submenu in the block menu: pick icons or tidy into reviewable steps; nothing is written until you approve](shots/overlay-AI菜单.png)
+
+AI never writes directly. It produces a table of steps, and the review sheet shows one row per step as "current → proposed": existing values are kept by default and only overwritten when you check them; right before writing, the same check runs again, and if the library changed without your consent the whole batch is skipped. Once approved, it is still one transaction and one undo. Approved steps can be **saved as an ordinary automation**, which then runs them as written without asking the model again.
+
+An **AI recipe** decides what the model reads and how it is asked: body / children / candidate directories, which fields, the budget, and which steps it may propose. Two built-ins ("Pick icons" and "Tidy") can be copied and edited; an event-triggered rule can carry a recipe, and a hit opens a confirmation card listing the blocks and content to send—nothing leaves the machine until you click "Call AI". With no config you get one actionable message instead of a silent failure.
 
 **Read.** The direct children of a page (or any block) can be shown in seven ways: outline, table, outline table, cards / board / gallery, calendar, mind map, and tabs. Query results switch among outline, table, cards, and calendar. Each view's options panel gathers sorting, filtering, grouping, and display; card grids can pin a fixed number of columns, and the calendar has year/month/week/day scales. The properties drawer now has a View page: current view, management menu and the same options panel in one place.
 
@@ -111,6 +122,7 @@ Mouse: the block handle sits to the left of each row and turns into a drag grip 
 - **Desktop**: each library is a directory under "Documents/Qua" (`repos/<id>/`); content lives in `qua.db` (SQLite), and images are stored by content hash under `assets/`. Every edit writes only what changed. `Qua/app.json` records the library list. The first launch opens a Help Library; after that, switch libraries from the "Library" card in the left slot. Each library row's `⋯` can rename it, open its folder, or remove it from the list (the folder stays on disk); the list footer can create a library (name only, fixed library root) or add an existing library.
 - **Browser**: text and structure live in localStorage, inline images in IndexedDB; back up before switching devices or clearing browser data.
 - **Deletion**: soft deletes; the trash restores with one click, and only emptying the trash is final.
+- **AI keys**: stored only in the system keychain (encrypted with `safeStorage`); they never enter the library or sync, and are never shown back. Model configs stay on this machine.
 
 ---
 

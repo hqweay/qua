@@ -138,6 +138,17 @@ await scene('overlay-块菜单', async (p) => {
   })
 })
 
+// AI 子菜单：不配模型也能看（行是「配图标」「整理」，点下去才需要配置）
+await scene('overlay-AI菜单', async (p) => {
+  await p.evaluate(() => {
+    const el = document.querySelectorAll('.blk .marker')[1]
+    el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  })
+  await p.waitForTimeout(150)
+  await p.locator('.layer .layer-item').filter({ hasText: 'AI' }).first().click()
+  await p.waitForTimeout(250)
+})
+
 await scene('overlay-斜杠菜单', async (p) => {
   await p.evaluate(() => {
     const bs = window.__qua.blocks()

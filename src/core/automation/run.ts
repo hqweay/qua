@@ -24,18 +24,14 @@ import type { AutomationBranch, AutomationDef, AutomationStep } from './automati
 import { firstMatchingBranch } from './automation.ts'
 import type { QueryNode } from '../query/query.ts'
 import type { KbClient, Tx } from '../kb/types.ts'
+import { STEP_COMMANDS } from '../commands/capabilities.ts'
 
-/** 手动链可用的命令 → 原语（**闭集**：加一步先在这里立一条，递归天然进不来） */
-export const STEP_COMMANDS: readonly string[] = [
-  'core.props/set-value',
-  'core.props/clear-value',
-  'core.props/cycle',
-  'core.tags/add',
-  'core.tags/remove',
-  'core.tree/insert-child',
-  'core.tree/move',
-  'core.block/set-icon',
-]
+export { STEP_COMMANDS }
+
+/**
+ * 步骤命令的执行面来自能力注册表（`commands/capabilities.ts` 的 `execute` 布尔）。
+ * 这里只保留原语分派；注册表声明「有哪些」，switch 回答「怎么跑」。
+ */
 
 /**
  * 分支条件求值：与查询同一份 `matchesSpec`；条件引用了删掉的标签／坏形状时按「不满足」
@@ -68,6 +64,8 @@ export type AutomationBlockReason =
   | 'broken'
   /** 批量运行靠「如果」圈目标：没有条件就是全库，宁可拒也不猜 */
   | 'needWhen'
+  /** 这一组目标里有 AI 分支：提案要逐块审阅，不能当固定步骤批量跑 */
+  | 'aiNeedsReview'
 
 export interface AutomationGuards {
   ok: boolean
@@ -92,6 +90,8 @@ export function manualRunGuards(
   // 防自改：规则改自己的定义（enabled／branches）没有任何合理读法，还会自我递归
   if (targetId === automationId) return { ok: false, reason: 'selfTarget' }
   if (branch === undefined) return { ok: false, reason: 'whenFailed' }
+  // AI 分支的动作是「问模型出步骤」：没有 step 也能跑，但绝不能再落回固定步骤
+  if (branch.recipeId !== undefined) return { ok: true }
   if (branch.steps.length === 0) return { ok: false, reason: 'noSteps' }
   return { ok: true }
 }
@@ -106,6 +106,8 @@ export function batchRunGuards(def: AutomationDef | null): AutomationGuards {
   if (!def.enabled) return { ok: false, reason: 'disabled' }
   if (!def.triggers.some((tr) => tr === 'manual')) return { ok: false, reason: 'noManual' }
   if (targetWhens(def).length === 0) return { ok: false, reason: 'needWhen' }
+  // 批量会绕过审阅：有 AI 分支就不提供批量，和运行选择器的口径一致
+  if (def.branches.some((b) => b.recipeId !== undefined)) return { ok: false, reason: 'aiNeedsReview' }
   if (def.branches.every((b) => b.steps.length === 0)) return { ok: false, reason: 'noSteps' }
   return { ok: true }
 }
@@ -136,11 +138,13 @@ export function explicitTargetsGuards(
   if (!def.triggers.some((tr) => tr === 'manual')) return { ok: false, reason: 'noManual' }
   const valid = targetIds.filter((id) => id !== automationId && get(id) !== undefined)
   if (valid.length === 0) return { ok: false, reason: 'noTarget' }
-  const runnable = valid.some((id) => {
+  const branches = valid.map((id) => {
     const target = get(id)!
-    const branch = firstMatchingBranch(def.branches, (when) => matchesWhen(when, target))
-    return branch !== undefined && branch.steps.length > 0
+    return firstMatchingBranch(def.branches, (when) => matchesWhen(when, target))
   })
+  // 多选面里只要有一块走 AI，就不能整批跑固定步骤——提案要逐块审阅
+  if (branches.some((b) => b?.recipeId !== undefined)) return { ok: false, reason: 'aiNeedsReview' }
+  const runnable = branches.some((b) => b !== undefined && b.steps.length > 0)
   if (!runnable) return { ok: false, reason: 'whenFailed' }
   return { ok: true }
 }

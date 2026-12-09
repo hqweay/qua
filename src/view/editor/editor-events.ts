@@ -392,6 +392,16 @@ export interface EditorBridge {
    */
   onBlockMenu: (blockId: string, rect: DOMRect, appearanceHost?: string, trigger?: HTMLElement) => void
   /**
+   * **右键落在正文的文本选区上**（选区非空、且落点在选区里）。
+   *
+   * 与块菜单是**两个操作对象**：选区问「这段字变什么样」，块菜单问「这一块做什么」。
+   * 同一个 `.blk` 里两者都存在，判据只有一个：**此刻有没有一段非空文本选区、
+   * 右键是否落在其中**。没有选区 ⇒ 落到块菜单（现行行为不变）。
+   *
+   * ⚠️ 未接 ⇒ 退回块菜单，不是「点了没反应」：事件层少一个分流，不少一个菜单。
+   */
+  onTextSelMenu?: (blockId: string, rect: DOMRect) => void
+  /**
    * **原子边缘 6px 带的点击吸附**：点击落在行内原子左右缝隙带时，把光标放到原子的
    * 模型边界上（左缘 ⇒ 原子前，右缘 ⇒ 原子后），返回是否吸附成功。
    * 为什么在编辑器里判：带内换算要用 `offsetIn`（DOM→模型偏移），只有它认识
@@ -1325,6 +1335,35 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const target = e.target as HTMLElement
     const el = target.closest<HTMLElement>('[data-block-id]')
     if (!el?.dataset.blockId) return
+    /**
+     * **右键落在正文的一段非空文本选区里 ⇒ 交给系统原生菜单**（复制/剪切/查询/朗读/服务）。
+     *
+     * 判据只有两条：①此刻有一段非空选区；②右键那一点在它的某个矩形里。
+     * 两条都成立就直接返回、**不 preventDefault** ⇒ 系统菜单在指针处弹出。
+     * 否则落到下面的块菜单（现行行为零变化）。
+     *
+     * ⚠️ **必须排在 `preventDefault()` 之前**：一旦吞掉事件，主进程的
+     *    `context-menu` 根本不会来（实测已验），系统菜单就被静默压住了。
+     * ⚠️ **为什么不自己画一份**：选区这一层问的是「这段字怎么办」，复制/剪切/
+     *    查询/朗读/系统服务平台都有；自绘一份只会在划选气泡旁边**重复一遍剪贴板**。
+     *    气泡回答的是「这段字变什么样」（格式），两者不是同一个问题。
+     * ⚠️ 原生菜单里的「拷贝／剪切」走 Chromium 的编辑命令 ⇒ 本文件顶上那两个
+     *    `copy`/`cut` 监听照常触发，行内原子投影与会话账一个字都不用改（实测已验）。
+     * ⚠️ 为什么按**几何**判而不按 `anchorNode`：选区可以跨行、跨原子，锚点在哪一块
+     *    不说明用户指的是哪一段；「点在不在选区里」正是浏览器判断「这次右键是选区的
+     *    还是新起一个光标」的那份判据。块标/原子/备注/露面不在选区矩形里，
+     *    所以它们照旧走各自的菜单，不会被这套判据顶掉。
+     */
+    {
+      const textSel = document.getSelection()
+      if (textSel && textSel.rangeCount > 0 && !textSel.isCollapsed) {
+        const r = textSel.getRangeAt(0)
+        const inSel = Array.from(r.getClientRects()).some(
+          (box) => e.clientX >= box.left && e.clientX <= box.right && e.clientY >= box.top && e.clientY <= box.bottom,
+        )
+        if (inSel) return
+      }
+    }
     e.preventDefault()
     const rect = new DOMRect(e.clientX, e.clientY, 0, 0)
     /**

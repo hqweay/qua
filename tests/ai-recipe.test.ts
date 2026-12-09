@@ -1,7 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  AI_RECIPE_PLACEHOLDERS,
   allAiRecipes,
   builtinAiRecipes,
   normalizeAiRecipes,
@@ -15,11 +14,9 @@ import {
 const base: AiRecipe = {
   id: 'custom/test',
   name: 'Test',
-  scene: 'organize',
-  kind: 'steps',
   system: 'System text.',
-  user: '{{blocks}}',
-  context: { blocks: true, children: false, tags: false, candidates: false, properties: [] },
+  instruction: 'Do the thing.',
+  context: { blocks: true, children: false, candidates: false, properties: [] },
   budget: { maxBlocks: 20, maxChildren: 6, maxChars: 80 },
 }
 
@@ -32,33 +29,27 @@ function recipe(over: Partial<AiRecipe> = {}): AiRecipe {
   }
 }
 
-test('builtins: stable ids, scene/kind, exact user templates, budget and context', () => {
+test('builtins: one protocol, icon is a scoped preset, context is explicit', () => {
   const list = builtinAiRecipes()
   assert.deepEqual(list.map((r) => r.id), ['builtin/icon', 'builtin/organize'])
-  assert.deepEqual(
-    list.map((r) => [r.scene, r.kind]),
-    [
-      ['icon', 'icon'],
-      ['organize', 'steps'],
-    ],
-  )
-  assert.equal(list[0]!.user, '{{blocks}}')
-  assert.equal(list[1]!.user, '{"blocks":{{blocks}},"tags":{{tags}},"candidates":{{candidates}}}')
-  assert.deepEqual(list[0]!.context, { blocks: true, children: true, tags: false, candidates: false, properties: [] })
-  assert.deepEqual(list[1]!.context, { blocks: true, children: true, tags: true, candidates: true, properties: [] })
+  assert.deepEqual(list.map((r) => r.icon), ['lucide:sparkles', 'lucide:wand-sparkles'])
+  assert.deepEqual(list[0]!.allow, ['core.block/set-icon'], 'the icon preset is just a narrow scope')
+  assert.equal(list[1]!.allow, undefined, 'the generic recipe allows every proposable capability')
+  assert.deepEqual(list[0]!.context, { blocks: true, children: true, candidates: false, properties: [] })
+  assert.deepEqual(list[1]!.context, { blocks: true, children: true, candidates: true, properties: [] })
   for (const r of list) {
+    assert.ok(r.instruction.trim() !== '', 'a recipe must say what to do')
     assert.deepEqual(r.budget, { maxBlocks: 20, maxChildren: 6, maxChars: 80 })
     assert.deepEqual(validateAiRecipe(r), [])
   }
 })
 
-test('resolve: explicit id wins, scene fallback prefers builtin, missing id is not guessed', () => {
-  const custom = recipe({ id: 'custom/organize', scene: 'organize', name: 'Custom' })
-  assert.equal(resolveAiRecipe([custom], { scene: 'icon' })?.id, 'builtin/icon')
-  assert.equal(resolveAiRecipe([custom], { scene: 'organize' })?.id, 'builtin/organize')
-  assert.equal(resolveAiRecipe([custom], { scene: 'organize', id: 'custom/organize' })?.id, 'custom/organize')
-  assert.equal(resolveAiRecipe([custom], { scene: 'organize', id: 'missing' }), null)
-  assert.equal(resolveAiRecipe([custom], {}), null)
+test('resolve: id lookup only; the caller owns the default fallback', () => {
+  const custom = recipe({ id: 'custom/organize', name: 'Custom' })
+  assert.equal(resolveAiRecipe([custom], 'builtin/icon')?.id, 'builtin/icon')
+  assert.equal(resolveAiRecipe([custom], 'builtin/organize')?.id, 'builtin/organize')
+  assert.equal(resolveAiRecipe([custom], 'custom/organize')?.id, 'custom/organize')
+  assert.equal(resolveAiRecipe([custom], 'missing'), null)
 })
 
 test('normalize: custom-only, invalid dropped, first duplicate wins, cap 50', () => {
@@ -77,37 +68,25 @@ test('normalize: custom-only, invalid dropped, first duplicate wins, cap 50', ()
 })
 
 test('normalize: extra fields are stripped so a recipe cannot carry a model or key', () => {
-  const dirty = { ...recipe({ id: 'custom/clean' }), model: 'secret-model', apiKey: 'secret-key' }
+  const dirty = { ...recipe({ id: 'custom/clean', icon: 'lucide:star' }), model: 'secret-model', apiKey: 'secret-key' }
   const out = normalizeAiRecipes([dirty])
   assert.equal(out.length, 1)
-  assert.deepEqual(out[0], recipe({ id: 'custom/clean' }))
+  assert.deepEqual(out[0], recipe({ id: 'custom/clean', icon: 'lucide:star' }), 'a recipe icon is content, not a secret')
 })
 
-test('validate: the closed placeholder set accepts every documented token', () => {
-  assert.deepEqual(AI_RECIPE_PLACEHOLDERS, ['blocks', 'candidates', 'text', 'children', 'tags'])
+test('validate: context/instruction/budget/allow/icon shapes', () => {
+  assert.deepEqual(validateAiRecipe(recipe()), [])
   assert.deepEqual(
-    validateAiRecipe(
-      recipe({
-        system: '{{text}}{{children}}{{prop:priority}}',
-        user: '{{blocks}}{{tags}}{{candidates}}',
-        context: { properties: ['priority'] },
-      }),
-    ),
+    validateAiRecipe(recipe({ context: { blocks: false, children: false, candidates: false, properties: ['p1'] } })),
     [],
   )
-})
-
-test('validate: unknown placeholders, property tokens and malformed fields report distinct codes', () => {
-  assert.deepEqual(validateAiRecipe(recipe({ user: '{{bogus}}' })), ['unknown-placeholder'])
-  assert.deepEqual(validateAiRecipe(recipe({ user: '{{prop:}}' })), ['unknown-placeholder'])
-  assert.deepEqual(validateAiRecipe(recipe({ user: '{{prop:missing}}' })), ['bad-property'])
-  assert.deepEqual(validateAiRecipe(recipe({ context: { properties: [7] } })), ['bad-property'])
 
   const badContext = recipe()
   assert.deepEqual(
     validateAiRecipe({ ...badContext, context: { ...badContext.context, blocks: 'yes' } }),
     ['bad-context'],
   )
+  assert.deepEqual(validateAiRecipe({ ...recipe(), context: { ...recipe().context, properties: [7] } }), ['bad-property'])
 
   const badFields = {
     ...recipe(),
@@ -116,7 +95,7 @@ test('validate: unknown placeholders, property tokens and malformed fields repor
     scene: 'x',
     kind: 'x',
     system: 1,
-    user: 2,
+    instruction: 2,
     budget: { maxBlocks: 0, maxChildren: 6, maxChars: 80 },
   }
   const codes = validateAiRecipe(badFields)
@@ -131,114 +110,67 @@ test('validate: unknown placeholders, property tokens and malformed fields repor
   }
 })
 
-test('render: every documented placeholder has its own conversion', () => {
+test('validate: 能力范围只收窄、闭集、非空、去重；图标可选但必须非空', () => {
+  assert.deepEqual(validateAiRecipe(recipe({ allow: ['core.block/set-icon'] })), [])
+  assert.ok(validateAiRecipe(recipe({ allow: [] })).includes('bad-allow'))
+  assert.ok(validateAiRecipe(recipe({ allow: ['core.tree/move'] })).includes('bad-allow'))
+  assert.ok(validateAiRecipe(recipe({ allow: ['core.tags/add', 'core.tags/add'] })).includes('bad-allow'))
+  assert.deepEqual(validateAiRecipe(recipe({ icon: 'lucide:star' })), [])
+  assert.ok(validateAiRecipe(recipe({ icon: '' })).includes('bad-icon'))
+  assert.ok(validateAiRecipe(recipe({ icon: 7 as unknown as string })).includes('bad-icon'))
+})
+
+const values: AiRecipeValues = {
+  blocks: [
+    { id: 'b1', text: 'Alpha', children: ['c1', 'c2'] },
+    { id: 'b2', text: 'Beta', children: ['c3'] },
+  ],
+  candidates: { tags: ['t1'] },
+  properties: { score: 3 },
+}
+
+test('render: user payload is composed from instruction + selected reads', () => {
   const r = recipe({
-    system: 'Plain',
-    user: '{{blocks}}|{{text}}|{{children}}|{{tags}}|{{candidates}}|{{prop:score}}|{{prop:note}}',
-    context: { properties: ['score', 'note'] },
+    instruction: 'Do it.',
+    context: { blocks: true, children: false, candidates: true, properties: ['score'] },
   })
-  const values: AiRecipeValues = {
+  const out = renderAiRecipePrompt(r, values)
+  assert.deepEqual(JSON.parse(out.user), {
+    instruction: 'Do it.',
     blocks: [
-      { id: 'b1', text: 'Alpha', children: ['c1', 'c2'] },
-      { id: 'b2', text: 'Beta', children: ['c3'] },
-    ],
-    tags: [{ id: 't1', name: 'Tag' }],
-    candidates: { tags: ['t1'] },
-    properties: { score: 3, note: 'hi' },
-  }
-  assert.equal(
-    renderAiRecipePrompt(r, values).user,
-    JSON.stringify([
       { id: 'b1', text: 'Alpha' },
       { id: 'b2', text: 'Beta' },
-    ]) +
-      '|Alpha\nBeta|c1\nc2\nc3|' +
-      JSON.stringify([{ id: 't1', name: 'Tag' }]) +
-      '|' +
-      JSON.stringify({ tags: ['t1'] }) +
-      '|3|hi',
-  )
-})
-
-test('render: absent tags/candidates default, missing property and unknown token throw', () => {
-  assert.equal(renderAiRecipePrompt(recipe({ user: '{{tags}}/{{candidates}}' }), { blocks: [] }).user, '[]/null')
-
-  const propRecipe = recipe({ user: '{{prop:score}}', context: { properties: ['score'] } })
-  assert.throws(() => renderAiRecipePrompt(propRecipe, { blocks: [] }), /unknown property/)
-  assert.equal(renderAiRecipePrompt(propRecipe, { blocks: [], properties: { score: { a: 1 } } }).user, '{"a":1}')
-  assert.throws(() => renderAiRecipePrompt(recipe({ user: '{{bogus}}' }), { blocks: [] }), /unknown placeholder/)
-})
-
-test('render: budget caps blocks, each text, and flattened children before substitution', () => {
-  const r = recipe({
-    user: '{{blocks}}|{{text}}|{{children}}',
-    budget: { maxBlocks: 2, maxChildren: 2, maxChars: 3 },
-  })
-  const values: AiRecipeValues = {
-    blocks: [
-      { id: 'b1', text: 'abcdef', children: ['c1', 'c2', 'c3'] },
-      { id: 'b2', text: 'ghijkl', children: ['c4', 'c5'] },
-      { id: 'b3', text: 'mnopqr', children: ['c6'] },
     ],
-  }
-  assert.equal(
-    renderAiRecipePrompt(r, values).user,
-    JSON.stringify([
-      { id: 'b1', text: 'abc' },
-      { id: 'b2', text: 'ghi' },
-    ]) + '|abc\nghi|c1\nc2',
-  )
-  assert.deepEqual(
-    values.blocks.map((b) => b.text),
-    ['abcdef', 'ghijkl', 'mnopqr'],
-    'rendering must not mutate the caller values',
-  )
-})
-
-test('render: steps append a fixed envelope carrying the existing execution contract', () => {
-  const custom = recipe({ system: 'CUSTOM STEPS SYSTEM', user: '{{blocks}}' })
-  const out = renderAiRecipePrompt(custom, { blocks: [] })
-  assert.ok(out.system.startsWith('CUSTOM STEPS SYSTEM\n\n'))
-  for (const needle of [
-    'JSON only',
-    '"steps"',
-    '"drafts"',
-    'core.tags/add',
-    'core.props/set-value',
-    'core.block/set-icon',
-    'never invent an id',
-    'choice id',
-    'drafts',
-  ]) {
-    assert.ok(out.system.includes(needle), `missing envelope clause: ${needle}`)
-  }
-  const other = recipe({ system: 'OTHER', user: '{{blocks}}' })
-  const otherOut = renderAiRecipePrompt(other, { blocks: [] })
-  assert.equal(out.system.slice('CUSTOM STEPS SYSTEM'.length), otherOut.system.slice('OTHER'.length))
-})
-
-test('render: icon append a fixed envelope with the JSON-only icon contract', () => {
-  const icon = recipe({ kind: 'icon', scene: 'icon', system: 'CUSTOM ICON SYSTEM', user: '{{blocks}}' })
-  const out = renderAiRecipePrompt(icon, { blocks: [] })
-  assert.ok(out.system.startsWith('CUSTOM ICON SYSTEM\n\n'))
-  for (const needle of ['JSON only', '"icons"', 'Lucide', 'emoji', 'Skip any block']) {
-    assert.ok(out.system.includes(needle), `missing envelope clause: ${needle}`)
-  }
-  const other = recipe({ kind: 'icon', scene: 'icon', system: 'OTHER ICON' })
-  const otherOut = renderAiRecipePrompt(other, { blocks: [] })
-  assert.equal(out.system.slice('CUSTOM ICON SYSTEM'.length), otherOut.system.slice('OTHER ICON'.length))
-})
-
-test('render: built-in steps template produces the original JSON envelope shape', () => {
-  const builtin = builtinAiRecipes()[1]!
-  const out = renderAiRecipePrompt(builtin, {
-    blocks: [{ id: 'b1', text: 'Alpha', children: ['ignored'] }],
-    tags: [{ id: 't1', name: 'Tag' }],
-    candidates: { tags: ['t1'] },
+      candidates: { tags: ['t1'] },
+    properties: { score: 3 },
   })
-  assert.deepEqual(JSON.parse(out.user), {
-    blocks: [{ id: 'b1', text: 'Alpha' }],
-    tags: [{ id: 't1', name: 'Tag' }],
-    candidates: { tags: ['t1'] },
+  assert.ok(out.system.startsWith('System text.\n\n'))
+  assert.match(out.system, /core\.tags\/add/)
+})
+
+test('render: unselected reads are omitted; children add indented lines; budget caps', () => {
+  const r = recipe({
+    context: { blocks: true, children: true, candidates: false, properties: [] },
+    budget: { maxBlocks: 1, maxChildren: 1, maxChars: 3 },
   })
+  const out = JSON.parse(renderAiRecipePrompt(r, values).user)
+  assert.deepEqual(out, {
+    instruction: 'Do the thing.',
+    blocks: [{ id: 'b1', text: 'Alp\n  c1' }],
+  })
+
+  const idsOnly = recipe({ context: { blocks: false, children: true, candidates: false, properties: [] } })
+  assert.deepEqual(JSON.parse(renderAiRecipePrompt(idsOnly, values).user), {
+    instruction: 'Do the thing.',
+    blocks: [{ id: 'b1' }, { id: 'b2' }],
+  })
+})
+
+test('render: envelope forms follow the recipe scope', () => {
+  const iconOnly = recipe({ allow: ['core.block/set-icon'] })
+  const out = renderAiRecipePrompt(iconOnly, { blocks: [] })
+  assert.match(out.system, /core\.block\/set-icon/)
+  assert.doesNotMatch(out.system, /core\.tags\/add/)
+  assert.doesNotMatch(out.system, /Only remove a tag/)
+  assert.match(renderAiRecipePrompt(recipe(), { blocks: [] }).system, /core\.tags\/remove/)
 })

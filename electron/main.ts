@@ -27,6 +27,7 @@ import {
   type WebContents,
 } from 'electron'
 import { createHttpTransports } from './net/transport.ts'
+import { textMenuTemplate } from './context-menu.ts'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -422,6 +423,51 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
     // 外链交给系统浏览器，绝不在 app 里开新窗（否则就是一个没有菜单的裸 Chromium）
     if (/^https?:/.test(url)) void shell.openExternal(url)
     return { action: 'deny' }
+  })
+  /**
+   * **正文里的文本选区 → 系统原生右键菜单**。
+   *
+   * 为什么是原生而不是自绘：选区这一层问的是「这段字怎么办」——复制、剪切、
+   * 查询、朗读、系统服务都由平台已经实现好了，自绘一份只会和划选气泡**重复**
+   * （气泡回答的是「这段字变什么样」，那是格式，不是剪贴板）。
+   * 原生菜单里的「拷贝／剪切」走 Chromium 的编辑命令 ⇒ renderer 上我们已有的
+   * `copy`/`cut` 监听照常触发（行内原子投影、会话账都在那一层，实测已验）。
+   *
+   * ⚠️ **判据住在 renderer**：它只在「落点不在任何受管面上」时才让事件冒到主进程
+   *    （`preventDefault` 会完全抑制这个事件，实测已验）——所以这里不需要猜
+   *    「这一次是哪种区」，主进程只负责「文本框里给编辑菜单，其余不干预」。
+   */
+  w.webContents.on('context-menu', (_e, params) => {
+    /**
+     * 表单控件里的**文本输入**（`formControlType` 是 Electron 给的具体类型名，
+     * 不是 HTML 标签名）：`input-text`／`text-area`／搜索框等都算。
+     * 选择器、按钮、复选框不算——它们没有「一段字」可复制。
+     */
+    const isTextInput =
+      params.isEditable &&
+      (params.formControlType === 'input-text' ||
+        params.formControlType === 'input-search' ||
+        params.formControlType === 'input-password' ||
+        params.formControlType === 'input-email' ||
+        params.formControlType === 'input-url' ||
+        params.formControlType === 'input-number' ||
+        params.formControlType === 'text-area')
+    // 正文（非表单控件）的选区：交给系统菜单。没有选中也没有表单控件 ⇒ 不开菜单
+    // （块菜单由 renderer 的 contextmenu 分支自己 preventDefault 后自绘）。
+    if (!params.selectionText && !isTextInput) return
+    Menu.buildFromTemplate(
+      textMenuTemplate(
+        {
+          isTextInput,
+          isEditable: params.isEditable,
+          platform: process.platform,
+        },
+        (id) => t(id as Parameters<typeof t>[0]),
+      ) as MenuItemConstructorOptions[],
+    ).popup({
+      // 带上 frame，macOS 的系统级条目（服务／查询／朗读／写作工具）才会启用
+      frame: w.webContents.mainFrame,
+    })
   })
   w.webContents.on('will-navigate', (e, url) => {
     const devOk = DEV_URL && url.startsWith(DEV_URL)

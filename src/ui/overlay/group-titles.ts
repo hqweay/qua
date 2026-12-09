@@ -8,25 +8,32 @@ import { t } from '../../core/infra/msg.ts'
 
 const GROUP_TITLES: Record<string, string> = {
   'block/1-basic': t('menu.group.basic'),
-  'block/2-structure': t('menu.group.structure'),
-  'block/3-role': t('menu.group.identity'),
+  // 「这一块」：它是什么、摆在哪、长什么样、属于谁
+  'block/2-block': t('menu.group.structure'),
   'block/4-inline': t('menu.group.inline'),
 
   'block/0-belongs': t('menu.group.belongs'),
+  // 露面行自己那两件事（在这一次露面旁边建块）：与源块的「新建块」不是同一件事
+  'block/3-appearance': t('menu.group.appearance'),
   'block/5-view': t('menu.group.viewNav'),
   'block/6-delete': t('menu.group.delete'),
   // AI 动作单独一组：它们都会发外部请求、都有成本，混进「结构」里会被当成普通编辑
   'block/7-ai': t('menu.group.ai'),
-  'blockSel/3-ai': t('menu.group.ai'),
+  // 块选区独有的那一组（取消块选择）：与删除分组分节，避免读成同一种动作
+  'block/8-selection': t('menu.group.clearSelect'),
   'blockAi/1': t('menu.group.ai'),
-  // 多选菜单的删除组：与单块菜单同一条判据——危险动作压轴、带标题分节（复用同一个词典键）
-  'blockSel/2-delete': t('menu.group.delete'),
   // 查询/派生栏的选择条：值 / 复制 / 删除，与块选区菜单同一套分组名
   'viewSel/1-value': t('menu.group.value'),
   'viewSel/2-copy': t('menu.group.copy'),
   'viewSel/3-delete': t('menu.group.delete'),
   'blockCopy/1': t('menu.group.copy'),
   'blockInsert/1': t('menu.group.insert'),
+  'blockNew/1': t('menu.group.newBlock'),
+  'blockImage/1': t('menu.group.imageSize'),
+  'blockImage/2': t('menu.group.imageAlign'),
+  'embedPaste/1': t('menu.group.pasteAs'),
+  'blockMove/1': t('menu.group.position'),
+  'blockRole/1': t('menu.group.identity'),
   'blockKind/1': t('menu.group.blockKind'),
   'codeLang/1': t('menu.group.language'),
   'slash/1-structure': t('menu.group.structure'),
@@ -60,6 +67,9 @@ const GROUP_TITLES: Record<string, string> = {
   'view/8-sort': t('menu.group.viewSort'),
   'view/9-add': t('menu.group.viewAdd'),
 }
+
+/** 已登记的分组 id（测试据此查「改名后的孤儿」，别让映射表长出无人使用的条目） */
+export const GROUP_TITLE_KEYS: string[] = Object.keys(GROUP_TITLES)
 
 export function groupTitle(g: string | undefined): string {
   if (!g) return ''

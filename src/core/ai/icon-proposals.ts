@@ -129,18 +129,6 @@ export function composePromptText(title: string, childLines: readonly string[]):
   return lines.join('\n')
 }
 
-/** 问模型的提示词（一次整批；`ids` 与正文一一对应） */
-export function buildIconPrompt(items: readonly { id: string; text: string }[]): { system: string; user: string } {
-  return {
-    system:
-      'You pick icons for outline blocks. Reply with JSON only: an object {"icons": [{"id": string, "icon": string}]}. ' +
-      'The icon must be one Lucide icon name (lowercase, hyphenated, e.g. "rocket", "book-open") or a single emoji. ' +
-      'Only use names you are sure exist; if you are unsure of the exact name, reply with a single emoji instead. ' +
-      'Skip any block that has no clear meaning by leaving it out of "icons". Do not explain.',
-    user: JSON.stringify(items.map((i) => ({ id: i.id, text: i.text }))),
-  }
-}
-
 /** 第二轮的一块：正文 ＋ 本地搜出的候选名（可能为空） */
 export interface IconRetryItem {
   id: string

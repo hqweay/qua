@@ -22,6 +22,7 @@ import type { AutomationStep } from '../automation/automation.ts'
 import { valuesOk, type PropKind } from '../props/props.ts'
 import { extractJson } from './icon-proposals.ts'
 import { iconFromModelText, type IconCatalog } from './icon-value.ts'
+import { allowedCommands, proposalFormsFor } from '../commands/capabilities.ts'
 
 /** 一块喂给模型的项（正文投影，调用方负责截断） */
 export interface AiApplyItem {
@@ -32,6 +33,8 @@ export interface AiApplyItem {
 /** 模型只许从这些候选里挑 id——「先查后指」的本地读面 */
 export interface AiApplyCandidates {
   tags: readonly { id: string; name: string }[]
+  /** 每个目标块当前的标签：摘标签的输出域（全库标签表回答不了「这块挂着什么」） */
+  blockTags: readonly { blockId: string; tags: readonly { id: string; name: string }[] }[]
   propDefs: readonly {
     id: string
     label: string
@@ -47,13 +50,13 @@ export interface AiApplyProposal {
   drafts: string[]
   /** 模型给了但本地判掉的数（不静默：审阅面要说一句） */
   skipped: number
+  /** 非法图标名：留给调用方做一次「搜图标目录再问」的修复（图标协议的唯一遗产） */
+  iconMisses: { blockId: string; raw: string }[]
 }
 
 /** 成本闸：一次调用最多收下多少条 */
 export const AI_APPLY_MAX_STEPS = 40
 export const AI_APPLY_MAX_DRAFTS = 8
-
-const STEP_CMDS = ['core.tags/add', 'core.props/set-value', 'core.block/set-icon'] as const
 
 function record(v: unknown): Record<string, unknown> | null {
   return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
@@ -74,20 +77,21 @@ function list(parsed: unknown, key: string): unknown[] {
 export function buildApplyStepsPrompt(
   items: readonly AiApplyItem[],
   c: AiApplyCandidates,
+  allow?: readonly string[],
 ): { system: string; user: string } {
   const system =
     'You prepare outline edits for a person to review. Reply with JSON only, an object ' +
     '{"steps": [...], "drafts": [...]}. Each step is one of: ' +
-    '{"id": blockId, "cmd": "core.tags/add", "tagId": tagId} | ' +
-    '{"id": blockId, "cmd": "core.props/set-value", "propId": propId, "value": value} | ' +
-    '{"id": blockId, "cmd": "core.block/set-icon", "icon": "lucide:<name>" or one emoji}. ' +
+    `${proposalFormsFor(allow).join(' | ')}. ` +
     'Use only block ids, tag ids, prop ids and choice ids from the input; never invent an id. ' +
     'For a select property the value must be a choice id. ' +
+    'Only remove a tag that the block currently has (its current tag ids are in blockTags). ' +
     'If a tag, field or choice is missing, put a short Chinese suggestion in "drafts" instead of creating it. ' +
     'Skip blocks you cannot judge. Do not explain.'
   const user = JSON.stringify({
     blocks: items.map((i) => ({ id: i.id, text: i.text })),
     tags: c.tags,
+    blockTags: c.blockTags,
     properties: c.propDefs,
   })
   return { system, user }
@@ -100,12 +104,16 @@ export function parseApplySteps(
   text: string,
   ids: readonly string[],
   c: AiApplyCandidates,
+  allow?: readonly string[],
 ): AiApplyProposal {
   const parsed = extractJson(text)
   const known = new Set(ids)
+  const permitted = allowedCommands(allow)
   const tags = new Set(c.tags.map((t) => t.id))
+  const blockTags = new Map(c.blockTags.map((b) => [b.blockId, new Set(b.tags.map((t) => t.id))]))
   const defs = new Map(c.propDefs.map((d) => [d.id, d]))
   const steps: AutomationStep[] = []
+  const iconMisses: { blockId: string; raw: string }[] = []
   let skipped = 0
 
   for (const raw of list(parsed, 'steps')) {
@@ -114,14 +122,22 @@ export function parseApplySteps(
     if (!s) continue
     const blockId = str(s.id ?? s.blockId)
     const cmd = str(s.cmd)
-    if (!known.has(blockId) || !(STEP_CMDS as readonly string[]).includes(cmd)) {
+    if (!known.has(blockId) || !permitted.has(cmd)) {
       skipped++
       continue
     }
     let step: AutomationStep | null = null
+    let missedIcon = false
     if (cmd === 'core.tags/add') {
       const tagId = str(s.tagId)
       if (tags.has(tagId)) step = { cmd, args: { blockId, tagId } }
+    } else if (cmd === 'core.tags/remove') {
+      // 输出域是「这块现在挂着的标签」：全库标签表里有、但这块没有 ⇒ 不是可摘目标
+      const tagId = str(s.tagId)
+      if (blockTags.get(blockId)?.has(tagId) === true) step = { cmd, args: { blockId, tagId } }
+    } else if (cmd === 'core.props/clear-value') {
+      const propId = str(s.propId)
+      if (defs.has(propId)) step = { cmd, args: { blockId, propId } }
     } else if (cmd === 'core.props/set-value') {
       const propId = str(s.propId)
       const def = defs.get(propId)
@@ -137,9 +153,14 @@ export function parseApplySteps(
       const icon = str(s.icon)
       const candidate = icon === '' ? null : iconFromModelText(icon, c.iconCatalog)
       if (candidate && candidate.icon !== null) step = { cmd, args: { blockId, icon: candidate.icon } }
+      // 非法图标名不当场判死：调用方可以用它在目录里搜一次再问（修复环）
+      else if (icon !== '') {
+        iconMisses.push({ blockId, raw: icon })
+        missedIcon = true
+      }
     }
     if (step) steps.push(step)
-    else skipped++
+    else if (!missedIcon) skipped++
   }
 
   const drafts: string[] = []
@@ -148,7 +169,7 @@ export function parseApplySteps(
     const line = str(raw)
     if (line !== '') drafts.push(line)
   }
-  return { steps, drafts, skipped }
+  return { steps, drafts, skipped, iconMisses }
 }
 
 /**

@@ -59,6 +59,14 @@ export const SEED_EN: Record<string, string> = {
     'Block tag chips show just the name with the caret right beside it, opening the fields in place; mentions in the text still carry the hash sign.',
   '搜索面更顺手：左列平铺、片段两行，报错单独一条；常用查询存成书签，就在搜索框下。':
     'The search panel reads better: flat rows, two-line snippets, errors in their own strip; save frequent queries as bookmarks right under the search box.',
+  '右键块有「AI」子菜单：配图标、整理成待执行步骤。提案先列给你看，点头才写；模型配置在 设置 · AI。':
+    'Right-click a block for the AI submenu: pick icons, or tidy into reviewable steps. Proposals are listed first and nothing is written until you approve; model configs live in Settings · AI.',
+  'AI 配方决定 AI 看什么、怎么问；模型和密钥只留在这台机器上，随库走的是做法，不是账户。':
+    'AI recipes decide what the model reads and how it is asked; models and keys stay on this machine — the recipe travels with the library, the account does not.',
+  '自动化也能「设置图标」：一条规则跑完，顺手给块换张脸——「收尾」就是样本。':
+    'Automations can set icons too: one rule finishes the work and gives the block a new face — the "Wrap Up" sample does exactly that.',
+  '文本框里右键是系统原生菜单：剪切、复制、粘贴、全选，和别的桌面应用一样。':
+    'Right-clicking a text field opens the native system menu: cut, copy, paste, select all, just like any other desktop app.',
   '属性抽屉多了一页「视图」：当前看法、管理菜单、选项面板在一处，不用再挨个开浮层。':
     'The properties drawer now has a View page: current view, management menu, and options panel in one place, no more opening overlays one by one.',
   '左槽「目录」能按名字新建：输入框里没有同名项时出一行「新建」，页、标签、字段、自动化都行。':
@@ -357,6 +365,15 @@ export const SEED_EN: Record<string, string> = {
   '选项彻底删除': 'Purge Unused Choices',
   '复制为 Markdown': 'Copy as Markdown',
   '搜索命中显示来路': 'Show Where a Hit Came From',
+  'AI 配图标': 'AI Picks Icons',
+  'AI 整理成步骤': 'AI Tidies into Steps',
+  '提案审阅': 'Review Proposals',
+  'AI 配方': 'AI Recipes',
+  '事件规则调用 AI': 'Event Rules Call AI',
+  '自动化设置图标': 'Automation Sets Icons',
+  '菜单按对象分组': 'Menus Grouped by Object',
+  '原生右键菜单': 'Native Context Menu',
+  '搜索换列表淡入': 'Search List Cross-Fades',
   '双击行选整块': 'Double-Click to Select the Row',
   '筛选后日记流补更早': 'Filtered Feed Keeps Filling',
   '多分支自动化': 'Multi-branch Automations',
@@ -371,6 +388,7 @@ export const SEED_EN: Record<string, string> = {
   '自动化': 'Automation',
   '定时提醒': 'Scheduled Reminders',
   '图库管理': 'Asset Library Management',
+  'AI 整理：把选中的块理清': 'AI Tidy: Clean Up the Selected Blocks',
   /* ------------------------------------------- 任务状态词汇：种子里那份定义块与选项 */
   '任务状态': 'Task Status',
   '待办': 'To Do',

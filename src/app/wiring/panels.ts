@@ -1712,9 +1712,9 @@ export function setupPanels(deps: PanelsDeps) {
         opensChild: true,
         onActivate: openPropertyClear,
       },
-      { id: 'sel/copy-text', label: t('cmd.editor.copy-selected-blocks'), icon: 'lucide:clipboard', group: 'viewSel/2-copy' },
-      { id: 'sel/copy-refs', label: t('cmd.editor.copy-selected-block-refs'), icon: 'lucide:link', group: 'viewSel/2-copy' },
-      { id: 'sel/delete', label: `${t('cmd.editor.delete-selected-blocks')} · ${count}`, icon: 'lucide:trash', group: 'viewSel/3-delete' },
+      { id: 'sel/copy-text', label: t('cmd.editor.copy-block-text'), icon: 'lucide:clipboard', group: 'viewSel/2-copy' },
+      { id: 'sel/copy-refs', label: t('cmd.editor.copy-block-ref'), icon: 'lucide:link', group: 'viewSel/2-copy' },
+      { id: 'sel/delete', label: `${t('cmd.block.delete')} · ${count}`, icon: 'lucide:trash', group: 'viewSel/3-delete' },
     ]
     layers.openMenu({
       rows,
@@ -1725,14 +1725,14 @@ export function setupPanels(deps: PanelsDeps) {
       searchable: false,
       onPick: (row) => {
         if (row.id === 'sel/copy-text') {
-          run('core.editor/copy-blocks', { targetIds: targets, mode: 'text' })
+          run('core.editor/copy-block-text', { targetIds: targets })
           return
         }
         if (row.id === 'sel/copy-refs') {
-          run('core.editor/copy-blocks', { targetIds: targets, mode: 'refs' })
+          run('core.editor/copy-block-ref', { targetIds: targets })
           return
         }
-        if (row.id === 'sel/delete') run('core.blocks/delete-many', { targetIds: targets })
+        if (row.id === 'sel/delete') run('core.block/delete', { targetIds: targets })
       },
     })
   }

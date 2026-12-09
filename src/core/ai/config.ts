@@ -1,5 +1,5 @@
 /**
- * **模型配置**（纯判据：形状、校验、归一、按场景解析）。
+ * **模型配置**（纯判据：形状、校验、归一、按配方解析）。
  *
  * ## 一条配置 = 一个账户，不是一条模型
  *
@@ -7,7 +7,8 @@
  * 会让同一把 key 在钥匙串里存 N 份、轮换要改 N 处，而且几条记录会悄悄漂成
  * 「同账户不同端点」——指向同一个实物却没有守卫。
  *
- * 所以形状是 `{ baseUrl, 一把钥匙, 已知模型表, 默认模型 }`，场景只是在它之上挑一个模型。
+ * 所以形状是 `{ baseUrl, 一把钥匙, 已知模型表, 默认模型 }`；机器上再有一层
+ * 「默认用谁 + 哪份配方例外」。
  *
  * ## 为什么住设备态
  *
@@ -15,13 +16,15 @@
  * 凭据跟着库走就等于跟着每一台设备走。⇒ 配置与钥匙都留在这台机器。
  *
  * 判据的反面同样重要：**库态的值不许按 id 引用设备态的配置**。换一台机器那条引用就悬空，
- * 而悬空引用还躺在会同步的库内容里。场景映射因此也只能住设备态——它和配置同一层。
+ * 而悬空引用还躺在会同步的库内容里。所以「哪份配方用哪个模型」住设备态——
+ * 设备引用库态配方 id 是允许的方向（悬空时回默认、能显示），反过来不行。
  *
- * ## 场景是**命令的声明**，不是用户输入的字符串
+ * ## 为什么没有「场景」了
  *
- * 场景清单从命令表派生（见 `scenes.ts`）：声明了「这条命令由 AI 驱动」的命令，各带一个场景 id。
- * 用户永远不输入场景 ⇒ 它不会退化成第二个自由字符串；加一个 AI 功能 = 加一条命令，
- * 设置面自动多一行，不需要另一份会漂的候选表。
+ * 场景曾是「同类提案共用一个模型槽」的分组；现在只剩一种提案协议，
+ * 分组没有成员可分了。模型选择变成两层：**默认模型**（这台机器）＋
+ * **配方级覆盖**（同层，按配方 id 索引）。配方本身仍不带模型：
+ * 它是库态、会被分享，键和额度不跟库走。
  */
 
 /** 一条模型配置（设备态；钥匙不在这里，按 `id` 住系统钥匙串） */
@@ -34,13 +37,13 @@ export interface AiConfig {
   baseUrl: string
   /** 这条配置下已知的模型 id（拉过 `/models` 或手填；顺序即下拉顺序） */
   models: string[]
-  /** 这条配置的默认模型（场景没有覆盖时用它） */
+  /** 这条配置的默认模型（配方没有覆盖时用它） */
   defaultModel: string
 }
 
-/** 场景 → 挑哪条配置的哪个模型（设备态，与配置同层） */
-export interface AiScenePick {
-  /** 指向 `AiConfig.id`；悬空 ⇒ 解析失败，回落「没配」 */
+/** 一条「配置 × 模型」的选择（设备态，与配置同层） */
+export interface AiModelPick {
+  /** 指向 `AiConfig.id`；悬空 ⇒ 回落第一条配置 */
   configId: string
   /** 覆盖模型；缺省用配置的 `defaultModel` */
   model?: string
@@ -49,8 +52,10 @@ export interface AiScenePick {
 /** 设备态里那一格 */
 export interface AiPrefs {
   configs: AiConfig[]
-  /** 键是场景 id（见 `scenes.ts`）；没有这一格 ⇒ 用第一条配置 */
-  scenes: Record<string, AiScenePick>
+  /** 这台机器的默认模型；没有这一格 ⇒ 用第一条配置 */
+  defaultModel?: AiModelPick
+  /** 配方级覆盖（设备态按库态配方 id 索引；悬空 ⇒ 回默认） */
+  recipeModels?: Record<string, AiModelPick>
   /**
    * Event-triggered AI authorization. `ask` means an explicit dialog before the
    * outbound call; `off` means event rules never call AI. Silent AI is not a
@@ -59,7 +64,7 @@ export interface AiPrefs {
   authMode: 'ask' | 'off'
 }
 
-export const EMPTY_AI_PREFS: AiPrefs = { configs: [], scenes: {}, authMode: 'ask' }
+export const EMPTY_AI_PREFS: AiPrefs = { configs: [], authMode: 'ask' }
 
 /* ------------------------------------------------------------ 校验 */
 
@@ -118,7 +123,7 @@ export function validateAiConfig(cfg: Partial<AiConfig>, others: readonly AiConf
   else if (!isHttpUrl(baseUrl)) out.push({ field: 'baseUrl', message: 'ui.ai.error.badUrl' })
   /**
    * 重名只判**显示名**（不是端点）：同一台机器连同一个服务商的正式环境与测试环境是常态，
-   * 端点相同不构成冲突；而两条配置同名，用户在场景下拉里就分不出选的是哪条。
+   * 端点相同不构成冲突；而两条配置同名，用户在模型下拉里就分不出选的是哪条。
    */
   const name = (cfg.name ?? '').trim()
   if (name !== '' && others.some((o) => o.id !== cfg.id && o.name.trim() === name)) {
@@ -137,7 +142,7 @@ export function emptyAiConfig(id: string): AiConfig {
 /**
  * **归一设备态里那一格**。
  *
- * 认不出的项整条丢掉（不是猜半个）：一条 baseUrl 坏掉的配置留着只会让场景下拉里
+ * 认不出的项整条丢掉（不是猜半个）：一条 baseUrl 坏掉的配置留着只会让模型下拉里
  * 多一个选了必失败的行。模型表去重保序；`defaultModel` 不在表里也留着——
  * 手填的模型 id 本来就允许不在 `/models` 的返回里。
  */
@@ -166,18 +171,29 @@ export function normalizeAiPrefs(raw: unknown): AiPrefs {
       })
     }
   }
-  const scenes: Record<string, AiScenePick> = {}
-  const rawScenes = bag.scenes
-  if (rawScenes && typeof rawScenes === 'object' && !Array.isArray(rawScenes)) {
-    for (const [scene, pick] of Object.entries(rawScenes as Record<string, unknown>)) {
-      if (scene === '' || !pick || typeof pick !== 'object' || Array.isArray(pick)) continue
-      const p = pick as Record<string, unknown>
-      if (typeof p.configId !== 'string' || p.configId === '') continue
-      const model = typeof p.model === 'string' ? p.model.trim() : ''
-      scenes[scene] = { configId: p.configId, ...(model !== '' ? { model } : {}) }
+  const readPick = (v: unknown): AiModelPick | undefined => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+    const p = v as Record<string, unknown>
+    if (typeof p.configId !== 'string' || p.configId === '') return undefined
+    const model = typeof p.model === 'string' ? p.model.trim() : ''
+    return { configId: p.configId, ...(model !== '' ? { model } : {}) }
+  }
+  const defaultModel = readPick(bag.defaultModel)
+  const recipeModels: Record<string, AiModelPick> = {}
+  const rawRecipeModels = bag.recipeModels
+  if (rawRecipeModels && typeof rawRecipeModels === 'object' && !Array.isArray(rawRecipeModels)) {
+    for (const [recipeId, pick] of Object.entries(rawRecipeModels as Record<string, unknown>)) {
+      if (recipeId === '') continue
+      const p = readPick(pick)
+      if (p) recipeModels[recipeId] = p
     }
   }
-  return { configs, scenes, authMode: bag.authMode === 'off' ? 'off' : 'ask' }
+  return {
+    configs,
+    ...(defaultModel ? { defaultModel } : {}),
+    ...(Object.keys(recipeModels).length > 0 ? { recipeModels } : {}),
+    authMode: bag.authMode === 'off' ? 'off' : 'ask',
+  }
 }
 
 /* ------------------------------------------------------------ 解析 */
@@ -189,19 +205,19 @@ export interface AiTarget {
 }
 
 /**
- * **按场景解析出这次调用要用谁**。
+ * **解析出这次调用要用谁**：配方级覆盖 → 默认模型 → 第一条配置。
  *
- * 三条回落，顺序固定：
- *   ① 场景显式挑的那条配置（模型取场景覆盖，否则取配置默认）；
- *   ② 没挑、或挑的那条已经不存在 ⇒ **第一条配置**（只有一条时它就是答案，
- *      这是「填完就能用」的关键：用户不必先去场景表里再选一遍）；
- *   ③ 一条配置都没有 ⇒ `null`（调用方给一句「先去设置里加一条」，不静默失败）。
+ * 顺序固定：
+ *   ① 这份配方在设备态有覆盖（且配置还在）⇒ 用它；
+ *   ② 否则用默认模型（配置还在）；
+ *   ③ 都没有 / 悬空 ⇒ **第一条配置**（只有一条时它就是答案，填完就能用）；
+ *   ④ 一条配置都没有 ⇒ `null`（调用方给一句「先去设置里加一条」，不静默失败）。
  *
- * ② 是刻意的：悬空引用按「没挑」处理，不按「坏了」——删掉一条配置之后，
- * 剩下的那条应该直接接上，而不是让每个场景都报错。
+ * 悬空按「没挑」处理，不按「坏了」——删掉一条配置之后，剩下的那条直接接上。
  */
-export function resolveAiTarget(ai: AiPrefs, scene: string): AiTarget | null {
-  const pick = ai.scenes[scene]
+export function resolveAiTarget(ai: AiPrefs, recipeId?: string): AiTarget | null {
+  const override = recipeId !== undefined ? ai.recipeModels?.[recipeId] : undefined
+  const pick = override ?? ai.defaultModel
   const explicit = pick ? ai.configs.find((c) => c.id === pick.configId) : undefined
   const config = explicit ?? ai.configs[0]
   if (!config) return null

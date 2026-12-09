@@ -29,7 +29,6 @@ import type { CalendarMode, CardsPreset, CoverRatio, TabsDirection, ViewConfig }
 import type { ViewOwnerRef } from '../views/view-owner.ts'
 import type { OpenOpts, OpenAction } from '../views/open.ts'
 import type { MarkdownFormat } from '../markdown/render.ts'
-import type { AiScene } from '../ai/scenes.ts'
 
 export type Capability = 'read' | 'write' | 'admin' | 'plugin'
 
@@ -148,16 +147,12 @@ export interface CommandDecl {
    */
   tile?: { icon: string }
   /**
-   * **这条命令能被 AI 调用**，以及它属于哪个场景（`core/ai/scenes.ts` 的封闭集）。
-   *
-   * 与 `automation` 是**两根轴**：那个说「能被自动化当步骤调」（收 tx 句柄的共享原语），
-   * 这个说「能由模型产出调用」。场景清单从这一格派生——加一个 AI 功能 = 加一条命令，
-   * 设置面的「按场景选模型」自动多一行，不需要第二份会漂的候选表。
+   * 外部调用面的策展声明。AI 动作不再走这一格：提案协议只有一种，
+   * 菜单命令与预设配方回答「是不是 AI 动作」，能力注册表回答「能写什么」。
    */
   expose?: {
     http?: { description: string }
     cli?: { aliases: string[] }
-    ai?: { scene: AiScene }
   }
 }
 
@@ -670,32 +665,6 @@ export interface App {
    */
   setBlockIcon(blockId: string, icon: string | null): boolean
   /**
-   * **问一次模型，给这些块提案图标**（AI 的第一条真调用路径）。
-   *
-   * 只问、不写：返回值是每块的候选（`icon: null` ＝ 这块没给）。写由调用方
-   * 在用户点头之后走 `setBlockIcon`，整批收在一个撤销条目里。
-   *
-   * `reason` 把两种「没给」分开：`no-content` ＝ 这块没有正文，压根没问；
-   * `none` ＝ 问了（含第二轮）但没给出可用图标。报文案时不能混为一谈。
-   *
-   * 失败带一个封闭码（`no-config`／`no-key`／`auth`／`network`…），由调用方翻成人话。
-   */
-  proposeIcons(
-    ids: readonly string[],
-    opts?: { onStart?: (count: number) => void },
-  ): Promise<
-    | { ok: true; proposals: { blockId: string; icon: string | null; reason?: 'no-content' | 'none' }[] }
-    | { ok: false; reason: string }
-  >
-  /**
-   * **打开图标提案的审阅面**（浮层）：问模型 → 逐块给候选 → 用户勾选 → `onApply`。
-   *
-   * UI 归装配层（命令只说「要提案了」，与 `showRefPicker` 同一条分工）：
-   * 命令 handler 不许碰 DOM，而这里要开浮层、要点图标换一个。
-   * `onApply` 拿到的是勾上的那批——调用方负责一次写入与一个撤销条目。
-   */
-  openIconProposals(ids: readonly string[], onApply: (picks: { blockId: string; icon: string }[]) => void): void
-  /**
    * **AI 整理**：问一次模型 → 给出一组待审阅步骤 → 人点头后执行或存成规则。
    * 产物是 `AutomationStep[]`，审阅面改的也是它；执行走既有 runner，不是新写通道。
    */
@@ -704,6 +673,11 @@ export interface App {
     onApply: (steps: readonly AutomationStep[], saveAsRule: boolean, approvedOverwrites: readonly number[]) => void,
     recipeId?: string,
   ): void
+  /**
+   * 用一份配方打开提案审阅，执行／存规则的收尾固定：手动运行、菜单动作、事件确认
+   * 都走这一口，避免每处各拼一遍回调。
+   */
+  openAiRecipeSteps(ids: readonly string[], recipeId: string): void
   /** 一次事务执行 AI 提案的步骤；`approvedOverwrites` 是审阅时明确勾选的步号 */
   applyAiSteps(steps: readonly AutomationStep[], approvedOverwrites?: readonly number[]): boolean
   /** 把确认后的步骤存成一条手动自动化（不执行、不保存模型选择） */
@@ -1222,10 +1196,11 @@ export interface App {
    */
   copyMarkdown(blockId: string, format: MarkdownFormat): void
   /**
-   * **把一块读成跨库 URL 并写进剪贴板**。异步在门面里收尾（逻辑 id 在主进程），
+   * **把一块（或一组）读成跨库 URL 并写进剪贴板**。异步在门面里收尾（逻辑 id 在主进程），
    * 命令 handler 只报目标块；web 单库没有库身份，给一句实话而不是假地址。
+   * 多个目标是**一行一条**——粘贴时每条各自成一块，与「一行一样东西」的读取口径一致。
    */
-  copyBlockUrl(blockId: string): void
+  copyBlockUrl(blockIds: readonly string[]): void
   /* 演示与诊断 */
   loadState(state: FixtureName): void
   /**

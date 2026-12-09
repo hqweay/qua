@@ -19756,19 +19756,35 @@ await check('T170 粘贴为…的二级菜单不是空的：when 里的键必须
   await page.evaluate((id) => window.__qua.focusBlock(id, 0), fx.host)
   await page.evaluate((id) => window.__qua.openBlockMenu(id), fx.host)
   await page.waitForTimeout(250)
-  const first = await layerRows(page)
-  const at = first.findIndex((r) => r.label.includes('粘贴为'))
-  assert(at >= 0, `块菜单里有「粘贴为…」：${JSON.stringify(first.map((r) => r.label))}`)
-  await page.locator(`.layer-item[data-index="${at}"]`).click()
+  // 级联时祖先层的行还挂在 DOM 里（只是 hidden），所以按**可见行**读、按文字点
+  const visibleRows = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('.layer-item')]
+        .filter((e) => e.offsetParent !== null)
+        .map((e) => ({ label: e.querySelector('.layer-label')?.textContent ?? '' })),
+    )
+  const first = await visibleRows()
+  // 「粘贴为…」是「新建块」子菜单里的一档：顶层只留骨架动作（见块菜单分组判据）
+  assert(
+    first.some((r) => r.label.includes('新建块')),
+    `块菜单里有「新建块」：${JSON.stringify(first.map((r) => r.label))}`,
+  )
+  await page.locator('.layer .layer-item').filter({ hasText: '新建块' }).first().click()
   await page.waitForTimeout(250)
-  const menu = await layerRows(page)
+  const inner = await visibleRows()
+  assert(
+    inner.some((r) => r.label.includes('粘贴为')),
+    `「新建块」里有「粘贴为…」：${JSON.stringify(inner.map((r) => r.label))}`,
+  )
+  await page.locator('.layer .layer-item').filter({ hasText: '粘贴为' }).first().click()
+  await page.waitForTimeout(250)
+  const menu = await visibleRows()
   assert(menu.length === 2, `二级菜单不是空的（两条）：${JSON.stringify(menu.map((r) => r.label))}`)
   assert(
     menu.some((r) => r.label.includes('镜像')) && menu.some((r) => r.label.includes('大纲表格')),
     `两项都在：${JSON.stringify(menu.map((r) => r.label))}`,
   )
-  const i = menu.findIndex((r) => r.label.includes('镜像'))
-  await page.locator(`.layer-item[data-index="${i}"]`).click()
+  await page.locator('.layer .layer-item').filter({ hasText: '镜像' }).first().click()
   await page.waitForTimeout(350)
   const st = await embedState(page)
   assert(st.embedId !== '' && st.state === 'ok' && st.rows.length === 3, `选了镜像之后露面出现（源＋两子块）：${JSON.stringify(st)}`)
@@ -22095,7 +22111,8 @@ await check('M3e AI：单块菜单有 AI 子菜单；单块能配图标；提示
         window.__aiAsked = req
         // 延迟回来：给「请求期间进度面常驻」留出断言窗口（toast 2.2s 就消失，够不着）
         await new Promise((resolve) => setTimeout(resolve, 600))
-        return { ok: true, text: JSON.stringify([{ id: req.user.match(/"id":"([^"]+)"/)?.[1] ?? '', icon: 'rocket' }]) }
+        const id = req.user.match(/"id":"([^"]+)"/)?.[1] ?? ''
+        return { ok: true, text: JSON.stringify({ steps: [{ id, cmd: 'core.block/set-icon', icon: 'lucide:rocket' }], drafts: [] }) }
       },
       aiHasSecret: async () => ({ ok: true, has: true }),
       aiSetSecret: async () => ({ ok: true }),
@@ -22118,6 +22135,13 @@ await check('M3e AI：单块菜单有 AI 子菜单；单块能配图标；提示
   await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
   await page.locator('[data-ai-field="defaultModel"]').blur()
   await page.waitForTimeout(300)
+  // 右键菜单是配置出来的：关掉「整理」，子菜单应只剩「配图标」
+  await page.locator('[data-ai-menu-recipes]').click()
+  await page.waitForTimeout(300)
+  await page.locator('.layer-item', { hasText: '整理' }).click()
+  await page.waitForTimeout(200)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(300)
   await page.evaluate(() => window.__qua.quiet(true))
@@ -22159,12 +22183,14 @@ await check('M3e AI：单块菜单有 AI 子菜单；单块能配图标；提示
    */
   await page.getByText('AI', { exact: false }).last().click()
   await page.waitForTimeout(400)
-  await page.getByText('用 AI 配图标', { exact: false }).last().click()
+  const aiRows = await page.evaluate(() => [...document.querySelectorAll('.layer-item .layer-label')].map((e) => e.textContent ?? ''))
+  assert(aiRows.includes('配图标') && !aiRows.includes('整理'), `右键菜单要按配置只显示勾上的配方：${JSON.stringify(aiRows)}`)
+  await page.getByText('配图标', { exact: false }).last().click()
   // 请求还没回来：进度面必须常驻（本轮修的就是「toast 淡出后以为按坏了」）
   await page.waitForTimeout(200)
   const pending = await page.evaluate(() => ({
     status: document.querySelectorAll('.icon-proposals-status').length,
-    cancel: document.querySelectorAll('[data-ai-icons-cancel]').length,
+    cancel: document.querySelectorAll('[data-ai-steps-cancel]').length,
   }))
   assert(pending.status === 1 && pending.cancel === 1, `请求期间要有常驻进度面：${JSON.stringify(pending)}`)
   await page.waitForTimeout(900)
@@ -22172,8 +22198,14 @@ await check('M3e AI：单块菜单有 AI 子菜单；单块能配图标；提示
   const asked = await page.evaluate(() => window.__aiAsked ?? null)
   assert(asked, '单块也要真的发出请求（不能只有多选那条路能用）')
   const payload = JSON.parse(asked.user)
-  assert(payload.length === 1 && payload[0].id === target.id, `提示词要只含这一块：${asked.user}`)
-  assert(/\n  /.test(payload[0].text), `提示词要带子块（缩进两格）：${JSON.stringify(payload[0].text)}`)
+  assert(
+    payload.blocks?.length === 1 && payload.blocks[0].id === target.id,
+    `提示词要只含这一块：${asked.user}`,
+  )
+  assert(
+    /\n  /.test(payload.blocks[0].text),
+    `提示词要带子块（缩进两格）：${JSON.stringify(payload.blocks[0].text)}`,
+  )
 
   const proposals = await page.evaluate(() => document.querySelectorAll('.icon-proposals-row').length)
   assert(proposals === 1, `提案面要出现一块：${proposals}`)
@@ -22198,7 +22230,7 @@ await check('M3f AI 整理：产出步骤 → 人审 → 一次执行 → 一次
       aiChat: async (req) => {
         const q = JSON.parse(req.user)
         const block = q.blocks[0]
-        const tag = q.tags[0]
+        const tag = q.candidates.tags[0]
         window.__aiStepsAsked = { blockId: block.id, tagId: tag.id, system: req.system }
         return {
           ok: true,
@@ -22270,6 +22302,7 @@ await check('M3f AI 整理：产出步骤 → 人审 → 一次执行 → 一次
       document.querySelectorAll(`.blk[data-block-id="${id}"] .blk-tags .tag-chip[data-tag-id="${tagId}"]`).length,
     { id: target, tagId: asked.tagId },
   )
+  assert(chip === 1, `执行后标签 chip 要真的落上：${chip}`)
   const iconValue = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._icon ?? '', target)
   assert(iconValue === 'lucide:flag', `换过的图标要写进 _icon：${iconValue}`)
   await page.evaluate(() => window.__qua.invoke('core.history/undo'))
@@ -22279,6 +22312,7 @@ await check('M3f AI 整理：产出步骤 → 人审 → 一次执行 → 一次
       document.querySelectorAll(`.blk[data-block-id="${id}"] .blk-tags .tag-chip[data-tag-id="${tagId}"]`).length,
     { id: target, tagId: asked.tagId },
   )
+  assert(afterUndo === 0, `一次撤销连标签一起回：${afterUndo}`)
   const iconAfterUndo = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._icon ?? '', target)
   assert(iconAfterUndo === '', `一次撤销连图标一起回：${iconAfterUndo}`)
   await ctx.close()
@@ -22299,7 +22333,7 @@ await check('M3g AI 整理：存成规则后按运行时目标执行', async () 
       aiProbe: async () => ({ ok: true, models: ['alpha-1'] }),
       aiChat: async (req) => {
         const q = JSON.parse(req.user)
-        const tag = q.tags[0]
+        const tag = q.candidates.tags[0]
         window.__aiStepsAsked = { blockId: q.blocks[0].id, tagId: tag.id }
         return { ok: true, text: JSON.stringify({ steps: [{ id: q.blocks[0].id, cmd: 'core.tags/add', tagId: tag.id }] }) }
       },
@@ -22488,10 +22522,10 @@ await check('M3i AI 整理：审阅期间值变了，执行前拦住', async () 
 })
 
 /**
- * **M3j AI 配方**：设置页出现内置配方卡；复制后改 prompt 会保存；
- * 事件授权档缺省「调用前确认」，静默档不存在。
+ * **M3j AI 配方**：设置页的卡片/提示/折叠/新增/复制保存与授权默认。
+ * 说明走 info tip；配置卡可折叠；配方卡用图标动作；新增按场景生成可用配方。
  */
-await check('M3j AI 配方：卡片可见、可复制编辑、事件授权缺省调用前确认', async () => {
+await check('M3j AI 配方：提示图标、配置折叠、配方新增与复制编辑', async () => {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
   await ctx.addInitScript(() => {
     window.qua = {
@@ -22505,6 +22539,11 @@ await check('M3j AI 配方：卡片可见、可复制编辑、事件授权缺省
   await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
   await page.locator('[data-settings="ai-recipes"]').waitFor({ timeout: 5000 })
 
+  const tips = await page.evaluate(() =>
+    [...document.querySelectorAll('.ai-info')].map((e) => e.dataset.tip ?? ''),
+  )
+  assert(tips.length >= 3 && tips.every((x) => x.length > 0), `说明要进 info tip：${JSON.stringify(tips)}`)
+
   const builtins = await page.evaluate(() =>
     [...document.querySelectorAll('[data-ai-recipe]')].map((e) => e.dataset.aiRecipe ?? ''),
   )
@@ -22512,22 +22551,73 @@ await check('M3j AI 配方：卡片可见、可复制编辑、事件授权缺省
   const auth = await page.evaluate(() => document.querySelector('[data-ai-recipe-auth-mode]')?.value ?? '')
   assert(auth === 'ask', `事件 AI 授权缺省必须是调用前确认：${auth}`)
 
+  const action = await page.evaluate(() => {
+    const btn = document.querySelector('[data-ai-recipe="builtin/organize"] [data-ai-recipe-action="copy"]')
+    return {
+      tip: btn?.getAttribute('data-tip') ?? '',
+      aria: btn?.getAttribute('aria-label') ?? '',
+      icon: btn?.querySelector('svg') !== null,
+    }
+  })
+  assert(action.tip !== '' && action.aria === action.tip && action.icon, `动作要是带 tip 的图标按钮：${JSON.stringify(action)}`)
+
+  // 模型配置：新增后默认展开，箭头可折叠/展开，不写盘。
+  await page.locator('[data-ai-add]').click()
+  await page.locator('[data-ai-config]').first().waitFor({ timeout: 5000 })
+  await page.locator('[data-ai-config-toggle]').click()
+  await page.waitForTimeout(180)
+  const collapsed = await page.evaluate(() => document.querySelectorAll('[data-ai-config][data-collapsed]').length)
+  assert(collapsed === 1, `配置卡要能折叠：${collapsed}`)
+  // 折好之后切走再回来，折叠态还在（设置面每次露面重建一棵，状态得跟着会话走）
+  await page.evaluate(() => window.__qua.invoke('core.tab/close', {}))
+  await page.waitForTimeout(300)
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+  await page.locator('[data-settings="ai-recipes"]').waitFor({ timeout: 5000 })
+  await page.waitForTimeout(200)
+  const collapsedAfterSwitch = await page.evaluate(
+    () => document.querySelectorAll('[data-ai-config][data-collapsed]').length,
+  )
+  assert(collapsedAfterSwitch === 1, `切走再回来折叠态要还在：${collapsedAfterSwitch}`)
+  await page.locator('[data-ai-config-toggle]').click()
+  await page.waitForTimeout(180)
+  const expanded = await page.evaluate(() => document.querySelectorAll('[data-ai-config][data-collapsed]').length)
+  assert(expanded === 0, `配置卡要能展开：${expanded}`)
+
   await page.locator('[data-ai-recipe="builtin/organize"] [data-ai-recipe-action="copy"]').click()
   await page.waitForTimeout(200)
-  const customCount = await page.evaluate(() => document.querySelectorAll('[data-ai-recipe]:not([data-ai-recipe^="builtin/"])').length)
-  assert(customCount === 1, `复制应生成一张自定义卡：${customCount}`)
+  const copiedId = await page.evaluate(() => document.querySelector('[data-ai-recipe-editor][data-open]')?.dataset.aiRecipeEditor ?? '')
+  assert(copiedId !== '' && !copiedId.startsWith('builtin/'), `复制应生成一张并展开自定义卡：${copiedId}`)
 
-  const card = page.locator('[data-ai-recipe]:not([data-ai-recipe^="builtin/"])').first()
-  await card.locator('[data-ai-recipe-field="name"] input').fill('我的整理')
-  await card.locator('[data-ai-recipe-action="save"]').click()
+  await page.locator('[data-ai-recipe-add]').click()
   await page.waitForTimeout(200)
-  const names = await page.evaluate(() =>
-    [...document.querySelectorAll('[data-ai-recipe]:not([data-ai-recipe^="builtin/"]) .ai-recipe-title')].map((e) => e.textContent ?? ''),
+  const afterAdd = await page.evaluate(() => ({
+    count: document.querySelectorAll('[data-ai-recipe]:not([data-ai-recipe^="builtin/"])').length,
+    open: document.querySelectorAll('[data-ai-recipe-editor][data-open]').length,
+    openId: document.querySelector('[data-ai-recipe-editor][data-open]')?.dataset.aiRecipeEditor ?? '',
+  }))
+  assert(
+    afterAdd.count === 2 && afterAdd.open === 1 && afterAdd.openId !== '' && afterAdd.openId !== copiedId,
+    `新增应按场景建卡并展开编辑：${JSON.stringify(afterAdd)}`,
   )
-  assert(names.includes('我的整理'), `改名要保存：${JSON.stringify(names)}`)
+
+  // 一次只开一台：新增第二张卡会收起第一张，所以保存前每张都要先点编辑展开
+  const saveRecipe = async (id, name) => {
+    const card = page.locator(`[data-ai-recipe="${id}"]`)
+    await card.locator('[data-ai-recipe-action="edit"]').click()
+    await card.locator('[data-ai-recipe-field="name"] input').fill(name)
+    await card.locator('[data-ai-recipe-action="save"]').click()
+    await page.waitForTimeout(200)
+  }
+  await saveRecipe(copiedId, '我的整理')
+  await saveRecipe(afterAdd.openId, '图标配方')
+  const names = await page.evaluate(
+    (ids) => ids.map((id) => document.querySelector(`[data-ai-recipe="${id}"] .settings-name`)?.textContent ?? ''),
+    [copiedId, afterAdd.openId],
+  )
+  assert(names.includes('我的整理') && names.includes('图标配方'), `改名要保存：${JSON.stringify(names)}`)
 
   await ctx.close()
-  return 'AI 设置页有内置配方卡；可复制改名保存；事件授权缺省调用前确认'
+  return '说明走 info tip；配置可折叠；动作是带 tip 的图标；配方可复制、可新增并保存'
 })
 
 /**
@@ -22582,8 +22672,8 @@ await check('M3k AI 配方：事件命中先弹确认，点击前零请求、点
         _automation: {
           enabled: true,
           triggers: [{ on: 'entered', query: { tag: tagId } }],
-          branches: [{ steps: [] }],
-          recipeId: 'builtin/organize',
+          // AI 是分支的动作：这一支交给配方出步骤，不跑固定步骤
+          branches: [{ steps: [], recipeId: 'builtin/organize' }],
         },
       }))
     })
@@ -27980,8 +28070,9 @@ await check('T241 搜索面右预览：就地编辑落盘、Enter 建子块并�
 
   const state = () =>
     page.evaluate(() => ({
-      rows: [...document.querySelectorAll('#center-surface [data-search-row]')].map((e) => e.dataset.searchRow),
-      selected: [...document.querySelectorAll('#center-surface .search-row')].filter((e) => e.dataset.selected === '1').map((e) => e.dataset.searchRow),
+      // 只数**当前层**的行：换列表时旧层留一帧影子（`.search-list-ghost`），影子不是行
+      rows: [...document.querySelectorAll('#center-surface .search-face-list .search-list-layer [data-search-row]')].map((e) => e.dataset.searchRow),
+      selected: [...document.querySelectorAll('#center-surface .search-face-list .search-list-layer .search-row')].filter((e) => e.dataset.selected === '1').map((e) => e.dataset.searchRow),
       previewBlocks: [...document.querySelectorAll('#center-surface .search-face-preview .blk[data-block-id]')].map((e) => e.dataset.blockId),
       editor: document.querySelector('#center-surface .search-face-preview-editor')?.dataset.editor ?? '',
       focusInPreview: Boolean(document.querySelector('#center-surface .search-face-preview')?.contains(document.activeElement)),
@@ -38948,6 +39039,14 @@ await check('T368 引述空行上的「在上下新建块」真的多一块：�
       el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
     }, fx.line)
     await page.waitForTimeout(150)
+    // 位置动作住在「新建块」子菜单里（顶层只留骨架动作）
+    await page.evaluate(() => {
+      const row = [...document.querySelectorAll('.layer-item')].find(
+        (n) => n.querySelector('.layer-label')?.textContent?.includes('新建块'),
+      )
+      row?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
+    })
+    await page.waitForTimeout(200)
     await page.evaluate((want) => {
       const row = [...document.querySelectorAll('.layer-item')].find(
         (n) =>
@@ -39239,7 +39338,7 @@ await check('T428 复制块：四条入口共用同一份 Markdown，都带子�
       for (const [name, call] of [
         ['copy-block', () => q.invoke('core.editor/copy-block', { blockId: ids.parent })],
         ['copy-block-text', () => q.invoke('core.editor/copy-block-text', { blockId: ids.parent })],
-        ['copy-blocks', () => q.invoke('core.editor/copy-blocks', { targetIds: [ids.parent], mode: 'text' })],
+        ['copy-blocks', () => q.invoke('core.editor/copy-block', { targetIds: [ids.parent] })],
         ['cut-blocks', () => q.invoke('core.editor/cut-blocks', { blockId: ids.parent })],
       ]) {
         const before = written.length
@@ -40579,6 +40678,9 @@ await check('T390 块选区整组上移/下移 + 正文薄片拖拽 + 点薄片�
     tx.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y }))
   }, rb)
   await page.waitForSelector('.layer .layer-item')
+  // 位置动作住在「位置」子菜单里（顶层只留骨架动作）
+  await page.locator('.layer .layer-item').filter({ hasText: '位置' }).first().click()
+  await page.waitForTimeout(200)
   await page.locator('.layer .layer-item').filter({ hasText: '块上移' }).click()
   await page.waitForTimeout(150)
   assert(

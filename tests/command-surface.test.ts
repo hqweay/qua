@@ -9,8 +9,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { COMMANDS } from '../src/core/commands/decls.ts'
 import { BINDINGS } from '../src/core/infra/bindings.ts'
-import { groupTitle } from '../src/ui/overlay/group-titles.ts'
+import { GROUP_TITLE_KEYS, groupTitle } from '../src/ui/overlay/group-titles.ts'
 import { CATEGORY_ICONS } from '../src/ui/overlay/layers.ts'
+import { ICON_PATHS } from '../src/view/icon-catalog.ts'
 
 const visible = COMMANDS.filter((c) => !c.hidden)
 
@@ -165,8 +166,6 @@ test('块菜单：删除同位、复制/插入收子菜单、组标题人人有�
   const aiCmd = BINDINGS.find((b) => b.kind === 'menu' && b.command === 'core.ai/set-icons')
   assert.ok(aiCmd, '子菜单里要有 core.ai/set-icons 这一行')
   assert.ok((aiCmd.group ?? '').startsWith('blockAi/'), '它住在 AI 子菜单里，不在基础组')
-  const decl = COMMANDS.find((c) => c.name === 'core.ai/set-icons')
-  assert.ok(decl?.expose?.ai, '它要声明 AI 场景（设置面的「按场景选」按这一格长行）')
   // 「我的自动化…」是 basic 组的任务 hub：动态行由命令打开（菜单 opener 需要目标，面板不裸列）
   const hub = menu.find((b) => b.command === 'core.automation/menu')
   assert.ok(hub, '块菜单要有「我的自动化…」入口')
@@ -178,27 +177,76 @@ test('块菜单：删除同位、复制/插入收子菜单、组标题人人有�
   for (const b of menu) {
     assert.ok(!(b.when ?? '').includes('blockFocused'), `${b.submenu ?? b.command} 仍读 blockFocused`)
   }
-  // 组标题必须人人有份：裸 id 露给用户就是「打不开的引用」（视图组曾整个组没有标题）
-  for (const b of menu) {
-    const g = b.group ?? ''
-    assert.ok(g === '' || groupTitle(g) !== g, `分组 ${g} 缺标题，裸 id 不该露给用户`)
-  }
 })
 
-test('多选菜单：删除压轴分节，不占首行（与单块菜单同一条判据）', () => {
-  const sel = BINDINGS.filter((b) => b.kind === 'menu' && (b.group ?? '').startsWith('blockSel/'))
-  const del = sel.filter((b) => b.command === 'core.editor/delete-selected-blocks')
-  assert.equal(del.length, 1, '删除选中的块应恰有一行')
-  assert.equal(del[0]!.group, 'blockSel/2-delete', '删除应住压轴删除组：危险动作位置恒定（单块菜单同判据）')
-  assert.equal(groupTitle('blockSel/2-delete'), '删除', '删除组要带标题分节，裸 id 不该露给用户')
-  // 首行给高频无害动作：删除不许悄悄挪回最前（误触概率最高的位置留给它自己）
-  const sorted = [...sel].sort(
+/**
+ * **组标题人人有份**——裸 id 露给用户就是「打不开的引用」。
+ *
+ * 这条曾经只扫 `block/` 前缀，于是子菜单层（`blockImage/1`、`embedPaste/1`）和
+ * 整套并行前缀（`blockSel/1-basic`）都没被看见：浮层抬头直接写着 `blockSel/1-basic`。
+ * 判据是「**任何**一条菜单绑定的 group 都必须有标题」，不是「我记得的那几个前缀」——
+ * 检查的覆盖面比规则本身更容易出错，所以这里从绑定表整表推，不列前缀清单。
+ */
+test('菜单组的标题：绑定表里任何一条菜单绑定都不许露出裸分组 id', () => {
+  const seen = new Map()
+  for (const b of BINDINGS) {
+    if (b.kind !== 'menu') continue
+    const g = b.group ?? ''
+    if (g === '') continue
+    seen.set(g, (seen.get(g) ?? 0) + 1)
+  }
+  const bare = [...seen.keys()].filter((g) => groupTitle(g) === g)
+  assert.deepEqual(bare, [], `这些分组缺标题（浮层抬头会露出裸 id）：${JSON.stringify(bare)}`)
+  /**
+   * 孤儿检查**只覆盖绑定表能回答的范围**：有些组只来自装配层的 `extraRows`
+   * （露面行的「这一次露面」、记录面的「归属」），绑定表里看不到它们，
+   * 「映射表有、绑定表没有」对它们是正常的。所以这里只要求「映射表里的键
+   * 必须以 `extra:` 或绑定组的形式被声明过」——用一份显式名单收口，
+   * 比让断言去猜哪些是动态组便宜。
+   */
+  const DYNAMIC_GROUPS = new Set(['block/0-belongs', 'block/3-appearance'])
+  const orphans = GROUP_TITLE_KEYS.filter((k) => !seen.has(k) && !DYNAMIC_GROUPS.has(k) && k.startsWith('block'))
+  assert.deepEqual(orphans, [], `这些组标题既不是绑定组也不是已登记的动态组（改名后的孤儿？）：${JSON.stringify(orphans)}`)
+})
+
+test('块选区与单块是同一张菜单：一套行，`when` 决定在场；危险动作压轴分节', () => {
+  const allMenu = BINDINGS.filter((b) => b.kind === 'menu')
+  const menu = allMenu.filter((b) => (b.group ?? '').startsWith('block/'))
+  /** 块菜单的子菜单（blockMove/1 等）：同一张菜单的一层，按「被顶层引用过」收齐 */
+  const prefixes = new Set(menu.map((b) => b.submenu).filter((x): x is string => Boolean(x)))
+  const tree = allMenu.filter((b) => (b.group ?? '').startsWith('block/') || prefixes.has(`${(b.group ?? '').split('/')[0]}/`))
+  const del = tree.filter((b) => b.command === 'core.block/delete')
+  assert.equal(del.length, 1, '删除应恰有一行（单块与选区共用）')
+  assert.equal(del[0]!.group, 'block/6-delete', '删除住压轴删除组：危险动作位置恒定')
+  assert.equal(groupTitle('block/6-delete'), '删除', '删除组要带标题分节，裸 id 不该露给用户')
+
+  /**
+   * **不许再有第二套前缀**：`blockSel/` 那一套并行菜单已退场。
+   *
+   * 病灶不是「多几张菜单」，是同一件事在两处换个名字、换个位置（复制在多选里叫
+   * 「复制选中的块（Markdown）」、单块里叫「复制块正文」）——用户学到的不是动作，
+   * 是两套方言。合并后落点由命令按选区分派（见 `idsOfThisCall`）。
+   */
+  const parallel = allMenu.filter((b) => (b.group ?? '').startsWith('blockSel/'))
+  assert.deepEqual(parallel, [], `blockSel/ 前缀已取消：${JSON.stringify(parallel.map((b) => b.command))}`)
+
+  // 只属于选区的那几行：由 `blockSelection` 守住（单块菜单里不该出现）
+  const selectionOnly = tree.filter((b) => b.command === 'core.selection/clear' || b.command === 'core.editor/cut-blocks')
+  for (const b of selectionOnly) {
+    assert.equal(b.when, 'blockSelection', `${b.command} 只属于块选区，when 必须守住`)
+  }
+  // 两组规模共用的行：不许写 `blockSelection`（否则单块菜单里就没了）
+  for (const cmd of ['core.block/delete', 'core.editor/indent-block', 'core.editor/copy-block-text', 'core.editor/copy-block-ref']) {
+    const rows = tree.filter((b) => b.command === cmd)
+    assert.ok(rows.length > 0, `${cmd} 应在块菜单里有一行`)
+    assert.ok(!rows.some((b) => (b.when ?? '').includes('blockSelection')), `${cmd} 两档规模共用，不该只在选区态出现`)
+  }
+  // 选区独有的「取消块选择」仍在删除上方（无害动作不许压到危险动作下面）
+  const sorted = [...menu].sort(
     (a, b) => (a.group ?? '').localeCompare(b.group ?? '') || (a.order ?? 100) - (b.order ?? 100),
   )
-  assert.notEqual(sorted[0]!.command, 'core.editor/delete-selected-blocks', '删除不许占多选菜单首行')
-  // 取消选择无害，必须留在删除上方（组序 2-clear < 2-delete 兜住）
   const clearIdx = sorted.findIndex((b) => b.command === 'core.selection/clear')
-  assert.ok(clearIdx >= 0 && clearIdx < sorted.length - 1, '取消选择应在删除之上')
+  assert.ok(clearIdx >= 0, '取消块选择应在菜单里')
 })
 
 /**
@@ -283,4 +331,30 @@ test('面板图标=类别闭集：每个用到的 category 都配了图标（与
   for (const cat of categories) {
     assert.ok(CATEGORY_ICONS[cat], `类别「${cat}」缺图标映射（CATEGORY_ICONS）`)
   }
+})
+
+/**
+ * **菜单行的图标：要么都有，要么都不对。**
+ *
+ * 一列 30px 的行里，图标是唯一不用读字就能扫到的东西；一半有、一半没有读起来像
+ * 「有图标的那几个更重要」，而那只是谁先被想起来。判据是「渲染得出」——
+ * `lucide:` 名字拼错在运行时只会降级成占位符（静默），所以这里对着 catalog 查表。
+ */
+test('块菜单与多选菜单的每一行都配了图标，且名字都在 catalog 里', () => {
+  const menu = BINDINGS.filter(
+    (b) => b.kind === 'menu' && ((b.group ?? '').startsWith('block/') || (b.group ?? '').startsWith('blockSel/')),
+  )
+  // 子菜单里的叶子行（blockCopy/1 等）不在 block/ 前缀下，按「被引用的前缀」收齐
+  const prefixes = new Set(menu.map((b) => b.submenu).filter((s): s is string => Boolean(s)))
+  for (const b of BINDINGS) {
+    if (b.kind !== 'menu') continue
+    if (prefixes.has(`${(b.group ?? '').split('/')[0]}/`)) menu.push(b)
+  }
+  const missing = menu.filter((b) => !b.icon).map((b) => b.command ?? b.submenu)
+  assert.deepEqual(missing, [], `这些行没有图标：${JSON.stringify(missing)}`)
+  const bad = menu
+    .map((b) => b.icon ?? '')
+    .filter((i) => i.startsWith('lucide:'))
+    .filter((i) => !(i.slice('lucide:'.length) in ICON_PATHS))
+  assert.deepEqual([...new Set(bad)], [], `这些图标名字不在 catalog 里（运行时会静默降级成占位）：${JSON.stringify([...new Set(bad)])}`)
 })

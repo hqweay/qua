@@ -53,3 +53,21 @@ test('审阅期间值被改过 ⇒ 没有明确覆盖同意的那一步先拦住
   assert.deepEqual(newlyConflictedSteps(steps, [0], deps({ state: 'done', _icon: 'lucide:rocket' })), [1])
   assert.deepEqual(newlyConflictedSteps(steps, [0, 1], deps({ state: 'done', _icon: 'lucide:rocket' })), [])
 })
+
+test('摘标签：露出现状；不在场也不占覆盖（执行是幂等 no-op）', () => {
+  const step = { cmd: 'core.tags/remove', args: { blockId: 'b', tagId: 't1' } } as const
+  assert.deepEqual(stepCurrentView(step, deps({ _tags: ['t1'] })), {
+    current: { kind: 'text', display: '项目A' },
+    conflict: false,
+  })
+  assert.deepEqual(stepCurrentView(step, deps({ _tags: [] })), { conflict: false })
+})
+
+test('清值：有值才算占「默认保留」，值翻成人话；无值不占', () => {
+  const step = { cmd: 'core.props/clear-value', args: { blockId: 'b', propId: 'state' } } as const
+  assert.deepEqual(stepCurrentView(step, deps({ state: 'done' })), {
+    current: { kind: 'text', display: '已完成' },
+    conflict: true,
+  })
+  assert.deepEqual(stepCurrentView(step, deps({})), { conflict: false })
+})

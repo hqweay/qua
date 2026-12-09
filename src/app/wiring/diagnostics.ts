@@ -54,7 +54,7 @@ import type { App, FixtureName, MenuRequest, PanelKind, Registry } from '../../c
 import type { LoadedWorkspace, Prefs, ThemeMode, Workspace, WorkspaceStore } from '../../core/infra/workspace.ts'
 import { createBadge } from '../../ui/chrome/badge.ts'
 import { SearchFace, type SearchFaceDeps } from '../../ui/search/search-face.ts'
-import type { Layers, Row } from '../../ui/overlay/layers.ts'
+import { BLOCK_MENU_WIDTH, type Layers, type Row } from '../../ui/overlay/layers.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 
@@ -230,11 +230,13 @@ async function cycleSearchFace(
 
   const face = new SearchFace({ ...base, store, query, compact })
   const inputOf = () => host.querySelector<HTMLInputElement>('.search-face-input')
-  const rowsOf = () => host.querySelectorAll('.search-row').length
+  // 只数**当前层**的行：换列表时旧层留一帧影子（`.search-list-ghost`），影子不是行
+  const rowsOf = () => host.querySelectorAll('.search-list-layer .search-row').length
   const snapshot = () => ({
     term: inputOf()?.value ?? '',
     rows: rowsOf(),
-    selected: host.querySelector('.search-row[data-selected="1"]')?.getAttribute('data-search-row') ?? '',
+    selected:
+      host.querySelector('.search-list-layer .search-row[data-selected="1"]')?.getAttribute('data-search-row') ?? '',
   })
 
   face.setTerm(term)
@@ -875,7 +877,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
     openPalette: () => registry.invoke('core.command-palette/show', {}, 'api'),
     openBlockMenu: (blockId: string) => {
       const el = deps.getEd().blockEl(blockId)
-      showMenu({ kind: 'menu', prefix: 'block/', anchor: el?.getBoundingClientRect() ?? null, title: t('menu.title.block'), ctx: uiCtx() })
+      showMenu({ kind: 'menu', prefix: 'block/', anchor: el?.getBoundingClientRect() ?? null, width: BLOCK_MENU_WIDTH, title: t('menu.title.block'), ctx: uiCtx() })
     },
     openSlash: () => showMenu({ kind: 'slash', anchor: deps.getEd().caretRect(), query: '' }),
     themeMode: () => prefs().theme,

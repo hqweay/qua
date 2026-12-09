@@ -120,12 +120,12 @@ export const BINDINGS: Binding[] = [
      段尾那条是**文本态的入口**（Esc 选中当前块，`!blockSelection`）。 */
   { command: 'core.selection/clear', kind: 'keymap', key: 'escape', when: 'blockSelection && !paletteOpen', layer: 'core' },
   { command: 'core.selection/focus-first', kind: 'keymap', key: 'enter', when: 'blockSelection', layer: 'core' },
-  { command: 'core.editor/delete-selected-blocks', kind: 'keymap', key: 'backspace', when: 'blockSelection', layer: 'core' },
-  { command: 'core.editor/delete-selected-blocks', kind: 'keymap', key: 'delete', when: 'blockSelection', layer: 'core' },
+  { command: 'core.block/delete', kind: 'keymap', key: 'backspace', when: 'blockSelection', layer: 'core' },
+  { command: 'core.block/delete', kind: 'keymap', key: 'delete', when: 'blockSelection', layer: 'core' },
   // 与单块删除同键（⌘⇧D）：选区态盖过文本态——一个键按状态删一块或删所选
-  { command: 'core.editor/delete-selected-blocks', kind: 'keymap', key: 'mod+shift+d', when: 'blockSelection', layer: 'core' },
-  { command: 'core.editor/indent-selected-blocks', kind: 'keymap', key: 'tab', when: 'blockSelection', layer: 'core' },
-  { command: 'core.editor/outdent-selected-blocks', kind: 'keymap', key: 'shift+tab', when: 'blockSelection', layer: 'core' },
+  { command: 'core.block/delete', kind: 'keymap', key: 'mod+shift+d', when: 'blockSelection', layer: 'core' },
+  { command: 'core.editor/indent-block', kind: 'keymap', key: 'tab', when: 'blockSelection', layer: 'core' },
+  { command: 'core.editor/outdent-block', kind: 'keymap', key: 'shift+tab', when: 'blockSelection', layer: 'core' },
   { command: 'core.selection/select-all-blocks', kind: 'keymap', key: 'mod+shift+a', when: 'editorTextFocus || blockSelection', layer: 'core' },
   { command: 'core.selection/extend-up', kind: 'keymap', key: 'shift+up', when: 'editorTextFocus || blockSelection', layer: 'core', args: { dir: -1 } },
   { command: 'core.selection/extend-down', kind: 'keymap', key: 'shift+down', when: 'editorTextFocus || blockSelection', layer: 'core', args: { dir: 1 } },
@@ -189,82 +189,125 @@ export const BINDINGS: Binding[] = [
   { command: 'core.view/axis-down', kind: 'keymap', key: 'escape', when: 'axisActive', layer: 'core' },
 
   /* ================= 块菜单（悬停左侧拖动把手 / 圆点或右键） =================
-     顶层只留「对这一块做什么」的骨架动作；「复制有几种味」「插进正文有几种原子」
-     这两件多选项收进**子菜单**（锚点＝一条命令＋绑定行上的分组前缀，与动态的
-     「视图…」同一机制）——顶层短了，语义轴不变。删除类**同住一组**：
-     危险动作的位置恒定，`when` 只决定那一行写的是删块还是删页。 */
+     顶层只留「对这一块做什么」的骨架动作；同一件事的多种做法收进**子菜单**
+     （锚点＝一条命令＋绑定行上的分组前缀，与动态的「视图…」同一机制）——顶层短了，
+     语义轴不变。删除类**同住一组**：危险动作的位置恒定，`when` 只决定那一行写的是
+     删块还是删页。
 
-  /* ---- 基本：两个子菜单入口（子菜单是行数据，不是命令） ---- */
-  { kind: 'menu', submenu: 'blockCopy/', actsOn: 'block', when: 'blockMenuTarget', group: 'block/1-basic', order: 10, layer: 'core', label: t('menu.group.copy') },
-  { kind: 'menu', submenu: 'blockInsert/', actsOn: 'editor', when: 'blockMenuTarget', group: 'block/1-basic', order: 20, layer: 'core', label: t('menu.group.insert') },
+     **分组的判据是「这一行回答哪个问题」**，不是「哪个面用得顺手」：
+       基础      —— 复制出来 / 往这一行里放 / 造一块新的 / 跑自动化
+       这一块    —— 它是什么、摆在哪、长什么样、属于谁
+       视图与打开 —— 去别处看它（换中心 / 打开到 / 换看法）
+       行内      —— 光标正停在什么上（平时不占行）
+       删除 / AI —— 危险与外部请求各自成组
+
+     ⚠️ 顶层少一行不等于少一个能力：每一行都只是**多一次下钻**，不是消失。
+        反过来，把高频单动作（聚焦、删除）埋进子菜单是净损失——它们各占一行。 */
+
+  /* ---- 基础 ---- */
+  { kind: 'menu', submenu: 'blockCopy/', actsOn: 'block', when: 'blockMenuTarget', group: 'block/1-basic', order: 10, layer: 'core', label: t('menu.group.copy'), icon: 'lucide:copy' },
+  /**
+   * **剪切**：与「复制」同一行位置、同一判断（选区在场 ⇒ 整组；⌘X 有键位，
+   * 菜单补的是指针用户的路，移动发生在粘贴那一刻）。单块不摆这一行——单块的
+   * 「剪切」在正文里就是普通文本操作，而块级剪切只有整组才有意义。
+   */
+  { command: 'core.editor/cut-blocks', kind: 'menu', when: 'blockSelection', group: 'block/1-basic', order: 12, layer: 'core', keywords: ['cut', 'move'], icon: 'lucide:scissors' },
+  /** 跨块备注：块选区整段锚，一条备注带走全部（空块锚不出来，自动跳过）；只属于选区 */
+  { command: 'core.notes/create', kind: 'menu', when: 'blockSelection', group: 'block/1-basic', order: 14, layer: 'core', icon: 'lucide:message-circle', label: t('menu.label.writeNote') },
+  { kind: 'menu', submenu: 'blockInsert/', actsOn: 'editor', when: 'blockMenuTarget', group: 'block/1-basic', order: 20, layer: 'core', label: t('menu.group.insert'), icon: 'lucide:corner-down-right' },
+  /**
+   * **新建块**：位置（上/下/父级）与特殊种类（查询块、露面）都住这里。
+   * 与「插入」分开是因为主语不同：插入往**这一行里面**放原子，新建往**周围**造一块。
+   */
+  { kind: 'menu', submenu: 'blockNew/', actsOn: 'editor', when: 'blockMenuTarget', group: 'block/1-basic', order: 30, layer: 'core', label: t('menu.group.newBlock'), icon: 'lucide:plus' },
   /**
    * 「我的自动化…」：用户动作 hub（该块能跑哪些手动自动化）。
    * 动态行由命令打开——绑定表是静态的，装不下「每个块不一样」的项；与「视图…」同一条缝。
    * 放 basic 组：它是任务入口，不是新的语义分类。
    */
-  { command: 'core.automation/menu', kind: 'menu', when: 'blockMenuTarget', group: 'block/1-basic', order: 30, layer: 'core', icon: 'lucide:zap', keywords: ['automation', 'action', 'run', t('menu.kw.automation')] },
-  { command: 'core.editor/paste-markdown', kind: 'menu', when: 'blockMenuTarget', group: 'block/1-basic', order: 35, layer: 'core', keywords: ['markdown', 'paste', t('menu.kw.richtext')] },
+  { command: 'core.automation/menu', kind: 'menu', when: 'blockMenuTarget', group: 'block/1-basic', order: 40, layer: 'core', icon: 'lucide:zap', keywords: ['automation', 'action', 'run', t('menu.kw.automation')] },
+
   /* 复制（子菜单）：前四条是「同一块的几种味」，复制块是落进文档的副本 */
-  { command: 'core.editor/copy-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 10, layer: 'core' },
-  { command: 'core.editor/copy-block-text', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 20, layer: 'core' },
-  { command: 'core.editor/copy-block-url', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 35, layer: 'core' },
-  { command: 'core.editor/copy-block-ref', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 40, layer: 'core' },
-  { command: 'core.editor/duplicate-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 50, layer: 'core' },
-  /* 插入（子菜单）：行内原子与归属，落点都是这一块的正文 */
-  { command: 'core.editor/pick-tag', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 10, layer: 'core' },
-  { command: 'core.editor/insert-page-ref', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 20, layer: 'core' },
-  { command: 'core.editor/insert-image', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 30, layer: 'core' },
+  { command: 'core.editor/copy-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 10, layer: 'core', icon: 'lucide:copy' },
+  { command: 'core.editor/copy-block-text', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 20, layer: 'core', icon: 'lucide:text-cursor-input' },
+  { command: 'core.editor/copy-block-url', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 35, layer: 'core', icon: 'lucide:link' },
+  { command: 'core.editor/copy-block-ref', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 40, layer: 'core', icon: 'lucide:link-2' },
+  { command: 'core.editor/duplicate-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 50, layer: 'core', icon: 'lucide:copy-plus' },
+  /* 插入（子菜单）：行内原子，落点都是这一块的正文 */
+  { command: 'core.editor/pick-tag', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 10, layer: 'core', icon: 'lucide:tag' },
+  { command: 'core.editor/insert-page-ref', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 20, layer: 'core', icon: 'lucide:file-plus' },
+  { command: 'core.editor/insert-image', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 30, layer: 'core', icon: 'lucide:image' },
   /* 图片块：图独占一块（与上一行的行内图片是两种露面，落点不同） */
-  { command: 'core.editor/insert-image-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 31, layer: 'core' },
-  { command: 'core.editor/insert-link', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 40, layer: 'core' },
+  { command: 'core.editor/insert-image-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 31, layer: 'core', icon: 'lucide:image' },
+  { command: 'core.editor/insert-link', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 40, layer: 'core', icon: 'lucide:link' },
+  { command: 'core.editor/paste-markdown', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 50, layer: 'core', keywords: ['markdown', 'paste', t('menu.kw.richtext')], icon: 'lucide:clipboard-type' },
+  /* 新建块（子菜单）：位置与特殊种类。前四条是「在这一行旁边造一块」的四种落点 */
+  { command: 'core.editor/insert-child', kind: 'menu', when: 'blockMenuTarget && blockCanTakeChildren', group: 'blockNew/1', order: 10, layer: 'core', icon: 'lucide:corner-down-right' },
+  { command: 'core.editor/insert-parent-sibling', kind: 'menu', when: 'blockMenuTarget', group: 'blockNew/1', order: 20, layer: 'core', icon: 'lucide:corner-up-left' },
+  { command: 'core.editor/insert-block-before', kind: 'menu', when: 'blockMenuTarget', group: 'blockNew/1', order: 30, args: { reuseBlank: false }, layer: 'core', label: t('menu.label.insertAbove'), icon: 'lucide:arrow-up' },
+  { command: 'core.editor/insert-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockNew/1', order: 40, args: { type: 'paragraph', reuseBlank: false }, layer: 'core', label: t('menu.label.insertBelow'), icon: 'lucide:arrow-down' },
+  /* 特殊种类：落点仍是「这一行周围」，只是新块自带骨架 */
+  { command: 'core.query/insert', kind: 'menu', when: 'blockMenuTarget', group: 'blockNew/1', order: 50, layer: 'core', label: t('cmd.query.insert'), keywords: ['query', 'filter', 'where'], icon: 'lucide:list-filter' },
+  { command: 'core.embed/insert', kind: 'menu', when: 'blockMenuTarget', group: 'blockNew/1', order: 60, layer: 'core', label: t('ui.embed.insert'), icon: 'lucide:panel-right-open' },
+  { command: 'core.embed/paste-menu', kind: 'menu', when: 'blockMenuTarget', group: 'blockNew/1', order: 70, layer: 'core', label: t('cmd.embed.paste-menu'), icon: 'lucide:clipboard-paste' },
+
+  /* ---- 这一块：它是什么、摆在哪、长什么样、属于谁 ---- */
+  /** 折叠是这一块自己的视图状态（子树展开与否），与「摆在哪」无关，所以单独一格 */
+  { command: 'core.editor/toggle-collapse', kind: 'menu', when: 'blockMenuTarget && blockFoldable', group: 'block/2-block', order: 5, layer: 'core', label: t('menu.label.toggleCollapse'), icon: 'lucide:fold-vertical' },
   /* 换骨架：正文/引文/代码块是「这一块是什么」，不是外观开关 */
-  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 10, args: { type: 'outline' }, layer: 'core', label: t('ui.query.type.outline'), actsOn: 'block' },
-  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 20, args: { type: 'core/quote' }, layer: 'core', label: t('menu.label.quote'), actsOn: 'block' },
-  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 30, args: { type: 'core/code' }, layer: 'core', label: t('menu.label.codeBlock'), actsOn: 'block' },
+  { submenu: 'blockKind/', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'block/2-block', order: 10, layer: 'core', label: t('menu.label.turnInto'), icon: 'lucide:square-pen', actsOn: 'block' },
+  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 10, args: { type: 'outline' }, layer: 'core', label: t('ui.query.type.outline'), actsOn: 'block', icon: 'lucide:square-pen' },
+  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 20, args: { type: 'core/quote' }, layer: 'core', label: t('menu.label.quote'), actsOn: 'block', icon: 'lucide:square-pen' },
+  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 30, args: { type: 'core/code' }, layer: 'core', label: t('menu.label.codeBlock'), actsOn: 'block', icon: 'lucide:square-pen' },
   /** 行里只有一张图 ⇒ 可以提成图片块（反向：图片块换「正文」时图回到行里当原子） */
-  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanBecomeImage', group: 'blockKind/1', order: 40, args: { type: 'core/asset' }, layer: 'core', label: t('menu.label.imageBlock'), actsOn: 'block' },
-
-  /* ---- 结构：把这一块摆成什么样（顺序/深度） ---- */
-  { command: 'core.editor/toggle-collapse', kind: 'menu', when: 'blockMenuTarget && blockFoldable', group: 'block/2-structure', order: 20, layer: 'core', label: t('menu.label.toggleCollapse') },
-  // 「在父块中打开」是上下文导航：顶层块没有父块，隐藏这一行；默认左键仍是打开它自己
-  { command: 'core.block/open-parent', kind: 'menu', when: 'blockMenuTarget && !blockIsRoot', group: 'block/2-structure', order: 25, layer: 'core', icon: 'lucide:corner-up-left' },
-  { command: 'core.editor/move-block-up', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-structure', order: 30, layer: 'core' },
-  { command: 'core.editor/move-block-down', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-structure', order: 40, layer: 'core' },
-  // 「新建子块」与缩进相邻：两者是「让这块有子块」仅有的两条路径，菜单里也放一起
-  { command: 'core.editor/insert-child', kind: 'menu', when: 'blockMenuTarget && blockCanTakeChildren', group: 'block/2-structure', order: 45, layer: 'core' },
-  { command: 'core.editor/insert-parent-sibling', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-structure', order: 47, layer: 'core' },
-  { command: 'core.editor/insert-block', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-structure', order: 48, args: { type: 'paragraph', reuseBlank: false }, layer: 'core', label: t('menu.label.insertBelow') },
-  { command: 'core.editor/insert-block-before', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-structure', order: 49, args: { reuseBlank: false }, layer: 'core', label: t('menu.label.insertAbove') },
-  { submenu: 'blockKind/', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'block/2-structure', order: 13, layer: 'core', label: t('menu.label.turnInto'), actsOn: 'block' },
-  /** 图片块才有尺寸/对齐：拖把手是主路径，菜单给「对不准」的那几档 */
-  { submenu: 'blockImage/', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'block/2-structure', order: 14, layer: 'core', label: t('menu.label.imageSize'), actsOn: 'block' },
-  { command: 'core.block/set-asset-width', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/1', order: 10, layer: 'core', args: { width: 1 }, label: t('menu.label.imageFull'), actsOn: 'block' },
-  { command: 'core.block/set-asset-width', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/1', order: 20, layer: 'core', args: { width: 0.75 }, label: t('menu.label.imageW75'), actsOn: 'block' },
-  { command: 'core.block/set-asset-width', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/1', order: 30, layer: 'core', args: { width: 0.5 }, label: t('menu.label.imageW50'), actsOn: 'block' },
-  { command: 'core.block/set-asset-width', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/1', order: 40, layer: 'core', args: { width: 0.25 }, label: t('menu.label.imageW25'), actsOn: 'block' },
-  { command: 'core.block/set-asset-align', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/2', order: 10, layer: 'core', args: { align: 'l' }, label: t('menu.label.alignLeft'), actsOn: 'block' },
-  { command: 'core.block/set-asset-align', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/2', order: 20, layer: 'core', args: { align: 'c' }, label: t('menu.label.alignCenter'), actsOn: 'block' },
-  { command: 'core.block/set-asset-align', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/2', order: 30, layer: 'core', args: { align: 'r' }, label: t('menu.label.alignRight'), actsOn: 'block' },
-  { command: 'core.editor/indent-block', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-structure', order: 50, layer: 'core' },
-  { command: 'core.editor/outdent-block', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-structure', order: 60, layer: 'core' },
+  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanBecomeImage', group: 'blockKind/1', order: 40, args: { type: 'core/asset' }, layer: 'core', label: t('menu.label.imageBlock'), actsOn: 'block', icon: 'lucide:square-pen' },
   /**
-   * 移动到…：**显式点名**的重排。与「块上移/下移」不同——那两个只换同级顺序，
-   * 这个跨容器。身份块不给入口：它们不参与组织，搬它们没有意义（位置不承载信息）。
+   * **位置**：顺序与深度。上移/下移只换同级顺序，缩进/取消缩进改深度，
+   * 移动到…跨容器——四件事同属「把这一块摆在哪」，所以同一层。
    */
-  { command: 'core.block/move-to', kind: 'menu', when: 'blockMenuTarget && !blockIsRoot', group: 'block/2-structure', order: 70, layer: 'core' },
-
+  { submenu: 'blockMove/', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-block', order: 20, layer: 'core', label: t('menu.group.position'), icon: 'lucide:move', actsOn: 'editor' },
+  { command: 'core.editor/move-block-up', kind: 'menu', when: 'blockMenuTarget', group: 'blockMove/1', order: 10, layer: 'core', icon: 'lucide:arrow-up' },
+  { command: 'core.editor/move-block-down', kind: 'menu', when: 'blockMenuTarget', group: 'blockMove/1', order: 20, layer: 'core', icon: 'lucide:arrow-down' },
+  { command: 'core.editor/indent-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockMove/1', order: 30, layer: 'core', icon: 'lucide:indent-increase' },
+  { command: 'core.editor/outdent-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockMove/1', order: 40, layer: 'core', icon: 'lucide:indent-decrease' },
+  /**
+   * 移动到…：**显式点名**的重排。身份块不给入口：它们不参与组织，
+   * 搬它们没有意义（位置不承载信息）。
+   */
+  { command: 'core.block/move-to', kind: 'menu', when: 'blockMenuTarget && !blockIsRoot', group: 'blockMove/1', order: 50, layer: 'core', icon: 'lucide:move' },
+  /** 图片块才有尺寸/对齐：拖把手是主路径，菜单给「对不准」的那几档 */
+  { submenu: 'blockImage/', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'block/2-block', order: 30, layer: 'core', label: t('menu.label.imageSize'), icon: 'lucide:image', actsOn: 'block' },
+  { command: 'core.block/set-asset-width', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/1', order: 10, layer: 'core', args: { width: 1 }, label: t('menu.label.imageFull'), actsOn: 'block', icon: 'lucide:image' },
+  { command: 'core.block/set-asset-width', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/1', order: 20, layer: 'core', args: { width: 0.75 }, label: t('menu.label.imageW75'), actsOn: 'block', icon: 'lucide:image' },
+  { command: 'core.block/set-asset-width', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/1', order: 30, layer: 'core', args: { width: 0.5 }, label: t('menu.label.imageW50'), actsOn: 'block', icon: 'lucide:image' },
+  { command: 'core.block/set-asset-width', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/1', order: 40, layer: 'core', args: { width: 0.25 }, label: t('menu.label.imageW25'), actsOn: 'block', icon: 'lucide:image' },
+  { command: 'core.block/set-asset-align', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/2', order: 10, layer: 'core', args: { align: 'l' }, label: t('menu.label.alignLeft'), actsOn: 'block', icon: 'lucide:align-center' },
+  { command: 'core.block/set-asset-align', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/2', order: 20, layer: 'core', args: { align: 'c' }, label: t('menu.label.alignCenter'), actsOn: 'block', icon: 'lucide:align-center' },
+  { command: 'core.block/set-asset-align', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/2', order: 30, layer: 'core', args: { align: 'r' }, label: t('menu.label.alignRight'), actsOn: 'block', icon: 'lucide:align-center' },
+  /**
+   * 代码块的语言：**一族预设值，由语言表生成**（`core/infra/code-lang.ts` 是唯一清单）。
+   * 选中即写 `_lang`，正文与代码文档都不动。
+   *
+   * ⚠️ 别在这里手抄一份：手抄的第二份会漂成「徽章上有、菜单里没有」——
+   *    加一门语言只改那张表，加载点同表分派（测试钉住两边不漏）。
+   */
+  { submenu: 'codeLang/', kind: 'menu', when: 'blockMenuTarget && blockIsCode', group: 'block/2-block', order: 40, layer: 'core', label: t('menu.label.language'), icon: 'lucide:languages', actsOn: 'block' },
   /* ---- 身份与露面：加/减一格标记（页/标签各自独立、可兼位；顺序无语义） ---- */
-  { command: 'core.block/as-page', kind: 'menu', when: 'blockMenuTarget && !blockHasPageRole', group: 'block/3-role', order: 10, layer: 'core' },
-  { command: 'core.block/unpage', kind: 'menu', when: 'blockMenuTarget && blockHasPageRole', group: 'block/3-role', order: 11, layer: 'core' },
-  // 删除页/删除标签在「删除」组（危险动作同位）；这一组只留身份的加减与配置
-  { command: 'core.block/extract-to-page', kind: 'menu', when: 'blockMenuTarget && blockCanExtractPage', group: 'block/3-role', order: 12, layer: 'core' },
-  { command: 'core.block/as-tag', kind: 'menu', when: 'blockMenuTarget && !blockHasTagRole', group: 'block/3-role', order: 20, layer: 'core' },
-  { command: 'core.block/untag', kind: 'menu', when: 'blockMenuTarget && blockHasTagRole', group: 'block/3-role', order: 21, layer: 'core' },
+  /**
+   * 身份动作收一层：它们平时是低频的、成组出现（加/减同一格标记）。
+   * 兼位的块（页＋标签）在子菜单里各占一行，不会在顶层出现两行做同一件事。
+   */
+  { submenu: 'blockRole/', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-block', order: 50, layer: 'core', label: t('menu.group.identity'), icon: 'lucide:badge', actsOn: 'block' },
+  { command: 'core.block/as-page', kind: 'menu', when: 'blockMenuTarget && !blockHasPageRole', group: 'blockRole/1', order: 10, layer: 'core', actsOn: 'block', icon: 'lucide:file' },
+  { command: 'core.block/unpage', kind: 'menu', when: 'blockMenuTarget && blockHasPageRole', group: 'blockRole/1', order: 11, layer: 'core', actsOn: 'block', icon: 'lucide:file' },
+  { command: 'core.block/extract-to-page', kind: 'menu', when: 'blockMenuTarget && blockCanExtractPage', group: 'blockRole/1', order: 12, layer: 'core', actsOn: 'block', icon: 'lucide:square-arrow-out-up-right' },
+  { command: 'core.block/as-tag', kind: 'menu', when: 'blockMenuTarget && !blockHasTagRole', group: 'blockRole/1', order: 20, layer: 'core', actsOn: 'block', icon: 'lucide:tag' },
+  { command: 'core.block/untag', kind: 'menu', when: 'blockMenuTarget && blockHasTagRole', group: 'blockRole/1', order: 21, layer: 'core', actsOn: 'block', icon: 'lucide:tag' },
   // 块配置（名字／露面／显示模式／脸）：一个块只有一个配置面，任何聚焦块都能打开
-  { command: 'core.block/configure', kind: 'menu', when: 'blockMenuTarget', group: 'block/3-role', order: 30, layer: 'core' },
+  { command: 'core.block/configure', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-block', order: 60, layer: 'core', icon: 'lucide:settings-2' },
   // 显式入口：把「看这一块的属性」做成一次点击。落点是属性抽屉——不换中心、
   // 不动槽（侧槽开关只归 core.dock/*），能力不依赖任何面板是否在场。
-  { command: 'core.block/inspect', kind: 'menu', when: 'blockMenuTarget', group: 'block/3-role', order: 31, layer: 'core' },
+  { command: 'core.block/inspect', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-block', order: 70, layer: 'core', icon: 'lucide:eye' },
 
   /* ---- 行内：光标正停在什么上，就给什么（都带 `when`，平时不占行） ---- */
   /**
@@ -273,26 +316,24 @@ export const BINDINGS: Binding[] = [
    * 判据与 ⌥ 单击同一份（`mentionHit` 由编辑器按 `spanAt` 现算），这里不放参数——
    * 具体是哪一段由命令向编辑器要，免得菜单行与手势各带一份区间。
    */
-  { command: 'core.block/convert-mention', kind: 'menu', when: 'mentionHit', group: 'block/4-inline', order: 10, layer: 'core' },
-  { command: 'core.anno/clear-marks', kind: 'menu', when: 'blockMenuTarget && !selectionEmpty', group: 'block/4-inline', order: 20, layer: 'core' },
+  { command: 'core.block/convert-mention', kind: 'menu', when: 'mentionHit', group: 'block/4-inline', order: 10, layer: 'core', icon: 'lucide:link-2' },
+  { command: 'core.anno/clear-marks', kind: 'menu', when: 'blockMenuTarget && !selectionEmpty', group: 'block/4-inline', order: 20, layer: 'core', icon: 'lucide:x' },
 
-  /* ---- 视图与导航：换个看法、去别的位置看 ---- */
-  { command: 'core.query/insert', kind: 'menu', when: 'blockMenuTarget', group: 'block/5-view', order: 5, layer: 'core', label: t('cmd.query.insert'), keywords: ['query', 'filter', 'where'], icon: 'lucide:list-filter' },
+  /* ---- 视图与打开：换个看法、去别的位置看 ---- */
+  // 「在父块中打开」是上下文导航：顶层块没有父块，隐藏这一行；默认左键仍是打开它自己
+  { command: 'core.block/open-parent', kind: 'menu', when: 'blockMenuTarget && !blockIsRoot', group: 'block/5-view', order: 5, layer: 'core', icon: 'lucide:corner-up-left' },
   /**
    * **视图**（一个块换个看法）：入口只在「有东西可摊开」的块上（查询块 / 有子块 / 已有视图）。
    * 菜单里是**动态**的一份清单（大纲 ＋ 已有视图 ＋ 新建表格），所以只挂一条命令、
    * 由装配层按当前的 `_views` 现画 —— 绑定表是静态的，装不下「每个块不一样」的项。
    */
-  { command: 'core.view/menu', kind: 'menu', when: 'blockMenuTarget && blockCanHaveView', group: 'block/5-view', order: 10, layer: 'core', label: t('menu.label.views'), keywords: ['view', 'table', 'grid', t('menu.kw.views')] },
-  { command: 'core.embed/insert', kind: 'menu', when: 'blockMenuTarget', group: 'block/5-view', order: 20, layer: 'core', label: t('ui.embed.insert') },
+  { command: 'core.view/menu', kind: 'menu', when: 'blockMenuTarget && blockCanHaveView', group: 'block/5-view', order: 10, layer: 'core', label: t('menu.label.views'), keywords: ['view', 'table', 'grid', t('menu.kw.views')], icon: 'lucide:list-tree' },
   // 视图选项：四轴（筛选/排序/分组/显示）一个面。声明层（子块行内属性）是显示节的
   // 「编辑默认」入口——不再有独立菜单行，声明与覆写在同一个面里对得上
-  { command: 'core.view/options', kind: 'menu', when: 'blockMenuTarget && blockCanHaveView', group: 'block/5-view', order: 25, layer: 'core', label: t('ui.view.options'), keywords: ['filter', 'sort', 'group', 'display', t('menu.kw.views')] },
-  { command: 'core.embed/paste-menu', kind: 'menu', when: 'blockMenuTarget', group: 'block/5-view', order: 30, layer: 'core', label: t('cmd.embed.paste-menu') },
-  { submenu: 'codeLang/', kind: 'menu', when: 'blockMenuTarget && blockIsCode', group: 'block/5-view', order: 12, layer: 'core', label: t('menu.label.language'), actsOn: 'block' },
+  { command: 'core.view/options', kind: 'menu', when: 'blockMenuTarget && blockCanHaveView', group: 'block/5-view', order: 20, layer: 'core', label: t('ui.view.options'), keywords: ['filter', 'sort', 'group', 'display', t('menu.kw.views')], icon: 'lucide:sliders-horizontal' },
   // zoom：进子树的入口挂在块菜单。**叶子块也给**（修订：
   // 块标左键＝聚焦是一贯行为：若叶子不给，点击结果会时 zoom 时不 zoom）
-  { command: 'core.block/focus-block', kind: 'menu', when: 'blockMenuTarget', group: 'block/5-view', order: 40, layer: 'core', keywords: ['zoom', t('menu.kw.zoom')] },
+  { command: 'core.block/focus-block', kind: 'menu', when: 'blockMenuTarget', group: 'block/5-view', order: 30, layer: 'core', keywords: ['zoom', t('menu.kw.zoom')], icon: 'lucide:crosshair' },
   /**
    * 退回上一级：**最外层时不给入口**（`when` 挡住），不是点了没反应。
    *
@@ -301,20 +342,14 @@ export const BINDINGS: Binding[] = [
    * ⚠️ 标题也从「退回顶层」改掉了：那个词把**系统架**露给了用户
    *    （用户世界里不该有「顶层」这个概念，根是系统自己的事）。
    */
-  { command: 'core.block/zoom-out', kind: 'menu', when: 'blockMenuTarget && !blockIsRoot', group: 'block/5-view', order: 45, layer: 'core', keywords: ['zoom', 'out', 'back'] },
+  { command: 'core.block/zoom-out', kind: 'menu', when: 'blockMenuTarget && !blockIsRoot', group: 'block/5-view', order: 35, layer: 'core', keywords: ['zoom', 'out', 'back'], icon: 'lucide:corner-up-left' },
   // 「在别处打开」的第二种落点：与 ⌘/Ctrl+点同一条路（`focus-block` 的 `newTab`）。
   // 菜单补的是**可发现性**——手势在，但没人知道它，等于没有。
-  { command: 'core.block/focus-block', kind: 'menu', when: 'blockMenuTarget', group: 'block/5-view', order: 50, layer: 'core', args: { newTab: true }, label: t('cmd.block.open-new-tab'), keywords: ['tab', 'page', 'open'] },
-  { command: 'core.dock/open-block', kind: 'menu', when: 'blockMenuTarget', group: 'block/5-view', order: 55, layer: 'core' },
+  { command: 'core.block/focus-block', kind: 'menu', when: 'blockMenuTarget', group: 'block/5-view', order: 40, layer: 'core', args: { newTab: true }, label: t('cmd.block.open-new-tab'), keywords: ['tab', 'page', 'open'], icon: 'lucide:crosshair' },
+  { command: 'core.dock/open-block', kind: 'menu', when: 'blockMenuTarget', group: 'block/5-view', order: 45, layer: 'core', icon: 'lucide:panel-right-open' },
   // 「加到快捷」与「在右槽打开」是两条独立露面：前者只留一颗 44px 入口，后者摊一张窗口卡
-  { command: 'core.dock/add-shortcut', kind: 'menu', when: 'blockMenuTarget', group: 'block/5-view', order: 56, layer: 'core' },
-  /**
-   * 代码块的语言：**一族预设值，由语言表生成**（`core/infra/code-lang.ts` 是唯一清单）。
-   * 选中即写 `_lang`，正文与代码文档都不动。
-   *
-   * ⚠️ 别在这里手抄一份：手抄的第二份会漂成「徽章上有、菜单里没有」——
-   *    加一门语言只改那张表，加载点同表分派（测试钉住两边不漏）。
-   */
+  { command: 'core.dock/add-shortcut', kind: 'menu', when: 'blockMenuTarget', group: 'block/5-view', order: 50, layer: 'core', icon: 'lucide:pin' },
+  /* 语言表生成的子菜单行（锚点在「这一块」组：语言是块自己的属性） */
   ...CODE_LANG_DECLS.map((d, i) => ({
     command: 'core.block/set-lang',
     kind: 'menu' as const,
@@ -324,6 +359,7 @@ export const BINDINGS: Binding[] = [
     args: { lang: d.id },
     layer: 'core' as const,
     label: codeLangLabel(d.id),
+    icon: 'lucide:languages',
     actsOn: 'block' as const,
   })),
 
@@ -336,7 +372,7 @@ export const BINDINGS: Binding[] = [
    *
    * 确认不在绑定层：它按**这次删的连带代价**算，没代价就不问 —— 见命令 handler。
    */
-  { command: 'core.block/delete', kind: 'menu', when: 'blockMenuTarget && blockCanDelete', group: 'block/6-delete', order: 10, layer: 'core', keywords: [t('menu.kw.delete'), 'page', 'tag', 'journal'] },
+  { command: 'core.block/delete', kind: 'menu', when: 'blockMenuTarget && blockCanDelete', group: 'block/6-delete', order: 10, layer: 'core', keywords: [t('menu.kw.delete'), 'page', 'tag', 'journal'], icon: 'lucide:trash-2' },
 
   /* ---- AI：发外部请求的动作单独成组（见 group-titles 的 block/7-ai） ---- */
   /**
@@ -344,8 +380,8 @@ export const BINDINGS: Binding[] = [
    * （打开菜单时已被清掉）⇒ 命令回落到 `blockId`。**一条命令、两个入口**，
    * 不另造一条「单块版」——那样两份提示词与两条审阅面迟早分叉。
    */
-  { submenu: 'blockAi/', kind: 'menu', when: 'blockMenuTarget', group: 'block/7-ai', order: 10, layer: 'core', label: t('menu.group.ai'), actsOn: 'block' },
-  { command: 'core.ai/set-icons', kind: 'menu', when: 'blockMenuTarget', group: 'blockAi/1', order: 10, layer: 'core', keywords: ['icon', 'ai'], actsOn: 'block' },
+  { submenu: 'blockAi/', kind: 'menu', when: 'blockMenuTarget', group: 'block/7-ai', order: 10, layer: 'core', label: t('menu.group.ai'), icon: 'lucide:sparkles', actsOn: 'block' },
+  { command: 'core.ai/set-icons', kind: 'menu', when: 'blockMenuTarget', group: 'blockAi/1', order: 10, layer: 'core', keywords: ['icon', 'ai'], actsOn: 'block', icon: 'lucide:sparkles' },
   { command: 'core.ai/apply-steps', kind: 'menu', when: 'blockMenuTarget', group: 'blockAi/1', order: 20, layer: 'core', keywords: ['ai', 'tag', 'property'], actsOn: 'block', icon: 'lucide:wand-sparkles' },
   /* 「粘贴为…」的两档：同一个命令，只差一个看法（菜单动态项由装配层现画，绑定点只给选项） */
   /**
@@ -353,37 +389,18 @@ export const BINDINGS: Binding[] = [
    * 那个键根本不存在 ⇒ `when` 恒假 ⇒ 菜单弹出来是空的，而且不报错。
    * 这两条只从块菜单的「粘贴为…」进来，那一刻块一定聚焦。
    */
-  { command: 'core.embed/paste', kind: 'menu', when: 'blockFocused', group: 'embedPaste/1', order: 10, args: { view: 'mirror' }, layer: 'core', label: t('ui.embed.asMirror') },
-  { command: 'core.embed/paste', kind: 'menu', when: 'blockFocused', group: 'embedPaste/1', order: 20, args: { view: 'table' }, layer: 'core', label: t('ui.embed.asTable') },
+  { command: 'core.embed/paste', kind: 'menu', when: 'blockFocused', group: 'embedPaste/1', order: 10, args: { view: 'mirror' }, layer: 'core', label: t('ui.embed.asMirror'), icon: 'lucide:panel-right-open' },
+  { command: 'core.embed/paste', kind: 'menu', when: 'blockFocused', group: 'embedPaste/1', order: 20, args: { view: 'table' }, layer: 'core', label: t('ui.embed.asTable'), icon: 'lucide:table' },
 
-  /* ================= 块选区菜单 =================
-     与单块菜单同一条判据：**删除压轴、带标题分节**（危险动作位置恒定）。
-     菜单项的位置由误触成本与寻得成本一起定——删除的误触成本全菜单最高，
-     寻得成本却是低优先（⌫/⌦ 键位在，菜单只是指针路径），所以它不占首行；
-     首行留给高频无害的结构动作。组序上 `2-clear` < `2-delete`，
-     无害的「取消选择」始终在删除上方。 */
-  { command: 'core.editor/indent-selected-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 15, layer: 'core', keywords: ['tab', t('menu.kw.indent')] },
-  { command: 'core.editor/outdent-selected-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 16, layer: 'core', keywords: ['shift tab', t('menu.kw.outdent')] },
-  // 整组上移/下移：同一对位置命令，键位与菜单共用；选区态下它们作用在整组上
-  { command: 'core.editor/move-block-up', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 18, layer: 'core' },
-  { command: 'core.editor/move-block-down', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 19, layer: 'core' },
-  // 跨块备注：块选区整段锚，一条备注带走全部（空块锚不出来，自动跳过）
-  { command: 'core.notes/create', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 25, layer: 'core', icon: 'lucide:message-circle', label: t('menu.label.writeNote') },
-  { command: 'core.editor/copy-selected-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 20, layer: 'core' },
-  { command: 'core.editor/copy-selected-block-refs', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 30, layer: 'core', keywords: ['ref', t('menu.kw.ref')] },
-  /**
-   * **用 AI 配图标**（块选区）：单独成组，不混进「基础」。
-   *
-   * AI 动作与普通编辑的差别是**它会发外部请求、有成本、结果不确定**——混在一列里
-   * 会被当成「改一下这块」的同一种动作。分组是唯一便宜的分界：用户在按下之前
-   * 就该知道这一列不是本地的。
-   */
-  { command: 'core.ai/set-icons', kind: 'menu', when: 'blockSelection', group: 'blockSel/3-ai', order: 10, layer: 'core', keywords: ['icon', 'ai'] },
-  // 剪切：⌘X 有键位，菜单补的是指针用户的路（与复制同处一组；移动发生在粘贴那一刻）
-  { command: 'core.editor/cut-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/1-basic', order: 40, layer: 'core', keywords: ['cut', 'move'] },
-  { command: 'core.selection/clear', kind: 'menu', when: 'blockSelection', group: 'blockSel/2-clear', order: 10, layer: 'core' },
-  // 删除压轴（单独成组才有「删除」标题分节）；复用单块删除组的同一词典键
-  { command: 'core.editor/delete-selected-blocks', kind: 'menu', when: 'blockSelection', group: 'blockSel/2-delete', order: 10, layer: 'core', keywords: [t('menu.kw.delete')] },
+  /* ================= 块选区：同一张菜单，多几行 =================
+     **不另起一张菜单**。块选区与单块是同一个对象家族的两种规模，菜单回答的还是
+     「对这几块做什么」——两套前缀会让同一件事在两处换个名字、换个位置（复制在多选里
+     叫「复制选中的块（Markdown）」、单块里叫「复制块正文」），用户学到的不是动作，
+     是两套方言。所以：一套行，`when` 决定此刻哪几行在场；落点由命令按选区分派。
+
+     只有**真正只属于选区**的一行（取消块选择）住在这里；其余全在上面各组里，
+     选区在场时它们照常出现，命令读到选区就作用于整组。 */
+  { command: 'core.selection/clear', kind: 'menu', when: 'blockSelection', group: 'block/8-selection', order: 10, layer: 'core', icon: 'lucide:x' },
 
   /* ================= 斜杠菜单（输入 `/`） =================
      成员判据：只收「**这里要有什么、这一行变成什么**」——插入新内容

@@ -1,0 +1,80 @@
+/**
+ * **系统原生右键菜单的模板**（纯数据，不 import `electron`）。
+ *
+ * 单独成文件的原因与 `src/ui/overlay/group-titles.ts` 同一条：它是**纯函数**，
+ * 能在 node 单测里跑；而 `electron/main.ts` 一 import 就连上了整个外壳。
+ * 菜单模板最容易「看着对、实际少一项」——平台方言（macOS 的 `services`、
+ * 各平台的 `pasteAndMatchStyle` 有无）只能靠断言钉住。
+ *
+ * ## 判据
+ *
+ * 这是**平台的菜单**，不是我们的动作菜单：我们的自绘菜单回答「对这一块做什么」，
+ * 这里回答「这段字怎么办」。所以条目只用 `role`，不挂业务命令——
+ * 复制／剪切走的是 Chromium 的编辑命令，renderer 上已有的 `copy`/`cut` 监听
+ * 照常触发（行内原子投影与会话账都在那一层）。
+ *
+ * ⚠️ **文本框（input／textarea）与正文是两份模板**：正文的选区要能走「查询」
+ *    「朗读」「写作工具」这些系统能力，而文本框不需要、且 `pasteAndMatchStyle`
+ *    在文本框里语义不同。
+ */
+
+/** 与 `electron` 的 `ContextMenuParams` 对齐的最小子集：只取决策用得到的几格 */
+export interface TextMenuContext {
+  /** 落点是不是可编辑的文本框（input／textarea），不是正文 */
+  isTextInput: boolean
+  /** 这一段能不能编辑（只读预览里不能剪切、不能粘贴） */
+  isEditable: boolean
+  /** 当前平台（`process.platform`）；模板里只有 macOS 才多那一节 */
+  platform: string
+}
+
+/** 菜单项的最小子集：`role` 是 Electron 的字符串方言，`label` 走词典 */
+export interface MenuEntry {
+  role?: string
+  /** `type: 'separator'` 的行只有这一格（Electron 的类型也只认这个形状） */
+  type?: 'separator'
+  label?: string
+}
+
+/**
+ * 构建模板。
+ *
+ * `t` 由调用方传入（主进程持有当前语言的词典）；纯函数不 import 词典，
+ * 于是测试里可以塞一份固定的英文表，断言的是**结构**而不是文案。
+ */
+export function textMenuTemplate(ctx: TextMenuContext, t: (id: string) => string): MenuEntry[] {
+  const sep: MenuEntry = { type: 'separator' }
+  const copy: MenuEntry = { role: 'copy', label: t('menu.item.copy') }
+  const cut: MenuEntry = { role: 'cut', label: t('menu.item.cut') }
+  const paste: MenuEntry = { role: 'paste', label: t('menu.item.paste') }
+  const selectAll: MenuEntry = { role: 'selectAll', label: t('menu.item.selectAll') }
+
+  /**
+   * **文本框**：这一套是表单控件的最小闭环。只读时只留「拷贝／全选」——
+   * 剪切与粘贴在只读文本框里按下去必然无效，摆在那里就是点不动的一行。
+   */
+  if (ctx.isTextInput) {
+    if (!ctx.isEditable) return [copy, selectAll]
+    return [cut, copy, paste, { role: 'pasteAndMatchStyle', label: t('menu.item.pasteAndMatchStyle') }, sep, selectAll]
+  }
+
+  /**
+   * **正文选区**：平台的完整一套。
+   *
+   * macOS 上用 `role:'services'` 拿系统的「服务」子菜单；它只在 macOS 有意义
+   * （其他平台没有这个概念，写上去就是一条点不动的空行）。
+   * 带 `frame` 调 `popup()` 时，系统还会把「查询／翻译／写作工具」这些
+   * **由系统注入**的条目并进来——那些不进模板，也不该进。
+   *
+   * ⚠️ 只读正文里没有「剪切」：那是只读投影（日期行／字段定义名），
+   *    按下去不会发生任何事。
+   */
+  const items: MenuEntry[] = ctx.isEditable
+    ? [cut, copy, paste, { role: 'pasteAndMatchStyle', label: t('menu.item.pasteAndMatchStyle') }]
+    : [copy]
+  items.push(sep, selectAll)
+  if (ctx.platform === 'darwin') {
+    items.push(sep, { role: 'services', label: t('menu.item.services') })
+  }
+  return items
+}

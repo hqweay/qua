@@ -28,6 +28,8 @@ export interface AiStepRow {
 /** 参数编辑器的候选域——与产出步骤用的是同一份本地读面 */
 export interface AiStepCandidates {
   tags: readonly { id: string; name: string }[]
+  /** 每块现有标签：摘标签只能从这块挂着的里面挑 */
+  blockTags: readonly { blockId: string; tags: readonly { id: string; name: string }[] }[]
   propDefs: readonly {
     id: string
     label: string
@@ -155,10 +157,15 @@ function renderFailure(host: HTMLElement, text: string, onRetry: (() => void) | 
 
 /** 参数编辑器：模型给的只是起点，用户可以改到任何已有 id 或合法值 */
 function argEditor(row: AiStepRow, st: RowState, candidates: AiStepCandidates, changed: () => void): HTMLElement {
-  if (row.step.cmd === 'core.tags/add') {
+  if (row.step.cmd === 'core.tags/add' || row.step.cmd === 'core.tags/remove') {
     const sel = document.createElement('select')
     sel.dataset.aiStepsArg = 'tagId'
-    for (const tag of candidates.tags) {
+    // 摘标签只能挑这块现在挂着的；加标签从全库标签表挑
+    const options =
+      row.step.cmd === 'core.tags/remove'
+        ? (candidates.blockTags.find((b) => b.blockId === String(st.step.args.blockId ?? ''))?.tags ?? [])
+        : candidates.tags
+    for (const tag of options) {
       const opt = document.createElement('option')
       opt.value = tag.id
       opt.textContent = tag.name
@@ -167,6 +174,22 @@ function argEditor(row: AiStepRow, st: RowState, candidates: AiStepCandidates, c
     sel.value = String(st.step.args.tagId ?? '')
     sel.addEventListener('change', () => {
       st.step.args = { ...st.step.args, tagId: sel.value }
+      changed()
+    })
+    return sel
+  }
+  if (row.step.cmd === 'core.props/clear-value') {
+    const sel = document.createElement('select')
+    sel.dataset.aiStepsArg = 'propId'
+    for (const d of candidates.propDefs) {
+      const opt = document.createElement('option')
+      opt.value = d.id
+      opt.textContent = d.label
+      sel.append(opt)
+    }
+    sel.value = String(st.step.args.propId ?? '')
+    sel.addEventListener('change', () => {
+      st.step.args = { ...st.step.args, propId: sel.value }
       changed()
     })
     return sel
@@ -206,9 +229,10 @@ function argEditor(row: AiStepRow, st: RowState, candidates: AiStepCandidates, c
 function kindIcon(row: AiStepRow): HTMLElement {
   const icon = document.createElement('span')
   icon.className = 'ai-steps-kind'
-  icon.dataset.aiStepsKind = row.step.cmd === 'core.tags/add' ? 'tag' : 'prop'
+  const tag = row.step.cmd.startsWith('core.tags/')
+  icon.dataset.aiStepsKind = tag ? 'tag' : 'prop'
   icon.dataset.tip = row.label
-  renderIcon(icon, row.step.cmd === 'core.tags/add' ? 'lucide:tag' : 'lucide:list', 'circle', 'sm')
+  renderIcon(icon, tag ? 'lucide:tag' : 'lucide:list', 'circle', 'sm')
   return icon
 }
 
