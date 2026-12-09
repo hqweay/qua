@@ -453,7 +453,6 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
 
   if (DEV_URL) {
     void w.loadURL(blockId ? `${DEV_URL}?block=${encodeURIComponent(blockId)}` : DEV_URL)
-    w.webContents.openDevTools({ mode: 'detach' })
   } else {
     void w.loadFile(join(__dirname, '..', 'dist', 'index.html'), blockId ? { query: { block: blockId } } : {})
   }

@@ -451,9 +451,9 @@ page.evaluate: TypeError: port.postMessage is not a function
 
 ### 4.6 devtools
 
-- 自动打开只跟着 dev server：`pnpm dev` 注入 `KB_DEV_SERVER_URL` ⇒ `DEV_URL` 为真 ⇒
-  建窗时 `loadURL(DEV_URL)` + `openDevTools({ mode: 'detach' })`；打包后没有这个环境变量，
-  走 `loadFile(dist/index.html)`，**不会**自动弹 devtools。
+- **不自动打开**（任何形态）：`pnpm dev` 注入 `KB_DEV_SERVER_URL` ⇒ `DEV_URL` 为真 ⇒
+  建窗时只 `loadURL(DEV_URL)`；打包后没有这个环境变量，走 `loadFile(dist/index.html)`。
+  要 devtools 时手动开（下一条），它用得少、自动弹只占地方。
 - dev：`⌥⌘I` 菜单项（`role: toggleDevTools`）和 `F12`（`before-input-event`）都在 `DEV_URL` 分支里。
 - 打包后：菜单里**没有** devtools 项，`F12` 的 `before-input-event` 也不挂——
   发布形态不留隐藏的调试入口。
