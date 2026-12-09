@@ -2895,7 +2895,8 @@ function createExcerpt(bookId: string, text: string, locator: CiteLocator): bool
   if (!book) return false
   const child = mkBlock(text, { props: { [CITE_PROP]: { block: bookId, locator } } })
   pageDeps.run((tx) => tx.insert(child, bookId, book.children.length))
-  repaintBlock(bookId)
+  // 插的是**新行**：逐行 repaint 对还没有 DOM 的块是 no-op，必须整屏重排
+  refreshAfterExternalWrite()
   return true
 }
 

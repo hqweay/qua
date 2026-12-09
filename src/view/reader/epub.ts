@@ -118,6 +118,35 @@ function injectCsp(doc: Document): void {
   doc.head.insertBefore(meta, doc.head.firstChild)
 }
 
+const XHTML_NS = 'http://www.w3.org/1999/xhtml'
+
+/** 从父文档的 token 取**已解析**的颜色：iframe 文档不继承父文档的自定义属性 */
+function selectionColor(): string {
+  const probe = document.createElement('span')
+  probe.style.position = 'fixed'
+  probe.style.left = '-9999px'
+  probe.style.width = '0'
+  probe.style.height = '0'
+  probe.style.background = 'var(--ui-reader-sel)'
+  document.body.appendChild(probe)
+  const color = getComputedStyle(probe).backgroundColor
+  probe.remove()
+  return color
+}
+
+function selectionRule(color: string): string {
+  return `::selection { background: ${color}; color: inherit; }`
+}
+
+/** 只加一条 head 里的 style：body 结构不变，CFI 仍指向同一段字 */
+function injectSelectionStyle(doc: Document, color: string): void {
+  if (!doc.head || color === '') return
+  const style = doc.createElementNS(XHTML_NS, 'style')
+  style.setAttribute('data-qua-selection', '1')
+  style.textContent = selectionRule(color)
+  doc.head.appendChild(style)
+}
+
 function rewriteResources(
   doc: Document,
   sectionId: string,
@@ -181,6 +210,8 @@ class EpubReader implements ReaderEngine {
   private scrollRaf = 0
   private flashTimer = 0
   private pageCount = 0
+  private themeObs: MutationObserver | null = null
+  private selColor = ''
 
   constructor(opts: ReaderEngineOptions) {
     this.url = opts.url
@@ -211,6 +242,7 @@ class EpubReader implements ReaderEngine {
     if (this.destroyed) return
     this.book = book
     this.pageCount = book.sections.length
+    this.selColor = selectionColor()
 
     const container = document.createElement('div')
     container.className = 'reader-epub'
@@ -221,11 +253,21 @@ class EpubReader implements ReaderEngine {
       if (this.destroyed) return
     }
 
+    this.themeObs = new MutationObserver(() => this.refreshSelectionStyle())
+    this.themeObs.observe(document.body, { attributes: true, attributeFilter: ['data-theme'] })
     this.resizeObs = new ResizeObserver(this.refitAll)
     this.resizeObs.observe(container)
     window.addEventListener('resize', this.refitAll)
     host.addEventListener('scroll', this.onScroll, { passive: true })
     if (this.initial) this.restore(this.initial)
+  }
+
+  private refreshSelectionStyle(): void {
+    this.selColor = selectionColor()
+    for (const frame of this.frames) {
+      const style = frame.contentDocument?.head?.querySelector('style[data-qua-selection="1"]')
+      if (style) style.textContent = selectionRule(this.selColor)
+    }
   }
 
   private async renderSection(
@@ -237,6 +279,7 @@ class EpubReader implements ReaderEngine {
     const doc = await section.createDocument()
     rewriteResources(doc, section.id, entries, this.blobs)
     injectCsp(doc)
+    injectSelectionStyle(doc, this.selColor)
     const html = new XMLSerializer().serializeToString(doc)
 
     const frame = document.createElement('iframe')
@@ -451,6 +494,8 @@ class EpubReader implements ReaderEngine {
     this.destroyed = true
     this.resizeObs?.disconnect()
     this.resizeObs = null
+    this.themeObs?.disconnect()
+    this.themeObs = null
     window.removeEventListener('resize', this.refitAll)
     if (this.scrollRaf !== 0) cancelAnimationFrame(this.scrollRaf)
     window.clearTimeout(this.suspendTimer)
