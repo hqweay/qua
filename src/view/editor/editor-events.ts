@@ -50,14 +50,16 @@ export function bindPressFreeze(onDown: () => void, onRelease: () => void): () =
     window.setTimeout(onRelease, 0)
   }
   document.addEventListener('pointerdown', onDown, { capture: true })
-  document.addEventListener('pointerup', release, { capture: true })
-  document.addEventListener('pointercancel', release, { capture: true })
-  document.addEventListener('dragend', release, { capture: true })
+  // 释放挂 window：浮层关闭／卡片重排会从 document 上摘掉目标，
+  // 只听 document 会把「按下」永久留下，后续外部写入全被当成「正在按」而欠账不补。
+  window.addEventListener('pointerup', release, { capture: true })
+  window.addEventListener('pointercancel', release, { capture: true })
+  window.addEventListener('dragend', release, { capture: true })
   return () => {
     document.removeEventListener('pointerdown', onDown, { capture: true })
-    document.removeEventListener('pointerup', release, { capture: true })
-    document.removeEventListener('pointercancel', release, { capture: true })
-    document.removeEventListener('dragend', release, { capture: true })
+    window.removeEventListener('pointerup', release, { capture: true })
+    window.removeEventListener('pointercancel', release, { capture: true })
+    window.removeEventListener('dragend', release, { capture: true })
   }
 }
 

@@ -1199,9 +1199,9 @@ export class BlockEditor {
    *
    * ⚠️ 其他视图收到 `touch` 时调用；不触发 `events.change`（否则会回写成“编辑”）。
    */
-  reloadFromStore(restoreSelection = true, ids?: readonly string[], structural = false): void {
+  reloadFromStore(restoreSelection = true, ids?: readonly string[], structural = false, force = false): void {
     if (structural) {
-      this.reloadStructural()
+      this.reloadStructural(force)
       return
     }
     /**
@@ -1223,7 +1223,7 @@ export class BlockEditor {
   }
 
   /** 重取 roots ＋ 换 `doc`（折叠表／`viewRootId` 的口径与非结构路径一致；见 `reloadFromStore`） */
-  private applyFreshRoots(): void {
+  private applyFreshRoots(force = false): void {
     const roots = this.viewRootIds
       .map((id) => this.store.find(id))
       .filter((b): b is Block => Boolean(b))
@@ -1232,10 +1232,14 @@ export class BlockEditor {
      * 没变——换一份新 doc 会让「保留行」的重画快路（`holdRows` 按 doc 同一性对账）
      * 把整屏当「装载形状变了」全量重建，读作一次无意义的闪。共享对象是同一份
      * （`store.find` 直达），序列相同就是同一棵树。
+     *
+     * ⚠️ 结构变化例外：插入/搬走子块后根 id 不变、但 `store.find` 给的是换了子树的
+     * 新对象；只比 id 会把旧 doc 留在屏上，直到用户聚焦那一栏才换掉（真踩过：
+     * 刚开右槽时 EPUB 摘录不在卡里，点一下才长出来）。结构口径一律 force 换 doc。
      */
     const same =
       roots.length === this.doc.roots.length && roots.every((b, i) => b.id === this.doc.roots[i]?.id)
-    if (same) return
+    if (same && !force) return
     /**
      * 折叠表／面包屑属于**这一份文档**（视图各带各的），换 roots 时原样保留。
      *
@@ -1265,14 +1269,14 @@ export class BlockEditor {
      *   · 组合期／指针按下仍然尊重：预编辑串冻成正文、正被按的按钮被搬走，都是比
      *     「晚一拍重画」更糟的事故 ⇒ 记欠账（`pendingStructural`），解冻后按结构口径补。
    */
-  private reloadStructural(): void {
-    if (this.probe.isComposing || inputSession.isComposing || this.reloader.pointerDownNow()) {
+  private reloadStructural(force = false): void {
+    if (!force && (this.probe.isComposing || inputSession.isComposing || this.reloader.pointerDownNow())) {
       this.reloader.touch(undefined, true)
       return
     }
     // 锚点要按**换 doc 之前**的那份树解析（要拿它旧的 parent 对比）
     const anchor = this.resolveAnchorRow()
-    this.applyFreshRoots()
+    this.applyFreshRoots(true)
     this.render.renderAllPreservingAnchor(anchor)
     if (this.ownFocus() && this.sel) this.restoreSel()
     this.scheduleAnnoPaint()

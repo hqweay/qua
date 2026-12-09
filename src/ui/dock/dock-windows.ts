@@ -214,6 +214,18 @@ export class DockWindows {
     return w
   }
 
+  /**
+   * 外部写入（同步／阅读面摘录）之后的显式刷新：侧槽窗口不是输入源，
+   * 不该被自己的防抖/指针冻结挡住——否则「刚开右槽时第一次标注不刷新」。
+   * 正在这片卡里打字时跳过，避免把输入中的行换掉。
+   */
+  reloadAll(): void {
+    for (const w of this.windows.values()) {
+      if (w.card.contains(document.activeElement)) continue
+      w.block.ed?.reloadFromStore(false, undefined, true, true)
+    }
+  }
+
   private dispose(id: string): void {
     const w = this.windows.get(id)
     if (!w) return

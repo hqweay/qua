@@ -2035,6 +2035,8 @@ function fetchedAssetMetasOf(result: unknown): AssetMeta[] {
   return out
 }
 
+let dockWindows: { left: DockWindows; right: DockWindows } | null = null
+
 /**
  * **非编辑器面写完之后的整屏重画**（同步 pull、冲突浮层……）。
  *
@@ -2047,7 +2049,8 @@ function refreshAfterExternalWrite(): void {
   mainEd.renderAll()
   if (ed !== mainEd) ed.renderAll()
   panels?.scheduleDrawer()
-  renderDocks()
+  dockWindows?.left.reloadAll()
+  dockWindows?.right.reloadAll()
   applyChrome()
   scheduleBadge()
 }
@@ -5406,10 +5409,11 @@ const dockRight = mountDockSlot($('dock-right'), {
   onFoldAll: () => toggleFoldAll('right'),
 })
 
-setWindows({
+dockWindows = {
   left: new DockWindows(menus.dockWindowsDeps('left')),
   right: new DockWindows(menus.dockWindowsDeps('right')),
-})
+}
+setWindows(dockWindows)
 
 menus.bindResize('left', dockLeft)
 menus.bindResize('right', dockRight)
