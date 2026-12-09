@@ -95,6 +95,8 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
   const keepValue = prev?.value ?? ''
   const keepStart = prev?.selectionStart ?? null
   const keepEnd = prev?.selectionEnd ?? null
+  /** 预设区折叠是纯 UI 态：重画后原样带回，不进调用方的筛选状态 */
+  const savedOpen = host.querySelector<HTMLDetailsElement>('.quick-filter-saved')?.open ?? false
   host.replaceChildren()
 
   const state = deps.state()
@@ -103,16 +105,22 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
 
   if (complex) {
     const row = document.createElement('div')
-    row.className = 'quick-filter-complex'
+    row.className = 'quick-filter-status quick-filter-complex'
     row.dataset.tip = deps.complexSummary
     row.setAttribute('aria-label', deps.complexSummary ?? '')
     renderIcon(row, 'lucide:quote', 'quote', 'sm')
     row.append(document.createTextNode(deps.complexSummary ?? ''))
     host.appendChild(row)
+  } else if (!active) {
+    /* 没有条件就不画两列空壳：一句「显示全部」就是当前状态 */
+    const row = document.createElement('div')
+    row.className = 'quick-filter-status quick-filter-status-empty'
+    row.textContent = t('ui.filter.noFilter')
+    host.appendChild(row)
   } else {
-    /* 两列：包含／排除。空列不画占位——列头本身就是这一列的说明 */
+    /* 两列已选 chips：点候选后常连点，列与 chips 都留在原位 */
     const cols = document.createElement('div')
-    cols.className = 'quick-filter-cols'
+    cols.className = 'quick-filter-status quick-filter-cols'
     cols.append(
       filterCol('include', 'ui.filter.include', state.include, deps),
       filterCol('remove', 'ui.filter.remove', state.remove, deps),
@@ -122,14 +130,22 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
 
   const saved = deps.saved ?? []
   if (saved.length > 0 || deps.onSavePreset) {
-    const section = document.createElement('div')
+    const section = document.createElement('details')
     section.className = 'quick-filter-saved'
-    const head = document.createElement('div')
+    section.open = savedOpen
+    if (saved.some((p) => p.id === deps.activePresetId)) section.dataset.active = '1'
+    const head = document.createElement('summary')
     head.className = 'quick-filter-saved-head'
     const title = document.createElement('span')
     title.className = 'quick-filter-saved-title'
     title.textContent = t('ui.filter.saved')
     head.appendChild(title)
+    if (saved.length > 0) {
+      const n = document.createElement('span')
+      n.className = 'quick-filter-saved-n'
+      n.textContent = String(saved.length)
+      head.appendChild(n)
+    }
     if (deps.onSavePreset) {
       const save = document.createElement('button')
       save.type = 'button'
@@ -138,6 +154,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
       renderIcon(save, 'lucide:bookmark-plus', 'bookmark-plus', 'sm')
       save.append(document.createTextNode(t('ui.filter.saveCurrent')))
       save.addEventListener('click', (e) => {
+        e.preventDefault()
         e.stopPropagation()
         deps.onSavePreset?.()
       })

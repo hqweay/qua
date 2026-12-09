@@ -1508,6 +1508,18 @@
   flex-direction: column;
   gap: var(--ui-gap-3);
 }
+/*
+  状态段自成一段：空时一句「显示全部」，非空是两列已选 chips。
+  与下面的工作台用一条结构线分开——当前条件与可选条件不是同一档信息。
+*/
+.quick-filter-status {
+  padding-bottom: var(--ui-gap-2);
+  border-bottom: 1px solid var(--ui-border-subtle);
+}
+.quick-filter-status-empty {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
 .quick-filter-cols {
   display: flex;
   gap: var(--ui-gap-4);
@@ -1520,8 +1532,18 @@
   flex: 1;
   min-width: 0;
 }
-.quick-filter-col-title,
+/* 状态列头说的是「现在筛的是什么」，与候选取的小标题不同档 */
+.quick-filter-col-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  font-size: var(--ui-fs-xs);
+  font-weight: var(--ui-fw-medium);
+  color: var(--ui-text-secondary);
+}
+/* 候选组名独占一行：它是这一组的标题，不是这行第一颗 chip */
 .quick-filter-group-title {
+  flex: 0 0 100%;
   display: inline-flex;
   align-items: center;
   gap: var(--ui-gap-1);
@@ -1553,8 +1575,20 @@
   color: var(--ui-text);
   background: var(--ui-bg-hover);
 }
+/* 已选 chip 吃列头的语义色：上面是条件，下面是候选，一眼分开 */
+.quick-filter-col[data-col='include'] .quick-filter-chip {
+  border-color: var(--ui-accent);
+}
+.quick-filter-col[data-col='remove'] .quick-filter-chip {
+  border-color: var(--ui-warn);
+}
 .quick-filter-chip-n {
   color: var(--ui-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  min-width: 2ch;
+  padding-left: var(--ui-gap-2);
+  border-left: 1px solid var(--ui-border-subtle);
+  text-align: right;
 }
 /* 已选 chip 的二级动作：主 chip 仍是主手势，`⋯` 只承接这一颗的从属动作 */
 .quick-filter-chip-wrap {
@@ -1646,22 +1680,41 @@
 .quick-filter-edit:hover {
   color: var(--ui-text);
 }
-/* 已保存筛选：名字是用户的；列表只占一行高，多了自己滚 */
+/* 已保存筛选是快捷方式而不是当前条件：原生折叠，收起时只占一行 */
 .quick-filter-saved {
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-1);
   padding-bottom: var(--ui-gap-2);
   border-bottom: 1px solid var(--ui-border-subtle);
 }
 .quick-filter-saved-head {
   display: flex;
   align-items: center;
-  gap: var(--ui-gap-2);
+  gap: var(--ui-gap-1);
+  cursor: pointer;
+  list-style: none;
+}
+.quick-filter-saved-head::-webkit-details-marker {
+  display: none;
+}
+.quick-filter-saved-head::before {
+  content: '›';
+  color: var(--ui-text-tertiary);
+}
+.quick-filter-saved[open] > .quick-filter-saved-head::before {
+  transform: rotate(90deg);
+}
+.quick-filter-saved[open] > .quick-filter-saved-head {
+  margin-bottom: var(--ui-gap-1);
 }
 .quick-filter-saved-title {
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
+}
+.quick-filter-saved-n {
+  color: var(--ui-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.quick-filter-saved[data-active='1'] .quick-filter-saved-title {
+  color: var(--ui-accent);
 }
 .quick-filter-saved-list {
   display: flex;
