@@ -3386,6 +3386,8 @@
   **实例的字段手柄**：占原来就有的图标槽，不另加一格。
   静止显示目标的脸（身份）；指到胶囊上换成 chevron（动作；点击开 102 字段卡）。
   换手而不是并排：一行里每多一枚实例就多 10px，正文会被读成一串工具条。
+  无脸时 idle 层没有身份可画：不留空盒（空占位读作缺陷），由 chevron 以待命档
+  在场（`.atom-handle-bare`）——同一动作信号，只是 idle 内容不同；hover 亮满无差。
   ⚠️ 点击语义在 `data-ref-fields` 上；label 仍走 `data-ref-to` 的导航。
 */
 .atom-handle {
@@ -3417,6 +3419,14 @@
 .atom-obj:hover .atom-handle-caret {
   opacity: 1;
   color: var(--ui-text-secondary);
+}
+/* 无脸手柄的 idle：待命档 chevron（功能在场、此刻退后），hover 与有脸版一样亮满 */
+.atom-handle-bare .atom-handle-caret {
+  opacity: var(--ui-quiet);
+  color: var(--ui-text-secondary);
+}
+.atom-obj:hover .atom-handle-bare .atom-handle-caret {
+  opacity: 1;
 }
 /*
   **页引用**：`[[名]]` 指向普通块。**种类标记＝括号**（与标签的 `#` 同一条语法），

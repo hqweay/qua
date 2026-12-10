@@ -169,8 +169,14 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
      * ⚠️ **普通块的前置脸已退场**（三种行内替身都不前置目标图标）：脸属于被指的对象，
      *    不属于每一次指向——名字已经唯一确定目标，脸只在块自身与导航列表出现。
      *    这里留下的图标槽只给**控件**（字段手柄），它不是装饰性身份。
+     *
+     * 入口在不在只看 `fields`，不看脸：脸回答「是哪一个」，字段入口回答「能不能
+     * 就地配」——后者不该被前者的缺席否决，否则同样声明的两条记录一有一无。
+     * 没脸时 idle 层不留空盒：空占位读作缺陷，idle 画待命档（`--ui-quiet`）的
+     * chevron——功能在场、此刻退后，hover 亮满，与有脸版同一动作信号；
+     * 给它现造一枚默认脸是冒充身份，同样不要。
      */
-    if (kind === 'obj' && view?.state === 'resolved' && view.fields && view.icon) {
+    if (kind === 'obj' && view?.state === 'resolved' && view.fields) {
       el.append(makeFieldsHandle(r.id, view.icon), text)
     } else {
       el.append(text)
@@ -242,21 +248,29 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
  * ⚠️ 这是**行内唯一保留目标脸的地方**，但它是控件不是装饰：静止的脸只是这个
  *    字段手柄的 idle 态，指针压上去就换成语义明确的 chevron。
  *    没有字段声明就不生成手柄（`view.fields` 为假），也不会退化成「只有脸」。
+ *    没有脸（目标与标签都没配 `_icon`）时不生成 face 层，idle 由同槽的 chevron
+ *    以待命档在场（`.atom-handle-bare`）：入口存在性只看字段，idle 内容则不能
+ *    空着——空盒读作缺陷；hover 时它与有脸版一样亮满。
  */
-function makeFieldsHandle(runId: string, icon: string): HTMLElement {
+function makeFieldsHandle(runId: string, icon?: string): HTMLElement {
   const el = document.createElement('span')
   el.className = 'atom-ico atom-handle'
   el.contentEditable = 'false'
   el.draggable = false
   el.dataset.refFields = runId
   el.dataset.tip = t('ui.atom.fieldsTitle')
-  const face = document.createElement('span')
-  face.className = 'atom-handle-face'
-  renderIcon(face, icon, 'circle-help', 'sm')
   const caret = document.createElement('span')
   caret.className = 'atom-handle-caret'
   renderIcon(caret, 'lucide:chevron-right', 'chevron-right', 'sm')
-  el.append(face, caret)
+  if (icon !== undefined) {
+    const face = document.createElement('span')
+    face.className = 'atom-handle-face'
+    renderIcon(face, icon, 'circle-help', 'sm')
+    el.append(face, caret)
+  } else {
+    el.classList.add('atom-handle-bare')
+    el.append(caret)
+  }
   el.addEventListener('mousedown', (e) => e.preventDefault())
   return el
 }
