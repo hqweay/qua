@@ -31,6 +31,9 @@ import {
   SEED_ASSET_HASH,
   SEED_ASSET_W,
   seedAssetBytes,
+  SEED_BOOK_HASH,
+  SEED_BOOK_HASH_VALID,
+  seedBookBytes,
 } from '../src/core/fixtures/assets.ts'
 
 const bytes = (...xs: number[]): Uint8Array => Uint8Array.from(xs)
@@ -146,6 +149,14 @@ test('isSupportedImageMime：v1 allowlist 与上限常量', () => {
 
 test('种子样本：hash 就是那份字节的 hash（写错会让默认演示静默变 missing）', async () => {
   assert.equal(await sha256Hex(seedAssetBytes()), SEED_ASSET_HASH)
+})
+
+test('种子样本书：hash 是那份 EPUB 字节的 hash，嗅探认得是书（假 hash 只会得到 missing 书卡）', async () => {
+  const b = seedBookBytes()
+  assert.equal(await sha256Hex(b), SEED_BOOK_HASH)
+  assert.equal(sniffBookMime(b), 'application/epub+zip')
+  assert.ok(b.byteLength <= MAX_BOOK_BYTES)
+  assert.ok(SEED_BOOK_HASH_VALID)
 })
 
 test('种子样本：是合法的 PNG，尺寸与常量一致', () => {

@@ -13,6 +13,8 @@
  * 每个已落地的能力都有一份**能摸到的数据**，而不是一句文档。
  * 一条示例备注（划选写批注）挂在「写作示范」页；槽的样本在**设备侧**（`seedDock()`）：
  * 左槽一只演示收纳盘，两颗快捷卡指到功能看板与写作示范。
+ * 「写作示范」页尾另有一本**真 EPUB 样章书**（书卡可点进阅读面）与一条**摘录**
+ * （`_cite` 指出处，行尾 chip 点开回原文）；顶层「所有书」查询直接问资产索引要书。
  *
  * 为什么不是一张「欢迎页」：页 / 日记 / 标签都只是块的呈现方式，**开场落点就是真实的
  * 编辑面**——用户看到的第一块不是只读介绍，而是可以拆、可以改、可以撤销的内容。
@@ -75,7 +77,8 @@ import { DEFAULT_DOCK, type DockPrefs } from '../storage/prefs.ts'
 import type { DockEntry } from '../views/dock.ts'
 import { forest, longParagraph, LONG_EN, mkJournal, mkPage, resolveRefs, resolveSeedTags, SEED_AT } from './build.ts'
 import type { SeedBlock } from './inline.ts'
-import { SEED_ASSET_HASH } from './assets.ts'
+import { SEED_ASSET_HASH, SEED_BOOK_HASH } from './assets.ts'
+import { CITE_PROP } from '../relations/cite.ts'
 import { SEED_EN, SEED_EN_LONG_PARAGRAPH } from './seed-en.ts'
 
 /* ------------------------------------------------------- 种子文案的 locale 分派 */
@@ -194,6 +197,10 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
       '「自动化」是一块「如果…就…」，左槽「目录 · 自动化」里那条「收尾」就是样本。',
       '任何一块都能配看法：右键一块「视图…」，或点它身体抬头那颗「大纲」——「每周复盘」里的「候选功能」现在就读成表格。',
       '自动化也能圈范围：设成「在某块下面新建子块时」，自动打标签——「候选功能」就是这么把新行喂给功能看板的。',
+      '能直接读的书也是块：粘一张 PDF 或拖一本 EPUB 进来就是书卡，点开进阅读面，划选一段就成一条带出处的摘录——「写作示范」页尾那本样章书就是样本。',
+      '「所有书」那条查询直接问资产索引：不用给每本书手动打标签，条件认的是「这块的身体是书」。',
+      '字段、排序、分组这些会变长的目录都换成了能打字的选择器，在里面的框里打几个字就能筛到想要的那条，封闭词表仍是原生下拉。',
+      '标签多了也不挤正文：行尾最多两枚，其余收成一个计数，点开来就是和行里一样的那枚 chip（能配属性、能摘归属）。',
       '⌘Z 一步回：拆块、合并、格式、拖动都能撤销。',
       '⌘T 回到今日日记；编辑器失焦时 ⌘⌥← / ⌘⌥→ 翻日。',
       '⌘⇧? 查看全部键位——每条命令的键位与生效条件都列在里面。',
@@ -382,6 +389,8 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
     { text: s('降级样本 · 全英文长行（不该溢出容器）：') + LONG_EN },
     // 归属是**块级**的一格：正文里不出现 `#写作`，chip 仍在行尾——删字不摘标签
     { text: '标签写在正文之外：这一页打了个标签，归属落在行尾 chip 上，正文一个字没动。', tags: ['写作'] },
+    // **多标签折叠**的样本：>2 枚只画前两枚＋计数，点 `+N` 在同形 chip 里展开（位置恒定、宽度有界）
+    { text: '标签多了也不挤正文：行尾最多两枚，其余收进计数。', tags: ['写作', '任务', '复盘', '功能'] },
     { text: '备注是写在字上的批注：下面这句话带了一枚示例备注——选中一段字，从划选气泡里选「备注」就能做到。' },
     // 这一行是**备注宿主**：装配段给它挂上区间锚，顶层那枚示例备注块指向它
     { text: '第一次见面就能在字上写批注。' },
@@ -547,6 +556,20 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
   featureBoard.modified = SEED_AT
   // 同「写作示范」：演示盘的快捷卡按 id 指到这块（确定性 id，见顶部常量）
   featureBoard.id = SEED_FEATURE_BOARD_ID
+
+  /**
+   * **所有书**：`{asset:'book'}` 原子直接问资产索引要身体能力，不用先给书打标签。
+   * 种子里那本样章书此刻就在库里（装配段生成的书块），这一查打开就是一条命中；
+   * 以后真导入的书自动出现在这里——查询不是手工维护的书单。
+   */
+  const allBooks = mkQueryBlock({
+    name: s('所有书'),
+    spec: { where: { asset: 'book' } },
+    icon: 'lucide:book-open',
+  })
+  allBooks.created = SEED_AT
+  allBooks.modified = SEED_AT
+  blocks.push(allBooks)
 
   // 核心词汇（定义块 ＋ 标签块）先在森林顶层就位：`ensureTag` 要能找到 `任务` 并复用，
   // 否则种子会建出第二个同名标签；`[[ ]]` 与 `#标签` 的解析也要在这之后（标签同样占地址）。
@@ -733,6 +756,35 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
     blocks.push(note)
   }
 
+  /**
+   * **样本书卡 ＋ 一条摘录**：书块是标准资产块（字节 = `SEED_BOOK_HASH` 那本真 EPUB），
+   * 点它进阅读面；摘录是普通块，`_cite` 槽指着书块与第一章第一段的位置——
+   * 行尾出处 chip 点开就回原文闪高亮。
+   *
+   * 为什么要确定性 id：`_cite.block` 存的是块 id，装配段得先拿到书块 id 才能写摘录；
+   * 同 `SEED_INPUT_NOTES_ID` 一条纪律（建块与指向分两步写）。
+   * CFI 取真实生成的形状（`epubcfi(/6/2!/4/2,/1:0,/1:14)`：节 → 段 → 字符区间），
+   * 不是随便拼的字符串——回跳时引擎要按它解出选区。
+   */
+  const book = mkBlock(textRuns(s('[样章] 卡片盒笔记法')), {
+    props: { _type: ASSET_TYPE, [ASSET_PROP]: SEED_BOOK_HASH },
+    created: SEED_AT,
+    modified: SEED_AT,
+  })
+  book.id = SEED_BOOK_ID
+  insertAt(p2.page.children, book, p2.page.children.length)
+  const excerpt = mkBlock(textRuns(s('笔记的价值在连接，不在收藏。')), {
+    props: {
+      [CITE_PROP]: {
+        block: SEED_BOOK_ID,
+        locator: { kind: 'epub', cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:14)' },
+      },
+    },
+    created: SEED_AT,
+    modified: SEED_AT,
+  })
+  blocks.push(excerpt)
+
   return forest(blocks, built)
 }
 
@@ -782,6 +834,13 @@ export const SEED_BACKLOG_VIEW_ID = 'seed-backlog-table'
 /** 「功能地图」那张思维导图看法的 id（同样要 `_views[]` 与 `_activeView` 对齐） */
 export const SEED_MAP_VIEW_ID = 'seed-functional-map'
 export const SEED_TRAY_ID = derivedId('tray', 'seed/quick')
+
+/**
+ * **样本书块**的确定性 id：装配段造的摘录要指向它（`_cite.block` 存 id 不存名字）。
+ * 书块本体是标准的资产块形状（`_type: core/asset` ＋ `_asset` = 样本书 hash），
+ * 住在「写作示范」页里——那一页本来就是行内内容的样本场。
+ */
+export const SEED_BOOK_ID = derivedId('block', 'seed/book-sample')
 
 /**
  * 种子里那条**自定义引述类型**的 id。
@@ -882,6 +941,11 @@ function featureInstances(tagId: string): Block[] {
     record(s('搜索换列表淡入'), FEATURE_STATUS_SHIPPED_ID, '2026-12-09'),
     record(s('双击行选整块'), FEATURE_STATUS_SHIPPED_ID, '2026-12-06'),
     record(s('筛选后日记流补更早'), FEATURE_STATUS_SHIPPED_ID, '2026-12-06'),
+    // beta.21 之后的新功能：阅读面（书卡/摘录/出处 chip）、机器接口、目录选择器、⌥ 口径、行尾标签折叠…
+    record(s('PDF/EPUB 阅读面'), FEATURE_STATUS_SHIPPED_ID, '2026-12-10'),
+    record(s('摘录与出处'), FEATURE_STATUS_SHIPPED_ID, '2026-12-10'),
+    record(s('机器接口'), FEATURE_STATUS_SHIPPED_ID, '2026-12-09'),
+    record(s('目录选择器'), FEATURE_STATUS_SHIPPED_ID, '2026-12-10'),
     record(s('命令面板'), FEATURE_STATUS_SHIPPED_ID, '2026-09-30'),
     record(s('行内图片'), FEATURE_STATUS_SHIPPED_ID, '2026-10-27'),
     record(s('多库与库根'), FEATURE_STATUS_SHIPPED_ID, '2026-11-05'),

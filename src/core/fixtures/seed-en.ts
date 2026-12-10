@@ -123,6 +123,14 @@ export const SEED_EN: Record<string, string> = {
     'Any block can carry a view: right-click and pick "Views…", or click the "Outline" button on its body — "Backlog" on the Weekly Review page is currently read as a table.',
   '自动化也能圈范围：设成「在某块下面新建子块时」，自动打标签——「候选功能」就是这么把新行喂给功能看板的。':
     'Automations can also be scoped: set one to "when a child is added under this block" and it tags the new row — that is how "Backlog" feeds new rows to the feature board.',
+  '能直接读的书也是块：粘一张 PDF 或拖一本 EPUB 进来就是书卡，点开进阅读面，划选一段就成一条带出处的摘录——「写作示范」页尾那本样章书就是样本。':
+    'Readable books are blocks too: paste a PDF or drag in an EPUB and it becomes a book card; click it to open the reader, select a passage and it becomes an excerpt with a source — the sample book at the foot of the Writing Samples page is the demo.',
+  '「所有书」那条查询直接问资产索引：不用给每本书手动打标签，条件认的是「这块的身体是书」。':
+    'The "All Books" query asks the asset index directly — no manual tagging per book; the condition is "this block’s body is a book."',
+  '字段、排序、分组这些会变长的目录都换成了能打字的选择器，在里面的框里打几个字就能筛到想要的那条，封闭词表仍是原生下拉。':
+    'Fields, sorting, and grouping — the lists that grow — are now searchable pickers: type a few letters in the box to narrow to the one you want. Closed vocabularies still use native dropdowns.',
+  '标签多了也不挤正文：行尾最多两枚，其余收成一个计数，点开来就是和行里一样的那枚 chip（能配属性、能摘归属）。':
+    'Many tags no longer squeeze the text: at most two chips sit at the line end, the rest fold into a count — open it and you get the same chips as in the line (fields editable, membership removable).',
   '⌘Z 一步回：拆块、合并、格式、拖动都能撤销。':
     '⌘Z steps back: splitting, merging, formatting, and dragging are all undoable.',
   '⌘T 回到今日日记；编辑器失焦时 ⌘⌥← / ⌘⌥→ 翻日。':
@@ -385,6 +393,10 @@ export const SEED_EN: Record<string, string> = {
   '统一视图面板': 'One View Options Panel',
   '拖拽跨缝隙': 'Drag Across Gaps',
   '引用某一段': 'Reference a Passage',
+  'PDF/EPUB 阅读面': 'PDF/EPUB Reader',
+  '摘录与出处': 'Excerpts & Sources',
+  '机器接口': 'Machine API',
+  '目录选择器': 'Directory Pickers',
   '自动化': 'Automation',
   '定时提醒': 'Scheduled Reminders',
   '图库管理': 'Asset Library Management',
