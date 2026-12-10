@@ -131,6 +131,13 @@ export function buildAddForm(
   const closeForm = (): void => {
     draft.formOpen = null
     draft.browseOpen = false
+    /**
+     * 表单要退场时不能把焦点留在里面的输入控件上：宿主的重画闸门见「焦点在输入控件里」
+     * 会把这笔重画延后（那是给值编辑器防失焦用的），于是表单留在屏幕上等用户点了别处才消失。
+     * 表单本身马上要被拆掉，先还焦点不会丢任何正在填的段。
+     */
+    const active = document.activeElement
+    if (active instanceof HTMLElement && form.contains(active)) active.blur()
     onClose()
   }
 
