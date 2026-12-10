@@ -18,6 +18,7 @@ import { dateOfMs } from '../identity/journal.ts'
 import { hasTag, tagIdsOf } from '../identity/tags.ts'
 import { ensureTagInTx, type TagLookup } from '../kb/ensure-tag.ts'
 import { formatOf, propKindOf, valuesOk } from '../props/props.ts'
+import { timeValueOf } from '../views/time-value.ts'
 import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
 import { textRuns } from '../model/runs.ts'
 import type { AutomationBranch, AutomationDef, AutomationStep } from './automation.ts'
@@ -188,24 +189,74 @@ function presentStepTarget(kb: AutomationKb, targetId: string, raw: unknown, wha
   return id
 }
 
-/** {ref:'now'} 按值格的 kind 折算：date → 那一天的本地 ISO；其余 kind → 毫秒（形状校验兜底） */
-function nowValueFor(nowMs: number, def: Block | undefined): number | string {
-  if (def && propKindOf(def) === 'date') return dateOfMs(nowMs)
-  return nowMs
+/** 本地日期＋时刻串（`YYYY-MM-DDTHH:mm`）：datetime 格式的值形状，编辑器写回的同一形状 */
+function localDateTimeOf(ms: number): string {
+  const d = new Date(ms)
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${dateOfMs(ms)}T${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-function resolveArg(raw: unknown, ctx: { targetId: string; nowMs: number }): unknown {
+/**
+ * 时间引用解析出的毫秒按目标折算：`datetime` 格式 → 本地日期时刻串、date → 本地 ISO 日；
+ * 其余 kind → 毫秒原样（形状校验兜底）。「今天」与「执行时刻」是同一个引用、差的只是这一折。
+ */
+function foldTimeValue(ms: number, def: Block | undefined): number | string {
+  if (def && propKindOf(def) === 'date') {
+    return formatOf(def) === 'datetime' ? localDateTimeOf(ms) : dateOfMs(ms)
+  }
+  return ms
+}
+
+function offsetMsOf(v: { offsetMinutes?: unknown }): number {
+  const o = v.offsetMinutes
+  return typeof o === 'number' && Number.isFinite(o) ? o * 60_000 : 0
+}
+
+function isTimeRef(v: unknown): v is { ref: 'now' | 'prop' } {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const r = (v as { ref?: unknown }).ref
+  return r === 'now' || r === 'prop'
+}
+
+function resolveArg(raw: unknown, ctx: StepRunContext): unknown {
   if (raw && typeof raw === 'object' && !Array.isArray(raw) && 'ref' in raw) {
     const r = (raw as { ref: unknown }).ref
     if (r === 'target') return ctx.targetId
-    if (r === 'now') return ctx.nowMs
+    if (r === 'now') return ctx.nowMs + offsetMsOf(raw as { offsetMinutes?: unknown })
+    if (r === 'prop') {
+      const prop = (raw as { prop?: unknown }).prop
+      if (typeof prop !== 'string' || prop === '') return undefined
+      const src = ctx.props?.[prop]
+      if (src === undefined || src === null) return undefined
+      const off = offsetMsOf(raw as { offsetMinutes?: unknown })
+      if (off === 0) return src
+      if (typeof src === 'number') return src + off
+      if (typeof src === 'string') {
+        const t = timeValueOf(src)
+        return t ? t.at + off : src
+      }
+      return src
+    }
   }
   return raw
 }
 
-/** `{ref:'now'}` 还没被按 kind 折算过（resolveArg 给回毫秒）——set-value 在此二次折算 */
-function isRawNow(v: unknown): v is { ref: 'now' } {
-  return !!v && typeof v === 'object' && !Array.isArray(v) && (v as { ref?: unknown }).ref === 'now'
+/**
+ * set-value 的取值：一份判据给预检与执行共用。
+ * 时间引用（now／prop）解析成毫秒时按目标折算；`prop` 源头没值 ⇒ 这一步跳过
+ * （跳过而不是写空：没有可抄的值时不该把目标格清掉）；其余原样交给值闸。
+ */
+function resolveSetValue(
+  rawValue: unknown,
+  ctx: StepRunContext,
+  def: Block | undefined,
+): { skip: true } | { skip: false; value: unknown } {
+  const resolved = resolveArg(rawValue, ctx)
+  if (resolved === undefined && isTimeRef(rawValue) && rawValue.ref === 'prop') return { skip: true }
+  if (isTimeRef(rawValue) && typeof resolved === 'number') {
+    return { skip: false, value: foldTimeValue(resolved, def) }
+  }
+  return { skip: false, value: resolved }
 }
 
 /** 步骤里的选项白名单：合法字符串数组才认，坏形状按「没给」宽容（写侧闸挡新定义） */
@@ -240,18 +291,23 @@ export function moveIdentityConstraint(kb: Pick<KbClient, 'get'>, blockId: strin
   return null
 }
 
-/** 一次步骤序列的执行上下文：目标是谁、`now` 定格在哪一刻（进 tx 前算好） */
+/**
+ * 一次步骤序列的执行上下文：目标是谁、`now` 定格在哪一刻、目标块的属性快照
+ * （`{ref:'prop'}` 从这里解析——与 `now` 同一条定格纪律：步骤间互写互读会让
+ * 「抄的是改之前还是改之后」说不清，快照只认这组步骤开始那一刻）。
+ */
 export interface StepRunContext {
   targetId: string
   nowMs: number
+  props?: Readonly<Record<string, unknown>>
 }
 
 /**
  * 跑一组**步骤序列**（手动链）。
  *
  * 真原子：一笔 tx 包住全部步骤，`kb.tx` 的回滚日志保证「任一步失败 ⇒ 内存整批退回、
- * op 只在出口产生 ⇒ 零 op、撤销栈干净」。步骤参数的引用（`{ref:'target'}`／`{ref:'now'}`）
- * 在进 tx 前按 run 开始那一刻定格解析（`now` 逐步现取会两步跨天闹鬼）。
+ * op 只在出口产生 ⇒ 零 op、撤销栈干净」。步骤参数的引用（`{ref:'target'}`／`{ref:'now'}`／
+ * `{ref:'prop'}`）在进 tx 前按 run 开始那一刻定格解析（逐步现取会两步跨天、跨互写闹鬼）。
  *
  * @returns 实际跑了几步；分支没选中时调用方不进这里（guards 已灰掉）
  */
@@ -262,9 +318,10 @@ export function runAutomationSteps(
   opts: { now?: number; lookup?: TagLookup } = {},
 ): { stepsRun: number } | null {
   const nowMs = opts.now ?? Date.now()
+  const ctx: StepRunContext = { targetId, nowMs, props: kb.get(targetId)?.props }
   let stepsRun = 0
   kb.tx((tx) => {
-    stepsRun = runStepsInTx(kb, tx, targetId, steps, { targetId, nowMs }, opts.lookup)
+    stepsRun = runStepsInTx(kb, tx, targetId, steps, ctx, opts.lookup)
   })
   return { stepsRun }
 }
@@ -330,10 +387,10 @@ function stepGuard(
       requirePropDef(propId)
       const def = kb.propDefs().find((d) => d.id === propId)
       const rawValue = a.value ?? null
-      const value = isRawNow(rawValue) ? nowValueFor(ctx.nowMs, def) : resolveArg(rawValue, ctx)
-      if (!valuesOk(propKindOf(def!), value)) {
+      const got = resolveSetValue(rawValue, ctx, def)
+      if (!got.skip && !valuesOk(propKindOf(def!), got.value)) {
         throw new Error(
-          `automation step: value ${JSON.stringify(value)} not valid for kind "${propKindOf(def!)}"` +
+          `automation step: value ${JSON.stringify(got.value)} not valid for kind "${propKindOf(def!)}"` +
             (formatOf(def!) ? ` (format "${formatOf(def!)}")` : ''),
         )
       }
@@ -429,8 +486,9 @@ function runStepInTx(
       const propId = String(resolveArg(a.propId, ctx) ?? '')
       const def = kb.propDefs().find((d) => d.id === propId)!
       const rawValue = a.value ?? null
-      const value = isRawNow(rawValue) ? nowValueFor(ctx.nowMs, def) : resolveArg(rawValue, ctx)
-      tx.setProp(stepTarget(kb, targetId, a.blockId), propId, value)
+      const got = resolveSetValue(rawValue, ctx, def)
+      if (got.skip) return
+      tx.setProp(stepTarget(kb, targetId, a.blockId), propId, got.value)
       return
     }
     case 'core.props/clear-value': {

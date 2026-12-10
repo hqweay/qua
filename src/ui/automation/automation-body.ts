@@ -15,6 +15,7 @@
  */
 import {
   choicesOf,
+  formatOf,
   isPropDefBlock,
   propKindOf,
   propLabel,
@@ -71,6 +72,8 @@ export interface AutomationBodyDeps {
    * 选到 `''` ＝ 「没配图标」；「设图标」步骤的 `icon` 参数按缺键处理。
    */
   pickIcon(anchor: DOMRect, current: string, onPick: (icon: string) => void, trigger?: HTMLElement): void
+  /** 日期选择弹窗（装配层开浮层：月历网格，与斜杠菜单「日期」同一份原语）；锚点传元素本身，浮层跟着它走 */
+  pickDate(anchorEl: HTMLElement, onPick: (date: string) => void): void
   /** 运行（目标选择也在装配层）：打开的选择器**就是「如果」的命中集**——
    * 有条件列命中块（外加「全部运行」一行），没条件才是全库可搜（每块都算数）。 */
   onRun(): void
@@ -1015,7 +1018,8 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     const def = deps.kb.propDefs().find((x) => x.id === propId)
     const kind = def ? propKindOf(def) : undefined
     const shown = valueShown(step.args.value, kind, propId)
-    const cell = argCell('value', shown, t('ui.automation.pickValue'), () => {
+    let cellEl: HTMLElement
+    cellEl = argCell('value', shown, t('ui.automation.pickValue'), () => {
       if (!def || kind === undefined) {
         // 还没选字段：先选字段（值格的画法由 kind 定，没有 kind 就没有画法）
         return
@@ -1033,7 +1037,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         return
       }
       if (kind === 'date') {
-        openDateInput(step)
+        openDateSource(step, def, cellEl)
         return
       }
       if (kind === 'ref') {
@@ -1048,28 +1052,147 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       openValueInput(step, kind === 'number' ? 'number' : 'text')
     })
     if (kind === 'checkbox' && typeof step.args.value === 'boolean') {
-      cell.textContent = t(step.args.value ? 'ui.automation.valueChecked' : 'ui.automation.valueUnchecked')
+      cellEl.textContent = t(step.args.value ? 'ui.automation.valueChecked' : 'ui.automation.valueUnchecked')
     }
-    return cell
+    return cellEl
   }
 
-  /** date 值格：原生日期输入（本地的 ISO 日）；外加「今天」档（写 `{ref:'now'}`，run 时定格） */
-  const openDateInput = (step: AutomationStep): void => {
-    const wrap = document.createElement('div')
-    wrap.className = 'blk-auto-input'
+  /** 时间引用（now／prop）的值形状（编辑面认的那部分；偏移与来源 prop 都在这一格上） */
+  type TimeRefValue = { ref: 'now' | 'prop'; prop?: string; offsetMinutes?: number }
+  const asTimeRef = (v: ArgRef | undefined): TimeRefValue | null => {
+    if (!v || typeof v !== 'object' || Array.isArray(v) || !('ref' in v)) return null
+    const r = (v as { ref?: unknown }).ref
+    if (r !== 'now' && r !== 'prop') return null
+    const o = (v as { offsetMinutes?: unknown }).offsetMinutes
+    const p = (v as { prop?: unknown }).prop
+    return {
+      ref: r,
+      ...(typeof p === 'string' ? { prop: p } : {}),
+      ...(typeof o === 'number' && Number.isFinite(o) ? { offsetMinutes: o } : {}),
+    }
+  }
+
+  /** 偏移的人话后缀：` +7天`／` -2小时`；无偏移为空串（chip 不带） */
+  const offsetSuffix = (minutes: number | undefined): string => {
+    if (!minutes) return ''
+    const sign = minutes > 0 ? '+' : '-'
+    const abs = Math.abs(minutes)
+    if (abs % 1440 === 0) return ` ${sign}${t('ui.automation.offsetDays', { n: String(abs / 1440) })}`
+    if (abs % 60 === 0) return ` ${sign}${t('ui.automation.offsetHours', { n: String(abs / 60) })}`
+    return ` ${sign}${t('ui.automation.offsetMinutes', { n: String(abs) })}`
+  }
+
+  /**
+   * date 值格的来源菜单：值从哪来有三类原点——执行时刻（动态）、选日期（写死）、
+   * 别的属性的时间（抄目标块自己的值）。偏移是动态值之上的修饰，只在当前值已是引用时给。
+   * 「今天」与「执行时刻」是同一个 `{ref:'now'}`：标签与折算按目标格式分（date 给日期、
+   * datetime 给时刻），存量里已配的「今天」行为不变。
+   */
+  const openDateSource = (step: AutomationStep, def: Block, anchorEl: HTMLElement): void => {
+    const fmt = formatOf(def)
+    const cur = asTimeRef(step.args.value)
+    const rows: Row[] = [
+      {
+        id: '__now__',
+        label: fmt === 'datetime' ? t('ui.automation.valueNow') : t('ui.automation.valueToday'),
+        group: 'autoDate/1',
+      },
+      { id: '__pick__', label: t('ui.automation.pickDate'), group: 'autoDate/1' },
+    ]
+    if (cur) {
+      rows.push({ id: '__offset__', label: t('ui.automation.offset') + offsetSuffix(cur.offsetMinutes), group: 'autoDate/1' })
+    }
+    for (const d of deps.kb.propDefs()) {
+      if (d.id === def.id || propKindOf(d) !== 'date') continue
+      rows.push({ id: d.id, label: labelOfProp(d.id), group: 'autoDate/1' })
+    }
+    deps.openMenu(rows, (row) => {
+      if (row.id === '__now__') {
+        withStep(step, (args) => ({ ...args, value: { ref: 'now' } }))
+      } else if (row.id === '__pick__') {
+        deps.pickDate(anchorEl, (date) => {
+          // datetime 目标日期只是形状的一半：时刻要用户给，不许默认零点（那是编造）
+          if (fmt === 'datetime') openTimeInput(step, date)
+          else withStep(step, (args) => ({ ...args, value: date }))
+        })
+      } else if (row.id === '__offset__') {
+        openOffsetInput(step)
+      } else {
+        withStep(step, (args) => ({ ...args, value: { ref: 'prop', prop: row.id } }))
+      }
+    }, t('ui.automation.pickValueTitle'))
+  }
+
+  /** datetime 字面量的后半截：日期已在弹窗里选定，这里只收时刻（空着不写） */
+  const openTimeInput = (step: AutomationStep, date: string): void => {
     const input = document.createElement('input')
-    input.type = 'date'
-    input.title = t('ui.automation.dateInput')
-    input.addEventListener('change', () => {
-      if (input.value === '') return
-      withStep(step, (args) => ({ ...args, value: input.value }))
+    input.type = 'time'
+    input.title = t('ui.automation.pickTime')
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        if (input.value === '') return
+        e.stopPropagation()
+        withStep(step, (args) => ({ ...args, value: `${date}T${input.value}` }))
+      } else if (e.key === 'Escape') {
+        input.remove()
+      }
     })
-    const today = document.createElement('button')
-    today.type = 'button'
-    today.textContent = t('ui.automation.valueToday')
-    today.title = t('ui.automation.valueTodayHint')
-    today.addEventListener('click', () => withStep(step, (args) => ({ ...args, value: { ref: 'now' } })))
-    wrap.append(input, today)
+    showInline(input)
+  }
+
+  /** 动态值的偏移编辑：一个数＋一个单位（一份 `offsetMinutes` 内部形状，界面按天／小时／分钟换算） */
+  const openOffsetInput = (step: AutomationStep): void => {
+    const cur = asTimeRef(step.args.value)
+    if (!cur) return
+    const units = [
+      { f: 1440, label: t('ui.automation.unitDay') },
+      { f: 60, label: t('ui.automation.unitHour') },
+      { f: 1, label: t('ui.automation.unitMin') },
+    ]
+    const curMin = cur.offsetMinutes ?? 0
+    let unit = units[2]
+    if (curMin !== 0) unit = units.find((u) => curMin % u.f === 0) ?? units[2]
+    const wrap = document.createElement('div')
+    const num = document.createElement('input')
+    num.type = 'number'
+    num.className = 'blk-auto-offset-num'
+    num.placeholder = '0'
+    num.value = curMin !== 0 ? String(curMin / unit.f) : ''
+    const paintUnits = (): void => {
+      wrap.querySelectorAll('button').forEach((b) => {
+        b.toggleAttribute('data-on', (b as HTMLButtonElement).dataset.unit === String(unit.f))
+      })
+    }
+    for (const u of units) {
+      const b = document.createElement('button')
+      b.type = 'button'
+      b.className = 'blk-auto-chip'
+      b.dataset.unit = String(u.f)
+      b.textContent = u.label
+      b.addEventListener('click', () => {
+        unit = u
+        paintUnits()
+        num.focus()
+      })
+      wrap.appendChild(b)
+    }
+    wrap.prepend(num)
+    paintUnits()
+    num.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const n = Number(num.value)
+        const minutes = Number.isFinite(n) && num.value !== '' ? Math.round(n) * unit.f : 0
+        e.stopPropagation()
+        withStep(step, (args) => {
+          const v = asTimeRef(args.value)
+          if (!v) return args
+          const base: ArgRef = v.ref === 'prop' ? { ref: 'prop', prop: v.prop ?? '' } : { ref: 'now' }
+          return { ...args, value: minutes === 0 ? base : { ...base, offsetMinutes: minutes } as ArgRef }
+        })
+      } else if (e.key === 'Escape') {
+        wrap.remove()
+      }
+    })
     showInline(wrap)
   }
 
@@ -1173,7 +1296,15 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   const valueShown = (v: ArgRef, kind: string | undefined, propId: string): string => {
     if (v === null || v === undefined) return ''
     if (typeof v === 'object' && 'ref' in v) {
-      if (v.ref === 'now') return t('ui.automation.valueToday')
+      const tr = asTimeRef(v)
+      if (tr?.ref === 'now') {
+        const def = deps.kb.propDefs().find((x) => x.id === propId)
+        const base = def && formatOf(def) === 'datetime' ? t('ui.automation.valueNow') : t('ui.automation.valueToday')
+        return base + offsetSuffix(tr.offsetMinutes)
+      }
+      if (tr?.ref === 'prop') {
+        return t('ui.automation.valueProp', { name: labelOfProp(tr.prop ?? '') }) + offsetSuffix(tr.offsetMinutes)
+      }
       if (v.ref === 'target') return t('ui.automation.valueTarget')
     }
     if (typeof v !== 'string') return String(v)

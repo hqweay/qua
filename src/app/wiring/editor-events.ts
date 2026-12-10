@@ -56,6 +56,7 @@ import { openChoicePicker } from '../../app/choice-picker.ts'
 import { openCalloutTypeCreator, openCalloutTypesManager } from '../../ui/overlay/callout-types.ts'
 import { renderPropsLine } from '../../ui/block-ui/props-line.ts'
 import { createAutomationBody } from '../../ui/automation/automation-body.ts'
+import { datePicker } from '../../ui/overlay/date-picker.ts'
 import { DefConfigSection } from '../../ui/block-ui/def-config-section.ts'
 import { DeclaredFieldsSection } from '../../ui/block-ui/declared-fields-section.ts'
 import { PropsDraftState } from '../../ui/block-ui/props-add-form.ts'
@@ -316,6 +317,23 @@ export function createEditorEvents(deps: EditorEventsDeps) {
         return { setRows: (next) => layers.setRows(next) }
       },
       pickIcon: caps.pickIcon,
+      // 日期弹窗（与斜杠菜单「日期」同一 monthGrid 原语）：锚到值格元素本身，滚动时浮层跟着走
+      pickDate: (anchorEl, onPick) => {
+        layers.openPopover(
+          (host) =>
+            host.appendChild(
+              datePicker({
+                onPick: (date) => {
+                  layers.closePopover()
+                  onPick(date)
+                },
+              }),
+            ),
+          () => anchorEl.getBoundingClientRect(),
+          undefined,
+          { el: anchorEl },
+        )
+      },
       onRun: () => pickRunTarget(block.id),
       recipes: () => allAiRecipes(prefs().aiRecipes).map((r) => ({ id: r.id, name: aiRecipeLabel(r) })),
       defaultRecipeId: () => {

@@ -45,6 +45,8 @@ const GROUP_TITLES: Record<string, string> = {
   'pick/2': t('menu.group.pickTag'),
   // 自动化运行选择器：命中集与「任意块」搜索是两组不同的结果来源
   'pick/1-match': t('menu.group.matched'),
+  // 自动化时间值格的来源菜单：执行时刻／选日期／偏移／抄另一个时间属性，同属「值来源」一节
+  'autoDate/1': t('menu.group.valueSource'),
   'pick/1-identity': t('menu.group.pickPage'),
   'pick/2-named': t('menu.group.block'),
   'pick/3-text': t('menu.group.textHit'),

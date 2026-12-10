@@ -336,6 +336,7 @@ export const EN3 = {
   'menu.group.viewNav': 'View and navigation',
   'menu.group.delete': 'Delete',
   'menu.group.value': 'Value',
+  'menu.group.valueSource': 'Value source',
   'menu.group.copy': 'Copy',
   'menu.group.newBlock': 'New block',
   'menu.group.position': 'Position',

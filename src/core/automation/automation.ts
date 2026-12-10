@@ -52,7 +52,16 @@ export type ArgRef =
   | { ref: 'target' }
   /** `core.props/cycle` 的选项白名单（选项 id 列表；按定义顺序过滤活选项） */
   | readonly string[]
-  | { ref: 'now' }
+  /**
+   * 执行时刻（run 开始那一刻定格）。折算由目标格式决定（date → 当天、datetime → 时刻），
+   * `offsetMinutes` 是相对定格时刻的位移（负数＝提前，如「截止前一天」类安排）。
+   */
+  | { ref: 'now'; offsetMinutes?: number }
+  /**
+   * 目标块自己的另一个属性（run 开始的属性快照）。源头没有值时这一步跳过不写；
+   * `offsetMinutes` 与 `now` 同义，在源值可读成时刻时位移、读不出时原样拷贝。
+   */
+  | { ref: 'prop'; prop: string; offsetMinutes?: number }
 
 /** 一个步骤：**声明层**引用命令（命令是契约：准入／args schema／UI 标题），不内联实现 */
 export interface AutomationStep {
@@ -91,7 +100,15 @@ function isArgRef(v: unknown): v is ArgRef {
   if (!v || typeof v !== 'object') return false
   if (Array.isArray(v)) return v.every((x) => typeof x === 'string')
   const r = (v as { ref?: unknown }).ref
-  return r === 'target' || r === 'now'
+  const o = (v as { offsetMinutes?: unknown }).offsetMinutes
+  const offsetOk = o === undefined || (typeof o === 'number' && Number.isFinite(o))
+  if (r === 'target') return true
+  if (r === 'now') return offsetOk
+  if (r === 'prop') {
+    const p = (v as { prop?: unknown }).prop
+    return typeof p === 'string' && p !== '' && offsetOk
+  }
+  return false
 }
 
 export function isAutomationTrigger(v: unknown): v is AutomationTrigger {

@@ -4340,6 +4340,8 @@ button.blk-auto-chip {
   color: var(--ui-text-secondary);
   min-width: 0;
 }
+/* 偏移编辑的数字格：单位是三颗 chip，数字只占输入值那么宽 */
+.blk-auto-offset-num { flex: none; width: 4.5rem; }
 /* 快捷键槽：两格（槽位／优先级）同行；窄时整体换行，标签不折字 */
 .blk-auto-shortcut {
   display: flex;

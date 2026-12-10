@@ -322,6 +322,70 @@ test('参数引用：{ref:target} 解析成手动链目标；{ref:now} 按 date 
   assert.equal(after?.props?.[dateDef.id], dateOfMs(NOW), 'now 定格一次、按值格 kind 折算')
 })
 
+test('参数引用：{ref:now} 对 datetime 目标折算成执行时刻；offsetMinutes 先位移再折算', () => {
+  const dtDef = mkPropDef('结束时刻', 'date', { _format: 'datetime' })
+  const dateDef = mkPropDef('到期日', 'date')
+  const target = mkBlock('目标块')
+  const { kb } = fixture([dtDef, dateDef, target])
+  // 本地 2026-11-20 12:30（裸时刻按本地墙上时间，与折算同一口径）
+  const NOW = new Date(2026, 10, 20, 12, 30).getTime()
+  const steps: AutomationStep[] = [
+    { cmd: 'core.props/set-value', args: { propId: dtDef.id, value: { ref: 'now' } } },
+    { cmd: 'core.props/set-value', args: { propId: dateDef.id, value: { ref: 'now', offsetMinutes: 1440 } } },
+  ]
+  runAutomationSteps(kb, target.id, steps, { now: NOW })
+  const after = kb.get(target.id)
+  assert.equal(after?.props?.[dtDef.id], '2026-11-20T12:30', 'datetime 目标拿到执行时刻而不是日期')
+  assert.equal(after?.props?.[dateDef.id], dateOfMs(NOW + 86_400_000), '+1 天位移后再折成日期')
+})
+
+test('参数引用：{ref:prop} 抄目标块自己的属性（run 开始快照），带偏移时先位移', () => {
+  const srcDef = mkPropDef('截止时间', 'date', { _format: 'datetime' })
+  const remindDef = mkPropDef('提醒时间', 'date', { _format: 'datetime' })
+  const plainDef = mkPropDef('截止日', 'date')
+  const target = mkBlock('目标块', { props: { [srcDef.id]: '2026-10-05T09:00' } })
+  const { kb } = fixture([srcDef, remindDef, plainDef, target])
+  const steps: AutomationStep[] = [
+    // 先改源属性，再抄——快照纪律下抄到的应是改之前的值
+    { cmd: 'core.props/set-value', args: { propId: srcDef.id, value: '2026-12-01T00:00' } },
+    { cmd: 'core.props/set-value', args: { propId: remindDef.id, value: { ref: 'prop', prop: srcDef.id, offsetMinutes: -1440 } } },
+    { cmd: 'core.props/set-value', args: { propId: plainDef.id, value: { ref: 'prop', prop: srcDef.id } } },
+  ]
+  runAutomationSteps(kb, target.id, steps)
+  const after = kb.get(target.id)
+  assert.equal(after?.props?.[remindDef.id], '2026-10-04T09:00', '抄的是快照里的源值再减一天，不吃本轮前一步的改写')
+  assert.equal(after?.props?.[plainDef.id], '2026-10-05T09:00', '无偏移时原样拷贝进日期目标（值闸只认形状）')
+})
+
+test('参数引用：{ref:prop} 源头没值时跳过这一步（不写空、也不拖垮整组）', () => {
+  const srcDef = mkPropDef('截止时间', 'date')
+  const dstDef = mkPropDef('提醒时间', 'date')
+  const markDef = mkPropDef('数量', 'number')
+  const target = mkBlock('目标块')
+  const { kb } = fixture([srcDef, dstDef, markDef, target])
+  const steps: AutomationStep[] = [
+    { cmd: 'core.props/set-value', args: { propId: dstDef.id, value: { ref: 'prop', prop: srcDef.id, offsetMinutes: -1440 } } },
+    { cmd: 'core.props/set-value', args: { propId: markDef.id, value: 3 } },
+  ]
+  const r = runAutomationSteps(kb, target.id, steps)
+  assert.ok(r, '源头缺席是跳过不是失败')
+  const after = kb.get(target.id)
+  assert.equal(after?.props?.[dstDef.id], undefined, '没抄到值就不写目标格')
+  assert.equal(after?.props?.[markDef.id], 3, '同组后续步骤照跑')
+})
+
+test('参数引用形状：{ref:prop} 必须带 prop id，offsetMinutes 必须是有限数', () => {
+  const mk = (value: unknown): AutomationDef => ({
+    enabled: true,
+    triggers: ['manual'],
+    branches: [{ steps: [{ cmd: 'core.props/set-value', args: { propId: 'p', value } as AutomationStep['args'] }] }],
+  })
+  assert.equal(isAutomationDef(mk({ ref: 'prop', prop: 'src' })), true)
+  assert.equal(isAutomationDef(mk({ ref: 'prop', prop: 'src', offsetMinutes: -1440 })), true)
+  assert.equal(isAutomationDef(mk({ ref: 'prop' })), false, '没带 prop 的引用读不出定义')
+  assert.equal(isAutomationDef(mk({ ref: 'now', offsetMinutes: '7' })), false, '偏移必须是数字')
+})
+
 test('闭集：投影命令（automation/<id>）与未知命令都不是可引用的步骤', () => {
   assert.ok(STEP_COMMANDS.includes('core.tree/insert-child'))
   assert.ok(!STEP_COMMANDS.some((c) => c.startsWith('automation/')), '投影命令不打准入标记，天然防递归')

@@ -41,7 +41,7 @@ import type { Tx } from '../kb/types.ts'
 import type { TouchedBlock } from '../kb/diff.ts'
 import { firstMatchingBranch, readAutomation, followsRefs, isDirectOnly, type AutomationBranch, type AutomationDef, type AutomationTrigger } from './automation.ts'
 import { triggerDeps, type TriggerDeps } from './trigger-query.ts'
-import { checkStepsInTx, matchesAutomationWhen, runStepsInTx, type AutomationKb } from './run.ts'
+import { checkStepsInTx, matchesAutomationWhen, runStepsInTx, type AutomationKb, type StepRunContext } from './run.ts'
 
 /** 一条已登记的规则（索引与执行共用）；触发器在登记时编译一次 */
 interface IndexedRule {
@@ -354,8 +354,10 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
         for (const { targetId, branch } of targets) {
           try {
             // 预检：能预先判定的失败在写之前拦住（事件链不能只回滚规则那一半）
-            checkStepsInTx(kb, targetId, branch.steps, { targetId, nowMs }, deps.lookup)
-            runStepsInTx(kb, ctx.tx, targetId, branch.steps, { targetId, nowMs }, deps.lookup)
+            // 属性快照与 now 同一刻定格：预检与执行共用同一份 ctx，判定不会分叉
+            const stepCtx: StepRunContext = { targetId, nowMs, props: kb.get(targetId)?.props }
+            checkStepsInTx(kb, targetId, branch.steps, stepCtx, deps.lookup)
+            runStepsInTx(kb, ctx.tx, targetId, branch.steps, stepCtx, deps.lookup)
             ran++
           } catch (error) {
             failed++
