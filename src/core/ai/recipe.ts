@@ -31,8 +31,10 @@ export interface AiRecipe {
   name: string
   /** 配方自己的脸（lucide:<name> 或 emoji）；缺省按内置默认画 */
   icon?: string
-  /** 角色说明（system）：AI 是谁、按什么口吻做 */
-  system: string
+  /** 角色（渲染进 system 的第一段）：一句话身份/立场，缺省＝不写这一段 */
+  system?: string
+  /** 任务级约束（渲染进 system 的第二段）：绝不能做什么、必须保持什么；缺省＝不写 */
+  constraints?: string
   /** 这次怎么问（user 的 instruction）：一句话说清要做什么；读什么由 context 决定 */
   instruction: string
   context: AiRecipeContext
@@ -103,7 +105,7 @@ function iconBuiltin(): AiRecipe {
     id: 'builtin/icon',
     name: 'Icon',
     icon: 'lucide:sparkles',
-    system: 'You propose icons for outline blocks.',
+    // 无角色段、无线任务约束：任务句＋合同已够，复述式人设不进内置
     // 指令只说「要什么」。输出合同在 envelope、允许范围在 allow——不在这里重复
     instruction: t('ui.ai.recipe.iconInstruction'),
     context: { blocks: true, children: true, candidates: false, properties: [] },
@@ -118,7 +120,8 @@ function organizeBuiltin(): AiRecipe {
     id: 'builtin/organize',
     name: 'Tidy',
     icon: 'lucide:wand-sparkles',
-    system: 'You tidy an outline for a person to review. Propose only changes they can accept or undo.',
+    // 这句的真增量是约束不是角色：只提人能点头/撤销的改动
+    constraints: 'Propose only changes a person can accept or undo.',
     // 目标级：具体能做哪些步骤由 allow 与 envelope 管；指令里列能力表会随范围变化过期
     // 通用整理：只说目标；能出哪几步由 allow 与 envelope 管，指令里列能力表会随范围过期
     instruction: t('ui.ai.recipe.organizeInstruction'),
@@ -132,7 +135,7 @@ function summarizeBuiltin(): AiRecipe {
     id: 'builtin/summarize',
     name: 'Summarize',
     icon: 'lucide:file-text',
-    system: 'You summarize notes for a person. The summary is read later, on its own.',
+    constraints: 'Write for a reader who will not see the source blocks.',
     // 目标级：总结什么由读取面决定（正文＋子块），多长由预算管
     instruction: t('ui.ai.recipe.summarizeInstruction'),
     context: { blocks: true, children: true, candidates: false, properties: [] },
@@ -178,6 +181,7 @@ export function validateAiRecipe(v: unknown): string[] {
       'bad-allow',
       'bad-icon',
       'bad-output',
+      'bad-constraints',
     ]) {
       issues.add(code)
     }
@@ -191,7 +195,8 @@ export function validateAiRecipe(v: unknown): string[] {
   if ('kind' in v) issues.add('bad-kind')
   if (v.icon !== undefined && !isNonEmptyString(v.icon)) issues.add('bad-icon')
   if (v.output !== undefined && v.output !== 'steps' && v.output !== 'text') issues.add('bad-output')
-  if (typeof v.system !== 'string') issues.add('bad-system')
+  if (v.system !== undefined && typeof v.system !== 'string') issues.add('bad-system')
+  if (v.constraints !== undefined && typeof v.constraints !== 'string') issues.add('bad-constraints')
   if (typeof v.instruction !== 'string') issues.add('bad-user')
 
   const ctx = v.context
@@ -253,7 +258,8 @@ export function normalizeAiRecipes(raw: unknown): AiRecipe[] {
       id: r.id,
       name: r.name,
       ...(isNonEmptyString(r.icon) ? { icon: r.icon } : {}),
-      system: r.system,
+      ...(r.system === undefined ? {} : { system: r.system }),
+      ...(r.constraints === undefined ? {} : { constraints: r.constraints }),
       instruction: r.instruction,
       context: { ...r.context, properties: [...r.context.properties] },
       budget: { ...r.budget },
@@ -311,6 +317,11 @@ export function renderAiRecipePrompt(recipe: AiRecipe, values: AiRecipeValues): 
     ...(recipe.context.candidates && values.candidates !== undefined ? { candidates: values.candidates } : {}),
     ...(recipe.context.properties.length > 0 ? { properties: values.properties ?? {} } : {}),
   })
+  // 组装序：用户的角色/约束在前（各占一节），代码合同最后落字——决定权归用户，措辞归代码
   const envelope = recipe.output === 'text' ? textEnvelope() : stepsEnvelope(recipe.allow)
-  return { system: `${recipe.system}\n\n${envelope}`, user }
+  const sections: string[] = []
+  if (recipe.system?.trim()) sections.push(`# Role\n${recipe.system.trim()}`)
+  if (recipe.constraints?.trim()) sections.push(`# Constraints\n${recipe.constraints.trim()}`)
+  sections.push(`# Output contract\n${envelope}`)
+  return { system: sections.join('\n\n'), user }
 }

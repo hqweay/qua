@@ -44,6 +44,12 @@ test('builtins: one protocol, icon is a scoped preset, context is explicit', () 
     assert.deepEqual(r.budget, { maxBlocks: 20, maxChildren: 6, maxChars: 80 })
     assert.deepEqual(validateAiRecipe(r), [])
   }
+  // 角色段：内置不写复述式人设；整理那句真增量是约束，住 constraints 不住 system
+  assert.equal(list[0]!.system, undefined)
+  assert.equal(list[0]!.constraints, undefined)
+  assert.equal(list[1]!.system, undefined)
+  assert.match(list[1]!.constraints ?? '', /accept or undo/)
+  assert.match(list[2]!.constraints ?? '', /will not see the source/)
   // 总结是文本输出：读正文＋子块，不带候选，预算按一本书的摘录量级
   const sum = list[2]!
   assert.equal(sum.output, 'text')
@@ -157,7 +163,7 @@ test('render: user payload is composed from instruction + selected reads', () =>
       candidates: { tags: ['t1'] },
     properties: { score: 3 },
   })
-  assert.ok(out.system.startsWith('System text.\n\n'))
+  assert.ok(out.system.startsWith('# Role\nSystem text.\n\n# Output contract\n'))
   assert.match(out.system, /core\.tags\/add/)
 })
 
@@ -204,6 +210,24 @@ test('enabled: undefined means every builtin (derived, not a literal list); stor
     'a builtin can be switched off and a custom one on, by the same list',
   )
   assert.deepEqual(enabledAiRecipes([custom], []).map((r) => r.id), [], 'empty list hides the whole AI group')
+})
+
+test('render: sections assemble role → constraints → contract; absent sections are omitted', () => {
+  const both = renderAiRecipePrompt(
+    recipe({ system: 'Be terse.', constraints: 'Never mention X.' }),
+    { blocks: [] },
+  ).system
+  const iRole = both.indexOf('# Role')
+  const iCons = both.indexOf('# Constraints')
+  const iContract = both.indexOf('# Output contract')
+  assert.ok(iRole >= 0 && iRole < iCons && iCons < iContract, `section order wrong:\n${both}`)
+  const bare = renderAiRecipePrompt(recipe({ system: undefined, constraints: undefined }), { blocks: [] }).system
+  assert.ok(bare.startsWith('# Output contract\n'), `no role/constraints ⇒ contract only:\n${bare}`)
+  assert.deepEqual(validateAiRecipe(recipe({ system: undefined })), [])
+  assert.ok(validateAiRecipe(recipe({ constraints: 7 as unknown as string })).includes('bad-constraints'))
+  assert.ok(validateAiRecipe(recipe({ system: 7 as unknown as string })).includes('bad-system'))
+  const kept = normalizeAiRecipes([recipe({ id: 'custom/c', constraints: 'Keep Y.' })])
+  assert.equal(kept[0]!.constraints, 'Keep Y.')
 })
 
 test('render: envelope forms follow the recipe scope', () => {

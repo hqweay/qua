@@ -1051,9 +1051,15 @@ export class AiConfigPanel {
 
     const system = document.createElement('textarea')
     system.className = 'ui-field'
-    system.rows = 4
-    system.value = recipe.system
+    system.rows = 3
+    system.value = recipe.system ?? ''
     system.dataset.aiRecipeField = 'system'
+
+    const constraints = document.createElement('textarea')
+    constraints.className = 'ui-field'
+    constraints.rows = 3
+    constraints.value = recipe.constraints ?? ''
+    constraints.dataset.aiRecipeField = 'constraints'
 
     const instruction = document.createElement('textarea')
     instruction.className = 'ui-field'
@@ -1065,11 +1071,30 @@ export class AiConfigPanel {
     instructionHint.className = 'settings-hint'
     instructionHint.textContent = t('ui.ai.recipeInstructionHint')
 
+    // 输出去向是主面决定（改它等于换合同家族）；合同措辞仍归代码，选的是哪份合同
+    let outputKind: 'steps' | 'text' = recipe.output === 'text' ? 'text' : 'steps'
+    const outputSel = pickOne({
+      options: [
+        { value: 'steps', label: t('ui.ai.outputSteps') },
+        { value: 'text', label: t('ui.ai.outputText') },
+      ],
+      value: outputKind,
+      className: 'ui-field',
+      ariaLabel: t('ui.ai.recipeOutput'),
+      onChange: (v) => {
+        outputKind = v === 'text' ? 'text' : 'steps'
+        scopeRow.hidden = outputKind === 'text'
+        refreshPreview()
+      },
+    })
+    outputSel.dataset.aiRecipeField = 'output'
+
     inner.append(
       this.recipeField(t('ui.ai.recipeIcon'), iconBtn, 'icon'),
       this.recipeField(t('ui.ai.recipeName'), name, 'name'),
       this.recipeField(t('ui.ai.recipeUser'), instruction, 'instruction'),
       instructionHint,
+      this.recipeField(t('ui.ai.recipeOutput'), outputSel, 'output'),
     )
 
     // 读什么：一个多选；线格式由 render 组装，用户不手写 JSON/占位符
@@ -1203,11 +1228,13 @@ export class AiConfigPanel {
     advancedCaret.className = 'ai-adv-caret'
     renderIcon(advancedCaret, 'lucide:chevron-right', 'chevron-right', 'sm')
     advancedHead.append(advancedCaret, document.createTextNode(t('ui.ai.recipeAdvanced')))
-    // 能力范围只对 steps 输出有意义；文本配方没有步骤可收窄，不摆这一行
+    // 能力范围只对 steps 输出有意义；切到文本时藏行（值保留，切回来还在）
+    scopeRow.hidden = outputKind === 'text'
     advanced.append(
       advancedHead,
       this.recipeField(t('ui.ai.recipeSystem'), system, 'system'),
-      ...(recipe.output === 'text' ? [] : [scopeRow]),
+      this.recipeField(t('ui.ai.recipeConstraints'), constraints, 'constraints'),
+      scopeRow,
       budgetRow,
       previewHead,
       preview,
@@ -1221,7 +1248,6 @@ export class AiConfigPanel {
       const next: AiRecipe = {
         ...recipe,
         name: name.value.trim(),
-        system: system.value,
         instruction: instruction.value,
         context: {
           blocks: contextSet.has('blocks'),
@@ -1235,8 +1261,15 @@ export class AiConfigPanel {
           maxChars: Number(nums.maxChars.value),
         },
       }
+      // 角色/约束两格清空＝不写该节（缺省即不存在，与 allow/output 同一缺省口径）
+      if (system.value.trim() === '') delete next.system
+      else next.system = system.value
+      if (constraints.value.trim() === '') delete next.constraints
+      else next.constraints = constraints.value
+      if (outputKind === 'text') next.output = 'text'
+      else delete next.output
       const allowed = readAllow()
-      if (next.output === 'text') delete next.allow
+      if (outputKind === 'text') delete next.allow
       else if (allowed.length === PROPOSABLE_COMMANDS.length) delete next.allow
       else next.allow = allowed
       if (iconValue === '') delete next.icon
@@ -1271,7 +1304,7 @@ export class AiConfigPanel {
     const actions = document.createElement('div')
     actions.className = 'ai-recipe-actions'
     const save = this.recipeAction('ui.ai.recipeSave', 'save', 'circle-check', () => {
-      if (recipe.output !== 'text' && readAllow().length === 0) {
+      if (outputKind !== 'text' && readAllow().length === 0) {
         this.deps.toast?.(t('ui.ai.recipeScopeEmpty'), 'warn')
         return
       }

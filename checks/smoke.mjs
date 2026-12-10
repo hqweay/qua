@@ -23018,6 +23018,19 @@ await check('M3j AI 配方：提示图标、配置折叠、配方新增与复制
     copiedId,
   )
   assert(copyEnabled === '1', `副本生成即应在菜单启用（复制并编辑含「用上它」）：${copyEnabled}`)
+  // 提示词结构化格：整理副本的约束住约束格（不是角色格），输出开关在主面且为步骤
+  const promptFields = await page.evaluate((id) => {
+    const card = document.querySelector(`[data-ai-recipe="${id}"]`)
+    return {
+      constraints: card?.querySelector('textarea[data-ai-recipe-field="constraints"]')?.value ?? '',
+      role: card?.querySelector('textarea[data-ai-recipe-field="system"]')?.value ?? '',
+      output: card?.querySelector('select[data-ai-recipe-field="output"]')?.value ?? '',
+    }
+  }, copiedId)
+  assert(
+    promptFields.constraints.includes('accept or undo') && promptFields.role === '' && promptFields.output === 'steps',
+    `约束应住约束格、角色格应为空、输出应为步骤：${JSON.stringify(promptFields)}`,
+  )
 
   await page.locator('[data-ai-recipe-add]').click()
   await page.waitForTimeout(200)
