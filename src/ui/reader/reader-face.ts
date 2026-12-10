@@ -15,7 +15,7 @@ import type { CiteLocator } from '../../core/relations/cite.ts'
 import type { ReadingProgress } from '../../core/storage/prefs.ts'
 import { createIcon } from '../../view/icons.ts'
 import { createReaderEngine } from '../../view/reader/index.ts'
-import type { CiteHit, ReaderEngine } from '../../view/reader/engine.ts'
+import type { CiteHit, ReaderEngine, TocNode } from '../../view/reader/engine.ts'
 import type { Layers, Row } from '../overlay/layers.ts'
 
 export interface ReaderFaceDeps {
@@ -52,6 +52,10 @@ export class ReaderFace {
   private readonly titleEl: HTMLElement
   private readonly pageEl: HTMLElement
   private readonly statusEl: HTMLElement
+  private readonly tocBtn: HTMLButtonElement
+  /** 目录只取一次：`outline()` 对 PDF 要把每条 destination 解成页号，重复取不便宜 */
+  private toc: TocNode[] | null = null
+  private tocLoading: Promise<TocNode[]> | null = null
   private engine: ReaderEngine | null = null
   private progressTimer = 0
   private pendingProgress: ReadingProgress | null = null
@@ -84,6 +88,15 @@ export class ReaderFace {
     this.titleEl.textContent = deps.bookTitle(blockId)
     this.pageEl = document.createElement('span')
     this.pageEl.className = 'reader-pageno'
+    const tocBtn = document.createElement('button')
+    tocBtn.type = 'button'
+    tocBtn.className = 'reader-tool'
+    tocBtn.hidden = true
+    tocBtn.dataset.tip = t('ui.reader.toc')
+    tocBtn.setAttribute('aria-label', t('ui.reader.toc'))
+    tocBtn.appendChild(createIcon('list-tree', 'sm'))
+    tocBtn.addEventListener('click', () => this.openToc())
+    this.tocBtn = tocBtn
     const dockBtn = document.createElement('button')
     dockBtn.type = 'button'
     dockBtn.className = 'reader-tool'
@@ -91,7 +104,7 @@ export class ReaderFace {
     dockBtn.setAttribute('aria-label', t('ui.reader.dockTip'))
     dockBtn.appendChild(createIcon('panel-right-open', 'sm'))
     dockBtn.addEventListener('click', () => deps.onOpenInDock())
-    bar.append(back, this.titleEl, this.pageEl, dockBtn)
+    bar.append(back, this.titleEl, this.pageEl, tocBtn, dockBtn)
 
     const scrollEl = document.createElement('div')
     scrollEl.className = 'reader-scroll'
@@ -131,6 +144,8 @@ export class ReaderFace {
       engine.paint(this.deps.citesOf(this.blockId))
       engine.onProgress((p) => this.queueProgress(p))
       this.statusEl.hidden = true
+      // 目录键在引擎就位后才出现：打不开的书不给一个点了没反应的入口
+      this.tocBtn.hidden = false
       this.setPageLabel(initial?.page ?? 1, engine.pages, initial ? initial.frac : undefined)
       const jump = this.initialLocator
       this.initialLocator = undefined
@@ -142,12 +157,15 @@ export class ReaderFace {
   }
 
   /**
-   * 跳到一处引用并闪一下。**不写阅读进度**：回跳是「查一下」，不是「读到这」——
+   * 跳到一处引用，默认闪一下。**不写阅读进度**：回跳是「查一下」，不是「读到这」——
    * 引擎在程序化滚动期间不派发进度事件（否则回跳一次就把读到一半的位置冲掉）。
+   * 目录点击传 `flash = false`：它只是导航，页面上没有对应的高亮可闪。
    */
-  goTo(locator: CiteLocator): void {
-    this.engine?.goTo(locator, true)
-
+  goTo(locator: CiteLocator, flash = true): void {
+    this.engine?.goTo(locator, flash)
+    // 程序化跳转不派发进度 ⇒ 页码标签不会自己跟上；这里用纯读数当场写一次
+    const at = this.engine?.positionOf(locator)
+    if (at) this.setPageLabel(at.page, at.pages ?? this.engine?.pages ?? 0, at.frac)
   }
 
   /** 库变了（新建摘录／删除摘录）⇒ 只重画高亮，不重挂文档、不丢阅读位置 */
@@ -155,9 +173,106 @@ export class ReaderFace {
     this.engine?.paint(this.deps.citesOf(this.blockId))
   }
 
+  /**
+   * 目录＝一颗键 ＋ 一块可滚列表。
+   *
+   * 用共享 popover：外点关、Esc 关、焦点归还、层级都由浮层栈负责；书目录是
+   * 面内局部状态，不占正文宽度——常驻左栏会挤压 PDF 页宽与 EPUB 的 measure。
+   */
+  private openToc(): void {
+    if (!this.engine || this.tocBtn.hidden) return
+    this.deps.layers.closeSelectionBar('reader')
+    this.deps.layers.openPopover(
+      (host) => this.renderToc(host),
+      () => this.tocBtn.getBoundingClientRect(),
+      undefined,
+      { el: this.tocBtn },
+      'below',
+    )
+  }
+
+  private renderToc(host: HTMLElement): void {
+    host.classList.add('reader-toc')
+    const list = document.createElement('div')
+    list.className = 'reader-toc-list'
+    host.appendChild(list)
+    if (this.toc) {
+      this.paintToc(list, this.toc)
+      return
+    }
+    const note = document.createElement('div')
+    note.className = 'reader-toc-note'
+    note.textContent = t('ui.reader.tocLoading')
+    list.appendChild(note)
+    void this.loadToc().then((nodes) => {
+      // 浮层可能在读取期间被关掉：不要往一个已经摘下来的宿主里写
+      if (!host.isConnected) return
+      list.replaceChildren()
+      this.paintToc(list, nodes)
+    })
+  }
+
+  private loadToc(): Promise<TocNode[]> {
+    if (this.toc) return Promise.resolve(this.toc)
+    if (!this.tocLoading) {
+      this.tocLoading = (this.engine?.outline() ?? Promise.resolve([]))
+        .then((nodes) => {
+          this.toc = nodes
+          return nodes
+        })
+        .catch(() => {
+          this.toc = []
+          return this.toc
+        })
+    }
+    return this.tocLoading
+  }
+
+  private paintToc(list: HTMLElement, nodes: readonly TocNode[]): void {
+    if (nodes.length === 0) {
+      const note = document.createElement('div')
+      note.className = 'reader-toc-note'
+      note.textContent = t('ui.reader.tocEmpty')
+      list.appendChild(note)
+      return
+    }
+    for (const node of nodes) {
+      const locator = node.locator
+      // 没有 locator 的是分组头：只说明下面几条属于谁，不假装能跳
+      if (!locator) {
+        const group = document.createElement('div')
+        group.className = 'reader-toc-group'
+        group.style.setProperty('--depth', String(Math.min(6, node.depth)))
+        group.textContent = node.title
+        list.appendChild(group)
+        continue
+      }
+      const row = document.createElement('button')
+      row.type = 'button'
+      row.className = 'reader-toc-row'
+      row.style.setProperty('--depth', String(Math.min(6, node.depth)))
+      const title = document.createElement('span')
+      title.className = 'reader-toc-title ui-ellipsis'
+      title.textContent = node.title
+      row.appendChild(title)
+      if (node.page !== undefined && this.bookKind === 'pdf') {
+        const hint = document.createElement('span')
+        hint.className = 'reader-toc-page'
+        hint.textContent = t('ui.reader.pageShort', { page: String(node.page) })
+        row.appendChild(hint)
+      }
+      row.addEventListener('click', () => {
+        this.goTo(locator, false)
+        this.deps.layers.closePopover()
+      })
+      list.appendChild(row)
+    }
+  }
+
   dispose(): void {
     this.disposed = true
     this.deps.layers.closeSelectionBar('reader')
+    this.deps.layers.closePopover()
     this.unsubSelection?.()
     this.unsubSelection = null
     window.clearTimeout(this.progressTimer)

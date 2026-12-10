@@ -214,6 +214,17 @@ class PdfReader implements ReaderEngine {
     })
   }
 
+  /**
+   * 纯读数：locator 落在第几页、页内多深。不滚动，也不碰进度（`goTo` 之后
+   * 页码标签要当场对，但那次跳转不该被记成「读到这」）。
+   */
+  positionOf(locator: CiteLocator): ReadingProgress | null {
+    if (locator.kind !== 'pdf') return null
+    const span = locator.spans[0]
+    if (!span) return null
+    return { page: span.page, frac: span.rects[0]?.y ?? 0, pages: this.pageCount }
+  }
+
   selection(): { locator: CiteLocator; text: string; rect: DOMRect } | null {
     const host = this.host
     if (!host) return null
@@ -356,7 +367,7 @@ class PdfReader implements ReaderEngine {
         const dest = 'dest' in item ? item.dest : undefined
         const page = await this.destPage(dest)
         if (title !== '') {
-          out.push({ title, depth, ...(page > 0 ? { locator: pageLocator(page) } : {}) })
+          out.push({ title, depth, ...(page > 0 ? { locator: pageLocator(page), page } : {}) })
         }
         if ('items' in item && Array.isArray(item.items)) await walk(item.items, depth + 1)
       }

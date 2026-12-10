@@ -72,6 +72,62 @@
   color: var(--ui-text);
 }
 
+/* `hidden` 是 UA 样式，会被上面的 display:inline-flex 盖过：显式收掉 */
+.reader-tool[hidden] {
+  display: none;
+}
+
+/*
+  目录：挂在目录键下方的 popover。内容自己滚，浮层本身不顶出视口；
+  行按目录深度缩进，分组头（没有 locator 的节点）只做说明、不可点。
+*/
+.popover.reader-toc {
+  width: 320px;
+  max-width: 320px;
+}
+.reader-toc-list {
+  max-height: 60vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.reader-toc-row,
+.reader-toc-group {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  width: 100%;
+  padding: var(--ui-gap-2) var(--ui-gap-3);
+  padding-inline-start: calc(var(--ui-gap-3) + var(--depth, 0) * var(--ui-indent));
+  border-radius: var(--ui-radius-sm);
+  text-align: start;
+}
+.reader-toc-row {
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+}
+.reader-toc-row:hover {
+  background: var(--ui-accent-soft);
+}
+.reader-toc-group {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
+.reader-toc-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.reader-toc-page {
+  flex: none;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.reader-toc-note {
+  padding: var(--ui-gap-3);
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+}
+
 .reader-scroll {
   flex: 1 1 auto;
   min-height: 0;

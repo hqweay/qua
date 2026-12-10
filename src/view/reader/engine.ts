@@ -20,6 +20,11 @@ export interface TocNode {
   title: string
   depth: number
   locator?: CiteLocator
+  /**
+   * 这一条落在第几页／第几节（PDF 页号、EPUB 节号）。
+   * 只用于行尾提示与「跳完页码立刻对」；没有 locator 的分组头不给。
+   */
+  page?: number
 }
 
 /**
@@ -45,6 +50,13 @@ export interface ReaderEngine {
   mount(host: HTMLElement): Promise<void>
   /** 跳到一处引用；`flash` 给一次短暂的定位高亮 */
   goTo(locator: CiteLocator, flash?: boolean): void
+  /**
+   * 一处 locator 对应的位置读数（不滚动、不写进度）。
+   *
+   * 程序化 `goTo` 刻意不派发进度，所以页码标签不会自己跟上；目录与出处回跳
+   * 需要当场把标签写到目标位置，就靠这一份纯读数。
+   */
+  positionOf(locator: CiteLocator): ReadingProgress | null
   /** 恢复「读到哪」；与 `goTo` 分开：这条**不写回**进度，也不闪 */
   restore(progress: ReadingProgress): void
   /**

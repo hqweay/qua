@@ -451,6 +451,17 @@ class EpubReader implements ReaderEngine {
     })
   }
 
+  /**
+   * 纯读数：CFI 落在第几节。节内没有可靠比例（CFI 锚点的像素位置要等这一节挂上
+   * 才有），所以 `frac` 给 0——标签至少落在正确的节，不假装知道节内多深。
+   */
+  positionOf(locator: CiteLocator): ReadingProgress | null {
+    if (locator.kind !== 'epub') return null
+    const resolved = this.book?.resolveCFI(locator.cfi)
+    if (!resolved || resolved.index < 0) return null
+    return { page: resolved.index + 1, frac: 0, pages: this.pageCount }
+  }
+
   selection(): { locator: CiteLocator; text: string; rect: DOMRect } | null {
     for (const [index, frame] of this.frames.entries()) {
       if (!frame) continue
@@ -552,8 +563,13 @@ class EpubReader implements ReaderEngine {
         const title = item.label ?? ''
         if (title !== '') {
           const hit = item.href ? book.resolveHref(item.href) : null
-          const cfi = hit && hit.index >= 0 ? (book.sections[hit.index]?.cfi ?? '') : ''
-          out.push({ title, depth, ...(cfi !== '' ? { locator: { kind: 'epub', cfi } as CiteLocator } : {}) })
+          const index = hit && hit.index >= 0 ? hit.index : -1
+          const cfi = index >= 0 ? (book.sections[index]?.cfi ?? '') : ''
+          out.push({
+            title,
+            depth,
+            ...(cfi !== '' ? { locator: { kind: 'epub', cfi } as CiteLocator, page: index + 1 } : {}),
+          })
         }
         if (item.subitems && item.subitems.length > 0) walk(item.subitems, depth + 1)
       }
