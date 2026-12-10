@@ -226,7 +226,7 @@ const UNIT_MS: Record<ValueUnit, number> = { minute: 60_000, hour: 3_600_000, da
  * 运算的执行：合法性先问类型表（`opResultKind`，与编辑面过滤同一份），
  * 不合法当场抛错（预检拦截）；合法再按结果类型算——普通数在时间运算里按 unit 读成时长。
  */
-function applyOp(op: '+' | '-' | '*' | '/', unit: ValueUnit | undefined, l: TypedValue, r: TypedValue): TypedValue {
+function applyArith(op: '+' | '-' | '*' | '/', unit: ValueUnit | undefined, l: TypedValue, r: TypedValue): TypedValue {
   const rk: ValueKind | null = opResultKind(op, l.k, r.k)
   if (!rk) throw new Error(`automation step: cannot apply "${op}" to ${l.k} and ${r.k}`)
   const asDurationMs = (t: TypedValue): number =>
@@ -288,7 +288,7 @@ function evalExpr(e: ValueExpr, ctx: StepRunContext): TypedValue | null {
   if (!l) return null
   const r = evalExpr(e.right, ctx)
   if (!r) return null
-  return applyOp(e.op, e.unit, l, r)
+  return applyArith(e.op, e.unit, l, r)
 }
 
 /**
@@ -321,7 +321,7 @@ function resolveArg(raw: unknown, ctx: StepRunContext): unknown {
 /**
  * set-value 的取值：一份判据给预检与执行共用。
  * 值表达式先求值再按目标折算；源头没值 ⇒ 这一步跳过（跳过而不是写空：
- * 没有可抄的值时不该把目标格清掉）；运算类型不合在预检由 applyOp 抛错拦住。
+ * 没有可抄的值时不该把目标格清掉）；运算类型不合在预检由 applyArith 抛错拦住。
  * 非表达式参数（裸字面量、target 引用、选项数组）走 resolveArg 原样。
  */
 function resolveSetValue(
