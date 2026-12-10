@@ -17231,6 +17231,50 @@ await check('T147 外链：插入成 LinkRun；点一下被拦下并交给壳；
   })
   assert(dom.kind === 'link' && dom.text.includes('架构图'), `DOM 上应是一枚 link 原子：${JSON.stringify(dom)}`)
 
+  /**
+   * 外链的呈现是**安静档**（与页引用同一套正文度量）：无底胶囊、字号随正文，
+   * 常态无线、悬停在显示名上补一道线——accent 实底胶囊已退场，但 accent 色字
+   * 要留：外链没有形状标记，撤掉色就看不出是链接。这一节钉这两头，别让它
+   * 借一次顺手改动溜回胶囊、或被顺手抹成普通正文。
+   */
+  const quiet = await page.evaluate(() => {
+    const el = document.querySelector('#editor .atom-link')
+    const label = el?.querySelector('.atom-label')
+    const probe = (v) => {
+      const p = document.createElement('span')
+      p.style.color = `var(${v})`
+      document.body.appendChild(p)
+      const c = getComputedStyle(p).color
+      p.remove()
+      return c
+    }
+    return {
+      display: el ? getComputedStyle(el).display : '',
+      bg: el ? getComputedStyle(el).backgroundColor : '',
+      color: el ? getComputedStyle(el).color : '',
+      accent: probe('--ui-accent'),
+      fontSize: el ? getComputedStyle(el).fontSize : '',
+      txFontSize: el?.closest('.tx') ? getComputedStyle(el.closest('.tx')).fontSize : '',
+      decoRest: label ? getComputedStyle(label).textDecorationLine : '',
+    }
+  })
+  assert(quiet.display === 'inline' && quiet.bg === 'rgba(0, 0, 0, 0)', `外链不应再是带底的胶囊（inline＋透明底）：${JSON.stringify(quiet)}`)
+  assert(quiet.color === quiet.accent, `外链常态应是 accent 色字（唯一常态信号，撤掉就看不出是链接）：${JSON.stringify(quiet)}`)
+  assert(quiet.fontSize === quiet.txFontSize, `外链字号应随正文、不缩字：${JSON.stringify(quiet)}`)
+  assert(quiet.decoRest === 'none', `外链常态不应带下划线（悬停才补）：${JSON.stringify(quiet)}`)
+
+  await page.locator('#editor .atom-link').first().hover()
+  const hovered = await page.evaluate(() => {
+    const el = document.querySelector('#editor .atom-link')
+    const label = el?.querySelector('.atom-label')
+    return {
+      color: el ? getComputedStyle(el).color : '',
+      deco: label ? getComputedStyle(label).textDecorationLine : '',
+    }
+  })
+  assert(hovered.deco.includes('underline'), `悬停应在显示名上补一道下划线：${JSON.stringify(hovered)}`)
+  assert(hovered.color === quiet.accent, `悬停色应不变（反馈只靠补线）：${JSON.stringify(hovered)} vs ${JSON.stringify(quiet)}`)
+
   // ① 左键点 ⇒ 经 atomClick → 命令 → 门面 ⇒ 交给壳（这里被拦下）
   await page.locator('#editor .atom-link').first().click()
   await page.waitForTimeout(150)

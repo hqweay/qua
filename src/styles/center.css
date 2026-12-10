@@ -1039,6 +1039,7 @@
 }
 .settings-about-links a:hover {
   text-decoration: underline;
+  text-underline-offset: 2px;
 }
 /* 有发布说明时状态行可点：只给指针与悬停色，不把它画成第二颗按钮 */
 .settings-about-status[data-about-expandable='1'] {

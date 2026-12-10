@@ -3488,7 +3488,7 @@
   零边距）：任何独立的盒几何（inline-flex 居中、0.93em 缩字、内外边距）都会读成
   「没对齐／有缝」——三条真机反馈同一根。
   行内露面靠形状分清：括号＋粗体（页引用）/ 实底 token（标签）/ 空心胶囊（实例）/
-  实底胶囊（外链、文件）。
+  accent 色字（外链）/ 实底胶囊（文件）。
 */
 .atom-page {
   display: inline;
@@ -3514,6 +3514,37 @@
 }
 .atom-page:hover .atom-bracket {
   opacity: 0.8;
+}
+/*
+  **外链**：指向库外，没有目标身份色可染，`accent` 就只能替「关系」发言
+  ——实底胶囊（accent-soft 底＋accent 字＋缩字＋圆角）是行内最吵的一枚，
+  四个信号在重复同一件事。退回与页引用同一套正文度量：胶囊、缩字、边距全撤，
+  只留 accent 色字这一格信号——外链没有括号／`#`／边框那些形状标记，颜色就是
+  它常态唯一能说「我是链接」的信号，撤到次要色就只剩普通正文。常态无下划线
+  （与用户的 underline mark 分家），悬停在显示名上补一道线。
+  显式 ink 是包在外层的 `.mk-ink`，原子自带颜色会把它压掉 ⇒ `.mk-ink .atom-link`
+  回 `inherit` 让显式色赢（与页引用／标签同一条口径）。
+*/
+.atom-link {
+  display: inline;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border-radius: 0;
+  color: var(--ui-accent);
+  font-size: inherit;
+  line-height: inherit;
+}
+.atom-link:hover {
+  filter: none;
+}
+.atom-link:hover .atom-label {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+.mk-ink .atom-link {
+  color: inherit;
 }
 .atom.dangling {
   background: transparent;

@@ -1220,7 +1220,8 @@ button.queryview-chip:hover {
   cursor: pointer;
 }
 .vcard-gallery .vcard-prop-link:hover {
-  color: var(--ui-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .vcard-gallery .vcard-prop-value {
   flex: 1;
