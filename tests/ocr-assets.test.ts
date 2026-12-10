@@ -145,12 +145,13 @@ test('反查引用块：正文子串与属性值两路合并（SQL 只给超集�
     1,
     1,
   )
+  // 属性值按**落库编码**存（JSON）：字符串带引号。按裸 hash 比 `value` 会一行都匹配不到。
   db.prepare(`insert into ${DB_TABLES.property} (block, name, pos, multi, value) values (?, ?, ?, ?, ?)`).run(
     'b2',
     '_asset',
     0,
     0,
-    meta.hash,
+    JSON.stringify(meta.hash),
   )
   assert.deepEqual(new Set(readAssetBlockRefs(db, [meta.hash])), new Set(['b1', 'b2']))
 })

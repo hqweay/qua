@@ -435,7 +435,14 @@ export function readFtsMapRows(db: DatabaseSync, blockIds: readonly string[]): {
 export function readAssetBlockRefs(db: DatabaseSync, hashes: readonly string[]): string[] {
   const uniq = [...new Set(hashes.filter((h) => typeof h === 'string' && h !== ''))].slice(0, 500)
   if (uniq.length === 0) return []
-  const inList = uniq.map(() => '?').join(',')
+  /**
+   * ⚠️ `BlockProperty.value` 是**落库编码后的 JSON**（字符串带引号：`"<hash>"`）。
+   * 按裸 hash 比 `value` 会一行都匹配不到——而失败是静默的（只是「没有引用块」），
+   * 表现为「图算完了、索引里却没有它的行」。正文里的 run 是 JSON 内部字段，
+   * 裸 hash 子串匹配即可。
+   */
+  const encoded = uniq.map((h) => JSON.stringify(h))
+  const inList = encoded.map(() => '?').join(',')
   const rows = db
     .prepare(
       `select id from Block where ${uniq.map(() => 'instr(content, ?) > 0').join(' or ')}
@@ -443,7 +450,7 @@ export function readAssetBlockRefs(db: DatabaseSync, hashes: readonly string[]):
        select block from BlockProperty where value in (${inList})
        limit 5000`,
     )
-    .all(...uniq, ...uniq) as { id?: string; block?: string }[]
+    .all(...uniq, ...encoded) as { id?: string; block?: string }[]
   const out: string[] = []
   for (const r of rows) {
     const id = r.id ?? r.block

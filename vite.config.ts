@@ -97,30 +97,52 @@ function pdfjsAssets(): Plugin {
  *    上游升级后补丁失效是**构建红**，不是「悄悄退回 no-mean」（那会让 `ocr_rev`
  *    与真实管线不符）。
  *
- *    配套 `optimizeDeps.exclude`：dev 下不把 ocr-common 预打包，否则插件看不到源码。
+ *    dev 走 `optimizeDeps` 的 esbuild 钩子打同一份补丁（见下方 `optimizeDeps` 注释）。
  *
  * 2. `ocrRuntimeAssets`：ORT 的 jsep wasm（29.5MB，兼任 WASM 回退）＋胶水 `.mjs`
  *    不在代码里，是 `wasmPaths` 按 URL 取的静态文件。dev 由中间件从 node_modules 读，
  *    构建时复制进 `dist/ocr-ort/`（worker 用 `../ocr-ort/` 绝对化，见 `app/ocr/assets.ts`）。
  */
+const OCR_DET_MARKER = 'this.imageToInput(inputImage, {'
+const OCR_DET_PATCH =
+  'this.imageToInput(inputImage, { mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225],'
+
+/**
+ * 补丁本体只写一份：构建走 Rollup 的 `load`，dev 走预打包的 esbuild `onLoad`。
+ * 上游形状变（字符串对不上）就当场抛——构建/dev 都红，不悄悄退回 no-mean。
+ */
+function patchOcrDetection(src: string): string {
+  if (!src.includes(OCR_DET_MARKER)) {
+    throw new Error(
+      'ocr: Detection.js shape changed; the ImageNet mean/std patch no longer applies. ' +
+        'Check @gutenye/ocr-common version before trusting ocr_rev.',
+    )
+  }
+  return src.replace(OCR_DET_MARKER, OCR_DET_PATCH)
+}
+
+const OCR_DETECTION_FILE = /[\\/]@gutenye[\\/]ocr-common[\\/]build[\\/]models[\\/]Detection\.js$/
+
 function ocrDetectionNormalization(): Plugin {
   return {
     name: 'qua-ocr-detection-normalization',
     enforce: 'pre',
     load(id) {
-      if (!/[\\/]@gutenye[\\/]ocr-common[\\/]build[\\/]models[\\/]Detection\.js$/.test(id)) return null
-      const src = readFileSync(id, 'utf8')
-      const marker = 'this.imageToInput(inputImage, {'
-      if (!src.includes(marker)) {
-        throw new Error(
-          'ocr: Detection.js shape changed; the ImageNet mean/std patch no longer applies. ' +
-            'Check @gutenye/ocr-common version before trusting ocr_rev.',
-        )
-      }
-      return src.replace(
-        marker,
-        'this.imageToInput(inputImage, { mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225],',
-      )
+      if (!OCR_DETECTION_FILE.test(id)) return null
+      return patchOcrDetection(readFileSync(id, 'utf8'))
+    },
+  }
+}
+
+/** dev 的同一份补丁（预打包用 esbuild，Rollup 的 load 钩子看不到依赖图里的源） */
+function ocrDetectionEsbuildPlugin() {
+  return {
+    name: 'qua-ocr-detection-normalization-dev',
+    setup(build: { onLoad: (o: { filter: RegExp }, cb: (args: { path: string }) => unknown) => void }) {
+      build.onLoad({ filter: OCR_DETECTION_FILE }, (args) => ({
+        contents: patchOcrDetection(readFileSync(args.path, 'utf8')),
+        loader: 'js',
+      }))
     },
   }
 }
@@ -214,10 +236,20 @@ export default defineConfig(({ command }) => ({
    * dev 预打包会把这个相对 URL 改写掉，所以显式排除；worker 里用 `?inline` 直接
    * 取 wasm 字节（桌面端 `file://` 下不能 fetch 本地文件）。
    *
-   * `@gutenye/ocr-common` 同样要排除：`ocrDetectionNormalization` 的补丁作用在
-   * **源码**上，预打包后的 deps 缓存会让它看不到（dev 与构建的口径就会分叉）。
+   * **`@gutenye/ocr-common` 不要排除，必须显式 `include`**：它依赖两个 **UMD** 包
+   * （`@techstark/opencv-js`、`js-clipper`）。若把 ocr-common 排除在预打包之外，
+   * 扫描器不会走进它的依赖，dev 就把 UMD 当 ESM 原样发给 worker ——
+   * `import cv from '…/opencv.js'` 在模块链接阶段失败，worker 加载报错（页面只看到
+   * 一句「worker failed」），而构建侧由 Rollup 的 commonjs 处理 ⇒「打包后能跑、
+   * dev 跑不了」。include 之后 esbuild 把整条依赖图（含 UMD→ESM）打成一个 deps 块，
+   * 归一化补丁改由 `ocrDetectionEsbuildPlugin` 在预打包时打——两份宿主各走各的钩子，
+   * 打的是同一份字符串。
    */
-  optimizeDeps: { exclude: ['jieba-wasm', '@gutenye/ocr-common'] },
+  optimizeDeps: {
+    exclude: ['jieba-wasm'],
+    include: ['@gutenye/ocr-common'],
+    esbuildOptions: { plugins: [ocrDetectionEsbuildPlugin()] },
+  },
   /**
    * worker 有自己的一份插件容器（Vite 6）；`?inline` 的 WASM 必须在**那一份**里也登记，
    * 否则 rollup 会把二进制当 JS 解析。

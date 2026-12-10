@@ -22,7 +22,7 @@
  * 它是派生数据的版本，不是库版本：重建读的是当前森林，所以不需要动 `WORKSPACE_VERSION`
  * 或表结构，下次启动发现版本不一致会自己重铺。
  */
-export const FTS_TOKENIZER_VERSION = 'jieba-wasm@2.4.0+pinyin-pro@3.29.5:v2'
+export const FTS_TOKENIZER_VERSION = 'jieba-wasm@2.4.0+pinyin-pro@3.29.5:v3'
 
 export interface TokenizedText {
   /** 词级：空格分隔 */
