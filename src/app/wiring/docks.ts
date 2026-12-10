@@ -1636,6 +1636,9 @@ export function setupDocks(deps: DocksDeps) {
     topWindow,
     closeOtherWindows,
     closeAllWindows,
+    /** 在已开的窗口卡里落行到某块（阅读面点摘录高亮的落点；卡不在 ⇒ false） */
+    focusBlockInDock: (side: 'left' | 'right', cardBlockId: string, blockId: string): boolean =>
+      windows?.[side].focusBlockInCard(cardBlockId, blockId) ?? false,
     /** 收纳盘：建盘（从一张顶层小卡长出来）／一次收完／解散／连同移出／行内重命名 */
     createTrayFromTile,
     collectRestIntoTray,

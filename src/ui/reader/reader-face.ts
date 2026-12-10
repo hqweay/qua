@@ -37,6 +37,8 @@ export interface ReaderFaceDeps {
   onExcerpt: (blockId: string, text: string, locator: CiteLocator) => boolean
   /** 区域 → 一张资产摘录（先入库，再一笔事务建块）；成功 ⇒ `true` */
   onRegionExcerpt: (blockId: string, blob: Blob, locator: CiteLocator) => Promise<boolean>
+  /** 点中一条摘录高亮：装配层负责「右槽开它住的容器并落行」（阅读面不离场） */
+  onCiteActivate: (excerptBlockId: string) => void
   /**
    * 划选气泡：**与正文同一份实现**（`owner='reader'`）。阅读面不开第二套浮条 —
    * 一个选区只有一条浮条，视觉与落位只有一处答案。
@@ -74,6 +76,8 @@ export class ReaderFace {
   private disposed = false
   private bookKind: BookKind = 'pdf'
   private unsubSelection: (() => void) | null = null
+  private unsubCiteHover: (() => void) | null = null
+  private unsubCiteActivate: (() => void) | null = null
 
   constructor(deps: ReaderFaceDeps, blockId: string, initialLocator?: CiteLocator) {
     this.deps = deps
@@ -189,6 +193,16 @@ export class ReaderFace {
       this.engine = engine
       await engine.mount(this.scrollEl)
       this.unsubSelection = engine.onSelection(this.onSelectionChange)
+      // 高亮命中：悬停只换指针形（正文流里指针停留是常态，据此弹浮层会误挡正文）；
+      // 点击才定位——落点（右槽开容器）归装配层，面只递出摘录块 id
+      this.unsubCiteHover =
+        engine.onCiteHover?.((id) => {
+          if (!this.disposed) this.root.classList.toggle('reader-cite-hover', id !== null)
+        }) ?? null
+      this.unsubCiteActivate =
+        engine.onCiteActivate?.((id) => {
+          if (!this.disposed) this.deps.onCiteActivate(id)
+        }) ?? null
       if (this.disposed) return
       engine.paint(this.deps.citesOf(this.blockId))
       engine.onProgress((p) => this.queueProgress(p))
@@ -493,6 +507,11 @@ export class ReaderFace {
     this.deps.layers.closePopover()
     this.unsubSelection?.()
     this.unsubSelection = null
+    this.unsubCiteHover?.()
+    this.unsubCiteHover = null
+    this.unsubCiteActivate?.()
+    this.unsubCiteActivate = null
+    this.root.classList.remove('reader-cite-hover')
     window.clearTimeout(this.progressTimer)
     this.progressTimer = 0
     // 最后一段进度也要落（防抖窗口里关掉这本书不该丢）

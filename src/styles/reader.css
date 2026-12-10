@@ -170,7 +170,14 @@
   background: var(--ui-accent-soft);
   pointer-events: none;
 }
-/* 按住 ⌥ 还没起拖：指针先换 crosshair 预告「这次拖动是框选」——选文字时它仍是 text */
+/* 悬停命中的是摘录高亮：只换指针形（信号），不弹浮层——正文流上指针停留是常态 */
+.reader-face.reader-cite-hover .reader-page,
+.reader-face.reader-cite-hover .reader-text-layer,
+.reader-face.reader-cite-hover .reader-text-layer span,
+.reader-face.reader-cite-hover .reader-text-layer br {
+  cursor: pointer;
+}
+/* 按住 ⌥ 还没起拖：指针先换 crosshair 预告「这次拖动是框选」——选文字时它仍是 text（排在 pointer 之后 ⇒ 两者在场时⌥胜） */
 .reader-face.reader-alt-down .reader-page,
 .reader-face.reader-alt-down .reader-text-layer,
 .reader-face.reader-alt-down .reader-text-layer span,

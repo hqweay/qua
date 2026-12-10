@@ -236,6 +236,16 @@ class EpubReader implements ReaderEngine {
   private book: FoliateBook | null = null
   private blobs = new Set<string>()
   private selectionFns = new Set<() => void>()
+  private citeHoverFns = new Set<(blockId: string | null) => void>()
+  private citeActivateFns = new Set<(blockId: string) => void>()
+  /** 节 idx → 本节的高亮 Range（命中反查用；paint 时按节重建） */
+  private citeHitRanges = new Map<number, { blockId: string; range: Range }[]>()
+  private citeHoverId: string | null = null
+  /** 当前悬停命中的节：iframe 内指针形归引擎自己写（父窗 CSS 进不去） */
+  private citeHoverFrame: number | null = null
+  private citeDown: { index: number; x: number; y: number; id: string | null } | null = null
+  private citeMoveRaf = 0
+  private citeMoveAt: { index: number; x: number; y: number } | null = null
   private progressFns = new Set<(p: ReadingProgress) => void>()
   private resizeObs: ResizeObserver | null = null
   private destroyed = false
@@ -261,6 +271,7 @@ class EpubReader implements ReaderEngine {
 
   async mount(host: HTMLElement): Promise<void> {
     this.host = host
+    host.addEventListener('scroll', this.onCiteScroll, { passive: true })
     const res = await fetch(this.url)
     if (!res.ok) throw new Error(`EPUB fetch status ${res.status}`)
     const entries = zipEntries(new Uint8Array(await res.arrayBuffer()))
@@ -394,6 +405,10 @@ class EpubReader implements ReaderEngine {
       idoc.close()
       idoc.addEventListener('selectionchange', this.onFrameSelectionChange)
       idoc.addEventListener('keydown', this.forwardKey)
+      idoc.addEventListener('pointermove', this.onFrameCiteMove)
+      idoc.addEventListener('pointerdown', this.onFrameCiteDown)
+      idoc.addEventListener('pointerup', this.onFrameCiteUp)
+      idoc.addEventListener('pointerleave', this.onFrameCiteLeave)
       this.frames[index] = frame
       for (let i = 0; i < 100 && !idoc.body; i++) {
         // tsconfig 的 lib 停在 ES2022；withResolvers 还进不来，这里用等价的 rAF 闸门
@@ -415,6 +430,12 @@ class EpubReader implements ReaderEngine {
     if (sel && !sel.isCollapsed) return // 划选中的节不能被收走
     frame.contentDocument?.removeEventListener('selectionchange', this.onFrameSelectionChange)
     frame.contentDocument?.removeEventListener('keydown', this.forwardKey)
+    frame.contentDocument?.removeEventListener('pointermove', this.onFrameCiteMove)
+    frame.contentDocument?.removeEventListener('pointerdown', this.onFrameCiteDown)
+    frame.contentDocument?.removeEventListener('pointerup', this.onFrameCiteUp)
+    frame.contentDocument?.removeEventListener('pointerleave', this.onFrameCiteLeave)
+    this.citeHitRanges.delete(index)
+    if (this.citeHoverFrame === index) this.setCiteHover(null)
     frame.remove()
     this.frames[index] = null
     if (this.heights[index] > 0) this.slots[index].style.setProperty('--slot-h', String(this.heights[index]))
@@ -540,7 +561,115 @@ class EpubReader implements ReaderEngine {
     for (const frame of this.frames) frame?.contentWindow?.getSelection()?.removeAllRanges()
   }
 
+  onCiteHover(fn: (blockId: string | null) => void): () => void {
+    this.citeHoverFns.add(fn)
+    return () => this.citeHoverFns.delete(fn)
+  }
+
+  onCiteActivate(fn: (blockId: string) => void): () => void {
+    this.citeActivateFns.add(fn)
+    return () => this.citeActivateFns.delete(fn)
+  }
+
+  /**
+   * 指针形归引擎：高亮是 iframe 里的 CSS Highlight，父窗 CSS 改不了那一帧的光标，
+   * 所以命中哪一节就给哪一节的根元素写内联 cursor；离开恢复空（回落到章节样式）。
+   */
+  private setCiteHover(id: string | null, frameIndex?: number): void {
+    const nextFrame = id === null ? null : (frameIndex ?? this.citeHoverFrame)
+    const changed = this.citeHoverId !== id || this.citeHoverFrame !== nextFrame
+    if (this.citeHoverFrame !== null && this.citeHoverFrame !== nextFrame) {
+      this.setFrameCursor(this.citeHoverFrame, '')
+    }
+    if (nextFrame !== null && (changed || id !== null)) this.setFrameCursor(nextFrame, id === null ? '' : 'pointer')
+    if (!changed && id === this.citeHoverId) return
+    this.citeHoverId = id
+    this.citeHoverFrame = nextFrame
+    for (const fn of [...this.citeHoverFns]) fn(id)
+  }
+
+  private setFrameCursor(index: number, cursor: string): void {
+    const el = this.frames[index]?.contentDocument?.documentElement
+    if (el) el.style.cursor = cursor
+  }
+
+  private frameIndexOf(e: PointerEvent): number {
+    const doc = e.currentTarget as Document | null
+    return this.frames.findIndex((f) => f?.contentDocument === doc)
+  }
+
+  /**
+   * 点命中的摘录：`caretRangeFromPoint` 给该点文本位置，逐条高亮 Range 作包含判定；
+   * 重叠取文本最短者（最内层）。与 PDF 同一条判据，只是几何换成 Range。
+   */
+  private citeAt(index: number, x: number, y: number): string | null {
+    if (this.destroyed || index < 0) return null
+    const doc = this.frames[index]?.contentDocument
+    const list = this.citeHitRanges.get(index)
+    if (!doc || !list?.length || typeof doc.caretRangeFromPoint !== 'function') return null
+    const caret = doc.caretRangeFromPoint(x, y)
+    if (!caret) return null
+    let best: string | null = null
+    let bestLen = Infinity
+    for (const { blockId, range } of list) {
+      if (range.compareBoundaryPoints(Range.START_TO_START, caret) > 0) continue
+      if (range.compareBoundaryPoints(Range.END_TO_END, caret) < 0) continue
+      const len = range.toString().length
+      if (len < bestLen) {
+        bestLen = len
+        best = blockId
+      }
+    }
+    return best
+  }
+
+  private onFrameCiteMove = (e: PointerEvent): void => {
+    if (e.buttons !== 0) {
+      this.setCiteHover(null)
+      return
+    }
+    const index = this.frameIndexOf(e)
+    if (index < 0) return
+    this.citeMoveAt = { index, x: e.clientX, y: e.clientY }
+    if (this.citeMoveRaf !== 0) return
+    this.citeMoveRaf = requestAnimationFrame(() => {
+      this.citeMoveRaf = 0
+      const at = this.citeMoveAt
+      this.citeMoveAt = null
+      if (at && !this.destroyed) this.setCiteHover(this.citeAt(at.index, at.x, at.y), at.index)
+    })
+  }
+
+  private onFrameCiteDown = (e: PointerEvent): void => {
+    if (e.button !== 0) return
+    const index = this.frameIndexOf(e)
+    if (index < 0) return
+    this.citeDown = { index, x: e.clientX, y: e.clientY, id: this.citeAt(index, e.clientX, e.clientY) }
+  }
+
+  private onFrameCiteUp = (e: PointerEvent): void => {
+    const down = this.citeDown
+    this.citeDown = null
+    if (!down?.id || e.button !== 0 || this.destroyed) return
+    if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
+    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return
+    const sel = this.frames[down.index]?.contentWindow?.getSelection()
+    if (sel && !sel.isCollapsed) return
+    if (this.citeAt(down.index, e.clientX, e.clientY) !== down.id) return
+    for (const fn of [...this.citeActivateFns]) fn(down.id)
+  }
+
+  private onFrameCiteLeave = (): void => {
+    this.setCiteHover(null)
+  }
+
+  /** 父窗滚动即失效：节在指针下移位，旧命中已不指它下面那条（与 PDF 同一条） */
+  private onCiteScroll = (): void => {
+    this.setCiteHover(null)
+  }
+
   paint(cites: readonly CiteHit[]): void {
+    this.setCiteHover(null)
     this.cites = cites
     this.clearHighlights()
     for (let i = 0; i < this.frames.length; i++) if (this.frames[i]) this.applyCitesTo(i)
@@ -555,16 +684,21 @@ class EpubReader implements ReaderEngine {
     if (!win || !idoc || !api) return
     api.registry.delete(CITE_HIGHLIGHT)
     const ranges: Range[] = []
+    const hitRanges: { blockId: string; range: Range }[] = []
     for (const hit of this.cites) {
       if (hit.locator.kind !== 'epub') continue
       const resolved = this.book?.resolveCFI(hit.locator.cfi)
       if (!resolved || resolved.index !== index) continue
       try {
-        ranges.push(resolved.anchor(idoc))
+        const range = resolved.anchor(idoc)
+        ranges.push(range)
+        hitRanges.push({ blockId: hit.blockId, range })
       } catch {
         // 锚失效不伪造位置
       }
     }
+    if (hitRanges.length > 0) this.citeHitRanges.set(index, hitRanges)
+    else this.citeHitRanges.delete(index)
     if (ranges.length > 0) {
       api.registry.set(CITE_HIGHLIGHT, new api.ctor(...ranges))
       this.highlightWindows.add(win)
@@ -647,12 +781,26 @@ class EpubReader implements ReaderEngine {
       if (!frame) continue
       frame.contentDocument?.removeEventListener('selectionchange', this.onFrameSelectionChange)
       frame.contentDocument?.removeEventListener('keydown', this.forwardKey)
+      frame.contentDocument?.removeEventListener('pointermove', this.onFrameCiteMove)
+      frame.contentDocument?.removeEventListener('pointerdown', this.onFrameCiteDown)
+      frame.contentDocument?.removeEventListener('pointerup', this.onFrameCiteUp)
+      frame.contentDocument?.removeEventListener('pointerleave', this.onFrameCiteLeave)
       frame.remove()
       this.frames[i] = null
     }
     this.frames = []
     this.slots = []
     this.heights = []
+    this.host?.removeEventListener('scroll', this.onCiteScroll)
+    this.citeHitRanges.clear()
+    this.citeHoverFns.clear()
+    this.citeActivateFns.clear()
+    this.citeHoverId = null
+    this.citeHoverFrame = null
+    this.citeDown = null
+    this.citeMoveAt = null
+    if (this.citeMoveRaf !== 0) cancelAnimationFrame(this.citeMoveRaf)
+    this.citeMoveRaf = 0
 
 
     this.container?.remove()

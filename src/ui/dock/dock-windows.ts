@@ -226,6 +226,38 @@ export class DockWindows {
     }
   }
 
+  /**
+   * 在一张已打开的窗口卡里把光标落到某块（展开祖先、滚进视口、落地闪，最后一并落光标）。
+   *
+   * 卡刚建时编辑器的根行还没装载完，`landInContext` 会找不到行——按帧重试，
+   * 等装载跟上（装载永远跟不上的块则静默收尾：卡已经在那儿了，不假装定位成功，
+   * 也不为它新开第二条落点）。`placeCaret` 前先把上一块的编辑期交出去（与正文
+   * 同一条编辑边界判据）。
+   */
+  focusBlockInCard(cardBlockId: string, blockId: string): boolean {
+    const w = this.windows.get(cardBlockId)
+    if (!w) return false
+    const attempt = (left: number): void => {
+      const ed = w.block.ed
+      if (!ed) {
+        if (left > 0) requestAnimationFrame(() => attempt(left - 1))
+        return
+      }
+      if (!ed.landInContext(blockId)) {
+        if (left > 0) requestAnimationFrame(() => attempt(left - 1))
+        return
+      }
+      const prev = ed.sel?.aBlock ?? ed.caretBlock()
+      if (prev && prev !== blockId) ed.commitEdit(prev)
+      // 先聚焦容器再落光标（与诊断台 focusBlock 同一顺序）：光标落进别的编辑器还不够
+      // ——点击来源（EPUB iframe）还握着焦点，不先夺回来，落好的光标会被它顶掉
+      ed.container.focus({ preventScroll: true })
+      ed.placeCaret(blockId, 0)
+    }
+    attempt(90)
+    return true
+  }
+
   private dispose(id: string): void {
     const w = this.windows.get(id)
     if (!w) return

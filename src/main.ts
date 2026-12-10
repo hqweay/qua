@@ -1190,7 +1190,7 @@ const { keyHints, uiCtx } = setupKeys({
 let menus: ReturnType<typeof setupCardMenus>
 /** 目录行右键菜单（检索层的 showMenu 在 setupRetrieval 之后才就绪，这里用前向引用） */
 let showDirectoryMenu: (blockId: string, parentId: string | undefined, anchor: DOMRect, trigger: HTMLElement, face: DirectoryFace) => void
-const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename } = setupDocks({
+const { renderDocks, openWindow, closeCard, addTile, addDerived, addUtility, addShortcut, removeShortcut, retargetShortcut, collapseToShortcut, restoreWindow, cardStateFor, windowLabel, setWindows, toggleFoldAll, topWindow, closeOtherWindows, closeAllWindows, createTrayFromTile, collectRestIntoTray, dissolveTray, removeTrayWithCards, startTrayRename, focusBlockInDock } = setupDocks({
   kb,
   prefs,
   applyChrome: () => applyChrome(),
@@ -2847,6 +2847,22 @@ window.addEventListener('focus', () => {
 })
 
 /**
+ * 点中阅读面一条摘录高亮 → 右槽打开它**现在住的容器**并落行到它。
+ *
+ * 容器按摘录的真实父块找（默认新建时父即书；被拖到别处后父跟着变）——
+ * 定位是「它住在哪」，不是「它从哪本书来」。顶层摘录没有父 ⇒ 容器就是它自己。
+ * 人不离阅读面：中栏继续读，右槽卡里那一行可直接改。
+ */
+function locateCiteInDock(excerptId: string): void {
+  const excerpt = kb.get(excerptId)
+  if (!excerpt) return
+  const path = kb.pathOf(excerptId)
+  const containerId = path.length >= 2 ? path[path.length - 2]!.id : excerptId
+  app.openInDock(containerId, 'right')
+  focusBlockInDock('right', containerId, excerptId)
+}
+
+/**
  * 阅读面的依赖（表面宿主在构造 `ReaderFace` 时现取）。
  *
  * 这里只做「连接」：字节地址来自资产索引、摘录来自 `cites` 边、进度住设备偏好。
@@ -2893,6 +2909,7 @@ function readerFaceDeps(): ReaderFaceDeps {
     },
     onExcerpt: (id, text, locator) => createExcerpt(id, text, locator),
     onRegionExcerpt: (id, blob, locator) => createRegionExcerpt(id, blob, locator),
+    onCiteActivate: (excerptId) => locateCiteInDock(excerptId),
     layers,
     onOpenInDock: () => void app.openReaderInDock(),
     onExit: () => closeReader(),

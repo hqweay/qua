@@ -80,6 +80,17 @@ export interface ReaderEngine {
   selection(): { locator: CiteLocator; text: string; rect: DOMRect } | null
   /** 选区变化的通知源：PDF 在父文档，EPUB 在 iframe 文档（不冒泡到父窗） */
   onSelection(fn: () => void): () => void
+  /**
+   * 高亮命中变化：指针移到哪条摘录上（`null` = 离开/无命中；拖动中不报）。
+   * 只作指针形信号用——正文流上指针常驻是常态，不据此弹任何浮层。
+   * 命中判据归适配器：PDF 按页内归一化矩形、EPUB 按 Range 包含，重叠取最小者。
+   */
+  onCiteHover?(fn: (blockId: string | null) => void): () => void
+  /**
+   * 纯点击命中一条摘录（无修饰、位移未成选区时）：落点归阅读面（右槽定位）。
+   * 拖动选字不触发；修饰键点击不触发（各有归属）。
+   */
+  onCiteActivate?(fn: (blockId: string) => void): () => void
   /** 清掉这一面的选区；摘录完成后用，不能只清父窗那条 */
   clearSelection(): void
   /** 重画全部高亮（创建摘录后调一次，不重挂文档） */

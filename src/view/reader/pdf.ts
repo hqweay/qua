@@ -75,6 +75,13 @@ class PdfReader implements ReaderEngine {
    */
   private resizeObs: ResizeObserver | null = null
   private progressFns = new Set<(p: ReadingProgress) => void>()
+  private citeHoverFns = new Set<(blockId: string | null) => void>()
+  private citeActivateFns = new Set<(blockId: string) => void>()
+  /** 当前悬停命中的摘录（只作指针形信号）；滚动/起拖即清 */
+  private citeHoverId: string | null = null
+  private citeDown: { x: number; y: number; id: string | null; skip: boolean } | null = null
+  private citeMoveRaf = 0
+  private citeMoveAt: { x: number; y: number } | null = null
   /** 页号 → 这一页上要画的高亮（摘录）；重画只动这一份 */
   private cites = new Map<number, { blockId: string; rects: readonly CiteRect[]; region: boolean }[]>()
   private destroyed = false
@@ -133,6 +140,12 @@ class PdfReader implements ReaderEngine {
     pagesEl.className = 'reader-pages'
     host.appendChild(pagesEl)
     this.pagesEl = pagesEl
+    // 高亮命中：高亮层在文字层之下且不接事件，命中只能自算——点在页内归一化坐标里反查矩形
+    pagesEl.addEventListener('pointermove', this.onCitePointerMove)
+    pagesEl.addEventListener('pointerdown', this.onCitePointerDown)
+    pagesEl.addEventListener('pointerup', this.onCitePointerUp)
+    pagesEl.addEventListener('pointerleave', this.onCitePointerLeave)
+    host.addEventListener('scroll', this.onCiteScroll, { passive: true })
 
     const sizes: { w: number; h: number }[] = new Array(this.pageCount)
     for (let i = 1; i <= this.pageCount; i += 24) {
@@ -483,11 +496,100 @@ class PdfReader implements ReaderEngine {
     return () => document.removeEventListener('selectionchange', fn)
   }
 
+  onCiteHover(fn: (blockId: string | null) => void): () => void {
+    this.citeHoverFns.add(fn)
+    return () => this.citeHoverFns.delete(fn)
+  }
+
+  onCiteActivate(fn: (blockId: string) => void): () => void {
+    this.citeActivateFns.add(fn)
+    return () => this.citeActivateFns.delete(fn)
+  }
+
+  private setCiteHover(id: string | null): void {
+    if (this.citeHoverId === id) return
+    this.citeHoverId = id
+    for (const fn of [...this.citeHoverFns]) fn(id)
+  }
+
+  /**
+   * 指针点命中的摘录：页内归一化后逐矩形包含判定；重叠（文字摘录叠在区域框里）
+   * 取面积最小者——最内层胜出，与嵌套标注的直觉一致。无命中 ⇒ `null`。
+   */
+  private citeAt(clientX: number, clientY: number): string | null {
+    if (this.destroyed) return null
+    for (let i = 0; i < this.slots.length; i++) {
+      const r = this.slots[i].el.getBoundingClientRect()
+      if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) continue
+      if (r.width <= 0 || r.height <= 0) return null
+      const x = (clientX - r.left) / r.width
+      const y = (clientY - r.top) / r.height
+      let best: string | null = null
+      let bestArea = Infinity
+      for (const hit of this.cites.get(i + 1) ?? []) {
+        for (const rect of hit.rects) {
+          if (x < rect.x || x > rect.x + rect.w || y < rect.y || y > rect.y + rect.h) continue
+          const area = rect.w * rect.h
+          if (area < bestArea) {
+            bestArea = area
+            best = hit.blockId
+          }
+        }
+      }
+      return best
+    }
+    return null
+  }
+
+  private onCitePointerMove = (e: PointerEvent): void => {
+    if (e.buttons !== 0) {
+      this.setCiteHover(null)
+      return
+    }
+    this.citeMoveAt = { x: e.clientX, y: e.clientY }
+    if (this.citeMoveRaf !== 0) return
+    this.citeMoveRaf = requestAnimationFrame(() => {
+      this.citeMoveRaf = 0
+      const at = this.citeMoveAt
+      this.citeMoveAt = null
+      if (at && !this.destroyed) this.setCiteHover(this.citeAt(at.x, at.y))
+    })
+  }
+
+  private onCitePointerDown = (e: PointerEvent): void => {
+    if (e.button !== 0) return
+    this.citeDown = { x: e.clientX, y: e.clientY, id: this.citeAt(e.clientX, e.clientY), skip: this.regionResolve !== null }
+  }
+
+  private onCitePointerUp = (e: PointerEvent): void => {
+    const down = this.citeDown
+    this.citeDown = null
+    if (!down || down.skip || !down.id || e.button !== 0 || this.destroyed) return
+    // 修饰键点击各有归属（⌥ 起框选／⇧ 扩展选区），不偷
+    if (e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
+    // 位移成了拖动（多半在选字）⇒ 让路；选区已成形同样不触发
+    if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return
+    const sel = window.getSelection()
+    if (sel && !sel.isCollapsed) return
+    if (this.citeAt(e.clientX, e.clientY) !== down.id) return
+    for (const fn of [...this.citeActivateFns]) fn(down.id)
+  }
+
+  private onCitePointerLeave = (): void => {
+    this.setCiteHover(null)
+  }
+
+  /** 滚动即失效：内容在指针下移位，旧命中已不指它下面那条 */
+  private onCiteScroll = (): void => {
+    this.setCiteHover(null)
+  }
+
   clearSelection(): void {
     window.getSelection()?.removeAllRanges()
   }
 
   paint(cites: readonly CiteHit[]): void {
+    this.setCiteHover(null)
     this.cites.clear()
     for (const hit of cites) {
       if (hit.locator.kind !== 'pdf') continue
@@ -689,6 +791,20 @@ class PdfReader implements ReaderEngine {
     this.progress?.destroy()
     this.progress = null
     this.progressFns.clear()
+    this.citeHoverFns.clear()
+    this.citeActivateFns.clear()
+    this.citeHoverId = null
+    this.citeDown = null
+    this.citeMoveAt = null
+    if (this.citeMoveRaf !== 0) cancelAnimationFrame(this.citeMoveRaf)
+    this.citeMoveRaf = 0
+    if (this.pagesEl) {
+      this.pagesEl.removeEventListener('pointermove', this.onCitePointerMove)
+      this.pagesEl.removeEventListener('pointerdown', this.onCitePointerDown)
+      this.pagesEl.removeEventListener('pointerup', this.onCitePointerUp)
+      this.pagesEl.removeEventListener('pointerleave', this.onCitePointerLeave)
+    }
+    this.host?.removeEventListener('scroll', this.onCiteScroll)
     this.cites.clear()
     const host = this.host
     if (host) {
