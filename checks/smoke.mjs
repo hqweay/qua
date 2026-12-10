@@ -20801,7 +20801,7 @@ await check(
     }, { ...setup, ...ids })
     assert(values.a === 5 && values.b === 9, `两块的值互不影响：${JSON.stringify(values)}`)
 
-    // picker 分组：本标签 / 未声明 / 其他标签（不隐藏其他标签的属性）
+    // picker 分组：本标签 / 全局（目录菜单形态：组头＋带来源的行文；其他标签专属另有复制/提升区）
     const groupsOn = async (blockId) => {
       await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), blockId)
       await page.waitForTimeout(180)
@@ -20812,35 +20812,49 @@ await check(
         if (!document.querySelector('.props-form--own')) document.querySelector('.props-drawer .props-add')?.click()
       })
       await page.waitForSelector('.props-form--own')
+      // 浏览入口先展开次级区，再点目录按钮开菜单（点即用：本条只读分组，不真挑）
+      await page.evaluate(() => document.querySelector('.props-form--own .props-browse-toggle')?.click())
+      await page.waitForTimeout(120)
+      await page.evaluate(() => document.querySelector('.props-form--own .ui-dirpick')?.click())
+      await page.waitForSelector('.layer.layer-over-host', { timeout: 4000 })
       return page.evaluate(() => {
-        const form = document.querySelector('.props-form--own')
-        return [...(form?.querySelectorAll('optgroup') ?? [])].map((g) => ({
-          label: g.label,
-          options: [...g.querySelectorAll('option')].map((o) => o.textContent ?? ''),
+        const layer = document.querySelector('.layer')
+        const rows = [...(layer?.querySelectorAll('.layer-item') ?? [])].map((e) => ({
+          id: e.getAttribute('data-id') ?? '',
+          text: (e.textContent ?? '').replace(/\s+/g, ' ').trim(),
         }))
+        const heads = [...(layer?.querySelectorAll('.layer-group, [class*=group-title]') ?? [])].map((e) => (e.textContent ?? '').trim())
+        return { rows, heads }
       })
     }
     const onBook = await groupsOn(setup.a)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(150)
     const onMovie = await groupsOn(setup.b)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(150)
     const rowName = await page.evaluate(
       (propId) => document.querySelector(`.prop-row[data-prop-id="${propId}"] .prop-name`)?.textContent ?? '',
       ids.movie,
     )
     assert(rowName.includes('冒烟评分 · 全局 · #冒烟电影'), `属性行的名字也要带来源：${JSON.stringify(rowName)}`)
-    const groupOf = (groups, label) => groups.find((g) => g.label === label)?.options ?? []
+    const hasRow = (menu, propId, needle) => menu.rows.some((r) => r.id === propId && r.text.includes(needle))
+    const groupIdx = (menu, head) => menu.heads.indexOf(head)
     assert(
-      groupOf(onBook, '本标签').some((x) => x.includes('冒烟评分 · 全局 · #冒烟书')) &&
-        !groupOf(onBook, '本标签').some((x) => x.includes('冒烟评分 · 全局 · #冒烟电影')),
-      `#冒烟书 的块：自己的属性在本标签组：${JSON.stringify(onBook)}`,
+      onBook.heads.includes('本标签') && hasRow(onBook, ids.book, '冒烟评分 · 全局 · #冒烟书'),
+      `#冒烟书 的块：「本标签」组里有它自己的定义（带来源）：${JSON.stringify(onBook)}`,
     )
     assert(
-      groupOf(onBook, '全局').some((x) => x.includes('冒烟评分 · 全局 · #冒烟电影')),
+      onBook.heads.includes('全局') && hasRow(onBook, ids.movie, '冒烟评分 · 全局 · #冒烟电影'),
       `#冒烟书 的块：另一个全局定义落在「全局」组（不隐藏）：${JSON.stringify(onBook)}`,
     )
     assert(
-      groupOf(onMovie, '本标签').some((x) => x.includes('冒烟评分 · 全局 · #冒烟电影')) &&
-        groupOf(onMovie, '全局').some((x) => x.includes('冒烟评分 · 全局 · #冒烟书')),
-      `#冒烟电影 的块：分组镜像成立：${JSON.stringify(onMovie)}`,
+      groupIdx(onBook, '本标签') >= 0 && groupIdx(onBook, '全局') > groupIdx(onBook, '本标签'),
+      `组序恒定：本标签在前、全局在后：${JSON.stringify(onBook.heads)}`,
+    )
+    assert(
+      hasRow(onMovie, ids.movie, '冒烟评分 · 全局 · #冒烟电影') && hasRow(onMovie, ids.book, '冒烟评分 · 全局 · #冒烟书'),
+      `#冒烟电影 的块：分组镜像成立（自己的在本标签、对方的在全局）：${JSON.stringify(onMovie)}`,
     )
 
     await ctx.close()
@@ -37485,11 +37499,13 @@ await check('T339 划选经过引用：显示名随原生选区一起选中，�
   return `划选经过引用：显示名随原生选区一起选中；复制载荷仍干净`
 })
 /**
- * T340｜**浮层里再开菜单**：新面替换旧面，不叠在下面（点得到、落得下）。
+ * T340｜**宿主面里开菜单**：宿主留着，菜单抬到它上面（点得到、落得下、落得盘）。
  *
  * 修前：视图选项是 `.popover`（z=70），「编辑子块显示声明」开的属性选择器是 `.layer`（z=60）
- * ⇒ 新菜单被旧浮层盖住，看起来灰着、按了没反馈。判据是两条：旧面必须关掉；
- * 展开行必须是 `elementFromPoint` 的命中物，并且真按一下能落盘。
+ * ⇒ 新菜单被旧浮层盖住，看起来灰着、按了没反馈。第一版修法是「旧面关掉」；
+ * 2848010b 改口径为**宿主面**（面板里的目录格要开菜单，菜单住面板之上、`.layer-over-host`
+ * 抬一层，不拆面板）——面板被拆掉时它自己的草稿与落点全失。判据随之改钉：
+ * 宿主还在（popovers 仍 1）、菜单在最上可点、真按一下落盘。
  * 前置用**真的传递型引用块**当视图 owner：这一行只在「正文只有一枚引用」的块上有面。
  */
 await check('T340 浮层里开菜单：旧浮层关闭、新菜单在最上且可点（编辑子块显示声明 → 沿传递型引用展开）', async () => {
@@ -37550,7 +37566,7 @@ await check('T340 浮层里开菜单：旧浮层关闭、新菜单在最上且�
     }
   })
 
-  assert(state.popovers === 0, `开菜单后旧浮层应关掉：${JSON.stringify(state)}`)
+  assert(state.popovers === 1, `宿主面留着（菜单住它之上）：${JSON.stringify(state)}`)
   assert(state.layers === 1, `同屏只留一个菜单：${JSON.stringify(state)}`)
   assert(state.hit === 'childprop-follow', `展开行应在最上、可点：${JSON.stringify(state)}`)
   await page.mouse.click(state.x, state.y)
@@ -40531,7 +40547,8 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
     return {
       notes: panel?.querySelectorAll('.vopt-note').length ?? -1,
       infos: panel?.querySelectorAll('.vopt-title .ui-info').length ?? -1,
-      colIcons: panel?.querySelectorAll('.quick-filter-col-title .ico').length ?? -1,
+      colTitles: panel?.querySelectorAll('.quick-filter-col-title').length ?? -1,
+      emptyStatus: panel?.querySelector('.quick-filter-status-empty')?.textContent?.trim() ?? '',
       iconOnly: [...(panel?.querySelectorAll('.vopt-seg .ui-btn') ?? [])].filter((b) => (b.textContent ?? '').trim() === '').length,
       applyText: panel?.querySelector('.qsp-apply')?.textContent?.trim() ?? '',
       applyLabel: panel?.querySelector('.qsp-apply')?.getAttribute('aria-label') ?? '',
@@ -40539,9 +40556,43 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   })
   assert(chrome.notes === 0, `选项面板不再摆说明段落：${JSON.stringify(chrome)}`)
   assert(chrome.infos > 0, `必要的解释收进段头 ⓘ：${JSON.stringify(chrome)}`)
-  assert(chrome.colIcons === 2, `包含/排除用图标＋颜色分列：${JSON.stringify(chrome)}`)
+  // 空滤镜不画两列空壳（有意改版）：一句「没有筛选 · 显示全部」即状态；真加了条件才出两列
+  assert(chrome.colTitles === 0 && chrome.emptyStatus.includes('没有筛选'), `空滤镜只画摘要、不画两列空壳：${JSON.stringify(chrome)}`)
   assert(chrome.iconOnly > 0, `卡片形式/封面来源是图标分段：${JSON.stringify(chrome)}`)
   assert(chrome.applyText === '' && chrome.applyLabel !== '', `排序的提交是一颗图标按钮（话在 tip 里）：${JSON.stringify(chrome)}`)
+  // 设一条筛选 ⇒ 两列出现，列头图标按列着色（include accent / remove warn）。
+  // 走命令面而不是点候选：这屏是块源、候选源只有查询源才非空（无候选可点是真实形状）。
+  await page.evaluate(
+    ({ ownerId, viewId, propId }) =>
+      window.__qua.invoke('core.view/set-filter', {
+        owner: { kind: 'block', blockId: ownerId },
+        viewId,
+        filter: { prop: { id: propId, empty: false } },
+      }),
+    { ownerId: anchor.pageId, viewId: added, propId: pid },
+  )
+  await page.waitForSelector('.queryview-optionspanel .quick-filter-col-title', { timeout: 4000 })
+  const cols = await page.evaluate(() => {
+    const accent = (() => {
+      const p = document.createElement('span')
+      p.style.color = 'var(--ui-accent)'
+      document.body.appendChild(p)
+      const c = getComputedStyle(p).color
+      p.remove()
+      return c
+    })()
+    const titles = [...document.querySelectorAll('.queryview-optionspanel .quick-filter-col-title')].map((e) => ({
+      col: e.dataset.col ?? '',
+      icons: e.querySelectorAll('.ico').length,
+      iconColor: e.querySelector('.ico') ? getComputedStyle(e.querySelector('.ico')).color : '',
+    }))
+    return { titles, accent }
+  })
+  assert(
+    cols.titles.length === 2 && cols.titles.every((t) => t.icons === 1) &&
+      cols.titles.find((t) => t.col === 'include')?.iconColor === cols.accent,
+    `包含/排除两列出现、图标各一且按列着色：${JSON.stringify(cols)}`,
+  )
   const propCheck = page.locator('.queryview-optionspanel .qcp-row', { hasText: '画廊属性探针' }).locator('input[type="checkbox"]')
   await propCheck.click()
   await page.waitForTimeout(500)
