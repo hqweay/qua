@@ -334,6 +334,7 @@ export const EN2 = {
   'ui.automation.calcUnit': 'Time unit',
   'ui.automation.calcLiteral': 'Literal…',
   'ui.automation.literalNumber': 'Enter a number…',
+  'ui.automation.calcTypeError': 'This combination cannot produce a value for the target property',
   'ui.automation.valueTarget': '(target block)',
   'ui.automation.valueChecked': 'Check it',
   'ui.automation.valueUnchecked': 'Uncheck it',

@@ -21,8 +21,8 @@ import { formatOf, propKindOf, valuesOk } from '../props/props.ts'
 import { timeValueOf } from '../views/time-value.ts'
 import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
 import { textRuns } from '../model/runs.ts'
-import type { AutomationBranch, AutomationDef, AutomationStep, ValueExpr, ValueUnit } from './automation.ts'
-import { firstMatchingBranch, valueExprOf } from './automation.ts'
+import type { AutomationBranch, AutomationDef, AutomationStep, ValueExpr, ValueKind, ValueUnit } from './automation.ts'
+import { firstMatchingBranch, opResultKind, valueExprOf } from './automation.ts'
 import type { QueryNode } from '../query/query.ts'
 import type { KbClient, Tx } from '../kb/types.ts'
 import { STEP_COMMANDS } from '../commands/capabilities.ts'
@@ -221,38 +221,40 @@ type TypedValue =
 
 const UNIT_MS: Record<ValueUnit, number> = { minute: 60_000, hour: 3_600_000, day: 86_400_000 }
 
+/**
+ * 运算的执行：合法性先问类型表（`opResultKind`，与编辑面过滤同一份），
+ * 不合法当场抛错（预检拦截）；合法再按结果类型算——普通数在时间运算里按 unit 读成时长。
+ */
 function applyOp(op: '+' | '-' | '*' | '/', unit: ValueUnit | undefined, l: TypedValue, r: TypedValue): TypedValue {
-  const fail = (): never => {
-    throw new Error(`automation step: cannot apply "${op}" to ${l.k} and ${r.k}`)
+  const rk: ValueKind | null = opResultKind(op, l.k, r.k)
+  if (!rk) throw new Error(`automation step: cannot apply "${op}" to ${l.k} and ${r.k}`)
+  const asDurationMs = (t: TypedValue): number =>
+    t.k === 'duration' ? t.ms : t.k === 'num' ? t.v * UNIT_MS[unit ?? 'minute'] : 0
+  if (rk === 'moment') {
+    const m = (l.k === 'moment' ? l : r) as Extract<TypedValue, { k: 'moment' }>
+    const o = l.k === 'moment' ? r : l
+    const minus = l.k === 'moment' && op === '-'
+    return { k: 'moment', ms: m.ms + (minus ? -asDurationMs(o) : asDurationMs(o)), dayOnly: false }
   }
-  /** 普通数在时间运算里按 unit 读成时长（工时属性存的是天数，unit=day 时 2 就是两天） */
-  const asDurationMs = (t: TypedValue): number | null =>
-    t.k === 'duration' ? t.ms : t.k === 'num' ? t.v * UNIT_MS[unit ?? 'minute'] : null
-  if (op === '+' || op === '-') {
-    const s = op === '+' ? 1 : -1
-    if (op === '-' && l.k === 'moment' && r.k === 'moment') {
-      return { k: 'duration', ms: l.ms - r.ms, unit }
-    }
-    if (l.k === 'moment') {
-      const d = asDurationMs(r)
-      if (d === null) return fail()
-      return { k: 'moment', ms: l.ms + s * d, dayOnly: false }
-    }
-    if (r.k === 'moment') {
-      if (op !== '+') return fail()
-      const d = asDurationMs(l)
-      if (d === null) return fail()
-      return { k: 'moment', ms: r.ms + d, dayOnly: false }
-    }
-    if (l.k === 'duration' && r.k === 'duration') return { k: 'duration', ms: l.ms + s * r.ms, unit }
-    if (l.k === 'num' && r.k === 'num') return { k: 'num', v: l.v + s * r.v }
-    if (op === '+' && l.k === 'str' && r.k === 'str') return { k: 'str', v: l.v + r.v }
-    return fail()
+  if (rk === 'duration') {
+    if (l.k === 'moment' && r.k === 'moment') return { k: 'duration', ms: l.ms - r.ms, unit }
+    const lm = asDurationMs(l)
+    const rm = asDurationMs(r)
+    return { k: 'duration', ms: op === '-' ? lm - rm : lm + rm, unit }
   }
-  if (l.k !== 'num' || r.k !== 'num') return fail()
-  if (op === '*') return { k: 'num', v: l.v * r.v }
-  if (r.v === 0) throw new Error('automation step: division by zero')
-  return { k: 'num', v: l.v / r.v }
+  if (rk === 'num') {
+    const ln = (l as Extract<TypedValue, { k: 'num' }>).v
+    const rn = (r as Extract<TypedValue, { k: 'num' }>).v
+    if (op === '*') return { k: 'num', v: ln * rn }
+    if (op === '/') {
+      if (rn === 0) throw new Error('automation step: division by zero')
+      return { k: 'num', v: ln / rn }
+    }
+    return { k: 'num', v: op === '+' ? ln + rn : ln - rn }
+  }
+  const ls = (l as Extract<TypedValue, { k: 'str' }>).v
+  const rs = (r as Extract<TypedValue, { k: 'str' }>).v
+  return { k: 'str', v: ls + rs }
 }
 
 /** 值表达式求值：返回 `null` ＝ 某个源头没值（PropRef 缺席）——整条跳过，不写空 */

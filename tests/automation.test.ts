@@ -30,8 +30,10 @@ import { hasTag } from '../src/core/identity/tags.ts'
 import { dateOfMs } from '../src/core/identity/journal.ts'
 import {
   canonicalAutomation,
+  foldAccepts,
   isAutomationDef,
   mkAutomationBlock,
+  opResultKind,
   readAutomation,
   type AutomationDef,
   type AutomationStep,
@@ -485,6 +487,44 @@ test('值表达式形状：canonical 把旧 offset 形状归一成表达式，�
   for (let i = 0; i < 10; i++) deep = { op: '+', left: deep, right: { from: 'lit', value: 1 } }
   const tooDeep = { ...def, branches: [{ steps: [{ cmd: 'core.props/set-value', args: { propId: 'p', value: deep } as AutomationStep['args'] }] }] }
   assert.equal(isAutomationDef(tooDeep), false, '超深嵌套是病态数据，形状闸拒绝')
+})
+
+test('类型表：日期不能相加、时刻减时刻是时长、数与时长可互算，文本只有拼接', () => {
+  assert.equal(opResultKind('+', 'moment', 'moment'), null, '时刻+时刻没有意义，当场判死')
+  assert.equal(opResultKind('-', 'moment', 'moment'), 'duration', '时刻−时刻=时长（工期）')
+  assert.equal(opResultKind('+', 'moment', 'num'), 'moment', '时刻+数=时刻（数按 unit 读成时长）')
+  assert.equal(opResultKind('+', 'duration', 'num'), 'duration', '时长+数同理，不许漏')
+  assert.equal(opResultKind('-', 'num', 'moment'), null, '数−时刻没有读法')
+  assert.equal(opResultKind('*', 'moment', 'num'), null, '时刻不能乘')
+  assert.equal(opResultKind('+', 'str', 'str'), 'str', '文本只有拼接')
+  assert.equal(opResultKind('-', 'str', 'str'), null)
+  assert.equal(opResultKind('+', 'bool', 'num'), null, '布尔不参与运算')
+  assert.equal(foldAccepts('moment', 'date'), true)
+  assert.equal(foldAccepts('duration', 'date'), false, '时长落不进日期目标')
+  assert.equal(foldAccepts('num', 'text'), false, '数落不进文本目标（编辑面靠这张表先拦）')
+  assert.equal(foldAccepts('str', 'select'), true)
+})
+
+test('值表达式：时长再加数按 unit 累加（（结束−开始）+2天=5天）', () => {
+  const startDef = mkPropDef('开始时间', 'date', { _format: 'datetime' })
+  const endDef = mkPropDef('结束时间', 'date', { _format: 'datetime' })
+  const totalDef = mkPropDef('总工期', 'number')
+  const target = mkBlock('目标块', { props: { [startDef.id]: '2026-10-05T09:00', [endDef.id]: '2026-10-08T09:00' } })
+  const { kb } = fixture([startDef, endDef, totalDef, target])
+  const steps: AutomationStep[] = [{
+    cmd: 'core.props/set-value',
+    args: {
+      propId: totalDef.id,
+      value: {
+        op: '+',
+        left: { op: '-', left: { from: 'prop', prop: endDef.id }, right: { from: 'prop', prop: startDef.id }, unit: 'day' },
+        right: { from: 'lit', value: 2 },
+        unit: 'day',
+      },
+    },
+  }]
+  runAutomationSteps(kb, target.id, steps)
+  assert.equal(kb.get(target.id)?.props?.[totalDef.id], 5, '嵌套表达式：时长+数（按天）再折成数字')
 })
 
 test('闭集：投影命令（automation/<id>）与未知命令都不是可引用的步骤', () => {

@@ -63,6 +63,67 @@ export type ValueExpr =
   | ValueSource
   | { op: '+' | '-' | '*' | '/'; left: ValueExpr; right: ValueExpr; unit?: ValueUnit }
 
+/** 值表达式的类型：求值中间值与编辑面过滤共用这一份词表 */
+export type ValueKind = 'moment' | 'duration' | 'num' | 'str' | 'bool'
+
+/**
+ * 运算的类型表（唯一一份）：时刻±时长（普通数按 unit 读成时长）=时刻、时刻−时刻=时长、
+ * 时长±时长=时长、数四则、文本仅 `+` 拼接；其余组合（如时刻+时刻、文本×数字）返回 `null`。
+ * 求值时用它抛错、编辑面用它过滤菜单——两头禁止各写一份，不然规则迟早分叉。
+ * `unit` 不影响成立与否、只影响换算，故不在表里。
+ */
+export function opResultKind(op: '+' | '-' | '*' | '/', l: ValueKind, r: ValueKind): ValueKind | null {
+  const durLike = (k: ValueKind): boolean => k === 'duration' || k === 'num'
+  if (op === '+' || op === '-') {
+    if (l === 'moment' && r === 'moment') return op === '-' ? 'duration' : null
+    if (l === 'moment' && durLike(r)) return 'moment'
+    if (r === 'moment' && durLike(l)) return op === '+' ? 'moment' : null
+    if (durLike(l) && durLike(r)) return l === 'num' && r === 'num' ? 'num' : 'duration'
+    if (op === '+' && l === 'str' && r === 'str') return 'str'
+    return null
+  }
+  return l === 'num' && r === 'num' ? 'num' : null
+}
+
+/** 来源的静态类型：按源属性的定义 kind 定型，不看运行时的值长相 */
+export function sourceKindOf(src: ValueSource, kindOfProp: (propId: string) => string | undefined): ValueKind {
+  if (src.from === 'now') return 'moment'
+  if (src.from === 'lit') {
+    return typeof src.value === 'number' ? 'num' : typeof src.value === 'boolean' ? 'bool' : 'str'
+  }
+  const k = kindOfProp(src.prop)
+  return k === 'date' ? 'moment' : k === 'number' ? 'num' : k === 'checkbox' ? 'bool' : 'str'
+}
+
+/** 表达式的静态结果类型；任一运算不合规返回 `null` */
+export function exprResultKind(
+  e: ValueExpr,
+  kindOfProp: (propId: string) => string | undefined,
+): ValueKind | null {
+  if ('from' in e) return sourceKindOf(e, kindOfProp)
+  const l = exprResultKind(e.left, kindOfProp)
+  const r = exprResultKind(e.right, kindOfProp)
+  if (!l || !r) return null
+  return opResultKind(e.op, l, r)
+}
+
+/**
+ * 结果能不能落进目标属性（折算接受表）：时刻→日期／数字（毫秒）、时长→数字（按 unit 出数）、
+ * 数→数字、文本→文本系（含日期：值闸只认字符串，日期形状不对时读侧落进无日期、不静默写坏）、
+ * 布尔→勾选。与运行时的折算（`foldTyped`）同源，编辑面先用它拦、运行时的值闸兜底。
+ */
+export function foldAccepts(result: ValueKind, targetKind: string): boolean {
+  switch (result) {
+    case 'moment': return targetKind === 'date' || targetKind === 'number'
+    case 'duration': return targetKind === 'number'
+    case 'num': return targetKind === 'number'
+    case 'str':
+      return targetKind === 'text' || targetKind === 'select' || targetKind === 'ref' ||
+        targetKind === 'asset' || targetKind === 'date'
+    case 'bool': return targetKind === 'checkbox'
+  }
+}
+
 /** 步骤参数的值位：字面量、一个引用（run 开始时解析），或值表达式 */
 export type ArgRef =
   | string

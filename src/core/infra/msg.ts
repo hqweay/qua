@@ -902,6 +902,7 @@ export const MSG = {
   'ui.automation.calcUnit': '时间单位',
   'ui.automation.calcLiteral': '字面量…',
   'ui.automation.literalNumber': '输入数值…',
+  'ui.automation.calcTypeError': '这个组合算不出目标属性要的值',
   'ui.automation.valueTarget': '（目标块）',
   'ui.automation.valueChecked': '勾上',
   'ui.automation.valueUnchecked': '取消勾',

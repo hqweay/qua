@@ -31,7 +31,7 @@ import { DECL_BY_NAME } from '../../core/commands/decls.ts'
 import { STEP_COMMANDS } from '../../core/automation/run.ts'
 import { mentionsContentAtoms } from '../../core/automation/automation.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
-import { canonicalAutomation, followsRefs, isDirectOnly, readAutomation, valueExprOf, withBranchWhen, type ValueExpr, type ValueSource, type ValueUnit } from '../../core/automation/automation.ts'
+import { canonicalAutomation, exprResultKind, foldAccepts, followsRefs, isDirectOnly, opResultKind, readAutomation, sourceKindOf, valueExprOf, withBranchWhen, type ValueExpr, type ValueKind, type ValueSource, type ValueUnit } from '../../core/automation/automation.ts'
 import { topUpOf, triggerQueryFromWhen, withUp } from '../../core/automation/trigger-query.ts'
 import { displayNameOf } from '../../core/identity/alias.ts'
 import type { QueryNode, QuerySpec } from '../../core/query/query.ts'
@@ -79,6 +79,8 @@ export interface AutomationBodyDeps {
    * 偏移与时刻这类「刚在值格上点的编辑」必须贴着值格浮，不能甩到面板底部行内铺。
    */
   openAnchoredPopover(anchorEl: HTMLElement, build: (host: HTMLElement, close: () => void) => void): void
+  /** 报错提示（表达式类型不合时在写回前拦下说一声；装配层 toast，文本形状与属性区同源） */
+  toast(text: string, kind: 'info' | 'ok' | 'warn'): void
   /** 运行（目标选择也在装配层）：打开的选择器**就是「如果」的命中集**——
    * 有条件列命中块（外加「全部运行」一行），没条件才是全库可搜（每块都算数）。 */
   onRun(): void
@@ -1170,7 +1172,13 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     rows.push({ id: '__calc__', label: t('ui.automation.calc'), group: 'autoDate/1' })
     for (const d of deps.kb.propDefs()) {
       if (d.id === def.id) continue
-      if (kind === 'date' && propKindOf(d) !== 'date') continue
+      // 抄来的值要落得进目标格：date 目标只列日期属性（类型表之外的语义收窄），
+      // 其余按折算接受表过滤——菜单里列出来的每一行都该能写进去
+      if (kind === 'date') {
+        if (propKindOf(d) !== 'date') continue
+      } else if (!foldAccepts(sourceKindOf({ from: 'prop', prop: d.id }, kindOfProp), kind)) {
+        continue
+      }
       rows.push({ id: d.id, label: labelOfProp(d.id), group: 'autoDate/1' })
     }
     deps.openMenu(rows, (row) => {
@@ -1269,15 +1277,23 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         : cur && 'from' in cur
           ? { left: cur, op: '+', right: { from: 'lit', value: 0 }, unit: 'minute' }
           : { left: { from: 'now' }, op: '+', right: { from: 'lit', value: 0 }, unit: 'minute' }
-    const sourceRows = (current: ValueSource): Row[] => [
-      {
-        id: '__now__',
-        label: t('ui.automation.valueNow'),
-        group: 'autoDate/1',
-        ...(current.from === 'now' ? { keyHint: '✓' } : {}),
-      },
+    /**
+     * 来源菜单按类型表过滤：布尔不能当操作数；右侧还要满足「这条运算对这个类型成立」
+     * （日期+日期那样的组合在菜单里根本选不到，不留到运行时抛错）。字面量行不滤——
+     * 它输入成什么类型要输完才知道，写回前的结果验收兜底。
+     */
+    const sourceRows = (current: ValueSource, acceptKind: (k: ValueKind) => boolean): Row[] => [
+      ...(acceptKind('moment')
+        ? [{
+            id: '__now__',
+            label: t('ui.automation.valueNow'),
+            group: 'autoDate/1',
+            ...(current.from === 'now' ? { keyHint: '✓' } : {}),
+          }]
+        : []),
       ...deps.kb.propDefs()
         .filter((d) => d.id !== targetPropId)
+        .filter((d) => acceptKind(sourceKindOf({ from: 'prop', prop: d.id }, kindOfProp)))
         .map((d) => ({
           id: d.id,
           label: labelOfProp(d.id),
@@ -1292,19 +1308,15 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       },
     ]
     /** 来源是不是时刻类（决定 ± 运算要不要问单位：纯数字运算没有单位可问） */
-    const timeish = (s: ValueSource): boolean => {
-      if (s.from === 'now') return true
-      if (s.from !== 'prop') return false
-      const d = deps.kb.propDefs().find((x) => x.id === s.prop)
-      return !!d && propKindOf(d) === 'date'
-    }
+    const timeish = (s: ValueSource): boolean => sourceKindOf(s, kindOfProp) === 'moment'
     const pickSource = (
       title: string,
       current: ValueSource,
+      acceptKind: (k: ValueKind) => boolean,
       litWithUnit: boolean,
       done: (s: ValueSource, litUnit?: ValueUnit) => void,
     ): void => {
-      deps.openMenu(sourceRows(current), (row) => {
+      deps.openMenu(sourceRows(current, acceptKind), (row) => {
         if (row.id === '__now__') done({ from: 'now' })
         else if (row.id === '__lit__') openLitInput(anchorEl, litWithUnit, (v, u) => done({ from: 'lit', value: v }, u))
         else done({ from: 'prop', prop: row.id })
@@ -1314,12 +1326,21 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       const value: ValueExpr = draft.op === '+' || draft.op === '-'
         ? { op: draft.op, left: draft.left, right: draft.right, unit: draft.unit }
         : { op: draft.op, left: draft.left, right: draft.right }
+      // 写回前最后一道静态验收：菜单已滤掉结构上不可能的组合，剩下只有「字面量输入的类型
+      // 与预期不符」这一条路（某行输了文本）——在这里拦住说一声，不把错留到运行时。
+      const rk = exprResultKind(value, kindOfProp)
+      const targetKind = kindOfProp(targetPropId)
+      if (!rk || !targetKind || !foldAccepts(rk, targetKind)) {
+        deps.toast(t('ui.automation.calcTypeError'), 'warn')
+        return
+      }
       withStep(step, (args) => ({ ...args, value }))
     }
     const stepRight = (): void =>
       pickSource(
         t('ui.automation.calcRight'),
         draft.right,
+        (k) => opResultKind(draft.op, sourceKindOf(draft.left, kindOfProp), k) !== null,
         (draft.op === '+' || draft.op === '-') && timeish(draft.left),
         (s, litUnit) => {
           draft.right = s
@@ -1346,7 +1367,13 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         },
       )
     const stepOp = (): void => {
-      deps.openMenu(([['+', '+'], ['-', '−'], ['*', '×'], ['/', '÷']] as const).map(([id, label]) => ({
+      // 运算菜单同样按左类型过滤：时刻只能 ±、文本只能 +（×/÷ 在表里对它恒 null，不上菜单）
+      const leftKind = sourceKindOf(draft.left, kindOfProp)
+      const OPS = ([['+', '+'], ['-', '−'], ['*', '×'], ['/', '÷']] as const).filter(([id]) =>
+        (['moment', 'duration', 'num', 'str', 'bool'] as ValueKind[]).some(
+          (rk) => opResultKind(id, leftKind, rk) !== null,
+        ))
+      deps.openMenu(OPS.map(([id, label]) => ({
         id,
         label,
         group: 'autoDate/1',
@@ -1356,7 +1383,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         stepRight()
       }, t('ui.automation.calcOp'))
     }
-    pickSource(t('ui.automation.calcLeft'), draft.left, false, (s) => {
+    pickSource(t('ui.automation.calcLeft'), draft.left, (k) => k !== 'bool', false, (s) => {
       draft.left = s
       stepOp()
     })
@@ -1542,6 +1569,12 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     if (kind === 'select') return choiceLabelOf(propId, v)
     if (kind === 'ref') return labelOfBlock(v)
     return v
+  }
+
+  /** 属性 id → kind（类型表过滤菜单用；查不到按缺席处理，与 labelOfProp 同一找不到口径） */
+  const kindOfProp = (propId: string): string | undefined => {
+    const def = deps.kb.propDefs().find((x) => x.id === propId)
+    return def ? propKindOf(def) : undefined
   }
 
   const labelOfProp = (propId: string): string => {

@@ -335,6 +335,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
         )
       },
       // 值格上的小编辑浮层（偏移／时刻）：内容归自动化身体造，这里只管开、关与跟随锚点
+      toast: caps.toast,
       openAnchoredPopover: (anchorEl, build) => {
         layers.openPopover(
           (host) => build(host, () => layers.closePopover()),
