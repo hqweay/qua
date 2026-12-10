@@ -854,8 +854,11 @@ export class AiConfigPanel {
       edit.setAttribute('aria-expanded', this.openRecipeId === recipe.id ? 'true' : 'false')
       edit.setAttribute('aria-controls', `ai-recipe-editor-${recipe.id}`)
       actions.append(edit)
+      actions.append(this.recipeAction('ui.ai.recipeAction.copy', 'copy', 'copy', () => this.copyRecipe(recipe)))
+    } else {
+      // 内置是参照物：铅笔不改它本身，而是复制为你的配方并展开编辑——模板永远干净，改的是副本
+      actions.append(this.recipeAction('ui.ai.recipeCopy', 'edit', 'pencil', () => this.copyRecipe(recipe)))
     }
-    actions.append(this.recipeAction('ui.ai.recipeAction.copy', 'copy', 'copy', () => this.copyRecipe(recipe)))
     if (!builtin) {
       actions.append(this.recipeAction('ui.ai.recipeAction.delete', 'delete', 'trash-2', () => this.deleteRecipe(recipe)))
     }
@@ -925,7 +928,18 @@ export class AiConfigPanel {
       context: { ...recipe.context, properties: [...recipe.context.properties] },
       budget: { ...recipe.budget },
     }
-    this.deps.saveAiRecipes([...this.deps.aiRecipes(), next])
+    // 复制并编辑的意图包含「用上它」：副本生成即在菜单启用（不想用上再到卡头关掉）
+    const enabled = new Set(
+      enabledAiRecipes(this.deps.aiRecipes(), this.deps.aiMenuRecipes()).map((r) => r.id),
+    )
+    enabled.add(id)
+    const customs = [...this.deps.aiRecipes(), next]
+    this.deps.saveAiRecipes(customs)
+    this.deps.saveAiMenuRecipes(
+      allAiRecipes(customs)
+        .map((r) => r.id)
+        .filter((x) => enabled.has(x)),
+    )
     this.openRecipeId = id
     this.render()
   }

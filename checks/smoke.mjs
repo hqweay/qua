@@ -22972,15 +22972,20 @@ await check('M3j AI 配方：提示图标、配置折叠、配方新增与复制
   const auth = await page.evaluate(() => document.querySelector('[data-ai-recipe-auth-mode]')?.value ?? '')
   assert(auth === 'ask', `事件 AI 授权缺省必须是调用前确认：${auth}`)
 
+  // 内置卡的铅笔是「复制并编辑」：派生而非就地改，内置永远是干净参照
   const action = await page.evaluate(() => {
-    const btn = document.querySelector('[data-ai-recipe="builtin/organize"] [data-ai-recipe-action="copy"]')
+    const btn = document.querySelector('[data-ai-recipe="builtin/organize"] [data-ai-recipe-action="edit"]')
     return {
       tip: btn?.getAttribute('data-tip') ?? '',
       aria: btn?.getAttribute('aria-label') ?? '',
       icon: btn?.querySelector('svg') !== null,
+      copyBtns: document.querySelectorAll('[data-ai-recipe="builtin/organize"] [data-ai-recipe-action="copy"]').length,
     }
   })
-  assert(action.tip !== '' && action.aria === action.tip && action.icon, `动作要是带 tip 的图标按钮：${JSON.stringify(action)}`)
+  assert(
+    action.tip === '复制并编辑' && action.aria === action.tip && action.icon && action.copyBtns === 0,
+    `内置卡动作要是「复制并编辑」铅笔且无 copy 键：${JSON.stringify(action)}`,
+  )
 
   // 模型配置：新增后默认展开，箭头可折叠/展开，不写盘。
   await page.locator('[data-ai-add]').click()
@@ -23004,10 +23009,15 @@ await check('M3j AI 配方：提示图标、配置折叠、配方新增与复制
   const expanded = await page.evaluate(() => document.querySelectorAll('[data-ai-config][data-collapsed]').length)
   assert(expanded === 0, `配置卡要能展开：${expanded}`)
 
-  await page.locator('[data-ai-recipe="builtin/organize"] [data-ai-recipe-action="copy"]').click()
+  await page.locator('[data-ai-recipe="builtin/organize"] [data-ai-recipe-action="edit"]').click()
   await page.waitForTimeout(200)
   const copiedId = await page.evaluate(() => document.querySelector('[data-ai-recipe-editor][data-open]')?.dataset.aiRecipeEditor ?? '')
-  assert(copiedId !== '' && !copiedId.startsWith('builtin/'), `复制应生成一张并展开自定义卡：${copiedId}`)
+  assert(copiedId !== '' && !copiedId.startsWith('builtin/'), `点铅笔应复制生成一张并展开自定义卡：${copiedId}`)
+  const copyEnabled = await page.evaluate(
+    (id) => document.querySelector(`[data-ai-recipe="${id}"] [data-ai-recipe-enabled]`)?.dataset.on ?? '',
+    copiedId,
+  )
+  assert(copyEnabled === '1', `副本生成即应在菜单启用（复制并编辑含「用上它」）：${copyEnabled}`)
 
   await page.locator('[data-ai-recipe-add]').click()
   await page.waitForTimeout(200)
