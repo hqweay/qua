@@ -23,7 +23,7 @@ import {
   type Block,
   type ViewRecord,
 } from '../src/core/index.ts'
-import { dateOf, monthCells, shiftAnchor, spanDayRange, weekDays, yearDays } from '../src/ui/views/view-calendar.ts'
+import { barLabelMode, dateOf, durationLabel, monthCells, shiftAnchor, spanDayRange, spanTimeLabel, weekDays, yearDays } from '../src/ui/views/view-calendar.ts'
 
 const rec = (b: Block, values: Record<string, unknown> = {}): ViewRecord => ({
   block: b,
@@ -98,6 +98,46 @@ test('spanOf：没有终点是点；反向终点退化为点且可见；跨午�
   assert.equal(spanTouchesDay(span!, '2026-10-05'), true)
   assert.equal(spanTouchesDay(span!, '2026-10-06'), true)
   assert.equal(spanTouchesDay(span!, '2026-10-07'), false)
+})
+
+test('spanTimeLabel：同日段报起止＋时长，点只报时刻，只有日期的点不报（日期就是格子）', () => {
+  const b = mkBlock('x')
+  const seg = (values: Record<string, unknown>) => spanOf(rec(b, values), { dateBy: 'start', endBy: 'end' })!
+  // 参考图的形状：04:49–08:49 (4h 00m)
+  assert.equal(spanTimeLabel(seg({ start: '2026-10-05T04:49', end: '2026-10-05T08:49' })), '04:49–08:49 (4h 00m)')
+  assert.equal(spanTimeLabel(seg({ start: '2026-10-05T09:00', end: '2026-10-05T09:45' })), '09:00–09:45 (45m)', '不足一小时不补 0h')
+  assert.equal(spanTimeLabel(spanOf(rec(b, { start: '2026-10-05T04:49' }), { dateBy: 'start' })!), '04:49', '没有结束列的点只报开始时刻')
+  assert.equal(spanTimeLabel(spanOf(rec(b, { d: '2026-10-05' }), { dateBy: 'd' })!), '', '只有日期的点没有可报的，别假装零点')
+})
+
+test('spanTimeLabel：结束恰在午夜折回同一天；真跨日把日期带上；只有日期的段按含端点天数报', () => {
+  const b = mkBlock('x')
+  const seg = spanOf(rec(b, { start: '2026-10-05T23:00', end: '2026-10-06T00:00' }), { dateBy: 'start', endBy: 'end' })!
+  assert.equal(spanTimeLabel(seg), '23:00–00:00 (1h 00m)', '半开区间贴边：结束是当天午夜，不报成跨日')
+  const cross = spanOf(rec(b, { start: '2026-10-05T23:00', end: '2026-10-07T01:00' }), { dateBy: 'start', endBy: 'end' })!
+  assert.equal(spanTimeLabel(cross), '10-05 23:00 – 10-07 01:00 (1d 2h)')
+  const days = spanOf(rec(b, { start: '2026-10-05', end: '2026-10-08' }), { dateBy: 'start', endBy: 'end' })!
+  assert.equal(spanTimeLabel(days), '10-05–10-07 (3d)', '日期段的结束是半开的：10-08 不含，天数按实际覆盖的 3 天算')
+  const oneDay = spanOf(rec(b, { start: '2026-10-05', end: '2026-10-06' }), { dateBy: 'start', endBy: 'end' })!
+  assert.equal(spanTimeLabel(oneDay), '', '只盖一天的日期段不报——列头已经说了是哪天')
+})
+
+test('durationLabel：最多两个单位，钟头档补齐分钟', () => {
+  const min = 60_000
+  assert.equal(durationLabel(0), '0m')
+  assert.equal(durationLabel(45 * min), '45m')
+  assert.equal(durationLabel(60 * min), '1h 00m')
+  assert.equal(durationLabel(4 * 60 * min), '4h 00m')
+  assert.equal(durationLabel(26 * 60 * min), '1d 2h')
+  assert.equal(durationLabel(48 * 60 * min), '2d')
+})
+
+test('barLabelMode：条面按可见时长分档——两行要两小时，一行要一小时', () => {
+  assert.equal(barLabelMode(30), 'none')
+  assert.equal(barLabelMode(59), 'none')
+  assert.equal(barLabelMode(60), 'time')
+  assert.equal(barLabelMode(119), 'time')
+  assert.equal(barLabelMode(120), 'full')
 })
 
 test('年/周网格与锚点平移：周一为周首，切尺度不换锚日', () => {

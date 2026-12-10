@@ -6,6 +6,9 @@
  *   · 点是一枚标记，段覆盖它经过的每一天；同一天多条仍按格内上限折叠。
  *   · 没有日期的记录列在网格下方——藏起来等于告诉用户「这些不存在」。
  *   · 只有起始日没有时刻的值走全天行；硬塞进小时轴会让它假装发生在零点。
+ *   · 起止与时长是条面上的常驻信息（`spanTimeLabel` 一份，条／格／提示共用）：
+ *     只藏在悬停提示里等于「要先猜中自己会悬停」；短条按可见高度分档，装不下就不画，
+ *     剩下交给提示——半行截断的时刻比没有时刻更难读。
  */
 import {
   belowFieldsFor,
@@ -279,11 +282,22 @@ export class ViewCalendar {
       if (alldays.querySelectorAll('.vc-allday-bar').length >= days.length * CAP) break
       const bar = document.createElement('button')
       bar.type = 'button'
-      bar.className = 'vc-allday-bar ui-ellipsis'
+      bar.className = 'vc-allday-bar'
       bar.style.left = `${(first / days.length) * 100}%`
       bar.style.width = `${((last - first + 1) / days.length) * 100}%`
       bar.dataset.tip = this.tipOf(item)
-      bar.textContent = blockLabel(item.record.block, (id) => this.deps.store.find(id))
+      // 多日全天段在行内先报日期段（单日全天段的日期就是列头，不重复）；标题是可缩的那一件
+      const range = spanTimeLabel(item.span)
+      if (range) {
+        const timeEl = document.createElement('span')
+        timeEl.className = 'vc-time-label ui-ellipsis'
+        timeEl.textContent = range
+        bar.appendChild(timeEl)
+      }
+      const titleEl = document.createElement('span')
+      titleEl.className = 'vc-bar-title ui-ellipsis'
+      titleEl.textContent = blockLabel(item.record.block, (id) => this.deps.store.find(id))
+      bar.appendChild(titleEl)
       bar.addEventListener('click', (e) => this.deps.openBlock(item.record.block.id, openActionOf(e)))
       alldays.appendChild(bar)
     }
@@ -348,7 +362,26 @@ export class ViewCalendar {
     el.style.top = `${top}%`
     if (item.span.end) el.style.height = `${Math.max(height, 0.5)}%`
     el.dataset.tip = this.tipOf(item)
-    el.setAttribute('aria-label', blockLabel(item.record.block, (id) => this.deps.store.find(id)))
+    const title = blockLabel(item.record.block, (id) => this.deps.store.find(id))
+    const label = spanTimeLabel(item.span)
+    el.setAttribute('aria-label', label ? `${title} ${label}` : title)
+    if (item.span.end) {
+      // 条面两行：时刻段在上、标题在下。高度不够两行时只留时刻段（标题还在提示里），
+      // 再短连时刻段也画不下——不画总比画半行截断的数字好读
+      const mode = barLabelMode((to - from) / 60_000)
+      if (mode !== 'none') {
+        const timeEl = document.createElement('span')
+        timeEl.className = 'vc-time-label ui-ellipsis'
+        timeEl.textContent = label
+        el.appendChild(timeEl)
+        if (mode === 'full') {
+          const titleEl = document.createElement('span')
+          titleEl.className = 'vc-bar-title ui-ellipsis'
+          titleEl.textContent = title
+          el.appendChild(titleEl)
+        }
+      }
+    }
     el.addEventListener('click', (e) => this.deps.openBlock(item.record.block.id, openActionOf(e)))
     return el
   }
@@ -356,9 +389,9 @@ export class ViewCalendar {
 
   private tipOf(item: DayItem): string {
     const title = blockLabel(item.record.block, (id) => this.deps.store.find(id))
-    if (!item.span.end) return title
-    const tail = item.span.invalidEnd === true ? ` · ${t('ui.calendar.invalidEnd')}` : ''
-    return `${title}${tail}`
+    const label = spanTimeLabel(item.span)
+    const head = label ? `${title}\n${label}` : title
+    return item.span.invalidEnd === true ? `${head} · ${t('ui.calendar.invalidEnd')}` : head
   }
 
   /**
@@ -388,6 +421,14 @@ export class ViewCalendar {
     chip.className = 'vc-item'
     chip.dataset.blockId = r.block.id
     const title = blockLabel(r.block, (id) => this.deps.store.find(id))
+    // 带时钟的值在月格里也先报时刻段（只有日期的条目日期就是格子本身，不另占一行）
+    const label = span ? spanTimeLabel(span) : ''
+    if (label && !span!.start.dayOnly) {
+      const timeEl = document.createElement('span')
+      timeEl.className = 'vc-time-label ui-ellipsis'
+      timeEl.textContent = label
+      chip.appendChild(timeEl)
+    }
     const titleEl = document.createElement('span')
     titleEl.className = 'vc-item-title ui-ellipsis'
     titleEl.textContent = title
@@ -399,7 +440,9 @@ export class ViewCalendar {
       props.textContent = rows.map((row) => `${row.label} ${fieldRowText(row, this.deps.refLabel)}`).join(' · ')
       chip.appendChild(props)
     }
-    if (span?.end) {
+    if (label) {
+      chip.dataset.tip = `${title}\n${label}`
+    } else if (span?.end) {
       const { from, to } = spanDayRange(span)
       chip.dataset.tip = from === to ? `${title}\n${from}` : `${title}\n${from} → ${to}`
     }
@@ -485,6 +528,65 @@ export function spanDayRange(span: TimeSpan): { from: string; to: string } {
   const from = dayKeyOf(span.start.at)
   const to = span.end ? dayKeyOf(span.end.at - 1) : from
   return { from, to: to < from ? from : to }
+}
+
+const pad2 = (n: number): string => String(n).padStart(2, '0')
+
+/** 本地时钟 `HH:MM`（秒不进条面：小时轴的刻度就是分钟，秒在提示里也没有位置） */
+function clockOf(at: number): string {
+  const d = new Date(at)
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+}
+
+/**
+ * 时长（毫秒）→ `45m` / `4h 00m` / `1d 2h`：最多两个单位，钟头档把分钟补齐两位
+ * （对齐参考的 `4h 00m` 读法）；天档丢分钟——都报全会把条面撑成一行算式。
+ */
+export function durationLabel(ms: number): string {
+  const total = Math.max(0, Math.round(ms / 60_000))
+  const d = Math.floor(total / 1440)
+  const h = Math.floor((total % 1440) / 60)
+  const m = total % 60
+  if (d > 0) return h > 0 ? `${d}d ${h}h` : `${d}d`
+  if (h > 0) return `${h}h ${pad2(m)}m`
+  return `${m}m`
+}
+
+/**
+ * 一段给人读的时刻标签，条面／月格／悬停提示共用同一份：
+ *   · 同日带时钟的段 `04:49–08:49 (4h 00m)`；跨日把日期带上（月-日，跨年带年份）
+ *   · 只有日期的段 `10-05–10-07 (3d)`（含端点的天数，与分桶同一口径）
+ *   · 点只有一个时刻 `04:49`；只有日期的点没有可报的（日期就是格子／列头）⇒ 空串
+ *   · 结束恰在午夜（半开区间的贴边写法）折回同一天报 `23:00–00:00`，不假装跨日
+ * 一侧只有日期、一侧有时钟的混合形状按日期段报：时钟那半边是午夜整点，
+ * 报成时刻会把「只有一天」读成「零点发生」。
+ */
+export function spanTimeLabel(span: TimeSpan): string {
+  if (!span.end) return span.start.dayOnly ? '' : clockOf(span.start.at)
+  const { from, to } = spanDayRange(span)
+  if (span.start.dayOnly || span.end.dayOnly) {
+    if (from === to) return ''
+    const days = Math.round((dayStartMs(to) - dayStartMs(from)) / 86_400_000) + 1
+    const md = (day: string): string => (day.slice(0, 4) === from.slice(0, 4) ? day.slice(5) : day)
+    return `${md(from)}–${md(to)} (${days}d)`
+  }
+  const dur = durationLabel(span.end.at - span.start.at)
+  if (from === to) return `${clockOf(span.start.at)}–${clockOf(span.end.at)} (${dur})`
+  const md = (day: string): string => (day.slice(0, 4) === from.slice(0, 4) ? day.slice(5) : day)
+  return `${md(from)} ${clockOf(span.start.at)} – ${md(to)} ${clockOf(span.end.at)} (${dur})`
+}
+
+export type BarLabelMode = 'full' | 'time' | 'none'
+
+/**
+ * 一条时间轴条面能画几行，按它在当前这一天里的可见时长分档：两行（时刻＋标题）要约两小时，
+ * 一行（只有时刻）要约一小时。用分钟不用量DOM——小时轴高度由 24 行标签给出（约 16px/时），
+ * 渲染时条高未定，量到的会是中间态。
+ */
+export function barLabelMode(segmentMinutes: number): BarLabelMode {
+  if (segmentMinutes >= 120) return 'full'
+  if (segmentMinutes >= 60) return 'time'
+  return 'none'
 }
 
 function isAllDay(span: TimeSpan): boolean {
