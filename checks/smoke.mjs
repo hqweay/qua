@@ -23032,6 +23032,60 @@ await check('M3j AI 配方：提示图标、配置折叠、配方新增与复制
     `约束应住约束格、角色格应为空、输出应为步骤：${JSON.stringify(promptFields)}`,
   )
 
+  // 完整提示词（仅文本）：切模式自动落到文本产物；结构化读面收起；变量在预览里替换
+  const recipeCard = page.locator(`[data-ai-recipe="${copiedId}"]`)
+  await recipeCard.locator('select[data-ai-recipe-field="promptMode"]').selectOption('raw')
+  await page.waitForTimeout(150)
+  const rawView = await page.evaluate((id) => {
+    const root = document.querySelector(`[data-ai-recipe="${id}"] [data-ai-recipe-editor][data-open]`)
+    const labels = [...(root?.querySelectorAll('.ai-recipe-field > .settings-label') ?? [])].map(
+      (e) => e.textContent ?? '',
+    )
+    return {
+      output: root?.querySelector('select[data-ai-recipe-field="output"]')?.value ?? '',
+      mode: root?.querySelector('select[data-ai-recipe-field="promptMode"]')?.value ?? '',
+      contextHidden: root?.querySelector('[data-ai-recipe-field="context"]')?.hidden ?? false,
+      constraintsHidden: root?.querySelector('[data-ai-recipe-field="constraints"]')?.hidden ?? false,
+      labels,
+    }
+  }, copiedId)
+  assert(
+    rawView.output === 'text' && rawView.mode === 'raw' && rawView.contextHidden && rawView.constraintsHidden,
+    `完整提示词应强制文本并收起结构化读面：${JSON.stringify(rawView)}`,
+  )
+  assert(
+    rawView.labels.includes('系统提示词') && rawView.labels.includes('用户提示词'),
+    `完整提示词应改标签：${JSON.stringify(rawView.labels)}`,
+  )
+  await recipeCard.locator('textarea[data-ai-recipe-field="instruction"]').fill('Blocks:\n{{blocks}}')
+  await page.waitForTimeout(150)
+  const rawPreview = await page.evaluate((id) => {
+    const root = document.querySelector(`[data-ai-recipe="${id}"]`)
+    return {
+      text: root?.querySelector('[data-ai-recipe-preview]')?.textContent ?? '',
+      size: root?.querySelector('[data-ai-recipe-preview-size]')?.textContent ?? '',
+    }
+  }, copiedId)
+  assert(
+    rawPreview.text.includes('示例块') && !rawPreview.text.includes('{{blocks}}'),
+    `完整提示词预览要替换变量：${JSON.stringify(rawPreview.text)}`,
+  )
+  assert(rawPreview.size.includes('字符'), `预览要给出字符数：${rawPreview.size}`)
+  // 未知变量保存被拦下：名字没写进卡头（编辑器成功保存也会保持展开，不能拿展开当判据）
+  await recipeCard.locator('[data-ai-recipe-field="name"] input').fill('不应保存')
+  await recipeCard.locator('textarea[data-ai-recipe-field="instruction"]').fill('Blocks:\n{{nope}}')
+  await recipeCard.locator('[data-ai-recipe-action="save"]').click()
+  await page.waitForTimeout(150)
+  const blockedName = await page.evaluate(
+    (id) => document.querySelector(`[data-ai-recipe="${id}"] .settings-name`)?.textContent ?? '',
+    copiedId,
+  )
+  assert(blockedName !== '不应保存', '未知变量应拦下保存，而不是存成字面量')
+  // 收回合法模板并保存；后面的改名用例继续用这张卡
+  await recipeCard.locator('textarea[data-ai-recipe-field="instruction"]').fill('Blocks:\n{{blocks}}')
+  await recipeCard.locator('[data-ai-recipe-action="save"]').click()
+  await page.waitForTimeout(200)
+
   await page.locator('[data-ai-recipe-add]').click()
   await page.waitForTimeout(200)
   const afterAdd = await page.evaluate(() => ({
@@ -23261,6 +23315,95 @@ await check('M3l AI 总结：文本审阅、零预写、插入为子块、一次
 
   await ctx.close()
   return '文本配方不带 JSON 模式；提示词带子块；审阅前零写入；正文不横滚；标题可拖且脱锚不弹回；插入为末位子块；一次撤销全回'
+})
+
+/**
+ * **M3m 完整提示词（仅文本）**：用户在配方里写系统与用户段，变量在真实调用时替换。
+ * 钉的是端到端：编辑器存下来的 raw 配方从菜单调用时，发出去的就是用户写的那份，
+ * 不追加代码合同，也不会被步骤管道接管。
+ */
+await check('M3m AI 完整提示词：raw 配方端到端替换变量且不发 JSON 模式', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  await ctx.addInitScript(() => {
+    window.__rawAsked = null
+    window.qua = {
+      platform: 'web',
+      libraryInfo: async () => ({ status: 'ok', id: 'demo', name: 'demo', hasContent: true }),
+      save: async () => ({ ok: true }),
+      aiProbe: async () => ({ ok: true, models: ['alpha-1'] }),
+      aiChat: async (req) => {
+        window.__rawAsked = req
+        return { ok: true, text: 'RAW_OK' }
+      },
+      aiHasSecret: async () => ({ ok: true, has: true }),
+      aiSetSecret: async () => ({ ok: true }),
+    }
+  })
+  const { page } = await openPage(browser, ctx, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+  await page.waitForTimeout(300)
+  await page.locator('[data-ai-add]').click()
+  await page.waitForTimeout(200)
+  await page.locator('[data-ai-field="baseUrl"]').fill('https://api.example.test')
+  await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
+  await page.locator('[data-ai-field="defaultModel"]').blur()
+  await page.waitForTimeout(250)
+
+  await page.locator('[data-ai-recipe="builtin/summarize"] [data-ai-recipe-action="edit"]').click()
+  await page.waitForTimeout(200)
+  const rawId = await page.evaluate(
+    () => document.querySelector('[data-ai-recipe-editor][data-open]')?.dataset.aiRecipeEditor ?? '',
+  )
+  assert(rawId !== '' && !rawId.startsWith('builtin/'), `总结内置要能复制成 raw 配方：${rawId}`)
+  const rawCard = page.locator(`[data-ai-recipe="${rawId}"]`)
+  await rawCard.locator('select[data-ai-recipe-field="promptMode"]').selectOption('raw')
+  await page.waitForTimeout(120)
+  await rawCard.locator('textarea[data-ai-recipe-field="system"]').fill('你是摘要器。')
+  await rawCard.locator('textarea[data-ai-recipe-field="instruction"]').fill('请总结：\n{{blocks}}')
+  await rawCard.locator('[data-ai-recipe-action="save"]').click()
+  await page.waitForTimeout(250)
+
+  const ids = await page.evaluate(() => {
+    const hex = (n) => n.toString(16).padStart(32, '0')
+    const bookId = hex(0xa3d101)
+    const mk = (id, text, children = []) => ({
+      id,
+      content: [{ t: 'text', v: text }],
+      children,
+      created: 1,
+      modified: 1,
+      props: {},
+    })
+    window.__qua.forceForest((forest) => {
+      forest.push(
+        mk(bookId, '摘录之书', [mk(hex(0xa3d102), '摘录甲内容'), mk(hex(0xa3d103), '摘录乙内容')]),
+      )
+    })
+    return { bookId }
+  })
+  await page.evaluate(() => window.__qua.invoke('core.tab/close', {}))
+  await page.waitForTimeout(300)
+  await page.evaluate(
+    ({ recipeId, blockId }) => window.__qua.invoke('core.ai/summarize', { recipeId, blockId }),
+    { recipeId: rawId, blockId: ids.bookId },
+  )
+  await page.locator('[data-ai-text-ready]').waitFor({ timeout: 5000 })
+  const asked = await page.evaluate(() => window.__rawAsked ?? null)
+  assert(asked?.json === false, `raw 文本配方不许开 JSON 模式：${JSON.stringify(asked)}`)
+  assert(asked?.system === '你是摘要器。', `系统段应是用户写的那份：${JSON.stringify(asked?.system)}`)
+  assert(
+    asked?.user === '请总结：\n- 摘录之书\n  - 摘录甲内容\n  - 摘录乙内容',
+    `用户段变量要真实替换：${JSON.stringify(asked?.user)}`,
+  )
+  const kids = await page.evaluate((id) => {
+    const book = window.__qua.__editor.store.find(id)
+    return (book?.children ?? []).length
+  }, ids.bookId)
+  assert(kids === 2, `审阅前不许写入：${kids}`)
+
+  await ctx.close()
+  return 'raw 配方端到端：系统与用户段原样发出、变量替换、结论不带 JSON 模式、审阅前零写入'
 })
 
 /* ---------------------------------------------------------------- 全部页面（role 谓词） */

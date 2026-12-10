@@ -89,7 +89,7 @@ import { normalizeIconName, type IconCatalog } from './core/ai/icon-value.ts'
 import { parseApplySteps, stepsAsReusableRule, type AiApplyCandidates } from './core/ai/apply-steps.ts'
 import { DECL_BY_NAME } from './core/commands/decls.ts'
 import { capabilitySources } from './core/commands/capabilities.ts'
-import { aiRecipeLabel, resolveAiRecipe, renderAiRecipePrompt, type AiRecipe, type AiRecipeValues } from './core/ai/recipe.ts'
+import { aiRecipeLabel, rawVariablesIn, resolveAiRecipe, renderAiRecipePrompt, type AiRecipe, type AiRecipeValues } from './core/ai/recipe.ts'
 import { newlyConflictedSteps, stepCurrentView, type AiStepCurrentDeps } from './core/ai/step-current.ts'
 import { openAiStepsPending, type AiStepsPending, type AiStepCandidates, type AiStepRow } from './ui/overlay/ai-steps.ts'
 import { openAiTextPending } from './ui/overlay/ai-text.ts'
@@ -1773,6 +1773,36 @@ function aiRecipeValues(ids: readonly string[], candidates?: AiApplyCandidates, 
   }
 }
 
+/**
+ * 一份候选目录：标签表、每块现有标签、字段定义。步骤与文本配方共用同一份装配——
+ * 文本配方的「候选」开关和完整提示词的 `{{candidates}}` 都从这里取数据。
+ */
+function buildAiCandidates(items: readonly { id: string }[]): AiStepCandidates {
+  const tags = allTags(ws.blocks)
+    .map((b) => ({ id: b.id, name: displayNameOf(b) }))
+    .filter((x) => x.name !== '')
+  const tagName = new Map(tags.map((t) => [t.id, t.name]))
+  return {
+    tags,
+    blockTags: items.map((i) => {
+      const raw = kb.get(i.id)?.props?._tags
+      const current = Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []
+      return { blockId: i.id, tags: current.map((id) => ({ id, name: tagName.get(id) ?? id })) }
+    }),
+    propDefs: kb.propDefs().map((d) => ({
+      id: d.id,
+      label: displayNameOf(d),
+      kind: propKindOf(d),
+      choices: choicesOf(d).map((c) => ({ id: c.id, label: c.label })),
+    })),
+  }
+}
+
+/** 预算里的块数是硬上限：只问前 N 块，计数与预览也按同一份。 */
+function aiCap<T>(items: readonly T[], recipe: AiRecipe): T[] {
+  return items.slice(0, Math.max(1, Math.floor(recipe.budget.maxBlocks)))
+}
+
 function renderRecipeOrToast(recipe: AiRecipe, values: AiRecipeValues): { system: string; user: string } | null {
   try {
     return renderAiRecipePrompt(recipe, values)
@@ -1844,13 +1874,19 @@ function flushAiRecipeHits(): void {
       app.toast(t('ui.ai.eventNoRecipe'), 'warn')
       continue
     }
-    const values = aiRecipeValues(hit.targetIds, undefined, recipe)
+    // 预算与空内容在同一处收口：确认卡上看到的块数就是真正会发送的块数
+    const targetIds = aiCap(hit.targetIds, recipe).filter((id) => app.blockPromptText(id).trim() !== '')
+    if (targetIds.length === 0) {
+      app.toast(t('ui.ai.steps.noContent'), 'info')
+      continue
+    }
+    const values = aiRecipeValues(targetIds, undefined, recipe)
     const preview = renderRecipeOrToast(recipe, values)
     if (!preview) continue
     const body = [
       t('ui.ai.eventConfirmBody', {
         rule: automationName(rule),
-        n: String(hit.targetIds.length),
+        n: String(targetIds.length),
         recipe: aiRecipeLabel(recipe),
       }),
       values.blocks.map((b) => b.text).filter((x) => x !== '').join('\n\n'),
@@ -1862,7 +1898,7 @@ function flushAiRecipeHits(): void {
       body,
       confirmLabel: t('ui.ai.eventConfirmApply'),
       onConfirm: () => {
-        app.openAiRecipeSteps(hit.targetIds, hit.recipeId)
+        app.openAiRecipeSteps(targetIds, hit.recipeId)
         window.setTimeout(flushAiRecipeHits, 0)
       },
     })
@@ -4343,19 +4379,28 @@ const app: App = {
       app.toast(t('ui.ai.steps.noContent'), 'info')
       return
     }
-    const parentId = items[0]!.id
+    const sent = aiCap(items, recipe)
+    const sentIds = sent.map((i) => i.id)
+    // 结构化看「候选」开关；完整提示词看模板里有没有 {{candidates}}
+    const wantsCandidates = recipe.raw
+      ? rawVariablesIn(recipe.instruction).includes('candidates')
+      : recipe.context.candidates
+    const candidates = wantsCandidates
+      ? { ...buildAiCandidates(sent), iconCatalog: ICON_CATALOG }
+      : undefined
+    const parentId = sent[0]!.id
     const chat = makeAiChat(aiChat, target)
     const ask = (): void => {
       void (async () => {
         const pending = openAiTextPending({
           layers,
           anchor,
-          count: items.length,
+          count: sent.length,
           onCancel: () => {
             cancelled = true
           },
         })
-        const rendered = renderRecipeOrToast(recipe, aiRecipeValues(ids, undefined, recipe))
+        const rendered = renderRecipeOrToast(recipe, aiRecipeValues(sentIds, candidates, recipe))
         if (!rendered) {
           pending.fail(t('ui.ai.recipeInvalid', { issues: 'render' }), () => app.openAiRecipeText(ids, recipeId))
           return
@@ -4415,27 +4460,9 @@ const app: App = {
       app.toast(t('ui.ai.steps.noContent'), 'info')
       return
     }
-    const tags = allTags(ws.blocks)
-      .map((b) => ({ id: b.id, name: displayNameOf(b) }))
-      .filter((x) => x.name !== '')
-    const tagName = new Map(tags.map((t) => [t.id, t.name]))
-    const candidates: AiStepCandidates = {
-      tags,
-      blockTags: items.map((i) => {
-        const raw = kb.get(i.id)?.props?._tags
-        const current = Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : []
-        return {
-          blockId: i.id,
-          tags: current.map((id) => ({ id, name: tagName.get(id) ?? id })),
-        }
-      }),
-      propDefs: kb.propDefs().map((d) => ({
-        id: d.id,
-        label: displayNameOf(d),
-        kind: propKindOf(d),
-        choices: choicesOf(d).map((c) => ({ id: c.id, label: c.label })),
-      })),
-    }
+    const sent = aiCap(items, recipe)
+    const sentIds = sent.map((i) => i.id)
+    const candidates: AiStepCandidates = buildAiCandidates(sent)
     const aiCandidates: AiApplyCandidates = { ...candidates, iconCatalog: ICON_CATALOG }
     const askModel = makeAiChat(aiChat, target)
     const chat = (system: string, user: string) => askModel(system, user, true)
@@ -4444,12 +4471,12 @@ const app: App = {
         pending = openAiStepsPending({
           layers,
           anchor,
-          count: items.length,
+          count: sent.length,
           onCancel: () => {
             cancelled = true
           },
         })
-        const rendered = renderRecipeOrToast(recipe, aiRecipeValues(ids, aiCandidates, recipe))
+        const rendered = renderRecipeOrToast(recipe, aiRecipeValues(sentIds, aiCandidates, recipe))
         if (!rendered) return
         const r = await chat(rendered.system, rendered.user)
         if (cancelled) return
@@ -4458,7 +4485,7 @@ const app: App = {
           pending?.fail(aiReasonText(reason), () => app.openAiStepProposals(ids, onApply, recipeId))
           return
         }
-        const proposal = parseApplySteps(r.text, ids, aiCandidates, recipe.allow)
+        const proposal = parseApplySteps(r.text, sentIds, aiCandidates, recipe.allow)
         /**
          * 图标修复环：非法/缺失的图标名不判死，先按名字在本地图标目录里搜候选再问一次。
          * 这是旧「图标协议」唯一值得留下的东西——现在它是步骤管道里 set-icon 的修复，

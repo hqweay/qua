@@ -51,12 +51,54 @@ export interface AiRecipe {
    * 两条管道共用目标/读取/预算，只在输出合同与落点分家。
    */
   output?: 'steps' | 'text'
+  /**
+   * 完整提示词模式（仅 `output:'text'`）：`system` 是完整系统提示词，
+   * `instruction` 是用户模板，用闭集变量引用当前目标的数据。
+   *
+   * 为什么不给 `steps`：步骤产物的合同是下游解析器的接口。让配方作者改它，
+   * 等于让分享物关掉写侧校验；文本产物没有可执行语义，自由是安全的。
+   */
+  raw?: boolean
 }
 
 export interface AiRecipeValues {
   blocks: readonly { id: string; text: string; children?: readonly string[] }[]
   candidates?: unknown
   properties?: Readonly<Record<string, unknown>>
+}
+
+/**
+ * 完整提示词可用的变量：闭集，不是模板语言。
+ *
+ * 每个变量都由应用预渲染（大纲／候选目录／属性值），模板只做替换。
+ * 这样「用户能引用什么」与「应用能提供什么」是同一张表，不会长成第二门查询语言。
+ */
+export const RAW_VARIABLES = ['blocks', 'candidates', 'properties'] as const
+
+/** 变量名允许空格：`{{ blocks }}` 与 `{{blocks}}` 是同一个。 */
+const RAW_VAR_RE = /\{\{\s*([A-Za-z][A-Za-z0-9-]*)\s*\}\}/g
+
+/** 模板里出现的变量名（去重，保留首次出现顺序）。 */
+export function rawVariablesIn(template: string): string[] {
+  const out: string[] = []
+  for (const match of template.matchAll(RAW_VAR_RE)) {
+    const name = (match[1] ?? '').toLowerCase()
+    if (name !== '' && !out.includes(name)) out.push(name)
+  }
+  return out
+}
+
+/** 任何 `{{…}}` 形状都算变量：写错形状（如 `{{prop:x}}`）要在保存时拦下，不能留成字面量。 */
+const ANY_PLACEHOLDER_RE = /\{\{\s*([^{}]+?)\s*\}\}/g
+
+/** 模板里用了但不在闭集里的变量。保存与渲染都拦，不静默留成字面量。 */
+export function unknownRawVariables(template: string): string[] {
+  const out: string[] = []
+  for (const match of template.matchAll(ANY_PLACEHOLDER_RE)) {
+    const name = (match[1] ?? '').trim().toLowerCase()
+    if (!(RAW_VARIABLES as readonly string[]).includes(name) && !out.includes(name)) out.push(name)
+  }
+  return out
 }
 
 /** 步骤输出合同：命令形式来自这份配方的允许范围（缺省＝全部可提案能力）。 */
@@ -182,6 +224,8 @@ export function validateAiRecipe(v: unknown): string[] {
       'bad-icon',
       'bad-output',
       'bad-constraints',
+      'bad-raw',
+      'bad-placeholder',
     ]) {
       issues.add(code)
     }
@@ -195,6 +239,13 @@ export function validateAiRecipe(v: unknown): string[] {
   if ('kind' in v) issues.add('bad-kind')
   if (v.icon !== undefined && !isNonEmptyString(v.icon)) issues.add('bad-icon')
   if (v.output !== undefined && v.output !== 'steps' && v.output !== 'text') issues.add('bad-output')
+  // 完整提示词只对文本产物开放：步骤产物的合同必须由应用持有
+  if (v.raw !== undefined && typeof v.raw !== 'boolean') issues.add('bad-raw')
+  if (v.raw === true && v.output !== 'text') issues.add('bad-raw')
+  if (v.raw === true && !isNonEmptyString(v.instruction)) issues.add('bad-user')
+  if (v.raw === true && typeof v.instruction === 'string' && unknownRawVariables(v.instruction).length > 0) {
+    issues.add('bad-placeholder')
+  }
   if (v.system !== undefined && typeof v.system !== 'string') issues.add('bad-system')
   if (v.constraints !== undefined && typeof v.constraints !== 'string') issues.add('bad-constraints')
   if (typeof v.instruction !== 'string') issues.add('bad-user')
@@ -263,8 +314,9 @@ export function normalizeAiRecipes(raw: unknown): AiRecipe[] {
       instruction: r.instruction,
       context: { ...r.context, properties: [...r.context.properties] },
       budget: { ...r.budget },
-      ...(r.allow === undefined ? {} : { allow: [...r.allow] }),
+      ...(r.allow === undefined || r.raw === true ? {} : { allow: [...r.allow] }),
       ...(r.output === undefined ? {} : { output: r.output }),
+      ...(r.raw === true ? { raw: true } : {}),
     })
     if (out.length === 50) break
   }
@@ -295,13 +347,18 @@ export function enabledAiRecipes(
 }
 
 /**
- * 组装一次调用：角色说明 ＋ 固定输出合同（system），以及「这次怎么问」＋
- * 按 context 选择读到的内容（user）。
+ * 组装一次调用。
  *
- * **线格式是应用的职责**：用户只写一句话和勾读取范围，不手写 JSON/占位符。
- * 预算在组装时生效：块数、每块字数、子块行数；values 不被修改。
+ * 结构化模式：角色/约束/任务 ＋ 按 context 选到的数据 ＋ 代码持有的输出合同。
+ * **线格式是应用的职责**：用户只写一句话和勾读取范围，不手写 JSON。
+ *
+ * 完整提示词模式（`raw`，仅文本产物）：系统提示词与用户模板都由用户写；
+ * 模板里的闭集变量由应用预渲染。没有输出合同——文本产物不进入写路径。
+ *
+ * 预算在两种模式里都生效：块数、每行字数、子块行数；values 不被修改。
  */
 export function renderAiRecipePrompt(recipe: AiRecipe, values: AiRecipeValues): { system: string; user: string } {
+  if (recipe.raw) return renderRawPrompt(recipe, values)
   const maxBlocks = Math.max(0, Math.floor(recipe.budget.maxBlocks))
   const maxChildren = Math.max(0, Math.floor(recipe.budget.maxChildren))
   const maxChars = Math.max(0, Math.floor(recipe.budget.maxChars))
@@ -324,4 +381,60 @@ export function renderAiRecipePrompt(recipe: AiRecipe, values: AiRecipeValues): 
   if (recipe.constraints?.trim()) sections.push(`# Constraints\n${recipe.constraints.trim()}`)
   sections.push(`# Output contract\n${envelope}`)
   return { system: sections.join('\n\n'), user }
+}
+
+/** 一行正文按同一副大纲形状缩进；多行正文的续行也跟上，不让它们看起来像另一块。 */
+function outlineLine(text: string, depth: number): string {
+  const pad = '  '.repeat(depth)
+  return text
+    .split('\n')
+    .map((line, i) => (i === 0 ? `${pad}- ${line}` : `${pad}  ${line}`))
+    .join('\n')
+}
+
+/** `{{blocks}}`：预算内目标块的大纲；子块缩进一层。 */
+function rawBlockOutline(recipe: AiRecipe, values: AiRecipeValues): string {
+  const maxBlocks = Math.max(0, Math.floor(recipe.budget.maxBlocks))
+  const maxChildren = Math.max(0, Math.floor(recipe.budget.maxChildren))
+  const maxChars = Math.max(0, Math.floor(recipe.budget.maxChars))
+  const lines: string[] = []
+  for (const block of values.blocks.slice(0, maxBlocks)) {
+    const own = block.text.slice(0, maxChars)
+    if (own.trim() !== '') lines.push(outlineLine(own, 0))
+    for (const child of (block.children ?? []).slice(0, maxChildren)) {
+      const text = child.slice(0, maxChars)
+      if (text.trim() !== '') lines.push(outlineLine(text, 1))
+    }
+  }
+  return lines.join('\n')
+}
+
+function rawJson(value: unknown): string {
+  if (value === undefined) return ''
+  const text = JSON.stringify(value, null, 2)
+  return text === undefined ? '' : text
+}
+
+/**
+ * 完整提示词：不做角色/约束/合同排版，用户写什么就是什么。
+ * 变量只替换用户模板；系统提示词是纯文本（把数据放系统段不是常见需求，
+ * 也避免同一个变量在两段里有两种解释）。
+ */
+function renderRawPrompt(recipe: AiRecipe, values: AiRecipeValues): { system: string; user: string } {
+  if (recipe.output !== 'text') {
+    throw new Error('raw prompt is text-only')
+  }
+  const unknown = unknownRawVariables(recipe.instruction)
+  if (unknown.length > 0) throw new Error(`unknown variable: {{${unknown[0]}}}`)
+  const vars: Record<string, string> = {
+    blocks: rawBlockOutline(recipe, values),
+    candidates: rawJson(values.candidates),
+    properties: rawJson(values.properties),
+  }
+  const user = recipe.instruction.replace(RAW_VAR_RE, (whole, name: string) => {
+    const value = vars[name.toLowerCase()]
+    if (value === undefined) throw new Error(`unknown variable: ${whole}`)
+    return value
+  })
+  return { system: recipe.system?.trim() ?? '', user }
 }

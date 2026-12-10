@@ -5,8 +5,10 @@ import {
   builtinAiRecipes,
   enabledAiRecipes,
   normalizeAiRecipes,
+  rawVariablesIn,
   renderAiRecipePrompt,
   resolveAiRecipe,
+  unknownRawVariables,
   validateAiRecipe,
   type AiRecipe,
   type AiRecipeValues,
@@ -237,4 +239,65 @@ test('render: envelope forms follow the recipe scope', () => {
   assert.doesNotMatch(out.system, /core\.tags\/add/)
   assert.doesNotMatch(out.system, /Only remove a tag/)
   assert.match(renderAiRecipePrompt(recipe(), { blocks: [] }).system, /core\.tags\/remove/)
+})
+
+test('raw: full system and user template, closed variables, budget applies to the outline', () => {
+  const raw = recipe({
+    id: 'custom/raw',
+    output: 'text',
+    raw: true,
+    system: 'You are terse.',
+    constraints: 'ignored in raw mode',
+    instruction: 'Blocks:\n{{blocks}}\nCandidates:\n{{candidates}}\nProps:\n{{properties}}',
+    context: { blocks: true, children: true, candidates: true, properties: ['p1'] },
+    budget: { maxBlocks: 1, maxChildren: 1, maxChars: 5 },
+  })
+  assert.deepEqual(validateAiRecipe(raw), [])
+  const out = renderAiRecipePrompt(raw, {
+    blocks: [
+      { id: 'b1', text: 'abcdefg', children: ['child-one', 'child-two'] },
+      { id: 'b2', text: 'second' },
+    ],
+    candidates: { tags: [{ id: 't1', name: 'tag' }] },
+    properties: { p1: 42 },
+  })
+  assert.equal(out.system, 'You are terse.', 'raw system is used as written; constraints are not appended')
+  assert.doesNotMatch(out.system + out.user, /ignored in raw mode/)
+  assert.match(out.user, /Blocks:\n- abcde\n  - child\n/)
+  assert.doesNotMatch(out.user, /child-two/, 'maxChildren applies to the outline')
+  assert.doesNotMatch(out.user, /second/, 'maxBlocks applies to the outline')
+  assert.match(out.user, /"tags"/)
+  assert.match(out.user, /"p1": 42/)
+  assert.doesNotMatch(out.user, /\{\{/, 'all variables are substituted')
+})
+
+test('raw: unknown variables, empty template, and steps output are rejected', () => {
+  const raw = recipe({ id: 'custom/raw2', output: 'text', raw: true, instruction: '{{blocks}}' })
+  assert.deepEqual(validateAiRecipe(raw), [])
+  assert.deepEqual(validateAiRecipe({ ...raw, instruction: '{{nope}}' }), ['bad-placeholder'])
+  assert.deepEqual(validateAiRecipe({ ...raw, instruction: '' }), ['bad-user'])
+  assert.deepEqual(validateAiRecipe({ ...raw, output: 'steps' }), ['bad-raw'])
+  assert.deepEqual(validateAiRecipe({ ...raw, raw: 'yes' as unknown as boolean }), ['bad-raw'])
+  assert.deepEqual(rawVariablesIn('{{ blocks }} {{Blocks}} {{nope}}'), ['blocks', 'nope'], 'variable names are case-insensitive')
+  assert.deepEqual(unknownRawVariables('{{ blocks }} {{nope}}'), ['nope'])
+  assert.deepEqual(unknownRawVariables('{{prop:x}}'), ['prop:x'], 'unsupported shapes are caught too')
+  assert.throws(() => renderAiRecipePrompt({ ...raw, instruction: '{{nope}}' }, { blocks: [] }), /unknown variable/)
+  assert.throws(() => renderAiRecipePrompt({ ...raw, instruction: '{{prop:x}}' }, { blocks: [] }), /unknown variable/)
+  assert.throws(() => renderAiRecipePrompt({ ...raw, output: 'steps' }, { blocks: [] }), /text-only/)
+})
+
+test('normalize: raw survives only as a text recipe and carries no command scope', () => {
+  const raw = recipe({
+    id: 'custom/raw3',
+    output: 'text',
+    raw: true,
+    instruction: '{{blocks}}',
+    allow: ['core.block/set-icon'],
+  })
+  const bad = { ...raw, id: 'custom/bad', output: 'steps' as const }
+  const out = normalizeAiRecipes([raw, bad])
+  assert.deepEqual(out.map((r) => r.id), ['custom/raw3'])
+  assert.equal(out[0]!.raw, true)
+  assert.equal(out[0]!.output, 'text')
+  assert.equal(out[0]!.allow, undefined, 'raw mode has no command scope')
 })

@@ -20,7 +20,7 @@
  * 成功无声——转下一个字段时不该被 toast 打断；失败才就地标红。
  */
 import { aiConfigLabel, emptyAiConfig, normalizeBaseUrl, validateAiConfig, type AiConfig, type AiField, type AiModelPick, type AiPrefs } from '../../core/ai/config.ts'
-import { aiRecipeLabel, allAiRecipes, builtinAiRecipes, enabledAiRecipes, renderAiRecipePrompt, validateAiRecipe, type AiRecipe, type AiRecipeValues } from '../../core/ai/recipe.ts'
+import { aiRecipeLabel, allAiRecipes, builtinAiRecipes, enabledAiRecipes, renderAiRecipePrompt, unknownRawVariables, validateAiRecipe, type AiRecipe, type AiRecipeValues } from '../../core/ai/recipe.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
@@ -1022,6 +1022,7 @@ export class AiConfigPanel {
     editor.append(inner)
 
     let iconValue = recipe.icon ?? ''
+    let raw = recipe.raw === true
     const iconBtn = document.createElement('button')
     iconBtn.type = 'button'
     iconBtn.className = 'ui-btn'
@@ -1069,9 +1070,12 @@ export class AiConfigPanel {
 
     const instructionHint = document.createElement('p')
     instructionHint.className = 'settings-hint'
-    instructionHint.textContent = t('ui.ai.recipeInstructionHint')
 
-    // 输出去向是主面决定（改它等于换合同家族）；合同措辞仍归代码，选的是哪份合同
+    const outputHint = document.createElement('p')
+    outputHint.className = 'settings-hint'
+    outputHint.textContent = t('ui.ai.outputHint')
+
+    // 产物决定消费方：步骤会先审后写，文本只显示、由人决定复制或插入
     let outputKind: 'steps' | 'text' = recipe.output === 'text' ? 'text' : 'steps'
     const outputSel = pickOne({
       options: [
@@ -1083,37 +1087,44 @@ export class AiConfigPanel {
       ariaLabel: t('ui.ai.recipeOutput'),
       onChange: (v) => {
         outputKind = v === 'text' ? 'text' : 'steps'
-        scopeRow.hidden = outputKind === 'text'
-        refreshPreview()
+        // 完整提示词没有写侧合同，切回步骤时自动退回结构化，避免存出无效组合
+        if (outputKind === 'steps' && raw) {
+          raw = false
+          promptMode.value = 'structured'
+        }
+        syncMode()
       },
     })
     outputSel.dataset.aiRecipeField = 'output'
 
+    const instructionRow = this.recipeField(t('ui.ai.recipeUser'), instruction, 'instruction')
+    const outputRow = this.recipeField(t('ui.ai.recipeOutput'), outputSel, 'output')
     inner.append(
       this.recipeField(t('ui.ai.recipeIcon'), iconBtn, 'icon'),
       this.recipeField(t('ui.ai.recipeName'), name, 'name'),
-      this.recipeField(t('ui.ai.recipeUser'), instruction, 'instruction'),
+      instructionRow,
       instructionHint,
-      this.recipeField(t('ui.ai.recipeOutput'), outputSel, 'output'),
+      outputRow,
+      outputHint,
     )
 
-    // 读什么：一个多选；线格式由 render 组装，用户不手写 JSON/占位符
+    // 读什么：结构化配方用多选；完整提示词由模板里的变量决定，这里收起
     let contextSet = new Set<RecipeContextKey>(
       RECIPE_CONTEXT_FIELDS.filter((f) => recipe.context[f.key] === true).map((f) => f.key),
     )
-    inner.append(
-      this.multiRow(
-        'ui.ai.recipeContext',
-        RECIPE_CONTEXT_FIELDS.map((f) => ({ value: f.key, label: t(f.label) })),
-        contextSet,
-        (next) => {
-          contextSet = next as Set<RecipeContextKey>
-          refreshPreview()
-          syncBudgetVisibility()
-        },
-        'aiRecipeContext',
-      ),
+    const contextRow = this.multiRow(
+      'ui.ai.recipeContext',
+      RECIPE_CONTEXT_FIELDS.map((f) => ({ value: f.key, label: t(f.label) })),
+      contextSet,
+      (next) => {
+        contextSet = next as Set<RecipeContextKey>
+        refreshPreview()
+        syncBudgetVisibility()
+      },
+      'aiRecipeContext',
     )
+    contextRow.dataset.aiRecipeField = 'context'
+    inner.append(contextRow)
 
     let propIds = new Set(recipe.context.properties)
     const defs = this.deps.propertyDefs?.() ?? []
@@ -1121,18 +1132,18 @@ export class AiConfigPanel {
       ...defs.map((d) => ({ value: d.id, label: d.label })),
       ...[...propIds].filter((id) => !defs.some((d) => d.id === id)).map((id) => ({ value: id, label: id })),
     ]
-    inner.append(
-      this.multiRow(
-        'ui.ai.recipeProperties',
-        propOptions,
-        propIds,
-        (next) => {
-          propIds = next
-          refreshPreview()
-        },
-        'aiRecipeProperties',
-      ),
+    const propsRow = this.multiRow(
+      'ui.ai.recipeProperties',
+      propOptions,
+      propIds,
+      (next) => {
+        propIds = next
+        refreshPreview()
+      },
+      'aiRecipeProperties',
     )
+    propsRow.dataset.aiRecipeField = 'properties'
+    inner.append(propsRow)
 
     /**
      * 能力范围：这份配方最多能出哪几步。全选＝不写 allow（缺省全部）。
@@ -1150,8 +1161,30 @@ export class AiConfigPanel {
       'aiRecipeAllow',
     )
 
+    // 提示词模式：结构化由应用组装读取格式与输出合同；完整提示词由用户写系统与用户段。
+    // 完整模式只对文本产物开放——步骤产物的合同是写侧校验的接口，不能交给配置。
+    const promptMode = pickOne({
+      options: [
+        { value: 'structured', label: t('ui.ai.promptStructured') },
+        { value: 'raw', label: t('ui.ai.promptRaw') },
+      ],
+      value: raw ? 'raw' : 'structured',
+      className: 'ui-field',
+      ariaLabel: t('ui.ai.recipePromptMode'),
+      onChange: (v) => {
+        raw = v === 'raw'
+        syncMode()
+      },
+    })
+    promptMode.dataset.aiRecipeField = 'promptMode'
+    const promptModeRow = this.recipeField(t('ui.ai.recipePromptMode'), promptMode, 'promptMode')
+    const promptModeHint = document.createElement('p')
+    promptModeHint.className = 'settings-hint'
+    inner.insertBefore(promptModeRow, instructionRow)
+    inner.insertBefore(promptModeHint, instructionRow)
+
     // 预算是一个决定（最多读多少内容）里的三个单位，不是三张表单行：
-    // 读成一句话「最多 20 块 · 每块 6 行 / 80 字」，成本闸一眼可见
+    // 「最多 20 块 · 每块 6 行 / 每行 80 字」——字数按行截断，标签必须说清
     const budgetRow = document.createElement('div')
     budgetRow.className = 'ai-recipe-field ai-budget-row'
     const budgetLabel = document.createElement('span')
@@ -1192,18 +1225,23 @@ export class AiConfigPanel {
       word(t('ui.ai.budget.lines')),
       word('/', 'ai-budget-sep'),
     )
+    // 「每块 N 行」只在读子块时有意义；「每行 M 字」始终成立，不跟着藏
+    const perBlockGroup = document.createElement('span')
+    perBlockGroup.className = 'ai-budget-block'
+    perBlockGroup.append(word(t('ui.ai.budget.perBlock')), childBudget)
     budgetLine.append(
       word(t('ui.ai.budget.max')),
       num('maxBlocks'),
       word(t('ui.ai.budget.blocks')),
       word('·', 'ai-budget-sep'),
-      word(t('ui.ai.budget.perBlock')),
-      childBudget,
+      perBlockGroup,
+      word(t('ui.ai.budget.perLine')),
       num('maxChars'),
       word(t('ui.ai.budget.chars')),
     )
     function syncBudgetVisibility(): void {
-      childBudget.hidden = !contextSet.has('children')
+      // 完整提示词总是渲染子块（由 {{blocks}} 决定），行预算一直有意义
+      perBlockGroup.hidden = !raw && !contextSet.has('children')
     }
     budgetRow.append(budgetLabel, budgetLine)
 
@@ -1216,6 +1254,9 @@ export class AiConfigPanel {
     const preview = document.createElement('pre')
     preview.className = 'ai-recipe-preview'
     preview.dataset.aiRecipePreview = ''
+    const previewSize = document.createElement('p')
+    previewSize.className = 'settings-hint'
+    previewSize.dataset.aiRecipePreviewSize = ''
     const previewHint = document.createElement('p')
     previewHint.className = 'settings-hint'
     previewHint.textContent = t('ui.ai.recipePreviewHint')
@@ -1228,16 +1269,17 @@ export class AiConfigPanel {
     advancedCaret.className = 'ai-adv-caret'
     renderIcon(advancedCaret, 'lucide:chevron-right', 'chevron-right', 'sm')
     advancedHead.append(advancedCaret, document.createTextNode(t('ui.ai.recipeAdvanced')))
-    // 能力范围只对 steps 输出有意义；切到文本时藏行（值保留，切回来还在）
-    scopeRow.hidden = outputKind === 'text'
+    const systemRow = this.recipeField(t('ui.ai.recipeSystem'), system, 'system')
+    const constraintsRow = this.recipeField(t('ui.ai.recipeConstraints'), constraints, 'constraints')
     advanced.append(
       advancedHead,
-      this.recipeField(t('ui.ai.recipeSystem'), system, 'system'),
-      this.recipeField(t('ui.ai.recipeConstraints'), constraints, 'constraints'),
+      systemRow,
+      constraintsRow,
       scopeRow,
       budgetRow,
       previewHead,
       preview,
+      previewSize,
       previewHint,
     )
     inner.append(advanced)
@@ -1266,12 +1308,23 @@ export class AiConfigPanel {
       else next.system = system.value
       if (constraints.value.trim() === '') delete next.constraints
       else next.constraints = constraints.value
-      if (outputKind === 'text') next.output = 'text'
-      else delete next.output
-      const allowed = readAllow()
-      if (outputKind === 'text') delete next.allow
-      else if (allowed.length === PROPOSABLE_COMMANDS.length) delete next.allow
-      else next.allow = allowed
+      if (raw) {
+        // 完整提示词只对文本产物成立；写侧合同（allow）不参与
+        next.raw = true
+        next.output = 'text'
+        delete next.allow
+      } else {
+        delete next.raw
+        if (outputKind === 'text') {
+          next.output = 'text'
+          delete next.allow
+        } else {
+          delete next.output
+          const allowed = readAllow()
+          if (allowed.length === PROPOSABLE_COMMANDS.length) delete next.allow
+          else next.allow = allowed
+        }
+      }
       if (iconValue === '') delete next.icon
       else next.icon = iconValue
       return next
@@ -1292,14 +1345,45 @@ export class AiConfigPanel {
           properties: Object.fromEntries(current.context.properties.map((id) => [id, t('ui.ai.recipe.sampleValue')])),
         }
         const rendered = renderAiRecipePrompt(current, sample)
-        preview.textContent = `${rendered.system}\n\n${rendered.user}`
-      } catch {
-        preview.textContent = ''
+        const text = `${rendered.system}\n\n${rendered.user}`
+        preview.textContent = text
+        previewSize.textContent = t('ui.ai.recipePreviewSize', { n: String(text.length) })
+      } catch (err) {
+        // 未知变量等错误就地显示：空白预览会被读成「配方没问题」
+        preview.textContent = err instanceof Error ? err.message : String(err)
+        previewSize.textContent = ''
       }
+    }
+    /**
+     * 模式切换只改可见面，不搬字段：完整提示词与结构化共用同一份 system /
+     * instruction / 预算；切回来值还在。唯一强制的是「完整 → 文本产物」。
+     */
+    const syncMode = (): void => {
+      if (raw) {
+        outputKind = 'text'
+        outputSel.value = 'text'
+      }
+      const isRaw = raw
+      scopeRow.hidden = isRaw || outputKind === 'text'
+      constraintsRow.hidden = isRaw
+      contextRow.hidden = isRaw
+      const systemLabel = systemRow.querySelector<HTMLElement>('.settings-label')
+      if (systemLabel) systemLabel.textContent = t(isRaw ? 'ui.ai.recipeSystemRaw' : 'ui.ai.recipeSystem')
+      const instructionLabel = instructionRow.querySelector<HTMLElement>('.settings-label')
+      if (instructionLabel) {
+        instructionLabel.textContent = t(isRaw ? 'ui.ai.recipeUserRaw' : 'ui.ai.recipeUser')
+      }
+      instructionHint.textContent = t(isRaw ? 'ui.ai.recipeInstructionHintRaw' : 'ui.ai.recipeInstructionHint')
+      promptModeHint.textContent = t(isRaw ? 'ui.ai.promptModeHintRaw' : 'ui.ai.promptModeHintStructured')
+      instruction.rows = isRaw ? 8 : 3
+      system.rows = isRaw ? 6 : 3
+      if (isRaw) advanced.open = true
+      syncBudgetVisibility()
+      refreshPreview()
     }
     inner.addEventListener('input', refreshPreview)
     inner.addEventListener('change', refreshPreview)
-    refreshPreview()
+    syncMode()
 
     const actions = document.createElement('div')
     actions.className = 'ai-recipe-actions'
@@ -1307,6 +1391,16 @@ export class AiConfigPanel {
       if (outputKind !== 'text' && readAllow().length === 0) {
         this.deps.toast?.(t('ui.ai.recipeScopeEmpty'), 'warn')
         return
+      }
+      if (raw) {
+        const unknown = unknownRawVariables(instruction.value)
+        if (unknown.length > 0) {
+          this.deps.toast?.(
+            t('ui.ai.recipeUnknownVar', { names: unknown.map((n) => `{{${n}}}`).join(', ') }),
+            'warn',
+          )
+          return
+        }
       }
       const candidate = readRecipe()
       const issues = validateAiRecipe(candidate)
