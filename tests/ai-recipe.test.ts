@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   allAiRecipes,
   builtinAiRecipes,
+  enabledAiRecipes,
   normalizeAiRecipes,
   renderAiRecipePrompt,
   resolveAiRecipe,
@@ -31,17 +32,24 @@ function recipe(over: Partial<AiRecipe> = {}): AiRecipe {
 
 test('builtins: one protocol, icon is a scoped preset, context is explicit', () => {
   const list = builtinAiRecipes()
-  assert.deepEqual(list.map((r) => r.id), ['builtin/icon', 'builtin/organize'])
-  assert.deepEqual(list.map((r) => r.icon), ['lucide:sparkles', 'lucide:wand-sparkles'])
+  assert.deepEqual(list.map((r) => r.id), ['builtin/icon', 'builtin/organize', 'builtin/summarize'])
+  assert.deepEqual(list.map((r) => r.icon), ['lucide:sparkles', 'lucide:wand-sparkles', 'lucide:file-text'])
   assert.deepEqual(list[0]!.allow, ['core.block/set-icon'], 'the icon preset is just a narrow scope')
   assert.equal(list[1]!.allow, undefined, 'the generic recipe allows every proposable capability')
   assert.deepEqual(list[0]!.context, { blocks: true, children: true, candidates: false, properties: [] })
   assert.deepEqual(list[1]!.context, { blocks: true, children: true, candidates: true, properties: [] })
-  for (const r of list) {
+  for (const r of list.slice(0, 2)) {
     assert.ok(r.instruction.trim() !== '', 'a recipe must say what to do')
+    assert.equal(r.output, undefined, 'steps is the default output')
     assert.deepEqual(r.budget, { maxBlocks: 20, maxChildren: 6, maxChars: 80 })
     assert.deepEqual(validateAiRecipe(r), [])
   }
+  // 总结是文本输出：读正文＋子块，不带候选，预算按一本书的摘录量级
+  const sum = list[2]!
+  assert.equal(sum.output, 'text')
+  assert.deepEqual(sum.context, { blocks: true, children: true, candidates: false, properties: [] })
+  assert.deepEqual(sum.budget, { maxBlocks: 20, maxChildren: 500, maxChars: 4000 })
+  assert.deepEqual(validateAiRecipe(sum), [])
 })
 
 test('resolve: id lookup only; the caller owns the default fallback', () => {
@@ -64,7 +72,12 @@ test('normalize: custom-only, invalid dropped, first duplicate wins, cap 50', ()
   assert.equal(out[0]!.name, 'Test')
   assert.ok(!out.some((r) => r.id.startsWith('builtin/')))
   assert.equal(new Set(out.map((r) => r.id)).size, 50)
-  assert.deepEqual(allAiRecipes([valid]).map((r) => r.id), ['builtin/icon', 'builtin/organize', 'custom/a'])
+  assert.deepEqual(allAiRecipes([valid]).map((r) => r.id), [
+    'builtin/icon',
+    'builtin/organize',
+    'builtin/summarize',
+    'custom/a',
+  ])
 })
 
 test('normalize: extra fields are stripped so a recipe cannot carry a model or key', () => {
@@ -164,6 +177,33 @@ test('render: unselected reads are omitted; children add indented lines; budget 
     instruction: 'Do the thing.',
     blocks: [{ id: 'b1' }, { id: 'b2' }],
   })
+})
+
+test('output: text envelope carries no step forms; bad output is rejected; normalize keeps it', () => {
+  const text = recipe({ output: 'text' })
+  const out = renderAiRecipePrompt(text, { blocks: [] })
+  assert.match(out.system, /summary text only/)
+  assert.doesNotMatch(out.system, /"steps"/)
+  assert.doesNotMatch(out.system, /core\.tags\/add/)
+  assert.deepEqual(validateAiRecipe(text), [])
+  assert.ok(validateAiRecipe(recipe({ output: 'bogus' as never })).includes('bad-output'))
+  assert.equal(normalizeAiRecipes([text])[0]!.output, 'text')
+  assert.equal(normalizeAiRecipes([recipe({ id: 'custom/plain' })])[0]!.output, undefined, 'absent stays absent (steps)')
+})
+
+test('enabled: undefined means every builtin (derived, not a literal list); stored list wins both ways', () => {
+  const custom = recipe({ id: 'custom/a' })
+  assert.deepEqual(enabledAiRecipes([custom], undefined).map((r) => r.id), [
+    'builtin/icon',
+    'builtin/organize',
+    'builtin/summarize',
+  ])
+  assert.deepEqual(
+    enabledAiRecipes([custom], ['builtin/summarize', 'custom/a']).map((r) => r.id),
+    ['builtin/summarize', 'custom/a'],
+    'a builtin can be switched off and a custom one on, by the same list',
+  )
+  assert.deepEqual(enabledAiRecipes([custom], []).map((r) => r.id), [], 'empty list hides the whole AI group')
 })
 
 test('render: envelope forms follow the recipe scope', () => {

@@ -346,9 +346,13 @@ export function createEditorEvents(deps: EditorEventsDeps) {
         )
       },
       onRun: () => pickRunTarget(block.id),
-      recipes: () => allAiRecipes(prefs().aiRecipes).map((r) => ({ id: r.id, name: aiRecipeLabel(r) })),
+      // 自动化分支要的是可执行步骤：文本配方（总结类）没有步骤可存，不进选择器
+      recipes: () =>
+        allAiRecipes(prefs().aiRecipes)
+          .filter((r) => r.output !== 'text')
+          .map((r) => ({ id: r.id, name: aiRecipeLabel(r) })),
       defaultRecipeId: () => {
-        const recipes = allAiRecipes(prefs().aiRecipes)
+        const recipes = allAiRecipes(prefs().aiRecipes).filter((r) => r.output !== 'text')
         return recipes.find((r) => r.id === 'builtin/organize')?.id ?? recipes[0]?.id ?? ''
       },
       onToggle: (on) => {

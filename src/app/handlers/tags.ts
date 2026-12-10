@@ -129,6 +129,20 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     app.openAiRecipeSteps(ids, recipeId)
     return true
   },
+  /**
+   * **文本配方**（总结类）：与步骤配方同一条目标解析，产物不执行——
+   * 审阅面决定复制还是插入为子块，写仍归宿主的一个事务口。
+   */
+  'core.ai/summarize': (a, app) => {
+    const recipeId = S(a.recipeId) || 'builtin/summarize'
+    const ids = aiTargetIds(a, app)
+    if (ids.length === 0) {
+      app.toast(t('ui.ai.steps.noSelection'), 'info')
+      return false
+    }
+    app.openAiRecipeText(ids, recipeId)
+    return true
+  },
   'core.block/configure': (a, app) => {
     const id = S(a.blockId) || curBlock(app)
     if (!id) return false

@@ -2206,6 +2206,15 @@
     animation: none;
   }
 }
+/* 文本配方审阅面：模型回的全文按原样分行呈现，长了在自己盒里滚，不撑浮层 */
+.ai-text-body {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 50vh;
+  overflow-y: auto;
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text);
+}
 .icon-proposals-list {
   display: flex;
   flex-direction: column;

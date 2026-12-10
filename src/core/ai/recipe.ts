@@ -40,8 +40,15 @@ export interface AiRecipe {
   /**
    * 这份配方最多能出哪些能力（可提案命令的子集）。缺省＝全部。
    * 只收窄、不放宽：注册表之外的命令在验证阶段就拒收。
+   * 只对 `steps` 输出有意义；`text` 输出不读它。
    */
   allow?: readonly string[]
+  /**
+   * 产物去向：`steps`＝模型提议一组可执行步骤（缺省，存量配方全是这一种）；
+   * `text`＝模型直接回一段文本，由审阅面决定复制或插入为子块。
+   * 两条管道共用目标/读取/预算，只在输出合同与落点分家。
+   */
+  output?: 'steps' | 'text'
 }
 
 export interface AiRecipeValues {
@@ -67,6 +74,15 @@ function stepsEnvelope(allow?: readonly string[]): string {
     (extras === '' ? '' : `${extras} `) +
     'If a tag, property or choice is missing, put a short suggestion in "drafts" instead of creating it. ' +
     'Skip blocks you cannot judge. Do not explain.'
+  )
+}
+
+/** 文本输出合同：产物是一段可读文本，不走步骤 JSON；结构由 instruction 定，合同只禁套话与前言 */
+function textEnvelope(): string {
+  return (
+    'Reply with the summary text only, in the language of the input. ' +
+    'No JSON, no preamble, no explanation of what you did. ' +
+    'Keep facts and citations from the input; do not invent content that is not there.'
   )
 }
 
@@ -111,9 +127,24 @@ function organizeBuiltin(): AiRecipe {
   }
 }
 
+function summarizeBuiltin(): AiRecipe {
+  return {
+    id: 'builtin/summarize',
+    name: 'Summarize',
+    icon: 'lucide:file-text',
+    system: 'You summarize notes for a person. The summary is read later, on its own.',
+    // 目标级：总结什么由读取面决定（正文＋子块），多长由预算管
+    instruction: t('ui.ai.recipe.summarizeInstruction'),
+    context: { blocks: true, children: true, candidates: false, properties: [] },
+    // 书的摘录量级：子块按数百行、正文按数千字；不够时复制配方调预算
+    budget: { maxBlocks: 20, maxChildren: 500, maxChars: 4000 },
+    output: 'text',
+  }
+}
+
 /** Fresh records on every call: callers must not be able to mutate a shared builtin. */
 export function builtinAiRecipes(): readonly AiRecipe[] {
-  return [iconBuiltin(), organizeBuiltin()]
+  return [iconBuiltin(), organizeBuiltin(), summarizeBuiltin()]
 }
 
 /**
@@ -123,6 +154,7 @@ export function builtinAiRecipes(): readonly AiRecipe[] {
 export function aiRecipeLabel(recipe: AiRecipe): string {
   if (recipe.id === 'builtin/icon') return t('ui.ai.builtin.icon')
   if (recipe.id === 'builtin/organize') return t('ui.ai.builtin.organize')
+  if (recipe.id === 'builtin/summarize') return t('ui.ai.builtin.summarize')
   return recipe.name
 }
 
@@ -145,6 +177,7 @@ export function validateAiRecipe(v: unknown): string[] {
       'bad-budget',
       'bad-allow',
       'bad-icon',
+      'bad-output',
     ]) {
       issues.add(code)
     }
@@ -157,6 +190,7 @@ export function validateAiRecipe(v: unknown): string[] {
   if ('scene' in v) issues.add('bad-scene')
   if ('kind' in v) issues.add('bad-kind')
   if (v.icon !== undefined && !isNonEmptyString(v.icon)) issues.add('bad-icon')
+  if (v.output !== undefined && v.output !== 'steps' && v.output !== 'text') issues.add('bad-output')
   if (typeof v.system !== 'string') issues.add('bad-system')
   if (typeof v.instruction !== 'string') issues.add('bad-user')
 
@@ -224,6 +258,7 @@ export function normalizeAiRecipes(raw: unknown): AiRecipe[] {
       context: { ...r.context, properties: [...r.context.properties] },
       budget: { ...r.budget },
       ...(r.allow === undefined ? {} : { allow: [...r.allow] }),
+      ...(r.output === undefined ? {} : { output: r.output }),
     })
     if (out.length === 50) break
   }
@@ -238,6 +273,19 @@ export function allAiRecipes(custom: readonly AiRecipe[]): readonly AiRecipe[] {
 /** Resolve by id; the caller owns the fallback (default recipe / builtin). */
 export function resolveAiRecipe(custom: readonly AiRecipe[], id: string): AiRecipe | null {
   return allAiRecipes(custom).find((r) => r.id === id) ?? null
+}
+
+/**
+ * 菜单里启用的配方：id 清单没存过（undefined）＝全部内置（从 builtin 表派生，
+ * 加一条内置自动进默认，不另写一份字面量名单）；存过就严格按清单，
+ * 内置同样可取消。作用域只有一个——块菜单的 AI 子菜单。
+ */
+export function enabledAiRecipes(
+  custom: readonly AiRecipe[],
+  ids: readonly string[] | undefined,
+): readonly AiRecipe[] {
+  const enabled = new Set(ids ?? builtinAiRecipes().map((r) => r.id))
+  return allAiRecipes(custom).filter((r) => enabled.has(r.id))
 }
 
 /**
@@ -263,5 +311,6 @@ export function renderAiRecipePrompt(recipe: AiRecipe, values: AiRecipeValues): 
     ...(recipe.context.candidates && values.candidates !== undefined ? { candidates: values.candidates } : {}),
     ...(recipe.context.properties.length > 0 ? { properties: values.properties ?? {} } : {}),
   })
-  return { system: `${recipe.system}\n\n${stepsEnvelope(recipe.allow)}`, user }
+  const envelope = recipe.output === 'text' ? textEnvelope() : stepsEnvelope(recipe.allow)
+  return { system: `${recipe.system}\n\n${envelope}`, user }
 }

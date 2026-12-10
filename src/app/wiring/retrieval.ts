@@ -22,7 +22,7 @@ import type { TriggerQuery } from '../../view/editor/editor-events.ts'
 import type { Prefs, Workspace } from '../../core/infra/workspace.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import { t } from '../../core/infra/msg.ts'
-import { aiRecipeLabel, allAiRecipes } from '../../core/ai/recipe.ts'
+import { aiRecipeLabel, allAiRecipes, enabledAiRecipes } from '../../core/ai/recipe.ts'
 
 /** 被否掉的触发出现：Esc／点外关掉浮层后字还留着，判定再认出这一次就不弹 */
 type TriggerDismissed = Pick<TriggerQuery, 'blockId' | 'ch' | 'from'>
@@ -62,11 +62,9 @@ export interface RetrievalDeps {
 export function setupRetrieval(deps: RetrievalDeps) {
   const { ws, kb, layers, uiCtx, keyHints, isMac, prefs, getEd, getRegistry, getPanels, scheduleDeviceSave } = deps
 
-  /** 右键菜单里启用的 AI 配方（库态）；缺省＝两条内置 */
-  const aiMenuRecipes = (): readonly ReturnType<typeof allAiRecipes>[number][] => {
-    const enabled = prefs().aiMenuRecipes ?? ['builtin/icon', 'builtin/organize']
-    return allAiRecipes(prefs().aiRecipes).filter((r) => enabled.includes(r.id))
-  }
+  /** 右键菜单里启用的 AI 配方（库态）；缺省＝全部内置（core 一份派生，不在此另写名单） */
+  const aiMenuRecipes = (): readonly ReturnType<typeof allAiRecipes>[number][] =>
+    enabledAiRecipes(prefs().aiRecipes, prefs().aiMenuRecipes)
 
   /**
    * **自动化的面板投影**（派生的动态命令，不是第二张命令表）：
@@ -829,22 +827,18 @@ function showMenu(req: MenuRequest): void {
        */
       resolveSubmenu: (row) => {
         if (!row.submenu) return []
-        // AI 子菜单由「右键菜单」配置驱动：内置两条按命令走，自定义配方走通用命令
+        // AI 子菜单由配方卡头开关驱动；分发按产出去向，不按配方 id——
+        // 新内置配方只加数据即有行，步骤走 apply-recipe，文本走 summarize
         if (row.submenu === 'blockAi/') {
           return aiMenuRecipes().map((r) =>
             stampTarget(
               {
                 id: `ai-recipe/${r.id}`,
                 label: aiRecipeLabel(r),
-                icon: r.icon ?? (r.id === 'builtin/organize' ? 'lucide:wand-sparkles' : 'lucide:sparkles'),
+                icon: r.icon ?? 'lucide:sparkles',
                 group: 'blockAi/1',
-                command:
-                  r.id === 'builtin/icon'
-                    ? 'core.ai/set-icons'
-                    : r.id === 'builtin/organize'
-                      ? 'core.ai/apply-steps'
-                      : 'core.ai/apply-recipe',
-                ...(r.id.startsWith('builtin/') ? {} : { args: { recipeId: r.id } }),
+                command: r.output === 'text' ? 'core.ai/summarize' : 'core.ai/apply-recipe',
+                args: { recipeId: r.id },
                 hint: '',
               },
               req.target,

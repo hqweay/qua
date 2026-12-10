@@ -22554,11 +22554,13 @@ await check('M3e AI：单块菜单有 AI 子菜单；单块能配图标；提示
   await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
   await page.locator('[data-ai-field="defaultModel"]').blur()
   await page.waitForTimeout(300)
-  // 右键菜单是配置出来的：关掉「整理」，子菜单应只剩「配图标」
-  await page.locator('[data-ai-menu-recipes]').click()
+  // 右键菜单是配置出来的：配方卡头开关关掉「整理」，子菜单应只剩「配图标」（及默认开的「总结」）
+  await page.locator('[data-ai-recipe-enabled="builtin/organize"]').click()
   await page.waitForTimeout(300)
-  await page.locator('.layer-item', { hasText: '整理' }).click()
-  await page.waitForTimeout(200)
+  const organizeOff = await page.evaluate(
+    () => document.querySelector('[data-ai-recipe-enabled="builtin/organize"]')?.dataset.on ?? '',
+  )
+  assert(organizeOff === '0', `关掉整理后卡头开关要落到停用态：${organizeOff}`)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(200)
   await page.keyboard.press('Escape')
@@ -23118,6 +23120,96 @@ await check('M3k AI 配方：事件命中先弹确认，点击前零请求、点
 
   await ctx.close()
   return '事件命中先弹确认；点击前零请求；点击后一次请求并进入步骤审阅'
+})
+
+/**
+ * **M3l AI 文本配方（总结）**：产物不是步骤、是一段文本。
+ * 钉四件事：① 请求不带 JSON 模式且提示词带子块摘录；② 审阅面看全文、审阅前零写入；
+ * ③ 「插入为子块」把文本落成目标块的最后一个子块；④ 一次 ⌘Z 全回。
+ */
+await check('M3l AI 总结：文本审阅、零预写、插入为子块、一次撤销', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'zh-CN' })
+  await ctx.addInitScript(() => {
+    window.__aiTextAsked = null
+    window.qua = {
+      platform: 'web',
+      libraryInfo: async () => ({ status: 'ok', id: 'demo', name: 'demo', hasContent: true }),
+      save: async () => ({ ok: true }),
+      aiProbe: async () => ({ ok: true, models: ['alpha-1'] }),
+      aiChat: async (req) => {
+        window.__aiTextAsked = req
+        return { ok: true, text: '这是总结正文。\n第二行要点。' }
+      },
+      aiHasSecret: async () => ({ ok: true, has: true }),
+      aiSetSecret: async () => ({ ok: true }),
+    }
+  })
+  const { page } = await openPage(browser, ctx, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'ai' }))
+  await page.waitForTimeout(300)
+  await page.locator('[data-ai-add]').click()
+  await page.waitForTimeout(200)
+  await page.locator('[data-ai-field="baseUrl"]').fill('https://api.example.test')
+  await page.locator('[data-ai-field="defaultModel"]').fill('alpha-1')
+  await page.locator('[data-ai-field="defaultModel"]').blur()
+  await page.waitForTimeout(250)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(250)
+
+  const ids = await page.evaluate(() => {
+    const hex = (n) => n.toString(16).padStart(32, '0')
+    const bookId = hex(0xa3c101)
+    const mk = (id, text, children = []) => ({
+      id,
+      content: [{ t: 'text', v: text }],
+      children,
+      created: 1,
+      modified: 1,
+      props: {},
+    })
+    window.__qua.forceForest((forest) => {
+      forest.push(
+        mk(bookId, '摘录之书', [mk(hex(0xa3c102), '摘录甲内容'), mk(hex(0xa3c103), '摘录乙内容')]),
+      )
+    })
+    return { bookId }
+  })
+  const kidTexts = (bookId) =>
+    page.evaluate((id) => {
+      const book = window.__qua.__editor.store.find(id)
+      return (book?.children ?? []).map((c) => (c.content ?? []).map((r) => r.v ?? '').join(''))
+    }, bookId)
+
+  await page.evaluate(
+    (id) => window.__qua.invoke('core.ai/summarize', { recipeId: 'builtin/summarize', blockId: id }),
+    ids.bookId,
+  )
+  await page.locator('[data-ai-text-ready]').waitFor({ timeout: 5000 })
+  const asked = await page.evaluate(() => window.__aiTextAsked ?? null)
+  assert(asked?.json === false, `文本配方不许开 JSON 模式：${JSON.stringify(asked)}`)
+  const payload = JSON.parse(asked.user)
+  assert(
+    payload.blocks?.length === 1 && payload.blocks[0].text.includes('摘录甲内容'),
+    `提示词要带子块摘录：${asked.user}`,
+  )
+  const body = await page.evaluate(() => document.querySelector('[data-ai-text-body]')?.textContent ?? '')
+  assert(body.includes('这是总结正文'), `审阅面要看全文：${body}`)
+  assert((await kidTexts(ids.bookId)).length === 2, '审阅前不许写入：关掉浮层就该什么都没发生')
+
+  await page.locator('[data-ai-text-insert]').click()
+  await page.waitForTimeout(400)
+  const afterInsert = await kidTexts(ids.bookId)
+  assert(
+    afterInsert.length === 3 && afterInsert[2].startsWith('这是总结正文'),
+    `插入后应是最后一个子块：${JSON.stringify(afterInsert)}`,
+  )
+  await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+  await page.waitForTimeout(400)
+  assert((await kidTexts(ids.bookId)).length === 2, '一次撤销应撤掉插入的子块')
+
+  await ctx.close()
+  return '文本配方不带 JSON 模式；提示词带子块；审阅前零写入；插入为末位子块；一次撤销全回'
 })
 
 /* ---------------------------------------------------------------- 全部页面（role 谓词） */

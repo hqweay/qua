@@ -92,6 +92,7 @@ import { capabilitySources } from './core/commands/capabilities.ts'
 import { aiRecipeLabel, resolveAiRecipe, renderAiRecipePrompt, type AiRecipe, type AiRecipeValues } from './core/ai/recipe.ts'
 import { newlyConflictedSteps, stepCurrentView, type AiStepCurrentDeps } from './core/ai/step-current.ts'
 import { openAiStepsPending, type AiStepsPending, type AiStepCandidates, type AiStepRow } from './ui/overlay/ai-steps.ts'
+import { openAiTextPending } from './ui/overlay/ai-text.ts'
 import { syncModeOf, syncPhaseOf, type SyncFacts } from './core/sync/sync-phase.ts'
 import { syncIndicatorOf } from './core/sync/sync-status.ts'
 import { assetGapNoticesOf } from './core/sync/asset-gaps.ts'
@@ -1779,6 +1780,48 @@ function renderRecipeOrToast(recipe: AiRecipe, values: AiRecipeValues): { system
     app.toast(t('ui.ai.recipeInvalid', { issues: 'render' }), 'warn')
     return null
   }
+}
+
+type AiChatFn = NonNullable<LibraryBridge['aiChat']>
+type AiChatResult = { ok?: boolean; text?: string; reason?: string } | null
+
+/** 问模型一次并收成统一形状：步骤管道要 JSON、文本管道要原文，差别只在 `json` 这一个开关 */
+function makeAiChat(
+  aiChat: AiChatFn,
+  target: NonNullable<ReturnType<typeof resolveAiTarget>>,
+): (system: string, user: string, json: boolean) => Promise<AiChatResult> {
+  return async (system, user, json) => {
+    const raw: unknown = await aiChat({
+      configId: target.config.id,
+      baseUrl: target.config.baseUrl,
+      model: target.model,
+      system,
+      user,
+      json,
+    }).catch(() => null)
+    if (raw === null || typeof raw !== 'object') return null
+    const r = raw as { ok?: unknown; text?: unknown; reason?: unknown }
+    return {
+      ok: typeof r.ok === 'boolean' ? r.ok : undefined,
+      text: typeof r.text === 'string' ? r.text : undefined,
+      reason: typeof r.reason === 'string' ? r.reason : undefined,
+    }
+  }
+}
+
+/**
+ * 文本配方的落点：生成文本成为目标块的**最后一个子块**（摘要在摘录之后进来，
+ * 不插队到子块中间）。写走 `runTx` 同一口，撤销与手动新建子块同路。
+ */
+function insertAiTextAsChild(parentId: string, text: string): boolean {
+  const parent = kb.get(parentId)
+  if (!parent) return false
+  const at = parent.children.length
+  const block = mkBlock(text)
+  runTx((tx) => tx.insert(block, parentId, at))
+  repaintBlock(parentId)
+  app.toast(t('ui.ai.text.inserted'), 'ok')
+  return true
 }
 
 /* Event hits are queued until after startup; the network call happens only after explicit confirmation. */
@@ -4274,6 +4317,81 @@ const app: App = {
       recipeId,
     )
   },
+  /**
+   * **AI 文本配方**（如总结）：与步骤管道同一条「取内容 → 问模型」，
+   * 产物是原文而不是步骤——审阅面看全文，人决定复制还是插入为子块。
+   * 插入落在第一块下面（菜单进来时目标只有一块；多选时以第一块为锚）。
+   */
+  openAiRecipeText: (ids, recipeId) => {
+    const anchor = mainEd.blockEl(ids[0] ?? '')?.getBoundingClientRect() ?? null
+    let cancelled = false
+    const aiChat = LIBRARY_BRIDGE?.aiChat
+    const recipe = aiRecipeFor(recipeId)
+    if (!recipe || recipe.output !== 'text') {
+      app.toast(t('ui.ai.recipeMissing'), 'warn')
+      return
+    }
+    const target = resolveAiTarget(prefs().ai, recipe.id)
+    if (!target || !aiChat) {
+      app.toast(t('ui.ai.noConfig'), 'warn')
+      return
+    }
+    const items = ids
+      .map((id) => ({ id, text: app.blockPromptText(id) }))
+      .filter((i) => i.text.trim() !== '')
+    if (items.length === 0) {
+      app.toast(t('ui.ai.steps.noContent'), 'info')
+      return
+    }
+    const parentId = items[0]!.id
+    const chat = makeAiChat(aiChat, target)
+    const ask = (): void => {
+      void (async () => {
+        const pending = openAiTextPending({
+          layers,
+          anchor,
+          count: items.length,
+          onCancel: () => {
+            cancelled = true
+          },
+        })
+        const rendered = renderRecipeOrToast(recipe, aiRecipeValues(ids, undefined, recipe))
+        if (!rendered) {
+          pending.fail(t('ui.ai.recipeInvalid', { issues: 'render' }), () => app.openAiRecipeText(ids, recipeId))
+          return
+        }
+        const r = await chat(rendered.system, rendered.user, false)
+        if (cancelled) return
+        if (!r || r.ok !== true || typeof r.text !== 'string') {
+          const reason = typeof r?.reason === 'string' ? r.reason : 'bad-response'
+          pending.fail(aiReasonText(reason), () => app.openAiRecipeText(ids, recipeId))
+          return
+        }
+        const text = r.text.trim()
+        if (text === '') {
+          pending.fail(t('ui.ai.text.empty'), () => app.openAiRecipeText(ids, recipeId))
+          return
+        }
+        pending.fill({
+          text,
+          onCopy: () => {
+            const writing = navigator.clipboard?.writeText(text)
+            if (!writing) {
+              app.toast(t('ui.ai.text.copyFailed'), 'warn')
+              return
+            }
+            void writing
+              .then(() => app.toast(t('ui.toast.copied'), 'ok'))
+              .catch(() => app.toast(t('ui.ai.text.copyFailed'), 'warn'))
+          },
+          onInsert: () => {
+            insertAiTextAsChild(parentId, text)
+          },
+        })
+      })()
+    }
+    ask()
+  },
   openAiStepProposals: (ids, onApply, recipeId) => {
     const anchor = mainEd.blockEl(ids[0] ?? '')?.getBoundingClientRect() ?? null
     let cancelled = false
@@ -4319,23 +4437,8 @@ const app: App = {
       })),
     }
     const aiCandidates: AiApplyCandidates = { ...candidates, iconCatalog: ICON_CATALOG }
-    const chat = async (system: string, user: string): Promise<{ ok?: boolean; text?: string; reason?: string } | null> => {
-      const raw: unknown = await aiChat({
-        configId: target.config.id,
-        baseUrl: target.config.baseUrl,
-        model: target.model,
-        system,
-        user,
-        json: true,
-      }).catch(() => null)
-      if (raw === null || typeof raw !== 'object') return null
-      const r = raw as { ok?: unknown; text?: unknown; reason?: unknown }
-      return {
-        ok: typeof r.ok === 'boolean' ? r.ok : undefined,
-        text: typeof r.text === 'string' ? r.text : undefined,
-        reason: typeof r.reason === 'string' ? r.reason : undefined,
-      }
-    }
+    const askModel = makeAiChat(aiChat, target)
+    const chat = (system: string, user: string) => askModel(system, user, true)
     const ask = (): void => {
       void (async () => {
         pending = openAiStepsPending({

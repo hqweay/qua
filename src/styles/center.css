@@ -1421,6 +1421,11 @@
   flex-wrap: nowrap;
   gap: var(--ui-gap-1);
 }
+/* 卡头启停：开＝accent 实心态，关＝弱化，两态都靠颜色一眼分，不靠文字 */
+.ai-recipe-enabled[data-on='0'] {
+  color: var(--ui-text-tertiary);
+  opacity: 0.55;
+}
 .ai-recipe-empty {
   margin: 0;
 }

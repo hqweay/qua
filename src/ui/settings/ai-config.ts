@@ -20,7 +20,7 @@
  * 成功无声——转下一个字段时不该被 toast 打断；失败才就地标红。
  */
 import { aiConfigLabel, emptyAiConfig, normalizeBaseUrl, validateAiConfig, type AiConfig, type AiField, type AiModelPick, type AiPrefs } from '../../core/ai/config.ts'
-import { aiRecipeLabel, allAiRecipes, builtinAiRecipes, renderAiRecipePrompt, validateAiRecipe, type AiRecipe, type AiRecipeValues } from '../../core/ai/recipe.ts'
+import { aiRecipeLabel, allAiRecipes, builtinAiRecipes, enabledAiRecipes, renderAiRecipePrompt, validateAiRecipe, type AiRecipe, type AiRecipeValues } from '../../core/ai/recipe.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
@@ -100,7 +100,7 @@ export interface AiConfigDeps {
   aiRecipes: () => readonly AiRecipe[]
   /** 只写自定义配方 */
   saveAiRecipes: (next: readonly AiRecipe[]) => void
-  /** 右键菜单里展示哪些 AI 配方（库态）；缺省＝两条内置 */
+  /** 右键菜单里展示哪些 AI 配方（库态，配方卡头开关写）；缺省＝全部内置 */
   aiMenuRecipes: () => readonly string[] | undefined
   saveAiMenuRecipes: (ids: readonly string[]) => void
   /** 常开多选菜单：勾选即回写，菜单不关（与自动化步骤菜单同一条原语） */
@@ -202,7 +202,7 @@ export class AiConfigPanel {
       return
     }
     const ai = this.deps.ai()
-    const parts: HTMLElement[] = [this.sectionConfigs(ai), this.sectionModel(ai), this.sectionRecipes(), this.sectionMenu()]
+    const parts: HTMLElement[] = [this.sectionConfigs(ai), this.sectionModel(ai), this.sectionRecipes()]
     this.root.replaceChildren(...parts)
     this.afterRender()
     // 密钥状态可能是第一次进这一页才要知道的
@@ -784,32 +784,36 @@ export class AiConfigPanel {
     return wrap
   }
 
-  /** 右键菜单里展示哪些配方：一个多选；空选＝菜单里没有 AI 组 */
-  private sectionMenu(): HTMLElement {
-    const sec = document.createElement('section')
-    sec.className = 'settings-sec'
-    sec.dataset.settings = 'ai-menu'
-    sec.append(sectionHead('ui.ai.menu', 'ui.ai.menuHint'))
-
-    const recipes = allAiRecipes(this.deps.aiRecipes())
-    const enabled = new Set(this.deps.aiMenuRecipes() ?? ['builtin/icon', 'builtin/organize'])
-    if (recipes.length === 0) {
-      const empty = document.createElement('p')
-      empty.className = 'ai-recipe-empty'
-      empty.textContent = t('ui.ai.recipeEmpty')
-      sec.append(empty)
-      return sec
-    }
-    sec.append(
-      this.multiRow(
-        'ui.ai.menuRecipes',
-        recipes.map((r) => ({ value: r.id, label: aiRecipeLabel(r) })),
-        enabled,
-        (next) => this.deps.saveAiMenuRecipes(recipes.map((r) => r.id).filter((id) => next.has(id))),
-        'aiMenuRecipes',
-      ),
+  /**
+   * 这份配方在不在块菜单里：状态住在配方卡头上（与自动化启停同一位置），
+   * 不再另开一段按名字复述名单。缺省清单由 core 派生（全部内置）。
+   */
+  private recipeMenuToggle(recipe: AiRecipe): HTMLButtonElement {
+    const enabled = new Set(
+      enabledAiRecipes(this.deps.aiRecipes(), this.deps.aiMenuRecipes()).map((r) => r.id),
     )
-    return sec
+    const on = enabled.has(recipe.id)
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'ui-btn ai-icon-btn ai-recipe-enabled'
+    btn.dataset.aiRecipeEnabled = recipe.id
+    btn.dataset.on = on ? '1' : '0'
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false')
+    const tip = t(on ? 'ui.ai.recipeMenuOn' : 'ui.ai.recipeMenuOff')
+    btn.dataset.tip = tip
+    btn.setAttribute('aria-label', tip)
+    renderIcon(btn, 'lucide:power', 'power', 'sm')
+    btn.addEventListener('click', () => {
+      const next = new Set(enabled)
+      if (on) next.delete(recipe.id)
+      else next.add(recipe.id)
+      const ordered = allAiRecipes(this.deps.aiRecipes())
+        .map((r) => r.id)
+        .filter((id) => next.has(id))
+      this.deps.saveAiMenuRecipes(ordered)
+      this.render()
+    })
+    return btn
   }
 
   private recipeCard(recipe: AiRecipe): HTMLElement {
@@ -842,6 +846,7 @@ export class AiConfigPanel {
 
     const actions = document.createElement('div')
     actions.className = 'ai-recipe-actions'
+    actions.append(this.recipeMenuToggle(recipe))
     if (!builtin) {
       const edit = this.recipeAction('ui.ai.recipeAction.edit', 'edit', 'pencil', () => {
         this.setRecipeEditorOpen(card, this.openRecipeId !== recipe.id)
@@ -1184,10 +1189,11 @@ export class AiConfigPanel {
     advancedCaret.className = 'ai-adv-caret'
     renderIcon(advancedCaret, 'lucide:chevron-right', 'chevron-right', 'sm')
     advancedHead.append(advancedCaret, document.createTextNode(t('ui.ai.recipeAdvanced')))
+    // 能力范围只对 steps 输出有意义；文本配方没有步骤可收窄，不摆这一行
     advanced.append(
       advancedHead,
       this.recipeField(t('ui.ai.recipeSystem'), system, 'system'),
-      scopeRow,
+      ...(recipe.output === 'text' ? [] : [scopeRow]),
       budgetRow,
       previewHead,
       preview,
@@ -1216,7 +1222,8 @@ export class AiConfigPanel {
         },
       }
       const allowed = readAllow()
-      if (allowed.length === PROPOSABLE_COMMANDS.length) delete next.allow
+      if (next.output === 'text') delete next.allow
+      else if (allowed.length === PROPOSABLE_COMMANDS.length) delete next.allow
       else next.allow = allowed
       if (iconValue === '') delete next.icon
       else next.icon = iconValue
@@ -1250,7 +1257,7 @@ export class AiConfigPanel {
     const actions = document.createElement('div')
     actions.className = 'ai-recipe-actions'
     const save = this.recipeAction('ui.ai.recipeSave', 'save', 'circle-check', () => {
-      if (readAllow().length === 0) {
+      if (recipe.output !== 'text' && readAllow().length === 0) {
         this.deps.toast?.(t('ui.ai.recipeScopeEmpty'), 'warn')
         return
       }
