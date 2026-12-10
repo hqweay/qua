@@ -675,7 +675,8 @@
    单选值同一个形状——文字＋尾部 ▾，点开是取值浮层。
    ⚠️ `.prop-select-pick` 是 button：宿主通用 `.popover button:not():not()` 是 0,3,1，
    双类只有 0,2,0 ⇒ 要三个类＋类型（`.popover.popover-obj … button.x` = 0,4,1）才在静息与 hover 两态都赢。 */
-.popover.popover-obj .popover-fields input.prop-input {
+.popover.popover-obj .popover-fields input.prop-input,
+.popover.popover-obj .popover-fields button.prop-ref {
   width: 100%;
   min-width: 0;
   /* 行高统一：文本/日期/下拉三种控件同高，扫一列字段时行与行不差一两个像素 */
@@ -698,7 +699,8 @@
   color: var(--ui-text);
 }
 .popover.popover-obj .popover-fields .prop-input:hover,
-.popover.popover-obj .popover-fields button.prop-select-pick:hover {
+.popover.popover-obj .popover-fields button.prop-select-pick:hover,
+.popover.popover-obj .popover-fields button.prop-ref:hover {
   background: var(--ui-bg-hover);
 }
 .popover.popover-obj .popover-fields .prop-input:focus {
@@ -709,8 +711,77 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-.popover.popover-obj .popover-fields .prop-row[data-pending='1'] button.prop-select-pick {
+.popover.popover-obj .popover-fields .prop-row[data-pending='1'] button.prop-select-pick,
+.popover.popover-obj .popover-fields .prop-row[data-pending='1'] button.prop-ref {
   color: var(--ui-text-tertiary);
+}
+/*
+  多值/资产控件的小键在浮层里定点复位（权重与上面的无框规则同一档 0,4,1，静息与 hover 都要压过通用按钮）：
+  `+` 追加与 `×` 摘项是值格里的尾件不是字段卡里的主按钮，被通用框一罩就变成方块（探针实测 30×31 带框盒）；
+  铅笔键（换目标）与资产投放区/摘要/选文件同理——几何归组件（blocks.css），这里只把通用框摘掉。
+*/
+.popover.popover-obj .popover-fields button.prop-chip-add {
+  border: 0;
+  background: none;
+  padding: 0 var(--ui-gap-1);
+  color: var(--ui-text-tertiary);
+  font: inherit;
+}
+.popover.popover-obj .popover-fields button.prop-chip-add:hover {
+  background: none;
+  color: var(--ui-text);
+}
+.popover.popover-obj .popover-fields button.prop-chip-x {
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  color: var(--ui-text-tertiary);
+  font: inherit;
+  line-height: 1;
+}
+.popover.popover-obj .popover-fields button.prop-chip-x:hover {
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+.popover.popover-obj .popover-fields button.prop-ref-change {
+  border: 1px solid var(--ui-border-subtle);
+  background: var(--ui-surface-sunken);
+  padding: 0;
+  color: var(--ui-text-tertiary);
+}
+.popover.popover-obj .popover-fields button.prop-ref-change:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.popover.popover-obj .popover-fields button.prop-asset-empty {
+  border: 0;
+  background: none;
+  padding: 0 var(--ui-gap-2);
+  color: var(--ui-text-tertiary);
+  font: inherit;
+}
+.popover.popover-obj .popover-fields button.prop-asset-empty:hover {
+  background: none;
+  color: var(--ui-text);
+}
+.popover.popover-obj .popover-fields button.prop-asset-summary {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+}
+.popover.popover-obj .popover-fields button.prop-asset-summary:hover {
+  background: none;
+  color: var(--ui-text);
+}
+.popover.popover-obj .popover-fields button.prop-asset-pick {
+  border: 0;
+  background: none;
+  padding: 0 var(--ui-gap-1);
+}
+.popover.popover-obj .popover-fields button.prop-asset-pick:hover {
+  background: none;
 }
 .popover-fields .prop-input::placeholder {
   color: var(--ui-text-tertiary);
@@ -725,7 +796,9 @@
   flex: none;
 }
 .popover-fields .prop-row[data-pending='1'] .prop-clear[data-drop-field='0'] {
-  display: none;
+  /* 与抽屉同一条（blocks.css `.prop-fields` 那份）：占位保留（值列右界不跳）、动作关掉 */
+  visibility: hidden;
+  pointer-events: none;
 }
 .popover-fields .prop-ref {
   text-align: start;
@@ -764,7 +837,10 @@
 }
 /* 通用按钮只服务「浮层里没挂原语、也不是 ghost 清空键」的那颗：
    `.ui-btn` 由原语定几何，`.prop-clear` 由它自己的 ghost 样式定几何 ——
-   否则这里更高的优先级会把两者都画成带框按钮（弹窗里按钮偏大、× 变方块的来源）。 */
+   否则这里更高的优先级会把两者都画成带框按钮（弹窗里按钮偏大、× 变方块的来源）。
+   ⚠️ 排除清单只加到这两枚为止：每多一枚 `:not()`，这条规则的权重就涨一档（0,3,1 → 0,4,1…），
+   会反过来压过下面按 0,4,1 校准的重置（实测：加六枚排除后无框控件全部变回带框）。
+   组件自己的小键（`+`／`×`／铅笔／资产投放区）一律在字段卡里定点重置，不往这里加排除。 */
 .popover button:not(.ui-btn):not(.prop-clear) {
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-sm);

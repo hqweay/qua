@@ -1090,8 +1090,9 @@
 }
 /*
   **富值行**：标签占第一行，值整宽落第二行。
-  值的形状决定行形 —— 图、别名清单、多值 chips、两行时间戳都不是「右半边的一格」；
-  塞进半宽值槽只会互相压。单行值（文本／日期／下拉）仍走标签左、值右的紧凑形。
+  内容的形状决定行形 —— 图的预览＋地址、别名清单、两行时间戳、inline 岛都不是
+  「右半边的一格」；塞进半宽值槽只会互相压。多值 chips 不是整宽内容（在值列里折行即可），
+  空值更没有内容可堆：待填行与单行值（文本／日期／下拉）同走标签左、值右的紧凑形。
 */
 .prop-row[data-stack='1'] {
   display: grid;
@@ -1157,6 +1158,11 @@
   content: '▾';
   margin-left: auto;
   flex: none;
+  /* 槽宽与原生日历指示盒同宽、字形居中：尾指示列（▾／日历）共一条中心线。
+     无槽时字形贴着控件右内边距（中心距右界约 7px），日历字形中心在自己盒子中央
+     （距右界约 13px），同列两枚图标差 6px 读成没对齐（截图探针实测）。 */
+  inline-size: var(--ui-icon-lg);
+  text-align: center;
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-2xs);
 }
@@ -1954,6 +1960,12 @@
 .ui-info:hover {
   color: var(--ui-text-secondary);
 }
+/* 取值按钮的包层撑满值列：与文本框同宽（浮层卡里 `.popover-fields .prop-pick` 本就是这一条）。
+   不撑满时按钮按内容缩着、右界随选项文字长短漂，与同列满宽的输入框对不齐。 */
+.prop-fields .prop-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 /* 字段行之间画分隔线：一列「标签＋值」靠线扫，不靠留白猜 */
 .prop-fields .prop-row[data-prop-id] {
   padding-block: var(--ui-gap-2);
@@ -1962,9 +1974,18 @@
   border-top: 1px solid var(--ui-border-subtle);
 }
 /* 空行上的 × 只在「本块自有字段」时是真动作（删这一栏）；标签声明来的空行
-   没有可清的值，画键等于给假动作。 */
+   没有可清的值，画键等于给假动作——但占位要留：`display:none` 会让这一行的值列
+   比有值行宽出一颗键，控件右界随填/空跳动。visibility 藏形、pointer-events 关动作，
+   hover/focus 时的现形规则（0,3,0）压不过本条（0,5,0）。
+   ⚠️ 浮层卡里同一条规则在 overlays.css，改口径要两处一起改。 */
 .prop-fields .prop-row[data-pending='1'] .prop-clear[data-drop-field='0'] {
-  display: none;
+  visibility: hidden;
+  pointer-events: none;
+}
+/* 行下管理档与抽屉同一条：非堆叠值槽垫到统一行高，chips 行不比输入行矮一截 */
+.blk-manage .prop-fields .prop-row:not([data-stack='1']) .prop-value {
+  min-block-size: var(--ui-row-h);
+  align-items: center;
 }
 /* 抽屉里的字段行是**表单行**：名称是 chrome（退一档），值才是内容。
    名称列按 40% 伸缩会在窄面板里留出一大片空缝，值控件被压在半边——

@@ -9,7 +9,7 @@
  */
 import type { Block, FieldRow, PropKind } from '../../core/index.ts'
 import { clickModsOf, COLOR_PROP, enginePropText, identityColorCss, isColorValue, isEngineProp } from '../../core/index.ts'
-import { allowsMany, displayNameOf, prop, refViewOf } from '../../core/index.ts'
+import { displayNameOf, prop, refViewOf } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { PropCreateMode } from '../../core/infra/ports.ts'
@@ -185,15 +185,16 @@ export function makeFieldRow(
   el.className = 'prop-row ui-row'
   el.dataset.propId = row.propId
   /**
-   * **值的形状决定行形**：图与多值不是「标签右边的一格」。半宽值槽里，
-   * 预览会贴到地址输入上、chips 会挤成一团；这时标签单占一行，值整宽落下。
-   * 单行值仍保持「标签左、值右」的紧凑形（扫一列字段时更快）。
+   * **值的形状（内容）决定行形，不填的属性没有形状**：堆叠只留给内容本身就占两条带的——
+   * `asset` 的预览＋地址（半宽槽里预览会贴到地址输入上）、`ref` 的 inline 岛（一台小编辑器）。
+   * 多值 chips 不是整宽内容：它们在值列里折行即可，按基数堆叠会让空多选／一枚短 chip
+   * 也独占下面一整行，与同列单值行错位（值列起点被推回标签列、行高翻倍）。
+   * 空值更没有内容可堆——任何 kind 的待填行都保持「标签左、值右」同一行。
    */
   if (
-    row.kind === 'asset' ||
-    (row.cardinality === 'many' && allowsMany(row.kind)) ||
+    (row.kind === 'asset' && row.filled) ||
     // inline 看法的值行：岛是一台块编辑器（带块级的行 chrome），半宽槽装不下——
-    // 与图／多值同一档：标签单占一行，值整宽落下
+    // 与图同一档：标签单占一行，值整宽落下
     (row.kind === 'ref' && row.filled && deps.refIsland !== undefined && refViewOf(row.def) === 'inline')
   )
     el.dataset.stack = '1'

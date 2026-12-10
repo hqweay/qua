@@ -365,6 +365,31 @@ export function makeCellEditor(
   if (kind === 'ref') {
     if (many) {
       const ids = valueListOf(row.value)
+      /**
+       * 空多值与单值 ref 同一副脸：值列里一枚「待填」按钮，点开选第一个目标（追加成数组）。
+       * 此前空态只有一枚裸 `+`，与单值空行的「待填」不是一个语言。
+       */
+      if (ids.length === 0 && deps?.pickRef && owner) {
+        const pick = deps.pickRef
+        const wrap = document.createElement('span')
+        wrap.className = 'prop-ref-value'
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'prop-input prop-ref'
+        btn.dataset.refId = ''
+        btn.dataset.tip = t('ui.props.pickRef')
+        const name = document.createElement('span')
+        name.className = 'prop-ref-name ui-ellipsis'
+        name.textContent = t('ui.props.pending')
+        btn.appendChild(name)
+        btn.addEventListener('click', () => {
+          pick(owner, row.propId, '', (targetId) => {
+            if (targetId !== '') send([targetId])
+          }, btn.getBoundingClientRect(), btn)
+        })
+        wrap.appendChild(btn)
+        return wrap
+      }
       const box = document.createElement('div')
       box.className = 'prop-multi-value'
       box.dataset.propMulti = '1'
@@ -490,6 +515,26 @@ export function makeCellEditor(
     const labels = row.currentChoiceLabels ?? []
     const iconOf = new Map((row.choices ?? []).map((c) => [c.id, c.icon]))
     const colorOf = new Map((row.choices ?? []).map((c) => [c.id, choiceColorCss(c)]))
+    /**
+     * 空多选与单选同一副脸：值列里一枚「待填 ▾」按钮点开多选菜单（有值后才换成 chips＋`+`）。
+     * 差别只在基数，空态不该是两种语言——裸 `+` 既不说「待填」，也不占值列该占的那一格。
+     */
+    if (ids.length === 0 && deps?.pickChoice && owner) {
+      const pick = deps.pickChoice
+      const box = document.createElement('span')
+      box.className = 'prop-pick'
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'prop-input prop-select-pick'
+      btn.dataset.tip = t('ui.props.pickChoiceMulti')
+      btn.textContent = t('ui.props.pending')
+      btn.addEventListener('click', (e) => {
+        e.preventDefault()
+        pick(owner, row.propId, ids, (next) => send(next.length === 0 ? undefined : next), btn.getBoundingClientRect())
+      })
+      box.appendChild(btn)
+      return box
+    }
     const box = document.createElement('div')
     box.className = 'prop-multi-value'
     box.dataset.propMulti = '1'
