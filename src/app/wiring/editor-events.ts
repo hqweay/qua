@@ -334,6 +334,15 @@ export function createEditorEvents(deps: EditorEventsDeps) {
           { el: anchorEl },
         )
       },
+      // 值格上的小编辑浮层（偏移／时刻）：内容归自动化身体造，这里只管开、关与跟随锚点
+      openAnchoredPopover: (anchorEl, build) => {
+        layers.openPopover(
+          (host) => build(host, () => layers.closePopover()),
+          () => anchorEl.getBoundingClientRect(),
+          undefined,
+          { el: anchorEl },
+        )
+      },
       onRun: () => pickRunTarget(block.id),
       recipes: () => allAiRecipes(prefs().aiRecipes).map((r) => ({ id: r.id, name: aiRecipeLabel(r) })),
       defaultRecipeId: () => {

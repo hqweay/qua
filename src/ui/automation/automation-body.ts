@@ -74,6 +74,11 @@ export interface AutomationBodyDeps {
   pickIcon(anchor: DOMRect, current: string, onPick: (icon: string) => void, trigger?: HTMLElement): void
   /** 日期选择弹窗（装配层开浮层：月历网格，与斜杠菜单「日期」同一份原语）；锚点传元素本身，浮层跟着它走 */
   pickDate(anchorEl: HTMLElement, onPick: (date: string) => void): void
+  /**
+   * 在锚点元素处开自由内容浮层（装配层只负责开/关与跟随，内容归这里造）：
+   * 偏移与时刻这类「刚在值格上点的编辑」必须贴着值格浮，不能甩到面板底部行内铺。
+   */
+  openAnchoredPopover(anchorEl: HTMLElement, build: (host: HTMLElement, close: () => void) => void): void
   /** 运行（目标选择也在装配层）：打开的选择器**就是「如果」的命中集**——
    * 有条件列命中块（外加「全部运行」一行），没条件才是全库可搜（每块都算数）。 */
   onRun(): void
@@ -1112,88 +1117,110 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       } else if (row.id === '__pick__') {
         deps.pickDate(anchorEl, (date) => {
           // datetime 目标日期只是形状的一半：时刻要用户给，不许默认零点（那是编造）
-          if (fmt === 'datetime') openTimeInput(step, date)
+          if (fmt === 'datetime') openTimeInput(step, date, anchorEl)
           else withStep(step, (args) => ({ ...args, value: date }))
         })
       } else if (row.id === '__offset__') {
-        openOffsetInput(step)
+        openOffsetInput(step, anchorEl)
       } else {
         withStep(step, (args) => ({ ...args, value: { ref: 'prop', prop: row.id } }))
       }
     }, t('ui.automation.pickValueTitle'))
   }
 
-  /** datetime 字面量的后半截：日期已在弹窗里选定，这里只收时刻（空着不写） */
-  const openTimeInput = (step: AutomationStep, date: string): void => {
-    const input = document.createElement('input')
-    input.type = 'time'
-    input.title = t('ui.automation.pickTime')
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        if (input.value === '') return
-        e.stopPropagation()
-        withStep(step, (args) => ({ ...args, value: `${date}T${input.value}` }))
-      } else if (e.key === 'Escape') {
-        input.remove()
-      }
+  /**
+   * datetime 字面量的后半截：日期已在弹窗里选定，这里只收时刻（空着不写）。
+   * 浮层贴着值格开（与日期弹窗同一锚点），不甩到面板底部行内铺——刚点的值格在眼前，
+   * 编辑面就该在眼前；回车先关浮层再写（写会触发整面重画，锚点元素会被换掉）。
+   */
+  const openTimeInput = (step: AutomationStep, date: string, anchorEl: HTMLElement): void => {
+    deps.openAnchoredPopover(anchorEl, (host, close) => {
+      const wrap = document.createElement('div')
+      wrap.className = 'blk-auto-inline'
+      const input = document.createElement('input')
+      input.type = 'time'
+      input.title = t('ui.automation.pickTime')
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          if (input.value === '') return
+          e.stopPropagation()
+          close()
+          withStep(step, (args) => ({ ...args, value: `${date}T${input.value}` }))
+        } else if (e.key === 'Escape') {
+          e.stopPropagation()
+          close()
+        }
+      })
+      wrap.appendChild(input)
+      host.appendChild(wrap)
+      requestAnimationFrame(() => {
+        if (input.isConnected) input.focus()
+      })
     })
-    showInline(input)
   }
 
-  /** 动态值的偏移编辑：一个数＋一个单位（一份 `offsetMinutes` 内部形状，界面按天／小时／分钟换算） */
-  const openOffsetInput = (step: AutomationStep): void => {
+  /** 动态值的偏移编辑：一个数＋一个单位（一份 `offsetMinutes` 内部形状，界面按天／小时／分钟换算），浮层贴着值格 */
+  const openOffsetInput = (step: AutomationStep, anchorEl: HTMLElement): void => {
     const cur = asTimeRef(step.args.value)
     if (!cur) return
-    const units = [
-      { f: 1440, label: t('ui.automation.unitDay') },
-      { f: 60, label: t('ui.automation.unitHour') },
-      { f: 1, label: t('ui.automation.unitMin') },
-    ]
-    const curMin = cur.offsetMinutes ?? 0
-    let unit = units[2]
-    if (curMin !== 0) unit = units.find((u) => curMin % u.f === 0) ?? units[2]
-    const wrap = document.createElement('div')
-    const num = document.createElement('input')
-    num.type = 'number'
-    num.className = 'blk-auto-offset-num'
-    num.placeholder = '0'
-    num.value = curMin !== 0 ? String(curMin / unit.f) : ''
-    const paintUnits = (): void => {
-      wrap.querySelectorAll('button').forEach((b) => {
-        b.toggleAttribute('data-on', (b as HTMLButtonElement).dataset.unit === String(unit.f))
-      })
-    }
-    for (const u of units) {
-      const b = document.createElement('button')
-      b.type = 'button'
-      b.className = 'blk-auto-chip'
-      b.dataset.unit = String(u.f)
-      b.textContent = u.label
-      b.addEventListener('click', () => {
-        unit = u
-        paintUnits()
-        num.focus()
-      })
-      wrap.appendChild(b)
-    }
-    wrap.prepend(num)
-    paintUnits()
-    num.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        const n = Number(num.value)
-        const minutes = Number.isFinite(n) && num.value !== '' ? Math.round(n) * unit.f : 0
-        e.stopPropagation()
-        withStep(step, (args) => {
-          const v = asTimeRef(args.value)
-          if (!v) return args
-          const base: ArgRef = v.ref === 'prop' ? { ref: 'prop', prop: v.prop ?? '' } : { ref: 'now' }
-          return { ...args, value: minutes === 0 ? base : { ...base, offsetMinutes: minutes } as ArgRef }
+    deps.openAnchoredPopover(anchorEl, (host, close) => {
+      const units = [
+        { f: 1440, label: t('ui.automation.unitDay') },
+        { f: 60, label: t('ui.automation.unitHour') },
+        { f: 1, label: t('ui.automation.unitMin') },
+      ]
+      const curMin = cur.offsetMinutes ?? 0
+      let unit = units[2]
+      if (curMin !== 0) unit = units.find((u) => curMin % u.f === 0) ?? units[2]
+      const wrap = document.createElement('div')
+      wrap.className = 'blk-auto-inline'
+      const num = document.createElement('input')
+      num.type = 'number'
+      num.className = 'blk-auto-offset-num'
+      num.placeholder = '0'
+      num.value = curMin !== 0 ? String(curMin / unit.f) : ''
+      const paintUnits = (): void => {
+        wrap.querySelectorAll('button').forEach((b) => {
+          b.toggleAttribute('data-on', (b as HTMLButtonElement).dataset.unit === String(unit.f))
         })
-      } else if (e.key === 'Escape') {
-        wrap.remove()
       }
+      for (const u of units) {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = 'blk-auto-chip'
+        b.dataset.unit = String(u.f)
+        b.textContent = u.label
+        b.addEventListener('click', () => {
+          unit = u
+          paintUnits()
+          num.focus()
+        })
+        wrap.appendChild(b)
+      }
+      wrap.prepend(num)
+      paintUnits()
+      num.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          const n = Number(num.value)
+          const minutes = Number.isFinite(n) && num.value !== '' ? Math.round(n) * unit.f : 0
+          e.stopPropagation()
+          close()
+          withStep(step, (args) => {
+            const v = asTimeRef(args.value)
+            if (!v) return args
+            const base: ArgRef = v.ref === 'prop' ? { ref: 'prop', prop: v.prop ?? '' } : { ref: 'now' }
+            return { ...args, value: minutes === 0 ? base : { ...base, offsetMinutes: minutes } as ArgRef }
+          })
+        } else if (e.key === 'Escape') {
+          e.stopPropagation()
+          close()
+        }
+      })
+      host.appendChild(wrap)
+      requestAnimationFrame(() => {
+        if (num.isConnected) num.focus()
+      })
     })
-    showInline(wrap)
   }
 
   const openValueInput = (step: AutomationStep, type: 'text' | 'number'): void => {
