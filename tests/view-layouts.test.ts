@@ -23,7 +23,7 @@ import {
   type Block,
   type ViewRecord,
 } from '../src/core/index.ts'
-import { barLabelMode, dateOf, durationLabel, monthCells, shiftAnchor, spanDayRange, spanTimeLabel, weekDays, yearDays } from '../src/ui/views/view-calendar.ts'
+import { barLabelMode, dateOf, durationLabel, monthCells, packAllDayLanes, shiftAnchor, spanDayRange, spanTimeLabel, weekDays, yearDays } from '../src/ui/views/view-calendar.ts'
 
 const rec = (b: Block, values: Record<string, unknown> = {}): ViewRecord => ({
   block: b,
@@ -148,6 +148,17 @@ test('durationLabel：最多两个单位，钟头档补齐分钟', () => {
   assert.equal(durationLabel(4 * 60 * min), '4h 00m')
   assert.equal(durationLabel(26 * 60 * min), '1d 2h')
   assert.equal(durationLabel(48 * 60 * min), '2d')
+})
+
+test('packAllDayLanes：重叠的全天段分行，首尾相接共用一行', () => {
+  const same = packAllDayLanes([{ first: 2, last: 4 }, { first: 2, last: 3 }])
+  assert.deepEqual(same.map((x) => x.lane).sort(), [0, 1], '同起点的两条必须各有自己的行')
+  assert.ok(same.every((x) => x.lanes === 2))
+  const touch = packAllDayLanes([{ first: 2, last: 3 }, { first: 4, last: 5 }])
+  assert.deepEqual(touch, [{ lane: 0, lanes: 1 }, { lane: 0, lanes: 1 }], '第 3 天结束、第 4 天开始不重叠')
+  const contained = packAllDayLanes([{ first: 0, last: 6 }, { first: 2, last: 3 }, { first: 1, last: 2 }])
+  assert.ok(contained.every((x) => x.lanes === 3), '包含也算交叠（三条各一行）')
+  assert.deepEqual(packAllDayLanes([]), [])
 })
 
 test('barLabelMode：条面按可见时长分档——两行要两小时，一行要一小时', () => {

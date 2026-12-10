@@ -272,19 +272,32 @@ export class ViewCalendar {
     }
     const allItems = [...byDay.values()].flat().filter((it) => isAllDay(it.span))
     const seenAll = new Set<string>()
+    const placed: { item: DayItem; first: number; last: number }[] = []
     for (const item of allItems) {
       if (seenAll.has(item.record.block.id)) continue
       seenAll.add(item.record.block.id)
       const { from, to } = spanDayRange(item.span)
-      const first = Math.max(0, days.findIndex((d) => d >= from))
-      const last = Math.max(first, days.findIndex((d) => d > to) - 1)
-      if (first >= days.length || last < first) continue
-      if (alldays.querySelectorAll('.vc-allday-bar').length >= days.length * CAP) break
+      const start = days.findIndex((d) => d >= from)
+      if (start < 0) continue
+      // 右缘钳到可见窗口的末日：`findIndex(d > to)` 落在窗口外时返回 -1，
+      // 不能拿它减一（那会把「到周末的段」压成一天）
+      const after = days.findIndex((d) => d > to)
+      const last = after < 0 ? days.length - 1 : after - 1
+      if (last < start) continue
+      placed.push({ item, first: start, last })
+    }
+    // 上限按「可见天数 × 每天几条」；先截断再分轨，行高只按真画出来的算
+    const shown = placed.slice(0, days.length * CAP)
+    const lanes = packAllDayLanes(shown)
+    alldays.style.setProperty('--vc-all-lanes', String(lanes[0]?.lanes ?? 1))
+    shown.forEach(({ item, first, last }, i) => {
+      const lane = lanes[i]!
       const bar = document.createElement('button')
       bar.type = 'button'
       bar.className = 'vc-allday-bar'
       bar.style.left = `${(first / days.length) * 100}%`
       bar.style.width = `${((last - first + 1) / days.length) * 100}%`
+      bar.style.setProperty('--vc-all-lane', String(lane.lane))
       bar.dataset.tip = this.tipOf(item)
       // 多日全天段在行内先报日期段（单日全天段的日期就是列头，不重复）；标题是可缩的那一件
       const range = spanTimeLabel(item.span)
@@ -300,7 +313,7 @@ export class ViewCalendar {
       bar.appendChild(titleEl)
       bar.addEventListener('click', (e) => this.deps.openBlock(item.record.block.id, openActionOf(e)))
       alldays.appendChild(bar)
-    }
+    })
     allDay.appendChild(alldays)
     wrap.appendChild(allDay)
 
@@ -490,6 +503,32 @@ function spanLanes(day: string, spans: readonly DayItem[]): Map<DayItem, SpanLan
   }
   flush()
   return out
+}
+
+/**
+ * 全天行的**全局分轨**：按日区间贪心上色，相交的进下一行、首尾相接的共用一行。
+ *
+ * 与时刻格的 `spanLanes` 不是同一件事：那里每簇各自决定轨数（并排变窄），
+ * 全天行是一条横带，所有条共用同一组行高——否则不同簇的条会互相盖住，
+ * 而「两条不同块的全天段」正是最常见的情形。
+ */
+export function packAllDayLanes(
+  ranges: readonly { first: number; last: number }[],
+): { lane: number; lanes: number }[] {
+  const order = ranges.map((r, i) => ({ ...r, i })).sort((a, b) => a.first - b.first || a.last - b.last)
+  const laneEnd: number[] = []
+  const laneOf = new Array<number>(ranges.length).fill(0)
+  for (const r of order) {
+    // 日下标是闭区间：上一段到第 3 天、下一段从第 4 天起 ⇒ 不重叠，同一行
+    let lane = laneEnd.findIndex((end) => end < r.first)
+    if (lane < 0) {
+      lane = laneEnd.length
+      laneEnd.push(r.last)
+    } else laneEnd[lane] = r.last
+    laneOf[r.i] = lane
+  }
+  const lanes = Math.max(1, laneEnd.length)
+  return ranges.map((_, i) => ({ lane: laneOf[i]!, lanes }))
 }
 
 /** 这一条落在哪一天（`YYYY-MM-DD`）；没有／不是日期形状 ⇒ 空串 */
