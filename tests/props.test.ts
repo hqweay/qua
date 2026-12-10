@@ -284,16 +284,16 @@ test('种子库自带核心词汇：任务状态定义（顶层、归 gutter、s
 
   // 样本块必须**真的打上 #任务**（边）并写了值，否则 gutter 上什么都看不到：
   // 「有标签」与「有值」是两件事，缺一个就只剩一个看不见的开关。
+  // 第五个是「写作示范」的多标签折叠样本行：显式完成态，避免被缺省读成待办、污染该页的待办查询。
   const hosts = ws.blocks.flatMap(function flat(b) {
     return [b, ...b.children.flatMap(flat)]
   })
   const withValue = hosts.filter((b) => b.props?.[TASK_STATUS_PROP_ID] !== undefined)
-  assert.equal(withValue.length, 4, '假数据里应有 4 个带任务状态的块')
+  assert.equal(withValue.length, 5, '假数据里应有 5 个带任务状态的块')
   for (const b of withValue) {
     assert.equal(hasTag(b, task!.id), true, `样本块应带 #任务 归属：${plainText(b.content)}`)
   }
-  const finished = new Set([TASK_STATUS_DONE_ID, TASK_STATUS_ABANDONED_ID])
-  assert.equal(withValue.filter((b) => finished.has(b.props?.[TASK_STATUS_PROP_ID] as string)).length, 2, '完成与放弃各一条')
+  assert.equal(withValue.filter((b) => b.props?.[TASK_STATUS_PROP_ID] === TASK_STATUS_DONE_ID).length, 3, '完成三条（两页各一条 + 多标签折叠样本行）')
 })
 
 test('hasAnyFieldOf：标签声明/自有槽才算有 body；标签自己的声明不算它自己的字段', () => {
