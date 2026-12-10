@@ -43157,6 +43157,139 @@ await check('T430 折叠的空标题占位随焦点恢复：点进标题再让�
   return `折叠标题占位：进入隐藏、离开恢复（代码「${before.code.ph}」/ 图片「${before.asset.ph}」/ 查询「${before.query.ph}」；不可编辑件同判据）`
 })
 
+/**
+ * T431｜**计算流的类型过滤与时长字面量**（真浏览器量 UI 层）：
+ * core 的类型表有单测，但菜单过滤、字面量浮层、勾选菜单只有类型检查撑着——
+ * 这一条把三件事钉在真机上：①左选日期后运算菜单只剩 + −、右选 + 时日期类来源整行消失
+ * （日期+日期在菜单里选不到，不是运行时才报错）；②右选字面量时浮层是天/小时/分钟三格，
+ * 填 1天2小时落盘为 1560 分钟；③选择目标没有「计算…」行、勾选目标走同一张来源菜单。
+ * 反向验证：把过滤去掉（菜单全量）⇒ 第①条断言红；把三段改回单框 ⇒ 第②条红。
+ */
+await check('T431 计算流：类型过滤进菜单、时长字面量三段直填、勾选走统一来源菜单', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const ids = await page.evaluate(() => {
+    const hex = (n) => n.toString(16).padStart(32, '0')
+    const startId = hex(0xa35801)
+    const endId = hex(0xa35802)
+    const hoursId = hex(0xa35803)
+    const selId = hex(0xa35804)
+    const checkTargetId = hex(0xa35805)
+    const checkSrcId = hex(0xa35806)
+    const ruleId = hex(0xa35807)
+    const mk = (id, content, props = {}) => ({ id, content: [{ t: 'text', v: content }], children: [], created: 1, modified: 1, props })
+    window.__qua.forceForest((forest) => {
+      forest.push(mk(startId, '开始时间', { _kind: 'date', _format: 'datetime' }))
+      forest.push(mk(endId, '结束时间', { _kind: 'date', _format: 'datetime' }))
+      forest.push(mk(hoursId, '工时', { _kind: 'number' }))
+      forest.push(mk(selId, '任务状态探针', { _kind: 'select' }))
+      forest.push(mk(checkTargetId, '完成探针', { _kind: 'checkbox' }))
+      forest.push(mk(checkSrcId, '已核实', { _kind: 'checkbox' }))
+      forest.push(
+        mk(ruleId, '计算探针规则', {
+          _automation: {
+            enabled: true,
+            triggers: ['manual'],
+            branches: [{
+              steps: [
+                { cmd: 'core.props/set-value', args: { propId: endId, value: '' } },
+                { cmd: 'core.props/set-value', args: { propId: selId, value: '' } },
+                { cmd: 'core.props/set-value', args: { propId: checkTargetId, value: '' } },
+              ],
+            }],
+          },
+        }),
+      )
+    })
+    return { startId, endId, selId, checkSrcId, ruleId }
+  })
+  await page.waitForTimeout(400)
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), ids.ruleId)
+  await page.waitForTimeout(500)
+  const row = `#editor .blk[data-block-id="${ids.ruleId}"]`
+  await page.locator(`${row} .tx`).first().click()
+  await page.waitForTimeout(400)
+
+  const items = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('.layer-item')].map((el) =>
+        el.textContent.trim().replace(/^·\s*/, '').replace(/\s*✓$/, ''),
+      ),
+    )
+  const clickItem = async (text) => {
+    const ok = await page.evaluate((wanted) => {
+      const label = (el) => el.textContent.trim().replace(/^·\s*/, '').replace(/\s*✓$/, '')
+      const hit = [...document.querySelectorAll('.layer-item')].find((el) => label(el) === wanted)
+      if (!hit) return [...document.querySelectorAll('.layer-item')].map((el) => el.textContent.trim())
+      hit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      hit.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+      hit.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      return true
+    }, text)
+    assert(ok === true, `菜单里应有「${text}」一行，实际：${JSON.stringify(ok)}`)
+    await page.waitForTimeout(450)
+  }
+
+  // ① 日期目标的计算流：运算只剩 + −，选 + 后右来源没有日期类
+  await page.locator(`${row} [data-arg="value"]`).nth(0).click()
+  await page.waitForTimeout(450)
+  const srcItems = await items()
+  assert(srcItems.length > 0, `点值格应开来源菜单，实际菜单行：${JSON.stringify(srcItems)}`)
+  await clickItem('计算…')
+  const leftItems = await items()
+  assert(leftItems.includes('开始时间') && leftItems.includes('字面量…'), `左来源菜单应有属性行与字面量行：${JSON.stringify(leftItems)}`)
+  await clickItem('开始时间')
+  const opItems = await items()
+  assert(opItems.includes('+') && opItems.includes('−'), `左=日期时运算应剩 + −：${JSON.stringify(opItems)}`)
+  assert(!opItems.includes('×') && !opItems.includes('÷'), `时刻不能乘除，× ÷ 不该上菜单：${JSON.stringify(opItems)}`)
+  await clickItem('+')
+  const rightItems = await items()
+  assert(!rightItems.includes('开始时间') && !rightItems.includes('执行时刻'), `日期+日期应选不到（右菜单无日期来源）：${JSON.stringify(rightItems)}`)
+  assert(rightItems.includes('工时'), `右来源应剩数字属性：${JSON.stringify(rightItems)}`)
+
+  // ② 字面量三段直填：1天2小时 → 落盘 1560 分钟
+  await clickItem('字面量…')
+  const segInputs = page.locator('.popover input')
+  assert((await segInputs.count()) === 3, `字面量浮层应是天/小时/分钟三格，实测 ${(await segInputs.count())} 格`)
+  await segInputs.nth(0).fill('1')
+  await segInputs.nth(1).fill('2')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(600)
+  const step1 = await page.evaluate(
+    (id) => window.__qua.__editor.store.find(id)?.props?._automation?.branches?.[0]?.steps?.[0]?.args?.value,
+    ids.ruleId,
+  )
+  assert(
+    JSON.stringify(step1?.right) === JSON.stringify({ from: 'lit', value: 1560 }) && step1?.op === '+' && step1?.unit === 'minute',
+    `1天2小时应落盘为 1560 分钟的表达式：${JSON.stringify(step1)}`,
+  )
+
+  // ③ 选择目标没有计算行；勾选目标走同一张来源菜单并能抄布尔属性
+  await page.locator(`${row} [data-arg="value"]`).nth(1).click()
+  await page.waitForTimeout(450)
+  const selItems = await items()
+  assert(!selItems.includes('计算…'), `选择目标不应有计算行（算不出有意义的结果）：${JSON.stringify(selItems)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  await page.locator(`${row} [data-arg="value"]`).nth(2).click()
+  await page.waitForTimeout(450)
+  const checkItems = await items()
+  assert(checkItems.includes('勾上') && checkItems.includes('已核实'), `勾选目标菜单应有字面量两行与布尔属性行：${JSON.stringify(checkItems)}`)
+  await clickItem('已核实')
+  await page.waitForTimeout(600)
+  const step3 = await page.evaluate(
+    (id) => window.__qua.__editor.store.find(id)?.props?._automation?.branches?.[0]?.steps?.[2]?.args?.value,
+    ids.ruleId,
+  )
+  assert(
+    JSON.stringify(step3) === JSON.stringify({ from: 'prop', prop: ids.checkSrcId }),
+    `勾选应能抄另一个布尔属性：${JSON.stringify(step3)}`,
+  )
+
+  await ctx.close()
+  return '计算流类型过滤进菜单（日期+日期选不到）、时长字面量三段直填落 1560 分钟、选择格无计算行、勾选走统一来源菜单'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
