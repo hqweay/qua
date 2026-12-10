@@ -1158,7 +1158,16 @@ export function makeCellEditor(
   if (kind === 'number') input.inputMode = 'decimal'
   input.placeholder = t('ui.props.pending')
   input.value = row.value === undefined || row.value === null ? '' : kind === 'date' && row.format === 'datetime' ? localDateTimeInputValue(String(row.value)) : String(row.value)
-  input.addEventListener('change', () => {
+  /**
+   * **date 只在离开字段时提交**：原生 date/datetime-local 的 `change` 在段输入途中就派发
+   * （年份打第一位即派发一次），当场写回会重画宿主并搬动这枚 input——搬动即销毁
+   * Chrome 的段编辑状态，把焦点还回同一节点也救不回没打完的段。失焦时一次写完，
+   * 段编辑全程不碰模型；`Enter` 与其余 kind 的 `change` 同义（当场提交、同值不重写）。
+   */
+  let committedValue = input.value
+  const commitInput = (): void => {
+    if (input.value === committedValue) return
+    committedValue = input.value
     if (input.value === '') {
       send(undefined)
       return
@@ -1172,13 +1181,22 @@ export function makeCellEditor(
       const n = Number(input.value)
       if (!Number.isFinite(n)) {
         input.value = row.value === undefined || row.value === null ? '' : String(row.value)
+        committedValue = input.value
         return
       }
       send(n)
       return
     }
     send(input.value)
-  })
+  }
+  if (kind === 'date') {
+    input.addEventListener('blur', commitInput)
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') commitInput()
+    })
+  } else {
+    input.addEventListener('change', commitInput)
+  }
   return input
 }
 
