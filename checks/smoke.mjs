@@ -43755,6 +43755,97 @@ await check('T431 计算流：类型过滤进菜单、时长字面量三段直�
   return '计算流类型过滤进菜单（日期+日期选不到）、时长字面量三段直填落 1560 分钟、选择格无计算行、勾选走统一来源菜单'
 })
 
+await check('T432 标签属性：眼睛写/摘显示过滤并让成员行当场跟上；把手聚焦后 ↑/↓ 重排且焦点跟到新位置', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const found = await page.evaluate(() => {
+    const q = window.__qua
+    const tag = q.allBlocks().find((b) => b.lists.includes('tag') && b.aliases.includes('任务'))
+    if (!tag) throw new Error('前置：#任务 不在假数据里')
+    q.invoke('core.props/create-def', {
+      blockId: tag.id,
+      label: '冒烟显示过滤',
+      kind: 'text',
+      target: 'declared',
+      ownerTagId: tag.id,
+    })
+    const def = q.propDefs().find((d) => d.label === '冒烟显示过滤')
+    if (!def) throw new Error('前置：属性没建出来')
+    const members = q
+      .allBlocks()
+      .filter((b) => b.id !== tag.id && (b.props?._tags ?? []).includes(tag.id) && b.roles.length === 0)
+      .map((b) => ({ id: b.id, filled: Object.keys(b.props ?? {}).filter((k) => !k.startsWith('_')).length }))
+      .sort((a, b) => a.filled - b.filled)
+    if (members.length === 0) throw new Error('前置：#任务 没有成员')
+    const memberId = members[0].id
+    q.invoke('core.props/set-value', { blockId: memberId, propId: def.id, value: '可见' })
+    q.invoke('core.block/focus-block', { blockId: memberId })
+    q.invoke('core.block/inspect', { blockId: tag.id })
+    return { tagId: tag.id, defId: def.id, memberId }
+  })
+  await page.waitForSelector(`.props-drawer [data-declared-prop-id="${found.defId}"] [data-field-visible]`)
+  await page.waitForTimeout(300)
+
+  const memberRow = () =>
+    page.evaluate(
+      (propId) =>
+        Boolean(
+          document.querySelector(
+            `.blk-props-manage .prop-row[data-prop-id="${propId}"], .blk-props-line .blk-prop[data-prop-id="${propId}"]`,
+          ),
+        ),
+      found.defId,
+    )
+
+  assert(await memberRow(), '成员块的属性面应先有这一行')
+  await page.evaluate(
+    (propId) =>
+      document.querySelector(`.props-drawer [data-declared-prop-id="${propId}"] [data-field-visible]`)?.click(),
+    found.defId,
+  )
+  await page.waitForTimeout(350)
+  assert(!(await memberRow()), '眼睛关掉后成员行应当场消失')
+  const hidden = await page.evaluate(
+    (tagId) => window.__qua.__editor.store.find(tagId)?.props?._fieldHidden ?? [],
+    found.tagId,
+  )
+  assert(JSON.stringify(hidden) === JSON.stringify([found.defId]), `_fieldHidden 应写入：${JSON.stringify(hidden)}`)
+  await page.evaluate(
+    (propId) =>
+      document.querySelector(`.props-drawer [data-declared-prop-id="${propId}"] [data-field-visible]`)?.click(),
+    found.defId,
+  )
+  await page.waitForTimeout(350)
+  assert(await memberRow(), '再点回来成员行应回来')
+
+  const order = () =>
+    page.evaluate((tagId) => [...(window.__qua.__editor.store.find(tagId)?.props?._fieldDefs ?? [])], found.tagId)
+  const before = await order()
+  assert(before.length >= 2, `至少两条声明：${JSON.stringify(before)}`)
+  const moved = before[before.length - 1]
+  await page.evaluate((propId) => {
+    const handle = document.querySelector(`[data-declared-prop-id="${propId}"] [data-field-drag]`)
+    if (!handle) throw new Error('把手不在')
+    handle.focus()
+  }, moved)
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(350)
+  const afterUp = await order()
+  assert(afterUp[before.length - 2] === moved, `↑ 应上移一格：${JSON.stringify({ before, afterUp })}`)
+  const active = await page.evaluate(() => ({
+    row: document.activeElement?.closest?.('[data-declared-prop-id]')?.dataset.declaredPropId ?? '',
+    handle: document.activeElement?.matches?.('[data-field-drag]') ?? false,
+  }))
+  assert(active.row === moved && active.handle, `焦点应回到被移动的把手：${JSON.stringify(active)}`)
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(350)
+  const afterDown = await order()
+  assert(JSON.stringify(afterDown) === JSON.stringify(before), `↓ 应回到原位：${JSON.stringify(afterDown)}`)
+
+  await ctx.close()
+  return '眼睛写/摘 _fieldHidden、成员行当场跟变；把手聚焦后 ↑/↓ 重排，焦点跟到新位置'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

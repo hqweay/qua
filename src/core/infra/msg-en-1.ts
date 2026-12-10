@@ -269,7 +269,7 @@ export const EN1 = {
   'ui.props.tagPropsHint': "Blocks using this tag all have these properties; values are still filled in on each block. Drag the handle to reorder; the eye controls whether the property shows under member blocks",
   'ui.props.hideField': 'Do not show under member blocks (still editable in the properties panel)',
   'ui.props.showField': 'Show under member blocks',
-  'ui.props.moveField': 'Drag to reorder',
+  'ui.props.moveField': 'Drag to reorder; ↑/↓ when focused',
   'ui.props.tagPropsEmpty': 'No tag properties yet',
   'ui.props.pageFieldsTitle': 'Field declarations',
   'ui.props.pageFieldsEmpty': 'No fields declared yet',

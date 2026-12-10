@@ -332,7 +332,7 @@ export const MSG = {
   'ui.props.tagPropsHint': '使用这个标签的块都会有这些属性；值仍然填在各块上。拖动手柄排序，眼睛控制成员块下是否展示',
   'ui.props.hideField': '不在成员块下展示（仍在属性面板里）',
   'ui.props.showField': '在成员块下展示',
-  'ui.props.moveField': '拖动重排',
+  'ui.props.moveField': '拖动重排；聚焦后 ↑/↓ 移动',
   'ui.props.tagPropsEmpty': '还没有标签属性',
   'ui.props.pageFieldsTitle': '字段声明',
   'ui.props.pageFieldsEmpty': '还没有声明字段',

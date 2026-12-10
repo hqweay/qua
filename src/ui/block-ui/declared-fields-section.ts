@@ -96,6 +96,8 @@ export class DeclaredFieldsSection {
   private readonly choicesTag: ChoicesEditor
   /** 标签视角打开的是哪条属性的选项（chip 上的「选项」按钮切换它） */
   private tagChoices: { def: Block; owner: Block } | null = null
+  /** 键盘重排后要还回的把手：重排会换 DOM，按 owner＋prop 记一次 */
+  private pendingFocus: { ownerId: string; propId: string } | null = null
 
   constructor(deps: DeclaredFieldsSectionDeps) {
     this.deps = deps
@@ -345,7 +347,37 @@ export class DeclaredFieldsSection {
   private bindDrag(list: HTMLElement, owner: Block): void {
     // 拖动期间不重排 DOM：行集合在松手写库前不变，先取一次即可
     const rows = [...list.querySelectorAll<HTMLElement>('[data-declared-prop-id]')]
+    const focus = this.pendingFocus
+    if (focus && focus.ownerId === owner.id) {
+      this.pendingFocus = null
+      const row = rows.find((r) => r.dataset.declaredPropId === focus.propId)
+      const target = row?.querySelector<HTMLElement>('[data-field-drag]')
+      // 宿主在 render 返回后才把 section 挂进 DOM；微任务里再还焦点
+      if (target) queueMicrotask(() => { if (target.isConnected) target.focus() })
+    }
     for (const handle of list.querySelectorAll<HTMLElement>('[data-field-drag]')) {
+      /**
+       * **键盘等价**：把手是一个可聚焦按钮，不能只对指针有反应。
+       * 聚焦后 ↑/↓ 移一格；顺序语义与拖动同一条（beforeId 之前，末尾用空串）。
+       * 重排后宿主会重画这一列 ⇒ 用 `pendingFocus` 把焦点还回同一枚把手。
+       */
+      handle.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown')
+      handle.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+        e.preventDefault()
+        e.stopPropagation()
+        const row = handle.closest<HTMLElement>('[data-declared-prop-id]')
+        const propId = row?.dataset.declaredPropId
+        const index = row ? rows.indexOf(row) : -1
+        if (!row || !propId || index < 0) return
+        if (e.key === 'ArrowUp' && index === 0) return
+        if (e.key === 'ArrowDown' && index === rows.length - 1) return
+        const beforeId =
+          e.key === 'ArrowUp' ? rows[index - 1]?.dataset.declaredPropId : (rows[index + 2]?.dataset.declaredPropId ?? '')
+        if (beforeId === undefined) return
+        this.pendingFocus = { ownerId: owner.id, propId }
+        this.deps.moveDeclaredProp(owner, propId, beforeId)
+      })
       handle.addEventListener('pointerdown', (e) => {
         if (e.button !== 0) return
         e.preventDefault()
