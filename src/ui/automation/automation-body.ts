@@ -1074,14 +1074,65 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     return `${childLabel(e.left)} ${glyph} ${childLabel(e.right)}${unitNote}`
   }
 
-  /** 偏移的人话后缀：` +7天`／` -2小时`；无偏移为空串（chip 不带） */
+  /**
+   * 时长的人话：复合分解 ` +1天2小时`（天/小时/分钟各报非零段，符号只在最前面一次）；
+   * 无时长为空串（chip 不带）。存储是一份分钟数，这里的分解只是读法。
+   */
   const offsetSuffix = (minutes: number | undefined): string => {
     if (!minutes) return ''
     const sign = minutes > 0 ? '+' : '-'
     const abs = Math.abs(minutes)
-    if (abs % 1440 === 0) return ` ${sign}${t('ui.automation.offsetDays', { n: String(abs / 1440) })}`
-    if (abs % 60 === 0) return ` ${sign}${t('ui.automation.offsetHours', { n: String(abs / 60) })}`
-    return ` ${sign}${t('ui.automation.offsetMinutes', { n: String(abs) })}`
+    const parts: string[] = []
+    const d = Math.floor(abs / 1440)
+    const h = Math.floor((abs % 1440) / 60)
+    const m = abs % 60
+    if (d) parts.push(t('ui.automation.offsetDays', { n: String(d) }))
+    if (h) parts.push(t('ui.automation.offsetHours', { n: String(h) }))
+    if (m) parts.push(t('ui.automation.offsetMinutes', { n: String(m) }))
+    return ` ${sign}${parts.join('')}`
+  }
+
+  /**
+   * 时长三段输入（天／小时／分钟，空着算 0）：demo「1天2小时」不需要先换算成分钟再填一个框。
+   * 存储仍是分钟数一份——三段只是呈现，`parse` 求和成分钟。任一格回车即提交；全空不提交。
+   */
+  const durationSegments = (initialMinutes: number): { el: HTMLElement; minutes: () => number; focus: () => void } => {
+    const wrap = document.createElement('div')
+    wrap.className = 'blk-auto-inline'
+    const units = [
+      { f: 1440, label: t('ui.automation.unitDay') },
+      { f: 60, label: t('ui.automation.unitHour') },
+      { f: 1, label: t('ui.automation.unitMin') },
+    ]
+    const inputs = units.map((u) => {
+      const inp = document.createElement('input')
+      inp.type = 'number'
+      inp.className = 'blk-auto-offset-num'
+      inp.placeholder = '0'
+      inp.title = u.label
+      const lab = document.createElement('span')
+      lab.className = 'blk-auto-unit-label'
+      lab.textContent = u.label
+      const cell = document.createElement('span')
+      cell.className = 'blk-auto-offset-cell'
+      cell.append(inp, lab)
+      wrap.appendChild(cell)
+      return { f: u.f, el: inp }
+    })
+    const abs = Math.abs(initialMinutes)
+    const seed = [
+      Math.trunc(abs / 1440),
+      Math.trunc((abs % 1440) / 60),
+      abs % 60,
+    ]
+    inputs.forEach((inp, i) => {
+      if (seed[i]) inp.el.value = String((initialMinutes < 0 ? -1 : 1) * seed[i])
+    })
+    return {
+      el: wrap,
+      minutes: () => inputs.reduce((sum, inp) => sum + (Number(inp.el.value) || 0) * inp.f, 0),
+      focus: () => inputs[0]?.el.focus(),
+    }
   }
 
   /**
@@ -1145,9 +1196,40 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     }, t('ui.automation.pickValueTitle'))
   }
 
-  /** 计算流的字面量输入（贴值格浮层；纯数字文本解析成数、其余原文） */
-  const openLitInput = (anchorEl: HTMLElement, onDone: (v: string | number) => void): void => {
+  /**
+   * 计算流的字面量输入（贴值格浮层；纯数字文本解析成数、其余原文）。
+   * `withUnit` 时（运算是 ± 且另一侧是时刻类来源）这个字面量本身就是一段时长：
+   * 三格（天／小时／分钟）直接填、空着算 0，求和成分钟一份存储——
+   * 时长是复合量，不该先换算成分钟或天数再填一个单选单位。
+   */
+  const openLitInput = (
+    anchorEl: HTMLElement,
+    withUnit: boolean,
+    onDone: (v: string | number, unit?: ValueUnit) => void,
+  ): void => {
     deps.openAnchoredPopover(anchorEl, (host, close) => {
+      if (withUnit) {
+        const seg = durationSegments(0)
+        seg.el.querySelectorAll('input').forEach((inp) => {
+          inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              const filled = [...seg.el.querySelectorAll('input')].some((i) => i.value.trim() !== '')
+              if (!filled) return
+              e.stopPropagation()
+              close()
+              onDone(Math.round(seg.minutes()), 'minute')
+            } else if (e.key === 'Escape') {
+              e.stopPropagation()
+              close()
+            }
+          })
+        })
+        host.appendChild(seg.el)
+        requestAnimationFrame(() => {
+          if (seg.el.isConnected) seg.focus()
+        })
+        return
+      }
       const wrap = document.createElement('div')
       wrap.className = 'blk-auto-inline'
       const input = document.createElement('input')
@@ -1209,10 +1291,22 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         ...(current.from === 'lit' ? { keyHint: '✓' } : {}),
       },
     ]
-    const pickSource = (title: string, current: ValueSource, done: (s: ValueSource) => void): void => {
+    /** 来源是不是时刻类（决定 ± 运算要不要问单位：纯数字运算没有单位可问） */
+    const timeish = (s: ValueSource): boolean => {
+      if (s.from === 'now') return true
+      if (s.from !== 'prop') return false
+      const d = deps.kb.propDefs().find((x) => x.id === s.prop)
+      return !!d && propKindOf(d) === 'date'
+    }
+    const pickSource = (
+      title: string,
+      current: ValueSource,
+      litWithUnit: boolean,
+      done: (s: ValueSource, litUnit?: ValueUnit) => void,
+    ): void => {
       deps.openMenu(sourceRows(current), (row) => {
         if (row.id === '__now__') done({ from: 'now' })
-        else if (row.id === '__lit__') openLitInput(anchorEl, (v) => done({ from: 'lit', value: v }))
+        else if (row.id === '__lit__') openLitInput(anchorEl, litWithUnit, (v, u) => done({ from: 'lit', value: v }, u))
         else done({ from: 'prop', prop: row.id })
       }, title)
     }
@@ -1223,22 +1317,34 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       withStep(step, (args) => ({ ...args, value }))
     }
     const stepRight = (): void =>
-      pickSource(t('ui.automation.calcRight'), draft.right, (s) => {
-        draft.right = s
-        if (draft.op === '+' || draft.op === '-') {
-          deps.openMenu((['minute', 'hour', 'day'] as ValueUnit[]).map((u) => ({
-            id: u,
-            label: unitWordOf(u),
-            group: 'autoDate/1',
-            ...(draft.unit === u ? { keyHint: '✓' } : {}),
-          })), (row) => {
-            draft.unit = row.id as ValueUnit
+      pickSource(
+        t('ui.automation.calcRight'),
+        draft.right,
+        (draft.op === '+' || draft.op === '-') && timeish(draft.left),
+        (s, litUnit) => {
+          draft.right = s
+          // 字面量自带单位时（浮层里已选）不再另开一问；其余 ± 运算只要有一侧是时刻类，
+          // 就在写回前问单位归属（操作数是数字属性、或左侧是字面量的时候靠这一问定）
+          if (litUnit) {
+            draft.unit = litUnit
             finish()
-          }, t('ui.automation.calcUnit'))
-        } else {
-          finish()
-        }
-      })
+            return
+          }
+          if ((draft.op === '+' || draft.op === '-') && (timeish(draft.left) || timeish(s))) {
+            deps.openMenu((['minute', 'hour', 'day'] as ValueUnit[]).map((u) => ({
+              id: u,
+              label: unitWordOf(u),
+              group: 'autoDate/1',
+              ...(draft.unit === u ? { keyHint: '✓' } : {}),
+            })), (row) => {
+              draft.unit = row.id as ValueUnit
+              finish()
+            }, t('ui.automation.calcUnit'))
+          } else {
+            finish()
+          }
+        },
+      )
     const stepOp = (): void => {
       deps.openMenu(([['+', '+'], ['-', '−'], ['*', '×'], ['/', '÷']] as const).map(([id, label]) => ({
         id,
@@ -1250,7 +1356,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         stepRight()
       }, t('ui.automation.calcOp'))
     }
-    pickSource(t('ui.automation.calcLeft'), draft.left, (s) => {
+    pickSource(t('ui.automation.calcLeft'), draft.left, false, (s) => {
       draft.left = s
       stepOp()
     })
@@ -1289,73 +1395,43 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
 
   /**
    * 动态值的快捷偏移：当前值是裸来源（now／prop）时的一行快捷方式——
-   * 本质是把表达式写成 `来源 ± 字面量`（unit=minute），与「计算…」流写的是同一份形状。
-   * 已是运算表达式的值不在这里改（走计算流），旧 offset 形状归一后同理。
+   * 本质是把表达式写成 `来源 ± 字面量`（unit=minute），与「计算…」流写的是同一份形状，
+   * 时长入口也是同一份三段输入。已是运算表达式的值不在这里改（走计算流），旧形状归一后同理。
    */
   const openOffsetInput = (step: AutomationStep, anchorEl: HTMLElement): void => {
     const cur = valueExprOf(step.args.value)
     if (!cur || !('from' in cur) || cur.from === 'lit') return
     deps.openAnchoredPopover(anchorEl, (host, close) => {
-      const units = [
-        { f: 1440, label: t('ui.automation.unitDay') },
-        { f: 60, label: t('ui.automation.unitHour') },
-        { f: 1, label: t('ui.automation.unitMin') },
-      ]
-      const curMin = 0
-      let unit = units[2]
-      const wrap = document.createElement('div')
-      wrap.className = 'blk-auto-inline'
-      const num = document.createElement('input')
-      num.type = 'number'
-      num.className = 'blk-auto-offset-num'
-      num.placeholder = '0'
-      num.value = curMin !== 0 ? String(curMin / unit.f) : ''
-      const paintUnits = (): void => {
-        wrap.querySelectorAll('button').forEach((b) => {
-          b.toggleAttribute('data-on', (b as HTMLButtonElement).dataset.unit === String(unit.f))
+      const seg = durationSegments(0)
+      seg.el.querySelectorAll('input').forEach((inp) => {
+        inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            const filled = [...seg.el.querySelectorAll('input')].some((i) => i.value.trim() !== '')
+            if (!filled) return
+            const minutes = Math.round(seg.minutes())
+            e.stopPropagation()
+            close()
+            withStep(step, (args) => {
+              const v = valueExprOf(args.value)
+              if (!v || !('from' in v)) return args
+              if (minutes === 0) return { ...args, value: v }
+              const value: ValueExpr = {
+                op: minutes > 0 ? '+' : '-',
+                left: v,
+                right: { from: 'lit', value: Math.abs(minutes) },
+                unit: 'minute',
+              }
+              return { ...args, value }
+            })
+          } else if (e.key === 'Escape') {
+            e.stopPropagation()
+            close()
+          }
         })
-      }
-      for (const u of units) {
-        const b = document.createElement('button')
-        b.type = 'button'
-        b.className = 'blk-auto-chip'
-        b.dataset.unit = String(u.f)
-        b.textContent = u.label
-        b.addEventListener('click', () => {
-          unit = u
-          paintUnits()
-          num.focus()
-        })
-        wrap.appendChild(b)
-      }
-      wrap.prepend(num)
-      paintUnits()
-      num.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          const n = Number(num.value)
-          const minutes = Number.isFinite(n) && num.value !== '' ? Math.round(n) * unit.f : 0
-          e.stopPropagation()
-          close()
-          withStep(step, (args) => {
-            const v = valueExprOf(args.value)
-            if (!v || !('from' in v)) return args
-            if (minutes === 0) return { ...args, value: v }
-            const value: ValueExpr = {
-              op: minutes > 0 ? '+' : '-',
-              left: v,
-              right: { from: 'lit', value: Math.abs(minutes) },
-              unit: 'minute',
-            }
-            return { ...args, value }
-          })
-        } else if (e.key === 'Escape') {
-          e.stopPropagation()
-          close()
-        }
       })
-      host.appendChild(wrap)
+      host.appendChild(seg.el)
       requestAnimationFrame(() => {
-        if (num.isConnected) num.focus()
+        if (seg.el.isConnected) seg.focus()
       })
     })
   }
