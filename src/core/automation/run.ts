@@ -21,8 +21,8 @@ import { formatOf, propKindOf, valuesOk } from '../props/props.ts'
 import { timeValueOf } from '../views/time-value.ts'
 import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
 import { textRuns } from '../model/runs.ts'
-import type { AutomationBranch, AutomationDef, AutomationStep } from './automation.ts'
-import { firstMatchingBranch } from './automation.ts'
+import type { AutomationBranch, AutomationDef, AutomationStep, ValueExpr, ValueUnit } from './automation.ts'
+import { firstMatchingBranch, valueExprOf } from './automation.ts'
 import type { QueryNode } from '../query/query.ts'
 import type { KbClient, Tx } from '../kb/types.ts'
 import { STEP_COMMANDS } from '../commands/capabilities.ts'
@@ -207,35 +207,105 @@ function foldTimeValue(ms: number, def: Block | undefined): number | string {
   return ms
 }
 
-function offsetMsOf(v: { offsetMinutes?: unknown }): number {
-  const o = v.offsetMinutes
-  return typeof o === 'number' && Number.isFinite(o) ? o * 60_000 : 0
+/**
+ * 求值中间值（带类型标签）：时刻与时长都是毫秒裸数，不定型就分不清
+ * 「开始 + 7」里的 7 是工期天数还是分钟。源属性按其定义 kind 定型（不看值串长相：
+ * 日期串长得像日期不代表它没有时刻语义之外的内容）。
+ */
+type TypedValue =
+  | { k: 'moment'; ms: number; dayOnly: boolean }
+  | { k: 'duration'; ms: number; unit?: ValueUnit }
+  | { k: 'num'; v: number }
+  | { k: 'str'; v: string }
+  | { k: 'bool'; v: boolean }
+
+const UNIT_MS: Record<ValueUnit, number> = { minute: 60_000, hour: 3_600_000, day: 86_400_000 }
+
+function applyOp(op: '+' | '-' | '*' | '/', unit: ValueUnit | undefined, l: TypedValue, r: TypedValue): TypedValue {
+  const fail = (): never => {
+    throw new Error(`automation step: cannot apply "${op}" to ${l.k} and ${r.k}`)
+  }
+  /** 普通数在时间运算里按 unit 读成时长（工时属性存的是天数，unit=day 时 2 就是两天） */
+  const asDurationMs = (t: TypedValue): number | null =>
+    t.k === 'duration' ? t.ms : t.k === 'num' ? t.v * UNIT_MS[unit ?? 'minute'] : null
+  if (op === '+' || op === '-') {
+    const s = op === '+' ? 1 : -1
+    if (op === '-' && l.k === 'moment' && r.k === 'moment') {
+      return { k: 'duration', ms: l.ms - r.ms, unit }
+    }
+    if (l.k === 'moment') {
+      const d = asDurationMs(r)
+      if (d === null) return fail()
+      return { k: 'moment', ms: l.ms + s * d, dayOnly: false }
+    }
+    if (r.k === 'moment') {
+      if (op !== '+') return fail()
+      const d = asDurationMs(l)
+      if (d === null) return fail()
+      return { k: 'moment', ms: r.ms + d, dayOnly: false }
+    }
+    if (l.k === 'duration' && r.k === 'duration') return { k: 'duration', ms: l.ms + s * r.ms, unit }
+    if (l.k === 'num' && r.k === 'num') return { k: 'num', v: l.v + s * r.v }
+    if (op === '+' && l.k === 'str' && r.k === 'str') return { k: 'str', v: l.v + r.v }
+    return fail()
+  }
+  if (l.k !== 'num' || r.k !== 'num') return fail()
+  if (op === '*') return { k: 'num', v: l.v * r.v }
+  if (r.v === 0) throw new Error('automation step: division by zero')
+  return { k: 'num', v: l.v / r.v }
 }
 
-function isTimeRef(v: unknown): v is { ref: 'now' | 'prop' } {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
-  const r = (v as { ref?: unknown }).ref
-  return r === 'now' || r === 'prop'
+/** 值表达式求值：返回 `null` ＝ 某个源头没值（PropRef 缺席）——整条跳过，不写空 */
+function evalExpr(e: ValueExpr, ctx: StepRunContext): TypedValue | null {
+  if ('from' in e) {
+    if (e.from === 'now') return { k: 'moment', ms: ctx.nowMs, dayOnly: false }
+    if (e.from === 'lit') {
+      const v = e.value
+      if (v === null) return null
+      if (typeof v === 'number') return { k: 'num', v }
+      if (typeof v === 'boolean') return { k: 'bool', v }
+      return { k: 'str', v }
+    }
+    const raw = ctx.props?.[e.prop]
+    if (raw === undefined || raw === null) return null
+    if (ctx.propTyping?.get(e.prop)?.kind === 'date' && typeof raw === 'string') {
+      const t = timeValueOf(raw)
+      if (t) return { k: 'moment', ms: t.at, dayOnly: t.dayOnly }
+      return { k: 'str', v: raw }
+    }
+    if (typeof raw === 'number') return { k: 'num', v: raw }
+    if (typeof raw === 'boolean') return { k: 'bool', v: raw }
+    return { k: 'str', v: String(raw) }
+  }
+  const l = evalExpr(e.left, ctx)
+  if (!l) return null
+  const r = evalExpr(e.right, ctx)
+  if (!r) return null
+  return applyOp(e.op, e.unit, l, r)
+}
+
+/**
+ * 求值结果按目标落盘：时刻按 format 折算（只有日期的时刻对方是 datetime 时仍写日期串——
+ * 不把「只有一天」编造成午夜，读侧按值形状仍认得它是全天）；时长写进数字属性时按运算
+ * 的 unit 输出（工期天数）；其余原样交给值闸。
+ */
+function foldTyped(tv: TypedValue, def: Block | undefined): unknown {
+  if (tv.k === 'moment') return tv.dayOnly ? dateOfMs(tv.ms) : foldTimeValue(tv.ms, def)
+  if (tv.k === 'duration') {
+    if (def && propKindOf(def) === 'number') return tv.ms / UNIT_MS[tv.unit ?? 'minute']
+    return tv.ms
+  }
+  return tv.v
 }
 
 function resolveArg(raw: unknown, ctx: StepRunContext): unknown {
-  if (raw && typeof raw === 'object' && !Array.isArray(raw) && 'ref' in raw) {
-    const r = (raw as { ref: unknown }).ref
-    if (r === 'target') return ctx.targetId
-    if (r === 'now') return ctx.nowMs + offsetMsOf(raw as { offsetMinutes?: unknown })
-    if (r === 'prop') {
-      const prop = (raw as { prop?: unknown }).prop
-      if (typeof prop !== 'string' || prop === '') return undefined
-      const src = ctx.props?.[prop]
-      if (src === undefined || src === null) return undefined
-      const off = offsetMsOf(raw as { offsetMinutes?: unknown })
-      if (off === 0) return src
-      if (typeof src === 'number') return src + off
-      if (typeof src === 'string') {
-        const t = timeValueOf(src)
-        return t ? t.at + off : src
-      }
-      return src
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    if ((raw as { ref?: unknown }).ref === 'target') return ctx.targetId
+    const expr = valueExprOf(raw)
+    if (expr) {
+      const tv = evalExpr(expr, ctx)
+      if (!tv) return undefined
+      return tv.k === 'moment' || tv.k === 'duration' ? tv.ms : tv.v
     }
   }
   return raw
@@ -243,20 +313,22 @@ function resolveArg(raw: unknown, ctx: StepRunContext): unknown {
 
 /**
  * set-value 的取值：一份判据给预检与执行共用。
- * 时间引用（now／prop）解析成毫秒时按目标折算；`prop` 源头没值 ⇒ 这一步跳过
- * （跳过而不是写空：没有可抄的值时不该把目标格清掉）；其余原样交给值闸。
+ * 值表达式先求值再按目标折算；源头没值 ⇒ 这一步跳过（跳过而不是写空：
+ * 没有可抄的值时不该把目标格清掉）；运算类型不合在预检由 applyOp 抛错拦住。
+ * 非表达式参数（裸字面量、target 引用、选项数组）走 resolveArg 原样。
  */
 function resolveSetValue(
   rawValue: unknown,
   ctx: StepRunContext,
   def: Block | undefined,
 ): { skip: true } | { skip: false; value: unknown } {
-  const resolved = resolveArg(rawValue, ctx)
-  if (resolved === undefined && isTimeRef(rawValue) && rawValue.ref === 'prop') return { skip: true }
-  if (isTimeRef(rawValue) && typeof resolved === 'number') {
-    return { skip: false, value: foldTimeValue(resolved, def) }
+  const expr = valueExprOf(rawValue)
+  if (expr) {
+    const tv = evalExpr(expr, ctx)
+    if (!tv) return { skip: true }
+    return { skip: false, value: foldTyped(tv, def) }
   }
-  return { skip: false, value: resolved }
+  return { skip: false, value: resolveArg(rawValue, ctx) }
 }
 
 /** 步骤里的选项白名单：合法字符串数组才认，坏形状按「没给」宽容（写侧闸挡新定义） */
@@ -293,13 +365,22 @@ export function moveIdentityConstraint(kb: Pick<KbClient, 'get'>, blockId: strin
 
 /**
  * 一次步骤序列的执行上下文：目标是谁、`now` 定格在哪一刻、目标块的属性快照
- * （`{ref:'prop'}` 从这里解析——与 `now` 同一条定格纪律：步骤间互写互读会让
- * 「抄的是改之前还是改之后」说不清，快照只认这组步骤开始那一刻）。
+ * （值表达式的源属性从这里解析——与 `now` 同一条定格纪律：步骤间互写互读会让
+ * 「抄的是改之前还是改之后」说不清，快照只认这组步骤开始那一刻）；`propTyping`
+ * 是源属性的 kind 快照（求值按源头 kind 定型，不看值串长相）。
  */
 export interface StepRunContext {
   targetId: string
   nowMs: number
   props?: Readonly<Record<string, unknown>>
+  propTyping?: ReadonlyMap<string, { kind: string; format?: string }>
+}
+
+/** 执行上下文的唯一构造点：手动链与事件引擎共用，免得两处快照口径分叉 */
+export function stepContextOf(kb: AutomationKb, targetId: string, nowMs: number): StepRunContext {
+  const propTyping = new Map<string, { kind: string; format?: string }>()
+  for (const d of kb.propDefs()) propTyping.set(d.id, { kind: propKindOf(d), format: formatOf(d) })
+  return { targetId, nowMs, props: kb.get(targetId)?.props, propTyping }
 }
 
 /**
@@ -318,7 +399,7 @@ export function runAutomationSteps(
   opts: { now?: number; lookup?: TagLookup } = {},
 ): { stepsRun: number } | null {
   const nowMs = opts.now ?? Date.now()
-  const ctx: StepRunContext = { targetId, nowMs, props: kb.get(targetId)?.props }
+  const ctx = stepContextOf(kb, targetId, nowMs)
   let stepsRun = 0
   kb.tx((tx) => {
     stepsRun = runStepsInTx(kb, tx, targetId, steps, ctx, opts.lookup)

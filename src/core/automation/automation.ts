@@ -42,7 +42,28 @@ export type AutomationTrigger =
    */
   | { on: TriggerOn; query: QueryNode; birth?: true; followRefs?: true; directOnly?: true }
 
-/** 步骤参数的值位：字面量，或一个引用（run 开始时解析） */
+/** 时间运算的单位：时长操作数与时长结果的读法（只在时刻／时长语义时生效） */
+export type ValueUnit = 'minute' | 'hour' | 'day'
+
+/** 值表达式的来源：执行时刻、目标块自己的某个属性（run 开始快照）、写死的字面量 */
+export type ValueSource =
+  | { from: 'now' }
+  | { from: 'prop'; prop: string }
+  | { from: 'lit'; value: string | number | boolean | null }
+
+/**
+ * 值表达式：来源经四则运算组合（操作数可以再是表达式）。
+ * 相对偏移（±N 天）只是 `op` 配字面量操作数的特例，不另立形状——
+ * 任务安排的推算（单价×数量、开始+工时、结束−开始=工期）全是这一份形状。
+ * `unit` 声明这条运算的时间读法：时刻±时长时操作数按它换算成时长；
+ * 时长−时长得到时长、时刻−时刻得到时长，结果折成普通数时也按它输出。
+ * UI 只产生一层（op 两侧是来源），深层嵌套是数据形状预留，编辑面日后补。
+ */
+export type ValueExpr =
+  | ValueSource
+  | { op: '+' | '-' | '*' | '/'; left: ValueExpr; right: ValueExpr; unit?: ValueUnit }
+
+/** 步骤参数的值位：字面量、一个引用（run 开始时解析），或值表达式 */
 export type ArgRef =
   | string
   | number
@@ -52,15 +73,12 @@ export type ArgRef =
   | { ref: 'target' }
   /** `core.props/cycle` 的选项白名单（选项 id 列表；按定义顺序过滤活选项） */
   | readonly string[]
+  | ValueExpr
   /**
-   * 执行时刻（run 开始那一刻定格）。折算由目标格式决定（date → 当天、datetime → 时刻），
-   * `offsetMinutes` 是相对定格时刻的位移（负数＝提前，如「截止前一天」类安排）。
+   * 旧形状（读兼容，写路径只写 `ValueExpr`）：执行时刻／源属性 ＋ `offsetMinutes` 位移。
+   * `valueExprOf` 在求值与规范化入口把它们归一成表达式（位移 → op±lit、unit=minute）。
    */
   | { ref: 'now'; offsetMinutes?: number }
-  /**
-   * 目标块自己的另一个属性（run 开始的属性快照）。源头没有值时这一步跳过不写；
-   * `offsetMinutes` 与 `now` 同义，在源值可读成时刻时位移、读不出时原样拷贝。
-   */
   | { ref: 'prop'; prop: string; offsetMinutes?: number }
 
 /** 一个步骤：**声明层**引用命令（命令是契约：准入／args schema／UI 标题），不内联实现 */
@@ -95,10 +113,48 @@ export interface AutomationDef {
 
 /* ------------------------------------------------------------ 判定 */
 
+/** 表达式嵌套深度上限：UI 只产生一层，这是给落盘数据的护栏（读侧防御，不让病态嵌套撑爆求值栈） */
+const VALUE_EXPR_MAX_DEPTH = 8
+
+function isValueExpr(v: unknown, depth = 0): v is ValueExpr {
+  if (!v || typeof v !== 'object' || Array.isArray(v) || depth > VALUE_EXPR_MAX_DEPTH) return false
+  const o = v as { from?: unknown; prop?: unknown; value?: unknown; op?: unknown; left?: unknown; right?: unknown; unit?: unknown }
+  if (o.from === 'now') return true
+  if (o.from === 'prop') return typeof o.prop === 'string' && o.prop !== ''
+  if (o.from === 'lit') {
+    return o.value === null || typeof o.value === 'string' || typeof o.value === 'boolean' ||
+      (typeof o.value === 'number' && Number.isFinite(o.value))
+  }
+  if (o.op === '+' || o.op === '-' || o.op === '*' || o.op === '/') {
+    if (o.unit !== undefined && o.unit !== 'minute' && o.unit !== 'hour' && o.unit !== 'day') return false
+    return isValueExpr(o.left, depth + 1) && isValueExpr(o.right, depth + 1)
+  }
+  return false
+}
+
+/**
+ * 把一个参数值归一成值表达式：新形状原样，旧 `{ref:'now'|'prop', offsetMinutes}` 形状
+ * 翻译成 `op±lit`（位移为零只剩来源）。不是表达式形状（裸字面量、target 引用、选项数组）返回 `null`。
+ * 求值与 canonical 共用这一份——旧定义读得出来、编辑后写回新形状，不静默丢规则。
+ */
+export function valueExprOf(v: unknown): ValueExpr | null {
+  if (isValueExpr(v)) return v
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const r = (v as { ref?: unknown }).ref
+  if (r !== 'now' && r !== 'prop') return null
+  const propId = (v as { prop?: unknown }).prop
+  if (r === 'prop' && (typeof propId !== 'string' || propId === '')) return null
+  const src: ValueSource = r === 'now' ? { from: 'now' } : { from: 'prop', prop: propId as string }
+  const off = (v as { offsetMinutes?: unknown }).offsetMinutes
+  if (typeof off !== 'number' || !Number.isFinite(off) || off === 0) return src
+  return { op: off > 0 ? '+' : '-', left: src, right: { from: 'lit', value: Math.abs(off) }, unit: 'minute' }
+}
+
 function isArgRef(v: unknown): v is ArgRef {
   if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return true
   if (!v || typeof v !== 'object') return false
   if (Array.isArray(v)) return v.every((x) => typeof x === 'string')
+  if (isValueExpr(v)) return true
   const r = (v as { ref?: unknown }).ref
   const o = (v as { offsetMinutes?: unknown }).offsetMinutes
   const offsetOk = o === undefined || (typeof o === 'number' && Number.isFinite(o))
@@ -282,7 +338,11 @@ export function canonicalAutomation(def: AutomationDef): AutomationDef {
     const recipeId = typeof b.recipeId === 'string' && b.recipeId !== '' ? b.recipeId : undefined
     return {
       ...(b.when !== undefined ? { when: canonicalNode(b.when) } : {}),
-      steps: b.steps.map((s) => ({ cmd: s.cmd, args: { ...s.args } })),
+      // 旧引用形状在写回时归一成值表达式（读兼容在 valueExprOf，落盘只留新形状）
+      steps: b.steps.map((s) => ({
+        cmd: s.cmd,
+        args: Object.fromEntries(Object.entries(s.args).map(([k, v]) => [k, valueExprOf(v) ?? v])),
+      })),
       ...(recipeId === undefined ? {} : { recipeId }),
     }
   })

@@ -354,7 +354,7 @@ test('参数引用：{ref:prop} 抄目标块自己的属性（run 开始快照�
   runAutomationSteps(kb, target.id, steps)
   const after = kb.get(target.id)
   assert.equal(after?.props?.[remindDef.id], '2026-10-04T09:00', '抄的是快照里的源值再减一天，不吃本轮前一步的改写')
-  assert.equal(after?.props?.[plainDef.id], '2026-10-05T09:00', '无偏移时原样拷贝进日期目标（值闸只认形状）')
+  assert.equal(after?.props?.[plainDef.id], '2026-10-05', '无偏移拷贝也按目标格式折算：datetime 源进日期目标只留日期')
 })
 
 test('参数引用：{ref:prop} 源头没值时跳过这一步（不写空、也不拖垮整组）', () => {
@@ -384,6 +384,107 @@ test('参数引用形状：{ref:prop} 必须带 prop id，offsetMinutes 必须�
   assert.equal(isAutomationDef(mk({ ref: 'prop', prop: 'src', offsetMinutes: -1440 })), true)
   assert.equal(isAutomationDef(mk({ ref: 'prop' })), false, '没带 prop 的引用读不出定义')
   assert.equal(isAutomationDef(mk({ ref: 'now', offsetMinutes: '7' })), false, '偏移必须是数字')
+})
+
+test('值表达式：数四则（单价×数量）、文本拼接，类型不合在预检抛错', () => {
+  const priceDef = mkPropDef('单价', 'number')
+  const qtyDef = mkPropDef('数量', 'number')
+  const totalDef = mkPropDef('总价', 'number')
+  const nameDef = mkPropDef('名称', 'text')
+  const greetDef = mkPropDef('招呼', 'text')
+  const target = mkBlock('目标块', { props: { [priceDef.id]: 2.5, [qtyDef.id]: 4, [nameDef.id]: '小明' } })
+  const { kb } = fixture([priceDef, qtyDef, totalDef, nameDef, greetDef, target])
+  const steps: AutomationStep[] = [
+    {
+      cmd: 'core.props/set-value',
+      args: {
+        propId: totalDef.id,
+        value: { op: '*', left: { from: 'prop', prop: priceDef.id }, right: { from: 'prop', prop: qtyDef.id } },
+      },
+    },
+    {
+      cmd: 'core.props/set-value',
+      args: {
+        propId: greetDef.id,
+        value: { op: '+', left: { from: 'prop', prop: nameDef.id }, right: { from: 'lit', value: '！' } },
+      },
+    },
+  ]
+  runAutomationSteps(kb, target.id, steps)
+  const after = kb.get(target.id)
+  assert.equal(after?.props?.[totalDef.id], 10, '属性×属性：两个来源相乘')
+  assert.equal(after?.props?.[greetDef.id], '小明！', '文本只能拼接（+），与数值运算同一份表达式形状')
+
+  const bad: AutomationStep[] = [
+    {
+      cmd: 'core.props/set-value',
+      args: {
+        propId: totalDef.id,
+        value: { op: '*', left: { from: 'prop', prop: nameDef.id }, right: { from: 'lit', value: 2 } },
+      },
+    },
+  ]
+  assert.throws(() => runAutomationSteps(kb, target.id, bad), /cannot apply "\*"/, '文本×数字在预检就拦，不写半截')
+})
+
+test('值表达式：时刻差=工期（按 unit 出数）、开始+工时属性=新时刻', () => {
+  const startDef = mkPropDef('开始时间', 'date', { _format: 'datetime' })
+  const endDef = mkPropDef('结束时间', 'date', { _format: 'datetime' })
+  const daysDef = mkPropDef('工期', 'number')
+  const hoursDef = mkPropDef('工时（天）', 'number')
+  const target = mkBlock('目标块', {
+    props: {
+      [startDef.id]: '2026-10-05T09:00',
+      [endDef.id]: '2026-10-08T09:00',
+      [hoursDef.id]: 2,
+    },
+  })
+  const { kb } = fixture([startDef, endDef, daysDef, hoursDef, target])
+  const steps: AutomationStep[] = [
+    {
+      cmd: 'core.props/set-value',
+      args: {
+        propId: daysDef.id,
+        value: { op: '-', left: { from: 'prop', prop: endDef.id }, right: { from: 'prop', prop: startDef.id }, unit: 'day' },
+      },
+    },
+    {
+      cmd: 'core.props/set-value',
+      args: {
+        propId: endDef.id,
+        value: { op: '+', left: { from: 'prop', prop: startDef.id }, right: { from: 'prop', prop: hoursDef.id }, unit: 'day' },
+      },
+    },
+  ]
+  runAutomationSteps(kb, target.id, steps)
+  const after = kb.get(target.id)
+  assert.equal(after?.props?.[daysDef.id], 3, '时刻−时刻=时长，按 unit=day 输出工期天数')
+  assert.equal(after?.props?.[endDef.id], '2026-10-07T09:00', '开始 + 工时属性（2 天）= 新时刻；抄的是快照里的开始时间')
+})
+
+test('值表达式形状：canonical 把旧 offset 形状归一成表达式，坏运算与超深嵌套拒绝', () => {
+  const def: AutomationDef = {
+    enabled: true,
+    triggers: ['manual'],
+    branches: [{
+      steps: [{
+        cmd: 'core.props/set-value',
+        args: { propId: 'p', value: { ref: 'now', offsetMinutes: -1440 } },
+      }],
+    }],
+  }
+  const canon = canonicalAutomation(def)
+  assert.deepEqual(
+    canon.branches[0]!.steps[0]!.args.value,
+    { op: '-', left: { from: 'now' }, right: { from: 'lit', value: 1440 }, unit: 'minute' },
+    '写回只留新形状：位移变 op−lit',
+  )
+  const badOp = { ...def, branches: [{ steps: [{ cmd: 'core.props/set-value', args: { propId: 'p', value: { op: '%', left: { from: 'now' }, right: { from: 'lit', value: 1 } } } as AutomationStep['args'] }] }] }
+  assert.equal(isAutomationDef(badOp), false, '未知运算读不出定义')
+  let deep: unknown = { from: 'lit', value: 1 }
+  for (let i = 0; i < 10; i++) deep = { op: '+', left: deep, right: { from: 'lit', value: 1 } }
+  const tooDeep = { ...def, branches: [{ steps: [{ cmd: 'core.props/set-value', args: { propId: 'p', value: deep } as AutomationStep['args'] }] }] }
+  assert.equal(isAutomationDef(tooDeep), false, '超深嵌套是病态数据，形状闸拒绝')
 })
 
 test('闭集：投影命令（automation/<id>）与未知命令都不是可引用的步骤', () => {

@@ -31,7 +31,7 @@ import { DECL_BY_NAME } from '../../core/commands/decls.ts'
 import { STEP_COMMANDS } from '../../core/automation/run.ts'
 import { mentionsContentAtoms } from '../../core/automation/automation.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
-import { canonicalAutomation, followsRefs, isDirectOnly, readAutomation, withBranchWhen } from '../../core/automation/automation.ts'
+import { canonicalAutomation, followsRefs, isDirectOnly, readAutomation, valueExprOf, withBranchWhen, type ValueExpr, type ValueSource, type ValueUnit } from '../../core/automation/automation.ts'
 import { topUpOf, triggerQueryFromWhen, withUp } from '../../core/automation/trigger-query.ts'
 import { displayNameOf } from '../../core/identity/alias.ts'
 import type { QueryNode, QuerySpec } from '../../core/query/query.ts'
@@ -1029,32 +1029,12 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         // 还没选字段：先选字段（值格的画法由 kind 定，没有 kind 就没有画法）
         return
       }
-      if (kind === 'select') {
-        deps.openMenu(
-          choicesOf(def).map((c) => ({ id: c.id, label: c.label, group: 'pick/choices', ...(c.icon ? { icon: c.icon } : {}) })),
-          (row) => withStep(step, (args) => ({ ...args, value: row.id })),
-          t('ui.automation.pickValueTitle'),
-        )
-        return
-      }
       if (kind === 'checkbox') {
+        // 布尔翻转是最高频的一下，不套菜单（抄布尔属性的入口未开，见 openValueSource 的登记）
         withStep(step, (args) => ({ ...args, value: args.value === true ? false : true }))
         return
       }
-      if (kind === 'date') {
-        openDateSource(step, def, cellEl)
-        return
-      }
-      if (kind === 'ref') {
-        deps.openMenu(
-          refTargets().map((b) => ({ id: b.id, label: displayNameOf(b), group: 'pick/refs' })),
-          (row) => withStep(step, (args) => ({ ...args, value: row.id })),
-          t('ui.automation.pickValueTitle'),
-        )
-        return
-      }
-      // text／number／asset：行内输入（number 校验交给写闸；这里只收字面量）
-      openValueInput(step, kind === 'number' ? 'number' : 'text')
+      openValueSource(step, def, kind, cellEl)
     })
     if (kind === 'checkbox' && typeof step.args.value === 'boolean') {
       cellEl.textContent = t(step.args.value ? 'ui.automation.valueChecked' : 'ui.automation.valueUnchecked')
@@ -1062,19 +1042,36 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     return cellEl
   }
 
-  /** 时间引用（now／prop）的值形状（编辑面认的那部分；偏移与来源 prop 都在这一格上） */
-  type TimeRefValue = { ref: 'now' | 'prop'; prop?: string; offsetMinutes?: number }
-  const asTimeRef = (v: ArgRef | undefined): TimeRefValue | null => {
-    if (!v || typeof v !== 'object' || Array.isArray(v) || !('ref' in v)) return null
-    const r = (v as { ref?: unknown }).ref
-    if (r !== 'now' && r !== 'prop') return null
-    const o = (v as { offsetMinutes?: unknown }).offsetMinutes
-    const p = (v as { prop?: unknown }).prop
-    return {
-      ref: r,
-      ...(typeof p === 'string' ? { prop: p } : {}),
-      ...(typeof o === 'number' && Number.isFinite(o) ? { offsetMinutes: o } : {}),
+  /** 执行时刻的人话：date 格式目标读作「今天」、其余读作「执行时刻」（同一个 now 来源、两种折算） */
+  const nowLabelOf = (kind: string | undefined, propId: string): string => {
+    const def = deps.kb.propDefs().find((x) => x.id === propId)
+    return kind === 'date' && (!def || formatOf(def) !== 'datetime')
+      ? t('ui.automation.valueToday')
+      : t('ui.automation.valueNow')
+  }
+
+  const unitWordOf = (u: ValueUnit): string =>
+    u === 'day' ? t('ui.automation.unitDay') : u === 'hour' ? t('ui.automation.unitHour') : t('ui.automation.unitMin')
+
+  /** 值表达式的人话（chip 显示）：递归一份，嵌套的运算子表达式加括号保住读序 */
+  const exprLabelOf = (e: ValueExpr, kind: string | undefined, propId: string): string => {
+    const sourceLabel = (s: ValueSource): string =>
+      s.from === 'now' ? nowLabelOf(kind, propId)
+        : s.from === 'prop' ? t('ui.automation.valueProp', { name: labelOfProp(s.prop) })
+          : String(s.value ?? '')
+    const childLabel = (c: ValueExpr): string => ('op' in c ? `（${exprLabelOf(c, kind, propId)}）` : sourceLabel(c))
+    if (!('op' in e)) return sourceLabel(e)
+    const glyph = e.op === '+' ? '+' : e.op === '-' ? '−' : e.op === '*' ? '×' : '÷'
+    // 字面量右操作数按 unit 摊成人话（1440 分钟 → 1天），符号归 op、数字归量
+    if ((e.op === '+' || e.op === '-') && 'from' in e.right && e.right.from === 'lit' && typeof e.right.value === 'number') {
+      const mins = Math.abs(e.right.value) * (e.unit === 'day' ? 1440 : e.unit === 'hour' ? 60 : 1)
+      const amount = offsetSuffix(mins).trim() || String(Math.abs(e.right.value))
+      return `${childLabel(e.left)} ${glyph} ${amount}`
     }
+    const unitNote = e.unit && e.unit !== 'minute' && (e.op === '+' || e.op === '-')
+      ? `（${unitWordOf(e.unit)}）`
+      : ''
+    return `${childLabel(e.left)} ${glyph} ${childLabel(e.right)}${unitNote}`
   }
 
   /** 偏移的人话后缀：` +7天`／` -2小时`；无偏移为空串（chip 不带） */
@@ -1088,44 +1085,175 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   }
 
   /**
-   * date 值格的来源菜单：值从哪来有三类原点——执行时刻（动态）、选日期（写死）、
-   * 别的属性的时间（抄目标块自己的值）。偏移是动态值之上的修饰，只在当前值已是引用时给。
-   * 「今天」与「执行时刻」是同一个 `{ref:'now'}`：标签与折算按目标格式分（date 给日期、
-   * datetime 给时刻），存量里已配的「今天」行为不变。
+   * 值来源菜单（所有 kind 共用一张）：值从哪来不按 kind 分家——
+   * 字面量入口按 kind 保留原来的画法（选项列表／块列表／日期弹窗／行内输入），
+   * 动态来源行接在同一张菜单下面：执行时刻（date/number 目标）、偏移（当前值是来源时）、
+   * 计算（四则浮层）、别的属性（抄目标块自己的值；date 目标只列 date 属性，类型不合的
+   * 组合由运行前的类型闸拦）。checkbox 不走这里（点一下翻转，见 valueCell）。
    */
-  const openDateSource = (step: AutomationStep, def: Block, anchorEl: HTMLElement): void => {
+  const openValueSource = (step: AutomationStep, def: Block, kind: string, anchorEl: HTMLElement): void => {
     const fmt = formatOf(def)
-    const cur = asTimeRef(step.args.value)
-    const rows: Row[] = [
-      {
-        id: '__now__',
-        label: fmt === 'datetime' ? t('ui.automation.valueNow') : t('ui.automation.valueToday'),
+    const curExpr = valueExprOf(step.args.value)
+    const rows: Row[] = []
+    if (kind === 'select') {
+      for (const c of choicesOf(def)) {
+        rows.push({ id: c.id, label: c.label, group: 'pick/choices', ...(c.icon ? { icon: c.icon } : {}) })
+      }
+    } else if (kind === 'ref') {
+      for (const b of refTargets()) rows.push({ id: b.id, label: displayNameOf(b), group: 'pick/refs' })
+    } else if (kind === 'date') {
+      rows.push({ id: '__pick__', label: t('ui.automation.pickDate'), group: 'autoDate/1' })
+    } else {
+      rows.push({
+        id: '__literal__',
+        label: kind === 'number' ? t('ui.automation.literalNumber') : t('ui.automation.enterText'),
         group: 'autoDate/1',
-      },
-      { id: '__pick__', label: t('ui.automation.pickDate'), group: 'autoDate/1' },
-    ]
-    if (cur) {
-      rows.push({ id: '__offset__', label: t('ui.automation.offset') + offsetSuffix(cur.offsetMinutes), group: 'autoDate/1' })
+      })
     }
+    if (kind === 'date' || kind === 'number') {
+      rows.push({ id: '__now__', label: nowLabelOf(kind, def.id), group: 'autoDate/1' })
+    }
+    if (curExpr && 'from' in curExpr && curExpr.from !== 'lit') {
+      rows.push({ id: '__offset__', label: t('ui.automation.offset'), group: 'autoDate/1' })
+    }
+    rows.push({ id: '__calc__', label: t('ui.automation.calc'), group: 'autoDate/1' })
     for (const d of deps.kb.propDefs()) {
-      if (d.id === def.id || propKindOf(d) !== 'date') continue
+      if (d.id === def.id) continue
+      if (kind === 'date' && propKindOf(d) !== 'date') continue
       rows.push({ id: d.id, label: labelOfProp(d.id), group: 'autoDate/1' })
     }
     deps.openMenu(rows, (row) => {
-      if (row.id === '__now__') {
-        withStep(step, (args) => ({ ...args, value: { ref: 'now' } }))
+      if (row.group === 'pick/choices' || row.group === 'pick/refs') {
+        withStep(step, (args) => ({ ...args, value: row.id }))
+      } else if (row.id === '__now__') {
+        withStep(step, (args) => ({ ...args, value: { from: 'now' } }))
       } else if (row.id === '__pick__') {
         deps.pickDate(anchorEl, (date) => {
           // datetime 目标日期只是形状的一半：时刻要用户给，不许默认零点（那是编造）
           if (fmt === 'datetime') openTimeInput(step, date, anchorEl)
           else withStep(step, (args) => ({ ...args, value: date }))
         })
+      } else if (row.id === '__literal__') {
+        openValueInput(step, kind === 'number' ? 'number' : 'text')
       } else if (row.id === '__offset__') {
         openOffsetInput(step, anchorEl)
+      } else if (row.id === '__calc__') {
+        openCalcFlow(step, anchorEl)
       } else {
-        withStep(step, (args) => ({ ...args, value: { ref: 'prop', prop: row.id } }))
+        withStep(step, (args) => ({ ...args, value: { from: 'prop', prop: row.id } }))
       }
     }, t('ui.automation.pickValueTitle'))
+  }
+
+  /** 计算流的字面量输入（贴值格浮层；纯数字文本解析成数、其余原文） */
+  const openLitInput = (anchorEl: HTMLElement, onDone: (v: string | number) => void): void => {
+    deps.openAnchoredPopover(anchorEl, (host, close) => {
+      const wrap = document.createElement('div')
+      wrap.className = 'blk-auto-inline'
+      const input = document.createElement('input')
+      input.type = 'text'
+      input.placeholder = t('ui.automation.valueInput')
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          const txt = input.value.trim()
+          if (txt === '') return
+          e.stopPropagation()
+          close()
+          onDone(/^-?\d+(\.\d+)?$/.test(txt) ? Number(txt) : txt)
+        } else if (e.key === 'Escape') {
+          e.stopPropagation()
+          close()
+        }
+      })
+      wrap.appendChild(input)
+      host.appendChild(wrap)
+      requestAnimationFrame(() => {
+        if (input.isConnected) input.focus()
+      })
+    })
+  }
+
+  /**
+   * 计算浮层（顺序菜单流）：左来源 → 运算 → 右来源 →（± 时）时间单位 → 一次写回。
+   * 逐步菜单而不是一屏表单：与这块面板既有的 picker 节奏一致，且每步 Esc 放弃整条、
+   * 不产生半截表达式。已有表达式时各步预勾当前选择（深度一层；更深的照样画在 chip 上）。
+   */
+  const openCalcFlow = (step: AutomationStep, anchorEl: HTMLElement): void => {
+    const targetPropId = typeof step.args.propId === 'string' ? step.args.propId : ''
+    const cur = valueExprOf(step.args.value)
+    const draft: { left: ValueSource; op: '+' | '-' | '*' | '/'; right: ValueSource; unit: ValueUnit } =
+      cur && 'op' in cur && 'from' in cur.left && 'from' in cur.right
+        ? { left: cur.left, op: cur.op, right: cur.right, unit: cur.unit ?? 'minute' }
+        : cur && 'from' in cur
+          ? { left: cur, op: '+', right: { from: 'lit', value: 0 }, unit: 'minute' }
+          : { left: { from: 'now' }, op: '+', right: { from: 'lit', value: 0 }, unit: 'minute' }
+    const sourceRows = (current: ValueSource): Row[] => [
+      {
+        id: '__now__',
+        label: t('ui.automation.valueNow'),
+        group: 'autoDate/1',
+        ...(current.from === 'now' ? { keyHint: '✓' } : {}),
+      },
+      ...deps.kb.propDefs()
+        .filter((d) => d.id !== targetPropId)
+        .map((d) => ({
+          id: d.id,
+          label: labelOfProp(d.id),
+          group: 'autoDate/1',
+          ...(current.from === 'prop' && current.prop === d.id ? { keyHint: '✓' } : {}),
+        })),
+      {
+        id: '__lit__',
+        label: t('ui.automation.calcLiteral'),
+        group: 'autoDate/1',
+        ...(current.from === 'lit' ? { keyHint: '✓' } : {}),
+      },
+    ]
+    const pickSource = (title: string, current: ValueSource, done: (s: ValueSource) => void): void => {
+      deps.openMenu(sourceRows(current), (row) => {
+        if (row.id === '__now__') done({ from: 'now' })
+        else if (row.id === '__lit__') openLitInput(anchorEl, (v) => done({ from: 'lit', value: v }))
+        else done({ from: 'prop', prop: row.id })
+      }, title)
+    }
+    const finish = (): void => {
+      const value: ValueExpr = draft.op === '+' || draft.op === '-'
+        ? { op: draft.op, left: draft.left, right: draft.right, unit: draft.unit }
+        : { op: draft.op, left: draft.left, right: draft.right }
+      withStep(step, (args) => ({ ...args, value }))
+    }
+    const stepRight = (): void =>
+      pickSource(t('ui.automation.calcRight'), draft.right, (s) => {
+        draft.right = s
+        if (draft.op === '+' || draft.op === '-') {
+          deps.openMenu((['minute', 'hour', 'day'] as ValueUnit[]).map((u) => ({
+            id: u,
+            label: unitWordOf(u),
+            group: 'autoDate/1',
+            ...(draft.unit === u ? { keyHint: '✓' } : {}),
+          })), (row) => {
+            draft.unit = row.id as ValueUnit
+            finish()
+          }, t('ui.automation.calcUnit'))
+        } else {
+          finish()
+        }
+      })
+    const stepOp = (): void => {
+      deps.openMenu(([['+', '+'], ['-', '−'], ['*', '×'], ['/', '÷']] as const).map(([id, label]) => ({
+        id,
+        label,
+        group: 'autoDate/1',
+        ...(draft.op === id ? { keyHint: '✓' } : {}),
+      })), (row) => {
+        draft.op = row.id as typeof draft.op
+        stepRight()
+      }, t('ui.automation.calcOp'))
+    }
+    pickSource(t('ui.automation.calcLeft'), draft.left, (s) => {
+      draft.left = s
+      stepOp()
+    })
   }
 
   /**
@@ -1159,19 +1287,22 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     })
   }
 
-  /** 动态值的偏移编辑：一个数＋一个单位（一份 `offsetMinutes` 内部形状，界面按天／小时／分钟换算），浮层贴着值格 */
+  /**
+   * 动态值的快捷偏移：当前值是裸来源（now／prop）时的一行快捷方式——
+   * 本质是把表达式写成 `来源 ± 字面量`（unit=minute），与「计算…」流写的是同一份形状。
+   * 已是运算表达式的值不在这里改（走计算流），旧 offset 形状归一后同理。
+   */
   const openOffsetInput = (step: AutomationStep, anchorEl: HTMLElement): void => {
-    const cur = asTimeRef(step.args.value)
-    if (!cur) return
+    const cur = valueExprOf(step.args.value)
+    if (!cur || !('from' in cur) || cur.from === 'lit') return
     deps.openAnchoredPopover(anchorEl, (host, close) => {
       const units = [
         { f: 1440, label: t('ui.automation.unitDay') },
         { f: 60, label: t('ui.automation.unitHour') },
         { f: 1, label: t('ui.automation.unitMin') },
       ]
-      const curMin = cur.offsetMinutes ?? 0
+      const curMin = 0
       let unit = units[2]
-      if (curMin !== 0) unit = units.find((u) => curMin % u.f === 0) ?? units[2]
       const wrap = document.createElement('div')
       wrap.className = 'blk-auto-inline'
       const num = document.createElement('input')
@@ -1206,10 +1337,16 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
           e.stopPropagation()
           close()
           withStep(step, (args) => {
-            const v = asTimeRef(args.value)
-            if (!v) return args
-            const base: ArgRef = v.ref === 'prop' ? { ref: 'prop', prop: v.prop ?? '' } : { ref: 'now' }
-            return { ...args, value: minutes === 0 ? base : { ...base, offsetMinutes: minutes } as ArgRef }
+            const v = valueExprOf(args.value)
+            if (!v || !('from' in v)) return args
+            if (minutes === 0) return { ...args, value: v }
+            const value: ValueExpr = {
+              op: minutes > 0 ? '+' : '-',
+              left: v,
+              right: { from: 'lit', value: Math.abs(minutes) },
+              unit: 'minute',
+            }
+            return { ...args, value }
           })
         } else if (e.key === 'Escape') {
           e.stopPropagation()
@@ -1322,18 +1459,9 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   /** 一个 arg 引用的人话（chip 显示）：字面量按 kind 翻名字，引用值带标记 */
   const valueShown = (v: ArgRef, kind: string | undefined, propId: string): string => {
     if (v === null || v === undefined) return ''
-    if (typeof v === 'object' && 'ref' in v) {
-      const tr = asTimeRef(v)
-      if (tr?.ref === 'now') {
-        const def = deps.kb.propDefs().find((x) => x.id === propId)
-        const base = def && formatOf(def) === 'datetime' ? t('ui.automation.valueNow') : t('ui.automation.valueToday')
-        return base + offsetSuffix(tr.offsetMinutes)
-      }
-      if (tr?.ref === 'prop') {
-        return t('ui.automation.valueProp', { name: labelOfProp(tr.prop ?? '') }) + offsetSuffix(tr.offsetMinutes)
-      }
-      if (v.ref === 'target') return t('ui.automation.valueTarget')
-    }
+    if (typeof v === 'object' && 'ref' in v && v.ref === 'target') return t('ui.automation.valueTarget')
+    const expr = valueExprOf(v)
+    if (expr) return exprLabelOf(expr, kind, propId)
     if (typeof v !== 'string') return String(v)
     if (kind === 'select') return choiceLabelOf(propId, v)
     if (kind === 'ref') return labelOfBlock(v)
