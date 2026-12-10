@@ -22,7 +22,7 @@ import { timeValueOf } from '../views/time-value.ts'
 import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
 import { textRuns } from '../model/runs.ts'
 import type { AutomationBranch, AutomationDef, AutomationStep, ValueExpr, ValueKind, ValueUnit } from './automation.ts'
-import { firstMatchingBranch, opResultKind, valueExprOf } from './automation.ts'
+import { exprResultKind, firstMatchingBranch, foldAccepts, opResultKind, valueExprOf } from './automation.ts'
 import type { QueryNode } from '../query/query.ts'
 import type { KbClient, Tx } from '../kb/types.ts'
 import { STEP_COMMANDS } from '../commands/capabilities.ts'
@@ -217,6 +217,7 @@ type TypedValue =
   | { k: 'duration'; ms: number; unit?: ValueUnit }
   | { k: 'num'; v: number }
   | { k: 'str'; v: string }
+  | { k: 'id'; v: string }
   | { k: 'bool'; v: boolean }
 
 const UNIT_MS: Record<ValueUnit, number> = { minute: 60_000, hour: 3_600_000, day: 86_400_000 }
@@ -270,11 +271,15 @@ function evalExpr(e: ValueExpr, ctx: StepRunContext): TypedValue | null {
     }
     const raw = ctx.props?.[e.prop]
     if (raw === undefined || raw === null) return null
-    if (ctx.propTyping?.get(e.prop)?.kind === 'date' && typeof raw === 'string') {
+    // 多值源头没有标量读法：当缺席跳过（不拿 String(数组) 拼垃圾值），编辑面也不会把它列进来
+    if (Array.isArray(raw)) return null
+    const srcKind = ctx.propTyping?.get(e.prop)?.kind
+    if (srcKind === 'date' && typeof raw === 'string') {
       const t = timeValueOf(raw)
       if (t) return { k: 'moment', ms: t.at, dayOnly: t.dayOnly }
       return { k: 'str', v: raw }
     }
+    if (srcKind === 'select' || srcKind === 'ref' || srcKind === 'asset') return { k: 'id', v: String(raw) }
     if (typeof raw === 'number') return { k: 'num', v: raw }
     if (typeof raw === 'boolean') return { k: 'bool', v: raw }
     return { k: 'str', v: String(raw) }
@@ -471,6 +476,15 @@ function stepGuard(
       const def = kb.propDefs().find((d) => d.id === propId)
       const rawValue = a.value ?? null
       const got = resolveSetValue(rawValue, ctx, def)
+      // 表达式结果落不进目标格时在预检拦住（与编辑面同一张接受表）：
+      // 文本拼出的串写进选择格之类，不静默成垃圾值
+      const expr = valueExprOf(rawValue)
+      if (expr && !got.skip) {
+        const rk = exprResultKind(expr, (id) => ctx.propTyping?.get(id)?.kind)
+        if (!rk || !foldAccepts(rk, propKindOf(def!))) {
+          throw new Error(`automation step: value does not fold into kind "${propKindOf(def!)}"`)
+        }
+      }
       if (!got.skip && !valuesOk(propKindOf(def!), got.value)) {
         throw new Error(
           `automation step: value ${JSON.stringify(got.value)} not valid for kind "${propKindOf(def!)}"` +

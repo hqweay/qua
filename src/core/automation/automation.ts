@@ -63,8 +63,12 @@ export type ValueExpr =
   | ValueSource
   | { op: '+' | '-' | '*' | '/'; left: ValueExpr; right: ValueExpr; unit?: ValueUnit }
 
-/** 值表达式的类型：求值中间值与编辑面过滤共用这一份词表 */
-export type ValueKind = 'moment' | 'duration' | 'num' | 'str' | 'bool'
+/**
+ * 值表达式的类型：求值中间值与编辑面过滤共用这一份词表。
+ * `id` 与 `str` 必须分家：选择/引用/资产的值是标识符不是自由文本——
+ * 标识符不能拼接、不能落进文本格当内容，只能在同类格子之间整体拷贝。
+ */
+export type ValueKind = 'moment' | 'duration' | 'num' | 'str' | 'id' | 'bool'
 
 /**
  * 运算的类型表（唯一一份）：时刻±时长（普通数按 unit 读成时长）=时刻、时刻−时刻=时长、
@@ -92,7 +96,11 @@ export function sourceKindOf(src: ValueSource, kindOfProp: (propId: string) => s
     return typeof src.value === 'number' ? 'num' : typeof src.value === 'boolean' ? 'bool' : 'str'
   }
   const k = kindOfProp(src.prop)
-  return k === 'date' ? 'moment' : k === 'number' ? 'num' : k === 'checkbox' ? 'bool' : 'str'
+  if (k === 'date') return 'moment'
+  if (k === 'number') return 'num'
+  if (k === 'checkbox') return 'bool'
+  if (k === 'select' || k === 'ref' || k === 'asset') return 'id'
+  return 'str'
 }
 
 /** 表达式的静态结果类型；任一运算不合规返回 `null` */
@@ -109,19 +117,32 @@ export function exprResultKind(
 
 /**
  * 结果能不能落进目标属性（折算接受表）：时刻→日期／数字（毫秒）、时长→数字（按 unit 出数）、
- * 数→数字、文本→文本系（含日期：值闸只认字符串，日期形状不对时读侧落进无日期、不静默写坏）、
- * 布尔→勾选。与运行时的折算（`foldTyped`）同源，编辑面先用它拦、运行时的值闸兜底。
+ * 数→数字、文本→文本与日期（值闸只认字符串，日期形状不对时读侧落进无日期、不静默写坏）、
+ * 标识→同类标识格、布尔→勾选。与运行时的折算（`foldTyped`）同源，编辑面先用它拦、运行时的值闸兜底。
  */
 export function foldAccepts(result: ValueKind, targetKind: string): boolean {
   switch (result) {
     case 'moment': return targetKind === 'date' || targetKind === 'number'
     case 'duration': return targetKind === 'number'
     case 'num': return targetKind === 'number'
-    case 'str':
-      return targetKind === 'text' || targetKind === 'select' || targetKind === 'ref' ||
-        targetKind === 'asset' || targetKind === 'date'
+    case 'str': return targetKind === 'text' || targetKind === 'date'
+    case 'id': return targetKind === 'select' || targetKind === 'ref' || targetKind === 'asset'
     case 'bool': return targetKind === 'checkbox'
   }
+}
+
+/**
+ * 这个目标属性存不存在「算出来的值」：任一运算的结果类型能被目标接受即 true。
+ * 勾选只有整体拷贝没有运算、标识格只有整体拷贝——「计算…」行按这一条推导出现与否，
+ * 不按 kind 硬编码名单（新 kind 进来时表一扩就自动对）。
+ */
+export function calcAvailable(targetKind: string): boolean {
+  const kinds: ValueKind[] = ['moment', 'duration', 'num', 'str', 'id', 'bool']
+  const ops = ['+', '-', '*', '/'] as const
+  return ops.some((op) => kinds.some((l) => kinds.some((r) => {
+    const rk = opResultKind(op, l, r)
+    return rk !== null && foldAccepts(rk, targetKind)
+  })))
 }
 
 /** 步骤参数的值位：字面量、一个引用（run 开始时解析），或值表达式 */

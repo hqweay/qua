@@ -29,6 +29,7 @@ import { MemoryKb } from '../src/core/kb/memory.ts'
 import { hasTag } from '../src/core/identity/tags.ts'
 import { dateOfMs } from '../src/core/identity/journal.ts'
 import {
+  calcAvailable,
   canonicalAutomation,
   foldAccepts,
   isAutomationDef,
@@ -502,7 +503,42 @@ test('类型表：日期不能相加、时刻减时刻是时长、数与时长�
   assert.equal(foldAccepts('moment', 'date'), true)
   assert.equal(foldAccepts('duration', 'date'), false, '时长落不进日期目标')
   assert.equal(foldAccepts('num', 'text'), false, '数落不进文本目标（编辑面靠这张表先拦）')
-  assert.equal(foldAccepts('str', 'select'), true)
+  assert.equal(foldAccepts('str', 'select'), false, '自由文本落不进标识格——拼出来的串不是选项 id')
+  assert.equal(foldAccepts('id', 'select'), true, '标识只能整份拷进同类格')
+  assert.equal(foldAccepts('id', 'text'), false, '标识不许落进文本格当内容（会显示成一串 hex）')
+  assert.equal(opResultKind('+', 'id', 'id'), null, '标识不能拼接')
+  assert.equal(calcAvailable('date'), true)
+  assert.equal(calcAvailable('number'), true)
+  assert.equal(calcAvailable('text'), true)
+  assert.equal(calcAvailable('select'), false, '选择格没有能算的东西：只有整体拷贝')
+  assert.equal(calcAvailable('ref'), false)
+  assert.equal(calcAvailable('asset'), false)
+  assert.equal(calcAvailable('checkbox'), false, '布尔不参与运算，计算行不出现')
+})
+
+test('值表达式：多值源头没有标量读法（整步跳过，不拼垃圾串）；标识拷贝不进文本格在预检拦', () => {
+  const manyDef = mkPropDef('来源多值', 'text', { _cardinality: 'many' })
+  const textDef = mkPropDef('目标文本', 'text')
+  const dstDef = mkPropDef('承接文本', 'text')
+  const selDef = mkPropDef('目标选择', 'select')
+  const target = mkBlock('目标块', { props: { [manyDef.id]: ['a', 'b'], [textDef.id]: '你好' } })
+  const { kb } = fixture([manyDef, textDef, dstDef, selDef, target])
+  const copyMany: AutomationStep[] = [
+    { cmd: 'core.props/set-value', args: { propId: dstDef.id, value: { from: 'prop', prop: manyDef.id } } },
+  ]
+  runAutomationSteps(kb, target.id, copyMany)
+  assert.equal(kb.get(target.id)?.props?.[dstDef.id], undefined, '多值源头整步跳过，目标格不动')
+
+  const textToSelect: AutomationStep[] = [
+    {
+      cmd: 'core.props/set-value',
+      args: {
+        propId: selDef.id,
+        value: { op: '+', left: { from: 'prop', prop: textDef.id }, right: { from: 'lit', value: '！' } },
+      },
+    },
+  ]
+  assert.throws(() => runAutomationSteps(kb, target.id, textToSelect), /does not fold/, '拼出的文本进不了选择格，预检先拦')
 })
 
 test('值表达式：时长再加数按 unit 累加（（结束−开始）+2天=5天）', () => {

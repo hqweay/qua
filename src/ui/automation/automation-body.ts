@@ -14,6 +14,7 @@
  * 本组件订阅 store，外部改动（撤销/别的视图）就地重画，不依赖行重建。
  */
 import {
+  cardinalityOf,
   choicesOf,
   formatOf,
   isPropDefBlock,
@@ -31,7 +32,7 @@ import { DECL_BY_NAME } from '../../core/commands/decls.ts'
 import { STEP_COMMANDS } from '../../core/automation/run.ts'
 import { mentionsContentAtoms } from '../../core/automation/automation.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
-import { canonicalAutomation, exprResultKind, foldAccepts, followsRefs, isDirectOnly, opResultKind, readAutomation, sourceKindOf, valueExprOf, withBranchWhen, type ValueExpr, type ValueKind, type ValueSource, type ValueUnit } from '../../core/automation/automation.ts'
+import { calcAvailable, canonicalAutomation, exprResultKind, foldAccepts, followsRefs, isDirectOnly, opResultKind, readAutomation, sourceKindOf, valueExprOf, withBranchWhen, type ValueExpr, type ValueKind, type ValueSource, type ValueUnit } from '../../core/automation/automation.ts'
 import { topUpOf, triggerQueryFromWhen, withUp } from '../../core/automation/trigger-query.ts'
 import { displayNameOf } from '../../core/identity/alias.ts'
 import type { QueryNode, QuerySpec } from '../../core/query/query.ts'
@@ -1031,11 +1032,6 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         // 还没选字段：先选字段（值格的画法由 kind 定，没有 kind 就没有画法）
         return
       }
-      if (kind === 'checkbox') {
-        // 布尔翻转是最高频的一下，不套菜单（抄布尔属性的入口未开，见 openValueSource 的登记）
-        withStep(step, (args) => ({ ...args, value: args.value === true ? false : true }))
-        return
-      }
       openValueSource(step, def, kind, cellEl)
     })
     if (kind === 'checkbox' && typeof step.args.value === 'boolean') {
@@ -1142,7 +1138,8 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
    * 字面量入口按 kind 保留原来的画法（选项列表／块列表／日期弹窗／行内输入），
    * 动态来源行接在同一张菜单下面：执行时刻（date/number 目标）、偏移（当前值是来源时）、
    * 计算（四则浮层）、别的属性（抄目标块自己的值；date 目标只列 date 属性，类型不合的
-   * 组合由运行前的类型闸拦）。checkbox 不走这里（点一下翻转，见 valueCell）。
+   * 组合由运行前的类型闸拦）。checkbox 同样走这张菜单（字面量两行＋布尔属性行），
+   * 不再是「点一下翻转」——统一入口的代价是多一次点击，换全 kind 同一套来源语义。
    */
   const openValueSource = (step: AutomationStep, def: Block, kind: string, anchorEl: HTMLElement): void => {
     const fmt = formatOf(def)
@@ -1156,6 +1153,11 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       for (const b of refTargets()) rows.push({ id: b.id, label: displayNameOf(b), group: 'pick/refs' })
     } else if (kind === 'date') {
       rows.push({ id: '__pick__', label: t('ui.automation.pickDate'), group: 'autoDate/1' })
+    } else if (kind === 'checkbox') {
+      rows.push(
+        { id: '__check__', label: t('ui.automation.valueChecked'), group: 'autoDate/1' },
+        { id: '__uncheck__', label: t('ui.automation.valueUnchecked'), group: 'autoDate/1' },
+      )
     } else {
       rows.push({
         id: '__literal__',
@@ -1166,12 +1168,19 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     if (kind === 'date' || kind === 'number') {
       rows.push({ id: '__now__', label: nowLabelOf(kind, def.id), group: 'autoDate/1' })
     }
-    if (curExpr && 'from' in curExpr && curExpr.from !== 'lit') {
+    if (
+      curExpr && 'from' in curExpr && curExpr.from !== 'lit' &&
+      (sourceKindOf(curExpr, kindOfProp) === 'moment' || sourceKindOf(curExpr, kindOfProp) === 'num')
+    ) {
       rows.push({ id: '__offset__', label: t('ui.automation.offset'), group: 'autoDate/1' })
     }
-    rows.push({ id: '__calc__', label: t('ui.automation.calc'), group: 'autoDate/1' })
+    if (calcAvailable(kind)) {
+      rows.push({ id: '__calc__', label: t('ui.automation.calc'), group: 'autoDate/1' })
+    }
     for (const d of deps.kb.propDefs()) {
       if (d.id === def.id) continue
+      // 多值属性没有标量读法，当不了来源（运行时也会跳过）；目标多值照常按单值写入（读侧按列表兼容）
+      if (cardinalityOf(d) === 'many') continue
       // 抄来的值要落得进目标格：date 目标只列日期属性（类型表之外的语义收窄），
       // 其余按折算接受表过滤——菜单里列出来的每一行都该能写进去
       if (kind === 'date') {
@@ -1194,6 +1203,10 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         })
       } else if (row.id === '__literal__') {
         openValueInput(step, kind === 'number' ? 'number' : 'text')
+      } else if (row.id === '__check__') {
+        withStep(step, (args) => ({ ...args, value: true }))
+      } else if (row.id === '__uncheck__') {
+        withStep(step, (args) => ({ ...args, value: false }))
       } else if (row.id === '__offset__') {
         openOffsetInput(step, anchorEl)
       } else if (row.id === '__calc__') {
@@ -1292,7 +1305,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
           }]
         : []),
       ...deps.kb.propDefs()
-        .filter((d) => d.id !== targetPropId)
+        .filter((d) => d.id !== targetPropId && cardinalityOf(d) !== 'many')
         .filter((d) => acceptKind(sourceKindOf({ from: 'prop', prop: d.id }, kindOfProp)))
         .map((d) => ({
           id: d.id,
