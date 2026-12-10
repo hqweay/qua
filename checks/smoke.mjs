@@ -23138,7 +23138,8 @@ await check('M3l AI 总结：文本审阅、零预写、插入为子块、一次
       aiProbe: async () => ({ ok: true, models: ['alpha-1'] }),
       aiChat: async (req) => {
         window.__aiTextAsked = req
-        return { ok: true, text: '这是总结正文。\n第二行要点。' }
+        // 末尾埋一行 400 字符的不可断 token：横条回归就靠它现形
+        return { ok: true, text: '这是总结正文。\n第二行要点。\n' + '长'.repeat(400) }
       },
       aiHasSecret: async () => ({ ok: true, has: true }),
       aiSetSecret: async () => ({ ok: true }),
@@ -23195,7 +23196,34 @@ await check('M3l AI 总结：文本审阅、零预写、插入为子块、一次
   )
   const body = await page.evaluate(() => document.querySelector('[data-ai-text-body]')?.textContent ?? '')
   assert(body.includes('这是总结正文'), `审阅面要看全文：${body}`)
+  const overflow = await page.evaluate(() => {
+    const el = document.querySelector('[data-ai-text-body]')
+    return { sw: el?.scrollWidth ?? 0, cw: el?.clientWidth ?? 0 }
+  })
+  assert(overflow.sw <= overflow.cw + 1, `正文盒不许横向溢出（横条）：${JSON.stringify(overflow)}`)
   assert((await kidTexts(ids.bookId)).length === 2, '审阅前不许写入：关掉浮层就该什么都没发生')
+
+  // 标题拖拽：拖开后位置留下且脱锚——再滚动也不会被弹回锚点或关掉
+  const boxBefore = await page.locator('[data-ai-text-ready]').boundingBox()
+  const grip = await page.locator('[data-ai-text-drag]').boundingBox()
+  assert(boxBefore && grip, '前置：审阅面与拖拽把手要量得到')
+  await page.mouse.move(grip.x + 20, grip.y + 8)
+  await page.mouse.down()
+  await page.mouse.move(grip.x + 140, grip.y + 90, { steps: 8 })
+  await page.mouse.up()
+  await page.waitForTimeout(250)
+  const boxAfter = await page.locator('[data-ai-text-ready]').boundingBox()
+  assert(
+    boxAfter && boxAfter.x > boxBefore.x + 60 && boxAfter.y > boxBefore.y + 40,
+    `拖拽应把弹窗挪开：${JSON.stringify({ boxBefore, boxAfter })}`,
+  )
+  await page.evaluate(() => window.dispatchEvent(new Event('scroll')))
+  await page.waitForTimeout(250)
+  const boxStill = await page.locator('[data-ai-text-ready]').boundingBox()
+  assert(
+    boxStill && Math.abs(boxStill.x - boxAfter.x) < 4 && Math.abs(boxStill.y - boxAfter.y) < 4,
+    `脱锚后滚动不许把弹窗弹回锚点：${JSON.stringify({ boxAfter, boxStill })}`,
+  )
 
   await page.locator('[data-ai-text-insert]').click()
   await page.waitForTimeout(400)
@@ -23209,7 +23237,7 @@ await check('M3l AI 总结：文本审阅、零预写、插入为子块、一次
   assert((await kidTexts(ids.bookId)).length === 2, '一次撤销应撤掉插入的子块')
 
   await ctx.close()
-  return '文本配方不带 JSON 模式；提示词带子块；审阅前零写入；插入为末位子块；一次撤销全回'
+  return '文本配方不带 JSON 模式；提示词带子块；审阅前零写入；正文不横滚；标题可拖且脱锚不弹回；插入为末位子块；一次撤销全回'
 })
 
 /* ---------------------------------------------------------------- 全部页面（role 谓词） */

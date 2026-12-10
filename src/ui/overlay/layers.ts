@@ -333,6 +333,8 @@ export class Layers {
   private popAnchor: (() => DOMRect | null) | null = null
   /** 浮层内容尺寸监听：长高后重落位（见 openPopover） */
   private popResize: ResizeObserver | null = null
+  /** 用户已亲手把浮层拖离锚点：跟随停摆，位置归用户，直到它自己关掉 */
+  private popDetached = false
   /**
    * 这一层从锚点的哪一侧开。缺省 `below`（信息浮层的老形状）；
    * 窄容器（右槽）用 `left`——面板往主内容一侧开，不盖住被调的那一列。
@@ -1508,6 +1510,7 @@ export class Layers {
     render(box)
     document.body.appendChild(box)
     this.popEl = box
+    this.popDetached = false
     this.popHostsMenus = opts?.hostsMenus === true
     this.popClose = onClose ?? null
     this.popAnchor = typeof anchor === 'function' ? anchor : anchor ? () => anchor : null
@@ -1536,7 +1539,7 @@ export class Layers {
    */
   private placePopover(): void {
     const box = this.popEl
-    if (!box) return
+    if (!box || this.popDetached) return
     const anchor = this.popAnchor?.() ?? null
     if (this.popAnchor && !anchor) {
       this.closePopover()
@@ -1575,6 +1578,21 @@ export class Layers {
     this.placePopover()
   }
 
+  /**
+   * 用户把浮层拖离锚点后调用：从此不再跟随（滚动/窗口尺寸/内容长高都不重算落位），
+   * 位置归用户、开着直到它自己关掉。手势本身归拖拽发起方，这里只收跟随三件套，
+   * 漏一件都会出现「拖一下又被弹回锚点」。
+   */
+  detachPopover(): void {
+    if (!this.popEl || this.popDetached) return
+    this.popDetached = true
+    this.popAnchor = null
+    window.removeEventListener('resize', this.reflow)
+    window.removeEventListener('scroll', this.reflow, true)
+    this.popResize?.disconnect()
+    this.popResize = null
+  }
+
   closePopover(): void {
     window.removeEventListener('resize', this.reflow)
     window.removeEventListener('scroll', this.reflow, true)
@@ -1583,6 +1601,7 @@ export class Layers {
     const box = this.popEl
     const close = this.popClose
     this.popClose = null
+    this.popDetached = false
     this.popAnchor = null
     this.popPlacement = 'below'
     this.popEl = null

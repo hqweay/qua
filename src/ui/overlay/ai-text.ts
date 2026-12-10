@@ -66,6 +66,41 @@ export function openAiTextPending(o: AiTextPendingOpts): AiTextPending {
   }
 }
 
+/**
+ * 标题即拖拽把手：拖过 3px 就向 Layers「脱锚」一次（此后滚动不再把它弹回锚点），
+ * 位置钳在视口内让标题永远抓得回来。审阅面盖着正文时，挪开它才能边看边决定。
+ */
+function attachDrag(handle: HTMLElement, box: HTMLElement, layers: Layers): void {
+  handle.dataset.aiTextDrag = ''
+  handle.classList.add('ai-pop-drag')
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return
+    const startX = e.clientX
+    const startY = e.clientY
+    const startLeft = box.offsetLeft
+    const startTop = box.offsetTop
+    let detached = false
+    const move = (ev: PointerEvent): void => {
+      const dx = ev.clientX - startX
+      const dy = ev.clientY - startY
+      if (!detached && Math.hypot(dx, dy) < 3) return
+      if (!detached) {
+        detached = true
+        layers.detachPopover()
+      }
+      const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
+      box.style.left = `${clamp(startLeft + dx, 8, Math.max(8, window.innerWidth - 80))}px`
+      box.style.top = `${clamp(startTop + dy, 8, Math.max(8, window.innerHeight - 40))}px`
+    }
+    const up = (): void => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  })
+}
+
 function renderPending(host: HTMLElement, count: number, layers: Layers): void {
   host.classList.add('icon-proposals')
   host.setAttribute('aria-busy', 'true')
@@ -73,6 +108,7 @@ function renderPending(host: HTMLElement, count: number, layers: Layers): void {
   const title = document.createElement('div')
   title.className = 'icon-proposals-title'
   title.textContent = t('ui.ai.text.title')
+  attachDrag(title, host, layers)
   const status = document.createElement('p')
   status.className = 'icon-proposals-hint icon-proposals-status'
   status.textContent = t('ui.ai.steps.pending', { n: String(count) })
@@ -94,6 +130,7 @@ function renderFailure(host: HTMLElement, text: string, onRetry: (() => void) | 
   const title = document.createElement('div')
   title.className = 'icon-proposals-title'
   title.textContent = t('ui.ai.text.title')
+  attachDrag(title, host, layers)
   const hint = document.createElement('p')
   hint.className = 'icon-proposals-hint'
   hint.textContent = text
@@ -127,6 +164,7 @@ function renderText(host: HTMLElement, ready: AiTextReady, layers: Layers): void
   const title = document.createElement('div')
   title.className = 'icon-proposals-title'
   title.textContent = t('ui.ai.text.title')
+  attachDrag(title, host, layers)
   const body = document.createElement('div')
   body.className = 'ai-text-body'
   body.dataset.aiTextBody = ''

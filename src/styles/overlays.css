@@ -2206,20 +2206,34 @@
     animation: none;
   }
 }
-/* 文本配方审阅面：模型回的全文按原样分行呈现，长了在自己盒里滚，不撑浮层 */
+/* 文本配方审阅面：模型回的全文按原样分行呈现，长了在自己盒里滚，不撑浮层。
+ * 横向只许折行不许滚：`overflow-y:auto` 时 overflow-x:visible 会被 spec 算成 auto，
+ * 任一长 token（哈希/标识符）溢出 1px 就长一条横条——显式 hidden＋anywhere 折行根治。 */
 .ai-text-body {
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
   max-height: 50vh;
+  overflow-x: hidden;
   overflow-y: auto;
   font-size: var(--ui-fs-sm);
   color: var(--ui-text);
+}
+/* 浮层标题拖拽把手：抓形手型、拖时不选字 */
+.ai-pop-drag {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.ai-pop-drag:active {
+  cursor: grabbing;
 }
 .icon-proposals-list {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-1);
   max-height: 50vh;
+  /* 同 ai-text-body：纵滚时横向 visible 会算成 auto，长 token 不许长横条 */
+  overflow-x: hidden;
   overflow-y: auto;
 }
 .icon-proposals-row {
