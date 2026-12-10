@@ -62,6 +62,7 @@ import {
   DEFAULT_PROP,
   EXCLUSIVE_TO_PROP,
   FIELD_DEFS_PROP,
+  FIELD_HIDDEN_PROP,
   FORMAT_PROP,
   OWN_PROPS_PROP,
   REF_TAGS_PROP,
@@ -76,6 +77,7 @@ import {
   isChoicesValue,
   isDefaultValue,
   isFieldDefRefs,
+  isFieldHiddenRefs,
   isFormatValue,
   isOwnPropSlots,
   isPropKind,
@@ -136,6 +138,8 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   _kind: isPropKind,
   [FORMAT_PROP]: isFormatValue,
   [FIELD_DEFS_PROP]: isFieldDefRefs,
+  // 声明的显示过滤：`_fieldDefs` 的子集（同一形状；悬空由读侧忽略）
+  [FIELD_HIDDEN_PROP]: isFieldHiddenRefs,
   // 提名代表字段：定义块 id（非空字符串；悬空合法，读侧按缺席处理）
   [REPRESENTATIVE_PROP]: isRepresentativeValue,
   // 定义专属标签：缺省＝全局；有值＝该标签块 id（非空字符串）

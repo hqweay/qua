@@ -2058,11 +2058,57 @@
 /* 一条属性定义：类型、名字、归属、动作四列对齐；扫一列时每行同构 */
 .props-def-row {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) 16px auto;
+  /* schema 轨（拖动/眼睛）＋ 类型 ＋ 名字 ＋ 归属 ＋ 动作；后四列是原来的四列 */
+  grid-template-columns: auto 16px minmax(0, 1fr) 16px auto;
   align-items: center;
   gap: var(--ui-gap-2);
   padding: 3px var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
+}
+/* 声明级的两个动作住名字左侧：拖动＝重排、眼睛＝成员块下是否展示。
+   未声明行留同宽的空气轨，两个分组的名列仍对齐 */
+.props-def-rail {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  width: 34px;
+}
+.props-def-rail-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: var(--ui-btn-h);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: none;
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+}
+.props-def-rail-btn:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+.props-def-drag {
+  cursor: grab;
+}
+.props-def-drag:active {
+  cursor: grabbing;
+}
+.props-def-visible[data-field-visible='0'] {
+  opacity: 0.65;
+}
+.props-def-row[data-dragging='1'] {
+  opacity: 0.55;
+}
+/* 落点线：上半区 ⇒ 这一行之前（与 moveDeclaredField 的 beforeId 同一语义） */
+.props-def-row[data-drop-before='1'] {
+  box-shadow: inset 0 2px 0 var(--ui-accent);
+}
+/* 被藏起来的声明：行还在（管理面），但读得出「它此刻不贡献成员块下的一行」 */
+.props-def-row[data-field-hidden='1'] .props-tag-name {
+  color: var(--ui-text-tertiary);
 }
 .props-def-row:hover {
   background: var(--ui-bg-hover);

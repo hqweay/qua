@@ -133,6 +133,20 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     app.undeclareProp(blockId, propId)
     return true
   },
+  'core.props/move-declared': (a, app) => {
+    const blockId = S(a.blockId)
+    const propId = S(a.propId)
+    if (!blockId || !propId) return false
+    app.moveDeclaredProp(blockId, propId, S(a.beforeId))
+    return true
+  },
+  'core.props/set-declared-hidden': (a, app) => {
+    const blockId = S(a.blockId)
+    const propId = S(a.propId)
+    if (!blockId || !propId) return false
+    app.setDeclaredPropHidden(blockId, propId, a.hidden === true)
+    return true
+  },
   /* ---- 选项（select）：选项是定义块上的记录，值存记录 id ---- */
   'core.props/add-choice': (a, app) => {
     const defId = S(a.defId)

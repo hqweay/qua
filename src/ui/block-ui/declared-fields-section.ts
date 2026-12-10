@@ -23,13 +23,12 @@
  * 同时开着会让「点了哪个」不可知，这个互斥是宿主的布局决定，不是段的。
  */
 import type { Block, ClickMods, PropKind } from '../../core/index.ts'
-import { cardinalityOf, exclusiveTagOf, hasList, clickModsOf, propKindOf, representativeOf } from '../../core/index.ts'
+import { cardinalityOf, exclusiveTagOf, hasList, clickModsOf, isFieldHidden, propKindOf, representativeOf } from '../../core/index.ts'
 import type { PropCreateMode } from '../../core/infra/ports.ts'
 import { t } from '../../core/infra/msg.ts'
 import { plainText } from '../../core/model/runs.ts'
 import { sectionInfo } from '../../view/info.ts'
 import { renderIcon } from '../../view/icons.ts'
-import { chipDel } from './config-sections.ts'
 import { PROP_KIND_ICONS, iconAction, sectionHead } from './props-chrome.ts'
 import { ChoicesEditor, type ChoiceActions } from './choices-editor.ts'
 import { buildAddForm, toggleDraftForm, type PropsAddFormDeps, type PropsDraftState } from './props-add-form.ts'
@@ -43,6 +42,10 @@ export interface DeclaredFieldsSectionDeps {
   declaredFields: (b: Block) => Block[]
   /** 解除一条声明（只摘清单；成员块上的值一个字节不动） */
   undeclareField: (b: Block, propId: string) => void
+  /** 重排一条声明：移到 `beforeId` 之前（空串＝末尾） */
+  moveDeclaredProp: (b: Block, propId: string, beforeId: string) => void
+  /** 成员块下是否展示这条声明（投影开关；声明与值都不动） */
+  setDeclaredPropHidden: (b: Block, propId: string, hidden: boolean) => void
   /**
    * 提名/取消提名代表字段（`null` ＝ 摘键；未接 ⇒ 不画开关）。代表字段只在
    * 单值 `select` 行上出现——提名决定成员被引用时 idle 槽显哪条当前值。
@@ -165,6 +168,7 @@ export class DeclaredFieldsSection {
       list.appendChild(this.buildDefRow(def, target, shown, true))
     }
     section.appendChild(list)
+    this.bindDrag(list, target)
 
     /**
      * **本标签的专属属性（未声明）**：解除声明之后，专属定义仍归这个标签，
@@ -219,6 +223,34 @@ export class DeclaredFieldsSection {
     row.className = declared ? 'props-def-row' : 'props-def-row props-def-row--undeclared'
     if (declared) row.dataset.declaredPropId = def.id
     else row.dataset.undeclaredExclusivePropId = def.id
+
+    /**
+     * **schema 轨**（只有已声明行有控件）：拖动＝重排、眼睛＝成员块下是否展示。
+     * 两者都是**声明级**动作，所以住在名字左侧；值/解除在右侧，不共用一个刻度。
+     * 未声明行留同宽的空气轨，两个分组的名列仍对齐。
+     */
+    const rail = document.createElement('span')
+    rail.className = 'props-def-rail'
+    if (declared) {
+      const hidden = isFieldHidden(target, def.id)
+      if (hidden) row.dataset.fieldHidden = '1'
+      const drag = document.createElement('button')
+      drag.type = 'button'
+      drag.className = 'props-def-rail-btn props-def-drag'
+      drag.dataset.fieldDrag = def.id
+      drag.dataset.tip = t('ui.props.moveField')
+      drag.setAttribute('aria-label', t('ui.props.moveField'))
+      renderIcon(drag, 'lucide:grip-vertical', 'circle-help', 'sm')
+      const eye = iconAction(
+        hidden ? 'lucide:eye-off' : 'lucide:eye',
+        t(hidden ? 'ui.props.showField' : 'ui.props.hideField'),
+        () => this.deps.setDeclaredPropHidden(target, def.id, !hidden),
+        'props-def-rail-btn props-def-visible',
+      )
+      eye.dataset.fieldVisible = hidden ? '0' : '1'
+      eye.setAttribute('aria-pressed', hidden ? 'false' : 'true')
+      rail.append(drag, eye)
+    }
 
     const kindIcon = document.createElement('span')
     kindIcon.className = 'props-def-kind'
@@ -286,14 +318,89 @@ export class DeclaredFieldsSection {
         promote.dataset.promoteDef = def.id
         actions.appendChild(promote)
       }
-      actions.appendChild(chipDel(t('ui.props.undeclare'), () => this.deps.undeclareField(target, def.id)))
+      const del = iconAction(
+        'lucide:minus',
+        t('ui.props.undeclare'),
+        () => this.deps.undeclareField(target, def.id),
+        'props-def-action props-tag-x',
+      )
+      del.dataset.undeclare = def.id
+      actions.appendChild(del)
     } else {
       actions.appendChild(iconAction('lucide:plus', t('ui.props.exclusiveDeclare'), () => this.deps.declareProp(target, def.id)))
       actions.appendChild(iconAction('lucide:globe', t('ui.props.promote'), () => this.deps.promoteDef(def.id)))
     }
 
-    row.append(kindIcon, name, scope, actions)
+    row.append(rail, kindIcon, name, scope, actions)
     return row
+  }
+
+  /**
+   * **拖拽重排**：只有按在把手上才起拖，落点按目标行的上下半区算。
+   *
+   * 拒绝整行 draggable：这一列住在编辑器/定义身体里，整行起拖会和文本选择、
+   * 块拖拽抢事件；指针捕获在把手上，拖动期间只做「标记落点」，松手才写一笔。
+   * 落点语义与 `moveChoice` 同一条：`beforeId` 之前；空串＝末尾。
+   */
+  private bindDrag(list: HTMLElement, owner: Block): void {
+    // 拖动期间不重排 DOM：行集合在松手写库前不变，先取一次即可
+    const rows = [...list.querySelectorAll<HTMLElement>('[data-declared-prop-id]')]
+    for (const handle of list.querySelectorAll<HTMLElement>('[data-field-drag]')) {
+      handle.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return
+        e.preventDefault()
+        e.stopPropagation()
+        const row = handle.closest<HTMLElement>('[data-declared-prop-id]')
+        const propId = row?.dataset.declaredPropId
+        if (!row || !propId) return
+        if (handle.hasPointerCapture?.(e.pointerId) !== true) {
+          try {
+            handle.setPointerCapture(e.pointerId)
+          } catch {
+            // 合成指针（无活动 pointer）没有捕获；拖拽照常按事件走
+          }
+        }
+        row.dataset.dragging = '1'
+        let beforeId = ''
+        let moved = false
+
+        const clearDrop = (): void => {
+          for (const r of rows) delete r.dataset.dropBefore
+        }
+        const onMove = (ev: PointerEvent): void => {
+          if (!moved && Math.abs(ev.clientY - e.clientY) <= 2) return
+          moved = true
+          clearDrop()
+          const hit = rows.find((r) => {
+            if (r === row) return false
+            const rect = r.getBoundingClientRect()
+            return ev.clientY < rect.top + rect.height / 2
+          })
+          if (hit) hit.dataset.dropBefore = '1'
+          beforeId = hit?.dataset.declaredPropId ?? ''
+        }
+        const end = (drop: boolean): void => {
+          handle.removeEventListener('pointermove', onMove)
+          handle.removeEventListener('pointerup', onUp)
+          handle.removeEventListener('pointercancel', onCancel)
+          if (handle.hasPointerCapture?.(e.pointerId) === true) {
+            try {
+              handle.releasePointerCapture(e.pointerId)
+            } catch {
+              // 指针已经消失：无需释放
+            }
+          }
+          delete row.dataset.dragging
+          clearDrop()
+          if (drop && moved) this.deps.moveDeclaredProp(owner, propId, beforeId)
+        }
+        const onUp = (): void => end(true)
+        const onCancel = (): void => end(false)
+        handle.addEventListener('pointermove', onMove)
+        handle.addEventListener('pointerup', onUp)
+        handle.addEventListener('pointercancel', onCancel)
+      })
+    }
   }
 
   /**

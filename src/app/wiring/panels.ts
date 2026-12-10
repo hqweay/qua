@@ -846,6 +846,14 @@ export function setupPanels(deps: PanelsDeps) {
         createDef(b, label, kind, 'declared', mode, format, ownerTagId),
       declaredFields: (b) => [...kb.declaredFieldsOf(b.id)],
       undeclareField: (b, propId) => void deps.getRegistry().invoke('core.props/undeclare', { blockId: b.id, propId }, 'ui'),
+      moveDeclaredProp: (b, propId, beforeId) =>
+        void deps
+          .getRegistry()
+          .invoke('core.props/move-declared', { blockId: b.id, propId, beforeId }, 'ui'),
+      setDeclaredPropHidden: (b, propId, hidden) =>
+        void deps
+          .getRegistry()
+          .invoke('core.props/set-declared-hidden', { blockId: b.id, propId, hidden }, 'ui'),
       setRepresentative: (b, propId) =>
         void deps.getRegistry().invoke('core.props/set-representative', { tagId: b.id, propId: propId ?? '' }, 'ui'),
       promoteDef: (defId) => void deps.getRegistry().invoke('core.props/promote-def', { defId }, 'ui'),

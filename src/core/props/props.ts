@@ -90,6 +90,22 @@ export function isFieldDefRefs(v: unknown): boolean {
 }
 
 /**
+ * **声明的显示过滤**：`_fieldDefs` 的一个子集，成员块下不展示这些栏。
+ *
+ * 判据是**声明级**（每个标签各一份），不是定义级：同一属性被两个标签声明时，
+ * 一个标签可以藏、另一个继续展示。它只回答「这个声明要不要贡献一行」，
+ * 不回答「这个属性存不存在」——值、声明、抽屉与查询都不动。
+ *
+ * 缺省不落盘（没有隐藏 ＝ 全部可见）；数组序不承载语义，顺序的唯一来源仍是 `_fieldDefs`。
+ */
+export const FIELD_HIDDEN_PROP = '_fieldHidden'
+
+/** `_fieldHidden` 的形状判据（与 `_fieldDefs` 同一形状：非空字符串 ref 列表，悬空由读侧忽略） */
+export function isFieldHiddenRefs(v: unknown): boolean {
+  return Array.isArray(v) && v.every((x) => typeof x === 'string' && x !== '')
+}
+
+/**
  * **提名代表字段**的系统属性（标签块上的单值指针：一条定义块 id）。
  *
  * 一块可以有多个选项字段，原子 idle 槽只有一格——槽回答「它现在处于什么状态」
@@ -1141,7 +1157,15 @@ export function declareField(owner: Block, propId: string): boolean {
   if (!hasList(owner, 'tag')) return false
   const ids = declaredFieldIds(owner)
   if (ids.includes(propId)) return false
-  owner.props = { ...(owner.props ?? {}), [FIELD_DEFS_PROP]: [...ids, propId] }
+  const props: BlockProps = { ...(owner.props ?? {}), [FIELD_DEFS_PROP]: [...ids, propId] }
+  // 声明与「隐藏」同住一块：重新声明从可见开始，残留的悬空 id 在这一笔里清掉
+  const hidden = hiddenFieldIds(owner)
+  if (hidden.includes(propId)) {
+    const next = hidden.filter((id) => id !== propId)
+    if (next.length === 0) delete props[FIELD_HIDDEN_PROP]
+    else props[FIELD_HIDDEN_PROP] = next
+  }
+  owner.props = props
   return true
 }
 
@@ -1152,7 +1176,69 @@ export function undeclareField(owner: Block, propId: string): boolean {
   const props: BlockProps = { ...(owner.props ?? {}), [FIELD_DEFS_PROP]: ids.filter((id) => id !== propId) }
   // 提名跟着声明走：摘掉声明的同一笔把提名一并摘除，不留悬空指针给读方猜
   if (representativeOf(owner) === propId) delete props[REPRESENTATIVE_PROP]
-  owner.props = props
+  // 隐藏也跟声明走：声明没了，子集必须一起死；否则重新声明会静默复活一个旧状态
+  const hidden = hiddenFieldIds(owner)
+  if (hidden.includes(propId)) {
+    const next = hidden.filter((id) => id !== propId)
+    if (next.length === 0) delete props[FIELD_HIDDEN_PROP]
+    else props[FIELD_HIDDEN_PROP] = next
+  }
+  if (Object.keys(props).length === 0) delete owner.props
+  else owner.props = props
+  return true
+}
+
+/**
+ * **重排一条声明**：移到 `beforeId` 之前（空串 ＝ 末尾）。
+ *
+ * 顺序的唯一存储是 `_fieldDefs` 的数组序（落库按 `pos` 拆行）；这里不写第二份 order。
+ * 与选项的 `moveChoice` 是同一个动作语义：先摘出、再按目标前的位置插回。
+ * 返回 false 表示没动（未声明／目标不在同一清单／本来就在那位）。
+ */
+export function moveDeclaredField(owner: Block, propId: string, beforeId: string): boolean {
+  const ids = declaredFieldIds(owner)
+  const from = ids.indexOf(propId)
+  if (from < 0) return false
+  if (propId === beforeId) return false
+  const rest = ids.filter((id) => id !== propId)
+  const before = beforeId === '' ? -1 : rest.indexOf(beforeId)
+  if (beforeId !== '' && before < 0) return false
+  const index = before < 0 ? rest.length : before
+  if (index === from) return false
+  owner.props = { ...(owner.props ?? {}), [FIELD_DEFS_PROP]: [...rest.slice(0, index), propId, ...rest.slice(index)] }
+  return true
+}
+
+/** 这个标签在成员块下**不展示**的已声明字段（悬空／未声明的 id 读侧忽略） */
+export function hiddenFieldIds(owner: Block): string[] {
+  const raw = prop<unknown>(owner, FIELD_HIDDEN_PROP)
+  if (!Array.isArray(raw)) return []
+  return raw.filter((x): x is string => typeof x === 'string')
+}
+
+/** 这条声明此刻在成员块上是否被隐藏（只认已声明的 id；悬空一律算可见） */
+export function isFieldHidden(owner: Block, propId: string): boolean {
+  if (!declaredFieldIds(owner).includes(propId)) return false
+  return hiddenFieldIds(owner).includes(propId)
+}
+
+/**
+ * 写一条声明的显示开关：隐藏＝从成员块下撤掉这个声明贡献的那一行。
+ *
+ * 只有已声明字段可写；空集合摘键（缺省＝全部可见）。声明、定义与值都不动。
+ * 返回 false 表示没动（未声明／已是这个状态）。
+ */
+export function setFieldHidden(owner: Block, propId: string, hidden: boolean): boolean {
+  if (!declaredFieldIds(owner).includes(propId)) return false
+  const ids = hiddenFieldIds(owner)
+  const has = ids.includes(propId)
+  if (has === hidden) return false
+  const next = hidden ? [...ids, propId] : ids.filter((id) => id !== propId)
+  const props: BlockProps = { ...(owner.props ?? {}) }
+  if (next.length === 0) delete props[FIELD_HIDDEN_PROP]
+  else props[FIELD_HIDDEN_PROP] = next
+  if (Object.keys(props).length === 0) delete owner.props
+  else owner.props = props
   return true
 }
 
@@ -1488,6 +1574,7 @@ export {
   planManageFields,
   representativeIconOf,
   rowDeriveOf,
+  rowVisibleIn,
 } from './rows.ts'
 export type {
   BelowFields,

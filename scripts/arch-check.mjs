@@ -1763,7 +1763,7 @@ function commandDecls() {
   const REGISTRY = join(ROOT, 'src/core/props/system-props.ts')
   const EXPECTED = new Set([
     '_type', '_lang', '_callout', '_calloutTypes', '_code', '_asset', '_w', '_align', '_icon', '_color', '_date', '_aliases', '_lists', '_display', '_query', '_views', '_activeView', '_defaultFilter', '_defaultDisplayProps', '_defaultShowPaths', '_defaultGroup',
-    '_embed', '_kind', '_format', '_fieldDefs', '_exclusiveTo', '_choices', '_use', '_cardinality', '_ownProps', '_uiPosition', '_default',
+    '_embed', '_kind', '_format', '_fieldDefs', '_fieldHidden', '_exclusiveTo', '_choices', '_use', '_cardinality', '_ownProps', '_uiPosition', '_default',
     '_belongsTo', '_tags', '_mounts', '_conflicts', '_deletedAt', '_childProps', '_childPropsFollow', '_childPropsForRefs', '_annotates', '_cite', '_refTags', '_refView', '_refDomain', '_representative', '_automation',
   ])
   const hits = []

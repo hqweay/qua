@@ -21,8 +21,11 @@ import {
   enginePropText,
   fieldRows,
   fieldRowsWithParent,
+  gutterFieldsFor,
   mkPropDef,
+  moveDeclaredField,
   planManageFields,
+  setFieldHidden,
   type FieldRow,
 } from '../src/core/index.ts'
 import { textRuns } from '../src/core/model/runs.ts'
@@ -445,4 +448,81 @@ test('值内投影：ref 各带自己的目标；只有 text 的 url 格式才�
 
   const plain = valueChipItemsOf(row({ kind: 'text', value: ['甲', '乙'] }), (id) => id)
   assert.equal(plain[0]?.url, undefined, 'plain 文本不挂链接（点了会去开一个不是地址的东西）')
+})
+
+/* ------------------------------------------------------------ 声明显示过滤与顺序 */
+
+test('显示过滤：藏掉的声明不进块下行/待填计数；fieldRows 仍保留（管理面要能再打开）', () => {
+  const { forest, block } = fixture()
+  const t = forest.find((b) => b.id === 'tag-book')!
+
+  assert.deepEqual(
+    belowFieldsFor([block], forest).get(block.id)!.rows.map((r) => r.propId),
+    ['def-author', 'def-pinned'],
+  )
+  assert.equal(setFieldHidden(t, 'def-author', true), true)
+  const got = belowFieldsFor([block], forest).get(block.id)!
+  assert.deepEqual(got.rows.map((r) => r.propId), ['def-pinned'], '被藏的声明不贡献块下行')
+  assert.equal(got.pending, 1, '备注仍待填')
+
+  assert.equal(setFieldHidden(t, 'def-note', true), true)
+  assert.equal(belowFieldsFor([block], forest).get(block.id)!.pending, 0, '藏掉待填 ⇒ +N 也不数它')
+  assert.ok(fieldRows(block, forest).some((r) => r.propId === 'def-author'), '管理面不被筛掉')
+  assert.ok(fieldRows(block, forest).some((r) => r.propId === 'def-note'))
+})
+
+test('显示过滤：gutter 快捷入口同样受管（否则 block-left 字段的眼睛看起来没反应）', () => {
+  const { forest, block } = fixture()
+  const t = forest.find((b) => b.id === 'tag-book')!
+  const before = gutterFieldsFor([block], forest).get(block.id)
+  assert.ok(before?.some((g) => g.propId === 'def-status'), '默认有块标图标')
+  assert.equal(setFieldHidden(t, 'def-status', true), true)
+  const after = gutterFieldsFor([block], forest).get(block.id)
+  assert.ok(!(after ?? []).some((g) => g.propId === 'def-status'), '藏掉 ⇒ 块标后的图标也不出现')
+})
+
+test('显示过滤是多标签组合，不是全局否决：另一个标签仍声明 ⇒ 行还在', () => {
+  const { forest, block } = fixture()
+  const t = forest.find((b) => b.id === 'tag-book')!
+  const other = tag('tag-other', '别的', ['def-author'])
+  forest.push(other)
+  block.props = { ...(block.props ?? {}), _tags: [t.id, other.id] }
+
+  setFieldHidden(t, 'def-author', true)
+  assert.ok(
+    belowFieldsFor([block], forest).get(block.id)!.rows.some((r) => r.propId === 'def-author'),
+    'A 藏、B 仍声明 ⇒ 这一行仍由 B 贡献',
+  )
+})
+
+test('显示过滤：本块自有槽是独立来源，标签藏了也仍展示', () => {
+  const { forest } = fixture()
+  const t = forest.find((b) => b.id === 'tag-book')!
+  const own = blk('b-own', '自有', { _tags: [t.id], 'def-author': '李四', _ownProps: ['def-author'] })
+  forest.push(own)
+  setFieldHidden(t, 'def-author', true)
+  assert.deepEqual(
+    belowFieldsFor([own], forest).get(own.id)!.rows.map((r) => r.propId),
+    ['def-author'],
+    '自有槽不是声明贡献，隐藏声明不能吃掉它',
+  )
+})
+
+test('显示过滤：视图白名单显式要的栏盖过隐藏（勾了不能看不见）', () => {
+  const { forest, block } = fixture()
+  const t = forest.find((b) => b.id === 'tag-book')!
+  setFieldHidden(t, 'def-author', true)
+  const got = belowFieldsFor([block], forest, undefined, undefined, { wanted: ['def-author'] }).get(block.id)!
+  assert.ok(got.rows.some((r) => r.propId === 'def-author'), '显式要它 ⇒ 藏不住')
+})
+
+test('声明顺序：to 前插一条，块下行与 gutter 一起按 `_fieldDefs` 顺序读', () => {
+  const { forest, block } = fixture()
+  const t = forest.find((b) => b.id === 'tag-book')!
+  assert.equal(moveDeclaredField(t, 'def-pinned', 'def-author'), true)
+  assert.deepEqual(
+    belowFieldsFor([block], forest).get(block.id)!.rows.map((r) => r.propId),
+    ['def-pinned', 'def-author'],
+    '顺序只有一个来源：`_fieldDefs` 的数组序',
+  )
 })

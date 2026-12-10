@@ -574,6 +574,16 @@ export interface App {
   addProp(blockId: string, propId: string, target: PropTarget): void
   /** 解除声明（**定义块与成员块上的值都不动**） */
   undeclareProp(blockId: string, propId: string): void
+  /**
+   * 重排一条标签声明：移到 `beforeId` 之前（空串＝末尾）。
+   * 顺序的唯一存储是 `_fieldDefs` 的数组序，不另存位置。
+   */
+  moveDeclaredProp(blockId: string, propId: string, beforeId: string): void
+  /**
+   * 写一条声明的显示开关：隐藏＝从成员块下撤掉这个声明贡献的行。
+   * 声明、定义与值都不动；多标签时另一个标签仍可展示。
+   */
+  setDeclaredPropHidden(blockId: string, propId: string, hidden: boolean): void
   /* 选项（`select`）：选项＝定义块 `_choices` 里的记录（不进森林），值＝记录 id */
   /** 给定义加一条选项记录；返回新记录的 id（空串＝没写） */
   addChoice(defId: string, label: string): string

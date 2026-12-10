@@ -22,7 +22,7 @@
  *    偏小——那种偏差不报错，只在滚到底部时露出来（与 `belowFieldsRows` 同一条纪律）。
  */
 import type { Block, ManagePlan } from '../../core/index.ts'
-import { planManageFields } from '../../core/index.ts'
+import { planManageFields, rowVisibleIn } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { FieldsSection } from './fields-section.ts'
 import { PropsDraftState } from './props-add-form.ts'
@@ -83,7 +83,10 @@ export class ManageFieldsSection {
 
   /** 画这一块的这一档；`null` ＝ 这一块没有可画的东西（宿主不挂） */
   render(target: Block): HTMLElement | null {
-    const plan = planManageFields(this.deps.rows(target), this.opts.pendingOpen())
+    const plan = planManageFields(
+      this.deps.rows(target).filter((row) => rowVisibleIn(target, row)),
+      this.opts.pendingOpen(),
+    )
     if (!plan) return null
     const root = document.createElement('div')
     root.className = 'blk-manage'

@@ -21,7 +21,9 @@ import {
   declaredFieldIds,
   formatOf,
   hasValue,
+  isFieldHidden,
   ownFieldIds,
+  ownPropIds,
   propKindOf,
   propLabel,
   representativeOf,
@@ -309,6 +311,28 @@ export interface BelowFieldsScope {
   keepPending?: boolean
 }
 
+/**
+ * **这一行在成员块上是否露面**：块下行与 gutter 共用的唯一判据。
+ *
+ * 隐藏是**声明的一份贡献**，不是全局否决：别的标签仍声明、本块自有槽仍登记、
+ * 或视图白名单显式要它，行照旧出现。这样多标签组合不会让一个标签吃掉另一个的列。
+ *
+ * ⚠️ 只用于**投影**（`belowFieldsFor`／gutter）；`fieldRows` 不筛——管理面
+ *    （抽屉、字段卡、标签属性段）要看得见被藏的字段，否则眼睛关了再也打不开。
+ */
+export function rowVisibleIn(
+  block: Block,
+  row: Pick<FieldRow, 'propId' | 'sources'>,
+  wanted?: ReadonlySet<string>,
+): boolean {
+  if (wanted?.has(row.propId)) return true
+  if (row.sources.length === 0) return true
+  // 只认**显式登记**的自有槽；成员块上一个值也是写在 `props[propId]`，
+  // 但它属于这个标签声明的字段，不是「本块自己拥有这条属性」
+  if (ownPropIds(block).includes(row.propId)) return true
+  return row.sources.some((tag) => !isFieldHidden(tag, row.propId))
+}
+
 /** 块下属性行：批级派生（整屏一次扫库，行级只查表） */
 export function belowFieldsFor(
   blocks: readonly Block[],
@@ -326,6 +350,7 @@ export function belowFieldsFor(
   const lazyLook = (): ChoiceLookup =>
     derive ? (derive.look ??= choiceLookupOf(forest)) : (look ??= choiceLookupOf(forest))
   const out = new Map<string, BelowFields>()
+  const wanted = scope.wanted === undefined ? undefined : new Set(scope.wanted)
 
   for (const block of blocks) {
     const rows = new Map<string, FieldRow>()
@@ -363,6 +388,7 @@ export function belowFieldsFor(
     const visible: FieldRow[] = []
     const waiting: FieldRow[] = []
     for (const row of rows.values()) {
+      if (!rowVisibleIn(block, row, wanted)) continue
       if (scope.includeGutter !== true && isGutterRow(row)) continue
       if (row.filled) visible.push(row)
       else waiting.push(row)
@@ -570,6 +596,7 @@ export function gutterFieldsOf(block: Block, forest: readonly Block[], derive?: 
   const out: GutterField[] = []
   for (const row of fieldRows(block, forest, derive)) {
     if (!row.def) continue
+    if (!rowVisibleIn(block, row)) continue
     if (uiPositionOf(row.def) !== 'block-left') continue
     out.push(
       gutterFieldOf({
@@ -660,8 +687,19 @@ export function gutterFieldsFor(
         }),
       )
     }
-    for (const tag of resolveTagIds(block, tagById)) for (const propId of declaredFieldIds(tag)) take(propId)
-    for (const propId of ownFieldIds(block)) take(propId)
+    const blockTags = resolveTagIds(block, tagById)
+    for (const tag of blockTags)
+      for (const propId of declaredFieldIds(tag)) {
+        if (isFieldHidden(tag, propId)) continue
+        take(propId)
+      }
+    for (const propId of ownFieldIds(block)) {
+      // 与单块/块下行同一条判据：值写在 `props[propId]` 不等于本块自有槽；
+      // 被所有声明它的标签藏起来、又没有显式自有槽 ⇒ 这个声明不贡献 gutter。
+      const sources = blockTags.filter((tag) => declaredFieldIds(tag).includes(propId))
+      if (!rowVisibleIn(block, { propId, sources })) continue
+      take(propId)
+    }
     if (fields.size > 0) out.set(block.id, [...fields.values()])
   }
   return out

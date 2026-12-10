@@ -22,6 +22,11 @@ import {
   choicesOf,
   DEFAULT_PROP,
   EXCLUSIVE_TO_PROP,
+  FIELD_HIDDEN_PROP,
+  hiddenFieldIds,
+  isFieldHidden,
+  moveDeclaredField,
+  setFieldHidden,
   canTagUseDef,
   exclusiveTagOf,
   isExclusiveDef,
@@ -488,4 +493,63 @@ test('专属定义（`_exclusiveTo`）是定义准入，不是行的第二份适
   // 数据异常（别的标签声明了专属定义）不静默改适用性：fieldRows 仍只看声明。
   declareField(film, def.id)
   assert.deepEqual(fieldRows(filmBlock, forest).map((r) => r.propId), [def.id], 'fieldRows 不读 _exclusiveTo')
+})
+
+/* ------------------------------------------------------------ 声明顺序与显示过滤 */
+
+test('重排声明：移到 beforeId 之前；空串＝末尾；同位置/未知目标是 no-op', () => {
+  const a = mkPropDef('A', 'text', {}, 'def-a')
+  const b = mkPropDef('B', 'text', {}, 'def-b')
+  const c = mkPropDef('C', 'text', {}, 'def-c')
+  const t = mkTagBlock('任务')
+  declareField(t, a.id)
+  declareField(t, b.id)
+  declareField(t, c.id)
+  assert.deepEqual(declaredFieldIds(t), [a.id, b.id, c.id])
+
+  assert.equal(moveDeclaredField(t, c.id, a.id), true)
+  assert.deepEqual(declaredFieldIds(t), [c.id, a.id, b.id], '落到目标之前，不是之后')
+  assert.equal(moveDeclaredField(t, c.id, ''), true)
+  assert.deepEqual(declaredFieldIds(t), [a.id, b.id, c.id], '空串＝末尾')
+  assert.equal(moveDeclaredField(t, b.id, c.id), false, '本来就在目标之前 ⇒ 不改')
+  assert.equal(moveDeclaredField(t, a.id, a.id), false, '移到自身 ⇒ 不改')
+  assert.equal(moveDeclaredField(t, a.id, 'missing'), false, '目标不在同一清单 ⇒ 不改')
+  assert.equal(moveDeclaredField(t, 'missing', a.id), false, '未声明的字段 ⇒ 不改')
+})
+
+test('显示过滤：声明子集、幂等、空集合摘键；只认已声明字段', () => {
+  const a = mkPropDef('A', 'text', {}, 'def-a')
+  const b = mkPropDef('B', 'text', {}, 'def-b')
+  const t = mkTagBlock('任务')
+  declareField(t, a.id)
+  declareField(t, b.id)
+
+  assert.equal(isFieldHidden(t, a.id), false)
+  assert.equal(setFieldHidden(t, a.id, true), true)
+  assert.deepEqual(hiddenFieldIds(t), [a.id])
+  assert.equal(t.props?.[FIELD_HIDDEN_PROP] instanceof Array, true)
+  assert.equal(isFieldHidden(t, a.id), true)
+  assert.equal(isFieldHidden(t, b.id), false)
+  assert.equal(setFieldHidden(t, a.id, true), false, '同状态再写不是改动')
+  assert.equal(setFieldHidden(t, a.id, false), true)
+  assert.equal(t.props?.[FIELD_HIDDEN_PROP], undefined, '空集合摘键，不留空壳')
+  assert.equal(setFieldHidden(t, 'missing', true), false, '未声明字段不可写')
+})
+
+test('声明与隐藏同一份生命周期：解除声明裁掉隐藏；重新声明从可见开始', () => {
+  const a = mkPropDef('A', 'text', {}, 'def-a')
+  const b = mkPropDef('B', 'text', {}, 'def-b')
+  const t = mkTagBlock('任务')
+  declareField(t, a.id)
+  declareField(t, b.id)
+  assert.equal(setFieldHidden(t, a.id, true), true)
+  assert.equal(setFieldHidden(t, b.id, true), true)
+
+  assert.equal(undeclareField(t, a.id), true)
+  assert.deepEqual(hiddenFieldIds(t), [b.id], '只裁掉被解除的那一条')
+  assert.equal(undeclareField(t, b.id), true)
+  assert.equal(t.props?.[FIELD_HIDDEN_PROP], undefined, '最后一条声明没了，隐藏键也不留')
+
+  assert.equal(declareField(t, a.id), true)
+  assert.equal(isFieldHidden(t, a.id), false, '重新声明从可见开始，不复活旧状态')
 })

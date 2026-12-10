@@ -25,6 +25,7 @@ import {
   CHILD_PROPS_PROP,
   CHOICES_PROP,
   FIELD_DEFS_PROP,
+  FIELD_HIDDEN_PROP,
   FORMAT_PROP,
   OWN_PROPS_PROP,
   UI_POSITION_PROP,
@@ -33,6 +34,7 @@ import {
   isChildPropsValue,
   isChoicesValue,
   isFieldDefRefs,
+  isFieldHiddenRefs,
   isFormatValue,
   isOwnPropSlots,
   isPropKind,
@@ -308,6 +310,8 @@ function isBlock(x: unknown): x is Block {
   if (choices !== undefined && !isChoicesValue(choices)) return false
   const fieldDefs = b.props[FIELD_DEFS_PROP]
   if (fieldDefs !== undefined && !isFieldDefRefs(fieldDefs)) return false
+  const fieldHidden = b.props[FIELD_HIDDEN_PROP]
+  if (fieldHidden !== undefined && !isFieldHiddenRefs(fieldHidden)) return false
   const ownProps = b.props[OWN_PROPS_PROP]
   if (ownProps !== undefined && !isOwnPropSlots(ownProps)) return false
   const childProps = b.props[CHILD_PROPS_PROP]

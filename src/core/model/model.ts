@@ -405,6 +405,11 @@ export type SystemPropId =
   | '_format'
   | '_fieldDefs'
   /**
+   * **声明的显示过滤**（见 `core/props.ts` 的 `hiddenFieldIds`）：`_fieldDefs` 的子集，
+   * 成员块下不展示这些栏。它是**声明级**的投影开关，不是删除、不是定义位置。
+   */
+  | '_fieldHidden'
+  /**
    * **提名代表字段**（见 `core/props.ts` 的 `representativeOf`）：标签提名一条
    * 已声明的单值 select，成员被行内引用时以该字段当前值图标在原子里露面。
    * 缺省不落盘（没有提名 ＝ 没有代表图标）。

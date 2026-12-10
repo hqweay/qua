@@ -48,6 +48,7 @@ import {
   ensurePageInTx,
   membersOf,
   mkPropDef,
+  moveDeclaredField,
   newChoiceId,
   nextCycleValue,
   normalizeAlias,
@@ -55,8 +56,10 @@ import {
   propKindOf,
   propLabel,
   setChoices,
+  setFieldHidden,
   setRepresentativeField,
   setValue,
+  tagMemberIds,
   textFormatOk,
   undeclareField,
   valuesOk,
@@ -120,6 +123,8 @@ export function propsCommands(
   | 'demotePropDef'
   | 'addProp'
   | 'undeclareProp'
+  | 'moveDeclaredProp'
+  | 'setDeclaredPropHidden'
   | 'addChoice'
   | 'createChoiceAndSet'
   | 'setChoiceLabel'
@@ -647,6 +652,38 @@ export function propsCommands(
       const b = find(blockId)
       if (!b) return
       d.write(blockId, () => undeclareField(b, propId))
+    },
+
+    /**
+     * **重排标签声明**：顺序的唯一存储是 `_fieldDefs` 的数组序。
+     *
+     * 成员行的顺序从它派生，而 `write` 只重画被 patch 的那一块 ⇒ 写完把在场成员
+     * 一起重画，否则标签页里拖完，成员块下的行序停在旧样子。
+     */
+    moveDeclaredProp: (blockId, propId, beforeId) => {
+      const b = find(blockId)
+      if (!b) return
+      let changed = false
+      d.write(blockId, () => {
+        changed = moveDeclaredField(b, propId, beforeId)
+      })
+      if (!changed) return
+      d.repaintBlocks([...tagMemberIds(blockId, d.kb.roots())])
+    },
+
+    /**
+     * **显示开关**：隐藏只撤掉这个声明在成员块下的那份贡献；声明、定义与值都不动。
+     * 传播面与排序同一条（在场成员一起重画）。
+     */
+    setDeclaredPropHidden: (blockId, propId, hidden) => {
+      const b = find(blockId)
+      if (!b) return
+      let changed = false
+      d.write(blockId, () => {
+        changed = setFieldHidden(b, propId, hidden)
+      })
+      if (!changed) return
+      d.repaintBlocks([...tagMemberIds(blockId, d.kb.roots())])
     },
 
     /* ---------------------------------------------------------- 选项 */
