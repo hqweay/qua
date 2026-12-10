@@ -22,10 +22,12 @@ On desktop you can sync a library to your own S3-compatible storage (Settings �
 
 Desktop can also talk to your own model service (Settings → AI, OpenAI-compatible): the key goes into the system keychain and never leaves this machine. The browser build has no AI.
 
+The desktop app also reads PDFs and EPUBs right inside: paste a PDF or drag in an EPUB and it becomes a book card; click it to read, select a passage and it becomes an excerpt with a source. A local machine interface (Settings → Machine API) also lets browser extensions and other local programs read and write by block name — external writes never enter your undo stack.
+
 ### About the beta
 
 - **Upgrades migrate the data format automatically.** This release changes no on-disk format (content, placement and sync bookkeeping all stay put). A full-library snapshot is still written to `backups/` before migration, and migration aborts if that snapshot fails. For extra safety, copy the whole library directory ("Documents/Qua") before upgrading.
-- File import/export is not supported; Markdown can be copied to the clipboard from the command palette (and from a block selection).
+- File import/export is not ready yet; Markdown can be copied to the clipboard from the command palette (and from a block selection). PDFs and EPUBs can be dragged in as book cards; JSON round-trip export is still next.
 - The app checks for updates every 4 hours in the background and shows a red dot in the header; Settings → About can check manually.
 - If you run into problems, open an [issue](https://github.com/hqweay/qua/issues).
 
@@ -41,6 +43,8 @@ There are no rigid boundaries between pages, daily notes, tags, and views: a pag
 - **Names are separate from the body.** Page and tag names are addresses; the body is a description. References always show the target's current name.
 - **A library is just a folder.** No Qua account or hosted service; sync writes to your own S3-compatible bucket, and copying the folder is still a complete local backup.
 - **AI proposes, never writes directly.** The model produces reviewable steps; writes still go through the same commands, transactions, and undo. A recipe changes how the model is asked, not how results are written.
+- **Books are bytes; excerpts are references.** PDFs and EPUBs enter the library as asset blocks; selecting a passage creates an ordinary block whose body is the quote and whose source lives in one slot. Drag an excerpt anywhere and it keeps its provenance; the source chip jumps back to the original text.
+- **Local programs can write too.** The machine interface lets browser extensions and other local programs insert and find blocks by name, through the same commands but outside your undo history; tokens stay on this machine and the endpoint binds to loopback only.
 
 The model is documented in [`docs/模型-一切皆块.md`](docs/模型-一切皆块.md) (Chinese); you don't need it to use Qua.
 
@@ -52,9 +56,9 @@ The model is documented in [`docs/模型-一切皆块.md`](docs/模型-一切皆
 
 **Paste.** `⌘⌥V` pastes Markdown: headings, lists, quotes, and fenced code become a block tree. Structured rich text copied from a web page also lands as headings, lists, and quotes on a normal paste; bare URLs in pasted text become links.
 
-**Block kinds.** A callout is a row container with seven tones and user-created types. A code block shows its language in a badge, reads by default, and edits in place when clicked; switch the language to Mermaid and it draws a diagram. An image block owns a whole row: the row is the caption, the body is the image, foldable from the row head and resizable from the edge.
+**Block kinds.** A callout is a row container with seven tones and user-created types. A code block shows its language in a badge, reads by default, and edits in place when clicked; switch the language to Mermaid and it draws a diagram. An image block owns a whole row: the row is the caption, the body is the image, foldable from the row head and resizable from the edge. Paste a PDF or drag in an EPUB and it becomes a book card (its gutter shows the book's format face); click the card to open the reader: select a passage and "Excerpt" in the bubble creates a new block with a source. The excerpt's "original" chip jumps back and flashes the passage; if the book is deleted the chip greys and says so instead of vanishing. Reading progress stays on this machine — never in the library, never in sync. And `{asset: 'book'}` in the condition language finds every book without tagging each one by hand.
 
-**Organize.** A block can belong to several tags. There are seven property types: text, number, date, switch, option, reference, and attachment; focusing a block opens its property bar, with empty fields folded into one line. Options carry their own icon and color, and multi-values show as chips. When references point at the wrong target, "Retarget…" in the backlinks or members header moves the whole batch, undoable in one step. The four directory faces (pages / tags / fields / automations) create by name — when nothing matches the filter, a "New" row appears; the first two faces accept drops to add a belonging edge, right-clicking a row removes one, and each face remembers its own sort per library. Deleted options stay listed with the blocks still using them; only zero-reference ones can be purged.
+**Organize.** A block can belong to several tags. There are seven property types: text, number, date, switch, option, reference, and attachment; focusing a block opens its property bar, with empty fields folded into one line. Options carry their own icon and color, and multi-values show as chips. Many tags no longer squeeze the text: at most two chips sit at the line end (always the same place), the rest fold into a count — open it and you get the same chips as in the line, fields editable and membership removable. Fields, sorting, and grouping — the lists that grow — are now searchable pickers: type a few letters in the box to narrow to the one you want. When references point at the wrong target, "Retarget…" in the backlinks or members header moves the whole batch, undoable in one step. The four directory faces (pages / tags / fields / automations) create by name — when nothing matches the filter, a "New" row appears; the first two faces accept drops to add a belonging edge, right-clicking a row removes one, and each face remembers its own sort per library. Deleted options stay listed with the blocks still using them; only zero-reference ones can be purged.
 
 **Automation.** An automation is a block that reads "if … then …". Triggers can be manual, a property change, a tag being added or removed, or a new child under a block (limited to direct children if you wish, so adding a note to a grandchild won't fire the rule); "if" uses the same condition language as queries to circle up targets; "then" is a small closed set of built-in actions: set/clear a property, add/remove a tag, insert a child, move, set an icon. One rule can hold **several branches**, first match wins; a manual run can target **several selected blocks**, and manual automations are reachable from "My automations…" in the block menu, with the ones you use most pinned to the top of the command palette; option cycling can be limited to a whitelist. Disabled/active is part of the definition and travels with the library, so a rule you got from somewhere else never starts firing on its own. Each run is one transaction—a failure rolls the whole batch back, and one undo reverses the run. A branch can also hand off to an **AI recipe** (below): a manual run goes straight to proposal review, while an event hit shows a confirmation card before anything is sent.
 
@@ -72,11 +76,13 @@ An **AI recipe** decides what the model reads and how it is asked: body / childr
 
 ![Condition tree: one condition per line, reading like a sentence; nothing is written until you click Apply](shots/query-条件树.png)
 
-**Find.** Desktop full-text search runs on a SQLite index (Chinese word segmentation + pinyin); `⌘K` finds blocks and lets you preview and edit hits in place. `⌘P` opens the command palette, and every command's keybinding can be changed in Settings. Search results are flat rows with two-line snippets, and when a hit comes from a reference anchor, a tag, a property or a file name, the row says where it came from instead of showing a blank line. Click the bookmark icon to save the current query as a library bookmark; saved queries live in a chip strip under the search box (click to refill and rerun, × to delete), never in the results list. A failed query shows its own error strip under the search box instead of pretending to be "no matches".
+**Find.** Desktop full-text search runs on a SQLite index (Chinese word segmentation + pinyin); `⌘K` finds blocks and lets you preview and edit hits in place. `⌘P` opens the command palette, and every command's keybinding can be changed in Settings. The funnel in the header filters the current screen: a status summary stays visible (empty reads just "No filter · showing everything"), candidates and applied chips live apart, clicking a candidate adds it and clicking again removes it; saved presets travel with the library. Search results are flat rows with two-line snippets, and when a hit comes from a reference anchor, a tag, a property or a file name, the row says where it came from instead of showing a blank line. Click the bookmark icon to save the current query as a library bookmark; saved queries live in a chip strip under the search box (click to refill and rerun, × to delete), never in the results list. A failed query shows its own error strip under the search box instead of pretending to be "no matches".
 
 **Export.** "Copy as Markdown (outline / document)" in the command palette projects the current block to Markdown on the clipboard: outline mode is a heading plus nested bullets, document mode only turns nodes with children into headings, child pages become links, and blocks with a special body (page, tag, mirror, query…) still carry their children along. Copying a block selection exports the whole subtrees.
 
 **Block links.** "Copy block link (cross-library URL)" in the block menu hands you a `qua://` address that carries the library's identity, so it can open a block in **another library**: one click switches the app to that library (offering to add it first) and jumps to the block. The library part is the logical library id, not a local folder id, so copies of the same library on different machines still resolve to the right library.
+
+**Machine API.** Settings → Machine API opens a loopback-only endpoint (`POST /v1/invoke`) with a Bearer token that lives only on this machine and can be rotated in Settings. Three commands for external programs: insert Markdown by block name (tags and property values in the same transaction), find blocks by condition (compiled to the same condition language as the UI), and explicitly create a global property definition (conflicts fail loudly instead of silently creating a second one). External writes run through the same transactions but **never enter ⌘Z**; idempotency keys come from the caller. The full contract is in [`docs/机器接口-API.md`](docs/机器接口-API.md) (Chinese).
 
 ---
 
@@ -111,7 +117,10 @@ Switching views never rearranges content, and changing a view never touches data
 | `⌘⇧L` / `⌘,` | toggle theme / Settings |
 | `⌘⇧?` | binding table |
 
-Mouse: the block handle sits to the left of each row and turns into a drag grip on hover; left-click focuses, right-click opens the menu, drag reorders. Drop slots name their level: a same-level gap shows one "Move here" line, de-indent gaps show two. `Shift+click` opens a window in the side dock, `⌥+click` shows property details in place; **double-clicking a row's side blank selects that block** (same rule as `Esc`, the row only, not its subtree).
+| `⇧⌘B` | open the current book in the right dock (reader) |
+| `⌘[` / `⌘]` | back / forward (tab history) |
+
+Mouse: the block handle sits to the left of each row and turns into a drag grip on hover; left-click focuses, right-click opens the menu, drag reorders. Drop slots name their level: a same-level gap shows one "Move here" line, de-indent gaps show two. `Shift+click` opens a window in the side dock, `⌥+click` opens the **referenced block's** property drawer (clicking a reference inspects its target, same as clicking its marker); a reference's own details live in its right-click menu under "View details". **Double-clicking a row's side blank selects that block** (same rule as `Esc`, the row only, not its subtree).
 
 ![Slash menu: type / at the start of a line to insert a to-do, callout, code block, query, or image in place](shots/overlay-斜杠菜单.png)
 
@@ -123,6 +132,7 @@ Mouse: the block handle sits to the left of each row and turns into a drag grip 
 - **Browser**: text and structure live in localStorage, inline images in IndexedDB; back up before switching devices or clearing browser data.
 - **Deletion**: soft deletes; the trash restores with one click, and only emptying the trash is final.
 - **AI keys**: stored only in the system keychain (encrypted with `safeStorage`); they never enter the library or sync, and are never shown back. Model configs stay on this machine.
+- **Books and excerpts**: book bytes live in the same asset store as images (content-addressed); excerpts are ordinary blocks carrying a source slot. Reading progress is device state on this machine only.
 
 ---
 
