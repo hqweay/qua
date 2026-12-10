@@ -2583,7 +2583,7 @@ export const MSG = {
   'ui.ai.text.empty': '模型没有返回内容',
   'ui.ai.text.copyFailed': '复制失败',
   'ui.ai.steps.title': '准备做的事',
-  'ui.ai.steps.pending': '正在问模型…（{n} 块）',
+  'ui.ai.steps.pendingChars': '正在问模型…（{n} 块 · {chars} 字符）',
   'ui.ai.steps.hint': '已有值默认保留，勾上才覆盖或清除；没值的会填上。每行都能直接改。',
   'ui.ai.steps.apply': '执行 {n} 步',
   'ui.ai.steps.applied': '已执行 {n} 步',

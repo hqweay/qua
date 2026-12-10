@@ -1798,6 +1798,13 @@ function buildAiCandidates(items: readonly { id: string }[]): AiStepCandidates {
   }
 }
 
+/** 送进模型的目标：先丢掉没有内容的块，再按预算截断。三条入口共用同一顺序。 */
+function aiPromptItems(ids: readonly string[]): { id: string; text: string }[] {
+  return ids
+    .map((id) => ({ id, text: app.blockPromptText(id) }))
+    .filter((i) => i.text.trim() !== '')
+}
+
 /** 预算里的块数是硬上限：只问前 N 块，计数与预览也按同一份。 */
 function aiCap<T>(items: readonly T[], recipe: AiRecipe): T[] {
   return items.slice(0, Math.max(1, Math.floor(recipe.budget.maxBlocks)))
@@ -1875,7 +1882,7 @@ function flushAiRecipeHits(): void {
       continue
     }
     // 预算与空内容在同一处收口：确认卡上看到的块数就是真正会发送的块数
-    const targetIds = aiCap(hit.targetIds, recipe).filter((id) => app.blockPromptText(id).trim() !== '')
+    const targetIds = aiCap(aiPromptItems(hit.targetIds), recipe).map((i) => i.id)
     if (targetIds.length === 0) {
       app.toast(t('ui.ai.steps.noContent'), 'info')
       continue
@@ -4372,9 +4379,7 @@ const app: App = {
       app.toast(t('ui.ai.noConfig'), 'warn')
       return
     }
-    const items = ids
-      .map((id) => ({ id, text: app.blockPromptText(id) }))
-      .filter((i) => i.text.trim() !== '')
+    const items = aiPromptItems(ids)
     if (items.length === 0) {
       app.toast(t('ui.ai.steps.noContent'), 'info')
       return
@@ -4392,19 +4397,17 @@ const app: App = {
     const chat = makeAiChat(aiChat, target)
     const ask = (): void => {
       void (async () => {
+        const rendered = renderRecipeOrToast(recipe, aiRecipeValues(sentIds, candidates, recipe))
+        if (!rendered) return
         const pending = openAiTextPending({
           layers,
           anchor,
           count: sent.length,
+          chars: rendered.system.length + rendered.user.length,
           onCancel: () => {
             cancelled = true
           },
         })
-        const rendered = renderRecipeOrToast(recipe, aiRecipeValues(sentIds, candidates, recipe))
-        if (!rendered) {
-          pending.fail(t('ui.ai.recipeInvalid', { issues: 'render' }), () => app.openAiRecipeText(ids, recipeId))
-          return
-        }
         const r = await chat(rendered.system, rendered.user, false)
         if (cancelled) return
         if (!r || r.ok !== true || typeof r.text !== 'string') {
@@ -4453,9 +4456,7 @@ const app: App = {
       app.toast(t('ui.ai.noConfig'), 'warn')
       return
     }
-    const items = ids
-      .map((id) => ({ id, text: app.blockPromptText(id) }))
-      .filter((i) => i.text.trim() !== '')
+    const items = aiPromptItems(ids)
     if (items.length === 0) {
       app.toast(t('ui.ai.steps.noContent'), 'info')
       return
@@ -4468,16 +4469,17 @@ const app: App = {
     const chat = (system: string, user: string) => askModel(system, user, true)
     const ask = (): void => {
       void (async () => {
+        const rendered = renderRecipeOrToast(recipe, aiRecipeValues(sentIds, aiCandidates, recipe))
+        if (!rendered) return
         pending = openAiStepsPending({
           layers,
           anchor,
           count: sent.length,
+          chars: rendered.system.length + rendered.user.length,
           onCancel: () => {
             cancelled = true
           },
         })
-        const rendered = renderRecipeOrToast(recipe, aiRecipeValues(sentIds, aiCandidates, recipe))
-        if (!rendered) return
         const r = await chat(rendered.system, rendered.user)
         if (cancelled) return
         if (!r || r.ok !== true || typeof r.text !== 'string') {

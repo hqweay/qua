@@ -24,6 +24,8 @@ export interface AiTextPendingOpts {
   anchor: DOMRect | null
   trigger?: HTMLElement
   count: number
+  /** 实际将发送的字符数（system + user）；让成本在调用那一刻可见 */
+  chars: number
   onCancel: () => void
 }
 
@@ -39,7 +41,7 @@ export function openAiTextPending(o: AiTextPendingOpts): AiTextPending {
   o.layers.openPopover(
     (box) => {
       host = box
-      renderPending(box, o.count, o.layers)
+      renderPending(box, o.count, o.chars, o.layers)
     },
     o.anchor,
     () => {
@@ -101,7 +103,7 @@ function attachDrag(handle: HTMLElement, box: HTMLElement, layers: Layers): void
   })
 }
 
-function renderPending(host: HTMLElement, count: number, layers: Layers): void {
+function renderPending(host: HTMLElement, count: number, chars: number, layers: Layers): void {
   host.classList.add('icon-proposals')
   host.setAttribute('aria-busy', 'true')
   host.dataset.aiTextPending = ''
@@ -111,7 +113,7 @@ function renderPending(host: HTMLElement, count: number, layers: Layers): void {
   attachDrag(title, host, layers)
   const status = document.createElement('p')
   status.className = 'icon-proposals-hint icon-proposals-status'
-  status.textContent = t('ui.ai.steps.pending', { n: String(count) })
+  status.textContent = t('ui.ai.steps.pendingChars', { n: String(count), chars: String(chars) })
   const footer = document.createElement('div')
   footer.className = 'icon-proposals-footer'
   const cancel = document.createElement('button')

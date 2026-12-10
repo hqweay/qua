@@ -748,7 +748,7 @@ export const EN4 = {
   'ui.ai.text.empty': 'The model returned no text',
   'ui.ai.text.copyFailed': 'Copy failed',
   'ui.ai.steps.title': 'Ready to apply',
-  'ui.ai.steps.pending': 'Asking the model… ({n} block(s))',
+  'ui.ai.steps.pendingChars': 'Asking the model… ({n} block(s) · {chars} chars)',
   'ui.ai.steps.hint': 'Existing values are kept by default; check to overwrite or clear. Empty ones are filled. Edit any detail.',
   'ui.ai.steps.apply': 'Run {n} step(s)',
   'ui.ai.steps.applied': 'Ran {n} step(s)',
