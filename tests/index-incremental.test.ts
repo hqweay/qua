@@ -33,7 +33,7 @@ import {
   readContentRows,
   replaceContentRows,
 } from '../electron/library/sqlite.ts'
-import { readIndexChildren, readIndexFollowing, readIndexRows } from '../electron/library/reads.ts'
+import { readIndexChildren, readIndexFollowing, readIndexRankTaken, readIndexRows } from '../electron/library/reads.ts'
 import { rowWritesFor, workspaceToRowWrites, type StoredWorkspace } from '../src/core/storage/db-rows.ts'
 import {
   derivedFingerprint,
@@ -99,6 +99,9 @@ function library(forest: Block[]): Lib {
     },
     async following(parent, prev) {
       return readIndexFollowing(db, parent, prev)
+    },
+    async rankTaken(path, before, prefix, exceptId) {
+      return readIndexRankTaken(db, path, before, prefix, exceptId)
     },
     async children(parent) {
       return readIndexChildren(db, parent)
@@ -261,6 +264,53 @@ test('日记命令连续物化新的一天：顶层段不撞车', async () => {
   assertMatchesFullRebuild(lib, '日记命令连续物化')
 })
 
+test('段值与文档序分叉：新段被占 ⇒ 整层重铺，不产生第二条同段行', async () => {
+  const lib = library([mk('s1', '一'), mk('s2', '二'), mk('s3', '三')])
+  /**
+   * 造出「段值与文档序分叉」的存量：文档序是 s1, s2, s3（ord a0/a1/a2），
+   * 段值却被写成 s1=1024、s2=2048、s3=1536 —— s3 的段躺在 s1 与 s2 的缝里。
+   * 这正是按 `ord` 邻居夹中点会撞上别人的形状。
+   */
+  lib.db.prepare(`update ${DB_TABLES.blockIndex} set path = ? where block = ?`).run('/1000000001536/', 's3')
+
+  // 落在 s1 与 s2 之间：中点 1536 已经被 s3 占着
+  const n = mk('n1', '新块')
+  const r = lib.kb.tx((tx) => tx.insert(n, null, 1))
+  await commit(lib, r.ops)
+
+  assertMatchesModel(lib, '撞段后整层重铺')
+  const top = allIndex(lib.db).filter((row) => depthOfPath(row.path) === 1)
+  assert.equal(new Set(top.map((row) => row.path)).size, top.length, '顶层段必须唯一')
+  assertMatchesFullRebuild(lib, '撞段后整层重铺')
+})
+
+test('前缀改写按 root 收窄：撞段时不会把隔壁子树的行一起改掉／删掉', () => {
+  const lib = library(fixture())
+  /** 两棵互不相干的顶层子树被写进同一段（撞段的存量形状） */
+  const seg = '/1000000040000/'
+  const moved = '/1000000050000/'
+  const child = `${seg}1000000001024/`
+  const upd = lib.db.prepare(`update ${DB_TABLES.blockIndex} set path = ? where block = ?`)
+  upd.run(seg, 's')
+  upd.run(seg, 'x')
+  upd.run(child, 'x1')
+
+  applyDerivedPlans(lib.db, [
+    { p: 'reindexSubtree', oldPrefix: seg, newPrefix: moved, parent: null, block: 's', root: 's' },
+  ])
+  const byBlock = new Map(allIndex(lib.db).map((r) => [r.block, r] as const))
+  assert.equal(byBlock.get('s')!.path, moved, '本子树换到新前缀')
+  assert.equal(byBlock.get('x')!.path, seg, '隔壁子树的路径不动')
+  assert.equal(byBlock.get('x')!.root, 'x', '隔壁子树的 root 不动')
+  assert.equal(byBlock.get('x1')!.path, child, '隔壁子树的子孙也不动')
+
+  applyDerivedPlans(lib.db, [{ p: 'dropSubtree', prefix: moved, root: 's' }])
+  const after = new Set(allIndex(lib.db).map((r) => r.block))
+  assert.equal(after.has('s'), false, '本子树的行走掉')
+  assert.equal(after.has('x'), true, '隔壁子树还在')
+  assert.equal(after.has('x1'), true, '隔壁子树的子孙还在')
+})
+
 /* ------------------------------------------------------------ ③ 软删 / 恢复 */
 
 test('软删与恢复：hidden 按子树逐行重算（子树内部各自被删过的块保持 1）', async () => {
@@ -398,7 +448,7 @@ test('前缀改写与 hidden 重算不依赖模型：未装载的子孙行照样
   // 只给计划、不给模型：把 P 的整棵子树搬到顶层新段（渲染器不需要认识任何子孙）
   const moved = `/${'0'.repeat(6)}${'2'.repeat(7)}/`
   applyDerivedPlans(lib.db, [
-    { p: 'reindexSubtree', oldPrefix: p.path, newPrefix: moved, parent: null, block: 'p' },
+    { p: 'reindexSubtree', oldPrefix: p.path, newPrefix: moved, parent: null, block: 'p', root: 'p' },
   ])
   const after = allIndex(lib.db)
   assert.equal(after.find((r) => r.block === 'p')!.path, moved, '根换了前缀')
@@ -451,7 +501,7 @@ test('store 的钩子：位置行与计划随内容行进同一批（计划的�
   const store = createWorkspaceStore(port, undefined, {
     indexWrites: async () => ({
       writes: [{ table: 'BlockIndex', op: 'upsert', key: { block: 'x' }, values: { root: 'x', path: '/1/', hidden: null } }],
-      plans: [{ p: 'dropSubtree', prefix: '/2/' }],
+      plans: [{ p: 'dropSubtree', prefix: '/2/', root: 'x' }],
     }),
   })
   const ops: Op[] = [{ e: 'block', id: 'x', op: 'upsert', value: { content: textRuns('x'), parent: null, prev: null }, at: 1 }]
@@ -462,7 +512,7 @@ test('store 的钩子：位置行与计划随内容行进同一批（计划的�
     (batch.writes ?? []).some((w) => w.table === 'BlockIndex' && w.key.block === 'x'),
     '位置行必须与内容行同一批',
   )
-  assert.deepEqual(batch.plans, [{ p: 'dropSubtree', prefix: '/2/' }], '计划随批发出')
+  assert.deepEqual(batch.plans, [{ p: 'dropSubtree', prefix: '/2/', root: 'x' }], '计划随批发出')
   assert.equal((batch.oplog ?? []).length, 1, '变更流仍是这一批的 op')
 })
 

@@ -67,6 +67,8 @@ export interface LibraryReadBridge {
   indexFollowing?(parent: string | null, left: string | null): Promise<unknown>
   /** 一层的全部子块行（按库里的先序；整层重编号用） */
   indexChildren?(parent: string | null): Promise<unknown>
+  /** 这一层在 `[from, before)` 里有没有人（铸新段前的唯一性判据；`before` 为 null ＝ 层尾） */
+  indexRankTaken?(from: string, before: string | null, prefix: string, exceptId: string): Promise<unknown>
 }
 
 /**
@@ -143,6 +145,13 @@ export interface LibraryClient {
   indexRows?(ids: readonly string[]): Promise<LibraryReadResult<BlockIndexRow[]>>
   indexFollowing?(parent: string | null, left: string | null): Promise<LibraryReadResult<BlockIndexRow | null>>
   indexChildren?(parent: string | null): Promise<LibraryReadResult<BlockIndexRow[]>>
+  /** 铸新段前的唯一性判据：这一层在 `[from, before)` 里已经有行了吗（`before` 为 null ＝ 层尾） */
+  indexRankTaken?(
+    from: string,
+    before: string | null,
+    prefix: string,
+    exceptId: string,
+  ): Promise<LibraryReadResult<boolean>>
 }
 
 /**
@@ -599,6 +608,14 @@ function createClient(bridge: LibraryReadBridge): LibraryClient {
       return invoke('library/index-children', () => bridge.indexChildren!(parent), (r) =>
         isIndexRowList(r.rows) ? r.rows : undefined,
       )
+    },
+
+    async indexRankTaken(from, before, prefix, exceptId) {
+      if (!bridge.indexRankTaken) return clientError('library/index-rank-taken', 'bridge has no index-rank-taken read')
+      return invoke('library/index-rank-taken', () => bridge.indexRankTaken!(from, before, prefix, exceptId), (r) => {
+        const hit = (r as { hit?: unknown }).hit
+        return typeof hit === 'boolean' ? hit : undefined
+      })
     },
   }
 }

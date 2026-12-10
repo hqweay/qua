@@ -197,6 +197,9 @@ const qua = {
   /** 一层的全部子块行（按库里的先序；整层重编号用） */
   indexChildren: (parent: string | null): Promise<unknown> =>
     ipcRenderer.invoke('qua:library/index-children', parent),
+  /** 这一层在 `[from, before)` 里有没有人（铸新段前的唯一性判据；`before` 为 null ＝ 层尾） */
+  indexRankTaken: (from: string, before: string | null, prefix: string, exceptId: string): Promise<unknown> =>
+    ipcRenderer.invoke('qua:library/index-rank-taken', from, before, prefix, exceptId),
 
   /** 全文检索（match 由渲染层编译；主进程只做参数绑定与 bm25 排序） */
   search: (match: string, limit: number, offset = 0): Promise<unknown> =>

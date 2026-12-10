@@ -57,14 +57,14 @@ import {
 } from '../../src/core/identity/library.ts'
 import { LIBRARY_ID_SETTING } from '../sync/meta.ts'
 import { findLibraryDirsById, hasLibraryManifest, libraryDir, loadRegistry, markOpened, removeLibrary, saveRegistry, type RegistryIo } from './registry.ts'
-import { openSession, readAliasTargets, readAssetRefBlocks, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRows, readRelations, readRoots, readSubtreeIds, readSyncBlocks, readSyncOrder, readSyncRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
+import { openSession, readAliasTargets, readAssetRefBlocks, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRankTaken, readIndexRows, readRelations, readRoots, readSubtreeIds, readSyncBlocks, readSyncOrder, readSyncRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
 import { hasContent, readSeq, searchFts, snapshotLibrary, type RowWrite } from './sqlite.ts'
 import type { OcrCommitRow } from '../../src/core/ocr/gate.ts'
 import { readMeta } from './meta.ts'
 import { META_KEYS, libraryId as mintLibraryId } from '../../src/core/identity/library.ts'
 import { t } from '../../src/core/infra/msg.ts'
 import { isCandidatePlan } from '../../src/core/storage/library-reads.ts'
-import { isDerivedPlan, type DerivedPlan } from '../../src/core/storage/derived-plans.ts'
+import { isDerivedPath, isDerivedPlan, type DerivedPlan } from '../../src/core/storage/derived-plans.ts'
 import { S3_FIELDS, type S3Values } from '../../src/core/sync/s3-config.ts'
 
 /** 关窗握手等 renderer 回话的上限。超时就强关——卡住比丢一句话更糟。 */
@@ -982,6 +982,29 @@ export class LibraryManager {
       if (!isNullableId(parent)) return { status: 'bad-args' }
       try {
         return { status: 'ok', rows: readIndexChildren(s, parent) }
+      } catch (err) {
+        return { status: 'error', error: String(err) }
+      }
+    })
+
+    /**
+     * **铸新段前的唯一性判据**：`[from, before)` 里这一层有没有人。
+     *
+     * 参数全是字符串（路径／前缀／块 id）：不做语义判断，只把 `core` 的具名 SQL 跑一遍。
+     */
+    ipcMain.handle('qua:library/index-rank-taken', (e, from: unknown, before: unknown, prefix: unknown, exceptId: unknown) => {
+      const s = sessionOf(e)
+      if (!s) return { status: 'no-library' }
+      if (
+        !isDerivedPath(from) ||
+        !(before === null || isDerivedPath(before)) ||
+        !isDerivedPath(prefix) ||
+        !isNullableId(exceptId)
+      ) {
+        return { status: 'bad-args' }
+      }
+      try {
+        return { status: 'ok', hit: readIndexRankTaken(s, from, before, prefix, exceptId ?? '') }
       } catch (err) {
         return { status: 'error', error: String(err) }
       }

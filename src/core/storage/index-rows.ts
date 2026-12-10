@@ -13,12 +13,16 @@
  * 结构写能发生的前提是那一块已装载（它是用户眼前的东西），但**兄弟的存量段值**
  * 只在库里：重建时刻按兄弟下标铺的段，后来的中点插入又改过它；渲染器手里的 rank
  * 是这次会话装载时现算的另一串数。中点必须夹在**存量的**左右邻居之间，否则两个
- * 兄弟会拿到同一个段（顺序错而不报错）。⇒ 读面三条（`IndexReads`）：
+ * 兄弟会拿到同一个段（顺序错而不报错）。⇒ 读面四条（`IndexReads`）：
  *
  *   · `byBlock`：被移子树的旧前缀、父块的路径前缀／root／hidden、前兄弟的存量段；
  *   · `following`：落点的**库后继**——顶层根在工作集里只装了一部分，内存里看不见它
  *     后面还有谁，而新块恰恰落在「内存前一个根」的右边；
- *   · `children`：中点夹不出来（段耗尽／同一层多笔落点）时整层重铺，要这一层的旧前缀。
+ *   · `rankTaken`：**新段是不是空的**——`following` 按 `ord`（文档序）找邻居，而段值是
+ *     另一套数；两套分叉时（同层撞段、部分装载造出的重复 `ord`）夹出来的中点会正好
+ *     落在别人的段上。这一问是「中点」成立的前提，不是另一条快路；
+ *   · `children`：中点夹不出来（段耗尽／同一层多笔落点／新段被占）时整层重铺，
+ *     要这一层的旧前缀。
  *
  * ## 为什么「改行」与「改片」是两种写法
  *
@@ -42,23 +46,30 @@ import type { DerivedPlan } from './derived-plans.ts'
 import type { LibraryClient } from './library-client.ts'
 import { lastSegmentRank, pathSegmentOf, type BlockIndexRow } from './derived-rows.ts'
 
-/** 增量维护要问库的三件事（桌面宿主实现；web 没有派生表，不接这条钩子） */
+/** 增量维护要问库的四件事（桌面宿主实现；web 没有派生表，不接这条钩子） */
 export interface IndexReads {
   byBlock(ids: readonly string[]): Promise<Map<string, BlockIndexRow>>
   following(parent: string | null, prev: string | null): Promise<BlockIndexRow | null>
+  /**
+   * 这一层在 `[path, before)` 里已经有人了吗（`before` 为 `null` ＝ 层尾）。
+   *
+   * 只问同层兄弟：`prefix` 用来把「直接子块」的长度算出来（兄弟路径恰好比父前缀
+   * 多一段），`exceptId` 排除被放置的块自己（移动时它可能正占着这一格）。
+   */
+  rankTaken(path: string, before: string | null, prefix: string, exceptId: string): Promise<boolean>
   children(parent: string | null): Promise<BlockIndexRow[]>
 }
 
 /**
- * 把 `LibraryClient` 上的三条具名读接成 `IndexReads`。
+ * 把 `LibraryClient` 上的四条具名读接成 `IndexReads`。
  *
  * 缺任何一条就整体不接（`null`）：web 单库没有派生表，它的「派生答案」就是内存索引本身。
  * 读失败**抛出**——调用方（store 的钩子）负责「内容照常落盘、这一笔位置行跳过」，
  * 这里不把失败解释成「没有行」（那会让增量维护静默停摆）。
  */
 export function indexReadsOf(client: LibraryClient): IndexReads | null {
-  const { indexRows, indexFollowing, indexChildren } = client
-  if (!indexRows || !indexFollowing || !indexChildren) return null
+  const { indexRows, indexFollowing, indexChildren, indexRankTaken } = client
+  if (!indexRows || !indexFollowing || !indexChildren || !indexRankTaken) return null
   const why = (r: { status: string; error?: string }): string =>
     `${r.status === 'error' ? r.error : r.status}`
   return {
@@ -70,6 +81,11 @@ export function indexReadsOf(client: LibraryClient): IndexReads | null {
     async following(parent, prev) {
       const r = await indexFollowing.call(client, parent, prev)
       if (r.status !== 'ok') throw new Error(`library/index-following: ${why(r)}`)
+      return r.value
+    },
+    async rankTaken(path, before, prefix, exceptId) {
+      const r = await indexRankTaken.call(client, path, before, prefix, exceptId)
+      if (r.status !== 'ok') throw new Error(`library/index-rank-taken: ${why(r)}`)
       return r.value
     },
     async children(parent) {
@@ -246,7 +262,14 @@ export async function indexWritesOf(
       emitNewSubtree(id, path, pl.parent)
       return
     }
-    batch.plans.push({ p: 'reindexSubtree', oldPrefix: old.path, newPrefix: path, parent: pl.parent, block: id })
+    batch.plans.push({
+      p: 'reindexSubtree',
+      oldPrefix: old.path,
+      newPrefix: path,
+      parent: pl.parent,
+      block: id,
+      root: old.root,
+    })
     const above = hiddenAboveOf(pl.parent)
     newHidden.set(id, above)
     if (above || old.hidden === 1) batch.plans.push({ p: 'recomputeHidden', block: id, hiddenAbove: above ? 1 : 0 })
@@ -382,11 +405,19 @@ export async function indexWritesOf(
       if (path === old.path) continue
       // 没动过的兄弟只换段值：前缀整片改，root/hidden 不变
       newPath.set(id, path)
-      batch.plans.push({ p: 'reindexSubtree', oldPrefix: old.path, newPrefix: path, parent, block: id })
+      batch.plans.push({ p: 'reindexSubtree', oldPrefix: old.path, newPrefix: path, parent, block: id, root: old.root })
     }
   }
 
-  /** 一笔落点：夹在「存量前兄弟」与「存量后继」之间 */
+  /**
+   * 一笔落点：夹在「存量前兄弟」与「存量后继」之间。
+   *
+   * 中点成立的前提是**这一层的段值仍按文档序排**：夹在邻居之间不等于没被别人占——
+   * `ord` 是文档序，段值是另一套数，同层撞段／部分装载都会让两套分叉，夹出来的
+   * 中点可能正好是另一行的段。铸段前先问一句「新段到这里之间这一层有没有人」，
+   * 有 ⇒ 段值已经不能按 `ord` 夹了，交给整层重铺（那里按库里的层重算，并把新段
+   * 铺在现存最大值之上，天然不撞）。
+   */
   const resolveOne = async (id: string, prefix: string, pl: Placement): Promise<void> => {
     // 前兄弟在库里没有行（只可能是库与模型分叉）：交给整层判定，别拿 NaN 去夹中点
     if (pl.prev !== null && !rows.has(pl.prev)) {
@@ -398,8 +429,12 @@ export async function indexWritesOf(
     const nextRank = next === null ? undefined : lastSegmentRank(next.path)
     const rank = rankBetween(prevRank, nextRank)
     if (rank !== undefined && Number.isInteger(rank)) {
-      emitPlacement(id, prefix + pathSegmentOf(rank))
-      return
+      const path = prefix + pathSegmentOf(rank)
+      const taken = await reads.rankTaken(path, next === null ? null : next.path, prefix, id)
+      if (!taken) {
+        emitPlacement(id, path)
+        return
+      }
     }
     await resolveLevel(pl.parent, [id], prefix)
   }
@@ -433,7 +468,7 @@ export async function indexWritesOf(
     const old = rows.get(e.id)
     if (!old) continue
     if (e.state === 'purged') {
-      batch.plans.push({ p: 'dropSubtree', prefix: old.path })
+      batch.plans.push({ p: 'dropSubtree', prefix: old.path, root: old.root })
       continue
     }
     const parent = parentOf(e.id)

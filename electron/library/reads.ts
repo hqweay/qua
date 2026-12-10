@@ -534,3 +534,19 @@ export function readIndexFollowing(db: DatabaseSync, parent: string | null, left
 export function readIndexChildren(db: DatabaseSync, parent: string | null): BlockIndexRow[] {
   return indexRows(db.prepare(LIBRARY_READS.indexChildren).all(parent))
 }
+
+/**
+ * 这一层在 `[from, before)` 里已经有人了吗（铸新段前的唯一性判据）。
+ *
+ * 只回答「有没有」，不把那一行带回来：调用方拿到命中后的动作是**整层重铺**，
+ * 不是去跟某一行协商——拿到具体是谁只会诱使调用方做逐行修补。
+ */
+export function readIndexRankTaken(
+  db: DatabaseSync,
+  from: string,
+  before: string | null,
+  prefix: string,
+  exceptId: string,
+): boolean {
+  return db.prepare(LIBRARY_READS.indexRankTaken).all(from, before, prefix, exceptId).length > 0
+}

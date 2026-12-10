@@ -55,6 +55,7 @@ import {
   readIdentityRows,
   readIndexChildren as readIndexChildrenFor,
   readIndexFollowing as readIndexFollowingFor,
+  readIndexRankTaken as readIndexRankTakenFor,
   readIndexRows as readIndexRowsFor,
   readSyncBlocks as readSyncBlocksFor,
   readSyncOrder as readSyncOrderFor,
@@ -579,4 +580,15 @@ export function readIndexFollowing(
 
 export function readIndexChildren(session: RepoSession, parent: string | null): BlockIndexRow[] {
   return readIndexChildrenFor(session.db, parent)
+}
+
+/** 这一层在区间里有没有人（铸新段前的唯一性判据；只回答有/没有） */
+export function readIndexRankTaken(
+  session: RepoSession,
+  from: string,
+  before: string | null,
+  prefix: string,
+  exceptId: string,
+): boolean {
+  return readIndexRankTakenFor(session.db, from, before, prefix, exceptId)
 }

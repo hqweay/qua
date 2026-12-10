@@ -53,11 +53,22 @@ export type DerivedPlan =
       parent: string | null
       /** 子树根块 id（`parent` 为 null 时它就是新的 root） */
       block: string
+      /**
+       * 这棵子树**改之前**的顶层祖先（`BlockIndex.root`）——前缀的子树身份。
+       *
+       * 前缀只有在「同层路径互不相同」时才等于一棵子树；索引一旦撞段，同一个前缀
+       * 会横跨两棵不相干的子树，整片改写就会顺手把隔壁那棵的路径与 root 一起改掉。
+       * `root` 是规划时就已知的一格（子树里每行的 root 都等于它），把它写成谓词，
+       * 撞段时这段 SQL 也只落在自己这棵上。
+       */
+      root: string
     }
   | {
       /** 清除：整片删行（子树按前缀走，未装载的子孙也一起删） */
       p: 'dropSubtree'
       prefix: string
+      /** 同 `reindexSubtree.root`：撞段时不能把隔壁子树的行走一起删掉 */
+      root: string
     }
   | {
       /**
@@ -87,9 +98,9 @@ export const DERIVED_PLAN_SQL = {
   reindexSubtree: `update ${I}
       set path = ?2 || substr(path, length(?1) + 1),
           root = coalesce((select r.root from ${I} r where r.block = ?3), ?4)
-    where path >= ?1 and path < ?1 || '~'`,
+    where path >= ?1 and path < ?1 || '~' and root = ?5`,
 
-  dropSubtree: `delete from ${I} where path >= ?1 and path < ?1 || '~'`,
+  dropSubtree: `delete from ${I} where path >= ?1 and path < ?1 || '~' and root = ?2`,
 
   recomputeHidden: `with recursive sub(id, h) as (
       select i.block, case when b.deleted is not null or ?2 = 1 then 1 else null end
@@ -129,10 +140,11 @@ export function isDerivedPlan(v: unknown): v is DerivedPlan {
         isDerivedPath(p.oldPrefix) &&
         isDerivedPath(p.newPrefix) &&
         (p.parent === null || isId(p.parent)) &&
-        isId(p.block)
+        isId(p.block) &&
+        isId(p.root)
       )
     case 'dropSubtree':
-      return isDerivedPath(p.prefix)
+      return isDerivedPath(p.prefix) && isId(p.root)
     case 'recomputeHidden':
       return isId(p.block) && (p.hiddenAbove === 0 || p.hiddenAbove === 1)
     default:
@@ -144,9 +156,9 @@ export function isDerivedPlan(v: unknown): v is DerivedPlan {
 export function derivedPlanParams(plan: DerivedPlan): (string | number | null)[] {
   switch (plan.p) {
     case 'reindexSubtree':
-      return [plan.oldPrefix, plan.newPrefix, plan.parent, plan.block]
+      return [plan.oldPrefix, plan.newPrefix, plan.parent, plan.block, plan.root]
     case 'dropSubtree':
-      return [plan.prefix]
+      return [plan.prefix, plan.root]
     case 'recomputeHidden':
       return [plan.block, plan.hiddenAbove]
   }

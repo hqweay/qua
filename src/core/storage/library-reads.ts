@@ -25,6 +25,7 @@
  */
 import { DB_TABLES } from '../identity/library.ts'
 import type { RawLibraryRows } from './db-rows.ts'
+import { PATH_SEGMENT_WIDTH } from './derived-rows.ts'
 import type { BlockIndexRow } from './derived-rows.ts'
 
 /**
@@ -237,6 +238,9 @@ export const LIBRARY_READS = {
    * `(parent, ord)` 有索引（`idx_Block_parent_ord`），成本是一次定位。
    * 顶层改按派生 path 取后继也试过：在只装一部分根的形状里与 ord 口径同解，
    * 但强制 path 索引后同查询约慢 1.6×，没有能区分两者的真实失败用例，已回退。
+   * ⚠️ 「口径同解」只对**一致的**索引成立：`ord`（文档序）与派生段值是两套数，
+   *    同层撞段／部分装载都让它们分叉。中点按 `ord` 邻居夹出来仍可能落在别人已占的段上，
+   *    ⇒ 落点还要问一次 `indexRankTaken`（见下）。两条读一起才够。
    */
   indexFollowing: `select i.block, i.root, i.path, i.hidden from ${DB_TABLES.blockIndex} i
     join ${B} b on b.id = i.block
@@ -244,6 +248,23 @@ export const LIBRARY_READS = {
       and (?2 is null or b.ord > (select ord from ${B} where id = ?2))
       and (?2 is null or b.id <> ?2)
     order by b.ord, b.id limit 1`,
+
+  /**
+   * **这一层在 `[from, before)` 里已经有人了吗**：铸新段前的唯一性判据。
+   *
+   * 只算**同层兄弟**：直接子块的路径恰好是「父前缀 ＋ 一段」，长度固定比父前缀多
+   * `PATH_SEGMENT_WIDTH + 1`；更长的都是前兄弟的子孙，段属于别人的层，不算。
+   * `before` 给 `null` 时取到这一层的末尾（`prefix || '~'` 由调用方拼好当上界）。
+   *
+   * 为什么需要它：路径与 `ord` 是两套顺序，一旦分叉（撞段、部分装载造出的重复
+   * `ord`），按 `ord` 邻居算出的中点会**正好落在另一条已存在的行上**；两行同段后，
+   * 按前缀整片改写的派生计划就会横跨两棵子树。这一条把「撞段」挡在铸段那一刻。
+   */
+  indexRankTaken: `select 1 as hit from ${DB_TABLES.blockIndex}
+    where path >= ?1 and (?2 is null or path < ?2)
+      and length(path) = length(?3) + ${PATH_SEGMENT_WIDTH + 1}
+      and block <> ?4
+    limit 1`,
 
   /**
    * **一层的全部子块行**（按库里的先序）：整层重编号的取数口。
