@@ -100,6 +100,24 @@ test('spanOf：没有终点是点；反向终点退化为点且可见；跨午�
   assert.equal(spanTouchesDay(span!, '2026-10-07'), false)
 })
 
+test('spanOf：时间点列只在起始列为空时补位——有起止时不叠画，两边都缺席才落无日期', () => {
+  const b = mkBlock('x')
+  const cfg = { dateBy: 'start', endBy: 'end', pointBy: 'at' }
+  // 起始缺席、只有时间点时刻 → 点
+  const only = spanOf(rec(b, { at: '2026-10-05T09:30' }), cfg)
+  assert.equal(only?.start.at, new Date(2026, 9, 5, 9, 30).getTime(), '兜底时刻成为点')
+  assert.equal(only?.end, undefined, '兜底只画点，不补结束')
+  // 起止都在时时间点不掺和：仍是一条段，不多出第二个点
+  const both = spanOf(rec(b, { start: '2026-10-05T08:00', end: '2026-10-05T10:00', at: '2026-10-05T09:30' }), cfg)
+  assert.equal(both?.end?.at, new Date(2026, 9, 5, 10, 0).getTime(), '主声明在场时兜底列被忽略')
+  // 只有日期的时间点仍是只有日期的点（走全天行，不假装时刻）
+  const dayOnly = spanOf(rec(b, { at: '2026-10-05' }), cfg)
+  assert.equal(dayOnly?.start.dayOnly, true, '兜底值只有日期就还是全天点')
+  // 三列皆缺席 → 无日期（与没配兜底列时同口径）
+  assert.equal(spanOf(rec(b, {}), cfg), null)
+  assert.equal(spanOf(rec(b, { at: '2026-10-05T09:30' }), { dateBy: 'start' }), null, '没选时间点列就不兜底')
+})
+
 test('spanTimeLabel：同日段报起止＋时长，点只报时刻，只有日期的点不报（日期就是格子）', () => {
   const b = mkBlock('x')
   const seg = (values: Record<string, unknown>) => spanOf(rec(b, values), { dateBy: 'start', endBy: 'end' })!

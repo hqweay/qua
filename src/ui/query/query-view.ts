@@ -2606,6 +2606,7 @@ export class ViewHost {
               viewId: this.view?.id ?? '',
               dateBy: cfg.dateBy,
               endBy: cfg.endBy ?? null,
+              pointBy: cfg.pointBy ?? null,
               mode,
             })
           },

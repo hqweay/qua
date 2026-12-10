@@ -1173,6 +1173,8 @@ export const MSG = {
   'ui.calendar.start': '起始时间',
   'ui.calendar.end': '结束时间',
   'ui.calendar.endNone': '无（只画点）',
+  'ui.calendar.point': '时间点',
+  'ui.calendar.pointNone': '无（不兜底）',
   'ui.calendar.invalidEnd': '结束不晚于开始，按点显示',
   'ui.calendar.weekDay': '{n} 日',
   'ui.calendar.noDated': '这一段没有可落点的记录；没有日期的列在下面',

@@ -106,8 +106,8 @@ export interface DerivedLens {
   sort?: SortKey[]
   /** 行首路径**关掉**的标记；缺省（无字段）＝照画。密度出口：来源一多，路径每条命中独占一行 */
   showPaths?: boolean
-  /** 日历时间轴：日期列、结束列与粒度（派生栏没有 `ViewConfig`，摆法住在这一格） */
-  calendar?: { dateBy: string; endBy?: string; mode?: CalendarMode }
+  /** 日历时间轴：日期列、结束列、兜底时间点列与粒度（派生栏没有 `ViewConfig`，摆法住在这一格） */
+  calendar?: { dateBy: string; endBy?: string; pointBy?: string; mode?: CalendarMode }
   /** 显示白名单（这一栏自己的投影；缺省＝该来源的默认） */
   displayProps?: string[]
   /** 卡片形式（preset／封面）；块卡不读 `gallery`，与拥有者视图同一份形状 */
@@ -291,6 +291,7 @@ export function derivedPanelView(
       calendar: {
         dateBy,
         ...(cal?.endBy !== undefined ? { endBy: cal.endBy } : {}),
+        ...(cal?.pointBy !== undefined ? { pointBy: cal.pointBy } : {}),
         ...(cal?.mode !== undefined ? { mode: cal.mode } : {}),
       },
       ...display,
@@ -387,10 +388,11 @@ export function readCardsLens(raw: unknown): NonNullable<DerivedLens['cards']> |
 /** 存储/补丁里的日历时间轴：形状不对只丢这一格，不丢整栏 */
 function readCalendarLens(raw: unknown): NonNullable<DerivedLens['calendar']> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
-  const c = raw as { dateBy?: unknown; endBy?: unknown; mode?: unknown }
+  const c = raw as { dateBy?: unknown; endBy?: unknown; pointBy?: unknown; mode?: unknown }
   if (typeof c.dateBy !== 'string' || c.dateBy === '') return undefined
   const out: NonNullable<DerivedLens['calendar']> = { dateBy: c.dateBy }
   if (typeof c.endBy === 'string' && c.endBy !== '') out.endBy = c.endBy
+  if (typeof c.pointBy === 'string' && c.pointBy !== '') out.pointBy = c.pointBy
   if (c.mode === 'month' || c.mode === 'year' || c.mode === 'week' || c.mode === 'day') out.mode = c.mode
   return out
 }

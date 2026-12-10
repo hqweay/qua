@@ -1,8 +1,8 @@
 /**
- * **日历时间轴控件**：粒度四档 ＋ 起止两列。
+ * **日历时间轴控件**：粒度四档 ＋ 起止两列 ＋ 兜底的时间点一列。
  *
  * 一处定义给两个宿主用——拥有者视图的选项面板与派生栏的镜头面板。
- * 两边都写同一份 `{dateBy,endBy,mode}`，只是落点不同：前者落 `_views`，
+ * 两边都写同一份 `{dateBy,endBy,pointBy,mode}`，只是落点不同：前者落 `_views`，
  * 后者落这一栏条目的镜头。
  */
 import { t } from '../../core/infra/msg.ts'
@@ -13,6 +13,8 @@ import { dirPickButton, type OpenDirMenu } from '../chrome/dir-pick.ts'
 export interface CalendarTimeValue {
   dateBy: string
   endBy?: string
+  /** 兜底时间点列：起始列为空的记录用它画点（见 `spanOf` 的优先级链） */
+  pointBy?: string
   mode?: CalendarMode
 }
 
@@ -40,7 +42,7 @@ export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): v
     renderIcon(b, 'lucide:calendar', 'circle-help', 'sm')
     if (mode === value) b.dataset.active = '1'
     b.addEventListener('click', () => {
-      deps.apply({ dateBy: deps.value.dateBy, endBy: deps.value.endBy, mode: value })
+      deps.apply({ dateBy: deps.value.dateBy, endBy: deps.value.endBy, pointBy: deps.value.pointBy, mode: value })
     })
     seg.appendChild(b)
   }
@@ -65,7 +67,7 @@ export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): v
         title: t('ui.calendar.start'),
         current: deps.value.dateBy,
         options: options.map((o) => ({ id: o.id, label: o.label })),
-        onPick: (id) => deps.apply({ dateBy: id, endBy: deps.value.endBy, mode }),
+        onPick: (id) => deps.apply({ dateBy: id, endBy: deps.value.endBy, pointBy: deps.value.pointBy, mode }),
       })
     },
   })
@@ -88,6 +90,7 @@ export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): v
           deps.apply({
             dateBy: deps.value.dateBy,
             endBy: id === '' ? undefined : id,
+            pointBy: deps.value.pointBy,
             mode,
           })
         },
@@ -96,6 +99,31 @@ export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): v
   })
   end.dataset.dirpickKey = 'cal-end'
   host.appendChild(fieldRow('lucide:calendar-arrow-right', t('ui.calendar.end'), end))
+
+  const point = dirPickButton({
+    className: 'ui-input vopt-field',
+    label: deps.value.pointBy ? labelOf(deps.value.pointBy) : t('ui.calendar.pointNone'),
+    ariaLabel: t('ui.calendar.point'),
+    chevron: true,
+    onOpen: (btn) => {
+      deps.openDirMenu({
+        trigger: btn,
+        title: t('ui.calendar.point'),
+        current: deps.value.pointBy ?? '',
+        options: [{ id: '', label: t('ui.calendar.pointNone') }, ...options].map((o) => ({ id: o.id, label: o.label })),
+        onPick: (id) => {
+          deps.apply({
+            dateBy: deps.value.dateBy,
+            endBy: deps.value.endBy,
+            pointBy: id === '' ? undefined : id,
+            mode,
+          })
+        },
+      })
+    },
+  })
+  point.dataset.dirpickKey = 'cal-point'
+  host.appendChild(fieldRow('lucide:circle-dot', t('ui.calendar.point'), point))
 }
 
 function fieldRow(icon: string, label: string, control: HTMLElement): HTMLElement {

@@ -767,7 +767,7 @@ export interface App {
       filter?: QueryNode | null
       sort?: SortKey[] | null
       showPaths?: boolean | null
-      calendar?: { dateBy: string; endBy?: string; mode?: CalendarMode } | null
+      calendar?: { dateBy: string; endBy?: string; pointBy?: string; mode?: CalendarMode } | null
       displayProps?: string[] | null
       cards?: ViewConfig['cards'] | null
     },
@@ -1068,13 +1068,14 @@ export interface App {
    */
   viewSetDisplay(owner: ViewOwnerRef, viewId: string, props: unknown): boolean
 
-  /** 写日历的时间轴：`endBy`/`mode` 传 null 清掉；只对日历看法放行。 */
+  /** 写日历的时间轴：`endBy`/`pointBy`/`mode` 传 null 清掉；只对日历看法放行。 */
   viewSetCalendar(
     owner: ViewOwnerRef,
     viewId: string,
     dateBy: string,
     endBy: string | null,
     mode: CalendarMode | null,
+    pointBy: string | null,
   ): boolean
   /**
    * 写**分组键**（记录视图共用的顶层配置位）：`groupBy === ''` ＝ 清掉。

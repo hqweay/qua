@@ -530,6 +530,11 @@ test('派生栏镜头：条目上的 filter/sort 可往返、可清；坏字段�
     { id: 'derived:calendar', kind: 'calendar', calendar: { dateBy: '_date' } },
     '派生面板日历缺省只用当前来源的日期列',
   )
+  assert.deepEqual(
+    derivedPanelView('calendar', { calendar: { dateBy: '_date', pointBy: 'done-at' } }, { dateBy: '_date' }),
+    { id: 'derived:calendar', kind: 'calendar', calendar: { dateBy: '_date', pointBy: 'done-at' } },
+    '派生面板日历带回时间点兜底列（漏一格＝镜头写了点列却不生效）',
+  )
 
   // 卡片形式（preset／封面）也是镜头一格：与拥有者 `cards` 同形、可往返、可清
   const cardLens = withDerivedLens(entries, 'refs', {

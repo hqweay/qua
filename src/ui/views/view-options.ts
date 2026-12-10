@@ -150,6 +150,7 @@ export class ViewOptionsPanel {
             viewId: deps.viewId(),
             dateBy: next.dateBy,
             endBy: next.endBy ?? null,
+            pointBy: next.pointBy ?? null,
             mode: next.mode ?? 'month',
           })
         },

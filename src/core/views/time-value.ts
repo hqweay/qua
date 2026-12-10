@@ -34,6 +34,12 @@ export interface TimeSpan {
 export interface TimeConfig {
   dateBy: string
   endBy?: string
+  /**
+   * 兜底的**时间点列**：起始列没有值的记录，用这一列的时刻画成点。
+   * 只补位、不叠画——起止列是这条记录的主声明，两边都有值时同一块只出现一次，
+   * 否则会在轴上读成两条记录。
+   */
+  pointBy?: string
 }
 
 const WITH_TIME = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:\d{2})?$/
@@ -86,10 +92,13 @@ export function timeOfKey(r: ViewRecord, key: string): TimeValue | null {
   return typeof raw === 'string' ? timeValueOf(raw) : null
 }
 
-/** 起点＋可选终点 → 点或段；终点不晚于起点时退化为点，不丢记录 */
+/** 起点＋可选终点 → 点或段；终点不晚于起点时退化为点，不丢记录；起点缺席时时间点列补位为点 */
 export function spanOf(r: ViewRecord, cfg: TimeConfig): TimeSpan | null {
   const start = timeOfKey(r, cfg.dateBy)
-  if (!start) return null
+  if (!start) {
+    const point = cfg.pointBy ? timeOfKey(r, cfg.pointBy) : null
+    return point ? { start: point } : null
+  }
   const end = cfg.endBy ? timeOfKey(r, cfg.endBy) : null
   if (!end) return { start }
   if (end.at <= start.at) return { start, invalidEnd: true }

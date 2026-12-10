@@ -12,20 +12,23 @@ import { hostArg, S } from './shared.ts'
 /** 派生栏的日历镜头：`null` 是清掉；形状不对返回 `undefined`（命令面拒绝）。 */
 function calendarArgOf(
   raw: unknown,
-): { dateBy: string; endBy?: string; mode?: CalendarMode } | null | undefined {
+): { dateBy: string; endBy?: string; pointBy?: string; mode?: CalendarMode } | null | undefined {
   if (raw === null) return null
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
-  const shape = raw as { dateBy?: unknown; endBy?: unknown; mode?: unknown }
+  const shape = raw as { dateBy?: unknown; endBy?: unknown; pointBy?: unknown; mode?: unknown }
   const dateBy = shape.dateBy
   const endBy = shape.endBy
+  const pointBy = shape.pointBy
   const mode = shape.mode
   if (typeof dateBy !== 'string' || dateBy === '') return undefined
   if (endBy !== undefined && (typeof endBy !== 'string' || endBy === '')) return undefined
+  if (pointBy !== undefined && (typeof pointBy !== 'string' || pointBy === '')) return undefined
   const modeOk = mode === 'month' || mode === 'year' || mode === 'week' || mode === 'day'
   if (mode !== undefined && !modeOk) return undefined
   return {
     dateBy,
     ...(typeof endBy === 'string' ? { endBy } : {}),
+    ...(typeof pointBy === 'string' ? { pointBy } : {}),
     ...(modeOk ? { mode: mode as CalendarMode } : {}),
   }
 }

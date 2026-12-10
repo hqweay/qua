@@ -326,7 +326,7 @@ export interface ViewConfig {
   cards?: CardsConfig
   /** 页签（一次只看一个子块；激活项是视图实例状态，不进这里） */
   tabs?: TabsConfig
-  calendar?: { dateBy: string; endBy?: string; mode?: CalendarMode; showUndated?: boolean }
+  calendar?: { dateBy: string; endBy?: string; pointBy?: string; mode?: CalendarMode; showUndated?: boolean }
   mindmap?: { direction?: 'both' | 'right' }
 }
 
@@ -613,6 +613,7 @@ export function canonicalViews(raw: unknown, source: Source): ViewConfig[] {
       view.calendar = {
         dateBy: c.dateBy,
         ...(isStr(c.endBy) && c.endBy !== '' ? { endBy: c.endBy } : {}),
+        ...(isStr(c.pointBy) && c.pointBy !== '' ? { pointBy: c.pointBy } : {}),
         ...(mode ? { mode } : {}),
         ...(c.showUndated === true ? { showUndated: true } : {}),
       }
@@ -895,16 +896,17 @@ export function withDisplay(view: ViewConfig, props: readonly string[] | null | 
 }
 
 /**
- * 写日历的时间轴：起点必有，终点与粒度用 `null` 清掉回缺省。
+ * 写日历的时间轴：起点必有，终点／时间点列与粒度用 `null` 清掉回缺省。
  * 配置位只有一份，视图菜单与命令层都经这里，免得两处对「空值」写法不一致。
  */
 export function withCalendar(
   view: ViewConfig,
-  cfg: { dateBy: string; endBy: string | null; mode: CalendarMode | null },
+  cfg: { dateBy: string; endBy: string | null; pointBy: string | null; mode: CalendarMode | null },
 ): ViewConfig {
   const next = cloneView(view)
   const calendar: NonNullable<ViewConfig['calendar']> = { dateBy: cfg.dateBy }
   if (cfg.endBy) calendar.endBy = cfg.endBy
+  if (cfg.pointBy) calendar.pointBy = cfg.pointBy
   if (cfg.mode) calendar.mode = cfg.mode
   if (view.calendar?.showUndated) calendar.showUndated = true
   next.calendar = calendar

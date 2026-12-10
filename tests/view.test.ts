@@ -355,6 +355,16 @@ test('canonicalViews：轴按矩阵收——不认那一轴的看法，写进来
   )
   assert.equal(cal2!.calendar?.endBy, 'p2', '结束列落盘')
   assert.equal(cal2!.calendar?.mode, 'week', '粒度落盘')
+  const [calPt] = canonicalViews(
+    [{ id: 'f2', kind: 'calendar', calendar: { dateBy: '_date', pointBy: 'p3' } }],
+    query,
+  )
+  assert.equal(calPt!.calendar?.pointBy, 'p3', '时间点兜底列落盘')
+  const [calPt2] = canonicalViews(
+    [{ id: 'f3', kind: 'calendar', calendar: { dateBy: '_date', pointBy: '' } }],
+    query,
+  )
+  assert.equal(calPt2!.calendar?.pointBy, undefined, '空时间点列丢掉，不画不存在的兜底')
   const [cal3] = canonicalViews([{ id: 'g', kind: 'calendar', calendar: { dateBy: '_date', mode: 'nope' } }], query)
   assert.equal(cal3!.calendar?.mode, undefined, '坏粒度丢掉，不画未知尺度')
 })

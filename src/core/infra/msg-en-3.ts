@@ -59,6 +59,8 @@ export const EN3 = {
   'ui.calendar.start': 'Start time',
   'ui.calendar.end': 'End time',
   'ui.calendar.endNone': 'None (points only)',
+  'ui.calendar.point': 'Point time',
+  'ui.calendar.pointNone': 'None (no fallback)',
   'ui.calendar.invalidEnd': 'End is not after start; shown as a point',
   'ui.calendar.weekDay': 'Day {n}',
   'ui.calendar.noDated': 'Nothing with a usable date in this range; undated records are listed below',

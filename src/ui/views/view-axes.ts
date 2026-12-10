@@ -363,14 +363,14 @@ export class ViewAxesPanel {
     if (dateBy === '') return
     const body = this.section(t('ui.calendar.mode'), undefined, 'lucide:calendar-clock')
     renderCalendarTime(body, {
-      value: { dateBy, ...(cfg?.endBy !== undefined ? { endBy: cfg.endBy } : {}), mode: cfg?.mode ?? 'month' },
+      value: { dateBy, ...(cfg?.endBy !== undefined ? { endBy: cfg.endBy } : {}), ...(cfg?.pointBy !== undefined ? { pointBy: cfg.pointBy } : {}), mode: cfg?.mode ?? 'month' },
       fields: this.deps.fields(),
       openDirMenu: this.deps.openDirMenu,
       apply: (next) => {
-        const startChanged = next.dateBy !== dateBy
+        const focusKey = next.dateBy !== dateBy ? 'cal-start' : next.pointBy !== cfg?.pointBy ? 'cal-point' : 'cal-end'
         this.deps.write.time(next)
         this.refresh()
-        focusDirPick(this.root, startChanged ? 'cal-start' : 'cal-end')
+        focusDirPick(this.root, focusKey)
       },
     })
   }

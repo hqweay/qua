@@ -56,18 +56,20 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
     return app.viewSetDisplay(owner, S(a.viewId), a.props)
   },
 
-  /** 日历的时间轴：起点必填；终点与粒度用 null 清掉，缺参视为拒绝 */
+  /** 日历的时间轴：起点必填；终点／时间点列与粒度用 null 清掉，缺参视为拒绝 */
   'core.view/set-calendar': (a, app) => {
     const owner = ownerOrCur(a, app)
     if (!owner) return false
     const dateBy = S(a.dateBy)
     if (!dateBy) return false
-    if (!('endBy' in a) || !('mode' in a)) return false
+    if (!('endBy' in a) || !('pointBy' in a) || !('mode' in a)) return false
     if (a.endBy !== null && typeof a.endBy !== 'string') return false
+    if (a.pointBy !== null && typeof a.pointBy !== 'string') return false
     const mode = a.mode === 'month' || a.mode === 'year' || a.mode === 'week' || a.mode === 'day' ? a.mode : null
     if (a.mode !== null && mode === null) return false
     const endBy = a.endBy === null || a.endBy === '' ? null : (a.endBy as string)
-    return app.viewSetCalendar(owner, S(a.viewId), dateBy, endBy, mode)
+    const pointBy = a.pointBy === null || a.pointBy === '' ? null : (a.pointBy as string)
+    return app.viewSetCalendar(owner, S(a.viewId), dateBy, endBy, mode, pointBy)
   },
   /** 页签方向：横向／纵向（只认这两档；是不是页签视图由命令层判） */
   'core.view/set-tabs-direction': (a, app) => {

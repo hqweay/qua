@@ -440,7 +440,7 @@ export function viewConfigCommands(
      * 写日历的时间轴（time 轴）：起点必有；结束列与粒度用 `null` 清掉。
      * 只动视图配置，不重查、不改成员；矩阵不认 time 当场拒绝。
      */
-    viewSetCalendar: (owner, viewId, dateBy, endBy, mode) => {
+    viewSetCalendar: (owner, viewId, dateBy, endBy, mode, pointBy) => {
       const data = d.owners.read(owner)
       if (!data || typeof dateBy !== 'string' || dateBy === '') return false
       const view = resolveView(data, viewId)
@@ -450,7 +450,7 @@ export function viewConfigCommands(
         d.toast(t('ui.view.axisNotSupported'), 'warn')
         return false
       }
-      d.owners.write(owner, { views: upsertView(data.views, withCalendar(view, { dateBy, endBy, mode })) })
+      d.owners.write(owner, { views: upsertView(data.views, withCalendar(view, { dateBy, endBy, pointBy, mode })) })
       after()
       return true
     },
