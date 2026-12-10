@@ -158,6 +158,12 @@ export class ReaderFace {
     this.root = root
 
     scrollEl.addEventListener('scroll', this.onScrollClose, { passive: true })
+    // ⌥+拖动：capture 阶段截在文本层之前——同一记拖动里，修饰键就是「这一次要区域不是文字」的声明
+    scrollEl.addEventListener('pointerdown', this.onRegionPointerDown, true)
+    // 按住 ⌥ 的当下就换指针形：先预告、再起拖，用户不必按下后才发现拖错了种类
+    window.addEventListener('keydown', this.onAltKey)
+    window.addEventListener('keyup', this.onAltKey)
+    window.addEventListener('blur', this.onAltBlur)
   }
 
   async mount(host: HTMLElement): Promise<void> {
@@ -309,6 +315,72 @@ export class ReaderFace {
     this.regionBtn.setAttribute('aria-pressed', this.regionActive ? 'true' : 'false')
   }
 
+  /**
+   * ⌥+按下即起拖区域框选：意图在拖动起点声明，不必先去工具栏武装模式、再回来拖。
+   * 只认纯 ⌥——⇧+拖是文本选区的扩展操作，⌘/⌃ 组合另有归属，都不偷。
+   * 引擎没有 `pickRegionAt`（流式排版）⇒ 原样放行，普通拖动仍可选文字。
+   */
+  private onRegionPointerDown = (e: PointerEvent): void => {
+    if (this.disposed || this.regionActive || e.button !== 0) return
+    if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return
+    const pick = this.engine?.pickRegionAt?.(e.clientX, e.clientY, e.pointerId)
+    if (!pick) return
+    e.preventDefault()
+    e.stopPropagation()
+    this.deps.layers.closeSelectionBar('reader')
+    this.regionActive = true
+    this.syncRegionTools()
+    this.trackRegion(pick)
+  }
+
+  /**
+   * 纯 ⌥ 按住期间给本面挂一枚类，让页面上的指针立刻换 crosshair（见 reader.css）：
+   * 起拖前先知道这次拖动是框选，而不是按下后把文字选区拖出来才发现。引擎不支持
+   * 框选（流式排版）时不挂——指针形不撒谎。
+   */
+  private onAltKey = (e: KeyboardEvent): void => {
+    if (this.disposed) return
+    const down =
+      e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && typeof this.engine?.pickRegionAt === 'function'
+    this.root.classList.toggle('reader-alt-down', down)
+  }
+
+  private onAltBlur = (): void => {
+    this.root.classList.remove('reader-alt-down')
+  }
+
+  /** 一次框选的结算：按钮武装（`pickRegion`）与 ⌥ 起拖（`pickRegionAt`）共用同一份 */
+  private trackRegion(pick: Promise<RegionHit | null>): void {
+    void pick.then((hit) => {
+      if (this.disposed) return
+      this.regionActive = false
+      this.syncRegionTools()
+      if (!hit) return
+      this.pendingRegion = hit
+      this.deps.layers.openSelectionBar('reader', {
+        // 两颗一排，与文字选区气泡（摘录/复制）同一形状：单颗图标按钮读不出意思，只剩一块漂浮的方块
+        rows: [
+          {
+            id: 'reader/region-excerpt',
+            label: t('ui.reader.excerptImage'),
+            icon: 'lucide:image',
+            group: 'reader',
+          },
+          {
+            id: 'reader/region-copy',
+            label: t('ui.reader.copyImage'),
+            icon: 'lucide:copy',
+            group: 'reader',
+          },
+        ],
+        anchor: hit.rect,
+        activeMarks: new Set(),
+        expandedAxis: null,
+        onPick: (row) => this.pickRegionRow(row.id),
+      })
+    })
+  }
+
   private toggleRegion(): void {
     const engine = this.engine
     if (!engine?.pickRegion) return
@@ -319,27 +391,26 @@ export class ReaderFace {
     this.deps.layers.closeSelectionBar('reader')
     this.regionActive = true
     this.syncRegionTools()
-    void engine.pickRegion().then((hit) => {
-      if (this.disposed) return
-      this.regionActive = false
-      this.syncRegionTools()
-      if (!hit) return
-      this.pendingRegion = hit
-      this.deps.layers.openSelectionBar('reader', {
-        rows: [
-          {
-            id: 'reader/region-excerpt',
-            label: t('ui.reader.excerptImage'),
-            icon: 'lucide:image',
-            group: 'reader',
-          },
-        ],
-        anchor: hit.rect,
-        activeMarks: new Set(),
-        expandedAxis: null,
-        onPick: () => this.takeRegion(),
-      })
-    })
+    this.trackRegion(engine.pickRegion())
+  }
+
+  /** 框选气泡一行：摘录走装配层落块；复制只把裁好的字节写进剪贴板（不落块） */
+  private pickRegionRow(id: string): void {
+    if (id !== 'reader/region-copy') {
+      this.takeRegion()
+      return
+    }
+    const hit = this.pendingRegion
+    this.pendingRegion = null
+    this.deps.layers.closeSelectionBar('reader')
+    if (!hit) return
+    try {
+      void navigator.clipboard
+        .write([new ClipboardItem({ 'image/png': hit.blob })])
+        .catch(() => {})
+    } catch {
+      // 没有 ClipboardItem 的宿主：复制这条路本就不存在，不假装
+    }
   }
 
   /** 框选已经裁好字节；这里只把它交给装配层（入库 + 一笔事务在那一侧） */
@@ -412,6 +483,10 @@ export class ReaderFace {
 
   dispose(): void {
     this.disposed = true
+    window.removeEventListener('keydown', this.onAltKey)
+    window.removeEventListener('keyup', this.onAltKey)
+    window.removeEventListener('blur', this.onAltBlur)
+    this.root.classList.remove('reader-alt-down')
     this.cancelRegion()
     this.pendingRegion = null
     this.deps.layers.closeSelectionBar('reader')

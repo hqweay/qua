@@ -91,6 +91,11 @@ export interface ReaderEngine {
    * 框选期间文本层让路；一次只框一块，松手即结束模式。
    */
   pickRegion?(): Promise<RegionHit | null>
+  /**
+   * 从一次已经开始的指针按下起拖（修饰键拖动）：点不在任何页上、或已有框选在进行 ⇒ 同步 `null`。
+   * 与 `pickRegion` 同一份会话语义，只是拖拽面只盖起点那一页，起点由调用方给。
+   */
+  pickRegionAt?(x: number, y: number, pointerId: number): Promise<RegionHit | null> | null
   /** 取消正在进行的框选（拖动中或等待裁图）；没有则无操作 */
   cancelRegionPick?(): void
   /** 目录；没有目录 ⇒ 空数组 */

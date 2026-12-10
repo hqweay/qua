@@ -238,6 +238,20 @@ class PdfReader implements ReaderEngine {
     return { page: span.page, frac: span.rects[0]?.y ?? 0, pages: this.pageCount }
   }
 
+  /** 一次框选会话的结算口：`pickRegion`（等按下）与 `pickRegionAt`（已按下）共用同一份 */
+  private regionPromise(): Promise<RegionHit | null> {
+    return new Promise<RegionHit | null>((resolve) => {
+      this.regionResolve = resolve
+    })
+  }
+
+  private regionLayerOn(slot: PageSlot): HTMLDivElement {
+    const layer = document.createElement('div')
+    layer.className = 'reader-region-layer'
+    slot.el.appendChild(layer)
+    return layer
+  }
+
   /**
    * 进入一次区域框选：每页盖一层透明拖拽面（在文字层之上），松手就裁图并退出模式。
    * 一次一框——连续框选容易把误拖也变成摘录。
@@ -249,18 +263,42 @@ class PdfReader implements ReaderEngine {
     window.getSelection()?.removeAllRanges()
     this.pagesEl.classList.add('reader-region-mode')
     const token = ++this.regionToken
-    return new Promise<RegionHit | null>((resolve) => {
-      this.regionResolve = resolve
-      const layers: HTMLDivElement[] = []
-      this.slots.forEach((slot, index) => {
-        const layer = document.createElement('div')
-        layer.className = 'reader-region-layer'
-        layer.addEventListener('pointerdown', (e) => this.startRegionDrag(e, layer, index + 1, token))
-        slot.el.appendChild(layer)
-        layers.push(layer)
+    const layers: HTMLDivElement[] = []
+    this.slots.forEach((slot, index) => {
+      const layer = this.regionLayerOn(slot)
+      layer.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return
+        e.preventDefault()
+        this.startRegionDrag(e.clientX, e.clientY, e.pointerId, layer, index + 1, token)
       })
-      this.regionLayers = layers
+      layers.push(layer)
     })
+    this.regionLayers = layers
+    return this.regionPromise()
+  }
+
+  /**
+   * 修饰键拖动的起点版：按下已经发生在某一页上，拖拽面只盖那一页、直接起拖，
+   * 不必先武装一个「等下一次按下」的模式再拖。指针捕获到这一页的拖拽面上，
+   * 后续移动/抬起都归它（与等按下版同一条结算路）。
+   */
+  pickRegionAt(x: number, y: number, pointerId: number): Promise<RegionHit | null> | null {
+    if (!this.doc || !this.pagesEl || this.slots.length === 0 || this.regionResolve || this.destroyed) {
+      return null
+    }
+    const index = this.slots.findIndex((s) => {
+      const r = s.el.getBoundingClientRect()
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+    })
+    if (index < 0) return null
+    window.getSelection()?.removeAllRanges()
+    this.pagesEl.classList.add('reader-region-mode')
+    const token = ++this.regionToken
+    const layer = this.regionLayerOn(this.slots[index])
+    this.regionLayers = [layer]
+    const promise = this.regionPromise()
+    this.startRegionDrag(x, y, pointerId, layer, index + 1, token)
+    return promise
   }
 
   cancelRegionPick(): void {
@@ -272,20 +310,24 @@ class PdfReader implements ReaderEngine {
     resolve(null)
   }
 
-  private startRegionDrag(e: PointerEvent, layer: HTMLDivElement, page: number, token: number): void {
-    if (token !== this.regionToken || e.button !== 0) return
-    e.preventDefault()
+  private startRegionDrag(
+    startX: number,
+    startY: number,
+    pointerId: number,
+    layer: HTMLDivElement,
+    page: number,
+    token: number,
+  ): void {
+    if (token !== this.regionToken) return
     const box = layer.getBoundingClientRect()
-    const startX = e.clientX
-    const startY = e.clientY
     const marquee = document.createElement('div')
     marquee.className = 'reader-region-marquee'
     layer.appendChild(marquee)
-    layer.setPointerCapture(e.pointerId)
+    layer.setPointerCapture(pointerId)
 
-    const draw = (ev: PointerEvent): void => {
-      const x = Math.max(box.left, Math.min(box.left + box.width, ev.clientX))
-      const y = Math.max(box.top, Math.min(box.top + box.height, ev.clientY))
+    const draw = (atX: number, atY: number): void => {
+      const x = Math.max(box.left, Math.min(box.left + box.width, atX))
+      const y = Math.max(box.top, Math.min(box.top + box.height, atY))
       const left = Math.min(startX, x) - box.left
       const top = Math.min(startY, y) - box.top
       // 百分比不用 px：探针/落位本来就在页内归一化，也避开组件里的长度字面量
@@ -295,8 +337,10 @@ class PdfReader implements ReaderEngine {
       marquee.style.height = `${(Math.abs(y - startY) / box.height) * 100}%`
     }
 
+    const onMove = (ev: PointerEvent): void => draw(ev.clientX, ev.clientY)
+
     const stop = (ev: PointerEvent): void => {
-      layer.removeEventListener('pointermove', draw)
+      layer.removeEventListener('pointermove', onMove)
       layer.removeEventListener('pointerup', stop)
       layer.removeEventListener('pointercancel', abort)
       const x = Math.max(box.left, Math.min(box.left + box.width, ev.clientX))
@@ -305,14 +349,14 @@ class PdfReader implements ReaderEngine {
     }
 
     const abort = (): void => {
-      layer.removeEventListener('pointermove', draw)
+      layer.removeEventListener('pointermove', onMove)
       layer.removeEventListener('pointerup', stop)
       layer.removeEventListener('pointercancel', abort)
       this.cancelRegionPick()
     }
 
-    draw(e)
-    layer.addEventListener('pointermove', draw)
+    draw(startX, startY)
+    layer.addEventListener('pointermove', onMove)
     layer.addEventListener('pointerup', stop)
     layer.addEventListener('pointercancel', abort)
   }
