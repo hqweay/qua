@@ -66,6 +66,12 @@ export interface DefConfigSectionDeps {
   setRefDomain: (defId: string, domain: RefDomain | null) => void
   /** 专属定义提升为全局（删 `_exclusiveTo`，值／声明零迁移） */
   promoteDef: (defId: string) => void
+  /** 哪些**标签**声明着这条定义（全局定义收窄归属前的准入检查；空＝还不属于任何标签） */
+  declaringTagIds: (defId: string) => readonly string[]
+  /** 全局定义锁为某个标签专属（写 `_exclusiveTo`；值／声明零迁移） */
+  demoteDef: (defId: string, ownerTagId: string) => void
+  /** 选一个归属标签（浮层归装配层；只选已有标签，不新建） */
+  pickOwnerTag: (anchor: DOMRect, trigger: HTMLElement, onPick: (tagId: string) => void) => void
   /**
    * **`ref` 定义的候选域**（`_refDomain` 软约束）的三个入口：标签、指定块、查询。
    *
@@ -185,6 +191,33 @@ export class DefConfigSection {
       const promote = iconAction('lucide:globe', t('ui.props.promote'), () => this.deps.promoteDef(def.id))
       promote.dataset.promoteDef = def.id
       value.appendChild(promote)
+    } else {
+      /**
+       * 全局定义的**收窄入口**（与上面的「提升」是同一条判据的两个方向）。
+       * `declaringTagIds` 只返回标签，所以「唯一声明者」按定义就是那个标签：
+       *   0 个 → 选一个标签；1 个 → 直接锁定并点名；多个 → 不画锁。
+       * 多个时**不画**这颗锁，把原因并进归属图标的说明——而不是画一颗禁用按钮：
+       * 禁用控件在部分浏览器收不到悬停，tip 出不来就成了「灰了点不动也不知道为什么」。
+       */
+      const declaring = this.deps.declaringTagIds(def.id)
+      if (declaring.length > 1) {
+        scope.dataset.tip = `${scopeTip} ${t('ui.props.demoteBlockedMulti')}`
+        scope.setAttribute('aria-label', scope.dataset.tip)
+      } else {
+        const sole = declaring.length === 1 ? declaring[0]! : undefined
+        const btn = iconAction(
+          'lucide:lock',
+          sole === undefined
+            ? t('ui.props.demotePickOwner')
+            : t('ui.props.demoteToOwner', { tag: this.deps.tagName(sole) }),
+          () => {
+            if (sole !== undefined) this.deps.demoteDef(def.id, sole)
+            else this.deps.pickOwnerTag(btn.getBoundingClientRect(), btn, (tagId) => this.deps.demoteDef(def.id, tagId))
+          },
+        )
+        btn.dataset.demoteDef = def.id
+        value.appendChild(btn)
+      }
     }
     row.append(label, value)
     return row

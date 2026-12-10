@@ -559,6 +559,14 @@ export interface App {
    */
   promotePropDef(defId: string): boolean
   /**
+   * 把**全局**定义收窄为 `ownerTagId` 的专属：写 `_exclusiveTo`，值／声明／`propId` 零迁移
+   * （与 `promotePropDef` 是同一个键的两个方向）。
+   *
+   * 只在「它当前是全局、且没有别的页/标签声明着它」时成立：收窄后留下的旧声明
+   * 会变成「声明了却不再有准入」的半成品，所以拒绝并要求先摘声明。
+   */
+  demotePropDef(defId: string, ownerTagId: string): boolean
+  /**
    * 把已有定义挂到块上：`own` ＝ 这一块自己的值槽，`declared` ＝ 声明给成员。
    *
    * ⚠️ 两个目标写的是两个不同的槽（`_ownProps` / `_fieldDefs`），不共用一条写路径。

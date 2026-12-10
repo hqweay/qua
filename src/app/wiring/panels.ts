@@ -20,6 +20,7 @@ import {
   legacyChoiceOf,
   danglingOf,
   declaredFieldIds,
+  declaringTagsOf,
   derivedDisplayProps,
   derivedRecordsOf,
   derivedTemplateOf,
@@ -848,6 +849,25 @@ export function setupPanels(deps: PanelsDeps) {
       promoteDef: (defId) => void deps.getRegistry().invoke('core.props/promote-def', { defId }, 'ui'),
       copyExclusiveDef: (ownerTagId, defId) =>
         void deps.getRegistry().invoke('core.props/copy-def', { defId, ownerTagId }, 'ui'),
+      /** 与命令侧同一个判据：`declaringTagsOf`（声明只住在标签上，来源是标签清单不是全森林） */
+      declaringTagIds: (defId) => declaringTagsOf(defId, kb.tags()).map((b) => b.id),
+      demoteDef: (defId, ownerTagId) =>
+        void deps.getRegistry().invoke('core.props/demote-def', { defId, ownerTagId }, 'ui'),
+      pickOwnerTag: (anchor, trigger, onPick) => {
+        openTagChoice({
+          layers,
+          forest: kb.roots(),
+          anchor,
+          trigger,
+          title: t('ui.props.pickOwnerTagTitle'),
+          emptyText: t('ui.props.pickTagEmpty'),
+          allowCreate: false,
+          idPrefix: 'proptag-owner',
+          onPick: (pick) => {
+            if (pick.kind === 'tag') onPick(pick.id)
+          },
+        })
+      },
       /**
        * **`ref` 值的选择器**（实现见上面的 `pickRefValue`）：从整片森林里挑一块。
        * 属性区与行内实例浮层共用同一份，候选集合不会分叉。

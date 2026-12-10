@@ -175,6 +175,12 @@ export interface PropertiesDeps {
   undeclareField: (b: Block, propId: string) => void
   /** 专属定义提升为全局（删 `_exclusiveTo`，值／声明零迁移） */
   promoteDef: (defId: string) => void
+  /** 哪些**标签**声明着这条定义（全局定义收窄归属前的准入检查；空＝还不属于任何标签） */
+  declaringTagIds: (defId: string) => readonly string[]
+  /** 全局定义锁为某个标签专属（写 `_exclusiveTo`；值／声明零迁移） */
+  demoteDef: (defId: string, ownerTagId: string) => void
+  /** 选一个归属标签（浮层归装配层；只选已有标签，不新建） */
+  pickOwnerTag: (anchor: DOMRect, trigger: HTMLElement, onPick: (tagId: string) => void) => void
   /** 复制另一标签的专属定义为该标签的专属定义并声明给它 */
   copyExclusiveDef: (ownerId: string, defId: string) => void
   /**
@@ -393,6 +399,9 @@ export class PropertiesPanel {
       setFormat: this.deps.setFormat,
       setRefDomain: this.deps.setRefDomain,
       promoteDef: this.deps.promoteDef,
+      declaringTagIds: this.deps.declaringTagIds,
+      demoteDef: this.deps.demoteDef,
+      pickOwnerTag: this.deps.pickOwnerTag,
       pickRefTag: this.deps.pickRefTag,
       pickRefAnchor: this.deps.pickRefAnchor,
       pickRefQuery: this.deps.pickRefQuery,

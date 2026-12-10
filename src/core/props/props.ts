@@ -1074,6 +1074,24 @@ export function declaredFieldIds(owner: Block): string[] {
 }
 
 /**
+ * **哪些标签声明着这条定义**（`_fieldDefs` 含 `defId`）。
+ *
+ * 声明只住在标签上（`declareField` 只认 `hasList(owner, 'tag')`），所以来源是
+ * 标签清单而不是全森林——这条在归属行**每次重画**都被问，不能 O(全库)。
+ *
+ * 归属收窄（全局 → 标签专属）前唯一要问的事：还有别处声明着它吗？
+ * 留着就是「声明了却不再有准入」的半成品。是归属动作的**准入判据**，
+ * 不是第二份适用性——适用性仍由 `_fieldDefs` ∪ `_ownProps` 回答。
+ */
+export function declaringTagsOf(defId: string, tags: readonly Block[]): Block[] {
+  const out: Block[] = []
+  for (const tag of tags) {
+    if (declaredFieldIds(tag).includes(defId)) out.push(tag)
+  }
+  return out
+}
+
+/**
  * 这一块**有可画的字段声明**（`_fieldDefs` 非空且限标签）：声明投影「非空才画」的判据。
  *
  * 限标签：声明必须有自动获得方（成员）才值得画；页的声明没有消费方，画出来

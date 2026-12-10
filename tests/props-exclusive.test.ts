@@ -166,3 +166,44 @@ test('命令：复制另一标签的专属定义并声明；再复制复用；�
   assert.equal(cmds.copyPropDef(global, book.id), '', '全局定义没有可复制的专属状态')
   assert.ok(toasts.length > 0)
 })
+
+test('降为专属：只写 _exclusiveTo；值、声明、propId 不变；与提升互逆', () => {
+  const { cmds, kb, book } = setup()
+  const defId = cmds.createPropDef(book.id, '评分', 'number', 'declared', 'reuse') // 全局
+  assert.equal(exclusiveTagOf(kb.get(defId)), undefined)
+  const member = mkBlock('书里的块', { props: { _tags: [book.id], [defId]: 5 } })
+  kb.tx((tx) => tx.insert(member, null, kb.roots().length))
+
+  assert.equal(cmds.demotePropDef(defId, book.id), true)
+  assert.equal(exclusiveTagOf(kb.get(defId)), book.id)
+  assert.deepEqual(declaredFieldIds(kb.get(book.id)!), [defId], '声明不动')
+  assert.equal(kb.get(member.id)?.props?.[defId], 5, '值不动')
+  assert.equal(kb.get(defId)?.id, defId, 'propId 不变')
+
+  assert.equal(cmds.promotePropDef(defId), true, '提升可逆')
+  assert.equal(exclusiveTagOf(kb.get(defId)), undefined, '提升删掉 _exclusiveTo')
+})
+
+test('降为专属的拒绝：别的页/标签声明着 / 已归别的标签 / owner 不是标签', () => {
+  const { cmds, kb, book, film, toasts } = setup()
+  const defId = cmds.createPropDef(book.id, '评分', 'number', 'declared', 'reuse', undefined, book.id)
+  assert.equal(cmds.promotePropDef(defId), true, '先提升为全局')
+  cmds.addProp(film.id, defId, 'declared')
+  assert.deepEqual(declaredFieldIds(kb.get(film.id)!), [defId], 'film 也声明着它')
+
+  assert.equal(cmds.demotePropDef(defId, book.id), false, '还有别的声明 ⇒ 拒绝')
+  assert.equal(exclusiveTagOf(kb.get(defId)), undefined, '拒绝不动归属')
+  assert.ok(toasts.some((x) => x.includes('声明')), '拒绝要说话')
+
+  cmds.undeclareProp(film.id, defId)
+  assert.equal(cmds.demotePropDef(defId, book.id), true, '摘掉别的声明后可以降')
+  assert.equal(exclusiveTagOf(kb.get(defId)), book.id)
+
+  assert.equal(cmds.demotePropDef(defId, film.id), false, '已归别的标签 ⇒ 拒绝')
+  assert.equal(cmds.demotePropDef(defId, book.id), false, '已是该标签专属 ⇒ 拒绝')
+
+  const plain = mkBlock('普通块')
+  kb.tx((tx) => tx.insert(plain, null, kb.roots().length))
+  assert.equal(cmds.demotePropDef(defId, plain.id), false, 'owner 不是标签 ⇒ 拒绝')
+  assert.equal(cmds.demotePropDef(defId, 'missing'), false, 'owner 不存在 ⇒ 拒绝')
+})

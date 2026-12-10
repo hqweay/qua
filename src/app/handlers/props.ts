@@ -74,6 +74,12 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     if (!defId) return false
     return app.promotePropDef(defId)
   },
+  'core.props/demote-def': (a, app) => {
+    const defId = S(a.defId)
+    const ownerTagId = S(a.ownerTagId)
+    if (!defId || !ownerTagId) return false
+    return app.demotePropDef(defId, ownerTagId)
+  },
   'core.props/copy-def': (a, app) => {
     const defId = S(a.defId)
     const ownerTagId = S(a.ownerTagId)

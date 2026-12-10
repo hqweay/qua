@@ -23,6 +23,7 @@ import {
   cardinalityOf,
   childDisplayProps,
   copyPropDefShape,
+  declaringTagsOf,
   exclusiveTagOf,
   flatten,
   formatOf,
@@ -32,6 +33,7 @@ import {
   isPropDef,
   isCurrentPropKind,
   isExclusiveDef,
+  isDeleted,
   isRefViewValue,
   isColorValue,
   passThroughRefTarget,
@@ -114,6 +116,7 @@ export function propsCommands(
   | 'createPropDef'
   | 'copyPropDef'
   | 'promotePropDef'
+  | 'demotePropDef'
   | 'addProp'
   | 'undeclareProp'
   | 'addChoice'
@@ -579,6 +582,60 @@ export function propsCommands(
       d.run((tx) => tx.patch(defId, (b) => patchProp(b, EXCLUSIVE_TO_PROP, undefined)))
       d.repaintBlocks([defId, ...owners.map((tag) => tag.id)])
       d.toast(t('ui.props.promoted', { label }))
+      return true
+    },
+
+    /**
+     * **全局定义收窄为标签专属**：写 `_exclusiveTo = ownerTagId`。
+     *
+     * 与提升是**同一条判据的两个方向**（只动这一个键）：`propId`、块上的值、
+     * 各标签的 `_fieldDefs` 一个字节不动——变的只是「以后谁能声明/复用它」。
+     *
+     * 四个拒绝档，都是「静默改窄会留下半成品」：
+     *   · owner 不是活着的标签（空壳归属没有意义）；
+     *   · 已归另一个标签（先提升为全局再改，别直接抢）；
+     *   · 已是该标签专属（重复动作）；
+     *   · **还有别的页/标签声明着它**——留着就是「声明了却不再有准入」，
+     *     必须先在那几处摘掉声明。
+     */
+    demotePropDef: (defId, ownerTagId) => {
+      const def = d.kb.propDefs().find((x) => x.id === defId)
+      if (!def) return false
+      const owner = d.kb.get(ownerTagId)
+      if (!owner || !hasList(owner, 'tag') || isDeleted(owner)) {
+        d.toast(t('ui.props.demoteOwnerMissing'), 'warn')
+        return false
+      }
+      const current = exclusiveTagOf(def)
+      if (current === ownerTagId) {
+        d.toast(t('ui.props.alreadyExclusive'), 'info')
+        return false
+      }
+      if (current !== undefined) {
+        const cur = d.kb.get(current)
+        d.toast(
+          t('ui.props.exclusiveBelongsToOther', {
+            label: propLabel(def) || def.id,
+            tag: cur ? displayNameOf(cur) : current.slice(-6),
+          }),
+          'warn',
+        )
+        return false
+      }
+      const others = declaringTagsOf(defId, d.kb.tags()).filter((b) => b.id !== ownerTagId)
+      if (others.length > 0) {
+        d.toast(
+          t('ui.props.demoteBlockedByDeclaration', {
+            label: propLabel(def) || def.id,
+            tags: others.map((b) => `#${displayNameOf(b)}`).join('、'),
+          }),
+          'warn',
+        )
+        return false
+      }
+      d.run((tx) => tx.patch(defId, (b) => patchProp(b, EXCLUSIVE_TO_PROP, ownerTagId)))
+      d.repaintBlocks([defId, ownerTagId])
+      d.toast(t('ui.props.demoted', { label: propLabel(def) || def.id, tag: displayNameOf(owner) }))
       return true
     },
 
