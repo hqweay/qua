@@ -350,7 +350,8 @@ export class ViewCalendar {
     const from = Math.max(item.span.start.at, dayStartMs(day))
     const to = Math.min(item.span.end?.at ?? item.span.start.at + 60_000, dayStartMs(shiftISO(day, 1)))
     const top = (minuteOfDay(from) / 1440) * 100
-    const height = Math.min(100 - top, ((to - from) / 86_400) * 100)
+    // to/from 是毫秒：除以一天的毫秒数。曾除以秒数（86_400），% 高度恒被 100-top 钳住 ⇒ 条画满当天剩余
+    const height = Math.min(100 - top, ((to - from) / 86_400_000) * 100)
     const el = document.createElement('button')
     el.type = 'button'
     el.className = item.span.end ? 'vc-bar' : 'vc-dot'
