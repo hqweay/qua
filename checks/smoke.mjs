@@ -6916,6 +6916,42 @@ await check('T44 左键点引用直接打开目标；⌥ 看被指块的属性�
   assert(!(await page.evaluate(() => Boolean(document.querySelector('.drawer')))), '同一枚再⌥点一次＝收起抽屉（toggle）')
   await page.keyboard.press('Escape')
 
+  /**
+   * **块标 × 属性定义行**：⌥ 点块标只开一次抽屉，不许「展开又消失」。
+   *
+   * 定义行的标题（定义名）和块标都在同一行里，而标题分支按整行认时会把这次
+   * 块标点击再解释一遍 ⇒ 同一块第二次 `inspect` 被 drawer 的 toggle 当场收掉。
+   * 这里用真实指针打入口（不 invoke 命令）：属性块先建出来、挂进当前页才有行可点。
+   */
+  const defId = await page.evaluate(() => {
+    window.__qua.invoke('core.props/create-def', { label: '冒烟属性块', kind: 'text', target: 'own' })
+    const def = window.__qua.propDefs().find((d) => d.label === '冒烟属性块')
+    const root = document.querySelector('#editor .blk[data-depth="0"]')?.dataset.blockId ?? ''
+    if (!def || !root) return ''
+    window.__qua.invoke('core.block/move-to', { blockId: def.id, targetId: root })
+    return def.id
+  })
+  assert(defId, '前置：应能建一个属性定义并挂到当前页')
+  // 外部结构性写入（create/move）不合并进已画的这一屏，重开同一页才把新行装进 doc
+  await openFirstPage(page)
+  const defMarker = `#editor .blk[data-block-id="${defId}"] > .left > .marker`
+  await page.waitForSelector(defMarker, { timeout: 3000 })
+  await page.locator(defMarker).click({ modifiers: ['Alt'] })
+  // 退场动画最长 400ms：要读**落定后**的抽屉，不能把正在消失的那个当成「还开着」
+  await page.waitForTimeout(450)
+  const defDrawer = await page.evaluate(() => ({
+    open: Boolean(document.querySelector('.props-drawer')),
+    target: document.querySelector('.props-drawer')?.dataset.targetBlockId ?? '',
+  }))
+  assert(
+    defDrawer.open && defDrawer.target === defId,
+    `⌥ 点属性块块标应只开一次抽屉（不许展开又消失）：${JSON.stringify(defDrawer)}`,
+  )
+  // 同一颗再⌥点一次＝收起（toggle）：证明上面那次不是「根本没开」
+  await page.locator(defMarker).click({ modifiers: ['Alt'] })
+  await page.waitForTimeout(200)
+  assert(!(await page.evaluate(() => Boolean(document.querySelector('.drawer')))), '同一颗块标再⌥点一次＝收起（toggle）')
+
   // 右键 ⇒ 菜单「查看详情」⇒ 原来的详情浮层（含删除引用）
   await openFirstPage(page)
   await page.waitForTimeout(100)

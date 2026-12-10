@@ -1288,11 +1288,18 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      * 标题行统一走模型身份：journal 日期＝那一天的标题；属性定义名＝定义名。
      * 两者都是只读投影——journal 点它打开那一天，属性定义有子内容就落第一条内容，
      * 没有子内容才聚焦定义本身。
+     *
+     * ⚠️ **只解释点在标题格（`.tx`）上的那一下**：块标／折叠／gutter 各有自己的手势，
+     *    且已经在上面的分支里执行过。按整行认标题会让「块标 ⌥ 点」先开抽屉、再被
+     *    这一支按同一块再跑一次 `inspect`，toggle 把它当场关掉——表现为「展开又消失」。
      */
+    const titleEl = path.find(
+      (n): n is HTMLElement => n instanceof HTMLElement && n.classList.contains('tx'),
+    )
     const rowEl = path.find(
       (n): n is HTMLElement => n instanceof HTMLElement && n.classList.contains('blk') && n.dataset.blockId !== undefined,
     )
-    const titleHit = rowEl?.dataset.blockId ? rowOfId(rowEl.dataset.blockId) : undefined
+    const titleHit = titleEl && rowEl?.dataset.blockId ? rowOfId(rowEl.dataset.blockId) : undefined
     if (titleHit && isJournalBlock(titleHit.block)) {
       // 日期行住在**流**里（不是中心装载的根）⇒ 「聚焦」（placeCaret）够不到那一天，
       // 只会把光标留在只读行里。有 openBlock 路由的表面走它（zoom 装载那一天，修饰键同表）；
