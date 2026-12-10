@@ -405,6 +405,12 @@ export type SystemPropId =
   | '_format'
   | '_fieldDefs'
   /**
+   * **提名代表字段**（见 `core/props.ts` 的 `representativeOf`）：标签提名一条
+   * 已声明的单值 select，成员被行内引用时以该字段当前值图标在原子里露面。
+   * 缺省不落盘（没有提名 ＝ 没有代表图标）。
+   */
+  | '_representative'
+  /**
    * **定义专属标签**（见 `core/props.ts` 的 `exclusiveTagOf`）：缺省＝全局，
    * 有值＝只有该标签能声明/复用它。它只参与定义准入，不参与 `fieldRows`。
    */

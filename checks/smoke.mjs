@@ -13759,6 +13759,105 @@ await check(
   },
 )
 
+await check(
+  'T115b 代表字段：标签提名的当前值图标进原子 idle 槽（压过借脸），改值实时翻转',
+  async () => {
+    const { ctx, page } = await freshPage(browser, base)
+    await page.evaluate(() => window.__qua.quiet(true))
+    await openFirstPage(page)
+
+    /**
+     * 原子 idle 槽的阶梯：自有显式脸 > 代表值图标 > 借形 > 待命 chevron。
+     * 这条钉的是中段两级——提名了代表字段且有值时，槽里是**当前值**的图标
+     * （与未填成员的借形图标不同）；改值后引用方原子实时换图标，不用点开。
+     */
+    const setup = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const all = []
+      const walk = (list) => { for (const b of list) { all.push(b); walk(b.children ?? []) } }
+      walk(ed.store.blocks)
+      const byId = new Map(all.map((b) => [b.id, b]))
+      const nameOf = (b) => (b.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('') || (b.props?._aliases ?? [])[0] || ''
+      let chosen = null
+      for (const tag of all) {
+        if (!(tag.props?._lists ?? []).includes('tag')) continue
+        for (const defId of tag.props?._fieldDefs ?? []) {
+          const def = byId.get(defId)
+          if (!def || def.props?._kind !== 'select' || def.props?._cardinality === 'many') continue
+          const choices = def.props?._choices ?? []
+          if (!choices.some((c) => c.icon)) continue
+          const members = all.filter((b) => (b.props?._tags ?? []).includes(tag.id) && !(b.props?._lists ?? []).includes('tag'))
+          const valued = members.find((m) => choices.some((c) => c.id === m.props?.[defId] && c.icon))
+          if (valued) { chosen = { tag, def, valued, members, choices }; break }
+        }
+        if (chosen) break
+      }
+      if (!chosen) return null
+      const { tag, def, valued, members } = chosen
+      const unvalued = members.find((m) => m.id !== valued.id)
+      window.__qua.forceForest((forest) => {
+        const w2 = (list) => {
+          for (const b of list) {
+            if (b.id === tag.id) b.props = { ...b.props, _representative: def.id }
+            if (b.id === valued.id || (unvalued && b.id === unvalued.id)) {
+              const p = { ...b.props }
+              delete p._icon
+              if (unvalued && b.id === unvalued.id) delete p[def.id]
+              b.props = p
+            }
+            w2(b.children ?? [])
+          }
+        }
+        w2(forest)
+      })
+      const host = ed.insert.insertBlockAfter(ed.rows()[0].block.id, '')
+      ed.write((tx) => tx.patch(host, (b) => {
+        b.content = [
+          { id: 't-a', t: 'text', v: '左' },
+          { id: 'r-valued', t: 'ref', flavor: '#', to: valued.id, label: nameOf(valued) },
+          ...(unvalued ? [{ id: 'r-unvalued', t: 'ref', flavor: '#', to: unvalued.id, label: nameOf(unvalued) }] : []),
+          { id: 't-b', t: 'text', v: '右' },
+        ]
+      }))
+      ed.renderAll()
+      const cur = byId.get(valued.id)?.props?.[def.id]
+      const other = chosen.choices.find((c) => c.id !== cur && c.icon)
+      return { defId: def.id, valuedId: valued.id, unvaluedId: unvalued?.id ?? null, otherValue: other?.id ?? null }
+    })
+    assert(setup?.unvaluedId && setup.otherValue, `前置：应找到带图标选项的已填成员与同类未填成员：${JSON.stringify(setup)}`)
+    await page.waitForTimeout(300)
+
+    const readAtom = (runId) => page.evaluate((id) => {
+      const atom = document.querySelector(`[data-atom-id="${id}"]`)
+      const face = atom?.querySelector('.atom-handle-face')
+      return {
+        cls: atom?.className ?? '',
+        bare: atom?.querySelector('.atom-handle')?.classList.contains('atom-handle-bare') ?? null,
+        faceHTML: face?.innerHTML ?? null,
+      }
+    }, runId)
+
+    const valued = await readAtom('r-valued')
+    const unvalued = await readAtom('r-unvalued')
+    assert(valued.cls.includes('atom-obj') && valued.bare === false && valued.faceHTML, `有值成员 idle 应显代表值图标：${JSON.stringify({ cls: valued.cls, bare: valued.bare })}`)
+    assert(unvalued.faceHTML, '未填成员应回落借形图标')
+    assert(valued.faceHTML !== unvalued.faceHTML, '代表值图标应不同于借形图标（中段压过借形）')
+
+    await page.evaluate((s) => {
+      window.__qua.invoke('core.props/set-value', { blockId: s.valuedId, propId: s.defId, value: s.otherValue })
+    }, setup)
+    await page.waitForTimeout(500)
+    const flipped = await readAtom('r-valued')
+    assert(flipped.faceHTML && flipped.faceHTML !== valued.faceHTML, '改值后引用方原子图标应实时翻转')
+
+    await page.click('[data-atom-id="r-valued"] .atom-handle')
+    await page.waitForSelector(`.popover [data-obj-fields-of="${setup.valuedId}"]`, { timeout: 4000 })
+    await page.keyboard.press('Escape')
+    await ctx.close()
+    return '提名值图标压过借脸进 idle 槽；未填回落借形；改值后引用方实时翻转；点击仍开字段卡'
+  },
+)
+
 /* --------------------------------------------- 编辑边界（同一容器内换块） */
 
 await check(

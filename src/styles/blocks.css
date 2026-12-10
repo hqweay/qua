@@ -2118,6 +2118,12 @@
   background: var(--ui-accent-soft);
   color: var(--ui-accent);
 }
+/* 提名代表开关的按下态：与范围钮同一档 */
+.props-def-representative[aria-pressed='true'],
+.props-def-representative[aria-pressed='true']:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
 .props-browse-toggle[data-open='1'] {
   background: var(--ui-accent-soft);
   color: var(--ui-accent);

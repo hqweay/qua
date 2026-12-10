@@ -173,6 +173,11 @@ export interface PropertiesDeps {
   declaredFields: (b: Block) => Block[]
   /** 解除一条声明（只摘清单；成员块上的值一个字节不动） */
   undeclareField: (b: Block, propId: string) => void
+  /**
+   * 提名/取消提名代表字段（`null` ＝ 摘键；未接 ⇒ 声明清单不画提名开关）。
+   * 代表字段决定成员被行内引用时 idle 槽显哪条当前值——一标签至多一条。
+   */
+  setRepresentative?: (b: Block, propId: string | null) => void
   /** 专属定义提升为全局（删 `_exclusiveTo`，值／声明零迁移） */
   promoteDef: (defId: string) => void
   /** 哪些**标签**声明着这条定义（全局定义收窄归属前的准入检查；空＝还不属于任何标签） */
@@ -416,6 +421,7 @@ export class PropertiesPanel {
       repaint: () => this.render(),
       declaredFields: this.deps.declaredFields,
       undeclareField: this.deps.undeclareField,
+      setRepresentative: this.deps.setRepresentative,
       promoteDef: this.deps.promoteDef,
       copyExclusiveDef: this.deps.copyExclusiveDef,
       openRef: this.deps.openRef,

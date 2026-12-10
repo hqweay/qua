@@ -25,7 +25,7 @@ import { canonicalLang } from '../infra/code-lang.ts'
 import { aliasLeaf, primaryAliasOf } from '../identity/alias.ts'
 import { colorOfByFind, faceOfByFind } from '../identity/faces.ts'
 import { isJournal, journalDate, journalDateLabel } from '../identity/journal.ts'
-import { blockTypeOf, CALLOUT_PROP, codeTextOf, hasList, isAutomationBlock, isQueryBlock, LANG_PROP, prop, type Block } from '../model/model.ts'
+import { blockTypeOf, CALLOUT_PROP, codeTextOf, hasList, ICON_PROP, isAutomationBlock, isQueryBlock, LANG_PROP, prop, type Block } from '../model/model.ts'
 import { ASSET_TYPE, CODE_TYPE, isQuoteContainer } from '../model/types.ts'
 import { isEmbedBlock, resolveEmbed } from '../views/embed.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
@@ -54,6 +54,19 @@ export interface RefView {
    * 省略 ＝ 目标无脸 ⇒ 替身不占位（图标是加分项，不是必需件）。
    */
   icon?: string
+  /**
+   * **目标自己的显式脸**（`_icon` 本身，`hash` 同样不带）：与 `icon` 分开存，
+   * 是因为原子 idle 槽的 precedence 要在「自己显式 > 代表值 > 借形」之间裁决，
+   * 而 `icon` 是回落链的合并值（自己显式与借形已混在一起，分不回开）。
+   * 省略 ＝ 目标没有显式脸。
+   */
+  ownIcon?: string
+  /**
+   * **代表字段的当前值图标**（目标的标签提名那条单值 select 的当前选项图标）：
+   * 由视图层用字段表合并（`resolveRef` 不持有森林，与 `fields` 同一条路）。
+   * 省略 ＝ 没有提名／未填／不可解析。只给呈现层占 idle 槽第二顺位用，不是落盘字段。
+   */
+  repIcon?: string
   /**
    * **目标自己的名字**（不含 `anchor` 覆盖）：tooltip 这类「指向谁」的读点用它。
    *
@@ -361,6 +374,8 @@ export function resolveRef(
   // （`identityColorCss` 过一次），core 存 CSS 串会让渲染层没法再判「这是槽名还是 hex」。
   const c = colorOfByFind(b, find)
   const icon = faceOfByFind(b, find)
+  const ownRaw = prop<string>(b, ICON_PROP)
+  const ownIcon = ownRaw !== undefined && ownRaw.trim() !== '' && ownRaw !== 'lucide:hash' ? ownRaw : undefined
   const targetLabel = blockLabel(b, find, budget)
   return {
     label: anchor ?? targetLabel,
@@ -369,6 +384,7 @@ export function resolveRef(
     kind: refKindOf(b),
     color: c.kind === 'solid' ? c.color : c.kind === 'ring' ? c.colors[0] : undefined,
     icon: icon === 'lucide:hash' ? undefined : icon,
+    ownIcon,
   }
 }
 

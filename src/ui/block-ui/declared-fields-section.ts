@@ -23,7 +23,7 @@
  * 同时开着会让「点了哪个」不可知，这个互斥是宿主的布局决定，不是段的。
  */
 import type { Block, ClickMods, PropKind } from '../../core/index.ts'
-import { exclusiveTagOf, hasList, clickModsOf, propKindOf } from '../../core/index.ts'
+import { cardinalityOf, exclusiveTagOf, hasList, clickModsOf, propKindOf, representativeOf } from '../../core/index.ts'
 import type { PropCreateMode } from '../../core/infra/ports.ts'
 import { t } from '../../core/infra/msg.ts'
 import { plainText } from '../../core/model/runs.ts'
@@ -43,6 +43,11 @@ export interface DeclaredFieldsSectionDeps {
   declaredFields: (b: Block) => Block[]
   /** 解除一条声明（只摘清单；成员块上的值一个字节不动） */
   undeclareField: (b: Block, propId: string) => void
+  /**
+   * 提名/取消提名代表字段（`null` ＝ 摘键；未接 ⇒ 不画开关）。代表字段只在
+   * 单值 `select` 行上出现——提名决定成员被引用时 idle 槽显哪条当前值。
+   */
+  setRepresentative?: (b: Block, propId: string | null) => void
   /** 专属定义提升为全局（删 `_exclusiveTo`，值／声明零迁移） */
   promoteDef: (defId: string) => void
   /** 复制另一标签的专属定义为 `ownerId` 的专属定义并声明给它 */
@@ -249,6 +254,24 @@ export class DeclaredFieldsSection {
     const actions = document.createElement('span')
     actions.className = 'props-def-actions'
     if (declared) {
+      /**
+       * **提名开关**：一标签至多一名（再点已提名者＝取消）。只在单值 select 行上：
+       * 代表字段回答「成员此刻处于什么状态」，多值没有单数答案、非 select 没有
+       * 选项图标可画（核心写入口同样拒绝，见 `setRepresentativeField`）。
+       * 按下态走 `aria-pressed`（与范围钮同一档 accent 软底）。
+       */
+      if (kind === 'select' && cardinalityOf(def) === 'one' && this.deps.setRepresentative) {
+        const isRep = representativeOf(target) === def.id
+        const rep = iconAction(
+          'lucide:flag',
+          t(isRep ? 'ui.props.representativeOn' : 'ui.props.representative'),
+          () => this.deps.setRepresentative?.(target, isRep ? null : def.id),
+          'props-def-action props-def-representative',
+        )
+        rep.dataset.representativePropId = def.id
+        rep.setAttribute('aria-pressed', isRep ? 'true' : 'false')
+        actions.appendChild(rep)
+      }
       if (kind === 'select') {
         const choices = iconAction('lucide:sliders-horizontal', t('ui.props.choice.openTitle'), () => {
           const open = this.tagChoices

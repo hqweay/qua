@@ -65,6 +65,7 @@ import {
   FORMAT_PROP,
   OWN_PROPS_PROP,
   REF_TAGS_PROP,
+  REPRESENTATIVE_PROP,
   REF_VIEW_PROP,
   UI_POSITION_PROP,
   USE_PROP,
@@ -79,6 +80,7 @@ import {
   isOwnPropSlots,
   isPropKind,
   isRefTagIds,
+  isRepresentativeValue,
   isRefViewValue,
   isUiPositionValue,
   isUseValue,
@@ -134,6 +136,8 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   _kind: isPropKind,
   [FORMAT_PROP]: isFormatValue,
   [FIELD_DEFS_PROP]: isFieldDefRefs,
+  // 提名代表字段：定义块 id（非空字符串；悬空合法，读侧按缺席处理）
+  [REPRESENTATIVE_PROP]: isRepresentativeValue,
   // 定义专属标签：缺省＝全局；有值＝该标签块 id（非空字符串）
   [EXCLUSIVE_TO_PROP]: (v) => typeof v === 'string' && v.trim() !== '',
   // 选项记录域：`select` 的值域住定义块上；记录**不进森林**

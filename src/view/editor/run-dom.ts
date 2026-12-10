@@ -175,9 +175,14 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
      * 没脸时 idle 层不留空盒：空占位读作缺陷，idle 画待命档（`--ui-quiet`）的
      * chevron——功能在场、此刻退后，hover 亮满，与有脸版同一动作信号；
      * 给它现造一枚默认脸是冒充身份，同样不要。
+     *
+     * idle 内容按阶梯取（特异性同 `faceOf`：最具体的发言赢）：目标自有显式脸 >
+     * 代表字段当前值图标 > 借来的脸（`view.icon` 回落链的合并值）> 待命 chevron。
+     * 代表值压过借形，因为借形对同类实例逐字重复（零区分），值图标逐条不同；
+     * 自有显式脸是块所有者亲手定的身份，不被派生值盖掉。
      */
     if (kind === 'obj' && view?.state === 'resolved' && view.fields) {
-      el.append(makeFieldsHandle(r.id, view.icon), text)
+      el.append(makeFieldsHandle(r.id, view.ownIcon ?? view.repIcon ?? view.icon), text)
     } else {
       el.append(text)
     }

@@ -193,6 +193,12 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     app.setUiPosition(defId, a.position === 'block-left' ? 'block-left' : 'panel')
     return true
   },
+  'core.props/set-representative': (a, app) => {
+    const tagId = S(a.tagId)
+    if (!tagId) return false
+    app.setRepresentative(tagId, S(a.propId) || null)
+    return true
+  },
   'core.props/set-child-props': (a, app) => {
     const blockId = S(a.blockId)
     const propId = S(a.propId)

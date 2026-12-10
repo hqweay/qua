@@ -24,6 +24,7 @@ import {
   ownFieldIds,
   propKindOf,
   propLabel,
+  representativeOf,
   singleValueOf,
   uiPositionOf,
   valueListOf,
@@ -581,6 +582,41 @@ export function gutterFieldsOf(block: Block, forest: readonly Block[], derive?: 
     )
   }
   return out
+}
+
+/**
+ * **代表字段在这一块上的当前图标**：行内原子的 idle 槽里，脸（身份）之外
+ * 唯一允许进槽的动态信号——由成员的某个标签提名（`_representative`）那一条
+ * 单值 `select` 的当前值图标，与它在自己行 gutter 上画的是同一枚
+ * （`gutterIconOf` 同一份解析：选项图标 ?? 定义图标）。
+ *
+ * 选取规则（读侧，与写入口 `setRepresentativeField` 的守卫同口径）：
+ * 沿 `_tags` 序逐个看提名，第一个「已声明于该标签、单值 select、有值、
+ * 选项可解析且图标可解析」的提名胜出；逐级跳过不可解析者（与借形的
+ * 「第一个带显式 `_icon` 的标签」同形）。未填不认领：定义图标不是值，
+ * 在原子里画它等于伪造状态——自己行未填画定义图标是「入口在」，
+ * 那是入口语义，不搬进提及面。
+ */
+export function representativeIconOf(
+  block: Block,
+  forest: readonly Block[],
+  derive?: RowDerive,
+): string | undefined {
+  const tags = derive?.tags ?? tagsById(forest)
+  const defs = derive?.defs ?? new Map(allPropDefs(forest).map((d) => [d.id, d]))
+  for (const tag of resolveTagIds(block, tags)) {
+    const repId = representativeOf(tag)
+    if (repId === undefined) continue
+    if (!declaredFieldIds(tag).includes(repId)) continue
+    const def = defs.get(repId)
+    if (!def || propKindOf(def) !== 'select' || cardinalityOf(def) !== 'one') continue
+    if (!hasValue(block, repId)) continue
+    const choice = choiceByValue(def, valueOf(block, repId))
+    if (!choice) continue
+    const icon = gutterIconOf(def, choice)
+    if (icon !== undefined) return icon
+  }
+  return undefined
 }
 
 /**

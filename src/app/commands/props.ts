@@ -55,6 +55,7 @@ import {
   propKindOf,
   propLabel,
   setChoices,
+  setRepresentativeField,
   setValue,
   textFormatOk,
   undeclareField,
@@ -127,6 +128,7 @@ export function propsCommands(
   | 'setChoiceIcon'
   | 'setChoiceCardinality'
   | 'setUiPosition'
+  | 'setRepresentative'
   | 'setChildProps'
   | 'setChildPropsFollow'
   | 'setChildPropsForRefs'
@@ -926,6 +928,18 @@ export function propsCommands(
       d.run((tx) =>
         tx.patch(defId, (b) => patchProp(b, UI_POSITION_PROP, position === 'panel' ? undefined : position)),
       )
+    },
+
+    /**
+     * **提名/取消提名代表字段**（标签块上的 `_representative`；`null` ＝ 摘键）。
+     * 准入判据在核心写入口（已声明、单值 select、只有标签能提名），这里只做装配：
+     * 定义块找不到就整笔不动（与 `setUiPosition` 同一失败形态）。
+     */
+    setRepresentative: (tagId, propId: string | null) => {
+      if (!find(tagId)) return
+      const def = propId === null ? null : find(propId)
+      if (propId !== null && !def) return
+      d.run((tx) => tx.patch(tagId, (b) => void setRepresentativeField(b, def ?? null)))
     },
 
     /**

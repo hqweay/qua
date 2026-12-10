@@ -428,6 +428,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
             draft: new PropsDraftState(),
             declaredFields: caps.declaredFields,
             undeclareField: caps.undeclareField,
+            setRepresentative: caps.setRepresentative,
             promoteDef: caps.promoteDef,
             copyExclusiveDef: caps.copyExclusiveDef,
             declareProp: caps.declareProp,

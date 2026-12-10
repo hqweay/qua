@@ -630,6 +630,12 @@ export interface App {
   /** 写定义块的快捷入口位置（`block-left` ＝ 块左侧图标；`panel` ＝ 只留属性面板） */
   setUiPosition(defId: string, position: UiPosition): void
   /**
+   * **提名/取消提名代表字段**（标签块上的 `_representative`）：`null` ＝ 摘键。
+   * 准入（已声明、单值 select）由核心写入口 `setRepresentativeField` 判；
+   * 非法组合静默不写，与 `setUiPosition` 同一失败形态。
+   */
+  setRepresentative(tagId: string, propId: string | null): void
+  /**
    * 写/摘「子块行内属性显示」声明（`_childProps`）：父块声明「我的直接子块行内
    * 显示这一格」。字段不继承、值不落子块——只是显示声明，撤掉零残留。
    */

@@ -90,6 +90,28 @@ export function isFieldDefRefs(v: unknown): boolean {
 }
 
 /**
+ * **提名代表字段**的系统属性（标签块上的单值指针：一条定义块 id）。
+ *
+ * 一块可以有多个选项字段，原子 idle 槽只有一格——槽回答「它现在处于什么状态」
+ * 必须由标签提名唯一一条（成员的生命周期轴），而不是渲染层按声明序猜。
+ * 提名只认标签已声明（`_fieldDefs`）的单值 `select`（守卫在写入口
+ * `setRepresentativeField`，读侧 `representativeIconOf` 再验一遍，两处同一口径）；
+ * 缺省不落盘（没有提名 ＝ 成员在原子里没有代表图标，与今天一致）。
+ */
+export const REPRESENTATIVE_PROP = '_representative'
+
+/** `_representative` 的形状判据：非空字符串（定义块 id；悬空合法，读侧按缺席处理） */
+export function isRepresentativeValue(v: unknown): boolean {
+  return typeof v === 'string' && v.trim() !== ''
+}
+
+/** 这个标签提名了哪条定义为代表字段（没提名/坏值 ⇒ 缺席） */
+export function representativeOf(tag: Block): string | undefined {
+  const v = prop<string>(tag, REPRESENTATIVE_PROP)
+  return v !== undefined && v.trim() !== '' ? v : undefined
+}
+
+/**
  * **一个属性在哪儿被顺手改**（定义块上的系统属性）。
  *
  * 两个值：
@@ -1127,7 +1149,35 @@ export function declareField(owner: Block, propId: string): boolean {
 export function undeclareField(owner: Block, propId: string): boolean {
   const ids = declaredFieldIds(owner)
   if (!ids.includes(propId)) return false
-  owner.props = { ...(owner.props ?? {}), [FIELD_DEFS_PROP]: ids.filter((id) => id !== propId) }
+  const props: BlockProps = { ...(owner.props ?? {}), [FIELD_DEFS_PROP]: ids.filter((id) => id !== propId) }
+  // 提名跟着声明走：摘掉声明的同一笔把提名一并摘除，不留悬空指针给读方猜
+  if (representativeOf(owner) === propId) delete props[REPRESENTATIVE_PROP]
+  owner.props = props
+  return true
+}
+
+/**
+ * **提名/取消提名代表字段**（写入口；与 `declareField` 同一层判据）。
+ *
+ * 准入：只有标签能提名；`def` 必须是本标签已声明（`declaredFieldIds`）、
+ * 单值（`one`）的 `select` 定义——代表字段回答「成员此刻处于什么状态」，
+ * 多值没有单数答案，非 select 没有选项图标可画。`def = null` ＝ 取消提名（摘键）。
+ * 返回值说明有没有真的改动（同值再写/非法形状都是 `false`，不无声改盘）。
+ */
+export function setRepresentativeField(owner: Block, def: Block | null): boolean {
+  if (!hasList(owner, 'tag')) return false
+  if (def === null) {
+    if (representativeOf(owner) === undefined) return false
+    const props = { ...(owner.props ?? {}) }
+    delete props[REPRESENTATIVE_PROP]
+    if (Object.keys(props).length === 0) delete owner.props
+    else owner.props = props
+    return true
+  }
+  if (propKindOf(def) !== 'select' || cardinalityOf(def) !== 'one') return false
+  if (!declaredFieldIds(owner).includes(def.id)) return false
+  if (representativeOf(owner) === def.id) return false
+  owner.props = { ...(owner.props ?? {}), [REPRESENTATIVE_PROP]: def.id }
   return true
 }
 
@@ -1436,6 +1486,7 @@ export {
   isGutterRow,
   manageFieldsOf,
   planManageFields,
+  representativeIconOf,
   rowDeriveOf,
 } from './rows.ts'
 export type {
