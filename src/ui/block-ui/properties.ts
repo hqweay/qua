@@ -53,6 +53,7 @@ import { DefConfigSection } from './def-config-section.ts'
 import { DeclaredFieldsSection } from './declared-fields-section.ts'
 import { PropsDraftState, toggleDraftForm, type PropsAddFormDeps } from './props-add-form.ts'
 import type { OpenDirMenu } from '../chrome/dir-pick.ts'
+import { repaintGate } from './repaint-gate.ts'
 import { labeledRow, sectionHead, stackedRow } from './props-chrome.ts'
 
 /**
@@ -309,6 +310,9 @@ export class PropertiesPanel {
    * 互斥靠同一个槽位——同时开着会让「点了哪个」不可知）。
    */
   private readonly draft = new PropsDraftState()
+  /** 写回后的重画闸门：焦点在输入控件里时只欠一次画，等离开再补 */
+  private readonly repaint: () => void
+
   /** 草稿行需要的最小能力（own 表单与声明段各取所需，读的都是同一份 deps） */
   private readonly formDeps: PropsAddFormDeps
     /**
@@ -328,15 +332,12 @@ export class PropertiesPanel {
     this.els = els
     this.deps = deps
     this.inlineRefIsland = opts.inlineRefIsland === true
-    // **岛编辑会话结束后的整卡补画**：hold 期间值段冻结（其余段照常新），焦点
-    // 离开面板才需要补——面板内移动焦点由行控件自己的写路径兜。定时器在点击
-    // 完成之后才跑（click 是同步派发），不会吃掉正在进行的点击。
-    this.els.body.addEventListener('focusout', () => {
-      window.setTimeout(() => {
-        if (this.els.body.contains(document.activeElement)) return
-        this.render()
-      }, 0)
-    })
+    /**
+     * **写回后的重画闸门**：焦点还在这张面板的输入控件里时只记一次欠画，
+     * 等焦点离开再补——原生 date/datetime-local 每填完一个时间段就 change，
+     * 当场重画会把正在填的 input 摘掉（抽屉里打一个数字就失焦）。
+     */
+    this.repaint = repaintGate(this.els.body, () => this.paint())
     const base = {
       write: this.deps.choices,
       tagName: (id: string) => this.deps.tagName(id),
@@ -426,7 +427,17 @@ export class PropertiesPanel {
     })
   }
 
+  /** 写回走闸门；换主体／收起不是写回，目标都变了不能等旧控件失焦。 */
   render(): void {
+    const target = this.deps.target()
+    if (!target || this.els.root.dataset.targetBlockId !== target.id) {
+      this.paint()
+      return
+    }
+    this.repaint()
+  }
+
+  private paint(): void {
     const target = this.deps.target()
     if (!target) {
       this.els.root.hidden = true

@@ -61,6 +61,7 @@ import { DefConfigSection } from '../../ui/block-ui/def-config-section.ts'
 import { DeclaredFieldsSection } from '../../ui/block-ui/declared-fields-section.ts'
 import { PropsDraftState } from '../../ui/block-ui/props-add-form.ts'
 import { ManageFieldsSection } from '../../ui/block-ui/manage-fields.ts'
+import { repaintGate } from '../../ui/block-ui/repaint-gate.ts'
 import { runTargetRows } from '../../app/retrieval/run-target-rows.ts'
 import { readAutomation, firstMatchingBranch } from '../../core/automation/automation.ts'
 import { aiRecipeLabel, allAiRecipes } from '../../core/ai/recipe.ts'
@@ -696,7 +697,7 @@ function viewEvents(
       },
       repaint: () => render(),
     })
-    const render = (): void => {
+    const paint = (): void => {
       const b = kb.get(block.id)
       const el = b ? section.render(b) : null
       holder.replaceChildren()
@@ -704,6 +705,7 @@ function viewEvents(
       // 字段被清空/撤掉的那一拍：宿主先藏自己（行重画随后把这一格整块摘掉）
       holder.hidden = el === null
     }
+    const render = repaintGate(holder, paint)
     render()
     return { root: holder, dispose: () => {}, refresh: render }
   })

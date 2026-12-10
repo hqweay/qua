@@ -62,10 +62,37 @@ export function createRowBodyCache(
       live.set(key, e)
     } else {
       e.pending = false
+      const body = e.body
+      // 搬家是「摘下来再挂上去」：原生 date/datetime-local 每填完一段就写一次值，
+      // 而每次写都会重画这一行。不把焦点一起搬，用户打一个数就掉到 body。
+      // 焦点连格位（文本输入的选区）一起还给原来的控件，再让投影按新真相补画。
+      const active = document.activeElement
+      const focused = active instanceof HTMLElement && e.body.root.contains(active) ? active : null
+      const textFocus =
+        focused instanceof HTMLTextAreaElement ||
+        (focused instanceof HTMLInputElement &&
+          ['text', 'search', 'url', 'tel', 'password'].includes(focused.type))
+      const caret =
+        focused !== null && textFocus && (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)
+          ? { start: focused.selectionStart, end: focused.selectionEnd }
+          : null
       // 整棵搬（连同滚动位置／冻结结果／焦点子树），不重建
       into.appendChild(e.body.root)
-      // 投影型内容在搬家后按此刻的真相重画一次（见 `RowBody.refresh`）
-      e.body.refresh?.()
+      // 这一刻身体可能还挂在待换上的游离行里：focus() 对游离节点是空操作。
+      // 等同一任务把新行挂进文档后再还焦点（dispose 的延后一拍同理）。
+      if (focused) {
+        queueMicrotask(() => {
+          if (focused.isConnected) {
+            focused.focus({ preventScroll: true })
+            if (caret && (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement)) {
+              focused.setSelectionRange(caret.start, caret.end)
+            }
+          }
+          body.refresh?.()
+        })
+      } else {
+        body.refresh?.()
+      }
     }
     const entry = e
     return () => {

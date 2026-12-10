@@ -21,6 +21,7 @@ import { sectionInfo } from '../../view/info.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { CommandDecl, PanelKind } from '../../core/infra/ports.ts'
 import { makeFieldRow, type FieldRowDeps } from '../block-ui/properties.ts'
+import { repaintGate } from '../block-ui/repaint-gate.ts'
 import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
 
 /** 面板要用到的宿主能力（装配层注入；本文件不认识 `ws`/`ed`/`registry` 这些具体对象） */
@@ -149,7 +150,7 @@ function renderFieldPanel(
     footer: (actions: HTMLElement) => void
   },
 ): void {
-  const draw = (): void => {
+  function paint(): void {
     host.replaceChildren()
     host.classList.add('popover-obj')
     const h = document.createElement('h4')
@@ -180,11 +181,11 @@ function renderFieldPanel(
         shortId: opts.shortId,
         setValue: (b, propId, value) => {
           fields.setValue(b.id, propId, value)
-          draw()
+          repaint()
         },
         clearValue: (b, propId) => {
           fields.clearValue(b.id, propId)
-          draw()
+          repaint()
         },
         pickRef: fields.pickRef,
         ...(fields.pickChoice ? { pickChoice: fields.pickChoice } : {}),
@@ -216,7 +217,8 @@ function renderFieldPanel(
     for (const b of actions.querySelectorAll('button')) b.classList.add('popover-obj-link')
     host.appendChild(actions)
   }
-  draw()
+  const repaint = repaintGate(host, paint)
+  repaint()
 }
 
 /**
