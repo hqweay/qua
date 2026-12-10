@@ -13,6 +13,18 @@ import type { ReadingProgress } from '../../core/storage/prefs.ts'
 export interface CiteHit {
   blockId: string
   locator: CiteLocator
+  /**
+   * 区域摘录（资产块）而非文字摘录。区域矩形通常很大，常驻只描边不填底，
+   * 否则会把整段正文盖上一层色。
+   */
+  region?: boolean
+}
+
+/** 一次区域框选的结果：定位、裁好的字节、父窗坐标里的落点（浮条锚）。 */
+export interface RegionHit {
+  locator: CiteLocator
+  blob: Blob
+  rect: DOMRect
 }
 
 /** 目录的一条（v1 只取标题与深度；没有 locator 的节点只做分组标题） */
@@ -74,6 +86,13 @@ export interface ReaderEngine {
   paint(cites: readonly CiteHit[]): void
   /** 改根字号倍率（流式排版才有；固定版式不实现，面按能力显隐控件） */
   setFontScale?(scale: number): void
+  /**
+   * 进入一次区域框选（固定版式才有）。用户取消、拖得太小或裁图失败 ⇒ `null`。
+   * 框选期间文本层让路；一次只框一块，松手即结束模式。
+   */
+  pickRegion?(): Promise<RegionHit | null>
+  /** 取消正在进行的框选（拖动中或等待裁图）；没有则无操作 */
+  cancelRegionPick?(): void
   /** 目录；没有目录 ⇒ 空数组 */
   outline(): Promise<TocNode[]>
   /** **用户自己滚动**时报告位置（程序化 `goTo`／`restore` 不报告） */

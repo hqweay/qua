@@ -16,8 +16,9 @@ import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 import PdfWorker from 'pdfjs-dist/build/pdf.worker.mjs?worker&inline'
 import type { CiteLocator, CiteRect, CiteSpan } from '../../core/relations/cite.ts'
 import type { ReadingProgress } from '../../core/storage/prefs.ts'
-import type { CiteHit, ReaderEngine, ReaderEngineOptions, TocNode } from './engine.ts'
+import type { CiteHit, ReaderEngine, ReaderEngineOptions, RegionHit, TocNode } from './engine.ts'
 import { ProgressReporter } from './progress.ts'
+import { regionRectOf } from './region.ts'
 
 interface PageSlot {
   el: HTMLDivElement
@@ -46,6 +47,14 @@ function pageLocator(page: number): CiteLocator {
   return { kind: 'pdf', spans: [{ page, rects: [{ x: 0, y: 0, w: 1, h: 1 }] }] }
 }
 
+/** 区域裁图的输出倍率上限：2–3x 足够清晰，长边封顶 4096 防止一张图占几十 MB。 */
+const REGION_CAPTURE_MAX = 4096
+
+/** 高亮层的矩形身份：创建与回跳闪用同一份字符串，才能只闪这一条 */
+function rectKey(r: CiteRect): string {
+  return `${r.x.toFixed(6)},${r.y.toFixed(6)},${r.w.toFixed(6)},${r.h.toFixed(6)}`
+}
+
 export function createPdfEngine(opts: ReaderEngineOptions): ReaderEngine {
   return new PdfReader(opts)
 }
@@ -67,11 +76,15 @@ class PdfReader implements ReaderEngine {
   private resizeObs: ResizeObserver | null = null
   private progressFns = new Set<(p: ReadingProgress) => void>()
   /** 页号 → 这一页上要画的高亮（摘录）；重画只动这一份 */
-  private cites = new Map<number, { blockId: string; rects: readonly CiteRect[] }[]>()
+  private cites = new Map<number, { blockId: string; rects: readonly CiteRect[]; region: boolean }[]>()
   private destroyed = false
   /** 进度报告器：安静期与 rAF 合并都收在它自己里面 */
   private progress: ProgressReporter | null = null
   private pageCount = 0
+  /** 正在进行的区域框选：每页一层拖拽面；resolve 为 null 表示当前没在框 */
+  private regionLayers: HTMLDivElement[] = []
+  private regionResolve: ((hit: RegionHit | null) => void) | null = null
+  private regionToken = 0
 
   constructor(opts: ReaderEngineOptions) {
     this.url = opts.url
@@ -225,6 +238,166 @@ class PdfReader implements ReaderEngine {
     return { page: span.page, frac: span.rects[0]?.y ?? 0, pages: this.pageCount }
   }
 
+  /**
+   * 进入一次区域框选：每页盖一层透明拖拽面（在文字层之上），松手就裁图并退出模式。
+   * 一次一框——连续框选容易把误拖也变成摘录。
+   */
+  pickRegion(): Promise<RegionHit | null> {
+    if (!this.doc || !this.pagesEl || this.slots.length === 0 || this.regionResolve) {
+      return Promise.resolve(null)
+    }
+    window.getSelection()?.removeAllRanges()
+    this.pagesEl.classList.add('reader-region-mode')
+    const token = ++this.regionToken
+    return new Promise<RegionHit | null>((resolve) => {
+      this.regionResolve = resolve
+      const layers: HTMLDivElement[] = []
+      this.slots.forEach((slot, index) => {
+        const layer = document.createElement('div')
+        layer.className = 'reader-region-layer'
+        layer.addEventListener('pointerdown', (e) => this.startRegionDrag(e, layer, index + 1, token))
+        slot.el.appendChild(layer)
+        layers.push(layer)
+      })
+      this.regionLayers = layers
+    })
+  }
+
+  cancelRegionPick(): void {
+    if (!this.regionResolve) return
+    this.regionToken += 1
+    this.clearRegionMode()
+    const resolve = this.regionResolve
+    this.regionResolve = null
+    resolve(null)
+  }
+
+  private startRegionDrag(e: PointerEvent, layer: HTMLDivElement, page: number, token: number): void {
+    if (token !== this.regionToken || e.button !== 0) return
+    e.preventDefault()
+    const box = layer.getBoundingClientRect()
+    const startX = e.clientX
+    const startY = e.clientY
+    const marquee = document.createElement('div')
+    marquee.className = 'reader-region-marquee'
+    layer.appendChild(marquee)
+    layer.setPointerCapture(e.pointerId)
+
+    const draw = (ev: PointerEvent): void => {
+      const x = Math.max(box.left, Math.min(box.left + box.width, ev.clientX))
+      const y = Math.max(box.top, Math.min(box.top + box.height, ev.clientY))
+      const left = Math.min(startX, x) - box.left
+      const top = Math.min(startY, y) - box.top
+      // 百分比不用 px：探针/落位本来就在页内归一化，也避开组件里的长度字面量
+      marquee.style.left = `${(left / box.width) * 100}%`
+      marquee.style.top = `${(top / box.height) * 100}%`
+      marquee.style.width = `${(Math.abs(x - startX) / box.width) * 100}%`
+      marquee.style.height = `${(Math.abs(y - startY) / box.height) * 100}%`
+    }
+
+    const stop = (ev: PointerEvent): void => {
+      layer.removeEventListener('pointermove', draw)
+      layer.removeEventListener('pointerup', stop)
+      layer.removeEventListener('pointercancel', abort)
+      const x = Math.max(box.left, Math.min(box.left + box.width, ev.clientX))
+      const y = Math.max(box.top, Math.min(box.top + box.height, ev.clientY))
+      this.finishRegionDrag(startX, startY, x, y, box, page, token)
+    }
+
+    const abort = (): void => {
+      layer.removeEventListener('pointermove', draw)
+      layer.removeEventListener('pointerup', stop)
+      layer.removeEventListener('pointercancel', abort)
+      this.cancelRegionPick()
+    }
+
+    draw(e)
+    layer.addEventListener('pointermove', draw)
+    layer.addEventListener('pointerup', stop)
+    layer.addEventListener('pointercancel', abort)
+  }
+
+  private finishRegionDrag(
+    startX: number,
+    startY: number,
+    endX: number,
+    endY: number,
+    box: DOMRect,
+    page: number,
+    token: number,
+  ): void {
+    const rect = regionRectOf(startX, startY, endX, endY, box)
+    this.clearRegionMode()
+    if (token !== this.regionToken || this.destroyed || !rect) {
+      this.settleRegion(null)
+      return
+    }
+    const locator: CiteLocator = { kind: 'pdf', spans: [{ page, rects: [rect] }] }
+    // 浮条锚在拖出来的那一块上：父窗坐标，与文本选区的 rect 同一种
+    const hitRect = new DOMRect(
+      box.left + rect.x * box.width,
+      box.top + rect.y * box.height,
+      rect.w * box.width,
+      rect.h * box.height,
+    )
+    void this.captureRegion(page, rect).then((blob) => {
+      if (token !== this.regionToken || this.destroyed) {
+        this.settleRegion(null)
+        return
+      }
+      this.settleRegion(blob ? { locator, blob, rect: hitRect } : null)
+    })
+  }
+
+  private settleRegion(hit: RegionHit | null): void {
+    this.clearRegionMode()
+    const resolve = this.regionResolve
+    this.regionResolve = null
+    resolve?.(hit)
+  }
+
+  private clearRegionMode(): void {
+    for (const layer of this.regionLayers) layer.remove()
+    this.regionLayers = []
+    this.pagesEl?.classList.remove('reader-region-mode')
+  }
+
+  /**
+   * 离屏重渲染再裁：区域图要能离开阅读面显示，所以裁成字节入库，不能实时引用页区域。
+   * 倍率固定（不跟当前窗口缩放），同一区域在不同窗口宽度下摘出的图同清晰度。
+   */
+  private async captureRegion(page: number, rect: CiteRect): Promise<Blob | null> {
+    const doc = this.doc
+    if (!doc || this.destroyed) return null
+    try {
+      const p = await doc.getPage(page)
+      const base = p.getViewport({ scale: 1 })
+      const long = Math.max(base.width, base.height)
+      if (!(long > 0)) return null
+      const scale = Math.min(3, REGION_CAPTURE_MAX / long)
+      const vp = p.getViewport({ scale })
+      const canvas = document.createElement('canvas')
+      canvas.width = Math.max(1, Math.floor(vp.width))
+      canvas.height = Math.max(1, Math.floor(vp.height))
+      await p.render({ canvas, viewport: vp }).promise
+      if (this.destroyed) return null
+      const sx = Math.max(0, Math.min(canvas.width - 1, Math.round(rect.x * canvas.width)))
+      const sy = Math.max(0, Math.min(canvas.height - 1, Math.round(rect.y * canvas.height)))
+      const sw = Math.max(1, Math.min(canvas.width - sx, Math.round(rect.w * canvas.width)))
+      const sh = Math.max(1, Math.min(canvas.height - sy, Math.round(rect.h * canvas.height)))
+      const out = document.createElement('canvas')
+      out.width = sw
+      out.height = sh
+      const ctx = out.getContext('2d')
+      if (!ctx) return null
+      ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh)
+      return await new Promise<Blob | null>((resolve) => out.toBlob((b) => resolve(b), 'image/png'))
+    } catch (e) {
+      if (!this.destroyed) console.warn('[reader] region capture failed:', e)
+      return null
+    }
+  }
+
   selection(): { locator: CiteLocator; text: string; rect: DOMRect } | null {
     const host = this.host
     if (!host) return null
@@ -276,7 +449,7 @@ class PdfReader implements ReaderEngine {
       if (hit.locator.kind !== 'pdf') continue
       for (const span of hit.locator.spans) {
         const list = this.cites.get(span.page) ?? []
-        list.push({ blockId: hit.blockId, rects: span.rects })
+        list.push({ blockId: hit.blockId, rects: span.rects, region: hit.region === true })
         this.cites.set(span.page, list)
       }
     }
@@ -292,7 +465,9 @@ class PdfReader implements ReaderEngine {
       for (const r of hit.rects) {
         const box = document.createElement('span')
         box.className = 'reader-cite'
+        box.classList.toggle('reader-cite-region', hit.region === true)
         box.dataset.citeBlock = hit.blockId
+        box.dataset.citeRect = rectKey(r)
         box.style.left = `${r.x * 100}%`
         box.style.top = `${r.y * 100}%`
         box.style.width = `${r.w * 100}%`
@@ -311,11 +486,16 @@ class PdfReader implements ReaderEngine {
    */
   private flash(locator: CiteLocator, tries = 0): void {
     if (locator.kind !== 'pdf' || this.destroyed) return
+    // 只闪这一条 locator 的矩形：同页还有别的摘录时，整页一起闪读不出「回到哪」
+    const wanted = new Set<string>()
+    for (const span of locator.spans) for (const r of span.rects) wanted.add(rectKey(r))
     const boxes: HTMLElement[] = []
     for (const span of locator.spans) {
       const slot = this.slots[span.page - 1]
       if (!slot) continue
-      for (const box of slot.cite.querySelectorAll<HTMLElement>('.reader-cite')) boxes.push(box)
+      for (const box of slot.cite.querySelectorAll<HTMLElement>('.reader-cite')) {
+        if (box.dataset.citeRect && wanted.has(box.dataset.citeRect)) boxes.push(box)
+      }
     }
     if (boxes.length === 0 && tries < 180) {
       requestAnimationFrame(() => this.flash(locator, tries + 1))
@@ -457,6 +637,7 @@ class PdfReader implements ReaderEngine {
   destroy(): void {
     if (this.destroyed) return
     this.destroyed = true
+    this.cancelRegionPick()
     this.observer?.disconnect()
     this.observer = null
     this.resizeObs?.disconnect()

@@ -189,12 +189,14 @@ export const BINDINGS: Binding[] = [
   { command: 'core.view/axis-down', kind: 'keymap', key: 'escape', when: 'axisActive', layer: 'core' },
 
   /**
-   * Esc 离开阅读面。声明在最后 ⇒ 反向遍历时它**先于**「关浮层」被看到；
-   * 浮层/菜单在场时派发层本来就不派发，所以这里不用再写一遍它们。
-   * Esc 的顺序：浮层 → 退档 → 面 ⇒ `!axisActive` 是必需的：进阅读面会一次性进 wide，
+   * Esc 离开阅读面。与下面的「取消框选」一起压在最末 ⇒ 反向遍历时它们**先于**
+   * 「关浮层」被看到；浮层/菜单在场时派发层本来就不派发，所以这里不用再写一遍它们。
+   * Esc 的顺序：浮层 → 框选 → 退档 → 面 ⇒ `!axisActive` 是必需的：进阅读面会一次性进 wide，
    * 第一次 Esc 先把宽度还给用户，第二次才离开这本书。
    */
-  { command: 'core.reader/close', kind: 'keymap', key: 'escape', when: 'readerFace && !axisActive', layer: 'core' },
+  { command: 'core.reader/close', kind: 'keymap', key: 'escape', when: 'readerFace && !axisActive && !readerRegion', layer: 'core' },
+  // 框选是阅读面内的临时状态（比「退面」更内层）：Esc 先退它，再退档位/退面
+  { command: 'core.reader/cancel-region', kind: 'keymap', key: 'escape', when: 'readerFace && readerRegion', layer: 'core' },
   // 做笔记的第二列：显式开右槽，不动档位（wide 下由 `noteSlotChanged` 保留）
   { command: 'core.reader/dock-book', kind: 'keymap', key: 'mod+shift+b', when: 'readerFace', layer: 'core' },
 

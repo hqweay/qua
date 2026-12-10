@@ -28,6 +28,8 @@ export interface KeysDeps {
   axisActive: () => boolean
   /** 块 tab 的阅读面在前吗（Esc 归「回大纲」）；晚于本节装配 ⇒ getter */
   readerFace: () => boolean
+  /** 阅读面正在框选吗（Esc 先退框选，再退档位/退面）；晚于本节装配 ⇒ getter */
+  readerRegion: () => boolean
 }
 
 export function setupKeys(deps: KeysDeps) {
@@ -80,6 +82,7 @@ export function setupKeys(deps: KeysDeps) {
       // 档位轴在宽屏/全屏上（Esc 退一档绑定的 when；常规档为假 ⇒ Esc 归关浮层那条）
       axisActive: deps.axisActive(),
       readerFace: deps.readerFace(),
+      readerRegion: deps.readerRegion(),
       isMac: deps.isMac(),
     }
     return ctx

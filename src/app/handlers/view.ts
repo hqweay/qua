@@ -43,6 +43,7 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
     return id !== '' && app.openReader(id)
   },
   'core.reader/close': (_a, app) => app.closeReader(),
+  'core.reader/cancel-region': (_a, app) => app.cancelReaderRegion(),
   'core.reader/dock-book': (_a, app) => app.openReaderInDock(),
   // 表面 tab（派生/工具面）：id 归两张目录守卫，不认识的在这里挡下
   'core.surface/open': (a, app) => {

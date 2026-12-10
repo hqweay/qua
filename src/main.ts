@@ -120,6 +120,8 @@ import { t, type MsgId } from './core/infra/msg.ts'
 import { buildCopyHtml } from './view/editor/clipboard-flavor.ts'
 import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, renderMarkdown } from './core/index.ts'
 import { CITE_PROP, citeOf, type CiteLocator } from './core/relations/cite.ts'
+import { ASSET_PROP, blockTypeOf } from './core/model/model.ts'
+import { ASSET_TYPE, setBlockType } from './core/model/types.ts'
 import { joinWorkspace, seedDock, seedJournalMounts, seedSavedSearches, seedWorkspace } from './core/infra/seed.ts'
 import { blankWorkspace } from './core/fixtures/states.ts'
 import { taskRuleKeyId } from './core/fixtures/task-status-rule.ts'
@@ -1179,6 +1181,7 @@ const { keyHints, uiCtx } = setupKeys({
   canGoForward: () => canGoForward(),
   axisActive: () => axis.mode() !== 'normal',
   readerFace: () => surface.showingReader() !== null,
+  readerRegion: () => surface.readerRegionPicking(),
 })
 
 /* ------------------------------------------------------------ 槽内容 */
@@ -2876,16 +2879,20 @@ function readerFaceDeps(): ReaderFaceDeps {
       scheduleDeviceSave()
     },
     citesOf: (id) => {
-      const out: { blockId: string; locator: CiteLocator }[] = []
+      const out: { blockId: string; locator: CiteLocator; region: boolean }[] = []
       for (const src of kb.backrefBlocksOf(id)) {
         const b = kb.get(src.blockId)
         const cite = b ? citeOf(b) : null
         // 反链是「谁指向我」的五类并集；这里只要摘录（`_cite` 指向这本书）
-        if (cite && cite.block === id) out.push({ blockId: src.blockId, locator: cite.locator })
+        if (cite && cite.block === id) {
+          // 资产块＝区域摘录：矩形可能很大，画高亮时只描边不填底
+          out.push({ blockId: src.blockId, locator: cite.locator, region: b ? blockTypeOf(b) === ASSET_TYPE : false })
+        }
       }
       return out
     },
     onExcerpt: (id, text, locator) => createExcerpt(id, text, locator),
+    onRegionExcerpt: (id, blob, locator) => createRegionExcerpt(id, blob, locator),
     layers,
     onOpenInDock: () => void app.openReaderInDock(),
     onExit: () => closeReader(),
@@ -2904,6 +2911,27 @@ function createExcerpt(bookId: string, text: string, locator: CiteLocator): bool
   const child = mkBlock(text, { props: { [CITE_PROP]: { block: bookId, locator } } })
   pageDeps.run((tx) => tx.insert(child, bookId, book.children.length))
   // 插的是**新行**：逐行 repaint 对还没有 DOM 的块是 no-op，必须整屏重排
+  refreshAfterExternalWrite()
+  return true
+}
+
+/**
+ * 区域摘录 ＝ 书的一个资产子块：`_asset` 是裁剪后的字节，`_cite` 记出处与矩形。
+ *
+ * 顺序只能是「先入库、再开事务」：字节入库是异步且在事务外的，反过来会造出一个
+ * 指向不存在字节的资产块。撤销只回滚块本身，字节留在库里（资产 GC 未做，与粘贴
+ * 图片同一代价）。
+ */
+async function createRegionExcerpt(bookId: string, blob: Blob, locator: CiteLocator): Promise<boolean> {
+  const book = kb.get(bookId)
+  if (!book) return false
+  const meta = await assets.putAssetBlob(blob)
+  if (!meta) return false
+  const child = mkBlock('', {
+    props: { [ASSET_PROP]: meta.hash, [CITE_PROP]: { block: bookId, locator } },
+  })
+  setBlockType(child, ASSET_TYPE)
+  pageDeps.run((tx) => tx.insert(child, bookId, book.children.length))
   refreshAfterExternalWrite()
   return true
 }
@@ -4353,6 +4381,7 @@ const app: App = {
     return app.openReader(cite.block, cite.locator)
   },
   closeReader: () => closeReader(),
+  cancelReaderRegion: () => surface.cancelReaderRegion(),
   nextTab: () => nextTab(),
   prevTab: () => prevTab(),
 

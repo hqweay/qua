@@ -927,6 +927,8 @@ export interface App {
   openReaderInDock(): boolean
   /** 回大纲面；当前不在阅读面 ⇒ `false`（Esc 与抬头返回键共用） */
   closeReader(): boolean
+  /** 取消阅读面正在进行的区域框选；没有框选 ⇒ `false`（Esc 先退框选、再退面） */
+  cancelReaderRegion(): boolean
   /**
    * 主动检查更新：走壳提供的那一次检查（发现新版本由主进程弹框），web 宿主返回 false。
    * 命令层只报「查一次」，不自己拿桥、不碰 DOM。

@@ -244,5 +244,13 @@ export function setupSurface(deps: SurfaceDeps) {
     showingReader(): string | null {
       return current?.kind === 'reader' ? current.block : null
     },
+    /** 阅读面正在框选吗（Esc 第六层的上下文键） */
+    readerRegionPicking(): boolean {
+      return readerFace?.regionPicking() ?? false
+    },
+    /** 取消框选；真的取消了才 `true`（Esc 先退框选、再退面） */
+    cancelReaderRegion(): boolean {
+      return readerFace?.cancelRegion() ?? false
+    },
   }
 }

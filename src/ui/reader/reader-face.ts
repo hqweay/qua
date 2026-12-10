@@ -15,7 +15,7 @@ import type { CiteLocator } from '../../core/relations/cite.ts'
 import { READER_FONT_SCALES, type ReadingProgress } from '../../core/storage/prefs.ts'
 import { createIcon } from '../../view/icons.ts'
 import { createReaderEngine } from '../../view/reader/index.ts'
-import type { CiteHit, ReaderEngine, TocNode } from '../../view/reader/engine.ts'
+import type { CiteHit, ReaderEngine, RegionHit, TocNode } from '../../view/reader/engine.ts'
 import type { Layers, Row } from '../overlay/layers.ts'
 
 export interface ReaderFaceDeps {
@@ -35,6 +35,8 @@ export interface ReaderFaceDeps {
   citesOf: (blockId: string) => readonly CiteHit[]
   /** 选区 → 一条摘录（一笔事务、一条撤销）；成功 ⇒ `true` */
   onExcerpt: (blockId: string, text: string, locator: CiteLocator) => boolean
+  /** 区域 → 一张资产摘录（先入库，再一笔事务建块）；成功 ⇒ `true` */
+  onRegionExcerpt: (blockId: string, blob: Blob, locator: CiteLocator) => Promise<boolean>
   /**
    * 划选气泡：**与正文同一份实现**（`owner='reader'`）。阅读面不开第二套浮条 —
    * 一个选区只有一条浮条，视觉与落位只有一处答案。
@@ -59,6 +61,10 @@ export class ReaderFace {
   private readonly tocBtn: HTMLButtonElement
   private readonly fontMinus: HTMLButtonElement
   private readonly fontPlus: HTMLButtonElement
+  private readonly regionBtn: HTMLButtonElement
+  /** 框选模式：从按下工具键到松手裁完（或取消） */
+  private regionActive = false
+  private pendingRegion: RegionHit | null = null
   /** 目录只取一次：`outline()` 对 PDF 要把每条 destination 解成页号，重复取不便宜 */
   private toc: TocNode[] | null = null
   private tocLoading: Promise<TocNode[]> | null = null
@@ -121,6 +127,15 @@ export class ReaderFace {
     fontPlus.appendChild(createIcon('plus', 'sm'))
     fontPlus.addEventListener('click', () => this.stepFont(1))
     this.fontPlus = fontPlus
+    const regionBtn = document.createElement('button')
+    regionBtn.type = 'button'
+    regionBtn.className = 'reader-tool'
+    regionBtn.hidden = true
+    regionBtn.dataset.tip = t('ui.reader.regionTip')
+    regionBtn.setAttribute('aria-label', t('ui.reader.region'))
+    regionBtn.appendChild(createIcon('scan', 'sm'))
+    regionBtn.addEventListener('click', () => this.toggleRegion())
+    this.regionBtn = regionBtn
     const dockBtn = document.createElement('button')
     dockBtn.type = 'button'
     dockBtn.className = 'reader-tool'
@@ -128,7 +143,7 @@ export class ReaderFace {
     dockBtn.setAttribute('aria-label', t('ui.reader.dockTip'))
     dockBtn.appendChild(createIcon('panel-right-open', 'sm'))
     dockBtn.addEventListener('click', () => deps.onOpenInDock())
-    bar.append(back, this.titleEl, this.pageEl, tocBtn, fontMinus, fontPlus, dockBtn)
+    bar.append(back, this.titleEl, this.pageEl, tocBtn, fontMinus, fontPlus, regionBtn, dockBtn)
 
     const scrollEl = document.createElement('div')
     scrollEl.className = 'reader-scroll'
@@ -175,6 +190,7 @@ export class ReaderFace {
       // 目录键在引擎就位后才出现：打不开的书不给一个点了没反应的入口
       this.tocBtn.hidden = false
       this.syncFontTools()
+      this.syncRegionTools()
       this.setPageLabel(initial?.page ?? 1, engine.pages, initial ? initial.frac : undefined)
       const jump = this.initialLocator
       this.initialLocator = undefined
@@ -210,6 +226,8 @@ export class ReaderFace {
    */
   private openToc(): void {
     if (!this.engine || this.tocBtn.hidden) return
+    // 目录与框选是同一时刻的两种意图：开目录就先收掉拖拽面
+    if (this.regionActive) this.cancelRegion()
     this.deps.layers.closeSelectionBar('reader')
     this.deps.layers.openPopover(
       (host) => this.renderToc(host),
@@ -263,6 +281,76 @@ export class ReaderFace {
     this.engine?.setFontScale?.(next)
     this.deps.onFontScale(next)
     this.syncFontTools()
+  }
+
+  /** 框选进行中（Esc 第六层的上下文键读它） */
+  regionPicking(): boolean {
+    return this.regionActive
+  }
+
+  /** 取消框选（Esc／再点一次／离开面）；真的取消了才 `true` */
+  cancelRegion(): boolean {
+    if (!this.regionActive) return false
+    this.engine?.cancelRegionPick?.()
+    this.regionActive = false
+    this.pendingRegion = null
+    this.syncRegionTools()
+    this.deps.layers.closeSelectionBar('reader')
+    return true
+  }
+
+  /** 框选键只在引擎真的能框选时出现（流式排版不实现 `pickRegion`） */
+  private syncRegionTools(): void {
+    const can = typeof this.engine?.pickRegion === 'function'
+    this.regionBtn.hidden = !can
+    if (!can) return
+    if (this.regionActive) this.regionBtn.dataset.active = '1'
+    else delete this.regionBtn.dataset.active
+    this.regionBtn.setAttribute('aria-pressed', this.regionActive ? 'true' : 'false')
+  }
+
+  private toggleRegion(): void {
+    const engine = this.engine
+    if (!engine?.pickRegion) return
+    if (this.regionActive) {
+      this.cancelRegion()
+      return
+    }
+    this.deps.layers.closeSelectionBar('reader')
+    this.regionActive = true
+    this.syncRegionTools()
+    void engine.pickRegion().then((hit) => {
+      if (this.disposed) return
+      this.regionActive = false
+      this.syncRegionTools()
+      if (!hit) return
+      this.pendingRegion = hit
+      this.deps.layers.openSelectionBar('reader', {
+        rows: [
+          {
+            id: 'reader/region-excerpt',
+            label: t('ui.reader.excerptImage'),
+            icon: 'lucide:image',
+            group: 'reader',
+          },
+        ],
+        anchor: hit.rect,
+        activeMarks: new Set(),
+        expandedAxis: null,
+        onPick: () => this.takeRegion(),
+      })
+    })
+  }
+
+  /** 框选已经裁好字节；这里只把它交给装配层（入库 + 一笔事务在那一侧） */
+  private takeRegion(): void {
+    const hit = this.pendingRegion
+    this.pendingRegion = null
+    this.deps.layers.closeSelectionBar('reader')
+    if (!hit) return
+    void this.deps.onRegionExcerpt(this.blockId, hit.blob, hit.locator).then((ok) => {
+      if (ok && !this.disposed) this.refreshCites()
+    })
   }
 
   private loadToc(): Promise<TocNode[]> {
@@ -324,6 +412,8 @@ export class ReaderFace {
 
   dispose(): void {
     this.disposed = true
+    this.cancelRegion()
+    this.pendingRegion = null
     this.deps.layers.closeSelectionBar('reader')
     this.deps.layers.closePopover()
     this.unsubSelection?.()
@@ -407,6 +497,7 @@ export class ReaderFace {
 
   /** 滚动即关：气泡锚在矩形快照上，滚动之后它就不再指向那一段 */
   private onScrollClose = (): void => {
+    this.pendingRegion = null
     this.deps.layers.closeSelectionBar('reader')
   }
 
