@@ -80,6 +80,8 @@ export interface LibraryBridge {
       snapshotRoots?: readonly string[]
       snapshotAll?: boolean
       purged?: readonly string[]
+      /** OCR 完成标记：与这一批 FTS 行同事务（形状由 core 定，主进程只校验） */
+      ocr?: readonly { hash: string; text: string; rev: number }[]
     },
   ): Promise<unknown>
 
@@ -205,6 +207,16 @@ export interface LibraryBridge {
    */
   assetIndex(): Promise<unknown>
   assetPut(bytes: ArrayBuffer, mime: string, dims?: { w?: number; h?: number }): Promise<unknown>
+  /**
+   * **OCR 的窄读面**（文本不进资产索引：那是开库时整表常驻的内存）。
+   *
+   * `ocrGap` 是缺格游标的一页（只回行头）、`ocrState` 是单 hash 的持久态、
+   * `ocrTexts` 是按 hash 批读文本、`assetRefBlocks` 是「谁引用了这份字节」的候选反查。
+   */
+  assetOcrGap?(q: { rev: number; afterAt?: number; afterHash?: string; limit: number }): Promise<unknown>
+  assetOcrState?(hash: string): Promise<unknown>
+  assetOcrTexts?(hashes: readonly string[]): Promise<unknown>
+  assetRefBlocks?(hashes: readonly string[]): Promise<unknown>
 
   /**
    * 库的 `settings` 表（跟库走的视图状态住这里）。回复形状归宿主，这里只当不透明值转发。

@@ -307,6 +307,12 @@ const qua = {
     ipcRenderer.invoke('qua:assets/put-by-hash', hash, bytes, mime),
   assetPut: (bytes: ArrayBuffer, mime: string, dims?: { w?: number; h?: number }): Promise<unknown> =>
     ipcRenderer.invoke('qua:assets/put', bytes, mime, dims ?? {}),
+  /** OCR：缺口游标一页（只回行头）／单 hash 状态／批量文本／引用方候选反查 */
+  assetOcrGap: (q: { rev: number; afterAt?: number; afterHash?: string; limit: number }): Promise<unknown> =>
+    ipcRenderer.invoke('qua:assets/ocr-gap', q),
+  assetOcrState: (hash: string): Promise<unknown> => ipcRenderer.invoke('qua:assets/ocr-state', hash),
+  assetOcrTexts: (hashes: string[]): Promise<unknown> => ipcRenderer.invoke('qua:assets/ocr-texts', hashes),
+  assetRefBlocks: (hashes: string[]): Promise<unknown> => ipcRenderer.invoke('qua:library/asset-ref-blocks', hashes),
 
   /**
    * 关闭握手：主进程发 `qua:flush`，这里把待落盘的那批发出去再回 ack。

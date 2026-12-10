@@ -90,6 +90,7 @@ export function matchSourcesOf(
   find: FindBlock,
   blockId: string,
   term: string,
+  ocrTextOf?: (hash: string) => string | undefined,
 ): MatchSource[] {
   const terms = term
     .trim()
@@ -98,7 +99,7 @@ export function matchSourcesOf(
     .filter(Boolean)
   if (terms.length === 0) return []
   const out: MatchSource[] = []
-  for (const row of sourceTextsOf([blockId], find)) {
+  for (const row of sourceTextsOf([blockId], find, ocrTextOf)) {
     const parsed = parseFtsRowKey(row.key)
     if (!parsed || parsed.blockId !== blockId) continue
     const low = row.text.toLowerCase()

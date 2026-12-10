@@ -2270,3 +2270,94 @@
 .ai-steps-row[data-conflict='1'] .ai-steps-target {
   background: var(--ui-accent-soft);
 }
+
+/* ─────────────────────────────────────────────────────────────
+ * 「识别文字」面板（图片块菜单）：只读、可选中复制。
+ *
+ * 尺度：浮层（影与圆角走 float），面积固定一列（长文本在内部滚动），
+ * 没有选中态——它不是一块「纸」，是一个观察窗口。层叠落在 popover 档：
+ * 菜单点开之后出现，但要能压住菜单自己。
+ * ───────────────────────────────────────────────────────────── */
+.ocr-panel {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-popover);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ui-gap-6);
+  background: var(--ui-scrim);
+  outline: none;
+  animation: overlay-in var(--ui-dur-2) var(--ui-ease-out);
+}
+.ocr-panel.is-out {
+  animation: overlay-out var(--ui-dur-1) ease forwards;
+  pointer-events: none;
+}
+.ocr-panel-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-4);
+  width: min(720px, 92vw);
+  max-height: 80vh;
+  padding: var(--ui-gap-5);
+  background: var(--ui-surface-raised);
+  color: var(--ui-text);
+  border-radius: var(--ui-radius-float);
+  box-shadow: var(--ui-shadow-pop);
+  cursor: default;
+}
+.ocr-panel-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-gap-3);
+  min-width: 0;
+}
+.ocr-panel-title {
+  flex: none;
+  font-size: var(--ui-fs-md);
+  font-weight: var(--ui-fw-medium);
+}
+.ocr-panel-label {
+  min-width: 0;
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-sm);
+}
+.ocr-panel-text {
+  flex: 1 1 auto;
+  min-height: 6em;
+  overflow: auto;
+  padding: var(--ui-gap-4);
+  background: var(--ui-surface-sunken);
+  border-radius: var(--ui-radius-md);
+  font-family: var(--ui-font-mono, ui-monospace, monospace);
+  font-size: var(--ui-fs-sm);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: text;
+}
+.ocr-panel-text.is-empty {
+  color: var(--ui-text-tertiary);
+  font-family: inherit;
+}
+.ocr-panel-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ui-gap-3);
+}
+.ocr-panel-retry,
+.ocr-panel-close {
+  padding: var(--ui-gap-1) var(--ui-gap-4);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: inherit;
+  font-size: var(--ui-fs-sm);
+  cursor: pointer;
+}
+.ocr-panel-retry:hover,
+.ocr-panel-close:hover {
+  border-color: var(--ui-border);
+}

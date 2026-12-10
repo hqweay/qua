@@ -43,6 +43,7 @@ import {
 import { createFolderAssetStore, type AssetStore } from './assets.ts'
 import {
   readAliasTargets as readAliasTargetsFor,
+  readAssetBlockRefs as readAssetBlockRefsFor,
   readBlockRows,
   readBlockTreeRows,
   readCandidatePage,
@@ -73,6 +74,7 @@ import type {
   RawLibraryRows,
 } from '../../src/core/storage/library-reads.ts'
 import type { DerivedPlan } from '../../src/core/storage/derived-plans.ts'
+import type { OcrCommitRow } from '../../src/core/ocr/gate.ts'
 import {
   applyRowWrites,
   openLibraryDb,
@@ -420,6 +422,8 @@ export function saveContent(
     snapshotAll?: boolean
     /** 这一批的 purge 墓碑（只由明确的 purge 意图给；替换批次不消费，见 `applyRowWrites`） */
     purged?: readonly string[]
+    /** 这一批完成的 OCR 结果：与它认证的 FTS 行同事务（`applyRowWrites` 的 `ocr`） */
+    ocr?: readonly OcrCommitRow[]
   } = {},
 ): number {
   /**
@@ -436,6 +440,7 @@ export function saveContent(
         snapshotRoots: opts.snapshotRoots,
         snapshotAll: opts.snapshotAll,
         purged: opts.purged,
+        ocr: opts.ocr,
       })
   /**
    * **派生索引的构建成本单独记账**：它不是「一次用户动作写了多少行」。
@@ -522,6 +527,14 @@ export function readIdentity(session: RepoSession): RawLibraryRows {
 /** FTS 映射按块查（增量索引不再依赖全量映射进内存） */
 export function readFtsMap(session: RepoSession, blockIds: readonly string[]): { block_id: string; source: string | null; fts_rowid: number }[] {
   return readFtsMapRows(session.db, blockIds)
+}
+
+/**
+ * **引用了这些资产 hash 的候选块 id**（OCR 完成后重铺 FTS 的批量反查）。
+ * 三路与资产同步同形；SQL 只给超集，判定在渲染层 `blockRefsAsset` 那一份判据里。
+ */
+export function readAssetRefBlocks(session: RepoSession, hashes: readonly string[]): string[] {
+  return readAssetBlockRefsFor(session.db, hashes)
 }
 
 /** 依赖方查询（全库口径；改名／清除的 FTS 重铺用） */

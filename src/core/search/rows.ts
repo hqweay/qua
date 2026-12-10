@@ -23,7 +23,7 @@
  *   · 名字类来源（tag／prop 选项／link 引用）索引的是**现算名** ⇒ 名字变了要牵连重索引
  *     （见 `ftsTargets` 的扩散名单）。
  */
-import { ALIASES_PROP, CODE_TEXT_PROP, isDeleted, isPropDefBlock, type Block } from '../model/model.ts'
+import { ALIASES_PROP, ASSET_PROP, CODE_TEXT_PROP, isDeleted, isPropDefBlock, type Block } from '../model/model.ts'
 import { allChoicesOf, CHOICES_PROP } from '../props/choices.ts'
 import { walkForest } from '../model/walk.ts'
 import { TAGS_PROP, tagIdsOf } from '../identity/tags.ts'
@@ -31,6 +31,7 @@ import { idCandidatesOf, searchSourcesOf } from './document.ts'
 import type { Op } from '../kb/types.ts'
 import { probeOf, type RowWrite, type StoredWorkspace } from '../storage/db-rows.ts'
 import { ftsRowKey, parseFtsRowKey, FTS_SOURCES, type FtsSource } from './sources.ts'
+import { assetHashesOfBlocks, ocrSourceTextOf } from './ocr-source.ts'
 import type { TokenizedText } from './tokenizer.ts'
 
 export { FTS_SOURCES, ftsRowKey, parseFtsRowKey }
@@ -264,8 +265,20 @@ export function ftsTargets(ws: StoredWorkspace, ops: readonly Op[]): FtsTargets 
       choicesChanged.add(op.block)
       continue
     }
-    if (op.name.startsWith('_')) continue
+    if (op.name.startsWith('_')) {
+      /**
+       * **图片块身体槽换了字节 ⇒ `ocr` 行要重算**：正文没变、`asset`（文件名）也没变，
+       * 只有组合投影里的图内文字变了。系统槽一般不进索引，这一格是例外。
+       */
+      if (op.name === ASSET_PROP) addIn(index, 'ocr', op.block)
+      continue
+    }
     addIn(index, 'prop', op.block)
+    /**
+     * 用户属性也可能引用资产（asset 类属性，单值／多值）：值换了，那一块的图内文字
+     * 跟着换。不按 kind 在这里分派（那要读定义块），多铺一行只是重算同一份文本。
+     */
+    addIn(index, 'ocr', op.block)
   }
 
   // 选项记录的改名／删档：名字住在**取值块**的 prop 行里（值存 id，记录不在森林里）
@@ -309,6 +322,7 @@ export function ftsTargets(ws: StoredWorkspace, ops: readonly Op[]): FtsTargets 
 export function ftsSourceTexts(
   ws: StoredWorkspace,
   ids: ReadonlySet<string>,
+  ocrTextOf?: (hash: string) => string | undefined,
 ): { key: string; text: string }[] {
   const look = probeOf(ws.blocks, ids)
 
@@ -320,7 +334,21 @@ export function ftsSourceTexts(
    * 于是按 id 场景（`matchSourcesOf`）可以整段复用，不必再走一遍森林。
    */
   const get = (id: string): Block | undefined => look.get(id) ?? helpers.get(id)
-  return sourceTextsOf(ids, get)
+  return sourceTextsOf(ids, get, ocrTextOf)
+}
+
+/**
+ * 这一批块**引用到的全部资产 hash**（索引批次预取 OCR 文本用）。
+ *
+ * 与 `ftsSourceTexts` 共用同一个「按 id 找块」的形状：资产类属性的判定要读定义块，
+ * 所以 helper 集合也要在。探测成本与一次重铺相同，不额外走森林。
+ */
+export function ftsAssetHashes(ws: StoredWorkspace, ids: ReadonlySet<string>): string[] {
+  const look = probeOf(ws.blocks, ids)
+  const wanted = collectWanted(ids, (id) => look.get(id))
+  const helpers = probeOf(ws.blocks, wanted)
+  const get = (id: string): Block | undefined => look.get(id) ?? helpers.get(id)
+  return assetHashesOfBlocks(ids, get)
 }
 
 /**
@@ -371,12 +399,22 @@ function collectWanted(ids: Iterable<string>, get: (id: string) => Block | undef
 export function sourceTextsOf(
   ids: Iterable<string>,
   get: (id: string) => Block | undefined,
+  ocrTextOf?: (hash: string) => string | undefined,
 ): { key: string; text: string }[] {
   const out: { key: string; text: string }[] = []
   for (const id of ids) {
     const b = get(id)
     if (!b || isDeleted(b)) continue
     for (const row of searchSourcesOf(b, get)) out.push({ key: ftsRowKey(id, row.source), text: row.text })
+    /**
+     * `ocr` 走**组合投影**（块引用了哪些 hash × 每份 hash 的文本）：块投影本身
+     * 不读资产库。没有注入 textOf（扫描降级）⇒ 不产这一行——那是能力差异，
+     * 不假装命中过。
+     */
+    if (ocrTextOf) {
+      const text = ocrSourceTextOf(b, ocrTextOf, get)
+      if (text !== null && text.trim() !== '') out.push({ key: ftsRowKey(id, 'ocr'), text })
+    }
   }
   return out
 }
@@ -484,12 +522,13 @@ function targetsFromTexts(texts: readonly { key: string; text: string }[]): FtsT
 export function buildAllFtsWrites(
   ws: StoredWorkspace,
   tokens: ReadonlyMap<string, TokenizedText>,
+  ocrTextOf?: (hash: string) => string | undefined,
 ): FtsBuilt {
   const ids = new Set<string>()
   walkForest(ws.blocks, (b) => {
     ids.add(b.id)
   })
-  const texts = ftsSourceTexts(ws, ids)
+  const texts = ftsSourceTexts(ws, ids, ocrTextOf)
   return buildFtsWrites(targetsFromTexts(texts), tokens, new Map(), 0, bodiesOf(texts))
 }
 

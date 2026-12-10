@@ -57,8 +57,9 @@ import {
 } from '../../src/core/identity/library.ts'
 import { LIBRARY_ID_SETTING } from '../sync/meta.ts'
 import { findLibraryDirsById, hasLibraryManifest, libraryDir, loadRegistry, markOpened, removeLibrary, saveRegistry, type RegistryIo } from './registry.ts'
-import { openSession, readAliasTargets, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRows, readRelations, readRoots, readSubtreeIds, readSyncBlocks, readSyncOrder, readSyncRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
+import { openSession, readAliasTargets, readAssetRefBlocks, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRows, readRelations, readRoots, readSubtreeIds, readSyncBlocks, readSyncOrder, readSyncRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
 import { hasContent, readSeq, searchFts, snapshotLibrary, type RowWrite } from './sqlite.ts'
+import type { OcrCommitRow } from '../../src/core/ocr/gate.ts'
 import { readMeta } from './meta.ts'
 import { META_KEYS, libraryId as mintLibraryId } from '../../src/core/identity/library.ts'
 import { t } from '../../src/core/infra/msg.ts'
@@ -691,7 +692,7 @@ export class LibraryManager {
       const s = sessionOf(e)
       if (!s) return { ok: false, error: 'no-library' }
       if (!Array.isArray(writes)) return { ok: false, error: 'bad-args' }
-      const o = opts as { replace?: unknown; oplog?: unknown; derived?: unknown; plans?: unknown; snapshotRoots?: unknown; snapshotAll?: unknown; purged?: unknown } | null
+      const o = opts as { replace?: unknown; oplog?: unknown; derived?: unknown; plans?: unknown; snapshotRoots?: unknown; snapshotAll?: unknown; purged?: unknown; ocr?: unknown } | null
       const replace = Boolean(o?.replace)
       const derived = Boolean(o?.derived)
       /**
@@ -728,8 +729,25 @@ export class LibraryManager {
         !replace && Array.isArray(o?.purged)
           ? (o!.purged as unknown[]).filter((x): x is string => typeof x === 'string' && x !== '').slice(0, 10_000)
           : undefined
+      /**
+       * **OCR 完成标记**（可选）：与这一批 FTS 行**同一个事务**写。
+       * 只做形状校验：hash 是内容地址（64 位 hex）、text 是字符串（`''` 合法＝空白图）、
+       * rev 是有限整数。文本长度不设上限——图片行本身受准入上限约束。
+       */
+      const ocr: OcrCommitRow[] = Array.isArray(o?.ocr)
+        ? (o!.ocr as unknown[])
+            .filter((x): x is { hash: unknown; text: unknown; rev: unknown } => !!x && typeof x === 'object')
+            .filter(
+              (x) =>
+                typeof x.hash === 'string' &&
+                /^[0-9a-f]{64}$/.test(x.hash) &&
+                typeof x.text === 'string' &&
+                Number.isInteger(x.rev),
+            )
+            .map((x) => ({ hash: x.hash as string, text: x.text as string, rev: x.rev as number }))
+        : []
       try {
-        const changed = saveContent(s, writes as RowWrite[], { replace, oplog, derived, plans, snapshotRoots, snapshotAll, purged })
+        const changed = saveContent(s, writes as RowWrite[], { replace, oplog, derived, plans, snapshotRoots, snapshotAll, purged, ocr })
         return { ok: true, changed }
       } catch (err) {
         return { ok: false, error: String(err) }
@@ -1385,6 +1403,81 @@ export class LibraryManager {
       const d = (dims && typeof dims === 'object' ? dims : {}) as { w?: number; h?: number }
       const meta = await s.assets.put(new Uint8Array(bytes), mime, d)
       return { status: 'ok', meta }
+    })
+
+    /**
+     * **OCR 缺口游标的一页**（开库／恢复／旧库升级的兜底）。
+     *
+     * 只回行头；调用方（渲染层）把 hash 排队、逐张取字节。谓词在 `assets.ocrGapPage`
+     * 里，与 `core/ocr/gate.ts` 同一套语义。`rev` 来自渲染层的 `OCR_REV`（产物生成）。
+     */
+    ipcMain.handle('qua:assets/ocr-gap', (e, q: unknown) => {
+      const s = sessionOf(e)
+      if (!s) return { status: 'no-library' }
+      const qo = (q && typeof q === 'object' ? q : {}) as {
+        rev?: unknown
+        afterAt?: unknown
+        afterHash?: unknown
+        limit?: unknown
+      }
+      if (!Number.isInteger(qo.rev) || !Number.isInteger(qo.limit)) return { status: 'bad-args' }
+      const afterAt = Number.isInteger(qo.afterAt) ? (qo.afterAt as number) : undefined
+      const afterHash = typeof qo.afterHash === 'string' && qo.afterHash !== '' ? qo.afterHash : undefined
+      try {
+        return {
+          status: 'ok',
+          page: s.assets.ocrGapPage({
+            rev: qo.rev as number,
+            limit: Math.min(200, Math.max(1, qo.limit as number)),
+            ...(afterAt !== undefined ? { afterAt } : {}),
+            ...(afterHash !== undefined ? { afterHash } : {}),
+          }),
+        }
+      } catch (err) {
+        return { status: 'error', error: err instanceof Error ? err.message : String(err) }
+      }
+    })
+
+    /** 单 hash 的 OCR 持久态（交互道判「要不要算」；不读文本） */
+    ipcMain.handle('qua:assets/ocr-state', (e, hash: unknown) => {
+      const s = sessionOf(e)
+      if (!s || typeof hash !== 'string' || hash === '') return { status: 'bad-args' }
+      try {
+        return { status: 'ok', state: s.assets.ocrState(hash) ?? null }
+      } catch (err) {
+        return { status: 'error', error: err instanceof Error ? err.message : String(err) }
+      }
+    })
+
+    /** 一批 hash 的 OCR 文本（索引装配与命中解释的窄读；长文本不进资产索引） */
+    ipcMain.handle('qua:assets/ocr-texts', (e, hashes: unknown) => {
+      const s = sessionOf(e)
+      if (!s) return { status: 'no-library' }
+      if (!Array.isArray(hashes)) return { status: 'bad-args' }
+      const list = hashes.filter((h): h is string => typeof h === 'string' && h !== '')
+      try {
+        const texts: Record<string, string> = {}
+        for (const [hash, text] of s.assets.ocrTexts(list)) texts[hash] = text
+        return { status: 'ok', texts }
+      } catch (err) {
+        return { status: 'error', error: err instanceof Error ? err.message : String(err) }
+      }
+    })
+
+    /**
+     * **引用了这些资产 hash 的候选块 id**（OCR 完成后重铺 FTS 的批量反查）。
+     * SQL 只给超集（正文子串／属性值相等）；判定在渲染层的 `blockRefsAsset`。
+     */
+    ipcMain.handle('qua:library/asset-ref-blocks', (e, hashes: unknown) => {
+      const s = sessionOf(e)
+      if (!s) return { status: 'no-library' }
+      if (!Array.isArray(hashes)) return { status: 'bad-args' }
+      const list = hashes.filter((h): h is string => typeof h === 'string' && h !== '')
+      try {
+        return { status: 'ok', ids: readAssetRefBlocks(s, list) }
+      } catch (err) {
+        return { status: 'error', error: err instanceof Error ? err.message : String(err) }
+      }
     })
 
     /** 库列表（欢迎页／菜单用） */

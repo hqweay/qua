@@ -23,6 +23,9 @@ allowBuilds:
   esbuild: true
   electron: true
   electron-winstaller: false
+  # protobufjs 的 postinstall 只打印提示（ONNX 运行时用它的纯 JS 库，不需要生成代码），
+  # 明确不放行：不写死就每次 install 被问一句。
+  protobufjs: false
 
 # ⚠️ electron-builder 26.15.3 的打包 bug（不是我们的配置问题）：
 # app-builder-lib 的 package.json 声明 `@electron/get: ^3.0.0`，代码里却用了**只有 v5 才有的**

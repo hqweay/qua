@@ -278,6 +278,11 @@ export const COMMANDS: CommandDecl[] = [
    */
   { name: 'core.block/set-asset-width', title: t('cmd.block.setAssetWidth'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['blockId', 'width'], blockId: { type: 'string', ref: 'block' }, width: { type: 'number' } }, keywords: ['image', 'width', 'resize'], hidden: true, actsOn: 'block' },
   { name: 'core.block/set-asset-align', title: t('cmd.block.setAssetAlign'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['blockId', 'align'], blockId: { type: 'string', ref: 'block' }, align: { type: 'string', enum: ['l', 'c', 'r'] } }, keywords: ['image', 'align'], hidden: true, actsOn: 'block' },
+  /**
+   * **识别图片里的文字**（只读面板；v1 不加常驻状态）。
+   * 未算／失败时先触发一次计算（`ensureOcr`／`forceOcr` 在装配层），失败走既有 toast。
+   */
+  { name: 'core.image/recognize-text', title: t('cmd.image.recognizeText'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['ocr', 'image', 'text', 'extract'], actsOn: 'block' },
   { name: 'core.block/set-callout', title: t('cmd.block.set-callout'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, variant: { type: 'string' } }, keywords: ['callout', 'quote', 'variant', 'type'], hidden: true, actsOn: 'block' },
   /* 引述类型表（记录数组，住在隐藏单例块上）：菜单和管理浮层的入口，参数由那两处给 */
   { name: 'core.callout/add-type', title: t('cmd.callout.add-type'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { label: { type: 'string' }, icon: { type: 'string' }, color: { type: 'string' } }, keywords: ['callout', 'type', 'new'], hidden: true },

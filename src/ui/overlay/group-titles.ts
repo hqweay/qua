@@ -31,6 +31,7 @@ const GROUP_TITLES: Record<string, string> = {
   'blockNew/1': t('menu.group.newBlock'),
   'blockImage/1': t('menu.group.imageSize'),
   'blockImage/2': t('menu.group.imageAlign'),
+  'blockImage/3': t('menu.group.textInImage'),
   'embedPaste/1': t('menu.group.pasteAs'),
   'blockMove/1': t('menu.group.position'),
   'blockRole/1': t('menu.group.identity'),

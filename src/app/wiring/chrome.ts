@@ -41,6 +41,8 @@ export type ChromeDeps = {
   axisSlotOpen: (side: 'left' | 'right') => boolean
   /** DOM 统计（证据源在诊断分片；它晚于本节装配，现取） */
   getDomStats: () => { blocks: number; domBlocks: number; domNodes: number }
+  /** OCR 队列读数（桌面才有；web 没有 OCR ⇒ `null`） */
+  getOcrStats: () => { queued: number; done: number; failed: number } | null
   /** 顶栏同步指示器：状态 ＋ 浮层要读的几格（同一份运行态） */
   syncChrome: () => SyncChromeFacts
   /** 浮层里的「立即同步」：装配层起一次同步并刷新状态 */
@@ -249,6 +251,7 @@ export function setupChrome(deps: ChromeDeps) {
         savedAt: ws.savedAt,
         ctx: uiCtx(),
         keyTrace: mainEd.probe.keyTrace,
+        ocr: deps.getOcrStats(),
       }
     },
   })

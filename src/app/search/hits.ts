@@ -30,7 +30,16 @@ export interface HitView {
   source?: FtsSource
 }
 
-export function describeHit(kb: KbClient, hit: SearchHit, term: string): HitView | null {
+export function describeHit(
+  kb: KbClient,
+  hit: SearchHit,
+  term: string,
+  /**
+   * OCR 文本的同步查表（命中批次已由查询侧预取）。省略 ⇒ 不产「图内文字」来路，
+   * 与「这一路还没算」同一副样子——不假装命中过。
+   */
+  ocrTextOf?: (hash: string) => string | undefined,
+): HitView | null {
   const b: Block | undefined = kb.get(hit.blockId)
   if (!b) return null
   const kbGet = (id: string) => kb.get(id)
@@ -50,7 +59,7 @@ export function describeHit(kb: KbClient, hit: SearchHit, term: string): HitView
    * 才读命中来源自己的文本。别名仍单独走 `matchedNameOf`（它给的是命中名，不是整行）。
    */
   const needSourceText = term.trim() !== '' && (hit.source === undefined || !hasLineHit)
-  const matches = needSourceText ? matchSourcesOf((id) => kb.get(id), b.id, term) : []
+  const matches = needSourceText ? matchSourcesOf((id) => kb.get(id), b.id, term, ocrTextOf) : []
   const source = hit.source ?? matches[0]?.source
   const sourceText = matches.find((x) => x.source === source)?.text ?? matches[0]?.text
   // 别名命中 ⇒ 行显**命中的名字**（高亮落在它上面），不是不含词的正文片段——

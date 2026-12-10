@@ -76,6 +76,18 @@ export interface SearchDeps {
   ftsMapOf?: (ids: readonly string[]) => Promise<Map<string, number>>
   /** 依赖方查询（全库口径）：改名/清除的重铺用 */
   dependentsOf?: (id: string) => Promise<{ content: readonly string[]; tag: readonly string[]; prop: readonly string[] }>
+  /**
+   * **OCR 文本的同步查表**（派生来源）：索引重铺与命中解释共用同一份缓存。
+   * 省略 ⇒ 索引里没有 `ocr` 行（浏览器宿主 v1 不做 OCR）。
+   */
+  ocrTextOf?: (hash: string) => string | undefined
+  /** 补齐一批 hash 的 OCR 文本（缓存由装配层持有）；索引重铺前调用 */
+  loadOcrTexts?: (hashes: readonly string[]) => Promise<void>
+  /**
+   * 命中批次的一次性预取：`describeHit` 是同步的，等它逐条回查就是 N 次资产读。
+   * 查询拿到命中、装载完块之后调这里，把文本灌进 `ocrTextOf` 的同一份缓存。
+   */
+  prepareHitsOcr?: (ids: readonly string[]) => Promise<void>
 }
 
 export function createSearchService(deps: SearchDeps): SearchService {
@@ -111,6 +123,8 @@ export function createSearchService(deps: SearchDeps): SearchService {
   ftsMapOf: deps.ftsMapOf,
   dependentsOf: deps.dependentsOf,
   loadBlocks: deps.loadBlocks,
+  ...(deps.ocrTextOf ? { ocrTextOf: deps.ocrTextOf } : {}),
+  ...(deps.loadOcrTexts ? { loadOcrTexts: deps.loadOcrTexts } : {}),
 })
   const canFts = Boolean(bridge?.search)
 
@@ -216,6 +230,16 @@ export function createSearchService(deps: SearchDeps): SearchService {
           await deps.loadBlocks?.(hitIds)
         } catch (err) {
           console.warn(`[search] hit load failed: ${err instanceof Error ? err.message : String(err)}`)
+        }
+        /**
+         * **命中批次的 OCR 文本一次预取**：`describeHit` 逐行同步取来路与片段，
+         * 逐条回查资产库就是 N 次往返（批量回填时还有二次方风险）。失败不挡结果：
+         * 少的是「图内文字」这一路的来路与片段，正文命中照常显示。
+         */
+        try {
+          await deps.prepareHitsOcr?.(hitIds)
+        } catch (err) {
+          console.warn(`[search] hit ocr prefetch failed: ${err instanceof Error ? err.message : String(err)}`)
         }
         const forest = deps.forest()
         const hits: SearchHit[] = []

@@ -112,6 +112,7 @@ const VIA_KEY: Record<FtsSource, MsgId> = {
   link: 'ui.search.via.link',
   anchor: 'ui.search.via.anchor',
   asset: 'ui.search.via.asset',
+  ocr: 'ui.search.via.ocr',
 }
 
 export class SearchFace {

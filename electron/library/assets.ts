@@ -46,6 +46,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync,
 import { join } from 'node:path'
 import { extOf, sniffImageDims, sniffImageMime, type AssetMeta } from '../../src/core/infra/assets.ts'
 import { DB_TABLES } from '../../src/core/identity/library.ts'
+import { OCR_ELIGIBLE, type OcrAssetHead, type OcrGapPage, type OcrGapQuery, type OcrRowState } from '../../src/core/ocr/gate.ts'
 import type { Db } from './sqlite.ts'
 
 export interface AssetStore {
@@ -86,6 +87,18 @@ export interface AssetStore {
    */
   fillMissingDims(): { filled: number }
   /**
+   * **OCR 缺格游标的一页**：只读行头（hash/mime/size/w/h/added_at），不读字节、不读块。
+   *
+   * 谓词与 `core/ocr/gate.ts` 的 `needsOcr` ＋ `eligibleOcr` 同一套语义（这条 SQL 就是
+   * 那两个谓词的批量形态）：结果过期或没算过的图片行，按 `(added_at, hash)` keyset
+   * 倒序翻页。算完的行自然从谓词消失；失败的行不落盘，下次会话从头顶重来。
+   */
+  ocrGapPage(q: OcrGapQuery): OcrGapPage
+  /** 单 hash 的持久态（交互道判「要不要算」；只读两格，不读文本） */
+  ocrState(hash: string): OcrRowState | undefined
+  /** 一批 hash 的 OCR 文本（索引侧装配；`null` 的行不出现） */
+  ocrTexts(hashes: readonly string[]): Map<string, string>
+  /**
    * 从目录重建索引（导入 / 修复 / 旧库迁移）。
    *
    * `rows` 是新认下的资产，`renamed` 是补了后缀的文件，`filled` 是补回尺寸的行。
@@ -106,7 +119,13 @@ const DIMS_SNIFFABLE: Record<string, true> = {
   'image/webp': true,
 }
 
-/** 一行的列清单：`hydrate` 与「写完重读」共用一份，免得两处各列一遍再漂开 */
+/**
+ * 一行的列清单：`hydrate` 与「写完重读」共用一份，免得两处各列一遍再漂开。
+ *
+ * ⚠️ **OCR 两列有意不在这里**（`ocr_text`／`ocr_rev`）：`hydrate` 每行都读、整表常驻
+ * 内存，长文本会把开库拖慢并白占内存。它们只走 `ocrGapPage`／`ocrState`／`ocrTexts`
+ * 三条窄查询；`AssetMeta` 也因此没有这两个字段（同步 manifest 由它构造，结构性排除）。
+ */
 const ASSET_COLS = 'hash, mime, size, w, h, added_at'
 
 function hex(bytes: Uint8Array): string {
@@ -310,6 +329,67 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
         }
       }
       return { filled }
+    },
+
+    ocrGapPage(q) {
+      /**
+       * 谓词与 `core/ocr/gate.ts` 同一套（这里是它的批量形态）：结果过期或没算过、
+       * mime 在图片 allowlist、字节与像素都不超限。`(added_at, hash)` keyset 倒序翻页，
+       * 失败的行不落盘 ⇒ 下次会话从头顶重来，不会卡住游标。
+       */
+      const mimes = OCR_ELIGIBLE.mimeAllowlist
+      const args: (string | number)[] = [q.rev, ...mimes, OCR_ELIGIBLE.maxBytes, OCR_ELIGIBLE.maxPixels]
+      const keyset =
+        q.afterAt !== undefined && q.afterHash !== undefined ? 'and (added_at, hash) < (?, ?)' : ''
+      if (keyset !== '') args.push(q.afterAt!, q.afterHash!)
+      args.push(Math.max(1, Math.trunc(q.limit)))
+      const rows = db
+        .prepare(
+          `select hash, mime, size, w, h, added_at from ${DB_TABLES.assets}
+            where (ocr_text is null or ocr_rev is null or ocr_rev <> ?)
+              and mime in (${mimes.map(() => '?').join(',')})
+              and size <= ?
+              and (w is null or h is null or w * h <= ?)
+              ${keyset}
+            order by added_at desc, hash desc
+            limit ?`,
+        )
+        .all(...args) as unknown as { hash: string; mime: string; size: number; w: number | null; h: number | null; added_at: number }[]
+      const heads: OcrAssetHead[] = rows.map((r) => ({
+        hash: r.hash,
+        mime: r.mime,
+        size: r.size,
+        addedAt: r.added_at,
+        ...(r.w !== null ? { w: r.w } : {}),
+        ...(r.h !== null ? { h: r.h } : {}),
+      }))
+      const last = heads[heads.length - 1]
+      return {
+        rows: heads,
+        next: heads.length >= q.limit && last ? { afterAt: last.addedAt, afterHash: last.hash } : null,
+      }
+    },
+
+    ocrState(hash) {
+      const rows = db
+        .prepare(`select ocr_text, ocr_rev from ${DB_TABLES.assets} where hash = ?`)
+        .all(hash) as unknown as { ocr_text: string | null; ocr_rev: number | null }[]
+      if (rows.length === 0) return undefined
+      return { text: rows[0]!.ocr_text, rev: rows[0]!.ocr_rev }
+    },
+
+    ocrTexts(hashes) {
+      const uniq = [...new Set(hashes.filter((h) => typeof h === 'string' && h !== ''))].slice(0, 5000)
+      const out = new Map<string, string>()
+      if (uniq.length === 0) return out
+      const rows = db
+        .prepare(
+          `select hash, ocr_text from ${DB_TABLES.assets}
+            where hash in (${uniq.map(() => '?').join(',')}) and ocr_text is not null`,
+        )
+        .all(...uniq) as unknown as { hash: string; ocr_text: string }[]
+      for (const r of rows) out.set(r.hash, r.ocr_text)
+      return out
     },
 
     reindex() {

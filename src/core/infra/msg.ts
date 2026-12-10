@@ -124,6 +124,7 @@ export const MSG = {
   'cmd.block.set-lang': '设置代码语言',
   'cmd.block.setAssetWidth': '设置图片宽度',
   'cmd.block.setAssetAlign': '设置图片对齐',
+  'cmd.image.recognizeText': '识别文字',
   'cmd.block.set-callout': '设置引述类型',
   'cmd.callout.add-type': '新建引述类型',
   'cmd.callout.rename-type': '重命名引述类型',
@@ -1442,6 +1443,7 @@ export const MSG = {
   /* --------------------------------------- 菜单 / 斜杠 / 划选气泡 分组标题 */
   'menu.group.imageSize': '尺寸',
   'menu.group.imageAlign': '对齐',
+  'menu.group.textInImage': '图内文字',
   'menu.group.pasteAs': '粘贴为',
   'menu.group.basic': '基础',
   'menu.group.clearSelect': '选择',
@@ -1550,6 +1552,14 @@ export const MSG = {
   'menu.label.alignLeft': '左对齐',
   'menu.label.alignCenter': '居中',
   'menu.label.alignRight': '右对齐',
+  'menu.label.recognizeText': '识别文字',
+  /* ---- OCR 面板（图片块菜单的「识别文字」） ---- */
+  'ui.ocr.panelTitle': '图内文字',
+  'ui.ocr.panelEmpty': '这张图没有识别出文字',
+  'ui.ocr.retry': '重新识别',
+  'ui.ocr.close': '关闭',
+  'ui.ocr.failed': '这张图识别失败（稍后重试或换一张）',
+  'ui.ocr.unavailable': '这个宿主不支持图内文字',
   'menu.label.tag': '标签',
   'menu.label.insertView': '插入看法…',
   'menu.label.duplicate': '复制块',
@@ -1943,6 +1953,8 @@ export const MSG = {
   'ui.panel.lastCommandValue': '{name}（{via}）',
   'ui.panel.page': '页面',
   'ui.panel.pageValue': '{title}（{count} 页）',
+  'ui.panel.ocr': '图内文字',
+  'ui.panel.ocrValue': '排队 {queued} · 完成 {done} · 失败 {failed}',
 
   /* ---------------------------------------------------------------- 搜索框 */
   'ui.search.placeholder': '搜索…',
@@ -2366,6 +2378,8 @@ export const MSG = {
   'ui.search.via.link': '链接',
   'ui.search.via.anchor': '锚文本',
   'ui.search.via.asset': '文件名',
+  /** 用户可见名「图内文字」：OCR 是行话，和「文件名」同档 */
+  'ui.search.via.ocr': '图内文字',
   'ui.search.promote': '晋升为查询块',
   'ui.search.copyRef': '复制引用',
   'ui.search.open': '打开',

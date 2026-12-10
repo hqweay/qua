@@ -50,6 +50,11 @@ export interface AssetsDeps {
   insertImageBlockAfter: (blockId: string, hash: string, name?: string) => string | null
   /** **一次粘贴／一次选择里的所有图片，共用一笔撤销**（⌘Z 回到按下之前） */
   runGroup: <T>(fn: () => T) => T
+  /**
+   * **字节落库后的到达事件**（OCR）：粘贴／选文件／属性值三条路都在 `putAssetBlob`
+   * 汇流 ⇒ 只在这里通知一次。是否该算由装配层用 `eligibleOcr` 判（准入的唯一判据）。
+   */
+  ensureOcr?: (meta: AssetMeta) => void
 }
 
 export function setupAssets(deps: AssetsDeps) {
@@ -80,6 +85,11 @@ export function setupAssets(deps: AssetsDeps) {
       const meta = await assetStore.put(blob)
       // 入库成功 ⇒ 立刻登记：正文 run 与属性值这一格的首帧都能画出图／书卡
       primeAsset(meta)
+      /**
+       * **到达事件①（OCR）**：字节落库这一刻通知调度器。只对合格图片（准入判据在
+       * 装配层，与缺口游标的 SQL 同源）；入库失败的路不走到这里。
+       */
+      deps.ensureOcr?.(meta)
       return meta
     } catch (e) {
       // 解码失败（createImageBitmap 读不出尺寸）与配额/权限失败都走这里

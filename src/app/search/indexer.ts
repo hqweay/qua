@@ -10,7 +10,7 @@ import type { FtsCommitPlan, FtsCommitSource } from '../../core/storage/fts-port
 import type { FtsSource } from '../../core/search/sources.ts'
 import { META_KEYS } from '../../core/identity/library.ts'
 import type { TokenizedText } from '../../core/search/tokenizer.ts'
-import { addDependentIndex, bodiesOf, buildFtsWrites, choiceIdsOf, ftsSourceTexts, ftsTargets } from '../../core/search/rows.ts'
+import { addDependentIndex, bodiesOf, buildFtsWrites, choiceIdsOf, ftsAssetHashes, ftsSourceTexts, ftsTargets, type FtsTargets } from '../../core/search/rows.ts'
 import { ALIASES_PROP } from '../../core/model/model.ts'
 import { CHOICES_PROP } from '../../core/props/choices.ts'
 import { ftsRowKey, parseFtsRowKey } from '../../core/search/sources.ts'
@@ -74,6 +74,14 @@ export class SearchIndexer implements FtsCommitSource {
     | ((id: string) => Promise<{ content: readonly string[]; tag: readonly string[]; prop: readonly string[] }>)
     | undefined
   private readonly loadBlocks: ((ids: readonly string[]) => Promise<void>) | undefined
+  /**
+   * **OCR 文本的注入面**（派生来源：块投影不读资产库）。
+   *
+   * `ocrTextOf` 是同步查表（缓存由装配层持有）；`loadOcrTexts` 在每次重铺前
+   * 把这一批块引用到的 hash 补齐（索引与命中解释共用同一份缓存）。
+   */
+  private readonly ocrTextOf: ((hash: string) => string | undefined) | undefined
+  private readonly loadOcrTexts: ((hashes: readonly string[]) => Promise<void>) | undefined
 
   constructor(
     snapshot: SearchSnapshot | undefined,
@@ -82,6 +90,8 @@ export class SearchIndexer implements FtsCommitSource {
       ftsMapOf?: (ids: readonly string[]) => Promise<Map<string, number>>
       dependentsOf?: (id: string) => Promise<{ content: readonly string[]; tag: readonly string[]; prop: readonly string[] }>
       loadBlocks?: (ids: readonly string[]) => Promise<void>
+      ocrTextOf?: (hash: string) => string | undefined
+      loadOcrTexts?: (hashes: readonly string[]) => Promise<void>
     } = {},
   ) {
     this.map = new Map(snapshot?.map ?? [])
@@ -101,6 +111,24 @@ export class SearchIndexer implements FtsCommitSource {
     this.ftsMapOf = opts.ftsMapOf
     this.dependentsOf = opts.dependentsOf
     this.loadBlocks = opts.loadBlocks
+    this.ocrTextOf = opts.ocrTextOf
+    this.loadOcrTexts = opts.loadOcrTexts
+  }
+
+  /**
+   * 重铺前把这一批块引用到的资产文本补进缓存。
+   *
+   * 失败**不让整批失败**：OCR 是派生来源，缺它只是这一行少文本（下一轮重建会补）；
+   * 让一次资产读失败挡掉正文索引才是捡芝麻丢西瓜。
+   */
+  private async ensureOcrTexts(ws: StoredWorkspace, ids: ReadonlySet<string>): Promise<void> {
+    if (!this.ocrTextOf || !this.loadOcrTexts || ids.size === 0) return
+    try {
+      const hashes = ftsAssetHashes(ws, ids)
+      if (hashes.length > 0) await this.loadOcrTexts(hashes)
+    } catch (e) {
+      console.warn(`[search] ocr texts fetch failed: ${e instanceof Error ? e.message : String(e)}`)
+    }
   }
 
   /** 现在能不能相信 FTS（查询路径读它） */
@@ -170,7 +198,8 @@ export class SearchIndexer implements FtsCommitSource {
     ws: StoredWorkspace,
     ids: ReadonlySet<string>,
   ): Promise<{ writes: ReturnType<typeof buildFtsWrites>['writes']; nextRowid: number }> {
-    const texts = ftsSourceTexts(ws, ids)
+    await this.ensureOcrTexts(ws, ids)
+    const texts = ftsSourceTexts(ws, ids, this.ocrTextOf)
     const items = texts.map((x) => ({ id: x.key, text: x.text }))
     const tokens = items.length > 0 ? await this.tokenize(items) : new Map<string, TokenizedText>()
     const index = new Map<FtsSource, Set<string>>()
@@ -242,6 +271,26 @@ export class SearchIndexer implements FtsCommitSource {
 
     const want = new Set<string>()
     for (const ids of targets.index.values()) for (const id of ids) want.add(id)
+    return this.finishPlan(ws, targets, want)
+  }
+
+  /**
+   * **OCR 完成后的重铺计划**：只重写这些块的 `ocr` 行。
+   *
+   * 与普通增量的区别只在目标集合怎么来（这里由调用方给一批块 id，不从 op 推）；
+   * rowid 分配、映射、水位、写入形状全部走同一个 `finishPlan`，不另写一份口径。
+   * 索引未就绪 ⇒ `null`：OCR 结果仍会落资产行，等重建读到（重建也带 OCR 投影）。
+   */
+  async planOcrTexts(ws: StoredWorkspace, blockIds: readonly string[]): Promise<FtsCommitPlan | null> {
+    if (this.rebuilding || this.state !== 'ready') return null
+    const ids = new Set(blockIds.filter((id) => id !== ''))
+    if (ids.size === 0) return null
+    const targets: FtsTargets = { index: new Map([['ocr', ids]]), remove: new Map() }
+    return this.finishPlan(ws, targets, ids)
+  }
+
+  /** 计划尾段：补映射、算文本（含 OCR）、分词、产写行与水位。`plan` 与 `planOcrTexts` 共用 */
+  private async finishPlan(ws: StoredWorkspace, targets: FtsTargets, want: Set<string>): Promise<FtsCommitPlan | null> {
     // 目标块的现有映射按块查（工作集模式下内存里没有整张映射）；水位被取回的 rowid 抬高
     let lookup = this.map
     if (this.ftsMapOf && want.size > 0) {
@@ -259,7 +308,11 @@ export class SearchIndexer implements FtsCommitSource {
         return null
       }
     }
-    const texts = ftsSourceTexts(ws, want)
+    // OCR 文本在资产库里：重铺前把这一批引用到的 hash 补进缓存（与命中解释同一份）
+    const ids = new Set<string>()
+    for (const set of targets.index.values()) for (const id of set) ids.add(id)
+    await this.ensureOcrTexts(ws, ids)
+    const texts = ftsSourceTexts(ws, ids, this.ocrTextOf)
     const items = texts.map((x) => ({ id: x.key, text: x.text }))
     const tokens = items.length > 0 ? await this.tokenize(items) : new Map<string, TokenizedText>()
     const built = buildFtsWrites(targets, tokens, lookup, this.rowid, bodiesOf(texts))

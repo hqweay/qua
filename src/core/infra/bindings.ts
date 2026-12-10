@@ -296,6 +296,8 @@ export const BINDINGS: Binding[] = [
   { command: 'core.block/set-asset-align', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/2', order: 10, layer: 'core', args: { align: 'l' }, label: t('menu.label.alignLeft'), actsOn: 'block', icon: 'lucide:align-center' },
   { command: 'core.block/set-asset-align', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/2', order: 20, layer: 'core', args: { align: 'c' }, label: t('menu.label.alignCenter'), actsOn: 'block', icon: 'lucide:align-center' },
   { command: 'core.block/set-asset-align', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/2', order: 30, layer: 'core', args: { align: 'r' }, label: t('menu.label.alignRight'), actsOn: 'block', icon: 'lucide:align-center' },
+  /** 图内文字：只读面板（搜索侧的「图内文字」来路同一份文本） */
+  { command: 'core.image/recognize-text', kind: 'menu', when: 'blockMenuTarget && blockIsImage', group: 'blockImage/3', order: 10, layer: 'core', label: t('menu.label.recognizeText'), actsOn: 'block', icon: 'lucide:text-search' },
   /**
    * 代码块的语言：**一族预设值，由语言表生成**（`core/infra/code-lang.ts` 是唯一清单）。
    * 选中即写 `_lang`，正文与代码文档都不动。

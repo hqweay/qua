@@ -441,6 +441,13 @@ export interface App {
   /** **图片块的对齐**（`l`／`c`／`r`）：只在窄于铺满时看得出来，缺键＝左 */
   setAssetAlign(blockId: string, align: 'l' | 'c' | 'r'): boolean
   /**
+   * **「识别文字」只读面板**（图片块菜单的入口；v1 唯一的 OCR 露面）。
+   *
+   * 未算／过期时先触发一次计算（交互道），算完再开面板；失败走既有 toast。
+   * 面板归装配层（命令 handler 不碰 DOM）。
+   */
+  showOcrPanel(blockId: string): void
+  /**
    * **给 `asset` 属性值选一份本地资源**：只入库，把内容 hash 交给回调写值。
    *
    * 与 `pickImage` 的分界只有一条：那条路最终往正文插 `AssetRun`（要先有光标落点），

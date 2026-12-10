@@ -141,7 +141,7 @@ import {
 import { drawAssetBody } from './view/editor/asset-body.ts'
 import type { ReaderFaceDeps } from './ui/reader/reader-face.ts'
 import { blockLabel } from './core/relations/ref.ts'
-import { assetKindOf, assetMetaFrom, bookKindOf, type AssetMeta } from './core/infra/assets.ts'
+import { assetKindOf, assetMetaFrom, assetUrl, bookKindOf, type AssetMeta } from './core/infra/assets.ts'
 import { createIpcAdapter, type LibraryBridge } from './core/storage/ipc-adapter.ts'
 import { familyOf } from './core/infra/diag-events.ts'
 import type { FtsCommitSource } from './core/storage/fts-port.ts'
@@ -149,6 +149,15 @@ import { createSearchService, type SearchService, type SearchSnapshot } from './
 import { FTS_SOURCES, ftsRowKey, type FtsSource } from './core/search/sources.ts'
 import { describeHit, type HitView } from './app/search/hits.ts'
 import { recentBlocks } from './app/search/recents.ts'
+import { createOcrTextCache } from './app/ocr/text-cache.ts'
+import { createOcrStore } from './core/storage/ocr-client.ts'
+import { createOcrClient } from './app/ocr/client.ts'
+import { createOcrManager, type OcrManager } from './app/ocr/manager.ts'
+import { createOcrCommit } from './app/ocr/commit.ts'
+import { eligibleOcr } from './core/ocr/gate.ts'
+import { OCR_REV } from './core/ocr/rev.generated.ts'
+import { assetHashesOf } from './core/search/ocr-source.ts'
+import { openOcrPanel } from './ui/overlay/ocr-panel.ts'
 import {
   createDeviceStore,
   createLibrarySettingsPort,
@@ -619,22 +628,32 @@ const searchSnapshot: SearchSnapshot | undefined = worksetBoot
     }
   : undefined
 
+/**
+ * **OCR 的两样装配**（派生来源：不进块投影、不进资产索引）：
+ *   · 缓存：索引重铺、命中解释、面板共用一份；
+ *   · 窄读面：缺口游标／单 hash 状态／批量文本／引用方反查（桌面才有，web 全退化）。
+ */
+const ocrTextCache = createOcrTextCache()
+const ocrStore = createOcrStore(LIBRARY_BRIDGE)
+
+/** 命中块按 id 连祖先链装进工作集（⌘K 的结果呈现要块对象）；OCR 提交也复用它 */
+const loadBlocksById = async (ids: readonly string[]): Promise<void> => {
+  if (!libraryClient || !workset || ids.length === 0) return
+  const loadedBefore = new Set(ids.filter((id) => blocks.isLoaded(id)))
+  const r = await libraryClient.tree(ids, false)
+  if (r.status === 'ok') {
+    workset.loadBlocks(r.value, true)
+    // 只给「这次才装进来的」块涂未知：已经在内存里的可能已读过子树，别让它白补读
+    workset.markChildrenUnknown(blockRowIds(r.value).filter((id) => !loadedBefore.has(id)))
+  } else console.warn('[search] hit load failed:', r.status === 'error' ? r.error : r.status)
+}
+
 search = createSearchService({
   bridge: LIBRARY_BRIDGE,
   forest: () => ws.blocks,
   snapshot: searchSnapshot,
   isPartial: () => blocks.partial,
-  // 命中块按 id 连祖先链装进工作集（⌘K 的结果呈现要块对象）
-  loadBlocks: async (ids) => {
-    if (!libraryClient || !workset || ids.length === 0) return
-    const loadedBefore = new Set(ids.filter((id) => blocks.isLoaded(id)))
-    const r = await libraryClient.tree(ids, false)
-    if (r.status === 'ok') {
-      workset.loadBlocks(r.value, true)
-      // 只给「这次才装进来的」块涂未知：已经在内存里的可能已读过子树，别让它白补读
-      workset.markChildrenUnknown(blockRowIds(r.value).filter((id) => !loadedBefore.has(id)))
-    } else console.warn('[search] hit load failed:', r.status === 'error' ? r.error : r.status)
-  },
+  loadBlocks: loadBlocksById,
   // 依赖方走全库（改名/清除的低频路径）：未装载依赖块的 FTS 行也住着旧名字
   dependentsOf: async (id) => {
     if (!libraryClient) return { content: [], tag: [], prop: [] }
@@ -654,7 +673,101 @@ search = createSearchService({
     }
     return out
   },
+  /** 索引重铺与命中解释共用同一份 OCR 文本缓存 */
+  ocrTextOf: (hash) => ocrTextCache.get(hash),
+  loadOcrTexts: async (hashes) => {
+    ocrTextCache.merge(await ocrStore.texts(hashes), hashes)
+  },
+  /**
+   * 命中批次的一次性预取：`describeHit` 是同步的，逐条回查资产库就是 N 次往返。
+   * 这里按命中块的三源引用把 hash 收齐、批读一次（与索引侧读的是同一份文本）。
+   */
+  prepareHitsOcr: async (ids) => {
+    const hashes = new Set<string>()
+    for (const id of ids) {
+      const b = kb.get(id)
+      if (!b) continue
+      for (const hash of assetHashesOf(b, (x) => kb.get(x))) hashes.add(hash)
+    }
+    if (hashes.size === 0) return
+    const list = [...hashes]
+    ocrTextCache.merge(await ocrStore.texts(list), list)
+  },
 })
+
+/**
+ * **OCR 调度器**（桌面库才建）：交互道（入库/同步落地）＋ 后台缺格游标。
+ * 提交时把资产行标记与这批 FTS 行放进同一次 save（同事务）。
+ */
+const ocrCommit = createOcrCommit({
+  save: LIBRARY_BRIDGE?.save
+    ? (writes, opts) => LIBRARY_BRIDGE!.save(writes, opts as Parameters<LibraryBridge['save']>[1])
+    : null,
+  refBlocks: (hashes) => ocrStore.refBlocks(hashes),
+  texts: (hashes) => ocrStore.texts(hashes),
+  loadBlocks: loadBlocksById,
+  find: (id) => kb.get(id),
+  plan: async (ids) => (search ? search.indexer.planOcrTexts(ws, ids) : null),
+  cache: ocrTextCache,
+})
+const ocrManager: OcrManager | null = LIBRARY_BRIDGE?.save
+  ? createOcrManager({
+      port: createOcrClient(),
+      store: ocrStore,
+      rev: OCR_REV,
+      urlOf: assetUrl,
+      cache: ocrTextCache,
+      commit: ocrCommit,
+    })
+  : null
+
+/**
+ * **同步落地的到达事件**（两条之一；另一条在 `putAssetBlob`）：只对图片、只对合格的
+ * 字节调 `ensure`——准入判据是 `eligibleOcr`（与缺口游标的 SQL 同源）。
+ * 不能靠开库扫描兜这条：新设备的图全在扫描之后落行（启动同步晚于 session 建立）。
+ */
+const ensureOcrForMetas = (metas: readonly AssetMeta[]): void => {
+  if (!ocrManager) return
+  for (const meta of metas) {
+    if (!eligibleOcr({ mime: meta.mime, size: meta.size, ...(meta.w !== undefined ? { w: meta.w } : {}), ...(meta.h !== undefined ? { h: meta.h } : {}) })) continue
+    ocrManager.ensure(meta.hash)
+  }
+}
+
+/**
+ * **「识别文字」面板的装配落点**（命令 handler 不碰 DOM）。
+ *
+ * 打开即用：缓存里没有就先算一次（交互道，等结果；长图可能几秒，面板随后出现）。
+ * 失败走既有 toast——不打开空面板冒充「没有文字」（那是两种不同的状态）。
+ * 「重新识别」= `force`：绕过持久态与负缓存，已完成也重算。
+ */
+const showOcrPanel = (blockId: string, force = false): void => {
+  if (!ocrManager) {
+    app.toast(t('ui.ocr.unavailable'), 'warn')
+    return
+  }
+  const b = kb.get(blockId)
+  if (!b) return
+  const hash = assetHashesOf(b, (id) => kb.get(id))[0]
+  if (!hash) {
+    app.toast(t('ui.ocr.unavailable'), 'warn')
+    return
+  }
+  const label = blockLabel(b, (id) => kb.get(id))
+  void (async () => {
+    try {
+      let text = ocrTextCache.get(hash)
+      if (force || text === undefined) {
+        await ocrManager.recognizeNow(hash, { force })
+        text = ocrTextCache.get(hash)
+      }
+      openOcrPanel({ label, text: text ?? '', onRetry: () => showOcrPanel(blockId, true) })
+    } catch (e) {
+      console.warn(`[ocr] panel failed: ${e instanceof Error ? e.message : String(e)}`)
+      app.toast(t('ui.ocr.failed'), 'warn')
+    }
+  })()
+}
 
 /** 选项使用者的库读面：问不到就不记事实，purge 继续保持拒绝 */
 const libraryDependents: LibraryDependents = async (id) => {
@@ -1255,6 +1368,7 @@ const { chrome, editorEl, applyChrome, paintTopbarNav, paintSync, resolvedTheme,
   getActiveBlock: () => activeBlock(),
   getPageTitle: (p) => pageTitle(p),
   getDomStats: () => diag.domStats(),
+  getOcrStats: () => ocrManager?.stats() ?? null,
   $,
   getWs: () => ws,
   getMainEd: () => mainEd,
@@ -1387,8 +1501,8 @@ const searchFaceDeps = (): SearchFaceDeps => {
     // 引擎现取：索引状态会变（ready 才信 FTS，否则扫描降级——面自己把降级说明白）。
     // 工作集模式下「扫描」由服务挡成显式空（不扫工作集给假结果）
     query: (text, limit) => (search ?? { query: async () => ({ hits: [], mode: 'scan' as const }) }).query(text, limit),
-    // 行怎么说与 ⌘K 浮层同一份
-    describe: (hit, term) => describeHit(kb, hit, term),
+    // 行怎么说与 ⌘K 浮层同一份；OCR 文本取命中批次已预取的同一份缓存
+    describe: (hit, term) => describeHit(kb, hit, term, (hash) => ocrTextCache.get(hash)),
     openBlock: (id, place) => app.openBlock(id, place ?? 'center'),
     // 晋升：把词写进 {text} 条件建查询块（与手建同一份创建路径，落森林顶层，一笔回滚）
     promote: (term) => app.createQuery(term, { where: { text: term } }),
@@ -1403,7 +1517,7 @@ const searchFaceDeps = (): SearchFaceDeps => {
     // 只取前 N 块再投影（不先对整片森林排序）：结果与「全量排序后 slice」逐条相同
     recents: (limit) =>
       recentBlocks({ roots: ws.blocks }, limit)
-        .map((b) => describeHit(kb, { blockId: b.id, score: 0 }, ''))
+        .map((b) => describeHit(kb, { blockId: b.id, score: 0 }, '', (hash) => ocrTextCache.get(hash)))
         .filter((v): v is HitView => v !== null),
     // 保存的搜索是**库态**：换机器还在、换库不串；只存原始查询串，未来语法原样保存
     savedSearches: () => prefs().savedSearches,
@@ -2138,6 +2252,12 @@ async function runSyncOnce(): Promise<
        * 却会打断正在输入的那一行，并多付一次全屏测量。
        */
       primeFetchedAssets(fetched)
+      /**
+       * **到达事件②（OCR）**：同步落地的字节。不能靠开库缺格扫描兜这条——
+       * `session.ts` 的补尺寸/重建在 session 建立时跑，而启动同步在 renderer 启动后
+       * 才跑；新设备 bootstrap 的图全在扫描之后落行，靠扫只能等下一次启动。
+       */
+      ensureOcrForMetas(fetched)
     }
     /**
      * 不在 `fetched` 里的引用结束了「在途」：远端没有、读不出、或这一轮没轮到。
@@ -3192,6 +3312,8 @@ const assets = setupAssets({
   insertImageBlockAfter: (blockId, hash, name) => ed.insert.insertAssetBlockAfter(blockId, hash, name),
   /** 一次粘贴里的几张图共用一个撤销条目 */
   runGroup: <T,>(fn: () => T): T => app.runGroup(fn),
+  /** 到达事件①：字节入库（粘贴／选文件／属性值）→ OCR 交互道 */
+  ensureOcr: (meta) => ensureOcrForMetas([meta]),
 })
 
 
@@ -3201,6 +3323,25 @@ const assets = setupAssets({
  * （工作集模式下「重建/扫描都不做」的门在服务里：`SearchDeps.isPartial`。）
  */
 if (boot.status === 'ok') search.start()
+
+/**
+ * **开库／恢复／旧库升级的 OCR 兜底：缺格游标**（第三个触发粒度）。
+ *
+ * 顺序纪律：后台道等 FTS 重建结束（ready 或「重建跑完但没成功」）再起——两条 O(N)
+ * 的活不重叠。已有索引时不等；没有就主动排一轮重建再等它落定（`rebuild` 是幂等的，
+ * 这里只排一次；部分装载模式由服务自己挡掉，游标就绪但计划为空，标记照落）。
+ * 交互道（粘贴／同步落地）不受这个门限制。
+ */
+if (ocrManager) {
+  const manager = ocrManager
+  /**
+   * 已有索引直接放行；盘上库还没索引就先排一轮重建再等它落定。种子／换库那条路
+   * 不在这里建索引（第一笔 replace 之后由服务自己排），后台道先跑——它只写资产行，
+   * 索引行等重建时按同一份组合投影补回来。
+   */
+  const settled = boot.status === 'ok' && search.status() !== 'ready' ? search.rebuild() : Promise.resolve()
+  void settled.finally(() => manager.startBackground(() => search?.status() !== 'building'))
+}
 
 /* ------------------------------------------------------------ 关闭握手（Electron 库面） */
 
@@ -4316,6 +4457,7 @@ const app: App = {
   setBlockType: (blockId, typeId, lang) => applyBlockType(blockId, typeId, lang),
   setAssetWidth: (blockId, width) => setAssetWidth(blockId, width),
   setAssetAlign: (blockId, align) => setAssetAlign(blockId, align),
+  showOcrPanel: (blockId) => showOcrPanel(blockId),
   setCalloutVariant: (blockId, variant) => setCalloutVariant(blockId, variant),
   convertToQuote: (blockId, variant) => convertToQuote(blockId, variant),
   /** 复制一块到它自己后面；正文里沿用编辑器（落点结构判据），记录面走库级插入。 */

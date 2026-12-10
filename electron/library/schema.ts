@@ -192,13 +192,19 @@ create index if not exists idx_op_log_at on ${DB_TABLES.opLog}(at);
 -- also gives us: files only ever grow, rows are written after the file lands, so
 -- "every row has a file" always holds -- a DB rollback only ever leaves orphans,
 -- never a broken reference.
+-- OCR text lives on the asset row (not a second table): its lifetime is the row's,
+-- deleting the blob takes the text with it. NULL = not computed yet, '' = computed
+-- and genuinely empty, non-NULL text = computed. ocr_rev is the revision of the
+-- whole f() pipeline; a mismatch means "stale, recompute".
 create table if not exists ${DB_TABLES.assets} (
   hash text primary key,
   mime text not null,
   size integer not null,
   w integer,
   h integer,
-  added_at integer not null
+  added_at integer not null,
+  ocr_text text,
+  ocr_rev integer
 );
 -- Sync bookkeeping: one row per received pack, holding the cursor vector that pack
 -- was produced against. Merge asks "had the writer of this cell already seen that

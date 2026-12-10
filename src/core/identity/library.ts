@@ -89,12 +89,15 @@ export const LIBRARY_FORMAT = 1
  * v25 加 **purge 墓碑两张表**（`sync_purged`／`sync_purge_pack`）：彻底删除成为库级事实，
  * 随包与快照清单传播；两张都是同步层推导物（丢了只退化成「对端留鬼影」的下线，
  * 不影响内容行）。只加表、不搬内容。
+ * v26 给 `assets` 加 **OCR 两列**（`ocr_text`／`ocr_rev`）：图内文字是资产的派生来源，
+ * 生命周期同资产行；`ocr_rev` 与当前不符 ＝ 待补算。索引面多一路来源（`ocr`），
+ * 所以同时清空派生索引、状态落回 `pending`（与 v18 同一条做法）。内容不动。
  *
  * **不写数据迁移**：原型不做旧数据迁移，旧库作废重 seed（`judgeDbVersion` 判到
  * `migrate` 时跑 `MIGRATIONS` 里那一步**只丢旧形状、不搬数据**的 DDL）。
  * `user_version` 只增不减。
  */
-export const DB_SCHEMA_VERSION = 25
+export const DB_SCHEMA_VERSION = 26
 
 /**
  * **派生路径的编码版本**（落 `meta.derived_path_version`）。

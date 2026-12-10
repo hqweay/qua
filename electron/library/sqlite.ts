@@ -47,6 +47,7 @@ import {
   derivedPlanParams,
   type DerivedPlan,
 } from '../../src/core/storage/derived-plans.ts'
+import type { OcrCommitRow } from '../../src/core/ocr/gate.ts'
 import { DDL, DERIVED_DDL, FTS_DDL, GRAM_DDL } from './schema.ts'
 import { MIGRATIONS, type Migration } from './migrations.ts'
 import { readMeta, writeMeta } from './meta.ts'
@@ -498,11 +499,19 @@ export function applyRowWrites(
      * 与行写入同一个事务：崩溃不会留下「行删了、墓碑没写」的半状态。
      */
     purged?: readonly string[]
+    /**
+     * **这一批完成的 OCR 结果**（资产行上的 `ocr_text`／`ocr_rev`）。
+     *
+     * 必须与它认证的那批 `BlockFTS`／`BlockFTSMap` 行**同一个事务**：两次独立写会留下
+     * 「标记 done、索引缺行」的缺口，而游标再也不选它 —— 静默且永久。
+     */
+    ocr?: readonly OcrCommitRow[]
   } = {},
 ): number {
   const plans = opts.plans ?? []
   const purged = opts.purged ?? []
-  if (writes.length === 0 && plans.length === 0 && purged.length === 0) return 0
+  const ocr = opts.ocr ?? []
+  if (writes.length === 0 && plans.length === 0 && purged.length === 0 && ocr.length === 0) return 0
   let changed = 0
   inTransaction(db, () => {
     for (const w of writes) changed += runWrite(db, w)
@@ -527,6 +536,13 @@ export function applyRowWrites(
     if (purged.length > 0) markPurged(db, purged, Date.now())
     if (opts.snapshotAll === true) setSnapshotAll(db)
     if (opts.snapshotRoots !== undefined) markSnapshotDirty(db, opts.snapshotRoots, Date.now())
+    for (const row of ocr) {
+      changed += Number(
+        db
+          .prepare(`update ${DB_TABLES.assets} set ocr_text = ?, ocr_rev = ? where hash = ?`)
+          .run(row.text, row.rev, row.hash).changes,
+      )
+    }
   })
   return changed
 }

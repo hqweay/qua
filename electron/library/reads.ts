@@ -422,6 +422,36 @@ export function readFtsMapRows(db: DatabaseSync, blockIds: readonly string[]): {
   }[]
 }
 
+/**
+ * **引用了这些资产 hash 的候选块 id**（OCR 完成后的反查；只给超集）。
+ *
+ * 三路与 `core/sync/asset-refs.ts` 同形：正文里的 `asset` run、`_asset` 身体槽、
+ * 属性值。SQL 只做**包含判断**（正文串的子串、属性值是那个串），返回的是候选；
+ * 判定留给渲染层的 `blockRefsAsset`（那一份判据不在这里再写一遍，也不猜形状）。
+ *
+ * 布局上的理由与 `dependentsOf` 相同：重复引用会让三路 union 出重复 id，`union`
+ * 去重；上限挡的是「一次问整库」——一次 OCR 批次几十个 hash，候选量小。
+ */
+export function readAssetBlockRefs(db: DatabaseSync, hashes: readonly string[]): string[] {
+  const uniq = [...new Set(hashes.filter((h) => typeof h === 'string' && h !== ''))].slice(0, 500)
+  if (uniq.length === 0) return []
+  const inList = uniq.map(() => '?').join(',')
+  const rows = db
+    .prepare(
+      `select id from Block where ${uniq.map(() => 'instr(content, ?) > 0').join(' or ')}
+       union
+       select block from BlockProperty where value in (${inList})
+       limit 5000`,
+    )
+    .all(...uniq, ...uniq) as { id?: string; block?: string }[]
+  const out: string[] = []
+  for (const r of rows) {
+    const id = r.id ?? r.block
+    if (typeof id === 'string' && id !== '') out.push(id)
+  }
+  return out
+}
+
 /** 依赖方（正文引用／标签成员／属性值三路分类）：FTS 重铺与反链共用这一份口径 */
 export function readDependents(
   db: DatabaseSync,

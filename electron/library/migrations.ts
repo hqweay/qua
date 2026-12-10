@@ -466,6 +466,34 @@ export const MIGRATIONS: Migration[] = [
       db.exec(BASE_DDL)
     },
   },
+  {
+    to: 26,
+    up: (db) => {
+      /**
+       * **资产行多两列**（`ocr_text`／`ocr_rev`）：图内文字是资产的派生来源，
+       * 生命周期与资产行同构（删行带走文本）。只加列、不搬内容；`ocr_text` 为空
+       * ＝「还没算」，缺格游标由此把整库图片补算一遍。
+       *
+       * 同时把全文索引打回 `pending`：索引面多了一路来源（`ocr`），存量库的
+       * `fts_state='ready'` 会被继续相信，而新来源一行都还没有。做法与 v18 相同
+       * （v18 加锚文本／文件名两路来源）：清空派生表、水位归零、状态落回 pending。
+       * 内容与资产字节一个字节不动。
+       */
+      const hasCol = (table: string, col: string): boolean =>
+        (db.prepare(`pragma table_info(${table})`).all() as { name: string }[]).some((r) => r.name === col)
+      if (!hasCol(DB_TABLES.assets, 'ocr_text')) {
+        db.exec(`alter table ${DB_TABLES.assets} add column ocr_text text`)
+      }
+      if (!hasCol(DB_TABLES.assets, 'ocr_rev')) {
+        db.exec(`alter table ${DB_TABLES.assets} add column ocr_rev integer`)
+      }
+      db.exec(`delete from ${DB_TABLES.blockFts}`)
+      db.exec(`delete from ${DB_TABLES.blockGram}`)
+      db.exec(`delete from ${DB_TABLES.blockFtsMap}`)
+      writeMeta(db, META_KEYS.ftsState, 'pending')
+      writeMeta(db, META_KEYS.ftsRowidSeq, '0')
+    },
+  },
 ]
 
 /**

@@ -49,6 +49,11 @@ export interface BadgeSnapshot extends BadgeSummary {
   savedAt: number
   ctx: CtxKeys
   keyTrace: { key: string; hit: string; when: string; ok: boolean }[]
+  /**
+   * **OCR 队列读数**（诊断面一行）：「还在补算」要可观察——排队数、本次完成、
+   * 本次运行失败（失败不落盘，重开即忘）。`null` ＝ 这个宿主没有 OCR（web）。
+   */
+  ocr: { queued: number; done: number; failed: number } | null
 }
 
 export interface BadgeHost {
@@ -119,6 +124,9 @@ export function createBadge(host: BadgeHost): Badge {
       [t('ui.panel.page'), t('ui.panel.pageValue', { title: s.pageTitle || t('ui.page.untitled'), count: s.pageCount })],
       ['localStorage', `${s.storageKB.toFixed(1)} KB @ ${new Date(s.savedAt).toLocaleTimeString()}`],
     ]
+    // OCR 队列：只在有 OCR 的宿主上露面（web 为 null）。失败不落盘，重开即忘——
+    // 「还在补算」与「这一会话失败了几张」都只能从这里看。
+    if (s.ocr) kv.push([t('ui.panel.ocr'), t('ui.panel.ocrValue', { ...s.ocr })])
     const trace = s.keyTrace.slice(-6).reverse()
     const stateRows = kv.map(([k, v]) => `<span class="k">${k}</span><span>${escapeHtml(v)}</span>`).join('')
     const ctxRows = Object.entries(s.ctx)
