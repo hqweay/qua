@@ -358,10 +358,8 @@ export function fieldTextOf(r: ViewRecord, key: string, resolve?: (value: unknow
     const v = r.derived?.[SHARED_TAGS_COLUMN]
     return Array.isArray(v) ? v.map((x) => String(x)).join(' ') : ''
   }
-  if (key === CREATED_COLUMN || key === MODIFIED_COLUMN) {
-    const at = key === CREATED_COLUMN ? r.block.created : r.block.modified
-    return new Date(at).toLocaleDateString(collatorLocale())
-  }
+  // 引擎时刻列（created/modified）不在这里：它们是块上的必填字段、不是 `values` 槽；
+  // 视图层用 `stampTimeMs` 画（表格的专用分支），这里只投影 `values` 与派生列。
   const v = r.values[key]
   if (v === undefined || v === null) return ''
   if (resolve) {

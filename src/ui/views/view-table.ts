@@ -26,13 +26,13 @@ import {
   blockRefsAsset,
   cardinalityOf,
   choicesOf,
-  clockLabel,
   displayNameOf,
   hasValue,
   liveChildren,
   propDisplayLabels,
   propKindOf,
   propLabel,
+  stampTimeMs,
 } from '../../core/index.ts'
 import { choiceCells, ChoiceLookupIndex, type ChoiceLookup, type FieldRow } from '../../core/props/props.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -1035,7 +1035,7 @@ export class ViewTable {
     if (key === CREATED_COLUMN || key === MODIFIED_COLUMN) {
       const box = document.createElement('div')
       box.className = 'tv-time'
-      box.textContent = clockLabel(key === CREATED_COLUMN ? r.block.created : r.block.modified)
+      box.textContent = stampTimeMs(key === CREATED_COLUMN ? r.block.created : r.block.modified)
       return box
     }
     /**

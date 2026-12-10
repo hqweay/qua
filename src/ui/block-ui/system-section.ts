@@ -7,7 +7,7 @@
  * 系统段由引擎记账（创建／修改时刻是块上的必填墙钟字段，写入归写路径不归界面），段只读不写、也不提供任何写入口。
  */
 import type { Block } from '../../core/index.ts'
-import { clockLabel } from '../../core/index.ts'
+import { stampTimeMs } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { sectionHead } from './props-chrome.ts'
 
@@ -26,7 +26,7 @@ export function systemSection(target: Block): HTMLElement {
     const line = document.createElement('span')
     line.className = 'prop-system-line'
     line.dataset.systemField = key
-    line.textContent = `${t(key === 'created' ? 'ui.props.createdAt' : 'ui.props.modifiedAt')} ${clockLabel(at) || t('ui.props.timeUnknown')}`
+    line.textContent = `${t(key === 'created' ? 'ui.props.createdAt' : 'ui.props.modifiedAt')} ${stampTimeMs(at) || t('ui.props.timeUnknown')}`
     value.appendChild(line)
   }
   box.appendChild(value)

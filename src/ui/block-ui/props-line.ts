@@ -20,7 +20,7 @@
  *    归属要编辑时才用得上，点行进面板再看。装饰点还会与块标的身份点撞形。
  */
 import { t } from '../../core/infra/msg.ts'
-import { assetRefsOf, enginePropText, isEngineProp, propValueText, valueItemsOf, valueListOf } from '../../core/index.ts'
+import { assetRefsOf, enginePropText, isEngineProp, propValueText, stampTimeValue, valueItemsOf, valueListOf } from '../../core/index.ts'
 import type { BelowFields, FieldRow, PropsLineDensity } from '../../core/index.ts'
 import { activateAssetRef, assetRefSummary, makeAssetThumb } from './asset-value.ts'
 
@@ -77,6 +77,11 @@ export function fieldRowText(row: FieldRow, refLabel: (id: string) => string): s
       .join('、')
   }
   if (row.value === undefined || row.value === null || row.value === '') return ''
+  /**
+   * 日期/日期时间按**值形状**投影（日值不画时钟、带刻的不吞时刻）；认不出的形状
+   * 原样显示——数据不静默消失。与元数据/表格共用同一档（`stampTimeValue`）。
+   */
+  if (row.kind === 'date') return stampTimeValue(row.value) ?? String(row.value)
   return propValueText({ id: row.propId, kind: row.kind }, row.value, { refLabel }) ?? String(row.value)
 }
 

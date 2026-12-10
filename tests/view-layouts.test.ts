@@ -168,8 +168,8 @@ test('年/周网格与锚点平移：周一为周首，切尺度不换锚日', (
   assert.equal(shiftAnchor('2026-10-07', 'year', 1), '2027-01-01')
 })
 
-test('fieldTextOf：标题／标签／子块数／时刻各按各的口径，值不是字符串也能显示', () => {
-  const b = { ...mkBlock('这是一条'), children: [mkBlock('a'), mkBlock('b')], created: Date.parse('2026-10-01T10:00:00+08:00') }
+test('fieldTextOf：标题／标签／子块数／值各按各的口径，值不是字符串也能显示', () => {
+  const b = { ...mkBlock('这是一条'), children: [mkBlock('a'), mkBlock('b')] }
   const tag = { ...mkBlock('任务'), props: {} }
   const r: ViewRecord = { block: b, path: [], title: '这是一条', tags: [tag], values: { n: 3, arr: ['甲', '乙'], obj: { k: 1 } } }
   assert.equal(fieldTextOf(r, TITLE_COLUMN), '这是一条')
@@ -178,7 +178,6 @@ test('fieldTextOf：标题／标签／子块数／时刻各按各的口径，值
   assert.equal(fieldTextOf(r, 'n'), '3')
   assert.equal(fieldTextOf(r, 'arr'), '甲 乙')
   assert.equal(fieldTextOf(r, 'obj'), '{"k":1}', '对象退化成 JSON 也不许空白')
-  assert.ok(fieldTextOf(r, CREATED_COLUMN).length > 0, '时刻列给本地日期')
   assert.equal(fieldTextOf(r, '没有这一槽'), '')
 })
 
