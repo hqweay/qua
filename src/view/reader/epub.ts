@@ -151,10 +151,17 @@ function readerColors(): ReaderColors {
 
 function readerStyle(c: ReaderColors): string {
   return [
+    // 根字号只缩放相对单位：书里用绝对 px 定的字号不会跟着变（流式排版的常见写法是 em）
+    `html { font-size: calc(100% * var(--qua-reader-font-scale, 1)); }`,
     `::selection { background: ${c.sel}; color: inherit; }`,
     `::highlight(${CITE_HIGHLIGHT}) { background: ${c.cite}; }`,
     `::highlight(${FLASH_HIGHLIGHT}) { background: ${c.flash}; }`,
   ].join('\n')
+}
+
+/** 字号写在文档根的变量上：注入的样式表读它，换字号不必重写整份样式。 */
+function applyFontScale(doc: Document, scale: number): void {
+  doc.documentElement?.style.setProperty('--qua-reader-font-scale', String(scale))
 }
 
 /** 只加一条 head 里的 style：body 结构不变，CFI 仍指向同一段字 */
@@ -238,10 +245,14 @@ class EpubReader implements ReaderEngine {
   private themeObs: MutationObserver | null = null
   private colors: ReaderColors = { sel: '', cite: '', flash: '' }
   private highlightWindows = new Set<Window>()
+  /** 根字号倍率；只影响相对单位（书内绝对 px 不跟随） */
+  private fontScale = 1
 
   constructor(opts: ReaderEngineOptions) {
     this.url = opts.url
     this.initial = opts.initial
+    const scale = opts.fontScale
+    this.fontScale = typeof scale === 'number' && Number.isFinite(scale) && scale > 0 ? scale : 1
   }
 
   get pages(): number {
@@ -322,6 +333,39 @@ class EpubReader implements ReaderEngine {
     }
   }
 
+  /**
+   * 改根字号并就地重排。
+   *
+   * 不重挂 section：重挂会丢选区、丢滚动锚，还会多攒一批 blob URL。已挂的 frame
+   * 改根变量后实测高度；未挂的节拿比例估算，等滚到再校正——不为了字号把所有
+   * 章节强制挂一遍（那是打开一本 1000 节的书最贵的一步）。
+   */
+  setFontScale(scale: number): void {
+    if (!Number.isFinite(scale) || scale <= 0) return
+    if (Math.abs(scale - this.fontScale) < 1e-6) return
+    const prev = this.fontScale
+    this.fontScale = scale
+    const ratio = scale / prev
+    const host = this.host
+    const before = host?.scrollTop ?? 0
+    for (let i = 0; i < this.heights.length; i++) {
+      this.heights[i] = Math.max(120, this.heights[i] * ratio)
+      this.slots[i]?.style.setProperty('--slot-h', String(this.heights[i]))
+    }
+    for (let i = 0; i < this.frames.length; i++) {
+      const frame = this.frames[i]
+      if (!frame) continue
+      const doc = frame.contentDocument
+      if (doc) applyFontScale(doc, scale)
+      this.fitFrame(i)
+    }
+    if (host) {
+      // 程序化改布局不是「用户滚到这里」：安静期内恢复位置，不写进度
+      this.progress?.suspend()
+      host.scrollTop = before * ratio
+    }
+  }
+
   private async mountSection(index: number): Promise<void> {
     if (this.frames[index] || this.mounting.has(index) || this.destroyed) return
     const section = this.book?.sections[index]
@@ -334,6 +378,7 @@ class EpubReader implements ReaderEngine {
       rewriteResources(doc, section.id, entries, this.blobs)
       injectCsp(doc)
       injectReaderStyle(doc, this.colors)
+      applyFontScale(doc, this.fontScale)
       const html = new XMLSerializer().serializeToString(doc)
 
       const frame = document.createElement('iframe')

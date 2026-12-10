@@ -67,9 +67,12 @@
   border-radius: var(--ui-radius-sm);
   color: var(--ui-text-tertiary);
 }
-.reader-tool:hover {
+.reader-tool:not(:disabled):hover {
   background: var(--ui-accent-soft);
   color: var(--ui-text);
+}
+.reader-tool:disabled {
+  opacity: 0.4;
 }
 
 /* `hidden` 是 UA 样式，会被上面的 display:inline-flex 盖过：显式收掉 */

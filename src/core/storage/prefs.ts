@@ -59,6 +59,25 @@ export function readingFractionOf(p: ReadingProgress | undefined): number | null
 }
 
 /**
+ * EPUB 的阅读字号档（根字号倍率）。
+ *
+ * 只做三档、不做滑杆：阅读偏好是「这台机器怎么读」，与主题同一层；三档足够
+ * 覆盖小/标准/大，而滑杆会让每一本书都在一个连续值上漂。PDF 不在这一轴——
+ * 固定版式的「放大」是整页缩放，不是字号。
+ */
+export const READER_FONT_SCALES = [0.85, 1, 1.2] as const
+
+/** 缺省 1；坏值/越界值吸附到最近的一档，不把非法值带进引擎。 */
+export function normalizeReaderFontScale(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return 1
+  let best: number = 1
+  for (const s of READER_FONT_SCALES) {
+    if (Math.abs(s - v) < Math.abs(best - v)) best = s
+  }
+  return best
+}
+
+/**
  * 一条**保存的搜索**：用户主动保存的原始查询串。
  *
  * `query` 原样保存（只削外层空白）：未来的作用域语法由搜索服务在运行时解析，
@@ -162,6 +181,13 @@ export interface Prefs {
    * 只在用户自己滚动时更新；程序化 `goTo`（回跳查摘录）不写，否则「查一下」会冲掉读到一半的位置。
    */
   readingProgress: Record<string, ReadingProgress>
+  /**
+   * **阅读字号倍率**（设备态）：EPUB 的根字号缩放，三档（`READER_FONT_SCALES`）。
+   *
+   * 与阅读进度同一条：这是「这台机器怎么读」，不是书的属性；不进库、不参与同步。
+   * PDF 不读这一格（固定版式只有整页缩放）。
+   */
+  readerFontScale: number
   /**
    * **机器接口幂等窗口**（设备态）：外部带幂等键的调用回执存最近一百条。
    *
@@ -377,6 +403,7 @@ export const DEFAULT_PREFS: Prefs = {
   updatesAuto: true,
   updatesSeenVersion: '',
   readingProgress: {},
+  readerFontScale: 1,
   apiIdempotency: [],
   keys: {},
   libraryKeys: {},
@@ -707,6 +734,8 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
       }
       return out
     })(),
+    // 阅读字号：三档之外的值吸附到最近一档，缺省 1；坏值不带进引擎
+    readerFontScale: normalizeReaderFontScale(p.readerFontScale),
     // 幂等窗口：逐条重建（坏条目丢掉），只留最近一百条（有界窗口的一半就是「有界」）
     apiIdempotency: (() => {
       const raw = p.apiIdempotency

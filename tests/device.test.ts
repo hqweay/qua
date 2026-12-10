@@ -16,8 +16,10 @@ import {
   DEFAULT_PREFS,
   DEVICE_KEY,
   LIBRARY_STATE_KEY,
+  READER_FONT_SCALES,
   codeWrapsOf,
   normalizePrefs,
+  normalizeReaderFontScale,
   type LibrarySettingsPort,
   type Prefs,
 } from '../src/core/infra/workspace.ts'
@@ -36,6 +38,7 @@ function assertDefaults(p: Prefs): void {
   assert.equal(p.theme, 'system')
   assert.equal(p.virtualize, false)
   assert.equal(p.radius, 12)
+  assert.equal(p.readerFontScale, 1, '阅读字号缺省为标准档')
   assert.equal(p.badgeOpen, false)
   assert.deepEqual(p.palettePins, [], '面板固定缺省为空')
   assert.deepEqual(p.dock, {
@@ -83,6 +86,18 @@ test('device: 更新已读版本只收字符串；缺字段回空串', () => {
   assert.equal(normalizePrefs(undefined).updatesSeenVersion, '')
   assert.equal(normalizePrefs({ updatesSeenVersion: '9.9.9' }).updatesSeenVersion, '9.9.9')
   assert.equal(normalizePrefs({ updatesSeenVersion: 42 as unknown as string }).updatesSeenVersion, '')
+})
+
+test('device: 阅读字号是三档设备偏好，坏值与越界吸附到最近档', () => {
+  assert.equal(normalizePrefs(undefined).readerFontScale, 1, '缺省标准档')
+  assert.equal(normalizePrefs({ readerFontScale: 0.85 }).readerFontScale, 0.85)
+  assert.equal(normalizePrefs({ readerFontScale: 1.2 }).readerFontScale, 1.2)
+  assert.equal(normalizePrefs({ readerFontScale: 0.5 }).readerFontScale, 0.85, '越小越靠最小档')
+  assert.equal(normalizePrefs({ readerFontScale: 9 }).readerFontScale, 1.2, '越大越靠最大档')
+  assert.equal(normalizePrefs({ readerFontScale: 1.05 }).readerFontScale, 1, '两档之间取最近')
+  assert.equal(normalizePrefs({ readerFontScale: 'x' as unknown as number }).readerFontScale, 1)
+  assert.equal(normalizeReaderFontScale(Number.NaN), 1)
+  assert.deepEqual([...READER_FONT_SCALES], [0.85, 1, 1.2])
 })
 
 test('device: 派生栏的看法是设备状态：坏键/坏值丢掉，允许的两档留下', () => {

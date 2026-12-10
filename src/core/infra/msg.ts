@@ -2052,6 +2052,8 @@ export const MSG = {
   'ui.reader.toc': '目录',
   'ui.reader.tocLoading': '正在读取目录…',
   'ui.reader.tocEmpty': '这本书没有目录。',
+  'ui.reader.fontSmaller': '缩小字号',
+  'ui.reader.fontLarger': '放大字号',
   'ui.reader.excerpt': '摘录',
   'ui.reader.copy': '复制',
   'ui.reader.dockTip': '在右槽打开本书（⇧⌘B）',

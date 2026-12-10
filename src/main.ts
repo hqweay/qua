@@ -2870,6 +2870,11 @@ function readerFaceDeps(): ReaderFaceDeps {
       // 书卡进度是这一行的投影：回到大纲时立刻是对的
       repaintBlock(id)
     },
+    fontScaleOf: () => prefs().readerFontScale,
+    onFontScale: (scale) => {
+      prefs().readerFontScale = scale
+      scheduleDeviceSave()
+    },
     citesOf: (id) => {
       const out: { blockId: string; locator: CiteLocator }[] = []
       for (const src of kb.backrefBlocksOf(id)) {

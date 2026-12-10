@@ -37,6 +37,8 @@ export interface ReaderEngineOptions {
   url: string
   /** 没读过时从哪里继续：第几页＋页内比例 */
   initial?: ReadingProgress
+  /** 根字号倍率（只有流式排版读它；固定版式忽略）；缺省 1 */
+  fontScale?: number
 }
 
 export interface ReaderEngine {
@@ -70,6 +72,8 @@ export interface ReaderEngine {
   clearSelection(): void
   /** 重画全部高亮（创建摘录后调一次，不重挂文档） */
   paint(cites: readonly CiteHit[]): void
+  /** 改根字号倍率（流式排版才有；固定版式不实现，面按能力显隐控件） */
+  setFontScale?(scale: number): void
   /** 目录；没有目录 ⇒ 空数组 */
   outline(): Promise<TocNode[]>
   /** **用户自己滚动**时报告位置（程序化 `goTo`／`restore` 不报告） */

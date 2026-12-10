@@ -309,6 +309,8 @@ export const EN4 = {
   'ui.reader.toc': 'Contents',
   'ui.reader.tocLoading': 'Reading the table of contents…',
   'ui.reader.tocEmpty': 'This book has no table of contents.',
+  'ui.reader.fontSmaller': 'Smaller text',
+  'ui.reader.fontLarger': 'Larger text',
   'ui.reader.excerpt': 'Excerpt',
   'ui.reader.copy': 'Copy',
   'ui.reader.dockTip': 'Open this book in the right dock (⇧⌘B)',

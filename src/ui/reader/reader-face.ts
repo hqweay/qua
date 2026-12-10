@@ -12,7 +12,7 @@
 import { type BookKind } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { CiteLocator } from '../../core/relations/cite.ts'
-import type { ReadingProgress } from '../../core/storage/prefs.ts'
+import { READER_FONT_SCALES, type ReadingProgress } from '../../core/storage/prefs.ts'
 import { createIcon } from '../../view/icons.ts'
 import { createReaderEngine } from '../../view/reader/index.ts'
 import type { CiteHit, ReaderEngine, TocNode } from '../../view/reader/engine.ts'
@@ -27,6 +27,10 @@ export interface ReaderFaceDeps {
   progressOf: (blockId: string) => ReadingProgress | undefined
   /** 用户自己滚动后的位置（装配层负责节流与落盘） */
   onProgress: (blockId: string, p: ReadingProgress) => void
+  /** 这台机器的阅读字号倍率（设备态）；引擎不支持就忽略 */
+  fontScaleOf: () => number
+  /** 用户改了字号（装配层落设备态并节流保存） */
+  onFontScale: (scale: number) => void
   /** 这本书的全部摘录（`cites` 边派生，不落盘） */
   citesOf: (blockId: string) => readonly CiteHit[]
   /** 选区 → 一条摘录（一笔事务、一条撤销）；成功 ⇒ `true` */
@@ -53,6 +57,8 @@ export class ReaderFace {
   private readonly pageEl: HTMLElement
   private readonly statusEl: HTMLElement
   private readonly tocBtn: HTMLButtonElement
+  private readonly fontMinus: HTMLButtonElement
+  private readonly fontPlus: HTMLButtonElement
   /** 目录只取一次：`outline()` 对 PDF 要把每条 destination 解成页号，重复取不便宜 */
   private toc: TocNode[] | null = null
   private tocLoading: Promise<TocNode[]> | null = null
@@ -97,6 +103,24 @@ export class ReaderFace {
     tocBtn.appendChild(createIcon('list-tree', 'sm'))
     tocBtn.addEventListener('click', () => this.openToc())
     this.tocBtn = tocBtn
+    const fontMinus = document.createElement('button')
+    fontMinus.type = 'button'
+    fontMinus.className = 'reader-tool'
+    fontMinus.hidden = true
+    fontMinus.dataset.tip = t('ui.reader.fontSmaller')
+    fontMinus.setAttribute('aria-label', t('ui.reader.fontSmaller'))
+    fontMinus.appendChild(createIcon('minus', 'sm'))
+    fontMinus.addEventListener('click', () => this.stepFont(-1))
+    this.fontMinus = fontMinus
+    const fontPlus = document.createElement('button')
+    fontPlus.type = 'button'
+    fontPlus.className = 'reader-tool'
+    fontPlus.hidden = true
+    fontPlus.dataset.tip = t('ui.reader.fontLarger')
+    fontPlus.setAttribute('aria-label', t('ui.reader.fontLarger'))
+    fontPlus.appendChild(createIcon('plus', 'sm'))
+    fontPlus.addEventListener('click', () => this.stepFont(1))
+    this.fontPlus = fontPlus
     const dockBtn = document.createElement('button')
     dockBtn.type = 'button'
     dockBtn.className = 'reader-tool'
@@ -104,7 +128,7 @@ export class ReaderFace {
     dockBtn.setAttribute('aria-label', t('ui.reader.dockTip'))
     dockBtn.appendChild(createIcon('panel-right-open', 'sm'))
     dockBtn.addEventListener('click', () => deps.onOpenInDock())
-    bar.append(back, this.titleEl, this.pageEl, tocBtn, dockBtn)
+    bar.append(back, this.titleEl, this.pageEl, tocBtn, fontMinus, fontPlus, dockBtn)
 
     const scrollEl = document.createElement('div')
     scrollEl.className = 'reader-scroll'
@@ -132,7 +156,11 @@ export class ReaderFace {
 
     const initial = this.initialLocator ? undefined : this.deps.progressOf(this.blockId)
     try {
-      const engine = await createReaderEngine(book.kind, { url: book.url, ...(initial ? { initial } : {}) })
+      const engine = await createReaderEngine(book.kind, {
+        url: book.url,
+        fontScale: this.deps.fontScaleOf(),
+        ...(initial ? { initial } : {}),
+      })
       if (this.disposed) {
         engine.destroy()
         return
@@ -146,6 +174,7 @@ export class ReaderFace {
       this.statusEl.hidden = true
       // 目录键在引擎就位后才出现：打不开的书不给一个点了没反应的入口
       this.tocBtn.hidden = false
+      this.syncFontTools()
       this.setPageLabel(initial?.page ?? 1, engine.pages, initial ? initial.frac : undefined)
       const jump = this.initialLocator
       this.initialLocator = undefined
@@ -210,6 +239,30 @@ export class ReaderFace {
       list.replaceChildren()
       this.paintToc(list, nodes)
     })
+  }
+
+  /** 字号键只在引擎真的能改字号时出现（固定版式不实现 `setFontScale`） */
+  private syncFontTools(): void {
+    const can = typeof this.engine?.setFontScale === 'function'
+    this.fontMinus.hidden = !can
+    this.fontPlus.hidden = !can
+    if (!can) return
+    const cur = this.deps.fontScaleOf()
+    let idx = READER_FONT_SCALES.findIndex((s) => Math.abs(s - cur) < 1e-6)
+    if (idx < 0) idx = 1
+    this.fontMinus.disabled = idx <= 0
+    this.fontPlus.disabled = idx >= READER_FONT_SCALES.length - 1
+  }
+
+  private stepFont(delta: number): void {
+    const cur = this.deps.fontScaleOf()
+    let idx = READER_FONT_SCALES.findIndex((s) => Math.abs(s - cur) < 1e-6)
+    if (idx < 0) idx = 1
+    const next = READER_FONT_SCALES[idx + delta]
+    if (next === undefined) return
+    this.engine?.setFontScale?.(next)
+    this.deps.onFontScale(next)
+    this.syncFontTools()
   }
 
   private loadToc(): Promise<TocNode[]> {
