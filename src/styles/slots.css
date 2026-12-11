@@ -982,6 +982,27 @@ button.ghost.wide {
 .datepick-today:hover {
   background: var(--ui-accent-soft);
 }
+/*
+ * 日期选择弹窗收紧：一屏一个任务面，宽到能滚月网格就行，多一分都是闲置。
+ * 粒度段四格均分（尺度本身是决定，状态走 accent——与选项面板同一副形状）。
+ */
+.datepick { width: 13.75rem; }
+.datepick .vopt-seg-btn { flex: 1; }
+.datepick-sub { display: flex; flex-direction: column; gap: var(--ui-gap-2); }
+.datepick-units { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--ui-gap-1); }
+.datepick-units-years { grid-template-columns: repeat(5, 1fr); }
+/* 月/年格：借 .cal-cell 的格型（hover/焦点同一套），只去掉日格的标记带预留（这里没有点要放） */
+.datepick-unit { aspect-ratio: auto; padding-bottom: 0; min-height: 1.75rem; }
+/* 当前锚月/年：底色+强调色字，与「今天」格同一枚信号（表示「现在看的是这格」） */
+.datepick-unit[data-current='1'] { background: var(--ui-accent-soft); color: var(--ui-accent); font-weight: var(--ui-fw-medium); }
+/*
+ * 周选择行（月网格 pickWeek）：一整周一颗按钮占满七列，hover 整行 accent-soft
+ * （与日格 hover 同一档：能点的地方才有底色）。行内数字各守其位：月外灰显、今天强调。
+ */
+.cal-weekrow { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(7, 1fr); aspect-ratio: auto; padding-bottom: 0; border: 0; background: transparent; cursor: pointer; }
+.cal-weekdaynum { text-align: center; padding-block: var(--ui-gap-1); color: var(--ui-text-secondary); font-size: var(--ui-fs-xs); font-variant-numeric: tabular-nums; }
+.cal-weekdaynum[data-out='1'] { color: var(--ui-text-tertiary); }
+.cal-weekdaynum[data-today='1'] { color: var(--ui-accent); font-weight: var(--ui-fw-medium); }
 
 /*
  * 搜索卡（工具面住进槽）：容器只有一列槽宽，主从布局改**堆叠**——

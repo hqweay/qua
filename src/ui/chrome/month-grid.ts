@@ -22,6 +22,13 @@ import { renderIcon } from '../../view/icons.ts'
 export interface MonthGridOpts {
   /** 初始显示的月份（`YYYY-MM-DD` 或 `YYYY-MM`）；缺省＝本月。跳转类入口从当前锚月开窗，不从今天开 */
   initial?: string
+  /**
+   * 整周为一格（日期选择器的「周」粒度）：每行是一颗覆盖整周的按钮，点行＝选该周
+   * （回调给周一的日期）。缺省按日格。`mark` 的 map 在此模式以周一为键、值为行按钮。
+   */
+  pickWeek?: boolean
+  /** 每次重画后报告当前游标月（调用方要在同一弹窗里跨粒度保住浏览位置时用） */
+  onCursor?: (month: string) => void
   /** 点某天（拿原始事件：卡要用修饰键算落点，选择器不需要） */
   onPick: (date: string, e: MouseEvent) => void
   outOfMonth: 'blank' | 'dim'
@@ -90,6 +97,30 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
 
     const today = todayISO()
     const cells = new Map<string, HTMLButtonElement>()
+    if (opts.pickWeek) {
+      for (const week of monthCells(cursor)) {
+        const row = document.createElement('button')
+        row.type = 'button'
+        row.className = 'cal-cell cal-weekrow'
+        row.dataset.date = week[0]
+        row.dataset.tip = week[0]
+        row.setAttribute('aria-label', opts.dayLabel(week[0]))
+        for (const date of week) {
+          const s = document.createElement('span')
+          s.className = 'cal-weekdaynum'
+          s.textContent = String(Number(date.slice(8, 10)))
+          if (date.slice(0, 7) !== cursor) s.dataset.out = '1'
+          if (date === today) s.dataset.today = '1'
+          row.appendChild(s)
+        }
+        row.addEventListener('click', (e) => opts.onPick(week[0], e))
+        cells.set(week[0], row)
+        grid.appendChild(row)
+      }
+      opts.mark?.(cells)
+      opts.onCursor?.(cursor)
+      return
+    }
     for (const week of monthCells(cursor)) {
       for (const date of week) {
         const out = date.slice(0, 7) !== cursor
@@ -118,6 +149,7 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
       }
     }
     opts.mark?.(cells)
+    opts.onCursor?.(cursor)
   }
 
   prev.addEventListener('click', () => {

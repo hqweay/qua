@@ -24269,18 +24269,48 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
     return { date: cell?.dataset.date ?? '', seg }
   })
   assert(pick.date !== '' && pick.seg.join('/') === '日/周/月/年', `快跳弹窗应有粒度段与月网格：${JSON.stringify(pick)}`)
+  // 年粒度是真年份选择器（十年一页点年份格），不是月网格换个落点
   await page.evaluate(() => {
     const b = [...document.querySelectorAll('.datepick .vopt-seg-btn')].find((x) => (x.textContent ?? '').trim() === '年')
     b?.click()
   })
-  await page.locator(`.datepick .cal-cell[data-date="${pick.date}"]`).click()
+  const yearPick = await page.evaluate(() => document.querySelector('.datepick .datepick-unit')?.dataset.date ?? '')
+  assert(yearPick.endsWith('-01-01'), `年粒度应渲染年份格：${yearPick}`)
+  await page.locator(`.datepick .cal-cell[data-date="${yearPick}"]`).click()
   await page.waitForTimeout(450)
   const jumped = await page.evaluate(() => ({
     title: document.querySelector('.vc-title')?.textContent ?? '',
     popover: document.querySelectorAll('.popover').length,
   }))
-  assert(jumped.title === pick.date.slice(0, 4), `快跳到年月粒度应落锚该日所在年：${pick.date} → ${JSON.stringify(jumped)}`)
+  assert(jumped.title === yearPick.slice(0, 4), `快跳到年粒度应落锚该日所在年：${yearPick} → ${JSON.stringify(jumped)}`)
   assert(jumped.popover === 0, `选完弹窗应关：${JSON.stringify(jumped)}`)
+  // 月粒度是真月份选择器（12 格点月），周粒度是整周行选择器（点行落锚周一）
+  await page.locator('.vc-title').click()
+  await page.waitForSelector('.datepick .datepick-unit', { timeout: 4000 })
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('.datepick .vopt-seg-btn')].find((x) => (x.textContent ?? '').trim() === '周')
+    b?.click()
+  })
+  await page.waitForTimeout(250)
+  const weekRow = await page.evaluate(() => document.querySelector('.datepick .cal-weekrow')?.dataset.date ?? '')
+  assert(weekRow !== '', `周粒度应渲染整周行选择器：${weekRow}`)
+  await page.locator('.datepick .cal-weekrow').first().click()
+  await page.waitForTimeout(450)
+  const weekJumped = await page.evaluate(() => document.querySelector('.vc-title')?.textContent ?? '')
+  assert(weekJumped.startsWith(weekRow), `点整周行应落锚该周周一进周视图：${weekRow} → ${weekJumped}`)
+  await page.locator('.vc-title').click()
+  await page.waitForSelector('.datepick .cal-cell[data-date]', { timeout: 4000 })
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('.datepick .vopt-seg-btn')].find((x) => (x.textContent ?? '').trim() === '月')
+    b?.click()
+  })
+  await page.waitForTimeout(250)
+  const monthPick = await page.evaluate(() => document.querySelector('.datepick .datepick-unit')?.dataset.date ?? '')
+  assert(monthPick.endsWith('-01'), `月粒度应渲染月份格（1 日为锚）：${monthPick}`)
+  await page.locator(`.datepick .cal-cell[data-date="${monthPick}"]`).click()
+  await page.waitForTimeout(450)
+  const monthJumped = await page.evaluate(() => document.querySelector('.vc-title')?.textContent ?? '')
+  assert(monthJumped === monthPick.slice(0, 7), `点月份格应进月视图：${monthPick} → ${monthJumped}`)
 
   // ④ 换看法不重查：条数一直是冻结出来的那一批
   assert((await countOf()) === rowsBefore, `切换布局不该重查：${rowsBefore} → ${await countOf()}`)
