@@ -2964,6 +2964,14 @@
 .prop-def-config > .prop-row {
   padding-inline: calc(var(--ui-gap-3) + var(--ui-sep));
 }
+/*
+  段头不再铺灰带：否则它和下面的灰井是「两级灰、都像块」，层级糊。
+  改成纯标题（图标＋名字），与行内容左缘对齐——灰色只留给「组井」这一种语义。
+*/
+.prop-def-config > .props-section-head {
+  background: transparent;
+  padding-inline: calc(var(--ui-gap-3) + var(--ui-sep));
+}
 .prop-def-config input.prop-input[type='number'] {
   width: 6em;
 }
@@ -4413,10 +4421,15 @@
   font: inherit;
   font-size: var(--ui-fs-xs);
 }
-/* 定义页归属行：锁／地球 ＋ owner 名；提升动作是行尾地球图标 */
-.props-def-scope-owner {
-  font-size: var(--ui-fs-2xs);
-  color: var(--ui-text-tertiary);
+/* 定义页归属行：状态＝图标＋文字（全局／仅 #tag），右侧是动作图标；两者分开读 */
+.prop-def-scope .prop-value {
+  gap: var(--ui-gap-2);
+  align-items: center;
+}
+.props-def-scope-text {
+  font-size: var(--ui-fs-sm);
+  color: var(--ui-text);
+  white-space: nowrap;
 }
 /* 本标签的专属属性（未声明）：解除声明后仍在家，不消失 */
 .props-declared-undeclared {

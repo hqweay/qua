@@ -229,12 +229,17 @@ export class DefConfigSection {
     scope.setAttribute('aria-label', scopeTip)
     renderIcon(scope, owner === undefined ? 'lucide:globe' : 'lucide:lock', 'lock', 'sm')
     value.appendChild(scope)
-    if (ownerBlock && owner !== undefined) {
-      const ownerName = document.createElement('span')
-      ownerName.className = 'props-def-scope-owner'
-      ownerName.textContent = `#${this.deps.tagName(owner)}`
-      value.appendChild(ownerName)
-    }
+    // 状态用「图标＋文字」写清楚当前归属；右边的图标只是动作（提升/收窄），不是状态。
+    // 只画两个同色图标时读者分不清哪个是现在、点了会怎样。
+    const stateText = document.createElement('span')
+    stateText.className = 'props-def-scope-text'
+    stateText.textContent =
+      owner === undefined
+        ? t('ui.props.scope.global')
+        : ownerBlock
+          ? t('ui.props.exclusiveSuffix', { tag: this.deps.tagName(owner) })
+          : t('ui.props.exclusiveOwnerDeletedSuffix')
+    value.appendChild(stateText)
     if (owner !== undefined) {
       const promote = iconAction('lucide:globe', t('ui.props.promote'), () => this.deps.promoteDef(def.id))
       promote.dataset.promoteDef = def.id

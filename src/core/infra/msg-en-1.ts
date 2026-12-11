@@ -463,6 +463,7 @@ export const EN1 = {
   'ui.props.exclusiveSuffix': 'only #{tag}',
   'ui.props.exclusiveOwnerDeletedSuffix': 'exclusive (tag deleted)',
   'ui.props.scope.label': 'Scope',
+  'ui.props.scope.global': 'Global',
   'ui.props.scope.privateHint': 'This tag only: only this tag can declare or reuse it; it can be promoted later.',
   'ui.props.scope.globalHint': 'Global: any tag can declare it; it does not appear on other tags automatically.',
   'ui.props.exclusiveHint': '"{label}" is exclusive to #{tag}; a new "{label}" for this tag will be created',

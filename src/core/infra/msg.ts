@@ -542,6 +542,7 @@ export const MSG = {
   'ui.props.exclusiveSuffix': '仅 #{tag}',
   'ui.props.exclusiveOwnerDeletedSuffix': '专属（标签已删除）',
   'ui.props.scope.label': '归属',
+  'ui.props.scope.global': '全局',
   'ui.props.scope.privateHint': '仅本标签：只有当前标签能声明/复用它，之后可提升为全局。',
   'ui.props.scope.globalHint': '全局：任何标签都能声明；不会自动出现在别的标签上。',
   'ui.props.exclusiveHint': '「{label}」已是 #{tag} 的专属属性；这里会新建本标签自己的「{label}」',
