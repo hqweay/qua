@@ -1340,7 +1340,7 @@ button.queryview-chip:hover {
 .vc-year-pad { aspect-ratio: 1; }
 /* 格内数字不贴边：格宽随容器流体变化，字号按容器宽比例缩放并封顶在 2xs 档——
    任意宽度下两位数与格框留得出呼吸位（固定字号在窄宽会占满格宽甚至溢出邻格） */
-.vc-year-day { aspect-ratio: 1; min-width: 0; padding: 0; border: 0; border-radius: 2px; background: var(--ui-surface-sunken); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: min(var(--ui-fs-2xs), 1.6cqw); font-weight: var(--ui-fw-medium); font-variant-numeric: tabular-nums; line-height: 1; }
+.vc-year-day { aspect-ratio: 1; min-width: 0; padding: 0; border: 0; border-radius: 2px; background: var(--ui-surface-sunken); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: min(var(--ui-fs-2xs), 1.45cqw); font-weight: var(--ui-fw-medium); font-variant-numeric: tabular-nums; line-height: 1; }
 .vc-year-day[data-level='1'] { background: var(--ui-heat-1); }
 .vc-year-day[data-level='2'] { background: var(--ui-heat-2); }
 .vc-year-day[data-level='3'] { background: var(--ui-heat-3); }
@@ -1350,11 +1350,11 @@ button.queryview-chip:hover {
    给 level 0 一道淡边框，网格结构在整年都站得住，有值格仍只由底色与数字说话 */
 .vc-year-day[data-level='0'] { border: 1px solid var(--ui-border-subtle); }
 /*
-  窄容器（侧槽卡里的派生栏日历）格子约 10px：两位数印下去会溢出到邻格。
-  格太小就只留底色深浅答「有没有」，精确计数退回 tip 与月合计/年总计（它们是文本，
-  窄宽下照常可读）——印不下的数字不硬印。
+  极窄容器（侧槽卡里的派生栏日历）格子只剩几px：字号流体缩到 6px 以下就不可读，
+  只留底色深浅答「有没有」，精确计数退回 tip 与月合计/年总计（它们是文本，照常可读）。
+  门槛按字号可读下限反推（6px ÷ 1.45cqw ≈ 414px 以下藏），不是按容器宽拍的数。
 */
-@container (max-width: 560px) {
+@container (max-width: 414px) {
   .vc-year-day { font-size: 0; }
 }
 /* 整格是键盘网格的一格（roving tabindex）：焦点格要有比「今天」描边更强的一圈，
