@@ -2964,14 +2964,6 @@
 .prop-def-config > .prop-row {
   padding-inline: calc(var(--ui-gap-3) + var(--ui-sep));
 }
-/*
-  段头不再铺灰带：否则它和下面的灰井是「两级灰、都像块」，层级糊。
-  改成纯标题（图标＋名字），与行内容左缘对齐——灰色只留给「组井」这一种语义。
-*/
-.prop-def-config > .props-section-head {
-  background: transparent;
-  padding-inline: calc(var(--ui-gap-3) + var(--ui-sep));
-}
 .prop-def-config input.prop-input[type='number'] {
   width: 6em;
 }

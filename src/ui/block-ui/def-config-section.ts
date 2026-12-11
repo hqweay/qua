@@ -41,7 +41,7 @@ import { sectionInfo } from '../../view/info.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { treeSummary } from '../query/query-tree.ts'
 import { chipDel } from './config-sections.ts'
-import { iconAction, labeledRow, stackedRow, sectionHead } from './props-chrome.ts'
+import { iconAction, labeledRow, stackedRow } from './props-chrome.ts'
 import { ChoicesEditor, type ChoiceActions } from './choices-editor.ts'
 
 /** 来源段的三态：手填（无 `_rollup`）／统计（一个数）／比率（0..1） */
@@ -172,10 +172,8 @@ export class DefConfigSection {
 
     const config = document.createElement('section')
     config.className = 'props-section prop-def-config'
-    const head = sectionHead('lucide:sliders-horizontal', t('ui.props.defValuesTitle'))
-    // 同标签属性段：说明退成段头 ⓘ（解释没有操作权，不占正文宽度）
-    head.appendChild(sectionInfo(t('ui.props.defValuesHint')))
-    config.appendChild(head)
+    // 不画段头「这条属性的值」：宿主（块行／抽屉抬头）已经说明「这是什么、什么类型」，
+    // 段头只是重复一遍。真正的结构分组由组头的「统计什么／怎么呈现」承担。
 
     // 归属（全局/专属、可见性）是这条定义的「身份 + 状态」，放最上面：先说明它属于谁，再谈值怎么装
     config.appendChild(this.buildDefOwnership(def))
