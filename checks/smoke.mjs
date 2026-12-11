@@ -3049,6 +3049,35 @@ await check('T194c 派生栏抬头不跟每条 store 通知重建（打字/新�
   }))
   assert(afterChild.whySame && afterChild.countSame, `新建子块也不该重建派生抬头：${JSON.stringify(afterChild)}`)
 
+  // 中文组合提交与撤销：这两条都走整页重画（组合期欠账补做 / undo 的 reloadFromStore），
+  // 段尾空槽被换掉、挂载区根被摘下重挂一次。抬头节点须仍是同一份，且入场淡入类
+  // 不得留着——留着的话这次重挂就把淡入重播一遍（描述文字闪烁的真身）。
+  const cdp = await page.context().newCDPSession(page)
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), P)
+  await page.waitForTimeout(150)
+  await cdp.send('Input.imeSetComposition', { text: 'zhong', selectionStart: 5, selectionEnd: 5 })
+  await page.waitForTimeout(300)
+  const composingNow = await page.evaluate(() => window.__qua.__editor.probe?.isComposing ?? false)
+  assert(composingNow, '前置：组合期真的开始了')
+  await cdp.send('Input.insertText', { text: '中' })
+  await page.waitForTimeout(1000)
+  const afterIme = await page.evaluate(() => ({
+    whySame: window.__head.why === document.querySelector('#editor .mount-derived-why'),
+    countSame: window.__head.count === document.querySelector('#editor .mount-derived-count'),
+    arrived: document.querySelector('#editor .mount-body')?.classList.contains('mount-arrived'),
+  }))
+  assert(afterIme.whySame && afterIme.countSame, `中文提交后不该重建派生抬头：${JSON.stringify(afterIme)}`)
+  assert(afterIme.arrived === false, `淡入类不该留着（会被下一次重挂重播）：${JSON.stringify(afterIme)}`)
+  await page.keyboard.press(kbd('mod+z'))
+  await page.waitForTimeout(1000)
+  const afterUndoHead = await page.evaluate(() => ({
+    whySame: window.__head.why === document.querySelector('#editor .mount-derived-why'),
+    countSame: window.__head.count === document.querySelector('#editor .mount-derived-count'),
+    arrived: document.querySelector('#editor .mount-body')?.classList.contains('mount-arrived'),
+  }))
+  assert(afterUndoHead.whySame && afterUndoHead.countSame, `撤销后不该重建派生抬头：${JSON.stringify(afterUndoHead)}`)
+  assert(afterUndoHead.arrived === false, `撤销后淡入类不该留着：${JSON.stringify(afterUndoHead)}`)
+
   // 非大纲看法（表格）同理：视图体按栏缓存，结构变化只同步数据，不拆了重贴
   await pickDerivedView(page, 'table')
   await page.waitForTimeout(650)

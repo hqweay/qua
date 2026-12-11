@@ -136,6 +136,7 @@ import { queryChips } from './query-builder.ts'
 import { ViewSelection } from './view-selection.ts'
 import { QueryTree, treeSummary } from './query-tree.ts'
 import { scrollParentOf } from '../scroll.ts'
+import { armArrivedIn } from '../motion.ts'
 import { createViewOptionsPanel, type ViewOptionsPanel } from '../views/view-options.ts'
 import { ViewCards } from '../views/view-cards.ts'
 import { ViewTabs } from '../views/view-tabs.ts'
@@ -1457,10 +1458,11 @@ export class ViewHost {
       return
     }
     this.els.pending.hidden = true
-    // 待定→真值的边沿：一次到达淡入（120ms、只动 opacity；逐帧 sync 不重播，class 摘掉即止）
+    // 待定→真值的边沿：一次到达淡入（120ms、只动 opacity；逐帧 sync 不重播，
+    // 播完即摘类——留着的话元素被搬一次家动画就重播，整面闪一次）
     if (this.wasPanelPending) {
       this.wasPanelPending = false
-      this.els.body.classList.add('queryview-arrived')
+      armArrivedIn(this.els.body, 'queryview-arrived')
     }
     if (mode !== this.mode) this.selection?.clear()
     if (force || mode !== this.mode) {

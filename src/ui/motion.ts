@@ -22,6 +22,34 @@ function parseTime(v: string): number {
   return m[2] === 's' ? Number(m[1]) * 1000 : Number(m[1])
 }
 
+/**
+ * **一次入场淡入，播完即摘**（`arrived-in`：待定→真值边沿的那一闪）。
+ *
+ * 类若留着，元素每次被摘下重挂时动画就重播一遍——整页重画（组合期欠账补做、
+ * 撤销）会换掉段尾空槽，挂载区随之搬一次家，整块面板（含抬头说明）从
+ * `opacity:0` 再淡入一次，读作刷新闪烁。边沿只播一次 ⇒ 收尾必须摘类，
+ * 与「下一次待定来了再摘」不是一码事（中间隔着任意次重挂）。
+ *
+ * 同 dismissFloating 的两道收尾：本元素自己的 `animationend`（子孙的冒泡事件
+ * 不算数——它们有自己的动画），以及超时兜底（reduced-motion 时动画根本不跑，
+ * `animationend` 永不来，类会留在那等下一次重挂）。
+ */
+export function armArrivedIn(el: HTMLElement, cls: string): void {
+  el.classList.remove(cls)
+  el.classList.add(cls)
+  let done = false
+  const finish = (e?: AnimationEvent): void => {
+    if (e && (e.target !== el || e.animationName !== 'arrived-in')) return
+    if (done) return
+    done = true
+    el.removeEventListener('animationend', onEnd)
+    el.classList.remove(cls)
+  }
+  const onEnd = (e: AnimationEvent): void => finish(e)
+  el.addEventListener('animationend', onEnd)
+  setTimeout(finish, 400)
+}
+
 export interface FlipOptions {
   /** 卡多过预算时**必动**的那个 key（被拖的卡自己） */
   priority?: string

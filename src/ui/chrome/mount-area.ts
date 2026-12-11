@@ -93,6 +93,7 @@ import { renderIcon } from '../../view/icons.ts'
 import { ViewSelection } from '../query/view-selection.ts'
 import { placeNear } from '../../view/place.ts'
 import { keepScrollWhile, scrollParentOf } from '../scroll.ts'
+import { armArrivedIn } from '../motion.ts'
 import type { MenuOpts } from '../overlay/layers.ts'
 import { ViewAxesPanel } from '../views/view-axes.ts'
 import type { OpenDirMenu } from './dir-pick.ts'
@@ -1650,8 +1651,9 @@ export class MountArea {
         if (this.hostId !== host.id) return
         if (derivedIdsOf(host, this.deps.kb, entry.source) === before && !wasPending) return
         this.render()
-        // 待定→真值的边沿一次到达淡入（120ms、只动 opacity；下一次待定在 showEmpty 时摘掉）
-        if (wasPending) this.bodyEl.classList.add('mount-arrived')
+        // 待定→真值的边沿一次到达淡入（120ms、只动 opacity）：播完即摘类，
+        // 否则整页重画把挂载区搬一次家时动画重播，整块面板闪一次
+        if (wasPending) armArrivedIn(this.bodyEl, 'mount-arrived')
       })
       .catch(() => this.kickedDerived.delete(key))
   }
