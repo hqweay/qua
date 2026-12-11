@@ -37160,10 +37160,15 @@ await check('T318 属性抽屉段序：类型专属段紧跟属性值，块配�
     const tag = window.__qua.allBlocks().find((b) => b.aliases.includes('段序标签'))
     return { def: def.id, tag: tag.id }
   })
+  // 段序按**段容器**判，不按段头文案判：定义块的「这条属性的值」段有意不画段头
+  // （宿主已经说明这是什么、什么类型，段头只会重复一遍——见 def-config-section.ts）。
+  // 标题文案还会随字典改，段的身份（class）才是契约。
   const read = () =>
     page.evaluate(() =>
       [...document.querySelectorAll('.props-drawer .properties-body > .props-section')].map(
-        (s) => s.querySelector('.props-section-title')?.textContent ?? '',
+        (s) =>
+          [...s.classList].find((c) => c.startsWith('prop-') && c !== 'props-section') ??
+          s.className,
       ),
     )
 
@@ -37175,7 +37180,7 @@ await check('T318 属性抽屉段序：类型专属段紧跟属性值，块配�
   await page.waitForTimeout(200)
   const defOrder = await read()
   assert(
-    defOrder.join('|') === '属性|这条属性的值|块配置|系统信息',
+    defOrder.join('|') === 'prop-fields|prop-def-config|prop-config|prop-system',
     `定义块段序应是「属性 → 这条属性的值 → 块配置 → 系统信息」：${JSON.stringify(defOrder)}`,
   )
 
@@ -37183,7 +37188,7 @@ await check('T318 属性抽屉段序：类型专属段紧跟属性值，块配�
   await page.waitForTimeout(200)
   const tagOrder = await read()
   assert(
-    tagOrder.join('|') === '属性|标签属性|块配置|系统信息',
+    tagOrder.join('|') === 'prop-fields|prop-declared|prop-config|prop-system',
     `标签段序应是「属性 → 标签属性 → 块配置 → 系统信息」：${JSON.stringify(tagOrder)}`,
   )
 
