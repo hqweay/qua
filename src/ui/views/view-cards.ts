@@ -30,6 +30,7 @@ import {
   hasLiveChildren,
   nextCycleValue,
   rowDeriveOf,
+  rollupEvaluatorOf,
   toggleChildrenCollapsed,
   typeDeclOf,
   blockLabel,
@@ -647,6 +648,7 @@ export class ViewCards {
       return c.derive
     }
     const derive = rowDeriveOf(store.blocks, index.blocks)
+    derive.fields.evaluateRollup = rollupEvaluatorOf(store.blocks, derive.fields)
     this.deriveCache = { structureRev: store.structureRevision, propsRev: store.propsRevision, index, derive }
     return derive
   }

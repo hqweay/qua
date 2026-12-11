@@ -19,6 +19,7 @@ import {
   childDisplayPropsResolved,
   childPropsLookupOf,
   declaredFieldIds,
+  fieldTableOf,
   formatOf,
   hasValue,
   isFieldHidden,
@@ -31,9 +32,11 @@ import {
   uiPositionOf,
   valueListOf,
   valueOf,
+  readField,
   type Cardinality,
   type ChildPropsLookup,
   type ChoiceLookup,
+  type FieldTable,
   type PropKind,
 } from './props.ts'
 import { enginePropValue, isEngineProp } from './fields.ts'
@@ -53,6 +56,8 @@ import { enginePropValue, isEngineProp } from './fields.ts'
 export interface RowDerive {
   defs: Map<string, Block>
   tags: Map<string, Block>
+  /** 字段读取表（含 `_rollup` 原始值；求值器由装配层注入，见 `rollupEvaluatorOf`） */
+  fields: FieldTable
   /** 父块声明查找（`_childProps`）；给了 `blocksById` 才能建，省掉一次全库 walk */
   lookup?: ChildPropsLookup
   /** `select` 选项表的惰性缓存（gutter 与块下行共用一份） */
@@ -69,6 +74,7 @@ export function rowDeriveOf(forest: readonly Block[], blocksById?: ReadonlyMap<s
   const derive: RowDerive = {
     defs: new Map(allPropDefs(forest).map((d) => [d.id, d])),
     tags: tagsById(forest),
+    fields: fieldTableOf(forest),
   }
   if (blocksById) derive.lookup = { tags: derive.tags, blocks: blocksById }
   return derive
@@ -84,6 +90,8 @@ export interface FieldRow {
   /** 值形态：`one`（缺省）／`many` */
   cardinality: Cardinality
   value: unknown
+  /** 汇总值的 provenance（只有 `_rollup` 有）：分子／分母；渲染层画 `2/8` 用它 */
+  detail?: { done: number; total: number }
   /** 有值 ⇔ 不是「待填」 */
   filled: boolean
   /** 定义块（缺失＝悬空定义，仍显示值） */
@@ -133,6 +141,7 @@ export interface FieldRow {
 export function fieldRows(block: Block, forest: readonly Block[], derive?: RowDerive): FieldRow[] {
   const defs = derive?.defs ?? new Map(allPropDefs(forest).map((d) => [d.id, d]))
   const tags = derive?.tags ?? tagsById(forest)
+  const fields = derive?.fields ?? fieldTableOf(forest)
   const rows = new Map<string, FieldRow>()
   let order = 0
 
@@ -148,13 +157,13 @@ export function fieldRows(block: Block, forest: readonly Block[], derive?: RowDe
         existing.sources.push(tag)
         continue
       }
-      rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [tag], order++, forest, lazyLook))
+      rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [tag], order++, forest, lazyLook, fields))
     }
   }
 
   for (const propId of ownFieldIds(block)) {
     if (rows.has(propId)) continue
-    rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [], order++, forest, lazyLook))
+    rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [], order++, forest, lazyLook, fields))
   }
 
   return [...rows.values()].sort((a, b) => a.order - b.order)
@@ -171,16 +180,17 @@ export function fieldRowsWithParent(
   parent: Block | null | undefined,
   blocksById?: ReadonlyMap<string, Block>,
 ): FieldRow[] {
-  const rows = fieldRows(block, forest)
-  if (!parent) return rows
   const defs = new Map(allPropDefs(forest).map((d) => [d.id, d]))
+  const fields = fieldTableOf(forest)
+  const rows = fieldRows(block, forest, { defs, tags: tagsById(forest), fields })
+  if (!parent) return rows
   let order = (rows[rows.length - 1]?.order ?? -1) + 1
   let look: ChoiceLookup | undefined
   const lazyLook = (): ChoiceLookup => (look ??= choiceLookupOf(forest))
   const merged = [...rows]
   for (const propId of childDisplayPropsResolved(parent, childPropsLookupOf(forest, blocksById))) {
     if (merged.some((r) => r.propId === propId)) continue
-    merged.push(fieldRowOf(block, propId, defs.get(propId), [], order++, forest, lazyLook))
+    merged.push(fieldRowOf(block, propId, defs.get(propId), [], order++, forest, lazyLook, fields))
   }
   return merged.sort((a, b) => a.order - b.order)
 }
@@ -199,16 +209,22 @@ function fieldRowOf(
   order: number,
   forest: readonly Block[],
   look: () => ChoiceLookup,
+  fields: FieldTable,
 ): FieldRow {
+  const engine = isEngineProp(propId)
+  const read = engine ? undefined : readField(block, propId, fields)
+  const rollup = fields.rollups.has(propId)
   const row: FieldRow = {
     propId,
     label: def ? propLabel(def) || propId : propId,
     kind: def ? propKindOf(def) : 'text',
     ...(def && formatOf(def) !== undefined ? { format: formatOf(def) } : {}),
     cardinality: def ? cardinalityOf(def) : 'one',
-    // 引擎属性的值住在块顶层字段，`valueOf` 只读 props 袋 ⇒ 这里一处桥接
-    value: isEngineProp(propId) ? enginePropValue(block, propId) : valueOf(block, propId),
-    filled: isEngineProp(propId) ? true : hasValue(block, propId),
+    // 引擎属性的值住在块顶层字段，`readField` 只读 props 袋 ⇒ 这里一处桥接
+    value: engine ? enginePropValue(block, propId) : read?.value,
+    ...(read?.detail ? { detail: read.detail } : {}),
+    // 汇总的空域是「—」而不是「待填」：有这一栏就出这一行
+    filled: engine ? true : rollup ? (read?.declared ?? false) : hasValue(block, propId),
     def,
     sources,
     order,
@@ -345,6 +361,7 @@ export function belowFieldsFor(
 ): Map<string, BelowFields> {
   const defs = derive?.defs ?? new Map(allPropDefs(forest).map((d) => [d.id, d]))
   const tags = derive?.tags ?? tagsById(forest)
+  const fields = derive?.fields ?? fieldTableOf(forest)
   const lookup = derive?.lookup ?? childPropsLookupOf(forest, blocksById)
   let look: ChoiceLookup | undefined
   const lazyLook = (): ChoiceLookup =>
@@ -362,12 +379,12 @@ export function belowFieldsFor(
           existing.sources.push(tag)
           continue
         }
-        rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [tag], order++, forest, lazyLook))
+        rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [tag], order++, forest, lazyLook, fields))
       }
     }
     for (const propId of ownFieldIds(block)) {
       if (rows.has(propId)) continue
-      rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [], order++, forest, lazyLook))
+      rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [], order++, forest, lazyLook, fields))
     }
     // 父块声明（`_childProps`，含父块标签的声明）排在子块自己的行之后；
     // 子块已有的 propId 不重复出。有值才显示是同一条纪律（engine 行恒有值；
@@ -375,13 +392,13 @@ export function belowFieldsFor(
     const parent = parentOf?.(block.id) ?? null
     for (const propId of childDisplayPropsResolved(parent, lookup)) {
       if (rows.has(propId)) continue
-      rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [], order++, forest, lazyLook))
+      rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [], order++, forest, lazyLook, fields))
     }
     // 白名单在场＝**显式要这几栏**：没有声明、没有值的也补一行（待填也要看得见）
     if (scope.wanted !== undefined) {
       for (const propId of scope.wanted) {
         if (rows.has(propId)) continue
-        rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [], order++, forest, lazyLook))
+        rows.set(propId, fieldRowOf(block, propId, defs.get(propId), [], order++, forest, lazyLook, fields))
       }
     }
 

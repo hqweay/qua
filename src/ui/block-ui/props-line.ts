@@ -58,6 +58,19 @@ export interface PropsLineDeps {
 export function fieldRowText(row: FieldRow, refLabel: (id: string) => string): string {
   // 引擎行先于 kind 分支：合成定义的 kind 只是兜底，走到 date 分支会把毫秒数画成日期串
   if (isEngineProp(row.propId)) return enginePropText(row.propId, Number(row.value))
+  /**
+   * 进度格式：值是一个比率（0..1），`detail` 是它的分子／分母。
+   *
+   * 空域（`total === 0`）是「—」而不是 0%：没有可数的东西，和「一个都没完成」
+   * 是两件事。手填的百分比没有 detail，只显示百分比。
+   */
+  if (row.format === 'progress') {
+    const detail = row.detail
+    if (detail && detail.total === 0) return '—'
+    const pct = typeof row.value === 'number' && Number.isFinite(row.value) ? Math.round(row.value * 100) : undefined
+    if (detail) return pct === undefined ? `${detail.done}/${detail.total}` : `${detail.done}/${detail.total} · ${pct}%`
+    return pct === undefined ? '' : `${pct}%`
+  }
   if (row.kind === 'select') {
     if (row.cardinality === 'many') return (row.currentChoiceLabels ?? []).join('、')
     return row.currentChoiceLabel ?? t('ui.props.choice.deleted')

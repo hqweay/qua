@@ -20,10 +20,10 @@ import { findPath } from '../model/tree.ts'
 import { tagIdsOf, tagMemberIds } from '../identity/tags.ts'
 import { membersOf } from '../identity/tag-tree.ts'
 import { buildAdjacency, type Adjacency } from '../relations/hierarchy.ts'
-import { dayStartMs, journalDate, journalDateInChain, journalDays, shiftISO } from '../identity/journal.ts'
+import { dayStartMs, journalDate, journalDateInChain, journalDays, shiftISO, todayISO } from '../identity/journal.ts'
 import { displayTextOf } from '../identity/alias.ts'
-import { fieldTableOf, isQueryableField, readField, type FieldTable } from '../props/props.ts'
-import { evaluateRollup, parseRollup } from '../rollup.ts'
+import { allPropDefs, fieldTableOf, isQueryableField, readField, type FieldTable } from '../props/props.ts'
+import { evaluateRollup, parseRollup, readRollup, type RollupEvaluator } from '../rollup.ts'
 import { isRefKind, relationEdgesOfForest, REFERENCE_KINDS, type RefKind, type RelationKind } from '../relations/relations.ts'
 import { annotatesPairsOf } from '../relations/annotates.ts'
 import { compareRanks } from '../infra/order.ts'
@@ -1476,6 +1476,46 @@ export function childrenOfForest(forest: readonly Block[]): (id: string) => read
     else map.set(parent.id, [b])
   })
   return (id) => map.get(id) ?? []
+}
+
+/**
+ * 渲染批的汇总求值器：建一次环境，返回 `(host, raw) => RollupResult`。
+ *
+ * 只收集**汇总定义里用到的**标签/引用条件，不建全库成员表——渲染热路径不该为
+ * 一个 `{tag}` 付全量扫描。`today` 缺省取系统今天：`{today}` 在聚合谓词里
+ * 与查询同一条语义（存表达式、求值现算）。
+ */
+export function rollupEvaluatorOf(
+  forest: readonly Block[],
+  fields: FieldTable,
+  today: string = todayISO(),
+): RollupEvaluator {
+  const nodes: QueryNode[] = []
+  for (const def of allPropDefs(forest)) {
+    const spec = readRollup(def)
+    if (!spec) continue
+    if (spec.where) nodes.push(spec.where)
+    if (spec.measure.kind === 'ratio') nodes.push(spec.measure.done)
+  }
+  const tags = new Map<string, Set<string>>()
+  for (const node of nodes) {
+    for (const [key, ids] of collectTags(node, forest)) tags.set(key, ids)
+  }
+  const refs = nodes.some(usesRef) ? refTablesOfForest(forest) : undefined
+  const env: QueryEnv = {
+    refSources: refs?.sources ?? NO_REF_SOURCES,
+    ...(refs ? { refFroms: refs.froms } : {}),
+    tags,
+    fields,
+    today,
+  }
+  const matcher = createMatcher(forest, env)
+  const childrenOf = childrenOfForest(forest)
+  return (host, raw) => {
+    const spec = parseRollup(raw)
+    if (!spec) return { value: undefined, error: 'unsupported' }
+    return evaluateRollup(host, spec, { matches: matcher.matches, childrenOf, fields })
+  }
 }
 
 export function runQuery(spec: QuerySpec, input: QueryRunInput): QueryHit[] {

@@ -59,6 +59,7 @@ import {
   fieldCoverageOf,
   fieldRows,
   rowDeriveOf,
+  rollupEvaluatorOf,
   hasValue,
   formatOf,
   choicesForDef,
@@ -1677,6 +1678,7 @@ export function setupPanels(deps: PanelsDeps) {
     const openPropertyClear = (): void => {
       const forest = kb.roots()
       const derive = rowDeriveOf(forest)
+      derive.fields.evaluateRollup = rollupEvaluatorOf(forest, derive.fields)
       const present = new Map<string, { label: string; n: number }>()
       for (const id of targets) {
         const b = kb.get(id)
