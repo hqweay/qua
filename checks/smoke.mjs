@@ -44119,6 +44119,103 @@ await check('T434 卡片显式白名单：没值的字段恒定在场（块卡 +
   return '显式白名单没值字段：块卡挂 +N 行、画廊画名＋待填；只勾这一栏不再整行消失'
 })
 
+/* ---------------------------------------------------------------- T435 */
+
+/**
+ * **显示清单两区：已选按序拖拽、候选筛选定位，排的序就是卡面行序**。
+ *
+ * 清单同时答「显不显」与「什么顺序」：已选的少数恒定在上（grip 拖拽／键盘 ↑↓
+ * 重排，写回 `displayProps` 序），候选的多数在下（筛选框定位、不滚到底）。
+ * 渲染侧白名单只过滤不重排时，清单的顺序只对表格生效——这里钉住卡面跟随：
+ * 行序、键盘、指针拖拽、筛选、勾选 append 五条路径各一遍。
+ */
+await check('T435 显示清单两区：已选拖拽排序决定卡面行序；筛选只管候选区；新勾选 append 到已选末尾', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const pageId = await pageByTitle(page, '写作示范')
+  await page.waitForTimeout(300)
+  const setup = await page.evaluate((pid) => {
+    const q = window.__qua
+    const pageBlock = q.__editor.store.find(pid)
+    const childId = pageBlock?.children.find((c) => !c.props?._deletedAt)?.id ?? ''
+    const mk = (label, value) => {
+      q.invoke('core.props/create-def', { blockId: childId, label, kind: 'text', target: 'own' })
+      const id = q.propDefs().find((d) => d.label === label)?.id ?? ''
+      if (id) q.invoke('core.props/set-value', { blockId: childId, propId: id, value })
+      return id
+    }
+    const aId = mk('T435序甲', '甲值')
+    const bId = mk('T435序乙', '乙值')
+    q.invoke('core.view/add', { owner: { kind: 'block', blockId: pid }, kind: 'cards' })
+    const viewId = q.__editor.store.find(pid)?.props?._activeView ?? ''
+    if (viewId) q.invoke('core.view/set-display', { owner: { kind: 'block', blockId: pid }, viewId, props: [bId, aId] })
+    return { aId, bId, viewId }
+  }, pageId)
+  assert(setup.aId !== '' && setup.bId !== '' && setup.viewId !== '', `前置应建出两定义与卡片视图：${JSON.stringify(setup)}`)
+  await page.waitForTimeout(500)
+
+  const state = () =>
+    page.evaluate((pid) => {
+      const b = window.__qua.__editor.store.find(pid)
+      const v = (b?.props?._views ?? []).find((x) => x.id === b?.props?._activeView)
+      return {
+        displayProps: v?.displayProps ?? null,
+        picked: [...document.querySelectorAll('.queryview-optionspanel [data-pick-grip]')].map((e) => e.dataset.pickGrip ?? ''),
+        focusGrip: (document.activeElement instanceof HTMLElement ? document.activeElement.dataset.pickGrip ?? '' : ''),
+        candVisible: [...document.querySelectorAll('.queryview-optionspanel [data-label]')].filter((e) => e.style.display !== 'none').map((e) => e.dataset.label ?? ''),
+        cardProps: [...document.querySelectorAll('.vcard .blk-prop')].slice(0, 2).map((e) => e.textContent?.trim() ?? ''),
+      }
+    }, pageId)
+
+  await page.locator('.queryview-options').first().click()
+  await page.waitForSelector('.queryview-optionspanel .vopt-fieldsearch', { timeout: 4000 })
+  await page.waitForTimeout(300)
+  const initial = await state()
+  assert(JSON.stringify(initial.picked) === JSON.stringify([setup.bId, setup.aId]), `已选区按白名单序画：${JSON.stringify(initial.picked)}`)
+  assert(initial.cardProps[0]?.includes('T435序乙'), `卡面行序跟白名单：${JSON.stringify(initial.cardProps)}`)
+
+  // ① 键盘 ↑↓ 在把手上重排（焦点跟随同一枚把手）
+  await page.locator(`.queryview-optionspanel [data-pick-grip="${setup.aId}"]`).focus()
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(500)
+  const keyed = await state()
+  assert(JSON.stringify(keyed.displayProps) === JSON.stringify([setup.aId, setup.bId]), `键盘重排写回 displayProps：${JSON.stringify(keyed.displayProps)}`)
+  assert(keyed.cardProps[0]?.includes('T435序甲'), `卡面行序跟着翻：${JSON.stringify(keyed.cardProps)}`)
+  assert(keyed.focusGrip === setup.aId, `重画后焦点还回同一枚把手：${keyed.focusGrip}`)
+
+  // ② 指针拖拽同样落一笔（把手按住拖过目标行中心线）
+  const gripBox = await page.locator(`.queryview-optionspanel [data-pick-grip="${setup.bId}"]`).boundingBox()
+  const aRow = await page.locator(`.queryview-optionspanel [data-pick-key="${setup.aId}"]`).boundingBox()
+  assert(gripBox && aRow, '前置：把手与目标行应在视口内')
+  await page.mouse.move(gripBox.x + gripBox.width / 2, gripBox.y + gripBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(aRow.x + 10, aRow.y + aRow.height / 2 - 4, { steps: 8 })
+  await page.waitForTimeout(150)
+  await page.mouse.up()
+  await page.waitForTimeout(500)
+  const dragged = await state()
+  assert(JSON.stringify(dragged.displayProps) === JSON.stringify([setup.bId, setup.aId]), `指针拖拽写回 displayProps：${JSON.stringify(dragged.displayProps)}`)
+
+  // ③ 筛选只管候选区：打「状态」只剩两个候选行，已选区不动
+  await page.locator('.queryview-optionspanel .vopt-fieldsearch').fill('状态')
+  await page.waitForTimeout(300)
+  const filtered = await state()
+  assert(filtered.candVisible.length === 2 && filtered.candVisible.every((t) => t.includes('状态')), `筛选后只剩匹配候选：${JSON.stringify(filtered.candVisible)}`)
+  assert(filtered.picked.length === 2, `已选区不受筛选影响：${JSON.stringify(filtered.picked)}`)
+  await page.locator('.queryview-optionspanel .vopt-fieldsearch').fill('')
+  await page.waitForTimeout(200)
+
+  // ④ 新勾选 append 到已选末尾（勾选序即默认行序，不用再拖一次）
+  await page.locator('.queryview-optionspanel [data-label="任务状态"] input[type="checkbox"]').click()
+  await page.waitForTimeout(500)
+  const appended = await state()
+  assert(appended.picked.length === 3 && appended.picked[2] !== setup.aId && appended.picked[2] !== setup.bId, `新勾选应 append 到已选末尾：${JSON.stringify(appended.picked)}`)
+  assert(JSON.stringify(appended.displayProps?.slice(0, 2)) === JSON.stringify([setup.bId, setup.aId]), `append 不打乱已有顺序：${JSON.stringify(appended.displayProps)}`)
+
+  await ctx.close()
+  return '两区清单：键盘↑↓/指针拖拽重排写回 displayProps 且卡面行序跟随；筛选只收候选；新勾选 append 末尾'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

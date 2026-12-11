@@ -103,8 +103,8 @@ export interface ViewAxesDeps {
   openChildProps?: (blockId: string) => void
   /** 声明编辑只对块宿主的面成立；派生栏没有这一格 */
   declarationBlockId?: string
-  /** 「自定义显示」的编辑态；派生栏每次重画会重建面板，需要外置才不丢 */
-  displayState?: { editing: boolean }
+  /** 「自定义显示」的编辑态；派生栏每次重画会重建面板，需要外置才不丢（筛选词同理） */
+  displayState?: { editing: boolean; query?: string }
 }
 
 export interface ViewAxesInsert {
@@ -120,7 +120,7 @@ interface PropRow {
 export class ViewAxesPanel {
   readonly root: HTMLElement
   private readonly deps: ViewAxesDeps
-  private readonly displayState: { editing: boolean }
+  private readonly displayState: { editing: boolean; query?: string }
 
   constructor(deps: ViewAxesDeps) {
     this.deps = deps
@@ -571,25 +571,197 @@ export class ViewAxesPanel {
     if (!editing) return
     const candidates = this.displayCandidates(view)
     const onList = (k: string): boolean => candidates.some((c) => c.key === k)
-    const base = (whitelist ?? this.deps.displayDefaults?.() ?? []).filter(onList)
-    const list = document.createElement('div')
-    list.className = 'vopt-props'
-    for (const r of candidates) {
+    const byKey = new Map(candidates.map((c) => [c.key, c]))
+    /** 每次动作现读白名单（配置可能已被别的面改过，渲染快照只用来画区） */
+    const pickedNow = (): string[] =>
+      (this.deps.read().display ?? this.deps.displayDefaults?.() ?? []).filter(onList)
+    const base = pickedNow()
+    const rest = candidates.filter((c) => !base.includes(c.key))
+    const writePicked = (next: string[]): void => {
+      this.deps.write.display(next)
+      this.refresh()
+    }
+    /**
+     * **已选区在序、候选区在下**：这份清单答两个问题——「显不显」（勾选）与
+     * 「什么顺序」（渲染序）。已选的少数恒定在上、grip 拖拽排队（与声明字段区
+     * 同一副把手配方）；候选的多数在下，靠筛选定位而不是滚到底。勾选的行换区
+     * 移动是两区模型的预期行为，位置恒定的要求由「已选区永远在同一处」承担。
+     */
+    const moveKey = (key: string, beforeKey: string): void => {
+      const order = pickedNow().filter((k) => k !== key)
+      const at = beforeKey === '' ? order.length : order.indexOf(beforeKey)
+      if (at < 0) return
+      order.splice(at, 0, key)
+      writePicked(order)
+      // 重画后把焦点还回同一枚把手（键盘 ↑/↓ 连按才连续；配方同声明字段区）
+      queueMicrotask(() => {
+        this.root.querySelector<HTMLElement>(`[data-pick-grip="${CSS.escape(key)}"]`)?.focus()
+      })
+    }
+    const rowOf = (r: PropRow, checked: boolean, grip: boolean): HTMLLabelElement => {
       const row = document.createElement('label')
       row.className = 'qcp-row'
+      row.dataset.pickKey = r.key
+      const rail = document.createElement('span')
+      rail.className = 'vopt-rail'
+      if (grip) {
+        const btn = document.createElement('button')
+        btn.type = 'button'
+        btn.className = 'vopt-grip'
+        btn.dataset.pickGrip = r.key
+        btn.dataset.tip = t('ui.props.moveField')
+        btn.setAttribute('aria-label', t('ui.props.moveField'))
+        btn.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown')
+        renderIcon(btn, 'lucide:grip-vertical', 'circle-help', 'sm')
+        // 把手在 label 里：点它只许起拖、不许顺带把勾选翻了（label 会转发激活）
+        btn.addEventListener('click', (e) => e.preventDefault())
+        rail.appendChild(btn)
+      }
       const box = document.createElement('input')
       box.type = 'checkbox'
-      box.checked = base.includes(r.key)
+      box.checked = checked
       box.addEventListener('change', () => {
-        const current = (this.deps.read().display ?? this.deps.displayDefaults?.() ?? []).filter(onList)
-        const next = box.checked ? [...current, r.key] : current.filter((k) => k !== r.key)
-        this.deps.write.display(next)
-        this.refresh()
+        const current = pickedNow()
+        writePicked(box.checked ? [...current, r.key] : current.filter((k) => k !== r.key))
       })
-      row.append(box, document.createTextNode(r.label))
-      list.append(row)
+      row.append(rail, box, document.createTextNode(r.label))
+      return row
     }
-    body.append(list)
+    /** 已选区的拖拽＋键盘：与声明字段区 `bindDrag` 同一条语义（beforeId 之前，空串＝末尾） */
+    const bindPickedDrag = (list: HTMLElement): void => {
+      const rows = [...list.querySelectorAll<HTMLElement>('[data-pick-key]')]
+      for (const handle of list.querySelectorAll<HTMLElement>('[data-pick-grip]')) {
+        handle.addEventListener('keydown', (e) => {
+          if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+          e.preventDefault()
+          e.stopPropagation()
+          const row = handle.closest<HTMLElement>('[data-pick-key]')
+          const propId = row?.dataset.pickKey
+          const index = row ? rows.indexOf(row) : -1
+          if (!row || !propId || index < 0) return
+          if (e.key === 'ArrowUp' && index === 0) return
+          if (e.key === 'ArrowDown' && index === rows.length - 1) return
+          const beforeId =
+            e.key === 'ArrowUp' ? rows[index - 1]?.dataset.pickKey : (rows[index + 2]?.dataset.pickKey ?? '')
+          if (beforeId === undefined) return
+          moveKey(propId, beforeId)
+        })
+        handle.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return
+          e.preventDefault()
+          e.stopPropagation()
+          const row = handle.closest<HTMLElement>('[data-pick-key]')
+          const propId = row?.dataset.pickKey
+          if (!row || !propId) return
+          if (handle.hasPointerCapture?.(e.pointerId) !== true) {
+            try {
+              handle.setPointerCapture(e.pointerId)
+            } catch {
+              // 合成指针（无活动 pointer）没有捕获；拖拽照常按事件走
+            }
+          }
+          row.dataset.dragging = '1'
+          let beforeId = ''
+          let moved = false
+          const clearDrop = (): void => {
+            for (const r of rows) delete r.dataset.dropBefore
+          }
+          const onMove = (ev: PointerEvent): void => {
+            if (!moved && Math.abs(ev.clientY - e.clientY) <= 2) return
+            moved = true
+            clearDrop()
+            const hit = rows.find((r) => {
+              if (r === row) return false
+              const rect = r.getBoundingClientRect()
+              return ev.clientY < rect.top + rect.height / 2
+            })
+            if (hit) hit.dataset.dropBefore = '1'
+            beforeId = hit?.dataset.pickKey ?? ''
+          }
+          const end = (drop: boolean): void => {
+            handle.removeEventListener('pointermove', onMove)
+            handle.removeEventListener('pointerup', onUp)
+            handle.removeEventListener('pointercancel', onCancel)
+            if (handle.hasPointerCapture?.(e.pointerId) === true) {
+              try {
+                handle.releasePointerCapture(e.pointerId)
+              } catch {
+                // 指针已经消失：无需释放
+              }
+            }
+            delete row.dataset.dragging
+            clearDrop()
+            if (drop && moved) moveKey(propId, beforeId)
+          }
+          const onUp = (): void => end(true)
+          const onCancel = (): void => end(false)
+          handle.addEventListener('pointermove', onMove)
+          handle.addEventListener('pointerup', onUp)
+          handle.addEventListener('pointercancel', onCancel)
+        })
+      }
+    }
+    const zoneHead = (text: string): HTMLDivElement => {
+      const el = document.createElement('div')
+      el.className = 'vopt-zone-head'
+      el.textContent = text
+      return el
+    }
+
+    // 筛选只管候选区：已选区是工作集，打字时藏掉它等于把刚勾的弄丢在视线外。
+    // 输入事件只显隐候选行、不重画面板——整片重画会把正在打字的输入框摘掉。
+    const search = document.createElement('input')
+    search.type = 'text'
+    search.className = 'vopt-fieldsearch'
+    search.placeholder = t('ui.view.opt.fieldSearch')
+    search.setAttribute('aria-label', t('ui.view.opt.fieldSearch'))
+    search.value = this.displayState.query ?? ''
+    body.append(search)
+
+    body.append(zoneHead(t('ui.view.opt.pickedCount', { count: base.length })))
+    const pickedList = document.createElement('div')
+    pickedList.className = 'vopt-props'
+    if (base.length === 0) {
+      const hint = document.createElement('div')
+      hint.className = 'vopt-zone-empty'
+      hint.textContent = t('ui.view.opt.noPicked')
+      pickedList.appendChild(hint)
+    }
+    for (const key of base) {
+      const r = byKey.get(key)
+      if (r) pickedList.appendChild(rowOf(r, true, base.length >= 2))
+    }
+    body.append(pickedList)
+    if (base.length >= 2) bindPickedDrag(pickedList)
+
+    body.append(zoneHead(t('ui.view.opt.allFieldsCount', { count: rest.length })))
+    const candList = document.createElement('div')
+    candList.className = 'vopt-props'
+    for (const r of rest) {
+      const row = rowOf(r, false, false)
+      row.dataset.label = r.label.toLowerCase()
+      candList.appendChild(row)
+    }
+    body.append(candList)
+    const noMatch = document.createElement('div')
+    noMatch.className = 'vopt-zone-empty'
+    noMatch.textContent = t('ui.search.empty')
+    noMatch.hidden = true
+    body.append(noMatch)
+
+    const applyQuery = (): void => {
+      const q = search.value.trim().toLowerCase()
+      this.displayState.query = search.value
+      let visible = 0
+      for (const row of candList.querySelectorAll<HTMLElement>('[data-pick-key]')) {
+        const hit = q === '' || (row.dataset.label ?? '').includes(q)
+        row.style.display = hit ? '' : 'none'
+        if (hit) visible++
+      }
+      noMatch.hidden = !(q !== '' && visible === 0)
+    }
+    search.addEventListener('input', applyQuery)
+    applyQuery()
   }
 
   private displayCandidates(view: ViewConfig | null): readonly PropRow[] {

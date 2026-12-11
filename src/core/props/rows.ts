@@ -565,6 +565,9 @@ export function belowFieldsFor(
  * 空数组是合法白名单（＝只标题）：整批清空。`pending`／`pendingRows` 也按白名单重算——
  * 只筛 `rows` 会把「待填」的计数漏在外面：清空白名单之后那一块仍然露出 `+3`，
  * 而屏幕上一条属性都没有。
+ *
+ * ⚠️ 白名单不只管「显不显」，还管**顺序**：行序按白名单下标排（与表格列序同一份答案）。
+ * 面板里把字段拖到前面，卡面就该跟着变——只过滤不重排时，清单的顺序只对表格生效。
  */
 export function constrainBelowFields(
   below: ReadonlyMap<string, BelowFields>,
@@ -572,10 +575,13 @@ export function constrainBelowFields(
 ): Map<string, BelowFields> {
   if (allowed === undefined) return new Map(below)
   const ok = new Set(allowed)
+  const rank = new Map(allowed.map((k, i) => [k, i] as const))
+  const byRank = (a: FieldRow, b: FieldRow): number =>
+    (rank.get(a.propId) ?? allowed.length) - (rank.get(b.propId) ?? allowed.length)
   const out = new Map<string, BelowFields>()
   for (const [id, data] of below) {
-    const rows = data.rows.filter((r) => ok.has(r.propId))
-    const pendingRows = data.pendingRows.filter((r) => ok.has(r.propId))
+    const rows = data.rows.filter((r) => ok.has(r.propId)).sort(byRank)
+    const pendingRows = data.pendingRows.filter((r) => ok.has(r.propId)).sort(byRank)
     if (rows.length === 0 && pendingRows.length === 0) continue
     out.set(id, { rows, pending: pendingRows.length, pendingRows })
   }

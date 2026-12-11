@@ -7,7 +7,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { belowFieldsRows, type BelowFields } from '../src/core/index.ts'
+import { belowFieldsRows, constrainBelowFields, type BelowFields } from '../src/core/index.ts'
 import { mkBlock } from '../src/core/model/model.ts'
 import { PROP_LINE_H, MANAGE_ROW_H, visibleRowHeight } from '../src/view/editor/block-dom.ts'
 
@@ -42,6 +42,20 @@ test('只有待填也占行：显式要的栏没值时块下行仍在场（摘�
   assert.equal(belowFieldsRows(fields(0, 3), 'summary'), 1)
   assert.equal(belowFieldsRows(fields(0, 3), 'list'), 3)
   assert.equal(belowFieldsRows(fields(0, 2), 'summary', true), 2)
+})
+
+test('constrain 按白名单下标重排（面板排的序就是行序，与表格列序同一份答案）', () => {
+  const rowOf = (propId: string) => ({ propId }) as never
+  const below = new Map<string, BelowFields>([
+    ['b1', { rows: [rowOf('a'), rowOf('b'), rowOf('c')], pending: 2, pendingRows: [rowOf('d'), rowOf('e')] }],
+  ])
+  const out = constrainBelowFields(below, ['c', 'a', 'e', 'd'])
+  assert.deepEqual(out.get('b1')?.rows.map((r) => r.propId), ['c', 'a'], '有值行按白名单序，不按声明序')
+  assert.deepEqual(out.get('b1')?.pendingRows.map((r) => r.propId), ['e', 'd'], '待填行同样按白名单序')
+  assert.equal(out.get('b1')?.pending, 2)
+  // 不覆写（undefined）原样拷贝，不重排
+  const raw = constrainBelowFields(below, undefined)
+  assert.deepEqual(raw.get('b1')?.rows.map((r) => r.propId), ['a', 'b', 'c'])
 })
 
 test('单块就地展开：summary 档下也按一栏一行算', () => {
