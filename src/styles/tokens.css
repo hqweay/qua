@@ -187,12 +187,12 @@
   --ui-fw-normal: 400;
   --ui-fw-medium: 600;
   /* 圆角：四级对比（容器 / 卡片 / 行内 / 微件）。xs 给 20px 以下的微件（热力格、记号条、
-     内联背景）——在那个尺寸上 sm(3px) 已圆过头；字面量像素圆角只能先进 token 再引用（arch [48]）。
-     整体取向偏小：圆角只做「这是一块能点的面」的提示，不做装饰（2026-12-12 拍板下调一档） */
-  --ui-radius-lg: 8px;
-  --ui-radius-md: 5px;
-  --ui-radius-sm: 3px;
-  --ui-radius-xs: 2px;
+     内联背景）——在那个尺寸上 sm 已圆过头；字面量像素圆角只能先进 token 再引用（arch [48]）。
+     整体取向偏小：圆角只做「这是一块能点的面」的提示，不做装饰（2026-12-12 两次下调至此档） */
+  --ui-radius-lg: 6px;
+  --ui-radius-md: 4px;
+  --ui-radius-sm: 2px;
+  --ui-radius-xs: 1px;
   --ui-radius-pill: 999px;
   /* 阴影：极淡（原型 v5 的口径） */
   --ui-shadow-low: 0 1px 2px light-dark(rgba(20, 22, 26, 0.06), rgba(0, 0, 0, 0.45)),
@@ -210,7 +210,7 @@
 
     ⚠️ 三层影在浅色主题下最容易糊成一根灰边：内描边 .10 是上限，再加就脏。
   */
-  --ui-radius-float: 10px;
+  --ui-radius-float: 8px;
   --ui-shadow-float: 0 0 0 0.5px light-dark(rgba(20, 22, 26, 0.1), rgba(0, 0, 0, 0.55)),
     0 8px 20px light-dark(rgba(20, 22, 26, 0.13), rgba(0, 0, 0, 0.5)),
     0 28px 64px light-dark(rgba(20, 22, 26, 0.22), rgba(0, 0, 0, 0.65));
