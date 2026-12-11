@@ -10,7 +10,9 @@ import {
   REF_TAGS_PROP,
   REF_VIEW_PROP,
   ROLLUP_PROP,
+  TARGET_PROP,
   isRefDomainValue,
+  isTargetValue,
   type RefDomain,
   CHILD_PROPS_FOLLOW_PROP,
   CHILD_PROPS_FOR_REFS_PROP,
@@ -145,6 +147,7 @@ export function propsCommands(
   | 'restoreChoice'
   | 'purgeChoice'
   | 'setPropFormat'
+  | 'setPropTarget'
   | 'setPropRollup'
   | 'setPropKind'
   | 'setPropRefView'
@@ -901,6 +904,26 @@ export function propsCommands(
         return
       }
       d.run((tx) => tx.patch(defId, (b) => patchProp(b, FORMAT_PROP, next === '' || next === 'plain' ? undefined : next)))
+    },
+
+    /**
+     * 写/摘一条 number 定义的**目标值**（`_target`）：进度条的比较基准。
+     *
+     * 目标是配置、不是值：只写在定义块上，成员块的 `props` 一格都不动——
+     * 混进值里 `sum`/`count` 就会把基准当成实际数加起来。
+     * 形状验在写侧（`isTargetValue`）：坏值静默拒绝；`null` 摘键。
+     */
+    setPropTarget: (defId, target) => {
+      const def = find(defId)
+      if (!def || !isPropDef(def) || propKindOf(def) !== 'number') return
+      if (target === null) {
+        d.run((tx) => tx.patch(defId, (b) => patchProp(b, TARGET_PROP, undefined)))
+        repaintDefUsers(defId)
+        return
+      }
+      if (!isTargetValue(target)) return
+      d.run((tx) => tx.patch(defId, (b) => patchProp(b, TARGET_PROP, target)))
+      repaintDefUsers(defId)
     },
 
     /**

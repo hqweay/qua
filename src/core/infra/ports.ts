@@ -617,6 +617,13 @@ export interface App {
    */
   setPropFormat(defId: string, format: string): void
   /**
+   * 写/摘定义的**目标值**（`_target`）：进度的比较基准（如打卡目标 8 杯）。
+   *
+   * 只对 `number` 定义成立；正有限数才写，坏值静默拒绝。`null` ＝ 摘键。
+   * 它是配置不是值：住在定义块上、所有持有该属性的块共用，不进成员块的 props。
+   */
+  setPropTarget(defId: string, target: number | null): void
+  /**
    * 写/摘定义的**汇总来源**（`_rollup`）：值由一批子块折叠出来、读时算、不落盘。
    *
    * 只对 `number` 定义成立；形状由命令层验（`parseRollup`），坏值不写。

@@ -272,6 +272,8 @@ export interface PropertiesDeps {
   setFormat: (defId: string, format: string) => void
   /** 定义**汇总来源**的写入口（`_rollup`；`null` ＝ 手填、摘键） */
   setRollup: (defId: string, rollup: unknown | null) => void
+  /** 定义**目标值**的写入口（`_target`；`null` ＝ 摘键） */
+  setTarget: (defId: string, target: number | null) => void
   /** 编辑汇总条件（查询条件树；`undefined` ＝ 清空／全部） */
   editCondition: (
     def: Block,
@@ -418,6 +420,7 @@ export class PropertiesPanel {
       setKind: this.deps.setKind,
       setFormat: this.deps.setFormat,
       setRollup: this.deps.setRollup,
+      setTarget: this.deps.setTarget,
       editCondition: this.deps.editCondition,
       defs: this.deps.defs,
       setRefDomain: this.deps.setRefDomain,

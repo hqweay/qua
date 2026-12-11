@@ -69,6 +69,7 @@ import {
   REPRESENTATIVE_PROP,
   REF_VIEW_PROP,
   ROLLUP_PROP,
+  TARGET_PROP,
   UI_POSITION_PROP,
   USE_PROP,
   isCardinalityValue,
@@ -87,6 +88,7 @@ import {
   isRefViewValue,
   isUiPositionValue,
   isUseValue,
+  isTargetValue,
 } from './props.ts'
 import { isQueryNode, isQuerySpec } from '../query/query.ts'
 import { isAutomationDef } from '../automation/automation.ts'
@@ -141,6 +143,7 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [FORMAT_PROP]: isFormatValue,
   // 汇总来源（域＋谓词＋度量）：形状判据只在 `core/rollup.ts` 一份（写侧同一条）
   [ROLLUP_PROP]: isRollupValue,
+  [TARGET_PROP]: isTargetValue,
   [FIELD_DEFS_PROP]: isFieldDefRefs,
   // 声明的显示过滤：`_fieldDefs` 的子集（同一形状；悬空由读侧忽略）
   [FIELD_HIDDEN_PROP]: isFieldHiddenRefs,

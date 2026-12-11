@@ -94,6 +94,8 @@ export interface FieldRow {
   value: unknown
   /** 汇总值的 provenance（只有 `_rollup` 有）：分子／分母；渲染层画 `2/8` 用它 */
   detail?: { done: number; total: number }
+  /** 进度目标（定义块上的 `_target`；只有配了才有）：渲染层画 `3/8` 用它，值层不读 */
+  target?: number
   /** **待定**（只有 `_rollup` 有）：域还没装齐，`value` 是「—」而不是半截数（见 `FieldRead.pending`） */
   pending?: boolean
   /**
@@ -252,6 +254,7 @@ function fieldRowOf(
     cardinality: def ? cardinalityOf(def) : 'one',
     // 引擎属性的值住在块顶层字段，`readField` 只读 props 袋 ⇒ 这里一处桥接
     value,
+    ...(fields.targets.get(propId) !== undefined ? { target: fields.targets.get(propId) } : {}),
     ...(read?.detail ? { detail: read.detail } : {}),
     ...(read?.pending ? { pending: true as const } : {}),
     ...(rollup ? { rollup: true as const } : {}),

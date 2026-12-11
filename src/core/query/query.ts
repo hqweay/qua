@@ -1460,6 +1460,7 @@ const EMPTY_FIELD_TABLE: FieldTable = {
   byUse: new Map(),
   cardinality: new Map(),
   rollups: new Map(),
+  targets: new Map(),
 }
 
 /**

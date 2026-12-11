@@ -408,6 +408,11 @@ export type SystemPropId =
    * 与 `_fetch`／`_formula` 同在来源轴上，一条定义只有一个来源。
    */
   | '_rollup'
+  /**
+   * 字段的**目标值**（见 `core/props.ts` 的 `isTargetValue`）：进度的比较基准，
+   * 住在定义块上、显示时用；不进值、不落进成员的 `props`。
+   */
+  | '_target'
   | '_fieldDefs'
   /**
    * **声明的显示过滤**（见 `core/props.ts` 的 `hiddenFieldIds`）：`_fieldDefs` 的子集，

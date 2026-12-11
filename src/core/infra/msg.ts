@@ -109,6 +109,7 @@ export const MSG = {
   'cmd.props.set-child-props-follow': '设置这一跳是否沿传递型引用展开',
   'cmd.props.set-child-props-for-refs': '设置引用是否继承本块的显示',
   'cmd.props.set-format': '设置属性格式',
+  'cmd.props.set-target': '设置属性目标值',
   'cmd.props.set-rollup': '设置属性汇总来源',
   'cmd.props.set-kind': '设置属性类型',
   'cmd.props.set-ref-domain': '设置候选域',
@@ -434,6 +435,9 @@ export const MSG = {
   'ui.props.format.file': '文件',
   'ui.props.format.any': '任意',
   'ui.props.format.label': '格式',
+  'ui.props.target.label': '目标值',
+  'ui.props.target.placeholder': '例如 8',
+  'ui.props.target.hint': '数值属性的比较基准（如打卡目标 8 杯）；留空则不设。',
   /* 汇总来源（定义页「来源」段）：域＋谓词＋度量折叠出一个数；比率是它的显示格式之一。
      两档是**配置预设**不是两种类型（值形状都是 number），所以文案按「怎么算」说。 */
   'ui.props.rollup.label': '来源',

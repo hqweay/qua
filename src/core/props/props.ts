@@ -251,6 +251,13 @@ export interface FieldTable {
    * 它是**读时**求值：`props[propId]` 不存值，`readField` 遇到 `rollups` 命中时调用。
    */
   evaluateRollup?: RollupEvaluator
+  /**
+   * 属性 id → 目标值（定义块写了 `_target` 才有；正有限数，验形在 `isTargetValue`）。
+   *
+   * 显示轴的配置，和 `rollups` 一样从定义块收集、传给渲染层；不进值、
+   * 不参与查询/排序——查询按实际数排，目标只决定画多满。
+   */
+  targets: ReadonlyMap<string, number>
 }
 
 /** 一条带着某个用途的定义 */
@@ -271,6 +278,7 @@ export function fieldTableOf(forest: readonly Block[]): FieldTable {
   const cardinality = new Map<string, Cardinality>()
   const byUse = new Map<UseId, UseBinding[]>()
   const rollups = new Map<string, unknown>()
+  const targets = new Map<string, number>()
   for (const def of allPropDefs(forest)) {
     kinds.set(def.id, propKindOf(def))
     const dflt = prop<unknown>(def, DEFAULT_PROP)
@@ -281,6 +289,8 @@ export function fieldTableOf(forest: readonly Block[]): FieldTable {
     if (typeof rawRollup === 'object' && rawRollup !== null && !Array.isArray(rawRollup)) {
       rollups.set(def.id, rawRollup)
     }
+    const rawTarget = prop<unknown>(def, TARGET_PROP)
+    if (isTargetValue(rawTarget)) targets.set(def.id, rawTarget)
     const use = useOf(def)
     if (use === undefined) continue
     const binding: UseBinding = { defId: def.id }
@@ -288,7 +298,7 @@ export function fieldTableOf(forest: readonly Block[]): FieldTable {
     if (list) list.push(binding)
     else byUse.set(use, [binding])
   }
-  return { byTag, liveTags, kinds, defaults, byUse, cardinality, rollups }
+  return { byTag, liveTags, kinds, defaults, byUse, cardinality, rollups, targets }
 }
 
 /**
@@ -425,6 +435,20 @@ export const FORMAT_PROP = '_format'
  * 有 `_rollup` 不配 `_default`（派生值没有「未填」这一态）。
  */
 export const ROLLUP_PROP = '_rollup'
+
+/**
+ * 定义块上的**目标值**槽：进度的比较基准（如打卡目标 8 杯）。
+ *
+ * 它是**配置**，不是值：住在定义块上、所有持有该属性的块共用；不进块的 `props`，
+ * 所以 `sum`/`count` 读到的仍是实际数、可加——把基准混进值会让汇总读到一堆比率。
+ * 与 `_format` 同类（显示轴），只影响画法不影响值形状；必须是正有限数，0 会让比率除零。
+ */
+export const TARGET_PROP = '_target'
+
+/** `_target` 的值判据：正有限数（0／负数／NaN／Infinity 都不是可比的目标） */
+export function isTargetValue(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0
+}
 
 /**
  * **kind 注册表**：一条声明说清这个 kind 能装什么。

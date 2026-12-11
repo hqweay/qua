@@ -100,6 +100,13 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     app.setPropFormat(defId, S(a.format))
     return true
   },
+  'core.props/set-target': (a, app) => {
+    const defId = S(a.defId)
+    if (!defId) return false
+    // 形状由命令层判（`isTargetValue`）：坏了静默拒绝，不往库里写半个目标
+    app.setPropTarget(defId, a.target == null ? null : (a.target as number))
+    return true
+  },
   'core.props/set-rollup': (a, app) => {
     const defId = S(a.defId)
     if (!defId) return false

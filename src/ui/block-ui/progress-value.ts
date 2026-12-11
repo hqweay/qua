@@ -12,11 +12,11 @@
 import type { FieldRow } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 
-/** 可呈现的进度读数（值 ＋ provenance 的纯投影） */
+/** 可呈现的进度读数（值 ＋ 分数 ＋ 百分比的纯投影） */
 export interface ProgressView {
   /** 不可用：空域（总数为 0）或值缺失 ⇒ 呈现「—」 */
   unavailable: boolean
-  /** 条的比例（0..1） */
+  /** 条的比例（0..1），已有 detail 时算 detail 的，有 target 时算 value/target */
   ratio?: number
   done?: number
   total?: number
@@ -24,20 +24,34 @@ export interface ProgressView {
 }
 
 /**
- * 值 ＋ provenance → 进度读数。**纯函数**：文本投影（`fieldRowText`）与三个渲染宿主
- * 都从这里取同一份判断，空域「—」不会在某一处变成 0%。
+ * 值 ＋ 分数/目标 → 进度读数。**纯函数**：文本投影与三个渲染宿主都从这里取同一份判断，
+ * 空域「—」不会在某一处变成 0%。
+ *
+ * `detail`（ratio 的 provenance）优先：分数就是值的构成。
+ * 没有 detail 而有 `target`（定义块上的比较基准）时，用 `value/target` 当比值、
+ * 分数写 `value/target`——打卡的 `3/8` 走这条。`target` 只在有值时生效：
+ * 未填的打卡不该显示 `0/8`，「没打」和「打了 0 次」是同一格的两态读数。
  */
-export function progressViewOf(value: unknown, detail?: { done: number; total: number }): ProgressView {
-  if (detail && detail.total === 0) return { unavailable: true }
-  const ratio = typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : undefined
-  if (ratio === undefined) return { unavailable: true }
-  return {
-    unavailable: false,
-    ratio,
-    ...(detail ? { done: detail.done, total: detail.total } : {}),
-    pct: Math.round(ratio * 100),
+export function progressViewOf(
+  value: unknown,
+  provenance?: { done: number; total: number },
+  target?: number,
+): ProgressView {
+  if (provenance && provenance.total === 0) return { unavailable: true }
+  const num = typeof value === 'number' && Number.isFinite(value) ? value : undefined
+  if (num === undefined) return { unavailable: true }
+  if (provenance && provenance.total > 0) {
+    const ratio = Math.min(1, Math.max(0, provenance.done / provenance.total))
+    return { unavailable: false, ratio, done: provenance.done, total: provenance.total, pct: Math.round(ratio * 100) }
   }
+  if (target !== undefined && target > 0 && num > 0) {
+    const ratio = Math.min(1, num / target)
+    return { unavailable: false, ratio, done: num, total: target, pct: Math.round(ratio * 100) }
+  }
+  const ratio = Math.min(1, Math.max(0, num))
+  return { unavailable: false, ratio, pct: Math.round(ratio * 100) }
 }
+
 
 /** 读数的文本形态（一处定义；卡片／日历等纯文本面从它取） */
 export function progressTextOf(p: ProgressView): string {
@@ -73,7 +87,7 @@ export function renderComputedValue(row: FieldRow): HTMLElement {
  * 待定与空域同形，靠 `prop-pending` 的呼吸提示区分（装载中 vs 已经没有）。
  */
 export function renderProgressValue(row: FieldRow): HTMLElement {
-  const view = progressViewOf(row.value, row.detail)
+  const view = progressViewOf(row.value, row.detail, row.target)
   const text = progressTextOf(view)
   const box = document.createElement('span')
   box.className = 'prop-progress'

@@ -27,6 +27,8 @@ import {
   type PropKind,
   isPropDef,
   PROP_KIND_SPECS,
+  TARGET_PROP,
+  isTargetValue,
   propKindOf,
   propLabel,
   readRollup,
@@ -89,6 +91,8 @@ export interface DefConfigSectionDeps {
   setFormat: (defId: string, format: string) => void
   /** 定义**汇总来源**的写入口（`_rollup`；`null` ＝ 手填、摘键） */
   setRollup: (defId: string, rollup: unknown | null) => void
+  /** 定义**目标值**的写入口（`_target`；`null` ＝ 摘键），只对 number 定义出现 */
+  setTarget: (defId: string, target: number | null) => void
   /**
    * **编辑一个查询条件**（与查询块／视图切片同一台条件树；只要 `QueryNode`）。
    *
@@ -181,6 +185,9 @@ export class DefConfigSection {
     if (card) config.appendChild(card)
     const fmt = this.buildDefFormat(def)
     if (fmt) config.appendChild(fmt)
+    // 目标值是配置（比较基准），跟格式贴在一起：改完所有展示这一栏的块重画
+    const target = this.buildDefTarget(def)
+    if (target) config.appendChild(target)
     // `ref` 的候选域：只对 ref 定义出现（别的 kind 没有「候选」这回事）
     const refDomain = this.buildRefDomain(def)
     if (refDomain) config.appendChild(refDomain)
@@ -359,6 +366,35 @@ export class DefConfigSection {
     sel.addEventListener('change', () => this.deps.setFormat(def.id, sel.value))
     row.append(label, sel)
     return row
+  }
+
+  /**
+   * **目标值**（`_target`）：进度的比较基准（如打卡目标 8 杯）。
+   *
+   * 只有 number 定义出现这一行；空框＝没设，0/负数不写（写侧判据拒绝）。
+   * 它是配置不是值，解释退到 `data-tip`，不占正文宽度。
+   */
+  private buildDefTarget(def: Block): HTMLElement | null {
+    if (propKindOf(def) !== 'number') return null
+    const raw = def.props?.[TARGET_PROP]
+    const input = document.createElement('input')
+    input.type = 'number'
+    input.min = '1'
+    input.step = 'any'
+    input.className = 'prop-input'
+    input.dataset.defTarget = '1'
+    input.placeholder = t('ui.props.target.placeholder')
+    input.dataset.tip = t('ui.props.target.hint')
+    input.setAttribute('aria-label', t('ui.props.target.label'))
+    if (isTargetValue(raw)) input.value = String(raw)
+    input.addEventListener('change', () => {
+      const text = input.value.trim()
+      const next = text === '' ? null : Number(text)
+      this.deps.setTarget(def.id, next)
+      // 写侧静默拒绝坏值：输入框跟着会被接受的形状走，不留一个「填了却没存」的假象
+      input.value = next !== null && isTargetValue(next) ? String(next) : isTargetValue(raw) ? String(raw) : ''
+    })
+    return labeledRow('prop-def-target', t('ui.props.target.label'), input)
   }
 
   /**
