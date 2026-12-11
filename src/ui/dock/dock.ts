@@ -633,9 +633,9 @@ export function mountDockSlot(
   els.titleEl.textContent = opts.title
   const add = els.head.querySelector<HTMLButtonElement>('.dock-add')
   if (add) {
-    // 「加」动作保留加号语义，但方框把「往面板里加一张卡」和顶栏的「新建 tab」区分开——
-    // 同一视野里同一个符号只能读作一个动作
-    renderIcon(add, 'lucide:square-plus', 'square-plus')
+    // 「加」动作只留下加号本身：方框在 16px 下多四条边，整排顶栏被读成「一格格按钮」。
+    // 与新建 tab 的 + 相隔一整段，且带 tip / aria-label，语境足以区分。
+    renderIcon(add, 'lucide:plus', 'plus')
     add.setAttribute('aria-label', opts.addLabel)
     add.dataset.tip = opts.addLabel
     add.addEventListener('click', () => opts.onAdd(add))
@@ -647,9 +647,9 @@ export function mountDockSlot(
   els.foldAllEl.addEventListener('click', opts.onFoldAll)
   const btn = els.head.querySelector<HTMLButtonElement>('.dock-collapse')
   if (btn) {
-    renderIcon(btn, slotCollapseIcon(opts.side, slotOpen(opts.side)), 'panel-left-close')
+    renderIcon(btn, slotCollapseIcon(opts.side, slotOpen(opts.side)), 'chevrons-left')
     btn.setAttribute('aria-label', opts.collapseLabel)
-    btn.addEventListener('click', opts.onCollapse)
+    btn.addEventListener('click', () => opts.onCollapse)
   }
   // 手柄的**位置**（哪条边）由 side 决定，不在装配层写内联样式
   els.resizeEl.dataset.resizeSide = opts.side
@@ -660,13 +660,13 @@ export function mountDockSlot(
 }
 
 /**
- * 槽收起按钮的符号随开合翻面，画**点击后的动作**：开着画 close、收着画 open。
- * 用 `panel-*`（面板＋箭头）而不是裸 chevron——符号自己带上「槽」这个对象，
- * 不与顶栏的历史前进/后退（同为箭头）撞形。
+ * 槽收起按钮的符号随开合翻面，画**点击后的动作**：开着画「推出」，收着画「拉回」。
+ * 用**双箭头**而不是单箭头：单箭头是顶栏历史前进/后退的语法位，成双读作「整栏收放」；
+ * 也不用 `panel-*`——面板轮廓在 16px 下拉出四条边，和同排的纯线条图标比明显更重。
  */
 function slotCollapseIcon(side: 'left' | 'right', open: boolean): string {
-  if (side === 'left') return open ? 'lucide:panel-left-close' : 'lucide:panel-left-open'
-  return open ? 'lucide:panel-right-close' : 'lucide:panel-right-open'
+  if (side === 'left') return open ? 'lucide:chevrons-left' : 'lucide:chevrons-right'
+  return open ? 'lucide:chevrons-right' : 'lucide:chevrons-left'
 }
 
 /** 槽此刻开还是收：读 `body[data-dock-*]`（`applyDockVisibility` 是唯一写点） */
@@ -684,7 +684,7 @@ export function applyDockVisibility(open: { left: boolean; right: boolean }): vo
     const btn = document.getElementById(side === 'left' ? 'dock-left-collapse' : 'dock-right-collapse')
     if (!btn) continue
     const icon = slotCollapseIcon(side, open[side])
-    if (btn.dataset.icon !== icon) renderIcon(btn, icon, 'panel-left-close')
+    if (btn.dataset.icon !== icon) renderIcon(btn, icon, 'chevrons-left')
   }
 }
 
