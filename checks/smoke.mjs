@@ -3020,8 +3020,32 @@ await check('T194c 派生栏抬头不跟每条 store 通知重建（打字/新�
     countSame: window.__head.count === document.querySelector('#editor .mount-derived-count'),
   }))
   assert(afterChild.whySame && afterChild.countSame, `新建子块也不该重建派生抬头：${JSON.stringify(afterChild)}`)
+
+  // 非大纲看法（表格）同理：视图体按栏缓存，结构变化只同步数据，不拆了重贴
+  await pickDerivedView(page, 'table')
+  await page.waitForTimeout(650)
+  const tableProbe = await page.evaluate(() => {
+    window.__table = {
+      view: document.querySelector('#editor .mount-view .queryview'),
+      rows: [...document.querySelectorAll('#editor .mount-view .tv-row')],
+    }
+    return { view: Boolean(window.__table.view), rows: window.__table.rows.length }
+  })
+  assert(tableProbe.view && tableProbe.rows >= 1, `前置：派生栏切表格后要有视图体与行：${JSON.stringify(tableProbe)}`)
+  await page.evaluate((id) => {
+    window.__qua.focusBlock(id, 0)
+    window.__qua.invoke('core.editor/insert-block', { type: 'paragraph', text: 'child table' })
+  }, P)
+  await page.waitForTimeout(850)
+  const afterTable = await page.evaluate(() => ({
+    viewSame: window.__table.view === document.querySelector('#editor .mount-view .queryview'),
+    rowsSame: window.__table.rows.every((r, i) => r === document.querySelectorAll('#editor .mount-view .tv-row')[i]),
+    rows: document.querySelectorAll('#editor .mount-view .tv-row').length,
+  }))
+  assert(afterTable.viewSame, `新建子块不该重建派生栏视图体：${JSON.stringify(afterTable)}`)
+  assert(afterTable.rowsSame && afterTable.rows === tableProbe.rows, `派生表格的行节点也不该重贴：${JSON.stringify(afterTable)}`)
   await ctx.close()
-  return '打字与新建子块后，派生抬头的说明/条数还是同一份节点'
+  return '打字与新建子块后：抬头说明/条数、表格视图体与行节点都还是同一份'
 })
 
 await check('T194b 引用含属性引用：kind 过滤可切；标签页默认落「成员」', async () => {

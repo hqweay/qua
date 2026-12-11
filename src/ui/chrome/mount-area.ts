@@ -427,6 +427,14 @@ export class MountArea {
    * （`mount()` ⇒ `sync()` 自会按激活视图换分支）。段落换人／栏被摘掉时成批弃。
    */
   private readonly tabViews = new Map<string, ViewBodyHost>()
+  /**
+   * 派生栏视图体的「按什么画」键（连同 `tabViews` 一起缓存）。
+   *
+   * 派生栏没有拥有者：看法、切片、显示、日历摆法全是**设备态快照**，
+   * 进了 `createView` 就被烤进这一份模式里。数据变了只 `sync()`；
+   * 这几格快照变了才重建实例（否则会读出上一份切片/看法）。
+   */
+  private readonly derivedViewKeys = new Map<string, string>()
   /** 引用栏的 kind 过滤（大纲专用设备状态；切到表格时由「类型」列承担同一件事） */
   private refKind: 'all' | RefKind = 'all'
   /** 派生栏镜头面板现在挂在哪个浮层宿主里（`null` ＝ 没开） */
@@ -739,6 +747,7 @@ export class MountArea {
     this.detachView()
     for (const v of this.tabViews.values()) v.dispose()
     this.tabViews.clear()
+    this.derivedViewKeys.clear()
     this.block.dispose()
     this.deps.onDispose?.()
   }
@@ -860,6 +869,7 @@ export class MountArea {
       this.viewTabId = ''
       for (const v of this.tabViews.values()) v.dispose()
       this.tabViews.clear()
+      this.derivedViewKeys.clear()
     }
     this.root.hidden = false
     this.entries = this.entriesFor(host)
@@ -876,6 +886,7 @@ export class MountArea {
         if (alive.has(id)) continue
         v.dispose()
         this.tabViews.delete(id)
+        this.derivedViewKeys.delete(id)
       }
     }
 
@@ -2447,15 +2458,49 @@ export class MountArea {
         return
       }
     } else {
-      this.detachView()
-      this.viewEl.hidden = false
-      const made = this.deps.createView?.(host, entry) ?? null
-      this.view = made
-      this.ownedView = made
+      /**
+       * **派生栏的视图体也按栏缓存**：一条结构变化（新建子块）会让挂载区整片重排，
+       * 现造现弃就等于每敲一次结构动作都把表格/卡片拆了重贴。与 local 栏同一条：
+       * 缓存命中只 `sync()`，只有「看法/切片/显示/日历摆法」这几格快照变了才重建
+       * ——它们是烤进实例的构造输入，不能靠同步追上。
+       */
+      const derivedKey = JSON.stringify({
+        kind: this.kindOf(host, entry.source),
+        filter: entry.filter ?? null,
+        sort: entry.sort ?? null,
+        showPaths: entry.showPaths ?? null,
+        calendar: entry.calendar ?? null,
+        displayProps: entry.displayProps ?? null,
+        cards: entry.cards ?? null,
+      })
+      let made = this.tabViews.get(entry.id) ?? null
+      if (made && this.derivedViewKeys.get(entry.id) !== derivedKey) {
+        made.dispose()
+        this.tabViews.delete(entry.id)
+        this.derivedViewKeys.delete(entry.id)
+        made = null
+      }
+      const fresh = made === null
+      if (!made) {
+        made = this.deps.createView?.(host, entry) ?? null
+        if (made) {
+          this.tabViews.set(entry.id, made)
+          this.derivedViewKeys.set(entry.id, derivedKey)
+        }
+      }
       if (made) {
-        this.viewEl.replaceChildren(made.root)
-        made.mount()
+        // 已经挂着的就是这一台 ⇒ 一个节点都不动（摘了再挂同样会掉 hover/闪）
+        const attached = this.view === made && made.root.parentElement === this.viewEl
+        if (!attached) {
+          this.detachView()
+          this.viewEl.hidden = false
+          this.viewEl.replaceChildren(made.root)
+        }
+        this.view = made
+        this.ownedView = null
         this.viewTabId = entry.id
+        if (fresh) made.mount()
+        else made.sync()
         this.restoreViewScroll()
         return
       }
