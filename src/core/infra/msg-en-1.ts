@@ -183,6 +183,7 @@ export const EN1 = {
   'ui.topbar.search': 'Search',
   'ui.topbar.today': 'Go to today',
   'ui.topbar.palette': 'Command palette',
+  'ui.topbar.settings': 'Settings',
   'ui.topbar.update': 'New version available. Click to view.',
   'ui.dock.toggleLeft': 'Show / hide left dock',
   'ui.dock.toggleRight': 'Show / hide right dock',

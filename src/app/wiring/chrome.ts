@@ -180,7 +180,10 @@ export function setupChrome(deps: ChromeDeps) {
     const forward = bind('topbar-forward', 'lucide:chevron-right', 'chevron-right', t('ui.topbar.forward'), 'core.history/forward')
     bind('topbar-search', 'lucide:search', 'search', t('ui.topbar.search'), 'core.search/open')
     bind('topbar-today', 'lucide:calendar', 'calendar', t('ui.topbar.today'), 'core.journal/today')
-    bind('topbar-palette', 'lucide:ellipsis', 'ellipsis', t('ui.topbar.palette'), 'core.command-palette/show')
+    // 命令面板用 `compass`（与这条命令的卡面图标同一个脸），把 `…` 让给系统级入口：
+    // `…` 是「更多」的语法位，现在唯一落点是设置；命令面板是「去哪儿」的动作，不是更多。
+    bind('topbar-palette', 'lucide:compass', 'compass', t('ui.topbar.palette'), 'core.command-palette/show')
+    bind('topbar-settings', 'lucide:ellipsis', 'ellipsis', t('ui.topbar.settings'), 'core.settings/open')
     return (canBack, canForward) => {
       back.disabled = !canBack
       forward.disabled = !canForward

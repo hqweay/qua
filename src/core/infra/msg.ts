@@ -202,6 +202,7 @@ export const MSG = {
   'ui.topbar.search': '搜索',
   'ui.topbar.today': '回到今天',
   'ui.topbar.palette': '命令面板',
+  'ui.topbar.settings': '设置',
   'ui.topbar.update': '有新版本，点击查看',
   'ui.dock.toggleLeft': '显示 / 隐藏左槽',
   'ui.dock.toggleRight': '显示 / 隐藏右槽',

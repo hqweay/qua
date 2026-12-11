@@ -986,7 +986,7 @@ await check('T3d 贯通顶栏：只有一条、三槽内容同起点、tab 与�
       filterInBar: Boolean(document.querySelector('#topbar #center-filter')),
       headsInSlots: document.querySelectorAll('#dock-left > .dock-head, #dock-right > .dock-head').length,
       tabBg: tab ? getComputedStyle(tab).backgroundColor : '',
-      navBtns: ['topbar-back', 'topbar-forward', 'topbar-search', 'topbar-today', 'topbar-palette'].map((id) => Boolean(document.getElementById(id))),
+      navBtns: ['topbar-back', 'topbar-forward', 'topbar-search', 'topbar-today', 'topbar-palette', 'topbar-settings'].map((id) => Boolean(document.getElementById(id))),
       filterBtn: Boolean(document.getElementById('center-filter')),
       filterOpen: Boolean(document.querySelector('.popover.filterpop')),
     }
@@ -1002,7 +1002,7 @@ await check('T3d 贯通顶栏：只有一条、三槽内容同起点、tab 与�
     shape.tabBg === 'transparent' || shape.tabBg.startsWith('rgba(0, 0, 0, 0)'),
     `当前 tab 不该再是一整块药丸底色：${shape.tabBg}`,
   )
-  assert(shape.navBtns.every(Boolean), '后退/前进/搜索/今日/命令面板五颗常驻按钮齐')
+  assert(shape.navBtns.every(Boolean), '后退/前进/搜索/今日/命令面板/设置六颗常驻按钮齐')
   assert(shape.filterBtn && !shape.filterOpen, '漏斗按钮在顶栏、浮层默认收起')
 
   // 窗口级按钮不是摆设：点「命令面板」真的 invoke 出菜单
