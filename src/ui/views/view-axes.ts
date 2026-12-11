@@ -421,11 +421,11 @@ export class ViewAxesPanel {
       [true, 'ui.view.opt.pathsShow', 'lucide:eye'],
       [false, 'ui.view.opt.pathsHide', 'lucide:eye-off'],
     ] as const) {
-      const b = this.iconBtn(icon, t(label), () => {
+      const b = this.textIconBtn(t(label), icon, () => {
         if (on === !hidden) return
         this.deps.write.paths(on ? null : false)
         this.refresh()
-      })
+      }, 'vopt-seg-btn')
       b.dataset.pathsOpt = on ? 'show' : 'hide'
       if (on === !hidden) b.dataset.active = '1'
       seg.appendChild(b)
@@ -446,7 +446,7 @@ export class ViewAxesPanel {
       ['block', 'ui.view.opt.cardsBlock', 'lucide:layout-list'],
       ['gallery', 'ui.view.opt.cardsGallery', 'lucide:layout-grid'],
     ] as const) {
-      const b = this.iconBtn(icon, t(label), () => {
+      const b = this.textIconBtn(t(label), icon, () => {
         if (preset === value) return
         this.deps.write.cards?.({ preset: value })
         this.refresh()
@@ -485,7 +485,7 @@ export class ViewAxesPanel {
       ['own', 'ui.view.opt.coverOwn', 'lucide:image'],
       ['none', 'ui.view.opt.coverNone', 'lucide:image-off'],
     ] as const) {
-      const b = this.iconBtn(icon, t(label), () => {
+      const b = this.textIconBtn(t(label), icon, () => {
         if (coverOn === (value === 'own')) return
         this.deps.write.cards?.({ cover: value })
         this.refresh()
@@ -816,17 +816,11 @@ export class ViewAxesPanel {
     return [...reserved, ...this.deps.fields().map((f) => ({ key: f.id, label: f.label }))]
   }
 
-  private iconBtn(icon: string, label: string, onClick: () => void, cls = ''): HTMLButtonElement {
-    const b = document.createElement('button')
-    b.type = 'button'
-    b.className = `ui-btn${cls ? ` ${cls}` : ''}`
-    b.dataset.tip = label
-    b.setAttribute('aria-label', label)
-    renderIcon(b, icon, 'circle-help', 'sm')
-    b.addEventListener('click', onClick)
-    return b
-  }
-
+  /**
+   * 分段按钮恒带可见文字：分段的两个选项是**有名字的决定**（块卡/画廊、自动取图/不要封面），
+   * 只画图标等于让用户靠 hover tip 猜（图标画形状、画不出语义与后果）。
+   * 图标留作形状提示，文字承接决定本身——与显示段（跟随声明/自定义本视图）同一副形状。
+   */
   private textIconBtn(label: string, icon: string, onClick: () => void, cls = ''): HTMLButtonElement {
     const b = document.createElement('button')
     b.type = 'button'

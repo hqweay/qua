@@ -41039,8 +41039,8 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   assert(chrome.infos > 0, `必要的解释收进段头 ⓘ：${JSON.stringify(chrome)}`)
   // 空滤镜不画两列空壳（有意改版）：一句「没有筛选 · 显示全部」即状态；真加了条件才出两列
   assert(chrome.colTitles === 0 && chrome.emptyStatus.includes('没有筛选'), `空滤镜只画摘要、不画两列空壳：${JSON.stringify(chrome)}`)
-  assert(chrome.iconOnly > 0, `卡片形式/封面来源是图标分段：${JSON.stringify(chrome)}`)
-  assert(chrome.applyText === '' && chrome.applyLabel !== '', `排序的提交是一颗图标按钮（话在 tip 里）：${JSON.stringify(chrome)}`)
+  assert(chrome.iconOnly === 0, `分段恒带可见文字（块卡/画廊等决定不靠图标猜）：${JSON.stringify(chrome)}`)
+  assert(chrome.applyText === '应用排序' && chrome.applyLabel !== '', `排序的提交带可见文字（草稿唯一的落盘时机不藏图标里）：${JSON.stringify(chrome)}`)
   // 设一条筛选 ⇒ 两列出现，列头图标按列着色（include accent / remove warn）。
   // 走命令面而不是点候选：这屏是块源、候选源只有查询源才非空（无候选可点是真实形状）。
   await page.evaluate(

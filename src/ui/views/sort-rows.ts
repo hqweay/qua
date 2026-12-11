@@ -223,12 +223,17 @@ export function paintSortRows(
   })
   add.dataset.dirpickKey = 'sort-add'
   body.append(add)
+  /**
+   * 提交钮带可见文字：它是这份草稿唯一的落盘时机（行内改动只改草稿），
+   * 只画 ✓ 会读成「已完成」的状态、且是整段最弱的件——后果最重的动作不许最不显眼。
+   */
   const applyBtn = document.createElement('button')
   applyBtn.type = 'button'
   applyBtn.className = 'qsp-apply ui-btn'
   applyBtn.dataset.tip = t('ui.view.opt.sortApply')
   applyBtn.setAttribute('aria-label', t('ui.view.opt.sortApply'))
   renderIcon(applyBtn, 'lucide:check', 'check', 'sm')
+  applyBtn.append(document.createTextNode(t('ui.view.opt.sortApply')))
   applyBtn.addEventListener('click', () => apply(draft))
   body.append(applyBtn)
 }
