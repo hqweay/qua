@@ -1005,6 +1005,15 @@ await check('T3d 贯通顶栏：只有一条、三槽内容同起点、tab 与�
   assert(shape.navBtns.every(Boolean), '后退/前进/搜索/今日/命令面板/设置六颗常驻按钮齐')
   assert(shape.filterBtn && !shape.filterOpen, '漏斗按钮在顶栏、浮层默认收起')
 
+  // 槽开关是真接线：**真实点击**一下，body 的开关位要翻面（只换图标、handler 没调回调用例逮不到）
+  await page.waitForFunction(() => document.body.dataset.dockLeft !== undefined, null, { timeout: 2000 })
+  const dockBefore = await page.evaluate(() => document.body.dataset.dockLeft)
+  await page.click('#dock-left-collapse')
+  await page.waitForFunction((prev) => document.body.dataset.dockLeft !== prev, dockBefore, { timeout: 2000 })
+  const dockClosed = await page.evaluate(() => document.body.dataset.dockLeft)
+  await page.click('#dock-left-collapse')
+  await page.waitForFunction((prev) => document.body.dataset.dockLeft !== prev, dockClosed, { timeout: 2000 })
+
   // 窗口级按钮不是摆设：点「命令面板」真的 invoke 出菜单
   await page.click('#topbar-palette')
   await page.waitForFunction(() => document.querySelectorAll('.layer-item').length > 0, null, { timeout: 2000 })

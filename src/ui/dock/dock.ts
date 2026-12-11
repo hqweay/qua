@@ -652,7 +652,7 @@ export function mountDockSlot(
   if (btn) {
     renderIcon(btn, slotCollapseIcon(opts.side, slotOpen(opts.side)), 'chevrons-left')
     btn.setAttribute('aria-label', opts.collapseLabel)
-    btn.addEventListener('click', () => opts.onCollapse)
+    btn.addEventListener('click', opts.onCollapse)
   }
   // 手柄的**位置**（哪条边）由 side 决定，不在装配层写内联样式
   els.resizeEl.dataset.resizeSide = opts.side
