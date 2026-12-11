@@ -880,6 +880,38 @@
   background: none;
   color: inherit;
 }
+/*
+ * 日期快跳弹窗（`.datepick-pop`）的素按钮复位：与 lenspop 同一条写法——
+ * 通用 `.popover button` 的边框+大内距漏进月网格时，每格一个框（槽里的日历卡
+ * 不在浮层里、同一份格子却无框，两副面孔）。这里只复位边框与内距，格子自己的
+ * 字色/底色/标记带仍归 `.cal-cell` 与 `.datepick-unit`；选择器与通用规则同权重
+ * （`:not()` 两条）写在其后。`.ui-btn`（粒度段）不参与复位。
+ */
+.popover.datepick-pop button:not(.ui-btn):not(.prop-clear) {
+  border: 0;
+  padding: var(--ui-gap-1) 0 calc(var(--ui-gap-2) + var(--ui-gap-1));
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.popover.datepick-pop button.cal-cell:hover {
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+}
+.popover.datepick-pop button.cal-cell.datepick-unit {
+  padding-bottom: 0;
+}
+.popover.datepick-pop button.datepick-unit[data-current='1'] {
+  background: var(--ui-heat-2);
+  color: var(--ui-accent);
+  font-weight: var(--ui-fw-medium);
+}
+.popover.datepick-pop button.datepick-today {
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+}
+.popover.datepick-pop button.datepick-today:hover {
+  background: var(--ui-accent-soft);
+}
 /* 分段按钮（看法／显示路径）与「类型」都挂 `.ui-btn` 原语：
    选中态只有一种（accent），这里不再各画一套——复位规则也因 ui-btn 而不必 */
 .popover.lenspop .quick-filter-chip {
