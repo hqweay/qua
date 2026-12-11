@@ -44,6 +44,7 @@ import {
   type BlockStore,
   type DeriveStamp,
   type Doc,
+  type FieldRow,
   type FoldState,
   type GutterField,
   type OpenAction,
@@ -1041,12 +1042,14 @@ export class ViewCards {
      * 属性：值走 `fieldRowText`（与块下属性行同一个格式化点）。点击整行 ⇒ 打开属性抽屉
      * 并聚焦那一栏（不离开画廊）；引用值／外链值各保留自己的落点。
      * `below` 已按视图 `displayProps` 白名单约束过（空数组＝只标题）。
+     *
+     * **显式的待填行照画**（名字＋「待填」，与块下行清单档同一副形状）：显式点名了
+     * 这一栏，没值也是在场，藏起来等于告诉用户「没选这一栏」。跟随模式不画——
+     * 那时待填仍只进计数，画廊保持「扫一眼认出这块」的密度。
      */
     const props = document.createElement('div')
     props.className = 'vcard-props'
-    for (const row of this.below.get(r.block.id)?.rows ?? []) {
-      const text = fieldRowText(row, (id) => this.deps.refLabel(id))
-      if (text === '') continue
+    const lineOf = (row: FieldRow, text: string): HTMLElement => {
       const line = document.createElement('button')
       line.type = 'button'
       line.className = 'vcard-prop'
@@ -1060,6 +1063,7 @@ export class ViewCards {
       /**
        * 引用／外链是值自己的动作（与块下属性行同一条判据）：点名字或空白开抽屉，
        * 点值本身去它指向的地方。多值引用没有唯一落点 ⇒ 整行走抽屉。
+       * 待填行没有值，这两支天然不进。
        */
       const refTarget =
         row.kind === 'ref' && row.cardinality !== 'many' && typeof row.value === 'string' ? row.value : ''
@@ -1087,7 +1091,20 @@ export class ViewCards {
         this.deps.inspect(r.block.id, row.propId)
       })
       line.append(name, value)
-      props.appendChild(line)
+      return line
+    }
+    for (const row of this.below.get(r.block.id)?.rows ?? []) {
+      const text = fieldRowText(row, (id) => this.deps.refLabel(id))
+      if (text === '') continue
+      props.appendChild(lineOf(row, text))
+    }
+    if (view?.displayProps !== undefined) {
+      for (const row of this.below.get(r.block.id)?.pendingRows ?? []) {
+        const line = lineOf(row, t('ui.props.pending'))
+        line.dataset.propPending = '1'
+        line.classList.add('vcard-prop-pending')
+        props.appendChild(line)
+      }
     }
     if (props.childElementCount > 0) summary.appendChild(props)
     card.appendChild(summary)

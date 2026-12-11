@@ -36,6 +36,14 @@ test('list 档＝一栏一行（行数＝有值的栏数 ＋ 待填的栏数）'
   assert.equal(belowFieldsRows(fields(3, 2), 'summary'), 1)
 })
 
+test('只有待填也占行：显式要的栏没值时块下行仍在场（摘要 ＝ +N 那一行，清单 ＝ 逐条待填）', () => {
+  // 挂载闸与估高共用这份口径：一条有值的都没有时，整行不画就是把显式选择吞掉
+  assert.equal(belowFieldsRows(fields(0, 1), 'summary'), 1)
+  assert.equal(belowFieldsRows(fields(0, 3), 'summary'), 1)
+  assert.equal(belowFieldsRows(fields(0, 3), 'list'), 3)
+  assert.equal(belowFieldsRows(fields(0, 2), 'summary', true), 2)
+})
+
 test('单块就地展开：summary 档下也按一栏一行算', () => {
   assert.equal(belowFieldsRows(fields(4), 'summary', true), 4)
   // list 档下 expanded 是冗余信息，不该翻倍或变 0

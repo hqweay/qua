@@ -426,8 +426,9 @@ export type PropsLineDensity = 'summary' | 'list'
  *    另一处按档位），长文档的滚动条就会系统性偏小或偏大——而那种偏差不会报错，
  *    只在滚到底部时露出来。
  *
- * `summary` 恒 1 行（超出 `cap` 的收进 `+N`）；`list` 与「单块展开了」都是
- * 「一栏一行」＝ 有值的行数。
+ * `summary` 恒 1 行（超出 `cap` 的收进 `+N`；只有待填时那一行大数字数本身）；
+ * `list` 与「单块展开了」都是「一栏一行」＝ 有值行数 ＋ 待填行数（只有待填时
+ * 照样占行，与块下行的挂载闸同一份口径）。
  */
 export function belowFieldsRows(
   fields: Pick<BelowFields, 'rows' | 'pendingRows'> | undefined,
@@ -435,10 +436,10 @@ export function belowFieldsRows(
   expanded = false,
 ): number {
   const n = fields?.rows.length ?? 0
-  if (n === 0) return 0
+  const pending = fields?.pendingRows?.length ?? 0
   // 一栏一行时把**待填**也画出来（读全档不许藏东西）；摘要档只画一行
-  if (density === 'list' || expanded) return n + (fields?.pendingRows.length ?? 0)
-  return 1
+  if (density === 'list' || expanded) return n + pending
+  return n === 0 && pending === 0 ? 0 : 1
 }
 
 /**

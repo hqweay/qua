@@ -1228,6 +1228,9 @@ button.queryview-chip:hover {
   min-width: 0;
   color: var(--ui-text);
 }
+.vcard-gallery .vcard-prop-pending .vcard-prop-value {
+  color: var(--ui-text-tertiary);
+}
 
 /* ---------------------------------------------------------------- 日历 */
 .vc {

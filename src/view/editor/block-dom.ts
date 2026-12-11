@@ -1865,8 +1865,16 @@ export function makeBlockEl(
    *    `ownFocus()` 会判成「本视图在编辑」，`restoreSel()` 会把光标抢回正文
    *    （与挂载区抬头那颗按钮同一个坑）。标了岛，外层连事件都不接，点击归按钮自己。
    * ⚠️ 必须登记进 `ALLOWED_ROW_CHILDREN`：漏了它，第一次收光标就会当游离节点删掉。
+   * ⚠️ **只有待填也挂**：显式要的栏没值时靠 `+N`／待填行在场，不因「一条有值的
+   *    都没有」整行消失——那是 `wanted` 契约（见 `belowFieldsFor`）的另一半，
+   *    在这里掉链子就是静默消失。行数估高走 `belowFieldsRows` 同一份判据。
    */
-  if (!opts.manageProps && opts.below && opts.below.rows.length > 0 && opts.propsLine) {
+  if (
+    !opts.manageProps &&
+    opts.below &&
+    (opts.below.rows.length > 0 || opts.below.pendingRows.length > 0) &&
+    opts.propsLine
+  ) {
     el.dataset.propsLine = '1'
     const line = document.createElement('div')
     line.className = 'blk-props-line'

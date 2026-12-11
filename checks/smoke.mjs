@@ -44053,6 +44053,72 @@ await check('T433 属性公式：定义页选计算开计算流，结束−开�
   return '下拉选计算开计算流（结束−开始、单位自动）⇒ _formula 无 unit 落盘＋duration 格式；读出 90 按量级显示「1.5 小时」；再配目标 480 选环 ⇒ 分数按自动单位读「1.5 小时/8 小时 · 19%」'
 })
 
+/* ---------------------------------------------------------------- T434 */
+
+/**
+ * **显式选了、但卡上没值的那一栏要恒定在场**。
+ *
+ * 显示白名单是列契约：勾了的字段在每张卡上出现，有值显值、没值显待填——
+ * 藏起来等于告诉用户「没选这一栏」，且在场与否不该由另一个字段有没有值决定
+ * （此前：块下行挂载闸要求至少一条有值行，单独勾一个没值的字段整行消失；
+ * 画廊只遍历有值行，同样静默。勾上「修改于」后只多一条引擎行、自定义的那一格
+ * 仍藏在「还有 N 项」后面——看起来像修好了，其实名字根本没露面）。
+ */
+await check('T434 卡片显式白名单：没值的字段恒定在场（块卡 +N／画廊待填行），不依赖其他字段有没有值', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const pageId = await pageByTitle(page, '写作示范')
+  await page.waitForTimeout(300)
+  const setup = await page.evaluate((pid) => {
+    const q = window.__qua
+    const pageBlock = q.__editor.store.find(pid)
+    const childId = pageBlock?.children.find((c) => !c.props?._deletedAt)?.id ?? ''
+    q.invoke('core.props/create-def', { blockId: childId, label: 'T434无值字段', kind: 'text', target: 'own' })
+    const defId = q.propDefs().find((d) => d.label === 'T434无值字段')?.id ?? ''
+    // 故意不写值：显式选了它，每张卡都该留着这一栏
+    q.invoke('core.view/add', { owner: { kind: 'block', blockId: pid }, kind: 'cards' })
+    const viewId = pageBlock?.props?._activeView ?? q.__editor.store.find(pid)?.props?._activeView ?? ''
+    return { defId, viewId }
+  }, pageId)
+  assert(setup.defId !== '' && setup.viewId !== '', `前置应建出定义与卡片视图：${JSON.stringify(setup)}`)
+  const setDisp = async (props) => {
+    await page.evaluate(
+      ({ pid, pr }) => {
+        const b = window.__qua.__editor.store.find(pid)
+        window.__qua.invoke('core.view/set-display', { owner: { kind: 'block', blockId: pid }, viewId: b?.props?._activeView ?? '', props: pr })
+      },
+      { pid: pageId, pr: props },
+    )
+    await page.waitForTimeout(500)
+  }
+
+  // ① 块卡：只勾没值字段 ⇒ 块下行挂载（摘要档显「还有 1 项」，不是整行消失）
+  await setDisp([setup.defId])
+  const blockCards = await page.evaluate(() => ({
+    lines: [...document.querySelectorAll('.vcard .blk-props-line')].map((e) => e.textContent?.trim() ?? ''),
+  }))
+  assert(blockCards.lines.length > 0, `块卡只勾没值字段也要挂块下行：${JSON.stringify(blockCards)}`)
+  assert(blockCards.lines.every((t) => t.includes('还有 1 项')), `摘要档待填收在 +N 里：${JSON.stringify(blockCards.lines.slice(0, 2))}`)
+
+  // ② 画廊：名字＋「待填」直接在场，不许静默消失
+  await page.evaluate(
+    (pid) => {
+      const b = window.__qua.__editor.store.find(pid)
+      window.__qua.invoke('core.view/set-cards-preset', { owner: { kind: 'block', blockId: pid }, viewId: b?.props?._activeView ?? '', preset: 'gallery' })
+    },
+    pageId,
+  )
+  await page.waitForTimeout(500)
+  const gallery = await page.evaluate(() => ({
+    pending: [...document.querySelectorAll('.vcard-prop[data-prop-pending]')].map((e) => e.textContent?.trim() ?? ''),
+  }))
+  assert(gallery.pending.length > 0, `画廊显式字段没值要画待填行：${JSON.stringify(gallery)}`)
+  assert(gallery.pending.every((t) => t.includes('T434无值字段') && t.includes('待填')), `待填行要显名＋待填：${JSON.stringify(gallery.pending.slice(0, 2))}`)
+
+  await ctx.close()
+  return '显式白名单没值字段：块卡挂 +N 行、画廊画名＋待填；只勾这一栏不再整行消失'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
