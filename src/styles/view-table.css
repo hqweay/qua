@@ -1338,7 +1338,9 @@ button.queryview-chip:hover {
 .vc-year-total { color: var(--ui-text-tertiary); font-size: var(--ui-fs-2xs); font-variant-numeric: tabular-nums; text-align: right; padding-inline-start: var(--ui-gap-1); white-space: nowrap; }
 /* 不存在的日子的填充位：只占列、不画格（与真实存在的日子空心边框区分） */
 .vc-year-pad { aspect-ratio: 1; }
-.vc-year-day { aspect-ratio: 1; min-width: 0; padding: 0; border: 0; border-radius: 2px; background: var(--ui-surface-sunken); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: var(--ui-fs-2xs); font-weight: var(--ui-fw-medium); font-variant-numeric: tabular-nums; line-height: 1; }
+/* 格内数字不贴边：格宽随容器流体变化，字号按容器宽比例缩放并封顶在 2xs 档——
+   任意宽度下两位数与格框留得出呼吸位（固定字号在窄宽会占满格宽甚至溢出邻格） */
+.vc-year-day { aspect-ratio: 1; min-width: 0; padding: 0; border: 0; border-radius: 2px; background: var(--ui-surface-sunken); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: min(var(--ui-fs-2xs), 1.6cqw); font-weight: var(--ui-fw-medium); font-variant-numeric: tabular-nums; line-height: 1; }
 .vc-year-day[data-level='1'] { background: var(--ui-heat-1); }
 .vc-year-day[data-level='2'] { background: var(--ui-heat-2); }
 .vc-year-day[data-level='3'] { background: var(--ui-heat-3); }
