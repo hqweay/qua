@@ -1590,13 +1590,15 @@ export class BlockEditor {
   }
 
   /**
-   * **引用角标的全库口径**：有全库源时只认共享缓存——未命中 = 还没到齐，先不画角标，
+   * **引用角标的全库口径**：工作集模式只认共享缓存——未命中 = 还没到齐，先不画角标，
    * 不拿工作集子集数冒充总数（先小后大的半截数比没有更坏；缓存只在派生表 ready 时填入，
-   * source 回 null 就不填）。没有全库源（整库/web）时索引即全集，照直读。
+   * source 回 null 就不填）。整库模式索引即全集，照直读（web 的派生表不 ready 也成立）。
    */
   badgeSourcesOf(id: string): readonly RelationEdge[] {
-    if (refBadgeSource === null) return relationsTo(this.store.index, id)
-    return refBadgeCache.get(id) ?? []
+    const cached = refBadgeCache.get(id)
+    if (cached) return cached
+    if (!this.store.partial) return relationsTo(this.store.index, id)
+    return []
   }
 
   /** 全库口径变化后的强制重查：即便有一次批查在飞，也不能让 pending 挡住 */
