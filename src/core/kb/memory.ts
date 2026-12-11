@@ -29,7 +29,9 @@ import {
   declaredFields,
   fieldRowsWithParent,
   gutterFieldsFor,
+  readField,
   type FieldRow,
+  type FieldTable,
   type GutterField,
   type RowDerive,
   setValue,
@@ -251,6 +253,21 @@ export class MemoryKb implements KbClient {
     if (!b) return []
     // 面板与属性行同一口径：父块声明了 `_childProps` ⇒ 面板里也见得到（否则点了那行没处聚焦）
     return fieldRowsWithParent(b, this.store.blocks, this.parentOf(id) ?? null, this.store.index.blocks, this.rowDeriveForDisplay())
+  }
+
+  /**
+   * 派生读面走与面板/gutter 同一份缓存表（`rowDeriveForDisplay`，已注入汇总求值器）：
+   * 记录层排序读公式/汇总靠这一格现算，不另建表、不用裸 `fieldTableOf`。
+   */
+  readFieldOf(block: Block, key: string): unknown {
+    const { fields } = this.rowDeriveForDisplay()
+    const read = readField(block, key, fields)
+    return read.declared ? read.value : undefined
+  }
+
+  /** 与 `readFieldOf` 同一份缓存表（含汇总求值器）；只读不改，调用方要变体自己浅拷贝。 */
+  fieldTableOf(): FieldTable {
+    return this.rowDeriveForDisplay().fields
   }
 
   gutterFieldsOf(ids: readonly string[]): Map<string, GutterField[]> {

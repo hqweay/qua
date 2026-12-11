@@ -56,7 +56,7 @@ import {
   propKindOf,
   queryFieldsOf,
   evaluateQuerySpec,
-  fieldCoverageOf,
+  fieldCoverageOfForest,
   isEmptyWhere,
   fieldRows,
   displayDeriveOf,
@@ -1890,9 +1890,9 @@ export function setupPanels(deps: PanelsDeps) {
      * ⇒ 全量平铺。`owners` 里没有 query ⇒ 这台宿主不是查询视图，批次无从谈起。
      */
     const fieldsFor = (batch: QuerySpec | undefined) => {
-      if (derived) return queryFieldsOf(kb.roots(), fieldCoverageOf(derived.records()))
+      if (derived) return queryFieldsOf(kb.roots(), fieldCoverageOfForest(kb.roots(), derived.records()))
       if (!batch || owners.read(owner)?.query === undefined) return queryFieldsOf(kb.roots())
-      return queryFieldsOf(kb.roots(), fieldCoverageOf(resolveRows(evaluateQuerySpec(batch, kb, evalContext), kb)))
+      return queryFieldsOf(kb.roots(), fieldCoverageOfForest(kb.roots(), resolveRows(evaluateQuerySpec(batch, kb, evalContext), kb)))
     }
     const vh = new ViewHost(createViewHostEls(), {
       store: blocks,

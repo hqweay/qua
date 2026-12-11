@@ -26,7 +26,7 @@ import {
   displayNameOf,
   enginePropDefs,
   evaluateQuerySpec,
-  fieldCoverageOf,
+  fieldCoverageOfForest,
   filterOfSpec,
   fieldTableOf,
   hasList,
@@ -526,11 +526,11 @@ function viewMenuModel(
       if (src.kind !== 'query') return records()
       return resolveRows(evaluateQuerySpec(src.spec, kb, {}), kb)
     }
-    const fields = () => queryFieldsOf(kb.roots(), fieldCoverageOf(candidateRecords()))
+    const fields = () => queryFieldsOf(kb.roots(), fieldCoverageOfForest(kb.roots(), candidateRecords()))
     let candidateCache: QuickFilterCandidates | null = null
     const chips = (): QuickFilterCandidates =>
       (candidateCache ??= viewQuickFilterCandidates(candidateRecords(), {
-        table: fieldTableOf(kb.roots()),
+        table: kb.fieldTableOf?.() ?? fieldTableOf(kb.roots()),
         fields: fields(),
         labelOfId: (id) => {
           const b = kb.get(id)
@@ -724,7 +724,7 @@ function openViewSlice(owner: ViewOwnerRef, viewId: string, sliceAnchor: DOMRect
           : src.kind === 'query'
             ? resolveRows(evaluateQuerySpec(src.spec, kb, {}), kb)
             : []
-      return fieldCoverageOf(records)
+      return fieldCoverageOfForest(kb.roots(), records)
     },
     showOptions: false,
     onApply: (spec) => {
@@ -753,7 +753,7 @@ function openQueryBuilder(owner: ViewOwnerRef): void {
     anchor,
     spec: () => owners.read(owner)?.query ?? { where: { any: [] } },
     /** 覆盖率分母＝草稿已圈出的那批块（树递过来；一条完整的都没有 ⇒ undefined ⇒ 全量） */
-    coverage: (batch) => fieldCoverageOf(resolveRows(evaluateQuerySpec(batch, kb, {}), kb)),
+    coverage: (batch) => fieldCoverageOfForest(kb.roots(), resolveRows(evaluateQuerySpec(batch, kb, {}), kb)),
     onApply: (spec) => {
       void getRegistry().invoke('core.query/set-spec', { owner, spec }, 'builder')
       layers.closePopover()

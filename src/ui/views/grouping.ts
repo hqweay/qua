@@ -78,8 +78,9 @@ export function bucketize(
     b.records.push(r)
   }
   for (const r of records) {
-    // 派生键的值不在属性袋里：现算（位置的推论），不进 `props`、不落盘
-    const raw = isDerivedGroupKey(key) ? nearestPageInChain(r.block, r.path)?.id : r.values[key]
+    // 派生键的值不在属性袋里：现算（位置的推论），不进 `props`、不落盘；
+    // 公式/汇总同样不在袋里，先问记录读面（与排序、显示同一个答案）
+    const raw = isDerivedGroupKey(key) ? nearestPageInChain(r.block, r.path)?.id : (r.read?.(key) ?? r.values[key])
     // 多值字段的旧值可能是单值（定义刚从 one 切成 many）⇒ 读成一个元素，不落进「未设置」
     const values = multi
       ? Array.isArray(raw)

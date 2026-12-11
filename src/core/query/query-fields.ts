@@ -69,17 +69,44 @@ export interface FieldCoverage {
 /**
  * 从一批记录现算覆盖率。空结果 ⇒ `undefined`：没有可数的答案就别假装知道——
  * 下拉回落全量平铺（现状），不发明一个「0 覆盖」的空推荐。
+ *
+ * 「有非空值」先看属性袋；给了候选键（`keys`）时再问记录的派生读面补数——
+ * 公式／汇总的值不在袋里，只数袋会让它们在下拉里恒是 0 覆盖（排位靠后且分组候选里直接消失）。
+ * 读面缺席时行为与旧版逐字一致。
  */
-export function fieldCoverageOf(records: readonly { values: Readonly<Record<string, unknown>> }[]): FieldCoverage | undefined {
+export function fieldCoverageOf(
+  records: readonly { values: Readonly<Record<string, unknown>>; read?: (key: string) => unknown }[],
+  keys?: readonly string[],
+): FieldCoverage | undefined {
   if (records.length === 0) return undefined
   const counts = new Map<string, number>()
+  const nonEmpty = (v: unknown): boolean =>
+    !(v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0))
+  const wanted = keys ? [...new Set(keys)] : []
   for (const r of records) {
+    const seen = new Set<string>()
     for (const [k, v] of Object.entries(r.values)) {
-      if (v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0)) continue
+      if (!nonEmpty(v)) continue
       counts.set(k, (counts.get(k) ?? 0) + 1)
+      seen.add(k)
+    }
+    if (wanted.length > 0 && r.read) {
+      for (const k of wanted) {
+        if (seen.has(k)) continue
+        if (nonEmpty(r.read(k))) counts.set(k, (counts.get(k) ?? 0) + 1)
+      }
     }
   }
   return { total: records.length, counts }
+}
+
+/** 按森林里的字段清单数覆盖率（下拉/分组候选的装配点用）：键集与 `queryFieldsOf` 的下拉同源。 */
+export function fieldCoverageOfForest(
+  forest: readonly Block[],
+  records: readonly { values: Readonly<Record<string, unknown>>; read?: (key: string) => unknown }[],
+): FieldCoverage | undefined {
+  const keys = [...allPropDefs(forest).map((d) => d.id), ...EXPOSED_SYSTEM_SLOTS]
+  return fieldCoverageOf(records, keys)
 }
 
 /**

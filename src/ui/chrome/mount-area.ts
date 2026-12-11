@@ -53,7 +53,7 @@ import {
   passThroughRefTarget,
   readViewSet,
   fieldTableOf,
-  fieldCoverageOf,
+  fieldCoverageOfForest,
   queryFieldsOf,
   unfoldForContext,
   EMPTY_QUICK_FILTER,
@@ -365,6 +365,12 @@ export class MountArea {
   private readonly derivedSelBar: HTMLElement
   private readonly derivedSelCount: HTMLElement
   private derivedSelAll: HTMLInputElement | null = null
+  /**
+   * 抬头这一份 DOM 是按什么画的（条数/看法/批量折叠状态/镜头状态…）。
+   * 只有这份读数变了才重建：**store 每动一下（含打字、新建子块）都重建抬头**，
+   * 会把那句条件说明与计数整行拆了重贴 —— 屏幕上是闪一下，且完全没有理由。
+   */
+  private derivedHeadKey = ''
   private readonly selection: ViewSelection = new ViewSelection(() => this.paintSelection())
   private derivedRecordIds = new Set<string>()
   private derivedRecordOrder: string[] = []
@@ -1801,6 +1807,36 @@ export class MountArea {
   ): void {
     const head = this.derivedHeadEl
     head.hidden = false
+    const pending = this.derivedPending(host, entry.source)
+    const assocIds =
+      entry.source === 'refs' && kind === 'outline'
+        ? outermostHits(all)
+            .roots.filter((b) => !passThroughRefTarget(b) && hasLiveChildren(b))
+            .map((b) => b.id)
+        : []
+    const anyFolded = assocIds.some((id) => Boolean(this.block.ed?.doc.folded?.[id]))
+    const lensActive = this.derivedLensActive(host, entry.source, kind)
+    /**
+     * **只有抬头读的这几格真变了才重贴**：`refreshDerivedHead` 在每条 store 通知上都会来，
+     * 而打字不会改条数、新建子块不会改这一栏的成员。重建一次就把条数与条件说明
+     * （那行「正文、属性…指向这一块」）整段换掉，视觉上就是「描述文本在闪」。
+     */
+    const key = [
+      entry.source,
+      kind,
+      count,
+      pending ? 1 : 0,
+      assocIds.join(','),
+      anyFolded ? 1 : 0,
+      lensActive ? 1 : 0,
+      this.deps.onRetarget ? 1 : 0,
+      this.deps.openMenu ? 1 : 0,
+    ].join('|')
+    if (this.derivedHeadKey === key && head.childElementCount > 0) {
+      this.paintSelection()
+      return
+    }
+    this.derivedHeadKey = key
     head.replaceChildren()
     /**
      * 批量条住在抬头里（不是身体里的第二行）：选择态就是抬头换内容——
@@ -1825,7 +1861,7 @@ export class MountArea {
     const num = document.createElement('span')
     num.className = 'mount-derived-count'
     // 条数总数未定（装载未穷尽）时画待定「—」，不挂半截计数冒充总数
-    if (this.derivedPending(host, entry.source)) {
+    if (pending) {
       num.textContent = '—'
       num.classList.add('prop-pending')
       num.setAttribute('aria-busy', 'true')
@@ -1867,15 +1903,11 @@ export class MountArea {
      * 挂一颗点了没反应的按钮是噪声。
      */
     if (entry.source === 'refs' && kind === 'outline') {
-      const assocIds = outermostHits(all)
-        .roots.filter((b) => !passThroughRefTarget(b) && hasLiveChildren(b))
-        .map((b) => b.id)
       if (assocIds.length > 0) {
         const bulk = document.createElement('button')
         bulk.type = 'button'
         bulk.className = 'mount-derived-bulkfold'
         bulk.dataset.refsBulk = '1'
-        const anyFolded = assocIds.some((id) => Boolean(this.block.ed?.doc.folded?.[id]))
         renderIcon(
           bulk,
           anyFolded ? 'lucide:chevrons-up-down' : 'lucide:chevrons-down-up',
@@ -1920,7 +1952,7 @@ export class MountArea {
     lens.dataset.tip = t('ui.view.optionsTitle')
     lens.dataset.view = kind
     lens.setAttribute('aria-label', t('ui.view.options'))
-    if (this.derivedLensActive(host, entry.source, kind)) lens.dataset.active = '1'
+    if (lensActive) lens.dataset.active = '1'
     renderIcon(lens, 'lucide:list-filter', 'list-filter')
     lens.addEventListener('click', () => this.openDerivedLens(host, entry, lens))
     actions.appendChild(lens)
@@ -2040,10 +2072,10 @@ export class MountArea {
     const repaint = (): void => this.renderDerivedLens(box, host, entry)
     const editable = canEditMounts(host)
     const baseFields = queryFieldsOf(this.deps.kb.roots())
-    const fields = queryFieldsOf(this.deps.kb.roots(), fieldCoverageOf(all))
+    const fields = queryFieldsOf(this.deps.kb.roots(), fieldCoverageOfForest(this.deps.kb.roots(), all))
     const allRecords = derivedRecordsOf(host, this.deps.kb, entry.source)
     const candidates = viewQuickFilterCandidates(allRecords, {
-      table: fieldTableOf(this.deps.kb.roots()),
+      table: this.deps.kb.fieldTableOf?.() ?? fieldTableOf(this.deps.kb.roots()),
       fields,
       labelOfId: (id) => {
         const b = this.deps.kb.get(id)

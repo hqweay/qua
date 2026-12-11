@@ -17,7 +17,7 @@
  * ⚠️ 本文件只有类型与常量，零运行时依赖、零 DOM。
  */
 import type { BackrefBlock, BackrefSource } from '../relations/backrefs.ts'
-import type { GutterField, FieldRow } from '../props/props.ts'
+import type { FieldTable, GutterField, FieldRow } from '../props/props.ts'
 import type { QueryHit, QuerySpec } from '../query/query.ts'
 import type { RelationEdge } from '../relations/relations.ts'
 import type { Block, BlockList } from '../model/model.ts'
@@ -320,6 +320,20 @@ export interface KbClient {
   allPaths(): readonly PathEntry[]
 
   fieldsOf(id: string): readonly FieldRow[]
+  /**
+   * **派生读面**：这一格的现算值（公式／汇总读时算、不落盘）。
+   *
+   * 记录层排序/显示读派生属性靠它——缺了它，读面就掉回属性袋，
+   * 同一块在「显示」与「排序」上会读出两个答案（有数、却排不动）。
+   * 可选：测试替身不实现时记录层退回属性袋（既有口径），不新造第二份答案。
+   */
+  readFieldOf?(block: Block, key: string): unknown
+  /**
+   * **带派生求值器的字段表**（与 `readFieldOf` 同一份缓存）：候选枚举要按表判
+   * 「这一栏有没有值」时用它——裸 `fieldTableOf` 没有汇总求值器，
+   * 汇总字段会恒读成不可用、在候选里静默消失。返回的是缓存表，调用方只读不改。
+   */
+  fieldTableOf?(): FieldTable
   gutterFieldsOf(ids: readonly string[]): Map<string, GutterField[]>
   tagsOf(id: string): readonly Block[]
 

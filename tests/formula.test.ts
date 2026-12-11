@@ -23,6 +23,10 @@ import {
   type QuerySpec,
 } from '../src/core/index.ts'
 import { durationTextOf, progressTextOf, progressViewOf } from '../src/ui/block-ui/progress-value.ts'
+import { MemoryKb } from '../src/core/kb/memory.ts'
+import { BlockStore } from '../src/core/model/store.ts'
+import { resolveRows, sortRecords, fieldCoverageOfForest } from '../src/core/index.ts'
+import { bucketize } from '../src/ui/views/grouping.ts'
 
 const START = mkPropDef('开始', 'date', { _format: 'datetime' }, 'startAt')
 const END = mkPropDef('结束', 'date', { _format: 'datetime' }, 'endAt')
@@ -298,4 +302,33 @@ test('坏形状公式 ⇒ 有栏无值（读侧降级，不抛、不整库打不
   const read = readField(b, 'badFormula', fieldTableOf([bad, b]))
   assert.equal(read.declared, true)
   assert.equal(read.value, undefined)
+})
+
+test('成员排序按公式键（where 不用 prop 也要建表）：升序按现算值、不是森林序', () => {
+  const long = blockWith({ startAt: '2026-01-01T09:00', endAt: '2026-01-01T10:30' })
+  const short = blockWith({ startAt: '2026-01-01T09:00', endAt: '2026-01-01T09:30' })
+  const forest = [START, END, durationDef(), long, short]
+  const hits = runQuery(
+    { where: { text: '任务' }, sort: [{ by: 'durationMin', dir: 'asc' }] },
+    { blocks: forest },
+  )
+  assert.deepEqual(hits.map((h) => h.blockId), [short.id, long.id], 'where 不含 prop 时排序键仍要读到公式值')
+})
+
+test('显示排序按公式键（query 源记录）：resolveRows 默认带派生读面，sortRecords 排得动', () => {
+  const long = blockWith({ startAt: '2026-01-01T09:00', endAt: '2026-01-01T10:30' })
+  const short = blockWith({ startAt: '2026-01-01T09:00', endAt: '2026-01-01T09:30' })
+  const bare = blockWith({ startAt: '2026-01-01T09:00' })
+  const kb = new MemoryKb(new BlockStore([START, END, durationDef(), long, short, bare]))
+  const rows = resolveRows([{ blockId: long.id }, { blockId: short.id }, { blockId: bare.id }], kb)
+  const sorted = sortRecords(rows, [{ by: 'durationMin', dir: 'asc' }])
+  assert.deepEqual(sorted.map((r) => r.block.id), [short.id, long.id, bare.id], '有值按现算值排、无值（源头缺席）永远最后')
+  // 分组同理：公式值分桶，不进「未设置」
+  const { buckets } = bucketize(rows, 'durationMin', { choices: () => [] })
+  const unset = buckets.find((b) => b.unset)
+  assert.deepEqual(unset?.records.map((r) => r.block.id), [bare.id], '只有源头缺席的那行落未设置')
+  assert.equal(buckets.filter((b) => !b.unset).length, 2, '90 与 30 分钟各成一桶')
+  // 覆盖率同理：公式栏的「出现过」按现算值数，不恒 0
+  const cov = fieldCoverageOfForest(kb.roots(), rows)
+  assert.equal(cov?.counts.get('durationMin'), 2)
 })

@@ -1634,8 +1634,11 @@ export function runQuery(spec: QuerySpec, input: QueryRunInput): QueryHit[] {
   // 含 `$self` 却没有宿主 ⇒ 空结果。**不退回全库**：那会把「看不懂的指代」变成一次大范围命中，
   // 而用户看到的只是「结果不对」，没有任何线索指向条件。
   if (!host && selfUsed) return []
-  // 字段表只服务 `{prop}` 与 `$self` 解析：纯 role/tag/text 查询不必扫两趟全库
-  const fields = selfUsed || usesProp(spec.where) ? fieldTableOf(input.blocks) : EMPTY_FIELD_TABLE
+  // 字段表服务 `{prop}`、`$self` 解析与**属性排序键**：where 不用 prop 时排序键仍要读派生值
+  //（公式/汇总只在表里现算）——缺表等于按空值排、静默不生效，与「面板写得进就排得动」冲突。
+  // 保留键（created/modified/refCount/random/_date）各自有取值口，不进这份判据。
+  const sortUsesField = spec.sort?.some((s) => !['created', 'modified', 'refCount', 'random', '_date'].includes(s.by)) === true
+  const fields = selfUsed || usesProp(spec.where) || sortUsesField ? fieldTableOf(input.blocks) : EMPTY_FIELD_TABLE
   const q = host ? resolveSelfSpec(spec, host, input.blocks, fields) : spec
   const refTables = usesRef(q.where) ? refTablesOfForest(input.blocks) : undefined
   const env: QueryEnv = {

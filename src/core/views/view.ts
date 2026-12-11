@@ -1115,8 +1115,8 @@ export function groupChoicesOf(
     cardinalityOf?: (propId: string) => 'one' | 'many'
   },
 ): GroupChoice[] {
-  // 覆盖率只有一份判据（「出现过」＝ 属性袋里非空）：与条件树字段下拉同一份（query-fields）
-  const coverage = fieldCoverageOf(records)
+  // 覆盖率只有一份判据（「出现过」＝ 有非空值，派生值经记录读面补数）：与条件树字段下拉同一份（query-fields）
+  const coverage = fieldCoverageOf(records, opts.fields.map((f) => f.id))
   const total = coverage?.total ?? 0
   const counts = coverage?.counts ?? new Map<string, number>()
   return [...counts.entries()]

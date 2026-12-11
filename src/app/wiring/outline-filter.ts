@@ -21,7 +21,6 @@ import {
   chipsOfFilter,
   displayTextOf,
   EMPTY_QUICK_FILTER,
-  fieldTableOf,
   filterAddAtom,
   filterDropAtom,
   filterNodeActive,
@@ -130,17 +129,10 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
   const activeNode = (): QueryNode | null => stateOf(deps.activeId())
 
   /**
-   * 字段表按修订号缓存：判属性 chip 与收属性候选都要它，而 `fieldTableOf` 要扫两趟森林。
-   * 同一批重画里逐行现建会把面板退化成 O(行 × 库)。
+   * 字段表走读门面的缓存表（含汇总求值器）：裸 `fieldTableOf` 没有求值器，
+   * 汇总字段在候选里会恒读成不可用、静默消失。门面按派生印章缓存，逐行问也只付印章比较。
    */
-  let fieldCache: { rev: number; loaded: number; table: FieldTable } | null = null
-  const fieldTableNow = (): FieldTable => {
-    const rev = deps.revision()
-    const loaded = deps.loadEpoch()
-    if (!fieldCache || fieldCache.rev !== rev || fieldCache.loaded !== loaded)
-      fieldCache = { rev, loaded, table: fieldTableOf(deps.kb.roots()) }
-    return fieldCache.table
-  }
+  const fieldTableNow = (): FieldTable => deps.kb.fieldTableOf()
 
   /** 一行的判定事实：页＝祖先链、标签＝自己的归属边、引用/属性读行块自己 */
   const rowOf = (block: Block, path: readonly Block[]): QuickFilterRow => ({

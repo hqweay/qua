@@ -59,10 +59,11 @@ export interface ViewRecord {
    */
   derived?: Readonly<Record<string, unknown>>
   /**
-   * **派生读取**（`readField` 的读面；children 源注入）：优先于 `values`。
+   * **派生读取**（`readField` 的读面）：优先于 `values`。
    *
-   * 汇总值（`_rollup`）不落盘，只有这一条读得到；返回 `undefined` ＝ 没有这一栏。
-   * 表的显示文本与排序都先问它——否则「块下行有进度、表格列是空的」。
+   * 公式／汇总（`_formula`／`_rollup`）不落盘，只有这一条读得到；返回 `undefined` ＝ 没有这一栏。
+   * 表的显示文本与排序、分组与覆盖率都先问它——否则「块下行有数、排序/分组按空排」。
+   * 记录构造时缺省接 `kb.readFieldOf`（同一份缓存表），调用方显式传的读面优先。
    */
   read?: (key: string) => unknown
 }
@@ -96,13 +97,16 @@ function rowTagsOf(block: Block, kb: KbClient): Block[] {
 export type RecordReader = (block: Block, key: string) => unknown
 
 function recordOf(block: Block, path: readonly Block[], kb: KbClient, read?: RecordReader): ViewRecord {
+  // 派生读面缺省接读门面的同一份入口：每个构造点各自传 reader 迟早漏一个源
+  //（children 源传了、query 源没传，就是「显示有数、排序按空」的来路）。
+  const reader = read ?? (kb.readFieldOf ? (b: Block, key: string) => kb.readFieldOf!(b, key) : undefined)
   return {
     block,
     path,
     title: plainText(block.content),
     tags: rowTagsOf(block, kb),
     values: valuesOf(block),
-    ...(read ? { read: (key: string) => read(block, key) } : {}),
+    ...(reader ? { read: (key: string) => reader(block, key) } : {}),
   }
 }
 
@@ -206,7 +210,7 @@ export function structureGroupsOf(rootId: string, kb: KbClient): StructureGroup[
 export function resolveRows(
   frozen: readonly { blockId: string }[],
   kb: KbClient,
-  opts: { excludeId?: string } = {},
+  opts: { excludeId?: string; read?: RecordReader } = {},
 ): ViewRecord[] {
   const out: ViewRecord[] = []
   for (const hit of frozen) {
@@ -214,7 +218,7 @@ export function resolveRows(
     const b = kb.get(hit.blockId)
     if (!b) continue
     const path = kb.pathOf(hit.blockId)
-    out.push(recordOf(b, path.slice(0, -1), kb))
+    out.push(recordOf(b, path.slice(0, -1), kb, opts.read))
   }
   return out
 }
@@ -488,10 +492,13 @@ export function sortRecords(
   const valueOf = (r: ViewRecord, k: SortKey): unknown =>
     k.by === 'random' ? randomRankOf(r.block.id, k.seed) : resolve ? resolve(r, k.by) : sortValueOf(r, k.by)
   const indexed = records.map((r, i) => ({ r, i }))
+  // 每条记录每键只算一次：派生值（公式/汇总）是读时求值，比较器里逐次算等于把成本乘上比较次数
+  const values = indexed.map(({ r }) => keys.map((k) => valueOf(r, k)))
   indexed.sort((x, y) => {
-    for (const k of keys) {
-      const va = valueOf(x.r, k)
-      const vb = valueOf(y.r, k)
+    for (let ki = 0; ki < keys.length; ki++) {
+      const k = keys[ki]!
+      const va = values[x.i]![ki]
+      const vb = values[y.i]![ki]
       const ea = isEmpty(va)
       const eb = isEmpty(vb)
       if (ea && eb) continue
