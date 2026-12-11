@@ -374,7 +374,6 @@ export class MountArea {
   private readonly selection: ViewSelection = new ViewSelection(() => this.paintSelection())
   private derivedRecordIds = new Set<string>()
   private derivedRecordOrder: string[] = []
-  private derivedOutline = false
   private selectionKey = ''
   /** 折叠时那一行摘要（只有「引用 N」——同类／提及的计数要现算，折叠时不值得算） */
   private readonly summaryEl: HTMLButtonElement
@@ -694,7 +693,21 @@ export class MountArea {
    * ——与查询视图大纲同一套样式与菜单，成员/引用/提及都能批量（预览面除外，见 `selectable`）。
    */
   private paintSelection(): void {
-    const show = this.derivedOutline && this.deps.selectable !== false
+    /**
+     * 「显不显批量面」当场从镜头现算，不读缓存字段：切镜头途中旧结论会残留一拍，
+     * 勾选框就浮在日历/表格的身体上方（孤零零一颗在格子上面）。判据与 `loadDerived`
+     * 同一份现算（viewOf===null 且 kind==='outline' 即派生大纲编辑器）——
+     * 表格/卡片的批量归 ViewHost 自己，日历/导图没有逐条选择入口，批量面不该出现。
+     */
+    const hostNow = this.deps.host()
+    const entryNow = hostNow ? this.entries.find((e) => e.id === this.active) : undefined
+    const show =
+      !!hostNow &&
+      !!entryNow &&
+      entryNow.kind === 'derived' &&
+      this.viewOf(entryNow) === null &&
+      this.kindOf(hostNow, entryNow.source) === 'outline' &&
+      this.deps.selectable !== false
     const n = this.selection.size
     /**
      * 两个状态分开：`data-off` ＝ 这一面没有批量条（整格移除）；`hidden` ＝ 有批量面
@@ -1406,7 +1419,6 @@ export class MountArea {
       this.derivedHeadEl.hidden = true
       this.selection.clear()
       this.selectionKey = ''
-      this.derivedOutline = false
       this.derivedRecordOrder = []
       this.derivedRecordIds.clear()
       this.paintSelection()
@@ -1492,7 +1504,6 @@ export class MountArea {
       this.selectionKey = key
       this.selection.clear()
     }
-    this.derivedOutline = view === null && kind === 'outline'
     /**
      * **维度不存在**（这一块没有标签 ⇒ 同类；没有可读文本 ⇒ 提及）：tab 常驻，
      * body 里说**原因**，而不是走「条件没匹配到」那套通用空态。
@@ -1538,7 +1549,6 @@ export class MountArea {
       this.syncMentionHits(this.block.ed)
     }
     if (view) {
-      this.derivedOutline = false
       this.showView(host, entry)
       this.paintSelection()
       return

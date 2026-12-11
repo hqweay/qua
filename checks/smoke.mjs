@@ -24095,6 +24095,9 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   assert(cal.today === 1, `今天要有描边（一个月里只有一格）：${JSON.stringify(cal)}`)
 
   // ③b 年视图：有值格印计数、月合计与抬头年总计同口径、键盘网格单停靠＋方向键走格
+  // 全选框按「视图能不能逐条选」显隐：日历把记录聚合成格、没有逐条勾选入口，抬头那颗孤框不该出现
+  const selAllInCal = await page.evaluate(() => document.querySelector('.queryview-selall')?.hidden ?? null)
+  assert(selAllInCal === true, `日历视图不应有全选框（无逐条选择入口时全选只剩全或全无）：${selAllInCal}`)
   const calCfg = await page.evaluate((id) => {
     const blk = window.__qua.__editor.store.find(id)
     const v = (blk?.props?._views ?? []).find((x) => x.kind === 'calendar')
@@ -24202,12 +24205,16 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   await setActive(cardsId)
   const cardsBefore = await page.evaluate(() => document.querySelectorAll('.vcard').length)
   assert(cardsBefore === gallery.cards, `前置：切回卡片仍有 ${gallery.cards} 张：${cardsBefore}`)
+  const selAllInCards = await page.evaluate(() => document.querySelector('.queryview-selall')?.hidden ?? null)
+  assert(selAllInCards === false, `卡片视图有逐条勾选、全选框应显形：${selAllInCards}`)
   await setActive('')
   const outlineAgain = await page.evaluate(() => ({
     rows: document.querySelectorAll('.queryview-editor .blk .tx').length,
     cards: document.querySelectorAll('.vcard').length,
   }))
   assert(outlineAgain.rows > 0 && outlineAgain.cards === 0, `切回大纲：结果行回来、卡片让位：${JSON.stringify(outlineAgain)}`)
+  const selAllInOutline = await page.evaluate(() => document.querySelector('.queryview-selall')?.hidden ?? null)
+  assert(selAllInOutline === false, `大纲视图有逐条勾选、全选框应显形：${selAllInOutline}`)
   await setActive(cardsId)
   const cardsAgain = await page.evaluate(() => document.querySelectorAll('.vcard').length)
   assert(cardsAgain === gallery.cards, `大纲 → 卡片：数据要重新画出来（${gallery.cards}）：${cardsAgain}`)

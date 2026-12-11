@@ -1100,7 +1100,15 @@ export class ViewHost {
     this.els.selClear.hidden = n === 0
     if (n > 0) this.els.selCount.textContent = t('ui.view.selectedCount', { count: n })
     const order = this.selectionOrder()
-    this.els.selAll.hidden = order.length === 0
+    /**
+     * 全选框只在「这张视图能逐条选」时出现：表格/卡片/大纲的行首有勾选入口，
+     * 抬头这颗是它们的合计开关。日历（按天聚合）与导图（按节点展开）没有逐条选择，
+     * 全选就只剩「全或全无」的一颗孤框——批量操作去表格/大纲视图里做（同一集合，
+     * 一次切换），不必在地图上留一颗无列头的勾选框。
+     */
+    const viewKind = this.defaultView()?.kind
+    const consumesSelection = viewKind === undefined || viewKind === 'table' || viewKind === 'cards'
+    this.els.selAll.hidden = order.length === 0 || !consumesSelection
     this.els.selAll.checked = order.length > 0 && sel.allOf(order)
     this.els.selAll.indeterminate = !this.els.selAll.checked && sel.someOf(order)
     this.table?.syncSelection()
