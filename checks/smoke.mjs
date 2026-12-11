@@ -24269,6 +24269,11 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
     return { date: cell?.dataset.date ?? '', seg }
   })
   assert(pick.date !== '' && pick.seg.join('/') === '日/周/月/年', `快跳弹窗应有粒度段与月网格：${JSON.stringify(pick)}`)
+  // 翻到种子记录所在的 10 月再数点（开窗月份=锚月，锚在 9 月底那周时首屏是 9 月）
+  await page.evaluate(() => document.querySelectorAll('.datepick .cal-nav')[1]?.click())
+  await page.waitForTimeout(300)
+  const pickDots = await page.evaluate(() => document.querySelectorAll('.datepick .cal-dot').length)
+  assert(pickDots > 0, `快跳日历应有记录日点标记（与槽里的日历卡同一副信号）：${pickDots}`)
   // 年粒度是真年份选择器（十年一页点年份格），不是月网格换个落点
   await page.evaluate(() => {
     const b = [...document.querySelectorAll('.datepick .vopt-seg-btn')].find((x) => (x.textContent ?? '').trim() === '年')

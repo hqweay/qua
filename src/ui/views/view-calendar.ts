@@ -58,6 +58,7 @@ export interface ViewCalendarDeps {
     initialDate: string,
     initialMode: CalendarMode,
     onPick: (date: string, mode: CalendarMode) => void,
+    mark?: (cells: ReadonlyMap<string, HTMLButtonElement>) => void,
   ) => void
   /**
    * 锚日的会话盒（可选）：派生栏切一次镜头就重建整台视图宿主，锚日住在实例字段里
@@ -94,6 +95,8 @@ export class ViewCalendar {
   }
   /** 日格属性行共用的行派生（含汇总求值器；失效凭据共用 `deriveStamp` 一份） */
   private deriveCache: { stamp: DeriveStamp; derive: RowDerive } | null = null
+  /** 快跳弹窗的点标记源：本视图记录的日期段（每次 render 重算；弹窗按格现判覆盖） */
+  private markSpans: { from: string; to: string }[] = []
 
   constructor(deps: ViewCalendarDeps) {
     this.deps = deps
@@ -121,6 +124,7 @@ export class ViewCalendar {
 
     const byDay = new Map<string, DayItem[]>()
     const undated: ViewRecord[] = []
+    this.markSpans = []
     for (const r of records) {
       const span = spanOf(r, cfg)
       if (!span) {
@@ -128,6 +132,7 @@ export class ViewCalendar {
         continue
       }
       const { from, to } = spanDayRange(span)
+      this.markSpans.push({ from, to })
       for (const day of days) {
         if (day < from || day > to) continue
         const list = byDay.get(day)
@@ -160,6 +165,19 @@ export class ViewCalendar {
     return box
   }
 
+  /**
+   * 快跳弹窗的点标记（与槽里的日历卡同一套画法）：本视图记录覆盖到的日子在格里压一颗点。
+   * 点是导航信号不是数值——跳转时先看见哪几天有内容，再决定点哪天。
+   */
+  private applyMarks(cells: ReadonlyMap<string, HTMLButtonElement>): void {
+    for (const [date, cell] of cells) {
+      if (!this.markSpans.some((s) => s.from <= date && date <= s.to)) continue
+      const dot = document.createElement('span')
+      dot.className = 'cal-dot'
+      cell.appendChild(dot)
+    }
+  }
+
   private head(mode: CalendarMode): HTMLElement {
     const head = document.createElement('div')
     head.className = 'vc-head'
@@ -185,10 +203,16 @@ export class ViewCalendar {
     title.dataset.tip = t('ui.calendar.jumpTip')
     title.setAttribute('aria-label', t('ui.calendar.jumpTip'))
     title.addEventListener('click', () => {
-      this.deps.openDatePicker?.(title, this.anchor, mode, (date, pickedMode) => {
-        this.anchor = date
-        this.deps.setMode(pickedMode)
-      })
+      this.deps.openDatePicker?.(
+        title,
+        this.anchor,
+        mode,
+        (date, pickedMode) => {
+          this.anchor = date
+          this.deps.setMode(pickedMode)
+        },
+        (cells) => this.applyMarks(cells),
+      )
     })
     const next = document.createElement('button')
     next.type = 'button'

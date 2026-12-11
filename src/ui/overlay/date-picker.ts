@@ -28,6 +28,11 @@ export interface DatePickerOpts {
   scale?: CalendarMode
   /** 选中某一天（`YYYY-MM-DD`）与当前粒度。一次选择关一次浮层，由调用方负责关 */
   onPick: (date: string, mode?: CalendarMode) => void
+  /**
+   * 日格标记（仅日粒度面生效，透传月网格原语）：与日历卡同一套点标记——
+   * 「这天有记录」给跳转选日做导航信号。周粒度不接（整行一颗点落不到具体日子上）。
+   */
+  mark?: (cells: ReadonlyMap<string, HTMLButtonElement>) => void
 }
 
 export function datePicker(opts: DatePickerOpts): HTMLElement {
@@ -177,6 +182,7 @@ export function datePicker(opts: DatePickerOpts): HTMLElement {
       monthGrid({
         initial: cursorMonth,
         ...(scale === 'week' ? { pickWeek: true } : {}),
+        ...(scale === 'day' && opts.mark ? { mark: opts.mark } : {}),
         outOfMonth: 'dim',
         onCursor: (m) => {
           cursorMonth = m

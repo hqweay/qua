@@ -2684,9 +2684,11 @@ export class ViewHost {
           refLabel: (id) => this.deps.refLabel(id),
           anchorRef: this.deps.derived?.calendarAnchor,
           // 抬头快跳：共用日期选择弹窗原语（粒度段＋月网格），开关/定位走镜头浮层同一条路
-          openDatePicker: (anchorEl, initialDate, initialMode, onPick) => {
+          openDatePicker: (anchorEl, initialDate, initialMode, onPick, mark) => {
             this.deps.openLens?.({
               render: (host) => {
+                // 弹窗外壳向日历卡看齐（见 .popover.datepick-pop）：紧凑宽、卡身节奏的内边距
+                host.classList.add('datepick-pop')
                 host.appendChild(
                   datePicker({
                     initial: initialDate,
@@ -2695,6 +2697,7 @@ export class ViewHost {
                       onPick(date, pickedMode ?? initialMode)
                       this.deps.closeLens?.()
                     },
+                    ...(mark ? { mark } : {}),
                   }),
                 )
               },

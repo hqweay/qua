@@ -986,7 +986,13 @@ button.ghost.wide {
  * 日期选择弹窗收紧：一屏一个任务面，宽到能滚月网格就行，多一分都是闲置。
  * 粒度段四格均分（尺度本身是决定，状态走 accent——与选项面板同一副形状）。
  */
-.datepick { width: 13.75rem; }
+.datepick { width: 13rem; }
+/*
+ * 快跳弹窗外壳对齐日历卡：卡身是「 raised 底 + 小圆角 + 低影 + body 内边距 8/12」，
+ * 弹窗默认壳（240px 最小宽 + 一圈 12px padding）套在同一张月网格上会显得另一副面孔。
+ * 这里只收外壳三项（最小宽/内边距），底色圆角仍归 .popover 与卡同一族 token。
+ */
+.popover.datepick-pop { min-width: 0; padding: var(--ui-gap-2) var(--ui-gap-2) var(--ui-gap-3); }
 .datepick .vopt-seg-btn { flex: 1; }
 .datepick-sub { display: flex; flex-direction: column; gap: var(--ui-gap-2); }
 .datepick-units { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--ui-gap-1); }
