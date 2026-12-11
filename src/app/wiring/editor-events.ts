@@ -408,6 +408,8 @@ export function createEditorEvents(deps: EditorEventsDeps) {
           repaint: () => render(),
           choices: caps.choices,
           setFormat: caps.setFormat,
+          setRollup: caps.setRollup,
+          defs: caps.defs,
           setRefDomain: caps.setRefDomain,
           setKind: caps.setKind,
           promoteDef: caps.promoteDef,

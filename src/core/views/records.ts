@@ -58,6 +58,13 @@ export interface ViewRecord {
    * 它们不进 `props`、不落盘、不参与复制 —— 写进内容层就会在数据变了之后说谎。
    */
   derived?: Readonly<Record<string, unknown>>
+  /**
+   * **派生读取**（`readField` 的读面；children 源注入）：优先于 `values`。
+   *
+   * 汇总值（`_rollup`）不落盘，只有这一条读得到；返回 `undefined` ＝ 没有这一栏。
+   * 表的显示文本与排序都先问它——否则「块下行有进度、表格列是空的」。
+   */
+  read?: (key: string) => unknown
 }
 
 /**
@@ -80,13 +87,22 @@ function rowTagsOf(block: Block, kb: KbClient): Block[] {
   return out
 }
 
-function recordOf(block: Block, path: readonly Block[], kb: KbClient): ViewRecord {
+/**
+ * 一条记录的派生读面：`readField(block, key, table)` 的值投影（`declared` 才给值）。
+ *
+ * 调用方把**已算好的字段表**包进来；记录本身不持有表，也不在构造时求值——
+ * 读一次算一次与 `readField` 同一条口径（汇总值尤其不能装进 `values`）。
+ */
+export type RecordReader = (block: Block, key: string) => unknown
+
+function recordOf(block: Block, path: readonly Block[], kb: KbClient, read?: RecordReader): ViewRecord {
   return {
     block,
     path,
     title: plainText(block.content),
     tags: rowTagsOf(block, kb),
     values: valuesOf(block),
+    ...(read ? { read: (key: string) => read(block, key) } : {}),
   }
 }
 
@@ -124,14 +140,14 @@ function valuesOf(block: Block): BlockProps {
  *    它不替视图决定「被删的那一条还该不该占一行」。不跳过的后果是表里多一行
  *    打不开的块（点进去什么也没有），而没有任何一层会报错。
  */
-export function childrenRecords(rootId: string, kb: KbClient): ViewRecord[] {
+export function childrenRecords(rootId: string, kb: KbClient, read?: RecordReader): ViewRecord[] {
   const root = kb.get(rootId)
   if (!root) return []
   const path = [root]
   const out: ViewRecord[] = []
   for (const child of kb.children(rootId)) {
     if (isDeleted(child)) continue
-    out.push(recordOf(child, path, kb))
+    out.push(recordOf(child, path, kb, read))
   }
   return out
 }
@@ -360,7 +376,7 @@ export function fieldTextOf(r: ViewRecord, key: string, resolve?: (value: unknow
   }
   // 引擎时刻列（created/modified）不在这里：它们是块上的必填字段、不是 `values` 槽；
   // 视图层用 `stampTimeMs` 画（表格的专用分支），这里只投影 `values` 与派生列。
-  const v = r.values[key]
+  const v = r.read?.(key) ?? r.values[key]
   if (v === undefined || v === null) return ''
   if (resolve) {
     const hit = resolve(v)
@@ -399,7 +415,8 @@ export function sortValueOf(r: ViewRecord, key: string): unknown {
   if (key === REL_KINDS_COLUMN || key === VIA_COLUMN || key === MATCHED_COLUMN || key === SHARED_TAGS_COLUMN) {
     return fieldTextOf(r, key)
   }
-  return r.values[key]
+  // 派生读取优先：汇总值不住 `values`；声明了但没填的默认值也从同一条读路径来
+  return r.read?.(key) ?? r.values[key]
 }
 
 /**

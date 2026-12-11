@@ -2740,6 +2740,76 @@
 .blk-props-line .blk-prop-more {
   color: var(--ui-text-secondary);
 }
+/* ---------------------------------------------------------- 汇总值的只读露面
+
+   三个宿主同一份（块下行／属性面板／表格格）：条是比率的重编码，`2/8 · 25%` 是读数。
+   窄容器按「不可省的件不收缩」分配：分数 `nowrap` 不缩，条先让宽，百分比最后整段
+   让位（全文仍在 data-tip／aria-label 里）——宽度不够时不会出现半截「2/8 · 2」。 */
+.prop-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+  max-width: 100%;
+}
+.prop-progress-bar {
+  flex: 0 1 auto;
+  width: 40px;
+  min-width: 0;
+  height: 4px;
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-border-subtle);
+  overflow: hidden;
+}
+.prop-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ui-accent);
+}
+.prop-progress-frac {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.prop-progress-pct {
+  flex: 0 999 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.prop-progress-empty {
+  color: var(--ui-text-tertiary);
+}
+/* 表格格：列宽固定，条是这一格的主要读数，给足一截 */
+.tv-editor .prop-progress-bar {
+  width: 56px;
+}
+/* 面板值槽里「读数 ＋ ⓘ」同行（ⓘ 不收缩，读数自己让宽） */
+.prop-value:has(.prop-progress),
+.prop-value:has(.prop-computed) {
+  align-items: center;
+  gap: var(--ui-gap-1);
+}
+.prop-computed {
+  min-width: 0;
+}
+/* 块下行的值格：进度件自管收缩，不再走整格省略 */
+.blk-props-line .blk-prop-value.blk-prop-progress {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.blk-props-line[data-props-density='list'] .blk-prop-value.blk-prop-progress {
+  justify-content: flex-end;
+}
+/* 定义页「来源」段：下拉与 ⓘ 同行，行尾对齐（与同段的下拉行同一列） */
+.prop-def-rollup-source {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+}
 /* ---------------------------------------------------------- 主体行下的管理档
 
    单主体屏（打开页／zoom／单日日记）的**根行**下面那一格：值段全显 ＋ 字段声明段。

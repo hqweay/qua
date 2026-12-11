@@ -35,6 +35,9 @@ import {
   uuidv7Hex,
   claimAlias,
   declaredFieldIds,
+  ownPropIds,
+  readRollup,
+  tagIdsOf,
   DISPLAY_PROP,
   findInForest,
   hasList,
@@ -117,10 +120,44 @@ function writeProps(blockId: string, mutate: () => void): void {
   blocks.record(r.undo, sel, 'other', Date.now())
   // 行自己：别名头 / 身份图标 / 类型外观 / gutter 标记都在这一行的 DOM 里
   repaintBlock(blockId)
+  // 汇总值是**子块状态的函数**：这一块改了，祖先行上的进度/计数就过期了
+  repaintRollupAncestors(blockId)
   // 块下行与抽屉：属性行与「来源」都变了
   scheduleDrawer()
   scheduleSave()
   scheduleBadge()
+}
+
+/**
+ * 画着汇总值的**祖先行**要跟着子块的改动重画。
+ *
+ * 触发的是读时派生的那一类属性：`_rollup` 的域 v1 只有「直接子块／全部后代」，
+ * 被写的块一变，受影响的宿主一定在祖先链上——所以失效范围 = 祖先链里画着汇总的行。
+ * 只重画**真有汇总行**的祖先：无条件沿链重画会连没关系的行一起换 DOM，正在输入的
+ * 地方会丢焦点。引用域（图方向）落地时这里要换成依赖登记，而不是继续沿父链。
+ */
+function repaintRollupAncestors(blockId: string): void {
+  const rollups = new Set(kb.propDefs().filter((d) => readRollup(d) !== undefined).map((d) => d.id))
+  if (rollups.size === 0) return
+  let cur = kb.parentOf(blockId)
+  const seen = new Set<string>([blockId])
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id)
+    if (showsRollup(cur, rollups)) repaintBlock(cur.id)
+    cur = kb.parentOf(cur.id)
+  }
+}
+
+/** 这一块的行面上有没有一条汇总属性（自有槽／值／标签声明三处，与 `fieldDeclared` 同源） */
+function showsRollup(block: Block, rollups: ReadonlySet<string>): boolean {
+  for (const propId of ownPropIds(block)) if (rollups.has(propId)) return true
+  for (const propId of rollups) if (block.props !== undefined && propId in block.props) return true
+  for (const tagId of tagIdsOf(block)) {
+    const tag = kbGet(tagId)
+    if (!tag) continue
+    for (const propId of declaredFieldIds(tag)) if (rollups.has(propId)) return true
+  }
+  return false
 }
 
 /**

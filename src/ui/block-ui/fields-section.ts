@@ -12,6 +12,7 @@ import { clickModsOf, COLOR_PROP, enginePropText, identityColorCss, isColorValue
 import { displayNameOf, prop, refViewOf } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { sectionInfo } from '../../view/info.ts'
 import type { PropCreateMode } from '../../core/infra/ports.ts'
 import { sectionHead } from './props-chrome.ts'
 import type { PropsAddFormDeps, PropsDraftState } from './props-add-form.ts'
@@ -281,6 +282,17 @@ export function makeFieldRow(
       target,
     ),
   )
+
+  /**
+   * **汇总值只读**：值控件位置是条／分数／数，旁边一枚 `ⓘ` 说清出处。
+   * 没有清空／删除键——`_rollup` 的「值」是算出来的，删一个格不会让来源消失，
+   * 那枚键只会删掉一个不存在的手填值（看似生效、其实什么都没变）。
+   */
+  if (row.rollup) {
+    value.appendChild(sectionInfo(t('ui.props.rollup.hint')))
+    el.append(label, value)
+    return el
+  }
 
   /**
    * **这一行的删除键**。

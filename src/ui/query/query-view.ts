@@ -79,6 +79,9 @@ import {
   quickFilterAtomId,
   quickFilterAtomIsUnder,
   fieldTableOf,
+  readField,
+  rollupEvaluatorOf,
+  type FieldTable,
   quickFilterCandidates,
   viewQuickFilterCandidates,
   structureGroupsOf,
@@ -2672,6 +2675,8 @@ export class ViewHost {
       view: () => this.view ?? view,
       records,
       defs: () => this.deps.kb.propDefs(),
+      // 汇总列的读面（`_rollup` 不落盘）：与记录同一条派生读路径，按修订号缓存
+      fields: () => this.fieldsForRecords(),
       defaults: () =>
         this.deps.derived?.displayProps ??
         defaultDisplayPropsFor(this.source, this.deps.kb, {
@@ -2872,13 +2877,36 @@ export class ViewHost {
     })
   }
 
+  /**
+   * 记录读面的字段表（children 源）：`fieldTableOf` 要扫两趟森林，按（结构／属性）
+   * 修订号缓存——与渲染批的 `RowDerive` 同一条失效判据（内容改动不推这两格 ⇒ 打字不重扫）。
+   */
+  private recordFields: { structureRev: number; propsRev: number; fields: FieldTable } | null = null
+
+  private fieldsForRecords(): FieldTable {
+    const store = this.deps.store
+    const cached = this.recordFields
+    if (cached && cached.structureRev === store.structureRevision && cached.propsRev === store.propsRevision) {
+      return cached.fields
+    }
+    const fields = fieldTableOf(store.blocks)
+    fields.evaluateRollup = rollupEvaluatorOf(store.blocks, fields, this.deps.today?.() ?? todayISO())
+    this.recordFields = { structureRev: store.structureRevision, propsRev: store.propsRevision, fields }
+    return fields
+  }
+
   private records(): ViewRecord[] {
     if (this.deps.derived) return this.deps.derived.records()
     const src = this.source
     if (src.kind === 'query') return resolveRows(this.frozen?.hits ?? [], this.deps.kb)
     // children 记录视图的**显示掩码**（`paintChrome` 现算的命中集）：不匹配的行消失，
     // `children` 顺序一个字节不动；没有掩码时零开销
-    const rows = childrenRecords(src.blockId, this.deps.kb)
+    const fields = this.fieldsForRecords()
+    // 记录带派生读面：汇总值（`_rollup`）不住属性袋，表格文本与排序都从这里取
+    const rows = childrenRecords(src.blockId, this.deps.kb, (block, key) => {
+      const read = readField(block, key, fields)
+      return read.declared ? read.value : undefined
+    })
     return this.maskIds ? rows.filter((r) => this.maskIds!.has(r.block.id)) : rows
   }
 

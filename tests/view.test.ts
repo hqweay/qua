@@ -269,6 +269,17 @@ test('childrenRecords：软删的子块不出行（不是显示一片空行）',
   )
 })
 
+test('childrenRecords：注入的派生读面优先于属性袋（汇总值不在 values 里）', () => {
+  const { root } = pageWith5()
+  const { kb } = kbOf([root])
+  // 模拟装配层：这一批记录里 `progress` 是汇总值（不落盘，只有 read 读得到）
+  const rows = childrenRecords('root', kb, (_block, key) => (key === 'progress' ? 0.5 : undefined))
+  assert.equal(rows[0]!.read?.('progress'), 0.5, '记录带派生读面')
+  assert.equal(fieldTextOf(rows[0]!, 'progress'), '0.5', '表文本先问派生读面')
+  assert.equal(sortValueOf(rows[0]!, 'progress'), 0.5, '排序值同一条读路径')
+  assert.equal(rows[0]!.values.progress, undefined, '不把派生值塞进 values（不落盘的投影）')
+})
+
 test('resolveRows：每条命中都是一行（父子同时命中不折叠）；排除查询块自己', () => {
   const parent = mk('p', '父')
   const child = mk('c', '子')

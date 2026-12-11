@@ -100,6 +100,13 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     app.setPropFormat(defId, S(a.format))
     return true
   },
+  'core.props/set-rollup': (a, app) => {
+    const defId = S(a.defId)
+    if (!defId) return false
+    // 形状由命令层判（`parseRollup`）：坏了静默拒绝，不往库里写半个来源
+    app.setPropRollup(defId, a.rollup == null ? null : a.rollup)
+    return true
+  },
   'core.props/set-kind': (a, app) => {
     const defId = S(a.defId)
     if (!defId) return false

@@ -1,0 +1,97 @@
+/**
+ * **汇总值的只读露面**：进度条 ＋ `2/8 · 25%`，或一个数。
+ *
+ * 三个宿主共用（块下行／属性面板／表格格）：同一个值在一处画条、另一处画裸数，
+ * 读者会以为它们读的不是同一格。汇总值由 `_rollup` 读时算出、不落盘、也不可手改，
+ * 所以这里只画、不给控件。
+ *
+ * 窄容器降级：`2/8` 是**不可省的那一格**（`flex:none`），百分比是可回收的
+ * （截断后全文在 `data-tip`／`aria-label` 里）——宽度不够时先让百分比让位，
+ * 既不压碎分数，也不留半截数字。
+ */
+import type { FieldRow } from '../../core/index.ts'
+import { t } from '../../core/infra/msg.ts'
+
+/** 可呈现的进度读数（值 ＋ provenance 的纯投影） */
+export interface ProgressView {
+  /** 不可用：空域（总数为 0）或值缺失 ⇒ 呈现「—」 */
+  unavailable: boolean
+  /** 条的比例（0..1） */
+  ratio?: number
+  done?: number
+  total?: number
+  pct?: number
+}
+
+/**
+ * 值 ＋ provenance → 进度读数。**纯函数**：文本投影（`fieldRowText`）与三个渲染宿主
+ * 都从这里取同一份判断，空域「—」不会在某一处变成 0%。
+ */
+export function progressViewOf(value: unknown, detail?: { done: number; total: number }): ProgressView {
+  if (detail && detail.total === 0) return { unavailable: true }
+  const ratio = typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : undefined
+  if (ratio === undefined) return { unavailable: true }
+  return {
+    unavailable: false,
+    ratio,
+    ...(detail ? { done: detail.done, total: detail.total } : {}),
+    pct: Math.round(ratio * 100),
+  }
+}
+
+/** 读数的文本形态（一处定义；卡片／日历等纯文本面从它取） */
+export function progressTextOf(p: ProgressView): string {
+  if (p.unavailable) return '—'
+  if (p.done !== undefined && p.total !== undefined) return `${p.done}/${p.total} · ${p.pct}%`
+  return `${p.pct}%`
+}
+
+/**
+ * 汇总值的只读元素：进度格式画条 ＋ 分数，数字统计画数。
+ *
+ * 属性面板与表格格直接吃它；块下行包一层自己的值容器再吃它——三处的画法只有这一份。
+ */
+export function renderComputedValue(row: FieldRow): HTMLElement {
+  if (row.format === 'progress') return renderProgressValue(row)
+  const box = document.createElement('span')
+  box.className = 'prop-computed'
+  box.dataset.tip = t('ui.props.rollup.hint')
+  box.setAttribute('aria-label', t('ui.props.rollup.hint'))
+  box.textContent = typeof row.value === 'number' && Number.isFinite(row.value) ? String(row.value) : '—'
+  return box
+}
+
+/** 进度值（条 ＋ 分数／百分比）；空域与值不可用都是「—」，不画空条 */
+export function renderProgressValue(row: FieldRow): HTMLElement {
+  const view = progressViewOf(row.value, row.detail)
+  const text = progressTextOf(view)
+  const box = document.createElement('span')
+  box.className = 'prop-progress'
+  box.dataset.tip = text
+  box.setAttribute('aria-label', text)
+  if (view.unavailable) {
+    box.classList.add('prop-progress-empty')
+    box.textContent = text
+    return box
+  }
+  const bar = document.createElement('span')
+  bar.className = 'prop-progress-bar'
+  bar.setAttribute('aria-hidden', 'true')
+  const fill = document.createElement('span')
+  fill.className = 'prop-progress-fill'
+  fill.style.width = `${view.pct ?? 0}%`
+  bar.appendChild(fill)
+  box.appendChild(bar)
+  if (view.done !== undefined && view.total !== undefined) {
+    const frac = document.createElement('span')
+    frac.className = 'prop-progress-frac'
+    frac.textContent = `${view.done}/${view.total}`
+    box.appendChild(frac)
+  }
+  const pct = document.createElement('span')
+  pct.className = 'prop-progress-pct'
+  // 百分比自带分隔符：它整段被收走时不会留下一个孤零零的「·」
+  pct.textContent = view.done !== undefined ? ` · ${view.pct}%` : `${view.pct}%`
+  box.appendChild(pct)
+  return box
+}

@@ -92,6 +92,13 @@ export interface FieldRow {
   value: unknown
   /** 汇总值的 provenance（只有 `_rollup` 有）：分子／分母；渲染层画 `2/8` 用它 */
   detail?: { done: number; total: number }
+  /**
+   * 这一行的值**由汇总算出**（定义块上有 `_rollup`）：读时求值、不落盘、不可手改。
+   *
+   * 渲染层用它把值画成只读（条／分数／数），不画值控件；`detail` 只对带比率
+   * 的汇总在场，所以「有没有 detail」不能代替这一格。
+   */
+  rollup?: true
   /** 有值 ⇔ 不是「待填」 */
   filled: boolean
   /** 定义块（缺失＝悬空定义，仍显示值） */
@@ -212,17 +219,32 @@ function fieldRowOf(
   fields: FieldTable,
 ): FieldRow {
   const engine = isEngineProp(propId)
-  const read = engine ? undefined : readField(block, propId, fields)
   const rollup = fields.rollups.has(propId)
+  const read = engine ? undefined : readField(block, propId, fields)
+  const kind = def ? propKindOf(def) : 'text'
+  /**
+   * **布尔在属性行保留三态**：`readField` 按查询口径把「声明未填」归一成 `false`，
+   * 但行面要区分「没点过」（面板 indeterminate／gutter 空方框）与「点了没勾」——
+   * 这与 `readField` 的口径并不矛盾：查询问「这块算不算完成」，行面问「填过没有」。
+   * 其余 kind 走 `readField`（缺省值在行上就该看得见，与查询同一个答案）。
+   */
+  const value: unknown = engine
+    ? enginePropValue(block, propId)
+    : rollup
+      ? read?.value
+      : kind === 'checkbox' && valueOf(block, propId) === undefined
+        ? undefined
+        : read?.value
   const row: FieldRow = {
     propId,
     label: def ? propLabel(def) || propId : propId,
-    kind: def ? propKindOf(def) : 'text',
+    kind,
     ...(def && formatOf(def) !== undefined ? { format: formatOf(def) } : {}),
     cardinality: def ? cardinalityOf(def) : 'one',
     // 引擎属性的值住在块顶层字段，`readField` 只读 props 袋 ⇒ 这里一处桥接
-    value: engine ? enginePropValue(block, propId) : read?.value,
+    value,
     ...(read?.detail ? { detail: read.detail } : {}),
+    ...(rollup ? { rollup: true as const } : {}),
     // 汇总的空域是「—」而不是「待填」：有这一栏就出这一行
     filled: engine ? true : rollup ? (read?.declared ?? false) : hasValue(block, propId),
     def,

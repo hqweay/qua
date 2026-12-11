@@ -270,6 +270,8 @@ export interface PropertiesDeps {
   setKind: (defId: string, kind: PropKind) => void
   /** 定义格式的写入口（同值形状内的约束与画法；`plain` ＝ 摘键） */
   setFormat: (defId: string, format: string) => void
+  /** 定义**汇总来源**的写入口（`_rollup`；`null` ＝ 手填、摘键） */
+  setRollup: (defId: string, rollup: unknown | null) => void
   /**
    * **`ref` 定义的候选域**（`_refDomain` 软约束）的三个入口：标签、指定块、查询。
    *
@@ -406,6 +408,8 @@ export class PropertiesPanel {
       choices: this.deps.choices,
       setKind: this.deps.setKind,
       setFormat: this.deps.setFormat,
+      setRollup: this.deps.setRollup,
+      defs: this.deps.defs,
       setRefDomain: this.deps.setRefDomain,
       promoteDef: this.deps.promoteDef,
       declaringTagIds: this.deps.declaringTagIds,

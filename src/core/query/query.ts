@@ -1495,7 +1495,10 @@ export function rollupEvaluatorOf(
     const spec = readRollup(def)
     if (!spec) continue
     if (spec.where) nodes.push(spec.where)
-    if (spec.measure.kind === 'ratio') nodes.push(spec.measure.done)
+    if (spec.measure.kind === 'ratio') {
+      if (spec.measure.numerator.where) nodes.push(spec.measure.numerator.where)
+      if (spec.measure.denominator.where) nodes.push(spec.measure.denominator.where)
+    }
   }
   const tags = new Map<string, Set<string>>()
   for (const node of nodes) {

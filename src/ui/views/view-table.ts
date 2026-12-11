@@ -27,12 +27,16 @@ import {
   cardinalityOf,
   choicesOf,
   displayNameOf,
+  formatOf,
   hasValue,
   liveChildren,
   propDisplayLabels,
   propKindOf,
   propLabel,
+  readField,
+  readRollup,
   stampTimeMs,
+  type FieldTable,
 } from '../../core/index.ts'
 import { choiceCells, ChoiceLookupIndex, type ChoiceLookup, type FieldRow } from '../../core/props/props.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -94,6 +98,11 @@ export interface ViewTableDeps {
   records: () => ViewRecord[]
   /** 属性定义（列头文案与类型） */
   defs: () => readonly Block[]
+  /**
+   * 字段读取表（汇总值 `_rollup` 不落盘，只有它读得到）。
+   * 省略 ⇒ 汇总列只显示「—」；其余列仍按属性袋读（与既有口径一致）。
+   */
+  fields?: () => FieldTable
   /** 白名单缺省时的**计算显示键**（不含标题列；装配层按 `defaultDisplayPropsFor` 给） */
   defaults: () => string[]
   setValue: (blockId: string, propId: string, value: unknown) => void
@@ -525,6 +534,36 @@ export class ViewTable {
     }
     if (ids === undefined || ids.length === 0) {
       this.patchAll()
+      return
+    }
+    /**
+     * **汇总列的失效范围不止被改的那一行**：
+     *   · 被改的是某一行下面的子块 ⇒ 那一行的汇总值过期（沿父链把落在表里的祖先行补一遍）；
+     *   · 被改的是汇总定义本身（`_rollup` 变了）⇒ 每一行的读法都变了，整表重画。
+     * 没有汇总列时零额外开销；这块判断与行内块下属性行的祖先重画同一条判据。
+     */
+    const rollupCols = this.cols.filter((c) => {
+      const def = this.deps.defs().find((d) => d.id === c.key)
+      return def !== undefined && readRollup(def) !== undefined
+    })
+    if (rollupCols.length > 0) {
+      const defChanged = ids.some((id) => {
+        const def = this.deps.defs().find((d) => d.id === id)
+        return def !== undefined && readRollup(def) !== undefined
+      })
+      if (defChanged) {
+        this.patchAll()
+        return
+      }
+      const touched = new Set(ids)
+      for (const id of ids) {
+        let cur = this.deps.store.parentIdInTree(id)
+        while (cur !== undefined && cur !== null && !touched.has(cur)) {
+          touched.add(cur)
+          cur = this.deps.store.parentIdInTree(cur)
+        }
+      }
+      for (const id of touched) this.patch(id)
       return
     }
     for (const id of ids) this.patch(id)
@@ -1064,7 +1103,7 @@ export class ViewTable {
       if (box.textContent === '') box.dataset.empty = '1'
       return box
     }
-    return this.propEditor(r.block, key)
+    return this.propEditor(r, key)
   }
 
   /**
@@ -1073,12 +1112,12 @@ export class ViewTable {
    * 控件与属性区**共用** `makeCellEditor`（`ui/properties.ts`）：两处各写一套，
    * 迟早在某个类型上分叉（例如数字在面板里是 number、在表里是字符串）。
    */
-  private propEditor(block: Block, propId: string): HTMLElement {
+  private propEditor(r: ViewRecord, propId: string): HTMLElement {
     const box = document.createElement('div')
     box.className = 'tv-editor'
-    if (!block) return box
+    if (!r.block) return box
     const def = this.deps.defs().find((d) => d.id === propId)
-    const row = cellRow(block, propId, def, this.deps.store.blocks, this.lookup())
+    const row = cellRow(r, propId, def, this.deps.store.blocks, this.lookup(), this.deps.fields?.())
     const deps = {
       pickRef: this.deps.pickRef,
       pickChoice: this.deps.pickChoice,
@@ -1096,11 +1135,11 @@ export class ViewTable {
       makeCellEditor(
         row,
         (v) => {
-          if (v === undefined) this.deps.clearValue(block.id, propId)
-          else this.deps.setValue(block.id, propId, v)
+          if (v === undefined) this.deps.clearValue(r.block.id, propId)
+          else this.deps.setValue(r.block.id, propId, v)
         },
         deps,
-        block,
+        r.block,
         'cell',
       ),
     )
@@ -1192,23 +1231,37 @@ function gridTextOf(text: string): string[][] | null {
   return rows.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? ''))
 }
 
-/** 一格属性需要的 `FieldRow`（派生不落库；与属性区同一份形状，只少来源与顺序） */
+/**
+ * 一格属性需要的 `FieldRow`（派生不落库；与属性区同一份形状，只少来源与顺序）。
+ *
+ * 汇总值（`_rollup`）不住属性袋：有字段表时走 `readField` 取「值 ＋ provenance」，
+ * 交给只读值件画条；其余列仍读属性袋（与表格既有口径一致——声明未填的布尔
+ * 在格子里仍是「未点」，不额外兜成 `false`）。
+ */
 function cellRow(
-  block: Block,
+  record: ViewRecord,
   propId: string,
   def: Block | undefined,
   forest: readonly Block[],
   lookup: ChoiceLookup,
+  fields?: FieldTable,
 ): FieldRow {
-  const value = block.props?.[propId]
+  const block = record.block
+  const rollup = def !== undefined && readRollup(def) !== undefined
+  const read = rollup && fields ? readField(block, propId, fields) : undefined
+  const value = read ? read.value : record.values[propId]
   const kind = def ? propKindOf(def) : 'text'
+  const fmt = def ? formatOf(def) : undefined
   const row: FieldRow = {
     propId,
     label: def ? propLabel(def) || propId : propId,
     kind,
+    ...(fmt !== undefined ? { format: fmt } : {}),
     cardinality: def ? cardinalityOf(def) : 'one',
     value,
-    filled: hasValue(block, propId),
+    ...(read?.detail ? { detail: read.detail } : {}),
+    ...(rollup ? { rollup: true as const } : {}),
+    filled: read ? read.declared : hasValue(block, propId),
     def,
     sources: [],
     order: 0,

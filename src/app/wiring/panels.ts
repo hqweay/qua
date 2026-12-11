@@ -976,6 +976,7 @@ export function setupPanels(deps: PanelsDeps) {
         },
       },
       setFormat: (defId, format) => propWrite('core.props/set-format', { defId, format }),
+      setRollup: (defId, rollup) => propWrite('core.props/set-rollup', { defId, rollup }),
       setKind: (defId, kind) => propWrite('core.props/set-kind', { defId, kind }),
       /**
        * **`ref` 定义的候选标签**：浮层归这一层（与 `pickTagValue` 同一个选择器，

@@ -617,6 +617,14 @@ export interface App {
    */
   setPropFormat(defId: string, format: string): void
   /**
+   * 写/摘定义的**汇总来源**（`_rollup`）：值由一批子块折叠出来、读时算、不落盘。
+   *
+   * 只对 `number` 定义成立；形状由命令层验（`parseRollup`），坏值不写。
+   * `_format` 跟着来源走（比率＝`progress`，统计＝摘掉）；`null` ＝ 手填，
+   * **只摘 `_rollup`**——手填的 number 仍可用进度格式。
+   */
+  setPropRollup(defId: string, rollup: unknown | null): void
+  /**
    * 改一条属性定义的**类型**（`_kind`）：值不动，读侧按新 kind 重新解释。
    * 非法 kind 与非定义块拒绝写入——`_kind` 是派生身份的载体，不往坏形状里写。
    */

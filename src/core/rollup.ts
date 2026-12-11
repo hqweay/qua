@@ -5,14 +5,15 @@
  *   · **域**（对哪批块）—— `children`（直接子块）／`descendants`（全部后代）；
  *   · **谓词**（哪些算数）—— 复用 `QueryNode`，主语是**候选块**（被数的那个子块），
  *     不是持有属性的宿主块；
- *   · **度量**（数什么）—— `count`／`sum`／`avg`／`ratio`。
+ *   · **度量**（数什么）—— `count`／`sum`／`avg`／`min`／`max`／`ratio`（两个同域统计的商）。
  *
  * 值不落盘：`readField` 遇到 `_rollup` 定义时调用这里的求值器。`ratio` 的
- * provenance（`done`／`total`）随结果一起返回，渲染层拿它画 `2/8`，不把两个数
- * 存进值里。
+ * provenance（分子／分母）随结果一起返回，渲染层拿它画 `2/8`，不把两个数存进值里。
  *
- * 为什么 `ratio` 的分子在分母内求值：`done` 自动被 `where` 约束，`n ≤ d` 恒成立，
- * 呈现层不需要夹逼；「9/8」在形状上不可能出现。
+ * 为什么 `ratio` 是对称的两个 part、且分子在分母集合内求值：分子与分母是同一种
+ * 「数什么」（`RollupPart`），各带额外条件；求值时**分子只在通过分母条件的块里数**，
+ * `n ≤ d` 由构造保证，呈现层不需要夹逼——「9/8」在形状上不可能出现。
+ * 分母不是「分子的一种配置」：`sum/sum`（工时进度）与 `count/count` 用同一个形状。
  */
 import { isPropDefBlock, type Block } from './model/model.ts'
 import type { QueryNode } from './query/query.ts'
@@ -24,13 +25,27 @@ export type RollupDomain =
   | { kind: 'descendants'; depth?: number }
 
 /**
- * 度量。`ratio` 是唯一需要两个谓词的成员：`where` 是分母作用域，`done` 是分子条件；
- * 其余度量只用一个可选的 `where`。
+ * 一个统计的**度量**：数什么。`count` 不需要源属性；其余四个对某个 `number` 属性折叠。
+ *
+ * 它同时是「比率的 part」的内核（part ＝ 它 ＋ 额外条件），所以数字度量只有一份定义。
+ */
+export type RollupStat =
+  | { kind: 'count' }
+  | { kind: 'sum' | 'avg' | 'min' | 'max'; prop: string }
+
+/**
+ * 比率的一个 part：与域同域，在 part 自己的 `where` 上再收窄。
+ *
+ * 分子分母同一个形状——`done` 只是「分子＝计数＋完成条件」的简写，不是另一种东西。
+ */
+export type RollupPart = RollupStat & { where?: QueryNode }
+
+/**
+ * 度量。`ratio` 是两个同域统计的商；其余三种度量只用一个可选的 `where`（在 `RollupSpec` 上）。
  */
 export type RollupMeasure =
-  | { kind: 'count' }
-  | { kind: 'sum' | 'avg'; prop: string }
-  | { kind: 'ratio'; done: QueryNode }
+  | RollupStat
+  | { kind: 'ratio'; numerator: RollupPart; denominator: RollupPart }
 
 export interface RollupSpec {
   domain: RollupDomain
@@ -45,7 +60,7 @@ export interface RollupDetail {
 }
 
 export interface RollupResult {
-  /** `ratio` 是 0..1；`count`／`sum`／`avg` 是数；空域／失败是 `undefined` */
+  /** `ratio` 是 0..1；`count`／`sum`／`avg`／`min`／`max` 是数；空域／失败是 `undefined` */
   value: number | undefined
   detail?: RollupDetail
   /** 失败原因：域太大／成环／度量不支持（例如对另一个汇总求和） */
@@ -86,16 +101,31 @@ function readDomain(v: unknown): RollupDomain | undefined {
   return undefined
 }
 
-function readMeasure(v: unknown): RollupMeasure | undefined {
+function readStat(v: unknown): RollupStat | undefined {
   if (!isRecord(v)) return undefined
   if (v.kind === 'count') return { kind: 'count' }
-  if (v.kind === 'sum' || v.kind === 'avg') {
+  if (v.kind === 'sum' || v.kind === 'avg' || v.kind === 'min' || v.kind === 'max') {
     return typeof v.prop === 'string' && v.prop !== '' ? { kind: v.kind, prop: v.prop } : undefined
   }
-  if (v.kind === 'ratio') {
-    return isRecord(v.done) ? { kind: 'ratio', done: v.done as QueryNode } : undefined
-  }
   return undefined
+}
+
+/** 一个 part：统计内核 ＋ 可选的额外条件（形状错误的 `where` 让整条 part 失效） */
+function readPart(v: unknown): RollupPart | undefined {
+  const stat = readStat(v)
+  if (!stat || !isRecord(v)) return undefined
+  if (v.where !== undefined && !isRecord(v.where)) return undefined
+  return { ...stat, ...(v.where !== undefined ? { where: v.where as QueryNode } : {}) }
+}
+
+function readMeasure(v: unknown): RollupMeasure | undefined {
+  if (!isRecord(v)) return undefined
+  if (v.kind === 'ratio') {
+    const numerator = readPart(v.numerator)
+    const denominator = readPart(v.denominator)
+    return numerator && denominator ? { kind: 'ratio', numerator, denominator } : undefined
+  }
+  return readStat(v)
 }
 
 /**
@@ -114,6 +144,11 @@ export function parseRollup(raw: unknown): RollupSpec | undefined {
 /** 定义块上的 `_rollup` → 规格（便捷入口；与 `parseRollup` 同一份验形） */
 export function readRollup(def: Block): RollupSpec | undefined {
   return parseRollup(def.props?.[ROLLUP_PROP])
+}
+
+/** `_rollup` 的形状判据（系统属性登记表用：能解析＝合法，坏形状在写侧就拒） */
+export function isRollupValue(v: unknown): boolean {
+  return parseRollup(v) !== undefined
 }
 
 /** 域节点；属性定义块及其子树不是内容行 */
@@ -160,31 +195,55 @@ function domainBlocks(
  * 求值一次汇总。**纯函数**：读面（`matches`／`childrenOf`／`fields`）由调用方注入。
  *
  * 一次遍历域，同时算 `total` 与 `done`：不数两遍，也不把中间结果落盘。
+ *
+ * `ratio` 的求值口径：分母集合 ＝ 域 ∩ 外层 `where` ∩ 分母 part 的 `where`；
+ * 分子**只在这个集合内**数（再叠自己的 `where`）。所以 `n ≤ d` 恒成立。
+ * v1 只开 `count/count`（UI 也只有这一档）；`sum/sum` 形状保留、求值显式拒绝，
+ * 不静默按计数处理一个工时进度。
  */
 export function evaluateRollup(host: Block, spec: RollupSpec, ctx: RollupContext): RollupResult {
   const domain = domainBlocks(host, spec.domain, ctx)
   if (domain.error) return { value: undefined, error: domain.error }
-  const totalNode = spec.where
-  const doneNode = spec.measure.kind === 'ratio' ? spec.measure.done : undefined
-  let total = 0
-  let done = 0
-  let sum = 0
-  for (const b of domain.blocks) {
-    if (totalNode && !ctx.matches(totalNode, b)) continue
-    total++
-    if (doneNode && ctx.matches(doneNode, b)) done++
-    if (spec.measure.kind === 'sum' || spec.measure.kind === 'avg') {
-      // v1 不做汇总的汇总：源属性本身是汇总 ⇒ 显式失败，不递归
-      if (ctx.fields.rollups.has(spec.measure.prop)) return { value: undefined, error: 'unsupported' }
-      const { value } = readField(b, spec.measure.prop, ctx.fields)
-      if (typeof value === 'number' && Number.isFinite(value)) sum += value
+  const outer = spec.where
+  if (spec.measure.kind === 'ratio') {
+    const { numerator, denominator } = spec.measure
+    if (numerator.kind !== 'count' || denominator.kind !== 'count') {
+      return { value: undefined, error: 'unsupported' }
+    }
+    let total = 0
+    let done = 0
+    for (const b of domain.blocks) {
+      if (outer && !ctx.matches(outer, b)) continue
+      if (denominator.where && !ctx.matches(denominator.where, b)) continue
+      total++
+      if (!numerator.where || ctx.matches(numerator.where, b)) done++
+    }
+    return {
+      value: total === 0 ? undefined : done / total,
+      detail: { done, total },
     }
   }
-  if (spec.measure.kind === 'count') return { value: total }
-  if (spec.measure.kind === 'sum') return { value: sum }
-  if (spec.measure.kind === 'avg') return { value: total === 0 ? undefined : sum / total }
-  return {
-    value: total === 0 ? undefined : done / total,
-    detail: { done, total },
+  const measure = spec.measure
+  // v1 不做汇总的汇总：源属性本身是汇总 ⇒ 显式失败，不递归
+  if (measure.kind !== 'count' && ctx.fields.rollups.has(measure.prop)) {
+    return { value: undefined, error: 'unsupported' }
   }
+  let total = 0
+  let sum = 0
+  let min: number | undefined
+  let max: number | undefined
+  for (const b of domain.blocks) {
+    if (outer && !ctx.matches(outer, b)) continue
+    total++
+    if (measure.kind === 'count') continue
+    const { value } = readField(b, measure.prop, ctx.fields)
+    if (typeof value !== 'number' || !Number.isFinite(value)) continue
+    sum += value
+    if (min === undefined || value < min) min = value
+    if (max === undefined || value > max) max = value
+  }
+  if (measure.kind === 'count') return { value: total }
+  if (measure.kind === 'sum') return { value: sum }
+  if (measure.kind === 'avg') return { value: total === 0 ? undefined : sum / total }
+  return { value: measure.kind === 'min' ? min : max }
 }

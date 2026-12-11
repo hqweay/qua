@@ -68,6 +68,7 @@ import {
   REF_TAGS_PROP,
   REPRESENTATIVE_PROP,
   REF_VIEW_PROP,
+  ROLLUP_PROP,
   UI_POSITION_PROP,
   USE_PROP,
   isCardinalityValue,
@@ -90,6 +91,7 @@ import {
 import { isQueryNode, isQuerySpec } from '../query/query.ts'
 import { isAutomationDef } from '../automation/automation.ts'
 import { REF_DOMAIN_PROP, isRefDomainValue } from './ref-domain.ts'
+import { isRollupValue } from '../rollup.ts'
 import { isActiveViewValue, isViewsValue } from '../views/view.ts'
 import { MOUNTS_PROP, isMountsValue } from '../views/mount.ts'
 import { EMBED_PROP, canonicalViewRef } from '../views/embed.ts'
@@ -137,6 +139,8 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   // 字段定义（props.ts）
   _kind: isPropKind,
   [FORMAT_PROP]: isFormatValue,
+  // 汇总来源（域＋谓词＋度量）：形状判据只在 `core/rollup.ts` 一份（写侧同一条）
+  [ROLLUP_PROP]: isRollupValue,
   [FIELD_DEFS_PROP]: isFieldDefRefs,
   // 声明的显示过滤：`_fieldDefs` 的子集（同一形状；悬空由读侧忽略）
   [FIELD_HIDDEN_PROP]: isFieldHiddenRefs,

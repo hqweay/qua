@@ -1,11 +1,13 @@
 /**
  * 汇总（`_rollup`）的纯逻辑测试。
  *
- * 钉四件事：
+ * 钉这些事：
  *   ① 值从域折叠出来，不落盘（`props[propId]` 不存）；
- *   ② `ratio` 的分子在分母内求值（`n ≤ d`），空域是 `undefined` 不是 0；
+ *   ② `ratio` 是对称形状（分子／分母都是 `RollupPart`），分子在分母集合内求值
+ *      （`n ≤ d`），空域是 `undefined` 不是 0；
  *   ③ 谓词的主语是**候选块**，不是持有属性的宿主块；
- *   ④ 域的两档（直接子块／全部后代）与失败态（太大／成环／坏形状）。
+ *   ④ 域的两档（直接子块／全部后代）与失败态（太大／成环／坏形状）；
+ *   ⑤ `sum/sum` 的形状被接受、求值显式拒绝（v1 只开 count/count）。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -22,6 +24,7 @@ import {
   runQuery,
   type Block,
   type QueryEnv,
+  type QueryNode,
   type QuerySpec,
 } from '../src/core/index.ts'
 
@@ -57,17 +60,26 @@ function doneDef(): Block {
   return mkPropDef('完成', 'checkbox', {}, 'done')
 }
 
+/** 比率的度量：分子／分母同一个形状，各自可加条件（缺省＝在分母集合内数全部） */
+function ratioOf(numerator?: QueryNode, denominator?: QueryNode): Record<string, unknown> {
+  return {
+    kind: 'ratio',
+    numerator: { kind: 'count', ...(numerator ? { where: numerator } : {}) },
+    denominator: { kind: 'count', ...(denominator ? { where: denominator } : {}) },
+  }
+}
+
 function progressDef(extra: Record<string, unknown> = {}): Block {
   return mkPropDef('进度', 'number', {
     [ROLLUP_PROP]: {
       domain: { kind: 'children' },
-      measure: { kind: 'ratio', done: { prop: { id: 'done', eq: true } } },
+      measure: ratioOf({ prop: { id: 'done', eq: true } }),
       ...extra,
     },
   }, 'progress')
 }
 
-function task(done: boolean, id?: string): Block {
+function task(done: boolean): Block {
   return mkBlock('任务', { props: { done } })
 }
 
@@ -98,7 +110,7 @@ test('谓词的主语是候选块：{is: 子块} 只命中那一个，不是宿�
   const b = task(false)
   host.children = [a, b]
   const spec = readRollup(progressDef({
-    measure: { kind: 'ratio', done: { is: b.id } },
+    measure: ratioOf({ is: b.id }),
   }))
   assert.ok(spec)
   const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host)))
@@ -118,6 +130,25 @@ test('where 是分母作用域：只把「是任务」的块算进 total', () =>
   const r = evaluateRollup(host, spec, ctxOf(forest))
   assert.equal(r.value, 1)
   assert.deepEqual(r.detail, { done: 1, total: 1 })
+})
+
+test('对称 ratio：分母条件收窄 total，分子条件只在该集合内数（n ≤ d 由构造保证）', () => {
+  const host = mkBlock('项目')
+  const isTask = mkPropDef('是任务', 'checkbox', {}, 'isTask')
+  host.children = [
+    mkBlock('做完的任务', { props: { done: true, isTask: true } }),
+    mkBlock('没做完的任务', { props: { done: false, isTask: true } }),
+    // 不是任务、却勾了完成：分母把它排除，分子也不该把它数进来（否则会出现 2/2）
+    mkBlock('勾了完成的说明', { props: { done: true, isTask: false } }),
+  ]
+  const spec = readRollup(progressDef({
+    measure: ratioOf({ prop: { id: 'done', eq: true } }, { prop: { id: 'isTask', eq: true } }),
+  }))
+  assert.ok(spec)
+  const forest = forestOf(doneDef(), isTask, progressDef(), host)
+  const r = evaluateRollup(host, spec, ctxOf(forest))
+  assert.equal(r.value, 1 / 2)
+  assert.deepEqual(r.detail, { done: 1, total: 2 })
 })
 
 test('children 域只数直接子块；descendants 域数整棵子树', () => {
@@ -187,7 +218,51 @@ test('坏形状 ⇒ parseRollup undefined（读侧降级，不抛）', () => {
   assert.equal(parseRollup(null), undefined)
   assert.equal(parseRollup({}), undefined)
   assert.equal(parseRollup({ domain: { kind: 'bogus' }, measure: { kind: 'count' } }), undefined)
+  // 对称 ratio 缺一个 part ⇒ 坏形状
   assert.equal(parseRollup({ domain: { kind: 'children' }, measure: { kind: 'ratio' } }), undefined)
+  assert.equal(
+    parseRollup({ domain: { kind: 'children' }, measure: { kind: 'ratio', numerator: { kind: 'count' } } }),
+    undefined,
+  )
+  // 数字度量缺源属性 ⇒ 坏形状
+  assert.equal(parseRollup({ domain: { kind: 'children' }, measure: { kind: 'sum' } }), undefined)
+  assert.equal(
+    parseRollup({
+      domain: { kind: 'children' },
+      measure: { kind: 'ratio', numerator: { kind: 'sum' }, denominator: { kind: 'count' } },
+    }),
+    undefined,
+  )
+})
+
+test('sum/sum 形状被接受，但 v1 求值显式拒绝（不把工时进度静默当计数）', () => {
+  const host = mkBlock('项目')
+  host.children = [mkBlock('甲', { props: { cost: 3 } }), mkBlock('乙', { props: { cost: 5, doneCost: 2 } })]
+  const spec = parseRollup({
+    domain: { kind: 'children' },
+    measure: {
+      kind: 'ratio',
+      numerator: { kind: 'sum', prop: 'doneCost' },
+      denominator: { kind: 'sum', prop: 'cost' },
+    },
+  })
+  assert.ok(spec, '形状合法 ⇒ parse 成功（UI 后置，形状先立住）')
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(host)))
+  assert.equal(r.error, 'unsupported')
+  assert.equal(r.value, undefined)
+})
+
+test('min／max：对域内数值属性折叠，没有数值 ⇒ undefined', () => {
+  const host = mkBlock('项目')
+  host.children = [mkBlock('甲', { props: { cost: 3 } }), mkBlock('乙', { props: { cost: 5 } }), mkBlock('丙')]
+  const forest = forestOf(host)
+  const minSpec = parseRollup({ domain: { kind: 'children' }, measure: { kind: 'min', prop: 'cost' } })
+  const maxSpec = parseRollup({ domain: { kind: 'children' }, measure: { kind: 'max', prop: 'cost' } })
+  assert.ok(minSpec && maxSpec)
+  assert.equal(evaluateRollup(host, minSpec, ctxOf(forest)).value, 3)
+  assert.equal(evaluateRollup(host, maxSpec, ctxOf(forest)).value, 5)
+  const empty = mkBlock('空项目')
+  assert.equal(evaluateRollup(empty, minSpec, ctxOf(forestOf(empty))).value, undefined)
 })
 
 test('readField：派生优先，带 detail；值不落盘', () => {

@@ -9,6 +9,7 @@ import {
   REF_DOMAIN_PROP,
   REF_TAGS_PROP,
   REF_VIEW_PROP,
+  ROLLUP_PROP,
   isRefDomainValue,
   type RefDomain,
   CHILD_PROPS_FOLLOW_PROP,
@@ -46,12 +47,15 @@ import {
   declaredFieldIds,
   displayNameOf,
   ensurePageInTx,
+  fieldDeclared,
+  fieldTableOf,
   membersOf,
   mkPropDef,
   moveDeclaredField,
   newChoiceId,
   nextCycleValue,
   normalizeAlias,
+  parseRollup,
   patchChoice,
   propKindOf,
   propLabel,
@@ -141,6 +145,7 @@ export function propsCommands(
   | 'restoreChoice'
   | 'purgeChoice'
   | 'setPropFormat'
+  | 'setPropRollup'
   | 'setPropKind'
   | 'setPropRefView'
   | 'setPropRefDomain'
@@ -160,6 +165,23 @@ export function propsCommands(
     else props[key] = value
     if (Object.keys(props).length === 0) delete b.props
     else b.props = props
+  }
+
+  /**
+   * 一条定义的**来源/类型**变了 ⇒ 画着这一栏的块全部重画。
+   *
+   * 读时派生的值没有第二份缓存可以失效：行重画的失效范围必须覆盖「谁有这一栏」——
+   * 标签声明的成员（块上不写值）与自有槽／值的块都在里面。配置改动低频，
+   * 全库一趟可以接受；不这么做就是「改了来源，屏幕停在旧值」的静默写入。
+   */
+  const repaintDefUsers = (defId: string): void => {
+    const forest = [...d.kb.roots()]
+    const fields = fieldTableOf(forest)
+    const ids: string[] = []
+    for (const b of flatten({ roots: forest })) {
+      if (fieldDeclared(b, defId, fields)) ids.push(b.id)
+    }
+    if (ids.length > 0) d.repaintBlocks(ids)
   }
 
   const addProp = (blockId: string, propId: string, target: PropTarget): void => {
@@ -882,6 +904,37 @@ export function propsCommands(
     },
 
     /**
+     * 写/摘定义的**汇总来源**（`_rollup`）：值由一批子块折叠出来，读时算、不落盘。
+     *
+     * 三条口径：
+     *   · **只有 number 定义有来源**——别的 kind 的值形状不是数，写了 `_rollup` 也没有读路径；
+     *   · **形状验在写侧**（`parseRollup`）：坏值静默拒绝，不往库里写半个来源。
+     *     落盘的是**归一后的规格**，不是调用方递来的原样对象（手写 JSON 的杂键不跟进来）；
+     *   · **`_format` 跟着来源走**：比率＝`progress`，统计＝摘掉。摘来源（手填）**不动格式**——
+     *     手填的 number 仍可用进度格式（0..1 百分比），这是格式轴的事、不是来源的事。
+     */
+    setPropRollup: (defId, rollup) => {
+      const def = find(defId)
+      if (!def || !isPropDef(def) || propKindOf(def) !== 'number') return
+      if (rollup === null) {
+        d.run((tx) => tx.patch(defId, (b) => patchProp(b, ROLLUP_PROP, undefined)))
+        repaintDefUsers(defId)
+        return
+      }
+      const spec = parseRollup(rollup)
+      if (!spec) return
+      const fmt = spec.measure.kind === 'ratio' ? 'progress' : undefined
+      d.run((tx) =>
+        tx.patch(defId, (b) => {
+          patchProp(b, ROLLUP_PROP, spec)
+          patchProp(b, FORMAT_PROP, fmt)
+        }),
+      )
+      // 来源一换，所有「有这一栏」的块显示的就不是同一个数了 ⇒ 逐块重画那一行
+      repaintDefUsers(defId)
+    },
+
+    /**
      * 改一条定义的**类型**。这是目录新建那条路的另一半：建出来的 text 空壳
      * 到这里改成真正的类型，不必删了重建。
      *
@@ -896,13 +949,20 @@ export function propsCommands(
       if (!def || !isPropDef(def) || !isCurrentPropKind(kind)) return
       const fmt = formatOf(def)
       const allowed = PROP_KIND_SPECS[kind].formats
-      const keepFmt = fmt !== undefined && allowed.includes(fmt)
+      // number 的格式轴是开放集（`progress` 由来源段写，注册表 formats 为空）——
+      // 「切回 number」不该把刚写好的进度格式摘掉
+      const keepFmt = fmt !== undefined && (allowed.includes(fmt) || (kind === 'number' && fmt === 'progress'))
+      const dropsRollup = kind !== 'number' && def.props?.[ROLLUP_PROP] !== undefined
       d.run((tx) =>
         tx.patch(defId, (b) => {
           patchProp(b, '_kind', kind)
           if (!keepFmt) patchProp(b, FORMAT_PROP, undefined)
+          // 汇总来源只对 number 成立：换走就摘掉，不留一个「被静默忽略的来源」
+          if (kind !== 'number') patchProp(b, ROLLUP_PROP, undefined)
         }),
       )
+      // 来源被摘掉 ⇒ 画着这一栏的块从「派生数」变回「手填／待填」，行面要跟着重画
+      if (dropsRollup) repaintDefUsers(defId)
     },
 
     /**

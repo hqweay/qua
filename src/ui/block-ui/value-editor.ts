@@ -37,6 +37,7 @@ import { EditableBlock } from './editable-block.ts'
 import { chipDel } from './config-sections.ts'
 import { onCommitKeys } from './keys.ts'
 import { assetRefSummary, makeAssetThumb } from './asset-value.ts'
+import { renderComputedValue } from './progress-value.ts'
 import type { FieldRowDeps } from './properties.ts'
 
 
@@ -286,6 +287,12 @@ export function makeCellEditor(
   owner?: Block,
   surface: CellEditorSurface = 'panel',
 ): HTMLElement {
+  /**
+   * **汇总值只读**：`_rollup` 是来源轴的派生成员（读时算、不落盘），没有「写这一格」
+   * 这回事——给一个能改的控件就是第二个真相。三个宿主（面板／表格／行内浮层）共用
+   * 这一份只读件；条与分数的画法也只有这一份。
+   */
+  if (row.rollup) return renderComputedValue(row)
   const kind = row.kind
   /**
    * **同一个值不重复提交**。

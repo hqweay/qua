@@ -403,6 +403,11 @@ export type SystemPropId =
    * `image` 是 `asset` 的。它只影响校验与画法，不改存储形状。
    */
   | '_format'
+  /**
+   * **汇总来源**（见 `core/rollup.ts`）：域＋谓词＋度量，值读时算、不落盘。
+   * 与 `_fetch`／`_formula` 同在来源轴上，一条定义只有一个来源。
+   */
+  | '_rollup'
   | '_fieldDefs'
   /**
    * **声明的显示过滤**（见 `core/props.ts` 的 `hiddenFieldIds`）：`_fieldDefs` 的子集，
