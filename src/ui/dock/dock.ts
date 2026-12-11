@@ -641,7 +641,10 @@ export function mountDockSlot(
     add.addEventListener('click', () => opts.onAdd(add))
   }
   // 图标与标题随状态翻面（收起全部 ⇄ 展开全部），由装配层在重画时写；这里只绑一次动作
-  renderIcon(els.foldAllEl, 'lucide:chevrons-down-up', 'chevrons-down-up')
+  // 「收起全部」用同向双箭头：两张卡上下叠，箭头朝下＝把它们压下去。
+  // 不用 `chevrons-down-up`（两张箭头对顶）——16px 下两个尖在中线汇成一团，比同排的
+  // `«` 和 `+` 又窄又密，整组读起来不平衡；同向则是 `«` 的竖向同族，笔画节奏一致。
+  renderIcon(els.foldAllEl, 'lucide:chevrons-down', 'chevrons-down')
   els.foldAllEl.setAttribute('aria-label', opts.foldAllLabel)
   els.foldAllEl.dataset.tip = opts.foldAllLabel
   els.foldAllEl.addEventListener('click', opts.onFoldAll)

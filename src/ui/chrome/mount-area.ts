@@ -1921,8 +1921,8 @@ export class MountArea {
         bulk.dataset.refsBulk = '1'
         renderIcon(
           bulk,
-          anyFolded ? 'lucide:chevrons-up-down' : 'lucide:chevrons-down-up',
-          anyFolded ? 'chevrons-up-down' : 'chevrons-down-up',
+          anyFolded ? 'lucide:chevrons-up' : 'lucide:chevrons-down',
+          anyFolded ? 'chevrons-up' : 'chevrons-down',
         )
         bulk.dataset.tip = t(anyFolded ? 'ui.refs.expandAll' : 'ui.refs.foldAll')
         bulk.addEventListener('click', () => this.bulkToggleRefFolds(host))
