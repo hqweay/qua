@@ -12,6 +12,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  effectiveUnitOf,
   fieldRows,
   fieldTableOf,
   mkBlock,
@@ -19,6 +20,8 @@ import {
   readField,
   runQuery,
   FORMULA_PROP,
+  ROLLUP_PROP,
+  UNIT_PROP,
   type Block,
   type QuerySpec,
 } from '../src/core/index.ts'
@@ -313,6 +316,52 @@ test('成员排序按公式键（where 不用 prop 也要建表）：升序按�
     { blocks: forest },
   )
   assert.deepEqual(hits.map((h) => h.blockId), [short.id, long.id], 'where 不含 prop 时排序键仍要读到公式值')
+})
+
+test('有效单位：裸数时长公式同样走自动量级（量纲由公式派生、不分画法），表达式 unit 跟着表达式走', () => {
+  const plain = durationDef()
+  const forest = [START, END, plain]
+  const fields = fieldTableOf(forest)
+  assert.deepEqual(effectiveUnitOf(plain, fields, 'durationMin'), { duration: true }, '裸数时长：自动量级与汇总继承同一口径')
+  // duration 画法仍走换算档
+  const durationFormula = (fmt?: string, unit?: 'hour' | 'day', manualUnit?: string): Block =>
+    mkPropDef('时长', 'number', {
+      ...(fmt ? { _format: fmt } : {}),
+      ...(manualUnit ? { [UNIT_PROP]: manualUnit } : {}),
+      [FORMULA_PROP]: {
+        op: '-',
+        left: { from: 'prop', prop: 'endAt' },
+        right: { from: 'prop', prop: 'startAt' },
+        ...(unit ? { unit } : {}),
+      },
+    }, 'durationMin')
+  const asDuration = durationFormula('duration')
+  assert.deepEqual(effectiveUnitOf(asDuration, fieldTableOf([START, END, asDuration]), 'durationMin'), { duration: true })
+  // 进度画法同样换算（既有口径）
+  const asRing = durationFormula('ring')
+  assert.deepEqual(effectiveUnitOf(asRing, fieldTableOf([START, END, asRing]), 'durationMin'), { duration: true })
+  // 表达式自带 unit：值已按天出数，后缀是「天」不是「分钟」
+  const byDay = durationFormula(undefined, 'day')
+  assert.deepEqual(effectiveUnitOf(byDay, fieldTableOf([START, END, byDay]), 'durationMin'), { unit: '天' })
+  // 手配压表达式 unit（显式配置优先）
+  const manualWin = durationFormula(undefined, 'hour', '工时')
+  assert.deepEqual(effectiveUnitOf(manualWin, fieldTableOf([START, END, manualWin]), 'durationMin'), { unit: '工时' })
+  // 时长派生压手配：规范分钟贴手配「小时」是说谎（裸数同样压）
+  const manualLose = durationDef({ [UNIT_PROP]: '小时' })
+  assert.deepEqual(effectiveUnitOf(manualLose, fieldTableOf([START, END, manualLose]), 'durationMin'), { duration: true })
+})
+
+test('有效单位：汇总继承时长，裸数与进度画法同样盖自动量级', () => {
+  const total = mkPropDef('总时长', 'number', {
+    [ROLLUP_PROP]: { domain: { kind: 'children' }, measure: { kind: 'sum', prop: 'durationMin' } },
+  }, 'totalDur')
+  const forest = [START, END, durationDef(), total]
+  assert.deepEqual(effectiveUnitOf(total, fieldTableOf(forest), 'totalDur'), { duration: true })
+  const totalRing = mkPropDef('总时长', 'number', {
+    _format: 'ring',
+    [ROLLUP_PROP]: { domain: { kind: 'children' }, measure: { kind: 'sum', prop: 'durationMin' } },
+  }, 'totalDur')
+  assert.deepEqual(effectiveUnitOf(totalRing, fieldTableOf([START, END, durationDef(), totalRing]), 'totalDur'), { duration: true })
 })
 
 test('显示排序按公式键（query 源记录）：resolveRows 默认带派生读面，sortRecords 排得动', () => {

@@ -43,7 +43,8 @@ import {
   type PropKind,
 } from './props.ts'
 import { enginePropValue, isEngineProp } from './fields.ts'
-import { valueExprOf } from './value-expr.ts'
+import { valueExprOf, type ValueUnit } from './value-expr.ts'
+import { t } from '../infra/msg.ts'
 
 /**
  * **一批行派生共用的扫库结果**（定义块、标签块、父块声明查找、select 选项表）。
@@ -116,17 +117,15 @@ export interface FieldRow {
    */
   formula?: true
   /**
-   * 这一格的数是**时长（规范分钟）**：`_format: duration` 时盖上，或公式结果是时长且
-   * 用户选了进度类画法（条／环／点阵）时派生盖上——时长语义不该被画法选择冲掉，
-   * 渲染层据此把裸数与进度文本都按自动单位格式化（不足小时分钟、不足天小时、其余天）。
-   * 用户选「裸数」画法（格式摘除）时不在场：那是明说不要时长读法，不偷偷套回去。
+   * 这一格的数是**时长（规范分钟）**、显示按自动量级换算（不足小时分钟、不足天小时、其余天）：
+   * `_format: duration` 时盖上，或公式结果是未设 unit 的时长（自有或统计继承）时派生盖上——
+   * 时长语义由公式本身派生、不靠格式格独占，裸数画法只去掉进度条、不去掉量纲。
    */
   duration?: true
   /**
-   * 这一格的**显示单位后缀**（如「杯」）：手配 `_unit` 或统计从源属性继承的单位。
+   * 这一格的**显示单位后缀**（如「杯」）：手配 `_unit`、公式表达式自带 unit 或统计从源属性继承的单位。
    * 只影响显示（后缀贴在数值后），值层永远是裸数、不参与查询/合计。
-   * 时长自动档（`duration`）在场时缺席：规范分钟数贴手配后缀会说谎，
-   * 时长语义由公式本身承担、量级自动换算，不靠后缀。
+   * 时长自动档（`duration`）在场时缺席：量级已换算，后缀只会重复或说谎。
    */
   unit?: string
   /** 有值 ⇔ 不是「待填」 */
@@ -238,20 +237,25 @@ export function fieldRowsWithParent(
 }
 
 /**
- * 这一栏是不是「时长（规范分钟）」：格式格直接盖 `duration`，或公式结果是未设 unit 的
- * 时长且用户选了进度类画法（条／环／点阵——画法与单位正交，选环不丢时长语义）。
- * 裸数（无格式）时公式再是时长也不盖：那是用户对这一格的明示选择。
- * 表格单元格行（`cellRow`）与面板行共用这一份判据，不各算一遍。
- */
-/**
- * **有效单位**（一行格子的单位从哪来，唯一解析点）：优先级 时长派生（自有或统计继承）＞ 手配 `_unit` ＞ 统计继承后缀。
- *   · 时长派生在场时手配不生效——规范分钟数贴「小时」后缀就是说谎，时长量级由自动档换算承担
- *     （界面上那一格也不给配单位的行）；无画法（裸数）时手配照常生效，那是显式配置赢派生探测；
+ * **有效单位**（一行格子的单位从哪来，唯一解析点）：优先级 时长派生（自有或统计继承）＞ 手配 `_unit`
+ * ＞ 公式表达式 unit ＞ 统计继承后缀。
+ *   · 时长派生在场即盖自动量级（`duration` 标记），不分画法——画法只决定条／环／点阵还是裸数，
+ *     量纲由公式本身派生（`formulaIsDuration`），选裸数不该把规范分钟数裸着露出来没单位；
+ *     手配在时长派生下不生效（规范分钟贴「小时」就是说谎；定义页在时长派生时也不给配单位的行，
+ *     两边同一判据）；
+ *   · 公式表达式设了 unit：值已按表达式单位出数，后缀跟着表达式走（手配仍优先，那是显式配置）；
  *   · 统计（`sum`/`avg`/`min`/`max`）对源属性折叠，量纲随源：源是时长公式 ⇒ 结果仍是时长；
  *     源有手配单位 ⇒ 继承之。`count`/`ratio` 不继承（数的是块／比例，不是源值）。
  * 形状只读原始规格的 `measure.kind/prop` 两格（写侧已验形，读侧缺字段即不继承，不为显示判坏数据）。
  * 多值属性没有单个标量单位，v1 不贴。
+ * 表格单元格行（`cellRow`）与面板行共用这一份判据，不各算一遍。
  */
+const UNIT_WORD: Readonly<Record<ValueUnit, () => string>> = {
+  minute: () => t('ui.props.duration.minute'),
+  hour: () => t('ui.props.duration.hour'),
+  day: () => t('ui.props.duration.day'),
+}
+
 export function effectiveUnitOf(
   def: Block | undefined,
   fields: FieldTable,
@@ -259,6 +263,7 @@ export function effectiveUnitOf(
 ): { unit?: string; duration?: boolean } {
   if (!def || propKindOf(def) !== 'number' || cardinalityOf(def) === 'many') return {}
   if (isDurationField(def, fields, propId)) return { duration: true }
+  const kindOf = (id: string): string | undefined => fields.kinds.get(id)
   const raw = fields.rollups.get(propId) as { measure?: { kind?: unknown; prop?: unknown } } | undefined
   const m = raw?.measure
   const inheritable =
@@ -266,18 +271,20 @@ export function effectiveUnitOf(
     (m.kind === 'sum' || m.kind === 'avg' || m.kind === 'min' || m.kind === 'max') &&
     typeof m.prop === 'string' &&
     m.prop !== ''
-  // 继承来的时长语义同样压手配：总时长仍是规范分钟数，手配「小时」后缀一样说谎
-  if (inheritable) {
-    const srcFormula = fields.formulas.get(m.prop as string)
-    if (
-      srcFormula !== undefined &&
-      formulaIsDuration(valueExprOf(srcFormula), (id) => fields.kinds.get(id))
-    ) {
-      return { duration: true }
-    }
-  }
+  const ownExpr = fields.formulas.get(propId) !== undefined ? valueExprOf(fields.formulas.get(propId)) : null
+  const ownDuration = ownExpr !== null && formulaIsDuration(ownExpr, kindOf)
+  const srcExpr =
+    inheritable && fields.formulas.get(m.prop as string) !== undefined
+      ? valueExprOf(fields.formulas.get(m.prop as string))
+      : null
+  const inheritedDuration = srcExpr !== null && formulaIsDuration(srcExpr, kindOf)
+  // 时长派生（自有或继承）不分画法：裸数同样走自动量级（量纲由公式派生、不是画法发的）；
+  // 同样压手配（见上）
+  if (ownDuration || inheritedDuration) return { duration: true }
   const manual = fields.units.get(propId)
   if (manual !== undefined) return { unit: manual }
+  // 公式表达式自带 unit：值已按该单位出数，后缀即表达式的单位
+  if (ownExpr && 'op' in ownExpr && ownExpr.unit) return { unit: UNIT_WORD[ownExpr.unit]() }
   if (inheritable) {
     const srcUnit = fields.units.get(m.prop as string)
     if (srcUnit !== undefined) return { unit: srcUnit }
