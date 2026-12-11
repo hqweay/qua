@@ -1541,6 +1541,12 @@ export function rollupForestFaceOf(forest: readonly Block[]): RollupForestFace {
  * 卡片、日历、表格、块下行）自己建表而忘了注入，症状都是静默的「—」。把注入
  * 收进一个「显示用」构造函数，宿主只需记得用这一个——没有第二件要记得的事。
  */
+/** 汇总求值读面的覆写：宿主有活索引时传这两条，避免快照漏掉后装载/新敲的引用 */
+export interface RollupFaceOverrides {
+  childrenOf?: (id: string) => readonly Block[]
+  referrersOf?: (id: string) => readonly Block[]
+}
+
 export function displayDeriveOf(
   forest: readonly Block[],
   blocksById?: ReadonlyMap<string, Block>,
@@ -1550,7 +1556,7 @@ export function displayDeriveOf(
    * 读面覆写：宿主有**活索引**时传 `referrersOf`（引用边住在正文，按修订号缓存的
    * 森林快照会漏掉新敲的引用）。
    */
-  overrides: { referrersOf?: (id: string) => readonly Block[] } = {},
+  overrides: RollupFaceOverrides = {},
 ): RowDerive {
   const derive = rowDeriveOf(forest, blocksById)
   if (derive.fields.rollups.size > 0) {
@@ -1570,8 +1576,8 @@ export function rollupEvaluatorOf(
   forest: readonly Block[],
   fields: FieldTable,
   today: string = todayISO(),
-  /** 读面覆写（活索引的 `referrersOf`；缺省用这次森林快照建） */
-  overrides: { referrersOf?: (id: string) => readonly Block[] } = {},
+  /** 读面覆写（活索引的 `childrenOf`／`referrersOf`；缺省用这次森林快照建） */
+  overrides: RollupFaceOverrides = {},
 ): RollupEvaluator {
   const nodes: QueryNode[] = []
   for (const def of allPropDefs(forest)) {
@@ -1598,8 +1604,8 @@ export function rollupEvaluatorOf(
   }
   const matcher = createMatcher(forest, env)
   const face = rollupForestFaceOf(forest)
-  const childrenOf = face.childrenOf
-  // 活索引优先：引用边住在正文，快照按修订号缓存会漏掉新敲的引用
+  // 活索引优先：工作集装载原地挂子块、引用边只推 revision——按快照缓存的派生会漏
+  const childrenOf = overrides.childrenOf ?? face.childrenOf
   const referrersOf = overrides.referrersOf ?? face.referrersOf
   /**
    * **`$self` 在汇总里的主语是候选块**（被数的那个子块），不是持有属性的块。

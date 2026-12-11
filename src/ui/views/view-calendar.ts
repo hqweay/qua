@@ -17,6 +17,7 @@ import {
   dayKeyOf,
   dayStartMs,
   displayDeriveOf,
+  childrenOfIndex,
   inlineReferrersOf,
   displayRowPropIds,
   minuteOfDay,
@@ -429,7 +430,7 @@ export class ViewCalendar {
             structureRev: store.structureRevision,
             propsRev: store.propsRevision,
             index,
-            derive: displayDeriveOf(store.blocks, index.blocks, undefined, { referrersOf: inlineReferrersOf(index) }),
+            derive: displayDeriveOf(store.blocks, index.blocks, undefined, { childrenOf: childrenOfIndex(index), referrersOf: inlineReferrersOf(index) }),
           }).derive
     const parentOf = (id: string): Block | null => {
       const pid = this.deps.store.index.parentOf.get(id) ?? null

@@ -24,7 +24,7 @@ import { insertAt, normalizeSubtreeOrds, removeAt } from '../model/order.ts'
 import { walkForest } from '../model/walk.ts'
 import { findTagByName, tagsOf as tagsOfBlock } from '../identity/tags.ts'
 import { findJournalDay } from '../identity/journal.ts'
-import { blockIdByAlias, blockMatchesSpec, ensureIndexLists, indexPathOf, inlineReferrersOf, queryByIndex, relationsFrom, relationsTo } from '../infra/index-port.ts'
+import { blockIdByAlias, blockMatchesSpec, ensureIndexLists, indexPathOf, childrenOfIndex, inlineReferrersOf, queryByIndex, relationsFrom, relationsTo } from '../infra/index-port.ts'
 import {
   declaredFields,
   fieldRowsWithParent,
@@ -248,7 +248,7 @@ export class MemoryKb implements KbClient {
     ) {
       return cached.derive
     }
-    const derive = displayDeriveOf(store.blocks, index.blocks, undefined, { referrersOf: inlineReferrersOf(index) })
+    const derive = displayDeriveOf(store.blocks, index.blocks, undefined, { childrenOf: childrenOfIndex(index), referrersOf: inlineReferrersOf(index) })
     this.rowDeriveCache = { structureRev: store.structureRevision, propsRev: store.propsRevision, index, derive }
     return derive
   }

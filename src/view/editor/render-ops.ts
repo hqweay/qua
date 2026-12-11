@@ -30,6 +30,7 @@ import {
   refSourcesOf,
   representativeIconOf,
   displayDeriveOf,
+  childrenOfIndex,
   inlineReferrersOf,
   walkForest,
   type Block,
@@ -131,7 +132,7 @@ export class RenderOps {
     ) {
       return c.derive
     }
-    const derive = displayDeriveOf(store.blocks, index.blocks, undefined, { referrersOf: inlineReferrersOf(index) })
+    const derive = displayDeriveOf(store.blocks, index.blocks, undefined, { childrenOf: childrenOfIndex(index), referrersOf: inlineReferrersOf(index) })
     this.deriveCache = { structureRev: store.structureRevision, propsRev: store.propsRevision, index, derive }
     return derive
   }

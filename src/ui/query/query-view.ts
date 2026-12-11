@@ -81,6 +81,7 @@ import {
   fieldTableOf,
   readField,
   displayDeriveOf,
+  childrenOfIndex,
   inlineReferrersOf,
   type FieldTable,
   quickFilterCandidates,
@@ -2891,6 +2892,7 @@ export class ViewHost {
       return cached.fields
     }
     const fields = displayDeriveOf(store.blocks, store.index.blocks, this.deps.today?.() ?? todayISO(), {
+      childrenOf: childrenOfIndex(store.index),
       referrersOf: inlineReferrersOf(store.index),
     }).fields
     this.recordFields = { structureRev: store.structureRevision, propsRev: store.propsRevision, fields }

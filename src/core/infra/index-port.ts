@@ -44,7 +44,6 @@ import {
   evaluateQuery,
   evaluateQueryIds,
   createMatcher,
-  childrenOfForest,
   isExactRoleJournal,
   resolveSelfSpec,
   usesRef,
@@ -1267,6 +1266,24 @@ export function inlineReferrersOf(index: Index): (id: string) => readonly Block[
   }
 }
 
+/**
+ * **活子块读面**（索引里的块对象是活引用）：顺序＝结构数组序，软删子树跳过
+ * （与 `walkForest` 同一条可见树口径）。
+ *
+ * 为什么汇总域要走这一条而不是按森林建快照：工作集装载把新片段**原地**挂进
+ * 已装载块的 `children` 并补索引，**不推修订号、也不通知**。按快照缓存的显示派生
+ * 会一直看不到后到的子块（「初始只算直接子块，新建一块后才刷新」的根因）。
+ */
+export function childrenOfIndex(index: Index): (id: string) => readonly Block[] {
+  return (id) => {
+    const b = lookupBlock(index, id)
+    if (!b) return []
+    const out: Block[] = []
+    for (const child of b.children) if (!isDeleted(child)) out.push(child)
+    return out
+  }
+}
+
 /** 某个源块发出的所有关系边（出向） */
 export function relationsFrom(index: Index, sourceId: string): readonly RelationEdge[] {
   return index.outgoing.get(sourceId) ?? []
@@ -1498,7 +1515,7 @@ function specContextOf(
     ...(opts.excludeIds && opts.excludeIds.length > 0 ? { excludeIds: new Set(opts.excludeIds) } : {}),
   }
   if (fields.rollups.size > 0) {
-    const childrenOf = childrenOfForest(forest)
+    const childrenOf = childrenOfIndex(index)
     const matcher = createMatcher(forest, env)
     fields.evaluateRollup = (rollupHost, raw) => {
       const rollup = parseRollup(raw)

@@ -434,6 +434,22 @@ test('MemoryKb.fieldsOf + throughRefs：指向宿主的门的子块进抽屉读�
   assert.deepEqual(row.detail, { done: 1, total: 2 }, '抽屉读面也认指向宿主的门')
 })
 
+test('MemoryKb.fieldsOf + throughRefs：后装载的子块也当场生效（装载不推修订号）', () => {
+  const host = mkBlock('块A', { props: { _ownProps: ['progress'] } })
+  const door = portalTo(host.id)
+  const def = progressDef({ domain: { kind: 'children', throughRefs: true } })
+  const store = new BlockStore([doneDef(), def, host, door])
+  const kb = new MemoryKb(store)
+  const first = kb.fieldsOf(host.id).find((r) => r.propId === 'progress')
+  assert.deepEqual(first?.detail, { done: 0, total: 0 }, '门还没有子块')
+  // 工作集装载：原地挂进门 children ＋ 补索引，**不推结构/属性修订号、也不通知**
+  const late = task(true)
+  door.children.push(late)
+  store.indexLoaded([{ block: late, parent: door.id }])
+  const second = kb.fieldsOf(host.id).find((r) => r.propId === 'progress')
+  assert.deepEqual(second?.detail, { done: 1, total: 1 }, '活索引的子块读面看得见后装载的片段')
+})
+
 test('MemoryKb.fieldsOf + throughRefs：后敲的引用也当场生效（引用边不进缓存键）', () => {
   const host = mkBlock('块A', { props: { _ownProps: ['progress'] } })
   const door = mkBlock('引用块')
