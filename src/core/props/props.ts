@@ -38,6 +38,7 @@ import { t } from '../infra/msg.ts'
 import { checkExternalUrl } from '../relations/link.ts'
 import { isUseId, useIsUnique, type UseId } from './uses.ts'
 import { isEngineProp, isQueryableSystemProp, readSystemField, ENGINE_CREATED, ENGINE_MODIFIED, type FieldRead } from './fields.ts'
+import type { RollupEvaluator } from '../rollup.ts'
 
 /**
  * 选项记录域：类型、形状判据、墓碑住 `./choices.ts`；
@@ -235,6 +236,20 @@ export interface FieldTable {
   byUse: ReadonlyMap<UseId, readonly UseBinding[]>
   /** 属性 id → 基数（缺省 `one`；定义块写了 `_cardinality: 'many'` 才是多值） */
   cardinality: ReadonlyMap<string, Cardinality>
+  /**
+   * 属性 id → **原始 `_rollup` 值**（定义块上有才收；验形在 `core/rollup.ts` 的
+   * `parseRollup`，这里只判「是个对象」）。
+   *
+   * 存原始值而不是规格：`props.ts` 不依赖 `query.ts`（谓词形状的验形在汇总核里），
+   * 一个坏 `_rollup` 只让这一栏不可用，不让整库打不开。
+   */
+  rollups: ReadonlyMap<string, unknown>
+  /**
+   * 汇总求值器（装配层注入；缺省 ⇒ 有声明但值不可用，不猜 0）。
+   *
+   * 它是**读时**求值：`props[propId]` 不存值，`readField` 遇到 `rollups` 命中时调用。
+   */
+  evaluateRollup?: RollupEvaluator
 }
 
 /** 一条带着某个用途的定义 */
@@ -254,12 +269,17 @@ export function fieldTableOf(forest: readonly Block[]): FieldTable {
   const defaults = new Map<string, unknown>()
   const cardinality = new Map<string, Cardinality>()
   const byUse = new Map<UseId, UseBinding[]>()
+  const rollups = new Map<string, unknown>()
   for (const def of allPropDefs(forest)) {
     kinds.set(def.id, propKindOf(def))
     const dflt = prop<unknown>(def, DEFAULT_PROP)
     if (dflt !== undefined) defaults.set(def.id, dflt)
     const card = cardinalityOf(def)
     if (card === 'many') cardinality.set(def.id, card)
+    const rawRollup = prop<unknown>(def, ROLLUP_PROP)
+    if (typeof rawRollup === 'object' && rawRollup !== null && !Array.isArray(rawRollup)) {
+      rollups.set(def.id, rawRollup)
+    }
     const use = useOf(def)
     if (use === undefined) continue
     const binding: UseBinding = { defId: def.id }
@@ -267,7 +287,7 @@ export function fieldTableOf(forest: readonly Block[]): FieldTable {
     if (list) list.push(binding)
     else byUse.set(use, [binding])
   }
-  return { byTag, liveTags, kinds, defaults, byUse, cardinality }
+  return { byTag, liveTags, kinds, defaults, byUse, cardinality, rollups }
 }
 
 /**
@@ -310,6 +330,22 @@ export function readField(block: Block, propId: string, table: FieldTable): Fiel
   // 系统槽（`_date`／`_kind`／`_tags`…）走模型判据，不读 `props` 裸键
   const system = readSystemField(block, propId, table)
   if (system) return system
+  /**
+   * **汇总来源**：值不落盘，读时算。派生优先于 `props[propId]`——旧库或手写 JSON
+   * 里残留的值不能冒充派生值（写路径本来就不该写它）。
+   *
+   * 求值器没注入 ⇒ `declared: true` 但 `value: undefined`：有这一栏、值不可用，
+   * 不猜 0，也不把「不知道」当成「没有」。
+   */
+  const rawRollup = table.rollups.get(propId)
+  if (rawRollup !== undefined) {
+    const result = table.evaluateRollup?.(block, rawRollup)
+    return {
+      declared: true,
+      value: result?.value,
+      ...(result?.detail ? { detail: result.detail } : {}),
+    }
+  }
   const has = block.props !== undefined && propId in block.props
   if (has) return { declared: true, value: block.props?.[propId] }
   const declared = fieldDeclared(block, propId, table)
@@ -379,6 +415,14 @@ export function isCurrentPropKind(v: unknown): v is PropKind {
 
 /** 定义块上的**格式**槽（同值形状内的约束与渲染增强；展示不落盘，格式是类型的一部分） */
 export const FORMAT_PROP = '_format'
+
+/**
+ * 定义块上的**汇总来源**槽：值不落盘，读时从一批块折叠出来。
+ *
+ * 与 `_fetch`（命令物化）／`_formula`（派生计算）同一条来源轴，互斥；
+ * 有 `_rollup` 不配 `_default`（派生值没有「未填」这一态）。
+ */
+export const ROLLUP_PROP = '_rollup'
 
 /**
  * **kind 注册表**：一条声明说清这个 kind 能装什么。

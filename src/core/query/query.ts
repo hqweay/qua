@@ -23,6 +23,7 @@ import { buildAdjacency, type Adjacency } from '../relations/hierarchy.ts'
 import { dayStartMs, journalDate, journalDateInChain, journalDays, shiftISO } from '../identity/journal.ts'
 import { displayTextOf } from '../identity/alias.ts'
 import { fieldTableOf, isQueryableField, readField, type FieldTable } from '../props/props.ts'
+import { evaluateRollup, parseRollup } from '../rollup.ts'
 import { isRefKind, relationEdgesOfForest, REFERENCE_KINDS, type RefKind, type RelationKind } from '../relations/relations.ts'
 import { annotatesPairsOf } from '../relations/annotates.ts'
 import { compareRanks } from '../infra/order.ts'
@@ -617,7 +618,7 @@ export function evaluateQuery(
     seen.add(b.id)
     hits.push({ blockId: b.id, path: ancestors.map((a) => a.id), block: b, ancestors })
   })
-  applySort(hits, spec.sort, refCountNeeds(spec.sort) ? refTargetCounts(forest) : undefined)
+  applySort(hits, spec.sort, refCountNeeds(spec.sort) ? refTargetCounts(forest) : undefined, env.fields)
   const size = typeof spec.limit === 'number' ? Math.max(0, spec.limit) : hits.length
   return hits.slice(0, size).map(({ blockId, path }) => ({ blockId, path }))
 }
@@ -703,7 +704,7 @@ export function evaluateQueryIds(
     rows.push(site)
   }
   rows.sort((a, b) => compareRanks(a.ranks, b.ranks))
-  applySort(rows, spec.sort, undefined)
+  applySort(rows, spec.sort, undefined, env.fields)
   const size = typeof spec.limit === 'number' ? Math.max(0, spec.limit) : rows.length
   return rows.slice(0, size).map((site) => ({
     blockId: site.block.id,
@@ -726,6 +727,7 @@ function applySort(
   hits: { block: Block; ancestors: readonly Block[] }[],
   sort: readonly SortKey[] | undefined,
   refCounts: ReadonlyMap<string, number> | undefined,
+  fields?: FieldTable,
 ): void {
   if (!sort || sort.length === 0) return
   for (let i = sort.length - 1; i >= 0; i--) {
@@ -738,7 +740,7 @@ function applySort(
     const values = new Map<object, unknown>()
     const valueOf = (h: { block: Block; ancestors: readonly Block[] }): unknown => {
       if (values.has(h)) return values.get(h)
-      const v = sortValueOf(h, by, seed, refCounts)
+      const v = sortValueOf(h, by, seed, refCounts, fields)
       values.set(h, v)
       return v
     }
@@ -760,6 +762,7 @@ function sortValueOf(
   by: string,
   seed: number | undefined,
   refCounts: ReadonlyMap<string, number> | undefined,
+  fields?: FieldTable,
 ): unknown {
   const b = hit.block
   if (by === 'created') return b.created
@@ -770,6 +773,14 @@ function sortValueOf(
   if (by === '_date') {
     const d = journalDateInChain(b, hit.ancestors)
     return d === '' ? undefined : d
+  }
+  /**
+   * 属性键走 `readField`：普通属性读 `props`，汇总属性读时算。
+   * 汇总值不落盘，只有这一条读通道能让排序和显示看到同一个答案。
+   */
+  if (fields) {
+    const { value } = readField(b, by, fields)
+    if (value !== undefined) return value
   }
   return b.props?.[by]
 }
@@ -1440,6 +1451,7 @@ const EMPTY_FIELD_TABLE: FieldTable = {
   defaults: new Map(),
   byUse: new Map(),
   cardinality: new Map(),
+  rollups: new Map(),
 }
 
 /**
@@ -1450,6 +1462,22 @@ const EMPTY_FIELD_TABLE: FieldTable = {
  *    `evaluateQueryIds`（候选迭代），判定与排序规则共用本文件，结果与这里逐条相等（测试钉住）。
  * ⚠️ `'$self'` 的解析只有一份（`resolveSelfSpec`），两条路径都在**求值第一行**调它。
  */
+/**
+ * 森林 → 直接子块读面（汇总域用）。与 `walkForest` 同一条可见树遍历：
+ * 汇总的域只认内容行，属性定义块及其子树不是内容行。
+ */
+export function childrenOfForest(forest: readonly Block[]): (id: string) => readonly Block[] {
+  const map = new Map<string, Block[]>()
+  walkForest(forest, (b, ctx) => {
+    const parent = ctx.parent
+    if (!parent) return
+    const list = map.get(parent.id)
+    if (list) list.push(b)
+    else map.set(parent.id, [b])
+  })
+  return (id) => map.get(id) ?? []
+}
+
 export function runQuery(spec: QuerySpec, input: QueryRunInput): QueryHit[] {
   const host = input.selfId !== undefined ? findById(input.blocks, input.selfId) : undefined
   const selfUsed = usesSelf(spec.where)
@@ -1468,6 +1496,19 @@ export function runQuery(spec: QuerySpec, input: QueryRunInput): QueryHit[] {
     ...(input.assetKindOf ? { assetKindOf: input.assetKindOf } : {}),
     ...(input.today ? { today: input.today } : {}),
     ...(input.excludeIds && input.excludeIds.length > 0 ? { excludeIds: new Set(input.excludeIds) } : {}),
+  }
+  /**
+   * 汇总求值器：查询条件/排序读 `readField` 时，`_rollup` 属性在这里现算。
+   * 只给**这一份** fields 注入（索引路径的缓存表另复制一份），不污染模块级空表。
+   */
+  if (fields.rollups.size > 0) {
+    const childrenOf = childrenOfForest(input.blocks)
+    const matcher = createMatcher(input.blocks, env)
+    fields.evaluateRollup = (host, raw) => {
+      const rollup = parseRollup(raw)
+      if (!rollup) return { value: undefined, error: 'unsupported' }
+      return evaluateRollup(host, rollup, { matches: matcher.matches, childrenOf, fields })
+    }
   }
   const roots: readonly Block[] = input.blocks
 

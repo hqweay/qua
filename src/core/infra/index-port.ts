@@ -44,6 +44,7 @@ import {
   evaluateQuery,
   evaluateQueryIds,
   createMatcher,
+  childrenOfForest,
   isExactRoleJournal,
   resolveSelfSpec,
   usesRef,
@@ -57,6 +58,7 @@ import {
   type RefFroms,
   type RefSources,
 } from '../query/query.ts'
+import { evaluateRollup, parseRollup } from '../rollup.ts'
 import { candidateIdsOf, type CandidateTables } from '../query/candidates.ts'
 
 /**
@@ -1460,7 +1462,9 @@ function specContextOf(
   const host = opts.selfId !== undefined ? lookupBlock(index, opts.selfId) : undefined
   if (!host && usesSelf(spec.where)) return { q: { where: { any: [] } }, env: neverEnv() }
   // 字段表是两趟全林：查询/条件树会反复要，走 Index 上的缓存；`$self` 的 `{prop}` 分支也吃这一份
-  const fields = indexFieldTable(index, forest)
+  const baseFields = indexFieldTable(index, forest)
+  // 汇总求值器要写进表里；缓存那份不能改（会污染下一次查询），有汇总时复制一层
+  const fields = baseFields.rollups.size > 0 ? { ...baseFields } : baseFields
   const q = host ? resolveSelfSpec(spec, host, forest, fields) : spec
   const env: QueryEnv = {
     refSources: usesRef(q.where) ? refSourcesByIndex(index) : () => undefined,
@@ -1471,6 +1475,15 @@ function specContextOf(
     fields,
     ...(opts.today ? { today: opts.today } : {}),
     ...(opts.excludeIds && opts.excludeIds.length > 0 ? { excludeIds: new Set(opts.excludeIds) } : {}),
+  }
+  if (fields.rollups.size > 0) {
+    const childrenOf = childrenOfForest(forest)
+    const matcher = createMatcher(forest, env)
+    fields.evaluateRollup = (rollupHost, raw) => {
+      const rollup = parseRollup(raw)
+      if (!rollup) return { value: undefined, error: 'unsupported' }
+      return evaluateRollup(rollupHost, rollup, { matches: matcher.matches, childrenOf, fields })
+    }
   }
   return { q, env }
 }

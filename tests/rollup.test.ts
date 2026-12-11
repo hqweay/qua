@@ -1,0 +1,249 @@
+/**
+ * 汇总（`_rollup`）的纯逻辑测试。
+ *
+ * 钉四件事：
+ *   ① 值从域折叠出来，不落盘（`props[propId]` 不存）；
+ *   ② `ratio` 的分子在分母内求值（`n ≤ d`），空域是 `undefined` 不是 0；
+ *   ③ 谓词的主语是**候选块**，不是持有属性的宿主块；
+ *   ④ 域的两档（直接子块／全部后代）与失败态（太大／成环／坏形状）。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  createMatcher,
+  evaluateRollup,
+  fieldTableOf,
+  mkBlock,
+  mkPropDef,
+  parseRollup,
+  readField,
+  readRollup,
+  ROLLUP_PROP,
+  runQuery,
+  type Block,
+  type QueryEnv,
+  type QuerySpec,
+} from '../src/core/index.ts'
+
+function forestOf(...blocks: Block[]): Block[] {
+  return blocks
+}
+
+function envOf(forest: readonly Block[]): QueryEnv {
+  return { refSources: () => undefined, tags: new Map(), fields: fieldTableOf(forest) }
+}
+
+function childrenOfIn(forest: readonly Block[]): (id: string) => readonly Block[] {
+  const byId = new Map<string, Block>()
+  const seen = new Set<string>()
+  const walk = (blocks: readonly Block[]): void => {
+    for (const b of blocks) {
+      if (seen.has(b.id)) continue
+      seen.add(b.id)
+      byId.set(b.id, b)
+      walk(b.children)
+    }
+  }
+  walk(forest)
+  return (id) => byId.get(id)?.children ?? []
+}
+
+function ctxOf(forest: readonly Block[], fields = fieldTableOf(forest)) {
+  const matcher = createMatcher(forest, envOf(forest))
+  return { matches: matcher.matches, childrenOf: childrenOfIn(forest), fields }
+}
+
+function doneDef(): Block {
+  return mkPropDef('完成', 'checkbox', {}, 'done')
+}
+
+function progressDef(extra: Record<string, unknown> = {}): Block {
+  return mkPropDef('进度', 'number', {
+    [ROLLUP_PROP]: {
+      domain: { kind: 'children' },
+      measure: { kind: 'ratio', done: { prop: { id: 'done', eq: true } } },
+      ...extra,
+    },
+  }, 'progress')
+}
+
+function task(done: boolean, id?: string): Block {
+  return mkBlock('任务', { props: { done } })
+}
+
+test('ratio：子块 3 个、完成 2 个 ⇒ value 2/3，detail {2,3}', () => {
+  const host = mkBlock('项目')
+  host.children = [task(true), task(true), task(false)]
+  const forest = forestOf(doneDef(), progressDef(), host)
+  const spec = readRollup(progressDef())
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, ctxOf(forest))
+  assert.equal(r.value, 2 / 3)
+  assert.deepEqual(r.detail, { done: 2, total: 3 })
+})
+
+test('ratio：空域 ⇒ value undefined，detail {0,0}（不是 0%）', () => {
+  const host = mkBlock('空项目')
+  const forest = forestOf(doneDef(), progressDef(), host)
+  const spec = readRollup(progressDef())
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, ctxOf(forest))
+  assert.equal(r.value, undefined)
+  assert.deepEqual(r.detail, { done: 0, total: 0 })
+})
+
+test('谓词的主语是候选块：{is: 子块} 只命中那一个，不是宿主', () => {
+  const host = mkBlock('项目')
+  const a = task(false)
+  const b = task(false)
+  host.children = [a, b]
+  const spec = readRollup(progressDef({
+    measure: { kind: 'ratio', done: { is: b.id } },
+  }))
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host)))
+  assert.deepEqual(r.detail, { done: 1, total: 2 })
+})
+
+test('where 是分母作用域：只把「是任务」的块算进 total', () => {
+  const host = mkBlock('项目')
+  const isTask = mkPropDef('是任务', 'checkbox', {}, 'isTask')
+  host.children = [
+    mkBlock('任务', { props: { done: true, isTask: true } }),
+    mkBlock('说明', { props: { isTask: false } }),
+  ]
+  const spec = readRollup(progressDef({ where: { prop: { id: 'isTask', eq: true } } }))
+  assert.ok(spec)
+  const forest = forestOf(doneDef(), isTask, progressDef(), host)
+  const r = evaluateRollup(host, spec, ctxOf(forest))
+  assert.equal(r.value, 1)
+  assert.deepEqual(r.detail, { done: 1, total: 1 })
+})
+
+test('children 域只数直接子块；descendants 域数整棵子树', () => {
+  const host = mkBlock('项目')
+  const child = mkBlock('子任务', { props: { done: true } })
+  const grand = mkBlock('孙任务', { props: { done: false } })
+  child.children = [grand]
+  host.children = [child]
+  const forest = forestOf(doneDef(), progressDef(), host)
+  const direct = readRollup(progressDef())
+  const deep = readRollup(progressDef({ domain: { kind: 'descendants' } }))
+  assert.ok(direct && deep)
+  assert.deepEqual(evaluateRollup(host, direct, ctxOf(forest)).detail, { done: 1, total: 1 })
+  assert.deepEqual(evaluateRollup(host, deep, ctxOf(forest)).detail, { done: 1, total: 2 })
+})
+
+test('descendants depth:1 等价于 children', () => {
+  const host = mkBlock('项目')
+  const child = mkBlock('子任务', { props: { done: true } })
+  child.children = [mkBlock('孙任务', { props: { done: false } })]
+  host.children = [child]
+  const spec = readRollup(progressDef({ domain: { kind: 'descendants', depth: 1 } }))
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host)))
+  assert.deepEqual(r.detail, { done: 1, total: 1 })
+})
+
+test('属性定义块及其子树不进域', () => {
+  const host = mkBlock('项目')
+  const def = mkPropDef('选项', 'text')
+  def.children = [mkBlock('选项值', { props: { done: true } })]
+  host.children = [task(true), def]
+  const spec = readRollup(progressDef())
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host)))
+  assert.deepEqual(r.detail, { done: 1, total: 1 })
+})
+
+test('域太大 ⇒ too-large，不静默算一半', () => {
+  const host = mkBlock('项目')
+  host.children = [task(true), task(true)]
+  const spec = readRollup(progressDef())
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, { ...ctxOf(forestOf(doneDef(), progressDef(), host)), maxNodes: 1 })
+  assert.equal(r.error, 'too-large')
+  assert.equal(r.value, undefined)
+})
+
+test('成环 ⇒ cycle，不无限递归', () => {
+  const host = mkBlock('项目')
+  const child = mkBlock('子任务', { props: { done: true } })
+  host.children = [child]
+  child.children = [host]
+  const spec = readRollup(progressDef({ domain: { kind: 'descendants' } }))
+  assert.ok(spec)
+  // 环不能进 fieldTableOf（它会 walkForest 递归）；这里只给求值核一个手写读面
+  const ctx = {
+    matches: () => true,
+    childrenOf: (id: string) => (id === host.id ? [child] : id === child.id ? [host] : []),
+    fields: fieldTableOf([doneDef(), progressDef()]),
+  }
+  const r = evaluateRollup(host, spec, ctx)
+  assert.equal(r.error, 'cycle')
+})
+
+test('坏形状 ⇒ parseRollup undefined（读侧降级，不抛）', () => {
+  assert.equal(parseRollup(null), undefined)
+  assert.equal(parseRollup({}), undefined)
+  assert.equal(parseRollup({ domain: { kind: 'bogus' }, measure: { kind: 'count' } }), undefined)
+  assert.equal(parseRollup({ domain: { kind: 'children' }, measure: { kind: 'ratio' } }), undefined)
+})
+
+test('readField：派生优先，带 detail；值不落盘', () => {
+  const host = mkBlock('项目')
+  host.children = [task(true), task(false)]
+  const def = progressDef()
+  const forest = forestOf(doneDef(), def, host)
+  const fields = fieldTableOf(forest)
+  const spec = readRollup(def)
+  assert.ok(spec)
+  fields.evaluateRollup = (h, raw) => {
+    const s = parseRollup(raw)
+    return s ? evaluateRollup(h, s, ctxOf(forest, fields)) : { value: undefined, error: 'unsupported' }
+  }
+  const read = readField(host, 'progress', fields)
+  assert.equal(read.declared, true)
+  assert.equal(read.value, 1 / 2)
+  assert.deepEqual(read.detail, { done: 1, total: 2 })
+  assert.equal(host.props?.['progress'], undefined)
+})
+
+test('readField：没注入求值器 ⇒ 有这一栏、值不可用（不猜 0）', () => {
+  const host = mkBlock('项目')
+  host.children = [task(true)]
+  const forest = forestOf(doneDef(), progressDef(), host)
+  const read = readField(host, 'progress', fieldTableOf(forest))
+  assert.equal(read.declared, true)
+  assert.equal(read.value, undefined)
+  assert.equal(read.detail, undefined)
+})
+
+test('查询条件读汇总值：{prop: 进度, lte: 0.5} 全库可筛', () => {
+  const p1 = mkBlock('项目一')
+  p1.children = [task(true), task(false)]
+  const p2 = mkBlock('项目二')
+  p2.children = [task(false), task(false)]
+  const forest = forestOf(doneDef(), progressDef(), p1, p2)
+  const spec: QuerySpec = { where: { prop: { id: 'progress', lte: 0.5 } } }
+  const hits = runQuery(spec, { blocks: forest })
+  assert.deepEqual(
+    hits.map((h) => h.blockId).sort(),
+    [p1.id, p2.id].sort(),
+  )
+})
+
+test('排序读汇总值：by: progress desc ⇒ 完成率高的在前', () => {
+  const p1 = mkBlock('项目一')
+  p1.children = [task(true), task(false)]
+  const p2 = mkBlock('项目二')
+  p2.children = [task(false), task(false)]
+  const forest = forestOf(doneDef(), progressDef(), p1, p2)
+  const spec: QuerySpec = {
+    where: { any: [{ is: p1.id }, { is: p2.id }] },
+    sort: [{ by: 'progress', dir: 'desc' }],
+  }
+  const hits = runQuery(spec, { blocks: forest })
+  assert.equal(hits[0]?.blockId, p1.id)
+  assert.equal(hits[1]?.blockId, p2.id)
+})

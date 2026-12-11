@@ -82,6 +82,11 @@ export function enginePropValue(block: Block, propId: string): unknown {
 export interface FieldRead {
   declared: boolean
   value: unknown
+  /**
+   * 汇总值的 provenance（只有 `_rollup` 有）：分子／分母。
+   * 渲染层画 `2/8` 用它；它是派生值的展开，不落盘、不进查询。
+   */
+  detail?: { done: number; total: number }
 }
 
 /**
