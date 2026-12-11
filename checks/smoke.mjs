@@ -24176,6 +24176,38 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
     afterDate = await focusDate()
   }
   assert(beforeDate !== '' && afterDate !== '' && afterDate !== beforeDate, `方向键应把焦点移到相邻格：${beforeDate} → ${afterDate}`)
+  // 钻取梯子：点格子直达日视图；回年视图点月份名进月视图
+  const cellDate = await page.evaluate(
+    () => document.querySelector('.vc-year-day[data-level="1"], .vc-year-day[data-level="2"], .vc-year-day[data-level="3"], .vc-year-day[data-level="4"]')?.dataset.date ?? '',
+  )
+  assert(cellDate !== '', '前置：年视图应有一格有值可点')
+  await page.locator(`.vc-year-day[data-date="${cellDate}"]`).click()
+  await page.waitForTimeout(450)
+  const dayView = await page.evaluate(() => ({
+    lanes: Boolean(document.querySelector('.vc-lanes')),
+    title: document.querySelector('.vc-title')?.textContent ?? '',
+  }))
+  assert(dayView.lanes && dayView.title === cellDate, `点格子应落锚并切日视图：${JSON.stringify(dayView)}（格=${cellDate}）`)
+  await page.evaluate(
+    (args) =>
+      window.__qua.invoke('core.view/set-calendar', {
+        owner: { kind: 'block', blockId: args.id },
+        viewId: args.viewId,
+        dateBy: 'created',
+        endBy: args.endBy,
+        pointBy: args.pointBy,
+        mode: 'year',
+      }),
+    { id: qid, ...calCfg },
+  )
+  await page.waitForTimeout(450)
+  await page.locator('.vc-year-month').nth(9).click()
+  await page.waitForTimeout(450)
+  const monthView = await page.evaluate(() => ({
+    grid: Boolean(document.querySelector('.vc-grid')),
+    title: document.querySelector('.vc-title')?.textContent ?? '',
+  }))
+  assert(monthView.grid && monthView.title.endsWith('-10'), `点月份名应切月视图并锚该月：${JSON.stringify(monthView)}`)
 
   // ④ 换看法不重查：条数一直是冻结出来的那一批
   assert((await countOf()) === rowsBefore, `切换布局不该重查：${rowsBefore} → ${await countOf()}`)

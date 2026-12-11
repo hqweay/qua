@@ -1334,7 +1334,8 @@ button.queryview-chip:hover {
 */
 /* 整年一张 grid 共享列宽：月份名列与合计列都按全行最宽定宽，12 行逐列对齐（逐行 grid 时 auto 列各行各算、列错位） */
 .vc-years { display: grid; grid-template-columns: auto repeat(31, minmax(0, 1fr)) auto; gap: 2px; align-items: center; }
-.vc-year-month { color: var(--ui-text-tertiary); font-size: var(--ui-fs-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vc-year-month { color: var(--ui-text-tertiary); font-size: var(--ui-fs-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; padding: 0; border: 0; background: transparent; cursor: pointer; text-align: left; }
+.vc-year-month:hover { color: var(--ui-text); }
 .vc-year-total { color: var(--ui-text-tertiary); font-size: var(--ui-fs-2xs); font-variant-numeric: tabular-nums; text-align: right; padding-inline-start: var(--ui-gap-1); white-space: nowrap; }
 /* 不存在的日子的填充位：只占列、不画格（与真实存在的日子空心边框区分） */
 .vc-year-pad { aspect-ratio: 1; }

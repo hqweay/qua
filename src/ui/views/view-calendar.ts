@@ -221,6 +221,9 @@ export class ViewCalendar {
    * 有合计的行把格子推得更远、相邻行列对不齐。单张 grid 共享列宽，缺到的日子用
    * 填充位占列（不存在的日子不画格，与「真实存在的空日」有边框区分）。
    *
+   * 钻取梯子：点格子直达日视图，点月份名落锚该月 1 日切月视图（月份名不进 Tab 队列，
+   * 键盘网格只留格子那一个停靠点；月份名是给指针的入口）。
+   *
    * 键盘：整格是键盘网格，单停靠点（roving tabindex，锚日格进 Tab 序）＋方向键走格、
    * Home/End 到行首尾。365 个按钮逐个 Tab 是键盘地狱；按钮的 Enter/Space 仍是原有
    * click（落锚切日视图）。（整视图重渲染后焦点丢失是既有行为，不为它另补恢复链。）
@@ -228,10 +231,20 @@ export class ViewCalendar {
   private renderYear(days: readonly string[], byDay: ReadonlyMap<string, DayItem[]>): void {
     const wrap = document.createElement('div')
     wrap.className = 'vc-years'
+    const year = this.anchor.slice(0, 4)
     for (let m = 1; m <= 12; m++) {
-      const label = document.createElement('span')
+      // 月份名＝钻取入口：点它落锚到该月1日并切月视图（梯子：年→月→日，格子是年→日的直达）
+      const label = document.createElement('button')
+      label.type = 'button'
       label.className = 'vc-year-month'
       label.textContent = String(m)
+      label.tabIndex = -1
+      label.dataset.tip = `${year}-${String(m).padStart(2, '0')}`
+      label.setAttribute('aria-label', label.dataset.tip)
+      label.addEventListener('click', () => {
+        this.anchor = `${year}-${String(m).padStart(2, '0')}-01`
+        this.deps.setMode('month')
+      })
       wrap.appendChild(label)
       let monthTotal = 0
       const monthDays = days.filter((d) => Number(d.slice(5, 7)) === m)
