@@ -180,7 +180,6 @@ export class DefConfigSection {
     config.appendChild(this.buildDefKind(def))
     // 汇总来源紧跟类型：它回答「这一格的值从哪来」，与「装什么形状」是相邻的一问
     for (const row of this.buildRollupSource(def)) config.appendChild(row)
-    config.appendChild(this.buildDefOwnership(def))
     const card = this.buildDefCardinality(def)
     if (card) config.appendChild(card)
     const fmt = this.buildDefFormat(def)
@@ -193,6 +192,8 @@ export class DefConfigSection {
       this.choicesFull.render()
       config.appendChild(this.choicesFull.root)
     }
+    // 归属是状态（全局/专属、可见性），退到段尾与「决定」分开
+    config.appendChild(this.buildDefOwnership(def))
     return config
   }
 
@@ -417,31 +418,39 @@ export class DefConfigSection {
     sel.dataset.defStyle = '1'
     sel.addEventListener('change', () => this.deps.setFormat(def.id, sel.value))
     const wrap = document.createElement('span')
+    wrap.className = 'prop-def-rollup-source'
     wrap.append(sel, sectionInfo(t('ui.props.style.hint')))
     return labeledRow('prop-def-style', t('ui.props.style.label'), wrap)
   }
 
   /**
+   * 标题只说这组回答什么问题（统计什么／怎么呈现），不写解释——解释仍走 ⓘ。
+   */
+  private configGroup(title: string, rows: readonly HTMLElement[]): HTMLElement | null {
+    if (rows.length === 0) return null
+    const box = document.createElement('div')
+    box.className = 'prop-def-group'
+    const head = document.createElement('div')
+    head.className = 'prop-def-group-title'
+    head.textContent = title
+    box.appendChild(head)
+    for (const row of rows) box.appendChild(row)
+    return box
+  }
+
+  /**
    * **来源**（`_rollup`）：这一格的值是手填，还是从一批子块折叠出来。
    *
-   * 三层分开问：**范围**（域：直接子块／全部后代）→ **算什么**（度量）→
-   * **哪些算数**（条件）。条件用的是**查询条件语言**（`QueryNode`），不发明第二种：
-   * 「完成」不是一种专门的布尔词，它就是「状态＝完成」这样的普通条件；复选框属性
-   * 只是可用的条件之一，界面不把它当成唯一形状。
-   *
-   * 「手填」不是第四种来源，而是**没有来源**：摘掉 `_rollup`（`_format` 不动——
-   * 手填的 number 仍可用进度格式）。统计与比率都写 `_rollup`；比率额外把格式
-   * 写成 `progress`，这由写命令决定（来源决定画法，不由界面各自记一份）。
-   *
-   * 统计只有一个 part（度量＋条件），比率是两个 part 的商：分母条件收窄集合、
-   * 分子条件只在集合内数。所以纯统计不出现「分母／分子」，比率也不需要一条
-   * 额外的共享条件——分母就是那个共享过滤。
+   * 三层分开问：范围（域）→算什么（度量）→哪些算数（条件）。条件用查询条件语言
+   * （`QueryNode`），不发明第二种；「完成」是普通条件，不是专门的布尔词。
+   * 「手填」不是第四种来源而是没有来源；统计/比率都写 `_rollup`，比率额外写 progress 格式。
+   * 结构上分三档：来源（顶层决定）→「怎么呈现」组（目标+画法）→「统计什么」组（域/度量/条件）。
    */
   private buildRollupSource(def: Block): HTMLElement[] {
     if (propKindOf(def) !== 'number') return []
     const spec = readRollup(def)
     const mode = sourceModeOf(spec)
-    const rows: HTMLElement[] = []
+    const out: HTMLElement[] = []
 
     const modeSel = pickOne({
       className: 'prop-input',
@@ -476,18 +485,25 @@ export class DefConfigSection {
     const modeValue = document.createElement('span')
     modeValue.className = 'prop-def-rollup-source'
     modeValue.append(modeSel, sectionInfo(t('ui.props.rollup.hint')))
-    rows.push(labeledRow('prop-def-rollup', t('ui.props.rollup.label'), modeValue))
-    // 目标值回答「满格算多少」，与来源同一问；比率的值已是 0..1（满格天然是 1），
-    // 给它填目标是无效配置——渲染时 detail 也优先于 target，留着就是骗人的死控件。
+    out.push(labeledRow('prop-def-rollup', t('ui.props.rollup.label'), modeValue))
+
+    // 「怎么呈现」组：目标值 + 画法（同一份进度的满格线和视觉编码）
+    const present: HTMLElement[] = []
+    // 比率的值已是 0..1（满格天然是 1），填目标是无效配置——渲染时 detail 也优先于 target
     if (mode !== 'ratio') {
       const target = this.buildDefTarget(def)
-      if (target) rows.push(target)
+      if (target) present.push(target)
     }
-    // 画法：同一份进度的视觉编码，与目标值同组（值从哪来→满格多少→怎么画）
-    rows.push(this.buildProgressStyle(def))
-    if (spec && mode === 'stat') rows.push(...this.buildRollupStatRows(def, spec))
-    if (spec && mode === 'ratio') rows.push(...this.buildRollupRatioRows(def, spec))
-    return rows
+    present.push(this.buildProgressStyle(def))
+    const presentGroup = this.configGroup(t('ui.props.defGroup.present'), present)
+    if (presentGroup) out.push(presentGroup)
+
+    // 「统计什么」组：范围／引用／算哪些／条件——全是来源的子问题
+    const compute = spec && mode === 'stat' ? this.buildRollupStatRows(def, spec)
+      : spec && mode === 'ratio' ? this.buildRollupRatioRows(def, spec) : []
+    const computeGroup = this.configGroup(t('ui.props.defGroup.compute'), compute)
+    if (computeGroup) out.push(computeGroup)
+    return out
   }
 
   /** 统计态：范围 ＋ 度量（计数／求和／平均／最小／最大）＋ 数值属性 ＋ 条件 */

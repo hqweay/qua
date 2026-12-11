@@ -470,6 +470,8 @@ export const MSG = {
   'ui.props.rollup.clearCond': '清除条件',
   'ui.props.rollup.condNote': '条件按每个子块逐块判定；「当前」指被数的这一块',
   'ui.props.rollup.hint': '由子块汇总计算，不能直接改值',
+  'ui.props.defGroup.present': '怎么呈现',
+  'ui.props.defGroup.compute': '统计什么',
   'ui.props.assetPlaceholder': '粘贴图片、选文件，或输入链接',
   'ui.props.assetAddPlaceholder': '再加一张：粘贴、选文件，或输入链接',
   'ui.props.assetPick': '选择文件',

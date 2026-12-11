@@ -395,6 +395,8 @@ export const EN1 = {
   'ui.props.rollup.clearCond': 'Clear condition',
   'ui.props.rollup.condNote': 'Conditions are checked per child block; "current" means the block being counted',
   'ui.props.rollup.hint': 'Computed from child blocks; cannot be edited directly',
+  'ui.props.defGroup.present': 'Presentation',
+  'ui.props.defGroup.compute': 'What to count',
   'ui.props.assetPlaceholder': 'Paste an image, choose a file, or enter a link',
   'ui.props.assetAddPlaceholder': 'Add another: paste, choose a file, or enter a link',
   'ui.props.assetPick': 'Choose a file',

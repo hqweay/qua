@@ -2923,6 +2923,34 @@
   gap: var(--ui-gap-1);
   min-width: 0;
 }
+
+/* 定义页的从属配置组：sunken 底把「同一父问题的子项」收成一个视觉档。
+   组内靠 gap 分行、不画分隔线（线只划角色边界，不划同一组内部） */
+.prop-def-group {
+  background: var(--ui-surface-sunken);
+  border-radius: var(--ui-radius-md);
+  margin: var(--ui-gap-2, 8px) 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2, 8px);
+}
+.prop-def-group-title {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2, 8px);
+  font-size: var(--ui-fs-sm, 12px);
+  font-weight: 600;
+  color: var(--ui-text-secondary);
+  margin-bottom: 2px;
+}
+.prop-def-group-title::before {
+  content: "";
+  width: 3px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--ui-accent);
+  flex: none;
+}
 /* 条件行：摘要按钮 ＋ 清除键同一行；摘要走 `ui-ellipsis`（全文在条件树里） */
 .prop-def-rollup-cond {
   display: inline-flex;
