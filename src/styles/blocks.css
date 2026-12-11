@@ -2928,19 +2928,28 @@
    组内靠 gap 分行、不画分隔线（线只划角色边界，不划同一组内部） */
 .prop-def-group {
   background: var(--ui-surface-sunken);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-md);
   margin: var(--ui-gap-2, 8px) 0;
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-2, 8px);
 }
+/* 定义页的控件统一白底：卡片是白、组是 sunken，控件白底才在两处都立得住
+   （若沿用 .prop-input 的 sunken，控件会和组底同色 ⇒ 整片读成扁的）。 */
+.prop-def-config .prop-input,
+.prop-def-config .ui-pick {
+  background: var(--ui-surface);
+}
 .prop-def-group-title {
   display: flex;
   align-items: center;
   gap: var(--ui-gap-2, 8px);
-  font-size: var(--ui-fs-sm, 12px);
+  /* 组标题必须低于段头（`.props-section-title` 是 fs-xs 12px）：它是段内的一个小标题，
+     比所属的段头还大就会喧宾夺主。 */
+  font-size: var(--ui-fs-2xs, 11px);
   font-weight: 600;
-  color: var(--ui-text-secondary);
+  color: var(--ui-text-tertiary);
   margin-bottom: 2px;
 }
 .prop-def-group-title::before {

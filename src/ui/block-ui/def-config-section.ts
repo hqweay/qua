@@ -487,7 +487,13 @@ export class DefConfigSection {
     modeValue.append(modeSel, sectionInfo(t('ui.props.rollup.hint')))
     out.push(labeledRow('prop-def-rollup', t('ui.props.rollup.label'), modeValue))
 
-    // 「怎么呈现」组：目标值 + 画法（同一份进度的满格线和视觉编码）
+    // 「统计什么」组：范围／引用／算哪些／条件——全是来源的子问题，先读「怎么算」
+    const compute = spec && mode === 'stat' ? this.buildRollupStatRows(def, spec)
+      : spec && mode === 'ratio' ? this.buildRollupRatioRows(def, spec) : []
+    const computeGroup = this.configGroup(t('ui.props.defGroup.compute'), compute)
+    if (computeGroup) out.push(computeGroup)
+
+    // 「怎么呈现」组：目标值 + 画法（同一份进度的满格线和视觉编码），后读「怎么画」
     const present: HTMLElement[] = []
     // 比率的值已是 0..1（满格天然是 1），填目标是无效配置——渲染时 detail 也优先于 target
     if (mode !== 'ratio') {
@@ -497,12 +503,6 @@ export class DefConfigSection {
     present.push(this.buildProgressStyle(def))
     const presentGroup = this.configGroup(t('ui.props.defGroup.present'), present)
     if (presentGroup) out.push(presentGroup)
-
-    // 「统计什么」组：范围／引用／算哪些／条件——全是来源的子问题
-    const compute = spec && mode === 'stat' ? this.buildRollupStatRows(def, spec)
-      : spec && mode === 'ratio' ? this.buildRollupRatioRows(def, spec) : []
-    const computeGroup = this.configGroup(t('ui.props.defGroup.compute'), compute)
-    if (computeGroup) out.push(computeGroup)
     return out
   }
 
