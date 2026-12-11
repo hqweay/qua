@@ -2930,7 +2930,8 @@
   background: var(--ui-surface-sunken);
   border: var(--ui-sep) solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-md);
-  margin: var(--ui-gap-2, 8px) 0;
+  /* 组间距归段容器的 gap，这里不再加 margin（否则两份间距叠加、面板被撑长） */
+  margin: 0;
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-2, 8px);
