@@ -2550,6 +2550,8 @@ export const MSG = {
   'ui.filter.empty': '这一屏的结果里没有可筛的页、标签、正文引用或属性',
   'ui.filter.emptyCenter': '这一屏里没有可筛的页、标签、正文引用或属性',
   'ui.filter.searchHint': '找页、标签、正文引用或属性…',
+  'ui.filter.noHit': '没有找到「{q}」',
+  'ui.filter.clearSearch': '清除搜索',
   'ui.filter.noFilter': '没有筛选 · 显示全部',
   'ui.filter.complex': '复合条件',
   'ui.filter.conditionCount': '条件 · {count} 条',

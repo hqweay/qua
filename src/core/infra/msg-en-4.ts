@@ -635,6 +635,8 @@ export const EN4 = {
   'ui.filter.empty': 'No pages, tags, in-text references, or fields in the current results to filter by',
   'ui.filter.emptyCenter': 'No pages, tags, in-text references, or fields here to filter by',
   'ui.filter.searchHint': 'Find a page, tag, in-text reference, or field...',
+  'ui.filter.noHit': 'No matches for {q}',
+  'ui.filter.clearSearch': 'Clear search',
   'ui.filter.noFilter': 'No filter · showing everything',
   'ui.filter.complex': 'Compound condition',
   'ui.filter.conditionCount': 'Conditions · {count}',

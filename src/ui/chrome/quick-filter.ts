@@ -17,6 +17,7 @@ import { t, type MsgId } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
 import {
   quickFilterActive,
+  quickFilterAtomId,
   quickFilterCandidates,
   sameQuickFilterAtom,
   type FilterPreset,
@@ -87,6 +88,37 @@ export interface QuickFilterDeps {
   emptyText?: MsgId
 }
 
+/**
+ * **焦点按身份跨重画保全**：每次手势整面重画会把 DOM 全摘掉，
+ * 焦点落在被摘的按钮上就掉回 `BODY`——连点/连按全断、后续按键落到背景编辑器。
+ * 每个可聚焦件带稳定的 `data-focus-key`，重画前记下、画完按 key 寻回。
+ * 宿主整面重画（视图轴面板）用同一对 helper 在自己的层保全，不各写一份。
+ */
+export function capturePanelFocus(root: HTMLElement): string | null {
+  const el = document.activeElement
+  if (!(el instanceof HTMLElement) || !root.contains(el)) return null
+  return el.dataset.focusKey ?? null
+}
+
+export function restorePanelFocus(root: HTMLElement, key: string | null): void {
+  if (!key) return
+  const find = (k: string) => root.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(k)}"]`)
+  let target = find(key)
+  // 已选 chip 被摘掉/二级钮随菜单消失时，退回同一颗 atom 的候选（手还在同一件事上）
+  if (!target && (key.startsWith('sel:') || key.startsWith('more:'))) {
+    target = find(`cand:${key.split(':').slice(2).join(':')}`)
+  }
+  // 目标整体没了（清除筛选后钮不存在）→ 落到搜索框：面板里唯一恒在的输入
+  if (!target) target = root.querySelector<HTMLElement>('[data-filter-search="1"]')
+  if (target && document.activeElement !== target) target.focus()
+}
+
+/** 一颗 atom 的稳定身份（种类＋目标 id）：只求重画前后对得上，不求可读 */
+function atomFocusKey(atom: QuickFilterAtom): string {
+  const kind = 'tag' in atom ? 'tag' : 'prop' in atom ? 'prop' : 'ref' in atom ? 'ref' : 'is' in atom.up ? 'up-is' : 'up-ref'
+  return `${kind}:${quickFilterAtomId(atom)}`
+}
+
 /** 把 chips 面板画进 `host`。一次手势后由调用方重画 */
 export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): void {
   host.classList.add('quick-filter')
@@ -96,6 +128,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
   const keepValue = prev?.value ?? ''
   const keepStart = prev?.selectionStart ?? null
   const keepEnd = prev?.selectionEnd ?? null
+  const focusKey = capturePanelFocus(host)
   host.replaceChildren()
 
   const state = deps.state()
@@ -149,6 +182,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
       const apply = document.createElement('button')
       apply.type = 'button'
       apply.className = 'quick-filter-saved-name ui-ellipsis'
+      apply.dataset.focusKey = `preset:${preset.id}`
       apply.dataset.tip = t('ui.filter.presetApply')
       apply.textContent = preset.name
       apply.addEventListener('click', (e) => {
@@ -160,6 +194,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
         const del = document.createElement('button')
         del.type = 'button'
         del.className = 'quick-filter-saved-del'
+        del.dataset.focusKey = `preset-del:${preset.id}`
         del.dataset.tip = t('ui.filter.presetDelete')
         del.setAttribute('aria-label', t('ui.filter.presetDelete'))
         renderIcon(del, 'lucide:x', 'x', 'sm')
@@ -186,6 +221,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
   term.placeholder = t('ui.filter.searchHint')
   term.setAttribute('aria-label', t('ui.filter.searchHint'))
   term.dataset.filterSearch = '1'
+  term.dataset.focusKey = 'search'
   term.value = keepValue
   if (deps.search === true) host.appendChild(term)
 
@@ -198,11 +234,30 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     const fields = candidates.fields.filter((c) => hit(c.label))
     lists.replaceChildren()
     if (pages.length === 0 && tags.length === 0 && refs.length === 0 && fields.length === 0) {
+      /**
+       * 空态要直接可见：解释埋进 hover tip 等于没说（搜索打错时只剩一颗图标）。
+       * 搜索无命中再给「清除搜索」当场出口，不用先把词逐字删回去试。
+       */
       const p = document.createElement('p')
       p.className = 'quick-filter-empty'
-      p.dataset.tip = t(deps.emptyText ?? 'ui.filter.empty')
-      p.setAttribute('aria-label', t(deps.emptyText ?? 'ui.filter.empty'))
       renderIcon(p, 'lucide:filter-x', 'filter-x', 'sm')
+      if (q !== '') {
+        p.append(document.createTextNode(t('ui.filter.noHit', { q })))
+        const clearSearch = document.createElement('button')
+        clearSearch.type = 'button'
+        clearSearch.className = 'quick-filter-search-clear'
+        clearSearch.dataset.focusKey = 'search-clear'
+        clearSearch.textContent = t('ui.filter.clearSearch')
+        clearSearch.addEventListener('click', (e) => {
+          e.stopPropagation()
+          term.value = ''
+          drawCandidates('')
+          term.focus()
+        })
+        p.appendChild(clearSearch)
+      } else {
+        p.append(document.createTextNode(t(deps.emptyText ?? 'ui.filter.empty')))
+      }
       lists.appendChild(p)
       return
     }
@@ -210,6 +265,17 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     group('quick-filter-tags', 'ui.filter.tags', 'lucide:tag', tags)
     group('quick-filter-refs', 'ui.filter.refs', 'lucide:link', refs)
     group('quick-filter-fields', 'ui.filter.fields', 'lucide:sliders-horizontal', fields)
+  }
+  /**
+   * 手势提示常驻候选区上方一行：Shift+点＝排除是核心手势，
+   * 只藏在 hover tip 里等于触屏/键盘用户看不见这条路（提示行是教学，不是说明文）。
+   */
+  const totalCandidates = candidates.pages.length + candidates.tags.length + candidates.refs.length + candidates.fields.length
+  if (totalCandidates > 0) {
+    const hint = document.createElement('div')
+    hint.className = 'quick-filter-hint'
+    hint.textContent = t('ui.filter.chipHint')
+    host.appendChild(hint)
   }
   const lists = document.createElement('div')
   lists.className = 'quick-filter-candidates'
@@ -226,12 +292,26 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     const inColumn = (atom: QuickFilterAtom, col: 'include' | 'remove'): boolean =>
       state[col].some((a) => sameQuickFilterAtom(a, atom))
     for (const c of items) {
-      const el = chip(c.atom, c.label, c.count, {
-        click: (a) => (inColumn(a, 'include') ? deps.onDrop(a) : deps.onAdd(a, 'include')),
-        shift: (a) => (inColumn(a, 'remove') ? deps.onDrop(a) : deps.onAdd(a, 'remove')),
-        hint: 'ui.filter.chipHint',
-      })
       const col = inColumn(c.atom, 'include') ? 'include' : inColumn(c.atom, 'remove') ? 'remove' : ''
+      const el = chip(
+        c.atom,
+        c.label,
+        c.count,
+        {
+          click: (a) => (inColumn(a, 'include') ? deps.onDrop(a) : deps.onAdd(a, 'include')),
+          shift: (a) => (inColumn(a, 'remove') ? deps.onDrop(a) : deps.onAdd(a, 'remove')),
+          hint: 'ui.filter.chipHint',
+        },
+        undefined,
+        {
+          focusKey: `cand:${atomFocusKey(c.atom)}`,
+          pressed: col !== '',
+          ariaLabel:
+            col === ''
+              ? undefined
+              : `${c.label} · ${c.count} · ${t(col === 'include' ? 'ui.filter.include' : 'ui.filter.remove')}`,
+        },
+      )
       if (col !== '') el.dataset.on = col
       g.appendChild(el)
     }
@@ -253,6 +333,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     edit.type = 'button'
     edit.className = 'quick-filter-edit'
     edit.dataset.filterEdit = '1'
+    edit.dataset.focusKey = 'edit'
     renderIcon(edit, 'lucide:sliders-horizontal', 'sliders-horizontal', 'sm')
     edit.append(document.createTextNode(t('ui.filter.editCondition')))
     edit.addEventListener('click', (e) => {
@@ -266,6 +347,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     clear.type = 'button'
     clear.className = 'quick-filter-clear'
     clear.dataset.filterClear = '1'
+    clear.dataset.focusKey = 'clear'
     renderIcon(clear, 'lucide:x', 'x', 'sm')
     clear.append(document.createTextNode(t('ui.filter.clear')))
     clear.addEventListener('click', (e) => {
@@ -278,10 +360,12 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
   if (stats) {
     const count = document.createElement('span')
     count.className = 'quick-filter-count'
+    count.setAttribute('aria-live', 'polite')
     count.textContent = t('ui.filter.resultCount', { shown: stats.shown, total: stats.total })
     foot.appendChild(count)
   }
   if (foot.childElementCount > 0) host.appendChild(foot)
+  restorePanelFocus(host, focusKey)
 }
 
 /** 保存当前筛选的按钮：非空时留在已保存段头，空列表时挪到脚部，拼装只有这一份 */
@@ -290,6 +374,7 @@ function savePresetButton(deps: QuickFilterDeps): HTMLButtonElement {
   save.type = 'button'
   save.className = 'quick-filter-save'
   save.dataset.filterSave = '1'
+  save.dataset.focusKey = 'save'
   renderIcon(save, 'lucide:bookmark-plus', 'bookmark-plus', 'sm')
   save.append(document.createTextNode(t('ui.filter.saveCurrent')))
   save.addEventListener('click', (e) => {
@@ -314,8 +399,12 @@ function filterCol(col: 'include' | 'remove', title: MsgId, atoms: readonly Quic
       ? { click: (a: QuickFilterAtom) => deps.onDrop(a), shift: (a: QuickFilterAtom) => deps.onAdd(a, 'remove'), hint: 'ui.filter.activeHint' as MsgId }
       : { click: (a: QuickFilterAtom) => deps.onDrop(a), shift: () => {}, hint: 'ui.filter.chipHintRemove' as MsgId }
   for (const a of atoms) {
+    const label = deps.labelOf(a)
     el.appendChild(
-      chip(a, deps.labelOf(a), undefined, gestures, deps.onChipMenu ? (anchor) => deps.onChipMenu!(a, col, anchor) : undefined),
+      chip(a, label, undefined, gestures, deps.onChipMenu ? (anchor) => deps.onChipMenu!(a, col, anchor) : undefined, {
+        focusKey: `sel:${col}:${atomFocusKey(a)}`,
+        ariaLabel: `${label} · ${t(col === 'include' ? 'ui.filter.include' : 'ui.filter.remove')}`,
+      }),
     )
   }
   return el
@@ -338,10 +427,14 @@ function chip(
   count: number | undefined,
   gestures: ChipGestures,
   menu?: (anchor: HTMLElement) => void,
+  opts?: { focusKey?: string; pressed?: boolean; ariaLabel?: string },
 ): HTMLElement {
   const btn = document.createElement('button')
   btn.type = 'button'
   btn.className = 'quick-filter-chip'
+  if (opts?.focusKey) btn.dataset.focusKey = opts.focusKey
+  if (opts?.pressed !== undefined) btn.setAttribute('aria-pressed', opts.pressed ? 'true' : 'false')
+  if (opts?.ariaLabel) btn.setAttribute('aria-label', opts.ariaLabel)
   const name = document.createElement('span')
   name.className = 'quick-filter-chip-name ui-ellipsis'
   name.textContent = label
@@ -369,6 +462,7 @@ function chip(
   const more = document.createElement('button')
   more.type = 'button'
   more.className = 'quick-filter-chip-more'
+  if (opts?.focusKey) more.dataset.focusKey = opts.focusKey.replace(/^sel:/, 'more:')
   more.dataset.tip = t('ui.filter.chipMenu')
   more.setAttribute('aria-label', t('ui.filter.chipMenu'))
   renderIcon(more, 'lucide:ellipsis', 'ellipsis', 'sm')

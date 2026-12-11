@@ -1742,10 +1742,31 @@
 .quick-filter-empty {
   display: flex;
   align-items: center;
+  gap: var(--ui-gap-1);
   margin: 0;
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
-  cursor: help;
+}
+/* 手势提示常驻一行：核心手势不藏 hover（触屏与键盘看不见 tip） */
+.quick-filter-hint {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}
+/* 搜索无命中的当场出口：与脚部文字钮同一档（tertiary → hover 取正文色） */
+.quick-filter-search-clear {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+}
+.quick-filter-search-clear:hover {
+  color: var(--ui-text);
+}
+/* 保存当前筛选恒在状态段右端：复合行与两列行同位置（不随条件形状漂） */
+.quick-filter-complex .quick-filter-save {
+  margin-left: auto;
 }
 /* 候选多了要能找：词只筛候选，不筛已选那两列（被搜索藏掉就会「有条件却看不见」） */
 .quick-filter-search {

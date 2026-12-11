@@ -9,7 +9,7 @@
  */
 import { sectionInfo } from '../../view/info.ts'
 import { renderIcon } from '../../view/icons.ts'
-import { renderQuickFilter } from '../chrome/quick-filter.ts'
+import { capturePanelFocus, renderQuickFilter, restorePanelFocus } from '../chrome/quick-filter.ts'
 import { renderCalendarTime, type CalendarTimeValue } from './calendar-time.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import { dirPickButton, focusDirPick, type OpenDirMenu } from '../chrome/dir-pick.ts'
@@ -133,6 +133,8 @@ export class ViewAxesPanel {
 
   /** 按 `axesFor` 现画支持的轴；`inserts` 让宿主在某一轴前塞自己的专属段 */
   render(inserts: readonly ViewAxesInsert[] = []): void {
+    // 整面重画前记焦点身份、画完寻回：否则每次配置写入都把焦点扔回正文（与筛选面板同一条缝）
+    const focusKey = capturePanelFocus(this.root)
     const read = this.deps.read()
     const axes = axesFor(read.source, read.view?.kind ?? 'outline')
     const paints = this.painters(read, axes)
@@ -144,6 +146,7 @@ export class ViewAxesPanel {
       paint()
     }
     for (const ins of inserts) if (ins.before === 'end') ins.render(this.root)
+    restorePanelFocus(this.root, focusKey)
   }
 
   /**
