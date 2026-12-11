@@ -134,6 +134,12 @@ export function makeAssetThumb(ref: string, opts: AssetThumbOptions = {}): HTMLE
     }
     const img = document.createElement('img')
     img.className = 'prop-asset-img'
+    // 已知尺寸先占位（宽高属性给浏览器比例）：字节到达前盒子就是最终形状，不跳
+    const meta = assetMetaOf(ref)
+    if (meta?.w !== undefined && meta?.h !== undefined) {
+      img.width = meta.w
+      img.height = meta.h
+    }
     img.src = view.url
     img.alt = t('ui.props.assetAlt')
     img.draggable = false
