@@ -2974,6 +2974,56 @@ await check('T194 派生栏切表格：路径/引用次数/命中词/共同标�
   return `引用 ${refsCount} 条（路径＋次数）→ 重开仍表格 → 提及/同类各带命中词与共同标签`
 })
 
+await check('T194c 派生栏抬头不跟每条 store 通知重建（打字/新建子块不闪条件说明）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const P = await page.evaluate(() => {
+    const pages = window.__qua.pages()
+    const P = pages[0]
+    const Q = pages[1]
+    window.__qua.invoke('core.page/open', { pageId: Q.id })
+    const row = window.__qua.__editor.rows().map((r) => r.block).find((x) => x.id !== Q.id && x.children.length === 0)
+    window.__qua.focusBlock(row.id, 999)
+    window.__qua.invoke('core.editor/insert-page-ref', { pageId: P.id })
+    return P.id
+  })
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), P)
+  await page.waitForTimeout(500)
+  await mountTab(page, 'refs')
+  await page.waitForTimeout(500)
+  const meta = await page.evaluate(() => {
+    window.__head = {
+      why: document.querySelector('#editor .mount-derived-why'),
+      count: document.querySelector('#editor .mount-derived-count'),
+    }
+    return { why: window.__head.why?.textContent ?? '', count: window.__head.count?.textContent ?? '' }
+  })
+  assert(meta.why !== '' && meta.count !== '', `前置：派生抬头要有条件说明与条数：${JSON.stringify(meta)}`)
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), P)
+  await page.waitForTimeout(150)
+  await page.keyboard.type('k')
+  await page.waitForTimeout(650)
+  const afterType = await page.evaluate(() => ({
+    whySame: window.__head.why === document.querySelector('#editor .mount-derived-why'),
+    countSame: window.__head.count === document.querySelector('#editor .mount-derived-count'),
+    why: document.querySelector('#editor .mount-derived-why')?.textContent ?? '',
+  }))
+  assert(afterType.whySame && afterType.countSame, `打字不该重建派生抬头：${JSON.stringify(afterType)}`)
+  assert(afterType.why === meta.why, `条件说明文本不变：${meta.why} → ${afterType.why}`)
+  await page.evaluate((id) => {
+    window.__qua.focusBlock(id, 0)
+    window.__qua.invoke('core.editor/insert-block', { type: 'paragraph', text: 'child' })
+  }, P)
+  await page.waitForTimeout(750)
+  const afterChild = await page.evaluate(() => ({
+    whySame: window.__head.why === document.querySelector('#editor .mount-derived-why'),
+    countSame: window.__head.count === document.querySelector('#editor .mount-derived-count'),
+  }))
+  assert(afterChild.whySame && afterChild.countSame, `新建子块也不该重建派生抬头：${JSON.stringify(afterChild)}`)
+  await ctx.close()
+  return '打字与新建子块后，派生抬头的说明/条数还是同一份节点'
+})
+
 await check('T194b 引用含属性引用：kind 过滤可切；标签页默认落「成员」', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
