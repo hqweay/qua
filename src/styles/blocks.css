@@ -2788,10 +2788,13 @@
  * 汇总待定（域还没装齐）：与空域的静态「—」分开——呼吸提示「在装」。
  * 只动 opacity（§动效：布局不动所以一切断言稳态可读）；减动效时停在半透明静态档，
  * 与空域仍靠透明度分得开。
+ * 呼吸**延迟 120ms 才动**（与顶栏导航 pending 同一档：短装载不闪一下——
+ * 静止的淡「—」先在场（布局与语义都在），动起来只发生在「真的等了一会儿」时。
  */
 .prop-pending {
   color: var(--ui-text-tertiary);
-  animation: prop-pending-pulse calc(var(--ui-dur-2) * 6) ease-in-out infinite alternate;
+  opacity: 0.6;
+  animation: prop-pending-pulse calc(var(--ui-dur-2) * 6) ease-in-out var(--ui-dur-1) infinite alternate backwards;
 }
 @keyframes prop-pending-pulse {
   from {

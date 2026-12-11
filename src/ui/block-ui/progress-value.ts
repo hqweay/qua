@@ -55,7 +55,10 @@ export function renderComputedValue(row: FieldRow): HTMLElement {
   if (row.format === 'progress') return renderProgressValue(row)
   const box = document.createElement('span')
   box.className = 'prop-computed'
-  if (row.pending) box.classList.add('prop-pending')
+  if (row.pending) {
+    box.classList.add('prop-pending')
+    box.setAttribute('aria-busy', 'true')
+  }
   box.dataset.tip = t('ui.props.rollup.hint')
   box.setAttribute('aria-label', t('ui.props.rollup.hint'))
   box.textContent = typeof row.value === 'number' && Number.isFinite(row.value) ? String(row.value) : '—'
@@ -78,7 +81,10 @@ export function renderProgressValue(row: FieldRow): HTMLElement {
   box.setAttribute('aria-label', text)
   if (view.unavailable) {
     box.classList.add('prop-progress-empty')
-    if (row.pending) box.classList.add('prop-pending')
+    if (row.pending) {
+      box.classList.add('prop-pending')
+      box.setAttribute('aria-busy', 'true')
+    }
     const bar = document.createElement('span')
     bar.className = 'prop-progress-bar'
     bar.setAttribute('aria-hidden', 'true')
