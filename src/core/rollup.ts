@@ -247,7 +247,18 @@ function domainBlocks(
     }
     visiting.delete(id)
   }
-  family(host.id, 0)
+  /**
+   * **宿主自己也可能是一扇门**（正文只有一枚引用）。透明是全程的：宿主是门时，
+   * 它指向的块的子块就是它的子块。先解析根，再展开子族——不要先数宿主自己的
+   * 结构子块再清掉，那条路会白走一趟、还可能把宿主子树里的结构环误报成错误。
+   */
+  let rootId = host.id
+  if (domain.throughRefs === true) {
+    const door = resolveDoor(host)
+    if (door.kind === 'cycle') return { blocks: [], error: 'cycle' }
+    if (door.kind === 'open') rootId = door.block.id
+  }
+  family(rootId, 0)
   if (cycle) return { blocks: out, error: 'cycle' }
   if (out.length >= max) return { blocks: out, error: 'too-large' }
   return { blocks: out }

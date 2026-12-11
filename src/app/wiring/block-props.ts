@@ -153,7 +153,9 @@ function repaintRollupDependents(ids: readonly string[]): void {
         if (edge.kind !== 'inline') continue
         const door = kb.get(edge.from)
         if (!door || passThroughRefTarget(door) !== cur.id) continue
-        // 门的树祖先：它们的 `throughRefs` 域能到达这块
+        // 门自己可能就是持有汇总的块（宿主是门）：它这一行也要重画
+        if (showsRollup(door, rollups)) repaintBlock(door.id)
+        // 门的树祖先：它们的 `throughRefs` 域也能到达这块
         repaintRollupAncestors(door.id, rollups)
         scanReferrers(door.id)
       }

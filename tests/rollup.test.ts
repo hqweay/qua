@@ -247,6 +247,35 @@ function portalTo(to?: string): Block {
   return mkBlock([{ id: `ref-${Math.random().toString(16).slice(2)}`, t: 'ref', ...(to === undefined ? {} : { to }) }])
 }
 
+test('throughRefs：宿主自己是一扇门时，数它指向的块的子块', () => {
+  const list = mkBlock('清单')
+  list.children = [task(true), task(false)]
+  const host = portalTo(list.id)
+  const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, list)))
+  assert.deepEqual(r.detail, { done: 1, total: 2 }, '透传是全程的：根是门时，目标的子块就是它的子块')
+})
+
+test('throughRefs 关闭时，宿主是门也只数它自己的结构子块', () => {
+  const list = mkBlock('清单')
+  list.children = [task(true)]
+  const host = portalTo(list.id)
+  const spec = readRollup(progressDef())
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, list)))
+  assert.deepEqual(r.detail, { done: 0, total: 0 }, '不勾选时门不展开')
+})
+
+test('throughRefs：宿主自指 ⇒ cycle', () => {
+  const host = mkBlock('自指')
+  host.content = [{ id: 'self-ref', t: 'ref', to: host.id }] as typeof host.content
+  const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host)))
+  assert.equal(r.error, 'cycle')
+})
+
 test('throughRefs：门不是内容——数它指向的块的子块，门本身不进分母', () => {
   const host = mkBlock('项目')
   const list = mkBlock('清单')
