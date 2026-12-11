@@ -35,6 +35,7 @@ import {
   uuidv7Hex,
   claimAlias,
   declaredFieldIds,
+  REFS_SETTLED_SOURCE,
   rollupDefIdsOf,
   rollupHostIdsOf,
   showsRollup,
@@ -598,6 +599,15 @@ const openPropsLineMenu = (blockId: string, anchor: DOMRect): void => {
     for (const id of ids) pendingLoaded.add(id)
     if (loadTimer !== null) window.clearTimeout(loadTimer)
     loadTimer = window.setTimeout(flushLoaded, 60)
+  })
+  /**
+   * **刚被穷尽登记宣布过的宿主不在合并队列里重复画**：settle 的定点宣布已经让各编辑器
+   * 按 id 重画了这些行（订阅路径），flush 再画一次只是同内容重绘。认领出队的宿主
+   * 在 flush 时直接跳过（其余 id 照常）。
+   */
+  blocks.subscribe((source, ids) => {
+    if (source !== REFS_SETTLED_SOURCE || !ids) return
+    for (const id of ids) pendingLoaded.delete(id)
   })
 
   return {

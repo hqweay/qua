@@ -172,8 +172,12 @@ export type WorksetState = {
   childrenUnknown: Set<string>
 }
 
-/** `markRefsSettled` 宣布时的来源凭据：不是任何一台编辑器 ⇒ 订阅方按外部变化处理 */
-const REFS_SETTLED_SOURCE = {}
+/**
+ * `markRefsSettled`/`markDerivedSettled` 宣布时的来源凭据：不是任何一台编辑器 ⇒
+ * 订阅方按外部变化处理；装配层的唤醒合并也认它（同一宿主刚被订阅路径重画过，
+ * 合并队列里就不必再画一次）。
+ */
+export const REFS_SETTLED_SOURCE = {}
 
 /** 派生缓存的失效凭据（`BlockStore.deriveStamp` 的形状；住 store 上，缓存方只存它） */
 export interface DeriveStamp {

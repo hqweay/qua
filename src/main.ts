@@ -5310,10 +5310,14 @@ ed.events.undoOps = (ops) => {
  * 门下子块还没进来，汇总的域仍是半截）。
  */
 const derivedLoadInflight = new Map<string, Promise<boolean>>()
+/** 上次失败时的装载代次：同一代次里不再重试（求值触发会逐帧重踢，失败就成重试风暴）；
+ *  代次被任何新装载推进后才允许再试——新数据落地本来就是重试的时机。 */
+const derivedLoadFailedGen = new Map<string, number>()
 function kickDerivedLoaded(hostId: string, source: DerivedSource, withChildren?: boolean): Promise<boolean> {
   const key = `${hostId}\0${source}`
   const existing = derivedLoadInflight.get(key)
   if (existing) return existing
+  if (derivedLoadFailedGen.get(key) === blocks.loadRevision) return Promise.resolve(false)
   const host = blocks.find(hostId)
   if (!host || !workset || !libraryClient) return Promise.resolve(false)
   const run = (async (): Promise<boolean> => {
@@ -5330,7 +5334,11 @@ function kickDerivedLoaded(hostId: string, source: DerivedSource, withChildren?:
         blocks.markDerivedSettled(hostId, source)
         if (source === 'refs' && (withChildren ?? true)) blocks.markRefsSettled(hostId)
       }
+      derivedLoadFailedGen.delete(key)
       return loaded
+    } catch (e) {
+      derivedLoadFailedGen.set(key, blocks.loadRevision)
+      throw e
     } finally {
       derivedLoadInflight.delete(key)
     }
