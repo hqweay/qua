@@ -365,6 +365,12 @@ export class Layers {
   private popTriggerKey: string | undefined = undefined
   /** 抽屉打开之前焦点在哪（同上） */
   private drawerFocus: FocusReturn | null = null
+  /**
+   * 抽屉关闭前的回调（宿主拆自己的人，与信息浮层的 `popClose` 同一条理由）。
+   * 抽屉的出口有好几条（✕／Esc／点外／钉住的块被删），宿主靠轮询 store 变更清状态，
+   * 漏掉的那条就留一份指着已摘 DOM 的状态；改由这里在关闭那一刻统一通知。
+   */
+  private drawerCloseCb: (() => void) | null = null
   /** 这一张抽屉是从**宿主面**里开出来的（压着宿主；Esc 先收它，见构造器里的 Esc 分层） */
   private drawerOverHost = false
   /** 确认框（背板 ＋ 盒子）；打开之前的焦点同上 */
@@ -1726,8 +1732,11 @@ export class Layers {
   openDrawer(
     title: string,
     render: (host: HTMLElement) => void,
-    opts?: { subhead?: (host: HTMLElement) => void },
+    opts?: { subhead?: (host: HTMLElement) => void; onClose?: () => void },
   ): void {
+    // 替换不是关闭：上一张抽屉的 onClose 不触发（新抽屉的状态调用方已经写好了，
+    // 触发它等于把刚写好的状态当场清掉）
+    this.drawerCloseCb = null
     this.closeDrawer(false)
     /**
      * **宿主面上的抽屉**：搜索面里点一行属性会开属性抽屉——它是在这一面里做事，
@@ -1761,6 +1770,7 @@ export class Layers {
     document.body.appendChild(box)
     this.drawerEl = box
     this.drawerOverHost = overHost
+    this.drawerCloseCb = opts?.onClose ?? null
     this.drawerFocus = captureFocus()
   }
 
@@ -1768,6 +1778,10 @@ export class Layers {
     const box = this.drawerEl
     this.drawerEl = null
     this.drawerOverHost = false
+    const close = this.drawerCloseCb
+    this.drawerCloseCb = null
+    // 先回调、后摘 DOM：宿主在此刻面对的还是仍在文档里的那张抽屉（与 popover 同一条）
+    close?.()
     // 状态立即归零（drawerOpen/Esc 判据不再看它）；DOM 走完退场动画再摘。
     // 紧接着要开下一张（openDrawer 先关再开）时不动画：两张同屏交叉滑没有意义。
     if (box) {
@@ -1781,6 +1795,19 @@ export class Layers {
 
   drawerOpen(): boolean {
     return this.drawerEl !== null
+  }
+
+  /** 菜单开着吗（外点分发判「最上面一层是谁」用，与 drawerOpen 同形） */
+  menuOpen(): boolean {
+    return this.open
+  }
+
+  /**
+   * 抽屉是不是压着它下面的宿主面（搜索浮层）：这时它在浮层之上，外点先收它；
+   * 普通抽屉（浮层在它之上）则先收浮层。判据与 Esc 的分层同一条（见构造器）。
+   */
+  isDrawerOverHost(): boolean {
+    return this.drawerEl !== null && this.drawerOverHost
   }
 
   /* ------------------------------------------------------------ 确认框 */

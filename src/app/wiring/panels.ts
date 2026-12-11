@@ -83,6 +83,7 @@ import {
   type ViewOwnerRef,
   type ViewSurface,
   systemFieldChoices,
+  openActionOf,
 } from '../../core/index.ts'
 import type { PropCreateMode, PropTarget, ViewOptionsMount } from '../../core/infra/ports.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -1317,6 +1318,55 @@ export function setupPanels(deps: PanelsDeps) {
     row.querySelector<HTMLElement>('input, select, textarea, button')?.focus()
   }
 
+  /**
+   * **这次按下是不是「钉住那块的属性入口」**（抽屉外点关闭的豁免判据，归装配层判）：
+   *
+   * 按下入口时随后那一下 click 走 toggle（同一栏再点＝收起）或聚焦某一栏。
+   * 要是在这里抢先把抽屉关掉，click 到 toggle 时抽屉已经关了、判据落空，
+   * 入口就变成「点了没反应」（关了又开）。开还是收仍归 `openPropertiesDrawer`，
+   * 这里只回答一件事：这一按是不是在对钉住的块说话。
+   *
+   * 入口分两族，判法也分两族：
+   *   · **专职按钮**（行头属性钮、块下属性值对）：没有修饰键也直达 inspect，
+   *     按形状认（各归其组件的 DOM 契约）；
+   *   · **⌥ 点击全家**：落点由中央路由 `openActionOf` 算，被指的块各面自己带
+   *     （引用 `data-ref-to`、面包屑、块标所在行、卡片……）。逐形状枚举必漏
+   *     （块标那条就是漏网的，T44 抓到）⇒ 这里只问两个路由事实——落点算出来是
+   *     不是 `inspect`、被指的块是不是钉住的那块；被指块从 `data-*` 协议现读，
+   *     具体落点（开／收／聚焦）仍由路由那一条链决定，这里不复制第二份路由表。
+   *
+   * ⚠️ 没有钉住的块（诊断抽屉）⇒ 一律不豁免；抽屉根已不在文档里（被别的抽屉替换过）
+   * 也一样——`drawerRootEl.isConnected` 是「这张抽屉还是属性抽屉吗」的当场判据，
+   * 不靠一份可能已陈旧的登记。
+   */
+  function isDrawerOriginPress(el: HTMLElement, e: MouseEvent): boolean {
+    if (!drawerBlockId || !drawerRootEl?.isConnected) return false
+    const hostBlockIdOf = (node: Element): string | null =>
+      node.closest('.blk')?.getAttribute('data-block-id') ??
+      node.closest('[data-props-line-for]')?.getAttribute('data-props-line-for') ??
+      null
+    // 专职按钮（行头属性钮）：点它就是对这一行说话
+    if (el.closest('[data-alias-action="props"]') && hostBlockIdOf(el) === drawerBlockId) return true
+    // ⌥ 全家：路由算出的落点是 inspect、且被指的块正是钉住的那块
+    if (openActionOf(e) === 'inspect') {
+      const subject =
+        el.closest('[data-ref-to]')?.getAttribute('data-ref-to') ??
+        el.closest('[data-crumb-for]')?.getAttribute('data-crumb-for') ??
+        el.closest('[data-note-host]')?.getAttribute('data-note-host') ??
+        el.closest('[data-grp-open]')?.getAttribute('data-grp-open') ??
+        el.closest('[data-ref-count-for]')?.getAttribute('data-ref-count-for') ??
+        el.closest('[data-block-id]')?.getAttribute('data-block-id') ??
+        null
+      if (subject !== null && subject === drawerBlockId) return true
+    }
+    // 块下属性值对：点值子命中引用／链接时归事件层路由（去目标块／开链接），不豁免；
+    // 剩下的是「看这一栏」——钉住的块上再点一次仍归 toggle。
+    if (el.closest('[data-ref-to]') || el.closest('[data-open-url]')) return false
+    const pair = el.closest('.blk-prop')
+    if (pair && hostBlockIdOf(pair) === drawerBlockId) return true
+    return false
+  }
+
   const openPropertiesDrawer = (blockId: string, focusPropId?: string): void => {
     const b = findInForest(deps.getWs().blocks, blockId)
     if (!b) return
@@ -1401,7 +1451,11 @@ export function setupPanels(deps: PanelsDeps) {
         syncDrawerTabs()
         setDrawerTab('props')
       },
-      { subhead: buildDrawerTabs },
+      {
+        subhead: buildDrawerTabs,
+        // 任何一条出口关抽屉都当场清状态（✕／Esc／点外／块被删），不靠下一次 store 变更顺手带走
+        onClose: () => clearDrawerState(),
+      },
     )
     // 抽屉此时已挂进文档（`openDrawer` 同步 append），焦点才落得住
     if (focusPropId && drawerRootEl) focusPropRow(drawerRootEl, focusPropId)
@@ -2734,6 +2788,7 @@ export function setupPanels(deps: PanelsDeps) {
     pickTagValue,
     tagLabel,
     openPropertiesDrawer,
+    isDrawerOriginPress,
     openBlockConfig,
     mountBlockView,
     mountEmbedView,

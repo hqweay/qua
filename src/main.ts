@@ -5364,6 +5364,7 @@ const {
   pickTagValue,
   tagLabel,
   openPropertiesDrawer,
+  isDrawerOriginPress,
   openBlockConfig,
   mountBlockView,
   mountEmbedView,
@@ -5448,6 +5449,7 @@ panels = {
   pickTagValue,
   tagLabel,
   openPropertiesDrawer,
+  isDrawerOriginPress,
   openBlockConfig,
   mountBlockView,
   mountEmbedView,
@@ -5524,24 +5526,39 @@ document.addEventListener('mousedown', (e) => {
 })
 
 /**
- * 抽屉的外点关闭，判据是**「离开了抽屉所属的上下文」**，不是「点在了外面」：
+ * 抽屉的外点关闭：**点到抽屉外面任意一处都关**（含正文）。
  *
- * · 点**正文上下文**（`#doc`：块行、气口、挂载区、查询视图，以及从正文点出来的
- *   气泡/划选条/toast）＝还在与抽屉同一件事里——模糊点击也安全，不关；
- * · 点**别的表面**（槽卡、槽头、抬头 chrome）＝明确的离开动作 ⇒ 收起。
- *   抽屉挡着的那一侧不该靠猜心思收回，但「去了别的表面」不是猜的。
- * · 抽屉自己与从它弹出的菜单/选择器（`.layer`）不算外面。
+ * 抽屉是瞬态任务面（显式点出、看完即走），没有自己的常驻工作区——要把一块
+ * 盯着看，家在侧槽窗口，那张面不自动关。旧口径豁免正文（「还在同一件事里」）
+ * 等于让一张瞬态面兼任常驻面：抽屉钉住右半屏，正文又是屏幕上最大的一块
+ * 「外面」，点它不动，用户只剩 ✕／Esc／找原入口三条收法。
  *
- * ⚠️ 不 preventDefault／不 stopPropagation：mousedown 的其它链路（折叠、拖拽、
- *    toggle 按钮）照常走——入口按钮在正文里，这里不关、随后的 click 才轮到 toggle。
+ * 一次按下至多收最上面一层，与 Esc 同一栈序（菜单＞确认框＞压着宿主的抽屉＞浮层＞抽屉），
+ * 所以判据在 **capture** 阶段读：按下的那刻栈还没被任何 handler 改过，
+ * 且不 preventDefault／不 stopPropagation——落光标、折叠、输入框 blur 提交值，
+ * 这些 mousedown 的正事照常走，关抽屉不吞这一枪。
+ *
+ * 例外（都不算「外面」）：抽屉自己与从它弹出的层（`.layer`）、确认框背板与
+ * lightbox（全屏层自己那一枪关自己）、正文划选气泡（编辑的子表面）、
+ * 以及**原入口**——钉住那块的属性按钮／⌥ 引用按一次是 toggle，归随后 click 裁决，
+ * 这里抢关会让 toggle 落空成「点了没反应」。原入口的判据在 panels（它知道钉住谁）。
  */
-document.addEventListener('mousedown', (e) => {
-  const el = e.target as HTMLElement
-  if (!layers.drawerOpen()) return
-  if (el.closest?.('.drawer') || el.closest?.('.layer')) return
-  if (el.closest?.('#doc') || el.closest?.('.popover') || el.closest?.('.selbar') || el.closest?.('.toasts')) return
-  layers.closeDrawer()
-})
+document.addEventListener(
+  'mousedown',
+  (e) => {
+    if (!layers.drawerOpen()) return
+    const el = e.target as HTMLElement
+    if (el.closest?.('.drawer') || el.closest?.('.layer') || el.closest?.('.lightbox')) return
+    if (layers.confirmOpen()) return
+    if (el.closest?.('.selbar')) return
+    // 上面有自己的面时先收上面那张：菜单收它自己的（Layers 的冒泡监听）、普通浮层收它自己的
+    if (layers.menuOpen()) return
+    if (!layers.isDrawerOverHost() && layers.popoverOpen()) return
+    if (panels.isDrawerOriginPress(el, e)) return
+    layers.closeDrawer()
+  },
+  true,
+)
 
 /**
  * 行头两个入口的**唯一**委托点：`block-dom` 只写 `data-alias-action`。

@@ -718,19 +718,38 @@ await check('T1b 管理档跟「当前对象」走：聚焦换主体、光标移
   await page.waitForTimeout(250)
   assert(!(await page.evaluate(() => Boolean(document.querySelector('.drawer')))), '同一栏再点一次＝收起（toggle）')
 
-  // 外点关闭的分界：**离开上下文才关**。点正文（块行/气口）＝还在与抽屉同一件事里，不关；
-  // 点别的表面（槽卡）＝明确的离开动作 ⇒ 收起。
+  // 外点关闭：**抽屉外任意一处都关（含正文）**——抽屉是瞬态任务面，看完即走；
+  // 要盯着一块常驻看是侧槽窗口的家，不归抽屉。唯一的例外是原入口（下面单独钉）。
   await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), b)
   await page.waitForSelector('.props-drawer')
   await page.locator(`.blk[data-block-id="${b}"] > .tx`).click()
   await page.waitForTimeout(150)
-  assert(await page.evaluate(() => Boolean(document.querySelector('.drawer'))), '点正文不关（还在上下文里）')
+  assert(!(await page.evaluate(() => Boolean(document.querySelector('.drawer')))), '点正文关抽屉（抽屉外任意一处）')
+  // 原入口 toggle（真鼠标）：点页根行的属性按钮开抽屉、再点一次收起。
+  // ⚠️ 必须真鼠标坐标点：走 evaluate 的 click() 只发 click、不发 mousedown，
+  // 测不出「mousedown 抢在 click 前把抽屉关掉、toggle 判据落空成关了又开」那条回归。
+  const entryBox = await page.evaluate((id) => {
+    const el = document.querySelector(`.blk[data-block-id="${id}"] [data-alias-action="props"]`)
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  }, pageId)
+  assert(entryBox, '前置：页根行头属性入口在')
+  await page.mouse.click(entryBox.x, entryBox.y)
+  await page.waitForSelector('.props-drawer')
+  assert(await page.evaluate(() => Boolean(document.querySelector('.drawer'))), '点原入口开抽屉')
+  await page.mouse.click(entryBox.x, entryBox.y)
+  await page.waitForTimeout(250)
+  assert(!(await page.evaluate(() => Boolean(document.querySelector('.drawer')))), '再点原入口收起（toggle 不被外点关闭抢关）')
+  // 点别的表面同样关
+  await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), b)
+  await page.waitForSelector('.props-drawer')
   await page.locator('#dock-left .dock-card[data-card-id="belongs"] .dock-card-title').click()
   await page.waitForTimeout(250)
   assert(!(await page.evaluate(() => Boolean(document.querySelector('.drawer')))), '点别的表面（槽卡）＝离开 ⇒ 关')
 
   await ctx.close()
-  return `页＝主体（管理档挂页根行，top ${geoA.top}）；光标 A→B 管理档不变；点外侧不收起；zoom 后管理档搬到 A 且开关一字未变（${dockBefore}）；B 无字段 ⇒ 行下不出格；槽关着时 zoom 不自动开；「看属性」开抽屉不动槽、钉在 B、段序属性→块配置、toggle 可收、Esc 可关、点正文不关/点槽卡关`
+  return `页＝主体（管理档挂页根行，top ${geoA.top}）；光标 A→B 管理档不变；点外侧不收起；zoom 后管理档搬到 A 且开关一字未变（${dockBefore}）；B 无字段 ⇒ 行下不出格；槽关着时 zoom 不自动开；「看属性」开抽屉不动槽、钉在 B、段序属性→块配置、toggle 可收、Esc 可关、点正文关抽屉/原入口 toggle/点槽卡关`
 })
 
 await check('T2 Enter 拆块 ／ Backspace 合并 ／ Tab 缩进 ／ Shift+Tab 还原', async () => {
