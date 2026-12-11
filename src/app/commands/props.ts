@@ -37,7 +37,7 @@ import {
   isDeleted,
   isRefViewValue,
   isColorValue,
-  passThroughRefTarget,
+  nextTransparentRef,
   valueListOf,
   walkForest,
   clearKeepsField,
@@ -303,8 +303,8 @@ export function propsCommands(
       if (cached !== undefined) return cached
       if (visiting.has(b.id)) return false
       visiting.add(b.id)
-      const targetId = passThroughRefTarget(b)
-      const target = targetId ? d.kb.get(targetId) : undefined
+      // 沿传递型引用走一步（判据/防环归 relations/transparent-ref.ts，这里只做可达扫描）
+      const target = nextTransparentRef(b, d.kb, { seen: visiting })
       const hit = target ? reaches(target) : false
       visiting.delete(b.id)
       memo.set(b.id, hit)

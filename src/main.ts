@@ -3344,6 +3344,7 @@ if (seededTaskRuleId !== undefined) {
 const {
   writeProps,
   repaintBlock,
+  repaintRollupDependents,
   blockName,
   addBlockRole,
   setBlockColor,
@@ -3629,7 +3630,10 @@ const runTxWith = (recordUndo: boolean): TxRun => (fn) => {
     // 结构变化：行集合变了，按 id 换几行挂不上新行；保留锚点整页重画
     mainEd.reloadFromStore(true, undefined, true)
   } else {
-    for (const id of new Set(r.changes.filter((c) => c.kind === 'blocks').map((c) => c.id))) repaintBlock(id)
+    const changed = [...new Set(r.changes.filter((c) => c.kind === 'blocks').map((c) => c.id))]
+    for (const id of changed) repaintBlock(id)
+    // 汇总的宿主可能不在这些块里（祖先 / 沿传递型引用的宿主）：按依赖方向补一遍
+    repaintRollupDependents(changed)
   }
   scheduleDrawer()
   scheduleSave()

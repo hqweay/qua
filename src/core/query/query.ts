@@ -1479,6 +1479,34 @@ export function childrenOfForest(forest: readonly Block[]): (id: string) => read
 }
 
 /**
+ * 汇总域的**读面**：子块表 ＋ byId。
+ *
+ * 为什么 byId 和子块表一起给：域可以沿传递型引用展开（透传块不是子块，是「指到
+ * 目标的一跳」），走一跳要按 id 取目标块；两件事同一次森林遍历建好，不再各扫一遍。
+ */
+export interface RollupForestFace {
+  childrenOf: (id: string) => readonly Block[]
+  blockOf: (id: string) => Block | undefined
+}
+
+export function rollupForestFaceOf(forest: readonly Block[]): RollupForestFace {
+  const children = new Map<string, Block[]>()
+  const byId = new Map<string, Block>()
+  walkForest(forest, (b, ctx) => {
+    byId.set(b.id, b)
+    const parent = ctx.parent
+    if (!parent) return
+    const list = children.get(parent.id)
+    if (list) list.push(b)
+    else children.set(parent.id, [b])
+  })
+  return {
+    childrenOf: (id) => children.get(id) ?? [],
+    blockOf: (id) => byId.get(id),
+  }
+}
+
+/**
  * 渲染批的汇总求值器：建一次环境，返回 `(host, raw) => RollupResult`。
  *
  * 只收集**汇总定义里用到的**标签/引用条件，不建全库成员表——渲染热路径不该为
@@ -1514,7 +1542,7 @@ export function rollupEvaluatorOf(
     today,
   }
   const matcher = createMatcher(forest, env)
-  const childrenOf = childrenOfForest(forest)
+  const { childrenOf, blockOf } = rollupForestFaceOf(forest)
   /**
    * **`$self` 在汇总里的主语是候选块**（被数的那个子块），不是持有属性的块。
    * 解析只发生在条件真的用到 `$self` 时：按候选块把记号替换成它的 id／值再判，
@@ -1527,7 +1555,7 @@ export function rollupEvaluatorOf(
   return (host, raw) => {
     const spec = parseRollup(raw)
     if (!spec) return { value: undefined, error: 'unsupported' }
-    return evaluateRollup(host, spec, { matches, childrenOf, fields })
+    return evaluateRollup(host, spec, { matches, childrenOf, blockOf, fields })
   }
 }
 
@@ -1555,12 +1583,12 @@ export function runQuery(spec: QuerySpec, input: QueryRunInput): QueryHit[] {
    * 只给**这一份** fields 注入（索引路径的缓存表另复制一份），不污染模块级空表。
    */
   if (fields.rollups.size > 0) {
-    const childrenOf = childrenOfForest(input.blocks)
+    const { childrenOf, blockOf } = rollupForestFaceOf(input.blocks)
     const matcher = createMatcher(input.blocks, env)
     fields.evaluateRollup = (host, raw) => {
       const rollup = parseRollup(raw)
       if (!rollup) return { value: undefined, error: 'unsupported' }
-      return evaluateRollup(host, rollup, { matches: matcher.matches, childrenOf, fields })
+      return evaluateRollup(host, rollup, { matches: matcher.matches, childrenOf, blockOf, fields })
     }
   }
   const roots: readonly Block[] = input.blocks

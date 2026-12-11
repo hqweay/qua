@@ -412,7 +412,7 @@ export class DefConfigSection {
   private buildRollupStatRows(def: Block, spec: RollupSpec): HTMLElement[] {
     const part = partOf(spec)
     const numbers = this.numberDefs(def.id)
-    const rows = [this.rollupDomainRow(def, spec)]
+    const rows = [...this.rollupDomainRows(def, spec)]
     const measureSel = pickOne({
       className: 'prop-input',
       options: [
@@ -487,7 +487,7 @@ export class DefConfigSection {
       domain: spec.domain,
       measure: { kind: 'ratio', numerator: part(numerator), denominator: part(denominator) },
     })
-    const rows = [this.rollupDomainRow(def, spec)]
+    const rows = [...this.rollupDomainRows(def, spec)]
     rows.push(
       this.conditionRow(def, t('ui.props.rollup.denominator'), measure.denominator.where, 'denominator', (where) =>
         this.writeRollup(def, build(measure.numerator.where, where)),
@@ -531,23 +531,52 @@ export class DefConfigSection {
     return labeledRow('prop-def-rollup', label, value)
   }
 
-  /** 范围选择行（统计与比率共用）：直接子块／全部后代 */
-  private rollupDomainRow(def: Block, spec: RollupSpec): HTMLElement {
+  /**
+   * 范围（统计与比率共用）：结构域 ＋ **沿传递型引用展开**（正交的一档）。
+   *
+   * 透传块（正文只有一枚引用）不是内容行，是门：勾上后它不进候选，目标的子块占它的
+   * 位置（多跳沿链、环与重复目标安全跳过；悬空引用按普通子块算）。
+   */
+  private rollupDomainRows(def: Block, spec: RollupSpec): HTMLElement[] {
+    const domain = spec.domain
+    const write = (kind: 'children' | 'descendants', throughRefs: boolean): void => {
+      const base =
+        kind === 'descendants'
+          ? { kind: 'descendants' as const, ...(domain.kind === 'descendants' && domain.depth !== undefined ? { depth: domain.depth } : {}) }
+          : { kind: 'children' as const }
+      this.writeRollup(def, {
+        domain: throughRefs ? { ...base, throughRefs: true } : base,
+        measure: spec.measure,
+      })
+    }
+    const rows: HTMLElement[] = []
     const sel = pickOne({
       className: 'prop-input',
       options: [
         { value: 'children', label: t('ui.props.rollup.domain.children') },
         { value: 'descendants', label: t('ui.props.rollup.domain.descendants') },
       ],
-      value: spec.domain.kind,
+      value: domain.kind,
     })
     sel.dataset.defRollupDomain = '1'
     sel.addEventListener('change', () => {
-      const domain: RollupSpec['domain'] = sel.value === 'descendants' ? { kind: 'descendants' } : { kind: 'children' }
-      if (domain.kind === spec.domain.kind) return
-      this.writeRollup(def, { domain, measure: spec.measure })
+      const kind = sel.value === 'descendants' ? 'descendants' : 'children'
+      if (kind === domain.kind) return
+      write(kind, domain.throughRefs === true)
     })
-    return labeledRow('prop-def-rollup', t('ui.props.rollup.domain'), sel)
+    rows.push(labeledRow('prop-def-rollup', t('ui.props.rollup.domain'), sel))
+
+    const box = document.createElement('input')
+    box.type = 'checkbox'
+    box.className = 'prop-check'
+    box.dataset.defRollupThroughRefs = '1'
+    box.checked = domain.throughRefs === true
+    box.addEventListener('change', () => write(domain.kind, box.checked))
+    const through = document.createElement('span')
+    through.className = 'prop-def-rollup-source'
+    through.append(box, sectionInfo(t('ui.props.rollup.throughRefsHint')))
+    rows.push(labeledRow('prop-def-rollup', t('ui.props.rollup.throughRefs'), through))
+    return rows
   }
 
   private writeRollup(def: Block, spec: RollupSpec): void {

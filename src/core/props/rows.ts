@@ -76,7 +76,9 @@ export function rowDeriveOf(forest: readonly Block[], blocksById?: ReadonlyMap<s
     tags: tagsById(forest),
     fields: fieldTableOf(forest),
   }
-  if (blocksById) derive.lookup = { tags: derive.tags, blocks: blocksById }
+  if (blocksById) {
+    derive.lookup = { tags: derive.tags, blocks: blocksById, get: (id) => blocksById.get(id) }
+  }
   return derive
 }
 /** 属性面板的一行（派生，不落库） */

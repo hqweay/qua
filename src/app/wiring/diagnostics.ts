@@ -12,6 +12,7 @@ import {
   childPropsFollowOverride,
   childPropsFollowsRef,
   childPropsForRefs,
+  nextTransparentRef,
   passThroughRefTarget,
   resolveTagIds,
   tagsById,
@@ -705,7 +706,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
           if (tagDecl.length) parentChain.push({ at: depth, viaTag: displayNameOf(t), ownDecl: tagDecl })
           for (const p of tagDecl) if (!resolved.includes(p)) resolved.push(p)
         }
-        cur = passTarget && follow ? (target ?? null) : null
+        cur = nextTransparentRef(cur, kb, { seen, follow: childPropsFollowsRef })
       }
       return {
         block: blockId.slice(-6),

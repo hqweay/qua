@@ -1482,7 +1482,13 @@ function specContextOf(
     fields.evaluateRollup = (rollupHost, raw) => {
       const rollup = parseRollup(raw)
       if (!rollup) return { value: undefined, error: 'unsupported' }
-      return evaluateRollup(rollupHost, rollup, { matches: matcher.matches, childrenOf, fields })
+      return evaluateRollup(rollupHost, rollup, {
+        matches: matcher.matches,
+        childrenOf,
+        // 透传域要按 id 取目标块：索引已有全库 byId，不另建表
+        blockOf: (id) => lookupBlock(index, id),
+        fields,
+      })
     }
   }
   return { q, env }

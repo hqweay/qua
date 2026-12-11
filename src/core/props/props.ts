@@ -29,13 +29,14 @@ import {
   type BlockProps,
 } from '../model/model.ts'
 import { displayNameOf } from '../identity/alias.ts'
-import { plainText, textRuns, type RefRun } from '../model/runs.ts'
+import { plainText, textRuns } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import { derivedId, pad, uuidv7Hex } from '../model/ids.ts'
 import { todayISO } from '../identity/journal.ts'
 import { allTags, resolveTagIds, tagIdsOf, tagsById } from '../identity/tags.ts'
 import { t } from '../infra/msg.ts'
 import { checkExternalUrl } from '../relations/link.ts'
+import { nextTransparentRef, type RefLookup } from '../relations/transparent-ref.ts'
 import { isUseId, useIsUnique, type UseId } from './uses.ts'
 import { isEngineProp, isQueryableSystemProp, readSystemField, ENGINE_CREATED, ENGINE_MODIFIED, type FieldRead } from './fields.ts'
 import type { RollupEvaluator } from '../rollup.ts'
@@ -1409,29 +1410,6 @@ export function childDisplayProps(parent: Block | null | undefined): string[] {
 }
 
 /**
- * **传递型引用**：正文**只有一枚引用**的块（没有可见文字、没有别的原子）——它只是
- * 「指到那个块的一跳」，透传目标块的显示声明。
- *
- * 判据：**投影（`plainText`）无可见文字** ＋ 恰一枚 `ref` run ＋ 没有第三种原子。
- * 「恰一枚 run」的初版判据踩了真机：引用后跟一个空格（`[ref, text(' ')]`）看起来
- * 就是「只有引用」，却因多一枚空白 run 被判掉——可见文字为空才是用户心智里的
- * 「只有引用」，空白段不算字。正文里有**非空白**的字 ⇒ 引用只是提及
- * （「今天看了 LifeLog 的设计」不该让子块长出时间戳）。悬空引用（`to` 缺）⇒
- * 不透传——声明跟身份走，身份没了就没有透传的方向。
- */
-export function passThroughRefTarget(block: Block): string | null {
-  if (plainText(block.content).trim() !== '') return null
-  const refs: RefRun[] = []
-  for (const r of block.content) {
-    if (r.t === 'text') continue
-    if (r.t !== 'ref') return null
-    refs.push(r)
-  }
-  if (refs.length !== 1) return null
-  return refs[0].to ?? null
-}
-
-/**
  * 显示声明的**解析链**：父块自己的声明 ∪ 父块各**标签**的声明 ∪ **传递目标的链**
  * （按上列顺序，去重）。
  *
@@ -1439,11 +1417,11 @@ export function passThroughRefTarget(block: Block): string | null {
  * 覆盖几个读者：标签块自己当容器（父链命中）、任意块打了标签（标签链命中）、
  * **传递型引用块**（正文只有一枚引用 ⇒ 沿目标递归，`seen` 防环）。
  * **不做标签继承**（标签的标签不传递）——与「不做继承、多标签并集」同一拍板。
- * 正文里有别的字的引用不透传（见 `passThroughRefTarget`）：引用是内容，透传只认
- * 「这一块就是一跳」的形状。
+ * 「这一跳」的判据与走法归 `relations/transparent-ref.ts`（显示、自动化、汇总共用）；
+ * 本函数只提供**显示这一跳的策略**（`childPropsFollowsRef`）。
  */
 /** 解析链的查找环境（tags 与全库 byId，一次森林遍历的查找表） */
-export interface ChildPropsLookup {
+export interface ChildPropsLookup extends RefLookup {
   tags: ReadonlyMap<string, Block>
   blocks: ReadonlyMap<string, Block>
 }
@@ -1472,7 +1450,7 @@ export function childPropsLookupOf(
       blocks.set(b.id, b)
     })
   }
-  return { tags: tagsById(forest), blocks }
+  return { tags: tagsById(forest), blocks, get: (id) => blocks.get(id) }
 }
 
 export function childDisplayPropsResolved(
@@ -1488,13 +1466,11 @@ export function childDisplayPropsResolved(
       if (!out.includes(propId)) out.push(propId)
     }
   }
-  const targetId = passThroughRefTarget(parent)
-  if (targetId) {
-    const target = lookup.blocks.get(targetId)
-    if (target && childPropsFollowsRef(parent, target)) {
-      for (const propId of childDisplayPropsResolved(target, lookup, nextSeen)) {
-        if (!out.includes(propId)) out.push(propId)
-      }
+  // 走法与防环归 `transparent-ref.ts`；这一消费者只给「显示这一跳透不透」的策略
+  const target = nextTransparentRef(parent, lookup, { seen: nextSeen, follow: childPropsFollowsRef })
+  if (target) {
+    for (const propId of childDisplayPropsResolved(target, lookup, nextSeen)) {
+      if (!out.includes(propId)) out.push(propId)
     }
   }
   return out

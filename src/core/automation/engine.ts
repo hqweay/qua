@@ -34,7 +34,8 @@
  * 两条规则写同一格 ⇒ 先序稳定序（确定性；优先级 UI 不在 v1）。
  */
 import { isDeleted, type Block } from '../model/model.ts'
-import { sameValue, passThroughRefTarget } from '../props/props.ts'
+import { sameValue } from '../props/props.ts'
+import { transparentRefChain } from '../relations/transparent-ref.ts'
 import type { QueryNode } from '../query/query.ts'
 import type { TagLookup } from '../kb/ensure-tag.ts'
 import type { Tx } from '../kb/types.ts'
@@ -177,14 +178,13 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
     const chain: Block[] = []
     const seen = new Set<string>()
     const expand = (b: Block): void => {
-      if (seen.has(b.id)) return
-      seen.add(b.id)
-      chain.push(b)
-      if (!followRefs) return
-      const ref = passThroughRefTarget(b)
-      if (ref) {
-        const target = kb.get(ref)
-        if (target) expand(target)
+      // 容纳链上每一跳都参与 `{up}` 求值：本块 ＋ 沿传递型引用到达的目标（可多跳、防环）。
+      // 走法与防环归 `relations/transparent-ref.ts`；`followRefs` 只是这个触发器的每跳策略。
+      const hops = [b, ...transparentRefChain(b, kb, { seen, follow: () => followRefs })]
+      for (const node of hops) {
+        if (seen.has(node.id)) continue
+        seen.add(node.id)
+        chain.push(node)
       }
     }
     if (parentId !== null) {

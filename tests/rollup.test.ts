@@ -38,7 +38,7 @@ function envOf(forest: readonly Block[]): QueryEnv {
   return { refSources: () => undefined, tags: new Map(), fields: fieldTableOf(forest) }
 }
 
-function childrenOfIn(forest: readonly Block[]): (id: string) => readonly Block[] {
+function blockIndexOf(forest: readonly Block[]): Map<string, Block> {
   const byId = new Map<string, Block>()
   const seen = new Set<string>()
   const walk = (blocks: readonly Block[]): void => {
@@ -50,12 +50,18 @@ function childrenOfIn(forest: readonly Block[]): (id: string) => readonly Block[
     }
   }
   walk(forest)
-  return (id) => byId.get(id)?.children ?? []
+  return byId
 }
 
 function ctxOf(forest: readonly Block[], fields = fieldTableOf(forest)) {
   const matcher = createMatcher(forest, envOf(forest))
-  return { matches: matcher.matches, childrenOf: childrenOfIn(forest), fields }
+  const byId = blockIndexOf(forest)
+  return {
+    matches: matcher.matches,
+    childrenOf: (id: string) => byId.get(id)?.children ?? [],
+    blockOf: (id: string) => byId.get(id),
+    fields,
+  }
 }
 
 function doneDef(): Block {
@@ -232,6 +238,92 @@ test('属性定义块及其子树不进域', () => {
   assert.deepEqual(r.detail, { done: 1, total: 1 })
 })
 
+/* ------------------------------------------------------------ 沿传递型引用展开 */
+
+/** 一扇门：正文只有一枚引用（传递型引用）；不给 `to` ＝ 悬空引用 */
+function portalTo(to?: string): Block {
+  return mkBlock([{ id: `ref-${Math.random().toString(16).slice(2)}`, t: 'ref', ...(to === undefined ? {} : { to }) }])
+}
+
+test('throughRefs：门不是内容——数它指向的块的子块，门本身不进分母', () => {
+  const host = mkBlock('项目')
+  const list = mkBlock('清单')
+  list.children = [task(true), task(false)]
+  host.children = [portalTo(list.id)]
+  const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, list)))
+  assert.deepEqual(r.detail, { done: 1, total: 2 })
+})
+
+test('throughRefs：多跳沿链（门→门→清单）', () => {
+  const host = mkBlock('项目')
+  const list = mkBlock('清单')
+  list.children = [task(true)]
+  const inner = portalTo(list.id)
+  host.children = [portalTo(inner.id)]
+  const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, list, inner)))
+  assert.deepEqual(r.detail, { done: 1, total: 1 })
+})
+
+test('throughRefs：门自己的子块不在域里（门是门，不是内容）', () => {
+  const host = mkBlock('项目')
+  const list = mkBlock('清单')
+  list.children = [task(false)]
+  const door = portalTo(list.id)
+  door.children = [task(true)] // 门自己的子块：不是它指向的内容
+  host.children = [door]
+  const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, list)))
+  assert.deepEqual(r.detail, { done: 0, total: 1 })
+})
+
+test('throughRefs：两扇门指向同一目标，目标子块只数一次', () => {
+  const host = mkBlock('项目')
+  const list = mkBlock('清单')
+  list.children = [task(true)]
+  host.children = [portalTo(list.id), portalTo(list.id)]
+  const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, list)))
+  assert.deepEqual(r.detail, { done: 1, total: 1 })
+})
+
+test('throughRefs：悬空引用不透传（门没有方向，按普通子块算）', () => {
+  const host = mkBlock('项目')
+  host.children = [portalTo()]
+  const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host)))
+  assert.deepEqual(r.detail, { done: 0, total: 1 })
+})
+
+test('throughRefs：引用成环 ⇒ cycle，不无限递归', () => {
+  const host = mkBlock('项目')
+  const page = mkBlock('页')
+  const door = portalTo(page.id)
+  page.children = [door]
+  host.children = [door]
+  const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, page)))
+  assert.equal(r.error, 'cycle')
+})
+
+test('throughRefs：形状只收 `true`；`false` 与缺席同义', () => {
+  assert.equal(
+    parseRollup({ domain: { kind: 'children', throughRefs: 'yes' }, measure: { kind: 'count' } }),
+    undefined,
+  )
+  const off = parseRollup({ domain: { kind: 'children', throughRefs: false }, measure: { kind: 'count' } })
+  assert.equal(off?.domain.throughRefs, undefined)
+  const on = parseRollup({ domain: { kind: 'children', throughRefs: true }, measure: { kind: 'count' } })
+  assert.equal(on?.domain.throughRefs, true)
+})
+
 test('域太大 ⇒ too-large，不静默算一半', () => {
   const host = mkBlock('项目')
   host.children = [task(true), task(true)]
@@ -253,6 +345,7 @@ test('成环 ⇒ cycle，不无限递归', () => {
   const ctx = {
     matches: () => true,
     childrenOf: (id: string) => (id === host.id ? [child] : id === child.id ? [host] : []),
+    blockOf: (id: string) => (id === host.id ? host : id === child.id ? child : undefined),
     fields: fieldTableOf([doneDef(), progressDef()]),
   }
   const r = evaluateRollup(host, spec, ctx)

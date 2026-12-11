@@ -22,11 +22,19 @@
 import { isPropDefBlock, type Block } from './model/model.ts'
 import type { QueryNode } from './query/query.ts'
 import { readField, ROLLUP_PROP, type FieldTable } from './props/props.ts'
+import { transparentRefHop, type RefLookup } from './relations/transparent-ref.ts'
 
-/** 域：直接子块／全部后代（`depth` 缺省＝不限层数，1 等价于 `children`） */
-export type RollupDomain =
+/**
+ * 域：直接子块／全部后代。
+ *
+ * `throughRefs` 是**正交的一档**：沿传递型引用把透传块换成一跳目标。透传块本身是门、
+ * 不是内容——它不进候选，目标块的子块占它的位置（多跳沿链、环与已展开的目标安全跳过）。
+ * 悬空引用不透传（门没有方向 ⇒ 按普通子块算）。
+ */
+export type RollupDomain = { throughRefs?: true } & (
   | { kind: 'children' }
   | { kind: 'descendants'; depth?: number }
+)
 
 /**
  * 一个统计的 **part**：数什么（度量）＋ 哪些算数（条件）。
@@ -73,6 +81,8 @@ export interface RollupContext {
   matches: (node: QueryNode, block: Block) => boolean
   /** 一个块的直接子块（可见树口径：调用方负责排除属性定义的子树） */
   childrenOf: (blockId: string) => readonly Block[]
+  /** 按 id 取块：`throughRefs` 沿传递型引用走一跳要目标块本身 */
+  blockOf: (id: string) => Block | undefined
   /** 读 `sum`／`avg` 的源属性；`rollups` 里的定义不参与（v1 不做汇总的汇总） */
   fields: FieldTable
   /** 域节点上限；超限返回 `too-large`，不静默算一半 */
@@ -87,12 +97,15 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 function readDomain(v: unknown): RollupDomain | undefined {
   if (!isRecord(v)) return undefined
-  if (v.kind === 'children') return { kind: 'children' }
+  if (v.throughRefs !== undefined && typeof v.throughRefs !== 'boolean') return undefined
+  // 缺省不落盘：只有 `true` 收进规格（`false` 与「没有这一格」同义）
+  const through = v.throughRefs === true ? { throughRefs: true as const } : {}
+  if (v.kind === 'children') return { kind: 'children', ...through }
   if (v.kind === 'descendants') {
     const depth = v.depth
-    if (depth === undefined) return { kind: 'descendants' }
+    if (depth === undefined) return { kind: 'descendants', ...through }
     if (typeof depth === 'number' && Number.isInteger(depth) && depth >= 1) {
-      return { kind: 'descendants', depth }
+      return { kind: 'descendants', depth, ...through }
     }
     return undefined
   }
@@ -143,6 +156,13 @@ export function isRollupValue(v: unknown): boolean {
   return parseRollup(v) !== undefined
 }
 
+/** 门的解析结果：开向哪个内容块 / 成环 / 目标已展开过 / 不是门（含悬空） */
+type DoorResult =
+  | { kind: 'open'; block: Block }
+  | { kind: 'cycle' }
+  | { kind: 'skip' }
+  | { kind: 'plain' }
+
 /** 域节点；属性定义块及其子树不是内容行 */
 function domainBlocks(
   host: Block,
@@ -151,18 +171,69 @@ function domainBlocks(
 ): { blocks: Block[]; error?: RollupResult['error'] } {
   const max = ctx.maxNodes ?? DEFAULT_MAX_NODES
   const out: Block[] = []
+  /** 已输出的候选（去重） */
   const seen = new Set<string>()
+  /** 已展开过「子族」的根：多扇门指向同一目标时只展开一次 */
+  const expanded = new Set<string>()
+  /** 当前路径：结构环与引用环都靠它 */
   const visiting = new Set<string>()
   let cycle = false
-  const visit = (id: string, depth: number): void => {
+  const lookup: RefLookup = { get: ctx.blockOf }
+  const limit = domain.kind === 'descendants' ? domain.depth : undefined
+
+  /**
+   * 门真正指向的内容块：沿透传链走到第一个「不是门」的块。
+   *
+   * 悬空引用不算门（`plain`：按普通子块数）；成环或目标已展开过都不贡献候选——
+   * 门本身不是内容，重复展开会让同一个目标被数两遍。
+   */
+  const resolveDoor = (door: Block): DoorResult => {
+    const first = transparentRefHop(door, lookup, { seen: visiting })
+    if (first.kind === 'cycle') return { kind: 'cycle' }
+    if (first.kind !== 'target') return { kind: 'plain' }
+    let content = first.target
+    const path = new Set(visiting).add(door.id)
+    for (;;) {
+      // 属性定义块及其子树不是内容行：门指向定义块时不展开（与 family 的同一条判据）
+      if (isPropDefBlock(content) || expanded.has(content.id)) return { kind: 'skip' }
+      const hop = transparentRefHop(content, lookup, { seen: path })
+      if (hop.kind === 'cycle') return { kind: 'cycle' }
+      if (hop.kind !== 'target') return { kind: 'open', block: content }
+      path.add(hop.target.id)
+      content = hop.target
+    }
+  }
+
+  /**
+   * 展开一个「子族」：`id` 的直接子块各算一个候选（`descendants` 递归下去）。
+   * 门占的是它目标子族的位置——所以展开目标的子族用**同一个 depth**（门是透明的，
+   * 不计一层）。
+   */
+  const family = (id: string, depth: number): void => {
     if (out.length >= max) return
     if (visiting.has(id)) {
       cycle = true
       return
     }
+    if (expanded.has(id)) return
+    expanded.add(id)
     visiting.add(id)
     for (const child of ctx.childrenOf(id)) {
+      if (out.length >= max) break
       if (isPropDefBlock(child)) continue
+      if (domain.throughRefs === true) {
+        const door = resolveDoor(child)
+        if (door.kind === 'cycle') {
+          cycle = true
+          continue
+        }
+        if (door.kind === 'skip') continue
+        if (door.kind === 'open') {
+          family(door.block.id, depth)
+          continue
+        }
+        // `plain`：不是门（或悬空）⇒ 落到下面按普通子块数
+      }
       if (visiting.has(child.id)) {
         cycle = true
         continue
@@ -170,14 +241,13 @@ function domainBlocks(
       if (seen.has(child.id)) continue
       seen.add(child.id)
       out.push(child)
-      if (domain.kind === 'descendants' && (domain.depth === undefined || depth + 1 < domain.depth)) {
-        visit(child.id, depth + 1)
+      if (domain.kind === 'descendants' && (limit === undefined || depth + 1 < limit)) {
+        family(child.id, depth + 1)
       }
-      if (out.length >= max) break
     }
     visiting.delete(id)
   }
-  visit(host.id, 0)
+  family(host.id, 0)
   if (cycle) return { blocks: out, error: 'cycle' }
   if (out.length >= max) return { blocks: out, error: 'too-large' }
   return { blocks: out }

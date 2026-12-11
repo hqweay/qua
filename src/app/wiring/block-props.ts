@@ -36,6 +36,7 @@ import {
   claimAlias,
   declaredFieldIds,
   ownPropIds,
+  passThroughRefTarget,
   readRollup,
   tagIdsOf,
   DISPLAY_PROP,
@@ -120,8 +121,8 @@ function writeProps(blockId: string, mutate: () => void): void {
   blocks.record(r.undo, sel, 'other', Date.now())
   // 行自己：别名头 / 身份图标 / 类型外观 / gutter 标记都在这一行的 DOM 里
   repaintBlock(blockId)
-  // 汇总值是**子块状态的函数**：这一块改了，祖先行上的进度/计数就过期了
-  repaintRollupAncestors(blockId)
+  // 汇总是**子块状态的函数**：这一块改了，画着它的行（祖先 / 沿引用的宿主）都过期了
+  repaintRollupDependents([blockId])
   // 块下行与抽屉：属性行与「来源」都变了
   scheduleDrawer()
   scheduleSave()
@@ -129,16 +130,49 @@ function writeProps(blockId: string, mutate: () => void): void {
 }
 
 /**
- * 画着汇总值的**祖先行**要跟着子块的改动重画。
+ * **汇总的失效范围**（写侧唯一入口）：一次改动会影响哪些画着汇总的行。
  *
- * 触发的是读时派生的那一类属性：`_rollup` 的域 v1 只有「直接子块／全部后代」，
- * 被写的块一变，受影响的宿主一定在祖先链上——所以失效范围 = 祖先链里画着汇总的行。
- * 只重画**真有汇总行**的祖先：无条件沿链重画会连没关系的行一起换 DOM，正在输入的
- * 地方会丢焦点。引用域（图方向）落地时这里要换成依赖登记，而不是继续沿父链。
+ * 两个方向，判据都是「域能不能到达这块」：
+ *   · **树内**：祖先链（children／descendants 域）；
+ *   · **树外**：沿传递型引用的**反边**——某扇门指着这块（或它的祖先）时，门的树祖先
+ *     （以及再上一层的门）的域也会包含它（`throughRefs` 域）。
+ *
+ * 只重画**真有汇总行**的块：无条件沿链重画会连没关系的行一起换 DOM，正在输入的
+ * 地方会丢焦点。
  */
-function repaintRollupAncestors(blockId: string): void {
+function repaintRollupDependents(ids: readonly string[]): void {
   const rollups = new Set(kb.propDefs().filter((d) => readRollup(d) !== undefined).map((d) => d.id))
   if (rollups.size === 0) return
+  const visited = new Set<string>()
+  const scanReferrers = (startId: string): void => {
+    /** 沿树祖先找「指着它的门」；门自己也可能是另一扇门的目标，所以继续反向走 */
+    let cur = kb.get(startId)
+    while (cur && !visited.has(cur.id)) {
+      visited.add(cur.id)
+      for (const edge of kb.relationsTo(cur.id)) {
+        if (edge.kind !== 'inline') continue
+        const door = kb.get(edge.from)
+        if (!door || passThroughRefTarget(door) !== cur.id) continue
+        // 门的树祖先：它们的 `throughRefs` 域能到达这块
+        repaintRollupAncestors(door.id, rollups)
+        scanReferrers(door.id)
+      }
+      cur = kb.parentOf(cur.id)
+    }
+  }
+  for (const id of ids) {
+    repaintRollupAncestors(id, rollups)
+    scanReferrers(id)
+  }
+}
+
+/**
+ * 画着汇总值的**祖先行**（树方向）。
+ *
+ * 域 v1 的树内两档（直接子块／全部后代）都只看祖先；受影响的宿主一定在祖先链上。
+ * 引用反边由 `repaintRollupDependents` 的 `scanReferrers` 补。
+ */
+function repaintRollupAncestors(blockId: string, rollups: ReadonlySet<string>): void {
   let cur = kb.parentOf(blockId)
   const seen = new Set<string>([blockId])
   while (cur && !seen.has(cur.id)) {
@@ -570,6 +604,7 @@ const openPropsLineMenu = (blockId: string, anchor: DOMRect): void => {
   return {
     writeProps,
     repaintBlock,
+    repaintRollupDependents,
     blockName,
     addBlockRole,
     setBlockColor,
