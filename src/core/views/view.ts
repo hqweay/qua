@@ -174,6 +174,16 @@ export function axesFor(source: Source, kind: ViewKind): readonly ViewAxis[] {
   return AXES_BY_KIND[source.kind]?.[kind] ?? []
 }
 
+/**
+ * **这张看法有没有可配的轴**（导图／页签／查询的平表是空表）。
+ *
+ * 空 ⇒ 「视图选项」入口不出现：点开只会是一张空面板，比不给入口更像坏了。
+ * 入口的可用性与面板的画法同读这一份表，不另写一张「哪些看法能配」的清单。
+ */
+export function hasViewOptions(source: Source, kind: ViewKind): boolean {
+  return axesFor(source, kind).length > 0
+}
+
 /** 派生栏允许的看法（**唯一一份**：prefs 归一与 UI 的切换器都读它；跟 query 源那张表走） */
 export const DERIVED_VIEW_KINDS: readonly DerivedViewKind[] = ['outline', ...QUERY_SOURCE_KINDS]
 

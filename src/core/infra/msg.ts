@@ -1388,6 +1388,7 @@ export const MSG = {
   'ui.view.sliceClear': '清除切片',
   'ui.view.axisNotSupported': '这种看法不支持这一项',
   'ui.view.options': '视图选项',
+  'ui.view.optionsNone': '这张看法没有可调选项',
   'ui.view.optionsTitle': '筛选／排序／分组／显示',
   'ui.view.opt.filter': '筛选',
   'ui.view.opt.filterHint': '点候选＝包含；Shift+点＝排除；改动即时生效',

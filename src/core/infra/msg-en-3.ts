@@ -156,6 +156,7 @@ export const EN3 = {
   'ui.view.sliceClear': 'Clear slice',
   'ui.view.axisNotSupported': 'This view does not support this item',
   'ui.view.options': 'View options',
+  'ui.view.optionsNone': 'This view has nothing to configure',
   'ui.view.optionsTitle': 'Filter / sort / group / display',
   'ui.view.opt.filter': 'Filter',
   'ui.view.opt.filterHint': 'Click a candidate to include; Shift-click to exclude; changes apply immediately',

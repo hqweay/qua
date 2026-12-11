@@ -31,6 +31,7 @@ import {
   displayNameOf,
   expandContexts,
   hasLiveChildren,
+  hasViewOptions,
   isEmptyWhere,
   isOwnEdit,
   isQueryBlock,
@@ -1899,7 +1900,8 @@ export class ViewHost {
      * **镜头一个入口**：筛选/排序/分组/显示都从这一颗进——工具栏默认隐藏是刻意的：
      * 派生栏没有可写配置（看法/分组由设备状态回答，挂载区自己画）⇒ 不给这一颗。
      */
-    this.els.optionsBtn.hidden = Boolean(derived)
+    // 没有可配的轴（导图／页签／查询的平表）⇒ 不给这一颗：点开是空面板，读作「坏了」
+    this.els.optionsBtn.hidden = Boolean(derived) || !hasViewOptions(src, view?.kind ?? 'outline')
     this.repaintOptions()
     // 派生栏是只读关系视图 ⇒ 不给新建/改名/刷新
     this.els.newRow.hidden = Boolean(derived) || query

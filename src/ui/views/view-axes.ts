@@ -139,13 +139,26 @@ export class ViewAxesPanel {
     const axes = axesFor(read.source, read.view?.kind ?? 'outline')
     const paints = this.painters(read, axes)
     this.root.replaceChildren()
+    let painted = 0
     for (const axis of AXIS_ORDER) {
       const paint = paints[axis]
       if (!paint) continue
+      painted += 1
       for (const ins of inserts) if (ins.before === axis) ins.render(this.root)
       paint()
     }
     for (const ins of inserts) if (ins.before === 'end') ins.render(this.root)
+    /**
+     * **一张看法一个轴都没有**（导图／页签／查询的平表）：画一句实话，不留空面板。
+     * 空面板读作「这里坏了」；入口那边按 `hasViewOptions` 收掉，但抽屉页签与命令面板
+     * 仍可能把面板挂到这一类看法上——它们得到的是解释，不是空白。
+     */
+    if (painted === 0 && inserts.length === 0) {
+      const note = document.createElement('p')
+      note.className = 'vopt-empty'
+      note.textContent = t('ui.view.optionsNone')
+      this.root.append(note)
+    }
     restorePanelFocus(this.root, focusKey)
   }
 

@@ -432,6 +432,10 @@ select.qt-value {
   min-width: 22rem;
   max-width: 30rem;
 }
+.vopt-empty {
+  margin: 0;
+  color: var(--ui-text-tertiary);
+}
 .vopt-section {
   display: flex;
   flex-direction: column;

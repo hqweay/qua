@@ -30,6 +30,7 @@ import {
   filterOfSpec,
   fieldTableOf,
   hasList,
+  hasViewOptions,
   isEmbedBlock,
   listTableOf,
   OUTLINE_VIEW,
@@ -351,7 +352,8 @@ function viewMenuModel(
         })
       }
     }
-    if (!opts?.hideOptions) {
+    // 这张看法一个轴都没有（导图／页签／查询的平表）⇒ 不给入口：点开只有一张空面板
+    if (!opts?.hideOptions && hasViewOptions(source, active?.kind ?? 'outline')) {
       rows.push({
         id: 'view/options',
         label: t('ui.view.options'),
@@ -624,28 +626,39 @@ function viewMenuModel(
    * 那一行由调用方把 `args.blockId` 设成**露面壳**，否则会去查源块。
    */
   function decorateBlockViewRows(rows: Row[]): Row[] {
-    return rows.map((r) => {
+    return rows.flatMap((r) => {
       const args = r.args !== null && typeof r.args === 'object' ? (r.args as Record<string, unknown>) : {}
       const blockId = typeof args.blockId === 'string' ? args.blockId : ''
-      if (blockId === '') return r
+      if (blockId === '') return [r]
       if (r.command === 'core.view/menu' || r.id === 'appearance-views') {
         const b = blocks.find(blockId)
         const model = b && isEmbedBlock(b) ? embedViewMenuModel(b) : viewMenuModel({ kind: 'block', blockId }, { hideOptions: true })
-        if (!model) return r
-        return {
-          ...r,
-          children: model.rows.map((row) => ({ ...row, onActivate: (picked: Row) => model.pick(picked) })),
-        }
+        if (!model) return [r]
+        return [
+          {
+            ...r,
+            children: model.rows.map((row) => ({ ...row, onActivate: (picked: Row) => model.pick(picked) })),
+          },
+        ]
       }
       if (r.command === 'core.view/options') {
-        return {
-          ...r,
-          keepOpen: true,
-          opensChild: true,
-          onActivate: () => openViewOptionsChild({ kind: 'block', blockId }),
-        }
+        // 没有可配的轴就不摆这一行：导图这类看法的选项面板是空的
+        const owner = { kind: 'block' as const, blockId }
+        const data = owners.read(owner)
+        const host = blocks.find(blockId)
+        const source = data ? sourceOfOwner(owner, data, host) : null
+        const active = data ? readViewSet(data).active : null
+        if (!source || !hasViewOptions(source, active?.kind ?? 'outline')) return []
+        return [
+          {
+            ...r,
+            keepOpen: true,
+            opensChild: true,
+            onActivate: () => openViewOptionsChild(owner),
+          },
+        ]
       }
-      return r
+      return [r]
     })
   }
 
