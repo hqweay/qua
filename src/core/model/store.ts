@@ -234,6 +234,13 @@ export class BlockStore {
    * 登记即宣布（见 `markRefsSettled`）。换库与淘汰清空：登记的答案只属于这一代工作集。
    */
   private refsSettledIds = new Set<string>()
+  /**
+   * **派生栏已穷尽装载的 (宿主，来源）**：键 `${hostId}\0${source}`（source 是装配层来源名，
+   * store 只当不透明键）。与 `refsSettledIds` 分开存：派生栏「装齐了没有」与汇总的
+   * 「沿引用域齐没齐」是两个问题（引用栏不等边装子块时前者已齐、后者未齐）。
+   * 同样随换库/淘汰作废。
+   */
+  private derivedSettledIds = new Set<string>()
   /** 引用补装的触发口（装配层经 `setRefsLoader` 注入；未注入 = 触发为空操作） */
   private refsLoader: ((hostId: string) => void) | null = null
   private subs = new Set<StoreSubscriber>()
@@ -306,6 +313,19 @@ export class BlockStore {
     if (this.refsSettledIds.has(id)) return
     this.refsSettledIds.add(id)
     this.notify(REFS_SETTLED_SOURCE, [id], false)
+  }
+
+  /** 这一栏的候选读齐了没有（整库模式恒真，同 `refsSettled` 的口径） */
+  derivedSettled(hostId: string, source: string): boolean {
+    return this.workset.loaded === null || this.derivedSettledIds.has(`${hostId}\0${source}`)
+  }
+
+  /** 登记一栏穷尽并宣布（同 `markRefsSettled` 的出口；栏面在宣布后重画一次变真值） */
+  markDerivedSettled(hostId: string, source: string): void {
+    const key = `${hostId}\0${source}`
+    if (this.derivedSettledIds.has(key)) return
+    this.derivedSettledIds.add(key)
+    this.notify(REFS_SETTLED_SOURCE, [hostId], false)
   }
 
   /** 注引用补装的触发口（装配层在装配时设一次；与 `setDocLoader` 同一模式） */
@@ -703,6 +723,7 @@ export class BlockStore {
       for (const id of this.workset.childrenUnknown) if (!loaded.has(id)) this.workset.childrenUnknown.delete(id)
       // 淘汰可能摘掉门的子树：穷尽登记随之作废（回来重访时待定→补装，不画摘剩的半截域）
       this.refsSettledIds.clear()
+      this.derivedSettledIds.clear()
       this.worksetProbe.evictions++
       this.worksetProbe.loaded = loaded.size
       this.discardIndex()
@@ -923,6 +944,7 @@ export class BlockStore {
     this.aliasFacts.clear()
     /** 引用穷尽登记只属于上一份工作集（整库模式恒真，这份留着无害但别带走） */
     this.refsSettledIds.clear()
+    this.derivedSettledIds.clear()
     this.discardIndex()
     this.undoStack.clear()
     this.notify()

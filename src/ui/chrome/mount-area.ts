@@ -888,8 +888,13 @@ export class MountArea {
       const first = this.entries[0]
       if (first?.kind === 'derived') {
         this.kickDerived(host, first)
-        const count = derivedRecordsOf(host, this.deps.kb, first.source).length
-        this.summaryEl.textContent = `${t(BUILTIN_LABEL[first.source])} ${t('ui.mount.count', { count })}`
+        const pending = this.derivedPending(host, first.source)
+        this.summaryEl.classList.toggle('prop-pending', pending)
+        if (pending) this.summaryEl.setAttribute('aria-busy', 'true')
+        else this.summaryEl.removeAttribute('aria-busy')
+        this.summaryEl.textContent = pending
+          ? `${t(BUILTIN_LABEL[first.source])} —`
+          : `${t(BUILTIN_LABEL[first.source])} ${t('ui.mount.count', { count: derivedRecordsOf(host, this.deps.kb, first.source).length })}`
       } else {
         this.summaryEl.textContent = t('ui.mount.expand')
       }
@@ -1590,16 +1595,19 @@ export class MountArea {
     this.kickedDerived.add(key)
     const kind = this.kindOf(host, entry.source)
     const before = derivedIdsOf(host, this.deps.kb, entry.source)
+    // 待定起点：装载完成后哪怕 ids 没变（本来就全在/真空）也要重画一次——
+    // 占位「正在载入…」要换成真空态，不然永远停在屏上
+    const wasPending = this.derivedPending(host, entry.source)
     void load(host, entry.source, kind === 'outline')
       .then((loaded) => {
-        if (!loaded) return
+        if (!loaded && !wasPending) return
         // 休眠期间装载完成：只记 dirty，回来一次重排；恢复后仍走同一份实例
         if (this.parked) {
           this.dirty = true
           return
         }
         if (this.hostId !== host.id) return
-        if (derivedIdsOf(host, this.deps.kb, entry.source) === before) return
+        if (derivedIdsOf(host, this.deps.kb, entry.source) === before && !wasPending) return
         this.render()
       })
       .catch(() => this.kickedDerived.delete(key))
@@ -1672,14 +1680,21 @@ export class MountArea {
     this.expandedByTab.set(entry.id, plan.expanded)
     this.covers = plan.covers
     if (plan.roots.length === 0 && (heads === undefined || heads.length === 0)) {
-      // 筛空与「本来就没有」要说不同的话：chips 挂着时结果空，真相是「筛选藏掉了」，
-      // 不是「还没有块引用它」——冒充会让用户以为这一栏坏了。
-      const empty =
-        entry.kind === 'derived' &&
-        (entry.filter !== undefined || this.sessionLenses.get(entry.source)?.filter !== undefined)
-          ? 'ui.mount.empty.filtered'
-          : (emptyText ?? EMPTY_TEXT[entry.kind])
-      this.showEmpty(t(empty))
+      // 装载未穷尽时先画待定（呼吸「正在载入…」），不画空态文案——「还没有引用」在装载中
+      // 是谎报；穷尽登记后由宣布触发重画，变真空态或真行。
+      const hostNow = this.deps.host()
+      if (entry.kind === 'derived' && hostNow && this.derivedPending(hostNow, entry.source)) {
+        this.showEmpty(t('ui.query.loading'), true)
+      } else {
+        // 筛空与「本来就没有」要说不同的话：chips 挂着时结果空，真相是「筛选藏掉了」，
+        // 不是「还没有块引用它」——冒充会让用户以为这一栏坏了。
+        const empty =
+          entry.kind === 'derived' &&
+          (entry.filter !== undefined || this.sessionLenses.get(entry.source)?.filter !== undefined)
+            ? 'ui.mount.empty.filtered'
+            : (emptyText ?? EMPTY_TEXT[entry.kind])
+        this.showEmpty(t(empty))
+      }
       // 空结果也保留这份视图的折叠态：它记的是「哪些行收着」，不是「这次有几行」
       this.block.ed?.loadPage({ roots: [], folded: this.block.ed.doc.folded })
       return
@@ -1793,7 +1808,14 @@ export class MountArea {
 
     const num = document.createElement('span')
     num.className = 'mount-derived-count'
-    num.textContent = t('ui.mount.count', { count })
+    // 条数总数未定（装载未穷尽）时画待定「—」，不挂半截计数冒充总数
+    if (this.derivedPending(host, entry.source)) {
+      num.textContent = '—'
+      num.classList.add('prop-pending')
+      num.setAttribute('aria-busy', 'true')
+    } else {
+      num.textContent = t('ui.mount.count', { count })
+    }
     /**
      * **条件说明是状态，不是入口**：它回答「这一栏为什么存在」，但改条件/切镜头
      * 都从右侧那颗镜头图标进——一段看起来像正文的字不该承担「点了会写库」的手势。
@@ -2454,12 +2476,21 @@ export class MountArea {
     this.render(this.covers.get(rootId)?.[0])
   }
 
-  private showEmpty(text: string): void {
+  private showEmpty(text: string, pending = false): void {
     this.detachView()
     this.emptyEl.textContent = text
     this.emptyEl.hidden = false
     this.editorEl.hidden = true
     this.editorEl.dataset.empty = '1'
+    // 待定（装载未穷尽）与真空同格不同形：呼吸提示在装（样式 .prop-pending）
+    this.emptyEl.classList.toggle('prop-pending', pending)
+    if (pending) this.emptyEl.setAttribute('aria-busy', 'true')
+    else this.emptyEl.removeAttribute('aria-busy')
+  }
+
+  /** 这一栏的派生数据装齐了没有（pending 画法与条数占位的唯一判据） */
+  private derivedPending(host: Block, source: DerivedSource): boolean {
+    return !this.deps.store.derivedSettled(host.id, source)
   }
 
   /* ------------------------------------------------------------ 数据 */

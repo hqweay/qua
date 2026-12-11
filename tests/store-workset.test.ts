@@ -103,6 +103,16 @@ test('引用穷尽登记：宣布一次定点，重复登记不再宣布；换�
   assert.equal(store2.refsSettled(a.id), false, '淘汰后登记作废')
 })
 
+test('派生栏穷尽登记按 (宿主，来源）分开记，与引用登记互不冒充', () => {
+  const { a, c } = tree()
+  const store = new BlockStore([a, c])
+  store.adoptLoaded([])
+  store.markDerivedSettled(a.id, 'refs')
+  assert.equal(store.derivedSettled(a.id, 'refs'), true)
+  assert.equal(store.derivedSettled(a.id, 'members'), false, '别的来源没装齐不跟着齐')
+  assert.equal(store.refsSettled(a.id), false, '栏齐 ≠ 沿引用域齐（汇总侧要带子级那趟才算）')
+})
+
 test('reset（换库）回到整库模式，旧工作集状态不残留', () => {
   const { a, c } = tree()
   const store = new BlockStore([a])

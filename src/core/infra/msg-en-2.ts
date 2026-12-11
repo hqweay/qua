@@ -354,6 +354,7 @@ export const EN2 = {
   'ui.query.dropped': '{count} no longer match and were removed from the results',
   'ui.query.noSpec': 'This query has no conditions yet',
   'ui.query.empty': 'No matching blocks',
+  'ui.query.loading': 'Loading…',
   'ui.query.badJson': 'Conditions are not valid JSON (text kept; fix it and click Apply)',
   'ui.query.builder.rows': 'Conditions',
   'ui.query.builder.json': 'JSON',
