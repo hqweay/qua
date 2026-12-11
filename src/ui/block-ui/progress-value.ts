@@ -12,6 +12,17 @@
 import type { FieldRow } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 
+
+/**
+ * 这一行要不要画成进度。**一处判据，三个宿主共用**（文本投影／面板格／块下行）：
+ * 进度格式（比率来源或手填 0..1）画进度；另外**配了目标值**也画——目标值就是满格线，
+ * 它自身即「这栏按进度读」的声明，不必再绕 `_format` 一道。
+ * 统计来源写 `_format: undefined`（避免把「平均 3.2 天」画成 320%），
+ * 但配了目标后要画 `3/8`，这条判据正是为它开的口。
+ */
+export function isProgressRow(row: FieldRow): boolean {
+  return row.format === 'progress' || row.target !== undefined
+}
 /** 可呈现的进度读数（值 ＋ 分数 ＋ 百分比的纯投影） */
 export interface ProgressView {
   /** 不可用：空域（总数为 0）或值缺失 ⇒ 呈现「—」 */
@@ -66,7 +77,7 @@ export function progressTextOf(p: ProgressView): string {
  * 属性面板与表格格直接吃它；块下行包一层自己的值容器再吃它——三处的画法只有这一份。
  */
 export function renderComputedValue(row: FieldRow): HTMLElement {
-  if (row.format === 'progress') return renderProgressValue(row)
+  if (isProgressRow(row)) return renderProgressValue(row)
   const box = document.createElement('span')
   box.className = 'prop-computed'
   if (row.pending) {

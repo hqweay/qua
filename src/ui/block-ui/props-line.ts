@@ -23,7 +23,7 @@ import { t } from '../../core/infra/msg.ts'
 import { assetRefsOf, enginePropText, isEngineProp, propValueText, stampTimeValue, valueItemsOf, valueListOf } from '../../core/index.ts'
 import type { BelowFields, FieldRow, PropsLineDensity } from '../../core/index.ts'
 import { activateAssetRef, assetRefSummary, makeAssetThumb } from './asset-value.ts'
-import { progressTextOf, progressViewOf, renderProgressValue } from './progress-value.ts'
+import { isProgressRow, progressTextOf, progressViewOf, renderProgressValue } from './progress-value.ts'
 
 export interface PropsLineDeps {
   /** 点一项（或 `+N`）⇒ 打开属性面板；给了 `propId` 就聚焦那一栏 */
@@ -64,7 +64,7 @@ export function fieldRowText(row: FieldRow, refLabel: (id: string) => string): s
    * 两者都无时值就是 0..1 的比率，只显示百分比（手填百分比走这条）。
    * 空域（`total === 0`）是「—」而不是 0%：没有可数的东西，和「一个都没完成」是两件事。
    */
-  if (row.format === 'progress') return progressTextOf(progressViewOf(row.value, row.detail, row.target))
+  if (isProgressRow(row)) return progressTextOf(progressViewOf(row.value, row.detail, row.target))
   // 汇总的「算不出数」（空域／源属性没有值）与进度同一条口径：显式「—」，不是空白
   if (row.rollup && row.value === undefined) return '—'
   if (row.kind === 'select') {
@@ -317,7 +317,7 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps, pendingText
    * **进度值是「条 ＋ 分数」**，不是一句话：整段换成只读的进度件（与属性面板、
    * 表格格同一份画法）。`ui-ellipsis` 让位给它自己的收缩分配（分数不缩、百分比可省）。
    */
-  if (row.format === 'progress' && pendingText === undefined) {
+  if (isProgressRow(row) && pendingText === undefined) {
     value.classList.remove('ui-ellipsis')
     value.classList.add('blk-prop-progress')
     value.appendChild(renderProgressValue(row))
