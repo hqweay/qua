@@ -177,6 +177,8 @@ export class DefConfigSection {
     head.appendChild(sectionInfo(t('ui.props.defValuesHint')))
     config.appendChild(head)
 
+    // 归属（全局/专属、可见性）是这条定义的「身份 + 状态」，放最上面：先说明它属于谁，再谈值怎么装
+    config.appendChild(this.buildDefOwnership(def))
     config.appendChild(this.buildDefKind(def))
     // 汇总来源紧跟类型：它回答「这一格的值从哪来」，与「装什么形状」是相邻的一问
     for (const row of this.buildRollupSource(def)) config.appendChild(row)
@@ -192,8 +194,6 @@ export class DefConfigSection {
       this.choicesFull.render()
       config.appendChild(this.choicesFull.root)
     }
-    // 归属是状态（全局/专属、可见性），退到段尾与「决定」分开
-    config.appendChild(this.buildDefOwnership(def))
     return config
   }
 
@@ -311,7 +311,8 @@ export class DefConfigSection {
       this.deps.choices.setCardinality(def.id, box.checked ? 'many' : 'one')
       this.deps.repaint()
     })
-    value.append(box, sectionInfo(t('ui.props.cardinality.hint')))
+    value.append(box)
+    label.append(sectionInfo(t('ui.props.cardinality.hint')))
     row.append(label, value)
     return row
   }
@@ -417,10 +418,8 @@ export class DefConfigSection {
     })
     sel.dataset.defStyle = '1'
     sel.addEventListener('change', () => this.deps.setFormat(def.id, sel.value))
-    const wrap = document.createElement('span')
-    wrap.className = 'prop-def-rollup-source'
-    wrap.append(sel, sectionInfo(t('ui.props.style.hint')))
-    return labeledRow('prop-def-style', t('ui.props.style.label'), wrap)
+    const row = labeledRow('prop-def-style', t('ui.props.style.label'), sel)
+    return this.withLabelHint(row, t('ui.props.style.hint'))
   }
 
   /**
@@ -436,6 +435,17 @@ export class DefConfigSection {
     box.appendChild(head)
     for (const row of rows) box.appendChild(row)
     return box
+  }
+
+  /**
+   * 把一行的 ⓘ **挂到标签旁（左侧）**，而不是值后面。
+   *
+   * 判据：ⓘ 解释的是「这个字段是什么」，属于标签；挂在值后面会把控件右缘往左推，
+   * 一行的值右列就参差不齐——右对齐的干净形状要求控件永远是行内最右的那一件。
+   */
+  private withLabelHint(row: HTMLElement, hint: string): HTMLElement {
+    row.querySelector('.prop-label')?.append(sectionInfo(hint))
+    return row
   }
 
   /**
@@ -482,10 +492,8 @@ export class DefConfigSection {
         measure: { kind: 'ratio', numerator: { kind: 'count' }, denominator: { kind: 'count' } },
       })
     })
-    const modeValue = document.createElement('span')
-    modeValue.className = 'prop-def-rollup-source'
-    modeValue.append(modeSel, sectionInfo(t('ui.props.rollup.hint')))
-    out.push(labeledRow('prop-def-rollup', t('ui.props.rollup.label'), modeValue))
+    const sourceRow = labeledRow('prop-def-rollup', t('ui.props.rollup.label'), modeSel)
+    out.push(this.withLabelHint(sourceRow, t('ui.props.rollup.hint')))
 
     // 「统计什么」组：范围／引用／算哪些／条件——全是来源的子问题，先读「怎么算」
     const compute = spec && mode === 'stat' ? this.buildRollupStatRows(def, spec)
@@ -705,10 +713,8 @@ export class DefConfigSection {
     box.dataset.defRollupThroughRefs = '1'
     box.checked = domain.throughRefs === true
     box.addEventListener('change', () => writeDomain({ throughRefs: box.checked }))
-    const through = document.createElement('span')
-    through.className = 'prop-def-rollup-source'
-    through.append(box, sectionInfo(t('ui.props.rollup.throughRefsHint')))
-    rows.push(labeledRow('prop-def-rollup', t('ui.props.rollup.throughRefs'), through))
+    const throughRow = labeledRow('prop-def-rollup', t('ui.props.rollup.throughRefs'), box)
+    rows.push(this.withLabelHint(throughRow, t('ui.props.rollup.throughRefsHint')))
     return rows
   }
 

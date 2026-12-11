@@ -2916,13 +2916,6 @@
 .blk-props-line[data-props-density='list'] .blk-prop-value.blk-prop-progress {
   justify-content: flex-end;
 }
-/* 定义页「来源」段：下拉与 ⓘ 同行，行尾对齐（与同段的下拉行同一列） */
-.prop-def-rollup-source {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-gap-1);
-  min-width: 0;
-}
 
 /* 定义页的从属配置组：sunken 底把「同一父问题的子项」收成一个视觉档。
    组内靠 gap 分行、不画分隔线（线只划角色边界，不划同一组内部） */
@@ -2961,6 +2954,13 @@
 */
 .prop-def-config .prop-row {
   justify-content: space-between;
+}
+/*
+  顶层行（类型／来源／归属）与组内行对齐同一条值右列：
+  组有 1px 边框 ＋ 12px 内距 ⇒ 顶层行补 (12 + 1)px，两处的内容左右缘才精确对齐。
+*/
+.prop-def-config > .prop-row {
+  padding-inline: calc(var(--ui-gap-3) + var(--ui-sep));
 }
 .prop-def-config input.prop-input[type='number'] {
   width: 6em;
