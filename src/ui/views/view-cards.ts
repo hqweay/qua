@@ -261,6 +261,7 @@ export class ViewCards {
    * 显示白名单不是排序：它改变每张卡里画什么（`below`），所以必须进形状签名。
    * 只放进 `sortSignature` 那一类「顺序」会走到 `reorderInPlace` 早退——配置写了、
    * 卡还是旧字段。旧库/其它 kind 的无关键不进来，免得一次无关配置把整片卡拆掉。
+   * `withDisplay=false` 是就地补丁的比对键：除白名单外的卡面变了就得整片重画。
    */
   private faceKeyOf(view: ViewConfig | null, withDisplay: boolean): string {
     const display = withDisplay ? JSON.stringify(view?.displayProps ?? null) : ''
