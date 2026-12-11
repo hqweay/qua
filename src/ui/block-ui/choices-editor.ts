@@ -123,6 +123,13 @@ export class ChoicesEditor {
     if (focusTag === '') {
       const gutter = document.createElement('label')
       gutter.className = 'choices-gutter'
+      // 文字（含解释 ⓘ）在左、开关在右——与定义页「允许多个值」同一形状（一行一个决定）。
+      const labelText = document.createElement('span')
+      labelText.className = 'choices-gutter-text'
+      labelText.append(
+        document.createTextNode(t('ui.props.choice.gutter')),
+        sectionInfo(t('ui.props.choice.gutterTitle')),
+      )
       const box = document.createElement('input')
       box.type = 'checkbox'
       box.className = 'prop-check'
@@ -132,10 +139,7 @@ export class ChoicesEditor {
         this.deps.write.setUiPosition(def.id, box.checked ? 'block-left' : 'panel')
         this.render()
       })
-      const text = document.createElement('span')
-      text.textContent = t('ui.props.choice.gutter')
-      // 「不勾选会落到哪」是解释，不是第二个决定：退到说明图标，行上只留开关。
-      gutter.append(box, text, sectionInfo(t('ui.props.choice.gutterTitle')))
+      gutter.append(labelText, box)
       section.appendChild(gutter)
     }
 
@@ -391,7 +395,7 @@ export class ChoicesEditor {
 
     const add = document.createElement('button')
     add.type = 'button'
-    add.className = 'choice-add'
+    add.className = 'choice-add ui-btn'
     add.textContent = t('ui.props.choice.addButton')
 
     const doAdd = (): void => {

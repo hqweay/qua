@@ -2986,6 +2986,33 @@
   background: var(--ui-accent);
   flex: none;
 }
+/*
+  select 的「选项」区也做成和组一致的凹陷井：同一块面板里不该有两种子区域形状。
+  标题复用组标题语言（强调条 ＋ 2xs ＋ tertiary）。
+*/
+.prop-def-config .choices-section {
+  background: var(--ui-canvas);
+  border: var(--ui-sep) solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  margin: 0;
+  padding: var(--ui-gap-3);
+}
+.prop-def-config .choices-title {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  font-size: var(--ui-fs-2xs);
+  font-weight: 600;
+  color: var(--ui-text-tertiary);
+}
+.prop-def-config .choices-title::before {
+  content: "";
+  width: 3px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--ui-accent);
+  flex: none;
+}
 /* 条件行：摘要按钮 ＋ 清除键同一行；摘要走 `ui-ellipsis`（全文在条件树里） */
 .prop-def-rollup-cond {
   display: inline-flex;
@@ -4379,9 +4406,16 @@
 .choices-gutter {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--ui-gap-2);
   font-size: var(--ui-fs-sm);
   color: var(--ui-text-secondary);
+}
+.choices-gutter-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  min-width: 0;
 }
 /* select 值控件直接占满值槽：选项图标画在块标与菜单里，属性行不再画图标壳。 */
 .choice-restore {

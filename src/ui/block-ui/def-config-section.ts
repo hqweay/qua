@@ -925,6 +925,11 @@ export class DefConfigSection {
         ),
       )
     }
-    return stackedRow('prop-ref-domain-row', t('ui.props.refDomain.label'), value)
+    // 「不限」= 无约束、值只有一条短下拉 ⇒ 一行（标签左、值右），与其它设置行同形；
+    // 有约束 chips 时值会很长，才用整宽堆叠（标签一行、chips 一行）。
+    const domainLabel = t('ui.props.refDomain.label')
+    return domain === undefined
+      ? labeledRow('prop-ref-domain-row', domainLabel, value)
+      : stackedRow('prop-ref-domain-row', domainLabel, value)
   }
 }
