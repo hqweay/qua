@@ -1163,9 +1163,21 @@ export class Layers {
     const pad = 8
     const w = Math.min(Number.parseFloat(box.style.width) || (this.opts?.width ?? 430), window.innerWidth - pad * 2)
     box.style.width = `${w}px`
+    let boxH = box.offsetHeight
+    if (anchor) {
+      // 两侧都放不下这块浮层时把浮层本身夹短到较大的一侧（内部滚动），
+      // 宁可短一点也不要盖住触发它的那颗按钮——盖住 = 点它收不回、自动化也点不到，
+      // 只剩 Esc 一条路。夹取只在真放不下时动 maxHeight，正常落位一个字节不改。
+      const gap = 6
+      const cap = Math.max(window.innerHeight - anchor.bottom - gap - pad, anchor.top - gap - pad)
+      if (boxH > cap && cap > 120) {
+        box.style.maxHeight = `${cap}px`
+        boxH = cap
+      }
+    }
     const at = placeNear({
       boxW: w,
-      boxH: box.offsetHeight,
+      boxH,
       vw: window.innerWidth,
       vh: window.innerHeight,
       anchor,
@@ -1545,11 +1557,26 @@ export class Layers {
       this.closePopover()
       return
     }
+    // 两侧都放不下就把浮层夹短到较大的一侧（内部滚动）：宁可短一点，也不要盖住
+    // 触发它的那颗按钮（盖住 = 点它收不回，只剩 Esc；place() 那条菜单路同理）
+    let boxH = box.offsetHeight
+    if (anchor && this.popPlacement !== 'over') {
+      const gapP = 8
+      const cap = Math.max(window.innerHeight - anchor.bottom - gapP - 8, anchor.top - gapP - 8)
+      if (box.style.maxHeight) {
+        box.style.maxHeight = ''
+        boxH = box.offsetHeight
+      }
+      if (boxH > cap && cap > 120) {
+        box.style.maxHeight = `${cap}px`
+        boxH = cap
+      }
+    }
     const at =
       this.popPlacement === 'over' || this.popPlacement === 'below'
         ? placeNear({
             boxW: box.offsetWidth,
-            boxH: box.offsetHeight,
+            boxH,
             vw: window.innerWidth,
             vh: window.innerHeight,
             anchor,
@@ -1560,7 +1587,7 @@ export class Layers {
           })
         : placeBeside({
             boxW: box.offsetWidth,
-            boxH: box.offsetHeight,
+            boxH,
             vw: window.innerWidth,
             vh: window.innerHeight,
             anchor,

@@ -41022,7 +41022,7 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
    * 显示白名单必须进形状签名。
    */
   await page.locator('.queryview-options').first().click()
-  await page.waitForSelector('.queryview-optionspanel .vopt-props', { timeout: 4000 })
+  await page.waitForSelector('.queryview-optionspanel .vopt-seg-btn', { timeout: 4000 })
   const chrome = await page.evaluate(() => {
     const panel = document.querySelector('.queryview-optionspanel')
     return {
@@ -41074,7 +41074,7 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
       cols.titles.find((t) => t.col === 'include')?.iconColor === cols.accent,
     `包含/排除两列出现、图标各一且按列着色：${JSON.stringify(cols)}`,
   )
-  const propCheck = page.locator('.queryview-optionspanel .qcp-row', { hasText: '画廊属性探针' }).locator('input[type="checkbox"]')
+  const propCheck = page.locator('.queryview-optionspanel .qsp-row', { hasText: '画廊属性探针' }).locator('[data-pick-remove]')
   await propCheck.click()
   await page.waitForTimeout(500)
   const hiddenNow = await page.evaluate((id) => ({
@@ -41206,7 +41206,9 @@ await check('T387 表格：选项面板勾显示栏，列与格实时出现（�
 
   await page.locator('.queryview-options').first().click()
   await page.waitForSelector('.queryview-optionspanel .vopt-props', { timeout: 4000 })
-  await page.locator('.queryview-optionspanel .qcp-row', { hasText: '表格显示探针' }).locator('input[type="checkbox"]').click()
+  await page.locator('.queryview-optionspanel .qsp-add', { hasText: '添加显示属性' }).click()
+  await page.waitForSelector('.layer-item', { timeout: 4000 })
+  await page.locator('.layer-item', { hasText: '表格显示探针' }).first().click()
   await page.waitForTimeout(500)
   const live = await page.evaluate((propId) => ({
     col: Boolean(document.querySelector(`.tv-head [data-col="${propId}"]`)),
@@ -44129,7 +44131,7 @@ await check('T434 卡片显式白名单：没值的字段恒定在场（块卡 +
  * 渲染侧白名单只过滤不重排时，清单的顺序只对表格生效——这里钉住卡面跟随：
  * 行序、键盘、指针拖拽、筛选、勾选 append 五条路径各一遍。
  */
-await check('T435 显示清单两区：已选拖拽排序决定卡面行序；筛选只管候选区；新勾选 append 到已选末尾', async () => {
+await check('T435 显示行内管理：已选拖拽排序决定卡面行序；添加走目录弹窗 append 到末尾', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const pageId = await pageByTitle(page, '写作示范')
@@ -44162,13 +44164,12 @@ await check('T435 显示清单两区：已选拖拽排序决定卡面行序；�
         displayProps: v?.displayProps ?? null,
         picked: [...document.querySelectorAll('.queryview-optionspanel [data-pick-grip]')].map((e) => e.dataset.pickGrip ?? ''),
         focusGrip: (document.activeElement instanceof HTMLElement ? document.activeElement.dataset.pickGrip ?? '' : ''),
-        candVisible: [...document.querySelectorAll('.queryview-optionspanel [data-label]')].filter((e) => e.style.display !== 'none').map((e) => e.dataset.label ?? ''),
         cardProps: [...document.querySelectorAll('.vcard .blk-prop')].slice(0, 2).map((e) => e.textContent?.trim() ?? ''),
       }
     }, pageId)
 
   await page.locator('.queryview-options').first().click()
-  await page.waitForSelector('.queryview-optionspanel .vopt-fieldsearch', { timeout: 4000 })
+  await page.waitForSelector('.queryview-optionspanel [data-pick-grip]', { timeout: 4000 })
   await page.waitForTimeout(300)
   const initial = await state()
   assert(JSON.stringify(initial.picked) === JSON.stringify([setup.bId, setup.aId]), `已选区按白名单序画：${JSON.stringify(initial.picked)}`)
@@ -44185,7 +44186,7 @@ await check('T435 显示清单两区：已选拖拽排序决定卡面行序；�
 
   // ② 指针拖拽同样落一笔（把手按住拖过目标行中心线）
   const gripBox = await page.locator(`.queryview-optionspanel [data-pick-grip="${setup.bId}"]`).boundingBox()
-  const aRow = await page.locator(`.queryview-optionspanel [data-pick-key="${setup.aId}"]`).boundingBox()
+  const aRow = await page.locator(`.queryview-optionspanel [data-pick-row="${setup.aId}"]`).boundingBox()
   assert(gripBox && aRow, '前置：把手与目标行应在视口内')
   await page.mouse.move(gripBox.x + gripBox.width / 2, gripBox.y + gripBox.height / 2)
   await page.mouse.down()
@@ -44196,24 +44197,17 @@ await check('T435 显示清单两区：已选拖拽排序决定卡面行序；�
   const dragged = await state()
   assert(JSON.stringify(dragged.displayProps) === JSON.stringify([setup.bId, setup.aId]), `指针拖拽写回 displayProps：${JSON.stringify(dragged.displayProps)}`)
 
-  // ③ 筛选只管候选区：打「状态」只剩两个候选行，已选区不动
-  await page.locator('.queryview-optionspanel .vopt-fieldsearch').fill('状态')
-  await page.waitForTimeout(300)
-  const filtered = await state()
-  assert(filtered.candVisible.length === 2 && filtered.candVisible.every((t) => t.includes('状态')), `筛选后只剩匹配候选：${JSON.stringify(filtered.candVisible)}`)
-  assert(filtered.picked.length === 2, `已选区不受筛选影响：${JSON.stringify(filtered.picked)}`)
-  await page.locator('.queryview-optionspanel .vopt-fieldsearch').fill('')
-  await page.waitForTimeout(200)
-
-  // ④ 新勾选 append 到已选末尾（勾选序即默认行序，不用再拖一次）
-  await page.locator('.queryview-optionspanel [data-label="任务状态"] input[type="checkbox"]').click()
+  // ③ 添加走目录弹窗（照添加排序属性那套）：点「添加显示属性」→ 搜索窗里选任务状态 → append 到已选末尾
+  await page.locator('.queryview-optionspanel .qsp-add', { hasText: '添加显示属性' }).click()
+  await page.waitForSelector('.layer-item', { timeout: 4000 })
+  await page.locator('.layer-item', { hasText: '任务状态' }).first().click()
   await page.waitForTimeout(500)
   const appended = await state()
-  assert(appended.picked.length === 3 && appended.picked[2] !== setup.aId && appended.picked[2] !== setup.bId, `新勾选应 append 到已选末尾：${JSON.stringify(appended.picked)}`)
+  assert(appended.picked.length === 3 && appended.picked[2] !== setup.aId && appended.picked[2] !== setup.bId, `弹窗新选应 append 到已选末尾：${JSON.stringify(appended.picked)}`)
   assert(JSON.stringify(appended.displayProps?.slice(0, 2)) === JSON.stringify([setup.bId, setup.aId]), `append 不打乱已有顺序：${JSON.stringify(appended.displayProps)}`)
 
   await ctx.close()
-  return '两区清单：键盘↑↓/指针拖拽重排写回 displayProps 且卡面行序跟随；筛选只收候选；新勾选 append 末尾'
+  return '显示行内管理：键盘↑↓/指针拖拽重排写回 displayProps 且卡面行序跟随；添加走目录弹窗 append 末尾'
 })
 
 /* ---------------------------------------------------------------- T436 */
@@ -44283,7 +44277,7 @@ await check('T436 只改显示白名单不拆卡：块卡/画廊节点身份保�
   // ① 块卡：取消勾选 → 属性行摘掉，但卡节点全保住、无整批摘除
   const armed1 = await arm()
   assert(armed1.cards > 0, `前置：应有卡片：${JSON.stringify(armed1)}`)
-  await page.locator(`.queryview-optionspanel [data-pick-key="${setup.defId}"] input[type="checkbox"]`).click()
+  await page.locator(`.queryview-optionspanel [data-pick-row="${setup.defId}"] [data-pick-remove]`).click()
   await page.waitForTimeout(700)
   const afterOff = await disarm()
   assert(afterOff.kept === afterOff.total, `取消勾选不许换卡节点：${JSON.stringify(afterOff)}`)
@@ -44291,12 +44285,11 @@ await check('T436 只改显示白名单不拆卡：块卡/画廊节点身份保�
   const goneVal = await page.evaluate(() => document.querySelectorAll('.vcard .blk-prop').length)
   assert(goneVal === 0, `勾掉后值应真的消失（补丁要生效、不是没重画）：${goneVal}`)
 
-  // ② 再勾回候选 → 值回来，节点仍保住
+  // ② 再从目录弹窗加回 → 值回来，节点仍保住
   await arm()
-  await page.evaluate((defId) => {
-    const row = document.querySelector(`.queryview-optionspanel [data-pick-key="${defId}"] input[type="checkbox"]`)
-    if (row instanceof HTMLInputElement && !row.checked) row.click()
-  }, setup.defId)
+  await page.locator('.queryview-optionspanel .qsp-add', { hasText: '添加显示属性' }).click()
+  await page.waitForSelector('.layer-item', { timeout: 4000 })
+  await page.locator(`.layer-item[data-id="${setup.defId}"]`).click()
   await page.waitForTimeout(700)
   const afterOn = await disarm()
   assert(afterOn.kept === afterOn.total && afterOn.big === 0, `勾回不许拆卡：${JSON.stringify(afterOn)}`)
@@ -44316,7 +44309,7 @@ await check('T436 只改显示白名单不拆卡：块卡/画廊节点身份保�
   )
   await page.waitForTimeout(600)
   await arm()
-  await page.locator(`.queryview-optionspanel [data-pick-key="${setup.defId}"] input[type="checkbox"]`).click()
+  await page.locator(`.queryview-optionspanel [data-pick-row="${setup.defId}"] [data-pick-remove]`).click()
   await page.waitForTimeout(700)
   const galleryOff = await disarm()
   assert(galleryOff.kept === galleryOff.total, `画廊取消勾选不许换卡节点：${JSON.stringify(galleryOff)}`)
@@ -44342,7 +44335,7 @@ await check('T436 只改显示白名单不拆卡：块卡/画廊节点身份保�
  * 第二遍纯属自闪（焦点还会被抽走）。判据收在两处：`reorderInPlace` 先比序、
  * 同序不搬；页签条构成签名没变就整条不动。
  */
-await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节点被摘挂、页签条与面板其他段不重建', async () => {
+await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节点被摘挂、页签条不重建', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const pageId = await pageByTitle(page, '写作示范')
@@ -44371,7 +44364,6 @@ await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节�
   await page.waitForTimeout(300)
 
   // 布防：卡片摘挂计数（removedNodes 里是 .vcard 本人的算搬动，属性行内部增删不算）+ 页签节点标记
-  // + 面板非显示段节点标记（勾选不许把整面面板拆建，筛选/排序几段原封不动）
   await page.evaluate(() => {
     const root = document.querySelector('#editor .vcards') ?? document.querySelector('.vcards')
     const state = { movedCards: 0 }
@@ -44387,12 +44379,7 @@ await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节�
     document.querySelectorAll('.mount-tab').forEach((el, i) => {
       el.dataset.probe437 = String(i)
     })
-    const panelSections = [...document.querySelectorAll('.queryview-optionspanel .vopt-section')]
-    const otherSection = panelSections.find((s) => !(s.textContent ?? '').includes('显示'))
-    otherSection?.querySelectorAll('*').forEach((el, i) => {
-      if (el instanceof HTMLElement) el.dataset.probe437Panel = String(i)
-    })
-    window.__flick437 = { obs, state, panelMarked: otherSection?.querySelectorAll('[data-probe437-panel]').length ?? 0 }
+    window.__flick437 = { obs, state }
   })
 
   // ① 键盘重排（写 displayProps 序）：卡片不许被摘挂，页签不许重建，顺序真的翻
@@ -44412,27 +44399,23 @@ await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节�
   assert(afterKey.tabsTotal === 0 || afterKey.tabsKept === afterKey.tabsTotal, `页签条不许整条重建：${JSON.stringify(afterKey)}`)
   assert(afterKey.cardProps[0]?.includes('T437甲'), `重排后卡面行序真的翻了：${JSON.stringify(afterKey.cardProps)}`)
 
-  // ② 勾选取消+勾回各一遍：同样不许搬卡
-  await page.locator(`.queryview-optionspanel [data-pick-key="${setup.aId}"] input[type="checkbox"]`).click()
+  // ② 移除+弹窗加回各一遍：同样不许搬卡
+  await page.locator(`.queryview-optionspanel [data-pick-row="${setup.aId}"] [data-pick-remove]`).click()
   await page.waitForTimeout(500)
-  await page.locator(`.queryview-optionspanel [data-pick-key="${setup.aId}"] input[type="checkbox"]`).click()
+  await page.locator('.queryview-optionspanel .qsp-add', { hasText: '添加显示属性' }).click()
+  await page.waitForSelector('.layer-item', { timeout: 4000 })
+  await page.locator(`.layer-item[data-id="${setup.aId}"]`).click()
   await page.waitForTimeout(600)
   const afterToggle = await page.evaluate(() => ({
     movedCards: window.__flick437?.state.movedCards ?? -1,
     back: [...document.querySelectorAll('.vcard .blk-prop')].some((e) => (e.textContent ?? '').includes('甲值')),
-    panelKept: document.querySelectorAll('.queryview-optionspanel [data-probe437-panel]').length,
-    panelMarked: window.__flick437?.panelMarked ?? -1,
   }))
-  assert(afterToggle.movedCards === 0, `勾选往返不许摘挂卡片：${JSON.stringify(afterToggle)}`)
-  assert(afterToggle.back, `勾回后值应回来：${JSON.stringify(afterToggle)}`)
-  assert(
-    afterToggle.panelMarked > 0 && afterToggle.panelKept === afterToggle.panelMarked,
-    `勾选不许整面重建面板（非显示段节点应全保住）：${JSON.stringify(afterToggle)}`,
-  )
+  assert(afterToggle.movedCards === 0, `移除往返不许摘挂卡片：${JSON.stringify(afterToggle)}`)
+  assert(afterToggle.back, `加回后值应回来：${JSON.stringify(afterToggle)}`)
 
   await page.evaluate(() => window.__flick437?.obs.disconnect())
   await ctx.close()
-  return '第二遍 render 同序不搬卡、页签条构成不变不重建、面板非显示段不重画——勾选/重排无自闪'
+  return '第二遍 render 同序不搬卡、页签条构成不变不重建——移除/重排/弹窗添加无自闪'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

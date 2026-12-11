@@ -485,38 +485,13 @@ select.qt-value {
   gap: var(--ui-gap-1);
   padding-inline-start: var(--ui-gap-1);
 }
-/* 显示清单两区：已选在上（可拖排序）、候选在下（筛选定位）。
-   把手只在已选行出现；候选行留同宽空气轨，两区的名字列仍对齐成一条线 */
-.vopt-zone-head {
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-text-tertiary);
-  margin-top: var(--ui-gap-1);
-}
+/* 显示段空态提示（还没选任何字段时add上方的一句） */
 .vopt-zone-empty {
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
   padding-inline-start: var(--ui-gap-1);
 }
-.vopt-fieldsearch {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  padding: var(--ui-gap-1) var(--ui-gap-2);
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface);
-  color: var(--ui-text);
-  font: inherit;
-  font-size: var(--ui-fs-xs);
-}
-.vopt-rail {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  min-height: 1px;
-}
+/* 换位把手：显示行与排序行共用（拖拽＋键盘 ↑/↓ 的那一副手势） */
 .vopt-grip {
   display: inline-flex;
   align-items: center;
@@ -538,16 +513,16 @@ select.qt-value {
 .vopt-grip:active {
   cursor: grabbing;
 }
-.qcp-row[data-dragging='1'] {
+.qsp-row[data-dragging='1'] {
   opacity: 0.55;
 }
-.qcp-row[data-drop-before='1'] {
+.qsp-row[data-drop-before='1'] {
   box-shadow: inset 0 2px 0 var(--ui-accent);
 }
 
 /* ---------------------------------------------------------------- 排序面板
    与条件树同一张卡片语言：就地展开的一行，不是浮层。
-   成员顺序是多键，行序即优先级——↑／↓给唯一的确定性换位（拖序归观感轮）。 */
+   成员顺序是多键，行序即优先级——行首把手拖拽/↑↓换位（与显示段同一副手势）。 */
 .queryview-sortpanel {
   margin: var(--ui-gap-1) 0 var(--ui-gap-2);
   padding: var(--ui-gap-2) var(--ui-gap-3);
@@ -580,15 +555,6 @@ select.qt-value {
   display: flex;
   gap: var(--ui-gap-1);
   margin-inline-start: auto;
-}
-
-/* 列管理面板：与排序面板同卡片、同节奏；一行一列，勾选即落盘（无「应用」步） */
-.qcp-row {
-  display: flex;
-  align-items: center;
-  gap: var(--ui-gap-2);
-  min-width: 0;
-  cursor: pointer;
 }
 
 .qsp-ops button {
