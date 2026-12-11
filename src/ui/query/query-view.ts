@@ -466,6 +466,8 @@ export interface ViewHostEls {
   editor: HTMLElement
   /** 表格分支 */
   table: HTMLElement
+  /** 待定占位（候选未装齐时代替空态/空白）：呼吸「正在载入…」，与真空结果分形 */
+  pending: HTMLElement
   /**
    * 空态的主动作（「还没有条件」才有）：点击就地展开条件树。
    * 不进装配序、由空态渲染按需挂进大纲分支的槽——挂早了会排在岛根上面。
@@ -563,7 +565,11 @@ export function createViewHostEls(): ViewHostEls {
   const table = document.createElement('div')
   table.className = 'queryview-table'
   table.hidden = true
-  body.append(editor, table)
+  const pending = document.createElement('p')
+  pending.className = 'queryview-pending prop-pending'
+  pending.hidden = true
+  pending.setAttribute('aria-busy', 'true')
+  body.append(editor, table, pending)
 
   const emptyAdd = document.createElement('button')
   emptyAdd.type = 'button'
@@ -592,6 +598,7 @@ export function createViewHostEls(): ViewHostEls {
     hiddenNote,
     editor,
     table,
+    pending,
     emptyAdd,
   }
 }
@@ -729,6 +736,8 @@ export class ViewHost {
   private cursor: string | null = null
   /** 候选流到底了（再问只会是空页） */
   private streamDone = false
+  /** 候选流中途失败（已报实话，不再是「在装」——待定占位退场，画真实空态） */
+  private streamFailed = false
   /** 一页一页补的串行闸：前一页没回来不发下一问 */
   private filling = false
   /** 补页期间条件又变了：收尾后再补一轮（否则会停在旧条件的那一页上） */
@@ -1370,6 +1379,19 @@ export class ViewHost {
    * 装配层在每次装载之后叫一次：**画法变了就换分支**（激活视图被命令改过），
    * 没变就只把数据对齐（不整表重排 —— 那是「滚动一下整表重建」的来源）。
    */
+  /**
+   * **面板待定**：候选未装齐且屏上还没有可留住的答案（首开/换条件后零命中且流未到底）。
+   *
+   * 这一窗画待定占位而非空白/零条——空白在装载期读作「没有结果」，是谎报；
+   * 到底或第一页带回命中后转正常画法（非排序逐页追加是流式，保留）。
+   * 刷新中（`pendingRefresh`）旧答案在屏上，不算待定；流失败报过实话后退回真空态。
+   */
+  private panelPending(): boolean {
+    if (this.deps.derived || !this.deps.loadCandidateWindow) return false
+    if (this.streamDone || this.streamFailed || this.pendingRefresh !== null) return false
+    return (this.frozen?.hits.length ?? 0) === 0
+  }
+
   sync(force = false): void {
     this.bindPageScroll()
     const b = this.deps.host()
@@ -1390,6 +1412,19 @@ export class ViewHost {
     // 查询源：条件/上下文变了就重算冻结结果（不写块、不进撤销）
     // 派生栏是**只读关系视图**：不冻结、不标 stale —— 它每次都是现算的
     if (!this.deps.derived && this.source.kind === 'query') this.ensureFrozen()
+    // 待定：候选未装齐且无答案可留 → 画占位（呼吸「正在载入…」＋条数待定），不画空白/零条
+    if (this.panelPending()) {
+      this.paintChrome(b, view)
+      this.els.count.textContent = '—'
+      this.els.count.classList.add('prop-pending')
+      this.els.count.setAttribute('aria-busy', 'true')
+      this.els.pending.textContent = t('ui.query.loading')
+      this.els.pending.hidden = false
+      this.els.editor.hidden = true
+      this.els.table.hidden = true
+      return
+    }
+    this.els.pending.hidden = true
     if (mode !== this.mode) this.selection?.clear()
     if (force || mode !== this.mode) {
       this.mode = mode
@@ -1569,6 +1604,7 @@ export class ViewHost {
       return
     }
     this.filling = true
+    this.streamFailed = false
     try {
       do {
         this.fillAgain = false
@@ -1616,7 +1652,9 @@ export class ViewHost {
         }
       } while (this.fillAgain && !this.streamDone)
     } catch (e) {
-      // 流中途出错：回滚到刷新前的答案（屏幕本来就停在它上，不用画），说一句实话
+      // 流中途出错：回滚到刷新前的答案（屏幕本来就停在它上，不用画），说一句实话；
+      // 待定占位随之退场（失败不是「还在装」），画真实空态
+      this.streamFailed = true
       if (this.pendingRefresh !== null) {
         this.frozen = this.pendingRefresh
         this.pendingRefresh = null
@@ -1821,6 +1859,9 @@ export class ViewHost {
     this.maskIds = !derived && src.kind === 'children' && view !== null ? maskIdsOf(view.filter, this.deps.kb) : null
     const n = this.rowCount()
     this.els.count.textContent = query ? t('ui.query.count', { count: n }) : t('ui.view.count', { count: n })
+    // 待定样式只在 panelPending 分支挂上，正常画法每次从这里摘掉（count 元素长驻）
+    this.els.count.classList.remove('prop-pending')
+    this.els.count.removeAttribute('aria-busy')
     // 「已隐藏 N 项」：筛掉 ≠ 删除，给一句实话；点击＝清除掩码（退路一眼可及）
     if (this.maskIds && src.kind === 'children') {
       const raw = childrenRecords(src.blockId, this.deps.kb).length
