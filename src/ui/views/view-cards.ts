@@ -30,6 +30,7 @@ import {
   hasLiveChildren,
   nextCycleValue,
   displayDeriveOf,
+  inlineReferrersOf,
   toggleChildrenCollapsed,
   typeDeclOf,
   blockLabel,
@@ -646,7 +647,7 @@ export class ViewCards {
     if (c !== null && c.structureRev === store.structureRevision && c.propsRev === store.propsRevision && c.index === index) {
       return c.derive
     }
-    const derive = displayDeriveOf(store.blocks, index.blocks)
+    const derive = displayDeriveOf(store.blocks, index.blocks, undefined, { referrersOf: inlineReferrersOf(index) })
     this.deriveCache = { structureRev: store.structureRevision, propsRev: store.propsRevision, index, derive }
     return derive
   }

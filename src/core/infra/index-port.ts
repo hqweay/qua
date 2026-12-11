@@ -1246,6 +1246,27 @@ export function relationsTo(index: Index, targetId: string): readonly RelationEd
   return index.relations.get(targetId) ?? []
 }
 
+/**
+ * **指向这一块的正文引用来源**（活索引读面）：汇总域 `throughRefs` 的反向门用。
+ *
+ * 为什么必须读索引而不是森林快照：引用边住在**正文**里，敲一个 `[[X]]` 只推
+ * `store.revision`，不推结构/属性修订号——按修订号缓存的显示派生拿到的会是一张
+ * 旧边表（「新敲的引用不生效，切一下定义才生效」）。索引是每次写原地维护的。
+ */
+export function inlineReferrersOf(index: Index): (id: string) => readonly Block[] {
+  return (id) => {
+    const edges = index.relations.get(id)
+    if (!edges || edges.length === 0) return []
+    const out: Block[] = []
+    for (const e of edges) {
+      if (e.kind !== 'inline') continue
+      const b = lookupBlock(index, e.from)
+      if (b) out.push(b)
+    }
+    return out
+  }
+}
+
 /** 某个源块发出的所有关系边（出向） */
 export function relationsFrom(index: Index, sourceId: string): readonly RelationEdge[] {
   return index.outgoing.get(sourceId) ?? []
@@ -1485,8 +1506,7 @@ function specContextOf(
       return evaluateRollup(rollupHost, rollup, {
         matches: matcher.matches,
         childrenOf,
-        // 透传域要按 id 取目标块：索引已有全库 byId，不另建表
-        blockOf: (id) => lookupBlock(index, id),
+        referrersOf: inlineReferrersOf(index),
         fields,
       })
     }

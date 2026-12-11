@@ -444,7 +444,7 @@ export const MSG = {
   'ui.props.rollup.domain.children': '直接子块',
   'ui.props.rollup.domain.descendants': '全部后代',
   'ui.props.rollup.throughRefs': '沿传递型引用展开',
-  'ui.props.rollup.throughRefsHint': '这一块自己或子块是「正文只有一枚引用」的块时，数它指向的块的子块（多跳、防环；悬空引用按普通子块算）',
+  'ui.props.rollup.throughRefsHint': '别的块如果只是「正文只有一枚引用」地指向这一块，它下面的子块也算这一块的子块（多跳、防环）',
   'ui.props.rollup.measure': '算哪些',
   'ui.props.rollup.measure.count': '计数',
   'ui.props.rollup.measure.sum': '求和',

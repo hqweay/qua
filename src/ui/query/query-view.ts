@@ -81,6 +81,7 @@ import {
   fieldTableOf,
   readField,
   displayDeriveOf,
+  inlineReferrersOf,
   type FieldTable,
   quickFilterCandidates,
   viewQuickFilterCandidates,
@@ -2889,7 +2890,9 @@ export class ViewHost {
     if (cached && cached.structureRev === store.structureRevision && cached.propsRev === store.propsRevision) {
       return cached.fields
     }
-    const fields = displayDeriveOf(store.blocks, store.index.blocks, this.deps.today?.() ?? todayISO()).fields
+    const fields = displayDeriveOf(store.blocks, store.index.blocks, this.deps.today?.() ?? todayISO(), {
+      referrersOf: inlineReferrersOf(store.index),
+    }).fields
     this.recordFields = { structureRev: store.structureRevision, propsRev: store.propsRevision, fields }
     return fields
   }

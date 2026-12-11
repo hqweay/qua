@@ -24,6 +24,7 @@ import {
   readRollup,
   ROLLUP_PROP,
   rollupEvaluatorOf,
+  rollupForestFaceOf,
   runQuery,
   SELF,
   type Block,
@@ -40,30 +41,10 @@ function envOf(forest: readonly Block[]): QueryEnv {
   return { refSources: () => undefined, tags: new Map(), fields: fieldTableOf(forest) }
 }
 
-function blockIndexOf(forest: readonly Block[]): Map<string, Block> {
-  const byId = new Map<string, Block>()
-  const seen = new Set<string>()
-  const walk = (blocks: readonly Block[]): void => {
-    for (const b of blocks) {
-      if (seen.has(b.id)) continue
-      seen.add(b.id)
-      byId.set(b.id, b)
-      walk(b.children)
-    }
-  }
-  walk(forest)
-  return byId
-}
-
 function ctxOf(forest: readonly Block[], fields = fieldTableOf(forest)) {
   const matcher = createMatcher(forest, envOf(forest))
-  const byId = blockIndexOf(forest)
-  return {
-    matches: matcher.matches,
-    childrenOf: (id: string) => byId.get(id)?.children ?? [],
-    blockOf: (id: string) => byId.get(id),
-    fields,
-  }
+  const face = rollupForestFaceOf(forest)
+  return { matches: matcher.matches, childrenOf: face.childrenOf, referrersOf: face.referrersOf, fields }
 }
 
 function doneDef(): Block {
@@ -242,106 +223,84 @@ test('属性定义块及其子树不进域', () => {
 
 /* ------------------------------------------------------------ 沿传递型引用展开 */
 
-/** 一扇门：正文只有一枚引用（传递型引用）；不给 `to` ＝ 悬空引用 */
-function portalTo(to?: string): Block {
-  return mkBlock([{ id: `ref-${Math.random().toString(16).slice(2)}`, t: 'ref', ...(to === undefined ? {} : { to }) }])
+/** 一扇门：正文只有一枚引用（传递型引用） */
+function portalTo(to: string): Block {
+  return mkBlock([{ id: `ref-${Math.random().toString(16).slice(2)}`, t: 'ref', to }])
 }
 
-test('throughRefs：宿主自己是一扇门时，数它指向的块的子块', () => {
-  const list = mkBlock('清单')
-  list.children = [task(true), task(false)]
-  const host = portalTo(list.id)
+test('throughRefs：指向宿主的引用，名下的子块算宿主的子块（用户用例）', () => {
+  const host = mkBlock('块A')
+  const door = portalTo(host.id)
+  door.children = [task(true), task(false)]
   const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
   assert.ok(spec)
-  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, list)))
-  assert.deepEqual(r.detail, { done: 1, total: 2 }, '透传是全程的：根是门时，目标的子块就是它的子块')
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, door)))
+  assert.deepEqual(r.detail, { done: 1, total: 2 }, '[[块A]] 名下的子块就是块A的子块')
 })
 
-test('throughRefs 关闭时，宿主是门也只数它自己的结构子块', () => {
-  const list = mkBlock('清单')
-  list.children = [task(true)]
-  const host = portalTo(list.id)
+test('throughRefs 关闭：指向宿主的门不贡献子块', () => {
+  const host = mkBlock('块A')
+  const door = portalTo(host.id)
+  door.children = [task(true)]
   const spec = readRollup(progressDef())
   assert.ok(spec)
-  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, list)))
-  assert.deepEqual(r.detail, { done: 0, total: 0 }, '不勾选时门不展开')
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, door)))
+  assert.deepEqual(r.detail, { done: 0, total: 0 })
 })
 
-test('throughRefs：宿主自指 ⇒ cycle', () => {
-  const host = mkBlock('自指')
-  host.content = [{ id: 'self-ref', t: 'ref', to: host.id }] as typeof host.content
-  const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
-  assert.ok(spec)
-  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host)))
-  assert.equal(r.error, 'cycle')
-})
-
-test('throughRefs：门不是内容——数它指向的块的子块，门本身不进分母', () => {
+test('throughRefs：自己的结构子块与门的子块并集', () => {
   const host = mkBlock('项目')
-  const list = mkBlock('清单')
-  list.children = [task(true), task(false)]
-  host.children = [portalTo(list.id)]
+  host.children = [task(true)]
+  const door = portalTo(host.id)
+  door.children = [task(false)]
   const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
   assert.ok(spec)
-  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, list)))
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, door)))
   assert.deepEqual(r.detail, { done: 1, total: 2 })
 })
 
-test('throughRefs：多跳沿链（门→门→清单）', () => {
+test('throughRefs：descendants 把门下整棵子树算进来', () => {
   const host = mkBlock('项目')
-  const list = mkBlock('清单')
-  list.children = [task(true)]
-  const inner = portalTo(list.id)
-  host.children = [portalTo(inner.id)]
-  const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
+  const door = portalTo(host.id)
+  const group = mkBlock('分组')
+  group.children = [task(true)]
+  door.children = [group]
+  const spec = readRollup(progressDef({ domain: { kind: 'descendants', throughRefs: true } }))
   assert.ok(spec)
-  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, list, inner)))
-  assert.deepEqual(r.detail, { done: 1, total: 1 })
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, door)))
+  assert.deepEqual(r.detail, { done: 1, total: 2 }, '分组与门下的任务都在子树里')
 })
 
-test('throughRefs：门自己的子块不在域里（门是门，不是内容）', () => {
+test('throughRefs：门自身不进候选（正文只有引用的块不是内容）', () => {
   const host = mkBlock('项目')
-  const list = mkBlock('清单')
-  list.children = [task(false)]
-  const door = portalTo(list.id)
-  door.children = [task(true)] // 门自己的子块：不是它指向的内容
+  const door = portalTo('别处')
+  door.children = [task(true)]
   host.children = [door]
   const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
   assert.ok(spec)
-  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, list)))
-  assert.deepEqual(r.detail, { done: 0, total: 1 })
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, door)))
+  assert.deepEqual(r.detail, { done: 0, total: 0 }, '门是门，不是内容行')
 })
 
-test('throughRefs：两扇门指向同一目标，目标子块只数一次', () => {
+test('throughRefs：指向别处的门不算（只认指向宿主的门）', () => {
   const host = mkBlock('项目')
+  const elsewhere = mkBlock('别处')
+  const door = portalTo(elsewhere.id)
+  door.children = [task(true)]
+  const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
+  assert.ok(spec)
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, elsewhere, door)))
+  assert.deepEqual(r.detail, { done: 0, total: 0 }, '不指向宿主 ⇒ 不进宿主的域')
+})
+
+test('throughRefs：宿主自己是门也不跟出去数目标（看的是指向自己的门）', () => {
   const list = mkBlock('清单')
   list.children = [task(true)]
-  host.children = [portalTo(list.id), portalTo(list.id)]
+  const host = portalTo(list.id)
   const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
   assert.ok(spec)
   const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, list)))
-  assert.deepEqual(r.detail, { done: 1, total: 1 })
-})
-
-test('throughRefs：悬空引用不透传（门没有方向，按普通子块算）', () => {
-  const host = mkBlock('项目')
-  host.children = [portalTo()]
-  const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
-  assert.ok(spec)
-  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host)))
-  assert.deepEqual(r.detail, { done: 0, total: 1 })
-})
-
-test('throughRefs：引用成环 ⇒ cycle，不无限递归', () => {
-  const host = mkBlock('项目')
-  const page = mkBlock('页')
-  const door = portalTo(page.id)
-  page.children = [door]
-  host.children = [door]
-  const spec = readRollup(progressDef({ domain: { kind: 'children', throughRefs: true } }))
-  assert.ok(spec)
-  const r = evaluateRollup(host, spec, ctxOf(forestOf(doneDef(), progressDef(), host, page)))
-  assert.equal(r.error, 'cycle')
+  assert.deepEqual(r.detail, { done: 0, total: 0 })
 })
 
 test('throughRefs：形状只收 `true`；`false` 与缺席同义', () => {
@@ -376,7 +335,7 @@ test('成环 ⇒ cycle，不无限递归', () => {
   const ctx = {
     matches: () => true,
     childrenOf: (id: string) => (id === host.id ? [child] : id === child.id ? [host] : []),
-    blockOf: (id: string) => (id === host.id ? host : id === child.id ? child : undefined),
+    referrersOf: () => [],
     fields: fieldTableOf([doneDef(), progressDef()]),
   }
   const r = evaluateRollup(host, spec, ctx)
@@ -463,17 +422,35 @@ test('readField：没注入求值器 ⇒ 有这一栏、值不可用（不猜 0�
   assert.equal(read.detail, undefined)
 })
 
-test('MemoryKb.fieldsOf + throughRefs：门后目标子块参与计数（真机读面同一条路）', () => {
-  const host = mkBlock('项目', { props: { _ownProps: ['progress'] } })
-  const list = mkBlock('清单')
-  list.children = [task(true), task(false)]
-  host.children = [portalTo(list.id)]
+test('MemoryKb.fieldsOf + throughRefs：指向宿主的门的子块进抽屉读面', () => {
+  const host = mkBlock('块A', { props: { _ownProps: ['progress'] } })
+  const door = portalTo(host.id)
+  door.children = [task(true), task(false)]
   const def = progressDef({ domain: { kind: 'children', throughRefs: true } })
-  const store = new BlockStore([doneDef(), def, host, list])
+  const store = new BlockStore([doneDef(), def, host, door])
   const kb = new MemoryKb(store)
   const row = kb.fieldsOf(host.id).find((r) => r.propId === 'progress')
   assert.ok(row)
-  assert.deepEqual(row.detail, { done: 1, total: 2 }, '抽屉读面也沿门展开')
+  assert.deepEqual(row.detail, { done: 1, total: 2 }, '抽屉读面也认指向宿主的门')
+})
+
+test('MemoryKb.fieldsOf + throughRefs：后敲的引用也当场生效（引用边不进缓存键）', () => {
+  const host = mkBlock('块A', { props: { _ownProps: ['progress'] } })
+  const door = mkBlock('引用块')
+  door.children = [task(true)]
+  const def = progressDef({ domain: { kind: 'children', throughRefs: true } })
+  const store = new BlockStore([doneDef(), def, host, door])
+  const kb = new MemoryKb(store)
+  const first = kb.fieldsOf(host.id).find((r) => r.propId === 'progress')
+  assert.deepEqual(first?.detail, { done: 0, total: 0 }, '起初还没有引用')
+  // 只改正文：不推结构/属性修订号——按快照建的入向边表会停在旧状态
+  kb.tx((tx) =>
+    tx.patch(door.id, (b) => {
+      b.content = [{ id: 'r-late', t: 'ref', to: host.id }] as typeof b.content
+    }),
+  )
+  const second = kb.fieldsOf(host.id).find((r) => r.propId === 'progress')
+  assert.deepEqual(second?.detail, { done: 1, total: 1 }, '活索引的 referrers 当场看得见新引用')
 })
 
 test('MemoryKb.fieldsOf：属性面板的读面也注入求值器（不再显示「—」）', () => {

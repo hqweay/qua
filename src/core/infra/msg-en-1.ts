@@ -370,7 +370,7 @@ export const EN1 = {
   'ui.props.rollup.domain.children': 'Direct children',
   'ui.props.rollup.domain.descendants': 'All descendants',
   'ui.props.rollup.throughRefs': 'Along transitive refs',
-  'ui.props.rollup.throughRefsHint': 'When this block or a child is a block whose content is only one reference, count the children of the block it points to (multi-hop, cycle-safe; dangling refs count as ordinary children)',
+  'ui.props.rollup.throughRefsHint': 'When another block merely references this block (its content is only that reference), the children under it count as this block\'s children (multi-hop, cycle-safe)',
   'ui.props.rollup.measure': 'Measure',
   'ui.props.rollup.measure.count': 'Count',
   'ui.props.rollup.measure.sum': 'Sum',

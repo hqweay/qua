@@ -22,7 +22,7 @@
 import { isPropDefBlock, type Block } from './model/model.ts'
 import type { QueryNode } from './query/query.ts'
 import { readField, ROLLUP_PROP, type FieldTable } from './props/props.ts'
-import { transparentRefHop, type RefLookup } from './relations/transparent-ref.ts'
+import { passThroughRefTarget } from './relations/transparent-ref.ts'
 
 /**
  * 域：直接子块／全部后代。
@@ -81,8 +81,11 @@ export interface RollupContext {
   matches: (node: QueryNode, block: Block) => boolean
   /** 一个块的直接子块（可见树口径：调用方负责排除属性定义的子树） */
   childrenOf: (blockId: string) => readonly Block[]
-  /** 按 id 取块：`throughRefs` 沿传递型引用走一跳要目标块本身 */
-  blockOf: (id: string) => Block | undefined
+  /**
+   * **指向这一块的正文引用来源**（按 id 取块）：`throughRefs` 反向找「门」用。
+   * 只收正文引用边（`inline`）；属性引用／嵌入不是传递型引用。
+   */
+  referrersOf: (id: string) => readonly Block[]
   /** 读 `sum`／`avg` 的源属性；`rollups` 里的定义不参与（v1 不做汇总的汇总） */
   fields: FieldTable
   /** 域节点上限；超限返回 `too-large`，不静默算一半 */
@@ -156,13 +159,6 @@ export function isRollupValue(v: unknown): boolean {
   return parseRollup(v) !== undefined
 }
 
-/** 门的解析结果：开向哪个内容块 / 成环 / 目标已展开过 / 不是门（含悬空） */
-type DoorResult =
-  | { kind: 'open'; block: Block }
-  | { kind: 'cycle' }
-  | { kind: 'skip' }
-  | { kind: 'plain' }
-
 /** 域节点；属性定义块及其子树不是内容行 */
 function domainBlocks(
   host: Block,
@@ -173,42 +169,15 @@ function domainBlocks(
   const out: Block[] = []
   /** 已输出的候选（去重） */
   const seen = new Set<string>()
-  /** 已展开过「子族」的根：多扇门指向同一目标时只展开一次 */
+  /** 已展开过「子族」的根（宿主与每扇门各展开一次） */
   const expanded = new Set<string>()
-  /** 当前路径：结构环与引用环都靠它 */
+  /** 当前结构路径：结构环靠它 */
   const visiting = new Set<string>()
   let cycle = false
-  const lookup: RefLookup = { get: ctx.blockOf }
   const limit = domain.kind === 'descendants' ? domain.depth : undefined
+  const through = domain.throughRefs === true
 
-  /**
-   * 门真正指向的内容块：沿透传链走到第一个「不是门」的块。
-   *
-   * 悬空引用不算门（`plain`：按普通子块数）；成环或目标已展开过都不贡献候选——
-   * 门本身不是内容，重复展开会让同一个目标被数两遍。
-   */
-  const resolveDoor = (door: Block): DoorResult => {
-    const first = transparentRefHop(door, lookup, { seen: visiting })
-    if (first.kind === 'cycle') return { kind: 'cycle' }
-    if (first.kind !== 'target') return { kind: 'plain' }
-    let content = first.target
-    const path = new Set(visiting).add(door.id)
-    for (;;) {
-      // 属性定义块及其子树不是内容行：门指向定义块时不展开（与 family 的同一条判据）
-      if (isPropDefBlock(content) || expanded.has(content.id)) return { kind: 'skip' }
-      const hop = transparentRefHop(content, lookup, { seen: path })
-      if (hop.kind === 'cycle') return { kind: 'cycle' }
-      if (hop.kind !== 'target') return { kind: 'open', block: content }
-      path.add(hop.target.id)
-      content = hop.target
-    }
-  }
-
-  /**
-   * 展开一个「子族」：`id` 的直接子块各算一个候选（`descendants` 递归下去）。
-   * 门占的是它目标子族的位置——所以展开目标的子族用**同一个 depth**（门是透明的，
-   * 不计一层）。
-   */
+  /** 展开一个结构子族：`id` 的直接子块各算一个候选（`descendants` 递归下去） */
   const family = (id: string, depth: number): void => {
     if (out.length >= max) return
     if (visiting.has(id)) {
@@ -221,44 +190,41 @@ function domainBlocks(
     for (const child of ctx.childrenOf(id)) {
       if (out.length >= max) break
       if (isPropDefBlock(child)) continue
-      if (domain.throughRefs === true) {
-        const door = resolveDoor(child)
-        if (door.kind === 'cycle') {
-          cycle = true
-          continue
-        }
-        if (door.kind === 'skip') continue
-        if (door.kind === 'open') {
-          family(door.block.id, depth)
-          continue
-        }
-        // `plain`：不是门（或悬空）⇒ 落到下面按普通子块数
-      }
       if (visiting.has(child.id)) {
         cycle = true
         continue
       }
-      if (seen.has(child.id)) continue
-      seen.add(child.id)
-      out.push(child)
+      /**
+       * **门不是内容**：勾了 `throughRefs` 时，正文只有一枚引用的块自身不进候选
+       * （它的结构子块在 `descendants` 下仍按原深度递归——父是门不改变子块的层）。
+       */
+      const door = through && passThroughRefTarget(child) !== null
+      if (!door && !seen.has(child.id)) {
+        seen.add(child.id)
+        out.push(child)
+      }
       if (domain.kind === 'descendants' && (limit === undefined || depth + 1 < limit)) {
         family(child.id, depth + 1)
       }
     }
     visiting.delete(id)
   }
+
   /**
-   * **宿主自己也可能是一扇门**（正文只有一枚引用）。透明是全程的：宿主是门时，
-   * 它指向的块的子块就是它的子块。先解析根，再展开子族——不要先数宿主自己的
-   * 结构子块再清掉，那条路会白走一趟、还可能把宿主子树里的结构环误报成错误。
+   * **宿主 ＋ 指向宿主的每一扇门**，各展开一支结构子族。
+   *
+   * 「传递型引用的子块」读的是**反方向**：不是跟出门去看目标有什么，而是把
+   * 「正文只有 `[[宿主]]`」的那些块名下的子块收进来。判据与容纳链一致——门的目标
+   * 在链上插在门与门的子块之间，所以门的子块就是宿主的子块（`children` 档）
+   * ／宿主子树的一部分（`descendants` 档）。
    */
-  let rootId = host.id
-  if (domain.throughRefs === true) {
-    const door = resolveDoor(host)
-    if (door.kind === 'cycle') return { blocks: [], error: 'cycle' }
-    if (door.kind === 'open') rootId = door.block.id
+  const roots: Block[] = [host]
+  if (through) {
+    for (const ref of ctx.referrersOf(host.id)) {
+      if (ref.id !== host.id && passThroughRefTarget(ref) === host.id) roots.push(ref)
+    }
   }
-  family(rootId, 0)
+  for (const root of roots) family(root.id, 0)
   if (cycle) return { blocks: out, error: 'cycle' }
   if (out.length >= max) return { blocks: out, error: 'too-large' }
   return { blocks: out }

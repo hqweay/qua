@@ -1487,14 +1487,16 @@ export function childrenOfForest(forest: readonly Block[]): (id: string) => read
 }
 
 /**
- * 汇总域的**读面**：子块表 ＋ byId。
+ * 汇总域的**读面**：子块表 ＋ byId ＋ 反向引用来源。
  *
- * 为什么 byId 和子块表一起给：域可以沿传递型引用展开（透传块不是子块，是「指到
- * 目标的一跳」），走一跳要按 id 取目标块；两件事同一次森林遍历建好，不再各扫一遍。
+ * 为什么它们一起给：域可以沿传递型引用展开——**反向**：指向宿主的那些透传块，
+ * 名下的子块也算宿主的子块。找「谁指着这一块」要正文引用边（懒建一次，用到才付）。
  */
 export interface RollupForestFace {
   childrenOf: (id: string) => readonly Block[]
   blockOf: (id: string) => Block | undefined
+  /** 正文引用指向这一块的块（`inline` 边）；第一次调用时整片森林扫一趟 */
+  referrersOf: (id: string) => readonly Block[]
 }
 
 export function rollupForestFaceOf(forest: readonly Block[]): RollupForestFace {
@@ -1508,9 +1510,27 @@ export function rollupForestFaceOf(forest: readonly Block[]): RollupForestFace {
     if (list) list.push(b)
     else children.set(parent.id, [b])
   })
+  let inbound: ((id: string) => readonly Block[]) | null = null
+  const referrersOf = (id: string): readonly Block[] => {
+    if (!inbound) {
+      const sources = refTablesOfForest(forest).sources
+      inbound = (targetId) => {
+        const froms = sources(targetId)?.get('inline')
+        if (!froms) return []
+        const out: Block[] = []
+        for (const fromId of froms) {
+          const b = byId.get(fromId)
+          if (b) out.push(b)
+        }
+        return out
+      }
+    }
+    return inbound(id)
+  }
   return {
     childrenOf: (id) => children.get(id) ?? [],
     blockOf: (id) => byId.get(id),
+    referrersOf,
   }
 }
 
@@ -1526,9 +1546,16 @@ export function displayDeriveOf(
   blocksById?: ReadonlyMap<string, Block>,
   /** `{today}` 的基准日（查询视图按自己的“今天”注入；缺省取系统今天） */
   today?: string,
+  /**
+   * 读面覆写：宿主有**活索引**时传 `referrersOf`（引用边住在正文，按修订号缓存的
+   * 森林快照会漏掉新敲的引用）。
+   */
+  overrides: { referrersOf?: (id: string) => readonly Block[] } = {},
 ): RowDerive {
   const derive = rowDeriveOf(forest, blocksById)
-  if (derive.fields.rollups.size > 0) derive.fields.evaluateRollup = rollupEvaluatorOf(forest, derive.fields, today)
+  if (derive.fields.rollups.size > 0) {
+    derive.fields.evaluateRollup = rollupEvaluatorOf(forest, derive.fields, today, overrides)
+  }
   return derive
 }
 
@@ -1543,6 +1570,8 @@ export function rollupEvaluatorOf(
   forest: readonly Block[],
   fields: FieldTable,
   today: string = todayISO(),
+  /** 读面覆写（活索引的 `referrersOf`；缺省用这次森林快照建） */
+  overrides: { referrersOf?: (id: string) => readonly Block[] } = {},
 ): RollupEvaluator {
   const nodes: QueryNode[] = []
   for (const def of allPropDefs(forest)) {
@@ -1568,7 +1597,10 @@ export function rollupEvaluatorOf(
     today,
   }
   const matcher = createMatcher(forest, env)
-  const { childrenOf, blockOf } = rollupForestFaceOf(forest)
+  const face = rollupForestFaceOf(forest)
+  const childrenOf = face.childrenOf
+  // 活索引优先：引用边住在正文，快照按修订号缓存会漏掉新敲的引用
+  const referrersOf = overrides.referrersOf ?? face.referrersOf
   /**
    * **`$self` 在汇总里的主语是候选块**（被数的那个子块），不是持有属性的块。
    * 解析只发生在条件真的用到 `$self` 时：按候选块把记号替换成它的 id／值再判，
@@ -1581,7 +1613,7 @@ export function rollupEvaluatorOf(
   return (host, raw) => {
     const spec = parseRollup(raw)
     if (!spec) return { value: undefined, error: 'unsupported' }
-    return evaluateRollup(host, spec, { matches, childrenOf, blockOf, fields })
+    return evaluateRollup(host, spec, { matches, childrenOf, referrersOf, fields })
   }
 }
 
@@ -1609,12 +1641,12 @@ export function runQuery(spec: QuerySpec, input: QueryRunInput): QueryHit[] {
    * 只给**这一份** fields 注入（索引路径的缓存表另复制一份），不污染模块级空表。
    */
   if (fields.rollups.size > 0) {
-    const { childrenOf, blockOf } = rollupForestFaceOf(input.blocks)
+    const { childrenOf, referrersOf } = rollupForestFaceOf(input.blocks)
     const matcher = createMatcher(input.blocks, env)
     fields.evaluateRollup = (host, raw) => {
       const rollup = parseRollup(raw)
       if (!rollup) return { value: undefined, error: 'unsupported' }
-      return evaluateRollup(host, rollup, { matches: matcher.matches, childrenOf, blockOf, fields })
+      return evaluateRollup(host, rollup, { matches: matcher.matches, childrenOf, referrersOf, fields })
     }
   }
   const roots: readonly Block[] = input.blocks
