@@ -339,49 +339,35 @@ select.qt-value {
   opacity: 1;
 }
 
-.qt-add {
-  align-self: flex-start;
-  padding: 0 var(--ui-gap-1);
-  border: 0;
-  background: transparent;
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-xs);
-  cursor: pointer;
-}
-.qt-add:hover {
-  color: var(--ui-accent);
-}
-
-/* 加一条：分「再组合 / 换一类」两段，不混成一长串 */
-.qt-picker {
+/* 「加」动作行：三个直接动作并列、恒定在场。
+   点下去就加，不开菜单、不换内容 ⇒ 浮层尺寸不随交互跳变（旧的两步拾取器会抖）。 */
+.qt-actions {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: var(--ui-gap-1) 0 var(--ui-gap-1) var(--ui-gap-2);
-  padding: var(--ui-gap-2);
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface);
-  max-width: 30rem;
-}
-.qt-picker-title {
+  flex-wrap: wrap;
+  gap: var(--ui-gap-2);
+  align-items: center;
   margin-top: var(--ui-gap-1);
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-xs);
 }
-.qt-pick {
+.qt-add {
   padding: 2px var(--ui-gap-2);
-  border: 0;
+  border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-sm);
   background: transparent;
   color: var(--ui-text-secondary);
-  font-size: var(--ui-fs-sm);
-  text-align: left;
+  font-size: var(--ui-fs-xs);
   cursor: pointer;
+  white-space: nowrap;
 }
-.qt-pick:hover {
-  background: var(--ui-surface-raised);
+.qt-add:hover {
+  color: var(--ui-accent);
+  border-color: var(--ui-accent);
+}
+/* 主入口（加一条条件）稍强调；两个次入口同档，靠间距分开、不挤成一坨 */
+.qt-add:first-child {
   color: var(--ui-text);
+}
+.qt-add-alt {
+  color: var(--ui-text-tertiary);
 }
 
 /* 「最多」与「应用」都收在抬头：条件卡的 body 只剩条件本身，不再有分隔线和表单脚 */
@@ -462,10 +448,14 @@ select.qt-value {
   white-space: pre-wrap;
 }
 
-/* 弹层里同一棵树：给它一个可读的宽度（内联时跟容器走） */
+/* 弹层里同一棵树：给它一个可读的宽度（内联时跟容器走）。
+   高度上限兜底：条件加很多行时浮层不溢出视口，内容在壳内滚（placeNear 只夹坐标不夹高度）。 */
 .popover.qt {
   min-width: 24rem;
   max-width: 34rem;
+  max-height: calc(100vh - 2 * var(--ui-gap-3));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* ---------------------------------------------------------------- 视图选项面板（四轴一个面）

@@ -1190,6 +1190,7 @@ export const MSG = {
   'ui.query.usePageDateHint': '「今天」按这一页的日期算（页面没有日期时按系统今天）',
   'ui.query.jsonOnly': '这条条件只能用 JSON 编辑（树上还表达不了）',
   'ui.query.tree.add': '加一条条件',
+  'ui.query.tree.addGroup': '加一组',
 
   /* -------------------------------------------------- 视图（一个块怎么看）
      口径：说「视图／表格／大纲」，不出现 `_views`/`QuerySpec` 这类存储名。 */

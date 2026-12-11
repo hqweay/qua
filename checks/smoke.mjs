@@ -227,10 +227,32 @@ const switchView = async (page, scope, label) => {
 /** 从条件树里取属性节点：缺省种子的方向条件会把它包在 `all` 里 */
 const propOf = (where) => where?.prop ?? where?.all?.find((n) => n?.prop)?.prop
 
-/** 点条件树里某个组的「加一条」→ 选一项（`group:all`／`row:text` …） */
+/**
+ * 点条件树里某个组的「加」动作（三个直接按钮，无拾取器）：
+ * - `group:*` → 加一组（再按需改组头的且/或、非）
+ * - `preset:*` → 加「在某一天之下」预设
+ * - `row:*`   → 加一条默认条件，再在行内「换一类」下拉里切到目标类型
+ */
 const qtAdd = async (page, groupSelector, pick) => {
-  await page.locator(`${groupSelector} > .qt-children > [data-qt="add"]`).click()
-  await page.locator(`[data-qt="${pick}"]`).click()
+  const actions = `${groupSelector} > .qt-children > .qt-actions`
+  if (pick.startsWith('group:')) {
+    await page.locator(`${actions} > [data-qt="add-group"]`).click()
+    const added = page.locator(`${groupSelector} > .qt-children > .qt-group`).last()
+    if (pick === 'group:any') {
+      await added.locator(':scope > .qt-group-head [data-qt="mode"]').selectOption('any')
+    } else if (pick === 'group:not') {
+      await added.locator(':scope > .qt-group-head [data-qt="not"]').check()
+    }
+  } else if (pick.startsWith('preset:')) {
+    await page.locator(`${actions} > [data-qt="add-preset"]`).click()
+  } else {
+    await page.locator(`${actions} > [data-qt="add"]`).click()
+    const kind = pick.slice('row:'.length)
+    if (kind !== 'stamp') {
+      const added = page.locator(`${groupSelector} > .qt-children > .qt-row`).last()
+      await added.locator('[data-qt="kind"]').selectOption(kind)
+    }
+  }
   await page.waitForTimeout(250)
 }
 

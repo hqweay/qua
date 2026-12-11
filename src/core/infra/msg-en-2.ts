@@ -550,4 +550,5 @@ export const EN2 = {
   'ui.query.usePageDateHint': '"Today" follows this page\'s date (or the system\'s today if the page has no date)',
   'ui.query.jsonOnly': 'This condition can only be edited as JSON (the tree cannot express it yet)',
   'ui.query.tree.add': 'Add a condition',
+  'ui.query.tree.addGroup': 'Add a group',
 } as const satisfies Partial<Record<MsgId, string>>

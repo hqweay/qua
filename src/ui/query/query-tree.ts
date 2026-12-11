@@ -190,8 +190,6 @@ export class QueryTree {
   private painted = false
   private key = ''
   private json = ''
-  /** 哪一个组的「加一条」选择器开着（同一时刻只开一个） */
-  private pickerFor: TreeGroup | null = null
   /** 刚加了一行：重画后把焦点送进新行 */
   private focusNew = false
   /** 「应用」按钮：填完一行时只更新它，不重画（重画会把焦点冲掉） */
@@ -438,7 +436,6 @@ export class QueryTree {
       del.dataset.tip = t('ui.query.builder.removeRow')
       del.addEventListener('click', () => {
         parent.items.splice(index, 1)
-        this.pickerFor = null
         this.paint()
       })
       head.append(del)
@@ -454,86 +451,37 @@ export class QueryTree {
       )
     }
     if (depth === 0 && group.items.length === 0) children.append(this.emptyEl())
-    const add = buttonEl(`＋ ${t('ui.query.tree.add')}`, 'qt-add', 'add')
-    add.addEventListener('click', () => {
-      this.pickerFor = this.pickerFor === group ? null : group
+    // 三个直接动作，入口恒定：点下去就加，不开菜单、不换内容 ⇒ 浮层尺寸不变、不抖。
+    // 加完用行内控件改（方向/qt-kind/且或）——与拾取器选类型是同一份 TREE_ROW_KINDS。
+    const addRow = buttonEl(`＋ ${t('ui.query.tree.add')}`, 'qt-add', 'add')
+    addRow.addEventListener('click', () => {
+      group.items.push({ kind: 'leaf', not: false, row: defaultRow('stamp', this.deps.fields(this.batchSpec())[0]?.id ?? '') })
+      if (this.draft && this.draft.root === group) this.draft.synthesizedRoot = false
+      this.focusNew = true
       this.paint()
     })
-    children.append(add)
-    if (this.pickerFor === group) children.append(this.pickerEl(group))
+    const addPreset = buttonEl(t('ui.query.tree.preset'), 'qt-add qt-add-alt', 'add-preset')
+    addPreset.addEventListener('click', () => {
+      // 「在某一天之下」：最常用组合，一次点击直达（等价于旧 preset:under-day）
+      group.items.push({ kind: 'leaf', not: false, dir: 'up', row: { kind: 'day', date: '' } })
+      if (this.draft && this.draft.root === group) this.draft.synthesizedRoot = false
+      this.focusNew = true
+      this.paint()
+    })
+    const addGroup = buttonEl(t('ui.query.tree.addGroup'), 'qt-add qt-add-alt', 'add-group')
+    addGroup.addEventListener('click', () => {
+      group.items.push({ kind: 'group', mode: 'all', not: false, items: [] })
+      if (this.draft && this.draft.root === group) this.draft.synthesizedRoot = false
+      this.paint()
+    })
+    const actions = document.createElement('div')
+    actions.className = 'qt-actions'
+    actions.append(addRow, addPreset, addGroup)
+    children.append(actions)
     el.append(children)
     return el
   }
 
-  private pickerEl(group: TreeGroup): HTMLElement {
-    const picker = document.createElement('div')
-    picker.className = 'qt-picker'
-    picker.dataset.qt = 'picker'
-
-    const section = (title: string, items: readonly { pick: string; label: string }[]): void => {
-      const h = document.createElement('div')
-      h.className = 'qt-picker-title'
-      h.textContent = title
-      picker.append(h)
-      for (const item of items) {
-        const b = buttonEl(item.label, 'qt-pick', item.pick)
-        b.addEventListener('click', () => {
-          this.pickerFor = null
-          if (item.pick.startsWith('group:')) {
-            const mode = item.pick === 'group:any' ? 'any' : 'all'
-            group.items.push({
-              kind: 'group',
-              mode,
-              not: item.pick === 'group:not',
-              items: [],
-            })
-            if (this.draft && this.draft.root === group) this.draft.synthesizedRoot = false
-          } else if (item.pick.startsWith('preset:')) {
-            /**
-             * 「方向 ＋ 条件」的两个常用组合：方向是节点上的一格，预设只是**少点两下**的入口，
-             * 生成的是同样的行；之后用户改哪一格都行（不是魔法按钮）。
-             */
-            const row: TreeRow =
-              item.pick === 'preset:under-self'
-                ? { kind: 'is', target: SELF }
-                : item.pick === 'preset:under-today'
-                  ? { kind: 'day', date: '', rel: 0 }
-                  : { kind: 'day', date: '' }
-            group.items.push({ kind: 'leaf', not: false, dir: 'up', row })
-            if (this.draft && this.draft.root === group) this.draft.synthesizedRoot = false
-            this.focusNew = true
-          } else {
-            const kind = item.pick.slice('row:'.length) as TreeRowKind
-            group.items.push({
-              kind: 'leaf',
-              not: false,
-              row: defaultRow(kind, this.deps.fields(this.batchSpec())[0]?.id ?? ''),
-            })
-            this.focusNew = true
-          }
-          this.paint()
-        })
-        picker.append(b)
-      }
-    }
-
-    section(t('ui.query.tree.preset'), [
-      { pick: 'preset:under-self', label: t('ui.query.tree.presetUnderSelf') },
-      { pick: 'preset:under-today', label: t('ui.query.tree.presetUnderToday') },
-      { pick: 'preset:under-day', label: t('ui.query.tree.presetUnderDay') },
-    ])
-    section(t('ui.query.tree.regroup'), [
-      { pick: 'group:all', label: t('ui.query.group.addAnd') },
-      { pick: 'group:any', label: t('ui.query.group.addOr') },
-      { pick: 'group:not', label: t('ui.query.group.addNot') },
-    ])
-    /** 行种类清单只有一份（`TREE_ROW_KINDS`）：拾取器与「换一类」下拉都从它派生，不再各抄一份 */
-    section(
-      t('ui.query.tree.changeKind'),
-      TREE_ROW_KINDS.map((k) => ({ pick: `row:${k}`, label: t(ROW_KIND_TEXT[k]) })),
-    )
-    return picker
-  }
 
   private emptyEl(): HTMLElement {
     const wrap = document.createElement('div')
