@@ -186,10 +186,12 @@
   /* 字重：只开两档（正文 / 强调），多一档就没人分得清该用哪个 */
   --ui-fw-normal: 400;
   --ui-fw-medium: 600;
-  /* 圆角：三级对比（容器 / 卡片 / 行内） */
+  /* 圆角：四级对比（容器 / 卡片 / 行内 / 微件）。xs 给 20px 以下的微件（热力格、记号条、
+     内联背景）——在那个尺寸上 sm(4px) 已圆过头；字面量像素圆角只能先进 token 再引用（arch [48]） */
   --ui-radius-lg: 10px;
   --ui-radius-md: 6px;
   --ui-radius-sm: 4px;
+  --ui-radius-xs: 2px;
   --ui-radius-pill: 999px;
   /* 阴影：极淡（原型 v5 的口径） */
   --ui-shadow-low: 0 1px 2px light-dark(rgba(20, 22, 26, 0.06), rgba(0, 0, 0, 0.45)),

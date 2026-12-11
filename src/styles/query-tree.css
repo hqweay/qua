@@ -636,7 +636,7 @@ select.qt-value {
   width: 14px;
   height: 2px;
   transform: translateX(-50%);
-  border-radius: 1px;
+  border-radius: var(--ui-radius-xs);
 }
 .qt-axisvalue[data-slot='red'] { background: var(--ui-ink-red); }
 .qt-axisvalue[data-slot='orange'] { background: var(--ui-ink-orange); }
@@ -659,7 +659,7 @@ select.qt-value {
   width: 18px;
   height: 18px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--ui-radius-sm);
   cursor: pointer;
 }
 .qt-swatch[data-on='1'] {

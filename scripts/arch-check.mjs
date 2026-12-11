@@ -2455,6 +2455,53 @@ function commandDecls() {
   })
 }
 
+/* ═══════════════════════════════════════════════════════╗
+   ║ 48 · 圆角只能走 --ui-radius-*（不许裸像素圆角回潮）      ║
+   ╚═══════════════════════════════════════════════════════ */
+
+{
+  /**
+   * 来由：圆角是形状语言（与颜色/间距同一族 token 纪律 [19]）：已有按角色命名的语义 token
+   * （xs 微件 / sm 行内 / md 卡片 / lg 容器 / float 浮层 / pill 胶囊），组件里却还散着
+   * 字面量像素圆角（2px 热力格、4px 色板格…）——改一档圆角时它们不跟，读起来像另一副面孔，
+   * 且没有任何断言会红。与 [28] 同一条纪律：token 段是唯一定义处，段外只许引用。
+   *
+   * 合法值：`var(--ui-radius-…)`、`0`（直角是形状选择）、`50%`（正圆：点/头像）、
+   * `inherit`（跟宿主圆角）；多值简写逐项判（`0 var(--ui-radius-sm) …`）。
+   */
+  const hits = []
+  for (const f of cssFiles) {
+    const r = rel(f)
+    const src = readFileSync(f, 'utf8')
+    const end = src.indexOf('/* @token:end */')
+    const head = end >= 0 ? src.slice(0, end) : ''
+    const body = end >= 0 ? src.slice(end) : src
+    body.split('\n').forEach((line, i) => {
+      // 先剥注释再判（同 [28]）：注释里写旧写法是说明不是声明
+      const code = line.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/, '')
+      const m = code.match(/border-radius\s*:\s*([^;]+);?/)
+      if (!m) return
+      const bad = m[1]
+        .trim()
+        .split(/\s+/)
+        .filter((tok) => tok !== '' && tok !== '0' && tok !== '50%' && tok !== 'inherit' && !tok.startsWith('var(--ui-radius-'))
+      if (bad.length === 0) return
+      const lineNo = end >= 0 ? head.split('\n').length + i : i + 1
+      hits.push(`${r}:${lineNo}  ${line.trim().slice(0, 70)}`)
+    })
+  }
+  add({
+    id: 48,
+    title: '圆角只能走 `--ui-radius-*`（不许裸像素圆角；`0`/`50%`/`inherit` 除外）',
+    method: '扫 src/**/*.css 的非 token 段，找 `border-radius:` 声明：值里每一项必须是 `var(--ui-radius-…)`、`0`、`50%` 或 `inherit`（先剥注释再判，同 [28]）',
+    scope: `src/**/*.css 的非 token 段（${cssFiles.length} 个文件）`,
+    whitelist: 'token 段（`/* @token:begin */`…`/* @token:end */`，`--ui-radius-*` 的唯一定义处）；`0`（直角）/`50%`（正圆）/`inherit`（跟宿主）是几何而非圆角档位',
+    hits: hits.length,
+    detail: hits,
+    note: '档位按角色定（xs 微件/sm 行内/md 卡片/lg 容器/float 浮层/pill 胶囊），不按当前像素抄近路；新尺寸先进 tokens 再引用。反证两向：临时样式写 `border-radius: 7px` ⇒ 本条红并报行号；`var(--ui-radius-sm)`、`0`、`50%`、`0 var(--ui-radius-sm) var(--ui-radius-sm) 0` 并排放 ⇒ 不命中',
+  })
+}
+
 {
   /**
    * **断言自己的形状**：每条 `add({...})` 都要能失败，且失败时说得清扫了什么。

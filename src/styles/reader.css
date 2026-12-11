@@ -216,7 +216,7 @@
 .reader-cite {
   position: absolute;
   background: var(--ui-anno-bg);
-  border-radius: 2px;
+  border-radius: var(--ui-radius-xs);
   transition: background 120ms ease;
 }
 .reader-cite-flash {

@@ -355,7 +355,7 @@
   right: 8px;
   bottom: 3px;
   height: 3px;
-  border-radius: 2px;
+  border-radius: var(--ui-radius-xs);
 }
 /* 悬停是中性的「指针在这儿」，按压态才是「选区里已经有这个格式」——两者不同底色 */
 .selbar .sel-btn:hover {

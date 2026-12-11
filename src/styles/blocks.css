@@ -2647,7 +2647,7 @@
 .blk-props-line .blk-prop-more:focus-visible {
   outline: 1px solid var(--ui-accent);
   outline-offset: 1px;
-  border-radius: 2px;
+  border-radius: var(--ui-radius-xs);
 }
 .blk-props-line .blk-prop-name {
   color: var(--ui-text-secondary);
@@ -3001,7 +3001,7 @@
   content: "";
   width: 3px;
   height: 11px;
-  border-radius: 2px;
+  border-radius: var(--ui-radius-xs);
   background: var(--ui-accent);
   flex: none;
 }
@@ -3028,7 +3028,7 @@
   content: "";
   width: 3px;
   height: 11px;
-  border-radius: 2px;
+  border-radius: var(--ui-radius-xs);
   background: var(--ui-accent);
   flex: none;
 }
@@ -3566,7 +3566,7 @@
   color: inherit;
 }
 .mk-bg {
-  border-radius: 2px;
+  border-radius: var(--ui-radius-xs);
   padding: 0 1px;
 }
 .mk-bg[data-slot='red'] { background: var(--ui-bg-red); }
@@ -3683,7 +3683,7 @@
   width: auto;
   max-width: 12em;
   object-fit: contain;
-  border-radius: 3px;
+  border-radius: var(--ui-radius-sm);
   vertical-align: baseline;
 }
 /*
@@ -4017,7 +4017,7 @@
    拖选期间禁掉原生文本选择，避免蓝字与蓝块并存。 */
 .blk[data-blocksel='1'] {
   background: var(--ui-accent-soft);
-  border-radius: var(--ui-radius-sm, 4px);
+  border-radius: var(--ui-radius-sm);
 }
 /*
  * **选区态的行内拖拽面**：透明薄片盖住正文那一行，自己 draggable。
@@ -4028,7 +4028,7 @@
   position: absolute;
   z-index: var(--ui-z-rail);
   cursor: grab;
-  border-radius: var(--ui-radius-sm, 4px);
+  border-radius: var(--ui-radius-sm);
 }
 .blk > .blocksel-sheet:active {
   cursor: grabbing;
