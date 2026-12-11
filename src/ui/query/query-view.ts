@@ -1394,6 +1394,13 @@ export class ViewHost {
    */
   private panelPending(): boolean {
     if (this.deps.derived || !this.deps.loadCandidateWindow) return false
+    /**
+     * **只有查询源有这条候选流**：children 源（普通块／页的表格、卡片）从不起流，
+     * `streamDone` 永远是假、`frozen` 永远是 null ⇒ 判待定会把「这一页本来就是这些行」
+     * 读成「还在装」，整屏停在「正在载入…」。到底与否要问**正在装的那条流**，
+     * 不是问「有没有流这条能力」。
+     */
+    if (this.source.kind !== 'query') return false
     if (this.streamDone || this.streamFailed || this.pendingRefresh !== null) return false
     return (this.frozen?.hits.length ?? 0) === 0
   }
