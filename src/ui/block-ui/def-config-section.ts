@@ -388,7 +388,8 @@ export class DefConfigSection {
     modeSel.addEventListener('change', () => {
       const next = modeSel.value as RollupSourceMode
       if (next === mode) return
-      const domain = spec?.domain ?? { kind: 'children' }
+      const live = spec ? this.rollupNow(spec) : undefined
+      const domain = live?.domain ?? { kind: 'children' }
       if (next === 'manual') {
         this.deps.setRollup(def.id, null)
         this.deps.repaint()
@@ -432,16 +433,19 @@ export class DefConfigSection {
     })
     measureSel.dataset.defRollupMeasure = '1'
     measureSel.addEventListener('change', () => {
+      // 事件里重取活规格：抽屉重画可能因焦点滞留而延后，闭包里的 part 可能旧了
+      const live = this.rollupNow(spec)
+      const current = partOf(live)
       const kind = measureSel.value
-      const where = part.where ? { where: part.where } : {}
+      const where = current.where ? { where: current.where } : {}
       if (kind === 'count') {
-        this.writeRollup(def, { domain: spec.domain, measure: { kind: 'count', ...where } })
+        this.writeRollup(def, { domain: live.domain, measure: { kind: 'count', ...where } })
         return
       }
       if (numbers.length === 0) return
-      const prop = part.kind === 'count' ? numbers[0]!.id : part.prop
+      const prop = current.kind === 'count' ? numbers[0]!.id : current.prop
       this.writeRollup(def, {
-        domain: spec.domain,
+        domain: live.domain,
         measure: { kind: kind as 'sum' | 'avg' | 'min' | 'max', prop, ...where },
       })
     })
@@ -463,20 +467,25 @@ export class DefConfigSection {
       })
       propSel.dataset.defRollupProp = '1'
       propSel.addEventListener('change', () => {
+        const live = this.rollupNow(spec)
+        const current = partOf(live)
+        if (current.kind === 'count') return
         this.writeRollup(def, {
-          domain: spec.domain,
-          measure: { kind: part.kind, prop: propSel.value, ...(part.where ? { where: part.where } : {}) },
+          domain: live.domain,
+          measure: { kind: current.kind, prop: propSel.value, ...(current.where ? { where: current.where } : {}) },
         })
       })
       rows.push(labeledRow('prop-def-rollup', t('ui.props.rollup.prop'), propSel))
     }
     rows.push(
       this.conditionRow(def, t('ui.props.rollup.condition'), part.where, 'where', (where) => {
+        const live = this.rollupNow(spec)
+        const current = partOf(live)
         const measure: RollupPart =
-          part.kind === 'count'
+          current.kind === 'count'
             ? { kind: 'count', ...(where ? { where } : {}) }
-            : { kind: part.kind, prop: part.prop, ...(where ? { where } : {}) }
-        this.writeRollup(def, { domain: spec.domain, measure })
+            : { kind: current.kind, prop: current.prop, ...(where ? { where } : {}) }
+        this.writeRollup(def, { domain: live.domain, measure })
       }),
     )
     return rows
@@ -489,19 +498,36 @@ export class DefConfigSection {
         ? spec.measure
         : { numerator: { kind: 'count' } as RollupPart, denominator: { kind: 'count' } as RollupPart }
     const part = (where: QueryNode | undefined): RollupPart => ({ kind: 'count', ...(where ? { where } : {}) })
-    const build = (numerator: QueryNode | undefined, denominator: QueryNode | undefined): RollupSpec => ({
-      domain: spec.domain,
-      measure: { kind: 'ratio', numerator: part(numerator), denominator: part(denominator) },
-    })
+    /**
+     * 一侧条件变了：**从活规格重取**两侧再写回——抽屉重画可能因焦点滞留而延后，
+     * 闭包里的 `measure` 可能是上一次渲染的快照（拿旧值叠新值会静默回滚另一侧）。
+     */
+    const writeCondition = (
+      pick: (m: { numerator: RollupPart; denominator: RollupPart }) => {
+        numerator: QueryNode | undefined
+        denominator: QueryNode | undefined
+      },
+    ): void => {
+      const live = this.rollupNow(spec)
+      const current =
+        live.measure.kind === 'ratio'
+          ? live.measure
+          : { numerator: { kind: 'count' } as RollupPart, denominator: { kind: 'count' } as RollupPart }
+      const next = pick(current)
+      this.writeRollup(def, {
+        domain: live.domain,
+        measure: { kind: 'ratio', numerator: part(next.numerator), denominator: part(next.denominator) },
+      })
+    }
     const rows = [...this.rollupDomainRows(def, spec)]
     rows.push(
       this.conditionRow(def, t('ui.props.rollup.denominator'), measure.denominator.where, 'denominator', (where) =>
-        this.writeRollup(def, build(measure.numerator.where, where)),
+        writeCondition((m) => ({ numerator: m.numerator.where, denominator: where })),
       ),
     )
     rows.push(
       this.conditionRow(def, t('ui.props.rollup.numerator'), measure.numerator.where, 'numerator', (where) =>
-        this.writeRollup(def, build(where, measure.denominator.where)),
+        writeCondition((m) => ({ numerator: where, denominator: m.denominator.where })),
       ),
     )
     return rows
@@ -550,9 +576,10 @@ export class DefConfigSection {
         kind === 'descendants'
           ? { kind: 'descendants' as const, ...(domain.kind === 'descendants' && domain.depth !== undefined ? { depth: domain.depth } : {}) }
           : { kind: 'children' as const }
+      // 度量从活规格取：范围/勾选只改域，不把上一次渲染快照里的度量写回去
       this.writeRollup(def, {
         domain: throughRefs ? { ...base, throughRefs: true } : base,
-        measure: spec.measure,
+        measure: this.rollupNow(spec).measure,
       })
     }
     const rows: HTMLElement[] = []
@@ -588,6 +615,18 @@ export class DefConfigSection {
   private writeRollup(def: Block, spec: RollupSpec): void {
     this.deps.setRollup(def.id, spec)
     this.deps.repaint()
+  }
+
+  /**
+   * 事件里从**活模型**重取规格。
+   *
+   * 抽屉的重画闸门在焦点还停在控件里时只记「欠一次画」，闭包里的 `spec` 是上一次
+   * 渲染的快照；直接拿它叠新值，会把刚写进模型的另一格静默回滚（改了度量再勾引用、
+   * 改了范围再改条件，都会丢前一步）。
+   */
+  private rollupNow(fallback: RollupSpec): RollupSpec {
+    const live = this.deps.def()
+    return (live ? readRollup(live) : undefined) ?? fallback
   }
 
   /** 可用作数值源的 number 定义。**排除本身有 `_rollup` 的**：汇总的汇总 v1 不做 */

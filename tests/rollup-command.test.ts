@@ -10,7 +10,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Block } from '../src/core/index.ts'
-import { mkPropDef, ROLLUP_PROP } from '../src/core/index.ts'
+import { mkPropDef, readRollup, ROLLUP_PROP } from '../src/core/index.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { propsCommands } from '../src/app/commands/props.ts'
@@ -91,6 +91,15 @@ test('非 number 定义拒写；坏形状拒写（不落半格）', () => {
   const h = harness([num])
   h.cmds.setPropRollup('bad', { domain: { kind: 'children' }, measure: { kind: 'ratio' } })
   assert.equal(h.kb.get('bad')!.props?.[ROLLUP_PROP], undefined, '坏形状不写')
+})
+
+test('throughRefs 经命令落盘后仍为 true（定义页勾选 → 命令 → 读回）', () => {
+  const def = numberDef('refs')
+  const { cmds, kb } = harness([def])
+  cmds.setPropRollup('refs', { domain: { kind: 'children', throughRefs: true }, measure: { kind: 'count' } })
+  const after = readRollup(kb.get('refs')!)
+  assert.ok(after)
+  assert.equal(after.domain.throughRefs, true)
 })
 
 test('写来源顺手摘掉 `_cardinality: many`（派生值是单值，多值开关不生效）', () => {

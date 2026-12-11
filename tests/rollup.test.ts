@@ -434,6 +434,19 @@ test('readField：没注入求值器 ⇒ 有这一栏、值不可用（不猜 0�
   assert.equal(read.detail, undefined)
 })
 
+test('MemoryKb.fieldsOf + throughRefs：门后目标子块参与计数（真机读面同一条路）', () => {
+  const host = mkBlock('项目', { props: { _ownProps: ['progress'] } })
+  const list = mkBlock('清单')
+  list.children = [task(true), task(false)]
+  host.children = [portalTo(list.id)]
+  const def = progressDef({ domain: { kind: 'children', throughRefs: true } })
+  const store = new BlockStore([doneDef(), def, host, list])
+  const kb = new MemoryKb(store)
+  const row = kb.fieldsOf(host.id).find((r) => r.propId === 'progress')
+  assert.ok(row)
+  assert.deepEqual(row.detail, { done: 1, total: 2 }, '抽屉读面也沿门展开')
+})
+
 test('MemoryKb.fieldsOf：属性面板的读面也注入求值器（不再显示「—」）', () => {
   const host = mkBlock('项目', { props: { _ownProps: ['progress'] } })
   host.children = [task(true), task(false)]
