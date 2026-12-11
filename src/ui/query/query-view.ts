@@ -468,6 +468,8 @@ export interface ViewHostEls {
   table: HTMLElement
   /** 待定占位（候选未装齐时代替空态/空白）：呼吸「正在载入…」，与真空结果分形 */
   pending: HTMLElement
+  /** body 容器（大纲/表格/待定三格的父；到达淡入挂它） */
+  body: HTMLElement
   /**
    * 空态的主动作（「还没有条件」才有）：点击就地展开条件树。
    * 不进装配序、由空态渲染按需挂进大纲分支的槽——挂早了会排在岛根上面。
@@ -566,7 +568,8 @@ export function createViewHostEls(): ViewHostEls {
   table.className = 'queryview-table'
   table.hidden = true
   const pending = document.createElement('p')
-  pending.className = 'queryview-pending prop-pending'
+  // 区域占位走延迟显形（pending-in），不用行内值格的呼吸（prop-pending）：短装载不闪
+  pending.className = 'queryview-pending pending-in'
   pending.hidden = true
   pending.setAttribute('aria-busy', 'true')
   body.append(editor, table, pending)
@@ -599,6 +602,7 @@ export function createViewHostEls(): ViewHostEls {
     editor,
     table,
     pending,
+    body,
     emptyAdd,
   }
 }
@@ -738,6 +742,8 @@ export class ViewHost {
   private streamDone = false
   /** 候选流中途失败（已报实话，不再是「在装」——待定占位退场，画真实空态） */
   private streamFailed = false
+  /** 上一次 sync 是否停在待定占位（→真值的边沿据此触发一次到达淡入） */
+  private wasPanelPending = false
   /** 一页一页补的串行闸：前一页没回来不发下一问 */
   private filling = false
   /** 补页期间条件又变了：收尾后再补一轮（否则会停在旧条件的那一页上） */
@@ -1422,9 +1428,16 @@ export class ViewHost {
       this.els.pending.hidden = false
       this.els.editor.hidden = true
       this.els.table.hidden = true
+      this.wasPanelPending = true
+      this.els.body.classList.remove('queryview-arrived')
       return
     }
     this.els.pending.hidden = true
+    // 待定→真值的边沿：一次到达淡入（120ms、只动 opacity；逐帧 sync 不重播，class 摘掉即止）
+    if (this.wasPanelPending) {
+      this.wasPanelPending = false
+      this.els.body.classList.add('queryview-arrived')
+    }
     if (mode !== this.mode) this.selection?.clear()
     if (force || mode !== this.mode) {
       this.mode = mode

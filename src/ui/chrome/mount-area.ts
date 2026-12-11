@@ -1609,6 +1609,8 @@ export class MountArea {
         if (this.hostId !== host.id) return
         if (derivedIdsOf(host, this.deps.kb, entry.source) === before && !wasPending) return
         this.render()
+        // 待定→真值的边沿一次到达淡入（120ms、只动 opacity；下一次待定在 showEmpty 时摘掉）
+        if (wasPending) this.bodyEl.classList.add('mount-arrived')
       })
       .catch(() => this.kickedDerived.delete(key))
   }
@@ -2482,8 +2484,10 @@ export class MountArea {
     this.emptyEl.hidden = false
     this.editorEl.hidden = true
     this.editorEl.dataset.empty = '1'
-    // 待定（装载未穷尽）与真空同格不同形：呼吸提示在装（样式 .prop-pending）
-    this.emptyEl.classList.toggle('prop-pending', pending)
+    // 待定（装载未穷尽）与真空同格不同形：延迟显形提示在装（样式 .pending-in；
+    // 行内值格的呼吸 .prop-pending 不用于整行文案——短装载整行闪一下）
+    this.emptyEl.classList.toggle('pending-in', pending)
+    if (pending) this.bodyEl.classList.remove('mount-arrived')
     if (pending) this.emptyEl.setAttribute('aria-busy', 'true')
     else this.emptyEl.removeAttribute('aria-busy')
   }

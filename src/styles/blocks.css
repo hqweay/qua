@@ -2820,6 +2820,46 @@
     opacity: 0.6;
   }
 }
+/*
+ * 区域级待定占位（整行文案，如查询面板/派生栏的「正在载入…」）：延迟显形——
+ * 前半程不可见、后半程淡入（与顶栏导航 pending 同一档：短装载在动画播完前就被真值
+ * 换掉，占位从未露面、不闪；长装载淡入站住）。行内值格不走这条：槽位恒在、只需呼吸。
+ */
+@keyframes pending-in {
+  0%,
+  50% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+.pending-in {
+  animation: pending-in calc(var(--ui-dur-1) * 2) linear;
+}
+/*
+ * 内容到达的一次淡入：只挂在 pending→真值的边沿（状态机触发一次，摘掉即止），
+ * 不挂在渲染上——逐帧重画不会重播。只动 opacity；高度是内容到达本身，不动画。
+ */
+@keyframes arrived-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.queryview-arrived,
+.mount-arrived {
+  animation: arrived-in var(--ui-dur-1) ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pending-in,
+  .queryview-arrived,
+  .mount-arrived {
+    animation: none;
+  }
+}
 /* 表格格：列宽固定，条是这一格的主要读数，给足一截 */
 .tv-editor .prop-progress-bar {
   width: 56px;
