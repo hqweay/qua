@@ -486,7 +486,14 @@ export class ViewTable {
     }
     const ids = this.rows.map((r) => r.block.id)
     if (this.rendered.size !== ids.length || ids.some((id) => !this.rendered.has(id))) return false
-    for (const id of ids) this.body.appendChild(this.rendered.get(id)!.row)
+    // 同序不搬：逐个 appendChild 就算位置没变也要摘下重挂，整表会闪一帧
+    // （与卡片/list-table 的 reorderInPlace 同一条：先比序、相等直接修补内容）
+    const domIds = [...this.body.children]
+      .filter((el): el is HTMLElement => el instanceof HTMLElement && el.dataset.blockId !== undefined)
+      .map((el) => el.dataset.blockId ?? '')
+    if (domIds.length !== ids.length || domIds.some((id, i) => id !== ids[i])) {
+      for (const id of ids) this.body.appendChild(this.rendered.get(id)!.row)
+    }
     this.patchAll()
     return true
   }

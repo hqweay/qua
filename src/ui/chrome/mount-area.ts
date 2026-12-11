@@ -479,6 +479,8 @@ export class MountArea {
   private readonly lensDisplayState = { editing: false }
   /** 上一次读到的那组条目的串（`refreshEntries` 用它判「要不要重排」） */
   private entrySig = ''
+  /** 上一次画出的页签条签名：条目/激活/动作钮构成没变就整条不动（写入常触发两次 render，第二次纯属自闪） */
+  private tabsSig = ''
   /**
    * 已经问过候选装载的「宿主 + 栏」（`refreshEntries` 不会清它）。
    *
@@ -839,6 +841,7 @@ export class MountArea {
     // 段落换人：上一段的展开栈与各栏的视图宿主都没有意义
     if (this.hostId !== host.id) {
       this.hostId = host.id
+      this.tabsSig = ''
       this.expandedByTab.clear()
       this.covers = new Map()
       this.refKind = 'all'
@@ -912,6 +915,17 @@ export class MountArea {
   /* ------------------------------------------------------------ tab 条 */
 
   private renderTabs(host: Block, activeAt: number): void {
+    // 构成签名没变就整条不动：一次配置写入会沿两条路各叫一次 render()，
+    // 第二遍把整条页签摘掉重建就是肉眼的闪（焦点还会被抽走）
+    const sig = [
+      String(activeAt),
+      this.entries.map((e) => `${e.id}:${e.kind}:${this.labelOf(e)}`).join('|'),
+      this.deps.onAddTab && canEditMounts(host) ? '+' : '',
+      this.deps.onRemoveTab ? 'x' : '',
+      this.deps.onMoveTab && canEditMounts(host) ? 'd' : '',
+    ].join('/')
+    if (sig === this.tabsSig && this.tabsEl.childElementCount > 0) return
+    this.tabsSig = sig
     this.tabsEl.textContent = ''
     const hostRef = this.mountHost()
     this.entries.forEach((entry, i) => {

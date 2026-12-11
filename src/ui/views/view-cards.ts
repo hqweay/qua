@@ -287,6 +287,10 @@ export class ViewCards {
    * `appendChild` 搬一遍即可（DOM 节点不变 ⇒ 封面不重载、滚动与 hover 不丢），
    * 不做 `replaceChildren`——那会把整批卡拆掉重建，肉眼就是「消失又出现」。
    * 只处理网格与值分组的列内顺序；结构分组/animated 换列等复杂形状仍走整片重画。
+   *
+   * ⚠️ **同序不搬**：`appendChild` 就算目标位置和现在一样也会摘下重挂——节点身份
+   * 没变、观感却是一整片闪（图层与悬停态全失效）。一次配置写入常常触发两次
+   * `render()`，第二遍顺序已对，搬一遍纯属自闪；先比序、相等直接返回。
    */
   private reorderInPlace(view: ViewConfig | null): boolean {
     const layout = cardLayoutOf(view)
@@ -295,6 +299,8 @@ export class ViewCards {
       const byId = new Map([...this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')]
         .map((el) => [el.dataset.blockId ?? '', el]))
       if (ids.length === 0 || ids.length !== byId.size || ids.some((id) => !byId.has(id))) return false
+      const domOrder = [...byId.keys()]
+      if (domOrder.every((id, i) => id === ids[i])) return true
       for (const id of ids) this.root.appendChild(byId.get(id)!)
       return true
     }
@@ -310,14 +316,25 @@ export class ViewCards {
     const existing = [...this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')]
     if (existing.length !== allIds.size || existing.some((el) => !allIds.has(el.dataset.blockId ?? ''))) return false
     const byId = new Map(existing.map((el) => [el.dataset.blockId ?? '', el]))
+    // 先把每列的目标序与现序对齐收集：全列同序 ⇒ 一根手指都不动（见头注）
+    const plans: { list: HTMLElement; ids: string[]; same: boolean }[] = []
     for (const b of buckets) {
       const col = byValue.get(b.id)
       if (!col) return false
       const list = col.querySelector<HTMLElement>('.vcol-cards')
       if (!list) return false
-      for (const r of b.records) {
-        const el = byId.get(r.block.id)
-        if (el) list.appendChild(el)
+      const ids = b.records.map((r) => r.block.id)
+      const domIds = [...list.querySelectorAll<HTMLElement>(':scope > .vcard[data-block-id]')].map(
+        (el) => el.dataset.blockId ?? '',
+      )
+      plans.push({ list, ids, same: domIds.length === ids.length && domIds.every((id, i) => id === ids[i]) })
+    }
+    if (plans.every((p) => p.same)) return true
+    for (const p of plans) {
+      if (p.same) continue
+      for (const id of p.ids) {
+        const el = byId.get(id)
+        if (el) p.list.appendChild(el)
       }
     }
     return true

@@ -44331,6 +44331,98 @@ await check('T436 只改显示白名单不拆卡：块卡/画廊节点身份保�
   return '白名单变更只补属性区：块卡/画廊节点身份全保住、无大批摘除，勾选变化照常生效（无闪）'
 })
 
+/* ---------------------------------------------------------------- T437 */
+
+/**
+ * **一次勾选不许把已经摆好的卡再搬一遍**。
+ *
+ * 配置写入沿两条路各叫一次 `render()`：第一遍就地补属性区，第二遍形状没变会走
+ * `reorderInPlace`——`appendChild` 逐个把卡摘下重挂（节点身份不变、位置也不变，
+ * 观感却是整片闪：图层与悬停态全失效）。同理挂载区页签条每次重画整条重建，
+ * 第二遍纯属自闪（焦点还会被抽走）。判据收在两处：`reorderInPlace` 先比序、
+ * 同序不搬；页签条构成签名没变就整条不动。
+ */
+await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节点被摘挂、页签条不重建', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const pageId = await pageByTitle(page, '写作示范')
+  await page.waitForTimeout(300)
+  const setup = await page.evaluate((pid) => {
+    const q = window.__qua
+    const pageBlock = q.__editor.store.find(pid)
+    const childId = pageBlock?.children.find((c) => !c.props?._deletedAt)?.id ?? ''
+    const mk = (label, value) => {
+      q.invoke('core.props/create-def', { blockId: childId, label, kind: 'text', target: 'own' })
+      const id = q.propDefs().find((d) => d.label === label)?.id ?? ''
+      if (id) q.invoke('core.props/set-value', { blockId: childId, propId: id, value })
+      return id
+    }
+    const aId = mk('T437甲', '甲值')
+    const bId = mk('T437乙', '乙值')
+    q.invoke('core.view/add', { owner: { kind: 'block', blockId: pid }, kind: 'cards' })
+    const viewId = q.__editor.store.find(pid)?.props?._activeView ?? ''
+    if (viewId) q.invoke('core.view/set-display', { owner: { kind: 'block', blockId: pid }, viewId, props: [bId, aId] })
+    return { aId, bId, viewId, childId }
+  }, pageId)
+  assert(setup.aId !== '' && setup.bId !== '', `前置应建出两定义：${JSON.stringify(setup)}`)
+  await page.waitForTimeout(600)
+  await page.locator('.queryview-options').first().click()
+  await page.waitForSelector('.queryview-optionspanel .vopt-props', { timeout: 4000 })
+  await page.waitForTimeout(300)
+
+  // 布防：卡片摘挂计数（removedNodes 里是 .vcard 本人的算搬动，属性行内部增删不算）+ 页签节点标记
+  await page.evaluate(() => {
+    const root = document.querySelector('#editor .vcards') ?? document.querySelector('.vcards')
+    const state = { movedCards: 0 }
+    const obs = new MutationObserver((recs) => {
+      for (const r of recs) {
+        if (r.type !== 'childList') continue
+        for (const n of r.removedNodes) {
+          if (n instanceof HTMLElement && n.classList.contains('vcard')) state.movedCards++
+        }
+      }
+    })
+    if (root) obs.observe(root, { childList: true, subtree: true })
+    document.querySelectorAll('.mount-tab').forEach((el, i) => {
+      el.dataset.probe437 = String(i)
+    })
+    window.__flick437 = { obs, state }
+  })
+
+  // ① 键盘重排（写 displayProps 序）：卡片不许被摘挂，页签不许重建，顺序真的翻
+  await page.locator(`.queryview-optionspanel [data-pick-grip="${setup.aId}"]`).focus()
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(600)
+  const afterKey = await page.evaluate(() => {
+    const f = window.__flick437
+    return {
+      movedCards: f?.state.movedCards ?? -1,
+      tabsKept: document.querySelectorAll('.mount-tab[data-probe437]').length,
+      tabsTotal: document.querySelectorAll('.mount-tab').length,
+      cardProps: [...document.querySelectorAll('.vcard .blk-prop')].slice(0, 2).map((e) => e.textContent?.trim() ?? ''),
+    }
+  })
+  assert(afterKey.movedCards === 0, `键盘重排不许摘挂卡片节点：${JSON.stringify(afterKey)}`)
+  assert(afterKey.tabsTotal === 0 || afterKey.tabsKept === afterKey.tabsTotal, `页签条不许整条重建：${JSON.stringify(afterKey)}`)
+  assert(afterKey.cardProps[0]?.includes('T437甲'), `重排后卡面行序真的翻了：${JSON.stringify(afterKey.cardProps)}`)
+
+  // ② 勾选取消+勾回各一遍：同样不许搬卡
+  await page.locator(`.queryview-optionspanel [data-pick-key="${setup.aId}"] input[type="checkbox"]`).click()
+  await page.waitForTimeout(500)
+  await page.locator(`.queryview-optionspanel [data-pick-key="${setup.aId}"] input[type="checkbox"]`).click()
+  await page.waitForTimeout(600)
+  const afterToggle = await page.evaluate(() => ({
+    movedCards: window.__flick437?.state.movedCards ?? -1,
+    back: [...document.querySelectorAll('.vcard .blk-prop')].some((e) => (e.textContent ?? '').includes('甲值')),
+  }))
+  assert(afterToggle.movedCards === 0, `勾选往返不许摘挂卡片：${JSON.stringify(afterToggle)}`)
+  assert(afterToggle.back, `勾回后值应回来：${JSON.stringify(afterToggle)}`)
+
+  await page.evaluate(() => window.__flick437?.obs.disconnect())
+  await ctx.close()
+  return '第二遍 render 同序不搬卡、页签条构成不变不重建——勾选/重排无自闪'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
