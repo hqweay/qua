@@ -1103,7 +1103,7 @@ export const MSG = {
   'ui.query.tree.changeKind': '条件',
   'ui.query.tree.collapse': '收起条件',
   'ui.query.tree.emptyTitle': '还没有条件',
-  'ui.query.tree.emptyHint': '还没有条件：一条都不显示。加一条条件（或在筛选里挑一颗），结果才会出现。',
+  'ui.query.tree.emptyHint': '加一条条件，或从筛选里挑一颗；结果才会出现。',
   'ui.query.tree.incomplete': '这一条还没填完',
   'ui.query.tree.pathDay': '某一天',
   'ui.query.tree.pathBlock': '某一块',

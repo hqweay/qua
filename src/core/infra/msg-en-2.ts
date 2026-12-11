@@ -470,7 +470,7 @@ export const EN2 = {
   'ui.query.tree.changeKind': 'Condition',
   'ui.query.tree.collapse': 'Collapse condition',
   'ui.query.tree.emptyTitle': 'No conditions yet',
-  'ui.query.tree.emptyHint': 'No conditions: nothing is shown. Add a condition (or pick one in the filter) for results to appear.',
+  'ui.query.tree.emptyHint': 'Add a condition, or pick one in the filter, for results to appear.',
   'ui.query.tree.incomplete': 'This one is not filled in yet',
   'ui.query.tree.pathDay': 'A certain day',
   'ui.query.tree.pathBlock': 'A certain block',

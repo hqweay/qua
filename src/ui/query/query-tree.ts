@@ -460,7 +460,7 @@ export class QueryTree {
       this.focusNew = true
       this.paint()
     })
-    const addPreset = buttonEl(t('ui.query.tree.preset'), 'qt-add qt-add-alt', 'add-preset')
+    const addPreset = buttonEl(t('ui.query.tree.presetUnderDay'), 'qt-add qt-add-alt', 'add-preset')
     addPreset.addEventListener('click', () => {
       // 「在某一天之下」：最常用组合，一次点击直达（等价于旧 preset:under-day）
       group.items.push({ kind: 'leaf', not: false, dir: 'up', row: { kind: 'day', date: '' } })
