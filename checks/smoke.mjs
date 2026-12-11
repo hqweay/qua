@@ -44026,6 +44026,11 @@ await check('T433 属性公式：定义页选计算开计算流，结束−开�
     ringText.includes('1.5 小时/8 小时') && ringText.includes('19%'),
     `环应按自动单位显示「1.5 小时/8 小时 · 19%」：${ringText}（进度件：${JSON.stringify(ringDebug)}）`,
   )
+  const ringCount = await page.evaluate(
+    (id) => document.querySelectorAll(`.blk[data-block-id="${id}"] .prop-progress-ring`).length,
+    ids.taskId,
+  )
+  assert(ringCount > 0, `块下行应真渲染环元素（不许降级成条）：${ringCount}`)
 
   await ctx.close()
   return '下拉选计算开计算流（结束−开始、单位自动）⇒ _formula 无 unit 落盘＋duration 格式；读出 90 按量级显示「1.5 小时」；再配目标 480 选环 ⇒ 分数按自动单位读「1.5 小时/8 小时 · 19%」'

@@ -23,7 +23,7 @@ import { t } from '../../core/infra/msg.ts'
 import { assetRefsOf, enginePropText, isEngineProp, propValueText, stampTimeValue, valueItemsOf, valueListOf } from '../../core/index.ts'
 import type { BelowFields, FieldRow, PropsLineDensity } from '../../core/index.ts'
 import { activateAssetRef, assetRefSummary, makeAssetThumb } from './asset-value.ts'
-import { durationTextOf, isProgressRow, progressTextOf, progressViewOf, renderProgressValue } from './progress-value.ts'
+import { durationTextOf, isProgressRow, progressTextOf, progressViewOf, renderComputedValue } from './progress-value.ts'
 
 export interface PropsLineDeps {
   /** 点一项（或 `+N`）⇒ 打开属性面板；给了 `propId` 就聚焦那一栏 */
@@ -322,13 +322,16 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps, pendingText
    */
   const manyChips = row.cardinality === 'many' && pendingText === undefined && row.kind !== 'asset'
   /**
-   * **进度值是「条 ＋ 分数」**，不是一句话：整段换成只读的进度件（与属性面板、
-   * 表格格同一份画法）。`ui-ellipsis` 让位给它自己的收缩分配（分数不缩、百分比可省）。
+   * **进度值是「进度件＋分数」**，不是一句话：整段换成只读进度件，走与属性面板、
+   * 表格格**同一份路由** `renderComputedValue`（条／环／点阵按配置画法分派）。
+   * 此前这里写死条渲染、是环诞生时漏接的一支入口——配置了环在块下只剩条，
+   * 与「同一份画法」的注释自相矛盾。`ui-ellipsis` 让位给它自己的收缩分配
+   * （分数不缩、百分比可省；环 20px 与条同高、不撑行高）。
    */
   if (isProgressRow(row) && pendingText === undefined) {
     value.classList.remove('ui-ellipsis')
     value.classList.add('blk-prop-progress')
-    value.appendChild(renderProgressValue(row))
+    value.appendChild(renderComputedValue(row))
   } else if (row.kind === 'asset' && pendingText === undefined) {
     /**
      * **asset 值画成露面，不画裸 hash／裸链接**：这一行是「读值」的投影面，
