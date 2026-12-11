@@ -1497,6 +1497,21 @@ export function setupPanels(deps: PanelsDeps) {
   type MountInstance = { area: MountArea; view: ViewHost | null; viewHostId: string }
   const mountInstances = new Map<string, MountInstance>()
   /**
+   * 派生栏日历的锚日会话盒（按宿主＋来源一格）：改一次粒度就重建视图宿主，
+   * 锚日住在日历实例字段里会被重建吞掉（点 11 月的格子落到今天）。盒子住装配层、
+   * 跨重建存活；只是会话态，不落盘（与镜头配置分家——配置在条目上，锚只是「看到哪天」）。
+   */
+  const derivedAnchors = new Map<string, { date: string }>()
+  const anchorBoxFor = (hostId: string, source: string): { date: string } => {
+    const key = `${hostId}|${source}`
+    let box = derivedAnchors.get(key)
+    if (!box) {
+      box = { date: '' }
+      derivedAnchors.set(key, box)
+    }
+    return box
+  }
+  /**
    * **所有表面的 MountArea 按宿主登记**：中心段尾、侧槽窗口 body、引用 peek。
    * 看法/分组是「一个宿主一格」的设备状态，三个表面读同一格；继续点名实例会漏，
    * 所以改状态后一律问这张表，只刷宿主相同的那几台。
@@ -2418,6 +2433,14 @@ export function setupPanels(deps: PanelsDeps) {
               ...(entry.cards ? { cards: entry.cards } : {}),
               ...(entry.sort ? { sort: entry.sort } : {}),
               setKind: (k) => setDerivedKind(mountHostBlock, entry.source, k),
+              // 粒度钻取走镜头格（与 setSort 同一条）：写伪视图的 set-calendar 在派生栏查不到条目、静默拒绝
+              setCalendarMode: (calendar) => {
+                void deps
+                  .getRegistry()
+                  .invoke('core.mount/set-derived-lens', { host: mountHost, source: entry.source, calendar }, spec.via)
+                spec.renderSurface()
+              },
+              calendarAnchor: anchorBoxFor(mountHostBlock.id, entry.source),
               setSort: (sort) => {
                 void deps
                   .getRegistry()

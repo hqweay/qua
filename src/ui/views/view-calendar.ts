@@ -47,8 +47,14 @@ export interface ViewCalendarDeps {
   view: () => ViewConfig | null
   projectTitle: (record: ViewRecord, into: HTMLElement) => void
   openBlock: (blockId: string, place?: OpenAction) => void
-  /** 热力格里点一天 → 落锚并切到日视图（配置写口在装配层） */
+  /** 热力格里点一天 → 落锚并切到日视图（配置写口在装配层；派生栏写镜头，见 QueryView 的 setMode 分支） */
   setMode: (mode: CalendarMode) => void
+  /**
+   * 锚日的会话盒（可选）：派生栏切一次镜头就重建整台视图宿主，锚日住在实例字段里
+   * 会被重建吞掉（点 11 月的格子、落到今天的日视图）。装配层给一格跨重建的盒子，
+   * 锚读它、写它；真实视图不给（实例字段即够）。
+   */
+  anchorRef?: { date: string }
   /** 今天（本地日 `YYYY-MM-DD`）；由装配层给，测试与截图才钉得住 */
   today: () => string
   /** `ref` 值的显示名（显式 displayProps 时，日格里的属性值要翻名字） */
@@ -67,8 +73,15 @@ const CAP = 3
 export class ViewCalendar {
   readonly root: HTMLElement
   private readonly deps: ViewCalendarDeps
-  /** 统一的锚日，四种尺度共用；切尺度不换锚点 */
-  private anchor = ''
+  /** 统一的锚日，四种尺度共用；切尺度不换锚点。给了 anchorRef 时读写都走盒子（跨重建存活） */
+  private anchorDate = ''
+  private get anchor(): string {
+    return this.deps.anchorRef?.date || this.anchorDate
+  }
+  private set anchor(v: string) {
+    this.anchorDate = v
+    if (this.deps.anchorRef) this.deps.anchorRef.date = v
+  }
   /** 日格属性行共用的行派生（含汇总求值器；失效凭据共用 `deriveStamp` 一份） */
   private deriveCache: { stamp: DeriveStamp; derive: RowDerive } | null = null
 

@@ -426,6 +426,13 @@ export interface DerivedMode {
   setKind: (kind: DerivedViewKind) => void
   /** 改排序（写这一栏条目的镜头；表头点击也走这里，不另立屏内瞬态） */
   setSort?: (sort: SortKey[]) => void
+  /**
+   * 改粒度（写这一栏条目的镜头日历格；格子/月份名钻取走这里）：
+   * 派生栏没有可写的真实视图（伪 id 在 `_views` 里查不到，走 set-calendar 会静默拒绝）。
+   */
+  setCalendarMode?: (calendar: NonNullable<ViewConfig['calendar']>) => void
+  /** 锚日会话盒：跨视图宿主重建存活（装配层持有），缺省用日历自己的字段 */
+  calendarAnchor?: { date: string }
   /** 表头的只读说明（「指向这一块」这类） */
   explain: string
 }
@@ -2674,9 +2681,16 @@ export class ViewHost {
           openBlock: (id, place) => this.deps.openBlock(id, place),
           today: () => this.deps.today?.() ?? todayISO(),
           refLabel: (id) => this.deps.refLabel(id),
+          anchorRef: this.deps.derived?.calendarAnchor,
           setMode: (mode) => {
             const cfg = this.view?.calendar
             if (!cfg) return
+            // 派生栏：粒度写进镜头格（伪视图 id 走 set-calendar 查不到条目、静默拒绝，钻取全灭）；
+            // 真实视图：命令落 `_views`（原路径）
+            if (this.deps.derived?.setCalendarMode) {
+              this.deps.derived.setCalendarMode({ ...cfg, mode })
+              return
+            }
             this.deps.invoke('core.view/set-calendar', {
               owner: this.writeOwner,
               viewId: this.view?.id ?? '',
