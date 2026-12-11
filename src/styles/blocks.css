@@ -2770,15 +2770,42 @@
 .prop-progress-frac {
   flex: 0 0 auto;
   white-space: nowrap;
+  /* 等宽数字：任务完成数变化时分数本身不抖（2/8 → 3/8 同宽） */
+  font-variant-numeric: tabular-nums;
 }
 .prop-progress-pct {
   flex: 0 999 auto;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
+/* 不可用（空域／待定）：空轨恒在（槽位形状），「—」说明不可用 */
 .prop-progress-empty {
   color: var(--ui-text-tertiary);
+}
+/*
+ * 汇总待定（域还没装齐）：与空域的静态「—」分开——呼吸提示「在装」。
+ * 只动 opacity（§动效：布局不动所以一切断言稳态可读）；减动效时停在半透明静态档，
+ * 与空域仍靠透明度分得开。
+ */
+.prop-pending {
+  color: var(--ui-text-tertiary);
+  animation: prop-pending-pulse calc(var(--ui-dur-2) * 6) ease-in-out infinite alternate;
+}
+@keyframes prop-pending-pulse {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .prop-pending {
+    animation: none;
+    opacity: 0.6;
+  }
 }
 /* 表格格：列宽固定，条是这一格的主要读数，给足一截 */
 .tv-editor .prop-progress-bar {
@@ -2792,6 +2819,7 @@
 }
 .prop-computed {
   min-width: 0;
+  font-variant-numeric: tabular-nums;
 }
 /* 块下行的值格：进度件自管收缩，不再走整格省略 */
 .blk-props-line .blk-prop-value.blk-prop-progress {

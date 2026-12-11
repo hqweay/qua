@@ -55,13 +55,20 @@ export function renderComputedValue(row: FieldRow): HTMLElement {
   if (row.format === 'progress') return renderProgressValue(row)
   const box = document.createElement('span')
   box.className = 'prop-computed'
+  if (row.pending) box.classList.add('prop-pending')
   box.dataset.tip = t('ui.props.rollup.hint')
   box.setAttribute('aria-label', t('ui.props.rollup.hint'))
   box.textContent = typeof row.value === 'number' && Number.isFinite(row.value) ? String(row.value) : '—'
   return box
 }
 
-/** 进度值（条 ＋ 分数／百分比）；空域与值不可用都是「—」，不画空条 */
+/**
+ * 进度值（条 ＋ 分数／百分比）。
+ *
+ * 不可用（空域／待定）也画空轨＋「—」：条的槽位是进度字段的形状，数值到达时只填格、
+ * 不凭空多出一截条（块下行里那一截就是前后字段的跳动）。「—」说明不可用，空轨只是槽位。
+ * 待定与空域同形，靠 `prop-pending` 的呼吸提示区分（装载中 vs 已经没有）。
+ */
 export function renderProgressValue(row: FieldRow): HTMLElement {
   const view = progressViewOf(row.value, row.detail)
   const text = progressTextOf(view)
@@ -71,7 +78,19 @@ export function renderProgressValue(row: FieldRow): HTMLElement {
   box.setAttribute('aria-label', text)
   if (view.unavailable) {
     box.classList.add('prop-progress-empty')
-    box.textContent = text
+    if (row.pending) box.classList.add('prop-pending')
+    const bar = document.createElement('span')
+    bar.className = 'prop-progress-bar'
+    bar.setAttribute('aria-hidden', 'true')
+    const fill = document.createElement('span')
+    fill.className = 'prop-progress-fill'
+    fill.style.width = '0%'
+    bar.appendChild(fill)
+    box.appendChild(bar)
+    const frac = document.createElement('span')
+    frac.className = 'prop-progress-frac'
+    frac.textContent = text
+    box.appendChild(frac)
     return box
   }
   const bar = document.createElement('span')

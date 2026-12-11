@@ -365,6 +365,8 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps, pendingText
     appendValueChips(value, row, deps)
   } else {
     value.textContent = pendingText ?? fieldRowText(row, deps.refLabel)
+    // 汇总待定（域还没装齐）：「—」呼吸提示在装，与空域的静态「—」分开（样式在 blocks.css）
+    if (row.pending) value.classList.add('prop-pending')
   }
   /**
    * **值是引用 ⇒ 值本身是一枚「指向某块的露面」**（`data-ref-to` 是应用里唯一的判据）。
