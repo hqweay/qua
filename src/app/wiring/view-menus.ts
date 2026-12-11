@@ -13,7 +13,7 @@ import { createViewOptionsPanel } from '../../ui/views/view-options.ts'
 import { renderLinkComposer, renderNamePrompt } from '../../ui/overlay/panels.ts'
 import { openTagChoice } from '../../app/retrieval/name-choice.ts'
 import { Layers, type Row } from '../../ui/overlay/layers.ts'
-import { openDirMenu } from '../../ui/chrome/dir-pick.ts'
+import { openDirMenu, openDirMenuAsChild } from '../../ui/chrome/dir-pick.ts'
 import {
   blockLabel,
   canonicalNode,
@@ -105,9 +105,25 @@ export function setupViewMenus(deps: ViewMenusDeps) {
  *    那就是「点了没生效」。所以同一个「视图…」入口在露面块上必须走这里。
  */
 function openEmbedViewMenu(host: Block): void {
+  const model = embedViewMenuModel(host)
+  if (!model) return
+  layers.openMenu({
+    rows: model.rows,
+    anchor: getEd().blockEl(host.id)?.getBoundingClientRect() ?? null,
+    title: t('menu.label.views'),
+    searchable: false,
+    onPick: (row) => model.pick(row),
+  })
+}
+
+/**
+ * 露面「看法」的行与落点（唯一一份）：右键菜单把它挂成级联子层，块菜单打开时也用它。
+ * `anchor` 只有「在源上新建视图…」之后的那张菜单需要，由 `openViewMenu` 自己算。
+ */
+function embedViewMenuModel(host: Block): { rows: Row[]; pick: (row: Row) => void } | null {
   const ref = readEmbed(host)
   const target = ref ? blocks.find(ref.block) : undefined
-  if (!ref || !target) return
+  if (!ref || !target) return null
   const data = owners.read({ kind: 'block', blockId: target.id })
   const active = data ? readViewSet(data).active : null
   const curLabel = active ? viewNameOf(active, (k) => t(`ui.view.kind.${k}`)) : t('ui.view.outline')
@@ -136,12 +152,9 @@ function openEmbedViewMenu(host: Block): void {
   }
   rows.push({ id: 'embed/new', label: t('ui.embed.newView'), icon: 'lucide:plus', group: 'embed/9-new' })
   rows.push({ id: 'embed/open', label: t('ui.embed.openSource'), icon: 'lucide:external-link', group: 'embed/9-new' })
-  layers.openMenu({
+  return {
     rows,
-    anchor: getEd().blockEl(host.id)?.getBoundingClientRect() ?? null,
-    title: t('menu.label.views'),
-    searchable: false,
-    onPick: (row) => {
+    pick: (row) => {
       const id = String(row.id)
       if (id === 'embed/follow') void getRegistry().invoke('core.embed/set-view', { blockId: host.id, view: '' }, 'menu')
       else if (id === 'embed/outline') void getRegistry().invoke('core.embed/set-view', { blockId: host.id, view: OUTLINE_VIEW }, 'menu')
@@ -152,7 +165,7 @@ function openEmbedViewMenu(host: Block): void {
       else if (id === 'embed/new') openViewMenu({ kind: 'block', blockId: target.id })
       else if (id === 'embed/open') void getRegistry().invoke('core.block/focus-block', { blockId: target.id }, 'menu')
     },
-  })
+  }
 }
 
 /**
@@ -248,8 +261,34 @@ function openViewMenu(
       return
     }
   }
+  const model = viewMenuModel(owner, opts)
+  if (!model) return
+  const anchor =
+    dropdownAnchor ??
+    (owner.kind === 'block' ? (getEd().blockEl(owner.blockId)?.getBoundingClientRect() ?? null) : null)
+  layers.openMenu({
+    rows: model.rows,
+    anchor,
+    // 同一颗「当前看法」按钮再点一次＝收起（toggle）；块菜单那条入口没有元素，退回先关再开
+    ...(trigger ? { trigger } : {}),
+    ...(dropdownAnchor ? { width: 260 } : {}),
+    title: t('menu.label.views'),
+    searchable: false,
+    onPick: (row) => model.pick(row),
+  })
+}
+
+/**
+ * **视图菜单的行与落点（唯一一份）**：块菜单把它挂成级联子层，抬头那颗「当前看法」
+ * 按钮打开时也用同一份——行是「这一块此刻有哪几张视图 ＋ 能建哪几种」的现算结果，
+ * 抄第二份就会在换看法/加视图那天分叉。
+ */
+function viewMenuModel(
+  owner: ViewOwnerRef,
+  opts?: { hideOptions?: boolean },
+): { rows: Row[]; pick: (row: Row) => void } | null {
   const data = owners.read(owner)
-  if (!data) return
+  if (!data) return null
   const host = owner.kind === 'block' ? blocks.find(owner.blockId) : undefined
   const source = sourceOfOwner(owner, data, host)
   const active = readViewSet(data).active
@@ -380,18 +419,14 @@ function openViewMenu(
    * **画廊不是新 kind**：同一张卡片看法换卡面。入口只在视图选项的「卡片」段里，
    * 不在「添加视图」菜单再开一条预设——那会让「卡片／画廊是两种东西」的印象回来。
    */
-  const anchor =
-    dropdownAnchor ??
-    (owner.kind === 'block' ? (getEd().blockEl(owner.blockId)?.getBoundingClientRect() ?? null) : null)
-  layers.openMenu({
+  /** 子层的落点：改名提示与切片树要贴着这一块／这一次光标开 */
+  const anchor = (): DOMRect | null =>
+    owner.kind === 'block'
+      ? (getEd().blockEl(owner.blockId)?.getBoundingClientRect() ?? null)
+      : getEd().caretRect()
+  return {
     rows,
-    anchor,
-    // 同一颗「当前看法」按钮再点一次＝收起（toggle）；块菜单那条入口没有元素，退回先关再开
-    ...(trigger ? { trigger } : {}),
-    ...(dropdownAnchor ? { width: 260 } : {}),
-    title: t('menu.label.views'),
-    searchable: false,
-    onPick: (row) => {
+    pick: (row) => {
       const id = String(row.id)
       if (id === 'view//outline') void getRegistry().invoke('core.view/set-active', { owner, viewId: '' }, 'menu')
       else if (id.startsWith('view//')) void getRegistry().invoke('core.view/set-active', { owner, viewId: id.slice('view//'.length) }, 'menu')
@@ -424,17 +459,17 @@ function openViewMenu(
               },
               onCancel: () => layers.closePopover(),
             }),
-          anchor,
+          anchor(),
         )
       } else if (id === 'view/slice' && active) {
-        openViewSlice(owner, active.id, anchor)
+        openViewSlice(owner, active.id, anchor())
       } else if (id === 'view/slice-clear' && active) {
         void getRegistry().invoke('core.view/set-filter', { owner, viewId: active.id, filter: null }, 'menu')
       } else if (id === 'view/remove' && active) {
         void getRegistry().invoke('core.view/remove', { owner, viewId: active.id }, 'menu')
       } else if (id.startsWith('view/add/')) void getRegistry().invoke('core.view/add', { owner, kind: id.slice('view/add/'.length) }, 'menu')
     },
-  })
+  }
 }
 
   /**
@@ -457,7 +492,11 @@ function openViewMenu(
    *
    * 抽屉把同一台面板挂进自己的 tab：浮层/抽屉只是宿主不同，配置读写与候选来源只有这一份。
    */
-  function mountViewOptions(owner: ViewOwnerRef, host: HTMLElement): ViewOptionsMount {
+  function mountViewOptions(
+    owner: ViewOwnerRef,
+    host: HTMLElement,
+    layering?: { asChild?: boolean },
+  ): ViewOptionsMount {
     const block = owner.kind === 'block' ? blocks.find(owner.blockId) : undefined
     const readSource = () => {
       const d = owners.read(owner)
@@ -504,7 +543,8 @@ function openViewMenu(
       owner,
       viewId: () => readViewSet(owners.read(owner) ?? { views: [] }).active?.id ?? '',
       invoke: (name, args) => void getRegistry().invoke(name, args, 'menu'),
-      openDirMenu: (o) => openDirMenu(layers, o),
+      openDirMenu: (o) =>
+        layering?.asChild ? openDirMenuAsChild(layers, o) : openDirMenu(layers, o),
       surface: {
         read: readSource,
         fields,
@@ -550,6 +590,63 @@ function openViewMenu(
     layers.openPopover((box) => {
       mountViewOptions(owner, box)
     }, anchor, undefined, undefined, 'below', { hostsMenus: true })
+  }
+
+  /**
+   * **视图选项作为右键菜单的二级层**（同一台轴面板，换一个宿主）。
+   *
+   * 面板是按「宿主给一块 DOM」写的（浮层／抽屉／这里），装配与写口只有一份；
+   * 这里只是把它挂进菜单栈的表单层：Esc 退一层、父菜单不销毁。
+   *
+   * 面板里的目录选择（排序键／分组键／封面列）走 `asChild`：它们是这一层的取值控件，
+   * 选完回到表单，而不是重开一次视图选项（目录菜单走根菜单会把整条级联拆掉）。
+   */
+  function openViewOptionsChild(owner: ViewOwnerRef): void {
+    if (!owners.read(owner)) return
+    layers.openChildForm({
+      title: t('ui.view.options'),
+      width: 440,
+      render: (host) => {
+        mountViewOptions(owner, host, { asChild: true })
+      },
+    })
+  }
+
+  /**
+   * **把块菜单里的「视图」「视图选项」两行改写成级联子层**。
+   *
+   * 行仍是绑定表产出的（分组、顺序、`when` 一条没动），这里只给它们挂下一层：
+   *   · 视图：子层就是用同一颗抬头按钮会打开的那份行（`viewMenuModel`）；露面块用它自己的
+   *     指针菜单（改的是这一次露面，不是源）；
+   *   · 视图选项：表单子层，宿主同一台轴面板。
+   *
+   * 只认行上带得到 `blockId` 的（`showMenu` 已按 target 戳过）；`appearance-views`
+   * 那一行由调用方把 `args.blockId` 设成**露面壳**，否则会去查源块。
+   */
+  function decorateBlockViewRows(rows: Row[]): Row[] {
+    return rows.map((r) => {
+      const args = r.args !== null && typeof r.args === 'object' ? (r.args as Record<string, unknown>) : {}
+      const blockId = typeof args.blockId === 'string' ? args.blockId : ''
+      if (blockId === '') return r
+      if (r.command === 'core.view/menu' || r.id === 'appearance-views') {
+        const b = blocks.find(blockId)
+        const model = b && isEmbedBlock(b) ? embedViewMenuModel(b) : viewMenuModel({ kind: 'block', blockId }, { hideOptions: true })
+        if (!model) return r
+        return {
+          ...r,
+          children: model.rows.map((row) => ({ ...row, onActivate: (picked: Row) => model.pick(picked) })),
+        }
+      }
+      if (r.command === 'core.view/options') {
+        return {
+          ...r,
+          keepOpen: true,
+          opensChild: true,
+          onActivate: () => openViewOptionsChild({ kind: 'block', blockId }),
+        }
+      }
+      return r
+    })
   }
 
 /**
@@ -923,6 +1020,7 @@ function showTagPicker(): void {
 
   return {
     openEmbedViewMenu,
+    decorateBlockViewRows,
     openSpecPopover,
     openViewMenu,
     mountViewOptions,

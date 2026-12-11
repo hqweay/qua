@@ -3233,6 +3233,8 @@ const {
   getRegistry: () => registry,
   getPanels: () => panels,
   scheduleDeviceSave,
+  // 视图菜单晚于本片装配：右键菜单里那两行改成级联，行/表单都经闭包现取
+  decorateBlockMenuRows: (rows) => viewMenus.decorateBlockViewRows(rows),
 })
 
 /**

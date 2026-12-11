@@ -1233,6 +1233,9 @@ function viewEvents(
                   label: t('ui.embed.viewMenuRow'),
                   hint: t('ui.embed.viewChoiceHint'),
                   group: 'block/5-view',
+                  // 这一行的级联子层要认**露面壳**（指针在壳上）；不写就只有 `blockId`
+                  // 默认的源块，子层会去改源。`onPick` 仍留给「没有子层时」的旧口径。
+                  args: { blockId: appearanceHost },
                 },
                 {
                   id: 'appearance-remove',

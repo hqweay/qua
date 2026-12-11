@@ -48,7 +48,48 @@ export type OpenDirMenu = (o: DirPickRequest) => void
 
 /** 打开目录菜单（搜索常驻；当前值带徽标；多词查询按 `termsMatch` 过滤） */
 export function openDirMenu(layers: Layers, o: DirPickRequest): void {
-  const rowsFor = (q: string): Row[] => {
+  const rowsFor = dirRowsFor(o)
+  layers.openMenu({
+    rows: rowsFor(''),
+    anchor: o.trigger.getBoundingClientRect(),
+    trigger: o.trigger,
+    ...(o.title !== undefined ? { title: o.title } : {}),
+    width: o.width ?? 300,
+    searchable: true,
+    focusSearch: true,
+    onQuery: (q) => layers.setRows(rowsFor(q)),
+    onPick: (row) => o.onPick(String(row.id)),
+  })
+}
+
+/**
+ * **在表单子层上面开目录菜单**（不拆表单）。
+ *
+ * 用于「视图选项」这类级联进右键菜单的表单：表单里的排序键／分组键／封面列仍是
+ * 开放目录（候选随库变长、要能多词搜），但取值这一下不能把整条级联拆掉——
+ * 否则每改一个轴都得重开一次菜单。子菜单归属表单那一层，选完回到表单。
+ */
+export function openDirMenuAsChild(layers: Layers, o: DirPickRequest): void {
+  const rowsFor = dirRowsFor(o)
+  layers.openChildMenu({
+    rows: rowsFor(''),
+    ...(o.title !== undefined ? { title: o.title } : {}),
+    width: o.width ?? 300,
+    searchable: true,
+    placeholder: t('ui.search.placeholder'),
+    onQuery: (q) => layers.setChildRows(rowsFor(q), q),
+    // 选完只收这一层（表单留着）：目录是表单里的一格，不是「换一张面」
+    keepOpen: true,
+    onPick: (row) => {
+      o.onPick(String(row.id))
+      layers.closeTopChild()
+    },
+  })
+}
+
+/** 目录候选 → 行（两处共用一份：搜索词法与「当前」徽标只有一份判据） */
+function dirRowsFor(o: DirPickRequest): (q: string) => Row[] {
+  return (q: string): Row[] => {
     const query = q.trim()
     return o.options
       .filter((op) => query === '' || termsMatch(`${op.label} ${op.hint ?? ''}`, query))
@@ -61,17 +102,6 @@ export function openDirMenu(layers: Layers, o: DirPickRequest): void {
         ...(op.id === o.current ? { keyHint: t('ui.view.current') } : {}),
       }))
   }
-  layers.openMenu({
-    rows: rowsFor(''),
-    anchor: o.trigger.getBoundingClientRect(),
-    trigger: o.trigger,
-    ...(o.title !== undefined ? { title: o.title } : {}),
-    width: o.width ?? 300,
-    searchable: true,
-    focusSearch: true,
-    onQuery: (q) => layers.setRows(rowsFor(q)),
-    onPick: (row) => o.onPick(String(row.id)),
-  })
 }
 
 /**

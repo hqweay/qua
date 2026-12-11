@@ -57,6 +57,12 @@ export interface RetrievalDeps {
   /** 面板晚于本片装配：最近色记账走闭包 */
   getPanels: () => { recordRecentColor(slot: string): void }
   scheduleDeviceSave: () => void
+  /**
+   * **右键菜单的行改写**（装配层最后一刀）：把「视图…／视图选项」两行改成级联子层。
+   * 行仍由绑定表产出，顺序与分组不动；子层的行/表单由视图菜单那一份现算。
+   * 视图菜单晚于本片装配 ⇒ 闭包现取，不在构造期求值。
+   */
+  decorateBlockMenuRows?: (rows: Row[]) => Row[]
 }
 
 export function setupRetrieval(deps: RetrievalDeps) {
@@ -811,8 +817,9 @@ function showMenu(req: MenuRequest): void {
       if (at >= 0) rows.splice(at + 1, 0, r)
       else rows.push(r)
     }
+    const finalRows = deps.decorateBlockMenuRows ? deps.decorateBlockMenuRows(rows) : rows
     layers.openMenu({
-      rows,
+      rows: finalRows,
       anchor: req.anchor,
       ...(req.trigger ? { trigger: req.trigger } : {}),
       width: req.width,

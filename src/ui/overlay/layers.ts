@@ -953,7 +953,40 @@ export class Layers {
    */
   openChildMenu(o: ChildMenuOpts): void {
     const parent = this.topLevel()
-    if (!parent || parent.form || this.levels.length >= CASCADE_MAX_LEVELS) return
+    if (!parent || this.levels.length >= CASCADE_MAX_LEVELS) return
+    /**
+     * **表单层上面也能开一层菜单**（表单里的目录选择：排序键／分组键／封面列）。
+     *
+     * 表单层没有「选中的那一行」，锚点就是表单自己：子菜单贴着它旁边开、Esc 退回来。
+     * 不能走 `openMenu`：那会 `closeMenu()` 把整个栈（含表单）拆掉——**每挑一个值
+     * 就得重开一次视图选项**。子菜单只是表单的一种取值控件，归属这一层。
+     */
+    if (parent.form) {
+      this.clearHoverTimers()
+      this.closeChild(parent)
+      const width = Math.min(parent.width, o.width ?? SUBMENU_WIDTH)
+      const level = this.makeLevel({
+        rows: o.rows,
+        title: o.title,
+        searchable: o.searchable ?? o.rows.length > SUBMENU_SEARCH_MIN,
+        onQuery: o.onQuery ?? null,
+        onPick: o.onPick ?? null,
+        keepOpen: o.keepOpen === true,
+        emptyText: o.emptyText ?? t('ui.search.empty'),
+        width,
+        // 表单本身不是一行；`row.id` 只用来让 closeChild 判「还是不是同一个子层」
+        parent: { level: parent, row: { id: 'form', label: '' }, rowEl: parent.el },
+        overHost: this.menuOverHost,
+        sub: true,
+        animate: false,
+        ...(o.placeholder !== undefined ? { placeholder: o.placeholder } : {}),
+      })
+      parent.child = level
+      this.levels.push(level)
+      this.placeSub(level.el, parent.el)
+      this.focusLevel(level)
+      return
+    }
     const row = parent.rows[parent.active]
     const rowEl = row ? parent.listEl.querySelector<HTMLElement>(`.layer-item[data-index="${parent.active}"]`) : null
     if (!row || !rowEl) return
@@ -1028,6 +1061,15 @@ export class Layers {
     level.active = Math.min(level.active, Math.max(0, rows.length - 1))
     if (query !== undefined && level.inputEl) level.inputEl.value = query
     this.renderRows(level)
+  }
+
+  /**
+   * **收掉最上面那一层子菜单**（选完一个值回父层；已在 root 时什么都不做）。
+   * 目录选择作为表单的取值控件时用它：关掉子菜单，表单留着。
+   */
+  closeTopChild(): void {
+    if (this.levels.length <= 1) return
+    this.closeTop()
   }
 
   /** Esc 退一层：子面板在就收子面板并回到父层；已在 root ⇒ 整关 */
