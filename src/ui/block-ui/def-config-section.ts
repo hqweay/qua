@@ -73,6 +73,14 @@ export interface DefConfigSectionDeps {
   def: () => Block | undefined
   /** 写完谁重画（ctx 带）：宿主接自己的重画（抽屉＝整面板重画） */
   repaint: () => void
+  /**
+   * **立即重画**，绕过抽屉的焦点闸门。
+   *
+   * 来源段的控件全是下拉/勾选/按钮（没有半填的文本框），写完必须当场看到新的
+   * 行与值：闸门会因焦点还在控件里而延后到「离开整片面板」，勾一下引用看不到
+   * 任何变化。真正需要闸门的是文字输入（日期/数字半填），那些控件不走这里。
+   */
+  repaintNow: () => void
   /** 基数与选项的写入口（命令面；撤销/落盘都在宿主那条路上） */
   choices: ChoiceActions
   /** 改这条定义的类型（`_kind`）：目录建出的 text 空壳到这里补成真正的类型 */
@@ -392,7 +400,7 @@ export class DefConfigSection {
       const domain = live?.domain ?? { kind: 'children' }
       if (next === 'manual') {
         this.deps.setRollup(def.id, null)
-        this.deps.repaint()
+        this.deps.repaintNow()
         return
       }
       if (next === 'stat') {
@@ -571,15 +579,26 @@ export class DefConfigSection {
    */
   private rollupDomainRows(def: Block, spec: RollupSpec): HTMLElement[] {
     const domain = spec.domain
-    const write = (kind: 'children' | 'descendants', throughRefs: boolean): void => {
+    /**
+     * 只改域的**这一格**，另一格从活规格取：抽屉重画被焦点闸门延后时，
+     * 渲染快照里的 `kind`／`throughRefs` 可能已经旧了；拿它补齐会把刚改的那一格
+     * 静默写回（勾了引用再改范围 ⇒ 引用被清掉；先改范围再勾 ⇒ 范围被写回）。
+     */
+    const writeDomain = (patch: { kind?: 'children' | 'descendants'; throughRefs?: boolean }): void => {
+      const live = this.rollupNow(spec)
+      const current = live.domain
+      const kind = patch.kind ?? current.kind
+      const throughRefs = patch.throughRefs ?? current.throughRefs === true
       const base =
         kind === 'descendants'
-          ? { kind: 'descendants' as const, ...(domain.kind === 'descendants' && domain.depth !== undefined ? { depth: domain.depth } : {}) }
+          ? {
+              kind: 'descendants' as const,
+              ...(current.kind === 'descendants' && current.depth !== undefined ? { depth: current.depth } : {}),
+            }
           : { kind: 'children' as const }
-      // 度量从活规格取：范围/勾选只改域，不把上一次渲染快照里的度量写回去
       this.writeRollup(def, {
         domain: throughRefs ? { ...base, throughRefs: true } : base,
-        measure: this.rollupNow(spec).measure,
+        measure: live.measure,
       })
     }
     const rows: HTMLElement[] = []
@@ -593,9 +612,7 @@ export class DefConfigSection {
     })
     sel.dataset.defRollupDomain = '1'
     sel.addEventListener('change', () => {
-      const kind = sel.value === 'descendants' ? 'descendants' : 'children'
-      if (kind === domain.kind) return
-      write(kind, domain.throughRefs === true)
+      writeDomain({ kind: sel.value === 'descendants' ? 'descendants' : 'children' })
     })
     rows.push(labeledRow('prop-def-rollup', t('ui.props.rollup.domain'), sel))
 
@@ -604,7 +621,7 @@ export class DefConfigSection {
     box.className = 'prop-check'
     box.dataset.defRollupThroughRefs = '1'
     box.checked = domain.throughRefs === true
-    box.addEventListener('change', () => write(domain.kind, box.checked))
+    box.addEventListener('change', () => writeDomain({ throughRefs: box.checked }))
     const through = document.createElement('span')
     through.className = 'prop-def-rollup-source'
     through.append(box, sectionInfo(t('ui.props.rollup.throughRefsHint')))
@@ -614,7 +631,8 @@ export class DefConfigSection {
 
   private writeRollup(def: Block, spec: RollupSpec): void {
     this.deps.setRollup(def.id, spec)
-    this.deps.repaint()
+    // 立即重画：来源段的控件不是文字输入，闸门在这里只会让「勾了没反应」
+    this.deps.repaintNow()
   }
 
   /**

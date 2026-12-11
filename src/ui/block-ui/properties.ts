@@ -412,6 +412,8 @@ export class PropertiesPanel {
     this.defConfig = new DefConfigSection({
       def: () => this.deps.target() ?? undefined,
       repaint: () => this.render(),
+      // 来源段要绕过焦点闸门：下拉/勾选写完当场看到新行与新值（见 DefConfigSectionDeps）
+      repaintNow: () => this.paint(),
       choices: this.deps.choices,
       setKind: this.deps.setKind,
       setFormat: this.deps.setFormat,

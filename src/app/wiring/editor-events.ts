@@ -406,6 +406,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
       ? new DefConfigSection({
           def: () => kb.get(block.id) ?? undefined,
           repaint: () => render(),
+          repaintNow: () => render(),
           choices: caps.choices,
           setFormat: caps.setFormat,
           setRollup: caps.setRollup,
