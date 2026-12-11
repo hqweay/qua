@@ -44342,7 +44342,7 @@ await check('T436 只改显示白名单不拆卡：块卡/画廊节点身份保�
  * 第二遍纯属自闪（焦点还会被抽走）。判据收在两处：`reorderInPlace` 先比序、
  * 同序不搬；页签条构成签名没变就整条不动。
  */
-await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节点被摘挂、页签条不重建', async () => {
+await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节点被摘挂、页签条与面板其他段不重建', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   const pageId = await pageByTitle(page, '写作示范')
@@ -44371,6 +44371,7 @@ await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节�
   await page.waitForTimeout(300)
 
   // 布防：卡片摘挂计数（removedNodes 里是 .vcard 本人的算搬动，属性行内部增删不算）+ 页签节点标记
+  // + 面板非显示段节点标记（勾选不许把整面面板拆建，筛选/排序几段原封不动）
   await page.evaluate(() => {
     const root = document.querySelector('#editor .vcards') ?? document.querySelector('.vcards')
     const state = { movedCards: 0 }
@@ -44386,7 +44387,12 @@ await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节�
     document.querySelectorAll('.mount-tab').forEach((el, i) => {
       el.dataset.probe437 = String(i)
     })
-    window.__flick437 = { obs, state }
+    const panelSections = [...document.querySelectorAll('.queryview-optionspanel .vopt-section')]
+    const otherSection = panelSections.find((s) => !(s.textContent ?? '').includes('显示'))
+    otherSection?.querySelectorAll('*').forEach((el, i) => {
+      if (el instanceof HTMLElement) el.dataset.probe437Panel = String(i)
+    })
+    window.__flick437 = { obs, state, panelMarked: otherSection?.querySelectorAll('[data-probe437-panel]').length ?? 0 }
   })
 
   // ① 键盘重排（写 displayProps 序）：卡片不许被摘挂，页签不许重建，顺序真的翻
@@ -44414,13 +44420,19 @@ await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节�
   const afterToggle = await page.evaluate(() => ({
     movedCards: window.__flick437?.state.movedCards ?? -1,
     back: [...document.querySelectorAll('.vcard .blk-prop')].some((e) => (e.textContent ?? '').includes('甲值')),
+    panelKept: document.querySelectorAll('.queryview-optionspanel [data-probe437-panel]').length,
+    panelMarked: window.__flick437?.panelMarked ?? -1,
   }))
   assert(afterToggle.movedCards === 0, `勾选往返不许摘挂卡片：${JSON.stringify(afterToggle)}`)
   assert(afterToggle.back, `勾回后值应回来：${JSON.stringify(afterToggle)}`)
+  assert(
+    afterToggle.panelMarked > 0 && afterToggle.panelKept === afterToggle.panelMarked,
+    `勾选不许整面重建面板（非显示段节点应全保住）：${JSON.stringify(afterToggle)}`,
+  )
 
   await page.evaluate(() => window.__flick437?.obs.disconnect())
   await ctx.close()
-  return '第二遍 render 同序不搬卡、页签条构成不变不重建——勾选/重排无自闪'
+  return '第二遍 render 同序不搬卡、页签条构成不变不重建、面板非显示段不重画——勾选/重排无自闪'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

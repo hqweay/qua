@@ -207,8 +207,16 @@ export function viewConfigCommands(
     if (d.viewShown(owner)) return
     d.openBlock(owner.blockId)
   }
-  /** 只重装，不换屏（行操作：容器本来就是这一屏的根，才可能走到这些入口） */
-  const after = (): void => d.reloadPage()
+  /**
+   * 行级配置写入后的收尾：**已经有表面在画它就别重装**——那台视图宿主自己订阅了
+   * 拥有者配置，就地同步即可；再 `reloadPage()` 是整页编辑器连行拆建＋挂载区重挂
+   * （`viewSetSort` 早先就因此改走 `reveal`，这里是同一条守卫的另一半）。
+   * 没表面在画它才重装当前屏（行操作：容器本来就是这一屏的根，才可能走到这些入口）。
+   */
+  const after = (owner: ViewOwnerRef): void => {
+    if (d.viewShown(owner)) return
+    d.reloadPage()
+  }
 
   return {
     /**
@@ -292,7 +300,7 @@ export function viewConfigCommands(
       if (!container || isQueryBlock(container)) return false
       const row = mkBlock('')
       d.run((tx) => tx.insert(row, containerId, container.children.length))
-      after()
+      after(owner)
       return true
     },
 
@@ -327,7 +335,7 @@ export function viewConfigCommands(
       d.run((tx) => {
         tx.insert(row, parentId, index)
       })
-      after()
+      after(owner)
       return true
     },
 
@@ -335,8 +343,11 @@ export function viewConfigCommands(
     viewDeleteRow: (rowId) => {
       const b = d.kb.get(rowId)
       if (!b) return false
+      // 收尾认拥有者：删之前先取父块（删后 pathOf 就找不回来了）；找不到父块退回行自己（多半判 false ⇒ 照旧重装）
+      const path = d.kb.pathOf(rowId)
+      const parentId = path.length >= 2 ? path[path.length - 2]!.id : rowId
       d.run((tx) => tx.remove(rowId))
-      after()
+      after({ kind: 'block', blockId: parentId })
       return true
     },
 
@@ -399,7 +410,7 @@ export function viewConfigCommands(
       if (!view || view.kind !== 'table' || typeof key !== 'string' || key === '') return false
       if (width !== null && (typeof width !== 'number' || !Number.isFinite(width))) return false
       d.owners.write(owner, { views: upsertView(data.views, withWidth(view, key, width)) })
-      after()
+      after(owner)
       return true
     },
 
@@ -432,7 +443,7 @@ export function viewConfigCommands(
         return false
       }
       d.owners.write(owner, { views: upsertView(data.views, withDisplay(view, next)) })
-      after()
+      after(owner)
       return true
     },
 
@@ -451,7 +462,7 @@ export function viewConfigCommands(
         return false
       }
       d.owners.write(owner, { views: upsertView(data.views, withCalendar(view, { dateBy, endBy, pointBy, mode })) })
-      after()
+      after(owner)
       return true
     },
 
@@ -468,7 +479,7 @@ export function viewConfigCommands(
       if (!view || view.kind !== 'tabs') return false
       if (direction !== 'horizontal' && direction !== 'vertical') return false
       d.owners.write(owner, { views: upsertView(data.views, withTabsDirection(view, direction)) })
-      after()
+      after(owner)
       return true
     },
 
@@ -576,7 +587,7 @@ export function viewConfigCommands(
       }
       const next = structure === true ? withStructureGroup(view, true) : withGroup(view, groupBy, groupOrder)
       d.owners.write(owner, { views: upsertView(data.views, next) })
-      after()
+      after(owner)
       return true
     },
 

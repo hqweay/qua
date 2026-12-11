@@ -121,6 +121,8 @@ export class ViewAxesPanel {
   readonly root: HTMLElement
   private readonly deps: ViewAxesDeps
   private readonly displayState: { editing: boolean; query?: string }
+  /** 「显示」段的盒子（勾选收尾只换它，不整面重画） */
+  private displayBox: HTMLElement | null = null
 
   constructor(deps: ViewAxesDeps) {
     this.deps = deps
@@ -190,6 +192,22 @@ export class ViewAxesPanel {
 
   private refresh(): void {
     this.deps.refresh()
+  }
+
+  /**
+   * 只重画「显示」段（勾选/重排收尾）：整面 `deps.refresh` 会把筛选/排序/分组几段
+   * 一起拆建，面板闪一帧、焦点也被抽回正文。这里只换显示段的盒子——宿主侧靠订阅
+   * 已把卡面同步好，面板其余段读到的事实没变。段盒不在文档里时退回整面 refresh。
+   */
+  refreshDisplaySection(): void {
+    const old = this.displayBox
+    if (!old?.isConnected) {
+      this.refresh()
+      return
+    }
+    this.renderDisplay()
+    const fresh = this.displayBox
+    if (fresh && fresh !== old) old.replaceWith(fresh)
   }
 
   /* ---------------------------------------------------------- 筛选 */
@@ -528,6 +546,7 @@ export class ViewAxesPanel {
     const { source, view, display } = this.deps.read()
     const tip = `${t('ui.view.opt.defaultHint')} ${t('ui.view.opt.emptyIsTitle')}`
     const body = this.section(t('ui.view.opt.display'), tip, 'lucide:list-tree')
+    this.displayBox = body.parentElement as HTMLElement
     const whitelist = display
     const custom = whitelist !== undefined
     const seg = document.createElement('div')
@@ -579,7 +598,7 @@ export class ViewAxesPanel {
     const rest = candidates.filter((c) => !base.includes(c.key))
     const writePicked = (next: string[]): void => {
       this.deps.write.display(next)
-      this.refresh()
+      this.refreshDisplaySection()
     }
     /**
      * **已选区在序、候选区在下**：这份清单答两个问题——「显不显」（勾选）与

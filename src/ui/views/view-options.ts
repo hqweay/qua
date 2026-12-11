@@ -93,6 +93,9 @@ export class ViewOptionsPanel {
   readonly root: HTMLElement
   private readonly deps: ViewOptionsDeps
   private readonly axes: ViewAxesPanel
+  /** 上次整面画的读数签名（不含显示白名单）与白名单签名：只有白名单变了就只刷显示段 */
+  private renderedSig = ''
+  private renderedDisplaySig = ''
 
   constructor(deps: ViewOptionsDeps) {
     this.deps = deps
@@ -205,8 +208,34 @@ export class ViewOptionsPanel {
     this.root = this.axes.root
   }
 
-  /** 现画全部 section（每次手势后由持有方重调；配置一律现读，不留快照） */
+  /**
+   * 现画全部 section（每次手势后由持有方重调；配置一律现读，不留快照）。
+   *
+   * ⚠️ 只有显示白名单变了这一种情况例外：整面重画会把筛选/排序几段一起拆建，
+   * 面板闪一帧、焦点被抽回正文。那时只换「显示」段的盒子（其余段的读数没变）。
+   */
   render(): void {
+    const read = this.deps.read()
+    const displaySig = JSON.stringify(read.display ?? null)
+    const sig = JSON.stringify({
+      filter: read.filter,
+      pathsHidden: read.pathsHidden ?? null,
+      pathsGrouped: read.pathsGrouped ?? null,
+      sourceKind: read.source.kind,
+      memberSort: read.source.kind === 'query' ? (read.source.spec.sort ?? null) : null,
+      view: read.view ? { ...read.view, displayProps: undefined } : null,
+      // 候选字段的新鲜度也进签名：新定义出生/改名时读数签名没变，靠它兜底整面重画
+      fields: (this.deps.fields?.() ?? []).map((f) => `${f.id}:${f.label}`),
+    })
+    if (this.renderedSig === sig && this.renderedDisplaySig !== '') {
+      // 什么都没变：宿主同步又叫了一次也别动 DOM（整面重画＝面板闪一帧）
+      if (this.renderedDisplaySig === displaySig) return
+      this.renderedDisplaySig = displaySig
+      this.axes.refreshDisplaySection()
+      return
+    }
+    this.renderedSig = sig
+    this.renderedDisplaySig = displaySig
     this.axes.render()
   }
 
