@@ -2325,6 +2325,39 @@ await check('A28 日记段与面板有可见的分层：段间留白/分隔线�
   return `日记流 ${feed.length} 段（段间 ${feed[1].top - feed[0].bottom}px＋分隔线）；挂载区与内联查询体均为面板（圆角 ${panels.mount.radius}px）`
 })
 
+/* ---------------------------------------------------------------- A30 */
+
+await check('A30 槽栈滚动条静息藏、悬停显形：thumb 只在指针进槽时在场，沟与几何不变', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await setOpen(page, true, true)
+  await openFirstPage(page)
+  await page.mouse.move(720, 450)
+  await page.waitForTimeout(150)
+  const rest = await page.evaluate(() => {
+    const el = document.querySelector('#dock-left .dock-stack')
+    return { color: getComputedStyle(el).scrollbarColor, cw: el.clientWidth }
+  })
+  assert(rest.color === 'rgba(0, 0, 0, 0) rgba(0, 0, 0, 0)', `静息时槽栈 thumb 应透明：${rest.color}`)
+  const box = await page.evaluate(() => {
+    const r = document.querySelector('#dock-left .dock-stack').getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })
+  await page.mouse.move(box.x, box.y)
+  await page.waitForTimeout(150)
+  const hov = await page.evaluate(() => {
+    const el = document.querySelector('#dock-left .dock-stack')
+    return { color: getComputedStyle(el).scrollbarColor, cw: el.clientWidth }
+  })
+  assert(
+    hov.color !== 'rgba(0, 0, 0, 0) rgba(0, 0, 0, 0)' && hov.color.endsWith(' rgba(0, 0, 0, 0)'),
+    `悬停时 thumb 应回到全局结构线色（轨道仍透明）：${hov.color}`,
+  )
+  assert(hov.cw === rest.cw, `悬停不许改几何（沟常驻，显隐只是换色）：${rest.cw} → ${hov.cw}`)
+  await ctx.close()
+  return `静息 ${rest.color}；悬停 ${hov.color}；clientWidth ${rest.cw} 前后一致`
+})
+
 /* ---------------------------------------------------------------- 不适用项 */
 
 skip('A5／A6 布局型块的列数降级与右栏转覆盖', '当前实现还没有「布局型块（表格/看板/白板）」与 minW 类型声明；右栏转覆盖按宽度口径回扫后标为后置')

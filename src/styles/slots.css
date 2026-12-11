@@ -92,6 +92,16 @@
    * overlay 滚动条平台（mac 默认）本来不占布局，无副作用。
    */
   scrollbar-gutter: stable;
+  /*
+   * 滚动条静息藏、悬停显形：卡栈的滚动是找卡（探索性）——位置分数与拖拽只在
+   * 「指针已在槽内」那一刻有用，静息时那条线只剩 chrome 噪声。
+   * 只用标准属性 `scrollbar-color`：webkit 伪元素会把 macOS 的 overlay 滚动条
+   * 强制成经典条（吃布局），标准属性在 overlay 平台不接管、系统原样自动隐藏，
+   * 在经典条平台只把 thumb 的显隐交还给 :hover。藏的是画出来的条、不是几何：
+   * 沟常驻与 `--dock-sb` 抵消都在，列数计算一行不动。
+   * （滚轮滚动时指针必在槽内，hover 即显形；纯键盘翻卡不显——翻到的卡本身即位置。）
+   */
+  scrollbar-color: transparent transparent;
   display: grid;
   grid-template-columns: repeat(var(--dock-tile-cols, 1), minmax(var(--ui-tile-min), 1fr));
   /*
@@ -115,6 +125,10 @@
    */
   row-gap: var(--ui-gap-4);
   column-gap: var(--ui-gap-2);
+}
+/* 指针进槽即显形（见 `.dock-stack` 的说明）：thumb 回全局规则那一档结构线色 */
+.dock-stack:hover {
+  scrollbar-color: var(--ui-border) transparent;
 }
 /*
  * **右下角让给常驻角标**：`#badge` 是 fixed 贴右下的诊断 chrome（横跨右槽整宽、贴着窗口底边）。
