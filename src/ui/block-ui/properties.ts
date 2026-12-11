@@ -29,7 +29,7 @@ import type { Block, ClickMods } from '../../core/index.ts'
 import { identityColorCss } from '../../core/index.ts'
 import { inputSession } from '../../view/editor/input-session.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
-import type { FieldRow, PropKind } from '../../core/index.ts'
+import type { FieldRow, PropKind, QueryNode } from '../../core/index.ts'
 import type { PropCreateMode } from '../../core/infra/ports.ts'
 import {
   aliasesOf,
@@ -272,6 +272,13 @@ export interface PropertiesDeps {
   setFormat: (defId: string, format: string) => void
   /** 定义**汇总来源**的写入口（`_rollup`；`null` ＝ 手填、摘键） */
   setRollup: (defId: string, rollup: unknown | null) => void
+  /** 编辑汇总条件（查询条件树；`undefined` ＝ 清空／全部） */
+  editCondition: (
+    def: Block,
+    current: QueryNode | undefined,
+    trigger: HTMLElement,
+    onPick: (where: QueryNode | undefined) => void,
+  ) => void
   /**
    * **`ref` 定义的候选域**（`_refDomain` 软约束）的三个入口：标签、指定块、查询。
    *
@@ -409,6 +416,7 @@ export class PropertiesPanel {
       setKind: this.deps.setKind,
       setFormat: this.deps.setFormat,
       setRollup: this.deps.setRollup,
+      editCondition: this.deps.editCondition,
       defs: this.deps.defs,
       setRefDomain: this.deps.setRefDomain,
       promoteDef: this.deps.promoteDef,

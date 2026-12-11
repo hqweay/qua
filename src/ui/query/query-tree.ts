@@ -103,6 +103,13 @@ export interface QueryTreeDeps {
    * 画出来却存不进去，等于「点了没生效」。
    */
   showOptions?: boolean
+  /**
+   * **`$self` 的主语**：查询宿主（缺省）或被数的候选块。
+   *
+   * 汇总属性（`_rollup`）的条件按候选块逐块求值，「当前」指那一块——同一套条件语言
+   * 在这里换一个主语，人话跟着换（否则「所在块」会把读者引向持有属性的那块）。
+   */
+  subject?: 'host' | 'candidate'
 }
 
 /** 一行开头的词是**结论**（这行是什么），不是问卷；展开下拉才是问卷 */
@@ -680,6 +687,16 @@ export class QueryTree {
     return chip
   }
 
+  /** `$self` 的人话随主语变（查询宿主／被数的候选块）；两种说法各有一组文案 */
+  private selfLabel(kind: 'tag' | 'text' | 'prop' | 'date' | 'block'): string {
+    const candidate = this.deps.subject === 'candidate'
+    if (kind === 'block') return t(candidate ? 'ui.query.rootBlockCandidate' : 'ui.query.rootBlock')
+    if (kind === 'tag') return t(candidate ? 'ui.query.selfTagCandidate' : 'ui.query.selfTag')
+    if (kind === 'text') return t(candidate ? 'ui.query.selfTextCandidate' : 'ui.query.selfText')
+    if (kind === 'prop') return t(candidate ? 'ui.query.selfPropCandidate' : 'ui.query.selfProp')
+    return t(candidate ? 'ui.query.selfDateCandidate' : 'ui.query.selfDate')
+  }
+
   /**
    * 标签行的「含子标签」开关。只在**选了标签之后**出现：值位空问的是「有任意标签」，
    * 那句话没有子标签可含。样式复用「非」那枚开关（同一处视觉语言，不新造控件）。
@@ -706,7 +723,7 @@ export class QueryTree {
 
   private textRowControls(row: Extract<TreeRow, { kind: 'tag' | 'text' }>): HTMLElement {
     if (row.kind === 'tag') {
-      if (row.value === SELF) return this.selfChip(t('ui.query.selfTag'))
+      if (row.value === SELF) return this.selfChip(this.selfLabel('tag'))
       // 条件按**标签块 id**存：显示名现解析；解析不到（标签删了）给一句实话，别让查询静默变空集
       const name = row.value === '' ? '' : (this.deps.tagLabel?.(row.value) ?? row.value)
       const label =
@@ -729,7 +746,7 @@ export class QueryTree {
       })
       return b
     }
-    if (row.value === SELF) return this.selfChip(t('ui.query.selfText'))
+    if (row.value === SELF) return this.selfChip(this.selfLabel('text'))
     const input = document.createElement('input')
     input.className = 'qt-value ui-input qt-slot'
     input.dataset.qt = 'value'
@@ -840,7 +857,7 @@ export class QueryTree {
 
   private valueControl(row: Extract<TreeRow, { kind: 'prop' }>): HTMLElement {
     // `{prop:{eq:'$self'}}` 是「取所在块同一栏的值」，系统预填；显示成一句人话，不给输入框
-    if (row.value === SELF) return this.selfChip(t('ui.query.selfProp'))
+    if (row.value === SELF) return this.selfChip(this.selfLabel('prop'))
     if (row.op === 'exists' || row.op === 'empty') {
       const sel = selectEl(
         [
@@ -1009,7 +1026,7 @@ export class QueryTree {
       row.target === ''
         ? t('ui.query.tree.refAny')
         : row.target === SELF
-          ? t('ui.query.rootBlock')
+          ? this.selfLabel('block')
           : (this.deps.refLabel?.(row.target) ?? row.target)
     const b = buttonEl(label, `qt-value qt-ref qt-slot${row.target === '' ? ' qt-placeholder' : ''}`, 'ref')
     if (!this.deps.pickRef && row.target !== '') {
@@ -1071,7 +1088,7 @@ export class QueryTree {
       current === ''
         ? t('ui.query.tree.pickBlock')
         : current === SELF
-          ? t('ui.query.rootBlock')
+          ? this.selfLabel('block')
           : (this.deps.refLabel?.(current) ?? current)
     const b = buttonEl(label, `qt-value qt-ref qt-slot${current === '' ? ' qt-placeholder' : ''}`, 'ref')
     if (!this.deps.pickRef) {
@@ -1224,7 +1241,7 @@ export class QueryTree {
 
   private dayValue(row: Extract<TreeRow, { kind: 'day' }>, mode: 'abs' | 'rel' | 'host'): HTMLElement {
     // 「这一天」用所在块的日期：`eq:SELF` 是既有形状，显示成一句人话，不给输入框
-    if (mode === 'host') return this.selfChip(t('ui.query.selfDate'))
+    if (mode === 'host') return this.selfChip(this.selfLabel('date'))
     if (mode === 'rel') {
       const wrap = document.createElement('span')
       wrap.className = 'qt-inline'

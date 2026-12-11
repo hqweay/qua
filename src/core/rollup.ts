@@ -10,8 +10,12 @@
  * 值不落盘：`readField` 遇到 `_rollup` 定义时调用这里的求值器。`ratio` 的
  * provenance（分子／分母）随结果一起返回，渲染层拿它画 `2/8`，不把两个数存进值里。
  *
+ * **条件属于度量，不属于规格**：一个统计 ＝ 一个 part（数什么 ＋ 哪些算数）；
+ * 比率 ＝ 两个 part 的商。共享过滤不需要单独一格——分母就是它：分子在分母集合内
+ * 求值，分母条件自动也是分子的作用域。
+ *
  * 为什么 `ratio` 是对称的两个 part、且分子在分母集合内求值：分子与分母是同一种
- * 「数什么」（`RollupPart`），各带额外条件；求值时**分子只在通过分母条件的块里数**，
+ * 「数什么」（`RollupPart`），各带条件；求值时**分子只在通过分母条件的块里数**，
  * `n ≤ d` 由构造保证，呈现层不需要夹逼——「9/8」在形状上不可能出现。
  * 分母不是「分子的一种配置」：`sum/sum`（工时进度）与 `count/count` 用同一个形状。
  */
@@ -25,31 +29,25 @@ export type RollupDomain =
   | { kind: 'descendants'; depth?: number }
 
 /**
- * 一个统计的**度量**：数什么。`count` 不需要源属性；其余四个对某个 `number` 属性折叠。
+ * 一个统计的 **part**：数什么（度量）＋ 哪些算数（条件）。
  *
- * 它同时是「比率的 part」的内核（part ＝ 它 ＋ 额外条件），所以数字度量只有一份定义。
+ * `count` 不需要源属性；其余四个对某个 `number` 属性折叠。条件复用查询条件语言
+ * （`QueryNode`，主语是**候选块**），所以「完成」不需要一种专门的布尔词——它是
+ * 「状态＝完成」这样的普通条件；复选框属性只是可用的条件之一，不是特例。
  */
-export type RollupStat =
-  | { kind: 'count' }
-  | { kind: 'sum' | 'avg' | 'min' | 'max'; prop: string }
+export type RollupPart =
+  | { kind: 'count'; where?: QueryNode }
+  | { kind: 'sum' | 'avg' | 'min' | 'max'; prop: string; where?: QueryNode }
 
 /**
- * 比率的一个 part：与域同域，在 part 自己的 `where` 上再收窄。
- *
- * 分子分母同一个形状——`done` 只是「分子＝计数＋完成条件」的简写，不是另一种东西。
- */
-export type RollupPart = RollupStat & { where?: QueryNode }
-
-/**
- * 度量。`ratio` 是两个同域统计的商；其余三种度量只用一个可选的 `where`（在 `RollupSpec` 上）。
+ * 度量。`ratio` 是两个同域 part 的商；其余度量本身就是一个 part。
  */
 export type RollupMeasure =
-  | RollupStat
+  | RollupPart
   | { kind: 'ratio'; numerator: RollupPart; denominator: RollupPart }
 
 export interface RollupSpec {
   domain: RollupDomain
-  where?: QueryNode
   measure: RollupMeasure
 }
 
@@ -101,21 +99,16 @@ function readDomain(v: unknown): RollupDomain | undefined {
   return undefined
 }
 
-function readStat(v: unknown): RollupStat | undefined {
+/** 一个 part：度量 ＋ 可选条件（形状错误的 `where` 让整条 part 失效） */
+function readPart(v: unknown): RollupPart | undefined {
   if (!isRecord(v)) return undefined
-  if (v.kind === 'count') return { kind: 'count' }
+  if (v.where !== undefined && !isRecord(v.where)) return undefined
+  const where = v.where !== undefined ? { where: v.where as QueryNode } : {}
+  if (v.kind === 'count') return { kind: 'count', ...where }
   if (v.kind === 'sum' || v.kind === 'avg' || v.kind === 'min' || v.kind === 'max') {
-    return typeof v.prop === 'string' && v.prop !== '' ? { kind: v.kind, prop: v.prop } : undefined
+    return typeof v.prop === 'string' && v.prop !== '' ? { kind: v.kind, prop: v.prop, ...where } : undefined
   }
   return undefined
-}
-
-/** 一个 part：统计内核 ＋ 可选的额外条件（形状错误的 `where` 让整条 part 失效） */
-function readPart(v: unknown): RollupPart | undefined {
-  const stat = readStat(v)
-  if (!stat || !isRecord(v)) return undefined
-  if (v.where !== undefined && !isRecord(v.where)) return undefined
-  return { ...stat, ...(v.where !== undefined ? { where: v.where as QueryNode } : {}) }
 }
 
 function readMeasure(v: unknown): RollupMeasure | undefined {
@@ -125,7 +118,7 @@ function readMeasure(v: unknown): RollupMeasure | undefined {
     const denominator = readPart(v.denominator)
     return numerator && denominator ? { kind: 'ratio', numerator, denominator } : undefined
   }
-  return readStat(v)
+  return readPart(v)
 }
 
 /**
@@ -137,8 +130,7 @@ export function parseRollup(raw: unknown): RollupSpec | undefined {
   const domain = readDomain(raw.domain)
   const measure = readMeasure(raw.measure)
   if (!domain || !measure) return undefined
-  if (raw.where !== undefined && !isRecord(raw.where)) return undefined
-  return { domain, ...(raw.where !== undefined ? { where: raw.where as QueryNode } : {}), measure }
+  return { domain, measure }
 }
 
 /** 定义块上的 `_rollup` → 规格（便捷入口；与 `parseRollup` 同一份验形） */
@@ -196,15 +188,14 @@ function domainBlocks(
  *
  * 一次遍历域，同时算 `total` 与 `done`：不数两遍，也不把中间结果落盘。
  *
- * `ratio` 的求值口径：分母集合 ＝ 域 ∩ 外层 `where` ∩ 分母 part 的 `where`；
- * 分子**只在这个集合内**数（再叠自己的 `where`）。所以 `n ≤ d` 恒成立。
+ * `ratio` 的求值口径：分母集合 ＝ 域 ∩ 分母 part 的条件；
+ * 分子**只在这个集合内**数（再叠自己的条件）。所以 `n ≤ d` 恒成立。
  * v1 只开 `count/count`（UI 也只有这一档）；`sum/sum` 形状保留、求值显式拒绝，
  * 不静默按计数处理一个工时进度。
  */
 export function evaluateRollup(host: Block, spec: RollupSpec, ctx: RollupContext): RollupResult {
   const domain = domainBlocks(host, spec.domain, ctx)
   if (domain.error) return { value: undefined, error: domain.error }
-  const outer = spec.where
   if (spec.measure.kind === 'ratio') {
     const { numerator, denominator } = spec.measure
     if (numerator.kind !== 'count' || denominator.kind !== 'count') {
@@ -213,7 +204,6 @@ export function evaluateRollup(host: Block, spec: RollupSpec, ctx: RollupContext
     let total = 0
     let done = 0
     for (const b of domain.blocks) {
-      if (outer && !ctx.matches(outer, b)) continue
       if (denominator.where && !ctx.matches(denominator.where, b)) continue
       total++
       if (!numerator.where || ctx.matches(numerator.where, b)) done++
@@ -233,7 +223,7 @@ export function evaluateRollup(host: Block, spec: RollupSpec, ctx: RollupContext
   let min: number | undefined
   let max: number | undefined
   for (const b of domain.blocks) {
-    if (outer && !ctx.matches(outer, b)) continue
+    if (measure.where && !ctx.matches(measure.where, b)) continue
     total++
     if (measure.kind === 'count') continue
     const { value } = readField(b, measure.prop, ctx.fields)

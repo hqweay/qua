@@ -164,6 +164,8 @@ function openSpecPopover(opts: {
   anchor: DOMRect | null
   spec: () => QuerySpec
   showOptions?: boolean
+  /** `$self` 的主语：查询宿主（缺省）／被数的候选块（汇总条件） */
+  subject?: 'host' | 'candidate'
   onApply: (spec: QuerySpec) => void
   /**
    * 这批结果的覆盖率（字段下拉按它排序；不给／批次为空＝全量平铺，现状）。
@@ -189,6 +191,7 @@ function openSpecPopover(opts: {
     const tree = new QueryTree(box, {
       spec: opts.spec,
       ...(opts.note ? { note: opts.note } : {}),
+      ...(opts.subject ? { subject: opts.subject } : {}),
       // 条件树的字段候选只有一份（`core/query-fields.ts`）：属性定义 ＋ 有值控件的系统槽；
       // 有覆盖率时按「这批结果里真有值的栏」排前（与分组下拉同一条原则）
       fields: (batch) => queryFieldsOf(kb.roots(), batch ? opts.coverage?.(batch) : undefined),

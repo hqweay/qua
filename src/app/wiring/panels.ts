@@ -57,6 +57,7 @@ import {
   queryFieldsOf,
   evaluateQuerySpec,
   fieldCoverageOf,
+  isEmptyWhere,
   fieldRows,
   rowDeriveOf,
   rollupEvaluatorOf,
@@ -130,6 +131,19 @@ export type PanelsDeps = {
   app: App
   /** 把某张视图的轴面板挂进任意宿主（抽屉视图 tab；浮层与它共用同一份 deps） */
   mountViewOptions: (owner: ViewOwnerRef, host: HTMLElement) => ViewOptionsMount
+  /**
+   * **打开查询条件树**（查询块／视图切片／汇总条件共用同一台组件）。
+   * 汇总来源段只取它编辑一个 `QueryNode`：条件语言不另造第二种。
+   */
+  openSpecPopover: (opts: {
+    owner: ViewOwnerRef
+    anchor: DOMRect | null
+    spec: () => QuerySpec
+    showOptions?: boolean
+    subject?: 'host' | 'candidate'
+    note?: string
+    onApply: (spec: QuerySpec) => void
+  }) => void
   shortId: (id: string) => string
   activeBlock: () => Block
   run: <R>(fn: (tx: Tx) => R, source?: unknown) => R
@@ -977,6 +991,21 @@ export function setupPanels(deps: PanelsDeps) {
       },
       setFormat: (defId, format) => propWrite('core.props/set-format', { defId, format }),
       setRollup: (defId, rollup) => propWrite('core.props/set-rollup', { defId, rollup }),
+      /**
+       * 汇总条件走**同一台查询条件树**（与查询块／切片同一份组件）：
+       * 写入的是 `QueryNode`，树里能表达什么就能存什么；`$self` 的主语是被数的块。
+       */
+      editCondition: (def, current, trigger, onPick) => {
+        deps.openSpecPopover({
+          owner: { kind: 'block', blockId: def.id },
+          anchor: trigger.getBoundingClientRect(),
+          spec: () => ({ where: current ?? { all: [] } }),
+          showOptions: false,
+          subject: 'candidate',
+          note: t('ui.props.rollup.condNote'),
+          onApply: (spec) => onPick(isEmptyWhere(spec.where) ? undefined : spec.where),
+        })
+      },
       setKind: (defId, kind) => propWrite('core.props/set-kind', { defId, kind }),
       /**
        * **`ref` 定义的候选标签**：浮层归这一层（与 `pickTagValue` 同一个选择器，

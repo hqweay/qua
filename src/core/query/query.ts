@@ -1494,10 +1494,11 @@ export function rollupEvaluatorOf(
   for (const def of allPropDefs(forest)) {
     const spec = readRollup(def)
     if (!spec) continue
-    if (spec.where) nodes.push(spec.where)
     if (spec.measure.kind === 'ratio') {
       if (spec.measure.numerator.where) nodes.push(spec.measure.numerator.where)
       if (spec.measure.denominator.where) nodes.push(spec.measure.denominator.where)
+    } else if (spec.measure.where) {
+      nodes.push(spec.measure.where)
     }
   }
   const tags = new Map<string, Set<string>>()
@@ -1514,10 +1515,19 @@ export function rollupEvaluatorOf(
   }
   const matcher = createMatcher(forest, env)
   const childrenOf = childrenOfForest(forest)
+  /**
+   * **`$self` 在汇总里的主语是候选块**（被数的那个子块），不是持有属性的块。
+   * 解析只发生在条件真的用到 `$self` 时：按候选块把记号替换成它的 id／值再判，
+   * 与查询路径同一份 `resolveSelfSpec`——第二套解析就会有两种「当前」。
+   */
+  const matches = (node: QueryNode, block: Block): boolean => {
+    if (!usesSelf(node)) return matcher.matches(node, block)
+    return matcher.matches(resolveSelfSpec({ where: node }, block, forest, fields).where, block)
+  }
   return (host, raw) => {
     const spec = parseRollup(raw)
     if (!spec) return { value: undefined, error: 'unsupported' }
-    return evaluateRollup(host, spec, { matches: matcher.matches, childrenOf, fields })
+    return evaluateRollup(host, spec, { matches, childrenOf, fields })
   }
 }
 

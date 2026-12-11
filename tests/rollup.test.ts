@@ -21,7 +21,9 @@ import {
   readField,
   readRollup,
   ROLLUP_PROP,
+  rollupEvaluatorOf,
   runQuery,
+  SELF,
   type Block,
   type QueryEnv,
   type QueryNode,
@@ -117,19 +119,62 @@ test('谓词的主语是候选块：{is: 子块} 只命中那一个，不是宿�
   assert.deepEqual(r.detail, { done: 1, total: 2 })
 })
 
-test('where 是分母作用域：只把「是任务」的块算进 total', () => {
+test('分母条件收窄 total：只把「是任务」的块算进分母', () => {
   const host = mkBlock('项目')
   const isTask = mkPropDef('是任务', 'checkbox', {}, 'isTask')
   host.children = [
     mkBlock('任务', { props: { done: true, isTask: true } }),
     mkBlock('说明', { props: { isTask: false } }),
   ]
-  const spec = readRollup(progressDef({ where: { prop: { id: 'isTask', eq: true } } }))
+  const spec = readRollup(progressDef({
+    measure: ratioOf({ prop: { id: 'done', eq: true } }, { prop: { id: 'isTask', eq: true } }),
+  }))
   assert.ok(spec)
   const forest = forestOf(doneDef(), isTask, progressDef(), host)
   const r = evaluateRollup(host, spec, ctxOf(forest))
   assert.equal(r.value, 1)
   assert.deepEqual(r.detail, { done: 1, total: 1 })
+})
+
+test('统计的条件就是度量自己的 where：只数通过条件的块', () => {
+  const host = mkBlock('项目')
+  const isTask = mkPropDef('是任务', 'checkbox', {}, 'isTask')
+  host.children = [
+    mkBlock('任务一', { props: { isTask: true } }),
+    mkBlock('任务二', { props: { isTask: true } }),
+    mkBlock('说明', { props: { isTask: false } }),
+  ]
+  const def = mkPropDef('任务数', 'number', {
+    [ROLLUP_PROP]: {
+      domain: { kind: 'children' },
+      measure: { kind: 'count', where: { prop: { id: 'isTask', eq: true } } },
+    },
+  }, 'taskCount')
+  const spec = readRollup(def)
+  assert.ok(spec)
+  assert.equal(spec.measure.kind, 'count')
+  const r = evaluateRollup(host, spec, ctxOf(forestOf(isTask, def, host)))
+  assert.equal(r.value, 2, '说明块不通过条件，不进分母')
+})
+
+test('$self 在汇总里指候选块：分子条件 {is: $self} 恒真 ⇒ 分母全数', () => {
+  const host = mkBlock('项目')
+  host.children = [task(false), task(false)]
+  const def = mkPropDef('进度', 'number', {
+    [ROLLUP_PROP]: {
+      domain: { kind: 'children' },
+      measure: {
+        kind: 'ratio',
+        numerator: { kind: 'count', where: { is: SELF } },
+        denominator: { kind: 'count' },
+      },
+    },
+  }, 'selfProgress')
+  const forest = forestOf(def, host)
+  const fields = fieldTableOf(forest)
+  fields.evaluateRollup = rollupEvaluatorOf(forest, fields)
+  const read = readField(host, 'selfProgress', fields)
+  assert.deepEqual(read.detail, { done: 2, total: 2 }, '$self 按每个候选块解析，不是宿主或未解析的空集')
 })
 
 test('对称 ratio：分母条件收窄 total，分子条件只在该集合内数（n ≤ d 由构造保证）', () => {

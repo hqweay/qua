@@ -13,8 +13,9 @@
  * 只有有格式轴的 kind 才有格式段（select 的配置是选项编辑器；checkbox/ref 没有格式）；
  * 格式改动**不动任何值**：值仍是同一个字符串，只是校验与输入框类型变了。
  */
-import type { Block, ClickMods, QueryNode, RollupSpec, RollupStat } from '../../core/index.ts'
+import type { Block, ClickMods, QueryNode, RollupPart, RollupSpec } from '../../core/index.ts'
 import { pickOne } from '../chrome/pick-one.ts'
+import { dirPickButton } from '../chrome/dir-pick.ts'
 import {
   PROP_KINDS,
   allowsMany,
@@ -36,6 +37,7 @@ import {
 import { t } from '../../core/infra/msg.ts'
 import { sectionInfo } from '../../view/info.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { treeSummary } from '../query/query-tree.ts'
 import { chipDel } from './config-sections.ts'
 import { iconAction, labeledRow, stackedRow, sectionHead } from './props-chrome.ts'
 import { ChoicesEditor, type ChoiceActions } from './choices-editor.ts'
@@ -43,32 +45,13 @@ import { ChoicesEditor, type ChoiceActions } from './choices-editor.ts'
 /** 来源段的三态：手填（无 `_rollup`）／统计（一个数）／比率（0..1） */
 type RollupSourceMode = 'manual' | 'stat' | 'ratio'
 
-/** 「某个 checkbox 属性为真」——来源段写条件的唯一形状 */
-function checkWhere(propId: string): QueryNode {
-  return { prop: { id: propId, eq: true } }
-}
-
-/**
- * 从条件里认出「某个 checkbox 属性为真」；别的形状返回 `undefined`。
- *
- * 来源段只管这一种条件（分母／分子各挑一个 checkbox 属性），手写 JSON 里的复合
- * 条件在这里**画不出来**也不该被静默改写——选择器显示「不设条件」，用户一改就替换。
- */
-function checkPropIdOf(node: QueryNode | undefined): string | undefined {
-  if (!node || typeof node !== 'object') return undefined
-  const propNode = (node as { prop?: unknown }).prop
-  if (!propNode || typeof propNode !== 'object') return undefined
-  const { id, eq } = propNode as { id?: unknown; eq?: unknown }
-  return typeof id === 'string' && eq === true ? id : undefined
-}
-
 function sourceModeOf(spec: RollupSpec | undefined): RollupSourceMode {
   if (!spec) return 'manual'
   return spec.measure.kind === 'ratio' ? 'ratio' : 'stat'
 }
 
-/** 统计态当前的度量；比率态没有单一度量，退回计数 */
-function statOf(spec: RollupSpec): RollupStat {
+/** 统计态当前的 part；比率态没有单一度量，退回计数 */
+function partOf(spec: RollupSpec): RollupPart {
   return spec.measure.kind === 'ratio' ? { kind: 'count' } : spec.measure
 }
 
@@ -98,7 +81,19 @@ export interface DefConfigSectionDeps {
   setFormat: (defId: string, format: string) => void
   /** 定义**汇总来源**的写入口（`_rollup`；`null` ＝ 手填、摘键） */
   setRollup: (defId: string, rollup: unknown | null) => void
-  /** 库里的属性定义（来源段挑「数值属性」「checkbox 条件」的候选；按定义序） */
+  /**
+   * **编辑一个查询条件**（与查询块／视图切片同一台条件树；只要 `QueryNode`）。
+   *
+   * 来源段的「哪些算数」不发明第二种条件语言：写的是 `QueryNode`，树里能表达什么
+   * 就能存什么。`$self` 在这里指**被数的候选块**（求值器按候选解析）。
+   */
+  editCondition: (
+    def: Block,
+    current: QueryNode | undefined,
+    trigger: HTMLElement,
+    onPick: (where: QueryNode | undefined) => void,
+  ) => void
+  /** 库里的属性定义（来源段挑「数值属性」候选；按定义序） */
   defs: () => readonly Block[]
   /** 写候选域（`null` ＝ 不限，摘键） */
   setRefDomain: (defId: string, domain: RefDomain | null) => void
@@ -355,15 +350,18 @@ export class DefConfigSection {
   /**
    * **来源**（`_rollup`）：这一格的值是手填，还是从一批子块折叠出来。
    *
-   * 三层分开问：**域**（对哪批块）→ **度量**（数什么）→ 汇总值的**画法**
-   * （比率＝进度条，统计＝数）。只有 `number` 定义有这一段：
-   * 别的 kind 的值形状不是数，写了来源也没有读路径。
+   * 三层分开问：**范围**（域：直接子块／全部后代）→ **算什么**（度量）→
+   * **哪些算数**（条件）。条件用的是**查询条件语言**（`QueryNode`），不发明第二种：
+   * 「完成」不是一种专门的布尔词，它就是「状态＝完成」这样的普通条件；复选框属性
+   * 只是可用的条件之一，界面不把它当成唯一形状。
    *
    * 「手填」不是第四种来源，而是**没有来源**：摘掉 `_rollup`（`_format` 不动——
    * 手填的 number 仍可用进度格式）。统计与比率都写 `_rollup`；比率额外把格式
    * 写成 `progress`，这由写命令决定（来源决定画法，不由界面各自记一份）。
    *
-   * 纯统计场景**不出现「完成条件」**：分母／分子两行只在比率态出现。
+   * 统计只有一个 part（度量＋条件），比率是两个 part 的商：分母条件收窄集合、
+   * 分子条件只在集合内数。所以纯统计不出现「分母／分子」，比率也不需要一条
+   * 额外的共享条件——分母就是那个共享过滤。
    */
   private buildRollupSource(def: Block): HTMLElement[] {
     if (propKindOf(def) !== 'number') return []
@@ -391,21 +389,14 @@ export class DefConfigSection {
         return
       }
       if (next === 'stat') {
-        const stat: RollupSpec = { domain, measure: { kind: 'count' } }
-        this.writeRollup(def, stat)
+        this.writeRollup(def, { domain, measure: { kind: 'count' } })
         return
       }
-      // 比率默认：分母＝域内全部块，分子＝第一个 checkbox 属性（没有就等同于「全部」）
-      const check = this.checkboxDefs(def.id)[0]
-      const ratio: RollupSpec = {
+      // 比率默认不猜「什么算完成」：两侧条件都空＝域内全部 / 全部（100%），条件由用户写
+      this.writeRollup(def, {
         domain,
-        measure: {
-          kind: 'ratio',
-          numerator: { kind: 'count', ...(check ? { where: checkWhere(check.id) } : {}) },
-          denominator: { kind: 'count' },
-        },
-      }
-      this.writeRollup(def, ratio)
+        measure: { kind: 'ratio', numerator: { kind: 'count' }, denominator: { kind: 'count' } },
+      })
     })
     const modeValue = document.createElement('span')
     modeValue.className = 'prop-def-rollup-source'
@@ -417,9 +408,9 @@ export class DefConfigSection {
     return rows
   }
 
-  /** 统计态的配置行：域 ＋ 度量（计数／求和／平均／最小／最大）＋ 数值属性 */
+  /** 统计态：范围 ＋ 度量（计数／求和／平均／最小／最大）＋ 数值属性 ＋ 条件 */
   private buildRollupStatRows(def: Block, spec: RollupSpec): HTMLElement[] {
-    const stat = statOf(spec)
+    const part = partOf(spec)
     const numbers = this.numberDefs(def.id)
     const rows = [this.rollupDomainRow(def, spec)]
     const measureSel = pickOne({
@@ -431,93 +422,116 @@ export class DefConfigSection {
         { value: 'min', label: t('ui.props.rollup.measure.min'), disabled: numbers.length === 0 },
         { value: 'max', label: t('ui.props.rollup.measure.max'), disabled: numbers.length === 0 },
       ],
-      value: stat.kind,
+      value: part.kind,
     })
     measureSel.dataset.defRollupMeasure = '1'
     measureSel.addEventListener('change', () => {
       const kind = measureSel.value
+      const where = part.where ? { where: part.where } : {}
       if (kind === 'count') {
-        this.writeRollup(def, { domain: spec.domain, measure: { kind: 'count' } })
+        this.writeRollup(def, { domain: spec.domain, measure: { kind: 'count', ...where } })
         return
       }
       if (numbers.length === 0) return
-      const prop = stat.kind === 'count' ? numbers[0]!.id : stat.prop
-      this.writeRollup(def, { domain: spec.domain, measure: { kind: kind as 'sum' | 'avg' | 'min' | 'max', prop } })
+      const prop = part.kind === 'count' ? numbers[0]!.id : part.prop
+      this.writeRollup(def, {
+        domain: spec.domain,
+        measure: { kind: kind as 'sum' | 'avg' | 'min' | 'max', prop, ...where },
+      })
     })
     rows.push(labeledRow('prop-def-rollup', t('ui.props.rollup.measure'), measureSel))
-    if (stat.kind === 'count') return rows
-    const propOptions = numbers.map((d) => ({ value: d.id, label: propLabel(d) || d.id }))
-    // 源属性被删／改了 kind：仍把那一个写出来（标悬空），不让下拉静默换成另一个属性
-    if (!propOptions.some((o) => o.value === stat.prop)) {
-      const source = this.deps.blockById(stat.prop)
-      propOptions.unshift({
-        value: stat.prop,
-        label: source ? propLabel(source) || stat.prop : t('ui.props.unknown', { id: this.deps.shortId(stat.prop) }),
+    if (part.kind !== 'count') {
+      const propOptions = numbers.map((d) => ({ value: d.id, label: propLabel(d) || d.id }))
+      // 源属性被删／改了 kind：仍把那一个写出来（标悬空），不让下拉静默换成另一个属性
+      if (!propOptions.some((o) => o.value === part.prop)) {
+        const source = this.deps.blockById(part.prop)
+        propOptions.unshift({
+          value: part.prop,
+          label: source ? propLabel(source) || part.prop : t('ui.props.unknown', { id: this.deps.shortId(part.prop) }),
+        })
+      }
+      const propSel = pickOne({
+        className: 'prop-input',
+        options: propOptions,
+        value: part.prop,
       })
+      propSel.dataset.defRollupProp = '1'
+      propSel.addEventListener('change', () => {
+        this.writeRollup(def, {
+          domain: spec.domain,
+          measure: { kind: part.kind, prop: propSel.value, ...(part.where ? { where: part.where } : {}) },
+        })
+      })
+      rows.push(labeledRow('prop-def-rollup', t('ui.props.rollup.prop'), propSel))
     }
-    const propSel = pickOne({
-      className: 'prop-input',
-      options: propOptions,
-      value: stat.prop,
-    })
-    propSel.dataset.defRollupProp = '1'
-    propSel.addEventListener('change', () => {
-      this.writeRollup(def, { domain: spec.domain, measure: { kind: stat.kind, prop: propSel.value } })
-    })
-    rows.push(labeledRow('prop-def-rollup', t('ui.props.rollup.prop'), propSel))
+    rows.push(
+      this.conditionRow(def, t('ui.props.rollup.condition'), part.where, 'where', (where) => {
+        const measure: RollupPart =
+          part.kind === 'count'
+            ? { kind: 'count', ...(where ? { where } : {}) }
+            : { kind: part.kind, prop: part.prop, ...(where ? { where } : {}) }
+        this.writeRollup(def, { domain: spec.domain, measure })
+      }),
+    )
     return rows
   }
 
-  /** 比率态的配置行：域 ＋ 分母条件（全部块／某个 checkbox）＋ 分子条件（某个 checkbox） */
+  /** 比率态：范围 ＋ 分母条件（哪些块算数）＋ 分子条件（其中哪些算完成） */
   private buildRollupRatioRows(def: Block, spec: RollupSpec): HTMLElement[] {
-    const measure = spec.measure.kind === 'ratio' ? spec.measure : undefined
-    const checks = this.checkboxDefs(def.id)
-    const numId = checkPropIdOf(measure?.numerator.where)
-    const denId = checkPropIdOf(measure?.denominator.where)
+    const measure =
+      spec.measure.kind === 'ratio'
+        ? spec.measure
+        : { numerator: { kind: 'count' } as RollupPart, denominator: { kind: 'count' } as RollupPart }
+    const part = (where: QueryNode | undefined): RollupPart => ({ kind: 'count', ...(where ? { where } : {}) })
+    const build = (numerator: QueryNode | undefined, denominator: QueryNode | undefined): RollupSpec => ({
+      domain: spec.domain,
+      measure: { kind: 'ratio', numerator: part(numerator), denominator: part(denominator) },
+    })
     const rows = [this.rollupDomainRow(def, spec)]
-    const checkOptions = checks.map((d) => ({ value: d.id, label: propLabel(d) || d.id }))
-
-    const denSel = pickOne({
-      className: 'prop-input',
-      options: [{ value: '', label: t('ui.props.rollup.all') }, ...checkOptions],
-      value: denId ?? '',
-    })
-    denSel.dataset.defRollupDenominator = '1'
-    denSel.addEventListener('change', () => {
-      const next = denSel.value
-      this.writeRollup(def, {
-        domain: spec.domain,
-        measure: {
-          kind: 'ratio',
-          denominator: { kind: 'count', ...(next ? { where: checkWhere(next) } : {}) },
-          numerator: { kind: 'count', ...(numId ? { where: checkWhere(numId) } : {}) },
-        },
-      })
-    })
-    rows.push(labeledRow('prop-def-rollup', t('ui.props.rollup.denominator'), denSel))
-
-    const numSel = pickOne({
-      className: 'prop-input',
-      options: [{ value: '', label: t('ui.props.rollup.none') }, ...checkOptions],
-      value: numId ?? '',
-    })
-    numSel.dataset.defRollupNumerator = '1'
-    numSel.addEventListener('change', () => {
-      const next = numSel.value
-      this.writeRollup(def, {
-        domain: spec.domain,
-        measure: {
-          kind: 'ratio',
-          denominator: { kind: 'count', ...(denId ? { where: checkWhere(denId) } : {}) },
-          numerator: { kind: 'count', ...(next ? { where: checkWhere(next) } : {}) },
-        },
-      })
-    })
-    rows.push(labeledRow('prop-def-rollup', t('ui.props.rollup.numerator'), numSel))
+    rows.push(
+      this.conditionRow(def, t('ui.props.rollup.denominator'), measure.denominator.where, 'denominator', (where) =>
+        this.writeRollup(def, build(measure.numerator.where, where)),
+      ),
+    )
+    rows.push(
+      this.conditionRow(def, t('ui.props.rollup.numerator'), measure.numerator.where, 'numerator', (where) =>
+        this.writeRollup(def, build(where, measure.denominator.where)),
+      ),
+    )
     return rows
   }
 
-  /** 域选择行（统计与比率共用）：直接子块／全部后代 */
+  /**
+   * **条件行**：一颗按钮显示摘要（`全部`／`n 个条件`），点开与查询块同一台条件树。
+   *
+   * 条件就是 `QueryNode`：树里能表达的（标签／属性／正文／引用／日期…）都能存，
+   * 不做「只许选 checkbox」的收窄；有值时给一个 `×` 回到「全部」。
+   */
+  private conditionRow(
+    def: Block,
+    label: string,
+    where: QueryNode | undefined,
+    key: 'where' | 'denominator' | 'numerator',
+    onChange: (where: QueryNode | undefined) => void,
+  ): HTMLElement {
+    const value = document.createElement('span')
+    value.className = 'prop-def-rollup-cond'
+    const pick = dirPickButton({
+      className: 'prop-input prop-rollup-cond',
+      label: where ? treeSummary({ where }) : t('ui.props.rollup.all'),
+      ariaLabel: label,
+      chevron: true,
+      onOpen: (trigger) => this.deps.editCondition(def, where, trigger, onChange),
+    })
+    pick.dataset.rollupCond = key
+    // 摘要走共用的单行省略原语（不在组件里重写几何）
+    pick.querySelector('.ui-dirpick-label')?.classList.add('ui-ellipsis')
+    value.appendChild(pick)
+    if (where) value.appendChild(chipDel(t('ui.props.rollup.clearCond'), () => onChange(undefined)))
+    return labeledRow('prop-def-rollup', label, value)
+  }
+
+  /** 范围选择行（统计与比率共用）：直接子块／全部后代 */
   private rollupDomainRow(def: Block, spec: RollupSpec): HTMLElement {
     const sel = pickOne({
       className: 'prop-input',
@@ -539,11 +553,6 @@ export class DefConfigSection {
   private writeRollup(def: Block, spec: RollupSpec): void {
     this.deps.setRollup(def.id, spec)
     this.deps.repaint()
-  }
-
-  /** 可用作条件的 checkbox 定义（来源段的两条条件都从这里挑） */
-  private checkboxDefs(selfId: string): Block[] {
-    return this.deps.defs().filter((d) => d.id !== selfId && propKindOf(d) === 'checkbox')
   }
 
   /** 可用作数值源的 number 定义。**排除本身有 `_rollup` 的**：汇总的汇总 v1 不做 */

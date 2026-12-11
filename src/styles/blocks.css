@@ -2810,6 +2810,18 @@
   gap: var(--ui-gap-1);
   min-width: 0;
 }
+/* 条件行：摘要按钮 ＋ 清除键同一行；摘要走 `ui-ellipsis`（全文在条件树里） */
+.prop-def-rollup-cond {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+  max-width: 100%;
+}
+.prop-def-rollup-cond .prop-rollup-cond {
+  min-width: 0;
+  max-width: 100%;
+}
 /* ---------------------------------------------------------- 主体行下的管理档
 
    单主体屏（打开页／zoom／单日日记）的**根行**下面那一格：值段全显 ＋ 字段声明段。
