@@ -1799,8 +1799,7 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-.props-kind-row .props-create,
-.props-kind-row .props-browse-toggle {
+.props-kind-row .props-create {
   flex: 0 0 auto;
 }
 .props-kind-row .props-create {
@@ -1868,24 +1867,29 @@
 .props-new-group[hidden] {
   display: none;
 }
-/* 草稿行的次级区：浏览已有定义。创建是主路径，浏览收一档——
-   开关一行轻链接，展开后下拉＋「用这个」＋取消占整行 */
-.props-secondary {
-  flex: 1 1 100%;
-  display: flex;
-  flex-direction: column;
-  gap: var(--ui-gap-2);
-}
+/* 选已有：草稿行的**主入口**（置顶、常显、成行）；新建退到它下面 */
 .props-browse {
+  flex: 1 1 100%;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--ui-gap-2);
-  padding-top: var(--ui-gap-2);
-  border-top: 1px dashed var(--ui-border-subtle);
 }
-.props-browse[hidden] {
-  display: none;
+/* 「或新建属性」：次路径的分隔——一行小字 + 一条细线 */
+.props-new-divider {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  margin-top: var(--ui-gap-1);
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+}
+.props-new-divider::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--ui-border-subtle);
 }
 /*
  * **标签属性 / 字段声明**：独立成段，不是一条属性行。
@@ -2170,10 +2174,7 @@
   background: var(--ui-accent-soft);
   color: var(--ui-accent);
 }
-.props-browse-toggle[data-open='1'] {
-  background: var(--ui-accent-soft);
-  color: var(--ui-accent);
-}
+
 .props-section-add {
   margin-left: auto;
 }

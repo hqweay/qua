@@ -8559,7 +8559,7 @@ await check('T53 列表露面：输入名字建标签、同名页兼作标签、
 })
 
 await check(
-  'T61 「添加块属性」是草稿行：打开即聚焦名字、类型目录常开；浏览已有定义收在次级，复用后行出现',
+  'T61 「添加块属性」是草稿行：选已有置顶常显（默认聚焦），新建次之、类型目录常开；复用后行出现',
   async () => {
     const { ctx, page } = await freshPage(browser, base)
     await openFirstPage(page)
@@ -8605,6 +8605,7 @@ await check(
           browseHidden: form?.querySelector('.props-browse')?.hidden ?? null,
           pickVisible: [...(form?.querySelectorAll('.props-pick') ?? [])].some(visible),
           nameFocused: Boolean(name) && name === document.activeElement,
+          pickFocused: document.activeElement?.classList.contains('props-pick') ?? false,
         }
       })
 
@@ -8616,9 +8617,9 @@ await check(
     // 目录层是 **7 种 kind ＋ `text` 的三条格式一等入口**（链接／邮箱／电话）＝10 条：
     // 格式不是 kind（kind 按值的存储形状分，都是字符串），落盘仍是 `text + _format`。
     assert(draft.kinds === 10, `草稿行的类型下拉应有 7 种 kind ＋ 3 条格式入口：${JSON.stringify(draft)}`)
-    assert(draft.browseHidden === true, `浏览已有定义应收在次级：${JSON.stringify(draft)}`)
-    assert(draft.pickVisible === false, `次级收起时分组下拉不该露出来：${JSON.stringify(draft)}`)
-    assert(draft.nameFocused, `打开后名字输入应自动聚焦（反馈可见）：${JSON.stringify(draft)}`)
+    assert(draft.browseHidden === false, `选已有是主入口，应直接露出：${JSON.stringify(draft)}`)
+    assert(draft.pickVisible === true, `选择已有属性的下拉应可见：${JSON.stringify(draft)}`)
+    assert(draft.pickFocused, `打开后应聚焦主路径（选已有）：${JSON.stringify(draft)}`)
 
     // Esc 收**最上面的一层**：抽屉（草稿不是层，跟着抽屉走；捕获阶段的层处理器先于
     // 草稿自己的 Esc，与「菜单里 Esc 收整个菜单」同一条语义）。退场有动画，
@@ -14577,16 +14578,12 @@ await check('T125 「新建属性」真的建出定义并当场出现那一行�
   // ② 声明段自己的入口 ⇒ 只写声明，不给自己加行
   await page.evaluate(() => document.querySelector('.props-drawer [data-declare-add]')?.click())
   await page.waitForSelector('.props-form--declared')
-  const dbg = await page.evaluate(() => {
-    document.querySelector('.props-form--declared .props-browse-toggle')?.click()
-    return {
-      toggle: Boolean(document.querySelector('.props-form--declared .props-browse-toggle')),
-      browseHidden: document.querySelector('.props-form--declared .props-browse')?.hidden ?? null,
-      pickIsButton: document.querySelector('.props-form--declared .props-pick')?.tagName ?? '',
-    }
-  })
-  assert(dbg.toggle, '声明草稿行应有「从已有属性选」次级开关')
-  assert(dbg.browseHidden === false, `点开关应展开浏览：${JSON.stringify(dbg)}`)
+  const dbg = await page.evaluate(() => ({
+    browseHidden: document.querySelector('.props-form--declared .props-browse')?.hidden ?? null,
+    pickIsButton: document.querySelector('.props-form--declared .props-pick')?.tagName ?? '',
+  }))
+  assert(dbg.browseHidden === false, `选已有应直接露出（不再藏在开关后）：${JSON.stringify(dbg)}`)
+  assert(dbg.pickIsButton === 'BUTTON', `选择已有属性应是按钮：${JSON.stringify(dbg)}`)
   await page.evaluate(() => document.querySelector('.props-form--declared .props-pick')?.click())
   await page.waitForTimeout(100)
   await page.evaluate(() => {

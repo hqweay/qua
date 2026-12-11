@@ -261,6 +261,7 @@ export const EN1 = {
   'ui.props.pending': 'Not filled in',
   'ui.props.unknown': 'Unknown property {id}',
   'ui.props.pick': 'Choose an existing property…',
+  'ui.props.orCreate': 'Or create a new property',
   'ui.props.use': 'Use this',
   'ui.props.browseExisting': 'Choose from existing properties…',
   'ui.props.alreadyOn': 'Already on block',

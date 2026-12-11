@@ -62,11 +62,6 @@ export class PropsDraftState {
    */
   draftFocusPending = false
   /**
-   * 草稿行次级「浏览已有定义」的开合。**跨重建保留**：开合若只写在 DOM 上，
-   * 一次重建就把展开的下拉收回去（用户刚点到一半）；与 `formOpen` 同一待遇。
-   */
-  browseOpen = false
-  /**
    * 标签页新建的**归属**：默认仅本标签（专属定义的家在标签页），切到全局则复用/新建
    * 全局定义。块自己的添加入口不读这一格。
    */
@@ -130,7 +125,6 @@ export function buildAddForm(
 ): HTMLElement {
   const closeForm = (): void => {
     draft.formOpen = null
-    draft.browseOpen = false
     /**
      * 表单要退场时不能把焦点留在里面的输入控件上：宿主的重画闸门见「焦点在输入控件里」
      * 会把这笔重画延后（那是给值编辑器防失焦用的），于是表单留在屏幕上等用户点了别处才消失。
@@ -434,40 +428,19 @@ export function buildAddForm(
   }
   kindRow.append(kind, create)
 
-  // 新建组整块占一行：名字、归属＋类型＋提交是创建的主路径，草稿行常开这一形态
+  // 新建组（名字＋归属/类型/提交）：**次路径**，排在「选已有」之后
   const newGroup = document.createElement('div')
   newGroup.className = 'props-new-group'
   newGroup.append(label, kindRow, ao4, exclusiveHint)
-  form.appendChild(newGroup)
 
   /**
-   * **浏览已有定义收进次级**：AO4 只做精确的同名同 kind 匹配，覆盖不了
-   * 「不记得确切名字、想翻一遍库里有什么」——分组下拉（含禁用标记）原样
-   * 保留在这道开关后面。库里一条定义都没有时次级区整个不画（空下拉是死路；
-   * 「定义都在本块上」不算——那些灰掉的项正是用户要的答案）。
+   * **选已有是主路径**：给一块加属性，复用库里已有定义远比新建常见。所以选择器
+   * **置顶、常显、有标签**（不再是类型旁的一枚无字图标）；「新建」退到它下面、隔一条线。
+   * 库里一条定义都没有时直接落到新建（选择器是死路）。
    */
-  const secondary = document.createElement('div')
-  secondary.className = 'props-secondary'
   if (defs.length > 0) {
-    const browseToggle = document.createElement('button')
-    browseToggle.type = 'button'
-    browseToggle.className = 'props-browse-toggle props-icon-btn'
-    browseToggle.dataset.tip = t('ui.props.browseExisting')
-    browseToggle.setAttribute('aria-label', t('ui.props.browseExisting'))
-    renderIcon(browseToggle, 'lucide:library', 'library', 'sm')
-    kindRow.appendChild(browseToggle)
     const browse = document.createElement('div')
     browse.className = 'props-browse'
-    browse.hidden = !draft.browseOpen
-    browseToggle.dataset.open = draft.browseOpen ? '1' : '0'
-    browseToggle.setAttribute('aria-expanded', String(draft.browseOpen))
-    browseToggle.addEventListener('click', () => {
-      draft.browseOpen = !draft.browseOpen
-      browse.hidden = !draft.browseOpen
-      browseToggle.dataset.open = draft.browseOpen ? '1' : '0'
-      browseToggle.setAttribute('aria-expanded', String(draft.browseOpen))
-      if (!browse.hidden) pick.focus()
-    })
 
     const cancel = iconAction('lucide:x', t('ui.props.cancel'), () => closeForm(), 'props-browse-cancel props-icon-btn')
 
@@ -537,9 +510,14 @@ export function buildAddForm(
       panel.append(summary, list)
       browse.appendChild(panel)
     }
-    secondary.append(browse)
-    form.appendChild(secondary)
+    form.appendChild(browse)
+    // 「新建」与「选已有」是两条路：一条细线 + 小标题把次路径分开
+    const divider = document.createElement('div')
+    divider.className = 'props-new-divider'
+    divider.textContent = t('ui.props.orCreate')
+    form.appendChild(divider)
   }
+  form.appendChild(newGroup)
 
   // Esc 收起草稿行：焦点在行内任何控件上都生效（名字输入/类型/浏览下拉）
   form.addEventListener('keydown', (e) => {
@@ -548,11 +526,13 @@ export function buildAddForm(
 
   syncAo4()
 
-  // 打开的那一次：名字输入聚焦＋滚进视口（构造时表单还没挂进文档，等一帧）
+  // 打开的那一次：聚焦**主路径**——有可选项就聚焦「选已有」选择器，否则落在新建的名字框
+  // （构造时表单还没挂进文档，等一帧再聚焦＋滚进视口）
   if (draft.draftFocusPending) {
     draft.draftFocusPending = false
+    const focusTarget = defs.length > 0 ? pick : label
     requestAnimationFrame(() => {
-      label.focus()
+      focusTarget.focus()
       form.scrollIntoView({ block: 'nearest' })
     })
   }

@@ -319,6 +319,7 @@ export const MSG = {
   'ui.props.pending': '待填',
   'ui.props.unknown': '未知属性 {id}',
   'ui.props.pick': '选择已有属性…',
+  'ui.props.orCreate': '或新建属性',
   'ui.props.use': '用这个',
   /* 草稿行的次级开关：浏览已有定义（AO4 只做精确同名匹配，浏览管「不记得名字」） */
   'ui.props.browseExisting': '从已有属性选…',
