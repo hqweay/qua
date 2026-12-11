@@ -21,7 +21,8 @@
  */
 import { isPropDefBlock, type Block } from './model/model.ts'
 import type { QueryNode } from './query/query.ts'
-import { readField, ROLLUP_PROP, type FieldTable } from './props/props.ts'
+import { declaredFieldIds, ownPropIds, readField, ROLLUP_PROP, type FieldTable } from './props/props.ts'
+import { tagIdsOf } from './identity/tags.ts'
 import { passThroughRefTarget } from './relations/transparent-ref.ts'
 
 /**
@@ -283,4 +284,77 @@ export function evaluateRollup(host: Block, spec: RollupSpec, ctx: RollupContext
   if (measure.kind === 'sum') return { value: sum }
   if (measure.kind === 'avg') return { value: total === 0 ? undefined : sum / total }
   return { value: measure.kind === 'min' ? min : max }
+}
+
+/* ------------------------------------------------------------ 失效范围（谁要重画） */
+
+/** 宿主收集要的最小读面（`MemoryKb` 结构上满足；纯函数、零 DOM） */
+export interface RollupHostDeps {
+  get: (id: string) => Block | undefined
+  /** 无父（顶层／没装载）回 null 或 undefined 都算走到头 */
+  parentOf: (id: string) => Block | null | undefined
+  propDefs: () => readonly Block[]
+}
+
+/** 库里全部汇总定义 id（没有定义就没有宿主，别的面不必再问） */
+export function rollupDefIdsOf(defs: readonly Block[]): Set<string> {
+  const out = new Set<string>()
+  for (const d of defs) if (readRollup(d) !== undefined) out.add(d.id)
+  return out
+}
+
+/**
+ * 这一块的行面上有没有一条汇总属性（自有槽／值／标签声明三处，与 `fieldDeclared` 同源）。
+ * `get` 只用来把标签 id 读成块（判声明）——读不到的标签不贡献。
+ */
+export function showsRollup(block: Block, rollups: ReadonlySet<string>, get: (id: string) => Block | undefined): boolean {
+  for (const propId of ownPropIds(block)) if (rollups.has(propId)) return true
+  for (const propId of rollups) if (block.props !== undefined && propId in block.props) return true
+  for (const tagId of tagIdsOf(block)) {
+    const tag = get(tagId)
+    if (!tag) continue
+    for (const propId of declaredFieldIds(tag)) if (rollups.has(propId)) return true
+  }
+  return false
+}
+
+/**
+ * **一次改动／装载影响哪些画着汇总的行**（失效范围的唯一判据，写路径与装载唤醒共用）。
+ *
+ * 两个方向，判据都是「域能不能到达这一块」：
+ *   · **树内**：祖先链（children／descendants 域）；
+ *   · **进门**：这一块挂在某扇门（正文只有一枚引用）下面时，门的目标在容纳链上是
+ *     它的虚拟祖先——目标的域包含门的子块。沿祖先链找门，收集门的目标。
+ *
+ * 返回**去重后**的宿主 id 清单：装载一批几百块时同一宿主被命中几百次，
+ * 重画只该发生一次（收集与重画分开，装配层只管按清单画）。
+ * 只收集真有汇总行的块：无条件沿链收集会连没关系的行一起换 DOM，正在输入的地方会丢焦点。
+ */
+export function rollupHostIdsOf(ids: readonly string[], deps: RollupHostDeps): string[] {
+  const rollups = rollupDefIdsOf(deps.propDefs())
+  if (rollups.size === 0) return []
+  const hosts = new Set<string>()
+  for (const id of ids) {
+    // 树内：祖先链上画着汇总的行
+    let cur: Block | null = deps.parentOf(id) ?? null
+    const seen = new Set<string>([id])
+    while (cur !== null && !seen.has(cur.id)) {
+      seen.add(cur.id)
+      if (showsRollup(cur, rollups, deps.get)) hosts.add(cur.id)
+      cur = deps.parentOf(cur.id) ?? null
+    }
+    // 进门：沿祖先链找门，门的目标是虚拟祖先
+    let node = deps.get(id)
+    const seenDoor = new Set<string>()
+    while (node !== undefined && !seenDoor.has(node.id)) {
+      seenDoor.add(node.id)
+      const targetId = passThroughRefTarget(node)
+      if (targetId !== null) {
+        const target = deps.get(targetId)
+        if (target !== undefined && target.id !== id && showsRollup(target, rollups, deps.get)) hosts.add(target.id)
+      }
+      node = deps.parentOf(node.id) ?? undefined
+    }
+  }
+  return [...hosts]
 }

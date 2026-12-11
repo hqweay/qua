@@ -25,6 +25,7 @@ import {
   ROLLUP_PROP,
   rollupEvaluatorOf,
   rollupForestFaceOf,
+  rollupHostIdsOf,
   runQuery,
   SELF,
   type Block,
@@ -518,6 +519,49 @@ test('MemoryKb.fieldsOf + throughRefs：门后装载 + {up} 条件也当场生�
   store.indexLoaded([{ block: door, parent: null }])
   const second = kb.fieldsOf(host.id).find((r) => r.propId === 'progress')
   assert.equal(second?.value, 2, '方向树的快照随装载代次重建：门下子块的上级链看得见')
+})
+
+/* ------------------------------------------------------------ 失效范围收集（rollupHostIdsOf） */
+
+function hostDepsOf(kb: MemoryKb) {
+  return { get: (id: string) => kb.get(id), parentOf: (id: string) => kb.parentOf(id), propDefs: () => kb.propDefs() }
+}
+
+test('rollupHostIdsOf：门下 100 个子块装载，宿主只出现一次（唤醒不逐块重画）', () => {
+  const host = mkBlock('块A', { props: { _ownProps: ['progress'] } })
+  const door = portalTo(host.id)
+  door.children = Array.from({ length: 100 }, () => task(true))
+  const def = progressDef({ domain: { kind: 'children', throughRefs: true } })
+  const store = new BlockStore([doneDef(), def, host, door])
+  const kb = new MemoryKb(store)
+  const loadedIds = [door.id, ...door.children.map((c) => c.id)]
+  assert.deepEqual(rollupHostIdsOf(loadedIds, hostDepsOf(kb)), [host.id], '同一宿主被命中 101 次也只重画一次')
+})
+
+test('rollupHostIdsOf：结构子块 → 祖先宿主；标签声明的汇总也认', () => {
+  const def = progressDef({ domain: { kind: 'children', throughRefs: true } })
+  const tag = mkBlock('项目', {
+    props: { _aliases: ['项目'], _lists: ['tag'], _fieldDefs: [def.id] },
+  })
+  const taggedHost = mkBlock('带标签的块', { props: { _tags: [tag.id] } })
+  taggedHost.children = [task(false)]
+  const plainHost = mkBlock('自有槽的块', { props: { _ownProps: ['progress'] } })
+  plainHost.children = [task(false)]
+  const store = new BlockStore([doneDef(), def, tag, taggedHost, plainHost])
+  const kb = new MemoryKb(store)
+  assert.deepEqual(
+    rollupHostIdsOf([...taggedHost.children.map((c) => c.id), ...plainHost.children.map((c) => c.id)], hostDepsOf(kb)).sort(),
+    [plainHost.id, taggedHost.id].sort(),
+    '自有槽与标签声明两条路都收集得到',
+  )
+})
+
+test('rollupHostIdsOf：没有汇总定义时恒空', () => {
+  const host = mkBlock('块A', { props: { _ownProps: ['progress'] } })
+  host.children = [task(true)]
+  const store = new BlockStore([doneDef(), host])
+  const kb = new MemoryKb(store)
+  assert.deepEqual(rollupHostIdsOf(host.children.map((c) => c.id), hostDepsOf(kb)), [])
 })
 
 test('MemoryKb.fieldsOf：属性面板的读面也注入求值器（不再显示「—」）', () => {

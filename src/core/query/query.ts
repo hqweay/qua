@@ -1587,10 +1587,13 @@ export function rollupEvaluatorOf(
     today,
   }
   const matcher = createMatcher(forest, env)
-  const face = rollupForestFaceOf(forest)
-  // 活索引优先：工作集装载原地挂子块、引用边只推 revision——按快照缓存的派生会漏
-  const childrenOf = overrides.childrenOf ?? face.childrenOf
-  const referrersOf = overrides.referrersOf ?? face.referrersOf
+  // 活索引优先：工作集装载原地挂子块、引用边只推 revision——按快照缓存的派生会漏。
+  // 森林面**懒建**：两个覆写都在时面根本不被读（实测占重建约两成），建一遍纯浪费；
+  // 缺哪个覆写就为哪个现建，且只建一次。
+  let face: RollupForestFace | undefined
+  const lazyFace = (): RollupForestFace => (face ??= rollupForestFaceOf(forest))
+  const childrenOf = overrides.childrenOf ?? ((id: string) => lazyFace().childrenOf(id))
+  const referrersOf = overrides.referrersOf ?? ((id: string) => lazyFace().referrersOf(id))
   /**
    * **`$self` 在汇总里的主语是候选块**（被数的那个子块），不是持有属性的块。
    * 解析只发生在条件真的用到 `$self` 时：按候选块把记号替换成它的 id／值再判，

@@ -35,10 +35,9 @@ import {
   uuidv7Hex,
   claimAlias,
   declaredFieldIds,
-  ownPropIds,
-  passThroughRefTarget,
-  readRollup,
-  tagIdsOf,
+  rollupDefIdsOf,
+  rollupHostIdsOf,
+  showsRollup,
   DISPLAY_PROP,
   findInForest,
   hasList,
@@ -130,60 +129,18 @@ function writeProps(blockId: string, mutate: () => void): void {
 }
 
 /**
- * **汇总的失效范围**（写侧唯一入口）：一次改动会影响哪些画着汇总的行。
+ * **汇总的失效范围**（写侧与装载唤醒共用的唯一入口）：一次改动／装载会影响哪些画着汇总的行。
  *
- * 两个方向，判据都是「域能不能到达这块」：
- *   · **树内**：祖先链（children／descendants 域）；
- *   · **进门**：这一块挂在某扇门（正文只有一枚引用）下面时，门的**目标**在容纳链上是
- *     它的虚拟祖先——目标的域包含门的子块。沿祖先链找门，重画门的目标。
- *
- * 只重画**真有汇总行**的块：无条件沿链重画会连没关系的行一起换 DOM，正在输入的
- * 地方会丢焦点。
+ * 「影响谁」是纯判据（`rollupHostIdsOf`，core；祖先链＋门链、去重后清单），这里只管按清单重画。
+ * 只重画**真有汇总行**的块：无条件沿链重画会连没关系的行一起换 DOM，正在输入的地方会丢焦点。
  */
 function repaintRollupDependents(ids: readonly string[]): void {
-  const rollups = new Set(kb.propDefs().filter((d) => readRollup(d) !== undefined).map((d) => d.id))
-  if (rollups.size === 0) return
-  for (const id of ids) {
-    repaintRollupAncestors(id, rollups)
-    /** 沿树祖先找门：门的子块算目标（宿主）的子块，所以目标那一行要跟着变 */
-    let cur = kb.get(id)
-    const seen = new Set<string>()
-    while (cur && !seen.has(cur.id)) {
-      seen.add(cur.id)
-      const targetId = passThroughRefTarget(cur)
-      if (targetId) {
-        const target = kb.get(targetId)
-        if (target && target.id !== id && showsRollup(target, rollups)) repaintBlock(target.id)
-      }
-      cur = kb.parentOf(cur.id)
-    }
-  }
-}
-
-/**
- * 画着汇总值的**祖先行**（树方向）：children／descendants 域都会到达改动块的祖先。
- * 「门的目标」由 `repaintRollupDependents` 的祖先链扫描补。
- */
-function repaintRollupAncestors(blockId: string, rollups: ReadonlySet<string>): void {
-  let cur = kb.parentOf(blockId)
-  const seen = new Set<string>([blockId])
-  while (cur && !seen.has(cur.id)) {
-    seen.add(cur.id)
-    if (showsRollup(cur, rollups)) repaintBlock(cur.id)
-    cur = kb.parentOf(cur.id)
-  }
-}
-
-/** 这一块的行面上有没有一条汇总属性（自有槽／值／标签声明三处，与 `fieldDeclared` 同源） */
-function showsRollup(block: Block, rollups: ReadonlySet<string>): boolean {
-  for (const propId of ownPropIds(block)) if (rollups.has(propId)) return true
-  for (const propId of rollups) if (block.props !== undefined && propId in block.props) return true
-  for (const tagId of tagIdsOf(block)) {
-    const tag = kbGet(tagId)
-    if (!tag) continue
-    for (const propId of declaredFieldIds(tag)) if (rollups.has(propId)) return true
-  }
-  return false
+  const hosts = rollupHostIdsOf(ids, {
+    get: kbGet,
+    parentOf: (id) => kb.parentOf(id),
+    propDefs: () => kb.propDefs(),
+  })
+  for (const hostId of hosts) repaintBlock(hostId)
 }
 
 /**
@@ -600,12 +557,12 @@ const openPropsLineMenu = (blockId: string, anchor: DOMRect): void => {
    */
   blocks.subscribe((_source, _ids, _structural, relations) => {
     if (!relations || relations.reset) return
-    const rollups = new Set(kb.propDefs().filter((d) => readRollup(d) !== undefined).map((d) => d.id))
+    const rollups = rollupDefIdsOf(kb.propDefs())
     if (rollups.size === 0) return
     let hit = false
     for (const targetId of relations.targets) {
       const target = kb.get(targetId)
-      if (!target || !showsRollup(target, rollups)) continue
+      if (!target || !showsRollup(target, rollups, kbGet)) continue
       repaintBlock(target.id)
       hit = true
     }
@@ -626,7 +583,9 @@ const openPropsLineMenu = (blockId: string, anchor: DOMRect): void => {
     loadTimer = null
     if (pendingLoaded.size === 0) return
     const ed = getMainEd() as BlockEditor | undefined
-    if (ed?.deferWhileComposing()) {
+    // 编辑器还没装配（装载只在装配完成后发生）：没有画着的行可唤醒，欠账留给下一批装载
+    if (!ed) return
+    if (ed.deferWhileComposing()) {
       loadTimer = window.setTimeout(flushLoaded, 60)
       return
     }
