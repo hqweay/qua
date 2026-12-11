@@ -2917,10 +2917,12 @@
   justify-content: flex-end;
 }
 
-/* 定义页的从属配置组：sunken 底把「同一父问题的子项」收成一个视觉档。
+/* 定义页的从属配置组：比卡片沉一档的底把「同一父问题的子项」收成一个视觉档。
    组内靠 gap 分行、不画分隔线（线只划角色边界，不划同一组内部） */
 .prop-def-group {
-  background: var(--ui-surface-sunken);
+  /* 组是「字段收进一个子区域」⇒ 读作向内凹陷的一口井：比卡片更沉一档（canvas），
+     白底控件从井里浮出来。原来用 sunken（n-100）离白卡太近、几乎看不出分界。 */
+  background: var(--ui-canvas);
   border: var(--ui-sep) solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-md);
   /* 组间距归段容器的 gap，这里不再加 margin（否则两份间距叠加、面板被撑长） */
