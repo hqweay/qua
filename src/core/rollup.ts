@@ -70,6 +70,12 @@ export interface RollupResult {
   /** `ratio` 是 0..1；`count`／`sum`／`avg`／`min`／`max` 是数；空域／失败是 `undefined` */
   value: number | undefined
   detail?: RollupDetail
+  /**
+   * **待定**：域还没装齐（工作集模式下沿引用域的门还没穷尽装载），值不可用不是「域空」。
+   * 呈现层画「—」而不是现在这个数——先画错数再改对数是闪烁，先画「—」再出数是装载。
+   * 只由显示面的求值器在入口判（纯函数 `evaluateRollup` 不知道装载状态）。
+   */
+  pending?: boolean
   /** 失败原因：域太大／成环／度量不支持（例如对另一个汇总求和） */
   error?: 'too-large' | 'cycle' | 'unsupported'
 }

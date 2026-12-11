@@ -81,8 +81,7 @@ import {
   fieldTableOf,
   readField,
   displayDeriveOf,
-  childrenOfIndex,
-  inlineReferrersOf,
+  liveRollupFace,
   type FieldTable,
   quickFilterCandidates,
   viewQuickFilterCandidates,
@@ -2890,10 +2889,7 @@ export class ViewHost {
     const store = this.deps.store
     const cached = this.recordFields
     if (cached && store.matchesDeriveStamp(cached.stamp)) return cached.fields
-    const fields = displayDeriveOf(store.blocks, store.index.blocks, this.deps.today?.() ?? todayISO(), {
-      childrenOf: childrenOfIndex(store.index),
-      referrersOf: inlineReferrersOf(store.index),
-    }).fields
+    const fields = displayDeriveOf(store.blocks, store.index.blocks, this.deps.today?.() ?? todayISO(), liveRollupFace(store)).fields
     this.recordFields = { stamp: store.deriveStamp(), fields }
     return fields
   }

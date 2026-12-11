@@ -30,8 +30,7 @@ import {
   hasLiveChildren,
   nextCycleValue,
   displayDeriveOf,
-  childrenOfIndex,
-  inlineReferrersOf,
+  liveRollupFace,
   toggleChildrenCollapsed,
   typeDeclOf,
   blockLabel,
@@ -642,7 +641,7 @@ export class ViewCards {
     const c = this.deriveCache
     if (c !== null && store.matchesDeriveStamp(c.stamp)) return c.derive
     const index = store.index
-    const derive = displayDeriveOf(store.blocks, index.blocks, undefined, { childrenOf: childrenOfIndex(index), referrersOf: inlineReferrersOf(index) })
+    const derive = displayDeriveOf(store.blocks, index.blocks, undefined, liveRollupFace(store))
     this.deriveCache = { stamp: store.deriveStamp(), derive }
     return derive
   }

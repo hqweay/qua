@@ -345,6 +345,7 @@ export function readField(block: Block, propId: string, table: FieldTable): Fiel
       declared: true,
       value: result?.value,
       ...(result?.detail ? { detail: result.detail } : {}),
+      ...(result?.pending ? { pending: true as const } : {}),
     }
   }
   const has = block.props !== undefined && propId in block.props

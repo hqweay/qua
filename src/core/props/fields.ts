@@ -87,6 +87,11 @@ export interface FieldRead {
    * 渲染层画 `2/8` 用它；它是派生值的展开，不落盘、不进查询。
    */
   detail?: { done: number; total: number }
+  /**
+   * **待定**（只有 `_rollup` 有）：域还没装齐，`value` 不可用是「还没算完」而不是「没有」。
+   * 呈现层按「—」画（与空域同一符号），穷尽装载后由宣布唤醒重读——不先画半截数再跳变。
+   */
+  pending?: boolean
 }
 
 /**

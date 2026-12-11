@@ -79,6 +79,30 @@ test('④ 淘汰按 LRU：最近被读过的先留下', () => {
   assert.equal(store.isLoaded(c.id), false, '更久没用的 c 被淘汰')
 })
 
+test('引用穷尽登记：宣布一次定点，重复登记不再宣布；换库与淘汰作废', () => {
+  const { a, a1, c } = tree()
+  const store = new BlockStore([a, c])
+  const heard: string[][] = []
+  store.subscribe((_source, ids) => {
+    if (ids) heard.push([...ids])
+  })
+  store.markRefsSettled(a.id)
+  store.markRefsSettled(a.id)
+  assert.deepEqual(heard, [[a.id]], '只宣布一次、只带宿主自己')
+  assert.equal(store.refsSettled(a.id), true)
+  // 换库作废：再切回工作集模式后不带残留登记
+  store.reset([a, c])
+  store.adoptLoaded([])
+  assert.equal(store.refsSettled(a.id), false, '换库后登记清零')
+  // 淘汰作废：摘掉一块后登记清零（门子树可能已被摘，回来要重新待定补装）
+  const store2 = new BlockStore([a, c])
+  store2.setWorkset([a, c], new Set([a.id, a1.id, c.id]))
+  store2.markRefsSettled(a.id)
+  const evicted = store2.trimWorkset(2)
+  assert.ok(evicted > 0)
+  assert.equal(store2.refsSettled(a.id), false, '淘汰后登记作废')
+})
+
 test('reset（换库）回到整库模式，旧工作集状态不残留', () => {
   const { a, c } = tree()
   const store = new BlockStore([a])

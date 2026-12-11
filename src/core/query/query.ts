@@ -1529,6 +1529,14 @@ export function rollupForestFaceOf(forest: readonly Block[]): RollupForestFace {
 export interface RollupFaceOverrides {
   childrenOf?: (id: string) => readonly Block[]
   referrersOf?: (id: string) => readonly Block[]
+  /**
+   * **待定判据**（显示面专用）：这一块的沿引用域齐没齐。工作集模式下门要等引用穷尽装载
+   * 才齐；没齐时求值直接返回 `pending`（不画半截数），并经 `onPending` 触发补装。
+   * 查询路径不传 ⇒ 不待定（结果随装载自愈，待定只服务「人看的这一格」）。
+   */
+  pendingOf?: (hostId: string) => boolean
+  /** 待定时的补装触发（去重与穷尽标记在装配层；这里只负责「被问到就去叫」） */
+  onPending?: (hostId: string) => void
 }
 
 export function displayDeriveOf(
@@ -1606,6 +1614,11 @@ export function rollupEvaluatorOf(
   return (host, raw) => {
     const spec = parseRollup(raw)
     if (!spec) return { value: undefined, error: 'unsupported' }
+    // 待定闸：沿引用域还没穷尽装载 ⇒ 不算（算出来也是半截数，画上去就是闪烁），顺手叫补装
+    if (spec.domain.throughRefs === true && overrides.pendingOf?.(host.id)) {
+      overrides.onPending?.(host.id)
+      return { value: undefined, pending: true }
+    }
     return evaluateRollup(host, spec, { matches, childrenOf, referrersOf, fields })
   }
 }

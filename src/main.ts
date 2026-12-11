@@ -5302,6 +5302,40 @@ ed.events.undoOps = (ops) => {
 }
 
 
+/**
+ * **引用穷尽补装**（沿引用汇总待定的补装口，也是引用栏装载的同一条口）：
+ * 同一宿主只跑一趟在途（挂载区与待定触发共用）；取到底即在 store 登记并宣布——
+ * 登记只在整趟成功后发生，失败不登记、下一格渲染再叫（不把「没装成」写成「齐了」）。
+ */
+const refsLoadInflight = new Map<string, Promise<boolean>>()
+function kickRefsLoaded(hostId: string): Promise<boolean> {
+  const existing = refsLoadInflight.get(hostId)
+  if (existing) return existing
+  const host = blocks.find(hostId)
+  if (!host || !workset || !libraryClient) return Promise.resolve(false)
+  const run = (async (): Promise<boolean> => {
+    try {
+      const loaded = await ensureDerivedLoaded(
+        { client: libraryClient, workset, store: blocks },
+        host,
+        'refs',
+        true,
+      )
+      // 穷尽即齐：loaded 只说「装进了新块没有」——没装进也可能是已经全在，两者都算齐
+      //（整库模式恒真，不登记也不宣布）
+      if (blocks.partial) blocks.markRefsSettled(hostId)
+      return loaded
+    } finally {
+      refsLoadInflight.delete(hostId)
+    }
+  })()
+  refsLoadInflight.set(hostId, run)
+  return run
+}
+blocks.setRefsLoader((hostId) => {
+  void kickRefsLoaded(hostId).catch(() => {})
+})
+
 let diag: ReturnType<typeof setupDiagnostics>
 const {
   renderMounts,
@@ -5337,7 +5371,10 @@ const {
    * 读库归这里（装配层），视图只报「哪一格的哪个来源」。
    */
   ensureDerivedLoaded: (host, source, withChildren) =>
-    ensureDerivedLoaded({ client: libraryClient, workset, store: blocks }, host, source, withChildren),
+    // 引用栏与汇总待定补装共用一趟在途登记（source==='refs' 时走 kickRefsLoaded）
+    source === 'refs'
+      ? kickRefsLoaded(host.id)
+      : ensureDerivedLoaded({ client: libraryClient, workset, store: blocks }, host, source, withChildren),
   choiceUsageIds: (id) => choiceUsageIds(kb, id),
   prepareChoiceUsage: (id) => prepareChoiceUsage(libraryDependents, kb, id),
   journalMounts: () => prefs().journalMounts,

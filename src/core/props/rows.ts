@@ -94,6 +94,8 @@ export interface FieldRow {
   value: unknown
   /** 汇总值的 provenance（只有 `_rollup` 有）：分子／分母；渲染层画 `2/8` 用它 */
   detail?: { done: number; total: number }
+  /** **待定**（只有 `_rollup` 有）：域还没装齐，`value` 是「—」而不是半截数（见 `FieldRead.pending`） */
+  pending?: boolean
   /**
    * 这一行的值**由汇总算出**（定义块上有 `_rollup`）：读时求值、不落盘、不可手改。
    *
@@ -251,6 +253,7 @@ function fieldRowOf(
     // 引擎属性的值住在块顶层字段，`readField` 只读 props 袋 ⇒ 这里一处桥接
     value,
     ...(read?.detail ? { detail: read.detail } : {}),
+    ...(read?.pending ? { pending: true as const } : {}),
     ...(rollup ? { rollup: true as const } : {}),
     // 汇总的空域是「—」而不是「待填」：有这一栏就出这一行
     filled: engine ? true : rollup ? (read?.declared ?? false) : hasValue(block, propId),

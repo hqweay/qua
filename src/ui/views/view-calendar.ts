@@ -17,8 +17,7 @@ import {
   dayKeyOf,
   dayStartMs,
   displayDeriveOf,
-  childrenOfIndex,
-  inlineReferrersOf,
+  liveRollupFace,
   displayRowPropIds,
   minuteOfDay,
   openActionOf,
@@ -429,7 +428,7 @@ export class ViewCalendar {
         ? c.derive
         : (this.deriveCache = {
             stamp: store.deriveStamp(),
-            derive: displayDeriveOf(store.blocks, index.blocks, undefined, { childrenOf: childrenOfIndex(index), referrersOf: inlineReferrersOf(index) }),
+            derive: displayDeriveOf(store.blocks, index.blocks, undefined, liveRollupFace(store)),
           }).derive
     const parentOf = (id: string): Block | null => {
       const pid = this.deps.store.index.parentOf.get(id) ?? null
