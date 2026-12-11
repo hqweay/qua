@@ -232,6 +232,18 @@ test('行派生：目标属性没填 ⇒ 无目标（不猜 0）；常数目标�
   assert.equal(row?.target, undefined, '目标属性没填 ⇒ 无目标，渲染层按无目标降级')
 })
 
+test('行派生单位：继承来的时长压过统计定义上的手配后缀（总时长仍是规范分钟）', () => {
+  const dur = durationDef()
+  const totalDur = mkPropDef('总时长', 'number', {
+    _unit: '小时',
+    _rollup: { domain: { kind: 'children' }, measure: { kind: 'sum', prop: 'durationMin' } },
+  }, 'totalDur')
+  const b = mkBlock('项目', { props: { _ownProps: ['totalDur'] } })
+  const row = fieldRows(b, [START, END, dur, totalDur, b]).find((r) => r.propId === 'totalDur')
+  assert.equal(row?.duration, true, '继承时长语义压对手配后缀（「5400 小时」式误读防在最外层）')
+  assert.equal(row?.unit, undefined)
+})
+
 test('进度文本：duration 时分子分母都按自动单位（环里读「1.5 小时/8 小时 · 19%」）', () => {
   const view = progressViewOf(90, undefined, 480)
   assert.equal(progressTextOf(view, true), '1.5 小时/8 小时 · 19%')

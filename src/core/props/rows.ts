@@ -244,8 +244,7 @@ export function fieldRowsWithParent(
  * 表格单元格行（`cellRow`）与面板行共用这一份判据，不各算一遍。
  */
 /**
- * **有效单位**（一行格子的单位从哪来，唯一解析点）：优先级 时长派生（`duration` 格式或
- * 进度画法＋时长公式）＞ 手配 `_unit` ＞ 统计继承。
+ * **有效单位**（一行格子的单位从哪来，唯一解析点）：优先级 时长派生（自有或统计继承）＞ 手配 `_unit` ＞ 统计继承后缀。
  *   · 时长派生在场时手配不生效——规范分钟数贴「小时」后缀就是说谎，时长量级由自动档换算承担
  *     （界面上那一格也不给配单位的行）；无画法（裸数）时手配照常生效，那是显式配置赢派生探测；
  *   · 统计（`sum`/`avg`/`min`/`max`）对源属性折叠，量纲随源：源是时长公式 ⇒ 结果仍是时长；
@@ -260,24 +259,27 @@ export function effectiveUnitOf(
 ): { unit?: string; duration?: boolean } {
   if (!def || propKindOf(def) !== 'number' || cardinalityOf(def) === 'many') return {}
   if (isDurationField(def, fields, propId)) return { duration: true }
-  const manual = fields.units.get(propId)
-  if (manual !== undefined) return { unit: manual }
   const raw = fields.rollups.get(propId) as { measure?: { kind?: unknown; prop?: unknown } } | undefined
   const m = raw?.measure
-  if (
+  const inheritable =
     m !== undefined &&
     (m.kind === 'sum' || m.kind === 'avg' || m.kind === 'min' || m.kind === 'max') &&
     typeof m.prop === 'string' &&
     m.prop !== ''
-  ) {
-    const srcFormula = fields.formulas.get(m.prop)
+  // 继承来的时长语义同样压手配：总时长仍是规范分钟数，手配「小时」后缀一样说谎
+  if (inheritable) {
+    const srcFormula = fields.formulas.get(m.prop as string)
     if (
       srcFormula !== undefined &&
       formulaIsDuration(valueExprOf(srcFormula), (id) => fields.kinds.get(id))
     ) {
       return { duration: true }
     }
-    const srcUnit = fields.units.get(m.prop)
+  }
+  const manual = fields.units.get(propId)
+  if (manual !== undefined) return { unit: manual }
+  if (inheritable) {
+    const srcUnit = fields.units.get(m.prop as string)
     if (srcUnit !== undefined) return { unit: srcUnit }
   }
   return {}

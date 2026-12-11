@@ -696,15 +696,24 @@ export class DefConfigSection {
       if (mode !== 'ratio') {
         present.push(...this.buildTargetRows(def))
         // 单位行：时长派生在场时不给（自动量级与手配后缀二选一，见 buildDefUnit）；
-        // 判据与行派生 `isDurationField` 同一份形状（公式结果是否时长 / 格式是否 duration），
+        // 自有公式与统计继承同一判据（继承来的时长同样压手配，见 effectiveUnitOf），
         // 不在这里另发明一档。
+        const kindOf = (id: string): string | undefined => {
+          const d = this.deps.defs().find((x) => x.id === id)
+          return d ? propKindOf(d) : undefined
+        }
+        const statMeasure = spec && 'prop' in spec.measure ? spec.measure : null
+        const inheritedDuration =
+          statMeasure !== null &&
+          (statMeasure.kind === 'sum' || statMeasure.kind === 'avg' || statMeasure.kind === 'min' || statMeasure.kind === 'max') &&
+          (() => {
+            const src = this.deps.defs().find((x) => x.id === statMeasure.prop)
+            return src ? formulaIsDuration(readFormula(src), kindOf) : false
+          })()
         const durationDerived =
           formatOf(def) === 'duration' ||
-          (mode === 'formula' &&
-            formulaIsDuration(formula, (id) => {
-              const d = this.deps.defs().find((x) => x.id === id)
-              return d ? propKindOf(d) : undefined
-            }))
+          (mode === 'formula' && formulaIsDuration(formula, kindOf)) ||
+          inheritedDuration
         if (!durationDerived) {
           const unit = this.buildDefUnit(def)
           if (unit) present.push(unit)
