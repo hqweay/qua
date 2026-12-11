@@ -114,6 +114,13 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     app.setPropRollup(defId, a.rollup == null ? null : a.rollup)
     return true
   },
+  'core.props/set-formula': (a, app) => {
+    const defId = S(a.defId)
+    if (!defId) return false
+    // 形状与类型由命令层判（`valueExprOf` + 类型表）：坏了静默拒绝，不往库里写半个公式
+    app.setPropFormula(defId, a.formula == null ? null : a.formula)
+    return true
+  },
   'core.props/set-kind': (a, app) => {
     const defId = S(a.defId)
     if (!defId) return false

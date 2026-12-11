@@ -94,6 +94,7 @@ import { isQueryNode, isQuerySpec } from '../query/query.ts'
 import { isAutomationDef } from '../automation/automation.ts'
 import { REF_DOMAIN_PROP, isRefDomainValue } from './ref-domain.ts'
 import { isRollupValue } from '../rollup.ts'
+import { FORMULA_PROP, isFormulaValue } from './formula.ts'
 import { isActiveViewValue, isViewsValue } from '../views/view.ts'
 import { MOUNTS_PROP, isMountsValue } from '../views/mount.ts'
 import { EMBED_PROP, canonicalViewRef } from '../views/embed.ts'
@@ -143,6 +144,8 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [FORMAT_PROP]: isFormatValue,
   // 汇总来源（域＋谓词＋度量）：形状判据只在 `core/rollup.ts` 一份（写侧同一条）
   [ROLLUP_PROP]: isRollupValue,
+  // 公式来源（值表达式）：形状判据只在 `core/props/value-expr.ts` 一份（经 formula.ts 转口）
+  [FORMULA_PROP]: isFormulaValue,
   [TARGET_PROP]: isTargetValue,
   [FIELD_DEFS_PROP]: isFieldDefRefs,
   // 声明的显示过滤：`_fieldDefs` 的子集（同一形状；悬空由读侧忽略）

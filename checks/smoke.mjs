@@ -43862,6 +43862,118 @@ await check('T432 标签属性：眼睛写/摘显示过滤并让成员行当场�
   return '眼睛写/摘 _fieldHidden、成员行当场跟变；把手聚焦后 ↑/↓ 重排，焦点跟到新位置'
 })
 
+/**
+ * T433｜**属性公式（计算）**：定义页来源下拉多一档「计算」——选它开自动化同一条计算流，
+ * 左结束、右开始、单位选「自动」⇒ `_formula` 落盘且不设 unit、`_format` 盖 duration，
+ * 面板行读出规范分钟数 90、块下行按自动单位画「1.5 小时」（≥1 小时报小时，正是自动选档的证明）。
+ * 反向验证：下拉没有计算档 ⇒ selectOption 抛错；单位菜单没有自动行 ⇒ clickItem 断言红；
+ * 公式读路径坏掉 ⇒ rows 的 value 不是 90。core 类型表有单测，这里钉真机 wiring 全链路。
+ */
+await check('T433 属性公式：定义页选计算开计算流，结束−开始落时长公式并按自动单位显示', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const ids = await page.evaluate(() => {
+    const hex = (n) => n.toString(16).padStart(32, '0')
+    const startId = hex(0xa43301)
+    const endId = hex(0xa43302)
+    const durId = hex(0xa43303)
+    const taskId = hex(0xa43304)
+    const mk = (id, content, props = {}) => ({ id, content: [{ t: 'text', v: content }], children: [], created: 1, modified: 1, props })
+    window.__qua.forceForest((forest) => {
+      forest.push(mk(startId, '开始时间', { _kind: 'date', _format: 'datetime' }))
+      forest.push(mk(endId, '结束时间', { _kind: 'date', _format: 'datetime' }))
+      forest.push(mk(durId, '时长探针', { _kind: 'number' }))
+      forest.push(
+        mk(taskId, '任务探针', {
+          [startId]: '2026-01-01T09:00',
+          [endId]: '2026-01-01T10:30',
+          _ownProps: [durId, startId, endId],
+        }),
+      )
+    })
+    return { startId, endId, durId, taskId }
+  })
+  await page.waitForTimeout(400)
+
+  const items = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('.layer-item')].map((el) =>
+        el.textContent.trim().replace(/^·\s*/, '').replace(/\s*✓$/, ''),
+      ),
+    )
+  const clickItem = async (text) => {
+    const ok = await page.evaluate((wanted) => {
+      const label = (el) => el.textContent.trim().replace(/^·\s*/, '').replace(/\s*✓$/, '')
+      const hit = [...document.querySelectorAll('.layer-item')].find((el) => label(el) === wanted)
+      if (!hit) return [...document.querySelectorAll('.layer-item')].map((el) => el.textContent.trim())
+      hit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      hit.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+      hit.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      return true
+    }, text)
+    assert(ok === true, `菜单里应有「${text}」一行，实际：${JSON.stringify(ok)}`)
+    await page.waitForTimeout(450)
+  }
+
+  // 打开时长定义页（身体挂值配置段），来源下拉应有「计算」档
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), ids.durId)
+  await page.waitForTimeout(600)
+  const sel = page.locator('[data-def-rollup-source]').first()
+  assert((await sel.count()) > 0, '定义页应有来源下拉')
+  const optValues = await sel.evaluate((el) => [...el.options].map((o) => o.value))
+  assert(optValues.includes('formula'), `来源下拉应有计算档：${JSON.stringify(optValues)}`)
+  await sel.selectOption('formula')
+  await page.waitForTimeout(500)
+
+  // 计算流：左来源 → − → 右来源 → 单位自动
+  const leftItems = await items()
+  assert(leftItems.includes('结束时间'), `左来源菜单应有结束时间：${JSON.stringify(leftItems)}`)
+  await clickItem('结束时间')
+  const opItems = await items()
+  assert(opItems.includes('−') && !opItems.includes('×'), `时刻运算只剩 + −：${JSON.stringify(opItems)}`)
+  await clickItem('−')
+  const rightItems = await items()
+  assert(rightItems.includes('开始时间'), `右来源菜单应有开始时间：${JSON.stringify(rightItems)}`)
+  await clickItem('开始时间')
+  const unitItems = await items()
+  assert(unitItems.includes('自动（按量级显示）') && unitItems.includes('分钟'), `单位菜单应有自动档与分钟：${JSON.stringify(unitItems)}`)
+  await clickItem('自动（按量级显示）')
+  await page.waitForTimeout(700)
+
+  const model = await page.evaluate(
+    (id) => window.__qua.__editor.store.find(id)?.props,
+    ids.durId,
+  )
+  assert(
+    model?._formula?.op === '-' && model?._formula?.unit === undefined,
+    `公式应落盘且不设 unit（自动档省略 unit）：${JSON.stringify(model?._formula)}`,
+  )
+  assert(model?._format === 'duration', `时长公式应盖 duration 格式：${JSON.stringify(model)}`)
+
+  // 读路径：面板行派生出规范分钟数 90、带 formula 标记与 duration 格式
+  const row = await page.evaluate(
+    ({ taskId, durId }) =>
+      window.__qua.fields(taskId).find((r) => r.propId === durId) ?? null,
+    ids,
+  )
+  assert(
+    row?.value === 90,
+    `时长行应读出规范分钟数 90（__qua.fields 的投影不带 format/formula，duration 由下面界面文本证明）：${JSON.stringify(row)}`,
+  )
+
+  // 界面：任务块下属性行按自动单位显示「90 分钟」
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), ids.taskId)
+  await page.waitForTimeout(700)
+  const text = await page.evaluate(
+    (id) => document.querySelector(`.blk[data-block-id="${id}"]`)?.textContent ?? '',
+    ids.taskId,
+  )
+  assert(text.includes('1.5 小时'), `块下行应按自动单位显示「1.5 小时」（90 分钟 ≥1 小时不再报分钟）：${text}`)
+
+  await ctx.close()
+  return '下拉选计算开计算流（结束−开始、单位自动）⇒ _formula 无 unit 落盘＋duration 格式；读出 90 并在块下行按量级显示「1.5 小时」'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

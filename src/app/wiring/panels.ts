@@ -100,6 +100,8 @@ import { openChoicePicker } from '../choice-picker.ts'
 import { createNameChoice, openNameChoice, openTagChoice } from '../retrieval/name-choice.ts'
 import { BUILTIN_LABEL, MountArea, type ViewBodyHost } from '../../ui/chrome/mount-area.ts'
 import { PropertiesPanel, makeCellEditor, type AssetSourceRequest, type PropertiesDeps } from '../../ui/block-ui/properties.ts'
+import { openCalcFlow as openCalcFlowShared } from '../../ui/block-ui/calc-flow.ts'
+import type { ValueExpr } from '../../core/index.ts'
 import { activateAssetRef } from '../../ui/block-ui/asset-value.ts'
 import { renderBlockConfig, type BlockConfigDeps } from '../../ui/block-ui/block-config.ts'
 import type { ConfigSectionsCtx } from '../../ui/block-ui/config-sections.ts'
@@ -990,6 +992,53 @@ export function setupPanels(deps: PanelsDeps) {
       },
       setFormat: (defId, format) => propWrite('core.props/set-format', { defId, format }),
       setRollup: (defId, rollup) => propWrite('core.props/set-rollup', { defId, rollup }),
+      setFormula: (defId, formula) => propWrite('core.props/set-formula', { defId, formula }),
+      /**
+       * 公式编辑走**自动化步骤参数同一条计算流**（`ui/block-ui/calc-flow.ts`）：
+       * 来源菜单按类型表过滤、字面量时长三段输入全是同一份组件，不为公式再造第二台编辑器。
+       * 浮层归这一层（菜单锚点为 null 与自动化身体同一个开法；字面量浮层跟随触发元素）。
+       */
+      editFormula: (def, current, trigger, onPick) => {
+        openCalcFlowShared(
+          {
+            openMenu: (rows, onPickRow, title) => {
+              layers.openMenu({ rows, title, onPick: onPickRow, anchor: null, searchable: false, focusSearch: false })
+            },
+            openAnchoredPopover: (anchorEl, build) => {
+              layers.openPopover(
+                (host) =>
+                  build(host, () => layers.closePopover()),
+                () => anchorEl.getBoundingClientRect(),
+                undefined,
+                { el: anchorEl },
+              )
+            },
+            toast: (text, kind) => app.toast(text, kind),
+            propDefs: () => kb.propDefs(),
+            labelOfProp: (id) => {
+              const d = kb.get(id)
+              return d ? propLabel(d) || id : id
+            },
+            kindOfProp: (id) => {
+              const d = kb.get(id)
+              return d ? propKindOf(d) : undefined
+            },
+            nowLabel: () =>
+              propKindOf(def) === 'date' && formatOf(def) !== 'datetime'
+                ? t('ui.automation.valueToday')
+                : t('ui.automation.valueNow'),
+          },
+          {
+            targetPropId: def.id,
+            targetKind: propKindOf(def),
+            current: (current as ValueExpr | null) ?? null,
+            anchorEl: trigger,
+            // 结果落 number 的时长公式给自动档：省略 unit、规范分钟显示按量级选单位
+            autoUnit: propKindOf(def) === 'number',
+            onDone: (expr) => onPick(expr),
+          },
+        )
+      },
       setTarget: (defId, target) => propWrite('core.props/set-target', { defId, target }),
       /**
        * 汇总条件走**同一台查询条件树**（与查询块／切片同一份组件）：

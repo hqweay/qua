@@ -13,7 +13,8 @@
  * 只有有格式轴的 kind 才有格式段（select 的配置是选项编辑器；checkbox/ref 没有格式）；
  * 格式改动**不动任何值**：值仍是同一个字符串，只是校验与输入框类型变了。
  */
-import type { Block, ClickMods, QueryNode, RollupPart, RollupSpec } from '../../core/index.ts'
+import type { Block, ClickMods, QueryNode, RollupPart, RollupSpec, ValueExpr } from '../../core/index.ts'
+import { exprLabelOf } from './calc-flow.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import { dirPickButton } from '../chrome/dir-pick.ts'
 import {
@@ -28,9 +29,11 @@ import {
   isPropDef,
   PROP_KIND_SPECS,
   TARGET_PROP,
+  calcAvailable,
   isTargetValue,
   propKindOf,
   propLabel,
+  readFormula,
   readRollup,
   refDomainOf,
   type RefDomain,
@@ -44,12 +47,12 @@ import { chipDel } from './config-sections.ts'
 import { iconAction, labeledRow, stackedRow } from './props-chrome.ts'
 import { ChoicesEditor, type ChoiceActions } from './choices-editor.ts'
 
-/** 来源段的三态：手填（无 `_rollup`）／统计（一个数）／比率（0..1） */
-type RollupSourceMode = 'manual' | 'stat' | 'ratio'
+/** 来源段的档：手填（无线索）／统计／比率（皆汇总）／计算（公式）。互斥由写侧维护，读侧汇总先行（与 readField 胜负一致） */
+type RollupSourceMode = 'manual' | 'stat' | 'ratio' | 'formula'
 
-function sourceModeOf(spec: RollupSpec | undefined): RollupSourceMode {
-  if (!spec) return 'manual'
-  return spec.measure.kind === 'ratio' ? 'ratio' : 'stat'
+function sourceModeOf(spec: RollupSpec | undefined, formula: ValueExpr | null): RollupSourceMode {
+  if (spec) return spec.measure.kind === 'ratio' ? 'ratio' : 'stat'
+  return formula ? 'formula' : 'manual'
 }
 
 /** 统计态当前的 part；比率态没有单一度量，退回计数 */
@@ -91,6 +94,15 @@ export interface DefConfigSectionDeps {
   setFormat: (defId: string, format: string) => void
   /** 定义**汇总来源**的写入口（`_rollup`；`null` ＝ 手填、摘键） */
   setRollup: (defId: string, rollup: unknown | null) => void
+  /** 定义**公式来源**的写入口（`_formula`；`null` ＝ 手填、摘键） */
+  setFormula: (defId: string, formula: unknown | null) => void
+  /** 打开计算流编辑一条公式（自动化步骤参数同一条流；完成才回调，取消不回调） */
+  editFormula: (
+    def: Block,
+    current: ValueExpr | null,
+    trigger: HTMLElement,
+    onPick: (expr: ValueExpr) => void,
+  ) => void
   /** 定义**目标值**的写入口（`_target`；`null` ＝ 摘键），只对 number 定义出现 */
   setTarget: (defId: string, target: number | null) => void
   /**
@@ -294,7 +306,7 @@ export class DefConfigSection {
      * `_cardinality: many` 对它不参与任何读路径——画出来就是一个不生效的开关。
      * 写来源时命令会把 `many` 顺手摘掉（`setPropRollup`），这里不再兜底。
      */
-    if (readRollup(def) !== undefined) return null
+    if (readRollup(def) !== undefined || readFormula(def) !== null) return null
     const row = document.createElement('div')
     row.className = 'prop-row prop-def-multi prop-hug ui-row'
     const label = document.createElement('label')
@@ -452,25 +464,36 @@ export class DefConfigSection {
   }
 
   /**
-   * **来源**（`_rollup`）：这一格的值是手填，还是从一批子块折叠出来。
-   *
-   * 三层分开问：范围（域）→算什么（度量）→哪些算数（条件）。条件用查询条件语言
-   * （`QueryNode`），不发明第二种；「完成」是普通条件，不是专门的布尔词。
-   * 「手填」不是第四种来源而是没有来源；统计/比率都写 `_rollup`，比率额外写 progress 格式。
-   * 结构上分三档：来源（顶层决定）→「怎么呈现」组（目标+画法）→「统计什么」组（域/度量/条件）。
+   * **来源**（`_rollup`／`_formula`，同一来源轴互斥）：手填、从子块折叠（统计／比率），
+   * 还是由同块其他属性算出（计算）。汇总三层分开问：范围（域）→算什么（度量）→哪些算数（条件）；
+   * 计算态只有一颗打开计算流的按钮（语言与自动化步骤参数共用 `ValueExpr`，不为公式另起编辑器）。
+   * 条件用查询条件语言（`QueryNode`），不发明第二种；「完成」是普通条件，不是专门的布尔词。
+   * 「手填」不是第四种来源而是没有来源；统计/比率写 `_rollup`（比率额外写 progress 格式），计算写 `_formula`。
+   * 结构上分三档：来源（顶层决定）→「怎么算」组→「怎么呈现」组（仅 number；目标+画法）。
    */
   private buildRollupSource(def: Block): HTMLElement[] {
-    if (propKindOf(def) !== 'number') return []
+    const kind = propKindOf(def)
+    const isNumber = kind === 'number'
+    // 汇总（统计／比率）只有 number 目标有读路径；计算（公式）按类型表推导：
+    // number/text/date 有运算结果能落进去，checkbox/select/ref/asset 连一格都落不进——不画这一段
+    const canFormula = calcAvailable(kind)
+    if (!isNumber && !canFormula) return []
     const spec = readRollup(def)
-    const mode = sourceModeOf(spec)
+    const formula = readFormula(def)
+    const mode = sourceModeOf(spec, formula)
     const out: HTMLElement[] = []
 
     const modeSel = pickOne({
       className: 'prop-input',
       options: [
         { value: 'manual', label: t('ui.props.rollup.manual') },
-        { value: 'stat', label: t('ui.props.rollup.stat') },
-        { value: 'ratio', label: t('ui.props.rollup.ratio') },
+        ...(isNumber
+          ? [
+              { value: 'stat', label: t('ui.props.rollup.stat') },
+              { value: 'ratio', label: t('ui.props.rollup.ratio') },
+            ]
+          : []),
+        ...(canFormula ? [{ value: 'formula', label: t('ui.props.formula.calc') }] : []),
       ],
       value: mode,
     })
@@ -481,12 +504,24 @@ export class DefConfigSection {
       const live = spec ? this.rollupNow(spec) : undefined
       const domain = live?.domain ?? { kind: 'children' }
       if (next === 'manual') {
+        // 手填＝没有来源：两条来源轴一起摘干净，不留「切了等于没切」
         this.deps.setRollup(def.id, null)
+        this.deps.setFormula(def.id, null)
         this.deps.repaintNow()
         return
       }
       if (next === 'stat') {
         this.writeRollup(def, { domain, measure: { kind: 'count' } })
+        return
+      }
+      if (next === 'formula') {
+        // 切到「计算」立刻开计算流（锚点是来源下拉本身）：完成才写入；
+        // 取消（Esc）不写、也不重画——下拉停在「计算」而模型仍是手填，
+        // 下一次重画（失焦／store 变化）会把它拨回手填，不说谎也不假成功。
+        const liveDef = this.deps.def()
+        this.deps.editFormula(def, liveDef ? readFormula(liveDef) : formula, modeSel, (expr) =>
+          this.writeFormula(def, expr),
+        )
         return
       }
       // 比率默认不猜「什么算完成」：两侧条件都空＝域内全部 / 全部（100%），条件由用户写
@@ -496,25 +531,96 @@ export class DefConfigSection {
       })
     })
     const sourceRow = labeledRow('prop-def-rollup', t('ui.props.rollup.label'), modeSel)
-    out.push(this.withLabelHint(sourceRow, t('ui.props.rollup.hint')))
+    out.push(
+      this.withLabelHint(
+        sourceRow,
+        mode === 'formula' ? t('ui.props.formula.hint') : t('ui.props.rollup.hint'),
+      ),
+    )
 
-    // 「统计什么」组：范围／引用／算哪些／条件——全是来源的子问题，先读「怎么算」
+    // 「怎么算」组：汇总态是范围／度量／条件；计算态是一颗打开计算流的按钮（表达式摘要即按钮文案）
     const compute = spec && mode === 'stat' ? this.buildRollupStatRows(def, spec)
-      : spec && mode === 'ratio' ? this.buildRollupRatioRows(def, spec) : []
-    const computeGroup = this.configGroup(t('ui.props.defGroup.compute'), compute)
+      : spec && mode === 'ratio' ? this.buildRollupRatioRows(def, spec)
+      : mode === 'formula' ? this.buildFormulaRows(def, formula) : []
+    const computeGroup = this.configGroup(
+      mode === 'formula' ? t('ui.props.formula.calc') : t('ui.props.defGroup.compute'),
+      compute,
+    )
     if (computeGroup) out.push(computeGroup)
 
-    // 「怎么呈现」组：目标值 + 画法（同一份进度的满格线和视觉编码），后读「怎么画」
-    const present: HTMLElement[] = []
-    // 比率的值已是 0..1（满格天然是 1），填目标是无效配置——渲染时 detail 也优先于 target
-    if (mode !== 'ratio') {
-      const target = this.buildDefTarget(def)
-      if (target) present.push(target)
+    // 「怎么呈现」组：目标值 + 画法（同一份进度的满格线和视觉编码），后读「怎么画」。
+    // 只对 number 定义成立（target／进度画法都只属于 number）；
+    // 计算态藏画法下拉：时长结果走 duration 自动单位（写侧盖的格式就是它的画法），
+    // 其余公式结果是裸数——画法下拉列的 progress/ring/dots 对它没有意义，不留一个点了没用的下拉。
+    if (isNumber) {
+      const present: HTMLElement[] = []
+      // 比率的值已是 0..1（满格天然是 1），填目标是无效配置——渲染时 detail 也优先于 target
+      if (mode !== 'ratio') {
+        const target = this.buildDefTarget(def)
+        if (target) present.push(target)
+      }
+      if (mode !== 'formula') present.push(this.buildProgressStyle(def))
+      const presentGroup = this.configGroup(t('ui.props.defGroup.present'), present)
+      if (presentGroup) out.push(presentGroup)
     }
-    present.push(this.buildProgressStyle(def))
-    const presentGroup = this.configGroup(t('ui.props.defGroup.present'), present)
-    if (presentGroup) out.push(presentGroup)
     return out
+  }
+
+  /**
+   * 计算态的一行：按钮文案是当前表达式的人话（与自动化步骤参数同一份拼法），
+   * 点开同一条计算流改写。没有可作源的单值属性时不开流——先说清缺什么，
+   * 不留一颗点了只弹空菜单的按钮（灰按钮收不到 hover 的同类问题）。
+   */
+  private buildFormulaRows(def: Block, formula: ValueExpr | null): HTMLElement[] {
+    const hasSource = this.deps.defs().some(
+      (d) => d.id !== def.id && cardinalityOf(d) !== 'many',
+    )
+    const value = document.createElement('span')
+    value.className = 'prop-def-rollup-cond'
+    if (!hasSource) {
+      const note = document.createElement('span')
+      note.className = 'prop-name'
+      note.textContent = t('ui.props.formula.noSource')
+      value.appendChild(note)
+      return [labeledRow('prop-def-rollup', t('ui.props.formula.edit'), value)]
+    }
+    const kind = propKindOf(def)
+    const labelOfProp = (id: string): string => {
+      const src = this.deps.blockById(id)
+      return src ? propLabel(src) || id : t('ui.props.unknown', { id: this.deps.shortId(id) })
+    }
+    const pick = dirPickButton({
+      className: 'prop-input prop-rollup-cond',
+      label: formula
+        ? exprLabelOf(formula, kind, def.id, {
+            labelOfProp,
+            nowLabel: () =>
+              kind === 'date' && formatOf(def) !== 'datetime'
+                ? t('ui.automation.valueToday')
+                : t('ui.automation.valueNow'),
+          })
+        : t('ui.props.formula.unset'),
+      ariaLabel: t('ui.props.formula.edit'),
+      chevron: true,
+      onOpen: (trigger) =>
+        this.deps.editFormula(def, this.formulaNow(formula), trigger, (expr) => this.writeFormula(def, expr)),
+    })
+    pick.dataset.formulaCalc = '1'
+    pick.querySelector('.ui-dirpick-label')?.classList.add('ui-ellipsis')
+    value.appendChild(pick)
+    return [labeledRow('prop-def-rollup', t('ui.props.formula.edit'), value)]
+  }
+
+  /** 写一条公式（与 `writeRollup` 同一拍：命令面写入后立刻重画，来源段控件不是文字输入） */
+  private writeFormula(def: Block, expr: ValueExpr): void {
+    this.deps.setFormula(def.id, expr)
+    this.deps.repaintNow()
+  }
+
+  /** 事件里从活模型重取公式（与 `rollupNow` 同一条理由：渲染快照可能落后一拍） */
+  private formulaNow(fallback: ValueExpr | null): ValueExpr | null {
+    const live = this.deps.def()
+    return (live ? readFormula(live) : null) ?? fallback
   }
 
   /** 统计态：范围 ＋ 度量（计数／求和／平均／最小／最大）＋ 数值属性 ＋ 条件 */
@@ -551,7 +657,9 @@ export class DefConfigSection {
         measure: { kind: kind as 'sum' | 'avg' | 'min' | 'max', prop, ...where },
       })
     })
-    rows.push(labeledRow('prop-def-rollup', t('ui.props.rollup.measure'), measureSel))
+    const measureRow = labeledRow('prop-def-rollup', t('ui.props.rollup.measure'), measureSel)
+    // 求和等灰掉的原因必须说得出：没有可作源的数字属性时挂 ⓘ，不让灰项读成「坏了」
+    rows.push(numbers.length === 0 ? this.withLabelHint(measureRow, t('ui.props.rollup.needNumberProp')) : measureRow)
     if (part.kind !== 'count') {
       const propOptions = numbers.map((d) => ({ value: d.id, label: propLabel(d) || d.id }))
       // 源属性被删／改了 kind：仍把那一个写出来（标悬空），不让下拉静默换成另一个属性

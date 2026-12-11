@@ -288,8 +288,8 @@ export function makeFieldRow(
    * 没有清空／删除键——`_rollup` 的「值」是算出来的，删一个格不会让来源消失，
    * 那枚键只会删掉一个不存在的手填值（看似生效、其实什么都没变）。
    */
-  if (row.rollup) {
-    value.appendChild(sectionInfo(t('ui.props.rollup.hint')))
+  if (row.rollup || row.formula) {
+    value.appendChild(sectionInfo(row.formula ? t('ui.props.formula.hint') : t('ui.props.rollup.hint')))
     el.append(label, value)
     return el
   }

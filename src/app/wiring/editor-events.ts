@@ -410,6 +410,8 @@ export function createEditorEvents(deps: EditorEventsDeps) {
           choices: caps.choices,
           setFormat: caps.setFormat,
           setRollup: caps.setRollup,
+          setFormula: caps.setFormula,
+          editFormula: caps.editFormula,
           setTarget: caps.setTarget,
           editCondition: caps.editCondition,
           defs: caps.defs,

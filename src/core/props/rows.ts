@@ -105,6 +105,12 @@ export interface FieldRow {
    * 的汇总在场，所以「有没有 detail」不能代替这一格。
    */
   rollup?: true
+  /**
+   * 这一行的值**由公式算出**（定义块上有 `_formula`）：读时求值、不落盘、不可手改，
+   * 与 `rollup` 同为来源轴派生——渲染层只读件的判据是 `rollup || formula`，两份不合并成一格：
+   * 消费方将来要分「跨块汇总」与「同块计算」时这一格就是分界，合并了就得再拆回去。
+   */
+  formula?: true
   /** 有值 ⇔ 不是「待填」 */
   filled: boolean
   /** 定义块（缺失＝悬空定义，仍显示值） */
@@ -231,6 +237,7 @@ function fieldRowOf(
 ): FieldRow {
   const engine = isEngineProp(propId)
   const rollup = fields.rollups.has(propId)
+  const formula = fields.formulas.has(propId)
   const read = engine ? undefined : readField(block, propId, fields)
   const kind = def ? propKindOf(def) : 'text'
   /**
@@ -241,7 +248,7 @@ function fieldRowOf(
    */
   const value: unknown = engine
     ? enginePropValue(block, propId)
-    : rollup
+    : rollup || formula
       ? read?.value
       : kind === 'checkbox' && valueOf(block, propId) === undefined
         ? undefined
@@ -258,8 +265,9 @@ function fieldRowOf(
     ...(read?.detail ? { detail: read.detail } : {}),
     ...(read?.pending ? { pending: true as const } : {}),
     ...(rollup ? { rollup: true as const } : {}),
-    // 汇总的空域是「—」而不是「待填」：有这一栏就出这一行
-    filled: engine ? true : rollup ? (read?.declared ?? false) : hasValue(block, propId),
+    ...(formula ? { formula: true as const } : {}),
+    // 派生（汇总／公式）的「算不出数」是「—」而不是「待填」：有这一栏就出这一行
+    filled: engine ? true : rollup || formula ? (read?.declared ?? false) : hasValue(block, propId),
     def,
     sources,
     order,

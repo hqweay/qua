@@ -42,108 +42,25 @@ export type AutomationTrigger =
    */
   | { on: TriggerOn; query: QueryNode; birth?: true; followRefs?: true; directOnly?: true }
 
-/** 时间运算的单位：时长操作数与时长结果的读法（只在时刻／时长语义时生效） */
-export type ValueUnit = 'minute' | 'hour' | 'day'
-
-/** 值表达式的来源：执行时刻、目标块自己的某个属性（run 开始快照）、写死的字面量 */
-export type ValueSource =
-  | { from: 'now' }
-  | { from: 'prop'; prop: string }
-  | { from: 'lit'; value: string | number | boolean | null }
-
 /**
- * 值表达式：来源经四则运算组合（操作数可以再是表达式）。
- * 相对偏移（±N 天）只是 `op` 配字面量操作数的特例，不另立形状——
- * 任务安排的推算（单价×数量、开始+工时、结束−开始=工期）全是这一份形状。
- * `unit` 声明这条运算的时间读法：时刻±时长时操作数按它换算成时长；
- * 时长−时长得到时长、时刻−时刻得到时长，结果折成普通数时也按它输出。
- * UI 只产生一层（op 两侧是来源），深层嵌套是数据形状预留，编辑面日后补。
+ * 值表达式的类型、类型表与验形住在 `core/props/value-expr.ts`（叶子核）：
+ * 自动化步骤参数与属性公式 `_formula` 共用同一份表达式语言与类型判据——
+ * 在这里再导出是为了现存调用方的导入路径不变，不是第二份定义。
  */
-export type ValueExpr =
-  | ValueSource
-  | { op: '+' | '-' | '*' | '/'; left: ValueExpr; right: ValueExpr; unit?: ValueUnit }
-
-/**
- * 值表达式的类型：求值中间值与编辑面过滤共用这一份词表。
- * `id` 与 `str` 必须分家：选择/引用/资产的值是标识符不是自由文本——
- * 标识符不能拼接、不能落进文本格当内容，只能在同类格子之间整体拷贝。
- */
-export type ValueKind = 'moment' | 'duration' | 'num' | 'str' | 'id' | 'bool'
-
-/**
- * 运算的类型表（唯一一份）：时刻±时长（普通数按 unit 读成时长）=时刻、时刻−时刻=时长、
- * 时长±时长=时长、数四则、文本仅 `+` 拼接；其余组合（如时刻+时刻、文本×数字）返回 `null`。
- * 求值时用它抛错、编辑面用它过滤菜单——两头禁止各写一份，不然规则迟早分叉。
- * `unit` 不影响成立与否、只影响换算，故不在表里。
- */
-export function opResultKind(op: '+' | '-' | '*' | '/', l: ValueKind, r: ValueKind): ValueKind | null {
-  const durLike = (k: ValueKind): boolean => k === 'duration' || k === 'num'
-  if (op === '+' || op === '-') {
-    if (l === 'moment' && r === 'moment') return op === '-' ? 'duration' : null
-    if (l === 'moment' && durLike(r)) return 'moment'
-    if (r === 'moment' && durLike(l)) return op === '+' ? 'moment' : null
-    if (durLike(l) && durLike(r)) return l === 'num' && r === 'num' ? 'num' : 'duration'
-    if (op === '+' && l === 'str' && r === 'str') return 'str'
-    return null
-  }
-  return l === 'num' && r === 'num' ? 'num' : null
-}
-
-/** 来源的静态类型：按源属性的定义 kind 定型，不看运行时的值长相 */
-export function sourceKindOf(src: ValueSource, kindOfProp: (propId: string) => string | undefined): ValueKind {
-  if (src.from === 'now') return 'moment'
-  if (src.from === 'lit') {
-    return typeof src.value === 'number' ? 'num' : typeof src.value === 'boolean' ? 'bool' : 'str'
-  }
-  const k = kindOfProp(src.prop)
-  if (k === 'date') return 'moment'
-  if (k === 'number') return 'num'
-  if (k === 'checkbox') return 'bool'
-  if (k === 'select' || k === 'ref' || k === 'asset') return 'id'
-  return 'str'
-}
-
-/** 表达式的静态结果类型；任一运算不合规返回 `null` */
-export function exprResultKind(
-  e: ValueExpr,
-  kindOfProp: (propId: string) => string | undefined,
-): ValueKind | null {
-  if ('from' in e) return sourceKindOf(e, kindOfProp)
-  const l = exprResultKind(e.left, kindOfProp)
-  const r = exprResultKind(e.right, kindOfProp)
-  if (!l || !r) return null
-  return opResultKind(e.op, l, r)
-}
-
-/**
- * 结果能不能落进目标属性（折算接受表）：时刻→日期／数字（毫秒）、时长→数字（按 unit 出数）、
- * 数→数字、文本→文本与日期（值闸只认字符串，日期形状不对时读侧落进无日期、不静默写坏）、
- * 标识→同类标识格、布尔→勾选。与运行时的折算（`foldTyped`）同源，编辑面先用它拦、运行时的值闸兜底。
- */
-export function foldAccepts(result: ValueKind, targetKind: string): boolean {
-  switch (result) {
-    case 'moment': return targetKind === 'date' || targetKind === 'number'
-    case 'duration': return targetKind === 'number'
-    case 'num': return targetKind === 'number'
-    case 'str': return targetKind === 'text' || targetKind === 'date'
-    case 'id': return targetKind === 'select' || targetKind === 'ref' || targetKind === 'asset'
-    case 'bool': return targetKind === 'checkbox'
-  }
-}
-
-/**
- * 这个目标属性存不存在「算出来的值」：任一运算的结果类型能被目标接受即 true。
- * 勾选只有整体拷贝没有运算、标识格只有整体拷贝——「计算…」行按这一条推导出现与否，
- * 不按 kind 硬编码名单（新 kind 进来时表一扩就自动对）。
- */
-export function calcAvailable(targetKind: string): boolean {
-  const kinds: ValueKind[] = ['moment', 'duration', 'num', 'str', 'id', 'bool']
-  const ops = ['+', '-', '*', '/'] as const
-  return ops.some((op) => kinds.some((l) => kinds.some((r) => {
-    const rk = opResultKind(op, l, r)
-    return rk !== null && foldAccepts(rk, targetKind)
-  })))
-}
+export {
+  calcAvailable,
+  exprResultKind,
+  foldAccepts,
+  isValueExpr,
+  opResultKind,
+  sourceKindOf,
+  valueExprOf,
+  type ValueExpr,
+  type ValueKind,
+  type ValueSource,
+  type ValueUnit,
+} from '../props/value-expr.ts'
+import { isValueExpr, valueExprOf, type ValueExpr } from '../props/value-expr.ts'
 
 /** 步骤参数的值位：字面量、一个引用（run 开始时解析），或值表达式 */
 export type ArgRef =
@@ -194,43 +111,6 @@ export interface AutomationDef {
 }
 
 /* ------------------------------------------------------------ 判定 */
-
-/** 表达式嵌套深度上限：UI 只产生一层，这是给落盘数据的护栏（读侧防御，不让病态嵌套撑爆求值栈） */
-const VALUE_EXPR_MAX_DEPTH = 8
-
-function isValueExpr(v: unknown, depth = 0): v is ValueExpr {
-  if (!v || typeof v !== 'object' || Array.isArray(v) || depth > VALUE_EXPR_MAX_DEPTH) return false
-  const o = v as { from?: unknown; prop?: unknown; value?: unknown; op?: unknown; left?: unknown; right?: unknown; unit?: unknown }
-  if (o.from === 'now') return true
-  if (o.from === 'prop') return typeof o.prop === 'string' && o.prop !== ''
-  if (o.from === 'lit') {
-    return o.value === null || typeof o.value === 'string' || typeof o.value === 'boolean' ||
-      (typeof o.value === 'number' && Number.isFinite(o.value))
-  }
-  if (o.op === '+' || o.op === '-' || o.op === '*' || o.op === '/') {
-    if (o.unit !== undefined && o.unit !== 'minute' && o.unit !== 'hour' && o.unit !== 'day') return false
-    return isValueExpr(o.left, depth + 1) && isValueExpr(o.right, depth + 1)
-  }
-  return false
-}
-
-/**
- * 把一个参数值归一成值表达式：新形状原样，旧 `{ref:'now'|'prop', offsetMinutes}` 形状
- * 翻译成 `op±lit`（位移为零只剩来源）。不是表达式形状（裸字面量、target 引用、选项数组）返回 `null`。
- * 求值与 canonical 共用这一份——旧定义读得出来、编辑后写回新形状，不静默丢规则。
- */
-export function valueExprOf(v: unknown): ValueExpr | null {
-  if (isValueExpr(v)) return v
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
-  const r = (v as { ref?: unknown }).ref
-  if (r !== 'now' && r !== 'prop') return null
-  const propId = (v as { prop?: unknown }).prop
-  if (r === 'prop' && (typeof propId !== 'string' || propId === '')) return null
-  const src: ValueSource = r === 'now' ? { from: 'now' } : { from: 'prop', prop: propId as string }
-  const off = (v as { offsetMinutes?: unknown }).offsetMinutes
-  if (typeof off !== 'number' || !Number.isFinite(off) || off === 0) return src
-  return { op: off > 0 ? '+' : '-', left: src, right: { from: 'lit', value: Math.abs(off) }, unit: 'minute' }
-}
 
 function isArgRef(v: unknown): v is ArgRef {
   if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return true

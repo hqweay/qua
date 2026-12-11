@@ -14,15 +14,14 @@
  *    负责把它变成 toast 与撤销记账。
  */
 import { isAutomationBlock, isDeleted, isJournalBlock, isPropDefBlock, mkBlock, type Block } from '../model/model.ts'
-import { dateOfMs } from '../identity/journal.ts'
 import { hasTag, tagIdsOf } from '../identity/tags.ts'
 import { ensureTagInTx, type TagLookup } from '../kb/ensure-tag.ts'
 import { formatOf, propKindOf, valuesOk } from '../props/props.ts'
-import { timeValueOf } from '../views/time-value.ts'
 import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
 import { textRuns } from '../model/runs.ts'
-import type { AutomationBranch, AutomationDef, AutomationStep, ValueExpr, ValueKind, ValueUnit } from './automation.ts'
-import { exprResultKind, firstMatchingBranch, foldAccepts, opResultKind, valueExprOf } from './automation.ts'
+import { evaluateValueExpr, foldTypedValue, type ValueExprDeps } from '../props/value-expr.ts'
+import type { AutomationBranch, AutomationDef, AutomationStep } from './automation.ts'
+import { exprResultKind, firstMatchingBranch, foldAccepts, valueExprOf } from './automation.ts'
 import type { QueryNode } from '../query/query.ts'
 import type { KbClient, Tx } from '../kb/types.ts'
 import { STEP_COMMANDS } from '../commands/capabilities.ts'
@@ -189,128 +188,26 @@ function presentStepTarget(kb: AutomationKb, targetId: string, raw: unknown, wha
   return id
 }
 
-/** 本地日期＋时刻串（`YYYY-MM-DDTHH:mm`）：datetime 格式的值形状，编辑器写回的同一形状 */
-function localDateTimeOf(ms: number): string {
-  const d = new Date(ms)
-  const p = (n: number): string => String(n).padStart(2, '0')
-  return `${dateOfMs(ms)}T${p(d.getHours())}:${p(d.getMinutes())}`
-}
-
 /**
- * 时间引用解析出的毫秒按目标折算：`datetime` 格式 → 本地日期时刻串、date → 本地 ISO 日；
- * 其余 kind → 毫秒原样（形状校验兜底）。「今天」与「执行时刻」是同一个引用、差的只是这一折。
+ * 表达式核的依赖适配：run 开始快照（props + propTyping）喂给共享求值器
+ * （`core/props/value-expr.ts`——自动化与属性公式同一份求值／类型表／折算，搬家不改语义）。
  */
-function foldTimeValue(ms: number, def: Block | undefined): number | string {
-  if (def && propKindOf(def) === 'date') {
-    return formatOf(def) === 'datetime' ? localDateTimeOf(ms) : dateOfMs(ms)
+function exprDepsOf(ctx: StepRunContext): ValueExprDeps {
+  return {
+    nowMs: ctx.nowMs,
+    readProp: (id) => ctx.props?.[id],
+    kindOfProp: (id) => ctx.propTyping?.get(id)?.kind,
   }
-  return ms
 }
 
-/**
- * 求值中间值（带类型标签）：时刻与时长都是毫秒裸数，不定型就分不清
- * 「开始 + 7」里的 7 是工期天数还是分钟。源属性按其定义 kind 定型（不看值串长相：
- * 日期串长得像日期不代表它没有时刻语义之外的内容）。
- */
-type TypedValue =
-  | { k: 'moment'; ms: number; dayOnly: boolean }
-  | { k: 'duration'; ms: number; unit?: ValueUnit }
-  | { k: 'num'; v: number }
-  | { k: 'str'; v: string }
-  | { k: 'id'; v: string }
-  | { k: 'bool'; v: boolean }
-
-const UNIT_MS: Record<ValueUnit, number> = { minute: 60_000, hour: 3_600_000, day: 86_400_000 }
-
-/**
- * 运算的执行：合法性先问类型表（`opResultKind`，与编辑面过滤同一份），
- * 不合法当场抛错（预检拦截）；合法再按结果类型算——普通数在时间运算里按 unit 读成时长。
- */
-function applyArith(op: '+' | '-' | '*' | '/', unit: ValueUnit | undefined, l: TypedValue, r: TypedValue): TypedValue {
-  const rk: ValueKind | null = opResultKind(op, l.k, r.k)
-  if (!rk) throw new Error(`automation step: cannot apply "${op}" to ${l.k} and ${r.k}`)
-  const asDurationMs = (t: TypedValue): number =>
-    t.k === 'duration' ? t.ms : t.k === 'num' ? t.v * UNIT_MS[unit ?? 'minute'] : 0
-  if (rk === 'moment') {
-    const m = (l.k === 'moment' ? l : r) as Extract<TypedValue, { k: 'moment' }>
-    const o = l.k === 'moment' ? r : l
-    const minus = l.k === 'moment' && op === '-'
-    return { k: 'moment', ms: m.ms + (minus ? -asDurationMs(o) : asDurationMs(o)), dayOnly: false }
-  }
-  if (rk === 'duration') {
-    if (l.k === 'moment' && r.k === 'moment') return { k: 'duration', ms: l.ms - r.ms, unit }
-    const lm = asDurationMs(l)
-    const rm = asDurationMs(r)
-    return { k: 'duration', ms: op === '-' ? lm - rm : lm + rm, unit }
-  }
-  if (rk === 'num') {
-    const ln = (l as Extract<TypedValue, { k: 'num' }>).v
-    const rn = (r as Extract<TypedValue, { k: 'num' }>).v
-    if (op === '*') return { k: 'num', v: ln * rn }
-    if (op === '/') {
-      if (rn === 0) throw new Error('automation step: division by zero')
-      return { k: 'num', v: ln / rn }
-    }
-    return { k: 'num', v: op === '+' ? ln + rn : ln - rn }
-  }
-  const ls = (l as Extract<TypedValue, { k: 'str' }>).v
-  const rs = (r as Extract<TypedValue, { k: 'str' }>).v
-  return { k: 'str', v: ls + rs }
-}
-
-/** 值表达式求值：返回 `null` ＝ 某个源头没值（PropRef 缺席）——整条跳过，不写空 */
-function evalExpr(e: ValueExpr, ctx: StepRunContext): TypedValue | null {
-  if ('from' in e) {
-    if (e.from === 'now') return { k: 'moment', ms: ctx.nowMs, dayOnly: false }
-    if (e.from === 'lit') {
-      const v = e.value
-      if (v === null) return null
-      if (typeof v === 'number') return { k: 'num', v }
-      if (typeof v === 'boolean') return { k: 'bool', v }
-      return { k: 'str', v }
-    }
-    const raw = ctx.props?.[e.prop]
-    if (raw === undefined || raw === null) return null
-    // 多值源头没有标量读法：当缺席跳过（不拿 String(数组) 拼垃圾值），编辑面也不会把它列进来
-    if (Array.isArray(raw)) return null
-    const srcKind = ctx.propTyping?.get(e.prop)?.kind
-    if (srcKind === 'date' && typeof raw === 'string') {
-      const t = timeValueOf(raw)
-      if (t) return { k: 'moment', ms: t.at, dayOnly: t.dayOnly }
-      return { k: 'str', v: raw }
-    }
-    if (srcKind === 'select' || srcKind === 'ref' || srcKind === 'asset') return { k: 'id', v: String(raw) }
-    if (typeof raw === 'number') return { k: 'num', v: raw }
-    if (typeof raw === 'boolean') return { k: 'bool', v: raw }
-    return { k: 'str', v: String(raw) }
-  }
-  const l = evalExpr(e.left, ctx)
-  if (!l) return null
-  const r = evalExpr(e.right, ctx)
-  if (!r) return null
-  return applyArith(e.op, e.unit, l, r)
-}
-
-/**
- * 求值结果按目标落盘：时刻按 format 折算（只有日期的时刻对方是 datetime 时仍写日期串——
- * 不把「只有一天」编造成午夜，读侧按值形状仍认得它是全天）；时长写进数字属性时按运算
- * 的 unit 输出（工期天数）；其余原样交给值闸。
- */
-function foldTyped(tv: TypedValue, def: Block | undefined): unknown {
-  if (tv.k === 'moment') return tv.dayOnly ? dateOfMs(tv.ms) : foldTimeValue(tv.ms, def)
-  if (tv.k === 'duration') {
-    if (def && propKindOf(def) === 'number') return tv.ms / UNIT_MS[tv.unit ?? 'minute']
-    return tv.ms
-  }
-  return tv.v
-}
+/* 类型化中间值、类型表与运算执行住在共享表达式核 `core/props/value-expr.ts`，这里只留适配 */
 
 function resolveArg(raw: unknown, ctx: StepRunContext): unknown {
   if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
     if ((raw as { ref?: unknown }).ref === 'target') return ctx.targetId
     const expr = valueExprOf(raw)
     if (expr) {
-      const tv = evalExpr(expr, ctx)
+      const tv = evaluateValueExpr(expr, exprDepsOf(ctx))
       if (!tv) return undefined
       return tv.k === 'moment' || tv.k === 'duration' ? tv.ms : tv.v
     }
@@ -321,7 +218,7 @@ function resolveArg(raw: unknown, ctx: StepRunContext): unknown {
 /**
  * set-value 的取值：一份判据给预检与执行共用。
  * 值表达式先求值再按目标折算；源头没值 ⇒ 这一步跳过（跳过而不是写空：
- * 没有可抄的值时不该把目标格清掉）；运算类型不合在预检由 applyArith 抛错拦住。
+ * 没有可抄的值时不该把目标格清掉）；运算类型不合在预检由共享求值器抛错拦住。
  * 非表达式参数（裸字面量、target 引用、选项数组）走 resolveArg 原样。
  */
 function resolveSetValue(
@@ -331,9 +228,15 @@ function resolveSetValue(
 ): { skip: true } | { skip: false; value: unknown } {
   const expr = valueExprOf(rawValue)
   if (expr) {
-    const tv = evalExpr(expr, ctx)
+    const tv = evaluateValueExpr(expr, exprDepsOf(ctx))
     if (!tv) return { skip: true }
-    return { skip: false, value: foldTyped(tv, def) }
+    return {
+      skip: false,
+      value: foldTypedValue(tv, {
+        kind: def ? propKindOf(def) : undefined,
+        format: def ? formatOf(def) : undefined,
+      }),
+    }
   }
   return { skip: false, value: resolveArg(rawValue, ctx) }
 }

@@ -409,6 +409,11 @@ export type SystemPropId =
    */
   | '_rollup'
   /**
+   * **公式来源**（见 `core/props/formula.ts`）：值表达式读时算、不落盘，输出形状由 `_kind` 决定。
+   * 与 `_rollup` 同轴互斥；表达式语言与自动化步骤参数共用 `core/props/value-expr.ts` 一份。
+   */
+  | '_formula'
+  /**
    * 字段的**目标值**（见 `core/props.ts` 的 `isTargetValue`）：进度的比较基准，
    * 住在定义块上、显示时用；不进值、不落进成员的 `props`。
    */

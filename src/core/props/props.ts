@@ -40,6 +40,9 @@ import { nextTransparentRef, type RefLookup } from '../relations/transparent-ref
 import { isUseId, useIsUnique, type UseId } from './uses.ts'
 import { isEngineProp, isQueryableSystemProp, readSystemField, ENGINE_CREATED, ENGINE_MODIFIED, type FieldRead } from './fields.ts'
 import type { RollupEvaluator } from '../rollup.ts'
+import { FORMULA_PROP, evaluateFormulaValue } from './formula.ts'
+import { valueExprOf } from './value-expr.ts'
+export { DURATION_FORMAT, FORMULA_PROP, evaluateFormulaValue, isFormulaValue, readFormula, type FormulaEvalDeps } from './formula.ts'
 
 /**
  * 选项记录域：类型、形状判据、墓碑住 `./choices.ts`；
@@ -246,6 +249,14 @@ export interface FieldTable {
    */
   rollups: ReadonlyMap<string, unknown>
   /**
+   * 属性 id → **原始 `_formula` 值**（定义块上有才收；验形在 `core/props/formula.ts`，
+   * 与 rollups 同一条「只收对象」口径）。公式求值只读宿主块自己的格子，不需要环境注入，
+   * 故 `readField` 直接现算——与 rollups 的注入式求值器是两种来源的真实差别，不是疏漏。
+   */
+  formulas: ReadonlyMap<string, unknown>
+  /** 属性 id → 格式（`_format`；公式把时刻结果折成日期串时按这一份分 datetime／date） */
+  formats: ReadonlyMap<string, string>
+  /**
    * 汇总求值器（装配层注入；缺省 ⇒ 有声明但值不可用，不猜 0）。
    *
    * 它是**读时**求值：`props[propId]` 不存值，`readField` 遇到 `rollups` 命中时调用。
@@ -278,9 +289,13 @@ export function fieldTableOf(forest: readonly Block[]): FieldTable {
   const cardinality = new Map<string, Cardinality>()
   const byUse = new Map<UseId, UseBinding[]>()
   const rollups = new Map<string, unknown>()
+  const formulas = new Map<string, unknown>()
+  const formats = new Map<string, string>()
   const targets = new Map<string, number>()
   for (const def of allPropDefs(forest)) {
     kinds.set(def.id, propKindOf(def))
+    const fmt = formatOf(def)
+    if (fmt !== undefined) formats.set(def.id, fmt)
     const dflt = prop<unknown>(def, DEFAULT_PROP)
     if (dflt !== undefined) defaults.set(def.id, dflt)
     const card = cardinalityOf(def)
@@ -288,6 +303,10 @@ export function fieldTableOf(forest: readonly Block[]): FieldTable {
     const rawRollup = prop<unknown>(def, ROLLUP_PROP)
     if (typeof rawRollup === 'object' && rawRollup !== null && !Array.isArray(rawRollup)) {
       rollups.set(def.id, rawRollup)
+    }
+    const rawFormula = prop<unknown>(def, FORMULA_PROP)
+    if (typeof rawFormula === 'object' && rawFormula !== null && !Array.isArray(rawFormula)) {
+      formulas.set(def.id, rawFormula)
     }
     const rawTarget = prop<unknown>(def, TARGET_PROP)
     if (isTargetValue(rawTarget)) targets.set(def.id, rawTarget)
@@ -298,7 +317,7 @@ export function fieldTableOf(forest: readonly Block[]): FieldTable {
     if (list) list.push(binding)
     else byUse.set(use, [binding])
   }
-  return { byTag, liveTags, kinds, defaults, byUse, cardinality, rollups, targets }
+  return { byTag, liveTags, kinds, defaults, byUse, cardinality, rollups, formulas, formats, targets }
 }
 
 /**
@@ -337,6 +356,21 @@ export function fieldDeclared(block: Block, propId: string, table: FieldTable): 
  * ⚠️ 归一只对「没写过值」的块生效；没有缺省的定义，未填仍是未填（`undefined`）。
  *    查询、看板分组、`useValue` 都走这里 ⇒ 同一块在所有读法里是同一个答案。
  */
+/**
+ * 公式求值的**在途栈**（按字段表一份）：公式的源头经同一次 `readField` 递归读入
+ * （公式可引用公式／汇总），成环是正常状态不是异常——在途集合里再出现同一
+ * 「块＋属性」就判不可用，返回「—」。键随表走、不放模块作用域：两份表嵌套求值互不借道。
+ */
+const formulaBusyByTable = new WeakMap<FieldTable, Set<string>>()
+function formulaBusyOf(table: FieldTable): Set<string> {
+  let busy = formulaBusyByTable.get(table)
+  if (!busy) {
+    busy = new Set()
+    formulaBusyByTable.set(table, busy)
+  }
+  return busy
+}
+
 export function readField(block: Block, propId: string, table: FieldTable): FieldRead {
   // 系统槽（`_date`／`_kind`／`_tags`…）走模型判据，不读 `props` 裸键
   const system = readSystemField(block, propId, table)
@@ -356,6 +390,34 @@ export function readField(block: Block, propId: string, table: FieldTable): Fiel
       value: result?.value,
       ...(result?.detail ? { detail: result.detail } : {}),
       ...(result?.pending ? { pending: true as const } : {}),
+    }
+  }
+  /**
+   * **公式来源**：值由同一块自己的格子算出、读时算。与汇总的差别只在环境：
+   * 公式不需要森林／条件匹配，源头经本函数递归读（组合与环护栏都在这一层），
+   * 故不设注入求值器——裸 `fieldTableOf` 建的表（测试、内部判定）也算得出同一个数。
+   * 两份来源同时在场（坏数据）时汇总先行：写侧保证互斥，这里只定读侧胜负，
+   * 不让「哪份赢」变成第二条判据。
+   */
+  const rawFormula = table.formulas.get(propId)
+  if (rawFormula !== undefined) {
+    const expr = valueExprOf(rawFormula)
+    if (!expr) return { declared: true, value: undefined }
+    const busy = formulaBusyOf(table)
+    const key = `${block.id}:${propId}`
+    if (busy.has(key)) return { declared: true, value: undefined }
+    busy.add(key)
+    try {
+      const value = evaluateFormulaValue(expr, {
+        nowMs: Date.now(),
+        kindOfProp: (id) => table.kinds.get(id),
+        readProp: (id) => readField(block, id, table).value,
+        targetKind: table.kinds.get(propId),
+        targetFormat: table.formats.get(propId),
+      })
+      return { declared: true, value }
+    } finally {
+      busy.delete(key)
     }
   }
   const has = block.props !== undefined && propId in block.props
@@ -474,11 +536,12 @@ const isStringValue = (v: unknown): boolean => typeof v === 'string'
 export const PROP_KIND_SPECS: Readonly<Record<PropKind, PropKindSpec>> = {
   // 格式轴：plain（缺省）／url／email／phone —— 都在同一个字符串形状里
   text: { isValue: isStringValue, formats: ['plain', 'url', 'email', 'phone'], many: true },
-  // number 的格式＝画法：plain（裸数，缺省）／progress（条）／ring（环）／dots（点阵）。
-  // 后三种都是同一份 value+target 的视觉编码，不是新值形状；画法只在「进度栏」有意义。
+  // number 的格式＝画法：plain（裸数，缺省）／progress（条）／ring（环）／dots（点阵）／
+  // duration（时长自动单位：分钟规范值按量级显示）。它们都是同一份数值的视觉编码，
+  // 不是新值形状；duration 只由「时长公式未设 unit」写侧盖上，进度画法只在有目标时有意义。
   number: {
     isValue: (v) => typeof v === 'number' && Number.isFinite(v),
-    formats: ['plain', 'progress', 'ring', 'dots'],
+    formats: ['plain', 'progress', 'ring', 'dots', 'duration'],
     many: true,
   },
   date: { isValue: isStringValue, formats: ['date', 'datetime'], many: false },

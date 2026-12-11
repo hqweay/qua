@@ -32,11 +32,12 @@ import { DECL_BY_NAME } from '../../core/commands/decls.ts'
 import { STEP_COMMANDS } from '../../core/automation/run.ts'
 import { mentionsContentAtoms } from '../../core/automation/automation.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
-import { calcAvailable, canonicalAutomation, exprResultKind, foldAccepts, followsRefs, isDirectOnly, opResultKind, readAutomation, sourceKindOf, valueExprOf, withBranchWhen, type ValueExpr, type ValueKind, type ValueSource, type ValueUnit } from '../../core/automation/automation.ts'
+import { calcAvailable, canonicalAutomation, foldAccepts, followsRefs, isDirectOnly, readAutomation, sourceKindOf, valueExprOf, withBranchWhen, type ValueExpr } from '../../core/automation/automation.ts'
 import { topUpOf, triggerQueryFromWhen, withUp } from '../../core/automation/trigger-query.ts'
 import { displayNameOf } from '../../core/identity/alias.ts'
 import type { QueryNode, QuerySpec } from '../../core/query/query.ts'
 import { queryChips } from '../query/query-builder.ts'
+import { durationSegments, exprLabelOf as exprLabelOfShared, openCalcFlow as openCalcFlowShared, type CalcFlowDeps } from '../block-ui/calc-flow.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Row } from '../overlay/layers.ts'
 
@@ -1048,90 +1049,11 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       : t('ui.automation.valueNow')
   }
 
-  const unitWordOf = (u: ValueUnit): string =>
-    u === 'day' ? t('ui.automation.unitDay') : u === 'hour' ? t('ui.automation.unitHour') : t('ui.automation.unitMin')
-
-  /** 值表达式的人话（chip 显示）：递归一份，嵌套的运算子表达式加括号保住读序 */
-  const exprLabelOf = (e: ValueExpr, kind: string | undefined, propId: string): string => {
-    const sourceLabel = (s: ValueSource): string =>
-      s.from === 'now' ? nowLabelOf(kind, propId)
-        : s.from === 'prop' ? t('ui.automation.valueProp', { name: labelOfProp(s.prop) })
-          : String(s.value ?? '')
-    const childLabel = (c: ValueExpr): string => ('op' in c ? `（${exprLabelOf(c, kind, propId)}）` : sourceLabel(c))
-    if (!('op' in e)) return sourceLabel(e)
-    const glyph = e.op === '+' ? '+' : e.op === '-' ? '−' : e.op === '*' ? '×' : '÷'
-    // 字面量右操作数按 unit 摊成人话（1440 分钟 → 1天），符号归 op、数字归量
-    if ((e.op === '+' || e.op === '-') && 'from' in e.right && e.right.from === 'lit' && typeof e.right.value === 'number') {
-      const mins = Math.abs(e.right.value) * (e.unit === 'day' ? 1440 : e.unit === 'hour' ? 60 : 1)
-      const amount = offsetSuffix(mins).trim() || String(Math.abs(e.right.value))
-      return `${childLabel(e.left)} ${glyph} ${amount}`
-    }
-    const unitNote = e.unit && e.unit !== 'minute' && (e.op === '+' || e.op === '-')
-      ? `（${unitWordOf(e.unit)}）`
-      : ''
-    return `${childLabel(e.left)} ${glyph} ${childLabel(e.right)}${unitNote}`
-  }
-
   /**
-   * 时长的人话：复合分解 ` +1天2小时`（天/小时/分钟各报非零段，符号只在最前面一次）；
-   * 无时长为空串（chip 不带）。存储是一份分钟数，这里的分解只是读法。
+   * 值表达式人话／时长三段输入／计算流住在共享件 `../block-ui/calc-flow.ts`
+   * （属性公式编辑引用同一条流）；这里只留 `calcDeps()` 适配（在 kindOfProp 附近定义），
+   * 调用点直接用共享实现，不再栈里留第二份。
    */
-  const offsetSuffix = (minutes: number | undefined): string => {
-    if (!minutes) return ''
-    const sign = minutes > 0 ? '+' : '-'
-    const abs = Math.abs(minutes)
-    const parts: string[] = []
-    const d = Math.floor(abs / 1440)
-    const h = Math.floor((abs % 1440) / 60)
-    const m = abs % 60
-    if (d) parts.push(t('ui.automation.offsetDays', { n: String(d) }))
-    if (h) parts.push(t('ui.automation.offsetHours', { n: String(h) }))
-    if (m) parts.push(t('ui.automation.offsetMinutes', { n: String(m) }))
-    return ` ${sign}${parts.join('')}`
-  }
-
-  /**
-   * 时长三段输入（天／小时／分钟，空着算 0）：demo「1天2小时」不需要先换算成分钟再填一个框。
-   * 存储仍是分钟数一份——三段只是呈现，`parse` 求和成分钟。任一格回车即提交；全空不提交。
-   */
-  const durationSegments = (initialMinutes: number): { el: HTMLElement; minutes: () => number; focus: () => void } => {
-    const wrap = document.createElement('div')
-    wrap.className = 'blk-auto-inline'
-    const units = [
-      { f: 1440, label: t('ui.automation.unitDay') },
-      { f: 60, label: t('ui.automation.unitHour') },
-      { f: 1, label: t('ui.automation.unitMin') },
-    ]
-    const inputs = units.map((u) => {
-      const inp = document.createElement('input')
-      inp.type = 'number'
-      inp.className = 'blk-auto-offset-num'
-      inp.placeholder = '0'
-      inp.title = u.label
-      const lab = document.createElement('span')
-      lab.className = 'blk-auto-unit-label'
-      lab.textContent = u.label
-      const cell = document.createElement('span')
-      cell.className = 'blk-auto-offset-cell'
-      cell.append(inp, lab)
-      wrap.appendChild(cell)
-      return { f: u.f, el: inp }
-    })
-    const abs = Math.abs(initialMinutes)
-    const seed = [
-      Math.trunc(abs / 1440),
-      Math.trunc((abs % 1440) / 60),
-      abs % 60,
-    ]
-    inputs.forEach((inp, i) => {
-      if (seed[i]) inp.el.value = String((initialMinutes < 0 ? -1 : 1) * seed[i])
-    })
-    return {
-      el: wrap,
-      minutes: () => inputs.reduce((sum, inp) => sum + (Number(inp.el.value) || 0) * inp.f, 0),
-      focus: () => inputs[0]?.el.focus(),
-    }
-  }
 
   /**
    * 值来源菜单（所有 kind 共用一张）：值从哪来不按 kind 分家——
@@ -1218,187 +1140,19 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   }
 
   /**
-   * 计算流的字面量输入（贴值格浮层；纯数字文本解析成数、其余原文）。
-   * `withUnit` 时（运算是 ± 且另一侧是时刻类来源）这个字面量本身就是一段时长：
-   * 三格（天／小时／分钟）直接填、空着算 0，求和成分钟一份存储——
-   * 时长是复合量，不该先换算成分钟或天数再填一个单选单位。
-   */
-  const openLitInput = (
-    anchorEl: HTMLElement,
-    withUnit: boolean,
-    onDone: (v: string | number, unit?: ValueUnit) => void,
-  ): void => {
-    deps.openAnchoredPopover(anchorEl, (host, close) => {
-      if (withUnit) {
-        const seg = durationSegments(0)
-        seg.el.querySelectorAll('input').forEach((inp) => {
-          inp.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-              const filled = [...seg.el.querySelectorAll('input')].some((i) => i.value.trim() !== '')
-              if (!filled) return
-              e.stopPropagation()
-              close()
-              onDone(Math.round(seg.minutes()), 'minute')
-            } else if (e.key === 'Escape') {
-              e.stopPropagation()
-              close()
-            }
-          })
-        })
-        host.appendChild(seg.el)
-        requestAnimationFrame(() => {
-          if (seg.el.isConnected) seg.focus()
-        })
-        return
-      }
-      const wrap = document.createElement('div')
-      wrap.className = 'blk-auto-inline'
-      const input = document.createElement('input')
-      input.type = 'text'
-      input.placeholder = t('ui.automation.valueInput')
-      input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          const txt = input.value.trim()
-          if (txt === '') return
-          e.stopPropagation()
-          close()
-          onDone(/^-?\d+(\.\d+)?$/.test(txt) ? Number(txt) : txt)
-        } else if (e.key === 'Escape') {
-          e.stopPropagation()
-          close()
-        }
-      })
-      wrap.appendChild(input)
-      host.appendChild(wrap)
-      requestAnimationFrame(() => {
-        if (input.isConnected) input.focus()
-      })
-    })
-  }
-
-  /**
-   * 计算浮层（顺序菜单流）：左来源 → 运算 → 右来源 →（± 时）时间单位 → 一次写回。
+   * 计算浮层（顺序菜单流）：实现住在共享件 `../block-ui/calc-flow.ts`（属性公式共用同一条流），
+   * 这里只留宿主适配：目标属性由步骤参数定，写回走整份定义写回。
    * 逐步菜单而不是一屏表单：与这块面板既有的 picker 节奏一致，且每步 Esc 放弃整条、
    * 不产生半截表达式。已有表达式时各步预勾当前选择（深度一层；更深的照样画在 chip 上）。
    */
   const openCalcFlow = (step: AutomationStep, anchorEl: HTMLElement): void => {
     const targetPropId = typeof step.args.propId === 'string' ? step.args.propId : ''
-    const cur = valueExprOf(step.args.value)
-    const draft: { left: ValueSource; op: '+' | '-' | '*' | '/'; right: ValueSource; unit: ValueUnit } =
-      cur && 'op' in cur && 'from' in cur.left && 'from' in cur.right
-        ? { left: cur.left, op: cur.op, right: cur.right, unit: cur.unit ?? 'minute' }
-        : cur && 'from' in cur
-          ? { left: cur, op: '+', right: { from: 'lit', value: 0 }, unit: 'minute' }
-          : { left: { from: 'now' }, op: '+', right: { from: 'lit', value: 0 }, unit: 'minute' }
-    /**
-     * 来源菜单按类型表过滤：布尔不能当操作数；右侧还要满足「这条运算对这个类型成立」
-     * （日期+日期那样的组合在菜单里根本选不到，不留到运行时抛错）。字面量行不滤——
-     * 它输入成什么类型要输完才知道，写回前的结果验收兜底。
-     */
-    const sourceRows = (current: ValueSource, acceptKind: (k: ValueKind) => boolean): Row[] => [
-      ...(acceptKind('moment')
-        ? [{
-            id: '__now__',
-            label: t('ui.automation.valueNow'),
-            group: 'autoDate/1',
-            ...(current.from === 'now' ? { keyHint: '✓' } : {}),
-          }]
-        : []),
-      ...deps.kb.propDefs()
-        .filter((d) => d.id !== targetPropId && cardinalityOf(d) !== 'many')
-        .filter((d) => acceptKind(sourceKindOf({ from: 'prop', prop: d.id }, kindOfProp)))
-        .map((d) => ({
-          id: d.id,
-          label: labelOfProp(d.id),
-          group: 'autoDate/1',
-          ...(current.from === 'prop' && current.prop === d.id ? { keyHint: '✓' } : {}),
-        })),
-      {
-        id: '__lit__',
-        label: t('ui.automation.calcLiteral'),
-        group: 'autoDate/1',
-        ...(current.from === 'lit' ? { keyHint: '✓' } : {}),
-      },
-    ]
-    /** 来源是不是时刻类（决定 ± 运算要不要问单位：纯数字运算没有单位可问） */
-    const timeish = (s: ValueSource): boolean => sourceKindOf(s, kindOfProp) === 'moment'
-    const pickSource = (
-      title: string,
-      current: ValueSource,
-      acceptKind: (k: ValueKind) => boolean,
-      litWithUnit: boolean,
-      done: (s: ValueSource, litUnit?: ValueUnit) => void,
-    ): void => {
-      deps.openMenu(sourceRows(current, acceptKind), (row) => {
-        if (row.id === '__now__') done({ from: 'now' })
-        else if (row.id === '__lit__') openLitInput(anchorEl, litWithUnit, (v, u) => done({ from: 'lit', value: v }, u))
-        else done({ from: 'prop', prop: row.id })
-      }, title)
-    }
-    const finish = (): void => {
-      const value: ValueExpr = draft.op === '+' || draft.op === '-'
-        ? { op: draft.op, left: draft.left, right: draft.right, unit: draft.unit }
-        : { op: draft.op, left: draft.left, right: draft.right }
-      // 写回前最后一道静态验收：菜单已滤掉结构上不可能的组合，剩下只有「字面量输入的类型
-      // 与预期不符」这一条路（某行输了文本）——在这里拦住说一声，不把错留到运行时。
-      const rk = exprResultKind(value, kindOfProp)
-      const targetKind = kindOfProp(targetPropId)
-      if (!rk || !targetKind || !foldAccepts(rk, targetKind)) {
-        deps.toast(t('ui.automation.calcTypeError'), 'warn')
-        return
-      }
-      withStep(step, (args) => ({ ...args, value }))
-    }
-    const stepRight = (): void =>
-      pickSource(
-        t('ui.automation.calcRight'),
-        draft.right,
-        (k) => opResultKind(draft.op, sourceKindOf(draft.left, kindOfProp), k) !== null,
-        (draft.op === '+' || draft.op === '-') && timeish(draft.left),
-        (s, litUnit) => {
-          draft.right = s
-          // 字面量自带单位时（浮层里已选）不再另开一问；其余 ± 运算只要有一侧是时刻类，
-          // 就在写回前问单位归属（操作数是数字属性、或左侧是字面量的时候靠这一问定）
-          if (litUnit) {
-            draft.unit = litUnit
-            finish()
-            return
-          }
-          if ((draft.op === '+' || draft.op === '-') && (timeish(draft.left) || timeish(s))) {
-            deps.openMenu((['minute', 'hour', 'day'] as ValueUnit[]).map((u) => ({
-              id: u,
-              label: unitWordOf(u),
-              group: 'autoDate/1',
-              ...(draft.unit === u ? { keyHint: '✓' } : {}),
-            })), (row) => {
-              draft.unit = row.id as ValueUnit
-              finish()
-            }, t('ui.automation.calcUnit'))
-          } else {
-            finish()
-          }
-        },
-      )
-    const stepOp = (): void => {
-      // 运算菜单同样按左类型过滤：时刻只能 ±、文本只能 +（×/÷ 在表里对它恒 null，不上菜单）
-      const leftKind = sourceKindOf(draft.left, kindOfProp)
-      const OPS = ([['+', '+'], ['-', '−'], ['*', '×'], ['/', '÷']] as const).filter(([id]) =>
-        (['moment', 'duration', 'num', 'str', 'bool'] as ValueKind[]).some(
-          (rk) => opResultKind(id, leftKind, rk) !== null,
-        ))
-      deps.openMenu(OPS.map(([id, label]) => ({
-        id,
-        label,
-        group: 'autoDate/1',
-        ...(draft.op === id ? { keyHint: '✓' } : {}),
-      })), (row) => {
-        draft.op = row.id as typeof draft.op
-        stepRight()
-      }, t('ui.automation.calcOp'))
-    }
-    pickSource(t('ui.automation.calcLeft'), draft.left, (k) => k !== 'bool', false, (s) => {
-      draft.left = s
-      stepOp()
+    openCalcFlowShared(calcDeps(), {
+      targetPropId,
+      targetKind: kindOfProp(targetPropId) ?? '',
+      current: valueExprOf(step.args.value),
+      anchorEl,
+      onDone: (value) => withStep(step, (args) => ({ ...args, value })),
     })
   }
 
@@ -1577,12 +1331,25 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     if (v === null || v === undefined) return ''
     if (typeof v === 'object' && 'ref' in v && v.ref === 'target') return t('ui.automation.valueTarget')
     const expr = valueExprOf(v)
-    if (expr) return exprLabelOf(expr, kind, propId)
+    if (expr) return exprLabelOfShared(expr, kind, propId, calcDeps())
     if (typeof v !== 'string') return String(v)
     if (kind === 'select') return choiceLabelOf(propId, v)
     if (kind === 'ref') return labelOfBlock(v)
     return v
   }
+
+  /** 共享计算流的宿主适配（菜单／浮层／toast 归装配层，清单与名字归本身体的读面） */
+  const calcDeps = (): CalcFlowDeps => ({
+    openMenu: (rows, onPick, title) => {
+      deps.openMenu(rows, onPick, title)
+    },
+    openAnchoredPopover: (anchorEl, build) => deps.openAnchoredPopover(anchorEl, build),
+    toast: (text, kind) => deps.toast(text, kind),
+    propDefs: () => deps.kb.propDefs(),
+    labelOfProp,
+    kindOfProp,
+    nowLabel: (kind, propId) => nowLabelOf(kind, propId),
+  })
 
   /** 属性 id → kind（类型表过滤菜单用；查不到按缺席处理，与 labelOfProp 同一找不到口径） */
   const kindOfProp = (propId: string): string | undefined => {

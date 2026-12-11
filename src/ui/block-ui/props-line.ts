@@ -23,7 +23,7 @@ import { t } from '../../core/infra/msg.ts'
 import { assetRefsOf, enginePropText, isEngineProp, propValueText, stampTimeValue, valueItemsOf, valueListOf } from '../../core/index.ts'
 import type { BelowFields, FieldRow, PropsLineDensity } from '../../core/index.ts'
 import { activateAssetRef, assetRefSummary, makeAssetThumb } from './asset-value.ts'
-import { isProgressRow, progressTextOf, progressViewOf, renderProgressValue } from './progress-value.ts'
+import { durationTextOf, isProgressRow, progressTextOf, progressViewOf, renderProgressValue } from './progress-value.ts'
 
 export interface PropsLineDeps {
   /** 点一项（或 `+N`）⇒ 打开属性面板；给了 `propId` 就聚焦那一栏 */
@@ -65,8 +65,12 @@ export function fieldRowText(row: FieldRow, refLabel: (id: string) => string): s
    * 空域（`total === 0`）是「—」而不是 0%：没有可数的东西，和「一个都没完成」是两件事。
    */
   if (isProgressRow(row)) return progressTextOf(progressViewOf(row.value, row.detail, row.target))
-  // 汇总的「算不出数」（空域／源属性没有值）与进度同一条口径：显式「—」，不是空白
-  if (row.rollup && row.value === undefined) return '—'
+  // 派生（汇总／公式）的「算不出数」与进度同一条口径：显式「—」，不是空白
+  if ((row.rollup || row.formula) && row.value === undefined) return '—'
+  // 时长格式：规范分钟数按量级自动选单位（与面板同一份投影 `durationTextOf`）
+  if (row.format === 'duration' && typeof row.value === 'number' && Number.isFinite(row.value)) {
+    return durationTextOf(row.value)
+  }
   if (row.kind === 'select') {
     if (row.cardinality === 'many') return (row.currentChoiceLabels ?? []).join('、')
     return row.currentChoiceLabel ?? t('ui.props.choice.deleted')

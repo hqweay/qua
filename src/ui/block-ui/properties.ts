@@ -29,7 +29,7 @@ import type { Block, ClickMods } from '../../core/index.ts'
 import { identityColorCss } from '../../core/index.ts'
 import { inputSession } from '../../view/editor/input-session.ts'
 import { EDIT_ISLAND_ATTR } from '../../view/editor/block-dom.ts'
-import type { FieldRow, PropKind, QueryNode } from '../../core/index.ts'
+import type { FieldRow, PropKind, QueryNode, ValueExpr } from '../../core/index.ts'
 import type { PropCreateMode } from '../../core/infra/ports.ts'
 import {
   aliasesOf,
@@ -272,6 +272,15 @@ export interface PropertiesDeps {
   setFormat: (defId: string, format: string) => void
   /** 定义**汇总来源**的写入口（`_rollup`；`null` ＝ 手填、摘键） */
   setRollup: (defId: string, rollup: unknown | null) => void
+  /** 定义**公式来源**的写入口（`_formula`；`null` ＝ 手填、摘键） */
+  setFormula: (defId: string, formula: unknown | null) => void
+  /** 打开计算流编辑一条公式（与自动化步骤参数同一条流；完成才回调，取消不回调） */
+  editFormula: (
+    def: Block,
+    current: ValueExpr | null,
+    trigger: HTMLElement,
+    onPick: (expr: ValueExpr) => void,
+  ) => void
   /** 定义**目标值**的写入口（`_target`；`null` ＝ 摘键） */
   setTarget: (defId: string, target: number | null) => void
   /** 编辑汇总条件（查询条件树；`undefined` ＝ 清空／全部） */
@@ -420,6 +429,8 @@ export class PropertiesPanel {
       setKind: this.deps.setKind,
       setFormat: this.deps.setFormat,
       setRollup: this.deps.setRollup,
+      setFormula: this.deps.setFormula,
+      editFormula: this.deps.editFormula,
       setTarget: this.deps.setTarget,
       editCondition: this.deps.editCondition,
       defs: this.deps.defs,

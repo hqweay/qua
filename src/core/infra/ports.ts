@@ -632,6 +632,13 @@ export interface App {
    */
   setPropRollup(defId: string, rollup: unknown | null): void
   /**
+   * 写/摘定义的**公式来源**（`_formula`）：值由同块其他格子经值表达式算出、读时算、不落盘。
+   *
+   * 与汇总同一条来源轴、互斥；形状与类型由命令层验（`valueExprOf` + 类型表），坏值不写。
+   * 时长结果未设 unit 时盖 `duration` 格式（自动单位显示）；`null` ＝ 手填，摘公式与 duration 格式。
+   */
+  setPropFormula(defId: string, formula: unknown | null): void
+  /**
    * 改一条属性定义的**类型**（`_kind`）：值不动，读侧按新 kind 重新解释。
    * 非法 kind 与非定义块拒绝写入——`_kind` 是派生身份的载体，不往坏形状里写。
    */

@@ -292,7 +292,7 @@ export function makeCellEditor(
    * 这回事——给一个能改的控件就是第二个真相。三个宿主（面板／表格／行内浮层）共用
    * 这一份只读件；条与分数的画法也只有这一份。
    */
-  if (row.rollup) return renderComputedValue(row)
+  if (row.rollup || row.formula) return renderComputedValue(row)
   const kind = row.kind
   /**
    * **同一个值不重复提交**。

@@ -10,7 +10,15 @@ import {
   REF_TAGS_PROP,
   REF_VIEW_PROP,
   ROLLUP_PROP,
+  FORMULA_PROP,
+  DURATION_FORMAT,
   TARGET_PROP,
+  valueExprOf,
+  exprResultKind,
+  foldAccepts,
+  calcAvailable,
+  readFormula,
+  type ValueExpr,
   isRefDomainValue,
   isTargetValue,
   type RefDomain,
@@ -149,6 +157,7 @@ export function propsCommands(
   | 'setPropFormat'
   | 'setPropTarget'
   | 'setPropRollup'
+  | 'setPropFormula'
   | 'setPropKind'
   | 'setPropRefView'
   | 'setPropRefDomain'
@@ -952,18 +961,84 @@ export function propsCommands(
       const cur = formatOf(def)
       const isProgressStyle = cur === 'progress' || cur === 'ring' || cur === 'dots'
       const hasTarget = def.props?.[TARGET_PROP] !== undefined
+      // 时长公式的 duration 格式是公式来源的画法：换汇总来源时它不跟着走（统计裸数、比率进度）
+      const baseFmt = cur === DURATION_FORMAT ? undefined : cur
       const fmt = spec.measure.kind === 'ratio'
         ? (isProgressStyle ? cur : 'progress')
-        : (isProgressStyle && !hasTarget ? undefined : cur)
+        : (isProgressStyle && !hasTarget ? undefined : baseFmt)
       d.run((tx) =>
         tx.patch(defId, (b) => {
           patchProp(b, ROLLUP_PROP, spec)
+          // 来源轴互斥：写了汇总就摘掉公式（一条定义只有一个来源）
+          patchProp(b, FORMULA_PROP, undefined)
           patchProp(b, FORMAT_PROP, fmt)
           // 派生值是单值：`many` 对汇总不参与任何读路径，留着只会误导（定义页也不再画它）
           patchProp(b, CARDINALITY_PROP, undefined)
         }),
       )
       // 来源一换，所有「有这一栏」的块显示的就不是同一个数了 ⇒ 逐块重画那一行
+      repaintDefUsers(defId)
+    },
+
+    /**
+     * 写/摘定义的**公式来源**（`_formula`）：值由同一块自己的格子经值表达式算出，读时算、不落盘。
+     *
+     * 与 `setPropRollup` 同一条来源轴，口径对齐：
+     *   · **目标 kind 必须有运算来源**（`calcAvailable` 推导：number/text/date 可算，
+     *     其余 kind 连一格运算结果都落不进去——不给它画公式段）；
+     *   · **形状与类型在写侧验**（`valueExprOf` 验形、`exprResultKind`+`foldAccepts` 验类型表）：
+     *     坏值静默拒绝，不往库里写半个公式。落盘的是归一后的表达式（旧引用形状在入口翻成新形状）；
+     *   · **源属性必须存在、不是自己、单值**（悬空/自引在写入那一刻拦下；
+     *     之后被删的源由读侧降级为「不可用」，不回头追责库里已有的公式）；
+     *   · **与 `_rollup` 互斥**，且和汇总摘来源同一条：派生值是单值，`many` 一并摘掉；
+     *   · **画法**：结果是时长、目标是 number、且表达式没设 unit ⇒ 盖 `duration` 格式
+     *     （规范分钟数自动单位显示）；其余情况若还挂着 duration 格式则摘掉——
+     *     格式跟着来源走，来源换了画法不留错位。
+     */
+    setPropFormula: (defId, formula) => {
+      const def = find(defId)
+      if (!def || !isPropDef(def)) return
+      const targetKind = propKindOf(def)
+      if (!calcAvailable(targetKind)) return
+      if (formula === null) {
+        d.run((tx) =>
+          tx.patch(defId, (b) => {
+            patchProp(b, FORMULA_PROP, undefined)
+            if (formatOf(def) === DURATION_FORMAT) patchProp(b, FORMAT_PROP, undefined)
+          }),
+        )
+        repaintDefUsers(defId)
+        return
+      }
+      const expr = valueExprOf(formula)
+      if (!expr) return
+      const kindOf = (id: string): string | undefined => {
+        const src = find(id)
+        return src ? propKindOf(src) : undefined
+      }
+      const sourcesOf = (e: ValueExpr): string[] =>
+        'from' in e ? (e.from === 'prop' ? [e.prop] : []) : [...sourcesOf(e.left), ...sourcesOf(e.right)]
+      for (const srcId of sourcesOf(expr)) {
+        const src = find(srcId)
+        if (!src || srcId === defId || cardinalityOf(src) === 'many') return
+      }
+      const rk = exprResultKind(expr, kindOf)
+      if (!rk || !foldAccepts(rk, targetKind)) return
+      const cur = formatOf(def)
+      const hasUnit = 'op' in expr && expr.unit !== undefined
+      const fmt = rk === 'duration' && targetKind === 'number' && !hasUnit
+        ? DURATION_FORMAT
+        : cur === DURATION_FORMAT ? undefined : cur
+      d.run((tx) =>
+        tx.patch(defId, (b) => {
+          patchProp(b, FORMULA_PROP, expr)
+          // 来源轴互斥：写了公式就摘掉汇总
+          patchProp(b, ROLLUP_PROP, undefined)
+          patchProp(b, FORMAT_PROP, fmt)
+          // 派生值是单值：`many` 对公式不参与任何读路径（与汇总同一条）
+          patchProp(b, CARDINALITY_PROP, undefined)
+        }),
+      )
       repaintDefUsers(defId)
     },
 
@@ -986,16 +1061,29 @@ export function propsCommands(
       // 「切回 number」不该把刚写好的进度格式摘掉
       const keepFmt = fmt !== undefined && (allowed.includes(fmt) || (kind === 'number' && fmt === 'progress'))
       const dropsRollup = kind !== 'number' && def.props?.[ROLLUP_PROP] !== undefined
+      // 公式按类型表决定去留：新 kind 还接受这个表达式的结果类型就留着（number→text 的数值式
+      // 落不进文本格 ⇒ 摘掉）；结果算不出「新 kind 能不能接」时按摘掉处理——不留一个
+      // 「被静默忽略的来源」。duration 格式是公式画法：公式摘了它也没有意义，一并摘（keepFmt
+      // 对非 number 本就为假、已覆盖；number→text/date 时 fmt 是 duration 而 allowed 不含 ⇒ 同样摘）
+      const formula = readFormula(def)
+      const formulaRk = formula
+        ? exprResultKind(formula, (id) => {
+            const src = find(id)
+            return src ? propKindOf(src) : undefined
+          })
+        : null
+      const dropsFormula = formula !== null && (!formulaRk || !foldAccepts(formulaRk, kind) || !calcAvailable(kind))
       d.run((tx) =>
         tx.patch(defId, (b) => {
           patchProp(b, '_kind', kind)
           if (!keepFmt) patchProp(b, FORMAT_PROP, undefined)
           // 汇总来源只对 number 成立：换走就摘掉，不留一个「被静默忽略的来源」
           if (kind !== 'number') patchProp(b, ROLLUP_PROP, undefined)
+          if (dropsFormula) patchProp(b, FORMULA_PROP, undefined)
         }),
       )
       // 来源被摘掉 ⇒ 画着这一栏的块从「派生数」变回「手填／待填」，行面要跟着重画
-      if (dropsRollup) repaintDefUsers(defId)
+      if (dropsRollup || dropsFormula) repaintDefUsers(defId)
     },
 
     /**

@@ -35,6 +35,7 @@ import {
   propLabel,
   readField,
   readRollup,
+  readFormula,
   stampTimeMs,
   type FieldTable,
 } from '../../core/index.ts'
@@ -546,15 +547,18 @@ export class ViewTable {
       const def = this.deps.defs().find((d) => d.id === c.key)
       return def !== undefined && readRollup(def) !== undefined
     })
+    // 派生定义本身变了（汇总或公式）⇒ 每一行的读法都变了，整表重画——
+    // 公式列不在 rollupCols 里（只依赖本行源属性），但定义变更这一路它同样适用，
+    // 所以问在门外：只有公式列的表也得在这里拦住，否则定义改了屏幕不动。
+    const derivedDefChanged = ids.some((id) => {
+      const def = this.deps.defs().find((d) => d.id === id)
+      return def !== undefined && (readRollup(def) !== undefined || readFormula(def) !== null)
+    })
+    if (derivedDefChanged) {
+      this.patchAll()
+      return
+    }
     if (rollupCols.length > 0) {
-      const defChanged = ids.some((id) => {
-        const def = this.deps.defs().find((d) => d.id === id)
-        return def !== undefined && readRollup(def) !== undefined
-      })
-      if (defChanged) {
-        this.patchAll()
-        return
-      }
       const touched = new Set(ids)
       for (const id of ids) {
         let cur = this.deps.store.parentIdInTree(id)
@@ -1248,7 +1252,8 @@ function cellRow(
 ): FieldRow {
   const block = record.block
   const rollup = def !== undefined && readRollup(def) !== undefined
-  const read = rollup && fields ? readField(block, propId, fields) : undefined
+  const formula = def !== undefined && readFormula(def) !== null
+  const read = (rollup || formula) && fields ? readField(block, propId, fields) : undefined
   const value = read ? read.value : record.values[propId]
   const kind = def ? propKindOf(def) : 'text'
   const fmt = def ? formatOf(def) : undefined
@@ -1261,6 +1266,7 @@ function cellRow(
     value,
     ...(read?.detail ? { detail: read.detail } : {}),
     ...(rollup ? { rollup: true as const } : {}),
+    ...(formula ? { formula: true as const } : {}),
     filled: read ? read.declared : hasValue(block, propId),
     def,
     sources: [],

@@ -332,6 +332,7 @@ export const EN2 = {
   'ui.automation.calcRight': 'Right operand',
   'ui.automation.calcOp': 'Operation',
   'ui.automation.calcUnit': 'Time unit',
+  'ui.automation.calcUnitAuto': 'Automatic (by magnitude)',
   'ui.automation.calcLiteral': 'Literal…',
   'ui.automation.literalNumber': 'Enter a number…',
   'ui.automation.calcTypeError': 'This combination cannot produce a value for the target property',

@@ -381,6 +381,25 @@ test('sum/sum 形状被接受，但 v1 求值显式拒绝（不把工时进度�
   assert.equal(r.value, undefined)
 })
 
+test('avg：分母是**有数值**的块（没填源值的块不进分母）', () => {
+  const host = mkBlock('项目')
+  host.children = [mkBlock('甲', { props: { cost: 3 } }), mkBlock('乙', { props: { cost: 5 } }), mkBlock('丙')]
+  const avgSpec = parseRollup({ domain: { kind: 'children' }, measure: { kind: 'avg', prop: 'cost' } })
+  assert.ok(avgSpec)
+  assert.equal(
+    evaluateRollup(host, avgSpec, ctxOf(forestOf(host))).value,
+    4,
+    '两个有数值的块平均 4——不是按通过条件的块数除（那会得到 8/3 把「没填」压低平均）',
+  )
+  const empty = mkBlock('空项目')
+  empty.children = [mkBlock('没填的块')]
+  assert.equal(
+    evaluateRollup(empty, avgSpec, ctxOf(forestOf(empty))).value,
+    undefined,
+    '一个有数值的都没有 ⇒ undefined（没有平均）',
+  )
+})
+
 test('min／max：对域内数值属性折叠，没有数值 ⇒ undefined', () => {
   const host = mkBlock('项目')
   host.children = [mkBlock('甲', { props: { cost: 3 } }), mkBlock('乙', { props: { cost: 5 } }), mkBlock('丙')]

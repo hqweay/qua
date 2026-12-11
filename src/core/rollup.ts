@@ -273,6 +273,7 @@ export function evaluateRollup(host: Block, spec: RollupSpec, ctx: RollupContext
     return { value: undefined, error: 'unsupported' }
   }
   let total = 0
+  let numeric = 0
   let sum = 0
   let min: number | undefined
   let max: number | undefined
@@ -282,13 +283,15 @@ export function evaluateRollup(host: Block, spec: RollupSpec, ctx: RollupContext
     if (measure.kind === 'count') continue
     const { value } = readField(b, measure.prop, ctx.fields)
     if (typeof value !== 'number' || !Number.isFinite(value)) continue
+    numeric++
     sum += value
     if (min === undefined || value < min) min = value
     if (max === undefined || value > max) max = value
   }
   if (measure.kind === 'count') return { value: total }
   if (measure.kind === 'sum') return { value: sum }
-  if (measure.kind === 'avg') return { value: total === 0 ? undefined : sum / total }
+  // 平均的分母是**有数值的块**，不是通过条件的块：没填源值的块进分母会把平均压低（3/5 两块有数、第三块没填 ⇒ 4 不是 8/3）
+  if (measure.kind === 'avg') return { value: numeric === 0 ? undefined : sum / numeric }
   return { value: measure.kind === 'min' ? min : max }
 }
 

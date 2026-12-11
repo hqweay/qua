@@ -96,6 +96,24 @@ export function progressViewOf(
 }
 
 
+/**
+ * 时长的文本形态（**纯投影**，`duration` 格式专用）：规范值是分钟数，显示按量级选单位——
+ * 不足一小时按分钟、不足一天按小时、其余按天（数保留至多一位小数，整数不带尾零）。
+ * 值层永远是分钟一份，显示选档不回写：排序／查询比较的数不随「画成天」变样。
+ */
+export function durationTextOf(minutes: number): string {
+  if (!Number.isFinite(minutes)) return '—'
+  const sign = minutes < 0 ? '-' : ''
+  const abs = Math.abs(minutes)
+  const trim = (n: number): string => {
+    const r = Math.round(n * 10) / 10
+    return Number.isInteger(r) ? String(r) : r.toFixed(1)
+  }
+  if (abs < 60) return `${sign}${trim(abs)} ${t('ui.props.duration.minute')}`
+  if (abs < 1440) return `${sign}${trim(abs / 60)} ${t('ui.props.duration.hour')}`
+  return `${sign}${trim(abs / 1440)} ${t('ui.props.duration.day')}`
+}
+
 /** 读数的文本形态（一处定义；卡片／日历等纯文本面从它取） */
 export function progressTextOf(p: ProgressView): string {
   if (p.unavailable) return '—'
@@ -103,7 +121,7 @@ export function progressTextOf(p: ProgressView): string {
   return `${p.pct}%`
 }
 
-/** 只读露面元素：按格式路由到条／环／点阵，非进度走裸数 */
+/** 只读露面元素：按格式路由到条／环／点阵，非进度走裸数（时长格式走自动单位） */
 export function renderComputedValue(row: FieldRow): HTMLElement {
   const style = progressStyleOf(row)
   if (style === 'ring') return renderRingValue(row)
@@ -115,9 +133,14 @@ export function renderComputedValue(row: FieldRow): HTMLElement {
     box.classList.add('prop-pending')
     box.setAttribute('aria-busy', 'true')
   }
-  box.dataset.tip = t('ui.props.rollup.hint')
-  box.setAttribute('aria-label', t('ui.props.rollup.hint'))
-  box.textContent = typeof row.value === 'number' && Number.isFinite(row.value) ? String(row.value) : '—'
+  // 出处说明按来源轴分：公式是「同块其他属性算出」，汇总（与无标记的旧行）沿用汇总说明
+  const hint = row.formula ? t('ui.props.formula.hint') : t('ui.props.rollup.hint')
+  box.dataset.tip = hint
+  box.setAttribute('aria-label', hint)
+  box.textContent =
+    typeof row.value === 'number' && Number.isFinite(row.value)
+      ? row.format === 'duration' ? durationTextOf(row.value) : String(row.value)
+      : '—'
   return box
 }
 
