@@ -1605,13 +1605,20 @@ export class Layers {
     if (anchor && this.popPlacement !== 'over') {
       const gapP = 8
       const cap = Math.max(window.innerHeight - anchor.bottom - gapP - 8, anchor.top - gapP - 8)
-      if (box.style.maxHeight) {
+      /**
+       * 量全高用 `scrollHeight`（被夹高时它仍报内容全高），不再先清 `maxHeight` 再量：
+       * 清空那一瞬若读 `offsetHeight` 强制中间布局，滚动溢出消失 → `scrollTop` 被夹回 0
+       * 且设回夹高也不恢复——弹层里往下滚就回弹（实测程序化滚到底 200ms 内回 0）。
+       * 值没变就不写样式：滚动事件每次都会走到这里，不写就不会动布局。
+       */
+      const contentH = Math.max(boxH, box.scrollHeight)
+      if (contentH > cap && cap > 120) {
+        const v = `${cap}px`
+        if (box.style.maxHeight !== v) box.style.maxHeight = v
+        boxH = cap
+      } else if (box.style.maxHeight) {
         box.style.maxHeight = ''
         boxH = box.offsetHeight
-      }
-      if (boxH > cap && cap > 120) {
-        box.style.maxHeight = `${cap}px`
-        boxH = cap
       }
     }
     const at =
