@@ -322,7 +322,7 @@ export class QueryTree {
 
     // 拆不动的形状是只读 JSON：那里没有草稿可以「应用」，连灰着的按钮都不该摆
     if (this.draft) {
-      const apply = buttonEl(t('ui.query.builder.apply'), 'qt-apply', 'apply')
+      const apply = buttonEl(t('ui.query.builder.apply'), 'qt-apply ui-btn', 'apply')
       apply.disabled = true
       apply.addEventListener('click', () => {
         this.apply()
@@ -334,7 +334,7 @@ export class QueryTree {
     if (this.deps.close) {
       const close = buttonEl(
         this.deps.inline ? t('ui.query.tree.collapse') : t('ui.query.builder.cancel'),
-        'qt-close',
+        'qt-close ui-btn',
         'close',
       )
       close.addEventListener('click', () => this.deps.close?.())
@@ -451,24 +451,17 @@ export class QueryTree {
       )
     }
     if (depth === 0 && group.items.length === 0) children.append(this.emptyEl())
-    // 三个直接动作，入口恒定：点下去就加，不开菜单、不换内容 ⇒ 浮层尺寸不变、不抖。
+    // 两个直接动作，入口恒定：点下去就加，不开菜单、不换内容 ⇒ 浮层尺寸不变、不抖。
     // 加完用行内控件改（方向/qt-kind/且或）——与拾取器选类型是同一份 TREE_ROW_KINDS。
-    const addRow = buttonEl(`＋ ${t('ui.query.tree.add')}`, 'qt-add', 'add')
+    // 按钮几何一律挂 `.ui-btn` 原语（与浮层其它按钮同高/同内距/文字居中），组件只留排布。
+    const addRow = buttonEl(`＋ ${t('ui.query.tree.add')}`, 'qt-add ui-btn', 'add')
     addRow.addEventListener('click', () => {
       group.items.push({ kind: 'leaf', not: false, row: defaultRow('stamp', this.deps.fields(this.batchSpec())[0]?.id ?? '') })
       if (this.draft && this.draft.root === group) this.draft.synthesizedRoot = false
       this.focusNew = true
       this.paint()
     })
-    const addPreset = buttonEl(t('ui.query.tree.presetUnderDay'), 'qt-add qt-add-alt', 'add-preset')
-    addPreset.addEventListener('click', () => {
-      // 「在某一天之下」：最常用组合，一次点击直达（等价于旧 preset:under-day）
-      group.items.push({ kind: 'leaf', not: false, dir: 'up', row: { kind: 'day', date: '' } })
-      if (this.draft && this.draft.root === group) this.draft.synthesizedRoot = false
-      this.focusNew = true
-      this.paint()
-    })
-    const addGroup = buttonEl(t('ui.query.tree.addGroup'), 'qt-add qt-add-alt', 'add-group')
+    const addGroup = buttonEl(t('ui.query.tree.addGroup'), 'qt-add ui-btn', 'add-group')
     addGroup.addEventListener('click', () => {
       group.items.push({ kind: 'group', mode: 'all', not: false, items: [] })
       if (this.draft && this.draft.root === group) this.draft.synthesizedRoot = false
@@ -476,7 +469,7 @@ export class QueryTree {
     })
     const actions = document.createElement('div')
     actions.className = 'qt-actions'
-    actions.append(addRow, addPreset, addGroup)
+    actions.append(addRow, addGroup)
     children.append(actions)
     el.append(children)
     return el

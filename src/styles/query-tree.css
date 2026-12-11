@@ -51,20 +51,9 @@
 .qt-count {
   font-variant-numeric: tabular-nums;
 }
+/* 取消/收起：几何（高/内距/居中）归 `.ui-btn` 原语，这里只把它推到行尾 */
 .qt-close {
   margin-left: auto;
-  height: 24px;
-  padding: 0 var(--ui-gap-2);
-  border: 0;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-xs);
-  cursor: pointer;
-}
-.qt-close:hover {
-  background: var(--ui-bg-hover);
-  color: var(--ui-text);
 }
 
 .qt-group {
@@ -151,9 +140,10 @@
 .qt-children::before {
   content: '';
   position: absolute;
-  left: 0;
-  top: 2px;
-  bottom: 2px;
+  /* 竖线离开行内容一档（横向呼吸），纵向上下各内缩一档（不顶到组头/末行） */
+  left: calc(-1 * var(--ui-gap-1));
+  top: var(--ui-gap-1);
+  bottom: var(--ui-gap-1);
   width: 1px;
   background: var(--ui-rail);
 }
@@ -339,8 +329,9 @@ select.qt-value {
   opacity: 1;
 }
 
-/* 「加」动作行：三个直接动作并列、恒定在场。
-   点下去就加，不开菜单、不换内容 ⇒ 浮层尺寸不随交互跳变（旧的两步拾取器会抖）。 */
+/* 「加」动作行：两个直接动作并列、恒定在场，间距离开不挤。
+   点下去就加，不开菜单、不换内容 ⇒ 浮层尺寸不随交互跳变。
+   按钮几何一律归 `.ui-btn` 原语（与浮层其它按钮同高/同内距/文字居中）。 */
 .qt-actions {
   display: flex;
   flex-wrap: wrap;
@@ -348,26 +339,8 @@ select.qt-value {
   align-items: center;
   margin-top: var(--ui-gap-1);
 }
-.qt-add {
-  padding: 2px var(--ui-gap-2);
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
-  color: var(--ui-text-secondary);
-  font-size: var(--ui-fs-xs);
-  cursor: pointer;
+.qt-actions .ui-btn {
   white-space: nowrap;
-}
-.qt-add:hover {
-  color: var(--ui-accent);
-  border-color: var(--ui-accent);
-}
-/* 主入口（加一条条件）稍强调；两个次入口同档，靠间距分开、不挤成一坨 */
-.qt-add:first-child {
-  color: var(--ui-text);
-}
-.qt-add-alt {
-  color: var(--ui-text-tertiary);
 }
 
 /* 「最多」与「应用」都收在抬头：条件卡的 body 只剩条件本身，不再有分隔线和表单脚 */
@@ -387,17 +360,9 @@ select.qt-value {
   width: 4.5em;
   max-width: 4.5em;
 }
+/* 应用：几何归 `.ui-btn`，这里只给它「主操作」的强调色；禁用态走原语之外的一档 */
 .qt-head .qt-apply {
-  padding: 0 var(--ui-gap-2);
-  border: 0;
-  border-radius: var(--ui-radius-sm);
-  background: transparent;
   color: var(--ui-accent);
-  font-size: var(--ui-fs-xs);
-  cursor: pointer;
-}
-.qt-head .qt-apply:hover:not(:disabled) {
-  background: var(--ui-bg-hover);
 }
 .qt-head .qt-apply[disabled] {
   opacity: var(--ui-faint);
