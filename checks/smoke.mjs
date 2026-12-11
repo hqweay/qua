@@ -24136,14 +24136,19 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
     const cells = [...document.querySelectorAll('.vc-year-day')]
     const valued = cells.filter((c) => c.dataset.level !== '0')
     const cellSum = valued.reduce((s, c) => s + Number(c.textContent ?? 0), 0)
-    const totals = [...document.querySelectorAll('.vc-year-total')].map((t) => Number(t.textContent ?? 0))
+    const totals = [...document.querySelectorAll('.vc-year-month')]
+      .map((t) => Number((t.textContent ?? '').split('·')[1] ?? 0))
     return {
-      rows: document.querySelectorAll('.vc-year-row').length,
+      rows: document.querySelectorAll('.vc-year-month').length,
       cells: cells.length,
       valued: valued.length,
       badText: valued.filter((c) => !/^\d+$/.test((c.textContent ?? '').trim())).length,
       emptyWithText: cells.filter((c) => c.dataset.level === '0' && (c.textContent ?? '').trim() !== '').length,
       cellSum,
+      // 整年单 grid：每月首格的 x 必须全等（逐行 grid 时 auto 标签列各行各算宽、列会错位）
+      aligned: new Set(
+        [...document.querySelectorAll('.vc-year-month')].map((l) => Math.round(l.nextElementSibling?.getBoundingClientRect().x ?? -1)),
+      ).size === 1,
       totalSum: totals.reduce((s, t) => s + t, 0),
       title: document.querySelector('.vc-title')?.textContent ?? '',
       tabbable: cells.filter((c) => c.tabIndex === 0).length,
@@ -24155,6 +24160,7 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   assert(year.totalSum === year.cellSum, `月合计之和应等于格计数之和：${JSON.stringify(year)}`)
   assert(year.title.includes(String(year.cellSum)), `抬头应带年总计：${JSON.stringify(year)}`)
   assert(year.tabbable === 1, `键盘网格应只有一个 Tab 停靠点：${JSON.stringify(year)}`)
+  assert(year.aligned, `每月首格列应对齐（单张 grid 共享列宽）：${JSON.stringify(year)}`)
   const focusDate = () =>
     page.evaluate(() => {
       const a = document.activeElement

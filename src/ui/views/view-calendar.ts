@@ -212,8 +212,14 @@ export class ViewCalendar {
    * 年＝12 行 × 31 列的热力格；点一天落锚并切到日视图。
    *
    * 数量三层同口径（都是格内计数、记录跨天按天重复计，与格子相加自洽，不按块去重）：
-   * 有值的格印计数、行末印月合计、抬头印年总计——「哪月最忙」「今年有多少」扫一眼可答，
-   * 不必逐格悬停。格子底色等级不变（固定档位、逐年可比），数字是精确值、底色是粗扫。
+   * 有值的格印计数、月份名带月合计、抬头印年总计——「哪月最忙」「今年有多少」扫一眼可答，
+   * 不必逐格悬停。月合计跟月份名走（行首身份位）：放行末时 31 天的月份恰好最挤、28 天的
+   * 二月反而有富余，且眼睛要走完整行才关联得上。格子底色等级不变（固定档位、逐年可比），
+   * 数字是精确值、底色是粗扫。
+   *
+   * 整年是**一张** grid（月份行不各建一张）：逐行 grid 时 auto 标签列各行各算宽度，
+   * 有合计的行把格子推得更远、相邻行列对不齐。单张 grid 共享列宽，缺到的日子用
+   * 填充位占列（不存在的日子不画格，与「真实存在的空日」有边框区分）。
    *
    * 键盘：整格是键盘网格，单停靠点（roving tabindex，锚日格进 Tab 序）＋方向键走格、
    * Home/End 到行首尾。365 个按钮逐个 Tab 是键盘地狱；按钮的 Enter/Space 仍是原有
@@ -223,14 +229,16 @@ export class ViewCalendar {
     const wrap = document.createElement('div')
     wrap.className = 'vc-years'
     for (let m = 1; m <= 12; m++) {
-      const row = document.createElement('div')
-      row.className = 'vc-year-row'
       const label = document.createElement('span')
       label.className = 'vc-year-month'
-      label.textContent = String(m)
-      row.appendChild(label)
+      const monthNum = document.createElement('span')
+      monthNum.className = 'vc-year-monthnum'
+      monthNum.textContent = String(m)
+      label.appendChild(monthNum)
+      wrap.appendChild(label)
       let monthTotal = 0
-      for (const day of days.filter((d) => Number(d.slice(5, 7)) === m)) {
+      const monthDays = days.filter((d) => Number(d.slice(5, 7)) === m)
+      for (const day of monthDays) {
         const n = byDay.get(day)?.length ?? 0
         monthTotal += n
         const cell = document.createElement('button')
@@ -247,16 +255,16 @@ export class ViewCalendar {
           this.anchor = day
           this.deps.setMode('day')
         })
-        row.appendChild(cell)
+        wrap.appendChild(cell)
       }
-      if (monthTotal > 0) {
-        const total = document.createElement('span')
-        total.className = 'vc-year-total'
-        total.textContent = String(monthTotal)
-        total.setAttribute('aria-hidden', 'true')
-        row.appendChild(total)
+      // 不存在的日子（2月29–31之类）用填充位占住列：下一行月份名必须落在第一列
+      for (let d = monthDays.length; d < 31; d++) {
+        const pad = document.createElement('span')
+        pad.className = 'vc-year-pad'
+        pad.setAttribute('aria-hidden', 'true')
+        wrap.appendChild(pad)
       }
-      wrap.appendChild(row)
+      if (monthTotal > 0) label.append(document.createTextNode(` · ${monthTotal}`))
     }
     wrap.addEventListener('keydown', (e) => {
       const t = e.target as HTMLElement
