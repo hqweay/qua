@@ -1329,14 +1329,13 @@ button.queryview-chip:hover {
 }
 
 /*
-  年：热力格回答密度与量级——有值的格印计数、月份名带月合计（见 renderYear），
+  年：热力格回答密度与量级——有值的格印计数、行末月合计列（见 renderYear），
   点一天落到那一日。梯度底色走 token 三档（不再用元素 opacity：它会连格内数字一起压淡）。
 */
-/* 整年一张 grid 共享列宽：月份名列按最宽行定宽，12 行格子列逐列对齐（逐行 grid 时 auto 列各行各算、列错位） */
-.vc-years { display: grid; grid-template-columns: auto repeat(31, minmax(0, 1fr)); gap: 2px; align-items: center; }
+/* 整年一张 grid 共享列宽：月份名列与合计列都按全行最宽定宽，12 行逐列对齐（逐行 grid 时 auto 列各行各算、列错位） */
+.vc-years { display: grid; grid-template-columns: auto repeat(31, minmax(0, 1fr)) auto; gap: 2px; align-items: center; }
 .vc-year-month { color: var(--ui-text-tertiary); font-size: var(--ui-fs-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* 月份数固定槽宽右对齐：合计数字（跟在月份名后）逐行同列起始、竖着成一列可扫 */
-.vc-year-monthnum { display: inline-block; min-width: 2ch; text-align: right; }
+.vc-year-total { color: var(--ui-text-tertiary); font-size: var(--ui-fs-2xs); font-variant-numeric: tabular-nums; text-align: right; padding-inline-start: var(--ui-gap-1); white-space: nowrap; }
 /* 不存在的日子的填充位：只占列、不画格（与真实存在的日子空心边框区分） */
 .vc-year-pad { aspect-ratio: 1; }
 .vc-year-day { aspect-ratio: 1; min-width: 0; padding: 0; border: 0; border-radius: 2px; background: var(--ui-surface-sunken); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: var(--ui-fs-2xs); font-weight: var(--ui-fw-medium); font-variant-numeric: tabular-nums; line-height: 1; }

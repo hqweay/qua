@@ -212,10 +212,10 @@ export class ViewCalendar {
    * 年＝12 行 × 31 列的热力格；点一天落锚并切到日视图。
    *
    * 数量三层同口径（都是格内计数、记录跨天按天重复计，与格子相加自洽，不按块去重）：
-   * 有值的格印计数、月份名带月合计、抬头印年总计——「哪月最忙」「今年有多少」扫一眼可答，
-   * 不必逐格悬停。月合计跟月份名走（行首身份位）：放行末时 31 天的月份恰好最挤、28 天的
-   * 二月反而有富余，且眼睛要走完整行才关联得上。格子底色等级不变（固定档位、逐年可比），
-   * 数字是精确值、底色是粗扫。
+   * 有值的格印计数、行末月合计列、抬头印年总计——「哪月最忙」「今年有多少」扫一眼可答，
+   * 不必逐格悬停。合计在行末成列（表格惯例：身份｜数据｜合计三分区，合计竖着扫）；
+   * 单张 grid 下合计列按最宽合计定宽、12 行共享，31 天的行不被单独挤压（格子等分剩余宽）。
+   * 格子底色等级不变（固定档位、逐年可比），数字是精确值、底色是粗扫。
    *
    * 整年是**一张** grid（月份行不各建一张）：逐行 grid 时 auto 标签列各行各算宽度，
    * 有合计的行把格子推得更远、相邻行列对不齐。单张 grid 共享列宽，缺到的日子用
@@ -231,10 +231,7 @@ export class ViewCalendar {
     for (let m = 1; m <= 12; m++) {
       const label = document.createElement('span')
       label.className = 'vc-year-month'
-      const monthNum = document.createElement('span')
-      monthNum.className = 'vc-year-monthnum'
-      monthNum.textContent = String(m)
-      label.appendChild(monthNum)
+      label.textContent = String(m)
       wrap.appendChild(label)
       let monthTotal = 0
       const monthDays = days.filter((d) => Number(d.slice(5, 7)) === m)
@@ -264,7 +261,19 @@ export class ViewCalendar {
         pad.setAttribute('aria-hidden', 'true')
         wrap.appendChild(pad)
       }
-      if (monthTotal > 0) label.append(document.createTextNode(` · ${monthTotal}`))
+      if (monthTotal > 0) {
+        const total = document.createElement('span')
+        total.className = 'vc-year-total'
+        total.textContent = String(monthTotal)
+        total.setAttribute('aria-hidden', 'true')
+        wrap.appendChild(total)
+      } else {
+        // 无合计的行也要占住合计列：单 grid 里缺一格整行就错位
+        const pad = document.createElement('span')
+        pad.className = 'vc-year-total-pad'
+        pad.setAttribute('aria-hidden', 'true')
+        wrap.appendChild(pad)
+      }
     }
     wrap.addEventListener('keydown', (e) => {
       const t = e.target as HTMLElement

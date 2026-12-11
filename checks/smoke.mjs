@@ -24136,8 +24136,7 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
     const cells = [...document.querySelectorAll('.vc-year-day')]
     const valued = cells.filter((c) => c.dataset.level !== '0')
     const cellSum = valued.reduce((s, c) => s + Number(c.textContent ?? 0), 0)
-    const totals = [...document.querySelectorAll('.vc-year-month')]
-      .map((t) => Number((t.textContent ?? '').split('·')[1] ?? 0))
+    const totals = [...document.querySelectorAll('.vc-year-total')].map((t) => Number(t.textContent ?? 0))
     return {
       rows: document.querySelectorAll('.vc-year-month').length,
       cells: cells.length,
