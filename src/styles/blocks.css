@@ -2932,6 +2932,7 @@
   border-radius: var(--ui-radius-md);
   /* 组间距归段容器的 gap，这里不再加 margin（否则两份间距叠加、面板被撑长） */
   margin: 0;
+  padding: var(--ui-gap-3);
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-2, 8px);
@@ -2941,6 +2942,21 @@
 .prop-def-config .prop-input,
 .prop-def-config .ui-pick {
   background: var(--ui-surface);
+}
+/*
+  **短控件一行一个**：一行配置＝一个决定，标签在左、控件在右、同一行。
+  `.prop-input` 默认 `width:100%` 会把控件撑满整行、逼它换到标签下面（每项两行）；
+  这里按**内容宽**收窄，标签与控件就落在同一行。长值超宽时 `flex-wrap` 仍会优雅换行。
+  数字输入（如目标值 20）不必占满，收窄成短框。
+*/
+.prop-def-config .prop-input {
+  width: auto;
+  flex: 0 1 auto;
+  min-width: 4.5em;
+  max-width: 62%;
+}
+.prop-def-config input.prop-input[type='number'] {
+  width: 6em;
 }
 .prop-def-group-title {
   display: flex;
