@@ -1609,6 +1609,12 @@
 .quick-filter-status {
   padding-bottom: var(--ui-gap-2);
   border-bottom: 1px solid var(--ui-border-subtle);
+  /* 状态段是唯一能无限长高的固定区（已选够多时两列 chip 折行几十行）：
+     不封顶时它吃掉整个弹层高度，把候选区压没、脚部裁出底边（实测 4px）。
+     封顶自滚：已选再多也只占这一段，摘 chip 的入口仍在段内。 */
+  max-height: min(30vh, 12rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .quick-filter-status-empty {
   color: var(--ui-text-tertiary);
@@ -1896,11 +1902,15 @@
   min-width: 0;
   max-width: none;
   max-height: min(80vh, 44rem);
-  overflow: hidden;
+  /* 纵向可滚兜底：固定区之和仍超过上限时（矮视口 + 预设多），脚部可达而不是被裁。
+     常态下候选区自己滚、整层不动，这条只在真放不下时生效。 */
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .popover.filterpop .quick-filter-candidates {
   flex: 1 1 auto;
-  min-height: 0;
+  /* 保底高度：固定区挤占时候选区不许被压成几px——那等于把列表藏了 */
+  min-height: 5rem;
   max-height: min(48vh, 22rem);
   overflow: auto;
   overscroll-behavior: contain;
