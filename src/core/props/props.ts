@@ -1699,12 +1699,16 @@ export function valueOf(block: Block, propId: string): unknown {
   return block.props?.[propId]
 }
 
-export function hasValue(block: Block, propId: string): boolean {
-  const v = valueOf(block, propId)
+/** 一个已读出的格子值算不算「有」：undefined／null／空串／空数组是没有，0 与 false 是有（`hasValue` 的读值版，派生行共用） */
+export function hasReadValue(v: unknown): boolean {
   if (v === undefined || v === null) return false
   if (typeof v === 'string' && v === '') return false
   if (Array.isArray(v) && v.length === 0) return false
   return true
+}
+
+export function hasValue(block: Block, propId: string): boolean {
+  return hasReadValue(valueOf(block, propId))
 }
 
 /**

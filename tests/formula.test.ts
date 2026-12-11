@@ -79,6 +79,17 @@ test('源头缺席 ⇒ undefined，不猜 0（没填结束时间不是「时长 
   assert.equal(read.value, undefined)
 })
 
+test('行派生 filled：公式算不出数（源头缺席）⇒ 未填（块下行隐藏、面板标待填），与普通属性同一判据', () => {
+  const b = mkBlock('任务', { props: { startAt: '2026-01-01T09:00', _ownProps: ['durationMin'] } })
+  const row = fieldRows(b, [START, END, durationDef(), b]).find((r) => r.propId === 'durationMin')
+  assert.equal(row?.filled, false, '没填结束时间 ⇒ 时长行未填（此前按声明判 filled，块下行给空环占一行）')
+  const b2 = mkBlock('任务', {
+    props: { startAt: '2026-01-01T09:00', endAt: '2026-01-01T09:00', _ownProps: ['durationMin'] },
+  })
+  const row2 = fieldRows(b2, [START, END, durationDef(), b2]).find((r) => r.propId === 'durationMin')
+  assert.equal(row2?.filled, true, '时长为 0 是有值（0 不是缺席），照常占行')
+})
+
 test('存量残留值不冒充派生值：props 里写了旧数也读到现算', () => {
   const b = blockWith({ startAt: '2026-01-01T09:00', endAt: '2026-01-01T10:00', durationMin: 999 })
   const forest = [START, END, durationDef(), b]

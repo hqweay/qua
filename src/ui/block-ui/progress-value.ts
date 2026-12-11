@@ -40,10 +40,10 @@ export function dotsViewOf(view: ProgressView): { on: number; total: number; fal
  * 环的几何（纯投影）：dasharray = 已画弧长 + 剩余弧长。`ratio` 已被 `progressViewOf`
  * 夹到 0..1（超额画满环），空态由调用方画空环。`r` 固定，周长 = 2πr。
  */
-export function ringGeometryOf(view: ProgressView, r = 8.5): { dash: string; circumference: number } {
+export function ringGeometryOf(view: ProgressView, r = 8.5): { dash: string; circumference: number; arc: number } {
   const circumference = 2 * Math.PI * r
   const arc = view.unavailable ? 0 : (view.ratio ?? 0) * circumference
-  return { dash: `${arc.toFixed(2)} ${(circumference - arc).toFixed(2)}`, circumference }
+  return { dash: `${arc.toFixed(2)} ${(circumference - arc).toFixed(2)}`, circumference, arc }
 }
 
 
@@ -236,7 +236,11 @@ export function renderRingValue(row: FieldRow): HTMLElement {
   const fg = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
   fg.setAttribute('class', 'prop-ring-fg')
   fg.setAttribute('cx', '11'); fg.setAttribute('cy', '11'); fg.setAttribute('r', String(r))
-  fg.setAttribute('stroke-dasharray', ringGeometryOf(view, r).dash)
+  const geo = ringGeometryOf(view, r)
+  fg.setAttribute('stroke-dasharray', geo.dash)
+  // 弧长为零时前景弧整个藏掉：零长 dasharray 在 round 线帽下仍画出一个点，
+  // 空环会读成「有一点进度」——空态只该剩底圈（面板里 unavailable 的环同理）
+  if (geo.arc === 0) fg.style.display = 'none'
   svg.appendChild(fg)
   box.appendChild(svg)
   appendReading(box, view, progressTextOf(view, row.duration === true, row.unit), true, row.duration === true, row.unit)

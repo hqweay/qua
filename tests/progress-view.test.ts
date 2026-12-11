@@ -89,6 +89,7 @@ test('环几何：空态空环、满值满环、超额也满环（与条同口�
   const c = 2 * Math.PI * r
   const empty = ringGeometryOf(progressViewOf(undefined), r)
   assert.equal(empty.dash, `0.00 ${c.toFixed(2)}`)
+  assert.equal(empty.arc, 0, '空态弧长为零（渲染层据此藏前景弧，防 round 线帽画出假点）')
   const full = ringGeometryOf(progressViewOf(10, undefined, 8), r) // 超额⇒ratio 夹到 1
   assert.equal(full.dash, `${c.toFixed(2)} 0.00`)
   const half = ringGeometryOf(progressViewOf(0.5), r)

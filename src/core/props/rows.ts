@@ -23,6 +23,7 @@ import {
   fieldTableOf,
   formatOf,
   formulaIsDuration,
+  hasReadValue,
   hasValue,
   isFieldHidden,
   ownFieldIds,
@@ -357,8 +358,11 @@ function fieldRowOf(
     ...(read?.pending ? { pending: true as const } : {}),
     ...(rollup ? { rollup: true as const } : {}),
     ...(formula ? { formula: true as const } : {}),
-    // 派生（汇总／公式）的「算不出数」是「—」而不是「待填」：有这一栏就出这一行
-    filled: engine ? true : rollup || formula ? (read?.declared ?? false) : hasValue(block, propId),
+    // 派生（汇总／公式）与普通属性同一条可见性：**有值才算 filled**。
+    // 此前按「声明过」判 filled，块下行给每条空公式/空域汇总都占一行空环加横杠，
+    // 而普通属性没值是隐藏的（只进 +N 待填计数）——投影面没有值就没有可投影的东西。
+    // 面板是管理面不受影响：待填行照常列出并标 pending（fields-section 读同一格）。
+    filled: engine ? true : rollup || formula ? hasReadValue(read?.value) : hasValue(block, propId),
     def,
     sources,
     order,

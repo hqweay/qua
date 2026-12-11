@@ -37,6 +37,7 @@ import {
   readRollup,
   readFormula,
   effectiveUnitOf,
+  hasReadValue,
   targetValueOf,
   stampTimeMs,
   type FieldTable,
@@ -1274,7 +1275,9 @@ function cellRow(
     ...(effUnit.unit !== undefined ? { unit: effUnit.unit } : {}),
     ...(rollup ? { rollup: true as const } : {}),
     ...(formula ? { formula: true as const } : {}),
-    filled: read ? read.declared : hasValue(block, propId),
+    // filled 与面板行同一判据：派生格按读出的值判有无（声明过但算不出数 = 没值），
+    // 不按声明判——否则空公式/空域汇总在表格里也占着「有值」的样子。
+    filled: read ? hasReadValue(read.value) : hasValue(block, propId),
     def,
     sources: [],
     order: 0,

@@ -44032,6 +44032,23 @@ await check('T433 属性公式：定义页选计算开计算流，结束−开�
   )
   assert(ringCount > 0, `块下行应真渲染环元素（不许降级成条）：${ringCount}`)
 
+  // ③ 算不出数时块下行整行隐藏（与普通属性没值同一判据）：清空结束时间 ⇒ 时长行消失，
+  // 不再是「空环＋横杠」占一行；面板照常是管理面，不受这一条影响。
+  await page.evaluate(
+    ({ taskId, endId }) =>
+      window.__qua.invoke('core.props/clear-value', { blockId: taskId, propId: endId }),
+    ids,
+  )
+  await page.waitForTimeout(700)
+  const clearedText = await page.evaluate(
+    (id) => document.querySelector(`.blk[data-block-id="${id}"]`)?.textContent ?? '',
+    ids.taskId,
+  )
+  assert(
+    !clearedText.includes('时长探针'),
+    `算不出时长时块下行应隐藏该行（不给空环加横杠占位）：${clearedText}`,
+  )
+
   await ctx.close()
   return '下拉选计算开计算流（结束−开始、单位自动）⇒ _formula 无 unit 落盘＋duration 格式；读出 90 按量级显示「1.5 小时」；再配目标 480 选环 ⇒ 分数按自动单位读「1.5 小时/8 小时 · 19%」'
 })
