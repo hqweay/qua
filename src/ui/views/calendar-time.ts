@@ -26,7 +26,8 @@ export interface CalendarTimeDeps {
   openDirMenu: OpenDirMenu
 }
 
-const MODES: readonly CalendarMode[] = ['month', 'year', 'week', 'day']
+/** 按粒度升序排：位置即大小（日→周→月→年），不用认字也知道哪边更粗。 */
+const MODES: readonly CalendarMode[] = ['day', 'week', 'month', 'year']
 
 export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): void {
   const mode = deps.value.mode ?? 'month'
@@ -37,9 +38,11 @@ export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): v
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'ui-btn vopt-seg-btn'
-    b.dataset.tip = t(`ui.calendar.mode.${value}`)
+    // 分段恒带可见文字（与面板其余分段同一副形状）：粒度是四个有名字的决定，
+    // 图标画不出周期长短——四格同图标时全部信息只剩 hover tip，等于让用户逐格悬停猜。
+    // 文字在场后 tip 不再带新信息，一并去掉；图标也不留，四格共用一枚＝纯装饰。
+    b.textContent = t(`ui.calendar.mode.${value}`)
     b.setAttribute('aria-label', t(`ui.calendar.mode.${value}`))
-    renderIcon(b, 'lucide:calendar', 'circle-help', 'sm')
     if (mode === value) b.dataset.active = '1'
     b.addEventListener('click', () => {
       deps.apply({ dateBy: deps.value.dateBy, endBy: deps.value.endBy, pointBy: deps.value.pointBy, mode: value })
