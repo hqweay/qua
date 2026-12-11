@@ -332,23 +332,29 @@ export class ViewCalendar {
     const wrap = document.createElement('div')
     wrap.className = 'vc-lanes'
     wrap.style.setProperty('--vc-days', String(days.length))
-    const heads = document.createElement('div')
-    heads.className = 'vc-lane-heads'
-    const headGutter = document.createElement('div')
-    headGutter.className = 'vc-gutter'
-    heads.appendChild(headGutter)
-    const headDays = document.createElement('div')
-    headDays.className = 'vc-head-days'
-    headDays.style.setProperty('--vc-days', String(days.length))
-    for (const day of days) {
-      const head = document.createElement('div')
-      head.className = 'vc-lane-day'
-      head.textContent = mode === 'week' ? t('ui.calendar.weekDay', { n: String(Number(day.slice(8, 10))) }) : day
-      if (day === this.deps.today()) head.dataset.today = '1'
-      headDays.appendChild(head)
+    /**
+     * 列头只给周视图：七列各需要「星期＋日期」认列。日视图只有一列，
+     * 列头日期与抬头（带 ‹ › 的那个日期）逐字重复——同一句话画两遍，还白占一行高。
+     */
+    if (mode === 'week') {
+      const heads = document.createElement('div')
+      heads.className = 'vc-lane-heads'
+      const headGutter = document.createElement('div')
+      headGutter.className = 'vc-gutter'
+      heads.appendChild(headGutter)
+      const headDays = document.createElement('div')
+      headDays.className = 'vc-head-days'
+      headDays.style.setProperty('--vc-days', String(days.length))
+      for (const day of days) {
+        const head = document.createElement('div')
+        head.className = 'vc-lane-day'
+        head.textContent = t('ui.calendar.weekDay', { n: String(Number(day.slice(8, 10))) })
+        if (day === this.deps.today()) head.dataset.today = '1'
+        headDays.appendChild(head)
+      }
+      heads.appendChild(headDays)
+      wrap.appendChild(heads)
     }
-    heads.appendChild(headDays)
-    wrap.appendChild(heads)
 
     const allDay = document.createElement('div')
     allDay.className = 'vc-allday'

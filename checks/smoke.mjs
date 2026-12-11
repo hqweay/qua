@@ -24186,8 +24186,10 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   const dayView = await page.evaluate(() => ({
     lanes: Boolean(document.querySelector('.vc-lanes')),
     title: document.querySelector('.vc-title')?.textContent ?? '',
+    heads: document.querySelectorAll('.vc-lane-heads').length,
   }))
   assert(dayView.lanes && dayView.title === cellDate, `点格子应落锚并切日视图：${JSON.stringify(dayView)}（格=${cellDate}）`)
+  assert(dayView.heads === 0, `日视图单列不应画列头（与抬头日期重复）：${JSON.stringify(dayView)}`)
   await page.evaluate(
     (args) =>
       window.__qua.invoke('core.view/set-calendar', {
