@@ -44216,6 +44216,121 @@ await check('T435 显示清单两区：已选拖拽排序决定卡面行序；�
   return '两区清单：键盘↑↓/指针拖拽重排写回 displayProps 且卡面行序跟随；筛选只收候选；新勾选 append 末尾'
 })
 
+/* ---------------------------------------------------------------- T436 */
+
+/**
+ * **只改显示白名单不许整片拆卡**。
+ *
+ * 勾选/排序是配置写入，骨架（布局＋成员）没变、只有卡面里的白名单变了——
+ * 整片 `replaceChildren` 会把全部卡节点换掉（封面重载、身体壳重开），肉眼就是
+ * 一次点击整表闪一下。判据：卡节点身份全保住、`.vcards` 子树没有「一次摘掉
+ * 3 个以上节点」的大批变更；属性区该变的内容照样变（勾掉消失、勾回出现）。
+ * 面（preset）切换是真形状变化，允许整片重画，不在这一条里。
+ */
+await check('T436 只改显示白名单不拆卡：块卡/画廊节点身份保住、无大批摘除，勾选变化仍生效', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const pageId = await pageByTitle(page, '写作示范')
+  await page.waitForTimeout(300)
+  const setup = await page.evaluate((pid) => {
+    const q = window.__qua
+    const pageBlock = q.__editor.store.find(pid)
+    const childId = pageBlock?.children.find((c) => !c.props?._deletedAt)?.id ?? ''
+    q.invoke('core.props/create-def', { blockId: childId, label: 'T436闪探针', kind: 'text', target: 'own' })
+    const defId = q.propDefs().find((d) => d.label === 'T436闪探针')?.id ?? ''
+    if (defId) q.invoke('core.props/set-value', { blockId: childId, propId: defId, value: '闪探针值' })
+    q.invoke('core.view/add', { owner: { kind: 'block', blockId: pid }, kind: 'cards' })
+    const viewId = q.__editor.store.find(pid)?.props?._activeView ?? ''
+    if (viewId && defId) {
+      q.invoke('core.view/set-display', { owner: { kind: 'block', blockId: pid }, viewId, props: [defId] })
+    }
+    return { defId, viewId }
+  }, pageId)
+  assert(setup.defId !== '' && setup.viewId !== '', `前置应建出定义与卡片视图：${JSON.stringify(setup)}`)
+  await page.waitForTimeout(600)
+  await page.locator('.queryview-options').first().click()
+  await page.waitForSelector('.queryview-optionspanel .vopt-props', { timeout: 4000 })
+  await page.waitForTimeout(300)
+
+  const arm = () =>
+    page.evaluate(() => {
+      const root = document.querySelector('.vcards')
+      if (!root) return { cards: 0 }
+      window.__flick436?.obs.disconnect()
+      const batches = []
+      const obs = new MutationObserver((recs) => {
+        for (const r of recs) {
+          if (r.type === 'childList') batches.push(r.removedNodes.length)
+        }
+      })
+      obs.observe(root, { childList: true, subtree: true })
+      document.querySelectorAll('.vcard').forEach((el, i) => {
+        el.dataset.probe436 = String(i)
+      })
+      window.__flick436 = { obs, batches }
+      return { cards: document.querySelectorAll('.vcard').length }
+    })
+  const disarm = () =>
+    page.evaluate(() => {
+      const f = window.__flick436
+      const total = document.querySelectorAll('.vcard').length
+      const kept = document.querySelectorAll('.vcard[data-probe436]').length
+      const big = f ? f.batches.filter((n) => n > 3).length : -1
+      f?.obs.disconnect()
+      return { total, kept, big }
+    })
+
+  // ① 块卡：取消勾选 → 属性行摘掉，但卡节点全保住、无整批摘除
+  const armed1 = await arm()
+  assert(armed1.cards > 0, `前置：应有卡片：${JSON.stringify(armed1)}`)
+  await page.locator(`.queryview-optionspanel [data-pick-key="${setup.defId}"] input[type="checkbox"]`).click()
+  await page.waitForTimeout(700)
+  const afterOff = await disarm()
+  assert(afterOff.kept === afterOff.total, `取消勾选不许换卡节点：${JSON.stringify(afterOff)}`)
+  assert(afterOff.big === 0, `取消勾选不许整批摘除（那就是闪的来源）：${JSON.stringify(afterOff)}`)
+  const goneVal = await page.evaluate(() => document.querySelectorAll('.vcard .blk-prop').length)
+  assert(goneVal === 0, `勾掉后值应真的消失（补丁要生效、不是没重画）：${goneVal}`)
+
+  // ② 再勾回候选 → 值回来，节点仍保住
+  await arm()
+  await page.evaluate((defId) => {
+    const row = document.querySelector(`.queryview-optionspanel [data-pick-key="${defId}"] input[type="checkbox"]`)
+    if (row instanceof HTMLInputElement && !row.checked) row.click()
+  }, setup.defId)
+  await page.waitForTimeout(700)
+  const afterOn = await disarm()
+  assert(afterOn.kept === afterOn.total && afterOn.big === 0, `勾回不许拆卡：${JSON.stringify(afterOn)}`)
+  const backVal = await page.evaluate(
+    (id) => document.querySelector(`.vcard .blk-prop[data-prop-id="${id}"]`)?.textContent ?? '',
+    setup.defId,
+  )
+  assert(backVal.includes('闪探针值'), `勾回后值应回来：${backVal}`)
+
+  // ③ 切画廊面（真形状变化，允许整片重画一次）后，再取消勾选 → 画廊同样不拆卡
+  await page.evaluate(
+    (pid) => {
+      const b = window.__qua.__editor.store.find(pid)
+      window.__qua.invoke('core.view/set-cards-preset', { owner: { kind: 'block', blockId: pid }, viewId: b?.props?._activeView ?? '', preset: 'gallery' })
+    },
+    pageId,
+  )
+  await page.waitForTimeout(600)
+  await arm()
+  await page.locator(`.queryview-optionspanel [data-pick-key="${setup.defId}"] input[type="checkbox"]`).click()
+  await page.waitForTimeout(700)
+  const galleryOff = await disarm()
+  assert(galleryOff.kept === galleryOff.total, `画廊取消勾选不许换卡节点：${JSON.stringify(galleryOff)}`)
+  assert(galleryOff.big === 0, `画廊取消勾选不许整批摘除：${JSON.stringify(galleryOff)}`)
+  const galleryGone = await page.evaluate(
+    (id) => document.querySelectorAll(`.vcard-prop[data-prop-id="${id}"]`).length,
+    setup.defId,
+  )
+  assert(galleryGone === 0, `画廊勾掉后该栏应消失：${galleryGone}`)
+
+  await ctx.close()
+  return '白名单变更只补属性区：块卡/画廊节点身份全保住、无大批摘除，勾选变化照常生效（无闪）'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

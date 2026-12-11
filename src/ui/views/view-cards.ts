@@ -56,7 +56,7 @@ import {
 import type { RowFoldSnapshot, SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { renderBlockRows } from '../block-ui/block-rows.ts'
 import { fieldRowText, onPropsLineModeChange } from '../block-ui/props-line.ts'
-import { makeTagsEl } from '../../view/editor/block-dom.ts'
+import { EDIT_ISLAND_ATTR, makeTagsEl } from '../../view/editor/block-dom.ts'
 import { rowActFrom, type RowAct } from '../../view/editor/row-acts.ts'
 import { bindDropTarget, clearDragBlock, dropZone, isRefDrag, setDragBlock, zoneHint } from '../../view/dnd.ts'
 import { assetRefView, markAssetMissing, onAssetsChange } from '../../view/asset-views.ts'
@@ -178,6 +178,9 @@ export class ViewCards {
    * 不改形状 ⇒ 命中时把已有卡片节点搬成新序，不 replaceChildren（那会让卡片闪一下）。
    */
   private shapeSig = ''
+  /** 上一次整片画的骨架与「不含显示白名单的卡面」：只有白名单变时就地补属性区，不拆卡 */
+  private skeletonSig = ''
+  private faceKeyNoDisplaySig = ''
   /**
    * **资产地址就绪/缺失时重画那几张卡**。
    *
@@ -234,15 +237,19 @@ export class ViewCards {
 
   /** 一次整片画的形状签名：卡面（preset/封面）＋ 布局 ＋ 每张卡在哪一列（**不含显示排序**） */
   private shapeOf(view: ViewConfig | null): string {
+    return `${this.faceKeyOf(view, true)}|${this.skeletonOf(view)}`
+  }
+
+  /** 骨架签名：布局 ＋ 每张卡在哪一列（不含卡面）。卡面只有白名单变时，骨架不变 ⇒ 走就地补丁不拆卡 */
+  private skeletonOf(view: ViewConfig | null): string {
     const layout = cardLayoutOf(view)
-    const face = this.faceSigOf(view)
     const key = view?.groupBy ?? ''
     if (layout !== 'columns' || key === '' || groupsByStructure(view)) {
-      return `${face}|${layout}|${this.deps.records().map((r) => r.block.id).join(',')}`
+      return `${layout}|${this.deps.records().map((r) => r.block.id).join(',')}`
     }
     const o = this.bucketOpts(view)
     const { buckets } = bucketize(this.deps.records(), key, o)
-    return `${face}|${layout}|${key}|` + buckets
+    return `${layout}|${key}|` + buckets
       .map((b) => `${b.id}:${b.records.map((r) => r.block.id).join(',')}`)
       .sort()
       .join('|')
@@ -255,8 +262,8 @@ export class ViewCards {
    * 只放进 `sortSignature` 那一类「顺序」会走到 `reorderInPlace` 早退——配置写了、
    * 卡还是旧字段。旧库/其它 kind 的无关键不进来，免得一次无关配置把整片卡拆掉。
    */
-  private faceSigOf(view: ViewConfig | null): string {
-    const display = JSON.stringify(view?.displayProps ?? null)
+  private faceKeyOf(view: ViewConfig | null, withDisplay: boolean): string {
+    const display = withDisplay ? JSON.stringify(view?.displayProps ?? null) : ''
     const cols = view?.cards?.columns ?? 'auto'
     if (!this.isGallery(view)) {
       return `block:${view?.cards?.size ?? 'm'}:${cols}:${view?.cards?.showEmpty === true}:${display}`
@@ -330,7 +337,25 @@ export class ViewCards {
     const shape = this.shapeOf(view)
     // 形状没变（只有显示排序变了）⇒ 就地搬节点成新序，不拆卡
     if (shape === this.shapeSig && this.reorderInPlace(view)) return
+    /**
+     * **骨架没变、只有显示白名单变了** ⇒ 就地补每张卡的属性区，不拆卡。
+     * 整片拆建时卡节点全换、封面重载、身体壳重开——同一批卡、只改了「显哪几栏」，
+     * 肉眼就是整表闪一下。补丁只动 `.vcard-props`（画廊）／每行 `.blk-props-line`
+     * （块卡），卡节点与身体原封不动。补不齐（有卡找不到）才退回整片重画。
+     */
+    const skeleton = this.skeletonOf(view)
+    const faceNoDisplay = this.faceKeyOf(view, false)
+    if (this.shapeSig !== '' && skeleton === this.skeletonSig && faceNoDisplay === this.faceKeyNoDisplaySig) {
+      this.shapeSig = shape
+      this.refreshRowFields(this.deps.records().map((r) => r.block))
+      if (this.patchPropsInPlace(view)) {
+        this.syncSelection()
+        return
+      }
+    }
     this.shapeSig = shape
+    this.skeletonSig = skeleton
+    this.faceKeyNoDisplaySig = faceNoDisplay
     this.refreshRowFields(this.deps.records().map((r) => r.block))
     // 旧卡的身体先回收（缓存「延后一拍」真拆）：新画的卡重新 open 同一块的身体
     // 会取消拆卸——查询体/代码壳的冻结与滚动因此跨整片重画活下来
@@ -504,6 +529,69 @@ export class ViewCards {
     // 这一笔与岛 teardown 同任务（onClose 同步触发），是「编辑→读」回程的时序缝
     this.discardCardBodies(el)
     el.replaceWith(this.card(r, this.cardOpts(view)))
+  }
+
+  /**
+   * **只补属性区，不拆卡**（调用方已保证骨架与卡面其他位没变、且 `below` 已按新
+   * 白名单重算）：画廊换 `.vcard-props` 那一格，块卡换每行 `.blk-props-line` 那一格
+   * （有线更新、缺线在身体之前补挂、没栏了摘线）。卡节点、封面、身体全程不动。
+   * 任一张卡对不上记录就整批放弃（返回 false 由调用方整片重画）——半补半旧不算数。
+   */
+  private patchPropsInPlace(view: ViewConfig | null): boolean {
+    const byId = new Map(this.deps.records().map((r) => [r.block.id, r]))
+    const cards = [...this.root.querySelectorAll<HTMLElement>('.vcard[data-block-id]')]
+    if (cards.length === 0 || cards.some((el) => !byId.has(el.dataset.blockId ?? ''))) return false
+    if (this.isGallery(view)) {
+      for (const el of cards) {
+        const r = byId.get(el.dataset.blockId ?? '')!
+        const summary = el.querySelector<HTMLElement>(':scope > .vcard-summary')
+        if (!summary) return false
+        const fresh = this.galleryPropsOf(r, view)
+        const old = summary.querySelector<HTMLElement>(':scope > .vcard-props')
+        if (fresh.childElementCount > 0) {
+          if (old) old.replaceWith(fresh)
+          else summary.appendChild(fresh)
+        } else {
+          old?.remove()
+        }
+      }
+      return true
+    }
+    for (const el of cards) {
+      const rowsBox = el.querySelector<HTMLElement>(':scope > .vcard-body .block-rows')
+      if (!rowsBox) return false
+      for (const rowEl of rowsBox.querySelectorAll<HTMLElement>(':scope > .blk[data-block-id]')) {
+        const bid = rowEl.dataset.blockId ?? ''
+        const block = this.deps.store.find(bid)
+        if (!block) return false
+        const data = this.below.get(bid)
+        const line = rowEl.querySelector<HTMLElement>(':scope > .blk-props-line')
+        const wanted = data !== undefined && (data.rows.length > 0 || data.pendingRows.length > 0)
+        if (wanted) {
+          if (line) {
+            this.renderProps(block, data, line)
+          } else {
+            // 补挂与首画同一副形状（编辑岛标记、登记位），位置在正文之后、身体之前
+            const fresh = document.createElement('div')
+            fresh.className = 'blk-props-line'
+            fresh.contentEditable = 'false'
+            fresh.setAttribute(EDIT_ISLAND_ATTR, '1')
+            fresh.dataset.propsLineFor = bid
+            rowEl.dataset.propsLine = '1'
+            const bodyEl = rowEl.querySelector<HTMLElement>(
+              ':scope > .blk-view-body, :scope > .blk-embed-body, :scope > .blk-code-host',
+            )
+            if (bodyEl) rowEl.insertBefore(fresh, bodyEl)
+            else rowEl.appendChild(fresh)
+            this.renderProps(block, data, fresh)
+          }
+        } else if (line) {
+          line.remove()
+          delete rowEl.dataset.propsLine
+        }
+      }
+    }
+    return true
   }
 
   /**
@@ -1047,6 +1135,32 @@ export class ViewCards {
      * 这一栏，没值也是在场，藏起来等于告诉用户「没选这一栏」。跟随模式不画——
      * 那时待填仍只进计数，画廊保持「扫一眼认出这块」的密度。
      */
+    const props = this.galleryPropsOf(r, view)
+    if (props.childElementCount > 0) summary.appendChild(props)
+    card.appendChild(summary)
+
+    const corner = this.corner(r, o)
+    if (corner) card.appendChild(corner)
+
+    /**
+     * 点卡＝打开/聚焦那一块（普通中心／⇧ 右槽／⌘ 新页签）。
+     * 卡上没有内联编辑器，也没有行 chrome——一次点击只有一个动作。
+     */
+    card.addEventListener('click', (e) => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest('.vcard-grip') || target?.closest('.vcard-sel')) return
+      e.preventDefault()
+      e.stopPropagation()
+      this.deps.openBlock(r.block.id, openActionOf(e))
+    })
+    return card
+  }
+
+  /**
+   * 画廊卡的属性区（整块现拼）：首画与「只改显示白名单」的就地补丁共用这一份——
+   * 补丁只换这一格，封面与标题节点原封不动（换卡＝封面重载＝肉眼的闪）。
+   */
+  private galleryPropsOf(r: ViewRecord, view: ViewConfig | null): HTMLElement {
     const props = document.createElement('div')
     props.className = 'vcard-props'
     const lineOf = (row: FieldRow, text: string): HTMLElement => {
@@ -1106,24 +1220,7 @@ export class ViewCards {
         props.appendChild(line)
       }
     }
-    if (props.childElementCount > 0) summary.appendChild(props)
-    card.appendChild(summary)
-
-    const corner = this.corner(r, o)
-    if (corner) card.appendChild(corner)
-
-    /**
-     * 点卡＝打开/聚焦那一块（普通中心／⇧ 右槽／⌘ 新页签）。
-     * 卡上没有内联编辑器，也没有行 chrome——一次点击只有一个动作。
-     */
-    card.addEventListener('click', (e) => {
-      const target = e.target as HTMLElement | null
-      if (target?.closest('.vcard-grip') || target?.closest('.vcard-sel')) return
-      e.preventDefault()
-      e.stopPropagation()
-      this.deps.openBlock(r.block.id, openActionOf(e))
-    })
-    return card
+    return props
   }
 
   /**
