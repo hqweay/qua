@@ -1590,11 +1590,13 @@ export class BlockEditor {
   }
 
   /**
-   * **引用角标的全库口径**：共享缓存优先，未命中退回工作集。
-   * 缓存只在派生表 ready 时填入（source 回 null 就不填）——半表当真会让角标「看起来是 0」。
+   * **引用角标的全库口径**：有全库源时只认共享缓存——未命中 = 还没到齐，先不画角标，
+   * 不拿工作集子集数冒充总数（先小后大的半截数比没有更坏；缓存只在派生表 ready 时填入，
+   * source 回 null 就不填）。没有全库源（整库/web）时索引即全集，照直读。
    */
   badgeSourcesOf(id: string): readonly RelationEdge[] {
-    return refBadgeCache.get(id) ?? relationsTo(this.store.index, id)
+    if (refBadgeSource === null) return relationsTo(this.store.index, id)
+    return refBadgeCache.get(id) ?? []
   }
 
   /** 全库口径变化后的强制重查：即便有一次批查在飞，也不能让 pending 挡住 */
@@ -1665,12 +1667,9 @@ export class BlockEditor {
     this.relationsPending = true
     void loadRefBadges(ids)
       .then(() => {
-        // 只重画「全库答案 ≠ 工作集答案」的行：整页重画会让折叠/选区白抖一次
+        // 刚到齐的角标就是这一刻该出现的：逐行重画取到答案的行（此前它们待定不画）
         for (const id of ids) {
-          if (!refBadgeCache.has(id)) continue
-          const full = refBadgeCache.get(id)!.length
-          const partial = relationsTo(this.store.index, id).length
-          if (full !== partial && this.blockEl(id)) this.renderBlock(id)
+          if (refBadgeCache.has(id) && this.blockEl(id)) this.renderBlock(id)
         }
       })
       .catch((e) => console.warn(`[editor] ref badge prefetch failed: ${e instanceof Error ? e.message : String(e)}`))
