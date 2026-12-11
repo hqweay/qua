@@ -273,6 +273,12 @@ export class DefConfigSection {
   private buildDefCardinality(def: Block): HTMLElement | null {
     const kind = propKindOf(def)
     if (!allowsMany(kind)) return null
+    /**
+     * **派生值没有「多个」**：汇总算出来的是一个标量（比率也是一个数），
+     * `_cardinality: many` 对它不参与任何读路径——画出来就是一个不生效的开关。
+     * 写来源时命令会把 `many` 顺手摘掉（`setPropRollup`），这里不再兜底。
+     */
+    if (readRollup(def) !== undefined) return null
     const row = document.createElement('div')
     row.className = 'prop-row prop-def-multi prop-hug ui-row'
     const label = document.createElement('label')

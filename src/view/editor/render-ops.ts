@@ -29,8 +29,7 @@ import {
   quoteTailIds,
   refSourcesOf,
   representativeIconOf,
-  rowDeriveOf,
-  rollupEvaluatorOf,
+  displayDeriveOf,
   walkForest,
   type Block,
   type BelowFields,
@@ -131,8 +130,7 @@ export class RenderOps {
     ) {
       return c.derive
     }
-    const derive = rowDeriveOf(store.blocks, index.blocks)
-    derive.fields.evaluateRollup = rollupEvaluatorOf(store.blocks, derive.fields)
+    const derive = displayDeriveOf(store.blocks, index.blocks)
     this.deriveCache = { structureRev: store.structureRevision, propsRev: store.propsRevision, index, derive }
     return derive
   }

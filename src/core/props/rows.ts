@@ -188,18 +188,23 @@ export function fieldRowsWithParent(
   forest: readonly Block[],
   parent: Block | null | undefined,
   blocksById?: ReadonlyMap<string, Block>,
+  /**
+   * 宿主已有的一份行派生（读门面按修订号缓存的那种）：汇总值要它的
+   * `fields.evaluateRollup` 注入，缺省现建一份 **不带求值器** 的表会读成「—」。
+   */
+  derive?: RowDerive,
 ): FieldRow[] {
-  const defs = new Map(allPropDefs(forest).map((d) => [d.id, d]))
-  const fields = fieldTableOf(forest)
-  const rows = fieldRows(block, forest, { defs, tags: tagsById(forest), fields })
+  const shared: RowDerive =
+    derive ?? { defs: new Map(allPropDefs(forest).map((d) => [d.id, d])), tags: tagsById(forest), fields: fieldTableOf(forest) }
+  const rows = fieldRows(block, forest, shared)
   if (!parent) return rows
   let order = (rows[rows.length - 1]?.order ?? -1) + 1
   let look: ChoiceLookup | undefined
   const lazyLook = (): ChoiceLookup => (look ??= choiceLookupOf(forest))
   const merged = [...rows]
-  for (const propId of childDisplayPropsResolved(parent, childPropsLookupOf(forest, blocksById))) {
+  for (const propId of childDisplayPropsResolved(parent, shared.lookup ?? childPropsLookupOf(forest, blocksById))) {
     if (merged.some((r) => r.propId === propId)) continue
-    merged.push(fieldRowOf(block, propId, defs.get(propId), [], order++, forest, lazyLook, fields))
+    merged.push(fieldRowOf(block, propId, shared.defs.get(propId), [], order++, forest, lazyLook, shared.fields))
   }
   return merged.sort((a, b) => a.order - b.order)
 }

@@ -928,6 +928,8 @@ export function propsCommands(
         tx.patch(defId, (b) => {
           patchProp(b, ROLLUP_PROP, spec)
           patchProp(b, FORMAT_PROP, fmt)
+          // 派生值是单值：`many` 对汇总不参与任何读路径，留着只会误导（定义页也不再画它）
+          patchProp(b, CARDINALITY_PROP, undefined)
         }),
       )
       // 来源一换，所有「有这一栏」的块显示的就不是同一个数了 ⇒ 逐块重画那一行

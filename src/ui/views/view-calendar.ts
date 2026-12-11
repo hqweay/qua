@@ -16,6 +16,7 @@ import {
   constrainBelowFields,
   dayKeyOf,
   dayStartMs,
+  displayDeriveOf,
   displayRowPropIds,
   minuteOfDay,
   openActionOf,
@@ -29,6 +30,7 @@ import {
   type BlockStore,
   type CalendarMode,
   type OpenAction,
+  type RowDerive,
   type TimeSpan,
   type ViewConfig,
   type ViewRecord,
@@ -65,6 +67,8 @@ export class ViewCalendar {
   private readonly deps: ViewCalendarDeps
   /** 统一的锚日，四种尺度共用；切尺度不换锚点 */
   private anchor = ''
+  /** 日格属性行共用的行派生（含汇总求值器；按修订号与索引身份缓存） */
+  private deriveCache: { structureRev: number; propsRev: number; index: unknown; derive: RowDerive } | null = null
 
   constructor(deps: ViewCalendarDeps) {
     this.deps = deps
@@ -414,6 +418,18 @@ export class ViewCalendar {
   private propsOf(view: ViewConfig | null, records: readonly ViewRecord[]): ReadonlyMap<string, BelowFields> {
     const allowed = displayRowPropIds(view?.displayProps)
     if (allowed === undefined) return new Map()
+    const store = this.deps.store
+    const index = store.index
+    const c = this.deriveCache
+    const derive =
+      c !== null && c.structureRev === store.structureRevision && c.propsRev === store.propsRevision && c.index === index
+        ? c.derive
+        : (this.deriveCache = {
+            structureRev: store.structureRevision,
+            propsRev: store.propsRevision,
+            index,
+            derive: displayDeriveOf(store.blocks, index.blocks),
+          }).derive
     const parentOf = (id: string): Block | null => {
       const pid = this.deps.store.index.parentOf.get(id) ?? null
       return pid ? (this.deps.store.find(pid) ?? null) : null
@@ -424,6 +440,7 @@ export class ViewCalendar {
       parentOf,
       this.deps.store.index.blocks,
       { wanted: allowed, includeGutter: true },
+      derive,
     )
     return constrainBelowFields(below, allowed)
   }

@@ -93,6 +93,14 @@ test('非 number 定义拒写；坏形状拒写（不落半格）', () => {
   assert.equal(h.kb.get('bad')!.props?.[ROLLUP_PROP], undefined, '坏形状不写')
 })
 
+test('写来源顺手摘掉 `_cardinality: many`（派生值是单值，多值开关不生效）', () => {
+  const def = numberDef('card')
+  def.props = { ...(def.props ?? {}), _cardinality: 'many' }
+  const { cmds, kb } = harness([def])
+  cmds.setPropRollup('card', { domain: { kind: 'children' }, measure: { kind: 'count' } })
+  assert.equal(kb.get('card')!.props?._cardinality, undefined)
+})
+
 test('换走 number 时来源一起摘；切回 number 不丢进度格式', () => {
   const def = numberDef('switch')
   def.props = { ...(def.props ?? {}), [ROLLUP_PROP]: ratioSpec(), _format: 'progress' }

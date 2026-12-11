@@ -80,7 +80,7 @@ import {
   quickFilterAtomIsUnder,
   fieldTableOf,
   readField,
-  rollupEvaluatorOf,
+  displayDeriveOf,
   type FieldTable,
   quickFilterCandidates,
   viewQuickFilterCandidates,
@@ -2889,8 +2889,7 @@ export class ViewHost {
     if (cached && cached.structureRev === store.structureRevision && cached.propsRev === store.propsRevision) {
       return cached.fields
     }
-    const fields = fieldTableOf(store.blocks)
-    fields.evaluateRollup = rollupEvaluatorOf(store.blocks, fields, this.deps.today?.() ?? todayISO())
+    const fields = displayDeriveOf(store.blocks, store.index.blocks, this.deps.today?.() ?? todayISO()).fields
     this.recordFields = { structureRev: store.structureRevision, propsRev: store.propsRevision, fields }
     return fields
   }

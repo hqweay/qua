@@ -31,10 +31,11 @@ import {
   gutterFieldsFor,
   type FieldRow,
   type GutterField,
+  type RowDerive,
   setValue,
   clearValue,
 } from '../props/props.ts'
-import type { QueryHit, QuerySpec } from '../query/query.ts'
+import { displayDeriveOf, type QueryHit, type QuerySpec } from '../query/query.ts'
 import type { AssetKind } from '../infra/assets.ts'
 import type { BlockStore } from '../model/store.ts'
 import { changesOf } from './changes.ts'
@@ -98,6 +99,8 @@ export class MemoryKb implements KbClient {
    * 由装配层注入；缺省＝不知道（条件不命中，不冒充「不是书」）。
    */
   private assetKindOf: ((hash: string) => AssetKind | null) | null = null
+  /** 面板/gutter 的行派生缓存（含汇总求值器；按结构/属性修订号与索引身份失效） */
+  private rowDeriveCache: { structureRev: number; propsRev: number; index: unknown; derive: RowDerive } | null = null
 
   constructor(store: BlockStore, opts: { now?: () => number } = {}) {
     this.store = store
@@ -228,16 +231,38 @@ export class MemoryKb implements KbClient {
     return out
   }
 
+  /**
+   * 面板/gutter 的行派生（**必须带汇总求值器**）：读门面是这两个面的唯一读入口，
+   * 裸 `fieldTableOf` 会让 `_rollup` 读成「有这一栏、值不可用」——屏幕上就是「—」。
+   * 按（结构／属性）修订号缓存：与渲染批的 `RowDerive` 同一条失效判据。
+   */
+  private rowDeriveForDisplay(): RowDerive {
+    const store = this.store
+    const index = store.index
+    const cached = this.rowDeriveCache
+    if (
+      cached &&
+      cached.structureRev === store.structureRevision &&
+      cached.propsRev === store.propsRevision &&
+      cached.index === index
+    ) {
+      return cached.derive
+    }
+    const derive = displayDeriveOf(store.blocks, index.blocks)
+    this.rowDeriveCache = { structureRev: store.structureRevision, propsRev: store.propsRevision, index, derive }
+    return derive
+  }
+
   fieldsOf(id: string): readonly FieldRow[] {
     const b = this.get(id)
     if (!b) return []
     // 面板与属性行同一口径：父块声明了 `_childProps` ⇒ 面板里也见得到（否则点了那行没处聚焦）
-    return fieldRowsWithParent(b, this.store.blocks, this.parentOf(id) ?? null, this.store.index.blocks)
+    return fieldRowsWithParent(b, this.store.blocks, this.parentOf(id) ?? null, this.store.index.blocks, this.rowDeriveForDisplay())
   }
 
   gutterFieldsOf(ids: readonly string[]): Map<string, GutterField[]> {
     const blocks = ids.map((id) => this.get(id)).filter((b): b is Block => b !== undefined)
-    return gutterFieldsFor(blocks, this.store.blocks)
+    return gutterFieldsFor(blocks, this.store.blocks, this.rowDeriveForDisplay())
   }
 
   tagsOf(id: string): readonly Block[] {

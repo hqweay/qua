@@ -22,7 +22,15 @@ import { membersOf } from '../identity/tag-tree.ts'
 import { buildAdjacency, type Adjacency } from '../relations/hierarchy.ts'
 import { dayStartMs, journalDate, journalDateInChain, journalDays, shiftISO, todayISO } from '../identity/journal.ts'
 import { displayTextOf } from '../identity/alias.ts'
-import { allPropDefs, fieldTableOf, isQueryableField, readField, type FieldTable } from '../props/props.ts'
+import {
+  allPropDefs,
+  fieldTableOf,
+  isQueryableField,
+  readField,
+  rowDeriveOf,
+  type FieldTable,
+  type RowDerive,
+} from '../props/props.ts'
 import { evaluateRollup, parseRollup, readRollup, type RollupEvaluator } from '../rollup.ts'
 import { isRefKind, relationEdgesOfForest, REFERENCE_KINDS, type RefKind, type RelationKind } from '../relations/relations.ts'
 import { annotatesPairsOf } from '../relations/annotates.ts'
@@ -1504,6 +1512,24 @@ export function rollupForestFaceOf(forest: readonly Block[]): RollupForestFace {
     childrenOf: (id) => children.get(id) ?? [],
     blockOf: (id) => byId.get(id),
   }
+}
+
+/**
+ * **显示面的行派生**：与 `rowDeriveOf` 同一份表，但**总是注入汇总求值器**。
+ *
+ * 为什么单开这一个入口：`_rollup` 只在 `readField` 里现算；任何显示宿主（抽屉、
+ * 卡片、日历、表格、块下行）自己建表而忘了注入，症状都是静默的「—」。把注入
+ * 收进一个「显示用」构造函数，宿主只需记得用这一个——没有第二件要记得的事。
+ */
+export function displayDeriveOf(
+  forest: readonly Block[],
+  blocksById?: ReadonlyMap<string, Block>,
+  /** `{today}` 的基准日（查询视图按自己的“今天”注入；缺省取系统今天） */
+  today?: string,
+): RowDerive {
+  const derive = rowDeriveOf(forest, blocksById)
+  if (derive.fields.rollups.size > 0) derive.fields.evaluateRollup = rollupEvaluatorOf(forest, derive.fields, today)
+  return derive
 }
 
 /**

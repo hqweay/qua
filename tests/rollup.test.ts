@@ -11,6 +11,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { BlockStore } from '../src/core/model/store.ts'
+import { MemoryKb } from '../src/core/kb/memory.ts'
 import {
   createMatcher,
   evaluateRollup,
@@ -430,6 +432,18 @@ test('readField：没注入求值器 ⇒ 有这一栏、值不可用（不猜 0�
   assert.equal(read.declared, true)
   assert.equal(read.value, undefined)
   assert.equal(read.detail, undefined)
+})
+
+test('MemoryKb.fieldsOf：属性面板的读面也注入求值器（不再显示「—」）', () => {
+  const host = mkBlock('项目', { props: { _ownProps: ['progress'] } })
+  host.children = [task(true), task(false)]
+  const store = new BlockStore([doneDef(), progressDef(), host])
+  const kb = new MemoryKb(store)
+  const row = kb.fieldsOf(host.id).find((r) => r.propId === 'progress')
+  assert.ok(row, '面板行在')
+  assert.equal(row.rollup, true)
+  assert.equal(row.value, 1 / 2, '抽屉与块下行同一个答案')
+  assert.deepEqual(row.detail, { done: 1, total: 2 })
 })
 
 test('查询条件读汇总值：{prop: 进度, lte: 0.5} 全库可筛', () => {
