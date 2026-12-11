@@ -24098,6 +24098,36 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   // 全选框按「视图能不能逐条选」显隐：日历把记录聚合成格、没有逐条勾选入口，抬头那颗孤框不该出现
   const selAllInCal = await page.evaluate(() => document.querySelector('.queryview-selall')?.hidden ?? null)
   assert(selAllInCal === true, `日历视图不应有全选框（无逐条选择入口时全选只剩全或全无）：${selAllInCal}`)
+  // 月视图点空格背景 → 日视图（此前只有 >3 条的日子能由「+N」进日视图，1–3 条与空日子是死路）
+  const drillCfg = await page.evaluate((id) => {
+    const blk = window.__qua.__editor.store.find(id)
+    const v = (blk?.props?._views ?? []).find((x) => x.kind === 'calendar')
+    return {
+      viewId: v?.id ?? '',
+      dateBy: v?.calendar?.dateBy ?? '',
+      endBy: v?.calendar?.endBy ?? null,
+      pointBy: v?.calendar?.pointBy ?? null,
+    }
+  }, qid)
+  const emptyDay = await page.evaluate(() => document.querySelector('.vc-day:not(:has(> .vc-item))')?.dataset.date ?? '')
+  assert(emptyDay !== '', '前置：月网格里应有一天是空格可点')
+  await page.locator(`.vc-day[data-date="${emptyDay}"]`).click()
+  await page.waitForTimeout(450)
+  const monthDrill = await page.evaluate(() => document.querySelector('.vc-title')?.textContent ?? '')
+  assert(monthDrill === emptyDay, `点月份格背景应落锚该日进日视图：${emptyDay} → ${monthDrill}`)
+  await page.evaluate(
+    (args) =>
+      window.__qua.invoke('core.view/set-calendar', {
+        owner: { kind: 'block', blockId: args.id },
+        viewId: args.viewId,
+        dateBy: args.dateBy,
+        endBy: args.endBy,
+        pointBy: args.pointBy,
+        mode: 'month',
+      }),
+    { id: qid, ...drillCfg },
+  )
+  await page.waitForTimeout(450)
   const calCfg = await page.evaluate((id) => {
     const blk = window.__qua.__editor.store.find(id)
     const v = (blk?.props?._views ?? []).find((x) => x.kind === 'calendar')
@@ -24210,6 +24240,26 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
     title: document.querySelector('.vc-title')?.textContent ?? '',
   }))
   assert(monthView.grid && monthView.title.endsWith('-10'), `点月份名应切月视图并锚该月：${JSON.stringify(monthView)}`)
+  // 周视图点列头 → 日视图（列头即该列身份，与月份名同一副钻取形状）
+  await page.evaluate(
+    (args) =>
+      window.__qua.invoke('core.view/set-calendar', {
+        owner: { kind: 'block', blockId: args.id },
+        viewId: args.viewId,
+        dateBy: 'created',
+        endBy: args.endBy,
+        pointBy: args.pointBy,
+        mode: 'week',
+      }),
+    { id: qid, ...calCfg },
+  )
+  await page.waitForTimeout(450)
+  const weekHeads = await page.evaluate(() => [...document.querySelectorAll('.vc-lane-day')].map((h) => h.dataset.date ?? ''))
+  assert(weekHeads.length === 7, `周视图应有七列头：${JSON.stringify(weekHeads)}`)
+  await page.locator('.vc-lane-day').nth(2).click()
+  await page.waitForTimeout(450)
+  const weekDrill = await page.evaluate(() => document.querySelector('.vc-title')?.textContent ?? '')
+  assert(weekDrill === weekHeads[2], `点周列头应落锚该列进日视图：${weekHeads[2]} → ${weekDrill}`)
 
   // ④ 换看法不重查：条数一直是冻结出来的那一批
   assert((await countOf()) === rowsBefore, `切换布局不该重查：${rowsBefore} → ${await countOf()}`)

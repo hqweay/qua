@@ -199,6 +199,14 @@ export class ViewCalendar {
         num.className = 'vc-day-num'
         num.textContent = String(Number(day.slice(8, 10)))
         box.appendChild(num)
+        // 点格子背景/日期数 → 落锚该日进日视图（梯子：月→日）。
+        // 格内条目（开记录）与「+N 更多」是按钮、走各自的 click，这里只接非按钮落点——
+        // 此前只有 >3 条的日子有路进日视图，1–3 条与空日子都是死路。
+        box.addEventListener('click', (e) => {
+          if ((e.target as HTMLElement).closest('button')) return
+          this.anchor = day
+          this.deps.setMode('day')
+        })
         const items = byDay.get(day) ?? []
         items.slice(0, CAP).forEach((item) => box.appendChild(this.itemChip(item.record, below, item.span)))
         if (items.length > CAP) {
@@ -346,10 +354,19 @@ export class ViewCalendar {
       headDays.className = 'vc-head-days'
       headDays.style.setProperty('--vc-days', String(days.length))
       for (const day of days) {
-        const head = document.createElement('div')
+        // 列头即列的身份：点它落锚该列进日视图（与月份名同一副形状；不进 Tab 队列）
+        const head = document.createElement('button')
+        head.type = 'button'
         head.className = 'vc-lane-day'
         head.textContent = t('ui.calendar.weekDay', { n: String(Number(day.slice(8, 10))) })
+        head.dataset.date = day
+        head.dataset.tip = day
+        head.tabIndex = -1
         if (day === this.deps.today()) head.dataset.today = '1'
+        head.addEventListener('click', () => {
+          this.anchor = day
+          this.deps.setMode('day')
+        })
         headDays.appendChild(head)
       }
       heads.appendChild(headDays)

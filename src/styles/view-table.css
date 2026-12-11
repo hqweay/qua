@@ -1271,7 +1271,9 @@ button.queryview-chip:hover {
   border-radius: var(--ui-radius-sm);
   background: var(--ui-surface-sunken);
   min-width: 0;
+  cursor: pointer;
 }
+.vc-day:hover { background: var(--ui-bg-hover); }
 /* 前后补白：在格子外那几天仍然画（用户要看到「上月末」的那种连续感） */
 .vc-day[data-other='1'] {
   opacity: var(--ui-quiet);
@@ -1368,7 +1370,8 @@ button.queryview-chip:hover {
 .vc-lane-heads, .vc-allday, .vc-timegrid { display: grid; grid-template-columns: var(--vc-gutter) minmax(0, 1fr); }
 .vc-head-days { display: grid; grid-template-columns: repeat(var(--vc-days, 7), minmax(0, 1fr)); }
 .vc-alldays { position: relative; display: grid; grid-template-columns: repeat(var(--vc-days, 7), minmax(0, 1fr)); --vc-all-row: 1.75rem; min-height: calc(var(--vc-all-lanes, 1) * var(--vc-all-row) + 4px); border-bottom: 1px solid var(--ui-border-subtle); }
-.vc-lane-day { color: var(--ui-text-tertiary); font-size: var(--ui-fs-xs); text-align: center; font-variant-numeric: tabular-nums; }
+.vc-lane-day { color: var(--ui-text-tertiary); font-size: var(--ui-fs-xs); text-align: center; font-variant-numeric: tabular-nums; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.vc-lane-day:hover { color: var(--ui-text); }
 .vc-lane-day[data-today='1'] { color: var(--ui-accent); }
 .vc-allday-col { min-width: 0; border-left: 1px solid var(--ui-border-subtle); }
 .vc-allday-bar { position: absolute; top: calc(2px + var(--vc-all-lane, 0) * var(--vc-all-row)); height: calc(var(--vc-all-row) - 2px); display: flex; align-items: center; gap: var(--ui-gap-1); box-sizing: border-box; overflow: hidden; padding: 0 var(--ui-gap-1); border: 0; border-radius: var(--ui-radius-sm); background: var(--ui-accent-soft); color: var(--ui-text); font-size: var(--ui-fs-2xs); text-align: left; cursor: pointer; }
