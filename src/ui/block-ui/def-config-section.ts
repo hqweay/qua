@@ -324,7 +324,7 @@ export class DefConfigSection {
    */
   private buildDefKind(def: Block): HTMLElement {
     const row = document.createElement('div')
-    row.className = 'prop-row prop-def-kind ui-row'
+    row.className = 'prop-row prop-hug prop-def-kind ui-row'
     const label = document.createElement('label')
     label.className = 'prop-label'
     const name = document.createElement('span')
