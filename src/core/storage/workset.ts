@@ -362,9 +362,12 @@ export class Workset {
       entries.push({ block: obj.get(id)!, parent: pid })
     }
 
-    // 6) 已加载集合与索引：**增量**（不作废索引，也不通知订阅者）
+    // 6) 已加载集合与索引：**增量**（不作废索引，也不通知订阅者）——
+    //    但装载改了读面：唤醒依赖装载的派生面（汇总宿主行），ids ＝ 新进来的块 ＋ 换过位置的块。
+    //    索引先补完再唤醒：被唤醒方的重求值要读到新索引。
     this.store.adoptLoaded(fresh)
     this.store.indexLoaded(entries)
+    this.store.announceLoaded(fresh.length > 0 || moved.size > 0 ? [...fresh, ...moved] : [])
   }
 
 }

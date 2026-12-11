@@ -172,6 +172,14 @@ export type WorksetState = {
   childrenUnknown: Set<string>
 }
 
+/** 派生缓存的失效凭据（`BlockStore.deriveStamp` 的形状；住 store 上，缓存方只存它） */
+export interface DeriveStamp {
+  structureRev: number
+  propsRev: number
+  loadRev: number
+  index: Index
+}
+
 export class BlockStore {
   blocks: Block[]
   undoStack = new UndoStack()
@@ -207,7 +215,19 @@ export class BlockStore {
    * 低频：打字不产生 prop op。
    */
   propsRevision = 0
+  /**
+   * **装载代次**：工作集装载原地修补索引时推进（`indexLoaded` 非空批），不推结构／属性修订号。
+   *
+   * 为什么要单独一格：装载是**读**，不该惊动行集合（编辑器的行在装载前已经画好，
+   * 整页重画会打断选区）——可它确实改了「读面」：新块、新子块、新引用边进了索引，
+   * 按快照建的派生（行派生、字段表、汇总求值器）从这一刻起是旧的。缓存要认这个代次，
+   * 否则「装载不推修订号」就等于「派生永远看不见后到的块」（汇总域实测：
+   * 刚打开只算直接子块，增删一块才刷新）。
+   */
+  loadRevision = 0
   private subs = new Set<StoreSubscriber>()
+  /** 装载唤醒口的订阅者（见 `subscribeLoaded`）：与 `subs` 分开，因为收件人不同 */
+  private loadSubs = new Set<(ids: readonly string[]) => void>()
   /**
    * **派生索引**（懒重建）：`null` ＝ 已失效，下次访问时从当前 `blocks` 重算一遍。
    *
@@ -238,6 +258,52 @@ export class BlockStore {
   subscribe(fn: StoreSubscriber): () => void {
     this.subs.add(fn)
     return () => this.subs.delete(fn)
+  }
+
+  /**
+   * **装载完成的唤醒口**：装载把新块挂进索引后通知「这一批新进了哪些块」。
+   *
+   * 为什么不走 `subscribe`：`subscribe` 的收件人是编辑器（行集合／选区跟着事务走），
+   * 装载不该惊动它们；要被唤醒的只有**读面依赖装载的派生值**——汇总的宿主行
+   * （值是子块／沿引用子块的函数，装载后要重算）。唤醒口只带 id 清单，
+   * 「谁依赖谁」仍由依赖方自己按 id 推（`repaintRollupDependents` 的祖先＋门扫描）。
+   *
+   * 调用方只有装载咽喉（`Workset.absorb`，在 `indexLoaded` 之后）；这里只做分发。
+   */
+  subscribeLoaded(fn: (ids: readonly string[]) => void): () => void {
+    this.loadSubs.add(fn)
+    return () => this.loadSubs.delete(fn)
+  }
+
+  /** 装载出口的单次唤醒（空清单不发：没有新块就没有可依赖的读面变化） */
+  announceLoaded(ids: readonly string[]): void {
+    if (ids.length === 0) return
+    for (const fn of this.loadSubs) fn(ids)
+  }
+
+  /**
+   * **派生缓存的失效凭据**：结构／属性／装载三代修订号＋索引对象身份，四样一起看。
+   *
+   * 收成 store 的方法而不是各缓存自拼键：漏拼一样的表现不是报错，是静默的旧读面
+   * （装载代曾在六处缓存里整片缺席）。「构造时取一份，比对时问 store」是唯一一份判据，
+   * 新增失效轴只改这里。
+   */
+  deriveStamp(): DeriveStamp {
+    return {
+      structureRev: this.structureRevision,
+      propsRev: this.propsRevision,
+      loadRev: this.loadRevision,
+      index: this.index,
+    }
+  }
+
+  matchesDeriveStamp(stamp: DeriveStamp): boolean {
+    return (
+      stamp.structureRev === this.structureRevision &&
+      stamp.propsRev === this.propsRevision &&
+      stamp.loadRev === this.loadRevision &&
+      stamp.index === this.index
+    )
   }
 
   /**
@@ -520,6 +586,9 @@ export class BlockStore {
    */
   indexLoaded(entries: readonly { block: Block; parent: string | null }[]): void {
     indexInsertedSubtrees(this.index, entries, this.blocks)
+    // 索引被装载原地改过一格：读面变了。推进装载代次（`deriveStamp` 的失效轴之一）——
+    // 不推结构/属性修订号是刻意的（不惊动行集合），但缓存必须看得见这次读面变化。
+    if (entries.length > 0) this.loadRevision++
   }
 
   /** 已装载块的对象（含软删块）；没装载 ⇒ `undefined`。装载路径用它保留对象身份 */

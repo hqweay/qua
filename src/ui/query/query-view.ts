@@ -94,6 +94,7 @@ import {
   type FoldState,
   type OpenAction,
   type BlockStore,
+  type DeriveStamp,
   type CandidateLoadStep,
   type CandidateWindowRequest,
   type FrozenResult,
@@ -2880,22 +2881,20 @@ export class ViewHost {
   }
 
   /**
-   * 记录读面的字段表（children 源）：`fieldTableOf` 要扫两趟森林，按（结构／属性）
-   * 修订号缓存——与渲染批的 `RowDerive` 同一条失效判据（内容改动不推这两格 ⇒ 打字不重扫）。
+   * 记录读面的字段表（children 源）：`fieldTableOf` 要扫两趟森林，按 `deriveStamp`
+   * 缓存——与渲染批的 `RowDerive` 同一条失效判据（内容改动不推那三格 ⇒ 打字不重扫）。
    */
-  private recordFields: { structureRev: number; propsRev: number; fields: FieldTable } | null = null
+  private recordFields: { stamp: DeriveStamp; fields: FieldTable } | null = null
 
   private fieldsForRecords(): FieldTable {
     const store = this.deps.store
     const cached = this.recordFields
-    if (cached && cached.structureRev === store.structureRevision && cached.propsRev === store.propsRevision) {
-      return cached.fields
-    }
+    if (cached && store.matchesDeriveStamp(cached.stamp)) return cached.fields
     const fields = displayDeriveOf(store.blocks, store.index.blocks, this.deps.today?.() ?? todayISO(), {
       childrenOf: childrenOfIndex(store.index),
       referrersOf: inlineReferrersOf(store.index),
     }).fields
-    this.recordFields = { structureRev: store.structureRevision, propsRev: store.propsRevision, fields }
+    this.recordFields = { stamp: store.deriveStamp(), fields }
     return fields
   }
 

@@ -30,6 +30,7 @@ import {
   type BelowFields,
   type Block,
   type BlockStore,
+  type DeriveStamp,
   type CalendarMode,
   type OpenAction,
   type RowDerive,
@@ -69,8 +70,8 @@ export class ViewCalendar {
   private readonly deps: ViewCalendarDeps
   /** 统一的锚日，四种尺度共用；切尺度不换锚点 */
   private anchor = ''
-  /** 日格属性行共用的行派生（含汇总求值器；按修订号与索引身份缓存） */
-  private deriveCache: { structureRev: number; propsRev: number; index: unknown; derive: RowDerive } | null = null
+  /** 日格属性行共用的行派生（含汇总求值器；失效凭据共用 `deriveStamp` 一份） */
+  private deriveCache: { stamp: DeriveStamp; derive: RowDerive } | null = null
 
   constructor(deps: ViewCalendarDeps) {
     this.deps = deps
@@ -424,12 +425,10 @@ export class ViewCalendar {
     const index = store.index
     const c = this.deriveCache
     const derive =
-      c !== null && c.structureRev === store.structureRevision && c.propsRev === store.propsRevision && c.index === index
+      c !== null && store.matchesDeriveStamp(c.stamp)
         ? c.derive
         : (this.deriveCache = {
-            structureRev: store.structureRevision,
-            propsRev: store.propsRevision,
-            index,
+            stamp: store.deriveStamp(),
             derive: displayDeriveOf(store.blocks, index.blocks, undefined, { childrenOf: childrenOfIndex(index), referrersOf: inlineReferrersOf(index) }),
           }).derive
     const parentOf = (id: string): Block | null => {

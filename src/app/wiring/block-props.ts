@@ -612,6 +612,35 @@ const openPropsLineMenu = (blockId: string, anchor: DOMRect): void => {
     if (hit) scheduleDrawer()
   })
 
+  /**
+   * **装载落地后唤醒汇总宿主**：装载不走事务（不推修订号、不通知订阅者），
+   * 可它改了汇总的域——门和门下的子块常常是引用栏/候选流在打开宿主之后才装进来的，
+   * 没有这一步，宿主行上画着的就是装载前的域，要等下次结构变化才「自己好」。
+   *
+   * 一批装载合并成一次唤醒（60ms 尾随防抖，与抽屉同一节奏）：装载分页接连落地时
+   * 不逐页重画。组合期让路——那一刻重画宿主行会把预编辑串弄坏，欠账下一拍补。
+   */
+  const pendingLoaded = new Set<string>()
+  let loadTimer: number | null = null
+  const flushLoaded = (): void => {
+    loadTimer = null
+    if (pendingLoaded.size === 0) return
+    const ed = getMainEd() as BlockEditor | undefined
+    if (ed?.deferWhileComposing()) {
+      loadTimer = window.setTimeout(flushLoaded, 60)
+      return
+    }
+    const ids = [...pendingLoaded]
+    pendingLoaded.clear()
+    repaintRollupDependents(ids)
+    scheduleDrawer()
+  }
+  blocks.subscribeLoaded((ids) => {
+    for (const id of ids) pendingLoaded.add(id)
+    if (loadTimer !== null) window.clearTimeout(loadTimer)
+    loadTimer = window.setTimeout(flushLoaded, 60)
+  })
+
   return {
     writeProps,
     repaintBlock,

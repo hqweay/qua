@@ -37,7 +37,7 @@ import {
 } from '../props/props.ts'
 import { displayDeriveOf, type QueryHit, type QuerySpec } from '../query/query.ts'
 import type { AssetKind } from '../infra/assets.ts'
-import type { BlockStore } from '../model/store.ts'
+import type { BlockStore, DeriveStamp } from '../model/store.ts'
 import { changesOf } from './changes.ts'
 import { applyOps, cellsOf, diffTouched, type BeforeBlock, type Placement, type TouchedBlock } from './diff.ts'
 import { captureOf } from './scoped.ts'
@@ -100,7 +100,7 @@ export class MemoryKb implements KbClient {
    */
   private assetKindOf: ((hash: string) => AssetKind | null) | null = null
   /** 面板/gutter 的行派生缓存（含汇总求值器；按结构/属性修订号与索引身份失效） */
-  private rowDeriveCache: { structureRev: number; propsRev: number; index: unknown; derive: RowDerive } | null = null
+  private rowDeriveCache: { stamp: DeriveStamp; derive: RowDerive } | null = null
 
   constructor(store: BlockStore, opts: { now?: () => number } = {}) {
     this.store = store
@@ -234,22 +234,15 @@ export class MemoryKb implements KbClient {
   /**
    * 面板/gutter 的行派生（**必须带汇总求值器**）：读门面是这两个面的唯一读入口，
    * 裸 `fieldTableOf` 会让 `_rollup` 读成「有这一栏、值不可用」——屏幕上就是「—」。
-   * 按（结构／属性）修订号缓存：与渲染批的 `RowDerive` 同一条失效判据。
+   * 按 store 的 `deriveStamp` 缓存：与渲染批的 `RowDerive` 同一条失效判据。
    */
   private rowDeriveForDisplay(): RowDerive {
     const store = this.store
-    const index = store.index
     const cached = this.rowDeriveCache
-    if (
-      cached &&
-      cached.structureRev === store.structureRevision &&
-      cached.propsRev === store.propsRevision &&
-      cached.index === index
-    ) {
-      return cached.derive
-    }
+    if (cached && store.matchesDeriveStamp(cached.stamp)) return cached.derive
+    const index = store.index
     const derive = displayDeriveOf(store.blocks, index.blocks, undefined, { childrenOf: childrenOfIndex(index), referrersOf: inlineReferrersOf(index) })
-    this.rowDeriveCache = { structureRev: store.structureRevision, propsRev: store.propsRevision, index, derive }
+    this.rowDeriveCache = { stamp: store.deriveStamp(), derive }
     return derive
   }
 

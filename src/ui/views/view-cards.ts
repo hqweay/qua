@@ -43,6 +43,7 @@ import {
   type CardsGalleryConfig,
   type FindBlock,
   type BlockStore,
+  type DeriveStamp,
   type Doc,
   type FoldState,
   type GutterField,
@@ -199,13 +200,8 @@ export class ViewCards {
   private readonly treeFolds = new Map<string, FoldState>()
   /** 每张卡子树里各行的 gutter 件（与编辑器同一份派生；见 `refreshRowFields`） */
   private readonly gutters = new Map<string, readonly GutterField[]>()
-  /** `rowDeriveOf` 的缓存（定义块/标签表按修订号失效，和编辑器同一条） */
-  private deriveCache: {
-    structureRev: number
-    propsRev: number
-    index: BlockStore['index']
-    derive: RowDerive
-  } | null = null
+  /** `rowDeriveOf` 的缓存（失效凭据和编辑器共用 `deriveStamp` 一份） */
+  private deriveCache: { stamp: DeriveStamp; derive: RowDerive } | null = null
 
   constructor(deps: ViewCardsDeps) {
     this.deps = deps
@@ -640,16 +636,14 @@ export class ViewCards {
     }
   }
 
-  /** 卡片与编辑器共用的行派生（定义块/标签表按修订号缓存，一次算一批） */
+  /** 卡片与编辑器共用的行派生（一次算一批；失效凭据共用 `deriveStamp` 一份） */
   private rowDerive(): RowDerive {
     const store = this.deps.store
-    const index = store.index
     const c = this.deriveCache
-    if (c !== null && c.structureRev === store.structureRevision && c.propsRev === store.propsRevision && c.index === index) {
-      return c.derive
-    }
+    if (c !== null && store.matchesDeriveStamp(c.stamp)) return c.derive
+    const index = store.index
     const derive = displayDeriveOf(store.blocks, index.blocks, undefined, { childrenOf: childrenOfIndex(index), referrersOf: inlineReferrersOf(index) })
-    this.deriveCache = { structureRev: store.structureRevision, propsRev: store.propsRevision, index, derive }
+    this.deriveCache = { stamp: store.deriveStamp(), derive }
     return derive
   }
 

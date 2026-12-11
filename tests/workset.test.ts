@@ -117,3 +117,20 @@ test('全局身份块装载后，同步全局读（pages/tags/propDefs/trash）�
   store.find('note')!.props = { _tags: ['TAG_A'] }
   assert.deepEqual(kb.tagsOf('note').map((b) => b.id), ['TAG_A'])
 })
+
+test('装载推进装载代次并唤醒订阅者（只报新进来的块）', () => {
+  const { store, ws } = fixture()
+  const heard: string[][] = []
+  store.subscribeLoaded((ids) => heard.push([...ids]))
+  ws.loadDoc(rows([row('p'), row('a', 'p')]), ['p'])
+  assert.equal(store.loadRevision, 1, '第一批装载推进一代')
+  assert.deepEqual(heard, [['p', 'a']], '唤醒带的是这一批新进来的块')
+  // 原样再装同一批：没有新块 ⇒ 不推进、不唤醒（读面没变，不惊动依赖方）
+  ws.loadBlocks(rows([row('p'), row('a', 'p')]))
+  assert.equal(store.loadRevision, 1)
+  assert.deepEqual(heard, [['p', 'a']])
+  // 补装一个新子块：代次再推一格，唤醒只报新块
+  ws.loadBlocks(rows([row('a1', 'a')]))
+  assert.equal(store.loadRevision, 2)
+  assert.deepEqual(heard, [['p', 'a'], ['a1']])
+})

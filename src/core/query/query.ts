@@ -1471,22 +1471,6 @@ const EMPTY_FIELD_TABLE: FieldTable = {
  * ⚠️ `'$self'` 的解析只有一份（`resolveSelfSpec`），两条路径都在**求值第一行**调它。
  */
 /**
- * 森林 → 直接子块读面（汇总域用）。与 `walkForest` 同一条可见树遍历：
- * 汇总的域只认内容行，属性定义块及其子树不是内容行。
- */
-export function childrenOfForest(forest: readonly Block[]): (id: string) => readonly Block[] {
-  const map = new Map<string, Block[]>()
-  walkForest(forest, (b, ctx) => {
-    const parent = ctx.parent
-    if (!parent) return
-    const list = map.get(parent.id)
-    if (list) list.push(b)
-    else map.set(parent.id, [b])
-  })
-  return (id) => map.get(id) ?? []
-}
-
-/**
  * 汇总域的**读面**：子块表 ＋ byId ＋ 反向引用来源。
  *
  * 为什么它们一起给：域可以沿传递型引用展开——**反向**：指向宿主的那些透传块，
@@ -1553,8 +1537,8 @@ export function displayDeriveOf(
   /** `{today}` 的基准日（查询视图按自己的“今天”注入；缺省取系统今天） */
   today?: string,
   /**
-   * 读面覆写：宿主有**活索引**时传 `referrersOf`（引用边住在正文，按修订号缓存的
-   * 森林快照会漏掉新敲的引用）。
+   * 读面覆写：宿主有**活索引**时传 `childrenOf`／`referrersOf`（子块在工作集装载后
+   * 原地进树、引用边住在正文——按森林快照建的读面都会漏掉新到的那批）。
    */
   overrides: RollupFaceOverrides = {},
 ): RowDerive {

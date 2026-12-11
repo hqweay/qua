@@ -34,6 +34,7 @@ import {
   inlineReferrersOf,
   walkForest,
   type Block,
+  type DeriveStamp,
   type BelowFields,
   type FoldState,
   type GutterField,
@@ -108,32 +109,19 @@ export class RenderOps {
   /**
    * **行派生的缓存**（定义块/标签块/父声明/选项表）。
    *
-   * 这几张表只在「树形/存在」或「属性」变化时才变，**文本输入不碰它们**——
+   * 这几张表只在「树形/存在」「属性」或「装载」变化时才变，**文本输入不碰它们**——
    * 逐键重扫整库（`allPropDefs` ＋ `tagsById`）是单行重画里最后两遍全库遍历。
-   * 失效键＝store 的两个修订号（结构／属性）＋ **当前索引对象**（索引被丢弃重建时
-   * 连带作废：缓存里握着的 byId 表已经不代表这一代了）。
+   * 失效凭据是 store 的 `deriveStamp`（三代修订号＋索引对象身份），一份判据、不在这里拼。
    */
-  private deriveCache: {
-    structureRev: number
-    propsRev: number
-    index: unknown
-    derive: RowDerive
-  } | null = null
+  private deriveCache: { stamp: DeriveStamp; derive: RowDerive } | null = null
 
   private deriveOf(): RowDerive {
     const store = this.ed.store
-    const index = store.index
     const c = this.deriveCache
-    if (
-      c !== null &&
-      c.structureRev === store.structureRevision &&
-      c.propsRev === store.propsRevision &&
-      c.index === index
-    ) {
-      return c.derive
-    }
+    if (c !== null && store.matchesDeriveStamp(c.stamp)) return c.derive
+    const index = store.index
     const derive = displayDeriveOf(store.blocks, index.blocks, undefined, { childrenOf: childrenOfIndex(index), referrersOf: inlineReferrersOf(index) })
-    this.deriveCache = { structureRev: store.structureRevision, propsRev: store.propsRevision, index, derive }
+    this.deriveCache = { stamp: store.deriveStamp(), derive }
     return derive
   }
 
@@ -790,9 +778,6 @@ export class RenderOps {
      */
     if (this.ed.deferWhileComposing()) return
     this.probe.renderAllCalls++
-    // 整页重排是「不经事务的装载」的兜底失效：工作集补块不推修订号，
-    // 只靠 structureRevision/propsRevision 会漏掉新装进来的标签/定义块
-    this.ed.fieldTableCache = null
     this.ed.embeds.disposeAll()
     /**
      * **同构重装**：旧 DOM 里能对上 id 的行**原样保留**，只搭新容器再把它们归位——

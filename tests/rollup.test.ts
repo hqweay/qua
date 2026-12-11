@@ -469,6 +469,57 @@ test('MemoryKb.fieldsOf + throughRefs：后敲的引用也当场生效（引用�
   assert.deepEqual(second?.detail, { done: 1, total: 1 }, '活索引的 referrers 当场看得见新引用')
 })
 
+/**
+ * 门本身后装载（引用栏在打开宿主之后才把门连子块装进来）：装载不推结构/属性修订号，
+ * 靠装载代次（`deriveStamp`）让缓存的求值器整份重建——旧版只换了域读面，
+ * 条件里的标签成员表与方向树还是建表那一刻的快照，后装载的子块被判不命中。
+ */
+test('MemoryKb.fieldsOf + throughRefs：门后装载 + {tag} 条件也当场生效', () => {
+  const tag = mkBlock('待办', { props: { _aliases: ['待办'], _lists: ['tag'] } })
+  const host = mkBlock('块A', { props: { _ownProps: ['progress'] } })
+  host.children = [mkBlock('任务', { props: { _tags: [tag.id] } })]
+  const def = mkPropDef('进度', 'number', {
+    [ROLLUP_PROP]: {
+      domain: { kind: 'children', throughRefs: true },
+      measure: { kind: 'count', where: { tag: tag.id } },
+    },
+  }, 'progress')
+  const store = new BlockStore([tag, def, host])
+  const kb = new MemoryKb(store)
+  const first = kb.fieldsOf(host.id).find((r) => r.propId === 'progress')
+  assert.equal(first?.value, 1, '门还没装进来：只有自己的子块算数')
+  // 工作集装载：门连子块原地进树＋补索引，不推结构/属性修订号
+  const door = portalTo(host.id)
+  door.children = [mkBlock('任务', { props: { _tags: [tag.id] } })]
+  store.blocks.push(door)
+  store.indexLoaded([{ block: door, parent: null }])
+  const second = kb.fieldsOf(host.id).find((r) => r.propId === 'progress')
+  assert.equal(second?.value, 2, '装载代次让求值器重建：后装载的门子块也被数进标签条件')
+})
+
+test('MemoryKb.fieldsOf + throughRefs：门后装载 + {up} 条件也当场生效', () => {
+  const host = mkBlock('块A', { props: { _ownProps: ['progress'] } })
+  const anchor = mkBlock('锚')
+  anchor.children = [task(false)]
+  host.children = [anchor]
+  const door = portalTo(host.id)
+  door.children = [task(false)]
+  const def = mkPropDef('进度', 'number', {
+    [ROLLUP_PROP]: {
+      domain: { kind: 'descendants', throughRefs: true },
+      measure: { kind: 'count', where: { up: { any: [{ is: anchor.id }, { is: door.id }] } } },
+    },
+  }, 'progress')
+  const store = new BlockStore([def, host, anchor])
+  const kb = new MemoryKb(store)
+  const first = kb.fieldsOf(host.id).find((r) => r.propId === 'progress')
+  assert.equal(first?.value, 1, '门还没装进来：只有锚下那一块算数')
+  store.blocks.push(door)
+  store.indexLoaded([{ block: door, parent: null }])
+  const second = kb.fieldsOf(host.id).find((r) => r.propId === 'progress')
+  assert.equal(second?.value, 2, '方向树的快照随装载代次重建：门下子块的上级链看得见')
+})
+
 test('MemoryKb.fieldsOf：属性面板的读面也注入求值器（不再显示「—」）', () => {
   const host = mkBlock('项目', { props: { _ownProps: ['progress'] } })
   host.children = [task(true), task(false)]
