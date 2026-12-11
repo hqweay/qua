@@ -64,12 +64,16 @@ export function fieldRowText(row: FieldRow, refLabel: (id: string) => string): s
    * 两者都无时值就是 0..1 的比率，只显示百分比（手填百分比走这条）。
    * 空域（`total === 0`）是「—」而不是 0%：没有可数的东西，和「一个都没完成」是两件事。
    */
-  if (isProgressRow(row)) return progressTextOf(progressViewOf(row.value, row.detail, row.target))
+  if (isProgressRow(row)) return progressTextOf(progressViewOf(row.value, row.detail, row.target), row.duration === true, row.unit)
   // 派生（汇总／公式）的「算不出数」与进度同一条口径：显式「—」，不是空白
   if ((row.rollup || row.formula) && row.value === undefined) return '—'
   // 时长格式：规范分钟数按量级自动选单位（与面板同一份投影 `durationTextOf`）
-  if (row.format === 'duration' && typeof row.value === 'number' && Number.isFinite(row.value)) {
+  if (row.duration && typeof row.value === 'number' && Number.isFinite(row.value)) {
     return durationTextOf(row.value)
+  }
+  // 手配/继承单位：裸数后缀（只贴显示，值仍是裸数；多值在 effectiveUnitOf 已排除）
+  if (row.unit && row.kind === 'number' && typeof row.value === 'number' && Number.isFinite(row.value)) {
+    return `${row.value} ${row.unit}`
   }
   if (row.kind === 'select') {
     if (row.cardinality === 'many') return (row.currentChoiceLabels ?? []).join('、')

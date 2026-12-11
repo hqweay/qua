@@ -283,6 +283,10 @@ export interface PropertiesDeps {
   ) => void
   /** 定义**目标值**的写入口（`_target`；`null` ＝ 摘键） */
   setTarget: (defId: string, target: number | null) => void
+  /** 定义**目标属性**的写入口（`_targetProp`；`null` ＝ 摘键） */
+  setTargetProp: (defId: string, targetPropId: string | null) => void
+  /** 定义**单位**的写入口（`_unit`；`null` ＝ 摘键） */
+  setUnit: (defId: string, unit: string | null) => void
   /** 编辑汇总条件（查询条件树；`undefined` ＝ 清空／全部） */
   editCondition: (
     def: Block,
@@ -432,6 +436,8 @@ export class PropertiesPanel {
       setFormula: this.deps.setFormula,
       editFormula: this.deps.editFormula,
       setTarget: this.deps.setTarget,
+      setTargetProp: this.deps.setTargetProp,
+      setUnit: this.deps.setUnit,
       editCondition: this.deps.editCondition,
       defs: this.deps.defs,
       setRefDomain: this.deps.setRefDomain,

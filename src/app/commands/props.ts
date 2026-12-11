@@ -13,6 +13,9 @@ import {
   FORMULA_PROP,
   DURATION_FORMAT,
   TARGET_PROP,
+  TARGET_PROPERTY_PROP,
+  UNIT_PROP,
+  isUnitValue,
   valueExprOf,
   exprResultKind,
   foldAccepts,
@@ -156,6 +159,8 @@ export function propsCommands(
   | 'purgeChoice'
   | 'setPropFormat'
   | 'setPropTarget'
+  | 'setPropTargetProp'
+  | 'setPropUnit'
   | 'setPropRollup'
   | 'setPropFormula'
   | 'setPropKind'
@@ -931,7 +936,57 @@ export function propsCommands(
         return
       }
       if (!isTargetValue(target)) return
-      d.run((tx) => tx.patch(defId, (b) => patchProp(b, TARGET_PROP, target)))
+      d.run((tx) =>
+        tx.patch(defId, (b) => {
+          patchProp(b, TARGET_PROP, target)
+          // 两种分母互斥：写了常数就摘掉目标属性（分母只有一个答案）
+          patchProp(b, TARGET_PROPERTY_PROP, undefined)
+        }),
+      )
+      repaintDefUsers(defId)
+    },
+
+    /**
+     * 写/摘一条 number 定义的**目标属性**（`_targetProp`）：进度分母取同块另一条属性的值。
+     *
+     * 常数 `_target` 是定义级政策（对所有块一样）；目标属性是块级事实（每单任务的计划工时）。
+     * 准入与写侧同一套：源须是存在的 number 定义、不是自己、单值；与常数互斥（写一条摘另一条）。
+     * 解析只在行派生（`targetValueOf`）——值层与查询不认目标，目标值缺席的块按无目标降级。
+     */
+    setPropTargetProp: (defId, targetPropId) => {
+      const def = find(defId)
+      if (!def || !isPropDef(def) || propKindOf(def) !== 'number') return
+      if (targetPropId === null) {
+        d.run((tx) => tx.patch(defId, (b) => patchProp(b, TARGET_PROPERTY_PROP, undefined)))
+        repaintDefUsers(defId)
+        return
+      }
+      const src = find(targetPropId)
+      if (!src || targetPropId === defId || propKindOf(src) !== 'number' || cardinalityOf(src) === 'many') return
+      d.run((tx) =>
+        tx.patch(defId, (b) => {
+          patchProp(b, TARGET_PROPERTY_PROP, targetPropId)
+          patchProp(b, TARGET_PROP, undefined)
+        }),
+      )
+      repaintDefUsers(defId)
+    },
+
+    /**
+     * 写/摘一条 number 定义的**单位**（`_unit`）：数值显示的后缀标注（如「杯」）。
+     *
+     * 单位与画法（`_format`）正交、与来源无关：只影响显示，值层永远是裸数。
+     * 统计对源属性折叠时量纲随源继承（行派生 `effectiveUnitOf`），本定义的手配单位优先于继承。
+     * 形状验在写侧（`isUnitValue`：修剪后非空、至多 16 字）：坏值静默拒绝；`null`/空白摘键。
+     */
+    setPropUnit: (defId, unit) => {
+      const def = find(defId)
+      if (!def || !isPropDef(def) || propKindOf(def) !== 'number') return
+      const trimmed = unit === null ? '' : unit.trim()
+      if (trimmed !== '' && !isUnitValue(trimmed)) return
+      d.run((tx) =>
+        tx.patch(defId, (b) => patchProp(b, UNIT_PROP, trimmed === '' ? undefined : trimmed)),
+      )
       repaintDefUsers(defId)
     },
 
@@ -991,9 +1046,9 @@ export function propsCommands(
      *   · **源属性必须存在、不是自己、单值**（悬空/自引在写入那一刻拦下；
      *     之后被删的源由读侧降级为「不可用」，不回头追责库里已有的公式）；
      *   · **与 `_rollup` 互斥**，且和汇总摘来源同一条：派生值是单值，`many` 一并摘掉；
-     *   · **画法**：结果是时长、目标是 number、且表达式没设 unit ⇒ 盖 `duration` 格式
-     *     （规范分钟数自动单位显示）；其余情况若还挂着 duration 格式则摘掉——
-     *     格式跟着来源走，来源换了画法不留错位。
+     *   · **画法**：结果是时长、目标是 number、表达式没设 unit 且用户没选进度画法 ⇒ 盖 `duration` 格式
+     *     （规范分钟数自动单位显示）；用户已选条／环／点阵时保留之（时长语义由公式派生、画法不丢）；
+     *     其余情况若还挂着 duration 格式则摘掉——格式跟着来源走，来源换了画法不留错位。
      */
     setPropFormula: (defId, formula) => {
       const def = find(defId)
@@ -1026,7 +1081,10 @@ export function propsCommands(
       if (!rk || !foldAccepts(rk, targetKind)) return
       const cur = formatOf(def)
       const hasUnit = 'op' in expr && expr.unit !== undefined
-      const fmt = rk === 'duration' && targetKind === 'number' && !hasUnit
+      // 画法优先于默认格式：用户已选条／环／点阵时不许来源把它冲成 duration——
+      // 时长语义由公式本身派生（行派生 `isDurationField`），选环照样按自动单位读数。
+      const userStyle = cur === 'progress' || cur === 'ring' || cur === 'dots'
+      const fmt = rk === 'duration' && targetKind === 'number' && !hasUnit && !userStyle
         ? DURATION_FORMAT
         : cur === DURATION_FORMAT ? undefined : cur
       d.run((tx) =>
@@ -1073,6 +1131,8 @@ export function propsCommands(
           })
         : null
       const dropsFormula = formula !== null && (!formulaRk || !foldAccepts(formulaRk, kind) || !calcAvailable(kind))
+      // 单位只对 number 有意义：换走 number 一并摘（与汇总来源同一条去留）
+      const dropsUnit = kind !== 'number' && def.props?.[UNIT_PROP] !== undefined
       d.run((tx) =>
         tx.patch(defId, (b) => {
           patchProp(b, '_kind', kind)
@@ -1080,10 +1140,11 @@ export function propsCommands(
           // 汇总来源只对 number 成立：换走就摘掉，不留一个「被静默忽略的来源」
           if (kind !== 'number') patchProp(b, ROLLUP_PROP, undefined)
           if (dropsFormula) patchProp(b, FORMULA_PROP, undefined)
+          if (dropsUnit) patchProp(b, UNIT_PROP, undefined)
         }),
       )
       // 来源被摘掉 ⇒ 画着这一栏的块从「派生数」变回「手填／待填」，行面要跟着重画
-      if (dropsRollup || dropsFormula) repaintDefUsers(defId)
+      if (dropsRollup || dropsFormula || dropsUnit) repaintDefUsers(defId)
     },
 
     /**

@@ -15,6 +15,7 @@
 import type { Block } from '../model/model.ts'
 import {
   evaluateValueExpr,
+  exprResultKind,
   foldTypedValue,
   valueExprOf,
   type ValueExpr,
@@ -39,6 +40,19 @@ export function readFormula(def: Block): ValueExpr | null {
 /** `_formula` 的形状判据（系统属性登记表用：能解析＝合法，坏形状在写侧就拒） */
 export function isFormulaValue(v: unknown): boolean {
   return valueExprOf(v) !== null
+}
+
+/**
+ * 这条公式的结果是不是**时长且未设 unit**（规范分钟）——显示层「自动单位」的派生信号：
+ * 画法（条／环／点阵）与时长单位正交，选了环不该丢掉「这是分钟数」的语义，
+ * 故时长不靠 `_format=duration` 一个格子独占，而由公式本身派生（格式格留给画法）。
+ */
+export function formulaIsDuration(
+  expr: ValueExpr | null,
+  kindOfProp: (propId: string) => string | undefined,
+): boolean {
+  if (!expr || !('op' in expr)) return false
+  return expr.unit === undefined && exprResultKind(expr, kindOfProp) === 'duration'
 }
 
 export interface FormulaEvalDeps extends ValueExprDeps {

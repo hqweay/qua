@@ -70,6 +70,8 @@ import {
   REF_VIEW_PROP,
   ROLLUP_PROP,
   TARGET_PROP,
+  TARGET_PROPERTY_PROP,
+  UNIT_PROP,
   UI_POSITION_PROP,
   USE_PROP,
   isCardinalityValue,
@@ -89,6 +91,7 @@ import {
   isUiPositionValue,
   isUseValue,
   isTargetValue,
+  isUnitValue,
 } from './props.ts'
 import { isQueryNode, isQuerySpec } from '../query/query.ts'
 import { isAutomationDef } from '../automation/automation.ts'
@@ -147,6 +150,8 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   // 公式来源（值表达式）：形状判据只在 `core/props/value-expr.ts` 一份（经 formula.ts 转口）
   [FORMULA_PROP]: isFormulaValue,
   [TARGET_PROP]: isTargetValue,
+  [TARGET_PROPERTY_PROP]: (v) => typeof v === 'string' && v.trim() !== '',
+  [UNIT_PROP]: isUnitValue,
   [FIELD_DEFS_PROP]: isFieldDefRefs,
   // 声明的显示过滤：`_fieldDefs` 的子集（同一形状；悬空由读侧忽略）
   [FIELD_HIDDEN_PROP]: isFieldHiddenRefs,

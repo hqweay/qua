@@ -31,6 +31,7 @@ import {
 } from './props.ts'
 import { REF_DOMAIN_PROP, refDomainOf } from './ref-domain.ts'
 import { DURATION_FORMAT } from './formula.ts'
+import { UNIT_PROP, isUnitValue } from './props.ts'
 
 /**
  * 造一条与 `source` 同 schema 的新定义，`_exclusiveTo = ownerTagId`。
@@ -49,6 +50,9 @@ export function copyPropDefShape(source: Block, ownerTagId: string): Block {
   if (cardinalityOf(source) === 'many') extra[CARDINALITY_PROP] = 'many'
   const icon = prop<string>(source, ICON_PROP)
   if (icon !== undefined && icon !== '') extra[ICON_PROP] = icon
+  // 手配单位是 schema 的显示标注，跟着复制（来源不复制、duration 格式不带走——见头注释）
+  const unit = prop<unknown>(source, UNIT_PROP)
+  if (kind === 'number' && isUnitValue(unit)) extra[UNIT_PROP] = unit.trim()
   if (uiPositionOf(source) === 'block-left') extra[UI_POSITION_PROP] = 'block-left'
   if (kind === 'ref' && refViewOf(source) !== 'chip') extra[REF_VIEW_PROP] = refViewOf(source)
   if (kind === 'ref') {

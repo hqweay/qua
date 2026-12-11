@@ -114,6 +114,20 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     app.setPropRollup(defId, a.rollup == null ? null : a.rollup)
     return true
   },
+  'core.props/set-unit': (a, app) => {
+    const defId = S(a.defId)
+    if (!defId) return false
+    // 形状由命令层判（number 定义＋长度上限）：坏了静默拒绝，不往库里写超长单位
+    app.setPropUnit(defId, a.unit == null ? null : S(a.unit))
+    return true
+  },
+  'core.props/set-target-prop': (a, app) => {
+    const defId = S(a.defId)
+    if (!defId) return false
+    // 形状由命令层判（源存在／number／单值／非自己）：坏了静默拒绝，不往库里写悬空引用
+    app.setPropTargetProp(defId, a.targetPropId == null ? null : S(a.targetPropId))
+    return true
+  },
   'core.props/set-formula': (a, app) => {
     const defId = S(a.defId)
     if (!defId) return false

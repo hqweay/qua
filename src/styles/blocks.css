@@ -1136,6 +1136,24 @@
   outline: none;
   border-color: var(--ui-accent);
 }
+/* 数值＋单位：后缀贴在输入框外（值仍是裸数），宽度让给输入但不挤没后缀 */
+.prop-number-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  width: 100%;
+  min-width: 0;
+}
+.prop-number-wrap .prop-input {
+  flex: 1;
+  min-width: 0;
+}
+.prop-unit {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+  white-space: nowrap;
+  flex: none;
+}
 /* 单选也走取值浮层：按钮就是「当前选项」，尾键清空；两种选择共用一套语法 */
 .prop-pick {
   display: flex;

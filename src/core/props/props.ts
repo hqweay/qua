@@ -42,7 +42,7 @@ import { isEngineProp, isQueryableSystemProp, readSystemField, ENGINE_CREATED, E
 import type { RollupEvaluator } from '../rollup.ts'
 import { FORMULA_PROP, evaluateFormulaValue } from './formula.ts'
 import { valueExprOf } from './value-expr.ts'
-export { DURATION_FORMAT, FORMULA_PROP, evaluateFormulaValue, isFormulaValue, readFormula, type FormulaEvalDeps } from './formula.ts'
+export { DURATION_FORMAT, FORMULA_PROP, evaluateFormulaValue, formulaIsDuration, isFormulaValue, readFormula, type FormulaEvalDeps } from './formula.ts'
 
 /**
  * 选项记录域：类型、形状判据、墓碑住 `./choices.ts`；
@@ -257,6 +257,11 @@ export interface FieldTable {
   /** 属性 id → 格式（`_format`；公式把时刻结果折成日期串时按这一份分 datetime／date） */
   formats: ReadonlyMap<string, string>
   /**
+   * 属性 id → **手配单位**（`_unit`，修剪后至多 16 字）：显示后缀标注，与画法正交。
+   * 有效单位（含统计继承、时长自动）在行派生解析，这张表只收定义块上写了的原文。
+   */
+  units: ReadonlyMap<string, string>
+  /**
    * 汇总求值器（装配层注入；缺省 ⇒ 有声明但值不可用，不猜 0）。
    *
    * 它是**读时**求值：`props[propId]` 不存值，`readField` 遇到 `rollups` 命中时调用。
@@ -269,6 +274,11 @@ export interface FieldTable {
    * 不参与查询/排序——查询按实际数排，目标只决定画多满。
    */
   targets: ReadonlyMap<string, number>
+  /**
+   * 属性 id → **目标属性 id**（定义块写了 `_targetProp` 才有：分母取同块该属性的值，
+   * 逐块解析在行派生 `targetValueOf`，这里只收集引用）。与 `targets` 常数互斥（写侧维护）。
+   */
+  targetProps: ReadonlyMap<string, string>
 }
 
 /** 一条带着某个用途的定义 */
@@ -291,11 +301,15 @@ export function fieldTableOf(forest: readonly Block[]): FieldTable {
   const rollups = new Map<string, unknown>()
   const formulas = new Map<string, unknown>()
   const formats = new Map<string, string>()
+  const units = new Map<string, string>()
   const targets = new Map<string, number>()
+  const targetProps = new Map<string, string>()
   for (const def of allPropDefs(forest)) {
     kinds.set(def.id, propKindOf(def))
     const fmt = formatOf(def)
     if (fmt !== undefined) formats.set(def.id, fmt)
+    const rawUnit = prop<unknown>(def, UNIT_PROP)
+    if (isUnitValue(rawUnit)) units.set(def.id, rawUnit.trim())
     const dflt = prop<unknown>(def, DEFAULT_PROP)
     if (dflt !== undefined) defaults.set(def.id, dflt)
     const card = cardinalityOf(def)
@@ -310,6 +324,8 @@ export function fieldTableOf(forest: readonly Block[]): FieldTable {
     }
     const rawTarget = prop<unknown>(def, TARGET_PROP)
     if (isTargetValue(rawTarget)) targets.set(def.id, rawTarget)
+    const rawTargetProp = prop<unknown>(def, TARGET_PROPERTY_PROP)
+    if (typeof rawTargetProp === 'string' && rawTargetProp.trim() !== '') targetProps.set(def.id, rawTargetProp)
     const use = useOf(def)
     if (use === undefined) continue
     const binding: UseBinding = { defId: def.id }
@@ -317,7 +333,7 @@ export function fieldTableOf(forest: readonly Block[]): FieldTable {
     if (list) list.push(binding)
     else byUse.set(use, [binding])
   }
-  return { byTag, liveTags, kinds, defaults, byUse, cardinality, rollups, formulas, formats, targets }
+  return { byTag, liveTags, kinds, defaults, byUse, cardinality, rollups, formulas, formats, units, targets, targetProps }
 }
 
 /**
@@ -506,6 +522,30 @@ export const ROLLUP_PROP = '_rollup'
  * 与 `_format` 同类（显示轴），只影响画法不影响值形状；必须是正有限数，0 会让比率除零。
  */
 export const TARGET_PROP = '_target'
+
+/**
+ * 定义块上的**目标属性**槽：进度的比较基准取自同一块的另一条属性（如任务的计划工时）。
+ *
+ * 与 `_target`（常数）是同一个问题的两种来源，互斥二选一（写侧互清）：
+ * 常数是定义级政策（每天打卡 8 杯，对所有块一样），目标属性是块级事实（这单计划 3 小时）。
+ * 目标的本质是「这次比较的分母」，不是「一个写死的数」；分母的最终解析在行派生
+ * （`targetValueOf`，`rows.ts`）收成一个数，值层与渲染层都不认识这两种来源。
+ */
+export const TARGET_PROPERTY_PROP = '_targetProp'
+
+/**
+ * 定义块上的**单位**槽：数值显示的后缀标注（如「杯」），与 `_format`（画法）正交、分列存放。
+ *
+ * 单位不是值的一部分：只影响显示、不进查询/排序/合计（值层永远是裸数，统计读到的仍是实际数）。
+ * 有效单位在行派生解析（`effectiveUnitOf`）：手配优先；公式时长派生自动量级；统计对源属性继承。
+ * 时长自动档在场时手配后缀不生效（规范分钟数贴后缀会说谎，界面也不给那一格配单位的行）。
+ */
+export const UNIT_PROP = '_unit'
+
+/** `_unit` 的值判据：非空修剪后至多 16 字（防一句话塞进格子；只挡形状，语义不管） */
+export function isUnitValue(v: unknown): v is string {
+  return typeof v === 'string' && v.trim() !== '' && v.trim().length <= 16
+}
 
 /** `_target` 的值判据：正有限数（0／负数／NaN／Infinity 都不是可比的目标） */
 export function isTargetValue(v: unknown): v is number {
@@ -1682,7 +1722,10 @@ export {
   fieldRowsWithParent,
   gutterFieldsFor,
   gutterFieldsOf,
+  effectiveUnitOf,
+  isDurationField,
   isGutterRow,
+  targetValueOf,
   manageFieldsOf,
   planManageFields,
   representativeIconOf,

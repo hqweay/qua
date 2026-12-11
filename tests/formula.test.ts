@@ -12,6 +12,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  fieldRows,
   fieldTableOf,
   mkBlock,
   mkPropDef,
@@ -21,7 +22,7 @@ import {
   type Block,
   type QuerySpec,
 } from '../src/core/index.ts'
-import { durationTextOf } from '../src/ui/block-ui/progress-value.ts'
+import { durationTextOf, progressTextOf, progressViewOf } from '../src/ui/block-ui/progress-value.ts'
 
 const START = mkPropDef('开始', 'date', { _format: 'datetime' }, 'startAt')
 const END = mkPropDef('结束', 'date', { _format: 'datetime' }, 'endAt')
@@ -173,6 +174,99 @@ test('duration 显示：不足小时按分钟、不足天按小时、其余按�
   assert.equal(durationTextOf(2160), '1.5 天')
   assert.equal(durationTextOf(-90), '-1.5 小时')
   assert.equal(durationTextOf(Number.NaN), '—')
+})
+
+test('行派生：时长公式＋环画法＋目标属性 ⇒ duration 标记在场、target 按块解析', () => {
+  const plan = mkPropDef('计划工时', 'number', {}, 'planMin')
+  const dur = mkPropDef('时长', 'number', {
+    _format: 'ring',
+    _targetProp: 'planMin',
+    [FORMULA_PROP]: {
+      op: '-',
+      left: { from: 'prop', prop: 'endAt' },
+      right: { from: 'prop', prop: 'startAt' },
+    },
+  }, 'durationMin')
+  const b = mkBlock('任务', {
+    props: {
+      startAt: '2026-01-01T09:00',
+      endAt: '2026-01-01T10:30',
+      planMin: 480,
+      _ownProps: ['durationMin'],
+    },
+  })
+  const rows = fieldRows(b, [START, END, plan, dur, b])
+  const row = rows.find((r) => r.propId === 'durationMin')
+  assert.ok(row)
+  assert.equal(row.value, 90)
+  assert.equal(row.formula, true)
+  assert.equal(row.duration, true, '选了环画法，时长语义仍派生在场（显示按自动单位）')
+  assert.equal(row.target, 480, '分母取同块计划工时属性的值')
+})
+
+test('行派生：目标属性没填 ⇒ 无目标（不猜 0）；常数目标照旧', () => {
+  const plan = mkPropDef('计划工时', 'number', {}, 'planMin')
+  const dur = mkPropDef('时长', 'number', {
+    _targetProp: 'planMin',
+    [FORMULA_PROP]: {
+      op: '-',
+      left: { from: 'prop', prop: 'endAt' },
+      right: { from: 'prop', prop: 'startAt' },
+    },
+  }, 'durationMin')
+  const b = mkBlock('任务', {
+    props: { startAt: '2026-01-01T09:00', endAt: '2026-01-01T10:30', _ownProps: ['durationMin'] },
+  })
+  const row = fieldRows(b, [START, END, plan, dur, b]).find((r) => r.propId === 'durationMin')
+  assert.equal(row?.target, undefined, '目标属性没填 ⇒ 无目标，渲染层按无目标降级')
+})
+
+test('进度文本：duration 时分子分母都按自动单位（环里读「1.5 小时/8 小时 · 19%」）', () => {
+  const view = progressViewOf(90, undefined, 480)
+  assert.equal(progressTextOf(view, true), '1.5 小时/8 小时 · 19%')
+  assert.equal(progressTextOf(view), '90/480 · 19%')
+})
+
+test('行派生单位：手配在场；统计 sum 继承源单位；源是时长公式则继承时长语义', () => {
+  const cup = mkPropDef('喝水', 'number', { _unit: '杯' }, 'cup')
+  const totalCup = mkPropDef('总杯数', 'number', {
+    _rollup: { domain: { kind: 'children' }, measure: { kind: 'sum', prop: 'cup' } },
+  }, 'totalCup')
+  const b = mkBlock('日子', { props: { _ownProps: ['cup', 'totalCup'] } })
+  const rows = fieldRows(b, [cup, totalCup, b])
+  assert.equal(rows.find((r) => r.propId === 'cup')?.unit, '杯', '手配单位直接生效')
+  assert.equal(rows.find((r) => r.propId === 'totalCup')?.unit, '杯', '统计求和继承源单位')
+
+  const dur = durationDef()
+  const totalDur = mkPropDef('总时长', 'number', {
+    _rollup: { domain: { kind: 'children' }, measure: { kind: 'sum', prop: 'durationMin' } },
+  }, 'totalDur')
+  const b2 = mkBlock('项目', { props: { _ownProps: ['totalDur'] } })
+  const row2 = fieldRows(b2, [START, END, dur, totalDur, b2]).find((r) => r.propId === 'totalDur')
+  assert.equal(row2?.duration, true, '源是时长公式 ⇒ 求和结果仍是时长（自动量级）')
+  assert.equal(row2?.unit, undefined)
+})
+
+test('行派生单位：进度画法在场时时长自动档压过手配后缀（裸分钟贴「小时」会说谎）', () => {
+  const dur = mkPropDef('时长', 'number', {
+    _format: 'ring',
+    _unit: '小时',
+    [FORMULA_PROP]: {
+      op: '-',
+      left: { from: 'prop', prop: 'endAt' },
+      right: { from: 'prop', prop: 'startAt' },
+    },
+  }, 'durationMin')
+  const b = mkBlock('任务', {
+    props: { startAt: '2026-01-01T09:00', endAt: '2026-01-01T10:30', _ownProps: ['durationMin'] },
+  })
+  const row = fieldRows(b, [START, END, dur, b]).find((r) => r.propId === 'durationMin')
+  assert.equal(row?.duration, true)
+  assert.equal(row?.unit, undefined, '有进度画法时时长自动档压过手配后缀')
+})
+
+test('进度文本：手配单位贴在分数后（3/8 杯 · 38%）', () => {
+  assert.equal(progressTextOf(progressViewOf(3, undefined, 8), false, '杯'), '3/8 杯 · 38%')
 })
 
 test('坏形状公式 ⇒ 有栏无值（读侧降级，不抛、不整库打不开）', () => {

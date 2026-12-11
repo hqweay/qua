@@ -1462,7 +1462,9 @@ const EMPTY_FIELD_TABLE: FieldTable = {
   rollups: new Map(),
   formulas: new Map(),
   formats: new Map(),
+  units: new Map(),
   targets: new Map(),
+  targetProps: new Map(),
 }
 
 /**

@@ -114,10 +114,13 @@ export function durationTextOf(minutes: number): string {
   return `${sign}${trim(abs / 1440)} ${t('ui.props.duration.day')}`
 }
 
-/** 读数的文本形态（一处定义；卡片／日历等纯文本面从它取） */
-export function progressTextOf(p: ProgressView): string {
+/** 读数的文本形态（一处定义；卡片／日历等纯文本面从它取）；`duration` 时分子分母按自动单位格式化 */
+export function progressTextOf(p: ProgressView, duration = false, unit?: string): string {
   if (p.unavailable) return '—'
-  if (p.done !== undefined && p.total !== undefined) return `${p.done}/${p.total} · ${p.pct}%`
+  if (p.done !== undefined && p.total !== undefined) {
+    if (duration) return `${durationTextOf(p.done)}/${durationTextOf(p.total)} · ${p.pct}%`
+    return `${p.done}/${p.total}${unit ? ` ${unit}` : ''} · ${p.pct}%`
+  }
   return `${p.pct}%`
 }
 
@@ -139,7 +142,11 @@ export function renderComputedValue(row: FieldRow): HTMLElement {
   box.setAttribute('aria-label', hint)
   box.textContent =
     typeof row.value === 'number' && Number.isFinite(row.value)
-      ? row.format === 'duration' ? durationTextOf(row.value) : String(row.value)
+      ? row.duration
+        ? durationTextOf(row.value)
+        : row.unit
+          ? `${row.value} ${row.unit}`
+          : String(row.value)
       : '—'
   return box
 }
@@ -160,8 +167,12 @@ function progressBox(view: ProgressView, text: string, pending: boolean | undefi
   return box
 }
 
-/** 分数＋百分比（条与环共用；点阵用分数即可，点本身已表达占比） */
-function appendReading(box: HTMLElement, view: ProgressView, text: string, withPct = true): void {
+/**
+ * 分数＋百分比（条与环共用；点阵用分数即可，点本身已表达占比）。
+ * 分数部分与 tip（`progressBox` 的 text）必须同一份格式化：此前这里自己用裸数拼
+ * `done/total`、无视传入的 text —— 时长格式化只改了 tip、可见分数还是裸分钟数。
+ */
+function appendReading(box: HTMLElement, view: ProgressView, text: string, withPct = true, duration = false, unit?: string): void {
   if (view.unavailable) {
     const frac = document.createElement('span')
     frac.className = 'prop-progress-frac'
@@ -172,7 +183,9 @@ function appendReading(box: HTMLElement, view: ProgressView, text: string, withP
   if (view.done !== undefined && view.total !== undefined) {
     const frac = document.createElement('span')
     frac.className = 'prop-progress-frac'
-    frac.textContent = `${view.done}/${view.total}`
+    frac.textContent = duration
+      ? `${durationTextOf(view.done)}/${durationTextOf(view.total)}`
+      : `${view.done}/${view.total}${unit ? ` ${unit}` : ''}`
     box.appendChild(frac)
   }
   if (withPct) {
@@ -190,7 +203,7 @@ function appendReading(box: HTMLElement, view: ProgressView, text: string, withP
  */
 export function renderProgressValue(row: FieldRow): HTMLElement {
   const view = progressViewOf(row.value, row.detail, row.target)
-  const box = progressBox(view, progressTextOf(view), row.pending)
+  const box = progressBox(view, progressTextOf(view, row.duration === true, row.unit), row.pending)
   const bar = document.createElement('span')
   bar.className = 'prop-progress-bar'
   bar.setAttribute('aria-hidden', 'true')
@@ -199,7 +212,7 @@ export function renderProgressValue(row: FieldRow): HTMLElement {
   fill.style.width = `${view.unavailable ? 0 : (view.pct ?? 0)}%`
   bar.appendChild(fill)
   box.appendChild(bar)
-  appendReading(box, view, progressTextOf(view))
+  appendReading(box, view, progressTextOf(view, row.duration === true, row.unit), true, row.duration === true, row.unit)
   return box
 }
 
@@ -209,7 +222,7 @@ export function renderProgressValue(row: FieldRow): HTMLElement {
  */
 export function renderRingValue(row: FieldRow): HTMLElement {
   const view = progressViewOf(row.value, row.detail, row.target)
-  const box = progressBox(view, progressTextOf(view), row.pending)
+  const box = progressBox(view, progressTextOf(view, row.duration === true, row.unit), row.pending)
   box.classList.add('prop-progress-ring')
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
   svg.setAttribute('class', 'prop-ring')
@@ -226,7 +239,7 @@ export function renderRingValue(row: FieldRow): HTMLElement {
   fg.setAttribute('stroke-dasharray', ringGeometryOf(view, r).dash)
   svg.appendChild(fg)
   box.appendChild(svg)
-  appendReading(box, view, progressTextOf(view))
+  appendReading(box, view, progressTextOf(view, row.duration === true, row.unit), true, row.duration === true, row.unit)
   return box
 }
 
@@ -238,7 +251,7 @@ export function renderDotsValue(row: FieldRow): HTMLElement {
   const view = progressViewOf(row.value, row.detail, row.target)
   const dots = dotsViewOf(view)
   if (dots.fallback) return renderProgressValue(row)
-  const box = progressBox(view, progressTextOf(view), row.pending)
+  const box = progressBox(view, progressTextOf(view, row.duration === true, row.unit), row.pending)
   box.classList.add('prop-progress-dots')
   const track = document.createElement('span')
   track.className = 'prop-dots'
@@ -249,6 +262,6 @@ export function renderDotsValue(row: FieldRow): HTMLElement {
     track.appendChild(dot)
   }
   box.appendChild(track)
-  appendReading(box, view, progressTextOf(view), false)
+  appendReading(box, view, progressTextOf(view, row.duration === true, row.unit), false, row.duration === true, row.unit)
   return box
 }

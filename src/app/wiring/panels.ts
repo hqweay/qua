@@ -1040,6 +1040,9 @@ export function setupPanels(deps: PanelsDeps) {
         )
       },
       setTarget: (defId, target) => propWrite('core.props/set-target', { defId, target }),
+      setTargetProp: (defId, targetPropId) =>
+        propWrite('core.props/set-target-prop', { defId, targetPropId }),
+      setUnit: (defId, unit) => propWrite('core.props/set-unit', { defId, unit }),
       /**
        * 汇总条件走**同一台查询条件树**（与查询块／切片同一份组件）：
        * 写入的是 `QueryNode`，树里能表达什么就能存什么；`$self` 的主语是被数的块。

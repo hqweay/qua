@@ -729,6 +729,14 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
         kind: r.kind,
         value: r.value ?? null,
         filled: r.filled,
+        // 派生标记与目标：探针要能回答「这格是公式/汇总算的、时长还是裸数、分母是多少」，
+        // 不然只能靠 DOM 文本反推（文本对了也分不清是哪个标记在起作用）
+        format: r.format ?? null,
+        duration: r.duration === true,
+        unit: r.unit ?? null,
+        formula: r.formula === true,
+        rollup: r.rollup === true,
+        target: r.target ?? null,
         sources: r.sources.map((s) => s.id),
         // `select` 的两格：探针要能回答「这个块此刻能选什么」，而不是靠 DOM 反推
         choices: (r.choices ?? []).map((c) => ({

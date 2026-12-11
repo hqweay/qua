@@ -12,6 +12,7 @@ import { allChoicesOf, type PropChoice } from './choices.ts'
 import { ICON_PROP, prop, type Block } from '../model/model.ts'
 import { resolveTagIds, tagsById } from '../identity/tags.ts'
 import {
+  DURATION_FORMAT,
   allPropDefs,
   cardinalityOf,
   choiceCells,
@@ -21,6 +22,7 @@ import {
   declaredFieldIds,
   fieldTableOf,
   formatOf,
+  formulaIsDuration,
   hasValue,
   isFieldHidden,
   ownFieldIds,
@@ -40,6 +42,7 @@ import {
   type PropKind,
 } from './props.ts'
 import { enginePropValue, isEngineProp } from './fields.ts'
+import { valueExprOf } from './value-expr.ts'
 
 /**
  * **一批行派生共用的扫库结果**（定义块、标签块、父块声明查找、select 选项表）。
@@ -111,6 +114,20 @@ export interface FieldRow {
    * 消费方将来要分「跨块汇总」与「同块计算」时这一格就是分界，合并了就得再拆回去。
    */
   formula?: true
+  /**
+   * 这一格的数是**时长（规范分钟）**：`_format: duration` 时盖上，或公式结果是时长且
+   * 用户选了进度类画法（条／环／点阵）时派生盖上——时长语义不该被画法选择冲掉，
+   * 渲染层据此把裸数与进度文本都按自动单位格式化（不足小时分钟、不足天小时、其余天）。
+   * 用户选「裸数」画法（格式摘除）时不在场：那是明说不要时长读法，不偷偷套回去。
+   */
+  duration?: true
+  /**
+   * 这一格的**显示单位后缀**（如「杯」）：手配 `_unit` 或统计从源属性继承的单位。
+   * 只影响显示（后缀贴在数值后），值层永远是裸数、不参与查询/合计。
+   * 时长自动档（`duration`）在场时缺席：规范分钟数贴手配后缀会说谎，
+   * 时长语义由公式本身承担、量级自动换算，不靠后缀。
+   */
+  unit?: string
   /** 有值 ⇔ 不是「待填」 */
   filled: boolean
   /** 定义块（缺失＝悬空定义，仍显示值） */
@@ -220,6 +237,77 @@ export function fieldRowsWithParent(
 }
 
 /**
+ * 这一栏是不是「时长（规范分钟）」：格式格直接盖 `duration`，或公式结果是未设 unit 的
+ * 时长且用户选了进度类画法（条／环／点阵——画法与单位正交，选环不丢时长语义）。
+ * 裸数（无格式）时公式再是时长也不盖：那是用户对这一格的明示选择。
+ * 表格单元格行（`cellRow`）与面板行共用这一份判据，不各算一遍。
+ */
+/**
+ * **有效单位**（一行格子的单位从哪来，唯一解析点）：优先级 时长派生（`duration` 格式或
+ * 进度画法＋时长公式）＞ 手配 `_unit` ＞ 统计继承。
+ *   · 时长派生在场时手配不生效——规范分钟数贴「小时」后缀就是说谎，时长量级由自动档换算承担
+ *     （界面上那一格也不给配单位的行）；无画法（裸数）时手配照常生效，那是显式配置赢派生探测；
+ *   · 统计（`sum`/`avg`/`min`/`max`）对源属性折叠，量纲随源：源是时长公式 ⇒ 结果仍是时长；
+ *     源有手配单位 ⇒ 继承之。`count`/`ratio` 不继承（数的是块／比例，不是源值）。
+ * 形状只读原始规格的 `measure.kind/prop` 两格（写侧已验形，读侧缺字段即不继承，不为显示判坏数据）。
+ * 多值属性没有单个标量单位，v1 不贴。
+ */
+export function effectiveUnitOf(
+  def: Block | undefined,
+  fields: FieldTable,
+  propId: string,
+): { unit?: string; duration?: boolean } {
+  if (!def || propKindOf(def) !== 'number' || cardinalityOf(def) === 'many') return {}
+  if (isDurationField(def, fields, propId)) return { duration: true }
+  const manual = fields.units.get(propId)
+  if (manual !== undefined) return { unit: manual }
+  const raw = fields.rollups.get(propId) as { measure?: { kind?: unknown; prop?: unknown } } | undefined
+  const m = raw?.measure
+  if (
+    m !== undefined &&
+    (m.kind === 'sum' || m.kind === 'avg' || m.kind === 'min' || m.kind === 'max') &&
+    typeof m.prop === 'string' &&
+    m.prop !== ''
+  ) {
+    const srcFormula = fields.formulas.get(m.prop)
+    if (
+      srcFormula !== undefined &&
+      formulaIsDuration(valueExprOf(srcFormula), (id) => fields.kinds.get(id))
+    ) {
+      return { duration: true }
+    }
+    const srcUnit = fields.units.get(m.prop)
+    if (srcUnit !== undefined) return { unit: srcUnit }
+  }
+  return {}
+}
+
+export function isDurationField(def: Block | undefined, fields: FieldTable, propId: string): boolean {
+  if (!def || propKindOf(def) !== 'number') return false
+  const fmt = formatOf(def)
+  if (fmt === DURATION_FORMAT) return true
+  if (fmt !== 'progress' && fmt !== 'ring' && fmt !== 'dots') return false
+  const raw = fields.formulas.get(propId)
+  if (raw === undefined) return false
+  return formulaIsDuration(valueExprOf(raw), (id) => fields.kinds.get(id))
+}
+
+/**
+ * 这一格的**比较分母**（进度目标）：常数 `_target`（定义级政策）或目标属性 `_targetProp`
+ * （块级事实，如每单任务的计划工时）的**值**——目标的本质是分母，两种来源在这里收成一个数，
+ * 渲染层只认这个数。目标属性经 `readField` 读（可以是公式／汇总派生）；没填／非正数 ⇒ 无目标，
+ * 按常数兜底（两键互斥由写侧维护，读侧属性优先只对坏数据定胜负）。目标不进值层：查询排序只读实际值。
+ */
+export function targetValueOf(block: Block, propId: string, fields: FieldTable): number | undefined {
+  const targetPropId = fields.targetProps.get(propId)
+  if (targetPropId !== undefined) {
+    const v = readField(block, targetPropId, fields).value
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v
+  }
+  return fields.targets.get(propId)
+}
+
+/**
  * 一行属性的**唯一构造点**：面板、gutter、块下行都吃它，各自只做过滤。
  *
  * 三处各拼一份行对象时，最先漂的是 `select` 的选项格（面板有、块下行没有 ⇒
@@ -253,6 +341,7 @@ function fieldRowOf(
       : kind === 'checkbox' && valueOf(block, propId) === undefined
         ? undefined
         : read?.value
+  const effUnit = effectiveUnitOf(def, fields, propId)
   const row: FieldRow = {
     propId,
     label: def ? propLabel(def) || propId : propId,
@@ -261,7 +350,9 @@ function fieldRowOf(
     cardinality: def ? cardinalityOf(def) : 'one',
     // 引擎属性的值住在块顶层字段，`readField` 只读 props 袋 ⇒ 这里一处桥接
     value,
-    ...(fields.targets.get(propId) !== undefined ? { target: fields.targets.get(propId) } : {}),
+    ...(targetValueOf(block, propId, fields) !== undefined ? { target: targetValueOf(block, propId, fields) } : {}),
+    ...(effUnit.duration ? { duration: true as const } : {}),
+    ...(effUnit.unit !== undefined ? { unit: effUnit.unit } : {}),
     ...(read?.detail ? { detail: read.detail } : {}),
     ...(read?.pending ? { pending: true as const } : {}),
     ...(rollup ? { rollup: true as const } : {}),

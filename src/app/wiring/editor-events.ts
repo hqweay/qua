@@ -413,6 +413,8 @@ export function createEditorEvents(deps: EditorEventsDeps) {
           setFormula: caps.setFormula,
           editFormula: caps.editFormula,
           setTarget: caps.setTarget,
+          setTargetProp: caps.setTargetProp,
+          setUnit: caps.setUnit,
           editCondition: caps.editCondition,
           defs: caps.defs,
           setRefDomain: caps.setRefDomain,

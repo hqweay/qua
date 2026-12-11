@@ -43970,8 +43970,65 @@ await check('T433 属性公式：定义页选计算开计算流，结束−开�
   )
   assert(text.includes('1.5 小时'), `块下行应按自动单位显示「1.5 小时」（90 分钟 ≥1 小时不再报分钟）：${text}`)
 
+  // ② 目标值 + 画法打通：常数目标 480 ＋ 选「环」⇒ 分数按自动单位读（1.5 小时/8 小时 · 19%），
+  // 画法选择不被公式来源冲掉（_format 落 ring 不是被写回 duration）。
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), ids.durId)
+  await page.waitForTimeout(600)
+  const targetSource = page.locator('[data-def-target-source]').first()
+  assert((await targetSource.count()) > 0, '定义页呈现组应有目标来源一行决策')
+  await targetSource.selectOption('constant')
+  await page.waitForTimeout(400)
+  const targetInput = page.locator('[data-def-target]').first()
+  assert((await targetInput.count()) > 0, '选「固定数值」后应出现目标值输入（条件控件）')
+  await targetInput.fill('480')
+  await page.keyboard.press('Tab')
+  await page.waitForTimeout(500)
+  const styleSel = page.locator('[data-def-style]').first()
+  assert((await styleSel.count()) > 0, '定义页应有画法下拉（计算档也要能选环）')
+  await styleSel.selectOption('ring')
+  await page.waitForTimeout(600)
+  const model2 = await page.evaluate(
+    (id) => window.__qua.__editor.store.find(id)?.props,
+    ids.durId,
+  )
+  assert(
+    model2?._format === 'ring' && model2?._target === 480,
+    `目标与环画法应落盘：${JSON.stringify(model2)}`,
+  )
+  const row2 = await page.evaluate(
+    ({ taskId, durId }) =>
+      window.__qua.fields(taskId).find((r) => r.propId === durId) ?? null,
+    ids,
+  )
+  assert(
+    row2?.duration === true && row2?.target === 480 && row2?.format === 'ring',
+    `行派生应带 duration 标记＋目标 480＋ring 格式：${JSON.stringify(row2)}`,
+  )
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), ids.taskId)
+  await page.waitForTimeout(700)
+  const ringText = await page.evaluate(
+    (id) => document.querySelector(`.blk[data-block-id="${id}"]`)?.textContent ?? '',
+    ids.taskId,
+  )
+  const ringDebug = await page.evaluate(
+    (id) => {
+      const el = document.querySelector(`.blk[data-block-id="${id}"]`)
+      const prog = el?.querySelector('.prop-progress')
+      return {
+        progTip: prog?.dataset.tip ?? null,
+        progText: prog?.textContent ?? null,
+        blkCount: document.querySelectorAll(`.blk[data-block-id="${id}"]`).length,
+      }
+    },
+    ids.taskId,
+  )
+  assert(
+    ringText.includes('1.5 小时/8 小时') && ringText.includes('19%'),
+    `环应按自动单位显示「1.5 小时/8 小时 · 19%」：${ringText}（进度件：${JSON.stringify(ringDebug)}）`,
+  )
+
   await ctx.close()
-  return '下拉选计算开计算流（结束−开始、单位自动）⇒ _formula 无 unit 落盘＋duration 格式；读出 90 并在块下行按量级显示「1.5 小时」'
+  return '下拉选计算开计算流（结束−开始、单位自动）⇒ _formula 无 unit 落盘＋duration 格式；读出 90 按量级显示「1.5 小时」；再配目标 480 选环 ⇒ 分数按自动单位读「1.5 小时/8 小时 · 19%」'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

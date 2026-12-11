@@ -30,7 +30,11 @@ import {
   PROP_KIND_SPECS,
   TARGET_PROP,
   calcAvailable,
+  TARGET_PROPERTY_PROP,
+  UNIT_PROP,
+  formulaIsDuration,
   isTargetValue,
+  isUnitValue,
   propKindOf,
   propLabel,
   readFormula,
@@ -105,6 +109,10 @@ export interface DefConfigSectionDeps {
   ) => void
   /** 定义**目标值**的写入口（`_target`；`null` ＝ 摘键），只对 number 定义出现 */
   setTarget: (defId: string, target: number | null) => void
+  /** 定义**目标属性**的写入口（`_targetProp`；`null` ＝ 摘键），分母取同块该属性的值 */
+  setTargetProp: (defId: string, targetPropId: string | null) => void
+  /** 定义**单位**的写入口（`_unit`；`null` ＝ 摘键），数值显示后缀，只对 number 定义出现 */
+  setUnit: (defId: string, unit: string | null) => void
   /**
    * **编辑一个查询条件**（与查询块／视图切片同一台条件树；只要 `QueryNode`）。
    *
@@ -163,6 +171,11 @@ export class DefConfigSection {
   private readonly deps: DefConfigSectionDeps
   /** select 定义的选项编辑器（全量视角；实例跨重绘保留，输入焦点与行内状态不丢） */
   private readonly choicesFull: ChoicesEditor
+  /**
+   * 目标编辑态的模式（「固定值」还没填数时模式读不出来）：只在模型里两键都缺席时生效，
+   * 一旦有键（写入完成／外部改动）模型模式接管。它是编辑态不是状态：不落盘、不进值层。
+   */
+  private targetEditorMode: 'constant' | 'property' | undefined
 
   constructor(deps: DefConfigSectionDeps) {
     this.deps = deps
@@ -406,11 +419,130 @@ export class DefConfigSection {
     input.addEventListener('change', () => {
       const text = input.value.trim()
       const next = text === '' ? null : Number(text)
+      this.targetEditorMode = 'constant'
       this.deps.setTarget(def.id, next)
       // 写侧静默拒绝坏值：输入框跟着会被接受的形状走，不留一个「填了却没存」的假象
       input.value = next !== null && isTargetValue(next) ? String(next) : isTargetValue(raw) ? String(raw) : ''
     })
     return labeledRow('prop-def-target', t('ui.props.target.label'), input)
+  }
+
+  /**
+   * **目标属性**（`_targetProp`）：比较分母取同块另一条属性的值（每块的计划工时等块级事实）。
+   *
+   * 互斥不在这一行里谈：模式开关归「目标来源」行（`buildTargetRows`），切模式时写侧互清。
+   * 候选只列单值 number 定义（多值没有标量读法，与自动化抄值准入同一条）。
+   * 当前引用悬空（源被删／改型）仍画出来标悬空，不静默换一个。占位「请选择属性」未选不写。
+   */
+  private buildDefTargetProp(def: Block): HTMLElement | null {
+    if (propKindOf(def) !== 'number') return null
+    const raw = def.props?.[TARGET_PROPERTY_PROP]
+    const current = typeof raw === 'string' && raw.trim() !== '' ? raw : ''
+    const options = [
+      { value: '', label: t('ui.props.targetProp.pick') },
+      ...this.deps
+        .defs()
+        .filter((d) => d.id !== def.id && propKindOf(d) === 'number' && cardinalityOf(d) !== 'many')
+        .map((d) => ({ value: d.id, label: propLabel(d) || d.id })),
+    ]
+    if (current !== '' && !options.some((o) => o.value === current)) {
+      options.splice(1, 0, {
+        value: current,
+        label: t('ui.props.unknown', { id: this.deps.shortId(current) }),
+      })
+    }
+    const sel = pickOne({ className: 'prop-input', options, value: current })
+    sel.dataset.defTargetProp = '1'
+    sel.addEventListener('change', () => {
+      if (sel.value === '') return
+      this.targetEditorMode = 'property'
+      this.deps.setTargetProp(def.id, sel.value)
+      this.deps.repaintNow()
+    })
+    const row = labeledRow('prop-def-target-prop', t('ui.props.targetProp.label'), sel)
+    return this.withLabelHint(row, t('ui.props.targetProp.hint'))
+  }
+
+  /**
+   * **目标来源**（一行决策）：比较分母从哪来——不设／固定数值／属性值。
+   *
+   * 一个决定一行：常数与属性此前是并列两行、靠写侧互清维持互斥，用户看不见哪行在生效；
+   * 收成一行的模式开关后，互斥是结构本身（选中哪档才画哪档的控件）。
+   * 模式由模型派生（键在场即模式，属性优先与读侧 `targetValueOf` 同一胜负）；
+   * 刚切到「固定值」还没填数时模式读不出来，用编辑态 `targetEditorMode` 顶上，
+   * 写下第一个值后模型接管。切模式即时互清另一键（语义与写侧一致，不让两键同时在场）。
+   */
+  private buildTargetRows(def: Block): HTMLElement[] {
+    if (propKindOf(def) !== 'number') return []
+    const hasProp = typeof def.props?.[TARGET_PROPERTY_PROP] === 'string' && def.props[TARGET_PROPERTY_PROP].trim() !== ''
+    const hasConst = isTargetValue(def.props?.[TARGET_PROP])
+    const modelMode = hasProp ? 'property' : hasConst ? 'constant' : 'none'
+    const effective = modelMode !== 'none' ? modelMode : (this.targetEditorMode ?? 'none')
+    const sel = pickOne({
+      className: 'prop-input',
+      options: [
+        { value: 'none', label: t('ui.props.targetSource.none') },
+        { value: 'constant', label: t('ui.props.targetSource.constant') },
+        { value: 'property', label: t('ui.props.targetSource.property') },
+      ],
+      value: effective,
+    })
+    sel.dataset.defTargetSource = '1'
+    sel.addEventListener('change', () => {
+      const next = sel.value as 'none' | 'constant' | 'property'
+      if (next === 'none') {
+        this.targetEditorMode = undefined
+        this.deps.setTarget(def.id, null)
+        this.deps.setTargetProp(def.id, null)
+      } else if (next === 'constant') {
+        this.targetEditorMode = 'constant'
+        if (hasProp) this.deps.setTargetProp(def.id, null)
+      } else {
+        this.targetEditorMode = 'property'
+        if (hasConst) this.deps.setTarget(def.id, null)
+      }
+      this.deps.repaintNow()
+    })
+    const sourceRow = labeledRow('prop-def-target-source', t('ui.props.targetSource.label'), sel)
+    const rows = [this.withLabelHint(sourceRow, t('ui.props.targetSource.hint'))]
+    if (effective === 'constant') {
+      const row = this.buildDefTarget(def)
+      if (row) rows.push(row)
+    } else if (effective === 'property') {
+      const row = this.buildDefTargetProp(def)
+      if (row) rows.push(row)
+    }
+    return rows
+  }
+
+  /**
+   * **单位**（`_unit`）：数值显示的后缀标注（如「杯」），与画法正交、只影响显示（值仍是裸数）。
+   *
+   * 时长派生在场时不画这一行（下方组装处判）：那时数值按量级自动换算显示，
+   * 再贴手配后缀就是「90 小时」式误读。统计的量纲继承在行派生里自动完成，这里只管手配本身。
+   * 写侧静默拒绝坏值（超长）：输入框跟着被接受的形状走，不留「填了没存」的假象。
+   */
+  private buildDefUnit(def: Block): HTMLElement | null {
+    if (propKindOf(def) !== 'number') return null
+    const raw = def.props?.[UNIT_PROP]
+    const current = isUnitValue(raw) ? raw.trim() : ''
+    const input = document.createElement('input')
+    input.type = 'text'
+    input.className = 'prop-input'
+    input.dataset.defUnit = '1'
+    input.placeholder = t('ui.props.unit.placeholder')
+    input.setAttribute('aria-label', t('ui.props.unit.label'))
+    input.value = current
+    input.addEventListener('change', () => {
+      const text = input.value.trim()
+      if (text !== '' && !isUnitValue(text)) {
+        input.value = current
+        return
+      }
+      this.deps.setUnit(def.id, text === '' ? null : text)
+    })
+    const row = labeledRow('prop-def-unit', t('ui.props.unit.label'), input)
+    return this.withLabelHint(row, t('ui.props.unit.hint'))
   }
 
   /**
@@ -421,6 +553,7 @@ export class DefConfigSection {
    * 所以界面这里只列注册表里的值，不给手填。
    */
   private buildProgressStyle(def: Block): HTMLElement {
+    const fmt = formatOf(def)
     const sel = pickOne({
       className: 'prop-input',
       options: [
@@ -428,8 +561,12 @@ export class DefConfigSection {
         { value: 'progress', label: t('ui.props.style.progress') },
         { value: 'ring', label: t('ui.props.style.ring') },
         { value: 'dots', label: t('ui.props.style.dots') },
+        // 时长公式未选画法时写侧盖的 duration 就是当前值：列出来可选回去，
+        // 不让下拉在「没选」与「写侧盖的」之间对不上（选别的画法即离开自动单位裸数读法，
+        // 时长语义仍由公式派生、数字照样按自动单位格式化）。
+        ...(fmt === 'duration' ? [{ value: 'duration', label: t('ui.props.style.duration') }] : []),
       ],
-      value: formatOf(def) ?? 'plain',
+      value: fmt ?? 'plain',
     })
     sel.dataset.defStyle = '1'
     sel.addEventListener('change', () => this.deps.setFormat(def.id, sel.value))
@@ -548,18 +685,32 @@ export class DefConfigSection {
     )
     if (computeGroup) out.push(computeGroup)
 
-    // 「怎么呈现」组：目标值 + 画法（同一份进度的满格线和视觉编码），后读「怎么画」。
-    // 只对 number 定义成立（target／进度画法都只属于 number）；
-    // 计算态藏画法下拉：时长结果走 duration 自动单位（写侧盖的格式就是它的画法），
-    // 其余公式结果是裸数——画法下拉列的 progress/ring/dots 对它没有意义，不留一个点了没用的下拉。
+    // 「怎么呈现」组：目标（常数／属性两来源）+ 画法（同一份进度的满格线和视觉编码），后读「怎么画」。
+    // 只对 number 定义成立（target／进度画法都只属于 number）；四种来源共用这一组——
+    // 来源答「值从哪来」，目标答「跟什么比」，画法答「怎么画」，三轴正交不互相藏下拉。
+    // 时长公式的自动单位不占画法格：没选画法时写侧盖 duration（裸数自动单位），
+    // 选了条／环／点阵就画那个、数字仍按自动单位格式化（行派生 `duration` 标记）。
     if (isNumber) {
       const present: HTMLElement[] = []
       // 比率的值已是 0..1（满格天然是 1），填目标是无效配置——渲染时 detail 也优先于 target
       if (mode !== 'ratio') {
-        const target = this.buildDefTarget(def)
-        if (target) present.push(target)
+        present.push(...this.buildTargetRows(def))
+        // 单位行：时长派生在场时不给（自动量级与手配后缀二选一，见 buildDefUnit）；
+        // 判据与行派生 `isDurationField` 同一份形状（公式结果是否时长 / 格式是否 duration），
+        // 不在这里另发明一档。
+        const durationDerived =
+          formatOf(def) === 'duration' ||
+          (mode === 'formula' &&
+            formulaIsDuration(formula, (id) => {
+              const d = this.deps.defs().find((x) => x.id === id)
+              return d ? propKindOf(d) : undefined
+            }))
+        if (!durationDerived) {
+          const unit = this.buildDefUnit(def)
+          if (unit) present.push(unit)
+        }
       }
-      if (mode !== 'formula') present.push(this.buildProgressStyle(def))
+      present.push(this.buildProgressStyle(def))
       const presentGroup = this.configGroup(t('ui.props.defGroup.present'), present)
       if (presentGroup) out.push(presentGroup)
     }

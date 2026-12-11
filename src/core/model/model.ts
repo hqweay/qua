@@ -418,6 +418,16 @@ export type SystemPropId =
    * 住在定义块上、显示时用；不进值、不落进成员的 `props`。
    */
   | '_target'
+  /**
+   * 字段的**目标属性**：比较分母取同块另一条属性的值（块级事实，如计划工时）；
+   * 与 `_target`（定义级常数）互斥二选一，解析在行派生 `targetValueOf`。
+   */
+  | '_targetProp'
+  /**
+   * 字段的**单位**：数值显示的后缀标注（如「杯」），与画法 `_format` 正交；只影响显示，
+   * 值层永远是裸数。有效单位在行派生解析（手配优先、时长自动、统计继承源）。
+   */
+  | '_unit'
   | '_fieldDefs'
   /**
    * **声明的显示过滤**（见 `core/props.ts` 的 `hiddenFieldIds`）：`_fieldDefs` 的子集，

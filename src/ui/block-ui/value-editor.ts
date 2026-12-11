@@ -1204,6 +1204,16 @@ export function makeCellEditor(
   } else {
     input.addEventListener('change', commitInput)
   }
+  // 单位后缀在输入框外（值仍是裸数进模型；时长自动档不走这里——它在只读件里换算显示）
+  if (kind === 'number' && row.unit) {
+    const wrap = document.createElement('span')
+    wrap.className = 'prop-number-wrap'
+    const suffix = document.createElement('span')
+    suffix.className = 'prop-unit'
+    suffix.textContent = row.unit
+    wrap.append(input, suffix)
+    return wrap
+  }
   return input
 }
 

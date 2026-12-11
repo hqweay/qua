@@ -36,6 +36,8 @@ import {
   readField,
   readRollup,
   readFormula,
+  effectiveUnitOf,
+  targetValueOf,
   stampTimeMs,
   type FieldTable,
 } from '../../core/index.ts'
@@ -1257,6 +1259,8 @@ function cellRow(
   const value = read ? read.value : record.values[propId]
   const kind = def ? propKindOf(def) : 'text'
   const fmt = def ? formatOf(def) : undefined
+  const target = fields ? targetValueOf(block, propId, fields) : undefined
+  const effUnit = fields ? effectiveUnitOf(def, fields, propId) : {}
   const row: FieldRow = {
     propId,
     label: def ? propLabel(def) || propId : propId,
@@ -1265,6 +1269,9 @@ function cellRow(
     cardinality: def ? cardinalityOf(def) : 'one',
     value,
     ...(read?.detail ? { detail: read.detail } : {}),
+    ...(target !== undefined ? { target } : {}),
+    ...(effUnit.duration ? { duration: true as const } : {}),
+    ...(effUnit.unit !== undefined ? { unit: effUnit.unit } : {}),
     ...(rollup ? { rollup: true as const } : {}),
     ...(formula ? { formula: true as const } : {}),
     filled: read ? read.declared : hasValue(block, propId),

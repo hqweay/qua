@@ -624,6 +624,20 @@ export interface App {
    */
   setPropTarget(defId: string, target: number | null): void
   /**
+   * 写/摘定义**的进度目标属性**（`_targetProp`）：分母取同块另一条属性的值（块级事实）。
+   *
+   * 只对 `number` 定义成立；源须是单值 number 定义且不是自己；与常数 `_target` 互斥
+   * （写一条摘另一条）。`null` ＝ 摘键。
+   */
+  setPropTargetProp(defId: string, targetPropId: string | null): void
+  /**
+   * 写/摘定义**的单位**（`_unit`）：数值显示的后缀标注（如「杯」），与画法正交、只影响显示。
+   *
+   * 只对 `number` 定义成立；非空修剪后至多 16 字才写，`null`/空白 ＝ 摘键。
+   * 时长自动档在场时本行在界面上不出现（那时数值按量级换算显示，贴后缀会说谎）。
+   */
+  setPropUnit(defId: string, unit: string | null): void
+  /**
    * 写/摘定义的**汇总来源**（`_rollup`）：值由一批子块折叠出来、读时算、不落盘。
    *
    * 只对 `number` 定义成立；形状由命令层验（`parseRollup`），坏值不写。
