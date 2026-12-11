@@ -56,6 +56,7 @@ export const EN3 = {
   'ui.calendar.mode.year': 'Year',
   'ui.calendar.mode.week': 'Week',
   'ui.calendar.mode.day': 'Day',
+  'ui.calendar.jumpTip': 'Pick a date',
   'ui.calendar.start': 'Start time',
   'ui.calendar.end': 'End time',
   'ui.calendar.endNone': 'None (points only)',

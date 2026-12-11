@@ -50,6 +50,16 @@ export interface ViewCalendarDeps {
   /** 热力格里点一天 → 落锚并切到日视图（配置写口在装配层；派生栏写镜头，见 QueryView 的 setMode 分支） */
   setMode: (mode: CalendarMode) => void
   /**
+   * 抬头日期快跳（可选）：在锚点元素上开日期选择弹窗（粒度段＋月网格共用原语），
+   * 选完以所选粒度落锚跳转。弹窗的开关/定位/关闭归装配层（Layers），这里只报意图。
+   */
+  openDatePicker?: (
+    anchorEl: HTMLElement,
+    initialDate: string,
+    initialMode: CalendarMode,
+    onPick: (date: string, mode: CalendarMode) => void,
+  ) => void
+  /**
    * 锚日的会话盒（可选）：派生栏切一次镜头就重建整台视图宿主，锚日住在实例字段里
    * 会被重建吞掉（点 11 月的格子、落到今天的日视图）。装配层给一格跨重建的盒子，
    * 锚读它、写它；真实视图不给（实例字段即够）。
@@ -126,9 +136,7 @@ export class ViewCalendar {
       }
     }
 
-    // 年抬头带总量（格子计数之和）：与格内数字、行末月合计同一口径，抬头即能答「这一年有多少」
-    const yearTotal = [...byDay.values()].reduce((s, list) => s + list.length, 0)
-    this.root.appendChild(this.head(mode, yearTotal))
+    this.root.appendChild(this.head(mode))
     const showUndated = undated.length > 0 && cfg.showUndated !== false
     // 一段空白网格加上「下面还有很多条」是最难读懂的局面：先把无日期的记录摆到眼前
     if (byDay.size === 0 && showUndated) {
@@ -152,7 +160,7 @@ export class ViewCalendar {
     return box
   }
 
-  private head(mode: CalendarMode, yearTotal = 0): HTMLElement {
+  private head(mode: CalendarMode): HTMLElement {
     const head = document.createElement('div')
     head.className = 'vc-head'
     const prev = document.createElement('button')
@@ -164,13 +172,24 @@ export class ViewCalendar {
       this.anchor = shiftAnchor(this.anchor, mode, -1)
       this.render()
     })
-    const title = document.createElement('span')
+    // 标题即快跳入口：点它开日期选择弹窗（任意日期 × 任意粒度一次跳）。标题只报「现在看哪段」，
+    // 总量不进标题——月合计列已答「哪月多少」，年总计与列相加即可，标题位留给切换本身。
+    const title = document.createElement('button')
+    title.type = 'button'
     title.className = 'vc-title'
     title.textContent =
-      mode === 'year' ? (yearTotal > 0 ? `${this.anchor.slice(0, 4)} · ${yearTotal}` : this.anchor.slice(0, 4))
+      mode === 'year' ? this.anchor.slice(0, 4)
         : mode === 'month' ? this.anchor.slice(0, 7)
           : mode === 'week' ? `${weekStartOf(this.anchor)} ~ ${shiftISO(weekStartOf(this.anchor), 6)}`
             : this.anchor
+    title.dataset.tip = t('ui.calendar.jumpTip')
+    title.setAttribute('aria-label', t('ui.calendar.jumpTip'))
+    title.addEventListener('click', () => {
+      this.deps.openDatePicker?.(title, this.anchor, mode, (date, pickedMode) => {
+        this.anchor = date
+        this.deps.setMode(pickedMode)
+      })
+    })
     const next = document.createElement('button')
     next.type = 'button'
     next.className = 'vc-nav'
@@ -232,8 +251,8 @@ export class ViewCalendar {
   /**
    * 年＝12 行 × 31 列的热力格；点一天落锚并切到日视图。
    *
-   * 数量三层同口径（都是格内计数、记录跨天按天重复计，与格子相加自洽，不按块去重）：
-   * 有值的格印计数、行末月合计列、抬头印年总计——「哪月最忙」「今年有多少」扫一眼可答，
+   * 数量两层同口径（都是格内计数、记录跨天按天重复计，与格子相加自洽，不按块去重）：
+   * 有值的格印计数、行末月合计列——「哪月最忙」扫一眼可答（年总量是列之和，不必在抬头重复），
    * 不必逐格悬停。合计在行末成列（表格惯例：身份｜数据｜合计三分区，合计竖着扫）；
    * 单张 grid 下合计列按最宽合计定宽、12 行共享，31 天的行不被单独挤压（格子等分剩余宽）。
    * 格子底色等级不变（固定档位、逐年可比），数字是精确值、底色是粗扫。

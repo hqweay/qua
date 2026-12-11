@@ -20,6 +20,8 @@ import { monthCells, shiftMonth } from '../views/view-calendar.ts'
 import { renderIcon } from '../../view/icons.ts'
 
 export interface MonthGridOpts {
+  /** 初始显示的月份（`YYYY-MM-DD` 或 `YYYY-MM`）；缺省＝本月。跳转类入口从当前锚月开窗，不从今天开 */
+  initial?: string
   /** 点某天（拿原始事件：卡要用修饰键算落点，选择器不需要） */
   onPick: (date: string, e: MouseEvent) => void
   outOfMonth: 'blank' | 'dim'
@@ -41,7 +43,7 @@ export function monthGrid(opts: MonthGridOpts): MonthGrid {
   el.className = 'cal'
 
   /** 当前显示的月份（`YYYY-MM`；视图状态，不入库：翻月是本次查看的一部分，不是配置） */
-  let cursor = todayISO().slice(0, 7)
+  let cursor = (opts.initial ?? todayISO()).slice(0, 7)
 
   const head = document.createElement('div')
   head.className = 'cal-head'

@@ -145,6 +145,7 @@ import { ViewListTable } from '../views/view-list-table.ts'
 import { ViewTable, type TableNamePrompt, type TablePasteRequest } from '../views/view-table.ts'
 import { ViewGrouped } from '../views/view-grouped.ts'
 import type { OpenDirMenu } from '../chrome/dir-pick.ts'
+import { datePicker } from '../overlay/date-picker.ts'
 
 /**
  * 分组下拉里「按一级子块」的那一项（**UI-only 哨兵**）。
@@ -2682,6 +2683,26 @@ export class ViewHost {
           today: () => this.deps.today?.() ?? todayISO(),
           refLabel: (id) => this.deps.refLabel(id),
           anchorRef: this.deps.derived?.calendarAnchor,
+          // 抬头快跳：共用日期选择弹窗原语（粒度段＋月网格），开关/定位走镜头浮层同一条路
+          openDatePicker: (anchorEl, initialDate, initialMode, onPick) => {
+            this.deps.openLens?.({
+              render: (host) => {
+                host.appendChild(
+                  datePicker({
+                    initial: initialDate,
+                    scale: initialMode,
+                    onPick: (date, pickedMode) => {
+                      onPick(date, pickedMode ?? initialMode)
+                      this.deps.closeLens?.()
+                    },
+                  }),
+                )
+              },
+              anchor: anchorEl.getBoundingClientRect(),
+              trigger: anchorEl,
+              placement: this.deps.surface === 'dock' ? 'left' : 'below',
+            })
+          },
           setMode: (mode) => {
             const cfg = this.view?.calendar
             if (!cfg) return

@@ -1286,6 +1286,7 @@ export const MSG = {
   'ui.calendar.mode.year': '年',
   'ui.calendar.mode.week': '周',
   'ui.calendar.mode.day': '日',
+  'ui.calendar.jumpTip': '选择日期',
   'ui.calendar.start': '起始时间',
   'ui.calendar.end': '结束时间',
   'ui.calendar.endNone': '无（只画点）',

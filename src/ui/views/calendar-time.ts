@@ -26,15 +26,15 @@ export interface CalendarTimeDeps {
   openDirMenu: OpenDirMenu
 }
 
-/** 按粒度升序排：位置即大小（日→周→月→年），不用认字也知道哪边更粗。 */
-const MODES: readonly CalendarMode[] = ['day', 'week', 'month', 'year']
+/** 按粒度升序排：位置即大小（日→周→月→年），不用认字也知道哪边更粗。日期跳转弹窗共用同一份序。 */
+export const CALENDAR_MODES: readonly CalendarMode[] = ['day', 'week', 'month', 'year']
 
 export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): void {
   const mode = deps.value.mode ?? 'month'
 
   const seg = document.createElement('div')
   seg.className = 'vopt-seg'
-  for (const value of MODES) {
+  for (const value of CALENDAR_MODES) {
     const b = document.createElement('button')
     b.type = 'button'
     b.className = 'ui-btn vopt-seg-btn'

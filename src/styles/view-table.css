@@ -1249,7 +1249,12 @@ button.queryview-chip:hover {
   font-weight: var(--ui-fw-medium);
   color: var(--ui-text);
   font-variant-numeric: tabular-nums;
+  padding: 0 var(--ui-gap-1);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
 }
+.vc-title:hover { color: var(--ui-accent); }
 .vc-nav {
   padding: 0 var(--ui-gap-2);
   border: 0;

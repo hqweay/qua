@@ -24187,7 +24187,7 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   assert(year.valued > 0, `前置：翻到的年份应至少有一天有值：${JSON.stringify(year)}`)
   assert(year.badText === 0 && year.emptyWithText === 0, `有值格印计数、空值格不印：${JSON.stringify(year)}`)
   assert(year.totalSum === year.cellSum, `月合计之和应等于格计数之和：${JSON.stringify(year)}`)
-  assert(year.title.includes(String(year.cellSum)), `抬头应带年总计：${JSON.stringify(year)}`)
+  assert(year.title === '2026', `年抬头只报年份、不带总数（总量在月合计列里）：${JSON.stringify(year)}`)
   assert(year.tabbable === 1, `键盘网格应只有一个 Tab 停靠点：${JSON.stringify(year)}`)
   assert(year.aligned, `每月首格列应对齐（单张 grid 共享列宽）：${JSON.stringify(year)}`)
   const focusDate = () =>
@@ -24260,6 +24260,27 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   await page.waitForTimeout(450)
   const weekDrill = await page.evaluate(() => document.querySelector('.vc-title')?.textContent ?? '')
   assert(weekDrill === weekHeads[2], `点周列头应落锚该列进日视图：${weekHeads[2]} → ${weekDrill}`)
+  // 抬头快跳：点标题开日期选择弹窗（粒度段＋月网格共用原语），选年粒度点任意日期一次跳
+  await page.locator('.vc-title').click()
+  await page.waitForSelector('.datepick .cal-cell[data-date]', { timeout: 4000 })
+  const pick = await page.evaluate(() => {
+    const cell = document.querySelector('.datepick .cal-cell[data-date]')
+    const seg = [...document.querySelectorAll('.datepick .vopt-seg-btn')].map((b) => (b.textContent ?? '').trim())
+    return { date: cell?.dataset.date ?? '', seg }
+  })
+  assert(pick.date !== '' && pick.seg.join('/') === '日/周/月/年', `快跳弹窗应有粒度段与月网格：${JSON.stringify(pick)}`)
+  await page.evaluate(() => {
+    const b = [...document.querySelectorAll('.datepick .vopt-seg-btn')].find((x) => (x.textContent ?? '').trim() === '年')
+    b?.click()
+  })
+  await page.locator(`.datepick .cal-cell[data-date="${pick.date}"]`).click()
+  await page.waitForTimeout(450)
+  const jumped = await page.evaluate(() => ({
+    title: document.querySelector('.vc-title')?.textContent ?? '',
+    popover: document.querySelectorAll('.popover').length,
+  }))
+  assert(jumped.title === pick.date.slice(0, 4), `快跳到年月粒度应落锚该日所在年：${pick.date} → ${JSON.stringify(jumped)}`)
+  assert(jumped.popover === 0, `选完弹窗应关：${JSON.stringify(jumped)}`)
 
   // ④ 换看法不重查：条数一直是冻结出来的那一批
   assert((await countOf()) === rowsBefore, `切换布局不该重查：${rowsBefore} → ${await countOf()}`)
