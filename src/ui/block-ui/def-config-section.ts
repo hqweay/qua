@@ -185,9 +185,6 @@ export class DefConfigSection {
     if (card) config.appendChild(card)
     const fmt = this.buildDefFormat(def)
     if (fmt) config.appendChild(fmt)
-    // 目标值是配置（比较基准），跟格式贴在一起：改完所有展示这一栏的块重画
-    const target = this.buildDefTarget(def)
-    if (target) config.appendChild(target)
     // `ref` 的候选域：只对 ref 定义出现（别的 kind 没有「候选」这回事）
     const refDomain = this.buildRefDomain(def)
     if (refDomain) config.appendChild(refDomain)
@@ -453,7 +450,12 @@ export class DefConfigSection {
     modeValue.className = 'prop-def-rollup-source'
     modeValue.append(modeSel, sectionInfo(t('ui.props.rollup.hint')))
     rows.push(labeledRow('prop-def-rollup', t('ui.props.rollup.label'), modeValue))
-
+    // 目标值回答「满格算多少」，与来源同一问；比率的值已是 0..1（满格天然是 1），
+    // 给它填目标是无效配置——渲染时 detail 也优先于 target，留着就是骗人的死控件。
+    if (mode !== 'ratio') {
+      const target = this.buildDefTarget(def)
+      if (target) rows.push(target)
+    }
     if (spec && mode === 'stat') rows.push(...this.buildRollupStatRows(def, spec))
     if (spec && mode === 'ratio') rows.push(...this.buildRollupRatioRows(def, spec))
     return rows
