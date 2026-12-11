@@ -113,7 +113,9 @@ export class ViewCalendar {
       }
     }
 
-    this.root.appendChild(this.head(mode))
+    // 年抬头带总量（格子计数之和）：与格内数字、行末月合计同一口径，抬头即能答「这一年有多少」
+    const yearTotal = [...byDay.values()].reduce((s, list) => s + list.length, 0)
+    this.root.appendChild(this.head(mode, yearTotal))
     const showUndated = undated.length > 0 && cfg.showUndated !== false
     // 一段空白网格加上「下面还有很多条」是最难读懂的局面：先把无日期的记录摆到眼前
     if (byDay.size === 0 && showUndated) {
@@ -137,7 +139,7 @@ export class ViewCalendar {
     return box
   }
 
-  private head(mode: CalendarMode): HTMLElement {
+  private head(mode: CalendarMode, yearTotal = 0): HTMLElement {
     const head = document.createElement('div')
     head.className = 'vc-head'
     const prev = document.createElement('button')
@@ -152,7 +154,7 @@ export class ViewCalendar {
     const title = document.createElement('span')
     title.className = 'vc-title'
     title.textContent =
-      mode === 'year' ? this.anchor.slice(0, 4)
+      mode === 'year' ? (yearTotal > 0 ? `${this.anchor.slice(0, 4)} · ${yearTotal}` : this.anchor.slice(0, 4))
         : mode === 'month' ? this.anchor.slice(0, 7)
           : mode === 'week' ? `${weekStartOf(this.anchor)} ~ ${shiftISO(weekStartOf(this.anchor), 6)}`
             : this.anchor
@@ -206,9 +208,18 @@ export class ViewCalendar {
     this.root.appendChild(grid)
   }
 
-  /** 年＝12 行 × 31 列的热力格；点一天落锚并切到日视图 */
+  /**
+   * 年＝12 行 × 31 列的热力格；点一天落锚并切到日视图。
+   *
+   * 数量三层同口径（都是格内计数、记录跨天按天重复计，与格子相加自洽，不按块去重）：
+   * 有值的格印计数、行末印月合计、抬头印年总计——「哪月最忙」「今年有多少」扫一眼可答，
+   * 不必逐格悬停。格子底色等级不变（固定档位、逐年可比），数字是精确值、底色是粗扫。
+   *
+   * 键盘：整格是键盘网格，单停靠点（roving tabindex，锚日格进 Tab 序）＋方向键走格、
+   * Home/End 到行首尾。365 个按钮逐个 Tab 是键盘地狱；按钮的 Enter/Space 仍是原有
+   * click（落锚切日视图）。（整视图重渲染后焦点丢失是既有行为，不为它另补恢复链。）
+   */
   private renderYear(days: readonly string[], byDay: ReadonlyMap<string, DayItem[]>): void {
-
     const wrap = document.createElement('div')
     wrap.className = 'vc-years'
     for (let m = 1; m <= 12; m++) {
@@ -218,13 +229,17 @@ export class ViewCalendar {
       label.className = 'vc-year-month'
       label.textContent = String(m)
       row.appendChild(label)
+      let monthTotal = 0
       for (const day of days.filter((d) => Number(d.slice(5, 7)) === m)) {
         const n = byDay.get(day)?.length ?? 0
+        monthTotal += n
         const cell = document.createElement('button')
         cell.type = 'button'
         cell.className = 'vc-year-day'
         cell.dataset.date = day
         cell.dataset.level = String(n === 0 ? 0 : n <= 2 ? 1 : n <= 5 ? 2 : n <= 10 ? 3 : 4)
+        if (n > 0) cell.textContent = String(n)
+        cell.tabIndex = day === this.anchor ? 0 : -1
         if (day === this.deps.today()) cell.dataset.today = '1'
         cell.dataset.tip = `${day} · ${n}`
         cell.setAttribute('aria-label', cell.dataset.tip)
@@ -234,8 +249,38 @@ export class ViewCalendar {
         })
         row.appendChild(cell)
       }
+      if (monthTotal > 0) {
+        const total = document.createElement('span')
+        total.className = 'vc-year-total'
+        total.textContent = String(monthTotal)
+        total.setAttribute('aria-hidden', 'true')
+        row.appendChild(total)
+      }
       wrap.appendChild(row)
     }
+    wrap.addEventListener('keydown', (e) => {
+      const t = e.target as HTMLElement
+      if (!(t instanceof HTMLElement) || !t.classList.contains('vc-year-day')) return
+      const day = t.dataset.date ?? ''
+      let targetDay: string | null = null
+      if (e.key === 'Home' || e.key === 'End') {
+        const monthDays = days.filter((d) => d.slice(0, 7) === day.slice(0, 7))
+        targetDay = e.key === 'Home' ? (monthDays[0] ?? null) : (monthDays[monthDays.length - 1] ?? null)
+      } else {
+        const delta = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 7, ArrowUp: -7 }[e.key]
+        if (delta === undefined) return
+        targetDay = shiftISO(day, delta)
+      }
+      if (!targetDay || !days.includes(targetDay)) return
+      const cell = wrap.querySelector<HTMLElement>(`[data-date="${targetDay}"]`)
+      if (!cell) return
+      wrap.querySelectorAll('.vc-year-day').forEach((c) => {
+        ;(c as HTMLElement).tabIndex = -1
+      })
+      cell.tabIndex = 0
+      cell.focus()
+      e.preventDefault()
+    })
     this.root.appendChild(wrap)
   }
 

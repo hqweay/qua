@@ -1326,16 +1326,23 @@ button.queryview-chip:hover {
   font-size: var(--ui-fs-xs);
 }
 
-/* 年：热力格只回答密度，点一天落到那一日 */
+/*
+  年：热力格回答密度与量级——有值的格印计数、行末印月合计（见 renderYear），
+  点一天落到那一日。梯度底色走 token 三档（不再用元素 opacity：它会连格内数字一起压淡）。
+*/
 .vc-years { display: flex; flex-direction: column; gap: var(--ui-gap-1); }
-.vc-year-row { display: grid; grid-template-columns: 1.25rem repeat(31, minmax(0, 1fr)); gap: 2px; align-items: center; }
+.vc-year-row { display: grid; grid-template-columns: 1.25rem repeat(31, minmax(0, 1fr)) auto; gap: 2px; align-items: center; }
 .vc-year-month { color: var(--ui-text-tertiary); font-size: var(--ui-fs-2xs); font-variant-numeric: tabular-nums; }
-.vc-year-day { aspect-ratio: 1; min-width: 0; padding: 0; border: 0; border-radius: 2px; background: var(--ui-surface-sunken); cursor: pointer; }
-.vc-year-day[data-level='1'] { background: var(--ui-accent-soft); opacity: .45; }
-.vc-year-day[data-level='2'] { background: var(--ui-accent-soft); opacity: .65; }
-.vc-year-day[data-level='3'] { background: var(--ui-accent-soft); opacity: .85; }
-.vc-year-day[data-level='4'] { background: var(--ui-accent); }
+.vc-year-total { color: var(--ui-text-tertiary); font-size: var(--ui-fs-2xs); font-variant-numeric: tabular-nums; text-align: right; padding-inline-start: var(--ui-gap-1); }
+.vc-year-day { aspect-ratio: 1; min-width: 0; padding: 0; border: 0; border-radius: 2px; background: var(--ui-surface-sunken); cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: var(--ui-fs-2xs); font-weight: var(--ui-fw-medium); font-variant-numeric: tabular-nums; line-height: 1; }
+.vc-year-day[data-level='1'] { background: var(--ui-heat-1); }
+.vc-year-day[data-level='2'] { background: var(--ui-heat-2); }
+.vc-year-day[data-level='3'] { background: var(--ui-heat-3); }
+.vc-year-day[data-level='4'] { background: var(--ui-accent); color: var(--ui-text-inverse); }
 .vc-year-day[data-today='1'] { outline: 1px solid var(--ui-accent); }
+/* 整格是键盘网格的一格（roving tabindex）：焦点格要有比「今天」描边更强的一圈，
+   否则键盘用户分不出焦点格与今天格（两个状态不能共用同一枚信号） */
+.vc-year-day:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
 
 /* 周/日：全天行与小时轴分开，日粒度值不假装发生在零点 */
 .vc-lanes { --vc-gutter: 2.75rem; display: flex; flex-direction: column; gap: var(--ui-gap-1); }

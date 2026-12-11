@@ -24094,6 +24094,81 @@ await check('T190 卡片两副面孔（看板／画廊）：就地编辑；换�
   assert(cal.days === 42, `月网格应有 42 格（6 周 × 7 天）：${JSON.stringify(cal)}`)
   assert(cal.today === 1, `今天要有描边（一个月里只有一格）：${JSON.stringify(cal)}`)
 
+  // ③b 年视图：有值格印计数、月合计与抬头年总计同口径、键盘网格单停靠＋方向键走格
+  const calCfg = await page.evaluate((id) => {
+    const blk = window.__qua.__editor.store.find(id)
+    const v = (blk?.props?._views ?? []).find((x) => x.kind === 'calendar')
+    return {
+      viewId: v?.id ?? '',
+      dateBy: v?.calendar?.dateBy ?? '',
+      endBy: v?.calendar?.endBy ?? null,
+      pointBy: v?.calendar?.pointBy ?? null,
+    }
+  }, qid)
+  assert(calCfg.viewId && calCfg.dateBy, `前置：日历看法的时间轴应已建：${JSON.stringify(calCfg)}`)
+  // 默认日期列（落地日期）这批任务恰好没值、全是无日期记录——年视图断言改走「创建于」列，
+  // 种子创建时间在固定年份（SEED_AT），按年份差往回翻到那一年（别让用例随年份过期）
+  await page.evaluate(
+    (args) =>
+      window.__qua.invoke('core.view/set-calendar', {
+        owner: { kind: 'block', blockId: args.id },
+        viewId: args.viewId,
+        dateBy: 'created',
+        endBy: args.endBy,
+        pointBy: args.pointBy,
+        mode: 'year',
+      }),
+    { id: qid, ...calCfg },
+  )
+  await page.waitForTimeout(450)
+  const stepsBack = Math.max(
+    0,
+    Number((await page.evaluate(() => document.querySelector('.vc-title')?.textContent ?? '0')).slice(0, 4)) - 2026,
+  )
+  for (let i = 0; i < stepsBack; i++) {
+    await page.locator('.vc-head .vc-nav').first().click()
+    await page.waitForTimeout(350)
+  }
+  const year = await page.evaluate(() => {
+    const cells = [...document.querySelectorAll('.vc-year-day')]
+    const valued = cells.filter((c) => c.dataset.level !== '0')
+    const cellSum = valued.reduce((s, c) => s + Number(c.textContent ?? 0), 0)
+    const totals = [...document.querySelectorAll('.vc-year-total')].map((t) => Number(t.textContent ?? 0))
+    return {
+      rows: document.querySelectorAll('.vc-year-row').length,
+      cells: cells.length,
+      valued: valued.length,
+      badText: valued.filter((c) => !/^\d+$/.test((c.textContent ?? '').trim())).length,
+      emptyWithText: cells.filter((c) => c.dataset.level === '0' && (c.textContent ?? '').trim() !== '').length,
+      cellSum,
+      totalSum: totals.reduce((s, t) => s + t, 0),
+      title: document.querySelector('.vc-title')?.textContent ?? '',
+      tabbable: cells.filter((c) => c.tabIndex === 0).length,
+    }
+  })
+  assert(year.rows === 12 && (year.cells === 365 || year.cells === 366), `年视图应为 12 行整年格：${JSON.stringify(year)}`)
+  assert(year.valued > 0, `前置：翻到的年份应至少有一天有值：${JSON.stringify(year)}`)
+  assert(year.badText === 0 && year.emptyWithText === 0, `有值格印计数、空值格不印：${JSON.stringify(year)}`)
+  assert(year.totalSum === year.cellSum, `月合计之和应等于格计数之和：${JSON.stringify(year)}`)
+  assert(year.title.includes(String(year.cellSum)), `抬头应带年总计：${JSON.stringify(year)}`)
+  assert(year.tabbable === 1, `键盘网格应只有一个 Tab 停靠点：${JSON.stringify(year)}`)
+  const focusDate = () =>
+    page.evaluate(() => {
+      const a = document.activeElement
+      return a instanceof HTMLElement && a.classList.contains('vc-year-day') ? (a.dataset.date ?? '') : ''
+    })
+  await page.evaluate(() => document.querySelector('.vc-year-day[tabindex="0"]')?.focus())
+  const beforeDate = await focusDate()
+  await page.keyboard.press('ArrowRight')
+  await page.waitForTimeout(150)
+  let afterDate = await focusDate()
+  if (afterDate === beforeDate) {
+    await page.keyboard.press('ArrowLeft')
+    await page.waitForTimeout(150)
+    afterDate = await focusDate()
+  }
+  assert(beforeDate !== '' && afterDate !== '' && afterDate !== beforeDate, `方向键应把焦点移到相邻格：${beforeDate} → ${afterDate}`)
+
   // ④ 换看法不重查：条数一直是冻结出来的那一批
   assert((await countOf()) === rowsBefore, `切换布局不该重查：${rowsBefore} → ${await countOf()}`)
 
