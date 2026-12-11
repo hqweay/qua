@@ -319,17 +319,21 @@ export function createEditorEvents(deps: EditorEventsDeps) {
       },
       pickIcon: caps.pickIcon,
       // 日期弹窗（与斜杠菜单「日期」同一 monthGrid 原语）：锚到值格元素本身，滚动时浮层跟着走
-      pickDate: (anchorEl, onPick) => {
+      pickDate: (anchorEl, onPick, initial) => {
         layers.openPopover(
-          (host) =>
+          (host) => {
+            // 与抬头快跳同一副外壳（见 .popover.datepick-pop 的复位）：同一原语、同一张脸
+            host.classList.add('datepick-pop')
             host.appendChild(
               datePicker({
+                ...(initial !== undefined ? { initial } : {}),
                 onPick: (date) => {
                   layers.closePopover()
                   onPick(date)
                 },
               }),
-            ),
+            )
+          },
           () => anchorEl.getBoundingClientRect(),
           undefined,
           { el: anchorEl },

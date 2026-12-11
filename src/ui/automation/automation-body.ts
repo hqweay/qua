@@ -74,8 +74,8 @@ export interface AutomationBodyDeps {
    * 选到 `''` ＝ 「没配图标」；「设图标」步骤的 `icon` 参数按缺键处理。
    */
   pickIcon(anchor: DOMRect, current: string, onPick: (icon: string) => void, trigger?: HTMLElement): void
-  /** 日期选择弹窗（装配层开浮层：月历网格，与斜杠菜单「日期」同一份原语）；锚点传元素本身，浮层跟着它走 */
-  pickDate(anchorEl: HTMLElement, onPick: (date: string) => void): void
+  /** 日期选择弹窗（装配层开浮层：月历网格，与斜杠菜单「日期」同一份原语）；锚点传元素本身，浮层跟着它走。`initial` 给当前值日期时从它所在月开窗 */
+  pickDate(anchorEl: HTMLElement, onPick: (date: string) => void, initial?: string): void
   /**
    * 在锚点元素处开自由内容浮层（装配层只负责开/关与跟随，内容归这里造）：
    * 偏移与时刻这类「刚在值格上点的编辑」必须贴着值格浮，不能甩到面板底部行内铺。
@@ -1118,11 +1118,18 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       } else if (row.id === '__now__') {
         withStep(step, (args) => ({ ...args, value: { from: 'now' } }))
       } else if (row.id === '__pick__') {
-        deps.pickDate(anchorEl, (date) => {
-          // datetime 目标日期只是形状的一半：时刻要用户给，不许默认零点（那是编造）
-          if (fmt === 'datetime') openTimeInput(step, date, anchorEl)
-          else withStep(step, (args) => ({ ...args, value: date }))
-        })
+        // 当前值本身是日期字面量时从它所在月开窗（改日期先看现值在哪个月）；表达式/引用来源没有日期可依
+        const cur = typeof step.args.value === 'string' ? step.args.value : ''
+        const initial = /^\d{4}-\d{2}-\d{2}/.test(cur) ? cur.slice(0, 10) : undefined
+        deps.pickDate(
+          anchorEl,
+          (date) => {
+            // datetime 目标日期只是形状的一半：时刻要用户给，不许默认零点（那是编造）
+            if (fmt === 'datetime') openTimeInput(step, date, anchorEl)
+            else withStep(step, (args) => ({ ...args, value: date }))
+          },
+          initial,
+        )
       } else if (row.id === '__literal__') {
         openValueInput(step, kind === 'number' ? 'number' : 'text')
       } else if (row.id === '__check__') {

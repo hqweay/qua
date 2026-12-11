@@ -944,7 +944,9 @@ export function setupPages(deps: PagesDeps) {
        * 选中即关；`onPick` 省略 ＝ 回命令面插引用（与 `openRefPicker` 的默认分发同一条分工）。
        */
       layers.openPopover(
-        (host) =>
+        (host) => {
+          // 与抬头快跳同一副外壳（见 .popover.datepick-pop 的复位）：日期选择只有一个脸
+          host.classList.add('datepick-pop')
           host.appendChild(
             datePicker({
               onPick: (date) => {
@@ -956,7 +958,8 @@ export function setupPages(deps: PagesDeps) {
                 deps.getRegistry().invoke('core.editor/insert-date-ref', { date }, 'menu', uiCtx())
               },
             }),
-          ),
+          )
+        },
         deps.getEd().caretRect(),
       ),
   }
