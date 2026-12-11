@@ -474,8 +474,13 @@ const isStringValue = (v: unknown): boolean => typeof v === 'string'
 export const PROP_KIND_SPECS: Readonly<Record<PropKind, PropKindSpec>> = {
   // 格式轴：plain（缺省）／url／email／phone —— 都在同一个字符串形状里
   text: { isValue: isStringValue, formats: ['plain', 'url', 'email', 'phone'], many: true },
-  // 按真数字存：排序与 gt/lt 的正确性是 kind 的第一职责；单位/小数位格式**未拍板**（原样放行）
-  number: { isValue: (v) => typeof v === 'number' && Number.isFinite(v), formats: [], many: true },
+  // number 的格式＝画法：plain（裸数，缺省）／progress（条）／ring（环）／dots（点阵）。
+  // 后三种都是同一份 value+target 的视觉编码，不是新值形状；画法只在「进度栏」有意义。
+  number: {
+    isValue: (v) => typeof v === 'number' && Number.isFinite(v),
+    formats: ['plain', 'progress', 'ring', 'dots'],
+    many: true,
+  },
   date: { isValue: isStringValue, formats: ['date', 'datetime'], many: false },
   checkbox: { isValue: (v) => typeof v === 'boolean', formats: [], many: false },
   // 值＝记录 id（不透明）；域住在定义块的 `_choices`

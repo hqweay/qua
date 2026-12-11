@@ -1,27 +1,59 @@
 /**
- * **汇总值的只读露面**：进度条 ＋ `2/8 · 25%`，或一个数。
+ * **进度值的只读露面**：条／环／点阵 ＋ `3/8 · 38%`，或一个数。
  *
  * 三个宿主共用（块下行／属性面板／表格格）：同一个值在一处画条、另一处画裸数，
- * 读者会以为它们读的不是同一格。汇总值由 `_rollup` 读时算出、不落盘、也不可手改，
+ * 读者会以为它们读的不是同一格。值由 `_rollup` 读时算出、不落盘、也不可手改，
  * 所以这里只画、不给控件。
  *
- * 窄容器降级：`2/8` 是**不可省的那一格**（`flex:none`），百分比是可回收的
- * （截断后全文在 `data-tip`／`aria-label` 里）——宽度不够时先让百分比让位，
- * 既不压碎分数，也不留半截数字。
+ * 三种画法是同一份读数的不同编码（格式轴 `progress`／`ring`／`dots`），
+ * 分数/百分比/空态/超目标的判断只有一份（`progressViewOf`），画法只管怎么摆。
+ * 窄容器降级：分数不缩、条先让宽、百分比最后整段走（全文留在 tip/aria）。
  */
 import type { FieldRow } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 
+/** 进度画法（number 的格式轴；`plain` 不进这里，它是裸数） */
+export type ProgressStyle = 'progress' | 'ring' | 'dots'
+
+/** 这一行用哪种画法：**没有 target 且没有 progress 格式就是裸数**（统一入口，三宿主共用） */
+export function progressStyleOf(row: FieldRow): ProgressStyle | undefined {
+  if (row.format === 'ring') return 'ring'
+  if (row.format === 'dots') return 'dots'
+  if (row.format === 'progress' || row.target !== undefined) return 'progress'
+  return undefined
+}
+
+/** 点阵降级阈值：目标超过这个数就画不下（点太密读不出个数），回退成条 */
+export const DOTS_MAX = 20
 
 /**
- * 这一行要不要画成进度。**一处判据，三个宿主共用**（文本投影／面板格／块下行）：
- * 进度格式（比率来源或手填 0..1）画进度；另外**配了目标值**也画——目标值就是满格线，
- * 它自身即「这栏按进度读」的声明，不必再绕 `_format` 一道。
- * 统计来源写 `_format: undefined`（避免把「平均 3.2 天」画成 320%），
- * 但配了目标后要画 `3/8`，这条判据正是为它开的口。
+ * 点阵的纯投影：亮几个、总共几个、要不要降级成条。**纯函数可单测**。
+ * 超额（`done > total`）时全亮——条也是画满，两者同一口径。
+ */
+export function dotsViewOf(view: ProgressView): { on: number; total: number; fallback: boolean } {
+  if (view.unavailable || view.total === undefined) return { on: 0, total: 0, fallback: false }
+  if (view.total > DOTS_MAX) return { on: 0, total: 0, fallback: true }
+  return { on: Math.min(view.done ?? 0, view.total), total: view.total, fallback: false }
+}
+
+/**
+ * 环的几何（纯投影）：dasharray = 已画弧长 + 剩余弧长。`ratio` 已被 `progressViewOf`
+ * 夹到 0..1（超额画满环），空态由调用方画空环。`r` 固定，周长 = 2πr。
+ */
+export function ringGeometryOf(view: ProgressView, r = 8.5): { dash: string; circumference: number } {
+  const circumference = 2 * Math.PI * r
+  const arc = view.unavailable ? 0 : (view.ratio ?? 0) * circumference
+  return { dash: `${arc.toFixed(2)} ${(circumference - arc).toFixed(2)}`, circumference }
+}
+
+
+/**
+ * 这一行要不要画成进度（三个宿主共用的薄包装）。真正的判据在 `progressStyleOf`——
+ * 进度格式（progress/ring/dots）或配了目标值都算进度；没配目标的统计仍是裸数
+ * （避免把「平均 3.2 天」画成 320%）。
  */
 export function isProgressRow(row: FieldRow): boolean {
-  return row.format === 'progress' || row.target !== undefined
+  return progressStyleOf(row) !== undefined
 }
 /** 可呈现的进度读数（值 ＋ 分数 ＋ 百分比的纯投影） */
 export interface ProgressView {
@@ -71,13 +103,12 @@ export function progressTextOf(p: ProgressView): string {
   return `${p.pct}%`
 }
 
-/**
- * 汇总值的只读元素：进度格式画条 ＋ 分数，数字统计画数。
- *
- * 属性面板与表格格直接吃它；块下行包一层自己的值容器再吃它——三处的画法只有这一份。
- */
+/** 只读露面元素：按格式路由到条／环／点阵，非进度走裸数 */
 export function renderComputedValue(row: FieldRow): HTMLElement {
-  if (isProgressRow(row)) return renderProgressValue(row)
+  const style = progressStyleOf(row)
+  if (style === 'ring') return renderRingValue(row)
+  if (style === 'dots') return renderDotsValue(row)
+  if (style === 'progress') return renderProgressValue(row)
   const box = document.createElement('span')
   box.className = 'prop-computed'
   if (row.pending) {
@@ -90,58 +121,111 @@ export function renderComputedValue(row: FieldRow): HTMLElement {
   return box
 }
 
-/**
- * 进度值（条 ＋ 分数／百分比）。
- *
- * 不可用（空域／待定）也画空轨＋「—」：条的槽位是进度字段的形状，数值到达时只填格、
- * 不凭空多出一截条（块下行里那一截就是前后字段的跳动）。「—」说明不可用，空轨只是槽位。
- * 待定与空域同形，靠 `prop-pending` 的呼吸提示区分（装载中 vs 已经没有）。
- */
-export function renderProgressValue(row: FieldRow): HTMLElement {
-  const view = progressViewOf(row.value, row.detail, row.target)
-  const text = progressTextOf(view)
+/** 三种画法共用的壳：tip/aria 恒等于文本，空态与待定的语义从 view+row 带出 */
+function progressBox(view: ProgressView, text: string, pending: boolean | undefined): HTMLElement {
   const box = document.createElement('span')
   box.className = 'prop-progress'
   box.dataset.tip = text
   box.setAttribute('aria-label', text)
   if (view.unavailable) {
     box.classList.add('prop-progress-empty')
-    if (row.pending) {
+    if (pending) {
       box.classList.add('prop-pending')
       box.setAttribute('aria-busy', 'true')
     }
-    const bar = document.createElement('span')
-    bar.className = 'prop-progress-bar'
-    bar.setAttribute('aria-hidden', 'true')
-    const fill = document.createElement('span')
-    fill.className = 'prop-progress-fill'
-    fill.style.width = '0%'
-    bar.appendChild(fill)
-    box.appendChild(bar)
+  }
+  return box
+}
+
+/** 分数＋百分比（条与环共用；点阵用分数即可，点本身已表达占比） */
+function appendReading(box: HTMLElement, view: ProgressView, text: string, withPct = true): void {
+  if (view.unavailable) {
     const frac = document.createElement('span')
     frac.className = 'prop-progress-frac'
     frac.textContent = text
     box.appendChild(frac)
-    return box
+    return
   }
-  const bar = document.createElement('span')
-  bar.className = 'prop-progress-bar'
-  bar.setAttribute('aria-hidden', 'true')
-  const fill = document.createElement('span')
-  fill.className = 'prop-progress-fill'
-  fill.style.width = `${view.pct ?? 0}%`
-  bar.appendChild(fill)
-  box.appendChild(bar)
   if (view.done !== undefined && view.total !== undefined) {
     const frac = document.createElement('span')
     frac.className = 'prop-progress-frac'
     frac.textContent = `${view.done}/${view.total}`
     box.appendChild(frac)
   }
-  const pct = document.createElement('span')
-  pct.className = 'prop-progress-pct'
-  // 百分比自带分隔符：它整段被收走时不会留下一个孤零零的「·」
-  pct.textContent = view.done !== undefined ? ` · ${view.pct}%` : `${view.pct}%`
-  box.appendChild(pct)
+  if (withPct) {
+    const pct = document.createElement('span')
+    pct.className = 'prop-progress-pct'
+    // 百分比自带分隔符：它整段被收走时不会留下一个孤零零的「·」
+    pct.textContent = view.done !== undefined ? ` · ${view.pct}%` : `${view.pct}%`
+    box.appendChild(pct)
+  }
+}
+
+/**
+ * 条（默认画法）。不可用也画空轨＋「—」：空轨是槽位形状，数值到达时只填格、
+ * 不凭空多出一截条（块下行里那一截就是前后字段的跳动）。
+ */
+export function renderProgressValue(row: FieldRow): HTMLElement {
+  const view = progressViewOf(row.value, row.detail, row.target)
+  const box = progressBox(view, progressTextOf(view), row.pending)
+  const bar = document.createElement('span')
+  bar.className = 'prop-progress-bar'
+  bar.setAttribute('aria-hidden', 'true')
+  const fill = document.createElement('span')
+  fill.className = 'prop-progress-fill'
+  fill.style.width = `${view.unavailable ? 0 : (view.pct ?? 0)}%`
+  bar.appendChild(fill)
+  box.appendChild(bar)
+  appendReading(box, view, progressTextOf(view))
+  return box
+}
+
+/**
+ * 环：占比一眼可见。几何走纯投影 `ringGeometryOf`（超额画满环、空态画空环），
+ * 与条共用同一份 view/读数——同一格不会在两种画法下给出不同数。
+ */
+export function renderRingValue(row: FieldRow): HTMLElement {
+  const view = progressViewOf(row.value, row.detail, row.target)
+  const box = progressBox(view, progressTextOf(view), row.pending)
+  box.classList.add('prop-progress-ring')
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('class', 'prop-ring')
+  svg.setAttribute('viewBox', '0 0 22 22')
+  svg.setAttribute('aria-hidden', 'true')
+  const r = 8.5
+  const bg = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+  bg.setAttribute('class', 'prop-ring-bg')
+  bg.setAttribute('cx', '11'); bg.setAttribute('cy', '11'); bg.setAttribute('r', String(r))
+  svg.appendChild(bg)
+  const fg = document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+  fg.setAttribute('class', 'prop-ring-fg')
+  fg.setAttribute('cx', '11'); fg.setAttribute('cy', '11'); fg.setAttribute('r', String(r))
+  fg.setAttribute('stroke-dasharray', ringGeometryOf(view, r).dash)
+  svg.appendChild(fg)
+  box.appendChild(svg)
+  appendReading(box, view, progressTextOf(view))
+  return box
+}
+
+/**
+ * 点阵：8 个点就是 8 天，亮几个数几个。大目标（>DOTS_MAX）降级成条——
+ * 判据在纯投影 `dotsViewOf`，渲染这里只读结果，口味可单测。
+ */
+export function renderDotsValue(row: FieldRow): HTMLElement {
+  const view = progressViewOf(row.value, row.detail, row.target)
+  const dots = dotsViewOf(view)
+  if (dots.fallback) return renderProgressValue(row)
+  const box = progressBox(view, progressTextOf(view), row.pending)
+  box.classList.add('prop-progress-dots')
+  const track = document.createElement('span')
+  track.className = 'prop-dots'
+  track.setAttribute('aria-hidden', 'true')
+  for (let i = 0; i < dots.total; i++) {
+    const dot = document.createElement('span')
+    dot.className = i < dots.on ? 'prop-dot prop-dot-on' : 'prop-dot'
+    track.appendChild(dot)
+  }
+  box.appendChild(track)
+  appendReading(box, view, progressTextOf(view), false)
   return box
 }

@@ -435,6 +435,13 @@ export const MSG = {
   'ui.props.format.file': '文件',
   'ui.props.format.any': '任意',
   'ui.props.format.label': '格式',
+  // number 的画法（progress/ring/dots 是同一份进度的视觉编码）
+  'ui.props.style.label': '画法',
+  'ui.props.style.hint': '同一进度的画法：条通用，环看占比，点阵数天数（目标太大自动用条）。',
+  'ui.props.style.progress': '条',
+  'ui.props.style.ring': '环',
+  'ui.props.style.dots': '点阵',
+  'ui.props.style.plain': '裸数',
   'ui.props.target.label': '目标值',
   'ui.props.target.placeholder': '例如 8',
   'ui.props.target.hint': '数值属性的比较基准（如打卡目标 8 杯）；留空则不设。',

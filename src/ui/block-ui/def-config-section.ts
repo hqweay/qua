@@ -343,6 +343,8 @@ export class DefConfigSection {
   /** 定义格式的一段（没有格式轴的 kind 返回 null：不给一个点了没用的下拉） */
   private buildDefFormat(def: Block): HTMLElement | null {
     const kind = propKindOf(def)
+    // number 的格式＝画法，归来源段管（这里不再画一个重复的通用格式下拉）
+    if (kind === 'number') return null
     const spec = PROP_KIND_SPECS[kind]
     if (spec.formats.length === 0) return null
     const row = document.createElement('div')
@@ -392,6 +394,31 @@ export class DefConfigSection {
       input.value = next !== null && isTargetValue(next) ? String(next) : isTargetValue(raw) ? String(raw) : ''
     })
     return labeledRow('prop-def-target', t('ui.props.target.label'), input)
+  }
+
+  /**
+   * **画法**（`_format`）：同一份进度的视觉编码——裸数／条／环／点阵。
+   *
+   * 它是 number 的格式轴（`PROP_KIND_SPECS.number.formats`），不是新槽：
+   * 条通用、环看占比、点阵数天数（目标太大自动降级成条）。写侧 `setFormat` 验封闭集，
+   * 所以界面这里只列注册表里的值，不给手填。
+   */
+  private buildProgressStyle(def: Block): HTMLElement {
+    const sel = pickOne({
+      className: 'prop-input',
+      options: [
+        { value: 'plain', label: t('ui.props.style.plain') },
+        { value: 'progress', label: t('ui.props.style.progress') },
+        { value: 'ring', label: t('ui.props.style.ring') },
+        { value: 'dots', label: t('ui.props.style.dots') },
+      ],
+      value: formatOf(def) ?? 'plain',
+    })
+    sel.dataset.defStyle = '1'
+    sel.addEventListener('change', () => this.deps.setFormat(def.id, sel.value))
+    const wrap = document.createElement('span')
+    wrap.append(sel, sectionInfo(t('ui.props.style.hint')))
+    return labeledRow('prop-def-style', t('ui.props.style.label'), wrap)
   }
 
   /**
@@ -456,6 +483,8 @@ export class DefConfigSection {
       const target = this.buildDefTarget(def)
       if (target) rows.push(target)
     }
+    // 画法：同一份进度的视觉编码，与目标值同组（值从哪来→满格多少→怎么画）
+    rows.push(this.buildProgressStyle(def))
     if (spec && mode === 'stat') rows.push(...this.buildRollupStatRows(def, spec))
     if (spec && mode === 'ratio') rows.push(...this.buildRollupRatioRows(def, spec))
     return rows

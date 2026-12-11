@@ -946,7 +946,15 @@ export function propsCommands(
       }
       const spec = parseRollup(rollup)
       if (!spec) return
-      const fmt = spec.measure.kind === 'ratio' ? 'progress' : undefined
+      // 画法口径：比率必须进度类（已是 ring/dots 就保留，否则写 progress）；
+      // 统计保留用户画法，但若没有目标值又留着进度画法，会把「平均 3.2 天」画成 320%
+      // ⇒ 摘回裸数。配了目标的 count 统计（打卡）则保留。
+      const cur = formatOf(def)
+      const isProgressStyle = cur === 'progress' || cur === 'ring' || cur === 'dots'
+      const hasTarget = def.props?.[TARGET_PROP] !== undefined
+      const fmt = spec.measure.kind === 'ratio'
+        ? (isProgressStyle ? cur : 'progress')
+        : (isProgressStyle && !hasTarget ? undefined : cur)
       d.run((tx) =>
         tx.patch(defId, (b) => {
           patchProp(b, ROLLUP_PROP, spec)

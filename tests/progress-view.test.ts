@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { isProgressRow, progressTextOf, progressViewOf } from '../src/ui/block-ui/progress-value.ts'
+import { DOTS_MAX, dotsViewOf, isProgressRow, progressStyleOf, progressTextOf, progressViewOf, ringGeometryOf } from '../src/ui/block-ui/progress-value.ts'
 
 test('有 detail：分数取 detail，target 不参与', () => {
   const v = progressViewOf(4, { done: 3, total: 4 }, 8)
@@ -60,4 +60,37 @@ test('分派：配了目标值的统计行走进度，没配目标的统计仍�
   assert.equal(isProgressRow(base), false)
   // 比率来源（progress 格式）仍走进度，target 不影响
   assert.equal(isProgressRow({ ...base, format: 'progress' }), true)
+})
+
+test('画法路由：格式值决定条/环/点阵，无目标无格式是裸数', () => {
+  const base = { propId: 'p', label: 'P', kind: 'number' as const, cardinality: 'one' as const, value: 3, filled: true }
+  assert.equal(progressStyleOf({ ...base, format: 'ring' }), 'ring')
+  assert.equal(progressStyleOf({ ...base, format: 'dots' }), 'dots')
+  assert.equal(progressStyleOf({ ...base, format: 'progress' }), 'progress')
+  assert.equal(progressStyleOf({ ...base, target: 8 }), 'progress') // 配了目标没选画法⇒条
+  assert.equal(progressStyleOf(base), undefined)
+  // isProgressRow 三种画法都认
+  assert.equal(isProgressRow({ ...base, format: 'ring' }), true)
+  assert.equal(isProgressRow({ ...base, format: 'dots' }), true)
+})
+
+test('点阵：亮几个数几个；超额全亮；大目标降级成条', () => {
+  const v3 = progressViewOf(3, undefined, 8)
+  assert.deepEqual(dotsViewOf(v3), { on: 3, total: 8, fallback: false })
+  const over = progressViewOf(10, undefined, 8)
+  assert.deepEqual(dotsViewOf(over), { on: 8, total: 8, fallback: false }) // 超额全亮，同条的满格
+  const big = progressViewOf(3, undefined, DOTS_MAX + 1)
+  assert.equal(dotsViewOf(big).fallback, true) // 目标太大⇒降级
+  assert.deepEqual(dotsViewOf(progressViewOf(undefined)), { on: 0, total: 0, fallback: false })
+})
+
+test('环几何：空态空环、满值满环、超额也满环（与条同口径）', () => {
+  const r = 8.5
+  const c = 2 * Math.PI * r
+  const empty = ringGeometryOf(progressViewOf(undefined), r)
+  assert.equal(empty.dash, `0.00 ${c.toFixed(2)}`)
+  const full = ringGeometryOf(progressViewOf(10, undefined, 8), r) // 超额⇒ratio 夹到 1
+  assert.equal(full.dash, `${c.toFixed(2)} 0.00`)
+  const half = ringGeometryOf(progressViewOf(0.5), r)
+  assert.equal(half.dash, `${(c / 2).toFixed(2)} ${(c / 2).toFixed(2)}`)
 })
