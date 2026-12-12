@@ -17,16 +17,12 @@
  */
 import { t } from '../../core/infra/msg.ts'
 import { derivedTabId } from '../../core/views/mount.ts'
-import { createSurface } from '../surface/surface.ts'
+import { createPeekSurface } from './peek-surface.ts'
 import type { Constraint, Surface } from '../surface/types.ts'
 import type { MountArea } from '../chrome/mount-area.ts'
 import { liveRefBadgeOf } from '../../view/editor/block-dom.ts'
+import { PEEK_HIDE_GRACE, PEEK_SHOW_DELAY } from './peek-intent.ts'
 import type { RefsReadyOwner } from './refs-ready.ts'
-
-/** 悬停意图延迟：富预览与块链接 hover 同一档，扫过不误触、停住才开 */
-const SHOW_DELAY = 300
-/** 指针离开后的宽限：容许穿过徽标与浮层之间的空隙 */
-const HIDE_GRACE = 240
 
 export interface RefPeekDeps {
   /** 第三个表面（装配层给）；返回值的生命周期由本组件持有 */
@@ -94,12 +90,9 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
       return
     }
 
-    surface = createSurface({
+    surface = createPeekSurface({
       content: a.root,
       constraints,
-      elevation: 1,
-      focus: 'stack',
-      draggable: true,
       title: t('ui.mount.refs'),
       onMoved: (x, y) => {
         movedAt = { x, y }
@@ -108,17 +101,9 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
         surface = null
         deps.ready.invalidate()
       },
+      onPointerEnter: () => clearTimeout(hideTimer),
     })
     surface.el.classList.add('ref-peek')
-    // 打开那一刻指针就在徽标上 ⇒ 至少有一枚持有者，浮面才不会「没人要它」
-    surface.holders.set('chip', 'pointer')
-    surface.el.addEventListener('pointerenter', () => {
-      clearTimeout(hideTimer)
-      surface?.holders.set('surface', 'pointer')
-    })
-    surface.el.addEventListener('pointerleave', () => {
-      surface?.holders.release('surface')
-    })
   }
 
   /** 全局委托，不逐枚 chip 绑事件：徽标随块行重画是常态，逐绑必漏 */
@@ -135,7 +120,7 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
     anchorEl = el
     // 浮面已经开着时沿一列块扫过去：立即换宿主，别等延迟（否则短暂显示旧块的反链）
     if (surface?.el.isConnected) open()
-    else showTimer = window.setTimeout(open, SHOW_DELAY)
+    else showTimer = window.setTimeout(open, PEEK_SHOW_DELAY)
   }
 
   const onOut = (e: MouseEvent): void => {
@@ -145,7 +130,7 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
     if (next instanceof Node && (el.contains(next) || surface?.el.contains(next))) return
     clearTimeout(showTimer)
     clearTimeout(hideTimer)
-    hideTimer = window.setTimeout(() => surface?.holders.release('chip'), HIDE_GRACE)
+    hideTimer = window.setTimeout(() => surface?.holders.release('chip'), PEEK_HIDE_GRACE)
   }
 
   document.addEventListener('mouseover', onOver)

@@ -25,19 +25,12 @@ import { derivedTabId } from '../../core/views/mount.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { MountArea } from '../chrome/mount-area.ts'
 import { captureFocus, type FocusReturn } from '../overlay/focus-return.ts'
-import { createSurface } from '../surface/surface.ts'
+import { createPeekSurface } from './peek-surface.ts'
 import type { Constraint, Surface } from '../surface/types.ts'
 import type { BlockPane } from './block-pane.ts'
 import { peekPathText, peekTargetOf, type PeekTarget } from './peek-target.ts'
+import { PEEK_HIDE_GRACE, PEEK_SHOW_DELAY } from './peek-intent.ts'
 import type { RefsReadyOwner } from './refs-ready.ts'
-
-/**
- * 悬停意图延迟：扫过一行链接不该弹面，停住才是意图。
- * 300ms 是富预览（不是 tooltip）的档：比 150ms 少一半扫过误触，又短到仍读作即时。
- */
-const SHOW_DELAY = 300
-/** 指针离开后的宽限：容许穿过锚点与浮面之间的空隙 */
-const HIDE_GRACE = 240
 
 /** 浮面在看目标的哪一面：同一浮面、两个持久身体，Shift 原地换 */
 type Lens = 'block' | 'refs'
@@ -120,7 +113,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   let surface: Surface | null = null
   /** 当前显示的目标（空串＝没开） */
   let openId = ''
-  /** 待开的目标（SHOW_DELAY 内在等） */
+  /** 待开的目标（PEEK_SHOW_DELAY 内在等） */
   let pendingId = ''
   /** 正在看哪一面 */
   let lens: Lens = 'block'
@@ -311,12 +304,9 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   const ensureSurface = (id: string): Surface => {
     if (surface?.el.isConnected) return surface
     focusReturn = captureFocus()
-    surface = createSurface({
+    surface = createPeekSurface({
       content,
       constraints,
-      elevation: 1,
-      focus: 'stack',
-      draggable: true,
       // 标题留空：路径已在 head 里，不重复第二份目标名
       title: '',
       onMoved: (x, y) => {
@@ -324,22 +314,18 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
         pinned = true
       },
       onDismiss: onSurfaceDismiss,
+      onPointerEnter: () => {
+        clearTimeout(hideTimer)
+        pointerOnSurface = true
+      },
+      onPointerLeave: () => {
+        pointerOnSurface = false
+      },
     })
     surface.el.classList.add('block-peek')
     surface.el.dataset.lens = lens
     const block = deps.blockOf(id)
     surface.el.setAttribute('aria-label', block ? deps.labelOf(block) : '')
-    // 打开那一刻指针就在锚点上 ⇒ 至少一枚持有者，浮面才不会「没人要它」
-    surface.holders.set('chip', 'pointer')
-    surface.el.addEventListener('pointerenter', () => {
-      clearTimeout(hideTimer)
-      pointerOnSurface = true
-      surface?.holders.set('surface', 'pointer')
-    })
-    surface.el.addEventListener('pointerleave', () => {
-      pointerOnSurface = false
-      surface?.holders.release('surface')
-    })
     surface.el.addEventListener('focusin', () => {
       focusInside = true
       if (pinned || !surface) return
@@ -526,7 +512,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       showTimer = 0
       pendingId = ''
       openFor(id, context)
-    }, SHOW_DELAY)
+    }, PEEK_SHOW_DELAY)
   }
 
   const onOver = (e: MouseEvent): void => {
@@ -552,7 +538,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       return
     }
     clearTimeout(hideTimer)
-    hideTimer = window.setTimeout(releaseChip, HIDE_GRACE)
+    hideTimer = window.setTimeout(releaseChip, PEEK_HIDE_GRACE)
   }
 
   /** pointermove 只做三件事：记指针种类与 Shift、取消后重新武装、顺带补认停在同一链接上的那一次 */
@@ -616,7 +602,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
             showTimer = 0
             pendingId = ''
             openFor(id, context)
-          }, SHOW_DELAY)
+          }, PEEK_SHOW_DELAY)
         }
       }
       return
