@@ -126,6 +126,21 @@ test('斜杠只收「这里有什么」：折叠/删除不进斜杠，露面/复
   for (const need of ['core.embed/insert', 'core.editor/duplicate-block', 'core.editor/pick-tag']) {
     assert.ok(cmds.includes(need), `${need} 应在斜杠`)
   }
+  /**
+   * 行样式：段落/编号/标题是变换当前行的三行，须挂 `blockCanSetStyle`——
+   * 不能排版的行（页/代码/查询…）点了只会吃 toast，行不该出现在那里。
+   * 项目符号（`ul`）不在：大纲里它就是 ↵ 本身，与「正文块」同罪。
+   */
+  const styleRows = slash.filter((b) => b.command === 'core.block/set-style')
+  assert.deepEqual(
+    styleRows.map((b) => (b.args as { style?: string } | undefined)?.style).sort(),
+    ['h', 'ol', 'p'],
+    '斜杠行样式恰为段落/编号/标题三行（项目符号是 ↵，不许回流）',
+  )
+  assert.ok(
+    styleRows.every((b) => (b.when ?? '').includes('blockCanSetStyle')),
+    '行样式行须挂 blockCanSetStyle：不能排版的行不给行',
+  )
   assert.deepEqual(
     [...new Set(slash.map((b) => b.group))].sort(),
     ['slash/1-structure', 'slash/2-inline'],

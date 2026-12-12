@@ -445,6 +445,12 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19, layer: 'core', label: t('ui.code.diagram.name'), args: { type: 'code', lang: 'mermaid', text: MERMAID_TEMPLATE }, keywords: ['mermaid', 'diagram', 'chart', 'graph', t('menu.kw.mermaid')], icon: 'lucide:workflow' },
   // 分割线：没有正文的块，插完光标要落到它下面那一行（见 insertDividerAfter）
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 20, layer: 'core', label: t('menu.label.divider'), args: { type: 'divider' }, keywords: ['divider', 'hr', 'line', t('menu.kw.divider')], icon: 'lucide:minus' },
+  // 行样式三行：**变换当前行**（不是在下方插一块）——段落/编号/标题是 ↵ 给不出的读法，
+  // 尤其段落没有记号入口，大纲里 ↵ 给的是项目符号。`when` 挂 `blockCanSetStyle`：
+  // 不能排版的行（页/代码/查询…）不给行；项目符号不列——大纲里它就是 ↵ 本身。
+  { command: 'core.block/set-style', kind: 'slash', when: 'editorTextFocus && blockCanSetStyle', group: 'slash/1-structure', order: 21, layer: 'core', label: t('cmd.block.style-p'), args: { style: 'p' }, keywords: ['paragraph', 'pilcrow'], icon: 'lucide:pilcrow' },
+  { command: 'core.block/set-style', kind: 'slash', when: 'editorTextFocus && blockCanSetStyle', group: 'slash/1-structure', order: 22, layer: 'core', label: t('cmd.block.style-ol'), args: { style: 'ol' }, keywords: ['numbered', 'ordered'], icon: 'lucide:list-ordered' },
+  { command: 'core.block/set-style', kind: 'slash', when: 'editorTextFocus && blockCanSetStyle', group: 'slash/1-structure', order: 23, layer: 'core', label: t('cmd.block.style-h'), args: { style: 'h' }, keywords: ['heading', 'title'], icon: 'lucide:heading' },
   { command: 'core.query/insert', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 30, layer: 'core', label: t('cmd.query.insert'), keywords: ['query', 'filter', 'where'], icon: 'lucide:list-filter' },
   // 自动化：身份块物化顶层（创建后跳过去写定义）；与查询块同一条「结构」段
   { command: 'core.automation/create', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 32, layer: 'core', label: t('cmd.automation.create'), keywords: ['automation', 'rule', t('menu.kw.automation')], icon: 'lucide:zap' },

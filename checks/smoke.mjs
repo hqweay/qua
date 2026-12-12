@@ -2528,6 +2528,20 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
     !slashLabels.some((t) => t.includes('正文块')),
     `斜杠菜单不该有「正文块」（等价于 ↵）：${JSON.stringify(slashLabels)}`,
   )
+  /**
+   * 行样式三行在斜杠里（变换当前行）：段落/编号/标题是 ↵ 给不出的读法。
+   * 「项目符号」反向钉：大纲里它就是 ↵ 本身，与「正文块」同罪。行为断言在 T9c。
+   */
+  for (const label of ['段落', '编号', '标题']) {
+    assert(
+      slashLabels.some((t) => t.includes(label)),
+      `斜杠应有「${label}」行：${JSON.stringify(slashLabels)}`,
+    )
+  }
+  assert(
+    !slashLabels.some((t) => t.includes('项目符号')),
+    `斜杠不该有「项目符号」（就是 ↵）：${JSON.stringify(slashLabels)}`,
+  )
   await page.keyboard.type('图')
   const filteredRows = await page.locator('.layer-item').count()
   assert(filteredRows >= 1 && filteredRows <= slashRows, `斜杠应随打字过滤：${slashRows} → ${filteredRows}`)
@@ -2579,6 +2593,77 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
   assert(!t.some((x) => x.includes('/图')), `` + `斜杠查询词应从文本里抹掉：${JSON.stringify(t.slice(-2))}`)
   await ctx.close()
   return `块菜单 ${viaClick.length} 项 / ${grouped.length} 组；斜杠「/图」→ 选文件 ⇒ 空行变身图片块（资产落 _asset）`
+})
+
+/**
+ * T9c｜**斜杠行样式是「变换当前行」，不是插新块**。
+ * 选「编号」⇒ 光标行 `_style:'ol'`；再选「段落」⇒ 同一行（同 id）`_style:'p'`。
+ * 钉的正是与记号（`1. `）同语义的那一半：这一行变了，下面没有多出一行。
+ */
+await check('T9c 斜杠行样式：选「编号」⇒ 当前行变 ol；选「段落」⇒ 同一行变 p', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const bs = window.__qua.blocks()
+    window.__qua.focusBlock(bs[bs.length - 1].id, 0)
+  })
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  // ⚠️ 取**光标块**，不要取 blocks() 末位：投影末位未必是刚 Enter 出来的那一行
+  const id = await page.evaluate(() => window.__qua.__editor.caretBlock() ?? '')
+  assert(id !== '', '前置：应取到新建空行的 id')
+  const readStyle = () =>
+    page.evaluate((targetId) => {
+      const find = (list) => {
+        for (const b of list) {
+          if (b.id === targetId) return b
+          const hit = find(b.children ?? [])
+          if (hit) return hit
+        }
+        return null
+      }
+      const b = find(window.__qua.__editor.store.blocks)
+      if (!b) return 'missing'
+      const text = (b.content ?? []).map((r) => (r.t === 'text' ? r.v : '')).join('')
+      return `${b.props?._style ?? ''}|${text}`
+    }, id)
+  assert((await readStyle()) === '|', `前置：新建行应为空且无样式，实际 ${await readStyle()}`)
+  await page.keyboard.type('/编号')
+  await page.locator('.layer-item', { hasText: '编号' }).click()
+  await page.waitForFunction(
+    (targetId) => {
+      const find = (list) => {
+        for (const b of list) {
+          if (b.id === targetId) return b.props?._style === 'ol'
+          if (find(b.children ?? [])) return true
+        }
+        return false
+      }
+      return find(window.__qua.__editor.store.blocks)
+    },
+    id,
+    { timeout: 6000 },
+  )
+  assert((await readStyle()).startsWith('ol|'), `选「编号」后应同行变 ol 且触发词已抹：${await readStyle()}`)
+  await page.keyboard.type('/段落')
+  await page.locator('.layer-item', { hasText: '段落' }).click()
+  await page.waitForFunction(
+    (targetId) => {
+      const find = (list) => {
+        for (const b of list) {
+          if (b.id === targetId) return b.props?._style === 'p'
+          if (find(b.children ?? [])) return true
+        }
+        return false
+      }
+      return find(window.__qua.__editor.store.blocks)
+    },
+    id,
+    { timeout: 6000 },
+  )
+  assert((await readStyle()).startsWith('p|'), `选「段落」后应同一行变 p：${await readStyle()}`)
+  await ctx.close()
+  return '同一行经斜杠 编号→ol、段落→p（同 id，触发词抹净）'
 })
 
 await check('T9b 级联菜单：hover 开子面板、Esc 退一层、点外关整栈、窄窗父子同屏贴行', async () => {
