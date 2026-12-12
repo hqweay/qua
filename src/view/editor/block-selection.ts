@@ -320,6 +320,33 @@ export class BlockSelection {
     return true
   }
 
+  /**
+   * **Shift+点击收尾**（鼠标版的 `extendBlockSelection`）：把当前块选区从锚延伸到点中的那一行。
+   *
+   * 锚不动、区间可伸缩（点回锚所在的另一侧就从那边收）。`rowsBetween` 读点中行：端点本身
+   * 不可整块操作（日期/定义行）只过滤它自己，不丢区间。给了 drag 坐标 ⇒ 同时挂拖拽续接
+   * （`mouseSel` 以锚为起点，按住拖就是实时改端点，走 `updateMouseSelect` 同一条更新路）。
+   *
+   * @returns 是否接管了这次点击（没有块选区 / 锚不在可见行 ⇒ false，调用方照旧走文本延伸）
+   */
+  extendBlockSelectionTo(id: string, drag?: { x: number; y: number }): boolean {
+    const sel = this.blockSel
+    if (!sel) return false
+    const ids = this.rowsBetween(sel.anchor, id)
+    if (ids.length === 0) return false
+    this.blockSel = { ids, anchor: sel.anchor }
+    this.ed.sel = null
+    document.getSelection()?.removeAllRanges()
+    this.ed.markCaret()
+    if (drag) {
+      this.mouseSel = { startId: sel.anchor, startX: drag.x, startY: drag.y, fromAtom: true, active: true }
+      this.ed.container.classList.add('blocksel-drag')
+    }
+    this.paintBlockSel()
+    this.ed.events.selChange?.()
+    return true
+  }
+
   /** 相邻行是纯正文行、且不是装载根 ⇒ 浏览器能把光标落进去，方向键仍归原生 */
   private caretReachable(id: string): boolean {
     const loc = locate(this.ed.doc, id)
@@ -392,12 +419,19 @@ export class BlockSelection {
 
   /**
    * 鼠标拖选的起点：**在 `.tx` 内按下**时调用。
-   * - Shift：清块选区，交给原生文本选择（**我们的增量**：纯文本编辑器的选区跨不了块）；
+   * - Shift 且块选区活着：**收尾**——以锚延伸到点中行并接管这次点击（按住拖续接改端点）；
+   * - Shift 且没有块选区：清块选区，交给原生文本选择（**我们的增量**：纯文本编辑器的选区跨不了块）；
    * - 否则进入 pending：**只有拖过块边界**才切成块选区（单块内拖仍是文本）。
+   *
+   * Shift 的语义只有一句：把当前选区延伸到点中处。当前是文本（光标也算）就延伸文字，
+   * 当前是整块区间就延伸块——不另设模式，`blockSel` 有没有就是全部判据。
+   *
+   * @returns 是否接管了这次点击（调用方据此 preventDefault 并压掉紧随的 click 导航）
    */
-  beginMouseSelect(id: string, x: number, y: number, shiftKey: boolean, fromAtom = false): void {
+  beginMouseSelect(id: string, x: number, y: number, shiftKey: boolean, fromAtom = false): boolean {
     const loc = locate(this.ed.doc, id)
-    if (!loc || !rowSelectable(loc.block)) return
+    if (!loc || !rowSelectable(loc.block)) return false
+    if (shiftKey && this.blockSel) return this.extendBlockSelectionTo(id, { x, y })
     this.clearBlockSelection()
     // 旧的原生文本选区必须先清掉：否则从选区里按下会触发浏览器的“拖拽选中文本”，
     // 后续 mousemove 变成 DnD、块选区永远起不来（本机探针复现）。
@@ -412,6 +446,7 @@ export class BlockSelection {
      * 也要能切成块选区，否则「一行只有一枚引用」就是鼠标的盲区。
      */
     this.mouseSel = shiftKey ? null : { startId: id, startX: x, startY: y, fromAtom, active: false }
+    return false
   }
 
   /** 返回 true 表示已进入块选区（事件层据此 preventDefault） */
@@ -636,7 +671,24 @@ export class BlockSelection {
       sheet = document.createElement('div')
       sheet.className = 'blocksel-sheet'
       sheet.draggable = true
+      /**
+       * Shift+按下薄片 = 收尾延伸（与正文同一条规则）：锚不动、端点落到这一行，
+       * 并挂拖拽续接。必须在 mousedown 接住——薄片是 `draggable`，不挡的话
+       * 按住拖会先起原生拖拽；click 那一义（落光标）在下面让路。
+       */
+      sheet.addEventListener('mousedown', (e) => {
+        if (e.button !== 0 || !e.shiftKey) return
+        if (this.extendBlockSelectionTo(id, { x: e.clientX, y: e.clientY })) {
+          e.preventDefault()
+          e.stopPropagation()
+        }
+      })
       sheet.addEventListener('click', (e) => {
+        if (e.shiftKey && this.blockSel) {
+          e.preventDefault()
+          e.stopPropagation()
+          return
+        }
         const el = e.currentTarget as HTMLElement
         const cur = el.dataset.dragFor
         if (cur) this.caretFromSheet(e, cur, el)

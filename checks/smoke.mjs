@@ -5713,6 +5713,46 @@ await check('T35 跨块拖拽选块 / Shift+拖拽选文本 / 多块菜单删除
   const blockAll = await state()
   assert(blockAll.count > parentSel.count, `第三次 ⌘A 应升到整屏可见行：${JSON.stringify(blockAll)}`)
 
+  // ⑨ Shift+点击收尾：块选区活着时以锚延伸（双向可伸缩）；无块选区时仍是文本选区
+  const selIds = () => page.evaluate(() => window.__qua.__editor.bsel.blockSelectionIds())
+  const shiftClick = async (from) => {
+    await page.keyboard.down('Shift')
+    await page.mouse.click(from.x, from.y)
+    await page.keyboard.up('Shift')
+    await page.waitForTimeout(150)
+  }
+  // 先显式清掉整屏选区：块选区活着时 Esc 是「清空」不是「选当前块」
+  await page.evaluate(() => window.__qua.__editor.bsel.clearBlockSelection())
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), ids.b)
+  await page.keyboard.press('Escape')
+  const escB = await selIds()
+  assert(escB.length === 1 && escB[0] === ids.b, `Esc 应只选中 B 本块作锚：${JSON.stringify(escB)}`)
+  await shiftClick(await rect(ids.c))
+  const toC = await selIds()
+  assert(
+    JSON.stringify(toC) === JSON.stringify([ids.b, kid, ids.c]),
+    `锚 B + Shift+点 C 应选 B..C 连子树：${JSON.stringify(toC)}`,
+  )
+  await shiftClick(await rect(ids.a))
+  const toA = await selIds()
+  assert(
+    JSON.stringify(toA) === JSON.stringify([ids.a, ids.b]),
+    `再 Shift+点 A 应从锚向另一侧伸（锚不动；B 的子块在区间外不进来）：${JSON.stringify(toA)}`,
+  )
+  // 点回锚块：这一行正文被选中薄片盖着，命中的是薄片那条收尾路
+  await shiftClick(await rect(ids.b))
+  const toB = await selIds()
+  assert(JSON.stringify(toB) === JSON.stringify([ids.b]), `Shift+点回锚块应缩回 1 块：${JSON.stringify(toB)}`)
+  await page.keyboard.press('Escape')
+  await page.evaluate((id) => window.__qua.focusBlock(id, 1), ids.a)
+  await shiftClick(await rect(ids.c))
+  const textSt = await state()
+  assert(textSt.count === 0 && textSt.textSel.length > 0, `无块选区时 Shift+点仍应选文本：${JSON.stringify(textSt)}`)
+  // 恢复整屏块选区，给下面的顶档删除接上（与 ⑧ 第三次 ⌘A 的选区同档）
+  await page.keyboard.press(kbd('mod+shift+a'))
+  const blockAll2 = await state()
+  assert(blockAll2.count > 0, `Mod+Shift+A 应重新选满整屏块：${JSON.stringify(blockAll2)}`)
+
   /**
    * 顶档删除：选区里含装载根（页）⇒ 根不删自己，删它被选中的内容。
    * 断言必须读**模型**：旧实现里浏览器只改 DOM，模型一块没少，刷新就回来。
@@ -5753,7 +5793,7 @@ await check('T35 跨块拖拽选块 / Shift+拖拽选文本 / 多块菜单删除
     `重开后被删的块不能回来：${JSON.stringify(persisted)}`,
   )
   await reopened.ctx.close()
-  return `单块内拖=文本；A→C=3 块；右键同一张块菜单删除 + 一次撤销；Shift+拖=跨块文本；Mod+Shift+A 全选块；Enter 清选区；Esc 选中当前块；Shift+↓ 边界规则；⌘A 三档（当前块→父块连子树→整屏）、整屏删除落模型且重开不回来`
+  return `单块内拖=文本；A→C=3 块；右键同一张块菜单删除 + 一次撤销；Shift+拖=跨块文本；Mod+Shift+A 全选块；Enter 清选区；Esc 选中当前块；Shift+↓ 边界规则；⌘A 三档（当前块→父块连子树→整屏）；Shift+点击收尾（锚定双向伸缩、无块选区仍选文本）；整屏删除落模型且重开不回来`
 })
 
 /**

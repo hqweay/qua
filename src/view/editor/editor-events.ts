@@ -428,8 +428,10 @@ export interface EditorBridge {
   /**
    * **跨块拖选**：在 `.tx` 内按下 / 移动 / 松开。
    * 事件层只报坐标；「是否切成块选区」的判定在编辑器里（单块内仍是原生文本选择）。
+   * 返回 true = 这次按下被块选区收尾接管（Shift+点击时块选区活着），事件层须
+   * preventDefault 并压掉紧随的 click 导航；false = 照常走原生/pending。
    */
-  beginMouseSelect: (blockId: string, clientX: number, clientY: number, shiftKey: boolean, fromAtom?: boolean) => void
+  beginMouseSelect: (blockId: string, clientX: number, clientY: number, shiftKey: boolean, fromAtom?: boolean) => boolean
   updateMouseSelect: (clientX: number, clientY: number) => boolean
   endMouseSelect: () => void
   /** 是否可以跳过 mouseup 的文本选区同步（块选区激活时） */
@@ -696,6 +698,12 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    * 未被认领的 mousedown 清掉它，陈年认领不拦新点击。
    */
   let atomEdgeClaim: { runId: string; at: number } | null = null
+  /**
+   * **块选区 Shift+点击收尾的最近一次认领**（与 `atomEdgeClaim` 同一模式）：
+   * mousedown 已把区间端点落到点中行，紧随的 click 是收尾不是导航（开原子/
+   * 跳引用/落光标都不得再跑）。认领按被点中的块 id 记，未被接管的 mousedown 清掉它。
+   */
+  let blockExtendClaim: { id: string; at: number } | null = null
   on(c, 'mousedown', (e: MouseEvent) => {
     if (e.button !== 0) return
     const target = e.target as HTMLElement
@@ -723,11 +731,21 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     if (inside) {
       e.preventDefault()
       atomEdgeClaim = null
-      br.beginMouseSelect(blk.dataset.blockId, e.clientX, e.clientY, e.shiftKey, true)
+      blockExtendClaim = null
+      // Shift+点击且块选区活着 ⇒ 收尾延伸接管（认领压掉紧随的 click 开原子）
+      if (br.beginMouseSelect(blk.dataset.blockId, e.clientX, e.clientY, e.shiftKey, true)) {
+        blockExtendClaim = { id: blk.dataset.blockId, at: performance.now() }
+      }
       return
     }
     atomEdgeClaim = null
-    br.beginMouseSelect(blk.dataset.blockId, e.clientX, e.clientY, e.shiftKey)
+    blockExtendClaim = null
+    // Shift+点击且块选区活着 ⇒ 收尾延伸接管：原生文本延伸不发生，click 只剩收尾不导航
+    if (br.beginMouseSelect(blk.dataset.blockId, e.clientX, e.clientY, e.shiftKey)) {
+      e.preventDefault()
+      blockExtendClaim = { id: blk.dataset.blockId, at: performance.now() }
+      return
+    }
   })
   on(document, 'mousemove', (e: MouseEvent) => {
     if (br.updateMouseSelect(e.clientX, e.clientY)) e.preventDefault()
@@ -1028,6 +1046,16 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     if (!tx) return
     const tr = tx.getBoundingClientRect()
     if (e.clientX >= tr.left && e.clientX <= tr.right) return
+    // Shift+点击且块选区活着 ⇒ 收尾延伸到这一行，不先落光标（落了会先清选区）
+    if (
+      e.shiftKey &&
+      br.hasBlockSelection() &&
+      br.beginMouseSelect(target.id, e.clientX, e.clientY, true, true)
+    ) {
+      blockExtendClaim = { id: target.id, at: performance.now() }
+      e.preventDefault()
+      return
+    }
     br.placeCaretAtEdge(target.id, e.clientX < tr.left ? 'start' : 'end')
     br.beginMouseSelect(target.id, e.clientX, e.clientY, e.shiftKey, true)
     e.preventDefault()
@@ -1184,6 +1212,20 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     )
     if (tagCountEl?.dataset.tagCountFor) {
       br.onTagCountClick?.(tagCountEl.dataset.tagCountFor, tagCountEl)
+      e.preventDefault()
+      return
+    }
+
+    /**
+     * **块选区 Shift+点击收尾的 click 豁免**：mousedown 已把端点落到点中行（见正文/
+     * 原子/空白/gutter 四支的接管登记），紧随的 click 是收尾不是导航——同一块、
+     * 600ms 内命中就整支放行（与原子边缘认领同一模式）。
+     */
+    if (
+      blockExtendClaim &&
+      performance.now() - blockExtendClaim.at < 600 &&
+      path.some((n) => n instanceof HTMLElement && n.dataset.blockId === blockExtendClaim!.id)
+    ) {
       e.preventDefault()
       return
     }
@@ -1571,6 +1613,16 @@ export function bindEditorEvents(br: EditorBridge): () => void {
         if (target && rowTx) {
           const tr = rowTx.getBoundingClientRect()
           if (e.clientX < tr.left || e.clientX > tr.right) {
+            // Shift+点击且块选区活着 ⇒ 收尾延伸到这一行，不先落光标（落了会先清选区）
+            if (
+              e.shiftKey &&
+              br.hasBlockSelection() &&
+              br.beginMouseSelect(target.id, e.clientX, e.clientY, true, true)
+            ) {
+              blockExtendClaim = { id: target.id, at: performance.now() }
+              e.preventDefault()
+              return
+            }
             // 光标在按下那一刻就落下（与原生点字同节奏），不等 click
             br.placeCaretAtEdge(target.id, e.clientX < tr.left ? 'start' : 'end')
           }
