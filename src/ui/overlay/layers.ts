@@ -60,6 +60,12 @@ export interface Row {
   /** 这一行会开下一层（子菜单或表单），只为画行尾箭头；动作仍在 `onActivate` */
   opensChild?: boolean
   /**
+   * 悬停这一行就经 `onActivate` 开下一层（与静态子菜单的悬停同一条路）。
+   * 只给「开层本身没有别的副作用」的行：开层前会先弹提示或执行动作的行不设——
+   * 悬停掠过就会误触发它们，只能靠点击进。
+   */
+  hoverOpensChild?: boolean
+  /**
    * 同一组内的排序位（只用于命令面板；缺省 100）。固定项排在前面、更多入口压轴，
    * 靠它而不是靠标题字面量——标题会漂，序号不会。
    */
@@ -906,11 +912,28 @@ export class Layers {
 
   /** 在 `parent` 那一行的右侧开一层子面板：子菜单是父行的延续，不是替换 */
   private openChild(parent: MenuLevel, row: Row, rowEl: HTMLElement): void {
-    const rows = this.childrenOf(row)
-    if (rows.length === 0) return
     if (this.levels.length >= CASCADE_MAX_LEVELS) return
-
     if (parent.child?.parent?.row.id === row.id) return
+    const rows = this.childrenOf(row)
+    if (rows.length === 0) {
+      /**
+       * 没有静态子行的行（视图选项这类表单子层）：悬停开层只能走行自己的 `onActivate`。
+       * 先把这一层摆正——它的实现（`openChildForm`／`openChildMenu`）读的是「顶层面板的
+       * 选中行」，而意图定时器到点时选中行可能已被键盘挪走、别行子面板也可能还开着：
+       * 按行元素下标把 active 拨回这一行，收掉已开的子层，再让它开层（内部的 closeChild 幂等）。
+       */
+      if (!row.hoverOpensChild || !row.onActivate) return
+      const idx = Number(rowEl.dataset.index)
+      if (Number.isInteger(idx) && parent.rows[idx] === row) {
+        parent.active = idx
+        this.renderActive(parent)
+      }
+      this.clearHoverTimers()
+      this.closeChild(parent)
+      if (this.topLevel() !== parent) return
+      row.onActivate(row, NO_MODS)
+      return
+    }
     this.clearHoverTimers()
     this.closeChild(parent)
     parent.el.style.display = ''

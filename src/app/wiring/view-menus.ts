@@ -654,6 +654,8 @@ function viewMenuModel(
             ...r,
             keepOpen: true,
             opensChild: true,
+            // 悬停即开表单子层，与「视图」行的静态子菜单同一条路；开层只是挂面板、无别的副作用
+            hoverOpensChild: true,
             onActivate: () => openViewOptionsChild(owner),
           },
         ]

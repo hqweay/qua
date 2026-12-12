@@ -2268,6 +2268,84 @@ await check('T9c 级联子面板自己的搜索框：长清单（语言）按本
   return `语言子面板：自带搜索框、按本层过滤到 Python、选中后关栈并写 _lang`
 })
 
+/**
+ * T9d｜**视图选项悬停展开**：右键菜单的「视图选项」行与静态子菜单同一条路——悬停即开
+ * 表单子层，不必点击；悬停到叶子行收起，点击仍开，Esc 先退子层。
+ *
+ * 修前：「视图选项」只有 `opensChild`＋`onActivate`，悬停走 `openChild` 时因没有静态
+ * 子行直接返回，只能点击（`pickActive` → `onActivate` → `openChildForm`）才开。
+ * 前置：带活子块的块才有视图行（`blockCanHaveView`）且默认看法有可配轴，行才不被摘掉。
+ * 开菜单走真 `contextmenu`，不能用测试桥 `openBlockMenu`：桥不带 target，
+ * 视图行装饰拿不到 blockId 就原样放行（无效应、也测不到这条路）。
+ */
+await check('T9d 级联菜单：视图选项悬停即开展开表单层（点击仍开、悬停叶子收起、Esc 退层）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+
+  const id = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const made = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '视图选项悬停测试块')
+    const r = window.__qua.invoke('core.tree/insert-child', { parentId: made, text: '子块' })
+    if (!r?.ok) throw new Error('前置：给测试块加子块失败 ' + JSON.stringify(r))
+    window.__qua.focusBlock(made, 0)
+    return made
+  })
+  await page.waitForTimeout(150)
+
+  await page.evaluate((bid) => {
+    const el = document.querySelector(`.blk[data-block-id="${bid}"] .handle`)
+    if (!el) throw new Error('前置：测试块的行不在 DOM 里')
+    el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  }, id)
+  await page.waitForTimeout(300)
+  const rows = await layerRows(page)
+  const at = rows.findIndex((r) => r.label.includes('视图选项'))
+  assert(at >= 0, `块菜单应有「视图选项」行：${JSON.stringify(rows.map((r) => r.label))}`)
+  const optRow = page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${at}"]`)
+  assert((await optRow.locator('.layer-chev').count()) === 1, '视图选项行应带行尾箭头（会开下一层）')
+
+  // ① 悬停（不点击）即开表单子层：父面板保留
+  await optRow.hover()
+  await page.waitForFunction(
+    () => {
+      const sub = document.querySelector('.layer-sub.layer-form')
+      return Boolean(sub) && (sub.querySelector('.layer-head')?.textContent ?? '').includes('视图选项')
+    },
+    null,
+    { timeout: 3000 },
+  )
+  assert((await page.locator('.layer').count()) === 2, `悬停应开第二层且父层保留：${await page.locator('.layer').count()}`)
+
+  // ② 悬停到一级菜单的叶子行：表单子层收起（与子菜单同一条收起路）
+  const leafAt = await page.evaluate(() => {
+    const items = [...document.querySelectorAll('.layer:not(.layer-sub) .layer-item')]
+    return items.findIndex((el) => el.getAttribute('aria-haspopup') !== 'menu')
+  })
+  assert(leafAt >= 0, '一级菜单应有叶子行')
+  const leafBox = await page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${leafAt}"]`).boundingBox()
+  assert(leafBox, '应能量到叶子行')
+  await page.mouse.move(leafBox.x + leafBox.width / 2, leafBox.y + leafBox.height / 2)
+  await page.waitForTimeout(600)
+  assert((await page.locator('.layer').count()) === 1, `悬停叶子应收起表单子层：${await page.locator('.layer').count()}`)
+
+  // ③ 点击仍开
+  await page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${at}"]`).click()
+  await page.waitForFunction(() => document.querySelectorAll('.layer-sub.layer-form').length === 1, null, {
+    timeout: 3000,
+  })
+
+  // ④ Esc 先退子层、再 Esc 整关
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+  assert((await page.locator('.layer').count()) === 1, `Esc 应先收表单子层：${await page.locator('.layer').count()}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+  assert((await page.locator('.layer').count()) === 0, `再 Esc 应关掉整张菜单：${await page.locator('.layer').count()}`)
+
+  await ctx.close()
+  return `视图选项：悬停开表单子层、悬停叶子收起、点击仍开、Esc 退层`
+})
+
 /* ------------------------------------------------------- 持久化 / 状态 */
 
 await check('T10 localStorage：关掉重开内容还在（含锚点与原子）', async () => {
