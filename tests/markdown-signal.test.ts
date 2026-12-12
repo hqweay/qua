@@ -1,0 +1,37 @@
+/**
+ * **纯文本是不是 Markdown 文档**（默认粘贴路由判据）的矩阵：
+ * 正例是「同一语法被多行反复演示」的文档，反例是行形撞形但不是文档的载荷
+ * （代码、脚本、diff）与刻意收窄的弱信号形状（单家族散文）。
+ * 判据错只走错既有分支（字面／结构化），成形仍归 parseMarkdown 一份。
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { markdownDocumentSignal } from '../src/core/markdown/signal.ts'
+
+const yes = (name: string, text: string) =>
+  test(`正例：${name}`, () => assert.equal(markdownDocumentSignal(text), true, name))
+const no = (name: string, text: string) =>
+  test(`反例：${name}`, () => assert.equal(markdownDocumentSignal(text), false, name))
+
+yes('AI 纯文本答案（标题＋列表＋围栏）', '## 结论\n\n先说要点如下，细节在后面展开。\n\n- 第一点说明\n- 第二点说明\n\n```ts\nconst x = 1\n```')
+yes('标题＋平铺列表成串', '# 计划\n这里是正文说明文字，交代背景情况。\n- 买菜\n- 做饭\n- 写代码')
+yes('缩进列表成树', '- 一级事项\n  - 二级事项\n    - 三级事项\n  - 第二个二级')
+yes('纯缩进大纲（无标记短语成树）', '项目调研\n  访谈用户\n  整理纪要\n    归纳结论\n执行落地')
+yes('引文行成串', '> 第一句引文在这里\n> 第二句引文在这里\n> 第三句引文在这里')
+yes('多家族小样本（标题＋引文＋列表各一，信号行满三）', '# 标题\n> 有一段引文在这里说明\n- 一个列表项在这里')
+yes('CRLF 换行', '# 计划\r\n- 买菜\r\n- 做饭\r\n- 写代码\r\n')
+yes('围栏成对即成立（哪怕只有代码）', '```\nconst answer = 42\n```')
+// 已知误判类：内容本身在讲 Markdown 的文本会被判为文档，靠「以纯文本粘贴」逃生——行为钉住，不假装解决
+yes('（已知误判类）Markdown 教程文本', '# 标题这样写\n\n正文里也可以写列表：\n\n- 列表项一\n- 列表项二\n\n```md\n# 示例\n```')
+
+no('Python 片段（# 注释＋块缩进）', '# 用户模型\n# 校验逻辑\nclass User:\n    def __init__(self):\n        self.name = name\n        return self')
+no('shell 脚本（# 注释＋命令块）', '# 安装依赖\n# 启动服务\nif [ -f .env ]; then\n    echo loading\n    export PORT=8080\nfi\nsudo systemctl restart app')
+no('unified diff（增删行不是列表行）', '--- a/src/x.ts\n+++ b/src/x.ts\n@@ -1,2 +1,3 @@\n-const oldValue = compute()\n+const newValue = compute()\n 这是一行上下文内容')
+no('只有标题与段落的散文（单家族弱信号，显式档管）', '# 标题\n\n这是一段完整的正文，用来说明情况并给出结论。\n\n另一段正文继续补充细节与背景。')
+no('两个标题加段落（仍是单家族）', '# 一节\n正文一节的内容说明在这里。\n# 二节\n正文二节的内容说明在这里。')
+no('井号开头的标签行不是标题', '#日常随记\n普通正文一行在这里继续说明。')
+no('单个列表项', '- 只有一项\n正文说明一行在这里补充内容。')
+no('未闭合的围栏（截断的复制）', '```\ncode_line_one\ncode_line_two')
+no('普通散文（行中比较号与负号不是记号）', 'a > b 所以结论成立\n-5 度的天气今天很冷\n正文继续正常书写下去。')
+no('空与纯空白', '  \n\n   ')
+no('单个词', 'hello')
