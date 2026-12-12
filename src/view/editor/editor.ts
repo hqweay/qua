@@ -4040,7 +4040,7 @@ export class BlockEditor {
       dropTrigger: (id) => this.triggers.dropTrigger(id),
       insertPlainText: (id, _off, text, cut, inlineMarkdown) => this.clip.pasteAt(id, _off, text, cut, inlineMarkdown ? { inlineMarkdown: true } : undefined),
       pasteRefsAt: (target, refs) => this.clip.pasteRefsAt(target, refs),
-      pasteIntoSelection: (refs, text, html) => this.clip.pasteIntoSelection(refs, text, html),
+      pasteIntoSelection: (refs, text, html, opts) => this.clip.pasteIntoSelection(refs, text, html, opts),
       pasteStructuredHtml: (target, html) => this.clip.pasteStructuredHtml(target, html),
       pasteMarkdownText: (text) => this.clip.pasteMarkdown(text).applied,
       clipboardNotice: (kind) => this.events.clipboardNotice?.(kind),

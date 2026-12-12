@@ -236,7 +236,7 @@ export interface EditorBridge {
    * 块选区态的粘贴：没有光标，粘贴的东西作为新块落在选区后面。
    * 与 ⌘V 的命令路径（块选区态的键位命令）共用编辑器里同一份实现。
    */
-  pasteIntoSelection: (refs: ClipboardRefs | null, text: string, html?: string) => 'moved' | 'pasted' | 'gone' | 'refused'
+  pasteIntoSelection: (refs: ClipboardRefs | null, text: string, html?: string, opts?: { forcePlain?: boolean }) => 'moved' | 'pasted' | 'gone' | 'refused'
   /** 剪切味的源块已都不在（粘贴端已按正文降级）：装配层给一句实话 */
   clipboardNotice?: (kind: 'move-source-gone') => void
   /** 拖入文件被拒（v1 不做拖拽入图）：装配层给一句明确文案 */

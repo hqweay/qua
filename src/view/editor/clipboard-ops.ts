@@ -466,7 +466,7 @@ export class ClipboardOps {
    * 剪切味 ⇒ 移动到选区后（源没了 ⇒ 降级为文本）；引用味 ⇒ 每枚引用一块；
    * 结构化 HTML ⇒ 与 Markdown 命令同一份节树落点；纯文本 ⇒ 每行一块。
    */
-  pasteIntoSelection(refs: ClipboardRefs | null, text: string, html = ''): 'moved' | 'pasted' | 'gone' | 'refused' {
+  pasteIntoSelection(refs: ClipboardRefs | null, text: string, html = '', opts?: { forcePlain?: boolean }): 'moved' | 'pasted' | 'gone' | 'refused' {
     const selIds = this.ed.bsel.selectedRootIds()
     const lastId = selIds[selIds.length - 1]
     if (!lastId) return 'gone'
@@ -477,7 +477,7 @@ export class ClipboardOps {
     } else if (refs) {
       return this.insertBlocksAfter(lastId, refs.ids.map((rid) => mkBlock([this.refRunTo(rid, refs.anchor)])))
     }
-    if (!refs && html) {
+    if (!refs && html && !opts?.forcePlain) {
       const parsed = parseStructuredHtml(html)
       if (parsed && parsed.blocks.length > 0) {
         const r = this.pasteParsed(parsed.blocks, parsed.unsupported)
@@ -485,14 +485,14 @@ export class ClipboardOps {
       }
     }
     // 与光标态同一条路由：整段演示了 Markdown 语法的纯文本走结构化落点，弱信号留字面逐行。
-    if (!refs && text && markdownDocumentSignal(text)) {
+    if (!refs && text && !opts?.forcePlain && markdownDocumentSignal(text)) {
       const parsed = parseMarkdown(text)
       if (parsed.blocks.length > 0) {
         const r = this.pasteParsed(parsed.blocks, parsed.unsupported)
         return r.applied ? 'pasted' : 'refused'
       }
     }
-    if (!refs && text && markdownInlineSignal(text)) {
+    if (!refs && text && !opts?.forcePlain && markdownInlineSignal(text)) {
       return this.insertBlocksAfter(lastId, text.split('\n').map((l) => mkBlock(this.inlineRunsForLine(l))))
     }
     return this.insertBlocksAfter(lastId, text.split('\n').map((l) => mkBlock(this.runsForPaste(l))))

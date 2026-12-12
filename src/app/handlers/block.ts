@@ -467,6 +467,13 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
           app.toast(t('err.markdownEmpty'), 'warn')
           return
         }
+        // 块选区态与 ⌘V 同落点（选区后逐行字面块），不走光标拼接——两态共用同一条「字面」语义。
+        if (app.ed.bsel.hasBlockSelection()) {
+          if (app.ed.clip.pasteIntoSelection(null, text, '', { forcePlain: true }) === 'gone') {
+            app.toast(t('ui.toast.moveSourceGone'), 'warn')
+          }
+          return
+        }
         const target = app.ed.clip.pasteTarget()
         if (!target) {
           app.toast(t('err.markdownRefused'), 'warn')
