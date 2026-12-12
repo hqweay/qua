@@ -1466,7 +1466,15 @@ await check('T5f-md 默认粘贴路由：强信号 Markdown 成树、弱信号�
     await new Promise((res) => setTimeout(res, 400))
     await pasteEvent('# 文档标题乙\n正文一段在这里说明。\n- 甲项在这里\n- 乙项在这里\n- 丙项在这里')
     const docParaStyle = styleOfText('正文一段在这里说明。')
-    return { afterStrong, afterWeak, afterPlain, inlineBold, normalParaStyle, docParaStyle, plainBlankAdjacent, strongBlankAdjacent, titledOk, singleTitledOk, takeoverHeadingStyle }
+    // 结构化 HTML 路由：html 自报 <ul> 优先于纯文本走结构化落点（纯文本只是同内容的渲染形）
+    const htmlTx = await focusTarget()
+    const dt3 = new DataTransfer()
+    dt3.setData('text/plain', '一\n二')
+    dt3.setData('text/html', '<ul><li>结构化一</li><li>结构化二</li></ul>')
+    htmlTx.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt3, bubbles: true, cancelable: true }))
+    await new Promise((res) => setTimeout(res, 400))
+    const structuredOk = walk(store.blocks).includes('结构化一') && walk(store.blocks).includes('结构化二')
+    return { afterStrong, afterWeak, afterPlain, inlineBold, normalParaStyle, docParaStyle, plainBlankAdjacent, strongBlankAdjacent, titledOk, singleTitledOk, takeoverHeadingStyle, structuredOk }
   })
   assert(r.afterStrong.some((t) => t === '智能标题甲'), `强信号应去掉井号成标题块：${JSON.stringify(r.afterStrong.slice(0, 12))}`)
   assert(!r.afterStrong.some((t) => t.startsWith('# 智能标题甲')), '强信号不应留下字面井号行')
@@ -1474,6 +1482,7 @@ await check('T5f-md 默认粘贴路由：强信号 Markdown 成树、弱信号�
   assert(r.titledOk, '首行标题应被识别为文档标题（井号去掉、标题块在场）')
   assert(r.singleTitledOk, '单行整段标题应成标题块（井号去掉）')
   assert(r.takeoverHeadingStyle === 'h', `接管空行时标题样式不应被吞：${JSON.stringify(r.takeoverHeadingStyle)}`)
+  assert(r.structuredOk, '结构化 HTML 应优先于纯文本成列表块（html 自报结构）')
   assert(r.afterPlain.some((t) => t.startsWith('# 强制字面丙')), `以纯文本粘贴应强制字面（去不掉井号）：${JSON.stringify(r.afterPlain.slice(0, 12))}`)
   assert(r.inlineBold, '行内强记号应渲染进光标所在行（加粗 run 在场、星号不留）')
   assert(r.normalParaStyle !== 'p', `大纲落点的段落应落缺省块（可嵌套）：${JSON.stringify(r.normalParaStyle)}`)
@@ -1481,7 +1490,7 @@ await check('T5f-md 默认粘贴路由：强信号 Markdown 成树、弱信号�
   assert(r.plainBlankAdjacent, '字面粘贴的空行不落空块（甲乙相邻）')
   assert(r.strongBlankAdjacent, '强信号粘贴的空行不落空块（标题与段落相邻）')
   await ctx.close()
-  return '强信号成树、弱信号字面、首行标题、单行标题、行内渲染、纯文本强制字面、段落档随目的地、空行不落块、接管不吞标题样式，路由成立'
+  return '强信号成树、弱信号字面、首行标题、单行标题、行内渲染、纯文本强制字面、段落档随目的地、空行不落块、接管不吞标题样式、结构化 HTML 优先，路由成立'
 })
 
 await check('T5g 行内资产：选文件走隐藏 input；拖入文件被拦住（不产生裸 <img>）', async () => {
