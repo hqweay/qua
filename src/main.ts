@@ -3184,7 +3184,7 @@ function readerFaceDeps(): ReaderFaceDeps {
 /**
  * 摘录 ＝ 书的一个子块：`content` 是引文（唯一一份），`_cite` 记出处与位置。
  *
- * 一笔事务（`pageDeps.run` 记一条撤销）：跨行选区在面那一侧已折成一格空白。
+ * 一笔事务（`pageDeps.run` 记一条撤销）：跨行划选与区域 OCR 在面那一侧已折成一格空白。
  * 落点是书块 children 末尾（创建序）；不按书内位置做魔法插入——那是排序/视图的事。
  */
 function createExcerpt(bookId: string, text: string, locator: CiteLocator): boolean {

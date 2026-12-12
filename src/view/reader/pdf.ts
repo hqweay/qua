@@ -14,6 +14,7 @@
 import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 import PdfWorker from 'pdfjs-dist/build/pdf.worker.mjs?worker&inline'
+import { singleLineOf } from '../../core/model/runs.ts'
 import { isRegionLocator, type CiteLocator, type CiteRect, type CiteSpan } from '../../core/relations/cite.ts'
 import type { ReadingProgress } from '../../core/storage/prefs.ts'
 import type { CiteHit, ReaderEngine, ReaderEngineOptions, RegionHit, TocNode } from './engine.ts'
@@ -462,7 +463,7 @@ class PdfReader implements ReaderEngine {
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null
     const range = sel.getRangeAt(0)
     if (!host.contains(range.commonAncestorContainer)) return null
-    const text = range.toString().replace(/\s+/g, ' ').trim()
+    const text = singleLineOf(range.toString())
     if (text === '') return null
     const byPage = new Map<number, CiteRect[]>()
     for (const r of range.getClientRects()) {

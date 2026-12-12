@@ -407,6 +407,17 @@ export function sameRuns(a: Content, b: Content): boolean {
   return JSON.stringify(normalizeRuns(a)) === JSON.stringify(normalizeRuns(b))
 }
 
+/**
+ * 来源文本 → **块的一行**：空白段（换行、制表、连续空格）折成一个空格，去首尾。
+ *
+ * 块的行是一行（`content` 恒等于大纲里那一行）；跨行划选、区域 OCR 这类来源
+ * 在**面这一侧**过这一步，写入口才不必替来源猜「哪些换行是段落」。
+ * 只压空白、不改字序——行结构由块来给，来源只负责字。
+ */
+export function singleLineOf(text: string): string {
+  return text.replace(/\s+/g, ' ').trim()
+}
+
 /** 一段纯文本 → text run（空串 → 空内容）。新块/粘贴/程序化写入的入口。 */
 export function textRuns(v: string, marks?: Marks): Run[] {
   const m = normMarks(marks)

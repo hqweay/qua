@@ -9,6 +9,7 @@
  * 摘录列表（切回大纲＝组织列表，块底引用栏＝出处列表）、不在正文里画高亮
  * （书块只有一行字，高亮画在阅读面的投影上）。
  */
+import { singleLineOf } from '../../core/model/runs.ts'
 import { type BookKind } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { CiteLocator } from '../../core/relations/cite.ts'
@@ -459,8 +460,8 @@ export class ReaderFace {
         )
         return
       }
-      // OCR 文字摘录＝普通文本摘录：locator 自带 source:'region'，框自然保留
-      if (this.deps.onExcerpt(this.blockId, text, hit.locator)) this.refreshCites()
+      // OCR 文字摘录＝普通文本摘录：与跨行划选同一条投影（一块一行）；locator 自带 source:'region'，框自然保留
+      if (this.deps.onExcerpt(this.blockId, singleLineOf(text), hit.locator)) this.refreshCites()
     })
   }
 

@@ -33,6 +33,7 @@ import {
   runAtCell,
   runById,
   sameRuns,
+  singleLineOf,
   spliceRuns,
   splitRuns,
   textRuns,
@@ -484,4 +485,17 @@ test('assetOnlyHashOf：只有一枚图片原子才算；空白文本段不算�
   assert.equal(assetOnlyHashOf([asset(a), asset(b)]), null, '两张图 ⇒ 不猜该提哪一张')
   assert.equal(assetOnlyHashOf([]), null)
   assert.equal(assetOnlyHashOf([text('只有字')]), null)
+})
+
+/**
+ * 摘录的边界：来源多行 → 块的一行。折错的用户可见面是「一条摘录里两行字」
+ * 或「编辑一下换行没了」，所以钉三件：换行折空格、空白段不叠空格、不改字序。
+ */
+test('singleLineOf：来源多行折成块的一行（不吞字、不叠空格）', () => {
+  assert.equal(singleLineOf('a\nb'), 'a b')
+  assert.equal(singleLineOf('a\r\n\tb'), 'a b')
+  assert.equal(singleLineOf('  前\n\n 后  '), '前 后')
+  assert.equal(singleLineOf('a   b'), 'a b')
+  assert.equal(singleLineOf('\n\t '), '')
+  assert.equal(singleLineOf('一行'), '一行')
 })
