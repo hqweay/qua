@@ -225,6 +225,11 @@ export interface MenuOpts {
    * 下一问，按「换题」处理（不重播入场，见 `pickActive`）。
    */
   trigger?: HTMLElement
+  /**
+   * 触发的稳定身份（与 `trigger` 并存）：正文行会被重渲染换节点，元素身份会断；
+   * 同一块/同一枚原子再触发一次按 key 认 toggle，不靠节点还在不在。
+   */
+  triggerKey?: string
 }
 
 /**
@@ -314,6 +319,9 @@ const SUBMENU_WIDTH = 360
  */
 export const BLOCK_MENU_WIDTH = 320
 
+/** 一次打开型事件的分派身份：种类＋该事件的时间戳（同一事件内各 handler 的 `timeStamp` 相同） */
+type OpenDispatch = { kind: 'pointerdown' | 'click' | 'contextmenu'; stamp: number }
+
 export class Layers {
   /** 菜单栈：root 在 0，级联子面板依次追加；下钻呈现时祖先面板只是 hidden */
   private levels: MenuLevel[] = []
@@ -367,6 +375,22 @@ export class Layers {
   private popClose: (() => void) | null = null
   /** 菜单/浮层的触发元素（`MenuOpts.trigger` 的去处；关闭时清掉） */
   private menuTrigger: HTMLElement | null = null
+  /** 触发的稳定 key（`MenuOpts.triggerKey` 的去处；正文行重渲染换节点时 toggle 靠它认） */
+  private menuTriggerKey: string | null = null
+  /**
+   * 当前正在分派的打开型事件（document 捕获置位、同事件冒泡尾清除）与这张菜单打开时
+   * 所在的那一次事件。判据只认「同一次事件」：按下里同步开的菜单不会被同一次按下的
+   * 外点关闭自关，而隔了一次事件的点击就是新意图（触发元素在栈外，照常关）。
+   */
+  private dispatchKind: OpenDispatch | null = null
+  private menuOpenedDuring: OpenDispatch | null = null
+  /**
+   * 本手势因栈外按下刚关掉这张菜单时留的令牌（触发元素＋key）：同一手势随后的
+   * click/contextmenu 再拿同一触发调 `openMenu` 就是 toggle 关，吞掉重开；
+   * 下一次按下在捕获阶段作废。它让「栈外必关」与「按钮再点＝关」同时成立，
+   * 不需要给触发元素留终身豁免（那会让左键点回右键过的同一段文字永远不关）。
+   */
+  private closedByPointer: { el: HTMLElement | null; key: string | null } | null = null
   private popTriggerEl: HTMLElement | null = null
   private popTriggerKey: string | undefined = undefined
   /** 抽屉打开之前焦点在哪（同上） */
@@ -405,6 +429,21 @@ export class Layers {
 
   constructor(isMac: () => boolean) {
     this.isMac = isMac
+    /**
+     * 打开型事件的分派身份：捕获先置位（目标 handler 里调 `openMenu` 时能认出是哪一次
+     * 事件开的），同事件的 document 冒泡尾清除（清除监听注册在下方关闭 handler 之后，
+     * 保证它跑在关闭判据之后）。按下同时作废上一手势的 toggle 令牌。
+     */
+    document.addEventListener('mousedown', (e) => {
+      this.dispatchKind = { kind: 'pointerdown', stamp: e.timeStamp }
+      this.closedByPointer = null
+    }, true)
+    document.addEventListener('click', (e) => {
+      this.dispatchKind = { kind: 'click', stamp: e.timeStamp }
+    }, true)
+    document.addEventListener('contextmenu', (e) => {
+      this.dispatchKind = { kind: 'contextmenu', stamp: e.timeStamp }
+    }, true)
     document.addEventListener(
       'keydown',
       (e) => {
@@ -449,19 +488,24 @@ export class Layers {
        * 普通信息浮层维持老口径（它们通常就是菜单的触发处，点回去不关）。
        */
       if (this.popEl?.contains(t) && !this.popHostsMenus) return
-      // 按在触发元素上不算「点到外面」：关与开都归触发器自己的 handler
-      //（同触发器再点一次＝toggle，判据在 `openMenu`）。这里抢先关掉的话，
-      // click 到 handler 时菜单已经没了，toggle 判据永远落空。
-      if (this.menuTrigger?.contains(t)) return
       /**
-       * **点任何别处都关**（含正文里的块行）。
-       *
-       * 早先这里放过 `.blk`：菜单开着时点正文不算「点到外面」。结果是菜单只能靠
-       * Esc／选项／点空白关掉，而正文本身几乎全是 `.blk` —— 用户想「点一下别处继续写」
-       * 时菜单一直挡着，还得再找一次 Esc。菜单是一次性动作面板，不是常驻面板。
+       * **点任何栈外都关**（含正文块行与触发元素）：菜单是一次性动作面板，判据只有
+       * 「落点在不在栈里」一格，触发元素几何上就在栈外——给它终身豁免等于在正文上挖
+       * 一块关不掉的死区（左键点回右键过的同一段文字不关；放过 `.blk` 时整屏正文都如此，
+       * 只能靠 Esc）。合法的时序例外只有两笔：①这张菜单是被**这一次**按下开的
+       * （同一次事件不自开自关，判据是事件时间戳而不是墙钟）；②关它时留一枚令牌，
+       * 同一手势随后的 click/contextmenu 再拿同一触发调 openMenu 就是 toggle 关，
+       * 由 openMenu 吞掉（按钮再点关、同块再右键关都走这一笔，不靠豁免保命）。
        */
+      if (this.menuOpenedDuring?.kind === 'pointerdown' && this.menuOpenedDuring.stamp === e.timeStamp) return
+      const token = { el: this.menuTrigger, key: this.menuTriggerKey }
       this.closeMenu()
+      if (token.el || token.key) this.closedByPointer = token
     })
+    // 分派身份的冒泡尾清除（必须注册在关闭 handler 之后：同事件的关闭判据先读，读完再清）
+    document.addEventListener('mousedown', () => { this.dispatchKind = null })
+    document.addEventListener('click', () => { this.dispatchKind = null })
+    document.addEventListener('contextmenu', () => { this.dispatchKind = null })
     /**
      * 气泡/抽屉的 `Esc`：它们里面是表单，按键不归键位表（`layerOpen` 已把它们算作覆盖层），
      * 所以关闭动作只能由覆盖层自己接。菜单的 `Esc` 仍走上面那段。
@@ -513,13 +557,32 @@ export class Layers {
 
   openMenu(o: MenuOpts): void {
     /**
-     * **同一颗触发器再触发一次＝收起**（toggle）。判据收在这里而不是散在各入口：
-     * 入口只报「我是谁」，开还是收是浮层自己的状态。
-     * 触发元素被整行重渲染换掉（新节点）时判据落空 ⇒ 退回先关再开，与旧行为一致。
+     * **同一触发再触发一次＝收起**（toggle）。判据收在这里而不是散在各入口：
+     * 入口只报「我是谁」，开还是收是浮层自己的状态。认元素（按钮）或稳定 key
+     * （正文行会被重渲染换节点，只认元素会断成「关了又开」）任一命中。
      */
-    if (this.open && o.trigger && this.menuTrigger === o.trigger) {
+    const sameTrigger =
+      (o.trigger !== undefined && this.menuTrigger === o.trigger) ||
+      (o.triggerKey !== undefined && this.menuTriggerKey === o.triggerKey)
+    if (this.open && sameTrigger) {
       this.closeMenu()
       return
+    }
+    /**
+     * 本手势刚因栈外按下关过同一触发（令牌在关闭 handler 留下）：这次再调进来
+     * （按钮的 click／同块的 contextmenu）就是 toggle 关，直接吞掉重开——
+     * 否则「外点必关」会把按钮的再点一次读成「关了又开」，看起来像点了没反应。
+     * 不命中即作废照常开新面（外点关掉的与这次打开的 trigger 不是同一个）。
+     */
+    if (this.closedByPointer) {
+      const token = this.closedByPointer
+      this.closedByPointer = null
+      if (
+        (o.trigger !== undefined && token.el === o.trigger) ||
+        (o.triggerKey !== undefined && token.key === o.triggerKey)
+      ) {
+        return
+      }
     }
     this.closeMenu(false)
     this.menuGeneration++
@@ -546,6 +609,8 @@ export class Layers {
     /** 下钻（见 `pickActive`）：这次开的是同一张面换题，不重播入场 */
     const replacing = this.picking
     this.menuTrigger = o.trigger ?? null
+    this.menuTriggerKey = o.triggerKey ?? null
+    this.menuOpenedDuring = this.dispatchKind ? { ...this.dispatchKind } : null
     /**
      * **焦点归还**：菜单会抢焦点（搜索框要能打字），关掉之后必须还回去。
      * 不还的后果见 `ui/focus-return.ts`：关掉后打字一个字符都进不去，且不报错。
@@ -1185,6 +1250,8 @@ export class Layers {
     this.open = false
     this.menuGeneration++
     this.menuTrigger = null
+    this.menuTriggerKey = null
+    this.menuOpenedDuring = null
     this.menuOverHost = false
     const cb = this.opts?.onClose
     this.opts = null

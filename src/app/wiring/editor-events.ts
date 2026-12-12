@@ -1195,8 +1195,10 @@ function viewEvents(
         // 目标进请求：命令拿到显式 blockId，不再靠「活动编辑器的光标」猜；
         // 编辑器面的 ctx 仍是这一台（右键前光标已落进目标块）。
         target: { blockId, surface: 'editor' },
-        // 同一处再右键一次＝收起（toggle）；触发元素随行重渲染换掉时退回先关再开
+        // 同一块再右键一次＝收起（toggle）：触发元素只是落点，稳定判据用块 key——
+        // 行会被 placeCaret/重渲染换节点，只靠元素身份 toggle 会断成「关了又开」。
         ...(trigger ? { trigger } : {}),
+        triggerKey: `block:${blockId}`,
         title: t('menu.title.block'),
         // 右键落在露面行上（投影行的绑源块标／镜像岛里的源行）：菜单开在源上，
         // 附**这一次露面自己的两件事**——露面块 id 只有打开这一刻才知道，走现算追加项。

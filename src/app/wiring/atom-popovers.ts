@@ -547,8 +547,9 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       kind: 'menu',
       prefix: 'atom/',
       anchor: rect,
-      // 同一枚原子再右键一次＝收起（toggle）
+      // 同一枚原子再右键一次＝收起（toggle）：元素会随行重渲染换掉，判据用 run key
       trigger: el,
+      ...(run?.id ? { triggerKey: `atom:${run.id}` } : {}),
       title: t('menu.title.atom'),
       extraRows: rows,
       onPick: (row) => {

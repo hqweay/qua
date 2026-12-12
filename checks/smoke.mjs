@@ -2346,6 +2346,81 @@ await check('T9d 级联菜单：视图选项悬停即开展开表单层（点击
   return `视图选项：悬停开表单子层、悬停叶子收起、点击仍开、Esc 退层`
 })
 
+/**
+ * T9e｜**菜单外点关闭**：几何判据归 Layers 一处——点在菜单栈外就关（含第一次右键命中的
+ * 那个元素）；同一手势内再调同一触发仍是 toggle，不许「关了又开」。
+ *
+ * 修前：触发元素被终身豁免（`menuTrigger.contains`），左键点回右键过的同一段文字不关
+ * （时序豁免被写成了对象豁免）。修后豁免只认「开它的那一次事件」与「本手势刚因外点
+ * 关过同一触发」两笔时序状态，右键 toggle 另加稳定 key（块 id）防节点被重渲染换掉。
+ */
+await check('T9e 级联菜单外点关闭：左键点栈外必关（触发元素不豁免）、右键再点同块 toggle、按钮开关不被外点关闭抢关', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const id = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const made = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '外点关探针块AAAA')
+    window.__qua.focusBlock(made, 0)
+    return made
+  })
+  await page.waitForTimeout(300)
+  const pt = await page.evaluate((bid) => {
+    const tx = document.querySelector(`.blk[data-block-id="${bid}"] .tx`)
+    const r = tx.getBoundingClientRect()
+    return { x: r.left + 30, y: r.top + r.height / 2 }
+  }, id)
+  const layers = async () => page.locator('.layer').count()
+
+  // ① 右键块（真鼠标）展开菜单
+  await page.mouse.click(pt.x, pt.y, { button: 'right' })
+  await page.waitForTimeout(400)
+  assert((await layers()) === 1, `前置：右键应开块菜单：${await layers()}`)
+
+  // ② 左键点回同一段文字（第一次右键命中的元素）：菜单必关——它在栈外，是落光标的一击
+  await page.mouse.click(pt.x, pt.y)
+  await page.waitForTimeout(300)
+  assert((await layers()) === 0, `左键点栈外（含触发元素）应关菜单：${await layers()}`)
+
+  // ③ 右键再点同块：toggle 关（菜单是这一块的，同一块再右键＝收起）
+  await page.mouse.click(pt.x, pt.y, { button: 'right' })
+  await page.waitForTimeout(400)
+  assert((await layers()) === 1, `前置：右键应重开块菜单：${await layers()}`)
+  await page.mouse.click(pt.x, pt.y, { button: 'right' })
+  await page.waitForTimeout(400)
+  assert((await layers()) === 0, `右键再点同块应 toggle 关：${await layers()}`)
+
+  // ④ 按钮开关不被外点关闭抢关：查询视图头按钮点开、再点关、再点开（toggle 三态）
+  const qid = await page.evaluate(() => {
+    const q = window.__qua
+    const p = q.pages()[0]
+    q.invoke('core.page/open', { pageId: p.id })
+    const before = new Set(q.allBlocks().map((b) => b.id))
+    q.invoke('core.query/create', {
+      name: '外点关闭探针查询',
+      spec: { where: { any: [{ text: '外点关探针块' }] } },
+      parentId: p.id,
+    })
+    return q.allBlocks().find((b) => b.text === '外点关闭探针查询' && !before.has(b.id))?.id ?? ''
+  })
+  assert(qid, '前置：查询块应建出来')
+  await page.evaluate((qid2) => window.__qua.invoke('core.block/focus-block', { blockId: qid2 }), qid)
+  await page.waitForTimeout(600)
+  const viewBtn = page.locator(`.queryview[data-view-owner="b:${qid}"] .qv-view-btn`)
+  assert((await viewBtn.count()) === 1, '前置：查询视图头应有一颗看法按钮')
+  await viewBtn.click()
+  await page.waitForTimeout(300)
+  assert((await layers()) === 1, `点看法按钮应开菜单：${await layers()}`)
+  await viewBtn.click()
+  await page.waitForTimeout(300)
+  assert((await layers()) === 0, `再点看法按钮应 toggle 关（不许关了又开）：${await layers()}`)
+  await viewBtn.click()
+  await page.waitForTimeout(300)
+  assert((await layers()) === 1, `第三次点看法按钮应重开（令牌不能残留误吞）：${await layers()}`)
+
+  await ctx.close()
+  return `外点必关（触发元素不豁免）、右键同块 toggle、按钮开关三态不被抢关`
+})
+
 /* ------------------------------------------------------- 持久化 / 状态 */
 
 await check('T10 localStorage：关掉重开内容还在（含锚点与原子）', async () => {

@@ -848,6 +848,7 @@ function showMenu(req: MenuRequest): void {
       rows: finalRows,
       anchor: req.anchor,
       ...(req.trigger ? { trigger: req.trigger } : {}),
+      ...(req.triggerKey ? { triggerKey: req.triggerKey } : {}),
       width: req.width,
       title: req.title,
       // 搜索框只给点名的长清单（见 `MenuRequest.searchable`）：搜索框抢焦点，
