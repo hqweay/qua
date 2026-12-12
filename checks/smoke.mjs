@@ -1358,6 +1358,55 @@ await check('T5f 行内资产：粘贴图片 → 内容寻址入库 → 插在**
   return `粘贴入库 ${r.assets.rows} 条；同字节再贴 ⇒ 仍 ${twice.rows} 条、两枚 run（label 各自保留）`
 })
 
+await check('T5f-md 默认粘贴路由：强信号 Markdown 成树、弱信号留字面、以纯文本粘贴强制字面', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+  await page.waitForTimeout(300)
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base.replace(/\/$/, '') })
+  const r = await page.evaluate(async () => {
+    const store = window.__qua.__editor.store
+    const textOf = (b) => (b.content ?? []).map((x) => (x.t === 'text' ? x.v : x.t === 'link' ? x.v : '')).join('')
+    const walk = (bs, out = []) => {
+      for (const b of bs ?? []) {
+        if (b.props?._deleted) continue
+        out.push(textOf(b))
+        walk(b.children, out)
+      }
+      return out
+    }
+    const focusTarget = async () => {
+      const target = window.__qua.blocks().find((b) => !(b.roles ?? []).includes('journal'))
+      window.__qua.focusBlock(target.id, 0)
+      await new Promise((res) => setTimeout(res, 150))
+      return document.querySelector(`#editor .blk[data-block-id="${target.id}"] .tx`)
+    }
+    const pasteEvent = async (text) => {
+      const tx = await focusTarget()
+      const dt = new DataTransfer()
+      dt.setData('text/plain', text)
+      tx.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+      await new Promise((res) => setTimeout(res, 400))
+    }
+    await pasteEvent('# 智能标题甲\n正文一句在这里说明。\n- 第一项在这里\n- 第二项在这里\n- 第三项在这里')
+    const afterStrong = walk(store.blocks)
+    await pasteEvent('# 字面井号乙\n只有这一行带井号，其余是普通散文内容在这里。')
+    const afterWeak = walk(store.blocks)
+    await navigator.clipboard.writeText('# 强制字面丙\n- 甲项在这里\n- 乙项在这里\n- 丙项在这里')
+    const tx = await focusTarget()
+    void tx
+    await window.__qua.invoke('core.editor/paste-plain', {})
+    await new Promise((res) => setTimeout(res, 400))
+    const afterPlain = walk(store.blocks)
+    return { afterStrong, afterWeak, afterPlain }
+  })
+  assert(r.afterStrong.some((t) => t === '智能标题甲'), `强信号应去掉井号成标题块：${JSON.stringify(r.afterStrong.slice(0, 12))}`)
+  assert(!r.afterStrong.some((t) => t.startsWith('# 智能标题甲')), '强信号不应留下字面井号行')
+  assert(r.afterWeak.some((t) => t.startsWith('# 字面井号乙')), `弱信号应保留字面井号行：${JSON.stringify(r.afterWeak.slice(0, 12))}`)
+  assert(r.afterPlain.some((t) => t.startsWith('# 强制字面丙')), `以纯文本粘贴应强制字面（去不掉井号）：${JSON.stringify(r.afterPlain.slice(0, 12))}`)
+  await ctx.close()
+  return '强信号成树、弱信号字面、纯文本命令强制字面，三格路由成立'
+})
+
 await check('T5g 行内资产：选文件走隐藏 input；拖入文件被拦住（不产生裸 <img>）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.invoke('core.page.open', { pageId: window.__qua.pages()[0].id }))

@@ -24,7 +24,7 @@ import type { VisibleRow } from '../../core/model/tree.ts'
 import type { Content } from '../../core/model/runs.ts'
 import { isCommittedTextInput } from '../../core/infra/ime.ts'
 import { clickModsOf, openActionOf, type ClickMods, type OpenAction } from '../../core/views/open.ts'
-import { isJournalBlock, isPropDefBlock } from '../../core/index.ts'
+import { isJournalBlock, isPropDefBlock, markdownDocumentSignal } from '../../core/index.ts'
 
 import { routeFieldAffordance } from './field-affordance.ts'
 import { caretTargetOf, rowHitByY, rowHitById } from './row-hit.ts'
@@ -208,6 +208,8 @@ export interface EditorBridge {
   pasteTarget: () => { blockId: string; offset: number; cut: { from: number; to: number } | null } | null
   /** 默认粘贴消费结构化 HTML；false 表示没有自报结构，调用方退回纯文本路径。 */
   pasteStructuredHtml?: (target: { blockId: string; offset: number; cut: { from: number; to: number } | null }, html: string) => boolean
+  /** 默认粘贴的结构化升级：整段演示了 Markdown 语法（判据在 core）才会被事件层调用；false 表示没有落点，退回字面。 */
+  pasteMarkdownText?: (text: string) => boolean
   /**
    * 粘贴进来一份图片字节（v1 只取第一张）。
    *
@@ -951,6 +953,12 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const target = br.pasteTarget()
     if (!target) return
     if (html && br.pasteStructuredHtml?.(target, html)) return
+    /**
+     * 纯文本的 Markdown 升级只在整段演示了语法时发生（判据在 core `markdownDocumentSignal`）：
+     * 来源自报的结构（上一步 HTML）优先，纯文本是约定结构——弱信号留字面，
+     * 强信号与显式命令走同一次结构化落点。
+     */
+    if (text && markdownDocumentSignal(text) && br.pasteMarkdownText?.(text)) return
     if (!text) return
     br.insertPlainText(target.blockId, target.offset, text, target.cut)
   })

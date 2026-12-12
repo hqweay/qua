@@ -4042,6 +4042,7 @@ export class BlockEditor {
       pasteRefsAt: (target, refs) => this.clip.pasteRefsAt(target, refs),
       pasteIntoSelection: (refs, text, html) => this.clip.pasteIntoSelection(refs, text, html),
       pasteStructuredHtml: (target, html) => this.clip.pasteStructuredHtml(target, html),
+      pasteMarkdownText: (text) => this.clip.pasteMarkdown(text).applied,
       clipboardNotice: (kind) => this.events.clipboardNotice?.(kind),
       /**
        * 光标落点：**在浏览器改 DOM 之前**读（`paste` 处理器里第一件事就是捕获它）。

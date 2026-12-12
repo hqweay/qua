@@ -435,7 +435,8 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   },
 
   /**
-   * 显式 Markdown 粘贴：默认 ⌘V 链不识别 Markdown（没有精确判据，自动转会误转代码/字面量）。
+   * 显式 Markdown 粘贴：无条件结构化（弱信号文本也管用，这正是它与默认 ⌘V 的分工——
+   * 默认链只认整段演示了语法的强信号文档，判据在 core）。
    * 剪贴板文本由门面读，落点与一笔撤销在编辑器里判；不支持的语法只给一句实话。
    */
   'core.editor/paste-markdown': (_a, app) => {
@@ -449,6 +450,29 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
         const r = app.ed.clip.pasteMarkdown(text)
         if (r.refused) app.toast(t('err.markdownRefused'), 'warn')
         else if (r.unsupported.length > 0) app.toast(t('ui.toast.markdownPartial'), 'info')
+      })
+      .catch(() => app.toast(t('err.clipboardFailed'), 'warn'))
+    return true
+  },
+  /**
+   * 字面逃生口：默认 ⌘V 对强信号 Markdown 升级结构化，这条命令强制走字面链
+   * （`pasteAt` 与打字同档，含区间替换与按行拆块）。无默认键位——它是
+   * 智能档的对偶出口，不是日常动作；需要时在设置里自配键。
+   */
+  'core.editor/paste-plain': (_a, app) => {
+    void app
+      .readText()
+      .then((text) => {
+        if (text.trim() === '') {
+          app.toast(t('err.markdownEmpty'), 'warn')
+          return
+        }
+        const target = app.ed.clip.pasteTarget()
+        if (!target) {
+          app.toast(t('err.markdownRefused'), 'warn')
+          return
+        }
+        app.ed.clip.pasteAt(target.blockId, target.offset, text, target.cut)
       })
       .catch(() => app.toast(t('err.clipboardFailed'), 'warn'))
     return true

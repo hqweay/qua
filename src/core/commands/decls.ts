@@ -62,6 +62,7 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.editor/cut-blocks', title: t('cmd.editor.cut-blocks'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, hidden: true, keywords: ['cut', 'move'] },
   { name: 'core.editor/paste-into-selection', title: t('cmd.editor.paste-into-selection'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), hidden: true, keywords: ['paste'] },
   { name: 'core.editor/paste-markdown', title: t('cmd.editor.paste-markdown'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), keywords: ['markdown', 'paste', t('menu.kw.richtext')] },
+  { name: 'core.editor/paste-plain', title: t('cmd.editor.paste-plain'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), keywords: ['paste', 'plain', 'text'] },
   /**
    * **机器接口两条命令**：参数全显式、不读光标/剪贴板（外部调用方入场只知名字/日期/URL）。
    * `expose.http` 的文案是英文契约（不走字典——契约文案与界面文案分家）；

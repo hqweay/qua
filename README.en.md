@@ -48,7 +48,7 @@ The model is documented in [`docs/模型-一切皆块.md`](docs/模型-一切皆
 
 **Write.** The body is an editable tree of blocks. Bold, italic, highlight, inline code, and colors travel with the text; `[[references]]`, `#tags`, `@names`, links, and images are self-contained inline units, so adding or deleting them never damages nearby characters. Select text to add a **note** (comments follow the text). Cross-block selections move, delete, and indent as one group; `⌘⇧A` selects all blocks on the current screen, and `⌘A` widens the selection by containment. Two markers turn a line into a block while you type: `>` (or `》` / `＞` under an IME) plus a space makes the line a quote, and ` ```lang ` plus Enter makes a code block with that language, with the caret dropping into the code face.
 
-**Paste.** `⌘⌥V` pastes Markdown: headings, lists, quotes, and fenced code become a block tree. Structured rich text copied from a web page also lands as headings, lists, and quotes on a normal paste; bare URLs in pasted text become links.
+**Paste.** A normal paste imports structure: rich text copied from a web page lands as headings, lists, and quotes, and plain text that demonstrates Markdown grammar across the whole payload (paired fences, runs of headings and lists) becomes a block tree too; a lone `#` or list item stays literal. `⌘⌥V` forces Markdown paste unconditionally, and "Paste as Plain Text" forces literal. Bare URLs in pasted text become links.
 
 **Block kinds.** A callout is a row container with seven tones and user-created types. A code block shows its language in a badge, reads by default, and edits in place when clicked; switch the language to Mermaid and it draws a diagram. An image block owns a whole row: the row is the caption, the body is the image, foldable from the row head and resizable from the edge. Paste a PDF or drag in an EPUB and it becomes a book card (its gutter shows the book's format face); click the card to open the reader: table of contents, three font sizes, and progress kept on the device only. PDFs also support marquee-selecting a region and excerpting the image with its source. Select a passage and "Excerpt" in the bubble creates a new block with a source; the excerpt's "source" chip jumps back to the original text and flashes the highlight, and turns gray if the book was deleted instead of vanishing silently. In the condition language, `{asset: 'book'}` finds every book.
 
@@ -113,7 +113,7 @@ Switching views never rearranges content, and changing a view never touches data
 | `⌘⇧K` / `@` / `#` | insert a reference / reference a page or block / insert an inline tag |
 | `/` | insert menu at line start: to-do, callout, code block, query, image… |
 | `⌘⇧A` / `⌘A` | select all blocks on screen / widen selection by containment |
-| `⌘⌥V` | paste Markdown (`⌘V` stays plain paste) |
+| `⌘⌥V` | force Markdown paste (a normal `⌘V` also builds the tree when plain text demonstrates Markdown grammar; weak signals stay literal) |
 | `⌘P` / `⌘K` | command palette / global search |
 | `⌘T` / `⌘⇧R` | back to today's journal / review the last three days |
 | `⌘⌥1` / `⌘⌥2` | toggle the left / right dock |

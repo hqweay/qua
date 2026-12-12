@@ -64,6 +64,7 @@ export const MSG = {
   'cmd.editor.cut-blocks': '剪切块（粘贴时移动）',
   'cmd.editor.paste-into-selection': '粘贴到选中块后面',
   'cmd.editor.paste-markdown': '粘贴 Markdown',
+  'cmd.editor.paste-plain': '以纯文本粘贴',
   'cmd.api.insertMarkdown': '插入 Markdown（机器接口）',
   'cmd.api.findBlocks': '查找块（机器接口）',
   'cmd.api.ensureProperty': '确保属性定义（机器接口）',

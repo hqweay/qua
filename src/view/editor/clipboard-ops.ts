@@ -19,6 +19,7 @@ import {
   isBlankPlaceholder,
   isQueryBlock,
   parseMarkdown,
+  markdownDocumentSignal,
   setBlockType,
   type ParsedBlock,
   hasDescendant,
@@ -161,7 +162,7 @@ export class ClipboardOps {
   }
 
   /**
-   * 显式 Markdown 粘贴：解析出的整棵节树落进块树，不与当前正文合并。
+   * Markdown 粘贴（显式命令与默认粘贴的强信号升级共用）：解析出的整棵节树落进块树，不与当前正文合并。
    * 空块接管第一块，块选区态插在选区后面；只读行与查询抬头拒绝。
    * 整次动作只开一个撤销条目——结构插入与首块改写同笔。
    */
@@ -450,6 +451,14 @@ export class ClipboardOps {
     if (!refs && html) {
       const parsed = parseStructuredHtml(html)
       if (parsed && parsed.blocks.length > 0) {
+        const r = this.pasteParsed(parsed.blocks, parsed.unsupported)
+        return r.applied ? 'pasted' : 'refused'
+      }
+    }
+    // 与光标态同一条路由：整段演示了 Markdown 语法的纯文本走结构化落点，弱信号留字面逐行。
+    if (!refs && text && markdownDocumentSignal(text)) {
+      const parsed = parseMarkdown(text)
+      if (parsed.blocks.length > 0) {
         const r = this.pasteParsed(parsed.blocks, parsed.unsupported)
         return r.applied ? 'pasted' : 'refused'
       }
