@@ -84,6 +84,11 @@ export const BINDINGS: Binding[] = [
   // 删除块只有 ⌘⇧D 一键（复制块不占键位，走块菜单/斜杠）：块选区态的同键绑定在下面盖过它
   { command: 'core.block/delete', kind: 'keymap', key: 'mod+shift+d', when: 'editorTextFocus && blockCanDelete', layer: 'core' },
   { command: 'core.editor/toggle-collapse', kind: 'keymap', key: 'mod+.', when: 'editorTextFocus', layer: 'core' },
+  /**
+   * **⌘⇧O 切文档契约**：只作用于**聚焦根**（`root: true`），不跟随光标所在子块。
+   * 高频来回切的人走键位；顶栏不再为这件事常驻一格。
+   */
+  { command: 'core.block/toggle-doc-mode', kind: 'keymap', key: 'mod+shift+o', when: 'editorTextFocus', layer: 'core', args: { root: true } },
   // ⌘↵ 不再有静态绑定：默认槽 `status` 的 KeyAction 自带 `defaultKey`，规则住自动化、
   // 键位可在设置里改；槽内无匹配时提示，不退回任何内建切换。
   { command: 'core.editor/insert-page-ref', kind: 'keymap', key: 'mod+shift+k', when: 'editorTextFocus', layer: 'core' },

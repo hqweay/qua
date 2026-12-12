@@ -12,8 +12,11 @@ import {
   applyDefaultStyle,
   canSetBlockStyle,
   defaultStyleFor,
+  docModeAvailability,
   docModeOf,
   DOC_MODE_PROP,
+  ASSET_TYPE,
+  DIVIDER_TYPE,
   presentedHeadingLevelAt,
   unstyledDirectChildren,
   dropMove,
@@ -172,6 +175,36 @@ test('docModeOf：缺省关，只有显式 true 才开', () => {
   assert.equal(docModeOf(mkBlock('x')), false)
   assert.equal(docModeOf(mkBlock('x', { props: { [DOC_MODE_PROP]: false } })), false)
   assert.equal(docModeOf(mkBlock('x', { props: { [DOC_MODE_PROP]: true } })), true)
+})
+
+test('docModeAvailability：只有能装正文子块行的容器可开文档', () => {
+  assert.deepEqual(docModeAvailability(mkBlock('普通')), { available: true })
+  assert.deepEqual(docModeAvailability(mkBlock('页', { props: { _lists: ['page'] } })), { available: true }, '页是容器')
+  assert.deepEqual(
+    docModeAvailability(styled('段', 'p')),
+    { available: false, reason: 'paragraph' },
+    '段落是叶子，作为根没有正文行',
+  )
+  assert.deepEqual(
+    docModeAvailability(mkBlock('标签', { props: { _lists: ['tag'] } })),
+    { available: false, reason: 'identity' },
+  )
+  assert.deepEqual(
+    docModeAvailability(mkBlock('日记', { props: { _date: '2026-12-12' } })),
+    { available: false, reason: 'identity' },
+  )
+  assert.deepEqual(
+    docModeAvailability(mkBlock('查询', { props: { _query: { where: {} } } })),
+    { available: false, reason: 'body' },
+  )
+  assert.deepEqual(
+    docModeAvailability(mkBlock('图', { props: { _type: ASSET_TYPE } })),
+    { available: false, reason: 'body' },
+  )
+  assert.deepEqual(
+    docModeAvailability(mkBlock('线', { props: { _type: DIVIDER_TYPE } })),
+    { available: false, reason: 'body' },
+  )
 })
 
 test('visibleRows：listDepth 只数列表祖先，不含根与自己', () => {

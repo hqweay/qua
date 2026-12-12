@@ -111,7 +111,7 @@ import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge 
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
 import { setupPages, type TabInfo } from './app/wiring/pages.ts'
 import { setupOutlineFilter, type OutlineFilter } from './app/wiring/outline-filter.ts'
-import { setupDocMode } from './app/wiring/doc-mode.ts'
+import { setupDocModeOffer } from './app/wiring/doc-mode.ts'
 import { renderCenterTabs as paintCenterTabs } from './ui/chrome/center-tabs.ts'
 import { openDirMenu } from './ui/chrome/dir-pick.ts'
 import { setupDiagnostics } from './app/wiring/diagnostics.ts'
@@ -1400,12 +1400,16 @@ const axis = setupAxis({
   scheduleBadge: () => scheduleBadge(),
 })
 
-/** 顶栏的文档模式两态：呈现从编辑器派生，这里只画可见性与按下态 */
-const docModeChrome = setupDocMode({
-  chrome: () => chrome,
+/**
+ * 文档模式的发现：**不是顶栏控件**。
+ * 状态住对象角标、动作住块菜单、高频切换住 `⌘⇧O`；这里只在内容已经像文章时邀请一次。
+ */
+const docModeOffer = setupDocModeOffer({
   getMainEd: () => mainEd,
   getRegistry: () => registry,
   uiCtx,
+  isEditorVisible: () => !chrome.scrollEl.hidden,
+  toast: (text, action) => layers.toast(text, 'info', action),
 })
 
 /**
@@ -3587,6 +3591,8 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
     outlineFilter?.render()
     // 换到一屏之后也补满：这一屏可能带着筛选（只剩几行），没有滚动条就加载不了更早的天
     fillFeed()
+    // 打开的是一篇已经写成的文章（显式 p/h 子块）⇒ 给一次「按文档模式打开」的邀请
+    docModeOffer.maybeOffer()
   },
 })
 
@@ -5151,8 +5157,8 @@ ed = new BlockEditor({
   write: editorRun(run, () => mainEd),
 })
 mainEd = ed
-ed.events.presentationChange = () => docModeChrome.refresh()
-docModeChrome.refresh()
+// 启动首屏也可能已经是一篇文章；邀请一次（非阻塞，点了才写）
+docModeOffer.maybeOffer()
 /**
  * **启动时首窗之后还没读完的 Doc**：首帧已经画完才把它们续上。
  *
@@ -5318,6 +5324,8 @@ ed.events = viewEvents(
      * 「⌘Z 之后模型已经回到表格，屏幕还停在大纲」，不报错。
      */
     if (kind === 'struct') panels?.renderMounts()
+    // 内容改到「像一篇文章」时给一次邀请（同一块同一会话只一次；写/粘/拆都会走到这里）
+    docModeOffer.scheduleOffer()
     // 诊断计数器（探针读；产品逻辑不读）：回答「每键的通知回调里侧槽占多少」
     mainEd.perfProbe.changeCalls++
     mainEd.perfProbe.changeMs += performance.now() - t0

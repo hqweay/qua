@@ -425,8 +425,6 @@ export interface RowBodyOverrides {
 }
 
 export interface ViewEvents {
-  /** 这一屏的呈现变了（装载、切视图、切文档模式）：顶栏两态与 chrome 按它重画 */
-  presentationChange?: (presentation: 'outline' | 'document', rootId: string | undefined) => void
   /** 任何模型变化（持久化 + 角标刷新）。格式/原子改动也是内容改动 ⇒ 归 `text` */
   change?: (kind: 'text' | 'struct' | 'view' | 'load') => void
   /** 清除这一屏的筛选（筛选空态的出口；没有筛选接缝的编辑器不设） */
@@ -1123,7 +1121,7 @@ export class BlockEditor {
   }
 
   /**
-   * **文档模式的唯一派生点**：中心聚焦面 ＋ 装载只有一个根 ＋ 这个根 `_docMode`
+   * **文档模式在这里派生**：中心聚焦面 ＋ 装载只有一个根 ＋ 这个根 `_docMode`
    * ＋ 它没有激活的非大纲视图。
    *
    * 只改 `#editor[data-presentation]`，不碰行数据；离屏预量的临时容器会复制
@@ -1139,7 +1137,6 @@ export class BlockEditor {
     // 根自己就是标题时，正文标题的祖先数已经把它算进去了（见 `presentedHeadingLevelAt`）
     this._docHeadingOffset = next === 'document' ? (root && styleOf(root) === 'h' ? 0 : 1) : 0
     this.container.dataset.presentation = next
-    this.events.presentationChange?.(next, this.doc.focusRootId)
   }
 
   /* ------------------------------------------------------------ 快照 */

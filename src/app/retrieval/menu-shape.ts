@@ -9,7 +9,17 @@
  *
  * 纯函数（只读块与行），开菜单时现算；绑定表仍是静态的，勾不由绑定声明。
  */
-import { blockTypeOf, canSetBlockStyle, styleOf, type Block } from '../../core/index.ts'
+import {
+  activeView,
+  blockTypeOf,
+  canSetBlockStyle,
+  docModeAvailability,
+  docModeOf,
+  styleOf,
+  type Block,
+  type DocModeUnavailableReason,
+} from '../../core/index.ts'
+import { t } from '../../core/infra/msg.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
 
 export function markCurrentShapeRows(
@@ -30,5 +40,66 @@ export function markCurrentShapeRows(
       return { ...row, hint: args.style === style ? `✓ ${level}` : level }
     }
     return args.style === style ? { ...row, hint: '✓' } : row
+  })
+}
+
+/** 「不能开文档」的同一句文案：菜单的禁用原因与命令的 toast 共用一个映射。 */
+export type DocModeActionReason = DocModeUnavailableReason | 'view' | 'unavailable'
+
+export function docModeUnavailableText(reason: DocModeActionReason | undefined): string {
+  switch (reason) {
+    case 'paragraph':
+      return t('ui.doc.reasonParagraph')
+    case 'identity':
+      return t('ui.doc.reasonIdentity')
+    case 'body':
+      return t('ui.doc.reasonBody')
+    case 'deleted':
+      return t('ui.doc.reasonGone')
+    case 'view':
+      return t('ui.doc.reasonView')
+    default:
+      return t('ui.doc.reasonUnavailable')
+  }
+}
+
+/**
+ * **动作可用性 = 块形状 ＋ 这一屏的视图**。
+ *
+ * 形状判据住 core（`docModeAvailability`）；「表格/卡片激活时文档模式休眠」是表面状态，
+ * 只在这里合一次。菜单的禁用与命令的拒绝都读这一份——不再出现「行可点、点下去无事」。
+ */
+export function docModeActionAvailability(
+  block: Block | undefined,
+): { available: true } | { available: false; reason: DocModeActionReason } {
+  const shape = docModeAvailability(block)
+  if (!shape.available) return { available: false, reason: shape.reason ?? 'unavailable' }
+  if (block && activeView(block) !== null) return { available: false, reason: 'view' }
+  return { available: true }
+}
+
+/**
+ * **文档模式那一行按当前块的状态写**：关＝「以文档模式打开」，开＝「回到大纲」。
+ *
+ * 它不是一枚勾：勾会把「大纲」读成一个对等选项，而大纲是默认、文档是显式角色。
+ * 不能开的块给 `disabled` + 原因，而不是让它可点、点下去再 toast——那样
+ * 「控件在场」与「动作可用」就是两份判据。
+ */
+export function markDocModeRows(rows: readonly Row[], block: Block | undefined): Row[] {
+  if (!block) return [...rows]
+  if (!rows.some((row) => row.command === 'core.block/toggle-doc-mode')) return [...rows]
+  const isDoc = docModeOf(block)
+  const availability = docModeActionAvailability(block)
+  return rows.map((row) => {
+    if (row.command !== 'core.block/toggle-doc-mode') return row
+    if (!isDoc && !availability.available) {
+      return {
+        ...row,
+        label: t('ui.doc.menuOpen'),
+        hint: docModeUnavailableText(availability.reason),
+        disabled: true,
+      }
+    }
+    return { ...row, label: t(isDoc ? 'ui.doc.menuClose' : 'ui.doc.menuOpen'), hint: '' }
   })
 }

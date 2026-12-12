@@ -4,8 +4,9 @@
  * 「这块是什么」用角色（`as-page` / `as-tag`），「这一块归在谁下面」用归属边
  * （`core.belongs-to/*`）——两件事，两个区段。
  */
-import { canConvertBlockType, styleBlockReason, styleOf, docModeOf, unstyledDirectChildren, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
+import { canConvertBlockType, styleBlockReason, docModeOf, unstyledDirectChildren, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
+import { docModeActionAvailability, docModeUnavailableText } from '../retrieval/menu-shape.ts'
 import type { App, Handler } from '../../core/infra/ports.ts'
 import { curBlock, S, targetIdsOf } from './shared.ts'
 
@@ -190,20 +191,29 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
   /**
    * **文档模式开关**：写聚焦根（或指定块）的 `_docMode`，一条撤销。
    * 只改呈现与「新块默认段落」，`_style`/`children` 一个字节不动。
+   *
+   * `root: true` 是**键位专用**：`⌘⇧O` 永远作用在聚焦根，不跟随光标所在子块——
+   * 否则在正文里按一次会把某个子块误设成文档。
    */
   'core.block/toggle-doc-mode': (a, app) => {
-    const id = S(a.blockId) || curBlock(app) || app.ed.doc.focusRootId || ''
+    const id = a.root === true
+      ? (app.ed.doc.focusRootId ?? '')
+      : (S(a.blockId) || curBlock(app) || app.ed.doc.focusRootId || '')
     if (!id) return false
     const b = app.ed.store.find(id)
+    if (!b) return false
+    const wasDoc = docModeOf(b)
     /**
-     * **段落不能当文档根**：文档根要接正文子块，而 `p` 是叶子。结构手势不静默改角色
-     * ——先拒绝，提示用户把它转成列表项再开；已有子块的块本来也转不成 `p`。
+     * **能不能开文档只问一处**：菜单行的禁用与这里的拒绝共用 `docModeAvailability`。
+     * 已开文档的块必须能关回去——即使它的形状后来不再合格。
      */
-    if (b && !docModeOf(b) && styleOf(b) === 'p') {
-      app.toast(t('ui.doc.pRootRefused'), 'warn')
-      return false
+    if (!wasDoc) {
+      const availability = docModeActionAvailability(b)
+      if (!availability.available) {
+        app.toast(docModeUnavailableText(availability.reason), 'warn')
+        return false
+      }
     }
-    const wasDoc = b ? docModeOf(b) : false
     const ok = app.ed.toggleDocMode(id)
     /**
      * 开启后发现这一层还有大纲项：给一次可执行的提示，不自动转换。

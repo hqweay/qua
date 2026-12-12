@@ -23,6 +23,8 @@ import {
   hasLiveChildren,
   liveChildren,
   isAutomationBlock,
+  isDeleted,
+  isJournalBlock,
   isPropDefBlock,
   isQueryBlock,
   startOf,
@@ -33,6 +35,7 @@ import {
   type BlockStyle,
   type Doc,
 } from './model.ts'
+import { ASSET_TYPE, typeDeclOf } from './types.ts'
 import { plainText } from './runs.ts'
 import { pathTo } from './tree.ts'
 
@@ -156,6 +159,39 @@ export function canSetBlockStyle(b: Block): boolean {
  */
 export function unstyledDirectChildren(root: Block): Block[] {
   return liveChildren(root).filter((k) => k.props?.[STYLE_PROP] === undefined && canSetBlockStyle(k))
+}
+
+/* ---------------------------------------------------------------- 文档模式：能否作为文档根 */
+
+export type DocModeUnavailableReason = 'deleted' | 'paragraph' | 'identity' | 'body'
+
+export interface DocModeAvailability {
+  available: boolean
+  reason?: DocModeUnavailableReason
+}
+
+/**
+ * **这一块能不能作为「文档根」**（聚焦成整屏时按文档排版）。
+ *
+ * 一个判据同时喂菜单行（禁用 + 原因）与命令 handler（拒绝 + 同一句文案）：
+ * 「控件出现」与「动作可用」不再各答一次，否则会出现「按钮可点、点下去才说不行」。
+ *
+ * 允许的是**能装正文子块行的容器**：普通内容块、页。排除四类：
+ *   · `p` 是叶子（Markdown 段落不装块，作为根没有正文行）；
+ *   · tag／字段定义／日记日期行是身份，名字不是一排可排版正文；
+ *   · query／automation／embed 的身体不是子块行，文档模式无处生效；
+ *   · 图片块的身体是图，行只是说明。
+ */
+export function docModeAvailability(b: Block | undefined): DocModeAvailability {
+  if (!b || isDeleted(b)) return { available: false, reason: 'deleted' }
+  // 页可以兼 tag；兼位时页是容器，优先按页判。
+  if (hasList(b, 'tag') && !hasList(b, 'page')) return { available: false, reason: 'identity' }
+  if (isPropDefBlock(b) || isJournalBlock(b)) return { available: false, reason: 'identity' }
+  if (isQueryBlock(b) || isAutomationBlock(b)) return { available: false, reason: 'body' }
+  if (typeDeclOf(b).children === 'none') return { available: false, reason: 'body' }
+  if (blockTypeOf(b) === ASSET_TYPE) return { available: false, reason: 'body' }
+  if (styleOf(b) === 'p') return { available: false, reason: 'paragraph' }
+  return { available: true }
 }
 
 export type StyleBlockReason = 'type' | 'identity' | 'children'

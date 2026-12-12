@@ -8,7 +8,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkBlock } from '../src/core/index.ts'
 import type { Row } from '../src/ui/overlay/layers.ts'
-import { markCurrentShapeRows } from '../src/app/retrieval/menu-shape.ts'
+import { markCurrentShapeRows, markDocModeRows } from '../src/app/retrieval/menu-shape.ts'
 
 const rows = (): Row[] => [
   { id: 'type-outline', label: '正文块', command: 'core.block/set-type', args: { type: 'outline' } },
@@ -51,4 +51,32 @@ test('代码块：只勾块类型，行样式不表态', () => {
 
 test('没有目标块：一行都不勾（不猜）', () => {
   assert.deepEqual(checked(markCurrentShapeRows(rows(), undefined)), [])
+})
+
+const docMenuRows: Row[] = [
+  { id: 'doc', label: '切换文档模式', command: 'core.block/toggle-doc-mode' },
+  { id: 'other', label: '别的行', command: 'core.block/set-type', args: { type: 'outline' } },
+]
+
+test('文档模式行：关＝动词「以文档模式打开」，开＝「回到大纲」', () => {
+  const off = markDocModeRows(docMenuRows, mkBlock('x')).find(
+    (r) => r.command === 'core.block/toggle-doc-mode',
+  )!
+  assert.equal(off.label, '以文档模式打开')
+  assert.notEqual(off.disabled, true)
+  assert.equal(off.hint, '')
+
+  const on = markDocModeRows(docMenuRows, mkBlock('x', { props: { _docMode: true } })).find(
+    (r) => r.command === 'core.block/toggle-doc-mode',
+  )!
+  assert.equal(on.label, '回到大纲')
+  assert.notEqual(on.disabled, true)
+})
+
+test('文档模式行：不能开的块禁用＋原因，且不碰别的行', () => {
+  const out = markDocModeRows(docMenuRows, mkBlock('x', { props: { _style: 'p' } }))
+  const row = out.find((r) => r.command === 'core.block/toggle-doc-mode')!
+  assert.equal(row.disabled, true)
+  assert.equal(row.hint, '段落不能当文档根：先转为列表项')
+  assert.equal(out.find((r) => r.id === 'other')!.label, '别的行')
 })

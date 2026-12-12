@@ -88,7 +88,10 @@
           <!-- 同步状态：只报「现在同步得怎么样」，点击出浮层；配置在设置·连接页 -->
           <button id="topbar-sync" class="topbar-btn topbar-sync" type="button" hidden></button>
           <div class="topbar-tools" role="group">
-            <button id="center-doc-mode" class="center-doc-mode" type="button" hidden></button>
+            <!--
+              文档契约不在这组：它属于**当前这一块**（状态＝父级大纲角标，动作＝块菜单，
+              高频切换＝⌘⇧O）。顶栏右段只放「这一屏/全局」的工具，不替对象记账。
+            -->
             <button id="center-filter" class="center-filter" type="button" hidden></button>
             <button id="topbar-today" class="topbar-btn" type="button"></button>
             <button id="topbar-palette" class="topbar-btn" type="button"></button>

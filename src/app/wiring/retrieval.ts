@@ -14,7 +14,7 @@ import { selectionRefRows } from '../../app/retrieval/selection-ref-rows.ts'
 import { resolveBindings, type Binding } from '../../core/infra/bindings.ts'
 import { type ActsOn, type MenuRequest, type MenuTarget, type Registry } from '../../core/commands/index.ts'
 import { blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
-import { markCurrentShapeRows } from '../retrieval/menu-shape.ts'
+import { markCurrentShapeRows, markDocModeRows } from '../retrieval/menu-shape.ts'
 import { projectManualAutomations, type AutomationEntry } from '../../core/automation/projection.ts'
 import { Layers } from '../../ui/overlay/layers.ts'
 import { promptRefName } from './ref-name.ts'
@@ -843,7 +843,11 @@ function showMenu(req: MenuRequest): void {
       if (at >= 0) rows.splice(at + 1, 0, r)
       else rows.push(r)
     }
-    const finalRows = deps.decorateBlockMenuRows ? deps.decorateBlockMenuRows(rows) : rows
+    const finalRows = (() => {
+      const targetBlock = req.target?.blockId ? kb.get(req.target.blockId) : undefined
+      const marked = markDocModeRows(rows, targetBlock)
+      return deps.decorateBlockMenuRows ? deps.decorateBlockMenuRows(marked) : marked
+    })()
     layers.openMenu({
       rows: finalRows,
       anchor: req.anchor,

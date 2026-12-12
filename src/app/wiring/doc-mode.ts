@@ -1,55 +1,82 @@
 /**
- * 中心顶栏的**文档模式两态**：只在「有中心聚焦根 ＋ 大纲激活」时露面，
- * 写的是**聚焦根**的 `_docMode`。
+ * 文档模式的**发现**：不是控件，是一次邀请。
  *
- * 呈现本身不在这里派生——编辑器只按 `focusSurface` ＋ 单根算出 `presentation`
- * （见 `BlockEditor.syncPresentation`），这里只把它的结果画成一颗两态按钮。
+ * 文档契约不住顶栏：状态是父级大纲里的角标，动作是块菜单里的动词，
+ * 高频切换走 `⌘⇧O`。这里只负责「用户已经写出一篇文章的形状，但还没开文档」时
+ * 给一次非阻塞的邀请——点了才写 `_docMode`，不自动改数据。
+ *
+ * 判据只读**直接子块**的显式行样式：≥3 行且至少 60% 是 `p/h`。这是「看起来像文章」
+ * 的最低证据，不猜更深层，也不因为一两条列表就反复打扰；同一块同一会话只问一次。
  */
-import { activeView, locate } from '../../core/index.ts'
+import {
+  activeView,
+  docModeAvailability,
+  docModeOf,
+  liveChildren,
+  locate,
+  styleOf,
+} from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { CtxKeys } from '../../core/index.ts'
-import type { Chrome } from '../../ui/chrome/chrome.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 
-export interface DocModeDeps {
-  chrome: () => Chrome
+export interface DocModeOfferDeps {
   getMainEd: () => BlockEditor
   getRegistry: () => Registry
   uiCtx: () => CtxKeys
+  /** 中心这一刻真的在编辑器上（表面 tab 打开时编辑器被藏起，邀请不该冒出来） */
+  isEditorVisible: () => boolean
+  toast: (text: string, action: { label: string; run: () => void }) => void
 }
 
-export function setupDocMode(deps: DocModeDeps): { refresh: () => void } {
-  const button = deps.chrome().centerDocModeEl
+export function setupDocModeOffer(deps: DocModeOfferDeps): {
+  maybeOffer: () => void
+  scheduleOffer: () => void
+} {
+  /** 同一块同一会话只邀请一次：拒绝也是一次回答，不追问。 */
+  const offered = new Set<string>()
+  let timer: number | null = null
 
-  const focusRoot = (): { id: string; doc: boolean } | null => {
+  function maybeOffer(): void {
     const ed = deps.getMainEd()
-    if (!ed) return null
+    if (!ed) return
+    if (!deps.isEditorVisible()) return
     const id = ed.doc.focusRootId
-    if (!id) return null
+    if (!id || offered.has(id)) return
     const root = locate(ed.doc, id)?.block ?? ed.store.find(id)
-    if (!root) return null
-    // 非大纲视图（表格／卡片）激活时文档模式休眠：开关也不出现
-    if (activeView(root) !== null) return null
-    return { id, doc: ed.presentation === 'document' }
+    if (!root || docModeOf(root)) return
+    // 表格/卡片激活时文档模式休眠：这一屏不是大纲，邀请没有落点。
+    if (activeView(root) !== null) return
+    if (!docModeAvailability(root).available) return
+
+    const kids = liveChildren(root)
+    if (kids.length < 3) return
+    let prose = 0
+    for (const kid of kids) {
+      const style = styleOf(kid)
+      if (style === 'p' || style === 'h') prose++
+    }
+    if (prose < 3 || prose / kids.length < 0.6) return
+
+    offered.add(id)
+    deps.toast(t('ui.doc.offerHint'), {
+      label: t('ui.doc.offerAction'),
+      run: () => {
+        void deps
+          .getRegistry()
+          .invoke('core.block/toggle-doc-mode', { blockId: id }, 'toast', deps.uiCtx())
+      },
+    })
   }
 
-  function refresh(): void {
-    const target = focusRoot()
-    button.hidden = target === null
-    if (!target) return
-    button.dataset.mode = target.doc ? 'document' : 'outline'
-    button.setAttribute('aria-pressed', target.doc ? 'true' : 'false')
-    button.textContent = t(target.doc ? 'ui.doc.modeDocument' : 'ui.doc.modeOutline')
-    button.dataset.tip = t('ui.doc.toggleTip')
-    button.setAttribute('aria-label', t('ui.doc.toggleTip'))
+  function scheduleOffer(): void {
+    if (timer !== null) window.clearTimeout(timer)
+    timer = window.setTimeout(() => {
+      timer = null
+      maybeOffer()
+    }, 900)
   }
 
-  button.addEventListener('click', () => {
-    const target = focusRoot()
-    if (!target) return
-    deps.getRegistry().invoke('core.block/toggle-doc-mode', { blockId: target.id }, 'topbar', deps.uiCtx())
-  })
-
-  return { refresh }
+  return { maybeOffer, scheduleOffer }
 }
