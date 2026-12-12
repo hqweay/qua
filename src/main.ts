@@ -111,6 +111,7 @@ import { createIpcBookkeeping, createIpcSealer, createIpcStore, type SyncBridge 
 import { setupChrome, type SyncChromeFacts } from './app/wiring/chrome.ts'
 import { setupPages, type TabInfo } from './app/wiring/pages.ts'
 import { setupOutlineFilter, type OutlineFilter } from './app/wiring/outline-filter.ts'
+import { setupDocMode } from './app/wiring/doc-mode.ts'
 import { renderCenterTabs as paintCenterTabs } from './ui/chrome/center-tabs.ts'
 import { openDirMenu } from './ui/chrome/dir-pick.ts'
 import { setupDiagnostics } from './app/wiring/diagnostics.ts'
@@ -119,7 +120,7 @@ import { collectApiPrepare, createApiDispatcher } from './app/api-dispatch.ts'
 // 用户可见文案一律走 t；字典是零依赖叶子，Electron 主进程也 import 同一份
 import { t, type MsgId } from './core/infra/msg.ts'
 import { buildCopyHtml } from './view/editor/clipboard-flavor.ts'
-import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, renderMarkdown } from './core/index.ts'
+import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode } from './core/index.ts'
 import { CITE_PROP, citeOf, type CiteLocator } from './core/relations/cite.ts'
 import { ASSET_PROP, blockTypeOf } from './core/model/model.ts'
 import { ASSET_TYPE, setBlockType } from './core/model/types.ts'
@@ -1399,6 +1400,14 @@ const axis = setupAxis({
   scheduleBadge: () => scheduleBadge(),
 })
 
+/** 顶栏的文档模式两态：呈现从编辑器派生，这里只画可见性与按下态 */
+const docModeChrome = setupDocMode({
+  chrome: () => chrome,
+  getMainEd: () => mainEd,
+  getRegistry: () => registry,
+  uiCtx,
+})
+
 /**
  * 一个搜索面**自己那份**「活动编辑器」槽。
  *
@@ -1448,12 +1457,23 @@ const faceEditorSlot = (): {
  *
  * 名字与页同一笔：新建走 `ensurePageInTx`，它用 `mkPageBlock` 造块 ⇒ 地址与正文同名。
  */
-const openOrCreatePage = (name: string): void => {
+const openOrCreatePage = (name: string, mode?: PageMode): void => {
   // 归属还没问过库 ⇒ 问一次再重放（闸的语义见 `core/kb/alias-gate.ts`）
-  if (deferAliasGate(kb, name, () => openOrCreatePage(name))) return
+  if (deferAliasGate(kb, name, () => openOrCreatePage(name, mode))) return
+  /** 名字先在库里有过 ⇒ 复用现状，不把「新建文档」的意图偷偷写进它的 `_docMode` */
+  const existed = kb.resolveAlias(name) !== undefined
   let id = ''
   try {
-    id = pageDeps.run((tx) => ensurePageInTx(kb, name, tx)?.id ?? '').result
+    id = pageDeps.run((tx) => {
+      const p = ensurePageInTx(kb, name, tx)
+      if (!p) return ''
+      if (!existed && mode === 'document') {
+        tx.setProp(p.id, DOC_MODE_PROP, true)
+        const first = p.children.find((c) => !isDeleted(c))
+        if (first) tx.patch(first.id, (b) => applyStyle(b, 'p'))
+      }
+      return p.id
+    }).result
   } catch (e) {
     // 名字被一个未装载的块占着 ⇒ 不新建；说一句实话
     if (e instanceof AliasClaimError) {
@@ -4593,9 +4613,9 @@ const app: App = {
   openBlockConfig: (blockId, opts) => panels.openBlockConfig(blockId, opts),
   openPropertiesDrawer: (blockId, focusPropId) => panels.openPropertiesDrawer(blockId, focusPropId),
   /** 页候选（输入即找页、`↵` 建页或打开）：查空与落点都在检索那一侧，门面只转一手 */
-  openPagePicker: () => openPagePicker(),
+  openPagePicker: (mode) => openPagePicker(mode),
   /** 按名字落页（同名地址复用）：新建页候选的新建行与搜索面的「创建」同一条判据 */
-  openOrCreatePage: (name) => openOrCreatePage(name),
+  openOrCreatePage: (name, mode) => openOrCreatePage(name, mode),
   setBlockType: (blockId, typeId, lang) => applyBlockType(blockId, typeId, lang),
   setAssetWidth: (blockId, width) => setAssetWidth(blockId, width),
   setAssetAlign: (blockId, align) => setAssetAlign(blockId, align),
@@ -5122,6 +5142,8 @@ ed = new BlockEditor({
   write: editorRun(run, () => mainEd),
 })
 mainEd = ed
+ed.events.presentationChange = () => docModeChrome.refresh()
+docModeChrome.refresh()
 /**
  * **启动时首窗之后还没读完的 Doc**：首帧已经画完才把它们续上。
  *

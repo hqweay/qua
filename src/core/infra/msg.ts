@@ -39,6 +39,8 @@ export const MSG = {
   'cmd.block.style-ol': '编号',
   'cmd.block.style-h': '标题',
   'cmd.block.to-document': '转为文档（这一层）',
+  'cmd.block.toggle-doc-mode': '切换文档模式',
+  'cmd.page.new-document': '新建文档',
   'cmd.editor.duplicate-block': '复制块',
   'cmd.editor.insert-block': '在下方插入块',
   'cmd.editor.insert-block-before': '在上方插入块',
@@ -1838,6 +1840,15 @@ export const MSG = {
   'ui.page.pickerTitle': '页面',
   'ui.page.pickerPlaceholder': '找页，或输入新名字',
   'ui.page.pickerEmpty': '还没有页',
+  // 新建页浮层里的两态：默认＝本库上次模式；首次＝大纲
+  'ui.page.modeRow': '新建为：{mode}',
+  'ui.page.modeHint': '按 ↵ 切换大纲 / 文档',
+  /* ------------------------------------------------------------ 文档模式 */
+  'ui.doc.modeOutline': '大纲',
+  'ui.doc.modeDocument': '文档',
+  'ui.doc.badge': '文档',
+  'ui.doc.badgeTip': '这一块以文档模式聚焦时按文档排版；点块标打开它',
+  'ui.doc.toggleTip': '切换当前这一块的呈现：大纲 / 文档',
   /* ------------------------------------------------------------ 面包屑 / 上下文 */
   'ui.crumb.hint': '点击展开上下文 · ⌘/Ctrl 点击在新页签打开 · Shift 点击在右槽打开 · ⌘/Ctrl+Shift 点击在宽屏新页签打开',
   'ui.context.collapse': '收起上下文',

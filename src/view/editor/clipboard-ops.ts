@@ -132,7 +132,7 @@ export class ClipboardOps {
         const created: Block[] = []
         for (let i = 1; i < lines.length; i++) {
           const c = mkBlock(lines[i]!)
-          applyDefaultStyle(c, { op: 'paste', current: loc.block })
+          applyDefaultStyle(c, { op: 'paste', current: loc.block, document: this.ed.presentation === 'document' })
           created.push(c)
         }
         const last = created[created.length - 1]!
@@ -463,7 +463,7 @@ export class ClipboardOps {
     const floc = locate({ roots: this.ed.store.blocks }, afterId)
     if (!floc) return 'gone'
     // 纯文本粘贴 / 引用块：只补没有显式样式的；显式 `_style` 是作者写下的语义，不覆盖
-    for (const b of blocks) if (b.props?._style === undefined) applyDefaultStyle(b, { op: 'paste' })
+    for (const b of blocks) if (b.props?._style === undefined) applyDefaultStyle(b, { op: 'paste', document: this.ed.presentation === 'document' })
     this.ed.beginUndoEntry()
     try {
       this.ed.write((tx) => blocks.forEach((b, i) => tx.insert(b, floc.parent?.id ?? null, floc.index + 1 + i)))

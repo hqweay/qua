@@ -187,6 +187,15 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     if (changed > 0) app.toast(t('ui.style.toDocumentDone'), 'ok')
     return changed > 0
   },
+  /**
+   * **文档模式开关**：写聚焦根（或指定块）的 `_docMode`，一条撤销。
+   * 只改呈现与「新块默认段落」，`_style`/`children` 一个字节不动。
+   */
+  'core.block/toggle-doc-mode': (a, app) => {
+    const id = S(a.blockId) || curBlock(app) || app.ed.doc.focusRootId || ''
+    if (!id) return false
+    return app.ed.toggleDocMode(id)
+  },
 
   /** 代码块的语言：只改 `_lang`，正文与骨架不动（未知语言由读侧按纯文本降级） */
   'core.block/set-lang': (a, app) => {

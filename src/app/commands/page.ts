@@ -4,6 +4,8 @@
 import {
   aliasesOf,
   DISPLAY_PROP,
+  DOC_MODE_PROP,
+  applyStyle,
   displayNameOf,
   FEED_INITIAL,
   flatten,
@@ -215,7 +217,7 @@ export function pageCommands(d: PageDeps): Pick<
     listRefTargets: refTargets,
     activePageId: () => d.activeId(),
 
-    newPage: () => {
+    newPage: (mode) => {
       /**
        * 页块**自带空首子块**（`mkPageBlock`），整棵子树同一笔插进库：
        * 「新建页」是一次结构写，必须产 op——直接 `blocks().push` 的页换库后没有行可落，
@@ -226,8 +228,15 @@ export function pageCommands(d: PageDeps): Pick<
        *
        * **落点是森林顶层**：页是长寿命对象，不是「某天发生的一件事」——它的诞生时刻
        * 已经由 `created` 记着，不需要再挂到那一天下面。记录也住顶层（`core/obj.ts`）。
+       *
+       * `mode=document` ⇒ 页写 `_docMode`，首个空子块是 `p`；一条事务，切模式不重写 `_style`。
        */
       const p = mkPageBlock()
+      if (mode === 'document') {
+        p.props = { ...(p.props ?? {}), [DOC_MODE_PROP]: true }
+        const first = p.children[0]
+        if (first) applyStyle(first, 'p')
+      }
       d.insertBlock(p, null, d.kb.roots().length)
       d.setActiveId(p.id, { restore: 'none' })
       d.loadPage(rootsFor(p))

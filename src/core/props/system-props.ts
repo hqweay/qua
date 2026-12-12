@@ -40,6 +40,7 @@ import {
   DEFAULT_SHOW_PATHS_PROP,
   DELETED_AT_PROP,
   DISPLAY_PROP,
+  DOC_MODE_PROP,
   ICON_PROP,
   LANG_PROP,
   LISTS_PROP,
@@ -117,6 +118,8 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [STYLE_PROP]: isBlockStyle,
   // 有序列表起始数：非负整数（只有 ol 的第一项会写；序号本身是位置）
   [START_PROP]: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0,
+  // 文档模式：布尔（缺省关）；只在中心聚焦面读，读写都不碰 `_style`
+  [DOC_MODE_PROP]: (v) => typeof v === 'boolean',
   // 引述类型：值域开放（类型记录 id），只挡空值。拼错的 id 由命令层的
   // 「类型存在且未删」闸拦；读侧遇到未知值按缺省画，不静默改盘
   [CALLOUT_PROP]: (v) => typeof v === 'string' && v.trim() !== '',

@@ -13,7 +13,7 @@ import { pagePickerRows } from '../../app/retrieval/mention-rows.ts'
 import { selectionRefRows } from '../../app/retrieval/selection-ref-rows.ts'
 import { resolveBindings, type Binding } from '../../core/infra/bindings.ts'
 import { type ActsOn, type MenuRequest, type MenuTarget, type Registry } from '../../core/commands/index.ts'
-import { blockMenuCtxOf, findInForest, headingLevelAt, inboundRefCount, type ColorAxis, type CtxKeys, type TriggerChar } from '../../core/index.ts'
+import { blockMenuCtxOf, findInForest, headingLevelAt, inboundRefCount, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
 import { markCurrentShapeRows } from '../retrieval/menu-shape.ts'
 import { projectManualAutomations, type AutomationEntry } from '../../core/automation/projection.ts'
 import { Layers } from '../../ui/overlay/layers.ts'
@@ -508,25 +508,50 @@ function openRefNameStage(ch: TriggerChar, pick: NamedRefPick): void {
  * 名字先于页：取消（Esc／点外）一个字节都不写，所以「新建页」不再先造一个未命名页、
  * 再靠改名把它变成想要的页。建页与 `@` 是同一个构造（`core.page/create`）。
  */
-function openPagePicker(): void {
+function openPagePicker(initialMode?: PageMode): void {
   // 与 `showMenu` 同一条：被别的面取代时 `openMenu` 不回调 `onClose`，状态得在这里清
   triggerCh = null
+  /**
+   * 新建页的两种模式：浮层里一行两态，**不是两个命令**。
+   * 默认＝本库上次用的模式（库态偏好）；首次＝大纲。选中的模式随建页那次一起记住。
+   */
+  let mode: PageMode = initialMode ?? prefs().pageMode ?? 'outline'
+  let query = ''
+  const modeRow = (): Row => ({
+    id: 'page-picker/mode',
+    label: t('ui.page.modeRow', { mode: t(mode === 'document' ? 'ui.doc.modeDocument' : 'ui.doc.modeOutline') }),
+    hint: t('ui.page.modeHint'),
+    icon: mode === 'document' ? 'lucide:file-text' : 'lucide:list',
+    keepOpen: true,
+    onActivate: () => {
+      mode = mode === 'document' ? 'outline' : 'document'
+      layers.setRows(buildRows(query))
+    },
+  })
+  const buildRows = (q: string): Row[] => [modeRow(), ...pagePickerRows(q, triggerDeps)]
   layers.openMenu({
-    rows: pagePickerRows('', triggerDeps),
+    rows: buildRows(''),
     anchor: null,
     title: t('ui.page.pickerTitle'),
     searchable: true,
     focusSearch: true,
     placeholder: t('ui.page.pickerPlaceholder'),
     emptyText: t('ui.page.pickerEmpty'),
-    onQuery: (q) => layers.setRows(pagePickerRows(q, triggerDeps)),
+    onQuery: (q) => {
+      query = q
+      layers.setRows(buildRows(q))
+    },
     onPick: (row) => {
       const pick = row.pick
       if (!pick) return
       if (pick.kind === 'page') getRegistry().invoke('core.page/open', { pageId: pick.id })
       // 「新建页面」行：同名的普通块／标签已经存在时也走这一条——与 `@` 的
       // 「找到或创建」同一语义（地址全局唯一，不建第二个同名块）
-      else if (pick.kind === 'newPage') getRegistry().invoke('core.page/create', { name: pick.name })
+      else if (pick.kind === 'newPage') {
+        prefs().pageMode = mode
+        scheduleDeviceSave()
+        getRegistry().invoke('core.page/create', { name: pick.name, mode })
+      }
     },
   })
 }

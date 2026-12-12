@@ -224,9 +224,11 @@ export const COMMANDS: CommandDecl[] = [
 
   /* ---- 页面 ---- */
   // 用户面的「新建页」：先问名字（页的名字就是地址），再从候选里落一行 ⇒ 它自己只开面、不写
-  { name: 'core.page/new', title: t('cmd.page.new'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.page'), keywords: ['page', 'new', 'open'], tile: { icon: 'lucide:plus' } },
+  { name: 'core.page/new', title: t('cmd.page.new'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.page'), args: { mode: { type: 'string', enum: ['outline', 'document'] } }, keywords: ['page', 'new', 'open', 'document'], tile: { icon: 'lucide:plus' } },
+  // 「新建文档」＝同一条 `page/new` 的 preset（同一个 handler，mode=document）
+  { name: 'core.page/new-document', title: t('cmd.page.new-document'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.page'), keywords: ['page', 'new', 'document', 'long-form'], tile: { icon: 'lucide:file-text' } },
   // 建页本身：名字与页同一笔（`@` 建页走同一个构造）。没有名字 ⇒ 未命名页，只给没有名字可给的调用方
-  { name: 'core.page/create', title: t('cmd.page.create'), capability: 'write', undoable: false, version: '1.0', category: t('menu.cat.page'), args: { name: { type: 'string' } }, hidden: true },
+  { name: 'core.page/create', title: t('cmd.page.create'), capability: 'write', undoable: false, version: '1.0', category: t('menu.cat.page'), args: { name: { type: 'string' }, mode: { type: 'string', enum: ['outline', 'document'] } }, hidden: true },
   // 跳页的收集路径是全局搜索（有地址的东西归它）；面板裸按没有 pageId 可给 ⇒ 不列
   { name: 'core.page/open', title: t('cmd.page.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.page'), args: { pageId: { type: 'string' } }, hidden: true },
   { name: 'core.page/next', title: t('cmd.page.next'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.page') },
@@ -283,6 +285,7 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.block/configure', title: t('cmd.block.configure'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' } }, keywords: ['config', 'alias', 'name', 'list', 'icon', 'color', 'face'], actsOn: 'block' },
   { name: 'core.block/set-type', title: t('cmd.block.set-type'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, type: { type: 'string' }, lang: { type: 'string' }, variant: { type: 'string' } }, keywords: ['type', 'convert'], hidden: true, actsOn: 'block' },
   { name: 'core.block/set-style', title: t('cmd.block.set-style'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, style: { type: 'string', enum: ['p', 'ul', 'ol', 'h'] } }, keywords: ['style', 'paragraph', 'bullet', 'number', 'heading'], hidden: true, actsOn: 'block' },
+  { name: 'core.block/toggle-doc-mode', title: t('cmd.block.toggle-doc-mode'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' } }, keywords: ['document', 'outline', 'mode', 'long-form'], actsOn: 'block' },
   { name: 'core.block/to-document', title: t('cmd.block.to-document'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' } }, keywords: ['document', 'heading', 'style'], actsOn: 'block' },
   { name: 'core.block/set-lang', title: t('cmd.block.set-lang'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, lang: { type: 'string' } }, keywords: ['code', 'language', 'syntax'], hidden: true, actsOn: 'block' },
   /**

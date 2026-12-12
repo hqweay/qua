@@ -169,13 +169,13 @@ export class StructOps {
         const [left, right] = splitRuns(content, offset)
         tx.patch(id, (b) => writeBlockContent(b, left))
         const rightBlock = mkBlock(right)
-        applyDefaultStyle(rightBlock, { op: 'enter', current: loc.block })
+        applyDefaultStyle(rightBlock, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document', root: true })
         tx.insert(rightBlock, id, 0)
         unfoldBlock(this.ed.doc, id)
         return { caret: { id: rightBlock.id, off: 0 } }
       }
       const child = mkBlock('')
-      applyDefaultStyle(child, { op: 'enter', current: loc.block })
+      applyDefaultStyle(child, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document', root: true })
       unfoldBlock(this.ed.doc, id)
       tx.insert(child, id, 0)
       return { caret: { id: child.id, off: 0 } }
@@ -195,7 +195,7 @@ export class StructOps {
 
     if (kind === 'child') {
       const b = mkBlock('')
-      applyDefaultStyle(b, { op: 'enter', current: loc.block })
+      applyDefaultStyle(b, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document' })
       unfoldBlock(this.ed.doc, id)
       tx.insert(b, id, 0)
       return { caret: { id: b.id, off: 0 } }
@@ -203,7 +203,7 @@ export class StructOps {
 
     if (kind === 'sibling') {
       const b = mkBlock('')
-      applyDefaultStyle(b, { op: 'enter', current: loc.block })
+      applyDefaultStyle(b, { op: 'enter', current: loc.block, document: this.ed.presentation === 'document' })
       tx.insert(b, parent.id, loc.index + 1)
       return { caret: { id: b.id, off: 0 } }
     }
@@ -214,7 +214,7 @@ export class StructOps {
     // 属性原地不动 —— 不然原块的方框会飞进上方空块。
     const [left, right] = splitRuns(content, offset)
     const curStyle = styleOf(loc.block)
-    const nextStyle = defaultStyleFor({ op: 'enter', current: loc.block })
+    const nextStyle = defaultStyleFor({ op: 'enter', current: loc.block, document: this.ed.presentation === 'document' })
     // 右半留在原 id 上：`h` 的下半开始正文（`p`），但原块带着子树时不能变 `p`
     // （p 叶子闸优先）——那种情况两半都保持标题。
     const rightStyle = nextStyle === 'p' && hasLiveChildren(loc.block) ? curStyle : nextStyle
@@ -694,7 +694,7 @@ export class StructOps {
      * ⚠️ UI 的三个删除入口都带 `!blockIsRoot` ⇒ 正常操作删不到装载根，这一支只服务 API/测试。
      */
     const fill = wasRoot && this.ed.rootRemoveFill && this.ed.doc.roots.length === 1 ? mkBlock('') : null
-    if (fill) applyDefaultStyle(fill, { op: 'blank' })
+    if (fill) applyDefaultStyle(fill, { op: 'blank', document: this.ed.presentation === 'document' })
     const forestLoc = fill ? locate({ roots: this.ed.store.blocks }, id) : null
     this.ed.write((tx) => {
       tx.remove(id)
@@ -736,7 +736,7 @@ export class StructOps {
     for (const r of this.ed.doc.roots) {
       if (!isJournal(r) || hasLiveChildren(r)) continue
       const b = mkBlock('')
-      applyDefaultStyle(b, { op: 'insert-child', parent: r })
+      applyDefaultStyle(b, { op: 'insert-child', parent: r, document: this.ed.presentation === 'document' })
       tx.insert(b, r.id, 0)
     }
   }

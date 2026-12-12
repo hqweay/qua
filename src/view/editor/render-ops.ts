@@ -32,6 +32,7 @@ import {
   displayDeriveOf,
   liveRollupFace,
   rowStyleMetaOf,
+  listDepthAt,
   walkForest,
   type Block,
   type DeriveStamp,
@@ -1159,6 +1160,7 @@ export class RenderOps {
         hidden: false,
         hasChildren: hasLiveChildren(block),
         ...(meta ? { style: meta.style, headingLevel: meta.headingLevel, listNumber: meta.listNumber } : {}),
+        listDepth: listDepthAt(this.ed.doc, id),
       }
     }
     /**
@@ -1332,6 +1334,9 @@ export class RenderOps {
          * 离屏预量也走这个 wrapper ⇒ 量到的行高与真行一致（含那 16px）。
          */
         titleGap: this.ed.allowInsertMarks,
+        // 文档模式只由中心聚焦面派生（见 `syncPresentation`）；父级大纲里 doc 块带角标
+        presentation: this.ed.presentation,
+        docBadge: this.ed.focusSurface,
         ancestors: this.ancestors.get(r.block.id) ?? [],
         quoteCtx: quoteCtxOf(this.ancestors.get(r.block.id) ?? [], find),
         folded: foldStateOf(this.ed.doc),

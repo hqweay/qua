@@ -104,6 +104,13 @@ export interface VisibleRow {
   style?: BlockStyle
   /** 标题的派生级别（1 起；非标题 0）。由先序里「标题祖先数」一次算完。 */
   headingLevel?: number
+  /**
+   * **这一行之前的列表祖先数**（不含自己、不含这一屏的根）。
+   *
+   * 文档模式「只有列表吃缩进」按它算：正文行按列表祖先缩进，不按总树深；
+   * 列表行自己在渲染层再 +1（列表项要相对正文缩进一格）。
+   */
+  listDepth?: number
   /** 有序列表的现算序号（非 `ol` 为 0）。同级连续 `ol` 的一段从 `_start` 或 1 起。 */
   listNumber?: number
 }
@@ -142,6 +149,8 @@ export function visibleRows(doc: Doc, opts: { bodyHosts?: (b: Block) => boolean 
   const headingCount: number[] = []
   const lastStyle: (BlockStyle | undefined)[] = []
   const olNumber: number[] = []
+  /** 深度 d 这一行到**这一屏的根之下**（不含根）的列表行数；用于文档模式的缩进 */
+  const listCount: number[] = []
   /**
    * 判据**随节点现算**，不再先 `flatten(doc)` 建集合：那次预扫是整棵树的第一遍，
    * 而下面 `walkForest` 本来就会走到每一个节点。谓词同时供 `walkForest` 决定
@@ -165,10 +174,14 @@ export function visibleRows(doc: Doc, opts: { bodyHosts?: (b: Block) => boolean 
       headingCount.length = depth + 1
       lastStyle.length = depth + 1
       olNumber.length = depth + 1
+      listCount.length = depth + 1
       const style = styleOf(b)
       const ancestorHeadings = depth > 0 ? (headingCount[depth - 1] ?? 0) : 0
       const headingLevel = style === 'h' ? 1 + ancestorHeadings : 0
       headingCount[depth] = ancestorHeadings + (style === 'h' ? 1 : 0)
+      // 列表祖先数：这一屏的根（depth 0）自己不算；更深的行把祖先的列表数累下来
+      const listDepth = depth > 0 ? (listCount[depth - 1] ?? 0) : 0
+      listCount[depth] = listDepth + (depth > 0 && (style === 'ul' || style === 'ol') ? 1 : 0)
       let listNumber = 0
       if (style === 'ol') {
         // 同一段连续 ol 从上一项 +1；新起一段读 `_start`（缺省 1）
@@ -183,6 +196,7 @@ export function visibleRows(doc: Doc, opts: { bodyHosts?: (b: Block) => boolean 
         hasChildren: hasLiveChildren(b) && isChildless?.(b) !== true,
         style,
         headingLevel,
+        listDepth,
         listNumber,
       })
     },

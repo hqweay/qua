@@ -69,6 +69,13 @@ export interface Chrome {
    */
   centerFilterEl: HTMLButtonElement
   /**
+   * **这一屏的呈现两态**（大纲／文档；顶栏右段、漏斗旁）。
+   *
+   * 只在「有中心聚焦根 ＋ 大纲激活」时出现；写的是聚焦根的 `_docMode`。
+   * 可见性与文案由装配层按编辑器的 `presentation` 重画（见 `app/wiring/doc-mode.ts`）。
+   */
+  centerDocModeEl: HTMLButtonElement
+  /**
    * **中心表面宿主**：派生/工具面的 tab 身体挂在这里，与 `#scroll` 二选一可见
    * （块 tab 的内容住编辑器，不用它）。可见性的切换归表面宿主，不归 tab 条。
    */
@@ -111,6 +118,7 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
   const centerTabAddEl = must<HTMLButtonElement>('center-tab-add')
   const centerTabListEl = must<HTMLButtonElement>('center-tab-list')
   const centerFilterEl = must<HTMLButtonElement>('center-filter')
+  const centerDocModeEl = must<HTMLButtonElement>('center-doc-mode')
   const centerSurfaceEl = must('center-surface')
   const dockRightStackEl = must('dock-right-stack')
 
@@ -197,6 +205,7 @@ export function createChrome(onCrumb?: (blockId: string, place: OpenAction) => v
     centerTabAddEl,
     centerTabListEl,
     centerFilterEl,
+    centerDocModeEl,
     centerSurfaceEl,
     dockRightStackEl,
   }

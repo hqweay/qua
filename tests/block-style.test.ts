@@ -12,6 +12,8 @@ import {
   applyDefaultStyle,
   canSetBlockStyle,
   defaultStyleFor,
+  docModeOf,
+  DOC_MODE_PROP,
   dropMove,
   indentMove,
   mkBlock,
@@ -56,6 +58,8 @@ test('defaultStyleFor：显式插入/粘贴/补位与 ＋ 继承', () => {
     assert.equal(defaultStyleFor({ op }), 'ul', `${op} 在大纲回缺省`)
     assert.equal(defaultStyleFor({ op, document: true }), 'p', `${op} 在文档模式回段落`)
   }
+  assert.equal(defaultStyleFor({ op: 'enter', current: styled('根', 'ul'), document: true, root: true }), 'p', '文档模式里根自己的行样式不参与')
+  assert.equal(defaultStyleFor({ op: 'enter', current: styled('列表', 'ul'), document: true }), 'ul', '正文里的列表项 ↵ 仍续列表')
   assert.equal(defaultStyleFor({ op: 'insert-child', prev: h }), 'h', '＋ 继承上一个兄弟')
   assert.equal(defaultStyleFor({ op: 'insert-child' }), 'ul')
   assert.equal(defaultStyleFor({ op: 'insert-child', parent: ol, document: true }), 'ol')
@@ -160,6 +164,25 @@ test('rowMarkerTextOf：ul 圆点、ol 序号、p ¶、h Hn', () => {
   assert.equal(rowMarkerTextOf({ style: 'h', headingLevel: 2, listNumber: 0 }), 'H2')
   assert.equal(rowMarkerTextOf({ style: 'h', headingLevel: 0, listNumber: 0 }), 'H1', '级别至少 1')
   assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 0 }), undefined, '拿不到序号时退回圆点')
+})
+
+test('docModeOf：缺省关，只有显式 true 才开', () => {
+  assert.equal(docModeOf(mkBlock('x')), false)
+  assert.equal(docModeOf(mkBlock('x', { props: { [DOC_MODE_PROP]: false } })), false)
+  assert.equal(docModeOf(mkBlock('x', { props: { [DOC_MODE_PROP]: true } })), true)
+})
+
+test('visibleRows：listDepth 只数列表祖先，不含根与自己', () => {
+  const p = styled('段', 'p')
+  const list = styled('列表', 'ul')
+  const leaf = styled('子段', 'p')
+  list.children = [leaf]
+  p.children = [list]
+  const rows = visibleRows(docOf([p]))
+  assert.deepEqual(rows.map((r) => r.listDepth), [0, 0, 1], '根与正文行不数自己；段落在列表下时数到那一个列表')
+  assert.deepEqual(rows.map((r) => r.depth), [0, 1, 2])
+  const rows2 = visibleRows(docOf([styled('根', 'ul'), styled('项', 'ul')]))
+  assert.deepEqual(rows2.map((r) => r.listDepth), [0, 0], '根自己不算')
 })
 
 test('p 叶子闸：缩进到 p 下与拖进 p 都拒绝（core 判据）', () => {

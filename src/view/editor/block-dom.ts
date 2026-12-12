@@ -58,6 +58,7 @@ import {
   type NoteSourceCell,
   type RefView,
   type VisibleRow,
+  docModeOf,
 } from '../../core/index.ts'
 import type { CiteChipInfo } from '../../core/views/cite-chip.ts'
 import { MARK_KINDS, isEmptyContent, plainText, refRunsOf, type Marks } from '../../core/model/runs.ts'
@@ -649,6 +650,7 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
   'tx',
   'blk-insert',
   'blk-kind',
+  'blk-doc-badge',
   'blk-callout-label',
   'blk-tags',
   'blk-code-lang',
@@ -997,6 +999,16 @@ export function makeBlockEl(
      */
     titleGap?: boolean
     /**
+     * 这一屏的呈现。`document` 时按文档排版：正文行按列表祖先缩进、根行是标题、
+     * `p/h` 的块标只悬停才现、属性行默认藏。**只由中心聚焦面传入**。
+     */
+    presentation?: 'outline' | 'document'
+    /**
+     * 给「这一块是文档」画角标（父级大纲里那枚「文档」）。
+     * 只有主编辑面给：侧槽／镜像／查询结果不是「这一块的家」，不画。
+     */
+    docBadge?: boolean
+    /**
      * **块下属性行**：有值、且没画在块标后的属性（派生见 `belowFieldsFor`）。
      *
      * `view` 只交代「这一行有这一格」并把它算进高度；值文本与点击（开属性面板）
@@ -1085,6 +1097,21 @@ export function makeBlockEl(
   // 行样式只写非缺省（`ul` 是今天的外观；p/ol/h 需要 CSS 分派）；标题级别是派生值
   if (rowStyle !== 'ul') el.dataset.style = rowStyle
   if (headingLevel > 0) el.dataset.headingLevel = String(headingLevel)
+  /**
+   * **文档模式的行几何**：只有列表吃缩进（按列表祖先数，列表项自己再 +1），
+   * 根行是这一屏的标题（H1）。
+   *
+   * 写成行上的变量而不是 `#editor` 选择器：离屏预量的临时容器不是 `#editor`，
+   * 量不到这条规则就会把折行后的行高算错。
+   */
+  const documentMode = opts.presentation === 'document'
+  const docRoot = documentMode && r.depth === 0
+  if (docRoot) el.dataset.docRoot = '1'
+  if (documentMode) {
+    const isListRow = rowStyle === 'ul' || rowStyle === 'ol'
+    const listDepth = r.depth === 0 ? 0 : (r.listDepth ?? 0) + (isListRow ? 1 : 0)
+    el.style.setProperty('--doc-list-depth', String(listDepth))
+  }
   /**
    * **类型进 DOM**（不是角色）：主题与插件要按「这一行是什么类型的块」改外观时，
    * 需要看得到它 —— 分割线要把块标藏起来，靠的就是这一格。
@@ -1548,6 +1575,21 @@ export function makeBlockEl(
   const tx = document.createElement('span')
   tx.className = 'tx'
   /**
+   * **「这一块是文档」角标**：只在主编辑面的父级大纲里画。
+   *
+   * 它属于**名字那一行**（排在 `.tx` 之后、身体之前），否则代码块／查询块的
+   * 角标会掉到身体下面。文档模式自己的根行不画（那一屏就是它的正文）。
+   */
+  const docBadgeEl: HTMLElement | null =
+    opts.docBadge === true && docModeOf(b) && !docRoot ? (() => {
+      const badge = document.createElement('span')
+      badge.className = 'blk-doc-badge'
+      badge.contentEditable = 'false'
+      badge.textContent = t('ui.doc.badge')
+      badge.dataset.tip = t('ui.doc.badgeTip')
+      return badge
+    })() : null
+  /**
    * **没有正文的块**（分割线）：线放在 `.tx` **里面**，不另换一个元素替代 `.tx`。
    * 编辑器里有一批路径按 `.tx` 认块（取文本、落光标、标 caret），换掉 `.tx`
    * 等于让这一行在那些路径里「不存在」——静默失效，不报错。
@@ -1809,6 +1851,7 @@ export function makeBlockEl(
      */
     if (left) el.append(left, tx)
     else el.append(tx)
+    if (docBadgeEl) el.appendChild(docBadgeEl)
     // 语言徽章在标题行尾、折叠键之前（信息件靠内，鼠标 chrome 靠外）
     if (codeLangChip) el.appendChild(codeLangChip)
     if (citeChip) el.appendChild(citeChip)
@@ -1839,6 +1882,7 @@ export function makeBlockEl(
     // 变体标签进正文列（与正文行的块文本同一列）
     if (calloutLabel) el.appendChild(calloutLabel)
     el.appendChild(tx)
+    if (docBadgeEl) el.appendChild(docBadgeEl)
     if (citeChip) el.appendChild(citeChip)
     if (kindBadge) el.appendChild(kindBadge)
     if (wantBodyFold) {

@@ -48,6 +48,11 @@ export interface DefaultStyleArgs {
   parent?: Block
   /** 文档模式（S3）：缺省 false */
   document?: boolean
+  /**
+   * Enter 所在的这一行是**这一屏的根**。文档模式里根自己的行样式不参与
+   * （它是整篇的标题，不是正文里的一个列表项）⇒ 新块回段落。
+   */
+  root?: boolean
 }
 
 function isList(style: BlockStyle | undefined): style is 'ul' | 'ol' {
@@ -82,6 +87,7 @@ export function defaultStyleFor(a: DefaultStyleArgs): BlockStyle {
   const doc = a.document === true
   switch (a.op) {
     case 'enter': {
+      if (doc && a.root === true) return 'p'
       const style = a.current ? styleOf(a.current) : undefined
       if (style === 'h' || style === 'p') return 'p'
       if (isList(style)) return isBlankList(a.current) ? 'p' : style
@@ -217,6 +223,23 @@ export function rowStyleMetaOf(doc: Doc, id: string): RowStyleMeta | null {
 export function headingLevelAt(doc: Doc, id: string): number {
   const path = pathTo(doc, id)
   return path ? headingLevelOfPath(path) : 1
+}
+
+/**
+ * 单行回溯版的**列表祖先数**（不含这一屏的根、不含自己）。
+ *
+ * 全量渲染读 `visibleRows` 一次算好的 `listDepth`；这条只服务 `renderBlock`
+ * 拿到一行不在当前可见行里时的兜底（否则单行重画会把文档模式里的缩进归零）。
+ */
+export function listDepthAt(doc: Doc, id: string): number {
+  const path = pathTo(doc, id)
+  if (!path) return 0
+  let n = 0
+  for (let i = 1; i < path.length - 1; i++) {
+    const s = styleOf(path[i]!)
+    if (s === 'ul' || s === 'ol') n++
+  }
+  return n
 }
 
 function headingLevelOfPath(path: readonly Block[]): number {

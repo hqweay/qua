@@ -35,6 +35,8 @@ import {
   styleBlockReason,
   styleOf,
   STYLE_PROP,
+  docModeOf,
+  DOC_MODE_PROP,
   trashOf,
   normSel,
   tagIdsOf,
@@ -424,6 +426,8 @@ export interface RowBodyOverrides {
 }
 
 export interface ViewEvents {
+  /** 这一屏的呈现变了（装载、切视图、切文档模式）：顶栏两态与 chrome 按它重画 */
+  presentationChange?: (presentation: 'outline' | 'document', rootId: string | undefined) => void
   /** 任何模型变化（持久化 + 角标刷新）。格式/原子改动也是内容改动 ⇒ 归 `text` */
   change?: (kind: 'text' | 'struct' | 'view' | 'load') => void
   /** 清除这一屏的筛选（筛选空态的出口；没有筛选接缝的编辑器不设） */
@@ -882,6 +886,16 @@ export class BlockEditor {
   structuralScope: 'document' | 'roots'
   /** 段的排列（视图配置；`data-layout` 供 CSS 选择，见 `setLayout`）；装配层按它挡住只属单列的行为 */
   private _layout: SecLayout = 'column'
+  /**
+   * **这一屏的呈现**（`outline`／`document`）：只由「中心聚焦面 ＋ 单根」派生。
+   *
+   * 文档模式不是视图、不改 `_style`：它只换外壳、宽度、缩进与新块默认。
+   * `data-presentation` 写在 `#editor` 上（离屏预量会复制这个属性，量到同一套 CSS）。
+   */
+  private _presentation: 'outline' | 'document' = 'outline'
+  get presentation(): 'outline' | 'document' {
+    return this._presentation
+  }
   /** 复盘的空天格子（纯视图兜底，不进库）；换页／换形态即清空。渲染协作对象画格子时读它 */
   shells: readonly ShellCol[] = []
   get layout(): SecLayout {
@@ -903,7 +917,7 @@ export class BlockEditor {
   /** 行身体（露面／查询）的挂载与回收，都在协作对象里 */
   readonly embeds: EmbedBodies
   /** 这一面是不是「一屏就是这一块」的聚焦面（见 `ViewOpts.focusSurface`） */
-  private readonly focusSurface: boolean
+  readonly focusSurface: boolean
   /** 空块占位（见 `ViewOpts.emptyPlaceholder`；省略＝默认）；渲染协作对象画行时读它 */
   readonly emptyPlaceholder: string | undefined
   /**
@@ -1085,17 +1099,40 @@ export class BlockEditor {
     if (!this.focusSurface) {
       delete this.doc.focusRootId
       delete this.doc.focusRootOpen
+      this.syncPresentation()
       return
     }
     const root = focusRootOf(this.doc.roots)
     if (!root) {
       delete this.doc.focusRootId
       delete this.doc.focusRootOpen
+      this.syncPresentation()
       return
     }
     const same = this.doc.focusRootId === root
     this.doc.focusRootId = root
     if (!keepChoice || !same) this.doc.focusRootOpen = true
+    this.syncPresentation()
+  }
+
+  /**
+   * **文档模式的唯一派生点**：中心聚焦面 ＋ 装载只有一个根 ＋ 这个根 `_docMode`
+   * ＋ 它没有激活的非大纲视图。
+   *
+   * 只改 `#editor[data-presentation]`，不碰行数据；离屏预量的临时容器会复制
+   * 这个属性，所以量到的行高与真行一致。父级大纲／侧槽／镜像／多根日记流没有
+   * `focusSurface`，永远停在 `outline`。
+   */
+  private syncPresentation(): void {
+    let next: 'outline' | 'document' = 'outline'
+    const id = this.focusSurface ? this.doc.focusRootId : undefined
+    if (id !== undefined) {
+      const root = locate(this.doc, id)?.block
+      if (root && docModeOf(root) && activeView(root) === null) next = 'document'
+    }
+    this._presentation = next
+    this.container.dataset.presentation = next
+    this.events.presentationChange?.(next, this.doc.focusRootId)
   }
 
   /* ------------------------------------------------------------ 快照 */
@@ -2614,6 +2651,34 @@ export class BlockEditor {
   }
 
   /**
+   * **切换文档模式**（写 `_docMode`，一条撤销条目）。
+   *
+   * 只写这一个布尔：`_style`／`children` 一个字节不动。切到文档不会自动把大纲
+   * 转成段落——那走显式的「转为文档（这一层）」，可撤销、不静默改数据。
+   * 这一屏正是这个根时，呈现立刻重算并整页重画（宽度与缩进换了）。
+   */
+  toggleDocMode(id?: string): boolean {
+    const target = id ?? this.doc.focusRootId
+    if (!target) return false
+    const b = locate(this.doc, target)?.block ?? this.store.find(target)
+    if (!b) return false
+    const on = !docModeOf(b)
+    this.beginUndoEntry()
+    const ok = this.write((tx) => {
+      if (on) tx.setProp(target, DOC_MODE_PROP, true)
+      else tx.clearProp(target, DOC_MODE_PROP)
+      return true
+    })
+    if (!ok) {
+      this.abortUndoEntry()
+      return false
+    }
+    this.syncPresentation()
+    this.structTail(null, [target])
+    return true
+  }
+
+  /**
    * **把段落转成列表项，并接着做原动作**（`paragraphAsParent` 的确认回调）。
    *
    * 转换与继续用**一个命令分组**收成一步撤销：先补 `ul`，再跑传进来的动作
@@ -3885,7 +3950,7 @@ export class BlockEditor {
         ? edgeBlock
         : null
     const child = reusable ?? mkBlock('')
-    if (!reusable) applyDefaultStyle(child, { op: 'insert-child', parent: root })
+    if (!reusable) applyDefaultStyle(child, { op: 'insert-child', parent: root, document: this.presentation === 'document' })
     let insertedInPlace = false
     if (!reusable) {
       this.write((tx) => tx.insert(child, root.id, head ? 0 : root.children.length))

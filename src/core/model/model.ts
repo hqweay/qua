@@ -174,6 +174,23 @@ export function styleOf(b: Block): BlockStyle {
   return isBlockStyle(v) ? v : 'ul'
 }
 
+/**
+ * **文档模式**（`_docMode`，布尔，缺省关）：这一块聚焦成整屏时按文档排版，
+ * 且这一屏里新块默认段落。
+ *
+ * 它只回答「聚焦这一块时怎么呈现」：不重写 `_style`，不是视图，不改子块。
+ * 只在中心聚焦面（`ViewOpts.focusSurface` ＋ 单根）由 `focusRootOf` 派生，
+ * 父级大纲／侧槽／镜像／查询结果里仍是普通一行。
+ */
+export const DOC_MODE_PROP = '_docMode' as const
+
+/** 新建页的两种模式（页是文档的特例）；缺省＝大纲 */
+export type PageMode = 'outline' | 'document'
+
+export function docModeOf(b: Block): boolean {
+  return b.props?.[DOC_MODE_PROP] === true
+}
+
 /** 有序列表起始数（缺课时 `undefined`，由调用方决定是否写） */
 export function startOf(b: Block): number | undefined {
   const v = b.props?.[START_PROP]
@@ -407,6 +424,8 @@ export type SystemPropId =
   // 行样式与有序列表起始数（正文块才有意义；缺省 ul）
   | typeof STYLE_PROP
   | typeof START_PROP
+  // 文档模式（任意内容块；缺省关，只在聚焦面读）
+  | typeof DOC_MODE_PROP
   | typeof CALLOUT_PROP
   // 引述类型表（隐藏单例块上的记录域；读路径回退内置表）
   | typeof CALLOUT_TYPES_PROP

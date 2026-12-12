@@ -318,6 +318,12 @@
   --ui-editor-w-wide: 1200px;
   /* 每级缩进：24px */
   --ui-indent: 24px;
+  /*
+   * **文档模式的可读宽度**（measure）：68ch 起（14.5px 下约 544px，中文约 34 字）。
+   * 只是一层 `padding-inline`（`#editor[data-presentation='document']`），不是新容器；
+   * 窄于它时自动退化成 100%。数值在观感轮拍。
+   */
+  --ui-doc-measure: 68ch;
   /* 块标 ＋ 抓手的**唯一槽**（D4 合并后的主件宽） */
   --ui-marker-slot: 20px;
   --ui-bullet-size: 5px;

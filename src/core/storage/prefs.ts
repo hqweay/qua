@@ -20,6 +20,7 @@ import { canonicalNode, isQueryNode } from '../query/query.ts'
 import type { DerivedViewKind } from '../views/view.ts'
 import { DERIVED_VIEW_KINDS } from '../views/view.ts'
 import { canonicalMountEntries, type MountEntry } from '../views/mount.ts'
+import type { PageMode } from '../model/model.ts'
 import { canonicalDockEntries, DEFAULT_DOCK_TAB_ID, dockKey, findDock, type DockEntry, type DockTab } from '../views/dock.ts'
 import type { FilterPreset } from '../views/quick-filter.ts'
 import type { PropsLineDensity } from '../props/props.ts'
@@ -157,6 +158,11 @@ export interface Prefs {
    */
 
   directorySorts: Partial<Record<'page' | 'tag' | 'schema' | 'automation', 'name' | 'time'>>
+  /**
+   * **新建页的默认模式**（库态）：大纲／文档。首次＝大纲；用户上次选的记在这里，
+   * 下次打开「新建页」时先给这一个。它只影响新建，不改变已有块。
+   */
+  pageMode: PageMode
   /** 三槽的开关与宽度；入口条已作废 */
   dock: DockPrefs
   virtualize: boolean
@@ -396,6 +402,7 @@ export const DEFAULT_PREFS: Prefs = {
   mountViews: {},
   directorySorts: {},
   mountGroups: {},
+  pageMode: 'outline',
   dock: DEFAULT_DOCK,
   virtualize: false,
   radius: 12,
@@ -678,6 +685,8 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     locale: p.locale === 'zh' || p.locale === 'en' ? p.locale : null,
     // 段排列只认两档（grid 轴未开）：别的值一律回单列，不让坏形状进偏好
     feedLayout: p.feedLayout === 'row' ? 'row' : 'column',
+    // 新建页默认模式：只认两档；坏值回大纲，不让非法档位进偏好
+    pageMode: p.pageMode === 'document' ? 'document' : 'outline',
     // 布尔偏好只认 true/false：坏值回默认（运行期自动检查）
     updatesAuto: typeof p.updatesAuto === 'boolean' ? p.updatesAuto : true,
     updatesSeenVersion: typeof p.updatesSeenVersion === 'string' ? p.updatesSeenVersion : '',

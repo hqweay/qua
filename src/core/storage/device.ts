@@ -56,6 +56,8 @@ export interface LibraryState {
   mountViews: Prefs['mountViews']
   /** 目录卡各面的排序键（视图配置，跟库走） */
   directorySorts: Prefs['directorySorts']
+  /** 新建页默认模式（库级偏好：写文章的人在这个库第二次起不必重选） */
+  pageMode?: Prefs['pageMode']
   journalMounts: Prefs['journalMounts']
   /** 命令面板固定（常用）的手动自动化 id；引用库对象，跟库走 */
   palettePins: Prefs['palettePins']
@@ -215,6 +217,7 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
           bodyFolded: state.bodyFolded,
           mountViews: state.prefs.mountViews,
           directorySorts: state.prefs.directorySorts,
+          pageMode: state.prefs.pageMode,
           journalMounts: state.prefs.journalMounts,
           palettePins: state.prefs.palettePins,
           filterPresets: state.prefs.filterPresets,
@@ -246,6 +249,7 @@ function mergeLibraryState(prefsRaw: Partial<Prefs> | undefined, lib: Partial<Li
       dock: lib?.dock as Prefs['dock'] | undefined,
       mountViews: lib?.mountViews as Prefs['mountViews'] | undefined,
       directorySorts: lib?.directorySorts as Prefs['directorySorts'] | undefined,
+      pageMode: lib?.pageMode as Prefs['pageMode'] | undefined,
       journalMounts: lib?.journalMounts as Prefs['journalMounts'] | undefined,
       palettePins: lib?.palettePins as Prefs['palettePins'] | undefined,
       filterPresets: lib?.filterPresets as Prefs['filterPresets'] | undefined,
