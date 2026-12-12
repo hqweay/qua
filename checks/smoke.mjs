@@ -36307,6 +36307,14 @@ await check('T439 块链接悬浮预览：hover→可编辑块面（零写入/�
   }))
   assert(wheelState.scrolls > 0, `前置：外部滚动事件要真的派出：${JSON.stringify(wheelState)}`)
   assert(wheelState.peek === 1, `指针停在浮面上滚动，浮面不该消失：${JSON.stringify(wheelState)}`)
+  // 滚动带着虚拟化重画把锚点行换掉：指针仍在浮面上时，不能因锚点暂时取不到就退场
+  await page.evaluate((id) => {
+    const el = document.querySelector(`#editor [data-ref-to="${id}"]`)
+    el?.replaceWith(el.cloneNode(true))
+  }, setup.cal)
+  await page.evaluate(() => document.dispatchEvent(new Event('scroll')))
+  await page.waitForTimeout(250)
+  assert((await page.locator('.surface.block-peek').count()) === 1, '滚动换掉锚点行时，指针仍在浮面上就不该退场')
   // 反向：指针离开浮面后，外部滚动仍应收起——守卫只认指针在不在，不能变成「滚动永不收」
   await page.mouse.move(5, 5)
   await page.evaluate(() => document.dispatchEvent(new Event('scroll')))

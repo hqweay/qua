@@ -234,16 +234,25 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
 
   const constraints = (): readonly Constraint[] => {
     if (movedAt) return [{ kind: 'at', x: movedAt.x, y: movedAt.y }]
-    if (!hoverEl?.isConnected) return []
-    const r = hoverEl.getBoundingClientRect()
-    return [
-      {
-        kind: 'anchor',
-        rect: { x: r.left, y: r.top, w: r.width, h: r.height },
-        prefer: 'below',
-        flip: true,
-      },
-    ]
+    if (hoverEl?.isConnected) {
+      const r = hoverEl.getBoundingClientRect()
+      return [
+        {
+          kind: 'anchor',
+          rect: { x: r.left, y: r.top, w: r.width, h: r.height },
+          prefer: 'below',
+          flip: true,
+        },
+      ]
+    }
+    // 滚动中的虚拟化重画会把锚点行整颗换掉，此刻 anchor 取不到；但指针还在浮面上，
+    // 它就仍有存在的理由。用当前落位临时顶住，别让 solve 的空集把浮面当场收掉——
+    // 「点进去拿到 at 才不收」是拿副作用当修复：hover 预览本就不该抢焦点。
+    if (pointerOnSurface && surface?.el.isConnected) {
+      const r = surface.el.getBoundingClientRect()
+      return [{ kind: 'at', x: r.left, y: r.top }]
+    }
+    return []
   }
 
   /* ---------------- 开面 / 换目标 / 失败态 ---------------- */
