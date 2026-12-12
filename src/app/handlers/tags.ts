@@ -4,7 +4,7 @@
  * 「这块是什么」用角色（`as-page` / `as-tag`），「这一块归在谁下面」用归属边
  * （`core.belongs-to/*`）——两件事，两个区段。
  */
-import { canConvertBlockType, styleBlockReason, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
+import { canConvertBlockType, styleBlockReason, styleOf, docModeOf, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App, Handler } from '../../core/infra/ports.ts'
 import { curBlock, S, targetIdsOf } from './shared.ts'
@@ -194,6 +194,15 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
   'core.block/toggle-doc-mode': (a, app) => {
     const id = S(a.blockId) || curBlock(app) || app.ed.doc.focusRootId || ''
     if (!id) return false
+    const b = app.ed.store.find(id)
+    /**
+     * **段落不能当文档根**：文档根要接正文子块，而 `p` 是叶子。结构手势不静默改角色
+     * ——先拒绝，提示用户把它转成列表项再开；已有子块的块本来也转不成 `p`。
+     */
+    if (b && !docModeOf(b) && styleOf(b) === 'p') {
+      app.toast(t('ui.doc.pRootRefused'), 'warn')
+      return false
+    }
     return app.ed.toggleDocMode(id)
   },
 

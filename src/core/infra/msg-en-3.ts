@@ -571,6 +571,7 @@ export const EN3 = {
   'ui.doc.badge': 'Doc',
   'ui.doc.badgeTip': 'This block opens as a document when focused; click its marker to open it',
   'ui.doc.toggleTip': 'Switch how this block is shown: outline / document',
+  'ui.doc.pRootRefused': 'A paragraph cannot be a document root: turn it into a list item first, then open document mode',
   'ui.crumb.hint': 'Click to expand context · ⌘/Ctrl+click to open in a new tab · Shift+click to open in the right dock · ⌘/Ctrl+Shift+click to open in a wide-screen new tab',
   'ui.context.collapse': 'Collapse context',
   'ui.debug.title': 'Debug: theme / demo state (not exposed in release builds)',
