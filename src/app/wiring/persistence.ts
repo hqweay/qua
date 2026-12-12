@@ -513,6 +513,9 @@ export function setupPersistence(deps: PersistenceDeps) {
     },
     saveNow,
     flushSave,
+    /** 同步判据：是否还有一批没落完（防抖窗口内 / 在途 / 待发墓碑 / 首笔 genesis） */
+    hasPendingSave: () =>
+      pendingOps.length > 0 || pendingPurged.size > 0 || genesis || inFlight !== null || saveTimer !== null,
     scheduleSave,
     forceReplaceNow,
     saveDeviceNow,

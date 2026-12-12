@@ -3207,6 +3207,7 @@ const {
   syncSections,
   saveNow,
   flushSave,
+  hasPendingSave,
   scheduleSave,
   forceReplaceNow,
   saveDeviceNow,
@@ -5713,9 +5714,26 @@ document.addEventListener(
   true,
 )
 
-window.addEventListener('beforeunload', () => {
+/**
+ * 卸载前的最后一道门（桌面库）：落盘链是「250ms 防抖 → 派生规划读库 → FTS 规划 →
+ * 过桥写入」，卸载会把它打断（实测：缩进后立刻刷新，整批 op 没出门）。关窗走
+ * 主进程握手（ack 时已落完，不经这里）；网页版是同步写盘（`saveNow` 一句即落）。
+ * 所以只在桌面桥在场且确有未落批次时拦下卸载，等这批落完自己再刷新一次——
+ * 第二次 `beforeunload` 由 `reloadGuard` 放行。落盘失败也照样放行（最坏与改前一致）。
+ */
+let reloadGuard = false
+window.addEventListener('beforeunload', (e) => {
   saveNow()
   saveDeviceNow()
+  if (reloadGuard || !LIBRARY_BRIDGE || !hasPendingSave()) return
+  e.preventDefault()
+  e.returnValue = ''
+  reloadGuard = true
+  void (async () => {
+    await flushSave()
+    await deviceStore.settle()
+    window.location.reload()
+  })()
 })
 
 /* ------------------------------------------------------------ 启动 */

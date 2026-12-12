@@ -2445,6 +2445,59 @@ await check('E19 引用角标：撤销删掉的引用后，旧派生表数字不
   return '两次「插入引用 → 撤销」后角标都回到原值'
 })
 
+/* ═══════════════════════════════════════════════════ E20 移动后立刻刷新不丢 */
+
+await check('E20 移动后立刻刷新不丢：Tab 缩进后不等防抖直接 reload，块应留在新位置', async () => {
+  const { app, page } = await launch('move-then-reload')
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+  await page.waitForTimeout(500)
+  const pick = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#editor .blk')]
+    for (let i = 1; i < rows.length; i++) {
+      const d = Number(rows[i].dataset.depth)
+      if (d > 0 && Number(rows[i - 1].dataset.depth) === d) {
+        return { id: rows[i].dataset.blockId, depth: d }
+      }
+    }
+    return null
+  })
+  assert(pick, '前置：第一页里要有「有前兄弟」的块可缩进')
+  await page.evaluate((id) => window.__qua.focusBlock(id, 1), pick.id)
+  await page.keyboard.press('Tab')
+  const depthAfterTab = await page.evaluate(
+    (id) => Number(document.querySelector(`#editor .blk[data-block-id="${id}"]`)?.dataset.depth),
+    pick.id,
+  )
+  assert(depthAfterTab === pick.depth + 1, `Tab 应缩进一级：${pick.depth} → ${depthAfterTab}`)
+  // 同步派发 beforeunload（不等防抖、也不等落盘链）：有未落批次时它必须被拦下，
+  // 然后由拦截方在落完之后自己发起刷新。直接 reload() 是竞态（链赢过卸载就绿，
+  // 量的是运气不是机制），故钉这一格。
+  const navigated = page.waitForEvent('load', { timeout: 10000 }).then(() => true, () => false)
+  const prevented = await page.evaluate(() => {
+    const e = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(e)
+    return e.defaultPrevented
+  })
+  assert(prevented, 'Tab 后立刻 beforeunload 应被拦下（等这批落完再刷新）——实际直接放行卸载，这批会丢')
+  assert(await navigated, '被拦下后应由拦截方在落盘完成后自己发起刷新（10s 内没等到）')
+  await page.waitForFunction(() => Boolean(window.__qua))
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(800)
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+  await page.waitForTimeout(500)
+  const depthAfterReload = await page.evaluate(
+    (id) => Number(document.querySelector(`#editor .blk[data-block-id="${id}"]`)?.dataset.depth),
+    pick.id,
+  )
+  assert(
+    depthAfterReload === pick.depth + 1,
+    `刷新后块回到原位了（depth ${depthAfterReload}，期望 ${pick.depth + 1}）—— 移动那批 op 没落盘`,
+  )
+  await app.close()
+  return `Tab ${pick.depth}→${depthAfterTab}，立刻刷新后仍在 ${depthAfterReload}（没回滚）`
+})
+
 /* ═══════════════════════════════════════════════════ 汇总 */
 const passed = results.filter((r) => r.ok).length
 log(`\n${passed}/${results.length} 通过\n`)
