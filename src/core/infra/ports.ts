@@ -1,4 +1,5 @@
 import type { AutomationStep } from '../automation/automation.ts'
+import type { ClipboardTagPayload } from './clipboard-payload.ts'
 /**
  * 端口声明（**只有类型，零运行时代码**）。
  *
@@ -393,6 +394,11 @@ export interface App {
    * 解析链与 paste 事件同序：HTML 注释载荷 → 结构化 HTML →（没有就）纯文本。
    */
   readFlavors(): Promise<{ refs: { ids: string[]; move?: boolean; anchor?: string } | null; text: string; html: string }>
+  /**
+   * 把一份标签引用挂到目标块：一批＝一步撤销；目标已有值不覆盖。
+   * `payload` 由 paste 事件／拖拽落点现给；没给就从剪贴板读（批量菜单那条路）。
+   */
+  pasteTag(targetIds: readonly string[], payload?: ClipboardTagPayload): void
   /**
    * **露面块的结构动作**：落在**中心编辑器**上，而不是「此刻焦点所在的那一台」。
    *

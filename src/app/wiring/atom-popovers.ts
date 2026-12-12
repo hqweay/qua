@@ -9,9 +9,11 @@
 import {
   canRewriteContent,
   cleanableValues,
+  declaredFieldIds,
   findInForest,
   fieldRows,
   hasTag,
+  hasValue,
   openActionOf,
   blockLabel,
   tagIdsOf,
@@ -349,8 +351,13 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
     }
 
     if (hit.tagId) {
-      // chip ＝ 归属：打开标签 / 从本块摘掉这一格归属（摘归属不删正文里的任何字）
+      // chip ＝ 归属：打开标签 / 复制这枚标签引用 / 从本块摘掉这一格归属（不删正文里的字）
       if (target) add('atom/open-tag', t('ui.popover.openPage'), 'core.block/focus-block', { blockId: target }, 'lucide:arrow-up-right')
+      if (target) add('atom/copy-tag', t('ui.atomMenu.copyTag'), 'core.tags/copy', { blockId: hit.blockId, tagId: hit.tagId }, 'lucide:copy')
+      const copiedTag = target ? findInForest(deps.getWs().blocks, target) : undefined
+      if (host && copiedTag && declaredFieldIds(copiedTag).some((pid) => hasValue(host, pid))) {
+        add('atom/copy-tag-values', t('ui.atomMenu.copyTagWithValues'), 'core.tags/copy-with-values', { blockId: hit.blockId, tagId: hit.tagId }, 'lucide:clipboard-copy')
+      }
       if (writable) add('atom/remove-tag', t('ui.atomMenu.removeTag'), 'core.tags/remove', { blockId: hit.blockId, tagId: hit.tagId }, 'lucide:x')
       /**
        * 第二档只在真有「这一块、由这条标签声明、且没有别的标签声明」的值时出现：

@@ -28,6 +28,7 @@ import {
   CODE_LANG_DECLS,
   canonicalLang,
   codeLangLabel,
+  displayNameOf,
   embedBodyOf,
   findByAlias,
   iconOf,
@@ -920,6 +921,12 @@ function viewEvents(
     annoMenu: (hit, rect) => getPopovers().handleAnnoMenu(hit, rect),
     onCopy: (ids, text) => {
       clipboard.remember({ ids: [...ids], text })
+    },
+    /** 标签引用的 paste 与 drop 共用门面那一条写路径（一批一步撤销、值不覆盖） */
+    pasteTag: (payload, ids) => getApp().pasteTag([...ids], payload),
+    tagLabel: (id) => {
+      const b = kbGet(id) ?? blocks.find(id)
+      return b ? displayNameOf(b) : id
     },
     /**
      * 粘贴图片：落点在事件里已经捕获，这里只管校验 → 入库 → 放下。

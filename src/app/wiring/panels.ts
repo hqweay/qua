@@ -1882,6 +1882,13 @@ export function setupPanels(deps: PanelsDeps) {
         onActivate: openTagRemove,
       },
       {
+        id: 'sel/tag-paste',
+        label: t('cmd.tags.paste'),
+        icon: 'lucide:clipboard-paste',
+        group: 'viewSel/1-value',
+        onActivate: () => run('core.tags/paste', { targetIds: targets }),
+      },
+      {
         id: 'sel/prop-set',
         label: t('ui.view.setProperty'),
         icon: 'lucide:list-filter',

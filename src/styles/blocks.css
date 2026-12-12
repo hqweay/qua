@@ -5034,7 +5034,11 @@ button.blk-auto-chip {
  */
 .blk[data-name-hidden='1'][data-row-chrome='none']:not([data-caret='1']) > .left {
   position: absolute;
-  top: 0;
+  /* 头（面包屑／别名）在场时块标要落在头下面——与身体同一行；
+     固定 `top: 0` 会让它压住面包屑那一行（右槽窗口根行实测）。
+     公式与 `.rail-self` 同源：`--head-rows` 是行首头个数（结构），
+     token 给高度；无头时为 0，与从前一致。 */
+  top: calc(var(--head-rows, 0) * (var(--ui-head-h) + var(--ui-gap-1)));
   /*
    * **只在“名字行不占位”的静止态才让 `.left` 出流**。一行被聚焦时（`data-caret`）
    * `.tx` 会临时叫出来：此时 `.left` 必须回到流里占住 marker 槽，`.tx` 才会落在

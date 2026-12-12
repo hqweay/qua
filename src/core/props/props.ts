@@ -1829,6 +1829,23 @@ export function cleanableValues(block: Block, removedTag: Block, forest: readonl
   return declared.filter((pid) => hasValue(block, pid) && !stillDeclared.has(pid) && !own.has(pid))
 }
 
+/**
+ * 贴「带值的标签引用」时真正能填的格。
+ *
+ * 判据只有两句：值必须是这枚标签**声明过**的字段；目标块**已经有值**的格一律跳过。
+ * 不做 provenance、不做覆盖——值平铺在块上，谁来贴都不能替用户改已写下的东西。
+ */
+export function fillableTagValues(
+  block: Block,
+  tag: Block,
+  values: Record<string, unknown>,
+): Array<{ propId: string; value: unknown }> {
+  const declared = new Set(declaredFieldIds(tag))
+  return Object.entries(values)
+    .filter(([propId]) => declared.has(propId) && !hasValue(block, propId))
+    .map(([propId, value]) => ({ propId, value }))
+}
+
 /* ------------------------------------------------------------ 任务状态词汇 */
 
 /**

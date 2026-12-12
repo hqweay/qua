@@ -1590,7 +1590,8 @@ export class ViewCards {
 
 /**
  * 原比例（`native`）：像素尺寸定比例，夹在 [1/2, 12/5]——一张长横幅或一张竖长图
- * 不该把整个网格拉歪。尺寸缺一 ⇒ 空串（调用方落回 16:9）。
+ * 不该把整个网格拉歪。夹的只是盒高，图本身由 CSS `contain` 整张画进去不裁。
+ * 尺寸缺一 ⇒ 空串（调用方落回 16:9）。
  */
 function nativeRatioOf(w?: number, h?: number): string {
   if (w === undefined || h === undefined || w <= 0 || h <= 0) return ''

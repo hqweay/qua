@@ -11,7 +11,7 @@ import { LOCALE } from './app/boot/locale.ts'
 document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
 import './styles.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { assetOf, authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, propKindOf, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { assetOf, authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, propKindOf, pruneGone, removableBySplice, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
@@ -122,7 +122,9 @@ import { HANDLERS } from './app/handlers.ts'
 import { collectApiPrepare, createApiDispatcher } from './app/api-dispatch.ts'
 // 用户可见文案一律走 t；字典是零依赖叶子，Electron 主进程也 import 同一份
 import { t, type MsgId } from './core/infra/msg.ts'
-import { buildCopyHtml } from './view/editor/clipboard-flavor.ts'
+import { buildCopyHtml, tagPayloadFromHtml } from './view/editor/clipboard-flavor.ts'
+import type { ClipboardTagPayload } from './core/infra/clipboard-payload.ts'
+import { propValueIssue } from './app/commands/props.ts'
 import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode } from './core/index.ts'
 import { CITE_PROP, citeOf, type CiteLocator } from './core/relations/cite.ts'
 import { ASSET_PROP } from './core/model/model.ts'
@@ -3860,6 +3862,58 @@ const owners = setupOwners({
   },
 })
 
+/**
+ * 一份标签引用落地：一批目标一个 undo group，值只填空不覆盖。
+ *
+ * 标签按 id 解析，不按名字新建；目标已有该标签或已有值时跳过并如实报数。
+ * 单个目标块与一批目标块走同一条路径，区别只在传入的 id 列表。
+ */
+const pasteTagPayload = (payload: ClipboardTagPayload, targetIds: readonly string[]): void => {
+  const tagId = payload.ids[0]
+  const tag = tagId ? ed.store.find(tagId) : undefined
+  if (!tag || !hasList(tag, 'tag')) {
+    app.toast(t('err.tagPayloadMissing'), 'warn')
+    return
+  }
+  const targets = [...new Set(targetIds)].filter((id) => ed.store.find(id) !== undefined)
+  if (targets.length === 0) {
+    app.toast(t('ui.toast.tagPasteNoTarget'), 'info')
+    return
+  }
+  let changed = 0
+  let skipped = 0
+  let filled = 0
+  const activeEd = ed
+  activeEd.beginUndoGroup()
+  try {
+    for (const id of targets) {
+      const before = activeEd.store.find(id)
+      if (!before || hasTag(before, tagId)) {
+        skipped++
+        continue
+      }
+      if (!activeEd.addTagById(id, tagId)) {
+        skipped++
+        continue
+      }
+      changed++
+      const after = activeEd.store.find(id)
+      if (!after || !payload.values) continue
+      for (const { propId, value } of fillableTagValues(after, tag, payload.values)) {
+        // 形状闸与单格写入口同源；这里只是把它带进同一笔撤销组
+        if (propValueIssue(kb.propDefs().find((d) => d.id === propId), value)) continue
+        activeEd.write((tx) => tx.patch(id, (b) => setValue(b, propId, value)))
+        repaintBlock(id)
+        const written = activeEd.store.find(id)
+        if (written && hasValue(written, propId)) filled++
+      }
+    }
+  } finally {
+    activeEd.endUndoGroup('other')
+  }
+  app.toast(t('ui.toast.tagPasted', { n: changed, skip: skipped, filled }), 'ok')
+}
+
 const clipboard = setupClipboard({
   toast: (text, kind) => app.toast(text, kind),
   getEd: () => ed,
@@ -4993,6 +5047,23 @@ const app: App = {
   showPanel: (kind) => popovers.openDrawerFor(kind),
   /* —— 剪贴板五件住 `wiring/clipboard.ts`：多味载体与会话账的产地 —— */
   ...clipboard,
+  pasteTag: (targetIds, payload) => {
+    if (payload) {
+      pasteTagPayload(payload, targetIds)
+      return
+    }
+    void app.readFlavors().then(
+      (flavors) => {
+        const parsed = tagPayloadFromHtml(flavors.html)
+        if (!parsed) {
+          app.toast(t('err.tagPayloadMissing'), 'warn')
+          return
+        }
+        pasteTagPayload(parsed, targetIds)
+      },
+      () => app.toast(t('err.tagPayloadMissing'), 'warn'),
+    )
+  },
   copyDiagnostics: () => {
     if (!LIBRARY_BRIDGE?.diagReport) {
       app.toast(t('err.diagUnavailable'), 'warn')

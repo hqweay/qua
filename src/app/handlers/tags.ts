@@ -4,8 +4,10 @@
  * 「这块是什么」用角色（`as-page` / `as-tag`），「这一块归在谁下面」用归属边
  * （`core.belongs-to/*`）——两件事，两个区段。
  */
-import { canConvertBlockType, styleBlockReason, docModeOf, unstyledDirectChildren, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
+import { canConvertBlockType, declaredFieldIds, displayNameOf, hasList, hasValue, styleBlockReason, docModeOf, unstyledDirectChildren, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
+import type { ClipboardTagPayload } from '../../core/infra/clipboard-payload.ts'
+import { buildCopyHtml } from '../../view/editor/clipboard-flavor.ts'
 import { docModeActionAvailability, docModeUnavailableText } from '../retrieval/menu-shape.ts'
 import type { App, Handler } from '../../core/infra/ports.ts'
 import { curBlock, S, targetIdsOf } from './shared.ts'
@@ -25,6 +27,27 @@ const aiTargetIds = (a: Record<string, unknown>, app: App): string[] => {
   if (selection.length > 0) return selection
   const single = S(a.blockId)
   return single !== '' ? [single] : []
+}
+
+/** 复制一枚标签引用；`withValues` 时只带这枚标签声明、源块有值的格 */
+const copyTagRef = (app: App, blockId: string, tagId: string, withValues: boolean): boolean => {
+  const host = app.ed.store.find(blockId)
+  const tag = app.ed.store.find(tagId)
+  if (!host || !tag || !hasList(tag, 'tag')) return false
+  const payload: ClipboardTagPayload = { kind: 'tag', ids: [tagId] }
+  if (withValues) {
+    const values: Record<string, unknown> = {}
+    for (const pid of declaredFieldIds(tag)) {
+      if (hasValue(host, pid)) values[pid] = host.props?.[pid]
+    }
+    if (Object.keys(values).length > 0) payload.values = values
+  }
+  const text = displayNameOf(tag)
+  app.copyFlavors(
+    { text, html: buildCopyHtml(text, payload) },
+    t(withValues ? 'ui.toast.tagValuesCopied' : 'ui.toast.tagCopied'),
+  )
+  return true
 }
 
 const addTagOne = (app: App, blockId: string, tagId: string, name: string): boolean => {
@@ -279,6 +302,15 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
    * 撤销由编辑器记（一次挂/摘＝一笔撤销），所以这里不再包一层事务。
    */
   'core.tags/add': (a, app) => addTagOne(app, S(a.blockId, ''), S(a.tagId, ''), S(a.name, '')),
+  'core.tags/copy': (a, app) => copyTagRef(app, S(a.blockId, ''), S(a.tagId, ''), false),
+  'core.tags/copy-with-values': (a, app) => copyTagRef(app, S(a.blockId, ''), S(a.tagId, ''), true),
+  /** 批量条走这条：目标集由入口给，载荷由装配层从剪贴板读 */
+  'core.tags/paste': (a, app) => {
+    const ids = targetIdsOf(a.targetIds)
+    if (ids.length === 0) return false
+    app.pasteTag(ids)
+    return true
+  },
   'core.tags/add-many': (a, app) => {
     const ids = targetIdsOf(a.targetIds)
     const tagId = S(a.tagId, '')

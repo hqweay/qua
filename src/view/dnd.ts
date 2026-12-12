@@ -28,6 +28,9 @@ export const CARD_MIME = 'application/x-qua-dock-card'
 /** 挂载区 tab 载荷的 MIME：只有它能被当成「拖的是一栏查询」（排序） */
 export const TAB_MIME = 'application/x-qua-mount-tab'
 
+/** 标签载荷的 MIME：一枚块标签胶囊，拖到别的块＝挂上去（同宿主＝重排，由那个落点自己接） */
+export const TAG_MIME = 'application/x-qua-tag'
+
 /** 拖到**外部应用**时的可读内容（不是给别人当块用的） */
 const TEXT_MIME = 'text/plain'
 
@@ -42,6 +45,9 @@ export function isBlockId(v: unknown): v is string {
 let draggingBlock: string | null = null
 let draggingCard: string | null = null
 let draggingTab: string | null = null
+let draggingTag: string | null = null
+/** 这枚标签来自哪一块：同宿主落点交给重排，跨宿主落点才挂上去 */
+let draggingTagHost: string | null = null
 /**
  * 这一次块拖拽**此刻**是不是引用式（悬停时按着 ⌥）。
  *
@@ -108,6 +114,19 @@ export function setDragTab(dt: DataTransfer | null, id: string): void {
   dt.effectAllowed = 'move'
 }
 
+/**
+ * 标签拖源：载荷只有标签块 id，宿主 id 只住在悬停记忆里（不是载荷的一部分）。
+ * `text/plain` 写可读的标签名——拖到外部应用时它只是一段文字，不是协议串。
+ */
+export function setDragTag(dt: DataTransfer | null, tagId: string, hostId: string, label: string): void {
+  draggingTag = tagId
+  draggingTagHost = hostId
+  if (!dt) return
+  dt.setData(TAG_MIME, tagId)
+  dt.setData(TEXT_MIME, label)
+  dt.effectAllowed = 'copy'
+}
+
 /** 收掉这次的拖拽（`dragend`／`drop` 之后必须调，否则悬停期会读到脏值） */
 export function clearDragBlock(): void {
   draggingBlock = null
@@ -125,11 +144,19 @@ export function clearDragTab(): void {
   hideHint()
 }
 
+export function clearDragTag(): void {
+  draggingTag = null
+  draggingTagHost = null
+  hideHint()
+}
+
 /** 全局拖拽结束：三种载荷一起清（`dragend` 可能落在任何地方，甚至不来） */
 export function clearDrag(): void {
   draggingBlock = null
   draggingCard = null
   draggingTab = null
+  draggingTag = null
+  draggingTagHost = null
   draggingAsRef = false
   hideHint()
 }
@@ -146,6 +173,15 @@ export function currentDraggedTabId(): string | null {
   return draggingTab
 }
 
+export function currentDraggedTagId(): string | null {
+  return draggingTag
+}
+
+/** 悬停记忆：这枚标签来自哪一块（同宿主交给重排落点，跨宿主才挂） */
+export function draggedTagHostId(): string | null {
+  return draggingTagHost
+}
+
 /** 载荷里是不是块（只按 MIME 判，不看内容） */
 export function hasBlockPayload(dt: DataTransfer | null): boolean {
   return dt?.types?.includes(BLOCK_MIME) ?? false
@@ -159,6 +195,10 @@ export function hasCardPayload(dt: DataTransfer | null): boolean {
 /** 载荷里是不是挂载区 tab（只按 MIME 判，不看内容） */
 export function hasTabPayload(dt: DataTransfer | null): boolean {
   return dt?.types?.includes(TAB_MIME) ?? false
+}
+
+export function hasTagPayload(dt: DataTransfer | null): boolean {
+  return dt?.types?.includes(TAG_MIME) ?? false
 }
 
 /**
@@ -182,6 +222,11 @@ export function draggedCardId(dt: DataTransfer | null): string | null {
 export function draggedTabId(dt: DataTransfer | null): string | null {
   const raw = dt?.getData(TAB_MIME) ?? ''
   return raw === '' ? null : raw
+}
+
+export function draggedTagId(dt: DataTransfer | null): string | null {
+  const raw = dt?.getData(TAG_MIME) ?? ''
+  return isBlockId(raw) ? raw : null
 }
 
 /* ------------------------------------------------------------ 悬停提示 */
@@ -227,7 +272,7 @@ export interface DropTargetOpts {
    * 载荷种类：`block`（缺省）＝块 id；`card`＝侧槽卡片实例 id；
    * `tab`＝挂载区那一栏的稳定 id。三种载荷分开判 MIME。
    */
-  kind?: 'block' | 'card' | 'tab'
+  kind?: 'block' | 'card' | 'tab' | 'tag'
   /**
    * 这一刻拖到这儿代表谁（`null` ＝ 不指向具体块）。
    *
@@ -278,6 +323,7 @@ export function bindDropTarget(el: HTMLElement, o: DropTargetOpts): () => void {
     block: { now: currentDraggedId, has: hasBlockPayload, read: draggedBlockId, clear: clearDragBlock },
     card: { now: currentDraggedCardId, has: hasCardPayload, read: draggedCardId, clear: clearDragCard },
     tab: { now: currentDraggedTabId, has: hasTabPayload, read: draggedTabId, clear: clearDragTab },
+    tag: { now: currentDraggedTagId, has: hasTagPayload, read: draggedTagId, clear: clearDragTag },
   } as const
   const { now: draggedNow, has: hasPayload, read: readId, clear } = KINDS[kind]
   const mark = (id: string, e: DragEvent): void => {

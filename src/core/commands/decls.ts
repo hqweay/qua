@@ -136,6 +136,17 @@ export const COMMANDS: CommandDecl[] = [
      是步骤编辑器画表单的唯一来源（契约见 ports.ts 的 CommandDecl）。 */
   { name: 'core.tags/add', title: t('cmd.tags.add'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['blockId'], blockId: { type: 'string', ref: 'block' }, tagId: { type: 'string', ref: 'tag', description: 'tag id (preferred — ids do not drift)' }, name: { type: 'string', ref: 'tag', description: 'tag name; resolved or created (steps should store tagId instead)' } }, keywords: ['tag', t('menu.kw.tag')], hidden: true, automation: true },
   { name: 'core.tags/add-many', title: t('cmd.tags.add'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['targetIds'], targetIds: { type: 'array' }, tagId: { type: 'string', ref: 'tag' }, name: { type: 'string', ref: 'tag' } }, hidden: true, keywords: ['tag', 'batch', t('menu.kw.tag')] },
+  /**
+   * 复制一枚**标签引用**（不是标签块整块）：`values` 只在显式「复制标签和值」时带上。
+   * 两条都由块标签自己的右键菜单发，面板不放假条目。
+   */
+  { name: 'core.tags/copy', title: t('cmd.tags.copy'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.props'), args: { required: ['blockId', 'tagId'], blockId: { type: 'string', ref: 'block' }, tagId: { type: 'string', ref: 'tag' } }, hidden: true, actsOn: 'block', keywords: ['tag', 'copy'] },
+  { name: 'core.tags/copy-with-values', title: t('cmd.tags.copyWithValues'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.props'), args: { required: ['blockId', 'tagId'], blockId: { type: 'string', ref: 'block' }, tagId: { type: 'string', ref: 'tag' } }, hidden: true, actsOn: 'block', keywords: ['tag', 'copy', 'values'] },
+  /**
+   * 把剪贴板（或拖拽落点给的那份）标签引用挂到目标块。一批＝一步撤销；
+   * 目标已有值不覆盖。载荷由调用方给时跳过异步读剪贴板。
+   */
+  { name: 'core.tags/paste', title: t('cmd.tags.paste'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['targetIds'], targetIds: { type: 'array' } }, hidden: true, keywords: ['tag', 'paste'] },
   { name: 'core.tag/create', title: t('cmd.tag.create'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['name'], name: { type: 'string', ref: 'tag', description: 'tag name; reuse the address when it already exists' } }, keywords: ['tag', t('menu.kw.tag')], hidden: true },
   { name: 'core.tags/remove', title: t('cmd.tags.remove'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['blockId', 'tagId'], blockId: { type: 'string', ref: 'block' }, tagId: { type: 'string', ref: 'tag' } }, keywords: ['tag', t('menu.kw.tag'), 'remove'], hidden: true, automation: true },
   { name: 'core.tags/remove-with-fields', title: t('cmd.tags.removeWithFields'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { required: ['blockId', 'tagId'], blockId: { type: 'string', ref: 'block' }, tagId: { type: 'string', ref: 'tag' } }, keywords: ['tag', t('menu.kw.tag'), 'remove', 'clear'], hidden: true },

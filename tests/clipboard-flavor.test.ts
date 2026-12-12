@@ -10,7 +10,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildCopyHtml, refsFromHtml, refsToComment, type ClipboardRefs } from '../src/view/editor/clipboard-flavor.ts'
+import { buildCopyHtml, refsFromHtml, payloadToComment, type ClipboardRefs } from '../src/view/editor/clipboard-flavor.ts'
 
 test('载荷经注释往返无损', () => {
   const refs: ClipboardRefs = { ids: ['a1', 'b2'] }
@@ -21,11 +21,11 @@ test('载荷经注释往返无损', () => {
 
 test('move 与 anchor 字段往返保留；缺省字段不出现', () => {
   const full: ClipboardRefs = { ids: ['x'], move: true, anchor: '划选的几个字' }
-  const html = refsToComment(full)
+  const html = payloadToComment(full)
   const back = refsFromHtml(html)
   assert.deepEqual(back, full)
 
-  const bare = refsFromHtml(refsToComment({ ids: ['x'] }))
+  const bare = refsFromHtml(payloadToComment({ ids: ['x'] }))
   assert.deepEqual(bare, { ids: ['x'] })
   assert.equal(bare?.move, undefined)
   assert.equal(bare?.anchor, undefined)
@@ -42,11 +42,11 @@ test('别人的 HTML / 损坏的载荷 ⇒ null', () => {
   assert.equal(refsFromHtml(''), null)
   assert.equal(refsFromHtml('<div>普通网页</div>'), null)
   assert.equal(refsFromHtml('<!--qua:refs:%22not-json'), null)
-  assert.equal(refsFromHtml(refsToComment({ ids: [] } as unknown as ClipboardRefs)), null)
+  assert.equal(refsFromHtml(payloadToComment({ ids: [] } as unknown as ClipboardRefs)), null)
 })
 
 test('形状守卫：ids 必须像 id（非空、无空白、有界）', () => {
-  const bad = (ids: unknown[]) => refsFromHtml(refsToComment({ ids } as unknown as ClipboardRefs))
+  const bad = (ids: unknown[]) => refsFromHtml(payloadToComment({ ids } as unknown as ClipboardRefs))
   assert.equal(bad(['has space']), null)
   assert.equal(bad([42]), null)
   assert.equal(bad(['']), null)

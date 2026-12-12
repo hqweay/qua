@@ -13,11 +13,12 @@
  *   1. **组合期（IME composing）不重渲染该块**——否则会打断输入法，`compositionend` 后才补渲染；
  *   2. **键位一个都不在这里处理**——全部交给绑定表，这里只碰「输入与拖拽」。
  */
-import { bindDropTarget, dropHint, dropZone, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, type DropPlace } from '../dnd.ts'
+import { bindDropTarget, draggedTagHostId, dropHint, dropZone, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, type DropPlace } from '../dnd.ts'
 import { clipboardAssetFiles } from '../clipboard-files.ts'
 import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland } from './block-dom.ts'
-import { refsFromHtml } from './clipboard-flavor.ts'
-import type { ClipboardRefs } from './clipboard-flavor.ts'
+import { refsFromHtml, tagPayloadFromHtml } from './clipboard-flavor.ts'
+import { t } from '../../core/infra/msg.ts'
+import type { ClipboardRefs, ClipboardTagPayload } from './clipboard-flavor.ts'
 import type { TriggerChar } from '../../core/infra/trigger.ts'
 import type { RunWithId } from '../../core/model/runs.ts'
 import type { VisibleRow } from '../../core/model/tree.ts'
@@ -218,6 +219,10 @@ export interface EditorBridge {
   onPasteImage: (files: File[], point: { blockId: string; offset: number } | null) => Promise<void>
   /** 复制事件报告「复制了哪几块、那段文本是什么」（给同会话的「粘贴为…」用） */
   onCopy?: (ids: readonly string[], text: string) => void
+  /** 标签引用落地：一段来自 paste 事件，一段来自拖拽落点，共用同一写入口 */
+  pasteTag?: (payload: ClipboardTagPayload, targetIds: readonly string[]) => void
+  /** 拖拽提示的标签名；未接退回 id */
+  tagLabel?: (tagId: string) => string
   /**
    * 划选复制投影：选区含行内原子时，给出「贴到外部该出现的字」（引用出现解析目标名）。
    * `null` ＝ 没有有效选区或选区全是文字 ⇒ 调用方放行原生复制，行为零变化。
@@ -436,6 +441,8 @@ export interface EditorBridge {
   endMouseSelect: () => void
   /** 是否可以跳过 mouseup 的文本选区同步（块选区激活时） */
   hasBlockSelection: () => boolean
+  /** 块选区里的根 id（粘标签时作为目标集；没有选区返回空） */
+  blockSelectionIds: () => string[]
   /**
    * **左键点块标**＝ 聚焦/zoom。
    * ⚠️ 与 `onBlockMenu` 分开：「左键聚焦、右键菜单」，
@@ -921,7 +928,29 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   })
 
   /* ── 粘贴（多行 = 多块，**绝不把换行塞进一个块**）── */
+  /** 输入框/代码岛里的 ⌘V 是文本粘贴，标签载荷不劫持它们 */
+  const tagPasteInTextTarget = (e: ClipboardEvent): boolean =>
+    e.composedPath().some(
+      (n) => n instanceof HTMLElement && (n.tagName === 'INPUT' || n.tagName === 'TEXTAREA' || n.hasAttribute(EDIT_ISLAND_ATTR)),
+    )
+
   on(c, 'paste', (e: ClipboardEvent) => {
+    /**
+     * 标签引用先分流：它是「把这枚标签挂到块上」，不是往正文里贴一段字。
+     * 目标集两档同源——块选区优先，否则光标所在块；没有目标也让装配层给一句实话。
+     */
+    const tag = tagPayloadFromHtml(e.clipboardData?.getData('text/html') ?? '')
+    if (tag) {
+      if (tagPasteInTextTarget(e)) return
+      e.preventDefault()
+      br.syncSel()
+      const ids = br.hasBlockSelection() ? br.blockSelectionIds() : (() => {
+        const t = br.pasteTarget()
+        return t ? [t.blockId] : []
+      })()
+      br.pasteTag?.(tag, ids)
+      return
+    }
     e.preventDefault()
     /**
      * **先看剪贴板里有没有文件**：截图与文件粘贴走同一条路（图片／PDF／EPUB 都由
@@ -1818,6 +1847,34 @@ export function bindEditorEvents(br: EditorBridge): () => void {
           isRefDrag(),
         )
         br.onMounted()
+      },
+    }),
+  )
+  /**
+   * 一枚块标签落到**别的块**：只挂上去，原块不动。
+   *
+   * 同宿主那一格由 chip 自己的重排落点先接（最内层落点先赢）；这里只接跨宿主。
+   * 提示在松手前就把「原块保留」说清——同一个拖拽手势在不同落点有不同结果，
+   * 不能让用户猜。载荷只有 tagId，不在这里带值。
+   */
+  off.push(
+    bindDropTarget(c, {
+      kind: 'tag',
+      targetId: (e) => dropAt(e).targetId,
+      accept: (_tagId, e) => {
+        const at = dropAt(e)
+        return at.targetId !== null && at.targetId !== draggedTagHostId()
+      },
+      effect: () => 'copy',
+      hint: (tagId) => t('ui.dnd.tagToBlock', { name: br.tagLabel?.(tagId) ?? tagId }),
+      mark: (_tagId, e) => {
+        const at = dropAt(e)
+        br.showDropTarget(at.targetId ? br.rowEl(at.targetId) : null, at.targetId ? 'inside' : null)
+      },
+      unmark: () => br.clearDropTarget(),
+      onDrop: (tagId, targetId) => {
+        if (!targetId) return
+        br.pasteTag?.({ kind: 'tag', ids: [tagId] }, [targetId])
       },
     }),
   )

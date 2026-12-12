@@ -74,6 +74,7 @@ import {
 } from '../../core/relations/ref.ts'
 import { assetNameKindOf, assetViewOf } from '../asset-views.ts'
 import { createIcon, renderIcon } from '../icons.ts'
+import { hasTagPayload, setDragTag } from '../dnd.ts'
 import { buildMarker } from './marker.ts'
 import { EDIT_ISLAND_ATTR } from './edit-island.ts'
 import { makeTaggedChip } from './field-affordance.ts'
@@ -537,26 +538,28 @@ export function makeTagsEl(
   // 行尾最多画两枚：位置固定在行尾，宽度不随枚数线性增长（点开计数徽章看剩余）
   const shownTags = tags.length > TAG_CHIPS_SHOWN ? tags.slice(0, TAG_CHIPS_SHOWN) : tags
   const hiddenTags = tags.slice(shownTags.length)
-  const draggable = tags.length >= 2 && onReorder !== undefined
+  // 任意一枚块标签都能起拖（载荷是标签身份，拖到别的块＝挂上去）；
+  // 只有同宿主≥2 枚且有回调时才接前者那条「重排」落点。
+  const reorderable = tags.length >= 2 && onReorder !== undefined
   const draggingOf = (): HTMLElement | null => el.querySelector<HTMLElement>('.tag-chip[data-dragging]')
   for (const tagId of shownTags) {
     const tag = find(tagId)!
     const chip = makeTaggedChip(b.id, tag, blockLabel(tag, find))
     // 披露控件统一在**起点**：块折叠在块首，标签字段披露在 chip 首——
     // 位置跟「它披露的是谁的 body」走，不跟内容最终浮在卡里还是行下走。
-    if (draggable) {
-      chip.draggable = true
-      chip.addEventListener('dragstart', (e) => {
-        chip.dataset.dragging = '1'
-        // Electron 要 dataTransfer 里有非空数据才起拖（内容无关，id 只是载体）
-        e.dataTransfer?.setData('text/plain', tagId)
-        if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
-      })
-      chip.addEventListener('dragend', () => {
-        delete chip.dataset.dragging
-      })
+    chip.draggable = true
+    chip.addEventListener('dragstart', (e) => {
+      chip.dataset.dragging = '1'
+      // 载荷只有标签 id；宿主 id 留在悬停记忆里，同宿主交给重排、跨宿主交给挂标签
+      setDragTag(e.dataTransfer, tagId, b.id, blockLabel(tag, find))
+    })
+    chip.addEventListener('dragend', () => {
+      delete chip.dataset.dragging
+    })
+    if (reorderable) {
       // 悬停在另一枚 chip 上 ⇒ 按指针在前半/后半决定预览落点（挪的是正在拖的那枚）
       chip.addEventListener('dragover', (e) => {
+        if (!hasTagPayload(e.dataTransfer)) return
         e.preventDefault()
         if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
         const dragging = draggingOf()
@@ -584,9 +587,10 @@ export function makeTagsEl(
     el.appendChild(more)
   }
   // 落下＝按预览序并回全序整笔交回调；判负（集合不一致）由调用方不写，预览随重渲染复原
-  if (draggable) {
+  if (reorderable) {
     el.addEventListener('dragover', (e) => e.preventDefault())
     el.addEventListener('drop', (e) => {
+      if (!hasTagPayload(e.dataTransfer)) return
       e.preventDefault()
       const order = [...el.querySelectorAll<HTMLElement>('.tag-chip[data-tag-id]')].map((c) => c.dataset.tagId!)
       const full = mergeTagOrder(tagIdsOf(b), order)

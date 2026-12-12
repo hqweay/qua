@@ -24,6 +24,7 @@ import {
   runAtCell,
   blockSpanPlan,
   hasTag,
+  hasList,
   hasBody,
   bodyKindOf,
   hasLiveChildren,
@@ -76,6 +77,7 @@ import {
   type VisibleRow,
 } from '../../core/index.ts'
 import { indexPathOf } from '../../core/infra/index-port.ts'
+import type { ClipboardTagPayload } from '../../core/infra/clipboard-payload.ts'
 import { copyTextOf, resolveRef, type FindBlock } from '../../core/relations/ref.ts'
 import type { RelationEdge } from '../../core/relations/relations.ts'
 import { inputSession } from './input-session.ts'
@@ -514,6 +516,13 @@ export interface ViewEvents {
    * 「粘贴为…」用它把「刚才复制的是哪一块」找回来（自定义剪贴板 MIME 在 Chromium 不可靠）。
    */
   onCopy?: (ids: readonly string[], text: string) => void
+  /**
+   * 一份标签引用落地：目标集由事件层解析（块选区优先，否则光标那块），
+   * 写仍归装配层（`core.tags/paste`）——视图不碰库、不碰剪贴板全局。
+   */
+  pasteTag?: (payload: ClipboardTagPayload, targetIds: readonly string[]) => void
+  /** 拖拽提示用的标签显示名；未接就退回 id（不猜、不造名字） */
+  tagLabel?: (tagId: string) => string
   /** 剪切味的源块已都不在（粘贴端已按正文降级）：装配层给一句实话 */
   clipboardNotice?: (kind: 'move-source-gone') => void
   /** 拖入文件被拒（v1 不做拖拽入图）：装配层给一句明确文案 */
@@ -3009,6 +3018,33 @@ export class BlockEditor {
   }
 
   /**
+   * **按标签块 id 挂归属**：粘贴/拖拽这条路径专用，不把 id 再转成名字。
+   *
+   * 名字会改、别名会换；引用带着的是身份，落点就该按身份写。标签块不在、
+   * 或已经没有 `tag` 露面 ⇒ 拒绝（不按名字新建第二个同名身份）。
+   * 与按名字的 `addTag` 共用同一条 `setTags` 写口与撤销/重画收尾。
+   */
+  addTagById(blockId: string, tagId: string): boolean {
+    const loc = locate(this.doc, blockId)
+    const b = loc?.block ?? this.store.find(blockId)
+    const tag = this.store.find(tagId)
+    if (!b || !tag || !hasList(tag, 'tag') || hasTag(b, tagId)) return false
+    this.beginUndoEntry()
+    const ok = this.write((tx) => {
+      tx.setTags(blockId, [...tagIdsOf(b), tagId])
+      return true
+    })
+    if (!ok) {
+      this.abortUndoEntry()
+      return false
+    }
+    this.finishUndoEntry('other', Date.now())
+    if (loc) this.renderBlock(blockId)
+    this.emitChange('text', [blockId])
+    return true
+  }
+
+  /**
    * **摘掉一个标签的归属**：只写 `_tags`；正文里的 `#名` 是内容，不动。
    *
    * 归属与正文是两条轴：`#名` 是正文里的一次提及/原子，删它由正文的删除路径负责。
@@ -4043,6 +4079,7 @@ export class BlockEditor {
       updateMouseSelect: (x, y) => this.bsel.updateMouseSelect(x, y),
       endMouseSelect: () => this.bsel.endMouseSelect(),
       hasBlockSelection: () => this.bsel.hasBlockSelection(),
+      blockSelectionIds: () => this.bsel.blockSelectionIds(),
       onShellActivate: (date, place) => this.events.shellWrite?.(date, place),
       onGroupActivate: (key) => this.onGroupToggle?.(key),
       emitTrigger: (id) => this.triggers.emitTrigger(id),
@@ -4066,6 +4103,8 @@ export class BlockEditor {
        *    不退回「把图片当文本贴」——那是另一种静默失败。
        */
       onCopy: (ids, text) => this.events.onCopy?.(ids, text),
+      pasteTag: (payload, ids) => this.events.pasteTag?.(payload, ids),
+      tagLabel: (id) => this.events.tagLabel?.(id) ?? id,
       copySelectionText: () => this.copySelectionText(),
       annoHitAt: (x, y) => this.annoHitAt(x, y),
       onAnnoMenu: (hit, rect) => this.events.annoMenu?.(hit, rect),

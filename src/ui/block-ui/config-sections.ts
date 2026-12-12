@@ -38,6 +38,7 @@ import type { KbClient } from '../../core/kb/types.ts'
 import { t } from '../../core/infra/msg.ts'
 import { deferAliasGate } from '../../core/kb/alias-gate.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { hasTagPayload, setDragTag } from '../../view/dnd.ts'
 import type { Layers } from '../overlay/layers.ts'
 
 export interface ConfigSectionsCtx {
@@ -314,7 +315,9 @@ export function tagsContent(ctx: ConfigSectionsCtx): HTMLElement {
    * 为什么顺序是数据不是装饰：块标的借形/借色取「第一个」，顺序就是
    * 「谁是主标签」——它必须可编辑，否则读路径依赖一个用户改不了的隐藏序。
    */
-  const draggable = tags.length >= 2 && ctx.reorderTags !== undefined
+  const hostId = b.id
+  // 任意一枚都能拖去挂到别的块；同宿主的重排落点只在 ≥2 枚且有回调时接
+  const reorderable = tags.length >= 2 && ctx.reorderTags !== undefined
   const draggingOf = (): HTMLElement | null => value.querySelector<HTMLElement>('.props-tag[data-dragging]')
   for (const tag of tags) {
     const chip = document.createElement('span')
@@ -326,19 +329,18 @@ export function tagsContent(ctx: ConfigSectionsCtx): HTMLElement {
       chip.style.setProperty('--chip-c', identityColorCss(tagColor))
       chip.style.setProperty('--chip-bg', identityColorCss(tagColor, 'soft'))
     }
-    if (draggable) {
-      chip.draggable = true
-      chip.addEventListener('dragstart', (e) => {
-        chip.dataset.dragging = '1'
-        // Electron 要 dataTransfer 里有非空数据才起拖（shape 无关，id 只是载体）
-        e.dataTransfer?.setData('text/plain', tag.id)
-        e.dataTransfer && (e.dataTransfer.effectAllowed = 'move')
-      })
-      chip.addEventListener('dragend', () => {
-        delete chip.dataset.dragging
-      })
+    chip.draggable = true
+    chip.addEventListener('dragstart', (e) => {
+      chip.dataset.dragging = '1'
+      setDragTag(e.dataTransfer, tag.id, hostId, displayNameOf(tag))
+    })
+    chip.addEventListener('dragend', () => {
+      delete chip.dataset.dragging
+    })
+    if (reorderable) {
       // 悬停在另一枚 chip 上 ⇒ 按指针在前半/后半决定预览落点（挪的是正在拖的那枚）
       chip.addEventListener('dragover', (e) => {
+        if (!hasTagPayload(e.dataTransfer)) return
         e.preventDefault()
         if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
         const dragging = draggingOf()
@@ -364,9 +366,10 @@ export function tagsContent(ctx: ConfigSectionsCtx): HTMLElement {
     value.appendChild(chip)
   }
   // 落下＝按预览序整笔写回；写失败（集合不一致）由重画恢复模型序，不留假预览
-  if (draggable) {
+  if (reorderable) {
     value.addEventListener('dragover', (e) => e.preventDefault())
     value.addEventListener('drop', (e) => {
+      if (!hasTagPayload(e.dataTransfer)) return
       e.preventDefault()
       const ids = [...value.querySelectorAll<HTMLElement>('.props-tag[data-panel-tag-id]')].map(
         (el) => el.dataset.panelTagId!,

@@ -8,7 +8,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BLOCK_MIME, clearDragBlock, currentDraggedId, draggedBlockId, hasBlockPayload, isBlockId, resolveDropPlace, setDragBlock } from '../src/view/dnd.ts'
+import { BLOCK_MIME, TAG_MIME, clearDragBlock, clearDragTag, currentDraggedId, currentDraggedTagId, draggedBlockId, draggedTagHostId, draggedTagId, hasBlockPayload, hasTagPayload, isBlockId, resolveDropPlace, setDragBlock, setDragTag } from '../src/view/dnd.ts'
 
 const ID = '0123456789abcdef0123456789abcdef'
 
@@ -56,6 +56,22 @@ test('draggedBlockId：只认块载荷，且形状不对一律 null（不猜、�
   other.setData('application/x-something', ID)
   assert.equal(draggedBlockId(other), null, '别的应用的自定义类型不是块')
   assert.equal(draggedBlockId(null), null)
+})
+
+test('setDragTag：载荷只有标签 id，宿主只住在悬停记忆里', () => {
+  const dt = fakeDt()
+  setDragTag(dt, ID, 'host-1', '任务')
+  assert.equal(currentDraggedTagId(), ID)
+  assert.equal(draggedTagHostId(), 'host-1')
+  assert.equal(dt.getData(TAG_MIME), ID)
+  assert.equal(dt.getData('text/plain'), '任务', '外部应用只拿到可读名字')
+  assert.equal(dt.effectAllowed, 'copy', '挂标签不摘原块，语义是复制')
+  assert.ok(hasTagPayload(dt))
+  assert.equal(draggedTagId(dt), ID)
+  assert.equal(hasBlockPayload(dt), false, '标签不是块，不能走搬块落点')
+  clearDragTag()
+  assert.equal(currentDraggedTagId(), null)
+  assert.equal(draggedTagHostId(), null)
 })
 
 test('isBlockId：32 位十六进制（块 id 的形状，不查库）', () => {

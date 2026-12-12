@@ -2715,20 +2715,20 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
    * （`_type:'core/asset'`，字节在 `props._asset`），不再是行内原子——行内贴图是
    * 有字行的落点形状。验收点不变：图真的进来了（资产写进块上）。
    */
+  /**
+   * 新图片不再把文件名写进正文（名字行只在作者写了字时占位），
+   * 所以验收点改为「真的多出来一块带 `_asset` 的图片块」，而不是按文件名找内容。
+   */
+  const assetsBefore = await page.evaluate(() => {
+    const count = (list) => list.reduce((n, b) => n + (b.props?._type === 'core/asset' ? 1 : 0) + count(b.children ?? []), 0)
+    return count(window.__qua.__editor.store.blocks)
+  })
   await page.waitForFunction(
-    () => {
-      const walk = (list) => {
-        for (const b of list) {
-          if (b.props?._type === 'core/asset' && (b.content ?? []).some((r) => r.t === 'text' && r.v.includes('斜杠插入')))
-            return true
-          const r = walk(b.children ?? [])
-          if (r) return r
-        }
-        return false
-      }
-      return walk(window.__qua.__editor.store.blocks)
+    (before) => {
+      const count = (list) => list.reduce((n, b) => n + (b.props?._type === 'core/asset' ? 1 : 0) + count(b.children ?? []), 0)
+      return count(window.__qua.__editor.store.blocks) > before
     },
-    null,
+    assetsBefore,
     { timeout: 6000 },
   )
   const t = await texts(page)
@@ -42554,14 +42554,10 @@ await check('T377 代码岛末行 ↓ 无下一行：光标停原地，不建块
   })
   assert(codeId, '前置：代码块已建出')
   const before = await page.evaluate(() => window.__qua.allBlocks().length)
-  const rect = await page.evaluate((id) => {
-    const el = document.querySelector(`.blk[data-block-id="${id}"] > .tx`)
-    if (!el) return null
-    const r = el.getBoundingClientRect()
-    return { x: r.left + 4, y: r.top + r.height / 2 }
-  }, codeId)
-  assert(rect, '前置：代码标题可见')
-  await page.mouse.click(rect.x, rect.y)
+  // 空标题的名字行在展开态不占位：用编辑器的聚焦入口把行叫出来，
+  // 再从标题行按 ↓ 进代码岛——这里验的是方向键出口，不是「空行可见」。
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), codeId)
+  await page.waitForTimeout(120)
   await page.keyboard.press('ArrowDown')
   await page.waitForTimeout(150)
   assert(await page.evaluate(() => Boolean(document.activeElement?.closest('.cm-editor'))), '前置：已进入代码岛')
@@ -42942,6 +42938,8 @@ await check('T385 卡片读态＝编辑态的身体：代码面、折叠钮、�
     q.invoke('core.block/set-type', { blockId: code, type: 'core/code', lang: 'ts' })
     // 代码文档写进 _code（身体槽）：与正文行（标题）是两份字
     q.invoke('core.props/set-value', { blockId: code, propId: '_code', value: 'const a = 1' })
+    // 转成代码会把原行文本搬进 _code、标题留空；卡片要有一行可点的标题，补一句作者字。
+    q.__editor.write((tx) => tx.patch(code, (b) => { b.content = [{ t: 'text', v: '代码块' }] }))
     return { pageId: root.id, codeId: code }
   })
   await page.waitForTimeout(250)
@@ -43361,7 +43359,7 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   await page.evaluate((id) => window.__qua.invoke('core.block/inspect', { blockId: id }), imgId)
   await page.waitForTimeout(300)
 
-  // 点卡＝打开那一块，不起新的就地编辑器（点标题；点属性另有抽屉落点）
+  // 点卡＝打开那一块，不起新的就地编辑器（此步已切到「不要封面」，点标题；点属性另有抽屉落点）
   const card = page.locator(`.vcard-gallery[data-block-id="${imgId}"] .vcard-title`)
   await card.click()
   await page.waitForTimeout(400)
@@ -45811,12 +45809,8 @@ await check('T430 折叠的空标题占位随焦点恢复：点进标题再让�
     typeof before.query.before === 'string' && before.query.before !== 'none' && before.query.before !== '',
     `查询块的名称占位在初始态应可见：${JSON.stringify(before.query)}`,
   )
-  // 查询块同一类：点进名字 → 占位隐藏；失焦 → 占位回来
-  const qcenter = await page.evaluate(() => {
-    const r = document.querySelector('.blk[data-block-id="t430-query"] .tx').getBoundingClientRect()
-    return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
-  })
-  await page.mouse.click(qcenter.x, qcenter.y)
+  // 查询块同一类：名字行默认不占位，用编辑器的聚焦入口把行叫出来 → 占位隐藏；失焦 → 占位回来
+  await page.evaluate(() => window.__qua.focusBlock('t430-query', 0))
   await page.waitForTimeout(200)
   const qfocused = await read()
   assert(
@@ -46629,6 +46623,50 @@ await check('T437 勾选第二遍不多余搬卡：重排/勾选时无卡片节�
   await page.evaluate(() => window.__flick437?.obs.disconnect())
   await ctx.close()
   return '第二遍 render 同序不搬卡、页签条构成不变不重建——移除/重排/弹窗添加无自闪'
+})
+
+await check('T492 标签引用：剪贴板载荷挂到目标块，重复粘贴只跳过、不重复', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+  await page.waitForTimeout(300)
+  const r = await page.evaluate(async () => {
+    const q = window.__qua
+    await q.invoke('core.tag/create', { name: '贴过来的标签' })
+    const tag = q.allBlocks().find((b) => (b.props?._lists ?? []).includes('tag') && ((b.title ?? b.text ?? '').trim() === '贴过来的标签'))
+    if (!tag) return { err: 'tag not found' }
+    const ids = [...document.querySelectorAll('#editor .blk')].slice(0, 2).map((el) => el.dataset.blockId)
+    const html = '<div>贴过来的标签</div><!--qua:refs:' + encodeURIComponent(JSON.stringify({ kind: 'tag', ids: [tag.id] })) + '-->'
+    const paste = (hostId) => {
+      const dt = new DataTransfer()
+      dt.setData('text/html', html)
+      dt.setData('text/plain', '贴过来的标签')
+      q.focusBlock(hostId, 0)
+      document.querySelector(`#editor .blk[data-block-id="${hostId}"] .tx`).dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }),
+      )
+    }
+    paste(ids[0])
+    for (let i = 0; i < 60; i++) {
+      if ((q.__editor.store.find(ids[0])?.props?._tags ?? []).includes(tag.id)) break
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    const once = q.__editor.store.find(ids[0])?.props?._tags ?? []
+    paste(ids[0])
+    await new Promise((r) => setTimeout(r, 300))
+    const twice = q.__editor.store.find(ids[0])?.props?._tags ?? []
+    paste(ids[1])
+    for (let i = 0; i < 60; i++) {
+      if ((q.__editor.store.find(ids[1])?.props?._tags ?? []).includes(tag.id)) break
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    return { tagId: tag.id, once, twice, other: q.__editor.store.find(ids[1])?.props?._tags ?? [] }
+  })
+  assert(!r.err, `前置失败：${r.err}`)
+  assert(r.once.includes(r.tagId), `第一次粘贴应挂上标签：${JSON.stringify(r.once)}`)
+  assert(r.twice.filter((x) => x === r.tagId).length === 1, `重复粘贴同一块应跳过、不重复：${JSON.stringify(r)}`)
+  assert(r.other.includes(r.tagId), `粘贴到另一块也应挂上：${JSON.stringify(r.other)}`)
+  await ctx.close()
+  return `标签挂到两块；重复粘贴跳过（${r.once.length} → ${r.twice.length}）`
 })
 
 const known = results.filter((r) => !r.ok && r.known)
