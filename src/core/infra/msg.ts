@@ -1174,7 +1174,7 @@ export const MSG = {
   'ui.query.chip.children': '有子级',
   'ui.query.textEmptyHint': '留空＝正文非空；填字＝包含这段',
   /* 块类型的值（{prop:{id:'_type'}} 的封闭值域）：下拉与 chip 共用；未知 id 原样显示 */
-  'ui.query.type.outline': '正文块（默认）',
+  'ui.query.type.outline': '正文块',
   'ui.query.type.divider': '分割线',
   'ui.query.type.embed': '露面',
   'ui.query.type.quote': '引文',

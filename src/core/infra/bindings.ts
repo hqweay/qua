@@ -268,11 +268,11 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/toggle-collapse', kind: 'menu', when: 'blockMenuTarget && blockFoldable', group: 'block/2-block', order: 5, layer: 'core', label: t('menu.label.toggleCollapse'), icon: 'lucide:fold-vertical' },
   /* 换骨架：正文/引文/代码块是「这一块是什么」，不是外观开关 */
   { submenu: 'blockKind/', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'block/2-block', order: 10, layer: 'core', label: t('menu.label.turnInto'), icon: 'lucide:square-pen', actsOn: 'block' },
-  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 10, args: { type: 'outline' }, layer: 'core', label: t('ui.query.type.outline'), actsOn: 'block', icon: 'lucide:square-pen' },
-  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 20, args: { type: 'core/quote' }, layer: 'core', label: t('menu.label.quote'), actsOn: 'block', icon: 'lucide:square-pen' },
-  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 30, args: { type: 'core/code' }, layer: 'core', label: t('menu.label.codeBlock'), actsOn: 'block', icon: 'lucide:square-pen' },
+  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 10, args: { type: 'outline' }, layer: 'core', label: t('ui.query.type.outline'), actsOn: 'block', icon: 'lucide:text' },
+  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 20, args: { type: 'core/quote' }, layer: 'core', label: t('menu.label.quote'), actsOn: 'block', icon: 'lucide:quote' },
+  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 30, args: { type: 'core/code' }, layer: 'core', label: t('menu.label.codeBlock'), actsOn: 'block', icon: 'lucide:code' },
   /** 行里只有一张图 ⇒ 可以提成图片块（反向：图片块换「正文」时图回到行里当原子） */
-  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanBecomeImage', group: 'blockKind/1', order: 40, args: { type: 'core/asset' }, layer: 'core', label: t('menu.label.imageBlock'), actsOn: 'block', icon: 'lucide:square-pen' },
+  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanBecomeImage', group: 'blockKind/1', order: 40, args: { type: 'core/asset' }, layer: 'core', label: t('menu.label.imageBlock'), actsOn: 'block', icon: 'lucide:image' },
   /**
    * **行样式**：同一行换读法（段落／项目符号／编号／标题）。级别是派生的，
    * 所以没有 H1–H6 下拉；要改级别就改嵌套位置。
