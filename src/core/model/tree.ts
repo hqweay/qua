@@ -113,6 +113,11 @@ export interface VisibleRow {
   listDepth?: number
   /** 有序列表的现算序号（非 `ol` 为 0）。同级连续 `ol` 的一段从 `_start` 或 1 起。 */
   listNumber?: number
+  /**
+   * **层级序号**（`ol` 才有）：`ol` 祖先的序号链 ＋ 自己的序号。
+   * 顶层 `[3]`、嵌套 `[1, 2]`——gutter 写 `3.`／`1.2.`，不落盘。
+   */
+  listPath?: number[]
 }
 
 /**
@@ -149,6 +154,12 @@ export function visibleRows(doc: Doc, opts: { bodyHosts?: (b: Block) => boolean 
   const headingCount: number[] = []
   const lastStyle: (BlockStyle | undefined)[] = []
   const olNumber: number[] = []
+  /**
+   * 深度 d 上**当前路径节点**的有序序号（不是 `ol` 则 undefined）。
+   * DFS 保证访问深度 d 时，d 之前的每一格都还是祖先自己（没有别的兄弟插进来），
+   * 所以从 0 走到 d−1、跳过 undefined，就得到这一行的层级编号前缀。
+   */
+  const olChain: (number | undefined)[] = []
   /** 深度 d 这一行到**这一屏的根之下**（不含根）的列表行数；用于文档模式的缩进 */
   const listCount: number[] = []
   /**
@@ -174,6 +185,7 @@ export function visibleRows(doc: Doc, opts: { bodyHosts?: (b: Block) => boolean 
       headingCount.length = depth + 1
       lastStyle.length = depth + 1
       olNumber.length = depth + 1
+      olChain.length = depth + 1
       listCount.length = depth + 1
       const style = styleOf(b)
       const ancestorHeadings = depth > 0 ? (headingCount[depth - 1] ?? 0) : 0
@@ -183,11 +195,19 @@ export function visibleRows(doc: Doc, opts: { bodyHosts?: (b: Block) => boolean 
       const listDepth = depth > 0 ? (listCount[depth - 1] ?? 0) : 0
       listCount[depth] = listDepth + (depth > 0 && (style === 'ul' || style === 'ol') ? 1 : 0)
       let listNumber = 0
+      let listPath: number[] | undefined
       if (style === 'ol') {
         // 同一段连续 ol 从上一项 +1；新起一段读 `_start`（缺省 1）
         listNumber = lastStyle[depth] === 'ol' ? (olNumber[depth] ?? 1) + 1 : (startOf(b) ?? 1)
         olNumber[depth] = listNumber
+        listPath = []
+        for (let d = 0; d < depth; d++) {
+          const n = olChain[d]
+          if (n !== undefined) listPath.push(n)
+        }
+        listPath.push(listNumber)
       }
+      olChain[depth] = style === 'ol' ? listNumber : undefined
       lastStyle[depth] = style
       out.push({
         block: b,
@@ -198,6 +218,7 @@ export function visibleRows(doc: Doc, opts: { bodyHosts?: (b: Block) => boolean 
         headingLevel,
         listDepth,
         listNumber,
+        ...(listPath ? { listPath } : {}),
       })
     },
     { folded: foldStateOf(doc), ...(isChildless ? { childless: isChildless } : {}) },

@@ -581,6 +581,13 @@
   color: var(--identity-c, var(--ui-text-secondary));
   transition: opacity 120ms ease;
 }
+/*
+ * **层级序号右对齐**：`1.1.`／`1.1.1.` 比 20px 块标槽宽。居中会让文字两侧一起溢出，
+ * 右侧那一截压到正文；右对齐让它只向左长进缩进空间（那里本来空着）。
+ */
+.marker.marker-text-end {
+  justify-content: flex-end;
+}
 /* 标题级别是结构信号：比段落记号再重一档，仍与正文同一条基线 */
 .blk[data-style='h'] .marker.marker-text .marker-mark {
   font-weight: 600;

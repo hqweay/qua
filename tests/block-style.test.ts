@@ -134,6 +134,51 @@ test('visibleRows：标题级别按标题祖先数派生，编号按同级连续
   assert.equal(at(ol2.id).listNumber, 4)
   assert.equal(at(ol3.id).listNumber, 5)
   assert.equal(at(ol4.id).listNumber, 1, '中间隔了非 ol，新起一段')
+  assert.deepEqual(at(ol1.id).listPath, [3], '顶层编号就是层级编号')
+  assert.deepEqual(at(ol4.id).listPath, [1])
+})
+
+test('visibleRows：嵌套 ol 按缩进派生层级编号（1.1），只拼 ol 祖先', () => {
+  const one = styled('一', 'ol')
+  const oneOne = styled('1.1', 'ol')
+  const oneTwo = styled('1.2', 'ol')
+  const oneOneOne = styled('1.1.1', 'ol')
+  const bullet = styled('•', 'ul')
+  const underBullet = styled('x', 'ol')
+  const two = styled('二', 'ol')
+  const twoOne = styled('2.1', 'ol')
+  one.children = [oneOne, oneTwo]
+  oneOne.children = [oneOneOne]
+  oneTwo.children = [bullet]
+  bullet.children = [underBullet]
+  two.children = [twoOne]
+  const rows = visibleRows(docOf([one, two]))
+  const at = (id: string) => rows.find((r) => r.block.id === id)!
+
+  assert.deepEqual(at(one.id).listPath, [1])
+  assert.deepEqual(at(oneOne.id).listPath, [1, 1])
+  assert.deepEqual(at(oneOneOne.id).listPath, [1, 1, 1], '三层各自贡献一段')
+  assert.deepEqual(at(oneTwo.id).listPath, [1, 2])
+  assert.deepEqual(
+    at(underBullet.id).listPath,
+    [1, 2, 1],
+    '中间夹项目符号不占层级：只拼最近的有序祖先',
+  )
+  assert.deepEqual(at(two.id).listPath, [2])
+  assert.deepEqual(at(twoOne.id).listPath, [2, 1])
+  assert.equal(at(oneOne.id).listNumber, 1, 'listNumber 仍是同级段内序号')
+})
+
+test('visibleRows：嵌套段首读自己的 _start，不从父级序号续', () => {
+  const parent = styled('父', 'ol')
+  const first = mkBlock('子一', { props: { _style: 'ol', _start: 5 } })
+  const second = styled('子二', 'ol')
+  parent.children = [first, second]
+  const rows = visibleRows(docOf([parent, styled('下一个', 'ol')]))
+  const at = (id: string) => rows.find((r) => r.block.id === id)!
+  assert.deepEqual(at(first.id).listPath, [1, 5])
+  assert.deepEqual(at(second.id).listPath, [1, 6])
+  assert.deepEqual(at(rows[3]!.block.id).listPath, [2], '父段的序号不串给下一棵子树')
 })
 
 test('visibleRows：父子都带 ol 时编号不能串到上一棵子树', () => {
@@ -159,16 +204,36 @@ test('rowStyleMetaOf：单行兜底与先序结果一致', () => {
   const doc = docOf([h, ol])
   assert.deepEqual(rowStyleMetaOf(doc, h2.id), { style: 'h', headingLevel: 2, listNumber: 0 })
   assert.deepEqual(rowStyleMetaOf(doc, ol.children[0]!.id), { style: 'h', headingLevel: 1, listNumber: 0 })
-  assert.deepEqual(rowStyleMetaOf(doc, ol.id), { style: 'ol', headingLevel: 0, listNumber: 7 })
+  assert.deepEqual(rowStyleMetaOf(doc, ol.id), { style: 'ol', headingLevel: 0, listNumber: 7, listPath: [7] })
+})
+
+test('rowStyleMetaOf：嵌套层级编号与先序结果一致', () => {
+  const one = styled('一', 'ol')
+  one.children = [styled('1.1', 'ul')]
+  const two = styled('二', 'ol')
+  const twoOne = styled('2.1', 'ol')
+  two.children = [twoOne]
+  const doc = docOf([one, two])
+  const row = visibleRows(doc).find((r) => r.block.id === twoOne.id)!
+  assert.deepEqual(rowStyleMetaOf(doc, twoOne.id), {
+    style: 'ol',
+    headingLevel: 0,
+    listNumber: 1,
+    listPath: [2, 1],
+  })
+  assert.deepEqual(rowStyleMetaOf(doc, twoOne.id)?.listPath, row.listPath)
 })
 
 test('rowMarkerTextOf：ul 圆点、ol 序号、p ¶、h Hn', () => {
   assert.equal(rowMarkerTextOf({ style: 'ul', headingLevel: 0, listNumber: 0 }), undefined)
   assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 3 }), '3.')
+  assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 1, listPath: [1, 2] }), '1.2.')
+  assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 1, listPath: [1, 1, 1] }), '1.1.1.')
   assert.equal(rowMarkerTextOf({ style: 'p', headingLevel: 0, listNumber: 0 }), '¶')
   assert.equal(rowMarkerTextOf({ style: 'h', headingLevel: 2, listNumber: 0 }), 'H2')
   assert.equal(rowMarkerTextOf({ style: 'h', headingLevel: 0, listNumber: 0 }), 'H1', '级别至少 1')
   assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 0 }), undefined, '拿不到序号时退回圆点')
+  assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 4, listPath: [] }), '4.', '空路径回落段内序号')
 })
 
 test('docModeOf：缺省关，只有显式 true 才开', () => {

@@ -1159,7 +1159,12 @@ export class RenderOps {
         depth,
         hidden: false,
         hasChildren: hasLiveChildren(block),
-        ...(meta ? { style: meta.style, headingLevel: meta.headingLevel, listNumber: meta.listNumber } : {}),
+        ...(meta ? {
+          style: meta.style,
+          headingLevel: meta.headingLevel,
+          listNumber: meta.listNumber,
+          ...(meta.listPath ? { listPath: [...meta.listPath] } : {}),
+        } : {}),
         listDepth: listDepthAt(this.ed.doc, id),
       }
     }

@@ -1051,7 +1051,7 @@ export function makeBlockEl(
       ? Math.min(6, rawHeadingLevel + (opts.docHeadingOffset ?? 1))
       : rawHeadingLevel
   const listNumber = rowStyle === 'ol' ? r.listNumber : undefined
-  const markerText = rowMarkerTextOf({ style: rowStyle, headingLevel, listNumber: listNumber ?? 0 })
+  const markerText = rowMarkerTextOf({ style: rowStyle, headingLevel, listNumber: listNumber ?? 0, listPath: r.listPath })
   const folded = opts.folded?.[b.id] === true
   /**
    * **身体自己收起来了没有**（第二张表 `bodyFolded`）。
@@ -1499,6 +1499,8 @@ export function makeBlockEl(
         handle: true,
         // 行样式图例：ol 序号／p ¶／h Hn；ul 不给文字（默认圆点）
         ...(markerText !== undefined ? { markerText } : {}),
+        // 层级序号（1.1／1.1.1）比 20px 槽宽：右对齐，文字向左侧缩进空间长，不压正文
+        ...(rowStyle === 'ol' && (r.listPath?.length ?? 0) > 1 ? { markerTextEnd: true } : {}),
         // 投影行：脸取源（宿主块只是「谁的又一次露面」），见 `marker.ts` 的 `source`
         ...(embedChrome === 'sourceMarker' && embedRes?.status === 'ok' ? { source: embedRes.target } : {}),
       }),

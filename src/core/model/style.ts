@@ -218,21 +218,36 @@ export interface RowStyleMeta {
   style: BlockStyle
   /** 标题的派生级别（1 起；非标题为 0） */
   headingLevel: number
-  /** 有序列表的现算序号（非 `ol` 为 0） */
+  /** 有序列表的现算序号（非 `ol` 为 0）；`ol` 时是最后一段 */
   listNumber: number
+  /**
+   * **层级序号**：`ol` 祖先的序号链 ＋ 自己的序号（非 `ol` 不出现）。
+   * 顶层 `[3]`、嵌套 `[1, 2]`——gutter 里写 `3.`／`1.2.`，不落盘。
+   */
+  listPath?: readonly number[]
 }
 
 /**
- * **gutter 里那个槽写什么**：`ul` 用圆点（不写文字）、`ol` 写序号、`p` 写段落记号、
+ * **gutter 里那个槽写什么**：`ul` 用圆点（不写文字）、`ol` 写层级序号、`p` 写段落记号、
  * `h` 写派生级别 `H1`…`H6`。
+ *
+ * 有序列表按缩进派生层级编号：顶层 `1.`，嵌套 `1.1.`、`1.2.`——编号不落盘，
+ * 由 `listPath`（`ol` 祖先序号链 ＋ 自己）现算。只拼 `ol` 祖先：中间夹项目符号／
+ * 段落时，层级仍按「最近的有序祖先」接下去，不会因为夹层跳号。
  *
  * 这是**大纲的行样式图例**：段落与项目符号靠 `¶`/`•` 分开，标题级别常显，
  * 用户不用打开菜单也能看到「级别由位置派生」。`undefined` ＝ 画默认圆点。
  */
-export function rowMarkerTextOf(meta: Pick<RowStyleMeta, 'style' | 'headingLevel' | 'listNumber'>): string | undefined {
+export function rowMarkerTextOf(
+  meta: Pick<RowStyleMeta, 'style' | 'headingLevel' | 'listNumber' | 'listPath'>,
+): string | undefined {
   switch (meta.style) {
-    case 'ol':
-      return meta.listNumber > 0 ? `${meta.listNumber}.` : undefined
+    case 'ol': {
+      const path = meta.listPath && meta.listPath.length > 0
+        ? meta.listPath
+        : meta.listNumber > 0 ? [meta.listNumber] : []
+      return path.length > 0 ? `${path.join('.')}.` : undefined
+    }
     case 'p':
       return '¶'
     case 'h':
@@ -255,15 +270,28 @@ export function rowStyleMetaOf(doc: Doc, id: string): RowStyleMeta | null {
   const style = styleOf(b)
   const headingLevel = style === 'h' ? headingLevelOfPath(path) : 0
   let listNumber = 0
+  let listPath: number[] | undefined
   if (style === 'ol') {
-    const parent = path.length >= 2 ? path[path.length - 2]! : null
-    const siblings = parent ? parent.children : doc.roots
-    const at = siblings.findIndex((x) => x.id === id)
-    let start = at
-    while (start > 0 && styleOf(siblings[start - 1]!) === 'ol') start--
-    listNumber = (startOf(siblings[start]!) ?? 1) + (at - start)
+    listPath = []
+    // 祖先链上每个 `ol` 贡献一段；非 `ol` 祖先（项目符号／段落）不吃层级
+    for (let i = 0; i < path.length; i++) {
+      if (styleOf(path[i]!) !== 'ol') continue
+      const parent = i >= 1 ? path[i - 1]! : null
+      const siblings = parent ? parent.children : doc.roots
+      listPath.push(olNumberIn(siblings, path[i]!.id))
+    }
+    listNumber = listPath[listPath.length - 1]!
   }
-  return { style, headingLevel, listNumber }
+  return { style, headingLevel, listNumber, ...(listPath ? { listPath } : {}) }
+}
+
+/** 一段连续同级 `ol` 里某一项的序号：段首读 `_start`，缺省 1，段内逐项 +1 */
+function olNumberIn(siblings: readonly Block[], id: string): number {
+  const at = siblings.findIndex((x) => x.id === id)
+  if (at < 0) return 1
+  let start = at
+  while (start > 0 && styleOf(siblings[start - 1]!) === 'ol') start--
+  return (startOf(siblings[start]!) ?? 1) + (at - start)
 }
 
 /** 这一行若成为标题，派生级别是多少（1 起）；用于井号数与位置不一致时的提示 */

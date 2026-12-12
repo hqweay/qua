@@ -52,6 +52,11 @@ export interface MarkerOpts {
    * 编号是这一行在兄弟里的位置，比脸更该常驻。
    */
   markerText?: string
+  /**
+   * **文字右对齐**：层级序号（`1.1.`／`1.1.1.`）比块标槽宽，右对齐让文字向左侧的
+   * 缩进空间生长，末尾句点不进正文；普通 `1.`／`¶`／`H2` 居中即可。
+   */
+  markerTextEnd?: boolean
 }
 
 export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
@@ -76,6 +81,7 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
    */
   if (o.markerText !== undefined) {
     marker.classList.add('marker-text')
+    if (o.markerTextEnd === true) marker.classList.add('marker-text-end')
     const text = document.createElement('span')
     text.className = 'marker-mark'
     text.textContent = o.markerText
