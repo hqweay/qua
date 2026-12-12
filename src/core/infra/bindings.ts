@@ -274,6 +274,14 @@ export const BINDINGS: Binding[] = [
   /** 行里只有一张图 ⇒ 可以提成图片块（反向：图片块换「正文」时图回到行里当原子） */
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanBecomeImage', group: 'blockKind/1', order: 40, args: { type: 'core/asset' }, layer: 'core', label: t('menu.label.imageBlock'), actsOn: 'block', icon: 'lucide:square-pen' },
   /**
+   * **行样式**：同一行换读法（段落／项目符号／编号／标题）。级别是派生的，
+   * 所以没有 H1–H6 下拉；要改级别就改嵌套位置。
+   */
+  { command: 'core.block/set-style', kind: 'menu', when: 'blockMenuTarget && blockCanSetStyle', group: 'blockKind/2', order: 10, args: { style: 'p' }, layer: 'core', label: t('cmd.block.style-p'), actsOn: 'block', icon: 'lucide:pilcrow' },
+  { command: 'core.block/set-style', kind: 'menu', when: 'blockMenuTarget && blockCanSetStyle', group: 'blockKind/2', order: 20, args: { style: 'ul' }, layer: 'core', label: t('cmd.block.style-ul'), actsOn: 'block', icon: 'lucide:list' },
+  { command: 'core.block/set-style', kind: 'menu', when: 'blockMenuTarget && blockCanSetStyle', group: 'blockKind/2', order: 30, args: { style: 'ol' }, layer: 'core', label: t('cmd.block.style-ol'), actsOn: 'block', icon: 'lucide:list-ordered' },
+  { command: 'core.block/set-style', kind: 'menu', when: 'blockMenuTarget && blockCanSetStyle', group: 'blockKind/2', order: 40, args: { style: 'h' }, layer: 'core', label: t('cmd.block.style-h'), actsOn: 'block', icon: 'lucide:heading' },
+  /**
    * **位置**：顺序与深度。上移/下移只换同级顺序，缩进/取消缩进改深度，
    * 移动到…跨容器——四件事同属「把这一块摆在哪」，所以同一层。
    */

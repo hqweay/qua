@@ -26,6 +26,13 @@ import {
   mergeIntoNextPlan,
   mergeIntoPrevPlan,
   mkBlock,
+  applyDefaultStyle,
+  copyStyleToNewBlock,
+  defaultStyleFor,
+  setBlockStyle,
+  startOf,
+  styleOf,
+  START_PROP,
   moveStaysInside,
   normSel,
   outdentMove,
@@ -100,6 +107,11 @@ export class StructOps {
       this.ed.insert.insertBlockAfter(id, '', { reuseBlank: false })
       return
     }
+    /**
+     * **聚焦根是段落时，Enter 会造首个子块**（根没有兄弟位）——p 是叶子，先问一次
+     * 「转为列表项并继续」。非根段落 Enter 只造同级，不受这条闸。
+     */
+    if (loc.parent === null && this.ed.requestParagraphParent(loc.block, () => this.split(id, offset))) return
     this.ed.beginUndoEntry()
     /**
      * **同块选区 + Enter = 先删选区，再在选区起点拆**（只做无角色的普通内容块；
@@ -157,11 +169,13 @@ export class StructOps {
         const [left, right] = splitRuns(content, offset)
         tx.patch(id, (b) => writeBlockContent(b, left))
         const rightBlock = mkBlock(right)
+        applyDefaultStyle(rightBlock, { op: 'enter', current: loc.block })
         tx.insert(rightBlock, id, 0)
         unfoldBlock(this.ed.doc, id)
         return { caret: { id: rightBlock.id, off: 0 } }
       }
       const child = mkBlock('')
+      applyDefaultStyle(child, { op: 'enter', current: loc.block })
       unfoldBlock(this.ed.doc, id)
       tx.insert(child, id, 0)
       return { caret: { id: child.id, off: 0 } }
@@ -181,6 +195,7 @@ export class StructOps {
 
     if (kind === 'child') {
       const b = mkBlock('')
+      applyDefaultStyle(b, { op: 'enter', current: loc.block })
       unfoldBlock(this.ed.doc, id)
       tx.insert(b, id, 0)
       return { caret: { id: b.id, off: 0 } }
@@ -188,6 +203,7 @@ export class StructOps {
 
     if (kind === 'sibling') {
       const b = mkBlock('')
+      applyDefaultStyle(b, { op: 'enter', current: loc.block })
       tx.insert(b, parent.id, loc.index + 1)
       return { caret: { id: b.id, off: 0 } }
     }
@@ -197,12 +213,22 @@ export class StructOps {
     // 属性说的是前半那句话，下半是续文，不继承。块首（offset = 0）前半没有字，
     // 属性原地不动 —— 不然原块的方框会飞进上方空块。
     const [left, right] = splitRuns(content, offset)
+    const curStyle = styleOf(loc.block)
+    const nextStyle = defaultStyleFor({ op: 'enter', current: loc.block })
+    // 右半留在原 id 上：`h` 的下半开始正文（`p`），但原块带着子树时不能变 `p`
+    // （p 叶子闸优先）——那种情况两半都保持标题。
+    const rightStyle = nextStyle === 'p' && hasLiveChildren(loc.block) ? curStyle : nextStyle
+    const carryStart = curStyle === 'ol' && startOf(loc.block) !== undefined
     const { moved, kept } = splitPropsForEnter(loc.block.props, offset === 0)
+    const rightProps = { ...kept }
+    if (carryStart) delete rightProps[START_PROP]
     const leftBlock = mkBlock(left, moved ? { props: moved } : {})
+    copyStyleToNewBlock(loc.block, leftBlock, carryStart)
     tx.insert(leftBlock, parent.id, loc.index)
     tx.patch(id, (b) => {
       writeBlockContent(b, right)
-      b.props = kept
+      b.props = rightProps
+      if (rightStyle !== curStyle) setBlockStyle(b, rightStyle)
     })
     return { caret: { id: !cut && offset === 0 ? leftBlock.id : id, off: 0 } }
   }
@@ -319,6 +345,11 @@ export class StructOps {
   }
 
   indent(id: string): void {
+    const loc = locate(this.ed.doc, id)
+    if (loc && loc.parent !== null && loc.index > 0) {
+      const prev = siblingsOf(this.ed.doc, loc.parent)[loc.index - 1]
+      if (prev && styleOf(prev) === 'p' && this.ed.requestParagraphParent(prev, () => this.indent(id))) return
+    }
     const plan = indentMove(this.ed.doc, id)
     this.structuralMove(id, plan, { unfoldId: plan?.parentId ?? null })
   }
@@ -498,6 +529,15 @@ export class StructOps {
     const snap = this.ed.doc
     const locOf = new Map(roots.map((id) => [id, locate(snap, id)] as const))
     if (locOf.size === 0) return false
+    /**
+     * **落点父块是段落**：先问一次「转为列表项并继续」，不静默塞进去。
+     * `before/after` 的新父是目标的父；`inside` 的新父就是目标自己。
+     */
+    const dropTarget = targetId === null ? (snap.roots[snap.roots.length - 1] ?? null) : (locate(snap, targetId)?.block ?? null)
+    const dropParent = targetId === null ? dropTarget : zone === 'inside' ? dropTarget : (locate(snap, targetId)?.parent ?? null)
+    if (dropParent && styleOf(dropParent) === 'p' && this.ed.requestParagraphParent(dropParent, () => this.moveBlocksTo(ids, targetId, zone))) {
+      return false
+    }
     // 目标不能落在被拖的子树里（含选中的块自己）
     if (targetId !== null) {
       for (const id of roots) {
@@ -654,6 +694,7 @@ export class StructOps {
      * ⚠️ UI 的三个删除入口都带 `!blockIsRoot` ⇒ 正常操作删不到装载根，这一支只服务 API/测试。
      */
     const fill = wasRoot && this.ed.rootRemoveFill && this.ed.doc.roots.length === 1 ? mkBlock('') : null
+    if (fill) applyDefaultStyle(fill, { op: 'blank' })
     const forestLoc = fill ? locate({ roots: this.ed.store.blocks }, id) : null
     this.ed.write((tx) => {
       tx.remove(id)
@@ -694,7 +735,9 @@ export class StructOps {
   keepWritableSlots(tx: Tx): void {
     for (const r of this.ed.doc.roots) {
       if (!isJournal(r) || hasLiveChildren(r)) continue
-      tx.insert(mkBlock(''), r.id, 0)
+      const b = mkBlock('')
+      applyDefaultStyle(b, { op: 'insert-child', parent: r })
+      tx.insert(b, r.id, 0)
     }
   }
 }

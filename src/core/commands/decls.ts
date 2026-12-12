@@ -282,6 +282,8 @@ export const COMMANDS: CommandDecl[] = [
    */
   { name: 'core.block/configure', title: t('cmd.block.configure'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' } }, keywords: ['config', 'alias', 'name', 'list', 'icon', 'color', 'face'], actsOn: 'block' },
   { name: 'core.block/set-type', title: t('cmd.block.set-type'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, type: { type: 'string' }, lang: { type: 'string' }, variant: { type: 'string' } }, keywords: ['type', 'convert'], hidden: true, actsOn: 'block' },
+  { name: 'core.block/set-style', title: t('cmd.block.set-style'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, style: { type: 'string', enum: ['p', 'ul', 'ol', 'h'] } }, keywords: ['style', 'paragraph', 'bullet', 'number', 'heading'], hidden: true, actsOn: 'block' },
+  { name: 'core.block/to-document', title: t('cmd.block.to-document'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' } }, keywords: ['document', 'heading', 'style'], actsOn: 'block' },
   { name: 'core.block/set-lang', title: t('cmd.block.set-lang'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, lang: { type: 'string' } }, keywords: ['code', 'language', 'syntax'], hidden: true, actsOn: 'block' },
   /**
    * **图片块的显示宽度/对齐**（`_w`／`_align`）：拖右边缘把手松手时写一次，

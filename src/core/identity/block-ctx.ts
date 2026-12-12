@@ -11,6 +11,7 @@
 import type { Block } from '../model/model.ts'
 import { blockTypeOf, hasList, hasLiveChildren, isPropDefBlock, isQueryBlock } from '../model/model.ts'
 import { ASSET_TYPE, canConvertBlockType, CODE_TYPE, typeDeclOf } from '../model/types.ts'
+import { canSetBlockStyle } from '../model/style.ts'
 import { assetOnlyHashOf } from '../model/runs.ts'
 import type { CtxKeys } from '../model/undo.ts'
 import { isJournal, journalDate, todayISO } from './journal.ts'
@@ -68,6 +69,8 @@ export function blockMenuCtxOf(
     blockHasTagRole: tag,
     /** 换骨架的准入：名字/日期不住在正文里的块不给转换入口（否则菜单是死行） */
     blockCanConvertType: canConvertBlockType(b),
+    /** 行样式的准入：只有正文块可排版（页/标签/查询/自动化/定义/日记不挂 `_style`） */
+    blockCanSetStyle: canSetBlockStyle(b),
     /** 代码块才有语言一格：菜单不给别的类型挂一个点不动的语言入口 */
     blockIsCode: blockTypeOf(b) === CODE_TYPE,
     /** 图片块才有尺寸/对齐：这两个值只对它有读者（换走骨架会清掉） */

@@ -10,7 +10,27 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { fenceMarkerOf, quoteMarkerOf } from '../src/core/markdown/input-rule.ts'
+import { fenceMarkerOf, headingMarkerOf, listMarkerOf, quoteMarkerOf } from '../src/core/markdown/input-rule.ts'
+
+test('标题记号：1–6 个井号才算；井号数只表示用户以为的级别', () => {
+  assert.deepEqual(headingMarkerOf('#'), { hashes: 1 })
+  assert.deepEqual(headingMarkerOf('######'), { hashes: 6 })
+  assert.deepEqual(headingMarkerOf(' ### '), { hashes: 3 }, '记号外面可以有空白')
+  assert.equal(headingMarkerOf('#######'), null, '七级不存在')
+  assert.equal(headingMarkerOf('# 标题'), null, '井号后面还有字 ⇒ 不是一枚记号')
+  assert.equal(headingMarkerOf('##x'), null)
+})
+
+test('列表记号：1.／1) 是编号；-／*／+ 是项目符号；别的数字不猜', () => {
+  assert.equal(listMarkerOf('1.'), 'ol')
+  assert.equal(listMarkerOf('1)'), 'ol')
+  assert.equal(listMarkerOf('-'), 'ul')
+  assert.equal(listMarkerOf('*'), 'ul')
+  assert.equal(listMarkerOf('+'), 'ul')
+  assert.equal(listMarkerOf('2.'), null, '设计只把 1. 当记号；起始数是内容，不从打字猜')
+  assert.equal(listMarkerOf('- 项'), null)
+  assert.equal(listMarkerOf('a'), null)
+})
 
 test('引述记号：三种写法都算（中文标点态打不出半角 `>`）', () => {
   assert.equal(quoteMarkerOf('>'), true)

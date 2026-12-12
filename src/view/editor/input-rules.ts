@@ -27,10 +27,14 @@ import {
   fenceMarkerOf,
   hasBody,
   hasLiveChildren,
+  headingLevelAt,
+  headingMarkerOf,
+  listMarkerOf,
   locate,
   mkBlock,
   normalizeStoredLang,
   quoteMarkerOf,
+  setBlockStyle,
   setBlockType,
   unfoldBlock,
   writeBlockContent,
@@ -87,6 +91,47 @@ export function tryQuoteMarker(ed: BlockEditor): boolean {
   }
   unfoldBlock(ed.doc, b.id)
   ed.structTail({ id: line.id, off: 0 })
+  return true
+}
+
+/**
+ * 空格边界：`# `～`###### `／`1. `／`1) `／`- `／`* `／`+ ` ⇒ 把这一行换成对应的行样式。
+ *
+ * 与引述记号同一条闸（整行只有记号、光标在行尾、可换骨架、无子块、无身体），
+ * 但**不改骨架**：`#` 只表示「这一行是标题」，级别由位置派生；井号数与派生级别不一致
+ * 时只提示一次，不落级别。列表记号把段落或标题转回列表。
+ *
+ * ⚠️ `#` 本身会弹标签浮层：文本被清空后显式收一次触发词（`emitTrigger`）。
+ *    读码保证「触发词在此结束」；真机上浮层是否在空格落下这一拍收起，是本轮手测项。
+ */
+export function tryStyleMarker(ed: BlockEditor): boolean {
+  const s = ed.sel
+  if (!s || s.aBlock !== s.hBlock || s.aOff !== s.hOff) return false
+  const b = markerHostOf(ed, s.aBlock)
+  if (!b) return false
+  if (s.aOff !== plainLen(b.content)) return false
+  const text = plainText(b.content)
+  const heading = headingMarkerOf(text)
+  const style = heading ? 'h' : listMarkerOf(text)
+  if (!style) return false
+  /** 提示要用**转换之后**的派生级别；祖先样式与这一行自己的样式无关，转换前算就准 */
+  const derived = heading ? headingLevelAt(ed.doc, b.id) : 0
+  ed.beginUndoEntry()
+  const ok = ed.write((tx) => {
+    tx.patch(b.id, (x) => {
+      writeBlockContent(x, [])
+      setBlockStyle(x, style)
+    })
+    return true
+  })
+  if (!ok) {
+    ed.abortUndoEntry()
+    return false
+  }
+  ed.structTail({ id: b.id, off: 0 })
+  // `#` 的触发浮层：文本已清空 ⇒ 明确收一次；`-`／`1.` 没有浮层，同一条调用无害
+  ed.triggers.emitTrigger(b.id)
+  if (heading && heading.hashes !== derived) ed.events.styleNotice?.('heading-level-mismatch', derived)
   return true
 }
 

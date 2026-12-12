@@ -1014,6 +1014,25 @@ function viewEvents(
     clipboardNotice: (kind) => {
       if (kind === 'move-source-gone') getApp().toast(t('ui.toast.moveSourceGone'), 'warn')
     },
+    /**
+     * **段落不能有子块**：确认后把这一段转成列表项，并继续原动作。
+     * 转换与继续在 `convertParagraphAnd` 里收成一个命令分组（一步撤销）。
+     */
+    paragraphAsParent: (parentId, retry) => {
+      const ed = editor()
+      layers.confirm({
+        title: t('ui.style.paragraphParentTitle'),
+        body: t('ui.style.paragraphParentBody'),
+        confirmLabel: t('ui.style.paragraphParentConfirm'),
+        onConfirm: () => ed.convertParagraphAnd(parentId, retry),
+      })
+    },
+    /** 标题井号数与派生级别不一致：只提示，不落级别（DM16） */
+    styleNotice: (kind, level) => {
+      if (kind === 'heading-level-mismatch') {
+        getApp().toast(t('ui.style.headingLevelMismatch', { level: String(level) }), 'info')
+      }
+    },
     // **左键点块标 ＝ 聚焦/zoom**。与面包屑那一格同一条命令，
     // 所以「点块标进去」与「点面包屑出来」共用一套语义，没有第二种入口。
     focusBlock: (blockId) => void getRegistry().invoke('core.block/focus-block', { blockId }, via),

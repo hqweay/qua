@@ -5,7 +5,7 @@
  * 高亮落点在哪个元素），落点判定与搬移都经 `ed`——`dropMove`／`dropMoveExternal`
  * 是 core 的纯函数，落手统一走 `structuralMove` 一条路，这里不发明第二条。
  */
-import { locate, dropMove, dropMoveExternal } from '../../core/index.ts'
+import { locate, dropMove, dropMoveExternal, styleOf } from '../../core/index.ts'
 import type { BlockEditor } from './editor.ts'
 
 /** 落点三态（与事件层 `showDropTarget`／`dropDrag` 的同一份形状） */
@@ -85,6 +85,22 @@ export class Drag {
       const group = [...this.dragIds]
       this.end()
       this.ed.struct.moveBlocksTo(group, targetId, zone)
+      return
+    }
+    /**
+     * **落点父块是段落**：先问一次「转为列表项并继续」，不静默塞进去。
+     * 多块支在 `moveBlocksTo` 里有同一条闸；这里管单块（含从别的露面拖来的）。
+     */
+    const tgtLoc = targetId === null ? null : locate(this.ed.doc, targetId)
+    const parent =
+      targetId === null
+        ? (this.ed.doc.roots[this.ed.doc.roots.length - 1] ?? null)
+        : zone === 'inside'
+          ? (tgtLoc?.block ?? null)
+          : (tgtLoc?.parent ?? null)
+    if (parent && styleOf(parent) === 'p') {
+      this.end()
+      this.ed.requestParagraphParent(parent, () => this.drop(draggedId, targetId, zone, asRef))
       return
     }
     const loc = locate(this.ed.doc, id)

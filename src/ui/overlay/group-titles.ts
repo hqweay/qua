@@ -36,6 +36,7 @@ const GROUP_TITLES: Record<string, string> = {
   'blockMove/1': t('menu.group.position'),
   'blockRole/1': t('menu.group.identity'),
   'blockKind/1': t('menu.group.blockKind'),
+  'blockKind/2': t('menu.group.blockStyle'),
   'codeLang/1': t('menu.group.language'),
   'slash/1-structure': t('menu.group.structure'),
   'slash/2-inline': t('menu.group.inlineAtom'),

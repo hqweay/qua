@@ -28,6 +28,7 @@ import {
   liveChildren,
   locate,
   mkBlock,
+  applyDefaultStyle,
   blockLabel,
   refTokensIn,
   setCollapsed,
@@ -129,7 +130,11 @@ export class ClipboardOps {
         const [head, tail] = splitRuns(base, at)
         const first = joinRuns(head, firstLine)
         const created: Block[] = []
-        for (let i = 1; i < lines.length; i++) created.push(mkBlock(lines[i]!))
+        for (let i = 1; i < lines.length; i++) {
+          const c = mkBlock(lines[i]!)
+          applyDefaultStyle(c, { op: 'paste', current: loc.block })
+          created.push(c)
+        }
         const last = created[created.length - 1]!
         // 这是**刚造出来、还没进树**的新块（上面 `mkBlock` 那批）⇒ 不走内容写入入口，
         // 它的内容随构造一次给定；那里管的是「改写一个已经存在的地址」
@@ -457,6 +462,8 @@ export class ClipboardOps {
     if (blocks.length === 0) return 'gone'
     const floc = locate({ roots: this.ed.store.blocks }, afterId)
     if (!floc) return 'gone'
+    // 纯文本粘贴 / 引用块：只补没有显式样式的；显式 `_style` 是作者写下的语义，不覆盖
+    for (const b of blocks) if (b.props?._style === undefined) applyDefaultStyle(b, { op: 'paste' })
     this.ed.beginUndoEntry()
     try {
       this.ed.write((tx) => blocks.forEach((b, i) => tx.insert(b, floc.parent?.id ?? null, floc.index + 1 + i)))

@@ -336,6 +336,7 @@ export const EN3 = {
   'menu.group.clearSelect': 'Selection',
   'menu.group.structure': 'Structure',
   'menu.group.blockKind': 'Block type',
+  'menu.group.blockStyle': 'Line style',
   'menu.group.language': 'Language',
   'menu.group.identity': 'Identity and embeds',
   'menu.group.belongs': 'Belongs to',

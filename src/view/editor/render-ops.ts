@@ -31,6 +31,7 @@ import {
   representativeIconOf,
   displayDeriveOf,
   liveRollupFace,
+  rowStyleMetaOf,
   walkForest,
   type Block,
   type DeriveStamp,
@@ -1151,7 +1152,14 @@ export class RenderOps {
     if (!row) {
       const depth = depthOf(this.ed.doc, id)
       if (depth < 0) return
-      row = { block, depth, hidden: false, hasChildren: hasLiveChildren(block) }
+      const meta = rowStyleMetaOf(this.ed.doc, id)
+      row = {
+        block,
+        depth,
+        hidden: false,
+        hasChildren: hasLiveChildren(block),
+        ...(meta ? { style: meta.style, headingLevel: meta.headingLevel, listNumber: meta.listNumber } : {}),
+      }
     }
     /**
      * 身体有无就是「这批子块归谁画」的开关：单行重画只能换这一行，翻开关时

@@ -4,7 +4,7 @@
  * 「这块是什么」用角色（`as-page` / `as-tag`），「这一块归在谁下面」用归属边
  * （`core.belongs-to/*`）——两件事，两个区段。
  */
-import { canConvertBlockType, CODE_TYPE, QUOTE_TYPE } from '../../core/index.ts'
+import { canConvertBlockType, styleBlockReason, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App, Handler } from '../../core/infra/ports.ts'
 import { curBlock, S, targetIdsOf } from './shared.ts'
@@ -158,6 +158,34 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     if (type === QUOTE_TYPE) return app.convertToQuote(id, S(a.variant, '') || undefined)
     const lang = S(a.lang, '')
     return app.setBlockType(id, type, lang === '' ? undefined : lang)
+  },
+  /**
+   * **行样式**（`_style`）：段落／项目符号／编号／标题。
+   * 拒绝要说原因：有子块转段落是「p 叶子闸」，与「这块不能排版」不是一句话。
+   */
+  'core.block/set-style': (a, app) => {
+    const id = S(a.blockId) || curBlock(app)
+    const style = S(a.style)
+    if (!id || (style !== 'p' && style !== 'ul' && style !== 'ol' && style !== 'h')) return false
+    const b = app.ed.store.find(id)
+    if (!b) return false
+    const reason = styleBlockReason(b, style as BlockStyle)
+    if (reason === 'children') {
+      app.toast(t('ui.style.pWithChildren'), 'warn')
+      return false
+    }
+    if (reason !== null) {
+      app.toast(t('ui.style.cannotStyle'), 'warn')
+      return false
+    }
+    return app.ed.setStyle(id, style as BlockStyle)
+  },
+  /** 「转为文档（这一层）」：只写当前容器直接子块的 `_style`，一步撤销 */
+  'core.block/to-document': (a, app) => {
+    const id = S(a.blockId) || undefined
+    const changed = app.ed.toDocumentLayer(id)
+    if (changed > 0) app.toast(t('ui.style.toDocumentDone'), 'ok')
+    return changed > 0
   },
 
   /** 代码块的语言：只改 `_lang`，正文与骨架不动（未知语言由读侧按纯文本降级） */

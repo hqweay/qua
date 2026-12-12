@@ -5,8 +5,11 @@
   align-items: flex-start;
   gap: var(--ui-gap-4);
   /* 字号阶梯：只有日记日期行（这一屏的日期头）lg，其余一律 md；行高统一 relaxed。
-     页名靠 600 字重区分，不靠字号；普通块聚焦不再放大。 */
-  font-size: var(--ui-fs-md);
+     页名靠 600 字重区分，不靠字号；普通块聚焦不再放大。
+     **标题的派生级别只改 `--blk-fs`**（见下面的 `[data-style='h']`）：`.tx` 与 `.left`
+     都从 `.blk` 继承，块标列与正文不会两截字号。 */
+  --blk-fs: var(--ui-fs-md);
+  font-size: var(--blk-fs);
   line-height: var(--ui-lh-relaxed);
   /*
    * **这一行首行行盒的高度**（`--blk-lh`）：字号 × 行高，与上面两行同源。
@@ -18,7 +21,7 @@
    * ⇒ 行盒高度在**决定字号的那一处**算一次，旁注件读同一个 token。
    *    `.left` 的 `height: 1lh` 之所以对，正是因为它不改自己的字号。
    */
-  --blk-lh: calc(var(--ui-fs-md) * var(--ui-lh-relaxed));
+  --blk-lh: calc(var(--blk-fs) * var(--ui-lh-relaxed));
   /*
    * ⚠️ **通用块样式里不许有 padding-block / margin**（S2／：间距所有权归容器）。
    *    块的垂直留白只来自「渲染器的 inset」与容器的 gap ——
@@ -34,9 +37,28 @@
   position: relative;
 }
 .blk[data-depth='0'][data-role~='journal'] {
-  font-size: var(--ui-fs-lg);
+  --blk-fs: var(--ui-fs-lg);
   /* 与上一行的字号同源：只有日记日期行用大字，行盒跟着大 */
-  --blk-lh: calc(var(--ui-fs-lg) * var(--ui-lh-relaxed));
+  --blk-lh: calc(var(--blk-fs) * var(--ui-lh-relaxed));
+}
+/* 标题：级别由标题祖先数派生（`data-heading-level`），字号只改 `--blk-fs` */
+.blk[data-style='h'] {
+  font-weight: 600;
+}
+.blk[data-style='h'][data-heading-level='1'] {
+  --blk-fs: var(--ui-fs-2xl);
+}
+.blk[data-style='h'][data-heading-level='2'] {
+  --blk-fs: var(--ui-fs-xl);
+}
+.blk[data-style='h'][data-heading-level='3'] {
+  --blk-fs: var(--ui-fs-lg);
+}
+/* 4 级以后与正文同字号，只靠字重区分：再小就排在正文下面 */
+.blk[data-style='h'][data-heading-level='4'],
+.blk[data-style='h'][data-heading-level='5'],
+.blk[data-style='h'][data-heading-level='6'] {
+  --blk-fs: var(--ui-fs-md);
 }
 /*
  * **别名头**（有名字且这一行选择「显示别名」时）。
@@ -539,7 +561,46 @@
 .marker:hover .grip {
   opacity: var(--ui-soft);
 }
+/*
+ * **段落与标题：块标悬停才现**。常驻的圆点会把 p/h 读成列表项；但块标仍是
+ * 聚焦/拖拽入口，所以用 opacity 藏（仍占列、仍可命中），不用 display:none。
+ * 聚焦该行时也显形：键盘用户不该靠 mouseover 才能看见把手。
+ */
+.blk[data-style='p'] > .left > .marker,
+.blk[data-style='h'] > .left > .marker {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.blk[data-style='p']:hover > .left > .marker,
+.blk[data-style='p']:focus-within > .left > .marker,
+.blk[data-style='h']:hover > .left > .marker,
+.blk[data-style='h']:focus-within > .left > .marker {
+  opacity: 1;
+}
+/*
+ * **有序列表：块标槽里是现算序号，不是圆点**。序号是这一行在兄弟里的位置，
+ * 必须常驻（编号消失就分不出 ul/ol）；悬停时让位给抓手，与圆点同一套手势。
+ */
+.marker.marker-numbered::before {
+  display: none;
+}
+.marker.marker-numbered .marker-num {
+  position: relative;
+  z-index: var(--ui-z-rail);
+  font-size: var(--ui-fs-xs);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--identity-c, var(--ui-text-secondary));
+  transition: opacity 120ms ease;
+}
+.marker.marker-numbered:hover .marker-num {
+  opacity: 0;
+}
 @media (prefers-reduced-motion: reduce) {
+  .blk[data-style='p'] > .left > .marker,
+  .blk[data-style='h'] > .left > .marker,
+  .marker.marker-numbered .marker-num,
   .marker::before,
   .marker .grip,
   .marker::after {

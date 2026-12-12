@@ -25,6 +25,10 @@ import {
   isBlankPlaceholder,
   mkBlock,
   mkQueryBlock,
+  applyDefaultStyle,
+  defaultStyleFor,
+  setBlockStyle,
+  styleOf,
   setBlockType,
   isEmbedBlock,
   typeDeclOf,
@@ -78,6 +82,42 @@ export class InsertOps {
     return locate(this.ed.doc, id) ?? locate({ roots: this.ed.store.blocks }, id)
   }
 
+  /**
+   * 「插成首个子块」的落点父块是段落时返回它：调用方先收口事务，再交装配层问一次
+   * 「转为列表项并继续」。返回 `null` ＝ 照常插。
+   */
+  private paragraphFirstChild(site: { kind: string; parentId: string | null }): Block | null {
+    if (site.kind !== 'first-child' || !site.parentId) return null
+    const parent = this.ed.store.find(site.parentId) ?? locate(this.ed.doc, site.parentId)?.block
+    return parent && styleOf(parent) === 'p' ? parent : null
+  }
+
+  /**
+   * 空块原地复用：内容不动，但样式回到「新造一块」的缺省（斜杠 `/正文块` 落在
+   * 一个 `p` 空行上时，用户要的是普通正文，不是保留那一行的段落样式）。
+   * 调用方已经 `beginUndoEntry`；这里负责写样式或收口。
+   */
+  private useBlankWithDefaultStyle(b: Block): string | null {
+    const style = defaultStyleFor({ op: 'insert', current: b })
+    if (styleOf(b) === style) {
+      this.ed.abortUndoEntry()
+      this.ed.placeCaret(b.id, 0)
+      return b.id
+    }
+    const ok = this.ed.write((tx) => {
+      tx.patch(b.id, (x) => {
+        setBlockStyle(x, style)
+      })
+      return true
+    })
+    if (!ok) {
+      this.ed.abortUndoEntry()
+      return null
+    }
+    this.ed.structTail({ id: b.id, off: 0 }, [b.id])
+    return b.id
+  }
+
   /** 整块换成一段纯文本（清除所有格式与原子；命令/测试用） */
   setText(id: string, text: string): void {
     const loc = locate(this.ed.doc, id)
@@ -116,14 +156,9 @@ export class InsertOps {
     if (!loc) return null
     this.ed.beginUndoEntry()
     const blank = opts.reuseBlank === false ? false : isBlankPlaceholder(loc.block)
-    if (blank && text === '') {
-      // 空块 ＋ 无正文：这一行本来就是正文块，意图已经满足 —— 不动模型、不记撤销，
-      // 把光标落回它自己（返回它的 id，而不是 `null`：`null` 是「这里放不下一个块」）。
-      this.ed.abortUndoEntry()
-      this.ed.placeCaret(loc.block.id, 0)
-      return loc.block.id
-    }
+    if (blank && text === '') return this.useBlankWithDefaultStyle(loc.block)
     const b = mkBlock(text)
+    applyDefaultStyle(b, { op: 'insert', current: loc.block })
     /**
      * **落点只由 `tx.insert` 算**（它按整片森林取兄弟列表）。
      * 这里不能再顺手 `splice`/`unshift` 一下：那样同一件事就有两个计算者，
@@ -141,6 +176,12 @@ export class InsertOps {
     const site = insertSiteOf(loc, { blank: false })
     if (!site || site.kind === 'replace') {
       this.ed.abortUndoEntry()
+      return null
+    }
+    const pParent = this.paragraphFirstChild(site)
+    if (pParent) {
+      this.ed.abortUndoEntry()
+      this.ed.requestParagraphParent(pParent, () => this.insertBlockAfter(id, text, opts))
       return null
     }
     const at = site.kind === 'first-child' ? { parentId: site.parentId, index: 0 } : site
@@ -315,18 +356,21 @@ export class InsertOps {
     if (!loc) return null
     this.ed.beginUndoEntry()
     const blank = opts.reuseBlank === false ? false : isBlankPlaceholder(loc.block)
-    if (blank) {
-      this.ed.abortUndoEntry()
-      this.ed.placeCaret(loc.block.id, 0)
-      return loc.block.id
-    }
+    if (blank) return this.useBlankWithDefaultStyle(loc.block)
     const site = insertSiteOf(loc, { blank: false, dir: 'before' })
     if (!site || site.kind !== 'before' && site.kind !== 'first-child') {
       this.ed.abortUndoEntry()
       return null
     }
+    const pParent = this.paragraphFirstChild(site)
+    if (pParent) {
+      this.ed.abortUndoEntry()
+      this.ed.requestParagraphParent(pParent, () => this.insertBlockBefore(id, opts))
+      return null
+    }
     const at = site.kind === 'first-child' ? { parentId: site.parentId, index: 0 } : site
     const b = mkBlock('')
+    applyDefaultStyle(b, { op: 'insert', current: loc.block })
     const ok = this.ed.write((tx) => {
       tx.insert(b, at.parentId, at.index)
       return true
@@ -356,7 +400,10 @@ export class InsertOps {
     const loc = locate(this.ed.doc, id)
     if (!loc) return null
     if (typeDeclOf(loc.block).children === 'none') return null
+    if (this.ed.requestParagraphParent(loc.block, () => this.insertChild(id))) return null
     const b = mkBlock('')
+    const kids = liveChildren(loc.block)
+    applyDefaultStyle(b, { op: 'insert-child', parent: loc.block, prev: kids[kids.length - 1] })
     this.ed.beginUndoEntry()
     const ok = this.ed.write((tx) => {
       tx.insert(b, id, 0)
@@ -386,6 +433,7 @@ export class InsertOps {
     const slot = parentSiblingSlot(this.ed.doc, id)
     if (!slot) return null
     const b = mkBlock('')
+    applyDefaultStyle(b, { op: 'insert' })
     this.ed.beginUndoEntry()
     const ok = this.ed.write((tx) => {
       tx.insert(b, slot.parentId, slot.index)
@@ -450,6 +498,7 @@ export class InsertOps {
     const blank = isBlankPlaceholder(loc.block)
     const query = mkQueryBlock({ name: '', spec: seed, icon: 'lucide:list-filter' })
     const empty = mkBlock('')
+    applyDefaultStyle(empty, { op: 'insert' })
 
     /**
      * 空块：**原地改**（正文本来就是空的，一个字节都不丢），只在后面补一个落点。
@@ -475,6 +524,12 @@ export class InsertOps {
     const site = insertSiteOf(loc, { blank: false })
     if (!site || site.kind === 'replace') {
       this.ed.abortUndoEntry()
+      return null
+    }
+    const pParent = this.paragraphFirstChild(site)
+    if (pParent) {
+      this.ed.abortUndoEntry()
+      this.ed.requestParagraphParent(pParent, () => this.insertQueryAfter(id))
       return null
     }
     const at = site.kind === 'first-child' ? { parentId: site.parentId, index: 0 } : { parentId: site.parentId, index: site.index }
@@ -530,6 +585,12 @@ export class InsertOps {
     const site = insertSiteOf(loc, { blank: false })
     if (!site || site.kind === 'replace') {
       this.ed.abortUndoEntry()
+      return null
+    }
+    const pParent = this.paragraphFirstChild(site)
+    if (pParent) {
+      this.ed.abortUndoEntry()
+      this.ed.requestParagraphParent(pParent, () => this.insertViewAfter(id, ownerProps))
       return null
     }
     const at = site.kind === 'first-child' ? { parentId: site.parentId, index: 0 } : { parentId: site.parentId, index: site.index }
@@ -602,11 +663,18 @@ export class InsertOps {
     setBlockType(widget, typeId)
     decorate?.(widget)
     const empty = mkBlock('')
+    applyDefaultStyle(empty, { op: 'insert' })
     // 两个块共用一笔（用户按的是一次「插入」）；落点与 `insertNear` 同一条规则：
     // section 根没有兄弟位，插成它的首两个子块
     const site = insertSiteOf(loc, { blank: false })
     if (!site || site.kind === 'replace') {
       this.ed.abortUndoEntry()
+      return null
+    }
+    const pParent = this.paragraphFirstChild(site)
+    if (pParent) {
+      this.ed.abortUndoEntry()
+      this.ed.requestParagraphParent(pParent, () => this.insertTypedAfter(id, typeId, decorate, prepare))
       return null
     }
     const at = site.kind === 'first-child' ? { parentId: site.parentId, index: 0 } : site
@@ -907,6 +975,22 @@ export class InsertOps {
       }
     }
     const first = roots[0]!
+    /**
+     * 段落不装子块：**在算落点之前**问一次（core 的 `dropInsertSite` 见到 p 父会直接
+     * 返 null，等到那时就没有「转为列表项并继续」的机会了）。⌥ 拖进来的引用块同样是
+     * 「加一个子块」。
+     */
+    const targetLoc = targetId === null ? null : locate(doc, targetId)
+    const preParent =
+      targetId === null
+        ? (doc.roots[doc.roots.length - 1] ?? null)
+        : zone === 'inside'
+          ? (targetLoc?.block ?? null)
+          : (targetLoc?.parent ?? targetLoc?.block ?? null)
+    if (preParent && styleOf(preParent) === 'p') {
+      this.ed.requestParagraphParent(preParent, () => this.insertRefDrop(ids, targetId, zone))
+      return false
+    }
     const site = fromOutside
       ? dropMoveExternal(doc, find(first)!, targetId, zone)
       : dropInsertSite(doc, first, targetId, zone)
@@ -916,7 +1000,9 @@ export class InsertOps {
 
     const made = roots.map((id) => {
       const src = find(id)
-      return mkBlock([refRunOf(id, src ? blockLabel(src, find) : '')])
+      const b = mkBlock([refRunOf(id, src ? blockLabel(src, find) : '')])
+      applyDefaultStyle(b, { op: 'insert' })
+      return b
     })
     this.ed.beginUndoEntry()
     this.ed.write((tx) => {

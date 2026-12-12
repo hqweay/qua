@@ -1,0 +1,164 @@
+/**
+ * 行样式（`_style`）的写判据与派生值。
+ *
+ * 钉的是会静默出错的三类：
+ *   · 新块缺省只走一个判据（标题后 ↵ 回段落、列表续写、文档模式回段落）；
+ *   · `p` 是叶子：加子块的动作被拒（缩进／拖入），有子块的块不能转 `p`；
+ *   · 级别与编号不落盘：先序一趟算出标题级别与连续 `ol` 序号，深度变化时计数器要重置。
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  applyDefaultStyle,
+  canSetBlockStyle,
+  defaultStyleFor,
+  dropMove,
+  indentMove,
+  mkBlock,
+  rowStyleMetaOf,
+  setBlockStyle,
+  startOf,
+  styleOf,
+  visibleRows,
+  type Block,
+  type BlockStyle,
+  type Doc,
+} from '../src/core/index.ts'
+
+const styled = (text: string, style: BlockStyle): Block =>
+  mkBlock(text, style === 'ul' ? {} : { props: { _style: style } })
+
+const docOf = (roots: Block[]): Doc => ({ roots })
+
+test('defaultStyleFor：Enter 在标题/段落/列表/空列表项上', () => {
+  const h = styled('标题', 'h')
+  const p = styled('段落', 'p')
+  const ul = styled('项', 'ul')
+  const ol = styled('项', 'ol')
+  assert.equal(defaultStyleFor({ op: 'enter', current: h }), 'p')
+  assert.equal(defaultStyleFor({ op: 'enter', current: p }), 'p')
+  assert.equal(defaultStyleFor({ op: 'enter', current: ul }), 'ul')
+  assert.equal(defaultStyleFor({ op: 'enter', current: ol }), 'ol')
+  assert.equal(defaultStyleFor({ op: 'enter', current: mkBlock('') }), 'ul', '缺省大纲的空行继续出项目符号')
+  assert.equal(defaultStyleFor({ op: 'enter', current: mkBlock('', { props: { _style: 'ul' } }) }), 'p', '显式空列表项结束列表')
+  assert.equal(defaultStyleFor({ op: 'enter', current: styled('', 'ol') }), 'p')
+  // 空列表项但有子块：Enter 是建子块，仍按列表续写，不结束列表
+  const withChild = styled('', 'ul')
+  withChild.children = [mkBlock('x')]
+  assert.equal(defaultStyleFor({ op: 'enter', current: withChild }), 'ul')
+})
+
+test('defaultStyleFor：显式插入/粘贴/补位与 ＋ 继承', () => {
+  const h = styled('标题', 'h')
+  const ol = styled('项', 'ol')
+  for (const op of ['insert', 'paste', 'blank'] as const) {
+    assert.equal(defaultStyleFor({ op }), 'ul', `${op} 在大纲回缺省`)
+    assert.equal(defaultStyleFor({ op, document: true }), 'p', `${op} 在文档模式回段落`)
+  }
+  assert.equal(defaultStyleFor({ op: 'insert-child', prev: h }), 'h', '＋ 继承上一个兄弟')
+  assert.equal(defaultStyleFor({ op: 'insert-child' }), 'ul')
+  assert.equal(defaultStyleFor({ op: 'insert-child', parent: ol, document: true }), 'ol')
+  assert.equal(defaultStyleFor({ op: 'insert-child', document: true }), 'p')
+})
+
+test('applyDefaultStyle：ul 不落键，其余写 _style', () => {
+  const ul = mkBlock('a')
+  applyDefaultStyle(ul, { op: 'insert' })
+  assert.equal(ul.props?._style, undefined)
+  assert.equal(styleOf(ul), 'ul')
+
+  const p = mkBlock('b')
+  applyDefaultStyle(p, { op: 'blank', document: true })
+  assert.equal(styleOf(p), 'p')
+})
+
+test('setBlockStyle：正向可改，反向 p 闸拒绝有子块', () => {
+  const b = mkBlock('x')
+  assert.equal(canSetBlockStyle(b), true)
+  assert.equal(setBlockStyle(b, 'h'), true)
+  assert.equal(styleOf(b), 'h')
+  assert.equal(setBlockStyle(b, 'p'), true)
+  assert.equal(styleOf(b), 'p')
+
+  const withChild = styled('父', 'h')
+  withChild.children = [mkBlock('子')]
+  assert.equal(setBlockStyle(withChild, 'p'), false, '已有子块不能转 p')
+  assert.equal(styleOf(withChild), 'h', '拒绝时一个字节都不改')
+})
+
+test('setBlockStyle：非正文骨架 / 身份块不挂样式；ol 转出清 _start', () => {
+  const code = mkBlock('code', { props: { _type: 'core/code' } })
+  assert.equal(canSetBlockStyle(code), false)
+  assert.equal(setBlockStyle(code, 'h'), false)
+
+  const page = mkBlock('页', { props: { _lists: ['page'], _aliases: ['页'] } })
+  assert.equal(canSetBlockStyle(page), false)
+
+  const ol = mkBlock('项', { props: { _style: 'ol', _start: 3 } })
+  assert.equal(startOf(ol), 3)
+  assert.equal(setBlockStyle(ol, 'ul'), true)
+  assert.equal(startOf(ol), undefined, '离开 ol 就清掉起始数')
+  assert.equal(ol.props?._style, undefined, 'ul 是缺省，不落键')
+})
+
+test('visibleRows：标题级别按标题祖先数派生，编号按同级连续 ol 现算', () => {
+  const h1 = styled('H1', 'h')
+  const p = styled('P', 'p')
+  const ol1 = mkBlock('一', { props: { _style: 'ol', _start: 3 } })
+  const ol2 = styled('二', 'ol')
+  const ol3 = styled('三', 'ol')
+  const gap = styled('断', 'ul')
+  const ol4 = styled('四', 'ol')
+  h1.children = [styled('H2', 'h')]
+  const doc = docOf([h1, p, ol1, ol2, ol3, gap, ol4])
+  const rows = visibleRows(doc)
+  const at = (id: string) => rows.find((r) => r.block.id === id)!
+
+  assert.equal(at(h1.id).headingLevel, 1)
+  assert.equal(at(h1.children[0]!.id).headingLevel, 2, '标题的标题祖先数 +1')
+  assert.equal(at(p.id).headingLevel, 0)
+  assert.equal(at(ol1.id).listNumber, 3, '一段 ol 的首项读 _start')
+  assert.equal(at(ol2.id).listNumber, 4)
+  assert.equal(at(ol3.id).listNumber, 5)
+  assert.equal(at(ol4.id).listNumber, 1, '中间隔了非 ol，新起一段')
+})
+
+test('visibleRows：父子都带 ol 时编号不能串到上一棵子树', () => {
+  const x = styled('X', 'ol')
+  const x1 = styled('X1', 'ol')
+  x.children = [x1]
+  const y = styled('Y', 'ul')
+  const z = styled('Z', 'ul')
+  const z1 = styled('Z1', 'ol')
+  z.children = [z1]
+  const rows = visibleRows(docOf([x, y, z]))
+  const at = (id: string) => rows.find((r) => r.block.id === id)!
+  assert.equal(at(x1.id).listNumber, 1)
+  assert.equal(at(z1.id).listNumber, 1, 'X1 与 Z1 不同父，不是同一段有序列表')
+})
+
+test('rowStyleMetaOf：单行兜底与先序结果一致', () => {
+  const h = styled('H', 'h')
+  const h2 = styled('H2', 'h')
+  h.children = [h2]
+  const ol = mkBlock('一', { props: { _style: 'ol', _start: 7 } })
+  ol.children = [styled('H3', 'h')]
+  const doc = docOf([h, ol])
+  assert.deepEqual(rowStyleMetaOf(doc, h2.id), { style: 'h', headingLevel: 2, listNumber: 0 })
+  assert.deepEqual(rowStyleMetaOf(doc, ol.children[0]!.id), { style: 'h', headingLevel: 1, listNumber: 0 })
+  assert.deepEqual(rowStyleMetaOf(doc, ol.id), { style: 'ol', headingLevel: 0, listNumber: 7 })
+})
+
+test('p 叶子闸：缩进到 p 下与拖进 p 都拒绝（core 判据）', () => {
+  const p = styled('段落', 'p')
+  const moved = mkBlock('待缩')
+  const ul = styled('列表', 'ul')
+  const doc = docOf([p, moved, ul])
+  assert.equal(indentMove(doc, moved.id), null, 'p 下不能缩进')
+  assert.ok(indentMove(doc, ul.id), 'ul 下照常可缩进')
+
+  const target = styled('目标段', 'p')
+  const dragged = mkBlock('被拖')
+  const d2 = docOf([target, dragged])
+  assert.equal(dropMove(d2, dragged.id, target.id, 'inside'), null)
+})

@@ -47,6 +47,11 @@ export interface MarkerOpts {
    * 环里的脸说「是哪一块」。不给 ⇒ 普通块标，脸取自己。
    */
   source?: Block
+  /**
+   * **块标位置画文字**（有序列表的现算序号）。给了就替代脸/点：一个槽只放一个记号，
+   * 编号是这一行在兄弟里的位置，比脸更该常驻。
+   */
+  markerText?: string
 }
 
 export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
@@ -63,6 +68,21 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
     marker.appendChild(grip)
     marker.draggable = true
     marker.dataset.dragFor = o.targetId
+  }
+  /**
+   * **有序列表：槽里画现算序号**，不画脸。颜色仍取身份色（涂料不是形状），
+   * 但不画 ≥2 色环——环是圆点专属，套在数字外面读成一枚徽章。
+   */
+  if (o.markerText !== undefined) {
+    marker.classList.add('marker-numbered')
+    const num = document.createElement('span')
+    num.className = 'marker-num'
+    num.textContent = o.markerText
+    marker.appendChild(num)
+    const idc = colorOfByFind(b, o.find)
+    const dot = identityDotColor(idc)
+    if (dot !== undefined) marker.style.setProperty('--identity-c', dot)
+    return marker
   }
   /**
    * **块标＝脸位**：用户配的 `_icon`（脸）优先，缺省回落结构旗（标签=hash／查询=漏斗／

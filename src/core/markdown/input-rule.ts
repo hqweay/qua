@@ -43,10 +43,30 @@ export function quoteMarkerOf(text: string): boolean {
 }
 
 export interface FenceMarker {
-  /** 围栏标记原文（` ``` ` 或 `~~~`，长度可变） */
+  /** 围栏标记原文（ ` ``` ` 或 `~~~`，长度可变） */
   mark: string
   /** 语言记号原文（未归一；`JS` 与 `javascript` 在这里是两个值，归一在写侧） */
   lang?: string
+}
+
+/**
+ * 这一行是不是**一枚标题记号**（`#`～`######`，前后可有空白）。
+ *
+ * 井号数只回答「这是一枚标题记号」以及用户**以为**的级别；真正的级别由位置派生
+ * （标题祖先数），两者不一致时只提示、不落盘。
+ */
+export function headingMarkerOf(text: string): { hashes: number } | null {
+  const t = text.trim()
+  if (!/^#{1,6}$/.test(t)) return null
+  return { hashes: t.length }
+}
+
+/** 这一行是不是**一枚列表记号**：`1.`／`1)` 是编号，`-`／`*`／`+` 是项目符号 */
+export function listMarkerOf(text: string): 'ul' | 'ol' | null {
+  const t = text.trim()
+  if (t === '1.' || t === '1)') return 'ol'
+  if (t === '-' || t === '*' || t === '+') return 'ul'
+  return null
 }
 
 /**

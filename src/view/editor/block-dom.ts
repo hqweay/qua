@@ -44,6 +44,7 @@ import {
   mergeTagOrder,
   primaryAliasOf,
   prop,
+  styleOf,
   resolveEmbed,
   tagIdsOf,
   typeDeclOf,
@@ -1016,6 +1017,13 @@ export function makeBlockEl(
   },
 ): HTMLElement {
   const b = r.block
+  /**
+   * 行样式的两个渲染输入：`_style` 与派生的级别/序号。手工构造的行（单行兜底）只带
+   * `style` 或什么都不带 ⇒ 标题级别按 1、编号不画，不猜一个可能错的数字。
+   */
+  const rowStyle = r.style ?? styleOf(b)
+  const headingLevel = rowStyle === 'h' ? Math.max(1, r.headingLevel ?? 1) : 0
+  const listNumber = rowStyle === 'ol' ? r.listNumber : undefined
   const folded = opts.folded?.[b.id] === true
   /**
    * **身体自己收起来了没有**（第二张表 `bodyFolded`）。
@@ -1072,6 +1080,9 @@ export function makeBlockEl(
   el.className = 'blk'
   el.dataset.blockId = b.id
   el.dataset.depth = String(r.depth)
+  // 行样式只写非缺省（`ul` 是今天的外观；p/ol/h 需要 CSS 分派）；标题级别是派生值
+  if (rowStyle !== 'ul') el.dataset.style = rowStyle
+  if (headingLevel > 0) el.dataset.headingLevel = String(headingLevel)
   /**
    * **类型进 DOM**（不是角色）：主题与插件要按「这一行是什么类型的块」改外观时，
    * 需要看得到它 —— 分割线要把块标藏起来，靠的就是这一格。
@@ -1441,6 +1452,8 @@ export function makeBlockEl(
         find: opts.find,
         targetId: markerTargetId,
         handle: true,
+        // 有序列表：块标槽里画现算序号（`_style:'ol'` 且这一行有派生编号时）
+        ...(listNumber !== undefined ? { markerText: `${listNumber}.` } : {}),
         // 投影行：脸取源（宿主块只是「谁的又一次露面」），见 `marker.ts` 的 `source`
         ...(embedChrome === 'sourceMarker' && embedRes?.status === 'ok' ? { source: embedRes.target } : {}),
       }),

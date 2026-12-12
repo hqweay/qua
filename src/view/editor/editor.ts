@@ -29,6 +29,12 @@ import {
   hasLiveChildren,
   liveChildren,
   mkBlock,
+  setBlockStyle,
+  canSetBlockStyle,
+  applyDefaultStyle,
+  styleBlockReason,
+  styleOf,
+  STYLE_PROP,
   trashOf,
   normSel,
   tagIdsOf,
@@ -56,6 +62,7 @@ import {
   canWriteText,
   isOwnEdit,
   type Block,
+  type BlockStyle,
   type DeriveStamp,
   type RelationDelta,
   type BodyKind,
@@ -138,7 +145,7 @@ import { EmbedBodies } from "./embed-bodies.ts"
 import { BlockSelection } from "./block-selection.ts"
 import { ClipboardOps } from './clipboard-ops.ts'
 import { TriggerOps } from './trigger-ops.ts'
-import { tryQuoteMarker } from './input-rules.ts'
+import { tryQuoteMarker, tryStyleMarker } from './input-rules.ts'
 import { InsertOps } from './insert-ops.ts'
 import { StructOps } from './structure-ops.ts'
 import { RenderOps } from './render-ops.ts'
@@ -516,6 +523,19 @@ export interface ViewEvents {
    * 装配层据此附「移除这次露面」。
    */
   blockMenu?: (blockId: string, rect: DOMRect, appearanceHost?: string, trigger?: HTMLElement) => void
+  /**
+   * **给段落（`_style:'p'`）加子块被拒**：装配层问一次「转为列表项并继续」。
+   *
+   * 视图只报「哪个父块」与「确认后要继续的动作」；确认框住 `ui`，视图不 import 它。
+   * 确认后装配层调用 `ed.convertParagraphAnd(parentId, retry)` —— 转换与继续在同一笔撤销里。
+   * ⚠️ 未接 ⇒ 动作被拒绝（不静默把段落转成列表）。
+   */
+  paragraphAsParent?: (parentId: string, retry: () => void) => void
+  /**
+   * **标题井号数与派生级别不一致**（`### ` 打在页面顶层）：给一次提示，不落级别。
+   * 派生级别由位置决定；视图不造文案，装配层用字典给。
+   */
+  styleNotice?: (kind: 'heading-level-mismatch', level: number) => void
   /**
    * **点身体块行头那颗动作**：上建块／下建块／删除。
    *
@@ -2567,6 +2587,103 @@ export class BlockEditor {
     this.ensureCaretVisible(caret?.id)
   }
 
+  /* ---------------------------------------------------------- 行样式 */
+
+  /**
+   * **改一行的行样式**（一条撤销条目、只重画这一行）。
+   *
+   * 拒绝路径（非正文骨架／身份块／有子块转 `p`）返回 `false`，一个字节都不改；
+   * 命令面用 `styleBlockReason` 给一句实话。
+   */
+  setStyle(id: string, style: BlockStyle): boolean {
+    const b = locate(this.doc, id)?.block ?? this.store.find(id)
+    if (!b || styleBlockReason(b, style) !== null || styleOf(b) === style) return false
+    this.beginUndoEntry()
+    const ok = this.write((tx) => {
+      tx.patch(id, (x) => {
+        setBlockStyle(x, style)
+      })
+      return true
+    })
+    if (!ok) {
+      this.abortUndoEntry()
+      return false
+    }
+    this.structTail(null, [id])
+    return true
+  }
+
+  /**
+   * **把段落转成列表项，并接着做原动作**（`paragraphAsParent` 的确认回调）。
+   *
+   * 转换与继续用**一个命令分组**收成一步撤销：先补 `ul`，再跑传进来的动作
+   * （缩进／拖入／＋ 会自己开事务）。若转换写不进去（块已删）就什么都不做。
+   */
+  convertParagraphAnd(parentId: string, retry: () => void): void {
+    const b = this.store.find(parentId) ?? locate(this.doc, parentId)?.block
+    if (!b || styleOf(b) !== 'p') {
+      retry()
+      return
+    }
+    this.beginUndoGroup()
+    const ok = this.write((tx) => {
+      tx.patch(parentId, (x) => {
+        setBlockStyle(x, 'ul')
+      })
+      return true
+    })
+    if (!ok) {
+      this.abortUndoGroup()
+      return
+    }
+    try {
+      retry()
+    } catch (e) {
+      this.abortUndoGroup()
+      throw e
+    }
+    this.endUndoGroup('structural')
+  }
+
+  /**
+   * 给 `p` 加子块的动作走到这里：把「要不要转成列表项」交给装配层（确认框在 `ui`）。
+   * 返回 `true` ＝ 已交给装配层，调用方**不要再继续**原动作。
+   */
+  requestParagraphParent(parent: Block | undefined, retry: () => void): boolean {
+    if (!parent || styleOf(parent) !== 'p') return false
+    this.events.paragraphAsParent?.(parent.id, retry)
+    return true
+  }
+
+  /**
+   * **「转为文档（这一层）」**：把当前容器（聚焦根；没有就取唯一装载根）的**直接子块**
+   * 里没有显式 `_style` 的那些一次写成 `h`（有活子块）／`p`（叶子）。
+   *
+   * 显式 `ul`／`ol`／`p`／`h` 一律不动：用户写下的样式比「文档化」更具体。只这一层，
+   * 不递归——子节里再跑一次。一条事务、一步撤销。返回改了几块。
+   */
+  toDocumentLayer(rootId?: string): number {
+    const id = rootId ?? this.doc.focusRootId ?? (this.doc.roots.length === 1 ? this.doc.roots[0]!.id : undefined)
+    if (!id) return 0
+    const root = locate(this.doc, id)?.block ?? this.store.find(id)
+    if (!root) return 0
+    const targets = liveChildren(root).filter(
+      (k) => k.props?.[STYLE_PROP] === undefined && canSetBlockStyle(k),
+    )
+    if (targets.length === 0) return 0
+    this.beginUndoEntry()
+    const ok = this.write((tx) => {
+      for (const k of targets) tx.patch(k.id, (b) => setBlockStyle(b, hasLiveChildren(b) ? 'h' : 'p'))
+      return true
+    })
+    if (!ok) {
+      this.abortUndoEntry()
+      return 0
+    }
+    this.structTail(null, targets.map((k) => k.id))
+    return targets.length
+  }
+
   /**
    * **结构动作的焦点跟着光标走。**
    *
@@ -3768,6 +3885,7 @@ export class BlockEditor {
         ? edgeBlock
         : null
     const child = reusable ?? mkBlock('')
+    if (!reusable) applyDefaultStyle(child, { op: 'insert-child', parent: root })
     let insertedInPlace = false
     if (!reusable) {
       this.write((tx) => tx.insert(child, root.id, head ? 0 : root.children.length))
@@ -3833,7 +3951,7 @@ export class BlockEditor {
        */
       inputMarker: () => {
         this.syncSel()
-        return tryQuoteMarker(this)
+        return tryQuoteMarker(this) || tryStyleMarker(this)
       },
       commitEdit: (id) => {
         this.commitEdit(id)

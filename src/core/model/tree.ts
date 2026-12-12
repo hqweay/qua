@@ -14,6 +14,8 @@ import {
   DISPLAY_PROP,
   LISTS_PROP,
   VIEWS_PROP,
+  startOf,
+  styleOf,
   hasIdentity,
   hasLiveChildren,
   isDeleted,
@@ -25,6 +27,7 @@ import {
   writeBlockContent,
   type Block,
   type BlockProps,
+  type BlockStyle,
   type Doc,
   type FoldState,
   type Located,
@@ -93,6 +96,16 @@ export interface VisibleRow {
   /** 该块自身处于折叠子树内（不挂 DOM） */
   hidden: boolean
   hasChildren: boolean
+  /**
+   * 行样式（`_style`，缺省 `ul`）。渲染层按它决定块标常驻/悬停、编号与标题级别。
+   *
+   * 可选只为兼容手工构造行（单行兜底、测试）；`visibleRows` 产出的行一定带上。
+   */
+  style?: BlockStyle
+  /** 标题的派生级别（1 起；非标题 0）。由先序里「标题祖先数」一次算完。 */
+  headingLevel?: number
+  /** 有序列表的现算序号（非 `ol` 为 0）。同级连续 `ol` 的一段从 `_start` 或 1 起。 */
+  listNumber?: number
 }
 
 /**
@@ -120,6 +133,16 @@ export function visibleRows(doc: Doc, opts: { bodyHosts?: (b: Block) => boolean 
   treeProbe.visibleRowsCalls++
   const out: VisibleRow[] = []
   /**
+   * 行样式的两个派生值（**一趟先序算完**，不逐行回溯）：
+   *   · `headingCount[d]` = 深度 d 这一行到根之间（含自己）的标题数；
+   *   · `lastStyle[d]`／`olNumber[d]` = 同一深度上**上一个兄弟**的样式与序号。
+   * 同一深度的连续两次访问一定是兄弟（DFS 的父子节点深度不同），所以这两个游标
+   * 就能回答「标题祖先数」与「连续 ol 从几开始」。
+   */
+  const headingCount: number[] = []
+  const lastStyle: (BlockStyle | undefined)[] = []
+  const olNumber: number[] = []
+  /**
    * 判据**随节点现算**，不再先 `flatten(doc)` 建集合：那次预扫是整棵树的第一遍，
    * 而下面 `walkForest` 本来就会走到每一个节点。谓词同时供 `walkForest` 决定
    * 「不进这棵子树」与这里算 `hasChildren`。
@@ -133,11 +156,34 @@ export function visibleRows(doc: Doc, opts: { bodyHosts?: (b: Block) => boolean 
   walkForest(
     doc.roots,
     (b, ctx) => {
+      const depth = ctx.path.length - 1
+      /**
+       * **清掉更深层的游标**：同一深度的下一次访问只可能是兄弟，但更深的游标
+       * 可能来自上一棵子树（`X > X1` 之后访问 `Y > Y1`，X1 与 Y1 不是兄弟）。
+       * 截到 `depth + 1` 保留当前层的上一兄弟，同时让子树里的第一行重新起一段。
+       */
+      headingCount.length = depth + 1
+      lastStyle.length = depth + 1
+      olNumber.length = depth + 1
+      const style = styleOf(b)
+      const ancestorHeadings = depth > 0 ? (headingCount[depth - 1] ?? 0) : 0
+      const headingLevel = style === 'h' ? 1 + ancestorHeadings : 0
+      headingCount[depth] = ancestorHeadings + (style === 'h' ? 1 : 0)
+      let listNumber = 0
+      if (style === 'ol') {
+        // 同一段连续 ol 从上一项 +1；新起一段读 `_start`（缺省 1）
+        listNumber = lastStyle[depth] === 'ol' ? (olNumber[depth] ?? 1) + 1 : (startOf(b) ?? 1)
+        olNumber[depth] = listNumber
+      }
+      lastStyle[depth] = style
       out.push({
         block: b,
-        depth: ctx.path.length - 1,
+        depth,
         hidden: ctx.hidden,
         hasChildren: hasLiveChildren(b) && isChildless?.(b) !== true,
+        style,
+        headingLevel,
+        listNumber,
       })
     },
     { folded: foldStateOf(doc), ...(isChildless ? { childless: isChildless } : {}) },
@@ -1130,6 +1176,8 @@ export function indentMove(doc: Doc, id: string): MovePlan | null {
   if (!loc || loc.index === 0) return null
   const prev = siblingsOf(doc, loc.parent)[loc.index - 1]!
   if (typeDeclOf(prev).children === 'none') return null
+  // 段落是叶子（Markdown 段落不能装块）：想缩进到它下面，须先显式「转为列表项」
+  if (styleOf(prev) === 'p') return null
   return { parentId: prev.id, index: prev.children.length }
 }
 
@@ -1356,7 +1404,11 @@ export function dropMove(
   pos: 'before' | 'after' | 'inside',
 ): MovePlan | null {
   const a = dropAnchorOf(doc, id, targetId, pos)
-  return a ? { parentId: a.parentId, index: a.index - a.removed } : null
+  if (!a) return null
+  // 段落不装子块：落点最后落在 p 下就拒绝（入口会先问一次「转为列表项并继续」）
+  const parent = a.parentId !== null ? locate(doc, a.parentId)?.block : undefined
+  if (parent && styleOf(parent) === 'p') return null
+  return { parentId: a.parentId, index: a.index - a.removed }
 }
 
 /**
@@ -1403,7 +1455,10 @@ export function dropInsertSite(
   pos: 'before' | 'after' | 'inside',
 ): MovePlan | null {
   const a = dropAnchorOf(doc, id, targetId, pos)
-  return a ? { parentId: a.parentId, index: a.index } : null
+  if (!a) return null
+  const parent = a.parentId !== null ? locate(doc, a.parentId)?.block : undefined
+  if (parent && styleOf(parent) === 'p') return null
+  return { parentId: a.parentId, index: a.index }
 }
 
 /**
@@ -1425,7 +1480,7 @@ export function dropMoveExternal(
 ): MovePlan | null {
   if (targetId === null) {
     const root = doc.roots[doc.roots.length - 1]
-    if (!root || typeDeclOf(root).children === 'none') return null
+    if (!root || typeDeclOf(root).children === 'none' || styleOf(root) === 'p') return null
     return { parentId: root.id, index: root.children.length }
   }
   if (dragged.id === targetId) return null
@@ -1433,15 +1488,16 @@ export function dropMoveExternal(
   const tgt = locate(doc, targetId)
   if (!tgt) return null
   if (pos === 'inside') {
-    if (typeDeclOf(tgt.block).children === 'none') return null
+    if (typeDeclOf(tgt.block).children === 'none' || styleOf(tgt.block) === 'p') return null
     return { parentId: tgt.block.id, index: tgt.block.children.length }
   }
   if (!tgt.parent) {
     // doc 根（如窗口卡的根行）没有「兄弟位」可给：before/after 的意图只能是「进它里面」。
     // 事件层对无孩子目标的 inside 也会折算成 after 传过来，这里一并收进 inside。
-    if (typeDeclOf(tgt.block).children === 'none') return null
+    if (typeDeclOf(tgt.block).children === 'none' || styleOf(tgt.block) === 'p') return null
     return { parentId: tgt.block.id, index: tgt.block.children.length }
   }
+  if (styleOf(tgt.parent) === 'p') return null
   return { parentId: tgt.parent.id, index: tgt.index + (pos === 'after' ? 1 : 0) }
 }
 
