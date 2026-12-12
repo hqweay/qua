@@ -79,6 +79,9 @@ test('setBlockStyle：正向可改，反向 p 闸拒绝有子块', () => {
   assert.equal(styleOf(b), 'h')
   assert.equal(setBlockStyle(b, 'p'), true)
   assert.equal(styleOf(b), 'p')
+  assert.equal(setBlockStyle(b, 'ul'), true, '段落能转回项目符号')
+  assert.equal(styleOf(b), 'ul')
+  assert.equal(b.props?._style, undefined, 'ul 是缺省，删键而不是留显式值')
 
   const withChild = styled('父', 'h')
   withChild.children = [mkBlock('子')]
