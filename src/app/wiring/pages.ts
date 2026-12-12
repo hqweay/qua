@@ -350,6 +350,17 @@ export function setupPages(deps: PagesDeps) {
     }
   }
 
+  /**
+   * 换 tab 是「另一屏进来」，不是这一屏在滚：把位置恢复藏进一次极短的不透明度入场。
+   * 只动 opacity，不动几何；滚动仍按块锚点真实恢复，不拿平滑滚动冒充过渡。
+   */
+  function enterTabSurface(el: HTMLElement): void {
+    el.classList.remove('surface-tab-enter')
+    // 重放入场需要一次布局；只读 offsetWidth，不改任何样式
+    void el.offsetWidth
+    el.classList.add('surface-tab-enter')
+  }
+
   /** 把一份 tab 装载进中心（切 tab 与新 tab 共用）。块 tab 装编辑器；表面 tab 交给表面宿主 */
   function loadTab(tab: TabState): void {
     const mainEd = deps.getMainEd()
@@ -357,6 +368,7 @@ export function setupPages(deps: PagesDeps) {
     if (tab.kind !== 'block') {
       // 终点面：编辑器保持上一份块视图原样（回来时原位恢复），身体归表面宿主
       deps.onSurface?.(surfaceRefOf(tab))
+      enterTabSurface(deps.getChrome().centerSurfaceEl)
       deps.getChrome().renderTitle(activeBlock(), [], kbGet)
       deps.renderDocks()
       syncNav()
@@ -364,6 +376,7 @@ export function setupPages(deps: PagesDeps) {
       return
     }
     deps.onSurface?.(null)
+    enterTabSurface(deps.getChrome().blankAreaEl)
     deps.getWs().activeId = tab.activeId
     mainEd.loadPage(tab.doc)
     mainEd.setLayout(tab.layout)

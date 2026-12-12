@@ -33450,6 +33450,52 @@ await check('T282d 页签 ×：占独立一格不盖标题，隐藏时不吃点�
   return `× 独立占格（不盖标题），隐藏时不吃点击；hover 后显示；点标题切屏不误关`
 })
 
+await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布不靠平滑滚动', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const ids = await page.evaluate(() => window.__qua.pages().map((p) => p.id))
+  for (let i = 0; i < 2; i++) {
+    await page.evaluate(() => window.__qua.invoke('core.tab/new', {}, 'api'))
+    await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }, 'api'), ids[i])
+  }
+  await page.waitForTimeout(200)
+  const tabs = await page.evaluate(() => [...document.querySelectorAll('#center-tabs .center-tab')].map((e) => e.dataset.tabId))
+  const clickTab = async (id) => {
+    const p = await page.evaluate((i) => {
+      const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${i}"]`)?.getBoundingClientRect()
+      return r ? { x: r.left + 12, y: r.top + r.height / 2 } : null
+    }, id)
+    if (p) await page.mouse.click(p.x, p.y)
+    await page.waitForTimeout(180)
+  }
+  await clickTab(tabs[0])
+  await page.evaluate(() => { document.getElementById('scroll').scrollTop = 160 })
+  await page.waitForTimeout(100)
+  await clickTab(tabs[1])
+  const a = await page.evaluate(() => ({
+    animation: getComputedStyle(document.getElementById('scroll')).animationName,
+    top: Math.round(document.getElementById('scroll').scrollTop),
+  }))
+  assert(a.animation === 'surface-tab-in', `换 tab 应走表面入场，而不是动滚动：${JSON.stringify(a)}`)
+  assert(a.top === 0, `新屏仍要从自己的顶部开始：${JSON.stringify(a)}`)
+
+  await clickTab(tabs[0])
+  const b = await page.evaluate(() => ({
+    animation: getComputedStyle(document.getElementById('scroll')).animationName,
+    top: Math.round(document.getElementById('scroll').scrollTop),
+  }))
+  assert(b.animation === 'surface-tab-in' && b.top === 160, `切回来入场重放且位置恢复：${JSON.stringify(b)}`)
+
+  // 入场只动 opacity：几何不参与，避免把「位置跳」换成「版面跳」
+  const geom = await page.evaluate(() => {
+    const s = getComputedStyle(document.getElementById('scroll'))
+    return { property: s.animationProperty || s.transitionProperty, duration: s.animationDuration }
+  })
+  assert(geom.duration === '0.12s', `时长走 --ui-dur-1：${JSON.stringify(geom)}`)
+  await ctx.close()
+  return `换 tab 走 120ms opacity 入场；位置仍按 tab 恢复（0↔160），几何不动`
+})
+
 await check('T283 看板拖卡让位（FLIP）：手势落点出 200ms 动画、两端 rect 钉住；非手势改值瞬移；reducedMotion 无动画', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))

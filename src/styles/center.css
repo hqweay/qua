@@ -202,6 +202,15 @@
   中心表面宿主：派生/工具面 tab 的身体（与 #scroll 二选一可见，`hidden` 互斥）。
   身体是「一张卡的内容」，没有卡壳——tab 条就是它的 chrome；滚动与留白与正文同档。
 */
+/* 换 tab 是「另一屏进来」：滚动/光标恢复发生在低透明度那一帧，画布不瞬移 */
+.surface-tab-enter {
+  animation: surface-tab-in var(--ui-dur-1) linear;
+}
+@keyframes surface-tab-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
 .center-surface {
   flex: 1;
   overflow: auto;
