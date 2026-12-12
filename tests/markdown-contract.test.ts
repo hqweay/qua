@@ -9,6 +9,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { parseMarkdown } from '../src/core/markdown/parse.ts'
+import { decodeMarkdown, type MdInline } from '../src/core/markdown/decode.ts'
 import { blocksOfParsed } from '../src/core/markdown/build.ts'
 import { markdownDocumentOf, markdownOutlineOf, markdownOutlineOfRoots } from '../src/core/markdown/render.ts'
 import { blockTypeOf, mkBlock, styleOf, type Block } from '../src/core/model/model.ts'
@@ -29,7 +30,7 @@ const project = (b: Block): unknown => ({
   text: plainText(b.content),
   runs: b.content.map((r) => {
     if (r.t === 'text') return { t: 'text', v: r.v, marks: r.marks ?? null }
-    if (r.t === 'link') return { t: 'link', v: r.v, url: r.url }
+    if (r.t === 'link') return { t: 'link', v: r.v, url: r.url, title: r.title ?? null }
     if (r.t === 'ref') return { t: 'ref', to: r.to ?? r.label ?? null }
     return { t: 'asset', asset: r.asset }
   }),
@@ -87,7 +88,7 @@ test('带标题的链接与自动链：地址不被写坏', () => {
     ['https://example.com/a', 'https://auto.example'],
   )
   const out = markdownOutlineOfRoots(f, { find: noFind })
-  assert.match(out, /\[docs\]\(<https:\/\/example\.com\/a>\)/)
+  assert.match(out, /\[docs\]\(<https:\/\/example\.com\/a> "t"\)/, '说明也随链接写回')
 })
 
 test('setext 标题读成标题', () => {
@@ -157,6 +158,10 @@ const CORPUS: string[] = [
   'a  \nb',
   '[^1]: footnote',
   '<u>x</u> and y',
+  '[x](https://example.com "title")',
+  "[x](https://example.com 'single')",
+  '[x](https://example.com "a (b) \\"c\\"")',
+  '[x](https://example.com "line1\nline2")',
 ]
 
 for (const source of CORPUS) {
@@ -204,4 +209,46 @@ test('CommonMark 652 条例句：A 档逐条往返（B 档 11 条已登记）', 
     checked.push(example.example)
   }
   assert.equal(checked.length, SPEC.length - KNOWN_B.size)
+})
+
+/* ------------------------------------------------------------ 链接说明（title） */
+
+/** 从解码树里取 http(s) 链接的说明（与显示文本、地址分开） */
+function httpTitlesOf(md: string): string[] {
+  const out: string[] = []
+  const walk = (nodes: readonly MdInline[]): void => {
+    for (const node of nodes) {
+      if (node.type === 'link') {
+        if (/^https?:/i.test(node.url) && node.title) out.push(`${node.url}\u0000${node.title}`)
+        walk(node.children as MdInline[])
+      } else if (node.type === 'emphasis' || node.type === 'strong' || node.type === 'delete') {
+        walk(node.children as MdInline[])
+      }
+    }
+  }
+  const visit = (nodes: readonly any[]): void => {
+    for (const node of nodes) {
+      if (node.type === 'paragraph' || node.type === 'heading') walk(node.children as MdInline[])
+      else if (node.children) visit(node.children)
+    }
+  }
+  visit(decodeMarkdown(md).children)
+  return out
+}
+
+test('链接说明（title）进出保真：显示文本与地址之外的第三个字段', () => {
+  const sources = [
+    '[Apple 文档](https://developer.apple.com/documentation "Adding a Custom Font to Your App")',
+    "[单引号](https://example.com 'single quoted')",
+    '[括号](https://example.com/a(b) "a (b) c")',
+    '[引号](https://example.com "a \\"quoted\\" b")',
+    '[换行](https://example.com "line one\nline two")',
+    '[汉字](https://example.com "中文说明，逗号与句号。")',
+  ]
+  for (const source of sources) {
+    const before = httpTitlesOf(source)
+    assert.ok(before.length > 0, `夹具本身要有说明：${source}`)
+    const out = markdownOutlineOfRoots(forestOf(source), { find: noFind })
+    assert.deepEqual(httpTitlesOf(out), before, `说明丢了：${JSON.stringify(out)}`)
+  }
 })

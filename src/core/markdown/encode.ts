@@ -20,7 +20,13 @@ function linkHandler(node: Link, _parent: Parents | undefined, state: State, inf
   const close = open === '<' ? '>' : ''
   const label = state.containerPhrasing(node, { ...info, before: '[', after: `](${open}` })
   exit()
-  return `[${label}](${open}${node.url}${close})`
+  let title = ''
+  if (node.title) {
+    const subexit = state.enter('titleQuote')
+    title = ` "${state.safe(node.title, { ...info, before: ' ', after: '"' })}"`
+    subexit()
+  }
+  return `[${label}](${open}${node.url}${close}${title})`
 }
 
 /**

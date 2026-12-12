@@ -34,9 +34,16 @@ export interface ParsedBuildDeps {
 }
 
 /** 一枚外链 run 的形状（与编辑器插入外链同一份：空文本显示地址本身） */
-function linkRunOf(url: string, text?: string, marks?: Marks): Run {
+function linkRunOf(url: string, text?: string, marks?: Marks, title?: string): Run {
   const t = (text ?? '').trim()
-  return { id: uuidv7Hex(), t: 'link', v: t === '' ? url : t, url, ...(marks ? { marks } : {}) }
+  return {
+    id: uuidv7Hex(),
+    t: 'link',
+    v: t === '' ? url : t,
+    url,
+    ...(title ? { title } : {}),
+    ...(marks ? { marks } : {}),
+  }
 }
 
 /** 句中 URL → link run；边界与协议白名单只有 `externalUrlSpans` 一份判据。 */
@@ -86,7 +93,7 @@ function runsOf(inline: readonly ParsedInline[], deps: ParsedBuildDeps): Run[] {
   const out: Run[] = []
   for (const it of inline) {
     if (it.t === 'text') out.push(...(it.marks?.code ? textRuns(it.v, it.marks) : runsWithRefs(it.v, it.marks, deps)))
-    else if (it.t === 'link') out.push(linkRunOf(it.url, it.v, it.marks))
+    else if (it.t === 'link') out.push(linkRunOf(it.url, it.v, it.marks, it.title))
     else {
       const found = deps.find(it.id)
       if (found && !isDeleted(found)) {

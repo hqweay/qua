@@ -111,7 +111,7 @@ function pushText(out: ParsedInline[], v: string, marks: Marks | undefined): voi
 type InlineAtom =
   | { k: 'text'; v: string; marks?: Marks }
   | { k: 'break' }
-  | { k: 'link'; url: string; text: string; marks?: Marks }
+  | { k: 'link'; url: string; text: string; title?: string; marks?: Marks }
   | { k: 'literal'; v: string; marks?: Marks }
 
 interface InlineState {
@@ -173,7 +173,8 @@ function flattenInline(nodes: readonly MdInline[], marks: Marks | undefined, sta
         const text = inlineTextOf(asMdInline(node.children))
         if (isHttpUrl(node.url)) {
           const marks = marksFor()
-          state.atoms.push({ k: 'link', url: node.url, text, ...(marks ? { marks } : {}) })
+          const title = node.title ? { title: node.title } : {}
+          state.atoms.push({ k: 'link', url: node.url, text, ...title, ...(marks ? { marks } : {}) })
         } else {
           // 非 http(s) 不造原子：Markdown 里的相对链接在 Qua 里没有落点，原样留原文
           const title = node.title ? ` "${node.title}"` : ''
@@ -258,7 +259,13 @@ function atomsToInline(state: InlineState): ParsedInline[] {
     if (atom.k === 'link') {
       if (pendingBreak) pushText(out, joinBreak(out, atom.text), undefined)
       pendingBreak = false
-      out.push(marks ? { t: 'link', url: atom.url, v: atom.text, marks } : { t: 'link', url: atom.url, v: atom.text })
+      out.push({
+        t: 'link',
+        url: atom.url,
+        v: atom.text,
+        ...(atom.title ? { title: atom.title } : {}),
+        ...(marks ? { marks } : {}),
+      })
       continue
     }
     const value = pendingBreak ? joinBreak(out, atom.v) + atom.v : atom.v
@@ -454,7 +461,10 @@ function runInline(r: Run, ctx: WriteCtx): MdInline[] {
   }
   if (r.t === 'link') {
     const text = r.v.trim() === '' ? r.url : r.v
-    return wrapMarks({ type: 'link', url: r.url, title: null, children: [{ type: 'text', value: text }] }, r.marks)
+    return wrapMarks(
+      { type: 'link', url: r.url, title: r.title ?? null, children: [{ type: 'text', value: text }] },
+      r.marks,
+    )
   }
   if (r.t === 'asset') {
     return [{ type: 'image', url: `qua-asset://${r.asset}`, alt: r.label ?? '', title: null }]

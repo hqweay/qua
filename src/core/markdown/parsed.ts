@@ -9,7 +9,7 @@ import type { BlockStyle } from '../model/model.ts'
 
 export type ParsedInline =
   | { t: 'text'; v: string; marks?: Marks }
-  | { t: 'link'; url: string; v: string; marks?: Marks }
+  | { t: 'link'; url: string; v: string; title?: string; marks?: Marks }
   | { t: 'ref'; id: string }
 
 export interface ParsedBlock {

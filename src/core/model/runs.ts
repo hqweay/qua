@@ -162,12 +162,20 @@ export interface RefRun {
   marks?: Marks
 }
 
-/** 外链 run：`v` 是显示文本，`url` 是目标。外链不产生块间边。 */
+/**
+ * 外链 run：`v` 是显示文本，`url` 是目标。外链不产生块间边。
+ *
+ * `title` 是**这一处链接的说明**（Markdown 的 `[文本](地址 "说明")`，HTML 的 `title`）：
+ * 它是外部文档带来的作者数据，不是显示文本的一部分（显示文本在 `v`），也不进
+ * `plainText` / 搜索正文——复制/导出时原样带回，Qua 里不另造一套编辑面。
+ * 同一个地址在不同出现处可以带不同的说明 ⇒ 它住 run，不住 URL。
+ */
 export interface LinkRun {
   id: string
   t: 'link'
   v: string
   url: string
+  title?: string
   marks?: Marks
 }
 
@@ -376,6 +384,16 @@ export function normalizeRuns(content: Content): Run[] {
     if (r.t === 'asset') {
       // 红线：格式不上资产 run。写入时剥掉，不靠每个调用方自觉。
       out.push(withoutMarks(r))
+      continue
+    }
+    if (r.t === 'link') {
+      // 链接的形状固定键序：`sameRuns` 靠 `JSON.stringify` 比字节，键序不同＝假写。
+      // 空说明不落键（缺席与空串是同一件事）。
+      const marks = normMarks(r.marks)
+      const link: LinkRun = { id: r.id, t: 'link', v: r.v, url: r.url }
+      if (r.title !== undefined && r.title !== '') link.title = r.title
+      if (marks !== undefined) link.marks = marks
+      out.push(link)
       continue
     }
     const marks = normMarks(r.marks)
@@ -805,7 +823,12 @@ export function isRun(x: unknown): x is Run {
         (r.flavor === undefined || r.flavor === '#')
       )
     case 'link':
-      return typeof r.id === 'string' && typeof r.v === 'string' && typeof r.url === 'string'
+      return (
+        typeof r.id === 'string' &&
+        typeof r.v === 'string' &&
+        typeof r.url === 'string' &&
+        (r.title === undefined || typeof r.title === 'string')
+      )
     case 'asset': {
       /**
        * 资产 run 只存地址与名字快照：带 marks、带 bytes、把 state 落盘都判非法。

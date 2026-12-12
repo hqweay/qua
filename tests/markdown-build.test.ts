@@ -60,3 +60,13 @@ test('行内：标记保留，句中网址成 link，代码段内的记号不解
   assert.ok(!runs.some((r) => r.t === 'ref'), '代码段里的 ((id)) 是字面')
   assert.match(plainText(runs), /\(\(0123456789abcdef\)\)/)
 })
+
+test('链接说明：走 run.title，不并进显示文本', () => {
+  const { blocks: parsed } = parseMarkdown('[文档](https://a.b/x "说明")')
+  const forest = blocksOfParsed(parsed, { find })
+  const link = forest[0]!.content.find((r) => r.t === 'link')
+  assert.ok(link && link.t === 'link')
+  assert.equal(link.v, '文档')
+  assert.equal(link.url, 'https://a.b/x')
+  assert.equal(link.title, '说明')
+})

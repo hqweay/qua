@@ -133,6 +133,19 @@ test('normalizeRuns：相邻同形 text run 合并、空段清除、marks 按固
   assert.equal(JSON.stringify(out[0]!.marks), '{"bold":true,"italic":true}')
 })
 
+test('link.title：归一化固定键序、空说明删键；乱序构造与规范形态等价', () => {
+  const canonical = { id: 'l1', t: 'link', v: '文档', url: 'https://a.b', title: '说明' }
+  const scrambled = [{ title: '说明', url: 'https://a.b', v: '文档', t: 'link', id: 'l1' }] as Run[]
+  assert.deepEqual(normalizeRuns(scrambled), [canonical])
+  // sameRuns 靠逐字节比：键序不同的等价内容不能被当成一次真改动
+  assert.equal(sameRuns([canonical], scrambled), true)
+  assert.equal(isRun(canonical), true)
+  assert.equal(isRun({ id: 'l1', t: 'link', v: '文档', url: 'https://a.b', title: 1 }), false)
+  assert.deepEqual(normalizeRuns([{ id: 'l1', t: 'link', v: '文档', url: 'https://a.b', title: '' }]), [
+    { id: 'l1', t: 'link', v: '文档', url: 'https://a.b' },
+  ])
+})
+
 test('normalizeRuns：幂等（normalize(normalize(x)) 逐字节相等）', () => {
   const x: Run[] = [
     { t: 'text', v: 'a', marks: { code: true } },
