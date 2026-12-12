@@ -10919,11 +10919,14 @@ await check(
     assert(opened.focused.includes('layer-input'), `输入框该拿到焦点：${JSON.stringify(opened)}`)
     assert(opened.rows.length >= before.pages.length, `空查询应列出已有的页：${JSON.stringify(opened.rows.slice(0, 5))}`)
 
-    // ② 输入一个新名字 ⇒ 第一行是「新建页面」，↵ 建页并打开（名字与页同一笔）
+    // ② 输入一个新名字 ⇒ 第一行是模式行（新建为：大纲/文档，一行两态、↵ 只切换模式），
+    //    第二行是「新建页面」，↓↵ 建页并打开（名字与页同一笔）
     await page.keyboard.type('新页甲')
     await page.waitForTimeout(200)
     const typed = await layerRows(page)
-    assert(typed[0] && typed[0].label.includes('新页甲') && typed[0].label.includes('新建页面'), `第一行应是新建页面：${JSON.stringify(typed.slice(0, 3))}`)
+    assert(typed[0] && typed[0].label.startsWith('新建为'), `第一行应是模式行：${JSON.stringify(typed.slice(0, 3))}`)
+    assert(typed[1] && typed[1].label.includes('新页甲') && typed[1].label.includes('新建页面'), `第二行应是新建页面：${JSON.stringify(typed.slice(0, 3))}`)
+    await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
     await page.waitForTimeout(280)
     const created = await page.evaluate(() => {
@@ -10941,7 +10944,7 @@ await check(
     assert(created.pages === before.pages.length + 1, `页数应 +1：${before.pages.length} → ${created.pages}`)
     assert(!created.layer, '选中之后浮层该收起')
 
-    // ③ 跳页：输入已有页名 ⇒ 第一行就是那一页（不产「新建页面」），↵ 打开它、不建第二个
+    // ③ 跳页：输入已有页名 ⇒ 模式行之后第一行就是那一页（不产「新建页面」），↓↵ 打开它、不建第二个
     const target = before.pages[0]
     await page.evaluate(() => window.__qua.invoke('core.page/new'))
     await page.waitForTimeout(200)
@@ -10949,7 +10952,8 @@ await check(
     await page.waitForTimeout(220)
     const jump = await layerRows(page)
     assert(!jump.some((r) => r.label.includes('新建页面')), `同名页已在场时不该出现「新建页面」行：${JSON.stringify(jump.slice(0, 3))}`)
-    assert(jump[0]?.label === target.title, `第一行应是那一页：${JSON.stringify(jump.slice(0, 3))}`)
+    assert(jump[1]?.label === target.title, `模式行之后第一行应是那一页：${JSON.stringify(jump.slice(0, 3))}`)
+    await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
     await page.waitForTimeout(280)
     const jumped = await page.evaluate(() => ({
@@ -10999,8 +11003,9 @@ await check(
     await page.keyboard.type('兼位')
     await page.waitForTimeout(220)
     const reuse = await layerRows(page)
-    assert(reuse[0] && reuse[0].label.includes('新建页面'), `第一行应是新建/复用那一行：${JSON.stringify(reuse.slice(0, 3))}`)
-    assert(reuse[0].hint.includes('复用'), `同名块在场时那一行要说复用：${JSON.stringify(reuse[0])}`)
+    assert(reuse[1] && reuse[1].label.includes('新建页面'), `模式行之后应是新建/复用那一行：${JSON.stringify(reuse.slice(0, 3))}`)
+    assert(reuse[1].hint.includes('复用'), `同名块在场时那一行要说复用：${JSON.stringify(reuse[1])}`)
+    await page.keyboard.press('ArrowDown')
     await page.keyboard.press('Enter')
     await page.waitForTimeout(300)
     const reused = await page.evaluate(
