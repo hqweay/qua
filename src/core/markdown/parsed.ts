@@ -1,0 +1,35 @@
+/**
+ * Markdown 解析结果的**描述树**：块构造（`build.ts`）与解析前端（`map.ts`）之间的契约。
+ *
+ * 它不是 `Block`：没有 id、没有时刻、没有身份与属性——那些是构造时的事。
+ * 它只回答「这一行有什么字、带什么样式和特殊身体、下面挂着哪些同级描述」。
+ */
+import type { Marks } from '../model/runs.ts'
+import type { BlockStyle } from '../model/model.ts'
+
+export type ParsedInline =
+  | { t: 'text'; v: string; marks?: Marks }
+  | { t: 'link'; url: string; v: string; marks?: Marks }
+  | { t: 'ref'; id: string }
+
+export interface ParsedBlock {
+  inline: ParsedInline[]
+  /** `quote` 与 `divider` 落到类型；`fence` 在编辑器面才决定怎么落 */
+  kind?: 'quote' | 'divider' | 'fence'
+  /** 行样式（正文块才有意义）；缺省由构造侧按 `ul` 落 */
+  style?: BlockStyle
+  /** 有序列表起始数（只有一组 ol 的第一项有） */
+  start?: number
+  /** 围栏内的代码（不含围栏行）——有编辑面时直接落成代码块 */
+  code?: string
+  lang?: string
+  /** 围栏整段原文（含围栏行），未支持时的降级载荷 */
+  raw?: string
+  children: ParsedBlock[]
+}
+
+export interface MarkdownParse {
+  blocks: ParsedBlock[]
+  /** 降级成字面（B 档）或原样透传（C 档）的构造种类，只作一次提示用 */
+  unsupported: string[]
+}

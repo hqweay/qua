@@ -17,6 +17,8 @@ import {
   CODE_TEXT_PROP,
   DEFAULT_BLOCK_TYPE,
   LANG_PROP,
+  START_PROP,
+  STYLE_PROP,
   isDeleted,
   mkBlock,
   type Block,
@@ -32,9 +34,9 @@ export interface ParsedBuildDeps {
 }
 
 /** 一枚外链 run 的形状（与编辑器插入外链同一份：空文本显示地址本身） */
-function linkRunOf(url: string, text?: string): Run {
+function linkRunOf(url: string, text?: string, marks?: Marks): Run {
   const t = (text ?? '').trim()
-  return { id: uuidv7Hex(), t: 'link', v: t === '' ? url : t, url }
+  return { id: uuidv7Hex(), t: 'link', v: t === '' ? url : t, url, ...(marks ? { marks } : {}) }
 }
 
 /** 句中 URL → link run；边界与协议白名单只有 `externalUrlSpans` 一份判据。 */
@@ -84,7 +86,7 @@ function runsOf(inline: readonly ParsedInline[], deps: ParsedBuildDeps): Run[] {
   const out: Run[] = []
   for (const it of inline) {
     if (it.t === 'text') out.push(...(it.marks?.code ? textRuns(it.v, it.marks) : runsWithRefs(it.v, it.marks, deps)))
-    else if (it.t === 'link') out.push(linkRunOf(it.url, it.v))
+    else if (it.t === 'link') out.push(linkRunOf(it.url, it.v, it.marks))
     else {
       const found = deps.find(it.id)
       if (found && !isDeleted(found)) {
@@ -106,7 +108,11 @@ function blockOf(node: ParsedBlock, deps: ParsedBuildDeps): Block {
   if (node.kind === 'quote') {
     const b = mkBlock('')
     setBlockType(b, QUOTE_TYPE)
-    b.children = [mkBlock(runsOf(node.inline, deps)), ...node.children.map((c) => blockOf(c, deps))]
+    // 引文的「抬头」可有可无：读到的是段落就落成首个子块，读到的是一列块就整列挂上
+    b.children = [
+      ...(node.inline.length > 0 ? [mkBlock(runsOf(node.inline, deps))] : []),
+      ...node.children.map((c) => blockOf(c, deps)),
+    ]
     return b
   }
   if (node.kind === 'fence') {
@@ -121,6 +127,14 @@ function blockOf(node: ParsedBlock, deps: ParsedBuildDeps): Block {
   const b = mkBlock(runsOf(node.inline, deps))
   if (node.kind === 'divider') setBlockType(b, DIVIDER_TYPE)
   else setBlockType(b, DEFAULT_BLOCK_TYPE)
+  // 行样式只在正文块上有意义：ul 是缺省（不落键），p／ol／h 显式写。
+  // 有序列表的起始数只写在第一项（一组一个起始数）。
+  if (node.style !== undefined && node.style !== 'ul') {
+    b.props = { ...(b.props ?? {}), [STYLE_PROP]: node.style }
+    if (node.style === 'ol' && node.start !== undefined && node.start !== 1) {
+      b.props[START_PROP] = node.start
+    }
+  }
   b.children = node.children.map((c) => blockOf(c, deps))
   return b
 }

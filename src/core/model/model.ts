@@ -143,6 +143,44 @@ export const CONFLICTS_PROP = '_conflicts' as const
 export const LANG_PROP = '_lang'
 
 /**
+ * **行样式**（`_style`）：这一行在兄弟里读作段落／项目符号／编号／标题。
+ *
+ * 只对正文块有意义——代码／引文／图片的抬头不是「兄弟里的一行」。
+ * 缺键＝`ul`（今天的大纲外观）⇒ 存量数据零迁移；`p`／`h`／`ol` 是显式样式。
+ * 标题级别与有序编号**不在这里**：它们由位置派生（级别＝标题祖先数，编号＝同级序号），
+ * 存下来就是同一件事的第二份答案。
+ */
+export const STYLE_PROP = '_style' as const
+
+/** 行样式的封闭四值；缺省 `ul` */
+export type BlockStyle = 'p' | 'ul' | 'ol' | 'h'
+export const BLOCK_STYLES: readonly BlockStyle[] = ['p', 'ul', 'ol', 'h']
+
+export function isBlockStyle(v: unknown): v is BlockStyle {
+  return typeof v === 'string' && (BLOCK_STYLES as readonly string[]).includes(v)
+}
+
+/**
+ * **有序列表的起始数**（`_start`，可选）：只有 `ol` 且起始数 ≠ 1 时写。
+ *
+ * 序号本身是位置（同级连续 `ol` 现算），但「从几开始」推不出来——它是内容带来的位。
+ * 只写在**一组有序列表的第一项**上：一组一个起始数，写在每一项上就会彼此打架。
+ */
+export const START_PROP = '_start' as const
+
+/** 这一行的行样式（缺键＝`ul`；未知值读侧按缺省，不静默改盘） */
+export function styleOf(b: Block): BlockStyle {
+  const v = b.props?.[STYLE_PROP]
+  return isBlockStyle(v) ? v : 'ul'
+}
+
+/** 有序列表起始数（缺课时 `undefined`，由调用方决定是否写） */
+export function startOf(b: Block): number | undefined {
+  const v = b.props?.[START_PROP]
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : undefined
+}
+
+/**
  * 引述块的类型（`_callout`）：值是**类型记录的 id**，不是封闭的七个字面量。
  * 缺键＝缺省类型（`quote`，与 `_lang` 缺键＝纯文本同款读法）。
  * 表（名字／图标／颜色／顺序／墓碑）住在 `core/infra/callout.ts`。
@@ -366,6 +404,9 @@ export function hasLiveChildren(b: Block): boolean {
 export type SystemPropId =
   | '_type'
   | typeof LANG_PROP
+  // 行样式与有序列表起始数（正文块才有意义；缺省 ul）
+  | typeof STYLE_PROP
+  | typeof START_PROP
   | typeof CALLOUT_PROP
   // 引述类型表（隐藏单例块上的记录域；读路径回退内置表）
   | typeof CALLOUT_TYPES_PROP

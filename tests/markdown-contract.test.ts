@@ -1,0 +1,207 @@
+/**
+ * **Markdown 契约**：进来什么、出去还是什么。
+ *
+ * 两层断言：
+ *   · 实测缺陷逐条；以及旧出口（无 `_style`）的逐字节形状；
+ *   · 往返不动点 `decode(encode(decode(x))) = decode(x)` 在规范例句子集上成立。
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { parseMarkdown } from '../src/core/markdown/parse.ts'
+import { blocksOfParsed } from '../src/core/markdown/build.ts'
+import { markdownDocumentOf, markdownOutlineOf, markdownOutlineOfRoots } from '../src/core/markdown/render.ts'
+import { blockTypeOf, mkBlock, styleOf, type Block } from '../src/core/model/model.ts'
+import { plainText, textRuns } from '../src/core/model/runs.ts'
+import { QUOTE_TYPE } from '../src/core/model/types.ts'
+
+const noFind = () => undefined
+const forestOf = (md: string): Block[] => blocksOfParsed(parseMarkdown(md).blocks, { find: noFind })
+const body = (b: Block): string => plainText(b.content)
+
+/** 块树的可比投影：样式、类型、正文语义、子块（忽略 id／时刻／标记顺序） */
+const project = (b: Block): unknown => ({
+  type: blockTypeOf(b),
+  style: styleOf(b),
+  start: b.props?._start ?? null,
+  code: b.props?._code ?? null,
+  lang: b.props?._lang ?? null,
+  text: plainText(b.content),
+  runs: b.content.map((r) => {
+    if (r.t === 'text') return { t: 'text', v: r.v, marks: r.marks ?? null }
+    if (r.t === 'link') return { t: 'link', v: r.v, url: r.url }
+    if (r.t === 'ref') return { t: 'ref', to: r.to ?? r.label ?? null }
+    return { t: 'asset', asset: r.asset }
+  }),
+  children: b.children.map(project),
+})
+
+const page = (name: string, children: Block[] = []): Block => {
+  const b = mkBlock('', { props: { _aliases: [name], _lists: ['page'] } })
+  b.children = children
+  return b
+}
+
+/* ------------------------------------------------------------ 实测缺陷 */
+
+test('下划线不是强调：snake_case 原样保留', () => {
+  const f = forestOf('snake_case_name and file_name_here, a * b * c')
+  assert.equal(body(f[0]!), 'snake_case_name and file_name_here, a * b * c')
+  assert.ok(f[0]!.content.every((r) => r.t !== 'text' || r.marks === undefined || r.marks.italic !== true))
+})
+
+test('嵌套强调：粗体里的斜体都在', () => {
+  const f = forestOf('**bold *nested* bold**')
+  const runs = f[0]!.content.filter((r) => r.t === 'text')
+  assert.ok(runs.some((r) => r.v === 'nested' && r.t === 'text' && r.marks?.bold && r.marks?.italic))
+  assert.equal(body(f[0]!), 'bold nested bold')
+})
+
+test('硬换行并格成一个段落＋提示', () => {
+  const r = parseMarkdown('line one  \nline two')
+  assert.equal(r.blocks.length, 1)
+  assert.equal(body(blocksOfParsed(r.blocks, { find: noFind })[0]!), 'line one line two')
+  assert.ok(r.unsupported.includes('hardbreak'))
+})
+
+test('有序列表的续段与子列表都归属这一项', () => {
+  const f = forestOf('1. First\n   continuation\n   - sub')
+  assert.equal(f.length, 1)
+  assert.equal(styleOf(f[0]!), 'ol')
+  assert.equal(body(f[0]!), 'First continuation')
+  assert.equal(body(f[0]!.children[0]!), 'sub')
+})
+
+test('多行引文是一个容器，不是每行一个', () => {
+  const f = forestOf('> line one\n> line two')
+  assert.equal(f.length, 1)
+  assert.equal(blockTypeOf(f[0]!), QUOTE_TYPE)
+  assert.equal(body(f[0]!.children[0]!), 'line one line two')
+})
+
+test('带标题的链接与自动链：地址不被写坏', () => {
+  const f = forestOf('[docs](https://example.com/a "t") 与 <https://auto.example>')
+  const links = f[0]!.content.filter((r) => r.t === 'link')
+  assert.deepEqual(
+    links.map((r) => (r.t === 'link' ? r.url : '')),
+    ['https://example.com/a', 'https://auto.example'],
+  )
+  const out = markdownOutlineOfRoots(f, { find: noFind })
+  assert.match(out, /\[docs\]\(<https:\/\/example\.com\/a>\)/)
+})
+
+test('setext 标题读成标题', () => {
+  const r = parseMarkdown('Title\n=====\n\nbody')
+  assert.equal(r.blocks[0]!.style, 'h')
+  assert.equal(r.blocks[0]!.children[0]!.style, 'p')
+})
+
+test('文档投影不把有子块的块发两遍', () => {
+  const parent = mkBlock('父节')
+  parent.children = [mkBlock('叶子')]
+  const md = markdownDocumentOf(page('文档', [parent]))
+  assert.equal(md.split('父节').length - 1, 1)
+})
+
+test('单行引文往返不再多出项目符号', () => {
+  const first = forestOf('> hello')
+  const out = markdownOutlineOfRoots(first, { find: noFind })
+  assert.equal(out, '> hello')
+  assert.equal(body(forestOf(out)[0]!.children[0]!), 'hello')
+})
+
+test('嵌套引文保持嵌套', () => {
+  const f = forestOf('> outer\n> > inner')
+  const inner = f[0]!.children.find((c) => blockTypeOf(c) === QUOTE_TYPE)
+  assert.ok(inner, '内层引文是一个引文容器')
+  assert.equal(body(inner!.children[0]!), 'inner')
+})
+
+test('旧出口形状（无 _style）不变：页标题、描述、嵌套 bullet', () => {
+  const root = page('页', [(() => { const b = mkBlock('父'); b.children = [mkBlock('子')]; return b })()])
+  root.content = textRuns('描述')
+  assert.equal(markdownOutlineOf(root), '# 页\n描述\n\n- 父\n  - 子')
+})
+
+/* ------------------------------------------------------------ 往返 */
+
+const CORPUS: string[] = [
+  'a\n\nb',
+  '**bold** and *em* and ~~del~~',
+  '**bold *nested* bold**',
+  '`code` and ``a`b``',
+  '# Heading\n\nText',
+  'Setext\n======\n\nText',
+  '### Three',
+  '- a\n- b\n  - c',
+  '+ a\n* b',
+  '1. one\n2. two',
+  '3. three\n4. four',
+  '- item\n\n  second paragraph',
+  '> quote\n> > nested',
+  '> - list in quote',
+  '```ts\nconst x = 1\n```',
+  '    indented code',
+  '---',
+  '[link](https://example.com)',
+  '[ref][x]\n\n[x]: https://example.com',
+  '<https://example.com>',
+  '![alt](img.png)',
+  '<div>html</div>',
+  '| a | b |\n| --- | --- |\n| 1 | 2 |',
+  '- [ ] task',
+  'snake_case_name and a * b * c',
+  '中文段落\n换行并格',
+  'escaped \\* star & entity &amp;',
+  '1. foo\n\n   - bar\n   - baz',
+  'a  \nb',
+  '[^1]: footnote',
+  '<u>x</u> and y',
+]
+
+for (const source of CORPUS) {
+  test(`往返：${JSON.stringify(source)}`, () => {
+    const first = forestOf(source)
+    const out = markdownOutlineOfRoots(first, { find: noFind })
+    const second = forestOf(out)
+    assert.deepEqual(second.map(project), first.map(project), `写出的是：${JSON.stringify(out)}`)
+  })
+}
+
+/* ------------------------------------------------------------ 规范例句 */
+
+interface SpecExample {
+  markdown: string
+  example: number
+  section: string
+}
+
+/**
+ * B 档（已登记的正常化，不是丢内容）：
+ *   · HTML 先当文字：多行 HTML 的软换行并格；列表项里的 HTML 块降成段落时，
+ *     「首段是行还是子块」在 Markdown 里没有区别；
+ *   · 畸形链接目标（跨行、`]` 在自动链里）读成字面文字，软换行并格；
+ *   · 相邻两个不同分隔符的有序列表合并（已知且暂缓的合并）。
+ */
+const KNOWN_B = new Set([175, 196, 302, 491, 526, 538, 615, 616, 625, 642, 643])
+
+const SPEC = JSON.parse(
+  readFileSync(new URL('./fixtures/markdown/commonmark-0.31.2.json', import.meta.url), 'utf8'),
+) as SpecExample[]
+
+test('CommonMark 652 条例句：A 档逐条往返（B 档 11 条已登记）', () => {
+  const checked: number[] = []
+  for (const example of SPEC) {
+    if (KNOWN_B.has(example.example)) continue
+    const first = forestOf(example.markdown)
+    const out = markdownOutlineOfRoots(first, { find: noFind })
+    const second = forestOf(out)
+    assert.deepEqual(
+      second.map(project),
+      first.map(project),
+      `例句 ${example.example}（${example.section}）写出的是：${JSON.stringify(out)}`,
+    )
+    checked.push(example.example)
+  }
+  assert.equal(checked.length, SPEC.length - KNOWN_B.size)
+})

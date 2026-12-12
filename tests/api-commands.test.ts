@@ -208,7 +208,10 @@ test('insert：ref 属性 alias 建页并存页 id；空块接管首根', () => 
 
 test('insert：不支持语法原样带出并报 unsupported', () => {
   const { cmds, kb } = setup()
-  const r = cmds.apiInsertMarkdown({ markdown: '| a | b |', parent: { alias: '收件箱' } })
+  const r = cmds.apiInsertMarkdown({
+    markdown: '| a | b |\n| --- | --- |\n| 1 | 2 |',
+    parent: { alias: '收件箱' },
+  })
   assert.equal(r.ok, true)
   if (!r.ok) return
   assert.deepEqual(r.unsupported, ['table'])

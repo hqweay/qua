@@ -1,0 +1,86 @@
+/**
+ * **mdast → Markdown 文本**：书写器只做这一件事。
+ *
+ * 用 `mdast-util-to-markdown` 而不是手拼字符串：转义、围栏长度、列表缩进、
+ * 标记碰撞这些「看起来简单」的规则，手写版本一定会漏（现状就会把普通散文
+ * 里的 `snake_case` 写成斜体）。规范书写器负责文法；映射表负责形状。
+ *
+ * 一个自定义 handler：**外链一律写成 `[文本](<地址>)`**（与旧出口逐字一致）。
+ * 默认 handler 会把「文本＝地址」的链接写成自动链接 `<地址>`，改变复制出去的形状。
+ */
+import { toMarkdown, type Handlers, type Info, type Options, type State } from 'mdast-util-to-markdown'
+import { gfmToMarkdown } from 'mdast-util-gfm'
+import type { Code, Link, Parents, Root } from 'mdast'
+import type { MdRoot } from './decode.ts'
+
+function linkHandler(node: Link, _parent: Parents | undefined, state: State, info: Info): string {
+  const exit = state.enter('link')
+  // 外部链接沿用旧出口的 `<地址>` 形状；块内深链（qua://）旧出口本来就是裸地址
+  const open = /^qua:\/\//.test(node.url) ? '' : '<'
+  const close = open === '<' ? '>' : ''
+  const label = state.containerPhrasing(node, { ...info, before: '[', after: `](${open}` })
+  exit()
+  return `[${label}](${open}${node.url}${close})`
+}
+
+/**
+ * 代码围栏的 info string（语言提示）在模型里是一整格 `_lang`，可能带空格、反斜杠、
+ * 实体（`ruby startline=3`、`foo\+bar`）。规范书写器把空格编码成 `&#x20;`，第二遍
+ * 读回来的语言就变了；这里原样写回，只负责挑一个不与内容冲突的围栏标记。
+ */
+function codeHandler(node: Code, _parent: Parents | undefined, state: State, info: Info): string {
+  const raw = node.value || ''
+  // info 是一整行：模型里可能存进换行（外部写入），围栏里只许单行
+  const lang = (node.lang || '').replace(/[\r\n]+/g, ' ').trim()
+  const marker = lang.includes('`') ? '~' : '`'
+  const streak = Math.max(0, ...(raw.match(marker === '`' ? /`+/g : /~+/g) ?? []).map((run) => run.length))
+  const sequence = marker.repeat(Math.max(3, streak + 1))
+  const tracker = state.createTracker(info)
+  const exit = state.enter('codeFenced')
+  let value = tracker.move(sequence)
+  if (lang !== '') value += tracker.move(lang)
+  value += tracker.move('\n')
+  if (raw !== '') value += tracker.move(raw + '\n')
+  value += tracker.move(sequence)
+  exit()
+  return value
+}
+
+const HANDLERS: Partial<Handlers> = { link: linkHandler, code: codeHandler }
+
+const optionsFor = (tight: boolean): Options => ({
+  bullet: '-',
+  bulletOrdered: '.',
+  emphasis: '*',
+  strong: '*',
+  fence: '`',
+  fences: true,
+  listItemIndent: 'one',
+  rule: '-',
+  ruleRepetition: 3,
+  setext: false,
+  handlers: HANDLERS,
+  extensions: [gfmToMarkdown()],
+  // 紧凑档沿用旧出口的两处间距：分割线后不空行；页标题与描述相邻（`# 页\n描述`）
+  join: tight
+    ? [
+        (left, right, parent) => {
+          if (left.type === 'thematicBreak') return 0
+          if (left.type === 'heading' && right.type === 'paragraph') return 0
+          // 引文里「抬头段 + 紧随列表」同旧出口：列表可以打断段落，不需要空行；
+          // 其余子块之间必须有空行，否则相邻两段读回来会并成一段。
+          if (parent.type === 'blockquote' && left.type === 'paragraph' && right.type === 'list') return 0
+          return undefined
+        },
+      ]
+    : null,
+})
+
+/**
+ * @param tight 紧凑排版（大纲）：分割线后不空行。松排版（文档）保留空行。
+ */
+export function encodeMdast(root: MdRoot, tight: boolean): string {
+  // 封闭子集在结构上是 mdast 的 RootContent；一次边界断言，不散到每个节点
+  const tree = root as unknown as Root
+  return toMarkdown(tree, optionsFor(tight))
+}

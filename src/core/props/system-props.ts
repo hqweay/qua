@@ -43,10 +43,12 @@ import {
   ICON_PROP,
   LANG_PROP,
   LISTS_PROP,
+  START_PROP,
+  STYLE_PROP,
   VIEWS_PROP,
 } from '../model/model.ts'
 import { isAliasesValue } from '../identity/alias.ts'
-import { isAssetAlignValue, isAssetSlotValue, isAssetWidthValue, isCodeTextValue, isColorValue, isDisplayValue, isIconValue, isListsValue } from '../model/model.ts'
+import { isAssetAlignValue, isAssetSlotValue, isAssetWidthValue, isBlockStyle, isCodeTextValue, isColorValue, isDisplayValue, isIconValue, isListsValue } from '../model/model.ts'
 import { TAGS_PROP, isTagRefList } from '../identity/tags.ts'
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
 import { ANNOTATES_PROP, isAnnotatesPairs } from '../relations/annotates.ts'
@@ -111,6 +113,10 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   // 结构槽（model.ts）
   _type: () => true, // 开放：未知 id 读侧降级，写侧不假装认识
   [LANG_PROP]: (v) => typeof v === 'string' && v.trim() !== '',
+  // 行样式：封闭四值。未知值读侧按缺省 ul 画（不判 corrupt、不静默改盘）
+  [STYLE_PROP]: isBlockStyle,
+  // 有序列表起始数：非负整数（只有 ol 的第一项会写；序号本身是位置）
+  [START_PROP]: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0,
   // 引述类型：值域开放（类型记录 id），只挡空值。拼错的 id 由命令层的
   // 「类型存在且未删」闸拦；读侧遇到未知值按缺省画，不静默改盘
   [CALLOUT_PROP]: (v) => typeof v === 'string' && v.trim() !== '',

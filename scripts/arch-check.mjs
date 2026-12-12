@@ -1765,6 +1765,7 @@ function commandDecls() {
     '_type', '_lang', '_callout', '_calloutTypes', '_code', '_asset', '_w', '_align', '_icon', '_color', '_date', '_aliases', '_lists', '_display', '_query', '_views', '_activeView', '_defaultFilter', '_defaultDisplayProps', '_defaultShowPaths', '_defaultGroup',
     '_embed', '_kind', '_format', '_rollup', '_formula', '_target', '_targetProp', '_unit', '_fieldDefs', '_fieldHidden', '_exclusiveTo', '_choices', '_use', '_cardinality', '_ownProps', '_uiPosition', '_default',
     '_belongsTo', '_tags', '_mounts', '_conflicts', '_deletedAt', '_childProps', '_childPropsFollow', '_childPropsForRefs', '_annotates', '_cite', '_refTags', '_refView', '_refDomain', '_representative', '_automation',
+    '_style', '_start',
   ])
   const hits = []
   const unionKeys = new Set()
@@ -1943,6 +1944,8 @@ function commandDecls() {
     'src/core/kb/memory.ts',
     'src/core/storage/db-rows.ts',
     'src/core/model/model.ts',
+    // markdown-it 的 token.content（解析器内部 token），不是 Block 内容
+    'src/core/markdown/decode.ts',
   ])
   const hits = []
   for (const f of codeFiles) {
@@ -1968,7 +1971,7 @@ function commandDecls() {
     title: '内容写入只许走 `writeBlockContent`（anno 区间映射的唯一维护点）',
     method: 'TypeScript AST 找 `.content = …` 赋值，按文件豁免重放／回滚／落盘编码三类恒等式与入口自身',
     scope: `src/**/*.ts ＋ electron/**/*.ts（${codeFiles.length} 个文件，排除白名单）`,
-    whitelist: 'kb/diff.ts（op 重放是恒等式，再映射一次 replay==state 会破）· kb/memory.ts（回滚恢复改前快照，含 annos 一起回）· storage/db-rows.ts（op → 行的编码，写的是 values 不是 Block）· model/model.ts（入口自身）',
+    whitelist: 'kb/diff.ts（op 重放是恒等式，再映射一次 replay==state 会破）· kb/memory.ts（回滚恢复改前快照，含 annos 一起回）· storage/db-rows.ts（op → 行的编码，写的是 values 不是 Block）· model/model.ts（入口自身）· markdown/decode.ts（markdown-it token.content，不是 Block）',
     hits: hits.length,
     detail: hits,
     note: '漏一处内容写入＝anno.range 悄悄漂了且不报错；Esc 取消写回与改选项名两处真绕过已收进唯一入口',

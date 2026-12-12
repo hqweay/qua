@@ -1,0 +1,294 @@
+/**
+ * **Markdown 文本 → mdast**：解析前端只做这一件事。
+ *
+ * 为什么用 markdown-it 而不是手写扫描：手写正则会把 `snake_case_name` 吃成斜体、
+ * 把粗体里的嵌套丢掉——「支持的也会写坏」比「支持得少」更糟。markdown-it 在
+ * CommonMark 652 条例句上与规范输出逐字一致（只差标签间空白）。
+ *
+ * 为什么中间表示是 mdast：书写器与映射表共用同一份节点词汇，一个构造才能
+ * 一行写两个方向。markdown-it 的 token 树与 mdast 一一对应，适配是机械映射。
+ *
+ * ⚠️ **映射表只认这里产出的节点子集**（`MdBlock` / `MdInline`）：新增一种 token
+ * 而不在适配器里处理，会当场抛错，而不是从树里静默消失。
+ */
+import MarkdownIt, { type Token } from 'markdown-it'
+import type {
+  Blockquote,
+  Break,
+  Code,
+  Delete,
+  Emphasis,
+  Heading,
+  Html,
+  Image,
+  InlineCode,
+  Link,
+  List,
+  ListItem,
+  Paragraph,
+  Strong,
+  Table,
+  TableCell,
+  TableRow,
+  Text,
+  ThematicBreak,
+} from 'mdast'
+
+/** 行内节点子集（适配器可能产出的全部） */
+export type MdInline = Text | Emphasis | Strong | Delete | InlineCode | Link | Image | Html | Break
+/** 块级节点子集（适配器可能产出的全部） */
+export type MdBlock = Heading | Paragraph | List | Blockquote | ThematicBreak | Code | Html | Table
+export interface MdRoot {
+  type: 'root'
+  children: MdBlock[]
+}
+
+const MD = new MarkdownIt({ html: true, linkify: false, typographer: false })
+
+/**
+ * 脚注定义 `[^x]: …` 在 CommonMark 里是**链接引用定义**，会被解析器整行吃掉。
+ * 我们还没建模脚注，按「先当文字保留」处理：在 reference 规则之前把这一行截成段落，
+ * 让内容进得来、出得去。引用式链接（`[x]: url`）仍走原规则。
+ */
+MD.block.ruler.before('reference', 'footnote_literal', (state, startLine, _endLine, silent) => {
+  const start = state.bMarks[startLine]! + state.tShift[startLine]!
+  const line = state.src.slice(start, state.eMarks[startLine]!)
+  if (!/^\[\^[^\]]+\]:/.test(line)) return false
+  if (silent) return true
+  state.line = startLine + 1
+  const open = state.push('paragraph_open', 'p', 1)
+  open.map = [startLine, state.line]
+  const inline = state.push('inline', '', 0)
+  inline.content = line
+  inline.map = [startLine, state.line]
+  inline.children = []
+  state.push('paragraph_close', 'p', -1)
+  return true
+})
+
+/** 无节点的分组标记：mdast 的表没有 thead／tbody，第一行就是表头 */
+const GROUP_TOKENS: Readonly<Record<string, true>> = {
+  thead_open: true,
+  thead_close: true,
+  tbody_open: true,
+  tbody_close: true,
+}
+
+/** 解析结果与「下一个还没读的 token 下标」 */
+interface Read<T> {
+  nodes: T[]
+  next: number
+}
+
+const attr = (token: Token, name: string): string | null => {
+  const v = token.attrGet(name)
+  return v === null || v === undefined ? null : String(v)
+}
+
+/** 一组 token（已经过 markdown-it）→ 封闭的 mdast 子集 */
+export function decodeMarkdown(source: string): MdRoot {
+  const tokens = MD.parse(source.replace(/\r\n?/g, '\n'), {})
+  const { nodes } = readBlocks(tokens, 0)
+  return { type: 'root', children: nodes }
+}
+
+/**
+ * 读到容器自己的闭合 token 为止（闭合 token 不消费，由调用方跳过）。
+ * 层级由 token 的 `nesting` 表达，递归结构就是它的形状：不需要类型断言去猜
+ * 「这个栈顶的 children 装的是什么」。
+ */
+function readBlocks(tokens: Token[], start: number): Read<MdBlock> {
+  let i = start
+  const nodes: MdBlock[] = []
+  while (i < tokens.length) {
+    const token = tokens[i]!
+    if (token.nesting === -1) break
+    if (GROUP_TOKENS[token.type]) {
+      i++
+      continue
+    }
+    const read = readBlock(tokens, i)
+    nodes.push(read.node)
+    i = read.next
+  }
+  return { nodes, next: i }
+}
+
+function readBlock(tokens: Token[], i: number): { node: MdBlock; next: number } {
+  const token = tokens[i]!
+  switch (token.type) {
+    case 'heading_open': {
+      const depth = Number(token.tag.slice(1))
+      const inline = tokens[i + 1]
+      const node: Heading = {
+        type: 'heading',
+        depth: headingDepth(depth),
+        children: inline?.type === 'inline' ? readInline(inline.children ?? [], 0).nodes : [],
+      }
+      return { node, next: i + 3 }
+    }
+    case 'paragraph_open': {
+      const inline = tokens[i + 1]
+      const node: Paragraph = {
+        type: 'paragraph',
+        children: inline?.type === 'inline' ? readInline(inline.children ?? [], 0).nodes : [],
+      }
+      return { node, next: i + 3 }
+    }
+    case 'bullet_list_open':
+    case 'ordered_list_open':
+      return readList(tokens, i)
+    case 'blockquote_open': {
+      const inner = readBlocks(tokens, i + 1)
+      const node: Blockquote = { type: 'blockquote', children: inner.nodes }
+      return { node, next: inner.next + 1 }
+    }
+    case 'table_open': {
+      const table = readTable(tokens, i)
+      return { node: table.node, next: table.next }
+    }
+    case 'fence': {
+      // info string 的第一段是语言；后面的参数（`ruby startline=3`）不是模型里的一格
+      const lang = token.info.trim().split(/\s+/)[0] ?? ''
+      const node: Code = { type: 'code', lang: lang === '' ? null : lang, value: token.content.replace(/\n$/, '') }
+      return { node, next: i + 1 }
+    }
+    case 'code_block': {
+      const node: Code = { type: 'code', lang: null, value: token.content.replace(/\n$/, '') }
+      return { node, next: i + 1 }
+    }
+    case 'hr':
+      return { node: { type: 'thematicBreak' }, next: i + 1 }
+    case 'html_block':
+      return { node: { type: 'html', value: token.content.replace(/\n$/, '') }, next: i + 1 }
+    default:
+      throw new Error(`unhandled markdown token: ${token.type}`)
+  }
+}
+
+function headingDepth(n: number): Heading['depth'] {
+  if (n === 1 || n === 2 || n === 3 || n === 4 || n === 5 || n === 6) return n
+  return 1
+}
+
+function readList(tokens: Token[], start: number): { node: List; next: number } {
+  const open = tokens[start]!
+  const ordered = open.type === 'ordered_list_open'
+  const close = ordered ? 'ordered_list_close' : 'bullet_list_close'
+  const children: ListItem[] = []
+  let i = start + 1
+  while (i < tokens.length && tokens[i]!.type !== close) {
+    const token = tokens[i]!
+    if (token.type === 'list_item_open') {
+      const inner = readBlocks(tokens, i + 1)
+      children.push({ type: 'listItem', spread: false, children: inner.nodes })
+      i = inner.next + 1
+      continue
+    }
+    i++
+  }
+  const node: List = { type: 'list', ordered, spread: false, children }
+  if (ordered) {
+    const raw = attr(open, 'start')
+    const n = raw === null ? 1 : Number(raw)
+    if (Number.isInteger(n) && n !== 1) node.start = n
+  }
+  return { node, next: i + 1 }
+}
+
+function readTable(tokens: Token[], start: number): { node: Table; next: number } {
+  const rows: TableRow[] = []
+  let i = start + 1
+  while (i < tokens.length && tokens[i]!.type !== 'table_close') {
+    const token = tokens[i]!
+    if (GROUP_TOKENS[token.type]) {
+      i++
+      continue
+    }
+    if (token.type === 'tr_open') {
+      const cells: TableCell[] = []
+      i++
+      while (i < tokens.length && tokens[i]!.type !== 'tr_close') {
+        const cellToken = tokens[i]!
+        if (cellToken.type === 'th_open' || cellToken.type === 'td_open') {
+          const inline = tokens[i + 1]
+          cells.push({
+            type: 'tableCell',
+            children: inline?.type === 'inline' ? readInline(inline.children ?? [], 0).nodes : [],
+          })
+          i += 3
+          continue
+        }
+        i++
+      }
+      rows.push({ type: 'tableRow', children: cells })
+      i++
+      continue
+    }
+    i++
+  }
+  const node: Table = { type: 'table', children: rows }
+  return { node, next: i + 1 }
+}
+
+/** 读到闭合 token 为止（闭合 token 不消费） */
+function readInline(tokens: Token[], start: number): Read<MdInline> {
+  let i = start
+  const nodes: MdInline[] = []
+  while (i < tokens.length) {
+    const token = tokens[i]!
+    if (token.nesting === -1) break
+    switch (token.type) {
+      case 'text':
+        nodes.push({ type: 'text', value: token.content })
+        i++
+        continue
+      case 'softbreak':
+        nodes.push({ type: 'text', value: '\n' })
+        i++
+        continue
+      case 'hardbreak':
+        nodes.push({ type: 'break' })
+        i++
+        continue
+      case 'code_inline':
+        nodes.push({ type: 'inlineCode', value: token.content.replace(/\n/g, ' ') })
+        i++
+        continue
+      case 'image':
+        nodes.push({ type: 'image', url: attr(token, 'src') ?? '', title: attr(token, 'title'), alt: token.content })
+        i++
+        continue
+      case 'html_inline':
+        nodes.push({ type: 'html', value: token.content })
+        i++
+        continue
+      case 'em_open':
+      case 'strong_open':
+      case 's_open': {
+        const inner = readInline(tokens, i + 1)
+        const children = inner.nodes
+        if (token.type === 'em_open') nodes.push({ type: 'emphasis', children })
+        else if (token.type === 'strong_open') nodes.push({ type: 'strong', children })
+        else nodes.push({ type: 'delete', children })
+        i = inner.next + 1
+        continue
+      }
+      case 'link_open': {
+        const inner = readInline(tokens, i + 1)
+        const node: Link = {
+          type: 'link',
+          url: attr(token, 'href') ?? '',
+          title: attr(token, 'title'),
+          children: inner.nodes,
+        }
+        nodes.push(node)
+        i = inner.next + 1
+        continue
+      }
+      default:
+        throw new Error(`unhandled markdown inline token: ${token.type}`)
+    }
+  }
+  return { nodes, next: i }
+}

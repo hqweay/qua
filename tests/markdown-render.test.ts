@@ -49,26 +49,30 @@ test('outline：页没有别名时标题就是正文，不把同一句写两遍'
   assert.equal(md, '# 只有正文的页')
 })
 
-test('document：只有有子块且有名字的节点成标题；叶子仍是 bullet', () => {
+test('document：标题只由 _style:h 决定，不按「有子块」猜', () => {
   const parent = mkBlock('父节')
   parent.children = [mkBlock('叶子')]
-  const root = page('文档', [parent, mkBlock('独行')])
+  const heading = mkBlock('真标题', { props: { _style: 'h' } })
+  heading.children = [mkBlock('标题下')]
+  const root = page('文档', [parent, mkBlock('独行'), heading])
   const md = markdownDocumentOf(root)
-  assert.match(md, /^## 父节$/m)
-  assert.match(md, /^- 叶子$/m)
+  assert.match(md, /^## 真标题$/m, 'h 样式按位置派生级别（页名 H1，内容从 H2 起）')
+  assert.match(md, /^- 父节$/m, '普通有子块的块仍是列表')
+  assert.match(md, /^  - 叶子$/m)
   assert.match(md, /^- 独行$/m)
-  assert.doesNotMatch(md, /^## 独行$/m, '叶子不因深度变标题')
+  assert.doesNotMatch(md, /^## 父节$/m, '出口不再猜标题')
 })
 
-test('document：第 7 层以后不再发标题（层级用缩进/加粗，不伪造 #######）', () => {
+test('document：标题级别派生且封顶 6 级（不伪造 #######）', () => {
   let leaf: Block = mkBlock('最深处')
   for (let i = 0; i < 7; i++) {
-    const p = mkBlock(`第${i + 1}层`)
+    const p = mkBlock(`第${i + 1}层`, { props: { _style: 'h' } })
     p.children = [leaf]
     leaf = p
   }
   const md = markdownDocumentOf(page('深文档', [leaf]))
   assert.doesNotMatch(md, /^#{7,} /m)
+  assert.match(md, /^###### 第1层$/m, '第 7 个标题按位置会到 8 级，封顶 6 级')
   assert.match(md, /最深处/)
 })
 

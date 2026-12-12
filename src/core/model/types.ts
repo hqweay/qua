@@ -224,6 +224,11 @@ export function setBlockType(b: Block, typeId: string): boolean {
   if (typeId !== CODE_TYPE) delete props._lang
   // 代码文档只对代码骨架有意义；换回普通骨架后它就成了看不见的旧解释
   if (typeId !== CODE_TYPE) delete props._code
+  // 行样式只对正文骨架有意义（引文/代码/图片的抬头不是「兄弟里的一行」）
+  if (typeId !== DEFAULT_BLOCK_TYPE) {
+    delete props._style
+    delete props._start
+  }
   // 图片块的身体同理：换走以后那份 hash 没有落点，留着就是一份没人读的旧解释
   if (typeId !== ASSET_TYPE) delete props[ASSET_PROP]
   // 尺寸/对齐只对图片块有意义：换走之后它们不再有读者
