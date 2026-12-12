@@ -872,15 +872,20 @@ await check('T3b 顶栏只放窗口级控件：格式仍在划选气泡，皮肤
   const idle = await page.evaluate(() => document.querySelectorAll('.selbar').length)
   assert(idle === 0, '光标态不该有划选气泡')
 
-  // ③ 选中一段文本：气泡浮出，格式按钮齐；点「加粗」真的加粗，且**选区保住**（否则取消不了）
+  // ③ 选中一段文本：按住 Shift 期间不弹，松手才浮出；格式按钮齐；
+  //    点「加粗」真的加粗，且**选区保住**（否则取消不了）
   // ⚠️ 光标先落进**有正文**的块（首行是页块自己，正文非空；紧随其后的子块也可以）
   await page.evaluate(() => {
     const rows = [...document.querySelectorAll('#editor .blk')]
     const target = rows.find((el) => (el.querySelector('.tx')?.textContent ?? '').length >= 2)
     if (target) window.__qua.focusBlock(target.dataset.blockId, target.querySelector('.tx').textContent.length)
   })
-  await page.keyboard.press('Shift+ArrowLeft')
-  await page.keyboard.press('Shift+ArrowLeft')
+  await page.keyboard.down('Shift')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowLeft')
+  const during = await page.evaluate(() => document.querySelectorAll('.selbar').length)
+  assert(during === 0, `Shift 还按着时选区在变，气泡不该抢先浮出：${during}`)
+  await page.keyboard.up('Shift')
   await page.waitForFunction(() => document.querySelectorAll('.selbar').length === 1, null, { timeout: 2000 })
   const btns = await page.evaluate(() => [...document.querySelectorAll('.selbar .sel-btn')].map((b) => b.dataset.command))
   assert(btns.includes('core.anno/toggle-bold'), `气泡里应有加粗：${JSON.stringify(btns)}`)
@@ -914,6 +919,37 @@ await check('T3b 顶栏只放窗口级控件：格式仍在划选气泡，皮肤
 
   await ctx.close()
   return `顶部一条贯通顶栏（无工具栏/调试开关）；选中 ${after.selText.length} 字 → 气泡 ${btns.length} 颗 → 加粗后选区保住、气泡退场`
+})
+
+await check('T3b-1 划选气泡等松手才浮出：拖选中不画，mouseup 后落位', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const drag = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('#editor .blk')].find((e) => {
+      const tx = e.querySelector('.tx')
+      return tx && !tx.querySelector('.atom-label') && (tx.textContent ?? '').length >= 8
+    })
+    if (!el) return null
+    window.__qua.focusBlock(el.dataset.blockId, 0)
+    const r = el.querySelector('.tx').getBoundingClientRect()
+    return { from: r.left + 2, to: r.left + Math.min(60, r.width - 4), y: r.top + r.height / 2 }
+  })
+  assert(drag, '前置：要有一段可拖选的纯文本')
+
+  await page.mouse.move(drag.from, drag.y)
+  await page.mouse.down()
+  await page.mouse.move(drag.to, drag.y, { steps: 8 })
+  const during = await page.evaluate(() => ({
+    selected: (document.getSelection()?.toString() ?? '').length,
+    bars: document.querySelectorAll('.selbar').length,
+  }))
+  assert(during.selected > 0, `前置：拖动应已选出文字：${JSON.stringify(during)}`)
+  assert(during.bars === 0, `还没松手，气泡不该抢先浮出：${JSON.stringify(during)}`)
+
+  await page.mouse.up()
+  await page.waitForFunction(() => document.querySelectorAll('.selbar').length === 1, null, { timeout: 2000 })
+  await ctx.close()
+  return '鼠标拖选：拖动途中没有气泡，mouseup 后才落位'
 })
 
 await check('T3c 主题三档在调试菜单：点得到、改得动；顶栏不因此多出第二条（皮肤已删）', async () => {

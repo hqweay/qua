@@ -322,6 +322,18 @@ export const BLOCK_MENU_WIDTH = 320
 /** 一次打开型事件的分派身份：种类＋该事件的时间戳（同一事件内各 handler 的 `timeStamp` 相同） */
 type OpenDispatch = { kind: 'pointerdown' | 'click' | 'contextmenu'; stamp: number }
 
+/** 划选气泡的一次请求；手势期间暂存最新一份，松手后一次落位 */
+interface SelectionBarOpts {
+  rows: Row[]
+  anchor: DOMRect | null
+  activeMarks: Set<string>
+  /** 当前展开的值轴（null ＝ 只画主条）；状态由装配层持有，气泡只负责画 */
+  expandedAxis: ColorAxis | null
+  /** 最近自定义色（设备态，与块脸/图标选择器同一份账本）：展开轴里的快捷段 */
+  recentColors?: readonly string[]
+  onPick: (row: Row) => void
+}
+
 export class Layers {
   /** 菜单栈：root 在 0，级联子面板依次追加；下钻呈现时祖先面板只是 hidden */
   private levels: MenuLevel[] = []
@@ -410,6 +422,10 @@ export class Layers {
   private selEl: HTMLElement | null = null
   /** 这一条气泡归哪个面（编辑器／阅读面）；关闭只关自己那条 */
   private readonly selOwner = new SelectionBarOwner()
+  /** 正在划选（指针按下 / 选择键按住）：只暂存请求，松开才落位 */
+  private selPointerDown = false
+  private selKeyGesture = false
+  private selPending: { owner: string; opts: SelectionBarOpts } | null = null
   /**
    * 一次「选中行 → 同步开下一问」的窗口（见 `pickActive`）。
    * 窗口里开的菜单是下钻，不重播入场动画。
@@ -429,6 +445,7 @@ export class Layers {
 
   constructor(isMac: () => boolean) {
     this.isMac = isMac
+    this.bindSelectionGesture()
     /**
      * 打开型事件的分派身份：捕获先置位（目标 handler 里调 `openMenu` 时能认出是哪一次
      * 事件开的），同事件的 document 冒泡尾清除（清除监听注册在下方关闭 handler 之后，
@@ -1331,6 +1348,84 @@ export class Layers {
   /* -------------------------------------------------------- 划选气泡 */
 
   /**
+   * 划选气泡的**出手时机**：选区还在变动时不画，指针抬起 / 选择键抬起才画。
+   *
+   * `selectionchange` 在拖动中每帧都发，照单落位会让气泡跟着手指跑、反复重建。
+   * 这里只挡「画」：请求仍逐帧覆盖成最新一份，松手后一次落位到最终选区。
+   */
+  private bindSelectionGesture(): void {
+    document.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (e.button !== 0) return
+        const t = e.target
+        // 点气泡自己（改格式／展开色轴）不是新的一次划选
+        if (t instanceof Node && this.selEl?.contains(t)) return
+        this.selPointerDown = true
+      },
+      true,
+    )
+    const releasePointer = (): void => {
+      if (!this.selPointerDown) return
+      this.selPointerDown = false
+      this.scheduleSelectionBarFlush()
+    }
+    // 原生拖拽会收走指针：pointerup 不来，pointercancel / dragend 兜底
+    window.addEventListener('pointerup', releasePointer, true)
+    window.addEventListener('pointercancel', releasePointer, true)
+    window.addEventListener('dragend', releasePointer, true)
+    document.addEventListener(
+      'keydown',
+      (e) => {
+        const k = e.key
+        if (
+          k === 'Shift' ||
+          k.startsWith('Arrow') ||
+          k === 'Home' ||
+          k === 'End' ||
+          k === 'PageUp' ||
+          k === 'PageDown' ||
+          ((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'a')
+        ) {
+          this.selKeyGesture = true
+        }
+      },
+      true,
+    )
+    document.addEventListener(
+      'keyup',
+      (e) => {
+        // Shift 还按着 = 键盘选区还在继续，等它抬起才收口
+        if (!this.selKeyGesture || e.shiftKey) return
+        this.selKeyGesture = false
+        this.scheduleSelectionBarFlush()
+      },
+      true,
+    )
+    window.addEventListener('blur', () => {
+      this.selPointerDown = false
+      this.selKeyGesture = false
+      this.scheduleSelectionBarFlush()
+    })
+  }
+
+  private selectionGestureActive(): boolean {
+    return this.selPointerDown || this.selKeyGesture
+  }
+
+  /** 松手后再画：推到下一拍，让同一手势里的 mouseup / click 先走完 */
+  private scheduleSelectionBarFlush(): void {
+    if (this.selectionGestureActive()) return
+    window.setTimeout(() => {
+      if (this.selectionGestureActive()) return
+      const pending = this.selPending
+      if (!pending) return
+      this.selPending = null
+      this.paintSelectionBar(pending.owner, pending.opts)
+    }, 0)
+  }
+
+  /**
    * 划选气泡：**选中一段文本时浮出，选区塌了就自己消失**（替代顶部工具栏）。
    *
    * 三条与菜单不同的纪律（都来自"选区很脆"这件事）：
@@ -1343,19 +1438,20 @@ export class Layers {
    * （仍是同一时刻一条），但关闭只关自己那条 —— 两个面各自的 selectionchange
    * 不会互相拆台。
    */
-  openSelectionBar(
-    owner: string,
-    o: {
-      rows: Row[]
-      anchor: DOMRect | null
-      activeMarks: Set<string>
-      /** 当前展开的值轴（null ＝ 只画主条）；状态由装配层持有，气泡只负责画 */
-      expandedAxis: ColorAxis | null
-      /** 最近自定义色（设备态，与块脸/图标选择器同一份账本）：展开轴里的快捷段 */
-      recentColors?: readonly string[]
-      onPick: (row: Row) => void
-    },
-  ): void {
+  openSelectionBar(owner: string, o: SelectionBarOpts): void {
+    if (this.selectionGestureActive()) {
+      this.selPending = { owner, opts: o }
+      // 旧气泡指向上一次的选区；手势期间先撤掉，别让它悬在半空
+      this.selEl?.remove()
+      this.selEl = null
+      return
+    }
+    this.selPending = null
+    this.paintSelectionBar(owner, o)
+  }
+
+  /** 真正落位：`openSelectionBar` 与手势结束后取出的暂存请求共用这一条 */
+  private paintSelectionBar(owner: string, o: SelectionBarOpts): void {
     this.selOwner.claim(owner)
     const box = document.createElement('div')
     box.className = 'selbar'
@@ -1598,6 +1694,7 @@ export class Layers {
    * 而那正是所有权要禁掉的事——让类型检查先拦下来。
    */
   closeSelectionBar(owner: string): void {
+    if (this.selPending?.owner === owner) this.selPending = null
     if (!this.selOwner.release(owner)) return
     this.selEl?.remove()
     this.selEl = null
@@ -2034,6 +2131,7 @@ export class Layers {
     this.closeMenu()
     this.closePopover()
     this.closeDrawer()
+    this.selPending = null
     // 「关掉所有浮层」不是某个面在说话：强制释放这条唯一的所有权
     if (this.selOwner.release()) {
       this.selEl?.remove()
