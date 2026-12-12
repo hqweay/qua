@@ -13,7 +13,7 @@ import { pagePickerRows } from '../../app/retrieval/mention-rows.ts'
 import { selectionRefRows } from '../../app/retrieval/selection-ref-rows.ts'
 import { resolveBindings, type Binding } from '../../core/infra/bindings.ts'
 import { type ActsOn, type MenuRequest, type MenuTarget, type Registry } from '../../core/commands/index.ts'
-import { blockMenuCtxOf, findInForest, inboundRefCount, type ColorAxis, type CtxKeys, type TriggerChar } from '../../core/index.ts'
+import { blockMenuCtxOf, findInForest, headingLevelAt, inboundRefCount, type ColorAxis, type CtxKeys, type TriggerChar } from '../../core/index.ts'
 import { markCurrentShapeRows } from '../retrieval/menu-shape.ts'
 import { projectManualAutomations, type AutomationEntry } from '../../core/automation/projection.ts'
 import { Layers } from '../../ui/overlay/layers.ts'
@@ -857,9 +857,11 @@ function showMenu(req: MenuRequest): void {
           (b) => rowAllowed(b, surface) && !(b.command && omitted.has(b.command)),
         )
         const targetBlock = req.target?.blockId ? kb.get(req.target.blockId) : undefined
+        const headingLevel = targetBlock ? headingLevelAt({ roots: [...kb.roots()] }, targetBlock.id) : undefined
         return markCurrentShapeRows(
           rowsFromBindings(sub, keyHints()).map((r) => stampTarget({ ...r, hint: r.hint ?? '' }, req.target)),
           targetBlock,
+          headingLevel,
         )
       },
       onPick: (row) => {

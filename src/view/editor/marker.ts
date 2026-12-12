@@ -70,15 +70,16 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
     marker.dataset.dragFor = o.targetId
   }
   /**
-   * **有序列表：槽里画现算序号**，不画脸。颜色仍取身份色（涂料不是形状），
-   * 但不画 ≥2 色环——环是圆点专属，套在数字外面读成一枚徽章。
+   * **有序列表/段落/标题：槽里写文字**，不画脸。文字是这一行的样式图例
+   * （`1.`／`¶`／`H2`），颜色仍取身份色（涂料不是形状），但不画 ≥2 色环——
+   * 环是圆点专属，套在文字外面读成一枚徽章。
    */
   if (o.markerText !== undefined) {
-    marker.classList.add('marker-numbered')
-    const num = document.createElement('span')
-    num.className = 'marker-num'
-    num.textContent = o.markerText
-    marker.appendChild(num)
+    marker.classList.add('marker-text')
+    const text = document.createElement('span')
+    text.className = 'marker-mark'
+    text.textContent = o.markerText
+    marker.appendChild(text)
     const idc = colorOfByFind(b, o.find)
     const dot = identityDotColor(idc)
     if (dot !== undefined) marker.style.setProperty('--identity-c', dot)

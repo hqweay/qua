@@ -44,6 +44,7 @@ import {
   mergeTagOrder,
   primaryAliasOf,
   prop,
+  rowMarkerTextOf,
   styleOf,
   resolveEmbed,
   tagIdsOf,
@@ -1024,6 +1025,7 @@ export function makeBlockEl(
   const rowStyle = r.style ?? styleOf(b)
   const headingLevel = rowStyle === 'h' ? Math.max(1, r.headingLevel ?? 1) : 0
   const listNumber = rowStyle === 'ol' ? r.listNumber : undefined
+  const markerText = rowMarkerTextOf({ style: rowStyle, headingLevel, listNumber: listNumber ?? 0 })
   const folded = opts.folded?.[b.id] === true
   /**
    * **身体自己收起来了没有**（第二张表 `bodyFolded`）。
@@ -1452,8 +1454,8 @@ export function makeBlockEl(
         find: opts.find,
         targetId: markerTargetId,
         handle: true,
-        // 有序列表：块标槽里画现算序号（`_style:'ol'` 且这一行有派生编号时）
-        ...(listNumber !== undefined ? { markerText: `${listNumber}.` } : {}),
+        // 行样式图例：ol 序号／p ¶／h Hn；ul 不给文字（默认圆点）
+        ...(markerText !== undefined ? { markerText } : {}),
         // 投影行：脸取源（宿主块只是「谁的又一次露面」），见 `marker.ts` 的 `source`
         ...(embedChrome === 'sourceMarker' && embedRes?.status === 'ok' ? { source: embedRes.target } : {}),
       }),

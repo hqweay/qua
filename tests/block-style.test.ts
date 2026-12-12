@@ -15,6 +15,7 @@ import {
   dropMove,
   indentMove,
   mkBlock,
+  rowMarkerTextOf,
   rowStyleMetaOf,
   setBlockStyle,
   startOf,
@@ -150,6 +151,15 @@ test('rowStyleMetaOf：单行兜底与先序结果一致', () => {
   assert.deepEqual(rowStyleMetaOf(doc, h2.id), { style: 'h', headingLevel: 2, listNumber: 0 })
   assert.deepEqual(rowStyleMetaOf(doc, ol.children[0]!.id), { style: 'h', headingLevel: 1, listNumber: 0 })
   assert.deepEqual(rowStyleMetaOf(doc, ol.id), { style: 'ol', headingLevel: 0, listNumber: 7 })
+})
+
+test('rowMarkerTextOf：ul 圆点、ol 序号、p ¶、h Hn', () => {
+  assert.equal(rowMarkerTextOf({ style: 'ul', headingLevel: 0, listNumber: 0 }), undefined)
+  assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 3 }), '3.')
+  assert.equal(rowMarkerTextOf({ style: 'p', headingLevel: 0, listNumber: 0 }), '¶')
+  assert.equal(rowMarkerTextOf({ style: 'h', headingLevel: 2, listNumber: 0 }), 'H2')
+  assert.equal(rowMarkerTextOf({ style: 'h', headingLevel: 0, listNumber: 0 }), 'H1', '级别至少 1')
+  assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 0 }), undefined, '拿不到序号时退回圆点')
 })
 
 test('p 叶子闸：缩进到 p 下与拖进 p 都拒绝（core 判据）', () => {

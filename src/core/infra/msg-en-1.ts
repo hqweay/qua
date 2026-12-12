@@ -565,7 +565,7 @@ export const EN1 = {
   'cmd.block.style-ol': 'Numbered',
   'cmd.block.style-h': 'Heading',
   'cmd.block.to-document': 'Turn into document (this level)',
-  'ui.style.headingLevelMismatch': 'Hash marks only mean “this line is a heading”; its level comes from position (currently H{level}).',
+  'ui.style.headingLevelMismatch': 'Hash marks only mean “this line is a heading”; its level comes from position (currently H{level}). To change it, indent this block under the matching heading.',
   'ui.style.paragraphParentTitle': 'A paragraph cannot have child blocks',
   'ui.style.paragraphParentBody': 'Turn it into a list item first, then continue.',
   'ui.style.paragraphParentConfirm': 'Turn into list item and continue',

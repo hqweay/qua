@@ -18,26 +18,35 @@ const rows = (): Row[] => [
   { id: 'style-h', label: '标题', command: 'core.block/set-style', args: { style: 'h' } },
 ]
 
-const checked = (out: Row[]): string[] => out.filter((r) => r.hint === '✓').map((r) => r.label)
+const checked = (out: Row[]): string[] => out.filter((r) => r.hint?.startsWith('✓')).map((r) => r.label)
+const hintOf = (out: Row[], label: string): string | undefined => out.find((r) => r.label === label)?.hint
 
-test('正文块 ＋ 段落：两轴同时有勾', () => {
+test('正文块 ＋ 段落：两轴同时有勾；标题行预告派生级别', () => {
   const b = mkBlock('x', { props: { _style: 'p' } })
-  assert.deepEqual(checked(markCurrentShapeRows(rows(), b)), ['正文块', '段落'])
+  const out = markCurrentShapeRows(rows(), b, 2)
+  assert.deepEqual(checked(out), ['正文块', '段落'])
+  assert.equal(hintOf(out, '标题'), 'H2', '转换前就报会落到 H 几')
 })
 
 test('缺省大纲块：正文块 ＋ 项目符号（缺省 ul 也算当前）', () => {
   const b = mkBlock('x')
-  assert.deepEqual(checked(markCurrentShapeRows(rows(), b)), ['正文块', '项目符号'])
+  const out = markCurrentShapeRows(rows(), b, 1)
+  assert.deepEqual(checked(out), ['正文块', '项目符号'])
+  assert.equal(hintOf(out, '标题'), 'H1')
 })
 
-test('标题：正文块 ＋ 标题', () => {
+test('标题：正文块 ＋ 标题，并显示派生级别', () => {
   const b = mkBlock('x', { props: { _style: 'h' } })
-  assert.deepEqual(checked(markCurrentShapeRows(rows(), b)), ['正文块', '标题'])
+  const out = markCurrentShapeRows(rows(), b, 3)
+  assert.deepEqual(checked(out), ['正文块', '标题'])
+  assert.equal(hintOf(out, '标题'), '✓ H3')
 })
 
 test('代码块：只勾块类型，行样式不表态', () => {
   const b = mkBlock('x', { props: { _type: 'core/code' } })
-  assert.deepEqual(checked(markCurrentShapeRows(rows(), b)), ['代码块'])
+  const out = markCurrentShapeRows(rows(), b, 2)
+  assert.deepEqual(checked(out), ['代码块'])
+  assert.equal(hintOf(out, '标题'), undefined)
 })
 
 test('没有目标块：一行都不勾（不猜）', () => {

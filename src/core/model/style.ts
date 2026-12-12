@@ -170,6 +170,26 @@ export interface RowStyleMeta {
 }
 
 /**
+ * **gutter 里那个槽写什么**：`ul` 用圆点（不写文字）、`ol` 写序号、`p` 写段落记号、
+ * `h` 写派生级别 `H1`…`H6`。
+ *
+ * 这是**大纲的行样式图例**：段落与项目符号靠 `¶`/`•` 分开，标题级别常显，
+ * 用户不用打开菜单也能看到「级别由位置派生」。`undefined` ＝ 画默认圆点。
+ */
+export function rowMarkerTextOf(meta: Pick<RowStyleMeta, 'style' | 'headingLevel' | 'listNumber'>): string | undefined {
+  switch (meta.style) {
+    case 'ol':
+      return meta.listNumber > 0 ? `${meta.listNumber}.` : undefined
+    case 'p':
+      return '¶'
+    case 'h':
+      return `H${Math.max(1, meta.headingLevel)}`
+    case 'ul':
+      return undefined
+  }
+}
+
+/**
  * 单行回溯版（渲染兜底用：`renderBlock` 拿到一行不在当前可见行里时）。
  *
  * 全量渲染不要用它——`visibleRows` 已经用一趟先序把级别与编号算完；

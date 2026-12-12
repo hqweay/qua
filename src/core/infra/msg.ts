@@ -2583,7 +2583,7 @@ export const MSG = {
   'ui.deepLink.badUrl': '这个块链接的地址不对，打不开',
   'ui.deepLink.libraryMissing': '这个块所在的库还没加入——先加入它所在的库，再点链接',
   'ui.toast.blockLinkMissing': '链接指向的块不在这个库里（可能已删除或还没同步到）',
-  'ui.style.headingLevelMismatch': '井号数只表示标题；级别由位置决定（当前 H{level}）',
+  'ui.style.headingLevelMismatch': '井号数只表示标题；级别由位置决定（当前 H{level}）。要改级别，把这一块缩进到相应标题下。',
   'ui.style.paragraphParentTitle': '段落不能有子块',
   'ui.style.paragraphParentBody': '先把它转为列表项，再继续。',
   'ui.style.paragraphParentConfirm': '转为列表项并继续',

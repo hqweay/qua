@@ -562,29 +562,16 @@
   opacity: var(--ui-soft);
 }
 /*
- * **段落与标题：块标悬停才现**。常驻的圆点会把 p/h 读成列表项；但块标仍是
- * 聚焦/拖拽入口，所以用 opacity 藏（仍占列、仍可命中），不用 display:none。
- * 聚焦该行时也显形：键盘用户不该靠 mouseover 才能看见把手。
+ * **大纲里块标常显，样式由槽里的文字回答**：`ul` 圆点、`ol` 序号、`p` 的 `¶`、
+ * `h` 的 `H1…H6`。段落与项目符号靠不同记号分开，标题级别常显——不靠悬停才发现。
+ *
+ * 文档模式（S3）才把 `p`/`h` 的块标改成悬停才现（阅读面不摆结构 chrome）；
+ * 届时用 `[data-presentation='document']` 收窄，不要在这里全局隐藏。
  */
-.blk[data-style='p'] > .left > .marker,
-.blk[data-style='h'] > .left > .marker {
-  opacity: 0;
-  transition: opacity 120ms ease;
-}
-.blk[data-style='p']:hover > .left > .marker,
-.blk[data-style='p']:focus-within > .left > .marker,
-.blk[data-style='h']:hover > .left > .marker,
-.blk[data-style='h']:focus-within > .left > .marker {
-  opacity: 1;
-}
-/*
- * **有序列表：块标槽里是现算序号，不是圆点**。序号是这一行在兄弟里的位置，
- * 必须常驻（编号消失就分不出 ul/ol）；悬停时让位给抓手，与圆点同一套手势。
- */
-.marker.marker-numbered::before {
+.marker.marker-text::before {
   display: none;
 }
-.marker.marker-numbered .marker-num {
+.marker.marker-text .marker-mark {
   position: relative;
   z-index: var(--ui-z-rail);
   font-size: var(--ui-fs-xs);
@@ -594,13 +581,15 @@
   color: var(--identity-c, var(--ui-text-secondary));
   transition: opacity 120ms ease;
 }
-.marker.marker-numbered:hover .marker-num {
+/* 标题级别是结构信号：比段落记号再重一档，仍与正文同一条基线 */
+.blk[data-style='h'] .marker.marker-text .marker-mark {
+  font-weight: 600;
+}
+.marker.marker-text:hover .marker-mark {
   opacity: 0;
 }
 @media (prefers-reduced-motion: reduce) {
-  .blk[data-style='p'] > .left > .marker,
-  .blk[data-style='h'] > .left > .marker,
-  .marker.marker-numbered .marker-num,
+  .marker.marker-text .marker-mark,
   .marker::before,
   .marker .grip,
   .marker::after {
