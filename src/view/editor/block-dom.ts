@@ -1499,8 +1499,6 @@ export function makeBlockEl(
       handle: true,
       // 行样式图例：ol 序号／p ¶／h Hn；ul 不给文字（默认圆点）
       ...(markerText !== undefined ? { markerText } : {}),
-      // 编号右缘贴正文制表位（多位数也不推进正文）
-      ...(rowStyle === 'ol' ? { markerTextEnd: true } : {}),
       // 投影行：脸取源（宿主块只是「谁的又一次露面」），见 `marker.ts` 的 `source`
       ...(embedChrome === 'sourceMarker' && embedRes?.status === 'ok' ? { source: embedRes.target } : {}),
     })

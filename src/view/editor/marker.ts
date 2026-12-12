@@ -52,11 +52,6 @@ export interface MarkerOpts {
    * 编号是这一行在兄弟里的位置，比脸更该常驻。
    */
   markerText?: string
-  /**
-   * **文字右对齐**：编号右缘贴正文起点（制表位），多位数也不会把句点推进正文；
-   * 普通 `¶`／`H2` 居中即可。
-   */
-  markerTextEnd?: boolean
 }
 
 export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
@@ -81,7 +76,6 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
    */
   if (o.markerText !== undefined) {
     marker.classList.add('marker-text')
-    if (o.markerTextEnd === true) marker.classList.add('marker-text-end')
     const text = document.createElement('span')
     text.className = 'marker-mark'
     text.textContent = o.markerText

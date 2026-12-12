@@ -571,6 +571,11 @@
 .marker.marker-text::before {
   display: none;
 }
+/*
+ * **编号是块标的脸**：和圆点／结构图标／悬停 halo／抓手共用槽中心 ⇒ 必须居中。
+ * 多位数向两侧对称溢出（不为右缘牺牲列对齐）：2 位以内都装得下，3–4 位是罕见规模，
+ * 宁可两边各溢一点，也不让编号脱离块标列。
+ */
 .marker.marker-text .marker-mark {
   position: relative;
   z-index: var(--ui-z-rail);
@@ -580,14 +585,6 @@
   white-space: nowrap;
   color: var(--identity-c, var(--ui-text-secondary));
   transition: opacity 120ms ease;
-}
-/*
- * **编号右缘贴正文制表位**：`1.`／`10.`／`100.` 的句点落在同一条竖线上。
- * gutter 只写同级序号（层级由缩进与导轨承担）⇒ 编号始终在块标槽附近，
- * 不进入缩进栈、不与祖先导轨抢位，也就不需要裁切或羽化。
- */
-.marker.marker-text-end {
-  justify-content: flex-end;
 }
 /* 标题级别是结构信号：比段落记号再重一档，仍与正文同一条基线 */
 .blk[data-style='h'] .marker.marker-text .marker-mark {
