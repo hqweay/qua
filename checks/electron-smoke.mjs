@@ -2498,6 +2498,65 @@ await check('E20 移动后立刻刷新不丢：Tab 缩进后不等防抖直接 r
   return `Tab ${pick.depth}→${depthAfterTab}，立刻刷新后仍在 ${depthAfterReload}（没回滚）`
 })
 
+/* ═══════════════════════════════════════════════════ E21 折叠后立刻刷新不丢 */
+
+await check('E21 折叠后立刻刷新不丢：只有设备态未落（折叠表在库 settings 里）时 beforeunload 也应被拦下', async () => {
+  const { app, page } = await launch('fold-then-reload')
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+  await page.waitForTimeout(500)
+  // 先落完首笔 genesis（真实编辑一笔并等过防抖+链路），否则未落判据会被 genesis 掩盖、
+  // 测不出「只有设备态未落」这一格
+  await page.evaluate(() => window.__qua.focusBlock(window.__qua.blocks()[0].id, 0))
+  await page.keyboard.type('x')
+  await page.waitForTimeout(1800)
+  const pick = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#editor .blk')]
+    for (let i = 0; i + 1 < rows.length; i++) {
+      const row = rows[i]
+      if (!row.querySelector('.fold')) continue
+      if (Number(rows[i + 1].dataset.depth) > Number(row.dataset.depth)) {
+        return { id: row.dataset.blockId, folded: row.dataset.collapsed ?? '' }
+      }
+    }
+    return null
+  })
+  assert(pick, '前置：第一页里要有「带子行、带折叠键」的块')
+  assert(pick.folded !== '1', '前置：目标块初始应是展开的')
+  // 走命令面折叠自己（导轨点击要量命中区、且 headless 里点位不稳；折的是同一份 folded 状态）
+  await page.evaluate((id) => window.__qua.invoke('core.editor/toggle-collapse', { blockId: id }), pick.id)
+  await page.waitForTimeout(60)
+  const foldedNow = await page.evaluate(
+    (id) => document.querySelector(`#editor .blk[data-block-id="${id}"]`)?.dataset.collapsed ?? '',
+    pick.id,
+  )
+  assert(foldedNow === '1', `点折叠键应收起目标块（data-collapsed=${JSON.stringify(foldedNow)}）`)
+  // 同 E20 的机制钉：折叠只动设备态（跟库走的那份在 settings 表，不进 KB op），
+  // 未落判据必须把它也算上，否则纯折叠的刷新直接放行、折叠回滚。
+  const navigated = page.waitForEvent('load', { timeout: 10000 }).then(() => true, () => false)
+  const prevented = await page.evaluate(() => {
+    const e = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(e)
+    return e.defaultPrevented
+  })
+  assert(prevented, '只有折叠未落时 beforeunload 也应被拦下（跟库走的视图状态同样会丢）——实际直接放行')
+  assert(await navigated, '被拦下后应由拦截方在落盘完成后自己发起刷新（10s 内没等到）')
+  await page.waitForFunction(() => Boolean(window.__qua))
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.waitForTimeout(800)
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+  await page.waitForTimeout(500)
+  // 断言读折叠表本身（落盘的事实）：行上的 data-collapsed 要等子行装载完才画，
+  // 拿它断言量的是装载时机不是持久化（探针实测：表已含、行未画）。
+  const foldedAfter = await page.evaluate(
+    (id) => Object.keys(window.__qua.__editor.doc.folded ?? {}).includes(id),
+    pick.id,
+  )
+  assert(foldedAfter, '刷新后折叠表里没有目标块 —— 设备态那批没落盘')
+  await app.close()
+  return '折叠后立刻刷新，块仍收起（设备态未落也拦得住）'
+})
+
 /* ═══════════════════════════════════════════════════ 汇总 */
 const passed = results.filter((r) => r.ok).length
 log(`\n${passed}/${results.length} 通过\n`)

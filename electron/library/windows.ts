@@ -67,8 +67,12 @@ import { isCandidatePlan } from '../../src/core/storage/library-reads.ts'
 import { isDerivedPath, isDerivedPlan, type DerivedPlan } from '../../src/core/storage/derived-plans.ts'
 import { S3_FIELDS, type S3Values } from '../../src/core/sync/s3-config.ts'
 
-/** 关窗握手等 renderer 回话的上限。超时就强关——卡住比丢一句话更糟。 */
-const CLOSE_ACK_TIMEOUT_MS = 1500
+/**
+ * 关窗握手等 renderer 回话的上限。超时就强关——卡住比丢一句话更糟。
+ * 1.5s 是拿短链路标的：冷启动首笔（含分词器预热）或队列忙时一条落盘链可达数秒，
+ * 超时强关等于关窗丢最后一批——与「不动就丢」同罪，放宽到 3s（只有真在落盘时才等满）。
+ */
+const CLOSE_ACK_TIMEOUT_MS = 3000
 
 /** 读一个库设置（`settings` 表里的一行；没有／读不了 ⇒ `null`） */
 function readSetting(session: RepoSession, key: string): string | null {

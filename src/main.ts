@@ -5738,9 +5738,11 @@ document.addEventListener(
  */
 let reloadGuard = false
 window.addEventListener('beforeunload', (e) => {
+  // 先判「有没有未落的」再动手发：发出去本身会把在途标志点亮，先发后判会拦下每一次空刷新
+  const pending = !reloadGuard && Boolean(LIBRARY_BRIDGE) && hasPendingSave()
   saveNow()
   saveDeviceNow()
-  if (reloadGuard || !LIBRARY_BRIDGE || !hasPendingSave()) return
+  if (!pending) return
   e.preventDefault()
   e.returnValue = ''
   reloadGuard = true

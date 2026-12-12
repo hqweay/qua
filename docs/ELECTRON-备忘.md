@@ -567,6 +567,19 @@ Qua/
 而断链**不报错**，只在下次装载时把顺序排错。落库层为此有一个 `relink` 动作（两条语句），
 且它必须排在「写我自己那一行」**之前**（第一条要读改之前的前驱）。
 
+**刷新（⌘R）没有关窗握手，落盘链会被卸载打断（实测）**：Electron 没有
+`webContents` 的 `beforeunload` 事件（类型层也无此成员，别在主进程找它）；
+关窗有主进程 `close` 握手等 ack，刷新只有渲染层 DOM `beforeunload`。桌面落盘链是
+「250ms 防抖 → 派生规划读库 → FTS 规划 → IPC 写入」一串 `await`，`beforeunload`
+里那句不等结果的 `saveNow()` 等不到它跑完就被卸载杀掉——实测：Tab 缩进后立刻刷新、
+以及等过防抖 400ms 后再刷新，整批 op 都没出门，刷新后块回原位。修法在渲染层：
+桌面桥在场且确有未落批次时，于 `beforeunload` 里 `preventDefault()` 并显式写
+`returnValue` 拦下卸载，等 `flushSave` 落完自己再 `location.reload()`（第二次由
+guard 放行；主进程未注册 `will-prevent-unload` 处理时，默认即阻止卸载）。网页版
+同步写盘（localStorage）不需要这一关。判定钉在 Electron 冒烟 E20：同步派发
+`beforeunload` 后断言它被拦下且随后自刷新——直接拿「立刻 reload 后看深度」当断言
+是竞态（链赢过卸载就绿、量的是运气），撤修复后偶绿，不可当钉子。
+
 ## ⑦ 明确没做 / 没验（别当成做过了）
 
 - **没做**：`utilityProcess` 内核、插件宿主、把 CM6 当主编辑器（现在只在代码块里当编辑岛）、虚拟化滚动联动（这是另外几条线）。

@@ -401,13 +401,20 @@ export function setupPersistence(deps: PersistenceDeps) {
    * ⚠️ 不受 `readOnly` 管：只读态保护的是**库的内容**（过新／损坏的字节不许覆盖），
    *    而偏好是这份构建自己的设备状态 —— 只读演示时用户调主题，仍应该记得住。
    */
+  /** 在途的设备保存（`hasPendingSave` 的同步判据要看得见它，不能只看防抖计时器） */
+  let deviceInFlight: Promise<unknown> | null = null
+
   function saveDeviceNow(): void {
     if (deviceTimer !== null) {
       window.clearTimeout(deviceTimer)
       deviceTimer = null
     }
-    void deviceStore.save(device).then((saved) => {
+    const p: Promise<unknown> = deviceStore.save(device).then((saved) => {
       if (!saved.ok) warnSaveFailed(saved.error)
+    })
+    deviceInFlight = p
+    void p.finally(() => {
+      if (deviceInFlight === p) deviceInFlight = null
     })
   }
 
@@ -513,9 +520,15 @@ export function setupPersistence(deps: PersistenceDeps) {
     },
     saveNow,
     flushSave,
-    /** 同步判据：是否还有一批没落完（防抖窗口内 / 在途 / 待发墓碑 / 首笔 genesis） */
+    /** 同步判据：是否还有一批没落完（防抖窗口内 / 在途 / 待发墓碑 / 首笔 genesis；设备那条同算） */
     hasPendingSave: () =>
-      pendingOps.length > 0 || pendingPurged.size > 0 || genesis || inFlight !== null || saveTimer !== null,
+      pendingOps.length > 0 ||
+      pendingPurged.size > 0 ||
+      genesis ||
+      inFlight !== null ||
+      saveTimer !== null ||
+      deviceTimer !== null ||
+      deviceInFlight !== null,
     scheduleSave,
     forceReplaceNow,
     saveDeviceNow,

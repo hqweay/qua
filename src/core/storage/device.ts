@@ -152,6 +152,13 @@ function normalizeFoldState(raw: unknown): FoldState {
 }
 
 export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPort): DeviceStore {
+  /**
+   * 串行队列：一次 save = 设备字节 + 库侧 settings 两段，第二段是 IPC。
+   * `settle()` 必须等到整段（两段都过桥）才算数——只等 port 的 tail 会在
+   * 第二段还没出门时就报「已落完」，关窗/刷新握手据此放行就会丢跟库走的几格
+   * （折叠表、dock 布局……）。与库那条队列同一条口径（`createWorkspaceStore`）。
+   */
+  let tail: Promise<unknown> = Promise.resolve()
   return {
     kind: port.kind,
 
@@ -201,6 +208,7 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
     },
 
     async save(state: DeviceState): Promise<DeviceSaveResult> {
+      const run = async (): Promise<DeviceSaveResult> => {
       const batch: CommitBatch = {
         // 设备偏好不是库内容：没有 op，如实报空（适配器只看 payload）
         ops: [],
@@ -230,9 +238,16 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
         if (!lr.ok) return { ok: false, error: lr.error }
       }
       return r.ok ? { ok: true } : { ok: false, error: r.error }
+      }
+      const next = tail.then(run, run)
+      tail = next
+      return next
     },
 
-    settle: () => port.settle(),
+    settle: async () => {
+      await tail
+      await port.settle()
+    },
   }
 }
 
