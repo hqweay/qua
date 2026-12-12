@@ -502,7 +502,7 @@ export const EN2 = {
   'ui.query.chip.textNonempty': 'Body is not empty',
   'ui.query.chip.children': 'Has children',
   'ui.query.textEmptyHint': 'Leave empty = body not empty; enter text = contains it',
-  'ui.query.type.outline': 'Outline (default)',
+  'ui.query.type.outline': 'Text block (default)',
   'ui.query.type.divider': 'Divider',
   'ui.query.type.embed': 'Embed',
   'ui.query.type.quote': 'Quote',
