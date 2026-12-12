@@ -22,8 +22,8 @@ import type { Constraint, Surface } from '../surface/types.ts'
 import type { MountArea } from '../chrome/mount-area.ts'
 import { liveRefBadgeOf } from '../../view/editor/block-dom.ts'
 
-/** 悬停意图延迟：防扫过误触 */
-const SHOW_DELAY = 150
+/** 悬停意图延迟：富预览与块链接 hover 同一档，扫过不误触、停住才开 */
+const SHOW_DELAY = 300
 /** 指针离开后的宽限：容许穿过徽标与浮层之间的空隙 */
 const HIDE_GRACE = 240
 

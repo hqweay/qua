@@ -30,8 +30,11 @@ import type { Constraint, Surface } from '../surface/types.ts'
 import type { BlockPane } from './block-pane.ts'
 import { peekPathText, peekTargetOf, type PeekTarget } from './peek-target.ts'
 
-/** 悬停意图延迟：防扫过误触 */
-const SHOW_DELAY = 150
+/**
+ * 悬停意图延迟：扫过一行链接不该弹面，停住才是意图。
+ * 300ms 是富预览（不是 tooltip）的档：比 150ms 少一半扫过误触，又短到仍读作即时。
+ */
+const SHOW_DELAY = 300
 /** 指针离开后的宽限：容许穿过锚点与浮面之间的空隙 */
 const HIDE_GRACE = 240
 
@@ -49,6 +52,12 @@ export interface BlockPeekDeps {
   blockOf: (id: string) => Block | undefined
   /** 目标不在工作集时装载（装好走回调） */
   ensureDoc: (ids: readonly string[], then: () => void) => void
+  /** 这一块的子树读全了没有（裸块 `children: []` 与真叶子同形，只能问这个） */
+  docReady: (id: string) => boolean
+  /** 反链候选穷尽了没有（冷启动的半截边集不许先画再排） */
+  refsSettled: (id: string) => boolean
+  /** 补装反链候选；同一 (宿主，来源) 的在途去重在装配层 */
+  ensureRefsSettled: (id: string, then: () => void) => void
   /** 装载失败状态里的「打开」动作 */
   openBlock: (id: string) => void
   /** 当前中心根：目标就是它时块 lens 不弹（已在眼前，不画第二份）；Shift 有反链仍弹反链镜 */
@@ -181,8 +190,8 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     paintHint()
   }
 
-  /** 反链镜：目标变了先按新宿主重排再激活反链栏（与徽标浮层同一条 mounted 逻辑） */
-  const showRefs = (): void => {
+  /** 反链镜的真正露出：只在数据齐了之后走一次，不让半截行先上屏再被装载重排 */
+  const paintRefs = (): void => {
     // 先露出再建/渲染：编辑器在 display:none 子树里建成时量不到行、点不落焦（与块面同口径）
     paneEl.hidden = true
     refsEl.hidden = false
@@ -191,6 +200,26 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     area.render()
     area.activateTab(derivedTabId('refs'))
     paintHint()
+  }
+
+  /**
+   * 反链镜：候选没穷尽时先站在 pending（与裸块装载同一格 loading），齐了只画一次。
+   * 直接画半截边集 ⇒ 冷启动第一帧几行、装载完又多几行且换了序，
+   * 用户看到的就是「加载然后排序」——那是把待定当真值，不是动画能盖掉的。
+   */
+  const showRefs = (): void => {
+    if (deps.refsSettled(openId)) {
+      paintRefs()
+      return
+    }
+    const id = openId
+    const g = gen
+    showStatus(t('ui.peek.loading'), false)
+    deps.ensureRefsSettled(id, () => {
+      if (disposed || g !== gen || openId !== id || lens !== 'refs') return
+      paintRefs()
+      surface?.reflow()
+    })
   }
 
   openBtn.addEventListener('click', () => {
@@ -236,17 +265,19 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     const g = gen
     paintHead(id, context)
     const here = deps.blockOf(id)
-    if (here && !isDeleted(here)) {
-      showLens(id)
-      surface?.reflow()
-      return
-    }
     if (here && isDeleted(here)) {
       suppressedEl = hoverEl
       surface?.dismiss()
       return
     }
-    // 不在场：先清掉上一张脸（失败态不画着别的目标的行），再显示 pending
+    // 「在场」不等于「子树读全」：冷启动按 id 取来的目标只有自己那一行，
+    // children: [] 和真叶子一模一样 —— 不补装就画出一屏没有子块的预览。
+    if (here && deps.docReady(id)) {
+      showLens(id)
+      surface?.reflow()
+      return
+    }
+    // 没装齐：先清掉上一张脸（失败态不画着别的目标的行），再显示 pending
     deps.pane.load(id)
     showStatus(t('ui.peek.loading'), false)
     surface?.reflow()
@@ -254,14 +285,16 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       // 晚到的装载不得覆盖新目标、不得在取消后重开（反链派生装载同理：只认当前这一代）
       if (disposed || g !== gen || openId !== id) return
       const b = deps.blockOf(id)
-      if (b && !isDeleted(b)) {
-        showLens(id)
-      } else if (b && isDeleted(b)) {
+      if (b && isDeleted(b)) {
         suppressedEl = hoverEl
         surface?.dismiss()
         return
-      } else {
+      }
+      // 补装没把子树读全 ⇒ 报「加载不到」，不拿裸块冒充完整预览（也不再递归重装）
+      if (!b || !deps.docReady(id)) {
         showStatus(t('ui.peek.missing'), true)
+      } else {
+        showLens(id)
       }
       surface?.reflow()
     })
@@ -393,16 +426,20 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   }
 
   /**
-   * 原地切 lens（同一浮面、两个身体只切 hidden）。准入两道：
-   * 焦点不在浮面内（否则会摘掉正在聚焦的元素）、不在任何可编辑面/输入控件
-   * （否则 Shift 是文本选择）；pin 住时也不切（不跟随）。不满足就不切，等失焦后的重试。
+   * 原地切 lens（同一浮面、两个身体只切 hidden）。pin 住时不切（不跟随）。
+   * 焦点在浮面内一律不切（会摘掉正在聚焦的元素）；跟着指针来的换面还要躲开
+   * 可编辑焦点（那多半是 Shift+拖的文本选择），但 Shift **键按下**是明确意图，
+   * 写作时焦点本来就在正文里，不能因此把反链镜锁死。
    */
-  const trySwitchLens = (next: Lens): void => {
+  const trySwitchLens = (next: Lens, fromKey = false): void => {
     if (!surface || next === lens || pinned) return
     if (openId === deps.activeId() && next === 'block') return
     const ae = document.activeElement
     if (ae instanceof HTMLElement && surface.el.contains(ae)) return
+    // Shift 键按下是明确意图，不是文本选择；只有跟着指针来的换面才要躲开可编辑焦点。
+    // 把两者混成一条 ⇒ 在正常写作状态（焦点就在正文里）按 Shift 永远切不动。
     if (
+      !fromKey &&
       ae instanceof HTMLElement &&
       (ae.isContentEditable || ae.closest('input, textarea, select'))
     ) {
@@ -551,7 +588,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === 'Shift' && !e.repeat) {
       shiftHeld = true
-      trySwitchLens('refs')
+      trySwitchLens('refs', true)
       // 还没浮面但指针正停在某枚锚点上（④当前根无 Shift 时被拒开的那种）：按下 Shift 直接排开面
       if (!surface && !showTimer && hoverEl && !pinned && armed) {
         const hit = peekTargetOf(hoverEl)
@@ -601,7 +638,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     if (e.relatedTarget instanceof Node && surface.el.contains(e.relatedTarget)) return
     // 只补切进反链：松开 Shift 不切回（切回只发生在换目标时）
     queueMicrotask(() => {
-      if (shiftHeld) trySwitchLens('refs')
+      if (shiftHeld) trySwitchLens('refs', true)
     })
   }
 

@@ -3553,6 +3553,12 @@ createBlockPeek({
   labelOf: (b) => blockLabel(b, (mid) => kb.get(mid)),
   blockOf: (id) => kb.get(id),
   ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
+  docReady: (id) => !kb.needsDoc(id),
+  refsSettled: (id) => blocks.derivedSettled(id, 'refs'),
+  ensureRefsSettled: (id, then) => {
+    // 与悬浮面里的同一条 in-flight 去重；失败也放行，让面至少画出工作集已有的那部分
+    void kickDerivedLoaded(id, 'refs', true).then(() => then(), () => then())
+  },
   openBlock: (id) => app.openBlock(id, 'center'),
   activeId: () => ws.activeId,
   focusMain: () => mainEd.container.focus({ preventScroll: true }),
@@ -5410,6 +5416,9 @@ const derivedLoadInflight = new Map<string, Promise<boolean>>()
 const derivedLoadFailedGen = new Map<string, number>()
 function kickDerivedLoaded(hostId: string, source: DerivedSource, withChildren?: boolean): Promise<boolean> {
   const key = `${hostId}\0${source}`
+  // 已经穷尽的栏不再补装：预览等齐后才建那一台 MountArea，它会再问一次同一格；
+  // 没有这道闸，一次 hover 就把整库候选页读两遍。
+  if (blocks.derivedSettled(hostId, source)) return Promise.resolve(false)
   const existing = derivedLoadInflight.get(key)
   if (existing) return existing
   if (derivedLoadFailedGen.get(key) === blocks.loadRevision) return Promise.resolve(false)

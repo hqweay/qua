@@ -36420,9 +36420,8 @@ await check('T440 块链接悬浮预览 Shift 反链镜：同浮面原地换面�
     `关浮面后打的字应回来源行：${JSON.stringify({ srcBefore, srcAfter })}`,
   )
 
-  // ④ 焦点不在编辑面时按下 Shift 原地进反链、松开不切回（只进不出）；换到新目标才回块面；
-  //    两台编辑器节点全程不换
-  await page.evaluate(() => document.activeElement?.blur())
+  // ④ 焦点仍在正文编辑面时按下 Shift 也要原地进反链：写作时焦点本来就在正文里，
+  //    Shift 键是明确意图而非文本选择；松开不切回，换到新目标才回块面；两台编辑器节点全程不换
   await atom(setup.a, setup.target).hover()
   await page.waitForSelector('.surface.block-peek[data-lens="block"]', { timeout: 3000 })
   await page.waitForTimeout(350)

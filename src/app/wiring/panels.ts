@@ -2193,6 +2193,8 @@ export function setupPanels(deps: PanelsDeps) {
     viewSurface: ViewSurface
     /** 块的行内结果要不要在这一面渲染（右槽窗口渲染，中心段尾不渲染） */
     inlineViewBodies: boolean
+    /** 首帧激活哪一栏（钉死反链的浮层用，避免先画第一栏再切两遍） */
+    initialTab?: string
     /** 初始展开（中心：日记只有今天；右槽：恒展开） */
     expanded: boolean
     /** 建栏/物化收尾：焦点交回编辑器（⌘Z 键位认它，挂在 editorTextFocus） */
@@ -2283,6 +2285,7 @@ export function setupPanels(deps: PanelsDeps) {
       owners,
       journalMounts: () => journalMounts(),
       host: spec.host,
+      initialTab: spec.initialTab,
       // 面能力：预览面不接批量选择（判据在 `MountSurface.selectable`）
       selectable: spec.selectable !== false,
       // 面能力：预览面恒按默认视图呈现（判据在 `MountSurface.defaultView`）
@@ -2550,6 +2553,8 @@ export function setupPanels(deps: PanelsDeps) {
       via: 'ref-peek',
       viewSurface: 'dock',
       inlineViewBodies: false,
+      // 反链浮层首帧就在反链栏，不先画一遍页宿主的「成员」
+      initialTab: derivedTabId('refs'),
       expanded: true,
       // 只答「谁引用了这一块」：批量去点徽标后的底部反链栏／右槽窗口（那里是持久面）
       selectable: false,

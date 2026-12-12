@@ -173,6 +173,11 @@ export interface MountAreaDeps {
    */
   ensureDerivedLoaded?: (host: Block, source: DerivedSource, withChildren?: boolean) => Promise<boolean>
   /**
+   * 首帧激活哪一栏（稳定 id）。缺省为第一栏。
+   * 浮层钉死「反链」时必须给：先画第一栏再 activateTab，页宿主会先闪一屏「成员」。
+   */
+  initialTab?: string
+  /**
    * **双击改名**（只有 local 栏有名字；派生栏的名字由来源字典给）。
    *
    * 输入框在装配层弹：这一层不认识浮层、也不碰命令。`anchor` 是那一栏的矩形
@@ -385,7 +390,7 @@ export class MountArea {
   private readonly block: EditableBlock
   private entries: MountEntry[] = []
   /** 当前激活那一栏的 **id**；找不到（栏被摘掉了）就回落到第一栏 */
-  private active = ''
+  private active: string
   private open: boolean
   /**
    * **离开屏 ≠ 销毁**：不在当前段根上时只 park（摘 DOM、停重画、记 dirty），
@@ -507,6 +512,8 @@ export class MountArea {
   constructor(deps: MountAreaDeps) {
     this.deps = deps
     this.open = deps.expanded ?? true
+    // 首帧就站在指定栏：先 render 首栏再 activateTab 会画两遍（页宿主的「成员」→「引用」）
+    this.active = deps.initialTab ?? ''
 
     this.root = document.createElement('section')
     this.root.className = 'mount'
