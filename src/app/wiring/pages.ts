@@ -359,6 +359,8 @@ export function setupPages(deps: PagesDeps) {
     // 重放入场需要一次布局；只读 offsetWidth，不改任何样式
     void el.offsetWidth
     el.classList.add('surface-tab-enter')
+    // 播完摘掉：否则类名常驻，读动画状态分不清「刚播过」和「这次没播」
+    el.addEventListener('animationend', () => el.classList.remove('surface-tab-enter'), { once: true })
   }
 
   /** 把一份 tab 装载进中心（切 tab 与新 tab 共用）。块 tab 装编辑器；表面 tab 交给表面宿主 */
@@ -376,7 +378,8 @@ export function setupPages(deps: PagesDeps) {
       return
     }
     deps.onSurface?.(null)
-    enterTabSurface(deps.getChrome().blankAreaEl)
+    const blank = deps.getChrome().blankAreaEl
+    const topBefore = blank.scrollTop
     deps.getWs().activeId = tab.activeId
     mainEd.loadPage(tab.doc)
     mainEd.setLayout(tab.layout)
@@ -387,6 +390,9 @@ export function setupPages(deps: PagesDeps) {
     renderMounts()
     renderDrawer()
     mainEd.restoreViewState(tab.state, { focus: true, fallbackCaret: true })
+    // 只有真的要跨一段滚动位时才需要掩盖这次换面；两屏都在顶部时，
+    // 无条件淡入会把「日期几乎一样的两本日记」读成闪一下（实测反馈）
+    if (Math.abs(blank.scrollTop - topBefore) > 4) enterTabSurface(blank)
     deps.getChrome().renderTitle(activeBlock(), activeTrail(), kbGet)
     deps.renderDocks()
     deps.scheduleSave()

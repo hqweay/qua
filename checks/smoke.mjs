@@ -33460,40 +33460,76 @@ await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布�
   }
   await page.waitForTimeout(200)
   const tabs = await page.evaluate(() => [...document.querySelectorAll('#center-tabs .center-tab')].map((e) => e.dataset.tabId))
-  const clickTab = async (id) => {
+  const clickTab = async (id, settle = 180) => {
     const p = await page.evaluate((i) => {
       const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${i}"]`)?.getBoundingClientRect()
       return r ? { x: r.left + 12, y: r.top + r.height / 2 } : null
     }, id)
     if (p) await page.mouse.click(p.x, p.y)
-    await page.waitForTimeout(180)
+    if (settle) await page.waitForTimeout(settle)
   }
+  const read = () =>
+    page.evaluate(() => {
+      const s = getComputedStyle(document.getElementById('scroll'))
+      return {
+        animation: s.animationName,
+        duration: s.animationDuration,
+        top: Math.round(document.getElementById('scroll').scrollTop),
+      }
+    })
   await clickTab(tabs[0])
   await page.evaluate(() => { document.getElementById('scroll').scrollTop = 160 })
   await page.waitForTimeout(100)
-  await clickTab(tabs[1])
-  const a = await page.evaluate(() => ({
-    animation: getComputedStyle(document.getElementById('scroll')).animationName,
-    top: Math.round(document.getElementById('scroll').scrollTop),
-  }))
+  await clickTab(tabs[1], 0)
+  const a = await read()
   assert(a.animation === 'surface-tab-in', `换 tab 应走表面入场，而不是动滚动：${JSON.stringify(a)}`)
   assert(a.top === 0, `新屏仍要从自己的顶部开始：${JSON.stringify(a)}`)
+  assert(a.duration === '0.12s', `时长走 --ui-dur-1：${JSON.stringify(a)}`)
+  await page.waitForTimeout(180)
 
-  await clickTab(tabs[0])
-  const b = await page.evaluate(() => ({
-    animation: getComputedStyle(document.getElementById('scroll')).animationName,
-    top: Math.round(document.getElementById('scroll').scrollTop),
-  }))
+  await clickTab(tabs[0], 0)
+  const b = await read()
   assert(b.animation === 'surface-tab-in' && b.top === 160, `切回来入场重放且位置恢复：${JSON.stringify(b)}`)
-
-  // 入场只动 opacity：几何不参与，避免把「位置跳」换成「版面跳」
-  const geom = await page.evaluate(() => {
-    const s = getComputedStyle(document.getElementById('scroll'))
-    return { property: s.animationProperty || s.transitionProperty, duration: s.animationDuration }
-  })
-  assert(geom.duration === '0.12s', `时长走 --ui-dur-1：${JSON.stringify(geom)}`)
   await ctx.close()
   return `换 tab 走 120ms opacity 入场；位置仍按 tab 恢复（0↔160），几何不动`
+})
+
+await check('T282f 两本日记互切不淡入：没有滚动断层就不该制造闪', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => window.__qua.invoke('core.journal/open', { date: '2026-12-11', place: 'tab' }, 'api'))
+  await page.waitForTimeout(200)
+  await page.evaluate(() => window.__qua.invoke('core.journal/open', { date: '2026-12-12', place: 'tab' }, 'api'))
+  await page.waitForTimeout(200)
+  const tabs = await page.evaluate(() =>
+    [...document.querySelectorAll('#center-tabs .center-tab')].map((e) => ({ id: e.dataset.tabId, tip: e.dataset.tip })),
+  )
+  const journals = tabs.filter((t) => t.tip.includes('12月11日') || t.tip.includes('12月12日'))
+  assert(journals.length === 2, `前置：要开出两本日记 tab：${JSON.stringify(tabs)}`)
+  const click = async (id) => {
+    const p = await page.evaluate((i) => {
+      const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${i}"]`)?.getBoundingClientRect()
+      return r ? { x: r.left + 12, y: r.top + r.height / 2 } : null
+    }, id)
+    if (p) await page.mouse.click(p.x, p.y)
+    await page.waitForTimeout(220)
+  }
+  await click(journals[0].id)
+  const before = await page.evaluate(() => ({
+    top: Math.round(document.getElementById('scroll').scrollTop),
+    first: document.querySelector('#editor .blk')?.dataset.blockId ?? '',
+  }))
+  await click(journals[1].id)
+  const after = await page.evaluate(() => ({
+    top: Math.round(document.getElementById('scroll').scrollTop),
+    first: document.querySelector('#editor .blk')?.dataset.blockId ?? '',
+    animation: getComputedStyle(document.getElementById('scroll')).animationName,
+  }))
+  assert(before.top === 0 && after.top === 0, `两本日记都在顶部，前置不成立：${JSON.stringify({ before, after })}`)
+  assert(after.first !== before.first, `确实换了一本日记：${JSON.stringify({ before, after })}`)
+  assert(after.animation === 'none', `没有滚动断层就不该淡入（那就是用户看到的闪）：${JSON.stringify(after)}`)
+  await ctx.close()
+  return '两本顶部日记互切：内容瞬时换、无 opacity 入场（不制造闪）'
 })
 
 await check('T283 看板拖卡让位（FLIP）：手势落点出 200ms 动画、两端 rect 钉住；非手势改值瞬移；reducedMotion 无动画', async () => {
