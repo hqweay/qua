@@ -13,26 +13,26 @@
   --c-n-200: light-dark(#e9eaec, #101216);
   --c-n-300: light-dark(#dcdee1, #2a2d33);
   --c-n-400: light-dark(#c3c6cb, #3b4048);
-  --c-n-600: light-dark(#6b7078, #8b929c);
+  --c-n-600: light-dark(#62676e, #8b929c);
   --c-n-700: light-dark(#4d525a, #b6bcc6);
   --c-n-900: light-dark(#1d1f23, #e7e9ed);
   --c-accent: light-dark(#6b5bd2, #a394ff);
   --c-accent-soft: light-dark(#6b5bd214, #a394ff24);
-  --c-danger: light-dark(#c4544b, #ef9d99);
-  --c-warn: light-dark(#b8742a, #e0a45a);
+  --c-danger: light-dark(#be5148, #ef9d99);
+  --c-warn: light-dark(#986123, #e0a45a);
   --c-ok: light-dark(#2f855a, #5cc98c);
   --c-code: light-dark(#0000000d, #ffffff12);
 
   /* 行内颜色槽：**全仓唯一落颜色字面量的地方**。ink 是字色、soft 是底色。
      正文只存槽名（'red'…），槽名经 --ui-ink 与 --ui-bg 两组语义槽再到这里的基础色。
      黄底沿用旧高亮的观感，所以 ⌘E 换了实现但看起来没变。 */
-  --c-red: light-dark(#c4544b, #ef9d99);
-  --c-orange: light-dark(#b8742a, #e0a45a);
-  --c-yellow: light-dark(#a8801c, #e0c060);
-  --c-green: light-dark(#2f855a, #5cc98c);
-  --c-blue: light-dark(#3b6fd4, #8aa9f0);
+  --c-red: light-dark(#be5148, #ef9d99);
+  --c-orange: light-dark(#986123, #e0a45a);
+  --c-yellow: light-dark(#926f18, #e0c060);
+  --c-green: light-dark(#2b7a53, #5cc98c);
+  --c-blue: light-dark(#3869c9, #8aa9f0);
   --c-violet: light-dark(#6b5bd2, #a394ff);
-  --c-gray: light-dark(#6b7078, #8b929c);
+  --c-gray: light-dark(#62676e, #939aa4);
   --c-red-soft: light-dark(#c4544b26, #ef9d9930);
   --c-orange-soft: light-dark(#b8742a26, #e0a45a30);
   --c-yellow-soft: light-dark(#ffe58a, #6b5a1e);
@@ -44,13 +44,17 @@
   /* 身份色板：**封闭集 8 色**（红橙黄绿青蓝紫粉），键名与 core 的 IDENTITY_COLORS 一一对应。
      身份色跟着块的脸走（块标/chip），与行内颜色槽（--c-*）是两条轴：
      前者是「这一个东西是谁」，后者是「这段字长什么样」。solid 给图标描边/圆点，
-     soft 给 chip 底；对比度按两主题预调（不够读＝调这里的值，不是开自由色）。 */
-  --c-id-red: light-dark(#c4544b, #ef9d99);
-  --c-id-orange: light-dark(#b8742a, #e0a45a);
-  --c-id-yellow: light-dark(#a8801c, #e0c060);
-  --c-id-green: light-dark(#2f855a, #5cc98c);
+     soft 给 chip 底；对比度按两主题预调（不够读＝调这里的值，不是开自由色）。
+     亮色暖色与灰阶（--c-n-600/--c-gray）按文字对比加深过一轮：量尺是
+     `scripts/check-visual-invariants.mjs` 的对比度枚举（文字 ≥4.5:1、图形 ≥3:1），
+     身份色压同名软底只按图形档——压到文字档需要 ×0.56–0.67 的加深，会把色相
+     区分度压没（黄变橄榄、橘变棕），不要为了单个数字毁掉整组身份色。 */
+  --c-id-red: light-dark(#be5148, #ef9d99);
+  --c-id-orange: light-dark(#986123, #e0a45a);
+  --c-id-yellow: light-dark(#926f18, #e0c060);
+  --c-id-green: light-dark(#2b7a53, #5cc98c);
   --c-id-cyan: light-dark(#1f8f9e, #6fd3dd);
-  --c-id-blue: light-dark(#3b6fd4, #8aa9f0);
+  --c-id-blue: light-dark(#3869c9, #8aa9f0);
   --c-id-purple: light-dark(#6b5bd2, #a394ff);
   --c-id-pink: light-dark(#c25490, #f0a3cd);
   --c-id-red-soft: light-dark(#c4544b26, #ef9d9930);
@@ -177,7 +181,7 @@
   --ui-text-inverse: light-dark(#f4f5f6, #e7e9ed);
   /* 遮罩上**退后半步**的字（lightbox 副标题）：降档走色不走 opacity——
      遮罩永远暗、inverse 永远浅，混出来的色值可预测 */
-  --ui-text-inverse-dim: color-mix(in srgb, var(--ui-text-inverse) 72%, transparent);
+  --ui-text-inverse-dim: color-mix(in srgb, var(--ui-text-inverse) 80%, transparent);
   /*
     说明层（tooltip）底：同 `--ui-scrim` 的道理 —— 说明要浮在任何内容之上，
     亮暗主题下都得压得住底下的字 ⇒ 固定深色，不随语义槽翻转；字走 `--ui-text-inverse`。

@@ -19,8 +19,8 @@
  *   · **对比度枚举**（与上面两条判据同脚本、不同门禁）：按下方 PAIRS 表枚举真实的
  *     「文字 × 底」组合，值现读 `tokens.css`（不抄色值，第二份会漂移）。文字 ≥4.5:1、
  *     图形 ≥3:1（WCAG AA）。半透明色按其下垫的表面混合后算。这一节**只报告、不进
- *     `--strict`**——存量已有未达标对（浅色警告字、行内黄墨、代码色等），先看见、
- *     逐对改 token 后再用 `--strict-contrast` 升格；合成/装饰性的边框与色块不在枚举内。
+ *     `--strict`**——改 token 后未达标对自然退场，攒齐后用 `--strict-contrast` 升格；
+ *     合成/装饰性的边框与色块不在枚举内，元素级 `opacity` 也不建模（读取态是 hover 的 1.0）。
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -172,6 +172,10 @@ const contrastOf = (a, b) => {
 /**
  * 枚举表：[标签, 前景 token, 底 token, 门槛]。底为半透明时下垫 `--ui-surface`。
  * 身份色作图标描边/圆点（旁有文字名）按图形 3:1；行内墨色与代码色是真文字，按 4.5。
+ * 身份色压同名软底同理按图形档：chip 文字与图标同色，压到文字档 4.5 需要把八色
+ * 一律加深到 ×0.56–0.67（黄变橄榄、橘变棕），色相区分度（身份色唯一的职责）先报废——
+ * 「信号有信息量才上屏」的收益落在区分上，不在字面对比这一个数上。
+ * 冲突徽章的数字走中性字压同色底（同色实字只有约 2.2:1），进表为「警告底中性字」。
  */
 const PAIRS = [
   ['正文', '--ui-text', '--ui-surface', TEXT_MIN],
@@ -194,6 +198,7 @@ const PAIRS = [
   ['警告字', '--ui-warn', '--ui-surface', TEXT_MIN],
   ['成功字', '--ui-ok', '--ui-surface', TEXT_MIN],
   ['年格数字', '--ui-text', '--ui-heat-3', TEXT_MIN],
+  ['警告底中性字（冲突徽章数字）', '--ui-text', '--ui-warn-border', TEXT_MIN],
   ...['red', 'orange', 'yellow', 'green', 'blue', 'violet', 'gray'].map((k) => [
     `行内墨/${k}`,
     `--ui-ink-${k}`,

@@ -3957,17 +3957,22 @@
   **冲突徽章**：与引用数同槽（`.blk-tags`），走 `.tag-chip` 的几何，只换颜色与手感。
   色走 `--ui-warn`（两版并存是「要你看一眼」，不是错误也不是危险）；
   悬停不要下划线——它不导航，点开的是本块的对照浮层。
+  ⚠️ 数字走中性字、警告色只留给底与图标：同色实字压同色 45% 底只有约 2.2:1，
+  把橙压到达线需要压到深棕（色相报废）；数字是这枚徽章里唯一要读的东西，
+  它归文字色，警告色仍由底与图标承担「哪一枚」。
 */
 .tag-chip.conflict-badge {
   --chip-c: var(--ui-warn);
   --chip-bg: var(--ui-warn-border);
+  color: var(--ui-text);
   gap: var(--ui-gap-1);
 }
 .tag-chip.conflict-badge:hover {
-  color: var(--ui-warn);
+  color: var(--ui-text);
   text-decoration: none;
 }
 .tag-chip.conflict-badge .ico {
+  color: var(--ui-warn);
   inline-size: var(--ui-icon-sm);
   block-size: var(--ui-icon-sm);
 }

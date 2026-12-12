@@ -742,8 +742,9 @@ button.ghost.wide {
 
 /*
   **回收站行的冲突记号**：这块身上还有未决的两版。
-  与行尾冲突徽章同一套颜色（`--ui-warn`），但它是这颗行里的按钮——几何跟
+  与行尾冲突徽章同一套配色（`--ui-warn` 底与图标），但它是这颗行里的按钮——几何跟
   `.trash-restore` 走（同一行、同一档字号），只换色。点开的是同一个对照浮层。
+  数字走中性字（理由与行尾冲突徽章一致：同色实字压同色底只有约 2.2:1）。
 */
 .trash-conflict {
   flex: none;
@@ -752,13 +753,16 @@ button.ghost.wide {
   gap: var(--ui-gap-1);
   border: 0;
   background: var(--ui-warn-border);
-  color: var(--ui-warn);
+  color: var(--ui-text);
   font: inherit;
   font-size: var(--ui-fs-xs);
   font-weight: 600;
   cursor: pointer;
   padding: 2px var(--ui-gap-2);
   border-radius: var(--ui-radius-sm);
+}
+.trash-conflict .ico {
+  color: var(--ui-warn);
 }
 .trash-conflict:hover {
   background: var(--ui-bg-hover);
