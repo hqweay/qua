@@ -42398,6 +42398,11 @@ await check('T383 卡片的脸：图片块画的是那张图（不是只画说�
       railH: sr?.height ?? null,
       bodyLeft: br?.left ?? null,
       bodyH: br?.height ?? null,
+      bodyRailX: (() => {
+        if (!body || !br) return null
+        const b = getComputedStyle(body, '::before')
+        return b.content !== 'none' ? br.left + Number.parseFloat(b.left) : null
+      })(),
     }
   }, imgId)
   assert(face.card && face.row, `图片块应有自己的卡和行：${JSON.stringify(face)}`)
@@ -42412,7 +42417,10 @@ await check('T383 卡片的脸：图片块画的是那张图（不是只画说�
     face.railH !== null && face.bodyH !== null && face.railH >= face.bodyH - 1,
     `导轨要贯穿图片的整高：${JSON.stringify(face)}`,
   )
-
+  assert(
+    face.bodyRailX !== null && face.railLineX !== null && Math.abs(face.bodyRailX - face.railLineX) <= 1,
+    `图片身体自己的补线要和行导轨同一条 x：${JSON.stringify(face)}`,
+  )
   // 空说明行不占位；入口是 hover 那颗「添加说明」——点它进这张卡的就地编辑并聚焦名字
   const nameBtn = page.locator(`.vcard[data-block-id="${imgId}"] .block-rows > .blk[data-block-id="${imgId}"] [data-block-act="edit-name"]`)
   assert(await nameBtn.count() === 1, '前置：空说明行应有「添加说明」入口')

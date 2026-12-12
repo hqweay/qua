@@ -5281,6 +5281,27 @@ button.blk-auto-chip {
   margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
   min-width: 0;
 }
+/*
+ * **图片身体自己的导轨段**：行级 `.rail-self` 的视觉线按**行高**画；图片是自然高，
+ * 在卡片/虚拟化/异步解码的路径上，行高可能是旧的测量值（线停在图片中间，图片却
+ * 已经溢出到下面）。身体自己按**身体高**再画一段同 x 的线，和行线重叠、补齐缺口。
+ *
+ * x 与 `.rail-self` 同一个公式：身体左缘 －（marker 槽半宽 ＋ 块标后的间隔）。
+ * 线的颜色/宽度走同一组 token；只在行线不可靠时补长度，不新增第二条“可点线”。
+ */
+.blk[data-asset='1'] > .blk-asset-body {
+  position: relative;
+}
+.blk[data-asset='1'] > .blk-asset-body::before {
+  content: '';
+  position: absolute;
+  left: calc(-1 * (var(--ui-marker-slot) / 2 + var(--ui-gap-4)));
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--ui-rail);
+  pointer-events: none;
+}
 /* 收起态只藏身体（行与说明留着）——与代码块「折起由标题行顶替」同一条读法 */
 .blk-asset-body[data-folded='1'] {
   display: none;
