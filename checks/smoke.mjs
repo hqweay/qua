@@ -36336,8 +36336,9 @@ await check('T439 块链接悬浮预览：hover→可编辑块面（零写入/�
  * T440 块链接悬浮预览 S2（Shift 反链镜）：同一浮面、两个持久身体，Shift 原地换面。
  *
  * 钉：① 按住 Shift 再 hover ⇒ 直接就是反链镜（块面从未装载、不先闪块镜），
- * 块面底部提示只在块面出现；② 焦点在可编辑面里松开 Shift 不切回（准入），
- * 焦点不在编辑面时按下/松开 Shift 原地换面、两台编辑器实例都还在（节点同一）；
+ * 按住 Shift 把鼠标移进弹窗并停留不消失、松开 Shift 后在弹窗内移动仍停在反链镜
+ * （进反链只进不出、回块面只发生在换目标时），块面底部提示只在块面出现；
+ * ② 焦点不在编辑面时按下 Shift 原地进反链、两台编辑器实例都还在（节点同一）；
  * ③ 反链镜可编辑、焦点进入 pin 住不跟随新链接，Esc 收起后焦点回正文且字落得进；
  * ④ Shift+点击仍开右槽、不换中心（预览不吞点击）；⑤ 当前根链接：普通 hover 不弹，
  * Shift 弹反链镜且松开 Shift 不切走（refs-only）。
@@ -36409,13 +36410,19 @@ await check('T440 块链接悬浮预览 Shift 反链镜：同浮面原地换面�
   assert(refsOpened.hasA && refsOpened.hasB, `反链镜应列出两个来源块：${JSON.stringify(refsOpened)}`)
   assert(refsOpened.hintHidden === true, '块面提示只在块面出现，反链镜不显示')
 
-  // ①b 焦点在主编辑器（可编辑面）里松开 Shift ⇒ 准入挡下，不切回块面
+  // ①b 按住 Shift 把鼠标慢速移进弹窗并停留 ⇒ 弹窗不消失；松开 Shift 后在弹窗内再移动 ⇒ 仍在反链镜
+  //    （真机反馈：松开 Shift 切回块面会让「移进弹窗」看起来像弹窗消失——进反链是单向的）
+  const refsPt = await page.evaluate(() => {
+    const r = document.querySelector('.surface.block-peek .block-peek-refs').getBoundingClientRect()
+    return { x: r.left + Math.min(60, r.width / 2), y: r.top + Math.min(24, r.height / 2) }
+  })
+  await page.mouse.move(refsPt.x, refsPt.y, { steps: 12 })
+  await page.waitForTimeout(700)
+  assert((await page.locator('.surface.block-peek[data-lens="refs"]').count()) === 1, '按住 Shift 移进反链弹窗并停留，弹窗应还在')
   await page.keyboard.up('Shift')
-  await page.waitForTimeout(450)
-  assert(
-    (await page.evaluate(() => document.querySelector('.surface.block-peek')?.dataset.lens ?? '')) === 'refs',
-    '焦点在可编辑面内时松开 Shift 不切面（Shift 可能是文本选择）',
-  )
+  await page.mouse.move(refsPt.x + 40, refsPt.y + 12, { steps: 8 })
+  await page.waitForTimeout(600)
+  assert((await page.locator('.surface.block-peek[data-lens="refs"]').count()) === 1, '松开 Shift 后在弹窗内移动，仍应停在反链镜（只进不出）')
 
   // ② 反链镜可编辑：点进去打字进模型；焦点 pin 后扫过新链接不换面、不换目标
   const refsAt = await page.evaluate(() => {
@@ -36448,7 +36455,8 @@ await check('T440 块链接悬浮预览 Shift 反链镜：同浮面原地换面�
     `关浮面后打的字应回来源行：${JSON.stringify({ srcBefore, srcAfter })}`,
   )
 
-  // ④ 焦点不在编辑面时原地换面：按下 Shift 换反链、松开换回来，两台编辑器节点都不换
+  // ④ 焦点不在编辑面时按下 Shift 原地进反链、松开不切回（只进不出）；换到新目标才回块面；
+  //    两台编辑器节点全程不换
   await page.evaluate(() => document.activeElement?.blur())
   await atom(setup.a, setup.target).hover()
   await page.waitForSelector('.surface.block-peek[data-lens="block"]', { timeout: 3000 })
@@ -36464,16 +36472,23 @@ await check('T440 块链接悬浮预览 Shift 反链镜：同浮面原地换面�
     window.__t440refsHost = document.querySelector('.surface.block-peek .block-peek-refs .mount-editor')
   })
   await page.keyboard.up('Shift')
-  await page.waitForFunction(() => document.querySelector('.surface.block-peek')?.dataset.lens === 'block', undefined, { timeout: 3000 })
+  await page.waitForTimeout(500)
+  assert(
+    (await page.evaluate(() => document.querySelector('.surface.block-peek')?.dataset.lens ?? '')) === 'refs',
+    '松开 Shift 不切回块面（焦点不在编辑面也要停在反链镜）',
+  )
+  await atom(setup.c, setup.target2).hover()
+  await page.waitForSelector('.surface.block-peek[data-lens="block"]', { timeout: 3000 })
+  await page.waitForSelector('.surface.block-peek .block-peek-block .blk[data-block-id="T440-target2"]', { timeout: 3000 })
   await page.waitForTimeout(300)
   const persisted = await page.evaluate(() => ({
     paneSame: window.__t440paneHost === document.querySelector('.surface.block-peek .block-peek-editor'),
     refsSame: window.__t440refsHost === document.querySelector('.surface.block-peek .block-peek-refs .mount-editor'),
     paneShown: document.querySelector('.surface.block-peek .block-peek-block')?.hidden === false,
-    targetRow: Boolean(document.querySelector('.surface.block-peek .blk[data-block-id="T440-target"]')),
+    target2Row: Boolean(document.querySelector('.surface.block-peek .block-peek-block .blk[data-block-id="T440-target2"]')),
   }))
   assert(persisted.paneSame && persisted.refsSame, `切面不重建两台编辑器实例：${JSON.stringify(persisted)}`)
-  assert(persisted.paneShown && persisted.targetRow, `切回块面应还是同一目标块：${JSON.stringify(persisted)}`)
+  assert(persisted.paneShown && persisted.target2Row, `换目标后应是新目标的块面：${JSON.stringify(persisted)}`)
 
   // ⑤ Shift+点击仍开右槽、中心与历史不动（预览不吞点击）
   await page.mouse.move(8, 8)

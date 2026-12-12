@@ -11,7 +11,8 @@
  * 委托口径：`data-ref-to` 唯一判据（`peekTargetOf`），150ms 意图延迟、240ms 宽限，
  * 外部 pointerdown/滚动/打字取消，取消后等下一次 `pointermove` 重新武装；
  * `Shift` 状态由 `shiftHeld` 独立采样（keydown/keyup/blur 不是只读 mouseover），
- * 打开与切 lens 都读它。切 lens 有两道准入——焦点不在浮面内、也不在任何可编辑面/
+ * 打开（与换目标）时读它定面。进反链是单向的：按下 Shift 就地换过去，松开不切回
+ * （回块面只发生在换目标时）。切 lens 有两道准入——焦点不在浮面内、也不在任何可编辑面/
  * 输入控件（否则会摘掉正在聚焦的元素、或把文本选择当成手势），不满足就等失焦再试。
  * pin（焦点进入/拖动）之后不跟随新链接、新目标，也不切 lens，只显式收。
  *
@@ -456,11 +457,11 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     if (surface) {
       if (hit.id === openId) {
         // 同目标换锚点：位置跟到新锚点，上下文行跟着这一枚走（同块的日历项时刻不同）；
-        // Shift 此时变了就在原地换面（准入不满足时 trySwitchLens 自己退下）
+        // 按住 Shift 时就地进反链镜（松开不切回——回块面只发生在换目标时）
         paintHead(hit.id, hit.context)
         surface.holders.set('chip', 'pointer')
         surface.reflow()
-        trySwitchLens(shiftHeld ? 'refs' : 'block')
+        if (shiftHeld) trySwitchLens('refs')
         return
       }
       switchTarget(hit.id, hit.context, shiftHeld ? 'refs' : 'block')
@@ -541,7 +542,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
 
   /**
    * Shift 采样与按键收尾同一条监听：
-   *   · Shift 按下/松开（忽略 repeat）原地换面（准入见 `trySwitchLens`）；
+   *   · Shift 按下（忽略 repeat）原地换到反链镜；松开只记物理状态、不切回；
    *   · Esc 先给编辑器、未被消费时浮面才收：本监听在装配时（先于任何一张浮面创建）
    *     注册，capture 序排在 Surface 自己的 Esc 处理之前——编辑器有块选区在身时
    *     只 `preventDefault`（Surface 见到已阻止默认就退场），让气泡派发退掉选区；
@@ -585,8 +586,9 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
 
   const onKeyUp = (e: KeyboardEvent): void => {
     if (e.key !== 'Shift') return
+    // 松开 Shift 不切回块面：进反链是单向的（用户要看反链时松开手≠要退回去）；
+    // 回块面发生在「换到新目标」时，由那时按没按 Shift 决定
     shiftHeld = false
-    trySwitchLens('block')
   }
 
   /**
@@ -597,7 +599,10 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   const onFocusOut = (e: FocusEvent): void => {
     if (!surface) return
     if (e.relatedTarget instanceof Node && surface.el.contains(e.relatedTarget)) return
-    queueMicrotask(() => trySwitchLens(shiftHeld ? 'refs' : 'block'))
+    // 只补切进反链：松开 Shift 不切回（切回只发生在换目标时）
+    queueMicrotask(() => {
+      if (shiftHeld) trySwitchLens('refs')
+    })
   }
 
   const onBlur = (): void => {
