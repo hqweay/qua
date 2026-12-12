@@ -125,9 +125,12 @@ export class ClipboardOps {
      *  在 `inlineRunsForLine` 里退回字面，记号不被吞。 */
     const lineRuns = (l: string): InlineRun[] => (opts?.inlineMarkdown ? this.inlineRunsForLine(l) : this.runsWithRefs(l))
     const firstLine = lineRuns(lines[0]!)
+    // 空行只是分隔、不落块（与 Markdown／结构化 HTML 同口径）：空块是能编辑的行不是间距。
+    // 首行例外仍拼接进光标块；其余行全空时退回单行拼接（不拆块、不留空块）。
+    const rest = lines.slice(1).filter((l) => l.trim() !== '')
     this.ed.beginUndoEntry()
     try {
-      if (lines.length === 1) {
+      if (rest.length === 0) {
         const next = spliceRuns(loc.block.content, at, cutTo, firstLine)
         // 单行粘贴与打字同档（把字落进这一行）；多行分支含拆块，归结构路径（下面不标记）
         this.ed.write((tx) => tx.patch(id, (b) => writeBlockContent(b, next)))
@@ -137,8 +140,8 @@ export class ClipboardOps {
         const [head, tail] = splitRuns(base, at)
         const first = joinRuns(head, firstLine)
         const created: Block[] = []
-        for (let i = 1; i < lines.length; i++) {
-          const c = opts?.inlineMarkdown ? mkBlock(lineRuns(lines[i]!)) : mkBlock(lines[i]!)
+        for (const l of rest) {
+          const c = opts?.inlineMarkdown ? mkBlock(lineRuns(l)) : mkBlock(l)
           applyDefaultStyle(c, { op: 'paste', current: loc.block, document: this.ed.presentation === 'document' })
           created.push(c)
         }
@@ -500,10 +503,13 @@ export class ClipboardOps {
         return r.applied ? 'pasted' : 'refused'
       }
     }
-    if (!refs && text && !opts?.forcePlain && markdownInlineSignal(text)) {
-      return this.insertBlocksAfter(lastId, text.split('\n').map((l) => mkBlock(this.inlineRunsForLine(l))))
+    // 空行不落块（与光标态 pasteAt 同口径）；全空粘贴无操作、不新起块。
+    const contentLines = text.split('\n').filter((l) => l.trim() !== '')
+    if (contentLines.length === 0) return 'pasted'
+    if (!refs && !opts?.forcePlain && markdownInlineSignal(text)) {
+      return this.insertBlocksAfter(lastId, contentLines.map((l) => mkBlock(this.inlineRunsForLine(l))))
     }
-    return this.insertBlocksAfter(lastId, text.split('\n').map((l) => mkBlock(this.runsForPaste(l))))
+    return this.insertBlocksAfter(lastId, contentLines.map((l) => mkBlock(this.runsForPaste(l))))
   }
 
   /** 新块插到 `afterId` 后面（同级位；日记根的兄弟位按整片森林算，不是本视图的 roots） */
