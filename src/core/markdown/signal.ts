@@ -2,20 +2,21 @@
  * **纯文本是不是一篇 Markdown 文档**：只回答路由问题（默认粘贴走结构化还是字面），
  * 不决定长成什么形状——成形永远归 `parseMarkdown` 一份，这里判错只会走错既有分支。
  *
- * ## 判据是文档级冗余归纳，不是行级猜测
+ * ## 判据是文档级占比，不是行级存在性
  *
- * 单行 `- x` 可能是列表也可能是减号，单个 `#` 可能是标题也可能是注释；
- * 但同一语法被多行反复演示时，文档自己证明了它用的语法。准入因此只认
- * 「信号族计数」：围栏成对、标题／引文／列表成串、缩进成树（见下表），
- * 任一成立即判文档；弱信号（单个标题行、只有标题与段落的散文）留在字面，
- * 那种形状的显式档（粘贴 Markdown 命令）仍然管用。
+ * 按真实语料量过：单行 `- x`、单个 `#`、JSDoc 的星号行、缩进的代码行在代码载荷里
+ * 到处都是——「出现 ≥3 行信号」在 30 行的代码窗口上误报四分之三。能把文档与代码
+ * 分开的不是记号出没，是整篇的行形构成：文档以散文行（句子、短语）为主体、信号行
+ * 占可观比例；代码以带运算符／关键字打头的行为主体。所以准入看占比三元组
+ * （信号行比 ≥15%、散文行比 ≥70%、代码行比 ≤40%），围栏成对是唯一单独成立的信号
+ * （代码载荷里整行围栏不成对）。弱信号（单个标题行、只有标题与段落的散文）留字面，
+ * 显式命令（粘贴 Markdown）仍然管用。
  *
- * ## 代码行形是显式否决信号，不是调参
+ * ## 代码行形是文档级否决信号
  *
- * Python 的 `#` 注释、shell 脚本、diff 都有与 Markdown 撞形的行首记号；
- * 区分不在记号本身，在记号之外的行：代码行带运算符或以关键字打头，
- * 文档行是短语。缩进成树只数「短语行」——代码行（运算符／关键字打头）
- * 不进这个计数，于是 Python 的块缩进不会被读成大纲。
+ * 代码行带运算符、关键字打头或 `//`／`/*` 注释起头；块注释内部行整段按代码计
+ * （JSDoc 的星号续行不许冒充列表进信号行）。缩进成树只数「短语行」——代码行不进
+ * 这个计数，Python 的块缩进不会被读成大纲。
  *
  * ## 已知误判类
  *
@@ -45,13 +46,27 @@ const CODE_FIRST_WORDS: ReadonlySet<string> = new Set([
   'touch', 'cat', 'ls', 'grep', 'echo',
 ])
 
-/** 一行像不像代码（只喂缩进短语行的否决，不评价段落行——段落里出现括号、等号是常事） */
-function looksLikeCode(line: string): boolean {
+/**
+ * 一行像不像代码：运算符、行尾块标点、关键字打头，或 `//`／`/*` 注释起头。
+ * 三处共用同一份：文档级代码占比、缩进短语行的排除、行内渲染的逐行门（导出）。
+ */
+export function looksLikeCode(line: string): boolean {
   const t = line.trim()
+  if (t.startsWith('//') || t.startsWith('/*')) return true
   if (CODE_OPS.test(t)) return true
   if (/[:{;]$/.test(t)) return true
   const first = t.split(/\s+/)[0]?.toLowerCase()
   return first !== undefined && CODE_FIRST_WORDS.has(first)
+}
+
+const CJK = /[㐀-鿿豈-﫿぀-ヿ]/u
+
+/** 一行像不像散文：含 CJK 字符，或 ≥4 个英文单词且无运算符字符（代码行少有自然句） */
+function looksProse(line: string): boolean {
+  const t = line.trim()
+  if (CJK.test(t)) return true
+  const words = t.split(/\s+/).filter((w) => /[A-Za-z]{2,}/.test(w))
+  return words.length >= 4 && !/[=;{}<>|\\]/.test(t)
 }
 
 /** 行首空白折算成层级：制表符按 4 格，2 格算一级（大纲的常见步长），不足一级是段首空格不算缩进 */
@@ -67,26 +82,34 @@ interface SignalScan {
   headings: number
   quotes: number
   lists: number
-  listLevels: Set<number>
   indentedPhrases: number
-  indentedLevels: Set<number>
-  /** 围栏之外的非空行（行内判据在同一批行上数，不回头扫围栏内容） */
+  /** 围栏之外的非空行总数（块注释行计入，只是不进信号／散文／行内三路） */
+  totalLines: number
+  /** 代码行计数（与信号分类独立数：同一行可以既是散文行又是标题行） */
+  codeLines: number
+  proseLines: number
+  /** 围栏之外、非块注释的非空行（行内判据在这一批行上逐行数） */
   outsideLines: string[]
 }
 
-/** 整段扫一遍：围栏内部的行不计信号（围栏里的 `#` 是代码内容不是标题）。 */
+/**
+ * 整段扫一遍：围栏内部的行不计信号（围栏里的 `#` 是代码内容不是标题）；
+ * 块注释内部行整段按代码计（JSDoc 星号续行不冒充列表）。
+ */
 function scanSignalLines(text: string): SignalScan {
   const scan: SignalScan = {
     fencePair: false,
     headings: 0,
     quotes: 0,
     lists: 0,
-    listLevels: new Set(),
     indentedPhrases: 0,
-    indentedLevels: new Set(),
+    totalLines: 0,
+    codeLines: 0,
+    proseLines: 0,
     outsideLines: [],
   }
   let open: Parameters<typeof fenceClosesLine>[1] | null = null
+  let inBlockComment = false
   for (const raw of text.split(/\r\n|\r|\n/)) {
     if (open) {
       if (fenceClosesLine(raw, open)) {
@@ -102,6 +125,24 @@ function scanSignalLines(text: string): SignalScan {
     }
     const line = raw.trimEnd()
     if (!line.trim()) continue
+    const trimmed = line.trim()
+    if (inBlockComment) {
+      scan.totalLines++
+      scan.codeLines++
+      if (trimmed.includes('*/')) inBlockComment = false
+      continue
+    }
+    if (trimmed.startsWith('/*')) {
+      scan.totalLines++
+      scan.codeLines++
+      if (!trimmed.slice(2).includes('*/')) inBlockComment = true
+      continue
+    }
+    scan.totalLines++
+    if (looksProse(line)) scan.proseLines++
+    // 已分类成信号行（标题／引文／列表）的行不再计代码行：引文行的 `>` 是记号不是运算符
+    const isSignalLine = HEADING_LINE.test(line) || QUOTE_LINE.test(line) || LIST_LINE.test(line)
+    if (!isSignalLine && looksLikeCode(line)) scan.codeLines++
     scan.outsideLines.push(line)
     if (HEADING_LINE.test(line)) {
       scan.headings++
@@ -113,13 +154,11 @@ function scanSignalLines(text: string): SignalScan {
     }
     if (LIST_LINE.test(line)) {
       scan.lists++
-      scan.listLevels.add(indentLevelOf(line))
       continue
     }
     const level = indentLevelOf(line)
     if (level >= 1 && line.trim().length >= 2 && !looksLikeCode(line)) {
       scan.indentedPhrases++
-      scan.indentedLevels.add(level)
     }
   }
   return scan
@@ -128,28 +167,32 @@ function scanSignalLines(text: string): SignalScan {
 /**
  * 纯文本是否构成一篇 Markdown 文档（默认粘贴走结构化导入的路由判据）。
  *
- * 围栏成对本身即成立。其余准入（任一成立）：信号族 ≥2 且信号行 ≥3；列表行 ≥3；
- * 引文行 ≥3；缩进短语行 ≥3 且层级 ≥2（纯缩进大纲，无标记时它自己成树）。
+ * 围栏成对本身即成立（代码载荷里整行围栏不成对）。其余看占比三元组：
+ * 信号行（标题／引文／列表／缩进短语）≥3 行且占非空行 ≥15%、散文行 ≥70%、
+ * 代码行 ≤40%。存在性计数在真实代码语料上误报过四分之三（见文件头注）——
+ * 文档的签名是「以散文为主体、由记号组织」，不是「出现过记号」。
  */
 export function markdownDocumentSignal(text: string): boolean {
   if (!text.trim()) return false
   const scan = scanSignalLines(text)
   if (scan.fencePair) return true
-  const families = [scan.headings > 0, scan.quotes > 0, scan.lists > 0, scan.indentedPhrases > 0].filter(Boolean).length
+  const n = scan.totalLines
+  if (n < 3) return false
   const signalLines = scan.headings + scan.quotes + scan.lists + scan.indentedPhrases
-  if (families >= 2 && signalLines >= 3) return true
-  if (scan.lists >= 3) return true
-  if (scan.quotes >= 3) return true
-  if (scan.indentedPhrases >= 3 && scan.indentedLevels.size >= 2) return true
-  return false
+  return (
+    signalLines >= 3 &&
+    signalLines / n >= 0.15 &&
+    scan.proseLines / n >= 0.7 &&
+    scan.codeLines / n <= 0.4
+  )
 }
 
 /**
  * 行内记号的强信号：成对的强记号（`**…**`、`~~…~~`、行内代码、Markdown 链接、
  * `*…*`、`_…_`）在粘贴时刻与块信号同理——整段在场、一步可逆。
  * 单 `*` 的乘法（`3 * 4`，记号后跟空白）与蛇形命名（`a_b_c`，下划线贴着词）不成对，
- * 由记号两侧的空白／词界判据出局。全行都是代码行形时否决：那段文本作为代码被复制，
- * 里面的反引号与星号是代码字符不是排版记号。
+ * 由记号两侧的空白／词界判据出局。记号必须落在非代码行上：代码行里的反引号与星号
+ * 是代码字符不是排版记号（块注释行整行按代码看待）。
  */
 /**
  * 内容不含定界符本身（`[^*]`／`[^~]`／`[^_]`）：每次尝试的扫描被界定在相邻定界符之间，
@@ -165,12 +208,13 @@ const INLINE_STRONG: readonly RegExp[] = [
   /(?<![A-Za-z0-9_])_[^_\s](?:[^_]*[^_\s])?_(?![A-Za-z0-9_])/,
 ]
 
-/** 纯文本里是否存在行内 Markdown 记号的强信号（块判据不成立时的下一格路由）。 */
+/**
+ * 纯文本里是否存在行内 Markdown 记号的强信号（块判据不成立时的下一格路由）：
+ * 逐行测——记号必须落在非代码行上，代码行里的反引号与星号是代码字符。
+ * 逐行而不整段测还有一层：跨行内容不许把 JSDoc 这类相邻行拼成假记号对。
+ */
 export function markdownInlineSignal(text: string): boolean {
   if (!text.trim()) return false
   const { outsideLines } = scanSignalLines(text)
-  if (outsideLines.length === 0) return false
-  if (outsideLines.every((l) => looksLikeCode(l))) return false
-  const body = outsideLines.join('\n')
-  return INLINE_STRONG.some((re) => re.test(body))
+  return outsideLines.some((l) => !looksLikeCode(l) && INLINE_STRONG.some((re) => re.test(l)))
 }

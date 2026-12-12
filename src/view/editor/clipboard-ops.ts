@@ -21,6 +21,7 @@ import {
   parseMarkdown,
   markdownDocumentSignal,
   markdownInlineSignal,
+  looksLikeCode,
   inlineRunsOf,
   setBlockType,
   type ParsedBlock,
@@ -309,6 +310,8 @@ export class ClipboardOps {
    */
   private inlineRunsForLine(line: string): InlineRun[] {
     if (!line.trim()) return this.runsWithRefs(line)
+    // 代码行形（运算符／关键字／`//`、`/*` 起头）不渲染：那是作为代码被复制的文本
+    if (looksLikeCode(line)) return this.runsWithRefs(line)
     const parsed = parseMarkdown(line)
     const b = parsed.blocks[0]
     if (
