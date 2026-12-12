@@ -65,10 +65,9 @@ export function setupSurface(deps: SurfaceDeps) {
     kb: deps.kb,
     restoreBlock: (id) => {
       void deps.getRegistry().invoke('core.block/restore', { blockId: id }, 'dock')
-      deps.renderDocks()
-      refreshIfShown()
+      // 重画走 store 订阅的派生面去抖入口（apply 已宣布），不在这里补画
     },
-    /** 与侧槽卡同一份依赖形状（口径现值住 `trashScope`，两处天然共用）；重画在 purge 完成出口，这里不补画 */
+    /** 与侧槽卡同一份依赖形状（口径现值住 `trashScope`，两处天然共用）；重画走 store 订阅，这里不补画 */
     purgeTrash: (ids) => {
       void deps.getRegistry().invoke('core.trash/purge', { ids: ids.join(',') }, 'dock')
     },

@@ -3996,14 +3996,9 @@ const app: App = {
        */
       addOps(ops, { snapshotRoots: snapRoots.roots, snapshotAll: snapRoots.all, purge: true })
       scheduleSave()
-      /**
-       * 写出口自己重画两个回收站宿主（槽卡＋中心面）：完成可能晚于调用——部分装载下
-       * 先 await 补子树装载才清（刚打开应用时回收站根只有裸块，必走这条）。
-       * 侧槽卡不是 store 订阅者，编辑器收到的结构重载也不发 change（不走
-       * scheduleDocks 那条去抖线）⇒ 调用点那次同步重画画的是清空前的列表，此后无人再画。
-       */
-      renderDocks()
-      surface.refreshIfShown()
+      // 派生面（回收站两处宿主）由 store 订阅统一去抖重画：本函数的 apply 已在
+      // `kb.purgeTrash` 里宣布，不在这里补画——完成可能晚于调用（先补子树装载），
+      // 调用点/完成点补画都会和订阅那一拍重复或错位。
       app.toast(t('ui.toast.trashPurged', { count: String(ops.length) }))
     })
   },
@@ -5249,18 +5244,27 @@ function scheduleTabs(): void {
 }
 
 /**
- * 侧槽的重画同样**去抖**：正文每敲一个字都会 `change`，而槽里的卡（回收站、
- * 快捷标题、窗口卡路径）只有「名字/成员变了」才需要重画。每次通知都整叠重排两个槽，在长文档上
- * 是每键十几毫秒的主要来源——60ms 与属性面板、tab 标题同档，用户看不出来。
+ * **派生面重画的唯一去抖入口**（侧槽卡＋中心面）：正文每敲一个字都会来一发，
+ * 而槽里的卡（回收站、快捷标题、窗口卡路径）只有「名字/成员变了」才需要重画。
+ * 每次通知都整叠重排两个槽，在长文档上是每键十几毫秒的主要来源——60ms 与
+ * 属性面板、tab 标题同档，用户看不出来。
+ *
+ * 触发源只有两个，都只许调这一口：
+ *  · 正文编辑器的 `change`（含 `load`——装载没写模型、store 不宣布，只能靠这条）；
+ *  · `store.apply` 的订阅（唯一宣布者：purge、同步 pull、恢复、窗口编辑器里的写
+ *    都在这里汇合，写方不需要记得自己重画派生面——曾经就是因为 purge 的写出口
+ *    绕开了订阅、只靠调用点补画，部分装载下完成晚于调用，列表停在清空前）。
  */
-let docksTimer: number | null = null
-function scheduleDocks(): void {
-  if (docksTimer !== null) window.clearTimeout(docksTimer)
-  docksTimer = window.setTimeout(() => {
-    docksTimer = null
+let derivedTimer: number | null = null
+function scheduleDerivedSurfaces(): void {
+  if (derivedTimer !== null) window.clearTimeout(derivedTimer)
+  derivedTimer = window.setTimeout(() => {
+    derivedTimer = null
     renderDocks()
+    surface.refreshIfShown()
   }, 60)
 }
+blocks.subscribe(() => scheduleDerivedSurfaces())
 
 ed.events = viewEvents(
   () => mainEd,
@@ -5270,7 +5274,7 @@ ed.events = viewEvents(
     scheduleSave()
     chrome.renderEmptyHint(activeBlock().children)
     const t1 = performance.now()
-    scheduleDocks() // 块数/名字变了要更新（去抖：不在每键的通知里整叠重排）
+    scheduleDerivedSurfaces() // 块数/名字变了要更新（去抖：不在每键的通知里整叠重排；写的 apply 另有订阅同口）
     const t2 = performance.now()
     scheduleTabs()
     scheduleBadge()

@@ -257,18 +257,18 @@ export function setupDocks(deps: DocksDeps) {
     kb,
     /**
      * 回收站的「恢复」走命令面：撤销、落盘、索引失效三条路径只有一处入口。
-     * 写完补一次重画——回收站卡不是编辑器，没有自己的 change 事件。
+     * 重画不在这里补：恢复是编辑器写，事务出口的 `store.apply` 会触发装配层的
+     * 派生面去抖重画（回收站卡没有自己的订阅，靠这一口跟上）。
      */
     restoreBlock: (id) => {
       void deps.getRegistry().invoke('core.block/restore', { blockId: id }, 'dock')
-      renderDocks()
     },
     /**
      * 回收站行的冲突记号：浮层由 `App.openConflictPopover` 开（锚点按块 id 现找，
      * 这里那枚记号就是它的锚）。软删块不画正文行，所以这是它唯一的冲突入口。
      */
     openConflicts: (blockId, trigger) => deps.openConflicts(blockId, trigger),
-    /** 清空同样走命令面（`core.trash/purge`）；重画在 purge 的完成出口（装载可能让完成晚于调用），这里不再同步补画 */
+    /** 清空同样走命令面（`core.trash/purge`）；完成晚于调用时靠 store 订阅去抖重画，这里不补画 */
     purgeTrash: (ids) => {
       void deps.getRegistry().invoke('core.trash/purge', { ids: ids.join(',') }, 'dock')
     },
