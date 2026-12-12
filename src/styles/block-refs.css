@@ -37,7 +37,9 @@
   overflow: hidden;
 }
 .ref-peek .mount-tabs,
-.ref-peek .mount-summary {
+.ref-peek .mount-summary,
+.block-peek-refs .mount-tabs,
+.block-peek-refs .mount-summary {
   display: none;
 }
 /*
@@ -45,12 +47,14 @@
   hover 只回答「谁引用了这一块」，要改这些就去点徽标跳到底部反链栏。
   裁掉整条抬头，浮层才是块列本身，而不是第二个查询面。
 */
-.ref-peek .mount-derived-head {
+.ref-peek .mount-derived-head,
+.block-peek-refs .mount-derived-head {
   display: none;
 }
 
 /* 属性行属于完整块视图；hover 只回答「谁引用了这一块」。 */
-.ref-peek .blk-props-line {
+.ref-peek .blk-props-line,
+.block-peek-refs .blk-props-line {
   display: none;
 }
 
@@ -61,7 +65,8 @@
 .ref-peek .surface-body {
   padding: var(--ui-gap-4);
 }
-.ref-peek .mount {
+.ref-peek .mount,
+.block-peek-refs .mount {
   margin: 0;
 }
 
@@ -113,4 +118,11 @@
   color: var(--ui-text);
   font-size: var(--ui-fs-sm);
   cursor: pointer;
+}
+/* 块面底部的手势提示：只在块面、且这块真有反链时出现（写在 content 里、不用静态 foot，切面收得掉） */
+.block-peek-hint {
+  padding-top: var(--ui-gap-2);
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+  line-height: var(--ui-lh-tight);
 }

@@ -1,25 +1,28 @@
 /**
- * **块链接的悬浮预览（block peek）**：hover 任意块链接 → 同一浮面里画目标块的真编辑器。
+ * **块链接的悬浮预览（block peek）**：hover 任意块链接 → 同一浮面里先看目标块本身，
+ * 按住 Shift 看它的反链。浮面的身份是**目标**，Shift 只换「看目标的哪一面」。
  *
  * 与行尾徽标的反链浮层（`popover.ts` 的 `createRefPeek`，原样保留）共用 `ui/surface`
  * 的五维（持有者／锚点约束／翻转／拖拽 pin／Esc／焦点栈），是同一浮面模型的一个
- * 新预设——不另造 popover、不另起第二套 dismiss。
+ * 新预设——不另造 popover、不另起第二套 dismiss。两个 lens 的身体实例都持久：
+ * 块 = `BlockPane`（真 `EditableBlock`），反链 = 同一台 `MountArea` 的 refs 栏；
+ * 切换只切 `hidden` + `reflow`，不 dispose/重建，撤销栈与选区不丢。
  *
- * 这条线只回答三件事：
- *   · 委托：`data-ref-to` 唯一判据（`peekTargetOf`），150ms 意图延迟、240ms 宽限，
- *     外部 pointerdown/滚动/打字取消，取消后等下一次 `pointermove` 重新武装；
- *   · 浮面：锚点每次现取矩形、head（路径+上下文）与块身体同住一个持久 content，
- *     换目标只换根、同目标换锚点只 reflow，不重建壳；
- *   · pin：焦点进入或拖动之后 `pinned`——不再跟随新链接/新目标，只显式收
- *     （Esc／关闭钮／外点）。焦点进入同时把落位冻结成 `at`：正文因这次编辑
- *     重画摘掉锚点时，浮面不能在编辑途中自己关。
+ * 委托口径：`data-ref-to` 唯一判据（`peekTargetOf`），150ms 意图延迟、240ms 宽限，
+ * 外部 pointerdown/滚动/打字取消，取消后等下一次 `pointermove` 重新武装；
+ * `Shift` 状态由 `shiftHeld` 独立采样（keydown/keyup/blur 不是只读 mouseover），
+ * 打开与切 lens 都读它。切 lens 有两道准入——焦点不在浮面内、也不在任何可编辑面/
+ * 输入控件（否则会摘掉正在聚焦的元素、或把文本选择当成手势），不满足就等失焦再试。
+ * pin（焦点进入/拖动）之后不跟随新链接、新目标，也不切 lens，只显式收。
  *
  * hover 打开零写入、零导航、零焦点变化；点进浮面之后才编辑，走与正文同一条
- * 写入口（pane 的 `write`），关闭先 `flush()` 再还焦点。
+ * 写入口，关闭先 `flush()` 再还焦点。点击行为完全不归这里（Shift+点击仍是右槽）。
  */
 import { isDeleted, type Block } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
+import { derivedTabId } from '../../core/views/mount.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
+import type { MountArea } from '../chrome/mount-area.ts'
 import { captureFocus, type FocusReturn } from '../overlay/focus-return.ts'
 import { createSurface } from '../surface/surface.ts'
 import type { Constraint, Surface } from '../surface/types.ts'
@@ -30,6 +33,9 @@ import { peekPathText, peekTargetOf, type PeekTarget } from './peek-target.ts'
 const SHOW_DELAY = 150
 /** 指针离开后的宽限：容许穿过锚点与浮面之间的空隙 */
 const HIDE_GRACE = 240
+
+/** 浮面在看目标的哪一面：同一浮面、两个持久身体，Shift 原地换 */
+type Lens = 'block' | 'refs'
 
 export interface BlockPeekDeps {
   /** 块 lens 的编辑器壳（装配层建；生命周期归本组件，`dispose` 时一并拆） */
@@ -44,12 +50,24 @@ export interface BlockPeekDeps {
   ensureDoc: (ids: readonly string[], then: () => void) => void
   /** 装载失败状态里的「打开」动作 */
   openBlock: (id: string) => void
-  /** 当前中心根：目标就是它时块 lens 不弹（已在眼前，不画第二份） */
+  /** 当前中心根：目标就是它时块 lens 不弹（已在眼前，不画第二份）；Shift 有反链仍弹反链镜 */
   activeId: () => string
   /** 焦点还不回去（来源元素已不在）时回正文的落点 */
   focusMain: () => void
-  /** 关浮面时把活动编辑器槽还回去（`faceEditorSlot.onDispose` 那一份） */
+  /** 关浮面时把活动编辑器槽还回去（`faceEditorSlot.onDispose` 那一份；两台编辑器各还各的） */
   releaseEditor: (editor: BlockEditor) => void
+  /**
+   * 反链 lens 的面（装配层给；与徽标浮层同一台 `MountArea` 的建法）。
+   * `target` getter 与块 pane 共用同一个「当前目标」；`focus` 给这一面自己的槽钩子。
+   */
+  createRefsArea: (
+    target: () => string,
+    focus: { onFocus: (editor: BlockEditor) => void; onDispose: (editor: BlockEditor) => void },
+  ) => MountArea
+  /** 反链面编辑器的槽钩子（与块 pane 同一份 `faceEditorSlot`，关面后活动编辑器不能停在隐藏那台上） */
+  refsFocus: { onFocus: (editor: BlockEditor) => void; onDispose: (editor: BlockEditor) => void }
+  /** 这块被指向的次数（块面底部提示与当前根的 refs-only 判据，与徽标同一口径） */
+  incomingCount: (id: string) => number
 }
 
 export interface BlockPeek {
@@ -70,6 +88,9 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   headEl.append(pathEl, contextEl)
   const bodyEl = document.createElement('div')
   bodyEl.className = 'block-peek-body'
+  const refsEl = document.createElement('div')
+  refsEl.className = 'block-peek-refs'
+  refsEl.hidden = true
   const statusEl = document.createElement('div')
   statusEl.className = 'block-peek-status'
   const statusText = document.createElement('span')
@@ -80,8 +101,11 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   openBtn.textContent = t('ui.peek.open')
   statusEl.append(statusText, openBtn)
   statusEl.hidden = true
-  bodyEl.append(deps.pane.el, statusEl)
-  content.append(headEl, bodyEl)
+  bodyEl.append(deps.pane.el, refsEl, statusEl)
+  const hintEl = document.createElement('div')
+  hintEl.className = 'block-peek-hint'
+  hintEl.hidden = true
+  content.append(headEl, bodyEl, hintEl)
 
   /* ---------------- 状态 ---------------- */
   let surface: Surface | null = null
@@ -89,6 +113,10 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   let openId = ''
   /** 待开的目标（SHOW_DELAY 内在等） */
   let pendingId = ''
+  /** 正在看哪一面 */
+  let lens: Lens = 'block'
+  /** 反链面（第一次进入反链镜才建，之后持久） */
+  let refsArea: MountArea | null = null
   /** 当前 hover 的锚点元素（判「同一锚点穿梭」与约束现取矩形） */
   let hoverEl: HTMLElement | null = null
   /** 判过「已删、不弹」的那枚锚点：指针不动就别反复开-关闪 */
@@ -101,6 +129,11 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   let focusReturn: FocusReturn | null = null
   /** 取消后下一次 pointermove 才重新武装：防点击后指针还停在原地、浮面立刻复弹 */
   let armed = true
+  /**
+   * Shift 的物理状态独立采样：mouseover 读不到「150ms 延迟内才按下」那一刻，
+   * keydown/keyup（忽略 repeat）更新，窗口失焦复位；打开与切 lens 都读它。
+   */
+  let shiftHeld = false
   let pointerKind = 'mouse'
   /** 异步装载的代次：晚到的回调必须认得出自己已经过期（取消/换目标/关面都加一） */
   let gen = 0
@@ -110,7 +143,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
 
   const paneEl = deps.pane.el
 
-  /* ---------------- head / status ---------------- */
+  /* ---------------- head / status / hint ---------------- */
 
   const paintHead = (id: string, context: string): void => {
     const ancestors = deps.pathOf(id).slice(0, -1)
@@ -123,16 +156,40 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     headEl.hidden = pathEl.hidden && contextEl.hidden
   }
 
+  /** 手势提示只在块面、且这块真有反链时出现；切到反链镜（或失败/加载态）就收 */
+  const paintHint = (): void => {
+    const count = openId === '' ? 0 : deps.incomingCount(openId)
+    const show = lens === 'block' && statusEl.hidden && !paneEl.hidden && count > 0
+    hintEl.hidden = !show
+    if (show) hintEl.textContent = t('ui.peek.refsHint', { count })
+  }
+
   const showStatus = (text: string, withOpen: boolean): void => {
     statusText.textContent = text
     openBtn.hidden = !withOpen
     statusEl.hidden = false
     paneEl.hidden = true
+    refsEl.hidden = true
+    paintHint()
   }
 
   const showBlock = (): void => {
     statusEl.hidden = true
+    refsEl.hidden = true
     paneEl.hidden = false
+    paintHint()
+  }
+
+  /** 反链镜：目标变了先按新宿主重排再激活反链栏（与徽标浮层同一条 mounted 逻辑） */
+  const showRefs = (): void => {
+    // 先露出再建/渲染：编辑器在 display:none 子树里建成时量不到行、点不落焦（与块面同口径）
+    paneEl.hidden = true
+    refsEl.hidden = false
+    statusEl.hidden = true
+    const area = ensureRefsArea()
+    area.render()
+    area.activateTab(derivedTabId('refs'))
+    paintHint()
   }
 
   openBtn.addEventListener('click', () => {
@@ -159,14 +216,27 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
 
   /* ---------------- 开面 / 换目标 / 失败态 ---------------- */
 
-  /** 装载总入口：已在场直接画，不在场先 pending、装好再画、装不到给「打开」。返回 false＝这块已删（不画） */
+  /** 按当前（或刚切到的）lens 把已装载的目标画出来；隐藏的那面不动，下次显示时再装 */
+  const showLens = (id: string): void => {
+    if (surface) surface.el.dataset.lens = lens
+    if (lens === 'refs') {
+      showRefs()
+      return
+    }
+    if (deps.pane.load(id)) showBlock()
+    else showStatus(t('ui.peek.missing'), true)
+  }
+
+  /**
+   * 装载总入口：已在场直接画，不在场先 pending、装好再画（画哪一面读回调时的 lens——
+   * 加载途中切了 Shift 不必重走装载）、装不到给「打开」。目标已删 ⇒ 不弹（记一枚抑制锚点）。
+   */
   const loadTarget = (id: string, context: string): void => {
     const g = gen
     paintHead(id, context)
     const here = deps.blockOf(id)
     if (here && !isDeleted(here)) {
-      if (deps.pane.load(id)) showBlock()
-      else showStatus(t('ui.peek.missing'), true)
+      showLens(id)
       surface?.reflow()
       return
     }
@@ -180,12 +250,11 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     showStatus(t('ui.peek.loading'), false)
     surface?.reflow()
     deps.ensureDoc([id], () => {
-      // 晚到的装载不得覆盖新目标、不得在取消后重开
+      // 晚到的装载不得覆盖新目标、不得在取消后重开（反链派生装载同理：只认当前这一代）
       if (disposed || g !== gen || openId !== id) return
       const b = deps.blockOf(id)
       if (b && !isDeleted(b)) {
-        if (deps.pane.load(id)) showBlock()
-        else showStatus(t('ui.peek.missing'), true)
+        showLens(id)
       } else if (b && isDeleted(b)) {
         suppressedEl = hoverEl
         surface?.dismiss()
@@ -215,7 +284,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       onDismiss: onSurfaceDismiss,
     })
     surface.el.classList.add('block-peek')
-    surface.el.dataset.lens = 'block'
+    surface.el.dataset.lens = lens
     const block = deps.blockOf(id)
     surface.el.setAttribute('aria-label', block ? deps.labelOf(block) : '')
     // 打开那一刻指针就在锚点上 ⇒ 至少一枚持有者，浮面才不会「没人要它」
@@ -244,6 +313,16 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     return surface
   }
 
+  /** 反链面只建一次：实例持久，创建时刻浮面/content 已在文档里 */
+  const ensureRefsArea = (): MountArea => {
+    if (!refsArea) {
+      // 与块 pane 共用同一个 target getter（当前目标）：切目标时两面认同一个「现在看谁」
+      refsArea = deps.createRefsArea(() => openId, deps.refsFocus)
+      refsEl.appendChild(refsArea.root)
+    }
+    return refsArea
+  }
+
   function onSurfaceDismiss(): void {
     const el = surface?.el ?? null
     surface = null
@@ -254,24 +333,45 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     const fr = focusReturn
     focusReturn = null
     const restored = fr?.restore(el)
+    // 两台编辑器都可能被槽认过：各还各的（槽只认自己那台，另一台是 no-op）
     const ed = deps.pane.editor
     if (ed) deps.releaseEditor(ed)
+    const red = refsArea?.blockEditor ?? null
+    if (red) deps.releaseEditor(red)
     if (!restored && wasFocusInside) deps.focusMain()
     openId = ''
     pendingId = ''
+    lens = 'block'
     pinned = false
     movedAt = null
     hoverEl = null
+    // 关面即解除武装：焦点归还/正文重绘会在静止指针下换一枚新节点、合成 mouseover——
+    // 不解除的话 Esc 关掉的浮面会立刻对着光标下的另一枚链接重新打开
+    armed = false
+    refsEl.hidden = true
+    hintEl.hidden = true
+    statusEl.hidden = true
+    paneEl.hidden = false
     gen++
   }
 
-  /** 150ms 到点后的正式开面（或已开着时换目标） */
+  /** 想要的那一面：Shift 决定；当前根没有块面（只有反链镜），且没反链时整只不弹 */
+  const wantedLens = (id: string): Lens | null => {
+    if (id === deps.activeId()) {
+      if (!shiftHeld || deps.incomingCount(id) === 0) return null
+      return 'refs'
+    }
+    return shiftHeld ? 'refs' : 'block'
+  }
+
+  /** 150ms 到点后的正式开面（或已开着时换目标走同一条） */
   const openFor = (id: string, context: string): void => {
     if (disposed || pinned) return
-    // 就是当前中心根：已在眼前，不画第二份
-    if (id === deps.activeId()) return
+    const want = wantedLens(id)
+    if (!want) return
     gen++
     openId = id
+    lens = want
     const s = ensureSurface(id)
     surface?.holders.set('chip', 'pointer')
     const block = deps.blockOf(id)
@@ -279,15 +379,38 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     loadTarget(id, context)
   }
 
-  /** 浮面已开着时换目标：同一张壳内换内容，不关再开 */
-  const switchTarget = (id: string, context: string): void => {
-    // 当前中心根本身不切（已在眼前）；开着的这张由离开锚点的宽限自然收
-    if (id === deps.activeId()) return
+  /** 浮面已开着时换目标：同一张壳内换内容（只装将要看的那一面），不关再开 */
+  const switchTarget = (id: string, context: string, want: Lens): boolean => {
+    if (id === deps.activeId() && (want === 'block' || deps.incomingCount(id) === 0)) return false
     gen++
     openId = id
+    lens = want
     const block = deps.blockOf(id)
     surface?.el.setAttribute('aria-label', block ? deps.labelOf(block) : '')
     loadTarget(id, context)
+    return true
+  }
+
+  /**
+   * 原地切 lens（同一浮面、两个身体只切 hidden）。准入两道：
+   * 焦点不在浮面内（否则会摘掉正在聚焦的元素）、不在任何可编辑面/输入控件
+   * （否则 Shift 是文本选择）；pin 住时也不切（不跟随）。不满足就不切，等失焦后的重试。
+   */
+  const trySwitchLens = (next: Lens): void => {
+    if (!surface || next === lens || pinned) return
+    if (openId === deps.activeId() && next === 'block') return
+    const ae = document.activeElement
+    if (ae instanceof HTMLElement && surface.el.contains(ae)) return
+    if (
+      ae instanceof HTMLElement &&
+      (ae.isContentEditable || ae.closest('input, textarea, select'))
+    ) {
+      return
+    }
+    lens = next
+    surface.el.dataset.lens = next
+    showLens(openId)
+    surface.reflow()
   }
 
   /* ---------------- 定时器收尾 ---------------- */
@@ -332,16 +455,17 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     suppressedEl = null
     if (surface) {
       if (hit.id === openId) {
-        // 同目标换锚点：位置跟到新锚点，上下文行跟着这一枚走（同块的日历项时刻不同）
+        // 同目标换锚点：位置跟到新锚点，上下文行跟着这一枚走（同块的日历项时刻不同）；
+        // Shift 此时变了就在原地换面（准入不满足时 trySwitchLens 自己退下）
         paintHead(hit.id, hit.context)
         surface.holders.set('chip', 'pointer')
         surface.reflow()
+        trySwitchLens(shiftHeld ? 'refs' : 'block')
         return
       }
-      switchTarget(hit.id, hit.context)
+      switchTarget(hit.id, hit.context, shiftHeld ? 'refs' : 'block')
       return
     }
-    if (hit.id === deps.activeId()) return
     pendingId = hit.id
     clearTimeout(showTimer)
     const id = hit.id
@@ -354,6 +478,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   }
 
   const onOver = (e: MouseEvent): void => {
+    shiftHeld = e.shiftKey
     if (surface?.el.contains(e.target as Node)) return
     const hit = peekTargetOf(e.target instanceof Element ? e.target : null)
     if (hit) onHover(hit)
@@ -378,9 +503,10 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     hideTimer = window.setTimeout(releaseChip, HIDE_GRACE)
   }
 
-  /** pointermove 只做两件事：记指针种类、取消后重新武装，并顺带补认停在同一链接上的那一次 */
+  /** pointermove 只做三件事：记指针种类与 Shift、取消后重新武装、顺带补认停在同一链接上的那一次 */
   const onMove = (e: PointerEvent): void => {
     pointerKind = e.pointerType || 'mouse'
+    shiftHeld = e.shiftKey
     if (pointerKind === 'touch') {
       cancelHover(true)
       armed = false
@@ -396,6 +522,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   /** 只对外部动作取消：浮面内的按下/滚动是编辑与内容自己滚，不收 */
   const onDown = (e: PointerEvent): void => {
     pointerKind = e.pointerType || 'mouse'
+    if (e.shiftKey) shiftHeld = true
     if (surface?.el.contains(e.target as Node)) return
     // 只在浮面开着时 flush：关着的编辑器 DOM 可能是旧的，无条件 flush 会把旧正文写回模型
     if (surface) deps.pane.flush()
@@ -409,18 +536,42 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     cancelHover(true)
   }
 
+  const hasBlockSelection = (ed: BlockEditor | null): boolean =>
+    !!ed && ed.bsel.blockSelectionIds().length > 0
+
   /**
-   * Esc 先给编辑器、未被消费时浮面才收：本监听在装配时（先于任何一张浮面创建）
-   * 注册，capture 序排在 Surface 自己的 Esc 处理之前——编辑器有块选区在身时
-   * 只 `preventDefault`（Surface 见到已阻止默认就退场），让气泡派发退掉选区；
-   * 下一发 Esc 没有选区了，照常收浮面。
-   * 打字不在浮面内时顺手收掉未 pin 的预览——悬停层不该在用户打字时盖着正文。
+   * Shift 采样与按键收尾同一条监听：
+   *   · Shift 按下/松开（忽略 repeat）原地换面（准入见 `trySwitchLens`）；
+   *   · Esc 先给编辑器、未被消费时浮面才收：本监听在装配时（先于任何一张浮面创建）
+   *     注册，capture 序排在 Surface 自己的 Esc 处理之前——编辑器有块选区在身时
+   *     只 `preventDefault`（Surface 见到已阻止默认就退场），让气泡派发退掉选区；
+   *   · 打字不在浮面内时顺手收掉未 pin 的预览——悬停层不该在用户打字时盖着正文。
    */
   const onKey = (e: KeyboardEvent): void => {
+    if (e.key === 'Shift' && !e.repeat) {
+      shiftHeld = true
+      trySwitchLens('refs')
+      // 还没浮面但指针正停在某枚锚点上（④当前根无 Shift 时被拒开的那种）：按下 Shift 直接排开面
+      if (!surface && !showTimer && hoverEl && !pinned && armed) {
+        const hit = peekTargetOf(hoverEl)
+        if (hit) {
+          pendingId = hit.id
+          const id = hit.id
+          const context = hit.context
+          showTimer = window.setTimeout(() => {
+            showTimer = 0
+            pendingId = ''
+            openFor(id, context)
+          }, SHOW_DELAY)
+        }
+      }
+      return
+    }
     if (e.key === 'Escape') {
       if (e.defaultPrevented || !surface || !surface.el.contains(document.activeElement)) return
-      const ed = deps.pane.editor
-      if (ed && ed.bsel.blockSelectionIds().length > 0) e.preventDefault()
+      if (hasBlockSelection(deps.pane.editor) || hasBlockSelection(refsArea?.blockEditor ?? null)) {
+        e.preventDefault()
+      }
       return
     }
     const pureModifier = ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)
@@ -432,11 +583,35 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     cancelHover(true)
   }
 
+  const onKeyUp = (e: KeyboardEvent): void => {
+    if (e.key !== 'Shift') return
+    shiftHeld = false
+    trySwitchLens('block')
+  }
+
+  /**
+   * 失焦后重试被准入挡下的换面（焦点还在可编辑面里时那次没切成，出去了就补）。
+   * ⚠️ 相关目标落在浮面内时不重试：那是「正在进入浮面」的途中——重试的微任务可能
+   * 抢在 focusin 之前把面切走并藏起正要落焦的那一面，焦点就掉到 body 上了。
+   */
+  const onFocusOut = (e: FocusEvent): void => {
+    if (!surface) return
+    if (e.relatedTarget instanceof Node && surface.el.contains(e.relatedTarget)) return
+    queueMicrotask(() => trySwitchLens(shiftHeld ? 'refs' : 'block'))
+  }
+
+  const onBlur = (): void => {
+    shiftHeld = false
+  }
+
   document.addEventListener('mouseover', onOver)
   document.addEventListener('mouseout', onOut)
   document.addEventListener('pointermove', onMove, { passive: true })
   document.addEventListener('pointerdown', onDown, { capture: true })
   document.addEventListener('keydown', onKey, { capture: true })
+  document.addEventListener('keyup', onKeyUp)
+  document.addEventListener('focusout', onFocusOut)
+  window.addEventListener('blur', onBlur)
   window.addEventListener('scroll', onScroll, { capture: true, passive: true })
 
   const close = (): void => {
@@ -457,7 +632,11 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       document.removeEventListener('pointermove', onMove)
       document.removeEventListener('pointerdown', onDown, { capture: true })
       document.removeEventListener('keydown', onKey, { capture: true })
+      document.removeEventListener('keyup', onKeyUp)
+      document.removeEventListener('focusout', onFocusOut)
+      window.removeEventListener('blur', onBlur)
       window.removeEventListener('scroll', onScroll, { capture: true })
+      refsArea?.dispose()
       deps.pane.dispose()
     },
   }

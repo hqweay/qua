@@ -290,6 +290,7 @@ export const EN4 = {
   'ui.peek.loading': 'Loading…',
   'ui.peek.open': 'Open',
   'ui.peek.missing': 'Could not load this block; it may have been deleted.',
+  'ui.peek.refsHint': '⇧ Backlinks {count}',
   'ui.atom.imageTitle': 'Image: {label} (left-click for full size, ⌥-click for asset info)',
   'ui.atom.assetPendingTitle': 'Image syncing: {label} (it will appear on its own; click for details)',
   'ui.atom.assetMissingTitle': 'Asset missing: {label} (bytes not in the library, click for details)',

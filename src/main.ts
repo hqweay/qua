@@ -11,7 +11,7 @@ import { LOCALE } from './app/boot/locale.ts'
 document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
 import './styles.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { assetOf, authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasLiveChildren, insertJournalDay, isJournal, journalId, locate, mkBlock, propKindOf, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { assetOf, authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, propKindOf, pruneGone, removableBySplice, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
@@ -3557,6 +3557,10 @@ createBlockPeek({
   activeId: () => ws.activeId,
   focusMain: () => mainEd.container.focus({ preventScroll: true }),
   releaseEditor: (editor) => blockPeekSlot.onDispose(editor),
+  // 反链面与块面共用同一份槽：给它显式焦点钩子（徽标浮层那一预设不给，仍走全局活动编辑器）
+  createRefsArea: (target, focus) => panels.createRefPeekArea(target, focus),
+  refsFocus: { onFocus: blockPeekSlot.onFocus, onDispose: blockPeekSlot.onDispose },
+  incomingCount: (id) => inboundRefCount(blocks.index, id),
 })
 
 

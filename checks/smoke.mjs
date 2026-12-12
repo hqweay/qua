@@ -36262,6 +36262,192 @@ await check('T439 块链接悬浮预览：hover→可编辑块面（零写入/�
 })
 
 /**
+ * T440 块链接悬浮预览 S2（Shift 反链镜）：同一浮面、两个持久身体，Shift 原地换面。
+ *
+ * 钉：① 按住 Shift 再 hover ⇒ 直接就是反链镜（块面从未装载、不先闪块镜），
+ * 块面底部提示只在块面出现；② 焦点在可编辑面里松开 Shift 不切回（准入），
+ * 焦点不在编辑面时按下/松开 Shift 原地换面、两台编辑器实例都还在（节点同一）；
+ * ③ 反链镜可编辑、焦点进入 pin 住不跟随新链接，Esc 收起后焦点回正文且字落得进；
+ * ④ Shift+点击仍开右槽、不换中心（预览不吞点击）；⑤ 当前根链接：普通 hover 不弹，
+ * Shift 弹反链镜且松开 Shift 不切走（refs-only）。
+ */
+await check('T440 块链接悬浮预览 Shift 反链镜：同浮面原地换面、准入、pin、当前根 refs-only', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.evaluate(() => window.__qua.quiet(true))
+
+  const setup = await page.evaluate(() => {
+    const at = Date.now()
+    const rootId = window.__qua.pages()[0].id
+    const rows = window.__qua.__editor.rows().map((r) => r.block)
+    const leaf = rows.find((b) => b.id !== rootId && b.children.length === 0)
+    if (!leaf) return null
+    const mk = (id, text) => ({ id, content: [{ t: 'text', v: text }], children: [], created: at, modified: at })
+    const ref = (id, to) => ({ id, t: 'ref', to, label: '目标' })
+    const target = mk('T440-target', '反链镜目标')
+    const target2 = mk('T440-target2', '第二个目标')
+    const a = mk('T440-a', '来源甲 ')
+    a.content.push(ref('T440-r-a', 'T440-target'))
+    const b = mk('T440-b', '来源乙 ')
+    b.content.push(ref('T440-r-b', 'T440-target'))
+    const c = mk('T440-c', '来源丙 ')
+    c.content.push(ref('T440-r-c', 'T440-target2'))
+    const f = mk('T440-f', '来源己 ')
+    f.content.push(ref('T440-r-f', rootId))
+    const find = (list) => {
+      for (const x of list) {
+        if (x.id === leaf.id) return x
+        const hit = find(x.children)
+        if (hit) return hit
+      }
+      return null
+    }
+    window.__qua.forceForest((forest) => {
+      const host = find(forest)
+      if (host) host.children.push(a, b, c, f, target, target2)
+    })
+    return { root: rootId, target: target.id, target2: target2.id, a: a.id, b: b.id, c: c.id, f: f.id }
+  })
+  assert(setup, '前置：应能造出 S2 夹具')
+  await page.waitForTimeout(450)
+
+  const textOf = (id) =>
+    page.evaluate((bid) => {
+      const b = window.__qua.__editor.store.find(bid)
+      return b ? b.content.filter((r) => r.t === 'text').map((r) => r.v).join('') : null
+    }, id)
+  const atom = (from, to) => page.locator(`#editor .blk[data-block-id="${from}"] [data-ref-to="${to}"]`)
+
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), setup.a)
+  await page.waitForTimeout(250)
+
+  // ① 按住 Shift 再 hover ⇒ 直接反链镜：块面从未装载、提示不显示
+  await page.keyboard.down('Shift')
+  await atom(setup.a, setup.target).hover()
+  await page.waitForSelector('.surface.block-peek[data-lens="refs"]', { timeout: 3000 })
+  await page.waitForTimeout(400)
+  const refsOpened = await page.evaluate(() => ({
+    surfaces: document.querySelectorAll('.surface.block-peek').length,
+    paneRows: document.querySelectorAll('.surface.block-peek .block-peek-block .blk[data-block-id]').length,
+    hasA: Boolean(document.querySelector('.surface.block-peek .block-peek-refs .blk[data-block-id="T440-a"]')),
+    hasB: Boolean(document.querySelector('.surface.block-peek .block-peek-refs .blk[data-block-id="T440-b"]')),
+    hintHidden: document.querySelector('.surface.block-peek .block-peek-hint')?.hidden ?? null,
+  }))
+  assert(refsOpened.surfaces === 1, `应只有一张浮面：${JSON.stringify(refsOpened)}`)
+  assert(refsOpened.paneRows === 0, `Shift 直开反链镜不该先闪块面（块面从未装载）：${JSON.stringify(refsOpened)}`)
+  assert(refsOpened.hasA && refsOpened.hasB, `反链镜应列出两个来源块：${JSON.stringify(refsOpened)}`)
+  assert(refsOpened.hintHidden === true, '块面提示只在块面出现，反链镜不显示')
+
+  // ①b 焦点在主编辑器（可编辑面）里松开 Shift ⇒ 准入挡下，不切回块面
+  await page.keyboard.up('Shift')
+  await page.waitForTimeout(450)
+  assert(
+    (await page.evaluate(() => document.querySelector('.surface.block-peek')?.dataset.lens ?? '')) === 'refs',
+    '焦点在可编辑面内时松开 Shift 不切面（Shift 可能是文本选择）',
+  )
+
+  // ② 反链镜可编辑：点进去打字进模型；焦点 pin 后扫过新链接不换面、不换目标
+  const refsAt = await page.evaluate(() => {
+    const r = document.querySelector('.surface.block-peek .block-peek-refs .blk[data-block-id="T440-a"] .tx').getBoundingClientRect()
+    return { x: r.left + 5, y: r.top + 10 }
+  })
+  await page.mouse.click(refsAt.x, refsAt.y)
+  await page.waitForFunction(() => document.activeElement?.closest?.('.surface.block-peek') !== null, undefined, { timeout: 3000 })
+  await page.keyboard.type('X')
+  await page.waitForTimeout(300)
+  assert(((await textOf(setup.a)) ?? '').includes('X'), '反链镜里打的字应进模型（同一台 MountArea）')
+  await atom(setup.c, setup.target2).hover()
+  await page.waitForTimeout(550)
+  const stillRefs = await page.evaluate(() => ({
+    lens: document.querySelector('.surface.block-peek')?.dataset.lens ?? '',
+    hasA: Boolean(document.querySelector('.surface.block-peek .block-peek-refs .blk[data-block-id="T440-a"]')),
+  }))
+  assert(stillRefs.lens === 'refs' && stillRefs.hasA, `焦点 pin 后不跟随新链接：${JSON.stringify(stillRefs)}`)
+
+  // ③ Esc 收起：活动编辑器退回来源（不能停在隐藏的反链编辑器上），随后的字落回正文那一行
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(350)
+  assert((await page.locator('.surface.block-peek').count()) === 0, 'Esc 应收起反链镜')
+  const srcBefore = await textOf(setup.a)
+  await page.keyboard.type('Q')
+  await page.waitForTimeout(300)
+  const srcAfter = await textOf(setup.a)
+  assert(
+    srcBefore !== null && srcAfter !== null && srcAfter.length === srcBefore.length + 1 && srcAfter.includes('Q'),
+    `关浮面后打的字应回来源行：${JSON.stringify({ srcBefore, srcAfter })}`,
+  )
+
+  // ④ 焦点不在编辑面时原地换面：按下 Shift 换反链、松开换回来，两台编辑器节点都不换
+  await page.evaluate(() => document.activeElement?.blur())
+  await atom(setup.a, setup.target).hover()
+  await page.waitForSelector('.surface.block-peek[data-lens="block"]', { timeout: 3000 })
+  await page.waitForTimeout(350)
+  const hintText = await page.evaluate(() => document.querySelector('.surface.block-peek .block-peek-hint')?.textContent ?? '')
+  assert(hintText.includes('反链 2'), `块面底部应提示反链次数：${hintText}`)
+  await page.evaluate(() => {
+    window.__t440paneHost = document.querySelector('.surface.block-peek .block-peek-editor')
+  })
+  await page.keyboard.down('Shift')
+  await page.waitForFunction(() => document.querySelector('.surface.block-peek')?.dataset.lens === 'refs', undefined, { timeout: 3000 })
+  await page.evaluate(() => {
+    window.__t440refsHost = document.querySelector('.surface.block-peek .block-peek-refs .mount-editor')
+  })
+  await page.keyboard.up('Shift')
+  await page.waitForFunction(() => document.querySelector('.surface.block-peek')?.dataset.lens === 'block', undefined, { timeout: 3000 })
+  await page.waitForTimeout(300)
+  const persisted = await page.evaluate(() => ({
+    paneSame: window.__t440paneHost === document.querySelector('.surface.block-peek .block-peek-editor'),
+    refsSame: window.__t440refsHost === document.querySelector('.surface.block-peek .block-peek-refs .mount-editor'),
+    paneShown: document.querySelector('.surface.block-peek .block-peek-block')?.hidden === false,
+    targetRow: Boolean(document.querySelector('.surface.block-peek .blk[data-block-id="T440-target"]')),
+  }))
+  assert(persisted.paneSame && persisted.refsSame, `切面不重建两台编辑器实例：${JSON.stringify(persisted)}`)
+  assert(persisted.paneShown && persisted.targetRow, `切回块面应还是同一目标块：${JSON.stringify(persisted)}`)
+
+  // ⑤ Shift+点击仍开右槽、中心与历史不动（预览不吞点击）
+  await page.mouse.move(8, 8)
+  await page.waitForTimeout(500)
+  const beforeClick = await page.evaluate(() => ({
+    active: window.__qua.snapshot().activeId,
+    nav: JSON.stringify(window.__qua.snapshot().nav),
+    cards: window.__qua.snapshot().dock.right.cards.length,
+  }))
+  await atom(setup.a, setup.target).click({ modifiers: ['Shift'] })
+  await page.waitForTimeout(550)
+  const afterClick = await page.evaluate(() => ({
+    active: window.__qua.snapshot().activeId,
+    nav: JSON.stringify(window.__qua.snapshot().nav),
+    cards: window.__qua.snapshot().dock.right.cards.length,
+  }))
+  assert(afterClick.cards > beforeClick.cards, `Shift+点击应多开一张右槽窗口：${JSON.stringify({ beforeClick, afterClick })}`)
+  assert(afterClick.active === beforeClick.active && afterClick.nav === beforeClick.nav, 'Shift+点击不换中心、不入历史')
+
+  // ⑥ 当前根：普通 hover 不弹；停在链接上按下 Shift ⇒ refs-only 弹出，松开不切走
+  await atom(setup.f, setup.root).hover()
+  await page.waitForTimeout(550)
+  assert((await page.locator('.surface.block-peek').count()) === 0, '当前根的块链接普通 hover 不弹块面（已经看得见）')
+  await page.keyboard.down('Shift')
+  await page.waitForSelector('.surface.block-peek[data-lens="refs"]', { timeout: 3000 })
+  await page.waitForTimeout(350)
+  const rootRefs = await page.evaluate(() => ({
+    hasF: Boolean(document.querySelector('.surface.block-peek .block-peek-refs .blk[data-block-id="T440-f"]')),
+  }))
+  assert(rootRefs.hasF, `当前根的反链镜应列出来源块：${JSON.stringify(rootRefs)}`)
+  await page.keyboard.up('Shift')
+  await page.waitForTimeout(450)
+  assert(
+    (await page.evaluate(() => document.querySelector('.surface.block-peek')?.dataset.lens ?? '')) === 'refs',
+    'refs-only 时松开 Shift 不切走（没有块面可切）',
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  assert((await page.locator('.surface.block-peek').count()) === 0, 'Esc 收起当前根反链镜')
+
+  await ctx.close()
+  return 'Shift 直开反链镜不闪块面、原地换面不重建实例、准入与 pin、Shift+点击仍右槽、当前根 refs-only'
+})
+
+/**
  * T398 删掉引用：目标行尾的引用数角标**立刻**消失。
  *
  * 钉住「关系变了、目标角标没跟变」这条真事故：角标优先读全库派生表的缓存，

@@ -2201,6 +2201,7 @@ export const MSG = {
   'ui.peek.loading': '正在加载…',
   'ui.peek.open': '打开',
   'ui.peek.missing': '加载不到这一块，它可能已被删除。',
+  'ui.peek.refsHint': '⇧ 反链 {count}',
   'ui.atom.imageTitle': '图片：{label}（左键看大图，⌥ 看资产信息）',
   'ui.atom.assetPendingTitle': '图片同步中：{label}（稍候会自动出现，点击看详情）',
   'ui.atom.assetMissingTitle': '资产缺失：{label}（字节不在库里，点击看详情）',

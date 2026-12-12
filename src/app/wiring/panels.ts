@@ -2211,6 +2211,11 @@ export function setupPanels(deps: PanelsDeps) {
      * 它没有看法/镜头/分组入口，跟随工作面的设备状态只会变成看不到也改不了的隐藏状态。
      */
     defaultView?: boolean
+    /**
+     * 这一面的活动编辑器槽（可选）：给了＝焦点/销毁走这一份（如块链接预览与它的块面共用
+     * 一槽），不给＝照旧切全局活动编辑器（徽标反链浮层走这条，行为不动）。
+     */
+    focus?: { onFocus: (editor: BlockEditor) => void; onDispose: (editor: BlockEditor) => void }
   }
 
   /** 改指向：选一个目标块，把「指向当前宿主」的指针改过去（反链栏＝引用 kinds，成员栏＝tag） */
@@ -2287,8 +2292,16 @@ export function setupPanels(deps: PanelsDeps) {
         scheduleSave()
         scheduleBadge()
       },
-      // 焦点进挂载区 ⇒ 活动编辑器就是那一个（键位走命令层，认的是它）
-      onFocus: (editor) => deps.setEd(editor),
+      // 焦点进挂载区 ⇒ 活动编辑器就是那一个（键位走命令层，认的是它）；预览类面可自带一份槽
+      onFocus: spec.focus ? (editor) => spec.focus!.onFocus(editor) : (editor) => deps.setEd(editor),
+      ...(spec.focus
+        ? {
+            onDispose: () => {
+              const ed = area.blockEditor
+              if (ed) spec.focus!.onDispose(ed)
+            },
+          }
+        : {}),
       invoke: (name, args) => {
         void deps.getRegistry().invoke(name, args, spec.via)
       },
@@ -2525,9 +2538,13 @@ export function setupPanels(deps: PanelsDeps) {
    * ⚠️ 调用方必须**持久持有**返回的 `area`：浮层每次 hover 只把 `area.root` 搬家，
    *    不重建 DOM。重建一次就换一台 `EditableBlock` ⇒ 撤销栈、编辑期、焦点全丢。
    */
-  function createRefPeekArea(target: () => string): MountArea {
+  function createRefPeekArea(
+    target: () => string,
+    focus?: { onFocus: (editor: BlockEditor) => void; onDispose: (editor: BlockEditor) => void },
+  ): MountArea {
     let area: MountArea | null = null
     area = createMountArea({
+      ...(focus ? { focus } : {}),
       host: () => blocks.find(target()),
       edSource: () => area?.blockEditor ?? undefined,
       via: 'ref-peek',
