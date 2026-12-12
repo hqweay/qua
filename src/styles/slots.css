@@ -79,15 +79,6 @@
  *    顶出槽沿裁掉（2026-11-11 实测：最后一张小卡入盘后栈里剩 0 张，兜底 4 生效，
  *    卡 194 > 槽 180）。
  */
-/* 开槽时只有槽里的卡片是新面：给一次极短不透明度入场，grid 让位保持瞬时 */
-.dock-stack-enter {
-  animation: dock-stack-in var(--ui-dur-1) linear;
-}
-@keyframes dock-stack-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
 .dock-stack {
   flex: 1;
   min-height: 0;
