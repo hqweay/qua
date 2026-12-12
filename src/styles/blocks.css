@@ -5480,22 +5480,8 @@ button.blk-auto-chip {
   opacity: 0;
 }
 
-/* 子块标题从 H2 起（根是 H1）：级别仍是位置派生的那份，只换字号标度 */
-#editor[data-presentation='document'] .blk[data-style='h'][data-heading-level='1'] {
-  --blk-fs: var(--ui-fs-xl);
-  --blk-lh: calc(var(--blk-fs) * var(--ui-lh-relaxed));
-}
-#editor[data-presentation='document'] .blk[data-style='h'][data-heading-level='2'] {
-  --blk-fs: var(--ui-fs-lg);
-  --blk-lh: calc(var(--blk-fs) * var(--ui-lh-relaxed));
-}
-#editor[data-presentation='document'] .blk[data-style='h'][data-heading-level='3'],
-#editor[data-presentation='document'] .blk[data-style='h'][data-heading-level='4'],
-#editor[data-presentation='document'] .blk[data-style='h'][data-heading-level='5'],
-#editor[data-presentation='document'] .blk[data-style='h'][data-heading-level='6'] {
-  --blk-fs: var(--ui-fs-md);
-  --blk-lh: calc(var(--blk-fs) * var(--ui-lh-relaxed));
-}
+/* 子块标题从 H2 起：级别在渲染前已经 +1（`data-heading-level` 就是呈现级别），
+   这里不再按级别重映射字号——CSS 只认级别，不造第二份规则。 */
 
 /* p/h 的块标只悬停/聚焦才现（大纲里仍常显——这条只在文档模式收窄） */
 #editor[data-presentation='document'] .blk[data-style='p'] .marker-mark,

@@ -4,7 +4,7 @@
  * 「这块是什么」用角色（`as-page` / `as-tag`），「这一块归在谁下面」用归属边
  * （`core.belongs-to/*`）——两件事，两个区段。
  */
-import { canConvertBlockType, styleBlockReason, styleOf, docModeOf, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
+import { canConvertBlockType, styleBlockReason, styleOf, docModeOf, unstyledDirectChildren, CODE_TYPE, QUOTE_TYPE, type BlockStyle } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App, Handler } from '../../core/infra/ports.ts'
 import { curBlock, S, targetIdsOf } from './shared.ts'
@@ -203,7 +203,18 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
       app.toast(t('ui.doc.pRootRefused'), 'warn')
       return false
     }
-    return app.ed.toggleDocMode(id)
+    const wasDoc = b ? docModeOf(b) : false
+    const ok = app.ed.toggleDocMode(id)
+    /**
+     * 开启后发现这一层还有大纲项：给一次可执行的提示，不自动转换。
+     * 判据与「转为文档（这一层）」共用 `unstyledDirectChildren`——提示说有、点下去改的
+     * 必须是同一批行。
+     */
+    if (ok && !wasDoc) {
+      const root = app.ed.store.find(id)
+      if (root && unstyledDirectChildren(root).length > 0) app.promptDocConvert(id)
+    }
+    return ok
   },
 
   /** 代码块的语言：只改 `_lang`，正文与骨架不动（未知语言由读侧按纯文本降级） */

@@ -1502,6 +1502,9 @@
   pointer-events: none;
 }
 .toast {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-3);
   background: var(--ui-surface-raised);
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-pill);
@@ -1513,6 +1516,21 @@
   animation: overlay-in var(--ui-dur-2) var(--ui-ease-out);
   opacity: 1;
   transition: opacity var(--ui-dur-2) ease, transform var(--ui-dur-2) ease;
+}
+/* 可执行提示条：容器本身不吃事件（见 `.toasts`），有动作时才把这一条放出来 */
+.toast[data-action='1'] {
+  pointer-events: auto;
+}
+.toast-action {
+  flex: 0 0 auto;
+  padding: 0 var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-accent);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.toast-action:hover {
+  background: var(--ui-accent-soft);
 }
 .toast-ok {
   border-color: var(--ui-ok);

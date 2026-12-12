@@ -4872,6 +4872,13 @@ const app: App = {
   toast: (text, kind = 'info') => {
     if (!quiet) layers.toast(text, kind)
   },
+  promptDocConvert: (blockId) => {
+    if (quiet) return
+    layers.toast(t('ui.doc.convertHint'), 'info', {
+      label: t('ui.doc.convertAction'),
+      run: () => void registry.invoke('core.block/to-document', { blockId }, 'toast'),
+    })
+  },
   showMenu,
   openAutomationMenu,
   setAutomationPinned: (automationId, on) => {

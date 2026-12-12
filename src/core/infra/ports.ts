@@ -1281,6 +1281,13 @@ export interface App {
   /* 浮层 / 提示 */
   toast(text: string, kind?: 'ok' | 'warn' | 'info'): void
   /**
+   * **开启文档模式后还有大纲项**：给一次非阻塞、可执行的「转为文档」提示。
+   *
+   * 动作仍是 `core.block/to-document`（同一层、一条撤销），这里只负责把出口摆在
+   * 用户刚做完决定的地方；不自动转换、不改数据。
+   */
+  promptDocConvert(blockId: string): void
+  /**
    * 打开全文检索（⌘K）。
    *
    * 它不是一个查询块，也不是命令面板：输入的是**正文关键词**，结果是块。

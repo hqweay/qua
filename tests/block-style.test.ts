@@ -14,6 +14,8 @@ import {
   defaultStyleFor,
   docModeOf,
   DOC_MODE_PROP,
+  presentedHeadingLevelAt,
+  unstyledDirectChildren,
   dropMove,
   indentMove,
   mkBlock,
@@ -183,6 +185,32 @@ test('visibleRows：listDepth 只数列表祖先，不含根与自己', () => {
   assert.deepEqual(rows.map((r) => r.depth), [0, 1, 2])
   const rows2 = visibleRows(docOf([styled('根', 'ul'), styled('项', 'ul')]))
   assert.deepEqual(rows2.map((r) => r.listDepth), [0, 0], '根自己不算')
+})
+
+test('presentedHeadingLevelAt：文档根是唯一 H1，正文从 H2 起且不读根有没有标题', () => {
+  const root = styled('标题', 'h')
+  const h = styled('第一节', 'h')
+  const h2 = styled('小节', 'h')
+  h.children = [h2]
+  root.children = [h]
+  const doc = docOf([root])
+  assert.equal(presentedHeadingLevelAt(doc, root.id, true), 1)
+  assert.equal(presentedHeadingLevelAt(doc, h.id, true), 2, '正文第一个标题是 H2')
+  assert.equal(presentedHeadingLevelAt(doc, h2.id, true), 3)
+  assert.equal(presentedHeadingLevelAt(doc, h.id, false), 2, '大纲里祖先标题照常参与级别')
+  root.content = []
+  assert.equal(presentedHeadingLevelAt(doc, h.id, true), 2, '根清空标题不改变正文级别')
+})
+
+test('unstyledDirectChildren：只收没有显式样式、且本来能排版的直接子块', () => {
+  const plain = styled('大纲项', 'ul') // 无显式键
+  const explicit = styled('已定', 'p')
+  const special = mkBlock('', { props: { _type: 'core/code' } })
+  const deleted = mkBlock('删了')
+  deleted.props = { ...(deleted.props ?? {}), _deletedAt: 1 }
+  const root = mkBlock('根')
+  root.children = [plain, explicit, special, deleted]
+  assert.deepEqual(unstyledDirectChildren(root).map((b) => b.id), [plain.id])
 })
 
 test('p 叶子闸：缩进到 p 下与拖进 p 都拒绝（core 判据）', () => {

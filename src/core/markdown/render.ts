@@ -15,7 +15,7 @@ import type { Block } from '../model/model.ts'
 import type { FindBlock } from '../relations/ref.ts'
 import type { Content } from '../model/runs.ts'
 import type { MdRoot } from './decode.ts'
-import { blockNodes, inlineToMdast, pageNodes, type WriteOptions } from './map.ts'
+import { inlineToMdast, pageNodes, rootsNodes, type WriteOptions } from './map.ts'
 import { encodeMdast } from './encode.ts'
 
 export const MARKDOWN_FORMATS = ['markdown-outline', 'markdown-document'] as const
@@ -76,11 +76,11 @@ export function markdownOutlineOf(root: Block, opts: MarkdownOptions = {}): stri
  *
  * 与 `markdownOutlineOf` 的唯一差别是入口：那一个收一整页并替它写 `#` 页标题，
  * 这一个收一组块——「复制选中的块」要的正是一组，页面身份不在这次复制里。
- * 行的产生只有 `blockNodes` 这一份，所以复制出来的东西与「复制为 Markdown（大纲）」
+ * 行的产生只有 `rootsNodes` 这一份，所以复制出来的东西与「复制为 Markdown（大纲）」
  * 逐行同源。调用方负责先按祖先关系归一到最上层根。
  */
 export function markdownOutlineOfRoots(roots: readonly Block[], opts: MarkdownOptions = {}): string {
-  const tree: MdRoot = { type: 'root', children: blockNodes(roots, writeOptions(opts, false, 1)) }
+  const tree: MdRoot = { type: 'root', children: rootsNodes(roots, writeOptions(opts, false, 1)) }
   return tidy(encodeMdast(tree, true))
 }
 

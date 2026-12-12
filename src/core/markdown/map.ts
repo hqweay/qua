@@ -21,6 +21,7 @@ import {
   isDeleted,
   isPropDefBlock,
   isQueryBlock,
+  docModeOf,
   prop,
   startOf,
   styleOf,
@@ -652,19 +653,35 @@ export function blockNodes(blocks: readonly Block[], ctx: WriteCtx): MdBlock[] {
   return out
 }
 
-/** 页面/日记抬头：页名占 H1，正文标题从 H2 起 */
-export function pageNodes(root: Block, ctx: WriteCtx): MdBlock[] {
+/**
+ * **整篇文档的抬头**：页／日记／任意 `_docMode` 根都走这一条。
+ *
+ * 根占唯一的 H1（页用别名，普通块用正文/别名）；正文标题从 H2 起。
+ * 根有没有标题不参与级别：空标题仍是「无标题文档」，不会把第一节升成 H1。
+ */
+function docRootNodes(root: Block, ctx: WriteCtx): MdBlock[] {
   const out: MdBlock[] = []
-  const title = titleOf(root, ctx.find)
-  if (hasList(root, 'page') || isJournal(root)) {
-    out.push({ type: 'heading', depth: 1, children: [{ type: 'text', value: title }] })
-    if (hasList(root, 'page') && primaryAliasOf(root).trim() !== '') {
-      const description = inlineToMdast(root.content, ctx)
-      if (plainInlineText(description).trim() !== '') out.push(paragraphOf(description))
-    }
-    out.push(...blockNodes(liveChildren(root), { ...ctx, level: 2 }))
-    return out
+  out.push({ type: 'heading', depth: 1, children: [{ type: 'text', value: titleOf(root, ctx.find) }] })
+  if ((hasList(root, 'page') || docModeOf(root)) && primaryAliasOf(root).trim() !== '') {
+    const description = inlineToMdast(root.content, ctx)
+    if (plainInlineText(description).trim() !== '') out.push(paragraphOf(description))
   }
-  out.push(...blockNodes([root], ctx))
+  out.push(...blockNodes(liveChildren(root), { ...ctx, level: 2 }))
   return out
+}
+
+/** 页面/日记/文档抬头：根 H1，正文标题从 H2 起 */
+export function pageNodes(root: Block, ctx: WriteCtx): MdBlock[] {
+  if (hasList(root, 'page') || isJournal(root) || docModeOf(root)) return docRootNodes(root, ctx)
+  return blockNodes([root], ctx)
+}
+
+/**
+ * **一组根的出口**：文档根按整篇排（根 H1、正文 H2 起），其余根照旧按大纲投影。
+ *
+ * 复制一篇文档＝复制它的整篇文章；复制文档里的某一行（根不是 `_docMode`）
+ * 仍是相对级别——上下文由「选中的是不是这一篇文档」决定。
+ */
+export function rootsNodes(roots: readonly Block[], ctx: WriteCtx): MdBlock[] {
+  return roots.flatMap((r) => (docModeOf(r) ? docRootNodes(r, ctx) : blockNodes([r], ctx)))
 }

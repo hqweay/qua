@@ -30,11 +30,10 @@ import {
   liveChildren,
   mkBlock,
   setBlockStyle,
-  canSetBlockStyle,
+  unstyledDirectChildren,
   applyDefaultStyle,
   styleBlockReason,
   styleOf,
-  STYLE_PROP,
   docModeOf,
   DOC_MODE_PROP,
   trashOf,
@@ -893,8 +892,16 @@ export class BlockEditor {
    * `data-presentation` 写在 `#editor` 上（离屏预量会复制这个属性，量到同一套 CSS）。
    */
   private _presentation: 'outline' | 'document' = 'outline'
+  /**
+   * 文档模式下正文标题的 +1 偏移。根自己带 `_style:h` 时 **0 折**：根的行样式
+   * 不参与正文级别（`headingLevel` 已经把它算进祖先数了）。
+   */
+  private _docHeadingOffset = 0
   get presentation(): 'outline' | 'document' {
     return this._presentation
+  }
+  get docHeadingOffset(): number {
+    return this._docHeadingOffset
   }
   /** 复盘的空天格子（纯视图兜底，不进库）；换页／换形态即清空。渲染协作对象画格子时读它 */
   shells: readonly ShellCol[] = []
@@ -1126,11 +1133,11 @@ export class BlockEditor {
   private syncPresentation(): void {
     let next: 'outline' | 'document' = 'outline'
     const id = this.focusSurface ? this.doc.focusRootId : undefined
-    if (id !== undefined) {
-      const root = locate(this.doc, id)?.block
-      if (root && docModeOf(root) && activeView(root) === null) next = 'document'
-    }
+    const root = id !== undefined ? locate(this.doc, id)?.block : undefined
+    if (root && docModeOf(root) && activeView(root) === null) next = 'document'
     this._presentation = next
+    // 根自己就是标题时，正文标题的祖先数已经把它算进去了（见 `presentedHeadingLevelAt`）
+    this._docHeadingOffset = next === 'document' ? (root && styleOf(root) === 'h' ? 0 : 1) : 0
     this.container.dataset.presentation = next
     this.events.presentationChange?.(next, this.doc.focusRootId)
   }
@@ -2732,9 +2739,7 @@ export class BlockEditor {
     if (!id) return 0
     const root = locate(this.doc, id)?.block ?? this.store.find(id)
     if (!root) return 0
-    const targets = liveChildren(root).filter(
-      (k) => k.props?.[STYLE_PROP] === undefined && canSetBlockStyle(k),
-    )
+    const targets = unstyledDirectChildren(root)
     if (targets.length === 0) return 0
     this.beginUndoEntry()
     const ok = this.write((tx) => {

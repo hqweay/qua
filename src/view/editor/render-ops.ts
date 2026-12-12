@@ -1336,6 +1336,7 @@ export class RenderOps {
         titleGap: this.ed.allowInsertMarks,
         // 文档模式只由中心聚焦面派生（见 `syncPresentation`）；父级大纲里 doc 块带角标
         presentation: this.ed.presentation,
+        docHeadingOffset: this.ed.docHeadingOffset,
         docBadge: this.ed.focusSurface,
         ancestors: this.ancestors.get(r.block.id) ?? [],
         quoteCtx: quoteCtxOf(this.ancestors.get(r.block.id) ?? [], find),

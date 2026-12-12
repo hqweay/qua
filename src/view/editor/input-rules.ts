@@ -27,7 +27,7 @@ import {
   fenceMarkerOf,
   hasBody,
   hasLiveChildren,
-  headingLevelAt,
+  presentedHeadingLevelAt,
   headingMarkerOf,
   listMarkerOf,
   locate,
@@ -114,8 +114,13 @@ export function tryStyleMarker(ed: BlockEditor): boolean {
   const heading = headingMarkerOf(text)
   const style = heading ? 'h' : listMarkerOf(text)
   if (!style) return false
-  /** 提示要用**转换之后**的派生级别；祖先样式与这一行自己的样式无关，转换前算就准 */
-  const derived = heading ? headingLevelAt(ed.doc, b.id) : 0
+  /**
+   * 提示要用**转换之后**的呈现级别；祖先样式与这一行自己的样式无关，转换前算就准。
+   * 文档模式里正文最高从 H2 起，根有没有标题不参与。
+   */
+  const presented = heading
+    ? presentedHeadingLevelAt(ed.doc, b.id, ed.presentation === 'document', ed.doc.focusRootId)
+    : 0
   ed.beginUndoEntry()
   const ok = ed.write((tx) => {
     tx.patch(b.id, (x) => {
@@ -131,7 +136,11 @@ export function tryStyleMarker(ed: BlockEditor): boolean {
   ed.structTail({ id: b.id, off: 0 })
   // `#` 的触发浮层：文本已清空 ⇒ 明确收一次；`-`／`1.` 没有浮层，同一条调用无害
   ed.triggers.emitTrigger(b.id)
-  if (heading && heading.hashes !== derived) ed.events.styleNotice?.('heading-level-mismatch', derived)
+  /**
+   * **少打不提示**：位置是级别，`# ` 在正文里只是「这是标题」；只有井号数多于
+   * 位置派生级别（例如正文顶层打 `### `）才说一句「级别由位置决定」。
+   */
+  if (heading && heading.hashes > presented) ed.events.styleNotice?.('heading-level-mismatch', presented)
   return true
 }
 

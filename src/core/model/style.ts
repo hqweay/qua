@@ -21,6 +21,7 @@ import {
   blockTypeOf,
   hasList,
   hasLiveChildren,
+  liveChildren,
   isAutomationBlock,
   isPropDefBlock,
   isQueryBlock,
@@ -147,6 +148,16 @@ export function canSetBlockStyle(b: Block): boolean {
   return !(b.props?.['_date'] !== undefined)
 }
 
+/**
+ * **「转为文档（这一层）」要落笔的直接子块**：没有显式行样式、且这一行本来就能排版。
+ *
+ * 两个读者：编辑器执行转换、命令层判断要不要给「还有大纲项」的提示。
+ * 同一份判据，不分叉——提示说有 N 行、点下去却改 M 行，是最难解释的那种不一致。
+ */
+export function unstyledDirectChildren(root: Block): Block[] {
+  return liveChildren(root).filter((k) => k.props?.[STYLE_PROP] === undefined && canSetBlockStyle(k))
+}
+
 export type StyleBlockReason = 'type' | 'identity' | 'children'
 
 /** 为什么不能改：给命令面一句能说清拒绝原因的判据（不静默失败） */
@@ -223,6 +234,25 @@ export function rowStyleMetaOf(doc: Doc, id: string): RowStyleMeta | null {
 export function headingLevelAt(doc: Doc, id: string): number {
   const path = pathTo(doc, id)
   return path ? headingLevelOfPath(path) : 1
+}
+
+/**
+ * **呈现级别**：同一行在「大纲／文档」两种呈现里会落到的标题级别。
+ *
+ * 文档模式只有一个 H1——聚焦根；正文标题整体 +1，封顶 H6。根有没有正文/别名
+ * **不参与**：空标题的文档仍是「无标题文档」，不会把第一节升成 H1。
+ *
+ * 渲染、行样式菜单、井号数提示都读这一份；CSS 不再按级别重映射字号。
+ */
+export function presentedHeadingLevelAt(doc: Doc, id: string, document: boolean, rootId?: string): number {
+  const root = rootId ?? doc.focusRootId ?? (doc.roots.length === 1 ? doc.roots[0]!.id : undefined)
+  const base = headingLevelAt(doc, id)
+  if (!document) return base
+  // 根是唯一的 H1；它自己的行样式不参与正文级别（祖先数里可能已经算了它）
+  if (root === id) return 1
+  const rootPath = root !== undefined ? pathTo(doc, root) : undefined
+  const rootIsHeading = rootPath ? styleOf(rootPath[rootPath.length - 1]!) === 'h' : false
+  return Math.min(6, base + (rootIsHeading ? 0 : 1))
 }
 
 /**

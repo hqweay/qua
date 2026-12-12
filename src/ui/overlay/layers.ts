@@ -1993,7 +1993,15 @@ export class Layers {
 
   /* ------------------------------------------------------------ toast */
 
-  toast(text: string, kind: 'ok' | 'warn' | 'info' = 'info'): void {
+  /**
+   * 一条提示。给了 `action` 就是**可执行提示条**：不急着消失（8s），
+   * 点按钮先跑动作再收起——「说一句」与「给一个出口」是同一条链路。
+   */
+  toast(
+    text: string,
+    kind: 'ok' | 'warn' | 'info' = 'info',
+    action?: { label: string; run: () => void },
+  ): void {
     if (!this.toastEl) {
       const c = document.createElement('div')
       c.className = 'toasts'
@@ -2003,9 +2011,23 @@ export class Layers {
     const t = document.createElement('div')
     t.className = `toast toast-${kind}`
     t.textContent = text
+    if (action) {
+      t.dataset.action = '1'
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'toast-action'
+      button.textContent = action.label
+      button.addEventListener('click', () => {
+        action.run()
+        t.classList.add('out')
+        setTimeout(() => t.remove(), 300)
+      })
+      t.appendChild(button)
+    }
     this.toastEl.appendChild(t)
-    setTimeout(() => t.classList.add('out'), 2200)
-    setTimeout(() => t.remove(), 2800)
+    const life = action ? 8000 : 2200
+    setTimeout(() => t.classList.add('out'), life)
+    setTimeout(() => t.remove(), life + 600)
   }
 
   closeAll(): void {

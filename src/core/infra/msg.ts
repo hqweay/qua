@@ -1850,6 +1850,9 @@ export const MSG = {
   'ui.doc.badgeTip': '这一块以文档模式聚焦时按文档排版；点块标打开它',
   'ui.doc.toggleTip': '切换当前这一块的呈现：大纲 / 文档',
   'ui.doc.pRootRefused': '段落不能当文档根：先把它转为列表项，再开文档模式',
+  'ui.doc.untitled': '未命名文档',
+  'ui.doc.convertHint': '这一块还有大纲项。转为文档会把这一层的有子块行写成标题、其余写成正文；⌘Z 可还原。',
+  'ui.doc.convertAction': '转为文档',
   /* ------------------------------------------------------------ 面包屑 / 上下文 */
   'ui.crumb.hint': '点击展开上下文 · ⌘/Ctrl 点击在新页签打开 · Shift 点击在右槽打开 · ⌘/Ctrl+Shift 点击在宽屏新页签打开',
   'ui.context.collapse': '收起上下文',

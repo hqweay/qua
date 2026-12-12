@@ -9,7 +9,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkBlock, markdownDocumentOf, markdownOutlineOf, renderMarkdown } from '../src/core/index.ts'
+import { mkBlock, markdownDocumentOf, markdownOutlineOf, markdownOutlineOfRoots, renderMarkdown } from '../src/core/index.ts'
 import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, EMBED_TYPE, QUOTE_TYPE } from '../src/core/model/types.ts'
 import type { Block } from '../src/core/index.ts'
 
@@ -61,6 +61,21 @@ test('document：标题只由 _style:h 决定，不按「有子块」猜', () =>
   assert.match(md, /^  - 叶子$/m)
   assert.match(md, /^- 独行$/m)
   assert.doesNotMatch(md, /^## 父节$/m, '出口不再猜标题')
+})
+
+test('document：非页文档根按整篇导出——根 H1，正文从 H2 起', () => {
+  const heading = mkBlock('亮点', { props: { _style: 'h' } })
+  heading.children = [mkBlock('正文', { props: { _style: 'p' } })]
+  const root = mkBlock('发布说明', { props: { _docMode: true } })
+  root.children = [heading]
+  const md = markdownDocumentOf(root)
+  assert.match(md, /^# 发布说明$/m)
+  assert.match(md, /^## 亮点$/m)
+  assert.match(md, /^正文$/m, '正文段落不带列表标记')
+  assert.doesNotMatch(md, /^# 亮点$/m, '正文不应成为 H1')
+  const copied = markdownOutlineOfRoots([root])
+  assert.match(copied, /^# 发布说明$/m)
+  assert.match(copied, /^## 亮点$/m)
 })
 
 test('document：标题级别派生且封顶 6 级（不伪造 #######）', () => {

@@ -1003,6 +1003,8 @@ export function makeBlockEl(
      * `p/h` 的块标只悬停才现、属性行默认藏。**只由中心聚焦面传入**。
      */
     presentation?: 'outline' | 'document'
+    /** 文档模式下正文标题的级别偏移（根自己带 `_style:h` 时 0，否则 1） */
+    docHeadingOffset?: number
     /**
      * 给「这一块是文档」画角标（父级大纲里那枚「文档」）。
      * 只有主编辑面给：侧槽／镜像／查询结果不是「这一块的家」，不画。
@@ -1035,7 +1037,19 @@ export function makeBlockEl(
    * `style` 或什么都不带 ⇒ 标题级别按 1、编号不画，不猜一个可能错的数字。
    */
   const rowStyle = r.style ?? styleOf(b)
-  const headingLevel = rowStyle === 'h' ? Math.max(1, r.headingLevel ?? 1) : 0
+  const documentMode = opts.presentation === 'document'
+  const docRoot = documentMode && r.depth === 0
+  /**
+   * **呈现级别**：文档模式的根是唯一 H1，正文标题整体 +1。级别在渲染前就定好，
+   * CSS 只认级别、不再按模式重映射字号——菜单/提示读同一份派生（见
+   * `presentedHeadingLevelAt`）。
+   */
+  const rawHeadingLevel = rowStyle === 'h' ? Math.max(1, r.headingLevel ?? 1) : 0
+  const headingLevel = rawHeadingLevel === 0
+    ? 0
+    : documentMode && r.depth > 0
+      ? Math.min(6, rawHeadingLevel + (opts.docHeadingOffset ?? 1))
+      : rawHeadingLevel
   const listNumber = rowStyle === 'ol' ? r.listNumber : undefined
   const markerText = rowMarkerTextOf({ style: rowStyle, headingLevel, listNumber: listNumber ?? 0 })
   const folded = opts.folded?.[b.id] === true
@@ -1104,8 +1118,6 @@ export function makeBlockEl(
    * 写成行上的变量而不是 `#editor` 选择器：离屏预量的临时容器不是 `#editor`，
    * 量不到这条规则就会把折行后的行高算错。
    */
-  const documentMode = opts.presentation === 'document'
-  const docRoot = documentMode && r.depth === 0
   if (docRoot) el.dataset.docRoot = '1'
   if (documentMode) {
     const isListRow = rowStyle === 'ul' || rowStyle === 'ol'
@@ -1764,11 +1776,16 @@ export function makeBlockEl(
         tx.dataset.phReadonly = '1'
       }
     }
-  } else if (isEmptyContent(b.content) && tx.dataset.ph === undefined && (opts.placeholder || opts.single)) {
+  } else if (
+    isEmptyContent(b.content) &&
+    tx.dataset.ph === undefined &&
+    (opts.placeholder || opts.single || (docRoot && el.dataset.alias !== '1'))
+  ) {
     // 空块的幽灵占位：CSS 生成内容，**不进 DOM 文本**。
     // 普通空块不再给文案——空行本身已读作「可以写」，占位字反而要处理打字后的隐藏；
     // 占位只留给单块屏（空页第一句）与调用方显式给的（抬头等名字格子）。
-    tx.dataset.ph = opts.placeholder ?? t('ui.block.placeholderFirst')
+    // 文档根即使有子块也要一句占位：根是全篇唯一 H1，空着时不能读成「没有标题」。
+    tx.dataset.ph = opts.placeholder ?? t(docRoot && el.dataset.alias !== '1' ? 'ui.doc.untitled' : 'ui.block.placeholderFirst')
   }
 
   /**
