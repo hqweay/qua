@@ -29,8 +29,12 @@ export interface CenterTabsHandlers {
   openList: (trigger: HTMLElement) => void
 }
 
-/** 每个 tab 条只装一次监听：`renderCenterTabs` 每次重画都会被调用，不能累积 */
+/** 根容器只接一次滚动/尺寸监听 */
 const wired = new WeakSet<HTMLElement>()
+/** 行只装一次监听；回调读下面这份最新规格，不指着上一帧的 tab */
+const rowWired = new WeakSet<HTMLElement>()
+type RowSpec = { id: string; active: boolean; handlers: CenterTabsHandlers }
+const rowSpecs = new WeakMap<HTMLElement, RowSpec>()
 const pulseTimers = new WeakMap<HTMLElement, number>()
 
 /** 去重命中当前屏：闪一下那张 tab，让「+」不是看起来没反应 */
@@ -81,6 +85,48 @@ function ensureWired(root: HTMLElement): void {
   new ResizeObserver(() => fitToActive(root)).observe(root)
 }
 
+/** 就地更新一行（只写真的变了的那格）；监听只在造行时装一次 */
+function syncRow(el: HTMLElement, tab: CenterTabInfo, handlers: CenterTabsHandlers): void {
+  el.dataset.tabId = tab.id
+  el.dataset.active = tab.active ? '1' : '0'
+  el.setAttribute('aria-selected', String(tab.active))
+  el.tabIndex = tab.active ? 0 : -1
+  if (el.dataset.tip !== tab.title) el.dataset.tip = tab.title
+  const label = el.querySelector<HTMLElement>('.center-tab-title')
+  if (label && label.textContent !== tab.title) label.textContent = tab.title
+  rowSpecs.set(el, { id: tab.id, active: tab.active, handlers })
+  if (rowWired.has(el)) return
+  rowWired.add(el)
+  el.addEventListener('click', () => {
+    // 已经是当前屏就别再切一次（重复 activate 会白写一次历史）
+    const spec = rowSpecs.get(el)
+    if (spec && !spec.active) spec.handlers.activate(spec.id)
+  })
+  const close = el.querySelector<HTMLButtonElement>('.center-tab-close')!
+  close.addEventListener('click', (e) => {
+    e.stopPropagation()
+    const spec = rowSpecs.get(el)
+    if (spec) spec.handlers.close(spec.id)
+  })
+}
+
+function makeRow(tab: CenterTabInfo, handlers: CenterTabsHandlers): HTMLElement {
+  const el = document.createElement('div')
+  el.className = 'center-tab'
+  el.setAttribute('role', 'tab')
+  const label = document.createElement('span')
+  label.className = 'center-tab-title ui-ellipsis'
+  const close = document.createElement('button')
+  close.type = 'button'
+  close.className = 'center-tab-close'
+  close.dataset.tip = t('ui.tabs.close')
+  close.setAttribute('aria-label', t('ui.tabs.close'))
+  renderIcon(close, 'lucide:x', 'x')
+  el.append(label, close)
+  syncRow(el, tab, handlers)
+  return el
+}
+
 export function renderCenterTabs(
   root: HTMLElement,
   tabs: readonly CenterTabInfo[],
@@ -88,38 +134,28 @@ export function renderCenterTabs(
   addEl: HTMLButtonElement,
   listEl: HTMLButtonElement,
 ): void {
-  root.replaceChildren()
+  // 按 tab id 对账：同一张 tab 留在原位、只更新变的格；整片 replaceChildren 会让
+  // hover 的 × 从透明重淡一遍（关最后一张时连续两次 emit ⇒ 用户看到闪几下）。
+  const existing = new Map<string, HTMLElement>()
+  for (const el of Array.from(root.children)) {
+    if (el instanceof HTMLElement && el.dataset.tabId) existing.set(el.dataset.tabId, el)
+  }
+  let cursor: ChildNode | null = root.firstChild
   for (const tab of tabs) {
-    const el = document.createElement('div')
-    el.className = 'center-tab'
-    el.dataset.tabId = tab.id
-    el.dataset.active = tab.active ? '1' : '0'
-    el.setAttribute('role', 'tab')
-    el.setAttribute('aria-selected', String(tab.active))
-    el.tabIndex = tab.active ? 0 : -1
-    el.dataset.tip = tab.title
-    el.addEventListener('click', () => {
-      // 已经是当前屏就别再切一次（重复 activate 会白写一次历史）
-      if (!tab.active) handlers.activate(tab.id)
-    })
-
-    const label = document.createElement('span')
-    label.className = 'center-tab-title ui-ellipsis'
-    label.textContent = tab.title
-
-    const close = document.createElement('button')
-    close.type = 'button'
-    close.className = 'center-tab-close'
-    close.dataset.tip = t('ui.tabs.close')
-    close.setAttribute('aria-label', t('ui.tabs.close'))
-    renderIcon(close, 'lucide:x', 'x')
-    close.addEventListener('click', (e) => {
-      e.stopPropagation()
-      handlers.close(tab.id)
-    })
-
-    el.append(label, close)
-    root.appendChild(el)
+    let el = existing.get(tab.id)
+    if (el) syncRow(el, tab, handlers)
+    else {
+      el = makeRow(tab, handlers)
+      existing.set(tab.id, el)
+    }
+    // 相同节点停在文档里；只有新增/换序才 insertBefore（摘挂即闪，不能省）
+    if (el === cursor) cursor = cursor.nextSibling
+    else root.insertBefore(el, cursor)
+  }
+  while (cursor) {
+    const next = cursor.nextSibling
+    cursor.remove()
+    cursor = next
   }
 
   // 两颗条外按钮都是静态节点：每次重画只覆盖图标/文案/回调，不累积监听

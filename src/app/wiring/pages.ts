@@ -488,6 +488,9 @@ export function setupPages(deps: PagesDeps) {
         deps.retainMounts?.(liveRootIds())
         return false
       }
+      // 关掉最后一张是「把这一屏重置成今日」，不是换一张：保留 tab id，
+      // 让顶栏按 id 对账时那一行原地更新，hover 中的 × 不被摘下重挂
+      tab.id = target
       tabs.push(tab)
       activeTabId = tab.id
       syncNav()

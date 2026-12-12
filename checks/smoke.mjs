@@ -33376,6 +33376,29 @@ await check('T282b 顶栏 +：与别的顶栏图标同尺寸；去重命中当�
   return `「+」与其它顶栏图标同为 28px；当前屏已开着时闪一下不新增；从页面按 + 新增一张（${onPage}→${after}）`
 })
 
+await check('T282c 关闭唯一页签：就地重置，tab 行与 × 按钮不拆建', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    document.querySelector('#center-tabs .center-tab')?.setAttribute('data-probe', 'same')
+    window.__tabMut = 0
+    new MutationObserver((ms) => {
+      for (const m of ms) window.__tabMut += m.addedNodes.length + m.removedNodes.length
+    }).observe(document.getElementById('center-tabs'), { childList: true, subtree: true })
+  })
+  await page.click('#center-tabs .center-tab-close')
+  await page.waitForTimeout(350)
+  const after = await page.evaluate(() => ({
+    tabs: document.querySelectorAll('#center-tabs .center-tab').length,
+    sameNode: Boolean(document.querySelector('#center-tabs .center-tab[data-probe="same"]')),
+    mutation: window.__tabMut,
+  }))
+  assert(after.tabs === 1 && after.sameNode, `关闭最后一张应就地重置同一行：${JSON.stringify(after)}`)
+  assert(after.mutation === 0, `关闭唯一页签不该拆建 tab 节点（× 会重淡）：${JSON.stringify(after)}`)
+  await ctx.close()
+  return `关闭唯一页签后仍是同一行（mutation=${after.mutation}），× 不再闪`
+})
+
 await check('T283 看板拖卡让位（FLIP）：手势落点出 200ms 动画、两端 rect 钉住；非手势改值瞬移；reducedMotion 无动画', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
