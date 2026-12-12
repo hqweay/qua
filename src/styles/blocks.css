@@ -5284,6 +5284,14 @@ button.blk-auto-chip {
   width: calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
   margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
   min-width: 0;
+  /**
+   * **图与下一块之间的身体底缝**：图片是“面”，不是一行字；两张图贴着会读成一张
+   * 拼图。10px 是“两个面之间的呼吸”，比说明行到图的 2px 大一档（标题属于图，
+   * 下一张图不属于它）。卡片的面是卡自己的 padding 管底，见 view-table 的覆盖。
+   * 用变量给伪元素同源读：补线也要穿过这条缝，不能在图底断一截。
+   */
+  --asset-bottom-gap: var(--ui-gap-4);
+  margin-block-end: var(--asset-bottom-gap);
 }
 /*
  * **图片身体自己的导轨段**：行级 `.rail-self` 的视觉线按**行高**画；图片是自然高，
@@ -5301,7 +5309,7 @@ button.blk-auto-chip {
   position: absolute;
   left: calc(-1 * (var(--ui-marker-slot) / 2 + var(--ui-gap-4)));
   top: 0;
-  bottom: 0;
+  bottom: calc(-1 * var(--asset-bottom-gap));
   width: 1px;
   background: var(--ui-rail);
   pointer-events: none;

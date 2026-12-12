@@ -2068,6 +2068,76 @@ await check(
   },
 )
 
+await check(
+  'T6d 两个图片块之间要有身体底缝（图与图不是一张拼图）',
+  async () => {
+    const { ctx, page } = await freshPage(browser, base)
+    await page.evaluate(() => {
+      const p = window.__qua.pages().find((x) => x.title.includes('写作示范')) ?? window.__qua.pages()[1]
+      window.__qua.invoke('core.page/open', { pageId: p.id })
+    })
+    await page.waitForTimeout(500)
+    const hash = await page.evaluate(() => document.querySelector('#editor .atom-asset')?.dataset.assetHash ?? '')
+    assert(hash && hash.length === 64, `种子页里应有资产原子可借 hash：${hash}`)
+    const leaf = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const stack = [...ed.doc.roots]
+      while (stack.length) {
+        const b = stack.shift()
+        const plain = (b.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
+        if (!(b.children ?? []).length && plain.length >= 6) return { id: b.id }
+        stack.unshift(...(b.children ?? []))
+      }
+      return null
+    })
+    assert(leaf, '种子页里应有可编辑的内容块')
+    const id = await page.evaluate((tid) => window.__qua.__editor.insert.insertBlockAfter(tid, ''), leaf.id)
+    assert(id, '前置：第一张图应建出来')
+    await page.waitForTimeout(100)
+    await page.evaluate(
+      ({ id, hash }) => {
+        const ed = window.__qua.__editor
+        const b = ed.store.find(id)
+        b.props = { ...(b.props ?? {}), _type: 'core/asset', _asset: hash }
+        b.content = []
+        ed.store.revision++
+        ed.render.renderAll()
+      },
+      { id, hash },
+    )
+    await page.waitForTimeout(150)
+    const second = await page.evaluate(
+      ({ id, hash }) => window.__qua.__editor.insert.insertAssetBlockAfter(id, hash),
+      { id, hash },
+    )
+    assert(second, '前置：第二张图应建出来')
+    await page.waitForTimeout(400)
+    // 插入会把光标落在第二块的名字行（编辑态会临时叫出那一行）；验的是人走开后的静止间距
+    await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur())
+    await page.waitForTimeout(200)
+    const geom = await page.evaluate(
+      ({ a, b }) => {
+        const rowA = document.querySelector(`#editor .blk[data-block-id="${a}"]`)
+        const rowB = document.querySelector(`#editor .blk[data-block-id="${b}"]`)
+        const bodyA = rowA?.querySelector(':scope > .blk-asset-body')
+        const bodyB = rowB?.querySelector(':scope > .blk-asset-body')
+        const ar = bodyA?.getBoundingClientRect()
+        const br = bodyB?.getBoundingClientRect()
+        return {
+          gap: ar && br ? Math.round(br.top - ar.bottom) : null,
+          margin: bodyA ? getComputedStyle(bodyA).marginBlockEnd : '',
+        }
+      },
+      { a: id, b: second },
+    )
+    assert(geom.gap !== null && geom.gap >= 8, `两个图片块之间要有可读的身体底缝：${JSON.stringify(geom)}`)
+    assert(Math.abs(Number.parseFloat(geom.margin) - 10) <= 0.5, `图片身体的底缝应是 10px：${JSON.stringify(geom)}`)
+
+    await ctx.close()
+    return `两张图之间 ${geom.gap}px（身体底缝 ${geom.margin}）`
+  },
+)
+
 /* ------------------------------------------------- ：块标 / 折叠 / 导轨 */
 
 await check('T23 gutter 三件：块标与把手合并、三角悬停才现、折叠态浮底盘＋三角常驻', async () => {
