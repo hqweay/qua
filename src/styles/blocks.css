@@ -5465,6 +5465,8 @@ button.blk-auto-chip {
 }
 #editor[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias {
   height: auto;
+  /* 文档标题与正文同一条文字左缘：别名头从块标列之后起排，不落在块标列里 */
+  padding-left: calc(var(--ui-marker-slot) + var(--ui-gap-4));
 }
 #editor[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias-name {
   font-size: var(--ui-fs-2xl);
