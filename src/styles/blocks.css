@@ -5447,12 +5447,20 @@ button.blk-auto-chip {
 
 /* 可读宽度：一层 padding-inline，不为它加 wrapper（现有行/段选择器依赖 #editor > .sec > .blk） */
 #editor[data-presentation='document'] {
-  padding-inline: max(0px, calc((100% - var(--ui-doc-measure)) / 2));
+  /* 可读宽度是**文字**宽度：两侧至少留出块标列，标记挂在文字列左侧 */
+  padding-inline: max(
+    calc(var(--ui-marker-slot) + var(--ui-gap-4)),
+    calc((100% - var(--ui-doc-measure)) / 2)
+  );
 }
 
-/* 列表标记悬挂：文本按列表祖先数缩进；列表项自己不额外 +1，圆点落在块标列里 */
+/* 文字列＝measure 边缘（按列表祖先数缩进）；列表项自己不额外 +1 */
 #editor[data-presentation='document'] .blk:not([data-quote-line]):not([data-embed='1']) {
-  padding-left: calc(var(--ui-blk-gutter) + var(--doc-list-depth, 0) * var(--ui-indent));
+  padding-left: calc(var(--doc-list-depth, 0) * var(--ui-indent));
+}
+/* 块标列整体悬挂在文字列左侧：圆点/编号/抓手/折叠三角都在左侧留白里，正文不右移 */
+#editor[data-presentation='document'] .blk:not([data-quote-line]):not([data-embed='1']) > .left {
+  margin-left: calc(-1 * (var(--ui-marker-slot) + var(--ui-gap-4)));
 }
 
 /* 聚焦根是这一屏的标题（H1）：普通块用正文，有别名用别名 */
@@ -5465,8 +5473,8 @@ button.blk-auto-chip {
 }
 #editor[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias {
   height: auto;
-  /* 文档标题与正文同一条文字左缘：别名头从块标列之后起排，不落在块标列里 */
-  padding-left: calc(var(--ui-marker-slot) + var(--ui-gap-4));
+  /* 文档标题与正文同一条文字左缘：别名头从 measure 边缘起排 */
+  padding-left: 0;
 }
 #editor[data-presentation='document'] .blk[data-doc-root='1'] .blk-alias-name {
   font-size: var(--ui-fs-2xl);
