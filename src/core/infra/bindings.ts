@@ -651,6 +651,31 @@ const KEY_ALIAS: Record<string, string> = {
   return: 'enter',
 }
 
+/**
+ * 物理键码 → 美式布局基础字符。只喂「按住 Alt 时字符已被翻译层改掉」的场合，
+ * 不是通用映射：Alt 没按时认 e.key（布局的逻辑键），这一份只在键身份已损坏时兜底。
+ */
+const CODE_CHAR: Record<string, string> = {
+  Minus: '-',
+  Equal: '=',
+  BracketLeft: '[',
+  BracketRight: ']',
+  Backslash: '\\',
+  Semicolon: ';',
+  Quote: "'",
+  Backquote: '`',
+  Comma: ',',
+  Period: '.',
+  Slash: '/',
+}
+
+function charOfCode(code: string): string | undefined {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase()
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5)
+  if (/^Numpad[0-9]$/.test(code)) return code.slice(6)
+  return CODE_CHAR[code]
+}
+
 /** 一次按键 → 归一化键 id */
 export function eventKeyId(e: KeyboardEvent, isMac: boolean): string {
   const parts: string[] = []
@@ -661,6 +686,16 @@ export function eventKeyId(e: KeyboardEvent, isMac: boolean): string {
   if (e.shiftKey) parts.push('shift')
   let k = e.key.toLowerCase()
   k = KEY_ALIAS[k] ?? k
+  /**
+   * macOS 下 Alt 是字符翻译层，不是纯修饰键：⌥V 的 e.key 是 '√'、⌥1 是 '¡'，
+   * 只认 e.key 时一切 alt＋字符组合在真机上永不命中（合成事件直接给 key:'v'，测不出来）。
+   * Alt 按住时改认物理键 e.code；两者一致就没变。只在 mac 生效 —— 其它平台 Alt 不吞字符，
+   * e.key 是布局逻辑键，保持原样（非美式布局下 alt 组合认逻辑字符，不认美式物理位）。
+   */
+  if (isMac && e.altKey) {
+    const fromCode = charOfCode(e.code)
+    if (fromCode !== undefined && fromCode !== k) k = fromCode
+  }
   parts.push(k)
   return canonKey(parts.join('+'))
 }

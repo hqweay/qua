@@ -11,6 +11,7 @@ import {
   bindingIdOf,
   canonKey,
   effectiveKey,
+  eventKeyId,
   keymapRows,
   keymapSettingsRows,
   keyOwnerOf,
@@ -135,4 +136,33 @@ test('装配注入的动作表：无默认键配了就能命中；投影归库�
   setKeyActions([])
   setUserKeys({})
   setLibraryKeys({})
+})
+
+test('真机 ⌥ 字符翻译：eventKeyId 按物理键认字符，alt＋字符组合在 mac 上能命中', () => {
+  setUserKeys({})
+  setLibraryKeys({})
+  // 真机形状：macOS 按住 ⌥ 后 e.key 是翻译字符（√/¡/®），但 e.code 仍是物理键
+  const macEv = (key: string, code: string, mods: Partial<KeyboardEvent> = {}) =>
+    ({ key, code, metaKey: false, ctrlKey: false, altKey: true, shiftKey: false, ...mods }) as KeyboardEvent
+
+  assert.equal(eventKeyId(macEv('√', 'KeyV', { metaKey: true }), true), 'mod+alt+v', '⌥V 的键身份是 V，不是 √')
+  assert.equal(
+    resolveKey(macEv('√', 'KeyV', { metaKey: true }), ctx(), true).hit?.command,
+    'core.editor/paste-markdown',
+    '⌘⌥V 真机按下要命中粘贴 Markdown',
+  )
+  assert.equal(eventKeyId(macEv('¡', 'Digit1', { metaKey: true }), true), 'mod+alt+1')
+  assert.equal(resolveKey(macEv('¡', 'Digit1', { metaKey: true }), ctx(), true).hit?.command, 'core.dock/toggle-left')
+  assert.equal(eventKeyId(macEv('®', 'KeyR', { metaKey: true, shiftKey: true }), true), 'mod+alt+shift+r')
+
+  // 命名键不经翻译层：code 不在字符表里，原样走 e.key
+  assert.equal(eventKeyId(macEv('Enter', 'Enter'), true), 'alt+enter')
+  assert.equal(resolveKey(macEv('Enter', 'Enter'), ctx(), true).hit?.command, 'core.editor/insert-parent-sibling')
+
+  // 非 mac 不变：Alt 不吞字符，认布局逻辑键（这一份只兜 mac 的字符翻译）
+  assert.equal(eventKeyId(macEv('√', 'KeyV', { ctrlKey: true }), false), 'mod+alt+√')
+
+  // 无 code 的合成事件（旧测试面）行为不变：e.key 已经是干净字符时不介入
+  const synthetic = ({ key: 'v', code: '', metaKey: true, ctrlKey: false, altKey: true, shiftKey: false }) as KeyboardEvent
+  assert.equal(eventKeyId(synthetic, true), 'mod+alt+v')
 })
