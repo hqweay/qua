@@ -5486,6 +5486,11 @@ button.blk-auto-chip {
   font-weight: 400;
   color: var(--ui-text-secondary);
 }
+/* 别名头占掉第一行之后，块标站的是**副标题那一行**：gutter 的行盒（`1lh`）也得按
+   副标题的档算，否则仍按行字号（2xl）算 ⇒ 块标比副标题低一截。 */
+#editor[data-presentation='document'] .blk[data-doc-root='1'][data-alias='1'] > .left {
+  font-size: var(--ui-fs-md);
+}
 #editor[data-presentation='document'] .blk[data-doc-root='1'] .marker.bullet::before {
   opacity: 0;
 }
@@ -5508,11 +5513,19 @@ button.blk-auto-chip {
   display: none;
 }
 
-/* 段落的呼吸：只加在 .tx 上（行高/间距归容器与正文，不另造外层） */
-#editor[data-presentation='document'] .blk[data-style='p'] > .tx {
+/*
+ * 段落的呼吸：加在**行**上，不加在 `.tx` 上。
+ *
+ * `.left`（gutter）的垂直基准是**行顶**（`height: 1lh` ＋ 居中）：只给 `.tx` 垫
+ * 内边距时，正文首行往下走、块标停在行顶 ⇒ 悬停现出的三角/抓手比文字高那一截
+ * （实测标题 6px、段落 2px）。呼吸住进行上时两侧同步下落，行盒仍是行自己的。
+ *
+ * 文档根（`[data-doc-root]` 那条）有自己的呼吸，这里不叠第二份。
+ */
+#editor[data-presentation='document'] .blk[data-style='p']:not([data-doc-root='1']) {
   padding-block: var(--ui-gap-1) var(--ui-gap-3);
 }
-#editor[data-presentation='document'] .blk[data-style='h'] > .tx {
+#editor[data-presentation='document'] .blk[data-style='h']:not([data-doc-root='1']) {
   padding-top: var(--ui-gap-3);
 }
 
