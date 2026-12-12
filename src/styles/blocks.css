@@ -5032,10 +5032,14 @@ button.blk-auto-chip {
  * 名字行不存在时就跟着身体走。只在 hover 现，不占正文宽度。
  * 块标仍在正文左侧的 gutter 里（身体自己有 `margin-inline-start` 让出这一格）。
  */
-.blk[data-name-hidden='1'][data-row-chrome='none'] > .left {
+.blk[data-name-hidden='1'][data-row-chrome='none']:not([data-caret='1']) > .left {
   position: absolute;
   top: 0;
   /*
+   * **只在“名字行不占位”的静止态才让 `.left` 出流**。一行被聚焦时（`data-caret`）
+   * `.tx` 会临时叫出来：此时 `.left` 必须回到流里占住 marker 槽，`.tx` 才会落在
+   * 正文列（与下面的身体同一条左缘）；否则 caret 会跑到块标左边的 gutter 里。
+   *
    * `left` 不写：绝对定位子项在 flex 容器里的静态位置就是**内容盒起点**——
    * 与它原来在流里的位置同一个 x。写 `left: 0` 会把块标推到 padding 外缘
    * （日记/大纲的 gutter 越深，偏得越多；卡片里偏 4px，日记里能偏一整格）。

@@ -1915,15 +1915,24 @@ await check(
     const editing = await page.evaluate((sel) => {
       const row = document.querySelector(sel)
       const tx = row?.querySelector(':scope > .tx')
+      const body = row?.querySelector(':scope > .blk-asset-body')
       const s = document.getSelection()
+      const tr = tx?.getBoundingClientRect()
+      const br = body?.getBoundingClientRect()
       return {
         caret: row?.dataset.caret === '1',
         txDisplay: tx ? getComputedStyle(tx).display : '',
         inTx: Boolean(tx && s?.anchorNode && tx.contains(s.anchorNode)),
+        txLeft: tr?.left ?? null,
+        bodyLeft: br?.left ?? null,
       }
     }, rowSel)
     assert(editing.caret && editing.txDisplay !== 'none', `点入口后名字行应被叫出：${JSON.stringify(editing)}`)
     assert(editing.inTx, `光标应落进名字行：${JSON.stringify(editing)}`)
+    assert(
+      editing.txLeft !== null && editing.bodyLeft !== null && Math.abs(editing.txLeft - editing.bodyLeft) <= 1,
+      `聚焦态名字行要回到正文列（与身体同一条左缘，不在块标左边）：${JSON.stringify(editing)}`,
+    )
 
     await page.keyboard.type('图注')
     await page.waitForTimeout(200)
