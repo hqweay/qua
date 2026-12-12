@@ -1357,18 +1357,7 @@ export class ViewCards {
         else next[blockId] = true
         this.setBodyFold(r.block.id, Object.keys(next).length > 0 ? next : undefined)
       },
-      /** 空名字的“添加说明”：进这张卡的子树编辑器并把光标落在那一行（与点行同一条路） */
       ...(this.deps.ocrAction ? { ocrAction: this.deps.ocrAction } : {}),
-      nameAction: (blockId) =>
-        this.deps.cell.editSubtree(
-          r.block.id,
-          body,
-          { blockId },
-          {
-            ...(this.treeFolds.has(r.block.id) ? { folded: this.treeFolds.get(r.block.id) } : {}),
-            ...(this.folds.has(r.block.id) ? { bodyFolded: this.folds.get(r.block.id) } : {}),
-          },
-        ),
     })
     // 换 DOM 前回收这一卡挂过的身体（缓存「延后一拍」真拆，重新 open 会取消）
     this.bodyBags.set(card, rows.dispose)

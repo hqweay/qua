@@ -9,13 +9,14 @@
  * 由调用方补（编辑器补它那一份；记录面补空选区）。
  */
 import type { Block } from '../model/model.ts'
-import { blockTypeOf, hasList, hasLiveChildren, isPropDefBlock, isQueryBlock } from '../model/model.ts'
+import { assetOf, blockTypeOf, hasList, hasLiveChildren, isPropDefBlock, isQueryBlock } from '../model/model.ts'
 import { ASSET_TYPE, canConvertBlockType, CODE_TYPE, typeDeclOf } from '../model/types.ts'
 import { canSetBlockStyle } from '../model/style.ts'
 import { assetOnlyHashOf } from '../model/runs.ts'
 import type { CtxKeys } from '../model/undo.ts'
 import { isJournal, journalDate, todayISO } from './journal.ts'
 import { isEmbedBlock } from '../views/embed.ts'
+import { isImageMime } from '../infra/assets.ts'
 import { activeView } from '../views/view.ts'
 
 export interface BlockMenuCtxOpts {
@@ -23,6 +24,12 @@ export interface BlockMenuCtxOpts {
   isDocRoot: boolean
   /** 森林顶层（`store.blocks` 里直接就是它） */
   isForestRoot: boolean
+  /**
+   * **资产 MIME 的只读查询**。图片与书共用 `core/asset` 骨架，块类型分不出来：
+   * 菜单的「图片尺寸/对齐/识别文字」只该给图片。core 不认识资产库，所以由装配层
+   * 注入一个查索引的纯回调；缺席 ⇒ 未知，按旧行为（asset ⇒ 可能图片）。
+   */
+  assetMimeOf?: (hash: string) => string | undefined
 }
 
 export function blockMenuCtxOf(
@@ -73,13 +80,27 @@ export function blockMenuCtxOf(
     blockCanSetStyle: canSetBlockStyle(b),
     /** 代码块才有语言一格：菜单不给别的类型挂一个点不动的语言入口 */
     blockIsCode: blockTypeOf(b) === CODE_TYPE,
-    /** 图片块才有尺寸/对齐：这两个值只对它有读者（换走骨架会清掉） */
-    blockIsImage: blockTypeOf(b) === ASSET_TYPE,
+    /**
+     * 图片块才有尺寸/对齐/OCR：这些值只对图片有读者。书（PDF/EPUB）也是 asset 骨架，
+     * 只看块类型会把它读成图片——用资产 MIME 分家；MIME 未知时保留旧行为（不误伤缺图的图）。
+     */
+    blockIsImage:
+      blockTypeOf(b) === ASSET_TYPE &&
+      (() => {
+        const mime = opts.assetMimeOf?.(assetOf(b))
+        return mime === undefined ? true : isImageMime(mime)
+      })(),
     /**
      * **这一行能提成图片块**：可换骨架，且整行只有一枚图片原子（大小写/空格不算别的字）。
-     * 已有图片块不再给这一行（点了也是原地不动）。
+     * 已有图片块不再给这一行（点了也是原地不动）。书原子不套「图片块」这个名字。
      */
     blockCanBecomeImage:
-      blockTypeOf(b) !== ASSET_TYPE && canConvertBlockType(b) && assetOnlyHashOf(b.content) !== null,
+      blockTypeOf(b) !== ASSET_TYPE &&
+      canConvertBlockType(b) &&
+      assetOnlyHashOf(b.content) !== null &&
+      (() => {
+        const mime = opts.assetMimeOf?.(assetOnlyHashOf(b.content)!)
+        return mime === undefined ? true : isImageMime(mime)
+      })(),
   }
 }

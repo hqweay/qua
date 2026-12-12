@@ -22,6 +22,11 @@ export interface AssetMeta {
   h?: number
   /** 入库时刻（墙钟毫秒，仅用于诊断/GC，不参与内容身份） */
   createdAt: number
+  /**
+   * 书元数据里的书名（EPUB OPF 等；插入时写进块的行，不当作显示的第二真相）。
+   * 只有本次入库路径会带上；持久索引不带也不影响——块的行才是名字。
+   */
+  title?: string
 }
 
 /**
@@ -60,6 +65,7 @@ export function assetMetaFrom(value: unknown): AssetMeta | null {
     ...(typeof m.w === 'number' ? { w: m.w } : {}),
     ...(typeof m.h === 'number' ? { h: m.h } : {}),
     createdAt: typeof m.createdAt === 'number' ? m.createdAt : 0,
+    ...(typeof m.title === 'string' && m.title.trim() !== '' ? { title: m.title.trim() } : {}),
   }
 }
 

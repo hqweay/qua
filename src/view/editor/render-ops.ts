@@ -49,6 +49,7 @@ import {
 } from '../../core/index.ts'
 import { type GroupHead } from '../../core/model/model.ts'
 import { nameRowHidden } from '../../core/relations/ref.ts'
+import { assetNameKindOf } from '../asset-views.ts'
 import { plainText } from '../../core/model/runs.ts'
 import { renderIcon } from '../icons.ts'
 import { HeightCache } from './height-cache.ts'
@@ -1389,8 +1390,6 @@ export class RenderOps {
 
         // 身体块行头的动作：行级 chrome 的点击 → 装配层同一个桥（不新增命令入口）
         bodyAction: (act, blockId) => this.ed.events.blockAction?.(act, blockId, this.ed),
-        // 展开态空名字的“添加说明/标题/名称”：先叫出行再落光标（判据在编辑器里）
-        nameAction: (blockId) => this.ed.focusBlockName(blockId),
         // 图片工具条的“图内文字”：复制/识别归装配层，视图只报目标
         ocrAction: (blockId) => this.ed.events.ocrAction?.(blockId),
         /**
@@ -1531,7 +1530,7 @@ export class RenderOps {
     const b = this.ed.store.find(id)
     if (!el || !b) return
     const bodyHidden = el.dataset.bodyCollapsed === '1' || el.dataset.collapsed === '1'
-    if (nameRowHidden(b, bodyHidden)) el.dataset.nameHidden = '1'
+    if (nameRowHidden(b, bodyHidden, assetNameKindOf(b))) el.dataset.nameHidden = '1'
     else delete el.dataset.nameHidden
   }
 

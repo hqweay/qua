@@ -302,7 +302,13 @@ export class SurfaceEditor {
       return
     }
     if (!slot) return
-    const rowId = target.closest<HTMLElement>('.blk[data-block-id]')?.dataset.blockId ?? rootId
+    /**
+     * 落点只认**这一格里**的 `.blk`。卡片/格子外面还套着正文的行（页面块），
+     * `closest` 会先摸到那一层：把点卡面空白当成点页块 ⇒ 编辑器去聚焦一个
+     * 不在这张卡里的块，光标落不下去（图片的 title 行也就叫不出来）。
+     */
+    const rowEl = target.closest<HTMLElement>('.blk[data-block-id]')
+    const rowId = rowEl && slot.contains(rowEl) ? rowEl.dataset.blockId ?? rootId : rootId
     this.editSubtree(
       rootId,
       slot,

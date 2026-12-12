@@ -20,7 +20,6 @@ import {
   hasAuthoredName,
   isMachineAssetName,
   linePlaceholderOf,
-  nameActionLabelOf,
   nameFieldOf,
   nameRowHidden,
   QUOTE_TYPE,
@@ -196,11 +195,16 @@ test('名字字段只给 code / asset / query / automation；身份块永远不�
   assert.equal(nameFieldOf(mkBlock('', { props: { _automation: { triggers: [{ kind: 'manual' }] } } })), 'name')
 })
 
-test('添加/编辑入口文案按字段叫法：说明／标题／名称', () => {
-  const HASH = 'd'.repeat(64)
-  const image = (text: string) => mkBlock(text, { props: { _type: ASSET_TYPE, [ASSET_PROP]: HASH } })
-  assert.equal(nameActionLabelOf(image(''), false), '添加说明')
-  assert.equal(nameActionLabelOf(image('Screenshot.png'), true), '编辑说明')
-  assert.equal(nameActionLabelOf(mkBlock('', { props: { _type: CODE_TYPE } }), false), '添加标题')
-  assert.equal(nameActionLabelOf(mkBlock('', { props: { _query: { where: { any: [] } } } }), false), '添加名称')
+
+test('书名不是图注：书的空名字行仍占位，措辞走书名', () => {
+  const HASH = 'e'.repeat(64)
+  const book = mkBlock('', { props: { _type: ASSET_TYPE, [ASSET_PROP]: HASH } })
+  assert.equal(nameFieldOf(book, 'book'), 'title')
+  assert.equal(nameRowHidden(book, false, 'book'), false, '书的名字是脸，空着也要占位')
+  assert.equal(linePlaceholderOf(book, false, 'book'), '添加书名')
+  assert.equal(linePlaceholderOf(book, true, 'book'), '未命名图书')
+  // 同一份块按图看仍是旧政策（说明可空、不占位）
+  assert.equal(nameFieldOf(book, 'image'), 'caption')
+  assert.equal(nameRowHidden(book, false, 'image'), true)
+  assert.equal(linePlaceholderOf(book, false, 'image'), '添加说明')
 })

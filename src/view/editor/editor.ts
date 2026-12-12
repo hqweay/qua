@@ -2360,20 +2360,6 @@ export class BlockEditor {
   }
 
   /**
-   * **把光标送进这一块的名字行**：空名字行在展开态不占位（`nameRowHidden`），
-   * 但“添加说明/标题/名称”需要一个可编辑落点——先叫出行，再落到行尾。
-   *
-   * 与 `placeCaret` 的分工：这里只回答“这一块的名字在哪”，不认表面
-   * （正文、卡片、挂载区都走同一台编辑器的同一个方法）。
-   */
-  focusBlockName(id: string): void {
-    const b = this.store.find(id)
-    if (!b) return
-    this.takeFocusForCaret(id)
-    this.placeCaret(id, plainLen(b.content))
-  }
-
-  /**
    * **原子边缘 6px 带的点击吸附**（editor-events 的 mousedown 先于原生放置调它）。
    *
    * 行内原子是 `contenteditable=false` 的整格：它的左右缝隙没有文本几何，

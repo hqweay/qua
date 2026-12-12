@@ -19,7 +19,11 @@
  *   3. **索引是唯一真相**：`mime/w/h` 都从这里来 —— 首帧就能画对，不靠「先画占位、
  *      等字节回来再重画」。
  */
-import { isImageMime, type AssetMeta, type AssetView } from '../core/infra/assets.ts'
+import { bookKindOf, isImageMime, type AssetMeta, type AssetView } from '../core/infra/assets.ts'
+import { assetOf, blockTypeOf } from '../core/model/model.ts'
+import { ASSET_TYPE } from '../core/model/types.ts'
+import type { AssetNameKind } from '../core/relations/ref.ts'
+import type { Block } from '../core/model/model.ts'
 import type { AssetStorePort } from '../core/storage/asset-port.ts'
 import { assetRefKindOf } from '../core/props/props.ts'
 
@@ -156,6 +160,21 @@ export function assetViewOf(hash: string): AssetView {
     ...(meta.w !== undefined ? { w: meta.w } : {}),
     ...(meta.h !== undefined ? { h: meta.h } : {}),
   }
+}
+
+/**
+ * **这一块是图还是书**（名字政策用；不是“画什么身体”的判据）。
+ *
+ * 图片的空说明可以不占位（图就是脸）；书不行——书名必须有一行。两者共用
+ * `core/asset` 骨架，只能按资产索引里的 MIME 分家。索引里没有这份字节时返回
+ * `undefined`：保留图片那条旧政策（别把一张缺图的图误判成书）。
+ */
+export function assetNameKindOf(b: Block): AssetNameKind | undefined {
+  if (blockTypeOf(b) !== ASSET_TYPE) return undefined
+  const mime = assetMetaOf(assetOf(b))?.mime
+  if (bookKindOf(mime) !== null) return 'book'
+  if (isImageMime(mime)) return 'image'
+  return undefined
 }
 
 /**

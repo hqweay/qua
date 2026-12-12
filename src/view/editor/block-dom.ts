@@ -15,6 +15,7 @@
  */
 import {
   ASSET_TYPE,
+  assetOf,
   CODE_TYPE,
   CALLOUT_PROP,
   calloutTypeOf,
@@ -62,16 +63,16 @@ import {
 } from '../../core/index.ts'
 import type { CiteChipInfo } from '../../core/views/cite-chip.ts'
 import { MARK_KINDS, isEmptyContent, plainText, refRunsOf, type Marks } from '../../core/model/runs.ts'
-import type { AssetView } from '../../core/infra/assets.ts'
+import { isImageMime, type AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
 import {
   blockLabel,
   danglingView,
   linePlaceholderOf,
-  nameActionLabelOf,
   nameRowHidden,
   resolveRefs,
 } from '../../core/relations/ref.ts'
+import { assetNameKindOf, assetViewOf } from '../asset-views.ts'
 import { createIcon, renderIcon } from '../icons.ts'
 import { buildMarker } from './marker.ts'
 import { EDIT_ISLAND_ATTR } from './edit-island.ts'
@@ -665,7 +666,6 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
   'blk-props-line',
   'blk-props-manage',
   'blk-acts',
-  'blk-media-bar',
   // 块选区态盖在正文上的透明拖拽薄片（选区漆层的一部分）：它是渲染层放的，不是浏览器
   // 塞进来的游离节点。漏登记时 mousedown 的第一次 `reclaimCaret` 就把它删掉——
   // 真实鼠标的拖拽连 `dragstart` 都到不了（合成事件反而看不出来）。
@@ -686,9 +686,10 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
 export type BlockAction = 'body-fold'
 
 /**
- * **身体块行头的那组动作**：只折身体（`body-fold`）＋ 展开态空名字时的“添加说明”
- * （`edit-name`）。两者共用同一个 hover 槽——名字行被藏掉时，这组 chrome 是
- * 这一块唯一可见的鼠标入口。
+ * **身体块行头的动作组**：只折身体（`body-fold`）＋ 图片的图内文字（`ocr`）。
+ *
+ * 名字行被聚焦时，光标本身就是“添加说明/名称”的入口——再放一颗按钮是同一格的
+ * 第二次入口，会把 title 读成工具条。所以这里只留**聚焦不能替代**的动作。
  *
  * 为什么需要它（而不是复用左侧那颗三角）：有身体的块下面有**两层**东西——
  * 身体（这一块自己的内容：代码文档／查询结果）与子块（挂在它下面的别的块）。
@@ -704,14 +705,14 @@ export type BlockAction = 'body-fold'
  */
 function makeRowActs(
   blockId: string,
-  opts: { fold: boolean; bodyHidden: boolean; nameLabel: string | null },
+  opts: { fold: boolean; bodyHidden: boolean; ocr: boolean },
   onFold: () => void,
-  onName: (() => void) | null,
+  onOcr: (() => void) | null,
 ): HTMLElement {
   const group = document.createElement('span')
   group.className = 'blk-acts'
   group.contentEditable = 'false'
-  const act = (kind: 'body-fold' | 'edit-name', tip: string, icon: 'chevron-down' | 'text-cursor-input'): void => {
+  const act = (kind: 'body-fold' | 'ocr', tip: string, icon: 'chevron-down' | 'scan-text'): void => {
     const el = document.createElement('span')
     el.className = 'blk-act'
     el.dataset.blockAct = kind
@@ -725,8 +726,8 @@ function makeRowActs(
   if (opts.fold) {
     act('body-fold', opts.bodyHidden ? t('ui.block.foldExpand') : t('ui.block.foldBody'), 'chevron-down')
   }
-  if (opts.nameLabel !== null) {
-    act('edit-name', opts.nameLabel, 'text-cursor-input')
+  if (opts.ocr) {
+    act('ocr', t('ui.ocr.toolbar'), 'scan-text')
   }
   /**
    * 点击在**组自己**身上收：行级 chrome（不是编辑岛），但外层编辑器的点击委托
@@ -741,71 +742,11 @@ function makeRowActs(
       onFold()
       return
     }
-    if (kind === 'edit-name' && onName) {
-      // 名字行藏起来时这组 chrome 浮在身体上：点它不该顺手触发“点图片开 lightbox”
+    if (kind === 'ocr' && onOcr) {
       e.preventDefault()
       e.stopPropagation()
-      onName()
+      onOcr()
     }
-  })
-  return group
-}
-
-/**
- * **图片的 hover 工具条**：折叠身体／编辑说明／图内文字。
- *
- * 与 `.blk-acts` 同一条分工（视图只报意图、装配层执行），差别只有两个：
- *   · 它贴**图片右上角内侧**，因为图片把名字行盖掉了；实底 + 浮影保证任何图片上
- *     都读得清；
- *   · 它多一格 OCR（图片专属）。不接 OCR 回调就不画那一格，不放死按钮。
- */
-function makeMediaBar(
-  blockId: string,
-  opts: { fold: boolean; nameLabel: string | null; ocr: boolean },
-  onFold: () => void,
-  onName: (() => void) | null,
-  onOcr: (() => void) | null,
-): HTMLElement {
-  const group = document.createElement('span')
-  group.className = 'blk-media-bar'
-  group.contentEditable = 'false'
-  const act = (kind: 'body-fold' | 'edit-name' | 'ocr', tip: string, icon: 'chevron-down' | 'text-cursor-input' | 'scan-text'): void => {
-    const el = document.createElement('span')
-    el.className = 'blk-act'
-    el.dataset.blockAct = kind
-    el.dataset.blockActFor = blockId
-    el.setAttribute('role', 'button')
-    el.dataset.tip = tip
-    el.setAttribute('aria-label', tip)
-    el.appendChild(createIcon(icon, 'sm'))
-    group.appendChild(el)
-  }
-  if (opts.fold) act('body-fold', t('ui.block.foldBody'), 'chevron-down')
-  if (opts.nameLabel !== null) act('edit-name', opts.nameLabel, 'text-cursor-input')
-  if (opts.ocr) act('ocr', t('ui.ocr.toolbar'), 'scan-text')
-  /**
-   * 工具条浮在图片上：按下不能落到图片（开 lightbox／进 CM6／触发 recount），
-   * 否则一次 click 还没合成，行就被重画、按钮被摘掉（Playwright 报“等不到元素”，
-   * 真机则是“点了没反应”）。与卡片行动作同一条“按压不归正文”的纪律。
-   */
-  group.addEventListener('pointerdown', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-  })
-  group.addEventListener('mousedown', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-  })
-  group.addEventListener('click', (e) => {
-    const hit = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-block-act]') : null
-    const kind = hit?.dataset.blockAct
-    if (kind !== 'body-fold' && kind !== 'edit-name' && kind !== 'ocr') return
-    // 工具条浮在图片上：点它不能顺手触发“点图片开 lightbox”
-    e.preventDefault()
-    e.stopPropagation()
-    if (kind === 'body-fold') onFold()
-    else if (kind === 'edit-name' && onName) onName()
-    else if (kind === 'ocr' && onOcr) onOcr()
   })
   return group
 }
@@ -1063,12 +1004,6 @@ export function makeBlockEl(
      */
     bodyAction?: (act: BlockAction, blockId: string) => void
     /**
-     * **展开态空名字的“添加说明/标题/名称”入口**：与折身体共用 hover 槽。
-     * 不接 ⇒ 不画这颗按钮——卡片/表格读态没有就地编辑名字的宿主，
-     * 不放一颗点了没反应的件。
-     */
-    nameAction?: (blockId: string) => void
-    /**
      * **图片工具条的「图内文字」**：点它复制已识别的文字；还没识别就打开识别面板。
      * 不接 ⇒ 不画这颗按钮（静态投影/没有 OCR 宿主的表面）。
      */
@@ -1167,7 +1102,8 @@ export function makeBlockEl(
    * **展开态没有作者字的名字行不占位**（一行判据见 `nameRowHidden`）。
    * 收起态恒显示（身体没了，这一行是唯一的脸）；焦点临时叫出行由 `data-caret` 叠加。
    */
-  const nameHidden = nameRowHidden(b, bodyHidden)
+  const assetNameKind = assetNameKindOf(b)
+  const nameHidden = nameRowHidden(b, bodyHidden, assetNameKind)
   /**
    * 露面行的**归属**先算（foldable／导轨／块标绑定都要用它）：
    *   · 普通行（含查询行）＝`own`：块标绑行自己；
@@ -1788,7 +1724,7 @@ export function makeBlockEl(
      */
     el.dataset.code = '1'
     if (isEmptyContent(b.content)) {
-      const ph = linePlaceholderOf(b, bodyHidden)
+      const ph = linePlaceholderOf(b, bodyHidden, assetNameKind)
       if (ph !== null) tx.dataset.ph = ph
     }
     fill(tx)
@@ -1818,7 +1754,7 @@ export function makeBlockEl(
      */
     el.dataset.asset = '1'
     if (isEmptyContent(b.content)) {
-      const ph = linePlaceholderOf(b, bodyHidden)
+      const ph = linePlaceholderOf(b, bodyHidden, assetNameKind)
       if (ph !== null) tx.dataset.ph = ph
     }
     fill(tx)
@@ -1845,7 +1781,7 @@ export function makeBlockEl(
   } else {
     // 查询/自动化块的行是名字：与代码/图片同一条「身体可见＝字段提示，收起＝这一块的脸」
     if (isEmptyContent(b.content)) {
-      const ph = linePlaceholderOf(b, bodyHidden)
+      const ph = linePlaceholderOf(b, bodyHidden, assetNameKind)
       if (ph !== null) tx.dataset.ph = ph
     }
     fill(tx)
@@ -1932,37 +1868,24 @@ export function makeBlockEl(
    */
   const wantBodyFold = Boolean(opts.bodyAction) && bodyFoldable
   /**
-   * **展开态空名字的“添加说明/标题/名称”入口**：与折身体共用 hoverslot。
-   * 只在**这一行本来就有动作桥**、且名字行真的被藏起来时画——没有桥的静态面
-   * 不画一颗点了没反应的按钮。已有存量机器名时文案走“编辑”（内容还在，只是不显示）。
+   * 名字行已经聚焦时，“添加说明/名称”图标是**第二次入口**：光标本身就在那一格，
+   * 再放一颗按钮只会把 title 读成工具条。行尾只留**聚焦不能替代**的动作：
+   * 折身体（折叠表）＋ 图片的图内文字（另一个面板/复制动作）。
    */
-  const nameLabel = nameHidden && opts.nameAction
-    ? nameActionLabelOf(b, !isEmptyContent(b.content))
-    : null
-  const wantActs = wantBodyFold || nameLabel !== null
+  /**
+   * 图内文字是**图片**的动作：书（PDF/EPUB）也是 `asset` 身体，但它没有 OCR 这回事。
+   * 判据看资产的 mime，不看块类型——图片与书共用同一个 `core/asset` 骨架。
+   */
+  const rowOcr =
+    bodyKindOf(b) === 'asset' &&
+    Boolean(opts.ocrAction) &&
+    isImageMime(assetViewOf(assetOf(b)).mime)
+  const wantActs = wantBodyFold || rowOcr
   const actsNode = (): HTMLElement =>
     makeRowActs(
       b.id,
-      { fold: wantBodyFold, bodyHidden, nameLabel },
+      { fold: wantBodyFold, bodyHidden, ocr: rowOcr },
       () => opts.bodyAction?.('body-fold', b.id),
-      opts.nameAction ? () => opts.nameAction!(b.id) : null,
-    )
-  /**
-   * **图片的身体盖住了名字行**：展开态的 chrome 不挂回那一行，改成贴图片右上角的
-   * 工具条（实底、浮影、hover 现）。图片有作者说明时也一样——那一行在图片上方，
-   * 工具条仍是最短的“编辑说明/图内文字”入口。
-   */
-  const mediaBar = bodyKindOf(b) === 'asset' && !bodyHidden && Boolean(opts.bodyAction || opts.nameAction || opts.ocrAction)
-  const mediaBarNode = (): HTMLElement =>
-    makeMediaBar(
-      b.id,
-      {
-        fold: wantBodyFold,
-        nameLabel: opts.nameAction ? nameActionLabelOf(b, !isEmptyContent(b.content)) : null,
-        ocr: Boolean(opts.ocrAction),
-      },
-      () => opts.bodyAction?.('body-fold', b.id),
-      opts.nameAction ? () => opts.nameAction!(b.id) : null,
       opts.ocrAction ? () => opts.ocrAction!(b.id) : null,
     )
   /**
@@ -2031,8 +1954,7 @@ export function makeBlockEl(
       embedMount?.()
       if (wantActs && canCarryActs) el.appendChild(actsNode())
     } else {
-      if (mediaBar) el.appendChild(mediaBarNode())
-      else if (wantActs && canCarryActs) el.appendChild(actsNode())
+      if (wantActs && canCarryActs) el.appendChild(actsNode())
       if (hostChrome) el.appendChild(hostChrome)
       el.appendChild(embedBodyEl)
       // 身体接进文档之后再画：岛编辑器／ViewHost 的构造会量 DOM

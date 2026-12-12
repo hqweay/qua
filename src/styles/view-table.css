@@ -1109,6 +1109,7 @@ button.queryview-chip:hover {
 .vcard-body > .block-rows > .blk[data-depth='0'][data-asset='1'] > .blk-asset-body {
   --asset-bottom-gap: 0px;
 }
+
 .vcard-body .block-rows-more {
   padding-left: calc(var(--vcard-gutter) + var(--ui-marker-slot) + var(--ui-gap-2));
 }

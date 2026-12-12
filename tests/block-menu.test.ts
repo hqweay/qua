@@ -7,7 +7,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { blockMenuCtxOf, mkBlock, todayISO, type Block } from '../src/core/index.ts'
+import { ASSET_PROP, ASSET_TYPE, blockMenuCtxOf, mkBlock, todayISO, type Block } from '../src/core/index.ts'
 import { BINDINGS, type Binding } from '../src/core/infra/bindings.ts'
 import { ALL_COMMANDS } from '../src/core/commands/decls.ts'
 
@@ -125,4 +125,20 @@ test('作用域切分：块级动作在记录面可用，位置/选区动作不�
   ]) {
     assert.ok(!blockOnly.includes(notBlock), `${notBlock} 需要编辑器/选区，记录面不该出现`)
   }
+})
+
+test('块级 ctx：图片动作只给图片，书（同 asset 骨架）不套图片菜单', () => {
+  const asset = (): Block => mkBlock('书', { props: { _type: ASSET_TYPE, [ASSET_PROP]: 'a'.repeat(64) } })
+  const withMime = (mime: string) =>
+    blockMenuCtxOf(asset(), [], {
+      isDocRoot: false,
+      isForestRoot: false,
+      assetMimeOf: () => mime,
+    })
+  assert.equal(withMime('image/png').blockIsImage, true)
+  assert.equal(withMime('application/pdf').blockIsImage, false, 'PDF 书没有图片尺寸/对齐/OCR')
+  assert.equal(withMime('application/epub+zip').blockIsImage, false, 'EPUB 书同样不是图片')
+  // MIME 暂时查不到（缺图/索引未就绪）：保留旧行为，不当成书把图片动作藏掉
+  const unknown = blockMenuCtxOf(asset(), [], { isDocRoot: false, isForestRoot: false, assetMimeOf: () => undefined })
+  assert.equal(unknown.blockIsImage, true)
 })

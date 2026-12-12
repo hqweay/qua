@@ -17,6 +17,7 @@ import { blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount,
 import { markCurrentShapeRows, markDocModeRows } from '../retrieval/menu-shape.ts'
 import { projectManualAutomations, type AutomationEntry } from '../../core/automation/projection.ts'
 import { Layers } from '../../ui/overlay/layers.ts'
+import { assetMetaOf } from '../../view/asset-views.ts'
 import { promptRefName } from './ref-name.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { TriggerQuery } from '../../view/editor/editor-events.ts'
@@ -712,6 +713,7 @@ function menuCtxOf(req: MenuRequest): CtxKeys {
     ...blockMenuCtxOf(b, ws.blocks, {
       isDocRoot: false,
       isForestRoot: ws.blocks.some((x) => x.id === b.id),
+      assetMimeOf: (hash) => assetMetaOf(hash)?.mime,
     }),
     // 记录面没有光标/选区/提及命中：这些键必须压成「没有」，不能借正文那一刻的状态
     blockSelection: false,

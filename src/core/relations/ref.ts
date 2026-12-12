@@ -269,15 +269,18 @@ function firstCodeLine(b: Block): string {
 /** 有身体块的“行”回答哪个字段：代码＝标题、图片＝说明、查询/自动化＝名字。 */
 export type NameField = 'caption' | 'title' | 'name'
 
+/** 书与图共用 `core/asset` 骨架，名字字段/显隐由资产能力分家（MIME 由视图层给）。 */
+export type AssetNameKind = 'image' | 'book'
+
 /**
  * **这一行有没有名字字段**：只有 code / asset / query / automation 有。
  *
  * 别的块（页、标签、定义、日记）的行是**身份**，不是“可省略的题注”——
  * 它们不在这个清单里，因此永远不会被 `nameRowHidden` 藏掉。
  */
-export function nameFieldOf(b: Block): NameField | null {
+export function nameFieldOf(b: Block, assetKind?: AssetNameKind): NameField | null {
   if (blockTypeOf(b) === CODE_TYPE) return 'title'
-  if (blockTypeOf(b) === ASSET_TYPE) return 'caption'
+  if (blockTypeOf(b) === ASSET_TYPE) return assetKind === 'book' ? 'title' : 'caption'
   if (isAutomationBlock(b)) return 'name'
   if (isQueryBlock(b)) return 'name'
   return null
@@ -315,34 +318,35 @@ export function hasAuthoredName(b: Block): boolean {
  * 身体收起时永远显示——身体没了，这一行是这一块唯一的脸；
  * 身份块没有名字字段 ⇒ 永远显示。焦点临时叫出行由视图层叠加，不写进这条判据。
  */
-export function nameRowHidden(b: Block, bodyHidden: boolean): boolean {
+export function nameRowHidden(b: Block, bodyHidden: boolean, assetKind?: AssetNameKind): boolean {
   if (bodyHidden) return false
-  return nameFieldOf(b) !== null && !hasAuthoredName(b)
+  /**
+   * **书不是图片**：图可以没有说明（图本身就是脸）；书的名字是它的脸，空着也要占位，
+   * 给「未命名图书／添加书名」——把行藏掉会让书卡下面没有可命名的东西。
+   */
+  if (blockTypeOf(b) === ASSET_TYPE && assetKind === 'book') return false
+  return nameFieldOf(b, assetKind) !== null && !hasAuthoredName(b)
 }
 
-/** 空行上的“添加/编辑”入口文案：按字段叫法，不统一写“标题”。 */
-export function nameActionLabelOf(b: Block, hasRawText: boolean): string {
-  const field = nameFieldOf(b)
-  if (field === 'caption') return t(hasRawText ? 'ui.block.captionEditImage' : 'ui.block.captionAddImage')
-  if (field === 'title') return t(hasRawText ? 'ui.block.captionEdit' : 'ui.block.captionAdd')
-  if (field === 'name') return t(hasRawText ? 'ui.block.nameEdit' : 'ui.block.nameAdd')
-  return ''
-}
 
 /**
  * **空行的默认展示**（只喂可编辑行的 `data-ph`；非可编辑面的同一张脸走 `blockLabel`）。
  *
  * 两问两答，不能合成一句：
  *   · 身体可见 ⇒ 这一格能写什么：字段提示（标题／说明／名字）；行本身由
- *     `nameRowHidden` 决定要不要占位——空的展开态不画，入口走 hover/菜单；
+ *     `nameRowHidden` 决定要不要占位——空的展开态不画，点进 title 时由焦点叫出；
  *   · 身体不可见（收起）⇒ 这一块是谁：身体里稳定的作者文本（代码首行），
  *     没有就退回类型级「未命名 X」——有身体的块永远不落「无标题」。
  *
  * 图片/查询不拿文件名或条件摘要回填：文件名是机器名（见 `isMachineAssetName`），
  * 条件摘要是行为、会随编辑漂移。代码首行是唯一例外——作者写的、稳定的、能自我识别。
  */
-export function linePlaceholderOf(b: Block, bodyHidden: boolean): string | null {
-  const field = nameFieldOf(b)
+export function linePlaceholderOf(b: Block, bodyHidden: boolean, assetKind?: AssetNameKind): string | null {
+  // 书的名字字段是 title，但它的「添加/未命名」措辞与代码不同：书名不是代码标题
+  if (blockTypeOf(b) === ASSET_TYPE && assetKind === 'book') {
+    return bodyHidden ? t('ui.asset.bookUntitled') : t('ui.block.bookTitleAdd')
+  }
+  const field = nameFieldOf(b, assetKind)
   if (field === null) return null
   if (bodyHidden) {
     if (field === 'title') {

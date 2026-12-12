@@ -2170,6 +2170,7 @@ export const MSG = {
   'ui.block.captionAdd': '添加标题',
   /** 图片块的行是「说明」不是「标题」：它说的是这张图，不是这一块叫什么 */
   'ui.block.captionAddImage': '添加说明',
+  'ui.block.bookTitleAdd': '添加书名',
   'ui.block.captionEdit': '编辑标题',
   'ui.block.captionEditImage': '编辑说明',
   /** 查询/自动化块的行是名字：空行提示按字段叫法走，不借用「标题」 */
@@ -2226,6 +2227,7 @@ export const MSG = {
   'ui.asset.caretGone': '插入时那一行已经不在了——文件没插进去，字节仍留在库里。',
   'ui.asset.runGone': '这一枚图片已经不在正文里了。',
   'ui.asset.unnamed': '未命名图片',
+  'ui.asset.bookUntitled': '未命名图书',
   'ui.asset.pastedName': '粘贴的文件',
   'ui.asset.bookOpen': '打开阅读',
   'ui.asset.bookRead': '阅读',

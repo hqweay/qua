@@ -217,29 +217,33 @@ export class InsertOps {
   }
 
   /**
-   * 插入一个**图片块**（行是说明、身体是那张图）：空行原地变身，有字则在下面新建。
+   * 插入一个**资产块**（图片或书；行是名字、身体是资产）：空行原地变身，有字则在下面新建。
    *
    * 与 `insertEditableTypeAfter` 同一条落点与撤销纪律，差别只在身带上 `_asset` ——
    * 身体的值槽（hash）就是这一块与行内原子唯一的不同。
    *
-   * **不把文件名写进行**：行是作者写的说明，文件名是机器名。机器名进了正文，
-   * 每张图都顶着一串 `Screenshot 2026-11-28 at 10.31.05.png`，扫读时全是噪声。
-   * 空行就是空行——面包屑/引用读 `blockLabel` 的派生脸（「未命名图片」），
-   * 需要名字时由作者自己写。
+   * **名字只由调用方给**：图片不写（文件名是机器名，说明由作者写；空行就是空行，
+   * 面包屑读派生脸）；书由加入路径从元数据/文件名生成一个**书名**写进来——
+   * 书卡不画第二遍书名，行才是它的脸。
    */
-  insertAssetBlockAfter(id: string, hash: string): string | null {
+  insertAssetBlockAfter(id: string, hash: string, title?: string): string | null {
     const created = this.insertEditableTypedAfter(id, ASSET_TYPE, (b) => {
       b.props = { ...(b.props ?? {}), [ASSET_PROP]: hash }
+      /**
+       * 书的名字在加入时写进行（图片不写：文件名是机器名，说明由作者写）。
+       * 传进来的是已判过 mime 的书名；这里不再判“图/书”——落点只解释意图。
+       */
+      if (title !== undefined && title.trim() !== '') writeBlockContent(b, textRuns(title.trim()))
     })
     if (created) this.focusAdjacentBlankAfter(created)
     return created
   }
 
   /**
-   * **只把空白行变成图片块**（贴图走的这一条）：非空白行不动，返回 `false`
+   * **只把空白行变成资产块**（贴图/贴书走的这一条）：非空白行不动，返回 `false`
    * 让调用方退回「行内原子」——图在句子里，不另开一块。
    */
-  turnBlankIntoAssetBlock(id: string, hash: string): boolean {
+  turnBlankIntoAssetBlock(id: string, hash: string, title?: string): boolean {
     const loc = locate(this.ed.doc, id)
     if (!loc || !isBlankPlaceholder(loc.block)) return false
     this.ed.beginUndoEntry()
@@ -247,6 +251,7 @@ export class InsertOps {
       tx.patch(loc.block.id, (b) => {
         setBlockType(b, ASSET_TYPE)
         b.props = { ...(b.props ?? {}), [ASSET_PROP]: hash }
+        if (title !== undefined && title.trim() !== '') writeBlockContent(b, textRuns(title.trim()))
       })
       return true
     })
@@ -260,7 +265,7 @@ export class InsertOps {
   }
 
   /**
-   * **图片插入后的光标**：落到紧邻的空行，别落进刚藏起来的说明行。
+   * **资产块插入后的光标**：落到紧邻的空行，别落进刚藏起来的说明行。
    *
    * 图片的下一步通常是继续写，不是给图起名；而说明行在展开态是 0 高的，
    * 把光标放进去会把它临时叫出来（`data-caret`），刚说完“默认不显示”又弹一条。

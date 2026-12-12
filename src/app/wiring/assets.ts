@@ -16,6 +16,7 @@ import {
   sniffAssetMime,
   type AssetMeta,
 } from '../../core/infra/assets.ts'
+import { bookTitleOfBlob, titleFromFileName } from '../../core/infra/book-title.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App } from '../../core/infra/ports.ts'
 import { blockRefsAsset, flatten } from '../../core/index.ts'
@@ -45,9 +46,9 @@ export interface AssetsDeps {
    * 为什么由装配层给：判据（是不是空行）与写路径（`_type` ＋ `_asset` 一笔事务）
    * 都在编辑器那一侧；资产这片只管「字节落库了没有」。
    */
-  turnBlankIntoImageBlock: (blockId: string, hash: string) => boolean
-  /** 显式「插入图片块」：空白行原地变身，有字则在下面新建（返回新块 id） */
-  insertImageBlockAfter: (blockId: string, hash: string) => string | null
+  turnBlankIntoImageBlock: (blockId: string, hash: string, title?: string) => boolean
+  /** 显式「插入资产块」：空白行原地变身，有字则在下面新建（返回新块 id；书带书名） */
+  insertImageBlockAfter: (blockId: string, hash: string, title?: string) => string | null
   /** **一次粘贴／一次选择里的所有图片，共用一笔撤销**（⌘Z 回到按下之前） */
   runGroup: <T>(fn: () => T) => T
   /**
@@ -83,14 +84,20 @@ export function setupAssets(deps: AssetsDeps) {
         return null
       }
       const meta = await assetStore.put(blob)
+      /**
+       * **书名的唯一来源是“加入时的这本书”**：EPUB 读 OPF，PDF 交给调用方的文件名兜底。
+       * 提取失败/超限不阻塞入库；块的行才是最终名字（作者可改），这里只提供初始值。
+       */
+      const title = isBookMime(sniffed) ? await bookTitleOfBlob(blob, sniffed) : ''
+      const enriched = title !== '' ? { ...meta, title } : meta
       // 入库成功 ⇒ 立刻登记：正文 run 与属性值这一格的首帧都能画出图／书卡
-      primeAsset(meta)
+      primeAsset(enriched)
       /**
        * **到达事件①（OCR）**：字节落库这一刻通知调度器。只对合格图片（准入判据在
        * 装配层，与缺口游标的 SQL 同源）；入库失败的路不走到这里。
        */
-      deps.ensureOcr?.(meta)
-      return meta
+      deps.ensureOcr?.(enriched)
+      return enriched
     } catch (e) {
       // 解码失败（createImageBitmap 读不出尺寸）与配额/权限失败都走这里
       console.warn('[assets] put failed:', e)
@@ -119,10 +126,12 @@ export function setupAssets(deps: AssetsDeps) {
       return false
     }
     // 先把字节全部入库（任何一张失败都只是少一张，不影响其它）
-    const metas: { hash: string; label: string }[] = []
+    const metas: { hash: string; title: string; label: string }[] = []
     for (const f of files) {
       const meta = await putAssetBlob(f)
-      if (meta) metas.push({ hash: meta.hash, label: f.name || t('ui.asset.pastedName') })
+      if (!meta) continue
+      const title = isBookMime(meta.mime) ? (meta.title || titleFromFileName(f.name)) : ''
+      metas.push({ hash: meta.hash, title, label: f.name || t('ui.asset.pastedName') })
     }
     if (metas.length === 0) return false
     let placed = 0
@@ -132,11 +141,11 @@ export function setupAssets(deps: AssetsDeps) {
        * **空行 ⇒ 原地变图片块**：空行只表示「这里可以放一块」，贴一张图正是最直白的
        * 「放一块」；有字的行仍插行内原子（图在句子里，不掉进第二个块）。
        */
-      if (deps.turnBlankIntoImageBlock(where.blockId, first.hash)) {
+      if (deps.turnBlankIntoImageBlock(where.blockId, first.hash, first.title || undefined)) {
         placed = 1
         let tail = where.blockId
         for (const m of metas.slice(1)) {
-          const id = deps.insertImageBlockAfter(tail, m.hash)
+          const id = deps.insertImageBlockAfter(tail, m.hash, m.title || undefined)
           if (!id) break
           tail = id
           placed++
@@ -156,13 +165,13 @@ export function setupAssets(deps: AssetsDeps) {
   }
 
   /**
-   * **选图片文件的唯一入口**：临时 `<input type=file>`，用完即摘。
+   * **选资产文件的唯一入口**（图片与书共用）：临时 `<input type=file>`，用完即摘。
    *
    * 为什么临时建而不是常驻一个：这个元素只在这一刻有意义，常驻会让 `index.html`
    * 多一个谁都不认识的空控件。两条去处（正文插入／属性值）只差拿到文件之后做什么，
    * accept 白名单不能分家。
    */
-  function openImageFileInput(onFile: (file: File) => void): void {
+  function openAssetFileInput(onFile: (file: File) => void): void {
     const input = document.createElement('input')
     input.type = 'file'
     input.accept = [...IMAGE_MIME_ALLOWLIST, ...BOOK_MIME_ALLOWLIST].join(',')
@@ -178,7 +187,7 @@ export function setupAssets(deps: AssetsDeps) {
 
   /** **属性值的选文件入口**：只入库，不碰正文光标；拿到 hash 交回调写 `props[propId]` */
   function pickAssetValue(onPick: (hash: string) => void): void {
-    openImageFileInput((file) => {
+    openAssetFileInput((file) => {
       void putAssetBlob(file).then((meta) => {
         if (meta) onPick(meta.hash)
       })
@@ -214,12 +223,13 @@ export function setupAssets(deps: AssetsDeps) {
       deps.toast(t('ui.asset.needCaret'), 'warn')
       return
     }
-    openImageFileInput((file) => {
+    openAssetFileInput((file) => {
       void (async () => {
         const meta = await putAssetBlob(file)
         if (!meta) return
-        // 显式插入图片块走另一条命令；这里与粘贴同一条口径（空行变身、有字行内）
-        if (deps.turnBlankIntoImageBlock(point.blockId, meta.hash)) return
+        const title = isBookMime(meta.mime) ? (meta.title || titleFromFileName(file.name)) : ''
+        // 显式插入块走另一条命令；这里与粘贴同一条口径（空行变身、有字行内）
+        if (deps.turnBlankIntoImageBlock(point.blockId, meta.hash, title || undefined)) return
         const runId = deps.getEd().insert.insertAssetAt(point.blockId, point.offset, meta.hash, { label: file.name })
         if (!runId) deps.toast(t('ui.asset.caretGone'), 'warn')
       })()
@@ -240,11 +250,12 @@ export function setupAssets(deps: AssetsDeps) {
       deps.toast(t('ui.asset.needCaret'), 'warn')
       return
     }
-    openImageFileInput((file) => {
+    openAssetFileInput((file) => {
       void (async () => {
         const meta = await putAssetBlob(file)
         if (!meta) return
-        if (deps.insertImageBlockAfter(at.blockId, meta.hash) === null) {
+        const title = isBookMime(meta.mime) ? (meta.title || titleFromFileName(file.name)) : ''
+        if (deps.insertImageBlockAfter(at.blockId, meta.hash, title || undefined) === null) {
           deps.toast(t('ui.asset.caretGone'), 'warn')
         }
       })()
