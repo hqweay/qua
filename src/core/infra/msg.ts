@@ -2241,6 +2241,7 @@ export const MSG = {
   'ui.reader.regionTip': '框选图片或表格（⌥+拖动 / Esc 退出）',
   'ui.reader.excerptImage': '摘录图片',
   'ui.reader.copyImage': '复制图片',
+  'ui.reader.excerptText': '摘录文字',
   'ui.reader.copyText': '复制文字',
   'ui.reader.excerpt': '摘录',
   'ui.reader.copy': '复制',

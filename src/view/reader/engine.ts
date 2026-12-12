@@ -13,11 +13,6 @@ import type { ReadingProgress } from '../../core/storage/prefs.ts'
 export interface CiteHit {
   blockId: string
   locator: CiteLocator
-  /**
-   * 区域摘录（资产块）而非文字摘录。区域矩形通常很大，常驻只描边不填底，
-   * 否则会把整段正文盖上一层色。
-   */
-  region?: boolean
 }
 
 /** 一次区域框选的结果：定位、裁好的字节、父窗坐标里的落点（浮条锚）。 */

@@ -9,7 +9,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CITE_PROP, citeOf, citeTargetOf, isCiteValue, rebuild, type Block, type CiteRef, type CiteSpan, type RetargetKind } from '../src/core/index.ts'
+import { CITE_PROP, citeOf, citeTargetOf, isCiteValue, isRegionLocator, rebuild, type Block, type CiteRef, type CiteLocator, type CiteSpan, type RetargetKind } from '../src/core/index.ts'
 import { citeChipOf } from '../src/core/views/cite-chip.ts'
 import { systemPropViolation } from '../src/core/props/system-props.ts'
 import { textRuns } from '../src/core/model/runs.ts'
@@ -32,12 +32,33 @@ const pdf = (spans: readonly CiteSpan[]): CiteRef => ({
   locator: { kind: 'pdf', spans },
 })
 
+/** 一处出处（不带 block）：用于直接试 `isRegionLocator` 与就地写坏值 */
+const pdfLocator = (source?: string): CiteLocator =>
+  ({ kind: 'pdf', spans: [{ page: 1, rects: [rect] }], ...(source === undefined ? {} : { source }) }) as CiteLocator
+
 const rect = { x: 0.1, y: 0.2, w: 0.3, h: 0.02 }
 
 test('合法：PDF 单 span／跨页多 span／EPUB CFI 都过', () => {
   assert.equal(isCiteValue(pdf([{ page: 42, rects: [rect] }])), true)
   assert.equal(isCiteValue(pdf([{ page: 42, rects: [rect, { ...rect, y: 0.9 }] }, { page: 43, rects: [rect] }])), true)
   assert.equal(isCiteValue({ block: 'book', locator: { kind: 'epub', cfi: 'epubcfi(/6/4[chap01]!/4/2,/1:0,/1:12)' } }), true)
+})
+
+test('出处来源：区域框选写 source:region，划选省略；判据读出处，不读块类型', () => {
+  // 框选来源：OCR 文字摘录也是普通文本块，靠这一格留住框
+  assert.equal(isCiteValue({ block: 'book', locator: pdfLocator('region') }), true)
+  assert.equal(isRegionLocator(pdfLocator('region')), true)
+  assert.equal(isRegionLocator(pdfLocator()), false, '缺省＝文字划选：填色高亮')
+  assert.equal(isRegionLocator(pdfLocator('text')), false)
+  assert.equal(isRegionLocator({ kind: 'epub', cfi: 'epubcfi(/6/2)' }), false, '流式排版没有区域框')
+})
+
+test('坏 source 一律拒：写闸与读判据同一份', () => {
+  for (const source of ['page', '', 1, null, {}]) {
+    const bad = { block: 'book', locator: { kind: 'pdf', spans: [{ page: 1, rects: [rect] }], source } }
+    assert.equal(isCiteValue(bad), false)
+    assert.equal(systemPropViolation(CITE_PROP, bad), 'invalid value for system prop "_cite"')
+  }
 })
 
 test('坏形状一律拒：写闸与读判据同一份', () => {

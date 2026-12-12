@@ -341,6 +341,7 @@ export const EN4 = {
   'ui.reader.regionTip': 'Select an image or table region (⌥+drag / Esc to cancel)',
   'ui.reader.excerptImage': 'Excerpt image',
   'ui.reader.copyImage': 'Copy image',
+  'ui.reader.excerptText': 'Excerpt text',
   'ui.reader.copyText': 'Copy text',
   'cmd.reader.open': 'Read this book',
   'cmd.reader.close': 'Back to outline',

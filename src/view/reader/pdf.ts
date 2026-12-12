@@ -14,7 +14,7 @@
 import * as pdfjs from 'pdfjs-dist'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 import PdfWorker from 'pdfjs-dist/build/pdf.worker.mjs?worker&inline'
-import type { CiteLocator, CiteRect, CiteSpan } from '../../core/relations/cite.ts'
+import { isRegionLocator, type CiteLocator, type CiteRect, type CiteSpan } from '../../core/relations/cite.ts'
 import type { ReadingProgress } from '../../core/storage/prefs.ts'
 import type { CiteHit, ReaderEngine, ReaderEngineOptions, RegionHit, TocNode } from './engine.ts'
 import { ProgressReporter } from './progress.ts'
@@ -389,7 +389,7 @@ class PdfReader implements ReaderEngine {
       this.settleRegion(null)
       return
     }
-    const locator: CiteLocator = { kind: 'pdf', spans: [{ page, rects: [rect] }] }
+    const locator: CiteLocator = { kind: 'pdf', spans: [{ page, rects: [rect] }], source: 'region' }
     // 浮条锚在拖出来的那一块上：父窗坐标，与文本选区的 rect 同一种
     const hitRect = new DOMRect(
       box.left + rect.x * box.width,
@@ -593,9 +593,11 @@ class PdfReader implements ReaderEngine {
     this.cites.clear()
     for (const hit of cites) {
       if (hit.locator.kind !== 'pdf') continue
+      // 区域框选只描边：矩形通常很大，填底会盖住整段正文。判据住在出处里
+      const region = isRegionLocator(hit.locator)
       for (const span of hit.locator.spans) {
         const list = this.cites.get(span.page) ?? []
-        list.push({ blockId: hit.blockId, rects: span.rects, region: hit.region === true })
+        list.push({ blockId: hit.blockId, rects: span.rects, region })
         this.cites.set(span.page, list)
       }
     }

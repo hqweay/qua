@@ -32,9 +32,23 @@ export interface CiteSpan {
   rects: readonly CiteRect[]
 }
 
+/**
+ * 出处记「这块从哪来、以哪种方式定位」。`source` 是产生方式，不是块类型：
+ * 框选出的区域矩形与划选出的文字行矩形形状一样（都是 spans+rects），
+ * 但前者画描边框、后者画填色高亮——这个区别必须住在出处里，
+ * 否则消费侧只能拿块类型当代理，OCR 文字摘录（有出处、非资产）就会画错。
+ * 缺省＝文字划选（历史摘录与 EPUB 都不写这一格）。
+ */
+export type CiteSource = 'text' | 'region'
+
 export type CiteLocator =
-  | { kind: 'pdf'; spans: readonly CiteSpan[] }
+  | { kind: 'pdf'; spans: readonly CiteSpan[]; source?: CiteSource }
   | { kind: 'epub'; cfi: string }
+
+/** 这条出处是不是区域框选（决定阅读面画描边框还是填色高亮） */
+export function isRegionLocator(locator: CiteLocator): boolean {
+  return locator.kind === 'pdf' && locator.source === 'region'
+}
 
 export interface CiteRef {
   /** 书块 id（出处）。 */
@@ -80,7 +94,8 @@ function isSpan(v: unknown): v is CiteSpan {
 function isLocator(v: unknown): v is CiteLocator {
   if (!isPlainObject(v)) return false
   if (v.kind === 'pdf') {
-    return Array.isArray(v.spans) && v.spans.length > 0 && v.spans.every(isSpan)
+    if (!Array.isArray(v.spans) || v.spans.length === 0 || !v.spans.every(isSpan)) return false
+    return v.source === undefined || v.source === 'text' || v.source === 'region'
   }
   if (v.kind === 'epub') {
     return typeof v.cfi === 'string' && v.cfi.trim() !== ''

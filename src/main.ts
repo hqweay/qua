@@ -125,7 +125,7 @@ import { t, type MsgId } from './core/infra/msg.ts'
 import { buildCopyHtml } from './view/editor/clipboard-flavor.ts'
 import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode } from './core/index.ts'
 import { CITE_PROP, citeOf, type CiteLocator } from './core/relations/cite.ts'
-import { ASSET_PROP, blockTypeOf } from './core/model/model.ts'
+import { ASSET_PROP } from './core/model/model.ts'
 import { ASSET_TYPE, setBlockType } from './core/model/types.ts'
 import { joinWorkspace, seedDock, seedJournalMounts, seedSavedSearches, seedWorkspace } from './core/infra/seed.ts'
 import { blankWorkspace } from './core/fixtures/states.ts'
@@ -786,23 +786,25 @@ const showOcrPanel = (blockId: string, force = false): void => {
   })()
 }
 
-/** 框选气泡的「复制文字」：一次性 OCR，不落块不入库；成功与否都给一句实话 */
-const recognizeRegionText = async (blob: Blob): Promise<boolean> => {
+/**
+ * 框选气泡的文字两行共用这一次一次性 OCR：不落块不入库，
+ * 只回答「这块区域里有什么字」（空串＝没识别出字）。
+ *
+ * 识别自己的状态（识别中／没字／失败）在这里给；「已复制」这些去向反馈
+ * 归调用方——它才知道字节去了哪。
+ */
+const recognizeRegionText = async (blob: Blob): Promise<string> => {
   const manager = ocrManager
-  if (!manager) return false
+  if (!manager) return ''
   app.toast(t('ui.ocr.recognizing'))
   try {
     const text = await manager.recognizeBlob(blob)
-    if (text.trim() === '') {
-      app.toast(t('ui.ocr.panelEmpty'))
-      return false
-    }
-    app.copy(text, t('ui.ocr.copied'))
-    return true
+    if (text.trim() === '') app.toast(t('ui.ocr.panelEmpty'))
+    return text
   } catch (e) {
     console.warn(`[ocr] region text failed: ${e instanceof Error ? e.message : String(e)}`)
     app.toast(t('ui.ocr.failed'), 'warn')
-    return false
+    return ''
   }
 }
 
@@ -3160,15 +3162,12 @@ function readerFaceDeps(): ReaderFaceDeps {
       scheduleDeviceSave()
     },
     citesOf: (id) => {
-      const out: { blockId: string; locator: CiteLocator; region: boolean }[] = []
+      const out: { blockId: string; locator: CiteLocator }[] = []
       for (const src of kb.backrefBlocksOf(id)) {
         const b = kb.get(src.blockId)
         const cite = b ? citeOf(b) : null
         // 反链是「谁指向我」的五类并集；这里只要摘录（`_cite` 指向这本书）
-        if (cite && cite.block === id) {
-          // 资产块＝区域摘录：矩形可能很大，画高亮时只描边不填底
-          out.push({ blockId: src.blockId, locator: cite.locator, region: b ? blockTypeOf(b) === ASSET_TYPE : false })
-        }
+        if (cite && cite.block === id) out.push({ blockId: src.blockId, locator: cite.locator })
       }
       return out
     },

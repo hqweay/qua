@@ -37,8 +37,8 @@ export interface ReaderFaceDeps {
   onExcerpt: (blockId: string, text: string, locator: CiteLocator) => boolean
   /** 区域 → 一张资产摘录（先入库，再一笔事务建块）；成功 ⇒ `true` */
   onRegionExcerpt: (blockId: string, blob: Blob, locator: CiteLocator) => Promise<boolean>
-  /** 区域 → 一次性 OCR 文字（只读、不落块）；宿主没有 OCR 时不给这一行 */
-  onRegionOcrText?: (blob: Blob) => Promise<boolean>
+  /** 区域 → 一次性 OCR 文字（空串＝没识别出字）；宿主没有 OCR 时不画文字两行 */
+  onRegionOcrText?: (blob: Blob) => Promise<string>
   /** 点中一条摘录高亮：装配层负责「右槽开它住的容器并落行」（阅读面不离场） */
   onCiteActivate: (excerptBlockId: string) => void
   /**
@@ -373,27 +373,34 @@ export class ReaderFace {
       this.syncRegionTools()
       if (!hit) return
       this.pendingRegion = hit
+      // 按「动作」分两组：摘录（图／文两式）｜复制（图／文两式）——组间一条呼吸缝
       const rows: Row[] = [
         {
           id: 'reader/region-excerpt',
           label: t('ui.reader.excerptImage'),
           icon: 'lucide:image',
-          group: 'reader',
+          group: 'reader/excerpt',
         },
         {
           id: 'reader/region-copy',
           label: t('ui.reader.copyImage'),
           icon: 'lucide:copy',
-          group: 'reader',
+          group: 'reader/copy',
         },
       ]
-      // 没有 OCR 的宿主不画这一行：不摆一个点了没反应的按钮
+      // 没有 OCR 的宿主不画这两行：不摆一个点了没反应的按钮
       if (this.deps.onRegionOcrText) {
+        rows.splice(1, 0, {
+          id: 'reader/region-excerpt-text',
+          label: t('ui.reader.excerptText'),
+          icon: 'lucide:quote',
+          group: 'reader/excerpt',
+        })
         rows.push({
-          id: 'reader/region-text',
+          id: 'reader/region-copy-text',
           label: t('ui.reader.copyText'),
           icon: 'lucide:text-search',
-          group: 'reader',
+          group: 'reader/copy',
         })
       }
       this.deps.layers.openSelectionBar('reader', {
@@ -419,16 +426,10 @@ export class ReaderFace {
     this.trackRegion(engine.pickRegion())
   }
 
-  /** 框选气泡一行：摘录走装配层落块；复制只把裁好的字节写进剪贴板（不落块） */
+  /** 框选气泡一行：文字走一次性 OCR 后按去处分派；图两行只裁字节 */
   private pickRegionRow(id: string): void {
-    if (id === 'reader/region-text') {
-      const hit = this.pendingRegion
-      this.pendingRegion = null
-      this.deps.layers.closeSelectionBar('reader')
-      if (hit && this.deps.onRegionOcrText) void this.deps.onRegionOcrText(hit.blob)
-      return
-    }
-    if (id !== 'reader/region-copy') {
+    const ocrText = id === 'reader/region-excerpt-text' || id === 'reader/region-copy-text'
+    if (!ocrText && id !== 'reader/region-copy') {
       this.takeRegion()
       return
     }
@@ -436,13 +437,31 @@ export class ReaderFace {
     this.pendingRegion = null
     this.deps.layers.closeSelectionBar('reader')
     if (!hit) return
-    try {
-      void navigator.clipboard
-        .write([new ClipboardItem({ 'image/png': hit.blob })])
-        .catch(() => {})
-    } catch {
-      // 没有 ClipboardItem 的宿主：复制这条路本就不存在，不假装
+    if (!ocrText) {
+      try {
+        void navigator.clipboard
+          .write([new ClipboardItem({ 'image/png': hit.blob })])
+          .catch(() => {})
+      } catch {
+        // 没有 ClipboardItem 的宿主：复制这条路本就不存在，不假装
+      }
+      return
     }
+    const recognize = this.deps.onRegionOcrText
+    if (!recognize) return
+    void recognize(hit.blob).then((text) => {
+      if (this.disposed || text.trim() === '') return
+      if (id === 'reader/region-copy-text') {
+        // 与 `app.copy` 同一条剪贴板语义：可选链短路，失败如实报
+        void navigator.clipboard?.writeText(text).then(
+          () => this.deps.layers.toast(t('ui.ocr.copied')),
+          () => this.deps.layers.toast(t('err.clipboardFailed'), 'warn'),
+        )
+        return
+      }
+      // OCR 文字摘录＝普通文本摘录：locator 自带 source:'region'，框自然保留
+      if (this.deps.onExcerpt(this.blockId, text, hit.locator)) this.refreshCites()
+    })
   }
 
   /** 框选已经裁好字节；这里只把它交给装配层（入库 + 一笔事务在那一侧） */
