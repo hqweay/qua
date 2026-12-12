@@ -5498,9 +5498,20 @@ button.blk-auto-chip {
 /* 子块标题从 H2 起：级别在渲染前已经 +1（`data-heading-level` 就是呈现级别），
    这里不再按级别重映射字号——CSS 只认级别，不造第二份规则。 */
 
-/* p/h 的块标只悬停/聚焦才现（大纲里仍常显——这条只在文档模式收窄） */
+/*
+ * p/h 的块标只悬停/聚焦才现（大纲里仍常显——这条只在文档模式收窄）。
+ * 代码/图片是另一条轴（`_type` 不是 `_style`）：它们没有段落记号可藏，
+ * 藏的是圆点／结构脸／色环本身——阅读面靠等宽标题与图自己分身份，
+ * 块标的抓手仍由 hover／聚焦浮出（见下一条）。
+ */
 #editor[data-presentation='document'] .blk[data-style='p'] .marker-mark,
-#editor[data-presentation='document'] .blk[data-style='h'] .marker-mark {
+#editor[data-presentation='document'] .blk[data-style='h'] .marker-mark,
+#editor[data-presentation='document'] .blk[data-code='1'] .marker::before,
+#editor[data-presentation='document'] .blk[data-asset='1'] .marker::before,
+#editor[data-presentation='document'] .blk[data-code='1'] .marker .marker-ico,
+#editor[data-presentation='document'] .blk[data-asset='1'] .marker .marker-ico,
+#editor[data-presentation='document'] .blk[data-code='1'] .marker .marker-ring,
+#editor[data-presentation='document'] .blk[data-asset='1'] .marker .marker-ring {
   opacity: 0;
 }
 #editor[data-presentation='document'] .blk:focus-within .marker .grip {
@@ -5522,8 +5533,22 @@ button.blk-auto-chip {
  *
  * 文档根（`[data-doc-root]` 那条）有自己的呼吸，这里不叠第二份。
  */
-#editor[data-presentation='document'] .blk[data-style='p']:not([data-doc-root='1']) {
+#editor[data-presentation='document'] .blk[data-style='p']:not([data-doc-root='1']),
+#editor[data-presentation='document'] .blk[data-code='1']:not([data-doc-root='1']),
+#editor[data-presentation='document'] .blk[data-asset='1']:not([data-doc-root='1']) {
   padding-block: var(--ui-gap-1) var(--ui-gap-3);
+}
+
+/*
+ * 代码/图片身体在文档模式贴 measure 左缘：大纲里宿主多缩一格 marker 槽
+ * 是为了与 `.tx` 起点对齐；文档模式块标已悬挂到文字列之外（见上面的
+ * `.left` 负边距），`.tx` 起点就是 measure 边缘 ⇒ 身体再缩一格会比正文
+ * 右凸一格。豁免与上面几何条同一组（引述行／露面行列宽另有来源）。
+ */
+#editor[data-presentation='document'] .blk[data-code='1']:not([data-quote-line]):not([data-embed='1']) > .blk-code-host,
+#editor[data-presentation='document'] .blk[data-asset='1']:not([data-quote-line]):not([data-embed='1']) > .blk-asset-body {
+  width: 100%;
+  margin-inline-start: 0;
 }
 #editor[data-presentation='document'] .blk[data-style='h']:not([data-doc-root='1']) {
   padding-top: var(--ui-gap-3);
