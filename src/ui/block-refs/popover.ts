@@ -21,6 +21,7 @@ import { createSurface } from '../surface/surface.ts'
 import type { Constraint, Surface } from '../surface/types.ts'
 import type { MountArea } from '../chrome/mount-area.ts'
 import { liveRefBadgeOf } from '../../view/editor/block-dom.ts'
+import type { RefsReadyOwner } from './refs-ready.ts'
 
 /** 悬停意图延迟：富预览与块链接 hover 同一档，扫过不误触、停住才开 */
 const SHOW_DELAY = 300
@@ -30,10 +31,8 @@ const HIDE_GRACE = 240
 export interface RefPeekDeps {
   /** 第三个表面（装配层给）；返回值的生命周期由本组件持有 */
   createArea: (target: () => string) => MountArea
-  /** 反链候选穷尽了没有（冷启动半截边集不许先画再排） */
-  refsSettled: (id: string) => boolean
-  /** 补装反链候选；同一 (宿主，来源) 的在途去重在装配层 */
-  ensureRefsSettled: (id: string, then: () => void) => void
+  /** 反链候选的 readiness（与块链接预览共用同一条闸，每面各持一份代次） */
+  ready: RefsReadyOwner
   /** 点徽标：zoom 到宿主并激活底部反链栏（本组件只负责先把浮面收掉） */
   openAtBar: (hostId: string) => void
 }
@@ -55,9 +54,6 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
   let movedAt: { x: number; y: number } | null = null
   let showTimer = 0
   let hideTimer = 0
-  /** 异步装载的代次：换徽标/关面后迟到的回调不得再开面 */
-  let gen = 0
-  let disposed = false
 
   const areaOf = (): MountArea => {
     area ??= deps.createArea(() => loadedHost)
@@ -76,22 +72,13 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
     return list
   }
 
-  /**
-   * 候选没穷尽时不开面：冷启动几行先上屏、装载完再重排，就是用户看到的「弹窗后界面刷一次」。
-   * 与块链接预览同一条闸；装载代次保证换徽标/Esc 之后迟到的回调不会把旧宿主画回来。
-   */
+  /** 候选没穷尽时不开面：这道闸与块链接预览共用 refs-ready，失败/换目标都只在一处判 */
   const open = (): void => {
     if (!hostId) return
     const id = hostId
-    if (!deps.refsSettled(id)) {
-      const g = gen
-      deps.ensureRefsSettled(id, () => {
-        if (disposed || g !== gen || hostId !== id) return
-        paint(id)
-      })
-      return
-    }
-    paint(id)
+    deps.ready.whenReady(id, () => {
+      if (hostId === id) paint(id)
+    })
   }
 
   const paint = (id: string): void => {
@@ -119,7 +106,7 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
       },
       onDismiss: () => {
         surface = null
-        gen++
+        deps.ready.invalidate()
       },
     })
     surface.el.classList.add('ref-peek')
@@ -143,7 +130,7 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
     clearTimeout(hideTimer)
     if (surface?.el.isConnected && id === hostId) return
     clearTimeout(showTimer)
-    if (id !== hostId) gen++
+    if (id !== hostId) deps.ready.invalidate()
     hostId = id
     anchorEl = el
     // 浮面已经开着时沿一列块扫过去：立即换宿主，别等延迟（否则短暂显示旧块的反链）
@@ -167,7 +154,7 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
   const close = (): void => {
     clearTimeout(showTimer)
     clearTimeout(hideTimer)
-    gen++
+    deps.ready.invalidate()
     surface?.dismiss()
   }
 
@@ -178,7 +165,7 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
     },
     close,
     dispose: (): void => {
-      disposed = true
+      deps.ready.dispose()
       close()
       document.removeEventListener('mouseover', onOver)
       document.removeEventListener('mouseout', onOut)

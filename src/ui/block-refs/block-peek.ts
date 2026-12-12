@@ -29,6 +29,7 @@ import { createSurface } from '../surface/surface.ts'
 import type { Constraint, Surface } from '../surface/types.ts'
 import type { BlockPane } from './block-pane.ts'
 import { peekPathText, peekTargetOf, type PeekTarget } from './peek-target.ts'
+import type { RefsReadyOwner } from './refs-ready.ts'
 
 /**
  * 悬停意图延迟：扫过一行链接不该弹面，停住才是意图。
@@ -54,10 +55,8 @@ export interface BlockPeekDeps {
   ensureDoc: (ids: readonly string[], then: () => void) => void
   /** 这一块的子树读全了没有（裸块 `children: []` 与真叶子同形，只能问这个） */
   docReady: (id: string) => boolean
-  /** 反链候选穷尽了没有（冷启动的半截边集不许先画再排） */
-  refsSettled: (id: string) => boolean
-  /** 补装反链候选；同一 (宿主，来源) 的在途去重在装配层 */
-  ensureRefsSettled: (id: string, then: () => void) => void
+  /** 反链候选的 readiness（与徽标浮层共用同一条闸，每面各持一份代次） */
+  ready: RefsReadyOwner
   /** 装载失败状态里的「打开」动作 */
   openBlock: (id: string) => void
   /** 当前中心根：目标就是它时块 lens 不弹（已在眼前，不画第二份）；Shift 有反链仍弹反链镜 */
@@ -210,18 +209,16 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
    * 用户看到的就是「加载然后排序」——那是把待定当真值，不是动画能盖掉的。
    */
   const showRefs = (): void => {
-    if (deps.refsSettled(openId)) {
-      paintRefs()
-      return
-    }
     const id = openId
-    const g = gen
-    showStatus(t('ui.peek.loading'), false)
-    deps.ensureRefsSettled(id, () => {
-      if (disposed || g !== gen || openId !== id || lens !== 'refs') return
-      paintRefs()
-      surface?.reflow()
-    })
+    deps.ready.whenReady(
+      id,
+      () => {
+        if (openId !== id || lens !== 'refs') return
+        paintRefs()
+        surface?.reflow()
+      },
+      () => showStatus(t('ui.peek.loading'), false),
+    )
   }
 
   openBtn.addEventListener('click', () => {
@@ -401,6 +398,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     statusEl.hidden = true
     paneEl.hidden = false
     gen++
+    deps.ready.invalidate()
   }
 
   /** 想要的那一面：Shift 决定；当前根没有块面（只有反链镜），且没反链时整只不弹 */
@@ -418,6 +416,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     const want = wantedLens(id)
     if (!want) return
     gen++
+    deps.ready.invalidate()
     openId = id
     lens = want
     const s = ensureSurface(id)
@@ -431,6 +430,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   const switchTarget = (id: string, context: string, want: Lens): boolean => {
     if (id === deps.activeId() && (want === 'block' || deps.incomingCount(id) === 0)) return false
     gen++
+    deps.ready.invalidate()
     openId = id
     lens = want
     const block = deps.blockOf(id)
@@ -684,6 +684,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     dispose: (): void => {
       if (disposed) return
       disposed = true
+      deps.ready.dispose()
       close()
       document.removeEventListener('mouseover', onOver)
       document.removeEventListener('mouseout', onOut)

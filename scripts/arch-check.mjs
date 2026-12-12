@@ -2573,6 +2573,39 @@ function commandDecls() {
   })
 }
 
+{
+  /**
+   * 反链候选「齐了没有」曾经在两个 hover 面各判一遍，其中一个漏判 ⇒ 冷启动弹窗后刷一次。
+   * 判据与补装已经收进 `ui/block-refs/refs-ready.ts`，两面各领一份代次；
+   * 这一层禁止再出现旧的两函数形状或直接摸 store 的 readiness，否则又会长出第二个答案。
+   */
+  const OWNER = 'src/ui/block-refs/refs-ready.ts'
+  const BANNED = /\b(refsSettled|ensureRefsSettled|derivedSettled|kickDerivedLoaded)\b/
+  const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/, '')
+  const blockRefs = srcFiles.filter((f) => rel(f).startsWith('src/ui/block-refs/') && rel(f).endsWith('.ts'))
+  const hits = []
+  for (const f of blockRefs) {
+    const r = rel(f)
+    if (r === OWNER) continue
+    const lines = readFileSync(f, 'utf8').split('\n')
+    lines.forEach((line, i) => {
+      if (BANNED.test(strip(line))) hits.push(`${r}:${i + 1} 又写了一份反链 readiness —— 用 refs-ready 的 RefsReadyOwner`)
+    })
+  }
+  add({
+    id: 49,
+    title: '反链 readiness 只有一份：ui/block-refs 下不许再声明/直读那道闸',
+    method:
+      '正则扫 `src/ui/block-refs/**/*.ts`（去掉注释）里的 `refsSettled`／`ensureRefsSettled`／`derivedSettled`／`kickDerivedLoaded`；除 `refs-ready.ts` 外一处都不许有',
+    scope: `src/ui/block-refs/**/*.ts（${blockRefs.length} 个文件；闸在 ${OWNER}）`,
+    whitelist:
+      '只有 `refs-ready.ts` —— 它是唯一允许知道 readiness 从哪来的地方；装配层 main.ts 注入，两个面只收 RefsReadyOwner',
+    hits: hits.length,
+    detail: hits,
+    note: '反证两向：在任一消费面补一行旧 deps、或写一次 `store.derivedSettled(`，本条必红；改回即绿',
+  })
+}
+
 /* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */

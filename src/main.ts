@@ -75,6 +75,7 @@ import { createProjectionRefMeta } from './app/wiring/projection-ref-meta.ts'
 import { setupAtomPopovers } from './app/wiring/atom-popovers.ts'
 import { createRefPeek } from './ui/block-refs/popover.ts'
 import { createBlockPeek } from './ui/block-refs/block-peek.ts'
+import { createRefsReady } from './ui/block-refs/refs-ready.ts'
 import { BlockPane } from './ui/block-refs/block-pane.ts'
 import { routeFieldAffordance } from './view/editor/field-affordance.ts'
 import { setupFeed } from './app/wiring/feed.ts'
@@ -3503,6 +3504,15 @@ popovers = setupAtomPopovers({
   objFieldDeps: () => objFieldDeps,
 })
 
+/** 两个 hover 面共用的反链 readiness 闸：判据与补装只在这里写一遍，各面拿自己的代次 */
+const refReady = createRefsReady({
+  settled: (id) => blocks.derivedSettled(id, 'refs'),
+  ensure: (id, then) => {
+    // 与浮面里的其它装载共用同一条 in-flight 去重；失败也放行，让面至少画出工作集已有的那部分
+    void kickDerivedLoaded(id, 'refs', true).then(() => then(), () => then())
+  },
+})
+
 /**
  * **引用数徽标的 hover 浮层**：浮层里是第三个表面（同一台 `MountArea`），
  * 块行行尾与引用栏抬头两枚 chip 都由它的全局委托命中，不逐枚绑事件。
@@ -3513,10 +3523,7 @@ popovers = setupAtomPopovers({
  */
 const refPeek = createRefPeek({
   createArea: (target) => panels.createRefPeekArea(target),
-  refsSettled: (id) => blocks.derivedSettled(id, 'refs'),
-  ensureRefsSettled: (id, then) => {
-    void kickDerivedLoaded(id, 'refs', true).then(() => then(), () => then())
-  },
+  ready: refReady.owner(),
   openAtBar: (id) => {
     // 导航是异步的（未装载的目标先补子树）：收尾挂在这一条路由上，不再用 rAF 猜。
     app.openBlock(id, 'center', {
@@ -3558,11 +3565,7 @@ createBlockPeek({
   blockOf: (id) => kb.get(id),
   ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
   docReady: (id) => !kb.needsDoc(id),
-  refsSettled: (id) => blocks.derivedSettled(id, 'refs'),
-  ensureRefsSettled: (id, then) => {
-    // 与悬浮面里的同一条 in-flight 去重；失败也放行，让面至少画出工作集已有的那部分
-    void kickDerivedLoaded(id, 'refs', true).then(() => then(), () => then())
-  },
+  ready: refReady.owner(),
   openBlock: (id) => app.openBlock(id, 'center'),
   activeId: () => ws.activeId,
   focusMain: () => mainEd.container.focus({ preventScroll: true }),
