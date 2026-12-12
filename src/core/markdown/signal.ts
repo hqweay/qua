@@ -146,6 +146,9 @@ export function markdownDocumentSignal(text: string): boolean {
   const scan = scanSignalLines(text)
   if (scan.fencePair) return true
   const n = scan.totalLines
+  // 首行标题例外：标题位在全文开头是文档的声明，代码载荷靠下面的代码占比挡住。
+  const first = scan.outsideLines[0]
+  if (first && HEADING_LINE.test(first) && n >= 2 && scan.proseLines >= 1 && scan.codeLines / n <= 0.4) return true
   if (n < 3) return false
   const signalLines = scan.headings + scan.quotes + scan.lists + scan.indentedPhrases
   return (
