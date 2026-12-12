@@ -1112,7 +1112,7 @@ export function makeBlockEl(
   if (rowStyle !== 'ul') el.dataset.style = rowStyle
   if (headingLevel > 0) el.dataset.headingLevel = String(headingLevel)
   /**
-   * **文档模式的行几何**：只有列表吃缩进（按列表祖先数，列表项自己再 +1），
+   * **文档模式的行几何**：正文文本按列表祖先数缩进，列表标记悬挂在同一列；
    * 根行是这一屏的标题（H1）。
    *
    * 写成行上的变量而不是 `#editor` 选择器：离屏预量的临时容器不是 `#editor`，
@@ -1120,8 +1120,12 @@ export function makeBlockEl(
    */
   if (docRoot) el.dataset.docRoot = '1'
   if (documentMode) {
-    const isListRow = rowStyle === 'ul' || rowStyle === 'ol'
-    const listDepth = r.depth === 0 ? 0 : (r.listDepth ?? 0) + (isListRow ? 1 : 0)
+    /**
+     * **列表标记悬挂**：正文文本按「列表祖先数」缩进；列表项自己不额外 +1，
+     * 它的圆点/编号落在块标列里，文字与同层的段落/标题同一条左缘。
+     * 这是文档排版与大纲的关键差别——大纲里标记和文字一起缩进，文档里标记挂在栏外。
+     */
+    const listDepth = r.depth === 0 ? 0 : (r.listDepth ?? 0)
     el.style.setProperty('--doc-list-depth', String(listDepth))
   }
   /**

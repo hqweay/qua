@@ -5450,7 +5450,7 @@ button.blk-auto-chip {
   padding-inline: max(0px, calc((100% - var(--ui-doc-measure)) / 2));
 }
 
-/* 只有列表吃缩进：正文行按列表祖先数，列表项自己再 +1；不按总树深 */
+/* 列表标记悬挂：文本按列表祖先数缩进；列表项自己不额外 +1，圆点落在块标列里 */
 #editor[data-presentation='document'] .blk:not([data-quote-line]):not([data-embed='1']) {
   padding-left: calc(var(--ui-blk-gutter) + var(--doc-list-depth, 0) * var(--ui-indent));
 }
