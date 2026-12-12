@@ -132,8 +132,10 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   /** 判过「已删、不弹」的那枚锚点：指针不动就别反复开-关闪 */
   let suppressedEl: HTMLElement | null = null
   let pinned = false
-  /** 焦点此刻在不在浮面里（归还焦点的判据在关浮面那一刻读它） */
+  /** 焦点此刻在浮面里（归还焦点的判据在关浮面那一刻读它） */
   let focusInside = false
+  /** 指针此刻在不在浮面上：滚轮落在不可滚的抬头时，scroll 的 target 在浮面外，但人还在看它 */
+  let pointerOnSurface = false
   /** 拖过/冻结的落点（只活在本张浮面内，dismiss 即清——不跨关闭记忆） */
   let movedAt: { x: number; y: number } | null = null
   let focusReturn: FocusReturn | null = null
@@ -325,9 +327,11 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     surface.holders.set('chip', 'pointer')
     surface.el.addEventListener('pointerenter', () => {
       clearTimeout(hideTimer)
+      pointerOnSurface = true
       surface?.holders.set('surface', 'pointer')
     })
     surface.el.addEventListener('pointerleave', () => {
+      pointerOnSurface = false
       surface?.holders.release('surface')
     })
     surface.el.addEventListener('focusin', () => {
@@ -364,6 +368,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     deps.pane.flush()
     const wasFocusInside = focusInside || Boolean(el?.contains(document.activeElement))
     focusInside = false
+    pointerOnSurface = false
     const fr = focusReturn
     focusReturn = null
     const restored = fr?.restore(el)
@@ -569,7 +574,9 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   }
 
   const onScroll = (e: Event): void => {
-    if (surface?.el.contains(e.target as Node)) return
+    // 滚轮落在浮面不可滚的抬头/提示上时，滚的是页面 ⇒ scroll 的 target 在浮面外；
+    // 指针还在浮面上就是「仍在看它」的证据，不能拿事件落点判离开（位置由 reflow 跟着锚点走）。
+    if (pointerOnSurface || surface?.el.contains(e.target as Node)) return
     if (pinned) return
     cancelHover(true)
   }

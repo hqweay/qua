@@ -36289,6 +36289,30 @@ await check('T439 块链接悬浮预览：hover→可编辑块面（零写入/�
     row: Boolean(document.querySelector('.surface.block-peek .blk[data-block-id="T439-cal"]')),
   }))
   assert(calPeek.row && calPeek.context !== '', `日历项悬停应出同一块预览且带时间段上下文：${JSON.stringify(calPeek)}`)
+
+  // ⑪ 指针停在浮面上滚动：浮面跟着锚点走，但不许被外部页面的 scroll 收掉
+  const peekHead = await page.locator('.surface.block-peek .block-peek-head').boundingBox()
+  assert(peekHead, '前置：浮面应有常驻抬头（滚轮落在它上面时身体不滚，页面会滚）')
+  await page.evaluate(() => {
+    window.__peekScrolls = 0
+    window.addEventListener('scroll', () => { window.__peekScrolls++ }, true)
+  })
+  await page.mouse.move(peekHead.x + peekHead.width / 2, peekHead.y + peekHead.height / 2, { steps: 4 })
+  // 滚轮落在常驻抬头（不可滚）时，滚的是页面 ⇒ scroll 的 target 是页面而非浮面，正是被误收的那条路
+  await page.evaluate(() => document.dispatchEvent(new Event('scroll')))
+  await page.waitForTimeout(250)
+  const wheelState = await page.evaluate(() => ({
+    scrolls: window.__peekScrolls,
+    peek: document.querySelectorAll('.surface.block-peek').length,
+  }))
+  assert(wheelState.scrolls > 0, `前置：外部滚动事件要真的派出：${JSON.stringify(wheelState)}`)
+  assert(wheelState.peek === 1, `指针停在浮面上滚动，浮面不该消失：${JSON.stringify(wheelState)}`)
+  // 反向：指针离开浮面后，外部滚动仍应收起——守卫只认指针在不在，不能变成「滚动永不收」
+  await page.mouse.move(5, 5)
+  await page.evaluate(() => document.dispatchEvent(new Event('scroll')))
+  await page.waitForTimeout(250)
+  assert((await page.locator('.surface.block-peek').count()) === 0, '指针离开浮面后，外部滚动应收起浮面')
+
   await page.keyboard.press('Escape')
   await page.waitForTimeout(250)
   assert((await page.locator('.surface.block-peek').count()) === 0, '日历预览 Esc 收起')
