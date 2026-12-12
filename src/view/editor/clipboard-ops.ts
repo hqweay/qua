@@ -211,11 +211,16 @@ export class ClipboardOps {
     const inserted: string[] = []
     try {
       this.ed.write((tx) => {
-        // 解析树 → 块森林的构造只有一份（core），粘贴只管落点与一笔撤销
-        const forest = blocksOfParsed(blocks, {
-          find: (id) => this.ed.store.find(id),
-          annoQuote: (id) => this.ed.store.index.annos.get(id)?.anno.quote?.exact,
-        })
+        // 解析树 → 块森林的构造只有一份（core），粘贴只管落点与一笔撤销；
+        // 段落档随目的地呈现：文档模式根保 `p`，其余落大纲缺省块（与纯文本粘贴的 document 旗标同一输入）
+        const forest = blocksOfParsed(
+          blocks,
+          {
+            find: (id) => this.ed.store.find(id),
+            annoQuote: (id) => this.ed.store.index.annos.get(id)?.anno.quote?.exact,
+          },
+          { paragraphStyle: this.ed.presentation === 'document' ? 'preserve' : 'outline' },
+        )
         const insertForest = (nodes: readonly Block[], parentId: string | null, at: number): void => {
           nodes.forEach((b, i) => {
             tx.insert(b, parentId, at + i)

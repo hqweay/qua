@@ -22,6 +22,15 @@ test('普通树：正文与父子关系原样成块', () => {
   assert.equal(plainText(forest[0]!.children[1]!.children[0]!.content), '二')
 })
 
+test('段落档：preserve 写 p、outline 不写 _style（标题档位不变）', () => {
+  const { blocks: parsed } = parseMarkdown('# 题\n正文一段\n- 一项')
+  const keep = blocksOfParsed(parsed, { find })
+  assert.equal(prop(keep[0]!.children[0]!, '_style'), 'p', '缺省 preserve：段落保 p')
+  const flat = blocksOfParsed(parsed, { find }, { paragraphStyle: 'outline' })
+  assert.equal(prop(flat[0]!.children[0]!, '_style'), undefined, 'outline：段落落缺省块')
+  assert.equal(prop(flat[0]!, '_style'), 'h', '标题档位在 outline 下不变')
+})
+
 test('引文：抬头只带类型，引文正文落成首个子块', () => {
   const { blocks: parsed } = parseMarkdown('> 一句')
   const forest = blocksOfParsed(parsed, { find })

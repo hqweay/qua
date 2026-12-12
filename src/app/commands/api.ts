@@ -263,6 +263,11 @@ export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFin
     if (typeof markdown !== 'string' || markdown.trim() === '') throw badArgs('markdown is required')
     if (args.parent === undefined) throw badArgs('parent is required')
     const parentRef = parseBlockRef(args.parent, 'parent')
+    let paragraphStyle: 'preserve' | 'outline' = 'preserve'
+    if (args.mode !== undefined) {
+      if (args.mode !== 'outline' && args.mode !== 'document') throw badArgs("mode must be 'outline' or 'document'")
+      paragraphStyle = args.mode === 'outline' ? 'outline' : 'preserve'
+    }
     let index: number | undefined
     if (args.index !== undefined) {
       if (typeof args.index !== 'number' || !Number.isFinite(args.index) || args.index < 0) {
@@ -353,7 +358,7 @@ export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFin
         storedProps.push({ propId: plan.def.id, value })
       }
 
-      const forest = blocksOfParsed(parsed.blocks, { find: (id) => kb.get(id) })
+      const forest = blocksOfParsed(parsed.blocks, { find: (id) => kb.get(id) }, { paragraphStyle })
       for (const root of forest) {
         const props = { ...(root.props ?? {}) }
         if (tagIds.length > 0) props._tags = [...tagIds]

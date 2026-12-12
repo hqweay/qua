@@ -1358,7 +1358,7 @@ await check('T5f 行内资产：粘贴图片 → 内容寻址入库 → 插在**
   return `粘贴入库 ${r.assets.rows} 条；同字节再贴 ⇒ 仍 ${twice.rows} 条、两枚 run（label 各自保留）`
 })
 
-await check('T5f-md 默认粘贴路由：强信号 Markdown 成树、弱信号留字面、行内强记号渲染、以纯文本粘贴强制字面', async () => {
+await check('T5f-md 默认粘贴路由：强信号 Markdown 成树、弱信号留字面、行内强记号渲染、以纯文本粘贴强制字面、段落档随目的地', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
   await page.waitForTimeout(300)
@@ -1408,15 +1408,35 @@ await check('T5f-md 默认粘贴路由：强信号 Markdown 成树、弱信号�
     await window.__qua.invoke('core.editor/paste-plain', {})
     await new Promise((res) => setTimeout(res, 400))
     const afterPlain = walk(store.blocks)
-    return { afterStrong, afterWeak, afterPlain, inlineBold }
+    const styleOfText = (want) => {
+      let found
+      const w = (bs) => {
+        for (const b of bs ?? []) {
+          if (b.props?._deleted) continue
+          if ((b.content ?? []).map((x) => (x.t === 'text' ? x.v : '')).join('') === want) found = b.props?._style
+          w(b.children)
+        }
+      }
+      w(store.blocks)
+      return found
+    }
+    const normalParaStyle = styleOfText('正文一句在这里说明。')
+    // 文档根落点：把当前页根切成文档模式再粘——段落应保 p（目的地呈现决定段落档）
+    await window.__qua.invoke('core.block/toggle-doc-mode', { blockId: window.__qua.pages()[0].id })
+    await new Promise((res) => setTimeout(res, 400))
+    await pasteEvent('# 文档标题乙\n正文一段在这里说明。\n- 甲项在这里\n- 乙项在这里\n- 丙项在这里')
+    const docParaStyle = styleOfText('正文一段在这里说明。')
+    return { afterStrong, afterWeak, afterPlain, inlineBold, normalParaStyle, docParaStyle }
   })
   assert(r.afterStrong.some((t) => t === '智能标题甲'), `强信号应去掉井号成标题块：${JSON.stringify(r.afterStrong.slice(0, 12))}`)
   assert(!r.afterStrong.some((t) => t.startsWith('# 智能标题甲')), '强信号不应留下字面井号行')
   assert(r.afterWeak.some((t) => t.startsWith('# 字面井号乙')), `弱信号应保留字面井号行：${JSON.stringify(r.afterWeak.slice(0, 12))}`)
   assert(r.afterPlain.some((t) => t.startsWith('# 强制字面丙')), `以纯文本粘贴应强制字面（去不掉井号）：${JSON.stringify(r.afterPlain.slice(0, 12))}`)
   assert(r.inlineBold, '行内强记号应渲染进光标所在行（加粗 run 在场、星号不留）')
+  assert(r.normalParaStyle !== 'p', `大纲落点的段落应落缺省块（可嵌套）：${JSON.stringify(r.normalParaStyle)}`)
+  assert(r.docParaStyle === 'p', `文档根落点的段落应保 p：${JSON.stringify(r.docParaStyle)}`)
   await ctx.close()
-  return '强信号成树、弱信号字面、行内强记号渲染、纯文本命令强制字面，四格路由成立'
+  return '强信号成树、弱信号字面、行内渲染、纯文本强制字面、段落档随目的地，五格路由成立'
 })
 
 await check('T5g 行内资产：选文件走隐藏 input；拖入文件被拦住（不产生裸 <img>）', async () => {

@@ -119,14 +119,19 @@ export function inlineRunsOf(inline: readonly ParsedInline[], deps: ParsedBuildD
  * 引文正文是首个子块，每行一块可单独引用），其余子块从第 1 位接起；围栏的正文住
  * `_code` 身体槽、行 `content` 留空（标题语义归编辑面，不在这里再造一份）。
  */
-function blockOf(node: ParsedBlock, deps: ParsedBuildDeps): Block {
+/** 段落样式档：`preserve` 写 `p`（忠实源码）；`outline` 段落落缺省块（可嵌套）。目的地呈现决定，见 pasteParsed。 */
+export interface ParsedBuildOpts {
+  paragraphStyle?: 'preserve' | 'outline'
+}
+
+function blockOf(node: ParsedBlock, deps: ParsedBuildDeps, opts?: ParsedBuildOpts): Block {
   if (node.kind === 'quote') {
     const b = mkBlock('')
     setBlockType(b, QUOTE_TYPE)
     // 引文的「抬头」可有可无：读到的是段落就落成首个子块，读到的是一列块就整列挂上
     b.children = [
       ...(node.inline.length > 0 ? [mkBlock(runsOf(node.inline, deps))] : []),
-      ...node.children.map((c) => blockOf(c, deps)),
+      ...node.children.map((c) => blockOf(c, deps, opts)),
     ]
     return b
   }
@@ -136,25 +141,25 @@ function blockOf(node: ParsedBlock, deps: ParsedBuildDeps): Block {
     const lang = normalizeStoredLang(node.lang)
     b.props = { ...(b.props ?? {}), [CODE_TEXT_PROP]: node.code ?? '' }
     if (lang) b.props[LANG_PROP] = lang
-    b.children = node.children.map((c) => blockOf(c, deps))
+    b.children = node.children.map((c) => blockOf(c, deps, opts))
     return b
   }
   const b = mkBlock(runsOf(node.inline, deps))
   if (node.kind === 'divider') setBlockType(b, DIVIDER_TYPE)
   else setBlockType(b, DEFAULT_BLOCK_TYPE)
-  // 行样式只在正文块上有意义：ul 是缺省（不落键），p／ol／h 显式写。
+  // 行样式只在正文块上有意义：ul 是缺省（不落键），p／ol／h 显式写（段落档 outline 时 p 不落）；
   // 有序列表的起始数只写在第一项（一组一个起始数）。
-  if (node.style !== undefined && node.style !== 'ul') {
+  if (node.style !== undefined && node.style !== 'ul' && !(opts?.paragraphStyle === 'outline' && node.style === 'p')) {
     b.props = { ...(b.props ?? {}), [STYLE_PROP]: node.style }
     if (node.style === 'ol' && node.start !== undefined && node.start !== 1) {
       b.props[START_PROP] = node.start
     }
   }
-  b.children = node.children.map((c) => blockOf(c, deps))
+  b.children = node.children.map((c) => blockOf(c, deps, opts))
   return b
 }
 
 /** 整段解析结果 → 森林（根序即解析序；子的插入与落点归调用方的一笔事务） */
-export function blocksOfParsed(parsed: readonly ParsedBlock[], deps: ParsedBuildDeps): Block[] {
-  return parsed.map((n) => blockOf(n, deps))
+export function blocksOfParsed(parsed: readonly ParsedBlock[], deps: ParsedBuildDeps, opts?: ParsedBuildOpts): Block[] {
+  return parsed.map((n) => blockOf(n, deps, opts))
 }
