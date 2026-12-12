@@ -21,8 +21,6 @@ import {
   isBlankPlaceholder,
   isQueryBlock,
   parseMarkdown,
-  markdownDocumentSignal,
-  markdownInlineSignal,
   looksLikeCode,
   inlineRunsOf,
   setBlockType,
@@ -58,7 +56,7 @@ import {
   type Run as InlineRun,
 } from '../../core/model/runs.ts'
 import type { ClipboardRefs } from './clipboard-flavor.ts'
-import { parseStructuredHtml } from './clipboard-html.ts'
+import { clipboardCandidates } from './clipboard-route.ts'
 import { linkRunOf } from './insert-ops.ts'
 import { copySourceIdOf, outlineRootsOf } from './copy-text.ts'
 import type { BlockEditor } from './editor.ts'
@@ -178,18 +176,9 @@ export class ClipboardOps {
    * 整次动作只开一个撤销条目——结构插入与首块改写同笔。
    */
   pasteMarkdown(markdown: string): { applied: boolean; unsupported: string[]; refused: boolean } {
-    const { blocks, unsupported } = parseMarkdown(markdown)
-    return this.pasteParsed(blocks, unsupported)
-  }
-
-  /** 默认粘贴遇到结构化 HTML 才走这里；没有自报结构就退回原来的纯文本路径。 */
-  pasteStructuredHtml(
-    target: { blockId: string; offset: number; cut: { from: number; to: number } | null },
-    html: string,
-  ): boolean {
-    const parsed = parseStructuredHtml(html)
-    if (!parsed || parsed.blocks.length === 0) return false
-    return this.pasteParsed(parsed.blocks, parsed.unsupported, { targetId: target.blockId }).applied
+    const cand = clipboardCandidates({ refs: null, text: markdown }, 'markdown')
+    if (!cand.markdown) return { applied: false, unsupported: [], refused: false }
+    return this.pasteParsed(cand.markdown.blocks, cand.markdown.unsupported)
   }
 
   /** Structured paste 的唯一写入路径：落点、空行让位、一笔撤销与只读拒绝都在这里判。 */
@@ -487,36 +476,27 @@ export class ClipboardOps {
    * 剪切味 ⇒ 移动到选区后（源没了 ⇒ 降级为文本）；引用味 ⇒ 每枚引用一块；
    * 结构化 HTML ⇒ 与 Markdown 命令同一份节树落点；纯文本 ⇒ 每行一块。
    */
-  pasteIntoSelection(refs: ClipboardRefs | null, text: string, html = '', opts?: { forcePlain?: boolean }): 'moved' | 'pasted' | 'gone' | 'refused' {
+  pasteIntoSelection(refs: ClipboardRefs | null, text: string, html = '', opts?: { force?: 'markdown' | 'plain' }): 'moved' | 'pasted' | 'gone' | 'refused' {
     const selIds = this.ed.bsel.selectedRootIds()
     const lastId = selIds[selIds.length - 1]
     if (!lastId) return 'gone'
-    if (refs?.move) {
-      const r = this.moveClipboardRun(refs.ids, lastId, 'after')
+    const cand = clipboardCandidates({ refs, text, html }, opts?.force)
+    if (cand.refs?.move) {
+      const r = this.moveClipboardRun(cand.refs.ids, lastId, 'after')
       if (r !== 'gone') return r
       // 源已都不在 ⇒ 落到下面的文本分支按正文降级（调用方给实话）
-    } else if (refs) {
-      return this.insertBlocksAfter(lastId, refs.ids.map((rid) => mkBlock([this.refRunTo(rid, refs.anchor)])))
+    } else if (cand.refs) {
+      return this.insertBlocksAfter(lastId, cand.refs.ids.map((rid) => mkBlock([this.refRunTo(rid, cand.refs!.anchor)])))
     }
-    if (!refs && html && !opts?.forcePlain) {
-      const parsed = parseStructuredHtml(html)
-      if (parsed && parsed.blocks.length > 0) {
-        const r = this.pasteParsed(parsed.blocks, parsed.unsupported)
-        return r.applied ? 'pasted' : 'refused'
-      }
-    }
-    // 与光标态同一条路由：整段演示了 Markdown 语法的纯文本走结构化落点，弱信号留字面逐行。
-    if (!refs && text && !opts?.forcePlain && markdownDocumentSignal(text)) {
-      const parsed = parseMarkdown(text)
-      if (parsed.blocks.length > 0) {
-        const r = this.pasteParsed(parsed.blocks, parsed.unsupported)
-        return r.applied ? 'pasted' : 'refused'
-      }
+    const structured = cand.structured ?? cand.markdown
+    if (structured) {
+      const r = this.pasteParsed(structured.blocks, structured.unsupported)
+      return r.applied ? 'pasted' : 'refused'
     }
     // 空行不落块（与光标态 pasteAt 同口径）；全空粘贴无操作、不新起块。
     const contentLines = text.split('\n').filter((l) => l.trim() !== '')
     if (contentLines.length === 0) return 'pasted'
-    if (!refs && !opts?.forcePlain && markdownInlineSignal(text)) {
+    if (cand.inline) {
       return this.insertBlocksAfter(lastId, contentLines.map((l) => mkBlock(this.inlineRunsForLine(l))))
     }
     return this.insertBlocksAfter(lastId, contentLines.map((l) => mkBlock(this.runsForPaste(l))))

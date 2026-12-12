@@ -24,7 +24,8 @@ import type { VisibleRow } from '../../core/model/tree.ts'
 import type { Content } from '../../core/model/runs.ts'
 import { isCommittedTextInput } from '../../core/infra/ime.ts'
 import { clickModsOf, openActionOf, type ClickMods, type OpenAction } from '../../core/views/open.ts'
-import { isJournalBlock, isPropDefBlock, markdownDocumentSignal, markdownInlineSignal } from '../../core/index.ts'
+import { isJournalBlock, isPropDefBlock, type ParsedBlock } from '../../core/index.ts'
+import { clipboardCandidates } from './clipboard-route.ts'
 
 import { routeFieldAffordance } from './field-affordance.ts'
 import { caretTargetOf, rowHitByY, rowHitById } from './row-hit.ts'
@@ -206,10 +207,8 @@ export interface EditorBridge {
   caretPoint: () => { blockId: string; offset: number } | null
   /** 粘贴落点：光标处 + 同块区间选中的替换范围（与 `caretPoint` 同时捕获，事件层不自己读选区） */
   pasteTarget: () => { blockId: string; offset: number; cut: { from: number; to: number } | null } | null
-  /** 默认粘贴消费结构化 HTML；false 表示没有自报结构，调用方退回纯文本路径。 */
-  pasteStructuredHtml?: (target: { blockId: string; offset: number; cut: { from: number; to: number } | null }, html: string) => boolean
-  /** 默认粘贴的结构化升级：整段演示了 Markdown 语法（判据在 core）才会被事件层调用；false 表示没有落点，退回字面。 */
-  pasteMarkdownText?: (text: string) => boolean
+  /** 路由选中的结构化候选（结构化 HTML／强信号 Markdown 共用 pasteParsed 落点）；false 表示拒绝，退回字面。 */
+  pasteParsedBlocks?: (blocks: readonly ParsedBlock[], unsupported: string[], targetId: string) => boolean
   /**
    * 粘贴进来一份图片字节（v1 只取第一张）。
    *
@@ -236,7 +235,7 @@ export interface EditorBridge {
    * 块选区态的粘贴：没有光标，粘贴的东西作为新块落在选区后面。
    * 与 ⌘V 的命令路径（块选区态的键位命令）共用编辑器里同一份实现。
    */
-  pasteIntoSelection: (refs: ClipboardRefs | null, text: string, html?: string, opts?: { forcePlain?: boolean }) => 'moved' | 'pasted' | 'gone' | 'refused'
+  pasteIntoSelection: (refs: ClipboardRefs | null, text: string, html?: string, opts?: { force?: 'markdown' | 'plain' }) => 'moved' | 'pasted' | 'gone' | 'refused'
   /** 剪切味的源块已都不在（粘贴端已按正文降级）：装配层给一句实话 */
   clipboardNotice?: (kind: 'move-source-gone') => void
   /** 拖入文件被拒（v1 不做拖拽入图）：装配层给一句明确文案 */
@@ -952,16 +951,12 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      */
     const target = br.pasteTarget()
     if (!target) return
-    if (html && br.pasteStructuredHtml?.(target, html)) return
-    /**
-     * 纯文本的 Markdown 升级只在整段演示了语法时发生（判据在 core `markdownDocumentSignal`）：
-     * 来源自报的结构（上一步 HTML）优先，纯文本是约定结构——弱信号留字面，
-     * 强信号与显式命令走同一次结构化落点。
-     */
-    if (text && markdownDocumentSignal(text) && br.pasteMarkdownText?.(text)) return
+    // 路由与块选区态共用一份候选表（clipboard-route）：结构化 HTML ＞ 强信号 Markdown ＞ 行内 ＞ 字面
+    const cand = clipboardCandidates({ refs: null, text, html })
+    if (cand.structured && br.pasteParsedBlocks?.(cand.structured.blocks, cand.structured.unsupported, target.blockId)) return
+    if (cand.markdown && br.pasteParsedBlocks?.(cand.markdown.blocks, cand.markdown.unsupported, target.blockId)) return
     if (!text) return
-    // 行内升级：块信号不成立时再看行内强记号（`**…**` 之类）——渲染留在光标处拼接，不新起块。
-    br.insertPlainText(target.blockId, target.offset, text, target.cut, markdownInlineSignal(text))
+    br.insertPlainText(target.blockId, target.offset, text, target.cut, cand.inline)
   })
 
   /* ── 拖入文件：v1 明确不做，但**必须拦住原生注入** ── */
