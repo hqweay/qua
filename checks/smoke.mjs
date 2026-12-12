@@ -1890,14 +1890,20 @@ await check(
       const tx = row?.querySelector(':scope > .tx')
       const body = row?.querySelector(':scope > .blk-asset-body')
       const prev = document.querySelector(`#editor .blk[data-block-id="${leafId}"]`)
+      const left = row?.querySelector(':scope > .left')
+      const lr = left?.getBoundingClientRect()
+      const br = body?.getBoundingClientRect()
+      const before = body ? getComputedStyle(body, '::before') : null
       return {
         hidden: row?.dataset.nameHidden === '1',
         txDisplay: tx ? getComputedStyle(tx).display : '',
         gap: row && body ? Math.round(body.getBoundingClientRect().top - row.getBoundingClientRect().top) : null,
         action: row?.querySelector(':scope > .blk-media-bar [data-block-act="edit-name"]')?.getAttribute('data-tip') ?? '',
         ocr: row?.querySelector(':scope > .blk-media-bar [data-block-act="ocr"]')?.getAttribute('data-tip') ?? '',
-        leftX: row?.querySelector(':scope > .left')?.getBoundingClientRect().left ?? null,
+        leftX: lr?.left ?? null,
         prevLeftX: prev?.querySelector(':scope > .left')?.getBoundingClientRect().left ?? null,
+        bodyLineTop: before && br ? br.top + Number.parseFloat(before.top) : null,
+        markerCenter: lr ? lr.top + lr.height / 2 : null,
       }
     }, { sel: rowSel, leafId: leaf.id })
     assert(initial.hidden, `空名字展开态应带 data-name-hidden：${JSON.stringify(initial)}`)
@@ -1908,6 +1914,10 @@ await check(
     assert(
       initial.leftX !== null && initial.prevLeftX !== null && Math.abs(initial.leftX - initial.prevLeftX) <= 1,
       `图片块标要和上一个兄弟同一列（absolute 的 .left 不能漂到 padding 外）：${JSON.stringify(initial)}`,
+    )
+    assert(
+      initial.bodyLineTop !== null && initial.markerCenter !== null && initial.bodyLineTop >= initial.markerCenter - 1,
+      `静止态的身体补线不能从块标上方伸出：${JSON.stringify(initial)}`,
     )
 
     await clickMedia('edit-name')

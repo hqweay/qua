@@ -5318,6 +5318,15 @@ button.blk-auto-chip {
   background: var(--ui-rail);
   pointer-events: none;
 }
+/*
+ * **静止的空名字图片：补线不能从身体顶起**。身体顶就是行顶，块标在行顶下一半行盒；
+ * 从 0 起会让线在块标**上方**伸出一个小段（用户截图红框）。与 `.rail-self` 同一个
+ * 起点：块标中心下方 `gap`。名字可见/聚焦时身体在名字行下面，补线从 0 起是为了
+ * 接上行线，不适用这条。
+ */
+.blk[data-name-hidden='1']:not([data-caret='1']) > .blk-asset-body::before {
+  top: calc(1lh / 2 + var(--ui-rail-gap));
+}
 /* 收起态只藏身体（行与说明留着）——与代码块「折起由标题行顶替」同一条读法 */
 .blk-asset-body[data-folded='1'] {
   display: none;
