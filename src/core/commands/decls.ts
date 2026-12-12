@@ -300,6 +300,11 @@ export const COMMANDS: CommandDecl[] = [
    * 未算／失败时先触发一次计算（`ensureOcr`／`forceOcr` 在装配层），失败走既有 toast。
    */
   { name: 'core.image/recognize-text', title: t('cmd.image.recognizeText'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['ocr', 'image', 'text', 'extract'], actsOn: 'block' },
+  /**
+   * **图片的工具条动作**：有已识别文本就复制，没有就触发识别并打开面板。
+   * 只给工具条用（`hidden`）：块菜单仍保留“识别文字”那条，语义更直。
+   */
+  { name: 'core.image/ocr', title: t('cmd.image.ocr'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.props'), args: { required: ['blockId'], blockId: { type: 'string', ref: 'block' } }, keywords: ['ocr', 'image', 'text', 'copy'], hidden: true, actsOn: 'block' },
   { name: 'core.block/set-callout', title: t('cmd.block.set-callout'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { blockId: { type: 'string' }, variant: { type: 'string' } }, keywords: ['callout', 'quote', 'variant', 'type'], hidden: true, actsOn: 'block' },
   /* 引述类型表（记录数组，住在隐藏单例块上）：菜单和管理浮层的入口，参数由那两处给 */
   { name: 'core.callout/add-type', title: t('cmd.callout.add-type'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.props'), args: { label: { type: 'string' }, icon: { type: 'string' }, color: { type: 'string' } }, keywords: ['callout', 'type', 'new'], hidden: true },

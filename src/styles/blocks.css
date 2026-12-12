@@ -5044,6 +5044,56 @@ button.blk-auto-chip {
   z-index: var(--ui-z-rail);
   margin-inline-start: 0;
 }
+/*
+ * **图片的 hover 工具条**：贴在图片右上角内侧，实底 ＋ 浮影。
+ *
+ * 为什么在图片里面，而不是行上方：卡片 `.vcard` 是 `overflow:hidden`，放行上会被
+ * 卡片裁掉；正文里放行上会盖住上一行。图片本身是这一块的整张脸，右上角是它自己的
+ * 空白处。
+ *
+ * 为什么是**实底**：图片颜色不可控，裸图标/半透明底会被深色照片吃掉（实测：折叠键
+ * 只剩一颗看不清的 `>`）。实底 + 1px 边 + 浮影让“这是浮在图片上的控件”成立，
+ * 与图片内容无关。
+ *
+ * 它属于**图的那一行**（`blk-media-bar` 是 `.blk` 的直接子节点），不是第二套
+ * 悬浮层：hover 显、失焦/移开收，不占正文宽度、不推图。
+ */
+.blk-media-bar {
+  position: absolute;
+  top: var(--ui-gap-2);
+  inset-inline-end: var(--ui-gap-2);
+  z-index: var(--ui-z-sticky-head);
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  padding: var(--ui-gap-1);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-raised);
+  box-shadow: var(--ui-shadow-float);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--ui-dur-1) ease;
+}
+.blk:hover > .blk-media-bar,
+.blk:focus-within > .blk-media-bar {
+  opacity: 1;
+  pointer-events: auto;
+}
+.blk-media-bar .blk-act {
+  width: 1.8em;
+  height: 1.8em;
+  color: var(--ui-text-secondary);
+}
+.blk-media-bar .blk-act:hover {
+  color: var(--ui-text);
+  background: var(--ui-bg-hover);
+}
+@media (prefers-reduced-motion: reduce) {
+  .blk-media-bar {
+    transition: none;
+  }
+}
 /* 收起态的代码块用一种「合上的盒子」读法：标题就是盒面（`.tx`），正文不占位 */
 .blk[data-collapsed='1'][data-code='1'] > .tx,
 .blk[data-body-collapsed='1'][data-code='1'] > .tx {

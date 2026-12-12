@@ -1391,6 +1391,8 @@ export class RenderOps {
         bodyAction: (act, blockId) => this.ed.events.blockAction?.(act, blockId, this.ed),
         // 展开态空名字的“添加说明/标题/名称”：先叫出行再落光标（判据在编辑器里）
         nameAction: (blockId) => this.ed.focusBlockName(blockId),
+        // 图片工具条的“图内文字”：复制/识别归装配层，视图只报目标
+        ocrAction: (blockId) => this.ed.events.ocrAction?.(blockId),
         /**
          * 摘录的出处 chip：`_cite` 现算（不在书下就带书名，书没了就灰着）。
          * 点击回到装配层——它开阅读面并 `goTo`，`view` 不认识引擎。

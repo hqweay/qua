@@ -665,6 +665,7 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
   'blk-props-line',
   'blk-props-manage',
   'blk-acts',
+  'blk-media-bar',
   // 块选区态盖在正文上的透明拖拽薄片（选区漆层的一部分）：它是渲染层放的，不是浏览器
   // 塞进来的游离节点。漏登记时 mousedown 的第一次 `reclaimCaret` 就把它删掉——
   // 真实鼠标的拖拽连 `dragstart` 都到不了（合成事件反而看不出来）。
@@ -746,6 +747,65 @@ function makeRowActs(
       e.stopPropagation()
       onName()
     }
+  })
+  return group
+}
+
+/**
+ * **图片的 hover 工具条**：折叠身体／编辑说明／图内文字。
+ *
+ * 与 `.blk-acts` 同一条分工（视图只报意图、装配层执行），差别只有两个：
+ *   · 它贴**图片右上角内侧**，因为图片把名字行盖掉了；实底 + 浮影保证任何图片上
+ *     都读得清；
+ *   · 它多一格 OCR（图片专属）。不接 OCR 回调就不画那一格，不放死按钮。
+ */
+function makeMediaBar(
+  blockId: string,
+  opts: { fold: boolean; nameLabel: string | null; ocr: boolean },
+  onFold: () => void,
+  onName: (() => void) | null,
+  onOcr: (() => void) | null,
+): HTMLElement {
+  const group = document.createElement('span')
+  group.className = 'blk-media-bar'
+  group.contentEditable = 'false'
+  const act = (kind: 'body-fold' | 'edit-name' | 'ocr', tip: string, icon: 'chevron-down' | 'text-cursor-input' | 'scan-text'): void => {
+    const el = document.createElement('span')
+    el.className = 'blk-act'
+    el.dataset.blockAct = kind
+    el.dataset.blockActFor = blockId
+    el.setAttribute('role', 'button')
+    el.dataset.tip = tip
+    el.setAttribute('aria-label', tip)
+    el.appendChild(createIcon(icon, 'sm'))
+    group.appendChild(el)
+  }
+  if (opts.fold) act('body-fold', t('ui.block.foldBody'), 'chevron-down')
+  if (opts.nameLabel !== null) act('edit-name', opts.nameLabel, 'text-cursor-input')
+  if (opts.ocr) act('ocr', t('ui.ocr.toolbar'), 'scan-text')
+  /**
+   * 工具条浮在图片上：按下不能落到图片（开 lightbox／进 CM6／触发 recount），
+   * 否则一次 click 还没合成，行就被重画、按钮被摘掉（Playwright 报“等不到元素”，
+   * 真机则是“点了没反应”）。与卡片行动作同一条“按压不归正文”的纪律。
+   */
+  group.addEventListener('pointerdown', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+  })
+  group.addEventListener('mousedown', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+  })
+  group.addEventListener('click', (e) => {
+    const hit = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-block-act]') : null
+    const kind = hit?.dataset.blockAct
+    if (kind !== 'body-fold' && kind !== 'edit-name' && kind !== 'ocr') return
+    // 工具条浮在图片上：点它不能顺手触发“点图片开 lightbox”
+    e.preventDefault()
+    e.stopPropagation()
+    if (kind === 'body-fold') onFold()
+    else if (kind === 'edit-name' && onName) onName()
+    else if (kind === 'ocr' && onOcr) onOcr()
   })
   return group
 }
@@ -1008,6 +1068,11 @@ export function makeBlockEl(
      * 不放一颗点了没反应的件。
      */
     nameAction?: (blockId: string) => void
+    /**
+     * **图片工具条的「图内文字」**：点它复制已识别的文字；还没识别就打开识别面板。
+     * 不接 ⇒ 不画这颗按钮（静态投影/没有 OCR 宿主的表面）。
+     */
+    ocrAction?: (blockId: string) => void
     /**
      * **「只收身体」那张表**（`Doc.bodyFolded`）：与 `folded` 分开的第二层。
      *
@@ -1883,6 +1948,24 @@ export function makeBlockEl(
       opts.nameAction ? () => opts.nameAction!(b.id) : null,
     )
   /**
+   * **图片的身体盖住了名字行**：展开态的 chrome 不挂回那一行，改成贴图片右上角的
+   * 工具条（实底、浮影、hover 现）。图片有作者说明时也一样——那一行在图片上方，
+   * 工具条仍是最短的“编辑说明/图内文字”入口。
+   */
+  const mediaBar = bodyKindOf(b) === 'asset' && !bodyHidden && Boolean(opts.bodyAction || opts.nameAction || opts.ocrAction)
+  const mediaBarNode = (): HTMLElement =>
+    makeMediaBar(
+      b.id,
+      {
+        fold: wantBodyFold,
+        nameLabel: opts.nameAction ? nameActionLabelOf(b, !isEmptyContent(b.content)) : null,
+        ocr: Boolean(opts.ocrAction),
+      },
+      () => opts.bodyAction?.('body-fold', b.id),
+      opts.nameAction ? () => opts.nameAction!(b.id) : null,
+      opts.ocrAction ? () => opts.ocrAction!(b.id) : null,
+    )
+  /**
    * 这一行的 `.tx` 撑不撑得住靠右的按钮：露面行的 `.tx` 是 `display:none`，
    * 其余（含代码块）都是可见的正文／标题行。判据按「`.tx` 可见」，
    * 不按「走哪个身体分支」——代码块与露面块共用 `embedBodyEl`，但两者的 `.tx` 不同。
@@ -1948,7 +2031,8 @@ export function makeBlockEl(
       embedMount?.()
       if (wantActs && canCarryActs) el.appendChild(actsNode())
     } else {
-      if (wantActs && canCarryActs) el.appendChild(actsNode())
+      if (mediaBar) el.appendChild(mediaBarNode())
+      else if (wantActs && canCarryActs) el.appendChild(actsNode())
       if (hostChrome) el.appendChild(hostChrome)
       el.appendChild(embedBodyEl)
       // 身体接进文档之后再画：岛编辑器／ViewHost 的构造会量 DOM

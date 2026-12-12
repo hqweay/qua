@@ -1764,8 +1764,24 @@ await check(
     }, bodySel)
     assert(initial.hasImg && initial.visible, '展开态应挂着可见的 <img>')
 
-    // 折身体（行头按钮）⇒ 图要看不见
-    await page.locator(`${rowSel} > .blk-acts [data-block-act="body-fold"]`).click({ force: true })
+    /** 图片工具条在 hover 才可点：用真鼠标坐标点（与用户同一条手势），不走 locator 的命中预检 */
+    const clickMedia = async (act) => {
+      await page.locator(rowSel).hover()
+      await page.waitForTimeout(80)
+      const at = await page.evaluate(
+        ({ sel, act }) => {
+          const b = document.querySelector(`${sel} > .blk-media-bar [data-block-act="${act}"]`)
+          if (!b) return null
+          const r = b.getBoundingClientRect()
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+        },
+        { sel: rowSel, act },
+      )
+      assert(at, `图片工具条 ${act} 要有可点坐标`)
+      await page.mouse.click(at.x, at.y)
+    }
+    // 折身体（工具条）⇒ 图要看不见
+    await clickMedia('body-fold')
     await page.waitForTimeout(120)
     const folded = await page.evaluate((sel) => {
       const body = document.querySelector(sel)
@@ -1775,7 +1791,8 @@ await check(
     assert(folded.folded, '折后身体应带 data-folded（CSS 按它藏）')
     assert(!folded.imgVisible, '折后图应看不见')
 
-    // 展开 ⇒ 图要挂回来（收起态渲染时身体是空的，光删 data-folded 恢复不出图）
+    // 展开 ⇒ 图要挂回来（收起态渲染时身体是空的，光删 data-folded 恢复不出图）。
+    // 折起后工具条随身体消失，折叠键回到名字行（`.blk-acts`）。
     await page.locator(`${rowSel} > .blk-acts [data-block-act="body-fold"]`).click({ force: true })
     await page.waitForTimeout(120)
     const expanded = await page.evaluate((sel) => {
@@ -1852,6 +1869,22 @@ await check(
     )
     await page.waitForTimeout(150)
     const rowSel = `#editor .blk[data-block-id="${id}"]`
+    /** 图片工具条在 hover 才可点：用真鼠标坐标点（与用户同一条手势） */
+    const clickMedia = async (act) => {
+      await page.locator(rowSel).hover()
+      await page.waitForTimeout(80)
+      const at = await page.evaluate(
+        ({ sel, act }) => {
+          const b = document.querySelector(`${sel} > .blk-media-bar [data-block-act="${act}"]`)
+          if (!b) return null
+          const r = b.getBoundingClientRect()
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+        },
+        { sel: rowSel, act },
+      )
+      assert(at, `图片工具条 ${act} 要有可点坐标`)
+      await page.mouse.click(at.x, at.y)
+    }
     const initial = await page.evaluate((sel) => {
       const row = document.querySelector(sel)
       const tx = row?.querySelector(':scope > .tx')
@@ -1860,15 +1893,17 @@ await check(
         hidden: row?.dataset.nameHidden === '1',
         txDisplay: tx ? getComputedStyle(tx).display : '',
         gap: row && body ? Math.round(body.getBoundingClientRect().top - row.getBoundingClientRect().top) : null,
-        action: row?.querySelector(':scope > .blk-acts [data-block-act="edit-name"]')?.getAttribute('data-tip') ?? '',
+        action: row?.querySelector(':scope > .blk-media-bar [data-block-act="edit-name"]')?.getAttribute('data-tip') ?? '',
+        ocr: row?.querySelector(':scope > .blk-media-bar [data-block-act="ocr"]')?.getAttribute('data-tip') ?? '',
       }
     }, rowSel)
     assert(initial.hidden, `空名字展开态应带 data-name-hidden：${JSON.stringify(initial)}`)
     assert(initial.txDisplay === 'none', `名字行应 display:none：${JSON.stringify(initial)}`)
     assert(initial.gap !== null && Math.abs(initial.gap) <= 2, `图应从块顶开始（不留空白条）：${JSON.stringify(initial)}`)
     assert(initial.action === '添加说明', `hover 入口应是「添加说明」：${JSON.stringify(initial)}`)
+    assert(initial.ocr === '图内文字', `图片工具条应有「图内文字」：${JSON.stringify(initial)}`)
 
-    await page.locator(`${rowSel} > .blk-acts [data-block-act="edit-name"]`).click({ force: true })
+    await clickMedia('edit-name')
     await page.waitForTimeout(180)
     const editing = await page.evaluate((sel) => {
       const row = document.querySelector(sel)
@@ -1915,7 +1950,7 @@ await check(
     }, rowSel)
     assert(cleared.hidden && cleared.txDisplay === 'none', `清空后应重新藏起名字行：${JSON.stringify(cleared)}`)
 
-    await page.locator(`${rowSel} > .blk-acts [data-block-act="body-fold"]`).click({ force: true })
+    await clickMedia('body-fold')
     await page.waitForTimeout(150)
     const folded = await page.evaluate((sel) => {
       const row = document.querySelector(sel)
@@ -1925,6 +1960,9 @@ await check(
     assert(folded.folded && folded.txDisplay !== 'none', `收起态名字行应是唯一的脸：${JSON.stringify(folded)}`)
     assert(folded.ph === '未命名图片', `空名字收起态应显示派生脸：${JSON.stringify(folded)}`)
     await page.locator(`${rowSel} > .blk-acts [data-block-act="body-fold"]`).click({ force: true })
+    await page.waitForTimeout(150)
+    // 折/展会把光标送回名字行（键盘连续性）——这里验的是“人走开之后”的静止态
+    await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur())
     await page.waitForTimeout(150)
     const back = await page.evaluate((sel) => {
       const row = document.querySelector(sel)
@@ -42345,6 +42383,10 @@ await check('T383 卡片的脸：图片块画的是那张图（不是只画说�
     const card = document.querySelector(`.vcard[data-block-id="${id}"]`)
     const row = card?.querySelector(`.block-rows .blk[data-block-id="${id}"]`)
     const img = row?.querySelector('.asset-block-img')
+    const self = row?.querySelector(':scope > .rail-self')
+    const body = row?.querySelector(':scope > .blk-asset-body')
+    const sr = self?.getBoundingClientRect()
+    const br = body?.getBoundingClientRect()
     return {
       card: Boolean(card),
       row: Boolean(row),
@@ -42352,12 +42394,24 @@ await check('T383 卡片的脸：图片块画的是那张图（不是只画说�
       imgs: card?.querySelectorAll('.asset-block-img').length ?? 0,
       line: row?.querySelector('.tx')?.textContent ?? '',
       cover: Boolean(card?.querySelector('.vcard-cover')),
+      railLineX: sr ? sr.left + sr.width / 2 : null,
+      railH: sr?.height ?? null,
+      bodyLeft: br?.left ?? null,
+      bodyH: br?.height ?? null,
     }
   }, imgId)
   assert(face.card && face.row, `图片块应有自己的卡和行：${JSON.stringify(face)}`)
   assert(face.imgs === 1 && face.src !== '', `图片块的身体（那张图）要画在卡里：${JSON.stringify(face)}`)
   assert(face.line === '', `新插入的图片不再把文件名灌进说明行：${JSON.stringify(face)}`)
   assert(!face.cover, `卡里不再有独立的封面位（脸＝身体）：${JSON.stringify(face)}`)
+  assert(
+    face.railLineX !== null && face.bodyLeft !== null && face.railLineX < face.bodyLeft - 2,
+    `卡片里的导轨要落在图片左侧的 gutter，不能被图片盖住：${JSON.stringify(face)}`,
+  )
+  assert(
+    face.railH !== null && face.bodyH !== null && face.railH >= face.bodyH - 1,
+    `导轨要贯穿图片的整高：${JSON.stringify(face)}`,
+  )
 
   // 空说明行不占位；入口是 hover 那颗「添加说明」——点它进这张卡的就地编辑并聚焦名字
   const nameBtn = page.locator(`.vcard[data-block-id="${imgId}"] .block-rows > .blk[data-block-id="${imgId}"] [data-block-act="edit-name"]`)

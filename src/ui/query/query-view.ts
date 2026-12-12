@@ -2577,6 +2577,7 @@ export class ViewHost {
           viewBody: (b, into) => this.viewBodiesCache(b, into),
           automationBody: (b, into) => this.automationBodiesCache(b, into),
           defBody: (b, into) => this.defBodiesCache(b, into),
+          ocrAction: (blockId) => this.deps.invoke('core.image/ocr', { blockId }),
           ...(this.deps.codeLangMenu ? { codeLangMenu: this.deps.codeLangMenu } : {}),
           inspect: (blockId, propId) =>
             this.deps.invoke('core.block/inspect', { blockId, ...(propId ? { propId } : {}) }),

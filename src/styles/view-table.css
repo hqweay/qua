@@ -1096,6 +1096,13 @@ button.queryview-chip:hover {
 .vcard-body .blk {
   padding-left: calc(var(--vcard-gutter) + var(--depth, 0) * var(--ui-indent));
   column-gap: var(--ui-gap-2);
+  /*
+   * **卡片的 gutter 就是它自己的那一条**：正文行的导轨 x 由 `--ui-blk-gutter`
+   * 算（`.rail`／`.rail-self`），卡片把行首缩进换成了更小的 `--vcard-gutter`
+   * ⇒ 不把变量一起换掉，线的 x 会比块标右 16px，正好埋进图片左边。
+   * 只改这一格，卡片里的块标、三角、导轨、命中区同时回到同一条竖线上。
+   */
+  --ui-blk-gutter: var(--vcard-gutter);
 }
 .vcard-body .block-rows-more {
   padding-left: calc(var(--vcard-gutter) + var(--ui-marker-slot) + var(--ui-gap-2));

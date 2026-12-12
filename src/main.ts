@@ -746,6 +746,18 @@ const ensureOcrForMetas = (metas: readonly AssetMeta[]): void => {
  * 失败走既有 toast——不打开空面板冒充「没有文字」（那是两种不同的状态）。
  * 「重新识别」= `force`：绕过持久态与负缓存，已完成也重算。
  */
+/** 图片工具条的“图内文字”：缓存里已有非空文本 ⇒ 直接复制；否则交给 `showOcrPanel` 识别。 */
+const copyOcrText = (blockId: string): boolean => {
+  const b = kb.get(blockId)
+  if (!b) return false
+  const hash = assetHashesOf(b, (id) => kb.get(id))[0]
+  if (!hash) return false
+  const text = ocrTextCache.get(hash)
+  if (text === undefined || text.trim() === '') return false
+  app.copy(text, t('ui.ocr.copied'))
+  return true
+}
+
 const showOcrPanel = (blockId: string, force = false): void => {
   if (!ocrManager) {
     app.toast(t('ui.ocr.unavailable'), 'warn')
@@ -4683,6 +4695,9 @@ const app: App = {
   setAssetWidth: (blockId, width) => setAssetWidth(blockId, width),
   setAssetAlign: (blockId, align) => setAssetAlign(blockId, align),
   showOcrPanel: (blockId) => showOcrPanel(blockId),
+  ocrTextAction: (blockId) => {
+    if (!copyOcrText(blockId)) showOcrPanel(blockId)
+  },
   setCalloutVariant: (blockId, variant) => setCalloutVariant(blockId, variant),
   convertToQuote: (blockId, variant) => convertToQuote(blockId, variant),
   /** 复制一块到它自己后面；正文里沿用编辑器（落点结构判据），记录面走库级插入。 */

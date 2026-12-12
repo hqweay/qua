@@ -255,6 +255,13 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     app.showOcrPanel(id)
     return true
   },
+  /** 图片工具条的“图内文字”：有文本就复制，没有就识别并开面板（判据在装配层） */
+  'core.image/ocr': (a, app) => {
+    const id = S(a.blockId) || curBlock(app)
+    if (!id) return false
+    app.ocrTextAction(id)
+    return true
+  },
   /**
    * **只建标签块**（不写归属、不留行内出现）：目录卡按名字新建走这里。
    * `#` 那条路会把出现写进正文，`core.tags/add` 要宿主块——都不是「建一个身份」本身。

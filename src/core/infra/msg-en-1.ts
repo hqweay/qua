@@ -117,6 +117,7 @@ export const EN1 = {
   'cmd.block.setAssetWidth': 'Set image width',
   'cmd.block.setAssetAlign': 'Set image alignment',
   'cmd.image.recognizeText': 'Recognize text',
+  'cmd.image.ocr': 'Image text',
   'cmd.block.set-callout': 'Set callout type',
   'cmd.callout.add-type': 'New callout type',
   'cmd.callout.rename-type': 'Rename callout type',

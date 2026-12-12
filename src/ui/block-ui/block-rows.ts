@@ -65,6 +65,8 @@ export interface BlockRowsDeps {
   bodyAction?: (act: 'body-fold', blockId: string) => void
   /** 读态空名字的“添加说明”入口：宿主把它接成「进就地编辑并聚焦名字」 */
   nameAction?: (blockId: string) => void
+  /** 读态图片工具条的“图内文字”：宿主接命令面（复制已识别文本／未识别则开面板） */
+  ocrAction?: (blockId: string) => void
 }
 
 export interface BlockRows {
@@ -127,6 +129,7 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
         ...(deps.codeLangMenu ? { codeLangMenu: deps.codeLangMenu } : {}),
         ...(deps.bodyAction ? { bodyAction: deps.bodyAction } : {}),
         ...(deps.nameAction ? { nameAction: deps.nameAction } : {}),
+        ...(deps.ocrAction ? { ocrAction: deps.ocrAction } : {}),
       }),
     )
   }

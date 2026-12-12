@@ -432,6 +432,8 @@ export const EN3 = {
   'menu.label.alignRight': 'Align right',
   'menu.label.recognizeText': 'Recognize text',
   'ui.ocr.panelTitle': 'Text in image',
+  'ui.ocr.toolbar': 'Image text',
+  'ui.ocr.copied': 'Image text copied',
   'ui.ocr.panelEmpty': 'No text was recognized in this image',
   'ui.ocr.retry': 'Recognize again',
   'ui.ocr.close': 'Close',

@@ -454,6 +454,11 @@ export interface App {
    */
   showOcrPanel(blockId: string): void
   /**
+   * **图片工具条的「图内文字」**：有已识别文本就复制；没有／为空就触发识别并开面板。
+   * 与 `showOcrPanel` 是同一份计算与失败处理，差别只有“先试复制”这一格。
+   */
+  ocrTextAction(blockId: string): void
+  /**
    * **给 `asset` 属性值选一份本地资源**：只入库，把内容 hash 交给回调写值。
    *
    * 与 `pickImage` 的分界只有一条：那条路最终往正文插 `AssetRun`（要先有光标落点），

@@ -545,6 +545,11 @@ export interface ViewEvents {
    */
   blockAction?: (act: BlockAction, blockId: string, owner: BlockEditor) => void
   /**
+   * **图片工具条的「图内文字」**：复制已识别的文本；还没有文本就打开识别面板。
+   * 判据归装配层（缓存有没有、识别是否可用），视图只报「点了哪一块」。
+   */
+  ocrAction?: (blockId: string) => void
+  /**
    * **点 gutter 上一条普通 `select` 图标**：装配层开选项菜单。
    *
    * 视图只报「点了谁的哪条属性」，选值与写值走命令（`core.props/set-value`）——

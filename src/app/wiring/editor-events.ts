@@ -1095,6 +1095,8 @@ function viewEvents(
       if (act !== 'body-fold') return
       ;(owner ?? active()).toggleBodyCollapse(id)
     },
+    /** 图片工具条的“图内文字”：smart 动作归命令层（有文本复制，没有就识别并开面板） */
+    ocrAction: (blockId) => void getRegistry().invoke('core.image/ocr', { blockId }, 'menu'),
     /**
      * **代码块的语言徽章**：点开一张语言单子，选中即写 `_lang`。
      *

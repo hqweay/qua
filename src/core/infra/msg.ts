@@ -143,6 +143,7 @@ export const MSG = {
   'cmd.block.setAssetWidth': '设置图片宽度',
   'cmd.block.setAssetAlign': '设置图片对齐',
   'cmd.image.recognizeText': '识别文字',
+  'cmd.image.ocr': '图内文字',
   'cmd.block.set-callout': '设置引述类型',
   'cmd.callout.add-type': '新建引述类型',
   'cmd.callout.rename-type': '重命名引述类型',
@@ -1692,6 +1693,8 @@ export const MSG = {
   'menu.label.recognizeText': '识别文字',
   /* ---- OCR 面板（图片块菜单的「识别文字」） ---- */
   'ui.ocr.panelTitle': '图内文字',
+  'ui.ocr.toolbar': '图内文字',
+  'ui.ocr.copied': '已复制图内文字',
   'ui.ocr.panelEmpty': '这张图没有识别出文字',
   'ui.ocr.retry': '重新识别',
   'ui.ocr.close': '关闭',

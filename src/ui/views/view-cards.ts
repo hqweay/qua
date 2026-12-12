@@ -81,6 +81,8 @@ export interface ViewCardsDeps {
   propsLine: (block: Block, data: BelowFields, into: HTMLElement) => void
   /** 图片块的身体（装配层给画法：查地址、画 `<img>`／缺字节的占位） */
   assetBody: (block: Block, into: HTMLElement) => void
+  /** 图片工具条的“图内文字”：接线到命令面（复制／识别） */
+  ocrAction?: (blockId: string) => void
   /** 读门面：块下属性行要整片森林（`belowFieldsFor` 一次算一批） */
   store: BlockStore
   records: () => ViewRecord[]
@@ -1356,6 +1358,7 @@ export class ViewCards {
         this.setBodyFold(r.block.id, Object.keys(next).length > 0 ? next : undefined)
       },
       /** 空名字的“添加说明”：进这张卡的子树编辑器并把光标落在那一行（与点行同一条路） */
+      ...(this.deps.ocrAction ? { ocrAction: this.deps.ocrAction } : {}),
       nameAction: (blockId) =>
         this.deps.cell.editSubtree(
           r.block.id,
