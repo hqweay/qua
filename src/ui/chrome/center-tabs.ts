@@ -31,6 +31,23 @@ export interface CenterTabsHandlers {
 
 /** 每个 tab 条只装一次监听：`renderCenterTabs` 每次重画都会被调用，不能累积 */
 const wired = new WeakSet<HTMLElement>()
+const pulseTimers = new WeakMap<HTMLElement, number>()
+
+/** 去重命中当前屏：闪一下那张 tab，让「+」不是看起来没反应 */
+function pulseActive(root: HTMLElement): void {
+  const active = root.querySelector<HTMLElement>('.center-tab[data-active="1"]')
+  if (!active) return
+  const prev = pulseTimers.get(root)
+  if (prev !== undefined) window.clearTimeout(prev)
+  active.dataset.pulse = '1'
+  pulseTimers.set(
+    root,
+    window.setTimeout(() => {
+      delete active.dataset.pulse
+      pulseTimers.delete(root)
+    }, 280),
+  )
+}
 
 /** 哪一侧还有没露出来的 tab：渐隐代替滚动条，不占高度 */
 function paintFade(root: HTMLElement): void {
@@ -109,7 +126,20 @@ export function renderCenterTabs(
   renderIcon(addEl, 'lucide:plus', 'plus')
   addEl.dataset.tip = t('ui.tabs.new')
   addEl.setAttribute('aria-label', t('ui.tabs.new'))
-  addEl.onclick = () => handlers.create()
+  addEl.onclick = () => {
+    // 命令照常返回 handled（⌘T 不能被当成没处理、把按键放给浏览器）；
+    // 这里只读画出来的结果：张数与当前屏都没变 ⇒ 去重命中，闪一下作答复
+    const before = {
+      n: root.querySelectorAll('.center-tab').length,
+      active: root.querySelector<HTMLElement>('.center-tab[data-active="1"]')?.dataset.tabId ?? '',
+    }
+    handlers.create()
+    const after = {
+      n: root.querySelectorAll('.center-tab').length,
+      active: root.querySelector<HTMLElement>('.center-tab[data-active="1"]')?.dataset.tabId ?? '',
+    }
+    if (after.n === before.n && after.active === before.active) pulseActive(root)
+  }
 
   listEl.textContent = String(tabs.length)
   listEl.dataset.tip = t('ui.tabs.all', { n: tabs.length })

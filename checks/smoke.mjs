@@ -33326,6 +33326,56 @@ await check('T282 页签：同一块不重复打开；放得下就平铺、放�
   return `${shape.total} 张不同名 tab 全平铺；重复按 + 不新增（${dup.total} 张不变）；集合 ${rows.length} 行可切换`
 })
 
+await check('T282b 顶栏 +：与别的顶栏图标同尺寸；去重命中当前屏时闪一下而不是没反应', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+
+  // ① 「+」和别的顶栏图标同一套几何/hover：共用 .topbar-btn，不再是一颗 18px 的小件
+  const geom = await page.evaluate(() => {
+    const add = document.getElementById('center-tab-add')
+    const other = document.getElementById('topbar-search')
+    const a = add.getBoundingClientRect()
+    const b = other.getBoundingClientRect()
+    return {
+      add: [Math.round(a.width), Math.round(a.height)],
+      other: [Math.round(b.width), Math.round(b.height)],
+      topbarBtn: add.classList.contains('topbar-btn'),
+    }
+  })
+  assert(geom.topbarBtn, `「+」应与其它顶栏图标同属一类：${JSON.stringify(geom)}`)
+  assert(
+    geom.add[0] === geom.other[0] && geom.add[1] === geom.other[1],
+    `「+」的尺寸应和其它顶栏图标一致：${JSON.stringify(geom)}`,
+  )
+
+  // ② 冷启动只有今日这一张：按 + 不去重造第二张，但当前 tab 要闪一下
+  const before = await page.evaluate(() => document.querySelectorAll('#center-tabs .center-tab').length)
+  assert(before === 1, `前置：冷启动应只有一张 tab：${before}`)
+  await page.click('#center-tab-add')
+  const pulsed = await page.evaluate(() => ({
+    tabs: document.querySelectorAll('#center-tabs .center-tab').length,
+    pulse: document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.pulse ?? '',
+  }))
+  assert(pulsed.tabs === before, `视图已开着就不该新增同名 tab：${before} → ${pulsed.tabs}`)
+  assert(pulsed.pulse === '1', `按了 + 却没有任何可见反馈：${JSON.stringify(pulsed)}`)
+  await page.waitForTimeout(350)
+  const cleared = await page.evaluate(() => document.querySelector('#center-tabs .center-tab[data-active="1"]')?.dataset.pulse ?? '')
+  assert(cleared === '', '闪光要自己收掉，不该常驻高亮')
+
+  // ③ 从一张页面按 +：真的开出今日那张
+  const pages = await page.evaluate(() => window.__qua.pages().map((p) => p.id))
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }, 'api'), pages[0])
+  await page.waitForTimeout(120)
+  const onPage = await page.evaluate(() => document.querySelectorAll('#center-tabs .center-tab').length)
+  await page.click('#center-tab-add')
+  await page.waitForTimeout(200)
+  const after = await page.evaluate(() => document.querySelectorAll('#center-tabs .center-tab').length)
+  assert(after === onPage + 1, `从页面按 + 应开一张新 tab：${onPage} → ${after}`)
+
+  await ctx.close()
+  return `「+」与其它顶栏图标同为 28px；当前屏已开着时闪一下不新增；从页面按 + 新增一张（${onPage}→${after}）`
+})
+
 await check('T283 看板拖卡让位（FLIP）：手势落点出 200ms 动画、两端 rect 钉住；非手势改值瞬移；reducedMotion 无动画', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))

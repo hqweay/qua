@@ -103,6 +103,7 @@
   max-width: 220px;
   height: var(--ui-row-h);
   padding: 0 var(--ui-gap-3);
+  transition: background-color var(--ui-dur-1) linear;
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
   white-space: nowrap;
@@ -111,6 +112,10 @@
 }
 .center-tab:hover {
   color: var(--ui-text-secondary);
+}
+/* 去重命中当前屏时闪一下：按钮收到了，但不再造一张同名 tab */
+.center-tab[data-pulse='1'] {
+  background: var(--ui-accent-soft);
 }
 .center-tab[data-active='1'] {
   color: var(--ui-text);
@@ -155,8 +160,7 @@
 .center-tab-list[hidden] + .center-tab-add {
   margin-inline-start: auto;
 }
-.center-tab-close,
-.center-tab-add {
+.center-tab-close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -189,14 +193,11 @@
 .center-tab-close:focus-visible {
   opacity: 1;
 }
-.center-tab-close:hover,
-.center-tab-add:hover {
+.center-tab-close:hover {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-.center-tab-add {
-  flex: 0 0 auto;
-}
+/* 「+」是顶栏按钮（.topbar-btn 给 28px 命中/hover 面积）；这里只管它在 tab 溢出时的位置 */
 
 /*
   中心表面宿主：派生/工具面 tab 的身体（与 #scroll 二选一可见，`hidden` 互斥）。
