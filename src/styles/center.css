@@ -120,8 +120,6 @@
 .center-tab[data-active='1'] {
   color: var(--ui-text);
   font-weight: var(--ui-fw-medium);
-  /* 当前 tab 的 × 常驻占位；其余 × 浮在文字上、不占宽度 */
-  padding-inline-end: calc(var(--ui-icon-md) + var(--ui-gap-3));
 }
 .center-tab[data-active='1']::after {
   content: '';
@@ -175,23 +173,24 @@
   cursor: pointer;
 }
 /*
- * × 不占布局宽度：从前 `opacity: 0` 却仍占 18px ＋ 缝，开多张 tab 就白扔一排宽度。
- * 浮在文字末尾时给一块顶栏同色的底，遮住的字读作「省略」而不是叠字；不产生 hover 位移。
+ * × 占自己的一格：浮在标题上时那块底会把字盖掉一截（用户报的「裁切一大块」），
+ * 而且 `opacity: 0` 的绝对定位按钮仍参与命中，点标题右端会误关。
+ * 常驻占位 + 隐藏时 `pointer-events: none`，显示/可点只由 active、hover、focus 决定。
  */
 .center-tab-close {
-  position: absolute;
-  inset-inline-end: var(--ui-gap-1);
-  inset-block-start: 50%;
-  transform: translateY(-50%);
-  background: var(--ui-surface);
+  margin-inline-start: var(--ui-gap-1);
   opacity: 0;
+  pointer-events: none;
 }
 .center-tab[data-active='1'] .center-tab-close {
   opacity: var(--ui-quiet);
+  pointer-events: auto;
 }
 .center-tab:hover .center-tab-close,
+.center-tab:focus-within .center-tab-close,
 .center-tab-close:focus-visible {
   opacity: 1;
+  pointer-events: auto;
 }
 .center-tab-close:hover {
   background: var(--ui-bg-hover);

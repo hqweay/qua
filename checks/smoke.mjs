@@ -33399,6 +33399,57 @@ await check('T282c 关闭唯一页签：就地重置，tab 行与 × 按钮不�
   return `关闭唯一页签后仍是同一行（mutation=${after.mutation}），× 不再闪`
 })
 
+await check('T282d 页签 ×：占独立一格不盖标题，隐藏时不吃点击', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1304, height: 420 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  const ids = await page.evaluate(() => window.__qua.pages().map((p) => p.id))
+  for (let i = 0; i < 2; i++) {
+    await page.evaluate(() => window.__qua.invoke('core.tab/new', {}, 'api'))
+    await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }, 'api'), ids[i % ids.length])
+  }
+  await page.waitForTimeout(200)
+  const target = await page.evaluate(() =>
+    [...document.querySelectorAll('#center-tabs .center-tab')].find((e) => e.dataset.active === '0')?.dataset.tabId ?? '',
+  )
+  assert(target, '前置：要有一张非当前 tab')
+  const read = () =>
+    page.evaluate((id) => {
+      const row = document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"]`)
+      const close = row.querySelector('.center-tab-close')
+      const c = close.getBoundingClientRect()
+      const l = row.querySelector('.center-tab-title').getBoundingClientRect()
+      return {
+        opacity: getComputedStyle(close).opacity,
+        pointerEvents: getComputedStyle(close).pointerEvents,
+        overlapPx: Math.max(0, Math.round(Math.min(c.right, l.right) - Math.max(c.left, l.left))),
+      }
+    }, target)
+  const idle = await read()
+  assert(idle.opacity === '0' && idle.pointerEvents === 'none', `隐藏的 × 不该参与命中：${JSON.stringify(idle)}`)
+  assert(idle.overlapPx === 0, `× 不该盖住标题：${JSON.stringify(idle)}`)
+
+  const center = await page.evaluate((id) => {
+    const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"]`).getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  }, target)
+  await page.mouse.move(center.x, center.y)
+  await page.waitForTimeout(220)
+  const hovered = await read()
+  assert(hovered.opacity === '1' && hovered.pointerEvents === 'auto', `hover 后 × 才显示可点：${JSON.stringify(hovered)}`)
+  assert(hovered.overlapPx === 0, `hover 后 × 也不该盖住标题：${JSON.stringify(hovered)}`)
+  const before = await page.evaluate(() => document.querySelectorAll('#center-tabs .center-tab').length)
+  await page.mouse.click(center.x, center.y)
+  await page.waitForTimeout(150)
+  const after = await page.evaluate((id) => ({
+    tabs: document.querySelectorAll('#center-tabs .center-tab').length,
+    active: document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"]`)?.dataset.active ?? '',
+  }), target)
+  assert(after.tabs === before && after.active === '1', `点标题中段应切过去，不是关掉：${JSON.stringify(after)}`)
+
+  await ctx.close()
+  return `× 独立占格（不盖标题），隐藏时不吃点击；hover 后显示；点标题切屏不误关`
+})
+
 await check('T283 看板拖卡让位（FLIP）：手势落点出 200ms 动画、两端 rect 钉住；非手势改值瞬移；reducedMotion 无动画', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
