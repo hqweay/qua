@@ -407,6 +407,67 @@ export const SEED_EN: Record<string, string> = {
   '进行中': 'In Progress',
   '完成': 'Done',
   '放弃': 'Abandoned',
+  /* ------------------------- beta.24 之后：行样式 / 文档模式 / 悬浮预览 / 书与标签搬运 */
+  '粘一段 Markdown（标题、列表、引述、代码围栏）会直接变成一组块，而不是一坨纯文本；普通 ⌘V 只在整段反复演示语法时才智能导入，⌘⌥V 强制按 Markdown 粘，只想留原文就用「以纯文本粘贴」。':
+    'Paste a chunk of Markdown (headings, lists, quotes, code fences) and it becomes a set of blocks instead of one blob of text. Plain ⌘V smart-imports only when the payload repeatedly demonstrates grammar; ⌘⌥V forces Markdown; use "Paste as Plain Text" to keep the literal text.',
+  '行样式就在行上：`# ` 变标题、`1. ` 变编号、`- ` 变列表；斜杠菜单里也能把当前行改成段落、编号或标题。':
+    'Row style lives on the row: `# ` makes a heading, `1. ` a numbered item, `- ` a list item; the slash menu can also turn the current row into a paragraph, numbered item, or heading.',
+  '长文有专门的读法：「写作示范」页尾有一块「文档模式示例」——聚焦它时按可读宽度排，块标悬停才出现，⌘⇧O 在文档与大纲之间切换。':
+    'Long-form writing has its own reading mode: near the end of "Writing Samples" there is a "Document Mode Sample" block — while focused it lays out at a readable width and reveals block markers on hover; ⌘⇧O toggles document mode for the focused root.',
+  '引用不用先跳：把鼠标停在 [[写作示范]] 上就能预览那一块，点进去才能编辑；按住 Shift，同一块浮面原地换成反链。':
+    'A reference no longer needs a jump first: hover [[Writing Samples]] to preview that block, then click in to edit; hold Shift and the same floating surface swaps to its backlinks in place.',
+  '图片的右上角有工具条：折身体、加说明、图内文字——只在悬停或聚焦时出现，不遮正文。':
+    'An image has a toolbar in its top-right corner: fold the body, add a caption, work with text inside the image — shown only on hover or focus, never covering the body.',
+  '书块会自动带上书名：EPUB 读元数据、PDF 用文件名；图片是图、书是文档，右键菜单也按种类分开。':
+    'Book blocks get a title automatically: EPUB reads its metadata, PDF falls back to the file name; an image is an image and a book is a document, and their context menus split by kind.',
+  'PDF 阅读时框一块区域：可以连图摘出来，也可以只摘识别出的文字；复制的文字保留原始换行。':
+    'Marquee a region while reading a PDF: excerpt it with the image, or excerpt only the recognized text; copied text keeps its original line breaks.',
+  '标签不只能在正文里：⌘C 复制一枚块标签（可选带上它的值），⌘V 挂到选中的块上；也能直接把标签拖到别的行，原块保留。':
+    'Tags are not confined to the text: ⌘C copies a block tag (optionally with its values), ⌘V attaches it to the selected blocks; you can also drag a tag onto another row and the source block stays put.',
+  '画廊卡可以关掉标题、封面永远整张不裁——选项在「卡片」段。':
+    'Gallery cards can hide their title, and the cover is never cropped — the option lives in the "Cards" section.',
+  '刷新不再丢最后几笔：有未落盘内容时页面会等保存完成再刷新。':
+    'Refresh no longer loses the last edits: when something is still unsaved, the page waits for the save to finish before reloading.',
+  '切页签和开槽的入场只在该出现时播：没有滚动断层就不闪。':
+    'Tab and dock entrances play only when they should: no scroll jump, no flash.',
+  '菜单点栈外任意处都会关；视图选项悬停即展开，少一次点击。':
+    'Menus close on any click outside the stack; view options expand on hover, saving a click.',
+  '回收站整卡一档字号，展开就能看子块摘要——清空前先确认自己删的是什么。':
+    'Trash cards use one font size and expand to show child summaries — confirm what you are deleting before emptying.',
+  '标签胶囊也能拖：把这行行尾的「写作」拖到别的行上，那一行就有了归属——原块保留，一步撤销。':
+    'Tag chips can be dragged too: drop the "Writing" chip at the end of this row onto another row and that row gains the tag — the source block stays, one undo reverts it.',
+  /* ------------------------- 文档模式示例页 */
+  '文档模式示例': 'Document Mode Sample',
+  '这一块在聚焦时按文档模式排版：正文是段落，标题分节，列表仍有标记。':
+    'This block lays out as a document while focused: body text is paragraphs, headings divide sections, and lists keep their markers.',
+  '第一节：标题仍可折':
+    'Section one: headings still fold',
+  '块标在文档模式里悬停才出现；正文按可读宽度排，不会被大纲的缩进挤窄。':
+    'In document mode block markers appear on hover; the body lays out at a readable width instead of being squeezed by outline indentation.',
+  '列表还是列表：': 'Lists are still lists:',
+  '项目符号保留自己的圆点': 'Bulleted items keep their dots',
+  '编号列表按层级现算': 'Numbered lists derive their numbers from the hierarchy',
+  '第二节：切换不改数据':
+    'Section two: switching changes no data',
+  '⌘⇧O 只在文档与大纲之间切换呈现；这一块的 `_style` 与子块一个字节都不动。':
+    '⌘⇧O only switches presentation between document and outline; the `_style` of this block and its children does not change by a single byte.',
+  '把鼠标停在这条引用 [[每周复盘]] 上，先看一眼再决定去不去。':
+    'Hover this reference to [[Weekly Review]] and decide whether to go before jumping.',
+  '任何块聚焦成单根都能这样读；页只是最常见的那一个。':
+    'Any block can be read this way when it is focused as a single root; a page is just the most common one.',
+  /* ------------------------- 新功能介绍清单 */
+  '默认粘贴智能导入 Markdown': 'Smart Markdown Paste',
+  '行样式：段落/编号/标题': 'Row Styles: Paragraph / Numbered / Heading',
+  '文档模式': 'Document Mode',
+  '块链接悬浮预览': 'Block Link Hover Preview',
+  'Shift 预览反链': 'Shift for Backlinks',
+  '图片悬浮工具条': 'Image Hover Toolbar',
+  '书块自动书名': 'Automatic Book Titles',
+  'PDF 框选文字摘录': 'PDF Region Text Excerpts',
+  '画廊标题开关': 'Gallery Title Toggle',
+  '标签复制粘贴拖拽': 'Copy / Paste / Drag Tags',
+  '刷新等待落盘': 'Refresh Waits for Saves',
+  '外链说明文字': 'Link Descriptions',
 }
 
 /**

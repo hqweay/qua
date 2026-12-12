@@ -43,6 +43,7 @@ import {
   QUOTE_TYPE,
   declareField,
   DEFAULT_PROP,
+  DOC_MODE_PROP,
   derivedId,
   mkAutomationBlock,
   mkBlock,
@@ -54,6 +55,7 @@ import {
   plainText,
   setChoices,
   shiftISO,
+  STYLE_PROP,
   TASK_STATUS_ABANDONED_ID,
   TASK_STATUS_DONE_ID,
   TASK_STATUS_PROP_ID,
@@ -185,7 +187,19 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
       '拖动落点按层级说清自己：同层一条「移到此处」，降层会说「和上一行／下一行同层」。',
       '聚焦一块时，它下面立起属性栏：有值的字段全显，没填的收成「N 项待填」一行，点开就地填。',
       '选项自己带颜色与图标：块左边那枚值图标按它染，看板的分组列头也是同一个颜色。',
-      '粘一段 Markdown（标题、列表、引述、代码围栏）会直接变成一组块，而不是一坨纯文本。',
+      '粘一段 Markdown（标题、列表、引述、代码围栏）会直接变成一组块，而不是一坨纯文本；普通 ⌘V 只在整段反复演示语法时才智能导入，⌘⌥V 强制按 Markdown 粘，只想留原文就用「以纯文本粘贴」。',
+      '行样式就在行上：`# ` 变标题、`1. ` 变编号、`- ` 变列表；斜杠菜单里也能把当前行改成段落、编号或标题。',
+      '长文有专门的读法：「写作示范」页尾有一块「文档模式示例」——聚焦它时按可读宽度排，块标悬停才出现，⌘⇧O 在文档与大纲之间切换。',
+      '引用不用先跳：把鼠标停在 [[写作示范]] 上就能预览那一块，点进去才能编辑；按住 Shift，同一块浮面原地换成反链。',
+      '图片的右上角有工具条：折身体、加说明、图内文字——只在悬停或聚焦时出现，不遮正文。',
+      '书块会自动带上书名：EPUB 读元数据、PDF 用文件名；图片是图、书是文档，右键菜单也按种类分开。',
+      'PDF 阅读时框一块区域：可以连图摘出来，也可以只摘识别出的文字；复制的文字保留原始换行。',
+      '标签不只能在正文里：⌘C 复制一枚块标签（可选带上它的值），⌘V 挂到选中的块上；也能直接把标签拖到别的行，原块保留。',
+      '画廊卡可以关掉标题、封面永远整张不裁——选项在「卡片」段。',
+      '刷新不再丢最后几笔：有未落盘内容时页面会等保存完成再刷新。',
+      '切页签和开槽的入场只在该出现时播：没有滚动断层就不闪。',
+      '菜单点栈外任意处都会关；视图选项悬停即展开，少一次点击。',
+      '回收站整卡一档字号，展开就能看子块摘要——清空前先确认自己删的是什么。',
       '块的身体能单独折起来：子块还在，只收住正文那一段。',
       '这一屏全是演示内容，但**真的能改**：关掉重开，改动还在。',
       '屏幕底部那条「今天的待办」是一条查询：自动收集今天还没做完的事。',
@@ -392,6 +406,8 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
     // **多标签折叠**的样本：>2 枚只画前两枚＋计数，点 `+N` 在同形 chip 里展开（位置恒定、宽度有界）。
     // ⚠️ task:true 是必须的：带 `任务` 标签又没填状态的块会被缺省读成「待办」，会污染「写作示范」页的待办查询（T197 钉 $self 零命中）。
     { text: '标签多了也不挤正文：行尾最多两枚，其余收进计数。', tags: ['写作', '任务', '复盘', '功能'], task: true },
+    // 标签引用也是可搬运的东西：拖到别的块＝挂上去，⌘C/⌘V 走同一份载荷（原块保留、值只填空）
+    { text: '标签胶囊也能拖：把这行行尾的「写作」拖到别的行上，那一行就有了归属——原块保留，一步撤销。', tags: ['写作'] },
     { text: '备注是写在字上的批注：下面这句话带了一枚示例备注——选中一段字，从划选气泡里选「备注」就能做到。' },
     // 这一行是**备注宿主**：装配段给它挂上区间锚，顶层那枚示例备注块指向它
     { text: '第一次见面就能在字上写批注。' },
@@ -399,6 +415,59 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
     { text: '同一块、两处算作：下面这行笔记同时算作 [[每周复盘]]「下一步」的一员——只多一条归属边，内容没有搬。' },
     { text: '把内容搬去别的库之前：先备份原始字节，再动结构。' },
     // 确定性 id：演示盘（`seedDock()`）的快捷卡按 id 指到这一页——建库与设备状态分开调用，id 必须两边一致
+    /**
+     * **文档模式示例**：同一棵树，聚焦这一块时按长文排版。
+     *
+     * `_docMode` 只是这一块的呈现开关（不重写 `_style`）：段落与标题都在行上，
+     * 父级大纲里仍是一行普通块。放在样本页里而不是新建一页，是因为它讲的是
+     * 「任意块都能这样读」，而不是又一种页面。
+     */
+    {
+      text: '文档模式示例',
+      props: { [DOC_MODE_PROP]: true },
+      children: [
+        {
+          text: '这一块在聚焦时按文档模式排版：正文是段落，标题分节，列表仍有标记。',
+          props: { [STYLE_PROP]: 'p' },
+        },
+        {
+          text: '第一节：标题仍可折',
+          props: { [STYLE_PROP]: 'h' },
+          children: [
+            {
+              text: '块标在文档模式里悬停才出现；正文按可读宽度排，不会被大纲的缩进挤窄。',
+              props: { [STYLE_PROP]: 'p' },
+            },
+            {
+              text: '列表还是列表：',
+              props: { [STYLE_PROP]: 'p' },
+              children: [
+                { text: '项目符号保留自己的圆点', props: { [STYLE_PROP]: 'ul' } },
+                { text: '编号列表按层级现算', props: { [STYLE_PROP]: 'ol' } },
+              ],
+            },
+          ],
+        },
+        {
+          text: '第二节：切换不改数据',
+          props: { [STYLE_PROP]: 'h' },
+          children: [
+            {
+              text: '⌘⇧O 只在文档与大纲之间切换呈现；这一块的 `_style` 与子块一个字节都不动。',
+              props: { [STYLE_PROP]: 'p' },
+            },
+            {
+              text: '把鼠标停在这条引用 [[每周复盘]] 上，先看一眼再决定去不去。',
+              props: { [STYLE_PROP]: 'p' },
+            },
+          ],
+        },
+        {
+          text: '任何块聚焦成单根都能这样读；页只是最常见的那一个。',
+          props: { [STYLE_PROP]: 'p' },
+        },
+      ],
+    },
   ], SEED_INPUT_NOTES_ID)
 
   const p3 = seedPage('每周复盘', 'lucide:notebook-pen', [
@@ -991,6 +1060,20 @@ function featureInstances(tagId: string): Block[] {
     record(s('选区整组拖动'), FEATURE_STATUS_SHIPPED_ID, '2026-11-29'),
     record(s('资产来源菜单'), FEATURE_STATUS_SHIPPED_ID, '2026-11-29'),
     record(s('图片粘贴入库'), FEATURE_STATUS_SHIPPED_ID, '2026-11-29'),
+    // beta.24 之后的新功能：Markdown 智能粘贴与行样式、文档模式、悬浮预览、图片/书的名字与工具条、
+    // 区域 OCR 摘录、画廊标题开关、标签引用搬运、刷新保存与观感收口。
+    record(s('默认粘贴智能导入 Markdown'), FEATURE_STATUS_SHIPPED_ID, '2026-12-12'),
+    record(s('行样式：段落/编号/标题'), FEATURE_STATUS_SHIPPED_ID, '2026-12-12'),
+    record(s('文档模式'), FEATURE_STATUS_SHIPPED_ID, '2026-12-12'),
+    record(s('块链接悬浮预览'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('Shift 预览反链'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('图片悬浮工具条'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('书块自动书名'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('PDF 框选文字摘录'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('画廊标题开关'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('标签复制粘贴拖拽'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('刷新等待落盘'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('外链说明文字'), FEATURE_STATUS_SHIPPED_ID, '2026-12-12'),
     record(s('引用某一段'), FEATURE_STATUS_EXPLORING_ID),
     record(s('定时提醒')),
     record(s('图库管理'), FEATURE_STATUS_SHELVED_ID),
