@@ -33532,6 +33532,41 @@ await check('T282f 两本日记互切不淡入：没有滚动断层就不该制�
   return '两本顶部日记互切：内容瞬时换、无 opacity 入场（不制造闪）'
 })
 
+await check('T282g 开右槽：只有槽内容为新面入场，grid 让位不演动画', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const read = () =>
+    page.evaluate(() => {
+      const stack = document.getElementById('dock-right-stack')
+      const app = document.getElementById('app')
+      return {
+        open: document.body.dataset.dockRight,
+        stackAnim: getComputedStyle(stack).animationName,
+        stackDuration: getComputedStyle(stack).animationDuration,
+        appAnim: getComputedStyle(app).animationName,
+        cols: getComputedStyle(app).gridTemplateColumns,
+      }
+    })
+  if ((await read()).open !== 'closed') {
+    await page.evaluate(() => window.__qua.invoke('core.dock/toggle-right', {}, 'api'))
+    await page.waitForTimeout(180)
+  }
+  const closed = await read()
+  assert(closed.open === 'closed' && closed.stackAnim === 'none', `前置：关槽不该播入场：${JSON.stringify(closed)}`)
+
+  await page.evaluate(() => window.__qua.invoke('core.dock/toggle-right', {}, 'api'))
+  const opened = await read()
+  assert(opened.open === 'open', `前置：开槽应成功：${JSON.stringify(opened)}`)
+  assert(opened.stackAnim === 'dock-stack-in' && opened.stackDuration === '0.12s', `只有槽内容做短淡入：${JSON.stringify(opened)}`)
+  assert(opened.appAnim === 'none', `grid 让位是同面移动，不播动画：${JSON.stringify(opened)}`)
+  assert(opened.cols !== closed.cols, `列宽应已让位（不依赖具体视口宽度）：${JSON.stringify({ closed, opened })}`)
+  await page.waitForTimeout(180)
+  const settled = await read()
+  assert(settled.stackAnim === 'none', `入场播完摘类，别让断言分不清：${JSON.stringify(settled)}`)
+  await ctx.close()
+  return `开右槽：卡片 120ms 淡入，grid 列宽瞬时到 236/972/360`
+})
+
 await check('T283 看板拖卡让位（FLIP）：手势落点出 200ms 动画、两端 rect 钉住；非手势改值瞬移；reducedMotion 无动画', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))

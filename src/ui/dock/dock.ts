@@ -678,11 +678,29 @@ function slotOpen(side: 'left' | 'right'): boolean {
   return v !== 'closed'
 }
 
-/** 槽的开关：把状态写到 `body[data-dock-*]`（样式按它取值，JS 不碰宽度数值），
+/** 开槽时槽里的卡片是新露出来的一面；只给它入场，列宽让位保持瞬时 */
+function enterDockStack(side: 'left' | 'right'): void {
+  const el = document.getElementById(side === 'left' ? 'dock-left-stack' : 'dock-right-stack')
+  if (!el) return
+  el.classList.remove('dock-stack-enter')
+  // 重放入场要一次布局；只读 offsetWidth，不改样式
+  void el.offsetWidth
+  el.classList.add('dock-stack-enter')
+  // 播完摘类：留着会让「这次没播」读成「播过」，断言分不清
+  el.addEventListener('animationend', () => el.classList.remove('dock-stack-enter'), { once: true })
+}
+
+/**
+ * 槽的开关：把状态写到 `body[data-dock-*]`（样式按它取值，JS 不碰宽度数值），
  *  并让收起按钮的图标跟着翻面 */
 export function applyDockVisibility(open: { left: boolean; right: boolean }): void {
+  const wasLeftOpen = document.body.dataset.dockLeft !== 'closed'
+  const wasRightOpen = document.body.dataset.dockRight !== 'closed'
   document.body.dataset.dockLeft = open.left ? 'open' : 'closed'
   document.body.dataset.dockRight = open.right ? 'open' : 'closed'
+  // 只在 closed → open 的边沿入场；关槽和宽度拖动都不播
+  if (open.left && !wasLeftOpen) enterDockStack('left')
+  if (open.right && !wasRightOpen) enterDockStack('right')
   for (const side of ['left', 'right'] as const) {
     const btn = document.getElementById(side === 'left' ? 'dock-left-collapse' : 'dock-right-collapse')
     if (!btn) continue
