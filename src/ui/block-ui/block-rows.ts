@@ -63,6 +63,8 @@ export interface BlockRowsDeps {
   codeLangMenu?: (blockId: string, anchor: DOMRect, trigger: HTMLElement) => void
   /** 身体折叠钮（读态的件必须活）：点击归宿主——卡片翻自己的折表 */
   bodyAction?: (act: 'body-fold', blockId: string) => void
+  /** 读态空名字的“添加说明”入口：宿主把它接成「进就地编辑并聚焦名字」 */
+  nameAction?: (blockId: string) => void
 }
 
 export interface BlockRows {
@@ -124,6 +126,7 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
         ...(defBody ? { defBody } : {}),
         ...(deps.codeLangMenu ? { codeLangMenu: deps.codeLangMenu } : {}),
         ...(deps.bodyAction ? { bodyAction: deps.bodyAction } : {}),
+        ...(deps.nameAction ? { nameAction: deps.nameAction } : {}),
       }),
     )
   }

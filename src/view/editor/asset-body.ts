@@ -99,8 +99,8 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
   const img = document.createElement('img')
   img.className = 'asset-block-img'
   img.src = view.url
-  // 说明当 alt：图裂开／读屏时还能知道这是哪一张
-  img.alt = plainText(b.content)
+  // 说明当 alt；作者没写说明时给一句通用描述（文件名不再是正文，也不再冒充作者的话）
+  img.alt = plainText(b.content).trim() || t('ui.props.assetAlt')
   /**
    * ⚠️ 不能拖：块级的拖拽归 `.blk` 的把手，让浏览器拖这张图会拖出一个没有 `_asset`
    *    的裸 `<img>`（与行内原子同一条教训）。

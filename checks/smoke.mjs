@@ -1812,6 +1812,217 @@ await check(
   },
 )
 
+await check(
+  'T6b 图片块名字行：空名字展开态不占位；hover 入口叫出行，写说明后常显、清空再藏',
+  async () => {
+    const { ctx, page } = await freshPage(browser, base)
+    await page.evaluate(() => {
+      const p = window.__qua.pages().find((x) => x.title.includes('写作示范')) ?? window.__qua.pages()[1]
+      window.__qua.invoke('core.page/open', { pageId: p.id })
+    })
+    await page.waitForTimeout(500)
+    const hash = await page.evaluate(() => document.querySelector('#editor .atom-asset')?.dataset.assetHash ?? '')
+    assert(hash && hash.length === 64, `种子页里应有资产原子可借 hash：${hash}`)
+    const leaf = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const stack = [...ed.doc.roots]
+      while (stack.length) {
+        const b = stack.shift()
+        const plain = (b.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
+        if (!(b.children ?? []).length && plain.length >= 6) return { id: b.id }
+        stack.unshift(...(b.children ?? []))
+      }
+      return null
+    })
+    assert(leaf, '种子页里应有可编辑的内容块')
+    const id = await page.evaluate((tid) => window.__qua.__editor.insert.insertBlockAfter(tid, ''), leaf.id)
+    assert(id, '前置：空块应建出来')
+    await page.waitForTimeout(120)
+    await page.evaluate(
+      ({ id, hash }) => {
+        const ed = window.__qua.__editor
+        const b = ed.store.find(id)
+        if (!b) throw new Error(`store.find(${id}) 找不到`)
+        b.props = { ...(b.props ?? {}), _type: 'core/asset', _asset: hash }
+        b.content = []
+        ed.store.revision++
+        ed.render.renderAll()
+      },
+      { id, hash },
+    )
+    await page.waitForTimeout(150)
+    const rowSel = `#editor .blk[data-block-id="${id}"]`
+    const initial = await page.evaluate((sel) => {
+      const row = document.querySelector(sel)
+      const tx = row?.querySelector(':scope > .tx')
+      const body = row?.querySelector(':scope > .blk-asset-body')
+      return {
+        hidden: row?.dataset.nameHidden === '1',
+        txDisplay: tx ? getComputedStyle(tx).display : '',
+        gap: row && body ? Math.round(body.getBoundingClientRect().top - row.getBoundingClientRect().top) : null,
+        action: row?.querySelector(':scope > .blk-acts [data-block-act="edit-name"]')?.getAttribute('data-tip') ?? '',
+      }
+    }, rowSel)
+    assert(initial.hidden, `空名字展开态应带 data-name-hidden：${JSON.stringify(initial)}`)
+    assert(initial.txDisplay === 'none', `名字行应 display:none：${JSON.stringify(initial)}`)
+    assert(initial.gap !== null && Math.abs(initial.gap) <= 2, `图应从块顶开始（不留空白条）：${JSON.stringify(initial)}`)
+    assert(initial.action === '添加说明', `hover 入口应是「添加说明」：${JSON.stringify(initial)}`)
+
+    await page.locator(`${rowSel} > .blk-acts [data-block-act="edit-name"]`).click({ force: true })
+    await page.waitForTimeout(180)
+    const editing = await page.evaluate((sel) => {
+      const row = document.querySelector(sel)
+      const tx = row?.querySelector(':scope > .tx')
+      const s = document.getSelection()
+      return {
+        caret: row?.dataset.caret === '1',
+        txDisplay: tx ? getComputedStyle(tx).display : '',
+        inTx: Boolean(tx && s?.anchorNode && tx.contains(s.anchorNode)),
+      }
+    }, rowSel)
+    assert(editing.caret && editing.txDisplay !== 'none', `点入口后名字行应被叫出：${JSON.stringify(editing)}`)
+    assert(editing.inTx, `光标应落进名字行：${JSON.stringify(editing)}`)
+
+    await page.keyboard.type('图注')
+    await page.waitForTimeout(200)
+    const typed = await page.evaluate((bid) => {
+      const b = window.__qua.__editor.store.find(bid)
+      return (b?.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
+    }, id)
+    assert(typed.includes('图注'), `说明应写进模型：${typed}`)
+    await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur())
+    await page.waitForTimeout(200)
+    const authored = await page.evaluate((sel) => {
+      const row = document.querySelector(sel)
+      const tx = row?.querySelector(':scope > .tx')
+      return { hidden: row?.dataset.nameHidden === '1', txDisplay: tx ? getComputedStyle(tx).display : '', text: tx?.textContent ?? '' }
+    }, rowSel)
+    assert(!authored.hidden && authored.txDisplay !== 'none', `写完说明失焦后应常显：${JSON.stringify(authored)}`)
+    assert(authored.text.includes('图注'), `行上是作者写的字：${JSON.stringify(authored)}`)
+
+    await page.evaluate((bid) => {
+      const ed = window.__qua.__editor
+      const b = ed.store.find(bid)
+      b.content = []
+      ed.store.revision++
+      ed.render.renderAll()
+    }, id)
+    await page.waitForTimeout(200)
+    const cleared = await page.evaluate((sel) => {
+      const row = document.querySelector(sel)
+      const tx = row?.querySelector(':scope > .tx')
+      return { hidden: row?.dataset.nameHidden === '1', txDisplay: tx ? getComputedStyle(tx).display : '' }
+    }, rowSel)
+    assert(cleared.hidden && cleared.txDisplay === 'none', `清空后应重新藏起名字行：${JSON.stringify(cleared)}`)
+
+    await page.locator(`${rowSel} > .blk-acts [data-block-act="body-fold"]`).click({ force: true })
+    await page.waitForTimeout(150)
+    const folded = await page.evaluate((sel) => {
+      const row = document.querySelector(sel)
+      const tx = row?.querySelector(':scope > .tx')
+      return { folded: row?.dataset.bodyCollapsed === '1', txDisplay: tx ? getComputedStyle(tx).display : '', ph: tx?.dataset.ph ?? '' }
+    }, rowSel)
+    assert(folded.folded && folded.txDisplay !== 'none', `收起态名字行应是唯一的脸：${JSON.stringify(folded)}`)
+    assert(folded.ph === '未命名图片', `空名字收起态应显示派生脸：${JSON.stringify(folded)}`)
+    await page.locator(`${rowSel} > .blk-acts [data-block-act="body-fold"]`).click({ force: true })
+    await page.waitForTimeout(150)
+    const back = await page.evaluate((sel) => {
+      const row = document.querySelector(sel)
+      const tx = row?.querySelector(':scope > .tx')
+      return { hidden: row?.dataset.nameHidden === '1', txDisplay: tx ? getComputedStyle(tx).display : '' }
+    }, rowSel)
+    assert(back.hidden && back.txDisplay === 'none', `展开后名字行应重新藏起：${JSON.stringify(back)}`)
+
+    // 键盘：上一行末尾 ↓ 走进图片块——光标要先叫出隐藏的名字行，不能落进 0 高的槽
+    await page.evaluate((bid) => window.__qua.focusBlock(bid, 9999), leaf.id)
+    await page.waitForTimeout(120)
+    await page.keyboard.press('ArrowDown')
+    await page.waitForTimeout(220)
+    const nav = await page.evaluate((imgId) => {
+      const row = document.querySelector(`#editor .blk[data-block-id="${imgId}"]`)
+      const tx = row?.querySelector(':scope > .tx')
+      return {
+        caret: window.__qua.__editor.sel?.aBlock ?? '',
+        txDisplay: tx ? getComputedStyle(tx).display : '',
+        ids: [...(window.__qua.__editor.bsel.blockSel?.ids ?? [])],
+      }
+    }, id)
+    assert(nav.ids.includes(id) || nav.caret === id, `方向键越过普通行时，带身体的行应是对象（块选区）或叫出行，不能落空：${JSON.stringify(nav)}`)
+
+    await ctx.close()
+    return '空名展开态名字行 0 高；hover「添加说明」叫出行并聚焦；写说明常显；清空再藏；收起态显示「未命名图片」；方向键越过去不落空'
+  },
+)
+
+await check(
+  'T6c 代码/查询块：空名字展开态同样不占位；语言徽章与查询体仍在',
+  async () => {
+    const { ctx, page } = await freshPage(browser, base)
+    await page.evaluate(() => window.__qua.quiet(true))
+    const leaf = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const stack = [...ed.doc.roots]
+      while (stack.length) {
+        const b = stack.shift()
+        const plain = (b.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
+        if (!(b.children ?? []).length && plain.length >= 6) return { id: b.id }
+        stack.unshift(...(b.children ?? []))
+      }
+      return null
+    })
+    assert(leaf, '前置：应有可编辑的内容块')
+    const codeId = await page.evaluate((id) => {
+      window.__qua.invoke('core.editor/insert-block', { blockId: id, type: 'code', text: 'const x = 1' })
+      const ed = window.__qua.__editor
+      const stack = [...ed.doc.roots]
+      while (stack.length) {
+        const b = stack.shift()
+        if (b.props?._type === 'core/code') return b.id
+        stack.unshift(...(b.children ?? []))
+      }
+      return ''
+    }, leaf.id)
+    assert(codeId !== '', '前置：代码块应建出来')
+    await page.waitForTimeout(300)
+    const code = await page.evaluate((id) => {
+      const row = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+      const tx = row?.querySelector(':scope > .tx')
+      const lang = row?.querySelector(':scope > .blk-code-lang')
+      const host = row?.querySelector(':scope > .blk-code-host')
+      return {
+        hidden: row?.dataset.nameHidden === '1',
+        txDisplay: tx ? getComputedStyle(tx).display : '',
+        lang: Boolean(lang) && getComputedStyle(lang).display !== 'none',
+        body: Boolean(host) && host.getBoundingClientRect().height > 0,
+      }
+    }, codeId)
+    assert(code.hidden && code.txDisplay === 'none', `代码块空标题不占位：${JSON.stringify(code)}`)
+    assert(code.lang, `语言徽章仍在（它是 meta，不是 title）：${JSON.stringify(code)}`)
+    assert(code.body, `代码身体仍在：${JSON.stringify(code)}`)
+
+    const queryId = await page.evaluate((id) => window.__qua.__editor.insert.insertQueryAfter(id), codeId)
+    assert(queryId, '前置：查询块应建出来')
+    await page.waitForTimeout(350)
+    const query = await page.evaluate((id) => {
+      const row = document.querySelector(`#editor .blk[data-block-id="${id}"]`)
+      const tx = row?.querySelector(':scope > .tx')
+      const body = row?.querySelector(':scope > .blk-view-body')
+      return {
+        hidden: row?.dataset.nameHidden === '1',
+        txDisplay: tx ? getComputedStyle(tx).display : '',
+        body: Boolean(body) && body.getBoundingClientRect().height > 0,
+        gap: row && body ? Math.round(body.getBoundingClientRect().top - row.getBoundingClientRect().top) : null,
+      }
+    }, queryId)
+    assert(query.hidden && query.txDisplay === 'none', `查询块空名字不占位：${JSON.stringify(query)}`)
+    assert(query.body, `查询体仍在：${JSON.stringify(query)}`)
+    assert(query.gap !== null && Math.abs(query.gap) <= 2, `查询体应从块顶开始（不留空白条）：${JSON.stringify(query)}`)
+
+    await ctx.close()
+    return '代码空标题藏、语言徽章在、代码体在；查询空名字藏、查询体从块顶开始'
+  },
+)
+
 /* ------------------------------------------------- ：块标 / 折叠 / 导轨 */
 
 await check('T23 gutter 三件：块标与把手合并、三角悬停才现、折叠态浮底盘＋三角常驻', async () => {
@@ -42145,13 +42356,13 @@ await check('T383 卡片的脸：图片块画的是那张图（不是只画说�
   }, imgId)
   assert(face.card && face.row, `图片块应有自己的卡和行：${JSON.stringify(face)}`)
   assert(face.imgs === 1 && face.src !== '', `图片块的身体（那张图）要画在卡里：${JSON.stringify(face)}`)
-  assert(face.line.includes('卡片脸'), `说明行仍是这一行（行与身体都在）：${JSON.stringify(face)}`)
+  assert(face.line === '', `新插入的图片不再把文件名灌进说明行：${JSON.stringify(face)}`)
   assert(!face.cover, `卡里不再有独立的封面位（脸＝身体）：${JSON.stringify(face)}`)
 
-  // 点说明行进编辑：岛里**第一帧**就要画出身体（不靠某次重画才「变出来」）
-  const rowBox = await page.locator(`.vcard[data-block-id="${imgId}"] .block-rows > .blk[data-block-id="${imgId}"] .tx`).boundingBox()
-  assert(rowBox, '前置：说明行要有可点的盒子')
-  await page.mouse.click(rowBox.x + 4, rowBox.y + 4)
+  // 空说明行不占位；入口是 hover 那颗「添加说明」——点它进这张卡的就地编辑并聚焦名字
+  const nameBtn = page.locator(`.vcard[data-block-id="${imgId}"] .block-rows > .blk[data-block-id="${imgId}"] [data-block-act="edit-name"]`)
+  assert(await nameBtn.count() === 1, '前置：空说明行应有「添加说明」入口')
+  await nameBtn.click({ force: true })
   await page.waitForTimeout(400)
   const island = await page.evaluate((id) => {
     const card = document.querySelector(`.vcard[data-block-id="${id}"]`)
@@ -42162,9 +42373,12 @@ await check('T383 卡片的脸：图片块画的是那张图（不是只画说�
       fold: Boolean(card?.querySelector('.inline-editor [data-block-act="body-fold"]')),
     }
   }, imgId)
-  assert(island.editor, `点说明行要在这张卡里开编辑器：${JSON.stringify(island)}`)
+  assert(island.editor, `点「添加说明」要在这张卡里开编辑器：${JSON.stringify(island)}`)
   assert(island.src !== '', `进编辑第一帧就要画身体那张图（不靠重画）：${JSON.stringify(island)}`)
   assert(island.fold, `图片块的身体要有折叠入口：${JSON.stringify(island)}`)
+  // 名字行已被入口叫出并聚焦：写一句说明，折起身体后它仍是这一块的脸
+  await page.keyboard.type('卡片脸')
+  await page.waitForTimeout(150)
 
   // 折起身体 ⇒ 图收；退出到读态 ⇒ 读态按折起画；再进编辑 ⇒ 折态带回来
   await page.locator(`.vcard[data-block-id="${imgId}"] .inline-editor [data-block-act="body-fold"]`).first().click()

@@ -64,7 +64,14 @@ import type { CiteChipInfo } from '../../core/views/cite-chip.ts'
 import { MARK_KINDS, isEmptyContent, plainText, refRunsOf, type Marks } from '../../core/model/runs.ts'
 import type { AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
-import { blockLabel, danglingView, linePlaceholderOf, resolveRefs } from '../../core/relations/ref.ts'
+import {
+  blockLabel,
+  danglingView,
+  linePlaceholderOf,
+  nameActionLabelOf,
+  nameRowHidden,
+  resolveRefs,
+} from '../../core/relations/ref.ts'
 import { createIcon, renderIcon } from '../icons.ts'
 import { buildMarker } from './marker.ts'
 import { EDIT_ISLAND_ATTR } from './edit-island.ts'
@@ -678,7 +685,9 @@ export const ALLOWED_ROW_CHILDREN: ReadonlySet<string> = new Set([
 export type BlockAction = 'body-fold'
 
 /**
- * **身体块行头的那颗折叠按钮**：只折身体，不折子块。
+ * **身体块行头的那组动作**：只折身体（`body-fold`）＋ 展开态空名字时的“添加说明”
+ * （`edit-name`）。两者共用同一个 hover 槽——名字行被藏掉时，这组 chrome 是
+ * 这一块唯一可见的鼠标入口。
  *
  * 为什么需要它（而不是复用左侧那颗三角）：有身体的块下面有**两层**东西——
  * 身体（这一块自己的内容：代码文档／查询结果）与子块（挂在它下面的别的块）。
@@ -692,30 +701,51 @@ export type BlockAction = 'body-fold'
  *     这里只写 `data-block-act`，不认识命令。
  *   · 图标恒画 `chevron-down`，收起态由 CSS 旋转（与左侧三角同一套语言）。
  */
-function makeBodyFoldToggle(blockId: string, bodyHidden: boolean, onAct: (act: BlockAction) => void): HTMLElement {
+function makeRowActs(
+  blockId: string,
+  opts: { fold: boolean; bodyHidden: boolean; nameLabel: string | null },
+  onFold: () => void,
+  onName: (() => void) | null,
+): HTMLElement {
   const group = document.createElement('span')
   group.className = 'blk-acts'
   group.contentEditable = 'false'
-  const el = document.createElement('span')
-  el.className = 'blk-act'
-  el.dataset.blockAct = 'body-fold'
-  el.dataset.blockActFor = blockId
-  el.setAttribute('role', 'button')
-  const tip = bodyHidden ? t('ui.block.foldExpand') : t('ui.block.foldBody')
-  el.dataset.tip = tip
-  el.setAttribute('aria-label', tip)
-  el.appendChild(createIcon('chevron-down', 'sm'))
-  group.appendChild(el)
+  const act = (kind: 'body-fold' | 'edit-name', tip: string, icon: 'chevron-down' | 'text-cursor-input'): void => {
+    const el = document.createElement('span')
+    el.className = 'blk-act'
+    el.dataset.blockAct = kind
+    el.dataset.blockActFor = blockId
+    el.setAttribute('role', 'button')
+    el.dataset.tip = tip
+    el.setAttribute('aria-label', tip)
+    el.appendChild(createIcon(icon, 'sm'))
+    group.appendChild(el)
+  }
+  if (opts.fold) {
+    act('body-fold', opts.bodyHidden ? t('ui.block.foldExpand') : t('ui.block.foldBody'), 'chevron-down')
+  }
+  if (opts.nameLabel !== null) {
+    act('edit-name', opts.nameLabel, 'text-cursor-input')
+  }
   /**
    * 点击在**组自己**身上收：行级 chrome（不是编辑岛），但外层编辑器的点击委托
    * 会把它当「点到了块里」继续往下分派——这里收口后交给同一个桥。
    */
   group.addEventListener('click', (e) => {
     const hit = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-block-act]') : null
-    if (hit?.dataset.blockAct !== 'body-fold') return
-    e.preventDefault()
-    e.stopPropagation()
-    onAct('body-fold')
+    const kind = hit?.dataset.blockAct
+    if (kind === 'body-fold') {
+      e.preventDefault()
+      e.stopPropagation()
+      onFold()
+      return
+    }
+    if (kind === 'edit-name' && onName) {
+      // 名字行藏起来时这组 chrome 浮在身体上：点它不该顺手触发“点图片开 lightbox”
+      e.preventDefault()
+      e.stopPropagation()
+      onName()
+    }
   })
   return group
 }
@@ -973,6 +1003,12 @@ export function makeBlockEl(
      */
     bodyAction?: (act: BlockAction, blockId: string) => void
     /**
+     * **展开态空名字的“添加说明/标题/名称”入口**：与折身体共用 hover 槽。
+     * 不接 ⇒ 不画这颗按钮——卡片/表格读态没有就地编辑名字的宿主，
+     * 不放一颗点了没反应的件。
+     */
+    nameAction?: (blockId: string) => void
+    /**
      * **「只收身体」那张表**（`Doc.bodyFolded`）：与 `folded` 分开的第二层。
      *
      * 不传 ⇒ 当作全展开。卡片把编辑期折起的身体带回读态，传的就是同一张表。
@@ -1063,6 +1099,11 @@ export function makeBlockEl(
   const bodyFolded = opts.bodyFolded?.[b.id] === true
   const bodyHidden = folded || bodyFolded
   /**
+   * **展开态没有作者字的名字行不占位**（一行判据见 `nameRowHidden`）。
+   * 收起态恒显示（身体没了，这一行是唯一的脸）；焦点临时叫出行由 `data-caret` 叠加。
+   */
+  const nameHidden = nameRowHidden(b, bodyHidden)
+  /**
    * 露面行的**归属**先算（foldable／导轨／块标绑定都要用它）：
    *   · 普通行（含查询行）＝`own`：块标绑行自己；
    *   · 投影行＝`sourceMarker`：宿主行画一颗**绑源**的块标——身体是表，
@@ -1109,6 +1150,7 @@ export function makeBlockEl(
   el.className = 'blk'
   el.dataset.blockId = b.id
   el.dataset.depth = String(r.depth)
+  if (nameHidden) el.dataset.nameHidden = '1'
   // 行样式只写非缺省（`ul` 是今天的外观；p/ol/h 需要 CSS 分派）；标题级别是派生值
   if (rowStyle !== 'ul') el.dataset.style = rowStyle
   if (headingLevel > 0) el.dataset.headingLevel = String(headingLevel)
@@ -1825,6 +1867,22 @@ export function makeBlockEl(
    */
   const wantBodyFold = Boolean(opts.bodyAction) && bodyFoldable
   /**
+   * **展开态空名字的“添加说明/标题/名称”入口**：与折身体共用 hoverslot。
+   * 只在**这一行本来就有动作桥**、且名字行真的被藏起来时画——没有桥的静态面
+   * 不画一颗点了没反应的按钮。已有存量机器名时文案走“编辑”（内容还在，只是不显示）。
+   */
+  const nameLabel = nameHidden && opts.nameAction
+    ? nameActionLabelOf(b, !isEmptyContent(b.content))
+    : null
+  const wantActs = wantBodyFold || nameLabel !== null
+  const actsNode = (): HTMLElement =>
+    makeRowActs(
+      b.id,
+      { fold: wantBodyFold, bodyHidden, nameLabel },
+      () => opts.bodyAction?.('body-fold', b.id),
+      opts.nameAction ? () => opts.nameAction!(b.id) : null,
+    )
+  /**
    * 这一行的 `.tx` 撑不撑得住靠右的按钮：露面行的 `.tx` 是 `display:none`，
    * 其余（含代码块）都是可见的正文／标题行。判据按「`.tx` 可见」，
    * 不按「走哪个身体分支」——代码块与露面块共用 `embedBodyEl`，但两者的 `.tx` 不同。
@@ -1888,13 +1946,9 @@ export function makeBlockEl(
        */
       el.appendChild(embedBodyEl)
       embedMount?.()
-      if (wantBodyFold && canCarryActs) {
-        el.appendChild(makeBodyFoldToggle(b.id, bodyHidden, (act) => opts.bodyAction!(act, b.id)))
-      }
+      if (wantActs && canCarryActs) el.appendChild(actsNode())
     } else {
-      if (wantBodyFold && canCarryActs) {
-        el.appendChild(makeBodyFoldToggle(b.id, bodyHidden, (act) => opts.bodyAction!(act, b.id)))
-      }
+      if (wantActs && canCarryActs) el.appendChild(actsNode())
       if (hostChrome) el.appendChild(hostChrome)
       el.appendChild(embedBodyEl)
       // 身体接进文档之后再画：岛编辑器／ViewHost 的构造会量 DOM
@@ -1910,9 +1964,7 @@ export function makeBlockEl(
     if (docBadgeEl) el.appendChild(docBadgeEl)
     if (citeChip) el.appendChild(citeChip)
     if (kindBadge) el.appendChild(kindBadge)
-    if (wantBodyFold) {
-      el.appendChild(makeBodyFoldToggle(b.id, bodyHidden, (act) => opts.bodyAction!(act, b.id)))
-    }
+    if (wantActs) el.appendChild(actsNode())
     if (hostChrome) el.appendChild(hostChrome)
   }
 
@@ -1993,6 +2045,15 @@ export function makeBlockEl(
     el.appendChild(body)
     // 按种类查表（`BODY_MOUNT`；与保留行接回共用 `inlineBodyKind` 这一份答案）
     if (kind) opts[BODY_MOUNT[kind]]?.(b, body)
+  }
+  /**
+   * **名字行藏起来之后，这一行还有没有别的东西要占第一行**：
+   * 语言徽章／标签／引用数／出处／kind 徽章都是真信息，留着那条 meta 行；
+   * 一个都没有 ⇒ 块标与 hover 动作提出流，身体从块顶开始（不留一条空行）。
+   */
+  if (nameHidden) {
+    const rowChrome = Boolean(tags || codeLangChip || docBadgeEl || citeChip || kindBadge)
+    el.dataset.rowChrome = rowChrome ? 'flow' : 'none'
   }
   return el
 }

@@ -2166,8 +2166,11 @@ export const MSG = {
   'ui.block.captionAdd': '添加标题',
   /** 图片块的行是「说明」不是「标题」：它说的是这张图，不是这一块叫什么 */
   'ui.block.captionAddImage': '添加说明',
+  'ui.block.captionEdit': '编辑标题',
+  'ui.block.captionEditImage': '编辑说明',
   /** 查询/自动化块的行是名字：空行提示按字段叫法走，不借用「标题」 */
   'ui.block.nameAdd': '添加名称',
+  'ui.block.nameEdit': '编辑名称',
   /** 图片块身体的三态占位（与行内原子同一套口径：missing 与 unavailable 给的动作不同） */
   'ui.asset.blockPending': '图片正在同步…',
   'ui.asset.blockMissing': '图片缺失（资产库里没有这份字节）',

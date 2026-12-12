@@ -48,6 +48,7 @@ import {
   CODE_TYPE,
 } from '../../core/index.ts'
 import { type GroupHead } from '../../core/model/model.ts'
+import { nameRowHidden } from '../../core/relations/ref.ts'
 import { plainText } from '../../core/model/runs.ts'
 import { renderIcon } from '../icons.ts'
 import { HeightCache } from './height-cache.ts'
@@ -1386,8 +1387,10 @@ export class RenderOps {
        */
       assetBody: (b, into) => this.ed.events.assetBody?.(b, into),
 
-        // 身体块行头的三颗动作：行级 chrome 的点击 → 装配层同一个桥（不新增命令入口）
+        // 身体块行头的动作：行级 chrome 的点击 → 装配层同一个桥（不新增命令入口）
         bodyAction: (act, blockId) => this.ed.events.blockAction?.(act, blockId, this.ed),
+        // 展开态空名字的“添加说明/标题/名称”：先叫出行再落光标（判据在编辑器里）
+        nameAction: (blockId) => this.ed.focusBlockName(blockId),
         /**
          * 摘录的出处 chip：`_cite` 现算（不在书下就带书名，书没了就灰着）。
          * 点击回到装配层——它开阅读面并 `goTo`，`view` 不认识引擎。
@@ -1501,12 +1504,33 @@ export class RenderOps {
   }
 
   private paintCaretMark(id: string): void {
-    if (id === this.caretMarks) return
+    const prev = this.caretMarks
+    /**
+     * 同一行里打字时光标块不变，但**名字行该不该占位**会随内容空/非空翻转：
+     * 不刷新这一格，写完一句说明再失焦，行会按旧的 `data-name-hidden` 藏回去。
+     */
+    if (id === prev) {
+      this.refreshNameHidden(id)
+      return
+    }
     this.caretMarks = id
     for (const el of Array.from(this.ed.container.querySelectorAll<HTMLElement>('.blk'))) {
       if (el.dataset.blockId === id) el.dataset.caret = '1'
       else delete el.dataset.caret
     }
+    this.refreshNameHidden(prev)
+    this.refreshNameHidden(id)
+  }
+
+  /** 按**此刻的内容**重判这一行要不要藏名字行（编辑期与失焦都走这一份）。 */
+  private refreshNameHidden(id: string): void {
+    if (id === '') return
+    const el = this.ed.blockEl(id)
+    const b = this.ed.store.find(id)
+    if (!el || !b) return
+    const bodyHidden = el.dataset.bodyCollapsed === '1' || el.dataset.collapsed === '1'
+    if (nameRowHidden(b, bodyHidden)) el.dataset.nameHidden = '1'
+    else delete el.dataset.nameHidden
   }
 
   /* ----------------------------------------------- 备注区间的常显标记 */

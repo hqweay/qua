@@ -3426,9 +3426,9 @@ const assets = setupAssets({
    * **空行 ⇒ 图片块**（贴图的原地变身）：判据（是不是空行）与写路径（`_type` ＋ `_asset`
    * 一笔事务）都在编辑器那一侧，资产这片只把「字节已经落库」这个事实交给它。
    */
-  turnBlankIntoImageBlock: (blockId, hash, name) => ed.insert.turnBlankIntoAssetBlock(blockId, hash, name),
+  turnBlankIntoImageBlock: (blockId, hash) => ed.insert.turnBlankIntoAssetBlock(blockId, hash),
   /** 显式「插入图片块」：空行原地变身，有字则在下面新建一块 */
-  insertImageBlockAfter: (blockId, hash, name) => ed.insert.insertAssetBlockAfter(blockId, hash, name),
+  insertImageBlockAfter: (blockId, hash) => ed.insert.insertAssetBlockAfter(blockId, hash),
   /** 一次粘贴里的几张图共用一个撤销条目 */
   runGroup: <T,>(fn: () => T): T => app.runGroup(fn),
   /** 到达事件①：字节入库（粘贴／选文件／属性值）→ OCR 交互道 */

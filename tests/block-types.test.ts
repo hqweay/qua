@@ -17,7 +17,12 @@ import {
   assetWidthOf,
   blockLabel,
   codeTextOf,
+  hasAuthoredName,
+  isMachineAssetName,
   linePlaceholderOf,
+  nameActionLabelOf,
+  nameFieldOf,
+  nameRowHidden,
   QUOTE_TYPE,
   TYPE_DECLS,
   canConvertBlockType,
@@ -153,4 +158,49 @@ test('空行的默认展示：身体可见＝字段提示，身体不可见＝�
 
   // 普通块/页的行是描述：空就是空，不抢一个「添加标题」
   assert.equal(linePlaceholderOf(mkBlock(''), false), null)
+})
+
+test('名字行：有作者字才占位；空名字与存量机器名在展开态不占位', () => {
+  const HASH = 'c'.repeat(64)
+  const image = (text: string) => mkBlock(text, { props: { _type: ASSET_TYPE, [ASSET_PROP]: HASH } })
+
+  const caption = image('一张图')
+  assert.equal(nameFieldOf(caption), 'caption')
+  assert.equal(hasAuthoredName(caption), true)
+  assert.equal(nameRowHidden(caption, false), false, '作者写了说明 ⇒ 常显')
+  assert.equal(nameRowHidden(caption, true), false)
+
+  const empty = image('')
+  assert.equal(hasAuthoredName(empty), false)
+  assert.equal(nameRowHidden(empty, false), true, '展开态空名字不占位')
+  assert.equal(nameRowHidden(empty, true), false, '收起态这一行是唯一的脸')
+
+  const machine = image('Screenshot 2026-11-28 at 10.31.05.png')
+  assert.equal(isMachineAssetName(machine), true)
+  assert.equal(hasAuthoredName(machine), false)
+  assert.equal(nameRowHidden(machine, false), true, '存量文件名是机器名，不冒充说明')
+  assert.equal(blockLabel(machine), '未命名图片', '机器名不参与呈现名')
+  assert.equal(linePlaceholderOf(machine, true), '未命名图片')
+
+  // 一句话里提到文件名不是机器名；判据不误伤作者的字
+  assert.equal(isMachineAssetName(image('截图见 screenshot.png 这一张')), false)
+  assert.equal(nameRowHidden(image('截图见 screenshot.png 这一张'), false), false)
+})
+
+test('名字字段只给 code / asset / query / automation；身份块永远不藏', () => {
+  assert.equal(nameFieldOf(mkBlock('')), null)
+  assert.equal(nameFieldOf(mkBlock('', { props: { _lists: ['page'] } })), null)
+  assert.equal(nameRowHidden(mkBlock('', { props: { _lists: ['page'] } }), false), false)
+  assert.equal(nameFieldOf(mkBlock('', { props: { _type: CODE_TYPE } })), 'title')
+  assert.equal(nameFieldOf(mkBlock('', { props: { _query: { where: { any: [] } } } })), 'name')
+  assert.equal(nameFieldOf(mkBlock('', { props: { _automation: { triggers: [{ kind: 'manual' }] } } })), 'name')
+})
+
+test('添加/编辑入口文案按字段叫法：说明／标题／名称', () => {
+  const HASH = 'd'.repeat(64)
+  const image = (text: string) => mkBlock(text, { props: { _type: ASSET_TYPE, [ASSET_PROP]: HASH } })
+  assert.equal(nameActionLabelOf(image(''), false), '添加说明')
+  assert.equal(nameActionLabelOf(image('Screenshot.png'), true), '编辑说明')
+  assert.equal(nameActionLabelOf(mkBlock('', { props: { _type: CODE_TYPE } }), false), '添加标题')
+  assert.equal(nameActionLabelOf(mkBlock('', { props: { _query: { where: { any: [] } } } }), false), '添加名称')
 })

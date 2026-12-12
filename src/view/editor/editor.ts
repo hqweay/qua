@@ -2336,6 +2336,13 @@ export class BlockEditor {
   placeCaret(id: string, offset: number, extend = false): void {
     const pos = this.posAt(id, offset)
     if (!pos) return
+    /**
+     * **名字行藏起来时先把行叫出来再落 Range**：`display:none` 里的选区在 Chrome
+     * 里不画光标。`data-caret` 是既有的“浏览器此刻在这一行”标记，CSS 同一格既
+     * 控制占位显隐，也把藏起来的名字行临时叫出来；失焦由 `clearCaretMark` 收回。
+     */
+    const row = this.blockEl(id)
+    if (row?.dataset.nameHidden === '1') row.dataset.caret = '1'
     const r = document.createRange()
     r.setStart(pos.node, pos.off)
     r.collapse(true)
@@ -2345,6 +2352,20 @@ export class BlockEditor {
     s.addRange(r)
     this.sel = { aBlock: id, aOff: offset, hBlock: id, hOff: offset }
     this.markCaret()
+  }
+
+  /**
+   * **把光标送进这一块的名字行**：空名字行在展开态不占位（`nameRowHidden`），
+   * 但“添加说明/标题/名称”需要一个可编辑落点——先叫出行，再落到行尾。
+   *
+   * 与 `placeCaret` 的分工：这里只回答“这一块的名字在哪”，不认表面
+   * （正文、卡片、挂载区都走同一台编辑器的同一个方法）。
+   */
+  focusBlockName(id: string): void {
+    const b = this.store.find(id)
+    if (!b) return
+    this.takeFocusForCaret(id)
+    this.placeCaret(id, plainLen(b.content))
   }
 
   /**

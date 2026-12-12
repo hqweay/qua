@@ -5004,6 +5004,46 @@ button.blk-auto-chip {
     transition: none;
   }
 }
+/*
+ * **展开态没有作者字的名字行不占位**：身体就是这一块的内容。
+ *
+ * 判据在渲染层（`nameRowHidden`）：只有 code / asset / query / automation，
+ * 且身体可见、且没有作者写的字（存量文件名不算）。收起态恒显示——身体没了，
+ * 这一行是唯一的脸。
+ *
+ * 焦点（`data-caret`）临时把行叫出来：光标需要落点；这也是“点一下加说明”的
+ * 最后一步（先叫出行、再落光标）。CSS 不做判据，只读渲染层给的两个属性。
+ */
+.blk[data-name-hidden='1']:not([data-caret='1']) > .tx {
+  display: none;
+}
+/*
+ * 第一行还有真 chrome（语言徽章／标签／引用数）⇒ 那就是一条 meta 行；
+ * 动作组靠右，不挤在语言徽章旁边。
+ */
+.blk[data-name-hidden='1'] > .blk-acts {
+  margin-inline-start: auto;
+}
+/*
+ * **第一行没有别的 chrome**：块标与 hover 动作提出流，身体从块顶开始。
+ * 不留一条 1lh 的空白条——那正是“图片上方永远空一行”的观感来源。
+ *
+ * `.blk-acts` 绝对定位在身体右上：它是身体的控制（折身体／加说明），
+ * 名字行不存在时就跟着身体走。只在 hover 现，不占正文宽度。
+ * 块标仍在正文左侧的 gutter 里（身体自己有 `margin-inline-start` 让出这一格）。
+ */
+.blk[data-name-hidden='1'][data-row-chrome='none'] > .left {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+.blk[data-name-hidden='1'][data-row-chrome='none'] > .blk-acts {
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
+  z-index: var(--ui-z-rail);
+  margin-inline-start: 0;
+}
 /* 收起态的代码块用一种「合上的盒子」读法：标题就是盒面（`.tx`），正文不占位 */
 .blk[data-collapsed='1'][data-code='1'] > .tx,
 .blk[data-body-collapsed='1'][data-code='1'] > .tx {

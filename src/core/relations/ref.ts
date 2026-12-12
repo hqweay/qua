@@ -30,7 +30,7 @@ import { ASSET_TYPE, CODE_TYPE, isQuoteContainer } from '../model/types.ts'
 import { isEmbedBlock, resolveEmbed } from '../views/embed.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
 import { tagIdsOf } from '../identity/tags.ts'
-import { visitRuns, type Content } from '../model/runs.ts'
+import { isEmptyContent, visitRuns, type Content } from '../model/runs.ts'
 
 /** 解析结果：**显示名 ＋ 还能不能解析到**（`dangling` 不是错误，是状态） */
 export interface RefView {
@@ -247,6 +247,13 @@ export function blockSummary(b: Block, find?: FindBlock, budget = 2): string {
   }
   const leaf = aliasLeaf(primaryAliasOf(b))
   if (leaf !== '') return leaf
+  /**
+   * **机器名不是名字**：存量图片块的正文可能是旧插入路径灌进去的文件名。
+   * 它留在 `content` 里供搜索与编辑，但**不参与呈现名**——
+   * 面包屑、引用 chip、卡片头读到的是「未命名图片」，而不是一串
+   * `Screenshot 2026-11-28 at 10.31.05.png`。
+   */
+  if (isMachineAssetName(b)) return ''
   return summaryText(b.content, find, budget)
 }
 
@@ -259,35 +266,96 @@ function firstCodeLine(b: Block): string {
   return ''
 }
 
+/** 有身体块的“行”回答哪个字段：代码＝标题、图片＝说明、查询/自动化＝名字。 */
+export type NameField = 'caption' | 'title' | 'name'
+
+/**
+ * **这一行有没有名字字段**：只有 code / asset / query / automation 有。
+ *
+ * 别的块（页、标签、定义、日记）的行是**身份**，不是“可省略的题注”——
+ * 它们不在这个清单里，因此永远不会被 `nameRowHidden` 藏掉。
+ */
+export function nameFieldOf(b: Block): NameField | null {
+  if (blockTypeOf(b) === CODE_TYPE) return 'title'
+  if (blockTypeOf(b) === ASSET_TYPE) return 'caption'
+  if (isAutomationBlock(b)) return 'name'
+  if (isQueryBlock(b)) return 'name'
+  return null
+}
+
+/**
+ * **存量图片块里的机器名**：旧插入路径把源文件名写进了 `content`。
+ *
+ * 这不是“名字”，是来源文件的一串元数据。判据只服务**呈现**：行/面包屑/引用不拿它
+ * 当作者的字；`content` 原样留着（搜索仍命中、聚焦仍可编辑），不删用户数据。
+ * 新插入不再产生机器名（行留空）。
+ *
+ * 刻意窄：单一纯文本 run、非空、无路径分隔符、以常见媒体后缀结尾。
+ * 宁可漏判（把机器名当题注显示），也不误伤一整句作者的话。
+ */
+const MACHINE_ASSET_NAME_RE = /\.(?:png|jpe?g|webp|gif|avif|pdf|epub)$/i
+
+export function isMachineAssetName(b: Block): boolean {
+  if (blockTypeOf(b) !== ASSET_TYPE) return false
+  if (b.content.length !== 1) return false
+  const run = b.content[0]!
+  if (run.t !== 'text') return false
+  const text = run.v.trim()
+  return text !== '' && text.length <= 200 && !/[\n\r/\\]/.test(text) && MACHINE_ASSET_NAME_RE.test(text)
+}
+
+/** 作者真的写了这一行（且不是存量机器名）⇒ 它是内容，永远该显示。 */
+export function hasAuthoredName(b: Block): boolean {
+  return !isEmptyContent(b.content) && !isMachineAssetName(b)
+}
+
+/**
+ * **展开态要不要藏掉名字行**：只有「有名字字段 ＋ 没作者字」才藏。
+ *
+ * 身体收起时永远显示——身体没了，这一行是这一块唯一的脸；
+ * 身份块没有名字字段 ⇒ 永远显示。焦点临时叫出行由视图层叠加，不写进这条判据。
+ */
+export function nameRowHidden(b: Block, bodyHidden: boolean): boolean {
+  if (bodyHidden) return false
+  return nameFieldOf(b) !== null && !hasAuthoredName(b)
+}
+
+/** 空行上的“添加/编辑”入口文案：按字段叫法，不统一写“标题”。 */
+export function nameActionLabelOf(b: Block, hasRawText: boolean): string {
+  const field = nameFieldOf(b)
+  if (field === 'caption') return t(hasRawText ? 'ui.block.captionEditImage' : 'ui.block.captionAddImage')
+  if (field === 'title') return t(hasRawText ? 'ui.block.captionEdit' : 'ui.block.captionAdd')
+  if (field === 'name') return t(hasRawText ? 'ui.block.nameEdit' : 'ui.block.nameAdd')
+  return ''
+}
+
 /**
  * **空行的默认展示**（只喂可编辑行的 `data-ph`；非可编辑面的同一张脸走 `blockLabel`）。
  *
  * 两问两答，不能合成一句：
- *   · 身体可见 ⇒ 这一格能写什么：字段提示（标题／说明／名字）；
+ *   · 身体可见 ⇒ 这一格能写什么：字段提示（标题／说明／名字）；行本身由
+ *     `nameRowHidden` 决定要不要占位——空的展开态不画，入口走 hover/菜单；
  *   · 身体不可见（收起）⇒ 这一块是谁：身体里稳定的作者文本（代码首行），
  *     没有就退回类型级「未命名 X」——有身体的块永远不落「无标题」。
  *
- * 图片/查询不拿文件名或条件摘要回填：文件名在插入时已经写进行里（清空是用户的动作），
- * 条件摘要是行为、会随编辑漂移，而且身体里已经有一份。代码首行是唯一例外——
- * 它是作者写的、稳定的、能自我识别的文本。
+ * 图片/查询不拿文件名或条件摘要回填：文件名是机器名（见 `isMachineAssetName`），
+ * 条件摘要是行为、会随编辑漂移。代码首行是唯一例外——作者写的、稳定的、能自我识别。
  */
 export function linePlaceholderOf(b: Block, bodyHidden: boolean): string | null {
-  if (blockTypeOf(b) === CODE_TYPE) {
-    if (!bodyHidden) return t('ui.block.captionAdd')
-    if (canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid') return t('ui.code.diagram.name')
-    const line = firstCodeLine(b)
-    return line !== '' ? line : t('ui.code.untitled')
+  const field = nameFieldOf(b)
+  if (field === null) return null
+  if (bodyHidden) {
+    if (field === 'title') {
+      if (canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid') return t('ui.code.diagram.name')
+      const line = firstCodeLine(b)
+      return line !== '' ? line : t('ui.code.untitled')
+    }
+    if (field === 'caption') return t('ui.asset.unnamed')
+    return isAutomationBlock(b) ? t('ui.automation.untitled') : t('ui.query.untitled')
   }
-  if (blockTypeOf(b) === ASSET_TYPE) {
-    return bodyHidden ? t('ui.asset.unnamed') : t('ui.block.captionAddImage')
-  }
-  if (isAutomationBlock(b)) {
-    return bodyHidden ? t('ui.automation.untitled') : t('ui.block.nameAdd')
-  }
-  if (isQueryBlock(b)) {
-    return bodyHidden ? t('ui.query.untitled') : t('ui.block.nameAdd')
-  }
-  return null
+  if (field === 'title') return t('ui.block.captionAdd')
+  if (field === 'caption') return t('ui.block.captionAddImage')
+  return t('ui.block.nameAdd')
 }
 
 /**
