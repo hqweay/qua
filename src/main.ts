@@ -3548,8 +3548,8 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
     renderCenterTabs(tabs)
     // 顶栏的前进/后退跟着导航历史置灰；`emitTabs()` 在每次导航与切 tab 时都发
     paintTopbarNav(canGoBack(), canGoForward())
-    // 表面 tab 开着时库会变（恢复/删除走别处）：身体跟着重画，与槽里的同一张卡同拍
-    surface.refreshIfShown()
+    // 表面身体的跟随不在这里：激活时 `show()` 已现算，库变时由 store 订阅去抖入口同拍——
+    // 这里再调一次只会把同一张面建两遍。
   },
   onSurface: (ref) => {
     surface.show(ref)
