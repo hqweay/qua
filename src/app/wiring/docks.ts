@@ -276,6 +276,8 @@ export function setupDocks(deps: DocksDeps) {
       trashScope.set(s)
       renderDocks()
     },
+    loadDoc: (id, then) => deps.ensureDoc([id], whenDocLoaded(deps.kb, id, then)),
+    onTrashToggled: () => renderDocks(),
     confirm: (o) => deps.confirm(o),
   }
 

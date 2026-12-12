@@ -675,9 +675,55 @@ button.ghost.wide {
 .trash-row:hover {
   background: var(--ui-bg-hover);
 }
+/* 整卡一档：正文与恢复/清空/口径钮同落 --ui-fs-xs，不另立字号档位——
+   回收站是待处置区不是阅读区，正文退到次级档，辨认靠摘要不靠字面大小。 */
 .trash-text {
   flex: 1;
   color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+}
+.trash-text[data-trash-expandable] {
+  cursor: pointer;
+}
+.trash-toggle {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--ui-text-tertiary);
+  cursor: pointer;
+  padding: 2px;
+  border-radius: var(--ui-radius-sm);
+}
+.trash-toggle:hover {
+  background: var(--ui-bg-hover);
+}
+.trash-toggle svg {
+  transition: transform var(--ui-dur-1) ease;
+}
+.trash-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.trash-toggle:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.trash-children {
+  padding-left: var(--ui-gap-4);
+}
+.trash-child {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-height: 24px;
+  padding: 0 var(--ui-gap-1);
+  color: var(--ui-text-secondary);
+  font-size: var(--ui-fs-xs);
+}
+.trash-child-deleted {
+  color: var(--ui-text-tertiary);
 }
 .trash-restore {
   flex: none;

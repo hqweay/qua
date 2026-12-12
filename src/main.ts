@@ -3163,6 +3163,7 @@ const surface = setupSurface({
   kb,
   getRegistry: () => registry,
   renderDocks: () => renderDocks(),
+  ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
   getChrome: () => chrome,
   searchDeps: searchFaceDeps,
   settingsDeps: settingsFaceDeps,

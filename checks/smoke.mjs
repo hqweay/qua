@@ -32562,6 +32562,87 @@ await check('T280 回收站清空：口径筛选可见、确认后永久删除�
   return '口径切换筛选可见、清空带确认（取消不动）、确认后模型退场且撤销不回来'
 })
 
+/* ---------------------------------------------------------------- T438 */
+
+/**
+ * 回收站预览：**就地展开列子块摘要（不是整棵渲染）＋整卡一档字号**。
+ *
+ * 判据：
+ *   ① 正文与钮同档：`.trash-text` 计算字号 = 恢复钮（既有 `--ui-fs-xs` 档）；
+ *   ② 点展开钮 ⇒ 直接子块摘要出现（孙块不在——预览是列成员、逐层展开，不是画整棵树）；
+ *   ③ 点子块展开 ⇒ 孙块出现；再点根收起 ⇒ 子行全部退场（展开态随订阅重建不丢，靠模块级集合）；
+ *   ④ 预览不改恢复语义（恢复路径由 T143 钉，此处只清根收尾）。
+ */
+await check('T438 回收站预览：整卡一档字号、就地展开列子块摘要、逐层展开与收起', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+
+  // 造「根 → 子一（孙）／子二」再删根：预览要列的就是这一层成员
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const root = ed.doc.roots.find((b) => !b.props?._date) ?? ed.doc.roots[0]
+    const parent = ed.insert.insertBlockAfter(root.id, '预览根块XYZ')
+    // insertBlockAfter 建的是同级兄弟；indent 收进前一个兄弟（这里是 parent）才是子块
+    const child2 = ed.insert.insertBlockAfter(parent, '预览子块二')
+    ed.struct.indent(child2)
+    const child1 = ed.insert.insertBlockAfter(parent, '预览子块一')
+    ed.struct.indent(child1)
+    const grand = ed.insert.insertBlockAfter(child1, '预览孙块')
+    ed.struct.indent(grand)
+    ed.struct.remove(parent)
+    return { parent, child1, child2, grand }
+  })
+  await page.waitForTimeout(300)
+
+  const rows = await page.evaluate(() => document.querySelectorAll('[data-card-id="trash"] [data-trash-row]').length)
+  assert(rows === 1, `前置：回收站应只有预览根一条，实际 ${rows}`)
+
+  const fs = await page.evaluate(() => {
+    const text = document.querySelector('[data-card-id="trash"] .trash-text')
+    const btn = document.querySelector('[data-card-id="trash"] .trash-restore')
+    return { text: text ? getComputedStyle(text).fontSize : '', btn: btn ? getComputedStyle(btn).fontSize : '' }
+  })
+  assert(fs.text !== '' && fs.text === fs.btn, `整卡一档：正文应与恢复钮同字号：${JSON.stringify(fs)}`)
+
+  const clickExpand = async (id) => {
+    const loc = page.locator(`[data-trash-expand="${id}"]`)
+    await loc.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    await loc.click()
+    await page.waitForTimeout(250)
+  }
+  const childTexts = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('[data-card-id="trash"] [data-trash-child]')].map((el) => ({
+        id: el.getAttribute('data-trash-child'),
+        text: el.querySelector('.trash-text')?.textContent ?? '',
+      })),
+    )
+
+  await clickExpand(ids.parent)
+  const kids = await childTexts()
+  assert(
+    kids.length === 2 && kids.some((k) => k.id === ids.child1 && k.text.includes('预览子块一')) && kids.some((k) => k.id === ids.child2),
+    `展开应列两项直接子块：${JSON.stringify(kids)}`,
+  )
+  assert(!kids.some((k) => k.id === ids.grand), '孙块不该在第一层出现（预览是列成员、逐层展开）')
+
+  await clickExpand(ids.child1)
+  const withGrand = await childTexts()
+  assert(withGrand.some((k) => k.id === ids.grand && k.text.includes('预览孙块')), `点子块应展开孙块：${JSON.stringify(withGrand)}`)
+
+  await clickExpand(ids.parent)
+  const collapsed = await childTexts()
+  assert(collapsed.length === 0, `收起根应退场全部子行：${JSON.stringify(collapsed)}`)
+
+  // 收尾：整根永久清除，不留污染
+  await page.evaluate((id) => window.__qua.invoke('core.trash/purge', { ids: id }), ids.parent)
+  await page.waitForTimeout(200)
+
+  await ctx.close()
+  return '整卡一档字号、就地展开列成员、逐层展开/收起、预览不改恢复语义'
+})
+
 await check('T281 快速筛选：新建查询默认不查询；查询块的漏斗写这一张视图的切片（默认看法⇒_defaultFilter）且不动基础条件；中心顶栏的漏斗筛当前这一屏的大纲', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))

@@ -14,6 +14,7 @@ import { type SettingsSection, type SurfaceRef } from '../../core/index.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 import { trashCard, trashScope, type DockContentDeps } from '../../ui/dock/dock-content.ts'
+import { whenDocLoaded } from '../doc-load.ts'
 import { SearchFace, type SearchFaceDeps } from '../../ui/search/search-face.ts'
 import { SettingsFace, type SettingsFaceDeps } from '../../ui/settings/settings-face.ts'
 import { ReaderFace, type ReaderFaceDeps } from '../../ui/reader/reader-face.ts'
@@ -27,6 +28,8 @@ export interface SurfaceDeps {
   renderDocks: () => void
   getChrome: () => Chrome
   /** 回收站清空的确认框（`Layers.confirm`；浮层原语归装配入口，与 toast 同一条理由） */
+  /** 预览展开前补齐子树（与侧槽窗口同一条通用装载口） */
+  ensureDoc: (ids: readonly string[], then: () => void) => void
   confirm: (o: {
     title: string
     body: string
@@ -73,6 +76,11 @@ export function setupSurface(deps: SurfaceDeps) {
     },
     onTrashScope: (s) => {
       trashScope.set(s)
+      deps.renderDocks()
+      refreshIfShown()
+    },
+    loadDoc: (id, then) => deps.ensureDoc([id], whenDocLoaded(deps.kb, id, then)),
+    onTrashToggled: () => {
       deps.renderDocks()
       refreshIfShown()
     },
