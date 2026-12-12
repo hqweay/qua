@@ -6,7 +6,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { markdownDocumentSignal } from '../src/core/markdown/signal.ts'
+import { markdownDocumentSignal, markdownInlineSignal } from '../src/core/markdown/signal.ts'
 
 const yes = (name: string, text: string) =>
   test(`正例：${name}`, () => assert.equal(markdownDocumentSignal(text), true, name))
@@ -35,3 +35,22 @@ no('未闭合的围栏（截断的复制）', '```\ncode_line_one\ncode_line_two
 no('普通散文（行中比较号与负号不是记号）', 'a > b 所以结论成立\n-5 度的天气今天很冷\n正文继续正常书写下去。')
 no('空与纯空白', '  \n\n   ')
 no('单个词', 'hello')
+
+const yesInline = (name: string, text: string) =>
+  test(`行内正例：${name}`, () => assert.equal(markdownInlineSignal(text), true, name))
+const noInline = (name: string, text: string) =>
+  test(`行内反例：${name}`, () => assert.equal(markdownInlineSignal(text), false, name))
+
+yesInline('整段即一枚加粗', '**嘎嘎**')
+yesInline('句中加粗', '这是**加粗**的文字说明在这里。')
+yesInline('删除线成对', '这一行~~先删掉~~再改的内容。')
+yesInline('行内代码成对', '用 `npm install` 安装依赖之后再启动。')
+yesInline('Markdown 链接', '官网 [示例站](https://example.com) 在这里。')
+yesInline('单星斜体成对', '文字 *重点* 二字在这里。')
+yesInline('下划线斜体成对（词界外）', '文字 _重点_ 二字在这里。')
+
+noInline('乘法单星（记号后跟空白不成对）', '结果是 3 * 4 = 12 constants')
+noInline('幂运算双星只有一处不成对', 'value = 2**3')
+noInline('蛇形命名的下划线贴着词', '变量 a_b_c 的值在这里说明。')
+noInline('代码行（模板字面量在代码行里）', 'const s = `hello ${name}`')
+noInline('等号代码行里的一对星号', 'x = a**b**c 这一行是代码')

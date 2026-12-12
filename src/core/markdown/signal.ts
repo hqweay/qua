@@ -62,28 +62,35 @@ function indentLevelOf(line: string): number {
   return Math.floor(width / 2)
 }
 
-/**
- * 纯文本是否构成一篇 Markdown 文档（默认粘贴走结构化导入的路由判据）。
- *
- * 围栏内部的行不计信号（围栏里的 `#` 是代码内容不是标题）；围栏成对本身即成立。
- * 其余准入（任一成立）：信号族 ≥2 且信号行 ≥3；列表行 ≥3；引文行 ≥3；
- * 缩进短语行 ≥3 且层级 ≥2（纯缩进大纲，无标记时它自己成树）。
- */
-export function markdownDocumentSignal(text: string): boolean {
-  if (!text.trim()) return false
-  let fencePair = false
-  let open: Parameters<typeof fenceClosesLine>[1] | null = null
-  let headings = 0
-  let quotes = 0
-  let lists = 0
-  const listLevels = new Set<number>()
-  let indentedPhrases = 0
-  const indentedLevels = new Set<number>()
+interface SignalScan {
+  fencePair: boolean
+  headings: number
+  quotes: number
+  lists: number
+  listLevels: Set<number>
+  indentedPhrases: number
+  indentedLevels: Set<number>
+  /** 围栏之外的非空行（行内判据在同一批行上数，不回头扫围栏内容） */
+  outsideLines: string[]
+}
 
+/** 整段扫一遍：围栏内部的行不计信号（围栏里的 `#` 是代码内容不是标题）。 */
+function scanSignalLines(text: string): SignalScan {
+  const scan: SignalScan = {
+    fencePair: false,
+    headings: 0,
+    quotes: 0,
+    lists: 0,
+    listLevels: new Set(),
+    indentedPhrases: 0,
+    indentedLevels: new Set(),
+    outsideLines: [],
+  }
+  let open: Parameters<typeof fenceClosesLine>[1] | null = null
   for (const raw of text.split(/\r\n|\r|\n/)) {
     if (open) {
       if (fenceClosesLine(raw, open)) {
-        fencePair = true
+        scan.fencePair = true
         open = null
       }
       continue
@@ -95,33 +102,70 @@ export function markdownDocumentSignal(text: string): boolean {
     }
     const line = raw.trimEnd()
     if (!line.trim()) continue
+    scan.outsideLines.push(line)
     if (HEADING_LINE.test(line)) {
-      headings++
+      scan.headings++
       continue
     }
     if (QUOTE_LINE.test(line)) {
-      quotes++
+      scan.quotes++
       continue
     }
-    const list = LIST_LINE.exec(line)
-    if (list) {
-      lists++
-      listLevels.add(indentLevelOf(line))
+    if (LIST_LINE.test(line)) {
+      scan.lists++
+      scan.listLevels.add(indentLevelOf(line))
       continue
     }
     const level = indentLevelOf(line)
     if (level >= 1 && line.trim().length >= 2 && !looksLikeCode(line)) {
-      indentedPhrases++
-      indentedLevels.add(level)
+      scan.indentedPhrases++
+      scan.indentedLevels.add(level)
     }
   }
+  return scan
+}
 
-  if (fencePair) return true
-  const families = [headings > 0, quotes > 0, lists > 0, indentedPhrases > 0].filter(Boolean).length
-  const signalLines = headings + quotes + lists + indentedPhrases
+/**
+ * 纯文本是否构成一篇 Markdown 文档（默认粘贴走结构化导入的路由判据）。
+ *
+ * 围栏成对本身即成立。其余准入（任一成立）：信号族 ≥2 且信号行 ≥3；列表行 ≥3；
+ * 引文行 ≥3；缩进短语行 ≥3 且层级 ≥2（纯缩进大纲，无标记时它自己成树）。
+ */
+export function markdownDocumentSignal(text: string): boolean {
+  if (!text.trim()) return false
+  const scan = scanSignalLines(text)
+  if (scan.fencePair) return true
+  const families = [scan.headings > 0, scan.quotes > 0, scan.lists > 0, scan.indentedPhrases > 0].filter(Boolean).length
+  const signalLines = scan.headings + scan.quotes + scan.lists + scan.indentedPhrases
   if (families >= 2 && signalLines >= 3) return true
-  if (lists >= 3) return true
-  if (quotes >= 3) return true
-  if (indentedPhrases >= 3 && indentedLevels.size >= 2) return true
+  if (scan.lists >= 3) return true
+  if (scan.quotes >= 3) return true
+  if (scan.indentedPhrases >= 3 && scan.indentedLevels.size >= 2) return true
   return false
+}
+
+/**
+ * 行内记号的强信号：成对的强记号（`**…**`、`~~…~~`、行内代码、Markdown 链接、
+ * `*…*`、`_…_`）在粘贴时刻与块信号同理——整段在场、一步可逆。
+ * 单 `*` 的乘法（`3 * 4`，记号后跟空白）与蛇形命名（`a_b_c`，下划线贴着词）不成对，
+ * 由记号两侧的空白／词界判据出局。全行都是代码行形时否决：那段文本作为代码被复制，
+ * 里面的反引号与星号是代码字符不是排版记号。
+ */
+const INLINE_STRONG: readonly RegExp[] = [
+  /\*\*\S(?:[^\n]*?\S)?\*\*/,
+  /~~\S(?:[^\n]*?\S)?~~/,
+  /`[^`\n]+`/,
+  /\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)/,
+  /\*\S(?:[^\n]*?\S)?\*/,
+  /(?<![A-Za-z0-9_])_\S(?:[^\n]*?\S)?_(?![A-Za-z0-9_])/,
+]
+
+/** 纯文本里是否存在行内 Markdown 记号的强信号（块判据不成立时的下一格路由）。 */
+export function markdownInlineSignal(text: string): boolean {
+  if (!text.trim()) return false
+  const { outsideLines } = scanSignalLines(text)
+  if (outsideLines.length === 0) return false
+  if (outsideLines.every((l) => looksLikeCode(l))) return false
+  const body = outsideLines.join('\n')
+  return INLINE_STRONG.some((re) => re.test(body))
 }

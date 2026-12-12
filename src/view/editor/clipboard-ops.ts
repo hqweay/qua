@@ -20,6 +20,8 @@ import {
   isQueryBlock,
   parseMarkdown,
   markdownDocumentSignal,
+  markdownInlineSignal,
+  inlineRunsOf,
   setBlockType,
   type ParsedBlock,
   hasDescendant,
@@ -80,7 +82,7 @@ export class ClipboardOps {
     return { blockId, offset: s?.aOff ?? 0, cut }
   }
 
-  pasteAt(id: string, offset: number, text: string, cut?: { from: number; to: number } | null): void {
+  pasteAt(id: string, offset: number, text: string, cut?: { from: number; to: number } | null, opts?: { inlineMarkdown?: boolean }): void {
     const loc = locate(this.ed.doc, id)
     if (!loc) return
     // 只读行不落内容：调用方可能绕过 `pasteTarget` 直接调这里（命令／测试），判据同一份
@@ -117,8 +119,11 @@ export class ClipboardOps {
     }
     const lines = text.split('\n')
     /** 首行要落进去的那组 run：**光标落点按它的 plain 宽度算**（原子只占 1 格），
-     *  不能拿原始文本长度——`((id))` 记号进来会变成一枚 1 格宽的引用原子。 */
-    const firstLine = this.runsWithRefs(lines[0]!)
+     *  不能拿原始文本长度——`((id))` 记号进来会变成一枚 1 格宽的引用原子。
+     *  行内升级档（默认粘贴的行内强信号）逐行走行内解析；块形行（标题／列表行首）
+     *  在 `inlineRunsForLine` 里退回字面，记号不被吞。 */
+    const lineRuns = (l: string): InlineRun[] => (opts?.inlineMarkdown ? this.inlineRunsForLine(l) : this.runsWithRefs(l))
+    const firstLine = lineRuns(lines[0]!)
     this.ed.beginUndoEntry()
     try {
       if (lines.length === 1) {
@@ -132,7 +137,7 @@ export class ClipboardOps {
         const first = joinRuns(head, firstLine)
         const created: Block[] = []
         for (let i = 1; i < lines.length; i++) {
-          const c = mkBlock(lines[i]!)
+          const c = opts?.inlineMarkdown ? mkBlock(lineRuns(lines[i]!)) : mkBlock(lines[i]!)
           applyDefaultStyle(c, { op: 'paste', current: loc.block, document: this.ed.presentation === 'document' })
           created.push(c)
         }
@@ -295,6 +300,30 @@ export class ClipboardOps {
       label: t ? blockLabel(t, (id) => this.ed.store.find(id)) : undefined,
       ...(anchor ? { anchor } : {}),
     }
+  }
+
+  /**
+   * 一行文本的行内升级：整行按 Markdown 解析，只取段落的行内结果（marks／链接／引用记号
+   * 与整段解析同一份转换）。块形行（标题、列表、引文、围栏、分割线行首）退回字面——
+   * 行内档不许吞掉行首记号，那是块判据的领地，弱信号时它保持原样。
+   */
+  private inlineRunsForLine(line: string): InlineRun[] {
+    if (!line.trim()) return this.runsWithRefs(line)
+    const parsed = parseMarkdown(line)
+    const b = parsed.blocks[0]
+    if (
+      !b ||
+      parsed.blocks.length !== 1 ||
+      b.kind !== undefined ||
+      b.children.length > 0 ||
+      (b.style !== undefined && b.style !== 'p')
+    ) {
+      return this.runsWithRefs(line)
+    }
+    return inlineRunsOf(b.inline, {
+      find: (id) => this.ed.store.find(id),
+      annoQuote: (id) => this.ed.store.index.annos.get(id)?.anno.quote?.exact,
+    })
   }
 
   /**
@@ -462,6 +491,9 @@ export class ClipboardOps {
         const r = this.pasteParsed(parsed.blocks, parsed.unsupported)
         return r.applied ? 'pasted' : 'refused'
       }
+    }
+    if (!refs && text && markdownInlineSignal(text)) {
+      return this.insertBlocksAfter(lastId, text.split('\n').map((l) => mkBlock(this.inlineRunsForLine(l))))
     }
     return this.insertBlocksAfter(lastId, text.split('\n').map((l) => mkBlock(this.runsForPaste(l))))
   }

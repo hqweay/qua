@@ -1358,7 +1358,7 @@ await check('T5f 行内资产：粘贴图片 → 内容寻址入库 → 插在**
   return `粘贴入库 ${r.assets.rows} 条；同字节再贴 ⇒ 仍 ${twice.rows} 条、两枚 run（label 各自保留）`
 })
 
-await check('T5f-md 默认粘贴路由：强信号 Markdown 成树、弱信号留字面、以纯文本粘贴强制字面', async () => {
+await check('T5f-md 默认粘贴路由：强信号 Markdown 成树、弱信号留字面、行内强记号渲染、以纯文本粘贴强制字面', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
   await page.waitForTimeout(300)
@@ -1391,20 +1391,32 @@ await check('T5f-md 默认粘贴路由：强信号 Markdown 成树、弱信号�
     const afterStrong = walk(store.blocks)
     await pasteEvent('# 字面井号乙\n只有这一行带井号，其余是普通散文内容在这里。')
     const afterWeak = walk(store.blocks)
+    await pasteEvent('**行内加粗丁**')
+    const runsAll = []
+    const walkRuns = (bs) => {
+      for (const b of bs ?? []) {
+        if (b.props?._deleted) continue
+        runsAll.push(...(b.content ?? []))
+        walkRuns(b.children)
+      }
+    }
+    walkRuns(store.blocks)
+    const inlineBold = runsAll.some((x) => x.t === 'text' && x.v === '行内加粗丁' && x.marks?.bold === true)
     await navigator.clipboard.writeText('# 强制字面丙\n- 甲项在这里\n- 乙项在这里\n- 丙项在这里')
     const tx = await focusTarget()
     void tx
     await window.__qua.invoke('core.editor/paste-plain', {})
     await new Promise((res) => setTimeout(res, 400))
     const afterPlain = walk(store.blocks)
-    return { afterStrong, afterWeak, afterPlain }
+    return { afterStrong, afterWeak, afterPlain, inlineBold }
   })
   assert(r.afterStrong.some((t) => t === '智能标题甲'), `强信号应去掉井号成标题块：${JSON.stringify(r.afterStrong.slice(0, 12))}`)
   assert(!r.afterStrong.some((t) => t.startsWith('# 智能标题甲')), '强信号不应留下字面井号行')
   assert(r.afterWeak.some((t) => t.startsWith('# 字面井号乙')), `弱信号应保留字面井号行：${JSON.stringify(r.afterWeak.slice(0, 12))}`)
   assert(r.afterPlain.some((t) => t.startsWith('# 强制字面丙')), `以纯文本粘贴应强制字面（去不掉井号）：${JSON.stringify(r.afterPlain.slice(0, 12))}`)
+  assert(r.inlineBold, '行内强记号应渲染进光标所在行（加粗 run 在场、星号不留）')
   await ctx.close()
-  return '强信号成树、弱信号字面、纯文本命令强制字面，三格路由成立'
+  return '强信号成树、弱信号字面、行内强记号渲染、纯文本命令强制字面，四格路由成立'
 })
 
 await check('T5g 行内资产：选文件走隐藏 input；拖入文件被拦住（不产生裸 <img>）', async () => {

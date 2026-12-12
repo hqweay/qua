@@ -24,7 +24,7 @@ import type { VisibleRow } from '../../core/model/tree.ts'
 import type { Content } from '../../core/model/runs.ts'
 import { isCommittedTextInput } from '../../core/infra/ime.ts'
 import { clickModsOf, openActionOf, type ClickMods, type OpenAction } from '../../core/views/open.ts'
-import { isJournalBlock, isPropDefBlock, markdownDocumentSignal } from '../../core/index.ts'
+import { isJournalBlock, isPropDefBlock, markdownDocumentSignal, markdownInlineSignal } from '../../core/index.ts'
 
 import { routeFieldAffordance } from './field-affordance.ts'
 import { caretTargetOf, rowHitByY, rowHitById } from './row-hit.ts'
@@ -196,7 +196,7 @@ export interface EditorBridge {
   /** 触发词被消费掉之后从正文里抹掉（`#查询词`／`@查询词`／`/查询词`） */
   dropTrigger: (id: string) => void
   /** 插入一行纯文本（多行粘贴用）；`cut` 给出同块要替换的区间（区间选中粘贴） */
-  insertPlainText: (id: string, offset: number, text: string, cut?: { from: number; to: number } | null) => void
+  insertPlainText: (id: string, offset: number, text: string, cut?: { from: number; to: number } | null, inlineMarkdown?: boolean) => void
   /**
    * **当前光标落点**（粘贴/选文件时先捕获它，入库回来按它插）。
    *
@@ -960,7 +960,8 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      */
     if (text && markdownDocumentSignal(text) && br.pasteMarkdownText?.(text)) return
     if (!text) return
-    br.insertPlainText(target.blockId, target.offset, text, target.cut)
+    // 行内升级：块信号不成立时再看行内强记号（`**…**` 之类）——渲染留在光标处拼接，不新起块。
+    br.insertPlainText(target.blockId, target.offset, text, target.cut, markdownInlineSignal(text))
   })
 
   /* ── 拖入文件：v1 明确不做，但**必须拦住原生注入** ── */

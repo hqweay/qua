@@ -4038,7 +4038,7 @@ export class BlockEditor {
       onGroupActivate: (key) => this.onGroupToggle?.(key),
       emitTrigger: (id) => this.triggers.emitTrigger(id),
       dropTrigger: (id) => this.triggers.dropTrigger(id),
-      insertPlainText: (id, _off, text, cut) => this.clip.pasteAt(id, _off, text, cut),
+      insertPlainText: (id, _off, text, cut, inlineMarkdown) => this.clip.pasteAt(id, _off, text, cut, inlineMarkdown ? { inlineMarkdown: true } : undefined),
       pasteRefsAt: (target, refs) => this.clip.pasteRefsAt(target, refs),
       pasteIntoSelection: (refs, text, html) => this.clip.pasteIntoSelection(refs, text, html),
       pasteStructuredHtml: (target, html) => this.clip.pasteStructuredHtml(target, html),

@@ -107,6 +107,14 @@ function runsOf(inline: readonly ParsedInline[], deps: ParsedBuildDeps): Run[] {
 }
 
 /**
+ * 一行（一段段落）的行内结果 → runs：粘贴的逐行行内升级与整段解析共用这一份转换，
+ * 不许在编辑层再拼第二份 inline→runs（引用记号与句中 URL 的判据只有这一份）。
+ */
+export function inlineRunsOf(inline: readonly ParsedInline[], deps: ParsedBuildDeps): Run[] {
+  return runsOf(inline, deps)
+}
+
+/**
  * 解析结果是普通描述树：逐节点一块，引文是例外——它落成**行容器**（抬头只带类型，
  * 引文正文是首个子块，每行一块可单独引用），其余子块从第 1 位接起；围栏的正文住
  * `_code` 身体槽、行 `content` 留空（标题语义归编辑面，不在这里再造一份）。
