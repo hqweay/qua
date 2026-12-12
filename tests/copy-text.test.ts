@@ -130,7 +130,8 @@ test('多棵互不相连的选中各自成根，按传入顺序', () => {
   const { root, find, parentOf } = tree()
   const other = mkBlock('另一棵树')
   const withOther = (id: string) => (id === other.id ? other : find(id))
-  assert.equal(outlineOf([other.id, root.id], withOther, parentOf), '- 另一棵树\n- 父块\n  - 子块\n    - 孙块\n  - 兄弟块')
+  // 两棵断开的树是两张列表：mdast 出口在列表之间空一行、第二张换 * 标记（回读仍是同样的块）
+  assert.equal(outlineOf([other.id, root.id], withOther, parentOf), '- 另一棵树\n\n* 父块\n  - 子块\n    - 孙块\n  - 兄弟块')
 })
 
 test('祖先链成环时不死循环', () => {
