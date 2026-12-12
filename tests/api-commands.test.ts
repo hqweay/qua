@@ -98,6 +98,18 @@ test('insert：mode outline 时段落不写 p、document 与缺省保 p；非法
   if (!bad.ok) assert.equal(bad.error.code, 'bad-args')
 })
 
+test('insert：接管到带 p 样式的空页且 mode=outline ⇒ 旧 p 不残留（与粘贴同一归并）', () => {
+  const blankP = mkBlock('', { props: { _aliases: ['空段落页'], _lists: ['page'], _display: 'alias', _style: 'p' } })
+  blankP.id = 'page-blankp'
+  const { cmds, kb } = setup([blankP])
+  const r = cmds.apiInsertMarkdown({ markdown: '正文一段', parent: { alias: '空段落页' }, mode: 'outline' })
+  assert.equal(r.ok, true)
+  if (!r.ok) return
+  assert.deepEqual(r.rootIds, ['page-blankp'], '空页被接管（同一归并路径）')
+  assert.equal(prop(kb.get('page-blankp')!, '_style'), undefined, 'outline 首块无样式 ⇒ 旧 p 删干净')
+  assert.equal(plainText(kb.get('page-blankp')!.content), '正文一段')
+})
+
 test('insert：parent alias 不存在 ⇒ 建页；parent date ⇒ 建 journal 且正文一字未动', () => {
   const { cmds, kb } = setup()
   const r1 = cmds.apiInsertMarkdown({ markdown: 'x', parent: { alias: '新页甲' } })

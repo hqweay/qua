@@ -159,6 +159,19 @@ function blockOf(node: ParsedBlock, deps: ParsedBuildDeps, opts?: ParsedBuildOpt
   return b
 }
 
+/** 接管落点的 props 归并：行样式与首块一致（有则写、无则删），代码槽只抄给了才写，其余目标 props 保留。 */
+export function takeoverProps(target: Block, first: Block): Record<string, unknown> | undefined {
+  const props: Record<string, unknown> = { ...(target.props ?? {}) }
+  for (const k of [STYLE_PROP, START_PROP] as const) {
+    if (first.props?.[k] !== undefined) props[k] = first.props[k]
+    else delete props[k]
+  }
+  for (const k of [CODE_TEXT_PROP, LANG_PROP] as const) {
+    if (first.props?.[k] !== undefined) props[k] = first.props[k]
+  }
+  return Object.keys(props).length > 0 ? props : undefined
+}
+
 /** 整段解析结果 → 森林（根序即解析序；子的插入与落点归调用方的一笔事务） */
 export function blocksOfParsed(parsed: readonly ParsedBlock[], deps: ParsedBuildDeps, opts?: ParsedBuildOpts): Block[] {
   return parsed.map((n) => blockOf(n, deps, opts))

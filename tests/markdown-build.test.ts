@@ -5,7 +5,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseMarkdown } from '../src/core/markdown/parse.ts'
-import { blocksOfParsed } from '../src/core/markdown/build.ts'
+import { blocksOfParsed, takeoverProps } from '../src/core/markdown/build.ts'
 import { blockTypeOf, mkBlock, prop } from '../src/core/model/model.ts'
 import { plainText } from '../src/core/model/runs.ts'
 import { CODE_TYPE, DIVIDER_TYPE, QUOTE_TYPE } from '../src/core/model/types.ts'
@@ -29,6 +29,15 @@ test('段落档：preserve 写 p、outline 不写 _style（标题档位不变）
   const flat = blocksOfParsed(parsed, { find }, { paragraphStyle: 'outline' })
   assert.equal(prop(flat[0]!.children[0]!, '_style'), undefined, 'outline：段落落缺省块')
   assert.equal(prop(flat[0]!, '_style'), 'h', '标题档位在 outline 下不变')
+})
+
+test('接管归并：样式随首块（缺失即删），其余目标 props 保留', () => {
+  const target = mkBlock('', { props: { _style: 'p', _tags: ['x'] } })
+  const head = mkBlock('题', { props: { _style: 'h' } })
+  assert.deepEqual(takeoverProps(target, head), { _style: 'h', _tags: ['x'] })
+  const plain = mkBlock('正文一段')
+  assert.deepEqual(takeoverProps(target, plain), { _tags: ['x'] }, '首块无样式 ⇒ 旧 p 不残留')
+  assert.equal(takeoverProps(mkBlock(''), plain), undefined, '归并为空 ⇒ undefined（调用方删 props）')
 })
 
 test('引文：抬头只带类型，引文正文落成首个子块', () => {

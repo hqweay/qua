@@ -16,6 +16,7 @@ import {
   allChoicesOf,
   blockTypeOf,
   blocksOfParsed,
+  takeoverProps,
   cardinalityOf,
   choicesOf,
   declareField,
@@ -379,7 +380,7 @@ export function apiCommands(d: ApiDeps): Pick<App, 'apiInsertMarkdown' | 'apiFin
         tx.patch(parent.id, (b) => {
           setBlockType(b, blockTypeOf(first))
           writeBlockContent(b, first.content)
-          const props = { ...(b.props ?? {}), ...(first.props ?? {}) }
+          const props = { ...(takeoverProps(b, first) ?? {}) }
           if (tagIds.length > 0) props._tags = [...tagIds]
           for (const sp of storedProps) props[sp.propId] = sp.value
           if (Object.keys(props).length === 0) delete b.props

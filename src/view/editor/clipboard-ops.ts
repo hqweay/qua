@@ -11,12 +11,9 @@ import {
   externalUrlSpans,
   blankRowKind,
   blocksOfParsed,
+  takeoverProps,
   blockTypeOf,
   canWriteText,
-  CODE_TEXT_PROP,
-  LANG_PROP,
-  STYLE_PROP,
-  START_PROP,
   isAutomationBlock,
   isBlankPlaceholder,
   isQueryBlock,
@@ -228,18 +225,9 @@ export class ClipboardOps {
           tx.patch(targetId, (b) => {
             setBlockType(b, blockTypeOf(first))
             writeBlockContent(b, first.content)
-            const props = { ...(b.props ?? {}) }
-            // 接管整行：行样式与首块一致（标题的 h、列表起始数随首块来，首块没有就不留旧行残留）
-            if (first.props?.[STYLE_PROP] !== undefined) props[STYLE_PROP] = first.props[STYLE_PROP]
-            else delete props[STYLE_PROP]
-            if (first.props?.[START_PROP] !== undefined) props[START_PROP] = first.props[START_PROP]
-            else delete props[START_PROP]
-            const code = first.props?.[CODE_TEXT_PROP]
-            if (code !== undefined) props[CODE_TEXT_PROP] = code
-            const lang = first.props?.[LANG_PROP]
-            if (lang !== undefined) props[LANG_PROP] = lang
-            if (Object.keys(props).length === 0) delete b.props
-            else b.props = props
+            const props = takeoverProps(b, first)
+            if (props) b.props = props
+            else delete b.props
           })
           insertForest(first.children, targetId, 0)
           insertForest(forest.slice(1), floc.parent?.id ?? null, floc.index + 1)
