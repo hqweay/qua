@@ -21,6 +21,7 @@ import {
   unstyledDirectChildren,
   dropMove,
   indentMove,
+  listMarkerLabel,
   mkBlock,
   rowMarkerTextOf,
   rowStyleMetaOf,
@@ -234,6 +235,34 @@ test('rowMarkerTextOf：ul 圆点、ol 序号、p ¶、h Hn', () => {
   assert.equal(rowMarkerTextOf({ style: 'h', headingLevel: 0, listNumber: 0 }), 'H1', '级别至少 1')
   assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 0 }), undefined, '拿不到序号时退回圆点')
   assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 4, listPath: [] }), '4.', '空路径回落段内序号')
+})
+
+test('listMarkerLabel：祖先段与叶子分开，超长路径前置省略', () => {
+  assert.deepEqual(listMarkerLabel([1]), { text: '1.', full: '1.' })
+  assert.deepEqual(listMarkerLabel([3, 2]), { prefix: '3.', text: '2.', full: '3.2.' })
+  assert.deepEqual(listMarkerLabel([1, 2, 3]), { prefix: '1.2.', text: '3.', full: '1.2.3.' })
+
+  const eight = [1, 1, 1, 1, 1, 1, 1, 1]
+  assert.deepEqual(listMarkerLabel(eight), {
+    prefix: '1.1.1.1.1.1.1.',
+    text: '1.',
+    full: '1.1.1.1.1.1.1.1.',
+  })
+
+  const ten = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+  const elided = listMarkerLabel(ten)
+  assert.equal(elided.prefix, undefined)
+  assert.equal(elided.text, '…1.1.1.', '省略前缀，叶子与最后两段保留')
+  assert.equal(elided.full, '1.1.1.1.1.1.1.1.1.1.', '完整路径留给提示')
+  assert.equal(
+    rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 1, listPath: ten }),
+    '…1.1.1.',
+  )
+  assert.deepEqual(
+    listMarkerLabel([1e18]),
+    { text: '1000000000000000000.', full: '1000000000000000000.' },
+    '单段没有可省的前缀，不伪造省略',
+  )
 })
 
 test('docModeOf：缺省关，只有显式 true 才开', () => {

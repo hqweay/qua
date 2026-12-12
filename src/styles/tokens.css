@@ -70,6 +70,9 @@
   /* 表面：三档底色 ＋ 窗口底 */
   --ui-surface: var(--c-n-0);
   --ui-surface-raised: var(--c-n-0);
+  /* 行所在表面的底色：块标文字压过导轨时，用这一色在字形周围羽化；
+     宿主换了底色（沉下去的挂载区/内嵌查询）覆盖这一格即可 */
+  --row-surface: var(--ui-surface);
   /* 侧槽的托盘底也取这一档：槽是沉下去的纸，卡片靠 raised 浮起来。 */
   --ui-surface-sunken: var(--c-n-100);
   --ui-canvas: var(--c-n-200);
