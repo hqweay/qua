@@ -218,70 +218,29 @@ export interface RowStyleMeta {
   style: BlockStyle
   /** 标题的派生级别（1 起；非标题为 0） */
   headingLevel: number
-  /** 有序列表的现算序号（非 `ol` 为 0）；`ol` 时是最后一段 */
+  /** 有序列表的现算序号（非 `ol` 为 0）；gutter 只写这一段（同级序号） */
   listNumber: number
   /**
-   * **层级序号**：`ol` 祖先的序号链 ＋ 自己的序号（非 `ol` 不出现）。
-   * 顶层 `[3]`、嵌套 `[1, 2]`——gutter 里写 `3.`／`1.2.`，不落盘。
+   * **完整层级路径**：`ol` 祖先的序号链 ＋ 自己（非 `ol` 不出现）。
+   * **不常驻 gutter**：缩进与导轨已经画出层级；路径只在需要时读（悬停提示/引用）。
    */
   listPath?: readonly number[]
 }
 
-/** 层级编号在 gutter 里的显示形状：祖先段与叶子分开排版，超长时前置省略 */
-export interface ListMarkerLabel {
-  /** 祖先段（含每段后的点；顶层没有） */
-  prefix?: string
-  /** 叶子段（含尾点）；被省略时带前置 `…` */
-  text: string
-  /** 完整路径（含尾点）；被省略时给提示用 */
-  full: string
-}
-
 /**
- * **编号能长多长**：行给横向空间按每级 `indent`（24px）长，路径按每级 ~11–18px 长
- * ⇒ 正常的 1–2 位段在缩进栈里永远装得下；只有 4 位以上的段才会撞到行左界。
- * 撞上时前置省略：叶子与最后两段永远可见——编号是位置，不是可以随便截断的装饰。
- */
-const LIST_LABEL_FULL_MAX = 18
-
-export function listMarkerLabel(path: readonly number[]): ListMarkerLabel {
-  const full = `${path.join('.')}.`
-  if (path.length > 1 && full.length > LIST_LABEL_FULL_MAX) {
-    return { text: `…${path.slice(-3).join('.')}.`, full }
-  }
-  if (path.length > 1) {
-    return {
-      prefix: `${path.slice(0, -1).join('.')}.`,
-      text: `${path[path.length - 1]!}.`,
-      full,
-    }
-  }
-  return { text: full, full }
-}
-
-/**
- * **gutter 里那个槽写什么**：`ul` 用圆点（不写文字）、`ol` 写层级序号、`p` 写段落记号、
+ * **gutter 里那个槽写什么**：`ul` 用圆点（不写文字）、`ol` 写同级序号、`p` 写段落记号、
  * `h` 写派生级别 `H1`…`H6`。
  *
- * 有序列表按缩进派生层级编号：顶层 `1.`，嵌套 `1.1.`、`1.2.`——编号不落盘，
- * 由 `listPath`（`ol` 祖先序号链 ＋ 自己）现算。只拼 `ol` 祖先：中间夹项目符号／
- * 段落时，层级仍按「最近的有序祖先」接下去，不会因为夹层跳号。
+ * 有序列表**只写叶子序号**：层级已经由缩进和导轨画出，再写 `1.1.2.3` 是把树抄第二遍，
+ * 路径会随深度无限变长并与导轨抢位。完整路径（`listPath`）只在需要时读——悬停提示。
  *
  * 这是**大纲的行样式图例**：段落与项目符号靠 `¶`/`•` 分开，标题级别常显，
  * 用户不用打开菜单也能看到「级别由位置派生」。`undefined` ＝ 画默认圆点。
  */
-export function rowMarkerTextOf(
-  meta: Pick<RowStyleMeta, 'style' | 'headingLevel' | 'listNumber' | 'listPath'>,
-): string | undefined {
+export function rowMarkerTextOf(meta: Pick<RowStyleMeta, 'style' | 'headingLevel' | 'listNumber'>): string | undefined {
   switch (meta.style) {
-    case 'ol': {
-      const path = meta.listPath && meta.listPath.length > 0
-        ? meta.listPath
-        : meta.listNumber > 0 ? [meta.listNumber] : []
-      if (path.length === 0) return undefined
-      const label = listMarkerLabel(path)
-      return `${label.prefix ?? ''}${label.text}`
-    }
+    case 'ol':
+      return meta.listNumber > 0 ? `${meta.listNumber}.` : undefined
     case 'p':
       return '¶'
     case 'h':

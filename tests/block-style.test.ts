@@ -21,7 +21,6 @@ import {
   unstyledDirectChildren,
   dropMove,
   indentMove,
-  listMarkerLabel,
   mkBlock,
   rowMarkerTextOf,
   rowStyleMetaOf,
@@ -139,7 +138,7 @@ test('visibleRows：标题级别按标题祖先数派生，编号按同级连续
   assert.deepEqual(at(ol4.id).listPath, [1])
 })
 
-test('visibleRows：嵌套 ol 按缩进派生层级编号（1.1），只拼 ol 祖先', () => {
+test('visibleRows：嵌套 ol 派生完整层级路径（供悬停提示），只拼 ol 祖先', () => {
   const one = styled('一', 'ol')
   const oneOne = styled('1.1', 'ol')
   const oneTwo = styled('1.2', 'ol')
@@ -225,44 +224,25 @@ test('rowStyleMetaOf：嵌套层级编号与先序结果一致', () => {
   assert.deepEqual(rowStyleMetaOf(doc, twoOne.id)?.listPath, row.listPath)
 })
 
-test('rowMarkerTextOf：ul 圆点、ol 序号、p ¶、h Hn', () => {
+test('rowMarkerTextOf：ul 圆点、ol 同级序号、p ¶、h Hn', () => {
   assert.equal(rowMarkerTextOf({ style: 'ul', headingLevel: 0, listNumber: 0 }), undefined)
   assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 3 }), '3.')
-  assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 1, listPath: [1, 2] }), '1.2.')
-  assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 1, listPath: [1, 1, 1] }), '1.1.1.')
+  assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 1 }), '1.')
+  assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 12 }), '12.')
   assert.equal(rowMarkerTextOf({ style: 'p', headingLevel: 0, listNumber: 0 }), '¶')
   assert.equal(rowMarkerTextOf({ style: 'h', headingLevel: 2, listNumber: 0 }), 'H2')
   assert.equal(rowMarkerTextOf({ style: 'h', headingLevel: 0, listNumber: 0 }), 'H1', '级别至少 1')
   assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 0 }), undefined, '拿不到序号时退回圆点')
-  assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 4, listPath: [] }), '4.', '空路径回落段内序号')
 })
 
-test('listMarkerLabel：祖先段与叶子分开，超长路径前置省略', () => {
-  assert.deepEqual(listMarkerLabel([1]), { text: '1.', full: '1.' })
-  assert.deepEqual(listMarkerLabel([3, 2]), { prefix: '3.', text: '2.', full: '3.2.' })
-  assert.deepEqual(listMarkerLabel([1, 2, 3]), { prefix: '1.2.', text: '3.', full: '1.2.3.' })
-
-  const eight = [1, 1, 1, 1, 1, 1, 1, 1]
-  assert.deepEqual(listMarkerLabel(eight), {
-    prefix: '1.1.1.1.1.1.1.',
-    text: '1.',
-    full: '1.1.1.1.1.1.1.1.',
-  })
-
-  const ten = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
-  const elided = listMarkerLabel(ten)
-  assert.equal(elided.prefix, undefined)
-  assert.equal(elided.text, '…1.1.1.', '省略前缀，叶子与最后两段保留')
-  assert.equal(elided.full, '1.1.1.1.1.1.1.1.1.1.', '完整路径留给提示')
-  assert.equal(
-    rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: 1, listPath: ten }),
-    '…1.1.1.',
-  )
-  assert.deepEqual(
-    listMarkerLabel([1e18]),
-    { text: '1000000000000000000.', full: '1000000000000000000.' },
-    '单段没有可省的前缀，不伪造省略',
-  )
+test('gutter 只写同级序号：完整路径留在 listPath，按需读', () => {
+  const parent = styled('父', 'ol')
+  const child = styled('子', 'ol')
+  parent.children = [child]
+  const rows = visibleRows(docOf([parent]))
+  const at = (id: string) => rows.find((r) => r.block.id === id)!
+  assert.equal(rowMarkerTextOf({ style: 'ol', headingLevel: 0, listNumber: at(child.id).listNumber ?? 0 }), '1.')
+  assert.deepEqual(at(child.id).listPath, [1, 1], '路径仍在，但不进 gutter')
 })
 
 test('docModeOf：缺省关，只有显式 true 才开', () => {

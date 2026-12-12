@@ -41,7 +41,6 @@ import {
   propKindOf,
   journalDate,
   journalDateLabel,
-  listMarkerLabel,
   mergeTagOrder,
   primaryAliasOf,
   prop,
@@ -1053,12 +1052,7 @@ export function makeBlockEl(
       : rawHeadingLevel
   const listNumber = rowStyle === 'ol' ? r.listNumber : undefined
   const listPath = rowStyle === 'ol' ? r.listPath : undefined
-  const listLabel = listPath && listPath.length > 0 ? listMarkerLabel(listPath) : null
-  const markerText = listLabel
-    ? listLabel.text
-    : rowMarkerTextOf({ style: rowStyle, headingLevel, listNumber: listNumber ?? 0, listPath })
-  const markerElided =
-    listLabel !== null && `${listLabel.prefix ?? ''}${listLabel.text}` !== listLabel.full
+  const markerText = rowMarkerTextOf({ style: rowStyle, headingLevel, listNumber: listNumber ?? 0 })
   const folded = opts.folded?.[b.id] === true
   /**
    * **身体自己收起来了没有**（第二张表 `bodyFolded`）。
@@ -1505,17 +1499,14 @@ export function makeBlockEl(
       handle: true,
       // 行样式图例：ol 序号／p ¶／h Hn；ul 不给文字（默认圆点）
       ...(markerText !== undefined ? { markerText } : {}),
-      // 祖先段另排一档：路径是上下文，叶子是当前位置
-      ...(listLabel?.prefix ? { markerTextPrefix: listLabel.prefix } : {}),
-      // 编号右缘贴正文制表位；横向余量由行宽封顶（叶子永远在右端）
-      ...(rowStyle === 'ol' ? { markerTextEnd: true, markerNumber: true } : {}),
-      // 行上方有祖先导轨：编号压在线之上，导轨在字形处让位
-      ...(markerText !== undefined && r.depth > 0 ? { markerHalo: true } : {}),
+      // 编号右缘贴正文制表位（多位数也不推进正文）
+      ...(rowStyle === 'ol' ? { markerTextEnd: true } : {}),
       // 投影行：脸取源（宿主块只是「谁的又一次露面」），见 `marker.ts` 的 `source`
       ...(embedChrome === 'sourceMarker' && embedRes?.status === 'ok' ? { source: embedRes.target } : {}),
     })
-    if (markerElided && listLabel) {
-      marker.dataset.tip = `${listLabel.full} · ${t('ui.block.focusHint')}`
+    // 层级不常驻：gutter 只写同级序号，完整路径在悬停/聚焦时按需给出
+    if (listPath && listPath.length > 1) {
+      marker.dataset.tip = `${listPath.join('.')}. · ${t('ui.block.focusHint')}`
     }
     left.appendChild(marker)
   }

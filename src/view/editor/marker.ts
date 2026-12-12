@@ -52,15 +52,9 @@ export interface MarkerOpts {
    * 编号是这一行在兄弟里的位置，比脸更该常驻。
    */
   markerText?: string
-  /** 祖先段（路径前缀）：小一档、退一级灰；与 `markerText` 一起读作 `1.1.2.` */
-  markerTextPrefix?: string
-  /** 有序编号：右缘贴正文制表位、横向余量按行宽封顶（叶子永远可见） */
-  markerNumber?: boolean
-  /** 行上方有祖先导轨：字形用宿主表面色羽化，导轨在编号后让位 */
-  markerHalo?: boolean
   /**
-   * **文字右对齐**：层级序号（`1.1.`／`1.1.1.`）比块标槽宽，右对齐让文字向左侧的
-   * 缩进空间生长，末尾句点不进正文；普通 `1.`／`¶`／`H2` 居中即可。
+   * **文字右对齐**：编号右缘贴正文起点（制表位），多位数也不会把句点推进正文；
+   * 普通 `¶`／`H2` 居中即可。
    */
   markerTextEnd?: boolean
 }
@@ -87,22 +81,11 @@ export function buildMarker(b: Block, o: MarkerOpts): HTMLElement {
    */
   if (o.markerText !== undefined) {
     marker.classList.add('marker-text')
-    if (o.markerNumber === true) marker.classList.add('marker-num')
-    if (o.markerHalo === true) marker.classList.add('marker-halo')
     if (o.markerTextEnd === true) marker.classList.add('marker-text-end')
-    const label = document.createElement('span')
-    label.className = 'marker-label'
-    if (o.markerTextPrefix !== undefined) {
-      const prefix = document.createElement('span')
-      prefix.className = 'marker-mark marker-mark-ancestor'
-      prefix.textContent = o.markerTextPrefix
-      label.appendChild(prefix)
-    }
     const text = document.createElement('span')
     text.className = 'marker-mark'
     text.textContent = o.markerText
-    label.appendChild(text)
-    marker.appendChild(label)
+    marker.appendChild(text)
     const idc = colorOfByFind(b, o.find)
     const dot = identityDotColor(idc)
     if (dot !== undefined) marker.style.setProperty('--identity-c', dot)

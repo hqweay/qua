@@ -582,48 +582,12 @@
   transition: opacity 120ms ease;
 }
 /*
- * **编号的制表位与余量**：右缘永远贴正文起点（右对齐），向左可以占满整个缩进栈。
- * 行给的空间按 `indent`/级长、路径按 ~11–18px/级长 ⇒ 正常 1–2 位段永远装得下；
- * 4 位以上的段才撞到行左界。盒子按行宽封顶、从左侧裁，叶子在右端永远可见。
- * `pointer-events: none`：空盒子不吃导轨的点击；数字本身仍可聚焦这一行。
+ * **编号右缘贴正文制表位**：`1.`／`10.`／`100.` 的句点落在同一条竖线上。
+ * gutter 只写同级序号（层级由缩进与导轨承担）⇒ 编号始终在块标槽附近，
+ * 不进入缩进栈、不与祖先导轨抢位，也就不需要裁切或羽化。
  */
 .marker.marker-text-end {
   justify-content: flex-end;
-}
-.marker-label {
-  display: inline-flex;
-  align-items: baseline;
-  justify-content: flex-end;
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-.marker.marker-num .marker-label {
-  width: calc(
-    var(--ui-blk-gutter) + var(--depth, 0) * var(--ui-indent) + var(--ui-marker-slot)
-  );
-  pointer-events: none;
-  overflow: clip;
-  overflow-clip-margin: 2px;
-}
-.marker.marker-num .marker-label > .marker-mark {
-  pointer-events: auto;
-}
-/* 祖先段是路径、不是当前位置：小一档、退到三级灰；叶子保持身份色 */
-.marker.marker-num .marker-mark-ancestor {
-  font-size: var(--ui-fs-2xs);
-  color: var(--ui-text-tertiary);
-}
-/*
- * **编号压在线之上**：字形周围用宿主表面色羽化 ⇒ 导轨读作在字后让位，
- * 而不是一条线穿过数字。只在本行上方真有祖先导轨时挂（`marker-halo`）。
- */
-.marker.marker-halo .marker-mark {
-  text-shadow:
-    1px 0 0 var(--row-surface),
-    -1px 0 0 var(--row-surface),
-    0 1px 0 var(--row-surface),
-    0 -1px 0 var(--row-surface),
-    0 0 2px var(--row-surface);
 }
 /* 标题级别是结构信号：比段落记号再重一档，仍与正文同一条基线 */
 .blk[data-style='h'] .marker.marker-text .marker-mark {
@@ -3269,7 +3233,6 @@
   margin-top: 0;
   padding: var(--ui-gap-2) var(--ui-gap-3);
   background: var(--ui-surface-sunken);
-  --row-surface: var(--ui-surface-sunken);
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-md);
   display: flex;
@@ -3356,7 +3319,6 @@
   margin-inline: var(--ui-blk-gutter) 0;
   padding: var(--ui-gap-3);
   background: var(--ui-surface-sunken);
-  --row-surface: var(--ui-surface-sunken);
   /* 挂载区是正文里的一段 chrome，不是卡片：边界由底色差与竖线对齐承担，不另画框。 */
   border-radius: var(--ui-radius-sm);
   font-size: var(--ui-fs-sm);
@@ -4390,7 +4352,6 @@
 .embed-panel {
   padding: var(--ui-gap-2) var(--ui-gap-3);
   background: var(--ui-surface-sunken);
-  --row-surface: var(--ui-surface-sunken);
   border: 1px solid var(--ui-border-subtle);
   border-radius: var(--ui-radius-md);
 }
