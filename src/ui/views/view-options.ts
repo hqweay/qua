@@ -189,6 +189,13 @@ export class ViewOptionsPanel {
               ratio: patch.coverRatio,
             })
           }
+          if (patch.title !== undefined) {
+            deps.invoke('core.view/set-gallery-title', {
+              owner: deps.owner,
+              viewId: deps.viewId(),
+              title: patch.title ? 'show' : 'hide',
+            })
+          }
         },
       },
       refresh: () => this.refresh(),

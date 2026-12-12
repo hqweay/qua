@@ -43111,6 +43111,8 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
       cover: Boolean(image?.querySelector('.vcard-cover-img')),
       src: image?.querySelector('.vcard-cover-img')?.getAttribute('src') ?? '',
       title: image?.querySelector('.vcard-title')?.textContent ?? '',
+      titled: document.querySelectorAll('.vcard-gallery .vcard-title').length,
+      summary: Boolean(image?.querySelector('.vcard-summary')),
     }
   }, { imgId })
   assert(face.preset === 'gallery', `preset 要落到根上（CSS/断言都读它）：${JSON.stringify(face)}`)
@@ -43118,7 +43120,35 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   assert(face.rows === 0 && face.editor === 0, `画廊卡不画块的行、不挂编辑器：${JSON.stringify(face)}`)
   assert(face.cover && face.src !== '', `图片块的脸＝身体那张图（封面）：${JSON.stringify(face)}`)
   assert(face.covers === face.count, `开着封面时每张卡都占住封面位（没有图也不塌）：${JSON.stringify(face)}`)
-  assert(face.title !== '', `画廊卡要画名字：${JSON.stringify(face)}`)
+  assert(face.title === '', `图片块有封面且无说明时不画标题行（不补「未命名图片」）：${JSON.stringify(face)}`)
+  assert(face.titled > 0, `有作者字的普通记录卡标题照常画：${JSON.stringify(face)}`)
+  assert(face.summary === false, `没标题没属性时摘要整格不挂（不留底部空白带）：${JSON.stringify(face)}`)
+
+  // 原比例：固定卡宽、盒高按像素尺寸，且整图 contain 不裁（所有比例同一条不裁规则）
+  await page.evaluate(
+    ({ ownerId, viewId }) =>
+      window.__qua.invoke('core.view/set-cover-ratio', { owner: { kind: 'block', blockId: ownerId }, viewId, ratio: 'native' }),
+    { ownerId: anchor.pageId, viewId: added },
+  )
+  await page.waitForTimeout(500)
+  const native = await page.evaluate((id) => {
+    const img = document.querySelector(`.vcard-gallery[data-block-id="${id}"] .vcard-cover-img`)
+    const box = document.querySelector(`.vcard-gallery[data-block-id="${id}"] .vcard-cover`)
+    return { fit: img ? getComputedStyle(img).objectFit : '', ratio: box?.style.aspectRatio ?? '' }
+  }, imgId)
+  assert(native.fit === 'contain', `原比例应整图 contain 不裁剪：${JSON.stringify(native)}`)
+  assert(native.ratio !== '', `原比例盒高应按资产像素尺寸定：${JSON.stringify(native)}`)
+  await page.evaluate(
+    ({ ownerId, viewId }) =>
+      window.__qua.invoke('core.view/set-cover-ratio', { owner: { kind: 'block', blockId: ownerId }, viewId, ratio: '16:9' }),
+    { ownerId: anchor.pageId, viewId: added },
+  )
+  await page.waitForTimeout(450)
+  const fixedFit = await page.evaluate(
+    (id) => getComputedStyle(document.querySelector(`.vcard-gallery[data-block-id="${id}"] .vcard-cover-img`)).objectFit,
+    imgId,
+  )
+  assert(fixedFit === 'contain', `固定比例档同样整图不裁：${fixedFit}`)
 
   /**
    * v1 分组沿用列：同一个卡面，有 `groupBy` 就是看板列（不是段头网格）。
@@ -43280,6 +43310,31 @@ await check('T386 画廊卡：封面＋标题＋选定属性，点卡打开不�
   await page.waitForTimeout(450)
   const noCover = await page.evaluate(() => document.querySelectorAll('.vcard-gallery > .vcard-cover').length)
   assert(noCover === 0, `不要封面＝纯文字卡（不留空位）：${noCover}`)
+
+  // 标题开关（面板分段按钮）：隐藏 ⇒ 标题行整行消失（干净画廊）；开回 ⇒ 兜底脸回来（此时无封面，标题是唯一的脸）
+  await page.locator('.queryview-options').first().click()
+  await page.waitForSelector('.queryview-optionspanel [data-gallery-title="show"]', { timeout: 4000 })
+  const titleSeg = await page.evaluate(() => ({
+    show: document.querySelector('[data-gallery-title="show"]')?.getAttribute('data-active') ?? '',
+    hide: document.querySelector('[data-gallery-title="hide"]')?.getAttribute('data-active') ?? '',
+  }))
+  assert(titleSeg.show === '1', `标题开关默认在「显示标题」：${JSON.stringify(titleSeg)}`)
+  await page.locator('.queryview-optionspanel [data-gallery-title="hide"]').click()
+  await page.waitForTimeout(450)
+  const hiddenTitle = await page.evaluate(
+    (id) => document.querySelector(`.vcard-gallery[data-block-id="${id}"] .vcard-title`)?.textContent ?? null,
+    imgId,
+  )
+  assert(hiddenTitle === null, `隐藏标题后标题行应整行不在：${hiddenTitle}`)
+  await page.locator('.queryview-optionspanel [data-gallery-title="show"]').click()
+  await page.waitForTimeout(450)
+  const shownTitle = await page.evaluate(
+    (id) => document.querySelector(`.vcard-gallery[data-block-id="${id}"] .vcard-title`)?.textContent ?? '',
+    imgId,
+  )
+  assert(shownTitle === '未命名图片', `开回标题且无封面时兜底脸应回来：${shownTitle}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
 
   /**
    * A：点属性 ⇒ 属性抽屉聚焦那一栏，不离开画廊（不打开块、不挂编辑器）。

@@ -1166,14 +1166,22 @@ button.queryview-chip:hover {
 .vcards[data-cover-ratio='1:1'] .vcard-gallery .vcard-cover {
   aspect-ratio: 1 / 1;
 }
-/* 原比例＝每张卡自己的高度：网格跟着变成参差（这正是它要的效果，不是没对齐） */
+/*
+ * 原比例＝固定卡宽、每张卡自己高度：宽度是版式的单位（每行几张、size 档位都按宽算），
+ * 高度跟着图走；网格行随之参差（记录序即阅读序，不为对齐改走列序）。
+ */
 .vcards[data-layout='grid'][data-cover-ratio='native'] {
   align-items: start;
 }
+/*
+ * 封面永远整图、不裁：封面是记录本身（或它选定的那张图），裁掉头尾等于在卡面上
+ * 改动记录。比例档只管格子形状（16:9／4:3／1:1 改盒高、native 按像素尺寸定盒高，
+ * 极端比例夹值防撑爆行）；余量留在 sunken 底上，与空封面位同一副读法。
+ */
 .vcard-gallery .vcard-cover-img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
 }
 .vcard-gallery .vcard-summary {
   display: flex;

@@ -34,6 +34,7 @@ import {
   toggleChildrenCollapsed,
   typeDeclOf,
   blockLabel,
+  blockSummary,
   isDerivedGroupKey,
   openActionOf,
   sortRecords,
@@ -272,7 +273,7 @@ export class ViewCards {
       return `block:${view?.cards?.size ?? 'm'}:${cols}:${view?.cards?.showEmpty === true}:${display}`
     }
     const g = view?.cards?.gallery
-    return `gallery:${g?.cover ?? 'own'}:${g?.coverProp ?? ''}:${g?.coverRatio ?? '16:9'}:${cols}:${display}`
+    return `gallery:${g?.cover ?? 'own'}:${g?.coverProp ?? ''}:${g?.coverRatio ?? '16:9'}:${g?.title === false ? 'notitle' : 'title'}:${cols}:${display}`
   }
 
   /** 这一张看法画的是画廊卡吗（缺省＝块卡） */
@@ -564,15 +565,24 @@ export class ViewCards {
     if (this.isGallery(view)) {
       for (const el of cards) {
         const r = byId.get(el.dataset.blockId ?? '')!
-        const summary = el.querySelector<HTMLElement>(':scope > .vcard-summary')
-        if (!summary) return false
         const fresh = this.galleryPropsOf(r, view)
-        const old = summary.querySelector<HTMLElement>(':scope > .vcard-props')
+        let summary = el.querySelector<HTMLElement>(':scope > .vcard-summary')
+        const old = summary?.querySelector<HTMLElement>(':scope > .vcard-props') ?? null
         if (fresh.childElementCount > 0) {
+          // 摘要可能整格缺席（之前标题与属性都没有）⇒ 补挂一格，与首画同一副形状
+          if (!summary) {
+            summary = document.createElement('div')
+            summary.className = 'vcard-summary'
+            const corner = el.querySelector<HTMLElement>(':scope > .vcard-corner')
+            if (corner) el.insertBefore(summary, corner)
+            else el.appendChild(summary)
+          }
           if (old) old.replaceWith(fresh)
           else summary.appendChild(fresh)
         } else {
           old?.remove()
+          // 只剩空摘要 ⇒ 整格摘掉，与首画「没东西不占位」同一条不变量
+          if (summary && summary.childElementCount === 0) summary.remove()
         }
       }
       return true
@@ -1141,10 +1151,21 @@ export class ViewCards {
 
     const summary = document.createElement('div')
     summary.className = 'vcard-summary'
-    const title = document.createElement('div')
-    title.className = 'vcard-title'
-    title.textContent = blockLabel(r.block, this.kbFind)
-    summary.appendChild(title)
+    /**
+     * 封面就是脸时，标题行只画作者写的字：没有说明的图块不补一句
+     * 「未命名图片」——整屏卡都挂同一句、没有区分信息（与展开态名字行
+     * 不占位同一条判据，见 `nameRowHidden`）。没有图可看的卡（没封面／
+     * 纯文字卡／字节还没到）才退回 `blockLabel` 的兜底脸。
+     * 视图配了隐藏标题（`gallery.title === false`）则恒不画——干净画廊，
+     * 连作者说明一起藏。
+     */
+    const titleText = blockSummary(r.block, this.kbFind)
+    if (view?.cards?.gallery?.title !== false && (titleText !== '' || !cover?.querySelector('.vcard-cover-img'))) {
+      const title = document.createElement('div')
+      title.className = 'vcard-title'
+      title.textContent = titleText !== '' ? titleText : blockLabel(r.block, this.kbFind)
+      summary.appendChild(title)
+    }
 
     /**
      * 属性：值走 `fieldRowText`（与块下属性行同一个格式化点）。点击整行 ⇒ 打开属性抽屉
@@ -1157,7 +1178,8 @@ export class ViewCards {
      */
     const props = this.galleryPropsOf(r, view)
     if (props.childElementCount > 0) summary.appendChild(props)
-    card.appendChild(summary)
+    // 标题与属性都没有 ⇒ 摘要整格不挂：空摘要的 padding/flex 只剩一条空白带
+    if (summary.childElementCount > 0) card.appendChild(summary)
 
     const corner = this.corner(r, o)
     if (corner) card.appendChild(corner)

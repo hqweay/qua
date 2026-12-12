@@ -1186,6 +1186,8 @@ export interface App {
   viewSetGalleryCoverProp(owner: ViewOwnerRef, viewId: string, propId: string): boolean
   /** 画廊封面比例（`16:9` 缺省／`4:3`／`1:1`／`native`）。只对 cards 视图有意义 */
   viewSetGalleryCoverRatio(owner: ViewOwnerRef, viewId: string, ratio: CoverRatio): boolean
+  /** 画廊标题行（`true` 缺省显示／`false` 隐藏）。只对 cards 视图有意义 */
+  viewSetGalleryTitle(owner: ViewOwnerRef, viewId: string, show: boolean): boolean
   /**
    * 写一张视图的**切片**：与源的基础条件 AND 叠加（不替换），`null` ＝ 清掉。
    *

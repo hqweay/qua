@@ -49,6 +49,7 @@ import {
   withGalleryCover,
   withGalleryCoverProp,
   withGalleryCoverRatio,
+  withGalleryTitle,
   type Block,
   type CardsPreset,
   type ListSort,
@@ -130,6 +131,7 @@ export function viewConfigCommands(
   | 'viewSetGalleryCover'
   | 'viewSetGalleryCoverProp'
   | 'viewSetGalleryCoverRatio'
+  | 'viewSetGalleryTitle'
   | 'setViewFilter'
   | 'setViewPaths'
   | 'setQuerySpec'
@@ -543,6 +545,17 @@ export function viewConfigCommands(
       const view = resolveView(data, viewId)
       if (!view || view.kind !== 'cards') return false
       d.owners.write(owner, { views: upsertView(data.views, withGalleryCoverRatio(view, ratio)) })
+      reveal(owner)
+      return true
+    },
+
+    /** 画廊标题行：`true`（缺省显示，删键）／`false`（隐藏，只落 false） */
+    viewSetGalleryTitle: (owner, viewId, show) => {
+      const data = d.owners.read(owner)
+      if (!data) return false
+      const view = resolveView(data, viewId)
+      if (!view || view.kind !== 'cards') return false
+      d.owners.write(owner, { views: upsertView(data.views, withGalleryTitle(view, show)) })
       reveal(owner)
       return true
     },

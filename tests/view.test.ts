@@ -70,6 +70,7 @@ import {
   withGalleryCover,
   withGalleryCoverProp,
   withGalleryCoverRatio,
+  withGalleryTitle,
   coverAssetOf,
   withListSort,
   withSort,
@@ -1018,6 +1019,22 @@ test('画廊 preset：同一 kind 换卡面；逐项收合法值、缺省不落�
   view = withGalleryCover(view, 'own')
   assert.deepEqual(view.cards, { preset: 'gallery' }, '回到缺省就删键，不留同义值')
   assert.deepEqual(withCardsPreset(view, 'block').cards, undefined, '块卡是缺省：preset 与空配置一起删')
+
+  // 标题位：只认 false 落盘（true 与没配同义，旧的字符串键已在上面用例丢弃）
+  const [noTitle] = canonicalViews(
+    [{ id: 't', kind: 'cards', cards: { preset: 'gallery', gallery: { title: false } } }],
+    child,
+  )
+  assert.deepEqual(noTitle!.cards, { preset: 'gallery', gallery: { title: false } }, '隐藏标题落盘')
+  const [badTitle] = canonicalViews(
+    [{ id: 't2', kind: 'cards', cards: { preset: 'gallery', gallery: { title: true } } }],
+    child,
+  )
+  assert.deepEqual(badTitle!.cards, { preset: 'gallery' }, '显示标题是缺省，不落盘')
+  view = withGalleryTitle(view, false)
+  assert.deepEqual(view.cards, { preset: 'gallery', gallery: { title: false } })
+  view = withGalleryTitle(view, true)
+  assert.deepEqual(view.cards, { preset: 'gallery' }, '开回显示就删键，回缺省')
 })
 
 test('封面判据：身体槽 → 行内首图；钉了栏只认那一栏，空栏不回退', () => {

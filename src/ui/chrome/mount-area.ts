@@ -2179,6 +2179,10 @@ export class MountArea {
           if (patch.coverRatio !== undefined) {
             gallery.coverRatio = patch.coverRatio as NonNullable<typeof gallery.coverRatio>
           }
+          if (patch.title !== undefined) {
+            if (patch.title) delete gallery.title
+            else gallery.title = false
+          }
           if (Object.keys(gallery).length > 0) cards.gallery = gallery
           else delete cards.gallery
           this.setLens(host, entry.source, { cards })

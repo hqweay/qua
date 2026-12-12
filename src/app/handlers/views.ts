@@ -122,6 +122,15 @@ export const VIEW_CONFIG_HANDLERS: Record<string, Handler> = {
     if (ratio !== '16:9' && ratio !== '4:3' && ratio !== '1:1' && ratio !== 'native') return false
     return app.viewSetGalleryCoverRatio(owner, viewId, ratio)
   },
+  /** 画廊标题行：`show` 显示（缺省）／`hide` 隐藏 */
+  'core.view/set-gallery-title': (a, app) => {
+    const owner = ownerOrCur(a, app)
+    const viewId = S(a.viewId)
+    const title = S(a.title)
+    if (!owner || !viewId) return false
+    if (title !== 'show' && title !== 'hide') return false
+    return app.viewSetGalleryTitle(owner, viewId, title === 'show')
+  },
   /**
    * 写分组键；`groupBy:''` ＝ 清掉（与 set-sort 的空串清掉同一约定）。
    *

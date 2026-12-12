@@ -81,6 +81,7 @@ export interface ViewAxesWrite {
     cover?: 'own' | 'none'
     coverProp?: string
     coverRatio?: string
+    title?: boolean
   }) => void
 }
 
@@ -494,6 +495,25 @@ export class ViewAxesPanel {
       sourceSeg.append(b)
     }
     body.append(sourceSeg)
+
+    const titleOn = gallery?.title !== false
+    const titleSeg = document.createElement('div')
+    titleSeg.className = 'vopt-seg'
+    for (const [on, label] of [
+      [true, 'ui.view.opt.galleryTitleShow'],
+      [false, 'ui.view.opt.galleryTitleHide'],
+    ] as const) {
+      const b = this.textIconBtn(t(label), 'lucide:type', () => {
+        if (titleOn === on) return
+        this.deps.write.cards?.({ title: on })
+        this.refresh()
+      }, 'vopt-seg-btn')
+      b.dataset.galleryTitle = on ? 'show' : 'hide'
+      if (titleOn === on) b.dataset.active = '1'
+      titleSeg.append(b)
+    }
+    body.append(titleSeg)
+
     if (!coverOn) return
 
     const assets = this.deps.fields().filter((f) => f.kind === 'asset')

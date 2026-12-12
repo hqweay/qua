@@ -69,6 +69,11 @@ export interface CardsGalleryConfig {
   coverProp?: string
   /** 缺省 `16:9` */
   coverRatio?: CoverRatio
+  /**
+   * 标题行：缺省画（有作者字才画字；没字又没有别的脸时才用兜底名）。
+   * `false` ＝ 不画标题行——干净画廊，连作者说明一起藏；只认 `false` 落盘。
+   */
+  title?: boolean
 }
 
 /** 卡片视图的配置（**一份**，两副面孔共用：切布局不丢尺寸） */
@@ -527,6 +532,7 @@ function galleryOf(raw: unknown): CardsGalleryConfig | undefined {
   if (g.cover === 'none') out.cover = 'none'
   if (typeof g.coverProp === 'string' && g.coverProp !== '') out.coverProp = g.coverProp
   if (g.coverRatio === '4:3' || g.coverRatio === '1:1' || g.coverRatio === 'native') out.coverRatio = g.coverRatio
+  if (g.title === false) out.title = false
   return Object.keys(out).length > 0 ? out : undefined
 }
 
@@ -996,6 +1002,18 @@ export function withGalleryCoverRatio(view: ViewConfig, ratio: CoverRatio): View
   const gallery: CardsGalleryConfig = { ...(cards.gallery ?? {}) }
   if (ratio === '16:9') delete gallery.coverRatio
   else gallery.coverRatio = ratio
+  cards.gallery = gallery
+  setCardsOf(next, cards)
+  return next
+}
+
+/** 写**画廊标题行**（显示＝缺省，删键；隐藏只落 `false`） */
+export function withGalleryTitle(view: ViewConfig, show: boolean): ViewConfig {
+  const next = cloneView(view)
+  const cards: CardsConfig = { ...(next.cards ?? {}) }
+  const gallery: CardsGalleryConfig = { ...(cards.gallery ?? {}) }
+  if (show) delete gallery.title
+  else gallery.title = false
   cards.gallery = gallery
   setCardsOf(next, cards)
   return next

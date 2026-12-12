@@ -373,13 +373,14 @@ export function readCardsLens(raw: unknown): NonNullable<DerivedLens['cards']> |
   if (c.showEmpty === true) out.showEmpty = true
   const rawGallery = c.gallery
   if (rawGallery && typeof rawGallery === 'object' && !Array.isArray(rawGallery)) {
-    const g = rawGallery as { cover?: unknown; coverProp?: unknown; coverRatio?: unknown }
+    const g = rawGallery as { cover?: unknown; coverProp?: unknown; coverRatio?: unknown; title?: unknown }
     const gallery: NonNullable<NonNullable<DerivedLens['cards']>['gallery']> = {}
     if (g.cover === 'own' || g.cover === 'none') gallery.cover = g.cover
     if (typeof g.coverProp === 'string' && g.coverProp !== '') gallery.coverProp = g.coverProp
     if (g.coverRatio === '16:9' || g.coverRatio === '4:3' || g.coverRatio === '1:1' || g.coverRatio === 'native') {
       gallery.coverRatio = g.coverRatio
     }
+    if (g.title === false) gallery.title = false
     if (Object.keys(gallery).length > 0) out.gallery = gallery
   }
   return out
