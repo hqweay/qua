@@ -19,5 +19,10 @@ export interface OcrPort {
    * 空串的语义是「算过、确实没有字」，写成空等于冒充完成、此后不再重试。
    */
   recognize(url: string): Promise<OcrLine[]>
+  /**
+   * 认一张**内存里的图**（阅读面框选裁出的字节）：没有资产地址、不入索引。
+   * 与 `recognize` 共用同一引擎与串行队列；失败同样 reject，不翻译成空串。
+   */
+  recognizeBytes(bytes: ArrayBuffer): Promise<OcrLine[]>
   dispose(): void
 }

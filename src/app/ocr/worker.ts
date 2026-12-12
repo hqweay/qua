@@ -29,11 +29,17 @@ interface RecognizeRequest {
   /** 资产地址（`qua-asset://<hash>`）；字节在 worker 里取 */
   url: string
 }
+interface RecognizeBytesRequest {
+  id: number
+  cmd: 'recognize-bytes'
+  /** 内存里的裁剪图（阅读面框选）；转移过来的 ArrayBuffer */
+  bytes: ArrayBuffer
+}
 interface WarmupRequest {
   id: number
   cmd: 'warmup'
 }
-type Request = RecognizeRequest | WarmupRequest
+type Request = RecognizeRequest | RecognizeBytesRequest | WarmupRequest
 interface Reply {
   id: number
   lines?: OcrLine[]
@@ -92,11 +98,9 @@ interface KeptLine extends OcrLine {
  * 为什么不是「长边 cap」：1040×16380 的长截图压到长边 2560 后宽度只剩 ~160px，字化成灰；
  * 分块保住原字号（实测：长截图整图缩宽 2/6 命中、分块 6/6）。
  */
-async function recognize(url: string): Promise<OcrLine[]> {
+async function recognize(blob: Blob): Promise<OcrLine[]> {
   const engine = await ensureOcr()
-  const resp = await fetch(url)
-  if (!resp.ok) throw new Error(`image fetch failed: ${resp.status}`)
-  const bmp = await createImageBitmap(await resp.blob(), { imageOrientation: 'from-image' })
+  const bmp = await createImageBitmap(blob, { imageOrientation: 'from-image' })
 
   const scale = Math.min(1, OCR_MAX_WIDTH / bmp.width)
   // 宽取 32 的倍数：det 自己会向上取整，先对齐可避免每块各自缩放一次
@@ -145,12 +149,23 @@ scope.onmessage = (e) => {
         scope.postMessage({ id: req.id })
         return
       }
-      if (req.cmd !== 'recognize' || typeof req.url !== 'string') {
-        scope.postMessage({ id: req.id, error: `unknown request` })
+      if (req.cmd === 'recognize') {
+        if (typeof req.url !== 'string') {
+          scope.postMessage({ id: req.id, error: 'recognize needs a url' })
+          return
+        }
+        const resp = await fetch(req.url)
+        if (!resp.ok) throw new Error(`image fetch failed: ${resp.status}`)
+        const lines = await recognize(await resp.blob())
+        scope.postMessage({ id: req.id, lines })
         return
       }
-      const lines = await recognize(req.url)
-      scope.postMessage({ id: req.id, lines })
+      if (req.cmd === 'recognize-bytes' && req.bytes instanceof ArrayBuffer) {
+        const lines = await recognize(new Blob([req.bytes]))
+        scope.postMessage({ id: req.id, lines })
+        return
+      }
+      scope.postMessage({ id: req.id, error: 'unknown request' })
     } catch (err) {
       scope.postMessage({ id: req.id, error: err instanceof Error ? err.message : String(err) })
     }

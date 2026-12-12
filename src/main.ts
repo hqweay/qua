@@ -786,6 +786,26 @@ const showOcrPanel = (blockId: string, force = false): void => {
   })()
 }
 
+/** 框选气泡的「复制文字」：一次性 OCR，不落块不入库；成功与否都给一句实话 */
+const recognizeRegionText = async (blob: Blob): Promise<boolean> => {
+  const manager = ocrManager
+  if (!manager) return false
+  app.toast(t('ui.ocr.recognizing'))
+  try {
+    const text = await manager.recognizeBlob(blob)
+    if (text.trim() === '') {
+      app.toast(t('ui.ocr.panelEmpty'))
+      return false
+    }
+    app.copy(text, t('ui.ocr.copied'))
+    return true
+  } catch (e) {
+    console.warn(`[ocr] region text failed: ${e instanceof Error ? e.message : String(e)}`)
+    app.toast(t('ui.ocr.failed'), 'warn')
+    return false
+  }
+}
+
 /** 选项使用者的库读面：问不到就不记事实，purge 继续保持拒绝 */
 const libraryDependents: LibraryDependents = async (id) => {
   if (!libraryClient) return null
@@ -3154,6 +3174,7 @@ function readerFaceDeps(): ReaderFaceDeps {
     },
     onExcerpt: (id, text, locator) => createExcerpt(id, text, locator),
     onRegionExcerpt: (id, blob, locator) => createRegionExcerpt(id, blob, locator),
+    onRegionOcrText: ocrManager ? (blob) => recognizeRegionText(blob) : undefined,
     onCiteActivate: (excerptId) => locateCiteInDock(excerptId),
     layers,
     onOpenInDock: () => void app.openReaderInDock(),

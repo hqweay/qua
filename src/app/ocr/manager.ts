@@ -45,6 +45,11 @@ export interface OcrManager {
   startBackground(gate: () => boolean): void
   /** 现算一张并等它落盘（面板打开前的补齐／测试用） */
   recognizeNow(hash: string, opts?: { force?: boolean }): Promise<void>
+  /**
+   * 一次性认内存里的字节（阅读面框选裁出的图）：走同一 worker 与串行队列，
+   * 但不入库、不进缓存、不提交——它只是一次复制动作的中间结果。
+   */
+  recognizeBlob(blob: Blob): Promise<string>
   stats(): { queued: number; done: number; failed: number }
   dispose(): void
 }
@@ -53,6 +58,12 @@ export function createOcrManager(deps: OcrManagerDeps): OcrManager {
   const yieldMs = deps.yieldMs ?? 32
   const interactive: string[] = []
   const background: string[] = []
+  /** 一次性识别（框选复制文字）：没有 hash，不进 queued/failed，排在所有资产之前 */
+  const oneShots: {
+    blob: Blob
+    resolve: (text: string) => void
+    reject: (e: unknown) => void
+  }[] = []
   const queued = new Set<string>()
   const forced = new Set<string>()
   const failed = new Set<string>()
@@ -105,6 +116,18 @@ export function createOcrManager(deps: OcrManagerDeps): OcrManager {
 
   function pump(): void {
     if (busy || disposed) return
+    // 一次性识别是用户手势正在等的那一件，排在资产队列之前（worker 仍一次一张）
+    const one = oneShots.shift()
+    if (one) {
+      busy = true
+      void runOne(one).finally(() => {
+        busy = false
+        report()
+        if (disposed) return
+        setTimeout(pump, yieldMs)
+      })
+      return
+    }
     const next = interactive.shift() ?? background.shift()
     if (next === undefined) {
       // 后台还有积压没翻完 ⇒ 取下一页（游标；失败行不卡 keyset）
@@ -121,6 +144,15 @@ export function createOcrManager(deps: OcrManagerDeps): OcrManager {
       // 一张之间让出：让渲染与写库的微任务插进来（也避免递归过深）
       setTimeout(pump, yieldMs)
     })
+  }
+
+  async function runOne(job: { blob: Blob; resolve: (text: string) => void; reject: (e: unknown) => void }): Promise<void> {
+    try {
+      const lines = await deps.port.recognizeBytes(await job.blob.arrayBuffer())
+      job.resolve(ocrTextFromLines(lines))
+    } catch (e) {
+      job.reject(e)
+    }
   }
 
   async function run(hash: string): Promise<void> {
@@ -245,6 +277,17 @@ export function createOcrManager(deps: OcrManagerDeps): OcrManager {
       deps.cache.merge(new Map([[hash, text]]), [hash])
       await submitCommit(() => deps.commit([{ hash, text, rev: deps.rev }]))
       done++
+    },
+
+    recognizeBlob(blob) {
+      return new Promise<string>((resolve, reject) => {
+        if (disposed) {
+          reject(new Error('ocr manager disposed'))
+          return
+        }
+        oneShots.push({ blob, resolve, reject })
+        pump()
+      })
     },
 
     stats: () => ({ queued: interactive.length + background.length, done, failed: failed.size }),

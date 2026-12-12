@@ -68,8 +68,23 @@ export function createOcrClient(): OcrClient {
       )
     })
 
+  const requestBytes = (bytes: ArrayBuffer): Promise<OcrLine[]> =>
+    new Promise<OcrLine[]>((resolve, reject) => {
+      const id = ++seq
+      waiting.set(id, { resolve, reject })
+      void ensure().then(
+        // transfer 而非复制：裁剪图可能不小，字节交出去后这边不再用
+        (w) => w.postMessage({ id, cmd: 'recognize-bytes', bytes }, [bytes]),
+        (e) => {
+          waiting.delete(id)
+          reject(e instanceof Error ? e : new Error(String(e)))
+        },
+      )
+    })
+
   return {
     recognize: (url) => request('recognize', url),
+    recognizeBytes: (bytes) => requestBytes(bytes),
     warmup() {
       void ensure().then(
         (w) => {

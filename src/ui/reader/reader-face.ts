@@ -37,6 +37,8 @@ export interface ReaderFaceDeps {
   onExcerpt: (blockId: string, text: string, locator: CiteLocator) => boolean
   /** 区域 → 一张资产摘录（先入库，再一笔事务建块）；成功 ⇒ `true` */
   onRegionExcerpt: (blockId: string, blob: Blob, locator: CiteLocator) => Promise<boolean>
+  /** 区域 → 一次性 OCR 文字（只读、不落块）；宿主没有 OCR 时不给这一行 */
+  onRegionOcrText?: (blob: Blob) => Promise<boolean>
   /** 点中一条摘录高亮：装配层负责「右槽开它住的容器并落行」（阅读面不离场） */
   onCiteActivate: (excerptBlockId: string) => void
   /**
@@ -371,22 +373,31 @@ export class ReaderFace {
       this.syncRegionTools()
       if (!hit) return
       this.pendingRegion = hit
+      const rows: Row[] = [
+        {
+          id: 'reader/region-excerpt',
+          label: t('ui.reader.excerptImage'),
+          icon: 'lucide:image',
+          group: 'reader',
+        },
+        {
+          id: 'reader/region-copy',
+          label: t('ui.reader.copyImage'),
+          icon: 'lucide:copy',
+          group: 'reader',
+        },
+      ]
+      // 没有 OCR 的宿主不画这一行：不摆一个点了没反应的按钮
+      if (this.deps.onRegionOcrText) {
+        rows.push({
+          id: 'reader/region-text',
+          label: t('ui.reader.copyText'),
+          icon: 'lucide:text-search',
+          group: 'reader',
+        })
+      }
       this.deps.layers.openSelectionBar('reader', {
-        // 两颗一排，与文字选区气泡（摘录/复制）同一形状：单颗图标按钮读不出意思，只剩一块漂浮的方块
-        rows: [
-          {
-            id: 'reader/region-excerpt',
-            label: t('ui.reader.excerptImage'),
-            icon: 'lucide:image',
-            group: 'reader',
-          },
-          {
-            id: 'reader/region-copy',
-            label: t('ui.reader.copyImage'),
-            icon: 'lucide:copy',
-            group: 'reader',
-          },
-        ],
+        rows,
         anchor: hit.rect,
         activeMarks: new Set(),
         expandedAxis: null,
@@ -410,6 +421,13 @@ export class ReaderFace {
 
   /** 框选气泡一行：摘录走装配层落块；复制只把裁好的字节写进剪贴板（不落块） */
   private pickRegionRow(id: string): void {
+    if (id === 'reader/region-text') {
+      const hit = this.pendingRegion
+      this.pendingRegion = null
+      this.deps.layers.closeSelectionBar('reader')
+      if (hit && this.deps.onRegionOcrText) void this.deps.onRegionOcrText(hit.blob)
+      return
+    }
     if (id !== 'reader/region-copy') {
       this.takeRegion()
       return

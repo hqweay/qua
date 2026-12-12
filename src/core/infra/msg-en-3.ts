@@ -434,6 +434,7 @@ export const EN3 = {
   'ui.ocr.panelTitle': 'Text in image',
   'ui.ocr.toolbar': 'Image text',
   'ui.ocr.copied': 'Image text copied',
+  'ui.ocr.recognizing': 'Recognizing text…',
   'ui.ocr.panelEmpty': 'No text was recognized in this image',
   'ui.ocr.retry': 'Recognize again',
   'ui.ocr.close': 'Close',
