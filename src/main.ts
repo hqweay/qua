@@ -3513,6 +3513,10 @@ popovers = setupAtomPopovers({
  */
 const refPeek = createRefPeek({
   createArea: (target) => panels.createRefPeekArea(target),
+  refsSettled: (id) => blocks.derivedSettled(id, 'refs'),
+  ensureRefsSettled: (id, then) => {
+    void kickDerivedLoaded(id, 'refs', true).then(() => then(), () => then())
+  },
   openAtBar: (id) => {
     // 导航是异步的（未装载的目标先补子树）：收尾挂在这一条路由上，不再用 rAF 猜。
     app.openBlock(id, 'center', {
