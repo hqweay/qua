@@ -5035,7 +5035,11 @@ button.blk-auto-chip {
 .blk[data-name-hidden='1'][data-row-chrome='none'] > .left {
   position: absolute;
   top: 0;
-  left: 0;
+  /*
+   * `left` 不写：绝对定位子项在 flex 容器里的静态位置就是**内容盒起点**——
+   * 与它原来在流里的位置同一个 x。写 `left: 0` 会把块标推到 padding 外缘
+   * （日记/大纲的 gutter 越深，偏得越多；卡片里偏 4px，日记里能偏一整格）。
+   */
 }
 .blk[data-name-hidden='1'][data-row-chrome='none'] > .blk-acts {
   position: absolute;

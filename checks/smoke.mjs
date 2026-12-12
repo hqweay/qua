@@ -1885,23 +1885,30 @@ await check(
       assert(at, `图片工具条 ${act} 要有可点坐标`)
       await page.mouse.click(at.x, at.y)
     }
-    const initial = await page.evaluate((sel) => {
+    const initial = await page.evaluate(({ sel, leafId }) => {
       const row = document.querySelector(sel)
       const tx = row?.querySelector(':scope > .tx')
       const body = row?.querySelector(':scope > .blk-asset-body')
+      const prev = document.querySelector(`#editor .blk[data-block-id="${leafId}"]`)
       return {
         hidden: row?.dataset.nameHidden === '1',
         txDisplay: tx ? getComputedStyle(tx).display : '',
         gap: row && body ? Math.round(body.getBoundingClientRect().top - row.getBoundingClientRect().top) : null,
         action: row?.querySelector(':scope > .blk-media-bar [data-block-act="edit-name"]')?.getAttribute('data-tip') ?? '',
         ocr: row?.querySelector(':scope > .blk-media-bar [data-block-act="ocr"]')?.getAttribute('data-tip') ?? '',
+        leftX: row?.querySelector(':scope > .left')?.getBoundingClientRect().left ?? null,
+        prevLeftX: prev?.querySelector(':scope > .left')?.getBoundingClientRect().left ?? null,
       }
-    }, rowSel)
+    }, { sel: rowSel, leafId: leaf.id })
     assert(initial.hidden, `空名字展开态应带 data-name-hidden：${JSON.stringify(initial)}`)
     assert(initial.txDisplay === 'none', `名字行应 display:none：${JSON.stringify(initial)}`)
     assert(initial.gap !== null && Math.abs(initial.gap) <= 2, `图应从块顶开始（不留空白条）：${JSON.stringify(initial)}`)
     assert(initial.action === '添加说明', `hover 入口应是「添加说明」：${JSON.stringify(initial)}`)
     assert(initial.ocr === '图内文字', `图片工具条应有「图内文字」：${JSON.stringify(initial)}`)
+    assert(
+      initial.leftX !== null && initial.prevLeftX !== null && Math.abs(initial.leftX - initial.prevLeftX) <= 1,
+      `图片块标要和上一个兄弟同一列（absolute 的 .left 不能漂到 padding 外）：${JSON.stringify(initial)}`,
+    )
 
     await clickMedia('edit-name')
     await page.waitForTimeout(180)
