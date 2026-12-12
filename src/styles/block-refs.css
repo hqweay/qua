@@ -64,3 +64,53 @@
 .ref-peek .mount {
   margin: 0;
 }
+
+/*
+  块链接悬浮预览：外壳仍是 `ui/surface`（影／圆角／抬头拖拽），这里只补
+  宽度与内部分工——head（路径＋上下文）常驻在滚动区外，身体自己滚。
+  浮面层级走 `--ui-z-surface`，不另立 z（见 tokens.css）。
+*/
+.surface.block-peek {
+  width: var(--ui-peek-w);
+  overflow: hidden;
+}
+.block-peek .surface-body {
+  overflow: hidden;
+  max-height: none;
+  padding: var(--ui-gap-3);
+}
+.block-peek-head {
+  padding-bottom: var(--ui-gap-2);
+}
+.block-peek-path,
+.block-peek-context {
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
+  line-height: var(--ui-lh-tight);
+}
+.block-peek-body {
+  max-height: min(60vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.block-peek-status {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  padding: var(--ui-gap-2) 0;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+}
+.block-peek-status[hidden] {
+  display: none;
+}
+.block-peek-open {
+  flex: none;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+  font-size: var(--ui-fs-sm);
+  cursor: pointer;
+}

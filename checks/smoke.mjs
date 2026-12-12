@@ -35772,6 +35772,285 @@ await check('T407 引用数徽标：页宿主的 hover 与点击都落在反链�
 })
 
 /**
+ * T439 块链接悬浮预览（S1）：hover 块链接 → 同一浮面画目标块的真编辑器。
+ *
+ * 钉：① 打开零写入（op 数不变）、零焦点变化、不叠 tooltip，路径行在场，预览行与中心行同一份文本；
+ * ② 点进去可编辑（同一个 store、中心同行跟变）、⌘Z 在浮面栈回退；根退格不软删、子块照常增；
+ * ③ Esc 收起后焦点回来源编辑器且打字落得进去；④ 同目标换锚点不重建（宿主节点同一）、
+ * 异目标同一浮面换内容；⑤ 焦点 pin 后不跟随新链接；⑥ 块标 hover 不弹预览（tip 照旧）；
+ * ⑦ 浮面内链接不弹第二层、点击导航；⑧ 悬空目标给失败态（说明＋打开）不画空行；
+ * ⑨ 日历块项带 data-ref-to 可预览且上下文行是时间段。
+ */
+await check('T439 块链接悬浮预览：hover→可编辑块面（零写入/可编辑/根守卫/焦点归还/同异目标/pin/日历）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.evaluate(() => window.__qua.quiet(true))
+
+  const setup = await page.evaluate(() => {
+    const at = Date.now()
+    const rootId = window.__qua.pages()[0].id
+    const rows = window.__qua.__editor.rows().map((r) => r.block)
+    const leaf = rows.find((b) => b.id !== rootId && b.children.length === 0)
+    if (!leaf) return null
+    const mk = (id, text, props) => ({ id, content: [{ t: 'text', v: text }], children: [], created: at, modified: at, ...(props ? { props } : {}) })
+    const ref = (id, to) => ({ id, t: 'ref', to, label: '目标' })
+    const target2 = mk('T439-target2', '第二个目标')
+    const child = mk('T439-child', '目标的子块')
+    const target = mk('T439-target', '预览目标行')
+    target.content.push({ id: 'T439-r-inner', t: 'ref', to: 'T439-target2', label: '第二个目标' })
+    target.children.push(child)
+    const a = mk('T439-a', '来源甲 ')
+    a.content.push(ref('T439-r-a', 'T439-target'))
+    const b = mk('T439-b', '来源乙 ')
+    b.content.push(ref('T439-r-b', 'T439-target'))
+    const c = mk('T439-c', '来源丙 ')
+    c.content.push(ref('T439-r-c', 'T439-target2'))
+    const d = mk('T439-d', '来源丁 ')
+    d.content.push(ref('T439-r-d', 'T439-dead'))
+    // 同一行三枚原子（→target、→target、→target2）：同/异目标切换要在一行内发生，
+    // 分行放时浮面锚在上一行会盖住下一行的原子，悬停落不到底下那枚
+    const e = mk('T439-e', '来源戊 ')
+    e.content.push(
+      ref('T439-r-e1', 'T439-target'), { t: 'text', v: ' ' },
+      ref('T439-r-e2', 'T439-target'), { t: 'text', v: ' ' },
+      ref('T439-r-e3', 'T439-target2'),
+    )
+    const cal = mk('T439-cal', '日历预览块T439')
+    const find = (list) => {
+      for (const x of list) {
+        if (x.id === leaf.id) return x
+        const hit = find(x.children)
+        if (hit) return hit
+      }
+      return null
+    }
+    window.__qua.forceForest((forest) => {
+      const host = find(forest)
+      if (host) host.children.push(a, b, c, d, e, target, target2)
+      forest.push(cal)
+    })
+    return { root: rootId, target: target.id, target2: target2.id, a: a.id, b: b.id, c: c.id, d: d.id, e: e.id, cal: cal.id }
+  })
+  assert(setup, '前置：第一页里要能造出块链接夹具')
+  await page.waitForTimeout(450)
+
+  const textOf = (id) =>
+    page.evaluate((bid) => {
+      const b = window.__qua.__editor.store.find(bid)
+      return b ? b.content.filter((r) => r.t === 'text').map((r) => r.v).join('') : null
+    }, id)
+  const atom = (from, to) => page.locator(`#editor .blk[data-block-id="${from}"] [data-ref-to="${to}"]`)
+  const peekRows = () => page.locator('.surface.block-peek .block-peek-editor .blk[data-block-id]')
+
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), setup.a)
+  await page.waitForTimeout(250)
+  const opsBefore = await page.evaluate(() => window.__qua.lastOps().length)
+
+  // ① hover 引用原子 → 预览：浮面、路径、同一份文本；零写入、零焦点、tip 让位
+  await atom(setup.a, setup.target).hover()
+  await page.waitForSelector('.surface.block-peek', { timeout: 3000 })
+  await page.waitForTimeout(500)
+  const opened = await page.evaluate((tid) => {
+    const box = document.querySelector('.surface.block-peek')
+    const inPeek = box?.querySelector(`.block-peek-editor .blk[data-block-id="${tid}"] .tx`)?.textContent ?? ''
+    const inCenter = document.querySelector(`#editor .blk[data-block-id="${tid}"] .tx`)?.textContent ?? ''
+    return {
+      surfaces: document.querySelectorAll('.surface.block-peek').length,
+      lens: box?.dataset.lens ?? '',
+      pathText: box?.querySelector('.block-peek-path')?.textContent ?? '',
+      pathTitle: box?.querySelector('.block-peek-path')?.title ?? '',
+      sameText: inPeek !== '' && inPeek === inCenter,
+      childRow: Boolean(box?.querySelector('.block-peek-editor .blk[data-block-id="T439-child"]')),
+      editable: box?.querySelector('.block-peek-editor')?.getAttribute('contenteditable') ?? '',
+      focusInPeek: Boolean(document.activeElement?.closest?.('.surface.block-peek')),
+      focusInEditor: Boolean(document.activeElement?.closest?.('#editor')),
+      tipShown: document.querySelector('.ui-tip')?.style.opacity === '1',
+      ops: window.__qua.lastOps().length,
+    }
+  }, setup.target)
+  assert(opened.surfaces === 1 && opened.lens === 'block', `应只有一张块预览浮面：${JSON.stringify(opened)}`)
+  // 路径行画最近两个祖先（更远收成 …）；title 给全路径 = 显示文本去掉省略号后是 title 的最后两段
+  const pathTail = opened.pathText.replace(/^… \/ /, '')
+  assert(
+    opened.pathText !== '' && opened.pathTitle.split(' / ').slice(-2).join(' / ') === pathTail,
+    `路径行应画最近两级祖先且 title 给全路径：${JSON.stringify(opened)}`,
+  )
+  assert(opened.sameText && opened.childRow, `预览行应与中心行同一份文本、子树同在：${JSON.stringify(opened)}`)
+  assert(opened.editable === 'true', `预览是真编辑器（可编辑）：${JSON.stringify(opened)}`)
+  assert(!opened.focusInPeek && opened.focusInEditor, `hover 打开不抢焦点：${JSON.stringify(opened)}`)
+  assert(!opened.tipShown, '块链接的 mouse hover 不再叠 tooltip')
+  assert(opened.ops === opsBefore, `hover 打开零写入（op 数不变）：${opsBefore} → ${opened.ops}`)
+
+  // ② 点进去打字：模型与中心同行一起变；⌘Z 在浮面栈回退
+  const peekTx = page.locator(`.surface.block-peek .block-peek-editor .blk[data-block-id="${setup.target}"] .tx`)
+  // 点行首文本处：点在行内引用原子上是导航手势（会离开预览），不是落光标
+  await peekTx.click({ position: { x: 5, y: 10 } })
+  await page.waitForFunction(
+    () => document.activeElement?.closest?.('.surface.block-peek') !== null,
+    undefined,
+    { timeout: 3000 },
+  )
+  await page.keyboard.type('X')
+  await page.waitForTimeout(300)
+  const afterType = await textOf(setup.target)
+  assert(afterType !== null && afterType.includes('X'), `浮面里打的字应进模型：${afterType}`)
+  await page.keyboard.press(`${MOD}+Z`)
+  await page.waitForTimeout(300)
+  const afterUndo = await textOf(setup.target)
+  assert(afterUndo !== null && !afterUndo.includes('X'), `⌘Z 应在浮面自己的栈上回退：${afterUndo}`)
+
+  // ②b 根守卫：行首退格不软删目标，浮面不丢主语；Enter 建子块照常
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.press('Backspace')
+  await page.waitForTimeout(250)
+  assert((await textOf(setup.target)) !== null, '浮面根上退格不许删掉目标块本身')
+  assert((await peekRows().count()) >= 2, '退格之后浮面仍在（主语没被删掉）')
+  const beforeChild = await peekRows().count()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(350)
+  assert((await peekRows().count()) === beforeChild + 1, '浮面里 ↵ 建子块照常可见')
+  await page.keyboard.press(`${MOD}+Z`)
+  await page.waitForTimeout(300)
+  assert((await peekRows().count()) === beforeChild, '⌘Z 撤掉刚建的子块')
+
+  // ③ Esc 收起：焦点回来源编辑器，随后的字落得进模型
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  assert((await page.locator('.surface.block-peek').count()) === 0, 'Esc 应收起预览')
+  const srcBefore = await textOf(setup.a)
+  await page.keyboard.type('Q')
+  await page.waitForTimeout(300)
+  const srcAfter = await textOf(setup.a)
+  assert(
+    srcBefore !== null && srcAfter !== null && srcAfter.length === srcBefore.length + 1 && srcAfter.includes('Q'),
+    `关浮面后打的字应回来源行：${JSON.stringify({ srcBefore, srcAfter })}`,
+  )
+
+  // ④ 同目标换锚点：宿主节点同一、不重建（同一行的两枚原子：浮面在行下方，不盖本行）
+  const atomE = (to, n) => page.locator(`#editor .blk[data-block-id="${setup.e}"] [data-ref-to="${to}"]`).nth(n)
+  await atomE(setup.target, 0).hover()
+  await page.waitForSelector('.surface.block-peek', { timeout: 3000 })
+  await page.evaluate(() => {
+    window.__t439host = document.querySelector('.surface.block-peek .block-peek-editor')
+  })
+  await atomE(setup.target, 1).hover()
+  await page.waitForTimeout(450)
+  const sameAnchor = await page.evaluate((tid) => ({
+    surfaces: document.querySelectorAll('.surface.block-peek').length,
+    sameHost: window.__t439host === document.querySelector('.surface.block-peek .block-peek-editor'),
+    shown: Boolean(document.querySelector(`.surface.block-peek .blk[data-block-id="${tid}"]`)),
+  }), setup.target)
+  assert(sameAnchor.surfaces === 1 && sameAnchor.sameHost && sameAnchor.shown, `同目标换锚点不重建同一浮面：${JSON.stringify(sameAnchor)}`)
+
+  // ⑤ 异目标：同一浮面换内容
+  await atomE(setup.target2, 0).hover()
+  await page.waitForSelector(`.surface.block-peek .blk[data-block-id="${setup.target2}"]`, { timeout: 3000 })
+  const swapped = await page.evaluate(() => ({
+    surfaces: document.querySelectorAll('.surface.block-peek').length,
+    sameHost: window.__t439host === document.querySelector('.surface.block-peek .block-peek-editor'),
+  }))
+  assert(swapped.surfaces === 1 && swapped.sameHost, `异目标在同一浮面换内容：${JSON.stringify(swapped)}`)
+
+  // ⑥ 焦点 pin：点进浮面后扫过新链接不换内容
+  await atomE(setup.target, 0).hover()
+  await page.waitForSelector(`.surface.block-peek .blk[data-block-id="${setup.target}"]`, { timeout: 3000 })
+  await page.locator(`.surface.block-peek .blk[data-block-id="${setup.target}"] .tx`).click({ position: { x: 5, y: 10 } })
+  await atomE(setup.target2, 0).hover()
+  await page.waitForTimeout(550)
+  const pinnedState = await page.evaluate(({ t1, t2 }) => ({
+    has1: Boolean(document.querySelector(`.surface.block-peek .blk[data-block-id="${t1}"]`)),
+    has2: Boolean(document.querySelector(`.surface.block-peek .blk[data-block-id="${t2}"]`)),
+  }), { t1: setup.target, t2: setup.target2 })
+  assert(pinnedState.has1 && !pinnedState.has2, `焦点 pin 后不跟随新链接：${JSON.stringify(pinnedState)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  assert((await page.locator('.surface.block-peek').count()) === 0, 'pin 后 Esc 收起')
+
+  // ⑦ 块标 hover：不弹块预览，说明层tip 照旧（非链接的 tip 不变）
+  await page.locator(`#editor .blk[data-block-id="${setup.a}"] .handle`).hover()
+  await page.waitForTimeout(600)
+  assert((await page.locator('.surface.block-peek').count()) === 0, '块标是操作柄，不该弹块预览')
+  assert((await page.evaluate(() => document.querySelector('.ui-tip')?.style.opacity)) === '1', '块标的说明层仍照常浮出')
+
+  // ⑧ 浮面内链接：hover 不弹第二层，点击导航
+  await atom(setup.a, setup.target).hover()
+  await page.waitForSelector('.surface.block-peek', { timeout: 3000 })
+  const innerAtom = page.locator(`.surface.block-peek [data-ref-to="${setup.target2}"]`).first()
+  await innerAtom.hover()
+  await page.waitForTimeout(500)
+  assert((await page.locator('.surface.block-peek').count()) === 1, '浮面内 hover 不许弹第二层预览')
+  await innerAtom.click()
+  await page.waitForFunction(() => window.__qua.snapshot().activeId === 'T439-target2', undefined, { timeout: 5000 })
+  await page.mouse.move(8, 8)
+  await page.waitForTimeout(450)
+  // 点浮面内原子时焦点进过浮面 ⇒ 已 pin（导航后按设计留着）；显式 Esc 收掉再进下一步
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  assert((await page.locator('.surface.block-peek').count()) === 0, 'Esc 应收起 pin 住的预览')
+
+  // ⑨ 悬空目标：失败态（说明＋打开），不画空行
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), setup.root)
+  await page.waitForTimeout(450)
+  await atom(setup.d, 'T439-dead').hover()
+  await page.waitForSelector('.surface.block-peek .block-peek-status', { timeout: 3000 })
+  await page.waitForTimeout(300)
+  const dangling = await page.evaluate(() => ({
+    text: document.querySelector('.surface.block-peek .block-peek-status-text')?.textContent ?? '',
+    open: Boolean(document.querySelector('.surface.block-peek .block-peek-open')),
+    rows: document.querySelectorAll('.surface.block-peek .blk[data-block-id]').length,
+  }))
+  assert(dangling.text.includes('加载不到') && dangling.open && dangling.rows === 0, `悬空目标应给失败态不画空行：${JSON.stringify(dangling)}`)
+  await page.mouse.move(8, 8)
+  await page.waitForTimeout(500)
+
+  // ⑩ 日历块项：补 data-ref-to 后同一条预览；点击仍走 openActionOf
+  await page.evaluate(() =>
+    window.__qua.invoke('core.query/create', { name: 'T439日历查询', spec: { where: { text: '日历预览块T439' } } }),
+  )
+  await page.waitForTimeout(450)
+  const qid = await page.evaluate(() => window.__qua.allBlocks().find((b) => (b.text ?? '').includes('T439日历查询'))?.id ?? '')
+  assert(qid !== '', '前置：T439 日历查询块应已建')
+  await page.evaluate((id) => window.__qua.invoke('core.view/add', { owner: { kind: 'block', blockId: id }, kind: 'calendar' }), qid)
+  await page.waitForTimeout(600)
+  await page.evaluate((id) => {
+    const blk = window.__qua.__editor.store.find(id)
+    const v = (blk?.props?._views ?? []).find((x) => x.kind === 'calendar')
+    window.__qua.invoke('core.view/set-calendar', {
+      owner: { kind: 'block', blockId: id },
+      viewId: v?.id ?? '',
+      dateBy: 'created',
+      endBy: v?.calendar?.endBy ?? null,
+      pointBy: v?.calendar?.pointBy ?? null,
+      mode: 'month',
+    })
+  }, qid)
+  await page.waitForTimeout(600)
+  const calChip = page.locator(`.vc-item[data-block-id="${setup.cal}"]`)
+  assert((await calChip.count()) === 1, '前置：日历月格里应有 T439 的块项')
+  const calAttrs = await page.evaluate((bid) => {
+    const el = document.querySelector(`.vc-item[data-block-id="${bid}"]`)
+    return { refTo: el?.dataset.refTo ?? '', ctx: el?.dataset.peekContext ?? '' }
+  }, setup.cal)
+  assert(calAttrs.refTo === setup.cal, `日历块项应带 data-ref-to（可预览判据）：${JSON.stringify(calAttrs)}`)
+  await calChip.hover()
+  await page.waitForSelector('.surface.block-peek', { timeout: 3000 })
+  await page.waitForTimeout(300)
+  const calPeek = await page.evaluate(() => ({
+    context: document.querySelector('.surface.block-peek .block-peek-context')?.textContent ?? '',
+    row: Boolean(document.querySelector('.surface.block-peek .blk[data-block-id="T439-cal"]')),
+  }))
+  assert(calPeek.row && calPeek.context !== '', `日历项悬停应出同一块预览且带时间段上下文：${JSON.stringify(calPeek)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(250)
+  assert((await page.locator('.surface.block-peek').count()) === 0, '日历预览 Esc 收起')
+
+  await ctx.close()
+  return 'hover 打开零写入/零焦点、点入可编辑且 ⌘Z 自栈、根守卫、焦点归还、同/异目标同浮面、pin 不跟随、日历与悬空失败态'
+})
+
+/**
  * T398 删掉引用：目标行尾的引用数角标**立刻**消失。
  *
  * 钉住「关系变了、目标角标没跟变」这条真事故：角标优先读全库派生表的缓存，

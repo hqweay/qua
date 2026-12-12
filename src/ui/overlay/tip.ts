@@ -12,6 +12,7 @@
  * ⚠️ 不与浮层系统（layers）混用：说明是被动出现的最低交互层，Esc 归菜单管。
  */
 import { placeNear } from '../../view/place.ts'
+import { peekTargetOf } from '../block-refs/peek-target.ts'
 
 /** 悬停意图延迟：太快会把「路过」读成「要看」，太慢像没反应 */
 const SHOW_DELAY = 400
@@ -91,7 +92,9 @@ function leaving(to: Element | null): boolean {
 export function installTooltips(): () => void {
   const over = (e: Event) => {
     const t = e.target instanceof Element ? e.target.closest('[data-tip]') : null
-    if (t) schedule(t, SHOW_DELAY)
+    // 块链接的鼠标 hover 是预览，不是说明：预览在场时不再叠一层 tip（focusin 分支照旧，键盘用户仍能读到说明）
+    if (t && peekTargetOf(t)) hide()
+    else if (t) schedule(t, SHOW_DELAY)
     else hide()
   }
   const out = (e: MouseEvent) => {

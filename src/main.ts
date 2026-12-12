@@ -74,6 +74,8 @@ import { setupPanels } from './app/wiring/panels.ts'
 import { createProjectionRefMeta } from './app/wiring/projection-ref-meta.ts'
 import { setupAtomPopovers } from './app/wiring/atom-popovers.ts'
 import { createRefPeek } from './ui/block-refs/popover.ts'
+import { createBlockPeek } from './ui/block-refs/block-peek.ts'
+import { BlockPane } from './ui/block-refs/block-pane.ts'
 import { routeFieldAffordance } from './view/editor/field-affordance.ts'
 import { setupFeed } from './app/wiring/feed.ts'
 import { installDispatch, setupKeys } from './app/wiring/keys.ts'
@@ -3520,6 +3522,41 @@ const refPeek = createRefPeek({
       },
     })
   },
+})
+
+/**
+ * **块链接的悬浮预览**：hover 任意块链接 → 目标块的真编辑器。
+ *
+ * 独立一份 `faceEditorSlot`（不复用搜索面的 slot）：两面同屏时各认各的活动编辑器，
+ * 关浮面只还自己这一份。块 pane 直接复用 `EditableBlock`（与搜索右列同一台组件、
+ * 同一份 `wireViewEditor` 事件表），`via:'ref-peek'` 与右键/补全的表面语义同徽标浮层；
+ * `inlineViewBodies=true` 让查询块像正文那样把结果画在自己行下。
+ * hover 是唯一入口，装配只在这里——`editor-events` 不加 hover 接线（点击路由仍归它）。
+ */
+const blockPeekSlot = faceEditorSlot()
+createBlockPeek({
+  pane: new BlockPane({
+    store: blocks,
+    write: editorRun(run, blockPeekSlot.target),
+    wire: (editor, change) => wireViewEditor(editor, change, 'ref-peek', true),
+    // 预览里编辑：与搜索预览同一组——落盘、刷角标与 tab 标题；不重跑任何视图
+    onChange: () => {
+      syncSections()
+      scheduleSave()
+      scheduleTabs()
+      scheduleBadge()
+    },
+    onFocus: blockPeekSlot.onFocus,
+    blockOf: (id) => kb.get(id),
+  }),
+  pathOf: (id) => kb.pathOf(id),
+  labelOf: (b) => blockLabel(b, (mid) => kb.get(mid)),
+  blockOf: (id) => kb.get(id),
+  ensureDoc: (ids, then) => ensureDocsLoaded(ids, then),
+  openBlock: (id) => app.openBlock(id, 'center'),
+  activeId: () => ws.activeId,
+  focusMain: () => mainEd.container.focus({ preventScroll: true }),
+  releaseEditor: (editor) => blockPeekSlot.onDispose(editor),
 })
 
 

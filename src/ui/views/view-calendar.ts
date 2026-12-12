@@ -459,8 +459,10 @@ export class ViewCalendar {
       bar.style.width = `${((last - first + 1) / days.length) * 100}%`
       bar.style.setProperty('--vc-all-lane', String(lane.lane))
       bar.dataset.tip = this.tipOf(item)
+      bar.dataset.refTo = item.record.block.id
       // 多日全天段在行内先报日期段（单日全天段的日期就是列头，不重复）；标题是可缩的那一件
       const range = spanTimeLabel(item.span)
+      if (range) bar.dataset.peekContext = range
       if (range) {
         const timeEl = document.createElement('span')
         timeEl.className = 'vc-time-label ui-ellipsis'
@@ -536,9 +538,11 @@ export class ViewCalendar {
     el.style.top = `${top}%`
     if (item.span.end) el.style.height = `${Math.max(height, 0.5)}%`
     el.dataset.tip = this.tipOf(item)
+    el.dataset.refTo = item.record.block.id
     const title = blockLabel(item.record.block, (id) => this.deps.store.find(id))
     const label = spanTimeLabel(item.span)
     el.setAttribute('aria-label', label ? `${title} ${label}` : title)
+    if (label) el.dataset.peekContext = label
     if (item.span.end) {
       // 条面两行：时刻段在上、标题在下。高度不够两行时只留时刻段（标题还在提示里），
       // 再短连时刻段也画不下——不画总比画半行截断的数字好读
@@ -625,11 +629,14 @@ export class ViewCalendar {
       props.textContent = rows.map((row) => `${row.label} ${fieldRowText(row, this.deps.refLabel)}`).join(' · ')
       chip.appendChild(props)
     }
+    chip.dataset.refTo = r.block.id
     if (label) {
       chip.dataset.tip = `${title}\n${label}`
+      chip.dataset.peekContext = label
     } else if (span?.end) {
       const { from, to } = spanDayRange(span)
       chip.dataset.tip = from === to ? `${title}\n${from}` : `${title}\n${from} → ${to}`
+      chip.dataset.peekContext = from === to ? from : `${from} → ${to}`
     }
     chip.addEventListener('click', (e) => this.deps.openBlock(r.block.id, openActionOf(e)))
     return chip
