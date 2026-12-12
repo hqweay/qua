@@ -268,10 +268,9 @@ export function setupDocks(deps: DocksDeps) {
      * 这里那枚记号就是它的锚）。软删块不画正文行，所以这是它唯一的冲突入口。
      */
     openConflicts: (blockId, trigger) => deps.openConflicts(blockId, trigger),
-    /** 清空同样走命令面（`core.trash/purge`）；purge 自己会宣布，重画跟着订阅走，但补一次不贵也不抖 */
+    /** 清空同样走命令面（`core.trash/purge`）；重画在 purge 的完成出口（装载可能让完成晚于调用），这里不再同步补画 */
     purgeTrash: (ids) => {
       void deps.getRegistry().invoke('core.trash/purge', { ids: ids.join(',') }, 'dock')
-      renderDocks()
     },
     onTrashScope: (s) => {
       trashScope.set(s)

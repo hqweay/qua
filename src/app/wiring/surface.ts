@@ -68,11 +68,9 @@ export function setupSurface(deps: SurfaceDeps) {
       deps.renderDocks()
       refreshIfShown()
     },
-    /** 与侧槽卡同一份依赖形状（口径现值住 `trashScope`，两处天然共用） */
+    /** 与侧槽卡同一份依赖形状（口径现值住 `trashScope`，两处天然共用）；重画在 purge 完成出口，这里不补画 */
     purgeTrash: (ids) => {
       void deps.getRegistry().invoke('core.trash/purge', { ids: ids.join(',') }, 'dock')
-      deps.renderDocks()
-      refreshIfShown()
     },
     onTrashScope: (s) => {
       trashScope.set(s)

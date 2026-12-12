@@ -32526,9 +32526,37 @@ await check('T280 回收站清空：口径筛选可见、确认后永久删除�
   }, targets.id1)
   assert(!undone.back, '撤销不该把清掉的块带回来（purge 不进撤销栈）')
 
-  // 收尾：删掉的正文块留在回收站里，别污染别的用例
-  await page.evaluate((id) => window.__qua.invoke('core.trash/purge', { ids: id }), targets.id2)
+  // 收尾：上面那次 undo 已把正文块恢复回正文（回收站空了），现造一条新的删除条目。
+  // 换到「全部」口径并在中心打开同一张面，再**直调命令**purge 它：
+  // 不经卡上按钮时没有调用点的同步重画兜底——写出口完成时必须自己重画两处宿主
+  // （部分装载下完成还晚于调用：先补子树装载才清，刚打开应用时最容易撞见）。
+  const id3 = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const root = ed.doc.roots.find((b) => !b.props?._date) ?? ed.doc.roots[0]
+    const id = ed.insert.insertBlockAfter(root.id, '收尾待清的一块')
+    ed.struct.remove(id)
+    return id
+  })
+  await page.waitForTimeout(250)
+  await clickInTrash('.trash-scope', 0)
   await page.waitForTimeout(200)
+  const beforeFinalPurge = await readCard()
+  assert(
+    beforeFinalPurge.rows.length === 1 && beforeFinalPurge.rows[0] === id3,
+    `收尾前置：「全部」口径下应只剩新删的那一条：${JSON.stringify(beforeFinalPurge.rows)}`,
+  )
+  await page.evaluate(() => window.__qua.invoke('core.surface/open', { kind: 'derived', id: 'trash' }, 'api'))
+  await page.waitForTimeout(150)
+  await page.evaluate((id) => window.__qua.invoke('core.trash/purge', { ids: id }), id3)
+  await page.waitForTimeout(250)
+  const finalPurge = await page.evaluate((id) => ({
+    slotRows: document.querySelectorAll('#dock-right [data-trash-row]').length,
+    surfaceRows: document.querySelectorAll('#center-surface [data-trash-row]').length,
+    gone: !window.__qua.__editor.store.blocks.some((b) => b.id === id),
+  }), id3)
+  assert(finalPurge.slotRows === 0, `命令直达 purge 后槽里的回收站卡应立即清空：${JSON.stringify(finalPurge)}`)
+  assert(finalPurge.surfaceRows === 0, `命令直达 purge 后中心的回收站面应立即清空：${JSON.stringify(finalPurge)}`)
+  assert(finalPurge.gone, '收尾的正文块应从模型里消失')
 
   await ctx.close()
   return '口径切换筛选可见、清空带确认（取消不动）、确认后模型退场且撤销不回来'

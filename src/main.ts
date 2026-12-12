@@ -3996,6 +3996,14 @@ const app: App = {
        */
       addOps(ops, { snapshotRoots: snapRoots.roots, snapshotAll: snapRoots.all, purge: true })
       scheduleSave()
+      /**
+       * 写出口自己重画两个回收站宿主（槽卡＋中心面）：完成可能晚于调用——部分装载下
+       * 先 await 补子树装载才清（刚打开应用时回收站根只有裸块，必走这条）。
+       * 侧槽卡不是 store 订阅者，编辑器收到的结构重载也不发 change（不走
+       * scheduleDocks 那条去抖线）⇒ 调用点那次同步重画画的是清空前的列表，此后无人再画。
+       */
+      renderDocks()
+      surface.refreshIfShown()
       app.toast(t('ui.toast.trashPurged', { count: String(ops.length) }))
     })
   },
