@@ -76,6 +76,7 @@ export type PagesDeps = {
   /** 面板分片晚于本节装配：装载边界的重画经 getter 现取 */
   getPanels: () => {
     renderMounts: () => void
+    refreshMountSummaries: () => void
     renderDrawer: () => void
   }
   /** 关 tab 之后：会话缓存里不再被任何打开着的 tab 引用到的段根可以释放 */
@@ -902,6 +903,8 @@ export function setupPages(deps: PagesDeps) {
     feedLayoutPref: () => deps.prefs().feedLayout,
     applyLayout: (mode) => {
       deps.getMainEd().setLayout(mode)
+      // 排列换了＝折叠摘要的口径也换了：只重算那一行，不重建 tab/body、不抢焦点
+      deps.getPanels().refreshMountSummaries()
     },
     setShells: (cols) => {
       deps.getMainEd().setShells(cols)

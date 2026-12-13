@@ -7638,6 +7638,38 @@ await check('T93 段排列：行序列包进 .sec；row 下段是列，点列尾
   return `3 段物质化；row 三列横排、空白不建块、列尾＋落当天；加载仅 column`
 })
 
+await check('T93a 瀑布流的折叠摘要不报反链条数：只留原位展开入口；切回单列照旧报数', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const invoke = (name, args) => page.evaluate(([n, a]) => window.__qua.invoke(n, a), [name, args])
+  const summaries = () => page.evaluate(() =>
+    [...document.querySelectorAll('#editor .mount[data-open="0"] .mount-summary:not([hidden])')].map((el) => ({
+      text: (el.textContent ?? '').trim(),
+      icon: el.querySelector('[data-icon]')?.getAttribute('data-icon') ?? '',
+      label: el.getAttribute('aria-label') ?? '',
+    })),
+  )
+
+  // 真实装载路径：偏好写 row → 回今日（tab.layout 从偏好读，挂载区在 setLayout 之后建）
+  await invoke('core.journal/feed-layout', { layout: 'row' })
+  await invoke('core.journal/today', {})
+  await page.waitForFunction(() => document.getElementById('editor')?.dataset.layout === 'row')
+  await page.waitForFunction(() => document.querySelectorAll('#editor .mount[data-open="0"] .mount-summary:not([hidden])').length > 0)
+  const row = await summaries()
+  assert(row.every((s) => s.text === '' && s.icon === 'lucide:chevron-right' && s.label !== ''),
+    `瀑布流折叠摘要不该报第一栏条数，只留展开入口：${JSON.stringify(row)}`)
+
+  // 切回单列：折叠摘要照旧报数（locale 无关，只问有没有数字）
+  await invoke('core.journal/feed-layout', { layout: 'column' })
+  await invoke('core.journal/today', {})
+  await page.waitForFunction(() => document.getElementById('editor')?.dataset.layout === 'column')
+  await page.waitForFunction(() => document.querySelectorAll('#editor .mount[data-open="0"] .mount-summary:not([hidden])').length > 0)
+  const col = await summaries()
+  assert(col.every((s) => /\d/.test(s.text)), `单列折叠摘要应照旧报条数：${JSON.stringify(col)}`)
+
+  await ctx.close()
+  return `瀑布流折叠摘要＝原位展开图标；单列＝照旧报数`
+})
+
 await check('T34 反链 footer 可原地编辑；同一源块在正文与反链两个实例同步（共享 store）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   const targetPage = await page.evaluate(() => window.__qua.pages()[0].id)

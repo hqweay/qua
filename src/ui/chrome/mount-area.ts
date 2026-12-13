@@ -281,6 +281,15 @@ export interface MountAreaDeps {
    * 初始是否展开。日记流里只有今天展开，更早的天是一行摘要（一行 DOM ＋ 不建编辑器）。
    */
   expanded?: boolean
+  /**
+   * 折叠摘要是否只留「展开」入口、不报第一栏的条数。
+   *
+   * 瀑布流（row/grid）里每一天的折叠摘要都是「反链 0 条」——那不是状态，是重复占位的噪音；
+   * 行尾徽标本来就是 0 不画（`makeRefBadgeEl`），这里是同一条口径的最后一处。
+   * 入口位置不动：图标＋tip 仍在原位，展开后 tab 条与自定义栏照旧。
+   * 由装配层按「中心 ＋ 日记 ＋ 非单列」给，右槽与聚焦面保持原样。
+   */
+  plainSummary?: () => boolean
   /** 实例被摘掉：装配层把这台从「按宿主同刷」的注册表里退掉 */
   onDispose?: () => void
 }
@@ -774,6 +783,50 @@ export class MountArea {
   }
 
   /**
+   * 折叠摘要那一行。单独成方法是因为换排列（column ↔ 瀑布流）只改这一行的口径，
+   * 不该重建 tab 条与 body、也不该把焦点从用户正按着的按钮上抽走。
+   */
+  private paintSummary(host: Block): void {
+    const first = this.entries[0]
+    // 同一实例换排列会走另一支：先清掉上一支留下的痕迹
+    this.summaryEl.removeAttribute('aria-label')
+    delete this.summaryEl.dataset.tip
+    this.summaryEl.classList.remove('prop-pending')
+    this.summaryEl.removeAttribute('aria-busy')
+    if (this.deps.plainSummary?.()) {
+      // 瀑布流：不报第一栏条数（每一列都是「反链 0 条」＝重复占位的噪音），只留原位的展开入口。
+      // 不 kick derived——没人看那一栏，就不为它付装载成本。
+      const caret = document.createElement('span')
+      renderIcon(caret, 'lucide:chevron-right', 'chevron-right', 'sm')
+      this.summaryEl.replaceChildren(caret)
+      this.summaryEl.setAttribute('aria-label', t('ui.mount.expand'))
+      this.summaryEl.dataset.tip = t('ui.mount.expand')
+    } else if (first?.kind === 'derived') {
+      /**
+       * 折叠摘要跟**第一栏**走：标签页的第一栏是「成员」，普通块是「引用」。
+       * 不写死「引用 N」——那会让标签页折叠时显示一个通常为 0 的数字，
+       * 而它真正的成员在另一栏。
+       */
+      this.kickDerived(host, first)
+      const pending = this.derivedPending(host, first.source)
+      this.summaryEl.classList.toggle('prop-pending', pending)
+      if (pending) this.summaryEl.setAttribute('aria-busy', 'true')
+      this.summaryEl.textContent = pending
+        ? `${t(BUILTIN_LABEL[first.source])} —`
+        : `${t(BUILTIN_LABEL[first.source])} ${t('ui.mount.count', { count: derivedRecordsOf(host, this.deps.kb, first.source).length })}`
+    } else {
+      this.summaryEl.textContent = t('ui.mount.expand')
+    }
+  }
+
+  /** 换排列之后只重算折叠摘要那一行（装配层在 applyLayout 后调） */
+  refreshSummary(): void {
+    const host = this.deps.host()
+    if (!host || this.open || this.parked) return
+    this.paintSummary(host)
+  }
+
+  /**
    * **栏集合可能变了**（加/摘/改名/换视图/设备状态里的日记栏）：变了才重排。
    *
    * 为什么不直接 `render()`：那是整条 tab 条重建，会把焦点从用户正按的那颗按钮上
@@ -921,24 +974,7 @@ export class MountArea {
     this.bodyEl.hidden = !this.open
 
     if (!this.open) {
-      /**
-       * 折叠摘要跟**第一栏**走：标签页的第一栏是「成员」，普通块是「引用」。
-       * 不写死「引用 N」——那会让标签页折叠时显示一个通常为 0 的数字，
-       * 而它真正的成员在另一栏。
-       */
-      const first = this.entries[0]
-      if (first?.kind === 'derived') {
-        this.kickDerived(host, first)
-        const pending = this.derivedPending(host, first.source)
-        this.summaryEl.classList.toggle('prop-pending', pending)
-        if (pending) this.summaryEl.setAttribute('aria-busy', 'true')
-        else this.summaryEl.removeAttribute('aria-busy')
-        this.summaryEl.textContent = pending
-          ? `${t(BUILTIN_LABEL[first.source])} —`
-          : `${t(BUILTIN_LABEL[first.source])} ${t('ui.mount.count', { count: derivedRecordsOf(host, this.deps.kb, first.source).length })}`
-      } else {
-        this.summaryEl.textContent = t('ui.mount.expand')
-      }
+      this.paintSummary(host)
       return
     }
 

@@ -1532,6 +1532,10 @@ export function setupPanels(deps: PanelsDeps) {
   const refreshAllMountEntries = (): void => {
     for (const entry of mountSurfaces) entry.area.refreshEntries()
   }
+  /** 换排列后只重算折叠摘要那一行（不动 tab 条与 body、不抢焦点） */
+  const refreshMountSummaries = (): void => {
+    for (const entry of mountSurfaces) entry.area.refreshSummary()
+  }
 
   /**
    * **离开屏 ≠ 销毁**：块 A 的段尾挂载区在 A 不再是段根时只 park，回到 A 再 resume
@@ -2204,6 +2208,8 @@ export function setupPanels(deps: PanelsDeps) {
     initialTab?: string
     /** 初始展开（中心：日记只有今天；右槽：恒展开） */
     expanded: boolean
+    /** 折叠摘要只留展开入口、不报第一栏条数（瀑布流的多天并排；中心 日记 非单列才给） */
+    plainSummary?: () => boolean
     /** 建栏/物化收尾：焦点交回编辑器（⌘Z 键位认它，挂在 editorTextFocus） */
     refocus: () => void
     /** 建栏/物化收尾：这一面切到新栏（激活页签每个表面各记自己的） */
@@ -2481,6 +2487,7 @@ export function setupPanels(deps: PanelsDeps) {
         return null
       },
       expanded: spec.expanded,
+      plainSummary: spec.plainSummary,
       // 退册：窗口关闭/段收走/peek 换实例后，注册表不能留下死引用
       onDispose: () => {
         if (entry) mountSurfaces.delete(entry)
@@ -2505,6 +2512,9 @@ export function setupPanels(deps: PanelsDeps) {
       viewSurface: 'mount',
       inlineViewBodies: false,
       expanded: expandedFor(host),
+      // 瀑布流的多天并排：折叠摘要不报「反链 0 条」，只留展开入口；读主编辑器的真实排列，
+      // 不走偏好（复盘那条带参路径会换当前屏排列而不写偏好）。今天展开、右槽与聚焦面不受影响。
+      plainSummary: () => deps.getMainEd().layout !== 'column' && isJournal(host),
       refocus: refocusAfterMountOp,
       activate: (tabId) => mountInstances.get(hostId)?.area.activateTab(tabId),
       renderSurface: () => mountInstances.get(hostId)?.area.render(),
@@ -2828,6 +2838,7 @@ export function setupPanels(deps: PanelsDeps) {
 
   return {
     renderMounts,
+    refreshMountSummaries,
     retainMounts,
     createWindowMountArea,
     createRefPeekArea,

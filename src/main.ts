@@ -5849,6 +5849,7 @@ blocks.setRefsLoader((hostId) => {
 let diag: ReturnType<typeof setupDiagnostics>
 const {
   renderMounts,
+  refreshMountSummaries,
   retainMounts,
   createWindowMountArea,
   renderDrawer,
@@ -5942,6 +5943,7 @@ const {
 })
 panels = {
   renderMounts,
+  refreshMountSummaries,
   retainMounts,
   createWindowMountArea,
   renderDrawer,
