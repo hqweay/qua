@@ -1,0 +1,45 @@
+/*
+  导出面：图是成品，不是可滚动的编辑面。
+
+  屏幕上的高度上限（代码盒、图表、查询表、卡片列）存在的理由是「别把整页撑开」；
+  图片里没有滚动入口，沿用上限就是把内容裁在框里且没有任何提示。导出面统一放开：
+  高度自然、横向交给纸面（栅格化时按内容加宽）。
+
+  别名头的两颗按钮是编辑器件（配置/属性），不是内容 —— 它们不进图。
+*/
+.qua-export .blk-code-body {
+  /* 圆角的裁切留着；高度上限去掉后内容完整，裁不到东西 */
+  max-height: none;
+}
+.qua-export .blk-code-read,
+.qua-export .blk-diagram-read,
+.qua-export .tv-scroll,
+.qua-export .lt-scroll,
+.qua-export .vcards {
+  max-height: none;
+  overflow: visible;
+}
+.qua-export .blk-alias-btn {
+  display: none;
+}
+/*
+  查询体抬头：读者需要的是「几条结果、按什么条件」（来路），不是操作入口。
+  计数与条件摘要保留，其余按钮全部不进图。
+*/
+.qua-export .queryview-selall,
+.qua-export .queryview-selcount,
+.qua-export .queryview-topcount,
+.qua-export .qv-view-btn,
+.qua-export .queryview-options,
+.qua-export .queryview-hidden,
+.qua-export .queryview-refresh,
+.qua-export .queryview-foldall,
+.qua-export .queryview-newrow,
+.qua-export .queryview-selops,
+.qua-export .queryview-selclear {
+  display: none;
+}
+.qua-export-missing {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+}

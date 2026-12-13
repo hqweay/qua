@@ -1911,6 +1911,7 @@ export function setupPanels(deps: PanelsDeps) {
         onActivate: openPropertyClear,
       },
       { id: 'sel/copy-text', label: t('cmd.editor.copy-block-text'), icon: 'lucide:clipboard', group: 'viewSel/2-copy' },
+      { id: 'sel/copy-image', label: t('cmd.export.image'), icon: 'lucide:image', group: 'viewSel/2-copy' },
       { id: 'sel/copy-refs', label: t('cmd.editor.copy-block-ref'), icon: 'lucide:link', group: 'viewSel/2-copy' },
       { id: 'sel/delete', label: `${t('cmd.block.delete')} · ${count}`, icon: 'lucide:trash', group: 'viewSel/3-delete' },
     ]
@@ -1928,6 +1929,10 @@ export function setupPanels(deps: PanelsDeps) {
         }
         if (row.id === 'sel/copy-refs') {
           run('core.editor/copy-block-ref', { targetIds: targets })
+          return
+        }
+        if (row.id === 'sel/copy-image') {
+          run('core.export/image', { targetIds: targets })
           return
         }
         if (row.id === 'sel/delete') run('core.block/delete', { targetIds: targets })

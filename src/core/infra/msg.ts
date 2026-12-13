@@ -60,6 +60,7 @@ export const MSG = {
   'cmd.editor.copy-block-text': '复制块正文',
   'cmd.export.markdown-outline': '复制为 Markdown（大纲）',
   'cmd.export.markdown-document': '复制为 Markdown（文档）',
+  'cmd.export.image': '复制为图片',
   'cmd.editor.copy-ref-anchor': '复制为引用（选中文本为锚）',
   'cmd.editor.cut-blocks': '剪切块（粘贴时移动）',
   'cmd.editor.paste-into-selection': '粘贴到选中块后面',
@@ -1875,6 +1876,10 @@ export const MSG = {
   'err.exportNoPage': '没有可导出的页',
   'err.exportEmpty': '这一页没有可导出的内容',
   'err.exportFailed': '导出失败',
+  'err.exportImageFailed': '生成图片失败',
+  /* 图片出口的边界：太高放不进一张画布，说清楚而不是裁掉下半张 */
+  'ui.export.imageTooLarge': '内容太高，超出单张图片的上限',
+  'ui.export.imageMissing': '图片未能包含',
   'ui.toast.markdownPartial': '部分语法暂按原文保留',
 
   /* ------------------------------------------------------------ 外链的打开判据 */
@@ -2546,6 +2551,8 @@ export const MSG = {
   'ui.toast.tagPasteNoTarget': '先选中要挂标签的块',
   'err.tagPayloadMissing': '剪贴板里的标签不在这个库',
   'ui.toast.markdownCopied': 'Markdown 已复制',
+  'ui.toast.imageCopied': '图片已复制',
+  'ui.toast.imageCopiedMissing': '图片已复制，{n} 张图未能包含',
   'ui.toast.diagCopied': '诊断信息已复制',
   'ui.toast.stateLoaded': '已载入：{state}',
   'ui.toast.virtOn': '虚拟化 on（窗口半径 {radius} 行）：DOM 节点数会小于块数',

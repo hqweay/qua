@@ -524,6 +524,8 @@ export const EN4 = {
   'ui.toast.joinBackupFailed': 'Backing up the original database failed; joining aborted: {message}',
   'ui.toast.copied': 'Copied',
   'ui.toast.markdownCopied': 'Markdown copied',
+  'ui.toast.imageCopied': 'Image copied',
+  'ui.toast.imageCopiedMissing': 'Image copied; {n} image(s) not included',
   'ui.toast.diagCopied': 'Diagnostic report copied',
   'ui.toast.stateLoaded': 'Loaded: {state}',
   'ui.toast.virtOn': 'Virtualization on (window radius {radius} lines): DOM node count will be lower than block count',

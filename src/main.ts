@@ -24,6 +24,7 @@ import { plainText, sliceRuns } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
 import { dockKey, openAxisOf, validSurfaceRef } from './core/index.ts'
+import { belowFieldsFor, displayDeriveOf, gutterFieldsFor, liveRollupFace } from './core/index.ts'
 import type { Op } from './core/kb/types.ts'
 import { META_KEYS } from './core/identity/library.ts'
 import type { MenuRow } from './core/infra/ports.ts'
@@ -153,6 +154,9 @@ import {
 } from './view/asset-views.ts'
 import { useSourceProbe } from './view/source-status.ts'
 import { drawAssetBody } from './view/editor/asset-body.ts'
+import { mountCodeBody } from './view/editor/code-body.ts'
+import { composeExportSurface, type ExportSurfaceDeps } from './ui/export/surface.ts'
+import { ExportImageTooLarge, rasterizeExportSurface } from './ui/export/raster.ts'
 import type { ReaderFaceDeps } from './ui/reader/reader-face.ts'
 import { blockLabel } from './core/relations/ref.ts'
 import { assetKindOf, assetMetaFrom, assetUrl, assetViewUsable, bookKindOf, isImageMime, isVideoMime, type AssetMeta } from './core/infra/assets.ts'
@@ -4326,6 +4330,51 @@ const aiStepDeps = (): AiStepCurrentDeps => ({
     return b ? displayNameOf(b) : id
   },
 })
+/**
+ * **导出面的装配**：与卡片读态吃同一份投影/派生（run 渲染、行首字段、块下属性行、
+ * 身体挂载），差别只在「静态」——不接交互回调（图里点不了东西），并且整棵子树都画。
+ */
+function exportSurfaceDeps(roots: readonly Block[]): ExportSurfaceDeps {
+  const scope = [...flatten({ roots: [...roots] })]
+  const derive = displayDeriveOf(blocks.blocks, blocks.index.blocks, undefined, liveRollupFace(blocks))
+  const gutters = gutterFieldsFor(scope, blocks.blocks, derive)
+  const below = belowFieldsFor(
+    scope,
+    blocks.blocks,
+    (id) => {
+      const parentId = blocks.index.parentOf.get(id) ?? null
+      return parentId ? (blocks.find(parentId) ?? null) : null
+    },
+    blocks.index.blocks,
+    {},
+    derive,
+  )
+  return {
+    project: (b, into) => fillBlockText(into, b, (id) => blocks.find(id), assetViewOf, markAssetMissing, projectionRefMeta),
+    assetBody: (b, into) => drawAssetBody(b, into),
+    find: (id) => blocks.find(id),
+    gutter: (id) => gutters.get(id),
+    below: (id) => below.get(id),
+    propsLine: viewPropsLine,
+    codeBody: (b, into) => {
+      const body = mountCodeBody({ store: blocks, blockId: b.id, into, interactive: false })
+      return () => body.dispose()
+    },
+    viewBody: (b, into) => {
+      const view = panels.mountBlockView(b, into, () => ed, 'inline')
+      return () => view.dispose()
+    },
+    automationBody: (b, into) => {
+      const body = rowBodyMounts.automationBody(b, into)
+      return () => body.dispose()
+    },
+    defBody: (b, into) => {
+      const body = rowBodyMounts.defBody(b, into)
+      return () => body.dispose()
+    },
+  }
+}
+
 const app: App = {
   get ed() {
     return ed
@@ -5455,6 +5504,38 @@ const app: App = {
       .catch((err: unknown) => {
         console.warn('[export] markdown failed:', err instanceof Error ? err.message : String(err))
         app.toast(t('err.exportFailed'), 'warn')
+      })
+  },
+
+  /**
+   * **复制一块/一组为图片**：装载补齐子树（工作集模式也完整）→ 读态投影 → 栅格化 →
+   * 系统剪贴板。不进撤销、不改库；图片是点击那一刻的派生快照。
+   */
+  copyImage: (ids) => {
+    const roots = [...new Set(ids)]
+    if (roots.length === 0) return
+    void loadSubtreesForExport(roots)
+      .then(async (loaded) => {
+        if (loaded.length === 0) {
+          app.toast(t('err.exportEmpty'), 'warn')
+          return
+        }
+        const surface = composeExportSurface(loaded, exportSurfaceDeps(loaded))
+        try {
+          const { blob, missing } = await rasterizeExportSurface(surface.el)
+          app.writeImage(
+            blob,
+            missing > 0
+              ? t('ui.toast.imageCopiedMissing', { n: String(missing) })
+              : t('ui.toast.imageCopied'),
+          )
+        } finally {
+          surface.dispose()
+        }
+      })
+      .catch((err: unknown) => {
+        console.warn('[export] image failed:', err instanceof Error ? err.message : String(err))
+        app.toast(err instanceof ExportImageTooLarge ? t('ui.export.imageTooLarge') : t('err.exportImageFailed'), 'warn')
       })
   },
 

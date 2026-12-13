@@ -58,6 +58,11 @@ export const COMMANDS: CommandDecl[] = [
   // 导出是**单向投影**：不带目标导出当前页，带目标（复制子菜单）导出目标块的大纲；不进撤销、不改库。
   { name: 'core.export/markdown-outline', title: t('cmd.export.markdown-outline'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.export'), args: { blockId: { type: 'string' }, targetIds: { type: 'array' } }, keywords: ['markdown', 'export', 'outline', 'copy'], actsOn: 'block' },
   { name: 'core.export/markdown-document', title: t('cmd.export.markdown-document'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.export'), keywords: ['markdown', 'export', 'document', 'publish', 'copy'] },
+  /**
+   * **复制一块（含子树）为图片**：导出是**单向投影**（不改库、不进撤销），
+   * 目的地是系统剪贴板（与上面两条 Markdown 导出同语义）。不带目标＝当前页。
+   */
+  { name: 'core.export/image', title: t('cmd.export.image'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.export'), args: { blockId: { type: 'string' }, targetIds: { type: 'array' } }, keywords: ['image', 'png', 'export', 'copy', 'picture', 'screenshot'], actsOn: 'block' },
   { name: 'core.editor/copy-ref-anchor', title: t('cmd.editor.copy-ref-anchor'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), hidden: true, keywords: ['ref', 'anchor', t('menu.kw.ref')] },
   { name: 'core.editor/cut-blocks', title: t('cmd.editor.cut-blocks'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string' } }, hidden: true, keywords: ['cut', 'move'] },
   { name: 'core.editor/paste-into-selection', title: t('cmd.editor.paste-into-selection'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), hidden: true, keywords: ['paste'] },

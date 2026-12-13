@@ -23,6 +23,16 @@ export const EXPORT_HANDLERS: Record<string, Handler> = {
     app.copyMarkdown(id, 'markdown-outline')
     return true
   },
+  'core.export/image': (a, app) => {
+    const targets = [...new Set([...targetIdsOf(a.targetIds), ...(S(a.blockId) ? [S(a.blockId)] : [])])]
+    const ids = targets.length > 0 ? targets : [app.activePageId()].filter((id) => id !== '')
+    if (ids.length === 0) {
+      app.toast(t('err.exportNoPage'), 'warn')
+      return false
+    }
+    app.copyImage(ids)
+    return true
+  },
   'core.export/markdown-document': (_a, app) => {
     const id = app.activePageId()
     if (id === '') {

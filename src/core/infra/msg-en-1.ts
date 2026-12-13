@@ -34,6 +34,7 @@ export const EN1 = {
   'cmd.editor.copy-block-text': 'Copy block text',
   'cmd.export.markdown-outline': 'Copy as Markdown (outline)',
   'cmd.export.markdown-document': 'Copy as Markdown (document)',
+  'cmd.export.image': 'Copy as image',
   'cmd.editor.copy-ref-anchor': 'Copy as ref (selected text as anchor)',
   'cmd.editor.cut-blocks': 'Cut blocks (move on paste)',
   'cmd.editor.paste-into-selection': 'Paste after selected blocks',

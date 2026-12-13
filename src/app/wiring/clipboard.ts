@@ -21,7 +21,7 @@ export interface ClipboardDeps {
 
 export function setupClipboard(deps: ClipboardDeps): Pick<
   App,
-  'copy' | 'copyFlavors' | 'confirmGrab' | 'readFlavors' | 'readText' | 'readRawText'
+  'copy' | 'copyFlavors' | 'writeImage' | 'confirmGrab' | 'readFlavors' | 'readText' | 'readRawText'
 > & {
   /** 块选区路径直接记会话账（⌘C 走命令层，块选区的复制从事件表来） */
   remember: (c: { ids: string[]; text: string; move?: boolean; anchor?: string }) => void
@@ -61,6 +61,21 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
         return
       }
       void write.then(done, () => deps.toast(t('err.clipboardFailed'), 'warn'))
+    },
+    /**
+     * 一张 PNG 进剪贴板：`ClipboardItem` 允许的格式里有 `image/png`（不加味、不混文本——
+     * 混了文本味，有的聊天应用会贴文本而不是图）。
+     */
+    writeImage: (png, label) => {
+      const clip = navigator.clipboard
+      if (typeof ClipboardItem === 'undefined' || !clip?.write) {
+        deps.toast(t('err.clipboardFailed'), 'warn')
+        return
+      }
+      void clip.write([new ClipboardItem({ 'image/png': png })]).then(
+        () => deps.toast(label ?? t('ui.toast.imageCopied')),
+        () => deps.toast(t('err.clipboardFailed'), 'warn'),
+      )
     },
     confirmGrab: (ids, label) => {
       if (matchMedia('(prefers-reduced-motion: reduce)').matches) {

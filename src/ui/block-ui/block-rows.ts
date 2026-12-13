@@ -28,6 +28,8 @@ import { t } from '../../core/infra/msg.ts'
 
 /** 一张卡最多画几行：行数上限是卡高策略（身体照画，超出收成一句实话） */
 const ROWS_CAP = 40
+/** 导出面没有卡片高度这回事：不设上限（null）时整棵子树都画进图里 */
+type RowsCap = number | null
 
 /** 会挂身体的回调：可返回回收函数（缓存型身体用它登记「延后一拍」的拆卸） */
 type BodyMount = (block: Block, into: HTMLElement) => (() => void) | void
@@ -39,9 +41,10 @@ export interface BlockRowsDeps {
   assetBody: (block: Block, into: HTMLElement) => void
   /** 标签名现算（不传 ⇒ 不画标签槽） */
   find: FindBlock
-  /** 块下属性行（只给这一份装载的根：子行暂不派生） */
-  below: (blockId: string) => BelowFields | undefined
-  propsLine: (block: Block, data: BelowFields, into: HTMLElement) => void
+  /** 块下属性行（只给这一份装载的根：子行暂不派生）。省略＝这一面不画属性行 */
+  below?: (blockId: string) => BelowFields | undefined
+  /** 与 `below` 成对：没有投影器就不画，不拿空函数兜底 */
+  propsLine?: (block: Block, data: BelowFields, into: HTMLElement) => void
   /** 「只收身体」的那张表（卡片把编辑期折起的身体带回读态；缺省＝全展开） */
   bodyFolded?: FoldState
   /**
@@ -66,6 +69,11 @@ export interface BlockRowsDeps {
   bodyAction?: (act: 'body-fold', blockId: string) => void
   /** 读态图片工具条的“图内文字”：宿主接命令面（复制已识别文本／未识别则开面板） */
   ocrAction?: (blockId: string) => void
+  /**
+   * 最多画几行（默认 `ROWS_CAP`）。`null` ＝ 不设上限：导出面要的是整棵子树，
+   * 卡片要的是卡高策略——两处共用一份行渲染器，差别只在这一个参数。
+   */
+  rowsCap?: RowsCap
 }
 
 export interface BlockRows {
@@ -84,7 +92,8 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
    * （编辑器同一条口径）。卡片这里必须滤掉：否则批量收起了，DOM 还是整棵。
    */
   const visible = rows.filter((r) => !r.hidden)
-  const shown = visible.slice(0, ROWS_CAP)
+  const cap = deps.rowsCap === undefined ? ROWS_CAP : deps.rowsCap
+  const shown = cap === null ? visible : visible.slice(0, cap)
   const box = document.createElement('div')
   box.className = 'block-rows'
   // 外来岛：外层编辑器不许把这些只读行当成自己的行（见文件头）
@@ -104,7 +113,7 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
   const defBody = collect(deps.defBody)
   const path: string[] = []
   for (const r of shown) {
-    const below = deps.below(r.block.id)
+    const below = deps.below?.(r.block.id)
     // 预序行＋depth ⇒ 祖先链（引述竖线与导轨要它；与编辑器的 `ancestors` 同一口径）
     path.length = r.depth
     const ancestors = path.slice()
@@ -122,7 +131,7 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
         ...(gutter !== undefined ? { gutter } : {}),
         ...(ancestors.length > 0 ? { ancestors } : {}),
         quoteCtx: quoteCtxOf(ancestors, deps.find),
-        ...(below ? { below, propsLine: deps.propsLine } : {}),
+        ...(below && deps.propsLine ? { below, propsLine: deps.propsLine } : {}),
         ...(codeBody ? { codeBody } : {}),
         ...(viewBody ? { viewBody } : {}),
         ...(automationBody ? { automationBody } : {}),
@@ -133,7 +142,7 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
       }),
     )
   }
-  if (visible.length > shown.length) {
+  if (cap !== null && visible.length > shown.length) {
     const more = document.createElement('div')
     more.className = 'block-rows-more'
     more.textContent = t('ui.block.rowsMore', { n: visible.length - shown.length })

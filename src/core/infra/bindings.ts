@@ -258,6 +258,8 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/copy-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 10, layer: 'core', icon: 'lucide:copy' },
   { command: 'core.editor/copy-block-text', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 20, layer: 'core', icon: 'lucide:text-cursor-input' },
   { command: 'core.export/markdown-outline', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 25, layer: 'core', icon: 'lucide:file-text' },
+  // 同一块的第四种「味」：前三种是文本，这一种是它此刻的样子（投影成图，进剪贴板）
+  { command: 'core.export/image', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 28, layer: 'core', icon: 'lucide:image' },
   { command: 'core.editor/copy-block-url', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 35, layer: 'core', icon: 'lucide:link' },
   { command: 'core.editor/copy-block-ref', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 40, layer: 'core', icon: 'lucide:link-2' },
   { command: 'core.editor/duplicate-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 50, layer: 'core', icon: 'lucide:copy-plus' },

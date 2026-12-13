@@ -391,6 +391,16 @@ export interface App {
     label?: string | null,
   ): void
   /**
+   * **把一块（或一组）复制成图片**：装载补齐子树 → 读态投影 → 栅格化 → 写剪贴板。
+   * 命令 handler 只报目标；导出是单向投影（不改库、不进撤销）。
+   */
+  copyImage(blockIds: readonly string[]): void
+  /**
+   * **把一张 PNG 写进系统剪贴板**（图片出口的底层：与 `copy`／`copyFlavors` 同一个家）。
+   * `label` 是成功那句；不可用/被拒时由实现说失败，不静默。
+   */
+  writeImage(png: Blob, label?: string): void
+  /**
    * **「抓进剪贴板」的确认反馈**：正常动效＝被抓的行抖一下（编辑器画，view 层管 DOM）；
    * reduced-motion ＝ 无动画，退回 `label` 那句提示——那是此刻唯一的反馈，不可省。
    * 判据住在门面（`matchMedia` 是浏览器全局，命令层不碰）。
