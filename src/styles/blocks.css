@@ -3328,6 +3328,24 @@
 .mount[hidden] {
   display: none;
 }
+/*
+ * **文本选择边界：chrome 不是正文。**
+ *
+ * 挂载区里「框住内容」的件——页签、折叠摘要、派生抬头（条数／说明／看法／改指向）、
+ * 空态——不参与文本选择：划选或 ⌘A 穿过面板时，它们不该进复制载荷；拖页签也不该
+ * 先起一个蓝字选区。与查询抬头的 `.queryview-head` 同一条判据。
+ *
+ * ⚠️ 只关 chrome 自身，**绝不关** `.mount`／`.mount-body`：它们同时拥有正文
+ *    （反链行、查询结果、备注），`user-select` 会继承进去，整块关掉会把内容一起废掉。
+ *    哪天 chrome 里出现可写的名字，照 `.queryview-title` 单独放回 `text`。
+ */
+.mount-tabs,
+.mount-summary,
+.mount-derived-head,
+.mount-empty {
+  user-select: none;
+  -webkit-user-select: none;
+}
 .mount-tabs {
   display: flex;
   align-items: center;

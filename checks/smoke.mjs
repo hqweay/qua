@@ -48318,6 +48318,51 @@ await check('T509 文本态 ⇧↑/⇧↓ 永远是文本选区；块选区只�
   return '文本态四起点 ⇧ 都只走文本；Esc 显式进入后 ⇧ 才收扩块选区'
 })
 
+/**
+ * **T510：挂载区 chrome 不进文本选区，正文与里层编辑器仍可选。**
+ *
+ * 判据是「框住内容 vs 拥有内容」：页签／折叠摘要／派生抬头／空态是 chrome，
+ * `user-select:none`；`.mount-body` 与 `.mount-editor` 同时拥有正文，必须保持可选。
+ * 只写计算样式断言——`user-select` 约束的是**用户手势**，程序化 Range 不受它约束，
+ * 拿 Range 测会假绿。
+ */
+await check('T510 挂载区 chrome 不进文本选区；正文/里层编辑器仍可选', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.waitForSelector('#editor .mount .mount-tabs', { timeout: 3000 })
+  const s = await page.evaluate(() => {
+    const cs = (sel) => {
+      const el = document.querySelector(sel)
+      return el ? getComputedStyle(el).userSelect : null
+    }
+    return {
+      tabs: cs('#editor .mount .mount-tabs'),
+      summary: cs('#editor .mount .mount-summary'),
+      head: cs('#editor .mount .mount-derived-head'),
+      empty: cs('#editor .mount .mount-empty'),
+      tab: cs('#editor .mount .mount-tab'),
+      collapse: cs('#editor .mount .mount-collapse'),
+      count: cs('#editor .mount .mount-derived-count'),
+      why: cs('#editor .mount .mount-derived-why'),
+      retarget: cs('#editor .mount .mount-derived-retarget'),
+      body: cs('#editor .mount .mount-body'),
+      editor: cs('#editor .mount .mount-editor'),
+      tx: cs('#editor .mount .mount-editor .blk .tx'),
+    }
+  })
+  for (const k of ['tabs', 'summary', 'head', 'empty']) {
+    assert(s[k] === 'none', `挂载区 chrome 不应可选（${k}=${s[k]}）：${JSON.stringify(s)}`)
+  }
+  // chrome 里的**文字件**也要 none：子元素一旦覆盖回 text，容器断言仍是绿的
+  for (const k of ['tab', 'collapse', 'count', 'why', 'retarget']) {
+    if (s[k] !== null) assert(s[k] === 'none', `chrome 文字件不应可选（${k}=${s[k]}）：${JSON.stringify(s)}`)
+  }
+  assert(s.body !== 'none' && s.editor !== 'none', `挂载区正文容器仍须可选：${JSON.stringify(s)}`)
+  if (s.tx !== null) assert(s.tx !== 'none', `里层编辑器的正文仍须可选：${JSON.stringify(s)}`)
+  await ctx.close()
+  return '页签/摘要/抬头/空态 user-select:none；mount-body 与 mount-editor 保持可选'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
