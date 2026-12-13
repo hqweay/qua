@@ -1104,6 +1104,34 @@
   box-shadow: inset 0 0 0 1px var(--ui-accent);
   color: var(--ui-text);
 }
+/* 日期写法：左边是「怎么写」（等宽，模式串），下面一行是「读出来是什么」。
+   错误只改输入框边框与预览色，不另弹一层提示——错的那串就在眼前。 */
+.settings-format {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+}
+.settings-format .ui-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-sm);
+}
+.settings-format--bad .ui-field {
+  border-color: var(--ui-danger);
+}
+.settings-format-preview {
+  margin: 0;
+  font-size: var(--ui-fs-lg);
+  font-weight: var(--ui-fw-medium);
+  line-height: var(--ui-lh-tight);
+  color: var(--ui-text);
+}
+.settings-format-preview[data-bad='1'] {
+  font-size: var(--ui-fs-sm);
+  font-weight: var(--ui-fw-normal);
+  color: var(--ui-danger);
+}
 /* 快捷键行：命令名 …… 键位。行高与正文同源，悬停只亮行、不做第二套控件样式 */
 .settings-keys {
   display: flex;

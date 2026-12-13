@@ -9,6 +9,7 @@
 import { isJournalBlock, prop, type Block } from '../model/model.ts'
 import { derivedId, pad } from '../model/ids.ts'
 import { intlLocale } from '../infra/locale.ts'
+import { formatDatePattern } from '../infra/date-pattern.ts'
 import { walkForest } from '../model/walk.ts'
 import { isEmptyContent } from '../model/runs.ts'
 import type { Tx } from '../kb/types.ts'
@@ -187,13 +188,51 @@ export function ensureTodayJournal(blocks: Block[], now: Date = new Date()): str
   return id
 }
 
-/** 日记日期的人类显示（只读投影；不是 `text`，也不可编辑） */
-export function journalDateLabel(date: string): string {
+/**
+ * 日记日期的人类显示（只读投影；不是 `text`，也不可编辑）。
+ *
+ * **写法可配**（设备偏好 `journalDateFormat`）：空串＝跟随界面语言的长日期（含短周几），
+ * 非空＝`date-pattern.ts` 的占位符。为什么只有一个落点：日期行的名字同时被正文、
+ * 引用 chip、面包屑、Markdown 导出和「按文本提及」的查询读——它们必须读到同一个答案，
+ * 否则同一个「今天」在不同面有两种叫法。
+ *
+ * ⚠️ 写法允许省掉年/月/日，于是不同的天**可能显示成同一个名字**：身份仍是 `_date`
+ *    （查找、去重、落库都按它），这里只决定「怎么读」。所以「按文本提及」的查询会跟着
+ *    用户的写法走——这是接受的可测后果，不是第二真相。
+ */
+let journalDatePattern = ''
+
+/** 装配层在读到设备偏好后、首帧前调用；之后设置面每次改写法都调它 */
+export function setJournalDateFormat(pattern: string): void {
+  journalDatePattern = pattern.trim()
+}
+
+const defaultDateFormats = new Map<string, Intl.DateTimeFormat>()
+
+function defaultJournalDateLabel(at: Date): string {
+  const locale = intlLocale()
+  let f = defaultDateFormats.get(locale)
+  if (!f) {
+    f = new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })
+    defaultDateFormats.set(locale, f)
+  }
+  return f.format(at)
+}
+
+/** `date` 的显示；写法不合法 ⇒ 回落到默认写法（不让坏写法把日期画成半个） */
+export function journalDateLabelWith(date: string, pattern: string): string {
   const [y, m, d] = date.split('-').map(Number)
   if (!y || !m || !d) return date
-  return new Intl.DateTimeFormat(intlLocale(), { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' }).format(
-    new Date(y, m - 1, d),
-  )
+  const at = new Date(y, m - 1, d)
+  if (pattern !== '') {
+    const out = formatDatePattern(at, pattern, intlLocale())
+    if (out !== null) return out
+  }
+  return defaultJournalDateLabel(at)
+}
+
+export function journalDateLabel(date: string): string {
+  return journalDateLabelWith(date, journalDatePattern)
 }
 
 /** 块的「页名」＝它的正文（**中间没有页标题**，页名就是那个块的文本） */
@@ -204,8 +243,9 @@ export function journalDateLabel(date: string): string {
  * 为什么不引日期库：本仓零运行时依赖，而这里只要「某年某月某日 时:分」。
  * 为什么用手写补零而不用 `toLocaleString`：后者在不同平台上对「时:分」的补零、
  * 分隔符并不一致（`9:05` / `09:05`），只读段里的两行会跟着系统变样；
- * 而断言要能钉住。**年/月/日走系统的中文长格式**（与日记日期同一套写法），
- * 时分秒自己拼 —— 一处格式，两处用同一口径。
+ * 而断言要能钉住。**年/月/日走界面语言的长格式**，时分秒自己拼。
+ * 日记日期那一段另有可配写法（`journalDateLabelWith`）；这里是「精确到秒」的时刻档，
+ * 不跟它走——否则一个全局写法会把两种不同的问题混在一起。
  */
 export function clockLabel(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return ''

@@ -15,6 +15,8 @@ import {
   validateUserKey,
 } from '../../core/infra/bindings.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
+import { datePatternIssue } from '../../core/infra/date-pattern.ts'
+import { journalDateLabelWith, todayISO } from '../../core/identity/journal.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { SettingsSection } from '../../core/views/surface.ts'
 
@@ -37,6 +39,8 @@ interface SettingsPrefs {
   theme: 'system' | 'light' | 'dark'
   /** 界面语言（设备态）；null = 跟系统 */
   locale: 'zh' | 'en' | null
+  /** 日记日期写法（设备态）；空串 = 跟随界面语言 */
+  journalDateFormat: string
   /** 块下属性区的密度档 */
   propsDensity: 'summary' | 'list'
   keys: Record<string, string | null>
@@ -104,6 +108,8 @@ export interface SettingsFaceDeps {
   patchKeys: (scope: 'device' | 'library', next: Record<string, string | null>) => void
   /** 校验不过给一句实话（保留键／裸键／占用冲突） */
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
+  /** 写日记日期写法（设备态；装配层落盘并把屏幕上现存的日期投影重画一遍） */
+  patchJournalDateFormat: (pattern: string) => void
   /** 造一份同步配置面板（装配层给；没有就不画同步节） */
   createSyncPanel?: () => SettingsSyncPanel
   /** 造一份 AI 配置面板（装配层给；没有就不画 AI 页） */
@@ -289,7 +295,12 @@ export class SettingsFace {
     }
     switch (this.activeTab) {
       case 'interface':
-        this.bodyEl.replaceChildren(this.sectionTheme(), this.sectionLanguage(), this.sectionPropsLine())
+        this.bodyEl.replaceChildren(
+          this.sectionTheme(),
+          this.sectionLanguage(),
+          this.sectionJournalDate(),
+          this.sectionPropsLine(),
+        )
         return
       case 'keys':
         this.bodyEl.replaceChildren(this.bodyKeys())
@@ -448,6 +459,101 @@ export class SettingsFace {
       row.append(b)
     }
     sec.append(title, hint, row)
+    return sec
+  }
+
+  /* ---------------------------------------------------------- 日记日期 */
+
+  /**
+   * **日记日期写法**（设备态）：输入占位符，下面同时给结果，不给「帮助文档」。
+   *
+   * 判据：写法是**拿来读的**——用户改的是「这一行长什么样」，不是学会一套语法。
+   * 所以输入框旁边就是结果，错误也在同一处说；token 表只在提示行里列一次。
+   * 落盘走装配层回调（与主题/语言同一类设备偏好，不进库、不进撤销栈）。
+   */
+  private sectionJournalDate(): HTMLElement {
+    const sec = document.createElement('section')
+    sec.className = 'settings-sec'
+    const title = document.createElement('h2')
+    title.className = 'settings-sec-title'
+    title.textContent = t('ui.settings.journalDate')
+
+    const row = document.createElement('div')
+    row.className = 'settings-format'
+    row.dataset.settings = 'journal-date'
+    const input = document.createElement('input')
+    input.className = 'ui-field'
+    input.type = 'text'
+    input.spellcheck = false
+    input.autocomplete = 'off'
+    input.dataset.settingsJournalDate = ''
+    input.value = this.deps.prefs().journalDateFormat
+    input.placeholder = journalDateLabelWith(todayISO(), '')
+    input.setAttribute('aria-label', t('ui.settings.journalDate'))
+
+    const reset = document.createElement('button')
+    reset.type = 'button'
+    reset.className = 'ui-btn settings-key-reset'
+    reset.dataset.settingsJournalDateReset = ''
+    reset.textContent = t('ui.settings.keysReset')
+    reset.hidden = input.value === ''
+
+    const preview = document.createElement('p')
+    preview.className = 'settings-format-preview'
+    preview.dataset.settingsJournalDatePreview = ''
+    // 输入时结果在变：让读屏也听到，而不是只在视觉上闪
+    preview.setAttribute('aria-live', 'polite')
+
+    const hint = document.createElement('p')
+    hint.className = 'settings-hint'
+    hint.textContent = t('ui.settings.journalDateHint')
+
+    const paint = (): void => {
+      const pattern = input.value.trim()
+      const issue = datePatternIssue(pattern)
+      row.classList.toggle('settings-format--bad', issue !== null)
+      reset.hidden = pattern === ''
+      if (issue) {
+        preview.textContent = t('ui.settings.journalDateBadToken', { token: issue.token })
+        preview.dataset.bad = '1'
+        return
+      }
+      delete preview.dataset.bad
+      preview.textContent = journalDateLabelWith(todayISO(), pattern)
+    }
+
+    /**
+     * 输入即预览，**落盘延后 350ms**：每敲一个字母都重画正文/侧槽/标题，
+     * 在长文档上是白花的时间；而失焦/回车（`change`）立即收口，不靠这一个窗口。
+     */
+    let timer: number | null = null
+    const commit = (): void => {
+      if (timer !== null) {
+        window.clearTimeout(timer)
+        timer = null
+      }
+      const pattern = input.value.trim()
+      if (datePatternIssue(pattern) !== null) return
+      if (pattern === this.deps.prefs().journalDateFormat) return
+      this.deps.patchJournalDateFormat(pattern)
+    }
+    input.addEventListener('input', () => {
+      paint()
+      if (timer !== null) window.clearTimeout(timer)
+      timer = window.setTimeout(commit, 350)
+    })
+    input.addEventListener('change', commit)
+    input.addEventListener('blur', commit)
+    reset.addEventListener('click', () => {
+      input.value = ''
+      paint()
+      commit()
+      input.focus()
+    })
+
+    paint()
+    row.append(input, reset)
+    sec.append(title, row, preview, hint)
     return sec
   }
 

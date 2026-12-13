@@ -687,6 +687,17 @@ test('库侧状态：库侧写失败 ⇒ save 如实报失败（不许假装存�
   assert.equal(r.ok, false, '库侧写不进去必须如实报')
 })
 
+test('日记日期写法：缺省空串、只收字符串并削外层空白', () => {
+  assert.equal(normalizePrefs(undefined).journalDateFormat, '')
+  assert.equal(normalizePrefs({ journalDateFormat: '  yyyy-MM-dd ' }).journalDateFormat, 'yyyy-MM-dd')
+  assert.equal(normalizePrefs({ journalDateFormat: 42 as unknown as string }).journalDateFormat, '')
+  assert.equal(
+    normalizePrefs({ journalDateFormat: 'yyyy HH' }).journalDateFormat,
+    'yyyy HH',
+    '语法不合法不在形状层判死：回显要保留，渲染侧回落默认',
+  )
+})
+
 test('`@` 最近选中：坏项丢掉、去重、封顶 50；缺字段 ⇒ 空', () => {
   assert.deepEqual(normalizePrefs(undefined).recentMentions, [], '缺字段 ⇒ 空')
   const p = normalizePrefs({

@@ -8,11 +8,14 @@
  *   · 精确（冲突/检视）：`clockLabel`（`identity/journal.ts`）——完整到秒；
  *   · 这条什么时候（元数据行/表格）：`stampTimeMs` / `stampTimeValue`——同年省年、
  *     有刻才画刻、永不画秒；
- *   · 这是哪一天（日记身份）：`journalDateLabel`——保留年（省年会让两个不同年的
- *     同一天同名，破坏身份投影的单射）。
+ *   · 这是哪一天（日记身份）：`journalDateLabel`——默认保留年/月/日（可配写法；
+ *     省掉某一段后不同的天可以显示成同一个名字，身份仍按 `_date`，见 `journal.ts`）。
  *
- * 为什么不给用户一个格式串：字段序/月名/12-24 时由 locale 给（`intlLocale()`），
- * 精度由值形状给，宽度由面给——没有留给格式串的自由度；再开一个就是第二真相。
+ * 为什么这两档不给用户一个格式串：字段序/月名/12-24 时由 locale 给（`intlLocale()`），
+ * 精度由值形状给，宽度由面给——没有留给格式串的自由度。日记那一档不同：它问的是
+ * 「哪一天」这一条身份怎么读，用户可以用 `journalDateFormat` 改写法（见
+ * `identity/journal.ts`）；把它和「什么时候」混成一个全局写法，就会让元数据行
+ * 跟着日记一起变形。
  */
 import { intlLocale } from '../infra/locale.ts'
 import { pad } from '../model/ids.ts'

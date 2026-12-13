@@ -112,6 +112,14 @@ export interface Prefs {
    */
   locale: 'zh' | 'en' | null
   /**
+   * **日记日期写法**（设备态）：`date-pattern.ts` 的占位符，如 `yyyy年M月d日 EEE`。
+   *
+   * 空串＝跟随界面语言的长日期（含短周几）。为什么跟语言同层而不是跟库走：它回答
+   * 「这一台机器/这个人怎么读日期」，与内容无关；换库不该换写法；换机器（或换语言）
+   * 可以。它只影响显示，日期的身份仍是 `_date`。
+   */
+  journalDateFormat: string
+  /**
    * 日记流的段排列（设备级视图状态，不进 KB——日记流非块、无 props 可挂，与 dock 开关同位）。
    * 值域首版只认 `column`／`row`（grid 轴已定、入口未做）。
    */
@@ -394,6 +402,7 @@ export const DEFAULT_DOCK: DockPrefs = {
 export const DEFAULT_PREFS: Prefs = {
   theme: 'system',
   locale: null,
+  journalDateFormat: '',
   feedLayout: 'column',
   journalMounts: [],
   palettePins: [],
@@ -683,6 +692,9 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     // 段排列只认两档（grid 轴未开）：别的值一律回单列，不让坏形状进偏好
     // 语言只认两档＋null（跟系统）；坏值回 null，不让非法档位进字典
     locale: p.locale === 'zh' || p.locale === 'en' ? p.locale : null,
+    // 写法是纯文本：只削外层空白。语法不合法在这里不判死——回显要保留用户那一串，
+    // 渲染侧回落到默认写法（设置面据此把错误指出来），而不是悄悄吞掉他敲的东西
+    journalDateFormat: typeof p.journalDateFormat === 'string' ? p.journalDateFormat.trim() : '',
     // 段排列只认两档（grid 轴未开）：别的值一律回单列，不让坏形状进偏好
     feedLayout: p.feedLayout === 'row' ? 'row' : 'column',
     // 新建页默认模式：只认两档；坏值回大纲，不让非法档位进偏好

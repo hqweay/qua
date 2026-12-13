@@ -14,7 +14,7 @@ import './styles.css'
 // Vite 会随构建复制（桌面版仍走本地资源，不联网）。
 import 'katex/dist/katex.min.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, propKindOf, pruneGone, removableBySplice, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, propKindOf, pruneGone, removableBySplice, setJournalDateFormat, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
@@ -359,6 +359,8 @@ useAssetStore(assetStore)
  * 挪到装载之前：工作集装载的闭包要带上槽快捷卡指到的块（设备状态里那几个 id）。
  */
 const device = await deviceStore.load()
+// 日记日期写法是模块级投影状态（与界面语言同一类）：首帧之前定档，渲染路径不必拿偏好
+setJournalDateFormat(device.prefs.journalDateFormat)
 
 /**
  * **两条装载路，一份模型**：
@@ -1750,6 +1752,23 @@ const settingsFaceDeps = (): SettingsFaceDeps => ({
     void LIBRARY_BRIDGE?.updatesSetAuto?.(auto)
   },
   markUpdateSeen: (version) => markUpdateSeen(version),
+  /**
+   * 日记日期写法（设备态）：先定模块级投影，再把**屏幕上现存的**日期投影重画一遍。
+   *
+   * 不重载窗口：日期行不是命令表，改一处显示不需要重新 import；而正文、侧槽、
+   * 标题是三个各自持有 DOM 的读者，缺一个就会停在旧写法（分区重画，别指望下一帧）。
+   */
+  patchJournalDateFormat: (pattern) => {
+    const next = pattern.trim()
+    if (prefs().journalDateFormat === next) return
+    prefs().journalDateFormat = next
+    setJournalDateFormat(next)
+    scheduleDeviceSave()
+    mainEd.applyWindow()
+    renderDocks()
+    chrome.renderTitle(activeBlock(), activeTrail())
+    panels?.refreshMountSummaries()
+  },
   invoke: (name, args) => {
     void registry.invoke(name, args, 'settings')
   },
