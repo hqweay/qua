@@ -43,15 +43,15 @@ import {
   prop,
   type Block,
 } from '../model/model.ts'
-import { CODE_TYPE } from '../model/types.ts'
+import { CODE_TYPE, MATH_TYPE } from '../model/types.ts'
 import { resolveTagIds, tagIdsOf } from './tags.ts'
 import type { FindBlock } from '../relations/ref.ts'
 
 /**
  * 结构旗：自位回落集（比指位小一档——页/日记在自位不借角色图标）。
  *
- * `code` 是**类型**不是身份，但它和查询/定义同一条判据：正文为空、形制还没长出来时，
- * 「这一行是代码」只有块标能说。引文不在这里：它的左竖线已经是形状，旁边再挂一枚
+ * `code`／`math` 是**类型**不是身份，但它和查询/定义同一条判据：正文为空、形制还没长出来时，
+ * 「这一行是代码/公式」只有块标能说。引文不在这里：它的左竖线已经是形状，旁边再挂一枚
  * 引号是把同一句话说两遍（页/日记同理，由内容形态承担）。
  */
 const STRUCTURAL_FACE: Record<string, string> = {
@@ -59,6 +59,7 @@ const STRUCTURAL_FACE: Record<string, string> = {
   query: 'lucide:list-filter',
   def: 'lucide:sliders-horizontal',
   code: 'lucide:code',
+  math: 'lucide:sigma',
 }
 
 /** 全角色默认：指位回落集（页与日记也进集——入口行要靠图标认出「这是哪类东西」） */
@@ -97,6 +98,7 @@ export function faceOf(b: Block, byId?: ReadonlyMap<string, Block>): string | un
   if (isQueryBlock(b)) return STRUCTURAL_FACE.query
   if (isPropDefBlock(b)) return STRUCTURAL_FACE.def
   if (blockTypeOf(b) === CODE_TYPE) return STRUCTURAL_FACE.code
+  if (blockTypeOf(b) === MATH_TYPE) return STRUCTURAL_FACE.math
   if (byId) {
     for (const t of resolveTagIds(b, byId)) {
       const ico = prop<string>(t, ICON_PROP)
@@ -131,6 +133,7 @@ export function iconOf(b: Block): string | undefined {
   const role = roleOf(b)
   if (role) return ROLE_ICON[role]
   if (blockTypeOf(b) === CODE_TYPE) return STRUCTURAL_FACE.code
+  if (blockTypeOf(b) === MATH_TYPE) return STRUCTURAL_FACE.math
   return undefined
 }
 

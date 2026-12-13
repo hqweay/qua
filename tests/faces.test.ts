@@ -14,7 +14,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { colorOf, faceOf, iconOf, mkTagBlock, tagsById, type Block } from '../src/core/index.ts'
-import { CODE_TYPE } from '../src/core/model/types.ts'
+import { CODE_TYPE, MATH_TYPE } from '../src/core/model/types.ts'
 import { IDENTITY_COLORS, isColorValue } from '../src/core/model/model.ts'
 
 const block = (props: Block['props'], children: Block[] = []): Block => ({
@@ -37,6 +37,7 @@ test('faceOf：结构旗回落——标签→hash／查询→漏斗／定义→�
   assert.equal(faceOf(block({ _query: { where: { all: [] } } })), 'lucide:list-filter')
   assert.equal(faceOf(block({ _kind: 'select' })), 'lucide:sliders-horizontal')
   assert.equal(faceOf(block({ _type: CODE_TYPE })), 'lucide:code')
+  assert.equal(faceOf(block({ _type: MATH_TYPE })), 'lucide:sigma')
 })
 
 test('faceOf：自位回落集比指位小一档——页/日记/普通块没有结构旗（圆点兜底）', () => {
@@ -86,6 +87,7 @@ test('iconOf：显式 _icon 优先；普通块＝无（空白但占位）', () =
 
 test('iconOf：代码块是类型、没有角色，入口行也给同一枚结构旗', () => {
   assert.equal(iconOf(block({ _type: CODE_TYPE })), 'lucide:code')
+  assert.equal(iconOf(block({ _type: MATH_TYPE })), 'lucide:sigma')
 })
 
 test('iconOf：兼位按「越本质越靠前」——页＋标签读作标签', () => {
