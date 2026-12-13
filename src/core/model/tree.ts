@@ -76,6 +76,29 @@ export function siblingsOf(doc: Doc, parent: Block | null): Block[] {
   return parent ? parent.children : doc.roots
 }
 
+/**
+ * **活兄弟**里的前/后邻居。软删块不在可见序内，也不能当结构落点（事务层按
+ * 可见索引找父块，拿它当父必报 `no such parent`）。`loc.index` 是含被删块的
+ * 原始下标，所以要从它出发往回/往前扫过被删的，而不是直接取 `index ± 1`。
+ */
+export function prevLiveSibling(doc: Doc, loc: Located): Block | null {
+  const list = siblingsOf(doc, loc.parent)
+  for (let i = loc.index - 1; i >= 0; i--) {
+    const b = list[i]!
+    if (!isDeleted(b)) return b
+  }
+  return null
+}
+
+export function nextLiveSibling(doc: Doc, loc: Located): Block | null {
+  const list = siblingsOf(doc, loc.parent)
+  for (let i = loc.index + 1; i < list.length; i++) {
+    const b = list[i]!
+    if (!isDeleted(b)) return b
+  }
+  return null
+}
+
 /** 文档序（深度优先，**含折叠隐藏的块**） */
 export function flatten(doc: Doc): Block[] {
   treeProbe.flattenCalls++
@@ -1209,8 +1232,10 @@ export function applyMove(doc: Doc, id: string, plan: MovePlan): boolean {
  */
 export function indentMove(doc: Doc, id: string): MovePlan | null {
   const loc = locate(doc, id)
-  if (!loc || loc.index === 0) return null
-  const prev = siblingsOf(doc, loc.parent)[loc.index - 1]!
+  if (!loc) return null
+  // 前兄弟须是活块：段尾＋把新块插在原始末尾（可能在已删块之后），拿已删块当父会整笔抛错
+  const prev = prevLiveSibling(doc, loc)
+  if (!prev) return null
   if (typeDeclOf(prev).children === 'none') return null
   // 段落是叶子（Markdown 段落不能装块）：想缩进到它下面，须先显式「转为列表项」
   if (styleOf(prev) === 'p') return null
@@ -1258,9 +1283,11 @@ export function outdentBlock(doc: Doc, id: string): boolean {
 export function siblingMove(doc: Doc, id: string, delta: -1 | 1): MovePlan | null {
   const loc = locate(doc, id)
   if (!loc) return null
-  const to = loc.index + delta
-  if (to < 0 || to >= siblingsOf(doc, loc.parent).length) return null
-  return { parentId: loc.parent?.id ?? null, index: to }
+  // 邻居须是活块（与缩进同一条判据）；落点下标仍是原始列表位——摘掉自己后插到
+  // 邻居的原始位：向上正好落在它之前、向下正好落在它之后（两种落地语义一致）
+  const target = delta < 0 ? prevLiveSibling(doc, loc) : nextLiveSibling(doc, loc)
+  if (!target) return null
+  return { parentId: loc.parent?.id ?? null, index: siblingsOf(doc, loc.parent).indexOf(target) }
 }
 
 /** 与相邻兄弟交换（mod+shift+↑/↓） */
@@ -1292,16 +1319,21 @@ export function runShiftTarget(
   if (!parent) return null
   const pid = parent.id
   if (!locs.every((l) => l!.parent?.id === pid)) return null
-  const list = siblingsOf(doc, parent)
-  const indices = locs.map((l) => l!.index).sort((a, b) => a - b)
+  // 连续性与邻居都按活兄弟序：原始下标里夹着已删块时，一批可见连续的块不能判成不连续
+  const live = siblingsOf(doc, parent).filter((b) => !isDeleted(b))
+  const liveIndexOf = new Map(live.map((b, i) => [b.id, i]))
+  const indices = uniq
+    .map((id) => liveIndexOf.get(id))
+    .sort((a, b) => (a ?? -1) - (b ?? -1))
+  if (indices.some((i) => i === undefined)) return null
   for (let i = 1; i < indices.length; i++) {
     if (indices[i] !== indices[i - 1]! + 1) return null
   }
   if (dir < 0) {
-    const prev = list[indices[0]! - 1]
+    const prev = live[indices[0]! - 1]
     return prev ? { targetId: prev.id, zone: 'before' } : null
   }
-  const next = list[indices[indices.length - 1]! + 1]
+  const next = live[indices[indices.length - 1]! + 1]
   return next ? { targetId: next.id, zone: 'after' } : null
 }
 

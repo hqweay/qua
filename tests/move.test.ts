@@ -62,6 +62,54 @@ test('缩进没有落点：首块（没有前兄弟）', () => {
   assert.deepEqual(doc.roots[0]!.children.map((b) => b.id), ['c1', 'c2', 'c3'], '拒绝 ⇒ 位置不动')
 })
 
+const dead = (id: string): Block => ({ ...mk(id, '已删'), props: { _deletedAt: 1 } })
+
+test('缩进的前兄弟是已删块时落到上一个活兄弟：段尾＋插在已删尾块之后也能缩进', () => {
+  // 原始兄弟序 [c1, del, c2]：c2 是段尾＋按原始末尾插进来的新块，前方紧邻的是已删块。
+  // 拿已删块当父 ⇒ 事务层按可见索引找不到它，整笔抛 `no such parent`、块原地不动。
+  const doc: Doc = {
+    roots: [mk('p', '页', [mk('c1', '一', [mk('g1', '一·一')]), dead('del'), mk('c2', '二')])],
+  }
+  const plan = indentMove(doc, 'c2')
+  assert.deepEqual(plan, { parentId: 'c1', index: 1 }, '父必须是活块 c1，不是已删的 del')
+  assert.deepEqual(moved(doc, 'c2', plan), plan)
+  assert.equal(locate(doc, 'c2')!.parent!.id, 'c1')
+})
+
+test('缩进没有落点：前面的兄弟全是已删块', () => {
+  const doc: Doc = { roots: [mk('p', '页', [dead('del'), mk('c2', '二')])] }
+  assert.equal(indentMove(doc, 'c2'), null, '没有活的前兄弟 ⇒ 没有落点，不拿已删块凑数')
+})
+
+test('上下换位跳过已删的邻居：与活邻居换位，落点下标在原始序里仍对得上', () => {
+  const up: Doc = { roots: [mk('p', '页', [mk('c1', '一'), dead('del'), mk('c2', '二')])] }
+  const upPlan = siblingMove(up, 'c2', -1)
+  assert.deepEqual(upPlan, { parentId: 'p', index: 0 }, '上移越过已删块，与 c1 换位')
+  assert.deepEqual(moved(up, 'c2', upPlan), upPlan)
+
+  const down: Doc = { roots: [mk('p', '页', [mk('c1', '一'), dead('del'), mk('c2', '二')])] }
+  const downPlan = siblingMove(down, 'c1', 1)
+  assert.deepEqual(downPlan, { parentId: 'p', index: 2 }, '下移越过已删块，落到 c2 之后（原始下标 2）')
+  assert.deepEqual(moved(down, 'c1', downPlan), downPlan)
+  assert.deepEqual(
+    down.roots[0]!.children.filter((b) => !b.props?._deletedAt).map((b) => b.id),
+    ['c2', 'c1'],
+    '可见序：c1 已换到 c2 之后',
+  )
+})
+
+test('整组换位按活兄弟序判连续：中间夹着已删块仍是一组，邻块不落到已删块上', () => {
+  const doc: Doc = {
+    roots: [mk('p', '页', [mk('c1', '一'), dead('del'), mk('c2', '二'), mk('c3', '三')])],
+  }
+  assert.deepEqual(
+    runShiftTarget(doc, ['c2', 'c3'], -1),
+    { targetId: 'c1', zone: 'before' },
+    '上移落点是 c1，不是夹在中间的已删块',
+  )
+  assert.equal(runShiftTarget(doc, ['c1', 'c3'], -1), null, '中间隔着活块 c2 ⇒ 仍不是一组')
+})
+
 test('反缩进的落点：变父的下一个兄弟；子树跟着走', () => {
   const doc = fixture()
   const plan = outdentMove(doc, 'g1')

@@ -36,9 +36,9 @@ import {
   moveStaysInside,
   normSel,
   outdentMove,
+  prevLiveSibling,
   prevPlaceholder,
   siblingMove,
-  siblingsOf,
   splitPropsForEnter,
   trashOf,
   typeDeclOf,
@@ -352,8 +352,9 @@ export class StructOps {
 
   indent(id: string): void {
     const loc = locate(this.ed.doc, id)
-    if (loc && loc.parent !== null && loc.index > 0) {
-      const prev = siblingsOf(this.ed.doc, loc.parent)[loc.index - 1]
+    if (loc && loc.parent !== null) {
+      // 前兄弟与落点同一份判据（活块）：已删块当不了缩进的父，也问不到段落转换
+      const prev = prevLiveSibling(this.ed.doc, loc)
       if (prev && styleOf(prev) === 'p' && this.ed.requestParagraphParent(prev, () => this.indent(id))) return
     }
     const plan = indentMove(this.ed.doc, id)
@@ -384,7 +385,7 @@ export class StructOps {
     for (const id of ids) {
       const loc = locate(snap, id)
       if (!loc || loc.parent === null) continue
-      const prev = siblingsOf(snap, loc.parent)[loc.index - 1] ?? null
+      const prev = prevLiveSibling(snap, loc)
       const chained = prev ? movedPrev.get(prev.id) : undefined
       const plan = chained
         ? { parentId: chained.parentId, index: chained.index + 1 }
