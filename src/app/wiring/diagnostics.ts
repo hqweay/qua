@@ -864,7 +864,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
       const prev = mainEd.sel?.aBlock ?? mainEd.caretBlock()
       if (prev && prev !== blockId) mainEd.commitEdit(prev)
       editorEl.focus()
-      mainEd.placeCaret(blockId, off)
+      mainEd.focusAt(blockId, off)
     },
     /**
      * 把焦点给编辑器：有模型选区就还原它，没有就落到第一个可编辑行。
@@ -879,11 +879,11 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
       const keep = mainEd.sel
       editorEl.focus()
       if (keep) {
-        mainEd.placeCaret(keep.aBlock, keep.aOff)
+        mainEd.focusAt(keep.aBlock, keep.aOff)
         return
       }
       const target = firstEditableRoot(mainEd.doc.roots[0])
-      if (target) mainEd.placeCaret(target.id, 0)
+      if (target) mainEd.focusAt(target.id, 0)
     },
     openPalette: () => registry.invoke('core.command-palette/show', {}, 'api'),
     openBlockMenu: (blockId: string) => {

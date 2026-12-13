@@ -729,10 +729,9 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     br.syncSel()
   })
   on(c, 'mouseup', () => {
-    // 块选区激活时不要再 syncSel：mouseup 后浏览器可能恢复一个非折叠 Range，
-    // 会把刚建好的块选区立刻清掉（本机探针复现）。
-    if (!br.hasBlockSelection()) br.syncSel()
-    else document.getSelection()?.removeAllRanges()
+    // mouseup 后浏览器可能恢复一个非折叠 Range。块选区态由 `syncSel` 负责清掉它
+    // （「块选区在场 ⇒ 没有光标」只有一个落点），这里不再各判一次。
+    br.syncSel()
     br.onChange()
   })
 

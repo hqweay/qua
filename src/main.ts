@@ -4602,7 +4602,7 @@ const app: App = {
           const ed2 = handle?.editor()
           if (ed2) {
             ed2.container.focus()
-            ed2.placeCaret(noteId, 0)
+            ed2.focusAt(noteId, 0)
           }
         })
       },
@@ -4802,7 +4802,7 @@ const app: App = {
     refreshList: () => renderDocks(),
     // 新建的普通块落在这一屏的宿主旁边；活动编辑器可能是挂载区/侧槽里的那一台
     refreshEditor: () => ed.reloadFromStore(),
-    placeCaret: (blockId, offset) => ed.placeCaret(blockId, offset),
+    placeCaret: (blockId, offset) => ed.focusAt(blockId, offset),
   }),
   ...viewConfigCommands({
     kb,
@@ -6031,13 +6031,13 @@ function focusSourceInMain(blockId: string): void {
       const prev = mainEd.sel?.aBlock
       if (prev && prev !== blockId) mainEd.commitEdit(prev)
       editorEl.focus()
-      mainEd.placeCaret(blockId, 0)
+      mainEd.focusAt(blockId, 0)
       mainEd.blockEl(blockId)?.scrollIntoView({ block: 'nearest' })
       return
     }
     if (!blocks.find(blockId)) return
     app.openBlock(blockId, 'center')
-    mainEd.placeCaret(blockId, 0)
+    mainEd.focusAt(blockId, 0)
   } finally {
     seekingSource = false
   }

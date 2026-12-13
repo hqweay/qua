@@ -130,24 +130,26 @@ export const BINDINGS: Binding[] = [
   { command: 'core.layer/close', kind: 'keymap', key: 'escape', when: '', layer: 'core' },
   /* ================= 块选区 =================
      ⚠️ 这些必须放在文本绑定**之后**：按键解析是**反向遍历、后出现者优先**。
-     块选区激活时（`blockSelection`）它们盖过 Enter/Backspace/Delete/Escape 的文本语义；
+     块选区激活时（`blockSelectionKeys`＝选区在场且焦点在本编辑器光标面）它们盖过
+     Enter/Backspace/Delete/Escape 的文本语义；焦点在输入框里时这些键归那个控件
+     （块选区是全局的，别让键盘认错主人）；
      段尾那条是**文本态的入口**（Esc 选中当前块，`!blockSelection`）。 */
-  { command: 'core.selection/clear', kind: 'keymap', key: 'escape', when: 'blockSelection && !paletteOpen', layer: 'core' },
-  { command: 'core.selection/focus-first', kind: 'keymap', key: 'enter', when: 'blockSelection', layer: 'core' },
-  { command: 'core.block/delete', kind: 'keymap', key: 'backspace', when: 'blockSelection', layer: 'core' },
-  { command: 'core.block/delete', kind: 'keymap', key: 'delete', when: 'blockSelection', layer: 'core' },
+  { command: 'core.selection/clear', kind: 'keymap', key: 'escape', when: 'blockSelectionKeys && !paletteOpen', layer: 'core' },
+  { command: 'core.selection/focus-first', kind: 'keymap', key: 'enter', when: 'blockSelectionKeys', layer: 'core' },
+  { command: 'core.block/delete', kind: 'keymap', key: 'backspace', when: 'blockSelectionKeys', layer: 'core' },
+  { command: 'core.block/delete', kind: 'keymap', key: 'delete', when: 'blockSelectionKeys', layer: 'core' },
   // 与单块删除同键（⌘⇧D）：选区态盖过文本态——一个键按状态删一块或删所选
-  { command: 'core.block/delete', kind: 'keymap', key: 'mod+shift+d', when: 'blockSelection', layer: 'core' },
-  { command: 'core.editor/indent-block', kind: 'keymap', key: 'tab', when: 'blockSelection', layer: 'core' },
-  { command: 'core.editor/outdent-block', kind: 'keymap', key: 'shift+tab', when: 'blockSelection', layer: 'core' },
-  { command: 'core.selection/select-all-blocks', kind: 'keymap', key: 'mod+shift+a', when: 'editorTextFocus || blockSelection', layer: 'core' },
-  { command: 'core.selection/extend-up', kind: 'keymap', key: 'shift+up', when: 'editorTextFocus || blockSelection', layer: 'core', args: { dir: -1 } },
-  { command: 'core.selection/extend-down', kind: 'keymap', key: 'shift+down', when: 'editorTextFocus || blockSelection', layer: 'core', args: { dir: 1 } },
+  { command: 'core.block/delete', kind: 'keymap', key: 'mod+shift+d', when: 'blockSelectionKeys', layer: 'core' },
+  { command: 'core.editor/indent-block', kind: 'keymap', key: 'tab', when: 'blockSelectionKeys', layer: 'core' },
+  { command: 'core.editor/outdent-block', kind: 'keymap', key: 'shift+tab', when: 'blockSelectionKeys', layer: 'core' },
+  { command: 'core.selection/select-all-blocks', kind: 'keymap', key: 'mod+shift+a', when: 'editorTextFocus || blockSelectionKeys', layer: 'core' },
+  { command: 'core.selection/extend-up', kind: 'keymap', key: 'shift+up', when: 'editorTextFocus || blockSelectionKeys', layer: 'core', args: { dir: -1 } },
+  { command: 'core.selection/extend-down', kind: 'keymap', key: 'shift+down', when: 'editorTextFocus || blockSelectionKeys', layer: 'core', args: { dir: 1 } },
   // 文本到边界的 ↑/↓ 与块选区态的 ↑/↓：同一命令，前者选中相邻块，后者在可见行间移动
   { command: 'core.selection/move-up', kind: 'keymap', key: 'up', when: 'editorTextFocus && selectionEmpty && !blockSelection && !axisActive', layer: 'core', args: { dir: -1 } },
   { command: 'core.selection/move-down', kind: 'keymap', key: 'down', when: 'editorTextFocus && selectionEmpty && !blockSelection && !axisActive', layer: 'core', args: { dir: 1 } },
-  { command: 'core.selection/move-up', kind: 'keymap', key: 'up', when: 'blockSelection', layer: 'core', args: { dir: -1 } },
-  { command: 'core.selection/move-down', kind: 'keymap', key: 'down', when: 'blockSelection', layer: 'core', args: { dir: 1 } },
+  { command: 'core.selection/move-up', kind: 'keymap', key: 'up', when: 'blockSelectionKeys', layer: 'core', args: { dir: -1 } },
+  { command: 'core.selection/move-down', kind: 'keymap', key: 'down', when: 'blockSelectionKeys', layer: 'core', args: { dir: 1 } },
   // Esc：光标折叠（没划选文字）⇒ 选中当前块（块选区的键盘入口；跨块拖拽、块尾 ⇧↑/⇧↓ 之外的第三条路）。
   // 划选文字时不接：那是「取消文本选区」的直觉，不能反手变成选中整块。
   // 块选区态由上面那条「清空」接。

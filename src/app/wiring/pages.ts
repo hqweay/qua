@@ -917,7 +917,7 @@ export function setupPages(deps: PagesDeps) {
       const mainEd = deps.getMainEd()
       const target = firstEditableRoot(mainEd.doc.roots.find((b) => b.id === journalId(date)))
       editorEl.focus()
-      if (target) mainEd.placeCaret(target.id, 0)
+      if (target) mainEd.focusAt(target.id, 0)
     },
     loadPage: (roots) => {
       loadRoots(roots)
@@ -962,7 +962,7 @@ export function setupPages(deps: PagesDeps) {
       if (!first) return
       const target = firstEditableRoot(first)
       editorEl.focus()
-      if (target) mainEd.placeCaret(target.id, 0)
+      if (target) mainEd.focusAt(target.id, 0)
     },
     openInDock: (id) => deps.openInDock(id),
     openPropertiesDrawer: (id) => deps.openPropertiesDrawer(id),
@@ -974,7 +974,7 @@ export function setupPages(deps: PagesDeps) {
       const prev = mainEd.sel?.aBlock ?? mainEd.caretBlock()
       if (prev && prev !== blockId) mainEd.commitEdit(prev)
       editorEl.focus()
-      mainEd.placeCaret(blockId, offset)
+      mainEd.focusAt(blockId, offset)
     },
     /**
      * 确保侧槽开着：屏幕上已经开着就什么都不做（**不写 prefs**，也就不会把

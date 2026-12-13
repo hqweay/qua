@@ -1452,6 +1452,21 @@ export class BlockEditor {
    *    本视图会以为自己有焦点，于是 `restoreSel()` 把光标从里层抢回来（实测：
    *    点挂载区里的行，插入点立刻跳回正文）。
    */
+  /**
+   * **键盘光标面**是不是在编辑区里（严格等于容器）。
+   *
+   * 与 `ownFocus()` 不是一回事：那个回答「焦点在不在这一屏里」（属性输入框、下拉、按钮、
+   * 里层编辑岛都算），这个回答「这一键该不该按编辑器导航处理」。块选区是**全局**状态
+   * （点进输入框它也还在），所以它会喂两处闸，因为两条路的 `when` 精度不同：
+   * · 块选区的键（⌫／Tab／Esc／↑↓…）走 ctx `blockSelectionKeys`，闸在**派发**那一步；
+   * · 文本态方向键的 `when` 只到 `editorTextFocus`（含输入框），闸只能在命令里
+   *   （`moveAdjacentBlock` 开场那道），否则输入框里的 ↑ 会动正文光标。
+   * 两处读的是**同一个判据**（这个方法），不各算一份。
+   */
+  ownsCaretSurface(): boolean {
+    return document.activeElement === this.container
+  }
+
   ownFocus(): boolean {
     const active = document.activeElement as HTMLElement | null
     if (!active) return false
@@ -2158,6 +2173,21 @@ export class BlockEditor {
     // 底色标记跟着活选区走：放在所有早退出口之前，选区一塌标记就摘干净
     this.paintSelAtoms()
     /**
+     * **块选区在场 ⇒ 没有光标，一个字节都不留。**
+     *
+     * 块选区把 Range 清掉了（选区画在整行上），但浏览器会在拖选起手处、行重画、
+     * 撤销之后继续派发 `selectionchange`，带着一个指向正文的活光标。这里若照旧采纳，
+     * 模型就同时有了「块选区 ＋ 光标」两个选区：方向键从选区那行算邻居、`restoreSel`
+     * 把残渣投影回去（缩进一次选区就没了）、而「光标所在的那一格」还能接着打字。
+     *
+     * 所以这一路不是「忽略」，是**维持**——发现残渣就清掉。与 `mouseup` 在块选区态
+     * 做的事同一条规则，收在这里之后那边不用再各判一次。
+     */
+    if (this.bsel.hasBlockSelection()) {
+      document.getSelection()?.removeAllRanges()
+      return
+    }
+    /**
      * **投影丢了就把模型选区重新投影回来。**
      *
      * 模型是选区的权威（`this.sel`），DOM Range 只是它在视窗内的表现。两者会脱钩：
@@ -2423,23 +2453,27 @@ export class BlockEditor {
    */
   placeCaretAndFocus(id: string, offset: number): void {
     this.takeFocusForCaret(id)
+    this.focusAt(id, offset)
+  }
+
+  /**
+   * **跳到这一块**（用户意图的落点）：块选区到此为止，光标落过去。
+   *
+   * 两个选区不能同时活着：它们同时在场时，方向键从哪一行出发、⌫ 删谁都要再判一次。
+   * 而「跳到某一块」是天然的结束点——点卡片的下一站、面板跳块、命令面聚焦都从这里进来。
+   *
+   * 为什么不是 `placeCaret` 自己收：那个是**写光标**的底层入口，块菜单要靠它在
+   * **选区在场时**把光标放进目标块（菜单项按光标块执行，选区仍要多作用于整组）。
+   * 语义分开——写光标不碰选区，跳过去才结束它。
+   */
+  focusAt(id: string, offset = 0): void {
+    this.bsel.clearBlockSelection()
     this.placeCaret(id, offset)
   }
 
   placeCaret(id: string, offset: number, extend = false): void {
     const pos = this.posAt(id, offset)
     if (!pos) return
-    /**
-     * **落光标＝块选区的结束**：两个选区不能同时活着。
-     *
-     * 为什么必须在这里收（而不是每个调用方各记一次）：`placeCaret` 是「把光标放到
-     * 这里」的唯一入口——点卡片的下一站（dock-windows）、面板跳块（pages）、命令面
-     * （core.block/focus-block）都从它进来。两者同时活着时，方向键按**选区**的那一行
-     * 算邻居（bsel.ids[0]），于是光标从它真正所在的行被搬去「选区上一行」：实测选区在
-     * A、光标在 B（A 下两行），按一次 ↑ 光标落到 A 上方的第 3 块（跳过 3 行）。
-     * 用户看到的就是「光标往上跳」。
-     */
-    this.bsel.clearBlockSelection()
     const changed =
       this.sel?.aBlock !== id || this.sel?.aOff !== offset || this.sel?.hBlock !== id || this.sel?.hOff !== offset
     /**
@@ -2622,11 +2656,7 @@ export class BlockEditor {
   /* --------------------------------------------------------- 块选区 */
 
   private restoreSel(): void {
-    /**
-     * 块选区在场时**没有**要投影的光标：两者互斥，`sel` 只是迟到的残值。
-     * 这时投影一次会拨 `placeCaret` → 把块选区收掉（缩进/反缩进后「选区没了」）。
-     */
-    if (!this.sel || this.bsel.hasBlockSelection()) return
+    if (!this.sel) return
     const r = this.sel
     const all = flatten(this.doc)
     if (!all.some((b) => b.id === r.aBlock)) return
@@ -2905,7 +2935,12 @@ export class BlockEditor {
     const r = dir === 'undo' ? this.store.undo(this, this.sel) : this.store.redo(this, this.sel)
     if (!r) return
     this.events.undoOps?.(r.ops)
-    this.sel = r.sel
+    /**
+     * 撤销改的是**模型**，不该顺手把块选区换成光标：选区是这次动作的主人（删了哪几块、
+     * 缩进哪几块都按它记的），换掉等于把用户的选中态撤没了。两个选区不能同时活着 ⇒
+     * 选区在场时只丢光标，不投影。
+     */
+    this.sel = this.bsel.hasBlockSelection() ? null : r.sel
     this.reloadFromStore(false)
     this.restoreSel()
     // 恢复的选区由 thunk 写回、restoreSel 只落端点：气泡要按新选区重算（开或关）
@@ -4914,6 +4949,15 @@ export class BlockEditor {
       // 光标落在命中高亮里（块菜单「转为引用」的准入，与 ⌥ 单击同一份判据）
       mentionHit: this.mentionHitAtCaret() !== null,
       blockSelection: this.bsel.blockSel !== null,
+      /**
+       * **块选区的键盘上下文**：块选区在场**且**焦点在本编辑器的光标面上。
+       *
+       * 块选区是全局状态（点进输入框它也还在），所以「删/缩进/扩选」这些**会动模型**的键
+       * 不能只认 `blockSelection`：焦点在输入框里时那一下属于输入框（实测：块选区活着时
+       * 在输入框里按一次 ⌫，选中的块当场被删掉、焦点被抢回正文）。
+       * 菜单的在场判据仍读 `blockSelection`（菜单是浮层，焦点本来就不在正文）。
+       */
+      blockSelectionKeys: this.ownsCaretSurface() && this.bsel.blockSel !== null,
       blockSelectionCount: this.bsel.blockSel?.ids.length ?? 0,
       blockHasChildren: Boolean(b && hasLiveChildren(b)),
       /**

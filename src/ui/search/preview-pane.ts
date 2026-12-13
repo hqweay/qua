@@ -174,7 +174,7 @@ export class PreviewPane {
     const id = this.deps.targetId()
     if (!ed || id === '') return
     ed.container.focus()
-    ed.placeCaret(id, 0)
+    ed.focusAt(id, 0)
   }
 
   /**

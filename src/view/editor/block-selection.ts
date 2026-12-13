@@ -299,7 +299,7 @@ export class BlockSelection {
   extendBlockSelection(dir: -1 | 1): boolean {
     if (!this.blockSel) return false
     // 同 `moveAdjacentBlock`：焦点不在光标面上就不是块选区的键（输入框里的 ⇧↑ 归它自己）
-    if (document.activeElement !== this.ed.container) return false
+    if (!this.ed.ownsCaretSurface()) return false
     const ids = this.visibleIds()
     const { ids: selIds, anchor } = this.blockSel
     const movingEnd =
@@ -382,12 +382,9 @@ export class BlockSelection {
    * 走几行之后模型偏移还停在旧位置，拿它当边界会让「块内第一行」被当成边界。
    */
   moveAdjacentBlock(dir: -1 | 1, fromIsland = false): AdjacentMove {
-    /**
-     * 焦点不在**本编辑器的光标面**上（在下拉、属性输入框、面板按钮里）⇒ 这一键不归这里。
-     * 块选区是**全局**的（关掉输入框它还在），所以不设这道闸，「块选区活着时别处的 ↑」
-     * 会被当成编辑器导航吞掉——输入框里反而动不了光标。
-     */
-    if (!fromIsland && document.activeElement !== this.ed.container) return 'native'
+    // 焦点不在本编辑器的光标面上（下拉、属性输入框、面板按钮）⇒ 这一键归那个控件。
+    // 岛内交出（`fromIsland`）例外：那一刻焦点本来就不在外层容器上。
+    if (!fromIsland && !this.ed.ownsCaretSurface()) return 'native'
     const wasSelected = this.blockSel !== null
     // 多块选区：方向键没有定义（锚端点语义未定义，扩展只走 ⇧↑/⇧↓）⇒ 这一键归模型，
     // 保持选区不动；不回落到浏览器（块选区态没有 Range，落点不归我们保证）。
@@ -418,12 +415,12 @@ export class BlockSelection {
     }
     const ids = this.visibleIds()
     /**
-     * 「从哪一行出发」：块选区在场时以**选区**为准（它是用户刚做的那一下），否则看光标。
+     * 从哪一行出发：**块选区在，就按选区走**（这一键的动作是「整块选区上下移一行」）。
      *
-     * ⚠️ 不能反过来「有 DOM 光标就用光标」：块选区态我们清过 Range，而浏览器会在
-     * 行重画之后**自己补一个**回来（实测：选区在查询块上，第二下 ↑ 读到 domSel 指向
-     * 第 0 行 ⇒ 从第一行往上数，方向键当场变成死键）。两个选区同时活着本身是非法
-     * 状态（落光标已在 `placeCaret` 里收掉块选区），这里按「更明确的那一个」兜。
+     * 模型光标此时可能也有值——块菜单会在选区在场时把光标放进目标块（菜单项按光标块
+     * 执行、规模按选区算），那是它唯一合法的共存场景，但不能拿来当导航起点：用户按的是
+     * 「移动选区」。`readSel()` 更不参与：块选区态我们清过 Range，浏览器会在重画之后
+     * 补一个回来（实测指向第 0 行，直接让方向键变成死键）。
      */
     const currentId = this.blockSel?.ids[0] ?? (fromIsland ? modelSel!.aBlock : domSel!.aBlock)
     const at = ids.indexOf(currentId)

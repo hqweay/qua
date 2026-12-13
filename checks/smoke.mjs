@@ -48525,12 +48525,26 @@ await check('T511 块选区活着时，焦点在别处的 ↑/⇧↑ 不归编�
   await page.waitForTimeout(200)
   s = await state()
   assert(s.bsel.length === 1 && s.focus === 'probe-input', `输入框里的 ⇧↑ 也不许去扩块选区：${JSON.stringify(s)}`)
+  // ⌫／Tab 是**会动模型**的那一档：焦点在输入框里时它们归输入框（块选区活着也不许动块）
+  const blocksBefore = await page.evaluate(() => window.__qua.allBlocks().length)
+  await page.keyboard.press('Backspace')
+  await page.waitForTimeout(200)
+  s = await state()
+  const blocksAfter = await page.evaluate(() => window.__qua.allBlocks().length)
+  assert(blocksAfter === blocksBefore, `输入框里的 ⌫ 不许删掉选中的块：${JSON.stringify({ blocksBefore, blocksAfter, s })}`)
+  assert(s.bsel.length === 1 && s.focus === 'probe-input', `输入框里的 ⌫ 不许清块选区/抢焦点：${JSON.stringify(s)}`)
+  await page.keyboard.press('Tab')
+  await page.waitForTimeout(200)
+  s = await state()
+  assert(s.bsel.length === 1, `输入框里的 Tab 不许拿去做块缩进：${JSON.stringify(s)}`)
+  await page.evaluate(() => document.getElementById('probe-input')?.focus())
+
   // 打进去的字必须落在这个输入框里（焦点真没被抢走）；块里的正文一个字都不能变
   await page.keyboard.type('X')
   await page.waitForTimeout(200)
   s = await state()
   const blockText = await page.evaluate((id) => window.__qua.allBlocks().find((x) => x.id === id)?.text ?? '', fx.b)
-  assert(s.text !== 'abc' && s.text.includes('X'), `打字应落在输入框里：${JSON.stringify(s)}`)
+  assert(s.text.includes('X'), `打字应落在输入框里：${JSON.stringify(s)}`)
   assert(blockText === fx.text, `打字不该写进正文块：${JSON.stringify({ blockText, was: fx.text })}`)
 
   // 回到光标面：编辑器自己的 ↑ 照常（块首 ↑ 选中上一整块）
@@ -48543,7 +48557,7 @@ await check('T511 块选区活着时，焦点在别处的 ↑/⇧↑ 不归编�
   assert(s.bsel.length === 1 || s.sel !== null, `回到正文后 ↑ 应照常导航：${JSON.stringify(s)}`)
 
   await ctx.close()
-  return '焦点在输入框时 ↑/⇧↑/打字都归那个输入框；回到光标面后编辑器导航照常'
+  return '焦点在输入框时 ↑/⇧↑/⌫/Tab/打字都归那个输入框；回到光标面后编辑器导航照常'
 })
 
 /**
@@ -48565,8 +48579,8 @@ await check('T512 置光标收掉块选区：↑ 从光标所在行算邻居，�
     const B = root.children[5].id
     q.focusBlock(A, 1)
     ed.bsel.selectCurrentBlock()
-    // 「把光标放到 B」——面板跳块/点卡片用的就是这一入口
-    ed.placeCaret(B, 0)
+    // 「跳到 B」——面板跳块/点卡片用的就是这一入口（`focusAt`：块选区到此为止）
+    ed.focusAt(B, 0)
     ed.container.focus()
     const rows = ed.rows().filter((r) => !r.hidden).map((r) => r.block.id)
     const aboveB = rows[rows.indexOf(B) - 1] ?? ''
@@ -48593,8 +48607,30 @@ await check('T512 置光标收掉块选区：↑ 从光标所在行算邻居，�
   assert(after.caret === fx.aboveB, `↑ 应落到光标上一行（${fx.aboveB.slice(0, 6)}），不是旧选区上方（${fx.aboveA.slice(0, 6)}）：${JSON.stringify(after)}`)
   assert(after.bsel.length === 0, `移动之后不该冒出块选区：${JSON.stringify(after)}`)
 
+  // 撤销改的是模型：块选区在场时撤销完选区还在、也不该凭空长出一个光标
+  await page.keyboard.type('Q')
+  await page.waitForTimeout(200)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+  const selBefore = await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)
+  assert(selBefore === 1, `前置：Esc 选一块：${selBefore}`)
+  await page.keyboard.press('Meta+z')
+  await page.waitForTimeout(350)
+  const undone = await page.evaluate(() => ({
+    n: window.__qua.snapshot().blockSelectionCount,
+    sel: window.__qua.__editor.sel?.aBlock ?? '',
+    rc: document.getSelection()?.rangeCount ?? -1,
+  }))
+  assert(undone.n === 1 && undone.sel === '' && undone.rc === 0, `撤销不该把块选区换成光标：${JSON.stringify(undone)}`)
+  // 块选区态打字不进任何块（没有光标，就不是输入目标）
+  const lenBefore = await page.evaluate(() => window.__qua.allBlocks().map((b) => b.text).join('|').length)
+  await page.keyboard.type('ZZ')
+  await page.waitForTimeout(250)
+  const lenAfter = await page.evaluate(() => window.__qua.allBlocks().map((b) => b.text).join('|').length)
+  assert(lenAfter === lenBefore, `块选区态打字不该写进正文：${JSON.stringify({ lenBefore, lenAfter })}`)
+
   await ctx.close()
-  return 'placeCaret 收掉块选区；↑ 从光标行算邻居，落点不超过一行'
+  return '跳转收掉块选区、↑ 从光标行算邻居；撤销保留选区且不投影光标；选区态打字零写入'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

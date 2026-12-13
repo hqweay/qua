@@ -375,7 +375,7 @@ export class SurfaceEditor {
     host.focus({ preventScroll: true })
     const textEl = host.querySelector<HTMLElement>(`.blk[data-block-id="${blockId}"] > .tx`)
     const off = point && textEl ? caretOffsetAt(this.deps.store, blockId, textEl, point) : plainLen(block.content)
-    ed.placeCaret(blockId, off)
+    ed.focusAt(blockId, off)
   }
 
   /**
@@ -443,7 +443,7 @@ export class SurfaceEditor {
     const target = this.deps.store.find(targetId)
     const textEl = host.querySelector<HTMLElement>(`.blk[data-block-id="${targetId}"] > .tx`)
     const off = at?.point && textEl ? caretOffsetAt(this.deps.store, targetId, textEl, at.point) : plainLen(target?.content ?? [])
-    ed.placeCaret(targetId, off)
+    ed.focusAt(targetId, off)
   }
 
   /**
