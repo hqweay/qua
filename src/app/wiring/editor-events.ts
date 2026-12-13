@@ -14,7 +14,7 @@ import { drawMathBody } from '../../view/math-body.ts'
 import { mountEmbedBody } from '../../ui/block-ui/embed-body.ts'
 import type { BlockEditor, RowBodyOverrides, ViewEvents } from '../../view/editor/editor.ts'
 import { assetViewOf, formatBytesOf, sourceViewOf } from '../../view/asset-views.ts'
-import { isImageMime } from '../../core/infra/assets.ts'
+import { assetViewUsable, isImageMime } from '../../core/infra/assets.ts'
 import {
   CALLOUT_PROP,
   assetSourceOf,
@@ -974,7 +974,7 @@ function viewEvents(
         onOpen: (anchor) => {
           const source = assetSourceOf(block)
           const view = source ? sourceViewOf(source) : null
-          if (!view || view.state !== 'ready' || !view.url || !isImageMime(view.mime)) return
+          if (!view || !assetViewUsable(view) || !isImageMime(view.mime)) return
           const dims = view.w && view.h ? `${view.w}×${view.h}` : ''
           const size = view.size !== undefined ? formatBytesOf(view.size) : ''
           getPopovers().openLightbox(

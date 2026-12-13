@@ -13,7 +13,7 @@
  */
 import { assetRefKindOf } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
-import { isImageMime } from '../../core/infra/assets.ts'
+import { assetViewUsable, isImageMime, type AssetView } from '../../core/infra/assets.ts'
 import { assetClickActionOf, assetMetaOf, assetRefView, formatBytesOf, markAssetMissing } from '../../view/asset-views.ts'
 import { openImageLightbox } from '../overlay/lightbox.ts'
 import { renderIcon } from '../../view/icons.ts'
@@ -21,20 +21,24 @@ import { renderIcon } from '../../view/icons.ts'
 /** 两种尺寸：块下属性行贴着文字走（不改行高），面板与表格格子给一枚可缩略图 */
 export type AssetThumbSize = 'line' | 'panel'
 
-function failedChip(state: 'pending' | 'missing' | 'unavailable'): HTMLElement {
+function failedChip(state: Exclude<AssetView['state'], 'ready' | 'changed'>): HTMLElement {
   const chip = document.createElement('span')
   chip.className = `prop-asset-chip prop-asset-chip--${state}`
   const icon = document.createElement('span')
   icon.className = 'prop-asset-chip-ico'
-  renderIcon(icon, undefined, state === 'pending' ? 'clock' : 'image-off', 'sm')
+  renderIcon(icon, undefined, state === 'pending' || state === 'unknown' ? 'clock' : 'image-off', 'sm')
   const text = document.createElement('span')
   text.className = 'prop-asset-chip-text'
   text.textContent =
-    state === 'pending'
+    state === 'pending' || state === 'unknown'
       ? t('ui.props.assetPending')
       : state === 'missing'
         ? t('ui.props.assetMissing')
-        : t('ui.props.assetUnavailable')
+        : state === 'offline'
+          ? t('ui.asset.stateOffline')
+          : state === 'unreadable'
+            ? t('ui.asset.stateUnreadable')
+            : t('ui.props.assetUnavailable')
   chip.append(icon, text)
   return chip
 }
@@ -124,7 +128,7 @@ export function makeAssetThumb(ref: string, opts: AssetThumbOptions = {}): HTMLE
   // tooltip 也说话人话：原值留在 `data-asset-ref`（诊断与冒烟认这一格）
   wrap.dataset.tip = assetRefSummary(ref)
   const view = assetRefView(ref)
-  if (view.state === 'ready' && view.url) {
+  if (assetViewUsable(view)) {
     // 内态非图（文件）画不出图：给文件 chip，不画一个注定 error 的假 <img>
     const internal = assetRefKindOf(ref) === 'internal'
     if (internal && view.mime !== undefined && !isImageMime(view.mime)) {
@@ -156,7 +160,7 @@ export function makeAssetThumb(ref: string, opts: AssetThumbOptions = {}): HTMLE
     wrap.appendChild(img)
   } else {
     // `ready` 但没有地址（web 的 Blob URL 还没就绪）与「取不到」是同一种显示态
-    wrap.appendChild(failedChip(view.state === 'ready' ? 'missing' : view.state))
+    wrap.appendChild(failedChip(view.state === 'ready' || view.state === 'changed' ? 'missing' : view.state))
   }
   if (opts.onRemove) wrap.appendChild(removeButton(opts.onRemove))
   return wrap

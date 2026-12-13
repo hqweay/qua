@@ -41,9 +41,17 @@ export interface AssetMeta {
  * 它由同步出口显式登记，落盘完成转 `ready`，回合结束仍缺才转 `missing`。
  */
 export interface AssetView {
-  state: 'ready' | 'pending' | 'missing' | 'unavailable'
+  state:
+    | 'unknown'
+    | 'ready'
+    | 'changed'
+    | 'pending'
+    | 'missing'
+    | 'offline'
+    | 'unreadable'
+    | 'unavailable'
   mime?: string
-  /** 已解析的对象 URL；pending/缺失/不可用时没有 */
+  /** 已解析的对象 URL；pending/未知/缺失/离线/不可用时没有 */
   url?: string
   w?: number
   h?: number
@@ -51,6 +59,17 @@ export interface AssetView {
   size?: number
   /** 来源是否随库走：外部引用不随库备份/同步 */
   source?: 'owned' | 'external'
+}
+
+/**
+ * **这一格里现在有没有可取的字节**：`ready` 与 `changed` 都有。
+ *
+ * `changed` 是「文件在、只是换过版」——它仍能打开与显示，提示漂移是另一层的事。
+ * 各个「能不能画/能不能点」的判断都读这一格，别各自写 `state === 'ready'`：
+ * 漏一处就会让换过版的外部文件变成一张空占位，而且不报错。
+ */
+export function assetViewUsable(view: AssetView): view is AssetView & { url: string } {
+  return (view.state === 'ready' || view.state === 'changed') && view.url !== undefined
 }
 
 /**
@@ -210,8 +229,10 @@ const encodePath = (path: string): string =>
   path.split('/').map((seg) => encodeURIComponent(seg)).join('/')
 
 /** 外部引用的字节地址：`qua-file://<root>/<相对路径>`。 */
-export function externalFileUrl(ref: AssetRef): string {
-  return `${EXTERNAL_SCHEME}://${ref.root}/${encodePath(ref.path)}?m=${encodeURIComponent(ref.mime)}`
+export function externalFileUrl(ref: AssetRef, version?: { size: number; mtime: number }): string {
+  const base = `${EXTERNAL_SCHEME}://${ref.root}/${encodePath(ref.path)}?m=${encodeURIComponent(ref.mime)}`
+  // 换过版的文件带一个版本片段：同一条地址在 NAS 上被别的客户端改过时不吃旧缓存
+  return version ? `${base}&v=${version.size}-${version.mtime}` : base
 }
 
 /** 外部引用的封面地址；壳按当前文件的 size/mtime 生成/命中设备缓存。 */

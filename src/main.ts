@@ -150,10 +150,11 @@ import {
   sourceViewOf,
   useAssetStore,
 } from './view/asset-views.ts'
+import { useSourceProbe } from './view/source-status.ts'
 import { drawAssetBody } from './view/editor/asset-body.ts'
 import type { ReaderFaceDeps } from './ui/reader/reader-face.ts'
 import { blockLabel } from './core/relations/ref.ts'
-import { assetKindOf, assetMetaFrom, assetUrl, bookKindOf, isImageMime, isVideoMime, type AssetMeta } from './core/infra/assets.ts'
+import { assetKindOf, assetMetaFrom, assetUrl, assetViewUsable, bookKindOf, isImageMime, isVideoMime, type AssetMeta } from './core/infra/assets.ts'
 import { createIpcAdapter, type LibraryBridge } from './core/storage/ipc-adapter.ts'
 import { familyOf } from './core/infra/diag-events.ts'
 import type { FtsCommitSource } from './core/storage/fts-port.ts'
@@ -241,6 +242,17 @@ const LIBRARY_BRIDGE: LibraryBridge | null =
   typeof window !== 'undefined' && typeof (window as unknown as { qua?: LibraryBridge }).qua === 'object'
     ? (window as unknown as { qua: LibraryBridge }).qua
     : null
+
+/**
+ * 外部来源探测口：桌面壳才有（web 没有可下探的本机根）。挂上之后，画身体的
+ * `ensureSourceProbe` 才会把可见项排进批量请求；不挂则外部引用停在 `unknown`
+ * 的类型占位，而不是假装在线。
+ */
+useSourceProbe(
+  LIBRARY_BRIDGE?.externalProbe
+    ? (refs) => LIBRARY_BRIDGE!.externalProbe!(refs)
+    : null,
+)
 
 /**
  * 当前库的逻辑 id（跨库链接的地址段）。权威在主进程与桶 meta，渲染层只读这一格；
@@ -3179,7 +3191,7 @@ function readerFaceDeps(): ReaderFaceDeps {
       if (!b) return null
       const source = assetSourceOf(b)
       const view = source ? sourceViewOf(source) : null
-      if (!view || view.state !== 'ready' || !view.url) return null
+      if (!view || !assetViewUsable(view)) return null
       const kind = bookKindOf(view.mime)
       return kind ? { url: view.url, kind } : null
     },
@@ -3296,7 +3308,7 @@ const surface = setupSurface({
       if (!b) return null
       const source = assetSourceOf(b)
       const view = source ? sourceViewOf(source) : null
-      if (!view || view.state !== 'ready' || !view.url || !isVideoMime(view.mime)) return null
+      if (!view || !assetViewUsable(view) || !isVideoMime(view.mime)) return null
       return { url: view.url, mime: view.mime }
     },
     onExit: () => void closePlayer(),
@@ -5027,7 +5039,7 @@ const app: App = {
     const b = kb.get(id)
     const source = b ? assetSourceOf(b) : null
     const view = source ? sourceViewOf(source) : null
-    const kind = view?.state === 'ready' ? bookKindOf(view.mime) : null
+    const kind = view && assetViewUsable(view) ? bookKindOf(view.mime) : null
     if (!kind) {
       app.toast(t('ui.reader.noFile'), 'warn')
       return false
@@ -5860,7 +5872,7 @@ const {
       onOpen: (anchor) => {
         const source = assetSourceOf(b)
         const view = source ? sourceViewOf(source) : null
-        if (!view || view.state !== 'ready' || !view.url || !isImageMime(view.mime)) return
+        if (!view || !assetViewUsable(view) || !isImageMime(view.mime)) return
         const dims = view.w && view.h ? `${view.w}×${view.h}` : ''
         const size = view.size !== undefined ? formatBytesOf(view.size) : ''
         popovers.openLightbox({ url: view.url, subtitle: [dims, size].filter((x) => x !== '').join(' · ') }, anchor)

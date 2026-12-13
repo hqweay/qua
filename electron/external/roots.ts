@@ -8,16 +8,33 @@
  *   · 协议处理器只服务已授权根内的文件，渲染层拿不到裸路径。
  *
  * 应用**不挂载、不认证、不存凭据**：NAS/SMB 的连接归操作系统；这里只读已挂载的卷。
+ *
+ * ## 两个状态是两件事
+ *
+ * **根是连接**：它在不在线决定「整片引用能不能碰」，按 rootId 探测并缓存几秒；
+ * **文件是引用**：它存在与否、有没有换版，按每个 sourceKey 探。把两者压成一个
+ * 「文件不可用」，用户在 NAS 掉线时会看到一墙「缺失」，然后去重新链接一堆其实
+ * 好好躺着的文件。
  */
 import { app, dialog, type BrowserWindow, type OpenDialogOptions } from 'electron'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import type { Stats } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
-import { open as openFile, realpath, stat } from 'node:fs/promises'
+import { open as openFile, realpath, stat, access } from 'node:fs/promises'
+import { constants as fsConstants } from 'node:fs'
 import { t } from '../../src/core/infra/msg.ts'
 import { sniffAssetMime } from '../../src/core/infra/assets.ts'
 import { isSafeAssetRelPath } from '../../src/core/infra/safe-path.ts'
+import {
+  fileStateOfError,
+  fileVersionState,
+  rootStateOfError,
+  type ExternalRootInfo,
+  type ProbedState,
+  type RootState,
+  type SourceProbeResult,
+} from '../../src/core/infra/source-state.ts'
 import type { AssetRef } from '../../src/core/model/model.ts'
 
 interface ExternalRootRecord {
@@ -40,13 +57,31 @@ export type ExternalPickResult =
 
 export type ExternalResolveResult =
   | { status: 'ok'; path: string; size: number; mtime: number }
-  | { status: 'offline' | 'missing' | 'unsafe' | 'error' }
+  | { status: 'offline' | 'missing' | 'unreadable' | 'unsafe' | 'error' }
+
+export type ExternalRemapResult =
+  | { status: 'ok'; path: string; label: string }
+  | { status: 'canceled' }
+  | { status: 'error'; code: 'io' | 'permission' | 'unsafe' }
 
 const ROOTS_VERSION = 1 as const
 const READ_HEAD = 4096
 const IO_TIMEOUT_MS = 8000
+/** 根状态缓存：一次 `stat` 管住这几秒内的所有文件探测，避免一墙引用打出一场 stat 风暴。 */
+const ROOT_TTL_MS = 5000
+/** 批量探测的并发上限：SMB 上同时开几十个请求会把这段网络抽干。 */
+const PROBE_CONCURRENCY = 4
 
 let cache: ExternalRootRecord[] | null = null
+
+interface RootCacheEntry {
+  state: RootState
+  at: number
+  lastSeen?: number
+}
+
+const rootCache = new Map<string, RootCacheEntry>()
+const rootInflight = new Map<string, Promise<RootCacheEntry>>()
 
 function rootsFile(): string {
   return join(app.getPath('userData'), 'external-roots.json')
@@ -102,6 +137,52 @@ function isInside(root: string, path: string): boolean {
   return path === root || path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`)
 }
 
+function errnoOf(e: unknown): string | undefined {
+  return (e as NodeJS.ErrnoException | undefined)?.code
+}
+
+/** 探测一个根，短 TTL 内复用结果。`lastSeen` 只留在内存：它是设备事实，不写库。 */
+async function probeRoot(record: ExternalRootRecord): Promise<RootCacheEntry> {
+  const now = Date.now()
+  const cached = rootCache.get(record.id)
+  if (cached && now - cached.at < ROOT_TTL_MS) return cached
+  const pending = rootInflight.get(record.id)
+  if (pending) return pending
+  const job = (async (): Promise<RootCacheEntry> => {
+    let entry: RootCacheEntry
+    try {
+      const st = await withTimeout(stat(record.path), IO_TIMEOUT_MS)
+      if (st.isDirectory()) {
+        entry = { state: 'online', at: Date.now(), lastSeen: Date.now() }
+      } else {
+        entry = {
+          state: 'offline',
+          at: Date.now(),
+          ...(cached?.lastSeen !== undefined ? { lastSeen: cached.lastSeen } : {}),
+        }
+      }
+    } catch (e) {
+      entry = {
+        state: rootStateOfError(errnoOf(e)),
+        at: Date.now(),
+        ...(cached?.lastSeen !== undefined ? { lastSeen: cached.lastSeen } : {}),
+      }
+    }
+    rootCache.set(record.id, entry)
+    return entry
+  })().finally(() => rootInflight.delete(record.id))
+  rootInflight.set(record.id, job)
+  return job
+}
+
+/** 一个根此刻的状态（设置面/重试动作/文件探测共用）。 */
+export async function rootState(rootId: string): Promise<{ state: RootState; lastSeen?: number }> {
+  const root = loadRoots().find((r) => r.id === rootId)
+  if (!root) return { state: 'offline' }
+  const entry = await probeRoot(root)
+  return { state: entry.state, ...(entry.lastSeen !== undefined ? { lastSeen: entry.lastSeen } : {}) }
+}
+
 async function findRootForFile(realFile: string): Promise<ExternalRootRecord | null> {
   const roots = loadRoots()
   // 最长根优先：嵌套挂载时用更具体的那个
@@ -112,6 +193,7 @@ async function findRootForFile(realFile: string): Promise<ExternalRootRecord | n
       if (isInside(realRoot, realFile)) {
         if (realRoot !== root.path) {
           root.path = realRoot
+          rootCache.delete(root.id)
           saveRoots(roots)
         }
         return root
@@ -179,7 +261,7 @@ export async function registerExternalFile(filePath: string): Promise<ExternalPi
     realFile = await withTimeout(realpath(filePath), IO_TIMEOUT_MS)
     st = await withTimeout(stat(realFile), IO_TIMEOUT_MS)
   } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code
+    const code = errnoOf(e)
     return { status: 'error', code: code === 'EACCES' || code === 'EPERM' ? 'permission' : 'io' }
   }
   if (!st.isFile()) return { status: 'error', code: 'unsupported' }
@@ -197,7 +279,7 @@ export async function registerExternalFile(filePath: string): Promise<ExternalPi
   try {
     root = await ensureRootForFile(realFile)
   } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code
+    const code = errnoOf(e)
     return {
       status: 'error',
       code: code === 'EACCES' || code === 'EPERM' ? 'permission' : code === 'EUNSAFE' ? 'unsafe' : 'io',
@@ -221,22 +303,22 @@ export async function registerExternalFile(filePath: string): Promise<ExternalPi
   }
 }
 
+type LocateResult =
+  | { status: 'ok'; path: string; size: number; mtime: number }
+  | { status: 'offline' | 'missing' | 'unreadable' | 'unsafe' }
+
 /**
- * 把 `rootId + 相对路径` 解析成本机绝对路径。**每个文件请求都验根内包含**：
- * 相对路径只挡 `..`，符号链接逃逸由 `realpath` 再挡一次。
+ * 把 `rootId + 相对路径` 定位成本机文件（**唯一一份路径校验**：协议、封面、探测共用）。
+ *
+ * 相对路径只挡 `..`，符号链接逃逸由 `realpath` 再挡一次。根先按短 TTL 探测：
+ * 掉线时不再对每个文件各 stat 一次根。
  */
-export async function resolveExternalFile(rootId: string, relPath: string): Promise<ExternalResolveResult> {
+async function locateExternal(rootId: string, relPath: string): Promise<LocateResult> {
   if (!isSafeAssetRelPath(relPath)) return { status: 'unsafe' }
   const root = loadRoots().find((r) => r.id === rootId)
   if (!root) return { status: 'offline' }
-
-  let rootStat: Stats
-  try {
-    rootStat = await withTimeout(stat(root.path), IO_TIMEOUT_MS)
-  } catch {
-    return { status: 'offline' }
-  }
-  if (!rootStat.isDirectory()) return { status: 'offline' }
+  const rs = await probeRoot(root)
+  if (rs.state !== 'online') return { status: rs.state }
 
   const abs = resolve(root.path, ...relPath.split('/'))
   if (!isInside(root.path, abs)) return { status: 'unsafe' }
@@ -248,10 +330,127 @@ export async function resolveExternalFile(rootId: string, relPath: string): Prom
     if (!isInside(root.path, realFile)) return { status: 'unsafe' }
     st = await withTimeout(stat(realFile), IO_TIMEOUT_MS)
   } catch (e) {
-    return { status: (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'error' }
+    return { status: fileStateOfError(errnoOf(e)) }
   }
   if (!st.isFile()) return { status: 'missing' }
   return { status: 'ok', path: realFile, size: st.size, mtime: Math.floor(st.mtimeMs) }
+}
+
+/**
+ * 把 `rootId + 相对路径` 解析成本机绝对路径。**每个文件请求都验根内包含**。
+ */
+export async function resolveExternalFile(rootId: string, relPath: string): Promise<ExternalResolveResult> {
+  const r = await locateExternal(rootId, relPath)
+  if (r.status === 'ok') return r
+  return { status: r.status }
+}
+
+/**
+ * 探一个文件来源**此刻**的样子：根离线就是离线（不把文件说成缺失），
+ * 文件在但与快照版本不同就是 `changed`。不给绝对路径——那是设备事实。
+ */
+export async function probeSource(ref: AssetRef): Promise<SourceProbeResult> {
+  const r = await locateExternal(ref.root, ref.path)
+  if (r.status !== 'ok') {
+    // `unsafe` 是坏引用（路径逃逸/形状不对），对用户而言等于这一格解析不到文件
+    const state: ProbedState = r.status === 'unsafe' ? 'missing' : r.status
+    return { state, mime: ref.mime }
+  }
+  /**
+   * `stat` 成功不等于读得出来：目录有 `x` 而文件没有 `r` 时，stat 照常回答。
+   * 只用一次 `access(R_OK)` 把「在但没权限」与「缺失」分开——两者的动作不同。
+   */
+  try {
+    await withTimeout(access(r.path, fsConstants.R_OK), IO_TIMEOUT_MS)
+  } catch (e) {
+    return { state: fileStateOfError(errnoOf(e)), mime: ref.mime, size: r.size, mtime: r.mtime }
+  }
+  return {
+    state: fileVersionState(ref, r),
+    mime: ref.mime,
+    size: r.size,
+    mtime: r.mtime,
+  }
+}
+
+async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length)
+  let next = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    for (;;) {
+      const i = next++
+      if (i >= items.length) return
+      out[i] = await fn(items[i]!)
+    }
+  })
+  await Promise.all(workers)
+  return out
+}
+
+/** 批量探测（渲染层只探可见项；上限由 IPC 入口挡）。整批 8s 收口，别让一墙引用挂在 pending。 */
+export async function probeSources(refs: readonly AssetRef[]): Promise<SourceProbeResult[]> {
+  if (refs.length === 0) return []
+  try {
+    return await withTimeout(mapLimit(refs, PROBE_CONCURRENCY, probeSource), IO_TIMEOUT_MS)
+  } catch {
+    // 一根慢的 NAS 不该把整批拖成 80s 的 pending：报「离线」，用户拿到的动作是重试
+    return refs.map((ref) => ({ state: 'offline' as const, mime: ref.mime }))
+  }
+}
+
+/** 设备上登记的所有根：给「管理外部根」面用（path 只在设置/详情里显示）。 */
+export async function listExternalRoots(): Promise<ExternalRootInfo[]> {
+  return mapLimit(loadRoots(), PROBE_CONCURRENCY, async (root) => {
+    const entry = await probeRoot(root)
+    return {
+      id: root.id,
+      label: root.label,
+      path: root.path,
+      state: entry.state,
+      ...(entry.lastSeen !== undefined ? { lastSeen: entry.lastSeen } : {}),
+    }
+  })
+}
+
+/**
+ * **重新定位一个根**：根 id 不变，只换本机挂载点 ⇒ 所有库内相对引用一起恢复。
+ *
+ * 不吃凭据、不挂载；只认一个已存在的目录。文件系统根被拒（与授权一个文件时的
+ * 上界判据同一条：不给整块盘）。
+ */
+export async function remapExternalRoot(rootId: string, newPath: string): Promise<ExternalRemapResult> {
+  const roots = loadRoots()
+  const root = roots.find((r) => r.id === rootId)
+  if (!root) return { status: 'error', code: 'io' }
+  let real: string
+  let st: Stats
+  try {
+    real = await withTimeout(realpath(newPath), IO_TIMEOUT_MS)
+    st = await withTimeout(stat(real), IO_TIMEOUT_MS)
+  } catch (e) {
+    const code = errnoOf(e)
+    return { status: 'error', code: code === 'EACCES' || code === 'EPERM' ? 'permission' : 'io' }
+  }
+  if (!st.isDirectory()) return { status: 'error', code: 'io' }
+  if (dirname(real) === real) return { status: 'error', code: 'unsafe' }
+  root.path = real
+  saveRoots(roots)
+  rootCache.delete(rootId)
+  return { status: 'ok', path: real, label: root.label }
+}
+
+/** 选一个目录并把它接到已有根上（案件入口；取消与失败分开回答）。 */
+export async function remapExternalRootViaDialog(
+  win: BrowserWindow | null,
+  rootId: string,
+): Promise<ExternalRemapResult> {
+  const opts: OpenDialogOptions = {
+    title: t('ui.asset.relocateRoot'),
+    properties: ['openDirectory'],
+  }
+  const picked = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+  if (picked.canceled || picked.filePaths.length === 0) return { status: 'canceled' }
+  return remapExternalRoot(rootId, picked.filePaths[0]!)
 }
 
 /** 设备上当前登记了几个外部根（诊断/设置面用；不暴露路径）。 */

@@ -23,6 +23,7 @@ import type { App } from '../../core/infra/ports.ts'
 import { blockRefsAsset, flatten, isAssetRefValue, sourceKeyOf, assetSourceOf, type AssetRef, type AssetSource } from '../../core/index.ts'
 import type { AssetStorePort } from '../../core/storage/asset-port.ts'
 import { assetsAvailable, onAssetsChange, primeAsset } from '../../view/asset-views.ts'
+import { onSourceStatusChange } from '../../view/source-status.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 
@@ -290,11 +291,12 @@ export function setupAssets(deps: AssetsDeps) {
   /**
    * **某个资产地址变了（就绪 / 判定缺失）时，重画引用了它的那几行**。
    *
-   * 桌面版地址是常量，这一段平时不会响；浏览器端字节从 IndexedDB 读出来才会有一次
-   * 「地址就绪」，以及 `<img>` 报错时的「判定缺失」。只重画**引用了这个 hash 的块**：
-   * 重排整页会打断正在输入的那一行。
+   * 桌面版资产地址是常量，这一段平时不会响；浏览器端字节从 IndexedDB 读出来才会有一次
+   * 「地址就绪」，以及 `<img>` 报错时的「判定缺失」。外部来源的状态探测同理：
+   * 根上线/离线、文件换版都走这一条，只重画**引用了这个 key 的块**——重排整页会打断
+   * 正在输入的那一行。
    */
-  onAssetsChange((keys) => {
+  const repaintSources = (keys: readonly string[]): void => {
     const hit = new Set<string>()
     for (const b of flatten({ roots: blocks.blocks })) {
       const source = assetSourceOf(b)
@@ -309,7 +311,9 @@ export function setupAssets(deps: AssetsDeps) {
     deps.scheduleDrawer()
     // 重画换了节点（文件占位 → 真图）⇒ 角标里的 DOM 读数是**派生量**，也要跟着排一次刷新
     deps.scheduleBadge()
-  })
+  }
+  onAssetsChange(repaintSources)
+  onSourceStatusChange(repaintSources)
 
   /**
    * **引用本机媒体**：只登记来源，不拷贝字节。桌面版由主进程选文件并返回

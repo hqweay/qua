@@ -31,6 +31,7 @@ import {
 import {
   assetKindOf,
   assetThumbUrl,
+  assetViewUsable,
   bookIconName,
   bookKindOf,
   externalThumbUrl,
@@ -39,6 +40,7 @@ import {
   type BookKind,
 } from '../../core/infra/assets.ts'
 import { formatBytesOf, markSourceMissing, sourceViewOf } from '../asset-views.ts'
+import { ensureSourceProbe } from '../source-status.ts'
 import { createIcon } from '../icons.ts'
 
 export interface AssetBodyHooks {
@@ -76,32 +78,38 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
   }
   const view = sourceViewOf(source)
   /**
+   * 画**哪种卡**看来源声明（外部引用总带着 `_ref.mime`），画**哪一态**看
+   * 设备探测结果。先问状态再选卡，会让离线/在途的外部文件退化成一行文字占位，
+   * 版式在「重连」那一刻跳一下。
+   */
+  ensureSourceProbe(source)
+  const mime = source.kind === 'external' ? source.ref.mime : view.mime
+  const kind = assetKindOf(mime)
+  /**
    * **书卡**：书是字节，不是字——身体只画格式徽章与进度，点它才进阅读面。
    * 卡本身不启引擎（封面要渲首页／解压 manifest，那是阅读面的事）。
    */
-  const kind = view.state === 'ready' ? assetKindOf(view.mime) : null
-  if (kind === 'book' && view.state === 'ready') {
-    into.appendChild(bookCard(b, bookKindOf(view.mime) ?? 'pdf', view, source, hooks))
-    return
+  if (kind === 'book') {
+    const bookKind = bookKindOf(mime)
+    if (bookKind !== null) {
+      into.appendChild(bookCard(b, bookKind, view, source, hooks))
+      return
+    }
   }
-  if (kind === 'video' && view.state === 'ready') {
+  if (kind === 'video') {
     into.appendChild(videoCard(b, view, source, hooks))
     return
   }
-  if (view.state !== 'ready' || !view.url || !isImageMime(view.mime)) {
+  if (!assetViewUsable(view) || !isImageMime(view.mime)) {
     /**
      * 非图片（pdf／zip…）在这一格没有打开通道，不假装能开：画一枚带 mime 的占位。
      * 真要看它，走行内原子那一条（lightbox／详情）或未来的文件块。
      */
-    const text =
-      view.state === 'pending'
-        ? t('ui.asset.blockPending')
-        : view.state === 'missing'
-          ? t('ui.asset.blockMissing')
-          : view.state === 'unavailable'
-            ? t('ui.asset.blockUnavailable')
-            : (view.mime ?? '')
-    into.appendChild(placeholder(view.state === 'ready' ? 'file' : view.state === 'pending' ? 'clock' : 'image-off', text))
+    into.appendChild(
+      isImageMime(mime)
+        ? imageStatePlaceholder(stateIconOf(view.state), stateTextOf(view))
+        : placeholder(stateIconOf(view.state), stateTextOf(view)),
+    )
     return
   }
   const fig = document.createElement('span')
@@ -134,6 +142,7 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
   img.addEventListener('error', () => markSourceMissing(source), { once: true })
   fig.appendChild(img)
   if (source.kind === 'external') fig.appendChild(externalBadge())
+  if (view.state === 'changed') fig.appendChild(stateBadge(t('ui.asset.stateChanged'), 'changed'))
   if (hooks.onOpen) {
     fig.classList.add('asset-figure-open')
     fig.addEventListener('click', (e) => {
@@ -252,12 +261,15 @@ function bookCard(block: Block, kind: BookKind, view: AssetView, source: AssetSo
     head.appendChild(size)
   }
   if (source.kind === 'external') head.appendChild(externalBadge())
+  const state = stateBadgeOf(view)
+  if (state) head.appendChild(state)
 
   /**
    * **整卡是唯一点击目标**：pill 只是它的视觉动作提示（读屏与键盘都落在卡上），
    * 不是第二个按钮。pdf/epub 共用这一条入口——格式差异只在引擎里。
+   * 状态不可用（离线/缺失/无权限）时卡不可点：给一句话，不打开一张空面。
    */
-  const openable = hooks.onOpenBook !== undefined
+  const openable = hooks.onOpenBook !== undefined && assetViewUsable(view)
   if (openable) {
     const pill = document.createElement('span')
     pill.className = 'asset-book-act'
@@ -338,7 +350,8 @@ function videoCard(block: Block, view: AssetView, source: AssetSource, hooks: As
   const play = document.createElement('span')
   play.className = 'asset-video-play'
   play.appendChild(createIcon('play', 'sm'))
-  frame.appendChild(play)
+  const usable = assetViewUsable(view)
+  if (usable) frame.appendChild(play)
 
   const head = document.createElement('span')
   head.className = 'asset-video-head'
@@ -353,6 +366,8 @@ function videoCard(block: Block, view: AssetView, source: AssetSource, hooks: As
     head.appendChild(size)
   }
   if (source.kind === 'external') head.appendChild(externalBadge())
+  const state = stateBadgeOf(view)
+  if (state) head.appendChild(state)
   const act = document.createElement('span')
   act.className = 'asset-book-act'
   act.setAttribute('aria-hidden', 'true')
@@ -360,7 +375,7 @@ function videoCard(block: Block, view: AssetView, source: AssetSource, hooks: As
   head.appendChild(act)
 
   card.append(frame, head)
-  if (hooks.onOpenVideo) {
+  if (hooks.onOpenVideo && usable) {
     const open = (): void => hooks.onOpenVideo!(block.id)
     card.classList.add('asset-video-open')
     card.setAttribute('role', 'button')
@@ -391,6 +406,71 @@ function externalBadge(): HTMLElement {
   badge.textContent = t('ui.asset.external')
   badge.title = t('ui.asset.externalTip')
   return badge
+}
+
+/** 状态徽标（与「外部」徽标同一形状；换形会让状态在卡上跳一档）。 */
+function stateBadge(text: string, state: string): HTMLElement {
+  const badge = document.createElement('span')
+  badge.className = 'asset-source-badge'
+  badge.dataset.assetState = state
+  badge.textContent = text
+  return badge
+}
+
+/** 卡上的状态徽标：只有需要说的话才画（`ready` 不挂徽标）。 */
+function stateBadgeOf(view: AssetView): HTMLElement | null {
+  switch (view.state) {
+    case 'changed':
+      return stateBadge(t('ui.asset.stateChanged'), 'changed')
+    case 'offline':
+      return stateBadge(t('ui.asset.stateOffline'), 'offline')
+    case 'unreadable':
+      return stateBadge(t('ui.asset.stateUnreadable'), 'unreadable')
+    case 'missing':
+      return stateBadge(t('ui.asset.stateMissing'), 'missing')
+    default:
+      return null
+  }
+}
+
+/** 占位一句话：每种状态给的动作不同（重连 / 重新链接 / 重试 / 修存储）。 */
+function stateTextOf(view: AssetView): string {
+  switch (view.state) {
+    case 'unknown':
+      return t('ui.asset.blockChecking')
+    case 'pending':
+      return view.source === 'external' ? t('ui.asset.blockChecking') : t('ui.asset.blockPending')
+    case 'missing':
+      return view.source === 'external' ? t('ui.asset.blockExternalMissing') : t('ui.asset.blockMissing')
+    case 'offline':
+      return t('ui.asset.blockOffline')
+    case 'unreadable':
+      return t('ui.asset.blockUnreadable')
+    case 'unavailable':
+      return t('ui.asset.blockUnavailable')
+    default:
+      return view.mime ?? ''
+  }
+}
+
+function stateIconOf(state: AssetView['state']): 'image-off' | 'file' | 'clock' {
+  if (state === 'unknown' || state === 'pending') return 'clock'
+  if (state === 'ready' || state === 'changed') return 'file'
+  return 'image-off'
+}
+
+/**
+ * 图片在「还不知道/取不到」时的占位：**按类型给固定几何**（16:9），不让这一行
+ * 先缩成一句话、探测回来再撑成一张图。尺寸只是版式，不冒充图片真实比例。
+ */
+function imageStatePlaceholder(icon: 'image-off' | 'file' | 'clock', text: string): HTMLElement {
+  const box = document.createElement('span')
+  box.className = 'asset-figure'
+  box.style.aspectRatio = '16 / 9'
+  box.style.display = 'grid'
+  box.style.placeItems = 'center'
+  box.appendChild(placeholder(icon, text))
+  return box
 }
 
 function placeholder(icon: 'image-off' | 'file' | 'clock', text: string): HTMLElement {

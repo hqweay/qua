@@ -21,6 +21,7 @@
  */
 import {
   bookKindOf,
+  assetViewUsable,
   externalFileUrl,
   isImageMime,
   isVideoMime,
@@ -33,6 +34,7 @@ import type { AssetNameKind } from '../core/relations/ref.ts'
 import type { Block } from '../core/model/model.ts'
 import type { AssetStorePort } from '../core/storage/asset-port.ts'
 import { assetRefKindOf } from '../core/props/props.ts'
+import { statusOf } from './source-status.ts'
 
 /** 资产库打不开：所有资产都是 `unavailable`（不是「没有这份资产」）。 */
 let store: AssetStorePort | null = null
@@ -175,21 +177,44 @@ export function assetViewOf(hash: string): AssetView {
 }
 
 /**
- * **块级来源此刻的样子**：库内走资产索引，库外走设备上的引用地址。
+ * **块级来源此刻的样子**：库内走资产索引，库外读设备探测到的状态。
  *
- * 外部来源的“在不在”由浏览器取字节时回答（`<img>`／`<video>` 的 error 上锁）；
- * 壳是否在线、根是否映射由后续的根状态补，不在这一层假装知道。
+ * 外部来源的「在不在」由主进程探测回答（根离线 ≠ 文件缺失）；这一层不再自己
+ * 猜。`unknown` 是「还没问」，画成固定几何的类型占位，由画身体的调用方触发一次探测。
  */
 export function sourceViewOf(source: AssetSource): AssetView {
   if (source.kind === 'owned') return assetViewOf(source.hash)
+  const ref = source.ref
   const key = sourceKeyOf(source)
-  if (goneSources.has(key)) return { state: 'missing', mime: source.ref.mime, size: source.ref.size, source: 'external' }
-  return {
-    state: 'ready',
-    mime: source.ref.mime,
-    url: externalFileUrl(source.ref),
-    size: source.ref.size,
-    source: 'external',
+  // 真正去取字节失败过（`<img>`/`<video>` 报错）比探测结果更硬：探测说在、取不出来，
+  // 用户看到的仍是「不可用」。上锁到重开库，避免「报错 → 重画 → 再报错」的循环。
+  if (goneSources.has(key)) {
+    return { state: 'missing', mime: ref.mime, size: ref.size, source: 'external' }
+  }
+  const status = statusOf(source)
+  const base = { mime: ref.mime, size: status.size ?? ref.size, source: 'external' as const }
+  switch (status.state) {
+    case 'ready':
+      return { ...base, state: 'ready', url: externalFileUrl(ref) }
+    case 'changed':
+      return {
+        ...base,
+        state: 'changed',
+        url: externalFileUrl(ref, {
+          size: status.size ?? ref.size,
+          mtime: status.mtime ?? ref.mtime,
+        }),
+      }
+    case 'offline':
+      return { ...base, state: 'offline' }
+    case 'missing':
+      return { ...base, state: 'missing' }
+    case 'unreadable':
+      return { ...base, state: 'unreadable' }
+    case 'pending':
+      return { ...base, state: 'pending' }
+    case 'unknown':
+      return { ...base, state: 'unknown' }
   }
 }
 
@@ -316,7 +341,7 @@ export type AssetClickAction =
 export function assetClickActionOf(ref: string): AssetClickAction {
   if (assetRefKindOf(ref) === 'external') return { t: 'external', url: ref }
   const view = assetViewOf(ref)
-  if (view.state === 'ready' && view.url && isImageMime(view.mime)) {
+  if (assetViewUsable(view) && isImageMime(view.mime)) {
     const meta = assetMetaOf(ref)
     const dims = view.w && view.h ? `${view.w}×${view.h}` : ''
     const size = meta ? formatBytesOf(meta.size) : ''

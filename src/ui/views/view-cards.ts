@@ -60,6 +60,7 @@ import { fieldRowText, onPropsLineModeChange } from '../block-ui/props-line.ts'
 import { EDIT_ISLAND_ATTR, makeTagsEl } from '../../view/editor/block-dom.ts'
 import { rowActFrom, type RowAct } from '../../view/editor/row-acts.ts'
 import { bindDropTarget, clearDragBlock, dropZone, isRefDrag, setDragBlock, zoneHint } from '../../view/dnd.ts'
+import { assetViewUsable } from '../../core/infra/assets.ts'
 import { assetRefView, markAssetMissing, onAssetsChange } from '../../view/asset-views.ts'
 import { t } from '../../core/infra/msg.ts'
 import { bucketize, bucketLabel, orderBuckets, recordsForGrouping, GROUP_UNSET, type BucketizeOptions, type GroupBucket } from './grouping.ts'
@@ -1285,7 +1286,7 @@ export class ViewCards {
       return box
     }
     const asset = assetRefView(ref)
-    if (asset.state !== 'ready' || !asset.url) {
+    if (!assetViewUsable(asset)) {
       // 在途与缺失都还用空封面位占版式，但给在途一枚自己的类：探针与样式能分清
       box.classList.add(asset.state === 'pending' ? 'vcard-cover-pending' : 'vcard-cover-empty')
       return box

@@ -314,6 +314,12 @@ const qua = {
   externalPickMedia: (): Promise<unknown> => ipcRenderer.invoke('qua:external/pick'),
   /** 已知路径（拖入/自动化）登记成外部引用；路径由主进程校验，渲染层不读它 */
   externalRegisterPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:external/register', path),
+  /** 一批外部引用此刻的状态（渲染层只探可见项） */
+  externalProbe: (refs: unknown[]): Promise<unknown> => ipcRenderer.invoke('qua:external/probe', refs),
+  /** 设备上登记的根与状态（设置面用；path 只在设置/详情里显示） */
+  externalRoots: (): Promise<unknown> => ipcRenderer.invoke('qua:external/roots'),
+  /** 重新定位一个根（弹目录选择；根 id 不变） */
+  externalRemap: (rootId: string): Promise<unknown> => ipcRenderer.invoke('qua:external/remap', rootId),
   /** OCR：缺口游标一页（只回行头）／单 hash 状态／批量文本／引用方候选反查 */
   assetOcrGap: (q: { rev: number; afterAt?: number; afterHash?: string; limit: number }): Promise<unknown> =>
     ipcRenderer.invoke('qua:assets/ocr-gap', q),

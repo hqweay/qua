@@ -48,7 +48,16 @@ import {
   isSupportedImageMime,
   isVideoMime,
 } from '../src/core/infra/assets.ts'
-import { pickExternalMedia, registerExternalFile, resolveExternalFile, withTimeout } from './external/roots.ts'
+import {
+  listExternalRoots,
+  pickExternalMedia,
+  probeSources,
+  registerExternalFile,
+  remapExternalRootViaDialog,
+  resolveExternalFile,
+  withTimeout,
+} from './external/roots.ts'
+import { isAssetRefValue } from '../src/core/model/model.ts'
 import { createCoverService } from './external/covers.ts'
 import { DB_SCHEMA_VERSION, libraryId } from '../src/core/identity/library.ts'
 import { isErrorFamily, isErrorWhere } from '../src/core/infra/diag-events.ts'
@@ -703,6 +712,31 @@ ipcMain.handle('qua:external/pick', async (e) => {
 ipcMain.handle('qua:external/register', async (_e, path: unknown) => {
   if (typeof path !== 'string' || path === '') return { status: 'error', code: 'io' }
   return registerExternalFile(path)
+})
+
+/**
+ * 批量探外部引用此刻的状态。渲染层只提交可见项；主进程再挡一次数量与形状——
+ * 一次探测请求最多 40 项，超出的忽略（不是拒绝整批：一批里混进一个坏引用，
+ * 不该让其它 39 个引用一起停在「未知」）。
+ */
+ipcMain.handle('qua:external/probe', async (_e, refs: unknown) => {
+  if (!Array.isArray(refs)) return []
+  const batch = refs.slice(0, 40).map((r) => (isAssetRefValue(r) ? r : null))
+  const valid = batch.filter((r) => r !== null)
+  const results = await probeSources(valid)
+  // 回信与请求**逐项对齐**：渲染层按 index 认领；过滤会让后面的结果整体错位。
+  let next = 0
+  return batch.map((r) => (r === null ? { state: 'missing' as const } : results[next++]!))
+})
+
+/** 设备上登记的根与状态（管理面用；绝对路径只回给本机渲染层）。 */
+ipcMain.handle('qua:external/roots', async () => listExternalRoots())
+
+/** 重新定位一个根：弹目录选择；根 id 不变，相对引用一起恢复。 */
+ipcMain.handle('qua:external/remap', async (e, rootId: unknown) => {
+  if (typeof rootId !== 'string' || rootId === '') return { status: 'error', code: 'io' }
+  const win = BrowserWindow.fromWebContents(e.sender)
+  return remapExternalRootViaDialog(win ?? null, rootId)
 })
 
 /* ------------------------------------------------------------ 块链接：外部 deep link */

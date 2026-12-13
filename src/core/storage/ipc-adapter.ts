@@ -211,6 +211,12 @@ export interface LibraryBridge {
   externalPickMedia?(): Promise<unknown>
   /** 已知路径登记成外部引用（拖入/自动化）；主进程校验路径 */
   externalRegisterPath?(path: string): Promise<unknown>
+  /** 批量探测外部引用此刻的状态（只探传入项；批上限由主进程挡） */
+  externalProbe?(refs: readonly unknown[]): Promise<unknown>
+  /** 设备上登记的根与它们此刻的状态（path 只给本机面看） */
+  externalRoots?(): Promise<unknown>
+  /** 重新定位一个根：选一个本机目录，根 id 不变 ⇒ 相对引用一起恢复 */
+  externalRemap?(rootId: string): Promise<unknown>
   /**
    * **OCR 的窄读面**（文本不进资产索引：那是开库时整表常驻的内存）。
    *
