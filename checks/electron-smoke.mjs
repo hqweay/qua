@@ -240,6 +240,9 @@ await check('E3 应用菜单：中文、macOS 规范、⌘Q/⌘W/⌘H/⌘M 的�
 
   const find = (menuLabel, itemLabel) =>
     menu.find((m) => m.label === menuLabel)?.submenu?.find((s) => s.label === itemLabel)
+  // 发布形态也要能自己打开控制台：视图菜单里必须有这一项（role 自带平台快捷键）。
+  const devTools = find('视图', '开发者工具')
+  assert(devTools?.role === 'toggledevtools', `发布形态缺「视图 › 开发者工具」：${JSON.stringify(devTools)}`)
   // ⚠️ Electron 给 role 的默认加速键写的是 `CommandOrControl+*`（跨平台同一张表）；
   // 在 macOS 上 `CommandOrControl` 就解析成 ⌘。这里断言的正是**注册给 NSMenu 的那个键等价物**。
   // ⚠️ Electron 给 role 的默认加速键**写法本身不统一**：多数是 `CommandOrControl+*`，

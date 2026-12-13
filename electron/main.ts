@@ -583,13 +583,11 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
     }
   })
 
-  // 之外再给一个「不依赖菜单」的 devtools 开关（菜单里也有 role=toggleDevTools）。
-  // 发布形态不挂这个键：装到用户机器上的 app 不该有一条隐藏的调试入口。
-  if (Boolean(DEV_URL)) {
-    w.webContents.on('before-input-event', (_e, input) => {
-      if (input.type === 'keyDown' && input.key === 'F12') w.webContents.toggleDevTools()
-    })
-  }
+  // 不依赖菜单的 devtools 开关：发布形态也保留——用户要能自己打开控制台排查。
+  // 菜单里另有 role=toggleDevTools（各平台默认快捷键同样生效）。
+  w.webContents.on('before-input-event', (_e, input) => {
+    if (input.type === 'keyDown' && input.key === 'F12') w.webContents.toggleDevTools()
+  })
 
   // 渲染进程崩了：这是「白屏但什么都没说」的唯一线索
   watchRendererCrash(w)
@@ -600,7 +598,7 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
 /* ------------------------------------------------------------ 应用菜单（中文，macOS 规范） */
 
 function buildMenu(): Menu {
-  /** 只有 dev 才出现的条目：打包后不该有人靠 ⌘R / ⌥⌘I 进来 */
+  /** 刷新只在 dev 出现；DevTools 两项形态都保留（用户排查入口）。 */
   const devItems: MenuItemConstructorOptions[] = DEV_URL
     ? [
         {
@@ -625,6 +623,8 @@ function buildMenu(): Menu {
             { role: 'resetZoom', label: t('menu.item.actualSize') },
             { role: 'zoomIn', label: t('menu.item.zoomIn') },
             { role: 'zoomOut', label: t('menu.item.zoomOut') },
+            { type: 'separator' },
+            { role: 'toggleDevTools', label: t('menu.item.devTools') },
             { type: 'separator' },
             { role: 'togglefullscreen', label: t('menu.item.fullscreen') },
           ],

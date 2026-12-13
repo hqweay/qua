@@ -467,9 +467,10 @@ page.evaluate: TypeError: port.postMessage is not a function
 - **不自动打开**（任何形态）：`pnpm dev` 注入 `KB_DEV_SERVER_URL` ⇒ `DEV_URL` 为真 ⇒
   建窗时只 `loadURL(DEV_URL)`；打包后没有这个环境变量，走 `loadFile(dist/index.html)`。
   要 devtools 时手动开（下一条），它用得少、自动弹只占地方。
-- dev：`⌥⌘I` 菜单项（`role: toggleDevTools`）和 `F12`（`before-input-event`）都在 `DEV_URL` 分支里。
-- 打包后：菜单里**没有** devtools 项，`F12` 的 `before-input-event` 也不挂——
-  发布形态不留隐藏的调试入口。
+- **开发与打包形态都有入口**：顶部菜单「视图 → 开发者工具」（`role: toggleDevTools`，
+  各平台默认快捷键生效）＋ `F12`（`before-input-event`）。打包后仍保留，便于用户自己
+  打开控制台排查；这是产品决定，不是残留的调试脚手架。
+- 刷新、强制刷新仍只在 dev 出现（打包后的页面刷新走应用自己的落点恢复）。
 - **本机实测**：`⌥⌘I` 之类的**真实系统按键注入不可用**——
   `osascript -e 'tell application "System Events" to keystroke "m" using command down'`
   报 `System Events 遇到一个错误：发生权限违例 (-10004)`（TCC 没给辅助功能权限，当前环境也不允许弹授权框）。
