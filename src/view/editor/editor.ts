@@ -2386,6 +2386,8 @@ export class BlockEditor {
   placeCaret(id: string, offset: number, extend = false): void {
     const pos = this.posAt(id, offset)
     if (!pos) return
+    const changed =
+      this.sel?.aBlock !== id || this.sel?.aOff !== offset || this.sel?.hBlock !== id || this.sel?.hOff !== offset
     /**
      * **名字行藏起来时先把行叫出来再落 Range**：`display:none` 里的选区在 Chrome
      * 里不画光标。`data-caret` 是既有的“浏览器此刻在这一行”标记，CSS 同一格既
