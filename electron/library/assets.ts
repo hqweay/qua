@@ -42,15 +42,47 @@
  * 经 IPC 转发 —— 换实现不改调用方。
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { extOf, sniffImageDims, sniffImageMime, type AssetMeta } from '../../src/core/infra/assets.ts'
+import {
+  closeSync,
+  copyFileSync,
+  createReadStream,
+  createWriteStream,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { basename, join } from 'node:path'
+import { Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import {
+  MAX_IMAGE_PIXELS,
+  extOf,
+  mimeOfExt,
+  sniffAssetMime,
+  sniffImageDims,
+  sniffImageMime,
+  type AssetMeta,
+} from '../../src/core/infra/assets.ts'
 import { DB_TABLES } from '../../src/core/identity/library.ts'
 import { OCR_ELIGIBLE, type OcrAssetHead, type OcrGapPage, type OcrGapQuery, type OcrRowState } from '../../src/core/ocr/gate.ts'
 import type { Db } from './sqlite.ts'
 
 export interface AssetStore {
   put(bytes: Uint8Array, mime: string, dims?: { w?: number; h?: number }): Promise<AssetMeta>
+  /**
+   * **按本机路径流式落一份字节**（大文件／拖放）：整份文件从不进内存——
+   * 头部有界嗅探（256KB）+ 流式拷贝时增量算 hash + 临时名落盘后 rename。
+   * 不变量与 `put` 同一条：字节先落、行后落；重复内容第二次只删临时文件。
+   * mime 认不出时信后缀、再兜底 octet-stream（标签，不驱动渲染）。
+   */
+  putFromPath(path: string): Promise<AssetMeta>
   /** 全库元信息（随库装载一次；**不读字节**） */
   rows(): AssetMeta[]
   /** 协议处理器用：hash → 文件路径与类型；没有这一行 ⇒ `null` */
@@ -78,6 +110,14 @@ export interface AssetStore {
    * 已有行只补空着的尺寸，不覆盖本机解码得到的那一份。
    */
   putByHash(hash: string, bytes: Uint8Array, mime: string, dims?: { w?: number; h?: number }): AssetMeta
+  /**
+   * **按临时文件落一份字节**（同步下载流式拼装的产物）：先流式校验「文件内容 == hash」，
+   * 对不上整份拒收并删临时文件；通过才 rename 进桶并写行。消费临时文件（成功 rename、
+   * 冲突删除、失败删除都不留）。尺寸缺格时从文件头补（只补空格，与 upsert 同向）。
+   */
+  putByHashFile(hash: string, tmpPath: string, mime: string, dims?: { w?: number; h?: number }): AssetMeta
+  /** **流式读一份字节**（同步上传要它）：行在但文件不在 ⇒ `null`，与 `read` 同口径 */
+  readStream(hash: string): AsyncIterable<Uint8Array> | null
   /**
    * **给缺尺寸的存量行补尺寸**（一次性修复：升级前同步下载写下的行只有 mime／size）。
    *
@@ -257,6 +297,67 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
       return kept
     },
 
+    async putFromPath(path) {
+      const st = statSync(path)
+      if (!st.isFile()) throw new Error(`asset put-path: not a file: ${path}`)
+      // 头部有界嗅探：类型、尺寸、像素炸弹守卫都在这 256KB 里判完，拷贝前拦截
+      const headLen = Math.min(st.size, 256 * 1024)
+      const head = Buffer.alloc(headLen)
+      const fd = openSync(path, 'r')
+      try {
+        readSync(fd, head, 0, headLen, 0)
+      } finally {
+        closeSync(fd)
+      }
+      const sniffed = sniffAssetMime(head)
+      const mime = sniffed ?? mimeOfExt(basename(path)) ?? 'application/octet-stream'
+      const dims = sniffed !== null && sniffImageMime(head) ? sniffImageDims(head) : null
+      if (dims && dims.w * dims.h > MAX_IMAGE_PIXELS) {
+        throw new Error(`image is too large to decode: ${dims.w}x${dims.h}`)
+      }
+      // 流式拷贝到临时名并增量算 hash：hash 在 EOF 才知道，所以 dest 名最后定。
+      // 临时文件落在 assetsDir 根（rename 同卷原子），桶目录名要等 hash 算完才存在。
+      mkdirSync(assetsDir, { recursive: true })
+      const tmp = join(assetsDir, `.putpath-${process.pid}-${Math.random().toString(36).slice(2, 8)}.tmp`)
+      const hasher = createHash('sha256')
+      try {
+        await pipeline(
+          createReadStream(path),
+          new Transform({
+            transform(chunk: Buffer, _enc, cb) {
+              hasher.update(chunk)
+              cb(null, chunk)
+            },
+          }),
+          createWriteStream(tmp),
+        )
+      } catch (e) {
+        rmSync(tmp, { force: true })
+        throw e
+      }
+      const hash = hasher.digest('hex')
+      // ① 字节先落（幂等：同一份字节第二次入库删临时文件，不重写）
+      mkdirSync(join(assetsDir, bucketOf(hash)), { recursive: true })
+      const dest = pathOf(hash, mime)
+      if (existsSync(dest)) {
+        rmSync(tmp, { force: true })
+      } else {
+        renameSync(tmp, dest)
+      }
+      // ② 行才说话（与 put 同一条 upsert 口径）
+      const meta: AssetMeta = {
+        hash,
+        mime,
+        size: st.size,
+        ...(dims ? { w: dims.w, h: dims.h } : {}),
+        createdAt: Date.now(),
+      }
+      upsert(meta)
+      const kept = readMeta(hash) ?? meta
+      metas.set(hash, kept)
+      return kept
+    },
+
     rows() {
       return [...metas.values()]
     },
@@ -308,6 +409,79 @@ export function createFolderAssetStore(db: Db, assetsDir: string): AssetStore {
       const kept = readMeta(hash) ?? metas.get(hash)!
       metas.set(hash, kept)
       return kept
+    },
+
+    putByHashFile(hash, tmpPath, mime, dims = {}) {
+      // 同步落库是无 await 的同步面（与 putByHash 同级）：校验用同步流式读（64KB 块），内存有界。
+      // 临时文件无论成败都消费掉：rename 进桶 / 已有删掉 / 对不上删掉，不留残件。
+      let size = 0
+      const hasher = createHash('sha256')
+      const buf = Buffer.alloc(64 * 1024)
+      const fd = openSync(tmpPath, 'r')
+      try {
+        let n: number
+        while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) {
+          hasher.update(buf.subarray(0, n))
+          size += n
+        }
+      } finally {
+        closeSync(fd)
+      }
+      const actual = hasher.digest('hex')
+      if (actual !== hash) {
+        rmSync(tmpPath, { force: true })
+        throw new Error(`asset: hash mismatch (want ${hash}, got ${actual})`)
+      }
+      // 尺寸缺格才读头：manifest 没带尺寸的旧资产靠这里补（与下载侧口径同源）
+      let filled = dims
+      if (dims.w === undefined || dims.h === undefined) {
+        try {
+          const headLen = Math.min(size, 256 * 1024)
+          const head = Buffer.alloc(headLen)
+          const hfd = openSync(tmpPath, 'r')
+          try {
+            readSync(hfd, head, 0, headLen, 0)
+          } finally {
+            closeSync(hfd)
+          }
+          const sniffedDims = sniffImageDims(head)
+          if (sniffedDims) filled = { w: dims.w ?? sniffedDims.w, h: dims.h ?? sniffedDims.h }
+        } catch {
+          // 读头失败不阻塞落库：尺寸是布局提示
+        }
+      }
+      mkdirSync(join(assetsDir, bucketOf(hash)), { recursive: true })
+      const dest = pathOf(hash, mime)
+      if (existsSync(dest)) {
+        rmSync(tmpPath, { force: true })
+      } else {
+        try {
+          renameSync(tmpPath, dest)
+        } catch (e) {
+          // 跨设备（临时目录在别的卷）⇒ 拷贝后删源；copyFileSync 走系统拷贝，不整份进内存
+          if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
+          copyFileSync(tmpPath, dest)
+          rmSync(tmpPath, { force: true })
+        }
+      }
+      upsert({
+        hash,
+        mime,
+        size,
+        ...(filled.w !== undefined ? { w: filled.w } : {}),
+        ...(filled.h !== undefined ? { h: filled.h } : {}),
+        createdAt: Date.now(),
+      })
+      const kept = readMeta(hash) ?? metas.get(hash)!
+      metas.set(hash, kept)
+      return kept
+    },
+
+    readStream(hash) {
+      const m = metas.get(hash)
+      if (!m) return null
+      const file = fileOf(hash, m.mime)
+      return existsSync(file) ? (createReadStream(file) as AsyncIterable<Uint8Array>) : null
     },
 
     fillMissingDims() {

@@ -34,8 +34,10 @@ import {
   assetViewUsable,
   bookIconName,
   bookKindOf,
+  extOf,
   externalThumbUrl,
   isImageMime,
+  shortAssetHash,
   type AssetView,
   type BookKind,
 } from '../../core/infra/assets.ts'
@@ -71,6 +73,14 @@ export interface AssetBodyHooks {
   onRelink?: (blockId: string) => void
   /** 离线：这个根换了挂载点 ⇒ 重新定位根（所有相对引用一起恢复）。 */
   onRelocateRoot?: (blockId: string) => void
+  /** external→owned：流式复制进库并换来源（一笔撤销）；web 无此能力时点击给明确文案 */
+  onCopyIntoLibrary?: (blockId: string) => void
+  /** owned→external：拷到用户选的位置并改引用（一笔撤销） */
+  onReferenceLocally?: (blockId: string) => void
+  /** 系统默认应用打开这份字节（路径解析归壳） */
+  onOpenFile?: (blockId: string) => void
+  /** 导出副本到用户选的位置（带原名） */
+  onExportFile?: (blockId: string) => void
 }
 
 /** 同一个版本的封面只预热一次：每次重画都发请求会把缓存变成噪声。 */
@@ -136,6 +146,9 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
     const actions = recoveryActions(b, source, view, hooks)
     if (image) {
       into.appendChild(imageStatePlaceholder(stateIconOf(view.state), stateTextOf(view), actions))
+    } else if (assetViewUsable(view)) {
+      // 认不出的任意文件：不是占位，是能打开/导出/互转的正经卡（名字/大小/类型三件）
+      into.appendChild(fileCard(b, view, source, hooks, mime))
     } else {
       const chip = placeholder(stateIconOf(view.state), stateTextOf(view))
       if (!actions) into.appendChild(chip)
@@ -281,6 +294,64 @@ function resizeGrip(
  * 封面是**设备缓存里的视觉索引**（`qua-thumb`），不是第二份内容：取不到就退回
  * 格式图标，卡本身不启阅读引擎。
  */
+/**
+ * **任意文件卡**（kind=null 且字节可用）：认不出的类型不降级成一行占位——
+ * 名字（块的行，或路径尾名）、类型与大小、打开/导出、来源互转，四件都在这一格。
+ * 动作按钮只在装配层接了对应钩子时出现（web 无壳能力时只剩名字与元信息，不画死按钮）。
+ */
+function fileCard(
+  block: Block,
+  view: AssetView,
+  source: AssetSource,
+  hooks: AssetBodyHooks,
+  mime: string | undefined,
+): HTMLElement {
+  const card = document.createElement('span')
+  card.className = 'asset-file'
+  card.contentEditable = 'false'
+
+  const head = document.createElement('span')
+  head.className = 'asset-file-head'
+  head.appendChild(createIcon('file', 'sm'))
+  const name = document.createElement('span')
+  name.className = 'asset-file-name ui-ellipsis ui-ellipsis-grow'
+  name.textContent =
+    plainText(block.content).trim() ||
+    (source.kind === 'external'
+      ? (source.ref.path.split('/').pop() ?? mime ?? 'file')
+      : `${extOf(mime ?? '').toUpperCase()} · ${shortAssetHash(source.hash)}`)
+  head.appendChild(name)
+  const meta = document.createElement('span')
+  meta.className = 'asset-file-meta'
+  meta.textContent = [
+    extOf(mime ?? '').toUpperCase(),
+    view.size !== undefined ? formatBytesOf(view.size) : '',
+  ]
+    .filter((x) => x !== '')
+    .join(' · ')
+  head.appendChild(meta)
+  if (source.kind === 'external') head.appendChild(externalBadge())
+  const state = stateBadgeOf(view)
+  if (state) head.appendChild(state)
+  card.appendChild(head)
+
+  const actions: HTMLElement[] = []
+  if (hooks.onOpenFile) actions.push(actionButton(t('ui.asset.openFile'), true, () => hooks.onOpenFile!(block.id)))
+  if (hooks.onExportFile) actions.push(actionButton(t('ui.asset.exportFile'), false, () => hooks.onExportFile!(block.id)))
+  if (source.kind === 'owned' && hooks.onReferenceLocally) {
+    actions.push(actionButton(t('ui.asset.referenceLocally'), false, () => hooks.onReferenceLocally!(block.id)))
+  }
+  const recover = recoveryActions(block, source, view, hooks)
+  if (recover) actions.push(recover)
+  if (actions.length > 0) {
+    const row = document.createElement('span')
+    row.className = 'asset-recover'
+    row.append(...actions)
+    card.appendChild(row)
+  }
+  return card
+}
+
 function bookCard(
   block: Block,
   kind: BookKind,
@@ -652,6 +723,10 @@ function recoveryActions(
     if (hooks.onRelink) actions.push(actionButton(t('ui.asset.relinkFile'), true, () => hooks.onRelink!(block.id)))
     // 文件可能只是被外部改回来又被我们上锁过：给一次重试，不用再挑一遍文件
     if (hooks.onRetry) actions.push(actionButton(retryLabel, false, () => hooks.onRetry!(block.id), checking))
+  }
+  // 可用态的外部引用多一个出口：并入资产库（跟库走、可同步）；坏状态不给复制半份字节的机会
+  if (assetViewUsable(view) && hooks.onCopyIntoLibrary) {
+    actions.push(actionButton(t('ui.asset.copyIntoLibrary'), actions.length === 0, () => hooks.onCopyIntoLibrary!(block.id)))
   }
   if (actions.length === 0) return null
   const row = document.createElement('span')

@@ -33,6 +33,13 @@ export interface AssetStorePort {
   put(blob: Blob): Promise<AssetMeta>
 
   /**
+   * **按本机路径流式写入**（可选能力，只有桌面实现有）：整份文件不进渲染层内存，
+   * 主进程流式读源文件并增量算 hash。web/粘贴这种没有路径的字节走 `put`。
+   * 缺席 ⇒ 调用方按 `put` 的上限守卫（整份字节的内存账由调用方担）。
+   */
+  putByPath?(path: string): Promise<AssetMeta>
+
+  /**
    * 一次拿全库资产元信息（随库装载一次）。
    *
    * 为什么不是「启动时扫一遍目录」：元信息是**内容属性**，它和正文住在同一个库里

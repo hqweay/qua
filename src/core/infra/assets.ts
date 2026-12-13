@@ -103,12 +103,12 @@ export function assetMetaFrom(value: unknown): AssetMeta | null {
 /** 图片入库上限：挡住误贴的超大文件，不拿内存和配额赌博。 */
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024
 /**
- * 书（PDF／EPUB）的入库上限。
- *
- * 比图宽松一个数量级：一本 200 MB 的书是常态，而图超过 25 MB 基本是误操作。
- * 真正约束它的是同步／备份体积与资产 GC 还没做——不是内存（阅读器按 range 取字节）。
+ * 非图片资产的入库上限（书与其他任意文件共用一档）：
+ * 一本 200 MB 的书是常态，而图超过 25 MB 基本是误操作。
+ * 这是**整份进内存**路径的临时上限——桌面端路径流式入库落地后它只剩「粘贴」这一条
+ * 无路径入口的守卫，数值到时再议。阅读器按 range 取字节，所以书不吃这条路的内存。
  */
-export const MAX_BOOK_BYTES = 200 * 1024 * 1024
+export const MAX_FILE_BYTES = 200 * 1024 * 1024
 /** 解码后的像素上限：压缩炸弹的字节可能很小，但解码会吃内存。 */
 export const MAX_IMAGE_PIXELS = 50_000_000
 
@@ -284,8 +284,94 @@ export function extOf(mime: string): string {
       return 'webm'
     case 'video/quicktime':
       return 'mov'
+    case 'application/zip':
+      return 'zip'
+    case 'application/msword':
+      return 'doc'
+    case 'application/vnd.openxmlformats-officedocument.wordprocessingml.document':
+      return 'docx'
+    case 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':
+      return 'xlsx'
+    case 'application/vnd.openxmlformats-officedocument.presentationml.presentation':
+      return 'pptx'
+    case 'audio/mpeg':
+      return 'mp3'
+    case 'audio/wav':
+    case 'audio/x-wav':
+      return 'wav'
+    case 'audio/ogg':
+      return 'ogg'
+    case 'audio/mp4':
+      return 'm4a'
+    case 'text/plain':
+      return 'txt'
+    case 'text/markdown':
+      return 'md'
+    case 'application/json':
+      return 'json'
+    case 'text/csv':
+      return 'csv'
+    case 'image/svg+xml':
+      return 'svg'
+    case 'application/x-tar':
+      return 'tar'
+    case 'application/gzip':
+      return 'gz'
     default:
       return 'bin'
+  }
+}
+
+/**
+ * **文件名后缀 → mime 的兜底识别**（只服务嗅探不到的字节）。
+ *
+ * 嗅探是第一真相，认不出时才信后缀——认错的代价被关在笼子里：未知类型一律走
+ * 文件 chip、协议层强制 octet-stream 下载，mime 在这里只是给人和 Finder 的标签，
+ * 不驱动任何渲染分派（分派只认 `assetKindOf` 的三种能力）。
+ */
+export function mimeOfExt(filename: string): string | null {
+  const dot = filename.lastIndexOf('.')
+  if (dot < 0) return null
+  switch (filename.slice(dot + 1).toLowerCase()) {
+    case 'zip':
+      return 'application/zip'
+    case 'doc':
+      return 'application/msword'
+    case 'docx':
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    case 'xlsx':
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    case 'pptx':
+      return 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+    case 'mp3':
+      return 'audio/mpeg'
+    case 'wav':
+      return 'audio/wav'
+    case 'ogg':
+      return 'audio/ogg'
+    case 'm4a':
+      return 'audio/mp4'
+    case 'txt':
+      return 'text/plain'
+    case 'md':
+    case 'markdown':
+      return 'text/markdown'
+    case 'json':
+      return 'application/json'
+    case 'csv':
+      return 'text/csv'
+    case 'svg':
+      return 'image/svg+xml'
+    case 'tar':
+      return 'application/x-tar'
+    case 'gz':
+      return 'application/gzip'
+    case '7z':
+      return 'application/x-7z-compressed'
+    case 'rar':
+      return 'application/vnd.rar'
+    default:
+      return null
   }
 }
 

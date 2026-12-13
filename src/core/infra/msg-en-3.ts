@@ -426,7 +426,7 @@ export const EN3 = {
   'menu.label.dateRef': 'Date',
   'menu.label.image': 'Image',
   'menu.label.imageBlock': 'Image block',
-  'menu.label.referenceMedia': 'Reference local media',
+  'menu.label.referenceMedia': 'Reference local file (not copied into library)',
   'menu.label.imageSize': 'Size & alignment',
   'menu.label.imageFull': 'Full width',
   'menu.label.imageW75': '75% width',

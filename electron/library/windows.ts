@@ -19,10 +19,14 @@
  * 为什么必须握手：renderer 的落盘是 250ms 防抖，关窗那一刻可能还有一笔没发出去。
  * 不握手＝「关掉重开少最后一句」。
  */
-import { BrowserWindow, app, ipcMain, shell, type WebContents } from 'electron'
+import { BrowserWindow, app, dialog, ipcMain, shell, type WebContents } from 'electron'
 import { DatabaseSync } from 'node:sqlite'
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { createReadStream, createWriteStream, existsSync, readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
+import { registerExternalFile, resolveExternalFile } from '../external/roots.ts'
+import { isAssetHash } from '../../src/core/infra/assets.ts'
+import { isAssetRefValue, type AssetRef } from '../../src/core/model/model.ts'
 import { SyncService } from '../sync/service.ts'
 import type { Transport } from '../net/transport.ts'
 import {
@@ -1196,8 +1200,10 @@ export class LibraryManager {
       try {
         const r = await svc.syncAssets({
           assets: () => new Map(s.assets.rows().map((m) => [m.hash, m])),
-          read: (hash) => s.assets.read(hash),
-          write: (hash, bytes, mime, dims) => s.assets.putByHash(hash, bytes, mime, dims),
+          openRead: (hash) => s.assets.readStream(hash),
+          writeFile: (hash, tmpPath, mime, dims) => s.assets.putByHashFile(hash, tmpPath, mime, dims),
+          // 临时文件落在 assets/ 里：与目标桶同卷，rename 必成（跨卷由 putByHashFile 的 EXDEV 兜）
+          scratchPath: () => join(s.dir, 'assets', `.dl-${process.pid}-${Math.random().toString(36).slice(2, 8)}.tmp`),
           referenced: refs,
         })
         return { ok: true, ...r }
@@ -1450,6 +1456,90 @@ export class LibraryManager {
       const d = (dims && typeof dims === 'object' ? dims : {}) as { w?: number; h?: number }
       const meta = await s.assets.put(new Uint8Array(bytes), mime, d)
       return { status: 'ok', meta }
+    })
+
+    /** 按路径流式落库（大文件）：字节不走 IPC，主进程流式读源文件、增量算 hash */
+    ipcMain.handle('qua:assets/put-path', async (e, path: unknown) => {
+      const s = sessionOf(e)
+      if (!s || typeof path !== 'string' || path === '') return { status: 'bad-args' }
+      const meta = await s.assets.putFromPath(path)
+      return { status: 'ok', meta }
+    })
+
+    /**
+     * **来源互转与打开**（渲染层只给描述，路径解析全在壳侧）：
+     * 描述是 `{kind:'owned',hash} | {kind:'external',ref}`——与库内 `_asset`/`_ref` 同形。
+     * owned 的字节在库目录里（hash → locate），external 的在授权根内（resolveExternalFile 复验）。
+     */
+    const sourcePathOf = async (s: RepoSession, src: unknown): Promise<string | null> => {
+      if (!src || typeof src !== 'object') return null
+      const d = src as { kind?: unknown; hash?: unknown; ref?: unknown }
+      if (d.kind === 'owned' && typeof d.hash === 'string' && isAssetHash(d.hash)) {
+        const hit = s.assets.locate(d.hash)
+        return hit && existsSync(hit.path) ? hit.path : null
+      }
+      if (d.kind === 'external' && isAssetRefValue(d.ref)) {
+        const ref = d.ref as AssetRef
+        const r = await resolveExternalFile(ref.root, ref.path)
+        return r.status === 'ok' ? r.path : null
+      }
+      return null
+    }
+    const copyStreams = async (srcPath: string, dest: string): Promise<void> => {
+      await pipeline(createReadStream(srcPath), createWriteStream(dest))
+    }
+    const cleanName = (name: unknown, fallback: string): string => {
+      const n = typeof name === 'string' ? basename(name).trim() : ''
+      return n !== '' && n !== '.' && n !== '..' ? n : fallback
+    }
+
+    /** 并入库：external 引用 → 流式复制进库，回来交渲染层换来源（路径不进渲染层） */
+    ipcMain.handle('qua:assets/copy-into-library', async (e, ref: unknown) => {
+      const s = sessionOf(e)
+      if (!s || !isAssetRefValue(ref)) return { status: 'bad-args' }
+      const r = await resolveExternalFile(ref.root, ref.path)
+      if (r.status !== 'ok') return { status: 'error', code: r.status }
+      const meta = await s.assets.putFromPath(r.path)
+      return { status: 'ok', meta }
+    })
+
+    /** 打开：系统默认应用打开这份字节（路径只在主进程） */
+    ipcMain.handle('qua:assets/open-source', async (e, src: unknown) => {
+      const s = sessionOf(e)
+      if (!s) return { status: 'no-library' }
+      const p = await sourcePathOf(s, src)
+      if (!p) return { status: 'error', code: 'missing' }
+      const err = await shell.openPath(p)
+      return err === '' ? { status: 'ok' } : { status: 'error', code: err }
+    })
+
+    /** 导出副本：另存为对话框 + 流式拷贝（文件名归对话框，用户可改） */
+    ipcMain.handle('qua:assets/export-source', async (e, src: unknown, name: unknown) => {
+      const s = sessionOf(e)
+      if (!s) return { status: 'no-library' }
+      const p = await sourcePathOf(s, src)
+      if (!p) return { status: 'error', code: 'missing' }
+      const win = BrowserWindow.fromWebContents(e.sender)
+      const opts = { defaultPath: cleanName(name, basename(p)) }
+      const picked = await (win ? dialog.showSaveDialog(win, opts) : dialog.showSaveDialog(opts))
+      if (picked.canceled || picked.filePath === '') return { status: 'canceled' }
+      await copyStreams(p, picked.filePath)
+      return { status: 'ok', path: picked.filePath }
+    })
+
+    /** 改为引用：把库内字节拷到用户选的位置并登记成外部引用（渲染层拿到 ref 换来源） */
+    ipcMain.handle('qua:assets/reference-from-hash', async (e, hash: unknown, name: unknown) => {
+      const s = sessionOf(e)
+      if (!s || typeof hash !== 'string' || !isAssetHash(hash)) return { status: 'bad-args' }
+      const hit = s.assets.locate(hash)
+      if (!hit || !existsSync(hit.path)) return { status: 'error', code: 'missing' }
+      const win = BrowserWindow.fromWebContents(e.sender)
+      const opts = { defaultPath: cleanName(name, basename(hit.path)) }
+      const picked = await (win ? dialog.showSaveDialog(win, opts) : dialog.showSaveDialog(opts))
+      if (picked.canceled || picked.filePath === '') return { status: 'canceled' }
+      await copyStreams(hit.path, picked.filePath)
+      const reg = await registerExternalFile(picked.filePath)
+      return reg.status === 'ok' ? { status: 'ok', ref: reg.ref, name: reg.name } : { status: 'error', code: reg.status === 'error' ? reg.code : 'io' }
     })
 
     /**

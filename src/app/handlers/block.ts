@@ -584,6 +584,15 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     app.referenceMedia(a.blockId === undefined ? undefined : S(a.blockId))
     return true
   },
+  /** 并入资产库／改为引用：换来源是一笔撤销，字节搬运在装配层（门面）异步完成 */
+  'core.editor/asset-into-library': (a, app) => {
+    void app.copyAssetIntoLibrary(a.blockId === undefined ? '' : S(a.blockId))
+    return true
+  },
+  'core.editor/asset-reference-locally': (a, app) => {
+    void app.referenceAssetLocally(a.blockId === undefined ? '' : S(a.blockId))
+    return true
+  },
 
   /**
    * **插入行内数学式**：先插一枚空源 run，再打开源编辑器。

@@ -2,27 +2,32 @@
  * **资产入库与选文件**：字节入库的公共段（正文粘贴／选文件／属性值选文件共用）＋
  * 资产地址变化的重画订阅 ＋ 外链交给系统浏览器。
  *
- * 「哪种文件能进这个库」只该有一个答案——校验（嗅 MIME／上限／allowlist）在入库
- * **之前**：先入库再校验等于让不合格的字节占了地方，而 v1 没有 GC。
+ * 「大小上限」只该有一个答案——校验（嗅 MIME／上限）在入库**之前**：先入库再校验等于
+ * 让不合格的字节占了地方，而 v1 没有 GC。类型不再设准入白名单：嗅探只决定身体种类与
+ * 上限档，嗅不到的按任意文件收（文件 chip），任意大文件走流式路径入库。
  * 失败一律走 toast，不静默：用户刚按了粘贴/选了文件，「什么都没发生」是最糟的反馈。
  */
 import { checkExternalUrl, rejectText } from '../../core/relations/link.ts'
 import {
   BOOK_MIME_ALLOWLIST,
   IMAGE_MIME_ALLOWLIST,
-  MAX_BOOK_BYTES,
+  MAX_FILE_BYTES,
   MAX_IMAGE_BYTES,
+  assetKindOf,
+  extOf,
   isBookMime,
-  isVideoMime,
+  isImageMime,
+  shortAssetHash,
   sniffAssetMime,
   type AssetMeta,
 } from '../../core/infra/assets.ts'
 import { bookTitleOfBlob, titleFromFileName } from '../../core/infra/book-title.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App } from '../../core/infra/ports.ts'
-import { blockRefsAsset, flatten, isAssetRefValue, sourceKeyOf, assetSourceOf, type AssetRef, type AssetSource } from '../../core/index.ts'
+import { blockRefsAsset, flatten, isAssetRefValue, plainText, sourceKeyOf, assetSourceOf, type AssetRef, type AssetSource } from '../../core/index.ts'
 import type { AssetStorePort } from '../../core/storage/asset-port.ts'
 import {
+  assetMetaOf,
   assetsAvailable,
   clearSourceMissing,
   clearSourceMissingForRoot,
@@ -41,6 +46,12 @@ import type { BlockStore } from '../../core/model/store.ts'
 export interface AssetsDeps {
   /** 资产库端口（算 hash／去重／读尺寸）；web 与桌面各一份实现，装配层选型 */
   assetStore: AssetStorePort
+  /**
+   * **本机文件路径**（桌面壳才有，如 `webUtils.getPathForFile`）：有路径的大文件
+   * 走端口的流式写入（不进渲染层内存、不受整份上限约束）；没有路径（web／剪贴板
+   * 字节）走 `put` 整份路。缺席 ⇒ 恒走整份路。
+   */
+  pathOfFile?: (blob: Blob) => string | null
   /** 活动编辑器（装配层单槽，运行期会换）：取光标落点与插 run 用 */
   getEd: () => BlockEditor
   /** 属性面板晚于本片装配：闭包现取（地址就绪时要单独排一次重画） */
@@ -73,6 +84,16 @@ export interface AssetsDeps {
   insertAssetBlockAfter: (blockId: string, source: AssetSource, title?: string) => string | null
   /** 主进程选一个本机文件并登记成外部引用；web 无此能力 ⇒ `null` */
   pickExternalRef: () => Promise<{ ref: AssetRef; name: string } | null>
+  /** 已知路径（拖放的 File 经 `pathOfFile`）直接登记成外部引用；Alt 拖放走这条 */
+  registerExternalPath?: (path: string) => Promise<AssetRef | null>
+  /** external→owned：主进程流式复制进库，回来交 `replaceAssetSource` 换来源；web ⇒ `null` */
+  copyIntoLibraryRef?: (ref: AssetRef) => Promise<AssetMeta | null>
+  /** owned→external：拷到用户选的位置并登记成引用；取消 ⇒ `null` */
+  referenceFromHash?: (hash: string, name: string) => Promise<AssetRef | null>
+  /** 系统默认应用打开这份字节（路径只在主进程） */
+  openSource?: (source: AssetSource) => Promise<boolean>
+  /** 导出副本到用户选的位置（带原名） */
+  exportSource?: (source: AssetSource, name: string) => Promise<boolean>
   /** **一次粘贴／一次选择里的所有图片，共用一笔撤销**（⌘Z 回到按下之前） */
   runGroup: <T>(fn: () => T) => T
   /**
@@ -92,31 +113,32 @@ export function setupAssets(deps: AssetsDeps) {
     }
     try {
       /**
-       * 按**字节**认类型、再按类判上限：一处判据供所有入口（粘贴／选文件／将来的拖入）。
+       * 按**字节**认类型、再按类判上限：一处判据供所有入口（粘贴／拖入／选文件）。
+       * 嗅探不再是准入闸——认得出的决定身体与上限档，认不出的按任意文件收（上限同书档），
+       * 身体走文件 chip；类型认错在这里不驱动渲染（渲染只认入库时嗅出的 mime）。
        * 先判大小再嗅探会让「这本书 300 MB」只报「太大」而不说它是不是书——顺序反过来，
        * 用户拿到的是「PDF 上限 200 MB」这一句有意义的话。
        */
       const head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer())
       const sniffed = sniffAssetMime(head)
-      if (!sniffed) {
-        deps.toast(t('ui.asset.unsupported'), 'warn')
-        return null
-      }
-      if (isVideoMime(sniffed)) {
-        deps.toast(t('ui.asset.videoCopyUnsupported'), 'warn')
-        return null
-      }
-      const limit = isBookMime(sniffed) ? MAX_BOOK_BYTES : MAX_IMAGE_BYTES
+      /**
+       * 有本机路径且端口能流式写入 ⇒ 字节不进渲染层内存，整份上限不适用（只剩图上限：
+       * 它守的不是传输是解码成本，渲染侧照付）。没有路径 ⇒ 整份路，上限照旧。
+       */
+      const filePath = deps.pathOfFile?.(blob) ?? null
+      const viaPath = filePath !== null && filePath !== '' && assetStore.putByPath !== undefined
+      const limit =
+        sniffed !== null && isImageMime(sniffed) ? MAX_IMAGE_BYTES : viaPath ? Number.POSITIVE_INFINITY : MAX_FILE_BYTES
       if (blob.size > limit) {
         deps.toast(t('ui.asset.tooLarge', { mb: String(Math.round(limit / (1024 * 1024))) }), 'warn')
         return null
       }
-      const meta = await assetStore.put(blob)
+      const meta = viaPath ? await assetStore.putByPath!(filePath) : await assetStore.put(blob)
       /**
        * **书名的唯一来源是“加入时的这本书”**：EPUB 读 OPF，PDF 交给调用方的文件名兜底。
        * 提取失败/超限不阻塞入库；块的行才是最终名字（作者可改），这里只提供初始值。
        */
-      const title = isBookMime(sniffed) ? await bookTitleOfBlob(blob, sniffed) : ''
+      const title = sniffed !== null && isBookMime(sniffed) ? await bookTitleOfBlob(blob, sniffed) : ''
       const enriched = title !== '' ? { ...meta, title } : meta
       // 入库成功 ⇒ 立刻登记：正文 run 与属性值这一格的首帧都能画出图／书卡
       primeAsset(enriched)
@@ -158,7 +180,12 @@ export function setupAssets(deps: AssetsDeps) {
     for (const f of files) {
       const meta = await putAssetBlob(f)
       if (!meta) continue
-      const title = isBookMime(meta.mime) ? (meta.title || titleFromFileName(f.name)) : ''
+      // 书与任意文件靠文件名认得出是谁（行才是名）；图/视频仍不拿文件名当说明行
+      const title = isBookMime(meta.mime)
+        ? (meta.title || titleFromFileName(f.name))
+        : assetKindOf(meta.mime) === null
+          ? titleFromFileName(f.name)
+          : ''
       metas.push({ hash: meta.hash, title, label: f.name || t('ui.asset.pastedName') })
     }
     if (metas.length === 0) return false
@@ -193,16 +220,17 @@ export function setupAssets(deps: AssetsDeps) {
   }
 
   /**
-   * **选资产文件的唯一入口**（图片与书共用）：临时 `<input type=file>`，用完即摘。
+   * **选资产文件的唯一入口**：临时 `<input type=file>`，用完即摘。
    *
    * 为什么临时建而不是常驻一个：这个元素只在这一刻有意义，常驻会让 `index.html`
    * 多一个谁都不认识的空控件。两条去处（正文插入／属性值）只差拿到文件之后做什么，
-   * accept 白名单不能分家。
+   * 校验与上限由 `putAssetBlob` 一处回答；accept 只是对话框的默认过滤：「插入图片」
+   * 是图片语义就收窄到图与书，属性值是任意文件就放开（用户仍可切所有文件）。
    */
-  function openAssetFileInput(onFile: (file: File) => void): void {
+  function openAssetFileInput(onFile: (file: File) => void, anyFile = false): void {
     const input = document.createElement('input')
     input.type = 'file'
-    input.accept = [...IMAGE_MIME_ALLOWLIST, ...BOOK_MIME_ALLOWLIST].join(',')
+    input.accept = anyFile ? '' : [...IMAGE_MIME_ALLOWLIST, ...BOOK_MIME_ALLOWLIST].join(',')
     input.addEventListener('change', () => {
       const file = input.files?.[0]
       input.remove()
@@ -219,7 +247,7 @@ export function setupAssets(deps: AssetsDeps) {
       void putAssetBlob(file).then((meta) => {
         if (meta) onPick(meta.hash)
       })
-    })
+    }, true)
   }
 
   /**
@@ -449,13 +477,131 @@ export function setupAssets(deps: AssetsDeps) {
         return
       }
       const source: AssetSource = { kind: 'external', ref: picked.ref }
-      // 图和视频都是脸，不拿文件名当标题；书的名字是身份，才允许文件名兜底。
-      const title = isBookMime(picked.ref.mime) ? titleFromFileName(picked.name) : ''
+      // 图和视频都是脸，不拿文件名当标题；书与任意文件的名字是身份，允许文件名兜底。
+      const title =
+        isBookMime(picked.ref.mime) || assetKindOf(picked.ref.mime) === null ? titleFromFileName(picked.name) : ''
       if (deps.turnBlankIntoAssetBlock(at.blockId, source, title || undefined)) return
       if (deps.insertAssetBlockAfter(at.blockId, source, title || undefined) === null) {
         deps.toast(t('ui.asset.caretGone'), 'warn')
       }
     })()
+  }
+
+  /** 建议文件名：块的行（作者写的名）优先，其次相对路径的尾名，再兜底短 hash + 类型后缀 */
+  function suggestedNameOf(blockId: string, source: AssetSource): string {
+    const b = blocks.find(blockId)
+    const titled = b ? plainText(b.content).trim() : ''
+    if (titled !== '') return titled
+    if (source.kind === 'external') return source.ref.path.split('/').pop() ?? source.ref.mime
+    const mime = assetMetaOf(source.hash)?.mime ?? 'application/octet-stream'
+    return `${shortAssetHash(source.hash)}.${extOf(mime)}`
+  }
+
+  /**
+   * **并入库**（external→owned）：主进程流式复制后换来源，一笔撤销。
+   * 字节到库的那一刻顺手登记索引（primeAsset）——否则换源后首帧仍是 missing 直到重开。
+   */
+  /** 无壳能力（web）时按钮点了必须有话，不能静默 */
+  function unsupportedHere(): boolean {
+    deps.toast(t('ui.asset.referenceLocalUnsupported'), 'warn')
+    return false
+  }
+
+  async function copyAssetIntoLibrary(blockId: string): Promise<boolean> {
+    const b = blocks.find(blockId)
+    const source = b ? assetSourceOf(b) : null
+    if (!source || source.kind !== 'external') return false
+    if (!deps.copyIntoLibraryRef) return unsupportedHere()
+    const meta = await deps.copyIntoLibraryRef(source.ref)
+    if (!meta) return false
+    primeAsset(meta)
+    clearSourceMissing(source)
+    return deps.replaceAssetSource(blockId, { kind: 'owned', hash: meta.hash })
+  }
+
+  /** **改为引用本机文件**（owned→external）：库内字节拷到用户选的位置并登记引用，一笔撤销 */
+  async function referenceAssetLocally(blockId: string): Promise<boolean> {
+    const b = blocks.find(blockId)
+    const source = b ? assetSourceOf(b) : null
+    if (!source || source.kind !== 'owned') return false
+    if (!deps.referenceFromHash) return unsupportedHere()
+    const ref = await deps.referenceFromHash(source.hash, suggestedNameOf(blockId, source))
+    if (!ref || !isAssetRefValue(ref)) return false
+    return deps.replaceAssetSource(blockId, { kind: 'external', ref })
+  }
+
+  /** 系统默认应用打开这份字节（路径解析归主进程） */
+  async function openAssetFile(blockId: string): Promise<boolean> {
+    const b = blocks.find(blockId)
+    const source = b ? assetSourceOf(b) : null
+    if (!source) return false
+    if (!deps.openSource) return unsupportedHere()
+    return deps.openSource(source)
+  }
+
+  /** 导出副本到用户选的位置（带原名，用户可在对话框改） */
+  async function exportAssetFile(blockId: string): Promise<boolean> {
+    const b = blocks.find(blockId)
+    const source = b ? assetSourceOf(b) : null
+    if (!source) return false
+    if (!deps.exportSource) return unsupportedHere()
+    return deps.exportSource(source, suggestedNameOf(blockId, source))
+  }
+
+  /**
+   * **Alt 拖放：只引用不进库**。与「引用本机文件」命令同一条登记路，
+   * 落点语义同源（空行变身、否则在落点块后新建资产块）；一次拖入共用一笔撤销。
+   * 没有路径（web）或登记失败的文件逐个给文案，其余照常放（与粘贴图片同一口径）。
+   */
+  async function insertExternalFiles(
+    files: File[],
+    point?: { blockId: string; offset: number },
+  ): Promise<boolean> {
+    if (files.length === 0) return false
+    if (!deps.registerExternalPath || !deps.pathOfFile) return unsupportedHere()
+    const where = point ?? deps.getEd().insert.caretPoint()
+    if (!where) {
+      deps.toast(t('ui.asset.needCaret'), 'warn')
+      return false
+    }
+    const picked: { ref: AssetRef; title: string }[] = []
+    for (const f of files) {
+      const p = deps.pathOfFile(f)
+      if (!p) {
+        // 剪贴板字节这类没有路径的 File 走不了引用（引用的是文件，不是字节）
+        deps.toast(t('ui.asset.referenceLocalUnsupported'), 'warn')
+        continue
+      }
+      const ref = await deps.registerExternalPath(p)
+      if (!ref) continue
+      const title =
+        isBookMime(ref.mime) || assetKindOf(ref.mime) === null ? titleFromFileName(f.name) : ''
+      picked.push({ ref, title })
+    }
+    if (picked.length === 0) return false
+    let placed = 0
+    deps.runGroup(() => {
+      const first = picked[0]!
+      if (deps.turnBlankIntoAssetBlock(where.blockId, { kind: 'external', ref: first.ref }, first.title || undefined)) {
+        placed = 1
+        let tail = where.blockId
+        for (const m of picked.slice(1)) {
+          const id = deps.insertAssetBlockAfter(tail, { kind: 'external', ref: m.ref }, m.title || undefined)
+          if (!id) break
+          tail = id
+          placed++
+        }
+        return
+      }
+      let tail = where.blockId
+      for (const m of picked) {
+        const id = deps.insertAssetBlockAfter(tail, { kind: 'external', ref: m.ref }, m.title || undefined)
+        if (!id) break
+        tail = id
+        placed++
+      }
+    })
+    return placed > 0
   }
 
   return {
@@ -470,6 +616,11 @@ export function setupAssets(deps: AssetsDeps) {
     retryExternalBlock,
     relinkExternalBlock,
     relocateRootForBlock,
+    copyAssetIntoLibrary,
+    referenceAssetLocally,
+    insertExternalFiles,
+    openAssetFile,
+    exportAssetFile,
     refreshExternalSources,
   }
 }

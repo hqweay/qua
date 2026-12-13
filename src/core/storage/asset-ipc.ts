@@ -22,7 +22,7 @@ import { prepareAssetBlob } from './asset-prepare.ts'
 import type { LibraryBridge } from './ipc-adapter.ts'
 
 /** 这一层只需要桥上的资产面（`LibraryBridge` 的子集 —— 测试好造瘦桥） */
-export type AssetBridge = Pick<LibraryBridge, 'assetIndex' | 'assetPut'>
+export type AssetBridge = Pick<LibraryBridge, 'assetIndex' | 'assetPut' | 'assetPutPath'>
 
 /** 主进程回信的信封（meta／名单都在 `status:'ok'` 里） */
 interface Envelope {
@@ -63,6 +63,16 @@ export function createIpcAssetStore(bridge: AssetBridge): AssetStorePort {
       if (meta.hash !== p.hash) {
         throw new Error(`asset hash mismatch: renderer=${p.hash} main=${meta.hash}`)
       }
+      known.set(meta.hash, meta)
+      return meta
+    },
+
+    async putByPath(path: string): Promise<AssetMeta> {
+      if (!bridge.assetPutPath) throw new Error('asset put-path unsupported by host')
+      const r = envelope(await bridge.assetPutPath(path))
+      if (r.status !== 'ok') throw new Error(`asset put failed: ${String(r.status ?? 'unknown')}`)
+      const meta = assetMetaFrom(r.meta)
+      if (!meta) throw new Error('asset put reply has no meta')
       known.set(meta.hash, meta)
       return meta
     },

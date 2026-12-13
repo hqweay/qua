@@ -1814,7 +1814,7 @@ await check('T5f-md 默认粘贴路由：强信号 Markdown 成树、弱信号�
   return '强信号成树、弱信号字面、首行标题、单行标题、行内渲染、纯文本强制字面、段落档随目的地、空行不落块、接管不吞标题样式、结构化 HTML 优先，路由成立'
 })
 
-await check('T5g 行内资产：选文件走隐藏 input；拖入文件被拦住（不产生裸 <img>）', async () => {
+await check('T5g 行内资产：选文件走隐藏 input；拖入文件落点入库（不产生裸 <img>）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.invoke('core.page.open', { pageId: window.__qua.pages()[0].id }))
   await page.waitForTimeout(300)
@@ -1844,30 +1844,83 @@ await check('T5g 行内资产：选文件走隐藏 input；拖入文件被拦住
   assert(picked.labels.includes('选中的图.png'), `选文件应插一枚带文件名的资产：${JSON.stringify(picked.labels)}`)
   assert(picked.assets.rows >= 2, `选文件也要真的入库：${JSON.stringify(picked.assets)}`)
 
-  // ② 拖入文件：拦住、给文案、**不产生裸 <img>**
-  const drop = await page.evaluate(async () => {
+  // ② 拖入文件：落鼠标行真的入库（与粘贴同一条路），且**不产生裸 <img>**
+  // 用与 ① 不同的字节：同一份字节会被内容去重，资产行数不会变（那不是失败，是去重）
+  const dropB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII='
+  const dropBefore = await page.evaluate((b64inner) => {
+    const bytes = Uint8Array.from(atob(b64inner), (c) => c.charCodeAt(0))
     const dt = new DataTransfer()
-    dt.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], '拖入.png', { type: 'image/png' }))
+    dt.items.add(new File([bytes], '拖入.png', { type: 'image/png' }))
     const tx = document.querySelector('#editor .tx')
     const before = document.querySelectorAll('#editor img').length
+    const rowsBefore = window.__qua.snapshot().assets.rows
     const prevented = !tx.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
-    await new Promise((r) => setTimeout(r, 200))
-    return {
-      prevented,
-      before,
-      after: document.querySelectorAll('#editor img').length,
-      // 裸 <img> 判据：DOM 里没有 data-atom-id 祖先的 img
-      naked: [...document.querySelectorAll('#editor img')].filter((i) => !i.closest('[data-atom-id]')).length,
-      toast: document.querySelector('.toast')?.textContent ?? '',
-    }
+    return { prevented, before, rowsBefore }
+  }, dropB64)
+  assert(dropBefore.prevented, '拖入 Files 必须 preventDefault（否则浏览器会塞裸 <img>）')
+  await page.waitForFunction((n) => window.__qua.snapshot().assets.rows > n, dropBefore.rowsBefore, { timeout: 5000 })
+  const drop = await page.evaluate((before) => ({
+    after: document.querySelectorAll('#editor img').length,
+    // 裸 <img> 判据：DOM 里没有 data-atom-id 祖先的 img（块级图片在 .blk 里算正当露面，不算裸）
+    naked: [...document.querySelectorAll('#editor img')].filter((i) => !i.closest('[data-atom-id]') && !i.closest('.blk')).length,
+    labels: window.__qua.atoms().filter((a) => a.kind === 'asset').map((a) => a.rawLabel),
+  }), dropBefore.before)
+  // 图片计数受虚拟化摆布（落点行可能不在视口），入库存证看模型：原子标签在场 + 行数已涨（上面 waitForFunction）
+  assert(drop.labels.includes('拖入.png'), `拖入应插一枚带文件名的资产原子：${JSON.stringify(drop)}`)
+  assert(drop.naked === 0, `拖入不该产生裸 <img>：${JSON.stringify(drop)}`)
+
+  // ③ 粘贴任意文件进空行：变资产块并画文件卡（名字带原名，动作在场，点了有话）
+  // 种子里没有真空块（空 .tx 的三行全是日记根，只读）：先在正文块尾按 Enter 造一行空块。
+  // 粘贴落点认的是当前光标（不是派发目标），造出空行时光标恰在新行上，与 T5h 同一动作。
+  await page.evaluate(() => {
+    const target = window.__qua.blocks().find((b) => b.text && !(b.roles ?? []).includes('journal'))
+    window.__qua.focusBlock(target.id, 0)
   })
-  assert(drop.prevented, '拖入 Files 必须 preventDefault（否则浏览器会塞裸 <img>）')
-  assert(drop.after === drop.before, `拖入不该产生新的 <img>：${JSON.stringify(drop)}`)
-  assert(drop.naked === 0, `DOM 里不该有裸 <img>（没有 data-atom-id 祖先）：${JSON.stringify(drop)}`)
-  assert(drop.toast.includes('暂不支持'), `拖入应给一句明确的话：${drop.toast}`)
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(200)
+  const pastedBlank = await page.evaluate(() => {
+    const target = window.__qua.blocks().find((b) => !b.text && !(b.roles ?? []).includes('journal'))
+    if (!target) return false
+    const blank = document.querySelector(`#editor .blk[data-block-id="${target.id}"]`)
+    if (!blank) return false
+    window.__qua.focusBlock(blank.dataset.blockId, 0)
+    const dt = new DataTransfer()
+    dt.items.add(new File([new TextEncoder().encode('PK\x03\x04fake-zip-body')], '资料.zip', { type: 'application/zip' }))
+    blank.querySelector('.tx').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+    return true
+  })
+  assert(pastedBlank, 'Enter 应造出一行真空块可粘贴')
+  await page.waitForFunction(() => document.querySelector('#editor .asset-file .asset-file-name')?.textContent?.includes('资料.zip'), null, { timeout: 5000 })
+  const fileCard = await page.evaluate(() => {
+    const card = document.querySelector('#editor .asset-file')
+    const buttons = [...card.querySelectorAll('.asset-recover-act')].map((b) => b.textContent)
+    card.querySelector('.asset-recover-act')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    return { name: card.querySelector('.asset-file-name')?.textContent, meta: card.querySelector('.asset-file-meta')?.textContent, buttons }
+  })
+  assert(fileCard.name?.includes('资料.zip'), `任意文件应以原名成卡：${JSON.stringify(fileCard)}`)
+  assert(fileCard.buttons.includes('打开'), `文件卡应有打开动作：${JSON.stringify(fileCard.buttons)}`)
+  assert(fileCard.meta?.includes('ZIP'), `文件卡应标出类型：${JSON.stringify(fileCard.meta)}`)
+
+  // ④ Alt 拖放 = 只引用不进库：web 没有本机路径 ⇒ 明确拒绝且不入库（桌面版走登记路）。
+  // （dropEffect 的 link/copy 视觉反馈测不到：合成拖拽的 DataTransfer 不在真实拖拽会话里，赋值被忽略——测行为契约本身）
+  const altRowsBefore = await page.evaluate(() => window.__qua.snapshot().assets.rows)
+  await page.evaluate(() => {
+    const dt = new DataTransfer()
+    dt.items.add(new File([new TextEncoder().encode('PK\x03\x04fake-zip-body')], '引用.zip', { type: 'application/zip' }))
+    const tx = document.querySelector('#editor .tx')
+    tx.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true, altKey: true }))
+  })
+  await page.waitForTimeout(400)
+  const altResult = await page.evaluate(() => ({
+    rows: window.__qua.snapshot().assets.rows,
+    toast: document.querySelector('.toast')?.textContent ?? '',
+  }))
+  assert(altResult.rows === altRowsBefore, `Alt 拖放不该把字节复制进库：before=${altRowsBefore} after=${altResult.rows}`)
+  assert(altResult.toast.length > 0, 'web 下 Alt 拖放引用必须给明确文案，不许静默')
 
   await ctx.close()
-  return `选文件 ⇒ ${picked.labels.length} 枚资产（库 ${picked.assets.rows} 条）；拖入被拦（裸 img ${drop.naked} 个）`
+  return `选文件 ⇒ ${picked.labels.length} 枚资产（库 ${picked.assets.rows} 条）；拖入落点入库（裸 img ${drop.naked} 个）；任意文件成卡「${fileCard.name}」`
 })
 
 await check('T5h 行内资产：关掉重开，图还在（workspace ＋ IndexedDB 一起恢复）；只清 IDB ⇒ missing', async () => {

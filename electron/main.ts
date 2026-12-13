@@ -43,10 +43,8 @@ import {
   ASSET_SCHEME,
   EXTERNAL_SCHEME,
   THUMB_SCHEME,
+  assetKindOf,
   isAssetHash,
-  isBookMime,
-  isSupportedImageMime,
-  isVideoMime,
 } from '../src/core/infra/assets.ts'
 import {
   listExternalRoots,
@@ -1092,6 +1090,7 @@ async function serveLocalFile(
   mime: string,
   cacheControl: string,
   etag?: string,
+  attachment = false,
 ): Promise<Response> {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: ASSET_CORS })
   let size: number
@@ -1106,6 +1105,8 @@ async function serveLocalFile(
     'content-type': mime,
     'cache-control': cacheControl,
     ...(etag ? { etag } : {}),
+    // 不透明文件强制下载语义：行里的 mime 是标签不是指令，存进来的 html 不许在本协议下当页面跑
+    ...(attachment ? { 'content-disposition': 'attachment' } : {}),
   }
   if (request.method === 'HEAD') {
     return new Response(null, { status: 200, headers: { ...headers, 'content-length': String(size) } })
@@ -1141,6 +1142,17 @@ async function serveLocalFile(
 }
 
 /**
+ * 协议出口的 mime 口径：认得的能力（图/书/视频）按资产行给类型；其余一律
+ * octet-stream + attachment——行里的 mime 是标签不是指令，存进来的 html
+ * 不许在本协议下被当页面打开（`assetKindOf` 是唯一判据，与身体分派同源）。
+ */
+function serveMimeOf(mime: string): { mime: string; attachment: boolean } {
+  return assetKindOf(mime) !== null
+    ? { mime, attachment: false }
+    : { mime: 'application/octet-stream', attachment: true }
+}
+
+/**
  * `qua-asset://<hash>` → 那份字节。地址就是内容 ⇒ immutable 缓存。
  * Range 206 是阅读器/视频的前提；读写都走异步流，慢盘/网络卷不阻塞主进程。
  */
@@ -1149,7 +1161,8 @@ async function serveAsset(request: Request): Promise<Response> {
   if (!isAssetHash(hash)) return new Response(null, { status: 400, headers: ASSET_CORS })
   const hit = manager.assetFileOf(hash)
   if (!hit) return new Response(null, { status: 404, headers: ASSET_CORS })
-  return serveLocalFile(request, hit.path, hit.mime, 'public, max-age=31536000, immutable')
+  const serve = serveMimeOf(hit.mime)
+  return serveLocalFile(request, hit.path, serve.mime, 'public, max-age=31536000, immutable', undefined, serve.attachment)
 }
 
 /**
@@ -1173,13 +1186,15 @@ async function serveExternal(request: Request): Promise<Response> {
     return new Response(null, { status: 400, headers: ASSET_CORS })
   }
   const mime = url.searchParams.get('m') ?? ''
-  if (!isSupportedImageMime(mime) && !isBookMime(mime) && !isVideoMime(mime)) {
+  // mime 只是引用快照里的标签：形状不对的整条拒；认不出的类型照常服务但强制下载（见 serveMimeOf）
+  if (!/^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/i.test(mime)) {
     return new Response(null, { status: 400, headers: ASSET_CORS })
   }
   const res = await resolveExternalFile(root, rel)
   if (res.status === 'offline') return new Response(null, { status: 503, headers: ASSET_CORS })
   if (res.status !== 'ok') return new Response(null, { status: 404, headers: ASSET_CORS })
-  return serveLocalFile(request, res.path, mime, 'no-cache', `"${res.size}-${res.mtime}"`)
+  const serve = serveMimeOf(mime)
+  return serveLocalFile(request, res.path, serve.mime, 'no-cache', `"${res.size}-${res.mtime}"`, serve.attachment)
 }
 
 /** `qua-thumb://<asset|file>/…` → 封面缓存；生成不了就 404，卡片退回类型占位。 */

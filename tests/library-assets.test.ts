@@ -109,7 +109,41 @@ test('② 元信息在库里：重开库（新 store）之后 mime／尺寸仍�
   reopened.db!.close()
 })
 
-test('② 不留临时文件（写完目录里只有那份字节）', async () => {
+test('putFromPath：流式落库——内容/尺寸/去重都对，不留临时文件', async () => {
+  const lib = tmpLibrary()
+  const store = createFolderAssetStore(lib.db, lib.assets)
+  // 一份带真实 PNG 头的源文件（96×60），放在库目录外模拟用户拖入的文件
+  const src = join(lib.assets, '..', '拖入的图.png')
+  writeFileSync(src, pngHead(96, 60))
+  const meta = await store.putFromPath(src)
+  assert.equal(meta.mime, 'image/png')
+  assert.deepEqual([meta.w, meta.h], [96, 60])
+  assert.equal(meta.size, pngHead().byteLength)
+  assert.equal(store.locate(meta.hash)?.mime, 'image/png')
+  // 源文件不动（复制语义，不是搬移）
+  assert.ok(existsSync(src))
+  // 第二次同一份字节：同一行、不重写、assets 根下不留 .putpath 临时文件
+  const again = await store.putFromPath(src)
+  assert.deepEqual(again, meta)
+  const rootNames = readdirSync(lib.assets)
+  assert.deepEqual(rootNames.filter((n) => n.includes('.putpath-')), [], `不该留下流式临时文件：${rootNames.join(',')}`)
+  lib.close()
+})
+
+test('putFromPath：未知类型按后缀收成 octet-stream 之外的标签（docx），字节原样', async () => {
+  const lib = tmpLibrary()
+  const store = createFolderAssetStore(lib.db, lib.assets)
+  const src = join(lib.assets, '..', '报告.docx')
+  const body = bytes('PK fake docx body 0123456789')
+  writeFileSync(src, body)
+  const meta = await store.putFromPath(src)
+  assert.equal(meta.mime, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+  assert.equal(meta.size, body.byteLength)
+  assert.deepEqual(store.read(meta.hash), body)
+  lib.close()
+})
+
+test('② 不留临时文件（写完目录里只有那份桶文件）', async () => {
   const lib = tmpLibrary()
   const store = createFolderAssetStore(lib.db, lib.assets)
   const meta = await store.put(bytes('no tmp'), 'image/png')

@@ -7,6 +7,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   assetsToDownload,
   assetsToUpload,
@@ -23,6 +26,15 @@ import type { AssetMeta } from '../src/core/infra/assets.ts'
 await initCrypto()
 
 const sha = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex')
+
+/** 整份字节的流式源替身（同步层生产路径只吃异步迭代器） */
+async function* streamOf(b: Uint8Array): AsyncIterable<Uint8Array> {
+  yield b
+}
+
+/** 下载拼装的临时路径替身（真 tmp 文件，writeFile 替身同步读走它） */
+let scratchSeq = 0
+const scratchPath = (): string => join(tmpdir(), `qua-sync-test-${process.pid}-${scratchSeq++}.tmp`)
 
 /** 本地行（同步只读 mime 与尺寸；size/createdAt 这组测试不判） */
 const localMeta = (hash: string, mime = 'image/png', dims?: { w: number; h: number }): AssetMeta => ({
@@ -326,8 +338,9 @@ test('syncAssets：上传之后 manifest 必须写进桶（否则块是孤儿）
       sealer,
       epoch: 1,
       local: () => local,
-      read: (h) => (h === hash ? bytes : null),
-      write: () => {},
+      openRead: (h) => (h === hash ? streamOf(bytes) : null),
+      writeFile: () => ({ hash: '', mime: '', size: 0, createdAt: 0 }),
+      scratchPath,
       remoteAssetNames: async () => new Set(manifests.keys()),
       readManifest: async (h) => manifests.get(h) ?? null,
       writeManifest: async (m) => {
@@ -359,8 +372,9 @@ test('syncAssets：另一台机器靠 manifest 能把资产拉回来（闭环）
       sealer,
       epoch: 1,
       local: () => new Map([[hash, localMeta(hash, 'image/png', { w: 1024, h: 768 })]]),
-      read: () => bytes,
-      write: () => {},
+      openRead: () => streamOf(bytes),
+      writeFile: () => ({ hash: '', mime: '', size: 0, createdAt: 0 }),
+      scratchPath,
       remoteAssetNames: async () => new Set(manifests.keys()),
       readManifest: async (h) => manifests.get(h) ?? null,
       writeManifest: async (m) => {
@@ -380,11 +394,13 @@ test('syncAssets：另一台机器靠 manifest 能把资产拉回来（闭环）
       sealer,
       epoch: 1,
       local: () => new Map(),
-      read: () => null,
-      write: (h, b, m, d) => {
+      openRead: () => null,
+      writeFile: (h, tmpPath, m, d) => {
+        const b = new Uint8Array(readFileSync(tmpPath))
         landed.set(h, b)
         return { hash: h, mime: m, size: b.byteLength, ...d, createdAt: 1 }
       },
+      scratchPath,
       remoteAssetNames: async () => new Set(manifests.keys()),
       readManifest: async (h) => manifests.get(h) ?? null,
       writeManifest: async () => {},
@@ -426,8 +442,9 @@ test('下载旧 manifest（没有尺寸）：从字节头补，首帧仍有占�
       sealer,
       epoch: 1,
       local: () => new Map([[hash, localMeta(hash)]]),
-      read: () => bytes,
-      write: () => {},
+      openRead: () => streamOf(bytes),
+      writeFile: () => ({ hash: '', mime: '', size: 0, createdAt: 0 }),
+      scratchPath,
       remoteAssetNames: async () => new Set(manifests.keys()),
       readManifest: async (h) => manifests.get(h) ?? null,
       writeManifest: async (m) => {
@@ -448,11 +465,12 @@ test('下载旧 manifest（没有尺寸）：从字节头补，首帧仍有占�
       sealer,
       epoch: 1,
       local: () => new Map(),
-      read: () => null,
-      write: (h, b, m, d) => {
+      openRead: () => null,
+      writeFile: (h, tmpPath, m, d) => {
         got = d
-        return { hash: h, mime: m, size: b.byteLength, ...d, createdAt: 1 }
+        return { hash: h, mime: m, size: new Uint8Array(readFileSync(tmpPath)).byteLength, ...d, createdAt: 1 }
       },
+      scratchPath,
       remoteAssetNames: async () => new Set(manifests.keys()),
       readManifest: async (h) => manifests.get(h) ?? null,
       writeManifest: async () => {},
@@ -489,8 +507,9 @@ test('syncAssets：没有新资产、没有引用时，一次 manifest 都不读
       sealer,
       epoch: 1,
       local: () => local,
-      read: () => null,
-      write: () => {},
+      openRead: () => null,
+      writeFile: () => ({ hash: '', mime: '', size: 0, createdAt: 0 }),
+      scratchPath,
       remoteAssetNames: async () => remoteNames,
       readManifest: async () => {
         manifestReads++
@@ -551,8 +570,9 @@ test('syncAssets：名字不在远端 ⇒ missing；名字在却读不出 ⇒ un
       sealer: realSealer(newRootKey()),
       epoch: 1,
       local: () => new Map(),
-      read: () => null,
-      write: () => {},
+      openRead: () => null,
+      writeFile: () => ({ hash: '', mime: '', size: 0, createdAt: 0 }),
+      scratchPath,
       remoteAssetNames: async () => new Set(['present-but-broken']),
       readManifest: async () => null,
       writeManifest: async () => {},
@@ -578,8 +598,9 @@ test('syncAssets：manifest 读得出、块缺了 ⇒ unreadable（不是「远�
       sealer,
       epoch: 1,
       local: () => new Map([[hash, localMeta(hash, 'image/png', { w: 1024, h: 768 })]]),
-      read: () => bytes,
-      write: () => {},
+      openRead: () => streamOf(bytes),
+      writeFile: () => ({ hash: '', mime: '', size: 0, createdAt: 0 }),
+      scratchPath,
       remoteAssetNames: async () => new Set(manifests.keys()),
       readManifest: async (h) => manifests.get(h) ?? null,
       writeManifest: async (m) => {
@@ -601,8 +622,9 @@ test('syncAssets：manifest 读得出、块缺了 ⇒ unreadable（不是「远�
       sealer,
       epoch: 1,
       local: () => new Map(),
-      read: () => null,
-      write: () => {},
+      openRead: () => null,
+      writeFile: () => ({ hash: '', mime: '', size: 0, createdAt: 0 }),
+      scratchPath,
       remoteAssetNames: async () => new Set(manifests.keys()),
       readManifest: async (h) => manifests.get(h) ?? null,
       writeManifest: async () => {},

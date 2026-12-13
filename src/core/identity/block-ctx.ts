@@ -109,6 +109,12 @@ export function blockMenuCtxOf(
         return mime !== undefined && isVideoMime(mime)
       })(),
     /**
+     * **资产来源轴**：这块的字节在库里（owned）还是库外文件（external）。
+     * 互转菜单只在对应一侧在场——菜单行本身就是当前状态的声明，不必另画一枚状态徽标。
+     */
+    blockAssetExternal: blockTypeOf(b) === ASSET_TYPE && assetSourceOf(b)?.kind === 'external',
+    blockAssetOwned: blockTypeOf(b) === ASSET_TYPE && assetSourceOf(b)?.kind === 'owned',
+    /**
      * **这一行能提成图片块**：可换骨架，且整行只有一枚图片原子（大小写/空格不算别的字）。
      * 已有图片块不再给这一行（点了也是原地不动）。书原子不套「图片块」这个名字。
      */

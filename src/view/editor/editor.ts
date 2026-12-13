@@ -530,6 +530,12 @@ export interface ViewEvents {
    * ⚠️ 未接 ⇒ 粘贴图片**什么都不做**，不退化成「把图当文本贴」——后者是另一种静默失败。
    */
   onPasteImage?: (files: File[], point: { blockId: string; offset: number } | null) => Promise<void>
+  /** 拖入文件：与粘贴同一条入库路，落点是松手时鼠标所在行（事件层已捕获）；Alt＝只引用不进库 */
+  onDropFiles?: (
+    files: File[],
+    point: { blockId: string; offset: number } | null,
+    opts?: { reference?: boolean },
+  ) => Promise<void>
   /**
    * **复制报告**：`ids` 是这次复制涉及的块，`text` 是剪贴板里那段纯文本。
    * 「粘贴为…」用它把「刚才复制的是哪一块」找回来（自定义剪贴板 MIME 在 Chromium 不可靠）。
@@ -4414,6 +4420,10 @@ export class BlockEditor {
       onPasteImage: async (files, point) => {
         this.commitLeavingLine()
         await this.events.onPasteImage?.(files, point)
+      },
+      onDropFiles: async (files, point, opts) => {
+        this.commitLeavingLine()
+        await this.events.onDropFiles?.(files, point, opts)
       },
       onDropFilesRejected: () => this.events.onDropFilesRejected?.(),
       acceptDrag: (id) => {
