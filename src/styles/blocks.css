@@ -4886,6 +4886,19 @@ button.blk-auto-chip {
   background: none;
   color: var(--ui-text);
 }
+.blk-auto-help-caret {
+  display: inline-flex;
+  align-items: center;
+  transition: transform var(--ui-dur-1) var(--ui-ease-out);
+}
+.blk-auto-help[aria-expanded='true'] .blk-auto-help-caret {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .blk-auto-help-caret {
+    transition: none;
+  }
+}
 .blk-auto-tokens {
   display: flex;
   flex-wrap: wrap;

@@ -1337,10 +1337,13 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       help.type = 'button'
       help.className = 'blk-auto-help'
       help.setAttribute('aria-expanded', 'false')
-      renderIcon(help, 'lucide:circle-help', 'circle-help', 'sm')
       const helpLabel = document.createElement('span')
       helpLabel.textContent = t('ui.automation.insertTextHelpOpen')
-      help.appendChild(helpLabel)
+      // 点击展开用披露箭头，不用 ⓘ——ⓘ 在本仓是「悬停/聚焦出提示」的语法。
+      const caret = document.createElement('span')
+      caret.className = 'blk-auto-help-caret'
+      renderIcon(caret, 'lucide:chevron-down', 'chevron-down', 'sm')
+      help.append(helpLabel, caret)
       head.append(title, help)
 
       const rules = document.createElement('div')
