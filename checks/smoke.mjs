@@ -47308,6 +47308,31 @@ await check('T496 引用原子之后敲 `@`／`#` 仍实时弹候选（贴原子
   return '@ 与 # 都在引用原子之后实时弹出'
 })
 
+await check('T497 书卡点击进入阅读面（开阅读面时播放面那条「不在前」不许把面清掉）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 10000 })
+  const target = await page.evaluate(() => window.__qua.pages().find((p) => (p.title ?? '').includes('写作示范')) ?? window.__qua.pages()[1])
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), target.id)
+  await page.waitForTimeout(500)
+  const card = page.locator('.asset-book-open').first()
+  assert((await card.count()) === 1, '前置失败：写作示范页里没有可点的书卡')
+  await card.scrollIntoViewIfNeeded()
+  await card.click()
+  await page.waitForFunction(
+    () => document.querySelector('#center-surface')?.getAttribute('data-face') === 'reader',
+    undefined,
+    { timeout: 8000 },
+  )
+  const state = await page.evaluate(() => ({
+    face: document.querySelector('#center-surface')?.getAttribute('data-face'),
+    reader: document.querySelectorAll('.reader-face').length,
+    scrollHidden: document.querySelector('#scroll')?.hidden,
+  }))
+  assert(state.reader === 1 && state.scrollHidden === true, `书卡应打开阅读面并让编辑器让位：${JSON.stringify(state)}`)
+  await ctx.close()
+  return '阅读面在场、编辑器让位；点书不再只剩 tab'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

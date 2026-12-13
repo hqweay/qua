@@ -3857,12 +3857,20 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
     // 表面让位/回来都会改变「这一屏」是什么：漏斗的可见性跟着换
     outlineFilter?.render()
   },
+  /**
+   * 阅读面与播放面是**两个来源、一个落点**：换面时 pages 会把两条通道各发一遍
+   * （打开阅读面时同时说「播放面不在前」）。若把「不在前」无条件翻成 `show(null)`，
+   * 就会把刚挂上的那一面立刻收掉——点书只剩 tab、正文还留在编辑器。
+   * ⇒ 提面永远直接切；**清面只让「自己正当前面」的那条通道做**。
+   */
   onReader: (ref) => {
-    surface.show(ref ? { kind: 'reader', block: ref.blockId, ...(ref.locator ? { locator: ref.locator } : {}) } : null)
+    if (ref) surface.show({ kind: 'reader', block: ref.blockId, ...(ref.locator ? { locator: ref.locator } : {}) })
+    else if (surface.showingReader() !== null) surface.show(null)
     outlineFilter?.render()
   },
   onPlayer: (ref) => {
-    surface.show(ref ? { kind: 'player', block: ref.blockId, ...(ref.at !== undefined ? { at: ref.at } : {}) } : null)
+    if (ref) surface.show({ kind: 'player', block: ref.blockId, ...(ref.at !== undefined ? { at: ref.at } : {}) })
+    else if (surface.showingPlayer() !== null) surface.show(null)
     outlineFilter?.render()
   },
   onLoaded: () => {
