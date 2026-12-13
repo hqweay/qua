@@ -4832,14 +4832,21 @@ button.blk-auto-chip {
   color: var(--ui-text-secondary);
   min-width: 0;
 }
-/* 文本模板浮层：贴值格开；输入 → 格式提示/令牌 → 错误 → 示例 → 完成 */
+/* 文本模板浮层：宽度由**浮层自己**声明，内容只负责在框内折行。
+   通用 `.popover` 的上限是 380px；把这层撑到 30rem 必须写在宿主上，
+   否则子项（长令牌、footer）会从宿主右边溢出去。 */
+.popover.blk-auto-template-pop {
+  width: min(30rem, calc(100vw - 2rem));
+  max-width: min(30rem, calc(100vw - 2rem));
+}
 .blk-auto-template {
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-2);
-  width: min(34rem, 88vw);
+  min-width: 0;
 }
 .blk-auto-template input {
+  box-sizing: border-box;
   font: inherit;
   font-size: var(--ui-fs-sm);
   padding: var(--ui-gap-1) var(--ui-gap-2);
@@ -4850,12 +4857,41 @@ button.blk-auto-chip {
   width: 100%;
   min-width: 0;
 }
+.blk-auto-template-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-gap-2);
+}
+.blk-auto-template-title {
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
+/* 说明入口是一颗文字键，不是占正文的提示行；更高特异性压过浮层通用按钮 */
+.popover .blk-auto-template button.blk-auto-help:not(.ui-btn) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-gap-1);
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ui-text-tertiary);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  cursor: pointer;
+}
+.popover .blk-auto-template button.blk-auto-help:not(.ui-btn):hover {
+  background: none;
+  color: var(--ui-text);
+}
 .blk-auto-tokens {
   display: flex;
   flex-wrap: wrap;
   gap: var(--ui-gap-1);
+  min-width: 0;
 }
-.blk-auto-template-hint,
 .blk-auto-template-keys,
 .blk-auto-template-preview {
   margin: 0;
@@ -4871,6 +4907,41 @@ button.blk-auto-chip {
   align-items: center;
   justify-content: space-between;
   gap: var(--ui-gap-2);
+}
+.blk-auto-rules {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  min-width: 0;
+  padding: var(--ui-gap-2);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+}
+.blk-auto-rules[hidden] {
+  display: none;
+}
+.blk-auto-rule {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  font-size: var(--ui-fs-xs);
+}
+.blk-auto-rule code {
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-secondary);
+  overflow-wrap: anywhere;
+}
+.blk-auto-rule-desc {
+  min-width: 0;
+  color: var(--ui-text-secondary);
+}
+.blk-auto-rule-note {
+  margin: var(--ui-gap-1) 0 0;
+  font-size: var(--ui-fs-2xs);
+  color: var(--ui-text-tertiary);
 }
 .blk-auto-note[data-bad='1'] {
   color: var(--ui-danger);

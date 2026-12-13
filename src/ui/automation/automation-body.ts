@@ -45,8 +45,21 @@ import { displayNameOf } from '../../core/identity/alias.ts'
 import type { QueryNode, QuerySpec } from '../../core/query/query.ts'
 import { queryChips } from '../query/query-builder.ts'
 import { durationSegments, exprLabelOf as exprLabelOfShared, openCalcFlow as openCalcFlowShared, type CalcFlowDeps } from '../block-ui/calc-flow.ts'
-import { t } from '../../core/infra/msg.ts'
+import { t, type MsgId } from '../../core/infra/msg.ts'
 import type { Row } from '../overlay/layers.ts'
+
+/**
+ * 写法说明的行（数据驱动）：新增令牌/规则时只加一行＋两条文案，
+ * 不把说明书散在输入框旁边。令牌列是语法，描述列是人话。
+ */
+const TEMPLATE_HELP_ROWS: readonly { token: string; desc: MsgId }[] = [
+  { token: '{{now}}', desc: 'ui.automation.insertTextHelp.now' },
+  { token: '{{now:…}}', desc: 'ui.automation.insertTextHelp.nowPattern' },
+  { token: '{{today}}', desc: 'ui.automation.insertTextHelp.today' },
+  { token: '{{selection}}', desc: 'ui.automation.insertTextHelp.selection' },
+  { token: '{{clipboard}}', desc: 'ui.automation.insertTextHelp.clipboard' },
+  { token: '{{{{', desc: 'ui.automation.insertTextHelp.escape' },
+]
 
 /** 常开菜单的回执：逐项写回后刷新勾选态，不重建菜单 */
 export interface MenuHandle {
@@ -1304,6 +1317,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
    */
   const openTemplateInput = (step: AutomationStep, anchorEl: HTMLElement): void => {
     deps.openAnchoredPopover(anchorEl, (host, close) => {
+      host.classList.add('blk-auto-template-pop')
       const wrap = document.createElement('div')
       wrap.className = 'blk-auto-template'
       const input = document.createElement('input')
@@ -1314,9 +1328,49 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       input.placeholder = t('ui.automation.insertTextPlaceholder')
       input.setAttribute('aria-label', t('ui.automation.insertTextPlaceholder'))
 
-      const hint = document.createElement('p')
-      hint.className = 'blk-auto-template-hint'
-      hint.textContent = t('ui.automation.insertTextFormatHint')
+      const head = document.createElement('div')
+      head.className = 'blk-auto-template-head'
+      const title = document.createElement('span')
+      title.className = 'blk-auto-template-title'
+      title.textContent = t('ui.automation.insertTextTitle')
+      const help = document.createElement('button')
+      help.type = 'button'
+      help.className = 'blk-auto-help'
+      help.setAttribute('aria-expanded', 'false')
+      renderIcon(help, 'lucide:circle-help', 'circle-help', 'sm')
+      const helpLabel = document.createElement('span')
+      helpLabel.textContent = t('ui.automation.insertTextHelpOpen')
+      help.appendChild(helpLabel)
+      head.append(title, help)
+
+      const rules = document.createElement('div')
+      rules.className = 'blk-auto-rules'
+      rules.id = 'blk-auto-rules'
+      rules.hidden = true
+      help.setAttribute('aria-controls', rules.id)
+      for (const row of TEMPLATE_HELP_ROWS) {
+        const line = document.createElement('div')
+        line.className = 'blk-auto-rule'
+        const token = document.createElement('code')
+        token.textContent = row.token
+        const desc = document.createElement('span')
+        desc.className = 'blk-auto-rule-desc'
+        desc.textContent = t(row.desc)
+        line.append(token, desc)
+        rules.append(line)
+      }
+      const patterns = document.createElement('p')
+      patterns.className = 'blk-auto-rule-note'
+      patterns.textContent = t('ui.automation.insertTextHelp.patterns')
+      const singleLine = document.createElement('p')
+      singleLine.className = 'blk-auto-rule-note'
+      singleLine.textContent = t('ui.automation.insertTextHelp.singleLine')
+      rules.append(patterns, singleLine)
+      help.addEventListener('click', () => {
+        const open = rules.hidden
+        rules.hidden = !open
+        help.setAttribute('aria-expanded', String(open))
+      })
 
       const fullStamp = '{{now:yyyy-MM-dd HH:mm}}'
       const tokens = document.createElement('div')
@@ -1346,16 +1400,17 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         input.focus()
         paint()
       }
-      for (const token of [...TEXT_TEMPLATE_TOKENS, fullStamp]) {
-        tokens.appendChild(
-          chip(
-            token,
-            'is-arg',
-            () => insertToken(token),
-            token === fullStamp ? t('ui.automation.insertTextFullStampHint') : t('ui.automation.insertTextTokenHint'),
-          ),
-        )
+      for (const token of TEXT_TEMPLATE_TOKENS) {
+        tokens.appendChild(chip(token, 'is-arg', () => insertToken(token), t('ui.automation.insertTextTokenHint')))
       }
+      tokens.appendChild(
+        chip(
+          t('ui.automation.insertTextFullStamp'),
+          'is-arg',
+          () => insertToken(fullStamp),
+          t('ui.automation.insertTextFullStampHint'),
+        ),
+      )
 
       const paint = (): void => {
         const issue = textTemplateIssue(input.value)
@@ -1412,7 +1467,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       })
       done.addEventListener('click', commit)
 
-      wrap.append(input, hint, tokens, note, preview, footer)
+      wrap.append(head, input, tokens, rules, note, preview, footer)
       host.appendChild(wrap)
       paint()
       requestAnimationFrame(() => {
