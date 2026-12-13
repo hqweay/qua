@@ -4,6 +4,7 @@
  * 显式命令以 `force` 参与同一张表，不另走一套判据。
  */
 import { markdownDocumentSignal, markdownInlineSignal, parseMarkdown, type ParsedBlock } from '../../core/index.ts'
+import { gridTextOf, isMarkGridText, tableBlockOf } from '../../core/markdown/grid.ts'
 import { parseStructuredHtml } from './clipboard-html.ts'
 import type { ClipboardRefs } from './clipboard-flavor.ts'
 
@@ -11,7 +12,20 @@ export interface PasteCandidates {
   refs: ClipboardRefs | null
   structured?: { blocks: ParsedBlock[]; unsupported: string[] }
   markdown?: { blocks: ParsedBlock[]; unsupported: string[] }
+  /** 整段恰好一张表（TSV 味）：落成大纲表格容器，与结构化路同一份 `pasteParsed` 落点 */
+  grid?: { blocks: ParsedBlock[]; unsupported: string[] }
   inline: boolean
+}
+
+/** TSV 表形文本 → 大纲表格描述块（格是显示值纯文本；富味由结构化 HTML 路先行认领） */
+function gridCandidate(text: string): PasteCandidates['grid'] {
+  const matrix = gridTextOf(text)
+  if (!matrix) return undefined
+  const rows = matrix.map((row) =>
+    row.map((v) => ({ inline: v === '' ? [] : [{ t: 'text' as const, v }], children: [] })),
+  )
+  const { block, truncated } = tableBlockOf(rows)
+  return { blocks: [block], unsupported: truncated > 0 ? ['table-truncated'] : [] }
 }
 
 export function clipboardCandidates(
@@ -20,6 +34,11 @@ export function clipboardCandidates(
 ): PasteCandidates {
   if (force === 'plain') return { refs: null, inline: false }
   if (force === 'markdown') {
+    // 显式 Markdown 对 TSV 味同样转表；`|` 形交给 parseMarkdown 走映射表的行内格式
+    if (input.text && !isMarkGridText(input.text)) {
+      const grid = gridCandidate(input.text)
+      if (grid) return { refs: null, grid, inline: false }
+    }
     const parsed = input.text ? parseMarkdown(input.text) : null
     return { refs: null, markdown: parsed && parsed.blocks.length > 0 ? parsed : undefined, inline: false }
   }
@@ -30,9 +49,13 @@ export function clipboardCandidates(
     if (p && p.blocks.length > 0) structured = p
   }
   let markdown: PasteCandidates['markdown']
-  if (!refs && input.text && markdownDocumentSignal(input.text)) {
+  // 整段恰好一张 Markdown 表也是结构化成立：表行没有标题/列表信号，占比判据认不出它，
+  // 而纯表整段不可能是散文。混排文档仍归强信号判据（表在 parse 时由映射表落表格）。
+  const wholeMarkTable = !!input.text && isMarkGridText(input.text) && gridTextOf(input.text) !== null
+  if (!refs && input.text && (markdownDocumentSignal(input.text) || wholeMarkTable)) {
     const p = parseMarkdown(input.text)
     if (p.blocks.length > 0) markdown = p
   }
-  return { refs, structured, markdown, inline: !refs && !!input.text && markdownInlineSignal(input.text) }
+  const grid = !refs && input.text && !structured && !markdown && !isMarkGridText(input.text) ? gridCandidate(input.text) : undefined
+  return { refs, structured, markdown, grid, inline: !refs && !!input.text && markdownInlineSignal(input.text) }
 }

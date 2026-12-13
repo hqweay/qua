@@ -478,7 +478,7 @@ export class ClipboardOps {
     } else if (cand.refs) {
       return this.insertBlocksAfter(lastId, cand.refs.ids.map((rid) => mkBlock([this.refRunTo(rid, cand.refs!.anchor)])))
     }
-    const structured = cand.structured ?? cand.markdown
+    const structured = cand.structured ?? cand.markdown ?? cand.grid
     if (structured) {
       const r = this.pasteParsed(structured.blocks, structured.unsupported)
       return r.applied ? 'pasted' : 'refused'

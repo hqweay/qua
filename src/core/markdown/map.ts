@@ -9,7 +9,7 @@
  * （`encode.ts` 用规范书写器成文本）。`_style` 是这里唯一的行样式来源：
  * 读时由构造（标题／段落／列表）决定，写时决定这一行用哪种容器。
  */
-import type { BlockContent, Blockquote, Code, DefinitionContent, Heading, Link, List, ListItem, Paragraph, PhrasingContent, Table, TableRow } from 'mdast'
+import type { BlockContent, Blockquote, Code, DefinitionContent, Heading, Link, List, ListItem, Paragraph, PhrasingContent, Table, TableCell, TableRow } from 'mdast'
 import type { Block, BlockStyle } from '../model/model.ts'
 import {
   ASSET_PROP,
@@ -32,6 +32,8 @@ import { blockLabel, resolveRef, type FindBlock } from '../relations/ref.ts'
 import { displayTextOf, primaryAliasOf } from '../identity/alias.ts'
 import { isJournal, journalDateLabel } from '../identity/journal.ts'
 import { readEmbed } from '../views/embed.ts'
+import { activeView } from '../views/view.ts'
+import { tableBlockOf } from './grid.ts'
 import { buildBlockLink } from '../identity/block-link.ts'
 import type { Content, Marks, Run } from '../model/runs.ts'
 import type { DecodedBlock, DecodedInline, MdBlock, MdInline, MdRoot } from './decode.ts'
@@ -348,8 +350,14 @@ function blockNodesOf(node: DecodedBlock, unsupported: string[]): ParsedBlock[] 
         .map((line) => ({ inline: [textNode(line)], style: 'p' as const, children: [] }))
     }
     case 'table': {
-      note(unsupported, 'table')
-      return tableLinesOf(node).map((line) => ({ inline: [textNode(line)], style: 'p' as const, children: [] }))
+      // 格是块：表头落成容器子块、格落成表头孩子的孩子（大纲表格形状，三味共用 grid.ts）。
+      // 行内形状（粗体/链接/引用）原样带走——此前压成纯文本行是这份映射唯一的格式丢失点。
+      const rows = node.children.map((row: TableRow) =>
+        row.children.map((cell) => ({ inline: inlineOf(asMdInline(cell.children), unsupported), children: [] })),
+      )
+      const { block, truncated } = tableBlockOf(rows)
+      if (truncated > 0) note(unsupported, 'table-truncated')
+      return [block]
     }
     default: {
       const unhandled: never = node
@@ -384,11 +392,11 @@ function listItemBlockOf(item: ListItem, style: BlockStyle, unsupported: string[
   return { inline, style, children }
 }
 
-function tableLinesOf(table: Table): string[] {
-  return table.children.map((row: TableRow) => {
-    const cells = row.children.map((cell) => inlineTextOf(asMdInline(cell.children)).trim())
-    return `| ${cells.join(' | ')} |`
-  })
+/** 格内全文（块连同子块逐行拍平）：只服务表格出口 `<br>` 拼接，不作正文投影 */
+function cellLinesOf(b: Block, ctx: WriteCtx): MdInline[][] {
+  const lines: MdInline[][] = [inlineToMdast(b.content, ctx)]
+  for (const kid of liveChildren(b)) lines.push(...cellLinesOf(kid, ctx))
+  return lines
 }
 
 /** 标题分节：后续块挂到最近的更深标题下（Markdown 的节模型） */
@@ -645,6 +653,35 @@ function listNode(run: readonly Block[], style: 'ul' | 'ol', ctx: WriteCtx): Lis
   return list
 }
 
+/** 大纲表格容器 → GFM 表节点：列＝直接子块（表头取其正文），行＝各列第 j 项（缺项为空格） */
+function tableNodeOf(b: Block, ctx: WriteCtx): Table | null {
+  const columns = liveChildren(b)
+  if (columns.length === 0) return null
+  const cellOf = (kids: readonly Block[], j: number): TableCell => {
+    const cell = kids[j]
+    if (!cell) return { type: 'tableCell', children: [] }
+    const lines = cellLinesOf(cell, ctx)
+    const children: MdInline[] = []
+    lines.forEach((line, k) => {
+      if (k > 0) children.push({ type: 'html', value: '<br>' })
+      children.push(...line)
+    })
+    return { type: 'tableCell', children }
+  }
+  const rowCount = Math.max(...columns.map((c) => liveChildren(c).length))
+  const rows: TableRow[] = [
+    {
+      type: 'tableRow',
+      children: columns.map((col): TableCell => ({ type: 'tableCell', children: inlineToMdast(col.content, ctx) })),
+    },
+    ...Array.from({ length: rowCount }, (_, j): TableRow => ({
+      type: 'tableRow',
+      children: columns.map((col) => cellOf(liveChildren(col), j)),
+    })),
+  ]
+  return { type: 'table', align: columns.map(() => null), children: rows }
+}
+
 /** 一组块 → mdast 块序列（连续的同类列表合并成一个 list，保住「不隔空行」的大纲形态） */
 export function blockNodes(blocks: readonly Block[], ctx: WriteCtx): MdBlock[] {
   const out: MdBlock[] = []
@@ -660,6 +697,17 @@ export function blockNodes(blocks: readonly Block[], ctx: WriteCtx): MdBlock[] {
       out.push(...special)
       i++
       continue
+    }
+    // 激活看法是大纲表格 ⇒ 这一棵发 GFM 表（看法决定出口，与读方向同一判据的两面）。
+    // 格块的子块逐行 `<br>` 拼接；再深的层级一并摊平（Markdown 格装不下块层级，
+    // 这是整条表链路唯一有损处，且只在用户往格里加了块级内容时发生）。
+    if (activeView(b)?.kind === 'list-table') {
+      const table = tableNodeOf(b, ctx)
+      if (table) {
+        out.push(table)
+        i++
+        continue
+      }
     }
     const style = styleOf(b)
     if (style === 'h') {

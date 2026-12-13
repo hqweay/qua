@@ -26,6 +26,11 @@ export interface ParsedBlock {
   lang?: string
   /** 数学块的 TeX 源（`kind:'math'`） */
   math?: string
+  /**
+   * 表格容器：构造侧给它挂上并激活这一种看法（表头＝直接子块、格＝表头的孩子）。
+   * 看法是容器形状的一部分，不是贴完再补的命令——写进描述树才能与内容同笔事务落盘。
+   */
+  view?: 'list-table'
   /** 围栏整段原文（含围栏行），未支持时的降级载荷 */
   raw?: string
   children: ParsedBlock[]

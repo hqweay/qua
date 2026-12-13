@@ -14,16 +14,19 @@ import { CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, QUOTE_TYPE, setBlockType } from '..
 import { normalizeStoredLang } from '../infra/code-lang.ts'
 import { mathRunOf, normalizeRuns, textRuns, type Marks, type Run } from '../model/runs.ts'
 import {
+  ACTIVE_VIEW_PROP,
   CODE_TEXT_PROP,
   MATH_TEXT_PROP,
   DEFAULT_BLOCK_TYPE,
   LANG_PROP,
   START_PROP,
   STYLE_PROP,
+  VIEWS_PROP,
   isDeleted,
   mkBlock,
   type Block,
 } from '../model/model.ts'
+import { mkViewId } from '../views/view.ts'
 import { uuidv7Hex } from '../model/ids.ts'
 import type { ParsedBlock, ParsedInline } from './parse.ts'
 
@@ -166,6 +169,16 @@ function blockOf(node: ParsedBlock, deps: ParsedBuildDeps, opts?: ParsedBuildOpt
       b.props[START_PROP] = node.start
     }
   }
+  // 表格容器的看法随块一起建成：写进 props 而不是贴完再发命令，
+  // 两者同在调用方的同一笔 write 里 ⇒ 一步撤销全回（空块接管时 takeoverProps 归并）。
+  if (node.view === 'list-table') {
+    const viewId = mkViewId()
+    b.props = {
+      ...(b.props ?? {}),
+      [VIEWS_PROP]: [{ id: viewId, kind: 'list-table' }],
+      [ACTIVE_VIEW_PROP]: viewId,
+    }
+  }
   b.children = node.children.map((c) => blockOf(c, deps, opts))
   return b
 }
@@ -183,6 +196,11 @@ export function takeoverProps(target: Block, first: Block): Record<string, unkno
   // 数学块的身体也随首块接管：漏了它，粘到空行的 `$$…$$` 会变成空数学块。
   if (first.props?.[MATH_TEXT_PROP] !== undefined) props[MATH_TEXT_PROP] = first.props[MATH_TEXT_PROP]
   else delete props[MATH_TEXT_PROP]
+  // 表格容器的看法同理：漏了它，粘到空行的表会散成大纲列树。
+  for (const k of [VIEWS_PROP, ACTIVE_VIEW_PROP] as const) {
+    if (first.props?.[k] !== undefined) props[k] = first.props[k]
+    else delete props[k]
+  }
   return Object.keys(props).length > 0 ? props : undefined
 }
 

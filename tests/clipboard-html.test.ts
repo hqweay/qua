@@ -72,6 +72,23 @@ test('paragraph breaks flatten and unsupported tags keep their text', () => {
   assert.deepEqual(r.unsupported, ['table', 'image'])
 })
 
+test('table becomes an activated list-table container; merges keep positions', () => {
+  const r = parsed(
+    '<table><tr><th>A</th><th>B</th></tr><tr><td colspan="2">wide</td></tr><tr><td><strong>x</strong><br>y</td><td><p>one</p><p>two</p></td></tr></table>',
+  )
+  assert.equal(r.blocks.length, 1)
+  const t = r.blocks[0]!
+  assert.equal(t.view, 'list-table')
+  assert.deepEqual(t.children.map(body), ['A', 'B'])
+  assert.equal(body(t.children[0]!.children[0]!), 'wide')
+  assert.equal(body(t.children[1]!.children[0]!), '', '合并的另一半留空位（位置对齐），不吞内容')
+  assert.deepEqual(t.children[0]!.children[1]!.inline, [{ t: 'text', v: 'x', marks: { bold: true } }])
+  assert.equal(body(t.children[0]!.children[1]!.children[0]!), 'y', '格内 <br> 落成格的子块')
+  assert.equal(body(t.children[1]!.children[1]!), 'one')
+  assert.equal(body(t.children[1]!.children[1]!.children[0]!), 'two', '格内 <p> 同样分行')
+  assert.deepEqual(r.unsupported, ['table-merged'])
+})
+
 test('comments, scripts and non-http links do not become content', () => {
   const r = parsed('<ul><li><!-- hidden -->shown<script>wrong()</script><a href="/local">local</a></li></ul>')
   assert.equal(body(r.blocks[0]!), 'shownlocal')

@@ -238,7 +238,7 @@ test('insert：ref 属性 alias 建页并存页 id；空块接管首根', () => 
   assert.equal(prop(kb.get('blank-1')!, 'def-ref'), linked.id)
 })
 
-test('insert：不支持语法原样带出并报 unsupported', () => {
+test('insert：表格落成大纲表格容器并激活看法，不再报 unsupported', () => {
   const { cmds, kb } = setup()
   const r = cmds.apiInsertMarkdown({
     markdown: '| a | b |\n| --- | --- |\n| 1 | 2 |',
@@ -246,8 +246,14 @@ test('insert：不支持语法原样带出并报 unsupported', () => {
   })
   assert.equal(r.ok, true)
   if (!r.ok) return
-  assert.deepEqual(r.unsupported, ['table'])
-  assert.equal(plainText(kb.get(r.rootIds[0]!)!.content), '| a | b |')
+  assert.deepEqual(r.unsupported, [])
+  const container = kb.get(r.rootIds[0]!)
+  assert.equal(plainText(container!.content), '')
+  const kids = container!.children
+  assert.deepEqual(kids.map((k) => plainText(k.content)), ['a', 'b'])
+  assert.equal(plainText(kids[0]!.children[0]!.content), '1')
+  assert.equal(plainText(kids[1]!.children[0]!.content), '2')
+  assert.ok(Array.isArray(container!.props?.['_views']), '容器带看法配置')
 })
 
 test('find：props/text/tags/block 编译到 QuerySpec；查不到报 warnings；零写入', () => {

@@ -6,6 +6,7 @@
  * so copying ordinary rich text still lands as plain text.
  */
 import type { ParsedBlock, ParsedInline } from '../../core/markdown/parse.ts'
+import { tableBlockOf } from '../../core/markdown/grid.ts'
 import type { Marks } from '../../core/model/runs.ts'
 
 export interface HtmlPasteParse {
@@ -31,7 +32,7 @@ const VOID_TAGS: Record<string, true> = {
   link: true, meta: true, param: true, source: true, track: true, wbr: true,
 }
 const STRUCTURE_TAGS: Record<string, true> = {
-  ul: true, ol: true, blockquote: true, pre: true, hr: true,
+  ul: true, ol: true, blockquote: true, pre: true, hr: true, table: true,
   h1: true, h2: true, h3: true, h4: true, h5: true, h6: true,
 }
 const HEADING = /^h([1-6])$/
@@ -209,6 +210,134 @@ function inlineOfNodes(
   return out
 }
 
+const CELL_BLOCK_TAGS: Record<string, true> = {
+  p: true, div: true, li: true, blockquote: true,
+  h1: true, h2: true, h3: true, h4: true, h5: true, h6: true,
+}
+
+/** 一格的各行行内内容：`<br>` 与块级标签是行界，第一行是格正文，其余落成格的子块 */
+function cellLines(nodes: readonly HtmlChild[], note?: (kind: string) => void): ParsedInline[][] {
+  const lines: ParsedInline[][] = []
+  let cur: ParsedInline[] = []
+  /** `<br>` 是显式行界（空行也算一行）；块标签边界只在已有内容时落行（`</p><p>` 不造空行） */
+  const flush = (): void => {
+    lines.push(cur)
+    cur = []
+  }
+  const flushBlock = (): void => {
+    if (cur.length > 0) flush()
+  }
+  const walk = (list: readonly HtmlChild[]): void => {
+    for (const node of list) {
+      if (typeof node === 'string') {
+        pushInline(cur, node)
+        continue
+      }
+      if (node.tag === 'br') {
+        flush()
+        continue
+      }
+      if (node.tag === 'script' || node.tag === 'style') continue
+      if (node.tag === 'table') {
+        note?.('table')
+        const value = textOfNodes(node.kids).trim()
+        if (value) pushInline(cur, ` ${value}`)
+        continue
+      }
+      if (node.tag === 'img') {
+        note?.('image')
+        const alt = node.attrs.alt
+        if (alt) pushInline(cur, ` ${alt}`)
+        continue
+      }
+      if (node.tag === 'ul' || node.tag === 'ol') {
+        flushBlock()
+        for (const kid of node.kids) {
+          if (typeof kid !== 'string' && kid.tag === 'li') {
+            flushBlock()
+            walk(kid.kids)
+            flushBlock()
+          } else {
+            walk([kid])
+          }
+        }
+        continue
+      }
+      if (CELL_BLOCK_TAGS[node.tag] === true) {
+        flushBlock()
+        walk(node.kids)
+        flushBlock()
+        continue
+      }
+      inlineOfNodes([node], {}, cur, note)
+    }
+  }
+  walk(nodes)
+  if (cur.length > 0 || lines.length === 0) flush()
+  while (lines.length > 1 && lines[lines.length - 1]!.length === 0) lines.pop()
+  return lines
+}
+
+function cellBlockOf(cell: HtmlNode, note?: (kind: string) => void): ParsedBlock {
+  const lines = cellLines(cell.kids, note)
+  return {
+    inline: lines[0] ?? [],
+    children: lines.slice(1).map((inline) => ({ inline, children: [] })),
+  }
+}
+
+const spanOf = (raw: string | undefined): number => {
+  const n = Number.parseInt(raw ?? '', 10)
+  return Number.isFinite(n) && n >= 1 ? Math.min(n, 100) : 1
+}
+
+/** `<table>` → 规范网格：合并格左上留内容、其余留空位并计数（位置对齐是硬要求，不展开会错行） */
+function tableRowsOf(node: HtmlNode, note?: (kind: string) => void): ParsedBlock[][] {
+  const trs: HtmlNode[] = []
+  const collect = (list: readonly HtmlChild[]): void => {
+    for (const n of list) {
+      if (typeof n === 'string') continue
+      if (n.tag === 'tr') trs.push(n)
+      else if (n.tag === 'thead' || n.tag === 'tbody' || n.tag === 'tfoot' || n.tag === 'div' || n.tag === 'span') collect(n.kids)
+    }
+  }
+  collect(node.kids)
+  const empty = (): ParsedBlock => ({ inline: [], children: [] })
+  const carry = new Map<number, number>()
+  let merged = false
+  const rows = trs.map((tr) => {
+    const cells: ParsedBlock[] = []
+    const fresh: Array<[number, number]> = []
+    let col = 0
+    for (const td of tr.kids) {
+      if (typeof td === 'string' || (td.tag !== 'td' && td.tag !== 'th')) continue
+      while ((carry.get(col) ?? 0) > 0) {
+        cells.push(empty())
+        col++
+      }
+      const colspan = spanOf(td.attrs.colspan)
+      const rowspan = spanOf(td.attrs.rowspan)
+      if (colspan > 1 || rowspan > 1) merged = true
+      cells.push(cellBlockOf(td, note))
+      if (rowspan > 1) for (let k = 0; k < colspan; k++) fresh.push([col + k, rowspan - 1])
+      for (let k = 1; k < colspan; k++) cells.push(empty())
+      col += colspan
+    }
+    while ((carry.get(col) ?? 0) > 0) {
+      cells.push(empty())
+      col++
+    }
+    for (const [c, left] of [...carry]) {
+      if (left <= 1) carry.delete(c)
+      else carry.set(c, left - 1)
+    }
+    for (const [c, left] of fresh) carry.set(c, left)
+    return cells
+  })
+  if (merged) note?.('table-merged')
+  return rows
+}
+
 function listBlocks(node: HtmlNode, note?: (kind: string) => void): ParsedBlock[] {
   const out: ParsedBlock[] = []
   const items = node.kids.filter((c): c is HtmlNode => typeof c !== 'string' && c.tag === 'li')
@@ -216,7 +345,8 @@ function listBlocks(node: HtmlNode, note?: (kind: string) => void): ParsedBlock[
     const inline: ParsedInline[] = []
     for (const child of item.kids) {
       if (typeof child === 'string') pushInline(inline, child)
-      else if (STRUCTURE_TAGS[child.tag] !== true) inlineOfNodes([child], {}, inline, note)
+      // 表格嵌在行内位置没有容器落点：沿既有口径压成行内文本（顶层表格在 convert 里成容器）
+      else if (STRUCTURE_TAGS[child.tag] !== true || child.tag === 'table') inlineOfNodes([child], {}, inline, note)
     }
     if (node.tag === 'ol') inline.unshift(text(`${index + 1}. `))
     const block: ParsedBlock = { inline, children: [] }
@@ -289,6 +419,12 @@ function convert(
     }
     if (tag === 'hr') {
       attach({ inline: [], kind: 'divider', children: [] })
+      continue
+    }
+    if (tag === 'table') {
+      const { block, truncated } = tableBlockOf(tableRowsOf(node, note))
+      if (truncated > 0) note?.('table-truncated')
+      attach(block)
       continue
     }
     if (hasStructure(node.kids)) {

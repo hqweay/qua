@@ -1016,6 +1016,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const cand = clipboardCandidates({ refs: null, text, html })
     if (cand.structured && br.pasteParsedBlocks?.(cand.structured.blocks, cand.structured.unsupported, target.blockId)) return
     if (cand.markdown && br.pasteParsedBlocks?.(cand.markdown.blocks, cand.markdown.unsupported, target.blockId)) return
+    if (cand.grid && br.pasteParsedBlocks?.(cand.grid.blocks, cand.grid.unsupported, target.blockId)) return
     if (!text) return
     br.insertPlainText(target.blockId, target.offset, text, target.cut, cand.inline)
   })

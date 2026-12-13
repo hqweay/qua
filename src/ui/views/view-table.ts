@@ -43,6 +43,7 @@ import {
   type FieldTable,
 } from '../../core/index.ts'
 import { choiceCells, ChoiceLookupIndex, type ChoiceLookup, type FieldRow } from '../../core/props/props.ts'
+import { gridTextOf } from '../../core/markdown/grid.ts'
 import { t } from '../../core/infra/msg.ts'
 import { makeTaggedChip } from '../../view/editor/field-affordance.ts'
 import { bindCellBrowseKeys, bindCellKeys, type CellNav, type SurfaceEditor } from '../block-ui/surface-editor.ts'
@@ -1217,32 +1218,6 @@ function isTypingIn(cell: HTMLElement): boolean {
 function isAssetControlFocused(cell: HTMLElement): boolean {
   const el = document.activeElement
   return el instanceof HTMLElement && cell.contains(el) && el.closest('.prop-asset') !== null
-}
-
-/** 只认表形文本：TSV（有制表符）或带分隔行的 markdown 表；普通句子不抢粘贴 */
-function gridTextOf(text: string): string[][] | null {
-  const lines = text.replace(/\r/g, '').split('\n').filter((l) => l.trim() !== '')
-  if (lines.length === 0) return null
-  let rows: string[][]
-  if (lines.every((l) => l.trim().startsWith('|'))) {
-    const cells = (l: string): string[] =>
-      l
-        .trim()
-        .replace(/^\|/, '')
-        .replace(/\|$/, '')
-        .split('|')
-        .map((s) => s.trim())
-    const head = cells(lines[0]!)
-    const second = lines.length > 1 ? cells(lines[1]!) : []
-    if (second.length !== head.length || !second.every((s) => /^:?-{2,}:?$/.test(s))) return null
-    rows = [head, ...lines.slice(2).map(cells)]
-  } else {
-    if (!lines[0]!.includes('\t')) return null
-    rows = lines.map((l) => l.split('\t'))
-  }
-  const width = Math.max(...rows.map((r) => r.length))
-  if (width < 2) return null
-  return rows.map((r) => Array.from({ length: width }, (_, i) => r[i] ?? ''))
 }
 
 /**

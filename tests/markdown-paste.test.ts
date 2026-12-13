@@ -79,13 +79,25 @@ test('不支持的块降级成字面并各自提示；任务项的正文是按 M
   const r = parseMarkdown(
     '- [ ] 待办 **不转**\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n![图](/x.png)\n\n<div>html</div>\n\n[^1]: 脚注',
   )
-  assert.deepEqual(r.unsupported, ['task', 'table', 'image', 'html', 'footnote'])
-  assert.deepEqual(r.blocks.map(body), [
-    '[ ] 待办 不转',
-    '| a | b |',
-    '| 1 | 2 |',
-    '![图](/x.png)',
-    '<div>html</div>',
-    '[^1]: 脚注',
-  ])
+  assert.deepEqual(r.unsupported, ['task', 'image', 'html', 'footnote'])
+  assert.deepEqual(r.blocks.map(body), ['[ ] 待办 不转', '', '![图](/x.png)', '<div>html</div>', '[^1]: 脚注'])
+  const table = r.blocks[1]!
+  assert.equal(table.view, 'list-table', '表落成大纲表格容器：表头为直接子块、格为其孩子')
+  assert.deepEqual(table.children.map(body), ['a', 'b'])
+  assert.deepEqual(table.children.map((c) => c.children.map(body)), [['1'], ['2']])
+})
+
+test('表格：格的行内形状原样带走，短行补空块保持矩形', () => {
+  const r = parseMarkdown('| **名** | 链 |\n| --- | --- |\n| [x](https://a.b) |\n| 1 | 2 |')
+  const table = r.blocks[0]!
+  assert.equal(table.view, 'list-table')
+  assert.deepEqual(table.children[0]!.inline, [{ t: 'text', v: '名', marks: { bold: true } }])
+  const firstCol = table.children[0]!
+  assert.deepEqual(firstCol.children[0]!.inline, [{ t: 'link', v: 'x', url: 'https://a.b' }])
+  assert.deepEqual(
+    table.children[1]!.children.map(body),
+    ['', '2'],
+    '首数据行第二格缺席 ⇒ 补空块（位置对齐，不补会静默错行）',
+  )
+  assert.deepEqual(r.unsupported, [])
 })

@@ -42,6 +42,18 @@ test('接管归并：样式随首块（缺失即删），其余目标 props 保�
   assert.equal(takeoverProps(mkBlock(''), plain), undefined, '归并为空 ⇒ undefined（调用方删 props）')
 })
 
+test('表格容器：看法随块建成（_views+_activeView 同笔），接管归并带走看法', () => {
+  const { blocks: parsed } = parseMarkdown('| a | b |\n| --- | --- |\n| 1 | 2 |')
+  const forest = blocksOfParsed(parsed, { find })
+  const c = forest[0]!
+  const views = prop<Array<{ id: string; kind: string }>>(c, '_views')
+  assert.equal(views?.length, 1)
+  assert.equal(views?.[0]!.kind, 'list-table')
+  assert.equal(prop(c, '_activeView'), views?.[0]!.id, '激活的是刚建的这张看法')
+  const merged = takeoverProps(mkBlock(''), c)!
+  assert.equal(merged['_activeView'], views?.[0]!.id, '粘到空行接管时看法不丢')
+})
+
 test('引文：抬头只带类型，引文正文落成首个子块', () => {
   const { blocks: parsed } = parseMarkdown('> 一句')
   const forest = blocksOfParsed(parsed, { find })
