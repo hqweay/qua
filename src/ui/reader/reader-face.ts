@@ -389,7 +389,8 @@ export class ReaderFace {
         {
           id: 'reader/region-annotate-image',
           label: t('ui.reader.annotateImage'),
-          icon: 'lucide:message-circle-plus',
+          // 同模态字形加增量：与摘录图片（image）成对，一眼读出「图 + 写批注」
+          icon: 'lucide:image-plus',
           group: 'reader/excerpt',
         },
         {
@@ -410,7 +411,7 @@ export class ReaderFace {
         rows.splice(3, 0, {
           id: 'reader/region-annotate-text',
           label: t('ui.reader.annotateText'),
-          icon: 'lucide:message-circle-plus',
+          icon: 'lucide:message-square-quote',
           group: 'reader/excerpt',
         })
         rows.push({
@@ -627,7 +628,7 @@ export class ReaderFace {
   private selectionRows(): Row[] {
     return [
       { id: 'reader/excerpt', label: t('ui.reader.excerpt'), icon: 'lucide:quote', group: 'reader' },
-      { id: 'reader/annotate', label: t('ui.reader.annotate'), icon: 'lucide:message-circle-plus', group: 'reader' },
+      { id: 'reader/annotate', label: t('ui.reader.annotate'), icon: 'lucide:message-square-quote', group: 'reader' },
       { id: 'reader/copy', label: t('ui.reader.copy'), icon: 'lucide:copy', group: 'reader' },
     ]
   }
