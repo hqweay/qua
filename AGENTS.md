@@ -352,6 +352,7 @@ pnpm gate:bundle    # gate ＋ 打包产物冒烟（慢，单列）
 | 加动画 | 先过 §1.12 的频率表（键盘发起／每天上百次 ⇒ 不动画）；UI 动效 ≤300ms；只动 `transform`／`opacity` | `transition: all`；给 `width`／`height`／`padding` 加 transition；动作挂在 `transitionend` 上 |
 | 每帧写一个值（拖拽、跟手） | 直接写到受益的那个元素（`el.style.transform`） | 写在公共祖先的 CSS 变量上（继承 ⇒ 整棵子树重算，先跑 `checks/probe-dock-var.mjs` 看代价） |
 | 改「一个块长成哪几行」 | 只改 `src/core/storage/db-rows.ts`（编码唯一落点） | 在主进程里写块语义（`[2+]` 会拦，且会有两份定义） |
+| **新增一种块类型**（`core/code`／`core/math` 这类骨架） | 先过四问：类型 vs 身份/属性/视图、行内 vs 块身体、标题 vs 身体。完整清单见 `docs/新增块类型.md`；块标落点在 `core/identity/faces.ts` 的 `STRUCTURAL_FACE`＋`faceOf`/`iconOf`，默认图标不落盘、不挂点击 | 为属性/身份/视图造类型；第二标题；通用 `_body`；默认图标写进块；只改 `faceOf` 不改 `iconOf` |
 | 给某行加一种「身体」（露面体/内联体/组件体…） | 新增 `data-*` 身份格 ＋ 同一个高度来源：视觉 CSS 与虚拟化占位（`visibleRowHeight`）都读它 | 两处各算一遍（漏掉占位 ⇒ 带这种行的长文档滚动条系统性偏小，且不报错） |
 | 想走一遍块树 | 用 `src/core/model/walk.ts` 的 `walkForest`（先序，带 `path`／`hidden`，返回 `false` 即停） | 自己写递归走 `children`（`arch-check [22]` 会拦） |
 | **加一个「插一块」的入口**（斜杠／块菜单／命令面板／任何新类型） | 落点走 `core/model/tree.ts` 的 `insertSiteOf`：**空块原地转**、section 根（页／天）落**首个子块**、其余落**下一兄弟位**；插的块**没有可写正文**（查询／分割线／露面）时，同笔事务在它后面补一个空块当光标位；**缺省目标是光标所在块**（`caretBlock()`），不是「当前打开的那一屏」（`ws.activeId`） | 自己写 `parent === null ? 0 : index + 1`（第二份判据必漂移）；拿 `activeId` 当目标（日记流里它是**第一个根** ⇒ 新块从屏幕底部飞到流顶部，真踩过）；插完让光标悬空 |
