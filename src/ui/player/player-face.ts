@@ -68,18 +68,6 @@ export class PlayerFace {
     status.className = 'reader-status player-status'
     status.textContent = t('ui.player.loading')
 
-    if (deps.onOpenInDock) {
-      const dock = document.createElement('button')
-      dock.type = 'button'
-      dock.className = 'reader-tool'
-      dock.dataset.tip = t('ui.player.dockTip')
-      dock.setAttribute('aria-label', t('ui.player.dockTip'))
-      dock.appendChild(createIcon('panel-right-open', 'sm'))
-      // 只开笔记列，不暂停、不建笔记：看片和写字可以并行
-      dock.addEventListener('click', () => deps.onOpenInDock?.(blockId))
-      bar.append(dock)
-    }
-
     if (deps.onCaptureNote) {
       const capture = document.createElement('button')
       capture.type = 'button'
@@ -96,6 +84,23 @@ export class PlayerFace {
         deps.onCaptureNote?.(blockId, video.currentTime)
       })
       bar.append(capture)
+    }
+
+    /**
+     * 「在右槽打开」与阅读面同一条落点：抬头工具的最右一格。
+     * 记一笔是**在这一面做**的动作，开槽是**换到另一列看**——后者贴着窗口边缘，
+     * 扫视时两面的这颗键在同一个像素位置。
+     */
+    if (deps.onOpenInDock) {
+      const dock = document.createElement('button')
+      dock.type = 'button'
+      dock.className = 'reader-tool'
+      dock.dataset.tip = t('ui.player.dockTip')
+      dock.setAttribute('aria-label', t('ui.player.dockTip'))
+      dock.appendChild(createIcon('panel-right-open', 'sm'))
+      // 只开笔记列，不暂停、不建笔记：看片和写字可以并行
+      dock.addEventListener('click', () => deps.onOpenInDock?.(blockId))
+      bar.append(dock)
     }
 
     stage.append(video, status)

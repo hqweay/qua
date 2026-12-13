@@ -47335,6 +47335,44 @@ await check('T497 书卡点击进入阅读面（开阅读面时播放面那条�
   return '阅读面在场、编辑器让位；点书不再只剩 tab'
 })
 
+await check('T498 播放面抬头：记一笔在前、右槽开笔记列在最右一格，与阅读面同一条右缘', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.waitForFunction(() => Boolean(window.__qua), undefined, { timeout: 10000 })
+  const target = await page.evaluate(() => window.__qua.pages().find((p) => (p.title ?? '').includes('写作示范')) ?? window.__qua.pages()[1])
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), target.id)
+  await page.waitForTimeout(400)
+  const bookId = await page.evaluate(() => window.__qua.allBlocks().find((b) => b.props?._type === 'core/asset' && (b.text || '').includes('卡片盒'))?.id)
+  assert(typeof bookId === 'string' && bookId !== '', '前置失败：写作示范页里没有书块')
+
+  await page.evaluate((id) => window.__qua.invoke('core.reader/open', { blockId: id }), bookId)
+  await page.waitForFunction(() => document.querySelector('#center-surface')?.getAttribute('data-face') === 'reader', undefined, { timeout: 8000 })
+  const readerGap = await page.evaluate(() => {
+    const bar = document.querySelector('.reader-face .reader-bar')
+    const tools = [...bar.querySelectorAll('.reader-tool')]
+    const dock = tools[tools.length - 1]
+    return { gap: Math.round(bar.getBoundingClientRect().right - dock.getBoundingClientRect().right), tip: dock.getAttribute('aria-label') }
+  })
+
+  await page.evaluate((id) => window.__qua.invoke('core.player/open', { blockId: id }), bookId)
+  await page.waitForFunction(() => document.querySelector('#center-surface')?.getAttribute('data-face') === 'player', undefined, { timeout: 8000 })
+  const player = await page.evaluate(() => {
+    const bar = document.querySelector('.player-face .reader-bar')
+    const dock = bar.lastElementChild
+    const capture = bar.querySelector('.player-note')
+    return {
+      dockCls: dock.className,
+      dockLabel: dock.getAttribute('aria-label'),
+      captureBeforeDock: capture !== null && capture.nextElementSibling === dock,
+      gap: Math.round(bar.getBoundingClientRect().right - dock.getBoundingClientRect().right),
+    }
+  })
+  assert(player.dockCls === 'reader-tool' && player.captureBeforeDock, `记一笔应在开槽之前、开槽是工具格：${JSON.stringify(player)}`)
+  assert(player.dockLabel === '在右槽打开笔记列', `开槽键要说明打开的是笔记列：${JSON.stringify(player)}`)
+  assert(player.gap === readerGap.gap, `播放面的开槽键应与阅读面同一条右缘：${JSON.stringify({ player: player.gap, reader: readerGap.gap })}`)
+  await ctx.close()
+  return `记一笔在左；开槽键最右，距右缘 ${player.gap}px（与阅读面一致）`
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
