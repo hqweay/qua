@@ -40,6 +40,8 @@ export interface ViewOptionsDeps {
   candidates?: () => QuickFilterCandidates
   /** chip 的显示名（页按 id 现解析；标签原子本来就是名字） */
   atomLabel: (atom: QuickFilterAtom) => string
+  /** 标签原子的标签色原值（`_color`）；缺省＝中性 token */
+  atomColor?: (atom: QuickFilterAtom) => string | undefined
   /** 多值判据（分组候选的尾注；缺省只认 `_tags`） */
   cardinalityOf?: (propId: string) => 'one' | 'many'
   invoke: (name: string, args: Record<string, unknown>) => void
@@ -73,6 +75,7 @@ export interface ViewOptionsSurface {
   filterCandidates: ViewOptionsDeps['filterCandidates']
   candidates?: ViewOptionsDeps['candidates']
   atomLabel: ViewOptionsDeps['atomLabel']
+  atomColor?: ViewOptionsDeps['atomColor']
   cardinalityOf?: ViewOptionsDeps['cardinalityOf']
   displayDefaults?: ViewOptionsDeps['displayDefaults']
 }
@@ -205,6 +208,7 @@ export class ViewOptionsPanel {
       filterCandidates: deps.filterCandidates,
       ...(deps.candidates ? { candidates: deps.candidates } : {}),
       atomLabel: deps.atomLabel,
+      ...(deps.atomColor ? { atomColor: deps.atomColor } : {}),
       ...(deps.cardinalityOf ? { cardinalityOf: deps.cardinalityOf } : {}),
       ...(deps.displayDefaults ? { displayDefaults: deps.displayDefaults } : {}),
       ...(deps.openFilterTree ? { openFilterTree: deps.openFilterTree } : {}),
@@ -271,6 +275,7 @@ export function makeViewOptionsDeps(args: ViewOptionsArgs): ViewOptionsDeps {
     filterCandidates: args.surface.filterCandidates,
     ...(args.surface.candidates ? { candidates: args.surface.candidates } : {}),
     atomLabel: args.surface.atomLabel,
+    ...(args.surface.atomColor ? { atomColor: args.surface.atomColor } : {}),
     ...(args.surface.cardinalityOf ? { cardinalityOf: args.surface.cardinalityOf } : {}),
     ...(args.surface.displayDefaults ? { displayDefaults: args.surface.displayDefaults } : {}),
     ...(args.openChildProps ? { openChildProps: args.openChildProps } : {}),

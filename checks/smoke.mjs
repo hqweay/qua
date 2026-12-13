@@ -33792,6 +33792,23 @@ await check('T281 快速筛选：新建查询默认不查询；查询块的漏�
     includeLabel !== '' && !/^[0-9a-f]{16,}$/.test(includeLabel),
     `已选标签 chip 要显示名字，不显示 id：${includeLabel}`,
   )
+  // 筛选里的标签原子画成行内标签：`#名` token（不是裸名边框 chip），
+  // 候选与已选两处同一份语法——已选列里页/标签混排也认得出类
+  const tagGrammar = await page.evaluate(() => {
+    const cand = document.querySelector('.queryview-optionspanel .quick-filter-tags .quick-filter-chip--tag')
+    const sel = document.querySelector(
+      '.queryview-optionspanel .quick-filter-col[data-col="include"] .quick-filter-chip--tag .atom-tag',
+    )
+    return {
+      candText: cand?.querySelector('.quick-filter-chip-name')?.textContent ?? '',
+      candBg: cand ? getComputedStyle(cand).backgroundColor : '',
+      selText: sel?.textContent ?? '',
+    }
+  })
+  assert(
+    tagGrammar.candText.startsWith('#') && tagGrammar.candBg !== 'rgba(0, 0, 0, 0)' && tagGrammar.selText.startsWith('#'),
+    `筛选标签要按行内标签画（#名＋token 底），候选与已选同语法：${JSON.stringify(tagGrammar)}`,
+  )
   const sliced = await page.evaluate((id) => {
     const find = (l) => {
       for (const b of l) {
@@ -39738,6 +39755,15 @@ await check('T330 条件树的「含子标签」：desc 读回、取消压回字
     () => document.querySelector('.queryview-filters [data-query-chip="summary"]')?.textContent ?? '',
   )
   assert(chipOn.includes('含子标签'), `收起态 chip 要写出「含子标签」：${JSON.stringify(chipOn)}`)
+  // 收起态的 `#人物` 不是句中字符：它是一枚行内标签 token（与正文同一份语法）
+  const summaryToken = await page.evaluate(() => {
+    const t = document.querySelector('.queryview-filters [data-query-chip="summary"] .atom-tag')
+    return t ? { text: t.textContent ?? '', weight: getComputedStyle(t).fontWeight } : null
+  })
+  assert(
+    summaryToken !== null && summaryToken.text === '#人物' && Number(summaryToken.weight) >= 600,
+    `收起态摘要里的标签要画成行内标签 token：${JSON.stringify(summaryToken)}`,
+  )
 
   // ③ 取消勾选 ⇒ 应用后压回字符串形态（只算直读）；chip 不再带那一句（UI → 模型的方向）
   await page.locator('.queryview-filters [data-query-chip="summary"]').click()

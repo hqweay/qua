@@ -28,7 +28,9 @@ import {
   hasList,
   hasQueryBody,
   isQueryBlock,
+  COLOR_PROP,
   passThroughRefTarget,
+  prop,
   quickFilterAtomId,
   quickFilterAtomIsUnder,
   queryFieldsOf,
@@ -328,6 +330,10 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
           }
         : {}),
       labelOf,
+      colorOf: (atom) => {
+        const b = deps.kb.get(quickFilterAtomId(atom))
+        return b ? prop<string>(b, COLOR_PROP) : undefined
+      },
       onAdd: (atom, to) => {
         const edit = filterAddAtom(activeNode(), atom, to)
         if (edit.changed) api.set(edit.node)

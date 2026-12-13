@@ -1731,6 +1731,23 @@
   background: var(--ui-bg-hover);
 }
 /*
+  标签原子＝行内标签进筛选：候选态由 token 底承接「这是标签」（显式配色时
+  `--chip-bg` 是该色 soft 版，未配色回落中性 hover 底），边框退场——底已
+  分开，边框再画一圈是第二个信号。选中列规则在下面以更高特异性接管
+  底＋边（状态语义优先于身份语义），两态特异性都已显式压过 lenspop。
+*/
+.quick-filter-chip--tag {
+  background: var(--chip-bg, var(--ui-bg-hover));
+  border-color: transparent;
+}
+.quick-filter-chip--tag:hover {
+  background: var(--chip-bg, var(--ui-bg-hover));
+}
+.popover.lenspop .quick-filter-chip--tag {
+  background: var(--chip-bg, var(--ui-bg-hover));
+  border-color: transparent;
+}
+/*
   选中态＝淡底＋同色边框，中性文字。
   双环加文字染色会把 chip 读成按钮框，盖过组名与计数，抢走面板主次；
   边框负责「哪一颗、在哪一列」，底色只给填充质感（选中语义的 accent-soft）。

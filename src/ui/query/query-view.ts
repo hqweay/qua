@@ -74,6 +74,7 @@ import {
   todayISO,
   findByAlias,
   prop,
+  COLOR_PROP,
   LANG_PROP,
   slicedSpec,
   maskIdsOf,
@@ -132,7 +133,8 @@ import { SurfaceEditor } from '../block-ui/surface-editor.ts'
 import { EditableBlock } from '../block-ui/editable-block.ts'
 import { mountTitleEditor, type TitleEditor } from '../block-ui/title-editor.ts'
 import type { AssetSourceRequest, ConfirmRequest } from '../block-ui/properties.ts'
-import { queryChips } from './query-builder.ts'
+import { chipSegText, queryChipSegments, type ChipSeg } from './query-builder.ts'
+import { inlineTagEl } from '../chrome/target-token.ts'
 import { ViewSelection } from './view-selection.ts'
 import { QueryTree, treeSummary } from './query-tree.ts'
 import { scrollParentOf } from '../scroll.ts'
@@ -203,6 +205,27 @@ function setChipText(el: HTMLElement, text: string): void {
   const span = document.createElement('span')
   span.className = 'ui-ellipsis'
   span.textContent = text
+  el.replaceChildren(span)
+}
+
+/**
+ * 摘要 chip 画段：文字段是文本，标签段是行内标签 token（`#名`＋身份色）——
+ * 收起态与正文、候选、条件树值槽同一份语法。省略几何仍归内层 `.ui-ellipsis`。
+ */
+function setChipSegments(
+  el: HTMLElement,
+  lists: readonly (readonly ChipSeg[])[],
+  colorOfTag: (tagId: string) => string | undefined,
+): void {
+  const span = document.createElement('span')
+  span.className = 'ui-ellipsis'
+  lists.forEach((segs, i) => {
+    if (i > 0) span.appendChild(document.createTextNode(' · '))
+    for (const seg of segs) {
+      if ('text' in seg) span.appendChild(document.createTextNode(seg.text))
+      else span.appendChild(inlineTagEl(seg.tag.name, colorOfTag(seg.tag.id)))
+    }
+  })
   el.replaceChildren(span)
 }
 
@@ -1995,9 +2018,10 @@ export class ViewHost {
       // 收起态要读得出「这一屏按什么选的」：拆得动就只给条件本身——
       // 「条件 · N 条」是在数数，条数抬头已有，重复一遍只是辅助文字。
       // 拆不动的形状 queryChips 会整块给「复合条件」，那时才退回到条数摘要。
-      const labels = queryChips(spec, this.deps.fields(this.source.kind === 'query' ? this.source.spec : undefined), this.deps.choices, this.deps.refLabel, this.deps.tagLabel)
-      const summaryText = labels.length > 0 ? labels.join(' · ') : treeSummary(spec)
-      setChipText(summary, summaryText)
+      const segLists = queryChipSegments(spec, this.deps.fields(this.source.kind === 'query' ? this.source.spec : undefined), this.deps.choices, this.deps.refLabel, this.deps.tagLabel)
+      const summaryText = segLists.length > 0 ? segLists.map(chipSegText).join(' · ') : treeSummary(spec)
+      if (segLists.length > 0) setChipSegments(summary, segLists, (id) => this.targetColorOf(id))
+      else setChipText(summary, summaryText)
       // 抬头窄时省略几何走 ui-ellipsis 原语；title 给全文，不让「读得出内容」变成「读不全」
       summary.dataset.tip = summaryText
       summary.addEventListener('click', () => this.openTree())
@@ -2006,11 +2030,11 @@ export class ViewHost {
       return
     }
     // 没有内联树的面（投影／窄窗）：只列条件 chip；编辑入口在行首的「＋」
-    for (const label of queryChips(spec, this.deps.fields(this.source.kind === 'query' ? this.source.spec : undefined), this.deps.choices, this.deps.refLabel, this.deps.tagLabel)) {
+    for (const segs of queryChipSegments(spec, this.deps.fields(this.source.kind === 'query' ? this.source.spec : undefined), this.deps.choices, this.deps.refLabel, this.deps.tagLabel)) {
       const chip = document.createElement('span')
       // 单行省略是**原语**（`primitives.css`），组件里不再抄一份几何
       chip.className = 'queryview-chip'
-      setChipText(chip, label)
+      setChipSegments(chip, [segs], (id) => this.targetColorOf(id))
       box.appendChild(chip)
     }
     if (slice) box.appendChild(slice)
@@ -2145,6 +2169,7 @@ export class ViewHost {
           filterCandidates: () => candidates().records,
           candidates: () => candidates().chips,
           atomLabel: (atom) => this.atomLabel(atom),
+          atomColor: (atom) => this.atomColor(atom),
           cardinalityOf: (id) => this.cardinalityOf(id),
           // 自定义编辑态的预选基线：表格＝计算列；rich 看法＝这批记录里真有值的键
           displayDefaults: () => {
@@ -2222,6 +2247,16 @@ export class ViewHost {
     return quickFilterAtomIsUnder(atom) ? `${label} ${t('ui.filter.underSuffix')}` : label
   }
 
+  /** 筛选里指向一块的值染身份色：与 `atomLabel` 同一条按 id 现解析。 */
+  private atomColor(atom: QuickFilterAtom): string | undefined {
+    return this.targetColorOf(quickFilterAtomId(atom))
+  }
+
+  private targetColorOf(id: string): string | undefined {
+    const b = this.deps.kb.get(id)
+    return b ? prop<string>(b, COLOR_PROP) : undefined
+  }
+
   /** 条件树能不能落在这里（投影／派生栏没有可编辑的落点） */
   private treeAllowed(): boolean {
     if (this.deps.derived) return false
@@ -2290,6 +2325,7 @@ export class ViewHost {
         ...(this.deps.pickRef ? { pickRef: this.deps.pickRef } : {}),
         ...(this.deps.pickTag ? { pickTag: this.deps.pickTag } : {}),
         ...(this.deps.tagLabel ? { tagLabel: this.deps.tagLabel } : {}),
+        targetColor: (id) => this.targetColorOf(id),
         ...(this.deps.pickChoice ? { pickChoice: this.deps.pickChoice } : {}),
         refLabel: this.deps.refLabel,
         apply: (next) => this.deps.invoke('core.query/set-spec', { owner: this.writeOwner, spec: next }),

@@ -103,7 +103,21 @@ export interface ConditionTextDeps {
 }
 
 /**
- * 一份条件 → 若干条 chip。
+ * chip 的一段：普通文字，或一枚**标签 token**（值指向标签块时）。
+ *
+ * 标签段与正文行内标签同一画法（`#名` token＋身份色），故投影不只给字符串：
+ * 纯文本面（自动化条件行）读拼接后的字，抬头 chip 面画 token 段。两份读法
+ * 同源于 `rowSegs`，不会出现「编辑器里认得出、收起后认不出」的第二份答案。
+ */
+export type ChipSeg = { text: string } | { tag: { id: string; name: string } }
+
+/** 一组段拼回纯文字列（`queryChips` 与各文本面的唯一拼法） */
+export function chipSegText(segs: readonly ChipSeg[]): string {
+  return segs.map((s) => ('text' in s ? s.text : `#${s.tag.name}`)).join('')
+}
+
+/**
+ * 一份条件 → 若干条 chip（段）。
  *
  * 分组：根组**没有修饰**时每个子项一条（与「且／或 列表」的读法一致）；
  * 根组自己挂着「非」或方向时整棵树一条（那两格管的是整组，拆开就会把
@@ -111,15 +125,15 @@ export interface ConditionTextDeps {
  *
  * 拆不动（方向里套方向、`{up:{not:…}}`、带 kind 的 `ref`…）⇒ 一条「复合条件」。
  */
-export function queryChips(
+export function queryChipSegments(
   spec: QuerySpec,
   fields: readonly { id: string; label: string; kind?: PropKind }[],
   choices?: (propId: string) => readonly { id: string; label: string }[],
   refLabel?: (id: string) => string,
   tagLabel?: (id: string) => string,
-): string[] {
+): ChipSeg[][] {
   const draft = treeOfSpec(spec)
-  if (!draft) return [t('ui.query.builder.complex')]
+  if (!draft) return [[{ text: t('ui.query.builder.complex') }]]
   const deps: ConditionTextDeps = {
     fields,
     ...(choices ? { choices } : {}),
@@ -127,88 +141,118 @@ export function queryChips(
     ...(tagLabel ? { tagLabel } : {}),
   }
   const root = draft.root
-  if (root.dir !== undefined || root.not) return [sentence(root, deps, true)]
-  return root.items.map((item) => sentence(item, deps, true))
+  if (root.dir !== undefined || root.not) return [sentenceSegs(root, deps, true)]
+  return root.items.map((item) => sentenceSegs(item, deps, true))
 }
 
-function sentence(node: TreeNode, deps: ConditionTextDeps, topLevel: boolean): string {
+/** `queryChipSegments` 的纯文本投影（自动化条件行等只读面） */
+export function queryChips(
+  spec: QuerySpec,
+  fields: readonly { id: string; label: string; kind?: PropKind }[],
+  choices?: (propId: string) => readonly { id: string; label: string }[],
+  refLabel?: (id: string) => string,
+  tagLabel?: (id: string) => string,
+): string[] {
+  return queryChipSegments(spec, fields, choices, refLabel, tagLabel).map(chipSegText)
+}
+
+function sentenceSegs(node: TreeNode, deps: ConditionTextDeps, topLevel: boolean): ChipSeg[] {
   if (node.kind === 'leaf') {
-    let text = rowSentence(node.row, deps)
+    let segs = rowSegs(node.row, deps)
     if (node.dir && node.row.kind === 'is') {
       // 「这一块」行：介词短语直接吃掉值位（「在 项目页 之下」），不再「短语 · 行」两截
-      text = t(DIR_CHIP[node.dir], { target: targetText(node.row.target, deps) })
+      segs = [{ text: t(DIR_CHIP[node.dir], { target: targetText(node.row.target, deps) }) }]
     } else if (node.dir) {
-      text = `${t(DIR_TEXT[node.dir])} · ${text}`
+      segs = [{ text: `${t(DIR_TEXT[node.dir])} · ` }, ...segs]
     }
-    if (node.not) text = t('ui.query.chipNot', { text })
-    return text
+    if (node.not) segs = [{ text: t('ui.query.chipNot', { text: '' }) }, ...segs]
+    return segs
   }
   const join = t(node.mode === 'any' ? 'ui.query.group.or' : 'ui.query.group.and')
-  let text = node.items.map((child) => sentence(child, deps, false)).join(` ${join} `)
+  const segs: ChipSeg[] = []
+  node.items.forEach((child, i) => {
+    if (i > 0) segs.push({ text: ` ${join} ` })
+    segs.push(...sentenceSegs(child, deps, false))
+  })
   /**
    * 括号只在**会读错**时出现：组里多条且它不是这一条 chip 的最外层。
    * 挂修饰的组即使在最外层也要括起来——「在…之下 ·（A 且 B）」会被读成两条并列。
    */
-  if (node.items.length > 1 && (!topLevel || node.dir !== undefined || node.not)) text = `（${text}）`
-  if (node.dir) text = `${t(DIR_TEXT[node.dir])} · ${text}`
-  if (node.not) text = t('ui.query.chipNot', { text })
-  return text
+  if (node.items.length > 1 && (!topLevel || node.dir !== undefined || node.not)) {
+    segs.unshift({ text: '（' })
+    segs.push({ text: '）' })
+  }
+  if (node.dir) segs.unshift({ text: `${t(DIR_TEXT[node.dir])} · ` })
+  if (node.not) segs.unshift({ text: t('ui.query.chipNot', { text: '' }) })
+  return segs
 }
 
-function rowSentence(row: TreeRow, deps: ConditionTextDeps): string {
+function rowSegs(row: TreeRow, deps: ConditionTextDeps): ChipSeg[] {
   switch (row.kind) {
     case 'tag': {
-      if (row.value === SELF) return t('ui.query.selfTag')
+      if (row.value === SELF) return [{ text: t('ui.query.selfTag') }]
       // 值位空＝**有任意标签**（`_tags exists` 的措辞），一条完整条件，不是没填完
-      if (row.value === '') return t('ui.query.chip.tagAny')
+      if (row.value === '') return [{ text: t('ui.query.chip.tagAny') }]
       // 条件按**标签块 id**存：显示名现解析；解析不到说「已删除」，不把 id 摆给用户
       const name = deps.tagLabel?.(row.value) ?? row.value
-      if (name === '') return t('ui.query.tagGone')
-      // 「含子标签」必须读得出来：不加这句，两枚 chip 同形不同义
-      return row.desc === true ? t('ui.query.chip.tagDesc', { name }) : `#${name}`
+      if (name === '') return [{ text: t('ui.query.tagGone') }]
+      // resolved 标签值是一枚 token 段（`#名`），画法与正文行内标签同一份；
+      // 「含子标签」必须读得出来：不加这句，两枚 chip 同形不同义——后缀从
+      // 同一条文案剥：`#{name}` 之后的部分（`（含子标签）`）仍是普通文字段。
+      const segs: ChipSeg[] = [{ tag: { id: row.value, name } }]
+      if (row.desc === true) {
+        const full = t('ui.query.chip.tagDesc', { name })
+        const prefix = `#${name}`
+        segs.push({ text: full.startsWith(prefix) ? full.slice(prefix.length) : full })
+      }
+      return segs
     }
     case 'text':
       // 值位空＝「有正文」，与 ref/link 行同一条「空值＝存在量化」
-      if (row.value === '') return t('ui.query.chip.textNonempty')
-      return row.value === SELF ? t('ui.query.selfText') : t('ui.query.label.text', { text: row.value })
+      if (row.value === '') return [{ text: t('ui.query.chip.textNonempty') }]
+      return [{ text: row.value === SELF ? t('ui.query.selfText') : t('ui.query.label.text', { text: row.value }) }]
     case 'children':
-      return t('ui.query.chip.children')
+      return [{ text: t('ui.query.chip.children') }]
     case 'ref': {
       // 不限目标是一条完整条件（「有引用」），不是没填完
       const suffix = row.kinds ? `（${row.kinds.map((k) => t(`ui.query.refkind.${k}` as MsgId)).join('／')}）` : ''
-      if (row.target === '') return `${t('ui.query.chip.refAny')}${suffix}`
-      return `${t('ui.query.prefix.ref')} ${targetText(row.target, deps)}${suffix}`
+      if (row.target === '') return [{ text: `${t('ui.query.chip.refAny')}${suffix}` }]
+      return [{ text: `${t('ui.query.prefix.ref')} ${targetText(row.target, deps)}${suffix}` }]
     }
     case 'is':
-      return `${t('ui.query.prefix.is')} ${targetText(row.target, deps)}`
+      return [{ text: `${t('ui.query.prefix.is')} ${targetText(row.target, deps)}` }]
     case 'role':
       // 身份用名词直出（「日记」「备注」）；文案表在上方，与值下拉同源
-      return roleText(row.role)
+      return [{ text: roleText(row.role) }]
     case 'asset':
       // 「资产类型 · 书」：单说「书」会与同名标签混读
-      return t('ui.query.chip.asset', { kind: assetText(row.value) })
+      return [{ text: t('ui.query.chip.asset', { kind: assetText(row.value) }) }]
     case 'mark':
-      return t('ui.query.chip.mark', { marks: markPhrase(row.value) })
+      return [{ text: t('ui.query.chip.mark', { marks: markPhrase(row.value) }) }]
     case 'link':
-      return row.url.trim() === '' ? t('ui.query.chip.link') : t('ui.query.chip.linkUrl', { url: row.url.trim() })
+      return [{ text: row.url.trim() === '' ? t('ui.query.chip.link') : t('ui.query.chip.linkUrl', { url: row.url.trim() }) }]
     case 'day':
-      return dayText(row)
+      return [{ text: dayText(row) }]
     case 'stamp':
       if (row.op === 'recent') {
-        return t('ui.query.label.stampRecent', {
-          field: t(row.field === 'core/modified' ? 'ui.query.stamp.modified' : 'ui.query.stamp.created'),
-          days: String(row.days ?? 0),
-        })
+        return [{
+          text: t('ui.query.label.stampRecent', {
+            field: t(row.field === 'core/modified' ? 'ui.query.stamp.modified' : 'ui.query.stamp.created'),
+            days: String(row.days ?? 0),
+          }),
+        }]
       }
-      return t('ui.query.label.stamp', {
-        field: t(row.field === 'core/modified' ? 'ui.query.stamp.modified' : 'ui.query.stamp.created'),
-        op: t(
-          row.op === 'on' ? 'ui.query.stamp.on' : row.op === 'after' ? 'ui.query.stamp.after' : 'ui.query.stamp.before',
-        ),
-        date: row.date,
-      })
+      return [{
+        text: t('ui.query.label.stamp', {
+          field: t(row.field === 'core/modified' ? 'ui.query.stamp.modified' : 'ui.query.stamp.created'),
+          op: t(
+            row.op === 'on' ? 'ui.query.stamp.on' : row.op === 'after' ? 'ui.query.stamp.after' : 'ui.query.stamp.before',
+          ),
+          date: row.date,
+        }),
+      }]
     case 'prop':
-      return propText(row, deps)
+      return [{ text: propText(row, deps) }]
   }
 }
 

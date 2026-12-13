@@ -97,6 +97,8 @@ export interface ViewAxesDeps {
   filterCandidates: () => readonly ViewRecord[]
   candidates?: () => QuickFilterCandidates
   atomLabel: (atom: QuickFilterAtom) => string
+  /** 标签原子的标签色原值（行内标签身份色）；缺省＝中性 token */
+  atomColor?: (atom: QuickFilterAtom) => string | undefined
   cardinalityOf?: (propId: string) => 'one' | 'many'
   displayDefaults?: () => string[]
   openFilterTree?: (anchor: HTMLElement) => void
@@ -251,6 +253,7 @@ export class ViewAxesPanel {
           }
         : {}),
       labelOf: (atom) => this.deps.atomLabel(atom),
+      ...(this.deps.atomColor ? { colorOf: (atom) => this.deps.atomColor?.(atom) } : {}),
       onAdd: (atom, to) => {
         const edit = filterAddAtom(this.deps.read().filter, atom, to)
         if (edit.changed) this.writeFilter(edit.node)

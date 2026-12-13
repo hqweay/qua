@@ -279,6 +279,12 @@ select.qt-value {
 .qt-chip-btn:hover {
   background: var(--ui-bg-hover);
 }
+/* 标签值槽＝正文行内标签的 token 底进值槽：配色时 `--chip-bg` 是 soft 版，
+   未配色回落 sunken，与其它值槽同一底；字重与正文 `.atom-tag` 同法（600）。 */
+.qt-tagval {
+  background: var(--chip-bg, var(--ui-surface-sunken));
+  font-weight: 600;
+}
 .qt-placeholder {
   color: var(--ui-text-tertiary);
 }

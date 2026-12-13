@@ -36,6 +36,8 @@ import {
   OUTLINE_VIEW,
   PAGE_COLUMN,
   passThroughRefTarget,
+  COLOR_PROP,
+  prop,
   propKindOf,
   propLabel,
   queryFieldsOf,
@@ -229,6 +231,10 @@ function openSpecPopover(opts: {
       pickRef: (b, propId, current, onPick, rect, trigger, opts) => getPanels().pickRefValue(b, propId, current, onPick, rect, trigger, opts),
       pickTag: getPanels().pickTagValue,
       tagLabel: getPanels().tagLabel,
+      targetColor: (id) => {
+        const b = kb.get(id)
+        return b ? prop<string>(b, COLOR_PROP) : undefined
+      },
       refLabel: (targetId) => {
         const target = kb.get(targetId)
         return target ? blockLabel(target, kbGet) : t('ui.props.refMissing', { id: shortId(targetId) })
@@ -557,6 +563,10 @@ function viewMenuModel(
           const b = kb.get(quickFilterAtomId(atom))
           const label = b ? blockLabel(b, kbGet) : t('ui.page.untitled')
           return quickFilterAtomIsUnder(atom) ? `${label} ${t('ui.filter.underSuffix')}` : label
+        },
+        atomColor: (atom) => {
+          const b = kb.get(quickFilterAtomId(atom))
+          return b ? prop<string>(b, COLOR_PROP) : undefined
         },
         cardinalityOf: (id) => fields().find((f) => f.id === id)?.cardinality ?? 'one',
         // 自定义编辑态的预选基线（与抬头选项面板同一口径）：表格＝计算列；rich＝有值的键

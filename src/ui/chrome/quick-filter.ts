@@ -15,6 +15,7 @@
  */
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { inlineTagEl, paintTargetColor } from './target-token.ts'
 import {
   quickFilterActive,
   quickFilterAtomId,
@@ -60,6 +61,11 @@ export interface QuickFilterDeps {
   onDeletePreset?: (preset: FilterPreset) => void
   /** 已选 chip 的显示名（名字是显示层的事，不进状态） */
   labelOf: (atom: QuickFilterAtom) => string
+  /**
+   * 标签原子的标签色原值（`_color`）：显式配色才染，未配色缺省中性 token。
+   * 只作用于标签原子——筛选里的 `#名` 与正文行内标签同一身份，同一份色。
+   */
+  colorOf?: (atom: QuickFilterAtom) => string | undefined
   /** 加一颗（已在另一列时由模型层挪列）；改完由持有方重画这一屏与这份内容 */
   onAdd: (atom: QuickFilterAtom, to: 'include' | 'remove') => void
   /** 摘一颗 */
@@ -306,6 +312,8 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
         {
           focusKey: `cand:${atomFocusKey(c.atom)}`,
           pressed: col !== '',
+          tag: 'tag' in c.atom,
+          tagColor: deps.colorOf?.(c.atom),
           ariaLabel:
             col === ''
               ? undefined
@@ -403,6 +411,8 @@ function filterCol(col: 'include' | 'remove', title: MsgId, atoms: readonly Quic
     el.appendChild(
       chip(a, label, undefined, gestures, deps.onChipMenu ? (anchor) => deps.onChipMenu!(a, col, anchor) : undefined, {
         focusKey: `sel:${col}:${atomFocusKey(a)}`,
+        tag: 'tag' in a,
+        tagColor: deps.colorOf?.(a),
         ariaLabel: `${label} · ${t(col === 'include' ? 'ui.filter.include' : 'ui.filter.remove')}`,
       }),
     )
@@ -427,7 +437,7 @@ function chip(
   count: number | undefined,
   gestures: ChipGestures,
   menu?: (anchor: HTMLElement) => void,
-  opts?: { focusKey?: string; pressed?: boolean; ariaLabel?: string },
+  opts?: { focusKey?: string; pressed?: boolean; ariaLabel?: string; tag?: boolean; tagColor?: string },
 ): HTMLElement {
   const btn = document.createElement('button')
   btn.type = 'button'
@@ -437,7 +447,18 @@ function chip(
   if (opts?.ariaLabel) btn.setAttribute('aria-label', opts.ariaLabel)
   const name = document.createElement('span')
   name.className = 'quick-filter-chip-name ui-ellipsis'
-  name.textContent = label
+  if (opts?.tag === true) {
+    /**
+     * 标签原子画成正文里的行内标签（`#名` token）：容器是可点按钮（边框＝态），
+     * 名本身是 token——类一眼可读，显式配色时色跟块走。选中列的底色归状态
+     * （包含/排除），token 底只在候选态在场。
+     */
+    btn.classList.add('quick-filter-chip--tag')
+    paintTargetColor(btn, opts.tagColor)
+    name.appendChild(inlineTagEl(label, opts.tagColor))
+  } else {
+    name.textContent = label
+  }
   btn.appendChild(name)
   if (count !== undefined) {
     const n = document.createElement('span')

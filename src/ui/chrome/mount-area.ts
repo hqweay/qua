@@ -59,6 +59,8 @@ import {
   unfoldForContext,
   EMPTY_QUICK_FILTER,
   filterNodeActive,
+  COLOR_PROP,
+  prop,
   quickFilterAtomId,
   quickFilterAtomIsUnder,
   viewQuickFilterCandidates,
@@ -2254,6 +2256,7 @@ export class MountArea {
       filterCandidates: () => allRecords,
       candidates: () => candidates,
       atomLabel: (atom) => this.atomLabel(atom),
+      atomColor: (atom) => this.atomColor(atom),
       cardinalityOf: (id) => {
         const def = this.deps.kb.propDefs().find((d) => d.id === id)
         return def ? cardinalityOf(def) : 'one'
@@ -2504,6 +2507,12 @@ export class MountArea {
     const block = this.deps.kb.get(id)
     const label = block ? blockLabel(block, (x) => this.deps.kb.get(x)) : t('ui.page.untitled')
     return quickFilterAtomIsUnder(atom) ? `${label} ${t('ui.filter.underSuffix')}` : label
+  }
+
+  /** 筛选里指向一块的值染身份色：与 `atomLabel` 同一条按 id 现解析。 */
+  private atomColor(atom: QuickFilterAtom): string | undefined {
+    const block = this.deps.kb.get(quickFilterAtomId(atom))
+    return block ? prop<string>(block, COLOR_PROP) : undefined
   }
 
   private showView(host: Block, entry: MountEntry): void {

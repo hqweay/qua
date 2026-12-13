@@ -8,11 +8,24 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { queryChips } from '../src/ui/query/query-builder.ts'
+import { chipSegText, queryChipSegments, queryChips } from '../src/ui/query/query-builder.ts'
 import { dayStartMs, type QuerySpec } from '../src/core/index.ts'
 
 const fields = [{ id: 'p', label: '状态' }]
 const chips = (where: QuerySpec['where']): string[] => queryChips({ where }, fields)
+
+test('段投影：标签值是 token 段，拼回的字符串与 `queryChips` 逐字一致', () => {
+  const segs = queryChipSegments({ where: { tag: { id: 't1', desc: true } } }, fields, undefined, undefined, (id) =>
+    id === 't1' ? '人物' : '',
+  )
+  assert.deepEqual(segs, [[{ tag: { id: 't1', name: '人物' } }, { text: '（含子标签）' }]])
+  assert.deepEqual(segs.map(chipSegText), ['#人物（含子标签）'])
+  // 复合句里标签段不丢、不串位：组连接词仍是普通文字段
+  const joined = queryChipSegments({ where: { all: [{ tag: 't1' }, { text: '在吗' }] } }, fields, undefined, undefined, () =>
+    '人物',
+  )
+  assert.deepEqual(joined.map(chipSegText), queryChips({ where: { all: [{ tag: 't1' }, { text: '在吗' }] } }, fields, undefined, undefined, () => '人物'))
+})
 
 test('普通叶子：标签／正文／属性按人话读', () => {
   assert.deepEqual(chips({ tag: '任务' }), ['#任务'])

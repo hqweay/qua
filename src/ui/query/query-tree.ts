@@ -47,6 +47,7 @@ import {
 import { t, type MsgId } from '../../core/infra/msg.ts'
 import { assetText, roleText } from './query-builder.ts'
 import { ASSET_KINDS, isAssetKind } from '../../core/infra/assets.ts'
+import { paintTargetColor } from '../chrome/target-token.ts'
 import { markPicker } from './mark-picker.ts'
 import { pickOne } from '../chrome/pick-one.ts'
 import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
@@ -96,6 +97,11 @@ export interface QueryTreeDeps {
   pickTag?: (current: string, onPick: (name: string) => void, anchor?: DOMRect, trigger?: HTMLElement) => void
   /** 标签块 id → 显示名（'' ＝ 解析不到：标签删了要给一句实话，而不是静默空集） */
   tagLabel?: (tagId: string) => string
+  /**
+   * 指向一块的值的身份色原值（`_color`）：标签值槽与正文行内标签同一份色；
+   * 引用/这一块的值槽只染字。缺省不染，值槽仍是 pill 底。
+   */
+  targetColor?: (targetId: string) => string | undefined
   /**
    * 显示「最多」那一格；缺省 `true`。
    *
@@ -678,6 +684,12 @@ export class QueryTree {
         `qt-value qt-chip-btn qt-slot${row.value === '' ? ' qt-placeholder' : ''}${name === '' ? ' qt-missing' : ''}`,
         'value',
       )
+      // 已解析的标签值＝正文行内标签进值槽：token 底（配色时换 soft）＋600，
+      // 与 `#名` 在正文里的长相同一份；解析不到/占位不染，走缺省 pill。
+      if (row.value !== '' && name !== '') {
+        b.classList.add('qt-tagval')
+        paintTargetColor(b, this.deps.targetColor?.(row.value))
+      }
       b.dataset.tip = t('ui.query.pickTagHint')
       b.addEventListener('click', () => {
         this.deps.pickTag?.(row.value, (next) => {
@@ -970,6 +982,12 @@ export class QueryTree {
           ? this.selfLabel('block')
           : (this.deps.refLabel?.(row.target) ?? row.target)
     const b = buttonEl(label, `qt-value qt-ref qt-slot${row.target === '' ? ' qt-placeholder' : ''}`, 'ref')
+    // 已填块值与标签值槽同一待遇（pill 底＋身份色字）——同是「指向一块」，
+    // 不该一支有底一支透明；括号语法不借：种类词（引用/这一块）已在句首说了。
+    if (row.target !== '' && row.target !== SELF) {
+      b.classList.add('qt-chip-btn')
+      paintTargetColor(b, this.deps.targetColor?.(row.target))
+    }
     if (!this.deps.pickRef && row.target !== '') {
       b.disabled = true
       b.dataset.tip = t('ui.query.noBlockPicker')
@@ -1032,6 +1050,10 @@ export class QueryTree {
           ? this.selfLabel('block')
           : (this.deps.refLabel?.(current) ?? current)
     const b = buttonEl(label, `qt-value qt-ref qt-slot${current === '' ? ' qt-placeholder' : ''}`, 'ref')
+    if (current !== '' && current !== SELF) {
+      b.classList.add('qt-chip-btn')
+      paintTargetColor(b, this.deps.targetColor?.(current))
+    }
     if (!this.deps.pickRef) {
       b.disabled = true
       b.dataset.tip = t('ui.query.noBlockPicker')
