@@ -18,7 +18,7 @@ import {
   type Block,
 } from '../src/core/index.ts'
 import { copySourceIdOf, outlineRootsOf } from '../src/view/editor/copy-text.ts'
-import { markdownOutlineOfRoots } from '../src/core/index.ts'
+import { markdownOutlineOfRoots, plainOutlineOfRoots } from '../src/core/index.ts'
 
 const findOf = (blocks: readonly Block[]) => (id: string) => blocks.find((b) => b.id === id)
 
@@ -140,6 +140,21 @@ test('祖先链成环时不死循环', () => {
   const ring = new Map([[a.id, b.id], [b.id, a.id]])
   const find = (id: string) => [a, b].find((x) => x.id === id)
   assert.equal(outlineOf([a.id], find, (id) => ring.get(id)), '- A')
+})
+
+test('纯文本大纲：无 bullet、两格一层，子树随块；软删整棵跳过', () => {
+  const { root } = tree()
+  assert.equal(plainOutlineOfRoots([root]), '父块\n  子块\n    孙块\n  兄弟块')
+  const grand = root.children[0]!.children[0]!
+  grand.props = { ...grand.props, _deletedAt: 1 }
+  assert.equal(plainOutlineOfRoots([root]), '父块\n  子块\n  兄弟块')
+})
+
+test('纯文本大纲：代码块读标题加原文（无围栏）', () => {
+  const code = mkBlock('示例')
+  setBlockType(code, CODE_TYPE)
+  code.props = { ...code.props, [CODE_TEXT_PROP]: 'const x = 1' }
+  assert.equal(plainOutlineOfRoots([code]), '示例\nconst x = 1')
 })
 
 test('空集合与不存在的 id 得到空串', () => {

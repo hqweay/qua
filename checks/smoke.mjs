@@ -42208,7 +42208,7 @@ await check('T370 查询块作为屏根也能整块选中：Esc→⇧↑ 跨到�
   return '查询块作为屏根可被 Esc→⇧↑ 整块选中，复制引用落它的 id'
 })
 
-await check('T428 复制块：四条入口共用同一份 Markdown，都带子块', async () => {
+await check('T428 复制块：四条入口共用同一份纯文本，都带子块；正文味软内往返仍结构化', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   /**
@@ -42239,15 +42239,18 @@ await check('T428 复制块：四条入口共用同一份 Markdown，都带子�
   const texts = await page.evaluate(async (ids) => {
     const q = window.__qua
     const written = []
+    const htmls = []
     const clip = navigator.clipboard
     const realWrite = clip.write?.bind(clip)
     const realWriteText = clip.writeText.bind(clip)
-    clip.writeText = async (text) => { written.push(text) }
+    clip.writeText = async (text) => { written.push(text); htmls.push('') }
     if (realWrite) {
       clip.write = async (items) => {
         const item = items?.[0]
         const blob = item?.getType ? await item.getType('text/plain') : null
         written.push(blob ? await blob.text() : '')
+        const htmlBlob = item?.getType ? await item.getType('text/html').catch(() => null) : null
+        htmls.push(htmlBlob ? await htmlBlob.text() : '')
       }
     }
     const out = {}
@@ -42263,6 +42266,7 @@ await check('T428 复制块：四条入口共用同一份 Markdown，都带子�
         // 门面是异步收尾（补读子树后才写剪贴板）
         await new Promise((r) => setTimeout(r, 400))
         out[name] = written.length > before ? written[written.length - 1] : ''
+        out[`${name}#html`] = htmls.length > before ? htmls[htmls.length - 1] : ''
       }
     } finally {
       clip.writeText = realWriteText
@@ -42270,13 +42274,46 @@ await check('T428 复制块：四条入口共用同一份 Markdown，都带子�
     }
     return out
   }, ids)
-  for (const [name, text] of Object.entries(texts)) {
-    assert(text === expected, `${name} 应输出带子块的大纲 Markdown：${JSON.stringify(text)}`)
+  const htmlOf = (name) => texts[`${name}#html`] ?? ''
+  for (const name of ['copy-block', 'copy-block-text', 'copy-blocks', 'cut-blocks']) {
+    assert(texts[name] === expected, `${name} 应输出带子块的纯文本大纲：${JSON.stringify(texts[name])}`)
   }
-  assert(new Set(Object.values(texts)).size === 1, `四条入口必须逐字相同：${JSON.stringify(texts)}`)
+  assert(new Set(['copy-block', 'copy-block-text', 'copy-blocks', 'cut-blocks'].map((n) => texts[n])).size === 1, `四条入口必须逐字相同：${JSON.stringify(texts)}`)
+
+  // 软内往返：正文味（⌘⇧C）的纯文本之外，HTML 载荷带 Markdown 源——
+  // 真 paste 事件贴回时应还原父子层级，而不是两行平铺文本
+  await page.evaluate(({ ids, payload }) => {
+    const q = window.__qua
+    q.focusBlock(ids.parent, 0)
+    const dt = new DataTransfer()
+    dt.setData('text/plain', payload.text)
+    dt.setData('text/html', payload.html)
+    const tx = document.querySelector(`.blk[data-block-id="${ids.parent}"] .tx`)
+    tx.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+  }, { ids, payload: { text: texts['copy-block-text'], html: htmlOf('copy-block-text') } })
+  await page.waitForFunction(() => {
+    const textOfBlock = (b) => (b.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
+    let n = 0
+    const walk = (bs) => { for (const b of bs ?? []) { if (textOfBlock(b) === 'T428 父块') n++; walk(b.children) } }
+    walk(window.__qua.__editor.store.blocks)
+    return n >= 2
+  }, null, { timeout: 8000 }).catch(() => {})
+  const roundTrip = await page.evaluate(() => {
+    const q = window.__qua
+    const textOfBlock = (b) => (b.content ?? []).filter((r) => r.t === 'text').map((r) => r.v).join('')
+    const parents = []
+    const walk = (bs) => { for (const b of bs ?? []) { if (textOfBlock(b) === 'T428 父块') parents.push(b); walk(b.children) } }
+    walk(q.__editor.store.blocks)
+    const nested = parents.some((p) => (p.children ?? []).some((c) => textOfBlock(c) === 'T428 子块'))
+    const all428 = []
+    const walk2 = (bs) => { for (const b of bs ?? []) { const t = textOfBlock(b); if (t.includes('T428')) all428.push(t); walk2(b.children) } }
+    walk2(q.__editor.store.blocks)
+    return { parents: parents.length, nested, all428 }
+  })
+  assert(roundTrip.parents >= 2 && roundTrip.nested, `正文味软内粘贴应还原父子层级：${JSON.stringify(roundTrip)} htmlHead=${JSON.stringify(htmlOf('copy-block-text').slice(0, 220))}`)
 
   await ctx.close()
-  return '⌘C／⌘⇧C／批量条／⌘X 同文本、都带子块'
+  return '⌘C／⌘⇧C／批量条／⌘X 同纯文本、都带子块；正文味软内往返结构化'
 })
 
 await check('T371 镜像岛里 ⇧↑ 越界选中宿主：复制引用落源 id，文本不冒充源正文', async () => {

@@ -11,8 +11,9 @@
  * 两者都**只按 `_style:h` 发标题**——不再按「有子块」猜。文档化是一次显式、
  * 可撤销的编辑动作，不是出口的启发式。
  */
-import type { Block } from '../model/model.ts'
-import type { FindBlock } from '../relations/ref.ts'
+import { codeTextOf, mathBodyOf, type Block } from '../model/model.ts'
+import { walkForest } from '../model/walk.ts'
+import { copyTextOf, type FindBlock } from '../relations/ref.ts'
 import type { Content } from '../model/runs.ts'
 import type { MdRoot } from './decode.ts'
 import { inlineToMdast, pageNodes, rootsNodes, type WriteOptions } from './map.ts'
@@ -82,6 +83,23 @@ export function markdownOutlineOf(root: Block, opts: MarkdownOptions = {}): stri
 export function markdownOutlineOfRoots(roots: readonly Block[], opts: MarkdownOptions = {}): string {
   const tree: MdRoot = { type: 'root', children: rootsNodes(roots, writeOptions(opts, false, 1)) }
   return tidy(encodeMdast(tree, true))
+}
+
+/**
+ * **纯文本大纲**：一组块读成外部应用能直接读的文本——一块一行、两格一层缩进，
+ * 引用读目标名、代码读原文、公式读源。逐块的文本口径与复制投影同一份
+ * （`copyTextOf` ＋ 身体），这里只加树→行的布局，不另造第二套「纯文本语义」。
+ * 给默认复制的 `text/plain` 用：Markdown 是交换格式，不占用纯文本槽。
+ */
+export function plainOutlineOfRoots(roots: readonly Block[], opts: MarkdownOptions = {}): string {
+  const lines: string[] = []
+  walkForest(roots, (b, ctx) => {
+    const text = [copyTextOf(b.content, opts.find), codeTextOf(b), mathBodyOf(b)]
+      .filter((x) => x !== '')
+      .join('\n')
+    lines.push(text === '' ? '' : '  '.repeat(ctx.path.length - 1) + text)
+  })
+  return lines.join('\n')
 }
 
 /** 松排文档投影：容器与列表项之间空一行；标题仍只由 `_style:h` 决定 */

@@ -393,7 +393,7 @@ export interface App {
    * 读剪贴板的引用味、正文味与 HTML 原文（块选区态的粘贴用：那边没有光标，走命令路径）。
    * 解析链与 paste 事件同序：HTML 注释载荷 → 结构化 HTML →（没有就）纯文本。
    */
-  readFlavors(): Promise<{ refs: { ids: string[]; move?: boolean; anchor?: string } | null; text: string; html: string }>
+  readFlavors(): Promise<{ refs: { ids: string[]; move?: boolean; anchor?: string } | null; text: string; html: string; fromMd: boolean }>
   /**
    * 把一份标签引用挂到目标块：一批＝一步撤销；目标已有值不覆盖。
    * `payload` 由 paste 事件／拖拽落点现给；没给就从剪贴板读（批量菜单那条路）。
@@ -1325,15 +1325,14 @@ export interface App {
   /** 取一份纯形状的诊断报告并写进剪贴板（用户手动贴进 Issue/QQ/微信） */
   copyDiagnostics(): void
   /**
-   * **把一组块读成 Markdown 并写进剪贴板**（复制块正文／批量复制共用）。
+   * **把一组块写进剪贴板（复制块正文／批量复制共用）**：`text/plain` 是纯文本大纲
+   * （外部应用直接读的正文），结构化往返走 `text/html` 的载荷注释——引用味带块 id，
+   * 正文味带 Markdown 源。显式「复制为 Markdown」是另一条命令，不占这条默认路。
    *
    * 异步在门面里收尾：工作集模式下这些块可能只装了根行（`childrenKnown` 为假），
-   * 同步读会静默少一截子树。判据与打开页面同一条（`needsDoc`），补读完再序列化——
-   * 序列化器就是导出用的那一个，所以复制与导出的内容逐行同源。
-   *
-   * `html`／`clip` 只给「复制为引用」那一档；不给就是纯正文味。
+   * 同步读会静默少一截子树。判据与打开页面同一条（`needsDoc`），补读完再序列化。
    */
-  copyBlocksMarkdown(
+  copyBlocks(
     ids: readonly string[],
     opts?: { refs?: { ids: readonly string[]; move?: boolean; anchor?: string }; label?: string | null },
   ): void

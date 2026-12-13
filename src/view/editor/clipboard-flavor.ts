@@ -8,7 +8,16 @@
  *
  * 纯函数：编解码不碰 DOM，事件的读写都发生在调用方。
  */
-import { isTagPayload, type ClipboardPayload, type ClipboardRefs, type ClipboardTagPayload } from '../../core/infra/clipboard-payload.ts'
+import {
+  MD_PAYLOAD_MAX_CHARS,
+  isBlocksPayload,
+  isMdPayload,
+  isTagPayload,
+  type ClipboardMdPayload,
+  type ClipboardPayload,
+  type ClipboardRefs,
+  type ClipboardTagPayload,
+} from '../../core/infra/clipboard-payload.ts'
 
 export type { ClipboardPayload, ClipboardRefs, ClipboardTagPayload }
 export { isTagPayload }
@@ -40,10 +49,17 @@ export function readClipboardPayload(html: string | null | undefined): Clipboard
   try {
     const raw: unknown = JSON.parse(decodeURIComponent(html.slice(start, end)))
     if (typeof raw !== 'object' || raw === null) return null
+    const kind = 'kind' in raw ? raw.kind : undefined
+    // Markdown 源载荷没有 ids：先分流，否则空 ids 守卫会把它当损坏载荷拒掉
+    if (kind === 'blocks-md') {
+      const md = 'md' in raw ? raw.md : undefined
+      if (typeof md !== 'string' || md === '' || md.length > MD_PAYLOAD_MAX_CHARS) return null
+      const payload: ClipboardMdPayload = { kind: 'blocks-md', md }
+      return payload
+    }
     const ids = 'ids' in raw ? raw.ids : undefined
     if (!Array.isArray(ids) || ids.length === 0) return null
     if (!ids.every((x) => typeof x === 'string' && x.length >= 1 && x.length <= 128 && !/\s/.test(x))) return null
-    const kind = 'kind' in raw ? raw.kind : undefined
     if (kind === 'tag') {
       if (ids.length !== 1) return null
       const payload: ClipboardTagPayload = { kind: 'tag', ids: [ids[0]!] }
@@ -69,7 +85,13 @@ export function readClipboardPayload(html: string | null | undefined): Clipboard
 /** 块引用读口：标签载荷在这里返回 null，沿用原调用方的块粘贴路径 */
 export function refsFromHtml(html: string | null | undefined): ClipboardRefs | null {
   const p = readClipboardPayload(html)
-  return p && !isTagPayload(p) ? p : null
+  return isBlocksPayload(p) ? p : null
+}
+
+/** Markdown 源读口（「复制块正文」的结构化往返）：非该载荷返回 null */
+export function mdFromHtml(html: string | null | undefined): string | null {
+  const p = readClipboardPayload(html)
+  return isMdPayload(p) ? p.md : null
 }
 
 /** 标签引用读口：块载荷在这里返回 null，不会误贴成引用块 */

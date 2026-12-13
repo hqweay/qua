@@ -21,9 +21,31 @@ export interface ClipboardTagPayload {
   values?: Record<string, unknown>
 }
 
-export type ClipboardPayload = ClipboardRefs | ClipboardTagPayload
+/**
+ * 正文块的 Markdown 源（「复制块正文」）：`text/plain` 给外部的是纯文本大纲，
+ * 应用内粘贴要的结构化往返改走这条注释载荷——不占用纯文本槽给 Markdown 当门面。
+ */
+export interface ClipboardMdPayload {
+  kind: 'blocks-md'
+  md: string
+}
+
+/** Markdown 源载荷的字符上限：注释要随 HTML 走，超限就不带（退回纯文本行块落点）。 */
+export const MD_PAYLOAD_MAX_CHARS = 120_000
+
+export type ClipboardPayload = ClipboardRefs | ClipboardTagPayload | ClipboardMdPayload
 
 /** 标签引用只认显式 `kind:'tag'`；形状判据与落盘无关，读侧只用它分流 */
 export function isTagPayload(p: ClipboardPayload | null | undefined): p is ClipboardTagPayload {
   return p?.kind === 'tag'
+}
+
+/** 块引用：`kind` 缺省（旧载荷）或显式 `'blocks'` */
+export function isBlocksPayload(p: ClipboardPayload | null | undefined): p is ClipboardRefs {
+  return !!p && (p.kind === undefined || p.kind === 'blocks')
+}
+
+/** Markdown 源载荷只认显式 `kind:'blocks-md'` */
+export function isMdPayload(p: ClipboardPayload | null | undefined): p is ClipboardMdPayload {
+  return p?.kind === 'blocks-md'
 }

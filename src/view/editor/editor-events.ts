@@ -16,7 +16,7 @@
 import { bindDropTarget, draggedTagHostId, dropHint, dropZone, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, type DropPlace } from '../dnd.ts'
 import { clipboardAssetFiles } from '../clipboard-files.ts'
 import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland } from './block-dom.ts'
-import { refsFromHtml, tagPayloadFromHtml } from './clipboard-flavor.ts'
+import { mdFromHtml, refsFromHtml, tagPayloadFromHtml } from './clipboard-flavor.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { ClipboardRefs, ClipboardTagPayload } from './clipboard-flavor.ts'
 import type { TriggerChar } from '../../core/infra/trigger.ts'
@@ -998,6 +998,15 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      */
     const target = br.pasteTarget()
     if (!target) return
+    /**
+     * 「复制块正文」的 Markdown 源载荷：`text/plain` 已是纯文本，别让它那份行 div
+     * 先被结构化 HTML 候选截走——源在注释里，按强信号 Markdown 结构化贴回。
+     */
+    const mdSource = mdFromHtml(html)
+    if (mdSource) {
+      const candMd = clipboardCandidates({ refs: null, text: mdSource, html: '' }, 'markdown')
+      if (candMd.markdown && br.pasteParsedBlocks?.(candMd.markdown.blocks, candMd.markdown.unsupported, target.blockId)) return
+    }
     // 路由与块选区态共用一份候选表（clipboard-route）：结构化 HTML ＞ 强信号 Markdown ＞ 行内 ＞ 字面
     const cand = clipboardCandidates({ refs: null, text, html })
     if (cand.structured && br.pasteParsedBlocks?.(cand.structured.blocks, cand.structured.unsupported, target.blockId)) return

@@ -18,7 +18,7 @@ import { curBlock, S, targetBlock, targetIdsOf } from './shared.ts'
  * 块复制的多味载体（引用意图）：正文味给外部应用，HTML 载荷给本应用
  * （软内 ⌘V 贴成引用）。
  *
- * 正文与序列化都交给门面（`copyBlocksMarkdown`）：它先按 `needsDoc` 把子树补读全，
+ * 正文与序列化都交给门面（`copyBlocks`）：它先按 `needsDoc` 把子树补读全，
  * 再用导出的那个 Markdown 序列化器——同步读会静默少一截子树，那是复制不能接受的。
  * 引用味的 id 落**源**（露面复制不拿镜子自己当目标）。
  * 确认不弹话：被抄的行抖一下（`confirmGrab`，reduced-motion 退回提示）。
@@ -26,10 +26,10 @@ import { curBlock, S, targetBlock, targetIdsOf } from './shared.ts'
 const copyRefs = (app: App, ids: readonly string[], opts?: { move?: boolean; anchor?: string; plain?: boolean }): void => {
   const refs = ids.map((id) => copySourceIdOf(app.ed.store.find(id))).filter((id) => id !== '')
   if (opts?.plain || refs.length === 0) {
-    app.copyBlocksMarkdown(ids)
+    app.copyBlocks(ids)
     return
   }
-  app.copyBlocksMarkdown(ids, {
+  app.copyBlocks(ids, {
     refs: { ids: refs, ...(opts?.move ? { move: true } : {}), ...(opts?.anchor ? { anchor: opts.anchor } : {}) },
     label: null,
   })
@@ -392,7 +392,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     const ids = idsOfThisCall(a, app)
     if (!ids) return false
     // 与 ⌘C 同一条确认通道（行抖，reduced-motion 退回提示）——抓的是同一块，不按味分通道
-    app.copyBlocksMarkdown(ids)
+    app.copyBlocks(ids)
     app.confirmGrab(ids, t('ui.toast.blocksCopied'))
     return true
   },
@@ -427,7 +427,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   },
   /** 块选区态的 ⌘V：没有光标，粘贴的东西作为新块落在选区后面（与 paste 事件同一份编辑器实现） */
   'core.editor/paste-into-selection': (_a, app) => {
-    void app.readFlavors().then(({ refs, text, html }) => {
+    void app.readFlavors().then(({ refs, text, html, fromMd }) => {
       /**
        * 块选区态的 ⌘V 走键位命令，不派 paste 事件 ⇒ 标签载荷必须在这里先分流。
        * 目标就是这批选中的块，不再落新块；其余载荷照旧走块粘贴。
@@ -437,7 +437,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
         app.pasteTag(app.ed.bsel.blockSelectionIds(), tag)
         return
       }
-      const r = app.ed.clip.pasteIntoSelection(refs, text, html)
+      const r = app.ed.clip.pasteIntoSelection(refs, text, html, fromMd ? { force: 'markdown' } : undefined)
       if (r === 'gone') app.toast(t('ui.toast.moveSourceGone'), 'warn')
     })
     return true

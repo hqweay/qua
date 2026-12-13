@@ -36,7 +36,7 @@ import {
   setCollapsed,
   typeDeclOf,
   uuidv7Hex,
-  markdownOutlineOfRoots,
+  plainOutlineOfRoots,
   writeBlockContent,
   type Marks,
   type Block,
@@ -273,17 +273,17 @@ export class ClipboardOps {
   }
 
   /**
-   * **多块的大纲 Markdown**：「复制选中的块」在块选区与批量条里共用这一份。
+   * **多块的纯文本大纲**：「复制选中的块」在块选区与批量条里共用这一份（`text/plain` 的默认渲染）。
    *
-   * 行由 core 的 `markdownOutlineOfRoots` 产生——与「复制为 Markdown（大纲）」同一个
-   * 序列化器（bullet、缩进、代码围栏、图片、镜像、引用全在它那儿），这里只负责
-   * 「挑出最上层根」和「把 store 交给它解析引用」。
+   * 行由 core 的 `plainOutlineOfRoots` 产生（引用读现解析名、代码读原文），这里只负责
+   * 「挑出最上层根」和「把 store 交给它解析引用」。结构化往返不经这份文本：
+   * 引用味走 HTML 载荷、正文味走 Markdown 源载荷（见装配层复制端）。
    */
   selectedOutlineText(ids: readonly string[]): string {
     const find = (id: string) => this.ed.store.find(id)
     const roots = outlineRootsOf(ids, find, (id) => this.ed.store.parentIdInTree(id))
     if (roots.length === 0) return ''
-    return markdownOutlineOfRoots(roots, { find })
+    return plainOutlineOfRoots(roots, { find })
   }
 
   /** 造一枚指向 `rid` 的行内引用原子；目标不在（已删/别库）⇒ dangling，照实显示 */

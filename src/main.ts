@@ -127,9 +127,9 @@ import { collectApiPrepare, createApiDispatcher } from './app/api-dispatch.ts'
 // 用户可见文案一律走 t；字典是零依赖叶子，Electron 主进程也 import 同一份
 import { t, type MsgId } from './core/infra/msg.ts'
 import { buildCopyHtml, tagPayloadFromHtml } from './view/editor/clipboard-flavor.ts'
-import type { ClipboardTagPayload } from './core/infra/clipboard-payload.ts'
+import { MD_PAYLOAD_MAX_CHARS, type ClipboardTagPayload } from './core/infra/clipboard-payload.ts'
 import { propValueIssue } from './app/commands/props.ts'
-import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode } from './core/index.ts'
+import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, plainOutlineOfRoots, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode } from './core/index.ts'
 import { citeOf, type CiteLocator } from './core/relations/cite.ts'
 import { ASSET_PROP } from './core/model/model.ts'
 import { ASSET_TYPE, setBlockType } from './core/model/types.ts'
@@ -5154,24 +5154,29 @@ const app: App = {
       () => app.toast(t('err.diagFailed'), 'warn'),
     )
   },
-  copyBlocksMarkdown: (ids, opts) => {
+  copyBlocks: (ids, opts) => {
     const roots = [...new Set(ids)]
     if (roots.length === 0) return
     void loadSubtreesForExport(roots)
       .then((loaded) => {
         if (loaded.length === 0) return
-        const md = markdownOutlineOfRoots(loaded, { find: (x) => kb.get(x) })
-        if (md.trim() === '') return
-        /**
-         * 引用味与正文味同时写：软内粘贴读 `text/html` 的载荷（贴成引用），
-         * 软外拿到 `text/plain`（正文）。`refs.ids` 由调用方给（露面复制要落源 id），
-         * 不给就只写正文味。
-         */
+        const plain = plainOutlineOfRoots(loaded, { find: (x) => kb.get(x) })
         const refs = opts?.refs
+        // 引用味不需要 Markdown 源（载荷自带块 id）；正文味的结构化往返靠它
+        const md = refs ? '' : markdownOutlineOfRoots(loaded, { find: (x) => kb.get(x) })
+        if (!refs && md.trim() === '') return
+        /**
+         * 三味：`text/plain` 是纯文本大纲（外部应用直接读的正文）；`text/html` 正文同源
+         * 纯文本、尾部载荷注释给软内——引用味贴成引用，正文味的 Markdown 源贴成结构化块。
+         * Markdown 源超限就不带（退回只有纯文本的 writeText，软内贴成逐行块，不猜）。
+         * `refs.ids` 由调用方给（露面复制要落源 id）。
+         */
         app.copyFlavors(
           refs
-            ? { text: md, html: buildCopyHtml(md, { ids: [...refs.ids], ...(refs.move ? { move: true } : {}), ...(refs.anchor ? { anchor: refs.anchor } : {}) }), clip: { ...refs, ids: [...refs.ids] } }
-            : { text: md },
+            ? { text: plain, html: buildCopyHtml(plain, { ids: [...refs.ids], ...(refs.move ? { move: true } : {}), ...(refs.anchor ? { anchor: refs.anchor } : {}) }), clip: { ...refs, ids: [...refs.ids] } }
+            : md.length <= MD_PAYLOAD_MAX_CHARS
+              ? { text: plain, html: buildCopyHtml(plain, { kind: 'blocks-md', md }) }
+              : { text: plain },
           opts?.label === undefined ? t('ui.toast.blocksCopied') : opts.label,
         )
       })

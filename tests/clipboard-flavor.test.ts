@@ -10,7 +10,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildCopyHtml, refsFromHtml, payloadToComment, type ClipboardRefs } from '../src/view/editor/clipboard-flavor.ts'
+import { buildCopyHtml, mdFromHtml, refsFromHtml, payloadToComment, type ClipboardRefs } from '../src/view/editor/clipboard-flavor.ts'
+import { MD_PAYLOAD_MAX_CHARS } from '../src/core/infra/clipboard-payload.ts'
 
 test('载荷经注释往返无损', () => {
   const refs: ClipboardRefs = { ids: ['a1', 'b2'] }
@@ -43,6 +44,21 @@ test('别人的 HTML / 损坏的载荷 ⇒ null', () => {
   assert.equal(refsFromHtml('<div>普通网页</div>'), null)
   assert.equal(refsFromHtml('<!--qua:refs:%22not-json'), null)
   assert.equal(refsFromHtml(payloadToComment({ ids: [] } as unknown as ClipboardRefs)), null)
+})
+
+test('Markdown 源载荷往返：mdFromHtml 读得到、refsFromHtml 不误读', () => {
+  const md = '- 父块\n  - 子块'
+  const html = buildCopyHtml('父块\n  子块', { kind: 'blocks-md', md })
+  assert.equal(mdFromHtml(html), md)
+  assert.equal(refsFromHtml(html), null, '正文味载荷不许被读成引用块')
+  assert.equal(mdFromHtml(buildCopyHtml('正文', { ids: ['x'] })), null, '引用味载荷没有 Markdown 源')
+})
+
+test('Markdown 源载荷守卫：空 md 与超上限 ⇒ null（退回纯文本行块，不猜结构）', () => {
+  assert.equal(mdFromHtml(payloadToComment({ kind: 'blocks-md', md: '' })), null)
+  assert.equal(mdFromHtml(payloadToComment({ kind: 'blocks-md' } as unknown as { kind: 'blocks-md'; md: string })), null)
+  assert.equal(mdFromHtml(payloadToComment({ kind: 'blocks-md', md: 'x'.repeat(MD_PAYLOAD_MAX_CHARS + 1) })), null)
+  assert.ok(mdFromHtml(payloadToComment({ kind: 'blocks-md', md: 'x'.repeat(MD_PAYLOAD_MAX_CHARS) })))
 })
 
 test('形状守卫：ids 必须像 id（非空、无空白、有界）', () => {
