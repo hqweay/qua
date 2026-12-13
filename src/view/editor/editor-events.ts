@@ -1075,12 +1075,6 @@ export function bindEditorEvents(br: EditorBridge): () => void {
    */
   const filesOnly = (e: DragEvent): boolean =>
     Array.from(e.dataTransfer?.types ?? []).includes('Files')
-  on(c, 'dragover', (e: DragEvent) => {
-    if (!filesOnly(e)) return
-    e.preventDefault()
-    e.stopPropagation()
-    if (e.dataTransfer) e.dataTransfer.dropEffect = br.onDropFiles ? 'copy' : 'none'
-  })
 
   /** 指针 → 可见行的唯一入口；DOM 只提供几何，身份/可写性读模型。 */
   const rowHost = {
@@ -1103,10 +1097,33 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     if (!tx || !tx.isContentEditable || tx.closest('[data-readonly]')) return br.caretPoint()
     return { blockId: hit.id, offset: offsetAtPoint(tx, e.clientX, e.clientY) ?? 0 }
   }
+  /**
+   * **文件拖拽的落点高亮**：与松手落点同一份 `dropPointOf` 判据——虚线框住的正是
+   * 松手后会落到的那一行（只读行退光标行，与落点一致，不另画一幅图）。量不到行
+   * （虚拟化外）就只收不许：`clearDropTarget` 不留「末尾」的假承诺。
+   * dragover 在此注册（在 `dropPointOf` 定义之后），与 drop 共用落点函数。
+   */
+  on(c, 'dragover', (e: DragEvent) => {
+    if (!filesOnly(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = br.onDropFiles ? 'copy' : 'none'
+    if (!br.onDropFiles) return
+    const point = dropPointOf(e)
+    const el = point ? br.rowEl(point.blockId) : null
+    if (el) br.showDropTarget(el, 'inside')
+    else br.clearDropTarget()
+  })
+  on(c, 'dragleave', (e: DragEvent) => {
+    if (!filesOnly(e)) return
+    if (e.relatedTarget instanceof Node && c.contains(e.relatedTarget)) return
+    br.clearDropTarget()
+  })
   on(c, 'drop', (e: DragEvent) => {
     if (!filesOnly(e)) return
     e.preventDefault()
     e.stopPropagation()
+    br.clearDropTarget()
     const files = Array.from(e.dataTransfer?.files ?? [])
     if (files.length === 0) return
     if (br.onDropFiles) {
