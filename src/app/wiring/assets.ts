@@ -86,6 +86,11 @@ export interface AssetsDeps {
   pickExternalRef: () => Promise<{ ref: AssetRef; name: string } | null>
   /** 已知路径（拖放的 File 经 `pathOfFile`）直接登记成外部引用；Alt 拖放走这条 */
   registerExternalPath?: (path: string) => Promise<AssetRef | null>
+  /**
+   * **拷贝还是链接的选择器**（装配层给的浮层）：只有真能引用（文件有路径且登记口在）
+   * 才会被问；选拷贝＝默认路，选链接＝引用路，取消（Esc/点别处）⇒ 整批不放。
+   */
+  chooseDropKind?: (anchor: { x: number; y: number }) => Promise<'copy' | 'link' | null>
   /** external→owned：主进程流式复制进库，回来交 `replaceAssetSource` 换来源；web ⇒ `null` */
   copyIntoLibraryRef?: (ref: AssetRef) => Promise<AssetMeta | null>
   /** owned→external：拷到用户选的位置并登记成引用；取消 ⇒ `null` */
@@ -604,6 +609,30 @@ export function setupAssets(deps: AssetsDeps) {
     return placed > 0
   }
 
+  /**
+   * **拖放/粘贴文件落点的总入口**：这批文件里有能引用的（有本机路径且登记口在、
+   * 选择器在）就先弹选择器问「拷贝入库还是链接」；没有可选项就静默拷贝
+   * （剪贴板图片没路径，问了也没得选——选择只在真有选择时出现）。
+   * 取消整批不放：拖进来又反悔是常态，半路落一半才是事故。
+   */
+  async function insertDroppedFiles(
+    files: File[],
+    point?: { blockId: string; offset: number },
+    opts?: { anchor?: { x: number; y: number } },
+  ): Promise<boolean> {
+    const canLink =
+      deps.chooseDropKind !== undefined &&
+      deps.registerExternalPath !== undefined &&
+      deps.pathOfFile !== undefined &&
+      files.some((f) => deps.pathOfFile!(f))
+    if (canLink && opts?.anchor) {
+      const choice = await deps.chooseDropKind!(opts.anchor)
+      if (choice === null) return false
+      if (choice === 'link') return insertExternalFiles(files, point)
+    }
+    return insertAssetBlobs(files, point)
+  }
+
   return {
     putAssetBlob,
     insertAssetBlobs,
@@ -619,6 +648,7 @@ export function setupAssets(deps: AssetsDeps) {
     copyAssetIntoLibrary,
     referenceAssetLocally,
     insertExternalFiles,
+    insertDroppedFiles,
     openAssetFile,
     exportAssetFile,
     refreshExternalSources,

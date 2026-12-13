@@ -3670,6 +3670,41 @@ async function registerExternalPathViaBridge(path: string): Promise<AssetRef | n
   return r.ref
 }
 
+/**
+ * **「拷贝入库还是链接」选择器**：开在指针/光标处，两行、数字键 1/2 直选（菜单级数字快捷），
+ * 第一行（拷贝入库）默认选中，Enter 即默认路。取消（Esc/点别处）⇒ 整批不放。
+ * 菜单自己关时 onClose 也会响：用微任务延后一拍，让同步的 onPick 先落子
+ * （pickActive 是先关菜单再回调的，顺序正好反过来）。
+ */
+function chooseDropKind(anchor: { x: number; y: number }): Promise<'copy' | 'link' | null> {
+  return new Promise((resolve) => {
+    let settled = false
+    const done = (v: 'copy' | 'link' | null): void => {
+      if (settled) return
+      settled = true
+      resolve(v)
+    }
+    layers.openMenu({
+      rows: [
+        { id: 'copy', label: t('ui.asset.dropChoiceCopy'), icon: 'lucide:copy', keyHint: '1' },
+        {
+          id: 'link',
+          label: t('ui.asset.dropChoiceLink'),
+          icon: 'lucide:link',
+          keyHint: '2',
+          hint: t('ui.asset.dropChoiceLinkHint'),
+        },
+      ],
+      title: t('ui.asset.dropChoiceTitle'),
+      anchor: new DOMRect(anchor.x, anchor.y, 0, 0),
+      width: 'compact',
+      searchable: false,
+      onPick: (row) => done(row.id === 'link' ? 'link' : 'copy'),
+      onClose: () => queueMicrotask(() => done(null)),
+    })
+  })
+}
+
 async function copyIntoLibraryRef(ref: AssetRef): Promise<AssetMeta | null> {
   const bridge = LIBRARY_BRIDGE
   if (!bridge?.assetCopyIntoLibrary) {
@@ -3788,6 +3823,7 @@ const assets = setupAssets({
   insertAssetBlockAfter: (blockId, source, title) => ed.insert.insertAssetBlockAfter(blockId, source, title),
   pickExternalRef,
   registerExternalPath: LIBRARY_BRIDGE?.externalRegisterPath ? registerExternalPathViaBridge : undefined,
+  chooseDropKind: LIBRARY_BRIDGE?.assetCopyIntoLibrary ? chooseDropKind : undefined,
   copyIntoLibraryRef: LIBRARY_BRIDGE?.assetCopyIntoLibrary ? copyIntoLibraryRef : undefined,
   referenceFromHash: LIBRARY_BRIDGE?.assetReferenceFromHash ? referenceFromHash : undefined,
   openSource: LIBRARY_BRIDGE?.assetOpenSource ? openAssetSource : undefined,
@@ -4967,6 +5003,7 @@ const app: App = {
   relinkExternalBlock: (blockId) => assets.relinkExternalBlock(blockId),
   relocateRootForBlock: (blockId) => assets.relocateRootForBlock(blockId),
   insertExternalFiles: (files, point) => assets.insertExternalFiles(files, point),
+  insertDroppedFiles: (files, point, opts) => assets.insertDroppedFiles(files, point, opts),
   copyAssetIntoLibrary: (blockId) => assets.copyAssetIntoLibrary(blockId),
   referenceAssetLocally: (blockId) => assets.referenceAssetLocally(blockId),
   openAssetFile: (blockId) => assets.openAssetFile(blockId),

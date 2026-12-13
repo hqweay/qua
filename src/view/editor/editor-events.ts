@@ -225,16 +225,22 @@ export interface EditorBridge {
    * `point` 由事件层**在入库之前**捕获：入库是异步的，按「入库回来时的光标」插
    * 会把图插到用户后来移到的地方。
    */
-  onPasteImage: (files: File[], point: { blockId: string; offset: number } | null) => Promise<void>
+  onPasteImage: (
+    files: File[],
+    point: { blockId: string; offset: number } | null,
+    opts?: { anchor?: { x: number; y: number } },
+  ) => Promise<void>
   /**
    * 拖入文件：与粘贴同一条入库路，落点是鼠标所在行（松手前捕获，入库是异步的）。
-   * `reference`＝按住 Alt/Option 松手：只登记引用不进库（dragover 的 dropEffect 同步变 link）。
+   * `anchor`＝松手坐标（拷贝/链接选择器开在光标处）。
    */
   onDropFiles?: (
     files: File[],
     point: { blockId: string; offset: number } | null,
-    opts?: { reference?: boolean },
+    opts?: { anchor?: { x: number; y: number } },
   ) => Promise<void>
+  /** 当前光标的屏幕矩形（粘贴时选择器锚点）；量不到 ⇒ null */
+  caretRect?: () => { x: number; y: number; width: number; height: number } | null
   /** 复制事件报告「复制了哪几块、那段文本是什么」（给同会话的「粘贴为…」用） */
   onCopy?: (ids: readonly string[], text: string) => void
   /** 标签引用落地：一段来自 paste 事件，一段来自拖拽落点，共用同一写入口 */
@@ -1006,12 +1012,14 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const files = clipboardAssetFiles(e.clipboardData)
     if (files.length > 0) {
       const point = br.caretPoint()
+      const rect = br.caretRect?.()
+      const anchor = rect ? { x: rect.x, y: rect.y + rect.height } : undefined
       /**
        * 事件层只报「有这几份字节、落在哪」，入库与落点是装配层的事。
        * ⚠️ 一次粘贴里的**每一张**都要报上去：只取第一张会让其余静默消失
        *    （用户看不到报错，只看到「少了几张」）。
        */
-      void br.onPasteImage(files, point)
+      void br.onPasteImage(files, point, { anchor })
       return
     }
     const text = e.clipboardData?.getData('text/plain') ?? ''
@@ -1071,8 +1079,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     if (!filesOnly(e)) return
     e.preventDefault()
     e.stopPropagation()
-    // 修饰键即语义，光标是说明书：默认 copy（进库），按住 Alt 变 link（引用）
-    if (e.dataTransfer) e.dataTransfer.dropEffect = br.onDropFiles ? (e.altKey ? 'link' : 'copy') : 'none'
+    if (e.dataTransfer) e.dataTransfer.dropEffect = br.onDropFiles ? 'copy' : 'none'
   })
 
   /** 指针 → 可见行的唯一入口；DOM 只提供几何，身份/可写性读模型。 */
@@ -1103,7 +1110,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const files = Array.from(e.dataTransfer?.files ?? [])
     if (files.length === 0) return
     if (br.onDropFiles) {
-      void br.onDropFiles(files, dropPointOf(e), { reference: e.altKey })
+      void br.onDropFiles(files, dropPointOf(e), { anchor: { x: e.clientX, y: e.clientY } })
       return
     }
     br.onDropFilesRejected?.()

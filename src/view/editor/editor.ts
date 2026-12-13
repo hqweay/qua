@@ -529,12 +529,16 @@ export interface ViewEvents {
    *
    * ⚠️ 未接 ⇒ 粘贴图片**什么都不做**，不退化成「把图当文本贴」——后者是另一种静默失败。
    */
-  onPasteImage?: (files: File[], point: { blockId: string; offset: number } | null) => Promise<void>
-  /** 拖入文件：与粘贴同一条入库路，落点是松手时鼠标所在行（事件层已捕获）；Alt＝只引用不进库 */
+  onPasteImage?: (
+    files: File[],
+    point: { blockId: string; offset: number } | null,
+    opts?: { anchor?: { x: number; y: number } },
+  ) => Promise<void>
+  /** 拖入文件：与粘贴同一条入库路，落点是松手时鼠标所在行（事件层已捕获） */
   onDropFiles?: (
     files: File[],
     point: { blockId: string; offset: number } | null,
-    opts?: { reference?: boolean },
+    opts?: { anchor?: { x: number; y: number } },
   ) => Promise<void>
   /**
    * **复制报告**：`ids` 是这次复制涉及的块，`text` 是剪贴板里那段纯文本。
@@ -4417,13 +4421,19 @@ export class BlockEditor {
       copySelectionText: () => this.copySelectionText(),
       annoHitAt: (x, y) => this.annoHitAt(x, y),
       onAnnoMenu: (hit, rect) => this.events.annoMenu?.(hit, rect),
-      onPasteImage: async (files, point) => {
+      onPasteImage: async (files, point, opts) => {
         this.commitLeavingLine()
-        await this.events.onPasteImage?.(files, point)
+        await this.events.onPasteImage?.(files, point, opts)
       },
       onDropFiles: async (files, point, opts) => {
         this.commitLeavingLine()
         await this.events.onDropFiles?.(files, point, opts)
+      },
+      caretRect: () => {
+        const sel = document.getSelection()
+        if (!sel || sel.rangeCount === 0) return null
+        const r = sel.getRangeAt(0).getBoundingClientRect()
+        return r.height === 0 && r.width === 0 ? null : { x: r.x, y: r.y, width: r.width, height: r.height }
       },
       onDropFilesRejected: () => this.events.onDropFilesRejected?.(),
       acceptDrag: (id) => {

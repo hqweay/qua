@@ -487,7 +487,32 @@ export class Layers {
         if (top?.form && ke.key !== 'Escape' && ke.target instanceof Node && top.el.contains(ke.target)) return
         const action = menuKeyAction(ke)
         // 组合期一律不接（`↵` 是在确认候选，不是在选行）；认不出的键交给别人
-        if (action === 'ignore' || action === 'pass') return
+        if (action === 'ignore') return
+        if (action === 'pass') {
+          /**
+           * **数字快捷**（选择器类菜单的一等公民）：行上明示了数字 `keyHint` 且本层不可搜索
+           * 时，数字键直接选中那一行。不可搜索是硬条件——可搜索菜单里数字是过滤词，
+           * 在那儿抢数字等于吞输入。没有行明示数字 ⇒ 照常放行（键归编辑器）。
+           */
+          if (
+            top !== null &&
+            !top.searchable &&
+            !ke.isComposing &&
+            !ke.metaKey &&
+            !ke.ctrlKey &&
+            !ke.altKey &&
+            /^[1-9]$/.test(ke.key)
+          ) {
+            const idx = top.rows.findIndex((r) => !r.disabled && r.keyHint === ke.key)
+            if (idx >= 0) {
+              ke.preventDefault()
+              ke.stopPropagation()
+              top.active = idx
+              this.pickActive({ altKey: false, metaKey: false, ctrlKey: false, shiftKey: false })
+            }
+          }
+          return
+        }
         ke.preventDefault()
         ke.stopPropagation()
         if (action === 'pick') {
