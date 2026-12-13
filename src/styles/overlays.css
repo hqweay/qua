@@ -1362,10 +1362,15 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--ui-gap-3);
   padding: var(--ui-gap-4) var(--ui-gap-5);
   border-bottom: 1px solid var(--ui-border);
   font-weight: 600;
   font-size: var(--ui-fs-sm);
+}
+/* 抬头是一行 chrome：标题用 `.ui-ellipsis`（省略号＋title 全文），✕ 不参与收缩 */
+.drawer-head > .ghost {
+  flex: none;
 }
 .drawer-body {
   flex: 1;
