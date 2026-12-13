@@ -1904,6 +1904,15 @@ await check('T5g 行内资产：选文件走隐藏 input；拖入文件落点入
 
   // ④ web 没有本机路径 ⇒ 不弹选择器、直接拷贝入库（选择只在真有选择时出现；桌面版同路径弹选择器）
   const altRowsBefore = await page.evaluate(() => window.__qua.snapshot().assets.rows)
+  // 拖拽期间落点行要亮起来（虚线框 = 松手会落的那行），松手后收掉
+  const dropZone = await page.evaluate(() => {
+    const dt = new DataTransfer()
+    dt.items.add(new File([new TextEncoder().encode('PK\x03\x04another-zip-body')], '引用.zip', { type: 'application/zip' }))
+    const tx = document.querySelector('#editor .tx')
+    tx.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }))
+    return document.querySelector('#editor .blk[data-drop]')?.dataset.drop ?? null
+  })
+  assert(dropZone === 'inside', `文件拖拽应框住落点行：${dropZone}`)
   await page.evaluate(() => {
     const dt = new DataTransfer()
     // 与 ③ 不同字节：同一份内容会被去重，行数不涨（那不是失败）
@@ -1911,6 +1920,8 @@ await check('T5g 行内资产：选文件走隐藏 input；拖入文件落点入
     const tx = document.querySelector('#editor .tx')
     tx.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true, altKey: true }))
   })
+  const clearedZone = await page.evaluate(() => document.querySelector('#editor .blk[data-drop]')?.dataset.drop ?? null)
+  assert(clearedZone === null, `松手后落点高亮应收掉：${clearedZone}`)
   // 无需任何交互行数就涨了 ⇒ 没弹选择器（弹了的话这一步会卡在等选择上超时）
   await page.waitForFunction((n) => window.__qua.snapshot().assets.rows > n, altRowsBefore, { timeout: 5000 })
 
