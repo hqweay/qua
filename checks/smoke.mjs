@@ -46676,6 +46676,7 @@ await check('T493 数学式：标题行＋`_math` 身体渲染 KaTeX/MathML；�
     block: 'aa100000000000000000000000000493',
     inline: 'aa100000000000000000000000000494',
     inlineRun: 'aa200000000000000000000000000494',
+    inlineRefRun: 'aa200000000000000000000000000495',
   }
   const rootId = await page.evaluate((ids) => {
     const q = window.__qua
@@ -46687,8 +46688,21 @@ await check('T493 数学式：标题行＋`_math` 身体渲染 KaTeX/MathML；�
     if (!root) return ''
     q.forceForest(() => {
       root.children = [
-        { id: ids.block, content: [{ id: ids.blockRun, t: 'math', tex: 'e^{i\\pi}+1=0', display: true }], children: [], created: 1, modified: 1, props: { _type: 'core/math' } },
-        { id: ids.inline, content: [{ t: 'text', v: '质能 ' }, { id: ids.inlineRun, t: 'math', tex: 'E=mc^2' }, { t: 'text', v: ' 结束' }], children: [], created: 1, modified: 1 },
+        {
+          id: ids.block,
+          content: [{ t: 'text', v: '欧拉恒等式' }],
+          children: [],
+          created: 1,
+          modified: 1,
+          props: { _type: 'core/math', _math: 'e^{i\\pi}+1=0' },
+        },
+        {
+          id: ids.inline,
+          content: [{ t: 'text', v: '质能 ' }, { id: ids.inlineRun, t: 'math', tex: 'E=mc^2' }, { id: ids.inlineRefRun, t: 'ref', to: ids.block }, { t: 'text', v: ' 结束' }],
+          children: [],
+          created: 1,
+          modified: 1,
+        },
       ]
     })
     q.invoke('core.block/focus-block', { blockId: root.id })
@@ -46723,6 +46737,7 @@ await check('T493 数学式：标题行＋`_math` 身体渲染 KaTeX/MathML；�
   await page.waitForTimeout(200)
   const tex = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._math ?? '', ids.block)
   assert(tex === '\\frac{1}{2}', `应用后身体没更新：${JSON.stringify(tex)}`)
+
   // 有身体才有的行头折叠：折的是公式身体，标题留着；再点展开
   const fold = page.locator(`.blk[data-block-id="${ids.block}"] > .blk-acts [data-block-act="body-fold"]`)
   assert(await fold.count() === 1, '数学块应有行头身体折叠')
@@ -46740,7 +46755,6 @@ await check('T493 数学式：标题行＋`_math` 身体渲染 KaTeX/MathML；�
   assert(unfolded !== '1', `再点应展开身体：${unfolded}`)
 
   await ctx.close()
-  return '行内/块级渲染、源编辑器、应用写回'
   return '标题＋身体渲染、身体源写回、身体折叠'
 
 })
