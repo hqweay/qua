@@ -25,7 +25,8 @@ import type { VisibleRow } from '../../core/model/tree.ts'
 import type { Content } from '../../core/model/runs.ts'
 import { isCommittedTextInput } from '../../core/infra/ime.ts'
 import { clickModsOf, openActionOf, type ClickMods, type OpenAction } from '../../core/views/open.ts'
-import { isJournalBlock, isPropDefBlock, type ParsedBlock } from '../../core/index.ts'
+import { canWriteText, isJournalBlock, isPropDefBlock, type ParsedBlock } from '../../core/index.ts'
+import { offsetAtPoint } from './hit-paint.ts'
 import { clipboardCandidates } from './clipboard-route.ts'
 
 import { routeFieldAffordance } from './field-affordance.ts'
@@ -403,8 +404,12 @@ export interface EditorBridge {
    * `appearanceHost` ＝ 这次右键落在一个**露面行**上（投影行的绑源块标，
    * 或镜像岛里的源那一行）：菜单开在**源**上，装配层会附「移除这次露面」——
    * 露面行自己的 chrome 已交给源（块标绑源），摘露面的出口就跟着走同一条路。
+   *
+   * `offset` ＝ 点击点的模型偏移（正文里点中部就落中部）：装配层据此落真光标，
+   * 菜单里依光标的动作（插入原子／提及命中）才按真实落点算；量不到时缺席，
+   * 由装配层回落块首——块标在行首左侧，归 0 与它的几何位置一致。
    */
-  onBlockMenu: (blockId: string, rect: DOMRect, appearanceHost?: string, trigger?: HTMLElement) => void
+  onBlockMenu: (blockId: string, rect: DOMRect, appearanceHost?: string, trigger?: HTMLElement, offset?: number) => void
   /**
    * **右键落在正文的文本选区上**（选区非空、且落点在选区里）。
    *
@@ -1584,7 +1589,28 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       br.onBlockMenu(el.dataset.blockId, rect, body.dataset.embedBodyFor, first ?? undefined)
       return
     }
-    br.onBlockMenu(el.dataset.blockId, rect, undefined, target instanceof HTMLElement ? target : undefined)
+    /**
+     * **右键落点带上点击偏移**：正文点中部就落中部才算数——菜单里依光标的动作
+     * （插入原子／提及转引用）按块首 0 算就是静默落错位置。
+     * 只认这一行自己那格 `.tx`（`:scope`，不认岛内的）：点在块标／gutter 上量不到
+     * 或量到块首，正文只读投影行（名字／日期）不传，装配层回落块首。
+     */
+    const hitRow = rowOfId(el.dataset.blockId)
+    const ownTx = el.querySelector<HTMLElement>(':scope > .tx')
+    const clickOffset =
+      hitRow && ownTx && canWriteText(hitRow.block)
+        ? (offsetAtPoint(ownTx, e.clientX, e.clientY) ??
+          // 点在正文左侧（块标/gutter）量不到字上：落点就是行首 0——几何结果，
+          // 不是入口特判；装配层「同块保留原偏移」的那档回落只留给量不到的行这类情形。
+          (e.clientX < ownTx.getBoundingClientRect().left ? 0 : null))
+        : null
+    br.onBlockMenu(
+      el.dataset.blockId,
+      rect,
+      undefined,
+      target instanceof HTMLElement ? target : undefined,
+      clickOffset ?? undefined,
+    )
   })
 
   /* ── gutter 上的三个动作：折叠三角 / 导轨 / 待办方框 ── */

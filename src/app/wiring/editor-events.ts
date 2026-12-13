@@ -1186,7 +1186,7 @@ function viewEvents(
         },
       })
     },
-    blockMenu: (blockId, rect, appearanceHost, trigger) => {
+    blockMenu: (blockId, rect, appearanceHost, trigger, offset) => {
       // 菜单开在这一台身上 ⇒ 命令也作用在这一台（右键不产生焦点，不能等 onFocus）
       adoptEditor()
       const ed = active()
@@ -1203,8 +1203,12 @@ function viewEvents(
        * 焦点归还会把打开前快照的 DOM 选区还原回来、选区同步跟着把 `sel` 冲回
        * 原光标块 —— 只写模型的那次赋值活不到命令执行。光标真的落在目标块上，
        * 快照与归还就都围着它转，菜单项无论怎么触发都打在同一块上。
+       *
+       * 落点偏移：右键由视图层按点击坐标算好（`offset`，块标在正文左侧几何上即 0）
+       * ——菜单里依光标的动作按真实点击位置算，而不是一律块首；只有只读投影行等
+       * 量不到落点时才缺席，回落既有口径（同块保留原偏移、异块归 0）。
        */
-      ed.placeCaret(blockId, ed.sel?.aBlock === blockId ? (ed.sel?.aOff ?? 0) : 0)
+      ed.placeCaret(blockId, offset ?? (ed.sel?.aBlock === blockId ? (ed.sel?.aOff ?? 0) : 0))
       showMenu({
         kind: 'menu',
         prefix: 'block/',

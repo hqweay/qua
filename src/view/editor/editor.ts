@@ -536,8 +536,9 @@ export interface ViewEvents {
    * 悬停把手/圆点或右键 → 块菜单。
    * `appearanceHost` ＝ 右键落在露面行上（见 `ViewEvents.onBlockMenu`）：菜单开在源上，
    * 装配层据此附「移除这次露面」。
+   * `offset` ＝ 右键点击点的模型偏移（见 `EditorBridge.onBlockMenu`），量不到时缺席。
    */
-  blockMenu?: (blockId: string, rect: DOMRect, appearanceHost?: string, trigger?: HTMLElement) => void
+  blockMenu?: (blockId: string, rect: DOMRect, appearanceHost?: string, trigger?: HTMLElement, offset?: number) => void
   /**
    * **给段落（`_style:'p'`）加子块被拒**：装配层问一次「转为列表项并继续」。
    *
@@ -4365,7 +4366,8 @@ export class BlockEditor {
         this.commitLeavingLine()
         this.events.onAtomClick?.(atom, el, mods)
       },
-      onBlockMenu: (id, rect, appearanceHost, trigger) => this.events.blockMenu?.(id, rect, appearanceHost, trigger),
+      onBlockMenu: (id, rect, appearanceHost, trigger, offset) =>
+        this.events.blockMenu?.(id, rect, appearanceHost, trigger, offset),
       onAtomMenu: (hit, el, rect) => this.events.atomMenu?.(hit, el, rect),
       // 左键点块标 ＝ 聚焦/zoom。这也是**离开这一行**：先把当前行的编辑交出去
       // （判据是「上一个块 ≠ 这个块」；点自己那一行的块标不算离开）
