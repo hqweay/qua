@@ -20,7 +20,7 @@ import { readAutomation, automationName, mkAutomationBlock, type AutomationDef }
 import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
 import { allTags } from './core/identity/tags.ts'
 import { choicesOf } from './core/props/props.ts'
-import { plainText } from './core/model/runs.ts'
+import { plainText, sliceRuns } from './core/model/runs.ts'
 import { BlockStore } from './core/model/store.ts'
 import { MemoryKb } from './core/kb/memory.ts'
 import { dockKey, openAxisOf, validSurfaceRef } from './core/index.ts'
@@ -5499,6 +5499,43 @@ const app: App = {
     openBlock: (id) => app.zoomTo(id),
     toast: (text, kind) => app.toast(text, kind),
     proposeAiRecipe: (recipeId, targetIds) => app.openAiRecipeSteps(targetIds, recipeId),
+    /**
+     * 文本动作的输入包在**触发那一刻**定格：光标/选区/时钟 + store 修订号。
+     * 活动编辑器是 `ed`（可能在挂载区/侧栏/露面岛里），不退回中心机。
+     */
+    snapshot: () => {
+      const sel = ed.sel
+      const revision = ed.store.revision
+      const nowMs = Date.now()
+      // 块选区是另一套模式：没有「当前文字光标」，文本动作不能拿上一处旧光标硬插。
+      // 焦点在代码岛/表格格等嵌套编辑岛里时同理：那不是这一块的正文槽，`ed.sel`
+      // 可能还停在上一次主编辑器的位置——宁可不跑，也不把字插进标题。
+      const focused = document.activeElement
+      if (
+        ed.bsel.hasBlockSelection() ||
+        (focused instanceof Element && focused.closest('[data-edit-island]') !== null) ||
+        !sel ||
+        sel.aBlock !== sel.hBlock
+      ) {
+        return { caret: null, revision, nowMs }
+      }
+      const block = ed.store.find(sel.aBlock)
+      if (!block) return { caret: null, revision, nowMs }
+      const from = Math.min(sel.aOff, sel.hOff)
+      const to = Math.max(sel.aOff, sel.hOff)
+      return {
+        caret: {
+          blockId: sel.aBlock,
+          from,
+          to,
+          selectionText: plainText(sliceRuns(block.content, from, to)),
+        },
+        revision,
+        nowMs,
+      }
+    },
+    readClipboardText: () => app.readRawText(),
+    placeCaret: (blockId, offset) => ed.placeCaret(blockId, offset),
   }),
 
   /**

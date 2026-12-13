@@ -4832,6 +4832,27 @@ button.blk-auto-chip {
   color: var(--ui-text-secondary);
   min-width: 0;
 }
+/* 模板输入：输入框、令牌 chip、错误各占一行；窄容器里令牌先折行，输入框保底 */
+.blk-auto-inline--template {
+  flex-wrap: wrap;
+}
+.blk-auto-inline--template input {
+  flex: 1 1 12rem;
+}
+.blk-auto-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-gap-1);
+}
+.blk-auto-inline--template .blk-auto-note {
+  flex-basis: 100%;
+}
+.blk-auto-inline--template .blk-auto-note:empty {
+  display: none;
+}
+.blk-auto-note[data-bad='1'] {
+  color: var(--ui-danger);
+}
 /* 时长三段输入的数字格：天／小时／分钟三格并排，单位小字跟在格后 */
 .blk-auto-offset-num { flex: none; width: 3.5rem; }
 .blk-auto-offset-cell { display: inline-flex; align-items: center; gap: var(--ui-gap-1); flex: none; }

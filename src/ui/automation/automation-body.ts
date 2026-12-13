@@ -31,6 +31,11 @@ import {
 import { DECL_BY_NAME } from '../../core/commands/decls.ts'
 import { STEP_COMMANDS } from '../../core/automation/run.ts'
 import { mentionsContentAtoms } from '../../core/automation/automation.ts'
+import {
+  TEXT_TEMPLATE_TOKENS,
+  textTemplateIssue,
+  type TextTemplateIssue,
+} from '../../core/automation/text-template.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import { calcAvailable, canonicalAutomation, foldAccepts, followsRefs, isDirectOnly, readAutomation, sourceKindOf, valueExprOf, withBranchWhen, type ValueExpr } from '../../core/automation/automation.ts'
 import { topUpOf, triggerQueryFromWhen, withUp } from '../../core/automation/trigger-query.ts'
@@ -911,6 +916,10 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         cells.push(textCell(step, 'text'))
         break
       }
+      case 'core.editor/insert-text': {
+        cells.push(templateCell(step))
+        break
+      }
       case 'core.tree/move': {
         cells.push(moveTargetCell(step))
         break
@@ -1268,6 +1277,93 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     return cell
   }
 
+  /** 模板问题的一句话（编辑面与保存闸同一份映射，保存闸在 app 层再拦一次） */
+  const templateIssueText = (issue: TextTemplateIssue): string => {
+    switch (issue.code) {
+      case 'multiline':
+        return t('ui.automation.insertTextMultiline')
+      case 'unterminated':
+      case 'empty-token':
+        return t('ui.automation.insertTextBadTemplate')
+      case 'unknown-token':
+        return t('ui.automation.insertTextBadToken', { token: issue.token })
+      case 'bad-pattern':
+      case 'unexpected-pattern':
+        return t('ui.automation.insertTextBadPattern', { token: issue.token })
+    }
+  }
+
+  /**
+   * 文本动作的输入：一个单行框 + 四枚令牌 chip + 就地错误。
+   * 令牌点一下插到输入框光标处；`now`／`today` 的 `:写法` 由用户直接补。
+   */
+  const openTemplateInput = (step: AutomationStep): void => {
+    const wrap = document.createElement('div')
+    wrap.className = 'blk-auto-inline blk-auto-inline--template'
+    const input = document.createElement('input')
+    input.type = 'text'
+    input.spellcheck = false
+    input.autocomplete = 'off'
+    input.value = typeof step.args.text === 'string' ? step.args.text : ''
+    input.placeholder = t('ui.automation.insertTextPlaceholder')
+    input.setAttribute('aria-label', t('ui.automation.insertTextPlaceholder'))
+    const tokens = document.createElement('div')
+    tokens.className = 'blk-auto-tokens'
+    for (const token of TEXT_TEMPLATE_TOKENS) {
+      tokens.appendChild(
+        chip(token, 'is-arg', () => {
+          const at = input.selectionStart ?? input.value.length
+          const end = input.selectionEnd ?? at
+          input.value = input.value.slice(0, at) + token + input.value.slice(end)
+          input.setSelectionRange(at + token.length, at + token.length)
+          input.focus()
+          paint()
+        }, t('ui.automation.insertTextTokenHint')),
+      )
+    }
+    const note = document.createElement('span')
+    note.className = 'blk-auto-note'
+    note.setAttribute('aria-live', 'polite')
+    const paint = (): void => {
+      const issue = textTemplateIssue(input.value)
+      if (!issue) {
+        note.textContent = ''
+        delete note.dataset.bad
+        return
+      }
+      note.dataset.bad = '1'
+      note.textContent = templateIssueText(issue)
+    }
+    const commit = (): void => {
+      if (textTemplateIssue(input.value)) return
+      withStep(step, (args) => ({ ...args, text: input.value }))
+      wrap.remove()
+    }
+    input.addEventListener('input', paint)
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.stopPropagation()
+        commit()
+      } else if (e.key === 'Escape') {
+        e.stopPropagation()
+        wrap.remove()
+      }
+    })
+    wrap.append(input, tokens, note)
+    showInline(wrap)
+    paint()
+    const at = input.value.length
+    input.setSelectionRange(at, at)
+  }
+
+  /** 文本动作的展示格：点击打开模板输入（令牌 chip 不占步骤行的常驻宽度） */
+  const templateCell = (step: AutomationStep): HTMLElement => {
+    const cur = typeof step.args.text === 'string' ? step.args.text : ''
+    const cell = argCell('text', cur, t('ui.automation.insertTextPlaceholder'), () => openTemplateInput(step))
+    cell.dataset.tip = t('ui.automation.insertTextHint')
+    return cell
+  }
+
   const moveTargetCell = (step: AutomationStep): HTMLElement => {
     const parentId = typeof step.args.parentId === 'string' ? step.args.parentId : ''
     return argCell('parentId', labelOfBlock(parentId), t('ui.automation.pickMoveTo'), () => {
@@ -1320,8 +1416,10 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       const decl = DECL_BY_NAME.get(row.id)
       if (!decl) return
       const args: Record<string, ArgRef> = {}
-      // 默认档：move 默认「移到页的末尾」；其余步骤的参数留空（空格显示「待选」）
+      // 默认档：move 默认「移到页的末尾」；文本动作先给空模板（格子里显示「待填」），
+      // 不会因为 args.text 缺席被保存闸当成坏形状拒绝。
       if (row.id === 'core.tree/move') args.parentId = ''
+      if (row.id === 'core.editor/insert-text') args.text = ''
       const steps = [...(def.branches[branchIndex]?.steps ?? [])]
       steps.splice(Math.min(at, steps.length), 0, { cmd: row.id, args })
       write(withBranchSteps(def, branchIndex, steps))

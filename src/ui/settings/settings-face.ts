@@ -514,7 +514,10 @@ export class SettingsFace {
       row.classList.toggle('settings-format--bad', issue !== null)
       reset.hidden = pattern === ''
       if (issue) {
-        preview.textContent = t('ui.settings.journalDateBadToken', { token: issue.token })
+        preview.textContent =
+          issue.code === 'time-not-allowed'
+            ? t('ui.settings.journalDateTimeToken')
+            : t('ui.settings.journalDateBadToken', { token: issue.token })
         preview.dataset.bad = '1'
         return
       }

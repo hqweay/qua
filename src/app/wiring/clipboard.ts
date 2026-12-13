@@ -21,7 +21,7 @@ export interface ClipboardDeps {
 
 export function setupClipboard(deps: ClipboardDeps): Pick<
   App,
-  'copy' | 'copyFlavors' | 'confirmGrab' | 'readFlavors' | 'readText'
+  'copy' | 'copyFlavors' | 'confirmGrab' | 'readFlavors' | 'readText' | 'readRawText'
 > & {
   /** 块选区路径直接记会话账（⌘C 走命令层，块选区的复制从事件表来） */
   remember: (c: { ids: string[]; text: string; move?: boolean; anchor?: string }) => void
@@ -122,6 +122,15 @@ export function setupClipboard(deps: ClipboardDeps): Pick<
       if (text === '') return ''
       if (copiedClip && copiedClip.text === text) return copiedClip.ids.map((id) => `((${id}))`).join('\n')
       return text
+    },
+    /**
+     * 字面文本动作要的那份：不把「同会话复制过的块」对上 `((id))`。
+     * 失败**抛出**，让调用方说「读不到剪贴板」；空串是合法结果（剪贴板为空）。
+     */
+    readRawText: async () => {
+      const clip = navigator.clipboard
+      if (!clip?.readText) throw new Error('clipboard unavailable')
+      return await clip.readText()
     },
     remember: (c) => {
       copiedClip = { ids: [...c.ids], text: c.text, ...(c.move ? { move: true } : {}), ...(c.anchor ? { anchor: c.anchor } : {}) }

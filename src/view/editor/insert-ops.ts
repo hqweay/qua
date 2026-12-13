@@ -38,6 +38,7 @@ import {
   blockLabel,
   copyTextOf,
   canRewriteContent,
+  canWriteText,
   liveChildren,
   resolveRef,
   REF_MARKER,
@@ -58,6 +59,7 @@ import {
   plainLen,
   plainText,
   removeRunById,
+  spliceRuns,
   textRuns,
   type AssetRun,
   type LinkRun,
@@ -120,6 +122,28 @@ export class InsertOps {
     }
     this.ed.structTail({ id: b.id, off: 0 }, [b.id])
     return b.id
+  }
+
+  /**
+   * 在**当前光标/选区**处插入一段字面文本：选区被替换、光标落尾、一笔撤销。
+   *
+   * 这是「插入文本」的编辑器原语（命令 handler 用）；自动化文本动作走 core 的
+   * `spliceRuns` 事务原语，两条路共用同一份拼接语义，只差收尾（DOM/撤销在这里）。
+   * 单行纯文本：多行属于「插块」，不在这里猜。
+   */
+  insertTextAt(text: string): boolean {
+    if (text === '' || /[\r\n]/.test(text)) return false
+    const sel = this.ed.sel
+    if (!sel || sel.aBlock !== sel.hBlock) return false
+    const id = sel.aBlock
+    const loc = this.locOf(id)
+    if (!loc || !canWriteText(loc.block)) return false
+    const from = Math.min(sel.aOff, sel.hOff)
+    const to = Math.max(sel.aOff, sel.hOff)
+    this.ed.beginUndoEntry()
+    const next = spliceRuns(loc.block.content, from, to, text)
+    this.ed.commitContent(id, next, 'insert', from + text.length)
+    return true
   }
 
   /** 整块换成一段纯文本（清除所有格式与原子；命令/测试用） */

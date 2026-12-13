@@ -567,6 +567,16 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     })
     return true
   },
+  /**
+   * 字面文本插入（机器/命令面）：替换当前选区、一笔撤销、光标落尾。
+   *
+   * `{{…}}` 模板由自动化步骤渲染——这条裸命令只收已经渲染好的字面文本，
+   * 不读剪贴板、不读时钟（机器调用方给什么就插什么）。
+   */
+  'core.editor/insert-text': (a, app) => {
+    const text = S(a.text)
+    return text !== '' && app.ed.insert.insertTextAt(text)
+  },
   'core.editor/insert-image': (a, app) => {
     /**
      * **没有 `preset` ⇒ 真入口**：选一张图（隐藏的 file input）→ 校验 → 入库 → 按捕获点插 run。

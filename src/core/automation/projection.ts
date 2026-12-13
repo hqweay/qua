@@ -43,7 +43,13 @@ export interface ProjectionKb {
  * `targetId` 是手动链的目标（面板运行＝当前块）；没有当前块（记录面）⇒ 全部灰成
  * `noTarget`——规则还在、可见性还在，只是这一面没有可作用的对象。
  */
-export function projectManualAutomations(kb: ProjectionKb, targetId: string | undefined, targetIds?: readonly string[]): AutomationEntry[] {
+export function projectManualAutomations(
+  kb: ProjectionKb,
+  targetId: string | undefined,
+  targetIds?: readonly string[],
+  /** 调用时刻活动编辑器的光标块；文本动作只有它和目标同一块时才可跑 */
+  caretBlockId?: string,
+): AutomationEntry[] {
   const out: AutomationEntry[] = []
   for (const b of kb.automations()) {
     const def = readAutomation(b)
@@ -65,7 +71,13 @@ export function projectManualAutomations(kb: ProjectionKb, targetId: string | un
     const multi = targetIds !== undefined && targetIds.length > 1
     const g = multi
       ? explicitTargetsGuards(def, b.id, targetIds!, (id) => kb.get(id), (when, tb) => matchesAutomationWhen(kb, when, tb))
-      : manualRunGuards(def, selectBranch(kb, def.branches, targetId), b.id, targetId)
+      : manualRunGuards(
+          def,
+          selectBranch(kb, def.branches, targetId),
+          b.id,
+          targetId,
+          caretBlockId === undefined ? null : { blockId: caretBlockId },
+        )
     out.push({
       id: `automation/${b.id}`,
       automationId: b.id,

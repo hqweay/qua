@@ -15,6 +15,7 @@
 import { mkBlock, prop, type Block } from '../model/model.ts'
 import { plainText, textRuns } from '../model/runs.ts'
 import { canonicalNode, isQueryNode, type QueryNode } from '../query/query.ts'
+import { CARET_STEP_COMMANDS } from '../commands/capabilities.ts'
 import { visitTriggerQuery, type TriggerOn } from './trigger-query.ts'
 
 /* ------------------------------------------------------------ 形状 */
@@ -178,6 +179,10 @@ export function isAutomationDef(v: unknown): v is AutomationDef {
   if (!d.branches.every(isBranch)) return false
   // 兜底分支只能在最后；旧的扁平 when/steps/shortcut 一律不读（旧定义非法）
   if (d.branches.slice(0, -1).some((b) => b.when === undefined)) return false
+  // 需要光标上下文的步骤只存在于手动运行：事件链没有光标，定义若同时带事件触发就是
+  // 「能写出、永远跑不了」——在读形状这一层就拒掉，不给运行期留一个静默分支。
+  const needsCaret = d.branches.some((b) => b.steps.some((s) => CARET_STEP_COMMANDS.has(s.cmd)))
+  if (needsCaret && !(d.triggers.length === 1 && d.triggers[0] === 'manual')) return false
   return true
 }
 

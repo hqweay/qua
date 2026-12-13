@@ -47,6 +47,11 @@ export interface Capability {
   cmd: string
   /** 可执行：`run.ts` 的同步原语认识它（这是标签步骤的执行面） */
   execute: true
+  /**
+   * 这一步要**调用时刻的光标上下文**（当前块 + 区间），只能在手动链里跑。
+   * 事件链没有光标；批量链没有单一光标 ⇒ 两者都在 guards 里拒掉。
+   */
+  needsCaret?: true
   /** 可提案：候选面两半都齐时才出现 */
   propose?: CapabilityProposal
 }
@@ -101,6 +106,9 @@ export const CAPABILITIES: readonly Capability[] = [
   // 树类：可执行；「移/建到哪」的落点候选还没进通道，暂不可提案
   { cmd: 'core.tree/insert-child', execute: true },
   { cmd: 'core.tree/move', execute: true },
+  // 在光标处插一段文本：模板与输入包在 `automation/text-template.ts`。
+  // 它需要打字那一刻的光标，事件/批量链没有，所以带 `needsCaret`。
+  { cmd: 'core.editor/insert-text', execute: true, needsCaret: true },
   {
     cmd: 'core.block/set-icon',
     execute: true,
@@ -114,6 +122,11 @@ export const CAPABILITIES: readonly Capability[] = [
 
 /** 能被自动化当步骤执行的能力（顺序即菜单顺序） */
 export const STEP_COMMANDS: readonly string[] = CAPABILITIES.filter((c) => c.execute).map((c) => c.cmd)
+
+/** 需要调用时刻光标的步骤（手动链专属；shape 校验与 guards 共用这一份） */
+export const CARET_STEP_COMMANDS: ReadonlySet<string> = new Set(
+  CAPABILITIES.filter((c) => c.needsCaret).map((c) => c.cmd),
+)
 
 export type ProposableCapability = Capability & { propose: CapabilityProposal }
 

@@ -13,18 +13,21 @@
  * ⚠️ 失败的报错是**开发者面**的英文（console/throw 不走 msg）；调用方（app 层）
  *    负责把它变成 toast 与撤销记账。
  */
-import { isAutomationBlock, isDeleted, isJournalBlock, isPropDefBlock, mkBlock, type Block } from '../model/model.ts'
+import { isAutomationBlock, isDeleted, isJournalBlock, isPropDefBlock, mkBlock, writeBlockContent, type Block } from '../model/model.ts'
+import { canWriteText } from '../model/types.ts'
 import { hasTag, tagIdsOf } from '../identity/tags.ts'
 import { ensureTagInTx, type TagLookup } from '../kb/ensure-tag.ts'
 import { formatOf, propKindOf, valuesOk } from '../props/props.ts'
 import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
-import { textRuns } from '../model/runs.ts'
+import { spliceRuns, textRuns } from '../model/runs.ts'
 import { evaluateValueExpr, foldTypedValue, type ValueExprDeps } from '../props/value-expr.ts'
 import type { AutomationBranch, AutomationDef, AutomationStep } from './automation.ts'
 import { exprResultKind, firstMatchingBranch, foldAccepts, valueExprOf } from './automation.ts'
 import type { QueryNode } from '../query/query.ts'
 import type { KbClient, Tx } from '../kb/types.ts'
-import { STEP_COMMANDS } from '../commands/capabilities.ts'
+import { CARET_STEP_COMMANDS, STEP_COMMANDS } from '../commands/capabilities.ts'
+import { intlLocale } from '../infra/locale.ts'
+import { renderTextTemplate } from './text-template.ts'
 
 export { STEP_COMMANDS }
 
@@ -66,6 +69,10 @@ export type AutomationBlockReason =
   | 'needWhen'
   /** 这一组目标里有 AI 分支：提案要逐块审阅，不能当固定步骤批量跑 */
   | 'aiNeedsReview'
+  /** 这一步要在光标处插文本，但调用时刻没有光标 / 光标不在目标块里 */
+  | 'noCaret'
+  /** 多选或批量运行没有单一光标：文本动作不能这么跑 */
+  | 'needsCaret'
 
 export interface AutomationGuards {
   ok: boolean
@@ -82,6 +89,7 @@ export function manualRunGuards(
   branch: AutomationBranch | undefined,
   automationId: string,
   targetId: string | undefined,
+  caret?: { blockId: string } | null,
 ): AutomationGuards {
   if (!def) return { ok: false, reason: 'noManual' }
   if (!def.enabled) return { ok: false, reason: 'disabled' }
@@ -93,7 +101,20 @@ export function manualRunGuards(
   // AI 分支的动作是「问模型出步骤」：没有 step 也能跑，但绝不能再落回固定步骤
   if (branch.recipeId !== undefined) return { ok: true }
   if (branch.steps.length === 0) return { ok: false, reason: 'noSteps' }
+  if (branchNeedsCaret(branch) && (caret === undefined || caret === null || caret.blockId !== targetId)) {
+    return { ok: false, reason: 'noCaret' }
+  }
   return { ok: true }
+}
+
+/** 这条分支里有没有「要光标」的步骤（词表来自能力注册表，不在这里再列一遍命令名） */
+export function branchNeedsCaret(branch: AutomationBranch): boolean {
+  return branch.steps.some((step) => CARET_STEP_COMMANDS.has(step.cmd))
+}
+
+/** 整份定义里有没有「要光标」的步骤（批量/多选入口据此拒绝） */
+export function automationNeedsCaret(def: AutomationDef): boolean {
+  return def.branches.some(branchNeedsCaret)
 }
 
 /**
@@ -108,6 +129,8 @@ export function batchRunGuards(def: AutomationDef | null): AutomationGuards {
   if (targetWhens(def).length === 0) return { ok: false, reason: 'needWhen' }
   // 批量会绕过审阅：有 AI 分支就不提供批量，和运行选择器的口径一致
   if (def.branches.some((b) => b.recipeId !== undefined)) return { ok: false, reason: 'aiNeedsReview' }
+  // 批量没有单一光标：任何带文本动作的定义都不提供批量（不逐块猜落点）
+  if (automationNeedsCaret(def)) return { ok: false, reason: 'needsCaret' }
   if (def.branches.every((b) => b.steps.length === 0)) return { ok: false, reason: 'noSteps' }
   return { ok: true }
 }
@@ -144,6 +167,8 @@ export function explicitTargetsGuards(
   })
   // 多选面里只要有一块走 AI，就不能整批跑固定步骤——提案要逐块审阅
   if (branches.some((b) => b?.recipeId !== undefined)) return { ok: false, reason: 'aiNeedsReview' }
+  // 多选没有单一光标：文本动作不能按一批目标跑
+  if (automationNeedsCaret(def)) return { ok: false, reason: 'needsCaret' }
   const runnable = branches.some((b) => b !== undefined && b.steps.length > 0)
   if (!runnable) return { ok: false, reason: 'whenFailed' }
   return { ok: true }
@@ -273,13 +298,33 @@ export function moveIdentityConstraint(kb: Pick<KbClient, 'get'>, blockId: strin
   return null
 }
 
+/** 调用时刻的光标：块 + plain 区间（文本动作的落点；不碰 DOM） */
+export interface CaretSnapshot {
+  blockId: string
+  from: number
+  to: number
+}
+
+/** 手动链在触发那一刻定格的外部输入；事件链/批量链没有这些格 */
+export interface StepRunInputs {
+  caret?: CaretSnapshot
+  /** 触发那一刻选中的文字（`{{selection}}`；塌缩光标为空串） */
+  selectionText?: string
+  /** 触发那一刻的系统剪贴板文本（`{{clipboard}}`；只在模板需要时读） */
+  clipboardText?: string
+}
+
 /**
  * 一次步骤序列的执行上下文：目标是谁、`now` 定格在哪一刻、目标块的属性快照
  * （值表达式的源属性从这里解析——与 `now` 同一条定格纪律：步骤间互写互读会让
  * 「抄的是改之前还是改之后」说不清，快照只认这组步骤开始那一刻）；`propTyping`
  * 是源属性的 kind 快照（求值按源头 kind 定型，不看值串长相）。
+ *
+ * `caret`／`selectionText`／`clipboardText` 也是**同一份输入包**：文本动作只读它们，
+ * 不重新问编辑器或系统；步骤链里的 `caret` 会随插入推进，但 `selectionText`／
+ * `clipboardText` 是触发那一刻的冻结值（`{{selection}}` 不是「每一步现选的文字」）。
  */
-export interface StepRunContext {
+export interface StepRunContext extends StepRunInputs {
   targetId: string
   nowMs: number
   props?: Readonly<Record<string, unknown>>
@@ -287,10 +332,23 @@ export interface StepRunContext {
 }
 
 /** 执行上下文的唯一构造点：手动链与事件引擎共用，免得两处快照口径分叉 */
-export function stepContextOf(kb: AutomationKb, targetId: string, nowMs: number): StepRunContext {
+export function stepContextOf(
+  kb: AutomationKb,
+  targetId: string,
+  nowMs: number,
+  inputs: StepRunInputs = {},
+): StepRunContext {
   const propTyping = new Map<string, { kind: string; format?: string }>()
   for (const d of kb.propDefs()) propTyping.set(d.id, { kind: propKindOf(d), format: formatOf(d) })
-  return { targetId, nowMs, props: kb.get(targetId)?.props, propTyping }
+  return {
+    targetId,
+    nowMs,
+    props: kb.get(targetId)?.props,
+    propTyping,
+    ...(inputs.caret ? { caret: { ...inputs.caret } } : {}),
+    ...(inputs.selectionText !== undefined ? { selectionText: inputs.selectionText } : {}),
+    ...(inputs.clipboardText !== undefined ? { clipboardText: inputs.clipboardText } : {}),
+  }
 }
 
 /**
@@ -306,15 +364,24 @@ export function runAutomationSteps(
   kb: AutomationKb,
   targetId: string,
   steps: readonly AutomationStep[],
-  opts: { now?: number; lookup?: TagLookup } = {},
-): { stepsRun: number } | null {
+  opts: { now?: number; lookup?: TagLookup } & StepRunInputs = {},
+): { stepsRun: number; caret?: CaretSnapshot } | null {
   const nowMs = opts.now ?? Date.now()
-  const ctx = stepContextOf(kb, targetId, nowMs)
+  const ctx = stepContextOf(kb, targetId, nowMs, {
+    caret: opts.caret,
+    selectionText: opts.selectionText,
+    clipboardText: opts.clipboardText,
+  })
+  const initialCaret = ctx.caret
   let stepsRun = 0
   kb.tx((tx) => {
     stepsRun = runStepsInTx(kb, tx, targetId, steps, ctx, opts.lookup)
   })
-  return { stepsRun }
+  const caret =
+    ctx.caret && initialCaret && (ctx.caret.from !== initialCaret.from || ctx.caret.to !== initialCaret.to)
+      ? ctx.caret
+      : undefined
+  return { stepsRun, ...(caret ? { caret } : {}) }
 }
 
 /**
@@ -351,6 +418,39 @@ export function checkStepsInTx(
   lookup?: TagLookup,
 ): void {
   for (const step of steps) stepGuard(kb, step, targetId, ctx, lookup)
+}
+
+/**
+ * 文本动作的共享判据：光标必须在目标块里、目标可写、模板能渲染成一段非空单行文本。
+ *
+ * 预检与执行都走这一份——两处各自问一遍「有没有光标／可不可写」迟早分叉。
+ * 渲染是纯函数，输入包已冻结；同一步骤跑两遍得到同一段字。
+ */
+function insertTextStep(
+  kb: AutomationKb,
+  step: AutomationStep,
+  targetId: string,
+  ctx: StepRunContext,
+): { text: string; caret: CaretSnapshot; content: Block['content'] } {
+  const raw = step.args.text
+  if (typeof raw !== 'string') throw new Error('automation step: insert-text needs a text template string')
+  const caret = ctx.caret
+  if (!caret || caret.blockId !== targetId) {
+    throw new Error('automation step: insert-text needs a caret in the target block')
+  }
+  presentStepTarget(kb, targetId, undefined)
+  const block = kb.get(targetId)
+  if (!block) throw new Error(`automation step: no such block "${targetId}"`)
+  if (!canWriteText(block)) throw new Error('automation step: insert-text target is read-only')
+  const text = renderTextTemplate(raw, {
+    nowMs: ctx.nowMs,
+    selectionText: ctx.selectionText,
+    clipboardText: ctx.clipboardText,
+    locale: intlLocale(),
+  })
+  const from = Math.min(caret.from, caret.to)
+  const to = Math.max(caret.from, caret.to)
+  return { text, caret: { blockId: targetId, from, to }, content: block.content }
 }
 
 /** 一个步骤的**前置检查**（只判不写；与执行共用同一份判据——分两份迟早分叉） */
@@ -464,6 +564,10 @@ function stepGuard(
       presentStepTarget(kb, targetId, a.blockId)
       return
     }
+    case 'core.editor/insert-text': {
+      insertTextStep(kb, step, targetId, ctx)
+      return
+    }
     default:
       throw new Error(`automation step: command "${step.cmd}" is not a step-capable command`)
   }
@@ -549,6 +653,17 @@ function runStepInTx(
     case 'core.block/set-icon': {
       const icon = String(resolveArg(a.icon, ctx) ?? '')
       tx.setProp(stepTarget(kb, targetId, a.blockId), '_icon', icon)
+      return
+    }
+    case 'core.editor/insert-text': {
+      const { text, caret, content } = insertTextStep(kb, step, targetId, ctx)
+      const next = spliceRuns(content, caret.from, caret.to, text)
+      tx.patch(targetId, (b) => {
+        writeBlockContent(b, next)
+        b.modified = ctx.nowMs
+      })
+      // 后面的 insert-text 从这段字的末尾继续；选区已被消费
+      ctx.caret = { blockId: targetId, from: caret.from + text.length, to: caret.from + text.length }
       return
     }
     default:

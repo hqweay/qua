@@ -374,6 +374,13 @@ export interface App {
   /** 读剪贴板文本（粘贴为… 用；命令层不直接碰浏览器全局） */
   readText(): Promise<string>
   /**
+   * 读**原始**系统剪贴板文本（文本动作的 `{{clipboard}}` 用）。
+   *
+   * 与 `readText` 分家：后者会把「同会话复制过的块」对上 `((id))`，那是「粘贴为块」的语义；
+   * 文本动作插的是字面文本，不能把用户复制的正文悄悄改写成引用。
+   */
+  readRawText(): Promise<string>
+  /**
    * 写剪贴板的多味载体：`text` 给外部应用，`html` 尾部的注释载荷给本应用
    * （引用/剪切意图），`clip` 同时更新会话账。命令层不直接碰浏览器全局。
    * `label` 传 `null` ＝ 成功不弹提示——反馈由画面上的其它通道给（如剪切抖动）；
@@ -1317,6 +1324,14 @@ export interface App {
   createAutomation(name: string): string
   /** 手动运行一条自动化（`targetId` 缺省＝当前块）；guards 与面板灰态同一份判据 */
   runAutomation(automationId: string, targetId?: string): boolean
+  /**
+   * 手动运行（光标路径）：面板/键位/块菜单的默认入口。
+   *
+   * 与 `runAutomation` 的差别只有「输入包」：这里在触发那一刻定格光标/选区/时钟，
+   * 模板含 `{{clipboard}}` 时先异步读一次剪贴板，再同步跑事务；期间光标或内容变了就放弃。
+   * 非文本步骤的行为与 `runAutomation` 一致。
+   */
+  runAutomationAtCaret(automationId: string, targetId?: string): boolean
   /** 显式目标集运行（多选）：逐块选分支、整批一步撤销；目标已按 selectedRootIds 去重父子 */
   runAutomationTargets(automationId: string, targetIds: readonly string[]): { ok: number; failed: number } | null
   /**

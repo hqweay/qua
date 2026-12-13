@@ -127,6 +127,10 @@ test('键位路径：无 blockId 时按块选区走 targets，单选/无选区�
       calls.push({ kind: 'single', ids: target ? [target] : [] })
       return true
     },
+    runAutomationAtCaret: (_id: string, target?: string) => {
+      calls.push({ kind: 'single', ids: target ? [target] : [] })
+      return true
+    },
     runAutomationTargets: (_id: string, ids: readonly string[]) => {
       calls.push({ kind: 'targets', ids })
       return { ok: ids.length, failed: 0 }

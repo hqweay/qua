@@ -19,9 +19,27 @@ import {
   firstMatchingBranch,
   mkAutomationBlock,
   readAutomation,
+  type AutomationBranch,
   type AutomationDef,
 } from '../../core/automation/automation.ts'
-import { batchRunGuards, explicitTargetsGuards, manualRunGuards, matchesAutomationWhen, moveIdentityConstraint, runAutomationSteps, targetWhens, type AutomationKb } from '../../core/automation/run.ts'
+import {
+  batchRunGuards,
+  explicitTargetsGuards,
+  manualRunGuards,
+  matchesAutomationWhen,
+  moveIdentityConstraint,
+  runAutomationSteps,
+  targetWhens,
+  type AutomationGuards,
+  type AutomationKb,
+  type CaretSnapshot,
+} from '../../core/automation/run.ts'
+import {
+  TextTemplateError,
+  textTemplateIssue,
+  textTemplateNeedsClipboard,
+  type TextTemplateFailure,
+} from '../../core/automation/text-template.ts'
 import { t } from '../../core/infra/msg.ts'
 
 /** 新建自动化的出生定义：手动触发、**默认停用**（分享来的规则不自觉生效）、空步骤 */
@@ -52,6 +70,35 @@ export interface AutomationDeps {
    * 必填：不能跑 AI 分支的宿主也不许退回跑可能残留的固定步骤。
    */
   proposeAiRecipe: (recipeId: string, targetIds: readonly string[]) => void
+  /**
+   * 打字那一刻的输入快照：活动编辑器的光标/选区、store 修订号、时钟。
+   * 缺省 ⇒ 没有光标上下文（文本动作会被 guards 拒掉，不影响事件-only 规则）。
+   */
+  snapshot?: () => AutomationRunSnapshot
+  /** 读**原始**系统剪贴板（不走「粘贴为块」的引用改写）；只在模板含 clipboard 时调 */
+  readClipboardText?: () => Promise<string>
+  /** 运行成功后把光标交给那一台编辑器（缺省＝不落光标） */
+  placeCaret?: (blockId: string, offset: number) => void
+}
+
+/** 光标快照 + 触发那一刻选中的文字（`{{selection}}` 的冻结值） */
+export interface AutomationCaretSnapshot extends CaretSnapshot {
+  selectionText: string
+}
+
+export interface AutomationRunSnapshot {
+  caret: AutomationCaretSnapshot | null
+  /** 读剪贴板的 await 结束后用它判「期间有没有人写」 */
+  revision: number
+  /** 触发那一刻的时钟：模板里的 now 不等异步读 */
+  nowMs: number
+}
+
+export interface AutomationRunInputs {
+  caret?: CaretSnapshot
+  selectionText?: string
+  clipboardText?: string
+  nowMs: number
 }
 
 export function automationCommands(d: AutomationDeps) {
@@ -82,41 +129,182 @@ export function automationCommands(d: AutomationDeps) {
     return block.id
   }
 
+  /** 模板问题说人话（保存闸与运行失败共用这一份映射） */
+  const toastTemplateIssue = (issue: TextTemplateFailure): void => {
+    switch (issue.code) {
+      case 'empty':
+        d.toast(t('ui.automation.insertTextEmpty'), 'warn')
+        return
+      case 'multiline':
+        d.toast(t('ui.automation.insertTextMultiline'), 'warn')
+        return
+      case 'unknown-token':
+        d.toast(t('ui.automation.insertTextBadToken', { token: issue.token }), 'warn')
+        return
+      case 'bad-pattern':
+      case 'unexpected-pattern':
+        d.toast(t('ui.automation.insertTextBadPattern', { token: issue.token }), 'warn')
+        return
+      case 'unterminated':
+      case 'empty-token':
+        d.toast(t('ui.automation.insertTextBadTemplate'), 'warn')
+        return
+    }
+  }
+
+  const toastRunFailure = (e: unknown): void => {
+    if (e instanceof TextTemplateError) {
+      toastTemplateIssue(e.failure)
+      return
+    }
+    const msg = e instanceof Error ? e.message : String(e)
+    d.toast(t('ui.automation.runFailed', { message: msg }), 'warn')
+  }
+
+  /** 读剪贴板期间光标/选区没动（位置是同一个，不是「还在某个块里」） */
+  const sameCaret = (
+    a: AutomationCaretSnapshot | null | undefined,
+    b: AutomationCaretSnapshot | null | undefined,
+  ): boolean => {
+    if (a === null || a === undefined || b === null || b === undefined) return (a ?? null) === (b ?? null)
+    return a.blockId === b.blockId && a.from === b.from && a.to === b.to
+  }
+
   /**
-   * 手动运行：目标＝调用方给（缺省当前块）；按目标选第一条命中的分支，
-   * guards 与面板灰态共用同一份判据。运行失败（步骤抛错）⇒ 事务已整批回滚，
-   * 这里给一句实话，不静默。
+   * 手动链的**唯一解析点**：块/定义 → 目标 → 按目标选分支 → guards。
+   * 单入口与光标入口共用它，免得「面板能跑、键位不能」这类两套答案。
    */
-  const runAutomation = (automationId: string, targetId?: string): boolean => {
+  const resolveManualRun = (
+    automationId: string,
+    targetId: string | undefined,
+    caret: { blockId: string } | null,
+  ):
+    | { block: Block; def: AutomationDef | null; target: string; branch: AutomationBranch | undefined; guard: AutomationGuards }
+    | null => {
     const block = d.kb.get(automationId)
-    if (!block || !isAutomationBlock(block)) return false
+    if (!block || !isAutomationBlock(block)) return null
     const def = readAutomation(block)
     const target = targetId ?? ''
     const targetBlock = target === '' ? undefined : d.kb.get(target)
     const branch = firstMatchingBranch(def?.branches ?? [], (when) =>
       targetBlock ? matchesAutomationWhen(d.kb, when, targetBlock) : false,
     )
-    const g = manualRunGuards(def, branch, automationId, target || undefined)
-    if (!def || !branch || !g.ok) {
-      d.toast(t(`ui.automation.blocked.${g.reason ?? 'noManual'}`, { name: automationName(block) }), 'warn')
-      return false
+    return {
+      block,
+      def,
+      target,
+      branch,
+      guard: manualRunGuards(def, branch, automationId, target || undefined, caret),
     }
-    if (branch.recipeId !== undefined) {
-      d.proposeAiRecipe(branch.recipeId, [target])
-      return true
-    }
+  }
+
+  /** 一次手动链的收尾：跑步骤、重画、把最终光标交回编辑器、说结果 */
+  const executeAutomationRun = (
+    block: Block,
+    target: string,
+    branch: AutomationBranch,
+    inputs: AutomationRunInputs,
+  ): boolean => {
     try {
-      const r = runAutomationSteps(runnerKb, target, branch.steps, { lookup: d.kb })
+      const r = runAutomationSteps(runnerKb, target, branch.steps, {
+        lookup: d.kb,
+        now: inputs.nowMs,
+        ...(inputs.caret ? { caret: inputs.caret } : {}),
+        ...(inputs.selectionText !== undefined ? { selectionText: inputs.selectionText } : {}),
+        ...(inputs.clipboardText !== undefined ? { clipboardText: inputs.clipboardText } : {}),
+      })
       if (!r) return false
       d.repaintBlocks([target])
+      if (r.caret) d.placeCaret?.(r.caret.blockId, r.caret.to)
       d.toast(t('ui.automation.ran', { name: automationName(block), count: r.stepsRun }), 'ok')
       return true
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e)
-      d.toast(t('ui.automation.runFailed', { message: msg }), 'warn')
+      toastRunFailure(e)
       return false
     }
+  }
 
+  /**
+   * 手动运行（无光标路径）：目标＝调用方给（缺省当前块）。
+   * 文本动作走 `runAutomationAtCaret`；这条保留给非文本步骤与既有调用面。
+   */
+  const runAutomation = (automationId: string, targetId?: string): boolean => {
+    const resolved = resolveManualRun(automationId, targetId, null)
+    if (!resolved) return false
+    if (!resolved.def || !resolved.branch || !resolved.guard.ok) {
+      d.toast(
+        t(`ui.automation.blocked.${resolved.guard.reason ?? 'noManual'}`, { name: automationName(resolved.block) }),
+        'warn',
+      )
+      return false
+    }
+    if (resolved.branch.recipeId !== undefined) {
+      d.proposeAiRecipe(resolved.branch.recipeId, [resolved.target])
+      return true
+    }
+    return executeAutomationRun(resolved.block, resolved.target, resolved.branch, { nowMs: Date.now() })
+  }
+
+  /**
+   * 手动运行（光标路径）：面板/键位/块菜单都从这里进。
+   *
+   * 先定格输入包（now／光标／选区），只有选中分支真的含 `{{clipboard}}` 才读系统剪贴板；
+   * 读回来再对一次光标与 store 修订号——期间用户动了光标或写了字，就放弃这一次，
+   * 不按旧位置硬插。事务本身仍在读完之后同步跑，仍是「一次运行＝一步撤销」。
+   */
+  const runAutomationAtCaret = (automationId: string, targetId?: string): boolean => {
+    const snapshot = d.snapshot?.()
+    const snap: AutomationRunSnapshot = snapshot ?? { caret: null, revision: 0, nowMs: Date.now() }
+    const target = targetId ?? snap.caret?.blockId
+    const caret = snap.caret && target === snap.caret.blockId ? snap.caret : null
+    const resolved = resolveManualRun(automationId, target, caret)
+    if (!resolved) return false
+    const branch = resolved.branch
+    if (!resolved.def || !branch || !resolved.guard.ok) {
+      d.toast(
+        t(`ui.automation.blocked.${resolved.guard.reason ?? 'noManual'}`, { name: automationName(resolved.block) }),
+        'warn',
+      )
+      return false
+    }
+    if (branch.recipeId !== undefined) {
+      d.proposeAiRecipe(branch.recipeId, [resolved.target])
+      return true
+    }
+    const inputs: AutomationRunInputs = {
+      nowMs: snap.nowMs,
+      ...(caret ? { caret, selectionText: caret.selectionText } : {}),
+    }
+    const needsClipboard = branch.steps.some(
+      (step) =>
+        step.cmd === 'core.editor/insert-text' &&
+        typeof step.args.text === 'string' &&
+        textTemplateNeedsClipboard(step.args.text),
+    )
+    if (!needsClipboard) return executeAutomationRun(resolved.block, resolved.target, branch, inputs)
+    const read = d.readClipboardText
+    if (!read) {
+      d.toast(t('ui.automation.clipboardUnavailable'), 'warn')
+      return false
+    }
+    let pending: Promise<string>
+    try {
+      pending = read()
+    } catch {
+      d.toast(t('err.clipboardReadFailed'), 'warn')
+      return false
+    }
+    void pending
+      .then((clipboardText) => {
+        const after = d.snapshot?.()
+        if (!after || after.revision !== snap.revision || !sameCaret(after.caret, snap.caret)) {
+          d.toast(t('ui.automation.caretMoved'), 'warn')
+          return
+        }
+        executeAutomationRun(resolved.block, resolved.target, branch, { ...inputs, clipboardText })
+      })
+      .catch(() => d.toast(t('err.clipboardReadFailed'), 'warn'))
+    return true
   }
   /**
    * 显式目标集（多选）：目标由调用方点名（已按 `selectedRootIds()` 去重父子）。
@@ -253,13 +441,38 @@ export function automationCommands(d: AutomationDeps) {
 
   /** 整份定义写回（块身体的编辑面落点；canonical 由调用方给，这里只收合法形状） */
   const setAutomationDef = (automationId: string, def: AutomationDef): boolean => {
-    if (!d.kb.get(automationId) || !isAutomationDef(def)) return false
+    if (!d.kb.get(automationId)) return false
+    // 文本动作要光标 ⇒ 只能手动触发。形状校验也会拒，但先把「为什么」说出来。
+    const textStep = Array.isArray(def.branches) &&
+      def.branches.some((b) => Array.isArray(b.steps) && b.steps.some((s) => s.cmd === 'core.editor/insert-text'))
+    if (textStep && Array.isArray(def.triggers) && def.triggers.some((tr) => tr !== 'manual')) {
+      d.toast(t('ui.automation.insertTextNeedManual'), 'warn')
+      return false
+    }
+    if (!isAutomationDef(def)) return false
     /**
-     * **循环步骤的保存闸**：多值／非 select-checkbox 的属性不能循环。
-     * 空格（还没选字段）放行——步骤刚加进来时参数本来就不全；选了不合法的格就拒绝，
-     * 不让一条注定跑不起来的规则落库。
+     * **步骤参数的保存闸**：
+     *   · 循环：多值／非 select-checkbox 的属性不能循环（空格放行，步骤刚加进来时参数不全）；
+     *   · 插入文本：模板语法在保存时先验一遍，不让一条注定跑不起来的规则落库。
      */
     for (const step of def.branches.flatMap((b) => b.steps)) {
+      if (step.cmd === 'core.editor/insert-text') {
+        const text = step.args.text
+        // 刚加进来的步骤参数还没填：放行（与其它步骤的「空格显示待选」同一条口径）；
+        // 非字符串才是坏形状。
+        if (text !== undefined && typeof text !== 'string') {
+          d.toast(t('ui.automation.insertTextBadTemplate'), 'warn')
+          return false
+        }
+        if (typeof text === 'string') {
+          const issue = textTemplateIssue(text)
+          if (issue) {
+            toastTemplateIssue(issue)
+            return false
+          }
+        }
+        continue
+      }
       if (step.cmd !== 'core.props/cycle') continue
       const propId = step.args.propId
       if (typeof propId !== 'string' || propId === '') continue
@@ -331,6 +544,7 @@ export function automationCommands(d: AutomationDeps) {
     createAutomation,
     runAutomationTargets,
     runAutomation,
+    runAutomationAtCaret,
     runAutomationBatch,
     toggleAutomation,
     setAutomationDef,

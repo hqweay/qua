@@ -8,7 +8,12 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { datePatternIssue, formatDatePattern } from '../src/core/infra/date-pattern.ts'
+import {
+  datePatternIssue,
+  formatDatePattern,
+  formatStampPattern,
+  stampPatternIssue,
+} from '../src/core/infra/date-pattern.ts'
 import { setLocale } from '../src/core/infra/msg.ts'
 import { journalDateLabel, journalDateLabelWith, setJournalDateFormat } from '../src/core/identity/journal.ts'
 
@@ -40,11 +45,22 @@ test('字面量与引号', () => {
 })
 
 test('不认识的字母段是问题，不是猜一个答案', () => {
-  assert.deepEqual(datePatternIssue('yyyy-MM-dd HH:mm'), { code: 'unknown-token', token: 'HH' })
+  assert.deepEqual(datePatternIssue('yyyy-MM-dd HH:mm'), { code: 'time-not-allowed', token: 'HH' })
   assert.equal(datePatternIssue('yyyy年M月d日 EEE'), null)
   assert.equal(datePatternIssue(''), null)
   assert.deepEqual(datePatternIssue('MMMMM'), { code: 'unknown-token', token: 'MMMMM' })
   assert.equal(formatDatePattern(day, 'yyyy HH', 'zh-CN'), null)
+})
+
+test('时刻模式：日期 + 时分秒可组合；日期模式仍拒绝时刻', () => {
+  const at = new Date(2026, 11, 13, 9, 5, 7)
+  assert.equal(formatStampPattern(at, 'HH:mm', 'zh-CN'), '09:05')
+  assert.equal(formatStampPattern(at, 'H:m:s', 'en-US'), '9:5:7')
+  assert.equal(formatStampPattern(at, 'ss', 'en-US'), '07')
+  assert.equal(formatStampPattern(at, 'yyyy-MM-dd HH:mm', 'en-US'), '2026-12-13 09:05')
+  assert.equal(stampPatternIssue('yyyy-MM-dd HH:mm'), null)
+  assert.deepEqual(stampPatternIssue('yyyy ZZZ'), { code: 'unknown-token', token: 'ZZZ' })
+  assert.equal(formatDatePattern(at, 'HH:mm', 'en-US'), null, '日期模式不接受时分，回落到默认而不是画 00:00')
 })
 
 test('日记日期：写法生效；坏写法回落默认；空串跟随语言', () => {

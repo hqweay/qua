@@ -84,6 +84,14 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.editor/insert-page-ref', title: t('cmd.editor.insert-page-ref'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { pageId: { type: 'string' }, anchor: { type: 'string', description: 'display name for this occurrence (explicit user naming; omitted = follow the target name)' } }, keywords: ['ref', 'link', t('menu.kw.ref'), 'chip'] },
   // 日期引用：不带 `date` ⇒ 开日历选择器；目标＝那天的 journal 块（物化只发生在日记命令那一处）
   { name: 'core.editor/insert-date-ref', title: t('cmd.editor.insert-date-ref'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { date: { type: 'string' } }, keywords: ['date', 'day', 'journal', t('menu.kw.date')] },
+  /**
+   * **在光标处插入一段文本**（自动化文本动作的步骤名）。
+   *
+   * `hidden`：命令面板不列它——用户面的动作是「一条手动自动化」，不是这条裸命令；
+   * 它作为步骤声明存在，runner 用 `tx` 原语执行，界面的模板格走自动化的步骤编辑器。
+   * 文本是单行纯文本；`{{…}}` 模板由 `automation/text-template.ts` 渲染。
+   */
+  { name: 'core.editor/insert-text', title: t('cmd.editor.insert-text'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { required: ['text'], text: { type: 'string', description: 'single-line text template' } }, keywords: ['text', 'template', 'insert', 'action'], hidden: true, automation: true },
   // `preset` 只是验收/演示用的旁路（`ready` / `missing`）；不传 ⇒ 选一张真图入库
   { name: 'core.editor/insert-image', title: t('cmd.editor.insert-image'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { preset: { type: 'string', enum: ['ready', 'missing'] } }, keywords: ['image', 'asset', t('menu.kw.image')] },
   /**

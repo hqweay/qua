@@ -21,6 +21,7 @@ export const MSG_EN = {
   'ui.settings.journalDate': 'Journal date',
   'ui.settings.journalDateHint': 'Empty follows the system. Tokens: yyyy year · M month · d day · EEE weekday; other characters stay as typed',
   'ui.settings.journalDateBadToken': 'Unknown token "{token}". Use yyyy / M / d / EEE; quote other letters',
+  'ui.settings.journalDateTimeToken': 'Journal dates stop at the day; use time tokens in text actions',
   'ui.locale.zh': 'Chinese',
   'ui.locale.en': 'English',
   'ui.asset.blockExternalMissing': 'External file missing: it is no longer at the referenced path',

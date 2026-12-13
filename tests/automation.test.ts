@@ -22,7 +22,7 @@ import {
   mkPropDef,
   type Block,
 } from '../src/core/index.ts'
-import { textRuns } from '../src/core/model/runs.ts'
+import { plainText, textRuns } from '../src/core/model/runs.ts'
 import { forestFingerprint } from '../src/core/kb/diff.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
@@ -39,7 +39,13 @@ import {
   type AutomationDef,
   type AutomationStep,
 } from '../src/core/automation/automation.ts'
-import { batchRunGuards, manualRunGuards, runAutomationSteps, STEP_COMMANDS } from '../src/core/automation/run.ts'
+import {
+  batchRunGuards,
+  explicitTargetsGuards,
+  manualRunGuards,
+  runAutomationSteps,
+  STEP_COMMANDS,
+} from '../src/core/automation/run.ts'
 import { projectManualAutomations } from '../src/core/automation/projection.ts'
 import { automationCommands } from '../src/app/commands/automation.ts'
 
@@ -565,6 +571,7 @@ test('值表达式：时长再加数按 unit 累加（（结束−开始）+2天
 
 test('闭集：投影命令（automation/<id>）与未知命令都不是可引用的步骤', () => {
   assert.ok(STEP_COMMANDS.includes('core.tree/insert-child'))
+  assert.ok(STEP_COMMANDS.includes('core.editor/insert-text'), '文本动作是能力注册表里的步骤')
   assert.ok(!STEP_COMMANDS.some((c) => c.startsWith('automation/')), '投影命令不打准入标记，天然防递归')
   const target = mkBlock('目标块')
   const { kb } = fixture([target])
@@ -1063,4 +1070,142 @@ test('事件⑥：父块筛选是条件——{tag} 按标签、{is} 按块', () 
   const fresh = mkBlock('点名父块的子块')
   kb2.tx((tx) => tx.insert(fresh, named.id, Number.MAX_SAFE_INTEGER))
   assert.equal(hasTag(kb2.get(fresh.id)!, aiTag.id), true, '{is} 父块照常触发')
+})
+
+/* ------------------------------------------------------------ 文本动作 */
+
+const TEXT_STEP: AutomationStep = {
+  cmd: 'core.editor/insert-text',
+  args: { text: '> {{now}} {{selection}} {{clipboard}}' },
+}
+const TEXT_DEF: AutomationDef = {
+  enabled: true,
+  triggers: ['manual'],
+  branches: [{ steps: [TEXT_STEP] }],
+}
+const TEXT_NOW = new Date(2026, 11, 13, 9, 5, 7).getTime()
+
+test('文本动作：替换选区，输入包冻结，最终光标随插入推进', () => {
+  const target = mkBlock('hello')
+  const { kb } = fixture([target])
+  const r = runAutomationSteps(kb, target.id, [TEXT_STEP], {
+    now: TEXT_NOW,
+    caret: { blockId: target.id, from: 0, to: 5 },
+    selectionText: 'hello',
+    clipboardText: 'cb',
+  })
+  assert.equal(plainText(kb.get(target.id)!.content), '> 09:05 hello cb')
+  assert.deepEqual(r?.caret, { blockId: target.id, from: 16, to: 16 })
+})
+
+test('文本动作：没有光标 / 只读目标 / 多行剪贴板都在写之前拒绝', () => {
+  const target = mkBlock('目标')
+  const { kb } = fixture([target])
+  assert.throws(() => runAutomationSteps(kb, target.id, [TEXT_STEP], { now: TEXT_NOW }), /needs a caret/)
+  assert.equal(plainText(kb.get(target.id)!.content), '目标', '拒绝发生在写之前')
+
+  const def = mkPropDef('数量', 'number')
+  const { kb: kb2 } = fixture([def])
+  assert.throws(
+    () =>
+      runAutomationSteps(kb2, def.id, [{ cmd: 'core.editor/insert-text', args: { text: 'x' } }], {
+        now: TEXT_NOW,
+        caret: { blockId: def.id, from: 0, to: 0 },
+      }),
+    /read-only/,
+  )
+
+  const { kb: kb3 } = fixture([target])
+  assert.throws(
+    () =>
+      runAutomationSteps(kb3, target.id, [{ cmd: 'core.editor/insert-text', args: { text: '{{clipboard}}' } }], {
+        now: TEXT_NOW,
+        caret: { blockId: target.id, from: 0, to: 0 },
+        clipboardText: 'a\nb',
+      }),
+    /text template: multiline/,
+  )
+})
+
+test('文本动作只能手动触发：事件触发器 + insert-text 定义判非法', () => {
+  const eventDef: AutomationDef = {
+    enabled: true,
+    triggers: [{ on: 'changed', query: { prop: { id: 'p1' } } }],
+    branches: [{ steps: [TEXT_STEP] }],
+  }
+  assert.equal(isAutomationDef(eventDef), false)
+  assert.equal(isAutomationDef({ ...eventDef, triggers: ['manual'] }), true)
+})
+
+test('文本动作的准入：手动要有同一块的光标；批量/多选没有单一光标', () => {
+  const target = mkBlock('目标')
+  const rule = mkAutomationBlock({ name: '文本动作', def: TEXT_DEF })
+  const def = readAutomation(rule)!
+  const branch = def.branches[0]!
+  assert.equal(manualRunGuards(def, branch, rule.id, target.id, null).reason, 'noCaret')
+  assert.equal(manualRunGuards(def, branch, rule.id, target.id, { blockId: target.id }).ok, true)
+  const withWhen: AutomationDef = {
+    ...TEXT_DEF,
+    branches: [{ when: { is: target.id }, steps: [TEXT_STEP] }],
+  }
+  assert.equal(batchRunGuards(withWhen).reason, 'needsCaret')
+  assert.equal(
+    explicitTargetsGuards(withWhen, rule.id, [target.id], (id) => (id === target.id ? target : undefined), () => true).reason,
+    'needsCaret',
+  )
+})
+
+test('文本动作的投影：光标在目标块里才可跑，否则灰成 noCaret', () => {
+  const target = mkBlock('目标')
+  const rule = mkAutomationBlock({ name: '文本动作', def: TEXT_DEF })
+  const { kb } = fixture([rule, target])
+  const withCaret = projectManualAutomations(kb, target.id, undefined, target.id)
+  assert.equal(withCaret[0]?.runnable, true)
+  const withoutCaret = projectManualAutomations(kb, target.id, undefined, undefined)
+  assert.equal(withoutCaret[0]?.reason, 'noCaret')
+})
+
+test('光标入口：剪贴板只在模板需要时读，读完同步跑事务并落最终光标', async () => {
+  const target = mkBlock('目标')
+  const rule = mkAutomationBlock({
+    name: '剪贴板动作',
+    def: {
+      enabled: true,
+      triggers: ['manual'],
+      branches: [{ steps: [{ cmd: 'core.editor/insert-text', args: { text: '[{{clipboard}}]' } }] }],
+    },
+  })
+  const store = new BlockStore([rule, target])
+  const kb = new MemoryKb(store, { now: () => 1000 })
+  let reads = 0
+  let placed: { id: string; off: number } | null = null
+  const gate = Promise.withResolvers<string>()
+  const cmd = automationCommands({
+    kb,
+    tx: (fn) => kb.tx(fn),
+    runGroup: (fn) => fn(),
+    repaintBlocks: () => {},
+    openBlock: () => {},
+    toast: () => {},
+    proposeAiRecipe: () => {},
+    snapshot: () => ({
+      caret: { blockId: target.id, from: 0, to: 0, selectionText: '' },
+      revision: store.revision,
+      nowMs: 123,
+    }),
+    readClipboardText: () => {
+      reads++
+      return gate.promise
+    },
+    placeCaret: (id, off) => {
+      placed = { id, off }
+    },
+  })
+  assert.equal(cmd.runAutomationAtCaret(rule.id, target.id), true)
+  gate.resolve('cb')
+  await gate.promise
+  await Promise.resolve()
+  assert.equal(reads, 1)
+  assert.equal(plainText(kb.get(target.id)!.content), '[cb]目标')
+  assert.deepEqual(placed, { id: target.id, off: 4 })
 })

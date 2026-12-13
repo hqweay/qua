@@ -42,10 +42,11 @@ export const AUTOMATION_HANDLERS: Record<string, Handler> = {
     const automationId = S(a.automationId)
     if (automationId === '') return false
     const explicit = S(a.blockId)
-    if (explicit !== '') return app.runAutomation(automationId, explicit)
+    // 光标路径：输入包（光标/选区/时钟）在这里定格；含 {{clipboard}} 的模板会先异步读一次
+    if (explicit !== '') return app.runAutomationAtCaret(automationId, explicit)
     const selected = app.ed.bsel.selectedRootIds()
     if (selected.length > 1) return app.runAutomationTargets(automationId, selected) !== null
-    return app.runAutomation(automationId, curBlock(app) || undefined)
+    return app.runAutomationAtCaret(automationId, curBlock(app) || undefined)
   },
   /** 显式目标集（多选）：args.targetIds 已由面板按 selectedRootIds 去重父子 */
   'core.automation/run-targets': (a, app) => {

@@ -85,7 +85,7 @@ export function setupRetrieval(deps: RetrievalDeps) {
     // 多选面：选中的根块作为显式目标集（已去重父子），不与单目标混用
     const selected = ed.bsel.selectedRootIds()
     const targetIds = selected.length > 1 ? selected : undefined
-    const entries = projectManualAutomations(kb, targetId, targetIds)
+    const entries = projectManualAutomations(kb, targetId, targetIds, ed.sel?.aBlock)
     const runArgs = (e: AutomationEntry): Record<string, unknown> =>
       targetIds
         ? { automationId: e.automationId, targetIds }
@@ -159,9 +159,10 @@ export function setupRetrieval(deps: RetrievalDeps) {
    * 两份构造**。差别只在「谁当容器」，行本身与选中后跑哪条命令完全一致。
    */
   const automationRows = (blockId: string | undefined): Row[] => {
-    const selected = getEd().bsel.selectedRootIds()
+    const editor = getEd()
+    const selected = editor.bsel.selectedRootIds()
     const targetIds = selected.length > 1 ? selected : undefined
-    const entries = projectManualAutomations(kb, blockId, targetIds)
+    const entries = projectManualAutomations(kb, blockId, targetIds, editor.sel?.aBlock)
     const rows: Row[] = entries.map((e) => ({
       id: `automation/${e.automationId}`,
       label: e.title,
