@@ -36,6 +36,7 @@ import {
   derivedRecordsOf,
   derivedSpecOf,
   flatten,
+  firstNonEmptyDerivedOf,
   displayTextOf,
   expandContexts,
   hasList,
@@ -794,14 +795,34 @@ export class MountArea {
     this.summaryEl.classList.remove('prop-pending')
     this.summaryEl.removeAttribute('aria-busy')
     if (this.deps.plainSummary?.()) {
-      // 瀑布流：不报第一栏条数（每一列都是「反链 0 条」＝重复占位的噪音），只留原位的展开入口。
-      // 不 kick derived——没人看那一栏，就不为它付装载成本。
-      const caret = document.createElement('span')
-      renderIcon(caret, 'lucide:chevron-right', 'chevron-right', 'sm')
-      this.summaryEl.replaceChildren(caret)
-      this.summaryEl.setAttribute('aria-label', t('ui.mount.expand'))
-      this.summaryEl.dataset.tip = t('ui.mount.expand')
-    } else if (first?.kind === 'derived') {
+      /**
+       * 日记流的折叠天：整块挂载区算一次空——**所有**派生栏都没命中才叫空，
+       * 不是只看第一栏（否则「反链 0、当日新建 3」被判成空，还硬报一个 0＝说谎）。
+       *
+       * 全空（含在途，等装齐再判）⇒ 连壳都不画：扫读面上没有可回答的问题，
+       * 就没有那一行 chrome。有命中 ⇒ 报第一栏**有内容的**那一栏的条数。
+       * 覆盖在途的那次重画由 `kickDerived` 的装载完成回调接（见它自己的注释）。
+       */
+      const derived = this.entries.filter((e): e is Extract<MountEntry, { kind: 'derived' }> => e.kind === 'derived')
+      let pending = false
+      for (const e of derived) {
+        this.kickDerived(host, e)
+        if (this.derivedPending(host, e.source)) pending = true
+      }
+      if (pending) {
+        this.root.hidden = true
+        return
+      }
+      const hit = firstNonEmptyDerivedOf(host, this.deps.kb, derived.map((e) => e.source))
+      if (!hit) {
+        this.root.hidden = true
+        return
+      }
+      this.root.hidden = false
+      this.summaryEl.textContent = `${t(BUILTIN_LABEL[hit.source])} ${t('ui.mount.count', { count: hit.count })}`
+      return
+    }
+    if (first?.kind === 'derived') {
       /**
        * 折叠摘要跟**第一栏**走：标签页的第一栏是「成员」，普通块是「引用」。
        * 不写死「引用 N」——那会让标签页折叠时显示一个通常为 0 的数字，
@@ -969,6 +990,8 @@ export class MountArea {
     const activeAt = this.entries.findIndex((e) => e.id === this.active)
 
     this.root.dataset.open = this.open ? '1' : '0'
+    // 折叠且整块派生全空时 paintSummary 会把整条壳藏掉；展开/重画时先复位
+    this.root.hidden = false
     this.summaryEl.hidden = this.open
     this.tabsEl.hidden = !this.open
     this.bodyEl.hidden = !this.open

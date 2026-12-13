@@ -583,6 +583,25 @@ function createdSpecOf(host: Block): QuerySpec {
  *   · 引用是**块粒度**（谁引用了我），不按「第几处引用」拆行；
  *   · 派生值不进 `props`、不落盘：`refCount`／`matched`／`sharedTags` 都是这次读出来的。
  */
+/**
+ * 挂载区**整体**是不是空的：所有派生栏都没命中才叫空。
+ *
+ * 折叠摘要曾写死读第一栏（日记是「反链」），于是「反链 0、当日新建 3」也被判成空、
+ * 还硬报一个 0——那不是说「没有」，是说谎。判据收在这里：按给定顺序找**第一条有内容的**栏，
+ * 全空返回 `null`。调用方只负责把它投影成一行字。
+ */
+export function firstNonEmptyDerivedOf(
+  host: Block,
+  kb: KbClient,
+  sources: readonly DerivedSource[],
+): { source: DerivedSource; count: number } | null {
+  for (const source of sources) {
+    const count = derivedRecordsOf(host, kb, source).length
+    if (count > 0) return { source, count }
+  }
+  return null
+}
+
 export function derivedRecordsOf(
   host: Block,
   kb: KbClient,

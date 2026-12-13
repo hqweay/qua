@@ -7638,36 +7638,47 @@ await check('T93 段排列：行序列包进 .sec；row 下段是列，点列尾
   return `3 段物质化；row 三列横排、空白不建块、列尾＋落当天；加载仅 column`
 })
 
-await check('T93a 瀑布流的折叠摘要不报反链条数：只留原位展开入口；切回单列照旧报数', async () => {
+await check('T93a 日记流里整块派生全空的折叠天不画挂载区（单列/横排一致）；非日记折叠摘要照旧报数', async () => {
   const { ctx, page } = await freshPage(browser, base)
   const invoke = (name, args) => page.evaluate(([n, a]) => window.__qua.invoke(n, a), [name, args])
-  const summaries = () => page.evaluate(() =>
-    [...document.querySelectorAll('#editor .mount[data-open="0"] .mount-summary:not([hidden])')].map((el) => ({
-      text: (el.textContent ?? '').trim(),
-      icon: el.querySelector('[data-icon]')?.getAttribute('data-icon') ?? '',
-      label: el.getAttribute('aria-label') ?? '',
+  const mounts = () => page.evaluate(() =>
+    [...document.querySelectorAll('#editor .sec > .sec-mount .mount')].map((el) => ({
+      open: el.dataset.open,
+      hidden: el.hidden,
+      text: (el.querySelector('.mount-summary')?.textContent ?? '').trim(),
     })),
   )
+  const checkFeed = async (layout) => {
+    await invoke('core.journal/feed-layout', { layout })
+    await invoke('core.journal/today', {})
+    await page.waitForFunction((l) => document.getElementById('editor')?.dataset.layout === l, layout)
+    await page.waitForFunction(() => document.querySelectorAll('#editor .sec > .sec-mount .mount').length >= 2)
+    const ms = await mounts()
+    const folded = ms.filter((m) => m.open === '0')
+    assert(folded.length >= 1, `前置：应有折叠天：${JSON.stringify(ms)}`)
+    // 更早的天所有派生栏都没命中 ⇒ 连壳都不画（不是留箭头、不是报「反链 0 条」）
+    assert(folded.every((m) => m.hidden === true && m.text === ''),
+      `全空的折叠天不该画挂载区：${JSON.stringify(ms)}`)
+  }
 
-  // 真实装载路径：偏好写 row → 回今日（tab.layout 从偏好读，挂载区在 setLayout 之后建）
-  await invoke('core.journal/feed-layout', { layout: 'row' })
-  await invoke('core.journal/today', {})
-  await page.waitForFunction(() => document.getElementById('editor')?.dataset.layout === 'row')
-  await page.waitForFunction(() => document.querySelectorAll('#editor .mount[data-open="0"] .mount-summary:not([hidden])').length > 0)
-  const row = await summaries()
-  assert(row.every((s) => s.text === '' && s.icon === 'lucide:chevron-right' && s.label !== ''),
-    `瀑布流折叠摘要不该报第一栏条数，只留展开入口：${JSON.stringify(row)}`)
+  // 真实装载路径：偏好写排列 → 回今日（tab.layout 从偏好读，挂载区在 setLayout 之后建）
+  await checkFeed('column')
+  await checkFeed('row')
 
-  // 切回单列：折叠摘要照旧报数（locale 无关，只问有没有数字）
+  // 反向：非日记的折叠摘要照旧报数——判据只按「日记流的折叠天」分叉，不误伤聚焦面
   await invoke('core.journal/feed-layout', { layout: 'column' })
-  await invoke('core.journal/today', {})
-  await page.waitForFunction(() => document.getElementById('editor')?.dataset.layout === 'column')
-  await page.waitForFunction(() => document.querySelectorAll('#editor .mount[data-open="0"] .mount-summary:not([hidden])').length > 0)
-  const col = await summaries()
-  assert(col.every((s) => /\d/.test(s.text)), `单列折叠摘要应照旧报条数：${JSON.stringify(col)}`)
+  const pageId = await page.evaluate(() => window.__qua.pages()[0].id)
+  await invoke('core.page/open', { pageId })
+  await page.waitForTimeout(250)
+  await page.locator('#editor .mount-collapse').first().click()
+  const collapsed = await page.evaluate(() => {
+    const el = document.querySelector('#editor .sec > .sec-mount .mount[data-open="0"]')
+    return { hidden: el?.hidden, text: (el?.querySelector('.mount-summary')?.textContent ?? '').trim() }
+  })
+  assert(collapsed.hidden === false && /\d/.test(collapsed.text), `非日记折叠摘要应照旧报数：${JSON.stringify(collapsed)}`)
 
   await ctx.close()
-  return `瀑布流折叠摘要＝原位展开图标；单列＝照旧报数`
+  return `日记流全空的折叠天整条不画（单列/横排一致）；非日记折叠摘要照旧报数`
 })
 
 await check('T34 反链 footer 可原地编辑；同一源块在正文与反链两个实例同步（共享 store）', async () => {

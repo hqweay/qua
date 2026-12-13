@@ -2512,9 +2512,9 @@ export function setupPanels(deps: PanelsDeps) {
       viewSurface: 'mount',
       inlineViewBodies: false,
       expanded: expandedFor(host),
-      // 瀑布流的多天并排：折叠摘要不报「反链 0 条」，只留展开入口；读主编辑器的真实排列，
-      // 不走偏好（复盘那条带参路径会换当前屏排列而不写偏好）。今天展开、右槽与聚焦面不受影响。
-      plainSummary: () => deps.getMainEd().layout !== 'column' && isJournal(host),
+      // 日记流（瀑布流）里折叠的更早的天：摘要不报「反链 0 条」，只留展开入口。
+      // 不按排列分叉——单列与横排/网格都是同一条流；今天展开、右槽与聚焦面不受影响。
+      plainSummary: () => isJournal(host),
       refocus: refocusAfterMountOp,
       activate: (tabId) => mountInstances.get(hostId)?.area.activateTab(tabId),
       renderSurface: () => mountInstances.get(hostId)?.area.render(),

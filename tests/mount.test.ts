@@ -25,6 +25,7 @@ import {
   derivedTemplateOf,
   groupChoicesOf,
   fieldTextOf,
+  firstNonEmptyDerivedOf,
   REF_COUNT_COLUMN,
   MATCHED_COLUMN,
   SHARED_TAGS_COLUMN,
@@ -407,6 +408,22 @@ test('派生栏记录：引用按**块**计次数（同一块引两处也只一�
   assert.equal(refs.every((r) => r.block.id !== 'h'), true)
 
   void derivedSpecOf
+})
+
+test('折叠摘要的空判据＝所有派生栏都没命中；第一栏空、后面有内容就报那一栏', async () => {
+  const { MemoryKb } = await import('../src/core/kb/memory.ts')
+  const { BlockStore } = await import('../src/core/model/store.ts')
+  const host = b('h', '被提及的名字')
+  const mentioner = b('m', '正文里提到 被提及的名字，但没有引用它')
+  const store = new BlockStore([host, mentioner] as Block[])
+  const kb = new MemoryKb(store)
+
+  assert.equal(firstNonEmptyDerivedOf(host, kb, ['refs', 'notes']), null, '所有派生栏都没命中才叫空')
+  assert.deepEqual(
+    firstNonEmptyDerivedOf(host, kb, ['refs', 'notes', 'mentions']),
+    { source: 'mentions', count: 1 },
+    '空的第一栏（反链）不许代表整块发言，报后面真有内容的那一栏',
+  )
 })
 
 test('派生栏镜头：叠加条件只筛不改基条件；排序只改成员顺序', async () => {
