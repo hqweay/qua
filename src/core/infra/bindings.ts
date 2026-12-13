@@ -464,6 +464,8 @@ export const BINDINGS: Binding[] = [
   { command: 'core.automation/create', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 32, layer: 'core', label: t('cmd.automation.create'), keywords: ['automation', 'rule', t('menu.kw.automation')], icon: 'lucide:zap' },
   // 看法：不带参数 ⇒ 命令开选择器选哪一种（与露面/标签同一条两段式；大纲不列——↵ 已经做了）
   { command: 'core.view/insert', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 35, layer: 'core', label: t('menu.label.insertView'), keywords: ['view', 'tabs', 'table', 'board', 'mindmap', t('menu.kw.view')], icon: 'lucide:layout-grid' },
+  // 大纲表格直达：带 kind 跳过选择器（同一命令、同一落点）；空容器靠空态文案 + 宿主「新建一列」起步，不预置占位块
+  { command: 'core.view/insert', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 36, layer: 'core', label: t('ui.view.kind.list-table'), args: { kind: 'list-table' }, keywords: ['table', 'grid', 'outline-table', t('menu.kw.view')], icon: 'lucide:table-properties' },
   // 露面：不带参数 ⇒ 命令开选择器选目标块（与块菜单那条同一条路）
   { command: 'core.embed/insert', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 40, layer: 'core', label: t('ui.embed.insert'), keywords: ['embed', t('menu.kw.embed'), 'mirror'], icon: 'lucide:git-fork' },
   // 「复制块」是键盘用户唯一免鼠标的复制路径（⌘C+⌘V 要两步还得挪光标）
