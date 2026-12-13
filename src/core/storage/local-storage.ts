@@ -19,6 +19,7 @@
  *    `WORKSPACE_VERSION` 升一，旧库走 `expired` 显式作废重 seed。
  */
 import type { CommitBatch, LoadResult, SaveResult, StoragePort } from './port.ts'
+import { createSerialQueue } from './queue.ts'
 
 const BACKEND = 'local-storage'
 const ENVELOPE = 1
@@ -51,11 +52,8 @@ export function readRawSync(key: string): string | null {
 }
 
 export function createLocalStorageAdapter(key: string): StoragePort {
-  /**
-   * 串行队列（单写者）：后一次提交永远排在前一次之后。
-   * `tail` 只用来「排队」，吞掉失败 —— 失败由各次 `commit` 自己的分支如实返回。
-   */
-  let tail: Promise<unknown> = Promise.resolve()
+  /** 串行队列（单写者）：合同见 `queue.ts`，失败由各批 `commit` 自己如实返回 */
+  const queue = createSerialQueue()
 
   return {
     kind: BACKEND,
@@ -101,13 +99,11 @@ export function createLocalStorageAdapter(key: string): StoragePort {
           return { ok: false, error }
         }
       }
-      const next = tail.then(run, run)
-      tail = next
-      return next
+      return queue.run(run)
     },
 
     async clear(): Promise<void> {
-      await tail
+      await queue.snapshot()
       try {
         localStorage.removeItem(key)
       } catch {
@@ -124,7 +120,7 @@ export function createLocalStorageAdapter(key: string): StoragePort {
      * 写不进去（配额满 / 隐私模式）必须抛出：调用方会因此中止覆盖。
      */
     async backup(): Promise<string | null> {
-      await tail
+      await queue.snapshot()
       const raw = localStorage.getItem(key)
       if (raw === null) return null
       const at = new Date().toISOString().replace(/[:.]/g, '-')
@@ -134,12 +130,7 @@ export function createLocalStorageAdapter(key: string): StoragePort {
     },
 
     async settle(): Promise<void> {
-      // 等到队列静止（理由同门面 settle：刚启动的提交可能在微任务里才进队列）
-      let t: Promise<unknown>
-      do {
-        t = tail
-        await t
-      } while (t !== tail)
+      await queue.settle()
     },
   }
 }

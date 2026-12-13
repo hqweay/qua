@@ -18,6 +18,7 @@
  */
 import type { FoldState } from '../model/model.ts'
 import type { Change, CommitBatch, StoragePort } from './port.ts'
+import { createSerialQueue } from './queue.ts'
 import { normalizePrefs, type Prefs } from './prefs.ts'
 
 /**
@@ -154,11 +155,11 @@ function normalizeFoldState(raw: unknown): FoldState {
 export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPort): DeviceStore {
   /**
    * 串行队列：一次 save = 设备字节 + 库侧 settings 两段，第二段是 IPC。
-   * `settle()` 必须等到整段（两段都过桥）才算数——只等 port 的 tail 会在
+   * `settle()` 必须等到整段（两段都过桥）才算数——只等 port 的队列会在
    * 第二段还没出门时就报「已落完」，关窗/刷新握手据此放行就会丢跟库走的几格
    * （折叠表、dock 布局……）。与库那条队列同一条口径（`createWorkspaceStore`）。
    */
-  let tail: Promise<unknown> = Promise.resolve()
+  const queue = createSerialQueue()
   return {
     kind: port.kind,
 
@@ -239,18 +240,11 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
       }
       return r.ok ? { ok: true } : { ok: false, error: r.error }
       }
-      const next = tail.then(run, run)
-      tail = next
-      return next
+      return queue.run(run)
     },
 
     settle: async () => {
-      // 等到队列静止（理由同门面 settle：刚启动的提交可能在微任务里才进队列）
-      let t: Promise<unknown>
-      do {
-        t = tail
-        await t
-      } while (t !== tail)
+      await queue.settle()
       await port.settle()
     },
   }

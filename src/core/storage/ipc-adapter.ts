@@ -15,6 +15,7 @@
  * 主进程只做通用 SQL。两边共享的只有**表名**（`core/library.ts` 的 `DB_TABLES`）。
  */
 import type { CommitBatch, SaveResult, StoragePort } from './port.ts'
+import { createSerialQueue } from './queue.ts'
 import type { RowWrite } from './db-rows.ts'
 
 /** 主进程那一侧的最小面（`electron/preload.ts` 暴露的同名方法） */
@@ -255,7 +256,7 @@ export const IPC_BACKEND = 'ipc-library'
 
 export function createIpcAdapter(bridge: LibraryBridge): StoragePort {
   /** 单写者：与 localStorage 适配器同一条口径（后一次提交永远排在前一次之后） */
-  let tail: Promise<unknown> = Promise.resolve()
+  const queue = createSerialQueue()
 
   return {
     kind: IPC_BACKEND,
@@ -292,9 +293,7 @@ export function createIpcAdapter(bridge: LibraryBridge): StoragePort {
           return { ok: false, error }
         }
       }
-      const next = tail.then(run, run)
-      tail = next
-      return next
+      return queue.run(run)
     },
 
     /**
@@ -322,12 +321,7 @@ export function createIpcAdapter(bridge: LibraryBridge): StoragePort {
     },
 
     async settle(): Promise<void> {
-      // 等到队列静止（理由同门面 settle：刚启动的提交可能在微任务里才进队列）
-      let t: Promise<unknown>
-      do {
-        t = tail
-        await t
-      } while (t !== tail)
+      await queue.settle()
     },
   }
 }

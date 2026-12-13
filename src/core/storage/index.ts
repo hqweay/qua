@@ -17,6 +17,7 @@
  * 命令 handler 拿不到端口、也不该拿到 —— 要落盘就 `scheduleSave()`（承 arch-check [17]）。
  */
 import type { Change, CommitBatch, LoadResult, StoragePort } from './port.ts'
+import { createSerialQueue } from './queue.ts'
 import type { Op } from '../kb/types.ts'
 import { changesOf } from '../kb/changes.ts'
 import { META_KEYS } from '../identity/library.ts'
@@ -110,7 +111,7 @@ export function createWorkspaceStore(port: StoragePort, fts?: FtsCommitSource, h
    * 会从同一张映射里各分配一个 rowid，先落盘的那个赢、后一个写进一个不存在的身份。
    * 把规划也放进队列，映射的推进顺序就与事务顺序一致。
    */
-  let tail: Promise<unknown> = Promise.resolve()
+  const queue = createSerialQueue()
   const pendingMeta = (key: string = META_KEYS.ftsState): { table: 'meta'; op: 'upsert'; key: { key: string }; values: { value: string } } => ({
     table: 'meta',
     op: 'upsert',
@@ -224,9 +225,7 @@ export function createWorkspaceStore(port: StoragePort, fts?: FtsCommitSource, h
         const r = await port.commit(batch)
         return r.ok ? { ok: true as const } : { ok: false as const, error: r.error }
       }
-      const next = tail.then(run, run)
-      tail = next
-      return next
+      return queue.run(run)
     },
 
     /**
@@ -245,9 +244,7 @@ export function createWorkspaceStore(port: StoragePort, fts?: FtsCommitSource, h
         return { ok: false as const, error }
       }
     }
-    const next = tail.then(run, run)
-    tail = next
-    return next
+    return queue.run(run)
   },
 
   clear: () => port.clear(),
@@ -258,13 +255,7 @@ export function createWorkspaceStore(port: StoragePort, fts?: FtsCommitSource, h
      */
     backup: async () => (port.backup ? port.backup() : null),
     settle: async () => {
-      // 等到队列静止，而不是等调用时刻的那一截：刚启动的批次可能在微任务里才进队列
-      // （装配层 `Promise.resolve().then(persist)`），快照式 settle 会先返回、批次随后被卸载杀掉。
-      let t: Promise<unknown>
-      do {
-        t = tail
-        await t
-      } while (t !== tail)
+      await queue.settle()
       await port.settle()
     },
   }
