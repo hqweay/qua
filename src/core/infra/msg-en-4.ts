@@ -322,7 +322,6 @@ export const EN4 = {
   'ui.asset.referenceLocal': 'Reference local media',
   'ui.asset.referenceLocalUnsupported': 'Referencing local files is desktop-only',
   'ui.asset.referencePickFailed': 'Could not reference this file',
-  'ui.asset.videoCopyUnsupported': 'Reference local media for video; copying into the library is not open yet',
   'ui.player.backToOutline': 'Back to outline',
   'ui.player.outline': 'Outline',
   'ui.player.loading': 'Loading video',

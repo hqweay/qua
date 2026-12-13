@@ -1814,7 +1814,7 @@ await check('T5f-md 默认粘贴路由：强信号 Markdown 成树、弱信号�
   return '强信号成树、弱信号字面、首行标题、单行标题、行内渲染、纯文本强制字面、段落档随目的地、空行不落块、接管不吞标题样式、结构化 HTML 优先，路由成立'
 })
 
-await check('T5g 行内资产：选文件走隐藏 input；拖入文件被拦住（不产生裸 <img>）', async () => {
+await check('T5g 行内资产：选文件走隐藏 input；拖入文件落点入库（不产生裸 <img>）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.invoke('core.page.open', { pageId: window.__qua.pages()[0].id }))
   await page.waitForTimeout(300)
@@ -1844,30 +1844,33 @@ await check('T5g 行内资产：选文件走隐藏 input；拖入文件被拦住
   assert(picked.labels.includes('选中的图.png'), `选文件应插一枚带文件名的资产：${JSON.stringify(picked.labels)}`)
   assert(picked.assets.rows >= 2, `选文件也要真的入库：${JSON.stringify(picked.assets)}`)
 
-  // ② 拖入文件：拦住、给文案、**不产生裸 <img>**
-  const drop = await page.evaluate(async () => {
+  // ② 拖入文件：落鼠标行真的入库（与粘贴同一条路），且**不产生裸 <img>**
+  // 用与 ① 不同的字节：同一份字节会被内容去重，资产行数不会变（那不是失败，是去重）
+  const dropB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII='
+  const dropBefore = await page.evaluate((b64inner) => {
+    const bytes = Uint8Array.from(atob(b64inner), (c) => c.charCodeAt(0))
     const dt = new DataTransfer()
-    dt.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], '拖入.png', { type: 'image/png' }))
+    dt.items.add(new File([bytes], '拖入.png', { type: 'image/png' }))
     const tx = document.querySelector('#editor .tx')
     const before = document.querySelectorAll('#editor img').length
+    const rowsBefore = window.__qua.snapshot().assets.rows
     const prevented = !tx.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
-    await new Promise((r) => setTimeout(r, 200))
-    return {
-      prevented,
-      before,
-      after: document.querySelectorAll('#editor img').length,
-      // 裸 <img> 判据：DOM 里没有 data-atom-id 祖先的 img
-      naked: [...document.querySelectorAll('#editor img')].filter((i) => !i.closest('[data-atom-id]')).length,
-      toast: document.querySelector('.toast')?.textContent ?? '',
-    }
-  })
-  assert(drop.prevented, '拖入 Files 必须 preventDefault（否则浏览器会塞裸 <img>）')
-  assert(drop.after === drop.before, `拖入不该产生新的 <img>：${JSON.stringify(drop)}`)
-  assert(drop.naked === 0, `DOM 里不该有裸 <img>（没有 data-atom-id 祖先）：${JSON.stringify(drop)}`)
-  assert(drop.toast.includes('暂不支持'), `拖入应给一句明确的话：${drop.toast}`)
+    return { prevented, before, rowsBefore }
+  }, dropB64)
+  assert(dropBefore.prevented, '拖入 Files 必须 preventDefault（否则浏览器会塞裸 <img>）')
+  await page.waitForFunction((n) => window.__qua.snapshot().assets.rows > n, dropBefore.rowsBefore, { timeout: 5000 })
+  const drop = await page.evaluate((before) => ({
+    after: document.querySelectorAll('#editor img').length,
+    // 裸 <img> 判据：DOM 里没有 data-atom-id 祖先的 img（块级图片在 .blk 里算正当露面，不算裸）
+    naked: [...document.querySelectorAll('#editor img')].filter((i) => !i.closest('[data-atom-id]') && !i.closest('.blk')).length,
+    labels: window.__qua.atoms().filter((a) => a.kind === 'asset').map((a) => a.rawLabel),
+  }), dropBefore.before)
+  // 图片计数受虚拟化摆布（落点行可能不在视口），入库存证看模型：原子标签在场 + 行数已涨（上面 waitForFunction）
+  assert(drop.labels.includes('拖入.png'), `拖入应插一枚带文件名的资产原子：${JSON.stringify(drop)}`)
+  assert(drop.naked === 0, `拖入不该产生裸 <img>：${JSON.stringify(drop)}`)
 
   await ctx.close()
-  return `选文件 ⇒ ${picked.labels.length} 枚资产（库 ${picked.assets.rows} 条）；拖入被拦（裸 img ${drop.naked} 个）`
+  return `选文件 ⇒ ${picked.labels.length} 枚资产（库 ${picked.assets.rows} 条）；拖入落点入库（裸 img ${drop.naked} 个）`
 })
 
 await check('T5h 行内资产：关掉重开，图还在（workspace ＋ IndexedDB 一起恢复）；只清 IDB ⇒ missing', async () => {

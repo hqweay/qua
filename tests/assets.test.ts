@@ -16,8 +16,9 @@ import {
   extOf,
   isAssetHash,
   isSupportedImageMime,
-  MAX_BOOK_BYTES,
+  MAX_FILE_BYTES,
   MAX_IMAGE_BYTES,
+  mimeOfExt,
   MAX_IMAGE_PIXELS,
   sha256Hex,
   sniffAssetMime,
@@ -155,7 +156,7 @@ test('种子样本书：hash 是那份 EPUB 字节的 hash，嗅探认得是书�
   const b = seedBookBytes()
   assert.equal(await sha256Hex(b), SEED_BOOK_HASH)
   assert.equal(sniffBookMime(b), 'application/epub+zip')
-  assert.ok(b.byteLength <= MAX_BOOK_BYTES)
+  assert.ok(b.byteLength <= MAX_FILE_BYTES)
   assert.ok(SEED_BOOK_HASH_VALID)
 })
 
@@ -211,5 +212,14 @@ test('资产的统一嗅探：图片仍先命中；书的两种都过同一个�
 test('落盘后缀按 mime 投影：PDF／EPUB 不再是 `bin`（Finder 要能预览）', () => {
   assert.equal(extOf('application/pdf'), 'pdf')
   assert.equal(extOf('application/epub+zip'), 'epub')
-  assert.ok(MAX_BOOK_BYTES > MAX_IMAGE_BYTES)
+  assert.ok(MAX_FILE_BYTES > MAX_IMAGE_BYTES)
+})
+
+test('任意文件的后缀双向投影：mime→ext 与 ext→mime 对常见类型互为逆（嗅探兜底用）', () => {
+  assert.equal(extOf('application/zip'), 'zip')
+  assert.equal(mimeOfExt('报告.DOCX'), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+  assert.equal(extOf(mimeOfExt('a.docx')!), 'docx')
+  assert.equal(mimeOfExt('song.mp3'), 'audio/mpeg')
+  assert.equal(mimeOfExt('noext'), null)
+  assert.equal(mimeOfExt('x.unknown'), null)
 })

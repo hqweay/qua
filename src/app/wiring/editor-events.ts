@@ -958,8 +958,13 @@ function viewEvents(
     onPasteImage: async (files, point) => {
       await getApp().insertAssetBlobs(files, point ?? undefined)
     },
-    /** 拖入文件：v1 不做，但必须给一句明确的话（而不是「拖进来什么都没发生」） */
-    onDropFilesRejected: () => getApp().toast(t('ui.asset.dropUnsupported'), 'warn'),
+    /**
+     * 拖入文件：与粘贴图片共用 `insertAssetBlobs`（落点由事件层松手时捕获）。
+     * 没接这条路的编辑器才走 `onDropFilesRejected` 的未支持文案（见视图层）。
+     */
+    onDropFiles: async (files, point) => {
+      await getApp().insertAssetBlobs(files, point ?? undefined)
+    },
     /**
      * **正文里的露面身体**（镜像／投影）：同一套分派在正文、挂载区、侧槽里都走这里
      * （实例缓存见上方 `embedBodyCache`——身体跨行重画活下来）。

@@ -2,18 +2,19 @@
  * **资产入库与选文件**：字节入库的公共段（正文粘贴／选文件／属性值选文件共用）＋
  * 资产地址变化的重画订阅 ＋ 外链交给系统浏览器。
  *
- * 「哪种文件能进这个库」只该有一个答案——校验（嗅 MIME／上限／allowlist）在入库
- * **之前**：先入库再校验等于让不合格的字节占了地方，而 v1 没有 GC。
+ * 「大小上限」只该有一个答案——校验（嗅 MIME／上限）在入库**之前**：先入库再校验等于
+ * 让不合格的字节占了地方，而 v1 没有 GC。类型不再设准入白名单：嗅探只决定身体种类与
+ * 上限档，嗅不到的按任意文件收（文件 chip），任意大文件走流式路径入库。
  * 失败一律走 toast，不静默：用户刚按了粘贴/选了文件，「什么都没发生」是最糟的反馈。
  */
 import { checkExternalUrl, rejectText } from '../../core/relations/link.ts'
 import {
   BOOK_MIME_ALLOWLIST,
   IMAGE_MIME_ALLOWLIST,
-  MAX_BOOK_BYTES,
+  MAX_FILE_BYTES,
   MAX_IMAGE_BYTES,
   isBookMime,
-  isVideoMime,
+  isImageMime,
   sniffAssetMime,
   type AssetMeta,
 } from '../../core/infra/assets.ts'
@@ -92,21 +93,15 @@ export function setupAssets(deps: AssetsDeps) {
     }
     try {
       /**
-       * 按**字节**认类型、再按类判上限：一处判据供所有入口（粘贴／选文件／将来的拖入）。
+       * 按**字节**认类型、再按类判上限：一处判据供所有入口（粘贴／拖入／选文件）。
+       * 嗅探不再是准入闸——认得出的决定身体与上限档，认不出的按任意文件收（上限同书档），
+       * 身体走文件 chip；类型认错在这里不驱动渲染（渲染只认入库时嗅出的 mime）。
        * 先判大小再嗅探会让「这本书 300 MB」只报「太大」而不说它是不是书——顺序反过来，
        * 用户拿到的是「PDF 上限 200 MB」这一句有意义的话。
        */
       const head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer())
       const sniffed = sniffAssetMime(head)
-      if (!sniffed) {
-        deps.toast(t('ui.asset.unsupported'), 'warn')
-        return null
-      }
-      if (isVideoMime(sniffed)) {
-        deps.toast(t('ui.asset.videoCopyUnsupported'), 'warn')
-        return null
-      }
-      const limit = isBookMime(sniffed) ? MAX_BOOK_BYTES : MAX_IMAGE_BYTES
+      const limit = sniffed !== null && isImageMime(sniffed) ? MAX_IMAGE_BYTES : MAX_FILE_BYTES
       if (blob.size > limit) {
         deps.toast(t('ui.asset.tooLarge', { mb: String(Math.round(limit / (1024 * 1024))) }), 'warn')
         return null
@@ -116,7 +111,7 @@ export function setupAssets(deps: AssetsDeps) {
        * **书名的唯一来源是“加入时的这本书”**：EPUB 读 OPF，PDF 交给调用方的文件名兜底。
        * 提取失败/超限不阻塞入库；块的行才是最终名字（作者可改），这里只提供初始值。
        */
-      const title = isBookMime(sniffed) ? await bookTitleOfBlob(blob, sniffed) : ''
+      const title = sniffed !== null && isBookMime(sniffed) ? await bookTitleOfBlob(blob, sniffed) : ''
       const enriched = title !== '' ? { ...meta, title } : meta
       // 入库成功 ⇒ 立刻登记：正文 run 与属性值这一格的首帧都能画出图／书卡
       primeAsset(enriched)
@@ -193,16 +188,17 @@ export function setupAssets(deps: AssetsDeps) {
   }
 
   /**
-   * **选资产文件的唯一入口**（图片与书共用）：临时 `<input type=file>`，用完即摘。
+   * **选资产文件的唯一入口**：临时 `<input type=file>`，用完即摘。
    *
    * 为什么临时建而不是常驻一个：这个元素只在这一刻有意义，常驻会让 `index.html`
    * 多一个谁都不认识的空控件。两条去处（正文插入／属性值）只差拿到文件之后做什么，
-   * accept 白名单不能分家。
+   * 校验与上限由 `putAssetBlob` 一处回答；accept 只是对话框的默认过滤：「插入图片」
+   * 是图片语义就收窄到图与书，属性值是任意文件就放开（用户仍可切所有文件）。
    */
-  function openAssetFileInput(onFile: (file: File) => void): void {
+  function openAssetFileInput(onFile: (file: File) => void, anyFile = false): void {
     const input = document.createElement('input')
     input.type = 'file'
-    input.accept = [...IMAGE_MIME_ALLOWLIST, ...BOOK_MIME_ALLOWLIST].join(',')
+    input.accept = anyFile ? '' : [...IMAGE_MIME_ALLOWLIST, ...BOOK_MIME_ALLOWLIST].join(',')
     input.addEventListener('change', () => {
       const file = input.files?.[0]
       input.remove()
@@ -219,7 +215,7 @@ export function setupAssets(deps: AssetsDeps) {
       void putAssetBlob(file).then((meta) => {
         if (meta) onPick(meta.hash)
       })
-    })
+    }, true)
   }
 
   /**

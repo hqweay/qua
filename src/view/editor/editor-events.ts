@@ -226,6 +226,8 @@ export interface EditorBridge {
    * 会把图插到用户后来移到的地方。
    */
   onPasteImage: (files: File[], point: { blockId: string; offset: number } | null) => Promise<void>
+  /** 拖入文件：与粘贴同一条入库路，落点是鼠标所在行（松手前捕获，入库是异步的） */
+  onDropFiles?: (files: File[], point: { blockId: string; offset: number } | null) => Promise<void>
   /** 复制事件报告「复制了哪几块、那段文本是什么」（给同会话的「粘贴为…」用） */
   onCopy?: (ids: readonly string[], text: string) => void
   /** 标签引用落地：一段来自 paste 事件，一段来自拖拽落点，共用同一写入口 */
@@ -1048,11 +1050,13 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     br.insertPlainText(target.blockId, target.offset, text, target.cut, cand.inline)
   })
 
-  /* ── 拖入文件：v1 明确不做，但**必须拦住原生注入** ── */
+  /* ── 拖入文件：与粘贴同一条入库路；**必须拦住原生注入** ── */
   /**
    * contenteditable 会把拖进来的 `<img>` 直接塞进 DOM，而它没有 `data-atom-id`
    * —— `readRuns` 读不到，重渲染就消失；同时「拖进来一张图」看起来像成功了。
-   * ⇒ 对 `Files` 一律 `preventDefault`，并让装配层给一句「暂不支持」。
+   * ⇒ 对 `Files` 一律 `preventDefault`，文件交给装配层走 `insertAssetBlobs`
+   * （与粘贴同一条校验→入库→插 run 的路）；没接这条路的编辑器才退回「暂不支持」文案。
+   * 落点在下面 `rowAtY` 定义处捕获（松手那一刻的鼠标行），见 `dropPointOf`。
    */
   const filesOnly = (e: DragEvent): boolean =>
     Array.from(e.dataTransfer?.types ?? []).includes('Files')
@@ -1060,13 +1064,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     if (!filesOnly(e)) return
     e.preventDefault()
     e.stopPropagation()
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'
-  })
-  on(c, 'drop', (e: DragEvent) => {
-    if (!filesOnly(e)) return
-    e.preventDefault()
-    e.stopPropagation()
-    br.onDropFilesRejected?.()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = br.onDropFiles ? 'copy' : 'none'
   })
 
   /** 指针 → 可见行的唯一入口；DOM 只提供几何，身份/可写性读模型。 */
@@ -1077,6 +1075,31 @@ export function bindEditorEvents(br: EditorBridge): () => void {
   }
   const rowAtY = (y: number) => rowHitByY(rowHost, y)
   const rowOfId = (id: string) => rowHitById(rowHost, id)
+
+  /**
+   * **拖放落点**：鼠标所在行（与点字的行定位同一份 `rowHitByY`），行内偏移取
+   * `offsetAtPoint`；命中不到行、或命中只读行时退回当前光标（`caretPoint`）。
+   * 落点先捕获再交装配层——入库是异步的，回来时鼠标早已松开。
+   */
+  const dropPointOf = (e: DragEvent): { blockId: string; offset: number } | null => {
+    const hit = rowAtY(e.clientY)
+    if (!hit) return br.caretPoint()
+    const tx = hit.el.querySelector<HTMLElement>(':scope > .tx')
+    if (!tx || !tx.isContentEditable || tx.closest('[data-readonly]')) return br.caretPoint()
+    return { blockId: hit.id, offset: offsetAtPoint(tx, e.clientX, e.clientY) ?? 0 }
+  }
+  on(c, 'drop', (e: DragEvent) => {
+    if (!filesOnly(e)) return
+    e.preventDefault()
+    e.stopPropagation()
+    const files = Array.from(e.dataTransfer?.files ?? [])
+    if (files.length === 0) return
+    if (br.onDropFiles) {
+      void br.onDropFiles(files, dropPointOf(e))
+      return
+    }
+    br.onDropFilesRejected?.()
+  })
 
   /**
    * **行外空白按下**：光标当场落到纵向对应行（与点字同节奏），不等 click 松开。

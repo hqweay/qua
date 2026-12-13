@@ -24,7 +24,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { open as openFile, realpath, stat, access } from 'node:fs/promises'
 import { constants as fsConstants } from 'node:fs'
 import { t } from '../../src/core/infra/msg.ts'
-import { sniffAssetMime } from '../../src/core/infra/assets.ts'
+import { mimeOfExt, sniffAssetMime } from '../../src/core/infra/assets.ts'
 import { isSafeAssetRelPath } from '../../src/core/infra/safe-path.ts'
 import {
   fileStateOfError,
@@ -272,8 +272,11 @@ export async function registerExternalFile(filePath: string): Promise<ExternalPi
   } catch {
     return { status: 'error', code: 'io' }
   }
-  const mime = head ? sniffAssetMime(head) : null
-  if (!mime) return { status: 'error', code: 'unsupported' }
+  /**
+   * 类型识别不是准入闸：嗅得出走嗅出的，嗅不出的信后缀、再兜底 octet-stream——
+   * 身体分派只认三种能力，其余一律文件 chip，mime 认错不驱动任何渲染。
+   */
+  const mime = (head ? sniffAssetMime(head) : null) ?? mimeOfExt(basename(realFile)) ?? 'application/octet-stream'
 
   let root: ExternalRootRecord
   try {

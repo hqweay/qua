@@ -2337,7 +2337,6 @@ export const MSG = {
   'ui.asset.referenceLocal': '引用本机媒体',
   'ui.asset.referenceLocalUnsupported': '桌面版才能引用本机文件',
   'ui.asset.referencePickFailed': '没能引用这个文件',
-  'ui.asset.videoCopyUnsupported': '视频请用「引用本机媒体」；复制进库暂未开放',
   'ui.player.backToOutline': '回大纲',
   'ui.player.outline': '大纲',
   'ui.player.loading': '正在载入视频',
