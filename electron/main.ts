@@ -837,7 +837,7 @@ ipcMain.handle('qua:library/pick-open', async () => {
   return { status: 'failed' }
 })
 
-/** 「新建库…」：只给名字，固定根下建 `repos/<random id>`；外部目录走「加入已有库…」 */
+/** 「新建库…」：只给名字，固定根下建 `repos/<名字 slug>-<id 尾缀>`；外部目录走「加入已有库…」 */
 ipcMain.handle('qua:library/create-new', (_e, name: unknown) => {
   if (typeof name !== 'string') return { status: 'failed', reason: 'bad-args' }
   const trimmed = name.trim()
@@ -1056,6 +1056,8 @@ function failureText(f: OpenFailure): string {
       return t('library.fail.corrupt')
     case 'migrate-failed':
       return t('library.fail.migrateFailed', { detail: f.detail })
+    case 'path-too-deep':
+      return t('library.fail.pathTooDeep')
     case 'io':
       return t('library.fail.io', { detail: f.detail })
   }
@@ -1293,7 +1295,7 @@ function runPendingRestores(): void {
  * 一个库都没有时自动建**帮助库**（固定 id）——第一次启动就有一个可编辑的演示库，
  * 随后靠左槽的库卡切库，不再弹原生选库对话框。
  *
- * 固定 id：自检能对着 `repos/<id>` 核对，不靠随机回读；
+ * 固定 id：自检能对着注册表里该条目的 `path` 核对，不靠随机回读；
  * 老用户在 `app.json` 里已有库时完全不走这里。
  */
 function bootLibraries(): void {

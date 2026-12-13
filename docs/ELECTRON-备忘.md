@@ -310,7 +310,7 @@ FATAL:content/browser/gpu/gpu_data_manager_impl_private.cc:417] GPU process isn'
 
 `<userData>/{kb,logs,cache,plugins,backups,tmp}/`（全英文小写）＋ 两份 README：
 - `<userData>/README.md` 说明六个目录各自放什么，以及目录外的 `window-state.json`／钥匙串／诊断目录；
-- `<userData>/kb/README.md` 说明**库本体不在 userData 下**：每个库是「文稿/Qua/repos/<库 id>/」
+- `<userData>/kb/README.md` 说明**库本体不在 userData 下**：每个库是「文稿/Qua/repos/」下按库名命名的目录
   （`library.json` ＋ `qua.db` ＋ `assets/` ＋ `backups/`），只有设备偏好留在
   `<userData>/Local Storage/leveldb/` 的 `qua.device` 键里。
 
@@ -535,7 +535,7 @@ pnpm check:bundle         # 4/4（验打出来的 相.app）
 ```
 Qua/
 ├── app.json          # 库列表 ＋ device_id；原子写（临时文件＋rename）
-└── repos/<libraryId>/
+└── repos/<库名 slug>-<id 尾缀>/
     ├── library.json  # { kind:'qua-library', format:1, id } —— 身份权威
     ├── qua.db        # SQLite（WAL）；块拆成行；PRAGMA user_version 是唯一 schema 版本
     ├── assets/       # <hash前2>/<hash>.<ext> —— 一图一行一文件（元信息在 qua.db 的 assets 表）

@@ -68,7 +68,7 @@ export function writeFileAtomic(file: string, content: string): void {
   }
 }
 
-/** 扫 `repos/<id>/library.json` 重建默认库列表（坏注册表时的救援路径） */
+/** 扫 `repos/` 下每个子目录的 `library.json` 重建默认库列表（坏注册表时的救援路径） */
 function recoverFromRepos(reposDir: string): LibraryEntry[] {
   if (!existsSync(reposDir)) return []
   const out: LibraryEntry[] = []
@@ -173,7 +173,7 @@ export function findLibrary(registry: AppRegistry, id: string): LibraryEntry | u
   return registry.libraries.find((l) => l.id === id)
 }
 
-/** 默认库的目录（`repos/<id>`）；外部库用条目自己的 `path` */
+/** 库目录：条目自己的 `path`；老条目缺省时派生默认库的 `repos/<id>` */
 export function libraryDir(io: RegistryIo, entry: LibraryEntry): string {
   return entry.path ?? join(io.reposDir, entry.id)
 }

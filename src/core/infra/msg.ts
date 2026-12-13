@@ -312,6 +312,8 @@ export const MSG = {
   'ui.library.pickTitle': '加入已有库：选库文件夹',
   'ui.library.pickButton': '加入这个库',
   'ui.library.manage': '库操作',
+  'ui.library.pathTooDeepHint': '位置太深，图片和书可能放不下',
+  'ui.library.pathTightHint': '位置有点深，将来备份时可能放不下',
   'library.helpName': '帮助库',
   /* ---------------------------------------------------------------- 属性区 */
   /*
@@ -2539,6 +2541,7 @@ export const MSG = {
   'library.fail.tooNew': '这个库是更新的版本写的（schema v{version}），请用新版打开',
   'library.fail.corrupt': '这个库的版本号坏了，无法判断能不能读',
   'library.fail.migrateFailed': '这个库升级失败，已保留原样：{detail}',
+  'library.fail.pathTooDeep': '这个位置太深了，图片和书放不下。请选一个浅一点的文件夹',
   'library.fail.io': '打不开这个目录：{detail}',
   /* 启动参数 `--restore-backup=` 的失败提示（恢复是破坏性动作，失败必须说出来） */
   'library.restoreFailedTitle': '恢复失败',

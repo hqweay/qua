@@ -1832,8 +1832,9 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
   const listedB = await first.page.evaluate(() => window.qua.libraryList())
   assert(listedB?.libraries?.some((l) => l.id === LIB_B_ID && l.name === '库 B'),
     `新建库应落注册表：${JSON.stringify(listedB?.libraries)}`)
-  assert(existsSync(join(first.dir, 'qua-data', 'repos', LIB_B_ID)),
-    `新建库应落在固定数据根的 repos/<id> 下：${LIB_B_ID}`)
+  const LIB_B_PATH = listedB?.libraries?.find((l) => l.id === LIB_B_ID)?.path
+  assert(typeof LIB_B_PATH === 'string' && existsSync(LIB_B_PATH) && LIB_B_PATH.split('/').pop().startsWith('库-B-'),
+    `新建库应落在固定数据根下、目录名带库名 slug：${LIB_B_PATH}`)
 
   await first.page.bringToFront()
   await first.page.evaluate(() => window.dispatchEvent(new Event('focus')))
@@ -1910,9 +1911,11 @@ await check('E13b 库目录找回：注册表里的路径失效时，按 manifes
     throw new Error('关闭库 B 后窗口没有减少')
   })()
 
-  // 模拟用户把库目录改名/搬走：注册表里的 repos/<id> 不存在，但同 id 的副本还在 repos/ 下
+  // 模拟用户把库目录改名/搬走：注册表里的目录不存在，但同 id 的副本还在 repos/ 下
   const renamed = join(data, 'repos', '改名副本')
-  renameSync(join(data, 'repos', LIB_B_ID), renamed)
+  const libBPath = (await first.page.evaluate(() => window.qua.libraryList()))?.libraries?.find((l) => l.id === LIB_B_ID)?.path
+  assert(typeof libBPath === 'string' && libBPath !== '', `注册表应给出库 B 的目录：${libBPath}`)
+  renameSync(libBPath, renamed)
 
   await first.page.bringToFront()
   await first.page.evaluate(() => window.dispatchEvent(new Event('focus')))

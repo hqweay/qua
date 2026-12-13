@@ -132,7 +132,7 @@ test('upsertLibrary / removeLibrary / markOpened：同 id 只留一条；移除�
   assert.equal(reg.libraries.length, 1)
 })
 
-test('libraryDir：默认库住 repos/<id>，外部库用自己的 path', () => {
+test('libraryDir：无 path 的老条目派生 repos/<id>，外部库用自己的 path', () => {
   const io = tmpRoot()
   const id = libraryId()
   assert.equal(libraryDir(io, { id, name: 'A' }), join(io.reposDir, id))

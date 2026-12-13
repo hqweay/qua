@@ -101,6 +101,8 @@ export type OpenFailure =
   | { reason: 'corrupt'; dir: string; version: number }
   /** 迁移失败：主库已回滚到旧版本，可只读打开 */
   | { reason: 'migrate-failed'; dir: string; detail: string }
+  /** 目录太深：最深的资产文件放不下（在建库/登记之前拒绝，不产生半成品） */
+  | { reason: 'path-too-deep'; dir: string }
   /** 权限 / 磁盘：明确报错，不静默换目录 */
   | { reason: 'io'; dir: string; detail: string }
 

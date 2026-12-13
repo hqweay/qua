@@ -381,6 +381,103 @@ export function isLogicalLibraryId(v: unknown): v is string {
   return typeof v === 'string' && HEX32.test(v)
 }
 
+/* ------------------------------------------------------------ 目录名与路径容量 */
+
+/**
+ * 资产文件名的最长后缀（`extOf` 的投影：webp/avif/epub/webm 都是 4）。
+ * 路径容量按它算最坏情况；`extOf` 新增更长后缀时，路径测试会红。
+ */
+export const ASSET_EXT_MAX_LEN = 4
+
+/** 最深后缀的长度：`/<assets目录>/<2 位桶>/<64 位 hash>.<最长后缀>`（全 ASCII，字符数即字节数） */
+export const LIBRARY_PATH_SUFFIX_LEN =
+  1 + ASSETS_DIR.length + 1 + 2 + 1 + 64 + 1 + ASSET_EXT_MAX_LEN
+
+/**
+ * 「紧」区的宽度：还装得下，但经不起一次「拷进备份文件夹」。
+ * 一层包装目录名的典型长度；取错的后果只是提示档位错位（软后果），不会误拦创建。
+ */
+export const PATH_WRAP_MARGIN = 32
+
+export type PathZone = 'ok' | 'tight' | 'too-deep'
+
+export interface PathAssessment {
+  zone: PathZone
+  /** 库目录全路径 + 最深资产后缀，按平台单位量（见 measurePathLen） */
+  used: number
+  limit: number
+  margin: number
+}
+
+function utf8Len(s: string): number {
+  let n = 0
+  for (const ch of s) {
+    const cp = ch.codePointAt(0) ?? 0
+    n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4
+  }
+  return n
+}
+
+/**
+ * 路径长度的**平台单位**：Windows 按 UTF-16 码元（与 JS `.length` 同口径，260 上限可直接比），
+ * 其余按 UTF-8 字节（macOS/Linux 的 PATH_MAX 口径）。同一个中文字符在两边量出的数不同，
+ * 这是两种文件系统的事实，不是换算偏好。
+ */
+function measurePathLen(path: string, platform: string): number {
+  return platform === 'win32' ? path.length : utf8Len(path)
+}
+
+function defaultPathLimit(platform: string): number {
+  if (platform === 'win32') return 260
+  if (platform === 'darwin') return 1024
+  return 4096
+}
+
+/**
+ * 一个库目录**放不放得下最深的那份资产**——路径容量的唯一判据，创建/加入/列表三处共用。
+ * 只看目录全长 + 固定后缀：资产是最深的一类文件（快照与 wal 都比它浅），它不爆、其余必不爆。
+ * `limitOverride` 只给测试注入别的平台上限，生产不传。
+ */
+export function assessLibraryPath(dir: string, platform: string, limitOverride?: number): PathAssessment {
+  const clean = dir.replace(/[\\/]+$/, '')
+  const limit = limitOverride ?? defaultPathLimit(platform)
+  const used = measurePathLen(clean, platform) + LIBRARY_PATH_SUFFIX_LEN
+  const margin = limit - used
+  return { zone: margin < 0 ? 'too-deep' : margin < PATH_WRAP_MARGIN ? 'tight' : 'ok', used, limit, margin }
+}
+
+/** 目录名里可读部分的长度上限（**字节**）：中文名 3 字节一字，按字符截断会在字节口径下超界 */
+export const LIBRARY_DIR_SLUG_MAX_BYTES = 24
+
+/**
+ * 新建库的**目录名**：出生时的人话名 + id 尾缀。
+ *
+ * 为什么是这个形状：目录名有两位读者——应用要唯一（id 尾缀），人在应用外打开文件夹时要能认出
+ * 是哪个库（人话名）。只用 id 是把后一位读者丢了。
+ *
+ * ⚠️ **改名不改目录**（登记的代价）：slug 只在创建时算一次，之后 `entry.path` 是 placement 的记录。
+ *    让改名跟随目录，要动的是「已打开的会话指向哪」整条链，不值得为一个名字付这个价。
+ */
+export function libraryDirName(name: string, id: string, suffixLen = 6): string {
+  let slug = name
+    .trim()
+    .replace(/[\s\/\\:*?"<>|\u0000-\u001f\u007f]+/g, '-')
+    .replace(/^[-.]+/, '')
+    .replace(/[-.]+$/, '')
+  // 字节截断不切断多字节字符
+  let bytes = 0
+  let cut = ''
+  for (const ch of slug) {
+    const b = utf8Len(ch)
+    if (bytes + b > LIBRARY_DIR_SLUG_MAX_BYTES) break
+    bytes += b
+    cut += ch
+  }
+  slug = cut.replace(/[-.]+$/, '')
+  if (slug === '') slug = 'library'
+  return `${slug}-${id.slice(-suffixLen)}`
+}
+
 /* ------------------------------------------------------------ library.json */
 
 export interface LibraryManifest {
@@ -422,12 +519,17 @@ export function serializeManifest(id: string): string {
 
 /* ------------------------------------------------------------ app.json 注册表 */
 
-/** 一条库记录。`path` 缺省 ＝ 默认库（住在 `repos/<id>`）；有 `path` ＝ 用户选的外部目录。 */
+/** 一条库记录。`path` 缺省 ＝ 老默认库（派生住在 `repos/<id>`）；有 `path` ＝ 库的实际位置（新建库一律写入） */
 export interface LibraryEntry {
   id: string
   name: string
-  /** 外部库的绝对路径。默认库不写这一格（相对 `repos/<id>`，库根搬走也跟着走） */
+  /** 库目录的绝对路径。老条目可缺省（派生 `repos/<id>`） */
   path?: string
+  /**
+   * 本机路径深度档：只由主进程在库列表回复里现算再贴上，**不落盘**——
+   * 落盘了就是一份会过期的第二答案（路径在注册表外被搬走时它先说谎）。
+   */
+  pathZone?: PathZone
   lastOpenedAt?: number
 }
 
@@ -542,6 +644,10 @@ export function libraryEntriesOf(raw: unknown): LibraryEntry[] {
     if ('path' in item && typeof item.path === 'string' && item.path !== '') entry.path = item.path
     if ('lastOpenedAt' in item && typeof item.lastOpenedAt === 'number' && Number.isFinite(item.lastOpenedAt)) {
       entry.lastOpenedAt = item.lastOpenedAt
+    }
+    // 只收需要提示的两档；`ok` 不留格（没有信号就是没有信号），坏值当缺席
+    if ('pathZone' in item && (item.pathZone === 'tight' || item.pathZone === 'too-deep')) {
+      entry.pathZone = item.pathZone
     }
     out.push(entry)
   }

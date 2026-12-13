@@ -1309,7 +1309,7 @@ function addExistingLibrary(done: () => void): void {
   })()
 }
 
-/** 库卡末尾的「新建库…」：只问名字，主进程建在固定数据根的 `repos/<id>` 下 */
+/** 库卡末尾的「新建库…」：只问名字，主进程建在固定数据根的 `repos/<名字 slug>-<id 尾缀>` 下 */
 function createNewLibrary(anchor: DOMRect, done: () => void): void {
   layers.openPopover(
     (box) =>

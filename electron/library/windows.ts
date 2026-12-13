@@ -21,7 +21,7 @@
  */
 import { BrowserWindow, app, ipcMain, shell, type WebContents } from 'electron'
 import { DatabaseSync } from 'node:sqlite'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { SyncService } from '../sync/service.ts'
 import type { Transport } from '../net/transport.ts'
@@ -51,6 +51,8 @@ import {
   DB_FILE,
   DB_SCHEMA_VERSION,
   MANIFEST_FILE,
+  assessLibraryPath,
+  libraryDirName,
   parseManifest,
   isLogicalLibraryId,
   type LibraryEntry,
@@ -338,7 +340,19 @@ export class LibraryManager {
     restoreName?: string,
   ): { status: 'ok'; window: BrowserWindow } | { status: 'failed'; failure: OpenFailure } {
     const loaded = loadRegistry(this.deps.io)
-    const dir = parentDir ?? join(this.deps.io.reposDir, id)
+    let dir = parentDir ?? join(this.deps.io.reposDir, libraryDirName(name, id))
+    if (!parentDir) {
+      // 同名 + 同尾缀撞目录：确定性地延长尾缀（不换随机源），全长仍撞才算失败
+      for (const suffixLen of [8, 12, 16, 32]) {
+        if (!existsSync(dir)) break
+        dir = join(this.deps.io.reposDir, libraryDirName(name, id, suffixLen))
+      }
+      if (existsSync(dir)) return { status: 'failed', failure: { reason: 'io', dir, detail: 'library dir already exists' } }
+    }
+    // 容量在初始化之前验：太深的目录不许撒 manifest/db 进去再在导入资产时才爆
+    if (assessLibraryPath(dir, process.platform).zone === 'too-deep') {
+      return { status: 'failed', failure: { reason: 'path-too-deep', dir } }
+    }
     const opened = openSession(dir, { expectId: id, deviceId: loaded.registry.deviceId })
     if (opened.status === 'failed') return { status: 'failed', failure: opened.failure }
 
@@ -352,7 +366,8 @@ export class LibraryManager {
         return { status: 'failed', failure: { reason: 'io', dir, detail: 'restore marker' } }
       }
     }
-    const entry: LibraryEntry = parentDir ? { id, name, path: parentDir } : { id, name }
+    // 新建库一律显式存 path：默认库与外部库从此是同一种形状（placement 是记录，不是派生）
+    const entry: LibraryEntry = { id, name, path: dir }
     const next = markOpened(
       { ...loaded.registry, libraries: [...loaded.registry.libraries.filter((l) => l.id !== id), entry] },
       id,
@@ -427,6 +442,11 @@ export class LibraryManager {
       return { status: 'failed', failure: { reason: 'bad-manifest', dir, detail: parsed.reason } }
     }
     const id = parsed.manifest.id
+    // 登记之前验容量：太深则不登记、不改注册表（目录本身一字不动，搬浅之后可再加入）。
+    // 已登记库的「路径修复」也走这里——目标位置太深时同样拒绝，不把条目修进死胡同。
+    if (assessLibraryPath(dir, process.platform).zone === 'too-deep') {
+      return { status: 'failed', failure: { reason: 'path-too-deep', dir } }
+    }
     const loaded = loadRegistry(this.deps.io)
     const known = loaded.registry.libraries.find((l) => l.id === id)
     if (known) {
@@ -1514,7 +1534,11 @@ export class LibraryManager {
         status: 'ok',
         deviceId: loaded.registry.deviceId,
         lastOpenedId: loaded.registry.lastOpenedId ?? null,
-        libraries: loaded.registry.libraries,
+        // pathZone 只贴在回复副本上现算：注册表对象不带它，落盘自然不带
+        libraries: loaded.registry.libraries.map((e) => ({
+          ...e,
+          pathZone: assessLibraryPath(libraryDir(this.deps.io, e), process.platform).zone,
+        })),
         dropped: loaded.dropped,
         backup: loaded.backup ?? null,
         recovered: loaded.recovered ?? 0,

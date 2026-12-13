@@ -5,7 +5,7 @@
 ```
 ~/Documents/Qua/
   app.json                 # 库列表 ＋ 这台机器的设备 id
-  repos/<库 id>/
+  repos/<库名 slug>-<id 尾缀>/
     library.json           # 库身份（kind／format／id）
     qua.db                 # 内容：块、属性、地址、露面、设置、变更流、派生索引
     qua.db-wal / -shm      # SQLite 的伴生文件

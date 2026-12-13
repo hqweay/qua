@@ -109,6 +109,14 @@ export class LibraryCard {
       main.className = 'library-main'
       main.title = lib.id === current?.id ? t('ui.library.switchCurrent') : t('ui.library.switchTo')
       if (lib.id === current?.id) main.appendChild(createIcon('check', 'sm'))
+      if (lib.pathZone === 'too-deep' || lib.pathZone === 'tight') {
+        const warn = createIcon('triangle-alert', 'sm')
+        warn.classList.add('library-path-warn')
+        const tip = document.createElementNS('http://www.w3.org/2000/svg', 'title')
+        tip.textContent = t(lib.pathZone === 'too-deep' ? 'ui.library.pathTooDeepHint' : 'ui.library.pathTightHint')
+        warn.appendChild(tip)
+        main.appendChild(warn)
+      }
       const name = document.createElement('span')
       name.className = 'library-name ui-ellipsis ui-ellipsis-grow'
       name.textContent = lib.name

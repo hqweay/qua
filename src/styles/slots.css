@@ -873,6 +873,10 @@ button.ghost.wide {
 .library-name {
   flex: 1;
 }
+.library-path-warn {
+  flex: none;
+  color: var(--ui-warn);
+}
 .library-add {
   display: flex;
   align-items: center;
