@@ -20944,6 +20944,78 @@ await check('T400 只有一枚引用的行：鼠标从原子上起选，跨行�
   return '纯引用行可从原子起选；拖到下一行得到两块块选区'
 })
 
+/**
+ * T508｜**引用后面紧跟正文时，正文起点必须可拖选**。
+ *
+ * 原子盒外那几像素曾被算进吸附带（edge 的 6px 外扩、内部的 24px 横向容差）：
+ * 原子右边距只有 2px ⇒ 正文头几个字落进「点原子」的判定，mousedown 被
+ * `preventDefault` 吞掉，拖选起不来。用户看到的就是「光标粘在引用边，选不中后面的字」。
+ * 反向：把任一处外扩加回来，这条的选区就是空。
+ */
+await check('T508 引用后紧跟正文：从正文首字起拖能选中，原子边缘仍能吸附', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const ids = await page.evaluate(() => {
+    const hex = (n) => n.toString(16).padStart(32, '0')
+    const pageId = hex(0xb50801)
+    const target = hex(0xb50802)
+    const row = hex(0xb50803)
+    const mk = (id, content, props = {}, children = []) => ({ id, content, children, created: 1, modified: 1, props })
+    window.__qua.forceForest((forest) => {
+      forest.push(mk(target, '欢迎使用相', { _aliases: ['欢迎使用相'], _lists: ['page'] }))
+      forest.push(
+        mk(pageId, '选择探针页', { _aliases: ['选择探针页'], _lists: ['page'] }, [
+          mk(row, [
+            { t: 'text', v: '222222' },
+            { id: hex(0xb50804), t: 'ref', to: target, label: '欢迎使用相' },
+            { t: 'text', v: '哈哈哈洗洗' },
+          ]),
+        ]),
+      )
+    })
+    return { page: pageId, row }
+  })
+  await page.waitForTimeout(400)
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), ids.page)
+  await page.waitForTimeout(500)
+  const pts = await page.evaluate((row) => {
+    const tx = document.querySelector(`#editor .blk[data-block-id="${row}"] .tx`)
+    const node = [...tx.childNodes].find((n) => n.nodeType === 3 && n.textContent.includes('哈哈哈'))
+    const r = document.createRange()
+    r.setStart(node, 0)
+    r.setEnd(node, 1)
+    const a = r.getBoundingClientRect()
+    r.setEnd(node, node.textContent.length)
+    const b = r.getBoundingClientRect()
+    const atom = tx.querySelector('.atom').getBoundingClientRect()
+    return {
+      a: { x: a.left + 1, y: a.top + a.height / 2 },
+      b: { x: b.right - 1, y: b.top + b.height / 2 },
+      atomRight: atom.right,
+    }
+  }, ids.row)
+  await page.mouse.move(pts.a.x, pts.a.y)
+  await page.mouse.down()
+  await page.mouse.move(pts.b.x, pts.b.y, { steps: 12 })
+  await page.mouse.up()
+  await page.waitForTimeout(150)
+  const selected = await page.evaluate(() => ({
+    text: document.getSelection()?.toString() ?? '',
+    model: window.__qua.snapshot().selection,
+  }))
+  assert(selected.text.includes('哈哈哈'), `引用后的正文要能拖选：${JSON.stringify(selected)}`)
+  assert(selected.model && selected.model.aOff < selected.model.hOff, `模型选区要覆盖正文：${JSON.stringify(selected.model)}`)
+
+  // 原子自己的右边缘仍走吸附：点 2px 内 ⇒ 光标在引用之后（不是正文 1 位）
+  await page.mouse.click(pts.atomRight - 2, pts.a.y)
+  await page.waitForTimeout(120)
+  const edge = await page.evaluate(() => window.__qua.snapshot().selection)
+  assert(edge?.aOff === 7 && edge?.hOff === 7, `原子内右缘应吸附到引用之后：${JSON.stringify(edge)}`)
+
+  await ctx.close()
+  return '引用后正文可从首字起拖选（模型 aOff→hOff）；原子右缘仍吸附在引用后'
+})
+
 await check('T401 长引用折行：点显示名末尾，光标落在引用之后（不是回到前面）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))

@@ -741,31 +741,41 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const blk = tx.closest<HTMLElement>('[data-block-id]')
     if (!blk?.dataset.blockId) return
     /**
-     * **原子边缘吸附先于一切**：吸附成功 ⇒ 光标已放好，原生放置（会吸到原子
-     * 另一侧）必须挡掉；这条缝里拖选起手也放弃——6px 带不构成拖选的起手位。
+     * **只在真的点到原子时才走吸附**：`caretAtAtomEdge`／`caretInsideAtom` 的
+     * 判定带按几何距离算，而原子后面紧跟正文时，那段文字的起点天然落进几像素带内。
+     * 按几何接管会把「点正文／从正文拖选」吞成「点原子」——光标粘在引用边，
+     * 后面的字选不中。事件目标是不是原子，是这里唯一可靠的判据：
+     *   · 目标在原子盒内（左右边缘／显示名）⇒ 吸附，原生放置会站进不可编辑区；
+     *   · 目标是正文（`.tx` 或其文本）⇒ 完全交给原生选择，不按距离抢。
      */
-    const claimed = br.caretAtAtomEdge(blk.dataset.blockId, tx, e.clientX, e.clientY)
-    if (claimed) {
-      e.preventDefault()
-      atomEdgeClaim = { runId: claimed, at: performance.now() }
-      return
-    }
-    /**
-     * 原子内部的点击：光标收到最近的原子边（原生放置会站进不可编辑的显示名里，打字从此丢）。
-     * **拖选也必须从这里能起来**：一行只有一枚引用时，原子就是这一行唯一的起选位；
-     * 原生选区起不进 `contenteditable=false` 的盒子，所以只走块选区（位移阈值在
-     * `updateMouseSelect` 里判）。单击不动 ⇒ 不起块选区，光标仍在原子边。
-     */
-    const inside = br.caretInsideAtom(blk.dataset.blockId, tx, e.clientX, e.clientY)
-    if (inside) {
-      e.preventDefault()
-      atomEdgeClaim = null
-      blockExtendClaim = null
-      // Shift+点击且块选区活着 ⇒ 收尾延伸接管（认领压掉紧随的 click 开原子）
-      if (br.beginMouseSelect(blk.dataset.blockId, e.clientX, e.clientY, e.shiftKey, true)) {
-        blockExtendClaim = { id: blk.dataset.blockId, at: performance.now() }
+    if (target.closest('[data-atom-id]')) {
+      /**
+       * **原子边缘吸附先于一切**：吸附成功 ⇒ 光标已放好，原生放置（会吸到原子
+       * 另一侧）必须挡掉；这条缝里拖选起手也放弃——6px 带不构成拖选的起手位。
+       */
+      const claimed = br.caretAtAtomEdge(blk.dataset.blockId, tx, e.clientX, e.clientY)
+      if (claimed) {
+        e.preventDefault()
+        atomEdgeClaim = { runId: claimed, at: performance.now() }
+        return
       }
-      return
+      /**
+       * 原子内部的点击：光标收到最近的原子边（原生放置会站进不可编辑的显示名里，打字从此丢）。
+       * **拖选也必须从这里能起来**：一行只有一枚引用时，原子就是这一行唯一的起选位；
+       * 原生选区起不进 `contenteditable=false` 的盒子，所以只走块选区（位移阈值在
+       * `updateMouseSelect` 里判）。单击不动 ⇒ 不起块选区，光标仍在原子边。
+       */
+      const inside = br.caretInsideAtom(blk.dataset.blockId, tx, e.clientX, e.clientY)
+      if (inside) {
+        e.preventDefault()
+        atomEdgeClaim = null
+        blockExtendClaim = null
+        // Shift+点击且块选区活着 ⇒ 收尾延伸接管（认领压掉紧随的 click 开原子）
+        if (br.beginMouseSelect(blk.dataset.blockId, e.clientX, e.clientY, e.shiftKey, true)) {
+          blockExtendClaim = { id: blk.dataset.blockId, at: performance.now() }
+        }
+        return
+      }
     }
     atomEdgeClaim = null
     blockExtendClaim = null
