@@ -371,7 +371,7 @@ export function nameRowHidden(b: Block, bodyHidden: boolean, assetKind?: AssetNa
    * **书不是图片**：图可以没有说明（图本身就是脸）；书的名字是它的脸，空着也要占位，
    * 给「未命名图书／添加书名」——把行藏掉会让书卡下面没有可命名的东西。
    */
-  if (blockTypeOf(b) === ASSET_TYPE && (assetKind === 'book' || assetKind === 'video')) return false
+  if (blockTypeOf(b) === ASSET_TYPE && assetKind === 'book') return false
   return nameFieldOf(b, assetKind) !== null && !hasAuthoredName(b)
 }
 

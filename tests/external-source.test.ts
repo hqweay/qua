@@ -17,6 +17,8 @@ import {
 } from '../src/core/model/model.ts'
 import { ASSET_TYPE, setBlockType } from '../src/core/model/types.ts'
 import { systemPropViolation } from '../src/core/props/system-props.ts'
+import { blockLabel, linePlaceholderOf, nameFieldOf, nameRowHidden } from '../src/core/relations/ref.ts'
+import { t } from '../src/core/infra/msg.ts'
 import { parseWorkspaceValue, WORKSPACE_VERSION } from '../src/core/storage/shape.ts'
 import { assetKindOf, externalFileUrl, externalThumbUrl, sniffAssetMime } from '../src/core/infra/assets.ts'
 import { isSafeAssetRelPath } from '../src/core/infra/safe-path.ts'
@@ -56,6 +58,22 @@ test('来源：owned 与 external 互斥；通知键不撞内容 hash', () => {
   assert.equal(ext.props?.[ASSET_PROP], 'b'.repeat(64))
   assert.equal(ext.props?.[REF_PROP], undefined, '写 owned 清掉外部槽')
   assert.equal(sourceKeyOf({ kind: 'external', ref: ref() }), 'x:a1b2c3d4:media/lecture 01.mp4')
+})
+
+test('视频像图不像书：文件名不进正文，空标题在身体展开时不占位', () => {
+  const empty = mkBlock('', { props: { _type: ASSET_TYPE, [REF_PROP]: ref() } })
+  assert.equal(nameFieldOf(empty, 'video'), 'title')
+  assert.equal(nameRowHidden(empty, false, 'video'), true, '身体是脸：空标题不占位')
+  assert.equal(nameRowHidden(empty, true, 'video'), false, '身体收起：标题行是唯一的脸')
+  assert.equal(linePlaceholderOf(empty, false, 'video'), t('ui.block.videoTitleAdd'))
+  assert.equal(linePlaceholderOf(empty, true, 'video'), t('ui.asset.videoUntitled'))
+  assert.equal(blockLabel(empty), t('ui.asset.videoUntitled'), '引用兜底是未命名视频，不是文件名')
+  const titled = mkBlock('第三讲', { props: { _type: ASSET_TYPE, [REF_PROP]: ref() } })
+  assert.equal(nameRowHidden(titled, false, 'video'), false)
+  assert.equal(blockLabel(titled), '第三讲')
+  // 书仍是例外：书名是身份，空着也占位
+  const book = mkBlock('', { props: { _type: ASSET_TYPE, [REF_PROP]: ref({ mime: 'application/pdf' }) } })
+  assert.equal(nameRowHidden(book, false, 'book'), false)
 })
 
 test('落盘形状：`_asset` 与 `_ref` 不许并存', () => {

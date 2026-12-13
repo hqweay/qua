@@ -365,8 +365,10 @@ function videoCard(block: Block, view: AssetView, source: AssetSource, hooks: As
     card.classList.add('asset-video-open')
     card.setAttribute('role', 'button')
     card.tabIndex = 0
-    card.title = t('ui.asset.videoOpen')
-    card.setAttribute('aria-label', t('ui.asset.videoOpen'))
+    const fileName = source.kind === 'external' ? (source.ref.path.split('/').pop() ?? '') : ''
+    const label = fileName ? `${t('ui.asset.videoOpen')} · ${fileName}` : t('ui.asset.videoOpen')
+    card.title = label
+    card.setAttribute('aria-label', label)
     card.addEventListener('click', (e) => {
       e.preventDefault()
       e.stopPropagation()

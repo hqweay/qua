@@ -329,8 +329,8 @@ export function setupAssets(deps: AssetsDeps) {
         return
       }
       const source: AssetSource = { kind: 'external', ref: picked.ref }
-      // 图是脸，不拿文件名当说明；书/视频的名字必须有一行。
-      const title = isBookMime(picked.ref.mime) || isVideoMime(picked.ref.mime) ? titleFromFileName(picked.name) : ''
+      // 图和视频都是脸，不拿文件名当标题；书的名字是身份，才允许文件名兜底。
+      const title = isBookMime(picked.ref.mime) ? titleFromFileName(picked.name) : ''
       if (deps.turnBlankIntoAssetBlock(at.blockId, source, title || undefined)) return
       if (deps.insertAssetBlockAfter(at.blockId, source, title || undefined) === null) {
         deps.toast(t('ui.asset.caretGone'), 'warn')
