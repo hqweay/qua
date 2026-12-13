@@ -301,12 +301,14 @@ function atomsToInline(state: InlineState): ParsedInline[] {
   return out
 }
 
-/** 换行并格：西文补空格，CJK 不补（Markdown 的软换行只是排版，不是空格） */
+/** 换行并格：西文补空格，CJK 不补（Markdown 的软换行只是排版，不是空格）；
+ *  上一行本就以空格结尾（行末空格已保真进块）时不另补——那空格就是作者写的分隔 */
 function joinBreak(out: ParsedInline[], next: string): string {
   const last = out[out.length - 1]
   const prevChar = last?.t === 'text' ? last.v.slice(-1) : ''
   const nextChar = next.slice(0, 1)
   if (prevChar === '' || nextChar === '') return ''
+  if (prevChar === ' ' || prevChar === '\t') return ''
   return CJK.test(prevChar) || CJK.test(nextChar) ? '' : ' '
 }
 

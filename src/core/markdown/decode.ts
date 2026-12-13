@@ -127,11 +127,60 @@ const attr = (token: Token, name: string): string | null => {
   return v === null || v === undefined ? null : String(v)
 }
 
+/**
+ * **行末空格保真**：markdown-it 会吃掉行末空格（1 个随软换行消失、2+ 个并进硬换行、
+ * 段尾/EOF 的直接丢弃），但模板与粘贴都是「一段文字 → 块」，作者写的行末空格必须
+ * 原样进块（与编辑器里打字留下的尾空格同形）。手段：解析前把「非空白字符之后、
+ * 行末或 EOF 之前」的空格逐个换成源文里没有的私有区字符，解析完在结果树里换回。
+ * 哨兵字符从不由解析器产生，所以还原不会误伤用户内容；纯空白行不编码——它仍是
+ * 段落分隔符，不能变成一行内容。行末制表符 markdown-it 本就保真，不在此列。
+ */
+function pickSentinel(source: string): string | null {
+  for (let cp = 0xe000; cp <= 0xf8ff; cp++) {
+    const ch = String.fromCodePoint(cp)
+    if (!source.includes(ch)) return ch
+  }
+  return null
+}
+
+function restoreSentinel(node: unknown, sentinel: string): void {
+  if (Array.isArray(node)) {
+    for (const item of node) restoreSentinel(item, sentinel)
+    return
+  }
+  if (node === null || typeof node !== 'object') return
+  for (const [key, value] of Object.entries(node)) {
+    if (typeof value === 'string') {
+      if (value.includes(sentinel)) (node as Record<string, unknown>)[key] = value.split(sentinel).join(' ')
+    } else {
+      restoreSentinel(value, sentinel)
+    }
+  }
+}
+
+/** 纯符号行（setext 下划线／主题分隔）：行末空格是记号语法的一部分，编码会破坏识别，整行不动 */
+const PUNCT_LINE = /^\s{0,3}(?:([-*_])(?:\s*\1){2,}|=+|-+)\s*$/
+
+function encodeTrailingSpaces(src: string, sentinel: string): string {
+  return src
+    .split('\n')
+    .map((line) => {
+      if (PUNCT_LINE.test(line)) return line
+      return line.replace(/([^\s])( +)$/, (_m, ch: string, spaces: string) => ch + sentinel.repeat(spaces.length))
+    })
+    .join('\n')
+}
+
 /** 一组 token（已经过 markdown-it）→ 封闭的 mdast 子集 */
 export function decodeMarkdown(source: string): MdRoot {
-  const tokens = MD.parse(source.replace(/\r\n?/g, '\n'), {})
-  const { nodes } = readBlocks(tokens, 0)
-  return { type: 'root', children: nodes }
+  const src = source.replace(/\r\n?/g, '\n')
+  const sentinel = pickSentinel(src)
+  const guarded = sentinel === null ? src : encodeTrailingSpaces(src, sentinel)
+  const tokens = MD.parse(guarded, {})
+  const { nodes } = readBlocks(tokens, 0, sentinel ?? '')
+  const root: MdRoot = { type: 'root', children: nodes }
+  if (sentinel !== null) restoreSentinel(root, sentinel)
+  return root
 }
 
 /**
@@ -139,7 +188,7 @@ export function decodeMarkdown(source: string): MdRoot {
  * 层级由 token 的 `nesting` 表达，递归结构就是它的形状：不需要类型断言去猜
  * 「这个栈顶的 children 装的是什么」。
  */
-function readBlocks(tokens: Token[], start: number): Read<DecodedBlock> {
+function readBlocks(tokens: Token[], start: number, sentinel: string): Read<DecodedBlock> {
   let i = start
   const nodes: DecodedBlock[] = []
   while (i < tokens.length) {
@@ -149,23 +198,32 @@ function readBlocks(tokens: Token[], start: number): Read<DecodedBlock> {
       i++
       continue
     }
-    const read = readBlock(tokens, i)
+    const read = readBlock(tokens, i, sentinel)
     nodes.push(read.node)
     i = read.next
   }
   return { nodes, next: i }
 }
 
-function readBlock(tokens: Token[], i: number): { node: DecodedBlock; next: number } {
+function readBlock(tokens: Token[], i: number, sentinel: string): { node: DecodedBlock; next: number } {
   const token = tokens[i]!
   switch (token.type) {
     case 'heading_open': {
       const depth = Number(token.tag.slice(1))
       const inline = tokens[i + 1]
+      const children = (inline?.type === 'inline' ? readInline(inline.children ?? [], 0).nodes : []) as Paragraph['children']
+      if (sentinel) {
+        // 关闭式标题的行末空格被编码成哨兵，markdown-it 认不出闭合井号序列、把它留在正文尾。
+        // 只处理尾部文本节点：哨兵换回空格后按 ATX 规则剥掉闭合序列（无闭合时原样保留行末空格）
+        const last = children[children.length - 1]
+        if (last?.type === 'text') {
+          last.value = last.value.split(sentinel).join(' ').replace(/[ \t]+#+[ \t]*$/, '')
+        }
+      }
       const node: Heading = {
         type: 'heading',
         depth: headingDepth(depth),
-        children: (inline?.type === 'inline' ? readInline(inline.children ?? [], 0).nodes : []) as Paragraph['children'],
+        children,
       }
       return { node, next: i + 3 }
     }
@@ -179,9 +237,9 @@ function readBlock(tokens: Token[], i: number): { node: DecodedBlock; next: numb
     }
     case 'bullet_list_open':
     case 'ordered_list_open':
-      return readList(tokens, i)
+      return readList(tokens, i, sentinel)
     case 'blockquote_open': {
-      const inner = readBlocks(tokens, i + 1)
+      const inner = readBlocks(tokens, i + 1, sentinel)
       const node: Blockquote = { type: 'blockquote', children: inner.nodes as Blockquote['children'] }
       return { node, next: inner.next + 1 }
     }
@@ -192,8 +250,10 @@ function readBlock(tokens: Token[], i: number): { node: DecodedBlock; next: numb
     case 'math_block':
       return { node: { type: 'mathBlock', value: token.content.trim() }, next: i + 1 }
     case 'fence': {
-      // info string 的第一段是语言；后面的参数（`ruby startline=3`）不是模型里的一格
-      const lang = token.info.trim().split(/\s+/)[0] ?? ''
+      // info string 的第一段是语言；后面的参数（`ruby startline=3`）不是模型里的一格。
+      // 行末空格在解析前被编码成了哨兵：先换回空格再切分，否则语言名会带上哨兵尾巴
+      const info = sentinel ? token.info.split(sentinel).join(' ') : token.info
+      const lang = info.trim().split(/\s+/)[0] ?? ''
       const node: Code = { type: 'code', lang: lang === '' ? null : lang, value: token.content.replace(/\n$/, '') }
       return { node, next: i + 1 }
     }
@@ -215,7 +275,7 @@ function headingDepth(n: number): Heading['depth'] {
   return 1
 }
 
-function readList(tokens: Token[], start: number): { node: List; next: number } {
+function readList(tokens: Token[], start: number, sentinel: string): { node: List; next: number } {
   const open = tokens[start]!
   const ordered = open.type === 'ordered_list_open'
   const close = ordered ? 'ordered_list_close' : 'bullet_list_close'
@@ -224,7 +284,7 @@ function readList(tokens: Token[], start: number): { node: List; next: number } 
   while (i < tokens.length && tokens[i]!.type !== close) {
     const token = tokens[i]!
     if (token.type === 'list_item_open') {
-      const inner = readBlocks(tokens, i + 1)
+      const inner = readBlocks(tokens, i + 1, sentinel)
       children.push({ type: 'listItem', spread: false, children: inner.nodes as ListItem['children'] })
       i = inner.next + 1
       continue

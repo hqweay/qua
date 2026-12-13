@@ -58,11 +58,20 @@ test('嵌套强调：粗体里的斜体都在', () => {
   assert.equal(body(f[0]!), 'bold nested bold')
 })
 
-test('硬换行并格成一个段落＋提示', () => {
+test('硬换行并格成一个段落：行末空格原样保留（作者写的内容，不当软/硬换行语法吃掉）', () => {
   const r = parseMarkdown('line one  \nline two')
   assert.equal(r.blocks.length, 1)
-  assert.equal(body(blocksOfParsed(r.blocks, { find: noFind })[0]!), 'line one line two')
-  assert.ok(r.unsupported.includes('hardbreak'))
+  assert.equal(body(blocksOfParsed(r.blocks, { find: noFind })[0]!), 'line one  line two')
+  assert.equal(r.unsupported.includes('hardbreak'), false, '空格已进正文，没有未建模的构造')
+})
+
+test('行末空格保真：段尾、列表项与 EOF 的尾空格都进块', () => {
+  assert.equal(body(forestOf('alpha   \n\nbeta ')[0]!), 'alpha   ')
+  assert.equal(body(forestOf('alpha   \n\nbeta ')[1]!), 'beta ')
+  const items = forestOf('- one   \n- two ')
+  assert.equal(body(items[0]!), 'one   ')
+  assert.equal(body(items[1]!), 'two ')
+  assert.equal(body(forestOf('alpha   ')[0]!), 'alpha   ')
 })
 
 test('有序列表的续段与子列表都归属这一项', () => {
