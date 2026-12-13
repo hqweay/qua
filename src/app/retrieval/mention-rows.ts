@@ -61,6 +61,22 @@ function idOfPick(row: Row): string {
 }
 
 /**
+ * **`@` 的目标身份**：一个块在这里算什么——页、块，还是根本不是目标。
+ *
+ * 露面是**集合**（`_lists`）且**可兼位**：`hasList(b, 'tag')` 只回答「戴没戴标签这格露面」，
+ * 不是「是不是标签」。所以「标签让位给 `#`」的排除判据必须写**纯标签**
+ * （`hasList('tag') && !hasList('page')`），否则页+标签兼位的块会被整块丢掉，而且不报错。
+ *
+ * 这一份是目标资格的唯一判据：精确置顶、正文收集、最近补行三处共用，
+ * 不各写一遍排除条件（第一版三处里两处写成了 `hasList('tag')`）。
+ */
+function mentionTargetOf(b: Block): 'page' | 'block' | null {
+  if (hasList(b, 'page')) return 'page'
+  if (hasList(b, 'tag') || isJournal(b)) return null
+  return 'block'
+}
+
+/**
  * **同档内按最近选中优先**：最近用过的先出。
  *
  * 只动**同一档内部**的顺序：精确地址、页/块分组、名字命中先于正文命中这些档位
@@ -229,31 +245,28 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
   const exact =
     raw === ''
       ? undefined
-      : findByAlias(
-          forest,
-          raw,
-          (b) => b.id !== selfId && (hasList(b, 'page') || (!hasList(b, 'tag') && !isJournal(b))),
-        )
+      : findByAlias(forest, raw, (b) => b.id !== selfId && mentionTargetOf(b) !== null)
   const exactRows: Row[] = exact ? [exactRowOf(exact, raw, deps)] : []
   walkForest(forest, (b, ctx) => {
     // 正在打字的这一块不进候选：它的正文里还留着 `@查询词`，而且「引用自己」没有意义
     if (b.id === selfId) return
     // 已经置顶 ⇒ 不再出现在页 / 块组里（同一个目标只给一行）
     if (b.id === exact?.id) return
+    const target = mentionTargetOf(b)
+    // 纯标签 / 日记有各自的入口（`#`）；兼位的页+标签仍是页
+    if (target === null) return
     /**
      * **空查询里最近选中的页由下面的身份行补**（读名字）。
      * 不走正文路径，同一个目标才不会既是一条描述摘要、又是一条页行——
      * 用户刚在 `@` 里点过它，默认列表要读得到他认得的那个名字。
      */
-    if (raw === '' && recentSet.has(b.id) && hasList(b, 'page')) return
+    if (raw === '' && target === 'page' && recentSet.has(b.id)) return
     const text = plainText(b.content)
-    const named = hasList(b, 'page') ? matchedNameOf(b, raw) : null
+    const named = target === 'page' ? matchedNameOf(b, raw) : null
     if (named) {
       if (room(pages.length, b.id)) pages.push(pageRowOf(b, raw, named, forest))
       return
     }
-    // 标签与日记有各自的入口（`#`）；**兼位的页+标签仍是页**——`@` 的目标里有它
-    if ((hasList(b, 'tag') && !hasList(b, 'page')) || isJournal(b)) return
     /**
      * **名字命中**：地址（`_aliases`）是**任何块**的属性，不是页专属。带地址的普通块
      * 按名字命中时，行显那个名字、落在块组——它比「正文碰巧含这几个字」精确，所以
@@ -317,9 +330,11 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
     for (const id of recent) {
       if (landed.has(id) || id === selfId) continue
       const b = findInForest(forest, id)
-      // 只跳过纯标签（`#` 的入口）；兼位的页+标签是页，最近选中过就得有页身份行
-      if (!b || (hasList(b, 'tag') && !hasList(b, 'page')) || isJournal(b)) continue
-      const isPage = hasList(b, 'page')
+      if (!b) continue
+      // 与正文收集同一份目标资格：纯标签 / 日记没有身份行，兼位的页+标签是页
+      const target = mentionTargetOf(b)
+      if (target === null) continue
+      const isPage = target === 'page'
       const name = isPage ? displayNameOf(b) : blockLabel(b, (x) => findInForest(forest, x))
       if (name.trim() === '') continue
       landed.add(id)
