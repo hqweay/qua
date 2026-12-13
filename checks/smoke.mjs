@@ -2622,6 +2622,7 @@ await check('T9 块菜单与斜杠菜单**都是绑定表的渲染结果**（同
     [...document.querySelectorAll('.layer-sub .layer-item .layer-label')].map((r) => r.textContent),
   )
   assert(copySub.some((t) => t.includes('复制块')), `「复制」子菜单应含「复制块」：${JSON.stringify(copySub)}`)
+  assert(copySub.some((t) => t.includes('复制为 Markdown')), `「复制」子菜单应含「复制为 Markdown」：${JSON.stringify(copySub)}`)
   // 级联：Esc 先退子菜单、再 Esc 才关整张菜单
   await page.keyboard.press('Escape')
   await page.waitForTimeout(150)
@@ -42260,6 +42261,7 @@ await check('T428 复制块：四条入口共用同一份纯文本，都带子�
         ['copy-block-text', () => q.invoke('core.editor/copy-block-text', { blockId: ids.parent })],
         ['copy-blocks', () => q.invoke('core.editor/copy-block', { targetIds: [ids.parent] })],
         ['cut-blocks', () => q.invoke('core.editor/cut-blocks', { blockId: ids.parent })],
+        ['copy-markdown', () => q.invoke('core.export/markdown-outline', { blockId: ids.parent })],
       ]) {
         const before = written.length
         call()
@@ -42279,6 +42281,7 @@ await check('T428 复制块：四条入口共用同一份纯文本，都带子�
     assert(texts[name] === expected, `${name} 应输出带子块的纯文本大纲：${JSON.stringify(texts[name])}`)
   }
   assert(new Set(['copy-block', 'copy-block-text', 'copy-blocks', 'cut-blocks'].map((n) => texts[n])).size === 1, `四条入口必须逐字相同：${JSON.stringify(texts)}`)
+  assert(texts['copy-markdown'] === '- T428 父块\n  - T428 子块', `显式 Markdown 入口应给出大纲 Markdown：${JSON.stringify(texts['copy-markdown'])}`)
 
   // 软内往返：正文味（⌘⇧C）的纯文本之外，HTML 载荷带 Markdown 源——
   // 真 paste 事件贴回时应还原父子层级，而不是两行平铺文本

@@ -5160,6 +5160,16 @@ const app: App = {
     void loadSubtreesForExport(roots)
       .then((loaded) => {
         if (loaded.length === 0) return
+        // 显式 Markdown 档：只写 Markdown 大纲纯文本（目标是 Markdown 应用时用）
+        if (opts?.markdown) {
+          const mdOnly = markdownOutlineOfRoots(loaded, { find: (x) => kb.get(x) })
+          if (mdOnly.trim() === '') {
+            app.toast(t('err.exportEmpty'), 'warn')
+            return
+          }
+          app.copy(mdOnly, t('ui.toast.markdownCopied'))
+          return
+        }
         const plain = plainOutlineOfRoots(loaded, { find: (x) => kb.get(x) })
         const refs = opts?.refs
         // 引用味不需要 Markdown 源（载荷自带块 id）；正文味的结构化往返靠它

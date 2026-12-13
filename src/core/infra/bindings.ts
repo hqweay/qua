@@ -244,9 +244,10 @@ export const BINDINGS: Binding[] = [
    */
   { command: 'core.automation/menu', kind: 'menu', when: 'blockMenuTarget', group: 'block/1-basic', order: 40, layer: 'core', icon: 'lucide:zap', keywords: ['automation', 'action', 'run', t('menu.kw.automation')] },
 
-  /* 复制（子菜单）：前四条是「同一块的几种味」，复制块是落进文档的副本 */
+  /* 复制（子菜单）：引用／纯文本／Markdown 是同一块的三种味，后面是带指针的味 */
   { command: 'core.editor/copy-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 10, layer: 'core', icon: 'lucide:copy' },
   { command: 'core.editor/copy-block-text', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 20, layer: 'core', icon: 'lucide:text-cursor-input' },
+  { command: 'core.export/markdown-outline', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 25, layer: 'core', icon: 'lucide:file-text' },
   { command: 'core.editor/copy-block-url', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 35, layer: 'core', icon: 'lucide:link' },
   { command: 'core.editor/copy-block-ref', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 40, layer: 'core', icon: 'lucide:link-2' },
   { command: 'core.editor/duplicate-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockCopy/1', order: 50, layer: 'core', icon: 'lucide:copy-plus' },

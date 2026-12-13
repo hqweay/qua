@@ -1327,14 +1327,15 @@ export interface App {
   /**
    * **把一组块写进剪贴板（复制块正文／批量复制共用）**：`text/plain` 是纯文本大纲
    * （外部应用直接读的正文），结构化往返走 `text/html` 的载荷注释——引用味带块 id，
-   * 正文味带 Markdown 源。显式「复制为 Markdown」是另一条命令，不占这条默认路。
+   * 正文味带 Markdown 源。`markdown: true` 时只写 Markdown 大纲纯文本
+   * （「复制为 Markdown」的块级入口与默认路共用同一个序列化器）。
    *
    * 异步在门面里收尾：工作集模式下这些块可能只装了根行（`childrenKnown` 为假），
    * 同步读会静默少一截子树。判据与打开页面同一条（`needsDoc`），补读完再序列化。
    */
   copyBlocks(
     ids: readonly string[],
-    opts?: { refs?: { ids: readonly string[]; move?: boolean; anchor?: string }; label?: string | null },
+    opts?: { refs?: { ids: readonly string[]; move?: boolean; anchor?: string }; label?: string | null; markdown?: boolean },
   ): void
   /**
    * **把一块（通常是一页）读成 Markdown 并写进剪贴板**。
