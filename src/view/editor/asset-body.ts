@@ -555,7 +555,18 @@ function stateIconOf(state: AssetView['state']): 'image-off' | 'file' | 'clock' 
 }
 
 /** 卡面取哪一张封面：库内按 hash；外部按**已知版本**（离线时就是最后已知的那一版）。 */
+/**
+ * `qua-thumb://` 是**桌面壳注册的自定义协议**；浏览器里没有它，直接写进 `<img src>`
+ * 会报 `ERR_UNKNOWN_URL_SCHEME`。web 的降级是退回格式图标——封面本就只是视觉索引。
+ * 判据与库桥同一条：preload 暴露的 `window.qua` 在不在。
+ */
+function thumbSchemeAvailable(): boolean {
+  if (typeof window !== 'object' || !('qua' in window)) return false
+  return typeof window.qua === 'object'
+}
+
 function coverSrcOf(source: AssetSource, view: AssetView, externalOnly = false): string | null {
+  if (!thumbSchemeAvailable()) return null
   if (source.kind === 'owned') return assetThumbUrl(source.hash)
   if (externalOnly) return null
   if (view.state === 'missing') return null
@@ -590,6 +601,11 @@ function staleImageFace(
   fig.dataset.assetStale = '1'
   const img = document.createElement('img')
   img.className = 'asset-block-img'
+  // 同 bookCard：自定义协议只在桌面壳里存在；web 不写一个必失败的地址
+  if (!thumbSchemeAvailable()) {
+    wrap.appendChild(imageStatePlaceholder(stateIconOf(view.state), stateTextOf(view), recoveryActions(block, source, view, hooks)))
+    return wrap
+  }
   img.src = externalThumbUrl(source.ref, { size: view.size, mtime: view.mtime })
   img.alt = plainText(block.content).trim() || t('ui.props.assetAlt')
   img.draggable = false

@@ -101,6 +101,11 @@ export interface AutomationEngineDeps {
    * 「今天的日记出现时」这类诞生触发器就是靠它收窄的。
    */
   today?: () => string
+  /**
+   * **事件执行那一刻的墙钟**（步骤里的 `{{now}}`／`{{today}}` 与相对偏移共用）。
+   * 缺省 `Date.now`；测试注入固定时刻，避免跨天／跨时区把断言变成日历炸弹。
+   */
+  now?: () => number
 }
 
 export interface ReactContext {
@@ -352,7 +357,7 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
       let ran = 0
       let failed = 0
       // 先序稳定序（规则在森林先序、目标在 touched 序）：两条规则写同一格时谁赢是确定的
-      const nowMs = Date.now()
+      const nowMs = (deps.now ?? Date.now)()
       for (const rule of idx.rules) {
         const byRecipe = aiHits.get(rule)
         if (byRecipe) {

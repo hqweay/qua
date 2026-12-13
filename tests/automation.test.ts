@@ -768,7 +768,14 @@ import { mentionsContentAtoms } from '../src/core/automation/automation.ts'
 function engineFixture(blocks: Block[], today = '2026-12-13'): { kb: MemoryKb; engine: ReturnType<typeof createAutomationEngine>; events: { ruleId: string; targetId: string; error: unknown }[] } {
   const { kb } = fixture(blocks)
   const events: { ruleId: string; targetId: string; error: unknown }[] = []
-  const engine = createAutomationEngine({ kb, lookup: kb, today: () => today, onError: (info) => events.push(info) })
+  const engine = createAutomationEngine({
+    kb,
+    lookup: kb,
+    today: () => today,
+    // 固定墙钟：模板里的 {{now}}／{{today}} 也走同一个基准，否则日历一翻就红
+    now: () => Date.parse(`${today}T12:00:00`),
+    onError: (info) => events.push(info),
+  })
   kb.setReactor((ctx) => engine.react(ctx))
   return { kb, engine, events }
 }

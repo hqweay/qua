@@ -115,7 +115,6 @@ function analyze(blocks, indexRows) {
 }
 
 function report(a, meta) {
-  const live = a.tops.filter((t) => !t.deleted)
   console.log(`库：${dbPath}`)
   console.log(`派生状态：derived_state=${meta.get('derived_state') ?? '?'} fts_state=${meta.get('fts_state') ?? '?'}`)
   if (a.tops.length === 0 && a.missingIndexStandalone.length === 0 && a.danglingIndex === 0) {

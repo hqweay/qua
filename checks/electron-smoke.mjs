@@ -1675,10 +1675,13 @@ await check('E12 落库：块拆成行（没有整份 blob 表），打一个字
   await new Promise((r) => setTimeout(r, 700))
 
   const info = await page.evaluate(() => window.kb.shellInfo())
-  const root = join(info.userData, 'qua-data', 'repos')
-  const libId = (await page.evaluate(() => window.qua.libraryInfo()))?.id
+  // 库目录名由库名派生（不再等于库 id）：是否落在隔离根下由 E1 断言，
+  // 这里直接问库自己「你的目录在哪」，不按旧布局拼路径。
+  const libInfo = await page.evaluate(() => window.qua.libraryInfo())
+  const libId = libInfo?.id
   assert(typeof libId === 'string' && libId.length === 32, `拿不到库 id：${JSON.stringify(libId)}`)
-  const file = join(root, libId, 'qua.db')
+  assert(typeof libInfo.dir === 'string' && libInfo.dir.startsWith(info.userData), `库目录没关进隔离目录：${JSON.stringify(libInfo)}`)
+  const file = join(libInfo.dir, 'qua.db')
   assert(existsSync(file), `库文件不在：${file}`)
 
   /** 用真 SQLite 读（主进程与自检脚本共用同一个库文件；WAL 下读不挡写） */
@@ -1709,16 +1712,39 @@ await check('E12 落库：块拆成行（没有整份 blob 表），打一个字
    * 而这条连接是刚开的 ⇒ 永远是 0（实测踩到，那一版断言因此恒红）。
    * 真正能回答「这一笔写了几行」的是主进程自己累加的数（`libraryInfo().writes`）。
    */
-  const before = (await page.evaluate(() => window.qua.libraryInfo()))?.writes?.rows
-  assert(typeof before === 'number', `主进程应当报出累计写行数：${JSON.stringify(before)}`)
+  /**
+   * 先在**写队列安静**时取基线：全量门禁里这条与四片冒烟并发跑，后台索引/落盘
+   * 会晚几百毫秒才落地；不等静就取数，会把别人的行算进「这一笔」。
+   * 判据仍是「一笔的写行数」，只是把噪声挤到窗口外。
+   */
+  const settleRows = async () => {
+    let last = -1
+    let stable = 0
+    for (let i = 0; i < 40; i += 1) {
+      const n = (await page.evaluate(() => window.qua.libraryInfo()))?.writes?.rows
+      if (typeof n !== 'number') return -1
+      if (n === last) {
+        stable += 1
+        if (stable >= 2) return n
+      } else {
+        last = n
+        stable = 0
+      }
+      await new Promise((r) => setTimeout(r, 250))
+    }
+    return last
+  }
+  const before = await settleRows()
+  assert(typeof before === 'number' && before >= 0, `主进程应当报出累计写行数：${JSON.stringify(before)}`)
   const typed = await page.evaluate(async () => {
     const b = window.__qua.blocks()[0]
     window.__qua.focusBlock(b.id, 0)
     window.__qua.invoke('core.editor/insert-block', { type: 'paragraph', text: 'ROW-MARK-2' })
     return window.__qua.blocks().length
   })
+  // 先给防抖一次落盘的机会，再等队列安静；否则「还没开始写」会被读成 delta 0
   await new Promise((r) => setTimeout(r, 700))
-  const after = (await page.evaluate(() => window.qua.libraryInfo()))?.writes?.rows
+  const after = await settleRows()
   const delta = after - before
 
   /**
@@ -1848,13 +1874,18 @@ await check('E13 库卡：首启进帮助库；左槽列出本机库、当前打
   )
   const beforeClick = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
   await first.page.locator(`#dock-left .library-row[data-library-id="${LIB_B_ID}"] .library-main`).click()
-  await new Promise((r) => setTimeout(r, 500))
   const afterClick = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
   assert(afterClick === beforeClick, `切到已开的库只能聚焦，不能新开窗（${beforeClick} → ${afterClick}）`)
-  const focused = await app.evaluate(async ({ BrowserWindow }) => {
-    const w = BrowserWindow.getFocusedWindow()
-    return w ? await w.webContents.executeJavaScript('window.qua.libraryInfo()') : null
-  })
+  // 聚焦是 OS 行为：测试进程里可能晚一拍才生效。等它稳定，而不是在 500ms 处取一次样。
+  let focused = null
+  for (let i = 0; i < 30; i += 1) {
+    focused = await app.evaluate(async ({ BrowserWindow }) => {
+      const w = BrowserWindow.getFocusedWindow()
+      return w ? await w.webContents.executeJavaScript('window.qua.libraryInfo()') : null
+    })
+    if (focused?.id === LIB_B_ID) break
+    await new Promise((r) => setTimeout(r, 100))
+  }
   assert(focused?.id === LIB_B_ID, `点库条目应聚焦那扇窗，实际当前库：${JSON.stringify(focused)}`)
 
   // 在 B 自己那一行移除 B：只摘注册表、目录保留；窗口按关闭握手下线

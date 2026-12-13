@@ -40,6 +40,9 @@ import {
   CODE_TEXT_PROP,
   CODE_TYPE,
   CALLOUT_PROP,
+  DIVIDER_TYPE,
+  MATH_TEXT_PROP,
+  MATH_TYPE,
   QUOTE_TYPE,
   declareField,
   DEFAULT_PROP,
@@ -218,6 +221,16 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
       '⌘Z 一步回：拆块、合并、格式、拖动都能撤销。',
       '⌘T 回到今日日记；编辑器失焦时 ⌘⌥← / ⌘⌥→ 翻日。',
       '⌘⇧? 查看全部键位——每条命令的键位与生效条件都列在里面。',
+      '数学也能写：行内用 $…$，块级打 $$ 回车——块级公式的表头是标题、身体是排版后的式子。',
+      '行首打三个连字符再回车就是分割线；全角的「１．」也认作有序列表，不用切输入法。',
+      '一张 Markdown 表格粘进来会变成大纲表格：表头是直接子块，一列就是那个子块的孩子。',
+      '电脑里的图片、视频和书可以直接引用：授权一个文件夹之后，选中文件就建立一个引用块，字节不复制。',
+      '看视频时按「记一笔」会暂停并建一条带时间锚的子块，出处 chip 写着 mm:ss，点它跳回那一刻。',
+      '右键块可以「复制为图片」：整块（连子块、多选的一整组）导出成一张图，直接粘到聊天窗口。',
+      '自动化的动作里也能插入文字：模板只认 now / today / selection / clipboard 四个令牌，产出仍是普通块。',
+      '设置里的键位可搜索：搜命令名就能找到它，手动运行一条自动化也能直接跳过去。',
+      '日记的日期标签可以在设置里换写法；它只管呈现，日期本身仍是内容。',
+      '打包版的开发者工具也留着：视图菜单或 F12 随时打开，出问题时先看控制台。',
     ]),
   ])
 
@@ -399,6 +412,12 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
         [CODE_TEXT_PROP]: 'flowchart LR\n  写下来 --> 反复使用\n  反复使用 --> 标签与属性\n  反复使用 --> 看法与查询',
       },
     },
+    // **数学块**：行是标题，公式源住在身体里（KaTeX 排版）；行内 `$…$` 仍是同一枚 run 的行内露面
+    {
+      text: '数学块：行是标题，公式在身体里——点进去改源码，排版跟着变；行内 $a^2 + b^2 = c^2$ 也能写。',
+      props: { _type: MATH_TYPE, [MATH_TEXT_PROP]: 'E = mc^2' },
+    },
+    { text: '行首打三个连字符再回车，就是一条分割线——它也只是一块，删掉即可。', props: { _type: DIVIDER_TYPE } },
     { text: s('降级样本 · 超长块：') + (getLocale() === 'en' ? SEED_EN_LONG_PARAGRAPH : longParagraph()) },
     { text: s('降级样本 · 全英文长行（不该溢出容器）：') + LONG_EN },
     // 归属是**块级**的一格：正文里不出现 `#写作`，chip 仍在行尾——删字不摘标签
@@ -540,6 +559,21 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
         { text: '组织', children: [{ text: '标签与属性' }, { text: '镜像与引用' }] },
         { text: '读', children: [{ text: '七种看法' }] },
         { text: '找', children: [{ text: '搜索与命令面板' }] },
+      ],
+    },
+    // **结构映射表**的样本：表头＝直接子块、一列＝那个子块的孩子（转置）。
+    // 它不按属性对齐，也不合并同名——位置就是唯一判据；所以这里只放三列两行的小表。
+    // 放在「每周复盘」而不是「写作示范」：后者被冒烟当作「没有任何视图宿主」的纯大纲页。
+    {
+      text: '能力对照（这一块读成表格）：表头是直接子块，一列就是那个子块的孩子——行列完全由树推导。',
+      props: {
+        [VIEWS_PROP]: [{ id: SEED_COMPARE_VIEW_ID, name: s('表格'), kind: 'list-table' }],
+        [ACTIVE_VIEW_PROP]: SEED_COMPARE_VIEW_ID,
+      },
+      children: [
+        { text: '写', children: [{ text: '块树' }, { text: '行内原子' }] },
+        { text: '读', children: [{ text: '大纲' }, { text: '表格' }] },
+        { text: '算', children: [{ text: '汇总' }, { text: '公式' }] },
       ],
     },
     { text: '在这块下面新建的每一行都会自动打上「功能」标签——左槽「目录 · 自动化」里那条规则就是干这个的。' },
@@ -729,6 +763,26 @@ export function seedWorkspace(onStatusRule?: (automationId: string) => void): Wo
   blocks.push(statusRule)
   onStatusRule?.(statusRule.id)
 
+  // 第四条手动规则：**文本动作**——在光标处插入一段按模板渲染的文本。
+  // 模板词汇是闭集（now／today／selection／clipboard），落点由 `{{cursor}}` 指定；
+  // 它演示的是「自动化的产物不一定是属性，也可以是一段写下来的话」。
+  const stampRule = mkAutomationBlock({
+    name: s('时光戳：在光标处插入日期'),
+    icon: 'lucide:clipboard-type',
+    def: {
+      enabled: true,
+      triggers: ['manual'],
+      branches: [
+        {
+          steps: [{ cmd: 'core.editor/insert-text', args: { text: '{{today}} {{now}} {{cursor}}' } }],
+        },
+      ],
+    },
+  })
+  stampRule.created = SEED_AT
+  stampRule.modified = SEED_AT
+  blocks.push(stampRule)
+
   // 标签归属先落成 id（新标签块会在这时进森林），再解析 `[[ ]]` 与 `#标签`
   resolveSeedTags(blocks, built.flatMap((b) => b.pendingTags))
 
@@ -903,6 +957,8 @@ export const SEED_INPUT_NOTES_ID = derivedId('block', 'seed/input-notes')
 export const SEED_BACKLOG_VIEW_ID = 'seed-backlog-table'
 /** 「功能地图」那张思维导图看法的 id（同样要 `_views[]` 与 `_activeView` 对齐） */
 export const SEED_MAP_VIEW_ID = 'seed-functional-map'
+/** 「能力对照」那张结构映射表的 id（同上） */
+export const SEED_COMPARE_VIEW_ID = 'seed-compare-list-table'
 export const SEED_TRAY_ID = derivedId('tray', 'seed/quick')
 
 /**
@@ -1074,6 +1130,21 @@ function featureInstances(tagId: string): Block[] {
     record(s('标签复制粘贴拖拽'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
     record(s('刷新等待落盘'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
     record(s('外链说明文字'), FEATURE_STATUS_SHIPPED_ID, '2026-12-12'),
+    // beta.25 之后：数学块、表格进出、外部媒体与视频时间锚、复制为图片、文本动作、快捷键搜索…
+    record(s('数学块与行内公式'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('Markdown 表格进出'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('结构映射表格'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('外部本机媒体引用'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('视频时间锚笔记'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('复制块为图片'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('自动化文本动作'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('分割线快捷创建'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('全角编号与句号识别'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('可搜索的键位设置'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('可配置日记日期格式'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
+    record(s('菜单宽度三档'), FEATURE_STATUS_SHIPPED_ID, '2026-12-12'),
+    record(s('页签对象菜单'), FEATURE_STATUS_SHIPPED_ID, '2026-12-12'),
+    record(s('生产包开发者工具'), FEATURE_STATUS_SHIPPED_ID, '2026-12-13'),
     record(s('引用某一段'), FEATURE_STATUS_EXPLORING_ID),
     record(s('定时提醒')),
     record(s('图库管理'), FEATURE_STATUS_SHELVED_ID),

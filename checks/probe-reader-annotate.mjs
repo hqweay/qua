@@ -123,7 +123,7 @@ try {
   try {
     await page.waitForFunction(({ hash, seedId }) =>
       Boolean(window.__qua.allBlocks().find((b) => b.props?._asset === hash && b.id !== seedId)), { hash: SEED_BOOK_HASH, seedId: SEED_BOOK_ID }, { timeout: 15000 })
-  } catch (e) {
+  } catch {
     const dump = await page.evaluate(() => ({
       assets: window.__qua.allBlocks().filter((b) => b.props?._asset).map((b) => ({ id: b.id, asset: String(b.props._asset).slice(0, 8) })),
       active: window.__qua.activeEditor?.()?.sel ?? null,

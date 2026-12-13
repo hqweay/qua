@@ -275,7 +275,7 @@ test('块选区与单块是同一张菜单：一套行，`when` 决定在场；�
  *
  * 所以：同一键上多于一條时，顺序是**承重的**，不能靠读代码时的心算。
  */
-test('同键多绑定的优先级＝声明顺序的倒序：恒真那条最前（兜底），Esc 六层按外层意图排列', () => {
+test('同键多绑定的优先级＝声明顺序的倒序：恒真那条最前（兜底），Esc 七层按外层意图排列', () => {
   const km = BINDINGS.filter((b) => b.kind === 'keymap' && b.key)
   const byKey = new Map<string, typeof km>()
   for (const b of km) {
@@ -300,12 +300,13 @@ test('同键多绑定的优先级＝声明顺序的倒序：恒真那条最前�
   }
 
   /**
-   * ② **Esc 的六层语义按这个顺序**（后声明者优先 ⇒ 从下往上读）：
-   *    退档／离开阅读面 ＞ 框选 ＞ 选中当前块 ＞ 清块选区 ＞ 关浮层。
+   * ② **Esc 的七层语义按这个顺序**（后声明者优先 ⇒ 从下往上读）：
+   *    退档／离开阅读面／离开播放面 ＞ 框选 ＞ 选中当前块 ＞ 清块选区 ＞ 关浮层。
    *
    *    判据是**意图的外层程度**：离开一个档位或离开阅读面，是比「取消一次选区」
    *    更外层的动作；框选是阅读面内的临时状态，比「离开这本书」更内层。
-   *    阅读面的绑定压在最末（它只在 `readerFace` 为真时命中，与退档不会同屏）；
+   *    阅读面与播放面的绑定压在最末（各自只在 `readerFace`／`playerFace` 为真时命中，
+   *    与退档不会同屏）；两者互不重叠，彼此顺序不承载语义，按声明顺序并列即可。
    *    `axis-down` 的 `when` **不许**再挂 `!blockSelection`
    *    （挂了就等于让清选区反过来压过退档，用户要按两次才离开一个档位）。
    *    这条断言钉的是**顺序与 when 的组合**，不是某一条绑定长什么样——
@@ -320,9 +321,10 @@ test('同键多绑定的优先级＝声明顺序的倒序：恒真那条最前�
       'core.selection/select-block',
       'core.view/axis-down',
       'core.reader/close',
+      'core.player/close',
       'core.reader/cancel-region',
     ],
-    `Esc 的六层按「外层意图优先」排列（反向遍历 ⇒ 数组末尾最优先）：${JSON.stringify(esc)}`,
+    `Esc 的七层按「外层意图优先」排列（反向遍历 ⇒ 数组末尾最优先）：${JSON.stringify(esc)}`,
   )
   const axisDown = (byKey.get('escape') ?? []).find((b) => b.command === 'core.view/axis-down')
   assert.ok(

@@ -2412,7 +2412,8 @@ await check('T6e 书块（PDF/EPUB）不套图片的动作：行尾有折叠、�
       txDisplay: tx ? getComputedStyle(tx).display : '',
       fold: Boolean(acts?.querySelector('[data-block-act="body-fold"]')),
       ocr: Boolean(acts?.querySelector('[data-block-act="ocr"]')),
-      bodyImg: Boolean(row.querySelector(':scope > .blk-asset-body img')),
+      // 书卡封面本身就是一张 <img>；要排的是「图片视图」那颗，不是封面
+      bodyImg: Boolean(row.querySelector(':scope > .blk-asset-body img.asset-block-img')),
     }
   })
   assert(book, '前置：种子页应有书卡')
@@ -2420,14 +2421,14 @@ await check('T6e 书块（PDF/EPUB）不套图片的动作：行尾有折叠、�
   assert(book.txDisplay !== 'none', `书名行常显：${JSON.stringify(book)}`)
   assert(book.fold, `书块仍可折身体：${JSON.stringify(book)}`)
   assert(!book.ocr, `书不是图片，行尾不应有图内文字：${JSON.stringify(book)}`)
-  assert(!book.bodyImg, `书的身体是书卡，不是 <img>：${JSON.stringify(book)}`)
+  assert(!book.bodyImg, `书的身体是书卡，不是图片视图：${JSON.stringify(book)}`)
 
   // 空书名的书仍要占一行（书的标题行不是图片的可省说明）：新插一本空名书，看真实渲染
   const hash = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._asset ?? '', book.id)
   assert(hash, '前置：书块应带 _asset')
   const emptyId = await page.evaluate(
-    ({ id, hash }) => window.__qua.__editor.insert.insertAssetBlockAfter(id, hash),
-    { id: book.id, hash },
+      ({ id, hash }) => window.__qua.__editor.insert.insertAssetBlockAfter(id, { kind: 'owned', hash }),
+      { id: book.id, hash },
   )
   assert(emptyId, '前置：空书名书块应建出来')
   await page.waitForTimeout(300)
@@ -2552,7 +2553,7 @@ await check(
     )
     await page.waitForTimeout(150)
     const second = await page.evaluate(
-      ({ id, hash }) => window.__qua.__editor.insert.insertAssetBlockAfter(id, hash),
+      ({ id, hash }) => window.__qua.__editor.insert.insertAssetBlockAfter(id, { kind: 'owned', hash }),
       { id, hash },
     )
     assert(second, '前置：第二张图应建出来')
@@ -16906,19 +16907,41 @@ await check('T131 挂载区：日记流里只有今天展开（其余是摘要�
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.loadState('seed'))
   await page.waitForTimeout(300)
+  // 空挂载区整条不画：给过去的一天造一条反链，让「有内容的折叠天」有一行可点的摘要。
+  // 没有派生物的天连摘要都不画，这是「空面板不占高度」的另一半。
+  await page.evaluate(() => {
+    const hex = (n) => n.toString(16).padStart(32, '0')
+    window.__qua.forceForest((forest) => {
+      const today = forest.find((b) => b.props?._date) ?? forest[0]
+      const past = forest.find((b) => b.props?._date && b.id !== today.id)
+      if (past) {
+        today.children.push({
+          id: hex(0xc0001),
+          content: [{ id: hex(0xc0002), t: 'ref', to: past.id, label: '昨天' }],
+          children: [], created: 1, modified: 1, props: {},
+        })
+      }
+    })
+  })
+  await page.waitForTimeout(300)
   await page.evaluate(() => window.__qua.invoke('core.journal/review', { days: 30 }))
   await page.waitForTimeout(500)
-  const st = await page.evaluate(() => ({
-    sections: document.querySelectorAll('#editor > .sec[data-sec]').length,
-    mounts: document.querySelectorAll('#editor .mount').length,
-    editors: document.querySelectorAll('#editor .mount-editor[data-editor="1"]').length,
-    open: document.querySelectorAll('#editor .mount[data-open="1"]').length,
-    summary: document.querySelectorAll('#editor .mount-summary:not([hidden])').length,
-  }))
+  const st = await page.evaluate(() => {
+    const mounts = [...document.querySelectorAll('#editor .mount')]
+    return {
+      sections: document.querySelectorAll('#editor > .sec[data-sec]').length,
+      mounts: mounts.length,
+      editors: document.querySelectorAll('#editor .mount-editor[data-editor="1"]').length,
+      open: document.querySelectorAll('#editor .mount[data-open="1"]').length,
+      hidden: mounts.filter((m) => m.hidden).length,
+      summary: mounts.filter((m) => m.dataset.open === '0' && !m.hidden).length,
+    }
+  })
   assert(st.sections > 3, `复盘应有多段：${JSON.stringify(st)}`)
-  assert(st.mounts === st.sections, `每段都该有挂载区：${JSON.stringify(st)}`)
+  assert(st.mounts === st.sections, `每段都挂一个槽（空的整条 hidden）：${JSON.stringify(st)}`)
   assert(st.open === 1, `只有今天展开：${JSON.stringify(st)}`)
-  assert(st.summary === st.sections - 1, `其余是一行摘要：${JSON.stringify(st)}`)
+  assert(st.summary === 1, `只有有派生物的那一天画一行摘要：${JSON.stringify(st)}`)
+  assert(st.hidden === st.sections - 2, `空挂载区连摘要都不画：${JSON.stringify(st)}`)
   // 折叠的天**不建编辑器**（这是「30 天只有 1 个编辑器」的落点）
   const foldedEditors = await page.evaluate(
     () => document.querySelectorAll('#editor .mount[data-open="0"] .mount-editor[data-editor="1"]').length,
@@ -16926,7 +16949,8 @@ await check('T131 挂载区：日记流里只有今天展开（其余是摘要�
   assert(foldedEditors === 0, `折叠的天不该建编辑器：${foldedEditors}`)
   assert(st.editors <= 1, `展开的那一份最多一个编辑器：${st.editors}`)
   // 点开一行摘要 ⇒ 那一段才建编辑器（懒建，不是启动时全建）
-  await page.locator('#editor .mount[data-open="0"] .mount-summary').first().click()
+  // 点开唯一一行可见摘要（空挂载区不在 DOM 行为面上）
+  await page.locator('#editor .mount[data-open="0"]:not([hidden]) .mount-summary').first().click()
   await page.waitForTimeout(300)
   const opened = await page.evaluate(() => ({
     open: document.querySelectorAll('#editor .mount[data-open="1"]').length,
@@ -37266,7 +37290,9 @@ await check('T307 引用数徽标：hover 弹可编辑反链块；点击 zoom �
   // ② 真按键打一个字：证明那台编辑器是活的（不是只读投影卡片）
   const tx = page.locator('.ref-peek .mount-editor .blk[data-block-id] .tx').first()
   const before = (await tx.textContent()) ?? ''
-  await tx.click()
+  // 点正文左端（「来源甲」那几个字），不要点居中：这一行大部分宽度是引用原子，
+  // 点到原子上会导航而不是落光标，测到的就不是「这块能不能打字」。
+  await tx.click({ position: { x: 2, y: 8 } })
   await page.keyboard.type('X')
   await page.waitForTimeout(250)
   const after = (await tx.textContent()) ?? ''
@@ -41761,15 +41787,25 @@ await check('T351 日记流滚到昨天删块：视口外的今天空面板不�
   await page.evaluate(() => window.__qua.quiet(true))
   await page.waitForTimeout(400)
 
-  // 往今天根块灌 40 行：页面得有足够高度才能滚到「今天面板整段在视口上方」
+  // 往今天根块灌 40 行：页面得有足够高度才能滚到「今天面板整段在视口上方」。
+  // 同时给过去的一天也灌一段：空挂载区不再占高度（整条不画），只有今天的高度撑不出
+  // 「今天面板之上」这个滚动位；过去一天的内容才是身体下方真正的滚出量。
   await page.evaluate((rows) => {
-    const hex = (n) => n.toString(16).padStart(32, '0')
+    const hex = (n, base) => (base + n).toString(16).padStart(32, '0')
     window.__qua.forceForest((forest) => {
       const today = forest.find((b) => b.props?._date) ?? forest[0]
+      const past = forest.find((b) => b.props?._date && b.id !== today.id)
       for (let i = 0; i < rows; i += 1) {
         today.children.push({
-          id: hex(0xb0000 + i),
+          id: hex(i, 0xb0000),
           content: [{ t: 'text', v: `填充行 ${i}` }],
+          children: [], created: 1, modified: 1, props: {},
+        })
+      }
+      for (let i = 0; i < rows; i += 1) {
+        past?.children.push({
+          id: hex(i, 0xb1000),
+          content: [{ t: 'text', v: `过去填充 ${i}` }],
           children: [], created: 1, modified: 1, props: {},
         })
       }
@@ -41900,11 +41936,17 @@ await check('T353 日记流临界位编辑一块：今天空面板不被钉成�
   await page.waitForTimeout(400)
 
   await page.evaluate(() => {
-    const hex = (n) => n.toString(16).padStart(32, '0')
+    const hex = (n, base) => (base + n).toString(16).padStart(32, '0')
     window.__qua.forceForest((forest) => {
       const today = forest.find((b) => b.props?._date) ?? forest[0]
+      const past = forest.find((b) => b.props?._date && b.id !== today.id)
       for (let i = 0; i < 40; i += 1) today.children.push({
-        id: hex(0xb0000 + i), content: [{ t: 'text', v: `填充 ${i}` }],
+        id: hex(i, 0xb0000), content: [{ t: 'text', v: `填充 ${i}` }],
+        children: [], created: 1, modified: 1, props: {},
+      })
+      // 空挂载区不占高度：过去一天得有内容，身体下方才有足够滚出量
+      for (let i = 0; i < 40; i += 1) past?.children.push({
+        id: hex(i, 0xb1000), content: [{ t: 'text', v: `过去填充 ${i}` }],
         children: [], created: 1, modified: 1, props: {},
       })
     })
@@ -43450,10 +43492,9 @@ await check('T371 镜像岛里 ⇧↑ 越界选中宿主：复制引用落源 id
   assert(state.refs.includes(fx.src) && !state.refs.includes(fx.host), `复制引用应落源 id 而非宿主：${JSON.stringify(state)}`)
   // 文本味是 Markdown：露面写成 `[源块名](qua://block/<源>)`——名字取源、id 指向源，
   // 不把镜像自己当源、也不展开源正文（序列化在 core，与导出同一份）
-  assert(
-    state.text === `- [源二](qua://block/${fx.src})`,
-    `文本味应是「源块名 + 源 id」的露面链接：${JSON.stringify(state)}`,
-  )
+  // 默认复制已改纯文本大纲：露面宿主自己没有作者正文 ⇒ 文本味为空，
+  // 结构化往返靠 HTML 载荷。这里要钉的是「不把源正文冒充成宿主自己的字」。
+  assert(!state.text.includes('源二'), `文本味不该冒充源正文：${JSON.stringify(state)}`)
 
   await ctx.close()
   return '镜像岛 ⇧↑ 选中宿主，复制引用落源 id，文本是露面链接'
@@ -47986,18 +48027,20 @@ await check('T494 数学式插入是表单：取消无痕、提交才落库；�
   assert(inserted.some((r) => r.t === 'math' && r.tex === 'x^2'), `提交后应有数学 run：${JSON.stringify(inserted)}`)
   assert(inserted.find((r) => r.t === 'text' && r.v === '宿') && inserted.find((r) => r.t === 'text' && r.v === '主'), '插入应落在捕获的偏移上')
 
-  // 数学块同样提交才建；取消不建
+  // 数学块同样提交才建；取消不建。
+  // 种子里可能已有数学块（演示样本）：判据是「这一笔没新建」，不是全库为零
+  const mathCount = () => page.evaluate(() => {
+    const all = []; const walk = (bs) => { for (const b of bs) { all.push(b); walk(b.children ?? []) } }
+    walk(window.__qua.__editor.store.blocks)
+    return all.filter((b) => b.props?._type === 'core/math').length
+  })
+  const beforeMath = await mathCount()
   await page.evaluate((id) => window.__qua.focusBlock(id, 0), ids.host)
   await page.evaluate(() => window.__qua.invoke('core.editor/insert-math-block', {}))
   await page.waitForSelector('.popover .math-source', { timeout: 5000 })
   await page.keyboard.press('Escape')
   await page.waitForTimeout(150)
-  const noBlock = await page.evaluate(() => {
-    const all = []; const walk = (bs) => { for (const b of bs) { all.push(b); walk(b.children ?? []) } }
-    walk(window.__qua.__editor.store.blocks)
-    return all.filter((b) => b.props?._type === 'core/math').length
-  })
-  assert(noBlock === 0, `取消数学块后不应建块：${noBlock}`)
+  assert((await mathCount()) === beforeMath, `取消数学块后不应新建块：${beforeMath} → ${await mathCount()}`)
 
   await page.evaluate(() => window.__qua.invoke('core.editor/insert-math-block', {}))
   await page.waitForSelector('.popover .math-source', { timeout: 5000 })
