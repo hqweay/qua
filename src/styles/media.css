@@ -34,15 +34,6 @@
   gap: var(--ui-gap-1);
 }
 
-.asset-figure > .asset-source-badge {
-  position: absolute;
-  inset-inline-end: var(--ui-gap-2);
-  inset-block-end: var(--ui-gap-2);
-  z-index: var(--ui-z-sticky-cell);
-  pointer-events: none;
-  background: var(--ui-surface);
-}
-
 .asset-cover-img {
   display: block;
   width: 100%;
@@ -97,6 +88,92 @@
 
 .asset-video-open:hover .asset-video-play {
   opacity: 0.82;
+}
+
+/*
+ * 离线/无权限的图片：外面包一层列，让「最后已知的脸」和「现在怎么找回来」上下排。
+ * 宽度归宿主，比例仍归 `.asset-figure`（它读 `--asset-w`）——这一层不再乘一次。
+ */
+.asset-stale {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  width: 100%;
+  max-width: 100%;
+}
+
+.asset-stale > .asset-figure {
+  width: calc(100% * var(--asset-w, 1));
+}
+
+.asset-figure[data-asset-stale='1'] .asset-block-img {
+  opacity: var(--ui-soft);
+}
+
+/* 图片角上的徽标组：两枚平排，别再各自抢同一个绝对位置。 */
+.asset-badges {
+  position: absolute;
+  inset-inline-end: var(--ui-gap-2);
+  inset-block-end: var(--ui-gap-2);
+  z-index: var(--ui-z-sticky-cell);
+  display: flex;
+  gap: var(--ui-gap-1);
+  pointer-events: none;
+}
+
+.asset-badges > .asset-source-badge {
+  background: var(--ui-surface);
+}
+
+/* 状态的下一步动作：文字按钮，不是第二枚徽标（徽标只陈述，按钮才承诺）。 */
+.asset-recover {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  flex-wrap: wrap;
+}
+
+/* 图片占位里的「一句话 + 动作」：竖排居中，别挤成一行横溢出去。 */
+.asset-state-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  max-width: 100%;
+}
+
+.asset-recover-act {
+  appearance: none;
+  border: 0;
+  padding: 0 var(--ui-gap-2);
+  border-radius: var(--ui-radius-pill);
+  background: var(--ui-surface-sunken);
+  color: var(--ui-text-secondary);
+  font: inherit;
+  font-size: var(--ui-fs-xs);
+  line-height: 1.8;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.asset-recover-act:hover {
+  background: var(--ui-bg-hover);
+  color: var(--ui-text);
+}
+
+.asset-recover-act[data-primary='1'] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+
+.asset-recover-act:focus-visible {
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+
+.asset-recover-act:disabled {
+  opacity: var(--ui-faint);
+  cursor: default;
 }
 
 .asset-video-head {

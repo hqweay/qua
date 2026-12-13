@@ -1169,11 +1169,14 @@ async function serveThumb(request: Request): Promise<Response> {
     .slice(1)
     .map((seg) => decodeURIComponent(seg))
   const host = url.hostname
+  const rawVersion = url.searchParams.get('v')
+  const vm = rawVersion ? /^(\d+)-(\d+)$/.exec(rawVersion) : null
+  const version = vm ? { size: Number(vm[1]), mtime: Number(vm[2]) } : undefined
   const result =
     host === 'asset'
       ? await coverService.owned(parts[0] ?? '')
       : host === 'file'
-        ? await coverService.external(parts[0] ?? '', parts.slice(1).join('/'))
+        ? await coverService.external(parts[0] ?? '', parts.slice(1).join('/'), version)
         : { status: 'missing' as const }
   if (result.status !== 'ok') return new Response(null, { status: 404, headers: ASSET_CORS })
   return new Response(result.bytes as unknown as BodyInit, {

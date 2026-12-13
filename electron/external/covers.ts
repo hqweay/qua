@@ -53,24 +53,33 @@ export function createCoverService(deps: CoverServiceDeps) {
     return null
   }
 
-  async function coverFor(key: string, path: string, cache: 'immutable' | 'no-cache', etag: string): Promise<CoverResult> {
-    const file = join(cacheDir(), `${key}.jpg`)
-    if (existsSync(file)) {
-      try {
-        return { status: 'ok', bytes: readFileSync(file), cache, etag }
-      } catch {
-        // 读不出就重生成
-      }
+  function cacheFile(key: string): string {
+    return join(cacheDir(), `${key}.jpg`)
+  }
+
+  /** 只查缓存：离线时封面唯一能回答的东西就是上一次留下的那份。 */
+  function cached(key: string, cache: 'immutable' | 'no-cache', etag: string): CoverResult | null {
+    const file = cacheFile(key)
+    if (!existsSync(file)) return null
+    try {
+      return { status: 'ok', bytes: readFileSync(file), cache, etag }
+    } catch {
+      return null
     }
+  }
+
+  async function coverFor(key: string, path: string, cache: 'immutable' | 'no-cache', etag: string): Promise<CoverResult> {
+    const hit = cached(key, cache, etag)
+    if (hit) return hit
     const pending = inflight.get(key)
     if (pending) return pending
     const job = (async (): Promise<CoverResult> => {
       const bytes = await renderThumb(path)
       if (!bytes) return { status: 'unsupported' }
       try {
-        const tmp = `${file}.tmp-${process.pid}`
+        const tmp = `${cacheFile(key)}.tmp-${process.pid}`
         writeFileSync(tmp, bytes)
-        renameSync(tmp, file)
+        renameSync(tmp, cacheFile(key))
       } catch {
         // 缓存写失败不影响这次响应
       }
@@ -92,12 +101,36 @@ export function createCoverService(deps: CoverServiceDeps) {
     return coverFor(`a-${hash.slice(0, 32)}`, hit.path, 'immutable', etag)
   }
 
-  async function external(rootId: string, relPath: string): Promise<CoverResult> {
+  async function external(
+    rootId: string,
+    relPath: string,
+    version?: { size: number; mtime: number },
+  ): Promise<CoverResult> {
+    const keyOf = (size: number, mtime: number): string =>
+      `x-${createHash('sha256').update(`${rootId}\0${relPath}`).digest('hex').slice(0, 16)}-${externalVersionKey(rootId, relPath, size, mtime)}`
+
+    /**
+     * 渲染层给的版本是**这一刻它相信的文件版本**。离线时文件根本 stat 不到，
+     * 只能按这个版本去缓存里找——找不到就说没有，绝不拿别的版本冒充。
+     */
+    if (version) {
+      const v = externalVersionKey(rootId, relPath, version.size, version.mtime)
+      const key = keyOf(version.size, version.mtime)
+      const hit = cached(key, 'no-cache', `"${v}"`)
+      if (hit) return hit
+      const res = await resolveExternalFile(rootId, relPath)
+      if (res.status !== 'ok') return { status: 'missing' }
+      if (res.size !== version.size || res.mtime !== version.mtime) {
+        // 请求的是旧版本而文件已经换版：那张脸不属于这一格，拒绝而非张冠李戴
+        return { status: 'missing' }
+      }
+      return coverFor(key, res.path, 'no-cache', `"${v}"`)
+    }
+
     const res = await resolveExternalFile(rootId, relPath)
     if (res.status !== 'ok') return { status: 'missing' }
-    const version = externalVersionKey(rootId, relPath, res.size, res.mtime)
-    const key = `x-${createHash('sha256').update(`${rootId}\0${relPath}`).digest('hex').slice(0, 16)}-${version}`
-    return coverFor(key, res.path, 'no-cache', `"${version}"`)
+    const v = externalVersionKey(rootId, relPath, res.size, res.mtime)
+    return coverFor(keyOf(res.size, res.mtime), res.path, 'no-cache', `"${v}"`)
   }
 
   return { owned, external }

@@ -40,7 +40,7 @@ import {
   type BookKind,
 } from '../../core/infra/assets.ts'
 import { formatBytesOf, markSourceMissing, sourceViewOf } from '../asset-views.ts'
-import { ensureSourceProbe } from '../source-status.ts'
+import { ensureSourceProbe, sourceProbeAvailable } from '../source-status.ts'
 import { createIcon } from '../icons.ts'
 
 export interface AssetBodyHooks {
@@ -65,7 +65,18 @@ export interface AssetBodyHooks {
   bookProgress?: (blockId: string) => number | null
   /** 点视频卡进播放面。不接 ⇒ 卡不可点（静态投影没有可换的面）。 */
   onOpenVideo?: (blockId: string) => void
+  /** 离线/无权限：显式再探一次（用户的「连接/重试」动作）。 */
+  onRetry?: (blockId: string) => void
+  /** 缺失：选一个本机文件，把这一块的 `_ref` 换过去（一笔撤销）。 */
+  onRelink?: (blockId: string) => void
+  /** 离线：这个根换了挂载点 ⇒ 重新定位根（所有相对引用一起恢复）。 */
+  onRelocateRoot?: (blockId: string) => void
 }
+
+/** 同一个版本的封面只预热一次：每次重画都发请求会把缓存变成噪声。 */
+const warmedCovers = new Set<string>()
+/** 预热中的 `<img>` 要有人持有：游离节点被回收时请求会被取消。 */
+const warming = new Set<HTMLImageElement>()
 
 export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks = {}): void {
   into.textContent = ''
@@ -83,6 +94,7 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
    * 版式在「重连」那一刻跳一下。
    */
   ensureSourceProbe(source)
+  const externalOnly = source.kind === 'external' && !sourceProbeAvailable()
   const mime = source.kind === 'external' ? source.ref.mime : view.mime
   const kind = assetKindOf(mime)
   /**
@@ -92,12 +104,12 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
   if (kind === 'book') {
     const bookKind = bookKindOf(mime)
     if (bookKind !== null) {
-      into.appendChild(bookCard(b, bookKind, view, source, hooks))
+      into.appendChild(bookCard(b, bookKind, view, source, hooks, externalOnly))
       return
     }
   }
   if (kind === 'video') {
-    into.appendChild(videoCard(b, view, source, hooks))
+    into.appendChild(videoCard(b, view, source, hooks, externalOnly))
     return
   }
   if (!assetViewUsable(view) || !isImageMime(view.mime)) {
@@ -105,11 +117,35 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
      * 非图片（pdf／zip…）在这一格没有打开通道，不假装能开：画一枚带 mime 的占位。
      * 真要看它，走行内原子那一条（lightbox／详情）或未来的文件块。
      */
-    into.appendChild(
-      isImageMime(mime)
-        ? imageStatePlaceholder(stateIconOf(view.state), stateTextOf(view))
-        : placeholder(stateIconOf(view.state), stateTextOf(view)),
-    )
+    const image = isImageMime(mime)
+    if (externalOnly) {
+      const text = t('ui.asset.externalDesktopOnly')
+      into.appendChild(image ? imageStatePlaceholder('file', text) : placeholder('file', text))
+      return
+    }
+    const stale =
+      image &&
+      source.kind === 'external' &&
+      (view.state === 'offline' || view.state === 'unreadable') &&
+      view.size !== undefined &&
+      view.mtime !== undefined
+    if (stale) {
+      into.appendChild(staleImageFace(b, source, view, hooks))
+      return
+    }
+    const actions = recoveryActions(b, source, view, hooks)
+    if (image) {
+      into.appendChild(imageStatePlaceholder(stateIconOf(view.state), stateTextOf(view), actions))
+    } else {
+      const chip = placeholder(stateIconOf(view.state), stateTextOf(view))
+      if (!actions) into.appendChild(chip)
+      else {
+        const body = document.createElement('span')
+        body.className = 'asset-state-body'
+        body.append(chip, actions)
+        into.appendChild(body)
+      }
+    }
     return
   }
   const fig = document.createElement('span')
@@ -141,8 +177,26 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
    */
   img.addEventListener('error', () => markSourceMissing(source), { once: true })
   fig.appendChild(img)
-  if (source.kind === 'external') fig.appendChild(externalBadge())
-  if (view.state === 'changed') fig.appendChild(stateBadge(t('ui.asset.stateChanged'), 'changed'))
+  const badges = figureBadges(source, view)
+  if (badges) fig.appendChild(badges)
+  /**
+   * 在线时顺手把这一版的封面放进设备缓存：离线那一刻，这张图还能有一张脸。
+   * 只预热一次（同一版本），不在每次重画时重复发请求。
+   */
+  if (source.kind === 'external' && view.size !== undefined && view.mtime !== undefined) {
+    const key = `${source.ref.root}\0${source.ref.path}\0${view.size}-${view.mtime}`
+    if (!warmedCovers.has(key)) {
+      warmedCovers.add(key)
+      const warm = document.createElement('img')
+      const done = (): void => {
+        warming.delete(warm)
+      }
+      warm.addEventListener('load', done, { once: true })
+      warm.addEventListener('error', done, { once: true })
+      warming.add(warm)
+      warm.src = externalThumbUrl(source.ref, { size: view.size, mtime: view.mtime })
+    }
+  }
   if (hooks.onOpen) {
     fig.classList.add('asset-figure-open')
     fig.addEventListener('click', (e) => {
@@ -227,7 +281,14 @@ function resizeGrip(
  * 封面是**设备缓存里的视觉索引**（`qua-thumb`），不是第二份内容：取不到就退回
  * 格式图标，卡本身不启阅读引擎。
  */
-function bookCard(block: Block, kind: BookKind, view: AssetView, source: AssetSource, hooks: AssetBodyHooks): HTMLElement {
+function bookCard(
+  block: Block,
+  kind: BookKind,
+  view: AssetView,
+  source: AssetSource,
+  hooks: AssetBodyHooks,
+  externalOnly = false,
+): HTMLElement {
   const card = document.createElement('span')
   card.className = 'asset-book'
   card.dataset.bookKind = kind
@@ -241,8 +302,11 @@ function bookCard(block: Block, kind: BookKind, view: AssetView, source: AssetSo
   coverImg.alt = ''
   coverImg.draggable = false
   coverImg.loading = 'lazy'
-  coverImg.src = source.kind === 'owned' ? assetThumbUrl(source.hash) : externalThumbUrl(source.ref)
-  coverImg.addEventListener('error', () => coverImg.remove(), { once: true })
+  const coverSrc = coverSrcOf(source, view, externalOnly)
+  if (coverSrc !== null) {
+    coverImg.src = coverSrc
+    coverImg.addEventListener('error', () => coverImg.remove(), { once: true })
+  }
   cover.append(createIcon(bookIconName(kind)), coverImg)
 
   const main = document.createElement('span')
@@ -261,6 +325,7 @@ function bookCard(block: Block, kind: BookKind, view: AssetView, source: AssetSo
     head.appendChild(size)
   }
   if (source.kind === 'external') head.appendChild(externalBadge())
+  if (externalOnly) head.appendChild(stateBadge(t('ui.asset.stateDesktopOnly'), 'desktop'))
   const state = stateBadgeOf(view)
   if (state) head.appendChild(state)
 
@@ -305,6 +370,9 @@ function bookCard(block: Block, kind: BookKind, view: AssetView, source: AssetSo
     main.appendChild(meter)
   }
 
+  const recover = recoveryActions(block, source, view, hooks)
+  if (recover) main.appendChild(recover)
+
   if (openable) {
     card.classList.add('asset-book-open')
     card.setAttribute('role', 'button')
@@ -330,7 +398,13 @@ function bookCard(block: Block, kind: BookKind, view: AssetView, source: AssetSo
  * **视频卡**：封面 ＋ 播放键。不内联 `<video>`——播放器住稳定的「面」里，
  * 行只做索引；否则长文档虚拟化/重画会把播放实例一起换掉。
  */
-function videoCard(block: Block, view: AssetView, source: AssetSource, hooks: AssetBodyHooks): HTMLElement {
+function videoCard(
+  block: Block,
+  view: AssetView,
+  source: AssetSource,
+  hooks: AssetBodyHooks,
+  externalOnly = false,
+): HTMLElement {
   const card = document.createElement('span')
   card.className = 'asset-video'
   card.dataset.assetAlign = assetAlignOf(block)
@@ -344,8 +418,11 @@ function videoCard(block: Block, view: AssetView, source: AssetSource, hooks: As
   coverImg.alt = ''
   coverImg.draggable = false
   coverImg.loading = 'lazy'
-  coverImg.src = source.kind === 'owned' ? assetThumbUrl(source.hash) : externalThumbUrl(source.ref)
-  coverImg.addEventListener('error', () => coverImg.remove(), { once: true })
+  const coverSrc = coverSrcOf(source, view, externalOnly)
+  if (coverSrc !== null) {
+    coverImg.src = coverSrc
+    coverImg.addEventListener('error', () => coverImg.remove(), { once: true })
+  }
   frame.appendChild(coverImg)
   const play = document.createElement('span')
   play.className = 'asset-video-play'
@@ -366,15 +443,20 @@ function videoCard(block: Block, view: AssetView, source: AssetSource, hooks: As
     head.appendChild(size)
   }
   if (source.kind === 'external') head.appendChild(externalBadge())
+  if (externalOnly) head.appendChild(stateBadge(t('ui.asset.stateDesktopOnly'), 'desktop'))
   const state = stateBadgeOf(view)
   if (state) head.appendChild(state)
-  const act = document.createElement('span')
-  act.className = 'asset-book-act'
-  act.setAttribute('aria-hidden', 'true')
-  act.textContent = t('ui.asset.videoOpen')
-  head.appendChild(act)
+  if (usable) {
+    const act = document.createElement('span')
+    act.className = 'asset-book-act'
+    act.setAttribute('aria-hidden', 'true')
+    act.textContent = t('ui.asset.videoOpen')
+    head.appendChild(act)
+  }
 
   card.append(frame, head)
+  const recover = recoveryActions(block, source, view, hooks)
+  if (recover) card.append(recover)
   if (hooks.onOpenVideo && usable) {
     const open = (): void => hooks.onOpenVideo!(block.id)
     card.classList.add('asset-video-open')
@@ -406,6 +488,19 @@ function externalBadge(): HTMLElement {
   badge.textContent = t('ui.asset.external')
   badge.title = t('ui.asset.externalTip')
   return badge
+}
+
+/**
+ * 图片右下角的徽标组：外部身份 + 当前状态。**必须包一层**——两枚绝对定位的徽标
+ * 各自贴同一个角会叠在一起；成组之后它们排成一行。
+ */
+function figureBadges(source: AssetSource, view: AssetView): HTMLElement | null {
+  const row = document.createElement('span')
+  row.className = 'asset-badges'
+  if (source.kind === 'external') row.appendChild(externalBadge())
+  const state = stateBadgeOf(view)
+  if (state) row.appendChild(state)
+  return row.childElementCount > 0 ? row : null
 }
 
 /** 状态徽标（与「外部」徽标同一形状；换形会让状态在卡上跳一档）。 */
@@ -459,17 +554,140 @@ function stateIconOf(state: AssetView['state']): 'image-off' | 'file' | 'clock' 
   return 'image-off'
 }
 
+/** 卡面取哪一张封面：库内按 hash；外部按**已知版本**（离线时就是最后已知的那一版）。 */
+function coverSrcOf(source: AssetSource, view: AssetView, externalOnly = false): string | null {
+  if (source.kind === 'owned') return assetThumbUrl(source.hash)
+  if (externalOnly) return null
+  if (view.state === 'missing') return null
+  const version =
+    view.size !== undefined && view.mtime !== undefined
+      ? { size: view.size, mtime: view.mtime }
+      : undefined
+  return externalThumbUrl(source.ref, version)
+}
+
+/**
+ * 离线/无权限的图片：画**最后一次已知版本的缓存封面**，叠上状态徽标。
+ *
+ * 缓存没有（从未在线看过）或取不到 ⇒ 退回类型占位；不把一张空图当内容。
+ * 动作行留在图下面：图是「你上次看到的样子」，动作是「现在怎么把它找回来」。
+ */
+function staleImageFace(
+  block: Block,
+  source: AssetSource,
+  view: AssetView,
+  hooks: AssetBodyHooks,
+): HTMLElement {
+  const wrap = document.createElement('span')
+  wrap.className = 'asset-stale'
+  if (source.kind !== 'external' || view.size === undefined || view.mtime === undefined) {
+    wrap.appendChild(imageStatePlaceholder(stateIconOf(view.state), stateTextOf(view), recoveryActions(block, source, view, hooks)))
+    return wrap
+  }
+  const fig = document.createElement('span')
+  fig.className = 'asset-figure'
+  fig.dataset.assetAlign = assetAlignOf(block)
+  fig.dataset.assetStale = '1'
+  const img = document.createElement('img')
+  img.className = 'asset-block-img'
+  img.src = externalThumbUrl(source.ref, { size: view.size, mtime: view.mtime })
+  img.alt = plainText(block.content).trim() || t('ui.props.assetAlt')
+  img.draggable = false
+  img.title = t('ui.asset.staleCoverTip')
+  img.addEventListener(
+    'error',
+    () => {
+      fig.replaceWith(imageStatePlaceholder(stateIconOf(view.state), stateTextOf(view)))
+    },
+    { once: true },
+  )
+  fig.append(img)
+  const badges = figureBadges(source, view)
+  if (badges) fig.appendChild(badges)
+  wrap.appendChild(fig)
+  const actions = recoveryActions(block, source, view, hooks)
+  if (actions) wrap.appendChild(actions)
+  return wrap
+}
+
+/**
+ * 状态 → 动作。**每一条非正常状态最多给两个动作，且第一个是用户此刻最想做的**：
+ * 离线先重试（盘可能刚连回来），再给「重新定位」；无权限只重试；缺失去重新链接。
+ * 不可恢复的状态（库内 hash 缺失）不在这里造动作。
+ */
+function recoveryActions(
+  block: Block,
+  source: AssetSource,
+  view: AssetView,
+  hooks: AssetBodyHooks,
+): HTMLElement | null {
+  if (source.kind !== 'external') return null
+  const actions: HTMLElement[] = []
+  const checking = view.checking === true
+  const retryLabel = checking ? t('ui.asset.checking') : t('ui.asset.retry')
+  if (view.state === 'offline') {
+    if (hooks.onRetry) actions.push(actionButton(retryLabel, true, () => hooks.onRetry!(block.id), checking))
+    if (hooks.onRelocateRoot) {
+      actions.push(actionButton(t('ui.asset.relocateRootShort'), false, () => hooks.onRelocateRoot!(block.id)))
+    }
+  } else if (view.state === 'unreadable') {
+    if (hooks.onRetry) actions.push(actionButton(retryLabel, true, () => hooks.onRetry!(block.id), checking))
+  } else if (view.state === 'missing') {
+    if (hooks.onRelink) actions.push(actionButton(t('ui.asset.relinkFile'), true, () => hooks.onRelink!(block.id)))
+    // 文件可能只是被外部改回来又被我们上锁过：给一次重试，不用再挑一遍文件
+    if (hooks.onRetry) actions.push(actionButton(retryLabel, false, () => hooks.onRetry!(block.id), checking))
+  }
+  if (actions.length === 0) return null
+  const row = document.createElement('span')
+  row.className = 'asset-recover'
+  row.contentEditable = 'false'
+  row.append(...actions)
+  return row
+}
+
+function actionButton(text: string, primary: boolean, run: () => void, disabled = false): HTMLElement {
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = 'asset-recover-act'
+  btn.contentEditable = 'false'
+  btn.disabled = disabled
+  if (disabled) btn.setAttribute('aria-busy', 'true')
+  if (primary) btn.dataset.primary = '1'
+  btn.textContent = text
+  // 身体在编辑器的行里：按下去不该把光标送进正文，也不该起拖块
+  btn.addEventListener('pointerdown', (e) => e.stopPropagation())
+  btn.addEventListener('mousedown', (e) => e.stopPropagation())
+  // Tab/Enter/Space 归按钮自己：别让编辑器的缩进/换行/块选区分支先吃掉
+  btn.addEventListener('keydown', (e) => {
+    if (e.key === 'Tab' || e.key === 'Enter' || e.key === ' ') e.stopPropagation()
+  })
+  btn.addEventListener('click', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    run()
+  })
+  return btn
+}
+
 /**
  * 图片在「还不知道/取不到」时的占位：**按类型给固定几何**（16:9），不让这一行
  * 先缩成一句话、探测回来再撑成一张图。尺寸只是版式，不冒充图片真实比例。
  */
-function imageStatePlaceholder(icon: 'image-off' | 'file' | 'clock', text: string): HTMLElement {
+function imageStatePlaceholder(
+  icon: 'image-off' | 'file' | 'clock',
+  text: string,
+  actions?: HTMLElement | null,
+): HTMLElement {
   const box = document.createElement('span')
   box.className = 'asset-figure'
   box.style.aspectRatio = '16 / 9'
   box.style.display = 'grid'
   box.style.placeItems = 'center'
-  box.appendChild(placeholder(icon, text))
+  const body = document.createElement('span')
+  body.className = 'asset-state-body'
+  body.appendChild(placeholder(icon, text))
+  if (actions) body.appendChild(actions)
+  box.appendChild(body)
   return box
 }
 

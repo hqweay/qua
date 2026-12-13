@@ -504,6 +504,16 @@ export interface App {
    */
   insertAssetBlobs(files: File[], point?: { blockId: string; offset: number }): Promise<boolean>
   /**
+   * **外部来源的三个恢复动作**（目标都是这一块）：
+   * 离线/无权限重试、缺失重新链接文件、根换了挂载点重新定位。
+   *
+   * 它们住门面而不是命令 handler：选文件、弹目录、写设备映射都是壳/装配层的事；
+   * 命令层只认内存文档。
+   */
+  retryExternalBlock(blockId: string): void
+  relinkExternalBlock(blockId: string): Promise<boolean>
+  relocateRootForBlock(blockId: string): Promise<boolean>
+  /**
    * **打标签**＝给当前块加一格分类（`props._tags`；`ensureTag` 找不到标签块就先建）。
    *
    * ⚠️ 为什么整个动作要一门面方法、而不是 handler 里「建块 ＋ 写属性」两步：

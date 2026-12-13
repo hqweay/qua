@@ -27,7 +27,7 @@ import { dockKey, openAxisOf, validSurfaceRef } from './core/index.ts'
 import type { Op } from './core/kb/types.ts'
 import { META_KEYS } from './core/identity/library.ts'
 import type { MenuRow } from './core/infra/ports.ts'
-import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, setRefBadgeSource } from './view/editor/editor.ts'
+import { BlockEditor, clearRefBadgeCache, refreshRefBadges, remeasureBlockInLiveEditors, repaintBlockInLiveEditors, setRefBadgeSource } from './view/editor/editor.ts'
 import { refreshCodeBodies } from './view/editor/code-body.ts'
 import { inputSession } from './view/editor/input-session.ts'
 import { editorRun } from './view/editor/editor-run.ts'
@@ -131,7 +131,7 @@ import { MD_PAYLOAD_MAX_CHARS, type ClipboardTagPayload } from './core/infra/cli
 import { propValueIssue } from './app/commands/props.ts'
 import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, plainOutlineOfRoots, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode } from './core/index.ts'
 import { citeOf, type CiteLocator } from './core/relations/cite.ts'
-import { ASSET_PROP, isAssetRefValue, assetSourceOf, type AssetRef } from './core/model/model.ts'
+import { ASSET_PROP, blockTypeOf, isAssetRefValue, assetSourceOf, writeAssetSource, type AssetRef } from './core/model/model.ts'
 import { ASSET_TYPE, setBlockType } from './core/model/types.ts'
 import { joinWorkspace, seedDock, seedJournalMounts, seedSavedSearches, seedWorkspace } from './core/infra/seed.ts'
 import { blankWorkspace } from './core/fixtures/states.ts'
@@ -3580,6 +3580,26 @@ async function pickExternalRef(): Promise<{ ref: AssetRef; name: string } | null
   return { ref: r.ref, name: r.name }
 }
 
+/**
+ * 重新定位外部根：主进程弹目录、校验、换路径；渲染层只认三种结果。
+ * 取消不报错（用户自己的选择），失败给一句话由调用方决定措辞。
+ */
+async function relocateExternalRoot(rootId: string): Promise<'ok' | 'canceled' | 'failed'> {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.externalRemap) return 'failed'
+  let raw: unknown
+  try {
+    raw = await bridge.externalRemap(rootId)
+  } catch {
+    return 'failed'
+  }
+  if (!raw || typeof raw !== 'object') return 'failed'
+  const status = (raw as { status?: unknown }).status
+  if (status === 'ok') return 'ok'
+  if (status === 'canceled') return 'canceled'
+  return 'failed'
+}
+
 const assets = setupAssets({
   assetStore,
   getEd: () => ed,
@@ -3589,6 +3609,19 @@ const assets = setupAssets({
   toast: (text, kind) => app.toast(text, kind),
   blocks,
   repaintBlock,
+  /** 外部状态只换身体：不重算引用来源（名字没变） */
+  repaintRow: (blockId) => repaintBlockInLiveEditors(blockId),
+  /**
+   * 重新链接：写这一块的 `_ref`。走 `writeProps` 而不是某个编辑器的 InsertOps——
+   * 它按块 id 写经主编辑器的共享事务，并且自带「重画这一行」与撤销记录。
+   */
+  replaceAssetSource: (blockId, source) => {
+    const b = kb.get(blockId)
+    if (!b || blockTypeOf(b) !== ASSET_TYPE) return false
+    writeProps(blockId, () => writeAssetSource(b, source))
+    return true
+  },
+  relocateRoot: relocateExternalRoot,
   /**
    * **空行 ⇒ 资产块**（贴图／引用本机媒体）：判据与写路径都在编辑器那一侧，
    * 资产这片只把「来源已经确定」这个事实交给它。
@@ -4712,6 +4745,9 @@ const app: App = {
   pickAssetValue: (onPick) => assets.pickAssetValue(onPick),
   ingestAssetFiles: (files, onPick) => assets.ingestAssetFiles(files, onPick),
   insertAssetBlobs: (files, point) => assets.insertAssetBlobs(files, point),
+  retryExternalBlock: (blockId) => assets.retryExternalBlock(blockId),
+  relinkExternalBlock: (blockId) => assets.relinkExternalBlock(blockId),
+  relocateRootForBlock: (blockId) => assets.relocateRootForBlock(blockId),
 
   /**
    * **打开外链**：协议白名单一过，就把地址交给壳。
@@ -5880,6 +5916,9 @@ const {
       onOpenBook: (id) => openReader(id),
       bookProgress: (id) => readingFractionOf(prefs().readingProgress[id]),
       onOpenVideo: (id) => openPlayer(id),
+      onRetry: (id) => app.retryExternalBlock(id),
+      onRelink: (id) => void app.relinkExternalBlock(id),
+      onRelocateRoot: (id) => void app.relocateRootForBlock(id),
     }),
   atomClick: (atom, el, mods) => popovers.handleAtomClick(atom, el, mods, 'table'),
   // 挂载区/查询结果接的是**同一份**事件表（差别只在「装载谁」）

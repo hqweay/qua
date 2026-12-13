@@ -387,15 +387,37 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) 
   return out
 }
 
-/** 批量探测（渲染层只探可见项；上限由 IPC 入口挡）。整批 8s 收口，别让一墙引用挂在 pending。 */
+/**
+ * 批量探测（渲染层只探可见项；上限由 IPC 入口挡）。
+ *
+ * **按根分组、每组 8s 收口**：一根慢/掉线的 NAS 不该把另一个好根的文件也标成离线
+ * （整批共用一个超时就会这样）。同组内并发 4；不同根并行（上限 4 个根）。
+ */
 export async function probeSources(refs: readonly AssetRef[]): Promise<SourceProbeResult[]> {
   if (refs.length === 0) return []
-  try {
-    return await withTimeout(mapLimit(refs, PROBE_CONCURRENCY, probeSource), IO_TIMEOUT_MS)
-  } catch {
-    // 一根慢的 NAS 不该把整批拖成 80s 的 pending：报「离线」，用户拿到的动作是重试
-    return refs.map((ref) => ({ state: 'offline' as const, mime: ref.mime }))
-  }
+  const groups = new Map<string, { ref: AssetRef; index: number }[]>()
+  refs.forEach((ref, index) => {
+    const group = groups.get(ref.root)
+    if (group) group.push({ ref, index })
+    else groups.set(ref.root, [{ ref, index }])
+  })
+  const out = new Array<SourceProbeResult>(refs.length)
+  await mapLimit([...groups.values()], PROBE_CONCURRENCY, async (group) => {
+    let results: SourceProbeResult[]
+    try {
+      results = await withTimeout(
+        mapLimit(group.map((item) => item.ref), PROBE_CONCURRENCY, probeSource),
+        IO_TIMEOUT_MS,
+      )
+    } catch {
+      // 这一根没在 8s 内回答：只把它自己的项报成离线，用户拿到的动作是重试
+      results = group.map((item) => ({ state: 'offline' as const, mime: item.ref.mime }))
+    }
+    group.forEach((item, i) => {
+      out[item.index] = results[i]!
+    })
+  })
+  return out
 }
 
 /** 设备上登记的所有根：给「管理外部根」面用（path 只在设置/详情里显示）。 */

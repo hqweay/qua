@@ -27,6 +27,11 @@ export interface SourceStatus {
   mtime?: number
   /** 最后一次得到结果（或判定可重试）的时刻；`unknown` 为 0 */
   checkedAt: number
+  /**
+   * 已有一份答案，又发起了一次显式重试/失效重探：**旧状态继续画**，
+   * 只把动作位显示成「检查中…」。清空旧状态会让离线封面闪成占位再闪回来。
+   */
+  checking?: boolean
 }
 
 export type SourceProbePort = (refs: readonly AssetRef[]) => Promise<unknown>
@@ -36,6 +41,9 @@ const MAX_BATCH = 40
 const MAX_CONCURRENT = 4
 
 const statuses = new Map<string, SourceStatus>()
+/** 每个 key 最新一次探测的序号：晚到的旧回信不能盖掉新答案（重试/重映射会重叠）。 */
+const probeSeq = new Map<string, number>()
+let seqCounter = 0
 const listeners = new Set<(keys: readonly string[]) => void>()
 
 interface Queued {
@@ -68,14 +76,25 @@ function pump(): void {
     const batch = queue.splice(0, MAX_BATCH)
     for (const item of batch) queuedKeys.delete(item.key)
     const now = Date.now()
+    const seqs = batch.map((item) => {
+      const seq = ++seqCounter
+      probeSeq.set(item.key, seq)
+      return seq
+    })
     for (const item of batch) {
-      statuses.set(item.key, {
-        state: 'pending',
-        mime: item.ref.mime,
-        size: item.ref.size,
-        mtime: item.ref.mtime,
-        checkedAt: now,
-      })
+      const cur = statuses.get(item.key)
+      if (cur && cur.state !== 'unknown' && cur.state !== 'pending') {
+        // 已有答案：保留它继续画，只标「正在检查」——离线封面不闪
+        statuses.set(item.key, { ...cur, checking: true })
+      } else {
+        statuses.set(item.key, {
+          state: 'pending',
+          mime: item.ref.mime,
+          size: item.ref.size,
+          mtime: item.ref.mtime,
+          checkedAt: now,
+        })
+      }
     }
     inflight++
     const probe = port
@@ -86,14 +105,15 @@ function pump(): void {
         const results = Array.isArray(raw) ? raw : []
         const changed: string[] = []
         batch.forEach((item, i) => {
+          if (probeSeq.get(item.key) !== seqs[i]) return
           const result: unknown = results[i]
           const before = statuses.get(item.key)
           if (isSourceProbeResult(result)) {
             statuses.set(item.key, {
               state: result.state,
               mime: result.mime ?? item.ref.mime,
-              size: result.size ?? item.ref.size,
-              mtime: result.mtime ?? item.ref.mtime,
+              size: result.size ?? before?.size ?? item.ref.size,
+              mtime: result.mtime ?? before?.mtime ?? item.ref.mtime,
               checkedAt: Date.now(),
             })
           } else {
@@ -101,12 +121,14 @@ function pump(): void {
             statuses.set(item.key, {
               state: 'unknown',
               mime: item.ref.mime,
-              size: item.ref.size,
-              mtime: item.ref.mtime,
+              size: before?.size ?? item.ref.size,
+              mtime: before?.mtime ?? item.ref.mtime,
               checkedAt: Date.now(),
             })
           }
-          if (before?.state !== statuses.get(item.key)?.state) changed.push(item.key)
+          if (before?.state !== statuses.get(item.key)?.state || before?.checking === true) {
+            changed.push(item.key)
+          }
         })
         notify(changed)
       })
@@ -114,16 +136,17 @@ function pump(): void {
         if (gen !== generation) return
         // 壳不在/超时：标成未知（不是缺失），下一次可见重画在 TTL 后重试
         const changed: string[] = []
-        for (const item of batch) {
+        for (const [i, item] of batch.entries()) {
+          if (probeSeq.get(item.key) !== seqs[i]) continue
           const before = statuses.get(item.key)
           statuses.set(item.key, {
             state: 'unknown',
             mime: item.ref.mime,
-            size: item.ref.size,
-            mtime: item.ref.mtime,
+            size: before?.size ?? item.ref.size,
+            mtime: before?.mtime ?? item.ref.mtime,
             checkedAt: Date.now(),
           })
-          if (before?.state !== 'unknown') changed.push(item.key)
+          if (before?.state !== 'unknown' || before?.checking === true) changed.push(item.key)
         }
         notify(changed)
       })
@@ -149,12 +172,24 @@ export function useSourceProbe(next: SourceProbePort | null): void {
   settleIfIdle()
 }
 
+/** 这台宿主能不能探本机文件（桌面壳才有；web 没有可下探的根）。 */
+export function sourceProbeAvailable(): boolean {
+  return port !== null
+}
+
 /** 此刻已知的状态；没有就是 `unknown`（还没问）。纯读，不触发探测。 */
 export function statusOf(source: AssetSource): SourceStatus {
   if (source.kind !== 'external') {
     return { state: 'unknown', checkedAt: 0 }
   }
   return statuses.get(sourceKeyOf(source)) ?? { state: 'unknown', checkedAt: 0 }
+}
+
+function enqueue(key: string, ref: AssetRef): void {
+  if (queuedKeys.has(key)) return
+  queuedKeys.add(key)
+  queue.push({ key, ref })
+  queueMicrotask(pump)
 }
 
 /**
@@ -170,11 +205,74 @@ export function ensureSourceProbe(source: AssetSource): void {
   const key = sourceKeyOf(source)
   if (queuedKeys.has(key)) return
   const cur = statuses.get(key)
+  if (cur?.checking === true) return
   const now = Date.now()
   if (cur && cur.state !== 'unknown' && now - cur.checkedAt < TTL_MS) return
-  queuedKeys.add(key)
-  queue.push({ key, ref })
-  queueMicrotask(pump)
+  enqueue(key, ref)
+}
+
+/**
+ * **用户显式重试**：丢掉这一格的旧答案，立刻再问一次。
+ *
+ * 与 TTL 分开：TTL 回答「迟早会再问」，重试回答「我现在就要知道」。
+ * 先通知一次（界面回到「正在检查」），探测结果回来再通知一次。
+ */
+export function retrySource(source: AssetSource): void {
+  if (source.kind !== 'external' || port === null) return
+  const key = sourceKeyOf(source)
+  const cur = statuses.get(key)
+  if (cur && cur.state !== 'unknown' && cur.state !== 'pending') {
+    // 保留旧答案继续画；只把动作位换成「检查中」
+    statuses.set(key, { ...cur, checking: true })
+  } else {
+    statuses.set(key, {
+      state: 'pending',
+      mime: source.ref.mime,
+      size: source.ref.size,
+      mtime: source.ref.mtime,
+      checkedAt: Date.now(),
+    })
+  }
+  notify([key])
+  enqueue(key, source.ref)
+}
+
+/**
+ * **窗口重新获得焦点**：把所有已知答案标脏，但不在这里探测。
+ *
+ * 调用方随后重画带外部来源的行；只有真正画出来的行会走 `ensureSourceProbe`，
+ * 于是离屏的引用不会被一起打出去——「可见项才探」仍然成立。
+ * 返回是否标脏了任何一格（调用方据此决定要不要扫森林）。
+ */
+export function expireSourceStatuses(): boolean {
+  let changed = false
+  for (const status of statuses.values()) {
+    if (status.state === 'unknown' || status.state === 'pending' || status.checking === true) continue
+    status.checkedAt = 0
+    changed = true
+  }
+  return changed
+}
+
+/**
+ * **一个根换了挂载点**：丢掉这个根下所有答案（含在途的序号），让下一次画重新问。
+ * 删除 `probeSeq` 是关键——晚到的旧回信序号对不上，会被丢在门外。
+ */
+export function invalidateRoot(rootId: string): void {
+  const prefix = `x:${rootId}:`
+  for (const key of [...statuses.keys()]) {
+    if (key.startsWith(prefix)) statuses.delete(key)
+  }
+  for (const key of [...probeSeq.keys()]) {
+    if (key.startsWith(prefix)) probeSeq.delete(key)
+  }
+  for (let i = queue.length - 1; i >= 0; i--) {
+    const item = queue[i]!
+    if (!item.key.startsWith(prefix)) continue
+    queuedKeys.delete(item.key)
+    queue.splice(i, 1)
+  }
+  settleIfIdle()
 }
 
 /** 一批来源的探测结果变了（按来源通知键）。返回取消订阅。 */

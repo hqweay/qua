@@ -16,15 +16,24 @@ import {
   rootStateOfError,
   type SourceProbeResult,
 } from '../src/core/infra/source-state.ts'
-import { sourceViewOf } from '../src/view/asset-views.ts'
+import {
+  clearSourceMissing,
+  clearSourceMissingForRoot,
+  markSourceMissing,
+  sourceViewOf,
+} from '../src/view/asset-views.ts'
 import {
   ensureSourceProbe,
+  expireSourceStatuses,
+  invalidateRoot,
   onSourceStatusChange,
   resetSourceStatus,
+  retrySource,
   statusOf,
   useSourceProbe,
   whenSourceProbesSettled,
 } from '../src/view/source-status.ts'
+import { externalFileUrl, externalThumbUrl } from '../src/core/infra/assets.ts'
 
 const ref = (over: Partial<AssetRef> = {}): AssetRef => ({
   root: 'a1b2c3d4',
@@ -128,4 +137,110 @@ test('坏回信/探测失败 ⇒ unknown（不是 missing），过 TTL 可重试
   } finally {
     useSourceProbe(null)
   }
+})
+
+test('显式重试绕过 TTL；焦点失效只标脏，重画才再探', async () => {
+  resetSourceStatus()
+  let answer: SourceProbeResult = { state: 'ready', size: 1, mtime: 1, mime: 'image/png' }
+  let calls = 0
+  useSourceProbe(async () => {
+    calls++
+    return [answer]
+  })
+  const source = { kind: 'external' as const, ref: ref({ mime: 'image/png' }) }
+  try {
+    ensureSourceProbe(source)
+    await whenSourceProbesSettled()
+    assert.equal(calls, 1)
+    assert.equal(statusOf(source).state, 'ready')
+
+    // TTL 内再画不会重探
+    ensureSourceProbe(source)
+    await whenSourceProbesSettled()
+    assert.equal(calls, 1, 'TTL 内不重复')
+
+    // 用户点「重试」：旧状态继续画（离线封面不闪），动作位进入检查中
+    answer = { state: 'offline' }
+    retrySource(source)
+    assert.equal(statusOf(source).state, 'ready', '旧答案还画着')
+    assert.equal(statusOf(source).checking, true)
+    assert.equal(sourceViewOf(source).state, 'ready')
+    assert.equal(sourceViewOf(source).checking, true)
+    await whenSourceProbesSettled()
+    assert.equal(calls, 2)
+    assert.equal(statusOf(source).state, 'offline')
+    assert.equal(statusOf(source).checking, undefined, '结果回来才清掉检查中')
+
+    // 回到前台只标脏；离屏的引用不该被顺手打出去
+    const expired = expireSourceStatuses()
+    assert.equal(expired, true)
+    await whenSourceProbesSettled()
+    assert.equal(calls, 2, '标脏本身不发请求')
+    ensureSourceProbe(source)
+    await whenSourceProbesSettled()
+    assert.equal(calls, 3, '重画这一行才再探')
+  } finally {
+    useSourceProbe(null)
+  }
+})
+
+test('根重映射：旧答案立刻作废，晚到的旧回信不能盖回来', async () => {
+  resetSourceStatus()
+  const pending: ((value: SourceProbeResult[]) => void)[] = []
+  let calls = 0
+  useSourceProbe(() => {
+    calls++
+    return new Promise<SourceProbeResult[]>((resolve) => pending.push(resolve))
+  })
+  const source = { kind: 'external' as const, ref: ref() }
+  try {
+    ensureSourceProbe(source)
+    while (calls === 0) await Promise.resolve()
+    assert.equal(statusOf(source).state, 'pending')
+
+    invalidateRoot(ref().root)
+    assert.equal(statusOf(source).state, 'unknown', '换根后旧答案作废')
+
+    // 旧探测这时才回来：序号已被删，必须丢弃
+    pending[0]!([{ state: 'offline' }])
+    await whenSourceProbesSettled()
+    assert.equal(statusOf(source).state, 'unknown')
+  } finally {
+    useSourceProbe(null)
+  }
+})
+
+test('取字节失败的上锁：恢复动作能撤掉；撤根一次清一组', async () => {
+  resetSourceStatus()
+  useSourceProbe(async (refs) =>
+    refs.map((r): SourceProbeResult => ({ state: 'ready', size: r.size, mtime: r.mtime, mime: r.mime })),
+  )
+  const a = { kind: 'external' as const, ref: ref({ path: 'lock-a.png', mime: 'image/png' }) }
+  const b = { kind: 'external' as const, ref: ref({ path: 'lock-b.png', mime: 'image/png' }) }
+  try {
+    ensureSourceProbe(a)
+    ensureSourceProbe(b)
+    await whenSourceProbesSettled()
+    markSourceMissing(a)
+    markSourceMissing(b)
+    assert.equal(sourceViewOf(a).state, 'missing', '取字节失败比探测结果更硬')
+    clearSourceMissing(a)
+    assert.equal(sourceViewOf(a).state, 'ready', '撤锁后回到探测答案')
+    clearSourceMissingForRoot(a.ref.root)
+    assert.equal(sourceViewOf(b).state, 'ready')
+  } finally {
+    useSourceProbe(null)
+  }
+})
+
+test('封面/字节地址都带同一个版本片段', () => {
+  const r = ref()
+  assert.equal(
+    externalThumbUrl(r, { size: 1024, mtime: 1_700_000_000_000 }),
+    'qua-thumb://file/a1b2c3d4/media/lecture%2001.mp4?v=1024-1700000000000',
+  )
+  assert.equal(
+    externalFileUrl(r, { size: 1024, mtime: 1_700_000_000_000 }).includes('&v=1024-1700000000000'),
+    true,
+  )
 })

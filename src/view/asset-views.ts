@@ -192,7 +192,13 @@ export function sourceViewOf(source: AssetSource): AssetView {
     return { state: 'missing', mime: ref.mime, size: ref.size, source: 'external' }
   }
   const status = statusOf(source)
-  const base = { mime: ref.mime, size: status.size ?? ref.size, source: 'external' as const }
+  const base = {
+    mime: ref.mime,
+    size: status.size ?? ref.size,
+    mtime: status.mtime ?? ref.mtime,
+    ...(status.checking === true ? { checking: true } : {}),
+    source: 'external' as const,
+  }
   switch (status.state) {
     case 'ready':
       return { ...base, state: 'ready', url: externalFileUrl(ref) }
@@ -218,7 +224,12 @@ export function sourceViewOf(source: AssetSource): AssetView {
   }
 }
 
-/** 外部来源取不到：上锁一次并通知引用它的行。 */
+/**
+ * 外部来源取不到：上锁一次并通知引用它的行。
+ *
+ * 这把锁比探测结果更硬（探测说在、取不出来，用户看到的仍是不可用），
+ * 因此**恢复动作要先撤锁**：重试、重新链接、重新定位根都走下面的清理。
+ */
 export function markSourceMissing(source: AssetSource): void {
   if (source.kind === 'owned') {
     markAssetMissing(source.hash)
@@ -228,6 +239,23 @@ export function markSourceMissing(source: AssetSource): void {
   if (goneSources.has(key)) return
   goneSources.add(key)
   notify([key])
+}
+
+/** 撤掉一格「取字节失败」的上锁（不通知：调用方紧接着会重画/重探）。 */
+export function clearSourceMissing(source: AssetSource): void {
+  if (source.kind === 'owned') {
+    gone.delete(source.hash)
+    return
+  }
+  goneSources.delete(sourceKeyOf(source))
+}
+
+/** 撤掉一个根下所有「取字节失败」的上锁（重新定位根之后）。 */
+export function clearSourceMissingForRoot(rootId: string): void {
+  const prefix = `x:${rootId}:`
+  for (const key of goneSources) {
+    if (key.startsWith(prefix)) goneSources.delete(key)
+  }
 }
 
 /**

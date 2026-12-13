@@ -57,6 +57,13 @@ export interface AssetView {
   h?: number
   /** 字节数（库内来自资产行，库外来自引用快照） */
   size?: number
+  /**
+   * 外部文件探测到的版本（毫秒）。离线时它是**最后已知版本**，用于请求缓存封面；
+   * 库内资产没有这一格（内容寻址，hash 就是版本）。
+   */
+  mtime?: number
+  /** 已有一份答案、又发起了显式重试：界面继续画旧状态，动作位显示「检查中」 */
+  checking?: boolean
   /** 来源是否随库走：外部引用不随库备份/同步 */
   source?: 'owned' | 'external'
 }
@@ -235,9 +242,10 @@ export function externalFileUrl(ref: AssetRef, version?: { size: number; mtime: 
   return version ? `${base}&v=${version.size}-${version.mtime}` : base
 }
 
-/** 外部引用的封面地址；壳按当前文件的 size/mtime 生成/命中设备缓存。 */
-export function externalThumbUrl(ref: AssetRef): string {
-  return `${THUMB_SCHEME}://file/${ref.root}/${encodePath(ref.path)}`
+/** 外部引用的封面地址；壳按给定版本（缺省按当前文件）生成/命中设备缓存。 */
+export function externalThumbUrl(ref: AssetRef, version?: { size: number; mtime: number }): string {
+  const base = `${THUMB_SCHEME}://file/${ref.root}/${encodePath(ref.path)}`
+  return version ? `${base}?v=${version.size}-${version.mtime}` : base
 }
 
 /** 库内资产的封面地址（书/视频）；内容寻址 ⇒ 可 immutable 缓存。 */

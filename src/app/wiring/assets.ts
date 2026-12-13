@@ -22,8 +22,19 @@ import { t } from '../../core/infra/msg.ts'
 import type { App } from '../../core/infra/ports.ts'
 import { blockRefsAsset, flatten, isAssetRefValue, sourceKeyOf, assetSourceOf, type AssetRef, type AssetSource } from '../../core/index.ts'
 import type { AssetStorePort } from '../../core/storage/asset-port.ts'
-import { assetsAvailable, onAssetsChange, primeAsset } from '../../view/asset-views.ts'
-import { onSourceStatusChange } from '../../view/source-status.ts'
+import {
+  assetsAvailable,
+  clearSourceMissing,
+  clearSourceMissingForRoot,
+  onAssetsChange,
+  primeAsset,
+} from '../../view/asset-views.ts'
+import {
+  expireSourceStatuses,
+  invalidateRoot,
+  onSourceStatusChange,
+  retrySource,
+} from '../../view/source-status.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 
@@ -42,6 +53,15 @@ export interface AssetsDeps {
   blocks: BlockStore
   /** 单行重画（装配层自有）：只重画引用了这个 hash 的块，不整页重排 */
   repaintBlock: (blockId: string) => void
+  /**
+   * **只重画这一行的 DOM**（不重算它的引用来源）：资产状态变化只换身体，
+   * 名字/引用 chip 没变——走 `repaintBlock` 会顺带扫一遍引用来源，白付。
+   */
+  repaintRow: (blockId: string) => void
+  /** 缺失文件的「重新链接」：把这一块的来源换成另一个本机文件（一笔撤销） */
+  replaceAssetSource: (blockId: string, source: AssetSource) => boolean
+  /** 离线根的「重新定位」：选一个目录接到已有根上（设备事实，不进撤销栈） */
+  relocateRoot: (rootId: string) => Promise<'ok' | 'canceled' | 'failed'>
   /**
    * **光标所在的空白行原地变成资产块**：返回 `true` 表示变身了（调用方不再插行内原子）。
    *
@@ -291,19 +311,20 @@ export function setupAssets(deps: AssetsDeps) {
   /**
    * **某个资产地址变了（就绪 / 判定缺失）时，重画引用了它的那几行**。
    *
-   * 桌面版资产地址是常量，这一段平时不会响；浏览器端字节从 IndexedDB 读出来才会有一次
-   * 「地址就绪」，以及 `<img>` 报错时的「判定缺失」。外部来源的状态探测同理：
-   * 根上线/离线、文件换版都走这一条，只重画**引用了这个 key 的块**——重排整页会打断
-   * 正在输入的那一行。
+   * 桌面版资产地址是常量；浏览器端字节从 IndexedDB 读出来才会有一次「地址就绪」，
+   * 外部来源的探测同理。只重画**引用了这个 key 的块**——重排整页会打断正在输入的那一行。
+   *
+   * 两种重画分开：hash 就绪要顺带换引用 chip（`repaintBlock`）；外部状态只换身体，
+   * 名字没变（`repaintRow`）。同一段扫描、动作只差一格，所以只写一份。
    */
-  const repaintSources = (keys: readonly string[]): void => {
+  const repaintReferencing = (keys: readonly string[], repaint: (id: string) => void): void => {
     const hit = new Set<string>()
     for (const b of flatten({ roots: blocks.blocks })) {
       const source = assetSourceOf(b)
       const key = source ? sourceKeyOf(source) : ''
       if (keys.some((k) => blockRefsAsset(b, k) || (key !== '' && k === key))) hit.add(b.id)
     }
-    for (const id of hit) deps.repaintBlock(id)
+    for (const id of hit) repaint(id)
     /**
      * 属性面板／抽屉是「当前主体」的投影，不在块 DOM 里：地址就绪要单独排一次重画。
      * 漏了这一行的症状：刚选完本地文件，那一格停在「图片不可用」，直到用户下一次交互才变真图。
@@ -312,8 +333,103 @@ export function setupAssets(deps: AssetsDeps) {
     // 重画换了节点（文件占位 → 真图）⇒ 角标里的 DOM 读数是**派生量**，也要跟着排一次刷新
     deps.scheduleBadge()
   }
-  onAssetsChange(repaintSources)
-  onSourceStatusChange(repaintSources)
+  onAssetsChange((keys) => repaintReferencing(keys, deps.repaintBlock))
+  onSourceStatusChange((keys) => repaintReferencing(keys, deps.repaintRow))
+
+  function externalSourceOf(blockId: string): Extract<AssetSource, { kind: 'external' }> | null {
+    const b = blocks.find(blockId)
+    const source = b ? assetSourceOf(b) : null
+    return source?.kind === 'external' ? source : null
+  }
+
+  function externalBlockIds(): string[] {
+    const ids: string[] = []
+    for (const b of flatten({ roots: blocks.blocks })) {
+      if (assetSourceOf(b)?.kind === 'external') ids.push(b.id)
+    }
+    return ids
+  }
+
+  /**
+   * **窗口回到前台**：把已知答案标脏，再重画带外部来源的行。
+   *
+   * 只标脏不直接探：重画时 `ensureSourceProbe` 才跑，离屏引用不会被一起打出去。
+   * 判据是「OS 拥有网络」——盘可能刚连回来/换了挂载点，应用该在用户回来的那一瞬
+   * 重新问一次，而不是等用户去点某一行。
+   */
+  function refreshExternalSources(rootId?: string): void {
+    if (rootId !== undefined) invalidateRoot(rootId)
+    else if (!expireSourceStatuses()) return
+    for (const id of externalBlockIds()) {
+      if (rootId !== undefined) {
+        const source = externalSourceOf(id)
+        if (!source || source.ref.root !== rootId) continue
+      }
+      deps.repaintRow(id)
+    }
+    // 抽屉/角标是「当前主体」与派生读数：同一批状态换挡，它们也要排队重画
+    deps.scheduleDrawer()
+    deps.scheduleBadge()
+  }
+
+  let lastRefreshAt = 0
+  const refreshOnFocus = (): void => {
+    const now = Date.now()
+    // focus 与 visibilitychange 常在同一个手势里先后到：一次刷新就够
+    if (now - lastRefreshAt < 500) return
+    lastRefreshAt = now
+    refreshExternalSources()
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', refreshOnFocus)
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) refreshOnFocus()
+    })
+  }
+
+  /** 离线/无权限：显式再探一次（按钮语义是「现在就要知道」）。 */
+  function retryExternalBlock(blockId: string): void {
+    const source = externalSourceOf(blockId)
+    if (!source) return
+    // 先撤掉「取字节失败」的上锁：否则探测说好了，界面仍按缺失画
+    clearSourceMissing(source)
+    retrySource(source)
+  }
+
+  /**
+   * **重新链接**：选一个本机文件换掉这一块的 `_ref`。
+   * 只改这一块；共享相对路径的其它引用归「重新定位根」。
+   */
+  async function relinkExternalBlock(blockId: string): Promise<boolean> {
+    if (!externalSourceOf(blockId)) return false
+    const picked = await deps.pickExternalRef()
+    if (!picked) return false
+    if (!isAssetRefValue(picked.ref)) {
+      deps.toast(t('ui.asset.referencePickFailed'), 'warn')
+      return false
+    }
+    const source: AssetSource = { kind: 'external', ref: picked.ref }
+    clearSourceMissing(source)
+    const ok = deps.replaceAssetSource(blockId, source)
+    if (!ok) deps.toast(t('ui.asset.relinkFailed'), 'warn')
+    return ok
+  }
+
+  /** **重新定位根**：根 id 不变，所有相对引用一起恢复；设备事实，不进撤销栈。 */
+  async function relocateRootForBlock(blockId: string): Promise<boolean> {
+    const source = externalSourceOf(blockId)
+    if (!source) return false
+    const result = await deps.relocateRoot(source.ref.root)
+    if (result === 'ok') {
+      clearSourceMissingForRoot(source.ref.root)
+      deps.toast(t('ui.asset.relocateOk'), 'info')
+      // 这个根下所有已知答案都作废；重画它们的行，可见项各自重探
+      refreshExternalSources(source.ref.root)
+      return true
+    }
+    if (result === 'failed') deps.toast(t('ui.asset.relocateFailed'), 'warn')
+    return false
+  }
 
   /**
    * **引用本机媒体**：只登记来源，不拷贝字节。桌面版由主进程选文件并返回
@@ -351,5 +467,9 @@ export function setupAssets(deps: AssetsDeps) {
     pickImageBlock,
     pickExternalMediaBlock,
     openExternalUrl,
+    retryExternalBlock,
+    relinkExternalBlock,
+    relocateRootForBlock,
+    refreshExternalSources,
   }
 }
