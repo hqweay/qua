@@ -1859,12 +1859,12 @@ await check('T5g 行内资产：选文件走隐藏 input；拖入文件落点入
   }, dropB64)
   assert(dropBefore.prevented, '拖入 Files 必须 preventDefault（否则浏览器会塞裸 <img>）')
   await page.waitForFunction((n) => window.__qua.snapshot().assets.rows > n, dropBefore.rowsBefore, { timeout: 5000 })
-  const drop = await page.evaluate((before) => ({
+  const drop = await page.evaluate(() => ({
     after: document.querySelectorAll('#editor img').length,
     // 裸 <img> 判据：DOM 里没有 data-atom-id 祖先的 img（块级图片在 .blk 里算正当露面，不算裸）
     naked: [...document.querySelectorAll('#editor img')].filter((i) => !i.closest('[data-atom-id]') && !i.closest('.blk')).length,
     labels: window.__qua.atoms().filter((a) => a.kind === 'asset').map((a) => a.rawLabel),
-  }), dropBefore.before)
+  }))
   // 图片计数受虚拟化摆布（落点行可能不在视口），入库存证看模型：原子标签在场 + 行数已涨（上面 waitForFunction）
   assert(drop.labels.includes('拖入.png'), `拖入应插一枚带文件名的资产原子：${JSON.stringify(drop)}`)
   assert(drop.naked === 0, `拖入不该产生裸 <img>：${JSON.stringify(drop)}`)
