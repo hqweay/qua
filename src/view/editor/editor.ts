@@ -821,6 +821,8 @@ export class BlockEditor {
     return this.rowsProjection.blockCount
   }
   sel: Sel | null = null
+  /** 上一次被选中底色标记的行内原子（选区收起时逐个摘标记） */
+  private selAtomEls = new Set<HTMLElement>()
   virtualize = false
   radius = 12
   /** 这一屏已挂载的块 id（真字段在渲染协作对象里；装配层诊断与徽标读 size） */
@@ -1876,6 +1878,28 @@ export class BlockEditor {
     this.render.markCaret()
   }
 
+  /**
+   * 划选底色给行内原子补位：原子盒 `user-select:none`，`::selection` 的底色够不着盒子本身 ⇒
+   * 划过公式/图时两侧有底、原子像缺了一截（引用类有可选中字层才不露馅）。
+   * 只挂标记、不改可选性（端点仍跳过原子，模型偏移映射不变）；底色在 CSS 里与
+   * 正文选区同一档（`--ui-accent-soft`）。对全部原子生效，不按种类分——新加一种
+   * 行内元素时不需要再想起这件事。
+   */
+  private paintSelAtoms(): void {
+    const dom = document.getSelection()
+    const range = dom && dom.rangeCount > 0 && !dom.isCollapsed ? dom.getRangeAt(0) : null
+    const next = new Set<HTMLElement>()
+    if (range) {
+      // 数学身体同样够不着选区底色（标题有 `.tx`、身体没有）：一并补位
+      for (const el of this.container.querySelectorAll<HTMLElement>('.atom, .blk-math-body')) {
+        if (range.intersectsNode(el)) next.add(el)
+      }
+    }
+    for (const el of this.selAtomEls) if (!next.has(el)) delete el.dataset.selAtom
+    for (const el of next) el.dataset.selAtom = '1'
+    this.selAtomEls = next
+  }
+
   reveal(id: string): void {
     this.render.reveal(id)
   }
@@ -2093,6 +2117,8 @@ export class BlockEditor {
 
   /** 让模型选区跟上 DOM（**选区由模型持有**，DOM Range 只是它在视窗内的表现） */
   syncSel(): void {
+    // 底色标记跟着活选区走：放在所有早退出口之前，选区一塌标记就摘干净
+    this.paintSelAtoms()
     /**
      * **投影丢了就把模型选区重新投影回来。**
      *
@@ -2369,6 +2395,12 @@ export class BlockEditor {
     s.addRange(r)
     this.sel = { aBlock: id, aOff: offset, hBlock: id, hOff: offset }
     this.markCaret()
+    /**
+     * 写了模型选区就要宣布：这里先改 `sel`，随后到的 `selectionchange` 在 `syncSel`
+     * 里比对会判「没变」而吞掉通知 ⇒ 原子边缘点击放光标后，划选气泡等不到
+     * 「选区塌了」那一刻（与 ⌘A 第一档写完发 `selChange` 同一条口径）。
+     */
+    if (changed) this.events.selChange?.()
   }
 
   /**
@@ -2809,6 +2841,8 @@ export class BlockEditor {
     this.sel = r.sel
     this.reloadFromStore(false)
     this.restoreSel()
+    // 恢复的选区由 thunk 写回、restoreSel 只落端点：气泡要按新选区重算（开或关）
+    this.events.selChange?.()
     this.emitChange('struct')
   }
 
@@ -2877,6 +2911,8 @@ export class BlockEditor {
     this.sel = loc ? { aBlock: caretId, aOff: r.startOff, hBlock: caretId, hOff: r.startOff } : null
     this.renderAll()
     this.placeCaret(caretId, Math.min(r.startOff, loc ? plainLen(loc.block.content) : 0))
+    // 先写 sel 再 placeCaret 同一位置时 placeCaret 的变更判定吞通知 ⇒ 这里直接宣布
+    this.events.selChange?.()
     this.emitChange('struct')
     return caretId
   }
