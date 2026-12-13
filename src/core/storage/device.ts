@@ -245,7 +245,12 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
     },
 
     settle: async () => {
-      await tail
+      // 等到队列静止（理由同门面 settle：刚启动的提交可能在微任务里才进队列）
+      let t: Promise<unknown>
+      do {
+        t = tail
+        await t
+      } while (t !== tail)
       await port.settle()
     },
   }

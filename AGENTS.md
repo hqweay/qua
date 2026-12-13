@@ -349,6 +349,7 @@ pnpm gate:bundle    # gate ＋ 打包产物冒烟（慢，单列）
 | `view` 想用 UI 组件 | 从 `ui` 层拿，不反向 import | `view` import `ui` |
 | 全局状态/选区 | 进 `core`（模型持有选区） | 散在 `view` 的局部变量 |
 | 改落盘口径 | `DB_SCHEMA_VERSION`／`WORKSPACE_VERSION` 加一、旧库作废 | 写搬数据的迁移/兼容分支 |
+| 卸载／关窗／备份前等落盘 | 等「在途批次真的出门」：拦截放行的判据是落盘已完成（不是已拦截过），等待原语是 `flushSave()` 的在途循环或等到队列静止的 `settle()` | 拿「已拦截／已启动」当「已落盘」——刚启动的批次在微任务里才进队列，快照式等待会先返回、被卸载杀掉（真库链路慢时必现） |
 | 加动画 | 先过 §1.12 的频率表（键盘发起／每天上百次 ⇒ 不动画）；UI 动效 ≤300ms；只动 `transform`／`opacity` | `transition: all`；给 `width`／`height`／`padding` 加 transition；动作挂在 `transitionend` 上 |
 | 每帧写一个值（拖拽、跟手） | 直接写到受益的那个元素（`el.style.transform`） | 写在公共祖先的 CSS 变量上（继承 ⇒ 整棵子树重算，先跑 `checks/probe-dock-var.mjs` 看代价） |
 | 改「一个块长成哪几行」 | 只改 `src/core/storage/db-rows.ts`（编码唯一落点） | 在主进程里写块语义（`[2+]` 会拦，且会有两份定义） |

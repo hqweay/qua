@@ -258,7 +258,13 @@ export function createWorkspaceStore(port: StoragePort, fts?: FtsCommitSource, h
      */
     backup: async () => (port.backup ? port.backup() : null),
     settle: async () => {
-      await tail
+      // 等到队列静止，而不是等调用时刻的那一截：刚启动的批次可能在微任务里才进队列
+      // （装配层 `Promise.resolve().then(persist)`），快照式 settle 会先返回、批次随后被卸载杀掉。
+      let t: Promise<unknown>
+      do {
+        t = tail
+        await t
+      } while (t !== tail)
       await port.settle()
     },
   }

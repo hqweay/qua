@@ -128,6 +128,29 @@ test('clear: 清掉之后回到 empty（清的是存储，不是内存库）', a
 })
 
 
+test('settle 等到队列静止：微任务里才进队的提交也等到它落完（装配层 startSave 的延迟形状）', async () => {
+  let committed = false
+  const stubPort = {
+    kind: 'test',
+    load: async () => ({ status: 'empty' as const }),
+    commit: async () => {
+      // 模拟慢链路（派生规划读库）：commit 不是同步完成的
+      await new Promise((r) => setTimeout(r, 5))
+      committed = true
+      return { ok: true as const, savedAt: 0 }
+    },
+    clear: async () => {},
+    settle: async () => {},
+  }
+  const store = createWorkspaceStore(stubPort)
+  // 调用方先 `saveNow()`（批次在微任务里才真正 commit）再立刻 settle —— 快照式 settle
+  // 会在 commit 进队之前返回，卸载/关窗随后把它杀掉（真库实测丢批）。
+  const pending = Promise.resolve().then(() => store.commit(lib(), []))
+  await store.settle()
+  assert.equal(committed, true, 'settle 返回时刚启动的那批还没落完')
+  await pending
+})
+
 test('一批 op ＝ 一个事务：门面把 op 原样带进 batch，changes 是它的最小投影', async () => {
   let captured: { ops: unknown[]; changes: unknown[]; payload: string } | null = null
   const stubPort = {
