@@ -37,6 +37,7 @@ import {
   codeTextOf,
   assetOf,
   uuidv7Hex,
+  untitledAliasOf,
   claimAlias,
   declaredFieldIds,
   REFS_SETTLED_SOURCE,
@@ -186,7 +187,7 @@ function blockName(b: Block): string {
  *
  * ⚠️ **不变量：在列表里 ⇒ 至少有一个名字。** 加列表前没有地址时必须先补一个：
  *    · 正文非空 ⇒ 用它当主名（正文此刻还是用户写下的描述，语义上就是他想叫的名字）；
- *    · 正文为空 ⇒ 页生成 `未命名-<shortid>`；标签拒绝（没有名字的标签没有身份）。
+ *    · 正文为空 ⇒ 页生成类型感知的未命名地址（`untitledAliasOf`）；标签拒绝（没有名字的标签没有身份）。
  * ⚠️ **补名字就是占地址**，所以先查重：页与标签共用同一个地址空间，
  *    两个块共用一个地址 ⇒ 永远只能找到一个，另一个再也引用不到。
  *    撞车时**拒绝，一个字节都不写**——与改名同一套口径，只是入口不同。
@@ -206,7 +207,7 @@ function addBlockRole(blockId: string, role: 'page' | 'tag'): boolean {
       openBlockConfig(b.id, { autofocus: true })
       return false
     } else {
-      name = t('ui.page.untitledAlias', { id: b.id.slice(-6) })
+      name = untitledAliasOf(b)
     }
     const claim = claimAlias(ws.blocks, b, name, true)
     if (!claim.ok) {

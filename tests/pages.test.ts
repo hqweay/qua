@@ -8,7 +8,19 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ensurePageDirect, hasList, mkBlock, mkPageBlock, mkTagBlock, nearestPageInChain, plainText } from '../src/core/index.ts'
+import {
+  ASSET_TYPE,
+  CODE_TYPE,
+  MATH_TYPE,
+  ensurePageDirect,
+  hasList,
+  mkBlock,
+  mkPageBlock,
+  mkTagBlock,
+  nearestPageInChain,
+  plainText,
+  untitledAliasOf,
+} from '../src/core/index.ts'
 
 test('mkPageBlock：名字同时进地址与正文、带 page 露面与一个可写的空首子块', () => {
   const p = mkPageBlock('甲')
@@ -25,6 +37,17 @@ test('mkPageBlock：空名字仍有地址（未命名-短 id），正文留空',
   assert.match(name, /^未命名-/)
   assert.ok(name.length > 4)
   assert.equal(plainText(p.content), '')
+})
+
+test('untitledAliasOf：身体块按类型给「未命名<类型>-短 id」，普通块回落通用', () => {
+  const math = mkBlock('', { props: { _type: MATH_TYPE } })
+  assert.equal(untitledAliasOf(math), `未命名数学式-${math.id.slice(-6)}`)
+  const code = mkBlock('', { props: { _type: CODE_TYPE } })
+  assert.equal(untitledAliasOf(code), `未命名代码-${code.id.slice(-6)}`)
+  const asset = mkBlock('', { props: { _type: ASSET_TYPE } })
+  assert.equal(untitledAliasOf(asset), `未命名图片-${asset.id.slice(-6)}`)
+  const plain = mkBlock('')
+  assert.equal(untitledAliasOf(plain), `未命名-${plain.id.slice(-6)}`)
 })
 
 test('ensurePageDirect：同名标签 ⇒ 复用它并补 page 露面，不建第二个块', () => {

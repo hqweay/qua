@@ -26,6 +26,7 @@ import {
   storedKindsFor,
   tagIdsOf,
   todayISO,
+  untitledAliasOf,
   uuidv7Hex,
   VIEW_KIND_ICON,
   writeRename,
@@ -349,7 +350,7 @@ export function pageCommands(d: PageDeps): Pick<
       }
       const current = primaryAliasOf(b).trim()
       const text = plainText(b.content).trim()
-      const name = current || text || t('ui.page.untitledAlias', { id: b.id.slice(-6) })
+      const name = current || text || untitledAliasOf(b)
       // 提取会**认领这个名字**（写进 `_aliases`）⇒ 判据是三态归属，不是「已装载的名字表」
       if (deferAliasGate(d.kb, name, () => cmds.extractToPage(id))) return false
       const state = d.kb.aliasState(name)

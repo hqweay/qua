@@ -18,12 +18,14 @@ import {
   DISPLAY_PROP,
   LISTS_PROP,
   addList,
+  blockTypeOf,
   hasList,
   listsOf,
   mkBlock,
   prop,
   type Block,
 } from '../model/model.ts'
+import { ASSET_TYPE, CODE_TYPE, isMathBlock } from '../model/types.ts'
 import { t } from '../infra/msg.ts'
 
 /**
@@ -39,10 +41,28 @@ import { t } from '../infra/msg.ts'
  * ⚠️ **不写默认图标**：页的 file 图标是角色信号（渲染时回落，见 `identity/faces.ts`），
  *    落盘会把「用户明确选了 file」与「默认 file」焊成不可区分。
  */
+/**
+ * **系统代拟的页地址**：没有作者名字时用「未命名<类型>-<短 id>」。
+ *
+ * 类型词与呈现层兜底（`blockLabel` 的未命名代码／数学式／图片）共用同一批字典条目，
+ * 不另发明说法；一旦地址落盘，目录／候选／搜索就只读得到它，通用的「未命名-<id>」
+ * 会把类型信息永久抹掉。不用代码首行／公式源当地址：地址要唯一且稳定，
+ * 内容会改、会撞名（撞名时提取会被拒），那类派生名归呈现层、不落盘。
+ * 其余块（普通新页等）回落通用「未命名-<id>」。
+ */
+export function untitledAliasOf(b: Block): string {
+  const id = b.id.slice(-6)
+  if (isMathBlock(b)) return `${t('ui.math.untitled')}-${id}`
+  const type = blockTypeOf(b)
+  if (type === CODE_TYPE) return `${t('ui.code.untitled')}-${id}`
+  if (type === ASSET_TYPE) return `${t('ui.asset.unnamed')}-${id}`
+  return t('ui.page.untitledAlias', { id })
+}
+
 export function mkPageBlock(name?: string): Block {
   const title = (name ?? '').trim()
   const b = mkBlock(title)
-  const alias = title === '' ? t('ui.page.untitledAlias', { id: b.id.slice(-6) }) : title
+  const alias = title === '' ? untitledAliasOf(b) : title
   return {
     ...b,
     children: [mkBlock('')],
