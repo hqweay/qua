@@ -3908,7 +3908,8 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
           id: tab.id,
           label: tab.title,
           hint: tab.active ? t('ui.tabs.current') : '',
-          icon: tab.title.endsWith(t('ui.tabs.feed')) ? 'lucide:calendar' : 'lucide:file',
+          // 图标回答「这是哪种表面」，读状态位；不从标题字符串反推（页面可以叫「日记流」）
+          icon: tab.feed ? 'lucide:calendar' : 'lucide:file',
           group: t('ui.tabs.group'),
         })),
         anchor: null,

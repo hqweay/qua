@@ -134,6 +134,8 @@ export type TabInfo = {
   pinned: boolean
   /** 块页签指向的块（复制/右槽打开的目标）；表面页签没有根块，为 null */
   blockId: string | null
+  /** 日记流页签：标题是表面名，不前缀「哪一天」 */
+  feed: boolean
 }
 
 export function setupPages(deps: PagesDeps) {
@@ -251,9 +253,10 @@ export function setupPages(deps: PagesDeps) {
   const tabTitle = (tab: TabState): string => {
     // 表面 tab 的名字是目录里的**字典 id**（固定名）：这里取字；不在目录里才兜底
     if (tab.kind !== 'block') return t(surfaceTitleOf(surfaceRefOf(tab)) ?? 'ui.page.untitled')
+    // 页签是**表面**的名字：日记流就是「日记流」，日期是这一屏的内容，不写进标题
+    if (tab.feed) return t('ui.tabs.feed')
     const b = kb.get(tab.activeId)
-    const base = b ? blockLabel(b) : t('ui.page.untitled')
-    return tab.feed ? `${base} · ${t('ui.tabs.feed')}` : base
+    return b ? blockLabel(b) : t('ui.page.untitled')
   }
   const listTabs = (): TabInfo[] =>
     tabs.map((tab) => ({
@@ -262,6 +265,7 @@ export function setupPages(deps: PagesDeps) {
       active: tab.id === activeTabId,
       pinned: tab.pinned === true,
       blockId: tab.kind === 'block' ? tab.activeId : null,
+      feed: tab.kind === 'block' && tab.feed,
     }))
   const emitTabs = (): void => {
     deps.onTabsChanged?.(listTabs())

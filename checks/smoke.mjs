@@ -6809,6 +6809,7 @@ await check('T55 载入假数据：落点是日记就装日记流（今日在顶
       caret: window.__qua.snapshot().selection?.aBlock ?? '',
       firstHead: heads[0]?.dataset.blockId ?? '',
       firstEditable: rows.find((el) => el.querySelector('.tx')?.contentEditable !== 'false')?.dataset.blockId ?? '',
+      tabTitle: document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
     }
   })
   assert(after.journalView === true, `载入假数据后落点应是日记：${JSON.stringify(after)}`)
@@ -6817,6 +6818,7 @@ await check('T55 载入假数据：落点是日记就装日记流（今日在顶
   assert(after.heads.every((h) => h.ro === 'false'), `日期行仍只读：${JSON.stringify(after.heads)}`)
   assert(after.caret && after.caret !== after.firstHead, `光标不该停在只读日期行：${JSON.stringify(after)}`)
   assert(after.caret === after.firstEditable, `光标应落在第一个可编辑行：${JSON.stringify(after)}`)
+  assert(after.tabTitle === '日记流', `日记流页签只报表面名，不前缀日期：${JSON.stringify(after.tabTitle)}`)
 
   await ctx.close()
   return `载入 seed：${after.heads.length} 段（「${after.heads[0].date}」…）；光标在首段第一个可编辑行`
