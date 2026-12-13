@@ -39,6 +39,53 @@ export function targetBlock(a: Record<string, unknown>, app: App): string | null
 }
 
 /**
+ * 位置命令该作用在**整组选区**上吗：没有显式目标（键位），或显式目标就在选区里
+ * （多选菜单会把被右键的那一块灌进来——它命中的是选区）。
+ * 显式目标在选区外 ⇒ 单块菜单（打开菜单时选区已被清掉，这条兜底不会误吞）。
+ */
+export const selectionOwns = (a: Record<string, unknown>, app: App): boolean => {
+  if (!app.ed.bsel.hasBlockSelection()) return false
+  const explicit = S(a.blockId)
+  return explicit === '' || app.ed.bsel.inBlockSelection(explicit)
+}
+
+export type CallTargets = { ids: string[]; from: 'explicit' | 'selection' | 'single' }
+
+/**
+ * **这一次调用作用于哪几块，以及这几块是怎么来的**。
+ *
+ * 同一条命令既服务「对一块做」也服务「对一组做」时，落点由这一份判据回答，
+ * 别在每条 handler 里各写一遍——两处分叉的那一天，同一行在两种选区下会给出
+ * 不同的目标，而不报错。
+ *
+ * `from` 不是装饰：**块选区与显式目标集不是同一种东西**。选区是「这一屏看得见的行」，
+ * 可能包含装载根——删它要删它的孩子（根自己不删，见 `BlockSelection.deletionTargets`）；
+ * 而显式目标集是「就这几块」，没有这层语义。判据共用，语义差异留在这一格上，
+ * 让调用方按它分派，而不是各自去猜「这算不算选区」。
+ *
+ * `caret`：没有显式目标也没有选区时退不退光标那一档。结构命令要（键位唯一的意图来源），
+ * 导出类不要（命令面板不带目标 ＝ 当前页，退光标会把人正在写的那一块导出去）。
+ */
+export const targetsOfThisCall = (
+  a: Record<string, unknown>,
+  app: App,
+  opts?: { caret?: boolean },
+): CallTargets | null => {
+  const explicit = targetIdsOf(a.targetIds)
+  if (explicit.length > 0) return { ids: explicit, from: 'explicit' }
+  if (selectionOwns(a, app)) {
+    const sel = app.ed.bsel.selectedRootIds()
+    return sel.length > 0 ? { ids: sel, from: 'selection' } : null
+  }
+  if (opts?.caret === false) {
+    const one = S(a.blockId)
+    return one === '' ? null : { ids: [one], from: 'single' }
+  }
+  const id = targetBlock(a, app)
+  return id ? { ids: [id], from: 'single' } : null
+}
+
+/**
  * 命令参数里的**拥有者**（`owner`）。
  *
  * 两种形状，判据只有它自己声明的 `kind`：

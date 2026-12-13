@@ -12,7 +12,7 @@ import type { App, Handler } from '../../core/infra/ports.ts'
 import { buildCopyHtml, tagPayloadFromHtml } from '../../view/editor/clipboard-flavor.ts'
 import { copySourceIdOf } from '../../view/editor/copy-text.ts'
 import { openCodeEdit } from '../../view/editor/code-body.ts'
-import { curBlock, S, targetBlock, targetIdsOf } from './shared.ts'
+import { curBlock, S, selectionOwns, targetBlock, targetIdsOf, targetsOfThisCall } from './shared.ts'
 
 /**
  * 块复制的多味载体（引用意图）：正文味给外部应用，HTML 载荷给本应用
@@ -45,35 +45,6 @@ const atEmbedIslandTop = (app: App): boolean => {
  * （多选菜单会把被右键的那一块灌进来——它命中的是选区）。
  * 显式目标在选区外 ⇒ 单块菜单（打开菜单时选区已被清掉，这条兜底不会误吞）。
  */
-const selectionOwns = (a: Record<string, unknown>, app: App): boolean => {
-  if (!app.ed.bsel.hasBlockSelection()) return false
-  const explicit = S(a.blockId)
-  return explicit === '' || app.ed.bsel.inBlockSelection(explicit)
-}
-
-/**
- * **这一次调用作用于哪几块，以及这几块是怎么来的**。
- *
- * 同一条命令既服务「对一块做」也服务「对一组做」时，落点由这一份判据回答，
- * 别在每条 handler 里各写一遍——两处分叉的那一天，同一行在两种选区下会给出
- * 不同的目标，而不报错。
- *
- * `from` 不是装饰：**块选区与显式目标集不是同一种东西**。选区是「这一屏看得见的行」，
- * 可能包含装载根——删它要删它的孩子（根自己不删，见 `BlockSelection.deletionTargets`）；
- * 而显式目标集是「就这几块」，没有这层语义。判据共用，语义差异留在这一格上，
- * 让调用方按它分派，而不是各自去猜「这算不算选区」。
- */
-type CallTargets = { ids: string[]; from: 'explicit' | 'selection' | 'single' }
-const targetsOfThisCall = (a: Record<string, unknown>, app: App): CallTargets | null => {
-  const explicit = targetIdsOf(a.targetIds)
-  if (explicit.length > 0) return { ids: explicit, from: 'explicit' }
-  if (selectionOwns(a, app)) {
-    const sel = app.ed.bsel.selectedRootIds()
-    return sel.length > 0 ? { ids: sel, from: 'selection' } : null
-  }
-  const id = targetBlock(a, app)
-  return id ? { ids: [id], from: 'single' } : null
-}
 const idsOfThisCall = (a: Record<string, unknown>, app: App): string[] | null =>
   targetsOfThisCall(a, app)?.ids ?? null
 
