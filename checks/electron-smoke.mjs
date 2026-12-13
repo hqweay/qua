@@ -2393,6 +2393,46 @@ await check('E18 系统标题栏交给网页顶栏：整窗＝内容区、壳给
   return `${win.platform}：整窗/内容区 ${win.frame.height}/${win.content.height}；顶栏 ${dom.height}px，第一颗按钮 x=${dom.firstX}`
 })
 
+/* ═══════════════════════════════════════════════════ E18b 原生控件条颜色跟随顶栏 token */
+
+await check('E18b 原生控件条颜色跟随顶栏 token：换档后 preload 回送解析后的表面色与图标色', async () => {
+  const { app, page } = await launch('window-chrome-colors')
+  await app.evaluate(({ ipcMain }) => {
+    globalThis.__chromeColors = []
+    ipcMain.on('qua:window-chrome', (_e, payload) => globalThis.__chromeColors.push(payload))
+  })
+
+  const expected = await page.evaluate(async () => {
+    const body = document.body
+    const next = body.dataset.theme === 'dark' ? 'light' : 'dark'
+    body.dataset.theme = next
+    await new Promise((r) => setTimeout(r, 50))
+    const topbar = document.getElementById('topbar')
+    return {
+      color: getComputedStyle(body).backgroundColor,
+      symbolColor: getComputedStyle(topbar ?? body).color,
+    }
+  })
+  const seen = await app.evaluate(async (_modules, want) => {
+    const match = (all) => all.some((c) => c?.color === want.color && c?.symbolColor === want.symbolColor)
+    const t0 = Date.now()
+    while (Date.now() - t0 < 2000) {
+      const all = globalThis.__chromeColors ?? []
+      if (match(all)) return { ok: true, all }
+      await new Promise((r) => setTimeout(r, 50))
+    }
+    const all = globalThis.__chromeColors ?? []
+    return { ok: match(all), all }
+  }, expected)
+
+  await app.close()
+  assert(
+    seen.ok,
+    `换档后应回送解析后的顶栏颜色：期望 ${JSON.stringify(expected)}，实收 ${JSON.stringify(seen.all)}`,
+  )
+  return `${expected.color} / ${expected.symbolColor} 已回送主进程`
+})
+
 /* ═══════════════════════════════════════════════════ E19 引用角标与撤销 */
 
 await check('E19 引用角标：撤销删掉的引用后，旧派生表数字不会复活', async () => {

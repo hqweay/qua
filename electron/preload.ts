@@ -340,6 +340,41 @@ const qua = {
   },
 }
 
+/* ------------------------------------------------------------ 原生控件条 */
+
+/**
+ * Windows/Linux 的窗口控件条由系统绘制。不显式给它颜色，右边缘就会出现一条
+ * 系统灰，与网页顶栏不是同一张纸。这里从 body / #topbar 现读解析后的 token 色，
+ * 换主题时 MutationObserver 会再送一次；颜色只走 IPC，不暴露给页面。
+ */
+let lastChromeColors = ''
+function sendChromeColors(): void {
+  const body = document.body
+  if (!body) return
+  const topbar = document.getElementById('topbar')
+  const color = getComputedStyle(body).backgroundColor
+  const symbolColor = getComputedStyle(topbar ?? body).color
+  const key = `${color}|${symbolColor}`
+  if (!color || !symbolColor || key === lastChromeColors) return
+  lastChromeColors = key
+  ipcRenderer.send('qua:window-chrome', { color, symbolColor })
+}
+function watchChromeColors(): void {
+  sendChromeColors()
+  const body = document.body
+  if (!body) return
+  new MutationObserver(sendChromeColors).observe(body, {
+    attributes: true,
+    attributeFilter: ['data-theme', 'data-theme-mode', 'style'],
+  })
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', sendChromeColors)
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', watchChromeColors, { once: true })
+} else {
+  watchChromeColors()
+}
+
 contextBridge.exposeInMainWorld('kb', {
   shellInfo: (): Promise<Record<string, unknown>> => ipcRenderer.invoke('kb:shell/info'),
   /** 界面语言：把 renderer 选定的档位告诉主进程，菜单文案随之重建 */

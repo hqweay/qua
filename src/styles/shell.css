@@ -266,8 +266,14 @@ body:not([data-dock-right='closed']) #topbar {
 body[data-platform='darwin'] #topbar {
   --topbar-left-pad: 78px;
 }
+/* 非 mac：让位宽度取窗口控件覆盖层自己声明的可用区，不写死 140px。
+   系统换语言/缩放/左右布局时，env() 会跟着变；浏览器里两项回退到 0 与全宽，等于不让位。 */
 body[data-platform]:not([data-platform='darwin']) #topbar {
-  --topbar-right-pad: 140px;
+  --topbar-left-pad: max(var(--ui-gap-4), env(titlebar-area-x, 0px));
+  --topbar-right-pad: max(
+    var(--ui-gap-4),
+    calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))
+  );
 }
 #app > .dock {
   padding-top: var(--ui-topbar-h);

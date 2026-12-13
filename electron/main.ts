@@ -115,6 +115,9 @@ const APP_SLUG = 'qua'
 /** 与 `package.json` 的 `build.appId` **必须一致**；数据目录名用它（全英文，无连字符） */
 const APP_ID = 'net.leay.qua'
 
+/** 网页顶栏与系统控件条同高（CSS 的 --ui-topbar-h 也是这个数） */
+const TITLEBAR_H = 42
+
 // ⚠️ 必须在任何 `getPath('userData')` 之前调用
 app.setName(APP_SLUG)
 
@@ -333,6 +336,24 @@ ipcMain.on('kb:locale/set', (_e, locale: unknown) => {
   Menu.setApplicationMenu(buildMenu())
 })
 
+/**
+ * 顶栏 token 回送给原生控件条。不设 `color` / `symbolColor` 时，Windows 会在右边缘
+ * 画一条自己的灰带，把网页顶栏割成两截；颜色在网页侧现读，壳里不另存调色板。
+ */
+ipcMain.on('qua:window-chrome', (e, payload: unknown) => {
+  if (!payload || typeof payload !== 'object') return
+  const { color, symbolColor } = payload as { color?: unknown; symbolColor?: unknown }
+  const cssColor = /^(?:#[\da-f]{3,8}|rgba?\([^)]*\))$/i
+  if (typeof color !== 'string' || typeof symbolColor !== 'string') return
+  if (!cssColor.test(color) || !cssColor.test(symbolColor)) return
+  if (process.platform === 'darwin') return
+  BrowserWindow.fromWebContents(e.sender)?.setTitleBarOverlay({
+    height: TITLEBAR_H,
+    color,
+    symbolColor,
+  })
+})
+
 /* ------------------------------------------------------------ 窗口 */
 
 /**
@@ -417,7 +438,7 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
   const windowChrome =
     process.platform === 'darwin'
       ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 16, y: 15 } }
-      : { titleBarStyle: 'hidden' as const, titleBarOverlay: { height: 42 } }
+      : { titleBarStyle: 'hidden' as const, titleBarOverlay: { height: TITLEBAR_H } }
 
   const w = new BrowserWindow({
     ...windowChrome,
@@ -437,9 +458,8 @@ function createWindow(_libraryId?: string, title?: string, blockId?: string): Br
     minHeight: 480,
     title: title ?? APP_NAME,
     show: false,
-    // 窗口底色：**主进程拿不到 CSS token**，只能在这里给。跟随系统外观 ⇒ 暗色系统上
-    // 不会先闪一帧白（首帧前的底色由 shell 决定，首帧之后由 styles.css 的 color-scheme 接管）。
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#16181d' : '#ffffff',
+    // 首帧底色由 shell 给（与 token 的 surface 同色）；控件条颜色随后由渲染层回送。
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1b1d22' : '#ffffff',
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
       // —— 壳安全三件套：默认值也对，但**显式写出来**，改的人必须是有意的 ——
