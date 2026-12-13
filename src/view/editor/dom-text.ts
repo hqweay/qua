@@ -28,7 +28,7 @@ import {
  * ⚠️ 值轴的值住在 `data-slot` 上（槽名或 hex）：class 名固定是 `mk-ink`／`mk-bg`，只读 class
  *    会把颜色**读回即丢**，且不报错（保存后重开颜色没了）。
  */
-function markOfEl(el: HTMLElement): Marks {
+export function markOfEl(el: HTMLElement): Marks {
   const out: Record<string, true | ColorMarkValue> = {}
   for (const k of MARK_KINDS) {
     if (!el.classList.contains(`mk-${k}`)) continue

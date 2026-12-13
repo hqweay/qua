@@ -1105,6 +1105,290 @@ await check('T4 格式随打字继承：粗体末尾接着敲的字仍是粗体�
   return `打字继承邻位格式：粗末尾仍粗、素末尾仍素（格式是 run 属性，天然粘性）`
 })
 
+await check('T500 格式段末尾再按同一个格式键：下一笔落在段外，再按一次回到段里', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const id = await page.evaluate(() => {
+    const id = window.__qua.blocks()[0].id
+    window.__qua.focusBlock(id, 0)
+    return id
+  })
+  const readRuns = () =>
+    page.evaluate(
+      (id) =>
+        window.__qua.__editor.store.find(id).content.map((x) => ({
+          t: x.t,
+          v: x.v ?? '',
+          bold: Boolean((x.marks ?? {}).bold),
+        })),
+      id,
+    )
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press(kbd('mod+b'))
+  await page.keyboard.press('ArrowRight') // 塌到粗体段末尾
+  await page.keyboard.press(kbd('mod+b')) // 出到段外
+  await page.keyboard.press(kbd('mod+b')) // 再按一次：回到段里
+  await page.keyboard.type('Z')
+  let runs = await readRuns()
+  assert(
+    runs.length === 2 && runs[0].bold && runs[0].v.length === 3 && runs[0].v.endsWith('Z'),
+    `再按一次应回到段里、Z 仍是粗体：${JSON.stringify(runs)}`,
+  )
+  await page.evaluate((id) => window.__qua.focusBlock(id, 3), id)
+  await page.keyboard.press(kbd('mod+b')) // 出到段外
+  await page.keyboard.type('X')
+  runs = await readRuns()
+  assert(
+    runs.length === 2 && runs[0].bold && runs[0].v.length === 3 && runs[1].v.startsWith('X') && !runs[1].bold,
+    `段尾再按一次后，X 应落在粗体段外：${JSON.stringify(runs)}`,
+  )
+  await ctx.close()
+  return `粗体段末尾：同一个键在段里/段外两态间切换，X 不进粗体段`
+})
+
+await check('T501 高亮段末尾再按 ⌘E：接下来打的字不再继承高亮', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const id = await page.evaluate(() => {
+    const id = window.__qua.blocks()[0].id
+    window.__qua.focusBlock(id, 0)
+    return id
+  })
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press(kbd('mod+e'))
+  await page.keyboard.press('ArrowRight') // 塌到高亮段末尾
+  await page.keyboard.press(kbd('mod+e')) // 出到段外
+  await page.keyboard.type('X')
+  const runs = await page.evaluate(
+    (id) =>
+      window.__qua.__editor.store.find(id).content.map((x) => ({
+        t: x.t,
+        v: x.v ?? '',
+        bg: (x.marks ?? {}).bg,
+      })),
+    id,
+  )
+  assert(
+    runs.length === 2 && runs[0].bg === 'yellow' && runs[0].v.length === 2 && runs[1].v.startsWith('X') && runs[1].bg !== 'yellow',
+    `高亮段末尾再按 ⌘E 后，X 不应带高亮：${JSON.stringify(runs)}`,
+  )
+  await ctx.close()
+  return `高亮段末尾：⌘E 把下一笔送到段外（X 不进高亮段）`
+})
+
+await check('T502 删除线这类没有键位的行内格式，也能在段边界退出（命令面同一条路）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const id = await page.evaluate(() => {
+    const id = window.__qua.blocks()[0].id
+    window.__qua.focusBlock(id, 0)
+    return id
+  })
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.evaluate(() => window.__qua.invoke('core.anno/toggle-strike'))
+  await page.keyboard.press('ArrowRight') // 塌到删除线段末尾
+  await page.keyboard.press(kbd('mod+e')) // 通用出口：不挑轴
+  await page.keyboard.type('X')
+  const runs = await page.evaluate(
+    (id) =>
+      window.__qua.__editor.store.find(id).content.map((x) => ({
+        t: x.t,
+        v: x.v ?? '',
+        strike: Boolean((x.marks ?? {}).strike),
+      })),
+    id,
+  )
+  assert(
+    runs.length === 2 && runs[0].strike && runs[0].v.length === 2 && runs[1].v.startsWith('X') && !runs[1].strike,
+    `删除线段末尾退出后，X 不应带删除线：${JSON.stringify(runs)}`,
+  )
+  await ctx.close()
+  return `删除线（无键位轴）走同一条出口：X 落在段外`
+})
+
+await check('T503 ⌘⇧M 在塌缩光标上清掉全部格式，下一笔不带任何行内格式', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const id = await page.evaluate(() => {
+    const id = window.__qua.blocks()[0].id
+    window.__qua.focusBlock(id, 0)
+    return id
+  })
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press(kbd('mod+b'))
+  await page.keyboard.press(kbd('mod+e'))
+  await page.keyboard.press('ArrowRight') // 塌到格式段末尾
+  await page.keyboard.press(kbd('mod+shift+m')) // 清掉全部格式（下一笔素字）
+  await page.keyboard.type('X')
+  const runs = await page.evaluate(
+    (id) =>
+      window.__qua.__editor.store.find(id).content.map((x) => ({
+        t: x.t,
+        v: x.v ?? '',
+        marks: { ...(x.marks ?? {}) },
+      })),
+    id,
+  )
+  assert(
+    runs.length === 2 &&
+      runs[0].marks.bold === true &&
+      runs[0].marks.bg === 'yellow' &&
+      runs[0].v.length === 2 &&
+      runs[1].v.startsWith('X') &&
+      !runs[1].marks.bold &&
+      !runs[1].marks.bg,
+    `清格式后 X 应不带任何格式：${JSON.stringify(runs)}`,
+  )
+  await ctx.close()
+  return `⌘⇧M 在段边界退出全部格式：X 素字`
+})
+
+await check('T504 格式段出口的零宽锚里按 ⌫：删正文最后一格，不吃那个不可见站位件', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const id = await page.evaluate(() => {
+    const id = window.__qua.blocks()[0].id
+    window.__qua.focusBlock(id, 0)
+    return id
+  })
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press(kbd('mod+e'))
+  await page.keyboard.press('ArrowRight') // 塌到高亮段末尾
+  await page.keyboard.press(kbd('mod+e')) // 出口：光标进零宽锚
+  await page.keyboard.press('Backspace')
+  const runs = await page.evaluate(
+    (id) =>
+      window.__qua.__editor.store.find(id).content.map((x) => ({
+        t: x.t,
+        v: x.v ?? '',
+        bg: (x.marks ?? {}).bg,
+      })),
+    id,
+  )
+  assert(
+    runs.length === 2 && runs[0].bg === 'yellow' && runs[0].v.length === 1 && !runs.some((r) => r.v.includes('\u200B')),
+    `⌫ 应删掉高亮段最后一格正文，而不是零宽锚里的空格：${JSON.stringify(runs)}`,
+  )
+  await ctx.close()
+  return `锚内 ⌫ 落到正文最后一格（两笔都动模型，零宽空格不进模型）`
+})
+
+await check('T507 出口处按 Delete：删的是下一格正文，不动高亮段', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const id = await page.evaluate(() => {
+    const id = window.__qua.blocks()[0].id
+    window.__qua.focusBlock(id, 0)
+    return id
+  })
+  const readRuns = () =>
+    page.evaluate(
+      (id) =>
+        window.__qua.__editor.store.find(id).content.map((x) => ({
+          t: x.t,
+          v: x.v ?? '',
+          bg: (x.marks ?? {}).bg,
+        })),
+      id,
+    )
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press(kbd('mod+e'))
+  await page.keyboard.press('ArrowRight') // 塌到高亮段末尾
+  await page.keyboard.press(kbd('mod+e')) // 出口：光标进零宽锚
+  const before = await readRuns()
+  await page.keyboard.press('Delete')
+  const after = await readRuns()
+  assert(
+    after.length === 2 &&
+      after[0].bg === 'yellow' &&
+      after[0].v.length === 2 &&
+      after[1].v === before[1].v.slice(1),
+    `Delete 应删掉锚后的第一枚正文，而不是零宽空格：${JSON.stringify({ before, after })}`,
+  )
+  await ctx.close()
+  return `锚内 Delete 删下一枚正文（高亮段一字不动）`
+})
+
+await check('T505 ⌘E 是通用出口：叠加格式上按一次，下一笔不带任何行内格式', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const id = await page.evaluate(() => {
+    const id = window.__qua.blocks()[0].id
+    window.__qua.focusBlock(id, 0)
+    return id
+  })
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press(kbd('mod+b'))
+  await page.keyboard.press(kbd('mod+e'))
+  await page.keyboard.press('ArrowRight') // 塌到格式段末尾
+  await page.keyboard.press(kbd('mod+e')) // 通用出口（不挑轴）
+  await page.keyboard.type('X')
+  const runs = await page.evaluate(
+    (id) =>
+      window.__qua.__editor.store.find(id).content.map((x) => ({
+        t: x.t,
+        v: x.v ?? '',
+        marks: { ...(x.marks ?? {}) },
+      })),
+    id,
+  )
+  assert(
+    runs.length === 2 &&
+      runs[0].marks.bold === true &&
+      runs[0].marks.bg === 'yellow' &&
+      runs[1].v.startsWith('X') &&
+      !runs[1].marks.bold &&
+      !runs[1].marks.bg,
+    `⌘E 在粗体＋高亮上应退出全部格式：${JSON.stringify(runs)}`,
+  )
+  await ctx.close()
+  return `⌘E 通用出口：叠加格式上 X 素字`
+})
+
+await check('T506 逐轴键仍只退自己那一轴：粗体＋高亮上按 ⌘B，Y 仍带高亮', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const id = await page.evaluate(() => {
+    const id = window.__qua.blocks()[0].id
+    window.__qua.focusBlock(id, 0)
+    return id
+  })
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press(kbd('mod+b'))
+  await page.keyboard.press(kbd('mod+e'))
+  await page.keyboard.press('ArrowRight') // 塌到格式段末尾
+  await page.keyboard.press(kbd('mod+b')) // 只退出粗体轴
+  await page.keyboard.type('Y')
+  const runs = await page.evaluate(
+    (id) =>
+      window.__qua.__editor.store.find(id).content.map((x) => ({
+        t: x.t,
+        v: x.v ?? '',
+        marks: { ...(x.marks ?? {}) },
+      })),
+    id,
+  )
+  assert(
+    runs.length === 3 &&
+      runs[0].marks.bold === true &&
+      runs[0].marks.bg === 'yellow' &&
+      runs[1].v === 'Y' &&
+      !runs[1].marks.bold &&
+      runs[1].marks.bg === 'yellow',
+    `⌘B 只退粗体、底色继续：${JSON.stringify(runs)}`,
+  )
+  await ctx.close()
+  return `逐轴出口：⌘B 后 Y 无粗体、底色仍在`
+})
+
 /* -------------------------------------------------------- 行内原子 */
 
 await check('T5 行内原子：引用 chip 与资产原子各占 1 格，随文本漂移，可点开信息', async () => {

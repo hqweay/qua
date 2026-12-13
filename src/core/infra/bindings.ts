@@ -92,11 +92,20 @@ export const BINDINGS: Binding[] = [
   // ⌘↵ 不再有静态绑定：默认槽 `status` 的 KeyAction 自带 `defaultKey`，规则住自动化、
   // 键位可在设置里改；槽内无匹配时提示，不退回任何内建切换。
   { command: 'core.editor/insert-page-ref', kind: 'keymap', key: 'mod+shift+k', when: 'editorTextFocus', layer: 'core' },
-  { command: 'core.anno/toggle-bold', kind: 'keymap', key: 'mod+b', when: 'editorTextFocus && !selectionEmpty', layer: 'core' },
-  { command: 'core.anno/toggle-italic', kind: 'keymap', key: 'mod+i', when: 'editorTextFocus && !selectionEmpty', layer: 'core' },
-  { command: 'core.anno/toggle-highlight', kind: 'keymap', key: 'mod+e', when: 'editorTextFocus && !selectionEmpty', layer: 'core' },
-  { command: 'core.anno/toggle-code', kind: 'keymap', key: 'mod+`', when: 'editorTextFocus && !selectionEmpty', layer: 'core' },
-  { command: 'core.anno/clear-marks', kind: 'keymap', key: 'mod+shift+m', when: 'editorTextFocus && !selectionEmpty', layer: 'core' },
+  /**
+   * 格式键有**两义**：有选区＝给这一截上/摘格式；塌成光标且站在格式段边界上＝
+   * 退出这一轴（再按一次回段里）。第二义是「高亮完继续说话」的显式出口——
+   * 没有它，浏览器原生的邻位继承会把整句都染上格式。
+   * `⌘E` 在光标上还有**第三义**：退出整段全部格式（通用出口，单向）——见
+   * `app/handlers/block.ts` 与编辑器 `exitCaretMarks`。
+   * `!blockSelection`：块选区态没有文本插入点，这些义都不成立。
+   */
+  { command: 'core.anno/toggle-bold', kind: 'keymap', key: 'mod+b', when: 'editorTextFocus && !blockSelection', layer: 'core' },
+  { command: 'core.anno/toggle-italic', kind: 'keymap', key: 'mod+i', when: 'editorTextFocus && !blockSelection', layer: 'core' },
+  { command: 'core.anno/toggle-highlight', kind: 'keymap', key: 'mod+e', when: 'editorTextFocus && !blockSelection', layer: 'core' },
+  { command: 'core.anno/toggle-code', kind: 'keymap', key: 'mod+`', when: 'editorTextFocus && !blockSelection', layer: 'core' },
+  // 清格式：有选区＝把这一截的格式全摘掉；塌缩光标＝接下来打的字不带任何格式（含下划线/删除线/文字色）
+  { command: 'core.anno/clear-marks', kind: 'keymap', key: 'mod+shift+m', when: 'editorTextFocus && !blockSelection', layer: 'core' },
   { command: 'core.history/undo', kind: 'keymap', key: 'mod+z', when: 'editorTextFocus', layer: 'core' },
   { command: 'core.history/redo', kind: 'keymap', key: 'mod+shift+z', when: 'editorTextFocus', layer: 'core' },
   { command: 'core.history/redo', kind: 'keymap', key: 'mod+y', when: 'editorTextFocus', layer: 'core' },

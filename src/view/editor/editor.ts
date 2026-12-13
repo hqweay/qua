@@ -89,6 +89,8 @@ import { RowProjection, type RowFilter } from './row-projection.ts'
 import {
   clearMarks as clearRunsMarks,
   isEmptyContent,
+  MARK_KINDS,
+  markDescriptors,
   marksInRange,
   mkAnno,
   plainLen,
@@ -102,6 +104,7 @@ import {
   toggleMark as toggleRunMark,
   type LinkRun,
   type MarkPatch,
+  type Marks,
   type MathRun,
   type RefRun,
   type Run as InlineRun,
@@ -155,6 +158,16 @@ import { BlockSelection } from "./block-selection.ts"
 import { ClipboardOps } from './clipboard-ops.ts'
 import { TriggerOps } from './trigger-ops.ts'
 import { tryQuoteMarker, tryStyleMarker } from './input-rules.ts'
+import {
+  axisSlotPos,
+  caretInAnyMark,
+  caretInMark,
+  insidePosOf,
+  outsidePosOf,
+  runBoxAtCell,
+  type DomPos,
+  type MarkEdge,
+} from './mark-caret.ts'
 import { InsertOps } from './insert-ops.ts'
 import { StructOps } from './structure-ops.ts'
 import { RenderOps } from './render-ops.ts'
@@ -3546,8 +3559,107 @@ export class BlockEditor {
     const s = this.sel
     if (!s) return
     const ranges = selToTextRanges(this.doc, s)
-    if (ranges.length === 0) return
+    if (ranges.length === 0) {
+      this.toggleCaretMarkSide(patch)
+      return
+    }
     this.markTx(s, ranges, 'single', (next, r) => (r.start >= r.end ? next : toggleRunMark(next, patch, r.start, r.end)))
+  }
+
+  /**
+   * **同一个格式键在格式段边界上的第二义：把「接下来打的字」放到格式里侧或外侧。**
+   *
+   * 为什么需要它：marks 是 run 的属性，打字继承邻位那一格——这是机构的默认（T4 钉住）。
+   * 光标停在格式段末尾时，浏览器会把下一笔插进包装里，于是「高亮完接着说一句话」整句
+   * 都被染上底色。默认不改（继续加粗/继续高亮同样是真实需求），缺的是一个**显式出口**：
+   * 在边界上再按一次同一个格式键，下一笔落在段外；再按一次回到段内。
+   *
+   * 判据只认**格式段的边界**：两侧同一格格式（段中间）不猜——那让用户看不出按了有没有用。
+   * 实现上真把 DOM 光标移到另一侧的插入点（不是记一个 pending 标志）：输入法、粘贴、
+   * 撤销都走原生 DOM 写路径，只有「插入点本身在包装之外」对它们同时成立。
+   */
+  private toggleCaretMarkSide(patch: MarkPatch): void {
+    this.syncSel()
+    const s = this.sel
+    if (!s || s.aBlock !== s.hBlock || s.aOff !== s.hOff) return
+    const b = this.store.find(s.aBlock) ?? locate(this.doc, s.aBlock)?.block
+    if (!b) return
+    const key = MARK_KINDS.find((k) => patch[k] !== undefined)
+    if (!key) return
+    const v = patch[key]
+    if (v === undefined) return
+    const off = s.aOff
+    const left = off > 0 ? runAtCell(b.content, off - 1) : null
+    const right = off < plainLen(b.content) ? runAtCell(b.content, off) : null
+    const leftIn = left?.t === 'text' && left.marks?.[key] === v
+    const rightIn = right?.t === 'text' && right.marks?.[key] === v
+    // 段中间（两侧同态）不是边界：格式键在这里没有第二义，交给默认的「无选区」语义
+    if (leftIn === rightIn) return
+    const edge: MarkEdge = leftIn ? 'right' : 'left'
+    const tx = this.txEl(b.id)
+    if (!tx) return
+    const box = runBoxAtCell(tx, leftIn ? off - 1 : off)
+    if (!box) return
+    const cell = leftIn ? left : right
+    const desired: Marks = { ...(cell?.t === 'text' ? cell.marks : undefined) }
+    delete desired[key]
+    // 读不到里外（选区锚在元素边界）⇒ 先送出去：这是这个手势唯一有意义的默认方向
+    const pos = caretInMark(tx, key, v) === false ? insidePosOf(box, edge) : axisSlotPos(tx, box, desired, edge)
+    if (pos) this.placeCaretDom(pos)
+  }
+
+  /**
+   * **通用出口：塌缩光标上「接下来打的字不带任何行内格式」。**
+   *
+   * 入口有两处，语义同一份：`⌘E`（用户点名的通用出口——高亮键在光标上不再只是
+   * 高亮）与 `⌘⇧M`（清格式键）。与逐轴格式键的「两态」不同，这是**单向**的：
+   * 已经在格式外就无事可做（再按一次不会把用户送回格式里——「清」没有第二义）。
+   *
+   * 判据用**整段 marks 的签名**比较两侧：段中间（同签名）不猜，边界才动。
+   * 覆盖每一格格式：下划线／删除线／文字色这些没有独立键位的轴也走同一条出口。
+   *
+   * @returns 吞了这个手势吗（塌缩光标才 true；有选区时调用方该走选区那条路）
+   */
+  exitCaretMarks(): boolean {
+    this.syncSel()
+    const s = this.sel
+    if (!s || s.aBlock !== s.hBlock || s.aOff !== s.hOff) return false
+    const b = this.store.find(s.aBlock) ?? locate(this.doc, s.aBlock)?.block
+    if (!b) return true
+    const off = s.aOff
+    const left = off > 0 ? runAtCell(b.content, off - 1) : null
+    const right = off < plainLen(b.content) ? runAtCell(b.content, off) : null
+    const leftSig = left?.t === 'text' ? markDescriptors(left.marks).join('|') : ''
+    const rightSig = right?.t === 'text' ? markDescriptors(right.marks).join('|') : ''
+    // 光标处没有格式 / 段中间（两侧同签名）：手势消费掉，但不动光标
+    if (leftSig === '' && rightSig === '') return true
+    if (leftSig === rightSig) return true
+    const edge: MarkEdge = leftSig !== '' ? 'right' : 'left'
+    const tx = this.txEl(b.id)
+    if (!tx) return true
+    const box = runBoxAtCell(tx, leftSig !== '' ? off - 1 : off)
+    if (!box) return true
+    // 已经在格式外：清格式对「下一笔」没有第二义（单向，右边界不把人送回去）
+    if (caretInAnyMark(tx) !== false) this.placeCaretDom(outsidePosOf(tx, box, edge))
+    return true
+  }
+
+  /**
+   * 把 DOM 选区落到**同一模型偏移的另一侧**，并刷新「浏览器此刻在这一行」的标记。
+   *
+   * 模型选区一个字节都不动：这是「同一个偏移站在哪一侧」，不是编辑。不入撤销栈、
+   * 不广播内容变化；随后的原生打字会照常经 `syncFromDom` 落进模型。
+   */
+  private placeCaretDom(pos: DomPos): void {
+    this.container.focus()
+    const r = document.createRange()
+    r.setStart(pos.node, pos.off)
+    r.collapse(true)
+    const sel = document.getSelection()
+    if (!sel) return
+    sel.removeAllRanges()
+    sel.addRange(r)
+    this.markCaret()
   }
 
   /**
@@ -3661,7 +3773,10 @@ export class BlockEditor {
     const s = this.sel
     if (!s) return
     const ranges = selToTextRanges(this.doc, s)
-    if (ranges.length === 0) return
+    if (ranges.length === 0) {
+      this.exitCaretMarks()
+      return
+    }
     this.markTx(s, ranges, 'all', (next, r) => clearRunsMarks(next, r.start, r.end))
   }
 
@@ -4015,6 +4130,33 @@ export class BlockEditor {
     return true
   }
 
+  /**
+   * **⌫ 落在零宽锚里时，删的是正文的最后一格，不是那个不可见站位件。**
+   *
+   * 格式段边界的「打字侧」出口把光标放进一枚零宽锚（`mark-caret.ts`）：锚里的
+   * 零宽空格是站位件，模型里不存在。原生 ⌫ 会先把那枚不可见字符删掉——用户按一次
+   * 什么也没发生，第二次才删到真正的字。判据收在这里而不是事件层：事件层不知道
+   * 「锚后面那一格在模型里是什么」，而删除本身要走模型写入口（撤销、重画同档）。
+   *
+   * 只接**锚内部空格之后**的 backwards 删除；其余（普通文本、行缘锚、原子）照旧
+   * 走原生或 `deleteAdjacentAtom`。forward 删除在锚尾本来就是删下一枚正文，无需接管。
+   */
+  deleteOverCaretAnchor(): boolean {
+    const sel = document.getSelection()
+    const n = sel?.anchorNode
+    if (!sel?.isCollapsed || !n || !isCaretAnchorText(n) || sel.anchorOffset !== 1) return false
+    const s = this.sel
+    if (!s || s.aBlock !== s.hBlock || s.aOff !== s.hOff || s.aOff <= 0) return false
+    const loc = locate(this.doc, s.aBlock)
+    if (!loc || !canWriteText(loc.block)) return false
+    const hit = runAtCell(loc.block.content, s.aOff - 1)
+    if (!hit || hit.t !== 'text') return false
+    this.beginUndoEntry()
+    const next = spliceRuns(loc.block.content, s.aOff - 1, s.aOff, '')
+    this.commitContent(loc.block.id, next, 'delete', s.aOff - 1)
+    return true
+  }
+
   /** 删掉一枚行内原子（显式动作；只动那一格，文本不受影响） */
   removeRun(runId: string): void {
     const hit = this.findRun(runId)
@@ -4200,6 +4342,7 @@ export class BlockEditor {
       caretBlock: () => this.caretBlock(),
       reclaimCaret: () => this.reclaimCaret(),
       deleteAdjacentAtom: (dir) => this.deleteAdjacentAtom(dir),
+      deleteOverCaretAnchor: () => this.deleteOverCaretAnchor(),
       insertTextAtCaret: (text) => this.insertTextAtCaret(text),
       /**
        * 输入记号（空格边界）：先同步选区再问判据 —— `beforeinput` 这一刻模型选区

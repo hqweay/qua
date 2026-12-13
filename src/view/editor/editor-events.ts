@@ -165,6 +165,14 @@ export interface EditorBridge {
    */
   deleteAdjacentAtom: (dir: 'back' | 'forward') => boolean
   /**
+   * **⌫ 落在格式段出口的零宽锚里 ⇒ 删正文最后一格**（锚里的零宽空格不是正文）。
+   *
+   * 与 `deleteAdjacentAtom` 分开：那个判「模型里这一格是原子」，这个判「光标站在
+   * 本编辑器插的站位件里」。事件层只负责在 `beforeinput` 这一刻问一句、接管时
+   * `preventDefault`，删哪一格由编辑器按模型回答。
+   */
+  deleteOverCaretAnchor: () => boolean
+  /**
    * **打字贴着原子的接管**（⌫/Delete 的对称面）：折叠光标贴着一枚原子时，
    * `insertText` 走模型路径插入（纯引用行没有可站文本节点，原生插入按不稳定位
    * 乱放）。非贴原子 ⇒ `false`，照常走原生。
@@ -657,6 +665,15 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       (e.inputType === 'deleteContentBackward' || e.inputType === 'deleteContentForward') &&
       br.deleteAdjacentAtom(e.inputType === 'deleteContentBackward' ? 'back' : 'forward')
     ) {
+      e.preventDefault()
+      return
+    }
+    /**
+     * **⌫ 落在本编辑器插的零宽锚里 ⇒ 删的是正文最后一格**：锚里的空格是站位件，
+     * 原生删除会先吃掉它（用户按一次什么也没发生）。forward 删除不在此列——锚尾
+     * 之后本来就是正文，原生删除的落点已经正确。
+     */
+    if (!br.composing() && e.inputType === 'deleteContentBackward' && br.deleteOverCaretAnchor()) {
       e.preventDefault()
       return
     }

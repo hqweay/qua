@@ -379,7 +379,7 @@ export function isReadonlyBlock(b: Block): boolean {
  * 值轴：值住在 data-slot 上。板槽名的颜色由 CSS 按槽名给（token 链）；
  * hex（自由色）没有槽规则，由 applyMarkColor 落 inline style。
  */
-function wrapMarks(node: Node, marks: Marks | undefined): Node {
+export function wrapMarks(node: Node, marks: Marks | undefined): Node {
   for (const k of MARK_KINDS) {
     const v = marks?.[k]
     if (v === undefined) continue
@@ -393,6 +393,20 @@ function wrapMarks(node: Node, marks: Marks | undefined): Node {
     node = wrap
   }
   return node
+}
+
+/**
+ * 行缘光标锚（`fillBlockText` 的行首/行尾站位件，格式段的「打字侧」出口也复用它）。
+ *
+ * 零宽空格的模型长度为 0：读路径三处（`nodeLen`／`offsetIn`／`readRuns`）一起认它，
+ * 于是它既能给光标一个真文本盒，又不会在模型里多出一个字符。
+ */
+export function makeCaretAnchor(): HTMLElement {
+  const anchor = document.createElement('span')
+  anchor.className = 'tx-caret-anchor'
+  anchor.dataset.caretAnchor = '1'
+  anchor.appendChild(document.createTextNode('\u200B'))
+  return anchor
 }
 
 /**
@@ -490,15 +504,8 @@ export function fillBlockText(
    * 保持原生节奏。换来的是行缘光标形状与正文一致，且行缘两侧可停留。
    * 两端各一个：只有行尾锚时，「一行只有一枚引用」的光标落行首仍然是缝隙。
    */
-  const caretAnchor = (): HTMLElement => {
-    const anchor = document.createElement('span')
-    anchor.className = 'tx-caret-anchor'
-    anchor.dataset.caretAnchor = '1'
-    anchor.appendChild(document.createTextNode('\u200B'))
-    return anchor
-  }
-  if (b.content.length > 0 && b.content[0]!.t !== 'text') tx.prepend(caretAnchor())
-  if (b.content.length > 0 && b.content[b.content.length - 1]!.t !== 'text') tx.appendChild(caretAnchor())
+  if (b.content.length > 0 && b.content[0]!.t !== 'text') tx.prepend(makeCaretAnchor())
+  if (b.content.length > 0 && b.content[b.content.length - 1]!.t !== 'text') tx.appendChild(makeCaretAnchor())
 }
 
 /**

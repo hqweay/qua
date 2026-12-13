@@ -772,8 +772,15 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     app.ed.toggleMark({ italic: true })
     return true
   },
-  // ⌘E 键位保留：高亮退役成背景色轴上的黄槽，行为仍是「再按一次取消」
+  /**
+   * ⌘E 有**两义**：
+   *   · 有选区 ⇒ 高亮（背景黄槽），再按一次取消（键位沿用旧版）；
+   *   · 塌缩光标 ⇒ **通用出口**：不论这一截带的是高亮／删除线／下划线／文字色哪一种，
+   *     都让下一笔落在格式之外。用户点名要一个键记，不为每种格式各背一个。
+   * 出口的判据与落点在编辑器里（`exitCaretMarks`），这里只做分流。
+   */
   'core.anno/toggle-highlight': (_a, app) => {
+    if (app.ed.exitCaretMarks()) return true
     app.ed.toggleMark({ bg: 'yellow' })
     return true
   },
