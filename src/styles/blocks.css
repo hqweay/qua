@@ -4868,7 +4868,8 @@ button.blk-auto-chip {
   gap: var(--ui-gap-2);
   min-width: 0;
 }
-.blk-auto-template input {
+.blk-auto-template input,
+.blk-auto-template textarea {
   box-sizing: border-box;
   font: inherit;
   font-size: var(--ui-fs-sm);
@@ -4879,6 +4880,16 @@ button.blk-auto-chip {
   color: var(--ui-text);
   width: 100%;
   min-width: 0;
+}
+/* 多行模板框：高度跟内容长，不跟浮层抢；超过一屏在框内滚 */
+.blk-auto-template textarea {
+  resize: vertical;
+  min-height: calc(var(--ui-fs-sm) * 6);
+  max-height: 16rem;
+  line-height: 1.5;
+  font-family: var(--ui-font-mono);
+  white-space: pre-wrap;
+  overflow: auto;
 }
 .blk-auto-template-head {
   display: flex;
@@ -4929,14 +4940,49 @@ button.blk-auto-chip {
   min-width: 0;
 }
 .blk-auto-template-keys,
-.blk-auto-template-preview {
+.blk-auto-template-preview,
+.blk-auto-template-preview-title {
   margin: 0;
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
 }
 .blk-auto-template-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 10rem;
+  overflow: auto;
+  padding: var(--ui-gap-1) 0;
   overflow-wrap: anywhere;
+}
+/* 块预览的层级靠缩进画（与运行时「每两个空格一级」同一几何） */
+.blk-auto-preview-row {
+  min-width: 0;
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-secondary);
+  padding-left: calc(var(--preview-depth, 0) * var(--ui-gap-3));
   white-space: pre-wrap;
+}
+.blk-auto-preview-row[data-depth='0'] { --preview-depth: 0; }
+.blk-auto-preview-row[data-depth='1'] { --preview-depth: 1; }
+.blk-auto-preview-row[data-depth='2'] { --preview-depth: 2; }
+.blk-auto-preview-row[data-depth='3'] { --preview-depth: 3; }
+.blk-auto-preview-row[data-depth='4'] { --preview-depth: 4; }
+.blk-auto-preview-row[data-depth='5'] { --preview-depth: 5; }
+.blk-auto-preview-row[data-depth='6'] { --preview-depth: 6; }
+/* 待填空位画成虚线槽：预览里「这里要填」比「这里没有字」重要 */
+.blk-auto-preview-row[data-fill='1'] {
+  color: var(--ui-text-tertiary);
+  font-style: italic;
+}
+/* 光标落点：一枚小箭头，回答「跑完光标会停在哪一行」 */
+.blk-auto-preview-row[data-cursor='1']::before {
+  content: '▸ ';
+  color: var(--ui-accent);
+}
+.blk-auto-template-preview-title[hidden],
+.blk-auto-template-preview[hidden] {
+  display: none;
 }
 .blk-auto-template-footer {
   display: flex;
@@ -5816,6 +5862,10 @@ button.blk-auto-chip {
   background: var(--ui-bg-hover);
   filter: none;
 }
+/* 划选底色：正文选区的 `::selection` 够不着不可选的原子盒，选中原子由编辑器挂标记补同一档底 */
+.atom[data-sel-atom='1'] {
+  background: var(--ui-accent-soft);
+}
 .atom-math .katex {
   font-size: 1.08em;
 }
@@ -5879,6 +5929,10 @@ button.blk-auto-chip {
 }
 .blk-math-body:hover .math-body-render {
   background: var(--ui-bg-hover);
+}
+/* 划选底色：同行内原子——身体够不着 ::selection，选中时由编辑器挂标记补同一档底 */
+.blk-math-body[data-sel-atom='1'] .math-body-render {
+  background: var(--ui-accent-soft);
 }
 .blk-math-body .math-body-render .katex-display {
   margin: 0;

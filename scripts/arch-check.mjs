@@ -1158,10 +1158,15 @@ function commandDecls() {
   // 实测过一次：日记流只看顶层、索引走整片森林 ⇒ 同一天两个答案。
   // ⇒ 递归只许出现在 `core/walk.ts` 的 `walkForest` 里，其余读路径由它派生。
   const ONLY = 'src/core/model/walk.ts'
+  /**
+   * Markdown 的**行内 token 树**不是块树：`==…==`／强调／链接的内侧要递归解析成子节点，
+   * 那是解析器的文法结构，不是「哪些块算活着」的第二份答案。
+   */
+  const INLINE_TREE = 'src/core/markdown/decode.ts'
   const hits = []
   for (const f of srcFiles) {
     const r = rel(f)
-    if (r === ONLY) continue
+    if (r === ONLY || r === INLINE_TREE) continue
     const { sf } = tsFile(f)
     /** **造树**不是**走树**：`children: f(x.children)` / `b.children = f(x.children)` 是在造新节点 */
     const isConstruction = (call) => {
@@ -1217,7 +1222,8 @@ function commandDecls() {
       'AST 扫 src/**/*.ts 的函数（声明与 `const f = () => …`），命中条件是「自己递归走 children」：' +
       '① 自调用 `f(… .children …)`，或 ② `for (const x of ….children)` 且同函数里调用了自己',
     scope: `src/**/*.ts（${srcFiles.length} 个文件）`,
-    whitelist: '`src/core/model/walk.ts`（唯一入口 `walkForest`）· DOM 遍历（走 `childNodes`，不是块树）· `cloneSubtree` 的 `cp`（那是**造树**不是**走树**，且用的是 `.map` 不是循环）',
+    whitelist:
+      '`src/core/model/walk.ts`（唯一入口 `walkForest`）· `src/core/markdown/decode.ts`（行内 token 树不是块树）· DOM 遍历（走 `childNodes`，不是块树）· `cloneSubtree` 的 `cp`（那是**造树**不是**走树**，且用的是 `.map` 不是循环）',
     hits: hits.length,
     detail: hits,
     note: '为什么必须机检：多写一处递归**不会报错**，只会让「哪些块算活着」多一份答案；分歧那天没人知道，直到某处功能静默失效（日记流与索引对同一天给出两个答案就是这么来的）',

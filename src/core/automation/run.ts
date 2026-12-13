@@ -13,13 +13,13 @@
  * ⚠️ 失败的报错是**开发者面**的英文（console/throw 不走 msg）；调用方（app 层）
  *    负责把它变成 toast 与撤销记账。
  */
-import { isAutomationBlock, isDeleted, isJournalBlock, isPropDefBlock, mkBlock, writeBlockContent, type Block } from '../model/model.ts'
-import { canWriteText } from '../model/types.ts'
+import { isAutomationBlock, isDeleted, isJournalBlock, isPropDefBlock, mkBlock, type Block } from '../model/model.ts'
+import { canWriteText, typeDeclOf } from '../model/types.ts'
 import { hasTag, tagIdsOf } from '../identity/tags.ts'
 import { ensureTagInTx, type TagLookup } from '../kb/ensure-tag.ts'
 import { formatOf, propKindOf, valuesOk } from '../props/props.ts'
 import { cycleRefusal, nextCycleValue } from '../props/cycle.ts'
-import { spliceRuns, textRuns } from '../model/runs.ts'
+import { textRuns } from '../model/runs.ts'
 import { evaluateValueExpr, foldTypedValue, type ValueExprDeps } from '../props/value-expr.ts'
 import type { AutomationBranch, AutomationDef, AutomationStep } from './automation.ts'
 import { exprResultKind, firstMatchingBranch, foldAccepts, valueExprOf } from './automation.ts'
@@ -28,6 +28,8 @@ import type { KbClient, Tx } from '../kb/types.ts'
 import { CARET_STEP_COMMANDS, STEP_COMMANDS } from '../commands/capabilities.ts'
 import { intlLocale } from '../infra/locale.ts'
 import { renderTextTemplate } from './text-template.ts'
+import { buildTemplateBody, writeTemplateInsert, type TemplateBody, type TemplateTxHost } from './template-insert.ts'
+import { uuidv7Hex } from '../model/ids.ts'
 
 export { STEP_COMMANDS }
 
@@ -44,7 +46,7 @@ export function matchesAutomationWhen(
   kb: Pick<KbClient, 'matchesSpec'>,
   when: QueryNode,
   block: Block,
-  opts?: { blockLocalTags?: boolean },
+  opts?: { blockLocalTags?: boolean; today?: string },
 ): boolean {
   try {
     return kb.matchesSpec({ where: when }, block, opts)
@@ -184,6 +186,11 @@ export interface AutomationKb
    * 入口（装配层）拿到 undo 自己记账；runner 只关心「失败整批回滚」。
    */
   tx<R>(fn: (tx: Tx) => R): { result: R }
+  /**
+   * 区间引用的显示文本（`((annoId))` 落在模板里时用）。宿主没有索引 ⇒ 引用保留字面；
+   * 这是**只在模板建树时读**的窄口，不扩散成第二个 store。
+   */
+  annoQuote?(id: string): string | undefined
 }
 
 /** 步骤里显式指到别的块时，那一块必须活着（缺省目标在 guards 里已查过） */
@@ -312,6 +319,8 @@ export interface StepRunInputs {
   selectionText?: string
   /** 触发那一刻的系统剪贴板文本（`{{clipboard}}`；只在模板需要时读） */
   clipboardText?: string
+  /** 这一屏的呈现：文档模式的新块缺省是段落（大纲是项目符号） */
+  document?: boolean
 }
 
 /**
@@ -329,6 +338,11 @@ export interface StepRunContext extends StepRunInputs {
   nowMs: number
   props?: Readonly<Record<string, unknown>>
   propTyping?: ReadonlyMap<string, { kind: string; format?: string }>
+  /**
+   * 用户的**最终光标**（模板的 `{{cursor}}`／末块末尾），与 `caret`（后续步骤的串联位置，
+   * 始终留在目标块）分开——落点块可能是本笔刚插的，不能给它 `tx.patch`。
+   */
+  landing?: CaretSnapshot
 }
 
 /** 执行上下文的唯一构造点：手动链与事件引擎共用，免得两处快照口径分叉 */
@@ -377,6 +391,8 @@ export function runAutomationSteps(
   kb.tx((tx) => {
     stepsRun = runStepsInTx(kb, tx, targetId, steps, ctx, opts.lookup)
   })
+  // 用户最终看到的落点优先：模板的 `{{cursor}}`／末块末尾，可能已不在目标块里
+  if (ctx.landing) return { stepsRun, caret: ctx.landing }
   const caret =
     ctx.caret && initialCaret && (ctx.caret.from !== initialCaret.from || ctx.caret.to !== initialCaret.to)
       ? ctx.caret
@@ -420,18 +436,27 @@ export function checkStepsInTx(
   for (const step of steps) stepGuard(kb, step, targetId, ctx, lookup)
 }
 
+interface TemplateInsertPlan {
+  /** 被改写的目标块（光标所在块） */
+  blockId: string
+  from: number
+  to: number
+  body: TemplateBody
+}
+
 /**
- * 文本动作的共享判据：光标必须在目标块里、目标可写、模板能渲染成一段非空单行文本。
+ * 文本动作的共享判据：光标必须在目标块里、目标可写、模板能渲染出非空文本。
  *
  * 预检与执行都走这一份——两处各自问一遍「有没有光标／可不可写」迟早分叉。
- * 渲染是纯函数，输入包已冻结；同一步骤跑两遍得到同一段字。
+ * 渲染是纯函数、输入包已冻结；渲染结果按 Markdown 建树（`template-insert.ts`），
+ * 建树同样纯函数——同一步骤跑两遍得到同一片森林（id 除外）。
  */
-function insertTextStep(
+function insertTextPlan(
   kb: AutomationKb,
   step: AutomationStep,
   targetId: string,
   ctx: StepRunContext,
-): { text: string; caret: CaretSnapshot; content: Block['content'] } {
+): TemplateInsertPlan {
   const raw = step.args.text
   if (typeof raw !== 'string') throw new Error('automation step: insert-text needs a text template string')
   const caret = ctx.caret
@@ -442,15 +467,86 @@ function insertTextStep(
   const block = kb.get(targetId)
   if (!block) throw new Error(`automation step: no such block "${targetId}"`)
   if (!canWriteText(block)) throw new Error('automation step: insert-text target is read-only')
+  const marker = uuidv7Hex()
   const text = renderTextTemplate(raw, {
     nowMs: ctx.nowMs,
     selectionText: ctx.selectionText,
     clipboardText: ctx.clipboardText,
     locale: intlLocale(),
+    cursor: marker,
+  })
+  const body = buildTemplateBody(text, ctx.nowMs, {
+    document: ctx.document === true,
+    deps: { find: (id) => kb.get(id), ...(kb.annoQuote ? { annoQuote: (id: string) => kb.annoQuote!(id) } : {}) },
+    cursorMarker: marker,
   })
   const from = Math.min(caret.from, caret.to)
   const to = Math.max(caret.from, caret.to)
-  return { text, caret: { blockId: targetId, from, to }, content: block.content }
+  return { blockId: targetId, from, to, body }
+}
+
+/**
+ * 落笔（唯一的建树写入在 `template-insert.ts`，编辑器命令同用那一份）：
+ * 串联光标留在目标块；用户最终落点写 `ctx.landing`（可能是本笔新块，交给装配层 placeCaret）。
+ */
+function applyTemplateInsert(
+  kb: AutomationKb,
+  tx: Tx,
+  plan: TemplateInsertPlan,
+  ctx: StepRunContext,
+  nowMs: number,
+): void {
+  const r = writeTemplateInsert(templateHost(kb, tx), plan.blockId, plan.from, plan.to, plan.body, nowMs)
+  ctx.caret = r.caret
+  ctx.landing = r.landing
+}
+
+/** 事务的五件事（runner 的 `Tx`）——「插到光标处」与「插到目标之下」共用 */
+function templateHost(kb: AutomationKb, tx: Tx): TemplateTxHost {
+  return {
+    get: (id) => kb.get(id),
+    roots: () => kb.roots(),
+    pathOf: (id) => kb.pathOf(id),
+    patch: (id, fn) => tx.patch(id, fn),
+    insert: (block, parentId, index) => tx.insert(block, parentId, index),
+  }
+}
+
+/**
+ * 「在目标**之下**插入模板」——**无光标**的模板步骤（事件链与批量链可用）。
+ *
+ * 与 `insert-text` 的区别只在落点合同：这一条永远落到目标之下（`child` 支），
+ * 不随目标是不是空行/段根改判。正因为没有光标、也不改目标那一行，
+ * 「今天的日记出现时 → 在它下面插模板」才写得出来（日记日期行是只读投影）。
+ */
+function insertTemplatePlan(
+  kb: AutomationKb,
+  step: AutomationStep,
+  targetId: string,
+  ctx: StepRunContext,
+): { blockId: string; body: TemplateBody } {
+  const raw = step.args.text
+  if (typeof raw !== 'string') throw new Error('automation step: insert-template needs a text template string')
+  const parentId = presentStepTarget(kb, targetId, step.args.parentId)
+  const target = kb.get(parentId)
+  if (!target) throw new Error(`automation step: no such block "${parentId}"`)
+  if (typeDeclOf(target).children === 'none') {
+    throw new Error(`automation step: "${parentId}" cannot hold child blocks`)
+  }
+  const marker = uuidv7Hex()
+  const text = renderTextTemplate(raw, {
+    nowMs: ctx.nowMs,
+    selectionText: ctx.selectionText,
+    clipboardText: ctx.clipboardText,
+    locale: intlLocale(),
+    cursor: marker,
+  })
+  const body = buildTemplateBody(text, ctx.nowMs, {
+    document: ctx.document === true,
+    deps: { find: (id) => kb.get(id), ...(kb.annoQuote ? { annoQuote: (id: string) => kb.annoQuote!(id) } : {}) },
+    cursorMarker: marker,
+  })
+  return { blockId: parentId, body }
 }
 
 /** 一个步骤的**前置检查**（只判不写；与执行共用同一份判据——分两份迟早分叉） */
@@ -543,6 +639,10 @@ function stepGuard(
       presentStepTarget(kb, targetId, a.parentId)
       return
     }
+    case 'core.tree/insert-template': {
+      insertTemplatePlan(kb, step, targetId, ctx)
+      return
+    }
     case 'core.tree/move': {
       const rawBlock = resolveArg(a.blockId, ctx)
       if (rawBlock === undefined || String(rawBlock) === '') throw new Error('automation step: move needs blockId')
@@ -565,7 +665,7 @@ function stepGuard(
       return
     }
     case 'core.editor/insert-text': {
-      insertTextStep(kb, step, targetId, ctx)
+      insertTextPlan(kb, step, targetId, ctx)
       return
     }
     default:
@@ -641,6 +741,13 @@ function runStepInTx(
       tx.insert(mkBlock(textRuns(text), { created: ctx.nowMs, modified: ctx.nowMs }), parentId, Number.MAX_SAFE_INTEGER)
       return
     }
+    case 'core.tree/insert-template': {
+      const plan = insertTemplatePlan(kb, step, targetId, ctx)
+      const r = writeTemplateInsert(templateHost(kb, tx), plan.blockId, 0, 0, plan.body, ctx.nowMs, { plan: 'child' })
+      // 手动运行也认这一步的光标落点；事件链不消费 landing（后台不抢光标），同一份返回值够用
+      ctx.landing = r.landing
+      return
+    }
     case 'core.tree/move': {
       const blockId = String(resolveArg(a.blockId, ctx) ?? '')
       const rawParent = resolveArg(a.parentId, ctx)
@@ -656,14 +763,7 @@ function runStepInTx(
       return
     }
     case 'core.editor/insert-text': {
-      const { text, caret, content } = insertTextStep(kb, step, targetId, ctx)
-      const next = spliceRuns(content, caret.from, caret.to, text)
-      tx.patch(targetId, (b) => {
-        writeBlockContent(b, next)
-        b.modified = ctx.nowMs
-      })
-      // 后面的 insert-text 从这段字的末尾继续；选区已被消费
-      ctx.caret = { blockId: targetId, from: caret.from + text.length, to: caret.from + text.length }
+      applyTemplateInsert(kb, tx, insertTextPlan(kb, step, targetId, ctx), ctx, ctx.nowMs)
       return
     }
     default:

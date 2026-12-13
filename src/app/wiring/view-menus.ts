@@ -66,7 +66,7 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { readAutomation, withBranchWhen, type AutomationDef, type AutomationTrigger } from '../../core/automation/automation.ts'
-import { topUpOf, triggerQueryFromWhen, validateTriggerQuery, withUp } from '../../core/automation/trigger-query.ts'
+import { isParentSlotTrigger, topUpOf, triggerQueryFromWhen, validateTriggerQuery, withUp } from '../../core/automation/trigger-query.ts'
 import type { App, ViewOptionsMount } from '../../core/infra/ports.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
@@ -989,9 +989,8 @@ function showTagPicker(): void {
           return
         }
         // 「任意父块」的诞生触发器（父块槽空态）条件跟着首支的「如果」走——这里是唯一的同步点
-        const emptySlotBirth = branchIndex === 0 && def.triggers.some(
-          (tr) => tr !== 'manual' && tr.birth === true && topUpOf(tr.query) === undefined,
-        )
+        const emptySlotBirth =
+          branchIndex === 0 && def.triggers.some((tr) => tr !== 'manual' && isParentSlotTrigger(tr))
         if (empty) {
           if (emptySlotBirth) {
             toast(t('ui.automation.whenGuardEmptySlots'), 'warn')
@@ -1013,7 +1012,7 @@ function showTagPicker(): void {
         const next: AutomationDef = {
           ...withBranchWhen(def, branchIndex, newWhen),
           triggers: def.triggers.map((tr) =>
-            tr !== 'manual' && tr.birth === true && topUpOf(tr.query) === undefined ? { ...tr, query: newWhen } : tr,
+            tr !== 'manual' && isParentSlotTrigger(tr) ? { ...tr, query: newWhen } : tr,
           ),
         }
         void getRegistry().invoke('core.automation/set-def', { automationId, def: next }, 'builder')

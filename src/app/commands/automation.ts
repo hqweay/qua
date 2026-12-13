@@ -9,7 +9,7 @@
  *    撤销记账、按 changes 重画的唯一通道——绕过它（裸 `kb.tx`）的写内存里看得见、
  *    盘上没有，重开就丢。
  */
-import { choicesOf, cycleRefusal, isAutomationBlock, mkBlock, isAutomationDef, type Block, type QuerySpec } from '../../core/index.ts'
+import { choicesOf, cycleRefusal, isAutomationBlock, mkBlock, isAutomationDef, todayISO, type Block, type QuerySpec } from '../../core/index.ts'
 import type { Op } from '../../core/kb/types.ts'
 import { textRuns } from '../../core/model/runs.ts'
 import type { Tx as KbTx } from '../../core/kb/types.ts'
@@ -51,7 +51,7 @@ export interface AutomationDeps {
   /** 读门面（`automations`／`get`／`matchesSpec`／`query` 都是 guards 与批量目标要的窄口） */
   kb: Omit<AutomationKb, 'tx'> & {
     automations(): readonly Block[]
-    query(spec: QuerySpec, opts?: { excludeIds?: readonly string[] }): readonly { blockId: string }[]
+    query(spec: QuerySpec, opts?: { excludeIds?: readonly string[]; today?: string }): readonly { blockId: string }[]
   }
   /**
    * 事务入口（装配层 runTx）：core runner 在这里开**一笔**事务包住全部步骤（真原子）；
@@ -77,6 +77,8 @@ export interface AutomationDeps {
   snapshot?: () => AutomationRunSnapshot
   /** 读**原始**系统剪贴板（不走「粘贴为块」的引用改写）；只在模板含 clipboard 时调 */
   readClipboardText?: () => Promise<string>
+  /** 区间引用的锚文本（模板里 `((annoId))` 的显示）；缺省 ⇒ 保留字面 */
+  annoQuote?: (id: string) => string | undefined
   /** 运行成功后把光标交给那一台编辑器（缺省＝不落光标） */
   placeCaret?: (blockId: string, offset: number) => void
 }
@@ -92,6 +94,8 @@ export interface AutomationRunSnapshot {
   revision: number
   /** 触发那一刻的时钟：模板里的 now 不等异步读 */
   nowMs: number
+  /** 这一屏是不是文档呈现（模板新块的缺省行样式随它） */
+  document: boolean
 }
 
 export interface AutomationRunInputs {
@@ -99,6 +103,7 @@ export interface AutomationRunInputs {
   selectionText?: string
   clipboardText?: string
   nowMs: number
+  document?: boolean
 }
 
 export function automationCommands(d: AutomationDeps) {
@@ -112,6 +117,7 @@ export function automationCommands(d: AutomationDeps) {
     roots: () => d.kb.roots(),
     pathOf: (id) => d.kb.pathOf(id),
     tx: (fn) => d.tx(fn),
+    ...(d.annoQuote ? { annoQuote: (id: string) => d.annoQuote!(id) } : {}),
   }
 
   /**
@@ -134,9 +140,6 @@ export function automationCommands(d: AutomationDeps) {
     switch (issue.code) {
       case 'empty':
         d.toast(t('ui.automation.insertTextEmpty'), 'warn')
-        return
-      case 'multiline':
-        d.toast(t('ui.automation.insertTextMultiline'), 'warn')
         return
       case 'unknown-token':
         d.toast(t('ui.automation.insertTextBadToken', { token: issue.token }), 'warn')
@@ -187,7 +190,7 @@ export function automationCommands(d: AutomationDeps) {
     const target = targetId ?? ''
     const targetBlock = target === '' ? undefined : d.kb.get(target)
     const branch = firstMatchingBranch(def?.branches ?? [], (when) =>
-      targetBlock ? matchesAutomationWhen(d.kb, when, targetBlock) : false,
+      targetBlock ? matchesAutomationWhen(d.kb, when, targetBlock, { today: todayISO() }) : false,
     )
     return {
       block,
@@ -212,6 +215,7 @@ export function automationCommands(d: AutomationDeps) {
         ...(inputs.caret ? { caret: inputs.caret } : {}),
         ...(inputs.selectionText !== undefined ? { selectionText: inputs.selectionText } : {}),
         ...(inputs.clipboardText !== undefined ? { clipboardText: inputs.clipboardText } : {}),
+        ...(inputs.document !== undefined ? { document: inputs.document } : {}),
       })
       if (!r) return false
       d.repaintBlocks([target])
@@ -254,7 +258,7 @@ export function automationCommands(d: AutomationDeps) {
    */
   const runAutomationAtCaret = (automationId: string, targetId?: string): boolean => {
     const snapshot = d.snapshot?.()
-    const snap: AutomationRunSnapshot = snapshot ?? { caret: null, revision: 0, nowMs: Date.now() }
+    const snap: AutomationRunSnapshot = snapshot ?? { caret: null, revision: 0, nowMs: Date.now(), document: false }
     const target = targetId ?? snap.caret?.blockId
     const caret = snap.caret && target === snap.caret.blockId ? snap.caret : null
     const resolved = resolveManualRun(automationId, target, caret)
@@ -273,6 +277,7 @@ export function automationCommands(d: AutomationDeps) {
     }
     const inputs: AutomationRunInputs = {
       nowMs: snap.nowMs,
+      document: snap.document,
       ...(caret ? { caret, selectionText: caret.selectionText } : {}),
     }
     const needsClipboard = branch.steps.some(
@@ -314,7 +319,7 @@ export function automationCommands(d: AutomationDeps) {
     const block = d.kb.get(automationId)
     if (!block || !isAutomationBlock(block)) return null
     const def = readAutomation(block)
-    const g = explicitTargetsGuards(def, automationId, targetIds, (id) => d.kb.get(id), (when, tb) => matchesAutomationWhen(d.kb, when, tb))
+    const g = explicitTargetsGuards(def, automationId, targetIds, (id) => d.kb.get(id), (when, tb) => matchesAutomationWhen(d.kb, when, tb, { today: todayISO() }))
     if (!def || !g.ok) {
       d.toast(t(`ui.automation.blocked.${g.reason ?? 'noManual'}`, { name: automationName(block) }), 'warn')
       return null
@@ -325,7 +330,7 @@ export function automationCommands(d: AutomationDeps) {
     d.runGroup(() => {
       for (const id of ids) {
         const target = d.kb.get(id)!
-        const branch = firstMatchingBranch(def.branches, (when) => matchesAutomationWhen(d.kb, when, target))
+        const branch = firstMatchingBranch(def.branches, (when) => matchesAutomationWhen(d.kb, when, target, { today: todayISO() }))
         if (!branch || branch.steps.length === 0) {
           failed++
           continue
@@ -398,7 +403,7 @@ export function automationCommands(d: AutomationDeps) {
     } else {
       // 兜底：整库模式（工作集就是全库）或内部调用没给目标集时，仍按内存求值
       for (const b of targetWhens(def)) {
-        for (const hit of d.kb.query({ where: b }, { excludeIds: [automationId] })) {
+        for (const hit of d.kb.query({ where: b }, { excludeIds: [automationId], today: todayISO() })) {
           if (seen.has(hit.blockId)) continue
           seen.add(hit.blockId)
           hits.push(hit.blockId)
@@ -419,7 +424,7 @@ export function automationCommands(d: AutomationDeps) {
             failed++
             continue
           }
-          const branch = firstMatchingBranch(def.branches, (when) => matchesAutomationWhen(d.kb, when, targetBlock))
+          const branch = firstMatchingBranch(def.branches, (when) => matchesAutomationWhen(d.kb, when, targetBlock, { today: todayISO() }))
           if (!branch) continue // 命中集过期：无分支选中就不写
           runAutomationSteps(runnerKb, id, branch.steps, { lookup: d.kb })
           ok++
@@ -456,7 +461,7 @@ export function automationCommands(d: AutomationDeps) {
      *   · 插入文本：模板语法在保存时先验一遍，不让一条注定跑不起来的规则落库。
      */
     for (const step of def.branches.flatMap((b) => b.steps)) {
-      if (step.cmd === 'core.editor/insert-text') {
+      if (step.cmd === 'core.editor/insert-text' || step.cmd === 'core.tree/insert-template') {
         const text = step.args.text
         // 刚加进来的步骤参数还没填：放行（与其它步骤的「空格显示待选」同一条口径）；
         // 非字符串才是坏形状。

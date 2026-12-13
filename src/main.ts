@@ -4259,8 +4259,8 @@ const automationTargetDeps = (automationId: string) => ({
   client: libraryClient,
   workset,
   store: blocks,
-  matches: (when: QueryNode, b: Block) => matchesAutomationWhen(kb, when, b),
-  query: (when: QueryNode) => kb.query({ where: when }, { excludeIds: [automationId] }).map((h) => h.blockId),
+  matches: (when: QueryNode, b: Block) => matchesAutomationWhen(kb, when, b, { today: todayISO() }),
+  query: (when: QueryNode) => kb.query({ where: when }, { excludeIds: [automationId], today: todayISO() }).map((h) => h.blockId),
 })
 
 const { viewEvents, wireViewEditor, rowBodyMounts, propsLine: viewPropsLine } = createEditorEvents({
@@ -5592,6 +5592,7 @@ const app: App = {
       const sel = ed.sel
       const revision = ed.store.revision
       const nowMs = Date.now()
+      const documentMode = ed.presentation === 'document'
       // 块选区是另一套模式：没有「当前文字光标」，文本动作不能拿上一处旧光标硬插。
       // 焦点在代码岛/表格格等嵌套编辑岛里时同理：那不是这一块的正文槽，`ed.sel`
       // 可能还停在上一次主编辑器的位置——宁可不跑，也不把字插进标题。
@@ -5602,10 +5603,10 @@ const app: App = {
         !sel ||
         sel.aBlock !== sel.hBlock
       ) {
-        return { caret: null, revision, nowMs }
+        return { caret: null, revision, nowMs, document: documentMode }
       }
       const block = ed.store.find(sel.aBlock)
-      if (!block) return { caret: null, revision, nowMs }
+      if (!block) return { caret: null, revision, nowMs, document: documentMode }
       const from = Math.min(sel.aOff, sel.hOff)
       const to = Math.max(sel.aOff, sel.hOff)
       return {
@@ -5617,10 +5618,13 @@ const app: App = {
         },
         revision,
         nowMs,
+        document: documentMode,
       }
     },
     readClipboardText: () => app.readRawText(),
-    placeCaret: (blockId, offset) => ed.placeCaret(blockId, offset),
+    annoQuote: (id) => mainEd.store.index.annos.get(id)?.anno.quote?.exact,
+    // 运行完把焦点也交回编辑器：只写选区不聚焦，面板/菜单关掉后光标不画、打字进不去
+    placeCaret: (blockId, offset) => ed.placeCaretAndFocus(blockId, offset),
   }),
 
   /**

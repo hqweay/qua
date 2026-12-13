@@ -43,6 +43,7 @@ import type { TouchedBlock } from '../kb/diff.ts'
 import { firstMatchingBranch, readAutomation, followsRefs, isDirectOnly, type AutomationBranch, type AutomationDef, type AutomationTrigger } from './automation.ts'
 import { triggerDeps, type TriggerDeps } from './trigger-query.ts'
 import { checkStepsInTx, matchesAutomationWhen, runStepsInTx, stepContextOf, type AutomationKb } from './run.ts'
+import { todayISO } from '../identity/journal.ts'
 
 /** 一条已登记的规则（索引与执行共用）；触发器在登记时编译一次 */
 interface IndexedRule {
@@ -92,6 +93,14 @@ export interface AutomationEngineDeps {
   onError?: (info: { ruleId: string; targetId: string; error: unknown }) => void
   /** Pure notification for recipe-backed rules; no steps are run for them. */
   onAiRecipeHit?: (hit: { ruleId: string; recipeId: string; targetIds: string[] }) => void
+  /**
+   * **条件语言里 `{today}` 的基准日**（`YYYY-MM-DD`）。每次 reaction 取一次，
+   * 同一次触发里所有求值说同一天；缺省系统今天（测试可注入固定日期）。
+   *
+   * 为什么引擎必须给：`{today}` 在缺基准时恒不命中（求值器不猜一个「今天」），
+   * 「今天的日记出现时」这类诞生触发器就是靠它收窄的。
+   */
+  today?: () => string
 }
 
 export interface ReactContext {
@@ -194,15 +203,15 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
   }
 
   /** 一侧求值：self 部分对主体，placement 部分对容纳链（链只在诞生时刻有） */
-  const evalQuery = (c: CompiledTrigger, block: Block, chain: Block[] | null): boolean => {
-    if (c.self !== null && !kb.matchesSpec({ where: c.self }, block, { blockLocalTags: true })) return false
+  const evalQuery = (c: CompiledTrigger, block: Block, chain: Block[] | null, day: string): boolean => {
+    if (c.self !== null && !kb.matchesSpec({ where: c.self }, block, { blockLocalTags: true, today: day })) return false
     const landing = chain === null ? undefined : chain[chain.length - 1]
     for (const p of c.placement) {
       // 缺省整条容纳链（「在这块下面」含孙块）；开了 directOnly 只认链尾＝新块真正落在谁下面
       // 链是根在前，链尾才是直接父位；followRefs 展开引用行后链尾是它指向的目标
       const hit = isDirectOnly(c.tr)
-        ? landing !== undefined && kb.matchesSpec({ where: p }, landing, { blockLocalTags: true })
-        : (chain?.some((m) => kb.matchesSpec({ where: p }, m, { blockLocalTags: true })) ?? false)
+        ? landing !== undefined && kb.matchesSpec({ where: p }, landing, { blockLocalTags: true, today: day })
+        : (chain?.some((m) => kb.matchesSpec({ where: p }, m, { blockLocalTags: true, today: day })) ?? false)
       if (!hit) return false
     }
     return true
@@ -226,7 +235,7 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
   }
 
   /** 这一条变更触发这条规则吗（只读 touched 的前后值，不写） */
-  const fires = (entry: TouchedBlock, rule: IndexedRule): boolean => {
+  const fires = (entry: TouchedBlock, rule: IndexedRule, day: string): boolean => {
     const b = entry.block
     if (b.id === rule.id) return false // 防自改
     const beforeBlock = entry.before === null ? null : beforeSubjectOf(entry)
@@ -234,16 +243,16 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
       // 含 up 的触发器只在诞生时刻对容纳链求值（腐坏的无 birth 形态也按 birth 对待）
       if (c.tr.birth === true || c.placement.length > 0) {
         if (entry.before !== null) continue // 只对诞生开火：移动已有块、已有块改属性都不算
-        if (!evalQuery(c, b, containmentChainOf(entry, followsRefs(c.tr)))) continue
+        if (!evalQuery(c, b, containmentChainOf(entry, followsRefs(c.tr)), day)) continue
         return true
       }
       if (entry.before === null) {
         // 诞生按「不匹配」参与数据边沿：创建即满足 ⇒ entered 开火（有意统一）；left/changed 不开火
-        if (c.tr.on === 'entered' && c.self !== null && kb.matchesSpec({ where: c.self }, b, { blockLocalTags: true })) return true
+        if (c.tr.on === 'entered' && c.self !== null && kb.matchesSpec({ where: c.self }, b, { blockLocalTags: true, today: day })) return true
         continue
       }
-      const was = kb.matchesSpec({ where: c.self! }, beforeBlock!, { blockLocalTags: true })
-      const is = kb.matchesSpec({ where: c.self! }, b, { blockLocalTags: true })
+      const was = kb.matchesSpec({ where: c.self! }, beforeBlock!, { blockLocalTags: true, today: day })
+      const is = kb.matchesSpec({ where: c.self! }, b, { blockLocalTags: true, today: day })
       if (c.tr.on === 'entered') {
         if (!was && is) return true
         continue
@@ -290,6 +299,8 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
     react(ctx: ReactContext): ReactResult {
       const idx = rules()
       if (!idx) return { ran: 0, failed: 0 }
+      /** 一次 reaction 取一次「今天」：同一次触发里的所有求值说同一天 */
+      const day = deps.today?.() ?? todayISO()
       // 候选收集（touched 序）：after 已删的条目整条跳过（不对死目标动作）；
       // 诞生边沿全量进 entered 候选，原子边沿按依赖倒排收
       const hits = new Map<IndexedRule, { targetId: string; branch: AutomationBranch }[]>()
@@ -308,11 +319,11 @@ export function createAutomationEngine(deps: AutomationEngineDeps) {
         }
         for (const rule of idx.rules) {
           if (!candidates.has(rule)) continue
-          if (!fires(entry, rule)) continue
+          if (!fires(entry, rule, day)) continue
           // 分支对目标现算（当前状态）：prop 触发器读到的就是刚写完的值
           const branch = firstMatchingBranch(
             rule.def.branches,
-            (when) => matchesAutomationWhen(kb, when, entry.block, { blockLocalTags: true }),
+            (when) => matchesAutomationWhen(kb, when, entry.block, { blockLocalTags: true, today: day }),
           )
           if (branch === undefined) continue
           // 事件目标按 (规则, 目标) 去重：一条变更命中同一规则的多个触发只跑一次

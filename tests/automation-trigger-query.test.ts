@@ -11,7 +11,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { canonicalAutomation, isAutomationDef, mkAutomationBlock, type AutomationDef } from '../src/core/automation/automation.ts'
-import { triggerDeps, validateTriggerQuery } from '../src/core/automation/trigger-query.ts'
+import { isParentSlotTrigger, journalScopeOf, triggerDeps, validateTriggerQuery } from '../src/core/automation/trigger-query.ts'
 import { createAutomationEngine } from '../src/core/automation/engine.ts'
 import { mkBlock, mkPropDef } from '../src/core/index.ts'
 import { BlockStore } from '../src/core/model/store.ts'
@@ -186,4 +186,17 @@ test('引擎已认统一形状：entered 对「出生即满足」开火（数据
   fresh.props = { [numDef.id]: 7 }
   kb.tx((tx) => tx.insert(fresh, null, 0))
   assert.equal(hasTag(kb.get(fresh.id)!, tag.id), true, 'birth 按「不匹配」参与 entered 判定 ⇒ 出生即满足开火')
+})
+
+test('日记时间口径 vs 父块槽空态：日记触发器不许被「如果」覆盖', () => {
+  assert.equal(journalScopeOf({ today: { offset: 0 } }), 'today')
+  assert.equal(journalScopeOf({ all: [{ today: { offset: 0 } }, { prop: { id: 'p1', exists: true } }] }), 'today')
+  assert.equal(journalScopeOf({ prop: { id: '_date', gte: { rel: { days: 0 } } } }), 'fromToday')
+  assert.equal(journalScopeOf({ up: { today: { offset: 0 } } }), null, 'up 子层说的是祖先，不算')
+  assert.equal(journalScopeOf({ prop: { id: 'p1', exists: true } }), null)
+  assert.equal(isParentSlotTrigger({ birth: true, query: { any: [] } }), true, '任意父块的槽空态')
+  assert.equal(isParentSlotTrigger({ birth: true, query: { today: { offset: 0 } } }), false, '自己带条件的收窄')
+  assert.equal(isParentSlotTrigger({ birth: true, query: { prop: { id: '_date', gte: { rel: { days: 0 } } } } }), false, '今天及以后')
+  assert.equal(isParentSlotTrigger({ birth: true, query: { up: { is: 'a1' } } }), false, '点名父块')
+  assert.equal(isParentSlotTrigger({ query: { any: [] } }), false, '不是诞生触发器')
 })

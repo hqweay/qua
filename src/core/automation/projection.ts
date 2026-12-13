@@ -49,6 +49,8 @@ export function projectManualAutomations(
   targetIds?: readonly string[],
   /** 调用时刻活动编辑器的光标块；文本动作只有它和目标同一块时才可跑 */
   caretBlockId?: string,
+  /** 条件语言 `{today}` 的基准日（调用方注入；缺省 ⇒ 含 today 的分支不命中，不猜） */
+  today?: string,
 ): AutomationEntry[] {
   const out: AutomationEntry[] = []
   for (const b of kb.automations()) {
@@ -70,10 +72,12 @@ export function projectManualAutomations(
     // 多选面：目标集已由 selectedRootIds 去重父子，逐块选分支判可跑（when 不 gate 目标）
     const multi = targetIds !== undefined && targetIds.length > 1
     const g = multi
-      ? explicitTargetsGuards(def, b.id, targetIds!, (id) => kb.get(id), (when, tb) => matchesAutomationWhen(kb, when, tb))
+      ? explicitTargetsGuards(def, b.id, targetIds!, (id) => kb.get(id), (when, tb) =>
+          matchesAutomationWhen(kb, when, tb, { ...(today !== undefined ? { today } : {}) }),
+        )
       : manualRunGuards(
           def,
-          selectBranch(kb, def.branches, targetId),
+          selectBranch(kb, def.branches, targetId, today),
           b.id,
           targetId,
           caretBlockId === undefined ? null : { blockId: caretBlockId },
@@ -95,9 +99,12 @@ function selectBranch(
   kb: ProjectionKb,
   branches: readonly AutomationBranch[],
   targetId: string | undefined,
+  today: string | undefined,
 ): AutomationBranch | undefined {
   if (targetId === undefined) return undefined
   const target = kb.get(targetId)
   if (!target) return undefined
-  return firstMatchingBranch(branches, (when) => matchesAutomationWhen(kb, when, target))
+  return firstMatchingBranch(branches, (when) =>
+    matchesAutomationWhen(kb, when, target, { ...(today !== undefined ? { today } : {}) }),
+  )
 }

@@ -45,6 +45,7 @@ import {
   removableBySplice,
   resolveEmbed,
   singleValueOf,
+  todayISO,
   valueListOf,
   type BelowFields,
   type Block,
@@ -176,7 +177,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
       const target = kb.get(blockId)
       if (!target) return undefined
       const branch = firstMatchingBranch(def.branches, (when) =>
-        matchesAutomationWhen(kb, when, target, { blockLocalTags: true }),
+        matchesAutomationWhen(kb, when, target, { blockLocalTags: true, today: todayISO() }),
       )
       return branch?.recipeId
     }

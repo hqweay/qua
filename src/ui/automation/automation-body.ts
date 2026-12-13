@@ -38,9 +38,13 @@ import {
   type TextTemplateIssue,
 } from '../../core/automation/text-template.ts'
 import { intlLocale } from '../../core/infra/locale.ts'
+import { buildTemplateBody } from '../../core/automation/template-insert.ts'
+import { uuidv7Hex } from '../../core/model/ids.ts'
+import { walkForest } from '../../core/model/walk.ts'
+import { plainText } from '../../core/model/runs.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import { calcAvailable, canonicalAutomation, foldAccepts, followsRefs, isDirectOnly, readAutomation, sourceKindOf, valueExprOf, withBranchWhen, type ValueExpr } from '../../core/automation/automation.ts'
-import { topUpOf, triggerQueryFromWhen, withUp } from '../../core/automation/trigger-query.ts'
+import { journalScopeOf, topUpOf, triggerQueryFromWhen, withUp } from '../../core/automation/trigger-query.ts'
 import { displayNameOf } from '../../core/identity/alias.ts'
 import { keyLabel } from '../../core/infra/bindings.ts'
 import type { QueryNode, QuerySpec } from '../../core/query/query.ts'
@@ -59,6 +63,7 @@ const TEMPLATE_HELP_ROWS: readonly { token: string; desc: MsgId }[] = [
   { token: '{{today}}', desc: 'ui.automation.insertTextHelp.today' },
   { token: '{{selection}}', desc: 'ui.automation.insertTextHelp.selection' },
   { token: '{{clipboard}}', desc: 'ui.automation.insertTextHelp.clipboard' },
+  { token: '{{cursor}}', desc: 'ui.automation.insertTextHelp.cursor' },
   { token: '{{{{', desc: 'ui.automation.insertTextHelp.escape' },
 ]
 
@@ -452,6 +457,10 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
 
   const triggerBaseText = (tr: AutomationTrigger): string => {
     if (tr === 'manual') return t('ui.automation.trigger.manual')
+    // 日记时间口径：`{today}`（指定日）／`_date ≥ 今天`（今天及以后，未来日记提前建也算）
+    const scope = tr.birth === true ? journalScopeOf(tr.query) : null
+    if (scope === 'today') return t('ui.automation.trigger.todayJournal')
+    if (scope === 'fromToday') return t('ui.automation.trigger.journalSinceToday')
     // 常见形状给专句；其余按事件轴走通用句式（收纳重排时再按「当/如果/就」统一）
     const cond = (): string => parentCondChips(tr.query).join(' ')
     // 「在 X 下新建子块时」：容纳链上的 {is} 保持点名句式，其余条件走人话投影
@@ -523,7 +532,18 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       first = false
       // 点已有的触发器 ⇒ 改／删它（菜单在装配层）。手动是触发器之一，不是隐含底：
       // 它在，就说明「这块是手动动作」（块菜单/面板可列）；摘掉它，就只剩事件。
-      const c = chip(triggerText(tr), 'is-trigger', () => openTriggerMenu(def, i))
+      const c = chip(
+        triggerText(tr),
+        'is-trigger',
+        () => openTriggerMenu(def, i),
+        tr !== 'manual' && tr.birth === true
+          ? journalScopeOf(tr.query) === 'fromToday'
+            ? t('ui.automation.trigger.journalSinceTodayHint')
+            : journalScopeOf(tr.query) === 'today'
+              ? t('ui.automation.trigger.todayJournalHint')
+              : undefined
+          : undefined,
+      )
       c.dataset.trigger = tr === 'manual' ? 'manual' : 'event'
       line.appendChild(c)
     })
@@ -647,9 +667,29 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       { id: 'add/tagOff', label: t('ui.automation.trigger.addTagOff'), group: 'trigger/1' },
       { id: 'add/child', label: t('ui.automation.trigger.addChild'), group: 'trigger/1' },
     )
+    // 「今天及以后的日记出现时」＝一次点击的最佳实践，不是新事件种类：机器形状就是
+    // birth ＋ `_date ≥ 今天`（相对日期界）；未来提前建的日记因此也算。已经有一条就不重复列。
+    if (!def.triggers.some((tr) => tr !== 'manual' && tr.birth === true && journalScopeOf(tr.query) !== null)) {
+      rows.push({
+        id: 'add/journalFromToday',
+        label: t('ui.automation.trigger.addJournalSinceToday'),
+        hint: t('ui.automation.trigger.journalSinceTodayHint'),
+        group: 'trigger/1',
+      })
+    }
     deps.openMenu(rows, (row) => {
       if (row.id === 'add/manual') {
         write({ ...def, triggers: [...def.triggers, 'manual'] })
+        return
+      }
+      if (row.id === 'add/journalFromToday') {
+        write({
+          ...def,
+          triggers: [
+            ...def.triggers,
+            { on: 'entered', birth: true, query: { prop: { id: '_date', gte: { rel: { days: 0 } } } } },
+          ],
+        })
         return
       }
       if (row.id === 'add/prop') {
@@ -953,6 +993,10 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         break
       }
       case 'core.editor/insert-text': {
+        cells.push(templateCell(step))
+        break
+      }
+      case 'core.tree/insert-template': {
         cells.push(templateCell(step))
         break
       }
@@ -1316,8 +1360,6 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   /** 模板问题的一句话（编辑面与保存闸同一份映射，保存闸在 app 层再拦一次） */
   const templateIssueText = (issue: TextTemplateIssue): string => {
     switch (issue.code) {
-      case 'multiline':
-        return t('ui.automation.insertTextMultiline')
       case 'unterminated':
       case 'empty-token':
         return t('ui.automation.insertTextBadTemplate')
@@ -1330,19 +1372,57 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   }
 
   /**
+   * 块预览：按**与运行时同一份建树判据**把示例渲染结果摆成行（层级、空位、光标的落点都看得见）。
+   * 预览若另写一套「大概长这样」，它就会在 Markdown 与落点上先骗人一步。
+   */
+  const paintTemplatePreview = (host: HTMLElement, title: HTMLElement, sample: string, marker: string): void => {
+    const body = buildTemplateBody(sample, Date.now(), {
+      deps: { find: () => undefined },
+      cursorMarker: marker,
+    })
+    host.replaceChildren()
+    let blocks = 0
+    let fills = 0
+    const landing = body.cursor?.blockId ?? null
+    const rows: HTMLElement[] = []
+    walkForest(body.roots, (node, ctx) => {
+      blocks++
+      const empty = plainText(node.content).trim() === ''
+      if (empty) fills++
+      const row = document.createElement('div')
+      row.className = 'blk-auto-preview-row'
+      row.dataset.depth = String(Math.min(ctx.path.length - 1, 6))
+      if (empty) {
+        row.dataset.fill = '1'
+        row.textContent = t('ui.automation.insertTextPreviewFill')
+      } else {
+        row.textContent = plainText(node.content)
+      }
+      if (landing === null || node.id === landing) row.dataset.cursor = '1'
+      rows.push(row)
+    })
+    host.append(...rows)
+    title.textContent = `${t('ui.automation.insertTextPreview')}${t('ui.automation.insertTextPreviewBlocks', {
+      count: String(blocks),
+      fill: String(fills),
+    })}`
+  }
+
+  /**
    * 文本动作的编辑面：**贴着值格开的浮层**，不是甩到身体底部的行内输入。
    *
-   * 结构回答三件事：写什么（单行框）、怎么写得快（令牌 chip ＋ 完整时间戳示例）、
-   * 写出来是什么（用示例输入渲染一行预览）。格式说明不再藏在悬停里——
-   * `{{now}}` 默认只到分钟，完整时间戳就在旁边一枚可点的令牌。
+   * 结构回答三件事：写什么（多行框）、怎么写得快（令牌 chip ＋ 完整时间戳示例）、
+   * 写出来长成什么样（按示例输入渲染**块预览**：层级与待填空位都看得见）。
+   * 格式说明不再藏在悬停里——`{{now}}` 默认只到分钟，完整时间戳就在旁边一枚可点的令牌。
    */
   const openTemplateInput = (step: AutomationStep, anchorEl: HTMLElement): void => {
     deps.openAnchoredPopover(anchorEl, (host, close) => {
       host.classList.add('blk-auto-template-pop')
       const wrap = document.createElement('div')
       wrap.className = 'blk-auto-template'
-      const input = document.createElement('input')
-      input.type = 'text'
+      const input = document.createElement('textarea')
+      input.classList.add('blk-auto-template-input')
+      input.rows = 4
       input.spellcheck = false
       input.autocomplete = 'off'
       input.value = typeof step.args.text === 'string' ? step.args.text : ''
@@ -1386,10 +1466,10 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       const patterns = document.createElement('p')
       patterns.className = 'blk-auto-rule-note'
       patterns.textContent = t('ui.automation.insertTextHelp.patterns')
-      const singleLine = document.createElement('p')
-      singleLine.className = 'blk-auto-rule-note'
-      singleLine.textContent = t('ui.automation.insertTextHelp.singleLine')
-      rules.append(patterns, singleLine)
+      const structure = document.createElement('p')
+      structure.className = 'blk-auto-rule-note'
+      structure.textContent = t('ui.automation.insertTextHelp.structure')
+      rules.append(patterns, structure)
       help.addEventListener('click', () => {
         const open = rules.hidden
         rules.hidden = !open
@@ -1402,7 +1482,9 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       const note = document.createElement('p')
       note.className = 'blk-auto-note'
       note.setAttribute('aria-live', 'polite')
-      const preview = document.createElement('p')
+      const previewTitle = document.createElement('p')
+      previewTitle.className = 'blk-auto-template-preview-title'
+      const preview = document.createElement('div')
       preview.className = 'blk-auto-template-preview'
       preview.setAttribute('aria-live', 'polite')
       const footer = document.createElement('div')
@@ -1443,6 +1525,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
           note.dataset.bad = '1'
           note.textContent = templateIssueText(issue)
           preview.hidden = true
+          previewTitle.hidden = true
           done.disabled = true
           return
         }
@@ -1452,22 +1535,29 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         done.disabled = false
         if (input.value === '') {
           preview.hidden = true
+          previewTitle.hidden = true
           return
         }
         try {
+          // 预览的记号与运行时同一个形状（一次性 uuid）：`{{cursor}}` 在建树时被抹掉，
+          // 预览只把落点画在那一行上——与真正落笔用同一份实现。
+          const marker = uuidv7Hex()
           const sample = renderTextTemplate(input.value, {
             nowMs: Date.now(),
             selectionText: t('ui.automation.insertTextSampleSelection'),
             clipboardText: t('ui.automation.insertTextSampleClipboard'),
             locale: intlLocale(),
+            cursor: marker,
           })
-          preview.textContent = `${t('ui.automation.insertTextPreview')}${sample}`
+          paintTemplatePreview(preview, previewTitle, sample, marker)
           preview.hidden = false
+          previewTitle.hidden = false
         } catch {
           note.hidden = false
           note.dataset.bad = '1'
           note.textContent = t('ui.automation.insertTextEmpty')
           preview.hidden = true
+          previewTitle.hidden = true
           done.disabled = true
         }
       }
@@ -1479,19 +1569,50 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
         withStep(step, (args) => ({ ...args, text: input.value }))
       }
       input.addEventListener('input', paint)
+      const indent = (dir: 1 | -1): void => {
+        const v = input.value
+        const s = input.selectionStart ?? 0
+        const e = input.selectionEnd ?? s
+        const from = v.lastIndexOf('\n', Math.max(0, s - 1)) + 1
+        let to = v.indexOf('\n', e)
+        if (to < 0) to = v.length
+        const seg = v.slice(from, to)
+        // Markdown 的列表层级按两个空格一级（CommonMark 的 `- ` 项宽）
+        const next = seg
+          .split('\n')
+          .map((line) => (dir > 0 ? `  ${line}` : line.replace(/^ {1,2}/, '')))
+          .join('\n')
+        input.value = v.slice(0, from) + next + v.slice(to)
+        const delta = next.length - seg.length
+        const caret = dir > 0 ? s + 2 : Math.max(from, s - 2)
+        input.setSelectionRange(caret, Math.max(caret, e + delta))
+        paint()
+      }
       input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
+        if (e.key === 'Tab') {
+          e.preventDefault()
+          e.stopPropagation()
+          indent(e.shiftKey ? -1 : 1)
+          return
+        }
+        // Enter 是**换行**（Markdown 的母语）；完成走 Ctrl/⌘+Enter。
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
           e.preventDefault()
           e.stopPropagation()
           commit()
-        } else if (e.key === 'Escape') {
+          return
+        }
+        if (e.key === 'Escape') {
           e.stopPropagation()
           close()
+          return
         }
+        // 不让行内键位命令抢走输入框里的按键（否则 ↵ 会落到编辑器）
+        if (e.key === 'Enter') e.stopPropagation()
       })
       done.addEventListener('click', commit)
 
-      wrap.append(head, input, tokens, rules, note, preview, footer)
+      wrap.append(head, input, tokens, rules, note, previewTitle, preview, footer)
       host.appendChild(wrap)
       paint()
       requestAnimationFrame(() => {
@@ -1503,11 +1624,16 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     })
   }
 
-  /** 文本动作的展示格：点击贴着这一格打开模板浮层（不在身体底部铺输入） */
+  /** 文本动作的展示格：点击贴着这一格打开模板浮层（不在身体底部铺输入）。
+   *  多行时格子里只画首行＋块数——行列高不动，全文留在浮层里。 */
   const templateCell = (step: AutomationStep): HTMLElement => {
     const cur = typeof step.args.text === 'string' ? step.args.text : ''
+    const lines = cur === '' ? [] : cur.replace(/\r\n?/g, '\n').split('\n')
+    const count = t('ui.automation.insertTextLineCount', { n: String(lines.length) })
+    const head = lines[0]?.trim() ?? ''
+    const shown = lines.length > 1 ? (head === '' ? count : `${head} · ${count}`) : cur
     let cell: HTMLElement | null = null
-    cell = argCell('text', cur, t('ui.automation.insertTextPlaceholder'), () => {
+    cell = argCell('text', shown, t('ui.automation.insertTextPlaceholder'), () => {
       if (cell) openTemplateInput(step, cell)
     })
     cell.dataset.tip = t('ui.automation.insertTextHint')

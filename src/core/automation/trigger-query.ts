@@ -142,6 +142,49 @@ export function topUpOf(query: QueryNode): QueryNode | undefined {
   return undefined
 }
 
+/**
+ * self 半边里的**日记时间口径**（诞生触发器专用）：
+ *   · `{today:{offset}}` ⇒ 就是那一天（旧预设「今天的日记出现时」）；
+ *   · `{prop:{id:'_date', gte:{rel:{days:0}}}}` ⇒ **今天及以后**（未来日记可以提前创建）。
+ * 两者都没有 ⇒ null（不是日记时间口径的触发器）。
+ *
+ * 界面专句与「父块槽空态」判据共用这一份——「今天的日记」不是靠字符串认的。
+ */
+export type JournalScope = 'today' | 'fromToday'
+
+export function journalScopeOf(query: QueryNode): JournalScope | null {
+  let scope: JournalScope | null = null
+  visitTriggerQuery(query, (node, ctx) => {
+    if (scope !== null || ctx.scope !== 'self') return
+    if ('today' in node) {
+      scope = 'today'
+      return false
+    }
+    if ('prop' in node && node.prop.id === '_date' && 'gte' in node.prop) {
+      const rel = (node.prop as { gte?: unknown }).gte
+      const days = rel !== null && typeof rel === 'object' && 'rel' in rel ? (rel as { rel?: { days?: unknown } }).rel?.days : undefined
+      if (days === 0) {
+        scope = 'fromToday'
+        return false
+      }
+    }
+  })
+  return scope
+}
+
+/**
+ * 诞生触发器是不是「**父块槽空态**」那一格（＝任意父块，条件跟着「如果」走）。
+ *
+ * 两种诞生触发器都没有 `up`：一种是「任意父块」把条件让给「如果」，另一种是
+ * 日记时间口径这类**自己带条件**的收窄（今天／今天及以后）。只有前者允许被「如果」覆盖——
+ * 后者被覆盖等于静默改掉用户的触发器。
+ */
+export function isParentSlotTrigger(tr: { birth?: true; query: QueryNode }): boolean {
+  if (tr.birth !== true) return false
+  if (topUpOf(tr.query) !== undefined) return false
+  return journalScopeOf(tr.query) === null
+}
+
 /** 换掉 query 里顶层的 `{up}`，保留复合条件的其余成员（self 半边不动） */
 export function withUp(query: QueryNode, up: QueryNode): QueryNode {
   if ('all' in query) {

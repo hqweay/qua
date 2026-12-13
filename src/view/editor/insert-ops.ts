@@ -48,6 +48,7 @@ import {
   hasDescendant,
   unfoldBlock,
   writeAssetSource,
+  flatten,
   type AssetSource,
   type Block,
   type Located,
@@ -59,7 +60,6 @@ import {
   plainLen,
   plainText,
   removeRunById,
-  spliceRuns,
   textRuns,
   type AssetRun,
   type LinkRun,
@@ -68,6 +68,9 @@ import {
   type RunWithId,
 } from '../../core/model/runs.ts'
 import type { Tx } from '../../core/kb/types.ts'
+import { buildTemplateBody, writeTemplateInsert, type TemplateTxHost } from '../../core/automation/template-insert.ts'
+import { pathTo } from '../../core/model/tree.ts'
+import type { Doc } from '../../core/model/model.ts'
 import type { BlockEditor } from './editor.ts'
 
 export class InsertOps {
@@ -125,14 +128,15 @@ export class InsertOps {
   }
 
   /**
-   * 在**当前光标/选区**处插入一段字面文本：选区被替换、光标落尾、一笔撤销。
+   * 在**当前光标/选区**处插入一段模板：选区被替换、光标落 `{{cursor}}`（缺省落末块末尾）、
+   * 一笔撤销。
    *
-   * 这是「插入文本」的编辑器原语（命令 handler 用）；自动化文本动作走 core 的
-   * `spliceRuns` 事务原语，两条路共用同一份拼接语义，只差收尾（DOM/撤销在这里）。
-   * 单行纯文本：多行属于「插块」，不在这里猜。
+   * 这是「插入文本」的编辑器原语（命令 handler 用）。**与自动化文本动作共用同一份
+   * 建树与落笔实现**（`core/automation/template-insert.ts`）：模板体是 Markdown，
+   * 单块并入光标行、带身体的整片插到后面、段根落成首个子块。这里只负责 DOM／撤销收尾。
    */
   insertTextAt(text: string): boolean {
-    if (text === '' || /[\r\n]/.test(text)) return false
+    if (text === '') return false
     const sel = this.ed.sel
     if (!sel || sel.aBlock !== sel.hBlock) return false
     const id = sel.aBlock
@@ -140,9 +144,38 @@ export class InsertOps {
     if (!loc || !canWriteText(loc.block)) return false
     const from = Math.min(sel.aOff, sel.hOff)
     const to = Math.max(sel.aOff, sel.hOff)
+    const marker = uuidv7Hex()
+    const body = buildTemplateBody(text, Date.now(), {
+      document: this.ed.presentation === 'document',
+      cursorMarker: marker,
+      deps: {
+        find: (bid) => this.ed.store.find(bid),
+        annoQuote: (aid) => this.ed.store.index.annos.get(aid)?.anno.quote?.exact,
+      },
+    })
+    if (body.roots.length === 0) return false
+    const inserted: string[] = []
+    for (const root of body.roots) for (const b of flatten({ roots: [root] })) inserted.push(b.id)
     this.ed.beginUndoEntry()
-    const next = spliceRuns(loc.block.content, from, to, text)
-    this.ed.commitContent(id, next, 'insert', from + text.length)
+    let landing: { id: string; off: number } | null = null
+    try {
+      this.ed.write((tx) => {
+        const host: TemplateTxHost = {
+          get: (bid) => this.ed.store.find(bid),
+          roots: () => this.ed.store.blocks,
+          pathOf: (bid) => pathTo({ roots: this.ed.store.blocks } satisfies Doc, bid) ?? [],
+          patch: (bid, fn) => tx.patch(bid, fn),
+          insert: (block, parentId, index) => tx.insert(block, parentId, index),
+        }
+        const r = writeTemplateInsert(host, id, from, to, body, Date.now())
+        landing = { id: r.landing.blockId, off: r.landing.from }
+        return true
+      })
+    } catch (e) {
+      this.ed.abortUndoEntry()
+      throw e
+    }
+    this.ed.structTail(landing, [id, ...inserted])
     return true
   }
 

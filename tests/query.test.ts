@@ -14,6 +14,7 @@ import {
   canonicalSpec,
   contextKey,
   dayStartMs,
+  mkJournalBlock,
   findJournalDay,
   findTagByName,
   declareField,
@@ -1261,6 +1262,15 @@ test('相对时间窗：{rel:{days}} 对 env.today 现算（存表达式，隔�
   assert.deepEqual(runQuery(spec, { blocks, today: '2026-11-06' }).map((h) => h.blockId), ['b', 'c'])
   // 没有基准 ⇒ 不命中（不猜今天）
   assert.deepEqual(runQuery(spec, { blocks }), [])
+})
+
+test('相对时间窗对日期串成立：_date 的 gte/lt {rel} 按 ISO 比（未来日记可提前建）', () => {
+  const days = ['2026-12-12', '2026-12-13', '2026-12-20'].map((d) => mkJournalBlock(d))
+  const fromToday: QuerySpec = { where: { prop: { id: '_date', gte: { rel: { days: 0 } } } } }
+  assert.deepEqual(runQuery(fromToday, { blocks: days, today: '2026-12-13' }).map((h) => h.blockId), [days[1]!.id, days[2]!.id], '今天及以后')
+  const beforeToday: QuerySpec = { where: { prop: { id: '_date', lt: { rel: { days: 0 } } } } }
+  assert.deepEqual(runQuery(beforeToday, { blocks: days, today: '2026-12-13' }).map((h) => h.blockId), [days[0]!.id], '过去的天')
+  assert.deepEqual(runQuery(fromToday, { blocks: days }), [], '没有基准日不猜')
 })
 
 /* ---------------- 行内格式／外链／不限目标引用：{mark}／{link} 原子与 {ref} 的不限目标档 ---------------- */

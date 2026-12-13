@@ -2398,6 +2398,18 @@ export class BlockEditor {
     return target
   }
 
+  /**
+   * **程序化落光标并接管焦点**：命令面／自动化运行完之后用。
+   *
+   * 只 `placeCaret` 不够：菜单/面板运行完时焦点还在浮层（或 body）上，选区写进去了
+   * 但光标不画、打字也进不去——用户读到的就是「落点没生效」。焦点规则与结构动作同一条
+   * （`takeFocusForCaret`：不抢里层编辑岛、不抢用户正打字别处）。
+   */
+  placeCaretAndFocus(id: string, offset: number): void {
+    this.takeFocusForCaret(id)
+    this.placeCaret(id, offset)
+  }
+
   placeCaret(id: string, offset: number, extend = false): void {
     const pos = this.posAt(id, offset)
     if (!pos) return

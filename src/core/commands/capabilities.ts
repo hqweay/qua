@@ -105,6 +105,8 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   // 树类：可执行；「移/建到哪」的落点候选还没进通道，暂不可提案
   { cmd: 'core.tree/insert-child', execute: true },
+  // 在目标**之下**插入一段 Markdown 模板：无光标（事件/批量可用），模板与「插入文本」同一台编译器
+  { cmd: 'core.tree/insert-template', execute: true },
   { cmd: 'core.tree/move', execute: true },
   // 在光标处插一段文本：模板与输入包在 `automation/text-template.ts`。
   // 它需要打字那一刻的光标，事件/批量链没有，所以带 `needsCaret`。

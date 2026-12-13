@@ -13,7 +13,7 @@ import { pagePickerRows } from '../../app/retrieval/mention-rows.ts'
 import { selectionRefRows } from '../../app/retrieval/selection-ref-rows.ts'
 import { resolveBindings, type Binding } from '../../core/infra/bindings.ts'
 import { type ActsOn, type MenuRequest, type MenuTarget, type Registry } from '../../core/commands/index.ts'
-import { blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
+import { blockMenuCtxOf, findInForest, presentedHeadingLevelAt, inboundRefCount, todayISO, type ColorAxis, type CtxKeys, type PageMode, type TriggerChar } from '../../core/index.ts'
 import { markCurrentShapeRows, markDocModeRows } from '../retrieval/menu-shape.ts'
 import { projectManualAutomations, type AutomationEntry } from '../../core/automation/projection.ts'
 import { Layers } from '../../ui/overlay/layers.ts'
@@ -85,7 +85,7 @@ export function setupRetrieval(deps: RetrievalDeps) {
     // 多选面：选中的根块作为显式目标集（已去重父子），不与单目标混用
     const selected = ed.bsel.selectedRootIds()
     const targetIds = selected.length > 1 ? selected : undefined
-    const entries = projectManualAutomations(kb, targetId, targetIds, ed.sel?.aBlock)
+    const entries = projectManualAutomations(kb, targetId, targetIds, ed.sel?.aBlock, todayISO())
     const runArgs = (e: AutomationEntry): Record<string, unknown> =>
       targetIds
         ? { automationId: e.automationId, targetIds }
@@ -162,7 +162,7 @@ export function setupRetrieval(deps: RetrievalDeps) {
     const editor = getEd()
     const selected = editor.bsel.selectedRootIds()
     const targetIds = selected.length > 1 ? selected : undefined
-    const entries = projectManualAutomations(kb, blockId, targetIds, editor.sel?.aBlock)
+    const entries = projectManualAutomations(kb, blockId, targetIds, editor.sel?.aBlock, todayISO())
     const rows: Row[] = entries.map((e) => ({
       id: `automation/${e.automationId}`,
       label: e.title,

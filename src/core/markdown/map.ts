@@ -174,6 +174,10 @@ function flattenInline(nodes: readonly DecodedInline[], marks: Marks | undefined
       case 'delete':
         stack.push({ nodes: asMdInline(node.children), marks: withMarks(frame.marks, { strike: true }), i: 0 })
         break
+      case 'mark':
+        // 高亮落到背景色轴上的黄槽（与编辑器 ⌘E、种子 DSL 的 `==` 同一份语义）
+        stack.push({ nodes: node.children, marks: withMarks(marksFor(), { bg: 'yellow' }), i: 0 })
+        break
       case 'inlineCode':
         state.atoms.push({ k: 'text', v: node.value, marks: withMarks(marksFor(), { code: true }) })
         break
@@ -240,6 +244,9 @@ function inlineTextOf(nodes: readonly DecodedInline[]): string {
       case 'delete':
       case 'link':
         stack.push(...asMdInline(node.children).slice().reverse())
+        break
+      case 'mark':
+        stack.push(...[...node.children].reverse())
         break
       case 'image':
         out += node.alt ?? ''
@@ -624,6 +631,9 @@ function plainInlineText(nodes: MdInline[]): string {
       case 'delete':
       case 'link':
         stack.push(...asMdInline(node.children).slice().reverse())
+        break
+      case 'mark':
+        stack.push(...[...node.children].reverse())
         break
       default:
         break

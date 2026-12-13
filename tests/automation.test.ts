@@ -27,7 +27,7 @@ import { forestFingerprint } from '../src/core/kb/diff.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { hasTag } from '../src/core/identity/tags.ts'
-import { dateOfMs } from '../src/core/identity/journal.ts'
+import { dateOfMs, mkJournalBlock } from '../src/core/identity/journal.ts'
 import {
   calcAvailable,
   canonicalAutomation,
@@ -765,10 +765,10 @@ test('批量运行：显式 targetIds（选择器算好的全库目标集）只�
 import { createAutomationEngine } from '../src/core/automation/engine.ts'
 import { mentionsContentAtoms } from '../src/core/automation/automation.ts'
 
-function engineFixture(blocks: Block[]): { kb: MemoryKb; engine: ReturnType<typeof createAutomationEngine>; events: { ruleId: string; targetId: string; error: unknown }[] } {
+function engineFixture(blocks: Block[], today = '2026-12-13'): { kb: MemoryKb; engine: ReturnType<typeof createAutomationEngine>; events: { ruleId: string; targetId: string; error: unknown }[] } {
   const { kb } = fixture(blocks)
   const events: { ruleId: string; targetId: string; error: unknown }[] = []
-  const engine = createAutomationEngine({ kb, lookup: kb, onError: (info) => events.push(info) })
+  const engine = createAutomationEngine({ kb, lookup: kb, today: () => today, onError: (info) => events.push(info) })
   kb.setReactor((ctx) => engine.react(ctx))
   return { kb, engine, events }
 }
@@ -1022,6 +1022,71 @@ test('事件⑤：容纳链——引用行默认透明**不穿**，触发器打�
   assert.equal(hasTag(kb2.get(fresh2.id)!, aiTag.id), true, 'followRefs 打开 ⇒ 容纳链穿过引用行命中目标')
 })
 
+test('事件⑦：今天及以后的日记出现时——今天与未来提前建的天开火，历史天不回填', () => {
+  const tag = mkBlock('日记')
+  tag.props = { _aliases: ['日记'], _lists: ['tag'] }
+  const rule = mkAutomationBlock({
+    name: '今天起出现就打标',
+    def: {
+      enabled: true,
+      triggers: [{ on: 'entered', birth: true, query: { prop: { id: '_date', gte: { rel: { days: 0 } } } } }],
+      branches: [{ steps: [{ cmd: 'core.tags/add', args: { tagId: tag.id } }] }],
+    },
+  })
+  const { kb } = engineFixture([tag, rule], '2026-12-13')
+
+  const today = mkJournalBlock('2026-12-13')
+  kb.tx((tx) => tx.insert(today, null, kb.roots().length))
+  assert.equal(hasTag(kb.get(today.id)!, tag.id), true, '今天的日记诞生 ⇒ 开火')
+
+  const future = mkJournalBlock('2026-12-20')
+  kb.tx((tx) => tx.insert(future, null, kb.roots().length))
+  assert.equal(hasTag(kb.get(future.id)!, tag.id), true, '未来提前建的日记 ⇒ 开火')
+
+  const past = mkJournalBlock('2026-12-01')
+  kb.tx((tx) => tx.insert(past, null, kb.roots().length))
+  assert.equal(hasTag(kb.get(past.id)!, tag.id), false, '历史天不回填')
+})
+
+test('事件⑦补：今天的日记出现时，把 Markdown 模板插到它之下（无光标步骤）', () => {
+  const rule = mkAutomationBlock({
+    name: '每日模板',
+    def: {
+      enabled: true,
+      triggers: [{ on: 'entered', birth: true, query: { today: { offset: 0 } } }],
+      branches: [{ steps: [{ cmd: 'core.tree/insert-template', args: { text: '## {{today}} 日记\n- 三件小事' } }] }],
+    },
+  })
+  // 事件触发器＋无光标步骤是合法定义（要光标的步骤才会被形状校验拒）
+  assert.equal(isAutomationDef(readAutomation(rule)!), true)
+  const { kb, events } = engineFixture([rule], '2026-12-13')
+  const day = mkJournalBlock('2026-12-13')
+  kb.tx((tx) => tx.insert(day, null, 0))
+  assert.deepEqual(events, [], '模板步骤在预检与执行里都不失败')
+  const d = kb.get(day.id)!
+  assert.equal(plainText(d.content), '', '日期行是只读投影，字不动')
+  assert.equal(d.children.length, 1)
+  const head = d.children[0]!
+  assert.equal(plainText(head.content), '2026-12-13 日记')
+  assert.equal(head.props?._style, 'h', '模板里的标题样式跟着块走')
+  assert.deepEqual(head.children.map((b) => plainText(b.content)), ['三件小事'])
+})
+
+test('在目标下插入模板：手动运行要落 {{cursor}}，不把光标留在原处', () => {
+  const day = mkJournalBlock('2026-12-13')
+  const { kb } = fixture([day])
+  const r = runAutomationSteps(kb, day.id, [
+    { cmd: 'core.tree/insert-template', args: { text: '## 议程\n- {{cursor}}待补' } },
+  ], { now: TEXT_NOW })
+  assert.equal(plainText(kb.get(day.id)!.content), '', '日期行不动')
+  const head = kb.get(day.id)!.children[0]!
+  const fill = head.children[0]!
+  assert.equal(plainText(fill.content), '待补')
+  assert.equal(r?.caret?.blockId, fill.id, '光标落在 {{cursor}} 那一块')
+  assert.equal(r?.caret?.from, 0)
+  assert.equal(plainText(fill.content).includes('cursor'), false, '记号不留在正文里')
+})
+
 test('mentionsContentAtoms：内容原子才算错配；{up} 子树说的是祖先，不算', () => {
   assert.equal(mentionsContentAtoms({ text: '呵呵' }), true)
   assert.equal(mentionsContentAtoms({ all: [{ tag: 't1' }, { text: '呵呵' }] }), true)
@@ -1076,7 +1141,8 @@ test('事件⑥：父块筛选是条件——{tag} 按标签、{is} 按块', () 
 
 const TEXT_STEP: AutomationStep = {
   cmd: 'core.editor/insert-text',
-  args: { text: '> {{now}} {{selection}} {{clipboard}}' },
+  // 行首 `>` 在 Markdown 里是引文记号：字面大于号要转义——与编辑器里「行首记号」同一门语法
+  args: { text: '\\> {{now}} {{selection}} {{clipboard}}' },
 }
 const TEXT_DEF: AutomationDef = {
   enabled: true,
@@ -1098,7 +1164,7 @@ test('文本动作：替换选区，输入包冻结，最终光标随插入推�
   assert.deepEqual(r?.caret, { blockId: target.id, from: 16, to: 16 })
 })
 
-test('文本动作：没有光标 / 只读目标 / 多行剪贴板都在写之前拒绝', () => {
+test('文本动作：没有光标 / 只读目标 / 空模板都在写之前拒绝', () => {
   const target = mkBlock('目标')
   const { kb } = fixture([target])
   assert.throws(() => runAutomationSteps(kb, target.id, [TEXT_STEP], { now: TEXT_NOW }), /needs a caret/)
@@ -1121,10 +1187,90 @@ test('文本动作：没有光标 / 只读目标 / 多行剪贴板都在写之�
       runAutomationSteps(kb3, target.id, [{ cmd: 'core.editor/insert-text', args: { text: '{{clipboard}}' } }], {
         now: TEXT_NOW,
         caret: { blockId: target.id, from: 0, to: 0 },
-        clipboardText: 'a\nb',
+        clipboardText: '',
       }),
-    /text template: multiline/,
+    /text template: empty/,
   )
+})
+
+test('文本动作：模板体是 Markdown——标题带行样式、列表成块、{{cursor}} 定落点', () => {
+  const parent = mkBlock('父')
+  const target = mkBlock('原文')
+  parent.children = [target]
+  const { kb } = fixture([parent])
+  const text: AutomationStep = {
+    cmd: 'core.editor/insert-text',
+    args: { text: '## {{today}} 站会\n- 议题一\n- {{cursor}}待补' },
+  }
+  const r = runAutomationSteps(kb, target.id, [text], {
+    now: TEXT_NOW,
+    caret: { blockId: target.id, from: 0, to: 2 },
+    selectionText: '原文',
+  })
+  // 标题在 qua 的 Markdown 映射里是**节容器**：整片作为一棵子树插在光标行之后，
+  // 光标行一字不动（结构模板不吃掉当前行；只有空行才会被接管）
+  assert.equal(plainText(kb.get(target.id)!.content), '原文', '目标行不动')
+  const section = parent.children[1]!
+  assert.equal(plainText(section.content), '2026-12-13 站会')
+  assert.equal(section.props?._style, 'h', 'Markdown 标题的行样式跟着块走')
+  assert.deepEqual(section.children.map((b) => plainText(b.content)), ['议题一', '待补'])
+  // 最终光标落在 {{cursor}}（第二个列表项开头），记号已从正文抹掉
+  assert.equal(r?.caret?.blockId, section.children[1]!.id)
+  assert.equal(r?.caret?.from, 0)
+  assert.equal(plainText(section.children[1]!.content).includes('cursor'), false, '记号已从正文抹掉')
+})
+
+test('文本动作：渲染结果参与结构（剪贴板里的 Markdown 列表就是块）', () => {
+  const parent = mkBlock('父')
+  const target = mkBlock('原文')
+  parent.children = [target]
+  const { kb } = fixture([parent])
+  const r = runAutomationSteps(
+    kb,
+    target.id,
+    [{ cmd: 'core.editor/insert-text', args: { text: '{{clipboard}}' } }],
+    { now: TEXT_NOW, caret: { blockId: target.id, from: 0, to: 2 }, clipboardText: '- 甲\n- 乙' },
+  )
+  assert.equal(plainText(kb.get(target.id)!.content), '甲')
+  assert.deepEqual(parent.children.slice(1).map((b) => plainText(b.content)), ['乙'])
+  assert.equal(r?.caret?.blockId, parent.children[1]!.id, '没有光标记号 ⇒ 落末块末尾')
+})
+
+test('文本动作：多行之后的下一步仍在目标块里串联（不会去 patch 本笔新块）', () => {
+  const parent = mkBlock('父')
+  const target = mkBlock('原文')
+  parent.children = [target]
+  const { kb } = fixture([parent])
+  const r = runAutomationSteps(kb, target.id, [
+    { cmd: 'core.editor/insert-text', args: { text: '一\n\n二' } },
+    { cmd: 'core.editor/insert-text', args: { text: '!' } },
+  ], {
+    now: TEXT_NOW,
+    caret: { blockId: target.id, from: 0, to: 2 },
+  })
+  assert.equal(plainText(kb.get(target.id)!.content), '一!', '第二步仍写目标块、接在第一步的字后面')
+  // 最后一步的落点决定最终光标：第二步是单行 ⇒ 落在目标块末尾
+  assert.equal(r?.caret?.blockId, target.id)
+  assert.equal(r?.caret?.from, 2)
+})
+
+test('文本动作：空行接管后再写一步仍能 patch 目标块（结构 op 之后 patch 合法）', () => {
+  const parent = mkBlock('父')
+  const blank = mkBlock('')
+  parent.children = [blank]
+  const { kb } = fixture([parent])
+  const r = runAutomationSteps(kb, blank.id, [
+    { cmd: 'core.editor/insert-text', args: { text: '## 站会\n- 议题一' } },
+    { cmd: 'core.editor/insert-text', args: { text: '!' } },
+  ], {
+    now: TEXT_NOW,
+    caret: { blockId: blank.id, from: 0, to: 0 },
+  })
+  const head = kb.get(blank.id)!
+  assert.equal(plainText(head.content), '站会!', '接管后本笔再 patch 同一块不应被结构校验打红')
+  assert.equal(head.props?._style, 'h')
+  assert.deepEqual(head.children.map((b) => plainText(b.content)), ['议题一'])
+  assert.equal(r?.caret?.blockId, blank.id)
 })
 
 test('文本动作只能手动触发：事件触发器 + insert-text 定义判非法', () => {
@@ -1163,6 +1309,49 @@ test('文本动作的投影：光标在目标块里才可跑，否则灰成 noCa
   assert.equal(withCaret[0]?.runnable, true)
   const withoutCaret = projectManualAutomations(kb, target.id, undefined, undefined)
   assert.equal(withoutCaret[0]?.reason, 'noCaret')
+})
+
+test('光标入口：{{cursor}} 的落点真的交给 placeCaret（面板/菜单运行后光标就在那）', () => {
+  const parent = mkBlock('父')
+  const target = mkBlock('原文')
+  parent.children = [target]
+  const rule = mkAutomationBlock({
+    name: '带落点的模板',
+    def: {
+      enabled: true,
+      triggers: ['manual'],
+      branches: [{ steps: [{ cmd: 'core.editor/insert-text', args: { text: '## 议程\n- 议题一\n- {{cursor}}待补' } }] }],
+    },
+  })
+  const store = new BlockStore([parent, rule])
+  const kb = new MemoryKb(store, { now: () => 1000 })
+  let placed: { id: string; off: number } | null = null
+  const cmd = automationCommands({
+    kb,
+    tx: (fn) => kb.tx(fn),
+    runGroup: (fn) => fn(),
+    repaintBlocks: () => {},
+    openBlock: () => {},
+    toast: () => {},
+    proposeAiRecipe: () => {},
+    snapshot: () => ({
+      caret: { blockId: target.id, from: 0, to: 2, selectionText: '原文' },
+      revision: store.revision,
+      nowMs: 123,
+      document: false,
+    }),
+    placeCaret: (id, off) => {
+      placed = { id, off }
+    },
+  })
+  assert.equal(cmd.runAutomationAtCaret(rule.id, target.id), true)
+  const head = parent.children[1]!
+  assert.equal(plainText(head.content), '议程', '结构模板插在目标行之后（标题是节容器，不并入）')
+  assert.deepEqual(head.children.map((b) => plainText(b.content)), ['议题一', '待补'])
+  assert.ok(placed !== null, 'placeCaret 被调用')
+  const placedCaret = placed as { id: string; off: number } | null
+  assert.equal(placedCaret!.id, head.children[1]!.id, '光标落在 {{cursor}} 那一块')
+  assert.equal(placedCaret!.off, 0)
 })
 
 test('光标入口：剪贴板只在模板需要时读，读完同步跑事务并落最终光标', async () => {

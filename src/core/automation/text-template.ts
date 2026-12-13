@@ -7,20 +7,22 @@
  *   · 替换是**单遍**的——剪贴板里再出现 `{{now}}` 不会被展开。
  *
  * 三条边界：
- *   · **单行**：文本动作往一行正文里插字；换行属于「插块」，不在这里；
- *   · **纯文本**：不解析 Markdown、不建引用/块；
+ *   · **只做令牌替换**：产出的是 Markdown 源（逐行的纯文本流）；「这段文字长成哪些块」归
+ *     `template-insert.ts`（与粘贴同一台编译器）；
+ *   · **单遍替换**：剪贴板里再出现 `{{now}}` 不会被展开；
  *   · **输入包冻结**：now／selection／clipboard 在 run 开始那一刻定格，步骤只读不改。
+ *
+ * `{{cursor}}` 不是内容：它是作者写在模板里的**落点记号**，渲染成一次性占位串，建树后抹掉。
  */
 import { datePatternIssue, formatDatePattern, formatStampPattern, stampPatternIssue } from '../infra/date-pattern.ts'
 
 /** 界面上可点的令牌（带写法的版本由用户自己补 `:…`） */
-export const TEXT_TEMPLATE_TOKENS = ['{{now}}', '{{today}}', '{{selection}}', '{{clipboard}}'] as const
+export const TEXT_TEMPLATE_TOKENS = ['{{now}}', '{{today}}', '{{selection}}', '{{clipboard}}', '{{cursor}}'] as const
 
 export const TEXT_TEMPLATE_NOW_PATTERN = 'HH:mm'
 export const TEXT_TEMPLATE_TODAY_PATTERN = 'yyyy-MM-dd'
 
 export type TextTemplateIssue =
-  | { code: 'multiline' }
   | { code: 'unterminated' }
   | { code: 'empty-token' }
   | { code: 'unknown-token'; token: string }
@@ -45,9 +47,14 @@ export interface TextTemplateInputs {
   selectionText?: string
   clipboardText?: string
   locale: string
+  /**
+   * `{{cursor}}` 渲染成的占位串（一次性 uuid）。它是**作者期记号**：不产生用户可见文字，
+   * 只在建树后被抹掉并回报落点。预览传自己的记号以示「这里会留空」。
+   */
+  cursor?: string
 }
 
-type TemplateName = 'now' | 'today' | 'selection' | 'clipboard'
+type TemplateName = 'now' | 'today' | 'selection' | 'clipboard' | 'cursor'
 
 type Node =
   | { kind: 'literal'; text: string }
@@ -55,10 +62,9 @@ type Node =
 
 /**
  * 解析模板。`{{{{` 是字面 `{{` 的转义；`}}` 只在令牌里有意义。
- * 先拒换行：单行是这条步骤的契约，不是渲染后才发现的意外。
+ * 换行是合法的字面文本（逐行建成多块），不是错误。
  */
 function parseTemplate(template: string): { nodes: Node[] } | TextTemplateIssue {
-  if (/[\r\n]/.test(template)) return { code: 'multiline' }
   const nodes: Node[] = []
   let literal = ''
   const flush = (): void => {
@@ -81,10 +87,10 @@ function parseTemplate(template: string): { nodes: Node[] } | TextTemplateIssue 
       const colon = raw.indexOf(':')
       const name = (colon < 0 ? raw : raw.slice(0, colon)).trim().toLowerCase()
       const pattern = colon < 0 ? undefined : raw.slice(colon + 1).trim()
-      if (name !== 'now' && name !== 'today' && name !== 'selection' && name !== 'clipboard') {
+      if (name !== 'now' && name !== 'today' && name !== 'selection' && name !== 'clipboard' && name !== 'cursor') {
         return { code: 'unknown-token', token: name }
       }
-      if (name === 'selection' || name === 'clipboard') {
+      if (name === 'selection' || name === 'clipboard' || name === 'cursor') {
         if (pattern !== undefined) return { code: 'unexpected-pattern', token: name }
       } else if (pattern !== undefined && pattern !== '') {
         const issue = name === 'now' ? stampPatternIssue(pattern) : datePatternIssue(pattern)
@@ -115,7 +121,7 @@ export function textTemplateNeedsClipboard(template: string): boolean {
   return parsed.nodes.some((node) => node.kind === 'token' && node.name === 'clipboard')
 }
 
-/** 剪贴板常常带一个尾换行（复制一整行）；只吃一个，剩下的仍算多行 */
+/** 剪贴板常常带一个尾换行（复制一整行）；只吃一个，内换行留着逐行建成多块 */
 function normalizeClipboard(text: string): string {
   return text.replace(/\r\n?/g, '\n').replace(/\n$/, '')
 }
@@ -157,9 +163,15 @@ export function renderTextTemplate(template: string, inputs: TextTemplateInputs)
       case 'clipboard':
         out += clipboardText
         break
+      case 'cursor':
+        out += inputs.cursor ?? ''
+        break
     }
   }
-  if (/[\r\n]/.test(out)) throw new TextTemplateError({ code: 'multiline' })
-  if (out === '') throw new TextTemplateError({ code: 'empty' })
-  return out
+  // 换行是结构不是错误：交给 template-insert 按 Markdown 建树。这里只归一换行符，
+  // 并挡「什么都没渲染出来」——只写了 {{cursor}} 的模板是合法的（留一个空块）。
+  const lines = out.replace(/\r\n?/g, '\n')
+  const onlyCursor = inputs.cursor !== undefined && inputs.cursor !== '' && lines.includes(inputs.cursor)
+  if (lines.trim() === '' && !onlyCursor) throw new TextTemplateError({ code: 'empty' })
+  return lines
 }

@@ -54,7 +54,7 @@ export const EN1 = {
   'cmd.selection.move-down': 'Select block below',
   'cmd.editor.insert-page-ref': 'Insert inline ref',
   'cmd.editor.insert-date-ref': 'Insert date ref',
-  'cmd.editor.insert-text': 'Insert text',
+  'cmd.editor.insert-text': 'Insert text at caret',
   'cmd.editor.insert-image': 'Insert image',
   'cmd.editor.insert-image-block': 'Insert image block',
   'cmd.editor.referenceMedia': 'Reference local media',

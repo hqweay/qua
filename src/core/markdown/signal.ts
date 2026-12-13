@@ -183,6 +183,8 @@ export function markdownDocumentSignal(text: string): boolean {
 const INLINE_STRONG: readonly RegExp[] = [
   /\*\*[^*\s](?:[^*]*[^*\s])?\*\*/,
   /~~[^~\s](?:[^~]*[^~\s])?~~/,
+  // `==高亮==`：与块内解析同一条扩展记号（行内升档要认它，否则单行粘贴会被当字面）
+  /==[^=\s](?:[^=]*[^=\s])?==/,
   /`[^`\n]+`/,
   /\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)/,
   /\*[^*\s](?:[^*]*[^*\s])?\*/,

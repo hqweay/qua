@@ -580,6 +580,7 @@ export class MemoryKb implements KbClient {
       }
       const t: TouchedBlock = { block: b, before }
       touched.set(b.id, t)
+      if (!childBaseline.has(b.id)) childBaseline.set(b.id, b.children.map((k) => k.id))
       rollback.push(() => {
         b.content = before.cells.content
         b.created = before.cells.created
@@ -617,6 +618,19 @@ export class MemoryKb implements KbClient {
       return ids
     }
 
+    /**
+     * 每块「子树最近一次由结构 op 定型后」的 id 序。
+     *
+     * `patch` 要拦的是「复用 patch 改 children」——它拿 `before`（本事务进门那一刻）比较，
+     * 但同一笔里先行过的 `insert`／`move` 是**合法**的结构 op：先建子块再写正文
+     * （多行模板、自动化步骤链）会被误判成「patch 改了 children」。
+     * ⇒ 结构 op 每动一层就更新这一份基线，patch 按基线判。
+     */
+    const childBaseline = new Map<string, string[]>()
+    const setChildBaseline = (parentId: string | null, list: readonly Block[]): void => {
+      if (parentId !== null) childBaseline.set(parentId, list.map((b) => b.id))
+    }
+
     // `this` 是 **MemoryKb**：事务句柄要同步改内存（`siblings`／`parentOf` 都在外层）
     const self = this
     return {
@@ -633,9 +647,11 @@ export class MemoryKb implements KbClient {
         }
         const before = t.before
         fn(b)
-        // 子树不归 patch 管：能改 `children` 的只有结构 op，否则结构变化会被 diff 静默吞掉
+        // 子树不归 patch 管：能改 `children` 的只有结构 op，否则结构变化会被 diff 静默吞掉。
+        // 基线取「最近一次结构 op 之后」——本笔里 `insert`/`move` 合法地改过这一层不算 patch 的错。
         const kids = b.children
-        const sameKids = kids.length === before.children.length && kids.every((k, i) => k === before.children[i])
+        const base = childBaseline.get(id) ?? before.children.map((k) => k.id)
+        const sameKids = kids.length === base.length && kids.every((k, i) => k.id === base[i])
         if (!sameKids) {
           throw new Error(`kb: patch("${id}") changed children — use insert/move/remove`)
         }
@@ -661,6 +677,7 @@ export class MemoryKb implements KbClient {
         // 先留改前序：这一层里已有块之后若被移动，它的改前落点仍按插入前的邻居算
         snapshotOf(list)
         insertAt(list, block, at_)
+        setChildBaseline(parentId, list)
         normalizeSubtreeOrds(block)
         // 回滚＝把它从列表里摘掉（新子树里的块本来就不在树上，摘根即可）
         rollback.push(() => {
@@ -727,6 +744,8 @@ export class MemoryKb implements KbClient {
         removeAt(from, fromIndex)
         const at_ = Math.max(0, Math.min(index, list.length))
         insertAt(list, b, at_)
+        setChildBaseline(parentBefore, from)
+        setChildBaseline(parentId, list)
         // 回滚＝放回原位（原父与原下标都记下来；`from` 与 `list` 可能是同一个数组）
         rollback.push(() => {
           const i = list.indexOf(b)

@@ -96,7 +96,7 @@ export const COMMANDS: CommandDecl[] = [
    * 它作为步骤声明存在，runner 用 `tx` 原语执行，界面的模板格走自动化的步骤编辑器。
    * 文本是单行纯文本；`{{…}}` 模板由 `automation/text-template.ts` 渲染。
    */
-  { name: 'core.editor/insert-text', title: t('cmd.editor.insert-text'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { required: ['text'], text: { type: 'string', description: 'single-line text template' } }, keywords: ['text', 'template', 'insert', 'action'], hidden: true, automation: true },
+  { name: 'core.editor/insert-text', title: t('cmd.editor.insert-text'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { required: ['text'], text: { type: 'string', description: 'text template; newlines insert blocks' } }, keywords: ['text', 'template', 'insert', 'action'], hidden: true, automation: true },
   // `preset` 只是验收/演示用的旁路（`ready` / `missing`）；不传 ⇒ 选一张真图入库
   { name: 'core.editor/insert-image', title: t('cmd.editor.insert-image'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { preset: { type: 'string', enum: ['ready', 'missing'] } }, keywords: ['image', 'asset', t('menu.kw.image')] },
   /**
@@ -447,6 +447,8 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.automation/set-def', title: t('cmd.automation.setDef'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, def: {} }, hidden: true },
   /* ---- id 绑定的树结构（自动化步骤的机器形状；core.editor/insert-block 绑光标） ---- */
   { name: 'core.tree/insert-child', title: t('cmd.tree.insertChild'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['parentId'], parentId: { type: 'string', ref: 'block' }, text: { type: 'string' } }, hidden: true, automation: true },
+  // 「在目标之下插入模板」：无光标（事件/批量可用），模板体是 Markdown（与粘贴同一台编译器）
+  { name: 'core.tree/insert-template', title: t('cmd.tree.insertTemplate'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['text'], text: { type: 'string', description: 'markdown template' }, parentId: { type: 'string', ref: 'block' } }, hidden: true, automation: true },
   { name: 'core.tree/move', title: t('cmd.tree.move'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['blockId'], blockId: { type: 'string', ref: 'block' }, parentId: { type: 'string', ref: 'block' }, position: { type: 'integer' } }, hidden: true, automation: true },
 
   /* ---- 露面（镜像／投影：同一块在别处再出现一次） ---- */

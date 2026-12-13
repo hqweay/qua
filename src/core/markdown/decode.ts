@@ -39,12 +39,18 @@ import type {
 export interface MathInline { type: 'math'; value: string }
 /** 块级数学：`$$...$$` */
 export interface MathBlock { type: 'mathBlock'; value: string }
+/**
+ * 行内高亮：`==…==`（CommonMark 之外的通行扩展记号，许多大纲笔记工具都认）。
+ * 模型里的落点是 `bg:'yellow'`（旧 `highlight` 退役成背景色轴上的一个槽），
+ * 所以它是**记号**而不是新节点语义：解析这一层只保留「这截字被包过」。
+ */
+export interface Highlight { type: 'mark'; children: DecodedInline[] }
 /** 行内节点子集（适配器可能产出的全部） */
 export type MdInline = Text | Emphasis | Strong | Delete | InlineCode | Link | Image | Html | Break
 /** 块级节点子集（适配器可能产出的全部） */
 export type MdBlock = Heading | Paragraph | List | Blockquote | ThematicBreak | Code | Html | Table
-/** 解析器实际产出的超集：mdast 子集 ＋ 数学节点（mdast 本身不认识数学） */
-export type DecodedInline = MdInline | MathInline
+/** 解析器实际产出的超集：mdast 子集 ＋ 数学节点（mdast 本身不认识数学）＋ 高亮 */
+export type DecodedInline = MdInline | MathInline | Highlight
 export type DecodedBlock = MdBlock | MathBlock
 export interface MdRoot {
   type: 'root'
@@ -54,6 +60,32 @@ export interface MdRoot {
 const MD = new MarkdownIt({ html: true, linkify: false, typographer: false })
 /** `$…$` / `$$…$$`：只做**分词**，渲染归 `view/math.ts` 的端口；这里不产 HTML。 */
 MD.use(tex, { delimiters: 'dollars', render: (content) => content })
+
+/**
+ * `==高亮==`：CommonMark 没有这条行内记号，markdown-it 也没有内建。
+ *
+ * 为什么自己写一条规则而不是加依赖：记号只有一对定界符，规则不到 20 行；而「谁能进
+ * 解析器」正是这个模块的边界（新增一种构造要在这里显式处理，缺了会当场抛错）。
+ * 位置选在 `emphasis` 之前、`backticks` 之后：行内代码里的 `==` 已被反引号规则吃掉。
+ * 内容为空或跨行 ⇒ 不是高亮，交回普通文本。
+ */
+MD.inline.ruler.before('emphasis', 'mark', (state, silent) => {
+  const start = state.pos
+  const src = state.src
+  if (src.charCodeAt(start) !== 0x3d || src.charCodeAt(start + 1) !== 0x3d) return false
+  const end = src.indexOf('==', start + 2)
+  if (end < 0) return false
+  const inner = src.slice(start + 2, end)
+  if (inner.trim() === '' || inner.includes('\n')) return false
+  if (!silent) {
+    const token = state.push('mark', 'mark', 0)
+    token.content = inner
+    token.children = []
+    state.md.inline.parse(inner, state.md, state.env, token.children)
+  }
+  state.pos = end + 2
+  return true
+})
 
 /**
  * 脚注定义 `[^x]: …` 在 CommonMark 里是**链接引用定义**，会被解析器整行吃掉。
@@ -275,6 +307,13 @@ function readInline(tokens: Token[], start: number): Read<DecodedInline> {
         nodes.push({ type: 'math', value: token.content })
         i++
         continue
+      case 'mark': {
+        // 规则把 `==…==` 的内侧直接解析成子树（同 image 的形态），这里只接住它
+        const inner = readInline(token.children ?? [], 0)
+        nodes.push({ type: 'mark', children: inner.nodes })
+        i++
+        continue
+      }
       case 'html_inline':
         nodes.push({ type: 'html', value: token.content })
         i++

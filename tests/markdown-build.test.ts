@@ -93,6 +93,27 @@ test('行内：标记保留，句中网址成 link，代码段内的记号不解
   assert.match(plainText(runs), /\(\(0123456789abcdef\)\)/)
 })
 
+test('行内高亮：`==…==` 落成 bg:yellow，可与其它标记叠加，代码段内不解析', () => {
+  const { blocks: parsed } = parseMarkdown('前 ==高亮== 后 **==粗高==** 与 `a==b`')
+  const forest = blocksOfParsed(parsed, { find })
+  const runs = forest[0]!.content
+  assert.ok(runs.some((r) => r.t === 'text' && r.v === '高亮' && r.marks?.bg === 'yellow'), '高亮单独成立')
+  assert.ok(
+    runs.some((r) => r.t === 'text' && r.v === '粗高' && r.marks?.bold === true && r.marks?.bg === 'yellow'),
+    '粗体里的高亮叠加',
+  )
+  assert.ok(runs.some((r) => r.t === 'text' && r.v === 'a==b' && r.marks?.code === true), '代码段里的 == 是字面')
+  assert.equal(runs.some((r) => r.t === 'text' && r.v.includes('==高亮==')), false, '定界符不留在正文里')
+})
+
+test('行内高亮：空串与跨行不成立，交回普通文本', () => {
+  const empty = blocksOfParsed(parseMarkdown('a ==== b').blocks, { find })
+  assert.equal(plainText(empty[0]!.content), 'a ==== b')
+  assert.equal(empty[0]!.content.some((r) => r.t === 'text' && r.marks?.bg), false)
+  const across = blocksOfParsed(parseMarkdown('a ==x\n== b').blocks, { find })
+  assert.equal(across[0]!.content.some((r) => r.t === 'text' && r.marks?.bg), false, '跨行不是高亮')
+})
+
 test('链接说明：走 run.title，不并进显示文本', () => {
   const { blocks: parsed } = parseMarkdown('[文档](https://a.b/x "说明")')
   const forest = blocksOfParsed(parsed, { find })

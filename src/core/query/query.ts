@@ -1080,10 +1080,8 @@ export function createMatcher(forest: readonly Block[] | undefined, env: QueryEn
       if ('eq' in op) return Array.isArray(v) ? v.some((x) => Object.is(x, op.eq)) : Object.is(v, op.eq)
       if ('neq' in op) return Array.isArray(v) ? !v.some((x) => Object.is(x, op.neq)) : !Object.is(v, op.neq)
       if ('contains' in op) return valueContains(v, op.contains)
-      // 比较前先把相对界解析成毫秒（没有基准 ⇒ 不命中，见 resolveRelOps）
-      const bounded = resolveRelOps(op, env.today)
-      if (bounded === undefined) return false
-      return compareOp(v, bounded)
+      // 比较前把相对界解析到**与被比较值同量纲**（数值→毫秒；日期串→ISO；没有基准 ⇒ 不命中）
+      return compareOp(v, op, env.today)
     }
     // 形状不认识（例如旧库里存过的已删原子）⇒ 不命中，不抛。
     // 库里存的那份由 `readSpec` 先验形；能走到这里说明是调用方直接构造的 spec。
@@ -1198,41 +1196,32 @@ function contentHasLink(content: Content, url: string | undefined): boolean {
 }
 
 /**
- * 大小比较的**相对界**：值位可以是 `{rel:{days}}`——本地「今天」零点 ± N 天的毫秒。
- * 与 `{today}` 原子同一条原则：**存表达式不存字面量**，否则「最近 7 天」隔天就说谎。
- * 没有基准（`env.today` 没注入）⇒ 整条不命中：猜一个今天，等于把时钟偷偷接回求值器。
+ * 大小比较的**相对界**：值位可以是 `{rel:{days}}`——与 `{today}` 原子同一条原则：
+ * **存表达式不存字面量**，否则「最近 7 天」隔天就说谎。解析发生在 `compareOp`
+ * （要看被比较值的量纲：毫秒数 vs 日期串），见那里的注释。
  */
-type CmpOp = { gt?: unknown; gte?: unknown; lt?: unknown; lte?: unknown }
-function resolveRelOps(op: PropOp, today: string | undefined): CmpOp | undefined {
-  const rel = (x: unknown): number | undefined =>
-    x !== null && typeof x === 'object' && 'rel' in (x as Record<string, unknown>)
-      ? (x as { rel?: { days?: unknown } }).rel?.days as number | undefined ?? undefined
-      : undefined
-  const hasRel = ['gt', 'gte', 'lt', 'lte'].some((k) => rel((op as Record<string, unknown>)[k]) !== undefined)
-  if (!hasRel) return op as CmpOp
-  if (today === undefined) return undefined
-  const ms = (x: unknown): unknown => {
-    const days = rel(x)
-    return days === undefined ? x : dayStartMs(shiftISO(today, Math.trunc(days)))
-  }
-  const out = op as Record<string, unknown>
-  return {
-    ...op,
-    ...('gt' in out ? { gt: ms(out.gt) } : {}),
-    ...('gte' in out ? { gte: ms(out.gte) } : {}),
-    ...('lt' in out ? { lt: ms(out.lt) } : {}),
-    ...('lte' in out ? { lte: ms(out.lte) } : {}),
-  }
-}
 
 /**
- * `gt`／`gte`／`lt`／`lte`。
+ * 大小比较。
  *
- * 数值按数值比（**不退化成字典序**：那样 10 会排在 9 前面），其余按字符串比。
- * 一边是数字一边不是 ⇒ 按字符串比（属性值可能是 `"3"` 这种旧输入遗留）。
+ * **相对界**（`{rel:{days}}`）在**比的时候**才解析，因为量纲要看被比较值：
+ *   · 数值（`core/created`／`core/modified` 这类毫秒）→ 当天零点 ± N 天的毫秒；
+ *   · 日期串（`_date` 与 date 属性，`YYYY-MM-DD`／`YYYY-MM`／`YYYY-MM-DD HH:mm`）
+ *     → `shiftISO` 的 ISO 串（字典序即时间序）；
+ *   · 普通文本 → 与相对日期界没有共同量纲，不命中（不猜）。
+ * 没有基准日 ⇒ 不命中：猜一个「今天」等于把时钟偷偷接回求值器。
  */
-function compareOp(v: unknown, op: { gt?: unknown; gte?: unknown; lt?: unknown; lte?: unknown }): boolean {
-  const bound = 'gt' in op ? op.gt : 'gte' in op ? op.gte : 'lt' in op ? op.lt : op.lte
+function compareOp(v: unknown, op: PropOp, today: string | undefined): boolean {
+  const key = 'gt' in op ? 'gt' : 'gte' in op ? 'gte' : 'lt' in op ? 'lt' : 'lte'
+  const raw = (op as Record<string, unknown>)[key]
+  let bound = raw
+  const days = relDaysOf(raw)
+  if (days !== undefined) {
+    if (today === undefined) return false
+    if (typeof v === 'number') bound = dayStartMs(shiftISO(today, days))
+    else if (typeof v === 'string' && DATE_PREFIX.test(v)) bound = shiftISO(today, days)
+    else return false
+  }
   const cmp = compareValues(v, bound)
   // 比不了（类型不在同一个量纲上）⇒ **不匹配**：`true > 5` 不是一个有意义的答案，
   // 而按字符串比会给它一个（`'true' > '5'`），于是勾选框会出现在「评分大于 5」的结果里。
@@ -1241,6 +1230,16 @@ function compareOp(v: unknown, op: { gt?: unknown; gte?: unknown; lt?: unknown; 
   if ('gte' in op) return cmp >= 0
   if ('lt' in op) return cmp < 0
   return cmp <= 0
+}
+
+/** 日期/日期时刻前缀（月粒度也认：`2026-12`） */
+const DATE_PREFIX = /^\d{4}-\d{2}(-\d{2})?/
+
+/** 相对界 `{rel:{days:N}}`；不是这个形状 ⇒ `undefined`（按字面界比） */
+function relDaysOf(x: unknown): number | undefined {
+  if (x === null || typeof x !== 'object' || !('rel' in x)) return undefined
+  const days = (x as { rel?: { days?: unknown } }).rel?.days
+  return typeof days === 'number' && Number.isFinite(days) ? Math.trunc(days) : undefined
 }
 
 /**
