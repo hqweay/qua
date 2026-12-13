@@ -204,7 +204,7 @@ export const EN2 = {
   'ui.automation.insertTextHelp.today': 'Today; yyyy-MM-dd by default',
   'ui.automation.insertTextHelp.selection': 'Text selected when the action fires',
   'ui.automation.insertTextHelp.clipboard': 'Clipboard text at trigger time; read only when used, may be multi-line',
-  'ui.automation.insertTextHelp.cursor': 'Caret landing spot; author-time marker, produces no text',
+  'ui.automation.insertTextHelp.cursor': 'Caret landing spot; author-time marker, produces no text — spaces around it stay as written',
   'ui.automation.insertTextHelp.escape': 'A literal {{ is written {{{{ ',
   'ui.automation.insertTextHelp.patterns': 'Patterns: yyyy yy M MM MMM MMMM d dd EEE EEEE H HH m mm s ss; other characters stay as typed',
   'ui.automation.insertTextHelp.structure': 'The template body is Markdown, compiled by the same parser as paste: headings, lists, quotes, fences, tables and inline marks (**bold**, ==highlight==, `code`) all work. A single block merges into the caret line; structure inserts after it. Escape literal markers with a backslash',

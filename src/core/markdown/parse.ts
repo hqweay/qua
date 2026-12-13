@@ -7,12 +7,12 @@
  *
  * 不在这里做第二份判断：任何「这个构造落成什么」的规则都只准住在 `map.ts`。
  */
-import { decodeMarkdown } from './decode.ts'
+import { decodeMarkdown, type DecodeMarkdownOptions } from './decode.ts'
 import { blocksOfMdast } from './map.ts'
 import type { MarkdownParse } from './parsed.ts'
 
 export type { MarkdownParse, ParsedBlock, ParsedInline } from './parsed.ts'
 
-export function parseMarkdown(source: string): MarkdownParse {
-  return blocksOfMdast(decodeMarkdown(source))
+export function parseMarkdown(source: string, opts?: DecodeMarkdownOptions): MarkdownParse {
+  return blocksOfMdast(decodeMarkdown(source, opts))
 }

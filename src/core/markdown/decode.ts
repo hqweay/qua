@@ -130,12 +130,12 @@ const attr = (token: Token, name: string): string | null => {
 }
 
 /**
- * **行末空格保真**：markdown-it 会吃掉行末空格（1 个随软换行消失、2+ 个并进硬换行、
- * 段尾/EOF 的直接丢弃），但模板与粘贴都是「一段文字 → 块」，作者写的行末空格必须
- * 原样进块（与编辑器里打字留下的尾空格同形）。手段：解析前把「非空白字符之后、
- * 行末或 EOF 之前」的空格逐个换成源文里没有的私有区字符，解析完在结果树里换回。
- * 哨兵字符从不由解析器产生，所以还原不会误伤用户内容；纯空白行不编码——它仍是
- * 段落分隔符，不能变成一行内容。行末制表符 markdown-it 本就保真，不在此列。
+ * **行末空格保真（opt-in）**：默认就是规范行为——markdown-it 按 CommonMark 吃掉行末
+ * 空格（1 个随软换行消失、2+ 个成为硬换行记号、段尾/EOF 丢弃）。只有字面输入面
+ * （自动化模板：作者打什么就插入什么）显式开启时，才把「非空白字符之后、行末或
+ * EOF 之前」的空格逐个换成源文里没有的私有区字符过解析、再还原。哨兵字符从不由
+ * 解析器产生，所以还原不会误伤用户内容；纯空白行不编码（仍是段落分隔符）；
+ * 行末制表符不在保真范围（段尾制表可被解析器丢弃）。
  */
 function pickSentinel(source: string): string | null {
   for (let cp = 0xe000; cp <= 0xf8ff; cp++) {
@@ -214,10 +214,15 @@ function normalizeOrderedMarkerLines(src: string): string {
     .join('\n')
 }
 
+export interface DecodeMarkdownOptions {
+  /** 字面保真：行末空格原样进树（仅模板等字面输入面开启；默认关＝规范行为） */
+  preserveTrailingSpaces?: boolean
+}
+
 /** 一组 token（已经过 markdown-it）→ 封闭的 mdast 子集 */
-export function decodeMarkdown(source: string): MdRoot {
+export function decodeMarkdown(source: string, opts?: DecodeMarkdownOptions): MdRoot {
   const src = source.replace(/\r\n?/g, '\n')
-  const sentinel = pickSentinel(src)
+  const sentinel = opts?.preserveTrailingSpaces === true ? pickSentinel(src) : null
   const marked = normalizeOrderedMarkerLines(src)
   const guarded = sentinel === null ? marked : encodeTrailingSpaces(marked, sentinel)
   const tokens = MD.parse(guarded, {})

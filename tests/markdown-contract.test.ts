@@ -18,6 +18,8 @@ import { QUOTE_TYPE } from '../src/core/model/types.ts'
 
 const noFind = () => undefined
 const forestOf = (md: string): Block[] => blocksOfParsed(parseMarkdown(md).blocks, { find: noFind })
+const forestPreservedOf = (md: string): Block[] =>
+  blocksOfParsed(parseMarkdown(md, { preserveTrailingSpaces: true }).blocks, { find: noFind })
 const body = (b: Block): string => plainText(b.content)
 
 /** 块树的可比投影：样式、类型、正文语义、子块（忽略 id／时刻／标记顺序） */
@@ -58,20 +60,38 @@ test('嵌套强调：粗体里的斜体都在', () => {
   assert.equal(body(f[0]!), 'bold nested bold')
 })
 
-test('硬换行并格成一个段落：行末空格原样保留（作者写的内容，不当软/硬换行语法吃掉）', () => {
+test('硬换行是规范语法：默认并格成一个空格、记未建模的 hardbreak', () => {
   const r = parseMarkdown('line one  \nline two')
   assert.equal(r.blocks.length, 1)
-  assert.equal(body(blocksOfParsed(r.blocks, { find: noFind })[0]!), 'line one  line two')
-  assert.equal(r.unsupported.includes('hardbreak'), false, '空格已进正文，没有未建模的构造')
+  assert.equal(body(blocksOfParsed(r.blocks, { find: noFind })[0]!), 'line one line two')
+  assert.ok(r.unsupported.includes('hardbreak'), '硬换行仍是未建模构造，不伪装成双空格')
 })
 
-test('行末空格保真：段尾、列表项与 EOF 的尾空格都进块', () => {
-  assert.equal(body(forestOf('alpha   \n\nbeta ')[0]!), 'alpha   ')
-  assert.equal(body(forestOf('alpha   \n\nbeta ')[1]!), 'beta ')
+test('默认吞行末空格：段尾、列表项与 EOF 的尾空格不进块（规范行为）', () => {
+  assert.equal(body(forestOf('alpha   \n\nbeta ')[0]!), 'alpha')
+  assert.equal(body(forestOf('alpha   \n\nbeta ')[1]!), 'beta')
   const items = forestOf('- one   \n- two ')
+  assert.equal(body(items[0]!), 'one')
+  assert.equal(body(items[1]!), 'two')
+  assert.equal(body(forestOf('alpha   ')[0]!), 'alpha')
+})
+
+test('CJK 软换行的并格不补空格：默认带不带尾空格结果同形', () => {
+  assert.equal(body(forestOf('你好\n世界')[0]!), '你好世界')
+  assert.equal(body(forestOf('你好 \n世界')[0]!), '你好世界')
+})
+
+test('开关保真（模板字面面）：硬换行、段尾、列表项与 EOF 的行末空格都进块', () => {
+  const r = parseMarkdown('line one  \nline two', { preserveTrailingSpaces: true })
+  assert.equal(body(blocksOfParsed(r.blocks, { find: noFind })[0]!), 'line one  line two')
+  assert.equal(r.unsupported.includes('hardbreak'), false, '空格已进正文，没有悬空的硬换行记号')
+  assert.equal(body(forestPreservedOf('alpha   \n\nbeta ')[0]!), 'alpha   ')
+  assert.equal(body(forestPreservedOf('alpha   \n\nbeta ')[1]!), 'beta ')
+  const items = forestPreservedOf('- one   \n- two ')
   assert.equal(body(items[0]!), 'one   ')
   assert.equal(body(items[1]!), 'two ')
-  assert.equal(body(forestOf('alpha   ')[0]!), 'alpha   ')
+  assert.equal(body(forestPreservedOf('alpha   ')[0]!), 'alpha   ')
+  assert.equal(body(forestPreservedOf('你好 \n世界')[0]!), '你好 世界', '模板里手敲的分隔空格不被并格规则吃掉')
 })
 
 test('全角有序标记粘贴进来是同一份 ol：任意数字/顿号/无空格/混写，起始数落在段首', () => {

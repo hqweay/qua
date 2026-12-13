@@ -50,7 +50,8 @@ export interface TemplateBodyOpts {
  * 纯函数：同样的文本＋同样的时钟得到同一片森林（id 每次新生成）。
  */
 export function buildTemplateBody(markdown: string, nowMs: number, opts: TemplateBodyOpts): TemplateBody {
-  const parsed = parseMarkdown(markdown)
+  // 模板是字面输入面：作者打的行末空格逐字进块（粘贴默认走规范吞法，不在这里）
+  const parsed = parseMarkdown(markdown, { preserveTrailingSpaces: true })
   const roots = blocksOfParsed(parsed.blocks, opts.deps, {
     paragraphStyle: opts.document === true ? 'preserve' : 'outline',
   })
@@ -103,13 +104,9 @@ function stripMarker(content: readonly Run[], marker: CursorMarker): { content: 
   for (;;) {
     const hit = text.indexOf(marker)
     if (hit < 0) break
-    // 记号两侧若各有一个空格，去掉记号后只留一个（`- {{cursor}} 整理` → `整理`）
-    let from = hit
-    let to = hit + marker.length
-    if (text[to] === ' ' && (from === 0 || text[from - 1] === ' ')) to += 1
-    else if (from > 0 && text[from - 1] === ' ') from -= 1
-    next = spliceRuns(next, from, to, '')
-    if (first === null) first = from
+    // 记号零宽：只删记号本体，两侧字符（空格也是作者打的）原样留在正文里
+    next = spliceRuns(next, hit, hit + marker.length, '')
+    if (first === null) first = hit
     text = plainText(next)
   }
   return { content: next as Run[], at: first }

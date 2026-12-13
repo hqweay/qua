@@ -50,12 +50,24 @@ test('围栏落成代码块（身体进 _code）；标题行是它的名字', ()
   assert.equal(styleOf(code), 'ul', '代码块行不属于正文样式')
 })
 
-test('{{cursor}} 定位后从正文里抹掉；紧邻空格只留一个', () => {
+test('{{cursor}} 定位后从正文里抹掉；记号零宽，两侧空格原样保留', () => {
   const marker = 'CURSOR-MARK'
   const body = buildTemplateBody(`- 站会\n- ${marker} 待补`, NOW, { deps, cursorMarker: marker })
   const item = body.roots[1]!
-  assert.equal(plainText(item.content), '待补')
+  assert.equal(plainText(item.content), ' 待补')
   assert.deepEqual(body.cursor, { blockId: item.id, offset: 0 })
+})
+
+test('空格写在 {{cursor}} 前保留、光标落在空格之后', () => {
+  const marker = 'CURSOR-MARK'
+  const body = buildTemplateBody(`你好 ${marker}世界`, NOW, { deps, cursorMarker: marker })
+  assert.equal(plainText(body.roots[0]!.content), '你好 世界')
+  assert.deepEqual(body.cursor, { blockId: body.roots[0]!.id, offset: 3 })
+})
+
+test('模板裸行末尾空格经字面保真进块（不需要 {{cursor}} 锚定）', () => {
+  const body = buildTemplateBody('08:00 ', NOW, { deps })
+  assert.equal(plainText(body.roots[0]!.content), '08:00 ')
 })
 
 test('段根：页/天这类身份容器整片落成首个子块（不并进它的描述行）', () => {

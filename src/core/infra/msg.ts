@@ -873,7 +873,7 @@ export const MSG = {
   'ui.automation.insertTextHelp.today': '今天日期；默认 yyyy-MM-dd',
   'ui.automation.insertTextHelp.selection': '触发动作时选中的文字',
   'ui.automation.insertTextHelp.clipboard': '触发时的剪贴板文本；只有用到才读，可多行',
-  'ui.automation.insertTextHelp.cursor': '光标落点；作者期记号，不产生文字',
+  'ui.automation.insertTextHelp.cursor': '光标落点；作者期记号，不产生文字，前后空格原样保留',
   'ui.automation.insertTextHelp.escape': '字面 {{ 写成 {{{{ ',
   'ui.automation.insertTextHelp.patterns': '写法：yyyy yy M MM MMM MMMM d dd EEE EEEE H HH m mm s ss；其他字符原样',
   'ui.automation.insertTextHelp.structure': '模板体是 Markdown，与粘贴同一台编译器：标题、列表、引文、围栏、表格、行内格式（**粗**、==高亮==、`代码`）都照常生效。单块并入光标行，结构落成段落/子块；字面记号用反斜杠转义',
