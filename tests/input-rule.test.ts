@@ -21,15 +21,25 @@ test('标题记号：1–6 个井号才算；井号数只表示用户以为的�
   assert.equal(headingMarkerOf('##x'), null)
 })
 
-test('列表记号：1.／1) 是编号；-／*／+ 是项目符号；别的数字不猜', () => {
-  assert.equal(listMarkerOf('1.'), 'ol')
-  assert.equal(listMarkerOf('1)'), 'ol')
-  assert.equal(listMarkerOf('-'), 'ul')
-  assert.equal(listMarkerOf('*'), 'ul')
-  assert.equal(listMarkerOf('+'), 'ul')
-  assert.equal(listMarkerOf('2.'), null, '设计只把 1. 当记号；起始数是内容，不从打字猜')
+test('列表记号：任意数字+./) 是编号（起始数照写）；-／*／+ 是项目符号', () => {
+  assert.deepEqual(listMarkerOf('1.'), { style: 'ol', start: 1 })
+  assert.deepEqual(listMarkerOf('1)'), { style: 'ol', start: 1 })
+  assert.deepEqual(listMarkerOf('2.'), { style: 'ol', start: 2 }, '与粘贴从首项取起始数同一份判据；_start 只被段首项读')
+  assert.deepEqual(listMarkerOf('-'), { style: 'ul' })
+  assert.deepEqual(listMarkerOf('*'), { style: 'ul' })
+  assert.deepEqual(listMarkerOf('+'), { style: 'ul' })
   assert.equal(listMarkerOf('- 项'), null)
   assert.equal(listMarkerOf('a'), null)
+})
+
+test('列表记号：全角与混写是同一记号（中文输入法打不出半角时不另立形状）', () => {
+  assert.deepEqual(listMarkerOf('７．'), { style: 'ol', start: 7 }, '全角数字+全角点')
+  assert.deepEqual(listMarkerOf('１２）'), { style: 'ol', start: 12 }, '全角括号')
+  assert.deepEqual(listMarkerOf('1、'), { style: 'ol', start: 1 }, '顿号与点同一记号')
+  assert.deepEqual(listMarkerOf('１2.'), { style: 'ol', start: 12 }, '半/全角数字混写')
+  assert.deepEqual(listMarkerOf(' １． '), { style: 'ol', start: 1 }, '记号外空白（含全角空格）照旧')
+  assert.equal(listMarkerOf('１２３４５６７８９０．'), null, '超过 9 位不是标记（CommonMark 上限）')
+  assert.equal(listMarkerOf('３．５'), null, '小数不是标记')
 })
 
 test('引述记号：三种写法都算（中文标点态打不出半角 `>`）', () => {

@@ -13,6 +13,8 @@
  */
 import MarkdownIt, { type Token } from 'markdown-it'
 import { tex } from '@mdit/plugin-tex'
+import { fenceOfLine } from './fence.ts'
+import { normalizeOrderedMarkerChars } from './input-rule.ts'
 import type {
   Blockquote,
   Break,
@@ -171,11 +173,53 @@ function encodeTrailingSpaces(src: string, sentinel: string): string {
     .join('\n')
 }
 
+/**
+ * **行首全角有序标记归一**：markdown-it 只认半角 `1.`／`1)`，全角写法的编号列表
+ * （从全角输入法、Word、网页复制来的最常见形态）整段会落成普通段落。
+ * 只归一行首内容位置的标记（缩进 ≤3＋可带引文前缀），归一后交给既有 ol 路径——
+ * 模型里永远只有一种 ol 形状。围栏内是代码不是标记，逐行跳过；缩进超过 3 的行
+ * 可能是缩进代码块，同样不动。段落中间行若不是列表（起始数 ≠1 不打断段落，
+ * 与半角同语义），至多是字形半角化，不改变结构。
+ */
+const OL_LINE = /^([ \t]{0,3}(?:>[ \t]?)*)([0-9０-９]+)([.)）．、])([ \t\u3000]|$|(?=.))/
+
+function normalizeOrderedMarkerLines(src: string): string {
+  let fence: { ch: string; min: number } | null = null
+  return src
+    .split('\n')
+    .map((line) => {
+      const bare = line.replace(/^[ \t]{0,3}(?:>[ \t]?)*/, '')
+      const fl = fenceOfLine(bare)
+      if (fence) {
+        if (fl && fl.mark[0] === fence.ch && fl.mark.length >= fence.min && !fl.lang) fence = null
+        return line
+      }
+      if (fl) {
+        fence = { ch: fl.mark[0]!, min: fl.min }
+        return line
+      }
+      return line.replace(OL_LINE, (m, prefix: string, digits: string, delim: string, sep: string, offset: number, whole: string) => {
+        if (digits.length > 9) return m
+        // 标记后的边界（判据就这一处）：空白／行末恒成立；无分隔时，只有「点号后跟数字」
+        // 是小数（３．５）的形状，其余一律成立——中文编号本就不带空格（１．甲），
+        // 空格要求是西文习惯，不该强加到中文文本上。小数形状原样不动（字形也保真）。
+        const marker = normalizeOrderedMarkerChars(digits + delim)
+        if (sep !== '') return prefix + marker + (sep === '\u3000' ? ' ' : sep)
+        const next = whole[offset + m.length]
+        if (next !== undefined && marker.endsWith('.') && /[0-9０-９]/.test(next)) return m
+        // 无分隔成立时补一个空格再交给解析器：markdown-it 的列表规则要求标记后有空白
+        return prefix + marker + ' '
+      })
+    })
+    .join('\n')
+}
+
 /** 一组 token（已经过 markdown-it）→ 封闭的 mdast 子集 */
 export function decodeMarkdown(source: string): MdRoot {
   const src = source.replace(/\r\n?/g, '\n')
   const sentinel = pickSentinel(src)
-  const guarded = sentinel === null ? src : encodeTrailingSpaces(src, sentinel)
+  const marked = normalizeOrderedMarkerLines(src)
+  const guarded = sentinel === null ? marked : encodeTrailingSpaces(marked, sentinel)
   const tokens = MD.parse(guarded, {})
   const { nodes } = readBlocks(tokens, 0, sentinel ?? '')
   const root: MdRoot = { type: 'root', children: nodes }

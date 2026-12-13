@@ -74,6 +74,23 @@ test('行末空格保真：段尾、列表项与 EOF 的尾空格都进块', () 
   assert.equal(body(forestOf('alpha   ')[0]!), 'alpha   ')
 })
 
+test('全角有序标记粘贴进来是同一份 ol：任意数字/顿号/无空格/混写，起始数落在段首', () => {
+  const f = forestOf('１．甲\n２．乙\n3、丙')
+  assert.deepEqual(f.map((b) => styleOf(b)), ['ol', 'ol', 'ol'])
+  assert.deepEqual(f.map(body), ['甲', '乙', '丙'])
+  const g = forestOf('７．丙\n８．丁')
+  assert.equal(g[0]!.props?._start, 7, '段首项的起始数照写')
+  assert.equal(g[1]!.props?._start, undefined, '后续项不落起始数（派生只读段首）')
+  const q = forestOf('> １．引文甲\n> ２．引文乙')[0]!
+  assert.deepEqual(q.children.map((b) => styleOf(b)), ['ol', 'ol'], '引文里的全角编号同样成列')
+})
+
+test('全角有序标记不误吃：小数、围栏内、超 9 位原样留字面', () => {
+  assert.equal(body(forestOf('价格是３．５元')[0]!), '价格是３．５元')
+  assert.equal(forestOf('```\n１．code\n```')[0]!.props?._code, '１．code', '围栏内不是标记，代码原样')
+  assert.equal(body(forestOf('１２３４５６７８９０．太长')[0]!), '１２３４５６７８９０．太长')
+})
+
 test('有序列表的续段与子列表都归属这一项', () => {
   const f = forestOf('1. First\n   continuation\n   - sub')
   assert.equal(f.length, 1)

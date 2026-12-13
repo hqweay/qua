@@ -61,12 +61,37 @@ export function headingMarkerOf(text: string): { hashes: number } | null {
   return { hashes: t.length }
 }
 
-/** 这一行是不是**一枚列表记号**：`1.`／`1)` 是编号，`-`／`*`／`+` 是项目符号 */
-export function listMarkerOf(text: string): 'ul' | 'ol' | null {
-  const t = text.trim()
-  if (t === '1.' || t === '1)') return 'ol'
-  if (t === '-' || t === '*' || t === '+') return 'ul'
-  return null
+/**
+ * **有序标记的字符归一**：全角数字、`.`／`)` 的全角形与顿号 → 半角。
+ *
+ * 与引述记号的三形合一同一条理：全角形不是用户想要的一种新语法，是中文输入法／
+ * 全角态下打不出半角的同一记号。打字判据与粘贴解析共用这一份归一——同一件事
+ * 在两条路径上必须认成同一件事（见 `decode.ts` 的行首归一）。
+ */
+const OL_CHAR_MAP: Readonly<Record<string, string>> = (() => {
+  const m: Record<string, string> = { '．': '.', '）': ')', '、': '.' }
+  for (let i = 0; i < 10; i++) m[String.fromCodePoint(0xff10 + i)] = String(i)
+  return m
+})()
+
+export function normalizeOrderedMarkerChars(s: string): string {
+  let out = ''
+  for (const ch of s) out += OL_CHAR_MAP[ch] ?? ch
+  return out
+}
+
+/**
+ * 这一行是不是**一枚列表记号**：数字（≤9 位，与 CommonMark 的上限同一条）＋ `.`／`)`
+ * 是编号（半角/全角混写都认，先归一再判），`-`／`*`／`+` 是项目符号。
+ *
+ * 起始数照写、不只认 `1`：粘贴路径从列表首项取起始数，打字认同一件事；
+ * `_start` 只被段首项读，写在中间项上也被派生忽略，所以「任意数字」没有副作用。
+ */
+export function listMarkerOf(text: string): { style: 'ol'; start: number } | { style: 'ul' } | null {
+  const t = normalizeOrderedMarkerChars(text.trim())
+  if (t === '-' || t === '*' || t === '+') return { style: 'ul' }
+  const m = /^(\d{1,9})[.)]$/.exec(t)
+  return m ? { style: 'ol', start: Number(m[1]) } : null
 }
 
 /**

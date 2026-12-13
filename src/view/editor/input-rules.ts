@@ -23,6 +23,7 @@ import {
   DIVIDER_TYPE,
   LANG_PROP,
   QUOTE_TYPE,
+  START_PROP,
   applyDefaultStyle,
   blockTypeOf,
   canConvertBlockType,
@@ -40,6 +41,7 @@ import {
   quoteMarkerOf,
   setBlockStyle,
   setBlockType,
+  styleOf,
   unfoldBlock,
   writeBlockContent,
   type Block,
@@ -116,7 +118,8 @@ export function tryStyleMarker(ed: BlockEditor): boolean {
   if (s.aOff !== plainLen(b.content)) return false
   const text = plainText(b.content)
   const heading = headingMarkerOf(text)
-  const style = heading ? 'h' : listMarkerOf(text)
+  const found = heading ? null : listMarkerOf(text)
+  const style = heading ? 'h' : found?.style
   if (!style) return false
   /**
    * 提示要用**转换之后**的呈现级别；祖先样式与这一行自己的样式无关，转换前算就准。
@@ -130,6 +133,15 @@ export function tryStyleMarker(ed: BlockEditor): boolean {
     tx.patch(b.id, (x) => {
       writeBlockContent(x, [])
       setBlockStyle(x, style)
+      // 有序记号的起始数照写（全角/任意数字与粘贴同判据）：`_start` 只被段首项读，
+      // 写在中间项上派生会忽略——这里只补「自己就是段首」的那一格，1 表示从头数
+      if (found?.style === 'ol' && styleOf(x) === 'ol') {
+        const props = { ...(x.props ?? {}) }
+        if (found.start === 1) delete props[START_PROP]
+        else props[START_PROP] = found.start
+        if (Object.keys(props).length === 0) delete x.props
+        else x.props = props
+      }
     })
     return true
   })
