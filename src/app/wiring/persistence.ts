@@ -425,14 +425,15 @@ export function setupPersistence(deps: PersistenceDeps) {
 
   /**
    * `beforeunload` 里**等不到 Promise**（等待点由调用方决定）。
-   * 所以把仓库生命周期的两个真实等待点接上：页面隐藏时 `settle()`；
+   * 所以把仓库生命周期的两个真实等待点接上：页面隐藏时 `flushSave()`；
    * 卸载前把待提交的那批**立刻发出去**（适配器内部是同步 `setItem`，发出即落盘）。
    */
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
-      saveNow()
+      // ⚠️ 不走 `store.settle()` 快照：刚 `saveNow()` 的批次在微任务里才进门面队列，
+      // settle 抓旧 tail 等于不等。`flushSave` 的在途循环才真等到出门（页面隐藏后可能被冻结/丢弃）。
+      void flushSave()
       saveDeviceNow()
-      void store.settle()
       void deviceStore.settle()
     }
   })

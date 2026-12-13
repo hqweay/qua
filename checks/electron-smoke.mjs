@@ -2603,6 +2603,113 @@ await check('E21 折叠后立刻刷新不丢：只有设备态未落（折叠表
   return '折叠后立刻刷新，块仍收起（设备态未落也拦得住）'
 })
 
+/* ═══ E22 拦截等待期内二次刷新不丢（真导航，不是合成事件） ═══ */
+
+await check('E22 二次立刻刷新不丢：被拦下等落盘期间再按一次刷新，移动应留在新位置', async () => {
+  const { app, page } = await launch('move-then-reload-twice')
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+  await page.waitForTimeout(500)
+  const pick = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#editor .blk')]
+    for (let i = 1; i < rows.length; i++) {
+      const d = Number(rows[i].dataset.depth)
+      if (d > 0 && Number(rows[i - 1].dataset.depth) === d) return { id: rows[i].dataset.blockId, depth: d }
+    }
+    return null
+  })
+  assert(pick, '前置：第一页里要有「有前兄弟」的块可缩进')
+  await page.evaluate((id) => window.__qua.focusBlock(id, 1), pick.id)
+  await page.keyboard.press('Tab')
+  const depthAfterTab = await page.evaluate(
+    (id) => Number(document.querySelector(`#editor .blk[data-block-id="${id}"]`)?.dataset.depth),
+    pick.id,
+  )
+  assert(depthAfterTab === pick.depth + 1, `Tab 应缩进一级：${pick.depth} → ${depthAfterTab}`)
+  // 真导航连发两次（不等防抖）：第一次被拦下等落盘，没有可见反馈时用户必然会再按一次——
+  // 第二次的 beforeunload 若按「已拦截过」放行，在途批次会被卸载杀掉（真库上必现）。
+  const navigated = page.waitForEvent('load', { timeout: 20000 }).then(() => true, () => false)
+  await page
+    .evaluate(() => {
+      setTimeout(() => location.reload(), 0)
+      setTimeout(() => location.reload(), 0)
+    })
+    .catch(() => {})
+  assert(await navigated, '连发两次刷新后 20s 内没等到落盘完成后的自刷新')
+  // __qua 在拦截等待期的原页面上也为真，不能拿它当「新页面已到」：等 load 后再重试 quiet
+  for (let i = 0; i < 30; i++) {
+    try {
+      await page.waitForFunction(() => Boolean(window.__qua), null, { timeout: 3000 })
+      await page.evaluate(() => window.__qua.quiet(true))
+      break
+    } catch {
+      await page.waitForTimeout(400)
+    }
+  }
+  await page.waitForTimeout(900)
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+  await page.waitForTimeout(500)
+  const depthAfterReload = await page.evaluate(
+    (id) => Number(document.querySelector(`#editor .blk[data-block-id="${id}"]`)?.dataset.depth),
+    pick.id,
+  )
+  assert(
+    depthAfterReload === pick.depth + 1,
+    `二次刷新后块回到原位了（depth ${depthAfterReload}，期望 ${pick.depth + 1}）—— 拦截等待期内的二次 beforeunload 放行了未落批次`,
+  )
+  await app.close()
+  return `Tab ${pick.depth}→${depthAfterTab}，连发两次刷新后仍在 ${depthAfterReload}`
+})
+
+/* ═══ E23 关窗握手落完才关（防抖窗口内关窗不丢） ═══ */
+
+await check('E23 关窗不丢：Tab 后不等防抖立刻关窗（走握手），重开块应留在新位置', async () => {
+  const first = await launch('move-then-close')
+  const { app, page, dir } = first
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+  await page.waitForTimeout(500)
+  const pick = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('#editor .blk')]
+    for (let i = 1; i < rows.length; i++) {
+      const d = Number(rows[i].dataset.depth)
+      if (d > 0 && Number(rows[i - 1].dataset.depth) === d) return { id: rows[i].dataset.blockId, depth: d }
+    }
+    return null
+  })
+  assert(pick, '前置：第一页里要有「有前兄弟」的块可缩进')
+  await page.evaluate((id) => window.__qua.focusBlock(id, 1), pick.id)
+  await page.keyboard.press('Tab')
+  const depthAfterTab = await page.evaluate(
+    (id) => Number(document.querySelector(`#editor .blk[data-block-id="${id}"]`)?.dataset.depth),
+    pick.id,
+  )
+  assert(depthAfterTab === pick.depth + 1, `Tab 应缩进一级：${pick.depth} → ${depthAfterTab}`)
+  // 防抖窗口内立刻关窗：走真握手（close → qua:flush → ack）。握手若在刚启动的批次进门面
+  // 队列之前就回 ack，主进程关库毁窗时这批还没出门（真库上链路慢时必现）。
+  const closed = page.waitForEvent('close', { timeout: 15000 }).then(() => true, () => false)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+  assert(await closed, '关窗握手 15s 内没关完')
+  await app.close().catch(() => {})
+  const second = await launch('move-then-close-reopen', { userData: dir })
+  try {
+    await second.page.evaluate(() => window.__qua.quiet(true))
+    await second.page.evaluate(() => window.__qua.invoke('core.page/open', { pageId: window.__qua.pages()[0].id }))
+    await second.page.waitForTimeout(600)
+    const depthAfterReopen = await second.page.evaluate(
+      (id) => Number(document.querySelector(`#editor .blk[data-block-id="${id}"]`)?.dataset.depth),
+      pick.id,
+    )
+    assert(
+      depthAfterReopen === pick.depth + 1,
+      `关窗重开后块回到原位了（depth ${depthAfterReopen}，期望 ${pick.depth + 1}）—— 关窗握手没等这批落完`,
+    )
+    return `Tab ${pick.depth}→${depthAfterTab}，立刻关窗重开后仍在 ${depthAfterReopen}`
+  } finally {
+    await second.app.close()
+  }
+})
+
 /* ═══════════════════════════════════════════════════ 汇总 */
 const passed = results.filter((r) => r.ok).length
 log(`\n${passed}/${results.length} 通过\n`)

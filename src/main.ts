@@ -3715,9 +3715,11 @@ if (ocrManager) {
  * 不接这条的话主进程只能等满 1.5s 超时——「关窗变慢」是症状，真问题是那一笔可能丢。
  */
 LIBRARY_BRIDGE?.onFlush?.(async () => {
-  saveNow()
+  // ⚠️ 不能走 `store.settle()`：它只等调用时刻已进队列的提交，而 `saveNow()` 刚启动的
+  // 那批要到微任务里才真的进门面队列——settle 抓旧 tail 先 ack，主进程关库毁窗时
+  // 批次还没出门（真库上链路慢，必现）。`flushSave` 按在途链循环等待，才是「发完」。
+  await flushSave()
   saveDeviceNow()
-  await store.settle()
   await deviceStore.settle()
 })
 
@@ -5725,8 +5727,9 @@ LIBRARY_BRIDGE?.onOpenSettings?.((section, expandNotes) => {
  */
 async function backupBeforeReplace(failMsg: MsgId): Promise<string | null | false> {
   try {
-    saveNow()
-    await store.settle()
+    // ⚠️ 同关窗握手：`saveNow()` 后 `store.settle()` 抓的是旧队列，刚启动的批次还没进门
+    // 就去备份，拿到的快照会少最后一笔还自称成功。等 `flushSave` 的在途循环。
+    await flushSave()
     return await store.backup()
   } catch (e) {
     app.toast(t(failMsg, { message: errText(e) }), 'warn')
@@ -6286,22 +6289,26 @@ document.addEventListener(
  * 卸载前的最后一道门（桌面库）：落盘链是「250ms 防抖 → 派生规划读库 → FTS 规划 →
  * 过桥写入」，卸载会把它打断（实测：缩进后立刻刷新，整批 op 没出门）。关窗走
  * 主进程握手（ack 时已落完，不经这里）；网页版是同步写盘（`saveNow` 一句即落）。
- * 所以只在桌面桥在场且确有未落批次时拦下卸载，等这批落完自己再刷新一次——
- * 第二次 `beforeunload` 由 `reloadGuard` 放行。落盘失败也照样放行（最坏与改前一致）。
+ * 所以只在桌面桥在场且确有未落批次时拦下卸载，等这批落完自己再刷新一次。
+ * 放行判据是「落盘已完成」而不是「已拦截过一次」：拦截等待期间没有可见反馈，
+ * 用户再按一次 Cmd+R 是预期内的——那时队伍还没落完，放行等于亲手杀掉在途批次
+ * （真库上链路慢，间隔 120ms 的二次刷新必丢；种子库快到测不出来）。
+ * 落盘失败也照样放行（最坏与改前一致，失败已由落盘层告警并重排队）。
  */
-let reloadGuard = false
+let reloadFlush: Promise<void> | null = null
+let reloadLanded = false
 window.addEventListener('beforeunload', (e) => {
   // 先判「有没有未落的」再动手发：发出去本身会把在途标志点亮，先发后判会拦下每一次空刷新
-  const pending = !reloadGuard && Boolean(LIBRARY_BRIDGE) && hasPendingSave()
+  const pending = Boolean(LIBRARY_BRIDGE) && hasPendingSave()
   saveNow()
   saveDeviceNow()
-  if (!pending) return
+  if (!pending || reloadLanded) return
   e.preventDefault()
   e.returnValue = ''
-  reloadGuard = true
-  void (async () => {
+  reloadFlush ??= (async () => {
     await flushSave()
     await deviceStore.settle()
+    reloadLanded = true
     window.location.reload()
   })()
 })
