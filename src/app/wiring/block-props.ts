@@ -575,6 +575,7 @@ const openPropsLineMenu = (blockId: string, anchor: DOMRect): void => {
     icon: on ? 'lucide:check' : 'lucide:minus',
   })
   openMenu({
+    width: 'compact',
     rows: [
       row('mode/follow', t('ui.props.lineMode.follow'), !mode.covered),
       row('mode/summary', t('ui.props.lineMode.summary'), mode.effective === 'summary'),

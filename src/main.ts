@@ -3867,6 +3867,8 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
             : []),
         ],
         anchor: el.getBoundingClientRect(),
+        // 纯动作行（短动词＋一枚键位提示）：窄档，不吃搜索面板的 430
+        width: 'compact',
         trigger: el,
         triggerKey: `tab:${id}`,
         onPick: (row) => {

@@ -181,10 +181,10 @@ export interface MenuOpts {
    */
   footer?: string
   /**
-   * 浮层期望宽度（px）。缺省 430 是命令面板/块菜单的宽度；
-   * 贴着按钮的下拉（视图切换）要窄一些，否则一颗 80px 的按钮弹出一整条 430 的菜单。
+   * 浮层宽度：报**档位**（见 `MENU_WIDTHS`），数字只留给这张面真有特殊几何时。
+   * 缺省 wide＝搜索面板口径；纯动作的对象菜单报 compact，宽了是把面板的默认硬套到动作上。
    */
-  width?: number
+  width?: number | MenuWidthTier
   searchable?: boolean
   /** 斜杠菜单要保持编辑器焦点（打字继续过滤）⇒ false */
   focusSearch?: boolean
@@ -310,14 +310,24 @@ const CASCADE_MAX_LEVELS = 4
 const SUBMENU_WIDTH = 360
 
 /**
- * **块菜单与多选菜单共用的宽度**（同一个判据、同一个数：两面的行形状相同）。
+ * **菜单宽度的三档**（收成一张表，调用点只报档名）。
  *
- * 判据是「里面最长那一行真正需要多少」，不是「菜单这一类组件的默认多宽」：
- * 块菜单最长的一行是语言名（`MATLAB / Octave`，15 字 ≈ 195px）加图标与键位列，
- * 320 已含余量；430 是命令面板的口径（那里有长标题与描述），漏到一列动作上
- * 就是把「一类组件的默认值」硬套到具体面——目录卡右键菜单踩过同一条。
+ * 判据是「里面最长那一行是什么形状」，不是「这张面属于哪类组件」：
+ * - `compact`（260）＝纯动作行（图标＋短动词＋可选键位）：对象菜单（页签/原子/卡头）
+ * - `standard`（320）＝行带提示或长标签（语言名 15 字 ≈195px ＋图标与键位列，320 已含余量）
+ * - `wide`（430）＝搜索面板（长标题与描述）；缺省仍是它，未声明的面不静默变窄
+ *
+ * 430 漏到一列短动作上会被读成「菜单坏了」——目录卡、页签菜单都踩过这一条。
+ * 特殊几何（如贴按钮下拉 260/280 的既有声明）继续用数字，不必为了进表而进表。
  */
-export const BLOCK_MENU_WIDTH = 320
+export const MENU_WIDTHS = { compact: 260, standard: 320, wide: 430 } as const
+export type MenuWidthTier = keyof typeof MENU_WIDTHS
+/** 块菜单与多选菜单共用的宽度（standard 档的旧名，保留给既有调用点） */
+export const BLOCK_MENU_WIDTH = MENU_WIDTHS.standard
+
+function resolveMenuWidth(w: number | MenuWidthTier | undefined): number {
+  return typeof w === 'string' ? MENU_WIDTHS[w] : (w ?? MENU_WIDTHS.wide)
+}
 
 /** 一次打开型事件的分派身份：种类＋该事件的时间戳（同一事件内各 handler 的 `timeStamp` 相同） */
 type OpenDispatch = { kind: 'pointerdown' | 'click' | 'contextmenu'; stamp: number }
@@ -638,7 +648,7 @@ export class Layers {
     // 新面板可能正好出现在指针底下：给悬停一个短暂的冷静期（点击/Enter 不受限）
     this.hoverSuppressedUntil = Date.now() + 150
     this.hoverSuppressedRow = null
-    const width = Math.min(o.width ?? 430, window.innerWidth - 16)
+    const width = Math.min(resolveMenuWidth(o.width), window.innerWidth - 16)
     const root = this.makeLevel({
       rows: o.rows,
       title: o.title,
@@ -1309,14 +1319,14 @@ export class Layers {
   }
 
   /**
-   * 菜单落位：宽度先定（430 上限、且不许超出视口），再按锚点算坐标。
+   * 菜单落位：宽度先按档位定（且不许超出视口），再按锚点算坐标。
    *
    * ⚠️ 坐标算在 `ui/place.ts` 的 `placeNear` 里——**三处浮层共用那一份**。
    *    这里只负责「量 box 尺寸」和「写回坐标」，那两件事都要求 box 已经进文档。
    */
   private place(box: HTMLElement, anchor: DOMRect | null): void {
     const pad = 8
-    const w = Math.min(Number.parseFloat(box.style.width) || (this.opts?.width ?? 430), window.innerWidth - pad * 2)
+    const w = Math.min(Number.parseFloat(box.style.width) || resolveMenuWidth(this.opts?.width), window.innerWidth - pad * 2)
     box.style.width = `${w}px`
     let boxH = box.offsetHeight
     if (anchor) {

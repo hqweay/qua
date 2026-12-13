@@ -34052,6 +34052,8 @@ await check('T282g 页签右键菜单：批量关闭共用一条路径，钉住�
   const labels = await page.evaluate(() => [...document.querySelectorAll('.layer-item')].map((r) => r.querySelector('.layer-label')?.textContent ?? ''))
   assert(labels.includes('关闭其他页签'), `菜单要有「关闭其他页签」：${JSON.stringify(labels)}`)
   assert(labels.includes('关闭左侧页签'), `菜单要有「关闭左侧页签」：${JSON.stringify(labels)}`)
+  const menuW = await page.evaluate(() => Math.round(document.querySelector('.layer')?.getBoundingClientRect().width ?? 0))
+  assert(menuW === 260, `纯动作菜单走 compact 档（260），不吃搜索面板的默认宽：${menuW}`)
 
   // 点「关闭其他页签」：只剩被右键的那张 + 钉住的那张，当前屏必在其中（Layers 行吃真指针的 mousedown，合成 click 不落）
   const rowPt = await page.evaluate(() => {

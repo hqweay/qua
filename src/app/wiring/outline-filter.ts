@@ -375,6 +375,7 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
           ],
           anchor: anchor.getBoundingClientRect(),
           title: t('ui.filter.chipMenu'),
+          width: 'compact',
           searchable: false,
           onPick: (row) => {
             if (row.id === 'move') {

@@ -540,7 +540,8 @@ export function createEditorEvents(deps: EditorEventsDeps) {
         anchor,
         trigger,
         title: t('menu.title.code'),
-        width: 260,
+        // 语言名是最长的一行（15 字）＋图标列，260 已含余量：compact 档（原手写 260 收成档名）
+        width: 'compact',
         searchable: true,
         onPick: (row) => {
           if (row.id.startsWith('wrap/')) {

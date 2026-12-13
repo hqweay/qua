@@ -142,6 +142,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
     deps.layers.openMenu({
       rows,
       anchor,
+      width: 'compact',
       // 同一颗卡头再右键一次＝收起（toggle）
       ...(trigger ? { trigger } : {}),
       searchable: false,
