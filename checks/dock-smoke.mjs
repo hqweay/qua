@@ -2358,6 +2358,81 @@ await check('A30 槽栈滚动条静息藏、悬停显形：thumb 只在指针进
   return `静息 ${rest.color}；悬停 ${hov.color}；clientWidth ${rest.cw} 前后一致`
 })
 
+/* ---------------------------------------------------------------- A31 */
+
+await check('A31 槽页签关闭键：单页签不画；多页签只在悬停时出场（当前页不常驻）', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1440, height: 900 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await setOpen(page, true, true)
+  await page.waitForTimeout(200)
+
+  // 把左槽收成单页签（seed 以后若多给一张，也不让前置变成另一件事）
+  await page.evaluate(() => {
+    const root = document.querySelector('#dock-left .dock-tabs')
+    for (const el of [...(root?.querySelectorAll('.dock-tab-close') ?? [])]) el.click()
+  })
+  await page.waitForTimeout(180)
+
+  const read = () =>
+    page.evaluate(() => {
+      const root = document.querySelector('#dock-left .dock-tabs')
+      const close = root?.querySelector('.dock-tab-close')
+      const tabs = root?.querySelectorAll('.dock-tab') ?? []
+      const active = root?.querySelector('.dock-tab[data-active="1"]')
+      return {
+        tabs: tabs.length,
+        single: root?.dataset.single ?? '',
+        closeDisplay: close ? getComputedStyle(close).display : '',
+        closeOpacity: close ? getComputedStyle(close).opacity : '',
+        closeWidth: close ? Math.round(close.getBoundingClientRect().width) : -1,
+        activeOpacity: active ? getComputedStyle(active.querySelector('.dock-tab-close')).opacity : '',
+        opacities: [...tabs].map((t) => Number(getComputedStyle(t.querySelector('.dock-tab-close')).opacity)),
+      }
+    })
+
+  const one = await read()
+  assert(one.tabs === 1 && one.single === '1', `前置：左槽应是一张页签：${JSON.stringify(one)}`)
+  assert(one.closeDisplay === 'none' && one.closeWidth === 0, `单页签不该画关闭键，也不该留位：${JSON.stringify(one)}`)
+
+  const sole = await page.evaluate(() => {
+    const r = document.querySelector('#dock-left .dock-tab').getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })
+  await page.mouse.move(sole.x, sole.y)
+  await page.waitForTimeout(120)
+  const soleHover = await read()
+  assert(soleHover.closeDisplay === 'none', `单页签悬停也不该冒出关闭键：${JSON.stringify(soleHover)}`)
+
+  await page.locator('#dock-left .dock-tab-add').click()
+  await page.waitForTimeout(180)
+  await page.mouse.move(10, 10)
+  await page.waitForTimeout(120)
+  const twoRest = await read()
+  assert(twoRest.tabs === 2 && twoRest.single === '0', `加一张后应回到多页签：${JSON.stringify(twoRest)}`)
+  assert(
+    twoRest.closeDisplay === 'grid' && twoRest.opacities.every((x) => x < 0.05),
+    `多页签静息不画关闭键（占位保留）：${JSON.stringify(twoRest)}`,
+  )
+  assert(Number(twoRest.activeOpacity) < 0.05, `当前页也不能常驻关闭键：${JSON.stringify(twoRest)}`)
+
+  const second = await page.evaluate(() => {
+    const r = document.querySelectorAll('#dock-left .dock-tab')[1].getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })
+  await page.mouse.move(second.x, second.y)
+  await page.waitForTimeout(120)
+  const twoHover = await read()
+  assert(twoHover.opacities[1] > 0.95, `悬停页签才让关闭键出场：${JSON.stringify(twoHover)}`)
+
+  await page.mouse.move(10, 10)
+  await page.waitForTimeout(120)
+  const twoAway = await read()
+  assert(twoAway.opacities.every((x) => x < 0.05), `指针离开后关闭键应退场：${JSON.stringify(twoAway)}`)
+
+  await ctx.close()
+  return `单页签 ${one.closeDisplay}（宽 ${one.closeWidth}）；多页签悬停 ${twoHover.opacities[1]} / 离开 ${twoAway.opacities[1]}`
+})
+
 /* ---------------------------------------------------------------- 不适用项 */
 
 skip('A5／A6 布局型块的列数降级与右栏转覆盖', '当前实现还没有「布局型块（表格/看板/白板）」与 minW 类型声明；右栏转覆盖按宽度口径回扫后标为后置')

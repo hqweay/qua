@@ -1205,14 +1205,20 @@ button.ghost.wide {
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
-/* 关闭键只在悬停/当前页出场；仍占位，左右的 tab 不会因为它跳动 */
+/*
+ * 关闭键是页签的次级动作：静息不画，指针进来才出场。
+ * 多页签时仍占位——hover 出现不该把标题挤窄；单页签时没有可关的对象，
+ * 连这一格一起收掉（状态层也拒绝关掉最后一张）。
+ */
+.dock-tabs[data-single='1'] .dock-tab-close {
+  display: none;
+}
 .dock-tab-close {
   opacity: 0;
   pointer-events: none;
 }
 .dock-tab:hover .dock-tab-close,
-.dock-tab[data-active='1'] .dock-tab-close,
-.dock-tab:focus-within .dock-tab-close {
+.dock-tab-close:focus-visible {
   opacity: 1;
   pointer-events: auto;
 }

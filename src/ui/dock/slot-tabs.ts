@@ -188,6 +188,8 @@ export function renderSlotTabs(
 ): void {
   handlersOf.set(root, handlers)
   root.classList.add('dock-tabs')
+  // 只有一个页签时没有「关闭」这个动作（状态层也拒绝关掉最后一张）：连键都不画
+  root.dataset.single = tabs.length <= 1 ? '1' : '0'
 
   /*
    * 横向滚动只发生在 tab 视口里：`+` 是槽的入口，不能跟着最后一次滚动滚出视口。
