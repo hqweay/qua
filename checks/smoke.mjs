@@ -20960,6 +20960,7 @@ await check('T508 引用后紧跟正文：从正文首字起拖能选中，原�
     const pageId = hex(0xb50801)
     const target = hex(0xb50802)
     const row = hex(0xb50803)
+    const linkRow = hex(0xb50805)
     const mk = (id, content, props = {}, children = []) => ({ id, content, children, created: 1, modified: 1, props })
     window.__qua.forceForest((forest) => {
       forest.push(mk(target, '欢迎使用相', { _aliases: ['欢迎使用相'], _lists: ['page'] }))
@@ -20970,50 +20971,67 @@ await check('T508 引用后紧跟正文：从正文首字起拖能选中，原�
             { id: hex(0xb50804), t: 'ref', to: target, label: '欢迎使用相' },
             { t: 'text', v: '哈哈哈洗洗' },
           ]),
+          // 非引用原子同一判据：外链也是 `data-atom-id`，后面紧跟正文同样是用户会写的形状
+          mk(linkRow, [
+            { id: hex(0xb50806), t: 'link', v: '链接', url: 'https://example.com' },
+            { t: 'text', v: '甲甲甲乙' },
+          ]),
         ]),
       )
     })
-    return { page: pageId, row }
+    return { page: pageId, row, linkRow }
   })
   await page.waitForTimeout(400)
   await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), ids.page)
   await page.waitForTimeout(500)
-  const pts = await page.evaluate((row) => {
-    const tx = document.querySelector(`#editor .blk[data-block-id="${row}"] .tx`)
-    const node = [...tx.childNodes].find((n) => n.nodeType === 3 && n.textContent.includes('哈哈哈'))
-    const r = document.createRange()
-    r.setStart(node, 0)
-    r.setEnd(node, 1)
-    const a = r.getBoundingClientRect()
-    r.setEnd(node, node.textContent.length)
-    const b = r.getBoundingClientRect()
-    const atom = tx.querySelector('.atom').getBoundingClientRect()
+  /** 从正文首字起拖到末尾：原子盒外那一截不能被吸附吞掉 */
+  const dragTextAfterAtom = async (row, needle) => {
+    const pts = await page.evaluate(({ row, needle }) => {
+      const tx = document.querySelector(`#editor .blk[data-block-id="${row}"] .tx`)
+      const node = [...tx.childNodes].find((n) => n.nodeType === 3 && n.textContent.includes(needle))
+      const r = document.createRange()
+      r.setStart(node, 0)
+      r.setEnd(node, 1)
+      const a = r.getBoundingClientRect()
+      r.setEnd(node, node.textContent.length)
+      const b = r.getBoundingClientRect()
+      const atom = tx.querySelector('.atom').getBoundingClientRect()
+      return {
+        a: { x: a.left + 1, y: a.top + a.height / 2 },
+        b: { x: b.right - 1, y: b.top + b.height / 2 },
+        atomRight: atom.right,
+      }
+    }, { row, needle })
+    await page.mouse.move(pts.a.x, pts.a.y)
+    await page.mouse.down()
+    await page.mouse.move(pts.b.x, pts.b.y, { steps: 12 })
+    await page.mouse.up()
+    await page.waitForTimeout(150)
     return {
-      a: { x: a.left + 1, y: a.top + a.height / 2 },
-      b: { x: b.right - 1, y: b.top + b.height / 2 },
-      atomRight: atom.right,
+      text: await page.evaluate(() => document.getSelection()?.toString() ?? ''),
+      model: await page.evaluate(() => window.__qua.snapshot().selection),
+      atomRight: pts.atomRight,
+      y: pts.a.y,
     }
-  }, ids.row)
-  await page.mouse.move(pts.a.x, pts.a.y)
-  await page.mouse.down()
-  await page.mouse.move(pts.b.x, pts.b.y, { steps: 12 })
-  await page.mouse.up()
-  await page.waitForTimeout(150)
-  const selected = await page.evaluate(() => ({
-    text: document.getSelection()?.toString() ?? '',
-    model: window.__qua.snapshot().selection,
-  }))
-  assert(selected.text.includes('哈哈哈'), `引用后的正文要能拖选：${JSON.stringify(selected)}`)
-  assert(selected.model && selected.model.aOff < selected.model.hOff, `模型选区要覆盖正文：${JSON.stringify(selected.model)}`)
+  }
+
+  const refPick = await dragTextAfterAtom(ids.row, '哈哈哈')
+  assert(refPick.text.includes('哈哈哈'), `引用后的正文要能拖选：${JSON.stringify(refPick)}`)
+  assert(refPick.model && refPick.model.aOff < refPick.model.hOff, `模型选区要覆盖正文：${JSON.stringify(refPick.model)}`)
 
   // 原子自己的右边缘仍走吸附：点 2px 内 ⇒ 光标在引用之后（不是正文 1 位）
-  await page.mouse.click(pts.atomRight - 2, pts.a.y)
+  await page.mouse.click(refPick.atomRight - 2, refPick.y)
   await page.waitForTimeout(120)
   const edge = await page.evaluate(() => window.__qua.snapshot().selection)
   assert(edge?.aOff === 7 && edge?.hOff === 7, `原子内右缘应吸附到引用之后：${JSON.stringify(edge)}`)
 
+  // 外链（非引用原子）后的正文同一条：判据是「事件目标不是原子」，不按种类分叉
+  const linkPick = await dragTextAfterAtom(ids.linkRow, '甲甲')
+  assert(linkPick.text.includes('甲甲'), `外链后的正文也要能拖选：${JSON.stringify(linkPick)}`)
+  assert(linkPick.model && linkPick.model.aOff < linkPick.model.hOff, `外链后的模型选区要覆盖正文：${JSON.stringify(linkPick.model)}`)
+
   await ctx.close()
-  return '引用后正文可从首字起拖选（模型 aOff→hOff）；原子右缘仍吸附在引用后'
+  return '引用与外链后的正文都能从首字起拖选；原子右缘仍吸附在原子之后'
 })
 
 await check('T401 长引用折行：点显示名末尾，光标落在引用之后（不是回到前面）', async () => {
