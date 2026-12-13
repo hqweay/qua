@@ -10,7 +10,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { fenceMarkerOf, headingMarkerOf, listMarkerOf, quoteMarkerOf } from '../src/core/markdown/input-rule.ts'
+import { dividerMarkerOf, fenceMarkerOf, headingMarkerOf, listMarkerOf, quoteMarkerOf } from '../src/core/markdown/input-rule.ts'
 
 test('标题记号：1–6 个井号才算；井号数只表示用户以为的级别', () => {
   assert.deepEqual(headingMarkerOf('#'), { hashes: 1 })
@@ -90,4 +90,22 @@ test('围栏记号：不足三个、混用两种标记都不算', () => {
 test('围栏记号：语言字符集之外的符号不算语言（整行就不成立）', () => {
   assert.equal(fenceMarkerOf('```js;'), null)
   assert.equal(fenceMarkerOf('```js 1'), null, '空格之后还有东西 ⇒ 不是围栏行')
+})
+
+test('分割线记号：整行三个及以上同一种连字符（与粘贴解析的 hr 同一组）', () => {
+  assert.equal(dividerMarkerOf('---'), true)
+  assert.equal(dividerMarkerOf('----'), true, '更长的连写也还是分割线')
+  assert.equal(dividerMarkerOf('***'), true, '`***` 整行是 thematic break，不是强调')
+  assert.equal(dividerMarkerOf('___'), true)
+  assert.equal(dividerMarkerOf('  ---  '), true, '记号外面可以有空白')
+  assert.equal(dividerMarkerOf('\u3000---\u3000'), true, '全角空白也是空白')
+})
+
+test('分割线记号：混字符、不足三个、后面跟字都不算', () => {
+  assert.equal(dividerMarkerOf('--'), false)
+  assert.equal(dividerMarkerOf('-*-'), false, '必须是同一种字符')
+  assert.equal(dividerMarkerOf('--- 一句话'), false, '散文里的连字符不是分割线')
+  assert.equal(dividerMarkerOf('a ---'), false)
+  assert.equal(dividerMarkerOf('—'), false, '破折号不是连字符')
+  assert.equal(dividerMarkerOf(''), false)
 })

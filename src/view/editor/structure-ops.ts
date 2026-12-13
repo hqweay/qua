@@ -52,7 +52,7 @@ import { plainLen, spliceRuns, splitRuns } from '../../core/model/runs.ts'
 import type { Tx } from '../../core/kb/types.ts'
 import type { BlockEditor } from './editor.ts'
 import { isReadonlyBlock } from './block-dom.ts'
-import { tryFenceMarker } from './input-rules.ts'
+import { tryDividerMarker, tryFenceMarker } from './input-rules.ts'
 
 /**
  * 这一块能不能接住删除后的光标：日期只读投影没有可编辑正文，代码／露面的正文在
@@ -90,6 +90,12 @@ export class StructOps {
      * 放在引述容器分支**之前**：` ``` ` 不可能是引述抬头，先判更省一层。
      */
     if (tryFenceMarker(this.ed, id, offset)) return
+    /**
+     * **分割线记号（Enter 边界）**：这一行恰好是 `---`／`***`／`___` ⇒ 换成分割线、
+     * 光标落到下面新留的空行，不按「拆成两行」处理。边界与围栏同为 Enter：末尾
+     * 还能继续补同一个字符，只有回车宣告这一行写完。
+     */
+    if (tryDividerMarker(this.ed, id, offset)) return
     /**
      * **标题不是正文的行不拆标题**：字段定义的名字 / 日记投影（正文不是内容），
      * 以及**有身体的块**（查询/自动化/代码/露面）——后者的那一行是它们的标题，

@@ -20,12 +20,16 @@
 import {
   CODE_TYPE,
   DEFAULT_BLOCK_TYPE,
+  DIVIDER_TYPE,
   LANG_PROP,
   QUOTE_TYPE,
+  applyDefaultStyle,
   blockTypeOf,
   canConvertBlockType,
+  dividerMarkerOf,
   fenceMarkerOf,
   hasBody,
+  insertSiteOf,
   hasLiveChildren,
   presentedHeadingLevelAt,
   headingMarkerOf,
@@ -181,5 +185,46 @@ export function tryFenceMarker(ed: BlockEditor, id: string, offset: number): boo
    * 「就地进 / 留给挂载」的判据只在 `openCodeEdit` 里写一份（斜杠插入也走它）。
    */
   openCodeEdit(b.id, ed)
+  return true
+}
+
+/**
+ * Enter 边界：这一行恰好是一枚分割线记号 ⇒ 把这一行换成分割线，光标落到它下面的空行。
+ *
+ * 为什么边界是 **Enter**：`---` 后面还能再补一个 `-`（`----` 一样是分割线），
+ * 敲满三笔就变身会让第四笔打进一个没有正文的块里；Enter 才是「这一行写完了」。
+ *
+ * 分割线的正文不可写（`text:'readonly'`），所以落点要自己留：原行换成分割线、
+ * 下面补一个空块接光标——与 `insertTypedAfter` 的「有内容」那一支同形
+ * （用户按的是一次回车，两笔写入共用一笔撤销）。
+ *
+ * section 根没有兄弟位（`insertSiteOf` 只给首子位），而分割线不收子块 ⇒ 不转，
+ * 返回 `false` 让普通的拆块继续——转过去光标就没有落点了。
+ */
+export function tryDividerMarker(ed: BlockEditor, id: string, offset: number): boolean {
+  const b = markerHostOf(ed, id)
+  if (!b) return false
+  if (!dividerMarkerOf(plainText(b.content))) return false
+  if (offset !== plainLen(b.content)) return false
+  const loc = locate(ed.doc, id)
+  if (!loc) return false
+  const site = insertSiteOf(loc, { blank: false })
+  if (!site || site.kind !== 'after') return false
+  const empty = mkBlock('')
+  applyDefaultStyle(empty, { op: 'insert', current: b, document: ed.presentation === 'document' })
+  ed.beginUndoEntry()
+  const ok = ed.write((tx) => {
+    tx.patch(b.id, (x) => {
+      writeBlockContent(x, [])
+      setBlockType(x, DIVIDER_TYPE)
+    })
+    tx.insert(empty, site.parentId, site.index)
+    return true
+  })
+  if (!ok) {
+    ed.abortUndoEntry()
+    return false
+  }
+  ed.structTail({ id: empty.id, off: 0 })
   return true
 }

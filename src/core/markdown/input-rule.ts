@@ -80,3 +80,20 @@ export function fenceMarkerOf(text: string): FenceMarker | null {
   if (!fence) return null
   return { mark: fence.mark, ...(fence.lang ? { lang: fence.lang } : {}) }
 }
+
+/**
+ * 这一行是不是**一枚分割线记号**：整行只有三个及以上同一种 `-`／`*`／`_`。
+ *
+ * 边界是 **Enter**，不是最后一笔：`---` 后面还能再补 `-`（`----` 同样是分割线），
+ * 敲到第三笔就变身会让第四笔落在没有正文的行里；只有 Enter 才宣告「这一行到此为止」。
+ * 与围栏同一条理由（见文件头），与引述（空格即完整）相反。
+ *
+ * 只认**整行**：`--- 一句话` 是散文里的连字符，不是分割线。带空格的 `- - -` 收不到——
+ * 第一笔空格会被列表记号（`- `）先吃掉，那条规则在前，这里不另立一套。
+ *
+ * 三种字符与粘贴解析（markdown-it 的 `hr`）同一组：`---`／`***`／`___` 整行贴进来
+ * 都落 `core/divider`，打出来也必须落同一个形状。
+ */
+export function dividerMarkerOf(text: string): boolean {
+  return /^([-*_])\1{2,}$/.test(text.trim())
+}
