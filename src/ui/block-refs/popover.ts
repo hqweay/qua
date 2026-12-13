@@ -21,7 +21,7 @@ import { createPeekSurface } from './peek-surface.ts'
 import type { Constraint, Surface } from '../surface/types.ts'
 import type { MountArea } from '../chrome/mount-area.ts'
 import { liveRefBadgeOf } from '../../view/editor/block-dom.ts'
-import { PEEK_HIDE_GRACE, PEEK_SHOW_DELAY } from './peek-intent.ts'
+import { PEEK_CHIP_SHOW_DELAY, PEEK_HIDE_GRACE } from './peek-intent.ts'
 import type { RefsReadyOwner } from './refs-ready.ts'
 
 export interface RefPeekDeps {
@@ -108,6 +108,7 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
 
   /** 全局委托，不逐枚 chip 绑事件：徽标随块行重画是常态，逐绑必漏 */
   const onOver = (e: MouseEvent): void => {
+    if (e.buttons !== 0) return
     const el = (e.target as Element | null)?.closest?.('[data-ref-count-for]')
     if (!(el instanceof HTMLElement)) return
     const id = el.dataset.refCountFor ?? ''
@@ -120,7 +121,7 @@ export function createRefPeek(deps: RefPeekDeps): RefPeek {
     anchorEl = el
     // 浮面已经开着时沿一列块扫过去：立即换宿主，别等延迟（否则短暂显示旧块的反链）
     if (surface?.el.isConnected) open()
-    else showTimer = window.setTimeout(open, PEEK_SHOW_DELAY)
+    else showTimer = window.setTimeout(open, PEEK_CHIP_SHOW_DELAY)
   }
 
   const onOut = (e: MouseEvent): void => {

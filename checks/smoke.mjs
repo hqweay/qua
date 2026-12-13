@@ -36903,6 +36903,105 @@ await check('T439 块链接悬浮预览：hover→可编辑块面（零写入/�
 })
 
 /**
+ * T441 块预览意图：停住才开 / 移动重排 / ⌘·Ctrl 显式立即 / 行尾标签 chip 不隐式弹。
+ *
+ * 钉的是「路过」与「想看」的分界：300ms 进入计时不够（扫读会误弹），
+ * 隐式必须从**最后一次移动**起算；显式修饰键给「现在就要看」一条零等待通道。
+ */
+await check('T441 块预览意图：停住才开、移动重排、显式立即、标签 chip 不弹', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.evaluate(() => window.__qua.quiet(true))
+
+  const setup = await page.evaluate(() => {
+    const at = Date.now()
+    const rootId = window.__qua.pages()[0].id
+    const rows = window.__qua.__editor.rows().map((r) => r.block)
+    const leaf = rows.find((b) => b.id !== rootId && b.children.length === 0)
+    if (!leaf) return null
+    const mk = (id, text, props) => ({ id, content: [{ t: 'text', v: text }], children: [], created: at, modified: at, ...(props ? { props } : {}) })
+    const ref = (id, to) => ({ id, t: 'ref', to, label: '目标' })
+    const target = mk('T441-target', '停住目标')
+    const tag = mk('T441-tag', '', { _aliases: ['T441标签'], _lists: ['tag'] })
+    const a = mk('T441-a', '来源甲 ')
+    a.content.push(ref('T441-r-a', 'T441-target'))
+    const host = mk('T441-host', '带标签的宿主 ', { _tags: ['T441-tag'] })
+    const find = (list) => {
+      for (const x of list) {
+        if (x.id === leaf.id) return x
+        const hit = find(x.children)
+        if (hit) return hit
+      }
+      return null
+    }
+    window.__qua.forceForest((forest) => {
+      const h = find(forest)
+      if (h) h.children.push(a, host)
+      forest.push(target, tag)
+    })
+    return { target: target.id, a: a.id, host: host.id, tag: tag.id }
+  })
+  assert(setup, '前置：应能造出 T441 夹具')
+  await page.waitForTimeout(450)
+
+  const atom = page.locator(`#editor .blk[data-block-id="${setup.a}"] [data-ref-to="${setup.target}"]`)
+  const chip = page.locator(`#editor .blk[data-block-id="${setup.host}"] .tag-chip[data-tag-id="${setup.tag}"]`)
+  const peekCount = () => page.locator('.surface.block-peek').count()
+
+  // ① 进入 300ms 不够：旧行为在这里就弹；新行为要等停住
+  await atom.hover()
+  await page.waitForTimeout(300)
+  assert((await peekCount()) === 0, '进入 300ms 不该开：隐式要停住 600ms')
+  const box = await atom.boundingBox()
+  assert(box, '前置：原子要有几何')
+  // 锚点内移动超过 3px ⇒ 整段重排；再等 300ms 仍不该开
+  await page.mouse.move(box.x + box.width / 2 + 6, box.y + box.height / 2)
+  await page.waitForTimeout(300)
+  assert((await peekCount()) === 0, '锚点内移动应重排停住计时')
+  // 停下来不再产生 move ⇒ 计时到点
+  await page.waitForSelector('.surface.block-peek', { timeout: 2000 })
+  assert((await peekCount()) === 1, '停住后应开出一张预览')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  assert((await peekCount()) === 0, 'Esc 收起')
+
+  // ② 显式：按住 ⌘/Ctrl 指向引用 ⇒ 不等停住，立即开
+  await page.mouse.move(5, 5)
+  await page.waitForTimeout(300)
+  await page.keyboard.down(MOD)
+  await atom.hover()
+  await page.waitForSelector('.surface.block-peek', { timeout: 800 })
+  assert((await peekCount()) === 1, '⌘/Ctrl + hover 应立即开（不等停住）')
+  await page.keyboard.up(MOD)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  assert((await peekCount()) === 0, '显式预览 Esc 收起')
+
+  // ③ 行尾标签 chip：普通 hover 不弹大窗，说明照常；按住 ⌘/Ctrl 才预览标签页
+  await page.mouse.move(5, 5)
+  await page.waitForTimeout(300)
+  await chip.hover()
+  await page.waitForTimeout(800)
+  assert((await peekCount()) === 0, '行尾标签 chip 普通 hover 不弹大窗')
+  const tipShown = await page.evaluate(() => document.querySelector('.ui-tip')?.style.opacity === '1')
+  assert(tipShown, '标签 chip 普通 hover 应出说明层（预览让位后说明回来）')
+  const chipBox = await chip.boundingBox()
+  assert(chipBox, '前置：标签 chip 要有几何')
+  await page.keyboard.down(MOD)
+  // 指针已在 chip 上：按下修饰键后动一下，走「同一锚点的显式升级」这条路
+  await page.mouse.move(chipBox.x + 4, chipBox.y + chipBox.height / 2)
+  await page.waitForSelector(`.surface.block-peek .blk[data-block-id="${setup.tag}"]`, { timeout: 1200 })
+  assert((await peekCount()) === 1, '⌘/Ctrl + hover 标签 chip 应预览标签页')
+  await page.keyboard.up(MOD)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  assert((await peekCount()) === 0, '标签预览 Esc 收起')
+
+  await ctx.close()
+  return '停住 600ms 才开、移动重排、⌘/Ctrl 立即、标签 chip 不隐式弹但显式可预览'
+})
+
+/**
  * T440 块链接悬浮预览 S2（Shift 反链镜）：同一浮面、两个持久身体，Shift 原地换面。
  *
  * 钉：① 按住 Shift 再 hover ⇒ 直接就是反链镜（块面从未装载、不先闪块镜），

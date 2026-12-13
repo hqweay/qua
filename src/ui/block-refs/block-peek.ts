@@ -8,12 +8,18 @@
  * 块 = `BlockPane`（真 `EditableBlock`），反链 = 同一台 `MountArea` 的 refs 栏；
  * 切换只切 `hidden` + `reflow`，不 dispose/重建，撤销栈与选区不丢。
  *
- * 委托口径：`data-ref-to` 唯一判据（`peekTargetOf`），150ms 意图延迟、240ms 宽限，
- * 外部 pointerdown/滚动/打字取消，取消后等下一次 `pointermove` 重新武装；
- * `Shift` 状态由 `shiftHeld` 独立采样（keydown/keyup/blur 不是只读 mouseover），
- * 打开（与换目标）时读它定面。进反链是单向的：按下 Shift 就地换过去，松开不切回
- * （回块面只发生在换目标时）。切 lens 有两道准入——焦点不在浮面内、也不在任何可编辑面/
- * 输入控件（否则会摘掉正在聚焦的元素、或把文本选择当成手势），不满足就等失焦再试。
+ * 委托口径：`data-ref-to` 唯一判据（`peekTargetOf`），但分两条意图通道：
+ *   · **隐式**：正文引用要**停住** 600ms 才开（指针移动超过几个像素就重排计时）；
+ *     扫读一行时连续 move 一路把计时推后，停住才到点。行尾归属 chip（`data-tag-id`）
+ *     不走隐式——它是每行都有的归属标记，不是「去读的内容」。
+ *   · **显式**：按住 ⌘/Ctrl 指向任何引用（含归属 chip）立即开，不等待；
+ *     悬停后按下修饰键也同样立即开。
+ * `Shift` 另管一面（反链），由 `shiftHeld` 独立采样（keydown/keyup/blur 不是只读
+ * mouseover），打开（与换目标）时读它定面。进反链是单向的：按下 Shift 就地换过去，
+ * 松开不切回（回块面只发生在换目标时）。切 lens 有两道准入——焦点不在浮面内、
+ * 也不在任何可编辑面/输入控件（否则会摘掉正在聚焦的元素、或把文本选择当成手势），
+ * 不满足就等失焦再试。拖拽/划选（buttons !== 0）与控件命中区都不弹。
+ * 外部 pointerdown/滚动/打字取消，取消后等下一次 `pointermove` 重新武装。
  * pin（焦点进入/拖动）之后不跟随新链接、新目标，也不切 lens，只显式收。
  *
  * hover 打开零写入、零导航、零焦点变化；点进浮面之后才编辑，走与正文同一条
@@ -29,7 +35,13 @@ import { createPeekSurface } from './peek-surface.ts'
 import type { Constraint, Surface } from '../surface/types.ts'
 import type { BlockPane } from './block-pane.ts'
 import { peekPathText, peekTargetOf, type PeekTarget } from './peek-target.ts'
-import { PEEK_HIDE_GRACE, PEEK_SHOW_DELAY } from './peek-intent.ts'
+import {
+  PEEK_DWELL_SLOP,
+  PEEK_EXPLICIT_DELAY,
+  PEEK_HIDE_GRACE,
+  PEEK_REF_SHOW_DELAY,
+  peekModifierHeld,
+} from './peek-intent.ts'
 import type { RefsReadyOwner } from './refs-ready.ts'
 
 /** 浮面在看目标的哪一面：同一浮面、两个持久身体，Shift 原地换 */
@@ -113,8 +125,15 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   let surface: Surface | null = null
   /** 当前显示的目标（空串＝没开） */
   let openId = ''
-  /** 待开的目标（PEEK_SHOW_DELAY 内在等） */
+  /** 待开的目标（停住计时中） */
   let pendingId = ''
+  /** 待开目标的上下文行（重排计时时原样带回） */
+  let pendingContext = ''
+  /** 指针此刻落在一个可预览的引用上（含归属 chip）；控件/空白为 null */
+  let pointerHit: PeekTarget | null = null
+  /** 停住计时的原点：指针最后一次移动的位置 */
+  let dwellX = 0
+  let dwellY = 0
   /** 正在看哪一面 */
   let lens: Lens = 'block'
   /** 反链面（第一次进入反链镜才建，之后持久） */
@@ -134,7 +153,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   /** 取消后下一次 pointermove 才重新武装：防点击后指针还停在原地、浮面立刻复弹 */
   let armed = true
   /**
-   * Shift 的物理状态独立采样：mouseover 读不到「150ms 延迟内才按下」那一刻，
+   * Shift 的物理状态独立采样：mouseover 读不到「停住计时期间才按下」那一刻，
    * keydown/keyup（忽略 repeat）更新，窗口失焦复位；打开与切 lens 都读它。
    */
   let shiftHeld = false
@@ -372,6 +391,8 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     if (!restored && wasFocusInside) deps.focusMain()
     openId = ''
     pendingId = ''
+    pendingContext = ''
+    pointerHit = null
     lens = 'block'
     pinned = false
     movedAt = null
@@ -396,7 +417,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     return shiftHeld ? 'refs' : 'block'
   }
 
-  /** 150ms 到点后的正式开面（或已开着时换目标走同一条） */
+  /** 停住到点（或显式修饰键）后的正式开面；已开着时换目标走同一条 */
   const openFor = (id: string, context: string): void => {
     if (disposed || pinned) return
     const want = wantedLens(id)
@@ -460,11 +481,21 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     hideTimer = 0
   }
 
+  /** 只取消「待开」：锚点与已开的面不动（指针在同一块里穿梭、或浮面开着时要用） */
+  const clearShow = (): void => {
+    clearTimeout(showTimer)
+    showTimer = 0
+    pendingId = ''
+    pendingContext = ''
+  }
+
   /** 取消「待开」并（未 pin 时）收浮面；hover 锚点一并清掉，等下一次 move 重新认 */
   const cancelHover = (dismissOpen: boolean): void => {
     clearTimers()
     pendingId = ''
+    pendingContext = ''
     hoverEl = null
+    pointerHit = null
     if (dismissOpen && surface && !pinned) surface.dismiss()
   }
 
@@ -478,17 +509,41 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   /** 触摸设备没有 hover 就不武装（tap ＝ 打开，语义不硬套） */
   const noHoverMedia = window.matchMedia?.('(hover: none)').matches ?? false
 
-  const onHover = (hit: PeekTarget): void => {
+  const armShow = (id: string, context: string, delay: number, x: number, y: number): void => {
+    clearTimeout(showTimer)
+    pendingId = id
+    pendingContext = context
+    dwellX = x
+    dwellY = y
+    showTimer = window.setTimeout(() => {
+      showTimer = 0
+      pendingId = ''
+      pendingContext = ''
+      openFor(id, context)
+    }, delay)
+  }
+
+  /**
+   * 指针此刻落在一个引用上（含归属 chip）；控件/空白传 null。
+   *
+   * 「指针在哪」与「预览锚在哪」是两件事：hover 一个归属 chip（普通 hover 不弹）
+   * 也要记下指针位置，按下 ⌘ 才能立即预览它；而浮面开着时对照组件的指针移动
+   * 不能把锚点摘掉（否则 constraints 空集会把面当场收掉）。
+   */
+  const setPointerHit = (hit: PeekTarget | null): void => {
+    pointerHit = hit
+    if (!hit) {
+      clearShow()
+      if (!surface && !pinned) hoverEl = null
+    }
+  }
+
+  const startHover = (hit: PeekTarget, explicit: boolean, x: number, y: number): void => {
     if (disposed || pinned || !armed) return
     if (pointerKind === 'touch' || noHoverMedia) return
     if (hit.el === suppressedEl) return
     clearTimeout(hideTimer)
     hideTimer = 0
-    // 同一锚点内的子元素穿梭：不重排 show timer、不触发 hide（否则在引用内部移动永远差 150ms）
-    if (hit.el === hoverEl) {
-      if (surface) surface.holders.set('chip', 'pointer')
-      return
-    }
     hoverEl = hit.el
     suppressedEl = null
     if (surface) {
@@ -504,44 +559,70 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       switchTarget(hit.id, hit.context, shiftHeld ? 'refs' : 'block')
       return
     }
-    pendingId = hit.id
-    clearTimeout(showTimer)
-    const id = hit.id
-    const context = hit.context
-    showTimer = window.setTimeout(() => {
-      showTimer = 0
-      pendingId = ''
-      openFor(id, context)
-    }, PEEK_SHOW_DELAY)
+    armShow(hit.id, hit.context, explicit ? PEEK_EXPLICIT_DELAY : PEEK_REF_SHOW_DELAY, x, y)
+  }
+
+  /**
+   * 指针落在一个引用上的统一决策：归属 chip 只走显式通道（普通 hover 不弹），
+   * 控件/空白由 `setPointerHit(null)` 先一步拦掉。`mouseover` 与 `pointermove`
+   * 的补认共用这一份，免得两条路各判一次、迟早漂移。
+   */
+  const considerTarget = (hit: PeekTarget, e: MouseEvent | PointerEvent): void => {
+    if (pinned) return
+    const explicit = peekModifierHeld(e)
+    const same = hit.el === pointerHit?.el
+    if (!same) clearShow()
+    setPointerHit(hit)
+    if (e.buttons !== 0) return
+    // 归属 chip 的普通 hover 只记指针位置，不弹、也不移动已开面的锚点
+    if (!explicit && hit.ownership) return
+    if (same) {
+      if (surface) surface.holders.set('chip', 'pointer')
+      return
+    }
+    startHover(hit, explicit, e.clientX, e.clientY)
   }
 
   const onOver = (e: MouseEvent): void => {
     shiftHeld = e.shiftKey
     if (surface?.el.contains(e.target as Node)) return
-    const hit = peekTargetOf(e.target instanceof Element ? e.target : null)
-    if (hit) onHover(hit)
+    const hit = peekTargetOf(e.target instanceof Element ? e.target : null, { allowOwnership: true })
+    if (!hit) {
+      setPointerHit(null)
+      return
+    }
+    considerTarget(hit, e)
   }
 
   const onOut = (e: MouseEvent): void => {
     if (pinned) return
-    const hit = peekTargetOf(e.target instanceof Element ? e.target : null)
+    // 离开判定要从控件内部也能找回它所在的引用；打开时控件仍然赢（见 peekTargetOf）
+    const hit = peekTargetOf(e.target instanceof Element ? e.target : null, {
+      allowOwnership: true,
+      allowControl: true,
+    })
     if (!hit) return
     const next = e.relatedTarget
     if (next instanceof Node && (hit.el.contains(next) || surface?.el.contains(next))) return
     if (hit.el === suppressedEl) suppressedEl = null
+    if (hit.el === pointerHit?.el) pointerHit = null
     if (hit.el !== hoverEl) return
     hoverEl = null
     if (!surface) {
-      clearTimeout(showTimer)
-      showTimer = 0
-      pendingId = ''
+      clearShow()
       return
     }
     clearTimeout(hideTimer)
     hideTimer = window.setTimeout(releaseChip, PEEK_HIDE_GRACE)
   }
 
-  /** pointermove 只做三件事：记指针种类与 Shift、取消后重新武装、顺带补认停在同一链接上的那一次 */
+  /**
+   * pointermove 只做三件事：记指针种类与 Shift、取消后重新武装、重排停住计时。
+   *
+   * **停住判定**：计时从「最后一次移动」起算——指针在锚点内移动超过
+   * `PEEK_DWELL_SLOP` 就整段重来。扫过一行时每个 mouseover 都排了计时，
+   * 但连续 move 一路把它推后；停下来不再产生 move，计时才到点。
+   */
   const onMove = (e: PointerEvent): void => {
     pointerKind = e.pointerType || 'mouse'
     shiftHeld = e.shiftKey
@@ -551,10 +632,55 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       return
     }
     armed = true
-    if (pinned || surface?.el.contains(e.target as Node)) return
-    if (surface || pendingId) return
-    const hit = peekTargetOf(e.target instanceof Element ? e.target : null)
-    if (hit && hit.el !== hoverEl) onHover(hit)
+    if (surface?.el.contains(e.target as Node)) return
+    if (e.buttons !== 0) {
+      // 拖拽/划选：手上有动作，不武装、不待开
+      if (pendingId) clearShow()
+      return
+    }
+    if (pinned || surface) return
+    if (pendingId) {
+      const dx = e.clientX - dwellX
+      const dy = e.clientY - dwellY
+      if (dx * dx + dy * dy <= PEEK_DWELL_SLOP * PEEK_DWELL_SLOP) return
+      dwellX = e.clientX
+      dwellY = e.clientY
+      if (peekModifierHeld(e)) {
+        const id = pendingId
+        const context = pendingContext
+        clearShow()
+        openFor(id, context)
+      } else {
+        armShow(pendingId, pendingContext, PEEK_REF_SHOW_DELAY, e.clientX, e.clientY)
+      }
+      return
+    }
+    // 补认：指针本来就在引用上（监听前已停住 / 从控件回来没有 mouseover）
+    const hit = peekTargetOf(e.target instanceof Element ? e.target : null, { allowOwnership: true })
+    if (!hit) {
+      if (pointerHit) setPointerHit(null)
+      return
+    }
+    if (hit.el === pointerHit?.el) {
+      // 没有待开、也没有浮面（上面两支已排除）：上一次 startHover 可能被 `armed=false`
+      // 拒掉——关面后指针底下换出了新节点，浏览器合成一次 mouseover，但真正能开面的是
+      // 这一次 pointermove。现在已重新武装，按同一判据补排。
+      if (peekModifierHeld(e)) {
+        // 显式意图：停在这枚引用上按下修饰键，不必等 mouseover，当场兑现。
+        // 归属 chip 的普通 hover 没有待开计时，走的就是这一支。
+        if (hit.el !== suppressedEl) {
+          clearTimeout(hideTimer)
+          hideTimer = 0
+          suppressedEl = null
+          hoverEl = hit.el
+          openFor(hit.id, hit.context)
+        }
+      } else if (!hit.ownership) {
+        startHover(hit, false, e.clientX, e.clientY)
+      }
+      return
+    }
+    considerTarget(hit, e)
   }
 
   /** 只对外部动作取消：浮面内的按下/滚动是编辑与内容自己滚，不收 */
@@ -591,18 +717,13 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     if (e.key === 'Shift' && !e.repeat) {
       shiftHeld = true
       trySwitchLens('refs', true)
-      // 还没浮面但指针正停在某枚锚点上（④当前根无 Shift 时被拒开的那种）：按下 Shift 直接排开面
+      // 还没浮面但指针正停在某枚锚点上（当前根普通 hover 被拒开的那种）：按下 Shift 排开反链面。
+      // 仍走停住计时：Shift 是文本修饰键，按下不等于「现在就要看」。
       if (!surface && !showTimer && hoverEl && !pinned && armed) {
         const hit = peekTargetOf(hoverEl)
         if (hit) {
-          pendingId = hit.id
-          const id = hit.id
-          const context = hit.context
-          showTimer = window.setTimeout(() => {
-            showTimer = 0
-            pendingId = ''
-            openFor(id, context)
-          }, PEEK_SHOW_DELAY)
+          const r = hoverEl.getBoundingClientRect()
+          armShow(hit.id, hit.context, PEEK_REF_SHOW_DELAY, r.left + r.width / 2, r.top + r.height / 2)
         }
       }
       return
@@ -661,6 +782,8 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
   const close = (): void => {
     clearTimers()
     pendingId = ''
+    pendingContext = ''
+    pointerHit = null
     hoverEl = null
     surface?.dismiss()
   }

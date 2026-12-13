@@ -12,6 +12,7 @@
  * ⚠️ 不与浮层系统（layers）混用：说明是被动出现的最低交互层，Esc 归菜单管。
  */
 import { placeNear } from '../../view/place.ts'
+import { peekModifierHeld } from '../block-refs/peek-intent.ts'
 import { peekTargetOf } from '../block-refs/peek-target.ts'
 
 /** 悬停意图延迟：太快会把「路过」读成「要看」，太慢像没反应 */
@@ -90,10 +91,12 @@ function leaving(to: Element | null): boolean {
 }
 
 export function installTooltips(): () => void {
-  const over = (e: Event) => {
+  const over = (e: MouseEvent) => {
     const t = e.target instanceof Element ? e.target.closest('[data-tip]') : null
-    // 块链接的鼠标 hover 是预览，不是说明：预览在场时不再叠一层 tip（focusin 分支照旧，键盘用户仍能读到说明）
-    if (t && peekTargetOf(t)) hide()
+    // 块链接的鼠标 hover 是预览，不是说明：预览在场时不再叠一层 tip（focusin 分支照旧，键盘用户仍能读到说明）。
+    // 行尾标签 chip 的普通 hover 不弹大窗 ⇒ 它的说明照常出现；按住 ⌘/Ctrl 走显式预览时再让位。
+    const explicit = peekModifierHeld(e)
+    if (t && peekTargetOf(t, { allowOwnership: explicit })) hide()
     else if (t) schedule(t, SHOW_DELAY)
     else hide()
   }
@@ -112,6 +115,11 @@ export function installTooltips(): () => void {
   // 任何滚动（含内层滚动容器）都收掉：锚点已经移位，说明会指错地方
   const onScroll = () => hide()
   const onDown = () => hide()
+  // 按住 ⌘/Ctrl 把当前悬停的引用升级成显式预览：说明层先退，避免两层叠在一起
+  const onKey = (e: KeyboardEvent) => {
+    if (!peekModifierHeld(e) || !shownFor) return
+    if (peekTargetOf(shownFor, { allowOwnership: true })) hide()
+  }
 
   document.addEventListener('mouseover', over)
   document.addEventListener('mouseout', out)
@@ -119,6 +127,7 @@ export function installTooltips(): () => void {
   document.addEventListener('focusout', blur)
   document.addEventListener('scroll', onScroll, { capture: true, passive: true })
   document.addEventListener('pointerdown', onDown, { capture: true })
+  document.addEventListener('keydown', onKey, { capture: true })
   return () => {
     document.removeEventListener('mouseover', over)
     document.removeEventListener('mouseout', out)
@@ -126,6 +135,7 @@ export function installTooltips(): () => void {
     document.removeEventListener('focusout', blur)
     document.removeEventListener('scroll', onScroll, { capture: true })
     document.removeEventListener('pointerdown', onDown, { capture: true })
+    document.removeEventListener('keydown', onKey, { capture: true })
     hide()
   }
 }
