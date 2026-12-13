@@ -79,6 +79,27 @@ test('store.apply 把 structuralOf 的结果带给订阅者；打字路径 false
   assert.equal(seen.structural.at(-1), true, 'tx.remove ＝ 结构变化')
 })
 
+test('store.apply 的 reacted：同一笔事务里事件引擎写过 ⇒ 订阅者收到 true，纯用户的写是 false', () => {
+  const root = b('p', '', [b('c1', '一')])
+  const store = new BlockStore([root])
+  const kb = new MemoryKb(store, { now: () => 1000 })
+  const seen: (boolean | undefined)[] = []
+  store.subscribe((_s, _ids, _structural, _relations, reacted) => seen.push(reacted))
+  let fire = false
+  kb.setReactor(({ tx }) => {
+    if (!fire) return { ran: 0 }
+    tx.insert(mkBlock('规则插入'), 'p', 1)
+    return { ran: 1 }
+  })
+
+  kb.tx((tx) => tx.patch('c1', (x) => writeBlockContent(x, textRuns('一二'))))
+  assert.equal(seen.at(-1), false, '没有反应写过 ⇒ 发起写的编辑器可以按 source 跳过自己的重画')
+
+  fire = true
+  kb.tx((tx) => tx.patch('c1', (x) => writeBlockContent(x, textRuns('一二三'))))
+  assert.equal(seen.at(-1), true, '反应写过 ⇒ 单凭 source 跳过就会把规则写的块漏在屏幕外')
+})
+
 test('structureRevision 只随结构/存在推进——内容写入不推（行投影缓存的失效键）', () => {
   const root = b('p', '', [b('c1', '一')])
   const store = new BlockStore([root])

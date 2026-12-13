@@ -105,6 +105,10 @@ function relationDeltaOf(
  * 「删引用后角标停在旧数字」反复出现的形状。事务出口已经知道改前/改后两张边表，
  * 就在这里一次算清：`reset` 表示整张关系表被重建（schema/标签类/anno 成员变化），
  * 所有缓存的全库计数都可能过期；否则 `targets` 是精确集合。
+ *
+ * 第五参（`reacted`）＝ 这一笔事务里**事件引擎跑过规则**。规则与用户的写共用同一个
+ * tx（同一批 op、同一次撤销），但规则写出的块不是发起者画过的；只按 `source`
+ * 判「自己发起 ⇒ 屏幕已画好」会把那部分漏在屏幕外。
  */
 export interface RelationDelta {
   /** 入向引用计数变了的目标（`reset` 时为空 —— 所有目标都该重取） */
@@ -118,6 +122,7 @@ export type StoreSubscriber = (
   ids?: readonly string[],
   structural?: boolean,
   relations?: RelationDelta,
+  reacted?: boolean,
 ) => void
 
 /**
@@ -377,9 +382,15 @@ export class BlockStore {
    * 自己宣布 ⇒ 索引会被无谓作废、订阅者会被通知两次（真踩过：打字每键两次全视图重载）。
    * 唯一的例外是 `markRefsSettled`（装载穷尽也是 store 的事实，同一出口、单块定点）。
    */
-  private notify(source?: unknown, ids?: readonly string[], structural?: boolean, relations?: RelationDelta): void {
+  private notify(
+    source?: unknown,
+    ids?: readonly string[],
+    structural?: boolean,
+    relations?: RelationDelta,
+    reacted?: boolean,
+  ): void {
     this.probe.notifyCount++
-    for (const fn of this.subs) fn(source, ids, structural, relations)
+    for (const fn of this.subs) fn(source, ids, structural, relations, reacted)
   }
 
   /**
@@ -455,7 +466,7 @@ export class BlockStore {
     for (const [norm, id] of this.aliasFacts) if (id !== null && changed.has(id)) this.aliasFacts.delete(norm)
   }
 
-  apply(ops: readonly Op[], source?: unknown): void {
+  apply(ops: readonly Op[], source?: unknown, opts: { reacted?: boolean } = {}): void {
     if (ops.length > 0) this.revision++
     const structural = structuralOf(ops)
     if (structural) this.structureRevision++
@@ -475,7 +486,7 @@ export class BlockStore {
     const ids = [...new Set(changesOf(ops).map((c) => c.id))]
     this.syncAliasFacts(ops)
     this.syncCatalogJournals(ids, ops)
-    this.notify(source, ids, structural, relations)
+    this.notify(source, ids, structural, relations, opts.reacted === true)
   }
 
   /** 索引（**懒重建**）。任何改动之后第一次访问会重算一次，之后所有查询共用。 */

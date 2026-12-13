@@ -1068,14 +1068,20 @@ export class BlockEditor {
     this.offStore =
       o.autoReload === false
         ? () => {}
-        : this.store.subscribe((source?: unknown, ids?: readonly string[], structural?: boolean, relations?: RelationDelta) => {
+        : this.store.subscribe((source?: unknown, ids?: readonly string[], structural?: boolean, relations?: RelationDelta, reacted?: boolean) => {
             /**
              * **引用目标的角标与反链读数**：事务出口已经算好了改前/改后差异。
              * 这一条必须先于「自己的编辑」早退——发起者同样需要重画目标行。
              */
             if (relations) this.applyRelationDelta(relations)
-            // 发起编辑的视图自己已经渲染过；其他视图按 root id 从 store 重取（共享对象，不拷贝块数据）
-            if (isOwnEdit(source, this)) return
+            /**
+             * 发起编辑的视图自己已经渲染过；其他视图按 root id 从 store 重取（共享对象，不拷贝块数据）。
+             *
+             * 例外是**自动化反应**：规则与用户的写共用一笔事务，但规则写出的块／格子
+             * 不是发起者画过的（例如挂标签触发「在目标下插模板」）。按 source 早退会让
+             * 那些块停在模型里、屏幕上看不见，直到下一次重开。`reacted` 说的就是这件事。
+             */
+            if (isOwnEdit(source, this) && reacted !== true) return
             /**
              * **结构变化走保留锚点的整页重画**（见 `reloadStructural`）：树变了，行集合
              * 本身变了，「按 id 换几行」挂不上新行。它必须当场传播——别的露面停在旧形状

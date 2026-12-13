@@ -95,7 +95,7 @@ export class MemoryKb implements KbClient {
    * ⚠️ reactor **不许抛**：它在用户写的事务里，抛出会整笔回滚用户的输入。
    *    引擎自己兜住每条规则的失败（预检＋捕获）。
    */
-  private reactor: ((ctx: { tx: Tx; initial: readonly TouchedBlock[] }) => void) | null = null
+  private reactor: ((ctx: { tx: Tx; initial: readonly TouchedBlock[] }) => { ran?: number; failed?: number } | void) | null = null
   /**
    * `{asset}` 谓词的读面（资产 hash → 身体能力）。资产表不在块森林里，core 不能自己读，
    * 由装配层注入；缺省＝不知道（条件不命中，不冒充「不是书」）。
@@ -110,7 +110,7 @@ export class MemoryKb implements KbClient {
     this.now = opts.now ?? (() => Date.now())
   }
 
-  setReactor(fn: ((ctx: { tx: Tx; initial: readonly TouchedBlock[] }) => void) | null): void {
+  setReactor(fn: ((ctx: { tx: Tx; initial: readonly TouchedBlock[] }) => { ran?: number; failed?: number } | void) | null): void {
     this.reactor = fn
   }
 
@@ -486,6 +486,8 @@ export class MemoryKb implements KbClient {
      * 只覆盖动过的块，成本与库体量无关；出口 `store.apply(ops)` 仍按 op 重建索引。
      */
     const parentOverride = new Map<string, string | null>()
+    /** 本笔里事件引擎有没有跑过规则（有 ⇒ 写入不全由调用方画过，见 `store.apply`） */
+    let reacted = false
     try {
       const result = fn(this.makeTx(touched, rollback, parentOverride))
       /**
@@ -496,7 +498,9 @@ export class MemoryKb implements KbClient {
        */
       if (this.reactor) {
         const initial = [...touched.values()]
-        this.reactor({ tx: this.makeTx(touched, rollback, parentOverride), initial })
+        const r = this.reactor({ tx: this.makeTx(touched, rollback, parentOverride), initial })
+        // 失败的那条规则也可能已经写了前几步 ⇒ 同样按「有反应写」重画，不赌零写入。
+        reacted = r !== undefined && ((r.ran ?? 0) > 0 || (r.failed ?? 0) > 0)
       }
       /**
        * **op 只在出口产生**：`diffTouched` 只比动过的块，成本与库体量无关。
@@ -521,7 +525,11 @@ export class MemoryKb implements KbClient {
        * 而成功的这一批 op 说清了「变了哪几格」，所以索引只修补、不作废。
        * 调用方（编辑器／命令）**不得**再自己宣布（那会让这次修补白做）。
        */
-      this.store.apply(ops, opts.source)
+      /**
+       * `reacted` 不是诊断：引擎用**同一个 tx** 写，发起写的编辑器据此知道
+       * 「这批 op 里有我没画过的格子」——否则它会按 source 跳过自己的重画。
+       */
+      this.store.apply(ops, opts.source, { reacted })
       /**
        * **本笔新插入的子树入册**（`before === null` 就是本笔造的块）：它们已经在内存里、
        * children 就是构造时给的那份 ⇒ `needsDoc` 对它们的答案必须是「不用补」。
