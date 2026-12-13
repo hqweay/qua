@@ -33,9 +33,11 @@ import { STEP_COMMANDS } from '../../core/automation/run.ts'
 import { mentionsContentAtoms } from '../../core/automation/automation.ts'
 import {
   TEXT_TEMPLATE_TOKENS,
+  renderTextTemplate,
   textTemplateIssue,
   type TextTemplateIssue,
 } from '../../core/automation/text-template.ts'
+import { intlLocale } from '../../core/infra/locale.ts'
 import { renderIcon, type IconName } from '../../view/icons.ts'
 import { calcAvailable, canonicalAutomation, foldAccepts, followsRefs, isDirectOnly, readAutomation, sourceKindOf, valueExprOf, withBranchWhen, type ValueExpr } from '../../core/automation/automation.ts'
 import { topUpOf, triggerQueryFromWhen, withUp } from '../../core/automation/trigger-query.ts'
@@ -1294,72 +1296,141 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   }
 
   /**
-   * 文本动作的输入：一个单行框 + 四枚令牌 chip + 就地错误。
-   * 令牌点一下插到输入框光标处；`now`／`today` 的 `:写法` 由用户直接补。
+   * 文本动作的编辑面：**贴着值格开的浮层**，不是甩到身体底部的行内输入。
+   *
+   * 结构回答三件事：写什么（单行框）、怎么写得快（令牌 chip ＋ 完整时间戳示例）、
+   * 写出来是什么（用示例输入渲染一行预览）。格式说明不再藏在悬停里——
+   * `{{now}}` 默认只到分钟，完整时间戳就在旁边一枚可点的令牌。
    */
-  const openTemplateInput = (step: AutomationStep): void => {
-    const wrap = document.createElement('div')
-    wrap.className = 'blk-auto-inline blk-auto-inline--template'
-    const input = document.createElement('input')
-    input.type = 'text'
-    input.spellcheck = false
-    input.autocomplete = 'off'
-    input.value = typeof step.args.text === 'string' ? step.args.text : ''
-    input.placeholder = t('ui.automation.insertTextPlaceholder')
-    input.setAttribute('aria-label', t('ui.automation.insertTextPlaceholder'))
-    const tokens = document.createElement('div')
-    tokens.className = 'blk-auto-tokens'
-    for (const token of TEXT_TEMPLATE_TOKENS) {
-      tokens.appendChild(
-        chip(token, 'is-arg', () => {
-          const at = input.selectionStart ?? input.value.length
-          const end = input.selectionEnd ?? at
-          input.value = input.value.slice(0, at) + token + input.value.slice(end)
-          input.setSelectionRange(at + token.length, at + token.length)
-          input.focus()
-          paint()
-        }, t('ui.automation.insertTextTokenHint')),
-      )
-    }
-    const note = document.createElement('span')
-    note.className = 'blk-auto-note'
-    note.setAttribute('aria-live', 'polite')
-    const paint = (): void => {
-      const issue = textTemplateIssue(input.value)
-      if (!issue) {
+  const openTemplateInput = (step: AutomationStep, anchorEl: HTMLElement): void => {
+    deps.openAnchoredPopover(anchorEl, (host, close) => {
+      const wrap = document.createElement('div')
+      wrap.className = 'blk-auto-template'
+      const input = document.createElement('input')
+      input.type = 'text'
+      input.spellcheck = false
+      input.autocomplete = 'off'
+      input.value = typeof step.args.text === 'string' ? step.args.text : ''
+      input.placeholder = t('ui.automation.insertTextPlaceholder')
+      input.setAttribute('aria-label', t('ui.automation.insertTextPlaceholder'))
+
+      const hint = document.createElement('p')
+      hint.className = 'blk-auto-template-hint'
+      hint.textContent = t('ui.automation.insertTextFormatHint')
+
+      const fullStamp = '{{now:yyyy-MM-dd HH:mm}}'
+      const tokens = document.createElement('div')
+      tokens.className = 'blk-auto-tokens'
+      const note = document.createElement('p')
+      note.className = 'blk-auto-note'
+      note.setAttribute('aria-live', 'polite')
+      const preview = document.createElement('p')
+      preview.className = 'blk-auto-template-preview'
+      preview.setAttribute('aria-live', 'polite')
+      const footer = document.createElement('div')
+      footer.className = 'blk-auto-template-footer'
+      const keys = document.createElement('span')
+      keys.className = 'blk-auto-template-keys'
+      keys.textContent = t('ui.automation.insertTextKeysHint')
+      const done = document.createElement('button')
+      done.type = 'button'
+      done.className = 'ui-btn'
+      done.textContent = t('ui.automation.insertTextDone')
+      footer.append(keys, done)
+
+      const insertToken = (token: string): void => {
+        const at = input.selectionStart ?? input.value.length
+        const end = input.selectionEnd ?? at
+        input.value = input.value.slice(0, at) + token + input.value.slice(end)
+        input.setSelectionRange(at + token.length, at + token.length)
+        input.focus()
+        paint()
+      }
+      for (const token of [...TEXT_TEMPLATE_TOKENS, fullStamp]) {
+        tokens.appendChild(
+          chip(
+            token,
+            'is-arg',
+            () => insertToken(token),
+            token === fullStamp ? t('ui.automation.insertTextFullStampHint') : t('ui.automation.insertTextTokenHint'),
+          ),
+        )
+      }
+
+      const paint = (): void => {
+        const issue = textTemplateIssue(input.value)
+        if (issue) {
+          note.hidden = false
+          note.dataset.bad = '1'
+          note.textContent = templateIssueText(issue)
+          preview.hidden = true
+          done.disabled = true
+          return
+        }
+        note.hidden = true
         note.textContent = ''
         delete note.dataset.bad
-        return
+        done.disabled = false
+        if (input.value === '') {
+          preview.hidden = true
+          return
+        }
+        try {
+          const sample = renderTextTemplate(input.value, {
+            nowMs: Date.now(),
+            selectionText: t('ui.automation.insertTextSampleSelection'),
+            clipboardText: t('ui.automation.insertTextSampleClipboard'),
+            locale: intlLocale(),
+          })
+          preview.textContent = `${t('ui.automation.insertTextPreview')}${sample}`
+          preview.hidden = false
+        } catch {
+          note.hidden = false
+          note.dataset.bad = '1'
+          note.textContent = t('ui.automation.insertTextEmpty')
+          preview.hidden = true
+          done.disabled = true
+        }
       }
-      note.dataset.bad = '1'
-      note.textContent = templateIssueText(issue)
-    }
-    const commit = (): void => {
-      if (textTemplateIssue(input.value)) return
-      withStep(step, (args) => ({ ...args, text: input.value }))
-      wrap.remove()
-    }
-    input.addEventListener('input', paint)
-    input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.stopPropagation()
-        commit()
-      } else if (e.key === 'Escape') {
-        e.stopPropagation()
-        wrap.remove()
+
+      const commit = (): void => {
+        if (textTemplateIssue(input.value)) return
+        // 先关浮层再写：写回会重画定义身体，锚点元素会被换掉
+        close()
+        withStep(step, (args) => ({ ...args, text: input.value }))
       }
+      input.addEventListener('input', paint)
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          e.stopPropagation()
+          commit()
+        } else if (e.key === 'Escape') {
+          e.stopPropagation()
+          close()
+        }
+      })
+      done.addEventListener('click', commit)
+
+      wrap.append(input, hint, tokens, note, preview, footer)
+      host.appendChild(wrap)
+      paint()
+      requestAnimationFrame(() => {
+        if (!input.isConnected) return
+        input.focus()
+        const at = input.value.length
+        input.setSelectionRange(at, at)
+      })
     })
-    wrap.append(input, tokens, note)
-    showInline(wrap)
-    paint()
-    const at = input.value.length
-    input.setSelectionRange(at, at)
   }
 
-  /** 文本动作的展示格：点击打开模板输入（令牌 chip 不占步骤行的常驻宽度） */
+  /** 文本动作的展示格：点击贴着这一格打开模板浮层（不在身体底部铺输入） */
   const templateCell = (step: AutomationStep): HTMLElement => {
     const cur = typeof step.args.text === 'string' ? step.args.text : ''
-    const cell = argCell('text', cur, t('ui.automation.insertTextPlaceholder'), () => openTemplateInput(step))
+    let cell: HTMLElement | null = null
+    cell = argCell('text', cur, t('ui.automation.insertTextPlaceholder'), () => {
+      if (cell) openTemplateInput(step, cell)
+    })
     cell.dataset.tip = t('ui.automation.insertTextHint')
     return cell
   }

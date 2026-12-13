@@ -4832,23 +4832,45 @@ button.blk-auto-chip {
   color: var(--ui-text-secondary);
   min-width: 0;
 }
-/* 模板输入：输入框、令牌 chip、错误各占一行；窄容器里令牌先折行，输入框保底 */
-.blk-auto-inline--template {
-  flex-wrap: wrap;
+/* 文本模板浮层：贴值格开；输入 → 格式提示/令牌 → 错误 → 示例 → 完成 */
+.blk-auto-template {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+  width: min(34rem, 88vw);
 }
-.blk-auto-inline--template input {
-  flex: 1 1 12rem;
+.blk-auto-template input {
+  font: inherit;
+  font-size: var(--ui-fs-sm);
+  padding: var(--ui-gap-1) var(--ui-gap-2);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  width: 100%;
+  min-width: 0;
 }
 .blk-auto-tokens {
   display: flex;
   flex-wrap: wrap;
   gap: var(--ui-gap-1);
 }
-.blk-auto-inline--template .blk-auto-note {
-  flex-basis: 100%;
+.blk-auto-template-hint,
+.blk-auto-template-keys,
+.blk-auto-template-preview {
+  margin: 0;
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
 }
-.blk-auto-inline--template .blk-auto-note:empty {
-  display: none;
+.blk-auto-template-preview {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.blk-auto-template-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-gap-2);
 }
 .blk-auto-note[data-bad='1'] {
   color: var(--ui-danger);
