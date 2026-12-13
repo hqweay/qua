@@ -3984,6 +3984,9 @@ export class BlockEditor {
     this.beginUndoEntry()
     const next = spliceRuns(content, s.aOff, s.aOff, text)
     this.commitContent(loc.block.id, next, 'insert', s.aOff + text.length)
+    // 这条路径 `preventDefault()` 掉原生 input，就没有 `input` 监听器替我们上报触发词；
+    // 贴着引用/标签原子敲 `@`／`#` 时浮层会永远不弹。补一次与普通打字同口径的上报。
+    this.triggers.emitTrigger(loc.block.id)
     return true
   }
 

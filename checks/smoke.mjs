@@ -47268,6 +47268,46 @@ await check('T495 公式粘贴走同一路由；数学块标题可写、公式�
   return '粘贴同一路由、标题可写而身体独立、源可写、气泡有数学式'
 })
 
+await check('T496 引用原子之后敲 `@`／`#` 仍实时弹候选（贴原子的插入路径也要上报触发词）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const ids = { page: 'T496-page', target: 'T496-target', tag: 'T496-tag', at: 'T496-at', hash: 'T496-hash' }
+  await page.evaluate((ids) => {
+    const at = Date.now()
+    const mk = (id, content, props, children = []) => ({ id, content, children, created: at, modified: at, ...(props ? { props } : {}) })
+    const ref = { id: 'T496-ref', t: 'ref', to: ids.target, label: '欢迎使用相' }
+    window.__qua.forceForest((forest) => {
+      forest.length = 0
+      forest.push(
+        mk(ids.page, [{ t: 'text', v: '触发探测页' }], { _aliases: ['触发探测页'], _lists: ['page'] }, [
+          mk(ids.at, [{ t: 'text', v: '哈哈哈' }, ref]),
+          mk(ids.hash, [{ t: 'text', v: '哈哈哈' }, { ...ref, id: 'T496-ref-2' }]),
+        ]),
+        mk(ids.target, [{ t: 'text', v: '欢迎使用相' }], { _aliases: ['欢迎使用相'] }),
+        mk(ids.tag, [{ t: 'text', v: '标签甲' }], { _aliases: ['标签甲'], _lists: ['tag'] }),
+      )
+    })
+  }, ids)
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), ids.page)
+  await page.waitForTimeout(500)
+
+  await page.evaluate((id) => window.__qua.focusBlock(id, 9999), ids.at)
+  await page.waitForTimeout(120)
+  await page.keyboard.type('@')
+  await page.waitForTimeout(260)
+  const atRows = await layerRows(page)
+  assert(atRows.some((r) => r.label.includes('欢迎使用相')), `引用之后敲 @ 应弹提及候选：${JSON.stringify(atRows)}`)
+  await page.keyboard.press('Escape')
+
+  await page.evaluate((id) => window.__qua.focusBlock(id, 9999), ids.hash)
+  await page.waitForTimeout(120)
+  await page.keyboard.type('#')
+  await page.waitForTimeout(260)
+  const hashRows = await layerRows(page)
+  assert(hashRows.some((r) => r.label.includes('标签甲')), `引用之后敲 # 应弹标签候选：${JSON.stringify(hashRows)}`)
+  await ctx.close()
+  return '@ 与 # 都在引用原子之后实时弹出'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 
