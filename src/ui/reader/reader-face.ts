@@ -36,8 +36,12 @@ export interface ReaderFaceDeps {
   citesOf: (blockId: string) => readonly CiteHit[]
   /** 选区 → 一条摘录（一笔事务、一条撤销）；成功 ⇒ `true` */
   onExcerpt: (blockId: string, text: string, locator: CiteLocator) => boolean
+  /** 选区 → 一条摘录＋批注子块并落焦点进子块（同上同一笔）；成功 ⇒ `true` */
+  onAnnotate: (blockId: string, text: string, locator: CiteLocator) => boolean
   /** 区域 → 一张资产摘录（先入库，再一笔事务建块）；成功 ⇒ `true` */
   onRegionExcerpt: (blockId: string, blob: Blob, locator: CiteLocator) => Promise<boolean>
+  /** 区域 → 一张资产摘录＋批注子块并落焦点进子块；成功 ⇒ `true` */
+  onRegionAnnotate: (blockId: string, blob: Blob, locator: CiteLocator) => Promise<boolean>
   /** 区域 → 一次性 OCR 文字（空串＝没识别出字）；宿主没有 OCR 时不画文字两行 */
   onRegionOcrText?: (blob: Blob) => Promise<string>
   /** 点中一条摘录高亮：装配层负责「右槽开它住的容器并落行」（阅读面不离场） */
@@ -374,12 +378,18 @@ export class ReaderFace {
       this.syncRegionTools()
       if (!hit) return
       this.pendingRegion = hit
-      // 按「动作」分两组：摘录（图／文两式）｜复制（图／文两式）——组间一条呼吸缝
+      // 按「动作」分两组：留进书（摘录／批注，图／文两式）｜带走（复制两式）——组间一道呼吸缝
       const rows: Row[] = [
         {
           id: 'reader/region-excerpt',
           label: t('ui.reader.excerptImage'),
           icon: 'lucide:image',
+          group: 'reader/excerpt',
+        },
+        {
+          id: 'reader/region-annotate-image',
+          label: t('ui.reader.annotateImage'),
+          icon: 'lucide:message-circle-plus',
           group: 'reader/excerpt',
         },
         {
@@ -391,10 +401,16 @@ export class ReaderFace {
       ]
       // 没有 OCR 的宿主不画这两行：不摆一个点了没反应的按钮
       if (this.deps.onRegionOcrText) {
-        rows.splice(1, 0, {
+        rows.splice(2, 0, {
           id: 'reader/region-excerpt-text',
           label: t('ui.reader.excerptText'),
           icon: 'lucide:quote',
+          group: 'reader/excerpt',
+        })
+        rows.splice(3, 0, {
+          id: 'reader/region-annotate-text',
+          label: t('ui.reader.annotateText'),
+          icon: 'lucide:message-circle-plus',
           group: 'reader/excerpt',
         })
         rows.push({
@@ -429,9 +445,10 @@ export class ReaderFace {
 
   /** 框选气泡一行：文字走一次性 OCR 后按去处分派；图两行只裁字节 */
   private pickRegionRow(id: string): void {
-    const ocrText = id === 'reader/region-excerpt-text' || id === 'reader/region-copy-text'
+    const annotateText = id === 'reader/region-annotate-text'
+    const ocrText = annotateText || id === 'reader/region-excerpt-text' || id === 'reader/region-copy-text'
     if (!ocrText && id !== 'reader/region-copy') {
-      this.takeRegion()
+      this.takeRegion(id === 'reader/region-annotate-image')
       return
     }
     const hit = this.pendingRegion
@@ -461,17 +478,22 @@ export class ReaderFace {
         return
       }
       // OCR 文字摘录＝普通文本摘录：与跨行划选同一条投影（一块一行）；locator 自带 source:'region'，框自然保留
+      if (annotateText) {
+        if (this.deps.onAnnotate(this.blockId, singleLineOf(text), hit.locator)) this.refreshCites()
+        return
+      }
       if (this.deps.onExcerpt(this.blockId, singleLineOf(text), hit.locator)) this.refreshCites()
     })
   }
 
   /** 框选已经裁好字节；这里只把它交给装配层（入库 + 一笔事务在那一侧） */
-  private takeRegion(): void {
+  private takeRegion(annotate = false): void {
     const hit = this.pendingRegion
     this.pendingRegion = null
     this.deps.layers.closeSelectionBar('reader')
     if (!hit) return
-    void this.deps.onRegionExcerpt(this.blockId, hit.blob, hit.locator).then((ok) => {
+    const create = annotate ? this.deps.onRegionAnnotate : this.deps.onRegionExcerpt
+    void create(this.blockId, hit.blob, hit.locator).then((ok) => {
       if (ok && !this.disposed) this.refreshCites()
     })
   }
@@ -601,10 +623,11 @@ export class ReaderFace {
     }, 400)
   }
 
-  /** 阅读面没有 mark 轴：一个选区只有「摘录」与「复制」两行 */
+  /** 阅读面没有 mark 轴：一个选区只有「摘录／批注」留进书与「复制」带走 */
   private selectionRows(): Row[] {
     return [
       { id: 'reader/excerpt', label: t('ui.reader.excerpt'), icon: 'lucide:quote', group: 'reader' },
+      { id: 'reader/annotate', label: t('ui.reader.annotate'), icon: 'lucide:message-circle-plus', group: 'reader' },
       { id: 'reader/copy', label: t('ui.reader.copy'), icon: 'lucide:copy', group: 'reader' },
     ]
   }
@@ -647,6 +670,14 @@ export class ReaderFace {
       // 跨行文本已由引擎折成一格空白：与粘贴多行的语义一致
       void navigator.clipboard.writeText(hit.text).catch(() => {})
       this.deps.layers.closeSelectionBar('reader')
+      return
+    }
+    if (id === 'reader/annotate') {
+      // 快照已在手：先清选区、再落焦点进右槽子块——PDF 选区与右槽编辑器同在父文档，
+      // 后清会把刚落进子块的光标一并抹掉（EPUB 在 iframe 里无此问题，也走同一序）。
+      this.engine?.clearSelection()
+      this.deps.layers.closeSelectionBar('reader')
+      if (this.deps.onAnnotate(this.blockId, hit.text, hit.locator)) this.refreshCites()
       return
     }
     if (id !== 'reader/excerpt') return

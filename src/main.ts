@@ -14,7 +14,7 @@ import './styles.css'
 // Vite 会随构建复制（桌面版仍走本地资源，不联网）。
 import 'katex/dist/katex.min.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { assetOf, authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, propKindOf, pruneGone, removableBySplice, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { assetOf, authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, propKindOf, pruneGone, removableBySplice, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
@@ -129,7 +129,7 @@ import { buildCopyHtml, tagPayloadFromHtml } from './view/editor/clipboard-flavo
 import type { ClipboardTagPayload } from './core/infra/clipboard-payload.ts'
 import { propValueIssue } from './app/commands/props.ts'
 import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode } from './core/index.ts'
-import { CITE_PROP, citeOf, type CiteLocator } from './core/relations/cite.ts'
+import { citeOf, type CiteLocator } from './core/relations/cite.ts'
 import { ASSET_PROP } from './core/model/model.ts'
 import { ASSET_TYPE, setBlockType } from './core/model/types.ts'
 import { joinWorkspace, seedDock, seedJournalMounts, seedSavedSearches, seedWorkspace } from './core/infra/seed.ts'
@@ -3177,7 +3177,9 @@ function readerFaceDeps(): ReaderFaceDeps {
       return out
     },
     onExcerpt: (id, text, locator) => createExcerpt(id, text, locator),
-    onRegionExcerpt: (id, blob, locator) => createRegionExcerpt(id, blob, locator),
+    onAnnotate: (id, text, locator) => annotateExcerpt(id, text, locator),
+    onRegionExcerpt: (id, blob, locator) => createRegionExcerpt(id, blob, locator, false),
+    onRegionAnnotate: (id, blob, locator) => createRegionExcerpt(id, blob, locator, true),
     onRegionOcrText: ocrManager ? (blob) => recognizeRegionText(blob) : undefined,
     onCiteActivate: (excerptId) => locateCiteInDock(excerptId),
     layers,
@@ -3191,14 +3193,36 @@ function readerFaceDeps(): ReaderFaceDeps {
  *
  * 一笔事务（`pageDeps.run` 记一条撤销）：跨行划选与区域 OCR 在面那一侧已折成一格空白。
  * 落点是书块 children 末尾（创建序）；不按书内位置做魔法插入——那是排序/视图的事。
+ * 批注是这同一笔的加项：摘录子树自带一个空子块，一次撤销连摘录带子块一起回去，
+ * 不留「撤了批注、摘录还在」的半批。
  */
-function createExcerpt(bookId: string, text: string, locator: CiteLocator): boolean {
+function insertExcerptBlock(bookId: string, excerpt: Block): boolean {
   const book = kb.get(bookId)
   if (!book) return false
-  const child = mkBlock(text, { props: { [CITE_PROP]: { block: bookId, locator } } })
-  pageDeps.run((tx) => tx.insert(child, bookId, book.children.length))
+  pageDeps.run((tx) => tx.insert(excerpt, bookId, book.children.length))
   // 插的是**新行**：逐行 repaint 对还没有 DOM 的块是 no-op，必须整屏重排
   refreshAfterExternalWrite()
+  return true
+}
+
+function createExcerpt(bookId: string, text: string, locator: CiteLocator): boolean {
+  const { excerpt } = mkExcerptBlock(bookId, locator, text)
+  return insertExcerptBlock(bookId, excerpt)
+}
+
+/**
+ * 批注的落点与点摘录高亮同一条通路：右槽开书卡、光标落进批注子块。
+ * 人不离阅读面（中栏继续读）；容器就是这本书（新摘录的父亲），不按路径现推。
+ */
+function focusAnnoInDock(bookId: string, annoId: string): void {
+  app.openInDock(bookId, 'right')
+  focusBlockInDock('right', bookId, annoId)
+}
+
+function annotateExcerpt(bookId: string, text: string, locator: CiteLocator): boolean {
+  const { excerpt, anno } = mkExcerptBlock(bookId, locator, text, { annotate: true })
+  if (!anno || !insertExcerptBlock(bookId, excerpt)) return false
+  focusAnnoInDock(bookId, anno.id)
   return true
 }
 
@@ -3209,17 +3233,18 @@ function createExcerpt(bookId: string, text: string, locator: CiteLocator): bool
  * 指向不存在字节的资产块。撤销只回滚块本身，字节留在库里（资产 GC 未做，与粘贴
  * 图片同一代价）。
  */
-async function createRegionExcerpt(bookId: string, blob: Blob, locator: CiteLocator): Promise<boolean> {
+async function createRegionExcerpt(bookId: string, blob: Blob, locator: CiteLocator, annotate: boolean): Promise<boolean> {
   const book = kb.get(bookId)
   if (!book) return false
   const meta = await assets.putAssetBlob(blob)
   if (!meta) return false
-  const child = mkBlock('', {
-    props: { [ASSET_PROP]: meta.hash, [CITE_PROP]: { block: bookId, locator } },
+  const { excerpt, anno } = mkExcerptBlock(bookId, locator, '', {
+    props: { [ASSET_PROP]: meta.hash },
+    annotate,
   })
-  setBlockType(child, ASSET_TYPE)
-  pageDeps.run((tx) => tx.insert(child, bookId, book.children.length))
-  refreshAfterExternalWrite()
+  setBlockType(excerpt, ASSET_TYPE)
+  if (!insertExcerptBlock(bookId, excerpt)) return false
+  if (anno) focusAnnoInDock(bookId, anno.id)
   return true
 }
 

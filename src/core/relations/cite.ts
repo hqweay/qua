@@ -13,7 +13,8 @@
  * 因此位置写一次永久有效，不需要 `anno` 那套重定位。前提是 `_asset` 不原地换 hash
  * （换书＝新建块）；这条守卫住写入面，不在本文件里追。
  */
-import type { Block } from '../model/model.ts'
+import { mkBlock, type Block } from '../model/model.ts'
+import type { Run } from '../model/runs.ts'
 
 /** 摘录块身上的系统槽：出处（书块 id）＋位置。 */
 export const CITE_PROP = '_cite'
@@ -128,4 +129,25 @@ export function citeTargetOf(b: Block): string | null {
 export function citeOf(b: Block): CiteRef | null {
   const raw = b.props?.[CITE_PROP]
   return isCiteValue(raw) ? raw : null
+}
+
+/**
+ * 造一条摘录块：`init` 是引文（文字划选）或空正文（区域图摘录，字节在 `props` 里）。
+ *
+ * `annotate` 时在摘录下预配**一个空子块**当批注落点——引文是来源的声音，子块是读者
+ * 当场的话；位置即归属，不另加标记。子块不在构造里写字：光标落进去之后才有内容，
+ * 读者反悔就是删掉这一个空块，摘录本身不受影响。
+ */
+export function mkExcerptBlock(
+  bookId: string,
+  locator: CiteLocator,
+  init: string | readonly Run[] = '',
+  opts?: { props?: Record<string, unknown>; annotate?: boolean },
+): { excerpt: Block; anno: Block | null } {
+  const anno = opts?.annotate ? mkBlock('') : null
+  const excerpt = mkBlock(init, {
+    props: { ...(opts?.props ?? {}), [CITE_PROP]: { block: bookId, locator } },
+  })
+  if (anno) excerpt.children.push(anno)
+  return { excerpt, anno }
 }

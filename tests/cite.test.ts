@@ -9,7 +9,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CITE_PROP, citeOf, citeTargetOf, isCiteValue, isRegionLocator, rebuild, type Block, type CiteRef, type CiteLocator, type CiteSpan, type RetargetKind } from '../src/core/index.ts'
+import { CITE_PROP, citeOf, citeTargetOf, isCiteValue, isRegionLocator, mkExcerptBlock, plainText, rebuild, type Block, type CiteRef, type CiteLocator, type CiteSpan, type RetargetKind } from '../src/core/index.ts'
 import { citeChipOf } from '../src/core/views/cite-chip.ts'
 import { systemPropViolation } from '../src/core/props/system-props.ts'
 import { textRuns } from '../src/core/model/runs.ts'
@@ -116,4 +116,29 @@ test('出处 chip：跨页页码、离开书页带书名、书删了变 dangling
 
   const epub = block({ id: 'ex2', props: { [CITE_PROP]: { block: 'book', locator: { kind: 'epub', cfi: 'epubcfi(/6/4!/4/2)' } } } })
   assert.equal(citeChipOf(epub, rebuild([book, block({ id: 'p2', children: [epub] })]))?.label, '原文')
+})
+
+test('mkExcerptBlock：批注＝摘录的第一个空子块，子块自己不带出处', () => {
+  const locator: CiteLocator = { kind: 'pdf', spans: [{ page: 3, rects: [rect] }] }
+  const plain = mkExcerptBlock('book', locator, '一句引文')
+  assert.equal(plainText(plain.excerpt.content), '一句引文')
+  assert.deepEqual(citeOf(plain.excerpt), { block: 'book', locator })
+  assert.equal(plain.anno, null, '不带批注时不预配子块')
+  assert.equal(plain.excerpt.children.length, 0)
+
+  const withAnno = mkExcerptBlock('book', locator, '一句引文', { annotate: true })
+  assert.equal(withAnno.excerpt.children.length, 1, '批注子块在摘录子树里（位置即归属）')
+  assert.equal(withAnno.anno, withAnno.excerpt.children[0], '返回的子块就是子树里那一个')
+  assert.equal(plainText(withAnno.anno!.content), '', '子块出生为空：光标落进去之后才有内容')
+  assert.equal(citeOf(withAnno.anno!), null, '子块是读者的话，不继承出处槽')
+  assert.equal(citeTargetOf(withAnno.anno!), null, '子块不产生 cites 边')
+
+  // 区域图摘录：空正文 + 资产 props 与批注子块可同车
+  const region = mkExcerptBlock('book', { kind: 'pdf', spans: [{ page: 1, rects: [rect] }], source: 'region' }, '', {
+    props: { _asset: 'hash1' },
+    annotate: true,
+  })
+  assert.equal(region.excerpt.props?.['_asset'], 'hash1')
+  assert.equal(isRegionLocator(citeOf(region.excerpt)!.locator), true)
+  assert.equal(region.excerpt.children.length, 1)
 })
