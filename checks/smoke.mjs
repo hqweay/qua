@@ -14578,6 +14578,78 @@ await check(
   },
 )
 
+await check('T112b 副别名点名插入：行显别名、锚文本跟随别名；主名插入不带 anchor（继续跟随改名）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+
+  // 种子库里现成的标签/普通块上加一条副别名（生产入口是块配置「添加别名」，这里只借形状）
+  const setup = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = window.__qua.blocks()[0].id
+    const tag = window.__qua.allBlocks().find((b) => b.lists.includes('tag'))
+    const blkId = ed.insert.insertBlockAfter(rootId, '锚探针正文')
+    const findDeep = (list, id) => {
+      for (const b of list) {
+        if (b.id === id) return b
+        const hit = findDeep(b.children ?? [], id)
+        if (hit) return hit
+      }
+      return undefined
+    }
+    window.__qua.forceForest((forest) => {
+      const t = findDeep(forest, tag.id)
+      t.props = { ...(t.props ?? {}), _aliases: [...(t.props?._aliases ?? []), '标签副别名探针'] }
+      const blk = findDeep(forest, blkId)
+      blk.props = { ...(blk.props ?? {}), _aliases: ['锚探针主名', '锚探针副名'] }
+    })
+    return { tagId: tag.id, tagPrimary: tag.aliases[0], blkId }
+  })
+  await page.waitForTimeout(200)
+
+  const pickByText = async (typed, startsWith) => {
+    const typingId = await page.evaluate(() => {
+      const ed = window.__qua.__editor
+      const rootId = window.__qua.blocks()[0].id
+      const id = ed.insert.insertBlockAfter(rootId, '')
+      window.__qua.focusBlock(id, 0)
+      return id
+    })
+    await page.waitForTimeout(120)
+    await page.keyboard.type(typed)
+    await page.waitForFunction(
+      (want) => [...document.querySelectorAll('.layer-item')].some((el) => (el.textContent ?? '').trim().startsWith(want)),
+      startsWith,
+    )
+    const idx = await page.evaluate(
+      (want) => [...document.querySelectorAll('.layer-item')].findIndex((el) => (el.textContent ?? '').trim().startsWith(want)),
+      startsWith,
+    )
+    await page.locator('.layer-item').nth(idx).click()
+    await page.waitForTimeout(250)
+    return page.evaluate((id) => {
+      const run = (window.__qua.__editor.store.find(id)?.content ?? []).find((r) => r.t === 'ref')
+      const atom = window.__qua.atoms().find((a) => a.blockId === id)
+      return { anchor: run?.anchor ?? null, to: run?.to ?? null, label: atom?.label ?? null }
+    }, typingId)
+  }
+
+  const hashSec = await pickByText('#标签副别名探针', '#标签副别名探针')
+  assert(hashSec.anchor === '标签副别名探针' && hashSec.label === '标签副别名探针' && hashSec.to === setup.tagId,
+    `#副别名插入应读副别名：${JSON.stringify(hashSec)}`)
+  const hashPri = await pickByText(`#${setup.tagPrimary}`, `#${setup.tagPrimary}`)
+  assert(hashPri.anchor === null && hashPri.label === setup.tagPrimary && hashPri.to === setup.tagId,
+    `#主名插入不带 anchor：${JSON.stringify(hashPri)}`)
+  const atSec = await pickByText('@锚探针副名', '锚探针副名')
+  assert(atSec.anchor === '锚探针副名' && atSec.label === '锚探针副名' && atSec.to === setup.blkId,
+    `@块副别名插入应读副别名：${JSON.stringify(atSec)}`)
+  const atPri = await pickByText('@锚探针主名', '锚探针主名')
+  assert(atPri.anchor === null && atPri.label === '锚探针主名' && atPri.to === setup.blkId,
+    `@块主名插入不带 anchor：${JSON.stringify(atPri)}`)
+
+  await ctx.close()
+  return `#/@ 副别名点名 ⇒ 锚文本读副别名；主名点名不带 anchor`
+})
+
 await check(
   'T113 `#` 浮层的实例行：选已有记录 ⇒ 指向那条记录（不新建）；删正文里那枚只摘引用，记录还在',
   async () => {

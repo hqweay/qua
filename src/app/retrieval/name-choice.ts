@@ -221,7 +221,13 @@ export function createNameChoice(
         icon,
         group: tagGroup,
         keyHint: keyHintOf(b),
-        pick: { kind: 'tag', id: b.id, name: primaryAliasOf(b) || displayNameOf(b).trim() },
+        pick: {
+          kind: 'tag',
+          id: b.id,
+          name: primaryAliasOf(b) || displayNameOf(b).trim(),
+          // 副别名点名 ⇒ 正文引用这一处读点名的字；归类落点不消费（脸仍是主名）
+          ...(hit !== null && !hit.isPrimary ? { anchor: hit.text } : {}),
+        },
       }
     }
     if (kind === 'ref') {
@@ -234,7 +240,7 @@ export function createNameChoice(
         icon,
         group: isPage ? 'ref/1-page' : 'ref/2-block',
         keyHint: keyHintOf(b),
-        pick: { kind: 'block', id: b.id, name },
+        pick: { kind: 'block', id: b.id, name, ...(hit !== null && !hit.isPrimary ? { anchor: hit.text } : {}) },
       }
     }
     const isTag = hasList(b, 'tag')
@@ -246,7 +252,12 @@ export function createNameChoice(
       icon,
       group: isTag ? 'pick/2' : 'pick/1',
       keyHint: keyHintOf(b),
-      pick: { kind: 'block', id: b.id, name: displayNameOf(b).trim() },
+      pick: {
+        kind: 'block',
+        id: b.id,
+        name: displayNameOf(b).trim(),
+        ...(hit !== null && !hit.isPrimary ? { anchor: hit.text } : {}),
+      },
     }
   }
 

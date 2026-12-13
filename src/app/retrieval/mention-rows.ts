@@ -111,7 +111,8 @@ function exactRowOf(b: Block, raw: string, deps: MentionDeps): Row {
       kind: isPage ? 'page' : 'block',
       id: b.id,
       name,
-      ...(isPage && named && !named.isPrimary ? { anchor: named.text } : {}),
+      // 别名点名 ⇒ 这一处就读点名的字（页与块同一口径）；主名不带，继续跟随改名
+      ...(named && !named.isPrimary ? { anchor: named.text } : {}),
     },
   }
 }
@@ -262,7 +263,8 @@ export function mentionRows(query: string, deps: MentionDeps): Row[] {
             hint: blockHint(b, ctx.path[0], deps),
             icon: 'lucide:list-tree',
             group: 'retrieval/2-block',
-            pick: { kind: 'block', id: b.id, name: hit.text },
+            // 副别名点名 ⇒ anchor 跟随点名的字；主名命中不带，引用继续跟随块名
+            pick: { kind: 'block', id: b.id, name: hit.text, ...(hit.isPrimary ? {} : { anchor: hit.text }) },
           })
         }
         return

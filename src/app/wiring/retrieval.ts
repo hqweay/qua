@@ -594,11 +594,11 @@ function pickRow(ch: TriggerChar, row: Row, mods: PickMods): void {
       openRefNameStage(ch, pick)
       return
     }
-    // 页行被别名点名时带 `anchor`（行显的就是它，落进正文读同一个名字）；
-    // 主名与块行（正文命中）不带——引用继续跟随块名，不冻快照。
+    // 别名点名（页／块同一口径）带 `anchor`：行显的就是它，落进正文读同一个名字，
+    // 用户打的字不被补全换成另一个词；主名与正文命中不带——引用继续跟随块名。
     getEd().triggers.acceptTrigger({
       ch,
-      pick: { kind: 'ref', to: pick.id, label: pick.name, ...(pick.kind === 'page' && pick.anchor ? { anchor: pick.anchor } : {}) },
+      pick: { kind: 'ref', to: pick.id, label: pick.name, ...(pick.anchor ? { anchor: pick.anchor } : {}) },
     })
     return
   }
@@ -661,7 +661,12 @@ function pickRow(ch: TriggerChar, row: Row, mods: PickMods): void {
   }
 
   if (pick.kind === 'tag') {
-    getEd().triggers.acceptTrigger({ ch, pick: { kind: 'ref', to: pick.id, label: pick.name, flavor: '#' } })
+    // 副别名点名 ⇒ 这一处标签读点名的字（`anchor`）；主名命中不带，继续跟随改名。
+    // ⌥↵ 归类走的是上面 `kind:'tag'` 那条按名落点，不吃 anchor——chip 的脸是主名。
+    getEd().triggers.acceptTrigger({
+      ch,
+      pick: { kind: 'ref', to: pick.id, label: pick.name, flavor: '#', ...(pick.anchor ? { anchor: pick.anchor } : {}) },
+    })
   }
 }
 

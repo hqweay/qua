@@ -92,6 +92,22 @@ test('精确命中普通块：按块落点，不冒充页', () => {
   assert.deepEqual(rows[0]?.pick, { kind: 'block', id: 'block-addr', name: '词' })
 })
 
+test('块被副别名点名：行显副别名且 pick 带 anchor（与页同一口径，主名命中不带）', () => {
+  const forest = [b('block-sec', '无关正文', { props: { _aliases: ['主名', '副名'] } })]
+  const exact = rowsOf(forest, '副名')
+  assert.equal(exact[0]?.label, '副名')
+  assert.deepEqual(exact[0]?.pick, { kind: 'block', id: 'block-sec', name: '副名', anchor: '副名' })
+
+  const partial = rowsOf(forest, '副')
+  const row = partial.find((r) => r.id === 'retrieval/block/block-sec')
+  assert.ok(row, `副别名部分命中应进块组：${JSON.stringify(partial.map((r) => r.id))}`)
+  assert.deepEqual(row!.pick, { kind: 'block', id: 'block-sec', name: '副名', anchor: '副名' })
+
+  const primary = rowsOf(forest, '主')
+  const prow = primary.find((r) => r.id === 'retrieval/block/block-sec')
+  assert.deepEqual(prow!.pick, { kind: 'block', id: 'block-sec', name: '主名' }, '主名命中不带 anchor，引用继续跟随块名')
+})
+
 test('标签不置顶：引用标签有它自己的入口（#）', () => {
   const forest = [b('tag-1', '词', { props: { _aliases: ['词'], _lists: ['tag'] } })]
   const rows = rowsOf(forest, '词')
