@@ -30,7 +30,8 @@ import { ASSET_TYPE, CODE_TYPE, isMathBlock, isQuoteContainer } from '../model/t
 import { isEmbedBlock, resolveEmbed } from '../views/embed.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
 import { tagIdsOf } from '../identity/tags.ts'
-import { isEmptyContent, mathTextOf, visitRuns, type Content } from '../model/runs.ts'
+import { isEmptyContent, visitRuns, type Content } from '../model/runs.ts'
+import { mathBodyOf } from '../model/model.ts'
 
 /** 解析结果：**显示名 ＋ 还能不能解析到**（`dangling` 不是错误，是状态） */
 export interface RefView {
@@ -261,9 +262,11 @@ export function blockSummary(b: Block, find?: FindBlock, budget = 2): string {
    * **数学块的脸是源，不是带定界符的展示文本**：`$$…$$` 是 Markdown 的写法，
    * 不是这一块的名字。正文里还有字（公式＋标签）时仍走摘要——那句话是作者写的脸。
    */
-  if (isMathBlock(b) && b.content.every((r) => r.t === 'math')) {
-    // 空源返回空串，让 `blockLabel` 落到「未命名数学式」；不要读成 `$$$$`。
-    return mathTextOf(b.content).trim()
+  if (isMathBlock(b)) {
+    // 标题（content）是脸；没有标题才退回公式源。行内公式不算名字。
+    const own = summaryText(b.content, find, budget)
+    if (own !== '') return own
+    return mathBodyOf(b).trim()
   }
   return summaryText(b.content, find, budget)
 }
@@ -291,6 +294,7 @@ export type AssetNameKind = 'image' | 'book'
  */
 export function nameFieldOf(b: Block, assetKind?: AssetNameKind): NameField | null {
   if (blockTypeOf(b) === CODE_TYPE) return 'title'
+  if (isMathBlock(b)) return 'title'
   if (blockTypeOf(b) === ASSET_TYPE) return assetKind === 'book' ? 'title' : 'caption'
   if (isAutomationBlock(b)) return 'name'
   if (isQueryBlock(b)) return 'name'
@@ -357,6 +361,9 @@ export function linePlaceholderOf(b: Block, bodyHidden: boolean, assetKind?: Ass
   if (blockTypeOf(b) === ASSET_TYPE && assetKind === 'book') {
     return bodyHidden ? t('ui.asset.bookUntitled') : t('ui.block.bookTitleAdd')
   }
+  if (isMathBlock(b)) {
+    return bodyHidden ? (mathBodyOf(b).trim() || t('ui.math.untitled')) : t('ui.block.captionAdd')
+  }
   const field = nameFieldOf(b, assetKind)
   if (field === null) return null
   if (bodyHidden) {
@@ -404,9 +411,8 @@ export function blockLabel(b: Block, find?: FindBlock, budget = 2): string {
     return line !== '' ? line : t('ui.code.untitled')
   }
   if (isMathBlock(b)) {
-    // 公式的脸就是源本身：没有标题行，也没有第二个可读投影。
-    // 渲染后的公式给眼睛，TeX 源给面包屑/引用 chip/搜索——两者不是竞品。
-    const tex = mathTextOf(b.content).trim()
+    // 人脸是标题；没有标题时才退回公式源。渲染后的公式给眼睛，TeX 给读屏/搜索。
+    const tex = mathBodyOf(b).trim()
     return tex !== '' ? tex : t('ui.math.untitled')
   }
   if (blockTypeOf(b) === ASSET_TYPE) return t('ui.asset.unnamed')

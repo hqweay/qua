@@ -1,31 +1,39 @@
 /**
- * 数学块的内容不变量：只许动公式 run，新增文字 run 一律拒。
- *
- * 这是输入面（`isReadonlyBlock`）之外的模型面守卫：命令、合并、同步都不能把
- * 一段字塞进「行就是公式」的块。旧块里已有的文字允许保留（不因一次改源而炸）。
+ * 数学块的行是标题，身体是 `_math`；旧形状的 display MathRun 不许再进 content。
+ * 行内 `$…$`（display 缺省）仍合法——它是标题/正文里的 1 格原子，不是第二份身体。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mathContentAddsText } from '../src/core/model/types.ts'
+import { mathContentHasDisplay } from '../src/core/model/types.ts'
 import { mathRunOf, textRuns } from '../src/core/model/runs.ts'
+import { authoredTextOf, type Block } from '../src/core/model/model.ts'
+import { blockLabel } from '../src/core/relations/ref.ts'
 
-test('公式块新增文字 ⇒ 违规', () => {
-  assert.equal(mathContentAddsText([mathRunOf('x', true)], [textRuns('说明')[0]!, mathRunOf('x', true)]), true)
+test('content 里有 display MathRun ⇒ 旧身体形状', () => {
+  assert.equal(mathContentHasDisplay([mathRunOf('x', true)]), true)
 })
 
-test('只改 TeX 源 ⇒ 不违规', () => {
-  const before = mathRunOf('x', true)
-  assert.equal(mathContentAddsText([before], [{ ...before, tex: 'x+1' }]), false)
+test('只有行内 MathRun ⇒ 合法（标题里的公式原子）', () => {
+  assert.equal(mathContentHasDisplay([textRuns('说明')[0]!, mathRunOf('x', false)]), false)
 })
 
-test('旧块已有文字，保留并改源 ⇒ 不违规（旧形状不因改源而炸）', () => {
-  assert.equal(mathContentAddsText([textRuns('说明')[0]!, mathRunOf('x', true)], [textRuns('说明')[0]!, mathRunOf('y', true)]), false)
+test('纯标题文字 / 空内容 ⇒ 合法', () => {
+  assert.equal(mathContentHasDisplay(textRuns('标题')), false)
+  assert.equal(mathContentHasDisplay([]), false)
 })
 
-test('改写旧文字 ⇒ 违规（文字 run 的键变了）', () => {
-  assert.equal(mathContentAddsText([textRuns('说明')[0]!, mathRunOf('x', true)], [textRuns('改写')[0]!, mathRunOf('x', true)]), true)
-})
-
-test('删掉旧文字 ⇒ 不违规（清理方向放行）', () => {
-  assert.equal(mathContentAddsText([textRuns('说明')[0]!, mathRunOf('x', true)], [mathRunOf('x', true)]), false)
+test('作者文本与标签都读 _math 身体；标题优先于公式', () => {
+  const block: Block = {
+    id: 'm1',
+    content: textRuns('欧拉恒等式'),
+    children: [],
+    props: { _type: 'core/math', _math: 'e^{i\\pi}+1=0' },
+    created: 1,
+    modified: 1,
+  }
+  assert.match(authoredTextOf(block), /欧拉恒等式/)
+  assert.match(authoredTextOf(block), /e\^\{i\\pi\}\+1=0/)
+  assert.equal(blockLabel(block), '欧拉恒等式')
+  const untitled: Block = { ...block, content: [] }
+  assert.equal(blockLabel(untitled), 'e^{i\\pi}+1=0')
 })

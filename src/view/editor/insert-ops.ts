@@ -31,6 +31,7 @@ import {
   styleOf,
   setBlockType,
   MATH_TYPE,
+  MATH_TEXT_PROP,
   isEmbedBlock,
   typeDeclOf,
   writeBlockContent,
@@ -229,8 +230,11 @@ export class InsertOps {
    * 落光标）；那个空块是用户下一句话的落点，不是第二份数学。
    */
   insertMathBlockAfter(id: string, tex = ''): string | null {
+    const source = tex.trim()
     return this.insertTypedAfter(id, MATH_TYPE, (b) => {
-      writeBlockContent(b, [mathRunOf(tex, true)])
+      // 行＝标题（空），身体＝`_math`；公式不再住 content 的 display MathRun。
+      writeBlockContent(b, [])
+      if (source !== '') b.props = { ...(b.props ?? {}), [MATH_TEXT_PROP]: source }
     })
   }
 

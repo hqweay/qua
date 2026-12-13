@@ -113,6 +113,7 @@ export const COMMANDS: CommandDecl[] = [
    * 数学式的 TeX 源：入口只有点击原子/数学块打开的浮层，所以与 `set-anchor` 同为
    * 隐藏命令——命令化是为了让撤销与落盘走同一条路，不是为了送第二个入口。
    */
+  { name: 'core.block/set-math-body', title: t('ui.math.editTitle'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { blockId: { type: 'string', ref: 'block' }, tex: { type: 'string' } }, hidden: true, actsOn: 'block' },
   { name: 'core.editor/set-math', title: t('cmd.editor.set-math'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' }, tex: { type: 'string' } }, keywords: ['math', 'latex', 'tex', 'equation'], hidden: true },
   { name: 'core.editor/atom-to-text', title: t('cmd.editor.atom-to-text'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' } }, keywords: ['unlink', 'text', t('menu.kw.ref')], hidden: true },
   { name: 'core.editor/atom-to-text-alias', title: t('cmd.editor.atom-to-text-alias'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' } }, keywords: ['unlink', 'text', 'alias', 'marker', t('menu.kw.ref')], hidden: true },

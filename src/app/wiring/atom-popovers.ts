@@ -11,6 +11,8 @@ import {
   cleanableValues,
   declaredFieldIds,
   findInForest,
+  mathBodyOf,
+  isMathBlock,
   fieldRows,
   hasTag,
   hasValue,
@@ -40,6 +42,7 @@ import {
   showAtomPopover as panelPopover,
   showTagFieldsPopover as panelTagFields,
   showTagListPopover,
+  renderMathForm,
   type ObjFieldDeps,
   type PanelDeps,
 } from '../../ui/overlay/panels.ts'
@@ -172,15 +175,48 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
    * 数学 run；它是那一行唯一的内容）。找不到就返回 false，不弹空浮层。
    */
   const openMathEditor = (id: string): boolean => {
+    const block = findInForest(deps.getWs().blocks, id) ?? deps.getEd().store.find(id)
+    if (block && isMathBlock(block)) return openMathBodyEditor(block)
     const hit = deps.getEd().findRun(id)
-    const block = hit ? null : (findInForest(deps.getWs().blocks, id) ?? deps.getEd().store.find(id))
-    const run = hit?.run.t === 'math' ? hit.run : block?.content.find((r) => r.t === 'math')
-    if (!run || run.t !== 'math') return false
-    const el = document.querySelector<HTMLElement>(`[data-atom-id="${run.id}"]`)
-    showAtomPopover(run, el ? anchorOf(el) : null, {
+    if (hit?.run.t === 'math' && isMathBlock(hit.block) && hit.run.display === true) {
+      return openMathBodyEditor(hit.block)
+    }
+    if (!hit || hit.run.t !== 'math') return false
+    const el = document.querySelector<HTMLElement>(`[data-atom-id="${hit.run.id}"]`)
+    showAtomPopover(hit.run, el ? anchorOf(el) : null, {
       focus: 'math',
-      ...(el ? { trigger: { el, key: run.id } } : { trigger: { key: run.id } }),
+      ...(el ? { trigger: { el, key: hit.run.id } } : { trigger: { key: hit.run.id } }),
     })
+    return true
+  }
+
+  /**
+   * **数学块的身体源**（`_math`）：行是标题，公式身体是另一格。
+   *
+   * 与行内 `showAtomPopover` 的 math 分支同一张表单，差别只在落点：
+   * 这里写 `_math`（`core.block/set-math-body`），不写 content 里的 run。
+   */
+  const openMathBodyEditor = (block: Block): boolean => {
+    const body = document.querySelector<HTMLElement>(`[data-math-body-for="${block.id}"]`)
+    panelDeps.openPopover(
+      (host) =>
+        renderMathForm(host, {
+          title: t('ui.math.editTitle'),
+          tex: mathBodyOf(block),
+          display: true,
+          sourceKey: block.id,
+          submitText: t('ui.math.apply'),
+          note: t('ui.math.note'),
+          allowEmpty: true,
+          autoFocus: true,
+          onSubmit: (tex) => {
+            deps.layers.closePopover()
+            void deps.getRegistry().invoke('core.block/set-math-body', { blockId: block.id, tex }, 'popover', deps.uiCtx())
+          },
+          onCancel: () => deps.layers.closePopover(),
+        }),
+      body ? anchorOf(body) : null,
+    )
     return true
   }
 

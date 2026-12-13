@@ -694,6 +694,10 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   },
 
   /** 数学式的 TeX 源：一条命令、一笔事务、一次撤销（浮层是唯一入口） */
+  'core.block/set-math-body': (a, app) => {
+    const id = targetBlock(a, app)
+    return id ? app.ed.setMathBody(id, S(a.tex)) : false
+  },
   'core.editor/set-math': (a, app) => app.ed.setRunMath(S(a.atomId), S(a.tex)),
 
   /** 行内原子 → 纯文本：字留在原处，取消的是它作为一个对象的身份 */

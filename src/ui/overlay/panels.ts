@@ -712,7 +712,7 @@ export interface LinkComposerDeps {
 }
 
 /** 数学式源表单的宿主能力：编辑已有公式与插入新公式共用同一张表单。 */
-interface MathFormDeps {
+export interface MathFormDeps {
   title: string
   tex: string
   display: boolean
@@ -734,7 +734,7 @@ interface MathFormDeps {
  * （实测：取消后模型多一枚 `tex:''` 的 MathRun，屏幕上出现“添加公式”死原子，
  * 还要再删一次）。插入面**提交才写**，取消一个字节都不落。
  */
-function renderMathForm(host: HTMLElement, deps: MathFormDeps): void {
+export function renderMathForm(host: HTMLElement, deps: MathFormDeps): void {
   const h = document.createElement('h4')
   h.textContent = deps.title
   const form = document.createElement('form')
@@ -819,6 +819,8 @@ function renderMathForm(host: HTMLElement, deps: MathFormDeps): void {
   if (deps.autoFocus) {
     requestAnimationFrame(() => {
       if (!textarea.isConnected) return
+      // 用户已经点进来/开始打字 ⇒ 不要用「聚焦到末尾」把光标抢走（与 fill 的竞态同一条）。
+      if (document.activeElement === textarea) return
       textarea.focus()
       const end = textarea.value.length
       textarea.setSelectionRange(end, end)

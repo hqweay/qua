@@ -10,6 +10,7 @@
 import { createRowBodyCache, type RowBody } from '../../view/editor/row-bodies.ts'
 import { mountCodeBody } from '../../view/editor/code-body.ts'
 import { drawAssetBody } from '../../view/editor/asset-body.ts'
+import { drawMathBody } from '../../view/math-body.ts'
 import { mountEmbedBody } from '../../ui/block-ui/embed-body.ts'
 import type { BlockEditor, RowBodyOverrides, ViewEvents } from '../../view/editor/editor.ts'
 import { assetClickActionOf, assetViewOf } from '../../view/asset-views.ts'
@@ -948,6 +949,14 @@ function viewEvents(
     embedBody: (block, into) => embedBodyCache(block, into),
     /** 代码块的 CM6 岛（实例缓存同上；静态投影面不接这条回调） */
     codeBody: (block, into) => codeBodies(block, into),
+    /**
+     * **数学块的身体**（`_math` 的 KaTeX 投影）：没有实例、没有 dispose；
+     * 点击交给同一条 `open-math` 命令，源浮层与块菜单走同一个入口。
+     */
+    mathBody: (block, into) =>
+      drawMathBody(block, into, {
+        onEdit: (id) => void getRegistry().invoke('core.editor/open-math', { blockId: id }, 'view', uiCtx()),
+      }),
     /**
      * **图片块的身体**（那张图）：没有实例、没有编辑器，所以不进缓存表；
      * 与代码块同一条门（块的真实位置与结果行都画——图不是另一台编辑器，没有递归面）。

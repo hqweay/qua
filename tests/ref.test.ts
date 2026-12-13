@@ -469,8 +469,7 @@ test('数学式：复制带定界符，数学块的脸读源而不是「无标�
 
   const display = mkBlock('')
   setBlockType(display, MATH_TYPE)
-  display.content = [mathRunOf('e^{i\\pi}+1=0', true)]
+  display.props = { ...(display.props ?? {}), _math: 'e^{i\\pi}+1=0' }
   const find = finder([display])
-  assert.equal(copyTextOf(display.content), '$$e^{i\\pi}+1=0$$')
-  assert.equal(blockLabel(display, find), 'e^{i\\pi}+1=0', '数学块的脸是 TeX 源')
+  assert.equal(blockLabel(display, find), 'e^{i\\pi}+1=0', '数学块的脸是身体里的 TeX 源')
 })

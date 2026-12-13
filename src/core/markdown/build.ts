@@ -15,6 +15,7 @@ import { normalizeStoredLang } from '../infra/code-lang.ts'
 import { mathRunOf, normalizeRuns, textRuns, type Marks, type Run } from '../model/runs.ts'
 import {
   CODE_TEXT_PROP,
+  MATH_TEXT_PROP,
   DEFAULT_BLOCK_TYPE,
   LANG_PROP,
   START_PROP,
@@ -146,9 +147,11 @@ function blockOf(node: ParsedBlock, deps: ParsedBuildDeps, opts?: ParsedBuildOpt
     return b
   }
   if (node.kind === 'math') {
-    // 行就是公式：源住 content 的 MathRun，类型只声明骨架。
-    const b = mkBlock([mathRunOf(node.math ?? '', true)])
+    // 行＝标题（空），身体＝`_math`：与代码/图片同一条 body 形状。
+    const b = mkBlock([])
     setBlockType(b, MATH_TYPE)
+    const source = (node.math ?? '').trim()
+    if (source !== '') b.props = { ...(b.props ?? {}), [MATH_TEXT_PROP]: source }
     b.children = node.children.map((c) => blockOf(c, deps, opts))
     return b
   }
@@ -177,6 +180,9 @@ export function takeoverProps(target: Block, first: Block): Record<string, unkno
   for (const k of [CODE_TEXT_PROP, LANG_PROP] as const) {
     if (first.props?.[k] !== undefined) props[k] = first.props[k]
   }
+  // 数学块的身体也随首块接管：漏了它，粘到空行的 `$$…$$` 会变成空数学块。
+  if (first.props?.[MATH_TEXT_PROP] !== undefined) props[MATH_TEXT_PROP] = first.props[MATH_TEXT_PROP]
+  else delete props[MATH_TEXT_PROP]
   return Object.keys(props).length > 0 ? props : undefined
 }
 

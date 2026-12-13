@@ -68,6 +68,26 @@ export function isCodeTextValue(v: unknown): boolean {
   return typeof v === 'string'
 }
 
+/**
+ * **数学块的身体**（`_math`）：TeX 源。与 `_code` 同族——**行是标题，身体是公式**。
+ *
+ * 为什么不是 `content` 里的 `MathRun`：行内 `$x$` 是 1 格原子，块级 `$$x$$` 是这一块的
+ * 身体；两者和 inline code / code block 一样是两种露面。把块级源塞进行里，标题就没有
+ * 位置（只能用唯一别名冒充），行内与块级也会争「谁是源」。
+ *
+ * 空串＝还没写；落盘不留空键（读侧 `mathBodyOf` 归空串）。
+ */
+export const MATH_TEXT_PROP = '_math' as const
+
+export function isMathTextValue(v: unknown): boolean {
+  return typeof v === 'string'
+}
+
+export function mathBodyOf(b: Block): string {
+  const v = prop<string>(b, MATH_TEXT_PROP)
+  return typeof v === 'string' ? v : ''
+}
+
 /** 代码正文的读口径：缺键＝空文档（调用点不再各自判 undefined） */
 export function codeTextOf(b: Block): string {
   const v = prop<string>(b, CODE_TEXT_PROP)
@@ -82,7 +102,7 @@ export function codeTextOf(b: Block): string {
  * ⚠️ 派生的身体文本（查询结果）不在其中：那不是用户写的字。
  */
 export function authoredTextOf(b: Block): string {
-  return [plainText(b.content), mathTextOf(b.content), codeTextOf(b)].filter((x) => x !== '').join('\n')
+  return [plainText(b.content), mathTextOf(b.content), mathBodyOf(b), codeTextOf(b)].filter((x) => x !== '').join('\n')
 }
 
 /**
@@ -430,6 +450,7 @@ export type SystemPropId =
   // 引述类型表（隐藏单例块上的记录域；读路径回退内置表）
   | typeof CALLOUT_TYPES_PROP
   | typeof CODE_TEXT_PROP
+  | typeof MATH_TEXT_PROP
   // 图片块的身体：指向的资产 hash（字节在资产库，正文里只有地址）
   | typeof ASSET_PROP
   // 图片块的显示：宽度比例与对齐（同一张图两处露面可以不同）

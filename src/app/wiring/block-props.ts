@@ -31,6 +31,8 @@ import {
   CODE_TYPE,
   CODE_TEXT_PROP,
   MATH_TYPE,
+  MATH_TEXT_PROP,
+  mathBodyOf,
   mathRunOf,
   codeTextOf,
   assetOf,
@@ -383,27 +385,35 @@ function applyBlockType(blockId: string, typeId: string, lang?: string): boolean
   const wasMath = blockTypeOf(b) === MATH_TYPE
   const willMath = typeId === MATH_TYPE
   /**
-   * **数学块 ⇄ 正文**：一块级/一行内是同一枚 MathRun 的两种布局，不换源。
-   * 入：空行补一枚空源；整行只有一枚数学 run 时把 `display` 打开（有字不猜）。
-   * 出：摘掉 `display`，公式回到行内；源一个字节不动。
+   * **数学块 ⇄ 正文**：行内 run 与块身体是两种露面（同 inline code / code block）。
+   * 入：空行或整行只有一枚数学 run ⇒ 源搬进 `_math`，标题留空（有字不猜）。
+   * 出：源搬回一枚行内 MathRun，接在标题后面；标题就是标题，不丢。
    */
   if (willMath && !wasMath) {
     const onlyMath = b.content.length === 1 && b.content[0]!.t === 'math' ? b.content[0]! : null
     if (b.content.length > 0 && !onlyMath) return false
-    setBlockType(b, typeId)
-    writeBlockContent(b, onlyMath ? [{ ...onlyMath, display: true as const }] : [mathRunOf('', true)])
+    const source = onlyMath?.tex.trim() ?? ''
+    writeProps(blockId, () => {
+      setBlockType(b, typeId)
+      writeBlockContent(b, [])
+      const props = { ...(b.props ?? {}) }
+      if (source === '') delete props[MATH_TEXT_PROP]
+      else props[MATH_TEXT_PROP] = source
+      if (Object.keys(props).length === 0) delete b.props
+      else b.props = props
+    })
     return true
   }
   if (wasMath && !willMath) {
-    setBlockType(b, typeId)
-    writeBlockContent(
-      b,
-      b.content.map((r) => {
-        if (r.t !== 'math') return r
-        const { display: _display, ...rest } = r
-        return rest
-      }),
-    )
+    const source = mathBodyOf(b).trim()
+    writeProps(blockId, () => {
+      setBlockType(b, typeId)
+      const props = { ...(b.props ?? {}) }
+      delete props[MATH_TEXT_PROP]
+      if (Object.keys(props).length === 0) delete b.props
+      else b.props = props
+      writeBlockContent(b, [...b.content, ...(source === '' ? [] : [mathRunOf(source, false)])])
+    })
     return true
   }
   /**

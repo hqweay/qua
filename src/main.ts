@@ -104,7 +104,8 @@ import { syncIndicatorOf } from './core/sync/sync-status.ts'
 import { assetGapNoticesOf } from './core/sync/asset-gaps.ts'
 import type { S3Values } from './core/sync/s3-config.ts'
 import { HlcClock } from './core/sync/hlc.ts'
-import { applyOps } from './core/kb/diff.ts'
+import { applyOps, diff } from './core/kb/diff.ts'
+import { migrateMathBlocks } from './core/model/math-migration.ts'
 import { DB_SCHEMA_VERSION, type LibraryEntry } from './core/identity/library.ts'
 import { walkForest } from './core/model/walk.ts'
 import { assetRefsOfForest } from './core/sync/asset-refs.ts'
@@ -877,6 +878,20 @@ function dockWindowIds(device: DeviceState): string[] {
   return [...out]
 }
 
+/**
+ * **装载进来的旧数学块**：`loadDocs` 每次补子树后调用；已迁移的跳过。
+ * 首帧/后续窗口之前跑，屏幕不会先画旧形状再变。首笔保存由 `addOps` 排队。
+ */
+let enqueueLoadedMathOps: ((ops: readonly Op[]) => void) | null = null
+function migrateLoadedMath(): void {
+  if (!enqueueLoadedMathOps) return
+  const changed = migrateMathBlocks(blocks.blocks)
+  if (changed.length === 0) return
+  const ops: Op[] = []
+  for (const { before, after } of changed) ops.push(...diff([before], [after]))
+  enqueueLoadedMathOps(ops)
+}
+
 const pendingDocs = new Map<string, Promise<void>>()
 
 /**
@@ -1007,8 +1022,12 @@ async function loadDocs(ids: readonly string[], onFirst: () => void): Promise<vo
       if (w.next === null) ws.markChildrenKnown([...w.rootIds, ...blockRowIds(w.rows)])
       else ws.markChildrenUnknown(w.rootIds)
     }
+    migrateLoadedMath()
     onFirst()
-    if (await finishDocWindows(client, ws, pendingOf(windows))) repaintAfterGrow()
+    if (await finishDocWindows(client, ws, pendingOf(windows))) {
+      migrateLoadedMath()
+      repaintAfterGrow()
+    }
     return
   }
   const r = await client.doc(ids)
@@ -1017,6 +1036,7 @@ async function loadDocs(ids: readonly string[], onFirst: () => void): Promise<vo
     ws.pin(r.value.rootIds)
     // 整棵读：子树里的每一块 children 都齐了（祖先链只补名字，不算）；根同样要算进去
     ws.markChildrenKnown([...r.value.rootIds, ...blockRowIds(r.value.rows)])
+    migrateLoadedMath()
   } else {
     console.warn('[workset] doc load failed:', r.status === 'error' ? r.error : r.status)
   }
@@ -1063,7 +1083,13 @@ const loadCandidateWindow = workset
       req: CandidateWindowRequest,
       withChildren?: boolean,
     ): Promise<CandidateLoadStep> =>
-      loadCandidateWindowOf({ client: libraryClient, workset, store: blocks }, spec, ctx, host, req, withChildren)
+      loadCandidateWindowOf({ client: libraryClient, workset, store: blocks }, spec, ctx, host, req, withChildren).then(
+        (r) => {
+          // 候选窗口也会把块装进工作集：旧数学形状在渲染前归一，不留给编辑期抛闸。
+          migrateLoadedMath()
+          return r
+        },
+      )
   : undefined
 
 /**
@@ -3265,6 +3291,17 @@ const surface = setupSurface({
  * 它在 chrome 之后装配（保存失败要挂常驻告警），而持久化的函数没有更早的顶层调用
  * ——全是运行时触发，挪到这里是安全的。
  */
+/**
+ * **一次性数学形状迁移**：旧的 display MathRun（content）搬进 `_math` 身体。
+ * 必须在编辑器首帧前跑；change 交给 `bootOps`，首笔落盘写回（不是永久双读）。
+ */
+let bootMathMigrated = false
+{
+  const mathMigrations = migrateMathBlocks(blocks.blocks)
+  for (const { before, after } of mathMigrations) bootOps.push(...diff([before], [after]))
+  bootMathMigrated = mathMigrations.length > 0
+}
+
 const {
   syncSections,
   saveNow,
@@ -3300,6 +3337,13 @@ const {
   getChrome: () => chrome,
   isQuiet: () => quiet,
 })
+
+/** 装载期迁移的出口：与普通编辑同一笔队列，防抖落盘带走。 */
+enqueueLoadedMathOps = (ops) => {
+  addOps([...ops])
+  scheduleSave()
+}
+if (bootMathMigrated) scheduleSave()
 
 const {
   triggers,

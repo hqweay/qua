@@ -106,6 +106,8 @@ export const ALIAS_HEAD_H = 18
  * ——封顶是旧的视觉档，已经退场）。虚拟化是 opt-in（prefs），默认档全挂载、不经过这里。
  */
 export const VIEW_BODY_H = 168
+/** 数学身体的虚拟化估高：一行 display 公式（含 KaTeX 行盒与底缝）；实测回填会修正 */
+export const MATH_BODY_H = 64
 
 /**
  * 查询体与上一行之间的 `row-gap`（＝`--ui-gap-1`）。
@@ -215,13 +217,14 @@ export function rowHasInlineViewBody(r: VisibleRow): boolean {
  * 而不是在构造函数里再分一次支。类名**暂不动**：三个壳各有自己的几何，改一处类名
  * 要连带改几十条 CSS 与按类名选行的断言，那是另一件事。
  */
-const BODY_HOST: Record<BodyKind, { className: string; forKey: 'viewBodyFor' | 'embedBodyFor' | 'codeBodyFor' | 'assetBodyFor' }> = {
+const BODY_HOST: Record<BodyKind, { className: string; forKey: 'viewBodyFor' | 'embedBodyFor' | 'codeBodyFor' | 'assetBodyFor' | 'mathBodyFor' }> = {
   view: { className: 'blk-view-body', forKey: 'viewBodyFor' },
   automation: { className: 'blk-view-body', forKey: 'viewBodyFor' },
   def: { className: 'blk-view-body', forKey: 'viewBodyFor' },
   embed: { className: 'blk-embed-body', forKey: 'embedBodyFor' },
   code: { className: 'blk-code-host', forKey: 'codeBodyFor' },
   asset: { className: 'blk-asset-body', forKey: 'assetBodyFor' },
+  math: { className: 'blk-math-body', forKey: 'mathBodyFor' },
 }
 
 /** 造一个身体宿主：类名与归属键查 `BODY_HOST`，岛标记对五种身体一样 */
@@ -243,6 +246,7 @@ const BODY_MOUNT = {
   embed: 'embedBody',
   code: 'codeBody',
   asset: 'assetBody',
+  math: 'mathBody',
 } as const satisfies Record<BodyKind, string>
 
 /**
@@ -263,6 +267,7 @@ export const BODY_HIDDEN_LIFECYCLE = {
   embed: 'keep',
   code: 'unmount',
   asset: 'unmount',
+  math: 'unmount',
 } as const satisfies Record<BodyKind, 'keep' | 'unmount'>
 
 /** 全部身体宿主的 `:scope >` 选择器，从 `BODY_HOST` 派生——按 class 找身体格的地方用它，别再手抄一份壳清单 */
@@ -292,6 +297,8 @@ export function visibleRowHeight(
   manageRows = 0,
   /** 代码身体看得见（两层折叠位都开）：占高按语言估——图表一张图的高度，代码按行数 */
   codeBody = false,
+  /** 数学身体看得见才占高（一行 display 公式的估高；实测会回填） */
+  mathBody = false,
 ): number {
   const aliasHead = aliasesOf(b).length > 0 && prop<string>(b, DISPLAY_PROP) !== 'text' ? 1 : 0
   const extra = viewBody ? VIEW_BODY_H + VIEW_BODY_GAP + VIEW_BODY_INSET : 0
@@ -301,6 +308,7 @@ export function visibleRowHeight(
    * 底缝是身体盒的下外边距，但它落在这一行的矩形之内（身体是行的 flex 项）⇒
    * 占位也必须算上它，否则每个代码身体都少估 4px，长文档的滚动条系统性偏短。
    */
+  const mathExtra = mathBody ? MATH_BODY_H + VIEW_BODY_INSET : 0
   const codeExtra = codeBody
     ? (canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid'
         ? DIAGRAM_BODY_H
@@ -311,6 +319,7 @@ export function visibleRowHeight(
     LINE_H +
     extra +
     codeExtra +
+    mathExtra +
     (aliasHead + extraHeads) * ALIAS_HEAD_H +
     propRows * PROP_LINE_H +
     manageRows * MANAGE_ROW_H
@@ -360,8 +369,7 @@ import { applyMarkColor, makeRunEl, tagForMark } from './run-dom.ts'
  *   分开写会立刻分叉（2026-10-20 实际踩过：只读行让 ⌘A 的原生全选退化成空选区）。
  */
 export function isReadonlyBlock(b: Block): boolean {
-  // 数学块的行是公式源的结构化露面：不给打字，但公式源仍走原子编辑器的写入口。
-  return isJournal(b) || isMathBlock(b) || typeDeclOf(b).text === 'readonly'
+  return isJournal(b) || typeDeclOf(b).text === 'readonly'
 }
 
 /**
@@ -992,6 +1000,11 @@ export function makeBlockEl(
      * 不接 ⇒ 身体留空（静态投影不接，就不会为每一格查一次资产索引）。
      */
     assetBody?: (b: Block, into: HTMLElement) => void
+    /**
+     * **数学块的身体**（`_math` 的 KaTeX 投影）：与图片同一条分工——没有编辑器实例，
+     * 换行时整块重画；点击进源浮层的动作由装配层在回调里接。
+     */
+    mathBody?: (b: Block, into: HTMLElement) => void
     /**
      * **代码块语言徽章的落点**（点它换语言）。
      *
@@ -1774,6 +1787,23 @@ export function makeBlockEl(
     embedBodyEl = body
     const mount = opts[BODY_MOUNT.asset]
     embedMount = bodyHidden || !mount ? null : () => mount(b, body)
+  } else if (isMathBlock(b)) {
+    /**
+     * **行＝标题，身体＝`_math`**：与代码块同一条形状，区别只在身体是 KaTeX 投影，
+     * 没有编辑器实例；点击身体打开源浮层由装配层接。标题为空且身体可见时，
+     * `nameRowHidden` 不画名字行——不额外留一条空行。
+     */
+    el.dataset.math = '1'
+    if (isEmptyContent(b.content)) {
+      const ph = linePlaceholderOf(b, bodyHidden, assetNameKind)
+      if (ph !== null) tx.dataset.ph = ph
+    }
+    fill(tx)
+    const body = makeBodyHost('math', b.id)
+    if (bodyHidden) body.dataset.folded = '1'
+    embedBodyEl = body
+    const mount = opts[BODY_MOUNT.math]
+    embedMount = bodyHidden || !mount ? null : () => mount(b, body)
   } else if (blockTypeOf(b) === DIVIDER_TYPE) {
     const rule = document.createElement('span')
     rule.className = 'divider-rule'
@@ -1791,7 +1821,6 @@ export function makeBlockEl(
     }
   } else {
     // 查询/自动化块的行是名字：与代码/图片同一条「身体可见＝字段提示，收起＝这一块的脸」
-    if (isMathBlock(b)) el.dataset.math = '1'
     if (isEmptyContent(b.content)) {
       const ph = linePlaceholderOf(b, bodyHidden, assetNameKind)
       if (ph !== null) tx.dataset.ph = ph

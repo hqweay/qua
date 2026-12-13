@@ -32,7 +32,7 @@ import {
   type FoldState,
   type Located,
 } from './model.ts'
-import { canWriteText, QUOTE_TYPE, typeDeclOf } from './types.ts'
+import { canWriteText, MATH_TYPE, QUOTE_TYPE, typeDeclOf } from './types.ts'
 import { isEmptyContent, joinRuns, plainLen, sliceRuns, splitRuns, cloneRunsNewIds, textRuns, type Run } from './runs.ts'
 import { shiftAnnos, splitAnnos } from './annos.ts'
 import { walkForest } from './walk.ts'
@@ -774,7 +774,7 @@ export type InsertSite =
  *   · 视图身体的冻结／stale／刷新（渲染器自己的生命周期）；
  *   · `folded` 与 `bodyFolded` 两位折叠态（视图实例态，不进库内容）。
  */
-export const BODY_KINDS = ['view', 'automation', 'def', 'embed', 'code', 'asset'] as const
+export const BODY_KINDS = ['view', 'automation', 'def', 'embed', 'code', 'asset', 'math'] as const
 export type BodyKind = (typeof BODY_KINDS)[number]
 
 /**
@@ -793,6 +793,7 @@ export function bodyKindOf(b: Block): BodyKind | null {
   if (isEmbedBlock(b)) return 'embed'
   if (blockTypeOf(b) === CODE_TYPE) return 'code'
   if (blockTypeOf(b) === ASSET_TYPE) return 'asset'
+  if (blockTypeOf(b) === MATH_TYPE) return 'math'
   if (isAutomationBlock(b)) return 'automation'
   if (hasChildrenViewBody(b)) return 'view'
   if (isPropDefBlock(b) || hasDeclaredFields(b)) return 'def'

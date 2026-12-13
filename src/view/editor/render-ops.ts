@@ -46,6 +46,7 @@ import {
   type VisibleRow,
   blockTypeOf,
   CODE_TYPE,
+  MATH_TYPE,
 } from '../../core/index.ts'
 import { type GroupHead } from '../../core/model/model.ts'
 import { nameRowHidden } from '../../core/relations/ref.ts'
@@ -456,7 +457,7 @@ export class RenderOps {
   private renderedWithEvents = false
   private eventsPresent(): boolean {
     const ev = this.ed.events
-    return Boolean(ev && (ev.viewBody || ev.automationBody || ev.embedBody || ev.codeBody || ev.assetBody || ev.propsLine || ev.assetView))
+    return Boolean(ev && (ev.viewBody || ev.automationBody || ev.embedBody || ev.codeBody || ev.assetBody || ev.mathBody || ev.propsLine || ev.assetView))
   }
 
   /**
@@ -576,6 +577,11 @@ export class RenderOps {
       const codeHost = el.querySelector<HTMLElement>('.blk-code-host[data-code-body-for]')
       if (codeHost && codeHost.dataset.folded !== '1' && this.ed.events.codeBody) {
         this.ed.embeds.attachCodeBody(block, codeHost)
+      }
+      // 数学身体也要接回：没有实例、没有 dispose，但保留行不重画时也要重贴一次
+      const mathHost = el.querySelector<HTMLElement>(':scope > .blk-math-body[data-math-body-for]')
+      if (mathHost && mathHost.dataset.folded !== '1' && this.ed.events.mathBody) {
+        this.ed.events.mathBody(block, mathHost)
       }
       // 管理档同理（主体根行的属性不是身体，回收却同一张表）：漏接的话它会在
       // 保留行重画后的下一拍被真拆掉——行还在，值段与声明段整片消失
@@ -1387,6 +1393,8 @@ export class RenderOps {
        * 装配层没接就不画身体（静态投影面不接，不会为每一格查一次资产索引）。
        */
       assetBody: (b, into) => this.ed.events.assetBody?.(b, into),
+      /** 数学身体：没有实例要回收，直接转给装配层（点击进源浮层在回调里接）。 */
+      mathBody: (b, into) => this.ed.events.mathBody?.(b, into),
 
         // 身体块行头的动作：行级 chrome 的点击 → 装配层同一个桥（不新增命令入口）
         bodyAction: (act, blockId) => this.ed.events.blockAction?.(act, blockId, this.ed),
@@ -1718,6 +1726,9 @@ export class RenderOps {
       // 代码身体看得见才占高（挂载一律读态；两层折叠位都要看——与上面身体同一条判据）
       blockTypeOf(r.block) === CODE_TYPE &&
         Boolean(this.ed.events.codeBody) &&
+        bodyVisible(this.ed.doc, r.block.id),
+      blockTypeOf(r.block) === MATH_TYPE &&
+        Boolean(this.ed.events.mathBody) &&
         bodyVisible(this.ed.doc, r.block.id),
       ),
     )

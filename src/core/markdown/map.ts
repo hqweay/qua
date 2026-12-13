@@ -21,6 +21,7 @@ import {
   isDeleted,
   isPropDefBlock,
   isQueryBlock,
+  mathBodyOf,
   docModeOf,
   prop,
   startOf,
@@ -552,12 +553,20 @@ function specialNodes(b: Block, ctx: WriteCtx): MdBlock[] | null {
     return [itemWithChildren([paragraphOf([image])], blockNodes(liveChildren(b), ctx), ctx)]
   }
   if (isMathBlock(b)) {
-    // Markdown 没有 mdast 数学节点：用**带定界符的源**表达，decode 的 `$…$` 规则能读回。
-    // 走完整行内投影（而不是只取第一枚 math run）：数学块允许同行有一个标签/说明，
-    // 只搬公式会把那句话静默丢掉；公式的源始终是 content 里的那一枚 run。
-    const inline = inlineToMdast(b.content, ctx)
+    /**
+     * Markdown 没有 mdast 数学节点：身体用**带定界符的源**表达，decode 的 `$…$$`
+     * 规则能读回。标题沿用代码块的「列表项＋身体」约定；标题是显示层，不是第二份源。
+     * 空标题/空身体都不补空段落（空块不制造内容）。
+     */
+    const body = mathBodyOf(b).trim()
+    const parts: Paragraph[] = []
+    const title = inlineToMdast(b.content, ctx)
+    if (title.length > 0) parts.push(paragraphOf(title))
+    if (body !== '') parts.push(paragraphOf([{ type: 'text', value: `$$${body}$$` }]))
     const kids = blockNodes(liveChildren(b), ctx)
-    return kids.length > 0 ? [itemWithChildren([paragraphOf(inline)], kids, ctx)] : [paragraphOf(inline)]
+    if (parts.length === 0) return kids.length > 0 ? [itemWithChildren([], kids, ctx)] : [paragraphOf([])]
+    if (kids.length === 0 && parts.length === 1) return parts
+    return [itemWithChildren(parts, kids, ctx)]
   }
   if (isQuoteContainer(b)) {
     const head = inlineToMdast(b.content, ctx)

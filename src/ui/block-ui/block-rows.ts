@@ -23,6 +23,7 @@
  */
 import { visibleRows, type BelowFields, type Block, type FindBlock, type FoldState, type GutterField } from '../../core/index.ts'
 import { EDIT_ISLAND_ATTR, makeBlockEl, quoteCtxOf } from '../../view/editor/block-dom.ts'
+import { drawMathBody } from '../../view/math-body.ts'
 import { t } from '../../core/infra/msg.ts'
 
 /** 一张卡最多画几行：行数上限是卡高策略（身体照画，超出收成一句实话） */
@@ -114,6 +115,8 @@ export function renderBlockRows(block: Block, deps: BlockRowsDeps): BlockRows {
         single: false,
         find: deps.find,
         assetBody: deps.assetBody,
+        // 静态投影里的公式身体：只读；点击走宿主（卡片不把源浮层塞进每一格）
+        mathBody: (b, into) => drawMathBody(b, into),
         ...(deps.folded !== undefined ? { folded: deps.folded } : {}),
         ...(deps.bodyFolded !== undefined ? { bodyFolded: deps.bodyFolded } : {}),
         ...(gutter !== undefined ? { gutter } : {}),

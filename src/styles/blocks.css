@@ -5737,3 +5737,46 @@ button.blk-auto-chip {
   font-size: 0.95em;
   user-select: none;
 }
+
+/* ---------------------------------------------------------------------------
+ * 数学块：行＝标题，身体＝`_math`（与代码/图片同一条几何）
+ *
+ * 标题为空且身体可见时，`nameRowHidden` 不画名字行——公式自己就是脸，不额外
+ * 留一条空行。折起身体后名字行成为脸（`linePlaceholderOf` 给公式摘要/未命名）。
+ * ------------------------------------------------------------------------- */
+.blk[data-math='1'] {
+  flex-wrap: wrap;
+  row-gap: var(--ui-gap-1);
+}
+.blk[data-math='1'] > .blk-math-body {
+  flex: 0 0 auto;
+  width: calc(100% - var(--ui-marker-slot) - var(--ui-gap-4));
+  margin-inline-start: calc(var(--ui-marker-slot) + var(--ui-gap-4));
+  min-width: 0;
+  margin-block-end: var(--ui-gap-3);
+  border-radius: var(--ui-radius-sm);
+  cursor: pointer;
+}
+.blk-math-body[data-folded='1'] {
+  display: none;
+}
+.blk-math-body .math-body-render {
+  display: block;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+  border-radius: var(--ui-radius-sm);
+}
+.blk-math-body:hover .math-body-render {
+  background: var(--ui-bg-hover);
+}
+.blk-math-body .math-body-render .katex-display {
+  margin: 0;
+}
+.blk-math-body .math-body-render .katex {
+  font-size: 1.16em;
+}
+.blk-math-body .atom-math-empty {
+  display: block;
+  padding: 2px 0;
+}

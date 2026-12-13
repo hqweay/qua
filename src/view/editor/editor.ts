@@ -49,6 +49,8 @@ import {
   focusRootOf,
   isEmbedBlock,
   isMathBlock,
+  MATH_TEXT_PROP,
+  mathBodyOf,
   toggleChildrenCollapsed,
   toggleCollapsed,
   toggleBodyCollapsed,
@@ -616,6 +618,11 @@ export interface ViewEvents {
    * 装配层按 `_asset` 拿地址画 `<img>`／失败占位，换 DOM 时不需要 dispose。
    */
   assetBody?: (block: Block, into: HTMLElement) => void
+  /**
+   * **数学块的身体**（`_math` 的 KaTeX 投影）：没有编辑器实例，换行时整块重画；
+   * 点击进源浮层的动作由装配层在回调里接。
+   */
+  mathBody?: (block: Block, into: HTMLElement) => void
   /**
    * **代码块语言徽章的落点**：点它换语言（`anchor` 是徽章自己的矩形）。
    *
@@ -3479,6 +3486,7 @@ export class BlockEditor {
       embed: e.embedBody !== undefined,
       code: e.codeBody !== undefined,
       asset: e.assetBody !== undefined,
+      math: e.mathBody !== undefined,
     }
   }
 
@@ -3815,6 +3823,36 @@ export class BlockEditor {
   }
 
   /**
+   * **写数学块的公式身体**（`_math`）：源浮层的唯一落点。
+   *
+   * 与 `setRunMath` 同一档：一次调用一轮撤销、不碰标题 `content`；空串＝还没写，
+   * 落盘摘键（读侧归空串）。身体不是行内 run，所以不走 `commitContent`。
+   */
+  setMathBody(blockId: string, tex: string): boolean {
+    const b = this.store.find(blockId)
+    if (!b || !isMathBlock(b)) return false
+    const next = tex.trim()
+    if (mathBodyOf(b) === next) return false
+    this.beginUndoEntry()
+    try {
+      this.write((tx) =>
+        tx.patch(blockId, (x) => {
+          const props = { ...(x.props ?? {}) }
+          if (next === '') delete props[MATH_TEXT_PROP]
+          else props[MATH_TEXT_PROP] = next
+          if (Object.keys(props).length === 0) delete x.props
+          else x.props = props
+        }),
+      )
+    } finally {
+      this.finishUndoEntry('other')
+    }
+    this.renderBlock(blockId)
+    this.emitChange('text')
+    return true
+  }
+
+  /**
    * **把一枚行内原子变成纯文本**（取消引用／标签／链接，字留在原处）。
    *
    * 取的是**用户此刻看到的字**：普通引用＝解析后的名字、行内 `#`＝`#名字`
@@ -3826,7 +3864,7 @@ export class BlockEditor {
    */
   runToText(runId: string): boolean {
     const hit = this.findRun(runId)
-    if (!hit || isMathBlock(hit.block)) return false
+    if (!hit) return false
     const run = hit.run
     let text = ''
     if (run.t === 'ref') {

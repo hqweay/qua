@@ -9,7 +9,7 @@
  * 适配器只负责**字节的进与出**（见 `local-storage.ts` 的信封）；
  * 「这些字节是不是一份能打开的库」归这里。
  */
-import { ACTIVE_VIEW_PROP, ALIASES_PROP, CODE_TEXT_PROP, COLOR_PROP, CONFLICTS_PROP, DISPLAY_PROP, ICON_PROP, LISTS_PROP, VIEWS_PROP, isCodeTextValue, isColorValue, isDisplayValue, isIconValue, isListsValue, type Block, type Doc, type FoldState } from '../model/model.ts'
+import { ACTIVE_VIEW_PROP, ALIASES_PROP, CODE_TEXT_PROP, MATH_TEXT_PROP, COLOR_PROP, CONFLICTS_PROP, DISPLAY_PROP, ICON_PROP, LISTS_PROP, VIEWS_PROP, isCodeTextValue, isMathTextValue, isColorValue, isDisplayValue, isIconValue, isListsValue, type Block, type Doc, type FoldState } from '../model/model.ts'
 import { isAliasesValue, LEGACY_ALIAS_PROP } from '../identity/alias.ts'
 import { isMountsValue, MOUNTS_PROP } from '../views/mount.ts'
 import { canonicalViewRef, EMBED_PROP } from '../views/embed.ts'
@@ -300,6 +300,8 @@ function isBlock(x: unknown): x is Block {
   if (icon !== undefined && !isIconValue(icon)) return false
   const codeText = b.props[CODE_TEXT_PROP]
   if (codeText !== undefined && !isCodeTextValue(codeText)) return false
+  const mathText = b.props[MATH_TEXT_PROP]
+  if (mathText !== undefined && !isMathTextValue(mathText)) return false
   const color = b.props[COLOR_PROP]
   if (color !== undefined && !isColorValue(color)) return false
   const kind = b.props['_kind']

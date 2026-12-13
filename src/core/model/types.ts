@@ -138,13 +138,12 @@ export const TYPE_DECLS: Record<string, TypeDecl> = {
    */
   [ASSET_TYPE]: { id: ASSET_TYPE, children: 'content', text: 'editable' },
   /**
-   * **数学块**：行就是公式（公式住 content 的 MathRun），子块是注释/推导。
+   * **数学块**：行是标题（`content`），身体是公式（`_math`）。子块是注释/推导。
    *
-   * `text: 'editable'` 只为了**公式源的结构化写入**（`setRunMath` 走同一条
-   * `commitContent`）；它**不是**说这一行可以打字。文字闸在这两处：
-   *   ① 输入面：`isReadonlyBlock` 把数学块当只读行（不给 contenteditable/光标）；
-   *   ② 模型面：`diff`/`validate` 禁止数学块**新增文字 run**（`mathContentAddsText`）。
-   * 名字走别名头（`_aliases`）；公式前后不再允许夹说明文字。
+   * 这是有身体块的统一范式：代码＝标题＋`_code`，图片＝说明＋`_asset`，
+   * 查询＝名字＋`_query`，数学＝标题＋`_math`。标题非唯一、可空；别名才是身份。
+   * `text:'editable'` 说的是**标题可写**；公式 source 是身体，走专用编辑器。
+   * 行内 `$x$` 仍是 `MathRun`；块级公式不再住 content（`mathContentHasDisplay` 拦旧形状）。
    */
   [MATH_TYPE]: { id: MATH_TYPE, children: 'content', text: 'editable' },
 }
@@ -186,34 +185,11 @@ export function canWriteText(b: Block): boolean {
 }
 
 /**
- * 数学块的内容只许动公式 run：**新增文字 run** 一律不合法。
- *
- * 为什么不是「数学块 `text:'readonly'`」：那样 `setRunMath`（改 TeX 源）也会被
- * 内容闸挡掉，而它是一次结构化原子编辑，不是在这一行打字。把差异收进这条判据后，
- * 输入面（`isReadonlyBlock`）挡打字，模型面挡任何程序化路径塞字；公式源照常写。
- *
- * 允许现存文字保留（旧库/旧形状不因一次改源而炸），但**新增**或**改写**文字 run
- * 会被拒——新增文字的判据是「next 里有 prev 没有的 text run」。
+ * 数学块的**行**是标题；公式身体在 `_math`。这条只拦旧形状：
+ * 标题里可以有行内 `$…$`，但不能把一枚 `display:true` 的 MathRun 当第二份身体。
  */
-export function mathContentAddsText(prev: readonly Run[], next: readonly Run[]): boolean {
-  const pool = new Map<string, number>()
-  for (const r of prev) {
-    if (r.t !== 'text') continue
-    const k = textRunKey(r)
-    pool.set(k, (pool.get(k) ?? 0) + 1)
-  }
-  for (const r of next) {
-    if (r.t !== 'text') continue
-    const k = textRunKey(r)
-    const n = pool.get(k) ?? 0
-    if (n === 0) return true
-    pool.set(k, n - 1)
-  }
-  return false
-}
-
-function textRunKey(r: Extract<Run, { t: 'text' }>): string {
-  return JSON.stringify([r.v, r.marks ?? null])
+export function mathContentHasDisplay(content: readonly Run[]): boolean {
+  return content.some((r) => r.t === 'math' && r.display === true)
 }
 
 /**

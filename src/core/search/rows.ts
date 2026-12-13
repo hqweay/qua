@@ -23,7 +23,7 @@
  *   · 名字类来源（tag／prop 选项／link 引用）索引的是**现算名** ⇒ 名字变了要牵连重索引
  *     （见 `ftsTargets` 的扩散名单）。
  */
-import { ALIASES_PROP, ASSET_PROP, CODE_TEXT_PROP, isDeleted, isPropDefBlock, type Block } from '../model/model.ts'
+import { ALIASES_PROP, ASSET_PROP, CODE_TEXT_PROP, MATH_TEXT_PROP, isDeleted, isPropDefBlock, type Block } from '../model/model.ts'
 import { allChoicesOf, CHOICES_PROP } from '../props/choices.ts'
 import { walkForest } from '../model/walk.ts'
 import { TAGS_PROP, tagIdsOf } from '../identity/tags.ts'
@@ -256,8 +256,8 @@ export function ftsTargets(ws: StoredWorkspace, ops: readonly Op[]): FtsTargets 
       addIn(index, 'tag', op.block)
       continue
     }
-    if (op.name === CODE_TEXT_PROP) {
-      // 代码文档并进正文行（同一来源）：改代码只重铺这一行
+    if (op.name === CODE_TEXT_PROP || op.name === MATH_TEXT_PROP) {
+      // 代码/公式文档并进正文行（同一来源）：改身体只重铺这一行
       addIn(index, 'content', op.block)
       continue
     }

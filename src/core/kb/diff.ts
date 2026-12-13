@@ -39,7 +39,7 @@
 import { DELETED_AT_PROP, type Block } from '../model/model.ts'
 import { walkForest } from '../model/walk.ts'
 import type { Anno } from '../model/runs.ts'
-import { canCarryContent, isMathBlock, mathContentAddsText } from '../model/types.ts'
+import { canCarryContent, isMathBlock, mathContentHasDisplay } from '../model/types.ts'
 import { systemPropViolation } from '../props/system-props.ts'
 import type { Op, ForestLookup, BlockPatch } from './types.ts'
 import { validate } from './validate.ts'
@@ -268,8 +268,8 @@ export function existingBlockOps(old: BlockCells, block: Block, placement?: Plac
      * 这里挡程序化路径（命令／合并／导入）把文字塞进同一块。允许旧块保留已有文字，
      * 只拒「新增」文字 run。
      */
-    if (isMathBlock(block) && mathContentAddsText(old.content, block.content)) {
-      throw new Error(`kb: block "${block.id}": math block content cannot gain text runs`)
+    if (isMathBlock(block) && mathContentHasDisplay(block.content)) {
+      throw new Error(`kb: block "${block.id}": math block content cannot carry a display MathRun`)
     }
     out.push({
       e: 'block',

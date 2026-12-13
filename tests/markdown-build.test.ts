@@ -102,10 +102,8 @@ test('数学：行内 $…$ 成 MathRun，块级 $$…$$ 成数学块，货币�
 
   const block = blocksOfParsed(parseMarkdown('$$\\frac{1}{2}$$').blocks, { find })
   assert.equal(blockTypeOf(block[0]!), MATH_TYPE)
-  const blockMath = block[0]!.content.find((r) => r.t === 'math')
-  assert.ok(blockMath && blockMath.t === 'math')
-  assert.equal(blockMath.tex, '\\frac{1}{2}')
-  assert.equal(blockMath.display, true)
+  assert.equal(block[0]!.props?._math, '\\frac{1}{2}')
+  assert.equal(block[0]!.content.length, 0, '数学块的公式住身体，不住行')
 
   const money = blocksOfParsed(parseMarkdown('价格 $5 和 $10').blocks, { find })
   assert.ok(!money[0]!.content.some((r) => r.t === 'math'), '货币记号不是数学')
@@ -119,8 +117,6 @@ test('数学块导出：带定界符的源能往返成同一形状', () => {
   assert.match(md, /\$\$e\^\{i\\pi\}\+1=0\$\$/)
   const back = blocksOfParsed(parseMarkdown(md).blocks, { find })
   assert.equal(blockTypeOf(back[0]!), MATH_TYPE)
-  const math = back[0]!.content.find((r) => r.t === 'math')
-  assert.ok(math && math.t === 'math')
-  assert.equal(math.tex, 'e^{i\\pi}+1=0')
-  assert.equal(math.display, true)
+  assert.equal(back[0]!.props?._math, 'e^{i\\pi}+1=0')
+  assert.equal(back[0]!.content.length, 0)
 })

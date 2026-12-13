@@ -46670,12 +46670,11 @@ await check('T492 标签引用：剪贴板载荷挂到目标块，重复粘贴�
 })
 
 
-await check('T493 数学式：行内与数学块都渲染 KaTeX/MathML；点开源编辑器、应用后模型更新', async () => {
+await check('T493 数学式：标题行＋`_math` 身体渲染 KaTeX/MathML；身体点开源、应用后写回', async () => {
   const { ctx, page } = await freshPage(browser, base)
   const ids = {
     block: 'aa100000000000000000000000000493',
     inline: 'aa100000000000000000000000000494',
-    blockRun: 'aa200000000000000000000000000493',
     inlineRun: 'aa200000000000000000000000000494',
   }
   const rootId = await page.evaluate((ids) => {
@@ -46697,34 +46696,54 @@ await check('T493 数学式：行内与数学块都渲染 KaTeX/MathML；点开�
   }, ids)
   assert(rootId !== '', '前置失败：没有可装载的页')
   await page.waitForFunction((id) => window.__qua.__editor.doc.focusRootId === id, rootId, { timeout: 10000 })
-  await page.waitForSelector(`.blk[data-block-id="${ids.block}"] .atom-math`, { timeout: 10000 })
+  await page.waitForSelector(`.blk[data-block-id="${ids.block}"] .blk-math-body .katex`, { timeout: 10000 })
   const dom = await page.evaluate((ids) => {
     const block = document.querySelector(`.blk[data-block-id="${ids.block}"]`)
     const inline = document.querySelector(`.blk[data-block-id="${ids.inline}"]`)
     return {
       mathRow: block?.dataset.math,
-      display: Boolean(block?.querySelector('.atom-math-display')),
-      katex: Boolean(block?.querySelector('.katex')),
-      mathml: Boolean(block?.querySelector('math')),
+      title: block?.querySelector('.tx')?.textContent ?? '',
+      bodyKatex: Boolean(block?.querySelector('.blk-math-body .katex')),
+      bodyMathml: Boolean(block?.querySelector('.blk-math-body math')),
       inlineKatex: Boolean(inline?.querySelector('.atom-math .katex')),
       inlineText: inline?.querySelector('.tx')?.textContent ?? '',
     }
   }, ids)
   assert(dom.mathRow === '1', `数学块行没打标：${JSON.stringify(dom)}`)
-  assert(dom.display && dom.katex && dom.mathml, `数学块没渲染成 display KaTeX/MathML：${JSON.stringify(dom)}`)
+  assert(dom.title.includes('欧拉恒等式'), `标题行没显示：${JSON.stringify(dom)}`)
+  assert(dom.bodyKatex && dom.bodyMathml, `数学身体没渲染 KaTeX/MathML：${JSON.stringify(dom)}`)
   assert(dom.inlineKatex, `行内数学式没渲染：${JSON.stringify(dom)}`)
   assert(dom.inlineText.includes('质能') && dom.inlineText.includes('结束'), `行内数学式吃掉了正文：${dom.inlineText}`)
-  await page.click(`.blk[data-block-id="${ids.block}"] .atom-math`)
+
+  await page.click(`.blk[data-block-id="${ids.block}"] .blk-math-body`)
   await page.waitForSelector('.popover .math-source', { timeout: 5000 })
   await page.fill('.popover .math-source', '\\frac{1}{2}')
   await page.keyboard.press(kbd('mod+Enter'))
   await page.waitForSelector('.popover .math-source', { state: 'detached', timeout: 5000 })
-  const tex = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content?.[0]?.tex ?? '', ids.block)
-  assert(tex === '\\frac{1}{2}', `应用后模型没更新：${JSON.stringify(tex)}`)
+  await page.waitForTimeout(200)
+  const tex = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._math ?? '', ids.block)
+  assert(tex === '\\frac{1}{2}', `应用后身体没更新：${JSON.stringify(tex)}`)
+  // 有身体才有的行头折叠：折的是公式身体，标题留着；再点展开
+  const fold = page.locator(`.blk[data-block-id="${ids.block}"] > .blk-acts [data-block-act="body-fold"]`)
+  assert(await fold.count() === 1, '数学块应有行头身体折叠')
+  await fold.click({ force: true })
+  await page.waitForTimeout(200)
+  const folded = await page.evaluate((id) => {
+    const el = document.querySelector(`.blk[data-block-id="${id}"]`)
+    return { body: el?.querySelector('.blk-math-body')?.getAttribute('data-folded'), title: el?.querySelector('.tx')?.textContent ?? '' }
+  }, ids.block)
+  assert(folded.body === '1', `折身体后身体应收起：${JSON.stringify(folded)}`)
+  assert(folded.title.includes('欧拉恒等式'), `折身体后标题应留着：${JSON.stringify(folded)}`)
+  await fold.click({ force: true })
+  await page.waitForTimeout(200)
+  const unfolded = await page.evaluate((id) => document.querySelector(`.blk[data-block-id="${id}"] .blk-math-body`)?.getAttribute('data-folded'), ids.block)
+  assert(unfolded !== '1', `再点应展开身体：${unfolded}`)
+
   await ctx.close()
   return '行内/块级渲染、源编辑器、应用写回'
-})
+  return '标题＋身体渲染、身体源写回、身体折叠'
 
+})
 
 await check('T494 数学式插入是表单：取消无痕、提交才落库；数学块双向转换；选中文字转公式', async () => {
   const { ctx, page } = await freshPage(browser, base)
@@ -46803,20 +46822,21 @@ await check('T494 数学式插入是表单：取消无痕、提交才落库；�
     const all = []; const walk = (bs) => { for (const b of bs) { all.push(b); walk(b.children ?? []) } }
     walk(window.__qua.__editor.store.blocks)
     const m = all.find((b) => b.props?._type === 'core/math')
-    return { type: m?.props?._type, run: m?.content?.[0], dom: document.querySelectorAll('.blk[data-math="1"]').length }
+    return { type: m?.props?._type, math: m?.props?._math, content: m?.content, dom: document.querySelectorAll('.blk[data-math="1"]').length }
   })
-  assert(block.type === 'core/math' && block.run?.t === 'math' && block.run.display === true, `数学块应带 display run：${JSON.stringify(block)}`)
+  assert(block.type === 'core/math' && block.math === '\\frac{1}{2}', `数学块身体应在 _math：${JSON.stringify(block)}`)
+  assert(block.content.length === 0, `数学块标题应为空：${JSON.stringify(block)}`)
   assert(block.dom === 1, `数学块应有行 DOM：${JSON.stringify(block)}`)
 
   // 双向转换：行内数学 → 数学块 → 正文，源不变
   await page.evaluate((id) => window.__qua.invoke('core.block/set-type', { blockId: id, type: 'core/math' }), ids.convert)
   await page.waitForTimeout(120)
-  const toBlock = await page.evaluate((id) => ({ type: window.__qua.__editor.store.find(id)?.props?._type, run: window.__qua.__editor.store.find(id)?.content?.[0] }), ids.convert)
-  assert(toBlock.type === 'core/math' && toBlock.run?.display === true && toBlock.run.tex === 'y^2', `转数学块失败：${JSON.stringify(toBlock)}`)
+  const toBlock = await page.evaluate((id) => { const b = window.__qua.__editor.store.find(id); return { type: b?.props?._type, math: b?.props?._math, content: b?.content } }, ids.convert)
+  assert(toBlock.type === 'core/math' && toBlock.math === 'y^2' && toBlock.content.length === 0, `转数学块失败：${JSON.stringify(toBlock)}`)
   await page.evaluate((id) => window.__qua.invoke('core.block/set-type', { blockId: id, type: 'outline' }), ids.convert)
   await page.waitForTimeout(120)
-  const toOutline = await page.evaluate((id) => ({ type: window.__qua.__editor.store.find(id)?.props?._type, run: window.__qua.__editor.store.find(id)?.content?.[0] }), ids.convert)
-  assert(toOutline.type === undefined && toOutline.run?.t === 'math' && toOutline.run.display === undefined, `转回正文失败：${JSON.stringify(toOutline)}`)
+  const toOutline = await page.evaluate((id) => { const b = window.__qua.__editor.store.find(id); return { type: b?.props?._type, math: b?.props?._math, content: b?.content } }, ids.convert)
+  assert(toOutline.type === undefined && toOutline.math === undefined && toOutline.content.length === 1 && toOutline.content[0].t === 'math' && toOutline.content[0].tex === 'y^2', `转回正文失败：${JSON.stringify(toOutline)}`)
 
   // 选中文字转公式：$…$ 定界符不进食源
   await page.evaluate((id) => { const ed = window.__qua.__editor; ed.sel = { aBlock: id, aOff: 0, hBlock: id, hOff: 8 } }, ids.select)
@@ -46830,7 +46850,7 @@ await check('T494 数学式插入是表单：取消无痕、提交才落库；�
 })
 
 
-await check('T495 公式粘贴走同一路由；数学块不收文字、源仍可写；划选气泡有数学式', async () => {
+await check('T495 公式粘贴走同一路由；数学块标题可写、公式身体独立；划选气泡有数学式', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.waitForFunction(() => Boolean(window.__qua?.__editor), { timeout: 10000 })
   await page.waitForTimeout(250)
@@ -46886,9 +46906,10 @@ await check('T495 公式粘贴走同一路由；数学块不收文字、源仍�
   const blockPaste = await page.evaluate(() => {
     const all = []; const walk = (bs) => { for (const b of bs) { all.push(b); walk(b.children ?? []) } }
     walk(window.__qua.__editor.store.blocks)
-    return all.find((b) => b.props?._type === 'core/math')?.content?.[0]
+    const m = all.find((b) => b.props?._type === 'core/math')
+    return { math: m?.props?._math, content: m?.content }
   })
-  assert(blockPaste?.t === 'math' && blockPaste.tex === '1+1=2' && blockPaste.display === true, `$$…$$ 应落成数学块：${JSON.stringify(blockPaste)}`)
+  assert(blockPaste?.math === '1+1=2' && blockPaste.content.length === 0, `$$…$$ 应落成数学块：${JSON.stringify(blockPaste)}`)
 
   // 数学块的行不收文字；公式原子仍可打开源编辑器并写回
   const mathId = await page.evaluate(() => {
@@ -46899,16 +46920,18 @@ await check('T495 公式粘贴走同一路由；数学块不收文字、源仍�
   assert(mathId !== '', '前置失败：没有数学块')
   await page.evaluate((id) => window.__qua.focusBlock(id, 0), mathId)
   await page.keyboard.type('abc')
-  await page.waitForTimeout(200)
-  const typed = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content, mathId)
-  assert(typed.length === 1 && typed[0].t === 'math', `数学块不应收文字：${JSON.stringify(typed)}`)
-  await page.click(`.blk[data-block-id="${mathId}"] .atom-math`)
+  await page.waitForTimeout(250)
+  const typed = await page.evaluate((id) => { const b = window.__qua.__editor.store.find(id); return { content: b?.content, math: b?.props?._math } }, mathId)
+  assert(typed.content.some((r) => r.t === 'text' && r.v.includes('abc')), `数学块标题应可写：${JSON.stringify(typed)}`)
+  assert(typed.math === '1+1=2', `写标题不应改公式身体：${JSON.stringify(typed)}`)
+  await page.click(`.blk[data-block-id="${mathId}"] .blk-math-body`)
   await page.waitForSelector('.popover .math-source', { timeout: 5000 })
   await page.fill('.popover .math-source', '2+2=4')
   await page.keyboard.press(kbd('mod+Enter'))
   await page.waitForTimeout(250)
-  const edited = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content, mathId)
-  assert(edited.length === 1 && edited[0].t === 'math' && edited[0].tex === '2+2=4', `数学源应可写：${JSON.stringify(edited)}`)
+  const edited = await page.evaluate((id) => { const b = window.__qua.__editor.store.find(id); return { content: b?.content, math: b?.props?._math } }, mathId)
+  assert(edited.math === '2+2=4', `数学源应可写：${JSON.stringify(edited)}`)
+  assert(edited.content.some((r) => r.t === 'text' && r.v.includes('abc')), `改身体不应丢标题：${JSON.stringify(edited)}`)
 
   // 划选气泡：单块纯文本选区上出现「数学式」（命令本体在 T494 已验）
   await page.evaluate((id) => {
@@ -46926,7 +46949,7 @@ await check('T495 公式粘贴走同一路由；数学块不收文字、源仍�
   const hasMathRow = await page.evaluate(() => Boolean(document.querySelector('.sel-btn[data-command="core.editor/selection-to-math"]')))
   assert(hasMathRow, '划选气泡应出现数学式入口')
   await ctx.close()
-  return '粘贴同一路由、公式块拒收文字、源可写、气泡有数学式'
+  return '粘贴同一路由、标题可写而身体独立、源可写、气泡有数学式'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

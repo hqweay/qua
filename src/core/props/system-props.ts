@@ -32,6 +32,8 @@ import {
   CALLOUT_PROP,
   CALLOUT_TYPES_PROP,
   CODE_TEXT_PROP,
+  MATH_TEXT_PROP,
+  isMathTextValue,
   COLOR_PROP,
   CONFLICTS_PROP,
   DEFAULT_DISPLAY_PROPS_PROP,
@@ -126,6 +128,7 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   // 引述类型表（隐藏单例块上的记录域）：与 `_choices` 同一份形状判据
   [CALLOUT_TYPES_PROP]: isChoicesValue,
   [CODE_TEXT_PROP]: isCodeTextValue,
+  [MATH_TEXT_PROP]: isMathTextValue,
   // 图片块的身体：资产 hash（非空字符串）。字节在资产库，这里只有地址
   [ASSET_PROP]: isAssetSlotValue,
   // 图片块的显示：宽度比例（0,1] 与对齐（l/c/r）——只影响这一块，不动资产
