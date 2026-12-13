@@ -34,6 +34,35 @@
   gap: var(--ui-gap-1);
 }
 
+/* 任意文件卡：名字占行、元信息收尾，动作行与恢复动作共用一排（不是第二套 chrome）。 */
+.asset-file {
+  display: inline-flex;
+  flex-direction: column;
+  gap: var(--ui-gap-1);
+  max-width: 360px;
+  padding: var(--ui-gap-2);
+}
+
+.asset-file-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  min-width: 0;
+  color: var(--ui-text-secondary);
+}
+
+.asset-file-name {
+  color: var(--ui-text);
+  font-weight: 500;
+}
+
+.asset-file-meta {
+  flex: none;
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+  white-space: nowrap;
+}
+
 .asset-cover-img {
   display: block;
   width: 100%;

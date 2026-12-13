@@ -314,6 +314,13 @@ const qua = {
   assetPathForFile: (file: File): string => webUtils.getPathForFile(file),
   /** 按路径流式落一份字节进库（主进程读文件；渲染层只给地址） */
   assetPutPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:assets/put-path', path),
+  /** 来源互转与打开（路径解析全在主进程；渲染层只给来源描述） */
+  assetCopyIntoLibrary: (ref: unknown): Promise<unknown> => ipcRenderer.invoke('qua:assets/copy-into-library', ref),
+  assetOpenSource: (src: unknown): Promise<unknown> => ipcRenderer.invoke('qua:assets/open-source', src),
+  assetExportSource: (src: unknown, name: string): Promise<unknown> =>
+    ipcRenderer.invoke('qua:assets/export-source', src, name),
+  assetReferenceFromHash: (hash: string, name: string): Promise<unknown> =>
+    ipcRenderer.invoke('qua:assets/reference-from-hash', hash, name),
   /** 选一个本机文件登记成外部引用；只回 `{rootId, 相对路径, mime, size, mtime}` */
   externalPickMedia: (): Promise<unknown> => ipcRenderer.invoke('qua:external/pick'),
   /** 已知路径（拖入/自动化）登记成外部引用；路径由主进程校验，渲染层不读它 */

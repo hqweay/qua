@@ -1015,6 +1015,11 @@ function viewEvents(
         onRetry: (id) => getApp().retryExternalBlock(id),
         onRelink: (id) => void getApp().relinkExternalBlock(id),
         onRelocateRoot: (id) => void getApp().relocateRootForBlock(id),
+        /** 来源互转与打开（路径解析归主进程；web 无此能力时按钮不出现） */
+        onCopyIntoLibrary: (id) => void getApp().copyAssetIntoLibrary(id),
+        onReferenceLocally: (id) => void getApp().referenceAssetLocally(id),
+        onOpenFile: (id) => void getApp().openAssetFile(id),
+        onExportFile: (id) => void getApp().exportAssetFile(id),
       }),
     /**
      * **正文里的查询体**：与段尾宿主同一台 `ViewHost`，只是贴在查询块那一行下面。

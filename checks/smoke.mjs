@@ -1869,8 +1869,41 @@ await check('T5g 行内资产：选文件走隐藏 input；拖入文件落点入
   assert(drop.labels.includes('拖入.png'), `拖入应插一枚带文件名的资产原子：${JSON.stringify(drop)}`)
   assert(drop.naked === 0, `拖入不该产生裸 <img>：${JSON.stringify(drop)}`)
 
+  // ③ 粘贴任意文件进空行：变资产块并画文件卡（名字带原名，动作在场，点了有话）
+  // 种子里没有真空块（空 .tx 的三行全是日记根，只读）：先在正文块尾按 Enter 造一行空块。
+  // 粘贴落点认的是当前光标（不是派发目标），造出空行时光标恰在新行上，与 T5h 同一动作。
+  await page.evaluate(() => {
+    const target = window.__qua.blocks().find((b) => b.text && !(b.roles ?? []).includes('journal'))
+    window.__qua.focusBlock(target.id, 0)
+  })
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(200)
+  const pastedBlank = await page.evaluate(() => {
+    const target = window.__qua.blocks().find((b) => !b.text && !(b.roles ?? []).includes('journal'))
+    if (!target) return false
+    const blank = document.querySelector(`#editor .blk[data-block-id="${target.id}"]`)
+    if (!blank) return false
+    window.__qua.focusBlock(blank.dataset.blockId, 0)
+    const dt = new DataTransfer()
+    dt.items.add(new File([new TextEncoder().encode('PK\x03\x04fake-zip-body')], '资料.zip', { type: 'application/zip' }))
+    blank.querySelector('.tx').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+    return true
+  })
+  assert(pastedBlank, 'Enter 应造出一行真空块可粘贴')
+  await page.waitForFunction(() => document.querySelector('#editor .asset-file .asset-file-name')?.textContent?.includes('资料.zip'), null, { timeout: 5000 })
+  const fileCard = await page.evaluate(() => {
+    const card = document.querySelector('#editor .asset-file')
+    const buttons = [...card.querySelectorAll('.asset-recover-act')].map((b) => b.textContent)
+    card.querySelector('.asset-recover-act')?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+    return { name: card.querySelector('.asset-file-name')?.textContent, meta: card.querySelector('.asset-file-meta')?.textContent, buttons }
+  })
+  assert(fileCard.name?.includes('资料.zip'), `任意文件应以原名成卡：${JSON.stringify(fileCard)}`)
+  assert(fileCard.buttons.includes('打开'), `文件卡应有打开动作：${JSON.stringify(fileCard.buttons)}`)
+  assert(fileCard.meta?.includes('ZIP'), `文件卡应标出类型：${JSON.stringify(fileCard.meta)}`)
+
   await ctx.close()
-  return `选文件 ⇒ ${picked.labels.length} 枚资产（库 ${picked.assets.rows} 条）；拖入落点入库（裸 img ${drop.naked} 个）`
+  return `选文件 ⇒ ${picked.labels.length} 枚资产（库 ${picked.assets.rows} 条）；拖入落点入库（裸 img ${drop.naked} 个）；任意文件成卡「${fileCard.name}」`
 })
 
 await check('T5h 行内资产：关掉重开，图还在（workspace ＋ IndexedDB 一起恢复）；只清 IDB ⇒ missing', async () => {

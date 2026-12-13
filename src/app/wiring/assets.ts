@@ -13,17 +13,21 @@ import {
   IMAGE_MIME_ALLOWLIST,
   MAX_FILE_BYTES,
   MAX_IMAGE_BYTES,
+  assetKindOf,
+  extOf,
   isBookMime,
   isImageMime,
+  shortAssetHash,
   sniffAssetMime,
   type AssetMeta,
 } from '../../core/infra/assets.ts'
 import { bookTitleOfBlob, titleFromFileName } from '../../core/infra/book-title.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App } from '../../core/infra/ports.ts'
-import { blockRefsAsset, flatten, isAssetRefValue, sourceKeyOf, assetSourceOf, type AssetRef, type AssetSource } from '../../core/index.ts'
+import { blockRefsAsset, flatten, isAssetRefValue, plainText, sourceKeyOf, assetSourceOf, type AssetRef, type AssetSource } from '../../core/index.ts'
 import type { AssetStorePort } from '../../core/storage/asset-port.ts'
 import {
+  assetMetaOf,
   assetsAvailable,
   clearSourceMissing,
   clearSourceMissingForRoot,
@@ -80,6 +84,14 @@ export interface AssetsDeps {
   insertAssetBlockAfter: (blockId: string, source: AssetSource, title?: string) => string | null
   /** 主进程选一个本机文件并登记成外部引用；web 无此能力 ⇒ `null` */
   pickExternalRef: () => Promise<{ ref: AssetRef; name: string } | null>
+  /** external→owned：主进程流式复制进库，回来交 `replaceAssetSource` 换来源；web ⇒ `null` */
+  copyIntoLibraryRef?: (ref: AssetRef) => Promise<AssetMeta | null>
+  /** owned→external：拷到用户选的位置并登记成引用；取消 ⇒ `null` */
+  referenceFromHash?: (hash: string, name: string) => Promise<AssetRef | null>
+  /** 系统默认应用打开这份字节（路径只在主进程） */
+  openSource?: (source: AssetSource) => Promise<boolean>
+  /** 导出副本到用户选的位置（带原名） */
+  exportSource?: (source: AssetSource, name: string) => Promise<boolean>
   /** **一次粘贴／一次选择里的所有图片，共用一笔撤销**（⌘Z 回到按下之前） */
   runGroup: <T>(fn: () => T) => T
   /**
@@ -166,7 +178,12 @@ export function setupAssets(deps: AssetsDeps) {
     for (const f of files) {
       const meta = await putAssetBlob(f)
       if (!meta) continue
-      const title = isBookMime(meta.mime) ? (meta.title || titleFromFileName(f.name)) : ''
+      // 书与任意文件靠文件名认得出是谁（行才是名）；图/视频仍不拿文件名当说明行
+      const title = isBookMime(meta.mime)
+        ? (meta.title || titleFromFileName(f.name))
+        : assetKindOf(meta.mime) === null
+          ? titleFromFileName(f.name)
+          : ''
       metas.push({ hash: meta.hash, title, label: f.name || t('ui.asset.pastedName') })
     }
     if (metas.length === 0) return false
@@ -458,13 +475,75 @@ export function setupAssets(deps: AssetsDeps) {
         return
       }
       const source: AssetSource = { kind: 'external', ref: picked.ref }
-      // 图和视频都是脸，不拿文件名当标题；书的名字是身份，才允许文件名兜底。
-      const title = isBookMime(picked.ref.mime) ? titleFromFileName(picked.name) : ''
+      // 图和视频都是脸，不拿文件名当标题；书与任意文件的名字是身份，允许文件名兜底。
+      const title =
+        isBookMime(picked.ref.mime) || assetKindOf(picked.ref.mime) === null ? titleFromFileName(picked.name) : ''
       if (deps.turnBlankIntoAssetBlock(at.blockId, source, title || undefined)) return
       if (deps.insertAssetBlockAfter(at.blockId, source, title || undefined) === null) {
         deps.toast(t('ui.asset.caretGone'), 'warn')
       }
     })()
+  }
+
+  /** 建议文件名：块的行（作者写的名）优先，其次相对路径的尾名，再兜底短 hash + 类型后缀 */
+  function suggestedNameOf(blockId: string, source: AssetSource): string {
+    const b = blocks.find(blockId)
+    const titled = b ? plainText(b.content).trim() : ''
+    if (titled !== '') return titled
+    if (source.kind === 'external') return source.ref.path.split('/').pop() ?? source.ref.mime
+    const mime = assetMetaOf(source.hash)?.mime ?? 'application/octet-stream'
+    return `${shortAssetHash(source.hash)}.${extOf(mime)}`
+  }
+
+  /**
+   * **并入库**（external→owned）：主进程流式复制后换来源，一笔撤销。
+   * 字节到库的那一刻顺手登记索引（primeAsset）——否则换源后首帧仍是 missing 直到重开。
+   */
+  /** 无壳能力（web）时按钮点了必须有话，不能静默 */
+  function unsupportedHere(): boolean {
+    deps.toast(t('ui.asset.referenceLocalUnsupported'), 'warn')
+    return false
+  }
+
+  async function copyAssetIntoLibrary(blockId: string): Promise<boolean> {
+    const b = blocks.find(blockId)
+    const source = b ? assetSourceOf(b) : null
+    if (!source || source.kind !== 'external') return false
+    if (!deps.copyIntoLibraryRef) return unsupportedHere()
+    const meta = await deps.copyIntoLibraryRef(source.ref)
+    if (!meta) return false
+    primeAsset(meta)
+    clearSourceMissing(source)
+    return deps.replaceAssetSource(blockId, { kind: 'owned', hash: meta.hash })
+  }
+
+  /** **改为引用本机文件**（owned→external）：库内字节拷到用户选的位置并登记引用，一笔撤销 */
+  async function referenceAssetLocally(blockId: string): Promise<boolean> {
+    const b = blocks.find(blockId)
+    const source = b ? assetSourceOf(b) : null
+    if (!source || source.kind !== 'owned') return false
+    if (!deps.referenceFromHash) return unsupportedHere()
+    const ref = await deps.referenceFromHash(source.hash, suggestedNameOf(blockId, source))
+    if (!ref || !isAssetRefValue(ref)) return false
+    return deps.replaceAssetSource(blockId, { kind: 'external', ref })
+  }
+
+  /** 系统默认应用打开这份字节（路径解析归主进程） */
+  async function openAssetFile(blockId: string): Promise<boolean> {
+    const b = blocks.find(blockId)
+    const source = b ? assetSourceOf(b) : null
+    if (!source) return false
+    if (!deps.openSource) return unsupportedHere()
+    return deps.openSource(source)
+  }
+
+  /** 导出副本到用户选的位置（带原名，用户可在对话框改） */
+  async function exportAssetFile(blockId: string): Promise<boolean> {
+    const b = blocks.find(blockId)
+    const source = b ? assetSourceOf(b) : null
+    if (!source) return false
+    if (!deps.exportSource) return unsupportedHere()
+    return deps.exportSource(source, suggestedNameOf(blockId, source))
   }
 
   return {
@@ -479,6 +558,10 @@ export function setupAssets(deps: AssetsDeps) {
     retryExternalBlock,
     relinkExternalBlock,
     relocateRootForBlock,
+    copyAssetIntoLibrary,
+    referenceAssetLocally,
+    openAssetFile,
+    exportAssetFile,
     refreshExternalSources,
   }
 }

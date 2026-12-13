@@ -133,7 +133,7 @@ import { MD_PAYLOAD_MAX_CHARS, type ClipboardTagPayload } from './core/infra/cli
 import { propValueIssue } from './app/commands/props.ts'
 import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, plainOutlineOfRoots, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode } from './core/index.ts'
 import { citeOf, type CiteLocator } from './core/relations/cite.ts'
-import { ASSET_PROP, blockTypeOf, isAssetRefValue, assetSourceOf, writeAssetSource, type AssetRef } from './core/model/model.ts'
+import { ASSET_PROP, blockTypeOf, isAssetRefValue, assetSourceOf, writeAssetSource, type AssetRef, type AssetSource } from './core/model/model.ts'
 import { ASSET_TYPE, setBlockType } from './core/model/types.ts'
 import { joinWorkspace, seedDock, seedJournalMounts, seedSavedSearches, seedWorkspace } from './core/infra/seed.ts'
 import { blankWorkspace } from './core/fixtures/states.ts'
@@ -3643,6 +3643,93 @@ async function relocateExternalRoot(rootId: string): Promise<'ok' | 'canceled' |
   return 'failed'
 }
 
+/**
+ * **来源互转与打开的桥调用**：信封解析与 `pickExternalRef` 同形（status 三态、
+ * 失败给一句话、取消不报错）；路径只在主进程，渲染层交出去的是来源描述。
+ */
+async function copyIntoLibraryRef(ref: AssetRef): Promise<AssetMeta | null> {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.assetCopyIntoLibrary) {
+    app.toast(t('ui.asset.referenceLocalUnsupported'), 'warn')
+    return null
+  }
+  let raw: unknown
+  try {
+    raw = await bridge.assetCopyIntoLibrary(ref)
+  } catch {
+    app.toast(t('ui.asset.putFailed'), 'warn')
+    return null
+  }
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { status?: unknown; meta?: unknown; code?: unknown }
+  if (r.status !== 'ok') {
+    app.toast(
+      r.code === 'offline' ? t('ui.asset.sourceOffline') : r.code === 'unreadable' ? t('ui.asset.sourceUnreadable') : t('ui.asset.putFailed'),
+      'warn',
+    )
+    return null
+  }
+  const meta = assetMetaFrom(r.meta)
+  if (!meta) app.toast(t('ui.asset.putFailed'), 'warn')
+  return meta
+}
+
+async function referenceFromHash(hash: string, name: string): Promise<AssetRef | null> {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.assetReferenceFromHash) {
+    app.toast(t('ui.asset.referenceLocalUnsupported'), 'warn')
+    return null
+  }
+  let raw: unknown
+  try {
+    raw = await bridge.assetReferenceFromHash(hash, name)
+  } catch {
+    app.toast(t('ui.asset.referencePickFailed'), 'warn')
+    return null
+  }
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { status?: unknown; ref?: unknown }
+  if (r.status === 'canceled') return null
+  if (r.status !== 'ok' || !isAssetRefValue(r.ref)) {
+    app.toast(t('ui.asset.referencePickFailed'), 'warn')
+    return null
+  }
+  return r.ref
+}
+
+async function openAssetSource(source: AssetSource): Promise<boolean> {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.assetOpenSource) {
+    app.toast(t('ui.asset.referenceLocalUnsupported'), 'warn')
+    return false
+  }
+  try {
+    const raw = await bridge.assetOpenSource(source)
+    const r = (raw && typeof raw === 'object' ? raw : {}) as { status?: unknown }
+    if (r.status !== 'ok') app.toast(t('ui.asset.openFailed'), 'warn')
+    return r.status === 'ok'
+  } catch {
+    app.toast(t('ui.asset.openFailed'), 'warn')
+    return false
+  }
+}
+
+async function exportAssetSource(source: AssetSource, name: string): Promise<boolean> {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.assetExportSource) {
+    app.toast(t('ui.asset.referenceLocalUnsupported'), 'warn')
+    return false
+  }
+  try {
+    const raw = await bridge.assetExportSource(source, name)
+    const r = (raw && typeof raw === 'object' ? raw : {}) as { status?: unknown }
+    if (r.status === 'canceled') return false
+    if (r.status !== 'ok') app.toast(t('ui.asset.exportFailed'), 'warn')
+    return r.status === 'ok'
+  } catch {
+    app.toast(t('ui.asset.exportFailed'), 'warn')
+    return false
+  }
+}
+
 const assets = setupAssets({
   assetStore,
   // 本机路径（桌面壳）：大文件走主进程流式写入；web 桥没有这格 ⇒ 恒走整份路
@@ -3677,6 +3764,10 @@ const assets = setupAssets({
   /** 显式「插入资产块」：空行原地变身，有字则在下面新建一块 */
   insertAssetBlockAfter: (blockId, source, title) => ed.insert.insertAssetBlockAfter(blockId, source, title),
   pickExternalRef,
+  copyIntoLibraryRef: LIBRARY_BRIDGE?.assetCopyIntoLibrary ? copyIntoLibraryRef : undefined,
+  referenceFromHash: LIBRARY_BRIDGE?.assetReferenceFromHash ? referenceFromHash : undefined,
+  openSource: LIBRARY_BRIDGE?.assetOpenSource ? openAssetSource : undefined,
+  exportSource: LIBRARY_BRIDGE?.assetExportSource ? exportAssetSource : undefined,
   /** 一次粘贴里的几张图共用一个撤销条目 */
   runGroup: <T,>(fn: () => T): T => app.runGroup(fn),
   /** 到达事件①：字节入库（粘贴／选文件／属性值）→ OCR 交互道 */
@@ -4851,6 +4942,10 @@ const app: App = {
   retryExternalBlock: (blockId) => assets.retryExternalBlock(blockId),
   relinkExternalBlock: (blockId) => assets.relinkExternalBlock(blockId),
   relocateRootForBlock: (blockId) => assets.relocateRootForBlock(blockId),
+  copyAssetIntoLibrary: (blockId) => assets.copyAssetIntoLibrary(blockId),
+  referenceAssetLocally: (blockId) => assets.referenceAssetLocally(blockId),
+  openAssetFile: (blockId) => assets.openAssetFile(blockId),
+  exportAssetFile: (blockId) => assets.exportAssetFile(blockId),
 
   /**
    * **打开外链**：协议白名单一过，就把地址交给壳。
@@ -6101,6 +6196,10 @@ const {
       onRetry: (id) => app.retryExternalBlock(id),
       onRelink: (id) => void app.relinkExternalBlock(id),
       onRelocateRoot: (id) => void app.relocateRootForBlock(id),
+      onCopyIntoLibrary: (id) => void app.copyAssetIntoLibrary(id),
+      onReferenceLocally: (id) => void app.referenceAssetLocally(id),
+      onOpenFile: (id) => void app.openAssetFile(id),
+      onExportFile: (id) => void app.exportAssetFile(id),
     }),
   atomClick: (atom, el, mods) => popovers.handleAtomClick(atom, el, mods, 'table'),
   // 挂载区/查询结果接的是**同一份**事件表（差别只在「装载谁」）

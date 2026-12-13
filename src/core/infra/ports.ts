@@ -530,6 +530,11 @@ export interface App {
   retryExternalBlock(blockId: string): void
   relinkExternalBlock(blockId: string): Promise<boolean>
   relocateRootForBlock(blockId: string): Promise<boolean>
+  /** 来源互转与打开（external↔owned 都是一笔撤销；路径解析归壳） */
+  copyAssetIntoLibrary(blockId: string): Promise<boolean>
+  referenceAssetLocally(blockId: string): Promise<boolean>
+  openAssetFile(blockId: string): Promise<boolean>
+  exportAssetFile(blockId: string): Promise<boolean>
   /**
    * **打标签**＝给当前块加一格分类（`props._tags`；`ensureTag` 找不到标签块就先建）。
    *
