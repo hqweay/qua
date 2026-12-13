@@ -3329,6 +3329,7 @@ const surface = setupSurface({
       return { url: view.url, mime: view.mime }
     },
     onCaptureNote: (id, at) => captureVideoNote(id, at),
+    onOpenInDock: (id) => app.openInDock(id, 'right'),
     onExit: () => void closePlayer(),
   }),
   confirm: (o) => layers.confirm(o),

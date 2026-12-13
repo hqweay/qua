@@ -2284,6 +2284,7 @@ export const MSG = {
   'ui.player.unsupported': '这个视频的编码无法播放',
   'ui.player.captureNote': '记一笔',
   'ui.player.captureNoteTip': '把当前时刻记成一条笔记',
+  'ui.player.dockTip': '在右槽打开笔记列',
   'ui.asset.pastedName': '粘贴的文件',
   'ui.asset.bookOpen': '打开阅读',
   'ui.asset.bookRead': '阅读',

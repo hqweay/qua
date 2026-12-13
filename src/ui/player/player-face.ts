@@ -17,6 +17,8 @@ export interface PlayerFaceDeps {
    * 没有宿主（静态面／测试）就整颗按钮不画——按钮的存在即能力。
    */
   onCaptureNote?: (blockId: string, at: number) => void
+  /** 在右槽打开这一块的笔记列（与阅读面的书卡同一个入口语义）；没宿主就不画 */
+  onOpenInDock?: (blockId: string) => void
   onExit: () => void
 }
 
@@ -65,6 +67,18 @@ export class PlayerFace {
     const status = document.createElement('div')
     status.className = 'reader-status player-status'
     status.textContent = t('ui.player.loading')
+
+    if (deps.onOpenInDock) {
+      const dock = document.createElement('button')
+      dock.type = 'button'
+      dock.className = 'reader-tool'
+      dock.dataset.tip = t('ui.player.dockTip')
+      dock.setAttribute('aria-label', t('ui.player.dockTip'))
+      dock.appendChild(createIcon('panel-right-open', 'sm'))
+      // 只开笔记列，不暂停、不建笔记：看片和写字可以并行
+      dock.addEventListener('click', () => deps.onOpenInDock?.(blockId))
+      bar.append(dock)
+    }
 
     if (deps.onCaptureNote) {
       const capture = document.createElement('button')

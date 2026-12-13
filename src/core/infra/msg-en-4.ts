@@ -328,6 +328,7 @@ export const EN4 = {
   'ui.player.unsupported': 'This video codec cannot be played',
   'ui.player.captureNote': 'Note this moment',
   'ui.player.captureNoteTip': 'Capture the current time as a note',
+  'ui.player.dockTip': 'Open notes in the right dock',
   'ui.asset.pastedName': 'Pasted file',
   'ui.asset.bookOpen': 'Open reader',
   'ui.asset.bookRead': 'Read',
