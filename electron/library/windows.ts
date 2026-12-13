@@ -1452,6 +1452,14 @@ export class LibraryManager {
       return { status: 'ok', meta }
     })
 
+    /** 按路径流式落库（大文件）：字节不走 IPC，主进程流式读源文件、增量算 hash */
+    ipcMain.handle('qua:assets/put-path', async (e, path: unknown) => {
+      const s = sessionOf(e)
+      if (!s || typeof path !== 'string' || path === '') return { status: 'bad-args' }
+      const meta = await s.assets.putFromPath(path)
+      return { status: 'ok', meta }
+    })
+
     /**
      * **OCR 缺口游标的一页**（开库／恢复／旧库升级的兜底）。
      *

@@ -207,6 +207,10 @@ export interface LibraryBridge {
    */
   assetIndex(): Promise<unknown>
   assetPut(bytes: ArrayBuffer, mime: string, dims?: { w?: number; h?: number }): Promise<unknown>
+  /** 按本机路径流式落库（大文件）：桌面壳才有；没有 ⇒ 渲染层退回整份字节路 */
+  assetPutPath?(path: string): Promise<unknown>
+  /** File 对象 → 本机磁盘路径（拖放/选文件）；没有路径（web 粘贴）⇒ 空串 */
+  assetPathForFile?(file: File): string
   /** 桌面选本机文件登记成外部引用；web 无此能力（主进程才拿得到系统路径） */
   externalPickMedia?(): Promise<unknown>
   /** 已知路径登记成外部引用（拖入/自动化）；主进程校验路径 */

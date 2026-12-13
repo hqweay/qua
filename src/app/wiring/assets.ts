@@ -42,6 +42,12 @@ import type { BlockStore } from '../../core/model/store.ts'
 export interface AssetsDeps {
   /** 资产库端口（算 hash／去重／读尺寸）；web 与桌面各一份实现，装配层选型 */
   assetStore: AssetStorePort
+  /**
+   * **本机文件路径**（桌面壳才有，如 `webUtils.getPathForFile`）：有路径的大文件
+   * 走端口的流式写入（不进渲染层内存、不受整份上限约束）；没有路径（web／剪贴板
+   * 字节）走 `put` 整份路。缺席 ⇒ 恒走整份路。
+   */
+  pathOfFile?: (blob: Blob) => string | null
   /** 活动编辑器（装配层单槽，运行期会换）：取光标落点与插 run 用 */
   getEd: () => BlockEditor
   /** 属性面板晚于本片装配：闭包现取（地址就绪时要单独排一次重画） */
@@ -101,12 +107,19 @@ export function setupAssets(deps: AssetsDeps) {
        */
       const head = new Uint8Array(await blob.slice(0, 4096).arrayBuffer())
       const sniffed = sniffAssetMime(head)
-      const limit = sniffed !== null && isImageMime(sniffed) ? MAX_IMAGE_BYTES : MAX_FILE_BYTES
+      /**
+       * 有本机路径且端口能流式写入 ⇒ 字节不进渲染层内存，整份上限不适用（只剩图上限：
+       * 它守的不是传输是解码成本，渲染侧照付）。没有路径 ⇒ 整份路，上限照旧。
+       */
+      const filePath = deps.pathOfFile?.(blob) ?? null
+      const viaPath = filePath !== null && filePath !== '' && assetStore.putByPath !== undefined
+      const limit =
+        sniffed !== null && isImageMime(sniffed) ? MAX_IMAGE_BYTES : viaPath ? Number.POSITIVE_INFINITY : MAX_FILE_BYTES
       if (blob.size > limit) {
         deps.toast(t('ui.asset.tooLarge', { mb: String(Math.round(limit / (1024 * 1024))) }), 'warn')
         return null
       }
-      const meta = await assetStore.put(blob)
+      const meta = viaPath ? await assetStore.putByPath!(filePath) : await assetStore.put(blob)
       /**
        * **书名的唯一来源是“加入时的这本书”**：EPUB 读 OPF，PDF 交给调用方的文件名兜底。
        * 提取失败/超限不阻塞入库；块的行才是最终名字（作者可改），这里只提供初始值。

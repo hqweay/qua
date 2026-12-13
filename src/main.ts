@@ -3645,6 +3645,10 @@ async function relocateExternalRoot(rootId: string): Promise<'ok' | 'canceled' |
 
 const assets = setupAssets({
   assetStore,
+  // 本机路径（桌面壳）：大文件走主进程流式写入；web 桥没有这格 ⇒ 恒走整份路
+  pathOfFile: LIBRARY_BRIDGE?.assetPathForFile
+    ? (blob) => LIBRARY_BRIDGE!.assetPathForFile!(blob as File) || null
+    : undefined,
   getEd: () => ed,
   // 面板与角标都晚于本片装配：闭包现取（订阅回调只在运行期触发）
   scheduleDrawer: () => panels.scheduleDrawer(),
