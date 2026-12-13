@@ -2609,6 +2609,51 @@ function commandDecls() {
 }
 
 /* ═══════════════════════════════════════════════════════╗
+   ║ 50 · 源码不许躺字面控制字符（转义只能写成转义序列）     ║
+   ╚═══════════════════════════════════════════════════════ */
+
+{
+  /**
+   * 来由：编辑工具/脚本把一处转义序列落成真实控制字节时，失败是静默三连：
+   * git 把文件当二进制（diff 不可读）、grep 失明（搜不到那行）、编译却可能照常绿。
+   * 等价正确写法（六字符的转义源文本）天然不命中——判的是「真控制字节躺在源码里」，
+   * 不是某种正则的形状。
+   */
+  const hits = []
+  const files = [
+    ...walk(join(ROOT, 'src'), ['.ts', '.css']),
+    ...walk(join(ROOT, 'electron'), ['.ts']),
+    ...walk(join(ROOT, 'tests'), ['.ts']),
+    ...walk(join(ROOT, 'checks'), ['.mjs']),
+    ...walk(join(ROOT, 'scripts'), ['.mjs']),
+  ]
+  for (const f of files) {
+    const r = rel(f)
+    readFileSync(f, 'utf8')
+      .split('\n')
+      .forEach((line, i) => {
+        for (const ch of line) {
+          const c = ch.charCodeAt(0)
+          if ((c < 32 && c !== 9 && c !== 13) || c === 127) {
+            hits.push(`${r}:${i + 1}  字面控制字符 U+${c.toString(16).toUpperCase().padStart(4, '0')}`)
+            break
+          }
+        }
+      })
+  }
+  add({
+    id: 50,
+    title: '源码不许躺字面控制字符：转义只能写成转义序列（制表/回车/换行除外）',
+    method: '逐行按码点扫 `src/**/*.ts|css`、`electron/**/*.ts`、`tests/**/*.ts`、`checks|scripts/**/*.mjs`：码点小于 32（制表符 9 与回车 13 除外，换行是行分隔不逐字计）或等于 127 即命中',
+    scope: `src/**/*.ts|css + electron/**/*.ts + tests/**/*.ts + checks|scripts/**/*.mjs（${files.length} 个文件）`,
+    whitelist: '制表符、回车、换行是文本结构字符；unicode 转义写成源文本里的反斜杠序列不命中——那是唯一许的写法。二进制夹具不在扫描扩展名内',
+    hits: hits.length,
+    detail: hits,
+    note: '失败形态是静默的：真控制字节进文件后 git 当二进制、grep 失明、diff 不可读，编译可能照常绿。反证两向：临时文件写一个真控制字节 ⇒ 本条红并报行号；同位置改写成转义序列 ⇒ 绿',
+  })
+}
+
+/* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */
 
