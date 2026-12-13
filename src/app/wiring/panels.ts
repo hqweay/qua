@@ -1548,6 +1548,8 @@ export function setupPanels(deps: PanelsDeps) {
   const MOUNT_KEEP_LIMIT = 16
   const parkedMounts = new Map<string, MountInstance>()
   let mountWs: Workspace | null = null
+  /** 上一次渲染时中心是否「只聚焦一整天」；用于在进出聚焦时改这一台的展开档一次 */
+  let focusedMountId: string | null = null
 
   /** 真正释放一台挂载区：退订、卸事件、摘 DOM。park 不走这里 */
   function disposeMount(inst: MountInstance): void {
@@ -1597,8 +1599,21 @@ export function setupPanels(deps: PanelsDeps) {
     }
   }
 
-  /** 这一段该不该默认展开：日记只展开今天（「今天 = 你要写的那一天」） */
-  const expandedFor = (host: Block): boolean => (isJournal(host) ? journalDate(host) === todayISO() : true)
+  /**
+   * 中心此刻是不是**只聚焦这一天**（不是日记流）。
+   *
+   * 日记流里「更早的天」折叠、摘要还可能因全空而隐身；那是扫读面的口径。
+   * 聚焦一整天时下方面板就是这一屏的主内容，不能跟着流里的折叠/隐身走。
+   */
+  const focusedJournal = (host: Block): boolean => {
+    if (!isJournal(host)) return false
+    const roots = deps.getMainEd().doc.roots
+    return roots.length === 1 && roots[0]?.id === host.id
+  }
+
+  /** 这一段该不该默认展开：日记流只展开今天；聚焦一整天则始终展开（「今天 = 你要写的那一天」只管流）。 */
+  const expandedFor = (host: Block): boolean =>
+    isJournal(host) ? focusedJournal(host) || journalDate(host) === todayISO() : true
 
   /**
    * **求值的上下文**（`$self` 指谁、结果剔除谁）。
@@ -2518,8 +2533,8 @@ export function setupPanels(deps: PanelsDeps) {
       inlineViewBodies: false,
       expanded: expandedFor(host),
       // 日记流（瀑布流）里折叠的更早的天：摘要不报「反链 0 条」，只留展开入口。
-      // 不按排列分叉——单列与横排/网格都是同一条流；今天展开、右槽与聚焦面不受影响。
-      plainSummary: () => isJournal(host),
+      // 不按排列分叉——单列与横排/网格都是同一条流；**聚焦一整天不是流**（见 focusedJournal）。
+      plainSummary: () => isJournal(host) && !focusedJournal(host),
       refocus: refocusAfterMountOp,
       activate: (tabId) => mountInstances.get(hostId)?.area.activateTab(tabId),
       renderSurface: () => mountInstances.get(hostId)?.area.render(),
@@ -2741,6 +2756,7 @@ export function setupPanels(deps: PanelsDeps) {
     const roots = mainEd.doc.roots
     // N>1 且不是日记流 ⇒ 没有「一个对象」可挂（查询结果列表、多页并排）
     const allow = roots.length <= 1 || roots.every((r) => isJournal(r))
+    const focusedJournalId = roots.length === 1 && isJournal(roots[0]) ? roots[0].id : null
     if (allow) {
       /**
        * ⚠️ **只认正文自己的段**（`:scope > .sec`）。
@@ -2821,6 +2837,22 @@ export function setupPanels(deps: PanelsDeps) {
     }
     // 加/摘/改名/换序写在 `_mounts`／设备状态上，不经过各台的 store 订阅：按注册表对齐
     refreshAllMountEntries()
+    /**
+     * **进出「只聚焦一整天」时改一次展开档**。
+     *
+     * 段尾实例按宿主复用（共享会话态），所以从日记流跳进聚焦时拿到的仍是流里那台
+     * 折叠实例；只改 `expanded` 初始值不会生效。反过来回到流里也要恢复当天默认档，
+     * 否则聚焦时展开的历史天会一直摊在扫读面上。只在这一进一出改一次——用户在聚焦里
+     * 手动收起后，后续重画不再强行展开。
+     */
+    if (focusedJournalId !== null && focusedMountId !== focusedJournalId) {
+      mountInstances.get(focusedJournalId)?.area.setOpen(true)
+    }
+    if (focusedMountId !== null && focusedMountId !== focusedJournalId) {
+      const prevHost = blocks.find(focusedMountId)
+      if (prevHost) (mountInstances.get(focusedMountId) ?? parkedMounts.get(focusedMountId))?.area.setOpen(expandedFor(prevHost))
+    }
+    focusedMountId = focusedJournalId
   }
 
   /**

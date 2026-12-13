@@ -7951,8 +7951,30 @@ await check('T93a 日记流里整块派生全空的折叠天不画挂载区（�
   await checkFeed('column')
   await checkFeed('row')
 
-  // 反向：非日记的折叠摘要照旧报数——判据只按「日记流的折叠天」分叉，不误伤聚焦面
+  /**
+   * 聚焦一整天不是日记流：流里折叠的历史天在这里要展开，且不能被「全空摘要隐身」吞掉。
+   * 反向：去掉 `focusedJournal` 这一档 ⇒ 复用到的流实例仍是 `data-open="0"`、整条 hidden。
+   */
   await invoke('core.journal/feed-layout', { layout: 'column' })
+  await invoke('core.journal/today', {})
+  await page.waitForFunction(() => document.querySelectorAll('#editor .sec > .sec-mount .mount').length >= 2)
+  const pastDay = await page.evaluate(() => {
+    const days = window.__qua.__editor.doc.roots.filter((b) => b.props?._date)
+    return days[1]?.id ?? ''
+  })
+  assert(pastDay !== '', '前置：日记流里应有更早的一天')
+  await invoke('core.block/focus-block', { blockId: pastDay })
+  await page.waitForFunction((id) => window.__qua.__editor.doc.roots.length === 1 && window.__qua.__editor.doc.roots[0]?.id === id, pastDay)
+  const focusedMount = await page.evaluate(() => {
+    const el = document.querySelector('#editor .sec > .sec-mount .mount')
+    return { open: el?.dataset.open, hidden: el?.hidden, text: (el?.querySelector('.mount-tabs')?.textContent ?? '').trim() }
+  })
+  assert(
+    focusedMount.open === '1' && focusedMount.hidden === false && focusedMount.text !== '',
+    `聚焦历史天要展示挂载区（不是流里的折叠/隐身态）：${JSON.stringify(focusedMount)}`,
+  )
+
+  // 反向：非日记的折叠摘要照旧报数——判据只按「日记流的折叠天」分叉，不误伤聚焦面
   const pageId = await page.evaluate(() => window.__qua.pages()[0].id)
   await invoke('core.page/open', { pageId })
   await page.waitForTimeout(250)
