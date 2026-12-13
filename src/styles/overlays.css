@@ -2060,8 +2060,11 @@
    选中态：hover 中性（只提亮底盘），选中 accent 描边；颜色行的选中同一条。 */
 .popover .icon-picker {
   /* 面宽不再为滚动条赌一条槽（各平台滚动条宽度不一，赌输＝8 列横溢出一截）：
-     列宽交给格子自适应（见 grid），这里只给一个稳定的面宽 */
+     列宽交给格子自适应（见 grid），这里只给一个稳定的面宽。
+     `max-width` 是那一份的兜底：浮层被视口夹短时会自己长出竖滚动条（真滚动条
+     吃宽度，Windows 一档 ~15px），面宽钉死 300 就会横溢出去——让它缩，列跟着缩。 */
   width: 300px;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   gap: var(--ui-gap-2);

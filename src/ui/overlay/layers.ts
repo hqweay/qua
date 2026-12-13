@@ -1339,6 +1339,9 @@ export class Layers {
       const cap = Math.max(window.innerHeight - anchor.bottom - gap - pad, anchor.top - gap - pad)
       if (boxH > cap && cap > 120) {
         box.style.maxHeight = `${cap}px`
+        // 与浮层同一条：夹短 ⇔ 内容比盒子高，必须能滚到（`.layer` 的 overflow
+        // 是 hidden，不放开就只有「画不出来也够不着」的那几行）
+        box.style.overflowY = 'auto'
         boxH = cap
       }
     }
@@ -1819,10 +1822,25 @@ export class Layers {
       const contentH = Math.max(boxH, box.scrollHeight)
       if (contentH > cap && cap > 120) {
         const v = `${cap}px`
-        if (box.style.maxHeight !== v) box.style.maxHeight = v
+        if (box.style.maxHeight !== v) {
+          box.style.maxHeight = v
+          /**
+           * **夹短就必须滚，否则内容画到卡片外面**：`max-height` 只压盒子，
+           * 内容照旧溢出（`.popover` 没有 overflow）。视口越矮夹得越狠，越界越多
+           * （桌面端小窗口 ＝ 一整行图标漏在卡片下方）。x 轴压住：两个轴里只要
+           * 一个不是 `visible`，另一个的 `visible` 会算成 `auto`——真滚动条吃掉宽度时
+           * 固定面宽的子树会横溢，宁可裁掉那一截也不要横滚。
+           */
+          box.style.overflowY = 'auto'
+          box.style.overflowX = 'hidden'
+          box.style.overscrollBehavior = 'contain'
+        }
         boxH = cap
       } else if (box.style.maxHeight) {
         box.style.maxHeight = ''
+        box.style.overflowY = ''
+        box.style.overflowX = ''
+        box.style.overscrollBehavior = ''
         boxH = box.offsetHeight
       }
     }

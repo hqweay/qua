@@ -37712,6 +37712,50 @@ await check('T306 自定义色：色盘选 hex 写入并进最近色；chip soft
 })
 
 /**
+ * T306b 视口矮 ⇒ 浮层被夹短（`max-height`）时，卡片必须自己滚。
+ *
+ * 病根是**夹短只压盒子、不压内容**：`.popover` 没有 overflow，`max-height` 之后
+ * 内容照旧画到卡片外面（桌面端小窗口 ＝ 一整行图标漏在卡片下方，鼠标也点得到）。
+ * 判据只看两件：① 夹短态下卡片是滚动容器（能滚到）；② 卡片边框盒之外
+ * **没有任何**浮层后代参与命中（内容没漏出去）。在卡片下沿外一点做命中探针——
+ * overflow 是 `visible` 时那里命中的是漏出来的格子／网格，夹住之后命中页面本身。
+ */
+await check('T306b 矮视口：浮层夹短后卡片内部滚动，内容不出卡片', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1100, height: 480 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const pageId = await page.evaluate(() => window.__qua.pages()[0].id)
+  await openPropsDrawer(page, pageId)
+  await page.waitForSelector('.props-drawer .prop-face-btn', { timeout: 5000 })
+  // 把锚点摆到视口竖向中间：两侧都放不下才是「夹短」态（贴着底边时下方放不下、
+  // 上方还有整屏，浮层会翻到上面去——那不是本用例要的形状）
+  await page.evaluate(() => document.querySelector('.props-drawer .prop-face-btn').scrollIntoView({ block: 'center' }))
+  await page.click('.props-drawer .prop-face-btn')
+  await page.waitForSelector('.popover .icon-picker-grid .icon-picker-cell', { timeout: 5000 })
+  await page.waitForTimeout(400)
+  const m = await page.evaluate(() => {
+    const pop = document.querySelector('.popover')
+    const s = getComputedStyle(pop)
+    const b = pop.getBoundingClientRect()
+    const hit = document.elementFromPoint(Math.round(b.left + b.width / 2), Math.round(b.bottom + 6))
+    return {
+      clamped: pop.scrollHeight > pop.clientHeight + 2,
+      overflowY: s.overflowY,
+      maxH: s.maxHeight,
+      outsidePopover: Boolean(hit && hit.closest && hit.closest('.popover') === pop),
+      hit: hit ? hit.className || hit.tagName : null,
+      vh: innerHeight,
+    }
+  })
+  assert(m.clamped, `前置：这个视口应把浮层夹短（内容比盒子高）：${JSON.stringify(m)}`)
+  assert(m.overflowY === 'auto' || m.overflowY === 'scroll', `夹短后必须能在卡片里滚到：${JSON.stringify(m)}`)
+  assert(!m.outsidePopover, `卡片边界之外不该有任何浮层内容（漏出来的图标也点得到）：${JSON.stringify(m)}`)
+
+  await ctx.close()
+  return '视口夹短 ⇒ 卡片 overflow-y 可滚；卡片外无浮层内容命中'
+})
+
+/**
  * T329 行内替身染目标身份色。
  *
  * 钉三态：① 目标配了色 ⇒ 行内 `#名` 染字（solid）；② 无色目标 ⇒ 中性（「无颜色」是
