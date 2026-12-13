@@ -31,6 +31,7 @@ import { clipboardCandidates } from './clipboard-route.ts'
 
 import { routeFieldAffordance } from './field-affordance.ts'
 import { caretTargetOf, rowHitByY, rowHitById } from './row-hit.ts'
+import { createClickClaim } from './click-claim.ts'
 /**
  * **「按下期间不换 DOM」的指针接线**：按下 → 冻结；放开 → 延迟一拍。
  *
@@ -737,17 +738,11 @@ export function bindEditorEvents(br: EditorBridge): () => void {
 
   /* ── 跨块拖选：单块内仍是文本；拖过块边界才切块选区 ── */
   /**
-   * **原子边缘的最近一次认领**：mousedown 被吸附带认领后，紧随的 click（同一枚
-   * 原子）是「放光标」的收尾，不是「打开」——600ms 内命中同一枚就豁免导航。
-   * 未被认领的 mousedown 清掉它，陈年认领不拦新点击。
+   * **最近一次认领**（合同见 `click-claim.ts`）：mousedown 已接管的手势记下目标 id，
+   * 紧随的 click 命中同一 id 就豁免导航（收尾不是打开）。未被接管的 mousedown 先清掉。
    */
-  let atomEdgeClaim: { runId: string; at: number } | null = null
-  /**
-   * **块选区 Shift+点击收尾的最近一次认领**（与 `atomEdgeClaim` 同一模式）：
-   * mousedown 已把区间端点落到点中行，紧随的 click 是收尾不是导航（开原子/
-   * 跳引用/落光标都不得再跑）。认领按被点中的块 id 记，未被接管的 mousedown 清掉它。
-   */
-  let blockExtendClaim: { id: string; at: number } | null = null
+  const atomEdgeClaim = createClickClaim()
+  const blockExtendClaim = createClickClaim()
   on(c, 'mousedown', (e: MouseEvent) => {
     if (e.button !== 0) return
     const target = e.target as HTMLElement
@@ -771,7 +766,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       const claimed = br.caretAtAtomEdge(blk.dataset.blockId, tx, e.clientX, e.clientY)
       if (claimed) {
         e.preventDefault()
-        atomEdgeClaim = { runId: claimed, at: performance.now() }
+        atomEdgeClaim.set(claimed)
         return
       }
       /**
@@ -783,21 +778,21 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       const inside = br.caretInsideAtom(blk.dataset.blockId, tx, e.clientX, e.clientY)
       if (inside) {
         e.preventDefault()
-        atomEdgeClaim = null
-        blockExtendClaim = null
+        atomEdgeClaim.clear()
+        blockExtendClaim.clear()
         // Shift+点击且块选区活着 ⇒ 收尾延伸接管（认领压掉紧随的 click 开原子）
         if (br.beginMouseSelect(blk.dataset.blockId, e.clientX, e.clientY, e.shiftKey, true)) {
-          blockExtendClaim = { id: blk.dataset.blockId, at: performance.now() }
+          blockExtendClaim.set(blk.dataset.blockId)
         }
         return
       }
     }
-    atomEdgeClaim = null
-    blockExtendClaim = null
+    atomEdgeClaim.clear()
+    blockExtendClaim.clear()
     // Shift+点击且块选区活着 ⇒ 收尾延伸接管：原生文本延伸不发生，click 只剩收尾不导航
     if (br.beginMouseSelect(blk.dataset.blockId, e.clientX, e.clientY, e.shiftKey)) {
       e.preventDefault()
-      blockExtendClaim = { id: blk.dataset.blockId, at: performance.now() }
+      blockExtendClaim.set(blk.dataset.blockId)
       return
     }
   })
@@ -1178,7 +1173,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       br.hasBlockSelection() &&
       br.beginMouseSelect(target.id, e.clientX, e.clientY, true, true)
     ) {
-      blockExtendClaim = { id: target.id, at: performance.now() }
+      blockExtendClaim.set(target.id)
       e.preventDefault()
       return
     }
@@ -1344,14 +1339,10 @@ export function bindEditorEvents(br: EditorBridge): () => void {
 
     /**
      * **块选区 Shift+点击收尾的 click 豁免**：mousedown 已把端点落到点中行（见正文/
-     * 原子/空白/gutter 四支的接管登记），紧随的 click 是收尾不是导航——同一块、
-     * 600ms 内命中就整支放行（与原子边缘认领同一模式）。
+     * 原子/空白/gutter 四支的接管登记），紧随的 click 是收尾不是导航——认领期内
+     * 命中同一块就整支放行（认领合同见 `click-claim.ts`）。
      */
-    if (
-      blockExtendClaim &&
-      performance.now() - blockExtendClaim.at < 600 &&
-      path.some((n) => n instanceof HTMLElement && n.dataset.blockId === blockExtendClaim!.id)
-    ) {
+    if (blockExtendClaim.take((id) => path.some((n) => n instanceof HTMLElement && n.dataset.blockId === id))) {
       e.preventDefault()
       return
     }
@@ -1381,11 +1372,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
      */
     const refEl = path.find((n): n is HTMLElement => n instanceof HTMLElement && n.dataset.refTo !== undefined)
     // 边缘点击豁免：这次 click 是「在原子边缘放光标」的收尾，不是「打开」
-    if (
-      atomEdgeClaim &&
-      performance.now() - atomEdgeClaim.at < 600 &&
-      path.some((n) => n instanceof HTMLElement && n.dataset.atomId === atomEdgeClaim!.runId)
-    ) {
+    if (atomEdgeClaim.take((id) => path.some((n) => n instanceof HTMLElement && n.dataset.atomId === id))) {
       e.preventDefault()
       return
     }
@@ -1766,7 +1753,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
               br.hasBlockSelection() &&
               br.beginMouseSelect(target.id, e.clientX, e.clientY, true, true)
             ) {
-              blockExtendClaim = { id: target.id, at: performance.now() }
+              blockExtendClaim.set(target.id)
               e.preventDefault()
               return
             }

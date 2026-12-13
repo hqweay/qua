@@ -317,6 +317,10 @@ export function setupPersistence(deps: PersistenceDeps) {
     void startSave()
   }
 
+  /** 库那条还有没有没落完的（`flushSave` 早退与 `hasPendingSave` 共用同一份，免得两处漂移） */
+  const workspacePending = (): boolean =>
+    pendingOps.length > 0 || pendingPurged.size > 0 || genesis || inFlight !== null || saveTimer !== null
+
   /**
    * **把待落盘的 op 立刻落完**（同步等它；返回这批成了没有）。
    *
@@ -328,7 +332,7 @@ export function setupPersistence(deps: PersistenceDeps) {
    */
   async function flushSave(): Promise<boolean> {
     if (deps.bootState.readOnly) return false
-    if (pendingOps.length === 0 && pendingPurged.size === 0 && !genesis && inFlight === null && saveTimer === null) return true
+    if (!workspacePending()) return true
     saveNow()
     let ok = true
     while (inFlight) {
@@ -522,14 +526,7 @@ export function setupPersistence(deps: PersistenceDeps) {
     saveNow,
     flushSave,
     /** 同步判据：是否还有一批没落完（防抖窗口内 / 在途 / 待发墓碑 / 首笔 genesis；设备那条同算） */
-    hasPendingSave: () =>
-      pendingOps.length > 0 ||
-      pendingPurged.size > 0 ||
-      genesis ||
-      inFlight !== null ||
-      saveTimer !== null ||
-      deviceTimer !== null ||
-      deviceInFlight !== null,
+    hasPendingSave: () => workspacePending() || deviceTimer !== null || deviceInFlight !== null,
     scheduleSave,
     forceReplaceNow,
     saveDeviceNow,
