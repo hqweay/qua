@@ -529,6 +529,7 @@ export const EN2 = {
   'ui.query.refkind.inline': 'Body',
   'ui.query.refkind.property': 'Property',
   'ui.query.refkind.embed': 'Embed',
+  'ui.query.refkind.tagMention': 'Inline tag',
   'ui.query.tree.refAny': 'Any target',
   'ui.query.tree.refAnyHint': 'Pick a block to narrow it to blocks referencing that one',
   'ui.query.rootBlock': 'Host block',

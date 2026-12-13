@@ -39788,6 +39788,82 @@ await check('T330 条件树的「含子标签」：desc 读回、取消压回字
   return `开关读回 desc:true → chip「${chipOn}」；取消后条件回字符串形态`
 })
 
+await check('T499 筛选行内标签：正文 #名 进候选只命中提及行；条件树引用行 kind 读回行内标签', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+
+  // A 正文写 #人物（只提不归，拼写走别名「角色」）；B 什么都不写。
+  // insert-tag 写的是归属边——先拿第三块建出标签块，再往 A 里插一枚 flavor# 的行内 run。
+  const ids = await page.evaluate(() => {
+    const bs = window.__qua.blocks().filter((b) => b.roles.length === 0 && b.children === 0 && b.text.length > 2)
+    const a = bs[0].id
+    const b = bs[1].id
+    const donor = bs[2].id
+    window.__qua.focusBlock(donor, 0)
+    window.__qua.invoke('core.editor/insert-tag', { tag: '人物' })
+    const tagId = window.__qua.allBlocks().find((x) => x.roles.includes('tag') && x.text === '人物')?.id ?? ''
+    window.__qua.focusBlock(a, 0)
+    // anchor＝打字时点名的字（别名插入的真实路径）；label 是插入时刻快照
+    window.__qua.__editor.insert.insertRef({ to: tagId, label: '人物', flavor: '#', anchor: '角色' })
+    return { a, b, tagId }
+  })
+  await page.waitForTimeout(400)
+
+  // 中心漏斗：候选里有独立的「行内标签」组，chip 是 #名 token（不是引用组，也不是块归属那颗）
+  await page.locator('#center-filter').click()
+  await page.waitForTimeout(300)
+  const inlineChips = page.locator('.popover.filterpop .quick-filter-inline-tags .quick-filter-chip')
+  const inlineCount = await inlineChips.count()
+  const firstText = inlineCount > 0 ? ((await inlineChips.first().locator('.quick-filter-chip-name').textContent()) ?? '') : ''
+  assert(inlineCount > 0, `中心漏斗应有行内标签候选：${inlineCount}`)
+  assert(firstText.startsWith('#'), `行内标签候选要画成 #名：${firstText}`)
+  // 别名拼写不另开一颗 chip：同一颗上以辅层显示「这批里写过 #角色」，主名仍是 #人物
+  assert(
+    firstText.includes('人物') && firstText.includes('角色'),
+    `行内标签 chip 要主名＋别名辅层同颗出现：${firstText}`,
+  )
+  await inlineChips.first().click()
+  await page.waitForTimeout(450)
+  const filtered = await page.evaluate(
+    ({ a, b }) => {
+      const rows = window.__qua.__editor.rows().map((r) => r.block.id)
+      return { hasA: rows.includes(a), hasB: rows.includes(b) }
+    },
+    ids,
+  )
+  assert(filtered.hasA && !filtered.hasB, `包含行内标签后只留提及行 A：${JSON.stringify(filtered)}`)
+  await page.locator('.popover.filterpop .quick-filter-clear').click()
+  await page.waitForTimeout(400)
+
+  // 条件树：{ref:{to,kind:['tagMention']}} 读回引用行（kind 选「行内标签」），不退只读 JSON
+  const qid = await openSeedQuery(page)
+  assert(qid !== '', '前置：种子里应有一个查询块')
+  const tagId = await page.evaluate(() => window.__qua.allBlocks().find((x) => x.roles.includes('tag') && x.text === '人物')?.id ?? '')
+  assert(tagId !== '', '前置：应有「人物」标签块')
+  await page.evaluate(
+    ({ q, tag }) => window.__qua.invoke('core.query/set-spec', { blockId: q, spec: { where: { ref: { to: tag, kind: ['tagMention'] } } } }),
+    { q: qid, tag: tagId },
+  )
+  await page.waitForTimeout(400)
+  await ensureTree(page)
+  const refRow = await page.evaluate(() => {
+    const row = document.querySelector('.queryview-tree .qt-row[data-qt-row="ref"]')
+    return {
+      kindValue: row?.querySelector('[data-qt="refkind"]')?.value ?? '',
+      text: row?.textContent ?? '',
+      hasJsonOnly: Boolean(document.querySelector('.queryview-tree .qt-jsononly')),
+    }
+  })
+  assert(
+    refRow.kindValue === 'tagMention' && !refRow.hasJsonOnly,
+    `条件树引用行要读回「行内标签」kind，不退只读 JSON：${JSON.stringify(refRow)}`,
+  )
+
+  await ctx.close()
+  return `行内标签候选在独立组、点选只留提及行；条件树 ref 行 kind=tagMention 可编辑往返`
+})
+
 await check('T331 记录面右键＝同一张块菜单：只放块级动作，删除落在被右键那一行且 ⌘Z 可回', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))

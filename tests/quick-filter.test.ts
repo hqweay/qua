@@ -67,6 +67,8 @@ const pageAtom = (id: string): QuickFilterAtom => ({ up: { is: id } })
 const tagAtom = (id: string): QuickFilterAtom => ({ tag: id })
 /** 引用 chip 收窄到正文引用（`[[ ]]`）：日期引用与普通块引用同一条投影 */
 const refAtom = (to: string): QuickFilterAtom => ({ ref: { to, kind: ['inline'] } })
+/** 行内标签 chip：正文 `#名` 指名标签块，与块归属 `{tag}` 是两问 */
+const inlineTagAtom = (to: string): QuickFilterAtom => ({ ref: { to, kind: ['tagMention'] } })
 /** 「引用目标之下」：祖先里有直接引用该目标的块 */
 const underRefAtom = (to: string): QuickFilterAtom => ({ up: { ref: { to, kind: ['inline'] } } })
 /** 属性 chip＝「这一栏有值」（与 `{prop:{empty:false}}` 同一份判据） */
@@ -168,6 +170,45 @@ test('引用候选：正文里的日期引用进 chips，投影/逆投影往返'
     '查询引擎按这条引用条件命中该行',
   )
   assert.deepEqual(chipsOfFilter(node), state, '按 id 的短写法往返逐字节相等')
+})
+
+test('行内标签候选：正文 `#名` 进独立组，只归不提/只提不归分得开，往返只认 tagMention', () => {
+  const tag = b('tag-mention', '人物', { props: { _aliases: ['人物'], _lists: ['tag'] } })
+  // 只提不归（正文写了 #人物，无归属边）／只归不提（有边，正文干净）／都无
+  const mentions: QuickFilterRow = {
+    // 以别名「角色」指名插入：anchor 是写的字，主名仍是「人物」
+    block: b('m1', '', { content: [...textRuns('见 '), { id: 'run-m', t: 'ref', to: tag.id, flavor: '#', anchor: '角色' }] }),
+    path: [],
+    tags: [],
+  }
+  const mentionsMain: QuickFilterRow = {
+    block: b('m4', '', { content: [...textRuns('又见 '), { id: 'run-m4', t: 'ref', to: tag.id, flavor: '#' }] }),
+    path: [],
+    tags: [],
+  }
+  const belongs: QuickFilterRow = { block: b('m2', '归属行'), path: [], tags: [tag] }
+  const plain: QuickFilterRow = { block: b('m3', '普通行'), path: [], tags: [] }
+  const c = quickFilterCandidates([mentions, mentionsMain, belongs, plain], {
+    labelOfId: (id) => (id === tag.id ? '人物' : ''),
+    isTagTarget: (id) => id === tag.id,
+  })
+  assert.deepEqual(c.inlineTags.map((x) => [x.label, x.count]), [['人物', 2]], '行内标签进独立组，不进引用组，两行计数')
+  assert.deepEqual(c.inlineTags[0]!.also, ['角色'], '别名拼写是辅层（一颗 chip），不拆成第二颗')
+  assert.deepEqual(c.refs, [], '行内标签不冒充正文引用')
+  assert.deepEqual(c.tags.map((x) => [x.label, x.count]), [['人物', 1]], '块归属仍是标签组那颗')
+  const atom = c.inlineTags[0]!.atom
+  assert(sameQuickFilterAtom(atom, inlineTagAtom(tag.id)), '原子是 {ref:{to,kind:[tagMention]}}')
+  assert(!sameQuickFilterAtom(atom, refAtom(tag.id)), '同目标的 inline 引用与行内标签是两颗 chip')
+  assert(!sameQuickFilterAtom(atom, tagAtom(tag.id)), '行内标签与块归属是两颗 chip')
+  const state: QuickFilterState = { include: [atom], remove: [] }
+  const node = quickFilterNode(state)
+  assert(isQuerySpec({ where: node }), '行内标签 chip 投影必须是条件语言认得的节点')
+  assert.deepEqual(chipsOfFilter(node), state, '投影/逆投影往返逐字节相等')
+  assert.deepEqual(
+    runQuery({ where: node! }, { blocks: [tag, mentions.block, mentionsMain.block, belongs.block, plain.block] }).map((h) => h.blockId),
+    [mentions.block.id, mentionsMain.block.id],
+    '查询引擎只命中正文写了 #人物 的行（别名拼写同命中），只归不提的不算',
+  )
 })
 
 test('引用之下仍是合法 chip（快捷候选只留直接引用，不再重复一颗）', () => {

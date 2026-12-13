@@ -1775,6 +1775,11 @@
 .popover.lenspop .quick-filter-col[data-col='remove'] .quick-filter-chip:hover {
   background: var(--ui-warn-border);
 }
+/* 别名辅层：主名是身份（token/文字），写过的字只是识别线索——退到三级色，不与主名同档 */
+.quick-filter-chip-also {
+  color: var(--ui-text-tertiary);
+  font-weight: 400;
+}
 .quick-filter-chip-n {
   color: var(--ui-text-tertiary);
   font-variant-numeric: tabular-nums;

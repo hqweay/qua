@@ -111,6 +111,8 @@ export function restorePanelFocus(root: HTMLElement, key: string | null): void {
   const find = (k: string) => root.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(k)}"]`)
   let target = find(key)
   // 已选 chip 被摘掉/二级钮随菜单消失时，退回同一颗 atom 的候选（手还在同一件事上）
+  // sel/more 键是 `<who>:<col>:<atomFocusKey>`，atomFocusKey 本身含 `:`（种类:目标），
+  // 候选键是 `cand:<atomFocusKey>`——跳两段拼回，不按段数猜。
   if (!target && (key.startsWith('sel:') || key.startsWith('more:'))) {
     target = find(`cand:${key.split(':').slice(2).join(':')}`)
   }
@@ -121,8 +123,21 @@ export function restorePanelFocus(root: HTMLElement, key: string | null): void {
 
 /** 一颗 atom 的稳定身份（种类＋目标 id）：只求重画前后对得上，不求可读 */
 function atomFocusKey(atom: QuickFilterAtom): string {
-  const kind = 'tag' in atom ? 'tag' : 'prop' in atom ? 'prop' : 'ref' in atom ? 'ref' : 'is' in atom.up ? 'up-is' : 'up-ref'
+  const kind = 'tag' in atom
+    ? 'tag'
+    : 'prop' in atom
+      ? 'prop'
+      : 'ref' in atom
+        ? `ref-${atom.ref.kind.join('+')}`
+        : 'is' in atom.up
+          ? 'up-is'
+          : 'up-ref'
   return `${kind}:${quickFilterAtomId(atom)}`
+}
+
+/** 这颗 chip 是不是「标签」：块归属 `{tag}` 或行内标签 `{ref,tagMention}`——同画行内标签 token */
+export function isTagAtom(atom: QuickFilterAtom): boolean {
+  return 'tag' in atom || ('ref' in atom && atom.ref.kind.includes('tagMention'))
 }
 
 /** 把 chips 面板画进 `host`。一次手势后由调用方重画 */
@@ -140,6 +155,12 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
   const state = deps.state()
   const active = deps.active ?? quickFilterActive(state)
   const complex = deps.complexSummary !== undefined
+  // 候选整面只算一次：已选列的别名辅层与候选列共用同一份事实
+  const candidatesAll = deps.candidates?.() ?? quickFilterCandidates(deps.records())
+  const alsoByAtom = new Map<string, readonly string[]>()
+  for (const c of [...candidatesAll.pages, ...candidatesAll.tags, ...candidatesAll.inlineTags, ...candidatesAll.refs, ...candidatesAll.fields]) {
+    if (c.also !== undefined && c.also.length > 0) alsoByAtom.set(atomFocusKey(c.atom), c.also)
+  }
 
   if (complex) {
     const row = document.createElement('div')
@@ -161,8 +182,8 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     const cols = document.createElement('div')
     cols.className = 'quick-filter-status quick-filter-cols'
     cols.append(
-      filterCol('include', 'ui.filter.include', state.include, deps),
-      filterCol('remove', 'ui.filter.remove', state.remove, deps),
+      filterCol('include', 'ui.filter.include', state.include, deps, alsoByAtom),
+      filterCol('remove', 'ui.filter.remove', state.remove, deps, alsoByAtom),
     )
     if (deps.onSavePreset) cols.appendChild(savePresetButton(deps))
     host.appendChild(cols)
@@ -231,15 +252,19 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
   term.value = keepValue
   if (deps.search === true) host.appendChild(term)
 
-  const candidates = deps.candidates?.() ?? quickFilterCandidates(deps.records())
+  const candidates = candidatesAll
   const drawCandidates = (q: string): void => {
     const hit = (label: string): boolean => q === '' || label.toLowerCase().includes(q.toLowerCase())
-    const pages = candidates.pages.filter((c) => hit(c.label))
-    const tags = candidates.tags.filter((c) => hit(c.label))
-    const refs = candidates.refs.filter((c) => hit(c.label))
-    const fields = candidates.fields.filter((c) => hit(c.label))
+    // 别名也要能搜中：一颗 chip 身份一份字（主名），辅层是「你写过的字」
+    const hitCand = (c: { label: string; also?: readonly string[] }): boolean =>
+      hit(c.label) || (c.also?.some((a) => hit(a)) ?? false)
+    const pages = candidates.pages.filter(hitCand)
+    const tags = candidates.tags.filter(hitCand)
+    const inlineTags = candidates.inlineTags.filter(hitCand)
+    const refs = candidates.refs.filter(hitCand)
+    const fields = candidates.fields.filter(hitCand)
     lists.replaceChildren()
-    if (pages.length === 0 && tags.length === 0 && refs.length === 0 && fields.length === 0) {
+    if (pages.length === 0 && tags.length === 0 && inlineTags.length === 0 && refs.length === 0 && fields.length === 0) {
       /**
        * 空态要直接可见：解释埋进 hover tip 等于没说（搜索打错时只剩一颗图标）。
        * 搜索无命中再给「清除搜索」当场出口，不用先把词逐字删回去试。
@@ -269,6 +294,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
     }
     group('quick-filter-pages', 'ui.filter.pages', 'lucide:file', pages)
     group('quick-filter-tags', 'ui.filter.tags', 'lucide:tag', tags)
+    group('quick-filter-inline-tags', 'ui.mount.kind.tagMention', 'lucide:hash', inlineTags)
     group('quick-filter-refs', 'ui.filter.refs', 'lucide:link', refs)
     group('quick-filter-fields', 'ui.filter.fields', 'lucide:sliders-horizontal', fields)
   }
@@ -276,7 +302,7 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
    * 手势提示常驻候选区上方一行：Shift+点＝排除是核心手势，
    * 只藏在 hover tip 里等于触屏/键盘用户看不见这条路（提示行是教学，不是说明文）。
    */
-  const totalCandidates = candidates.pages.length + candidates.tags.length + candidates.refs.length + candidates.fields.length
+  const totalCandidates = candidates.pages.length + candidates.tags.length + candidates.inlineTags.length + candidates.refs.length + candidates.fields.length
   if (totalCandidates > 0) {
     const hint = document.createElement('div')
     hint.className = 'quick-filter-hint'
@@ -312,12 +338,13 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
         {
           focusKey: `cand:${atomFocusKey(c.atom)}`,
           pressed: col !== '',
-          tag: 'tag' in c.atom,
+          tag: isTagAtom(c.atom),
           tagColor: deps.colorOf?.(c.atom),
+          also: c.also,
           ariaLabel:
             col === ''
               ? undefined
-              : `${c.label} · ${c.count} · ${t(col === 'include' ? 'ui.filter.include' : 'ui.filter.remove')}`,
+              : `${c.label}${c.also !== undefined && c.also.length > 0 ? ` · ${c.also.join('、')}` : ''} · ${c.count} · ${t(col === 'include' ? 'ui.filter.include' : 'ui.filter.remove')}`,
         },
       )
       if (col !== '') el.dataset.on = col
@@ -392,7 +419,13 @@ function savePresetButton(deps: QuickFilterDeps): HTMLButtonElement {
   return save
 }
 /** 一列已选 chips：列头 ＋ 这一颗颗（点击＝摘，Shift+点＝挪列） */
-function filterCol(col: 'include' | 'remove', title: MsgId, atoms: readonly QuickFilterAtom[], deps: QuickFilterDeps): HTMLElement {
+function filterCol(
+  col: 'include' | 'remove',
+  title: MsgId,
+  atoms: readonly QuickFilterAtom[],
+  deps: QuickFilterDeps,
+  alsoByAtom: ReadonlyMap<string, readonly string[]>,
+): HTMLElement {
   const el = document.createElement('div')
   el.className = 'quick-filter-col'
   el.dataset.col = col
@@ -408,12 +441,14 @@ function filterCol(col: 'include' | 'remove', title: MsgId, atoms: readonly Quic
       : { click: (a: QuickFilterAtom) => deps.onDrop(a), shift: () => {}, hint: 'ui.filter.chipHintRemove' as MsgId }
   for (const a of atoms) {
     const label = deps.labelOf(a)
+    const also = alsoByAtom.get(atomFocusKey(a))
     el.appendChild(
       chip(a, label, undefined, gestures, deps.onChipMenu ? (anchor) => deps.onChipMenu!(a, col, anchor) : undefined, {
         focusKey: `sel:${col}:${atomFocusKey(a)}`,
-        tag: 'tag' in a,
+        tag: isTagAtom(a),
         tagColor: deps.colorOf?.(a),
-        ariaLabel: `${label} · ${t(col === 'include' ? 'ui.filter.include' : 'ui.filter.remove')}`,
+        also,
+        ariaLabel: `${label}${also !== undefined && also.length > 0 ? ` · ${also.join('、')}` : ''} · ${t(col === 'include' ? 'ui.filter.include' : 'ui.filter.remove')}`,
       }),
     )
   }
@@ -437,7 +472,7 @@ function chip(
   count: number | undefined,
   gestures: ChipGestures,
   menu?: (anchor: HTMLElement) => void,
-  opts?: { focusKey?: string; pressed?: boolean; ariaLabel?: string; tag?: boolean; tagColor?: string },
+  opts?: { focusKey?: string; pressed?: boolean; ariaLabel?: string; tag?: boolean; tagColor?: string; also?: readonly string[] },
 ): HTMLElement {
   const btn = document.createElement('button')
   btn.type = 'button'
@@ -458,6 +493,14 @@ function chip(
     name.appendChild(inlineTagEl(label, opts.tagColor))
   } else {
     name.textContent = label
+  }
+  // 别名辅层：身份仍是一颗 chip，主名之外把这批记录里实际写过的拼写 muted 附在名后——
+  // 认得出「我写的是哪个字」，又不把同一条件拆成两个开关。
+  if (opts?.also !== undefined && opts.also.length > 0) {
+    const also = document.createElement('span')
+    also.className = 'quick-filter-chip-also'
+    also.textContent = ` · ${opts.also.join('、')}`
+    name.appendChild(also)
   }
   btn.appendChild(name)
   if (count !== undefined) {

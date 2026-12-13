@@ -963,6 +963,9 @@ export class QueryTree {
       { value: 'inline', label: t('ui.query.refkind.inline') },
       { value: 'property', label: t('ui.query.refkind.property') },
       { value: 'embed', label: t('ui.query.refkind.embed') },
+      // 行内标签＝正文 `#名` 指名标签块（tagMention 边）：与归属 `{tag}` 是两问，
+      // 引用行里选它读作「正文里写了 #这个标签」
+      { value: 'tagMention', label: t('ui.query.refkind.tagMention') },
     ]
     // 收窄到多个 kind 的形状（手工 JSON 来的）如实显示；换到任何一格都会重写成单值
     if (kinds !== undefined && single === '') {

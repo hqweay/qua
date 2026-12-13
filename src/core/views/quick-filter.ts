@@ -8,7 +8,8 @@
  * 所以「再加一种属性/算子」不需要动筛选器：它本来就是条件语言的一格。
  *
  * chips 的原子按**条件语言的形状**存——页是 `{up:{is:页 id}}`、标签是 `{tag:标签块 id}`、
- * 正文引用是 `{ref:{to,kind:['inline']}}`、属性是 `{prop:{id,empty:false}}`；
+ * 正文引用是 `{ref:{to,kind:['inline']}}`、行内标签是 `{ref:{to,kind:['tagMention']}}`、
+ * 属性是 `{prop:{id,empty:false}}`；标签有两颗 chip（归属 `{tag}` 与行内提及）各答一问，见候选处；
  * 排除列包一层「非」。摘一颗 chip ＝ 删一个条件节点；`quickFilterNode` 是这份状态的**全路径投影**，
  * `chipsOfFilter` 是它的**逆**（认得出的形状原样读回来，认不出返回 `null`）。
  * 两个方向都只有一个落点，所以「chips 改的」与「条件树改的」永远是同一份答案。
@@ -41,21 +42,24 @@ import { isEngineProp, systemFieldOf } from '../props/fields.ts'
 import { readField, type FieldTable, type PropKind } from '../props/props.ts'
 import { treeLeafCount, treeOfSpec } from '../query/query-tree.ts'
 import type { QueryNode } from '../query/query.ts'
+import type { RefKind } from '../relations/relations.ts'
 
 /**
  * 一颗 chip：条件语言里的一个原子。
  *
  * 四族都是**同一份条件语言**的子集，不是四套过滤：
  *   · `up` —— 祖先链上有这个块（页／被引用块）；也可以收窄成「祖先里有引用这个目标的块」；
- *   · `tag` —— 行块带着这条归属边；
- *   · `ref` —— 行块的正文引用了这个目标（日期引用也是它）；
+ *   · `tag` —— 行块带着这条归属边（块标签）；
+ *   · `ref` —— 行块的正文引用了这个目标（日期引用也是它）；kind 收窄到
+ *     `tagMention` 时是**行内标签**（正文 `#名` 指名标签块）——与归属是两问：
+ *     一个块可以只提不归、只归不提，两颗 chip 各答各的；
  *   · `prop` —— 行块的这一栏有值（「所有任务」＝任务状态有值）。
  */
 export type QuickFilterAtom =
   | { up: { is: string } }
-  | { up: { ref: { to: string; kind: readonly ['inline'] } } }
+  | { up: { ref: { to: string; kind: readonly RefKind[] } } }
   | { tag: string }
-  | { ref: { to: string; kind: readonly ['inline'] } }
+  | { ref: { to: string; kind: readonly RefKind[] } }
   | { prop: { id: string; empty: false } }
 
 /** 快速筛选的状态：两列 chips（包含／排除），按条件语言的原子存 */
@@ -105,13 +109,18 @@ export function quickFilterAtomIsUnder(atom: QuickFilterAtom): boolean {
 export function sameQuickFilterAtom(a: QuickFilterAtom, b: QuickFilterAtom): boolean {
   if ('up' in a && 'up' in b) {
     if ('is' in a.up && 'is' in b.up) return a.up.is === b.up.is
-    if ('ref' in a.up && 'ref' in b.up) return a.up.ref.to === b.up.ref.to
+    if ('ref' in a.up && 'ref' in b.up) return a.up.ref.to === b.up.ref.to && sameKinds(a.up.ref.kind, b.up.ref.kind)
     return false
   }
   if ('tag' in a && 'tag' in b) return a.tag === b.tag
-  if ('ref' in a && 'ref' in b) return a.ref.to === b.ref.to
+  // kind 进相等：同一目标的 inline 引用与 tagMention 是两颗 chip（问法不同）
+  if ('ref' in a && 'ref' in b) return a.ref.to === b.ref.to && sameKinds(a.ref.kind, b.ref.kind)
   if ('prop' in a && 'prop' in b) return a.prop.id === b.prop.id
   return false
+}
+
+function sameKinds(a: readonly RefKind[], b: readonly RefKind[]): boolean {
+  return a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i])
 }
 
 /**
@@ -263,14 +272,17 @@ export function quickFilterNode(state: QuickFilterState): QueryNode | null {
   return { all: parts }
 }
 
-/** `{ref:{to,kind:['inline']}}` 的目标（形状不对返回 null） */
-function inlineRefTarget(raw: unknown): string | null {
+/**
+ * `{ref:{to,kind}}` 的目标（形状不对返回 null）。只认单 kind 的 `inline`／`tagMention`：
+ * 前者是日期引用那一族，后者是行内标签——两问两答，不互相顶替。
+ */
+function inlineRefTarget(raw: unknown): { to: string; kind: readonly RefKind[] } | null {
   if (!raw || typeof raw !== 'object') return null
   const ref = raw as { to?: unknown; kind?: unknown }
   const kinds = typeof ref.kind === 'string' ? [ref.kind] : ref.kind
   if (typeof ref.to !== 'string' || ref.to === '') return null
-  if (!Array.isArray(kinds) || kinds.length !== 1 || kinds[0] !== 'inline') return null
-  return ref.to
+  if (!Array.isArray(kinds) || kinds.length !== 1 || (kinds[0] !== 'inline' && kinds[0] !== 'tagMention')) return null
+  return { to: ref.to, kind: [kinds[0]] }
 }
 
 /** 一颗 chip 的形状（认不出返回 null）——只认我们投影出去的那几种 */
@@ -279,15 +291,15 @@ function atomOfNode(node: QueryNode): QuickFilterAtom | null {
     const inner = node.up
     if ('is' in inner && typeof inner.is === 'string') return { up: { is: inner.is } }
     if ('ref' in inner) {
-      const to = inlineRefTarget(inner.ref)
-      return to === null ? null : { up: { ref: { to, kind: ['inline'] } } }
+      const t = inlineRefTarget(inner.ref)
+      return t === null ? null : { up: { ref: t } }
     }
     return null
   }
   if ('tag' in node && typeof node.tag === 'string') return { tag: node.tag }
   if ('ref' in node) {
-    const to = inlineRefTarget(node.ref)
-    return to === null ? null : { ref: { to, kind: ['inline'] } }
+    const t = inlineRefTarget(node.ref)
+    return t === null ? null : { ref: t }
   }
   if ('prop' in node && typeof node.prop === 'object' && node.prop !== null) {
     const prop = node.prop as Record<string, unknown>
@@ -345,16 +357,26 @@ export function chipsOfFilter(node: QueryNode | null | undefined): QuickFilterSt
 /** 一颗候选 chip：条件原子 ＋ 显示名 ＋ 这一批记录里的命中数 */
 export interface QuickFilterCandidate {
   atom: QuickFilterAtom
-  /** 显示名（页／标签／引用目标／属性定义都由调用方现解析） */
+  /** 显示名（页／标签／引用目标／属性定义都由调用方现解析；主名） */
   label: string
+  /**
+   * 这批记录里**实际出现过的其它拼写**（行内 run 的 `anchor`，如以别名指名插入的标签）。
+   *
+   * 身份只有一份（atom 的目标 id），故不拆成多颗 chip；辅层只解决识别——
+   * 「我写的是 #角色」要能在 `#人物` 这颗上认出来。改名跟随主名，辅层现算。
+   */
+  also?: readonly string[]
   /** 这一批记录里命中这个条件的行数 */
   count: number
 }
 
-/** 候选的四个分组（顺序就是面板里的分组顺序） */
+/** 候选的五个分组（顺序就是面板里的分组顺序） */
 export interface QuickFilterCandidates {
   pages: QuickFilterCandidate[]
+  /** 块归属标签（`{tag}`）：这块属于哪个类 */
   tags: QuickFilterCandidate[]
+  /** 行内标签（`{ref,tagMention}`）：正文里写了 `#名` 指名标签类 */
+  inlineTags: QuickFilterCandidate[]
   refs: QuickFilterCandidate[]
   fields: QuickFilterCandidate[]
 }
@@ -363,7 +385,8 @@ export interface QuickFilterCandidates {
  * 候选从哪来：页／标签从**位置事实**现收；引用与属性要调用方给解析面。
  *
  * - `labelOfId`：id → 显示名（引用目标；属性定义也能用）。返回空串 ⇒ 这一族不产候选。
- * - `isTagTarget`：目标是不是标签类。`#名` 指向标签时是分类提及、不是正文引用，跳过。
+ * - `isTagTarget`：目标是不是标签类。`#名` 指向标签时是行内标签（tagMention），
+ *   进 `inlineTags` 组而不是引用组；`[[ ]]` 指名标签类仍是正文引用。
  * - `fields`：判“有值”要同一份字段表；不给 ⇒ 不产属性候选。
  */
 export interface QuickFilterCandidateOptions {
@@ -390,7 +413,8 @@ export function quickFilterCandidates(
   const pages = new Map<string, { block: Block; count: number }>()
   const tags = new Map<string, { block: Block; count: number }>()
   /** 引用与属性只有「名字＋计数」，目标块未必在这批记录里 */
-  const refs = new Map<string, { label: string; count: number }>()
+  const refs = new Map<string, { label: string; count: number; also: Set<string> }>()
+  const inlineTags = new Map<string, { label: string; count: number; also: Set<string> }>()
   const fields = new Map<string, { label: string; count: number }>()
 
   const refLabel = opts.labelOfId
@@ -416,18 +440,42 @@ export function quickFilterCandidates(
       const seen = new Set<string>()
       for (const run of refRunsOf(r.block.content)) {
         const to = run.to
-        if (!to || seen.has(to)) continue
-        seen.add(to)
-        // `#名` 指向标签类是分类提及（tagMention），不是 `kind:'inline'` 的正文引用
-        if (run.flavor === '#' && opts.isTagTarget?.(to)) continue
+        if (!to) continue
+        // `#名` 指向标签类是行内标签（tagMention），与正文引用分两组、两颗 chip：
+        // 归属问「属于谁」、行内问「正文写了谁」——同块可只提不归、只归不提。
+        const mention = run.flavor === '#' && opts.isTagTarget?.(to) === true
+        const key = `${mention ? 'm' : 'r'}:${to}`
+        // 这处实际写的字（anchor）：以别名指名插入时跟随点名的字；与主名不同才进辅层
+        const spelling = typeof run.anchor === 'string' && run.anchor !== '' ? run.anchor : undefined
+        if (mention) {
+          const label = refLabel(to)
+          if (label === '') continue
+          let acc = inlineTags.get(to)
+          if (!acc) {
+            acc = { label, count: 0, also: new Set<string>() }
+            inlineTags.set(to, acc)
+          }
+          if (spelling !== undefined && spelling !== label) acc.also.add(spelling)
+          if (!seen.has(key)) {
+            seen.add(key)
+            acc.count += 1
+          }
+          continue
+        }
+        if (seen.has(key)) continue
+        seen.add(key)
         // 这一行自己带着的标签 / 祖先链上的页已有各自的分组，不重复进引用组
         if (r.tags.some((t) => t.id === to)) continue
         if (r.path.some((p) => p.id === to)) continue
         const label = refLabel(to)
         if (label === '') continue
         const acc = refs.get(to)
-        if (acc) acc.count += 1
-        else refs.set(to, { label, count: 1 })
+        if (acc) {
+          acc.count += 1
+          if (spelling !== undefined && spelling !== label) acc.also.add(spelling)
+        } else {
+          refs.set(to, { label, count: 1, also: new Set(spelling !== undefined && spelling !== label ? [spelling] : []) })
+        }
       }
     }
     if (fieldTable && fieldLabel) {
@@ -458,16 +506,22 @@ export function quickFilterCandidates(
       .sort((a, b) => b.count - a.count)
 
   const plainOut = (
-    m: Map<string, { label: string; count: number }>,
+    m: Map<string, { label: string; count: number; also?: Set<string> }>,
     atomOf: (id: string) => QuickFilterAtom,
   ): QuickFilterCandidate[] =>
     [...m.entries()]
-      .map(([id, acc]) => ({ atom: atomOf(id), label: acc.label, count: acc.count }))
+      .map(([id, acc]) => ({
+        atom: atomOf(id),
+        label: acc.label,
+        ...(acc.also !== undefined && acc.also.size > 0 ? { also: [...acc.also] } : {}),
+        count: acc.count,
+      }))
       .sort((a, b) => b.count - a.count)
 
   return {
     pages: blockOut(pages, (b) => ({ up: { is: b.id } })),
     tags: blockOut(tags, (b) => ({ tag: b.id })),
+    inlineTags: plainOut(inlineTags, (to) => ({ ref: { to, kind: ['tagMention'] } })),
     refs: plainOut(refs, (to) => ({ ref: { to, kind: ['inline'] } })),
     fields: plainOut(fields, (id) => ({ prop: { id, empty: false } })),
   }

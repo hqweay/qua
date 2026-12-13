@@ -1223,6 +1223,7 @@ export const MSG = {
   'ui.query.refkind.inline': '正文',
   'ui.query.refkind.property': '属性',
   'ui.query.refkind.embed': '嵌入',
+  'ui.query.refkind.tagMention': '行内标签',
   'ui.query.tree.refAny': '不限目标',
   'ui.query.tree.refAnyHint': '点选某一块，收窄成只认引用它的块',
   /* 所在块：条件值位上的虚拟块，用户像选「项目 A」一样选它，内部仍写 $self */
