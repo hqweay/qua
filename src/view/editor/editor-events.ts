@@ -226,8 +226,15 @@ export interface EditorBridge {
    * 会把图插到用户后来移到的地方。
    */
   onPasteImage: (files: File[], point: { blockId: string; offset: number } | null) => Promise<void>
-  /** 拖入文件：与粘贴同一条入库路，落点是鼠标所在行（松手前捕获，入库是异步的） */
-  onDropFiles?: (files: File[], point: { blockId: string; offset: number } | null) => Promise<void>
+  /**
+   * 拖入文件：与粘贴同一条入库路，落点是鼠标所在行（松手前捕获，入库是异步的）。
+   * `reference`＝按住 Alt/Option 松手：只登记引用不进库（dragover 的 dropEffect 同步变 link）。
+   */
+  onDropFiles?: (
+    files: File[],
+    point: { blockId: string; offset: number } | null,
+    opts?: { reference?: boolean },
+  ) => Promise<void>
   /** 复制事件报告「复制了哪几块、那段文本是什么」（给同会话的「粘贴为…」用） */
   onCopy?: (ids: readonly string[], text: string) => void
   /** 标签引用落地：一段来自 paste 事件，一段来自拖拽落点，共用同一写入口 */
@@ -1064,7 +1071,8 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     if (!filesOnly(e)) return
     e.preventDefault()
     e.stopPropagation()
-    if (e.dataTransfer) e.dataTransfer.dropEffect = br.onDropFiles ? 'copy' : 'none'
+    // 修饰键即语义，光标是说明书：默认 copy（进库），按住 Alt 变 link（引用）
+    if (e.dataTransfer) e.dataTransfer.dropEffect = br.onDropFiles ? (e.altKey ? 'link' : 'copy') : 'none'
   })
 
   /** 指针 → 可见行的唯一入口；DOM 只提供几何，身份/可写性读模型。 */
@@ -1095,7 +1103,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     const files = Array.from(e.dataTransfer?.files ?? [])
     if (files.length === 0) return
     if (br.onDropFiles) {
-      void br.onDropFiles(files, dropPointOf(e))
+      void br.onDropFiles(files, dropPointOf(e), { reference: e.altKey })
       return
     }
     br.onDropFilesRejected?.()

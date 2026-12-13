@@ -962,8 +962,10 @@ function viewEvents(
      * 拖入文件：与粘贴图片共用 `insertAssetBlobs`（落点由事件层松手时捕获）。
      * 没接这条路的编辑器才走 `onDropFilesRejected` 的未支持文案（见视图层）。
      */
-    onDropFiles: async (files, point) => {
-      await getApp().insertAssetBlobs(files, point ?? undefined)
+    onDropFiles: async (files, point, opts) => {
+      // Alt 拖放 = 只引用不进库（与「引用本机文件」命令同一条路）；默认拖放 = 复制进库
+      if (opts?.reference) await getApp().insertExternalFiles(files, point ?? undefined)
+      else await getApp().insertAssetBlobs(files, point ?? undefined)
     },
     /**
      * **正文里的露面身体**（镜像／投影）：同一套分派在正文、挂载区、侧槽里都走这里

@@ -530,6 +530,8 @@ export interface App {
   retryExternalBlock(blockId: string): void
   relinkExternalBlock(blockId: string): Promise<boolean>
   relocateRootForBlock(blockId: string): Promise<boolean>
+  /** Alt 拖放：把这几份本机文件登记为外部引用并落块（不进库）；web 无路径能力⇒明确拒绝 */
+  insertExternalFiles(files: File[], point?: { blockId: string; offset: number }): Promise<boolean>
   /** 来源互转与打开（external↔owned 都是一笔撤销；路径解析归壳） */
   copyAssetIntoLibrary(blockId: string): Promise<boolean>
   referenceAssetLocally(blockId: string): Promise<boolean>

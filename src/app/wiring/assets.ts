@@ -84,6 +84,8 @@ export interface AssetsDeps {
   insertAssetBlockAfter: (blockId: string, source: AssetSource, title?: string) => string | null
   /** 主进程选一个本机文件并登记成外部引用；web 无此能力 ⇒ `null` */
   pickExternalRef: () => Promise<{ ref: AssetRef; name: string } | null>
+  /** 已知路径（拖放的 File 经 `pathOfFile`）直接登记成外部引用；Alt 拖放走这条 */
+  registerExternalPath?: (path: string) => Promise<AssetRef | null>
   /** external→owned：主进程流式复制进库，回来交 `replaceAssetSource` 换来源；web ⇒ `null` */
   copyIntoLibraryRef?: (ref: AssetRef) => Promise<AssetMeta | null>
   /** owned→external：拷到用户选的位置并登记成引用；取消 ⇒ `null` */
@@ -546,6 +548,62 @@ export function setupAssets(deps: AssetsDeps) {
     return deps.exportSource(source, suggestedNameOf(blockId, source))
   }
 
+  /**
+   * **Alt 拖放：只引用不进库**。与「引用本机文件」命令同一条登记路，
+   * 落点语义同源（空行变身、否则在落点块后新建资产块）；一次拖入共用一笔撤销。
+   * 没有路径（web）或登记失败的文件逐个给文案，其余照常放（与粘贴图片同一口径）。
+   */
+  async function insertExternalFiles(
+    files: File[],
+    point?: { blockId: string; offset: number },
+  ): Promise<boolean> {
+    if (files.length === 0) return false
+    if (!deps.registerExternalPath || !deps.pathOfFile) return unsupportedHere()
+    const where = point ?? deps.getEd().insert.caretPoint()
+    if (!where) {
+      deps.toast(t('ui.asset.needCaret'), 'warn')
+      return false
+    }
+    const picked: { ref: AssetRef; title: string }[] = []
+    for (const f of files) {
+      const p = deps.pathOfFile(f)
+      if (!p) {
+        // 剪贴板字节这类没有路径的 File 走不了引用（引用的是文件，不是字节）
+        deps.toast(t('ui.asset.referenceLocalUnsupported'), 'warn')
+        continue
+      }
+      const ref = await deps.registerExternalPath(p)
+      if (!ref) continue
+      const title =
+        isBookMime(ref.mime) || assetKindOf(ref.mime) === null ? titleFromFileName(f.name) : ''
+      picked.push({ ref, title })
+    }
+    if (picked.length === 0) return false
+    let placed = 0
+    deps.runGroup(() => {
+      const first = picked[0]!
+      if (deps.turnBlankIntoAssetBlock(where.blockId, { kind: 'external', ref: first.ref }, first.title || undefined)) {
+        placed = 1
+        let tail = where.blockId
+        for (const m of picked.slice(1)) {
+          const id = deps.insertAssetBlockAfter(tail, { kind: 'external', ref: m.ref }, m.title || undefined)
+          if (!id) break
+          tail = id
+          placed++
+        }
+        return
+      }
+      let tail = where.blockId
+      for (const m of picked) {
+        const id = deps.insertAssetBlockAfter(tail, { kind: 'external', ref: m.ref }, m.title || undefined)
+        if (!id) break
+        tail = id
+        placed++
+      }
+    })
+    return placed > 0
+  }
+
   return {
     putAssetBlob,
     insertAssetBlobs,
@@ -560,6 +618,7 @@ export function setupAssets(deps: AssetsDeps) {
     relocateRootForBlock,
     copyAssetIntoLibrary,
     referenceAssetLocally,
+    insertExternalFiles,
     openAssetFile,
     exportAssetFile,
     refreshExternalSources,

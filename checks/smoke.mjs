@@ -1902,6 +1902,23 @@ await check('T5g 行内资产：选文件走隐藏 input；拖入文件落点入
   assert(fileCard.buttons.includes('打开'), `文件卡应有打开动作：${JSON.stringify(fileCard.buttons)}`)
   assert(fileCard.meta?.includes('ZIP'), `文件卡应标出类型：${JSON.stringify(fileCard.meta)}`)
 
+  // ④ Alt 拖放 = 只引用不进库：web 没有本机路径 ⇒ 明确拒绝且不入库（桌面版走登记路）。
+  // （dropEffect 的 link/copy 视觉反馈测不到：合成拖拽的 DataTransfer 不在真实拖拽会话里，赋值被忽略——测行为契约本身）
+  const altRowsBefore = await page.evaluate(() => window.__qua.snapshot().assets.rows)
+  await page.evaluate(() => {
+    const dt = new DataTransfer()
+    dt.items.add(new File([new TextEncoder().encode('PK\x03\x04fake-zip-body')], '引用.zip', { type: 'application/zip' }))
+    const tx = document.querySelector('#editor .tx')
+    tx.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true, altKey: true }))
+  })
+  await page.waitForTimeout(400)
+  const altResult = await page.evaluate(() => ({
+    rows: window.__qua.snapshot().assets.rows,
+    toast: document.querySelector('.toast')?.textContent ?? '',
+  }))
+  assert(altResult.rows === altRowsBefore, `Alt 拖放不该把字节复制进库：before=${altRowsBefore} after=${altResult.rows}`)
+  assert(altResult.toast.length > 0, 'web 下 Alt 拖放引用必须给明确文案，不许静默')
+
   await ctx.close()
   return `选文件 ⇒ ${picked.labels.length} 枚资产（库 ${picked.assets.rows} 条）；拖入落点入库（裸 img ${drop.naked} 个）；任意文件成卡「${fileCard.name}」`
 })

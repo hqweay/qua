@@ -109,6 +109,16 @@ export const COMMANDS: CommandDecl[] = [
    * 与 `insert-image-block` 的分界是拥有关系，不是格式。
    */
   { name: 'core.editor/reference-media', title: t('cmd.editor.referenceMedia'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['media', 'video', 'image', 'book', 'reference', 'file', 'external'], actsOn: 'block' },
+  /**
+   * **并入资产库**：external→owned，把引用的一份本机文件流式复制进库并换来源（一笔撤销）。
+   * 与卡上的同名按钮同一动作；块菜单按来源轴在场（`blockAssetExternal`）。
+   */
+  { name: 'core.editor/asset-into-library', title: t('cmd.editor.assetIntoLibrary'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['asset', 'library', 'copy', 'into', 'external'], actsOn: 'block' },
+  /**
+   * **改为引用本机文件**：owned→external，把库内字节拷到用户选的位置并改引用（一笔撤销）。
+   * 与卡上的同名动作同一条路；块菜单按来源轴在场（`blockAssetOwned`）。
+   */
+  { name: 'core.editor/asset-reference-locally', title: t('cmd.editor.assetReferenceLocally'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['asset', 'reference', 'local', 'file', 'external'], actsOn: 'block' },
   /** 行内数学式：人走的入口先开表单，提交才插；机器接口带 tex 时直接插 */
   { name: 'core.editor/insert-math', title: t('cmd.editor.insert-math'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { blockId: { type: 'string', ref: 'block' }, offset: { type: 'number' }, tex: { type: 'string' } }, keywords: ['math', 'latex', 'tex', 'equation', t('menu.kw.math')] },
   { name: 'core.editor/selection-to-math', title: t('cmd.editor.selection-to-math'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), keywords: ['math', 'latex', 'tex', 'convert'] },

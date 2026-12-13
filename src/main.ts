@@ -3647,6 +3647,29 @@ async function relocateExternalRoot(rootId: string): Promise<'ok' | 'canceled' |
  * **来源互转与打开的桥调用**：信封解析与 `pickExternalRef` 同形（status 三态、
  * 失败给一句话、取消不报错）；路径只在主进程，渲染层交出去的是来源描述。
  */
+/** 已知路径直接登记成外部引用（Alt 拖放）：路径由主进程复验，渲染层只交字符串 */
+async function registerExternalPathViaBridge(path: string): Promise<AssetRef | null> {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.externalRegisterPath) {
+    app.toast(t('ui.asset.referenceLocalUnsupported'), 'warn')
+    return null
+  }
+  let raw: unknown
+  try {
+    raw = await bridge.externalRegisterPath(path)
+  } catch {
+    app.toast(t('ui.asset.referencePickFailed'), 'warn')
+    return null
+  }
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { status?: unknown; ref?: unknown; code?: unknown }
+  if (r.status === 'canceled') return null
+  if (r.status !== 'ok' || !isAssetRefValue(r.ref)) {
+    app.toast(r.code === 'unsupported' ? t('ui.asset.unsupported') : t('ui.asset.referencePickFailed'), 'warn')
+    return null
+  }
+  return r.ref
+}
+
 async function copyIntoLibraryRef(ref: AssetRef): Promise<AssetMeta | null> {
   const bridge = LIBRARY_BRIDGE
   if (!bridge?.assetCopyIntoLibrary) {
@@ -3764,6 +3787,7 @@ const assets = setupAssets({
   /** 显式「插入资产块」：空行原地变身，有字则在下面新建一块 */
   insertAssetBlockAfter: (blockId, source, title) => ed.insert.insertAssetBlockAfter(blockId, source, title),
   pickExternalRef,
+  registerExternalPath: LIBRARY_BRIDGE?.externalRegisterPath ? registerExternalPathViaBridge : undefined,
   copyIntoLibraryRef: LIBRARY_BRIDGE?.assetCopyIntoLibrary ? copyIntoLibraryRef : undefined,
   referenceFromHash: LIBRARY_BRIDGE?.assetReferenceFromHash ? referenceFromHash : undefined,
   openSource: LIBRARY_BRIDGE?.assetOpenSource ? openAssetSource : undefined,
@@ -4942,6 +4966,7 @@ const app: App = {
   retryExternalBlock: (blockId) => assets.retryExternalBlock(blockId),
   relinkExternalBlock: (blockId) => assets.relinkExternalBlock(blockId),
   relocateRootForBlock: (blockId) => assets.relocateRootForBlock(blockId),
+  insertExternalFiles: (files, point) => assets.insertExternalFiles(files, point),
   copyAssetIntoLibrary: (blockId) => assets.copyAssetIntoLibrary(blockId),
   referenceAssetLocally: (blockId) => assets.referenceAssetLocally(blockId),
   openAssetFile: (blockId) => assets.openAssetFile(blockId),

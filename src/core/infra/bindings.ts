@@ -355,6 +355,9 @@ export const BINDINGS: Binding[] = [
   { command: 'core.block/configure', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-block', order: 60, layer: 'core', icon: 'lucide:settings-2' },
   { command: 'core.editor/open-math', kind: 'menu', when: 'blockMenuTarget && blockIsMath', group: 'block/2-block', order: 65, layer: 'core', label: t('ui.math.editTitle'), icon: 'lucide:sigma', actsOn: 'block' },
   { command: 'core.player/open', kind: 'menu', when: 'blockMenuTarget && blockIsVideo', group: 'block/2-block', order: 66, layer: 'core', label: t('ui.asset.videoOpen'), icon: 'lucide:play', actsOn: 'block' },
+  // 来源互转：菜单行按来源轴只出现一条——在场本身就是当前状态的声明（外部块看得到「并入」，库内块看得到「改引用」）
+  { command: 'core.editor/asset-into-library', kind: 'menu', when: 'blockMenuTarget && blockAssetExternal', group: 'block/2-block', order: 67, layer: 'core', icon: 'lucide:database', actsOn: 'block' },
+  { command: 'core.editor/asset-reference-locally', kind: 'menu', when: 'blockMenuTarget && blockAssetOwned', group: 'block/2-block', order: 68, layer: 'core', icon: 'lucide:link-2', actsOn: 'block' },
   // 显式入口：把「看这一块的属性」做成一次点击。落点是属性抽屉——不换中心、
   // 不动槽（侧槽开关只归 core.dock/*），能力不依赖任何面板是否在场。
   { command: 'core.block/inspect', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-block', order: 70, layer: 'core', icon: 'lucide:eye' },
