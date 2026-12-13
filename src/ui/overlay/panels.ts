@@ -16,6 +16,7 @@ import { markDescriptors, plainText } from '../../core/model/runs.ts'
 import { ALL_COMMANDS } from '../../core/commands/index.ts'
 import { BINDINGS, keyLabel, keymapRows, referencedKeys } from '../../core/infra/bindings.ts'
 import { assetMetaOf, assetViewOf } from '../../view/asset-views.ts'
+import { renderMathInto } from '../../view/math.ts'
 import { clipboardAssetFiles } from '../../view/clipboard-files.ts'
 import { sectionInfo } from '../../view/info.ts'
 import { t } from '../../core/infra/msg.ts'
@@ -55,6 +56,8 @@ export interface PanelDeps {
   setAnchor: (runId: string, text: string) => void
   /** 改一枚外链的显示文字与地址（同样走命令、一条事务） */
   setLink: (runId: string, text: string, url: string) => void
+  /** 改一枚数学式的 TeX 源（同样走命令、一条事务） */
+  setMath: (runId: string, tex: string) => void
   /**
    * **打开一枚外链**（被点/按了「打开」）。由装配层走同一个命令 ⇒
    * 点 atomic 与点这个按钮是同一条路径，不会有一个能开另一个不开。
@@ -721,12 +724,12 @@ export function showAtomPopover(
      * 再让他自己点一下输入框就多了一步。右键菜单开的详情浮层不传它 ——
      * 那个入口的主语是「看看这是什么」，抢焦点会盖掉诊断信息。
      */
-    focus?: 'anchor' | 'link'
+    focus?: 'anchor' | 'link' | 'math'
     /** 这次打开的触发者（点的那枚原子）；同一枚再点一次＝收起（run id 是稳身份） */
     trigger?: { el?: HTMLElement; key?: string }
   },
 ): void {
-  let focusEl: HTMLInputElement | null = null
+  let focusEl: HTMLElement | null = null
   deps.openPopover((host) => {
     if (a.t === 'ref') {
       const target = a.to ? deps.findBlock(a.to) : undefined
@@ -879,6 +882,91 @@ export function showAtomPopover(
       host.append(h, edit, row, dl)
       return
     }
+    if (a.t === 'math') {
+      /**
+       * **数学式的唯一编辑面**：源在 run 里，渲染是只读投影。
+       *
+       * 为什么不是「在公式上直接打字」：原子占 1 格的契约（plain 偏移、IME、读回配对）
+       * 全部建立在「这一格不可分割」上；给它在流里开一个内部编辑器会让三条同时失效。
+       * 浮层把「源」与「渲染」并排：改的是源，看到的是它此刻的样子。
+       */
+      const h = document.createElement('h4')
+      h.textContent = t('ui.math.editTitle')
+      const form = document.createElement('form')
+      form.className = 'popover-math'
+      form.dataset.mathFor = a.id
+      const sourceLabel = document.createElement('label')
+      sourceLabel.className = 'popover-note'
+      sourceLabel.textContent = t('ui.math.sourceLabel')
+      const textarea = document.createElement('textarea')
+      textarea.className = 'popover-anchor-input ui-field math-source'
+      textarea.dataset.mathSource = a.id
+      textarea.rows = 3
+      textarea.spellcheck = false
+      textarea.value = a.tex
+      textarea.placeholder = t('ui.math.placeholder')
+      const previewLabel = document.createElement('div')
+      previewLabel.className = 'popover-note'
+      previewLabel.textContent = t('ui.math.previewLabel')
+      const preview = document.createElement('div')
+      preview.className = 'math-preview'
+      preview.dataset.mathPreview = a.id
+      const note = document.createElement('div')
+      note.className = 'popover-note'
+      note.textContent = t('ui.math.note')
+      const row = document.createElement('div')
+      row.className = 'row'
+      const apply = document.createElement('button')
+      apply.type = 'submit'
+      apply.className = 'ui-btn'
+      apply.textContent = t('ui.math.apply')
+      const cancel = document.createElement('button')
+      cancel.type = 'button'
+      cancel.className = 'ui-btn ui-btn--ghost'
+      cancel.textContent = t('ui.math.cancel')
+      cancel.addEventListener('click', () => deps.closePopover())
+      let raf = 0
+      const paint = (): void => {
+        if (raf !== 0) return
+        raf = requestAnimationFrame(() => {
+          raf = 0
+          renderMathInto(preview, textarea.value, { display: a.display === true, preview: true })
+        })
+      }
+      textarea.addEventListener('input', paint)
+      textarea.addEventListener('keydown', (e) => {
+        /**
+         * **输入面自己接住的键不再冒到全局键位表**。
+         *
+         * 实测（2026-12-13）：⌘↵ 应用公式时，事件继续冒泡，命中全局的
+         * 「切换任务状态」自动化——公式写对了，却多出一条无关的撤销条目与 toast。
+         * 与代码岛对 Mod-Enter 的 `stopPropagation` 同一条纪律：一键一主，
+         * 输入面处理过的组合不再让全局再跑一次。
+         */
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          deps.closePopover()
+          return
+        }
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault()
+          e.stopPropagation()
+          form.requestSubmit()
+        }
+      })
+      form.addEventListener('submit', (e) => {
+        e.preventDefault()
+        deps.setMath(a.id, textarea.value)
+        deps.closePopover()
+      })
+      row.append(apply, cancel)
+      form.append(sourceLabel, textarea, previewLabel, preview, row, note)
+      host.append(h, form)
+      focusEl = textarea
+      paint()
+      return
+    }
     const h = document.createElement('h4')
     h.textContent = t('ui.popover.imageTitle', { label: a.label ?? a.asset.slice(0, 8) })
     /**
@@ -941,7 +1029,11 @@ export function showAtomPopover(
   if (opts?.focus) {
     requestAnimationFrame(() => {
       focusEl?.focus()
-      if (opts.focus === 'anchor') focusEl?.select()
+      if (opts.focus === 'anchor' && focusEl instanceof HTMLInputElement) focusEl.select()
+      if (opts.focus === 'math' && focusEl instanceof HTMLTextAreaElement) {
+        const end = focusEl.value.length
+        focusEl.setSelectionRange(end, end)
+      }
     })
   }
 }

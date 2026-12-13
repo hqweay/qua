@@ -12,6 +12,7 @@ import { isHexColor, type AssetRun, type MarkKind, type RunWithId } from '../../
 import { isImageMime, type AssetView } from '../../core/infra/assets.ts'
 import { t } from '../../core/infra/msg.ts'
 import { createIcon, renderIcon } from '../icons.ts'
+import { renderMathInto } from '../math.ts'
 import type { RefSummary } from '../../core/views/ref-sources.ts'
 /**
  * 格式键 → 语义标签：core 五种用语义标签（复制出去也是对的），带值两种用 `span`。
@@ -53,7 +54,9 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
   const label =
     r.t === 'link'
       ? r.v
-      : (view?.label ?? (r.t === 'ref' ? r.label : undefined) ?? (r.t === 'asset' ? (r.label ?? '') : ''))
+      : r.t === 'math'
+        ? r.tex
+        : (view?.label ?? (r.t === 'ref' ? r.label : undefined) ?? (r.t === 'asset' ? (r.label ?? '') : ''))
   /**
    * 三种「标签样」的露面必须能一眼分清：
    *   · `tag`  —— 行内标签（指向标签类，`#名`，无底色）；
@@ -82,6 +85,10 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
     r.t === 'asset' && assetState === 'ready' && isImageMime(asset?.mime)
   if (r.t === 'asset') el.classList.add(assetPresentsAsImage ? 'atom-image' : 'atom-file')
   if (assetState && assetState !== 'ready') el.classList.add(assetState === 'pending' ? 'pending' : assetState === 'missing' ? 'missing' : 'unavailable')
+  if (r.t === 'math') {
+    el.classList.add('atom-math')
+    if (r.display === true) el.classList.add('atom-math-display')
+  }
   el.contentEditable = 'false'
   /**
    * **原子必须自己声明「不可拖」**：contenteditable 里拖一枚原子会把它的 DOM 搬到
@@ -124,7 +131,7 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
   }
   // ⚠️ 解析后的显示名**另存一份到 `data-ref-label`**：标签的 `.atom-label` 带 `#` 装饰
   //    （页引用是纯名字），而 run 上的名字快照是过期的 —— 给探针一个「此刻真的在显示什么」的读点。
-  if (r.t === 'ref' || r.t === 'link' || r.t === 'asset') el.dataset.refLabel = label
+  if (r.t === 'ref' || r.t === 'link' || r.t === 'asset' || r.t === 'math') el.dataset.refLabel = label
   /**
    * **tooltip 回答「指向谁」，不回答「这一处读作什么」**：显示名可以是 `*` 这类符号，
    * 用 `label` 做悬停提示等于让用户悬停出一枚 `*`。resolved 引用改用目标自己的名字
@@ -143,11 +150,13 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
                 : 'ui.atom.imageTitle',
           { label },
         )
-      : kind === 'obj'
-        ? t(view?.state === 'dangling' ? 'ui.atom.objDanglingTitle' : 'ui.atom.objTitle', { label: tipLabel })
-        : kind === 'tag'
-          ? t(view?.state === 'dangling' ? 'ui.atom.tagDanglingTitle' : 'ui.atom.tagTitle', { label: tipLabel })
-          : t(view?.state === 'dangling' ? 'ui.atom.pageDanglingTitle' : 'ui.atom.pageTitle', { label: tipLabel })
+      : kind === 'math'
+        ? t('ui.math.atomTitle', { tex: label })
+        : kind === 'obj'
+          ? t(view?.state === 'dangling' ? 'ui.atom.objDanglingTitle' : 'ui.atom.objTitle', { label: tipLabel })
+          : kind === 'tag'
+            ? t(view?.state === 'dangling' ? 'ui.atom.tagDanglingTitle' : 'ui.atom.tagTitle', { label: tipLabel })
+            : t(view?.state === 'dangling' ? 'ui.atom.pageDanglingTitle' : 'ui.atom.pageTitle', { label: tipLabel })
   if (kind === 'tag' || kind === 'obj') {
     /**
      * **行内标签**保留 `#名`；**行内实例只显示名字**（空心胶囊就是它的种类标记）。
@@ -188,6 +197,23 @@ export function makeRunEl(r: RunWithId, view?: RefView, asset?: AssetView, onAss
     }
   } else if (r.t === 'asset') {
     el.append(...assetAtomContent(r, asset, label, onAssetError))
+  } else if (r.t === 'math') {
+    /**
+     * 数学式：原子只负责「不可分的一格」，渲染器负责里面长什么样。
+     * 源为空时留一个空壳（`data-math-empty`），不画 KaTeX 的空错误盒；
+     * 块的占位文案由行层给（与代码/图片同一条「空行要有脸」）。
+     */
+    if (r.tex.trim() === '') {
+      const empty = document.createElement('span')
+      empty.className = 'atom-math-empty'
+      empty.textContent = t('ui.math.add')
+      el.append(empty)
+    } else {
+      const render = document.createElement('span')
+      render.className = 'atom-math-render'
+      renderMathInto(render, r.tex, { display: r.display === true })
+      el.append(render)
+    }
   } else if (r.t === 'link') {
     /**
      * 外链：`v` 是**显示文本**（内容），`url` 是目标——两键分家，改名字不动地址。

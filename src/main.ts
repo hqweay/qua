@@ -10,6 +10,9 @@
 import { LOCALE } from './app/boot/locale.ts'
 document.documentElement.lang = LOCALE === 'en' ? 'en' : 'zh-CN'
 import './styles.css'
+// 数学式渲染器的样式与字体：只在有数学内容时真正用到字体；KaTeX 的 CSS 引用 dist/fonts，
+// Vite 会随构建复制（桌面版仍走本地资源，不联网）。
+import 'katex/dist/katex.min.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
 import { assetOf, authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, propKindOf, pruneGone, removableBySplice, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
@@ -4760,6 +4763,7 @@ const app: App = {
     return block.id
   },
   openBlockConfig: (blockId, opts) => panels.openBlockConfig(blockId, opts),
+  openMathEditor: (id) => popovers.openMathEditor(id),
   openPropertiesDrawer: (blockId, focusPropId) => panels.openPropertiesDrawer(blockId, focusPropId),
   /** 页候选（输入即找页、`↵` 建页或打开）：查空与落点都在检索那一侧，门面只转一手 */
   openPagePicker: (mode) => openPagePicker(mode),

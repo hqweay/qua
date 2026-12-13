@@ -36,6 +36,8 @@ import {
   singleLineOf,
   spliceRuns,
   splitRuns,
+  mathRunOf,
+  mathTextOf,
   textRuns,
   toggleMark,
   visitRuns,
@@ -65,7 +67,7 @@ test('plainText：只由 text run 决定，ref/link/image 不进投影', () => {
   assert.equal(plainText(textRuns('')), '')
 })
 
-test('visitRuns：按序访问四种 run，text 带 marks；读者自己决定拼接', () => {
+test('visitRuns：按序访问五种 run，text 带 marks；读者自己决定拼接', () => {
   const c: Run[] = [
     { t: 'text', v: '甲', marks: { bold: true } },
     ref('p1', { anchor: '锚' }),
@@ -498,4 +500,19 @@ test('singleLineOf：来源多行折成块的一行（不吞字、不叠空格�
   assert.equal(singleLineOf('a   b'), 'a b')
   assert.equal(singleLineOf('\n\t '), '')
   assert.equal(singleLineOf('一行'), '一行')
+})
+
+/* ------------------------------------------------------------ 数学式 */
+
+test('数学式：占 1 格、不进 plainText、源进 mathTextOf；不携带 marks', () => {
+  const m = mathRunOf('x^2')
+  const content: Run[] = [...textRuns('前'), m, ...textRuns('后')]
+  assert.equal(plainLen(content), 3, '原子占 1 格')
+  assert.equal(plainText(content), '前后')
+  assert.equal(mathTextOf(content), 'x^2')
+  assert.equal(normalizeRuns([{ ...m, marks: { bold: true } } as Run])[0]?.t, 'math')
+  assert.equal('marks' in normalizeRuns([{ ...m, marks: { bold: true } } as Run])[0]!, false, '数学式没有 marks')
+  const seen: string[] = []
+  visitRuns(content, { math: (r) => seen.push(r.tex) })
+  assert.deepEqual(seen, ['x^2'])
 })

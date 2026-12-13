@@ -2541,3 +2541,30 @@
 .ocr-panel-close:hover {
   border-color: var(--ui-border);
 }
+
+/* ---------------------------------------------------------------- 数学式源编辑器 */
+.popover .popover-math {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-gap-2);
+}
+.math-source {
+  width: 100%;
+  min-height: calc(var(--ui-line-h) * 3);
+  resize: vertical;
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-sm);
+  line-height: var(--ui-lh-tight);
+}
+.math-preview {
+  min-height: calc(var(--ui-line-h) * 2);
+  padding: var(--ui-gap-2);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface-sunken);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.math-preview .katex {
+  font-size: 1.16em;
+}

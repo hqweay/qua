@@ -2847,6 +2847,25 @@ export const MSG = {
   'ui.ai.configKeySet': '密钥已设置',
   'ui.ai.configKeyMissing': '尚未设置密钥',
   'ui.ai.configUntitled': '未命名配置',
+
+  /* ---- 数学式 ---- */
+  'ui.math.add': '添加公式',
+  'ui.math.untitled': '未命名数学式',
+  'ui.math.atomTitle': '数学式：{tex}（点击编辑）',
+  'ui.math.editTitle': '编辑数学式',
+  'ui.math.sourceLabel': 'TeX 源',
+  'ui.math.previewLabel': '预览',
+  'ui.math.note': '用 LaTeX 写；⌘↵ 应用，Esc 取消。渲染只读，源始终是这一份。',
+  'ui.math.placeholder': '例如 e^{i\\pi}+1=0',
+  'ui.math.runGone': '这一枚数学式已经不在正文里了。',
+  'ui.math.apply': '应用',
+  'ui.math.cancel': '取消',
+  'cmd.editor.set-math': '设置数学式源',
+  'cmd.editor.insert-math': '插入数学式',
+  'cmd.editor.insert-math-block': '插入数学块',
+  'menu.label.math': '数学式',
+  'menu.label.mathBlock': '数学块',
+  'menu.kw.math': 'math formula latex tex equation',
 } as const
 
 /** 回调 id 就是 MSG 的键 —— 写错一个 id 会在 `pnpm typecheck` 阶段就红 */

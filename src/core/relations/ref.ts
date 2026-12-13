@@ -26,11 +26,11 @@ import { aliasLeaf, primaryAliasOf } from '../identity/alias.ts'
 import { colorOfByFind, faceOfByFind } from '../identity/faces.ts'
 import { isJournal, journalDate, journalDateLabel } from '../identity/journal.ts'
 import { blockTypeOf, CALLOUT_PROP, codeTextOf, hasList, ICON_PROP, isAutomationBlock, isQueryBlock, LANG_PROP, prop, type Block } from '../model/model.ts'
-import { ASSET_TYPE, CODE_TYPE, isQuoteContainer } from '../model/types.ts'
+import { ASSET_TYPE, CODE_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
 import { isEmbedBlock, resolveEmbed } from '../views/embed.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
 import { tagIdsOf } from '../identity/tags.ts'
-import { isEmptyContent, visitRuns, type Content } from '../model/runs.ts'
+import { isEmptyContent, mathTextOf, visitRuns, type Content } from '../model/runs.ts'
 
 /** 解析结果：**显示名 ＋ 还能不能解析到**（`dangling` 不是错误，是状态） */
 export interface RefView {
@@ -183,6 +183,9 @@ function inlineTextOf(
     text: (v) => parts.push(v),
     link: (r) => parts.push(r.v),
     asset: (r) => parts.push(r.label ?? t('ui.atom.image')),
+    // 数学源是作者写的字：复制/摘要必须带上定界符，否则公式在粘贴/面包屑里静默消失。
+    // 定界符是投影（`display` 决定 `$` 还是 `$$`），不是内容。
+    math: (r) => parts.push(r.display === true ? `$$${r.tex}$$` : `$${r.tex}$`),
     ref: (r) => {
       const view = find && budget > 0 ? resolveRef(find, r, budget - 1) : null
       const name = view?.label ?? refSnapshot(r)
@@ -254,6 +257,14 @@ export function blockSummary(b: Block, find?: FindBlock, budget = 2): string {
    * `Screenshot 2026-11-28 at 10.31.05.png`。
    */
   if (isMachineAssetName(b)) return ''
+  /**
+   * **数学块的脸是源，不是带定界符的展示文本**：`$$…$$` 是 Markdown 的写法，
+   * 不是这一块的名字。正文里还有字（公式＋标签）时仍走摘要——那句话是作者写的脸。
+   */
+  if (isMathBlock(b) && b.content.every((r) => r.t === 'math')) {
+    // 空源返回空串，让 `blockLabel` 落到「未命名数学式」；不要读成 `$$$$`。
+    return mathTextOf(b.content).trim()
+  }
   return summaryText(b.content, find, budget)
 }
 
@@ -391,6 +402,12 @@ export function blockLabel(b: Block, find?: FindBlock, budget = 2): string {
     if (canonicalLang(prop<string>(b, LANG_PROP)) === 'mermaid') return t('ui.code.diagram.name')
     const line = firstCodeLine(b)
     return line !== '' ? line : t('ui.code.untitled')
+  }
+  if (isMathBlock(b)) {
+    // 公式的脸就是源本身：没有标题行，也没有第二个可读投影。
+    // 渲染后的公式给眼睛，TeX 源给面包屑/引用 chip/搜索——两者不是竞品。
+    const tex = mathTextOf(b.content).trim()
+    return tex !== '' ? tex : t('ui.math.untitled')
   }
   if (blockTypeOf(b) === ASSET_TYPE) return t('ui.asset.unnamed')
   if (isQueryBlock(b)) return t('ui.query.untitled')

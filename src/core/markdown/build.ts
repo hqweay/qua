@@ -10,9 +10,9 @@
  */
 import { blockLabel, refTokensIn } from '../relations/ref.ts'
 import { externalUrlSpans } from '../relations/link.ts'
-import { CODE_TYPE, DIVIDER_TYPE, QUOTE_TYPE, setBlockType } from '../model/types.ts'
+import { CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, QUOTE_TYPE, setBlockType } from '../model/types.ts'
 import { normalizeStoredLang } from '../infra/code-lang.ts'
-import { normalizeRuns, textRuns, type Marks, type Run } from '../model/runs.ts'
+import { mathRunOf, normalizeRuns, textRuns, type Marks, type Run } from '../model/runs.ts'
 import {
   CODE_TEXT_PROP,
   DEFAULT_BLOCK_TYPE,
@@ -94,6 +94,7 @@ function runsOf(inline: readonly ParsedInline[], deps: ParsedBuildDeps): Run[] {
   for (const it of inline) {
     if (it.t === 'text') out.push(...(it.marks?.code ? textRuns(it.v, it.marks) : runsWithRefs(it.v, it.marks, deps)))
     else if (it.t === 'link') out.push(linkRunOf(it.url, it.v, it.marks, it.title))
+    else if (it.t === 'math') out.push(mathRunOf(it.tex, false))
     else {
       const found = deps.find(it.id)
       if (found && !isDeleted(found)) {
@@ -141,6 +142,13 @@ function blockOf(node: ParsedBlock, deps: ParsedBuildDeps, opts?: ParsedBuildOpt
     const lang = normalizeStoredLang(node.lang)
     b.props = { ...(b.props ?? {}), [CODE_TEXT_PROP]: node.code ?? '' }
     if (lang) b.props[LANG_PROP] = lang
+    b.children = node.children.map((c) => blockOf(c, deps, opts))
+    return b
+  }
+  if (node.kind === 'math') {
+    // 行就是公式：源住 content 的 MathRun，类型只声明骨架。
+    const b = mkBlock([mathRunOf(node.math ?? '', true)])
+    setBlockType(b, MATH_TYPE)
     b.children = node.children.map((c) => blockOf(c, deps, opts))
     return b
   }

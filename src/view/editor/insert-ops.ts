@@ -30,6 +30,7 @@ import {
   setBlockStyle,
   styleOf,
   setBlockType,
+  MATH_TYPE,
   isEmbedBlock,
   typeDeclOf,
   writeBlockContent,
@@ -51,6 +52,7 @@ import {
 } from '../../core/index.ts'
 import {
   insertRunAt,
+  mathRunOf,
   plainLen,
   plainText,
   removeRunById,
@@ -214,6 +216,47 @@ export class InsertOps {
         b.props = { ...(b.props ?? {}), [CODE_TEXT_PROP]: initialCode }
       }
     })
+  }
+
+  /**
+   * 插入一个**数学块**（行就是公式）：空行原地变身，有内容在下面新建。
+   *
+   * 与代码块同一条落点纪律，差别只在身体**不是** `_code`：TeX 源是 content 里的
+   * 一枚 `MathRun`，块类型只声明「这一行是公式」。新块带一个空源，随后由调用方
+   * 打开源编辑器；空源不是「没有公式」——它是「还没写」，与空代码块同一条。
+   *
+   * `insertTypedAfter` 会在新块后面留一个空块当光标位（数学块的行只读，不能直接
+   * 落光标）；那个空块是用户下一句话的落点，不是第二份数学。
+   */
+  insertMathBlockAfter(id: string, tex = ''): string | null {
+    return this.insertTypedAfter(id, MATH_TYPE, (b) => {
+      writeBlockContent(b, [mathRunOf(tex, true)])
+    })
+  }
+
+  /**
+   * 在给定落点插一枚**行内数学式**（`$...$`）。落点显式给，理由同 `insertAssetAt`：
+   * 异步/跨入口的动作不能按「此刻光标」猜，先捕获，再插。
+   *
+   * @returns 新 run 的 id；块不在了或偏移越界 ⇒ `null`（一个字节都不写）
+   */
+  insertMathAt(blockId: string, offset: number, tex = ''): string | null {
+    const loc = this.locOf(blockId)
+    if (!loc) return null
+    const len = plainLen(loc.block.content)
+    if (offset < 0 || offset > len) return null
+    this.ed.beginUndoEntry()
+    const run = mathRunOf(tex, false)
+    const next = insertRunAt(loc.block.content, offset, run)
+    this.ed.commitContent(blockId, next, 'other', offset + 1)
+    return run.id
+  }
+
+  /** 在当前光标处插一枚行内数学式（入口应先捕获落点；这是便捷版）。 */
+  insertMathAtCaret(tex = ''): string | null {
+    const id = this.ed.sel?.aBlock ?? this.ed.rows()[0]?.block.id
+    if (!id) return null
+    return this.insertMathAt(id, this.ed.sel?.aOff ?? 0, tex)
   }
 
   /**

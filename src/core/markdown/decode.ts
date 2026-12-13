@@ -12,6 +12,7 @@
  * 而不在适配器里处理，会当场抛错，而不是从树里静默消失。
  */
 import MarkdownIt, { type Token } from 'markdown-it'
+import { tex } from '@mdit/plugin-tex'
 import type {
   Blockquote,
   Break,
@@ -34,16 +35,25 @@ import type {
   ThematicBreak,
 } from 'mdast'
 
+/** 行内数学式：`$...$`（源是内容，渲染是投影） */
+export interface MathInline { type: 'math'; value: string }
+/** 块级数学：`$$...$$` */
+export interface MathBlock { type: 'mathBlock'; value: string }
 /** 行内节点子集（适配器可能产出的全部） */
 export type MdInline = Text | Emphasis | Strong | Delete | InlineCode | Link | Image | Html | Break
 /** 块级节点子集（适配器可能产出的全部） */
 export type MdBlock = Heading | Paragraph | List | Blockquote | ThematicBreak | Code | Html | Table
+/** 解析器实际产出的超集：mdast 子集 ＋ 数学节点（mdast 本身不认识数学） */
+export type DecodedInline = MdInline | MathInline
+export type DecodedBlock = MdBlock | MathBlock
 export interface MdRoot {
   type: 'root'
-  children: MdBlock[]
+  children: DecodedBlock[]
 }
 
 const MD = new MarkdownIt({ html: true, linkify: false, typographer: false })
+/** `$…$` / `$$…$$`：只做**分词**，渲染归 `view/math.ts` 的端口；这里不产 HTML。 */
+MD.use(tex, { delimiters: 'dollars', render: (content) => content })
 
 /**
  * 脚注定义 `[^x]: …` 在 CommonMark 里是**链接引用定义**，会被解析器整行吃掉。
@@ -97,9 +107,9 @@ export function decodeMarkdown(source: string): MdRoot {
  * 层级由 token 的 `nesting` 表达，递归结构就是它的形状：不需要类型断言去猜
  * 「这个栈顶的 children 装的是什么」。
  */
-function readBlocks(tokens: Token[], start: number): Read<MdBlock> {
+function readBlocks(tokens: Token[], start: number): Read<DecodedBlock> {
   let i = start
-  const nodes: MdBlock[] = []
+  const nodes: DecodedBlock[] = []
   while (i < tokens.length) {
     const token = tokens[i]!
     if (token.nesting === -1) break
@@ -114,7 +124,7 @@ function readBlocks(tokens: Token[], start: number): Read<MdBlock> {
   return { nodes, next: i }
 }
 
-function readBlock(tokens: Token[], i: number): { node: MdBlock; next: number } {
+function readBlock(tokens: Token[], i: number): { node: DecodedBlock; next: number } {
   const token = tokens[i]!
   switch (token.type) {
     case 'heading_open': {
@@ -123,7 +133,7 @@ function readBlock(tokens: Token[], i: number): { node: MdBlock; next: number } 
       const node: Heading = {
         type: 'heading',
         depth: headingDepth(depth),
-        children: inline?.type === 'inline' ? readInline(inline.children ?? [], 0).nodes : [],
+        children: (inline?.type === 'inline' ? readInline(inline.children ?? [], 0).nodes : []) as Paragraph['children'],
       }
       return { node, next: i + 3 }
     }
@@ -131,7 +141,7 @@ function readBlock(tokens: Token[], i: number): { node: MdBlock; next: number } 
       const inline = tokens[i + 1]
       const node: Paragraph = {
         type: 'paragraph',
-        children: inline?.type === 'inline' ? readInline(inline.children ?? [], 0).nodes : [],
+        children: (inline?.type === 'inline' ? readInline(inline.children ?? [], 0).nodes : []) as Paragraph['children'],
       }
       return { node, next: i + 3 }
     }
@@ -140,13 +150,15 @@ function readBlock(tokens: Token[], i: number): { node: MdBlock; next: number } 
       return readList(tokens, i)
     case 'blockquote_open': {
       const inner = readBlocks(tokens, i + 1)
-      const node: Blockquote = { type: 'blockquote', children: inner.nodes }
+      const node: Blockquote = { type: 'blockquote', children: inner.nodes as Blockquote['children'] }
       return { node, next: inner.next + 1 }
     }
     case 'table_open': {
       const table = readTable(tokens, i)
       return { node: table.node, next: table.next }
     }
+    case 'math_block':
+      return { node: { type: 'mathBlock', value: token.content.trim() }, next: i + 1 }
     case 'fence': {
       // info string 的第一段是语言；后面的参数（`ruby startline=3`）不是模型里的一格
       const lang = token.info.trim().split(/\s+/)[0] ?? ''
@@ -181,7 +193,7 @@ function readList(tokens: Token[], start: number): { node: List; next: number } 
     const token = tokens[i]!
     if (token.type === 'list_item_open') {
       const inner = readBlocks(tokens, i + 1)
-      children.push({ type: 'listItem', spread: false, children: inner.nodes })
+      children.push({ type: 'listItem', spread: false, children: inner.nodes as ListItem['children'] })
       i = inner.next + 1
       continue
     }
@@ -214,7 +226,7 @@ function readTable(tokens: Token[], start: number): { node: Table; next: number 
           const inline = tokens[i + 1]
           cells.push({
             type: 'tableCell',
-            children: inline?.type === 'inline' ? readInline(inline.children ?? [], 0).nodes : [],
+            children: (inline?.type === 'inline' ? readInline(inline.children ?? [], 0).nodes : []) as Paragraph['children'],
           })
           i += 3
           continue
@@ -232,9 +244,9 @@ function readTable(tokens: Token[], start: number): { node: Table; next: number 
 }
 
 /** 读到闭合 token 为止（闭合 token 不消费） */
-function readInline(tokens: Token[], start: number): Read<MdInline> {
+function readInline(tokens: Token[], start: number): Read<DecodedInline> {
   let i = start
-  const nodes: MdInline[] = []
+  const nodes: DecodedInline[] = []
   while (i < tokens.length) {
     const token = tokens[i]!
     if (token.nesting === -1) break
@@ -259,6 +271,10 @@ function readInline(tokens: Token[], start: number): Read<MdInline> {
         nodes.push({ type: 'image', url: attr(token, 'src') ?? '', title: attr(token, 'title'), alt: token.content })
         i++
         continue
+      case 'math_inline':
+        nodes.push({ type: 'math', value: token.content })
+        i++
+        continue
       case 'html_inline':
         nodes.push({ type: 'html', value: token.content })
         i++
@@ -267,7 +283,7 @@ function readInline(tokens: Token[], start: number): Read<MdInline> {
       case 'strong_open':
       case 's_open': {
         const inner = readInline(tokens, i + 1)
-        const children = inner.nodes
+        const children = inner.nodes as Emphasis['children']
         if (token.type === 'em_open') nodes.push({ type: 'emphasis', children })
         else if (token.type === 'strong_open') nodes.push({ type: 'strong', children })
         else nodes.push({ type: 'delete', children })
@@ -280,7 +296,7 @@ function readInline(tokens: Token[], start: number): Read<MdInline> {
           type: 'link',
           url: attr(token, 'href') ?? '',
           title: attr(token, 'title'),
-          children: inner.nodes,
+          children: inner.nodes as Link['children'],
         }
         nodes.push(node)
         i = inner.next + 1

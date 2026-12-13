@@ -202,11 +202,30 @@ export interface AssetRun {
   label?: string
 }
 
+/**
+ * 数学式 run：TeX 源就是内容，渲染只是投影。
+ *
+ * `display` 是**布局**，不是第二种数学：行内 `$x$` 与块级 `$$x$$` 是同一枚 run
+ * 的两种排法。数学块（`core/math`）要求 content 恰好是一枚 `display:true` 的
+ * MathRun——类型只声明骨架，源仍住 run 里，复制、搜索、撤销都只有一份。
+ *
+ * ⚠️ 与 AssetRun 同一条：数学式不携带 marks。公式内部是 TeX 的作用域，
+ *    正文的粗体/颜色没有对应物；把 marks 挂上去只会在渲染时被静默丢掉。
+ */
+export interface MathRun {
+  id: string
+  t: 'math'
+  /** TeX 源（不含定界符；定界符是投影，不是内容） */
+  tex: string
+  /** 块级排法；缺省＝行内 */
+  display?: true
+}
+
 /** 一个 run。判别键 `t` 开放扩展（插件自定义种类从这型往外长）。 */
-export type Run = TextRun | RefRun | LinkRun | AssetRun
+export type Run = TextRun | RefRun | LinkRun | AssetRun | MathRun
 
 /** 带身份的 run（原子节点：编辑器按不可分元素对待）。 */
-export type RunWithId = RefRun | LinkRun | AssetRun
+export type RunWithId = RefRun | LinkRun | AssetRun | MathRun
 
 /** 一块的行内内容。空块 ＝ `[]`。 */
 export type Content = readonly Run[]
@@ -237,12 +256,32 @@ export interface Anno {
 /* ------------------------------------------------------------- 投影 */
 
 /**
- * `plainText`＝text run 的 `v` 依序 join。ref/link/asset **不进投影**——
- * 它们不是文本流的一部分（搜索/导出/引文都按这个口径，永不各说一套）。
+ * `plainText`＝text run 的 `v` 依序 join。ref/link/asset/math **不进投影**——
+ * 它们不是文本流的一部分。
+ *
+ * ⚠️ **math 是例外中的例外**：它的源是作者写的字，但它的长度不等于 1 格，
+ *    塞进 `plainText` 会让 `plainText.length !== plainLen`（引文/选区偏移全坏）。
+ *    所以它只在**呈现/复制/搜索**投影里出现（`summaryText`／`copyTextOf`／
+ *    `authoredTextOf`），不在这里。别把「不在这里」误读成「不是内容」。
  */
 export function plainText(content: Content): string {
   let out = ''
   for (const r of content) if (r.t === 'text') out += r.v
+  return out
+}
+
+/**
+ * **数学源投影**：这一行里所有 `MathRun` 的 TeX 源（`\n` 连接）。
+ *
+ * 给「这块里有没有这段公式」的读者用（搜索、`{text}`、块脸兜底）。它不是
+ * `plainText` 的一部分——那个是坐标投影，见上；这是内容投影。
+ */
+export function mathTextOf(content: Content): string {
+  let out = ''
+  for (const r of content) {
+    if (r.t !== 'math' || r.tex === '') continue
+    out = out === '' ? r.tex : `${out}\n${r.tex}`
+  }
   return out
 }
 
@@ -262,6 +301,7 @@ export interface RunVisitor {
   ref?: (r: RefRun) => void
   link?: (r: LinkRun) => void
   asset?: (r: AssetRun) => void
+  math?: (r: MathRun) => void
 }
 
 export function visitRuns(content: Content, visitor: RunVisitor): void {
@@ -278,6 +318,9 @@ export function visitRuns(content: Content, visitor: RunVisitor): void {
         break
       case 'asset':
         visitor.asset?.(r)
+        break
+      case 'math':
+        visitor.math?.(r)
         break
       default: {
         // 漏补一种 run 时**编译报错**，而不是静默跳过它。
@@ -396,6 +439,11 @@ export function normalizeRuns(content: Content): Run[] {
       out.push(link)
       continue
     }
+    if (r.t === 'math') {
+      // 与资产同一条红线：数学式没有正文格式；写入时剥掉，不靠调用方自觉。
+      out.push(withoutMarks(r))
+      continue
+    }
     const marks = normMarks(r.marks)
     out.push(marks === undefined ? withoutMarks(r) : ({ ...r, marks } as RunWithId))
   }
@@ -422,6 +470,11 @@ export function singleLineOf(text: string): string {
 export function textRuns(v: string, marks?: Marks): Run[] {
   const m = normMarks(marks)
   return v === '' ? [] : m ? [{ t: 'text', v, marks: m }] : [{ t: 'text', v }]
+}
+
+/** 一枚数学式 run（新块/插入命令的唯一构造点；`display` 只表示布局）。 */
+export function mathRunOf(tex: string, display = false): MathRun {
+  return { id: uuidv7Hex(), t: 'math', tex, ...(display ? { display: true as const } : {}) }
 }
 
 /* ------------------------------------------------------- run 定位 */
@@ -591,7 +644,7 @@ export function isCovered(content: Content, patch: MarkPatch, start: number, end
     if (cell >= start && cell + 1 <= end) {
       sawRange = true
       // 资产拿不了格式：区间里有它就永远「未全覆盖」⇒ toggle 走加的一支（它自己仍不动）
-      if (r.t === 'asset' || r.marks?.[k] !== v) coveredAll = false
+      if (r.t === 'asset' || r.t === 'math' || r.marks?.[k] !== v) coveredAll = false
     }
     acc = cell + 1
   }
@@ -628,7 +681,7 @@ export function toggleMark(content: Content, patch: MarkPatch, start: number, en
       continue
     }
     const cell = acc
-    if (cell >= start && cell + 1 <= end && r.t !== 'asset') {
+    if (cell >= start && cell + 1 <= end && r.t !== 'asset' && r.t !== 'math') {
       out.push({ ...r, marks: flipMarks(r.marks, k, v, removing) } as RunWithId)
     } else {
       out.push(r)
@@ -697,7 +750,7 @@ export function marksInRange(content: Content, start: number, end: number): stri
     }
     const cell = acc
     // 资产没有格式可报；写在这里只是让类型收窄，语义等价（它永远没有 marks）
-    if (cell >= start && cell + 1 <= end && r.t !== 'asset') add(r.marks)
+    if (cell >= start && cell + 1 <= end && r.t !== 'asset' && r.t !== 'math') add(r.marks)
     acc = cell + 1
   }
   return [...out].sort()
@@ -849,6 +902,14 @@ export function isRun(x: unknown): x is Run {
       if (r.w !== undefined || r.h !== undefined) return false
       return typeof r.id === 'string' && typeof r.asset === 'string' && (r.label === undefined || typeof r.label === 'string')
     }
+    case 'math':
+      // 数学式也没有 marks：格式属于 TeX 作用域；`display` 只有 true/缺席两态。
+      return (
+        r.marks === undefined &&
+        typeof r.id === 'string' &&
+        typeof r.tex === 'string' &&
+        (r.display === undefined || r.display === true)
+      )
     default:
       return false
   }

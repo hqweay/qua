@@ -96,6 +96,20 @@ export const CODE_TYPE = 'core/code'
 export const ASSET_TYPE = 'core/asset'
 
 /**
+ * **数学块**的类型 id：这一行就是一条公式（TeX 源住 content 的 `MathRun`）。
+ *
+ * 它不是「第二套数学」：行内 `$x$` 与块级 `$$x$$` 是同一枚 run 的两种布局。
+ * 类型只声明骨架——行是公式（可以带一个同行标签）、子块是注释；
+ * 源仍在 run 里，复制/搜索/撤销只有一份。
+ */
+export const MATH_TYPE = 'core/math'
+
+/** 这一块是不是数学块（只认骨架；是不是数学内容由 content 的 run 决定） */
+export function isMathBlock(b: Block): boolean {
+  return blockTypeOf(b) === MATH_TYPE
+}
+
+/**
  * 类型声明表。
  *
  * `outline` 是默认类型（没有 `_type` 的块都是它），所以它必须有一条声明 ——
@@ -122,6 +136,15 @@ export const TYPE_DECLS: Record<string, TypeDecl> = {
    * 说明是一行，长文该另起子块，不要在同一条说明里换行。
    */
   [ASSET_TYPE]: { id: ASSET_TYPE, children: 'content', text: 'editable' },
+  /**
+   * **数学块**：行就是公式（公式住 content 的 MathRun），子块是注释/推导。
+   *
+   * 为什么 `text: 'editable'` 而不是 `readonly`：**可写的是这一行的内容，不是公式源**。
+   * 公式源只有原子编辑器那一条路；行本身仍可承载一个同行的标签/说明（「行就是公式」
+   * 不禁止公式前后有字）。`readonly` 会让事务层拒绝数学 run 的源改写（`canCarryContent`
+   * 的主语是 content），于是浮层保存静默失败——这是实测过的形状，不是理论风险。
+   */
+  [MATH_TYPE]: { id: MATH_TYPE, children: 'content', text: 'editable' },
 }
 
 /**

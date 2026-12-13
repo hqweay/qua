@@ -5683,3 +5683,57 @@ button.blk-auto-chip {
   user-select: none;
   -webkit-user-select: none;
 }
+
+/* ---------------------------------------------------------------- 数学式（行内/块级同一枚 run） */
+/*
+ * 数学式不是引用/标签那种「token」：它没有底色、没有胶囊、没有 emoji 脸。
+ * 形状由**内容本身**（KaTeX 的排版）承担；hover 只给一格淡底，表示「这一格可点开源」。
+ * 刻意覆盖 `.atom` 的 accent-soft 胶囊：公式外面套一圈底会读成「一页引用」，
+ * 而它要读成「这段话里的一个公式」。
+ */
+.atom-math {
+  background: transparent;
+  color: inherit;
+  padding: 0 1px;
+  margin: 0 1px;
+  border-radius: var(--ui-radius-sm);
+  font-size: 1em;
+  line-height: inherit;
+  white-space: normal;
+  vertical-align: baseline;
+}
+.atom-math:hover {
+  background: var(--ui-bg-hover);
+  filter: none;
+}
+.atom-math .katex {
+  font-size: 1.08em;
+}
+.atom-math-render {
+  display: inline-flex;
+  align-items: baseline;
+  max-width: 100%;
+}
+/*
+ * 块级公式：同一枚 run 的 display 布局。公式可以宽于正文列（矩阵/长等式），
+ * 横向滚动留给它自己——不要裁掉，也不要撑破 .tx。
+ */
+.atom-math-display {
+  display: block;
+  width: 100%;
+  padding: 2px 0;
+  margin: 0;
+}
+.atom-math-display .atom-math-render {
+  display: block;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.atom-math-display .katex {
+  font-size: 1.16em;
+}
+.atom-math-empty {
+  color: var(--ui-text-tertiary);
+  font-size: 0.95em;
+  user-select: none;
+}

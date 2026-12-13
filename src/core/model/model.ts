@@ -4,7 +4,7 @@
  */
 
 import { uuidv7Hex } from './ids.ts'
-import { isHexColor, normalizeRuns, plainText, textRuns, type Anno, type Run } from './runs.ts'
+import { isHexColor, mathTextOf, normalizeRuns, plainText, textRuns, type Anno, type Run } from './runs.ts'
 import { mapAnnos } from './annos.ts'
 
 /**
@@ -82,7 +82,7 @@ export function codeTextOf(b: Block): string {
  * ⚠️ 派生的身体文本（查询结果）不在其中：那不是用户写的字。
  */
 export function authoredTextOf(b: Block): string {
-  return [plainText(b.content), codeTextOf(b)].filter((x) => x !== '').join('\n')
+  return [plainText(b.content), mathTextOf(b.content), codeTextOf(b)].filter((x) => x !== '').join('\n')
 }
 
 /**

@@ -601,6 +601,32 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   },
 
   /**
+   * **插入行内数学式**：先插一枚空源 run，再打开源编辑器。
+   *
+   * 空源不是「没有公式」，是「还没写」——与空代码块同一条；源编辑器是唯一入口，
+   * 建出来就把焦点放进去，用户不用再找一次「哪里能写」。
+   */
+  'core.editor/insert-math': (a, app) => {
+    const runId = app.ed.insert.insertMathAtCaret(S(a.tex, ''))
+    if (!runId) return false
+    app.openMathEditor(runId)
+    return true
+  },
+
+  /**
+   * **插入数学块**：空行原地变身、有内容在下面新建（与代码/图片块同一条落点）。
+   * 新块的行只读，光标落在它下面那个空块；源编辑器由门面接着打开。
+   */
+  'core.editor/insert-math-block': (a, app) => {
+    const id = targetBlock(a, app)
+    if (!id) return false
+    const created = app.ed.insert.insertMathBlockAfter(id, S(a.tex, ''))
+    if (!created) return false
+    app.openMathEditor(created)
+    return true
+  },
+
+  /**
    * 外链：给 `url` ⇒ 直接插（机器接口与验收走这一条）；不给 ⇒ 开输入框（人走的入口）。
    *
    * ⚠️ 协议白名单在这里**先判一次**：插入与打开是外链仅有的两个出口，
@@ -647,6 +673,9 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     const text = a.text === undefined ? hit.run.v : S(a.text)
     return app.ed.setRunLink(id, { url: chk.url, text })
   },
+
+  /** 数学式的 TeX 源：一条命令、一笔事务、一次撤销（浮层是唯一入口） */
+  'core.editor/set-math': (a, app) => app.ed.setRunMath(S(a.atomId), S(a.tex)),
 
   /** 行内原子 → 纯文本：字留在原处，取消的是它作为一个对象的身份 */
   'core.editor/atom-to-text': (a, app) => app.ed.runToText(S(a.atomId)),

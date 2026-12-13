@@ -256,6 +256,9 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-image', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 30, layer: 'core', icon: 'lucide:image' },
   /* 图片块：图独占一块（与上一行的行内图片是两种露面，落点不同） */
   { command: 'core.editor/insert-image-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 31, layer: 'core', icon: 'lucide:image' },
+  /* 数学：行内数学式与数学块是同一枚 run 的两种布局，入口分两行（与图片同构） */
+  { command: 'core.editor/insert-math', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 32, layer: 'core', icon: 'lucide:variable' },
+  { command: 'core.editor/insert-math-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 33, layer: 'core', icon: 'lucide:sigma' },
   { command: 'core.editor/insert-link', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 40, layer: 'core', icon: 'lucide:link' },
   { command: 'core.editor/paste-markdown', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 50, layer: 'core', keywords: ['markdown', 'paste', t('menu.kw.richtext')], icon: 'lucide:clipboard-type' },
   /* 新建块（子菜单）：位置与特殊种类。前四条是「在这一行旁边造一块」的四种落点 */
@@ -443,6 +446,8 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 18, layer: 'core', label: t('menu.label.codeBlock'), args: { type: 'code' }, keywords: ['code', 'snippet'], icon: 'lucide:code' },
   // 图表：代码块的一种语言（读态渲染成图，写态还是源码）；插入带最小模板，落块即进写态
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19, layer: 'core', label: t('ui.code.diagram.name'), args: { type: 'code', lang: 'mermaid', text: MERMAID_TEMPLATE }, keywords: ['mermaid', 'diagram', 'chart', 'graph', t('menu.kw.mermaid')], icon: 'lucide:workflow' },
+  // 数学块：行就是公式（不是「代码块的一种语言」——它有独立骨架与源编辑器）
+  { command: 'core.editor/insert-math-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 18.5, layer: 'core', label: t('menu.label.mathBlock'), keywords: ['math', 'latex', 'tex', 'equation', t('menu.kw.math')], icon: 'lucide:sigma' },
   // 分割线：没有正文的块，插完光标要落到它下面那一行（见 insertDividerAfter）
   { command: 'core.editor/insert-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 20, layer: 'core', label: t('menu.label.divider'), args: { type: 'divider' }, keywords: ['divider', 'hr', 'line', t('menu.kw.divider')], icon: 'lucide:minus' },
   // 行样式三行：**变换当前行**（不是在下方插一块）——段落/编号/标题是 ↵ 给不出的读法，
@@ -465,6 +470,8 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-date-ref', kind: 'slash', when: 'editorTextFocus', group: 'slash/2-inline', order: 15, layer: 'core', label: t('menu.label.dateRef'), keywords: ['date', 'day', 'journal', t('menu.kw.date')], icon: 'lucide:calendar' },
   // 斜杠菜单的「图片」是**真入口**（选文件）；不带 preset 才走 `App.pickImage()`
   { command: 'core.editor/insert-image', kind: 'slash', when: 'editorTextFocus', group: 'slash/2-inline', order: 20, layer: 'core', label: t('menu.label.image'), keywords: ['image', 'asset', t('menu.kw.image')], icon: 'lucide:image' },
+  // 行内数学式：插在光标处，建出来就打开源编辑器
+  { command: 'core.editor/insert-math', kind: 'slash', when: 'editorTextFocus', group: 'slash/2-inline', order: 21, layer: 'core', label: t('menu.label.math'), keywords: ['math', 'latex', 'tex', 'equation', t('menu.kw.math')], icon: 'lucide:variable' },
   // 图片**块**（图独占一块）：与上一行是两种露面——这一条把图变成一块，不放进句子里。
   // 归「结构」轴：它答的是「这一行变成什么」（与代码块/引文同一组），不是「往行里放什么」。
   { command: 'core.editor/insert-image-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19, layer: 'core', label: t('menu.label.imageBlock'), keywords: ['image', 'block', 'asset', t('menu.kw.image')], icon: 'lucide:image-plus' },

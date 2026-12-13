@@ -821,7 +821,9 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
             ? resolveRef((id) => mainEd.store.find(id), run)
             : run.t === 'asset'
               ? { label: run.label ?? run.asset.slice(0, 8), state: assetViewOf(run.asset).state }
-              : { label: run.v, state: 'resolved' as const }
+              : run.t === 'math'
+                ? { label: run.tex, state: 'resolved' as const }
+                : { label: run.v, state: 'resolved' as const }
         return {
           id: run.id,
           kind: run.t === 'ref' ? (run.flavor === '#' ? 'tag' : 'page') : run.t,

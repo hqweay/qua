@@ -46669,6 +46669,62 @@ await check('T492 标签引用：剪贴板载荷挂到目标块，重复粘贴�
   return `标签挂到两块；重复粘贴跳过（${r.once.length} → ${r.twice.length}）`
 })
 
+
+await check('T493 数学式：行内与数学块都渲染 KaTeX/MathML；点开源编辑器、应用后模型更新', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const ids = {
+    block: 'aa100000000000000000000000000493',
+    inline: 'aa100000000000000000000000000494',
+    blockRun: 'aa200000000000000000000000000493',
+    inlineRun: 'aa200000000000000000000000000494',
+  }
+  const rootId = await page.evaluate((ids) => {
+    const q = window.__qua
+    const ed = q.__editor
+    const flat = []
+    const walk = (bs) => { for (const b of bs) { flat.push(b); walk(b.children ?? []) } }
+    walk(ed.store.blocks)
+    const root = flat.find((b) => b.props?._lists?.includes?.('page')) ?? flat.find((b) => !b.props?._date)
+    if (!root) return ''
+    q.forceForest(() => {
+      root.children = [
+        { id: ids.block, content: [{ id: ids.blockRun, t: 'math', tex: 'e^{i\\pi}+1=0', display: true }], children: [], created: 1, modified: 1, props: { _type: 'core/math' } },
+        { id: ids.inline, content: [{ t: 'text', v: '质能 ' }, { id: ids.inlineRun, t: 'math', tex: 'E=mc^2' }, { t: 'text', v: ' 结束' }], children: [], created: 1, modified: 1 },
+      ]
+    })
+    q.invoke('core.block/focus-block', { blockId: root.id })
+    return root.id
+  }, ids)
+  assert(rootId !== '', '前置失败：没有可装载的页')
+  await page.waitForFunction((id) => window.__qua.__editor.doc.focusRootId === id, rootId, { timeout: 10000 })
+  await page.waitForSelector(`.blk[data-block-id="${ids.block}"] .atom-math`, { timeout: 10000 })
+  const dom = await page.evaluate((ids) => {
+    const block = document.querySelector(`.blk[data-block-id="${ids.block}"]`)
+    const inline = document.querySelector(`.blk[data-block-id="${ids.inline}"]`)
+    return {
+      mathRow: block?.dataset.math,
+      display: Boolean(block?.querySelector('.atom-math-display')),
+      katex: Boolean(block?.querySelector('.katex')),
+      mathml: Boolean(block?.querySelector('math')),
+      inlineKatex: Boolean(inline?.querySelector('.atom-math .katex')),
+      inlineText: inline?.querySelector('.tx')?.textContent ?? '',
+    }
+  }, ids)
+  assert(dom.mathRow === '1', `数学块行没打标：${JSON.stringify(dom)}`)
+  assert(dom.display && dom.katex && dom.mathml, `数学块没渲染成 display KaTeX/MathML：${JSON.stringify(dom)}`)
+  assert(dom.inlineKatex, `行内数学式没渲染：${JSON.stringify(dom)}`)
+  assert(dom.inlineText.includes('质能') && dom.inlineText.includes('结束'), `行内数学式吃掉了正文：${dom.inlineText}`)
+  await page.click(`.blk[data-block-id="${ids.block}"] .atom-math`)
+  await page.waitForSelector('.popover .math-source', { timeout: 5000 })
+  await page.fill('.popover .math-source', '\\frac{1}{2}')
+  await page.keyboard.press(kbd('mod+Enter'))
+  await page.waitForSelector('.popover .math-source', { state: 'detached', timeout: 5000 })
+  const tex = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content?.[0]?.tex ?? '', ids.block)
+  assert(tex === '\\frac{1}{2}', `应用后模型没更新：${JSON.stringify(tex)}`)
+  await ctx.close()
+  return '行内/块级渲染、源编辑器、应用写回'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

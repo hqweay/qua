@@ -98,6 +98,8 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
     setAnchor: (runId, text) => void deps.getRegistry().invoke('core.editor/set-anchor', { atomId: runId, text }, 'popover'),
     /** 外链的显示文字与地址一起写（一条命令、一条事务、一次撤销） */
     setLink: (runId, text, url) => void deps.getRegistry().invoke('core.editor/set-link', { atomId: runId, text, url }, 'popover'),
+    /** 数学式的 TeX 源（同一份写入纪律：命令、事务、撤销） */
+    setMath: (runId, tex) => void deps.getRegistry().invoke('core.editor/set-math', { atomId: runId, tex }, 'popover'),
     /**
      * **打开外链**：与点正文里那一枚走**同一条命令**（`core.link/open`）。
      * 两处入口不会分叉成「一个能开、一个不能开」。
@@ -152,7 +154,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
   const showAtomPopover = (
     a: RunWithId,
     anchor: DOMRect | null | (() => DOMRect | null),
-    opts?: { focus?: 'anchor' | 'link'; trigger?: { el?: HTMLElement; key?: string } },
+    opts?: { focus?: 'anchor' | 'link' | 'math'; trigger?: { el?: HTMLElement; key?: string } },
   ): void => panelPopover(panelDeps, a, anchor, deps.objFieldDeps(), opts)
 
   /**
@@ -162,6 +164,25 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
    * 而「删这一枚」需要 run id 与它所在块的模型对象；查不到就说明它已经被删了。
    */
   const findRunOrNull = (runId: string): RunWithId | null => deps.getEd().findRun(runId)?.run ?? null
+
+  /**
+   * **打开数学式源编辑器**：命令面（插入后立即写源）与原子点击共用。
+   *
+   * `id` 两种主语：行内数学式的 **run id**，或数学块的 **block id**（块的行只有一枚
+   * 数学 run；它是那一行唯一的内容）。找不到就返回 false，不弹空浮层。
+   */
+  const openMathEditor = (id: string): boolean => {
+    const hit = deps.getEd().findRun(id)
+    const block = hit ? null : (findInForest(deps.getWs().blocks, id) ?? deps.getEd().store.find(id))
+    const run = hit?.run.t === 'math' ? hit.run : block?.content.find((r) => r.t === 'math')
+    if (!run || run.t !== 'math') return false
+    const el = document.querySelector<HTMLElement>(`[data-atom-id="${run.id}"]`)
+    showAtomPopover(run, el ? anchorOf(el) : null, {
+      focus: 'math',
+      ...(el ? { trigger: { el, key: run.id } } : { trigger: { key: run.id } }),
+    })
+    return true
+  }
 
   /**
    * **资产详情浮层**（`⌥` 点击 / 缺失与不可用时的默认动作）。
@@ -213,6 +234,22 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       showAtomPopover(findRunOrNull(atom.runId) ?? ({ id: atom.runId, t: 'ref' } as RunWithId), anchorOf(el), {
         trigger: { el, key: atom.runId },
       })
+      return
+    }
+    if (atom.kind === 'math') {
+      /**
+       * 数学式没有「目标」：左键就是**编辑这一枚源**（与图片的左键看大图同一条
+       * 「默认动作」分工）。⌥ 仍走详情——浮层里的诊断/删除入口在那边。
+       */
+      const run = findRunOrNull(atom.runId)
+      if (run?.t === 'math') {
+        showAtomPopover(run, anchorOf(el), {
+          ...(mods.altKey ? {} : { focus: 'math' as const }),
+          trigger: { el, key: run.id },
+        })
+      } else {
+        deps.toast(t('ui.math.runGone'), 'warn')
+      }
       return
     }
     if (atom.kind !== 'asset' || !atom.hash) {
@@ -688,6 +725,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
   return {
     showAtomPopover,
     findRunOrNull,
+    openMathEditor,
     showAssetDetails,
     openLightbox,
     handleAtomClick,

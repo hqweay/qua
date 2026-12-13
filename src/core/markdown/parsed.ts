@@ -11,11 +11,12 @@ export type ParsedInline =
   | { t: 'text'; v: string; marks?: Marks }
   | { t: 'link'; url: string; v: string; title?: string; marks?: Marks }
   | { t: 'ref'; id: string }
+  | { t: 'math'; tex: string }
 
 export interface ParsedBlock {
   inline: ParsedInline[]
   /** `quote` 与 `divider` 落到类型；`fence` 在编辑器面才决定怎么落 */
-  kind?: 'quote' | 'divider' | 'fence'
+  kind?: 'quote' | 'divider' | 'fence' | 'math'
   /** 行样式（正文块才有意义）；缺省由构造侧按 `ul` 落 */
   style?: BlockStyle
   /** 有序列表起始数（只有一组 ol 的第一项有） */
@@ -23,6 +24,8 @@ export interface ParsedBlock {
   /** 围栏内的代码（不含围栏行）——有编辑面时直接落成代码块 */
   code?: string
   lang?: string
+  /** 数学块的 TeX 源（`kind:'math'`） */
+  math?: string
   /** 围栏整段原文（含围栏行），未支持时的降级载荷 */
   raw?: string
   children: ParsedBlock[]

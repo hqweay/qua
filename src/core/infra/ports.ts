@@ -803,6 +803,11 @@ export interface App {
    */
   openBlockConfig(blockId: string, opts?: { anchor?: DOMRect | HTMLElement | null; autofocus?: boolean }): void
   /**
+   * 打开数学式的源编辑器（浮层）。`id` 是行内数学式的 run id，或数学块的块 id；
+   * 找不到返回 false。插入命令用它把「建出来」直接接到「开始写」。
+   */
+  openMathEditor(id: string): boolean
+  /**
    * **看这一块的属性**：打开属性抽屉（整高右滑的任务面）。
    *
    * 显式入口的落点：**不换中心、不动侧槽、不入历史**——用户点的是「看属性」，

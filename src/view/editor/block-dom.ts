@@ -38,6 +38,7 @@ import {
   identityTags,
   isJournal,
   isEmbedBlock,
+  isMathBlock,
   isPropDefBlock,
   propKindOf,
   journalDate,
@@ -450,6 +451,11 @@ export function fillBlockText(
     if (r.t === 'asset') {
       // 资产 run 永不携带 marks（模型归一化的形状保证），包装只是走同一入口
       tx.appendChild(wrapMarks(makeRunEl(r, undefined, assetView?.(r.asset), onAssetError), undefined))
+      continue
+    }
+    if (r.t === 'math') {
+      // 数学式也没有 marks：格式属于 TeX 作用域，不是正文格式
+      tx.appendChild(makeRunEl(r))
       continue
     }
     tx.appendChild(wrapMarks(makeRunEl(r), r.marks))
@@ -1784,6 +1790,7 @@ export function makeBlockEl(
     }
   } else {
     // 查询/自动化块的行是名字：与代码/图片同一条「身体可见＝字段提示，收起＝这一块的脸」
+    if (isMathBlock(b)) el.dataset.math = '1'
     if (isEmptyContent(b.content)) {
       const ph = linePlaceholderOf(b, bodyHidden, assetNameKind)
       if (ph !== null) tx.dataset.ph = ph

@@ -6,9 +6,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseMarkdown } from '../src/core/markdown/parse.ts'
 import { blocksOfParsed, takeoverProps } from '../src/core/markdown/build.ts'
+import { rootsNodes } from '../src/core/markdown/map.ts'
+import { encodeMdast } from '../src/core/markdown/encode.ts'
 import { blockTypeOf, mkBlock, prop } from '../src/core/model/model.ts'
-import { plainText } from '../src/core/model/runs.ts'
-import { CODE_TYPE, DIVIDER_TYPE, QUOTE_TYPE } from '../src/core/model/types.ts'
+import { mathTextOf, plainText } from '../src/core/model/runs.ts'
+import { CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, QUOTE_TYPE } from '../src/core/model/types.ts'
 
 const target = mkBlock('目标块')
 const find = (id: string) => (id === target.id ? target : undefined)
@@ -87,4 +89,38 @@ test('链接说明：走 run.title，不并进显示文本', () => {
   assert.equal(link.v, '文档')
   assert.equal(link.url, 'https://a.b/x')
   assert.equal(link.title, '说明')
+})
+
+test('数学：行内 $…$ 成 MathRun，块级 $$…$$ 成数学块，货币与代码段不误判', () => {
+  const inline = blocksOfParsed(parseMarkdown('质能 $E=mc^2$ 结束').blocks, { find })
+  const math = inline[0]!.content.find((r) => r.t === 'math')
+  assert.ok(math && math.t === 'math')
+  assert.equal(math.tex, 'E=mc^2')
+  assert.equal(math.display, undefined)
+  assert.equal(plainText(inline[0]!.content), '质能  结束')
+  assert.equal(mathTextOf(inline[0]!.content), 'E=mc^2')
+
+  const block = blocksOfParsed(parseMarkdown('$$\\frac{1}{2}$$').blocks, { find })
+  assert.equal(blockTypeOf(block[0]!), MATH_TYPE)
+  const blockMath = block[0]!.content.find((r) => r.t === 'math')
+  assert.ok(blockMath && blockMath.t === 'math')
+  assert.equal(blockMath.tex, '\\frac{1}{2}')
+  assert.equal(blockMath.display, true)
+
+  const money = blocksOfParsed(parseMarkdown('价格 $5 和 $10').blocks, { find })
+  assert.ok(!money[0]!.content.some((r) => r.t === 'math'), '货币记号不是数学')
+  const code = blocksOfParsed(parseMarkdown('`$x$`').blocks, { find })
+  assert.ok(!code[0]!.content.some((r) => r.t === 'math'), '代码段里的 $ 不解析')
+})
+
+test('数学块导出：带定界符的源能往返成同一形状', () => {
+  const forest = blocksOfParsed(parseMarkdown('$$e^{i\\pi}+1=0$$').blocks, { find })
+  const md = encodeMdast({ type: 'root', children: rootsNodes(forest, { find, spread: false, level: 1 }) }, true)
+  assert.match(md, /\$\$e\^\{i\\pi\}\+1=0\$\$/)
+  const back = blocksOfParsed(parseMarkdown(md).blocks, { find })
+  assert.equal(blockTypeOf(back[0]!), MATH_TYPE)
+  const math = back[0]!.content.find((r) => r.t === 'math')
+  assert.ok(math && math.t === 'math')
+  assert.equal(math.tex, 'e^{i\\pi}+1=0')
+  assert.equal(math.display, true)
 })

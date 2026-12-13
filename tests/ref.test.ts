@@ -14,11 +14,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Block } from '../src/core/index.ts'
-import { writeBlockContent } from '../src/core/model/model.ts'
+import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
+import { MATH_TYPE, setBlockType } from '../src/core/model/types.ts'
 import { renameAlias, blockLabel, blockSummary, summaryText, copyTextOf, resolveRef, resolveRefs, danglingView, anchorWriteOf, showsTargetName } from '../src/core/index.ts'
 import { displayTextOf } from '../src/core/identity/alias.ts'
 import { journalDateLabel } from '../src/core/identity/journal.ts'
-import { textRuns, type RefRun, type Run } from '../src/core/model/runs.ts'
+import { mathRunOf, textRuns, type RefRun, type Run } from '../src/core/model/runs.ts'
 
 const b = (id: string, text: string, extra: Partial<Block> = {}): Block => ({ id, content: textRuns(text), children: [], ...extra })
 const named = (id: string, alias: string, text = '', extra: Partial<Block> = {}): Block =>
@@ -459,4 +460,17 @@ test('C5 括号只在显示目标名时成立：alias（尤其 *）不画 [[ ]]'
   // dangling：无 anchor 是快照（画括号）；有 anchor 是别名（不画）
   assert.equal(showsTargetName({}, resolveRef(find, ref({ to: 'gone' }))), true)
   assert.equal(showsTargetName({ anchor: '*' }, resolveRef(find, ref({ to: 'gone', anchor: '*' }))), false)
+})
+
+test('数学式：复制带定界符，数学块的脸读源而不是「无标题」', () => {
+  const inline = b('m1', '')
+  inline.content = [...textRuns('质能 '), mathRunOf('E=mc^2'), ...textRuns(' 结束')]
+  assert.equal(copyTextOf(inline.content), '质能 $E=mc^2$ 结束')
+
+  const display = mkBlock('')
+  setBlockType(display, MATH_TYPE)
+  display.content = [mathRunOf('e^{i\\pi}+1=0', true)]
+  const find = finder([display])
+  assert.equal(copyTextOf(display.content), '$$e^{i\\pi}+1=0$$')
+  assert.equal(blockLabel(display, find), 'e^{i\\pi}+1=0', '数学块的脸是 TeX 源')
 })

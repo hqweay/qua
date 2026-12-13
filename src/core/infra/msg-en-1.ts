@@ -576,4 +576,23 @@ export const EN1 = {
   'ui.style.pWithChildren': 'This block still has child blocks; it cannot become a paragraph',
   'ui.style.cannotStyle': 'This block cannot take a line style',
   'ui.style.toDocumentDone': 'Turned into a document (⌘Z to undo)',
+
+  /* ---- math ---- */
+  'ui.math.add': 'Add equation',
+  'ui.math.untitled': 'Untitled equation',
+  'ui.math.atomTitle': 'Equation: {tex} (click to edit)',
+  'ui.math.editTitle': 'Edit equation',
+  'ui.math.sourceLabel': 'TeX source',
+  'ui.math.previewLabel': 'Preview',
+  'ui.math.note': 'Write LaTeX; ⌘↵ applies, Esc cancels. The rendering is read-only; the source is the only copy.',
+  'ui.math.placeholder': 'e.g. e^{i\\pi}+1=0',
+  'ui.math.runGone': 'This equation is no longer in the text.',
+  'ui.math.apply': 'Apply',
+  'ui.math.cancel': 'Cancel',
+  'cmd.editor.set-math': 'Set equation source',
+  'cmd.editor.insert-math': 'Insert equation',
+  'cmd.editor.insert-math-block': 'Insert equation block',
+  'menu.label.math': 'Equation',
+  'menu.label.mathBlock': 'Equation block',
+  'menu.kw.math': 'math formula latex tex equation',
 } as const satisfies Partial<Record<MsgId, string>>

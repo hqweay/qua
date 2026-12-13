@@ -91,6 +91,10 @@ export const COMMANDS: CommandDecl[] = [
    * —— 前者把图放进这一行，这条把图变成一块。`blockId` 由块菜单灌（右键的那一行）。
    */
   { name: 'core.editor/insert-image-block', title: t('cmd.editor.insert-image-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['image', 'block', 'asset', t('menu.kw.image')] },
+  /** 行内数学式：插在光标处，建出来就打开源编辑器（空源不是「没有公式」，是「还没写」） */
+  { name: 'core.editor/insert-math', title: t('cmd.editor.insert-math'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { tex: { type: 'string' } }, keywords: ['math', 'latex', 'tex', 'equation', t('menu.kw.math')] },
+  /** 数学块：空行原地变身，有内容在下面新建；同样建出来就打开源编辑器 */
+  { name: 'core.editor/insert-math-block', title: t('cmd.editor.insert-math-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' }, tex: { type: 'string' } }, keywords: ['math', 'latex', 'tex', 'equation', 'block', t('menu.kw.math')] },
   // 外链：`url` 必填（协议白名单在 `core/link.ts`）、`text` 是这个链接显示的字（省略 ⇒ 显示地址）
   { name: 'core.editor/insert-link', title: t('cmd.editor.insert-link'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { url: { type: 'string' }, text: { type: 'string' } }, keywords: ['link', 'url', t('menu.kw.link')] },
   // 打开一枚外链：点与 ⌥ 浮层的「打开」共用这一条（`atomId` ⇒ 去正文里读它此刻的 url）
@@ -103,6 +107,11 @@ export const COMMANDS: CommandDecl[] = [
    */
   { name: 'core.editor/set-anchor', title: t('cmd.editor.set-anchor'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' }, text: { type: 'string' } }, keywords: ['anchor', 'alias', t('menu.kw.ref')], hidden: true },
   { name: 'core.editor/set-link', title: t('cmd.editor.set-link'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' }, text: { type: 'string' }, url: { type: 'string' } }, keywords: ['link', 'url', 'edit', t('menu.kw.link')], hidden: true },
+  /**
+   * 数学式的 TeX 源：入口只有点击原子/数学块打开的浮层，所以与 `set-anchor` 同为
+   * 隐藏命令——命令化是为了让撤销与落盘走同一条路，不是为了送第二个入口。
+   */
+  { name: 'core.editor/set-math', title: t('cmd.editor.set-math'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' }, tex: { type: 'string' } }, keywords: ['math', 'latex', 'tex', 'equation'], hidden: true },
   { name: 'core.editor/atom-to-text', title: t('cmd.editor.atom-to-text'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' } }, keywords: ['unlink', 'text', t('menu.kw.ref')], hidden: true },
   { name: 'core.editor/atom-to-text-alias', title: t('cmd.editor.atom-to-text-alias'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' } }, keywords: ['unlink', 'text', 'alias', 'marker', t('menu.kw.ref')], hidden: true },
   { name: 'core.editor/copy-atom-ref', title: t('cmd.editor.copy-atom-ref'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.inline'), args: { atomId: { type: 'string' } }, keywords: ['copy', 'ref', 'alias', t('menu.kw.ref')], hidden: true },

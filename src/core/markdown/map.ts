@@ -26,14 +26,14 @@ import {
   startOf,
   styleOf,
 } from '../model/model.ts'
-import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, isQuoteContainer } from '../model/types.ts'
+import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, MATH_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
 import { blockLabel, resolveRef, type FindBlock } from '../relations/ref.ts'
 import { displayTextOf, primaryAliasOf } from '../identity/alias.ts'
 import { isJournal, journalDateLabel } from '../identity/journal.ts'
 import { readEmbed } from '../views/embed.ts'
 import { buildBlockLink } from '../identity/block-link.ts'
 import type { Content, Marks, Run } from '../model/runs.ts'
-import type { MdBlock, MdInline, MdRoot } from './decode.ts'
+import type { DecodedBlock, DecodedInline, MdBlock, MdInline, MdRoot } from './decode.ts'
 import type { MarkdownParse, ParsedBlock, ParsedInline } from './parsed.ts'
 
 const CJK = /[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef]/
@@ -41,7 +41,7 @@ const CJK = /[\u2e80-\u9fff\u3000-\u303f\uff00-\uffef]/
 const isHttpUrl = (url: string): boolean => /^https?:\/\//i.test(url)
 
 /** decode 只产出封闭子集；mdast 的类型把子节点写成宽联合，这里一次收窄 */
-function asMdInline(nodes: readonly PhrasingContent[]): MdInline[] {
+function asMdInline(nodes: readonly PhrasingContent[]): DecodedInline[] {
   return nodes as MdInline[]
 }
 
@@ -114,6 +114,7 @@ type InlineAtom =
   | { k: 'break' }
   | { k: 'link'; url: string; text: string; title?: string; marks?: Marks }
   | { k: 'literal'; v: string; marks?: Marks }
+  | { k: 'math'; tex: string }
 
 interface InlineState {
   atoms: InlineAtom[]
@@ -126,12 +127,12 @@ function note(list: string[], kind: string): void {
 }
 
 interface FlattenFrame {
-  nodes: readonly MdInline[]
+  nodes: readonly DecodedInline[]
   marks: Marks | undefined
   i: number
 }
 
-function flattenInline(nodes: readonly MdInline[], marks: Marks | undefined, state: InlineState): void {
+function flattenInline(nodes: readonly DecodedInline[], marks: Marks | undefined, state: InlineState): void {
   const stack: FlattenFrame[] = [{ nodes, marks, i: 0 }]
   while (stack.length > 0) {
     const frame = stack[stack.length - 1]!
@@ -157,6 +158,9 @@ function flattenInline(nodes: readonly MdInline[], marks: Marks | undefined, sta
       case 'break':
         note(state.unsupported, 'hardbreak')
         state.atoms.push({ k: 'break' })
+        break
+      case 'math':
+        state.atoms.push({ k: 'math', tex: node.value })
         break
       case 'emphasis':
         stack.push({ nodes: asMdInline(node.children), marks: withMarks(frame.marks, { italic: true }), i: 0 })
@@ -215,9 +219,9 @@ function flattenInline(nodes: readonly MdInline[], marks: Marks | undefined, sta
 }
 
 /** 行内节点的纯文本（链接文字、表头、HTML 降级用） */
-function inlineTextOf(nodes: readonly MdInline[]): string {
+function inlineTextOf(nodes: readonly DecodedInline[]): string {
   let out = ''
-  const stack: MdInline[] = [...nodes].reverse()
+  const stack: DecodedInline[] = [...nodes].reverse()
   while (stack.length > 0) {
     const node = stack.pop()!
     switch (node.type) {
@@ -237,6 +241,9 @@ function inlineTextOf(nodes: readonly MdInline[]): string {
       case 'image':
         out += node.alt ?? ''
         break
+      case 'math':
+        out += `$${node.value}$`
+        break
       case 'html':
         break
       default: {
@@ -254,6 +261,14 @@ function atomsToInline(state: InlineState): ParsedInline[] {
   for (const atom of state.atoms) {
     if (atom.k === 'break') {
       pendingBreak = true
+      continue
+    }
+    if (atom.k === 'math') {
+      if (pendingBreak) {
+        pushText(out, joinBreak(out, '$'), undefined)
+        pendingBreak = false
+      }
+      out.push({ t: 'math', tex: atom.tex })
       continue
     }
     const marks = atom.marks
@@ -285,14 +300,14 @@ function joinBreak(out: ParsedInline[], next: string): string {
   return CJK.test(prevChar) || CJK.test(nextChar) ? '' : ' '
 }
 
-function inlineOf(nodes: readonly MdInline[], unsupported: string[]): ParsedInline[] {
+function inlineOf(nodes: readonly DecodedInline[], unsupported: string[]): ParsedInline[] {
   const state: InlineState = { atoms: [], unsupported, underline: false }
   flattenInline(nodes, undefined, state)
   return atomsToInline(state)
 }
 
 /** 一个 mdast 块 → 一个或多个 Qua 描述块（列表一项一块、表／HTML 一行一块） */
-function blockNodesOf(node: MdBlock, unsupported: string[]): ParsedBlock[] {
+function blockNodesOf(node: DecodedBlock, unsupported: string[]): ParsedBlock[] {
   switch (node.type) {
     case 'heading': {
       const b: ParsedBlock = { inline: inlineOf(asMdInline(node.children), unsupported), style: 'h', children: [] }
@@ -312,6 +327,8 @@ function blockNodesOf(node: MdBlock, unsupported: string[]): ParsedBlock[] {
       return [{ inline: [], kind: 'quote', children: sectionBlocks(asMdBlock(node.children), unsupported) }]
     case 'thematicBreak':
       return [{ inline: [], kind: 'divider', children: [] }]
+    case 'mathBlock':
+      return [{ inline: [], kind: 'math', math: node.value, children: [] }]
     case 'code':
       return [
         {
@@ -374,7 +391,7 @@ function tableLinesOf(table: Table): string[] {
 }
 
 /** 标题分节：后续块挂到最近的更深标题下（Markdown 的节模型） */
-function sectionBlocks(nodes: readonly MdBlock[], unsupported: string[]): ParsedBlock[] {
+function sectionBlocks(nodes: readonly DecodedBlock[], unsupported: string[]): ParsedBlock[] {
   const roots: ParsedBlock[] = []
   const stack: Array<{ depth: number; block: ParsedBlock }> = []
   const attach = (b: ParsedBlock): void => {
@@ -470,6 +487,11 @@ function runInline(r: Run, ctx: WriteCtx): MdInline[] {
   if (r.t === 'asset') {
     return [{ type: 'image', url: `qua-asset://${r.asset}`, alt: r.label ?? '', title: null }]
   }
+  if (r.t === 'math') {
+    // Markdown 的数学节点是**带定界符的源**：这里先按 text 原样带走，不发明
+    // 一种 mdast 不认识的节点。导入端要把它读回 MathRun 时，判据在 decode/map 那一步。
+    return [{ type: 'text', value: r.display === true ? `$$${r.tex}$$` : `$${r.tex}$` }]
+  }
   const unhandled: never = r
   void unhandled
   return []
@@ -492,6 +514,7 @@ function isSpecialBlock(b: Block): boolean {
     type === DIVIDER_TYPE ||
     type === CODE_TYPE ||
     type === ASSET_TYPE ||
+    type === MATH_TYPE ||
     isQuoteContainer(b) ||
     hasList(b, 'page') ||
     hasList(b, 'tag') ||
@@ -528,6 +551,14 @@ function specialNodes(b: Block, ctx: WriteCtx): MdBlock[] | null {
     const image: MdInline = { type: 'image', url: `qua-asset://${hash}`, alt: plainInlineText(caption), title: null }
     return [itemWithChildren([paragraphOf([image])], blockNodes(liveChildren(b), ctx), ctx)]
   }
+  if (isMathBlock(b)) {
+    // Markdown 没有 mdast 数学节点：用**带定界符的源**表达，decode 的 `$…$` 规则能读回。
+    // 走完整行内投影（而不是只取第一枚 math run）：数学块允许同行有一个标签/说明，
+    // 只搬公式会把那句话静默丢掉；公式的源始终是 content 里的那一枚 run。
+    const inline = inlineToMdast(b.content, ctx)
+    const kids = blockNodes(liveChildren(b), ctx)
+    return kids.length > 0 ? [itemWithChildren([paragraphOf(inline)], kids, ctx)] : [paragraphOf(inline)]
+  }
   if (isQuoteContainer(b)) {
     const head = inlineToMdast(b.content, ctx)
     const children: MdBlock[] = []
@@ -563,7 +594,7 @@ function specialNodes(b: Block, ctx: WriteCtx): MdBlock[] | null {
 /** 行内的「纯文本」投影只服务图片说明等需要字符串的出口；不是正文投影 */
 function plainInlineText(nodes: MdInline[]): string {
   let out = ''
-  const stack: MdInline[] = [...nodes].reverse()
+  const stack: DecodedInline[] = [...nodes].reverse()
   while (stack.length > 0) {
     const node = stack.pop()!
     switch (node.type) {

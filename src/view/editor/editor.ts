@@ -97,6 +97,7 @@ import {
   toggleMark as toggleRunMark,
   type LinkRun,
   type MarkPatch,
+  type MathRun,
   type RefRun,
   type Run as InlineRun,
   type RunWithId,
@@ -3720,6 +3721,31 @@ export class BlockEditor {
   }
 
   /**
+   * **改一枚数学式的 TeX 源**（浮层编辑器是唯一入口）。
+   *
+   * 一次调用一轮撤销：整枚 run 换一个 `tex`，不触碰 `display`（行内/块级是布局，
+   * 不是源的一部分）。写空串合法——那表示「还没写」，渲染层给占位，渲染器给空壳；
+   * 空源不是「删掉这一枚」，删原子仍走 `remove-atom`。
+   */
+  setRunMath(runId: string, tex: string): boolean {
+    const hit = this.findRun(runId)
+    if (!hit || hit.run.t !== 'math') return false
+    const next = tex.trim()
+    if (hit.run.tex === next) return false
+    const patched: MathRun = { ...hit.run, tex: next }
+    const nextContent = hit.block.content.map((r) => (r.t === 'math' && r.id === runId ? patched : r))
+    this.beginUndoEntry()
+    this.commitContent(hit.block.id, nextContent, 'other')
+    /**
+     * **程序化改原子不是「在行里打字」**：关浮层时 `commitEdit` 会把这次编辑期收口，
+     * 若 `edited` 里还留着这一块，就会再写一条「只改 modified」的空条目——⌘Z
+     * 先撤到它，看起来像公式没撤销。原子写入自己已经是完整的一笔；边界不再补账。
+     */
+    this.edited.delete(hit.block.id)
+    return true
+  }
+
+  /**
    * **把一枚行内原子变成纯文本**（取消引用／标签／链接，字留在原处）。
    *
    * 取的是**用户此刻看到的字**：普通引用＝解析后的名字、行内 `#`＝`#名字`
@@ -3739,6 +3765,8 @@ export class BlockEditor {
       text = run.flavor === '#' ? `#${view.label}` : view.label
     } else if (run.t === 'link') {
       text = run.v
+    } else if (run.t === 'math') {
+      text = run.display === true ? `$$${run.tex}$$` : `$${run.tex}$`
     } else {
       text = run.label ?? run.asset.slice(0, 8)
     }
