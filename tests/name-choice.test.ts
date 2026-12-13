@@ -58,13 +58,21 @@ const labels = (rows: { label: string }[]): string[] => rows.map((r) => r.label)
 const tagRows = (rows: { group?: string }[]): { label: string; hint?: string }[] =>
   rows.filter((r) => r.group === 'tagpick/1') as { label: string; hint?: string }[]
 
-test('① 过滤：任一地址命中（第二别名、大小写、空白规范化）', () => {
+test('① 过滤：任一地址命中（第二别名、大小写、空白规范化）；行显命中名、落点报主名', () => {
   const forest = [tag('a', ['actors', '演员']), tag('b', ['places'])]
   const choice = createTagChoice(forest)
 
   assert.deepEqual(labels(tagRows(choice.rows('')),), ['#actors', '#places'], '空查询列全部，按主地址排')
-  assert.deepEqual(labels(tagRows(choice.rows('演员'))), ['#actors'], '第二别名也能找到自己')
-  assert.deepEqual(labels(tagRows(choice.rows('  ACTORS  '))), ['#actors'], '输入框里的空白由规范化吞掉')
+  const byAlias = tagRows(choice.rows('演员'))
+  assert.deepEqual(labels(byAlias), ['#演员'], '第二别名也能找到自己，且行上显的就是用户打的那个名字（不是主名）')
+  assert.deepEqual(
+    byAlias[0]!.parts?.filter((p) => p.mark).map((p) => p.text),
+    ['演员'],
+    '副别名命中时查询词在行上标得出来',
+  )
+  const picked = choice.rows('演员').find((r) => r.pick?.kind === 'tag')
+  assert.equal((picked!.pick as { name?: string }).name, 'actors', '展示换别名、落点仍报 canonical 主名（按名重解析最稳）')
+  assert.deepEqual(labels(tagRows(choice.rows('  ACTORS  '))), ['#actors'], '输入框里的空白由规范化吞掉；主名命中照旧显主名')
   assert.deepEqual(labels(tagRows(choice.rows('places'))), ['#places'])
 })
 

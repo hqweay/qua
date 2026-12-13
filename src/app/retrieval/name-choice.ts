@@ -199,13 +199,23 @@ export function createNameChoice(
   const rowFor = (b: Block, query: string): Row => {
     const icon = iconOf(b) ?? ''
     const name = rowName(b)
+    /**
+     * 行显**命中的那个名字**，落点仍报 canonical 主名——展示与载荷分家。
+     *
+     * 过滤早已走全部地址（`matches`），但这里若一直画主名，副别名命中时行上看不到
+     * 查询词、也没有高亮，读者只会以为「没搜到 / 搜错了」。别名命中⇒行显别名
+     * （与 `@` 页行的 `pageRowOf` 同一口径）；主名/正文命中⇒照旧画 canonical。
+     * `pick.name` 不跟展示走：归类与加标签按名重解析时用主名最稳，改名继续跟随。
+     */
+    const hit = query.trim() === '' ? null : matchedNameOf(b, query)
+    const shown = hit !== null && !hit.isPrimary ? hit.text : name
     /** 命中标在名字上（`#` 是标签行的前缀，不参与匹配、也不标） */
-    const marked = markTerms(name, query)
+    const marked = markTerms(shown, query)
     const withHash = [{ text: '#' }, ...marked]
     if (kind === 'tag') {
       return {
         id: `${idPrefix}/${b.id}`,
-        label: `#${name}`,
+        label: `#${shown}`,
         parts: withHash,
         hint: [parentHint(b), countHint(b)].filter((s) => s !== '').join(' · '),
         icon,
@@ -218,7 +228,7 @@ export function createNameChoice(
       const isPage = hasList(b, 'page')
       return {
         id: `${idPrefix}/${b.id}`,
-        label: name,
+        label: shown,
         parts: marked,
         hint: isPage ? t('ui.props.refIsPage') : t('ui.props.refIsBlock'),
         icon,
@@ -230,7 +240,7 @@ export function createNameChoice(
     const isTag = hasList(b, 'tag')
     return {
       id: `${idPrefix}/${b.id}`,
-      label: isTag ? `#${name}` : name,
+      label: isTag ? `#${shown}` : shown,
       parts: isTag ? withHash : marked,
       hint: parentHint(b),
       icon,
