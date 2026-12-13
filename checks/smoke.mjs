@@ -6548,15 +6548,12 @@ await check('T35 跨块拖拽选块 / Shift+拖拽选文本 / 多块菜单删除
   const escCleared = await state()
   assert(escCleared.count === 0, `再按 Esc 应清空块选区：${JSON.stringify(escCleared)}`)
 
-  // ⑦ Shift+↓ 的边界规则：块尾起块选区并可扩展；文本内部仍是原生文本选区
+  // ⑦ ⇧↓ 在文本态永远是文本选区：块尾也不升块（块选区只从显式入口进）
   await page.evaluate((id) => window.__qua.focusBlock(id, 9999), ids.a)
   await page.keyboard.press('Shift+ArrowDown')
   const edge1 = await state()
-  assert(edge1.count === 1, `块尾 Shift+↓ 应起块选区（1 块）：${JSON.stringify(edge1)}`)
-  await page.keyboard.press('Shift+ArrowDown')
-  const edge2 = await state()
-  assert(edge2.count === 2, `再按 Shift+↓ 应扩到 2 块：${JSON.stringify(edge2)}`)
-  await page.keyboard.press('Escape')
+  assert(edge1.count === 0, `块尾 Shift+↓ 不应升块：${JSON.stringify(edge1)}`)
+  assert(edge1.textSel.length > 0, `块尾 Shift+↓ 应是文本选区：${JSON.stringify(edge1.textSel)}`)
   await page.evaluate((id) => window.__qua.focusBlock(id, 1), ids.a)
   await page.keyboard.press('Shift+ArrowDown')
   const inner = await state()
@@ -6686,7 +6683,7 @@ await check('T35 跨块拖拽选块 / Shift+拖拽选文本 / 多块菜单删除
     `重开后被删的块不能回来：${JSON.stringify(persisted)}`,
   )
   await reopened.ctx.close()
-  return `单块内拖=文本；A→C=3 块；右键同一张块菜单删除 + 一次撤销；Shift+拖=跨块文本；Mod+Shift+A 全选块；Enter 清选区；Esc 选中当前块；Shift+↓ 边界规则；⌘A 三档（当前块→父块连子树→整屏）；Shift+点击收尾（锚定双向伸缩、无块选区仍选文本）；整屏删除落模型且重开不回来`
+  return `单块内拖=文本；A→C=3 块；右键同一张块菜单删除 + 一次撤销；Shift+拖=跨块文本；Mod+Shift+A 全选块；Enter 清选区；Esc 选中当前块；⇧↓ 文本态不升块；⌘A 三档（当前块→父块连子树→整屏）；Shift+点击收尾（锚定双向伸缩、无块选区仍选文本）；整屏删除落模型且重开不回来`
 })
 
 /**
@@ -20811,9 +20808,9 @@ await check('T399 多块引用味：光标态一个 id 一块，块边界不塌�
   assert(srcs, '前置：两个引用源块要建出来')
   await page.waitForTimeout(120)
 
-  // 真实路径：块选区选两源块 → ⌘C → 点进目标块（清选区）→ ⌘V
+  // 真实路径：Esc 显式选中 A，⇧↓ 带上 B（块选区）→ ⌘C → 点进目标块（清选区）→ ⌘V
   await page.evaluate((a) => window.__qua.focusBlock(a, 2), srcs[0])
-  await page.keyboard.press('Shift+ArrowDown')
+  await page.keyboard.press('Escape')
   await page.waitForTimeout(100)
   await page.keyboard.press('Shift+ArrowDown')
   await page.waitForTimeout(120)
@@ -21076,7 +21073,7 @@ await check('T401 长引用折行：点显示名末尾，光标落在引用之�
   return '折行引用末尾点击 ⇒ 模型偏移在原子之后，且不触发导航'
 })
 
-await check('T402 纯引用行：光标在开头也能用 ⇧↓ 起块选区，⇧↑ 能收回', async () => {
+await check('T402 纯引用行：⇧↓ 在文本态不升块；Esc 选本行后 ⇧↓/⇧↑ 收扩', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -21100,16 +21097,21 @@ await check('T402 纯引用行：光标在开头也能用 ⇧↓ 起块选区，
   await page.waitForTimeout(80)
   await page.keyboard.press('Shift+ArrowDown')
   await page.waitForTimeout(100)
-  assert((await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)) === 1, '开头 ⇧↓ 应选中当前引用行')
+  assert((await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)) === 0, '文本态 ⇧↓ 不应起块选区')
+  await page.evaluate((a) => window.__qua.focusBlock(a, 0), fx.a)
+  await page.waitForTimeout(80)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(100)
+  assert((await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)) === 1, 'Esc 应显式选中当前引用行')
   await page.keyboard.press('Shift+ArrowDown')
   await page.waitForTimeout(100)
-  assert((await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)) === 2, '再 ⇧↓ 应扩到下一行')
+  assert((await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)) === 2, '块选区态 ⇧↓ 应扩到下一行')
   await page.keyboard.press('Shift+ArrowUp')
   await page.waitForTimeout(100)
   assert((await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)) === 1, '⇧↑ 应能收回一块')
 
   await ctx.close()
-  return '纯引用行：开头 ⇧↓ 起块选区、继续扩、⇧↑ 可收'
+  return '纯引用行：⇧↓ 是文本；Esc 选中本行后 ⇧↓/⇧↑ 收扩'
 })
 
 await check('T403 行外/行内左空白：按下即落光标，拖出距离成块选区', async () => {
@@ -21656,9 +21658,9 @@ await check(
     assert((await order()).join('|') === '剪甲甲|标乙乙|后丙丙', `前置次序：${JSON.stringify(await order())}`)
     assert(await eVisible(), '前置：空块应画在屏上')
 
-    // 选中 A（块尾 Shift+↓ 起一块选区）→ ⌘X
+    // 显式选中 A（Esc）→ ⌘X
     await page.evaluate((s) => window.__qua.focusBlock(s.a, 3), ids)
-    await page.keyboard.press('Shift+ArrowDown')
+    await page.keyboard.press('Escape')
     await page.waitForTimeout(100)
     assert((await page.evaluate(() => window.__qua.snapshot().blockSelectionCount)) === 1, '应选中 1 块')
     await page.keyboard.press(kbd('mod+x'))
@@ -48237,6 +48239,83 @@ await check('T498 播放面抬头：记一笔在前、右槽开笔记列在最�
   assert(player.gap === readerGap.gap, `播放面的开槽键应与阅读面同一条右缘：${JSON.stringify({ player: player.gap, reader: readerGap.gap })}`)
   await ctx.close()
   return `记一笔在左；开槽键最右，距右缘 ${player.gap}px（与阅读面一致）`
+})
+
+/**
+ * **T509：⇧↑/⇧↓ 在文本态永远是文本选区**——块边不自动升块。
+ *
+ * 块选区只能从显式入口进入（Esc／拖过块边界／Shift+点击／⌘A／⌘⇧A／岛界交回）；
+ * 进入之后 ⇧↑/⇧↓ 才在块之间沿锚的另一端收扩。这条钉住四个起点：
+ * 首块开头/末尾、末块开头/末尾，⇧ 都只走文本，不产生块选区。
+ */
+await check('T509 文本态 ⇧↑/⇧↓ 永远是文本选区；块选区只从显式入口进入', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.waitForTimeout(150)
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const a = ed.insert.insertBlockAfter(rootId, 'AAAA')
+    const b = ed.insert.insertBlockAfter(a, 'BBBB')
+    const c = ed.insert.insertBlockAfter(b, 'CCCC')
+    return { a, b, c }
+  })
+  await page.waitForFunction(
+    (ids) => ids.every((id) => document.querySelector(`.blk[data-block-id="${id}"] .tx`)),
+    [ids.a, ids.b, ids.c],
+    { timeout: 3000 },
+  )
+  const state = () =>
+    page.evaluate(() => ({
+      count: window.__qua.snapshot().blockSelectionCount,
+      ids: window.__qua.__editor.bsel.blockSelectionIds(),
+      sel: window.__qua.snapshot().selection,
+      text: document.getSelection()?.toString() ?? '',
+    }))
+  const focus = async (id, off) => {
+    await page.evaluate(({ id, off }) => window.__qua.focusBlock(id, off), { id, off })
+    await page.waitForTimeout(60)
+  }
+  const press = async (key) => {
+    await page.keyboard.press(key)
+    await page.waitForTimeout(90)
+  }
+
+  // 四个起点：文本态 ⇧ 只走文本，不产生块选区
+  await focus(ids.a, 0)
+  await press('Shift+ArrowDown')
+  let s = await state()
+  assert(s.count === 0 && s.text.includes('AAAA'), `首块开头 ⇧↓ 不应升块，且应选文本：${JSON.stringify(s)}`)
+  await focus(ids.a, 9999)
+  await press('Shift+ArrowDown')
+  s = await state()
+  assert(s.count === 0, `首块末尾 ⇧↓ 不应升块：${JSON.stringify(s)}`)
+  await focus(ids.c, 9999)
+  await press('Shift+ArrowUp')
+  s = await state()
+  assert(s.count === 0 && s.text.includes('CCCC'), `末块末尾 ⇧↑ 不应升块，且应选文本：${JSON.stringify(s)}`)
+  await focus(ids.c, 0)
+  await press('Shift+ArrowUp')
+  s = await state()
+  assert(s.count === 0, `末块开头 ⇧↑ 不应升块：${JSON.stringify(s)}`)
+
+  // 显式入口：Esc 选中当前块 → 此刻 ⇧↑/⇧↓ 才操作块选区
+  await focus(ids.b, 1)
+  await press('Escape')
+  s = await state()
+  assert(s.count === 1 && JSON.stringify(s.ids) === JSON.stringify([ids.b]), `Esc 应显式选中当前块：${JSON.stringify(s)}`)
+  await press('Shift+ArrowDown')
+  s = await state()
+  assert(JSON.stringify(s.ids) === JSON.stringify([ids.b, ids.c]), `块选区态 ⇧↓ 应扩到下一块：${JSON.stringify(s)}`)
+  await press('Shift+ArrowUp')
+  s = await state()
+  assert(JSON.stringify(s.ids) === JSON.stringify([ids.b]), `块选区态 ⇧↑ 应收回到单块：${JSON.stringify(s)}`)
+  await press('Escape')
+  s = await state()
+  assert(s.count === 0, `再 Esc 应清空块选区：${JSON.stringify(s)}`)
+
+  await ctx.close()
+  return '文本态四起点 ⇧ 都只走文本；Esc 显式进入后 ⇧ 才收扩块选区'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

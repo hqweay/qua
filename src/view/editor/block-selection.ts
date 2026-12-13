@@ -264,55 +264,37 @@ export class BlockSelection {
   }
 
   /**
-   * `Shift+↑/↓` 的边界规则：
-   * - 已有块选区 ⇒ 在**移动端**扩展一块（锚块那一端不动）；
-   * - 否则只有 caret 在**块文本首/尾**时才起块选区；文本内部返回 false（让原生文本选区接手）。
+   * `Shift+↑/↓` **只在已有块选区时**接：沿锚的另一端生长／收缩。
+   *
+   * 文本态一律返回 false：**文本选区永远是文本选区**（原生可跨块，⇧↑/⇧↓ 不在这里
+   * 抢成块）。块选区只能从**显式入口**进入——Esc 选当前块、拖过块边界、Shift+点击、
+   * ⌘A／⌘⇧A、岛界交回。在块文本首／尾自动升块会让同一条手势按起点不同长出两种
+   * 选区，且反向退不回来；那不是块选区的入口。
+   *
+   * 移动端＝**锚块的另一端**：与文本选区同构——锚（起点）不动，⇧↑/⇧↓ 都在另一端
+   * 生长与收缩。若按方向选端（过去那版），向下扩两格后再 ⇧↑ 会从锚块那端往上挪，
+   * 退不回来（锚块已在首位时更是一个键按下去毫无反应）；向上扩同理。
+   * 锚块落在中间不是本类会产生形状，仍按方向兜底。
    */
   extendBlockSelection(dir: -1 | 1): boolean {
+    if (!this.blockSel) return false
     const ids = this.visibleIds()
-    if (this.blockSel) {
-      const { ids: selIds, anchor } = this.blockSel
-      /**
-       * 移动端＝**锚块的另一端**：与文本选区同构——锚（起点）不动，⇧↑/⇧↓ 都在另一端生长与收缩。
-       * 若按方向选端（过去那版），向下扩两格后再 ⇧↑ 会从锚块那端往上挪，退不回来
-       * （锚块已在首位时更是一个键按下去毫无反应）；向上扩同理。
-       * 锚块落在中间不是本类会产生形状，仍按方向兜底。
-       */
-      const movingEnd =
-        selIds[0] === anchor
-          ? selIds[selIds.length - 1]
-          : selIds[selIds.length - 1] === anchor
-            ? selIds[0]
-            : dir > 0
-              ? selIds[selIds.length - 1]
-              : selIds[0]
-      const ei = movingEnd ? ids.indexOf(movingEnd) : -1
-      if (ei < 0) return false
-      const ni = ei + dir
-      if (ni < 0 || ni >= ids.length) return false
-      const next = this.blockRange(anchor, ids[ni]!)
-      if (next.length === 0) return false
-      this.blockSel = { ids: next, anchor }
-      this.ed.sel = null
-      document.getSelection()?.removeAllRanges()
-      this.paintBlockSel()
-      this.ed.events.selChange?.()
-      return true
-    }
-    const s = this.ed.sel
-    if (!s || s.aBlock !== s.hBlock || s.aOff !== s.hOff) return false
-    const loc = locate(this.ed.doc, s.aBlock)
-    if (!loc || !rowSelectable(loc.block)) return false
-    const len = plainLen(loc.block.content)
-    const off = Math.max(0, Math.min(s.aOff, len))
-    /**
-     * 方向键起块选区的边界规则按**可划选的文本**算：向下要从行尾起、向上要从行首起，
-     * 中间让原生文本选区接手。但「一行只有原子」没有可划选的文本——两个偏移都
-     * 起不了原生选区，⇧↓/⇧↑ 在任何一端都应当直接起块选区。
-     */
-    const atomOnly = loc.block.content.length > 0 && loc.block.content.every((r) => r.t !== 'text')
-    if (!atomOnly && (dir > 0 ? off !== len : off !== 0)) return false
-    this.blockSel = { ids: [s.aBlock], anchor: s.aBlock }
+    const { ids: selIds, anchor } = this.blockSel
+    const movingEnd =
+      selIds[0] === anchor
+        ? selIds[selIds.length - 1]
+        : selIds[selIds.length - 1] === anchor
+          ? selIds[0]
+          : dir > 0
+            ? selIds[selIds.length - 1]
+            : selIds[0]
+    const ei = movingEnd ? ids.indexOf(movingEnd) : -1
+    if (ei < 0) return false
+    const ni = ei + dir
+    if (ni < 0 || ni >= ids.length) return false
+    const next = this.blockRange(anchor, ids[ni]!)
+    if (next.length === 0) return false
+    this.blockSel = { ids: next, anchor }
     this.ed.sel = null
     document.getSelection()?.removeAllRanges()
     this.paintBlockSel()
