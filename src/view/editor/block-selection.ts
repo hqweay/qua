@@ -16,6 +16,22 @@ export interface BlockSel {
   anchor: string
 }
 
+/**
+ * 方向键的三种结局——把「这一键归谁」与「落点变没变」分成两件事。
+ *
+ * - `native`：键归浏览器。只有两种情形该给这个值——**块内**行盒移动（多行块的非边界行），
+ *   以及相邻行是能落光标的正文、让浏览器按行盒跨过去（同轴跨行是它擅长的）。
+ * - `moved`：落点由这里给出（落光标 / 整块选中对象行）。
+ * - `stop`：到了**真边界**（没有相邻行），或这个选区形态下方向键没有定义——吞掉，原地不动。
+ *
+ * `stop` 不是「什么都没发生所以不算处理」的敷衍，它是一条**必需**的结局：整个编辑面是
+ * 一个 contenteditable，块选区态 DOM 里又**没有** Range（选区画在行上）。把边界上的
+ * 方向键放回浏览器，落点就不归我们保证了——裸 contenteditable 上实测过它会「在编辑
+ * 宿主开头凭空造一个插入点」，而在这个编辑面上它今天碰巧是空操作。**空操作不是契约**：
+ * 边界由模型吞掉，才谈得上「按键只走到已存在的目标」。
+ */
+export type AdjacentMove = 'native' | 'moved' | 'stop'
+
 export class BlockSelection {
   blockSel: BlockSel | null = null
   mouseSel: { startId: string; startX: number; startY: number; fromAtom: boolean; active: boolean } | null = null
@@ -275,9 +291,15 @@ export class BlockSelection {
    * 生长与收缩。若按方向选端（过去那版），向下扩两格后再 ⇧↑ 会从锚块那端往上挪，
    * 退不回来（锚块已在首位时更是一个键按下去毫无反应）；向上扩同理。
    * 锚块落在中间不是本类会产生形状，仍按方向兜底。
+   *
+   * @returns 这一键归不归模型。**块选区活着时永远是 true**——包括已经扩到头：
+   * 块选区态 DOM 里没有 Range，⇧↑/⇧↓ 落回浏览器就不再是「扩块选区」而是让浏览器
+   * 自己找插入点（同上：落点不归我们保证）。文本态才返回 false（那才是原生文本选区的延伸）。
    */
   extendBlockSelection(dir: -1 | 1): boolean {
     if (!this.blockSel) return false
+    // 同 `moveAdjacentBlock`：焦点不在光标面上就不是块选区的键（输入框里的 ⇧↑ 归它自己）
+    if (document.activeElement !== this.ed.container) return false
     const ids = this.visibleIds()
     const { ids: selIds, anchor } = this.blockSel
     const movingEnd =
@@ -289,11 +311,11 @@ export class BlockSelection {
             ? selIds[selIds.length - 1]
             : selIds[0]
     const ei = movingEnd ? ids.indexOf(movingEnd) : -1
-    if (ei < 0) return false
+    if (ei < 0) return true
     const ni = ei + dir
-    if (ni < 0 || ni >= ids.length) return false
+    if (ni < 0 || ni >= ids.length) return true
     const next = this.blockRange(anchor, ids[ni]!)
-    if (next.length === 0) return false
+    if (next.length === 0) return true
     this.blockSel = { ids: next, anchor }
     this.ed.sel = null
     document.getSelection()?.removeAllRanges()
@@ -353,42 +375,78 @@ export class BlockSelection {
    * 方向键在对象与正文之间穿行：
    * - 文本边界遇到不可落光标的块 ⇒ 选中它；
    * - 已选中一个块、或从嵌套编辑岛交回，下一行是纯正文 ⇒ 退出选区并落光标；
-   * - 对象之间继续穿行仍是选中态；普通正文之间动作用原生光标，不在这里接管。
+   * - 对象之间继续穿行仍是选中态；普通正文之间动作用原生光标，不在这里接管；
+   * - **真边界（没有相邻行）⇒ 吞掉这一键、原地不动**（见 `AdjacentMove`）。
+   *
+   * 边界只按**可见行 + DOM 行盒**判（`caretOnEdge`），不按模型的文本偏移：原生在块内
+   * 走几行之后模型偏移还停在旧位置，拿它当边界会让「块内第一行」被当成边界。
    */
-  moveAdjacentBlock(dir: -1 | 1, fromIsland = false): boolean {
+  moveAdjacentBlock(dir: -1 | 1, fromIsland = false): AdjacentMove {
+    /**
+     * 焦点不在**本编辑器的光标面**上（在下拉、属性输入框、面板按钮里）⇒ 这一键不归这里。
+     * 块选区是**全局**的（关掉输入框它还在），所以不设这道闸，「块选区活着时别处的 ↑」
+     * 会被当成编辑器导航吞掉——输入框里反而动不了光标。
+     */
+    if (!fromIsland && document.activeElement !== this.ed.container) return 'native'
     const wasSelected = this.blockSel !== null
-    if (this.blockSel && this.blockSel.ids.length !== 1) return false
+    // 多块选区：方向键没有定义（锚端点语义未定义，扩展只走 ⇧↑/⇧↓）⇒ 这一键归模型，
+    // 保持选区不动；不回落到浏览器（块选区态没有 Range，落点不归我们保证）。
+    if (this.blockSel && this.blockSel.ids.length !== 1) return 'stop'
     const modelSel = this.ed.sel
     const domSel = fromIsland ? null : this.ed.readSel()
     if (!this.blockSel) {
       const s = domSel ?? modelSel
-      if (!s) return false
+      if (!s) return fromIsland ? 'stop' : 'native'
       if (!fromIsland) {
-        if (s.aBlock !== s.hBlock || s.aOff !== s.hOff) return false
+        // 划选着文字时方向键是**文本**的事（收拢/延伸选区），不在这里接管
+        if (s.aBlock !== s.hBlock || s.aOff !== s.hOff) return 'native'
         const loc = locate(this.ed.doc, s.aBlock)
-        if (!loc || !rowSelectable(loc.block)) return false
-        if (!this.caretOnEdge(s.aBlock, dir)) return false
+        if (!loc) return 'native'
+        if (!this.caretOnEdge(s.aBlock, dir)) return 'native'
+        /**
+         * 边界一旦成立，这一键就归模型了：`loc` 所在行不能整块操作（日记日期／字段定义
+         * 抬头这类只读投影）时，上下没有**可走的目标** ⇒ 停原地。回落给原生的话，
+         * 边界键的落点就是浏览器说了算（它不是按行结构走的，凭什么落哪儿不归我们）。
+         */
+        if (!rowSelectable(loc.block)) return 'stop'
         // ↓ 走到代码行的标题边缘：进身体的**写态**（读态不是落光标的地方——
         // 键盘不能「读」，导航进身体就是要编辑）。不是代码行／身体没挂 ⇒ 落回下一行。
         // ⚠️ 这条必须显式：身体从常驻改成按需后，浏览器不会再靠原生光标导航
         // 把选区溜进岛里（可编辑身体才在同一个编辑宿主里），不写就是「↓ 没反应」。
-        if (dir > 0 && enterCodeBody(s.aBlock, this.ed)) return true
+        if (dir > 0 && enterCodeBody(s.aBlock, this.ed)) return 'moved'
       }
     }
     const ids = this.visibleIds()
+    /**
+     * 「从哪一行出发」：块选区在场时以**选区**为准（它是用户刚做的那一下），否则看光标。
+     *
+     * ⚠️ 不能反过来「有 DOM 光标就用光标」：块选区态我们清过 Range，而浏览器会在
+     * 行重画之后**自己补一个**回来（实测：选区在查询块上，第二下 ↑ 读到 domSel 指向
+     * 第 0 行 ⇒ 从第一行往上数，方向键当场变成死键）。两个选区同时活着本身是非法
+     * 状态（落光标已在 `placeCaret` 里收掉块选区），这里按「更明确的那一个」兜。
+     */
     const currentId = this.blockSel?.ids[0] ?? (fromIsland ? modelSel!.aBlock : domSel!.aBlock)
-    const next = ids[ids.indexOf(currentId) + dir]
-    if (!next) return false
+    const at = ids.indexOf(currentId)
+    /**
+     * 当前块不在可见行里（镜像岛里的源块、装载根自己的只读抬头……）：
+     * `indexOf` 的 -1 **不是**「第 0 行」——早先 `ids[-1 + dir]` 在 ↓ 时正好取到
+     * `ids[0]`，于是「往下按一格」直接跳到**整屏第一行**。没有相邻行就停原地。
+     */
+    if (at < 0) return 'stop'
+    const next = ids[at + dir]
+    // 真边界：停原地，不建块、不回标题、不选中——方向键只走到已存在的目标
+    if (!next) return 'stop'
     const reachable = this.caretReachable(next)
     const handOff = fromIsland || wasSelected
-    if (!handOff && reachable) return false
+    // 相邻行只是普通正文：浏览器的行盒移动比现算的落点更准（折行、行内原子都归它）
+    if (!handOff && reachable) return 'native'
     if (handOff && reachable) {
       const loc = locate(this.ed.doc, next)
       this.blockSel = null
       this.paintBlockSel()
       this.ed.events.selChange?.()
       this.ed.placeCaret(next, dir > 0 ? 0 : (loc ? plainLen(loc.block.content) : 0))
-      return true
+      return 'moved'
     }
     this.blockSel = { ids: [next], anchor: next }
     this.ed.sel = null
@@ -396,7 +454,7 @@ export class BlockSelection {
     this.ed.markCaret()
     this.paintBlockSel()
     this.ed.events.selChange?.()
-    return true
+    return 'moved'
   }
 
   /**

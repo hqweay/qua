@@ -48465,6 +48465,138 @@ await check('T510 挂载区 chrome 不进文本选区；正文/里层编辑器�
   return '页签/摘要/抬头/空态 user-select:none；mount-body 与 mount-editor 保持可选'
 })
 
+/**
+ * **T511：块选区是模型状态，不是「键盘的主人」——焦点在别处时方向键归那个控件。**
+ *
+ * 块选区是**全局**的（点了输入框它也还在）。早先 `move-up` 只按 `blockSelection`
+ * 就派发，于是「选好一块 → 点进输入框 → 按 ↑」会把块选区清掉、把模型光标塞进正文，
+ * 并把焦点抢回编辑面（反向验证实测：focus 在 input 时按一次 ↑，`bsel` 变为空、
+ * `ed.sel` 落到某块、`document.activeElement` 变成编辑器）。⇧↑ 同理：它去扩块选区，
+ * 顺手 `preventDefault` 掉输入框自己的文本扩选。
+ *
+ * 钉的是**焦点归属**：光标面（`ed.container`）才有编辑器导航，别的控件自己处理。
+ */
+await check('T511 块选区活着时，焦点在别处的 ↑/⇧↑ 不归编辑器（不抢焦点、不动选区）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const fx = await page.evaluate(() => {
+    const q = window.__qua
+    const ed = q.__editor
+    const root = ed.doc.roots.find((r) => r.children?.length > 3)
+    const b = root.children[1].id
+    q.focusBlock(b, 1)
+    return { b, text: q.allBlocks().find((x) => x.id === b)?.text ?? '' }
+  })
+  await page.waitForTimeout(250)
+  await page.keyboard.press('Escape') // 选中当前块：块选区活着
+  await page.waitForTimeout(250)
+  const selected = await page.evaluate(() => (window.__qua.__editor.bsel.blockSel?.ids ?? []).map((x) => x.slice(0, 6)))
+  assert(selected.length === 1, `前置：Esc 选中一块：${JSON.stringify(selected)}`)
+
+  // 焦点在**光标面之外**的一个输入框里（浮层里的输入框走 `layerOpen`，另一条路）
+  await page.evaluate(() => {
+    const i = document.createElement('input')
+    i.id = 'probe-input'
+    i.style.cssText = 'position:fixed;left:320px;top:8px;width:120px;z-index:9999'
+    document.body.appendChild(i)
+    i.value = 'abc'
+    i.focus()
+    i.setSelectionRange(1, 1)
+  })
+  const state = () =>
+    page.evaluate(() => {
+      const ed = window.__qua.__editor
+      return {
+        bsel: (ed.bsel.blockSel?.ids ?? []).map((x) => x.slice(0, 6)),
+        sel: ed.sel ? `${ed.sel.aBlock}@${ed.sel.aOff}` : null,
+        focus: document.activeElement?.id ?? document.activeElement?.tagName ?? '',
+        text: (document.getElementById('probe-input')?.value ?? '').slice(0, 8),
+      }
+    })
+  const before = await state()
+  assert(before.focus === 'probe-input' && before.bsel.length === 1, `前置：焦点在输入框、块选区在：${JSON.stringify(before)}`)
+
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(200)
+  let s = await state()
+  assert(s.bsel.length === 1 && s.sel === null, `输入框里的 ↑ 不许动块选区/塞模型光标：${JSON.stringify(s)}`)
+  assert(s.focus === 'probe-input', `输入框里的 ↑ 不许把焦点抢回编辑面：${JSON.stringify(s)}`)
+  await page.keyboard.press('Shift+ArrowUp')
+  await page.waitForTimeout(200)
+  s = await state()
+  assert(s.bsel.length === 1 && s.focus === 'probe-input', `输入框里的 ⇧↑ 也不许去扩块选区：${JSON.stringify(s)}`)
+  // 打进去的字必须落在这个输入框里（焦点真没被抢走）；块里的正文一个字都不能变
+  await page.keyboard.type('X')
+  await page.waitForTimeout(200)
+  s = await state()
+  const blockText = await page.evaluate((id) => window.__qua.allBlocks().find((x) => x.id === id)?.text ?? '', fx.b)
+  assert(s.text !== 'abc' && s.text.includes('X'), `打字应落在输入框里：${JSON.stringify(s)}`)
+  assert(blockText === fx.text, `打字不该写进正文块：${JSON.stringify({ blockText, was: fx.text })}`)
+
+  // 回到光标面：编辑器自己的 ↑ 照常（块首 ↑ 选中上一整块）
+  await page.evaluate(() => document.getElementById('probe-input')?.remove())
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), fx.b)
+  await page.waitForTimeout(200)
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(220)
+  s = await state()
+  assert(s.bsel.length === 1 || s.sel !== null, `回到正文后 ↑ 应照常导航：${JSON.stringify(s)}`)
+
+  await ctx.close()
+  return '焦点在输入框时 ↑/⇧↑/打字都归那个输入框；回到光标面后编辑器导航照常'
+})
+
+/**
+ * **T512：落光标＝块选区的结束；方向键从**看得见的那一行**出发。**
+ *
+ * 两个选区同时活着时（面板跳块、点卡片的下一站都走 `placeCaret`），方向键按
+ * **块选区那行**算邻居——光标会被搬去「选区上一行」。实测（本用例的形状）：
+ * 选区停在 A、光标在 B（A 下两行），按一次 ↑ 光标落到 A 上方的第 3 块，跳过 3 行。
+ * 用户看到的就是「光标往上跳」。
+ */
+await check('T512 置光标收掉块选区：↑ 从光标所在行算邻居，不从旧选区算', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const fx = await page.evaluate(() => {
+    const q = window.__qua
+    const ed = q.__editor
+    const root = ed.doc.roots.find((r) => r.children?.length > 6)
+    const A = root.children[3].id
+    const B = root.children[5].id
+    q.focusBlock(A, 1)
+    ed.bsel.selectCurrentBlock()
+    // 「把光标放到 B」——面板跳块/点卡片用的就是这一入口
+    ed.placeCaret(B, 0)
+    ed.container.focus()
+    const rows = ed.rows().filter((r) => !r.hidden).map((r) => r.block.id)
+    const aboveB = rows[rows.indexOf(B) - 1] ?? ''
+    const aboveA = rows[rows.indexOf(A) - 1] ?? ''
+    return {
+      A,
+      B,
+      aboveA,
+      aboveB,
+      bsel: (ed.bsel.blockSel?.ids ?? []).map((x) => x.slice(0, 6)),
+      caret: ed.sel?.aBlock ?? '',
+    }
+  })
+  assert(fx.bsel.length === 0, `落光标必须收掉块选区（两个选区不能同时活着）：${JSON.stringify(fx)}`)
+  assert(fx.caret === fx.B, `落光标之后光标在 B：${JSON.stringify(fx)}`)
+  assert(fx.aboveA && fx.aboveB && fx.aboveA !== fx.aboveB, `前置：A 与 B 上方各有一行：${JSON.stringify(fx)}`)
+
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(250)
+  const after = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    return { caret: ed.sel?.aBlock ?? '', bsel: (ed.bsel.blockSel?.ids ?? []).map((x) => x.slice(0, 6)) }
+  })
+  assert(after.caret === fx.aboveB, `↑ 应落到光标上一行（${fx.aboveB.slice(0, 6)}），不是旧选区上方（${fx.aboveA.slice(0, 6)}）：${JSON.stringify(after)}`)
+  assert(after.bsel.length === 0, `移动之后不该冒出块选区：${JSON.stringify(after)}`)
+
+  await ctx.close()
+  return 'placeCaret 收掉块选区；↑ 从光标行算邻居，落点不超过一行'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

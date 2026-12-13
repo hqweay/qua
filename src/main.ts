@@ -4548,9 +4548,12 @@ const app: App = {
     return ok
   },
   leaveCodeIsland: (dir) => {
-    const ok = ed.bsel.moveAdjacentBlock(dir, true)
-    if (ok) ed.container.focus({ preventScroll: true })
-    return ok
+    // 只有**真的落到了外层**才交还焦点：`stop`（岛在屏幕边界，没有相邻行）留在岛里，
+    // 此时外层没有插入点，把焦点交回去等于让下一个键无处可落。
+    const res = ed.bsel.moveAdjacentBlock(dir, true)
+    if (res !== 'moved') return false
+    ed.container.focus({ preventScroll: true })
+    return true
   },
   showSelectionRefPicker,
   toggleColorAxis,

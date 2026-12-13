@@ -12,6 +12,7 @@ import type { App, Handler } from '../../core/infra/ports.ts'
 import { buildCopyHtml, tagPayloadFromHtml } from '../../view/editor/clipboard-flavor.ts'
 import { copySourceIdOf } from '../../view/editor/copy-text.ts'
 import { openCodeEdit } from '../../view/editor/code-body.ts'
+import type { AdjacentMove } from '../../view/editor/block-selection.ts'
 import { curBlock, S, selectionOwns, targetBlock, targetIdsOf, targetsOfThisCall } from './shared.ts'
 
 /**
@@ -35,6 +36,13 @@ const copyRefs = (app: App, ids: readonly string[], opts?: { move?: boolean; anc
   })
   app.confirmGrab([...ids], t('ui.toast.blockRefCopied'))
 }
+/**
+ * 方向键三态 → 命令的「处理了吗」。
+ *
+ * 只有 `native`（块内行盒 / 交给浏览器跨到相邻正文行）才把键还回去；
+ * `stop`（真边界、选区态没有定义的方向）算**处理了**：边界键的落点不该由浏览器决定。
+ */
+const arrowHandled = (r: AdjacentMove): boolean => r !== 'native'
 /** 岛首行的源块是岛自己的根：向上越界的对象是这次露面，不是源树里不存在的上一行 */
 const atEmbedIslandTop = (app: App): boolean => {
   const s = app.ed.sel
@@ -491,11 +499,11 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.selection/extend-down': (a, app) => app.ed.bsel.extendBlockSelection(Number(a.dir) === -1 ? -1 : 1),
 
   'core.selection/move-up': (_a, app) => {
-    if (app.ed.bsel.hasBlockSelection()) return app.ed.bsel.moveAdjacentBlock(-1)
+    if (app.ed.bsel.hasBlockSelection()) return arrowHandled(app.ed.bsel.moveAdjacentBlock(-1))
     if (atEmbedIslandTop(app)) return app.selectEmbedHost(app.ed.embedHostId!)
-    return app.ed.bsel.moveAdjacentBlock(-1)
+    return arrowHandled(app.ed.bsel.moveAdjacentBlock(-1))
   },
-  'core.selection/move-down': (_a, app) => app.ed.bsel.moveAdjacentBlock(1),
+  'core.selection/move-down': (_a, app) => arrowHandled(app.ed.bsel.moveAdjacentBlock(1)),
   /* ---- 行内原子 ---- */
   'core.editor/insert-page-ref': (a, app) => {
     const pageId = S(a.pageId)

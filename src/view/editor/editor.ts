@@ -2429,6 +2429,17 @@ export class BlockEditor {
   placeCaret(id: string, offset: number, extend = false): void {
     const pos = this.posAt(id, offset)
     if (!pos) return
+    /**
+     * **落光标＝块选区的结束**：两个选区不能同时活着。
+     *
+     * 为什么必须在这里收（而不是每个调用方各记一次）：`placeCaret` 是「把光标放到
+     * 这里」的唯一入口——点卡片的下一站（dock-windows）、面板跳块（pages）、命令面
+     * （core.block/focus-block）都从它进来。两者同时活着时，方向键按**选区**的那一行
+     * 算邻居（bsel.ids[0]），于是光标从它真正所在的行被搬去「选区上一行」：实测选区在
+     * A、光标在 B（A 下两行），按一次 ↑ 光标落到 A 上方的第 3 块（跳过 3 行）。
+     * 用户看到的就是「光标往上跳」。
+     */
+    this.bsel.clearBlockSelection()
     const changed =
       this.sel?.aBlock !== id || this.sel?.aOff !== offset || this.sel?.hBlock !== id || this.sel?.hOff !== offset
     /**
@@ -2611,7 +2622,11 @@ export class BlockEditor {
   /* --------------------------------------------------------- 块选区 */
 
   private restoreSel(): void {
-    if (!this.sel) return
+    /**
+     * 块选区在场时**没有**要投影的光标：两者互斥，`sel` 只是迟到的残值。
+     * 这时投影一次会拨 `placeCaret` → 把块选区收掉（缩进/反缩进后「选区没了」）。
+     */
+    if (!this.sel || this.bsel.hasBlockSelection()) return
     const r = this.sel
     const all = flatten(this.doc)
     if (!all.some((b) => b.id === r.aBlock)) return
