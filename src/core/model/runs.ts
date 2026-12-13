@@ -206,8 +206,8 @@ export interface AssetRun {
  * 数学式 run：TeX 源就是内容，渲染只是投影。
  *
  * `display` 是**布局**，不是第二种数学：行内 `$x$` 与块级 `$$x$$` 是同一枚 run
- * 的两种排法。数学块（`core/math`）要求 content 恰好是一枚 `display:true` 的
- * MathRun——类型只声明骨架，源仍住 run 里，复制、搜索、撤销都只有一份。
+ * 的两种排法。数学块的典型形状是 content 恰好一枚 `display:true` 的 MathRun——
+ * 类型只声明骨架，源仍住 run 里，复制、搜索、撤销都只有一份。
  *
  * ⚠️ 与 AssetRun 同一条：数学式不携带 marks。公式内部是 TeX 的作用域，
  *    正文的粗体/颜色没有对应物；把 marks 挂上去只会在渲染时被静默丢掉。
