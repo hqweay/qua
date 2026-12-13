@@ -12,6 +12,11 @@ export interface PlayerFaceDeps {
   title: (blockId: string) => string
   /** 视频来源地址与 MIME；不可用 ⇒ `null`（给一句实话，不摆空面） */
   video: (blockId: string) => { url: string; mime: string } | null
+  /**
+   * 把当前时刻记成一条笔记（装配层插入并落焦）。
+   * 没有宿主（静态面／测试）就整颗按钮不画——按钮的存在即能力。
+   */
+  onCaptureNote?: (blockId: string, at: number) => void
   onExit: () => void
 }
 
@@ -60,6 +65,24 @@ export class PlayerFace {
     const status = document.createElement('div')
     status.className = 'reader-status player-status'
     status.textContent = t('ui.player.loading')
+
+    if (deps.onCaptureNote) {
+      const capture = document.createElement('button')
+      capture.type = 'button'
+      capture.className = 'player-note'
+      capture.title = t('ui.player.captureNoteTip')
+      capture.setAttribute('aria-label', t('ui.player.captureNoteTip'))
+      capture.appendChild(createIcon('notebook-pen', 'sm'))
+      const captureText = document.createElement('span')
+      captureText.textContent = t('ui.player.captureNote')
+      capture.appendChild(captureText)
+      capture.addEventListener('click', () => {
+        // 先停再记：笔记是站在这一刻写的，视频在背后继续跑会把人带走
+        video.pause()
+        deps.onCaptureNote?.(blockId, video.currentTime)
+      })
+      bar.append(capture)
+    }
 
     stage.append(video, status)
     root.append(bar, stage)

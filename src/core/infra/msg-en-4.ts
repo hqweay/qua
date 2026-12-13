@@ -326,6 +326,8 @@ export const EN4 = {
   'ui.player.loading': 'Loading video',
   'ui.player.noSource': 'This video is unavailable on this device',
   'ui.player.unsupported': 'This video codec cannot be played',
+  'ui.player.captureNote': 'Note this moment',
+  'ui.player.captureNoteTip': 'Capture the current time as a note',
   'ui.asset.pastedName': 'Pasted file',
   'ui.asset.bookOpen': 'Open reader',
   'ui.asset.bookRead': 'Read',

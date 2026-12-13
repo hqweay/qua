@@ -2282,6 +2282,8 @@ export const MSG = {
   'ui.player.loading': '正在载入视频',
   'ui.player.noSource': '这份视频在本机不可用',
   'ui.player.unsupported': '这个视频的编码无法播放',
+  'ui.player.captureNote': '记一笔',
+  'ui.player.captureNoteTip': '把当前时刻记成一条笔记',
   'ui.asset.pastedName': '粘贴的文件',
   'ui.asset.bookOpen': '打开阅读',
   'ui.asset.bookRead': '阅读',

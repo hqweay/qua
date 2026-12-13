@@ -26,8 +26,19 @@ export interface CiteChipInfo {
   dangling: boolean
 }
 
+/** 视频时刻只显示到秒：`83.4` → `01:23`；过一小时 `1:02:03`。 */
+function videoTimeLabel(at: number): string {
+  const total = Math.floor(at)
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  const mmss = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+  return h > 0 ? `${h}:${mmss}` : mmss
+}
+
 function locatorLabel(loc: CiteLocator): string {
   if (loc.kind === 'epub') return t('ui.reader.original')
+  if (loc.kind === 'video') return videoTimeLabel(loc.at)
   const pages = [...new Set(loc.spans.map((s) => s.page))].sort((a, b) => a - b)
   const first = pages[0] ?? 1
   const last = pages[pages.length - 1] ?? first

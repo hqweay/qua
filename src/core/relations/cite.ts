@@ -45,6 +45,8 @@ export type CiteSource = 'text' | 'region'
 export type CiteLocator =
   | { kind: 'pdf'; spans: readonly CiteSpan[]; source?: CiteSource }
   | { kind: 'epub'; cfi: string }
+  /** 视频时刻（秒，允许小数）：笔记记的是「播放到哪一刻」。 */
+  | { kind: 'video'; at: number }
 
 /** 这条出处是不是区域框选（决定阅读面画描边框还是填色高亮） */
 export function isRegionLocator(locator: CiteLocator): boolean {
@@ -100,6 +102,9 @@ function isLocator(v: unknown): v is CiteLocator {
   }
   if (v.kind === 'epub') {
     return typeof v.cfi === 'string' && v.cfi.trim() !== ''
+  }
+  if (v.kind === 'video') {
+    return typeof v.at === 'number' && Number.isFinite(v.at) && v.at >= 0
   }
   return false
 }

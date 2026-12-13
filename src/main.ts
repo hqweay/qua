@@ -3268,6 +3268,23 @@ function annotateExcerpt(bookId: string, text: string, locator: CiteLocator): bo
 }
 
 /**
+ * **记一笔**：把播放面的当前时刻记成视频块的子块（位置即归属）。
+ *
+ * 复用摘录那条插入通路（children 末尾、一笔撤销、整屏重排），不另立第二套落点判据；
+ * 右槽开视频卡是为了让用户当场写——中栏继续播/停，笔记列在旁边。
+ * 光标落点失败（窗口卡还没画出行）不补偿：笔记已经插入，点一下即可。
+ */
+function captureVideoNote(videoId: string, at: number): boolean {
+  const video = kb.get(videoId)
+  if (!video) return false
+  const { excerpt } = mkExcerptBlock(videoId, { kind: 'video', at }, '')
+  if (!insertExcerptBlock(videoId, excerpt)) return false
+  app.openInDock(videoId, 'right')
+  focusBlockInDock('right', videoId, excerpt.id)
+  return true
+}
+
+/**
  * 区域摘录 ＝ 书的一个资产子块：`_asset` 是裁剪后的字节，`_cite` 记出处与矩形。
  *
  * 顺序只能是「先入库、再开事务」：字节入库是异步且在事务外的，反过来会造出一个
@@ -3311,6 +3328,7 @@ const surface = setupSurface({
       if (!view || !assetViewUsable(view) || !isVideoMime(view.mime)) return null
       return { url: view.url, mime: view.mime }
     },
+    onCaptureNote: (id, at) => captureVideoNote(id, at),
     onExit: () => void closePlayer(),
   }),
   confirm: (o) => layers.confirm(o),
@@ -5112,6 +5130,7 @@ const app: App = {
       app.toast(t('ui.reader.deletedTip'), 'warn')
       return false
     }
+    if (cite.locator.kind === 'video') return app.openPlayer(cite.block, cite.locator.at)
     return app.openReader(cite.block, cite.locator)
   },
   closeReader: () => closeReader(),

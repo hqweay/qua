@@ -118,6 +118,35 @@ test('出处 chip：跨页页码、离开书页带书名、书删了变 dangling
   assert.equal(citeChipOf(epub, rebuild([book, block({ id: 'p2', children: [epub] })]))?.label, '原文')
 })
 
+test('视频时刻：合法 at 接受（含小数），负数／非有限／非数一律拒', () => {
+  const good = { block: 'video', locator: { kind: 'video', at: 83.4 } }
+  assert.equal(isCiteValue(good), true)
+  assert.equal(systemPropViolation(CITE_PROP, good), null)
+  assert.equal(isCiteValue({ block: 'video', locator: { kind: 'video', at: 0 } }), true, '0 秒合法')
+  for (const at of [-1, Number.NaN, Number.POSITIVE_INFINITY, '12', undefined, null]) {
+    const bad = { block: 'video', locator: { kind: 'video', at } }
+    assert.equal(isCiteValue(bad), false)
+    assert.equal(systemPropViolation(CITE_PROP, bad), 'invalid value for system prop "_cite"')
+  }
+  assert.equal(isCiteValue({ block: 'video', locator: { kind: 'video' } }), false, '缺 at 不是合法 locator')
+})
+
+test('出处 chip：视频时刻按 mm:ss 显示，跨分钟进位、过一小时带小时、只到秒', () => {
+  const video = block({ id: 'video', content: textRuns('讲座') })
+  const labelOf = (at: number): string | undefined => {
+    const note = block({
+      id: `note-${at}`,
+      props: { [CITE_PROP]: { block: 'video', locator: { kind: 'video', at } } },
+    })
+    return citeChipOf(note, rebuild([video]))?.label
+  }
+  assert.equal(labelOf(0), '00:00')
+  assert.equal(labelOf(83.4), '01:23', '小数向下取整到秒')
+  assert.equal(labelOf(59.9), '00:59')
+  assert.equal(labelOf(60), '01:00')
+  assert.equal(labelOf(3723), '1:02:03')
+})
+
 test('mkExcerptBlock：批注＝摘录的第一个空子块，子块自己不带出处', () => {
   const locator: CiteLocator = { kind: 'pdf', spans: [{ page: 3, rects: [rect] }] }
   const plain = mkExcerptBlock('book', locator, '一句引文')
