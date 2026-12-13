@@ -23643,6 +23643,111 @@ await check('M3b 设置页：同步独立页；连接器页退役；core.sync/op
 })
 
 /**
+ * **快捷键检索 ＋ 自动化键位格深链**：设置页按名字／按 chord 过滤（输入时只重画清单、
+ * 输入框不换人）；录入钮按下 ⌘K 直接以 chord 为查询。自动化卡抬头的键位格显当前 chord，
+ * 点它深链到快捷键页——查询词预填自动化名、目标行高亮并已进捕获态，按下新键即绑（库态）。
+ */
+await check('M3n 快捷键检索：按名过滤、按 chord 录入反查；自动化键位格深链进捕获绑键', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+
+  await page.evaluate(() => window.__qua.invoke('core.settings/open', { section: 'keys' }))
+  await page.waitForTimeout(500)
+  const total = await page.evaluate(() => document.querySelectorAll('.settings-key-row').length)
+  assert(total > 50, `快捷键页要有全量清单打底：${total}`)
+
+  await page.locator('[data-settings-keys-search]').click()
+  await page.keyboard.type('撤销')
+  await page.waitForTimeout(300)
+  const byName = await page.evaluate(() => ({
+    n: document.querySelectorAll('.settings-key-row').length,
+    undo: document.querySelector('[data-settings-key="core.history/undo|null"]') !== null,
+    focusBack: document.activeElement?.dataset?.settingsKeysSearch === '',
+    count: document.querySelector('[data-settings-keys-count]')?.textContent ?? '',
+  }))
+  assert(byName.undo && byName.n < total, `按名过滤后只留相关行且撤销行在场：${JSON.stringify(byName)}`)
+  assert(byName.focusBack, '输入时焦点必须留在搜索框（整面重画会把它换掉）')
+  assert(byName.count.includes('/'), `过滤时要报计数：${JSON.stringify(byName)}`)
+
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  const cleared = await page.evaluate(() => document.querySelectorAll('.settings-key-row').length)
+  assert(cleared === total, `Esc 清空查询回全量：${cleared}/${total}`)
+
+  // 按 chord 录入反查：⌘K 归谁，不用把字形拼出来
+  await page.locator('[data-settings-keys-record]').click()
+  await page.keyboard.press(`${MOD}+k`)
+  await page.waitForTimeout(300)
+  const byChord = await page.evaluate(() => ({
+    q: document.querySelector('[data-settings-keys-search]')?.value ?? '',
+    n: document.querySelectorAll('.settings-key-row').length,
+    pressed: document.querySelector('[data-settings-keys-record]')?.getAttribute('aria-pressed') ?? '',
+  }))
+  assert(byChord.q === 'mod+k', `录入后查询词就是 chord 本身：${JSON.stringify(byChord)}`)
+  assert(byChord.n >= 1 && byChord.n < total, `按 chord 过滤应命中少数行：${JSON.stringify(byChord)}`)
+  assert(byChord.pressed === 'false', '录入一次后自动退出录入态')
+
+  // 自动化卡键位格深链：未绑显「—」；点击直达设置页（查询预填＋高亮＋捕获态），按新键即绑
+  const ids = await page.evaluate(() => {
+    const hex = (n) => n.toString(16).padStart(32, '0')
+    const ruleId = hex(0xa3d001)
+    const mk = (id, content, props = {}) => ({ id, content, children: [], created: 1, modified: 1, props })
+    window.__qua.forceForest((forest) => {
+      forest.push(
+        mk(ruleId, [{ t: 'text', v: '探针规则键位' }], {
+          _automation: { enabled: true, triggers: ['manual'], branches: [{ steps: [] }] },
+        }),
+      )
+    })
+    return { ruleId }
+  })
+  await page.waitForTimeout(400)
+  const rowSel = `#editor .blk[data-block-id="${ids.ruleId}"]`
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), ids.ruleId)
+  await page.waitForTimeout(500)
+  await page.locator(`${rowSel} .tx`).first().click()
+  await page.waitForTimeout(400)
+  const keyBtn = await page.evaluate((sel) => {
+    const b = document.querySelector(`${sel} .blk-auto-key`)
+    return b ? { text: b.textContent ?? '', disabled: b.disabled } : null
+  }, rowSel)
+  assert(keyBtn && keyBtn.text === '—' && !keyBtn.disabled, `未绑时键位格显「—」且可点：${JSON.stringify(keyBtn)}`)
+
+  await page.locator(`${rowSel} .blk-auto-key`).click()
+  await page.waitForTimeout(700)
+  const landed = await page.evaluate((ruleId) => {
+    const want = `core.automation/run|{"automationId":"${ruleId}"}`
+    const row = [...document.querySelectorAll('.settings-key-row')].find((e) => e.dataset.settingsKey === want)
+    return {
+      tab: document.querySelector('[data-settings-tab][data-on="1"]')?.dataset.settingsTab ?? '',
+      q: document.querySelector('[data-settings-keys-search]')?.value ?? '',
+      flash: row?.dataset.flash ?? '',
+      capturing: row?.querySelector('[data-settings-capture]') !== null && row?.querySelector('[data-settings-capture]') !== undefined,
+    }
+  }, ids.ruleId)
+  assert(landed.tab === 'keys', `深链要落快捷键页：${JSON.stringify(landed)}`)
+  assert(landed.q === '探针规则键位', `查询词要预填自动化名：${JSON.stringify(landed)}`)
+  assert(landed.flash === '1', `目标行要高亮：${JSON.stringify(landed)}`)
+  assert(landed.capturing, '落页那一行要已经在捕获态（不用再点一次）')
+
+  await page.keyboard.press(`${MOD}+Shift+9`)
+  await page.waitForTimeout(400)
+  const bound = await page.evaluate((ruleId) => {
+    const want = `core.automation/run|{"automationId":"${ruleId}"}`
+    const row = [...document.querySelectorAll('.settings-key-row')].find((e) => e.dataset.settingsKey === want)
+    return {
+      chips: [...(row?.querySelectorAll('.settings-key-chip') ?? [])].map((e) => e.textContent ?? ''),
+      scope: row?.querySelector('.settings-key-scope')?.textContent ?? '',
+    }
+  }, ids.ruleId)
+  assert(bound.chips.some((c) => c.includes('9')), `按下新键行内即显新 chord：${JSON.stringify(bound)}`)
+  assert(bound.scope.includes('库'), `自动化键位是库态归属：${JSON.stringify(bound)}`)
+
+  await ctx.close()
+  return '设置页按名/按 chord 检索（Esc 清空、计数、焦点不丢）；自动化键位格深链预填+高亮+进捕获，绑键落库态行'
+})
+
+/**
  * **设置 · AI 页**：它是**设备级**资源，单独一页（不塞进同步页——那是库级）。
  * web 宿主没有模型桥 ⇒ 说一句实话，不画一屏点不动的控件。
  */

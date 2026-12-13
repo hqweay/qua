@@ -15,6 +15,7 @@ import {
   keymapRows,
   keymapSettingsRows,
   keyOwnerOf,
+  matchKeySettingsRow,
   resolveKey,
   setKeyActions,
   setLibraryKeys,
@@ -132,6 +133,49 @@ test('装配注入的动作表：无默认键配了就能命中；投影归库�
   setLibraryKeys({})
   assert.equal(resolveKey(autoEv, ctx(), true).hit, null, '库态摘掉后投影行按不动')
   assert.equal(resolveKey(ev('w', { altKey: true }), ctx(), true).hit?.command, 'core.view/axis-up', '设备态不受影响')
+
+  setKeyActions([])
+  setUserKeys({})
+  setLibraryKeys({})
+})
+
+test('设置页检索：名字／命令／别名／键位双形（canonical 与平台字形）都命中，空词全过', () => {
+  setUserKeys({})
+  setLibraryKeys({})
+  setKeyActions([
+    {
+      id: 'core.history/undo|null',
+      command: 'core.history/undo',
+      title: '撤销',
+      keywords: ['undo', 'rollback'],
+      defaultKey: 'mod+z',
+      scope: 'device',
+    },
+    {
+      id: 'core.automation/run|{"automationId":"auto-1"}',
+      command: 'core.automation/run',
+      title: '每周整理',
+      defaultKey: null,
+      scope: 'library',
+    },
+  ])
+  setLibraryKeys({ 'core.automation/run|{"automationId":"auto-1"}': 'mod+alt+r' })
+  const rows = keymapSettingsRows()
+  const undo = rows.find((r) => r.command === 'core.history/undo')!
+  const auto = rows.find((r) => r.command === 'core.automation/run')!
+
+  assert.equal(matchKeySettingsRow(undo, '', true), true, '空词不过滤')
+  assert.equal(matchKeySettingsRow(undo, '撤销', true), true, '按显示名')
+  assert.equal(matchKeySettingsRow(undo, 'UNDO', true), true, '按别名且大小写不敏感')
+  assert.equal(matchKeySettingsRow(undo, 'core.history', true), true, '按命令 id')
+  assert.equal(matchKeySettingsRow(undo, 'mod+z', true), true, '按 canonical 键形')
+  assert.equal(matchKeySettingsRow(undo, '⌘Z', true), true, '按 mac 字形')
+  assert.equal(matchKeySettingsRow(undo, 'Ctrl+Z', false), true, '按非 mac 字形')
+  assert.equal(matchKeySettingsRow(auto, '每周整理', true), true, '自动化按名（投影行标题）')
+  assert.equal(matchKeySettingsRow(auto, 'mod+alt+r', true), true, '自动化按已绑 chord 的 canonical 形')
+  assert.equal(matchKeySettingsRow(auto, '⌘⌥R', true), true, '自动化按已绑 chord 的字形')
+  assert.equal(matchKeySettingsRow(undo, '每周整理', true), false, '不相干的词不命中')
+  assert.equal(matchKeySettingsRow(auto, '撤销', true), false, '别的行的词不串扰')
 
   setKeyActions([])
   setUserKeys({})

@@ -42,6 +42,7 @@ import { renderIcon, type IconName } from '../../view/icons.ts'
 import { calcAvailable, canonicalAutomation, foldAccepts, followsRefs, isDirectOnly, readAutomation, sourceKindOf, valueExprOf, withBranchWhen, type ValueExpr } from '../../core/automation/automation.ts'
 import { topUpOf, triggerQueryFromWhen, withUp } from '../../core/automation/trigger-query.ts'
 import { displayNameOf } from '../../core/identity/alias.ts'
+import { keyLabel } from '../../core/infra/bindings.ts'
 import type { QueryNode, QuerySpec } from '../../core/query/query.ts'
 import { queryChips } from '../query/query-builder.ts'
 import { durationSegments, exprLabelOf as exprLabelOfShared, openCalcFlow as openCalcFlowShared, type CalcFlowDeps } from '../block-ui/calc-flow.ts'
@@ -114,6 +115,10 @@ export interface AutomationBodyDeps {
   /** 是否已固定到命令面板（库态偏好：跟库走；身体只读，写走 onPin） */
   pinned(): boolean
   onPin(on: boolean): void
+  /** 当前生效的快捷键（canonical 形；未绑=null）——键位覆盖住设置页，身体只读投影、点击深链过去改，不在这里捕获 */
+  keyHint(): string | null
+  /** 点键位格：去设置·快捷键页（装配层带查询词＋目标行深链过去） */
+  onOpenKeySettings(): void
   /** 整份定义写回（canonical 之后的；装配层负责事务、撤销与重画） */
   writeDef(def: AutomationDef): void
   /** 打开指定分支的「如果」条件编辑弹层（应用写 `_automation.branches[i].when`） */
@@ -132,6 +137,7 @@ export interface AutomationBody {
 export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
   const root = document.createElement('div')
   root.className = 'blk-auto'
+  const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
   let off: (() => void) | null = null
   let disposed = false
 
@@ -345,7 +351,22 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       deps.onPin(!pinned)
       render()
     })
-    head.append(toggle, run, pin)
+    // 快捷键格：与 pin 同属「到达方式」——读态显当前 chord，点它深链到设置页捕获（不在身体里绑，见 deps.keyHint 注）
+    const chord = deps.keyHint()
+    const keyBtn = document.createElement('button')
+    keyBtn.type = 'button'
+    keyBtn.className = 'blk-auto-key'
+    keyBtn.textContent = chord !== null ? keyLabel(chord, isMac) : '—'
+    const keyTip = !manual
+      ? t('ui.automation.keyNeedsManual')
+      : chord !== null
+        ? t('ui.automation.keyTipBound', { key: keyLabel(chord, isMac) })
+        : t('ui.automation.keyTipUnbound')
+    keyBtn.dataset.tip = keyTip
+    keyBtn.setAttribute('aria-label', keyTip)
+    keyBtn.disabled = !manual
+    keyBtn.addEventListener('click', () => deps.onOpenKeySettings())
+    head.append(toggle, run, pin, keyBtn)
     root.appendChild(head)
 
     // 坏形状：一句话指到定义（修复面＝打开那一块改 `_automation`；不静默消失）

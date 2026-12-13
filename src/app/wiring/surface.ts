@@ -72,6 +72,9 @@ export function setupSurface(deps: SurfaceDeps) {
   let pendingSettingsSection: SettingsSection | null = null
   /** 同一条路带过来的「进来就展开说明」：只有「查看更新说明」会用 */
   let pendingSettingsNotes = false
+  /** 深链到快捷键页的意图（自动化卡键位格）：查询词＋目标行，随打开带一次 */
+  let pendingKeysQuery: string | undefined = undefined
+  let pendingKeysActionId: string | undefined = undefined
 
   const dockDeps: DockContentDeps = {
     kb: deps.kb,
@@ -207,9 +210,15 @@ export function setupSurface(deps: SurfaceDeps) {
       const face = new SettingsFace(deps.settingsDeps())
       if (pendingSettingsSection) {
         // 先落页名再挂载：挂载那一帧就画在目标页上，不闪一下「界面」
-        face.openSection(pendingSettingsSection, { expandNotes: pendingSettingsNotes })
+        face.openSection(pendingSettingsSection, {
+          expandNotes: pendingSettingsNotes,
+          keysQuery: pendingKeysQuery,
+          keysActionId: pendingKeysActionId,
+        })
         pendingSettingsSection = null
         pendingSettingsNotes = false
+        pendingKeysQuery = undefined
+        pendingKeysActionId = undefined
       }
       settingsFace = face
       el.replaceChildren()
@@ -267,11 +276,17 @@ export function setupSurface(deps: SurfaceDeps) {
       pendingTerm = term
     },
     /** 设置面要落哪一页：面开着就当场切，没开就记到构造那一刻 */
-    requestSettingsSection(section: SettingsSection, expandNotes = false): void {
-      if (settingsFace) settingsFace.openSection(section, { expandNotes })
+    requestSettingsSection(
+      section: SettingsSection,
+      expandNotes = false,
+      intent?: { keysQuery?: string; keysActionId?: string },
+    ): void {
+      if (settingsFace) settingsFace.openSection(section, { expandNotes, ...intent })
       else {
         pendingSettingsSection = section
         pendingSettingsNotes = expandNotes
+        pendingKeysQuery = intent?.keysQuery
+        pendingKeysActionId = intent?.keysActionId
       }
     },
     refreshIfShown,

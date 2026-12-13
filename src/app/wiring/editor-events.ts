@@ -66,7 +66,8 @@ import { PropsDraftState } from '../../ui/block-ui/props-add-form.ts'
 import { ManageFieldsSection } from '../../ui/block-ui/manage-fields.ts'
 import { repaintGate } from '../../ui/block-ui/repaint-gate.ts'
 import { runTargetRows } from '../../app/retrieval/run-target-rows.ts'
-import { readAutomation, firstMatchingBranch } from '../../core/automation/automation.ts'
+import { automationName, readAutomation, firstMatchingBranch } from '../../core/automation/automation.ts'
+import { actionIdOf, keymapSettingsRows } from '../../core/infra/bindings.ts'
 import { aiRecipeLabel, allAiRecipes } from '../../core/ai/recipe.ts'
 import { matchesAutomationWhen, targetWhens } from '../../core/automation/run.ts'
 import { type Registry, type MenuRequest } from '../../core/commands/index.ts'
@@ -368,6 +369,23 @@ export function createEditorEvents(deps: EditorEventsDeps) {
       pinned: () => prefs().palettePins.includes(block.id),
       onPin: (on) => {
         void getRegistry().invoke('core.automation/pin', { automationId: block.id, on }, 'ui')
+      },
+      // 键位格读值走设置页同一份清单（keymapSettingsRows）：身体显的与设置页列的是同一个生效键，不另算一份
+      keyHint: () => {
+        const id = actionIdOf('core.automation/run', { automationId: block.id })
+        return keymapSettingsRows().find((r) => r.id === id)?.keys[0] ?? null
+      },
+      // 深链：查询词用自动化名（与投影行标题同源），目标行用动作身份——落页即高亮该行并进捕获态
+      onOpenKeySettings: () => {
+        void getRegistry().invoke(
+          'core.settings/open',
+          {
+            section: 'keys',
+            keysQuery: automationName(block) || block.id,
+            keysActionId: actionIdOf('core.automation/run', { automationId: block.id }),
+          },
+          'ui',
+        )
       },
       writeDef: (def) => {
         void getRegistry().invoke('core.automation/set-def', { automationId: block.id, def }, 'ui')

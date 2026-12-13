@@ -4661,6 +4661,29 @@
   color: var(--ui-text-tertiary);
   cursor: default;
 }
+/* 键位格：与 pin 同排的到达方式——只读显 chord，点击深链去设置页绑（mono 与设置页键位 chip 同形） */
+.blk-auto-key {
+  font-family: var(--ui-font-mono);
+  font-size: var(--ui-fs-xs);
+  line-height: 20px;
+  min-width: 20px;
+  padding: 0 var(--ui-gap-2);
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: var(--ui-radius-sm);
+  background: var(--ui-surface);
+  color: var(--ui-text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.blk-auto-key:hover:not(:disabled) {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+}
+.blk-auto-key:disabled {
+  color: var(--ui-text-tertiary);
+  opacity: 0.55;
+  cursor: default;
+}
 .blk-auto-broken {
   font-size: var(--ui-fs-xs);
   color: var(--ui-text-tertiary);
@@ -4963,46 +4986,6 @@ button.blk-auto-chip {
 .blk-auto-offset-num { flex: none; width: 3.5rem; }
 .blk-auto-offset-cell { display: inline-flex; align-items: center; gap: var(--ui-gap-1); flex: none; }
 .blk-auto-unit-label { color: var(--ui-text-tertiary); font-size: var(--ui-fs-xs); white-space: nowrap; }
-/* 快捷键槽：两格（槽位／优先级）同行；窄时整体换行，标签不折字 */
-.blk-auto-shortcut {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ui-gap-1) var(--ui-gap-2);
-  min-width: 0;
-}
-.blk-auto-shortcut-label {
-  font-size: var(--ui-fs-xs);
-  color: var(--ui-text-tertiary);
-  white-space: nowrap;
-}
-.blk-auto-shortcut-slot,
-.blk-auto-shortcut-priority {
-  font: inherit;
-  font-size: var(--ui-fs-xs);
-  padding: 0 var(--ui-gap-2);
-  border: 1px solid var(--ui-border-subtle);
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-surface);
-  color: var(--ui-text-secondary);
-  min-width: 0;
-}
-.blk-auto-shortcut-slot {
-  flex: 1 1 8em;
-}
-.blk-auto-shortcut-priority {
-  flex: 0 0 5em;
-}
-.blk-auto-shortcut-slot:disabled,
-.blk-auto-shortcut-priority:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-.blk-auto-shortcut-hint {
-  margin: 0;
-  font-size: var(--ui-fs-2xs);
-  color: var(--ui-text-tertiary);
-}
 
 /* 自动化身体的行容器：段标签在左，chips 行在右**纵向堆**——
    多行（多步骤／换行的长条件）不再水平挤成一排。 */

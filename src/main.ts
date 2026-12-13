@@ -36,6 +36,7 @@ import {
   setUserKeys,
   setLibraryKeys,
   setKeyActions,
+  actionIdOf,
   bindingIdOf,
   BINDINGS,
   type KeyAction,
@@ -5097,7 +5098,10 @@ const app: App = {
     if (!valid) return false
     // 设置面带页名：面没开着就记着、开着就当场切页（同步入口落「连接」）
     if (valid.kind === 'utility' && valid.face === 'settings' && opts?.section) {
-      surface.requestSettingsSection(opts.section, opts.expandNotes === true)
+      surface.requestSettingsSection(opts.section, opts.expandNotes === true, {
+        keysQuery: opts.keysQuery,
+        keysActionId: opts.keysActionId,
+      })
     }
     return openSurfaceTab(valid)
   },
@@ -6292,6 +6296,7 @@ function buildKeyActions(): KeyAction[] {
       id: bindingIdOf(b),
       command: b.command,
       title: decl?.title ?? b.command,
+      keywords: decl?.keywords ?? [],
       args: b.args as Record<string, unknown> | undefined,
       defaultKey: b.key ?? null,
       scope: 'device',
@@ -6300,9 +6305,10 @@ function buildKeyActions(): KeyAction[] {
   for (const decl of registry.list()) {
     if (decl.hidden) continue
     add({
-      id: `${decl.name}|null`,
+      id: actionIdOf(decl.name),
       command: decl.name,
       title: decl.title,
+      keywords: decl.keywords ?? [],
       defaultKey: null,
       scope: 'device',
     })
@@ -6312,7 +6318,7 @@ function buildKeyActions(): KeyAction[] {
     if (!def || !def.triggers.includes('manual')) continue
     const args = { automationId: b.id }
     add({
-      id: `core.automation/run|${JSON.stringify(args)}`,
+      id: actionIdOf('core.automation/run', args),
       command: 'core.automation/run',
       title: automationName(b) || b.id,
       args,

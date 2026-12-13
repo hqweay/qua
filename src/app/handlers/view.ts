@@ -67,7 +67,14 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
   'core.settings/open': (a, app) =>
     app.openSurface(
       { kind: 'utility', id: 'settings' },
-      isSettingsSection(a.section) ? { section: a.section } : undefined,
+      isSettingsSection(a.section)
+        ? {
+            section: a.section,
+            // 深链意图（自动化卡键位格）：查询词＋目标行原样往下带，落页那一刻由设置面消费
+            ...(typeof a.keysQuery === 'string' && a.keysQuery !== '' ? { keysQuery: a.keysQuery } : {}),
+            ...(typeof a.keysActionId === 'string' && a.keysActionId !== '' ? { keysActionId: a.keysActionId } : {}),
+          }
+        : undefined,
     ),
   'core.sync/open': (_a, app) => app.openSurface({ kind: 'utility', id: 'settings' }, { section: 'sync' }),
   // 调试菜单那一行与顶栏红点、设置·关于共用主进程同一次检查

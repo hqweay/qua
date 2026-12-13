@@ -1203,6 +1203,37 @@
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
+/* 检索行：输入吃中段，录入钮与计数收尾；计数是元信息，不与命令名抢档位 */
+.settings-keys-search-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap-2);
+  margin-bottom: var(--ui-gap-2);
+}
+.settings-keys-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.settings-keys-record[aria-pressed='true'] {
+  color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+}
+.settings-keys-count {
+  flex: 0 0 auto;
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+.settings-keys-empty {
+  margin: 0;
+  padding: var(--ui-gap-3) var(--ui-gap-2);
+  font-size: var(--ui-fs-xs);
+  color: var(--ui-text-tertiary);
+}
+/* 深链落点行（自动化卡键位格带过来）：落页那一帧用选中软底认出是哪一行 */
+.settings-key-row[data-flash='1'] {
+  background: var(--ui-accent-soft);
+}
 
 /* ---------------------------------------------------------------- 同步面 */
 /* 纸面一档：常驻、不自己消失 ⇒ low 影与结构线，不用浮层那套 */

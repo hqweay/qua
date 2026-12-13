@@ -12,6 +12,7 @@ import {
   keyLabel,
   keymapSettingsRows,
   keyOwnerOf,
+  matchKeySettingsRow,
   validateUserKey,
 } from '../../core/infra/bindings.ts'
 import { t, type MsgId } from '../../core/infra/msg.ts'
@@ -150,6 +151,10 @@ export class SettingsFace {
   private readonly deps: SettingsFaceDeps
   /** 正在捕获新键的行（同一时刻至多一行）；Esc 或失焦取消 */
   private capturingId: string | null = null
+  /** 快捷键页检索词：活在这一台面内（面关即弃），切页回来还在 */
+  private keysQuery = ''
+  /** 深链进来的目标行：画一次高亮＋滚动后即消费（见 bodyKeys 的 paintList） */
+  private keysHighlightId: string | null = null
   /** 捕获冲突时已提示过的占用者（再按一遍才确认）；换行或取消即作废 */
   private confirmConflict: string | null = null
   private readonly isMac = /Mac|iPhone|iPad/.test(navigator.platform)
@@ -200,10 +205,20 @@ export class SettingsFace {
    * `expandNotes` ＝ 进来就把发布说明展开（「查看更新说明」这条入口用），
    * 不再让用户落到关于页后自己再点一次状态行。
    */
-  openSection(tab: SettingsSection, opts?: { expandNotes?: boolean }): void {
+  openSection(
+    tab: SettingsSection,
+    opts?: { expandNotes?: boolean; keysQuery?: string; keysActionId?: string },
+  ): void {
     this.leavePanels(tab)
     this.activeTab = tab
     this.wantNotesOpen = opts?.expandNotes === true
+    // 深链意图（自动化卡键位格）：查询词预填、目标行高亮并直接进捕获态——落页即可按新键，中间不再要第二次定位
+    if (opts?.keysQuery !== undefined) this.keysQuery = opts.keysQuery
+    if (opts?.keysActionId) {
+      this.keysHighlightId = opts.keysActionId
+      this.capturingId = opts.keysActionId
+      this.confirmConflict = null
+    }
     if (this.root.isConnected) this.render()
     this.bodyEl.scrollTop = 0
   }
@@ -615,8 +630,112 @@ export class SettingsFace {
     const list = document.createElement('div')
     list.className = 'settings-keys'
     list.dataset.settings = 'keys'
-    for (const row of keymapSettingsRows()) list.append(this.keyRow(row))
-    sec.append(list)
+
+    /* 检索行：名字／命令／键位三形合一（判据在 bindings 的 matchKeySettingsRow）；
+       录入钮让「⌘↵ 归谁」直接按 chord 问，不用先把字形拼出来。
+       输入时只重画清单、不整面重画——整面重画会把输入框换掉、焦点与光标一起丢。 */
+    const searchRow = document.createElement('div')
+    searchRow.className = 'settings-keys-search-row'
+    const input = document.createElement('input')
+    input.className = 'ui-field settings-keys-search'
+    input.type = 'text'
+    input.spellcheck = false
+    input.autocomplete = 'off'
+    input.dataset.settingsKeysSearch = ''
+    input.placeholder = t('ui.settings.keysSearch')
+    input.setAttribute('aria-label', t('ui.settings.keysSearch'))
+    input.value = this.keysQuery
+    const recordBtn = document.createElement('button')
+    recordBtn.type = 'button'
+    recordBtn.className = 'settings-key-reset settings-keys-record'
+    recordBtn.dataset.settingsKeysRecord = ''
+    recordBtn.dataset.tip = t('ui.settings.keysRecord')
+    recordBtn.setAttribute('aria-label', t('ui.settings.keysRecord'))
+    recordBtn.setAttribute('aria-pressed', 'false')
+    renderIcon(recordBtn, 'lucide:keyboard', 'keyboard')
+    const count = document.createElement('span')
+    count.className = 'settings-keys-count'
+    count.dataset.settingsKeysCount = ''
+    searchRow.append(input, recordBtn, count)
+    sec.append(searchRow, list)
+
+    let recording = false
+    const paintList = (): void => {
+      const rows = keymapSettingsRows()
+      let filtered = rows.filter((r) => matchKeySettingsRow(r, this.keysQuery, this.isMac))
+      // 深链目标行被查询词筛掉了（自动化被改名等）：意图优先于词——放开查询保住这一行
+      if (
+        this.keysHighlightId !== null &&
+        rows.some((r) => r.id === this.keysHighlightId) &&
+        !filtered.some((r) => r.id === this.keysHighlightId)
+      ) {
+        this.keysQuery = ''
+        input.value = ''
+        filtered = rows
+      }
+      list.replaceChildren()
+      if (filtered.length === 0) {
+        const empty = document.createElement('p')
+        empty.className = 'settings-keys-empty'
+        empty.dataset.settingsKeysEmpty = ''
+        empty.textContent = t('ui.settings.keysNoMatch')
+        list.append(empty)
+      } else {
+        for (const row of filtered) list.append(this.keyRow(row))
+      }
+      count.textContent = this.keysQuery.trim() === '' ? '' : `${filtered.length} / ${rows.length}`
+      if (this.keysHighlightId !== null) {
+        const target = [...list.children].find(
+          (el) => el instanceof HTMLElement && el.dataset.settingsKey === this.keysHighlightId,
+        )
+        target?.scrollIntoView({ block: 'center' })
+        this.keysHighlightId = null
+      }
+    }
+
+    input.addEventListener('input', () => {
+      this.keysQuery = input.value
+      this.keysHighlightId = null
+      paintList()
+    })
+    recordBtn.addEventListener('click', () => {
+      recording = !recording
+      recordBtn.setAttribute('aria-pressed', String(recording))
+      if (recording) input.focus()
+    })
+    input.addEventListener('keydown', (e) => {
+      if (recording) {
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.stopPropagation()
+          recording = false
+          recordBtn.setAttribute('aria-pressed', 'false')
+          return
+        }
+        // 修饰键先于主键 keydown（⌘U 会先来一颗 key='Meta'）：忽略它，等真正的那颗（与捕获行同一判据）
+        if (e.key === 'Meta' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Shift') return
+        e.preventDefault()
+        e.stopPropagation()
+        if (!(e.metaKey || e.ctrlKey || e.altKey)) return
+        this.keysQuery = eventKeyId(e, this.isMac)
+        input.value = this.keysQuery
+        this.keysHighlightId = null
+        recording = false
+        recordBtn.setAttribute('aria-pressed', 'false')
+        paintList()
+        return
+      }
+      if (e.key === 'Escape' && this.keysQuery !== '') {
+        e.preventDefault()
+        e.stopPropagation()
+        this.keysQuery = ''
+        input.value = ''
+        this.keysHighlightId = null
+        paintList()
+      }
+    })
+
+    paintList()
     return sec
   }
 
@@ -624,6 +743,8 @@ export class SettingsFace {
     const el = document.createElement('div')
     el.className = 'settings-key-row'
     el.dataset.settingsKey = row.id
+    // 深链落点：这一行就是从自动化卡带过来的那条，落页那一帧先亮出来（消费后不再带）
+    if (row.id === this.keysHighlightId) el.dataset.flash = '1'
 
     const name = document.createElement('span')
     name.className = 'settings-key-name ui-ellipsis'

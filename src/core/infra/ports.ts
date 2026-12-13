@@ -1036,7 +1036,14 @@ export interface App {
    */
   openSurface(
     ref: { kind: 'derived' | 'utility'; id: string },
-    opts?: { section?: SettingsSection; expandNotes?: boolean },
+    opts?: {
+      section?: SettingsSection
+      expandNotes?: boolean
+      /** 快捷键页深链：进来就以此为查询词（自动化卡的键位格带当前块名过来） */
+      keysQuery?: string
+      /** 深链目标行（动作身份）：高亮并直接进入捕获态 */
+      keysActionId?: string
+    },
   ): boolean
   /**
    * **打开一本书的阅读面**（块 tab 的第二个面）。

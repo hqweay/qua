@@ -612,6 +612,9 @@ export const EN3 = {
   'ui.settings.propsLineHint': 'This is the **default** layout: compact collapses multiple columns into one line; one-per-line is easier to read but makes long pages longer. To change it for a single block, use the "..." at the end of its property row.',
   'ui.settings.keys': 'Keyboard shortcuts',
   'ui.settings.keysHint': 'Click a binding, then press the new keys; Esc to cancel',
+  'ui.settings.keysSearch': 'Search commands or keys…',
+  'ui.settings.keysRecord': 'Filter by pressing keys',
+  'ui.settings.keysNoMatch': 'No matching bindings',
   'ui.settings.capture': 'Press new keys...',
   'ui.settings.customized': 'Customized',
 

@@ -542,9 +542,14 @@ export const BINDINGS: Binding[] = [
 const userKeys = new Map<string, string | null>()
 const libraryKeys = new Map<string, string | null>()
 
+/** 动作身份：命令＋参数（keymap 没有 group，这就是全部）——装配层拼身份走这里，不手写模板 */
+export function actionIdOf(command: string, args?: Record<string, unknown>): string {
+  return `${command}|${JSON.stringify(args ?? null)}`
+}
+
 /** 键位绑定的身份（keymap 没有 group：命令＋参数就是全部） */
 export function bindingIdOf(b: Binding): string {
-  return `${b.command ?? b.submenu ?? ''}|${JSON.stringify(b.args ?? null)}`
+  return actionIdOf(b.command ?? b.submenu ?? '', b.args as Record<string, unknown> | undefined)
 }
 
 /** 整表替换用户覆盖（调用方给的是偏好里那份的现值；坏形状的项丢掉） */
@@ -583,6 +588,8 @@ export interface KeyAction {
   command: string
   title: string
   args?: Record<string, unknown>
+  /** 检索别名（命令声明的 keywords；投影行没有）——设置页搜索吃它，标题是本地化文案、搜不到英文别名时靠它兜底 */
+  keywords?: readonly string[]
   /** 绑定表里的默认键（没有则 null） */
   defaultKey: string | null
   /** 归属：由 args 是否引用库对象派生，设置面照此显示、写入照此分家 */
@@ -882,6 +889,8 @@ export interface KeymapSettingsRow {
   command: string
   /** 显示名（命令 title；投影行是自动化名） */
   title: string
+  /** 检索别名（命令 keywords；投影行为空，靠自动化名搜） */
+  keywords: readonly string[]
   /** 归属（派生，不改）：device ＝ 跟设备；library ＝ 跟库 */
   scope: 'device' | 'library'
   /** 生效键位（已归一；「已摘掉」＝ 空数组） */
@@ -900,6 +909,7 @@ export function keymapSettingsRows(): KeymapSettingsRow[] {
       id: a.id,
       command: a.command,
       title: a.title,
+      keywords: a.keywords ?? [],
       scope: a.scope,
       keys: eff === null ? [] : [eff],
       override: own,
@@ -907,6 +917,20 @@ export function keymapSettingsRows(): KeymapSettingsRow[] {
     })
   }
   return rows
+}
+
+/**
+ * 设置页检索判据：一个查询词同时问三件事——名字（标题）、命令、键位。
+ *
+ * 键位那一格两种形都要能命中：canonical（`mod+alt+r`，按 chord 录入时写入的形状）
+ * 与平台字形（`⌘⌥R`，人眼读的形状）——只认一种，「⌘↵ 归谁」和「mod+enter」必有一边搜不到。
+ */
+export function matchKeySettingsRow(row: KeymapSettingsRow, query: string, isMac: boolean): boolean {
+  const q = query.trim().toLowerCase()
+  if (q === '') return true
+  const hay = [row.title, row.command, ...row.keywords]
+  for (const k of row.keys) hay.push(k, keyLabel(k, isMac))
+  return hay.join('\n').toLowerCase().includes(q)
 }
 
 /** 给「Inspect Context Keys」用：把 ctx 里被绑定表引用到的键标出来 */
