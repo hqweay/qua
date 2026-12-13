@@ -482,6 +482,24 @@ HEAD index.html 中文片段 9；找不到 1
 - **判据**：圆角是按角色命名的形状语言（xs 微件 / sm 行内 / md 卡片 / lg 容器 / float 浮层 / pill 胶囊），与颜色、间距同一族 token 纪律（`[19]`）。裸像素圆角改一档时不跟、读起来像另一副面孔，且不报错。档位按角色定、不按当前像素抄近路：20px 以下的微件（热力格、记号条、内联背景）用 xs，4px 在那个尺寸上圆过头；新尺寸先进 `tokens.css` 再引用。
 - **反证两向**（已跑）：本条落地前全仓 12 处字面量圆角（2px 热力格/标记条、4px 色板格、带 fallback 的两处）逐一报行号并红；迁完 token 后绿。临时探针文件写 `border-radius: 7px` ⇒ 仅该行红；`var(--ui-radius-sm)`、`0`、`50%`、`inherit`、`0 var(--ui-radius-sm) var(--ui-radius-sm) 0` 并排放 ⇒ 不命中。删探针即全绿。
 
+### `[51]` Markdown 行末空格保真只许模板一处开启
+
+- **检查方式**：正则扫 `src/**/*.ts`（去掉注释）：`preserveTrailingSpaces: true` 只许出现在模板编译器（`src/core/automation/template-insert.ts`）；`decode` 的开关判定与 `parse` 的透传不是开启。
+- **判据**：行末空格保真是反规范偏离（CommonMark 把它当语法/噪声），唯一合理的存在理由是模板字面输入面；粘贴与导入必须走规范。偏离从哪开启必须静态可查——下一个入口顺手打开，全体静默改默认且不报错。
+- **反证两向**（已跑）：探针文件在另一处写 `parseMarkdown('x', { preserveTrailingSpaces: true })` ⇒ 本条红并报行号；删探针即全绿。机制的逐字行为由 markdown-contract 的开关组测试钉，本条只钉开启点。
+
+### `[52]` storage 串行队列只有一份实现
+
+- **检查方式**：正则扫 `src/core/storage/**/*.ts`（去掉注释）：`let tail: Promise` 与 `.then(run, run)` 入队惯用法除 `queue.ts` 外一处都不许有。
+- **判据**：tail 链（入队串行＋settle 等静止）曾在门面/设备态/两份端口里抄了四遍，等待合同改口径要改四处、漏一处就是某一层在卸载时先放行。机制收进 `createSerialQueue` 后不许再长第二份；OCR 的 commitChain 是另一域的串行，不在本条范围。
+- **反证两向**（已跑）：探针文件写 `let tail: Promise<unknown>` 与 `.then(run, run)` 各一行 ⇒ 两行都被报出；删探针即全绿。逐字行为（串行序、跨微任务入队的 settle、失败不堵后批）由 serial-queue 单测钉。
+
+### `[53]` click 认领只有一份实现
+
+- **检查方式**：正则扫 `src/view/editor/**/*.ts`（去掉注释）：`at: performance.now()` 盖章形状除 `click-claim.ts` 外一处都不许有。
+- **判据**：mousedown→click 的一次认领曾手搓两份——时间窗在两个消费点各写一遍、消费后不清、重置散在多个 mousedown 路径，漏写一次复位就是陈年认领静默吞掉后来点击的导航。合同（set/take 命中消费/clear/过期清除）收进 `createClickClaim` 后不许再手搓。
+- **反证两向**（已跑）：探针文件写 `{ id: 'x', at: performance.now() }` ⇒ 本条红并报行号；删探针即全绿。命中/未命中/过期逐项行为由 click-claim 单测（假时钟）钉。
+
 ---
 
 ## 7. 维护姿势

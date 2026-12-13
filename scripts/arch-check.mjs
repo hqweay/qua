@@ -2660,6 +2660,121 @@ function commandDecls() {
 }
 
 /* ═══════════════════════════════════════════════════════╗
+   ║ 51 · 行末空格保真的反规范偏离只许模板一处开启             ║
+   ╚═══════════════════════════════════════════════════════ */
+
+{
+  /**
+   * 来由：`preserveTrailingSpaces` 按规范本该是关的——CommonMark 把行末空格当语法
+   * （软换行消失、2+ 空格是硬换行记号、段尾丢弃）。强行保真只在字面输入面成立：
+   * 自动化模板是「作者打什么、运行后就是什么」，粘贴与导入则必须走规范行为。
+   * 偏离从哪一处开启必须静态可查：下一个入口顺手打开，等于全体静默改默认，
+   * 而且没有任何报错——硬换行语法变双空格、未建模提示消失都发生在别处。
+   */
+  const PRESERVE_HOME = 'src/core/automation/template-insert.ts'
+  const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/, '')
+  const hits = []
+  for (const f of walk(join(ROOT, 'src'), ['.ts'])) {
+    const r = rel(f)
+    if (r === PRESERVE_HOME) continue
+    readFileSync(f, 'utf8')
+      .split('\n')
+      .forEach((line, i) => {
+        if (/preserveTrailingSpaces\s*:\s*true/.test(strip(line)))
+          hits.push(`${r}:${i + 1} 行末空格保真只许在模板编译器开启（粘贴/导入走规范）`)
+      })
+  }
+  add({
+    id: 51,
+    title: 'Markdown 行末空格保真只许一处开启：反规范偏离收在模板面',
+    method:
+      '正则扫 `src/**/*.ts`（去掉注释）：`preserveTrailingSpaces: true` 只许出现在模板编译器打开处，`decode` 的开关判定与 `parse` 的透传不算开启',
+    scope: `src/**/*.ts（开启处在 ${PRESERVE_HOME}）`,
+    whitelist: `只有 ${PRESERVE_HOME} —— 模板是字面输入面，空格逐字进块是它的合同；粘贴/机器/导入默认关（规范行为）`,
+    hits: hits.length,
+    detail: hits,
+    note: '偏离的代价是别处的静默改样（硬换行变双空格、段尾多尾空格、CJK 软换行被塞空格），静态查只能钉「从哪开启」；开着时的逐字行为由 markdown-contract 的开关组测试钉。反证两向：在任一其它文件写一处 `preserveTrailingSpaces: true` ⇒ 本条红；删掉该行 ⇒ 绿',
+  })
+}
+
+/* ═══════════════════════════════════════════════════════╗
+   ║ 52 · storage 串行队列只有一份实现                          ║
+   ╚═══════════════════════════════════════════════════════ */
+
+{
+  /**
+   * 来由：tail 串行链（入队 `then(run, run)` ＋ settle 等静止）曾在门面/设备态/两份
+   * 端口里抄了四遍——等待合同改口径要改四处，漏一处就是某一层在卸载时先放行、
+   * 批次随后被杀（失败无声、无报错）。机制收进 `queue.ts` 的 `createSerialQueue`
+   * 后，这里只许它一份实现：谁再在 storage 层手搓 tail 链，本条当场红。
+   * OCR 的 commitChain 是另一域的串行（不在 storage 层），不在本条范围。
+   */
+  const QUEUE_HOME = 'src/core/storage/queue.ts'
+  const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/, '')
+  const hits = []
+  for (const f of walk(join(ROOT, 'src/core/storage'), ['.ts'])) {
+    const r = rel(f)
+    if (r === QUEUE_HOME) continue
+    readFileSync(f, 'utf8')
+      .split('\n')
+      .forEach((line, i) => {
+        const s = strip(line)
+        if (/let tail: Promise/.test(s)) hits.push(`${r}:${i + 1} 又手搓了一条 tail 队列 —— 用 createSerialQueue`)
+        if (/\.then\(run,\s*run\)/.test(s)) hits.push(`${r}:${i + 1} 又手搓了一条 tail 队列 —— 用 createSerialQueue`)
+      })
+  }
+  add({
+    id: 52,
+    title: 'storage 串行队列只有一份实现：tail 链只许在 `queue.ts`',
+    method:
+      '正则扫 `src/core/storage/**/*.ts`（去掉注释）：`let tail: Promise` 与 `.then(run, run)` 入队惯用法除 `queue.ts` 外一处都不许有',
+    scope: `src/core/storage/**/*.ts（实现在 ${QUEUE_HOME}）`,
+    whitelist: `只有 ${QUEUE_HOME} —— 入队串行与 settle 等静止的合同只定义一遍，四层各持一个实例并逐层委托`,
+    hits: hits.length,
+    detail: hits,
+    note: '队列的逐字行为（串行序、跨微任务入队的 settle、失败不堵后批）由 serial-queue 单测钉，本条只钉「机制不许再长第二份」。反证两向：在任一 storage 文件写一行 `let tail: Promise<unknown>` ⇒ 本条红；删掉 ⇒ 绿',
+  })
+}
+
+/* ═══════════════════════════════════════════════════════╗
+   ║ 53 · click 认领只有一份实现                                ║
+   ╚═══════════════════════════════════════════════════════ */
+
+{
+  /**
+   * 来由：mousedown→click 的一次认领（{目标 id, 盖章时刻}）曾在编辑器事件层手搓两份：
+   * 时间窗在两个消费点各写一遍、消费后不清、重置散在多个 mousedown 路径——
+   * 新加一条认领路径忘写复位，就是一枚陈年认领静默吞掉后来某次本该导航的点击。
+   * 合同（set / take 命中消费 / clear / 过期清除）收进 `click-claim.ts` 后，
+   * 编辑器目录里不许再出现手搓盖章形状。
+   */
+  const CLAIM_HOME = 'src/view/editor/click-claim.ts'
+  const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/, '')
+  const hits = []
+  for (const f of walk(join(ROOT, 'src/view/editor'), ['.ts'])) {
+    const r = rel(f)
+    if (r === CLAIM_HOME) continue
+    readFileSync(f, 'utf8')
+      .split('\n')
+      .forEach((line, i) => {
+        if (/at:\s*performance\.now\(\)/.test(strip(line)))
+          hits.push(`${r}:${i + 1} 又手搓了一枚认领 —— 用 createClickClaim`)
+      })
+  }
+  add({
+    id: 53,
+    title: 'click 认领只有一份实现：编辑器里不许再手搓盖章记录',
+    method:
+      '正则扫 `src/view/editor/**/*.ts`（去掉注释）：`at: performance.now()` 盖章形状除 `click-claim.ts` 外一处都不许有',
+    scope: `src/view/editor/**/*.ts（实现在 ${CLAIM_HOME}）`,
+    whitelist: `只有 ${CLAIM_HOME} —— 一次认领的 set/take/clear 与时间窗合同只定义一遍，编辑器只持有实例`,
+    hits: hits.length,
+    detail: hits,
+    note: '认领的逐项行为（命中消费、未命中保留、过期清除）由 click-claim 单测钉，本条只钉「机制不许再长第二份」。反证两向：在任一编辑器文件写一行 `{ id, at: performance.now() }` ⇒ 本条红；改走 createClickClaim ⇒ 绿',
+  })
+}
+
+/* ═══════════════════════════════════════════════════════╗
    ║ 等内核（不假装在跑）                                     ║
    ╚═══════════════════════════════════════════════════════ */
 
