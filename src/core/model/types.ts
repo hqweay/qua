@@ -27,6 +27,7 @@ import {
   isQueryBlock,
   type Block,
 } from './model.ts'
+import type { Run } from './runs.ts'
 
 /**
  * 一个类型的**声明**：纯数据、可序列化、无函数。
@@ -139,10 +140,11 @@ export const TYPE_DECLS: Record<string, TypeDecl> = {
   /**
    * **数学块**：行就是公式（公式住 content 的 MathRun），子块是注释/推导。
    *
-   * 为什么 `text: 'editable'` 而不是 `readonly`：**可写的是这一行的内容，不是公式源**。
-   * 公式源只有原子编辑器那一条路；行本身仍可承载一个同行的标签/说明（「行就是公式」
-   * 不禁止公式前后有字）。`readonly` 会让事务层拒绝数学 run 的源改写（`canCarryContent`
-   * 的主语是 content），于是浮层保存静默失败——这是实测过的形状，不是理论风险。
+   * `text: 'editable'` 只为了**公式源的结构化写入**（`setRunMath` 走同一条
+   * `commitContent`）；它**不是**说这一行可以打字。文字闸在这两处：
+   *   ① 输入面：`isReadonlyBlock` 把数学块当只读行（不给 contenteditable/光标）；
+   *   ② 模型面：`diff`/`validate` 禁止数学块**新增文字 run**（`mathContentAddsText`）。
+   * 名字走别名头（`_aliases`）；公式前后不再允许夹说明文字。
    */
   [MATH_TYPE]: { id: MATH_TYPE, children: 'content', text: 'editable' },
 }
@@ -181,6 +183,37 @@ export function typeDeclOf(b: Block): TypeDecl {
  */
 export function canWriteText(b: Block): boolean {
   return !isJournalBlock(b) && !isPropDefBlock(b) && typeDeclOf(b).text !== 'readonly'
+}
+
+/**
+ * 数学块的内容只许动公式 run：**新增文字 run** 一律不合法。
+ *
+ * 为什么不是「数学块 `text:'readonly'`」：那样 `setRunMath`（改 TeX 源）也会被
+ * 内容闸挡掉，而它是一次结构化原子编辑，不是在这一行打字。把差异收进这条判据后，
+ * 输入面（`isReadonlyBlock`）挡打字，模型面挡任何程序化路径塞字；公式源照常写。
+ *
+ * 允许现存文字保留（旧库/旧形状不因一次改源而炸），但**新增**或**改写**文字 run
+ * 会被拒——新增文字的判据是「next 里有 prev 没有的 text run」。
+ */
+export function mathContentAddsText(prev: readonly Run[], next: readonly Run[]): boolean {
+  const pool = new Map<string, number>()
+  for (const r of prev) {
+    if (r.t !== 'text') continue
+    const k = textRunKey(r)
+    pool.set(k, (pool.get(k) ?? 0) + 1)
+  }
+  for (const r of next) {
+    if (r.t !== 'text') continue
+    const k = textRunKey(r)
+    const n = pool.get(k) ?? 0
+    if (n === 0) return true
+    pool.set(k, n - 1)
+  }
+  return false
+}
+
+function textRunKey(r: Extract<Run, { t: 'text' }>): string {
+  return JSON.stringify([r.v, r.marks ?? null])
 }
 
 /**

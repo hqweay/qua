@@ -497,6 +497,9 @@ export const BINDINGS: Binding[] = [
    */
   { command: 'core.anno/pick-ink', kind: 'selection', when: 'editorTextFocus && !selectionEmpty', group: 'sel/1-mark', order: 80, layer: 'core', icon: 'lucide:baseline', label: t('menu.label.ink'), axis: 'ink' },
   { command: 'core.anno/pick-bg', kind: 'selection', when: 'editorTextFocus && !selectionEmpty', group: 'sel/1-mark', order: 82, layer: 'core', icon: 'lucide:highlighter', label: t('menu.label.pickBg'), axis: 'bg' },
+  // 选中纯文本 -> 行内公式：与「转为引用」同一道门（单块纯文本），不另开一套选区块判据；
+  // 公式不是普通 marks，所以单独成组，避免和加粗/斜体读成同一类格式。
+  { command: 'core.editor/selection-to-math', kind: 'selection', when: 'editorTextFocus && selectionRef', group: 'sel/2-convert', order: 10, layer: 'core', icon: 'lucide:variable', label: t('menu.label.math') },
   // 写备注：与「转为引用」同组（都是「这一段的去处」）。判据同宽：单块纯文本选区才有锚
   { command: 'core.notes/create', kind: 'selection', when: 'editorTextFocus && selectionRef', group: 'sel/2-ref', order: 25, layer: 'core', icon: 'lucide:message-circle', label: t('menu.label.writeNote') },
   /**

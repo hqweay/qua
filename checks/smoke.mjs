@@ -46829,6 +46829,106 @@ await check('T494 数学式插入是表单：取消无痕、提交才落库；�
   return '取消无痕、提交落点、数学块双向转换、选中转公式'
 })
 
+
+await check('T495 公式粘贴走同一路由；数学块不收文字、源仍可写；划选气泡有数学式', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.waitForFunction(() => Boolean(window.__qua?.__editor), { timeout: 10000 })
+  await page.waitForTimeout(250)
+  const ids = { host: 'aa100000000000000000000000000906', line: 'aa100000000000000000000000000907' }
+  const rootId = await page.evaluate((ids) => {
+    const q = window.__qua
+    const ed = q.__editor
+    const flat = []
+    const walk = (bs) => { for (const b of bs) { flat.push(b); walk(b.children ?? []) } }
+    walk(ed.store.blocks)
+    const root = flat.find((b) => b.props?._lists?.includes?.('page')) ?? flat.find((b) => !b.props?._date)
+    if (!root) return ''
+    q.forceForest(() => {
+      root.children = [
+        { id: ids.host, content: [{ t: 'text', v: 'x' }], children: [], created: 1, modified: 1 },
+        { id: ids.line, content: [{ t: 'text', v: '$E=mc^2$' }], children: [], created: 1, modified: 1 },
+      ]
+    })
+    q.invoke('core.block/focus-block', { blockId: root.id })
+    return root.id
+  }, ids)
+  assert(rootId !== '', '前置失败：没有可装载的页')
+  await page.waitForFunction((id) => window.__qua.__editor.doc.focusRootId === id, rootId, { timeout: 10000 })
+  await page.waitForSelector(`.blk[data-block-id="${ids.host}"] .tx`, { state: 'attached' })
+
+  const paste = (text) => page.evaluate((text) => {
+    const ed = window.__qua.__editor
+    const tx = ed.txEl(ed.sel?.aBlock ?? '') ?? document.querySelector('.tx')
+    const dt = new DataTransfer()
+    dt.setData('text/plain', text)
+    dt.setData('text/html', '')
+    const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
+    ;(tx ?? document.body).dispatchEvent(ev)
+  }, text)
+
+  // 行内 `$…$`：默认 ⌘V 与「粘贴为 Markdown」走同一个 parseMarkdown / inlineRunsOf
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), ids.host)
+  await paste('结果为 $E=mc^2$。')
+  await page.waitForTimeout(300)
+  const inline = await page.evaluate((id) => ({
+    content: window.__qua.__editor.store.find(id)?.content,
+    atoms: document.querySelectorAll(`.blk[data-block-id="${id}"] .atom-math`).length,
+  }), ids.host)
+  assert(inline.content.some((r) => r.t === 'math' && r.tex === 'E=mc^2'), `行内公式应落成 MathRun：${JSON.stringify(inline.content)}`)
+  assert(inline.atoms === 1, `行内公式应渲染：${inline.atoms}`)
+
+  // `$$…$$`：整段是一块数学块，走 pasteParsed 的同一条解析
+  await page.evaluate((id) => { const ed = window.__qua.__editor; ed.write((tx) => tx.patch(id, (b) => { b.content = [] })); ed.renderAll() }, ids.host)
+  await page.waitForTimeout(120)
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), ids.host)
+  await paste('$$1+1=2$$')
+  await page.waitForTimeout(300)
+  const blockPaste = await page.evaluate(() => {
+    const all = []; const walk = (bs) => { for (const b of bs) { all.push(b); walk(b.children ?? []) } }
+    walk(window.__qua.__editor.store.blocks)
+    return all.find((b) => b.props?._type === 'core/math')?.content?.[0]
+  })
+  assert(blockPaste?.t === 'math' && blockPaste.tex === '1+1=2' && blockPaste.display === true, `$$…$$ 应落成数学块：${JSON.stringify(blockPaste)}`)
+
+  // 数学块的行不收文字；公式原子仍可打开源编辑器并写回
+  const mathId = await page.evaluate(() => {
+    const all = []; const walk = (bs) => { for (const b of bs) { all.push(b); walk(b.children ?? []) } }
+    walk(window.__qua.__editor.store.blocks)
+    return all.find((b) => b.props?._type === 'core/math')?.id ?? ''
+  })
+  assert(mathId !== '', '前置失败：没有数学块')
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), mathId)
+  await page.keyboard.type('abc')
+  await page.waitForTimeout(200)
+  const typed = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content, mathId)
+  assert(typed.length === 1 && typed[0].t === 'math', `数学块不应收文字：${JSON.stringify(typed)}`)
+  await page.click(`.blk[data-block-id="${mathId}"] .atom-math`)
+  await page.waitForSelector('.popover .math-source', { timeout: 5000 })
+  await page.fill('.popover .math-source', '2+2=4')
+  await page.keyboard.press(kbd('mod+Enter'))
+  await page.waitForTimeout(250)
+  const edited = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content, mathId)
+  assert(edited.length === 1 && edited[0].t === 'math' && edited[0].tex === '2+2=4', `数学源应可写：${JSON.stringify(edited)}`)
+
+  // 划选气泡：单块纯文本选区上出现「数学式」（命令本体在 T494 已验）
+  await page.evaluate((id) => {
+    window.__qua.focusBlock(id, 0)
+    const tx = document.querySelector(`.blk[data-block-id="${id}"] .tx`)
+    const node = [...tx.childNodes].find((n) => n.nodeType === 3)
+    const r = document.createRange()
+    r.setStart(node, 0)
+    r.setEnd(node, node.textContent.length)
+    const s = getSelection()
+    s.removeAllRanges()
+    s.addRange(r)
+  }, ids.line)
+  await page.waitForTimeout(500)
+  const hasMathRow = await page.evaluate(() => Boolean(document.querySelector('.sel-btn[data-command="core.editor/selection-to-math"]')))
+  assert(hasMathRow, '划选气泡应出现数学式入口')
+  await ctx.close()
+  return '粘贴同一路由、公式块拒收文字、源可写、气泡有数学式'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

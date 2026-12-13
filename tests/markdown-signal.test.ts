@@ -20,6 +20,8 @@ yes('纯缩进大纲（无标记短语成树）', '项目调研\n  访谈用户\
 yes('引文行成串', '> 第一句引文在这里\n> 第二句引文在这里\n> 第三句引文在这里')
 yes('多家族小样本（标题＋引文＋列表各一，信号行满三）', '# 标题\n> 有一段引文在这里说明\n- 一个列表项在这里')
 yes('CRLF 换行', '# 计划\r\n- 买菜\r\n- 做饭\r\n- 写代码\r\n')
+yes('块级公式独占一段（$$…$$）', '$$\nE=mc^2\n$$')
+yes('单行块级公式（$$…$$）', '$$E=mc^2$$')
 yes('围栏成对即成立（哪怕只有代码）', '```\nconst answer = 42\n```')
 // 已知误判类：内容本身在讲 Markdown 的文本会被判为文档，靠「以纯文本粘贴」逃生——行为钉住，不假装解决
 yes('（已知误判类）Markdown 教程文本', '# 标题这样写\n\n正文里也可以写列表：\n\n- 列表项一\n- 列表项二\n\n```md\n# 示例\n```')
@@ -49,6 +51,8 @@ const yesInline = (name: string, text: string) =>
 const noInline = (name: string, text: string) =>
   test(`行内反例：${name}`, () => assert.equal(markdownInlineSignal(text), false, name))
 
+yesInline('行内公式（含等号）', '结果为 $E=mc^2$。')
+yesInline('整段即一枚行内公式', '$E=mc^2$')
 yesInline('整段即一枚加粗', '**嘎嘎**')
 yesInline('句中加粗', '这是**加粗**的文字说明在这里。')
 yesInline('删除线成对', '这一行~~先删掉~~再改的内容。')
@@ -57,6 +61,7 @@ yesInline('Markdown 链接', '官网 [示例站](https://example.com) 在这里�
 yesInline('单星斜体成对', '文字 *重点* 二字在这里。')
 yesInline('下划线斜体成对（词界外）', '文字 _重点_ 二字在这里。')
 
+noInline('未闭合行内公式', '结果是 $E=mc^2')
 noInline('乘法单星（记号后跟空白不成对）', '结果是 3 * 4 = 12 constants')
 noInline('幂运算双星只有一处不成对', 'value = 2**3')
 noInline('蛇形命名的下划线贴着词', '变量 a_b_c 的值在这里说明。')

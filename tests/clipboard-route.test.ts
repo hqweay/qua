@@ -39,6 +39,18 @@ test('弱信号 + 行内强记号 ⇒ 无 markdown 候选、inline 为真', () =
   assert.equal(c.inline, true)
 })
 
+test('行内公式 ⇒ inline 候选（不落字面）', () => {
+  const c = clipboardCandidates({ refs: null, text: '结果为 $E=mc^2$。' })
+  assert.equal(c.markdown, undefined)
+  assert.equal(c.inline, true)
+})
+
+test('块级公式 ⇒ markdown 候选（交给 pasteParsed 落数学块）', () => {
+  const c = clipboardCandidates({ refs: null, text: '$$1+1=2$$' })
+  assert.equal(c.inline, false)
+  assert.ok(c.markdown && c.markdown.blocks.length > 0)
+})
+
 test('纯散文 ⇒ 全空候选', () => {
   const c = clipboardCandidates({ refs: null, text: plainText })
   assert.equal(c.markdown, undefined)

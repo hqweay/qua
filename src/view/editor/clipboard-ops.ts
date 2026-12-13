@@ -15,10 +15,12 @@ import {
   blockTypeOf,
   canWriteText,
   isAutomationBlock,
+  isMathBlock,
   isBlankPlaceholder,
   isQueryBlock,
   parseMarkdown,
   looksLikeCode,
+  hasMathInline,
   inlineRunsOf,
   setBlockType,
   type ParsedBlock,
@@ -71,7 +73,7 @@ export class ClipboardOps {
      * 那个异常会把 `entryDepth` 永久留在 1：此后所有编辑都记不进撤销栈（⌘Z 看着像坏了）。
      */
     const target = locate(this.ed.doc, blockId)?.block ?? this.ed.store.find(blockId)
-    if (!target || !canWriteText(target)) return null
+    if (!target || isMathBlock(target) || !canWriteText(target)) return null
     const s = this.ed.sel
     const cut =
       s && s.aBlock === blockId && s.hBlock === blockId && s.aOff !== s.hOff
@@ -84,7 +86,7 @@ export class ClipboardOps {
     const loc = locate(this.ed.doc, id)
     if (!loc) return
     // 只读行不落内容：调用方可能绕过 `pasteTarget` 直接调这里（命令／测试），判据同一份
-    if (!canWriteText(loc.block)) return
+    if (isMathBlock(loc.block) || !canWriteText(loc.block)) return
     // 区间选中＝先删后贴，插入点就是范围起点；两步在**同一笔**内容写里落
     const at = cut ? Math.min(cut.from, cut.to) : offset
     const cutTo = cut ? Math.max(cut.from, cut.to) : offset
@@ -190,7 +192,7 @@ export class ClipboardOps {
     const targetId = opts?.targetId ?? selIds[selIds.length - 1] ?? this.ed.sel?.aBlock ?? this.ed.rows()[0]?.block.id
     if (!targetId) return { applied: false, unsupported, refused: true }
     const target = locate(this.ed.doc, targetId)?.block ?? this.ed.store.find(targetId)
-    if (!target || isQueryBlock(target) || isAutomationBlock(target) || !canWriteText(target)) {
+    if (!target || isMathBlock(target) || isQueryBlock(target) || isAutomationBlock(target) || !canWriteText(target)) {
       return { applied: false, unsupported, refused: true }
     }
     const floc = locate({ roots: this.ed.store.blocks } satisfies Doc, targetId)
@@ -306,7 +308,8 @@ export class ClipboardOps {
   private inlineRunsForLine(line: string): InlineRun[] {
     if (!line.trim()) return this.runsWithRefs(line)
     // 代码行形（运算符／关键字／`//`、`/*` 起头）不渲染：那是作为代码被复制的文本
-    if (looksLikeCode(line)) return this.runsWithRefs(line)
+    // 代码行不渲染行内记号；但 `$E=mc^2$` 的 `=` 是公式的一部分，不是代码信号。
+    if (looksLikeCode(line) && !hasMathInline(line)) return this.runsWithRefs(line)
     const parsed = parseMarkdown(line)
     const b = parsed.blocks[0]
     if (
@@ -392,7 +395,7 @@ export class ClipboardOps {
     const loc = locate(this.ed.doc, target.blockId)
     if (!loc) return 'gone'
     // 只读行不落内容（与 `pasteTarget`／`pasteAt` 同一判据）
-    if (!canWriteText(loc.block)) return 'refused'
+    if (isMathBlock(loc.block) || !canWriteText(loc.block)) return 'refused'
     /**
      * **多块引用味保住块边界**：复制了两个块，光标态粘贴就不是「两枚引用挤一行」。
      * 单个 id 仍是行内引用（往句子里放一枚引用）；非空划选仍走「替换选区」——

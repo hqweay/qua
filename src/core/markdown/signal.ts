@@ -140,9 +140,25 @@ function scanSignalLines(text: string): SignalScan {
   return scan
 }
 
+/**
+ * 数学：`$…$` 是行内原子，`$$…$$` 独占一行是数学块。
+ *
+ * 先于代码行判据：`$E=mc^2$` 含 `=`，`looksLikeCode` 会把它当代码；
+ * 但美元对是用户显式写下的数学边界，不能被「行里出现运算符」否掉。
+ */
+const MATH_INLINE = /(?<![\\$])\$(?!\$)[^$\n]+(?<!\\)\$(?!\$)/
+
+/** 这一行是否含 `$…$` 行内公式（代码行判据的数学例外，导出给粘贴行内解析共用）。 */
+export function hasMathInline(text: string): boolean {
+  return MATH_INLINE.test(text)
+}
+const MATH_BLOCK = /^\s*\$\$[\s\S]*?\$\$\s*$/
+
 /** 块判据：围栏成对即成立；其余看信号／散文／代码三组占比（见文件头）。 */
 export function markdownDocumentSignal(text: string): boolean {
   if (!text.trim()) return false
+  // 一整段就是一块 `$$…$$`：这是块级公式，不是普通散文；交给 parseMarkdown 落数学块。
+  if (MATH_BLOCK.test(text)) return true
   const scan = scanSignalLines(text)
   if (scan.fencePair) return true
   const n = scan.totalLines
@@ -181,5 +197,10 @@ const INLINE_STRONG: readonly RegExp[] = [
 export function markdownInlineSignal(text: string): boolean {
   if (!text.trim()) return false
   const { outsideLines } = scanSignalLines(text)
-  return outsideLines.some((l) => !looksLikeCode(l) && INLINE_STRONG.some((re) => re.test(l)))
+  return outsideLines.some(
+    (l) =>
+      // 数学式优先于代码行判据：`$E=mc^2$` 的 `=` 是公式的一部分，不是代码信号。
+      MATH_INLINE.test(l) ||
+      (!looksLikeCode(l) && INLINE_STRONG.some((re) => re.test(l))),
+  )
 }

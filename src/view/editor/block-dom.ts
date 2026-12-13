@@ -360,7 +360,8 @@ import { applyMarkColor, makeRunEl, tagForMark } from './run-dom.ts'
  *   分开写会立刻分叉（2026-10-20 实际踩过：只读行让 ⌘A 的原生全选退化成空选区）。
  */
 export function isReadonlyBlock(b: Block): boolean {
-  return isJournal(b) || typeDeclOf(b).text === 'readonly'
+  // 数学块的行是公式源的结构化露面：不给打字，但公式源仍走原子编辑器的写入口。
+  return isJournal(b) || isMathBlock(b) || typeDeclOf(b).text === 'readonly'
 }
 
 /**

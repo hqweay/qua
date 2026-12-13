@@ -48,6 +48,7 @@ import {
   isJournal,
   focusRootOf,
   isEmbedBlock,
+  isMathBlock,
   toggleChildrenCollapsed,
   toggleCollapsed,
   toggleBodyCollapsed,
@@ -3789,7 +3790,7 @@ export class BlockEditor {
    */
   runToText(runId: string): boolean {
     const hit = this.findRun(runId)
-    if (!hit) return false
+    if (!hit || isMathBlock(hit.block)) return false
     const run = hit.run
     let text = ''
     if (run.t === 'ref') {

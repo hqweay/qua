@@ -33,7 +33,7 @@
  */
 import { walkForest } from '../model/walk.ts'
 import type { Block } from '../model/model.ts'
-import { canCarryContent } from '../model/types.ts'
+import { canCarryContent, isMathBlock, mathContentAddsText } from '../model/types.ts'
 import { systemPropViolation } from '../props/system-props.ts'
 import type { Op, ForestLookup } from './types.ts'
 
@@ -127,6 +127,8 @@ export function validate(forest: readonly Block[], ops: readonly Op[], lookup?: 
           // 判据只有一份：`canCarryContent`（新块 genesis 在它里面已放行；这里 `pre` 存在）
           if (!canCarryContent(pre, { allowPropDefRename: true })) {
             out.push({ index: i, blockId: op.id, reason: 'content is protected (journal/prop-def/query/readonly text)' })
+          } else if (pre && isMathBlock(pre) && op.value.content && mathContentAddsText(pre.content, op.value.content)) {
+            out.push({ index: i, blockId: op.id, reason: 'math block content cannot gain text runs' })
           }
         }
         const parentId = op.value.parent
