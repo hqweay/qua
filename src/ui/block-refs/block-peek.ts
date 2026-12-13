@@ -10,7 +10,9 @@
  *
  * 委托口径：`data-ref-to` 唯一判据（`peekTargetOf`），但分两条意图通道：
  *   · **隐式**：正文引用要**停住** 600ms 才开（指针移动超过几个像素就重排计时）；
- *     扫读一行时连续 move 一路把计时推后，停住才到点。行尾归属 chip（`data-tag-id`）
+ *     扫读一行时连续 move 一路把计时推后，停住才到点。已开着面时换目标走同一把尺
+ *     （停住才切，路过不切、进浮面取消待切）——不按「上一张开着」直切，那样路过
+ *     第二个引用就会偷换内容、还会抢走正要进浮面的指针。行尾归属 chip（`data-tag-id`）
  *     不走隐式——它是每行都有的归属标记，不是「去读的内容」。
  *   · **显式**：按住 ⌘/Ctrl 指向任何引用（含归属 chip）立即开，不等待；
  *     悬停后按下修饰键也同样立即开。
@@ -335,10 +337,16 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       onDismiss: onSurfaceDismiss,
       onPointerEnter: () => {
         clearTimeout(hideTimer)
+        hideTimer = 0
         pointerOnSurface = true
+        // 进了浮面＝在看现在这张：待切的目标作废，别在用户读它时把内容换走
+        clearShow()
       },
       onPointerLeave: () => {
         pointerOnSurface = false
+        // 指针离开浮面同样要排释放：chip 不能只在「离开触发」时释放——
+        // 触发→浮面→离开这条路不补排，chip 就没人放、浮面永远不走
+        if (!pinned) armHideRelease()
       },
     })
     surface.el.classList.add('block-peek')
@@ -504,6 +512,12 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     surface?.holders.release('chip')
   }
 
+  /** 离开宽限统一入口：触发与浮面都排这一条，别各写一份计时（漏一条路径就是泄漏） */
+  const armHideRelease = (): void => {
+    clearTimeout(hideTimer)
+    hideTimer = window.setTimeout(releaseChip, PEEK_HIDE_GRACE)
+  }
+
   /* ---------------- 委托：hover 一条路 ---------------- */
 
   /** 触摸设备没有 hover 就不武装（tap ＝ 打开，语义不硬套） */
@@ -556,7 +570,13 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
         if (shiftHeld) trySwitchLens('refs')
         return
       }
-      switchTarget(hit.id, hit.context, shiftHeld ? 'refs' : 'block')
+      // 热切换与冷开同一把尺：停住才切（路过不切、进浮面取消）。直切会让扫读者
+      // 路过的第二个引用偷走内容、也会抢在指针进浮面前换面。显式修饰键仍零等待。
+      if (explicit) {
+        switchTarget(hit.id, hit.context, shiftHeld ? 'refs' : 'block')
+        return
+      }
+      armShow(hit.id, hit.context, PEEK_REF_SHOW_DELAY, x, y)
       return
     }
     armShow(hit.id, hit.context, explicit ? PEEK_EXPLICIT_DELAY : PEEK_REF_SHOW_DELAY, x, y)
@@ -577,7 +597,12 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
     // 归属 chip 的普通 hover 只记指针位置，不弹、也不移动已开面的锚点
     if (!explicit && hit.ownership) return
     if (same) {
-      if (surface) surface.holders.set('chip', 'pointer')
+      if (surface) {
+        surface.holders.set('chip', 'pointer')
+        // 从浮面回到同一触发：刚在 pointerleave 排的释放作废，人还在这枚引用上
+        clearTimeout(hideTimer)
+        hideTimer = 0
+      }
       return
     }
     startHover(hit, explicit, e.clientX, e.clientY)
@@ -612,8 +637,9 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       clearShow()
       return
     }
-    clearTimeout(hideTimer)
-    hideTimer = window.setTimeout(releaseChip, PEEK_HIDE_GRACE)
+    // 离开当前触发：待切的目标作废，并排上关面宽限（统一入口，与浮面离开同一条）
+    clearShow()
+    armHideRelease()
   }
 
   /**
@@ -638,7 +664,8 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       if (pendingId) clearShow()
       return
     }
-    if (pinned || surface) return
+    if (pinned) return
+    // 待开（含热切换待切）先走停住重排——浮面开着时同样适用，不能被 surface 短路掉
     if (pendingId) {
       const dx = e.clientX - dwellX
       const dy = e.clientY - dwellY
@@ -655,6 +682,7 @@ export function createBlockPeek(deps: BlockPeekDeps): BlockPeek {
       }
       return
     }
+    if (surface) return
     // 补认：指针本来就在引用上（监听前已停住 / 从控件回来没有 mouseover）
     const hit = peekTargetOf(e.target instanceof Element ? e.target : null, { allowOwnership: true })
     if (!hit) {

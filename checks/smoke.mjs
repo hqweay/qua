@@ -37714,7 +37714,7 @@ await check('T439 块链接悬浮预览：hover→可编辑块面（零写入/�
  * 钉的是「路过」与「想看」的分界：300ms 进入计时不够（扫读会误弹），
  * 隐式必须从**最后一次移动**起算；显式修饰键给「现在就要看」一条零等待通道。
  */
-await check('T441 块预览意图：停住才开、移动重排、显式立即、标签 chip 不弹', async () => {
+await check('T441 块预览意图：停住才开（冷热同判据）、移动重排、显式立即、标签 chip 不弹、经浮面离开必收', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
   await page.evaluate(() => window.__qua.quiet(true))
@@ -37731,6 +37731,9 @@ await check('T441 块预览意图：停住才开、移动重排、显式立即�
     const tag = mk('T441-tag', '', { _aliases: ['T441标签'], _lists: ['tag'] })
     const a = mk('T441-a', '来源甲 ')
     a.content.push(ref('T441-r-a', 'T441-target'))
+    const target2 = mk('T441-target2', '第二个目标')
+    const b2 = mk('T441-b', '来源乙 ')
+    b2.content.push(ref('T441-r-b', 'T441-target2'))
     const host = mk('T441-host', '带标签的宿主 ', { _tags: ['T441-tag'] })
     const find = (list) => {
       for (const x of list) {
@@ -37743,9 +37746,10 @@ await check('T441 块预览意图：停住才开、移动重排、显式立即�
     window.__qua.forceForest((forest) => {
       const h = find(forest)
       if (h) h.children.push(a, host)
-      forest.push(target, tag)
+      if (h) h.children.splice(0, 0, b2)
+      forest.push(target, tag, target2)
     })
-    return { target: target.id, a: a.id, host: host.id, tag: tag.id }
+    return { target: target.id, a: a.id, host: host.id, tag: tag.id, target2: target2.id, b: b2.id }
   })
   assert(setup, '前置：应能造出 T441 夹具')
   await page.waitForTimeout(450)
@@ -37803,8 +37807,47 @@ await check('T441 块预览意图：停住才开、移动重排、显式立即�
   await page.waitForTimeout(300)
   assert((await peekCount()) === 0, '标签预览 Esc 收起')
 
+  // ④ 热切换同判据：浮面开着时悬停第二个引用，同样要停住才切（不靠上一张开着）
+  const atom2 = page.locator(`#editor .blk[data-block-id="${setup.b}"] [data-ref-to="${setup.target2}"]`)
+  const peekLabel = () => page.evaluate(() => document.querySelector('.surface.block-peek')?.getAttribute('aria-label') ?? null)
+  await page.mouse.move(5, 5)
+  await page.waitForTimeout(300)
+  await atom.hover()
+  await page.waitForSelector('.surface.block-peek', { timeout: 2000 })
+  const labelA = await peekLabel()
+  assert(labelA, '前置：冷开应有浮面且带目标名')
+  await atom2.hover()
+  await page.waitForTimeout(300)
+  assert((await peekLabel()) === labelA, '浮面开着时悬停第二个引用 300ms 不应切：热切换同样要停住 600ms')
+  await page.waitForFunction(
+    (from) => {
+      const label = document.querySelector('.surface.block-peek')?.getAttribute('aria-label') ?? null
+      return label !== null && label !== from && label.includes('第二')
+    },
+    labelA,
+    { timeout: 2000 },
+  )
+  assert((await peekLabel())?.includes('第二'), '停住够久应切到第二个目标')
+
+  // ⑤ 离开必收：指针走「引用 → 浮面 → 离开」这条路，浮面要在宽限后收掉（chip 持有者不许泄漏）
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  assert((await peekCount()) === 0, '④ 后 Esc 收起，前置于 ⑤')
+  await page.mouse.move(5, 5)
+  await page.waitForTimeout(300)
+  await atom.hover()
+  await page.waitForSelector('.surface.block-peek', { timeout: 2000 })
+  const peekBox = await page.locator('.surface.block-peek').first().boundingBox()
+  assert(peekBox, '前置：浮面要有几何')
+  await page.mouse.move(peekBox.x + peekBox.width / 2, peekBox.y + 24, { steps: 10 })
+  await page.waitForTimeout(250)
+  assert((await peekCount()) === 1, '指针在浮面上时不收')
+  await page.mouse.move(5, 5, { steps: 10 })
+  await page.waitForTimeout(900)
+  assert((await peekCount()) === 0, '指针经浮面离开后，浮面应在宽限内收掉（持有者不泄漏）')
+
   await ctx.close()
-  return '停住 600ms 才开、移动重排、⌘/Ctrl 立即、标签 chip 不隐式弹但显式可预览'
+  return '停住 600ms 才开、移动重排、⌘/Ctrl 立即、标签 chip 不隐式弹但显式可预览、热切换同样停住、经浮面离开必收'
 })
 
 /**
