@@ -583,7 +583,7 @@ export class SyncService {
    * `referenced` 由渲染层从格算出来（它知道正文里引用了什么），
    * 主进程只负责按 hash 搬字节。
    */
-  async syncAssets(deps: { assets: AssetSyncDeps['local']; read: AssetSyncDeps['read']; write: AssetSyncDeps['write']; referenced: readonly string[] }): Promise<AssetSyncResult> {
+  async syncAssets(deps: { assets: AssetSyncDeps['local']; openRead: AssetSyncDeps['openRead']; writeFile: AssetSyncDeps['writeFile']; scratchPath: AssetSyncDeps['scratchPath']; referenced: readonly string[] }): Promise<AssetSyncResult> {
     const store = this.currentStore()
     if (!store) return noAssetSyncResult()
     const rk = this.rootKey
@@ -602,8 +602,9 @@ export class SyncService {
         sealer: this.sealerFor(rk),
         epoch: this.keyState()?.epoch ?? 1,
         local: deps.assets,
-        read: deps.read,
-        write: deps.write,
+        openRead: deps.openRead,
+        writeFile: deps.writeFile,
+        scratchPath: deps.scratchPath,
         remoteAssetNames: () => this.readAssetNames(store),
         readManifest: (hash) => this.readAssetManifest(store, rk, hash),
         writeManifest: (m) => this.writeAssetManifestTo(store, rk, m),

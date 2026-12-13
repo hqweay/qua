@@ -196,6 +196,70 @@ export function chunkOf(
 }
 
 /**
+ * **流式切分器**：与 `cutPoints` 同一判据、逐字节等价，只是输入分段喂入。
+ *
+ * 状态就是 `cutPoints` 的循环状态（hi/lo + 当前块字节 + 块内位置），
+ * 所以等价性可以逐点断言（见 tests/sync-cdc.test.ts）。内存有界：
+ * 当前块至多 `maxSize` 字节，喂入的整段不留（逐字节消费）。
+ * 尾巴规则同源：不足 minSize 的尾巴在 `flush()` 成独立一块。
+ */
+export class CdcCutter {
+  readonly #params: CdcParams
+  readonly #bits: number
+  readonly #maskLo: number
+  readonly #maskHi: number
+  #hi = 0
+  #lo = 0
+  #cur: number[] = []
+
+  constructor(params: CdcParams = DEFAULT_CDC) {
+    this.#params = params
+    this.#bits = Math.max(1, Math.round(Math.log2(Math.max(2, params.avgSize))))
+    this.#maskLo = this.#bits >= 32 ? 0xffffffff : ((1 << this.#bits) - 1) >>> 0
+    this.#maskHi = this.#bits > 32 ? ((1 << (this.#bits - 32)) - 1) >>> 0 : 0
+  }
+
+  /** 喂一段字节，返回这次完成的块（每块是独立拷贝，调用方可以留着用）。 */
+  push(data: Uint8Array): Uint8Array[] {
+    const { minSize, maxSize } = this.#params
+    const out: Uint8Array[] = []
+    for (let i = 0; i < data.length; i++) {
+      const b = data[i]!
+      const r1 = rotl64(this.#hi, this.#lo, 1)
+      this.#hi = (r1[0] ^ BYTE_HI[b]!) >>> 0
+      this.#lo = (r1[1] ^ BYTE_LO[b]!) >>> 0
+      this.#cur.push(b)
+      const len = this.#cur.length
+      // 窗口只在块内积累（与 cutPoints 同一条）：滑出字节取当前块内倒数第 W+1 个
+      if (len > CDC_WINDOW) {
+        const o = this.#cur[len - 1 - CDC_WINDOW]!
+        const r2 = rotl64(BYTE_HI[o]!, BYTE_LO[o]!, CDC_WINDOW)
+        this.#hi = (this.#hi ^ r2[0]) >>> 0
+        this.#lo = (this.#lo ^ r2[1]) >>> 0
+      }
+      if (len < minSize) continue
+      if (((this.#hi & this.#maskHi) === 0 && (this.#lo & this.#maskLo) === 0) || len >= maxSize) {
+        out.push(Uint8Array.from(this.#cur))
+        this.#cur = []
+        this.#hi = 0
+        this.#lo = 0
+      }
+    }
+    return out
+  }
+
+  /** 收尾：不足 minSize 的尾巴单独成块（与 cutPoints 的尾巴规则同源）；已无残余 ⇒ null */
+  flush(): Uint8Array | null {
+    if (this.#cur.length === 0) return null
+    const tail = Uint8Array.from(this.#cur)
+    this.#cur = []
+    this.#hi = 0
+    this.#lo = 0
+    return tail
+  }
+}
+
+/**
  * **一组块里有哪些是新的**（按内容寻址去重）。
  *
  * `known` 是「服务端已有的块指纹」（客户端 LIST 得到，或本地缓存）。

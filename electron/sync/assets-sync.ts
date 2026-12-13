@@ -35,11 +35,12 @@
  * 「这些块确实拼成这一份资产」——少了它，块序错、块缺失都会静默产出一份错文件。
  */
 import { createHash } from 'node:crypto'
-import { chunkOf, sliceOf, cutPoints, DEFAULT_CDC } from '../../src/core/sync/cdc.ts'
-import type { AssetMeta } from '../../src/core/infra/assets.ts'
-import { sniffImageDims } from '../../src/core/infra/assets.ts'
+import { closeSync, createWriteStream, mkdtempSync, openSync, readFileSync, readSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { CdcCutter, cutPoints, DEFAULT_CDC } from '../../src/core/sync/cdc.ts'
+import { sniffImageDims, type AssetMeta } from '../../src/core/infra/assets.ts'
 import type { RemoteStore, Sealer } from '../../src/core/sync/engine.ts'
-import { mapBounded } from '../../src/core/sync/bounded.ts'
 
 /** 资产块的上传/下载并发上限（写更容易撞限流，取得比读保守） */
 const PUT_CONCURRENCY = 4
@@ -109,51 +110,87 @@ export async function uploadAsset(args: {
   mime: string
   /** 本地行里的显示尺寸；缺省 ⇒ manifest 不带（下载侧按字节头补） */
   dims?: { w?: number; h?: number }
-  bytes: Uint8Array
+  /**
+   * 字节来源（择一）：`source` 是流式源（生产路径：整份文件从不进内存，
+   * 切块器逐块出块）；`bytes` 是小文件适配器（测试与小字节的直传）。
+   * 两者走同一条切分与完整性校验（见 `CdcCutter` 与 `cutPoints` 的等价断言）。
+   */
+  source?: () => AsyncIterable<Uint8Array>
+  bytes?: Uint8Array
   /** 服务端已有的块名集合（来自 LIST）；缺省 ⇒ 现查一次 */
   known?: ReadonlySet<string>
 }): Promise<{ uploaded: number; manifest: AssetManifest }> {
-  const chunks = chunkOf(args.bytes, sha, DEFAULT_CDC)
+  if (!args.source && !args.bytes) throw new Error('asset upload: source or bytes required')
   /**
-   * 每块先算一次 `sealContent`：它同时给出**对象名**（去重用）与密文。
-   * 名字是确定性的，所以算它不产生任何上传。
-   */
-  const sealedChunks = await Promise.all(
-    chunks.map((c) => args.sealer.sealContent('blob', args.epoch, sliceOf(args.bytes, c))),
-  )
-  const manifest: AssetManifest = {
-    hash: args.hash,
-    mime: args.mime,
-    size: args.bytes.byteLength,
-    ...(args.dims?.w !== undefined ? { w: args.dims.w } : {}),
-    ...(args.dims?.h !== undefined ? { h: args.dims.h } : {}),
-    chunks: sealedChunks.map((s) => s.name),
-    plainHashes: chunks.map((c) => c.hash),
-  }
-
-  /**
-   * **比对的是「桶里的名字」，不是明文 hash**。
-   *
-   * 桶里的名字是 `HMAC(sha256(明文))`（`sealContent` 算的），而 manifest 里存的是
-   * 明文 `sha256`（它要能自校验）。两者不是同一个值——直接比会永远「全缺」，
-   * 于是每次上传都重传整份资产，而去重静默失效。
-   *
-   * 折法是：对每个块的**明文**先算一次 `sealContent` 拿到名字，再与已知集合比。
-   * 名字是确定性的（同明文同名），所以这一步不产生任何上传。
+   * **比对的是「桶里的名字」，不是明文 hash**（与上一版同一条理由，结论不变）：
+   * 桶里的名字是 `HMAC(sha256(明文))`，manifest 里存明文 hash 自校验，两者直接比会
+   * 永远「全缺」⇒ 每次重传整份。每块先算一次 `sealContent` 拿名字再与已知集合比，
+   * 名字是确定性的，这一步不产生上传。
    */
   const known = args.known ?? (await knownChunkNames(args.store))
-
+  const cutter = new CdcCutter(DEFAULT_CDC)
+  const hasher = createHash('sha256')
+  let total = 0
+  let uploaded = 0
+  const chunkNames: string[] = []
+  const plainHashes: string[] = []
   /**
-   * **缺失的块并发上传（有上限）**：串行会让几十个 RTT 首尾相接，无界并发会被限流。
-   * 写比读更容易撞限流，所以上限取得比 GET 保守。
+   * **缺失块并发上传（有上限）**：串行会让几十个 RTT 首尾相接，无界并发会被限流。
+   * 写比读更保守。顺序由下标占位保住：先同步占位+算明文 hash，异步封存回填名字，
+   * 所以并发不打乱 manifest 的块序（下载侧按序拼装）。
    */
-  const missing = sealedChunks.filter((sealed) => !known.has(sealed.name))
-  const results = await mapBounded(missing, PUT_CONCURRENCY, (sealed) =>
-    args.store.put(`${ASSET_PREFIX}${sealed.name}`, sealed.bytes),
-  )
-  const failed = results.find((r) => !r.ok)
-  if (failed !== undefined && !failed.ok) throw failed.error
-  return { uploaded: missing.length, manifest }
+  const inflight = new Set<Promise<void>>()
+  const emit = (plain: Uint8Array): void => {
+    const idx = chunkNames.length
+    chunkNames.push('')
+    plainHashes.push(sha(plain))
+    const task = (async (): Promise<void> => {
+      const sealed = await args.sealer.sealContent('blob', args.epoch, plain)
+      chunkNames[idx] = sealed.name
+      if (!known.has(sealed.name)) {
+        uploaded++
+        await args.store.put(`${ASSET_PREFIX}${sealed.name}`, sealed.bytes)
+      }
+    })()
+    const tracked = task.finally(() => {
+      inflight.delete(tracked)
+    })
+    inflight.add(tracked)
+  }
+  const drain = async (): Promise<void> => {
+    while (inflight.size >= PUT_CONCURRENCY) await Promise.race(inflight)
+  }
+  const feed = async (plain: Uint8Array): Promise<void> => {
+    emit(plain)
+    await drain()
+  }
+  const iterable: AsyncIterable<Uint8Array> = args.source
+    ? args.source()
+    : (async function* () {
+        if (args.bytes && args.bytes.byteLength > 0) yield args.bytes
+      })()
+  for await (const data of iterable) {
+    hasher.update(data)
+    total += data.byteLength
+    for (const plain of cutter.push(data)) await feed(plain)
+  }
+  const tail = cutter.flush()
+  if (tail !== null) await feed(tail)
+  if (inflight.size > 0) await Promise.all([...inflight])
+  // 整体校验：流式算出的总 hash 必须等于调用方声明的资产 hash（读到一半文件被换掉在这里现形）
+  if (hasher.digest('hex') !== args.hash) throw new Error('asset upload: overall hash mismatch')
+  return {
+    uploaded,
+    manifest: {
+      hash: args.hash,
+      mime: args.mime,
+      size: total,
+      ...(args.dims?.w !== undefined ? { w: args.dims.w } : {}),
+      ...(args.dims?.h !== undefined ? { h: args.dims.h } : {}),
+      chunks: chunkNames,
+      plainHashes,
+    },
+  }
 }
 
 /**
@@ -176,44 +213,91 @@ export async function knownChunkNames(store: RemoteStore): Promise<Set<string>> 
  *   ② 拼完算整体 sha256，必须等于 `manifest.hash`（**这一份**资产完整）；
  *   ③ 长度必须等于 `manifest.size`（防「块都在但多了／少了」）。
  */
+export async function downloadAssetToFile(args: {
+  store: RemoteStore
+  sealer: Sealer
+  epoch: number
+  manifest: AssetManifest
+  /** 拼装输出（临时文件）：校验全过后由调用方落库消费；失败/不符时本函数删掉它 */
+  tmpPath: string
+}): Promise<number | null> {
+  const { chunks, plainHashes } = args.manifest
+  if (chunks.length !== plainHashes.length) return null // 坏 manifest
+  const fetchOne = async (i: number): Promise<Uint8Array> => {
+    const bytes = await args.store.get(`${ASSET_PREFIX}${chunks[i]}`)
+    if (!bytes) throw new MissingChunk()
+    const plain = await args.sealer.openContent('blob', args.epoch, bytes)
+    if (!plain) throw new MissingChunk()
+    if (sha(plain) !== plainHashes[i]) throw new MissingChunk()
+    return plain
+  }
+  const hasher = createHash('sha256')
+  let total = 0
+  const ws = createWriteStream(args.tmpPath)
+  const wsClosed = new Promise<void>((resolve) => ws.on('close', () => resolve()))
+  try {
+    /**
+     * **窗口预取、按序落写**：同时在途 ≤ GET_CONCURRENCY（慢的块不挡快的），
+     * 但写盘严格按 manifest 序。任一块缺/解不开/校验不过 ⇒ 整份作废（语义与
+     * 并发整取一致：半份资产不是资产），临时文件删掉。
+     */
+    const pending = new Map<number, Promise<Uint8Array>>()
+    let launched = 0
+    const fill = (): void => {
+      while (pending.size < GET_CONCURRENCY && launched < chunks.length) {
+        const i = launched++
+        const p = fetchOne(i)
+        p.catch(() => {}) // 先占位防 unhandled；真正 await 时序点再抛
+        pending.set(i, p)
+      }
+    }
+    for (let i = 0; i < chunks.length; i++) {
+      fill()
+      const p = pending.get(i)!
+      pending.delete(i)
+      const plain = await p
+      hasher.update(plain)
+      total += plain.byteLength
+      await new Promise<void>((resolve, reject) => {
+        ws.write(plain, (e) => (e ? reject(e) : resolve()))
+      })
+    }
+    await new Promise<void>((resolve, reject) => {
+      ws.end((e: Error | undefined) => (e ? reject(e) : resolve()))
+    })
+  } catch {
+    // 先毁流再等它真的关：打开中的流在目录被删后会迟到 ENOENT（测试里表现为「用例结束后才冒错」）
+    ws.destroy()
+    await wsClosed
+    rmSync(args.tmpPath, { force: true })
+    return null
+  }
+  // ③ 长度校验 ② 整体校验（都过才算数）
+  if (total !== args.manifest.size || hasher.digest('hex') !== args.manifest.hash) {
+    rmSync(args.tmpPath, { force: true })
+    return null
+  }
+  return total
+}
+
+/**
+ * **下载一份资产到内存**（按 manifest 拼回来）：流式核心的适配器，只供小文件与断言用；
+ * 生产路径走 `downloadAssetToFile`（整份不进内存）。三道校验与流式版完全同源。
+ */
 export async function downloadAsset(args: {
   store: RemoteStore
   sealer: Sealer
   epoch: number
   manifest: AssetManifest
 }): Promise<Uint8Array | null> {
-  const { chunks, plainHashes } = args.manifest
-  if (chunks.length !== plainHashes.length) return null // 坏 manifest
-  /**
-   * **并发取块、按序拼**：结果顺序由 `mapBounded` 保证（按输入下标），所以校验与拼接
-   * 仍按 manifest 序。任一块缺/解不开/校验不过 ⇒ 整体 `null`（语义与串行时一致：
-   * 半份资产不是资产）。
-   */
-  const fetched = await mapBounded(chunks, GET_CONCURRENCY, async (name, i) => {
-    const bytes = await args.store.get(`${ASSET_PREFIX}${name}`)
-    if (!bytes) throw new MissingChunk()
-    const plain = await args.sealer.openContent('blob', args.epoch, bytes)
-    if (!plain) throw new MissingChunk()
-    if (sha(plain) !== plainHashes[i]) throw new MissingChunk()
-    return plain
-  })
-  const parts: Uint8Array[] = []
-  for (const r of fetched) {
-    if (!r.ok) return null
-    parts.push(r.value)
+  const dir = mkdtempSync(join(tmpdir(), 'qua-asset-dl-'))
+  const tmpPath = join(dir, 'asset.bin')
+  try {
+    const size = await downloadAssetToFile({ ...args, tmpPath })
+    return size === null ? null : new Uint8Array(readFileSync(tmpPath))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
   }
-  const total = parts.reduce((n, p) => n + p.byteLength, 0)
-  // ③ 长度校验
-  if (total !== args.manifest.size) return null
-  const joined = new Uint8Array(total)
-  let at = 0
-  for (const p of parts) {
-    joined.set(p, at)
-    at += p.byteLength
-  }
-  // ② 整体校验
-  if (sha(joined) !== args.manifest.hash) return null
-  return joined
 }
 
 /**
@@ -296,10 +380,15 @@ export interface AssetSyncDeps {
   epoch: number
   /** 本地有哪些资产（hash → 行；mime 与尺寸都从这一份读） */
   local: () => Map<string, AssetMeta>
-  /** 读本地一份资产的字节；没有 ⇒ `null` */
-  read: (hash: string) => Uint8Array | null
-  /** 落一份远端资产到本地（含远端带来的尺寸），返回**落库后的那一行** */
-  write: (hash: string, bytes: Uint8Array, mime: string, dims?: { w?: number; h?: number }) => AssetMeta
+  /** **流式读**本地一份资产的字节；行在文件不在 ⇒ `null`（整份文件不进同步层内存） */
+  openRead: (hash: string) => AsyncIterable<Uint8Array> | null
+  /**
+   * **把已拼好的临时文件落进本地库**（含远端带来的尺寸），返回**落库后的那一行**。
+   * 消费 `tmpPath`（成功 rename／冲突删除／校验失败删除都不留）；尺寸缺格时落库侧从文件头补。
+   */
+  writeFile: (hash: string, tmpPath: string, mime: string, dims?: { w?: number; h?: number }) => AssetMeta
+  /** 下载拼装的临时文件路径（同步层自己删除用不着的残件；落库成功的已 consume） */
+  scratchPath: () => string
   /**
    * **远端有哪些资产的名字**（一次 LIST `assets/`，不读内容）。
    *
@@ -399,8 +488,8 @@ export async function syncAssets(args: {
   const knownChunks = uploadHashes.length > 0 ? await knownChunkNames(deps.store) : new Set<string>()
   for (const hash of uploadHashes) {
     const meta = localMap.get(hash)
-    const bytes = deps.read(hash)
-    if (!meta || !bytes) continue // 行在文件不在：跳过（那是本地的事，不是同步的）
+    const src = deps.openRead(hash)
+    if (!meta || !src) continue // 行在文件不在：跳过（那是本地的事，不是同步的）
     const r = await uploadAsset({
       store: deps.store,
       sealer: deps.sealer,
@@ -408,7 +497,7 @@ export async function syncAssets(args: {
       hash,
       mime: meta.mime,
       dims: meta.w !== undefined || meta.h !== undefined ? { w: meta.w, h: meta.h } : undefined,
-      bytes,
+      source: () => src,
       known: knownChunks,
     })
     uploaded += r.uploaded
@@ -431,23 +520,38 @@ export async function syncAssets(args: {
       else missing.push(hash) // 名字不在：持有原件的那台还没同步，它一同步就补上
       continue
     }
-    const bytes = await downloadAsset({ store: deps.store, sealer: deps.sealer, epoch: deps.epoch, manifest })
-    if (!bytes) {
+    const tmpPath = deps.scratchPath()
+    const size = await downloadAssetToFile({ store: deps.store, sealer: deps.sealer, epoch: deps.epoch, manifest, tmpPath })
+    if (size === null) {
       unreadable.push(hash) // 块缺了／校验不过：manifest 在、内容交不出
       continue
     }
     /**
      * 尺寸优先用 manifest（上传机解码过，EXIF 已校正）。旧 manifest 没有这两格
-     * 就从字节头补；补不到（AVIF 的 ispe 位置不固定）也不阻塞入库——尺寸是布局提示。
+     * 就从临时文件头补（有界 256KB，与落库侧的只补空格口径一致；补不到不阻塞）。
      */
-    const dims =
-      typeof manifest.w === 'number' &&
-      typeof manifest.h === 'number' &&
-      manifest.w > 0 &&
-      manifest.h > 0
-        ? { w: manifest.w, h: manifest.h }
-        : (sniffImageDims(bytes) ?? undefined)
-    fetched.push(deps.write(hash, bytes, manifest.mime, dims))
+    let dims: { w: number; h: number } | undefined
+    if (typeof manifest.w === 'number' && typeof manifest.h === 'number' && manifest.w > 0 && manifest.h > 0) {
+      dims = { w: manifest.w, h: manifest.h }
+    } else {
+      try {
+        const head = Buffer.alloc(Math.min(size, 256 * 1024))
+        const fd = openSync(tmpPath, 'r')
+        try {
+          readSync(fd, head, 0, head.length, 0)
+        } finally {
+          closeSync(fd)
+        }
+        dims = sniffImageDims(head) ?? undefined
+      } catch {
+        dims = undefined
+      }
+    }
+    try {
+      fetched.push(deps.writeFile(hash, tmpPath, manifest.mime, dims))
+    } finally {
+      rmSync(tmpPath, { force: true })
+    }
     downloaded++
   }
 

@@ -8,7 +8,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { DEFAULT_CDC, chunkOf, cutPoints, missingChunks, sliceOf } from '../src/core/sync/cdc.ts'
+import { CdcCutter, DEFAULT_CDC, chunkOf, cutPoints, missingChunks, sliceOf } from '../src/core/sync/cdc.ts'
 
 const sha = (b: Uint8Array): string => createHash('sha256').update(b).digest('hex')
 
@@ -176,4 +176,29 @@ test('内容寻址：相同内容的两块得到同一指纹（去重成立的�
   const a = sha(block)
   const b = sha(new Uint8Array(block))
   assert.equal(a, b)
+})
+
+/* ------------------------------------------------------------ 流式切分等价 */
+
+test('流式切分器与整份切分逐块一致（任意喂入粒度）', () => {
+  // 等价性是流式上传的全部安全网：切点漂一字节，同一资产在两台机器上就切出两套块（去重静默失效）。
+  for (const [n, seed, feed] of [
+    [0, 1, 7],
+    [100, 2, 7],
+    [4096, 3, 1024],
+    [200_000, 4, 7],
+    [200_000, 5, 65_536],
+    [150_001, 6, 1],
+  ] as const) {
+    const bytes = textBytes(n, seed)
+    const whole = chunkOf(bytes, sha, DEFAULT_CDC).map((c) => c.hash)
+    const cutter = new CdcCutter(DEFAULT_CDC)
+    const streamed: string[] = []
+    for (let i = 0; i < n; i += feed) {
+      for (const chunk of cutter.push(bytes.subarray(i, i + feed))) streamed.push(sha(chunk))
+    }
+    const tail = cutter.flush()
+    if (tail !== null) streamed.push(sha(tail))
+    assert.deepEqual(streamed, whole, `n=${n} feed=${feed} 时流式切点必须与整份版逐块一致`)
+  }
 })

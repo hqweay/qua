@@ -1196,8 +1196,10 @@ export class LibraryManager {
       try {
         const r = await svc.syncAssets({
           assets: () => new Map(s.assets.rows().map((m) => [m.hash, m])),
-          read: (hash) => s.assets.read(hash),
-          write: (hash, bytes, mime, dims) => s.assets.putByHash(hash, bytes, mime, dims),
+          openRead: (hash) => s.assets.readStream(hash),
+          writeFile: (hash, tmpPath, mime, dims) => s.assets.putByHashFile(hash, tmpPath, mime, dims),
+          // 临时文件落在 assets/ 里：与目标桶同卷，rename 必成（跨卷由 putByHashFile 的 EXDEV 兜）
+          scratchPath: () => join(s.dir, 'assets', `.dl-${process.pid}-${Math.random().toString(36).slice(2, 8)}.tmp`),
           referenced: refs,
         })
         return { ok: true, ...r }
