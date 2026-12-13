@@ -19,12 +19,15 @@ export interface CenterTabInfo {
   id: string
   title: string
   active: boolean
+  pinned?: boolean
 }
 
 export interface CenterTabsHandlers {
   activate: (id: string) => void
   close: (id: string) => void
   create: () => void
+  /** 右键这张页签：装配层在它上面开对象菜单（批量关闭/钉住/复制） */
+  openMenu?: (id: string, el: HTMLElement) => void
   /** 打开「全部页签」集合（装配层用 Layers 列出，回调回来 activate） */
   openList: (trigger: HTMLElement) => void
 }
@@ -89,6 +92,7 @@ function ensureWired(root: HTMLElement): void {
 function syncRow(el: HTMLElement, tab: CenterTabInfo, handlers: CenterTabsHandlers): void {
   el.dataset.tabId = tab.id
   el.dataset.active = tab.active ? '1' : '0'
+  el.dataset.pinned = tab.pinned === true ? '1' : '0'
   el.setAttribute('aria-selected', String(tab.active))
   el.tabIndex = tab.active ? 0 : -1
   if (el.dataset.tip !== tab.title) el.dataset.tip = tab.title
@@ -108,12 +112,29 @@ function syncRow(el: HTMLElement, tab: CenterTabInfo, handlers: CenterTabsHandle
     const spec = rowSpecs.get(el)
     if (spec) spec.handlers.close(spec.id)
   })
+  // 右键：开这张页签的对象菜单（装配层）；没有装配回调就不拦原生右键
+  el.addEventListener('contextmenu', (e) => {
+    const spec = rowSpecs.get(el)
+    if (!spec?.handlers.openMenu) return
+    e.preventDefault()
+    spec.handlers.openMenu(spec.id, el)
+  })
+  // 中键关闭（浏览器肌肉记忆）；钉住的页签不认这个手势——它认显式菜单关闭，不认顺手一击
+  el.addEventListener('auxclick', (e) => {
+    if (e.button !== 1) return
+    const spec = rowSpecs.get(el)
+    if (spec && el.dataset.pinned !== '1') spec.handlers.close(spec.id)
+  })
 }
 
 function makeRow(tab: CenterTabInfo, handlers: CenterTabsHandlers): HTMLElement {
   const el = document.createElement('div')
   el.className = 'center-tab'
   el.setAttribute('role', 'tab')
+  const pin = document.createElement('span')
+  pin.className = 'center-tab-pin'
+  pin.setAttribute('aria-hidden', 'true')
+  renderIcon(pin, 'lucide:pin', 'pin')
   const label = document.createElement('span')
   label.className = 'center-tab-title ui-ellipsis'
   const close = document.createElement('button')
@@ -122,7 +143,7 @@ function makeRow(tab: CenterTabInfo, handlers: CenterTabsHandlers): HTMLElement 
   close.dataset.tip = t('ui.tabs.close')
   close.setAttribute('aria-label', t('ui.tabs.close'))
   renderIcon(close, 'lucide:x', 'x')
-  el.append(label, close)
+  el.append(pin, label, close)
   syncRow(el, tab, handlers)
   return el
 }

@@ -34023,6 +34023,71 @@ await check('T282d 页签 ×：占独立一格不盖标题，隐藏时不吃点�
   return `× 独立占格（不盖标题），隐藏时不吃点击；hover 后显示；点标题切屏不误关`
 })
 
+await check('T282g 页签右键菜单：批量关闭共用一条路径，钉住的页签不参与', async () => {
+  const { ctx, page } = await freshPage(browser, base, { viewport: { width: 1920, height: 800 } })
+  await page.evaluate(() => window.__qua.quiet(true))
+  const pageIds = await page.evaluate(() => window.__qua.pages().map((p) => p.id))
+  for (let i = 0; i < 6; i++) {
+    await page.evaluate(() => window.__qua.invoke('core.tab/new', {}, 'api'))
+    await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }, 'api'), pageIds[i % pageIds.length])
+  }
+  await page.waitForTimeout(200)
+  const ids = await page.evaluate(() => [...document.querySelectorAll('#center-tabs .center-tab')].map((e) => e.dataset.tabId))
+  assert(ids.length >= 4, `前置：要有至少 4 张 tab：${ids.length}`)
+  // 钉住第一张：菜单里它走「取消钉住」，且批量关闭不摘它
+  await page.evaluate((id) => window.__qua.invoke('core.tab/toggle-pin', { tabId: id }, 'api'), ids[0])
+  await page.waitForTimeout(120)
+  const pinnedState = await page.evaluate((id) => ({
+    pinned: document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"]`)?.dataset.pinned ?? '',
+    pinIcon: Boolean(document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"] .center-tab-pin`)),
+  }), ids[0])
+  assert(pinnedState.pinned === '1' && pinnedState.pinIcon, `钉住后旗与图钉图标要在：${JSON.stringify(pinnedState)}`)
+
+  // 右键第三张：菜单出现，且「关闭其他页签」在列（有钉住在场时其余位置关系照常）
+  const target = ids[2]
+  const box = await page.locator(`#center-tabs .center-tab[data-tab-id="${target}"]`).boundingBox()
+  assert(box, '第三张页签要有几何')
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' })
+  await page.waitForFunction(() => document.querySelectorAll('.layer-item').length >= 4, null, { timeout: 2000 })
+  const labels = await page.evaluate(() => [...document.querySelectorAll('.layer-item')].map((r) => r.querySelector('.layer-label')?.textContent ?? ''))
+  assert(labels.includes('关闭其他页签'), `菜单要有「关闭其他页签」：${JSON.stringify(labels)}`)
+  assert(labels.includes('关闭左侧页签'), `菜单要有「关闭左侧页签」：${JSON.stringify(labels)}`)
+
+  // 点「关闭其他页签」：只剩被右键的那张 + 钉住的那张，当前屏必在其中（Layers 行吃真指针的 mousedown，合成 click 不落）
+  const rowPt = await page.evaluate(() => {
+    const row = [...document.querySelectorAll('.layer-item')].find((r) => (r.querySelector('.layer-label')?.textContent ?? '') === '关闭其他页签')
+    if (!row) return null
+    const r = row.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })
+  assert(rowPt, '「关闭其他页签」行要有几何')
+  await page.mouse.click(rowPt.x, rowPt.y)
+  await page.waitForTimeout(300)
+  const after = await page.evaluate(() => [...document.querySelectorAll('#center-tabs .center-tab')].map((e) => ({
+    id: e.dataset.tabId,
+    pinned: e.dataset.pinned,
+    active: e.dataset.active,
+  })))
+  assert(after.length === 2, `关闭其他后应剩右键那张＋钉住那张：${JSON.stringify(after)}`)
+  assert(after.some((t) => t.pinned === '1'), `钉住的页签不能被批量关闭摘掉：${JSON.stringify(after)}`)
+  assert(after.some((t) => t.active === '1'), `关完当前屏必须有落点：${JSON.stringify(after)}`)
+
+  // 中键点右键那张应关闭它（非钉住），只剩钉住那张
+  const rest = after.find((t) => t.pinned !== '1')
+  assert(rest, '剩下的非钉住页签要在')
+  const pt = await page.evaluate((id) => {
+    const r = document.querySelector(`#center-tabs .center-tab[data-tab-id="${id}"]`)?.getBoundingClientRect()
+    return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null
+  }, rest.id)
+  assert(pt, '非钉住页签要有几何')
+  await page.mouse.click(pt.x, pt.y, { button: 'middle' })
+  await page.waitForTimeout(250)
+  const final = await page.evaluate(() => [...document.querySelectorAll('#center-tabs .center-tab')].map((e) => e.dataset.pinned))
+  assert(final.length === 1 && final[0] === '1', `中键关掉非钉住的，只剩钉住那张：${JSON.stringify(final)}`)
+  await ctx.close()
+  return `右键菜单批量关闭只留锚点＋钉住；钉住带图钉图标；中键关闭非钉住页签`
+})
+
 await check('T282e 换 tab 是一次表面入场：滚动照旧恢复，画布不靠平滑滚动', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
@@ -42330,7 +42395,7 @@ await check('T428 复制块：四条入口共用同一份纯文本，都带子�
   assert(ids.parent && ids.kid, '前置：父子块应建出来')
   await page.waitForTimeout(450)
 
-  const expected = '- T428 父块\n  - T428 子块'
+  const expected = 'T428 父块\n  T428 子块'
   /**
    * 不读系统剪贴板（无头环境的读权限不保证）：把 `navigator.clipboard.write(|writeText)`
    * 换成一个记录器，断言**写出去的文本**——那是产品与外部应用的接缝，
@@ -46855,6 +46920,7 @@ await check('T493 数学式：标题行＋`_math` 身体渲染 KaTeX/MathML；�
     const inline = document.querySelector(`.blk[data-block-id="${ids.inline}"]`)
     return {
       mathRow: block?.dataset.math,
+      markerIcon: block?.querySelector('.marker-ico')?.dataset.icon ?? '',
       title: block?.querySelector('.tx')?.textContent ?? '',
       bodyKatex: Boolean(block?.querySelector('.blk-math-body .katex')),
       bodyMathml: Boolean(block?.querySelector('.blk-math-body math')),
@@ -46863,6 +46929,7 @@ await check('T493 数学式：标题行＋`_math` 身体渲染 KaTeX/MathML；�
     }
   }, ids)
   assert(dom.mathRow === '1', `数学块行没打标：${JSON.stringify(dom)}`)
+  assert(dom.markerIcon === 'lucide:sigma', `数学块块标应为 sigma：${JSON.stringify(dom)}`)
   assert(dom.title.includes('欧拉恒等式'), `标题行没显示：${JSON.stringify(dom)}`)
   assert(dom.bodyKatex && dom.bodyMathml, `数学身体没渲染 KaTeX/MathML：${JSON.stringify(dom)}`)
   assert(dom.inlineKatex, `行内数学式没渲染：${JSON.stringify(dom)}`)
@@ -46892,6 +46959,57 @@ await check('T493 数学式：标题行＋`_math` 身体渲染 KaTeX/MathML；�
   await page.waitForTimeout(200)
   const unfolded = await page.evaluate((id) => document.querySelector(`.blk[data-block-id="${id}"] .blk-math-body`)?.getAttribute('data-folded'), ids.block)
   assert(unfolded !== '1', `再点应展开身体：${unfolded}`)
+
+  // 划选穿过公式（标题→身体→下一行）：行内公式、引用原子与数学身体都拿到选区底色
+  // （原子盒/身体够不着 ::selection，靠编辑器标记补）；塌选区即摘干净
+  const selectAcross = async () => {
+    await page.evaluate((ids) => {
+      const titleNode = document.querySelector(`.blk[data-block-id="${ids.block}"] .tx`).firstChild
+      const walker = document.createTreeWalker(document.querySelector(`.blk[data-block-id="${ids.inline}"] .tx`), NodeFilter.SHOW_TEXT)
+      let node = walker.nextNode()
+      while (node && !(node.textContent ?? '').includes('结束')) node = walker.nextNode()
+      const range = document.createRange()
+      range.setStart(titleNode, 0)
+      range.setEnd(node, node.textContent.indexOf('结束') + 2)
+      const sel = window.getSelection()
+      sel.removeAllRanges()
+      sel.addRange(range)
+    }, ids)
+    await page.waitForTimeout(300)
+  }
+  await selectAcross()
+  const painted = await page.evaluate((ids) => {
+    const inlineAtom = document.querySelector(`.blk[data-block-id="${ids.inline}"] .atom-math`)
+    const refAtom = document.querySelector(`.blk[data-block-id="${ids.inline}"] .atom[data-atom-id="${ids.inlineRefRun}"]`)
+    const body = document.querySelector(`.blk[data-block-id="${ids.block}"] .blk-math-body`)
+    const render = body?.querySelector('.math-body-render')
+    return {
+      inlineMark: inlineAtom?.dataset.selAtom ?? '',
+      refMark: refAtom?.dataset.selAtom ?? '',
+      bodyMark: body?.dataset.selAtom ?? '',
+      bodyBg: render ? getComputedStyle(render).backgroundColor : '',
+      inlineBg: inlineAtom ? getComputedStyle(inlineAtom).backgroundColor : '',
+    }
+  }, ids)
+  assert(painted.inlineMark === '1', `划选行内公式没挂选区底色标记：${JSON.stringify(painted)}`)
+  assert(painted.refMark === '1', `划选引用原子应同挂底色标记（全部行内原子同一口径）：${JSON.stringify(painted)}`)
+  assert(painted.bodyMark === '1', `划选数学身体没挂选区底色标记：${JSON.stringify(painted)}`)
+  assert(painted.bodyBg && painted.bodyBg !== 'rgba(0, 0, 0, 0)' && painted.bodyBg === painted.inlineBg, `数学身体计算底色应与行内公式同档：${JSON.stringify(painted)}`)
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), ids.inline)
+  await page.waitForTimeout(300)
+  const cleared = await page.evaluate(() => document.querySelectorAll(`[data-sel-atom='1']`).length)
+  assert(cleared === 0, `选区塌下后底色标记应摘干净：${cleared}`)
+
+  // 点公式旁边的边缘放光标（程序化落点）：气泡必须跟着塌掉的选区一起消失
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), ids.inline)
+  await selectAcross()
+  await page.waitForSelector('.selbar', { timeout: 5000 })
+  const atomBox = await page.locator(`.blk[data-block-id="${ids.inline}"] .atom-math`).boundingBox()
+  assert(atomBox, '行内公式量不到盒子')
+  await page.mouse.click(atomBox.x + atomBox.width - 2, atomBox.y + atomBox.height / 2)
+  await page.waitForTimeout(400)
+  const barAfter = await page.locator('.selbar').count()
+  assert(barAfter === 0, `点公式边缘放光标后气泡应消失，实际还在：${barAfter}`)
 
   await ctx.close()
   return '标题＋身体渲染、身体源写回、身体折叠'

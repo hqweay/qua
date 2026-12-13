@@ -196,6 +196,22 @@
   background: var(--ui-bg-hover);
   color: var(--ui-text);
 }
+/* 钉住：图钉占名前的格、× 退场（显式关闭只走菜单/⌘⇧W）。压在 hover/active 两条 × 规则之后，靠行序赢同级特异性；
+   不藏名字——页签名是身份，缩成纯图标拿省宽换可读性，批量页签场景不划算 */
+.center-tab-pin {
+  display: none;
+  align-items: center;
+  flex: 0 0 auto;
+  margin-inline-end: var(--ui-gap-1);
+  color: var(--ui-text-tertiary);
+}
+.center-tab[data-pinned='1'] .center-tab-pin {
+  display: inline-flex;
+}
+.center-tab[data-pinned='1'] .center-tab-close {
+  opacity: 0;
+  pointer-events: none;
+}
 /* 「+」是顶栏按钮（.topbar-btn 给 28px 命中/hover 面积）；这里只管它在 tab 溢出时的位置 */
 
 /*

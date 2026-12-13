@@ -34,9 +34,15 @@ export const VIEW_HANDLERS: Record<string, Handler> = {
   },
   /* ---- tab ---- */
   'core.tab/new': (_a, app) => app.newTab(),
-  'core.tab/close': (_a, app) => app.closeTab(),
+  'core.tab/close': (a, app) => app.closeTab(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined),
   'core.tab/next': (_a, app) => app.nextTab(),
   'core.tab/prev': (_a, app) => app.prevTab(),
+  // 批量关闭的锚缺省是当前页签（命令面板不带参也能用；页签菜单带被右键的那张）
+  'core.tab/close-others': (a, app) => app.closeOtherTabs(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined),
+  'core.tab/close-all': (_a, app) => app.closeAllTabs(),
+  'core.tab/close-left': (a, app) => app.closeLeftTabs(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined),
+  'core.tab/close-right': (a, app) => app.closeRightTabs(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined),
+  'core.tab/toggle-pin': (a, app) => app.togglePinTab(typeof a.tabId === 'string' && a.tabId !== '' ? a.tabId : undefined),
   // 阅读面：目标缺省＝光标所在块（块菜单/命令面板可能不带 id）
   'core.reader/open': (a, app) => {
     const id = typeof a.blockId === 'string' && a.blockId !== '' ? a.blockId : (app.ed.caretBlock() ?? '')

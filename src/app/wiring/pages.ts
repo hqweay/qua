@@ -124,7 +124,14 @@ export type PagesDeps = {
 }
 
 /** 一条 tab 的显示信息（UI 只读，不改 tab 状态） */
-export type TabInfo = { id: string; title: string; active: boolean }
+export type TabInfo = {
+  id: string
+  title: string
+  active: boolean
+  pinned: boolean
+  /** 块页签指向的块（复制/右槽打开的目标）；表面页签没有根块，为 null */
+  blockId: string | null
+}
 
 export function setupPages(deps: PagesDeps) {
   const {
@@ -191,10 +198,11 @@ export function setupPages(deps: PagesDeps) {
     state: ViewState
     viewStates: Map<string, ViewState>
     nav: TabNav
+    pinned?: boolean
   }
   type SurfaceTabState =
-    | { kind: 'derived'; id: string; card: DerivedCardId }
-    | { kind: 'utility'; id: string; face: UtilityFaceId }
+    | { kind: 'derived'; id: string; card: DerivedCardId; pinned?: boolean }
+    | { kind: 'utility'; id: string; face: UtilityFaceId; pinned?: boolean }
   type TabState = BlockTabState | SurfaceTabState
   const emptyViewState = (): ViewState => ({ scroll: null, sel: null })
   const tabs: TabState[] = []
@@ -243,7 +251,13 @@ export function setupPages(deps: PagesDeps) {
     return tab.feed ? `${base} · ${t('ui.tabs.feed')}` : base
   }
   const listTabs = (): TabInfo[] =>
-    tabs.map((tab) => ({ id: tab.id, title: tabTitle(tab), active: tab.id === activeTabId }))
+    tabs.map((tab) => ({
+      id: tab.id,
+      title: tabTitle(tab),
+      active: tab.id === activeTabId,
+      pinned: tab.pinned === true,
+      blockId: tab.kind === 'block' ? tab.activeId : null,
+    }))
   const emitTabs = (): void => {
     deps.onTabsChanged?.(listTabs())
   }
@@ -491,6 +505,25 @@ export function setupPages(deps: PagesDeps) {
     return openInNewTab(targetId, targetFeed)
   }
 
+  /** 一张不剩时的收尾：补一张今日并保住被关那张的 id（顶栏按 id 对账，hover 中的行原地更新） */
+  function lastTabFallback(preserveId: string): boolean {
+    activeTabId = ''
+    const today = journalId(todayISO())
+    const tab = makeTab(kb.get(today) ? today : deps.getWs().activeId, Boolean(kb.get(today)))
+    if (!tab) {
+      emitTabs()
+      deps.retainMounts?.(liveRootIds())
+      return false
+    }
+    tab.id = preserveId
+    tabs.push(tab)
+    activeTabId = tab.id
+    syncNav()
+    loadTab(tab)
+    deps.retainMounts?.(liveRootIds())
+    return true
+  }
+
   function closeTab(id?: string): boolean {
     initTabs()
     const target = id ?? activeTabId
@@ -498,25 +531,7 @@ export function setupPages(deps: PagesDeps) {
     if (idx < 0) return false
     const wasActive = target === activeTabId
     tabs.splice(idx, 1)
-    if (tabs.length === 0) {
-      activeTabId = ''
-      const today = journalId(todayISO())
-      const tab = makeTab(kb.get(today) ? today : deps.getWs().activeId, Boolean(kb.get(today)))
-      if (!tab) {
-        emitTabs()
-        deps.retainMounts?.(liveRootIds())
-        return false
-      }
-      // 关掉最后一张是「把这一屏重置成今日」，不是换一张：保留 tab id，
-      // 让顶栏按 id 对账时那一行原地更新，hover 中的 × 不被摘下重挂
-      tab.id = target
-      tabs.push(tab)
-      activeTabId = tab.id
-      syncNav()
-      loadTab(tab)
-      deps.retainMounts?.(liveRootIds())
-      return true
-    }
+    if (tabs.length === 0) return lastTabFallback(target)
     if (wasActive) {
       const next = tabs[Math.min(idx, tabs.length - 1)]!
       activeTabId = ''
@@ -525,6 +540,54 @@ export function setupPages(deps: PagesDeps) {
       emitTabs()
     }
     deps.retainMounts?.(liveRootIds())
+    return true
+  }
+
+  /**
+   * 批量关闭：**一条路径**，五种关闭只差「留谁」的谓词（钉住的永远留）。
+   * 一次摘除、至多一次落点切换——逐张调 closeTab 会每关一张就切一次屏，先闪后收。
+   */
+  function batchClose(anchorId: string | undefined, mode: 'others' | 'all' | 'left' | 'right'): boolean {
+    initTabs()
+    let anchorIdx = tabs.findIndex((x) => x.id === (anchorId ?? activeTabId))
+    if (anchorIdx < 0) anchorIdx = tabs.findIndex((x) => x.id === activeTabId)
+    if (anchorIdx < 0) return false
+    const survivors: TabState[] = []
+    tabs.forEach((tab, idx) => {
+      const keep =
+        tab.pinned === true ||
+        (mode === 'others'
+          ? idx === anchorIdx
+          : mode === 'left'
+            ? idx >= anchorIdx
+            : mode === 'right'
+              ? idx <= anchorIdx
+              : false)
+      if (keep) survivors.push(tab)
+    })
+    if (survivors.length === tabs.length) return false
+    const activeSurvives = survivors.some((t) => t.id === activeTabId)
+    const preserveId = tabs[anchorIdx]!.id
+    tabs.splice(0, tabs.length, ...survivors)
+    if (!activeSurvives) {
+      if (survivors.length === 0) return lastTabFallback(preserveId)
+      const next = survivors[Math.min(anchorIdx, survivors.length - 1)]!
+      activeTabId = ''
+      activateTab(next.id)
+    } else {
+      emitTabs()
+    }
+    deps.retainMounts?.(liveRootIds())
+    return true
+  }
+
+  /** 钉住 ⇄ 取消（位置不动，只翻旗）；批量关闭的谓词先问这面旗 */
+  function togglePinTab(id?: string): boolean {
+    initTabs()
+    const tab = tabs.find((x) => x.id === (id ?? activeTabId))
+    if (!tab) return false
+    tab.pinned = tab.pinned !== true
+    emitTabs()
     return true
   }
 
@@ -1114,6 +1177,11 @@ export function setupPages(deps: PagesDeps) {
     openSurfaceTab,
     newTab,
     closeTab,
+    closeOtherTabs: (id?: string) => batchClose(id, 'others'),
+    closeAllTabs: () => batchClose(undefined, 'all'),
+    closeLeftTabs: (id?: string) => batchClose(id, 'left'),
+    closeRightTabs: (id?: string) => batchClose(id, 'right'),
+    togglePinTab,
     /** 块 tab 的第二个面：打开书／回大纲／问「现在是不是阅读面」 */
     openReader,
     closeReader,

@@ -995,6 +995,16 @@ export interface App {
   /** 关 tab（省略 id ＝ 当前）；关掉最后一张会补一张今日 */
   closeTab(id?: string): boolean
   /**
+   * 页签对象菜单的批量关闭（省略 id ＝ 当前页签）：五种关闭共用状态层一条路径，
+   * 钉住的页签永不被批量关摘掉；关到只剩钉住时落点滑到钉住的那一张，一张不剩补「今日」。
+   */
+  closeOtherTabs(tabId?: string): boolean
+  closeAllTabs(): boolean
+  closeLeftTabs(tabId?: string): boolean
+  closeRightTabs(tabId?: string): boolean
+  /** 钉住 ⇄ 取消（省略 id ＝ 当前）。位置不动，只翻旗——页签序归用户，不替他重排 */
+  togglePinTab(tabId?: string): boolean
+  /**
    * 打开一张**表面 tab**（派生面／工具面）。按 kind 去重：同一张面全局一张，已开 ⇒ 切过去。
    *
    * 表面是**终点面**：没有导航历史、没有位置恢复，关闭即回。id 能不能开由两张

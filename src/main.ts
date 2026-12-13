@@ -3697,7 +3697,7 @@ const dispatchEnv = installDispatch({
   editorEl,
 })
 
-const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, newTab, closeTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
+const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
   kb,
   blocks,
   loadDocThen: ensureDocsLoaded,
@@ -3794,6 +3794,83 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
         placeholder: t('ui.tabs.search'),
         onPick: (row) => {
           activateTab(row.id)
+        },
+      })
+    },
+    /*
+     * 右键页签：对象菜单。行只报对象（页签 id），动作全走现成命令——批量关闭的
+     * 谓词与「钉住不参与」在状态层（pages），复制的三种载体在编辑器命令层，
+     * 右槽打开在 dock 命令层；这里不新写第四份实现。没有可关/可复制的行不画
+     * （菜单形状由这张页签的位置与种类决定，不由固定清单决定）。
+     */
+    openMenu: (id, el) => {
+      const all = listTabs()
+      const idx = all.findIndex((x) => x.id === id)
+      if (idx < 0) return
+      const tab = all[idx]!
+      const closable = (i: number): boolean => !all[i]!.pinned
+      const hasClosableOther = all.some((_, i) => i !== idx && closable(i))
+      const hasClosableLeft = all.some((_, i) => i < idx && closable(i))
+      const hasClosableRight = all.some((_, i) => i > idx && closable(i))
+      const hasClosableAny = all.some((_, i) => closable(i))
+      const closeRow = (rid: string, label: string, command: string, withId = true) => ({
+        id: rid,
+        label,
+        command,
+        args: withId ? { tabId: id } : {},
+      })
+      layers.openMenu({
+        rows: [
+          {
+            id: 'tab/close',
+            label: t('cmd.tab.close'),
+            icon: 'lucide:x',
+            keyHint: keyHints().get('core.tab/close'),
+            command: 'core.tab/close',
+            args: { tabId: id },
+          },
+          ...(all.length > 1 && hasClosableOther ? [closeRow('tab/close-others', t('cmd.tab.close-others'), 'core.tab/close-others')] : []),
+          ...(all.length > 1 && hasClosableAny ? [closeRow('tab/close-all', t('cmd.tab.close-all'), 'core.tab/close-all', false)] : []),
+          ...(hasClosableLeft ? [closeRow('tab/close-left', t('cmd.tab.close-left'), 'core.tab/close-left')] : []),
+          ...(hasClosableRight ? [closeRow('tab/close-right', t('cmd.tab.close-right'), 'core.tab/close-right')] : []),
+          ...(tab.blockId
+            ? [
+                {
+                  id: 'tab/copy',
+                  label: t('ui.tabs.copy'),
+                  icon: 'lucide:copy',
+                  children: [
+                    { id: 'tab/copy-ref', label: t('cmd.editor.copy-block-ref'), icon: 'lucide:link', command: 'core.editor/copy-block-ref', args: { blockId: tab.blockId } },
+                    { id: 'tab/copy-block', label: t('cmd.editor.copy-block'), icon: 'lucide:copy', command: 'core.editor/copy-block', args: { blockId: tab.blockId } },
+                    { id: 'tab/copy-url', label: t('cmd.editor.copy-block-url'), icon: 'lucide:external-link', command: 'core.editor/copy-block-url', args: { blockId: tab.blockId } },
+                  ],
+                },
+              ]
+            : []),
+          {
+            id: 'tab/pin',
+            label: tab.pinned ? t('ui.tabs.unpin') : t('ui.tabs.pin'),
+            icon: 'lucide:pin',
+            command: 'core.tab/toggle-pin',
+            args: { tabId: id },
+          },
+          ...(tab.blockId
+            ? [
+                {
+                  id: 'tab/dock',
+                  label: t('ui.tabs.openInDock'),
+                  icon: 'lucide:panel-right-open',
+                  command: 'core.dock/open-block',
+                  args: { blockId: tab.blockId, side: 'right' },
+                },
+              ]
+            : []),
+        ],
+        anchor: el.getBoundingClientRect(),
+        trigger: el,
+        triggerKey: `tab:${id}`,
+        onPick: (row) => {
+          if (row.command) void registry.invoke(row.command, (row.args ?? {}) as Record<string, unknown>, 'menu', uiCtx())
         },
       })
     },
@@ -4880,6 +4957,11 @@ const app: App = {
   },
   newTab: () => newTab(),
   closeTab: (id) => closeTab(id),
+  closeOtherTabs: (id) => closeOtherTabs(id),
+  closeAllTabs: () => closeAllTabs(),
+  closeLeftTabs: (id) => closeLeftTabs(id),
+  closeRightTabs: (id) => closeRightTabs(id),
+  togglePinTab: (id) => togglePinTab(id),
   /**
    * 书卡／命令／出处 chip 共用的入口。mime 从资产索引现算（与书卡分派同一份判据）——
    * 不是书的块点「阅读」给一句实话，不打开一张空面。

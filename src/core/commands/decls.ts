@@ -237,6 +237,11 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.tab/close', title: t('cmd.tab.close'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['tab', 'close'] },
   { name: 'core.tab/next', title: t('cmd.tab.next'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['tab', 'next'] },
   { name: 'core.tab/prev', title: t('cmd.tab.prev'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['tab', 'prev'] },
+  { name: 'core.tab/close-others', title: t('cmd.tab.close-others'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { tabId: { type: 'string' } }, keywords: ['tab', 'close', 'pin'] },
+  { name: 'core.tab/close-all', title: t('cmd.tab.close-all'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['tab', 'close', 'pin'] },
+  { name: 'core.tab/close-left', title: t('cmd.tab.close-left'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { tabId: { type: 'string' } }, keywords: ['tab', 'close', 'pin'] },
+  { name: 'core.tab/close-right', title: t('cmd.tab.close-right'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { tabId: { type: 'string' } }, keywords: ['tab', 'close', 'pin'] },
+  { name: 'core.tab/toggle-pin', title: t('cmd.tab.toggle-pin'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { tabId: { type: 'string' } }, keywords: ['tab', 'pin'] },
   // 阅读面：书 tab 的第二个面（不是第四种 tab）。打开按块 id，回大纲也算一条命令（Esc 绑它）
   { name: 'core.reader/open', title: t('cmd.reader.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['read', 'book', 'pdf', 'epub'] },
   { name: 'core.reader/close', title: t('cmd.reader.close'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['read', 'outline', 'book'] },
