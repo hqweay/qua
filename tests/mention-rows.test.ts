@@ -328,3 +328,26 @@ test('空描述页：空查询下靠「最近选中」有一行；有查询词�
   const unmatched = rowsOf(forest, '无关词', null, ['emptyPage'])
   assert.ok(!unmatched.some((r) => r.id === 'retrieval/page/emptyPage'), '有查询词时最近不冒充命中')
 })
+
+test('兼位的页+标签不被 `@` 当成纯标签丢掉；最近选中时读名字排页组第一', () => {
+  const both = b('both', '描述文字', { props: { _aliases: ['Prompt', '提示词'], _lists: ['page', 'tag'] } })
+  const plain = b('p1', '普通块')
+  const blank = rowsOf([both, plain], '')
+  assert.ok(
+    blank.some((r) => r.id === 'retrieval/block/both'),
+    `没记过：兼位页按块行列出（与普通页同一口径），不能整块消失：${JSON.stringify(blank.map((r) => r.id))}`,
+  )
+  const recent = rowsOf([both, plain], '', null, ['both'])
+  assert.equal(recent[0]?.id, 'retrieval/page/both', '最近选中过 ⇒ 页身份行排页组第一')
+  assert.equal(recent[0]?.label, 'Prompt', '页行读地址（用户认得的名字），不读描述')
+  assert.deepEqual(recent[0]?.pick, { kind: 'page', id: 'both', name: 'Prompt' })
+})
+
+test('空查询：最近选中的页只给一条身份行，不再按描述另落一份块行', () => {
+  const page = b('pg', '描述', { props: { _aliases: ['Prompt'], _lists: ['page'] } })
+  const plain = b('p', '正文')
+  const rows = rowsOf([page, plain], '', null, ['pg'])
+  assert.equal(rows[0]?.id, 'retrieval/page/pg')
+  assert.equal(rows[0]?.label, 'Prompt')
+  assert.ok(!rows.some((r) => r.id === 'retrieval/block/pg'), '同一个目标只给一行')
+})
