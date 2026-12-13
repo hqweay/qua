@@ -43,6 +43,8 @@ test('路由：整段 TSV 默认 ⌘V 转表；混排文本不转', () => {
   assert.equal(tsv.grid!.blocks[0]!.view, 'list-table')
   const mixed = clipboardCandidates({ refs: null, text: '先说一段话。\nA\tB\n1\t2' })
   assert.equal(mixed.grid, undefined, '表混在文本里不是「整段一张表」，默认不转（⌘⌥V 走另一条）')
+  const headerOnly = clipboardCandidates({ refs: null, text: 'A\tB' })
+  assert.equal(headerOnly.grid, undefined, '只有表头一行不成表')
 })
 
 test('路由：整段 Markdown 表默认 ⌘V 走 parse（行内格式保住）；⌘⌥V 对 TSV 同样转表', () => {

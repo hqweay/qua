@@ -20,7 +20,8 @@ export interface PasteCandidates {
 /** TSV 表形文本 → 大纲表格描述块（格是显示值纯文本；富味由结构化 HTML 路先行认领） */
 function gridCandidate(text: string): PasteCandidates['grid'] {
   const matrix = gridTextOf(text)
-  if (!matrix) return undefined
+  // 只有表头没有数据不成表（与平表格内粘贴同口径），留字面路径处理这一行
+  if (!matrix || matrix.length < 2) return undefined
   const rows = matrix.map((row) =>
     row.map((v) => ({ inline: v === '' ? [] : [{ t: 'text' as const, v }], children: [] })),
   )
