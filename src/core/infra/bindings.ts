@@ -281,6 +281,7 @@ export const BINDINGS: Binding[] = [
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 10, args: { type: 'outline' }, layer: 'core', label: t('ui.query.type.outline'), actsOn: 'block', icon: 'lucide:text' },
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 20, args: { type: 'core/quote' }, layer: 'core', label: t('menu.label.quote'), actsOn: 'block', icon: 'lucide:quote' },
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanConvertType', group: 'blockKind/1', order: 30, args: { type: 'core/code' }, layer: 'core', label: t('menu.label.codeBlock'), actsOn: 'block', icon: 'lucide:code' },
+  { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanBecomeMath', group: 'blockKind/1', order: 35, args: { type: 'core/math' }, layer: 'core', label: t('menu.label.mathBlock'), actsOn: 'block', icon: 'lucide:sigma' },
   /** 行里只有一张图 ⇒ 可以提成图片块（反向：图片块换「正文」时图回到行里当原子） */
   { command: 'core.block/set-type', kind: 'menu', when: 'blockMenuTarget && blockCanBecomeImage', group: 'blockKind/1', order: 40, args: { type: 'core/asset' }, layer: 'core', label: t('menu.label.imageBlock'), actsOn: 'block', icon: 'lucide:image' },
   /**
@@ -337,6 +338,7 @@ export const BINDINGS: Binding[] = [
   { command: 'core.block/untag', kind: 'menu', when: 'blockMenuTarget && blockHasTagRole', group: 'blockRole/1', order: 21, layer: 'core', actsOn: 'block', icon: 'lucide:tag' },
   // 块配置（名字／露面／显示模式／脸）：一个块只有一个配置面，任何聚焦块都能打开
   { command: 'core.block/configure', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-block', order: 60, layer: 'core', icon: 'lucide:settings-2' },
+  { command: 'core.editor/open-math', kind: 'menu', when: 'blockMenuTarget && blockIsMath', group: 'block/2-block', order: 65, layer: 'core', label: t('ui.math.editTitle'), icon: 'lucide:sigma', actsOn: 'block' },
   // 显式入口：把「看这一块的属性」做成一次点击。落点是属性抽屉——不换中心、
   // 不动槽（侧槽开关只归 core.dock/*），能力不依赖任何面板是否在场。
   { command: 'core.block/inspect', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-block', order: 70, layer: 'core', icon: 'lucide:eye' },

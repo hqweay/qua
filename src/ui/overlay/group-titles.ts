@@ -42,6 +42,7 @@ const GROUP_TITLES: Record<string, string> = {
   'slash/2-inline': t('menu.group.inlineAtom'),
   'sel/1-mark': t('menu.group.mark'),
   'sel/2-ref': t('menu.group.ref'),
+  'sel/2-convert': t('menu.group.convert'),
   'pick/1': t('menu.group.pickPage'),
   'pick/2': t('menu.group.pickTag'),
   // 自动化运行选择器：命中集与「任意块」搜索是两组不同的结果来源

@@ -91,8 +91,10 @@ export const COMMANDS: CommandDecl[] = [
    * —— 前者把图放进这一行，这条把图变成一块。`blockId` 由块菜单灌（右键的那一行）。
    */
   { name: 'core.editor/insert-image-block', title: t('cmd.editor.insert-image-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['image', 'block', 'asset', t('menu.kw.image')] },
-  /** 行内数学式：插在光标处，建出来就打开源编辑器（空源不是「没有公式」，是「还没写」） */
-  { name: 'core.editor/insert-math', title: t('cmd.editor.insert-math'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { tex: { type: 'string' } }, keywords: ['math', 'latex', 'tex', 'equation', t('menu.kw.math')] },
+  /** 行内数学式：人走的入口先开表单，提交才插；机器接口带 tex 时直接插 */
+  { name: 'core.editor/insert-math', title: t('cmd.editor.insert-math'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { blockId: { type: 'string', ref: 'block' }, offset: { type: 'number' }, tex: { type: 'string' } }, keywords: ['math', 'latex', 'tex', 'equation', t('menu.kw.math')] },
+  { name: 'core.editor/selection-to-math', title: t('cmd.editor.selection-to-math'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), keywords: ['math', 'latex', 'tex', 'convert'] },
+  { name: 'core.editor/open-math', title: t('ui.math.editTitle'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.inline'), args: { blockId: { type: 'string', ref: 'block' } }, hidden: true, actsOn: 'block' },
   /** 数学块：空行原地变身，有内容在下面新建；同样建出来就打开源编辑器 */
   { name: 'core.editor/insert-math-block', title: t('cmd.editor.insert-math-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' }, tex: { type: 'string' } }, keywords: ['math', 'latex', 'tex', 'equation', 'block', t('menu.kw.math')] },
   // 外链：`url` 必填（协议白名单在 `core/link.ts`）、`text` 是这个链接显示的字（省略 ⇒ 显示地址）

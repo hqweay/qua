@@ -90,6 +90,7 @@ import {
   plainLen,
   plainText,
   removeRunById,
+  mathRunOf,
   runById,
   sameRuns,
   sliceRuns,
@@ -3717,6 +3718,37 @@ export class BlockEditor {
     const nextContent = hit.block.content.map((r) => (r.t === 'link' && r.id === runId ? patched : r))
     this.beginUndoEntry()
     this.commitContent(hit.block.id, nextContent, 'other')
+    return true
+  }
+
+  /**
+   * **把当前文本选区变成一枚行内数学式**：源就是选中的字（可带 `$…$` / `\(…\)` 定界符）。
+   *
+   * 为什么只收纯文本：选区里若夹着原子，替换哪一枚、保留哪些 marks 都没有单一答案；
+   * 这不是「转换」，是「猜」。多块选区同理拒绝——一个 MathRun 只住一行。
+   * 定界符是 Markdown/TeX 的写法，不是源的一部分；转成块级由行菜单另走。
+   */
+  selectionToMath(): boolean {
+    const s = this.sel
+    if (!s || s.aBlock !== s.hBlock || s.aOff === s.hOff) return false
+    const loc = locate(this.doc, s.aBlock)
+    if (!loc) return false
+    const from = Math.min(s.aOff, s.hOff)
+    const to = Math.max(s.aOff, s.hOff)
+    const slice = sliceRuns(loc.block.content, from, to)
+    if (slice.some((r) => r.t !== 'text')) return false
+    const raw = plainText(slice).trim()
+    if (raw === '') return false
+    const tex = raw
+      .replace(/^\$\$([\s\S]*)\$\$$/, '$1')
+      .replace(/^\$([\s\S]*)\$$/, '$1')
+      .replace(/^\\\(([\s\S]*)\\\)$/, '$1')
+      .replace(/^\\\[([\s\S]*)\\\]$/, '$1')
+      .trim()
+    if (tex === '') return false
+    const next = spliceRuns(loc.block.content, from, to, [mathRunOf(tex)])
+    this.beginUndoEntry()
+    this.commitContent(loc.block.id, next, 'other', from + 1)
     return true
   }
 

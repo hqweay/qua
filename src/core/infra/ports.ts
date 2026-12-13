@@ -428,6 +428,8 @@ export interface App {
    * 而命令 handler 不许碰 DOM ⇒ 浮层归装配层。
    */
   showLinkComposer(): void
+  /** 插入数学式/数学块的源表单（提交才落库；取消无痕） */
+  showMathComposer(kind: 'inline' | 'block', targetId?: string): void
   /**
    * **选一张图片并插到当前光标处**（`core.editor/insert-image` 的入口）。
    *

@@ -46725,6 +46725,110 @@ await check('T493 数学式：行内与数学块都渲染 KaTeX/MathML；点开�
   return '行内/块级渲染、源编辑器、应用写回'
 })
 
+
+await check('T494 数学式插入是表单：取消无痕、提交才落库；数学块双向转换；选中文字转公式', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const ids = {
+    host: 'aa100000000000000000000000000901',
+    convert: 'aa100000000000000000000000000903',
+    convertRun: 'aa200000000000000000000000000903',
+    select: 'aa100000000000000000000000000904',
+  }
+  const rootId = await page.evaluate((ids) => {
+    const q = window.__qua
+    const ed = q.__editor
+    const flat = []
+    const walk = (bs) => { for (const b of bs) { flat.push(b); walk(b.children ?? []) } }
+    walk(ed.store.blocks)
+    const root = flat.find((b) => b.props?._lists?.includes?.('page')) ?? flat.find((b) => !b.props?._date)
+    if (!root) return ''
+    q.forceForest(() => {
+      root.children = [
+        { id: ids.host, content: [{ t: 'text', v: '宿主' }], children: [], created: 1, modified: 1 },
+        { id: ids.convert, content: [{ id: ids.convertRun, t: 'math', tex: 'y^2' }], children: [], created: 1, modified: 1 },
+        { id: ids.select, content: [{ t: 'text', v: '$E=mc^2$' }], children: [], created: 1, modified: 1 },
+      ]
+    })
+    q.invoke('core.block/focus-block', { blockId: root.id })
+    return root.id
+  }, ids)
+  assert(rootId !== '', '前置失败：没有可装载的页')
+  await page.waitForFunction((id) => window.__qua.__editor.doc.focusRootId === id, rootId, { timeout: 10000 })
+  await page.waitForSelector(`.blk[data-block-id="${ids.host}"]`)
+
+  // 取消插入：一个字节都不写，也不留空原子
+  await page.evaluate((id) => window.__qua.focusBlock(id, 1), ids.host)
+  await page.evaluate(() => window.__qua.invoke('core.editor/insert-math', {}))
+  await page.waitForSelector('.popover .math-source', { timeout: 5000 })
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+  const cancel = await page.evaluate((id) => ({
+    content: window.__qua.__editor.store.find(id)?.content,
+    atoms: document.querySelectorAll(`.blk[data-block-id="${id}"] .atom-math`).length,
+    popover: Boolean(document.querySelector('.popover .math-source')),
+  }), ids.host)
+  assert(!cancel.popover, 'Esc 后源表单应关闭')
+  assert(cancel.atoms === 0 && cancel.content.length === 1 && cancel.content[0].v === '宿主', `取消后不应留空原子：${JSON.stringify(cancel)}`)
+
+  // 提交插入：落在捕获的偏移上，源是用户写的那一份
+  await page.evaluate(() => window.__qua.invoke('core.editor/insert-math', {}))
+  await page.waitForSelector('.popover .math-source', { timeout: 5000 })
+  await page.fill('.popover .math-source', 'x^2')
+  await page.keyboard.press(kbd('mod+Enter'))
+  await page.waitForSelector('.popover .math-source', { state: 'detached', timeout: 5000 })
+  await page.waitForTimeout(150)
+  const inserted = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content, ids.host)
+  assert(inserted.some((r) => r.t === 'math' && r.tex === 'x^2'), `提交后应有数学 run：${JSON.stringify(inserted)}`)
+  assert(inserted.find((r) => r.t === 'text' && r.v === '宿') && inserted.find((r) => r.t === 'text' && r.v === '主'), '插入应落在捕获的偏移上')
+
+  // 数学块同样提交才建；取消不建
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), ids.host)
+  await page.evaluate(() => window.__qua.invoke('core.editor/insert-math-block', {}))
+  await page.waitForSelector('.popover .math-source', { timeout: 5000 })
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+  const noBlock = await page.evaluate(() => {
+    const all = []; const walk = (bs) => { for (const b of bs) { all.push(b); walk(b.children ?? []) } }
+    walk(window.__qua.__editor.store.blocks)
+    return all.filter((b) => b.props?._type === 'core/math').length
+  })
+  assert(noBlock === 0, `取消数学块后不应建块：${noBlock}`)
+
+  await page.evaluate(() => window.__qua.invoke('core.editor/insert-math-block', {}))
+  await page.waitForSelector('.popover .math-source', { timeout: 5000 })
+  await page.fill('.popover .math-source', '\\frac{1}{2}')
+  await page.keyboard.press(kbd('mod+Enter'))
+  await page.waitForTimeout(200)
+  const block = await page.evaluate(() => {
+    const all = []; const walk = (bs) => { for (const b of bs) { all.push(b); walk(b.children ?? []) } }
+    walk(window.__qua.__editor.store.blocks)
+    const m = all.find((b) => b.props?._type === 'core/math')
+    return { type: m?.props?._type, run: m?.content?.[0], dom: document.querySelectorAll('.blk[data-math="1"]').length }
+  })
+  assert(block.type === 'core/math' && block.run?.t === 'math' && block.run.display === true, `数学块应带 display run：${JSON.stringify(block)}`)
+  assert(block.dom === 1, `数学块应有行 DOM：${JSON.stringify(block)}`)
+
+  // 双向转换：行内数学 → 数学块 → 正文，源不变
+  await page.evaluate((id) => window.__qua.invoke('core.block/set-type', { blockId: id, type: 'core/math' }), ids.convert)
+  await page.waitForTimeout(120)
+  const toBlock = await page.evaluate((id) => ({ type: window.__qua.__editor.store.find(id)?.props?._type, run: window.__qua.__editor.store.find(id)?.content?.[0] }), ids.convert)
+  assert(toBlock.type === 'core/math' && toBlock.run?.display === true && toBlock.run.tex === 'y^2', `转数学块失败：${JSON.stringify(toBlock)}`)
+  await page.evaluate((id) => window.__qua.invoke('core.block/set-type', { blockId: id, type: 'outline' }), ids.convert)
+  await page.waitForTimeout(120)
+  const toOutline = await page.evaluate((id) => ({ type: window.__qua.__editor.store.find(id)?.props?._type, run: window.__qua.__editor.store.find(id)?.content?.[0] }), ids.convert)
+  assert(toOutline.type === undefined && toOutline.run?.t === 'math' && toOutline.run.display === undefined, `转回正文失败：${JSON.stringify(toOutline)}`)
+
+  // 选中文字转公式：$…$ 定界符不进食源
+  await page.evaluate((id) => { const ed = window.__qua.__editor; ed.sel = { aBlock: id, aOff: 0, hBlock: id, hOff: 8 } }, ids.select)
+  const converted = await page.evaluate(() => window.__qua.invoke('core.editor/selection-to-math', {}))
+  await page.waitForTimeout(120)
+  const selection = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.content, ids.select)
+  assert(converted.ok === true, `选中转公式命令应成功：${JSON.stringify(converted)}`)
+  assert(selection.length === 1 && selection[0].t === 'math' && selection[0].tex === 'E=mc^2', `选中转公式应去掉 $…$ 定界符：${JSON.stringify(selection)}`)
+  await ctx.close()
+  return '取消无痕、提交落点、数学块双向转换、选中转公式'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

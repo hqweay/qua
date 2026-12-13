@@ -607,23 +607,36 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
    * 建出来就把焦点放进去，用户不用再找一次「哪里能写」。
    */
   'core.editor/insert-math': (a, app) => {
-    const runId = app.ed.insert.insertMathAtCaret(S(a.tex, ''))
-    if (!runId) return false
-    app.openMathEditor(runId)
-    return true
+    /**
+     * **人走的入口先开表单，提交才插**：空原子留在句子里比没有更糟
+     * （实测取消后模型多一枚 `tex:''`，屏幕上出现“添加公式”死原子）。
+     * 机器接口/验收带 `tex` 时才直接写。
+     */
+    if (a.tex === undefined) {
+      app.showMathComposer('inline')
+      return true
+    }
+    const blockId = S(a.blockId)
+    const rawOffset = typeof a.offset === 'number' ? a.offset : Number(a.offset)
+    const runId =
+      blockId !== '' && Number.isFinite(rawOffset)
+        ? app.ed.insert.insertMathAt(blockId, rawOffset, S(a.tex))
+        : app.ed.insert.insertMathAtCaret(S(a.tex))
+    return runId !== null
   },
 
   /**
    * **插入数学块**：空行原地变身、有内容在下面新建（与代码/图片块同一条落点）。
-   * 新块的行只读，光标落在它下面那个空块；源编辑器由门面接着打开。
+   * 人走的入口先开表单，提交才建块；机器接口带 `tex` 时直接建。
    */
   'core.editor/insert-math-block': (a, app) => {
     const id = targetBlock(a, app)
     if (!id) return false
-    const created = app.ed.insert.insertMathBlockAfter(id, S(a.tex, ''))
-    if (!created) return false
-    app.openMathEditor(created)
-    return true
+    if (a.tex === undefined) {
+      app.showMathComposer('block', id)
+      return true
+    }
+    return app.ed.insert.insertMathBlockAfter(id, S(a.tex)) !== null
   },
 
   /**
@@ -672,6 +685,12 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     }
     const text = a.text === undefined ? hit.run.v : S(a.text)
     return app.ed.setRunLink(id, { url: chk.url, text })
+  },
+
+  'core.editor/selection-to-math': (_a, app) => app.ed.selectionToMath(),
+  'core.editor/open-math': (a, app) => {
+    const id = targetBlock(a, app)
+    return id ? app.openMathEditor(id) : false
   },
 
   /** 数学式的 TeX 源：一条命令、一笔事务、一次撤销（浮层是唯一入口） */

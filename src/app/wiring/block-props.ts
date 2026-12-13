@@ -30,6 +30,8 @@ import {
   canConvertBlockType,
   CODE_TYPE,
   CODE_TEXT_PROP,
+  MATH_TYPE,
+  mathRunOf,
   codeTextOf,
   assetOf,
   uuidv7Hex,
@@ -378,6 +380,32 @@ function applyBlockType(blockId: string, typeId: string, lang?: string): boolean
   const willCode = typeId === CODE_TYPE
   const wasAsset = blockTypeOf(b) === ASSET_TYPE
   const willAsset = typeId === ASSET_TYPE
+  const wasMath = blockTypeOf(b) === MATH_TYPE
+  const willMath = typeId === MATH_TYPE
+  /**
+   * **数学块 ⇄ 正文**：一块级/一行内是同一枚 MathRun 的两种布局，不换源。
+   * 入：空行补一枚空源；整行只有一枚数学 run 时把 `display` 打开（有字不猜）。
+   * 出：摘掉 `display`，公式回到行内；源一个字节不动。
+   */
+  if (willMath && !wasMath) {
+    const onlyMath = b.content.length === 1 && b.content[0]!.t === 'math' ? b.content[0]! : null
+    if (b.content.length > 0 && !onlyMath) return false
+    setBlockType(b, typeId)
+    writeBlockContent(b, onlyMath ? [{ ...onlyMath, display: true as const }] : [mathRunOf('', true)])
+    return true
+  }
+  if (wasMath && !willMath) {
+    setBlockType(b, typeId)
+    writeBlockContent(
+      b,
+      b.content.map((r) => {
+        if (r.t !== 'math') return r
+        const { display: _display, ...rest } = r
+        return rest
+      }),
+    )
+    return true
+  }
   /**
    * **整行只有一张图** ⇒ 可以把它提成图片块（hash 从行里搬到 `_asset`，
    * 行上的文件名快照搬成说明）。这是「空行贴图变图片块」的逆动作。

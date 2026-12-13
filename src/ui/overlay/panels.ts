@@ -711,6 +711,143 @@ export interface LinkComposerDeps {
   toast?: (text: string, kind?: 'ok' | 'warn' | 'info') => void
 }
 
+/** 数学式源表单的宿主能力：编辑已有公式与插入新公式共用同一张表单。 */
+interface MathFormDeps {
+  title: string
+  tex: string
+  display: boolean
+  /** 探针/数据属性用的稳定键：已有 run id 或 `'new'` */
+  sourceKey: string
+  submitText: string
+  note: string
+  /** 插入面不允许空源（空原子/空块没有意义）；编辑已有公式允许清空 */
+  allowEmpty: boolean
+  autoFocus: boolean
+  onSubmit: (tex: string) => void
+  onCancel: () => void
+}
+
+/**
+ * **一张数学式表单，两用**：编辑已有 run（`allowEmpty`）与插入新公式（`!allowEmpty`）。
+ *
+ * 为什么插入也要先开表单、而不是先插一枚空原子再打开编辑器：空原子会留在句子里
+ * （实测：取消后模型多一枚 `tex:''` 的 MathRun，屏幕上出现“添加公式”死原子，
+ * 还要再删一次）。插入面**提交才写**，取消一个字节都不落。
+ */
+function renderMathForm(host: HTMLElement, deps: MathFormDeps): void {
+  const h = document.createElement('h4')
+  h.textContent = deps.title
+  const form = document.createElement('form')
+  form.className = 'popover-math'
+  form.dataset.mathFor = deps.sourceKey
+  const sourceLabel = document.createElement('label')
+  sourceLabel.className = 'popover-note'
+  sourceLabel.textContent = t('ui.math.sourceLabel')
+  const textarea = document.createElement('textarea')
+  textarea.className = 'popover-anchor-input ui-field math-source'
+  textarea.dataset.mathSource = deps.sourceKey
+  textarea.rows = 3
+  textarea.spellcheck = false
+  textarea.value = deps.tex
+  textarea.placeholder = t('ui.math.placeholder')
+  const previewLabel = document.createElement('div')
+  previewLabel.className = 'popover-note'
+  previewLabel.textContent = t('ui.math.previewLabel')
+  const preview = document.createElement('div')
+  preview.className = 'math-preview'
+  preview.dataset.mathPreview = deps.sourceKey
+  const note = document.createElement('div')
+  note.className = 'popover-note'
+  note.textContent = deps.note
+  const row = document.createElement('div')
+  row.className = 'row'
+  const apply = document.createElement('button')
+  apply.type = 'submit'
+  apply.className = 'ui-btn'
+  apply.textContent = deps.submitText
+  const cancel = document.createElement('button')
+  cancel.type = 'button'
+  cancel.className = 'ui-btn ui-btn--ghost'
+  cancel.textContent = t('ui.math.cancel')
+  cancel.addEventListener('click', deps.onCancel)
+  let raf = 0
+  const paint = (): void => {
+    if (raf !== 0) return
+    raf = requestAnimationFrame(() => {
+      raf = 0
+      renderMathInto(preview, textarea.value, { display: deps.display, preview: true })
+    })
+  }
+  const syncSubmit = (): void => {
+    apply.disabled = !deps.allowEmpty && textarea.value.trim() === ''
+  }
+  textarea.addEventListener('input', () => {
+    paint()
+    syncSubmit()
+  })
+  textarea.addEventListener('keydown', (e) => {
+    /**
+     * **输入面自己接住的键不再冒到全局键位表**。
+     *
+     * 实测（2026-12-13）：⌘↵ 应用公式时，事件继续冒泡，命中全局的
+     * 「切换任务状态」自动化——公式写对了，却多出一条无关的撤销条目与 toast。
+     * 与代码岛对 Mod-Enter 的 `stopPropagation` 同一条纪律：一键一主，
+     * 输入面处理过的组合不再让全局再跑一次。
+     */
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      deps.onCancel()
+      return
+    }
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault()
+      e.stopPropagation()
+      form.requestSubmit()
+    }
+  })
+  form.addEventListener('submit', (e) => {
+    e.preventDefault()
+    if (!deps.allowEmpty && textarea.value.trim() === '') return
+    deps.onSubmit(textarea.value)
+  })
+  row.append(apply, cancel)
+  form.append(sourceLabel, textarea, previewLabel, preview, row, note)
+  host.append(h, form)
+  syncSubmit()
+  paint()
+  if (deps.autoFocus) {
+    requestAnimationFrame(() => {
+      if (!textarea.isConnected) return
+      textarea.focus()
+      const end = textarea.value.length
+      textarea.setSelectionRange(end, end)
+    })
+  }
+}
+
+/** **插入数学式/数学块**的表单（提交才落库；取消无痕）。 */
+export interface MathComposerDeps {
+  kind: 'inline' | 'block'
+  insert: (tex: string) => void
+  close: () => void
+}
+
+export function renderMathComposer(host: HTMLElement, deps: MathComposerDeps): void {
+  renderMathForm(host, {
+    title: t(deps.kind === 'inline' ? 'ui.math.insertInline' : 'ui.math.insertBlock'),
+    tex: '',
+    display: deps.kind === 'block',
+    sourceKey: 'new',
+    submitText: t('ui.math.insert'),
+    note: t('ui.math.composerNote'),
+    allowEmpty: false,
+    autoFocus: true,
+    onSubmit: deps.insert,
+    onCancel: deps.close,
+  })
+}
+
 export function showAtomPopover(
   deps: PanelDeps,
   a: RunWithId,
@@ -889,82 +1026,23 @@ export function showAtomPopover(
        * 为什么不是「在公式上直接打字」：原子占 1 格的契约（plain 偏移、IME、读回配对）
        * 全部建立在「这一格不可分割」上；给它在流里开一个内部编辑器会让三条同时失效。
        * 浮层把「源」与「渲染」并排：改的是源，看到的是它此刻的样子。
+       * 插入面走 `renderMathComposer`（提交才落库）；这一支只编辑已有 run。
        */
-      const h = document.createElement('h4')
-      h.textContent = t('ui.math.editTitle')
-      const form = document.createElement('form')
-      form.className = 'popover-math'
-      form.dataset.mathFor = a.id
-      const sourceLabel = document.createElement('label')
-      sourceLabel.className = 'popover-note'
-      sourceLabel.textContent = t('ui.math.sourceLabel')
-      const textarea = document.createElement('textarea')
-      textarea.className = 'popover-anchor-input ui-field math-source'
-      textarea.dataset.mathSource = a.id
-      textarea.rows = 3
-      textarea.spellcheck = false
-      textarea.value = a.tex
-      textarea.placeholder = t('ui.math.placeholder')
-      const previewLabel = document.createElement('div')
-      previewLabel.className = 'popover-note'
-      previewLabel.textContent = t('ui.math.previewLabel')
-      const preview = document.createElement('div')
-      preview.className = 'math-preview'
-      preview.dataset.mathPreview = a.id
-      const note = document.createElement('div')
-      note.className = 'popover-note'
-      note.textContent = t('ui.math.note')
-      const row = document.createElement('div')
-      row.className = 'row'
-      const apply = document.createElement('button')
-      apply.type = 'submit'
-      apply.className = 'ui-btn'
-      apply.textContent = t('ui.math.apply')
-      const cancel = document.createElement('button')
-      cancel.type = 'button'
-      cancel.className = 'ui-btn ui-btn--ghost'
-      cancel.textContent = t('ui.math.cancel')
-      cancel.addEventListener('click', () => deps.closePopover())
-      let raf = 0
-      const paint = (): void => {
-        if (raf !== 0) return
-        raf = requestAnimationFrame(() => {
-          raf = 0
-          renderMathInto(preview, textarea.value, { display: a.display === true, preview: true })
-        })
-      }
-      textarea.addEventListener('input', paint)
-      textarea.addEventListener('keydown', (e) => {
-        /**
-         * **输入面自己接住的键不再冒到全局键位表**。
-         *
-         * 实测（2026-12-13）：⌘↵ 应用公式时，事件继续冒泡，命中全局的
-         * 「切换任务状态」自动化——公式写对了，却多出一条无关的撤销条目与 toast。
-         * 与代码岛对 Mod-Enter 的 `stopPropagation` 同一条纪律：一键一主，
-         * 输入面处理过的组合不再让全局再跑一次。
-         */
-        if (e.key === 'Escape') {
-          e.preventDefault()
-          e.stopPropagation()
+      renderMathForm(host, {
+        title: t('ui.math.editTitle'),
+        tex: a.tex,
+        display: a.display === true,
+        sourceKey: a.id,
+        submitText: t('ui.math.apply'),
+        note: t('ui.math.note'),
+        allowEmpty: true,
+        autoFocus: opts?.focus === 'math',
+        onSubmit: (tex) => {
+          deps.setMath(a.id, tex)
           deps.closePopover()
-          return
-        }
-        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-          e.preventDefault()
-          e.stopPropagation()
-          form.requestSubmit()
-        }
+        },
+        onCancel: () => deps.closePopover(),
       })
-      form.addEventListener('submit', (e) => {
-        e.preventDefault()
-        deps.setMath(a.id, textarea.value)
-        deps.closePopover()
-      })
-      row.append(apply, cancel)
-      form.append(sourceLabel, textarea, previewLabel, preview, row, note)
-      host.append(h, form)
-      focusEl = textarea
-      paint()
       return
     }
     const h = document.createElement('h4')

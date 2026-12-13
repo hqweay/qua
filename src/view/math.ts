@@ -25,6 +25,44 @@ export interface MathRenderOpts {
  * 空源不画 KaTeX 的空壳：浮层/空数学块需要一个稳定的「还没写」占位，
  * 而不是一片看起来加载失败的空白。判据在调用方给的 `empty` 文案。
  */
+/**
+ * **渲染缓存**：同一段 `{tex, display}` 在整屏/卡片/预览里只跑一次 KaTeX。
+ *
+ * 为什么不是每次 `katex.render`：虚拟化滚进滚出、行重画、同一公式在正文与卡片
+ * 两处露面，都会重复解析同一段源。KaTeX 输出只由 `tex`＋`display`＋固定选项决定
+ * （颜色继承正文，不进缓存），所以按这两个键存 HTML 是纯收益。
+ *
+ * 上限 500 条：公式通常远少于这个数；超出后丢最早的一条，避免长会话无界增长。
+ */
+const MATH_CACHE_MAX = 500
+const mathCache = new Map<string, string>()
+
+function mathHtml(tex: string, display: boolean): string {
+  const key = `${display ? 'D' : 'I'}:${tex}`
+  const hit = mathCache.get(key)
+  if (hit !== undefined) return hit
+  const html = katex.renderToString(tex, {
+    displayMode: display,
+    throwOnError: false,
+    trust: false,
+    strict: 'ignore',
+    maxExpand: 1000,
+    output: 'htmlAndMathml',
+  })
+  if (mathCache.size >= MATH_CACHE_MAX) {
+    const first = mathCache.keys().next()
+    if (!first.done) mathCache.delete(first.value)
+  }
+  mathCache.set(key, html)
+  return html
+}
+
+/**
+ * 把 TeX 渲染进 `host`（会替换 host 的全部子节点）。
+ *
+ * 空源不画 KaTeX 的空壳：浮层/空数学块需要一个稳定的「还没写」占位，
+ * 而不是一片看起来加载失败的空白。判据在调用方给的 `empty` 文案。
+ */
 export function renderMathInto(host: HTMLElement, tex: string, opts: MathRenderOpts = {}): void {
   host.replaceChildren()
   host.classList.toggle('math-display', opts.display === true)
@@ -34,14 +72,9 @@ export function renderMathInto(host: HTMLElement, tex: string, opts: MathRenderO
   }
   delete host.dataset.mathEmpty
   try {
-    katex.render(tex, host, {
-      displayMode: opts.display === true,
-      throwOnError: false,
-      trust: false,
-      strict: 'ignore',
-      maxExpand: 1000,
-      output: 'htmlAndMathml',
-    })
+    // KaTeX 输出是可信的：`trust:false` 禁掉了用户命令，错误也是 KaTeX 自己转义的。
+    // 用 innerHTML 而不是 `katex.render` 是为了吃上面的字符串缓存；不要再往这里塞用户 HTML。
+    host.innerHTML = mathHtml(tex, opts.display === true)
   } catch (err) {
     // `throwOnError:false` 已经兜住绝大多数坏源；这一支只防 KaTeX 自身的意外
     // （例如极大嵌套导致栈溢出）。让这一格显示错误，而不是把整行渲染带崩。

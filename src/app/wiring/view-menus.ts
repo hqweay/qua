@@ -10,7 +10,7 @@
 import { collatorLocale } from '../../core/infra/locale.ts'
 import { QueryTree } from '../../ui/query/query-tree.ts'
 import { createViewOptionsPanel } from '../../ui/views/view-options.ts'
-import { renderLinkComposer, renderNamePrompt } from '../../ui/overlay/panels.ts'
+import { renderLinkComposer, renderMathComposer, renderNamePrompt } from '../../ui/overlay/panels.ts'
 import { openTagChoice } from '../../app/retrieval/name-choice.ts'
 import { Layers, type Row } from '../../ui/overlay/layers.ts'
 import { openDirMenu, openDirMenuAsChild } from '../../ui/chrome/dir-pick.ts'
@@ -783,6 +783,43 @@ function showLinkComposer(): void {
   )
 }
 
+/**
+ * **插入数学式/数学块的表单**：提交才落库。
+ *
+ * 与 `showLinkComposer` 同一条理由：行内原子没有「先插一个空壳再打字」的位点；
+ * 先插空原子再打开编辑器会留下 `tex:''` 的死原子（实测取消后仍在句子里）。
+ * 这里捕获落点，提交时走命令；取消/点外面一个字节都不写。
+ */
+function showMathComposer(kind: 'inline' | 'block', targetId?: string): void {
+  const ed = getEd()
+  const blockId = kind === 'inline' ? ed.caretBlock() : (targetId ?? ed.caretBlock())
+  if (!blockId) {
+    toast(t('ui.math.needCaret'), 'warn')
+    return
+  }
+  const anchor =
+    kind === 'inline'
+      ? ed.caretRect()
+      : (ed.txEl(blockId)?.getBoundingClientRect() ?? ed.caretRect())
+  const inlineAt = kind === 'inline' ? { blockId, offset: ed.caretOffset() } : null
+  layers.openPopover(
+    (host) =>
+      renderMathComposer(host, {
+        kind,
+        insert: (tex) => {
+          layers.closePopover()
+          if (kind === 'inline' && inlineAt) {
+            void getRegistry().invoke('core.editor/insert-math', { ...inlineAt, tex }, 'popover', uiCtx())
+          } else {
+            void getRegistry().invoke('core.editor/insert-math-block', { blockId, tex }, 'popover', uiCtx())
+          }
+        },
+        close: () => layers.closePopover(),
+      }),
+    anchor,
+  )
+}
+
   /**
    * 标签选择器：**显示层级**（`#演员 · 属于 #人物、#艺术家`）。
    *
@@ -1046,6 +1083,7 @@ function showTagPicker(): void {
     openAutomationWhenBuilder,
     openAutomationParentBuilder,
     showLinkComposer,
+    showMathComposer,
     showChildPropsPicker,
     showTagPicker,
   }
