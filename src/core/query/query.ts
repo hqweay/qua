@@ -11,9 +11,9 @@
  *    （候选迭代）共用同一份 matcher／`applySort`／回退判据；索引路径见 `index-port.ts`
  *    的 `queryByIndex`；`QuerySpec` 仍是那个 canonical JSON。
  */
-import { assetOf, authoredTextOf, blockTypeOf, hasList, isAutomationBlock, isJournalBlock, isPropDefBlock, isQueryBlock, type Block, type IdentityKind } from '../model/model.ts'
+import { authoredTextOf, blockTypeOf, hasList, isAutomationBlock, isJournalBlock, isPropDefBlock, isQueryBlock, assetSourceOf, type Block, type IdentityKind } from '../model/model.ts'
 import { ASSET_TYPE } from '../model/types.ts'
-import { isAssetKind, type AssetKind } from '../infra/assets.ts'
+import { assetKindOf, isAssetKind, type AssetKind } from '../infra/assets.ts'
 import { MARK_KINDS, normMarks, type Content, type Marks } from '../model/runs.ts'
 import { walkForest } from '../model/walk.ts'
 import { findPath } from '../model/tree.ts'
@@ -1133,8 +1133,15 @@ function roleMatches(role: string, b: Block): boolean {
 function assetKindMatches(kind: string, b: Block, env: QueryEnv): boolean {
   if (!isAssetKind(kind)) return false
   if (blockTypeOf(b) !== ASSET_TYPE) return false
-  const hash = assetOf(b)
-  return hash !== '' && env.assetKindOf?.(hash) === kind
+  const source = assetSourceOf(b)
+  if (!source) return false
+  const actual =
+    source.kind === 'owned'
+      ? source.hash !== ''
+        ? env.assetKindOf?.(source.hash)
+        : null
+      : assetKindOf(source.ref.mime)
+  return actual === kind
 }
 
 /**

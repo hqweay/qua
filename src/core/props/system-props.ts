@@ -46,12 +46,13 @@ import {
   ICON_PROP,
   LANG_PROP,
   LISTS_PROP,
+  REF_PROP,
   START_PROP,
   STYLE_PROP,
   VIEWS_PROP,
 } from '../model/model.ts'
 import { isAliasesValue } from '../identity/alias.ts'
-import { isAssetAlignValue, isAssetSlotValue, isAssetWidthValue, isBlockStyle, isCodeTextValue, isColorValue, isDisplayValue, isIconValue, isListsValue } from '../model/model.ts'
+import { isAssetAlignValue, isAssetRefValue, isAssetSlotValue, isAssetWidthValue, isBlockStyle, isCodeTextValue, isColorValue, isDisplayValue, isIconValue, isListsValue } from '../model/model.ts'
 import { TAGS_PROP, isTagRefList } from '../identity/tags.ts'
 import { BELONGS_TO_PROP, isBelongsToRefs } from '../relations/hierarchy.ts'
 import { ANNOTATES_PROP, isAnnotatesPairs } from '../relations/annotates.ts'
@@ -131,6 +132,8 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [MATH_TEXT_PROP]: isMathTextValue,
   // 图片块的身体：资产 hash（非空字符串）。字节在资产库，这里只有地址
   [ASSET_PROP]: isAssetSlotValue,
+  // 外部来源：根 id ＋ 相对路径 ＋ 引用时版本快照；字节在库外，不随库走
+  [REF_PROP]: isAssetRefValue,
   // 图片块的显示：宽度比例（0,1] 与对齐（l/c/r）——只影响这一块，不动资产
   [ASSET_W_PROP]: isAssetWidthValue,
   [ASSET_ALIGN_PROP]: isAssetAlignValue,

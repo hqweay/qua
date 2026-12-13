@@ -22,13 +22,23 @@ import { t } from '../../core/infra/msg.ts'
 import {
   MIN_ASSET_WIDTH,
   assetAlignOf,
-  assetOf,
   assetWidthOf,
   plainText,
+  assetSourceOf,
+  type AssetSource,
   type Block,
 } from '../../core/index.ts'
-import { bookIconName, bookKindOf, isImageMime, type BookKind } from '../../core/infra/assets.ts'
-import { assetMetaOf, assetViewOf, formatBytesOf, markAssetMissing } from '../asset-views.ts'
+import {
+  assetKindOf,
+  assetThumbUrl,
+  bookIconName,
+  bookKindOf,
+  externalThumbUrl,
+  isImageMime,
+  type AssetView,
+  type BookKind,
+} from '../../core/infra/assets.ts'
+import { formatBytesOf, markSourceMissing, sourceViewOf } from '../asset-views.ts'
 import { createIcon } from '../icons.ts'
 
 export interface AssetBodyHooks {
@@ -51,25 +61,31 @@ export interface AssetBodyHooks {
   onOpenBook?: (blockId: string) => void
   /** 这本书的阅读进度（0..1）；没有读过／不是书 ⇒ `null`（不画进度条） */
   bookProgress?: (blockId: string) => number | null
+  /** 点视频卡进播放面。不接 ⇒ 卡不可点（静态投影没有可换的面）。 */
+  onOpenVideo?: (blockId: string) => void
 }
 
 export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks = {}): void {
   into.textContent = ''
   const w = assetWidthOf(b)
   into.style.setProperty('--asset-w', String(w))
-  const hash = assetOf(b)
-  if (hash === '') {
+  const source = assetSourceOf(b)
+  if (!source) {
     into.appendChild(placeholder('image-off', t('ui.asset.blockNoHash')))
     return
   }
-  const view = assetViewOf(hash)
+  const view = sourceViewOf(source)
   /**
    * **书卡**：书是字节，不是字——身体只画格式徽章与进度，点它才进阅读面。
    * 卡本身不启引擎（封面要渲首页／解压 manifest，那是阅读面的事）。
    */
-  const bookKind = view.state === 'ready' ? bookKindOf(view.mime) : null
-  if (bookKind !== null) {
-    into.appendChild(bookCard(b, bookKind, hooks))
+  const kind = view.state === 'ready' ? assetKindOf(view.mime) : null
+  if (kind === 'book' && view.state === 'ready') {
+    into.appendChild(bookCard(b, bookKindOf(view.mime) ?? 'pdf', view, source, hooks))
+    return
+  }
+  if (kind === 'video' && view.state === 'ready') {
+    into.appendChild(videoCard(b, view, source, hooks))
     return
   }
   if (view.state !== 'ready' || !view.url || !isImageMime(view.mime)) {
@@ -115,8 +131,9 @@ export function drawAssetBody(b: Block, into: HTMLElement, hooks: AssetBodyHooks
    * 上锁之后 `onAssetsChange` 会重画引用了这个 hash 的行 —— 这里**不自己重画**，
    * 否则同一次失败会被画两遍。
    */
-  img.addEventListener('error', () => markAssetMissing(hash), { once: true })
+  img.addEventListener('error', () => markSourceMissing(source), { once: true })
   fig.appendChild(img)
+  if (source.kind === 'external') fig.appendChild(externalBadge())
   if (hooks.onOpen) {
     fig.classList.add('asset-figure-open')
     fig.addEventListener('click', (e) => {
@@ -195,18 +212,32 @@ function resizeGrip(
 }
 
 /**
- * **书卡**：格式徽章 ＋ 字节量 ＋ 进度条。不画封面、不画书名。
+ * **书卡**：封面 ＋ 格式徽章 ＋ 字节量 ＋ 进度条。书名不画。
  *
  * 书名已经是这一行的正文（正文＝这一行说的话），再画一遍就是同一句话两个位置。
- * 卡也不画摘录数——那与大纲的「它下面有几块」二义，读数去引用栏。
+ * 封面是**设备缓存里的视觉索引**（`qua-thumb`），不是第二份内容：取不到就退回
+ * 格式图标，卡本身不启阅读引擎。
  */
-function bookCard(block: Block, kind: BookKind, hooks: AssetBodyHooks): HTMLElement {
+function bookCard(block: Block, kind: BookKind, view: AssetView, source: AssetSource, hooks: AssetBodyHooks): HTMLElement {
   const card = document.createElement('span')
   card.className = 'asset-book'
   card.dataset.bookKind = kind
   card.dataset.assetAlign = assetAlignOf(block)
   card.contentEditable = 'false'
 
+  const cover = document.createElement('span')
+  cover.className = 'asset-book-cover'
+  const coverImg = document.createElement('img')
+  coverImg.className = 'asset-cover-img'
+  coverImg.alt = ''
+  coverImg.draggable = false
+  coverImg.loading = 'lazy'
+  coverImg.src = source.kind === 'owned' ? assetThumbUrl(source.hash) : externalThumbUrl(source.ref)
+  coverImg.addEventListener('error', () => coverImg.remove(), { once: true })
+  cover.append(createIcon(bookIconName(kind)), coverImg)
+
+  const main = document.createElement('span')
+  main.className = 'asset-book-main'
   const head = document.createElement('span')
   head.className = 'asset-book-head'
   head.appendChild(createIcon(bookIconName(kind), 'sm'))
@@ -214,13 +245,13 @@ function bookCard(block: Block, kind: BookKind, hooks: AssetBodyHooks): HTMLElem
   badge.className = 'asset-book-badge'
   badge.textContent = kind === 'pdf' ? 'PDF' : 'EPUB'
   head.appendChild(badge)
-  const meta = assetMetaOf(assetOf(block))
-  if (meta) {
+  if (view.size !== undefined) {
     const size = document.createElement('span')
     size.className = 'asset-book-size ui-ellipsis ui-ellipsis-grow'
-    size.textContent = formatBytesOf(meta.size)
+    size.textContent = formatBytesOf(view.size)
     head.appendChild(size)
   }
+  if (source.kind === 'external') head.appendChild(externalBadge())
 
   /**
    * **整卡是唯一点击目标**：pill 只是它的视觉动作提示（读屏与键盘都落在卡上），
@@ -234,7 +265,8 @@ function bookCard(block: Block, kind: BookKind, hooks: AssetBodyHooks): HTMLElem
     pill.textContent = t('ui.asset.bookRead')
     head.appendChild(pill)
   }
-  card.appendChild(head)
+  main.appendChild(head)
+  card.append(cover, main)
 
   /**
    * 进度行**只在这本书读过时存在**：没读过不画 0%（「没读过」与「读到开头」是两件事）。
@@ -258,7 +290,7 @@ function bookCard(block: Block, kind: BookKind, hooks: AssetBodyHooks): HTMLElem
     read.className = 'asset-book-read'
     read.textContent = `${Math.round(pct * 100)}%`
     meter.append(bar, read)
-    card.appendChild(meter)
+    main.appendChild(meter)
   }
 
   if (openable) {
@@ -280,6 +312,83 @@ function bookCard(block: Block, kind: BookKind, hooks: AssetBodyHooks): HTMLElem
     })
   }
   return card
+}
+
+/**
+ * **视频卡**：封面 ＋ 播放键。不内联 `<video>`——播放器住稳定的「面」里，
+ * 行只做索引；否则长文档虚拟化/重画会把播放实例一起换掉。
+ */
+function videoCard(block: Block, view: AssetView, source: AssetSource, hooks: AssetBodyHooks): HTMLElement {
+  const card = document.createElement('span')
+  card.className = 'asset-video'
+  card.dataset.assetAlign = assetAlignOf(block)
+  card.contentEditable = 'false'
+
+  const frame = document.createElement('span')
+  frame.className = 'asset-video-frame'
+  frame.appendChild(createIcon('film'))
+  const coverImg = document.createElement('img')
+  coverImg.className = 'asset-cover-img'
+  coverImg.alt = ''
+  coverImg.draggable = false
+  coverImg.loading = 'lazy'
+  coverImg.src = source.kind === 'owned' ? assetThumbUrl(source.hash) : externalThumbUrl(source.ref)
+  coverImg.addEventListener('error', () => coverImg.remove(), { once: true })
+  frame.appendChild(coverImg)
+  const play = document.createElement('span')
+  play.className = 'asset-video-play'
+  play.appendChild(createIcon('play', 'sm'))
+  frame.appendChild(play)
+
+  const head = document.createElement('span')
+  head.className = 'asset-video-head'
+  const badge = document.createElement('span')
+  badge.className = 'asset-book-badge'
+  badge.textContent = 'VIDEO'
+  head.appendChild(badge)
+  if (view.size !== undefined) {
+    const size = document.createElement('span')
+    size.className = 'asset-book-size ui-ellipsis ui-ellipsis-grow'
+    size.textContent = formatBytesOf(view.size)
+    head.appendChild(size)
+  }
+  if (source.kind === 'external') head.appendChild(externalBadge())
+  const act = document.createElement('span')
+  act.className = 'asset-book-act'
+  act.setAttribute('aria-hidden', 'true')
+  act.textContent = t('ui.asset.videoOpen')
+  head.appendChild(act)
+
+  card.append(frame, head)
+  if (hooks.onOpenVideo) {
+    const open = (): void => hooks.onOpenVideo!(block.id)
+    card.classList.add('asset-video-open')
+    card.setAttribute('role', 'button')
+    card.tabIndex = 0
+    card.title = t('ui.asset.videoOpen')
+    card.setAttribute('aria-label', t('ui.asset.videoOpen'))
+    card.addEventListener('click', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      open()
+    })
+    card.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return
+      e.preventDefault()
+      e.stopPropagation()
+      open()
+    })
+  }
+  return card
+}
+
+/** 「外部」徽标：外部文件不随库备份/同步，必须在卡上说出来。 */
+function externalBadge(): HTMLElement {
+  const badge = document.createElement('span')
+  badge.className = 'asset-source-badge'
+  badge.textContent = t('ui.asset.external')
+  badge.title = t('ui.asset.externalTip')
+  return badge
 }
 
 function placeholder(icon: 'image-off' | 'file' | 'clock', text: string): HTMLElement {

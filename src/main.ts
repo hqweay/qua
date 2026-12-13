@@ -14,7 +14,7 @@ import './styles.css'
 // Vite 会随构建复制（桌面版仍走本地资源，不联网）。
 import 'katex/dist/katex.min.css'
 import { isUuidv7Hex } from './core/model/ids.ts'
-import { assetOf, authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, propKindOf, pruneGone, removableBySplice, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type StoredViewKind, type UndoKind } from './core/index.ts'
+import { authoredTextOf, buildAdjacency, canonicalNode, checkEdge, cloneSubtree, cyclePathLabels, danglingOf, displayNameOf, exclusiveTagOf, fillableTagValues, findInForest, flatten, FEED_INITIAL, feedDays, hasList, hasTag, hasValue, hasLiveChildren, inboundRefCount, insertJournalDay, isJournal, journalId, locate, mkBlock, mkExcerptBlock, propKindOf, pruneGone, removableBySplice, setValue, todayISO, trashOf, withBlockOwnerData, uuidv7Hex, type Block, type DerivedSource, type StoredViewKind, type UndoKind } from './core/index.ts'
 import { buildBlockLink } from './core/identity/block-link.ts'
 import { readAutomation, automationName, mkAutomationBlock, type AutomationDef } from './core/automation/automation.ts'
 import { matchesAutomationWhen, targetWhens, runAutomationSteps, type AutomationKb } from './core/automation/run.ts'
@@ -131,7 +131,7 @@ import { MD_PAYLOAD_MAX_CHARS, type ClipboardTagPayload } from './core/infra/cli
 import { propValueIssue } from './app/commands/props.ts'
 import { ensurePageInTx, isDeleted, markdownOutlineOfRoots, plainOutlineOfRoots, renderMarkdown, DOC_MODE_PROP, applyStyle, type PageMode } from './core/index.ts'
 import { citeOf, type CiteLocator } from './core/relations/cite.ts'
-import { ASSET_PROP } from './core/model/model.ts'
+import { ASSET_PROP, isAssetRefValue, assetSourceOf, type AssetRef } from './core/model/model.ts'
 import { ASSET_TYPE, setBlockType } from './core/model/types.ts'
 import { joinWorkspace, seedDock, seedJournalMounts, seedSavedSearches, seedWorkspace } from './core/infra/seed.ts'
 import { blankWorkspace } from './core/fixtures/states.ts'
@@ -140,19 +140,20 @@ import { createIdbAssetStore } from './core/storage/asset-idb.ts'
 import { createIpcAssetStore } from './core/storage/asset-ipc.ts'
 import { ensureSeedAssets } from './core/storage/seed-assets.ts'
 import {
-  assetClickActionOf,
   assetViewOf,
+  formatBytesOf,
   loadAssetIndex,
   markAssetMissing,
   markAssetsPending,
   primeFetchedAssets,
   settlePendingAssets,
+  sourceViewOf,
   useAssetStore,
 } from './view/asset-views.ts'
 import { drawAssetBody } from './view/editor/asset-body.ts'
 import type { ReaderFaceDeps } from './ui/reader/reader-face.ts'
 import { blockLabel } from './core/relations/ref.ts'
-import { assetKindOf, assetMetaFrom, assetUrl, bookKindOf, type AssetMeta } from './core/infra/assets.ts'
+import { assetKindOf, assetMetaFrom, assetUrl, bookKindOf, isImageMime, isVideoMime, type AssetMeta } from './core/infra/assets.ts'
 import { createIpcAdapter, type LibraryBridge } from './core/storage/ipc-adapter.ts'
 import { familyOf } from './core/infra/diag-events.ts'
 import type { FtsCommitSource } from './core/storage/fts-port.ts'
@@ -1364,6 +1365,7 @@ const { keyHints, uiCtx } = setupKeys({
   canGoForward: () => canGoForward(),
   axisActive: () => axis.mode() !== 'normal',
   readerFace: () => surface.showingReader() !== null,
+  playerFace: () => surface.showingPlayer() !== null,
   readerRegion: () => surface.readerRegionPicking(),
 })
 
@@ -3175,8 +3177,9 @@ function readerFaceDeps(): ReaderFaceDeps {
     bookAsset: (id) => {
       const b = kb.get(id)
       if (!b) return null
-      const view = assetViewOf(assetOf(b))
-      if (view.state !== 'ready' || !view.url) return null
+      const source = assetSourceOf(b)
+      const view = source ? sourceViewOf(source) : null
+      if (!view || view.state !== 'ready' || !view.url) return null
       const kind = bookKindOf(view.mime)
       return kind ? { url: view.url, kind } : null
     },
@@ -3283,6 +3286,21 @@ const surface = setupSurface({
   searchDeps: searchFaceDeps,
   settingsDeps: settingsFaceDeps,
   readerDeps: readerFaceDeps,
+  playerDeps: () => ({
+    title: (id) => {
+      const b = kb.get(id)
+      return b ? blockLabel(b, (mid) => kb.get(mid)) : ''
+    },
+    video: (id) => {
+      const b = kb.get(id)
+      if (!b) return null
+      const source = assetSourceOf(b)
+      const view = source ? sourceViewOf(source) : null
+      if (!view || view.state !== 'ready' || !view.url || !isVideoMime(view.mime)) return null
+      return { url: view.url, mime: view.mime }
+    },
+    onExit: () => void closePlayer(),
+  }),
   confirm: (o) => layers.confirm(o),
 })
 
@@ -3520,6 +3538,36 @@ const {
   shortId,
 })
 
+/**
+ * 主进程选一个本机文件 → 外部引用描述。渲染层不拿绝对路径；坏形状/失败一律
+ * 给一句明确的文案（用户刚点了「引用」，静默返回最糟）。
+ */
+async function pickExternalRef(): Promise<{ ref: AssetRef; name: string } | null> {
+  const bridge = LIBRARY_BRIDGE
+  if (!bridge?.externalPickMedia) {
+    app.toast(t('ui.asset.referenceLocalUnsupported'), 'warn')
+    return null
+  }
+  let raw: unknown
+  try {
+    raw = await bridge.externalPickMedia()
+  } catch {
+    app.toast(t('ui.asset.referencePickFailed'), 'warn')
+    return null
+  }
+  if (!raw || typeof raw !== 'object') {
+    app.toast(t('ui.asset.referencePickFailed'), 'warn')
+    return null
+  }
+  const r = raw as { status?: unknown; ref?: unknown; name?: unknown; code?: unknown }
+  if (r.status === 'canceled') return null
+  if (r.status !== 'ok' || !isAssetRefValue(r.ref) || typeof r.name !== 'string') {
+    app.toast(r.code === 'unsupported' ? t('ui.asset.unsupported') : t('ui.asset.referencePickFailed'), 'warn')
+    return null
+  }
+  return { ref: r.ref, name: r.name }
+}
+
 const assets = setupAssets({
   assetStore,
   getEd: () => ed,
@@ -3530,12 +3578,13 @@ const assets = setupAssets({
   blocks,
   repaintBlock,
   /**
-   * **空行 ⇒ 图片块**（贴图的原地变身）：判据（是不是空行）与写路径（`_type` ＋ `_asset`
-   * 一笔事务）都在编辑器那一侧，资产这片只把「字节已经落库」这个事实交给它。
+   * **空行 ⇒ 资产块**（贴图／引用本机媒体）：判据与写路径都在编辑器那一侧，
+   * 资产这片只把「来源已经确定」这个事实交给它。
    */
-  turnBlankIntoImageBlock: (blockId, hash, title) => ed.insert.turnBlankIntoAssetBlock(blockId, hash, title),
-  /** 显式「插入图片块」：空行原地变身，有字则在下面新建一块 */
-  insertImageBlockAfter: (blockId, hash, title) => ed.insert.insertAssetBlockAfter(blockId, hash, title),
+  turnBlankIntoAssetBlock: (blockId, source, title) => ed.insert.turnBlankIntoAssetBlock(blockId, source, title),
+  /** 显式「插入资产块」：空行原地变身，有字则在下面新建一块 */
+  insertAssetBlockAfter: (blockId, source, title) => ed.insert.insertAssetBlockAfter(blockId, source, title),
+  pickExternalRef,
   /** 一次粘贴里的几张图共用一个撤销条目 */
   runGroup: <T,>(fn: () => T): T => app.runGroup(fn),
   /** 到达事件①：字节入库（粘贴／选文件／属性值）→ OCR 交互道 */
@@ -3697,7 +3746,7 @@ const dispatchEnv = installDispatch({
   editorEl,
 })
 
-const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
+const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEditableRoot, materializeEditableRoots, initTabs, resetTabs, listTabs, activateTab, openInNewTab, openSurfaceTab, openReader, closeReader, openPlayer, closePlayer, newTab, closeTab, closeOtherTabs, closeAllTabs, closeLeftTabs, closeRightTabs, togglePinTab, nextTab, prevTab, canGoBack, canGoForward, refreshTabs } = setupPages({
   kb,
   blocks,
   loadDocThen: ensureDocsLoaded,
@@ -3746,6 +3795,10 @@ const { pageDeps, activeBlock, activeTrail, pageTitle, nav, historyGo, firstEdit
   },
   onReader: (ref) => {
     surface.show(ref ? { kind: 'reader', block: ref.blockId, ...(ref.locator ? { locator: ref.locator } : {}) } : null)
+    outlineFilter?.render()
+  },
+  onPlayer: (ref) => {
+    surface.show(ref ? { kind: 'player', block: ref.blockId, ...(ref.at !== undefined ? { at: ref.at } : {}) } : null)
     outlineFilter?.render()
   },
   onLoaded: () => {
@@ -4642,6 +4695,8 @@ const app: App = {
   pickImage: () => assets.pickImageViaFileInput(),
   /** 插入**图片块**（图独占一块）：与 `pickImage` 共用校验与入库，落点不同 */
   insertImageBlock: (blockId) => assets.pickImageBlock(blockId),
+  /** 引用本机媒体：只登记来源，不拷贝字节 */
+  referenceMedia: (blockId) => assets.pickExternalMediaBlock(blockId),
   pickAssetValue: (onPick) => assets.pickAssetValue(onPick),
   ingestAssetFiles: (files, onPick) => assets.ingestAssetFiles(files, onPick),
   insertAssetBlobs: (files, point) => assets.insertAssetBlobs(files, point),
@@ -4970,7 +5025,8 @@ const app: App = {
    */
   openReader: (id, locator) => {
     const b = kb.get(id)
-    const view = b ? assetViewOf(assetOf(b)) : null
+    const source = b ? assetSourceOf(b) : null
+    const view = source ? sourceViewOf(source) : null
     const kind = view?.state === 'ready' ? bookKindOf(view.mime) : null
     if (!kind) {
       app.toast(t('ui.reader.noFile'), 'warn')
@@ -5011,6 +5067,8 @@ const app: App = {
     return app.openReader(cite.block, cite.locator)
   },
   closeReader: () => closeReader(),
+  openPlayer: (id, at) => openPlayer(id, at),
+  closePlayer: () => closePlayer(),
   cancelReaderRegion: () => surface.cancelReaderRegion(),
   nextTab: () => nextTab(),
   prevTab: () => prevTab(),
@@ -5800,11 +5858,16 @@ const {
   assetBody: (b, into) =>
     drawAssetBody(b, into, {
       onOpen: (anchor) => {
-        const action = assetClickActionOf(assetOf(b))
-        if (action.t === 'lightbox') popovers.openLightbox(action, anchor)
+        const source = assetSourceOf(b)
+        const view = source ? sourceViewOf(source) : null
+        if (!view || view.state !== 'ready' || !view.url || !isImageMime(view.mime)) return
+        const dims = view.w && view.h ? `${view.w}×${view.h}` : ''
+        const size = view.size !== undefined ? formatBytesOf(view.size) : ''
+        popovers.openLightbox({ url: view.url, subtitle: [dims, size].filter((x) => x !== '').join(' · ') }, anchor)
       },
       onOpenBook: (id) => openReader(id),
       bookProgress: (id) => readingFractionOf(prefs().readingProgress[id]),
+      onOpenVideo: (id) => openPlayer(id),
     }),
   atomClick: (atom, el, mods) => popovers.handleAtomClick(atom, el, mods, 'table'),
   // 挂载区/查询结果接的是**同一份**事件表（差别只在「装载谁」）

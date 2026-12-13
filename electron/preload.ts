@@ -310,6 +310,10 @@ const qua = {
     ipcRenderer.invoke('qua:assets/put-by-hash', hash, bytes, mime),
   assetPut: (bytes: ArrayBuffer, mime: string, dims?: { w?: number; h?: number }): Promise<unknown> =>
     ipcRenderer.invoke('qua:assets/put', bytes, mime, dims ?? {}),
+  /** 选一个本机文件登记成外部引用；只回 `{rootId, 相对路径, mime, size, mtime}` */
+  externalPickMedia: (): Promise<unknown> => ipcRenderer.invoke('qua:external/pick'),
+  /** 已知路径（拖入/自动化）登记成外部引用；路径由主进程校验，渲染层不读它 */
+  externalRegisterPath: (path: string): Promise<unknown> => ipcRenderer.invoke('qua:external/register', path),
   /** OCR：缺口游标一页（只回行头）／单 hash 状态／批量文本／引用方候选反查 */
   assetOcrGap: (q: { rev: number; afterAt?: number; afterHash?: string; limit: number }): Promise<unknown> =>
     ipcRenderer.invoke('qua:assets/ocr-gap', q),

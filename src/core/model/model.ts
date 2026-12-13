@@ -6,6 +6,7 @@
 import { uuidv7Hex } from './ids.ts'
 import { isHexColor, mathTextOf, normalizeRuns, plainText, textRuns, type Anno, type Run } from './runs.ts'
 import { mapAnnos } from './annos.ts'
+import { isSafeAssetRelPath } from '../infra/safe-path.ts'
 
 /**
  * **列表**：这一块以哪个身份**露面**（页列表 / 标签列表），与「有什么数据」是两套语义。
@@ -274,6 +275,87 @@ export function assetOf(b: Block): string {
 }
 
 /**
+ * **外部文件引用**（`_ref`）：来源在库外，字节不随库走。
+ *
+ * 这是 `_asset` 的另一种 scheme，不是第二份身体：
+ *   · `root` 是**设备上已授权根的 id**，不是路径；路径只在本机；
+ *   · `path` 是根内相对路径（POSIX 分隔）；库可以同步，但离开这台机器必须重新映射根；
+ *   · `mime/size/mtime` 是引用那一刻的**版本快照**，用于在文件缺失/换机时仍知道
+ *     「这是哪一类来源、期望哪一版」；它不是当前真相。
+ *
+ * 不变量：`_asset` 与 `_ref` 至多一个（见 `assetSourceOf` 与 `shape.ts`）。
+ */
+export const REF_PROP = '_ref' as const
+
+export interface AssetRef {
+  root: string
+  path: string
+  mime: string
+  size: number
+  mtime: number
+}
+
+const ROOT_ID_RE = /^[a-z0-9_-]{4,64}$/i
+
+/** `_ref` 的形状判据（写侧 op 发看点、收端 validate、落盘 shape 共用这一份）。 */
+export function isAssetRefValue(v: unknown): v is AssetRef {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false
+  const r = v as Record<string, unknown>
+  return (
+    typeof r.root === 'string' &&
+    ROOT_ID_RE.test(r.root) &&
+    isSafeAssetRelPath(r.path) &&
+    typeof r.mime === 'string' &&
+    r.mime.trim() !== '' &&
+    typeof r.size === 'number' &&
+    Number.isFinite(r.size) &&
+    r.size >= 0 &&
+    typeof r.mtime === 'number' &&
+    Number.isFinite(r.mtime) &&
+    r.mtime >= 0
+  )
+}
+
+/** 块级资产来源：库内内容 hash，或设备上的外部文件引用。 */
+export type AssetSource =
+  | { kind: 'owned'; hash: string }
+  | { kind: 'external'; ref: AssetRef }
+
+/**
+ * **这一块的来源是谁**：`_ref` 赢，否则 `_asset`，否则没有。
+ *
+ * 两个键并存是坏形状（`shape.ts` 拒绝）；读侧仍只回答一个，不让调用方各猜一次。
+ */
+export function assetSourceOf(b: Block): AssetSource | null {
+  const ref = prop<unknown>(b, REF_PROP)
+  if (isAssetRefValue(ref)) return { kind: 'external', ref }
+  const hash = assetOf(b)
+  return hash !== '' ? { kind: 'owned', hash } : null
+}
+
+/** 把来源写进块（另一个 scheme 的槽清掉）；写路径只经这里，避免两份并存。 */
+export function writeAssetSource(b: Block, source: AssetSource): void {
+  const props = { ...(b.props ?? {}) }
+  if (source.kind === 'owned') {
+    props[ASSET_PROP] = source.hash
+    delete props[REF_PROP]
+  } else {
+    props[REF_PROP] = source.ref
+    delete props[ASSET_PROP]
+  }
+  b.props = props
+}
+
+/**
+ * 来源的**通知键**：同一份外部文件在多个块里出现时，一次缺失事件能指向同一格。
+ * 前缀避免与内容 hash 撞车（hash 是 64 位 hex）。
+ */
+export function sourceKeyOf(source: AssetSource): string {
+  return source.kind === 'owned'
+    ? source.hash
+    : `x:${source.ref.root}:${source.ref.path}`
+}
+/**
  * **图片块的显示宽度**（`_w`）：占文本列宽的比例，`0 < w ≤ 1`；缺键＝铺满。
  *
  * 为什么是比例不是像素：列宽随窗口与槽宽变，存像素在换屏之后要么太小要么溢出；
@@ -453,6 +535,8 @@ export type SystemPropId =
   | typeof MATH_TEXT_PROP
   // 图片块的身体：指向的资产 hash（字节在资产库，正文里只有地址）
   | typeof ASSET_PROP
+  // 外部来源：根 id ＋ 相对路径 ＋ 引用时的版本快照（字节不进库）
+  | typeof REF_PROP
   // 图片块的显示：宽度比例与对齐（同一张图两处露面可以不同）
   | typeof ASSET_W_PROP
   | typeof ASSET_ALIGN_PROP

@@ -13,10 +13,11 @@ import { drawAssetBody } from '../../view/editor/asset-body.ts'
 import { drawMathBody } from '../../view/math-body.ts'
 import { mountEmbedBody } from '../../ui/block-ui/embed-body.ts'
 import type { BlockEditor, RowBodyOverrides, ViewEvents } from '../../view/editor/editor.ts'
-import { assetClickActionOf, assetViewOf } from '../../view/asset-views.ts'
+import { assetViewOf, formatBytesOf, sourceViewOf } from '../../view/asset-views.ts'
+import { isImageMime } from '../../core/infra/assets.ts'
 import {
   CALLOUT_PROP,
-  assetOf,
+  assetSourceOf,
   calloutTypeOf,
   calloutTypesOf,
   liveCalloutTypes,
@@ -971,12 +972,21 @@ function viewEvents(
          * 落点用图自己那张矩形——浮层贴着它出现，读者一眼知道放大的是哪一张。
          */
         onOpen: (anchor) => {
-          const action = assetClickActionOf(assetOf(block))
-          if (action.t === 'lightbox') getPopovers().openLightbox(action, anchor)
+          const source = assetSourceOf(block)
+          const view = source ? sourceViewOf(source) : null
+          if (!view || view.state !== 'ready' || !view.url || !isImageMime(view.mime)) return
+          const dims = view.w && view.h ? `${view.w}×${view.h}` : ''
+          const size = view.size !== undefined ? formatBytesOf(view.size) : ''
+          getPopovers().openLightbox(
+            { url: view.url, subtitle: [dims, size].filter((x) => x !== '').join(' · ') },
+            anchor,
+          )
         },
         /** 书卡：点它进这本书的阅读面（书不是另一台编辑器，不进实例缓存） */
         onOpenBook: (id) => getApp().openReader(id),
         bookProgress: (id) => readingFractionOf(prefs().readingProgress[id]),
+        /** 视频卡：点它进播放面（播放器住面里，行里没有活视频实例） */
+        onOpenVideo: (id) => getApp().openPlayer(id),
       }),
     /**
      * **正文里的查询体**：与段尾宿主同一台 `ViewHost`，只是贴在查询块那一行下面。

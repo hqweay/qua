@@ -19,8 +19,15 @@
  *   3. **索引是唯一真相**：`mime/w/h` 都从这里来 —— 首帧就能画对，不靠「先画占位、
  *      等字节回来再重画」。
  */
-import { bookKindOf, isImageMime, type AssetMeta, type AssetView } from '../core/infra/assets.ts'
-import { assetOf, blockTypeOf } from '../core/model/model.ts'
+import {
+  bookKindOf,
+  externalFileUrl,
+  isImageMime,
+  isVideoMime,
+  type AssetMeta,
+  type AssetView,
+} from '../core/infra/assets.ts'
+import { blockTypeOf, sourceKeyOf, assetSourceOf, type AssetSource } from '../core/model/model.ts'
 import { ASSET_TYPE } from '../core/model/types.ts'
 import type { AssetNameKind } from '../core/relations/ref.ts'
 import type { Block } from '../core/model/model.ts'
@@ -35,6 +42,8 @@ let broken = false
 const rows = new Map<string, AssetMeta>()
 /** 行在、文件没了（`<img>` 报错过的 hash）。一次上锁，重开库时重来。 */
 const gone = new Set<string>()
+/** 外部来源取不到（`<img>`／`<video>` 报错）。键是 `sourceKeyOf`，不落盘。 */
+const goneSources = new Set<string>()
 /**
  * **同步声明过、这一轮字节还没落**的 hash。与 `gone` 分开：一个是「还没到」，
  * 一个是「到了但取不出」。前者有明确生命周期（同步出口登记/清除），后者只由 `<img>` 报错上锁。
@@ -63,6 +72,7 @@ export function useAssetStore(port: AssetStorePort | null): void {
   broken = false
   rows.clear()
   gone.clear()
+  goneSources.clear()
   pending.clear()
   unsubPort = port?.onAddressChange((hash) => notify([hash])) ?? null
 }
@@ -159,7 +169,40 @@ export function assetViewOf(hash: string): AssetView {
     ...(url ? { url } : {}),
     ...(meta.w !== undefined ? { w: meta.w } : {}),
     ...(meta.h !== undefined ? { h: meta.h } : {}),
+    size: meta.size,
+    source: 'owned',
   }
+}
+
+/**
+ * **块级来源此刻的样子**：库内走资产索引，库外走设备上的引用地址。
+ *
+ * 外部来源的“在不在”由浏览器取字节时回答（`<img>`／`<video>` 的 error 上锁）；
+ * 壳是否在线、根是否映射由后续的根状态补，不在这一层假装知道。
+ */
+export function sourceViewOf(source: AssetSource): AssetView {
+  if (source.kind === 'owned') return assetViewOf(source.hash)
+  const key = sourceKeyOf(source)
+  if (goneSources.has(key)) return { state: 'missing', mime: source.ref.mime, size: source.ref.size, source: 'external' }
+  return {
+    state: 'ready',
+    mime: source.ref.mime,
+    url: externalFileUrl(source.ref),
+    size: source.ref.size,
+    source: 'external',
+  }
+}
+
+/** 外部来源取不到：上锁一次并通知引用它的行。 */
+export function markSourceMissing(source: AssetSource): void {
+  if (source.kind === 'owned') {
+    markAssetMissing(source.hash)
+    return
+  }
+  const key = sourceKeyOf(source)
+  if (goneSources.has(key)) return
+  goneSources.add(key)
+  notify([key])
 }
 
 /**
@@ -171,10 +214,20 @@ export function assetViewOf(hash: string): AssetView {
  */
 export function assetNameKindOf(b: Block): AssetNameKind | undefined {
   if (blockTypeOf(b) !== ASSET_TYPE) return undefined
-  const mime = assetMetaOf(assetOf(b))?.mime
+  const source = assetSourceOf(b)
+  if (!source) return undefined
+  const mime = source.kind === 'external' ? source.ref.mime : assetMetaOf(source.hash)?.mime
   if (bookKindOf(mime) !== null) return 'book'
+  if (isVideoMime(mime)) return 'video'
   if (isImageMime(mime)) return 'image'
   return undefined
+}
+
+/** 这一块来源的 MIME（外部看快照，库内看索引）；没有来源 ⇒ `undefined`。 */
+export function sourceMimeOf(b: Block): string | undefined {
+  const source = assetSourceOf(b)
+  if (!source) return undefined
+  return source.kind === 'external' ? source.ref.mime : assetMetaOf(source.hash)?.mime
 }
 
 /**
@@ -230,7 +283,7 @@ export function assetRefView(ref: string): AssetView {
  * 各自把整片森林扫一遍（实测 2 万块 × 100 份 ≈ 112ms 主线程）——扫描的输入
  * 本来就是一组 hash，接口按组给。
  */
-export function onAssetsChange(fn: (hashes: readonly string[]) => void): () => void {
+export function onAssetsChange(fn: (keys: readonly string[]) => void): () => void {
   listeners.add(fn)
   return () => listeners.delete(fn)
 }

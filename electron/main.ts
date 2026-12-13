@@ -31,22 +31,25 @@ import { textMenuTemplate } from './context-menu.ts'
 import { API_PORT, createApiServer, type ApiReplyLike, type ApiServer } from './api-server.ts'
 import { createApiTokenStore, type ApiTokenStore } from './api-token.ts'
 import { randomUUID } from 'node:crypto'
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { stat as statAsync } from 'node:fs/promises'
+import { Readable } from 'node:stream'
 import { dirname, join, normalize, sep } from 'node:path'
-import { pathToFileURL } from 'node:url'
 // 文案字典与 renderer **共用同一份**（`src/core/msg.ts` 是零依赖叶子）。菜单是用户可见文案，
 import { setLocale, t } from '../src/core/infra/msg'
 import { BLOCK_LINK_SCHEME, parseBlockLink } from '../src/core/identity/block-link.ts'
-import { APP_SCHEME, ASSET_SCHEME, isAssetHash } from '../src/core/infra/assets.ts'
+import {
+  APP_SCHEME,
+  ASSET_SCHEME,
+  EXTERNAL_SCHEME,
+  THUMB_SCHEME,
+  isAssetHash,
+  isBookMime,
+  isSupportedImageMime,
+  isVideoMime,
+} from '../src/core/infra/assets.ts'
+import { pickExternalMedia, registerExternalFile, resolveExternalFile, withTimeout } from './external/roots.ts'
+import { createCoverService } from './external/covers.ts'
 import { DB_SCHEMA_VERSION, libraryId } from '../src/core/identity/library.ts'
 import { isErrorFamily, isErrorWhere } from '../src/core/infra/diag-events.ts'
 import { loadRegistry } from './library/registry.ts'
@@ -78,6 +81,14 @@ protocol.registerSchemesAsPrivileged([
   },
   {
     scheme: APP_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
+  },
+  {
+    scheme: EXTERNAL_SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
+  },
+  {
+    scheme: THUMB_SCHEME,
     privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true },
   },
 ])
@@ -679,6 +690,21 @@ const manager = new LibraryManager({
 
 manager.installIpc()
 
+/** 封面服务：库内按 hash、库外按当前文件版本；缓存住 userData/covers。 */
+const coverService = createCoverService({ locateOwned: (hash) => manager.assetFileOf(hash) })
+
+/** 选一个本机文件登记成外部引用（渲染层只拿 rootId+相对路径，不拿绝对路径）。 */
+ipcMain.handle('qua:external/pick', async (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender)
+  return pickExternalMedia(win ?? null)
+})
+
+/** 已有一条路径（拖入/自动化）时只做登记；主进程仍校验路径、根与类型。 */
+ipcMain.handle('qua:external/register', async (_e, path: unknown) => {
+  if (typeof path !== 'string' || path === '') return { status: 'error', code: 'io' }
+  return registerExternalFile(path)
+})
+
 /* ------------------------------------------------------------ 块链接：外部 deep link */
 
 /** 只在桌面壳里有意义；web 单库留着地址形状但不注册协议。 */
@@ -1003,99 +1029,129 @@ const ASSET_CORS: Record<string, string> = {
   'accept-ranges': 'bytes',
 }
 
-/**
- * 从文件的一段里读字节（**只读请求的那一段**）。
- *
- * 不能用「整份读进来再 slice」：200 MB 的书按 64 KB 分块取，每次整读会把
- * 内存与 IO 放大三个数量级。
- */
-function readRange(path: string, start: number, end: number): Uint8Array | null {
-  let fd: number
+/** 本地文件的一次响应：**异步流式**，Range 按需读，绝不把整份字节读进内存。 */
+async function serveLocalFile(
+  request: Request,
+  path: string,
+  mime: string,
+  cacheControl: string,
+  etag?: string,
+): Promise<Response> {
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: ASSET_CORS })
+  let size: number
   try {
-    fd = openSync(path, 'r')
-  } catch {
-    return null
+    size = (await withTimeout(statAsync(path), 8000)).size
+  } catch (e) {
+    const timeout = e instanceof Error && e.message === 'external root timeout'
+    return new Response(null, { status: timeout ? 503 : 404, headers: ASSET_CORS })
   }
-  try {
-    const len = end - start + 1
-    const buf = new Uint8Array(len)
-    let off = 0
-    while (off < len) {
-      const n = readSync(fd, buf, off, len - off, start + off)
-      if (n <= 0) return null
-      off += n
+  const headers: Record<string, string> = {
+    ...ASSET_CORS,
+    'content-type': mime,
+    'cache-control': cacheControl,
+    ...(etag ? { etag } : {}),
+  }
+  if (request.method === 'HEAD') {
+    return new Response(null, { status: 200, headers: { ...headers, 'content-length': String(size) } })
+  }
+  const range = request.headers.get('range')
+  if (range) {
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
+    if (!m) return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${size}` } })
+    const a = m[1] === '' ? null : Number(m[1])
+    const b = m[2] === '' ? null : Number(m[2])
+    const start = a === null ? Math.max(0, size - (b ?? 0)) : a
+    const end = a === null || b === null ? size - 1 : Math.min(b, size - 1)
+    if (!Number.isFinite(start) || start > end || start >= size) {
+      return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${size}` } })
     }
-    return buf
-  } catch {
-    return null
-  } finally {
-    closeSync(fd)
+    const stream = createReadStream(path, { start, end })
+    request.signal.addEventListener('abort', () => stream.destroy())
+    return new Response(Readable.toWeb(stream) as unknown as BodyInit, {
+      status: 206,
+      headers: {
+        ...headers,
+        'content-range': `bytes ${start}-${end}/${size}`,
+        'content-length': String(end - start + 1),
+      },
+    })
   }
+  const stream = createReadStream(path)
+  request.signal.addEventListener('abort', () => stream.destroy())
+  return new Response(Readable.toWeb(stream) as unknown as BodyInit, {
+    status: 200,
+    headers: { ...headers, 'content-length': String(size) },
+  })
 }
 
 /**
- * `qua-asset://<hash>` → 那份字节。
- *
- * 这一小段是整个资产方案里**唯一**需要「字节从哪来」的地方：渲染层只写一个字符串，
- * 其余全在这里。于是「取字节 → 建对象 URL → 什么时候回收」这套生命周期不存在了。
- *
- * - 地址就是内容，所以它可以 **immutable 缓存**：同一个 hash 永远同一份字节。
- * - 找不到 ⇒ 404。渲染层据此把那枚原子标成 `missing`（不是空白，也不是崩溃）。
- * - **Range 206 是阅读器的前提**：pdf.js 用 `PDFDataRangeTransport` 自己发 Range
- *   （URL 模式不对自定义协议开 Range）。按请求读写那一段，不整份载入。
+ * `qua-asset://<hash>` → 那份字节。地址就是内容 ⇒ immutable 缓存。
+ * Range 206 是阅读器/视频的前提；读写都走异步流，慢盘/网络卷不阻塞主进程。
  */
 async function serveAsset(request: Request): Promise<Response> {
-  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: ASSET_CORS })
   const hash = new URL(request.url).hostname
   if (!isAssetHash(hash)) return new Response(null, { status: 400, headers: ASSET_CORS })
   const hit = manager.assetFileOf(hash)
   if (!hit) return new Response(null, { status: 404, headers: ASSET_CORS })
-  const range = request.headers.get('range')
-  if (range) {
-    let size: number
-    try {
-      size = statSync(hit.path).size
-    } catch {
-      return new Response(null, { status: 404, headers: ASSET_CORS })
-    }
-    const m = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
-    if (!m) return new Response(null, { status: 416, headers: { ...ASSET_CORS, 'content-range': `bytes */${size}` } })
-    const a = m[1] === '' ? null : Number(m[1])
-    const b = m[2] === '' ? null : Number(m[2])
-    // 后缀式（`bytes=-N`）取末 N 字节；`bytes=N-` 取到结尾
-    const start = a === null ? Math.max(0, size - (b ?? 0)) : a
-    const end = a === null || b === null ? size - 1 : Math.min(b, size - 1)
-    if (!Number.isFinite(start) || start > end || start >= size) {
-      return new Response(null, { status: 416, headers: { ...ASSET_CORS, 'content-range': `bytes */${size}` } })
-    }
-    const bytes = readRange(hit.path, start, end)
-    if (!bytes) return new Response(null, { status: 404, headers: ASSET_CORS })
-    return new Response(bytes, {
-      status: 206,
-      headers: {
-        ...ASSET_CORS,
-        'content-type': hit.mime,
-        'content-range': `bytes ${start}-${end}/${size}`,
-        'content-length': String(bytes.byteLength),
-        'cache-control': 'public, max-age=31536000, immutable',
-      },
-    })
-  }
+  return serveLocalFile(request, hit.path, hit.mime, 'public, max-age=31536000, immutable')
+}
+
+/**
+ * `qua-file://<root>/<相对路径>?m=<mime>` → 已授权根内的一份文件。
+ *
+ * 路径只来自用户选过的文件；处理器每次重新验根内包含。外部文件**可变**⇒
+ * 不用 immutable（换成 ETag/no-cache），NAS 上别的客户端改了文件不会被旧缓存盖住。
+ */
+async function serveExternal(request: Request): Promise<Response> {
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: ASSET_CORS })
+  const url = new URL(request.url)
+  const root = url.hostname
+  let rel = ''
   try {
-    const file = await net.fetch(pathToFileURL(hit.path).toString())
-    if (!file.ok) return new Response(null, { status: 404, headers: ASSET_CORS })
-    return new Response(file.body, {
-      status: 200,
-      headers: {
-        ...ASSET_CORS,
-        'content-type': hit.mime,
-        'cache-control': 'public, max-age=31536000, immutable',
-      },
-    })
+    rel = url.pathname
+      .split('/')
+      .slice(1)
+      .map((seg) => decodeURIComponent(seg))
+      .join('/')
   } catch {
-    // 文件被删 / 没有权限：对渲染层就是「这份资产不在了」，不是壳坏了
-    return new Response(null, { status: 404, headers: ASSET_CORS })
+    return new Response(null, { status: 400, headers: ASSET_CORS })
   }
+  const mime = url.searchParams.get('m') ?? ''
+  if (!isSupportedImageMime(mime) && !isBookMime(mime) && !isVideoMime(mime)) {
+    return new Response(null, { status: 400, headers: ASSET_CORS })
+  }
+  const res = await resolveExternalFile(root, rel)
+  if (res.status === 'offline') return new Response(null, { status: 503, headers: ASSET_CORS })
+  if (res.status !== 'ok') return new Response(null, { status: 404, headers: ASSET_CORS })
+  return serveLocalFile(request, res.path, mime, 'no-cache', `"${res.size}-${res.mtime}"`)
+}
+
+/** `qua-thumb://<asset|file>/…` → 封面缓存；生成不了就 404，卡片退回类型占位。 */
+async function serveThumb(request: Request): Promise<Response> {
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: ASSET_CORS })
+  const url = new URL(request.url)
+  const parts = url.pathname
+    .split('/')
+    .slice(1)
+    .map((seg) => decodeURIComponent(seg))
+  const host = url.hostname
+  const result =
+    host === 'asset'
+      ? await coverService.owned(parts[0] ?? '')
+      : host === 'file'
+        ? await coverService.external(parts[0] ?? '', parts.slice(1).join('/'))
+        : { status: 'missing' as const }
+  if (result.status !== 'ok') return new Response(null, { status: 404, headers: ASSET_CORS })
+  return new Response(result.bytes as unknown as BodyInit, {
+    status: 200,
+    headers: {
+      ...ASSET_CORS,
+      'content-type': 'image/jpeg',
+      'cache-control': result.cache,
+      etag: result.etag,
+      'content-length': String(result.bytes.byteLength),
+    },
+  })
 }
 
 /** PDF 引擎辅助文件的类型（按后缀现算；表外一律 octet-stream，`fetch` 端不靠它判内容） */
@@ -1289,6 +1345,8 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(buildMenu())
     protocol.handle(ASSET_SCHEME, serveAsset)
     protocol.handle(APP_SCHEME, serveApp)
+    protocol.handle(EXTERNAL_SCHEME, serveExternal)
+    protocol.handle(THUMB_SCHEME, serveThumb)
     bootLibraries()
     bootReady = true
     // 本机接口基座：绑不上（端口被占用）只记一笔、设置面如实说未运行，不挡开窗

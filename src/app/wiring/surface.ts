@@ -18,6 +18,7 @@ import { whenDocLoaded } from '../doc-load.ts'
 import { SearchFace, type SearchFaceDeps } from '../../ui/search/search-face.ts'
 import { SettingsFace, type SettingsFaceDeps } from '../../ui/settings/settings-face.ts'
 import { ReaderFace, type ReaderFaceDeps } from '../../ui/reader/reader-face.ts'
+import { PlayerFace, type PlayerFaceDeps } from '../../ui/player/player-face.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 import type { CiteLocator } from '../../core/relations/cite.ts'
 
@@ -43,16 +44,24 @@ export interface SurfaceDeps {
   settingsDeps: () => SettingsFaceDeps
   /** 阅读面的依赖（书字节/进度/摘录／回大纲——同样全在装配层） */
   readerDeps: () => ReaderFaceDeps
+  /** 播放面的依赖（来源地址/标题／回大纲——同样全在装配层） */
+  playerDeps: () => PlayerFaceDeps
 }
 
 /** 中心这一刻在前的「面」：表面 tab 之一，或块 tab 的阅读面 */
-type CenterFace = SurfaceRef | { kind: 'reader'; block: string; locator?: CiteLocator }
+type CenterFace =
+  | SurfaceRef
+  | { kind: 'reader'; block: string; locator?: CiteLocator }
+  | { kind: 'player'; block: string; at?: number }
 
 export function setupSurface(deps: SurfaceDeps) {
   let current: CenterFace | null = null
   /** 阅读面实例：同一本书在前期间活着；换书/回大纲就收掉（位置住设备进度，不住实例） */
   let readerFace: ReaderFace | null = null
   let readerBook = ''
+  /** 播放面实例：同一块在前期间复用一个 `<video>`；换块/回大纲即收掉。 */
+  let playerFace: PlayerFace | null = null
+  let playerBlock = ''
   /** 搜索面实例：只有当前在前时活着；离开就收掉（终点面不保留位置与词） */
   let searchFace: SearchFace | null = null
   /** 设置面实例：同一条寿命（终点面不保留状态，回来现读偏好） */
@@ -124,6 +133,11 @@ export function setupSurface(deps: SurfaceDeps) {
       readerFace = null
       readerBook = ''
     }
+    if (current?.kind !== 'player') {
+      playerFace?.dispose()
+      playerFace = null
+      playerBlock = ''
+    }
     if (!current) {
       searchFace?.dispose()
       searchFace = null
@@ -153,6 +167,25 @@ export function setupSurface(deps: SurfaceDeps) {
       } else if (current.locator) {
         // 同一本书已经在阅读面：再来一次出处 → 直接跳（点同一枚 chip 也应当重新定位/闪）
         readerFace.goTo(current.locator)
+      }
+      return
+    }
+    /**
+     * **播放面**：块 tab 的第三个面。同一块在前期间复用一个 `<video>`；
+     * 换块才重建。布局属性先落定再挂，避免视频量到 0 宽。
+     */
+    if (current.kind === 'player') {
+      if (!playerFace || playerBlock !== current.block) {
+        playerFace?.dispose()
+        playerFace = new PlayerFace(deps.playerDeps(), current.block, current.at)
+        playerBlock = current.block
+        el.replaceChildren()
+        el.dataset.face = 'player'
+        el.hidden = false
+        chrome.scrollEl.hidden = true
+        playerFace.mount(el)
+      } else if (current.at !== undefined) {
+        playerFace.goTo(current.at)
       }
       return
     }
@@ -216,6 +249,7 @@ export function setupSurface(deps: SurfaceDeps) {
       readerFace?.refreshCites()
       return
     }
+    if (current.kind === 'player') return
     // 工具面是**有状态的组件**，库变化不重画：搜索面重跑会打断输入（重画归面上的显式动作），
     // 设置面读的是偏好不是库——内容变了它也不该动
     if (current.kind === 'utility') return
@@ -243,11 +277,15 @@ export function setupSurface(deps: SurfaceDeps) {
     refreshIfShown,
     /** 现在前面是不是一张**表面 tab**（tab 状态层与诊断用；阅读面不算表面） */
     showing(): SurfaceRef | null {
-      return current && current.kind !== 'reader' ? current : null
+      return current && current.kind !== 'reader' && current.kind !== 'player' ? current : null
     },
     /** 现在前面是不是某本书的阅读面（Esc 的 `when` 用）；不是 ⇒ `null` */
     showingReader(): string | null {
       return current?.kind === 'reader' ? current.block : null
+    },
+    /** 现在前面是不是某个视频的播放面；不是 ⇒ `null` */
+    showingPlayer(): string | null {
+      return current?.kind === 'player' ? current.block : null
     },
     /** 阅读面正在框选吗（Esc 第六层的上下文键） */
     readerRegionPicking(): boolean {

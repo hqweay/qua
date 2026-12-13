@@ -200,6 +200,7 @@ export const BINDINGS: Binding[] = [
    * 第一次 Esc 先把宽度还给用户，第二次才离开这本书。
    */
   { command: 'core.reader/close', kind: 'keymap', key: 'escape', when: 'readerFace && !axisActive && !readerRegion', layer: 'core' },
+  { command: 'core.player/close', kind: 'keymap', key: 'escape', when: 'playerFace && !axisActive', layer: 'core' },
   // 框选是阅读面内的临时状态（比「退面」更内层）：Esc 先退它，再退档位/退面
   { command: 'core.reader/cancel-region', kind: 'keymap', key: 'escape', when: 'readerFace && readerRegion', layer: 'core' },
   // 做笔记的第二列：显式开右槽，不动档位（wide 下由 `noteSlotChanged` 保留）
@@ -257,9 +258,11 @@ export const BINDINGS: Binding[] = [
   { command: 'core.editor/insert-image', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 30, layer: 'core', icon: 'lucide:image' },
   /* 图片块：图独占一块（与上一行的行内图片是两种露面，落点不同） */
   { command: 'core.editor/insert-image-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 31, layer: 'core', icon: 'lucide:image' },
+  /* 引用本机媒体：与上一行只差拥有关系——不拷贝字节，来源留在设备上 */
+  { command: 'core.editor/reference-media', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 32, layer: 'core', icon: 'lucide:folder-open' },
   /* 数学：行内数学式与数学块是同一枚 run 的两种布局，入口分两行（与图片同构） */
-  { command: 'core.editor/insert-math', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 32, layer: 'core', icon: 'lucide:variable' },
-  { command: 'core.editor/insert-math-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 33, layer: 'core', icon: 'lucide:sigma' },
+  { command: 'core.editor/insert-math', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 34, layer: 'core', icon: 'lucide:variable' },
+  { command: 'core.editor/insert-math-block', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 35, layer: 'core', icon: 'lucide:sigma' },
   { command: 'core.editor/insert-link', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 40, layer: 'core', icon: 'lucide:link' },
   { command: 'core.editor/paste-markdown', kind: 'menu', when: 'blockMenuTarget', group: 'blockInsert/1', order: 50, layer: 'core', keywords: ['markdown', 'paste', t('menu.kw.richtext')], icon: 'lucide:clipboard-type' },
   /* 新建块（子菜单）：位置与特殊种类。前四条是「在这一行旁边造一块」的四种落点 */
@@ -340,6 +343,7 @@ export const BINDINGS: Binding[] = [
   // 块配置（名字／露面／显示模式／脸）：一个块只有一个配置面，任何聚焦块都能打开
   { command: 'core.block/configure', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-block', order: 60, layer: 'core', icon: 'lucide:settings-2' },
   { command: 'core.editor/open-math', kind: 'menu', when: 'blockMenuTarget && blockIsMath', group: 'block/2-block', order: 65, layer: 'core', label: t('ui.math.editTitle'), icon: 'lucide:sigma', actsOn: 'block' },
+  { command: 'core.player/open', kind: 'menu', when: 'blockMenuTarget && blockIsVideo', group: 'block/2-block', order: 66, layer: 'core', label: t('ui.asset.videoOpen'), icon: 'lucide:play', actsOn: 'block' },
   // 显式入口：把「看这一块的属性」做成一次点击。落点是属性抽屉——不换中心、
   // 不动槽（侧槽开关只归 core.dock/*），能力不依赖任何面板是否在场。
   { command: 'core.block/inspect', kind: 'menu', when: 'blockMenuTarget', group: 'block/2-block', order: 70, layer: 'core', icon: 'lucide:eye' },
@@ -480,6 +484,8 @@ export const BINDINGS: Binding[] = [
   // 图片**块**（图独占一块）：与上一行是两种露面——这一条把图变成一块，不放进句子里。
   // 归「结构」轴：它答的是「这一行变成什么」（与代码块/引文同一组），不是「往行里放什么」。
   { command: 'core.editor/insert-image-block', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 19, layer: 'core', label: t('menu.label.imageBlock'), keywords: ['image', 'block', 'asset', t('menu.kw.image')], icon: 'lucide:image-plus' },
+  // 引用本机媒体：视频/图片/书共用一条入口；`/video` 等只是关键词，不另开一行
+  { command: 'core.editor/reference-media', kind: 'slash', when: 'editorTextFocus', group: 'slash/1-structure', order: 20, layer: 'core', label: t('menu.label.referenceMedia'), keywords: ['video', 'media', 'reference', 'file', 'external', 'image', 'book'], icon: 'lucide:folder-open' },
   // 外链：不带 `url` ⇒ 命令打开输入框（`App.showLinkComposer`）；带了 ⇒ 直接插
   { command: 'core.editor/insert-link', kind: 'slash', when: 'editorTextFocus', group: 'slash/2-inline', order: 25, layer: 'core', label: t('menu.label.link'), keywords: ['link', 'url', t('menu.kw.link')], icon: 'lucide:link' },
   // 「标签」开选择器现挑，不插固定名字的标签——哪一个是用户的事，不是菜单的事

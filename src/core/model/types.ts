@@ -19,6 +19,7 @@ import {
   ASSET_W_PROP,
   CALLOUT_PROP,
   DEFAULT_BLOCK_TYPE,
+  REF_PROP,
   blockTypeOf,
   hasList,
   isAutomationBlock,
@@ -269,8 +270,11 @@ export function setBlockType(b: Block, typeId: string): boolean {
     delete props._style
     delete props._start
   }
-  // 图片块的身体同理：换走以后那份 hash 没有落点，留着就是一份没人读的旧解释
-  if (typeId !== ASSET_TYPE) delete props[ASSET_PROP]
+  // 资产块的身体同理：换走以后那份来源没有落点，留着就是一份没人读的旧解释
+  if (typeId !== ASSET_TYPE) {
+    delete props[ASSET_PROP]
+    delete props[REF_PROP]
+  }
   // 尺寸/对齐只对图片块有意义：换走之后它们不再有读者
   if (typeId !== ASSET_TYPE) {
     delete props[ASSET_W_PROP]

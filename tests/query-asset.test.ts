@@ -31,11 +31,21 @@ const asset = (id: string, hash: string): Block => ({
 const book = asset('book', 'h-book')
 const image = asset('image', 'h-image')
 const unknown = asset('unknown', 'h-unknown')
+/** 外部来源的能力来自 `_ref.mime`，不需要资产索引也能判定 */
+const externalVideo: Block = {
+  ...mkBlock('external-video', {
+    props: {
+      _type: ASSET_TYPE,
+      _ref: { root: 'abcd1234', path: 'lecture.mp4', mime: 'video/mp4', size: 12, mtime: 1 },
+    },
+  }),
+  id: 'external-video',
+}
 /** `_asset` 落在普通块上不是身体：渲染与查询共用同一条判据 */
 const stray: Block = { ...mkBlock('stray', { props: { _asset: 'h-book' } }), id: 'stray' }
-const blocks = [book, image, unknown, stray]
+const blocks = [book, image, unknown, stray, externalVideo]
 
-const lookup = (hash: string): 'image' | 'book' | null =>
+const lookup = (hash: string): 'image' | 'book' | 'video' | null =>
   hash === 'h-book' ? 'book' : hash === 'h-image' ? 'image' : null
 
 const ids = (where: QuerySpec['where'], withLookup: boolean): string[] =>
@@ -47,6 +57,9 @@ test('{asset:book} 只命中与资产索引一致的那几块', () => {
   // 未知 mime ⇒ 谁都不命中；_asset 写歪的普通块不是身体
   assert.deepEqual(ids({ asset: 'book' }, true).includes('stray'), false)
   assert.deepEqual(ids({ asset: 'book' }, true).includes('unknown'), false)
+  // 外部来源不需要索引：mime 随引用快照走；没有索引读面也照样命中
+  assert.deepEqual(ids({ asset: 'video' }, true), ['external-video'])
+  assert.deepEqual(ids({ asset: 'video' }, false), ['external-video'])
 })
 
 test('否定与组合：不是书 ≠ 不是资产', () => {
@@ -55,7 +68,7 @@ test('否定与组合：不是书 ≠ 不是资产', () => {
   assert.ok(!notBook.includes('book'))
   // 两问两答：有身体 且 是书 = 书；单问「有身体」= 三个资产块
   assert.deepEqual(ids({ all: [{ prop: { id: '_type', eq: ASSET_TYPE } }, { asset: 'book' }] }, true), ['book'])
-  assert.deepEqual(ids({ prop: { id: '_type', eq: ASSET_TYPE } }, true).sort(), ['book', 'image', 'unknown'])
+  assert.deepEqual(ids({ prop: { id: '_type', eq: ASSET_TYPE } }, true).sort(), ['book', 'external-video', 'image', 'unknown'])
 })
 
 test('没有资产索引读面 ⇒ 不命中（不知道 ≠ 不是）', () => {

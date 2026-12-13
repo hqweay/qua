@@ -8,6 +8,7 @@
  * 为什么 hash 要用内容算：同一张图贴两次应该只有一份字节；地址由内容决定，
  * 去重、校验、跨设备复制都不需要额外的 id 映射。
  */
+import type { AssetRef } from '../model/model.ts'
 
 /** 资产对象的内容元信息；字节本身由资产库持有。 */
 export interface AssetMeta {
@@ -46,6 +47,10 @@ export interface AssetView {
   url?: string
   w?: number
   h?: number
+  /** 字节数（库内来自资产行，库外来自引用快照） */
+  size?: number
+  /** 来源是否随库走：外部引用不随库备份/同步 */
+  source?: 'owned' | 'external'
 }
 
 /**
@@ -132,12 +137,12 @@ export function bookIconName(kind: BookKind): 'book-open' | 'book-text' {
  * pdf 与 epub 合成 `book`：阅读面由同一个引擎族接、同一套摘录语义；把格式漏进
  * 条件语言，用户就会去问「哪些是 pdf」——那是资产详情，不是块的事实。
  */
-export type AssetKind = 'image' | 'book'
+export type AssetKind = 'image' | 'book' | 'video'
 
-export const ASSET_KINDS = ['image', 'book'] as const
+export const ASSET_KINDS = ['image', 'book', 'video'] as const
 
 export function isAssetKind(v: unknown): v is AssetKind {
-  return v === 'image' || v === 'book'
+  return v === 'image' || v === 'book' || v === 'video'
 }
 
 /**
@@ -155,6 +160,7 @@ export function isImageMime(mime: string | undefined): boolean {
 export function assetKindOf(mime: string | undefined): AssetKind | null {
   if (bookKindOf(mime) !== null) return 'book'
   if (isImageMime(mime)) return 'image'
+  if (isVideoMime(mime)) return 'video'
   return null
 }
 
@@ -192,6 +198,33 @@ export function assetUrl(hash: string): string {
 }
 
 /**
+ * **外部文件／封面的协议名**。
+ *
+ * 地址只带 `rootId + 相对路径`，绝不带绝对路径：路径是设备事实，解析归壳；
+ * 渲染层只写一个字符串。根必须由用户显式授权，处理器只服务授权根内的文件。
+ */
+export const EXTERNAL_SCHEME = 'qua-file'
+export const THUMB_SCHEME = 'qua-thumb'
+
+const encodePath = (path: string): string =>
+  path.split('/').map((seg) => encodeURIComponent(seg)).join('/')
+
+/** 外部引用的字节地址：`qua-file://<root>/<相对路径>`。 */
+export function externalFileUrl(ref: AssetRef): string {
+  return `${EXTERNAL_SCHEME}://${ref.root}/${encodePath(ref.path)}?m=${encodeURIComponent(ref.mime)}`
+}
+
+/** 外部引用的封面地址；壳按当前文件的 size/mtime 生成/命中设备缓存。 */
+export function externalThumbUrl(ref: AssetRef): string {
+  return `${THUMB_SCHEME}://file/${ref.root}/${encodePath(ref.path)}`
+}
+
+/** 库内资产的封面地址（书/视频）；内容寻址 ⇒ 可 immutable 缓存。 */
+export function assetThumbUrl(hash: string): string {
+  return `${THUMB_SCHEME}://asset/${hash}`
+}
+
+/**
  * 字节落盘时的**文件名后缀**（`mime` 的纯投影）。
  *
  * 为什么要有它：文件名是给**人和外部工具**看的（Finder 能预览、能双击、能拖给别的
@@ -216,6 +249,12 @@ export function extOf(mime: string): string {
       return 'pdf'
     case 'application/epub+zip':
       return 'epub'
+    case 'video/mp4':
+      return 'mp4'
+    case 'video/webm':
+      return 'webm'
+    case 'video/quicktime':
+      return 'mov'
     default:
       return 'bin'
   }
@@ -309,8 +348,42 @@ export function sniffBookMime(bytes: Uint8Array): BookMime | null {
  * 一处判据供所有入口（粘贴／选文件／拖入）：哪条路径各写一遍，就会出现「粘贴能收、
  * 选文件拒收」这种按入口分叉的准入。
  */
-export function sniffAssetMime(bytes: Uint8Array): ImageMime | BookMime | null {
-  return sniffImageMime(bytes) ?? sniffBookMime(bytes)
+/** 视频容器白名单：只收 Chromium／Electron 真能放的容器；编码是否可解码由播放器回答。 */
+export const VIDEO_MIME_ALLOWLIST = ['video/mp4', 'video/webm', 'video/quicktime'] as const
+
+export type VideoMime = (typeof VIDEO_MIME_ALLOWLIST)[number]
+
+export function isVideoMime(mime: string | undefined): mime is VideoMime {
+  return typeof mime === 'string' && (VIDEO_MIME_ALLOWLIST as readonly string[]).includes(mime)
+}
+
+/**
+ * 从字节头判视频容器。
+ *
+ * 只认容器不认编码：MP4 里也可能装 HEVC/AV1，WebM 里也可能装不支持的编码。
+ * 入库/引用时先按容器收，播放器真放不出来时由播放面给「无法播放」——
+ * 在头部猜编码会把「容器对、编码不支持」误判成「不是视频」。
+ */
+export function sniffVideoMime(bytes: Uint8Array): VideoMime | null {
+  // ISO BMFF（MP4/MOV）：....ftyp + brand
+  if (bytes.length >= 12 && has(bytes, 4, 'ftyp')) {
+    if (has(bytes, 8, 'qt  ')) return 'video/quicktime'
+    const MP4_BRANDS = ['isom', 'iso2', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ', 'mmp4', 'dash', 'MSNV']
+    if (MP4_BRANDS.some((b) => has(bytes, 8, b))) return 'video/mp4'
+    // AVIF/HEIC 也走 ftyp，不能因为「有 ftyp」就当视频
+    return null
+  }
+  // WebM/Matroska：EBML 头；只看头部是否声明 webm
+  if (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    const head = new TextDecoder().decode(bytes.subarray(0, Math.min(bytes.length, 4096)))
+    if (head.includes('webm')) return 'video/webm'
+    return null
+  }
+  return null
+}
+
+export function sniffAssetMime(bytes: Uint8Array): ImageMime | BookMime | VideoMime | null {
+  return sniffImageMime(bytes) ?? sniffVideoMime(bytes) ?? sniffBookMime(bytes)
 }
 
 function be16(b: Uint8Array, o: number): number {

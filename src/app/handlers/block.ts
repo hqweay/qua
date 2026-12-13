@@ -599,6 +599,10 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
     app.insertImageBlock(a.blockId === undefined ? undefined : S(a.blockId))
     return true
   },
+  'core.editor/reference-media': (a, app) => {
+    app.referenceMedia(a.blockId === undefined ? undefined : S(a.blockId))
+    return true
+  },
 
   /**
    * **插入行内数学式**：先插一枚空源 run，再打开源编辑器。

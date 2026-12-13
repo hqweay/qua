@@ -113,6 +113,8 @@ export type PagesDeps = {
    * **同一张块 tab 的另一面**——tab 身份、doc、历史都还在，只是编辑器让位给阅读器。
    */
   onReader?: (ref: { blockId: string; locator?: CiteLocator } | null) => void
+  /** 块 tab 的第三个面：视频播放面（回到大纲传 `null`）。 */
+  onPlayer?: (ref: { blockId: string; at?: number } | null) => void
   /**
    * **装载之后**的一拍（中心这一屏换好了）。
    *
@@ -191,7 +193,9 @@ export function setupPages(deps: PagesDeps) {
      * 面不是新 tab：身份／标题／关闭／历史全复用；`activeId` 一变就回大纲
      * （否则回退一步会拿阅读面盖住别的块）。会话态、不写 prefs。
      */
-    face: 'outline' | 'reader'
+    face: 'outline' | 'reader' | 'player'
+    /** 进播放面时的一次性跳转（秒）；离开面即清。 */
+    playerAt?: number
     doc: Doc
     shells: readonly ShellCol[]
     layout: SecLayout
@@ -416,6 +420,7 @@ export function setupPages(deps: PagesDeps) {
      * （编辑器构造/装载要量 DOM，隐藏着量会量成 0 宽）。
      */
     deps.onReader?.(tab.face === 'reader' ? { blockId: tab.activeId } : null)
+    deps.onPlayer?.(tab.face === 'player' ? { blockId: tab.activeId, ...(tab.playerAt !== undefined ? { at: tab.playerAt } : {}) } : null)
     syncNav()
     emitTabs()
   }
@@ -614,6 +619,7 @@ export function setupPages(deps: PagesDeps) {
     // 换库之后第一屏总是块视图：表面宿主要回到编辑器，别把旧面的身体留在中心
     deps.onSurface?.(null)
     deps.onReader?.(null)
+    deps.onPlayer?.(null)
     emitTabs()
   }
 
@@ -688,8 +694,12 @@ export function setupPages(deps: PagesDeps) {
      * 任何一次「换这一屏的内容」都回到大纲面：阅读面属于**这一本书**，不是 tab 的
      * 持久属性。漏这一步，回退一步／点链接之后会拿阅读面盖住别的块。
      */
-    if (tab) tab.face = 'outline'
+    if (tab) {
+      tab.face = 'outline'
+      tab.playerAt = undefined
+    }
     deps.onReader?.(null)
+    deps.onPlayer?.(null)
     // 装载边界：空 journal 天在这里补首子块（经事务、一条 op）——
     // 所有「打开」命令共用的唯一归一落点，`rootsFor`／命令层只选择、不写库
     materializeEditableRoots(roots)
@@ -1137,8 +1147,10 @@ export function setupPages(deps: PagesDeps) {
     if (tab.face !== 'reader') {
       captureActive()
       tab.face = 'reader'
+      tab.playerAt = undefined
     }
     deps.onReader?.({ blockId: id, ...(locator ? { locator } : {}) })
+    deps.onPlayer?.(null)
     return true
   }
 
@@ -1147,9 +1159,55 @@ export function setupPages(deps: PagesDeps) {
     const tab = currentTab()
     if (!tab || tab.kind !== 'block' || tab.face !== 'reader') return false
     tab.face = 'outline'
+    tab.playerAt = undefined
     deps.onReader?.(null)
+    deps.onPlayer?.(null)
     deps.getMainEd().restoreViewState(tab.state, { focus: false, fallbackCaret: false })
     return true
+  }
+
+  /**
+   * **打开视频的播放面**：与阅读面同一条 tab 去重；面属于这一块，`activeId` 一变即回大纲。
+   * 播放器实例归表面宿主，行里不挂 `<video>`。
+   */
+  function openPlayer(id: string, at?: number): boolean {
+    initTabs()
+    if (kb.needsDoc(id)) {
+      deps.loadDocThen([id], whenDocLoaded(kb, id, () => void openPlayer(id, at)))
+      return true
+    }
+    const existing = tabs.find((tab) => tab.kind === 'block' && tab.activeId === id && !tab.feed)
+    if (existing && existing.id !== activeTabId) activateTab(existing.id)
+    else if (!existing && !openInNewTab(id, false)) return false
+    const tab = currentTab()
+    if (!tab || tab.kind !== 'block' || tab.activeId !== id) return false
+    if (tab.face !== 'player') {
+      captureActive()
+      tab.face = 'player'
+      tab.playerAt = at
+    } else if (at !== undefined) {
+      tab.playerAt = at
+    }
+    deps.onReader?.(null)
+    deps.onPlayer?.({ blockId: id, ...(tab.playerAt !== undefined ? { at: tab.playerAt } : {}) })
+    return true
+  }
+
+  /** 回大纲面（Esc／抬头返回键共用）。当前不在播放面 ⇒ `false`。 */
+  function closePlayer(): boolean {
+    const tab = currentTab()
+    if (!tab || tab.kind !== 'block' || tab.face !== 'player') return false
+    tab.face = 'outline'
+    tab.playerAt = undefined
+    deps.onPlayer?.(null)
+    deps.getMainEd().restoreViewState(tab.state, { focus: false, fallbackCaret: false })
+    return true
+  }
+
+  /** 当前块 tab 是不是停在播放面（Esc 的 `when` 与诊断用） */
+  function playerFaceBlock(): string | null {
+    const tab = currentTab()
+    return tab && tab.kind === 'block' && tab.face === 'player' ? tab.activeId : null
   }
 
   /** 当前块 tab 是不是停在阅读面（Esc 的 `when` 与诊断用） */
@@ -1186,6 +1244,9 @@ export function setupPages(deps: PagesDeps) {
     openReader,
     closeReader,
     readerFaceBlock,
+    openPlayer,
+    closePlayer,
+    playerFaceBlock,
     nextTab: () => cycleTab(1),
     prevTab: () => cycleTab(-1),
     canGoBack: () => nav.back.length > 0,

@@ -9,14 +9,14 @@
  * 由调用方补（编辑器补它那一份；记录面补空选区）。
  */
 import type { Block } from '../model/model.ts'
-import { assetOf, blockTypeOf, hasList, hasLiveChildren, isPropDefBlock, isQueryBlock } from '../model/model.ts'
+import { blockTypeOf, hasList, hasLiveChildren, isPropDefBlock, isQueryBlock, assetSourceOf } from '../model/model.ts'
 import { ASSET_TYPE, canConvertBlockType, CODE_TYPE, isMathBlock, typeDeclOf } from '../model/types.ts'
 import { canSetBlockStyle } from '../model/style.ts'
 import { assetOnlyHashOf } from '../model/runs.ts'
 import type { CtxKeys } from '../model/undo.ts'
 import { isJournal, journalDate, todayISO } from './journal.ts'
 import { isEmbedBlock } from '../views/embed.ts'
-import { isImageMime } from '../infra/assets.ts'
+import { isImageMime, isVideoMime } from '../infra/assets.ts'
 import { activeView } from '../views/view.ts'
 
 export interface BlockMenuCtxOpts {
@@ -94,8 +94,19 @@ export function blockMenuCtxOf(
     blockIsImage:
       blockTypeOf(b) === ASSET_TYPE &&
       (() => {
-        const mime = opts.assetMimeOf?.(assetOf(b))
+        const source = assetSourceOf(b)
+        if (!source) return false
+        const mime = source.kind === 'external' ? source.ref.mime : opts.assetMimeOf?.(source.hash)
         return mime === undefined ? true : isImageMime(mime)
+      })(),
+    /** 视频块：菜单只给它「播放」这类有读者的动作；外部引用按 `_ref.mime` 认。 */
+    blockIsVideo:
+      blockTypeOf(b) === ASSET_TYPE &&
+      (() => {
+        const source = assetSourceOf(b)
+        if (!source) return false
+        const mime = source.kind === 'external' ? source.ref.mime : opts.assetMimeOf?.(source.hash)
+        return mime !== undefined && isVideoMime(mime)
       })(),
     /**
      * **这一行能提成图片块**：可换骨架，且整行只有一枚图片原子（大小写/空格不算别的字）。

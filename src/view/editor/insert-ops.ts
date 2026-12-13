@@ -6,7 +6,6 @@
  * 撤销粒度的口径：用户按的是**一次**插入，同一个动作里造出的多个块共用一个撤销条目。
  */
 import {
-  ASSET_PROP,
   ASSET_TYPE,
   QUOTE_TYPE,
   CALLOUT_PROP,
@@ -47,6 +46,8 @@ import {
   descendants,
   hasDescendant,
   unfoldBlock,
+  writeAssetSource,
+  type AssetSource,
   type Block,
   type Located,
   type QuerySpec,
@@ -273,9 +274,9 @@ export class InsertOps {
    * 面包屑读派生脸）；书由加入路径从元数据/文件名生成一个**书名**写进来——
    * 书卡不画第二遍书名，行才是它的脸。
    */
-  insertAssetBlockAfter(id: string, hash: string, title?: string): string | null {
+  insertAssetBlockAfter(id: string, source: AssetSource, title?: string): string | null {
     const created = this.insertEditableTypedAfter(id, ASSET_TYPE, (b) => {
-      b.props = { ...(b.props ?? {}), [ASSET_PROP]: hash }
+      writeAssetSource(b, source)
       /**
        * 书的名字在加入时写进行（图片不写：文件名是机器名，说明由作者写）。
        * 传进来的是已判过 mime 的书名；这里不再判“图/书”——落点只解释意图。
@@ -290,14 +291,14 @@ export class InsertOps {
    * **只把空白行变成资产块**（贴图/贴书走的这一条）：非空白行不动，返回 `false`
    * 让调用方退回「行内原子」——图在句子里，不另开一块。
    */
-  turnBlankIntoAssetBlock(id: string, hash: string, title?: string): boolean {
+  turnBlankIntoAssetBlock(id: string, source: AssetSource, title?: string): boolean {
     const loc = locate(this.ed.doc, id)
     if (!loc || !isBlankPlaceholder(loc.block)) return false
     this.ed.beginUndoEntry()
     const ok = this.ed.write((tx) => {
       tx.patch(loc.block.id, (b) => {
         setBlockType(b, ASSET_TYPE)
-        b.props = { ...(b.props ?? {}), [ASSET_PROP]: hash }
+        writeAssetSource(b, source)
         if (title !== undefined && title.trim() !== '') writeBlockContent(b, textRuns(title.trim()))
       })
       return true

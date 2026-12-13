@@ -26,7 +26,7 @@
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: file:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: qua-asset: http: https:; font-src 'self' blob: qua-app:; connect-src 'self' blob: ws://127.0.0.1:5180 qua-asset: qua-app:; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob: file:; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob: qua-asset: qua-file: qua-thumb: http: https:; media-src 'self' blob: qua-asset: qua-file:; font-src 'self' blob: qua-app:; connect-src 'self' blob: ws://127.0.0.1:5180 qua-asset: qua-app: qua-file: qua-thumb:; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <!--
       首屏兜底：在 styles.css / main.ts 到位**之前**就按系统外观定色，冷启动不闪。

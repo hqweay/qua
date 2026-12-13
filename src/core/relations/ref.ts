@@ -25,13 +25,14 @@ import { canonicalLang } from '../infra/code-lang.ts'
 import { aliasLeaf, primaryAliasOf } from '../identity/alias.ts'
 import { colorOfByFind, faceOfByFind } from '../identity/faces.ts'
 import { isJournal, journalDate, journalDateLabel } from '../identity/journal.ts'
-import { ACTIVE_VIEW_PROP, blockTypeOf, CALLOUT_PROP, codeTextOf, hasIdentity, hasList, ICON_PROP, isAutomationBlock, isQueryBlock, LANG_PROP, prop, VIEWS_PROP, type Block } from '../model/model.ts'
+import { ACTIVE_VIEW_PROP, blockTypeOf, CALLOUT_PROP, codeTextOf, hasIdentity, hasList, ICON_PROP, isAutomationBlock, isQueryBlock, LANG_PROP, prop, assetSourceOf, VIEWS_PROP, type Block } from '../model/model.ts'
 import { ASSET_TYPE, CODE_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
 import { isEmbedBlock, resolveEmbed } from '../views/embed.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
 import { tagIdsOf } from '../identity/tags.ts'
 import { isEmptyContent, visitRuns, type Content } from '../model/runs.ts'
 import { mathBodyOf } from '../model/model.ts'
+import { assetKindOf } from '../infra/assets.ts'
 
 /** 解析结果：**显示名 ＋ 还能不能解析到**（`dangling` 不是错误，是状态） */
 export interface RefView {
@@ -284,7 +285,7 @@ function firstCodeLine(b: Block): string {
 export type NameField = 'caption' | 'title' | 'name'
 
 /** 书与图共用 `core/asset` 骨架，名字字段/显隐由资产能力分家（MIME 由视图层给）。 */
-export type AssetNameKind = 'image' | 'book'
+export type AssetNameKind = 'image' | 'book' | 'video'
 
 /**
  * **这一行有没有名字字段**：code / asset / query / automation 与预置看法容器有。
@@ -295,7 +296,7 @@ export type AssetNameKind = 'image' | 'book'
 export function nameFieldOf(b: Block, assetKind?: AssetNameKind): NameField | null {
   if (blockTypeOf(b) === CODE_TYPE) return 'title'
   if (isMathBlock(b)) return 'title'
-  if (blockTypeOf(b) === ASSET_TYPE) return assetKind === 'book' ? 'title' : 'caption'
+  if (blockTypeOf(b) === ASSET_TYPE) return assetKind === 'book' || assetKind === 'video' ? 'title' : 'caption'
   if (isAutomationBlock(b)) return 'name'
   if (isQueryBlock(b)) return 'name'
   // 预置看法容器（大纲表格/平表/卡片…）：行下挂着一具看法身体，content 只是它的题注，
@@ -370,7 +371,7 @@ export function nameRowHidden(b: Block, bodyHidden: boolean, assetKind?: AssetNa
    * **书不是图片**：图可以没有说明（图本身就是脸）；书的名字是它的脸，空着也要占位，
    * 给「未命名图书／添加书名」——把行藏掉会让书卡下面没有可命名的东西。
    */
-  if (blockTypeOf(b) === ASSET_TYPE && assetKind === 'book') return false
+  if (blockTypeOf(b) === ASSET_TYPE && (assetKind === 'book' || assetKind === 'video')) return false
   return nameFieldOf(b, assetKind) !== null && !hasAuthoredName(b)
 }
 
@@ -391,6 +392,9 @@ export function linePlaceholderOf(b: Block, bodyHidden: boolean, assetKind?: Ass
   // 书的名字字段是 title，但它的「添加/未命名」措辞与代码不同：书名不是代码标题
   if (blockTypeOf(b) === ASSET_TYPE && assetKind === 'book') {
     return bodyHidden ? t('ui.asset.bookUntitled') : t('ui.block.bookTitleAdd')
+  }
+  if (blockTypeOf(b) === ASSET_TYPE && assetKind === 'video') {
+    return bodyHidden ? t('ui.asset.videoUntitled') : t('ui.block.videoTitleAdd')
   }
   if (isMathBlock(b)) {
     return bodyHidden ? (mathBodyOf(b).trim() || t('ui.math.untitled')) : t('ui.block.captionAdd')
@@ -450,7 +454,13 @@ export function blockLabel(b: Block, find?: FindBlock, budget = 2): string {
     const tex = mathBodyOf(b).trim()
     return tex !== '' ? tex : t('ui.math.untitled')
   }
-  if (blockTypeOf(b) === ASSET_TYPE) return t('ui.asset.unnamed')
+  if (blockTypeOf(b) === ASSET_TYPE) {
+    const source = assetSourceOf(b)
+    const kind = source?.kind === 'external' ? assetKindOf(source.ref.mime) : null
+    if (kind === 'video') return t('ui.asset.videoUntitled')
+    if (kind === 'book') return t('ui.asset.bookUntitled')
+    return t('ui.asset.unnamed')
+  }
   if (isQueryBlock(b)) return t('ui.query.untitled')
   if (isAutomationBlock(b)) return t('ui.automation.untitled')
   // 预置看法容器无名时以看法种类为脸（与查询/代码同族），不落「无标题」

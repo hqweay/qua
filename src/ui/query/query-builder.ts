@@ -56,6 +56,7 @@ export function roleText(role: RoleKind): string {
 const ASSET_TEXT: Record<AssetKind, MsgId> = {
   image: 'ui.query.asset.image',
   book: 'ui.query.asset.book',
+  video: 'ui.query.asset.video',
 }
 
 export function assetText(kind: AssetKind): string {

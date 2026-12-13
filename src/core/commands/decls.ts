@@ -91,6 +91,11 @@ export const COMMANDS: CommandDecl[] = [
    * —— 前者把图放进这一行，这条把图变成一块。`blockId` 由块菜单灌（右键的那一行）。
    */
   { name: 'core.editor/insert-image-block', title: t('cmd.editor.insert-image-block'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['image', 'block', 'asset', t('menu.kw.image')] },
+  /**
+   * 引用本机媒体（图片/视频/书）：只登记来源，不拷贝字节。
+   * 与 `insert-image-block` 的分界是拥有关系，不是格式。
+   */
+  { name: 'core.editor/reference-media', title: t('cmd.editor.referenceMedia'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.editor'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['media', 'video', 'image', 'book', 'reference', 'file', 'external'], actsOn: 'block' },
   /** 行内数学式：人走的入口先开表单，提交才插；机器接口带 tex 时直接插 */
   { name: 'core.editor/insert-math', title: t('cmd.editor.insert-math'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), args: { blockId: { type: 'string', ref: 'block' }, offset: { type: 'number' }, tex: { type: 'string' } }, keywords: ['math', 'latex', 'tex', 'equation', t('menu.kw.math')] },
   { name: 'core.editor/selection-to-math', title: t('cmd.editor.selection-to-math'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.inline'), keywords: ['math', 'latex', 'tex', 'convert'] },
@@ -245,6 +250,9 @@ export const COMMANDS: CommandDecl[] = [
   // 阅读面：书 tab 的第二个面（不是第四种 tab）。打开按块 id，回大纲也算一条命令（Esc 绑它）
   { name: 'core.reader/open', title: t('cmd.reader.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { blockId: { type: 'string', ref: 'block' } }, keywords: ['read', 'book', 'pdf', 'epub'] },
   { name: 'core.reader/close', title: t('cmd.reader.close'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['read', 'outline', 'book'] },
+  // 播放面：视频块 tab 的第二个面；打开按块 id，回大纲也算命令（Esc 绑它）
+  { name: 'core.player/open', title: t('cmd.player.open'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), args: { blockId: { type: 'string', ref: 'block' }, at: { type: 'number' } }, keywords: ['play', 'video', 'media'], actsOn: 'block' },
+  { name: 'core.player/close', title: t('cmd.player.close'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['play', 'outline', 'video'], hidden: true },
   { name: 'core.reader/dock-book', title: t('cmd.reader.dockBook'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['dock', 'side', 'right', 'notes', 'book'] },
   // 框选是阅读面内的临时状态：Esc 先退它（隐藏命令，键位与处理器共用）
   { name: 'core.reader/cancel-region', title: t('cmd.reader.cancelRegion'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.view'), keywords: ['reader', 'region', 'cancel'], hidden: true },

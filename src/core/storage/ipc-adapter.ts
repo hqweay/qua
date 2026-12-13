@@ -207,6 +207,10 @@ export interface LibraryBridge {
    */
   assetIndex(): Promise<unknown>
   assetPut(bytes: ArrayBuffer, mime: string, dims?: { w?: number; h?: number }): Promise<unknown>
+  /** 桌面选本机文件登记成外部引用；web 无此能力（主进程才拿得到系统路径） */
+  externalPickMedia?(): Promise<unknown>
+  /** 已知路径登记成外部引用（拖入/自动化）；主进程校验路径 */
+  externalRegisterPath?(path: string): Promise<unknown>
   /**
    * **OCR 的窄读面**（文本不进资产索引：那是开库时整表常驻的内存）。
    *

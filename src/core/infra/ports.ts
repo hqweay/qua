@@ -448,6 +448,13 @@ export interface App {
    */
   insertImageBlock(blockId?: string): void
   /**
+   * **引用本机媒体**（图片/视频/书）：只登记来源，不拷贝字节。
+   *
+   * 与 `insertImageBlock` 的分界是**拥有关系**：那条把字节复制进库（随库备份/同步），
+   * 这条把设备上的文件记成来源（不随库走）。落点与图片块同一条（空行原地／下方新建）。
+   */
+  referenceMedia(blockId?: string): void
+  /**
    * **图片块的显示宽度**（占文本列的比例，`1` ＝ 铺满）：拖把手松手时写一次。
    * 只写这一块的 `_w`——同一张图两处露面可以不同大小。
    */
@@ -1021,6 +1028,13 @@ export interface App {
    * 已开就切过去；面属于这本书，`activeId` 一变就自动回大纲。
    */
   openReader(blockId: string, locator?: CiteLocator): boolean
+  /**
+   * **打开视频的播放面**（块 tab 的第二个面）：播放器住稳定的面里，不在行里。
+   * `at` 是秒数（引用/时刻回跳）；没有就不跳。
+   */
+  openPlayer(blockId: string, at?: number): boolean
+  /** 回大纲面；当前不在播放面 ⇒ `false`（Esc 与抬头返回键共用） */
+  closePlayer(): boolean
   /**
    * **从摘录回到原文**：读这条摘录的 `_cite`，打开书的阅读面并跳到那一段。
    * 书已删除 ⇒ 给一句实话并返回 `false`（不静默消失）。

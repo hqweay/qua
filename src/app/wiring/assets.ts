@@ -13,13 +13,14 @@ import {
   MAX_BOOK_BYTES,
   MAX_IMAGE_BYTES,
   isBookMime,
+  isVideoMime,
   sniffAssetMime,
   type AssetMeta,
 } from '../../core/infra/assets.ts'
 import { bookTitleOfBlob, titleFromFileName } from '../../core/infra/book-title.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App } from '../../core/infra/ports.ts'
-import { blockRefsAsset, flatten } from '../../core/index.ts'
+import { blockRefsAsset, flatten, isAssetRefValue, sourceKeyOf, assetSourceOf, type AssetRef, type AssetSource } from '../../core/index.ts'
 import type { AssetStorePort } from '../../core/storage/asset-port.ts'
 import { assetsAvailable, onAssetsChange, primeAsset } from '../../view/asset-views.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
@@ -41,14 +42,16 @@ export interface AssetsDeps {
   /** 单行重画（装配层自有）：只重画引用了这个 hash 的块，不整页重排 */
   repaintBlock: (blockId: string) => void
   /**
-   * **光标所在的空白行原地变成图片块**：返回 `true` 表示变身了（调用方不再插行内原子）。
+   * **光标所在的空白行原地变成资产块**：返回 `true` 表示变身了（调用方不再插行内原子）。
    *
    * 为什么由装配层给：判据（是不是空行）与写路径（`_type` ＋ `_asset` 一笔事务）
    * 都在编辑器那一侧；资产这片只管「字节落库了没有」。
    */
-  turnBlankIntoImageBlock: (blockId: string, hash: string, title?: string) => boolean
-  /** 显式「插入资产块」：空白行原地变身，有字则在下面新建（返回新块 id；书带书名） */
-  insertImageBlockAfter: (blockId: string, hash: string, title?: string) => string | null
+  turnBlankIntoAssetBlock: (blockId: string, source: AssetSource, title?: string) => boolean
+  /** 显式「插入资产块」：空白行原地变身，有字则在下面新建（返回新块 id；书/视频带名字） */
+  insertAssetBlockAfter: (blockId: string, source: AssetSource, title?: string) => string | null
+  /** 主进程选一个本机文件并登记成外部引用；web 无此能力 ⇒ `null` */
+  pickExternalRef: () => Promise<{ ref: AssetRef; name: string } | null>
   /** **一次粘贴／一次选择里的所有图片，共用一笔撤销**（⌘Z 回到按下之前） */
   runGroup: <T>(fn: () => T) => T
   /**
@@ -76,6 +79,10 @@ export function setupAssets(deps: AssetsDeps) {
       const sniffed = sniffAssetMime(head)
       if (!sniffed) {
         deps.toast(t('ui.asset.unsupported'), 'warn')
+        return null
+      }
+      if (isVideoMime(sniffed)) {
+        deps.toast(t('ui.asset.videoCopyUnsupported'), 'warn')
         return null
       }
       const limit = isBookMime(sniffed) ? MAX_BOOK_BYTES : MAX_IMAGE_BYTES
@@ -141,11 +148,11 @@ export function setupAssets(deps: AssetsDeps) {
        * **空行 ⇒ 原地变图片块**：空行只表示「这里可以放一块」，贴一张图正是最直白的
        * 「放一块」；有字的行仍插行内原子（图在句子里，不掉进第二个块）。
        */
-      if (deps.turnBlankIntoImageBlock(where.blockId, first.hash, first.title || undefined)) {
+        if (deps.turnBlankIntoAssetBlock(where.blockId, { kind: 'owned', hash: first.hash }, first.title || undefined)) {
         placed = 1
         let tail = where.blockId
         for (const m of metas.slice(1)) {
-          const id = deps.insertImageBlockAfter(tail, m.hash, m.title || undefined)
+          const id = deps.insertAssetBlockAfter(tail, { kind: 'owned', hash: m.hash }, m.title || undefined)
           if (!id) break
           tail = id
           placed++
@@ -229,7 +236,7 @@ export function setupAssets(deps: AssetsDeps) {
         if (!meta) return
         const title = isBookMime(meta.mime) ? (meta.title || titleFromFileName(file.name)) : ''
         // 显式插入块走另一条命令；这里与粘贴同一条口径（空行变身、有字行内）
-        if (deps.turnBlankIntoImageBlock(point.blockId, meta.hash, title || undefined)) return
+        if (deps.turnBlankIntoAssetBlock(point.blockId, { kind: 'owned', hash: meta.hash }, title || undefined)) return
         const runId = deps.getEd().insert.insertAssetAt(point.blockId, point.offset, meta.hash, { label: file.name })
         if (!runId) deps.toast(t('ui.asset.caretGone'), 'warn')
       })()
@@ -255,7 +262,7 @@ export function setupAssets(deps: AssetsDeps) {
         const meta = await putAssetBlob(file)
         if (!meta) return
         const title = isBookMime(meta.mime) ? (meta.title || titleFromFileName(file.name)) : ''
-        if (deps.insertImageBlockAfter(at.blockId, meta.hash, title || undefined) === null) {
+        if (deps.insertAssetBlockAfter(at.blockId, { kind: 'owned', hash: meta.hash }, title || undefined) === null) {
           deps.toast(t('ui.asset.caretGone'), 'warn')
         }
       })()
@@ -287,10 +294,12 @@ export function setupAssets(deps: AssetsDeps) {
    * 「地址就绪」，以及 `<img>` 报错时的「判定缺失」。只重画**引用了这个 hash 的块**：
    * 重排整页会打断正在输入的那一行。
    */
-  onAssetsChange((hashes) => {
+  onAssetsChange((keys) => {
     const hit = new Set<string>()
     for (const b of flatten({ roots: blocks.blocks })) {
-      if (hashes.some((hash) => blockRefsAsset(b, hash))) hit.add(b.id)
+      const source = assetSourceOf(b)
+      const key = source ? sourceKeyOf(source) : ''
+      if (keys.some((k) => blockRefsAsset(b, k) || (key !== '' && k === key))) hit.add(b.id)
     }
     for (const id of hit) deps.repaintBlock(id)
     /**
@@ -302,5 +311,41 @@ export function setupAssets(deps: AssetsDeps) {
     deps.scheduleBadge()
   })
 
-  return { putAssetBlob, insertAssetBlobs, pickAssetValue, ingestAssetFiles, pickImageViaFileInput, pickImageBlock, openExternalUrl }
+  /**
+   * **引用本机媒体**：只登记来源，不拷贝字节。桌面版由主进程选文件并返回
+   * `rootId + 相对路径 + 版本快照`；web 没有这条能力，明确说而不是静默失败。
+   */
+  function pickExternalMediaBlock(blockId?: string): void {
+    const at = blockId ? { blockId, offset: 0 } : deps.getEd().insert.caretPoint()
+    if (!at) {
+      deps.toast(t('ui.asset.needCaret'), 'warn')
+      return
+    }
+    void (async () => {
+      const picked = await deps.pickExternalRef()
+      if (!picked) return
+      if (!isAssetRefValue(picked.ref)) {
+        deps.toast(t('ui.asset.referencePickFailed'), 'warn')
+        return
+      }
+      const source: AssetSource = { kind: 'external', ref: picked.ref }
+      // 图是脸，不拿文件名当说明；书/视频的名字必须有一行。
+      const title = isBookMime(picked.ref.mime) || isVideoMime(picked.ref.mime) ? titleFromFileName(picked.name) : ''
+      if (deps.turnBlankIntoAssetBlock(at.blockId, source, title || undefined)) return
+      if (deps.insertAssetBlockAfter(at.blockId, source, title || undefined) === null) {
+        deps.toast(t('ui.asset.caretGone'), 'warn')
+      }
+    })()
+  }
+
+  return {
+    putAssetBlob,
+    insertAssetBlobs,
+    pickAssetValue,
+    ingestAssetFiles,
+    pickImageViaFileInput,
+    pickImageBlock,
+    pickExternalMediaBlock,
+    openExternalUrl,
+  }
 }
