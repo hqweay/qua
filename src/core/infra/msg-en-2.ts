@@ -70,6 +70,7 @@ export const EN2 = {
   'ui.belongs.prune': 'Prune {count} broken belonging(s)',
   'ui.belongs.pruned': 'Pruned {count} broken belonging(s)',
   'ui.tagPicker.title': 'Insert tag',
+  'ui.nameChoice.aliasOf': 'Alias {alias} → {name}',
   'ui.tagPicker.hierarchy': 'Belongs to {parents}',
   'ui.tagPicker.create': 'Create tag "{name}"',
   'ui.tagPicker.reusePage': 'Also mark the same-named page "{name}" as a tag',

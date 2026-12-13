@@ -126,6 +126,18 @@ export function anchorWriteOf(anchor: string | undefined, shown: string, typed: 
 }
 
 /**
+ * **这一枚引用能写什么锚文本**。
+ *
+ * 普通引用：任意文字（用户显式命名这一处）。
+ * 行内标签（`flavor:'#'`）：只允许**清空**。插入时可以读点名的别名——那一处是散文，
+ * 用用户熟悉的叫法；但事后不能变成任意字，否则会出现「写着 `#自定义` 却真指 `#咖啡`」。
+ * 清空＝回到标签主名（数据面与筛选面一直读这个名字）。
+ */
+export function canWriteRefAnchor(run: { flavor?: '#' }, text: string): boolean {
+  return run.flavor !== '#' || text.trim() === ''
+}
+
+/**
  * **这一处显示的是目标自己的名字吗**——页引用的括号只在此时成立。
  *
  * 括号是页引用的种类记号，也是「这是目标的名字」的断言。用户写了显示名（alias）之后，

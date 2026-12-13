@@ -38,8 +38,13 @@ export interface MatchSource {
 /**
  * 名字搜索的「命中名」：查询词点中了这块的**哪个名字**。
  *
- * 主名优先：主名叶子自己命中 ⇒ `isPrimary:true`——显示仍是主名，也没有人点名别名；
- * 否则取**第一条**命中查询词的别名（原始大小写保留，`aliasesOf` 不归一化；
+ * **逐字相等优先**：查询词与某个名字（全名或显示叶子）逐字相同 ⇒ 就是它。
+ * 这一档压过「主名恰好包含查询词」——用户逐字打出一个存在的名字，是在点名，
+ * 不是想让它补全成另一个更长的名字。`张三`（副别名）与 `张三丰`（主名）同时在场时，
+ * 输入 `张三` 插入的是 `张三`，不是 `张三丰`。
+ *
+ * 其余顺序：主名叶子自己包含查询词 ⇒ `isPrimary:true`——显示仍是主名，也没有人
+ * 点名别名；否则取**第一条**命中查询词的别名（原始大小写保留，`aliasesOf` 不归一化；
  * 归一化只用于比较）。别名带 `/` 时显示取叶子，叶子不含查询词（命中落在
  * 路径段上）退全名——别让高亮落空。
  *
@@ -67,7 +72,20 @@ export function matchedNameOf(b: Block, term: string): MatchedName | null {
     const low = name.toLowerCase()
     return terms.every((t) => low.includes(t))
   }
+  const want = normalizeAlias(term)
   const primary = displayNameOf(b)
+  /**
+   * 逐字相等先判：它回答「用户点的是哪个名字」，而不是「哪个名字能把这个词包住」。
+   * 主名与副别名同时逐字相等不会发生（地址唯一）；主名叶子只算显示名的相等。
+   */
+  if (want !== '') {
+    if (primary !== '' && normalizeAlias(primary) === want) return { text: primary, isPrimary: true }
+    const exact = aliasesOf(b).find((a) => normalizeAlias(a) === want || normalizeAlias(aliasLeaf(a)) === want)
+    if (exact !== undefined) {
+      const leaf = aliasLeaf(exact)
+      return { text: normalizeAlias(leaf) === want ? leaf : exact.trim(), isPrimary: false }
+    }
+  }
   if (primary !== '' && hit(primary)) return { text: primary, isPrimary: true }
   const alias = aliasesOf(b).find((a) => hit(normalizeAlias(a)))
   if (!alias) return null

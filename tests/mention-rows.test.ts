@@ -77,11 +77,11 @@ test('精确命中别名：行显别名，插入写 anchor（与页行同一口�
   assert.deepEqual(rows[0]?.pick, { kind: 'page', id: 'page-alias', name: '副名', anchor: '副名' })
 })
 
-test('主名也含这个词时：行仍显主名（名字读法只有 matchedNameOf 一份）', () => {
+test('逐字命中副别名：主名也含这串，仍显副别名（逐字相等优先）', () => {
   const forest = [b('page-x', '描述', { props: { _aliases: ['张三丰', '张三'], _lists: ['page'] } })]
   const rows = rowsOf(forest, '张三')
-  assert.equal(rows[0]?.label, '张三丰')
-  assert.deepEqual(rows[0]?.pick, { kind: 'page', id: 'page-x', name: '张三丰' })
+  assert.equal(rows[0]?.label, '张三')
+  assert.deepEqual(rows[0]?.pick, { kind: 'page', id: 'page-x', name: '张三', anchor: '张三' })
 })
 
 test('精确命中普通块：按块落点，不冒充页', () => {

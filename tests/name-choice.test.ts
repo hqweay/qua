@@ -65,6 +65,11 @@ test('① 过滤：任一地址命中（第二别名、大小写、空白规范�
   assert.deepEqual(labels(tagRows(choice.rows('')),), ['#actors', '#places'], '空查询列全部，按主地址排')
   const byAlias = tagRows(choice.rows('演员'))
   assert.deepEqual(labels(byAlias), ['#演员'], '第二别名也能找到自己，且行上显的就是用户打的那个名字（不是主名）')
+  assert.equal(
+    byAlias[0]!.hint,
+    t('ui.nameChoice.aliasOf', { alias: '演员', name: 'actors' }),
+    '副字说明这个别名指向哪个主名（归类后的 chip 会用主名）',
+  )
   assert.deepEqual(
     byAlias[0]!.parts?.filter((p) => p.mark).map((p) => p.text),
     ['演员'],
@@ -77,6 +82,12 @@ test('① 过滤：任一地址命中（第二别名、大小写、空白规范�
   assert.equal((byPrimary!.pick as { anchor?: string }).anchor, undefined, '主名命中不带 anchor，引用继续跟随改名')
   assert.deepEqual(labels(tagRows(choice.rows('  ACTORS  '))), ['#actors'], '输入框里的空白由规范化吞掉；主名命中照旧显主名')
   assert.deepEqual(labels(tagRows(choice.rows('places'))), ['#places'])
+})
+
+test('①c 逐字命中的地址置顶：不被主名包含同一串的候选压下去', () => {
+  const forest = [tag('a', ['A设计']), tag('b', ['设计'])]
+  const choice = createTagChoice(forest)
+  assert.deepEqual(labels(tagRows(choice.rows('设计'))), ['#设计', '#A设计'])
 })
 
 test('①b 多词：同一个名字里全含才命中（不跨别名凑词）', () => {

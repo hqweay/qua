@@ -477,6 +477,20 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       if (isMention && writable && target && host && hasTag(host, target)) {
         add('atom/remove-tag-inline', t('ui.atomMenu.removeTag'), 'core.tags/remove', { blockId: hit.blockId, tagId: target }, 'lucide:tag')
       }
+      /**
+       * 行内标签的锚文本只可能来自「插入时点名的别名」——它属于这一处散文。
+       * 给一个**回到主名**的出口，但不给「修改显示名」：任意字会变成
+       * 「写着 `#自定义` 却真指 `#咖啡`」。清空后显示与数据面重新对齐。
+       */
+      if (isMention && writable && targetBlock && (run.anchor ?? '').trim() !== '') {
+        add(
+          'atom/restore-tag-name',
+          t('ui.atomMenu.restoreTagName', { name: blockLabel(targetBlock, (id) => findInForest(deps.getWs().blocks, id)) }),
+          'core.editor/set-anchor',
+          { atomId: run.id, text: '' },
+          'lucide:rotate-ccw',
+        )
+      }
       const isPageRef = !isMention && !isObj
       if (isPageRef && writable) {
         /**

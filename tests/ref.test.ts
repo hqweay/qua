@@ -16,7 +16,7 @@ import assert from 'node:assert/strict'
 import type { Block } from '../src/core/index.ts'
 import { mkBlock, writeBlockContent } from '../src/core/model/model.ts'
 import { MATH_TYPE, setBlockType } from '../src/core/model/types.ts'
-import { renameAlias, blockLabel, blockSummary, summaryText, copyTextOf, resolveRef, resolveRefs, danglingView, anchorWriteOf, showsTargetName } from '../src/core/index.ts'
+import { renameAlias, blockLabel, blockSummary, summaryText, copyTextOf, resolveRef, resolveRefs, danglingView, anchorWriteOf, showsTargetName, canWriteRefAnchor } from '../src/core/index.ts'
 import { displayTextOf } from '../src/core/identity/alias.ts'
 import { journalDateLabel } from '../src/core/identity/journal.ts'
 import { mathRunOf, textRuns, type RefRun, type Run } from '../src/core/model/runs.ts'
@@ -203,6 +203,13 @@ test('A1 resolved：anchor 压过目标现算出来的名字；目标改名只�
   renameAlias(forest, target, '甲', '乙')
   assert.equal(resolveRef(find, anchored).label, '合同第三版')
   assert.equal(resolveRef(find, plain).label, '乙')
+})
+
+test('A1a 行内标签的锚文本只能清回主名，不能改成任意字', () => {
+  assert.equal(canWriteRefAnchor({ flavor: '#' }, ''), true, '清空＝回到主名')
+  assert.equal(canWriteRefAnchor({ flavor: '#' }, '   '), true, '空白等于清空')
+  assert.equal(canWriteRefAnchor({ flavor: '#' }, '自定义'), false, '不给任意字：会出现 #自定义指向别的标签')
+  assert.equal(canWriteRefAnchor({}, '合同第三版'), true, '普通引用仍可任意命名这一处')
 })
 
 test('A1b anchor 是空串 ⇒ 不当作「用户写了空名字」，照样按现算名显示', () => {

@@ -14651,6 +14651,110 @@ await check('T112b 副别名点名插入：行显别名、锚文本跟随别名�
 })
 
 await check(
+  'T112c 行内标签的别名锚文本：只能清回主名，不能改成任意字；清空后正文与数据面重新对齐',
+  async () => {
+    const { ctx, page } = await freshPage(browser, base)
+    await page.evaluate(() => window.__qua.quiet(true))
+
+    const tagId = await seedTag(page, '番剧探针')
+    assert(tagId !== '', '前置：标签应已建出')
+    const setup = await page.evaluate((id) => {
+      const findDeep = (list, want) => {
+        for (const b of list) {
+          if (b.id === want) return b
+          const hit = findDeep(b.children ?? [], want)
+          if (hit) return hit
+        }
+        return undefined
+      }
+      let primary = ''
+      window.__qua.forceForest((forest) => {
+        const tag = findDeep(forest, id)
+        tag.props = { ...(tag.props ?? {}), _aliases: [...(tag.props?._aliases ?? []), '看番记录探针'] }
+        primary = tag.props._aliases[0]
+      })
+      return { tagId: id, tagPrimary: primary }
+    }, tagId)
+    await page.waitForTimeout(200)
+
+    const typingId = await page.evaluate(() => {
+      const id = window.__qua.__editor.insert.insertBlockAfter(window.__qua.blocks()[0].id, '')
+      window.__qua.focusBlock(id, 0)
+      return id
+    })
+    await page.waitForTimeout(120)
+    await page.keyboard.type('#看番记录探针')
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('.layer-item')].some((el) => (el.textContent ?? '').trim().startsWith('#看番记录探针')),
+    )
+    const idx = await page.evaluate(() =>
+      [...document.querySelectorAll('.layer-item')].findIndex((el) => (el.textContent ?? '').trim().startsWith('#看番记录探针')),
+    )
+    await page.locator('.layer-item').nth(idx).click()
+    await page.waitForTimeout(220)
+
+    const inserted = await page.evaluate((id) => {
+      const run = (window.__qua.__editor.store.find(id)?.content ?? []).find((r) => r.t === 'ref')
+      const atom = window.__qua.atoms().filter((a) => a.blockId === id).at(-1)
+      return { runId: run?.id ?? '', anchor: run?.anchor ?? null, to: run?.to ?? null, label: atom?.label ?? '' }
+    }, typingId)
+    assert(
+      inserted.anchor === '看番记录探针' && inserted.to === setup.tagId && inserted.label === '看番记录探针',
+      `前置：行内标签应读点名的别名：${JSON.stringify(inserted)}`,
+    )
+
+    // 直接命令面也改不成任意字：写入判据住在 canWriteRefAnchor（清空才放行）
+    await page.evaluate(
+      (runId) => window.__qua.invoke('core.editor/set-anchor', { atomId: runId, text: '自定义' }),
+      inserted.runId,
+    )
+    await page.waitForTimeout(120)
+    const rejected = await page.evaluate(
+      ({ id, runId }) => ({
+        anchor: window.__qua.__editor.store.find(id).content.find((r) => r.id === runId)?.anchor ?? null,
+        label: window.__qua.atoms().find((a) => a.id === runId)?.label ?? '',
+      }),
+      { id: typingId, runId: inserted.runId },
+    )
+    assert(rejected.anchor === '看番记录探针' && rejected.label === '看番记录探针', `非空改字应被拒：${JSON.stringify(rejected)}`)
+
+    // 右键那枚标签原子 ⇒「恢复显示「番剧探针」」⇒ 清掉 anchor，正文回到主名
+    await page.evaluate((runId) => {
+      document
+        .querySelector(`#editor [data-atom-id="${runId}"]`)
+        ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
+    }, inserted.runId)
+    await page.waitForTimeout(150)
+    const clicked = await page.evaluate(() => {
+      const row = [...document.querySelectorAll('.layer-item')].find((el) => (el.textContent ?? '').includes('恢复显示'))
+      if (!row) return false
+      row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+      return true
+    })
+    assert(clicked, '标签原子的菜单应给出「恢复显示」这一行')
+    await page.waitForTimeout(200)
+
+    const restored = await page.evaluate(
+      ({ id, runId, primary }) => {
+        const run = window.__qua.__editor.store.find(id).content.find((r) => r.id === runId)
+        return {
+          hasKey: run !== undefined && 'anchor' in run,
+          label: window.__qua.atoms().find((a) => a.id === runId)?.label ?? '',
+          dom: document.querySelector(`#editor [data-atom-id="${runId}"]`)?.textContent ?? '',
+          primary,
+        }
+      },
+      { id: typingId, runId: inserted.runId, primary: setup.tagPrimary },
+    )
+    assert(restored.hasKey === false, `清空应删掉 anchor 键：${JSON.stringify(restored)}`)
+    assert(restored.label === restored.primary && restored.dom.includes(restored.primary), `正文应回到主名：${JSON.stringify(restored)}`)
+
+    await ctx.close()
+    return `#别名锚文本：非空改字被拒；恢复显示 ⇒ 删 anchor、正文回主名`
+  },
+)
+
+await check(
   'T113 `#` 浮层的实例行：选已有记录 ⇒ 指向那条记录（不新建）；删正文里那枚只摘引用，记录还在',
   async () => {
     const { ctx, page } = await freshPage(browser, base)

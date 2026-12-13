@@ -65,6 +65,7 @@ import {
   clearValue,
   cleanableValues,
   canWriteText,
+  canWriteRefAnchor,
   isOwnEdit,
   type Block,
   type BlockStyle,
@@ -3729,10 +3730,10 @@ export class BlockEditor {
    */
   setRunAnchor(runId: string, anchor: string): boolean {
     const hit = this.findRun(runId)
-    // 只有普通块引用有锚文本。两处排除：①外链与资产的显示名是它们自己的内容（`v`／`asset`），
-    // 再给一枚 anchor 等于同一句话两个来源；② `flavor:'#'` 的语义是「提及这个标签」，
-    // 给它换一个显示名就会出现「写着 `#自定义` 却真指 `#咖啡`」——这一版不开放它的锚文本。
-    if (!hit || hit.run.t !== 'ref' || hit.run.flavor === '#') return false
+    // 只有引用有锚文本。①外链与资产的显示名是它们自己的内容（`v`／`asset`），
+    // 再给一枚 anchor 等于同一句话两个来源；②行内标签只允许**清空**（回到主名），
+    // 不允许改成任意字——写入判据住在 `canWriteRefAnchor`，插入时的别名由选择器给。
+    if (!hit || hit.run.t !== 'ref' || !canWriteRefAnchor(hit.run, anchor)) return false
     const text = anchor.trim()
     if ((hit.run.anchor ?? '') === text) return false
     const patch = (r: RefRun): RefRun => {

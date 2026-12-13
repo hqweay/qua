@@ -432,6 +432,7 @@ export const EN4 = {
   'ui.atomMenu.toText': 'Convert to text',
   'ui.atomMenu.toTextAlias': 'Text + marker',
   'ui.atomMenu.clearAnchor': 'Restore default display name',
+  'ui.atomMenu.restoreTagName': 'Show "{name}" again',
   'ui.atomMenu.removeRef': 'Delete this reference',
   'ui.atomMenu.removeMention': 'Delete this mention',
   'ui.atomMenu.removeAtom': 'Delete this atom',

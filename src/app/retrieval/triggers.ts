@@ -14,6 +14,7 @@
  *    在不支持的行上画这个徽标，等于告诉用户一个按了没用的键。
  */
 import {
+  addressesOf,
   blockLabel,
   displayNameOf,
   findInForest,
@@ -103,11 +104,6 @@ function slashRows(query: string, deps: TriggerDeps): Row[] {
 
 /* ------------------------------------------------------------ 标签（`#` 源）*/
 
-/** 名字命中：主名或任一别名（多词按同一个名字里全含，与页行共用 `matchedNameOf`） */
-function matchesName(b: Block, want: string): boolean {
-  return want === '' || matchedNameOf(b, want) !== null
-}
-
 /**
  * `#` 源：**已有实例** ＋ **标签类** ＋ 一行「新建实例」。
  *
@@ -127,7 +123,18 @@ function matchesName(b: Block, want: string): boolean {
 function instanceRows(tags: readonly Block[], want: string, deps: TriggerDeps): Row[] {
   if (want === '') return []
   const byId = new Map(tags.map((tag) => [tag.id, tag]))
-  const matched = new Set(tags.filter((tag) => matchesName(tag, want)).map((tag) => tag.id))
+  /**
+   * 命中的标签 id → **点名的那个名字**。hint 用这个名字，而不是主名：
+   * 用户是用别名把这一行找出来的，行必须自证它为什么在这儿；身份仍是同一个标签。
+   */
+  const matched = new Map<string, string>()
+  const exact = new Set<string>()
+  for (const tag of tags) {
+    const named = matchedNameOf(tag, want)
+    if (!named) continue
+    matched.set(tag.id, named.text)
+    if (addressesOf(tag).includes(want)) exact.add(tag.id)
+  }
   if (matched.size === 0) return []
   const selfId = deps.selfBlockId()
   const hits: { row: Row; modified: number }[] = []
@@ -137,6 +144,8 @@ function instanceRows(tags: readonly Block[], want: string, deps: TriggerDeps): 
     if (name === '') return
     const ids = tagIdsOf(b).filter((id) => matched.has(id))
     if (ids.length === 0) return
+    // 一条记录可以带多个标签：用户逐字点名的那一个排在前面，⌥↵/⇧↵ 才落到他指的那一栏
+    ids.sort((a, b) => Number(exact.has(b)) - Number(exact.has(a)))
     // 呈现摘要 ＋ 唯一兜底（匹配语义不动：上面按 plainText 过滤的口径照旧）
     const label = blockLabel(b, (id) => findInForest(deps.forest(), id))
     // 实例行也带着「它属于哪个标签」：⌥↵ 归类、⇧↵ 进成员搜索都要用到这个名字
@@ -147,7 +156,7 @@ function instanceRows(tags: readonly Block[], want: string, deps: TriggerDeps): 
       row: {
         id: `retrieval/obj/${b.id}`,
         label: `#${label}`,
-        hint: ids.map((id) => `#${displayNameOf(byId.get(id)!)}`).join('、'),
+        hint: ids.map((id) => `#${matched.get(id) ?? displayNameOf(byId.get(id)!)}`).join('、'),
         icon: 'lucide:square-dashed',
         group: 'retrieval/1-instance',
         keyHint: deps.shortcutHint,

@@ -39,7 +39,7 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { markTerms } from '../../core/search/query.ts'
-import { matchedNameOf } from '../../core/search/match-source.ts'
+import { matchedNameOf, type MatchedName } from '../../core/search/match-source.ts'
 import type { Layers, Row } from '../../ui/overlay/layers.ts'
 
 /** 行的显示名：呈现摘要 ＋ 唯一兜底（标签/页恒有地址；防形状坏时不露裸 id） */
@@ -185,6 +185,15 @@ export function createNameChoice(
     return count > 0 ? t('ui.tagPicker.members', { count }) : ''
   }
 
+  /**
+   * 行上的**来源**：这次点名的是别名时，主名仍要可见——它回答「这个别名指向谁」，
+   * 也是 `⌥↵` 归类后 chip 会显示的那个名字。主名命中不写（没有信息增量）。
+   */
+  const aliasHint = (b: Block, hit: MatchedName | null): string =>
+    hit !== null && !hit.isPrimary
+      ? t('ui.nameChoice.aliasOf', { alias: hit.text, name: primaryAliasOf(b) || displayNameOf(b).trim() })
+      : ''
+
   /** 当前值行的徽标：值选择器里「现在选的是谁」比通用键位徽标优先 */
   const keyHintOf = (b: Block): string | undefined =>
     opts.currentId !== undefined && b.id === opts.currentId ? t('ui.props.refCurrent') : opts.keyHint
@@ -217,7 +226,7 @@ export function createNameChoice(
         id: `${idPrefix}/${b.id}`,
         label: `#${shown}`,
         parts: withHash,
-        hint: [parentHint(b), countHint(b)].filter((s) => s !== '').join(' · '),
+        hint: [aliasHint(b, hit), parentHint(b), countHint(b)].filter((s) => s !== '').join(' · '),
         icon,
         group: tagGroup,
         keyHint: keyHintOf(b),
@@ -236,7 +245,7 @@ export function createNameChoice(
         id: `${idPrefix}/${b.id}`,
         label: shown,
         parts: marked,
-        hint: isPage ? t('ui.props.refIsPage') : t('ui.props.refIsBlock'),
+        hint: [aliasHint(b, hit), isPage ? t('ui.props.refIsPage') : t('ui.props.refIsBlock')].filter((s) => s !== '').join(' · '),
         icon,
         group: isPage ? 'ref/1-page' : 'ref/2-block',
         keyHint: keyHintOf(b),
@@ -248,7 +257,7 @@ export function createNameChoice(
       id: `${idPrefix}/${b.id}`,
       label: isTag ? `#${shown}` : shown,
       parts: isTag ? withHash : marked,
-      hint: parentHint(b),
+      hint: [aliasHint(b, hit), parentHint(b)].filter((s) => s !== '').join(' · '),
       icon,
       group: isTag ? 'pick/2' : 'pick/1',
       keyHint: keyHintOf(b),
@@ -274,10 +283,19 @@ export function createNameChoice(
       const inDomain = (b: Block): number => (white.has(b.id) ? 0 : 1)
       scoped.sort((a, b) => inDomain(a) - inDomain(b))
     }
-    const hits = scoped
+    const matched = scoped
       .filter((b) => subtree === null || subtree.has(b.id))
       .filter((b) => matches(b, want))
-      .map((b) => rowFor(b, query))
+    /**
+     * **逐字命中的地址置顶**：用户打出一个完整名字时，它就是这次最强的信号；
+     * 不能因为另一块的主名里恰好包含同一串、又刚好排在前面而被压下去。
+     * 只在有查询词时重排；空查询与 `ref` 的文档序原样保留。
+     */
+    const exactHits = new Set(want === '' ? [] : matched.filter((b) => addressesOf(b).includes(want)))
+    const hits = [
+      ...matched.filter((b) => exactHits.has(b)),
+      ...matched.filter((b) => !exactHits.has(b)),
+    ].map((b) => rowFor(b, query))
 
     // 「新建」行是 tag 源独有的：页/归属/引用都是选已有，不该顺手造身份
     const trimmed = query.trim()
