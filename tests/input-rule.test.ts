@@ -37,6 +37,8 @@ test('列表记号：全角与混写是同一记号（中文输入法打不出�
   assert.deepEqual(listMarkerOf('１２）'), { style: 'ol', start: 12 }, '全角括号')
   assert.deepEqual(listMarkerOf('1、'), { style: 'ol', start: 1 }, '顿号与点同一记号')
   assert.deepEqual(listMarkerOf('１2.'), { style: 'ol', start: 12 }, '半/全角数字混写')
+  assert.deepEqual(listMarkerOf('１。'), { style: 'ol', start: 1 }, '中文输入法打 . 键出的句号同形')
+  assert.deepEqual(listMarkerOf('７。'), { style: 'ol', start: 7 })
   assert.deepEqual(listMarkerOf(' １． '), { style: 'ol', start: 1 }, '记号外空白（含全角空格）照旧')
   assert.equal(listMarkerOf('１２３４５６７８９０．'), null, '超过 9 位不是标记（CommonMark 上限）')
   assert.equal(listMarkerOf('３．５'), null, '小数不是标记')

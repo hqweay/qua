@@ -62,14 +62,14 @@ export function headingMarkerOf(text: string): { hashes: number } | null {
 }
 
 /**
- * **有序标记的字符归一**：全角数字、`.`／`)` 的全角形与顿号 → 半角。
+ * **有序标记的字符归一**：全角数字、`.`／`)` 的全角形、句号 `。` 与顿号 → 半角。
  *
  * 与引述记号的三形合一同一条理：全角形不是用户想要的一种新语法，是中文输入法／
  * 全角态下打不出半角的同一记号。打字判据与粘贴解析共用这一份归一——同一件事
  * 在两条路径上必须认成同一件事（见 `decode.ts` 的行首归一）。
  */
 const OL_CHAR_MAP: Readonly<Record<string, string>> = (() => {
-  const m: Record<string, string> = { '．': '.', '）': ')', '、': '.' }
+  const m: Record<string, string> = { '．': '.', '。': '.', '）': ')', '、': '.' }
   for (let i = 0; i < 10; i++) m[String.fromCodePoint(0xff10 + i)] = String(i)
   return m
 })()

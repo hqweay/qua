@@ -181,7 +181,7 @@ function encodeTrailingSpaces(src: string, sentinel: string): string {
  * 可能是缩进代码块，同样不动。段落中间行若不是列表（起始数 ≠1 不打断段落，
  * 与半角同语义），至多是字形半角化，不改变结构。
  */
-const OL_LINE = /^([ \t]{0,3}(?:>[ \t]?)*)([0-9０-９]+)([.)）．、])([ \t\u3000]|$|(?=.))/
+const OL_LINE = /^([ \t]{0,3}(?:>[ \t]?)*)([0-9０-９]+)([.)）．、。])([ \t\u3000]|$|(?=.))/
 
 function normalizeOrderedMarkerLines(src: string): string {
   let fence: { ch: string; min: number } | null = null

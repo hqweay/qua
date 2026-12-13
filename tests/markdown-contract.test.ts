@@ -83,6 +83,9 @@ test('全角有序标记粘贴进来是同一份 ol：任意数字/顿号/无空
   assert.equal(g[1]!.props?._start, undefined, '后续项不落起始数（派生只读段首）')
   const q = forestOf('> １．引文甲\n> ２．引文乙')[0]!
   assert.deepEqual(q.children.map((b) => styleOf(b)), ['ol', 'ol'], '引文里的全角编号同样成列')
+  const j = forestOf('１。甲\n２。乙')
+  assert.deepEqual(j.map((b) => styleOf(b)), ['ol', 'ol'], '句号形与点号形同一记号')
+  assert.deepEqual(j.map(body), ['甲', '乙'])
 })
 
 test('全角有序标记不误吃：小数、围栏内、超 9 位原样留字面', () => {
