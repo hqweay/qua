@@ -20,12 +20,12 @@
  * ⚠️ 「按 id 找块」由调用方注入（`find`）：本文件零 DOM，也**不持有森林**
  *    —— 编辑器、popover、测试各自把「怎么找块」递进来，解析逻辑只有一份。
  */
-import { t } from '../infra/msg.ts'
+import { t, type MsgId } from '../infra/msg.ts'
 import { canonicalLang } from '../infra/code-lang.ts'
 import { aliasLeaf, primaryAliasOf } from '../identity/alias.ts'
 import { colorOfByFind, faceOfByFind } from '../identity/faces.ts'
 import { isJournal, journalDate, journalDateLabel } from '../identity/journal.ts'
-import { blockTypeOf, CALLOUT_PROP, codeTextOf, hasList, ICON_PROP, isAutomationBlock, isQueryBlock, LANG_PROP, prop, type Block } from '../model/model.ts'
+import { ACTIVE_VIEW_PROP, blockTypeOf, CALLOUT_PROP, codeTextOf, hasIdentity, hasList, ICON_PROP, isAutomationBlock, isQueryBlock, LANG_PROP, prop, VIEWS_PROP, type Block } from '../model/model.ts'
 import { ASSET_TYPE, CODE_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
 import { isEmbedBlock, resolveEmbed } from '../views/embed.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
@@ -287,7 +287,7 @@ export type NameField = 'caption' | 'title' | 'name'
 export type AssetNameKind = 'image' | 'book'
 
 /**
- * **这一行有没有名字字段**：只有 code / asset / query / automation 有。
+ * **这一行有没有名字字段**：code / asset / query / automation 与预置看法容器有。
  *
  * 别的块（页、标签、定义、日记）的行是**身份**，不是“可省略的题注”——
  * 它们不在这个清单里，因此永远不会被 `nameRowHidden` 藏掉。
@@ -298,7 +298,38 @@ export function nameFieldOf(b: Block, assetKind?: AssetNameKind): NameField | nu
   if (blockTypeOf(b) === ASSET_TYPE) return assetKind === 'book' ? 'title' : 'caption'
   if (isAutomationBlock(b)) return 'name'
   if (isQueryBlock(b)) return 'name'
+  // 预置看法容器（大纲表格/平表/卡片…）：行下挂着一具看法身体，content 只是它的题注，
+  // 与 query 的名字同类。身份块（页/标签/日记）的行是地址本身，永远不进这张表。
+  if (!hasIdentity(b) && !isJournal(b) && activeStoredViewKind(b)) return 'name'
   return null
+}
+
+/**
+ * 激活的落盘看法种类（只读解析，与 `readViewSet` 的「按 id 找激活项」同口径）。
+ * 不从 `views/view.ts` import：那条边会成环（view → query-fields → fields → 本文件），
+ * 初始化期即 TDZ 崩（2026-12-13 实测）。种类名必须能在字典里找到（`ui.view.kind.*`），
+ * 找不到按没有激活看法——坏配置不配冒充一种看法。
+ */
+function activeStoredViewKind(b: Block): string | null {
+  const activeId = prop<string>(b, ACTIVE_VIEW_PROP)
+  if (!activeId) return null
+  const views = prop<unknown>(b, VIEWS_PROP)
+  if (!Array.isArray(views)) return null
+  for (const v of views) {
+    if (typeof v !== 'object' || v === null) continue
+    const rec = v as { id?: unknown; kind?: unknown }
+    if (rec.id === activeId && typeof rec.kind === 'string') {
+      const key = `ui.view.kind.${rec.kind}`
+      return t(key as MsgId) !== key ? rec.kind : null
+    }
+  }
+  return null
+}
+
+/** 预置看法容器的脸：看法种类名（折起态占位与无名引用面共用这一份） */
+function viewKindLabelOf(b: Block): string {
+  const kind = activeStoredViewKind(b)
+  return kind ? t(`ui.view.kind.${kind}` as MsgId) : t('ui.view.kind.list-table')
 }
 
 /**
@@ -373,7 +404,11 @@ export function linePlaceholderOf(b: Block, bodyHidden: boolean, assetKind?: Ass
       return line !== '' ? line : t('ui.code.untitled')
     }
     if (field === 'caption') return t('ui.asset.unnamed')
-    return isAutomationBlock(b) ? t('ui.automation.untitled') : t('ui.query.untitled')
+    return isAutomationBlock(b)
+      ? t('ui.automation.untitled')
+      : isQueryBlock(b)
+        ? t('ui.query.untitled')
+        : viewKindLabelOf(b)
   }
   if (field === 'title') return t('ui.block.captionAdd')
   if (field === 'caption') return t('ui.block.captionAddImage')
@@ -418,6 +453,8 @@ export function blockLabel(b: Block, find?: FindBlock, budget = 2): string {
   if (blockTypeOf(b) === ASSET_TYPE) return t('ui.asset.unnamed')
   if (isQueryBlock(b)) return t('ui.query.untitled')
   if (isAutomationBlock(b)) return t('ui.automation.untitled')
+  // 预置看法容器无名时以看法种类为脸（与查询/代码同族），不落「无标题」
+  if (!hasIdentity(b) && !isJournal(b) && activeStoredViewKind(b)) return viewKindLabelOf(b)
   return t('ui.page.untitled')
 }
 

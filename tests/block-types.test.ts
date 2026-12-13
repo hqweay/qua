@@ -215,13 +215,28 @@ test('名字行：有作者字才占位；空名字与存量机器名在展开�
   assert.equal(nameRowHidden(image('截图见 screenshot.png 这一张'), false), false)
 })
 
-test('名字字段只给 code / asset / query / automation；身份块永远不藏', () => {
-  assert.equal(nameFieldOf(mkBlock('')), null)
+test('名字字段只给有题注的身体块与预置看法容器；身份块永远不藏', () => {
+  assert.equal(nameFieldOf(mkBlock('')), null, '无看法挂着的普通容器：子块是结构本身，空名行要留')
   assert.equal(nameFieldOf(mkBlock('', { props: { _lists: ['page'] } })), null)
   assert.equal(nameRowHidden(mkBlock('', { props: { _lists: ['page'] } }), false), false)
   assert.equal(nameFieldOf(mkBlock('', { props: { _type: CODE_TYPE } })), 'title')
   assert.equal(nameFieldOf(mkBlock('', { props: { _query: { where: { any: [] } } } })), 'name')
   assert.equal(nameFieldOf(mkBlock('', { props: { _automation: { triggers: [{ kind: 'manual' }] } } })), 'name')
+
+  const viewProps = { _views: [{ id: 'v1', kind: 'list-table' }], _activeView: 'v1' }
+  const table = mkBlock('', { props: viewProps })
+  assert.equal(nameFieldOf(table), 'name', '大纲表格容器：content 是表名题注')
+  assert.equal(nameRowHidden(table, false), true, '展开态空名不占位（身体从块顶开始）')
+  assert.equal(nameRowHidden(table, true), false, '折起态这一行是唯一的脸')
+  assert.equal(nameRowHidden(mkBlock('库存总表', { props: viewProps }), false), false, '写了表名 ⇒ 常显')
+  assert.equal(linePlaceholderOf(table, false), '添加名称')
+  assert.equal(linePlaceholderOf(table, true), '大纲表格', '折起占位是看法种类名，不是泛称')
+  assert.equal(blockLabel(table), '大纲表格', '无名引用面以看法种类为脸，不落「无标题」')
+  assert.equal(blockLabel(mkBlock('库存总表', { props: viewProps })), '库存总表')
+
+  const page = mkBlock('', { props: { _lists: ['page'], ...viewProps } })
+  assert.equal(nameFieldOf(page), null, '页挂着看法也不藏：行的描述归身份面')
+  assert.equal(nameRowHidden(page, false), false)
 })
 
 
