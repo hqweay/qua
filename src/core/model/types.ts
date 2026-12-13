@@ -63,6 +63,14 @@ export interface TypeDecl {
    * 所以删除能力按类型显式声明，默认没有。
    */
   deleteOnBackspace?: boolean
+  /**
+   * **类型级「未命名」词条**（字典键，如 `ui.math.untitled`；纯数据，翻译在消费点做）。
+   *
+   * 代拟页地址（`untitledAliasOf`）读它：声明了的类型铸造「<词条>-<短 id>」。
+   * 没声明 ⇒ 地址回落通用「未命名-<id>」——新类型上线必须在这里表态
+   * （声明词条，或进枚举测试的通用回落名单并写理由），不许静默漏（`block-types.test` 钉）。
+   */
+  untitledKey?: string
 }
 
 /** 分割线的类型 id：出现在声明表、插入入口与渲染绑定三处，只写一份 */
@@ -129,14 +137,14 @@ export const TYPE_DECLS: Record<string, TypeDecl> = {
   [EMBED_TYPE]: { id: EMBED_TYPE, children: 'none', text: 'readonly' },
   /** 引述是**行容器**：抬头只画变体徽章，正文住在子块里，每行一个块（可单独引用）。抬头正文只读，不会在徽章后面打字。 */
   [QUOTE_TYPE]: { id: QUOTE_TYPE, children: 'content', text: 'readonly' },
-  [CODE_TYPE]: { id: CODE_TYPE, children: 'content', text: 'editable', multiline: true },
+  [CODE_TYPE]: { id: CODE_TYPE, children: 'content', text: 'editable', multiline: true, untitledKey: 'ui.code.untitled' },
   /**
    * **图片块**：行是说明（可空），身体是图。
    *
    * 正文可写（366：`content` 恒等于这一行说的话）；`multiline: false`——
    * 说明是一行，长文该另起子块，不要在同一条说明里换行。
    */
-  [ASSET_TYPE]: { id: ASSET_TYPE, children: 'content', text: 'editable' },
+  [ASSET_TYPE]: { id: ASSET_TYPE, children: 'content', text: 'editable', untitledKey: 'ui.asset.unnamed' },
   /**
    * **数学块**：行是标题（`content`），身体是公式（`_math`）。子块是注释/推导。
    *
@@ -145,7 +153,7 @@ export const TYPE_DECLS: Record<string, TypeDecl> = {
    * `text:'editable'` 说的是**标题可写**；公式 source 是身体，走专用编辑器。
    * 行内 `$x$` 仍是 `MathRun`；块级公式不再住 content（`mathContentHasDisplay` 拦旧形状）。
    */
-  [MATH_TYPE]: { id: MATH_TYPE, children: 'content', text: 'editable' },
+  [MATH_TYPE]: { id: MATH_TYPE, children: 'content', text: 'editable', untitledKey: 'ui.math.untitled' },
 }
 
 /**

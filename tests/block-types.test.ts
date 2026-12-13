@@ -11,7 +11,11 @@ import {
   ASSET_W_PROP,
   CODE_TEXT_PROP,
   CODE_TYPE,
+  DEFAULT_BLOCK_TYPE,
+  DIVIDER_TYPE,
+  EMBED_TYPE,
   LANG_PROP,
+  MATH_TYPE,
   assetAlignOf,
   assetOf,
   assetWidthOf,
@@ -31,6 +35,7 @@ import {
   typeDeclOf,
 } from '../src/core/index.ts'
 import { systemPropViolation } from '../src/core/props/system-props.ts'
+import { MSG, t, type MsgId } from '../src/core/infra/msg.ts'
 
 test('引文是行容器（抬头只读，正文在子块）；代码块正文可写且能跨行', () => {
   assert.equal(TYPE_DECLS[QUOTE_TYPE]?.children, 'content')
@@ -44,6 +49,30 @@ test('引文是行容器（抬头只读，正文在子块）；代码块正文�
   const b = mkBlock('const x = 1', { props: { _type: CODE_TYPE } })
   assert.equal(typeDeclOf(b).multiline, true)
   assert.equal(canConvertBlockType(b), true)
+})
+
+test('类型声明：untitledKey 要么声明、要么在通用回落名单里表态（新类型不许静默漏）', () => {
+  // 通用回落名单：没有稳定类型词可铸造的类型，逐个写理由——
+  // outline：名字本就来自作者正文，没有类型信息可传；divider：纯装饰空块，提取即空壳；
+  // embed：呈现名是源块名（派生），铸造它会冻结且撞名；quote：呈现名是变体表词汇（用户可改名表），
+  // 冻结进地址同样会过期。三者之外的类型必须声明 untitledKey。
+  const generic = new Set([DEFAULT_BLOCK_TYPE, DIVIDER_TYPE, EMBED_TYPE, QUOTE_TYPE])
+  for (const decl of Object.values(TYPE_DECLS)) {
+    if (generic.has(decl.id)) {
+      assert.equal(decl.untitledKey, undefined, `${decl.id} 在通用名单里就不该声明 untitledKey`)
+      continue
+    }
+    assert.ok(
+      decl.untitledKey,
+      `${decl.id} 必须声明 untitledKey 或进通用回落名单——新类型上线时在这里表态，别静默漏`,
+    )
+    assert.ok(decl.untitledKey in MSG, `${decl.id} 的 untitledKey 不在字典里：${decl.untitledKey}`)
+  }
+  // 呈现与铸造共用同一词汇：空标题身体块的呈现兜底就是声明的词条（漂移即红）
+  for (const type of [MATH_TYPE, CODE_TYPE, ASSET_TYPE]) {
+    const b = mkBlock('', { props: { _type: type } })
+    assert.equal(blockLabel(b), t(TYPE_DECLS[type]!.untitledKey as MsgId), `${type} 呈现兜底与声明词条不一致`)
+  }
 })
 
 test('没有标题类型，也没有层级参数：结构与字号都不住在块里', () => {

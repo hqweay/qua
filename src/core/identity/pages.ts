@@ -18,15 +18,14 @@ import {
   DISPLAY_PROP,
   LISTS_PROP,
   addList,
-  blockTypeOf,
   hasList,
   listsOf,
   mkBlock,
   prop,
   type Block,
 } from '../model/model.ts'
-import { ASSET_TYPE, CODE_TYPE, isMathBlock } from '../model/types.ts'
-import { t } from '../infra/msg.ts'
+import { typeDeclOf } from '../model/types.ts'
+import { t, type MsgId } from '../infra/msg.ts'
 
 /**
  * 一个新页块：名字同时落进正文、`_aliases` 与 `_lists:['page']`。
@@ -44,19 +43,19 @@ import { t } from '../infra/msg.ts'
 /**
  * **系统代拟的页地址**：没有作者名字时用「未命名<类型>-<短 id>」。
  *
- * 类型词与呈现层兜底（`blockLabel` 的未命名代码／数学式／图片）共用同一批字典条目，
- * 不另发明说法；一旦地址落盘，目录／候选／搜索就只读得到它，通用的「未命名-<id>」
- * 会把类型信息永久抹掉。不用代码首行／公式源当地址：地址要唯一且稳定，
- * 内容会改、会撞名（撞名时提取会被拒），那类派生名归呈现层、不落盘。
- * 其余块（普通新页等）回落通用「未命名-<id>」。
+ * 类型词读类型声明的 `untitledKey`（与呈现层兜底 `blockLabel` 共用同一批字典条目）——
+ * 新类型在声明里填了词条就自动跟上，没填回落通用名，且枚举测试（`block-types.test`）
+ * 会让未表态的新类型当场红，不静默漏。声明里存的是纯数据键，翻译在这一处做
+ * （合法性由枚举测试钉键在字典里）。
+ *
+ * 不用代码首行／公式源当地址：地址要唯一且稳定，内容会改、会撞名（撞名时提取会被拒），
+ * 那类派生名归呈现层、不落盘；一旦地址落盘，目录／候选／搜索就只读得到它，
+ * 通用的「未命名-<id>」会把类型信息永久抹掉。
  */
 export function untitledAliasOf(b: Block): string {
   const id = b.id.slice(-6)
-  if (isMathBlock(b)) return `${t('ui.math.untitled')}-${id}`
-  const type = blockTypeOf(b)
-  if (type === CODE_TYPE) return `${t('ui.code.untitled')}-${id}`
-  if (type === ASSET_TYPE) return `${t('ui.asset.unnamed')}-${id}`
-  return t('ui.page.untitledAlias', { id })
+  const key = typeDeclOf(b).untitledKey
+  return key ? `${t(key as MsgId)}-${id}` : t('ui.page.untitledAlias', { id })
 }
 
 export function mkPageBlock(name?: string): Block {
