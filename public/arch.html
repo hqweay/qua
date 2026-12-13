@@ -220,9 +220,10 @@
   <span class="key">modified</span>: number     <span class="cmt">最后一次改动（只在编辑边界更新，并进内容那条 upsert）</span>
   <span class="key">annos?</span>: Anno[]       <span class="cmt">可引用区间：只在被引用时才存在（不写空数组）</span>
   <span class="key">props?</span>: {            <span class="cmt">属性袋：键＝定义块的 id，不是名字</span>
-    <span class="key">_type</span>?      <span class="cmt">封闭注册表：outline（缺省）· core/divider · core/view-embed · core/quote · core/code · core/asset（资产块：图／书，mime 决定身体）· core/math（数学块：行是公式，源在 content 的 MathRun）</span>
+    <span class="key">_type</span>?      <span class="cmt">封闭注册表：outline（缺省）· core/divider · core/view-embed · core/quote · core/code · core/asset（资产块：图／书，mime 决定身体）· core/math（数学块：行是标题，公式身体在 `_math`）</span>
     <span class="key">_lang</span>?      <span class="cmt">代码块的语言提示；不认识的名字按纯文本画、原文照存</span>
     <span class="key">_code</span>?      <span class="cmt">代码文档（身体）：代码块的正文住这里，行上是标题；换骨架时清掉</span>
+    <span class="key">_math</span>?      <span class="cmt">数学公式（身体）：数学块的 TeX 源住这里，行上是标题；换骨架时清掉</span>
     <span class="key">_asset</span>?     <span class="cmt">资产块的身体（图／PDF／EPUB）：资产 hash；行是说明／书名，换骨架时清掉</span>
     <span class="key">_callout</span>?   <span class="cmt">引述类型＝记录 id（值域开放）：抬头只画类型名/图标/颜色；换骨架时清掉</span>
     <span class="key">_calloutTypes</span>? <span class="cmt">引述类型表（记录数组）挂隐藏单例块；旧库回退内置七种</span>
@@ -268,8 +269,8 @@
   <span class="key">asset</span> <span class="pipe">{</span> id, t, asset, label? <span class="pipe">}</span>
                                    <span class="cmt">asset ＝ 内容 hash（字节住资产库）；永不带 marks</span>
                                    <span class="cmt">尺寸/状态不在这里：由资产库索引回答（AssetView）</span>
-  <span class="key">math</span>  <span class="pipe">{</span> id, t, tex, display? <span class="pipe">}</span>  <span class="cmt">TeX 源是内容；行内/块级只是 display 布局；永不带 marks</span>
-                                   <span class="cmt">数学块 core/math 的 content 恰好是一枚 display:true 的 MathRun</span>
+  <span class="key">math</span>  <span class="pipe">{</span> id, t, tex, display? <span class="pipe">}</span>  <span class="cmt">行内数学原子：TeX 是内容；块级公式住 core/math 的 `_math` 身体，不是第二枚 display run</span>
+                                   <span class="cmt">display 只为旧库迁移保留；新块级公式不再写 display MathRun</span>
 
 <span class="cmt">── 资产是独立对象（不是第二个内容实体，也不是 run 的载荷） ──</span>
 <span class="type">AssetMeta</span> <span class="pipe">= {</span> hash, mime, size, w?, h?, createdAt <span class="pipe">}</span>   <span class="cmt">bytes 只在资产库记录里</span>
