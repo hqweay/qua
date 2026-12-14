@@ -246,6 +246,20 @@ const oklchToRgb = (L, C, H) => {
   }
   return oklabToLin([L, a * c, b * c]).map(linToSrgb)
 }
+/** 某明度/色相下 sRGB 能给到的最大彩度：判「这个色是不是已经顶到墙」 */
+const maxChroma = (L, H) => {
+  const a = Math.cos((H * Math.PI) / 180)
+  const b = Math.sin((H * Math.PI) / 180)
+  const fits = (c) => oklabToLin([L, a * c, b * c]).every((v) => v >= -1e-4 && v <= 1 + 1e-4)
+  let lo = 0
+  let hi = 0.45
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2
+    if (fits(mid)) lo = mid
+    else hi = mid
+  }
+  return lo
+}
 /** OKLab 里的欧氏距离：两色在感知空间里离得有多远（ΔE 的 OKLab 版） */
 const deltaE = (x, y) => {
   const [L1, a1, b1] = oklabFromRgb(x)
@@ -518,16 +532,27 @@ console.log(
   `    分离：亮色最近 ${spread.亮.a}/${spread.亮.b} ΔE ${spread.亮.d.toFixed(3)}` +
     ` → 暗色最近 ${spread.暗.a}/${spread.暗.b} ΔE ${spread.暗.d.toFixed(3)}`,
 )
-/* 彩度带是**调色板的设计事实**（报告档，不拦门）：暗色照抄亮色，所以它一眼可读地继承下来。 */
-const bands = PIGMENTS.map((hue) => ({ hue, c: resolved.亮[hue] ? oklchFromRgb(resolved.亮[hue]).C : NaN })).filter(
-  (x) => x.c === x.c && !ACHROMATIC_PIGMENTS.has(x.hue),
-)
+/*
+ * 彩度带是**调色板的设计事实**（报告档，不拦门）。只报绝对彩度会误导：同一明度下各色相的
+ * 色域体积差别很大（黄/青在那个明度已顶到墙，红/蓝/紫/粉还留三成余量）——「把彩度拉齐」
+ * 对前者不可行（出不了色域）、对后者是降饱和，两种都不叫「同等在场」。所以同时报 headroom。
+ */
+const bands = PIGMENTS.map((hue) => {
+  if (!resolved.亮[hue] || ACHROMATIC_PIGMENTS.has(hue)) return null
+  const { L, C, H } = oklchFromRgb(resolved.亮[hue])
+  return { hue, L, C, H, headroom: C / maxChroma(L, H) }
+}).filter(Boolean)
 if (bands.length > 0) {
-  const lo = bands.reduce((m, x) => (x.c < m.c ? x : m))
-  const hi = bands.reduce((m, x) => (x.c > m.c ? x : m))
+  const lo = bands.reduce((m, x) => (x.C < m.C ? x : m))
+  const hi = bands.reduce((m, x) => (x.C > m.C ? x : m))
+  const tight = bands.reduce((m, x) => (x.headroom > m.headroom ? x : m))
+  const loose = bands.reduce((m, x) => (x.headroom < m.headroom ? x : m))
   console.log(
-    `    彩度带：${lo.c.toFixed(3)}（${lo.hue}）– ${hi.c.toFixed(3)}（${hi.hue}）＝ ${(hi.c / lo.c).toFixed(2)}×` +
-      ` —— 暗色照抄；要「八色同等在场」改的是亮色源色（两套一起动），不是暗色`,
+    `    彩度带：${lo.C.toFixed(3)}（${lo.hue}）– ${hi.C.toFixed(3)}（${hi.hue}）＝ ${(hi.C / lo.C).toFixed(2)}×；` +
+      `离色域墙最近 ${tight.hue} ${tight.headroom.toFixed(2)}、余量最大 ${loose.hue} ${loose.headroom.toFixed(2)}`,
+  )
+  console.log(
+    '      —— 绝对彩度的差来自「同一明度下各色相的色域体积」，不是有人漏调：拉齐对贴墙的色不可行、对留余量的是降饱和。',
   )
 }
 if (paletteFails.length > 0) {
