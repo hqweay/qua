@@ -334,7 +334,7 @@ export function isSearchPlan(value: unknown): value is string[][] {
   if (!Array.isArray(value) || value.length === 0 || value.length > 8) return false
   let count = 0
   for (const group of value) {
-    if (!Array.isArray(group) || group.length === 0 || group.length > 8) return false
+    if (!Array.isArray(group) || group.length === 0 || group.length > 32) return false
     for (const term of group) {
       if (typeof term !== 'string' || term.trim() === '' || term.length > 4096) return false
       count += 1

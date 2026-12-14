@@ -41,7 +41,9 @@ test('跨来源全矩阵：任意两个来源各含一个词都能命中同一�
   const H = 'a'.repeat(64)
   const defA = mkPropDef('字段一', 'text')
   const defB = mkPropDef('字段二', 'text')
+  const defC = mkPropDef('字段三', 'text')
   const tag = mkTagBlock('标签丙')
+  const tag2 = mkTagBlock('标签癸')
   const target = mkBlock('', { props: { _aliases: ['链接丁'] } })
   const main = mkBlock(
     [
@@ -51,16 +53,17 @@ test('跨来源全矩阵：任意两个来源各含一个词都能命中同一�
     ],
     {
       props: {
-        _aliases: ['别名庚'],
-        _tags: [tag.id],
+        _aliases: ['别名庚', '别名壬'],
+        _tags: [tag.id, tag2.id],
         [defA.id]: '属性乙',
         [defB.id]: '属性丁',
+        [defC.id]: '属性壬',
       },
     },
   )
   const other = mkBlock('正文甲')
   const ws: StoredWorkspace = {
-    blocks: [defA, defB, tag, target, main, other],
+    blocks: [defA, defB, defC, tag, tag2, target, main, other],
     activeId: '',
     savedAt: 1,
   }
@@ -99,6 +102,15 @@ test('跨来源全矩阵：任意两个来源各含一个词都能命中同一�
   }
   cases.push({ query: '属性乙 属性丁', sources: ['prop'] })
   cases.push({ query: '正文甲 属性乙 标签丙', sources: ['content', 'prop', 'tag'] })
+  // 8 个来源各一个词，再叠上同来源的第二个标签/属性词：验证「多个组合」不是只到 3 个
+  cases.push({
+    query: '正文甲 属性乙 标签丙 别名庚 链接丁 锚点戊 文件己 图内辛',
+    sources: ['content', 'prop', 'tag', 'alias', 'link', 'anchor', 'asset', 'ocr'],
+  })
+  cases.push({
+    query: '正文甲 属性乙 属性丁 属性壬 标签丙 标签癸 别名庚 别名壬 链接丁 锚点戊 文件己 图内辛',
+    sources: ['content', 'prop', 'tag', 'alias', 'link', 'anchor', 'asset', 'ocr'],
+  })
 
   for (const { query, sources } of cases) {
     const plan = compilePlan(query)

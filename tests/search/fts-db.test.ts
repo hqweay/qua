@@ -18,7 +18,7 @@ import { mkBlock } from '../../src/core/model/model.ts'
 import { mkPropDef } from '../../src/core/props/props.ts'
 import { mkTagBlock } from '../../src/core/identity/tags.ts'
 import type { StoredWorkspace } from '../../src/core/storage/db-rows.ts'
-import { applyRowWrites, openLibraryDb, searchFts, searchFtsPlan } from '../../electron/library/sqlite.ts'
+import { applyRowWrites, isSearchPlan, openLibraryDb, searchFts, searchFtsPlan } from '../../electron/library/sqlite.ts'
 import { buildAllFtsWrites, ftsSourceTexts } from '../../src/core/search/rows.ts'
 import { ftsRowKey } from '../../src/core/search/sources.ts'
 import { compileMatch, compilePlan } from '../../src/core/search/query.ts'
@@ -120,7 +120,7 @@ test('端到端：拼音全拼/首字母/去空格/整段命中；词中前缀�
     assert.ok(match, `查询 ${text} 应当编译出表达式`)
     return searchFts(database, match!, 20).map((h) => h.blockId)
   }
-  for (const s of ['riben', 'rb', 'r b', 'ribenlvxing', 'riben lvxing', 'rblx', 'ｒｉｂｅｎ']) {
+  for (const s of ['riben', 'rb', 'r b', 'ri ben lv xing', 'ribenlvxing', 'riben lvxing', 'rblx', 'ｒｉｂｅｎ']) {
     assert.ok(q(s).includes(a.id), `${s} 应命中「日本旅行」`)
   }
   for (const s of ['renkou', 'renkoumidu', 'renkou midu', 'rkmd']) {
@@ -161,7 +161,7 @@ test('跨来源 AND：正文与属性/标签各含一个词，同一块也要命
   assert.equal(hits.find((h) => h.blockId === propBlock.id)?.source, undefined, '跨来源不归因到单一行')
 
   // 混合查询也能跨来源：拼音/首字母命中正文行，字面命中属性行
-  for (const q of ['riben 游玩', 'rb 游玩']) {
+  for (const q of ['riben 游玩', 'rb 游玩', 'ri ben 游玩']) {
     const mixed = searchFtsPlan(database, compilePlan(q)!.groups, 20)
     assert.ok(
       mixed.some((h) => h.blockId === pinyinBlock.id),
@@ -173,4 +173,12 @@ test('跨来源 AND：正文与属性/标签各含一个词，同一块也要命
   assert.equal(single.length, 3, '单词查询仍是三块都命中')
   assert.ok(single.every((h) => h.source !== undefined), '单词查询保留来源')
   database.close()
+})
+
+test('计划上限：32 条词级表达式是硬边界，超过即拒绝（不静默截断）', () => {
+  const group = (n: number): string[] => Array.from({ length: n }, (_, i) => `term${i}`)
+  assert.equal(isSearchPlan([group(32)]), true)
+  assert.equal(isSearchPlan([group(33)]), false)
+  assert.equal(isSearchPlan([group(8), group(8), group(8), group(8), group(1)]), false, '总量超 32')
+  assert.equal(isSearchPlan([]), false)
 })
