@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   colorOf,
+  dyeColorOf,
   dyeSourceOf,
   dyeSourceOfByFind,
   faceOf,
@@ -194,7 +195,7 @@ test('inheritedDyeColorOf：最近的 cascade 祖先供色，中间层没开 cas
   const gp = block({ _tags: [gpTag.id] })
   const mid = block({ _tags: [midTag.id] })
   const near = block({ _tags: [nearTag.id] })
-  // 父块首个供色标签没开级联、第二个开了：级联不被第一个挡住
+  // 父块首个供色标签没开级联、第二个开了：级联不被第一个单独生效（见下面 dyeColorOf）
   const shadow = block({ _tags: [midTag.id, nearTag.id] })
   const all = new Map<string, Block>([
     ...tagsById([gpTag, midTag, nearTag]),
@@ -214,6 +215,40 @@ test('inheritedDyeColorOf：最近的 cascade 祖先供色，中间层没开 cas
   assert.equal(inheritedDyeColorOf([mid.id], find), undefined)
   assert.equal(inheritedDyeColorOf([], find), undefined)
   assert.equal(inheritedDyeColorOf([gp.id]), undefined)
+})
+
+test('dyeColorOf：级联祖先压过自己的供色标签；没级联时自己那枚生效；全无则不染', () => {
+  const dyeTag = (name: string, color: string, cascade = false) => {
+    const t = mkTagBlock(name)
+    t.props = { ...(t.props ?? {}), _color: color, _dyeText: true, ...(cascade ? { _dyeChildren: true } : {}) }
+    return t
+  }
+  const casc = dyeTag('级联', 'green', true)
+  const plain = dyeTag('自染', 'blue')
+  const offTag = mkTagBlock('没开')
+  offTag.props = { ...(offTag.props ?? {}), _color: 'orange' }
+  const cascParent = block({ _tags: [casc.id] })
+  const plainParent = block({ _tags: [plain.id] })
+  const self = block({ _tags: [plain.id] })
+  const noTag = block({})
+  const all = new Map<string, Block>([
+    ...tagsById([casc, plain, offTag]),
+    [cascParent.id, cascParent],
+    [plainParent.id, plainParent],
+    [self.id, self],
+    [noTag.id, noTag],
+  ])
+  const find = (id: string) => all.get(id)
+  // 级联祖先在先：自己挂了蓝标签，仍染祖先的绿（整棵子树同色）
+  assert.equal(dyeColorOf(self, [cascParent.id], find), 'green')
+  // 祖先只开了染色没开级联：级联位停在祖先（不继承祖先色），回落自己那枚蓝
+  assert.equal(dyeColorOf(self, [plainParent.id], find), 'blue')
+  // 自己没有任何供色：级联祖先的色生效；祖先没开级联则不染
+  assert.equal(dyeColorOf(noTag, [cascParent.id], find), 'green')
+  assert.equal(dyeColorOf(noTag, [plainParent.id], find), undefined)
+  // 无祖先链：只有自己的份
+  assert.equal(dyeColorOf(self, [], find), 'blue')
+  assert.equal(dyeColorOf(noTag, [], find), undefined)
 })
 
 test('色板是封闭集：8 色，判据与 model.ts 的 isColorValue 同一份', () => {

@@ -21,9 +21,8 @@ import {
   calloutTypeOf,
   calloutTypesOf,
   choiceColorCss,
-  dyeSourceOfByFind,
+  dyeColorOf,
   identityColorCss,
-  inheritedDyeColorOf,
   QUOTE_TYPE,
   DEFAULT_BLOCK_TYPE,
   DIVIDER_TYPE,
@@ -1695,17 +1694,15 @@ export function makeBlockEl(
   const tx = document.createElement('span')
   tx.className = 'tx'
   /**
-   * **正文染色**：供色只认标签配置（`dyeSourceOfByFind`——归属序第一个
-   * 「配色＋开染色」的标签），强度走 `text` 变体（与正文色混，保住小字对比）；
-   * 祖先链里最近开了子块染色的先供色（`inheritedDyeColorOf`）并压过自己的
-   * 供色标签——级联开时整棵子树同色；没传 ancestors 的表面不继承。
+   * **正文染色**：取色只有 `dyeColorOf` 一份判据（级联祖先优先、自己的供色标签在后），
+   * 强度走 `text` 变体（与正文色混，保住小字对比）；没传 ancestors 的表面不继承。
    * 只写局部变量、不写 `color`：`color` 由 `.blk .tx` 一处规则读它，
    * 定义名／分割线那些「休息色」靠自己更高特异性的规则仍压得住；
    * 显式格式（ink mark）与行内原子各有自己的色，也不受继承牵连。
    * 没有可染的色就不写变量——回落与未染色前逐字节一致。
    */
   // 级联祖先优先于自己的供色标签：开了子块染色，整棵子树一个色，不混第二个标签色
-  const tintColor = inheritedDyeColorOf(opts.ancestors ?? [], opts.find) ?? dyeSourceOfByFind(b, opts.find)?.color
+  const tintColor = dyeColorOf(b, opts.ancestors ?? [], opts.find)
   if (tintColor !== undefined) tx.style.setProperty('--blk-tint', identityColorCss(tintColor, 'text'))
   /**
    * **「这一块是文档」角标**：只在主编辑面的父级大纲里画。

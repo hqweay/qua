@@ -225,9 +225,8 @@ export function dyeSourceOfByFind(b: Block, find?: FindBlock): DyeSource | undef
  * 只认那一位祖先的第一个供色标签：它开了子块染色，子孙继承它的色；
  * 没开，就到此为止（不再往上找、也不看它第二个标签的级联）——子树不会
  * 出现「父行用第一个标签色、子行用第二个标签色」。
- * 与自己那枚供色标签的优先级由渲染层定（级联祖先在先、自己的在后）：
- * 有级联祖先时整棵子树同色；第一位有供色标签的祖先没开级联时到此为止，
- * 子孙回落自己那枚供色标签（渲染层读不到色才看自己的）。
+ * 与自己那枚供色标签的优先级在 `dyeColorOf` 收口：级联祖先在先、自己的在后；
+ * 第一位有供色标签的祖先没开级联时到此为止，子孙回落自己那枚供色标签。
  */
 export function inheritedDyeColorOf(ancestorIds: readonly string[], find?: FindBlock): string | undefined {
   if (!find) return undefined
@@ -239,6 +238,17 @@ export function inheritedDyeColorOf(ancestorIds: readonly string[], find?: FindB
     return src.cascade ? src.color : undefined
   }
   return undefined
+}
+
+/**
+ * **一块正文的染色色（唯一判据）**：级联祖先在先、自己的供色标签在后。
+ *
+ * 祖先链上第一个有供色标签的块开了子块染色 ⇒ 整棵子树同它的色（压过自己那枚）；
+ * 它没开级联 ⇒ 子孙不继承、回落自己那枚供色标签（还没有 ⇒ 不染）。
+ * 渲染层只调用这一份，不在 DOM 层再拼优先级。
+ */
+export function dyeColorOf(b: Block, ancestorIds: readonly string[], find?: FindBlock): string | undefined {
+  return inheritedDyeColorOf(ancestorIds, find) ?? dyeSourceOfByFind(b, find)?.color
 }
 
 /** 身份 token 的名字前缀（`tokens.css` 的 `--ui-identity-<key>[-soft]`；封闭集测试钉两表一一对应） */
