@@ -142,12 +142,13 @@ test('跨来源 AND：正文与属性/标签各含一个词，同一块也要命
   const propBlock = mkBlock('今天天气很好的', { props: { [def.id]: '游玩' } })
   const tagBlock = mkBlock('今天天气很好的', { props: { _tags: [tag.id] } })
   const weatherOnly = mkBlock('今天天气很好的')
+  const pinyinBlock = mkBlock('日本旅行', { props: { [def.id]: '游玩' } })
   const ws: StoredWorkspace = {
-    blocks: [def, tag, propBlock, tagBlock, weatherOnly],
+    blocks: [def, tag, propBlock, tagBlock, weatherOnly, pinyinBlock],
     activeId: '',
     savedAt: 1,
   }
-  const ids = new Set([propBlock.id, tagBlock.id, weatherOnly.id])
+  const ids = new Set([propBlock.id, tagBlock.id, weatherOnly.id, pinyinBlock.id])
   const texts = ftsSourceTexts(ws, ids)
   const tokens = new Map<string, TokenizedText>(texts.map((x) => [x.key, tokenize(x.text)]))
   applyRowWrites(database, buildAllFtsWrites(ws, tokens).writes)
@@ -158,6 +159,15 @@ test('跨来源 AND：正文与属性/标签各含一个词，同一块也要命
   assert.ok(hits.some((h) => h.blockId === tagBlock.id), '正文 天气 ＋ 标签 游玩：同一块要命中')
   assert.ok(!hits.some((h) => h.blockId === weatherOnly.id), '只有 天气 没有 游玩：不许命中')
   assert.equal(hits.find((h) => h.blockId === propBlock.id)?.source, undefined, '跨来源不归因到单一行')
+
+  // 混合查询也能跨来源：拼音/首字母命中正文行，字面命中属性行
+  for (const q of ['riben 游玩', 'rb 游玩']) {
+    const mixed = searchFtsPlan(database, compilePlan(q)!.groups, 20)
+    assert.ok(
+      mixed.some((h) => h.blockId === pinyinBlock.id),
+      `${q}：正文走拼音、属性走字面，块级 AND 应命中`,
+    )
+  }
 
   const single = searchFtsPlan(database, compilePlan('天气')!.groups, 20)
   assert.equal(single.length, 3, '单词查询仍是三块都命中')
