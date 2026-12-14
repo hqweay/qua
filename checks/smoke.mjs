@@ -17786,6 +17786,8 @@ await check('T144 锚文本：右键顶层改名设一次 ⇒ 行内显示它；
   await page.waitForTimeout(220)
   const input = page.locator('.popover [data-anchor-input]')
   assert((await input.count()) === 1, `改名浮层应有且只有一个锚文本输入框：${await page.locator('.popover').innerText()}`)
+  const renameWidth = await page.locator('.popover.rename-popover').evaluate((el) => el.getBoundingClientRect().width)
+  assert(renameWidth <= 321, `改名浮层应走 standard 档宽（320）：${renameWidth}`)
   const focused = await page.evaluate(() => {
     const el = document.activeElement
     return el instanceof HTMLInputElement && el.dataset.anchorInput !== undefined &&

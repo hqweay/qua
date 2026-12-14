@@ -876,6 +876,8 @@ export function showAtomPopover(
 ): void {
   let focusEl: HTMLElement | null = null
   deps.openPopover((host) => {
+    // 改名只问一个值 ⇒ 走菜单 standard 档宽（320），不用详情浮层的宽面
+    if (opts?.focus === 'anchor') host.classList.add('rename-popover')
     if (a.t === 'ref') {
       const target = a.to ? deps.findBlock(a.to) : undefined
       // 显示名与状态**现算**（`core/ref.ts`）：run 上的名字快照只是 fallback，
