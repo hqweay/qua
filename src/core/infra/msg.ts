@@ -1820,7 +1820,7 @@ export const MSG = {
   'menu.label.childProps': '子块显示与引用继承…',
   'menu.label.childPropsTag': '子块显示与引用继承（对所有打了此标签的块生效）…',
   'ui.refExpand.inherit': '引用者继承显示',
-  'ui.refExpand.hintInherit': '引用本块的块继承子块属性与正文染色',
+  'ui.refExpand.hintInherit': '引用本块的传递型引用：其子块继承属性显示与正文染色',
   'ui.refExpand.followRow': '沿传递型引用展开',
   'ui.refExpand.state.followSource': '跟随：{on}',
   'ui.refExpand.state.followCurrent': '当前：{on}',

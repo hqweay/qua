@@ -466,7 +466,7 @@ export const EN3 = {
   'menu.label.childProps': 'Child display & reference inheritance...',
   'menu.label.childPropsTag': 'Child display & reference inheritance (applies to all blocks with this tag)...',
   'ui.refExpand.inherit': 'Blocks referencing this inherit display',
-  'ui.refExpand.hintInherit': 'Blocks referencing this inherit child properties and text dye',
+  'ui.refExpand.hintInherit': 'Transitive references to this block: their child blocks inherit property display and text dye',
   'ui.refExpand.followRow': 'Expand along transitive references',
   'ui.refExpand.state.followSource': 'Follow: {on}',
   'ui.refExpand.state.followCurrent': 'Current: {on}',

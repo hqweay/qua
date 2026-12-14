@@ -42138,7 +42138,7 @@ await check('T341 引用继承的源级默认：目标页关 ⇒ 所有引用停
   })
   assert(
     srcState.label === '引用者继承显示' &&
-      srcState.tip === '引用本块的块继承子块属性与正文染色' &&
+      srcState.tip === '引用本块的传递型引用：其子块继承属性显示与正文染色' &&
       srcState.buttons.join('|') === '开|关' &&
       srcState.active === '开',
     `源块行应显示「引用者继承显示」与明确 hint、开/关且当前为开：${JSON.stringify(srcState)}`,
