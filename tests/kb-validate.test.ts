@@ -21,7 +21,7 @@ import { validate } from '../src/core/kb/validate.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { mkJournalBlock } from '../src/core/identity/journal.ts'
-import { DIVIDER_TYPE, setBlockType } from '../src/core/model/types.ts'
+import { QUOTE_TYPE, setBlockType } from '../src/core/model/types.ts'
 import { mkQueryBlock } from '../src/core/query/query-view.ts'
 import type { Op } from '../src/core/kb/types.ts'
 
@@ -138,13 +138,13 @@ test('正文闸：字段定义的名字只能经创建/改名路径来', () => {
   )
 })
 
-test('正文闸：`text: readonly` 类型（分割线）没有正文可写', () => {
+test('正文闸：`text: readonly` 类型（引述抬头）没有正文可写', () => {
   const { kb, store, ids } = fixture()
-  kb.tx((tx) => tx.patch(ids[2]!, (b) => void setBlockType(b, DIVIDER_TYPE)))
+  kb.tx((tx) => tx.patch(ids[2]!, (b) => void setBlockType(b, QUOTE_TYPE)))
   failsWithoutChange(
     kb,
     store,
-    () => kb.tx((tx) => tx.patch(ids[2]!, (b) => writeBlockContent(b, textRuns('分割线上写字')))),
+    () => kb.tx((tx) => tx.patch(ids[2]!, (b) => writeBlockContent(b, textRuns('引述抬头写字')))),
     /content is protected/,
   )
 })

@@ -7256,11 +7256,6 @@ await check('T257 块选区批量操作：Tab 整段缩进 / Shift+Tab 反缩进
     return { anchor, a, b, c, rootId }
   })
   assert(ids.a && ids.b && ids.c, `前置：三个块都要建出来：${JSON.stringify(ids)}`)
-  const rect = async (id) =>
-    page.evaluate((id) => {
-      const r = document.querySelector(`.blk[data-block-id="${id}"] .tx`).getBoundingClientRect()
-      return { x: r.left + 2, y: r.top + r.height / 2 }
-    }, id)
   // 块选区从正文外的空带起拖（正文起拖是文字选区）
   const gutter = async (id) =>
     page.evaluate((id) => {
