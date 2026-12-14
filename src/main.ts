@@ -196,7 +196,7 @@ import { Workset, worksetClosureIds } from './core/storage/workset.ts'
 import { rowsToWorkspace, type RawLibraryRows } from './core/storage/db-rows.ts'
 import { indexReadsOf, indexWritesOf, type IndexReads } from './core/storage/index-rows.ts'
 import { AliasClaimError } from './core/kb/unsupported.ts'
-import { deferAliasGate } from './core/kb/alias-gate.ts'
+import { deferAliasGate, deferUnloadedAlias } from './core/kb/alias-gate.ts'
 import type { RelationEdge, RelationKind } from './core/relations/relations.ts'
 import { loadWorksetBoot, type WorksetBootResult } from './app/boot/workset-boot.ts'
 import { finishDocWindows, pendingOf, readFirstWindows, withAncestors } from './app/boot/doc-windows.ts'
@@ -1553,6 +1553,8 @@ const faceEditorSlot = (): {
 const openOrCreatePage = (name: string, mode?: PageMode): void => {
   // 归属还没问过库 ⇒ 问一次再重放（闸的语义见 `core/kb/alias-gate.ts`）
   if (deferAliasGate(kb, name, () => openOrCreatePage(name, mode))) return
+  // 名字归一个未装载的块 ⇒ 先装它再重放（装进来后 ensure 复用它、照常打开）
+  if (deferUnloadedAlias(kb, name, () => openOrCreatePage(name, mode))) return
   /** 名字先在库里有过 ⇒ 复用现状，不把「新建文档」的意图偷偷写进它的 `_docMode` */
   const existed = kb.resolveAlias(name) !== undefined
   let id = ''

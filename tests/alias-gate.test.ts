@@ -21,7 +21,7 @@ import { mkBlock } from '../src/core/model/model.ts'
 import { BlockStore } from '../src/core/model/store.ts'
 import { ensureTagInTx } from '../src/core/kb/ensure-tag.ts'
 import { ensurePageInTx } from '../src/core/identity/pages.ts'
-import { deferAliasGate } from '../src/core/kb/alias-gate.ts'
+import { deferAliasGate, deferUnloadedAlias } from '../src/core/kb/alias-gate.ts'
 import { AliasUncheckedError, UnloadedAliasError } from '../src/core/kb/unsupported.ts'
 import type { Block } from '../src/core/model/model.ts'
 import type { Tx } from '../src/core/kb/types.ts'
@@ -160,6 +160,50 @@ test('④ 闸：未核定 ⇒ 先问再重放；问不到 ⇒ 不重放（别在
   await new Promise((r) => setTimeout(r, 0))
   assert.equal(replays, 1, '问不到 ⇒ 不重放')
   assert.deepEqual(store.aliasState('又问一次'), { kind: 'unchecked' })
+})
+
+test('⑤ 装载闸：归属已核定但未装载 ⇒ 装它再重放；已装载／查无此名 ⇒ 放行；装不进 ⇒ 不重放', async () => {
+  const { store, local } = worksetStore()
+  const remote = mkBlock('远端块')
+  remote.id = 'remote-block'
+  remote.props = { _aliases: ['远端名'] }
+  store.setAliasResolver(async () => new Map([['远端名', 'remote-block']]))
+  await store.prepareAlias(['远端名'])
+  assert.deepEqual(store.aliasState('远端名'), { kind: 'owned', id: 'remote-block', loaded: false })
+
+  // 装载口把块装进来再回调——重放时应已装载
+  const loaded: string[][] = []
+  store.setDocLoader((ids, then) => {
+    loaded.push([...ids])
+    store.setWorkset([local, remote], new Set([local.id, remote.id]))
+    then()
+  })
+  let replays = 0
+  assert.equal(deferUnloadedAlias(store, '远端名', () => void (replays += 1)), true, '接住了这次动作')
+  assert.deepEqual(loaded, [['remote-block']], '按归属 id 装那一块')
+  assert.equal(replays, 1, '装完重放一次')
+  assert.equal(deferUnloadedAlias(store, '远端名', () => void (replays += 1)), false, '已装载 ⇒ 放行')
+  assert.equal(replays, 1)
+
+  // 查无此名（absent）⇒ 放行，不装
+  await store.prepareAlias(['真没有'])
+  assert.equal(deferUnloadedAlias(store, '真没有', () => void (replays += 1)), false)
+  assert.equal(replays, 1)
+
+  // 装载口回调了却没装进来 ⇒ 不重放（别在原地打转）
+  const stuck = worksetStore()
+  stuck.store.setAliasResolver(async () => new Map([['卡名', 'stuck-id']]))
+  await stuck.store.prepareAlias(['卡名'])
+  stuck.store.setDocLoader((_ids, then) => then())
+  assert.equal(deferUnloadedAlias(stuck.store, '卡名', () => void (replays += 1)), true, '接住了（装载在途）')
+  assert.equal(replays, 1, '没装进去 ⇒ 不重放')
+
+  // 没有装载口的世界 ⇒ 放行（调用方走既有拒写路径，不假装装过）
+  const bare = {
+    aliasState: (n: string) => stuck.store.aliasState(n),
+  }
+  assert.equal(deferUnloadedAlias(bare, '卡名', () => void (replays += 1)), false)
+  assert.equal(replays, 1)
 })
 
 test('② 外部写入让名字事实过期：远端删／清块与改名都退回 unchecked', async () => {

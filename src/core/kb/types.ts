@@ -317,6 +317,12 @@ export interface KbClient {
    * 就永远只会见到两种答案（`owned`／`absent`），见到 `unchecked` 就拒建。
    */
   prepareAlias(names: readonly string[]): Promise<void>
+  /**
+   * **按 id 把块装进工作集**（子树＋祖先链），装完回调。
+   * 「这个名字归一个未装载的块」时，先装它再重放动作——与 `prepareAlias` 同级的一半：
+   * 前者核定归属，后者把块装进来；整库模式恒同步回调（块本来就在内存里）。
+   */
+  ensureLoaded(ids: readonly string[], then: () => void): void
   allPaths(): readonly PathEntry[]
 
   fieldsOf(id: string): readonly FieldRow[]

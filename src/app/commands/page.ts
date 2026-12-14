@@ -33,7 +33,7 @@ import {
   type Block,
 } from '../../core/index.ts'
 import { ensureTagInTx } from '../../core/kb/ensure-tag.ts'
-import { deferAliasGate } from '../../core/kb/alias-gate.ts'
+import { deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App, RefPickerTarget } from '../../core/infra/ports.ts'
@@ -125,12 +125,15 @@ export function pageCommands(d: PageDeps): Pick<
   }
 
   /** 打标签的实现（命令面那一份；公开形状与判据见下面 `insertTag` 的文档） */
-  const insertTagIn = (tag: string): void => {
-    const hostId = d.caretBlockId()
+  const insertTagIn = (tag: string, presetHostId?: string | null): void => {
+    // 宿主在入口取一次：两道异步闸回来时光标可能已挪走，重放必须仍打在原来那块上
+    const hostId = presetHostId ?? d.caretBlockId()
     const host = hostId ? d.kb.get(hostId) : undefined
     if (!host) return
     // 归属还没问过库 ⇒ 问一次再重放（闸的语义见 `core/kb/alias-gate.ts`）
-    if (deferAliasGate(d.kb, tag, () => insertTagIn(tag))) return
+    if (deferAliasGate(d.kb, tag, () => insertTagIn(tag, hostId))) return
+    // 名字归一个未装载的块 ⇒ 先装它再重放（补标签露面要见着那块本身）
+    if (deferUnloadedAlias(d.kb, tag, () => insertTagIn(tag, hostId))) return
     // 这名字此刻有没有主：决定 toast 是「新建」还是「复用」（判据与 ensureTag 同一份）
     const wasTag = d.kb.findTag(tag) !== undefined
     const wasAddress = wasTag || d.kb.aliasState(tag).kind === 'owned'
@@ -256,6 +259,8 @@ export function pageCommands(d: PageDeps): Pick<
       const trimmed = name.trim()
       if (trimmed === '') return
       if (deferAliasGate(d.kb, trimmed, () => cmds.createTag(trimmed))) return
+      // 名字归一个未装载的块 ⇒ 先装它再重放（给它补标签露面要见着那块本身）
+      if (deferUnloadedAlias(d.kb, trimmed, () => cmds.createTag(trimmed))) return
       const wasTag = d.kb.findTag(trimmed) !== undefined
       const wasAddress = wasTag || d.kb.aliasState(trimmed).kind === 'owned'
       try {

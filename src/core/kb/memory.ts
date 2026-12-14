@@ -222,6 +222,11 @@ export class MemoryKb implements KbClient {
     return this.store.prepareAlias(names)
   }
 
+  /** 按 id 把块装进工作集（装载口归宿主，这里只转发；整库模式同步回调） */
+  ensureLoaded(ids: readonly string[], then: () => void): void {
+    this.store.ensureLoaded(ids, then)
+  }
+
   allPaths(): readonly PathEntry[] {
     // 只收真的能用 `[[名字]]` 指到的（先序第一个认领者）；**走索引**，不逐块 `findByAlias`
     // （后者是 O(整库)，10,000 块时会退化成 O(n²)：实测 12.4s）

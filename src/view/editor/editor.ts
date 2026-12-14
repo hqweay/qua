@@ -143,7 +143,7 @@ import { mergeCapture, type UndoCapture } from '../../core/kb/scoped.ts'
 import type { AssetView } from '../../core/infra/assets.ts'
 // 标签块的「找到或创建」有两种落地（直写 / 事务），判据只有一份
 import { ensureTagInTx, tagLookupOf } from '../../core/kb/ensure-tag.ts'
-import { deferAliasGate } from '../../core/kb/alias-gate.ts'
+import { deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
 // 用户可见文案一律走 t
 import { t } from '../../core/infra/msg.ts'
@@ -3127,6 +3127,8 @@ export class BlockEditor {
     if (!b) return false
     // 归属还没核定 ⇒ 先问一次库再重放（闸的语义见 `core/kb/alias-gate.ts`）
     if (deferAliasGate(this.store, name, () => this.addTag(blockId, name))) return true
+    // 名字归一个未装载的块 ⇒ 先装它再重放（补标签露面要见着那块本身）
+    if (deferUnloadedAlias(this.store, name, () => this.addTag(blockId, name))) return true
     // 快照取在**建标签**之前：撤销这次挂标签时，顺手建出的标签块也该一起回滚
     this.beginUndoEntry()
     // 建标签块（可能）＋写归属是同一笔：拆开就会留下「只有标签、没有归属」的半批。
@@ -4107,6 +4109,8 @@ export class BlockEditor {
     const label = (run.anchor ?? run.label ?? '').trim()
     // 归属还没核定 ⇒ 先问一次库再重放（要按名字新建那条路用得上；目标在回收站那条不需要）
     if (deferAliasGate(this.store, label, () => this.repairRef(runId))) return 'none'
+    // 名字归一个未装载的块 ⇒ 先装它再重放（ensure 那条路要补露面、见着目标本身）
+    if (deferUnloadedAlias(this.store, label, () => void this.repairRef(runId))) return 'none'
     this.beginUndoEntry()
     let mode: 'restored' | 'repointed' | 'none' = 'none'
     const ok = this.write((tx) => {

@@ -22,7 +22,7 @@ import {
 } from '../../core/index.ts'
 import { fromProjection, plainText, projectOff, spliceRuns, type RefRun } from '../../core/model/runs.ts'
 import { ensureTagInTx, tagLookupOf } from '../../core/kb/ensure-tag.ts'
-import { deferAliasGate } from '../../core/kb/alias-gate.ts'
+import { deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
 import type { Tx } from '../../core/kb/types.ts'
 import type { AcceptPick, BlockEditor } from './editor.ts'
@@ -106,13 +106,7 @@ export class TriggerOps {
     if (named !== null) {
       // 归属还没问过库 ⇒ 问一次再重放（闸的语义见 `core/kb/alias-gate.ts`）
       if (deferAliasGate(this.ed.store, named, () => this.acceptTrigger(opts))) return true
-      const state = this.ed.store.aliasState(named)
-      if (state.kind === 'owned' && !state.loaded) {
-        this.ed.store.ensureLoaded([state.id], () => {
-          this.acceptTrigger(opts)
-        })
-        return true
-      }
+      if (deferUnloadedAlias(this.ed.store, named, () => this.acceptTrigger(opts))) return true
     }
     this.ed.beginUndoEntry()
     /** 这次是否往树上插了新块（记录）——真插了就整片重画（索引／块数要跟上） */

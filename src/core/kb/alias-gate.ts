@@ -34,3 +34,33 @@ export function deferAliasGate(world: AliasGateWorld, name: string, replay: () =
   })
   return true
 }
+
+/** 带装载口的世界：`BlockStore` 与 `KbClient` 都天然满足（同一台 store 的两张脸） */
+export interface AliasLoadWorld extends AliasGateWorld {
+  ensureLoaded?(ids: readonly string[], then: () => void): void
+}
+
+/**
+ * **「先装再重放」的闸**：归属已核定、但块还没进工作集 ⇒ 先把它装进来，回头重放这次动作。
+ *
+ * 与 `deferAliasGate` 是同一件事的下半截：前者问「名字归谁」，这一闸装「归谁的那块」。
+ * 装载后重放走的是同一条入口、见的是同一份已装载语义（补露面、成环检查、打开文档都按
+ * 已装载那条路走）——调用方不必为未装载再发明一套 id-only 的偏离路径；只有「写入只认 id、
+ * 且已装载路径本来就不碰目标」的动作（如选区转引用）才适合绕过这一闸直接落 id。
+ *
+ * 装完仍没装进来（装载口缺席／读失败）⇒ 不重放：动作这次不做，别在原地打转。
+ * 每次打开过程里每个名字只走这一趟（装进来之后它就是已装载块，闸自动放行）。
+ */
+export function deferUnloadedAlias(world: AliasLoadWorld, name: string, replay: () => void): boolean {
+  if (name.trim() === '') return false
+  const state = world.aliasState(name)
+  if (state.kind !== 'owned' || state.loaded) return false
+  if (!world.ensureLoaded) return false
+  // 方法调用保留接收者：两边的实现都靠 `this`（store 的事实表）
+  world.ensureLoaded([state.id], () => {
+    const now = world.aliasState(name)
+    if (now.kind === 'owned' && !now.loaded) return
+    replay()
+  })
+  return true
+}
