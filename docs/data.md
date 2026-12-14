@@ -1,0 +1,22 @@
+# Data and backup
+
+## Where your data lives
+
+- **Desktop**: each library is a directory named after the library under "Documents/Qua/repos/"; content lives in `qua.db` (SQLite), and images and books are stored by content hash under `assets/`. Every edit writes only what changed. `Qua/app.json` records the library list. The left dock's "Library" card switches libraries; each row's `⋯` can rename it, open its folder, or remove it from the list (the folder stays on disk); the footer creates a library or adds an existing one.
+- **Browser**: text and structure live in localStorage, inline images in IndexedDB; back up before switching devices or clearing browser data.
+- **Local media**: only the authorized root and relative path are stored; bytes stay where they are—don't forget those folders when backing up.
+- **Deletion**: soft deletes; the trash restores with one click, and only emptying the trash is final.
+- **AI keys**: stored only in the system keychain (encrypted with `safeStorage`); they never enter the library or sync, and are never shown back.
+- **Derived data**: OCR text, reading progress, the full-text index, and rollup/formula results can all be rebuilt; none is a second copy of your content.
+
+## Upgrades and migration
+
+- Desktop upgrades migrate the data format automatically: first a full-library snapshot is written to `backups/` with `VACUUM INTO`; if that backup fails the upgrade aborts.
+- For extra safety, copy the whole library directory ("Documents/Qua") before upgrading; copying the folder is always a complete local backup.
+- An incompatible browser localStorage payload is explicitly discarded and re-seeded.
+
+## Sync
+
+- The desktop app can sync a library to your own S3-compatible bucket with end-to-end encryption, per-cell conflict resolution, snapshots, restore copies, and asset sync.
+- Bring your own bucket and keys; model configuration, AI keys, and device preferences never sync.
+- First-generation sync is still beta and awaits validation against a real bucket; automatic sync, key rotation, and asset GC are not built yet.

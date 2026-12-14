@@ -1,0 +1,42 @@
+# Keyboard shortcuts
+
+Every binding can be changed in Settings → Shortcuts, where the table is searchable by command or action name; `⌘⇧/` opens the full shortcut list.
+
+## Common shortcuts
+
+| Key | What it does |
+|---|---|
+| `Enter` / `⇧Enter` | create a sibling / a child |
+| `Tab` / `⇧Tab` | indent / outdent |
+| `⌘⇧N` | new page (asks for a name; an existing page opens instead) |
+| `⌘⏎` | toggle to-do completion |
+| `⌘B` / `⌘I` / `⌘E` / `` ⌘` `` | bold / italic / highlight / inline code |
+| `⌘E` (collapsed caret at a format edge) | leave all inline formatting; per-axis keys then leave one axis |
+| `⌘⇧M` | clear all inline formatting |
+| `⌘⇧K` / `@` / `#` | insert a reference / reference a page or block / insert an inline tag |
+| `/` | insert menu at line start: to-do, callout, code block, math, query, image, table… |
+| `⌘⇧A` / `⌘A` | select all blocks on screen / widen selection by containment |
+| `Esc` | switch reversibly between text selection and block selection; with no selection, caret → block |
+| `⌘⌥V` | force Markdown paste (a normal `⌘V` also builds the tree when plain text demonstrates Markdown grammar; weak signals stay literal) |
+| `⌘P` / `⌘K` | command palette / global search |
+| `⌘T` / `⌘⇧R` | back to today's journal / review the last three days |
+| `⌘⌥1` / `⌘⌥2` | toggle the left / right dock |
+| `⌘⌥⇧1` / `⌘⌥⇧2` | collapse / expand all cards in the left / right dock (same action as the slot-head button) |
+| `⌘⇧O` | toggle document mode for the focused root |
+| `⌘⇧L` / `⌘,` | toggle theme / Settings |
+| `⌘⇧/` | binding table |
+| `⇧⌘B` | open the current book in the right dock (reader) |
+| `⌘[` / `⌘]` | back / forward (tab history) |
+| `F12` / `⌥⌘I` | developer tools (also in packaged builds) |
+| `⌘⇧[` / `⌘⇧]` | previous / next tab |
+
+## Mouse
+
+- The block handle sits to the left of each row and turns into a drag grip on hover; left-click focuses, right-click opens the menu, drag reorders.
+- Drag inside body text to select across blocks; drag from the blank gutter left of the text for block selection.
+- Hover a block reference to preview that block (`Shift` for backlinks); the little backlink badge also previews on hover.
+- Drop slots name their level: a same-level gap shows one "Move here" line, de-indent gaps show two.
+- `Shift+click` opens a window in the side dock, `⌥+click` opens the **referenced block's** property drawer; a reference's own details live in its right-click menu under "View details".
+- **Double-clicking a row's side blank selects that block** (same rule as `Esc`, the row only, not its subtree).
+
+![Slash menu: type / at the start of a line to insert a to-do, callout, code block, query, or image](../shots/overlay-斜杠菜单.png)
