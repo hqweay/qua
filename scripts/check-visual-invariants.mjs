@@ -165,6 +165,15 @@ const resolveExpr = (expr, theme, seen = new Set()) => {
     const lifted = Math.min(Math.max(Number(rel[2]), L * Number(rel[3])), Number(rel[4]))
     return [...oklchToRgb(lifted, C, H), 1]
   }
+  /* `oklch(from <色> l c h / <alpha>)`：**角色 alpha** 的派生写法（同一个颜色，只换不透明度）。
+     色相/彩度/明度原样，所以它不会像掺白那样改色——只把 alpha 换掉。 */
+  const relAlpha = e.match(/^oklch\(\s*from\s+(.+?)\s+l\s+c\s+h\s*\/\s*([\d.]+)(%?)\s*\)$/)
+  if (relAlpha) {
+    const origin = resolveExpr(relAlpha[1], theme, seen)
+    if (!origin) return null
+    const a = Number(relAlpha[2]) / (relAlpha[3] === '%' ? 100 : 1)
+    return [origin[0], origin[1], origin[2], a]
+  }
   if (/^#[0-9a-fA-F]{6}$/.test(e) || /^#[0-9a-fA-F]{8}$/.test(e)) return parseHex(e)
   return null
 }
@@ -361,17 +370,24 @@ console.log(
 )
 
 /* ================================================================
- * 身份色板：**暗色形式是亮色形式的同一条变换**（不是第二套手调值）
+ * 颜料：**暗色形式是亮色形式的同一条变换**（不是第二套手调值）
  *
- * 判据四条，都是可复算的（不是「看起来顺眼」）：
+ * 判据键在**颜料**（`--p-*`）上，不键在某个消费方的键名上——加一个新颜料时它自动被管到。
+ * 四条，都可复算：
  *   ① 明度：L_暗 = clamp(下限, L_亮 × 倍数, 上限)——中段等比提亮，两端接住纯黑与近白；
  *   ② 色相：|ΔH| ≤ 2°（彩度 <0.02 的灰不参与：近无彩色的色相是 powerless，见 tokens.css）；
  *   ③ 分离：暗色最近一对的 ΔE 不小于亮色板自身最紧的那一对——暗色不许比亮色更难分；
- *   ④ 可读：暗色身份色压 surface ≥4.5:1（下限的由来；亮色板压在软底上只按图形档）。
- * 数值现读 tokens.css 的 `--p-*`／`--p-*-dark`；规则常量读 faces.ts（两处必须同一份）。
+ *   ④ 可读：暗色压 surface ≥4.5:1（下限的由来；亮色的 chip 字只按图形档）。
+ * 另有两条结构性判据：
+ *   ⑤ 覆盖：每个颜料都有暗色形式，且**有彩颜料必须从自己的源色派生**（钉「一条规则」这个
+ *      事实，不钉通道表达式的写法；数值由 ①–④ 钉）；
+ *   ⑥ 规则漂移：CSS 里的 clamp 三数 == faces.ts 导出的常量（规则只写一份、出现两处拼写）。
+ * 数值现读 tokens.css；规则常量读 faces.ts。
  * ================================================================ */
 const PALETTE_STRICT = process.argv.includes('--strict-palette')
 const PALETTE_MIN_CONTRAST = TEXT_MIN
+/** 无彩色颜料：色相是 powerless，暗色手调一对，不参与「明度＝clamp 规则」与推导覆盖 */
+const ACHROMATIC_PIGMENTS = new Set(['gray'])
 const paletteFails = []
 const paletteRows = []
 
@@ -385,12 +401,32 @@ const RULE = INK_RULE
   ? { floor: INK_RULE.INK_L_FLOOR, scale: INK_RULE.INK_L_SCALE, ceiling: INK_RULE.INK_L_CEILING }
   : null
 
-/* ① 两处写同一组数值：CSS 里的每条推导 与 faces.ts 的常量 */
-const cssRules = [
-  ...stripComments(readFileSync(join(ROOT, 'tokens.css'), 'utf8')).matchAll(
-    /clamp\(\s*([\d.]+)\s*,\s*calc\(\s*l\s*\*\s*([\d.]+)\s*\)\s*,\s*([\d.]+)\s*\)/g,
-  ),
-].map((m) => [Number(m[1]), Number(m[2]), Number(m[3])])
+const tokensSrc = stripComments(readFileSync(join(ROOT, 'tokens.css'), 'utf8'))
+const basePigments = new Map(
+  [...tokensSrc.matchAll(/^\s*--p-([a-z]+):\s*(#[0-9a-fA-F]{3,8})\s*;/gm)].map((m) => [m[1], m[2]]),
+)
+const darkPigments = new Map(
+  [...tokensSrc.matchAll(/^\s*--p-([a-z]+)-dark:\s*([^;]+);/gm)].map((m) => [m[1], m[2].trim()]),
+)
+
+/* ⑤ 覆盖：暗色形式不许缺、不许悬空、有彩的必须从自己的源色派生 */
+for (const hue of basePigments.keys()) {
+  if (!darkPigments.has(hue)) {
+    paletteFails.push(`颜料 ${hue} 没有 --p-${hue}-dark：暗色下 light-dark() 整条失效，颜色回落成继承色`)
+  }
+}
+for (const [hue, expr] of darkPigments) {
+  if (!basePigments.has(hue)) {
+    paletteFails.push(`--p-${hue}-dark 没有源色 --p-${hue}（悬空的暗色形式）`)
+  } else if (!ACHROMATIC_PIGMENTS.has(hue) && !new RegExp(`^oklch\\(\\s*from\\s+var\\(--p-${hue}\\)`).test(expr)) {
+    paletteFails.push(`颜料 ${hue} 的暗色形式不是从自己的源色派生的：${expr.slice(0, 48)}…（两套手调值必漂）`)
+  }
+}
+
+/* ⑥ 规则漂移：CSS 的每条推导 与 faces.ts 的常量 */
+const cssRules = [...tokensSrc.matchAll(/clamp\(\s*([\d.]+)\s*,\s*calc\(\s*l\s*\*\s*([\d.]+)\s*\)\s*,\s*([\d.]+)\s*\)/g)].map(
+  (m) => [Number(m[1]), Number(m[2]), Number(m[3])],
+)
 if (!RULE) {
   paletteFails.push('规则漂移：读不到 core/identity/faces.ts 的 INK_L_* 常量')
 } else if (cssRules.length === 0) {
@@ -406,54 +442,56 @@ if (!RULE) {
   }
 }
 
-const KEYS = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink']
+/* ①–④ 数值契约（颜料级） */
+const PIGMENTS = [...basePigments.keys()]
 const surfaceOf = { 亮: resolveToken('--ui-surface', '亮'), 暗: resolveToken('--ui-surface', '暗') }
 const resolved = { 亮: {}, 暗: {} }
-for (const k of KEYS) {
-  for (const theme of ['亮', '暗']) {
-    const rgb = resolveToken(`--ui-identity-${k}`, theme)
-    if (rgb) resolved[theme][k] = rgb
-  }
+for (const hue of PIGMENTS) {
+  const l = resolveToken(`--p-${hue}`, '亮')
+  const d = resolveToken(`--p-${hue}-dark`, '亮')
+  if (l) resolved.亮[hue] = l
+  if (d) resolved.暗[hue] = d
 }
 
 const minPair = (pal) => {
   let best = { d: Infinity, a: '', b: '' }
-  for (let i = 0; i < KEYS.length; i++) {
-    for (let j = i + 1; j < KEYS.length; j++) {
-      const x = pal[KEYS[i]]
-      const y = pal[KEYS[j]]
+  for (let i = 0; i < PIGMENTS.length; i++) {
+    for (let j = i + 1; j < PIGMENTS.length; j++) {
+      const x = pal[PIGMENTS[i]]
+      const y = pal[PIGMENTS[j]]
       if (!x || !y) continue
       const d = deltaE(x, y)
-      if (d < best.d) best = { d, a: KEYS[i], b: KEYS[j] }
+      if (d < best.d) best = { d, a: PIGMENTS[i], b: PIGMENTS[j] }
     }
   }
   return best
 }
 const spread = { 亮: minPair(resolved.亮), 暗: minPair(resolved.暗) }
 
-for (const k of KEYS) {
-  const l = resolved.亮[k]
-  const d = resolved.暗[k]
+for (const hue of PIGMENTS) {
+  const l = resolved.亮[hue]
+  const d = resolved.暗[hue]
   if (!l || !d) {
-    paletteRows.push({ k, note: '解析不出来' })
-    paletteFails.push(`${k}：身份色解析不出来（token 缺失或写法不认识）`)
+    paletteRows.push({ hue, note: '解析不出来' })
+    paletteFails.push(`${hue}：颜料解析不出来（token 缺失或写法不认识）`)
     continue
   }
   const a = oklchFromRgb(l)
   const b = oklchFromRgb(d)
-  const want = RULE ? Math.min(Math.max(RULE.floor, a.L * RULE.scale), RULE.ceiling) : null
+  const handTuned = ACHROMATIC_PIGMENTS.has(hue)
+  const want = RULE && !handTuned ? Math.min(Math.max(RULE.floor, a.L * RULE.scale), RULE.ceiling) : null
   const dL = want === null ? null : b.L - want
-  const achromatic = a.C < 0.02
-  const dH = achromatic ? null : Math.abs(((b.H - a.H + 540) % 360) - 180)
+  const dH = a.C < 0.02 ? null : Math.abs(((b.H - a.H + 540) % 360) - 180)
   const onSurf = surfaceOf.暗 ? contrastOf(luminance(d), luminance(surfaceOf.暗)) : null
-  paletteRows.push({ k, a, b, dL, dH, onSurf })
-  if (dL === null) paletteFails.push(`${k}：没有规则常量，算不出该落在哪一档明度`)
-  else if (Math.abs(dL) > 0.012) {
-    paletteFails.push(`${k}：暗色明度 ${b.L.toFixed(3)}，规则要求 ${want.toFixed(3)}（差 ${dL > 0 ? '+' : ''}${dL.toFixed(3)}）`)
+  paletteRows.push({ hue, a, b, dL, dH, onSurf, handTuned })
+  if (dL === null) {
+    if (!handTuned) paletteFails.push(`${hue}：没有规则常量，算不出该落在哪一档明度`)
+  } else if (Math.abs(dL) > 0.012) {
+    paletteFails.push(`${hue}：暗色明度 ${b.L.toFixed(3)}，规则要求 ${want.toFixed(3)}（差 ${dL > 0 ? '+' : ''}${dL.toFixed(3)}）`)
   }
-  if (dH !== null && dH > 2) paletteFails.push(`${k}：暗色色相偏了 ${dH.toFixed(1)}°（>2°）`)
+  if (dH !== null && dH > 2) paletteFails.push(`${hue}：暗色色相偏了 ${dH.toFixed(1)}°（>2°）`)
   if (onSurf !== null && onSurf < PALETTE_MIN_CONTRAST) {
-    paletteFails.push(`${k}：暗色压 surface 只有 ${onSurf.toFixed(2)}:1（<${PALETTE_MIN_CONTRAST}）`)
+    paletteFails.push(`${hue}：暗色压 surface 只有 ${onSurf.toFixed(2)}:1（<${PALETTE_MIN_CONTRAST}）`)
   }
 }
 if (spread.暗.d < spread.亮.d - 0.006) {
@@ -463,28 +501,40 @@ if (spread.暗.d < spread.亮.d - 0.006) {
   )
 }
 
-console.log(`\n· 身份色板（暗色＝亮色的同一条 OKLCH 变换；规则与 faces.ts 同一份）：`)
+console.log(`\n· 颜料（暗色＝亮色的同一条 OKLCH 变换；判据键在颜料上，加新颜料自动纳管）：`)
 for (const r of paletteRows) {
   if (!r.a) {
-    console.log(`    ✘ 未算 ${r.k.padEnd(7)} ${r.note}`)
+    console.log(`    ✘ 未算 ${r.hue.padEnd(7)} ${r.note}`)
     continue
   }
   const l = `${r.a.L.toFixed(3)} ${r.a.C.toFixed(3)} ${r.a.H.toFixed(1).padStart(5)}`
   const d = `${r.b.L.toFixed(3)} ${r.b.C.toFixed(3)} ${r.b.H.toFixed(1).padStart(5)}`
   const dh = r.dH === null ? '  —（无彩色）' : `ΔH ${r.dH.toFixed(1)}°`.padEnd(9)
-  const dl = r.dL === null ? '—' : `${r.dL >= 0 ? '+' : ''}${r.dL.toFixed(3)}`
+  const dl = r.dL === null ? '  —（手调）' : `${r.dL >= 0 ? '+' : ''}${r.dL.toFixed(3)}`.padEnd(9)
   const cs = r.onSurf === null ? '—' : `${r.onSurf.toFixed(2)}:1`
-  console.log(`    ${r.k.padEnd(7)} 亮 L C H ${l} → 暗 L C H ${d}   ΔL ${dl}  ${dh}  surface ${cs}`)
+  console.log(`    ${r.hue.padEnd(7)} 亮 L C H ${l} → 暗 L C H ${d}   ΔL ${dl} ${dh}  surface ${cs}`)
 }
 console.log(
   `    分离：亮色最近 ${spread.亮.a}/${spread.亮.b} ΔE ${spread.亮.d.toFixed(3)}` +
     ` → 暗色最近 ${spread.暗.a}/${spread.暗.b} ΔE ${spread.暗.d.toFixed(3)}`,
 )
+/* 彩度带是**调色板的设计事实**（报告档，不拦门）：暗色照抄亮色，所以它一眼可读地继承下来。 */
+const bands = PIGMENTS.map((hue) => ({ hue, c: resolved.亮[hue] ? oklchFromRgb(resolved.亮[hue]).C : NaN })).filter(
+  (x) => x.c === x.c && !ACHROMATIC_PIGMENTS.has(x.hue),
+)
+if (bands.length > 0) {
+  const lo = bands.reduce((m, x) => (x.c < m.c ? x : m))
+  const hi = bands.reduce((m, x) => (x.c > m.c ? x : m))
+  console.log(
+    `    彩度带：${lo.c.toFixed(3)}（${lo.hue}）– ${hi.c.toFixed(3)}（${hi.hue}）＝ ${(hi.c / lo.c).toFixed(2)}×` +
+      ` —— 暗色照抄；要「八色同等在场」改的是亮色源色（两套一起动），不是暗色`,
+  )
+}
 if (paletteFails.length > 0) {
-  console.log(`  ✘ 身份色板：${paletteFails.length} 处不合规则（\`--strict-palette\` 时 exit 1）：`)
+  console.log(`  ✘ 颜料：${paletteFails.length} 处不合规则（\`--strict-palette\` 时 exit 1）：`)
   for (const f of paletteFails) console.log(`    · ${f}`)
 } else {
-  console.log('  ✔ 身份色板：暗色形式与亮色形式同一条变换（明度／色相／分离／可读四条都成立）')
+  console.log('  ✔ 颜料：暗色形式与亮色形式同一条变换（明度／色相／分离／可读／覆盖／同源六条都成立）')
 }
 
 process.exit(

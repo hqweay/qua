@@ -16,7 +16,13 @@
   --c-n-600: light-dark(#62676e, #8b929c);
   --c-n-700: light-dark(#4d525a, #b6bcc6);
   --c-n-900: light-dark(#1d1f23, #e7e9ed);
-  --c-accent-soft: light-dark(#6b5bd214, #a394ff24);
+  /* 选中底的**角色 alpha**（亮 8%／暗 14%）：色从 `--c-accent` 现取，不再拼一份它的 hex
+     —— 那份副本会在换强调色时悄悄留在旧色相上。alpha 两主题不同，所以写成两臂各一条，
+     而不是 `color-mix`（它只有一档百分比）。相对色保 L/C/H、alpha 只换不透明度。 */
+  --c-accent-soft: light-dark(
+    oklch(from var(--c-accent) l c h / 0.08),
+    oklch(from var(--c-accent) l c h / 0.14)
+  );
   --c-code: light-dark(#0000000d, #ffffff12);
   /* 语义色（强调／危险／警告／成功）是**颜料的别名**，见下面颜料层末尾——
      这里不再各写一对 hex：那会让「红标签」与「红错误」在暗色下变成两种红。 */
