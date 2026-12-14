@@ -359,6 +359,35 @@ export class BlockSelection {
     return Boolean(tx && tx.isContentEditable && getComputedStyle(tx).display !== 'none')
   }
 
+  /**
+   * 左右箭头在正文行首/尾跨到相邻可见行。
+   *
+   * 原生光标要从一行的 `.tx` 走到下一行，途中会经过导轨/折叠键这些 `contenteditable=false`
+   * 的件；`selectionchange` 见到插入点离开 `.tx` 就 `reclaimCaret` 把它收回去——父行前后的
+   * 那一步于是成了死键。这里按可见行直接把光标写进邻行的 `.tx`，不经过那些站位件。
+   * 只在**离开当前块**的那一侧接管； Shift/选区/带身体的行都留给原生的文本语义。
+   */
+  moveHorizontalCaret(dir: -1 | 1): boolean {
+    if (!this.ed.ownsCaretSurface() || this.blockSel) return false
+    const s = this.ed.readSel()
+    if (!s || s.aBlock !== s.hBlock || s.aOff !== s.hOff) return false
+    const loc = locate(this.ed.doc, s.aBlock)
+    if (!loc) return false
+    const tx = this.ed.txEl(s.aBlock)
+    if (!tx || !tx.isContentEditable || getComputedStyle(tx).display === 'none') return false
+    const len = plainLen(loc.block.content)
+    if (dir < 0 ? s.aOff !== 0 : s.aOff !== len) return false
+    const ids = this.ed.rows().filter((r) => !r.hidden).map((r) => r.block.id)
+    const at = ids.indexOf(s.aBlock)
+    if (at < 0) return false
+    const next = ids[at + dir]
+    if (!next || !this.caretReachable(next)) return false
+    const target = locate(this.ed.doc, next)
+    if (!target) return false
+    this.ed.placeCaret(next, dir > 0 ? 0 : plainLen(target.block.content))
+    return true
+  }
+
   /** 折叠光标是否在目标块的首/末可见行；单行块末尾也算向上边界 */
   private caretOnEdge(id: string, dir: -1 | 1): boolean {
     const s = this.ed.readSel()

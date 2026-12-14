@@ -48943,6 +48943,89 @@ await check('T512 置光标收掉块选区：↑ 从光标所在行算邻居，�
   return '跳转收掉块选区、↑ 从光标行算邻居；撤销保留选区且不投影光标；选区态打字零写入'
 })
 
+/**
+ * **T514：左右箭头在块首/块尾跨行，父行前后的导轨/折叠键不许把光标吃掉。**
+ *
+ * 父块那一行的 `.tx` 与相邻行之间隔着 `contenteditable=false` 的导轨/折叠键；原生光标
+ * 走过去时被 `reclaimCaret` 收回，于是「有子块的块」首尾的左右键成了死键。这里从两个
+ * 相邻父行互相跨，再验父→子、子→父两条本来就通的路没被这次接管带坏。
+ */
+await check('T514 有子块的块首尾：←/→ 跨到相邻行，父→子/子→父与 Shift 扩选不回退', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua?.quiet?.(true))
+  const fx = await page.evaluate(() => {
+    const q = window.__qua
+    const ed = q.__editor
+    const pageHit = q.pages().find((p) => p.title.includes('欢迎使用相'))
+    if (pageHit) q.invoke('core.page/open', { pageId: pageHit.id })
+    const rows = ed.rows().filter((r) => !r.hidden).map((r) => r.block)
+    const roots = new Set(ed.doc.roots.map((r) => r.id))
+    const at = rows.findIndex(
+      (b, i) =>
+        !roots.has(b.id) &&
+        (b.children?.length ?? 0) > 0 &&
+        (rows[i + 1]?.children?.length ?? 0) > 0 &&
+        rows[i + 1]?.children?.[0]?.id === rows[i + 2]?.id,
+    )
+    if (at < 0) throw new Error('前置：需要两行相邻父块，后一块的首子块紧跟其后')
+    const A = rows[at].id
+    const B = rows[at + 1].id
+    const C = rows[at + 2].id
+    const len = (id) => {
+      const b = ed.store.find(id)
+      return (b.content ?? []).reduce((n, r) => n + (r.v?.length ?? 0) + (r.t === 'text' ? 0 : 1), 0)
+    }
+    return { A, B, C, lenA: len(A), lenB: len(B), lenC: len(C) }
+  })
+  await page.waitForTimeout(200)
+
+  const at = (id, off) => page.evaluate(([id, off]) => {
+    window.__qua.focusBlock(id, off)
+    const ed = window.__qua.__editor
+    return { block: ed.sel?.aBlock ?? '', off: ed.sel?.aOff ?? -1 }
+  }, [id, off])
+  const caret = () => page.evaluate(() => {
+    const ed = window.__qua.__editor
+    return { block: ed.sel?.aBlock ?? '', off: ed.sel?.aOff ?? -1 }
+  })
+
+  // 两个相邻父行：从 A 行尾 → 到 B 行首，从 B 行首 → 回到 A 行尾
+  assert((await at(fx.A, fx.lenA)).block === fx.A, '前置：光标应落在 A 行尾')
+  await page.keyboard.press('ArrowRight')
+  await page.waitForTimeout(120)
+  let got = await caret()
+  assert(got.block === fx.B && got.off === 0, `父块行尾 → 应落到下一父块行首：${JSON.stringify({ fx, got })}`)
+
+  assert((await at(fx.B, 0)).block === fx.B, '前置：光标应落在 B 行首')
+  await page.keyboard.press('ArrowLeft')
+  await page.waitForTimeout(120)
+  got = await caret()
+  assert(got.block === fx.A && got.off === fx.lenA, `父块行首 ← 应落到上一父块行尾：${JSON.stringify({ fx, got })}`)
+
+  // 父→子、子→父本来能走通，不能被这次接管带坏
+  assert((await at(fx.B, fx.lenB)).block === fx.B, '前置：光标应落在 B 行尾')
+  await page.keyboard.press('ArrowRight')
+  await page.waitForTimeout(120)
+  got = await caret()
+  assert(got.block === fx.C && got.off === 0, `父块行尾 → 应落到首个子块行首：${JSON.stringify({ fx, got })}`)
+
+  assert((await at(fx.C, 0)).block === fx.C, '前置：光标应落在 C 行首')
+  await page.keyboard.press('ArrowLeft')
+  await page.waitForTimeout(120)
+  got = await caret()
+  assert(got.block === fx.B && got.off === fx.lenB, `子块行首 ← 应回到父块行尾：${JSON.stringify({ fx, got })}`)
+
+  // Shift 仍是原生文本扩选，不被跨行接管吞掉
+  assert((await at(fx.B, 0)).block === fx.B, '前置：光标应落在 B 行首')
+  await page.keyboard.press('Shift+ArrowLeft')
+  await page.waitForTimeout(120)
+  const shifted = await page.evaluate(() => document.getSelection()?.type ?? '')
+  assert(shifted === 'Range', `Shift+← 应扩大文本选区：${shifted}`)
+
+  await ctx.close()
+  return '父块首尾的 ←/→ 跨行、子块反向回父、Shift 文本扩选都保持'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

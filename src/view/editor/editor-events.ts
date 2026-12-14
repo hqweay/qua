@@ -470,6 +470,11 @@ export interface EditorBridge {
   endMouseSelect: () => void
   /** 是否可以跳过 mouseup 的文本选区同步（块选区激活时） */
   hasBlockSelection: () => boolean
+  /**
+   * 左右箭头在正文行首/尾跨到相邻可见行（父行的导轨/折叠键会拦住原生光标）。
+   * 返回是否接管：false 时这一键仍是原生的逐字符移动。
+   */
+  moveHorizontalCaret: (dir: -1 | 1) => boolean
   /** 块选区里的根 id（粘标签时作为目标集；没有选区返回空） */
   blockSelectionIds: () => string[]
   /**
@@ -622,6 +627,10 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
     if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return
     if (br.composing()) return
+    if (br.moveHorizontalCaret(e.key === 'ArrowLeft' ? -1 : 1)) {
+      e.preventDefault()
+      return
+    }
     const sel = document.getSelection()
     const n = sel?.anchorNode
     if (!sel || sel.type !== 'Caret' || !n || n.nodeType !== Node.TEXT_NODE) return

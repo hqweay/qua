@@ -4447,6 +4447,7 @@ export class BlockEditor {
       endMouseSelect: () => this.bsel.endMouseSelect(),
       hasBlockSelection: () => this.bsel.hasBlockSelection(),
       blockSelectionIds: () => this.bsel.blockSelectionIds(),
+      moveHorizontalCaret: (dir) => this.bsel.moveHorizontalCaret(dir),
       onShellActivate: (date, place) => this.events.shellWrite?.(date, place),
       onGroupActivate: (key) => this.onGroupToggle?.(key),
       emitTrigger: (id) => this.triggers.emitTrigger(id),
