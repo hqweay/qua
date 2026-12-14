@@ -1484,41 +1484,41 @@ export function ownPropIds(block: Block): string[] {
  */
 export const CHILD_PROPS_PROP = '_childProps'
 
-/** 引用块是否沿传递目标继承显示声明；缺省 true，写 `true` 等于删格（与 `_defaultShowPaths` 同一条落盘口径） */
-export const CHILD_PROPS_FOLLOW_PROP = '_childPropsFollow'
+/** 引用块是否沿传递目标继承显示（子块行内属性与正文染色）；缺省 true，写 `true` 等于删格 */
+export const REF_DISPLAY_FOLLOW_PROP = '_refDisplayFollow'
 
-/** 源块级默认：指向本块的引用是否继承这份显示声明；缺省 true，只有 `false` 落盘 */
-export const CHILD_PROPS_FOR_REFS_PROP = '_childPropsForRefs'
+/** 源块级默认：指向本块的引用是否继承这份显示（属性与染色）；缺省 true，只有 `false` 落盘 */
+export const REF_DISPLAY_INHERIT_PROP = '_refDisplayInherit'
 
 /** `_childProps` 的形状判据（读路径与落盘校验共用同一份）：非空字符串数组（同 `_ownProps` 形状） */
 export function isChildPropsValue(v: unknown): boolean {
   return Array.isArray(v) && v.every((x) => typeof x === 'string' && x !== '')
 }
 
-/** `_childPropsFollow` 的形状判据：三态里的两个显式值（缺省＝跟随源块，不落盘） */
-export function isChildPropsFollowValue(v: unknown): boolean {
+/** `_refDisplayFollow` 的形状判据：三态里的两个显式值（缺省＝跟随源块，不落盘） */
+export function isRefDisplayFollowValue(v: unknown): boolean {
   return typeof v === 'boolean'
 }
 
-/** `_childPropsForRefs` 的形状判据：只有 `false` 一个合法值（开回默认＝删格） */
-export function isChildPropsForRefsValue(v: unknown): boolean {
+/** `_refDisplayInherit` 的形状判据：只有 `false` 一个合法值（开回默认＝删格） */
+export function isRefDisplayInheritValue(v: unknown): boolean {
   return v === false
 }
 
 /**
- * **源块级默认**：指向本块的引用是否继承本块（及其标签）的显示声明。
+ * **源块级默认**：指向本块的引用是否继承本块（及其标签）的显示——子块行内属性与正文染色。
  *
  * 这是 O(1) 的那一端：一个页被很多地方引用时，声明「我的子块显示」通常也希望对
  * 这些引用生效；不希望对所有引用生效时，在源块上关一次，比逐个引用关便宜一个数量级。
  * 缺省 true；只有显式 `false` 落盘。
  */
-export function childPropsForRefs(block: Block | null | undefined): boolean {
-  return block ? prop(block, CHILD_PROPS_FOR_REFS_PROP) !== false : true
+export function refsInheritDisplay(block: Block | null | undefined): boolean {
+  return block ? prop(block, REF_DISPLAY_INHERIT_PROP) !== false : true
 }
 
 /** 引用块的**显式覆盖**：`undefined`＝跟随源块策略；`true/false`＝这一跳强制。 */
-export function childPropsFollowOverride(ref: Block | null | undefined): boolean | undefined {
-  const v = ref ? prop<unknown>(ref, CHILD_PROPS_FOLLOW_PROP) : undefined
+export function refDisplayFollowOverride(ref: Block | null | undefined): boolean | undefined {
+  const v = ref ? prop<unknown>(ref, REF_DISPLAY_FOLLOW_PROP) : undefined
   return typeof v === 'boolean' ? v : undefined
 }
 
@@ -1528,11 +1528,11 @@ export function childPropsFollowOverride(ref: Block | null | undefined): boolean
  * 两级不是两份真相：源块给默认（管所有引用），引用块给例外（只管这一跳）。
  * 只在一端做开关，另一端必然 O(n)——所以判据必须是一条链，而不是两个独立布尔。
  */
-export function childPropsFollowsRef(
+export function refDisplayFollowsRef(
   ref: Block | null | undefined,
   target: Block | null | undefined,
 ): boolean {
-  return childPropsFollowOverride(ref) ?? childPropsForRefs(target)
+  return refDisplayFollowOverride(ref) ?? refsInheritDisplay(target)
 }
 
 /** 父块声明给直接子块显示的属性（去重保序；悬空 id 原样保留，行构造时按「无定义」兜底） */
@@ -1551,7 +1551,7 @@ export function childDisplayProps(parent: Block | null | undefined): string[] {
  * **传递型引用块**（正文只有一枚引用 ⇒ 沿目标递归，`seen` 防环）。
  * **不做标签继承**（标签的标签不传递）——与「不做继承、多标签并集」同一拍板。
  * 「这一跳」的判据与走法归 `relations/transparent-ref.ts`（显示、自动化、汇总共用）；
- * 本函数只提供**显示这一跳的策略**（`childPropsFollowsRef`）。
+ * 本函数只提供**显示这一跳的策略**（`refDisplayFollowsRef`）。
  */
 /** 解析链的查找环境（tags 与全库 byId，一次森林遍历的查找表） */
 export interface ChildPropsLookup extends RefLookup {
@@ -1600,7 +1600,7 @@ export function childDisplayPropsResolved(
     }
   }
   // 走法与防环归 `transparent-ref.ts`；这一消费者只给「显示这一跳透不透」的策略
-  const target = nextTransparentRef(parent, lookup, { seen: nextSeen, follow: childPropsFollowsRef })
+  const target = nextTransparentRef(parent, lookup, { seen: nextSeen, follow: refDisplayFollowsRef })
   if (target) {
     for (const propId of childDisplayPropsResolved(target, lookup, nextSeen)) {
       if (!out.includes(propId)) out.push(propId)

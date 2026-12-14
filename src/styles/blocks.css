@@ -2336,14 +2336,16 @@
 .prop-hug .prop-value {
   flex: 0 1 auto;
 }
-/* 染色范围三态：按钮几何归 `.ui-btn` 原语，这里只排布并禁止按钮内折字 */
-.dye-scope-seg {
+/* 染色范围与引用展开策略：按钮几何归 `.ui-btn` 原语，这里只排布并禁止按钮内折字 */
+.dye-scope-seg,
+.ref-expand-seg {
   display: inline-flex;
   flex-wrap: wrap;
   gap: var(--ui-gap-1);
   justify-content: flex-end;
 }
-.dye-scope-btn {
+.dye-scope-btn,
+.ref-expand-btn {
   white-space: nowrap;
 }
 /* 2. 块配置段里，轻动作行（脸／露面／显示）贴着标签；富值行（别名／标签／属于）

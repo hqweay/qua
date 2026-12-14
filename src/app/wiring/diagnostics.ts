@@ -9,9 +9,9 @@ import {
   allTags,
   buildAdjacency,
   childDisplayProps,
-  childPropsFollowOverride,
-  childPropsFollowsRef,
-  childPropsForRefs,
+  refDisplayFollowOverride,
+  refDisplayFollowsRef,
+  refsInheritDisplay,
   nextTransparentRef,
   passThroughRefTarget,
   resolveTagIds,
@@ -673,9 +673,9 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
         const own = childDisplayProps(cur)
         const passTarget = passThroughRefTarget(cur)
         const target = passTarget ? kb.get(passTarget) : undefined
-        const override = childPropsFollowOverride(cur)
-        const sourcePolicy = childPropsForRefs(target)
-        const follow = childPropsFollowsRef(cur, target)
+        const override = refDisplayFollowOverride(cur)
+        const sourcePolicy = refsInheritDisplay(target)
+        const follow = refDisplayFollowsRef(cur, target)
         parentChain.push({
           at: depth,
           id: cur.id.slice(-6),
@@ -697,7 +697,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
               }
             : {}),
           ...(passTarget !== null && !follow
-            ? { stoppedAt: override === false ? 'childPropsFollowOff' : 'childPropsForRefsOff' }
+            ? { stoppedAt: override === false ? 'refDisplayFollowOff' : 'refDisplayInheritOff' }
             : {}),
         })
         for (const p of own) if (!resolved.includes(p)) resolved.push(p)
@@ -706,7 +706,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
           if (tagDecl.length) parentChain.push({ at: depth, viaTag: displayNameOf(t), ownDecl: tagDecl })
           for (const p of tagDecl) if (!resolved.includes(p)) resolved.push(p)
         }
-        cur = nextTransparentRef(cur, kb, { seen, follow: childPropsFollowsRef })
+        cur = nextTransparentRef(cur, kb, { seen, follow: refDisplayFollowsRef })
       }
       return {
         block: blockId.slice(-6),

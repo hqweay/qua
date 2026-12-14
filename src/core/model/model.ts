@@ -122,7 +122,7 @@ export const COLOR_PROP = '_color' as const
  *   · `self`：本块正文 / 本块与子块；
  *   · `member`：被打上这个标签的块正文 / 以及它们的子块。
  * 引用替身与块标等身份面永远跟目标色，不在配置里；传递型引用的子块由跳的
- * 显示透明策略决定（`_childPropsFollow` / `_childPropsForRefs`）。
+ * 显示透明策略决定（`_refDisplayFollow` / `_refDisplayInherit`）。
  * 只存非默认值：关＝删键，空对象不留盘。
  */
 export const DYE_PROP = '_dye' as const
@@ -692,16 +692,16 @@ export type SystemPropId =
    */
   | '_childProps'
   /**
-   * **引用块沿传递目标展开的覆盖**（见 `childPropsFollowsRef`）：缺省＝跟随源块策略；
+   * **引用块沿传递目标展开的覆盖**（见 `refDisplayFollowsRef`）：缺省＝跟随源块策略；
    * true／false ＝这一跳强制开／关。缺省不落盘。
    */
-  | '_childPropsFollow'
+  | '_refDisplayFollow'
   /**
-   * **源块级默认**（见 `childPropsForRefs`）：指向本块的引用是否继承本块（及其标签）
-   * 的显示声明。缺省 true；只有 `false` 落盘。与引用块的覆盖组成一条策略链：
-   * 引用级覆盖 > 源块级默认 > true。
+   * **源块级默认**（见 `refsInheritDisplay`）：指向本块的引用是否继承本块（及其标签）
+   * 的显示——子块行内属性与正文染色。缺省 true；只有 `false` 落盘。与引用块的覆盖
+   * 组成一条策略链：引用级覆盖 > 源块级默认 > true。
    */
-  | '_childPropsForRefs'
+  | '_refDisplayInherit'
   // 字段定义的**编辑位置**（见 `core/props.ts` 的 `uiPositionOf`）
   | '_uiPosition'
   /**

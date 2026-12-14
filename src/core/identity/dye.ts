@@ -13,7 +13,7 @@
  *      后代的 tree 来源才参选（祖先只开了 line 不阻断更远的 tree 来源）。
  *
  * **有效上下文**沿模型父链走；传递型引用是一个窗：当它的显示透明策略
- * （`_childPropsFollow` / `_childPropsForRefs`，与 childProps 同一份意图）放行时，
+ * （`_refDisplayFollow` / `_refDisplayInherit`，与子块行内属性同一份显示继承策略）放行时，
  * 子块接目标及其上下文，而不是接引用块的结构祖先。策略关掉时按普通结构父链走。
  *
  * 所有解析结果按 resolver 生命周期缓存；渲染层按 `deriveStamp` 建一份复用，
@@ -28,7 +28,7 @@ import {
 } from '../model/model.ts'
 import { tagIdsOf } from './tags.ts'
 import { nextTransparentRef, type RefLookup } from '../relations/transparent-ref.ts'
-import { childPropsFollowsRef } from '../props/props.ts'
+import { refDisplayFollowsRef } from '../props/props.ts'
 
 export interface DyeLookup extends RefLookup {
   /** 模型父指针；`null`/`undefined` ＝ 顶层或不在索引 */
@@ -77,7 +77,7 @@ function treeProvider(b: Block, find: (id: string) => Block | undefined): string
  */
 export function makeDyeResolver(lookup: DyeLookup): (block: Block) => string | undefined {
   const find = (id: string): Block | undefined => lookup.get(id)
-  const follow = lookup.follow ?? childPropsFollowsRef
+  const follow = lookup.follow ?? refDisplayFollowsRef
   const localCache = new Map<string, string | null>()
   const treeCache = new Map<string, string | null>()
   const carryCache = new Map<string, string | null>()

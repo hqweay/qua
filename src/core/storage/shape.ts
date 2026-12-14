@@ -20,8 +20,8 @@ import { isJournalDate } from '../identity/journal.ts'
 import { isConflictEntries } from '../sync/conflicts.ts'
 import { TAGS_PROP, isTagRefList } from '../identity/tags.ts'
 import {
-  CHILD_PROPS_FOLLOW_PROP,
-  CHILD_PROPS_FOR_REFS_PROP,
+  REF_DISPLAY_FOLLOW_PROP,
+  REF_DISPLAY_INHERIT_PROP,
   CHILD_PROPS_PROP,
   CHOICES_PROP,
   FIELD_DEFS_PROP,
@@ -29,8 +29,8 @@ import {
   FORMAT_PROP,
   OWN_PROPS_PROP,
   UI_POSITION_PROP,
-  isChildPropsFollowValue,
-  isChildPropsForRefsValue,
+  isRefDisplayFollowValue,
+  isRefDisplayInheritValue,
   isChildPropsValue,
   isChoicesValue,
   isFieldDefRefs,
@@ -196,8 +196,11 @@ import {
  * v52 → v53：**正文染色从标签专有 `_dyeText`/`_dyeChildren` 泛化为色源块上的 `_dye` 范围**
  *            （self/member × line/tree；引用替身走身份通道，传递型引用子块走显示透明策略）。
  *            旧键不再是合法系统属性，按前例作废重 seed，不写迁移分支。
+ * v53 → v54：**显示透明策略去「属性化」命名**：`_childPropsFollow`/`_childPropsForRefs`
+ *            改为 `_refDisplayFollow`/`_refDisplayInherit`（同一机制，支配属性行与正文染色）。
+ *            旧键不认、不写兼容分支，按前例作废重 seed。
  */
-export const WORKSPACE_VERSION = 53
+export const WORKSPACE_VERSION = 54
 
 /** 示例库：一片块森林（行内内容与 annos 住块上，没有库级锚点数组） */
 export interface Workspace {
@@ -330,10 +333,10 @@ function isBlock(x: unknown): x is Block {
   if (ownProps !== undefined && !isOwnPropSlots(ownProps)) return false
   const childProps = b.props[CHILD_PROPS_PROP]
   if (childProps !== undefined && !isChildPropsValue(childProps)) return false
-  const childPropsFollow = b.props[CHILD_PROPS_FOLLOW_PROP]
-  if (childPropsFollow !== undefined && !isChildPropsFollowValue(childPropsFollow)) return false
-  const childPropsForRefs = b.props[CHILD_PROPS_FOR_REFS_PROP]
-  if (childPropsForRefs !== undefined && !isChildPropsForRefsValue(childPropsForRefs)) return false
+  const refDisplayFollow = b.props[REF_DISPLAY_FOLLOW_PROP]
+  if (refDisplayFollow !== undefined && !isRefDisplayFollowValue(refDisplayFollow)) return false
+  const refDisplayInherit = b.props[REF_DISPLAY_INHERIT_PROP]
+  if (refDisplayInherit !== undefined && !isRefDisplayInheritValue(refDisplayInherit)) return false
   const uiPosition = b.props[UI_POSITION_PROP]
   if (uiPosition !== undefined && !isUiPositionValue(uiPosition)) return false
   // 不变量：在列表里 ⇒ 至少有一个名字（不能出现在页/标签列表里却没有任何地址）。

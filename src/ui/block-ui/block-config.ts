@@ -26,6 +26,7 @@ import { renderIcon } from '../../view/icons.ts'
 import { identityColorCss } from '../../core/identity/faces.ts'
 import { renderIconPicker } from '../overlay/icon-picker.ts'
 import { dyeScopeRows } from './dye-scope.ts'
+import { refExpandRows } from './ref-expand.ts'
 import {
   displayContent,
   focusNamesInput,
@@ -133,6 +134,14 @@ export function renderBlockConfig(host: HTMLElement, deps: BlockConfigDeps): voi
     const box = document.createElement('div')
     box.className = 'dye-scope'
     box.append(...dyeRows)
+    host.appendChild(box)
+  }
+  // 引用展开策略：与染色范围同一层——一个是颜色传到哪，一个是显示（属性＋染色）沿引用传不传。
+  const refRows = refExpandRows(ctx)
+  if (refRows.length > 0) {
+    const box = document.createElement('div')
+    box.className = 'ref-expand'
+    box.append(...refRows)
     host.appendChild(box)
   }
   if (hasFaceEntry && host.dataset.faceOpen === '1') {

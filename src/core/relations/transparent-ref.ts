@@ -42,7 +42,7 @@ export interface TransparentRefStep {
   /** 已经走过的块（含起点）：目标在其中 ⇒ 成环，停 */
   seen?: ReadonlySet<string>
   /**
-   * 这一跳透不透——**消费者自己的策略**：显示声明的是 `_childPropsFollow` 两级判据、
+   * 这一跳透不透——**消费者自己的策略**：显示声明的是 `_refDisplayFollow` 两级判据、
    * 自动化是触发器开关、汇总域恒真。缺省恒真。
    */
   follow?: (ref: Block, target: Block) => boolean

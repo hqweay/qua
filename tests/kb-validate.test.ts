@@ -58,8 +58,8 @@ test('写侧：系统键的坏值在 op 发看点被拒，森林逐字节不变'
     ['_ownProps', 42],
     ['_childProps', 42],
     ['_childProps', ['x', 42]], // 数组里混进非字符串
-    ['_childPropsFollow', 'yes'], // 只有 true/false（缺省＝跟随源块）
-    ['_childPropsForRefs', true], // 只有 false 一个合法值；开＝删格
+    ['_refDisplayFollow', 'yes'], // 只有 true/false（缺省＝跟随源块）
+    ['_refDisplayInherit', true], // 只有 false 一个合法值；开＝删格
     ['_dye', 42],
     ['_dye', {}], // 空对象不留盘：关＝删键
     ['_dye', { self: 'all' }], // 值域 line|tree
@@ -94,9 +94,9 @@ test('写侧：合法值放行（`_type` 刻意开放；id 列表允许悬空）
   kb.tx((tx) => tx.setProp(ids[2]!, '_date', '2026-11-01'))
   kb.tx((tx) => tx.setProp(ids[2]!, '_query', { where: { text: 'x' } }))
   kb.tx((tx) => tx.setProp(ids[2]!, '_childProps', ['core/created'])) // 悬空/引擎 id 合法：显示声明按 id 读
-  kb.tx((tx) => tx.setProp(ids[2]!, '_childPropsFollow', true)) // 这一跳强制开
-  kb.tx((tx) => tx.setProp(ids[2]!, '_childPropsFollow', false)) // 这一跳强制关
-  kb.tx((tx) => tx.setProp(ids[2]!, '_childPropsForRefs', false)) // 源块级默认：关
+  kb.tx((tx) => tx.setProp(ids[2]!, '_refDisplayFollow', true)) // 这一跳强制开
+  kb.tx((tx) => tx.setProp(ids[2]!, '_refDisplayFollow', false)) // 这一跳强制关
+  kb.tx((tx) => tx.setProp(ids[2]!, '_refDisplayInherit', false)) // 源块级默认：关
   kb.tx((tx) => tx.setProp(ids[2]!, '_dye', { self: 'line' }))
   kb.tx((tx) => tx.setProp(ids[2]!, '_dye', { self: 'tree', member: 'line' }))
 })

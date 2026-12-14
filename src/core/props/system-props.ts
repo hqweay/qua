@@ -62,8 +62,8 @@ import { isJournalDate } from '../identity/journal.ts'
 import { isConflictEntries } from '../sync/conflicts.ts'
 import {
   CARDINALITY_PROP,
-  CHILD_PROPS_FOLLOW_PROP,
-  CHILD_PROPS_FOR_REFS_PROP,
+  REF_DISPLAY_FOLLOW_PROP,
+  REF_DISPLAY_INHERIT_PROP,
   CHILD_PROPS_PROP,
   CHOICES_PROP,
   DEFAULT_PROP,
@@ -82,8 +82,8 @@ import {
   UI_POSITION_PROP,
   USE_PROP,
   isCardinalityValue,
-  isChildPropsFollowValue,
-  isChildPropsForRefsValue,
+  isRefDisplayFollowValue,
+  isRefDisplayInheritValue,
   isChildPropsValue,
   isChoicesValue,
   isDefaultValue,
@@ -183,8 +183,8 @@ export const SYSTEM_PROP_CHECKS: Readonly<Record<string, (value: unknown) => boo
   [CARDINALITY_PROP]: isCardinalityValue,
   [OWN_PROPS_PROP]: isOwnPropSlots,
   [CHILD_PROPS_PROP]: isChildPropsValue,
-  [CHILD_PROPS_FOLLOW_PROP]: isChildPropsFollowValue,
-  [CHILD_PROPS_FOR_REFS_PROP]: isChildPropsForRefsValue,
+  [REF_DISPLAY_FOLLOW_PROP]: isRefDisplayFollowValue,
+  [REF_DISPLAY_INHERIT_PROP]: isRefDisplayInheritValue,
   [UI_POSITION_PROP]: isUiPositionValue,
   // `ref` 定义的候选标签（旧形状：读侧当标签档认；新写入走后一条）
   [REF_TAGS_PROP]: isRefTagIds,

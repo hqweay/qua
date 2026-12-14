@@ -244,7 +244,7 @@ export interface MenuRequest {
 }
 
 /** 引用这一跳的覆盖：跟随源块 / 强制开 / 强制关 */
-export type ChildPropsFollowMode = 'follow' | 'on' | 'off'
+export type RefDisplayFollowMode = 'follow' | 'on' | 'off'
 
 /** 可引用的身份目标：引用选择器列谁，插入 handler 就认谁 */
 export interface RefPickerTarget {
@@ -755,15 +755,15 @@ export interface App {
    */
   setChildProps(blockId: string, propId: string, on: boolean): void
   /**
-   * 写引用块这一跳的**覆盖**（`_childPropsFollow`）：`follow` ＝跟随源块（删格），
-   * `on`／`off` ＝这一跳强制继承／强制停止。
+   * 写引用块这一跳的**覆盖**（`_refDisplayFollow`）：`follow` ＝跟随源块（删格），
+   * `on`／`off` ＝这一跳强制继承／强制停止（子块属性与正文染色同进退）。
    */
-  setChildPropsFollow(blockId: string, mode: ChildPropsFollowMode): void
+  setRefDisplayFollow(blockId: string, mode: RefDisplayFollowMode): void
   /**
-   * 写源块级默认（`_childPropsForRefs`）：`off` ＝所有指向本块的引用都不再继承
-   * 这份显示声明（引用块仍可逐跳覆盖）；`on` ＝ 缺省态（删格）。
+   * 写源块级默认（`_refDisplayInherit`）：`off` ＝所有指向本块的引用都不再继承
+   * 这份显示（子块属性与正文染色；引用块仍可逐跳覆盖）；`on` ＝ 缺省态（删格）。
    */
-  setChildPropsForRefs(blockId: string, on: boolean): void
+  setRefDisplayInherit(blockId: string, on: boolean): void
   /**
    * **打开子块行内属性的选择器**（`core.props/child-props-menu` 的落点）。
    * 多选清单：引擎两项＋全部属性定义；勾选态来自父块的 `_childProps`。

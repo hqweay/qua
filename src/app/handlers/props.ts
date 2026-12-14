@@ -255,17 +255,17 @@ export const PROPS_HANDLERS: Record<string, Handler> = {
     app.setChildProps(blockId, propId, a.on === true)
     return true
   },
-  'core.props/set-child-props-follow': (a, app) => {
+  'core.props/set-ref-display-follow': (a, app) => {
     const blockId = S(a.blockId)
     const mode = a.mode
     if (!blockId || (mode !== 'follow' && mode !== 'on' && mode !== 'off')) return false
-    app.setChildPropsFollow(blockId, mode)
+    app.setRefDisplayFollow(blockId, mode)
     return true
   },
-  'core.props/set-child-props-for-refs': (a, app) => {
+  'core.props/set-ref-display-inherit': (a, app) => {
     const blockId = S(a.blockId)
     if (!blockId) return false
-    app.setChildPropsForRefs(blockId, a.on === true)
+    app.setRefDisplayInherit(blockId, a.on === true)
     return true
   },
   'core.props/child-props-menu': (a, app) => {

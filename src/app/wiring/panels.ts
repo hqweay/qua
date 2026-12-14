@@ -774,6 +774,8 @@ export function setupPanels(deps: PanelsDeps) {
         if (patch.member !== undefined) args.member = patch.member ?? ''
         run('core.block/set-dye', args)
       },
+      setRefDisplayInherit: (on) => run('core.props/set-ref-display-inherit', { blockId, on }),
+      setRefDisplayFollow: (mode) => run('core.props/set-ref-display-follow', { blockId, mode }),
       recentColors: () => deps.prefs().recentColors,
       layers,
     }

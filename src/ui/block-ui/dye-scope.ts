@@ -18,6 +18,7 @@ import {
 } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { labeledRow } from './props-chrome.ts'
+import { scopeSegment } from './scope-segment.ts'
 import type { ConfigSectionsCtx } from './config-sections.ts'
 
 interface ScopeOption {
@@ -96,30 +97,25 @@ export function dyeScopeRows(ctx: ConfigSectionsCtx): HTMLElement[] {
   const out: HTMLElement[] = []
   for (const row of scopeRowsOf(b)) {
     const current = cfg[row.key] ?? null
-    const seg = document.createElement('div')
-    seg.className = 'dye-scope-seg'
-    seg.setAttribute('role', 'group')
-    seg.setAttribute('aria-label', row.title)
-    for (const opt of row.options) {
-      const btn = document.createElement('button')
-      btn.type = 'button'
-      btn.className = 'ui-btn dye-scope-btn'
-      btn.textContent = opt.label
-      btn.dataset.dyeScope = row.key
-      btn.dataset.dyeValue = opt.value ?? 'off'
-      const on = current === opt.value
-      btn.setAttribute('aria-pressed', on ? 'true' : 'false')
-      if (on) btn.dataset.active = '1'
-      btn.addEventListener('click', () => {
+    const seg = scopeSegment(
+      'dye-scope',
+      row.title,
+      row.options.map((opt) => ({
+        value: opt.value ?? 'off',
+        label: opt.label,
+        active: current === opt.value,
+        data: { dyeScope: row.key, dyeValue: opt.value ?? 'off' },
+      })),
+      (picked) => {
         const live = ctx.block()
         if (!live) return
-        if ((dyeConfigOf(live)[row.key] ?? null) === opt.value) return
-        const patch: DyePatch = row.key === 'self' ? { self: opt.value } : { member: opt.value }
+        const value = picked === 'off' ? null : (picked as DyeScope)
+        if ((dyeConfigOf(live)[row.key] ?? null) === value) return
+        const patch: DyePatch = row.key === 'self' ? { self: value } : { member: value }
         if (ctx.setDye) ctx.setDye(patch)
-        else writeFallback(ctx, row.key, opt.value)
-      })
-      seg.appendChild(btn)
-    }
+        else writeFallback(ctx, row.key, value)
+      },
+    )
     const el = labeledRow(`prop-dye-${row.key}`, row.title, seg, row.icon)
     el.dataset.dyeScope = row.key
     out.push(el)

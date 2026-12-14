@@ -179,16 +179,16 @@ test('透明引用：目标上下文经窗进入子块；关掉这一跳则按�
   assert.equal(dye(refChild), 'red') // 窗开：目标的 tree 色进来；宿主祖先的蓝不进来
 
   // 这一跳强制关：子块回到结构父链（host 的蓝）
-  ref.props = { _childPropsFollow: false }
+  ref.props = { _refDisplayFollow: false }
   assert.equal(makeDyeResolver(l)(refChild), 'blue')
 
   // 源块级默认关：同样关
   ref.props = {}
-  target.props = { _color: 'red', _dye: { self: 'tree' }, _childPropsForRefs: false }
+  target.props = { _color: 'red', _dye: { self: 'tree' }, _refDisplayInherit: false }
   const dyeOff = makeDyeResolver(l)
   assert.equal(dyeOff(refChild), 'blue')
   // 引用级显式开覆盖源默认
-  ref.props = { _childPropsFollow: true }
+  ref.props = { _refDisplayFollow: true }
   assert.equal(makeDyeResolver(l)(refChild), 'red')
 })
 

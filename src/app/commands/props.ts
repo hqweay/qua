@@ -25,8 +25,8 @@ import {
   isRefDomainValue,
   isTargetValue,
   type RefDomain,
-  CHILD_PROPS_FOLLOW_PROP,
-  CHILD_PROPS_FOR_REFS_PROP,
+  REF_DISPLAY_FOLLOW_PROP,
+  REF_DISPLAY_INHERIT_PROP,
   CHILD_PROPS_PROP,
   UI_POSITION_PROP,
   TASK_STATUS_PROP_ID,
@@ -89,7 +89,7 @@ import { ensureTaskStatusInTx } from '../../core/kb/ensure-task.ts'
 import { t } from '../../core/infra/msg.ts'
 import { AliasClaimError } from '../../core/kb/unsupported.ts'
 import { deferAliasGate, deferUnloadedAlias } from '../../core/kb/alias-gate.ts'
-import type { App, ChildPropsFollowMode, PropCreateMode, PropTarget } from '../../core/infra/ports.ts'
+import type { App, RefDisplayFollowMode, PropCreateMode, PropTarget } from '../../core/infra/ports.ts'
 import type { PropsDeps } from './types.ts'
 import { choiceConsumerIds } from '../choice-usage.ts'
 
@@ -153,8 +153,8 @@ export function propsCommands(
   | 'setUiPosition'
   | 'setRepresentative'
   | 'setChildProps'
-  | 'setChildPropsFollow'
-  | 'setChildPropsForRefs'
+  | 'setRefDisplayFollow'
+  | 'setRefDisplayInherit'
   | 'deleteChoice'
   | 'restoreChoice'
   | 'purgeChoice'
@@ -1253,28 +1253,28 @@ export function propsCommands(
     },
 
     /**
-     * 写引用块这一跳的**覆盖**（`_childPropsFollow`）：`follow` ＝ 跟随源块（删格），
+     * 写引用块这一跳的**覆盖**（`_refDisplayFollow`）：`follow` ＝ 跟随源块（删格），
      * `on`／`off` ＝ 这一跳强制继承／强制停止。
      *
      * 只对当前是传递型引用的块有可见效果；非引用块写了也只是记下意图（正文以后
      * 变成纯引用时生效），不做「现在不是就拒写」——界面只在真有这一跳时露出这一行。
      */
-    setChildPropsFollow: (blockId, mode: ChildPropsFollowMode) => {
+    setRefDisplayFollow: (blockId, mode: RefDisplayFollowMode) => {
       const parent = find(blockId)
       if (!parent) return
       const next = mode === 'follow' ? undefined : mode === 'on'
-      d.run((tx) => tx.patch(blockId, (b) => patchProp(b, CHILD_PROPS_FOLLOW_PROP, next)))
+      d.run((tx) => tx.patch(blockId, (b) => patchProp(b, REF_DISPLAY_FOLLOW_PROP, next)))
       repaintSubtree(parent)
     },
 
     /**
-     * 写源块级默认（`_childPropsForRefs`）：`on` ＝ 恢复继承（删格），
-     * `off` ＝ 所有指向本块的引用都不再继承这份显示声明（引用块仍可逐跳覆盖）。
+     * 写源块级默认（`_refDisplayInherit`）：`on` ＝ 恢复继承（删格），
+     * `off` ＝ 所有指向本块的引用都不再继承这份显示（子块属性与正文染色；引用块仍可逐跳覆盖）。
      */
-    setChildPropsForRefs: (blockId, on: boolean) => {
+    setRefDisplayInherit: (blockId, on: boolean) => {
       if (!find(blockId)) return
       d.run((tx) =>
-        tx.patch(blockId, (b) => patchProp(b, CHILD_PROPS_FOR_REFS_PROP, on ? undefined : false)),
+        tx.patch(blockId, (b) => patchProp(b, REF_DISPLAY_INHERIT_PROP, on ? undefined : false)),
       )
       repaintRefChildren(blockId)
     },

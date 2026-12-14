@@ -33771,20 +33771,20 @@ await check(
      * `_childProps` 照常生效；开回默认＝删格（不是落一个 true）。
      * 传递目标那一跳的判据在单测（`props-line.test.ts`）里，这里钉命令与落盘。
      */
-    await page.evaluate((h) => window.__qua.invoke('core.props/set-child-props-follow', { blockId: h, mode: 'off' }), fx.host)
+    await page.evaluate((h) => window.__qua.invoke('core.props/set-ref-display-follow', { blockId: h, mode: 'off' }), fx.host)
     await page.waitForTimeout(400)
     const followOff = await page.evaluate(({ host, child }) => {
       const el = document.querySelector(`.blk[data-block-id="${child}"]`)?.querySelector(':scope > .blk-props-line')
       return {
-        stored: window.__qua.__editor.store.find(host)?.props?._childPropsFollow,
+        stored: window.__qua.__editor.store.find(host)?.props?._refDisplayFollow,
         ownLine: el?.textContent ?? '',
       }
     }, { host: fx.host, child: fx.childId })
     assert(followOff.stored === false, `关掉继承应落盘 false：${JSON.stringify(followOff)}`)
     assert(followOff.ownLine.includes('创建于'), `关掉目标继承后自己的声明仍应显示：${JSON.stringify(followOff)}`)
-    await page.evaluate((h) => window.__qua.invoke('core.props/set-child-props-follow', { blockId: h, mode: 'follow' }), fx.host)
+    await page.evaluate((h) => window.__qua.invoke('core.props/set-ref-display-follow', { blockId: h, mode: 'follow' }), fx.host)
     await page.waitForTimeout(200)
-    const followOn = await page.evaluate((h) => window.__qua.__editor.store.find(h)?.props?._childPropsFollow, fx.host)
+    const followOn = await page.evaluate((h) => window.__qua.__editor.store.find(h)?.props?._refDisplayFollow, fx.host)
     assert(followOn === undefined, '开回默认应删格（不落 true）')
 
     // 撤掉声明 ⇒ 直接子块的行消失（现算，零残留）
@@ -37569,25 +37569,25 @@ await check('T303c 正文染色穿过传递型引用：源默认/引用覆盖可
   assert(openTint.includes('--ui-identity-red'), `默认开：目标 tree 色应进入引用子块：${openTint}`)
 
   // 源块默认关 ⇒ 子块停
-  await page.evaluate((t) => window.__qua.invoke('core.props/set-child-props-for-refs', { blockId: t, on: false }), fx.tgt)
+  await page.evaluate((t) => window.__qua.invoke('core.props/set-ref-display-inherit', { blockId: t, on: false }), fx.tgt)
   await page.waitForTimeout(300)
   const sourceOff = await tintOf(fx.child)
   assert(sourceOff === '', `源块级默认关后引用子块应停染：${sourceOff}`)
 
   // 引用级强制开 ⇒ 回来
-  await page.evaluate((r) => window.__qua.invoke('core.props/set-child-props-follow', { blockId: r, mode: 'on' }), fx.ref)
+  await page.evaluate((r) => window.__qua.invoke('core.props/set-ref-display-follow', { blockId: r, mode: 'on' }), fx.ref)
   await page.waitForTimeout(300)
   const forcedOn = await tintOf(fx.child)
   assert(forcedOn.includes('--ui-identity-red'), `引用级强制开应覆盖源默认：${forcedOn}`)
 
   // 引用级强制关 ⇒ 停
-  await page.evaluate((r) => window.__qua.invoke('core.props/set-child-props-follow', { blockId: r, mode: 'off' }), fx.ref)
+  await page.evaluate((r) => window.__qua.invoke('core.props/set-ref-display-follow', { blockId: r, mode: 'off' }), fx.ref)
   await page.waitForTimeout(300)
   const forcedOff = await tintOf(fx.child)
   assert(forcedOff === '', `引用级强制关后子块应停染：${forcedOff}`)
 
   // 开回去 + 改目标色 ⇒ 沿窗重画
-  await page.evaluate((r) => window.__qua.invoke('core.props/set-child-props-follow', { blockId: r, mode: 'on' }), fx.ref)
+  await page.evaluate((r) => window.__qua.invoke('core.props/set-ref-display-follow', { blockId: r, mode: 'on' }), fx.ref)
   await page.waitForTimeout(300)
   await page.evaluate((t) => window.__qua.invoke('core.block/set-color', { blockId: t, color: 'green' }), fx.tgt)
   await page.waitForTimeout(300)
@@ -42000,7 +42000,7 @@ await check('T339 划选经过引用：显示名随原生选区一起选中，�
  * 宿主还在（popovers 仍 1）、菜单在最上可点、真按一下落盘。
  * 前置用**真的传递型引用块**当视图 owner：这一行只在「正文只有一枚引用」的块上有面。
  */
-await check('T340 浮层里开菜单：旧浮层关闭、新菜单在最上且可点（编辑子块显示声明 → 沿传递型引用展开）', async () => {
+await check('T340 浮层里开菜单：旧浮层关闭、新菜单在最上且可点（编辑子块行内属性）', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await page.evaluate(() => window.__qua.quiet(true))
   await openFirstPage(page)
@@ -42040,11 +42040,14 @@ await check('T340 浮层里开菜单：旧浮层关闭、新菜单在最上且�
   await page.mouse.click(editAt.x, editAt.y)
   await page.waitForSelector('.layer', { timeout: 3000 })
   await page.waitForTimeout(150)
+  // 策略行已搬到块配置；这里只剩属性清单——筛出目标属性，测的是宿主面之上的可点性
+  await page.fill('.layer-input', '创建于')
+  await page.waitForTimeout(120)
 
   const state = await page.evaluate(() => {
     const layer = document.querySelector('.layer')
-    const row = document.querySelector('.layer-item[data-id="childprop-follow"]')
-    if (!layer || !row) return { err: 'no follow row', ids: [...document.querySelectorAll('.layer-item')].map((e) => e.dataset.id) }
+    const row = document.querySelector('.layer-item[data-id="childprop/core/created"]')
+    if (!layer || !row) return { err: 'no prop row', ids: [...document.querySelectorAll('.layer-item')].map((e) => e.dataset.id) }
     const r = row.getBoundingClientRect()
     const x = r.left + Math.min(60, r.width / 2)
     const y = r.top + r.height / 2
@@ -42060,14 +42063,14 @@ await check('T340 浮层里开菜单：旧浮层关闭、新菜单在最上且�
 
   assert(state.popovers === 1, `宿主面留着（菜单住它之上）：${JSON.stringify(state)}`)
   assert(state.layers === 1, `同屏只留一个菜单：${JSON.stringify(state)}`)
-  assert(state.hit === 'childprop-follow', `展开行应在最上、可点：${JSON.stringify(state)}`)
+  assert(state.hit === 'childprop/core/created', `属性行应在最上、可点：${JSON.stringify(state)}`)
   await page.mouse.click(state.x, state.y)
   await page.waitForTimeout(250)
-  const off = await page.evaluate((h) => window.__qua.__editor.store.find(h)?.props?._childPropsFollow, host)
-  assert(off === false, `点展开行应落盘 false：${JSON.stringify({ off, state })}`)
+  const props = await page.evaluate((h) => window.__qua.__editor.store.find(h)?.props?._childProps ?? [], host)
+  assert(Array.isArray(props) && props.includes('core/created'), `点属性行应落盘 _childProps：${JSON.stringify({ props, state })}`)
 
   await ctx.close()
-  return `浮层→菜单：旧浮层关闭、沿传递型引用展开行在最上并落 false`
+  return `浮层→菜单：旧浮层关闭、子块行内属性行在最上并落盘 _childProps`
 })
 /**
  * T341｜**源块级默认**：在目标页关一次，指向它的所有传递型引用都不再继承；
@@ -42112,22 +42115,23 @@ await check('T341 引用继承的源级默认：目标页关 ⇒ 所有引用停
   const before = await lineOf(fx.child)
   assert(String(before).includes('创建于'), `前置：引用子块应继承目标声明：${JSON.stringify(before)}`)
 
-  // 在目标块上关「引用我的块继承显示」——源级一次配置
-  await page.evaluate((t) => window.__qua.invoke('core.props/child-props-menu', { blockId: t }), fx.tgt)
-  await page.waitForSelector('.layer-item[data-id="childprop-for-refs"]', { timeout: 3000 })
-  const srcState = await page.evaluate(
-    () => document.querySelector('.layer-item[data-id="childprop-for-refs"] .layer-key')?.textContent,
-  )
-  assert(srcState === '开', `源块行右侧应显示「开」：${JSON.stringify(srcState)}`)
-  const srcPt = await page.evaluate(() => {
-    const r = document.querySelector('.layer-item[data-id="childprop-for-refs"]').getBoundingClientRect()
-    return { x: r.left + 60, y: r.top + r.height / 2 }
+  // 在目标块的块配置里关「引用我的块继承显示」——源级一次配置
+  await openPropsDrawer(page, fx.tgt)
+  await page.waitForSelector('.props-drawer .prop-row[data-ref-expand="for-refs"]', { timeout: 3000 })
+  const srcState = await page.evaluate(() => {
+    const row = document.querySelector('.props-drawer .prop-row[data-ref-expand="for-refs"]')
+    return {
+      active: row?.querySelector('.ref-expand-btn[data-active="1"]')?.textContent ?? '',
+      buttons: [...(row?.querySelectorAll('.ref-expand-btn') ?? [])].map((b) => b.textContent),
+    }
   })
-  await page.mouse.click(srcPt.x, srcPt.y)
+  assert(srcState.buttons.join('|') === '开|关' && srcState.active === '开',
+    `源块行应显示开/关且当前为开：${JSON.stringify(srcState)}`)
+  await page.click('.props-drawer .prop-row[data-ref-expand="for-refs"] .ref-expand-btn[data-ref-value="off"]')
   await page.waitForTimeout(700)
   const afterSource = await page.evaluate(
     ({ t, c }) => ({
-      flag: window.__qua.__editor.store.find(t)?.props?._childPropsForRefs,
+      flag: window.__qua.__editor.store.find(t)?.props?._refDisplayInherit,
       line:
         document.querySelector(`.blk[data-block-id="${c}"]`)?.querySelector(':scope > .blk-props-line')?.textContent ??
         null,
@@ -42137,23 +42141,30 @@ await check('T341 引用继承的源级默认：目标页关 ⇒ 所有引用停
   assert(afterSource.flag === false, `源块关应落盘 false：${JSON.stringify(afterSource)}`)
   assert(afterSource.line === null, `源块关后引用子块的继承行应消失：${JSON.stringify(afterSource)}`)
 
-  // 引用块自己的例外：跟随源块（关）→ 点一下强制开 ⇒ 子块行回来
-  await page.evaluate((r) => window.__qua.invoke('core.props/child-props-menu', { blockId: r }), fx.ref)
-  await page.waitForSelector('.layer-item[data-id="childprop-follow"]', { timeout: 3000 })
-  const followState = await page.evaluate(
-    () => document.querySelector('.layer-item[data-id="childprop-follow"] .layer-key')?.textContent,
-  )
-  assert(followState === '跟随：关', `引用行右侧应显示「跟随：关」：${JSON.stringify(followState)}`)
-  const followPt = await page.evaluate(() => {
-    const r = document.querySelector('.layer-item[data-id="childprop-follow"]').getBoundingClientRect()
-    return { x: r.left + 60, y: r.top + r.height / 2 }
+  // 引用块自己的例外：走**块配置弹窗**（与面板同体的另一个壳）：跟随源块（关）→ 强制开 ⇒ 子块行回来
+  await page.evaluate((r) => window.__qua.invoke('core.block/configure', { blockId: r }), fx.ref)
+  await page.waitForSelector('.block-config .prop-row[data-ref-expand="follow"]', { timeout: 3000 })
+  const followState = await page.evaluate(() => {
+    const row = document.querySelector('.block-config .prop-row[data-ref-expand="follow"]')
+    const follow = row?.querySelector('.ref-expand-btn[data-ref-value="follow"]')
+    return {
+      active: row?.querySelector('.ref-expand-btn[data-active="1"]')?.textContent ?? '',
+      followLabel: follow?.textContent ?? '',
+      followTip: follow?.getAttribute('data-tip') ?? '',
+      buttons: [...(row?.querySelectorAll('.ref-expand-btn') ?? [])].map((b) => b.textContent),
+    }
   })
-  await page.mouse.click(followPt.x, followPt.y)
+  assert(followState.buttons.join('|') === '跟随源块|强制开|强制关' && followState.active === '跟随源块',
+    `引用行应三态且当前跟随源块：${JSON.stringify(followState)}`)
+  assert(followState.followTip === '跟随：关', `跟随档提示应报源块当前状态：${JSON.stringify(followState)}`)
+  await page.click('.block-config .prop-row[data-ref-expand="follow"] .ref-expand-btn[data-ref-value="on"]')
   await page.waitForTimeout(700)
   const afterForce = await page.evaluate(
     ({ r, c }) => ({
-      flag: window.__qua.__editor.store.find(r)?.props?._childPropsFollow,
-      state: document.querySelector('.layer-item[data-id="childprop-follow"] .layer-key')?.textContent,
+      flag: window.__qua.__editor.store.find(r)?.props?._refDisplayFollow,
+      state:
+        document.querySelector('.block-config .prop-row[data-ref-expand="follow"] .ref-expand-btn[data-active="1"]')
+          ?.textContent ?? '',
       line:
         document.querySelector(`.blk[data-block-id="${c}"]`)?.querySelector(':scope > .blk-props-line')?.textContent ??
         null,
@@ -42161,11 +42172,11 @@ await check('T341 引用继承的源级默认：目标页关 ⇒ 所有引用停
     { r: fx.ref, c: fx.child },
   )
   assert(afterForce.flag === true, `强制开应落盘 true：${JSON.stringify(afterForce)}`)
-  assert(afterForce.state === '强制开', `引用行右侧应显示「强制开」：${JSON.stringify(afterForce)}`)
+  assert(afterForce.state === '强制开', `引用行应显示「强制开」：${JSON.stringify(afterForce)}`)
   assert(String(afterForce.line).includes('创建于'), `强制开后子块继承行应回来：${JSON.stringify(afterForce)}`)
 
   await ctx.close()
-  return `源块关 ⇒ 引用子块停；引用块强制开 ⇒ 回来；O(1) 配置在源块`
+  return `源块关 ⇒ 引用子块停；引用块强制开 ⇒ 回来；策略行住面板与块配置`
 })
 
 /* -------------------------------------------------------------------------- */

@@ -12,8 +12,8 @@ import assert from 'node:assert/strict'
 import type { Block } from '../src/core/index.ts'
 import {
   belowFieldsFor,
-  CHILD_PROPS_FOLLOW_PROP,
-  CHILD_PROPS_FOR_REFS_PROP,
+  REF_DISPLAY_FOLLOW_PROP,
+  REF_DISPLAY_INHERIT_PROP,
   CHILD_PROPS_PROP,
   constrainBelowFields,
   ENGINE_CREATED,
@@ -340,7 +340,7 @@ test('传递型引用：正文只有一枚引用的块，其子块沿目标解�
   assert.deepEqual(viaBroken, [], '链上有一环带正文 ⇒ 断')
 
   /**
-   * 显式关掉继承（`_childPropsFollow: false`）：目标那一跳停住，但**本块自己的声明
+   * 显式关掉继承（`_refDisplayFollow: false`）：目标那一跳停住，但**本块自己的声明
    * 与标签声明照常**——开关管的是「目标透不透」，不是「这块有没有声明」。
    */
   const defMood = mkPropDef('心情', 'text', {}, 'def-follow')
@@ -351,7 +351,7 @@ test('传递型引用：正文只有一枚引用的块，其子块沿目标解�
   })
   const off = blk('pass-off', '', {
     [CHILD_PROPS_PROP]: [ENGINE_MODIFIED],
-    [CHILD_PROPS_FOLLOW_PROP]: false,
+    [REF_DISPLAY_FOLLOW_PROP]: false,
     _tags: ['tag-local'],
   })
   off.content = [{ id: 'r6', t: 'ref', to: 'tag-life' }]
@@ -369,7 +369,7 @@ test('传递型引用的策略链：源块默认管全部引用，引用块可�
   const targetOn = blk('src-on', '目标', { [CHILD_PROPS_PROP]: [ENGINE_CREATED] })
   const targetOff = blk('src-off', '目标', {
     [CHILD_PROPS_PROP]: [ENGINE_CREATED],
-    [CHILD_PROPS_FOR_REFS_PROP]: false,
+    [REF_DISPLAY_INHERIT_PROP]: false,
   })
   const passTo = (id: string, target: Block, props?: Record<string, unknown>): Block => {
     const b = blk(id, '', props)
@@ -384,14 +384,14 @@ test('传递型引用的策略链：源块默认管全部引用，引用块可�
   // 源块开（缺省）＋未覆盖 ⇒ 继承（现状不变）
   assert.equal(has(targetOn, passTo('r1', targetOn)), true)
   // 源块开＋这一跳强制关 ⇒ 不继承
-  assert.equal(has(targetOn, passTo('r2', targetOn, { [CHILD_PROPS_FOLLOW_PROP]: false })), false)
+  assert.equal(has(targetOn, passTo('r2', targetOn, { [REF_DISPLAY_FOLLOW_PROP]: false })), false)
   // 源块关＋未覆盖 ⇒ 不继承（源级一次配置管所有引用）
   assert.equal(has(targetOff, passTo('r3', targetOff)), false)
   // 源块关＋这一跳强制开 ⇒ 继承（个别例外）
-  assert.equal(has(targetOff, passTo('r4', targetOff, { [CHILD_PROPS_FOLLOW_PROP]: true })), true)
+  assert.equal(has(targetOff, passTo('r4', targetOff, { [REF_DISPLAY_FOLLOW_PROP]: true })), true)
 
   // 链式引用逐跳求值：每一跳都用自己的「源块默认 / 站点覆盖」
-  const midToOff = passTo('mid-open', targetOff, { [CHILD_PROPS_FOLLOW_PROP]: true })
+  const midToOff = passTo('mid-open', targetOff, { [REF_DISPLAY_FOLLOW_PROP]: true })
   assert.equal(has(targetOff, midToOff), true, '中间跳强制开 ⇒ 越过源块的关')
   const refToMid = passTo('ref-mid', midToOff)
   const child = blk('kid-chain', '子')
