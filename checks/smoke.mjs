@@ -48466,6 +48466,86 @@ await check('T510 挂载区 chrome 不进文本选区；正文/里层编辑器�
 })
 
 /**
+ * **T513：改指向跟着筛选走——kind chip 收窄时只动该类边，范围与总数在提交点写明。**
+ *
+ * 造两条指向页 P 的边：一条正文引用、一条属性引用。切到「正文」chip 后点改指向并改指到
+ * 页 Q：断言正文那条迁走、属性那条仍指 P（kind chip 是边种类轴，不是块轴）；
+ * 选择器标题在动手前就写明「筛选内 N 处，共 M 处」（M > N 含属性那条）。
+ */
+await check('T513 改指向按 kind chip 收窄：只迁正文引用，属性引用不动', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  const setup = await page.evaluate(() => {
+    const pages = window.__qua.pages()
+    const P = pages[0]
+    const Q = pages[1]
+    window.__qua.invoke('core.page/open', { pageId: Q.id })
+    const row = window.__qua.__editor.rows().map((r) => r.block).find((b) => b.id !== Q.id && b.children.length === 0)
+    window.__qua.focusBlock(row.id, 999)
+    window.__qua.invoke('core.editor/insert-block', { text: '属性引用源T513' })
+    const srcProp = window.__qua.blocks().find((b) => b.text === '属性引用源T513')
+    if (srcProp) window.__qua.invoke('core.props/create-def', { blockId: srcProp.id, label: '负责人', kind: 'ref', target: 'own' })
+    const def = window.__qua.propDefs().find((d) => d.label === '负责人')
+    if (def && srcProp) window.__qua.invoke('core.props/set-value', { blockId: srcProp.id, propId: def.id, value: P.id })
+    const ed = window.__qua.__editor
+    const inlineId = srcProp ? ed.insert.insertBlockAfter(srcProp.id, '正文引用源T513') : ''
+    if (inlineId) {
+      ed.write((tx) => {
+        tx.patch(inlineId, (b) => {
+          b.content = [
+            { t: 'text', v: '正文引用源T513 ' },
+            { id: 'T513-r-inline', t: 'ref', to: P.id, label: '创作者' },
+          ]
+        })
+      })
+      ed.renderAll()
+    }
+    const qAliases = ed.store.find(Q.id)?.props?._aliases ?? []
+    const qName = String(qAliases[0] ?? '').split('/').pop() ?? ''
+    return { P: P.id, Q: Q.id, srcProp: srcProp?.id ?? '', inlineId, def: def?.id ?? '', qName }
+  })
+  assert(setup.def && setup.srcProp && setup.inlineId && setup.qName, `前置造边失败：${JSON.stringify(setup)}`)
+  await page.evaluate((id) => window.__qua.invoke('core.block/focus-block', { blockId: id }), setup.P)
+  await page.waitForTimeout(400)
+  await mountTab(page, 'refs')
+  await page.waitForTimeout(250)
+  await page.locator('#editor .mount-derived-lens').first().click()
+  await page.waitForTimeout(200)
+  await page.locator('.popover.lenspop .mount-derived-kind[data-kind="inline"]').click()
+  await page.waitForTimeout(250)
+  const pre = await page.evaluate(({ inlineId, srcProp }) => {
+    const has = (id) => !!document.querySelector(`#editor .mount-editor .blk[data-block-id="${id}"]`)
+    return {
+      hasInline: has(inlineId),
+      hasProp: has(srcProp),
+      btn: document.querySelector('#editor .mount .mount-derived-retarget')?.textContent ?? '',
+    }
+  }, setup)
+  assert(pre.hasInline && !pre.hasProp, `前置：正文 chip 下应只见正文源：${JSON.stringify(pre)}`)
+  assert(pre.btn.includes('筛选内'), `筛选挂着时改指向按钮要自报范围：${JSON.stringify(pre)}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+  await page.locator('#editor .mount .mount-derived-retarget').first().click()
+  await page.waitForTimeout(350)
+  const head = await page.evaluate(() => document.querySelector('.layer-head')?.textContent ?? '')
+  const nums = head.match(/筛选内 (\d+) 处，共 (\d+) 处/)
+  assert(nums, `选择器标题应在动手前写明筛选内/总数两数：${head}`)
+  assert(Number(nums[1]) >= 1 && Number(nums[2]) > Number(nums[1]), `总数应大于筛选内（含没迁的属性边）：${head}`)
+  await page.locator('.layer-input').fill(setup.qName)
+  await page.waitForTimeout(300)
+  await page.locator('.layer .layer-item', { hasText: setup.qName }).first().click()
+  await page.waitForTimeout(700)
+  const after = await page.evaluate(({ inlineId, srcProp, def }) => ({
+    inlineTo: window.__qua.__editor.store.find(inlineId)?.content?.find((r) => r.t === 'ref')?.to ?? '',
+    propVal: window.__qua.__editor.store.find(srcProp)?.props?.[def] ?? null,
+  }), setup)
+  assert(after.inlineTo === setup.Q, `正文引用应已改指到 Q：${JSON.stringify(after)}（Q=${setup.Q}）`)
+  assert(after.propVal === setup.P, `属性引用不在「正文」范围，应仍指向 P：${JSON.stringify(after)}（P=${setup.P}）`)
+  await ctx.close()
+  return 'kind chip=正文 时只迁正文边；选择器预告筛选内/总数；属性边原样'
+})
+
+/**
  * **T511：块选区是模型状态，不是「键盘的主人」——焦点在别处时方向键归那个控件。**
  *
  * 块选区是**全局**的（点了输入框它也还在）。早先 `move-up` 只按 `blockSelection`

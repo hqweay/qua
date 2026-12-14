@@ -62,8 +62,42 @@ export interface RetargetPlanInput {
   find: (id: string) => Block | undefined
   /** 本次要迁的 kind；缺省＝全部可改指的引用 kind（不含 tag／cites） */
   kinds?: readonly RetargetKind[]
+  /**
+   * 只迁这些源块的边（面板筛选收窄）。缺省＝全部源块。
+   * 范围外的边不计数、不 blocked——「看得见的才动」，范围外的只读引用不卡整批。
+   */
+  onlyFromIds?: ReadonlySet<string>
   /** 标签类块 id 集（与边层 `collectTagClassIds` 同一份）；跨类改指检查用 */
   tagClassIds: ReadonlySet<string>
+}
+
+const DEFAULT_KINDS: readonly RetargetKind[] = ['inline', 'property', 'embed', 'tagMention']
+
+/**
+ * 一条边在不在本次范围里：预览计数与正式计划共用这一份判据，
+ * 范围外不计数、不 blocked。出处边（cites）永远不在内（带 locator）。
+ */
+function edgeInScope(
+  e: RelationEdge,
+  kinds: ReadonlySet<RetargetKind>,
+  onlyFromIds?: ReadonlySet<string>,
+): boolean {
+  if (e.kind !== 'tag' && !isRefKind(e.kind)) return false
+  if (e.kind === 'cites') return false
+  if (!kinds.has(e.kind as RetargetKind)) return false
+  if (onlyFromIds && !onlyFromIds.has(e.from)) return false
+  return true
+}
+
+/** 在范围内边的 occurrence 总数（按边计，与计划 total 同口径）；供开选择器前预告处数 */
+export function retargetEdgeCount(
+  edges: readonly RelationEdge[],
+  input: { kinds?: readonly RetargetKind[]; onlyFromIds?: ReadonlySet<string> },
+): number {
+  const kinds = new Set<RetargetKind>(input.kinds ?? DEFAULT_KINDS)
+  let n = 0
+  for (const e of edges) if (edgeInScope(e, kinds, input.onlyFromIds)) n += e.count ?? 1
+  return n
 }
 
 /** 一块上带 `#` 风味且指向 from 的 run 是否会被改到非标签类目标 */
@@ -79,7 +113,7 @@ function flipsHashRun(src: Block, fromId: string, toId: string, tagClassIds: Rea
  * `blocked`，不写——避免悄悄把分类提及变成普通引用。
  */
 export function planRetarget(fromId: string, toId: string, input: RetargetPlanInput): RetargetPlan {
-  const kinds = new Set<RetargetKind>(input.kinds ?? ['inline', 'property', 'embed', 'tagMention'])
+  const kinds = new Set<RetargetKind>(input.kinds ?? DEFAULT_KINDS)
   if (fromId === toId) return { patches: [], blocked: [], total: 0 }
 
   const patches = new Map<string, RetargetPatch>()
@@ -100,11 +134,8 @@ export function planRetarget(fromId: string, toId: string, input: RetargetPlanIn
 
   for (const e of input.edges) {
     if (e.to !== fromId) continue
-    const kind = e.kind
-    if (kind !== 'tag' && !isRefKind(kind)) continue
-    // 出处带 locator，改指会伪造页码；即使调用方把边递进来也跳过（零补丁、零计数）
-    if (kind === 'cites') continue
-    if (!kinds.has(kind)) continue
+    if (!edgeInScope(e, kinds, input.onlyFromIds)) continue
+    const kind = e.kind as RetargetKind
     const src = input.find(e.from)
     if (!src) continue
     total += e.count ?? 1

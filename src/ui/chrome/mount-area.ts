@@ -112,6 +112,18 @@ export interface ViewBodyHost {
   dispose(): void
 }
 
+/**
+ * 改指向的范围（装配层只消费、不重算）：面板「看得见的」那批。
+ * 镜头条件按源块收窄、kind chip 按边种类收窄，两轴独立取交；
+ * 都不在时整条回调不带范围 = 全量，与无筛选时完全一致。
+ */
+export interface RetargetScope {
+  /** 镜头条件筛出的源块 id 集（块粒度；同块的多类边都在内，种类由 refKind/kinds 收） */
+  sourceIds?: readonly string[]
+  /** 当前 kind chip（仅引用栏大纲看法）；'cites' 选无可改指类，装配层交集后为空 */
+  refKind?: RefKind
+}
+
 export interface MountAreaDeps {
   store: BlockStore
   /** 写入事务入口：执行者在装配层，这里只原样转给编辑器（见 `Run`） */
@@ -258,9 +270,14 @@ export interface MountAreaDeps {
   openDirMenu: OpenDirMenu
   /**
    * 改指向：反链栏（refs）／成员栏（members）抬头各一颗。
-   * UI 只报「哪个面、锚点、触发者」，选目标与写库归装配层。
+   * UI 只报「哪个面、锚点、触发者、当前筛选范围」，选目标与写库归装配层。
    */
-  onRetarget?: (source: 'refs' | 'members', anchor: DOMRect, trigger: HTMLElement) => void
+  onRetarget?: (
+    source: 'refs' | 'members',
+    anchor: DOMRect,
+    trigger: HTMLElement,
+    scope?: RetargetScope,
+  ) => void
   /**
    * 这一台挂载区所在的表面（`dock` 是右槽窄列：镜头面板要向主内容一侧开）。
    * 只影响浮层落位，不影响数据与写路径。
@@ -1756,6 +1773,36 @@ export class MountArea {
     return { filtered, records }
   }
 
+  /** 改指向是否被筛选收窄（按钮文案与抬头重绘键读这一格；装载未穷尽时集不全，不算收窄） */
+  private retargetScopeActive(host: Block, source: DerivedSource, kind: DerivedViewKind): boolean {
+    if (this.derivedPending(host, source)) return false
+    return (
+      this.filterActive(host, source) ||
+      (source === 'refs' && kind === 'outline' && this.refKind !== 'all')
+    )
+  }
+
+  /**
+   * 改指向此刻的范围：镜头条件（筛出的源块）∩ kind chip（边种类），与「看得见的记录」同一批。
+   * 点击时现算（筛选可能刚变过），口径与一键折/展同一条；两轴都不在返回 undefined = 全量。
+   */
+  private retargetScopeOf(
+    host: Block,
+    source: DerivedSource,
+    kind: DerivedViewKind,
+  ): RetargetScope | undefined {
+    if (!this.retargetScopeActive(host, source, kind)) return undefined
+    const byFilter = this.filterActive(host, source)
+    const refKind = this.refKind
+    const byKind = source === 'refs' && kind === 'outline' && refKind !== 'all'
+    return {
+      ...(byFilter
+        ? { sourceIds: this.displayedDerivedRecords(host, source).records.map((r) => r.block.id) }
+        : {}),
+      ...(byKind ? { refKind } : {}),
+    }
+  }
+
   /**
    * 一键折/展（引用栏）：只动**关联型**的根，方向随现状翻面——有关联型折着 ⇒ 全展开，
    * 否则全折。动作时现算（筛选与 kind 都可能刚变过），动的是「此刻看得见的根」。
@@ -1907,6 +1954,7 @@ export class MountArea {
         : []
     const anyFolded = assocIds.some((id) => Boolean(this.block.ed?.doc.folded?.[id]))
     const lensActive = this.derivedLensActive(host, entry.source, kind)
+    const retargetScoped = this.retargetScopeActive(host, entry.source, kind)
     /**
      * **只有抬头读的这几格真变了才重贴**：`refreshDerivedHead` 在每条 store 通知上都会来，
      * 而打字不会改条数、新建子块不会改这一栏的成员。重建一次就把条数与条件说明
@@ -1920,6 +1968,7 @@ export class MountArea {
       assocIds.join(','),
       anyFolded ? 1 : 0,
       lensActive ? 1 : 0,
+      retargetScoped ? 1 : 0,
       this.deps.onRetarget ? 1 : 0,
       this.deps.openMenu ? 1 : 0,
     ].join('|')
@@ -1974,14 +2023,20 @@ export class MountArea {
     actions.className = 'mount-derived-actions'
 
     // 改指向：反链栏／成员栏各一颗（选目标与写库归装配层，这里只发意图）
+    // 筛选挂着时按钮自报范围——动作的含义不能只活在漏斗那枚状态点上
     if (this.deps.onRetarget && (entry.source === 'refs' || entry.source === 'members')) {
       const retargetBtn = document.createElement('button')
       retargetBtn.type = 'button'
       retargetBtn.className = 'mount-derived-retarget'
-      retargetBtn.textContent = t('ui.mount.retarget')
-      retargetBtn.dataset.tip = t('ui.mount.retargetHint')
+      retargetBtn.textContent = t(retargetScoped ? 'ui.mount.retargetScoped' : 'ui.mount.retarget')
+      retargetBtn.dataset.tip = t(retargetScoped ? 'ui.mount.retargetScopedHint' : 'ui.mount.retargetHint')
       retargetBtn.addEventListener('click', () => {
-        this.deps.onRetarget!(entry.source as 'refs' | 'members', retargetBtn.getBoundingClientRect(), retargetBtn)
+        this.deps.onRetarget!(
+          entry.source as 'refs' | 'members',
+          retargetBtn.getBoundingClientRect(),
+          retargetBtn,
+          this.retargetScopeOf(host, entry.source, kind),
+        )
       })
       actions.appendChild(retargetBtn)
     }

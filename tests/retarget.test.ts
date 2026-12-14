@@ -5,14 +5,15 @@
  *   ① 只改命中 kind 的槽，其余槽一个字节不动；
  *   ② 同一块多种 kind 命中 ⇒ 合成一笔补丁（一次撤销的一部分）；
  *   ③ tag 去重保序、正文走 canWriteText 闸、跨类改指拦下；
- *   ④ from===to 是 no-op。
+ *   ④ from===to 是 no-op；
+ *   ⑤ 筛选收窄：onlyFromIds 外的边不计数、不 blocked，kinds 只动交集内的种类。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Block } from '../src/core/model/model.ts'
 import { textRuns, type RefRun } from '../src/core/model/runs.ts'
 import type { RelationEdge } from '../src/core/relations/relations.ts'
-import { planRetarget, applyRetargetPlan, type RetargetPlan } from '../src/core/relations/retarget.ts'
+import { planRetarget, applyRetargetPlan, retargetEdgeCount, type RetargetPlan } from '../src/core/relations/retarget.ts'
 
 const b = (id: string, opts: Partial<Block> = {}): Block => ({
   id,
@@ -116,6 +117,69 @@ test('只读正文：canWriteText 不通过 ⇒ blocked', () => {
   })
   assert.equal(plan.blocked.length, 1)
   assert.equal(plan.blocked[0]!.reason, 'readonly-text')
+})
+
+test('筛选收窄：onlyFromIds 只动范围内源块，范围外不计数', () => {
+  const inSrc = b('in', { content: [...textRuns('x'), ref('r1', 'old')] })
+  const outSrc = b('out', { content: [...textRuns('y'), ref('r2', 'old')] })
+  const blocks = [inSrc, outSrc]
+  const edges = edgesOf(['in', 'old', 'inline'], ['out', 'old', 'inline'])
+  const only = new Set(['in'])
+  assert.equal(retargetEdgeCount(edges, {}), 2)
+  assert.equal(retargetEdgeCount(edges, { onlyFromIds: only }), 1)
+  const plan = planRetarget('old', 'new', {
+    edges,
+    find: (id) => blocks.find((x) => x.id === id),
+    onlyFromIds: only,
+    tagClassIds: TAG,
+  })
+  assert.equal(plan.total, 1)
+  assert.equal(plan.blocked.length, 0)
+  apply(plan, blocks)
+  assert.equal(inSrc.content.find((r) => r.t === 'ref')!.to, 'new')
+  assert.equal(outSrc.content.find((r) => r.t === 'ref')!.to, 'old', '筛选外的引用原样不动')
+})
+
+test('筛选收窄：范围外只读块不 blocked，范围内照常改', () => {
+  const journal = b('j', { props: { _date: '2026-01-01' }, content: [...textRuns('x'), ref('r1', 'old')] })
+  const normal = b('n', { content: [...textRuns('y'), ref('r2', 'old')] })
+  const blocks = [journal, normal]
+  const plan = planRetarget('old', 'new', {
+    edges: edgesOf(['j', 'old', 'inline'], ['n', 'old', 'inline']),
+    find: (id) => blocks.find((x) => x.id === id),
+    onlyFromIds: new Set(['n']),
+    tagClassIds: TAG,
+  })
+  assert.equal(plan.blocked.length, 0, '范围外的只读引用不卡整批')
+  assert.equal(plan.total, 1)
+  apply(plan, blocks)
+  assert.equal(normal.content.find((r) => r.t === 'ref')!.to, 'new')
+})
+
+test('kind 收窄：同一块 inline＋property，只给 property 时正文不动', () => {
+  const src = b('src', {
+    content: [...textRuns('x'), ref('r1', 'old')],
+    props: { author: 'old' },
+  })
+  const plan = planRetarget('old', 'new', {
+    edges: edgesOf(['src', 'old', 'inline'], ['src', 'old', 'property', 'author']),
+    find: (id) => [src].find((x) => x.id === id),
+    kinds: ['property'],
+    tagClassIds: TAG,
+  })
+  assert.equal(plan.total, 1)
+  apply(plan, [src])
+  assert.equal(src.props!.author, 'new')
+  assert.equal(src.content.find((r) => r.t === 'ref')!.to, 'old', '未交集的种类不跟着动')
+})
+
+test('计数口径：edge count 按处计，cites 边不计', () => {
+  const edges: RelationEdge[] = [
+    { from: 'a', to: 'old', kind: 'inline', count: 3 },
+    { from: 'b', to: 'old', kind: 'cites', count: 2 },
+  ]
+  assert.equal(retargetEdgeCount(edges, {}), 3)
+  assert.equal(retargetEdgeCount(edges, { kinds: ['inline'] }), 3)
 })
 
 test('from===to 是 no-op', () => {

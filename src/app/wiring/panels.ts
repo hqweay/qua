@@ -99,7 +99,7 @@ import type { Layers, Row } from '../../ui/overlay/layers.ts'
 import { openIconPicker } from '../../ui/overlay/icon-picker.ts'
 import { openChoicePicker } from '../choice-picker.ts'
 import { createNameChoice, openNameChoice, openTagChoice } from '../retrieval/name-choice.ts'
-import { BUILTIN_LABEL, MountArea, type ViewBodyHost } from '../../ui/chrome/mount-area.ts'
+import { BUILTIN_LABEL, MountArea, type RetargetScope, type ViewBodyHost } from '../../ui/chrome/mount-area.ts'
 import { PropertiesPanel, makeCellEditor, type AssetSourceRequest, type PropertiesDeps } from '../../ui/block-ui/properties.ts'
 import { openCalcFlow as openCalcFlowShared } from '../../ui/block-ui/calc-flow.ts'
 import type { ValueExpr } from '../../core/index.ts'
@@ -116,7 +116,7 @@ import { editorRun } from '../../view/editor/editor-run.ts'
 import { renderAssetSource, renderNamePrompt } from '../../ui/overlay/panels.ts'
 import type { OwnerStore } from './owners.ts'
 import { collectTagClassIds } from '../../core/relations/relations.ts'
-import { planRetarget, applyRetargetPlan, type RetargetKind } from '../../core/relations/retarget.ts'
+import { planRetarget, applyRetargetPlan, retargetEdgeCount, type RetargetKind } from '../../core/relations/retarget.ts'
 
 export type PanelsDeps = {
   blocks: BlockStore
@@ -2253,12 +2253,43 @@ export function setupPanels(deps: PanelsDeps) {
     focus?: { onFocus: (editor: BlockEditor) => void; onDispose: (editor: BlockEditor) => void }
   }
 
-  /** 改指向：选一个目标块，把「指向当前宿主」的指针改过去（反链栏＝引用 kinds，成员栏＝tag） */
-  function handleRetarget(spec: MountSurface, surface: 'refs' | 'members', anchor: DOMRect, trigger: HTMLElement): void {
+  /**
+   * 改指向：选一个目标块，把「指向当前宿主」的指针改过去（反链栏＝引用 kinds，成员栏＝tag）。
+   * 面板带筛选范围时只动筛选内（kind chip 与镜头条件取交），范围与总数在选择器标题里预告；
+   * 筛选内一处都没有就不开选择器，直接说明——为没有事可选的动作开一层浮层是噪声。
+   */
+  function handleRetarget(
+    spec: MountSurface,
+    surface: 'refs' | 'members',
+    anchor: DOMRect,
+    trigger: HTMLElement,
+    scope?: RetargetScope,
+  ): void {
     const host = spec.host()
     if (!host) return
     const fromId = host.id
-    const kinds: readonly RetargetKind[] = surface === 'members' ? ['tag'] : ['inline', 'property', 'embed', 'tagMention']
+    const baseKinds: readonly RetargetKind[] =
+      surface === 'members' ? ['tag'] : ['inline', 'property', 'embed', 'tagMention']
+    // kind chip 只收窄边种类（不是块集）：同块多种边时，其他种类不跟着动
+    const kinds: readonly RetargetKind[] = scope?.refKind
+      ? baseKinds.filter((k) => k === scope.refKind)
+      : baseKinds
+    // chip 选在摘录上：交集为空不是「没有引用」，是指向带 locator 的出处改不得，须说清哪件事
+    if (kinds.length === 0) {
+      app.toast(t('ui.mount.retargetCites'), 'warn')
+      return
+    }
+    const onlyFromIds = scope?.sourceIds ? new Set(scope.sourceIds) : undefined
+    const scoped = scope !== undefined
+    const edgesNow = kb.relationsTo(fromId)
+    // 分母是全部可改指边（未收窄的 kinds）：只切 kind chip 时与分子不同数，对照才有信息
+    const totalNow = retargetEdgeCount(edgesNow, { kinds: baseKinds })
+    const scopedNow = retargetEdgeCount(edgesNow, { kinds, onlyFromIds })
+    // 只在收窄时提前拦：无筛选维持原流程（在选择器里现算），已装载穷尽的筛选集不会再长出边
+    if (scoped && scopedNow === 0) {
+      app.toast(t('ui.mount.retargetFilteredEmpty'), 'warn')
+      return
+    }
     openNameChoice({
       layers,
       forest: kb.roots(),
@@ -2267,7 +2298,9 @@ export function setupPanels(deps: PanelsDeps) {
       excludeIds: [fromId],
       anchor,
       trigger,
-      title: t('ui.mount.retargetPickTitle'),
+      title: scoped
+        ? t('ui.mount.retargetPickTitleScoped', { count: scopedNow, total: totalNow })
+        : t('ui.mount.retargetPickTitle'),
       emptyText: t('ui.mount.retargetPickEmpty'),
       idPrefix: 'retarget',
       onPick: (pick) => {
@@ -2285,7 +2318,7 @@ export function setupPanels(deps: PanelsDeps) {
         try {
           ed.write((tx) => {
             const edges = kb.relationsTo(fromId)
-            const plan = planRetarget(fromId, toId, { edges, find: (id) => kb.get(id), kinds, tagClassIds })
+            const plan = planRetarget(fromId, toId, { edges, find: (id) => kb.get(id), kinds, onlyFromIds, tagClassIds })
             if (plan.blocked.length > 0 || plan.total === 0) {
               blocked = plan.blocked.length
               return
@@ -2298,10 +2331,13 @@ export function setupPanels(deps: PanelsDeps) {
           ed.finishUndoEntry('other')
         }
         if (!done) {
-          app.toast(t(blocked > 0 ? 'ui.mount.retargetBlocked' : 'ui.mount.retargetEmpty'), 'warn')
+          app.toast(
+            t(blocked > 0 ? 'ui.mount.retargetBlocked' : scoped ? 'ui.mount.retargetFilteredEmpty' : 'ui.mount.retargetEmpty'),
+            'warn',
+          )
           return
         }
-        app.toast(t('ui.mount.retargetDone', { count }), 'ok')
+        app.toast(t(scoped ? 'ui.mount.retargetDoneScoped' : 'ui.mount.retargetDone', { count }), 'ok')
         spec.renderSurface()
       },
     })
@@ -2356,7 +2392,7 @@ export function setupPanels(deps: PanelsDeps) {
       openMenu: (o) => layers.openMenu(o),
       openDirMenu: (o) => openDirMenu(layers, o),
       openSelectionMenu: (ids, anchor, trigger) => openViewSelectionMenu(ids, anchor, trigger),
-      onRetarget: (surface, anchor, trigger) => handleRetarget(spec, surface, anchor, trigger),
+      onRetarget: (surface, anchor, trigger, scope) => handleRetarget(spec, surface, anchor, trigger, scope),
       // 大纲分支的切换下拉：与视图宿主那条同一个菜单（装配层现画行，这里只给锚点）
       derivedKind: (hostBlock, source) => {
         const mountHost = mountHostOf(hostBlock)
