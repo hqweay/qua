@@ -38355,9 +38355,65 @@ await check('T306 自定义色：色盘选 hex 写入并进最近色；chip soft
   })
   assert(again.present && again.on, `重开选择器应看到最近自定义色且选中态跟上：${JSON.stringify(again)}`)
   await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+
+  /**
+   * 身份色的**暗色形式**：内置色与自定义色同一条 OKLCH 提亮（色相留住、明度抬到暗底上
+   * 读得出来）。断言用可观察量、不钉色值：暗色比亮色亮、绿色还是最大的那个通道、
+   * 内置黄仍是暖色、且都没回落到正文色（回落＝CSS 没解析出来，getComputedStyle 会给出继承色）。
+   * 计算色可能是 `oklch(…)`（相对色），canvas 把它归一到 sRGB，两种写法都能量。
+   */
+  const inkRgb = async () =>
+    page.evaluate(() => {
+      const toRgb = (css) => {
+        const cv = document.createElement('canvas')
+        cv.width = cv.height = 1
+        const ctx = cv.getContext('2d', { willReadFrequently: true })
+        ctx.fillStyle = css
+        ctx.fillRect(0, 0, 1, 1)
+        return Array.from(ctx.getImageData(0, 0, 1, 1).data).slice(0, 3)
+      }
+      const probe = document.createElement('span')
+      probe.style.color = 'var(--ui-identity-yellow)'
+      document.body.appendChild(probe)
+      const yellow = toRgb(getComputedStyle(probe).color)
+      probe.remove()
+      const dot = document.querySelector('.props-drawer .prop-face-dot')
+      return { custom: toRgb(dot ? getComputedStyle(dot).backgroundColor : 'transparent'), yellow }
+    })
+  const lum = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b
+  const themeTo = async (t) => {
+    await page.evaluate((th) => window.__qua.setTheme(th), t)
+    await page.waitForFunction((th) => document.body.dataset.theme === th, t, { timeout: 3000 })
+  }
+  await themeTo('light')
+  const lightInk = await inkRgb()
+  await themeTo('dark')
+  const darkInk = await inkRgb()
+  assert(
+    lightInk.custom[1] > lightInk.custom[0] && lightInk.custom[1] > lightInk.custom[2],
+    `自定义色的亮色形式应是绿：${JSON.stringify(lightInk.custom)}`,
+  )
+  assert(
+    darkInk.custom[1] > darkInk.custom[0] && darkInk.custom[1] > darkInk.custom[2],
+    `自定义色的暗色形式必须留住色相（绿），实际 ${JSON.stringify(darkInk.custom)}`,
+  )
+  assert(
+    lum(darkInk.custom) > lum(lightInk.custom) + 20,
+    `暗色形式必须比亮色形式亮（否则暗底上读不出来）：${JSON.stringify(lightInk.custom)} → ${JSON.stringify(darkInk.custom)}`,
+  )
+  assert(
+    darkInk.yellow[0] > darkInk.yellow[1] && darkInk.yellow[1] > darkInk.yellow[2],
+    `内置色经 token 链也要抬明度并留住暖色相，实际 ${JSON.stringify(darkInk.yellow)}`,
+  )
+  assert(
+    lum(darkInk.yellow) > lum(lightInk.yellow) + 20,
+    `内置色的暗色形式同样必须更亮：${JSON.stringify(lightInk.yellow)} → ${JSON.stringify(darkInk.yellow)}`,
+  )
+  await themeTo('light')
 
   await ctx.close()
-  return '色盘选 hex 写 _color 并进最近自定义；chip soft 现算；重开选择器可见且选中'
+  return '色盘选 hex 写 _color 并进最近自定义；chip soft 现算；重开选择器可见且选中；暗色形式＝同一条 OKLCH 提亮（自定义色与内置色都验证）'
 })
 
 /**

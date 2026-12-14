@@ -32,6 +32,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.electron.json",
     "lint": "oxlint -c .oxlintrc.json tests checks scripts",
     "arch:check": "node scripts/arch-check.mjs",
+    "check:visual": "node scripts/check-visual-invariants.mjs --strict-palette",
     "gen:ocr-rev": "node scripts/gen-ocr-rev.mjs",
     "test:core": "node --test 'tests/**/*.test.ts'",
     "test:one": "node --test",

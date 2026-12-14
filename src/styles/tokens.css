@@ -23,48 +23,84 @@
   --c-ok: light-dark(#2f855a, #5cc98c);
   --c-code: light-dark(#0000000d, #ffffff12);
 
-  /* 行内颜色槽：**全仓唯一落颜色字面量的地方**。ink 是字色、soft 是底色。
-     正文只存槽名（'red'…），槽名经 --ui-ink 与 --ui-bg 两组语义槽再到这里的基础色。
-     黄底沿用旧高亮的观感，所以 ⌘E 换了实现但看起来没变。 */
-  --c-red: light-dark(#be5148, #ef9d99);
-  --c-orange: light-dark(#986123, #e0a45a);
-  --c-yellow: light-dark(#926f18, #e0c060);
-  --c-green: light-dark(#2b7a53, #5cc98c);
-  --c-blue: light-dark(#3869c9, #8aa9f0);
-  --c-violet: light-dark(#6b5bd2, #a394ff);
-  --c-gray: light-dark(#62676e, #939aa4);
-  --c-red-soft: light-dark(#c4544b26, #ef9d9930);
-  --c-orange-soft: light-dark(#b8742a26, #e0a45a30);
+  /*
+    **颜料**：一个色相一个源色（亮色主题下的值），**全仓唯一落颜色字面量的地方**。
+    行内墨色（--c-*，字色/底色）与身份色（--c-id-*，块标/chip）是同一批颜料的两组消费者：
+    「red 的字」与「red 的标签」必须是同一个红，否则同一屏出现两种红，或者改一处另一处不动。
+    cyan/pink 只做身份色（身份是「这是谁」，色板要八格）；gray 只做行内墨色。
+    正文只存槽名（'red'…），槽名经 --ui-ink／--ui-bg／--ui-identity 三组语义槽再到这里。
+
+    暗色形式＝**同一条变换**，不另立一套手调值：色相与彩度原样带过去，只抬明度。
+    暗底下颜色发灰的机制不是「不够亮」，是 `in srgb` 掺白把彩度砍了一半（实测 0.14→0.065）；
+    OKLCH 里只动 l 才留得住色相与彩度。三个数各管一段，缺一段就有洞：
+      · ×1.3 中段等比提亮（亮色板实测 1.26–1.39 都落在这条线的等价档位）；
+      · 0.66 下限接住纯黑（乘法对它是固定点：#000 乘完还是 #000，暗底上直接消失）；
+        该明度下任意色相对 surface 仍 ≥4.5:1（最坏是紫红，实测 4.60）；
+      · 0.94 上限防近白被推成纯白（那会和正文抢同一个亮度）。
+    数值与 `core/identity/faces.ts` 同一份（用户自定义色走同一个函数），机检比对两处。
+    ⚠️ gray 不走这条：近无彩色的色相是 powerless，相对色里的 h 会退化成 0（红），
+       实测 #62676e 抬完变成偏红的灰。它只有明度没有色相，手调一对。
+  */
+  --p-red: #be5148;
+  --p-orange: #986123;
+  --p-yellow: #926f18;
+  --p-green: #2b7a53;
+  --p-cyan: #1f8f9e;
+  --p-blue: #3869c9;
+  --p-violet: #6b5bd2;
+  --p-pink: #c25490;
+  --p-red-dark: oklch(from var(--p-red) clamp(0.66, calc(l * 1.3), 0.94) c h);
+  --p-orange-dark: oklch(from var(--p-orange) clamp(0.66, calc(l * 1.3), 0.94) c h);
+  --p-yellow-dark: oklch(from var(--p-yellow) clamp(0.66, calc(l * 1.3), 0.94) c h);
+  --p-green-dark: oklch(from var(--p-green) clamp(0.66, calc(l * 1.3), 0.94) c h);
+  --p-cyan-dark: oklch(from var(--p-cyan) clamp(0.66, calc(l * 1.3), 0.94) c h);
+  --p-blue-dark: oklch(from var(--p-blue) clamp(0.66, calc(l * 1.3), 0.94) c h);
+  --p-violet-dark: oklch(from var(--p-violet) clamp(0.66, calc(l * 1.3), 0.94) c h);
+  --p-pink-dark: oklch(from var(--p-pink) clamp(0.66, calc(l * 1.3), 0.94) c h);
+  --p-gray: #62676e;
+  --p-gray-dark: #939aa4;
+
+  /* 行内墨色：solid 染字、soft 是**同色 15% 的底**（两主题共用一档：暗色的彩度已经在
+     solid 里补回来了，再把底加深只会压正文）。黄底例外——⌘E 的高亮沿用旧观感（实色淡黄），
+     所以它换过实现却看起来没变。 */
+  --c-red: light-dark(var(--p-red), var(--p-red-dark));
+  --c-orange: light-dark(var(--p-orange), var(--p-orange-dark));
+  --c-yellow: light-dark(var(--p-yellow), var(--p-yellow-dark));
+  --c-green: light-dark(var(--p-green), var(--p-green-dark));
+  --c-blue: light-dark(var(--p-blue), var(--p-blue-dark));
+  --c-violet: light-dark(var(--p-violet), var(--p-violet-dark));
+  --c-gray: light-dark(var(--p-gray), var(--p-gray-dark));
+  --c-red-soft: color-mix(in srgb, var(--c-red) 15%, transparent);
+  --c-orange-soft: color-mix(in srgb, var(--c-orange) 15%, transparent);
   --c-yellow-soft: light-dark(#ffe58a, #6b5a1e);
-  --c-green-soft: light-dark(#2f855a26, #5cc98c30);
-  --c-blue-soft: light-dark(#3b6fd426, #8aa9f030);
-  --c-violet-soft: light-dark(#6b5bd226, #a394ff30);
-  --c-gray-soft: light-dark(#6b707826, #8b929c30);
+  --c-green-soft: color-mix(in srgb, var(--c-green) 15%, transparent);
+  --c-blue-soft: color-mix(in srgb, var(--c-blue) 15%, transparent);
+  --c-violet-soft: color-mix(in srgb, var(--c-violet) 15%, transparent);
+  --c-gray-soft: color-mix(in srgb, var(--c-gray) 15%, transparent);
 
   /* 身份色板：**封闭集 8 色**（红橙黄绿青蓝紫粉），键名与 core 的 IDENTITY_COLORS 一一对应。
-     身份色跟着块的脸走（块标/chip），与行内颜色槽（--c-*）是两条轴：
-     前者是「这一个东西是谁」，后者是「这段字长什么样」。solid 给图标描边/圆点，
-     soft 给 chip 底；对比度按两主题预调（不够读＝调这里的值，不是开自由色）。
+     身份色跟着块的脸走（块标/chip），与行内墨色是两条轴：前者是「这一个东西是谁」，
+     后者是「这段字长什么样」——但**颜料是同一份**（别名，不是第二份值）。
      亮色暖色与灰阶（--c-n-600/--c-gray）按文字对比加深过一轮：量尺是
      `scripts/check-visual-invariants.mjs` 的对比度枚举（文字 ≥4.5:1、图形 ≥3:1），
      身份色压同名软底只按图形档——压到文字档需要 ×0.56–0.67 的加深，会把色相
      区分度压没（黄变橄榄、橘变棕），不要为了单个数字毁掉整组身份色。 */
-  --c-id-red: light-dark(#be5148, #ef9d99);
-  --c-id-orange: light-dark(#986123, #e0a45a);
-  --c-id-yellow: light-dark(#926f18, #e0c060);
-  --c-id-green: light-dark(#2b7a53, #5cc98c);
-  --c-id-cyan: light-dark(#1f8f9e, #6fd3dd);
-  --c-id-blue: light-dark(#3869c9, #8aa9f0);
-  --c-id-purple: light-dark(#6b5bd2, #a394ff);
-  --c-id-pink: light-dark(#c25490, #f0a3cd);
-  --c-id-red-soft: light-dark(#c4544b26, #ef9d9930);
-  --c-id-orange-soft: light-dark(#b8742a26, #e0a45a30);
-  --c-id-yellow-soft: light-dark(#a8801c26, #e0c06030);
-  --c-id-green-soft: light-dark(#2f855a26, #5cc98c30);
-  --c-id-cyan-soft: light-dark(#1f8f9e26, #6fd3dd30);
-  --c-id-blue-soft: light-dark(#3b6fd426, #8aa9f030);
-  --c-id-purple-soft: light-dark(#6b5bd226, #a394ff30);
-  --c-id-pink-soft: light-dark(#c2549026, #f0a3cd30);
+  --c-id-red: var(--c-red);
+  --c-id-orange: var(--c-orange);
+  --c-id-yellow: var(--c-yellow);
+  --c-id-green: var(--c-green);
+  --c-id-cyan: light-dark(var(--p-cyan), var(--p-cyan-dark));
+  --c-id-blue: var(--c-blue);
+  --c-id-purple: var(--c-violet);
+  --c-id-pink: light-dark(var(--p-pink), var(--p-pink-dark));
+  --c-id-red-soft: var(--c-red-soft);
+  --c-id-orange-soft: var(--c-orange-soft);
+  --c-id-green-soft: var(--c-green-soft);
+  --c-id-blue-soft: var(--c-blue-soft);
+  --c-id-purple-soft: var(--c-violet-soft);
+  --c-id-cyan-soft: color-mix(in srgb, var(--c-id-cyan) 15%, transparent);
+  --c-id-pink-soft: color-mix(in srgb, var(--c-id-pink) 15%, transparent);
+  --c-id-yellow-soft: color-mix(in srgb, var(--c-id-yellow) 15%, transparent);
 
   /* ══════ ② 语义槽 --ui-*（★ 主题插件只填这一层） ══════ */
   /* 表面：三档底色 ＋ 窗口底 */

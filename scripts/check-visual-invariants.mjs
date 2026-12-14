@@ -150,6 +150,21 @@ const resolveExpr = (expr, theme, seen = new Set()) => {
   }
   const rgba = e.match(/rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)/)
   if (rgba) return [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), parseFloat(rgba[4])]
+  /* `oklch(L C H)`：字面色（不参与推导的颜料、以及测试用的固定值） */
+  const ok = e.match(/^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+|none)\s*\)$/)
+  if (ok) return [...oklchToRgb(Number(ok[1]), Number(ok[2]), ok[3] === 'none' ? 0 : Number(ok[3])), 1]
+  /* `oklch(from <色> clamp(下限, calc(l * 倍数), 上限) c h)`：暗色形式的**唯一**写法。
+     解析的是「同一条变换」，不认死某组数值——数值本身由下面的漂移检查钉住。 */
+  const rel = e.match(
+    /^oklch\(\s*from\s+(.+?)\s+clamp\(\s*([\d.]+)\s*,\s*calc\(\s*l\s*\*\s*([\d.]+)\s*\)\s*,\s*([\d.]+)\s*\)\s+c\s+h\s*\)$/,
+  )
+  if (rel) {
+    const origin = resolveExpr(rel[1], theme, seen)
+    if (!origin) return null
+    const { L, C, H } = oklchFromRgb(origin)
+    const lifted = Math.min(Math.max(Number(rel[2]), L * Number(rel[3])), Number(rel[4]))
+    return [...oklchToRgb(lifted, C, H), 1]
+  }
   if (/^#[0-9a-fA-F]{6}$/.test(e) || /^#[0-9a-fA-F]{8}$/.test(e)) return parseHex(e)
   return null
 }
@@ -167,6 +182,66 @@ const luminance = (rgb) => {
 const contrastOf = (a, b) => {
   const [hi, lo] = [Math.max(a, b), Math.min(a, b)]
   return (hi + 0.05) / (lo + 0.05)
+}
+
+/* ---- OKLab：身份色板的推导判据用（与 CSS 无关的独立复算） ---- */
+const srgbToLin = (c) => {
+  const s = c / 255
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+}
+const linToSrgb = (v) => {
+  const s = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055
+  return Math.min(255, Math.max(0, s * 255))
+}
+const oklabFromRgb = ([r, g, b]) => {
+  const [R, G, B] = [srgbToLin(r), srgbToLin(g), srgbToLin(b)]
+  const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B)
+  const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B)
+  const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B)
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ]
+}
+const oklabToLin = ([L, a, b]) => {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ]
+}
+const oklchFromRgb = (rgb) => {
+  const [L, a, b] = oklabFromRgb(rgb)
+  const H = (Math.atan2(b, a) * 180) / Math.PI
+  return { L, C: Math.hypot(a, b), H: (H + 360) % 360 }
+}
+/** OKLCH → sRGB，色域外按**降彩度**收进来（浏览器同方向，不逐通道截断换色相） */
+const oklchToRgb = (L, C, H) => {
+  const a = Math.cos((H * Math.PI) / 180)
+  const b = Math.sin((H * Math.PI) / 180)
+  const inGamut = (c) => oklabToLin([L, a * c, b * c]).every((v) => v >= -1e-4 && v <= 1 + 1e-4)
+  let c = C
+  if (!inGamut(c)) {
+    let lo = 0
+    let hi = c
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2
+      if (inGamut(mid)) lo = mid
+      else hi = mid
+    }
+    c = lo
+  }
+  return oklabToLin([L, a * c, b * c]).map(linToSrgb)
+}
+/** OKLab 里的欧氏距离：两色在感知空间里离得有多远（ΔE 的 OKLab 版） */
+const deltaE = (x, y) => {
+  const [L1, a1, b1] = oklabFromRgb(x)
+  const [L2, a2, b2] = oklabFromRgb(y)
+  return Math.hypot(L1 - L2, a1 - a2, b1 - b2)
 }
 
 /**
@@ -285,4 +360,137 @@ console.log(
       : '。')
 )
 
-process.exit((STRICT && kept.length > 0) || (CONTRAST_STRICT && contrastFails.length > 0) ? 1 : 0)
+/* ================================================================
+ * 身份色板：**暗色形式是亮色形式的同一条变换**（不是第二套手调值）
+ *
+ * 判据四条，都是可复算的（不是「看起来顺眼」）：
+ *   ① 明度：L_暗 = clamp(下限, L_亮 × 倍数, 上限)——中段等比提亮，两端接住纯黑与近白；
+ *   ② 色相：|ΔH| ≤ 2°（彩度 <0.02 的灰不参与：近无彩色的色相是 powerless，见 tokens.css）；
+ *   ③ 分离：暗色最近一对的 ΔE 不小于亮色板自身最紧的那一对——暗色不许比亮色更难分；
+ *   ④ 可读：暗色身份色压 surface ≥4.5:1（下限的由来；亮色板压在软底上只按图形档）。
+ * 数值现读 tokens.css 的 `--p-*`／`--p-*-dark`；规则常量读 faces.ts（两处必须同一份）。
+ * ================================================================ */
+const PALETTE_STRICT = process.argv.includes('--strict-palette')
+const PALETTE_MIN_CONTRAST = TEXT_MIN
+const paletteFails = []
+const paletteRows = []
+
+let INK_RULE = null
+try {
+  INK_RULE = await import(new URL('../src/core/identity/faces.ts', import.meta.url).href)
+} catch {
+  INK_RULE = null
+}
+const RULE = INK_RULE
+  ? { floor: INK_RULE.INK_L_FLOOR, scale: INK_RULE.INK_L_SCALE, ceiling: INK_RULE.INK_L_CEILING }
+  : null
+
+/* ① 两处写同一组数值：CSS 里的每条推导 与 faces.ts 的常量 */
+const cssRules = [
+  ...stripComments(readFileSync(join(ROOT, 'tokens.css'), 'utf8')).matchAll(
+    /clamp\(\s*([\d.]+)\s*,\s*calc\(\s*l\s*\*\s*([\d.]+)\s*\)\s*,\s*([\d.]+)\s*\)/g,
+  ),
+].map((m) => [Number(m[1]), Number(m[2]), Number(m[3])])
+if (!RULE) {
+  paletteFails.push('规则漂移：读不到 core/identity/faces.ts 的 INK_L_* 常量')
+} else if (cssRules.length === 0) {
+  paletteFails.push('规则漂移：tokens.css 里没有 `oklch(from … clamp(…))` 形式的暗色推导')
+} else {
+  for (const [floor, scale, ceiling] of cssRules) {
+    if (floor !== RULE.floor || scale !== RULE.scale || ceiling !== RULE.ceiling) {
+      paletteFails.push(
+        `规则漂移：tokens.css 的 clamp(${floor}, l×${scale}, ${ceiling})` +
+          ` ≠ faces.ts 的 clamp(${RULE.floor}, l×${RULE.scale}, ${RULE.ceiling})`,
+      )
+    }
+  }
+}
+
+const KEYS = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink']
+const surfaceOf = { 亮: resolveToken('--ui-surface', '亮'), 暗: resolveToken('--ui-surface', '暗') }
+const resolved = { 亮: {}, 暗: {} }
+for (const k of KEYS) {
+  for (const theme of ['亮', '暗']) {
+    const rgb = resolveToken(`--ui-identity-${k}`, theme)
+    if (rgb) resolved[theme][k] = rgb
+  }
+}
+
+const minPair = (pal) => {
+  let best = { d: Infinity, a: '', b: '' }
+  for (let i = 0; i < KEYS.length; i++) {
+    for (let j = i + 1; j < KEYS.length; j++) {
+      const x = pal[KEYS[i]]
+      const y = pal[KEYS[j]]
+      if (!x || !y) continue
+      const d = deltaE(x, y)
+      if (d < best.d) best = { d, a: KEYS[i], b: KEYS[j] }
+    }
+  }
+  return best
+}
+const spread = { 亮: minPair(resolved.亮), 暗: minPair(resolved.暗) }
+
+for (const k of KEYS) {
+  const l = resolved.亮[k]
+  const d = resolved.暗[k]
+  if (!l || !d) {
+    paletteRows.push({ k, note: '解析不出来' })
+    paletteFails.push(`${k}：身份色解析不出来（token 缺失或写法不认识）`)
+    continue
+  }
+  const a = oklchFromRgb(l)
+  const b = oklchFromRgb(d)
+  const want = RULE ? Math.min(Math.max(RULE.floor, a.L * RULE.scale), RULE.ceiling) : null
+  const dL = want === null ? null : b.L - want
+  const achromatic = a.C < 0.02
+  const dH = achromatic ? null : Math.abs(((b.H - a.H + 540) % 360) - 180)
+  const onSurf = surfaceOf.暗 ? contrastOf(luminance(d), luminance(surfaceOf.暗)) : null
+  paletteRows.push({ k, a, b, dL, dH, onSurf })
+  if (dL === null) paletteFails.push(`${k}：没有规则常量，算不出该落在哪一档明度`)
+  else if (Math.abs(dL) > 0.012) {
+    paletteFails.push(`${k}：暗色明度 ${b.L.toFixed(3)}，规则要求 ${want.toFixed(3)}（差 ${dL > 0 ? '+' : ''}${dL.toFixed(3)}）`)
+  }
+  if (dH !== null && dH > 2) paletteFails.push(`${k}：暗色色相偏了 ${dH.toFixed(1)}°（>2°）`)
+  if (onSurf !== null && onSurf < PALETTE_MIN_CONTRAST) {
+    paletteFails.push(`${k}：暗色压 surface 只有 ${onSurf.toFixed(2)}:1（<${PALETTE_MIN_CONTRAST}）`)
+  }
+}
+if (spread.暗.d < spread.亮.d - 0.006) {
+  paletteFails.push(
+    `分离倒退：暗色最近一对 ${spread.暗.a}/${spread.暗.b} ΔE ${spread.暗.d.toFixed(3)}` +
+      ` < 亮色 ${spread.亮.a}/${spread.亮.b} ΔE ${spread.亮.d.toFixed(3)}`,
+  )
+}
+
+console.log(`\n· 身份色板（暗色＝亮色的同一条 OKLCH 变换；规则与 faces.ts 同一份）：`)
+for (const r of paletteRows) {
+  if (!r.a) {
+    console.log(`    ✘ 未算 ${r.k.padEnd(7)} ${r.note}`)
+    continue
+  }
+  const l = `${r.a.L.toFixed(3)} ${r.a.C.toFixed(3)} ${r.a.H.toFixed(1).padStart(5)}`
+  const d = `${r.b.L.toFixed(3)} ${r.b.C.toFixed(3)} ${r.b.H.toFixed(1).padStart(5)}`
+  const dh = r.dH === null ? '  —（无彩色）' : `ΔH ${r.dH.toFixed(1)}°`.padEnd(9)
+  const dl = r.dL === null ? '—' : `${r.dL >= 0 ? '+' : ''}${r.dL.toFixed(3)}`
+  const cs = r.onSurf === null ? '—' : `${r.onSurf.toFixed(2)}:1`
+  console.log(`    ${r.k.padEnd(7)} 亮 L C H ${l} → 暗 L C H ${d}   ΔL ${dl}  ${dh}  surface ${cs}`)
+}
+console.log(
+  `    分离：亮色最近 ${spread.亮.a}/${spread.亮.b} ΔE ${spread.亮.d.toFixed(3)}` +
+    ` → 暗色最近 ${spread.暗.a}/${spread.暗.b} ΔE ${spread.暗.d.toFixed(3)}`,
+)
+if (paletteFails.length > 0) {
+  console.log(`  ✘ 身份色板：${paletteFails.length} 处不合规则（\`--strict-palette\` 时 exit 1）：`)
+  for (const f of paletteFails) console.log(`    · ${f}`)
+} else {
+  console.log('  ✔ 身份色板：暗色形式与亮色形式同一条变换（明度／色相／分离／可读四条都成立）')
+}
+
+process.exit(
+  (STRICT && kept.length > 0) ||
+    (CONTRAST_STRICT && contrastFails.length > 0) ||
+    (PALETTE_STRICT && paletteFails.length > 0)
+    ? 1
+    : 0,
+)

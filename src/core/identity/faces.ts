@@ -184,17 +184,40 @@ export function colorOfByFind(b: Block, find?: FindBlock): IdentityFaceColor {
 /** 身份 token 的名字前缀（`tokens.css` 的 `--ui-identity-<key>[-soft]`；封闭集测试钉两表一一对应） */
 const IDENTITY_VAR_PREFIX = '--ui-identity-'
 
+/*
+  暗色形式的提亮规则（OKLCH）。**内置色与用户自定义色同一条**——两套手调值会让
+  「同一个红」在暗色下有两种答案（实测旧口径里自定义色走 `in srgb` 掺白：明度 ×1.26–1.39，
+  彩度被砍去一半，所以标签在暗底上发灰）。
+
+  三个数各管一段，缺一段就有洞：
+    · `1.3` 中段等比提亮：保留色与色之间的相对明暗（一个平摊的下限会把所有深色拍平）；
+    · `0.66` 下限：乘法对纯黑是固定点（#000 乘完还是 #000，暗底上直接消失）；该明度下
+      任意色相对 surface 仍 ≥4.5:1（最坏是紫红，实测 4.60）；
+    · `0.94` 上限：近白再乘会被推成纯白，身份色与正文抢同一个亮度。
+
+  `tokens.css` 的 `--p-*-dark` 用同一组数值，`scripts/check-visual-invariants.mjs` 比对两处。
+*/
+export const INK_L_SCALE = 1.3
+export const INK_L_FLOOR = 0.66
+export const INK_L_CEILING = 0.94
+
+const darkInkOf = (color: string): string =>
+  `oklch(from ${color} clamp(${INK_L_FLOOR}, calc(l * ${INK_L_SCALE}), ${INK_L_CEILING}) c h)`
+
+/** 一个色 →（亮色原值，暗色提亮值）这一对：给 `light-dark()` 两臂用 */
+const inkPairOf = (color: string): string => `light-dark(${color}, ${darkInkOf(color)})`
+
 /**
  * 身份色的一个 CSS 值（solid＝描边/圆点/字，soft＝chip 底）。
- * **板 key 走预调 token 对；hex（用户色）走程序化**——没有第二份 soft token 可引：
- * soft 用 `color-mix` 现算（15% 叠透明，与内置 soft 同一观感档），
- * solid 在暗色主题下提亮一档（纯 hex 在暗底上会陷进去；`light-dark` 两臂由 CSS 按主题取）。
- * 登记的代价：自定义色的可读性没有预调兜底（登记过的代价）。
+ * **板 key 走预调 token 对；hex（用户色）走同一套推导**——soft 是 solid 的 15% 底，
+ * 所以自定义色的 chip 底与内置色同一观感档，而不是「另一条规则」。
+ * 登记过的代价：自定义色的可读性没有预调兜底（近白／近黑的极端色由下限与上限接住一半）。
  */
 export function identityColorCss(value: string, variant: 'solid' | 'soft' = 'solid'): string {
   if (isHexColor(value)) {
-    if (variant === 'soft') return `color-mix(in srgb, ${value} 15%, transparent)`
-    return `light-dark(${value}, color-mix(in srgb, ${value} 72%, white))`
+    const solid = inkPairOf(value)
+    if (variant === 'soft') return `color-mix(in srgb, ${solid} 15%, transparent)`
+    return solid
   }
   return `var(${IDENTITY_VAR_PREFIX}${value}${variant === 'soft' ? '-soft' : ''})`
 }
