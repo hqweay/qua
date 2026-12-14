@@ -38390,16 +38390,24 @@ await check('T306 自定义色：色盘选 hex 写入并进最近色；chip soft
   await page.click('.props-drawer .prop-face-btn')
   await page.waitForSelector('.icon-picker .icon-picker-colors', { timeout: 3000 })
 
-  // 原生色盘无法在无头浏览器里真点，但它的值就是那条 input 的 value＋input 事件——
-  // 与用户在色盘里拖出来的输入是同一条路
+  // 原生色盘无法在无头浏览器里真点：拖动 tick 是 input，关面板的确认是 change。
+  // 契约是「tick 只画入口不写库，change 才落一笔」——两条事件都要走一遍。
+  const before = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._color ?? '', pageId)
   await page.evaluate(() => {
     const eye = document.querySelector('.icon-picker-eye')
     eye.value = '#12ab34'
     eye.dispatchEvent(new Event('input', { bubbles: true }))
   })
+  await page.waitForTimeout(100)
+  const during = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._color ?? '', pageId)
+  assert(during === before, `色盘拖动的中间 tick 不该写库：${JSON.stringify(during)}`)
+  await page.evaluate(() => {
+    const eye = document.querySelector('.icon-picker-eye')
+    eye.dispatchEvent(new Event('change', { bubbles: true }))
+  })
   await page.waitForTimeout(200)
   const color = await page.evaluate((id) => window.__qua.__editor.store.find(id)?.props?._color ?? '', pageId)
-  assert(color === '#12ab34', `自定义色应写 _color：${JSON.stringify(color)}`)
+  assert(color === '#12ab34', `自定义色应在色盘关闭时写 _color：${JSON.stringify(color)}`)
   const chip = await page.evaluate(() => {
     const el = document.querySelector('.icon-picker-colors .icon-picker-swatch[data-on="1"]')
     return { swatch: el?.style.getPropertyValue('--swatch') ?? '', tip: el?.dataset.tip ?? '' }

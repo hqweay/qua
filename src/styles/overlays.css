@@ -413,14 +413,16 @@
   background: var(--ui-border);
   margin: 0 2px;
 }
+/* 原生色盘入口自己铺满虚线圈接真鼠标；隐藏 1px + 程序 click 在 Windows 上不弹色盘 */
 .selbar .selbar-eye {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   opacity: 0;
   border: none;
   padding: 0;
-  pointer-events: none;
+  cursor: pointer;
 }
 
 .popover {
@@ -2263,17 +2265,20 @@
 }
 .popover .icon-picker button.icon-picker-custom,
 .popover .icon-picker button.icon-picker-custom:hover {
+  position: relative;
   background: none;
   border: 1.5px dashed var(--ui-border);
 }
+/* 原生色盘入口自己铺满虚线圈接真鼠标；隐藏 1px + 程序 click 在 Windows 上不弹色盘 */
 .popover .icon-picker-eye {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   opacity: 0;
   border: none;
   padding: 0;
-  pointer-events: none;
+  cursor: pointer;
 }
 
 /* ------------------------------------------------------------ 图标提案（AI 审阅面） */

@@ -1601,6 +1601,8 @@ export class Layers {
       }
       const eye = document.createElement('input')
       eye.type = 'color'
+      // 几何铺满虚线圈接真点击：1px 隐藏 + 程序 click 在 Windows 上不弹色盘，
+      // 反而在点击瞬间发 input 把默认色当确认值
       eye.className = 'selbar-eye'
       eye.tabIndex = -1
       if (hexCurrent) eye.value = hexCurrent
@@ -1636,7 +1638,10 @@ export class Layers {
         e.preventDefault()
         e.stopPropagation()
       })
-      custom.addEventListener('click', () => eye.click())
+      // 指针点击落在铺满入口的 input 上；只有键盘触发的 click 才转给原生控件
+      custom.addEventListener('click', (e) => {
+        if (e.target === custom && e.detail === 0) eye.click()
+      })
       custom.append(eye)
       extra.appendChild(custom)
       stack.appendChild(extra)

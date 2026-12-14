@@ -143,16 +143,27 @@ export function renderIconPicker(host: HTMLElement, o: IconPickerOpts): void {
     // 原生色盘（色盘＋吸管＋RGB）是平台自己的脸——自建 HSV 面板不做
     eye.className = 'icon-picker-eye'
     eye.tabIndex = -1
+    // 拖动只画在这一枚入口上：整棵重画会摘掉还被原生色盘使用的 input，
+    // Windows 上表现为点击就上默认色、色盘却开不出来。确认那一刻才写库并重画色行。
     eye.addEventListener('input', () => {
       const hex = eye.value.toLowerCase()
-      o.onColor!(hex)
-      // 当前值同步进 opts（重画时的选中态从这里读）；记账归调用方，这里整棵重画一次
-      // ——「最近」段要**立刻**出现新色，getter 保证读到的是记账后的最新一份
       o.color = hex
+      custom.style.background = identityColorCss(hex)
+      custom.dataset.tip = hex
+      syncColor(hex)
+    })
+    eye.addEventListener('change', () => {
+      const hex = eye.value.toLowerCase()
+      o.color = hex
+      o.onColor!(hex)
       renderIconPicker(host, o)
     })
-    custom.addEventListener('click', () => eye.click())
-    colorRow.append(custom, eye)
+    // 指针点击落在铺满入口的 input 上；只有键盘触发的 click 才转给原生控件
+    custom.addEventListener('click', (e) => {
+      if (e.target === custom && e.detail === 0) eye.click()
+    })
+    custom.append(eye)
+    colorRow.appendChild(custom)
     syncColor(o.color ?? '')
     box.appendChild(colorRow)
   }
