@@ -165,6 +165,8 @@ export interface MenuRow {
   id: string
   label: string
   hint?: string
+  /** 长解释：行内走 ⓘ tip 不占行宽（与 `ui/layers.ts` 的 `Row.tip` 同一通道合同） */
+  tip?: string
   icon?: string
   group?: string
   command?: string

@@ -231,6 +231,23 @@ export function setPrimaryAlias(b: Block, name: string): boolean {
 }
 
 /**
+ * **重排地址**（只换序，不增删）：顺序就是「谁在主位」，必须可编辑。
+ *
+ * 集合不是这一份排列 ⇒ 整笔拒绝。重排绝不能顺手吃掉一个地址——
+ * 名字是身份，少一个就是一块再也引用不到的块；这条不变量在这一层守，
+ * 拖 DOM 的那一层只负责报「预览出来的顺序」。
+ */
+export function reorderAliases(b: Block, ordered: readonly string[]): boolean {
+  const aliases = aliasesOf(b)
+  if (ordered.length !== aliases.length) return false
+  const before = aliases.map(normalizeAlias).sort()
+  const after = ordered.map(normalizeAlias).sort()
+  if (before.some((v, i) => v !== after[i])) return false
+  b.props = { ...(b.props ?? {}), [ALIASES_PROP]: [...ordered] }
+  return true
+}
+
+/**
  * **应用**一次别名替换（**不查重**）。
  *
  * 查重是 `claimAlias`／读门面 `resolveAlias` 的事；写路径由此收窄到「只动这一个块」，

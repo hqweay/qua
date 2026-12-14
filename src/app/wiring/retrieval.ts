@@ -7,7 +7,7 @@
  * 编辑器事件表与「关闭所有浮层」要从外面清它——状态只此一份，不许复制成两份。
  * 森林与 registry 都是**现取**的：换库之后这里必须看到新库；装配顺序晚于本片的也照此办理。
  */
-import { paletteRows, rowsFromBindings, type PickMods, type Row, type RowPick } from '../../ui/overlay/layers.ts'
+import { MENU_WIDTHS, paletteRows, rowsFromBindings, type PickMods, type Row, type RowPick } from '../../ui/overlay/layers.ts'
 import {
   createTriggers,
   memberRows,
@@ -234,6 +234,7 @@ const openAutomationMenu = (blockId: string): void => {
       rows: automationRows(blockId),
       anchor: getEd().blockEl(blockId)?.getBoundingClientRect() ?? null,
       title: t('menu.cat.automation'),
+      width: MENU_WIDTHS.standard,
       searchable: false,
       focusSearch: false,
       onPick: (row) => {
@@ -462,6 +463,7 @@ function openTrigger(ch: TriggerChar, query: string, anchor: DOMRect | null, tit
     rows: trigger.source(query),
     anchor,
     title: title ?? trigger.title,
+    width: MENU_WIDTHS.standard,
     searchable: false,
     focusSearch: false,
     emptyText: trigger.emptyText,
@@ -498,6 +500,7 @@ function openMemberStage(tag: MemberTagRef): void {
     rows: memberRows(tag, '', triggerDeps),
     anchor: getEd().caretRect(),
     title: t('ui.retrieval.memberTitle', { name: tag.name }),
+    width: MENU_WIDTHS.standard,
     searchable: true,
     focusSearch: true,
     emptyText: t('ui.retrieval.memberEmpty'),
@@ -581,6 +584,7 @@ function openPagePicker(initialMode?: PageMode): void {
     rows: buildRows(''),
     anchor: null,
     title: t('ui.page.pickerTitle'),
+    width: MENU_WIDTHS.standard,
     searchable: true,
     focusSearch: true,
     placeholder: t('ui.page.pickerPlaceholder'),

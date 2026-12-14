@@ -40,7 +40,7 @@ import {
 import { t } from '../../core/infra/msg.ts'
 import { markTerms } from '../../core/search/query.ts'
 import { matchedNameOf, type MatchedName } from '../../core/search/match-source.ts'
-import type { Layers, Row } from '../../ui/overlay/layers.ts'
+import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 
 /** 行的显示名：呈现摘要 ＋ 唯一兜底（标签/页恒有地址；防形状坏时不露裸 id） */
 const rowName = (b: Block): string => blockLabel(b)
@@ -408,6 +408,7 @@ export function openNameChoice(o: OpenNameChoiceOpts): void {
     searchable: true,
     focusSearch: true,
     emptyText: o.emptyText,
+    width: MENU_WIDTHS.standard,
     onQuery: (q) => o.layers.setRows(choice.rows(q)),
     onPick: (row) => pick(row),
   })

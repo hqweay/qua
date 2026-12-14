@@ -564,6 +564,13 @@ export const BINDINGS: Binding[] = [
  */
 const userKeys = new Map<string, string | null>()
 const libraryKeys = new Map<string, string | null>()
+const keyListeners = new Set<(changed: ReadonlySet<string>) => void>()
+
+/** 覆盖表变更的订阅：只交出真正变了的动作身份，别让每条身体都为别人的绑键重建 */
+export function onKeysChanged(fn: (changed: ReadonlySet<string>) => void): () => void {
+  keyListeners.add(fn)
+  return () => { keyListeners.delete(fn) }
+}
 
 /** 动作身份：命令＋参数（keymap 没有 group，这就是全部）——装配层拼身份走这里，不手写模板 */
 export function actionIdOf(command: string, args?: Record<string, unknown>): string {
@@ -586,12 +593,19 @@ export function setLibraryKeys(next: Record<string, string | null> | undefined):
 }
 
 function replaceKeys(target: Map<string, string | null>, next: Record<string, string | null> | undefined): void {
+  const before = new Map(target)
   target.clear()
-  if (!next || typeof next !== 'object') return
-  for (const [id, key] of Object.entries(next)) {
-    if (typeof id !== 'string' || id === '') continue
-    if (key === null || typeof key === 'string') target.set(id, key)
+  if (next && typeof next === 'object') {
+    for (const [id, key] of Object.entries(next)) {
+      if (typeof id !== 'string' || id === '') continue
+      if (key === null || typeof key === 'string') target.set(id, key)
+    }
   }
+  const changed = new Set<string>()
+  for (const id of before.keys()) if (target.get(id) !== before.get(id)) changed.add(id)
+  for (const id of target.keys()) if (!before.has(id)) changed.add(id)
+  if (changed.size === 0) return
+  for (const fn of keyListeners) fn(changed)
 }
 
 /**

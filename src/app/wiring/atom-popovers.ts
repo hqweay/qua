@@ -747,6 +747,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       kind: 'menu',
       prefix: 'anno/',
       anchor: rect,
+      width: MENU_WIDTHS.compact,
       title: t('menu.title.anno'),
       extraRows: rows,
       onPick: (row) => {

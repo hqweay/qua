@@ -73,7 +73,7 @@ import {
 import { takenWhere } from '../../app/commands-impl.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App } from '../../core/infra/ports.ts'
-import { Layers, type Row } from '../../ui/overlay/layers.ts'
+import { Layers, MENU_WIDTHS, type Row } from '../../ui/overlay/layers.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 import { repaintBlockInLiveEditors } from '../../view/editor/editor.ts'
 import type { BlockEditor } from '../../view/editor/editor.ts'
@@ -432,6 +432,7 @@ function removeBlockRole(blockId: string, role: 'page' | 'tag'): boolean {
     if (members > 0 || declarations > 0) {
       openMenu({
         title: t('ui.role.removeTagTitle', { tag: blockName(b), members }),
+        width: MENU_WIDTHS.standard,
         rows: [
           {
             id: 'role/remove',

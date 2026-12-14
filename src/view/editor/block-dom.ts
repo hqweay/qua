@@ -594,7 +594,11 @@ export function makeTagsEl(
         e.preventDefault()
         if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
         const dragging = draggingOf()
-        if (!dragging || dragging === chip) return
+        if (!dragging) return
+        // 同宿主重排在进行 ⇒ 内层接管这段悬停：不往上冒给容器级跨块落点
+        //（冒上去 accept 按 dropZone 改写后的行判，指针在行下区时会把子块当落点）
+        e.stopPropagation()
+        if (dragging === chip) return
         const mid = chip.getBoundingClientRect().left + chip.offsetWidth / 2
         chip.parentNode?.insertBefore(dragging, e.clientX < mid ? chip : chip.nextSibling)
       })

@@ -12,7 +12,7 @@ import { QueryTree } from '../../ui/query/query-tree.ts'
 import { createViewOptionsPanel } from '../../ui/views/view-options.ts'
 import { renderLinkComposer, renderMathComposer, renderNamePrompt } from '../../ui/overlay/panels.ts'
 import { openTagChoice } from '../../app/retrieval/name-choice.ts'
-import { Layers, type Row } from '../../ui/overlay/layers.ts'
+import { Layers, MENU_WIDTHS, type Row } from '../../ui/overlay/layers.ts'
 import {
   refExpandMenuRows,
   REF_FOLLOW_ROW,
@@ -117,6 +117,7 @@ function openEmbedViewMenu(host: Block): void {
   layers.openMenu({
     rows: model.rows,
     anchor: getEd().blockEl(host.id)?.getBoundingClientRect() ?? null,
+    width: MENU_WIDTHS.compact,
     title: t('menu.label.views'),
     searchable: false,
     onPick: (row) => model.pick(row),
@@ -283,7 +284,7 @@ function openViewMenu(
     anchor,
     // 同一颗「当前看法」按钮再点一次＝收起（toggle）；块菜单那条入口没有元素，退回先关再开
     ...(trigger ? { trigger } : {}),
-    ...(dropdownAnchor ? { width: 260 } : {}),
+    width: MENU_WIDTHS.compact,
     title: t('menu.label.views'),
     searchable: false,
     onPick: (row) => model.pick(row),
@@ -626,7 +627,6 @@ function viewMenuModel(
     if (!owners.read(owner)) return
     layers.openChildForm({
       title: t('ui.view.options'),
-      width: 440,
       render: (host) => {
         mountViewOptions(owner, host, { asChild: true })
       },
@@ -885,6 +885,8 @@ function showChildPropsPicker(blockId: string): void {
     anchor: getEd().caretRect(),
     // 标签块上的声明对**所有成员**的子块生效（解析链含标签）；普通块只对自己的子块
     title: t(hasList(parent, 'tag') ? 'menu.label.childPropsTag' : 'menu.label.childProps'),
+    // 行只剩短标签＋状态（长解释已走 ⓘ tip）：按行形状报 standard，不吃缺省 wide
+    width: MENU_WIDTHS.standard,
     searchable: true,
     focusSearch: true,
     keepOpen: true,

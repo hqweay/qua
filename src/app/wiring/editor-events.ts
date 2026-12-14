@@ -72,7 +72,7 @@ import { actionIdOf, keymapSettingsRows } from '../../core/infra/bindings.ts'
 import { aiRecipeLabel, allAiRecipes } from '../../core/ai/recipe.ts'
 import { matchesAutomationWhen, targetWhens } from '../../core/automation/run.ts'
 import { type Registry, type MenuRequest } from '../../core/commands/index.ts'
-import { BLOCK_MENU_WIDTH, Layers, type Row } from '../../ui/overlay/layers.ts'
+import { BLOCK_MENU_WIDTH, Layers, MENU_WIDTHS, type Row } from '../../ui/overlay/layers.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
 
 export interface EditorEventsDeps {
@@ -229,6 +229,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
     layers.openMenu({
       rows: [{ id: 'run/loading', label: t('ui.automation.runPickLoading'), icon: 'lucide:loader-circle', disabled: true }],
       title: t('ui.automation.runPickTitle'),
+      width: MENU_WIDTHS.standard,
       anchor: null,
       searchable: false,
       focusSearch: false,
@@ -283,7 +284,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
           rows.push({
             id: 'run/all',
             label: t('ui.automation.runAllRow', { count: ids.length }),
-            hint: t('ui.automation.runAllRowHint'),
+            tip: t('ui.automation.runAllRowHint'),
             icon: 'lucide:zap',
           })
         }
@@ -319,7 +320,7 @@ export function createEditorEvents(deps: EditorEventsDeps) {
       kb,
       subscribe: (fn) => blocks.subscribe(fn),
       openMenu: (rows, onPick, title, keepOpen) => {
-        layers.openMenu({ rows, title, onPick, anchor: null, searchable: false, focusSearch: false, keepOpen })
+        layers.openMenu({ rows, title, onPick, anchor: null, width: MENU_WIDTHS.standard, searchable: false, focusSearch: false, keepOpen })
         return { setRows: (next) => layers.setRows(next) }
       },
       pickIcon: caps.pickIcon,
@@ -1326,7 +1327,7 @@ function viewEvents(
                 {
                   id: 'appearance-views',
                   label: t('ui.embed.viewMenuRow'),
-                  hint: t('ui.embed.viewChoiceHint'),
+                  tip: t('ui.embed.viewChoiceHint'),
                   group: 'block/5-view',
                   // 这一行的级联子层要认**露面壳**（指针在壳上）；不写就只有 `blockId`
                   // 默认的源块，子层会去改源。`onPick` 仍留给「没有子层时」的旧口径。

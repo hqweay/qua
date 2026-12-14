@@ -1087,25 +1087,34 @@
   --ui-row-gap: var(--ui-gap-2);
   --ui-row-pad: var(--ui-gap-1) 0;
 }
-.alias-row[data-primary='1'] .alias-label {
+.alias-row[data-primary='1'] .alias-name {
   font-weight: 600;
 }
-.alias-primary {
+/* 拖柄：顺序是数据（首行＝主名），所以把「改顺序」做成看得见的把手 */
+.alias-drag {
+  flex: 0 0 auto;
   min-width: var(--ui-gap-5);
   padding: 0;
   border: 0;
+  background: none;
   color: var(--ui-text-tertiary);
+  cursor: grab;
   font-size: var(--ui-fs-sm);
   line-height: 1;
+  user-select: none;
 }
-.alias-primary[data-active='1'] {
-  color: var(--ui-accent);
-  cursor: default;
+.alias-drag:active {
+  cursor: grabbing;
 }
-/* 单行省略 ＋ 占满剩余宽度（`overflow-wrap` 是本处额外要的） */
-.alias-label {
-  flex: 1;
-  overflow-wrap: anywhere;
+.alias-row[data-dragging] {
+  opacity: var(--ui-faint);
+}
+/* 形状走 `.ui-field`；两处别名输入框共用一份几何，添加行才不会比上面的行高一档 */
+.alias-name,
+.alias-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--ui-gap-1) var(--ui-gap-2);
 }
 .alias-del,
 .fields-remove {
@@ -1117,19 +1126,44 @@
   opacity: var(--ui-faint);
   cursor: not-allowed;
 }
+/* 添加行＝一条空的别名行：左槽占位（不放假拖柄）、同形输入框、右槽一枚 ＋ 与 × 对齐 */
 .alias-add {
-  display: flex;
-  gap: var(--ui-gap-2);
+  --ui-row-gap: var(--ui-gap-2);
+  --ui-row-pad: var(--ui-gap-1) 0;
   margin-top: var(--ui-gap-2);
 }
-/* 输入框与按钮的形状走原语（见 primitives.css）：这两处此前各写一份逐字相同的几何 */
-.alias-input {
-  flex: 1;
-  min-width: 0;
+.alias-add-spacer {
+  flex: 0 0 auto;
+  min-width: var(--ui-gap-5);
 }
 .alias-add-btn {
-  /* 形状由 `.ui-btn` 给；这里只剩「它在这行里不许被压扁」 */
   flex: 0 0 auto;
+  padding: 0 var(--ui-gap-1);
+  border: 0;
+  background: none;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-sm);
+  line-height: 1;
+  cursor: pointer;
+}
+.alias-add-btn:hover {
+  color: var(--ui-text);
+}
+/* 弹窗里的这三枚小键不是「浮层里一颗主按钮」：与通用 `.popover button` 同权重地复位，
+   否则拖柄／×／＋ 在弹窗里各多一圈框和大内距，两个宿主的同一段长得不一样。 */
+.popover button.alias-drag:not(.ui-btn):not(.prop-clear),
+.popover button.alias-del:not(.ui-btn):not(.prop-clear),
+.popover button.alias-add-btn:not(.ui-btn):not(.prop-clear) {
+  border: 0;
+  padding: 0 var(--ui-gap-1);
+  background: none;
+  color: var(--ui-text-tertiary);
+}
+.popover button.alias-drag:not(.ui-btn):not(.prop-clear):hover,
+.popover button.alias-del:not(.ui-btn):not(.prop-clear):hover,
+.popover button.alias-add-btn:not(.ui-btn):not(.prop-clear):hover {
+  background: none;
+  color: var(--ui-text);
 }
 /* 开关芯片的形状与按下态走 `.ui-btn`（在列＝accent，不在＝中性），这里只留排布与密度：
  * 它们是状态标记不是主按钮，比 `.ui-btn` 默认小一档（padding ＋ fs-xs），

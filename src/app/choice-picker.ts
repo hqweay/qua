@@ -11,7 +11,7 @@
 import { allChoicesOf, choiceColorCss, ICON_PROP, cardinalityOf, choicesOf, prop, type Block, type PropChoice } from '../core/index.ts'
 import { t } from '../core/infra/msg.ts'
 import { termsMatch } from '../core/search/query.ts'
-import type { Layers, Row } from '../ui/overlay/layers.ts'
+import { MENU_WIDTHS, type Layers, type Row } from '../ui/overlay/layers.ts'
 
 export interface ChoicePickerOpts {
   layers: Layers
@@ -89,6 +89,7 @@ export function openChoicePicker(o: ChoicePickerOpts): void {
     anchor: o.anchor ?? null,
     ...(o.trigger ? { trigger: o.trigger } : {}),
     title: o.title ?? t(multi ? 'ui.props.pickChoiceMulti' : 'ui.props.pickChoice'),
+    width: MENU_WIDTHS.standard,
     searchable: true,
     focusSearch: true,
     emptyText: t('ui.props.choice.empty'),

@@ -2787,7 +2787,8 @@ export class BlockEditor {
   structTail(caret?: { id: string; off: number } | null, ids?: readonly string[]): void {
     this.pinEdit(caret ?? null, ids)
     this.finishUndoEntry('structural')
-    this.renderAll()
+    // 只有新增可见行的结构动作就地插行，别的行一帧不离档（悬停淡入不重播）；其余退回整页重画
+    if (!this.render.rebuildAddedRows()) this.renderAll()
     if (caret) {
       this.takeFocusForCaret(caret.id)
       this.placeCaret(caret.id, caret.off)
@@ -4767,6 +4768,12 @@ export class BlockEditor {
     // 行内内容住块上：换视图只换 roots，没有第二份锚点数组要替换。
     // **不清 undo**——undo 是 store 全局的，加载反链/查询视图不能清掉正文的撤销栈。
     this.sel = caret ? { aBlock: caret.blockId, aOff: caret.off, hBlock: caret.blockId, hOff: caret.off } : null
+    /**
+     * **没有落点就要把 DOM 选区一起清掉**：换装载时 `renderAll` 会把旧行摘掉，浏览器会把
+     * 旧选区塌到 `#editor` 容器上（anchor = 容器、offset 0），Chrome 在那里画一条假光标竖线
+     * （页根描述行下方、标题气口 `＋` 附近）。模型已经没有光标了，DOM 上也不该留一条。
+     */
+    if (!caret) document.getSelection()?.removeAllRanges()
     if (!(collapse && this.render.collapseToRoot())) this.renderAll()
     // 装载之后光标块不在这一屏里（刷新把结果重算了、落点不在新装载）⇒ 回源
     this.ensureCaretVisible()

@@ -51,7 +51,7 @@ export function refExpandMenuRows(
       id: REF_INHERIT_ROW,
       label: t('ui.refExpand.inherit'),
       keyHint: sourceOn ? t('ui.automation.on') : t('ui.automation.off'),
-      hint: t('ui.refExpand.hintInherit'),
+      tip: t('ui.refExpand.hintInherit'),
       icon: 'lucide:link-2',
       group: REF_POLICY_GROUP,
     },
@@ -66,7 +66,7 @@ export function refExpandMenuRows(
       id: REF_FOLLOW_ROW,
       label: t('ui.refExpand.followRow'),
       keyHint: followKeyHint(mode, targetOn),
-      hint: t('ui.refExpand.hintFollow'),
+      tip: t('ui.refExpand.hintFollow'),
       icon: 'lucide:corner-down-right',
       group: REF_POLICY_GROUP,
       // 三态显式成三行子菜单：不在同一条行上盲点轮转（用户读得到当前档，也一次点得到目标档）

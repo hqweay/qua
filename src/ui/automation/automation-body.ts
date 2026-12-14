@@ -46,7 +46,7 @@ import { renderIcon, type IconName } from '../../view/icons.ts'
 import { calcAvailable, canonicalAutomation, foldAccepts, followsRefs, isDirectOnly, readAutomation, sourceKindOf, valueExprOf, withBranchWhen, type ValueExpr } from '../../core/automation/automation.ts'
 import { journalScopeOf, topUpOf, triggerQueryFromWhen, withUp } from '../../core/automation/trigger-query.ts'
 import { displayNameOf } from '../../core/identity/alias.ts'
-import { keyLabel } from '../../core/infra/bindings.ts'
+import { actionIdOf, keyLabel, onKeysChanged } from '../../core/infra/bindings.ts'
 import type { QueryNode, QuerySpec } from '../../core/query/query.ts'
 import { queryChips } from '../query/query-builder.ts'
 import { durationSegments, exprLabelOf as exprLabelOfShared, openCalcFlow as openCalcFlowShared, type CalcFlowDeps } from '../block-ui/calc-flow.ts'
@@ -353,14 +353,15 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     const pinTip = manual ? (pinned ? t('ui.automation.unpinFromPalette') : t('ui.automation.pinToPalette')) : t('ui.automation.pinNeedsManual')
     pin.dataset.tip = pinTip
     pin.setAttribute('aria-label', pinTip)
-    pin.disabled = !manual
+    // 停用时规则不跑：两枚到达方式一起退到禁用色，不再亮 accent
+    pin.disabled = !manual || !enabled
     renderIcon(pin, pinned ? 'lucide:pin' : 'lucide:pin-off', 'pin')
     pin.addEventListener('click', () => {
       deps.onPin(!pinned)
       render()
     })
     // 加入斜杠菜单：显式登记才出现在 `/` 里（与面板固定同一排版、一枚开关一行不占地）；
-    // 图标恒为斜杠、按下态靠 accent 色（.blk-auto-pin[aria-pressed]），没有 pin/pin-off 两副脸
+    // 与 pin 一样给两副脸：加入＝斜杠、未加入＝ban——「没加入」不靠颜色单独承载
     const slashPinned = deps.slashPinned()
     const slashPin = document.createElement('button')
     slashPin.type = 'button'
@@ -373,8 +374,8 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       : t('ui.automation.slashNeedsManual')
     slashPin.dataset.tip = slashTip
     slashPin.setAttribute('aria-label', slashTip)
-    slashPin.disabled = !manual
-    renderIcon(slashPin, 'lucide:slash', 'slash')
+    slashPin.disabled = !manual || !enabled
+    renderIcon(slashPin, slashPinned ? 'lucide:slash' : 'lucide:ban', 'slash')
     slashPin.addEventListener('click', () => {
       deps.onSlashPin(!slashPinned)
       render()
@@ -1806,6 +1807,10 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     if (ids !== undefined && !ids.includes(deps.blockId)) return
     render()
   })
+  const keyActionId = actionIdOf('core.automation/run', { automationId: deps.blockId })
+  const offKeys = onKeysChanged((ids) => {
+    if (ids.has(keyActionId)) render()
+  })
 
   render()
 
@@ -1815,6 +1820,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       disposed = true
       off?.()
       off = null
+      offKeys()
     },
   }
 }

@@ -41,7 +41,7 @@ import type { MemoryKb } from '../../core/kb/memory.ts'
 import type { Tx, Change, Op } from '../../core/kb/types.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 import type { Prefs, Workspace } from '../../core/infra/workspace.ts'
-import type { Layers } from '../../ui/overlay/layers.ts'
+import { MENU_WIDTHS, type Layers } from '../../ui/overlay/layers.ts'
 import type { Chrome } from '../../ui/chrome/chrome.ts'
 import { isReadonlyBlock } from '../../view/editor/block-dom.ts'
 import type { BlockEditor, ViewState } from '../../view/editor/editor.ts'
@@ -1007,6 +1007,7 @@ export function setupPages(deps: PagesDeps) {
         rows,
         anchor: deps.getEd().caretRect(),
         title: title ?? t('menu.title.refPicker'),
+        width: MENU_WIDTHS.standard,
         searchable: true,
         focusSearch: true,
         emptyText: t('ui.refPicker.empty'),

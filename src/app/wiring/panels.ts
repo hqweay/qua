@@ -97,7 +97,7 @@ import type { Tx } from '../../core/kb/types.ts'
 import type { BlockStore } from '../../core/model/store.ts'
 import type { Prefs, Workspace } from '../../core/infra/workspace.ts'
 import { codeWrapsOf } from '../../core/storage/prefs.ts'
-import type { Layers, Row } from '../../ui/overlay/layers.ts'
+import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 import { openIconPicker } from '../../ui/overlay/icon-picker.ts'
 import { openChoicePicker } from '../choice-picker.ts'
 import { createNameChoice, openNameChoice, openTagChoice } from '../retrieval/name-choice.ts'
@@ -469,6 +469,7 @@ export function setupPanels(deps: PanelsDeps) {
       ...(trigger ? { trigger } : {}),
       // 标题说明**默认范围**（域是方便筛的默认值，不是白名单）；输入框说「可以搜全库」
       title: scopedTitle(),
+      width: MENU_WIDTHS.standard,
       searchable: true,
       focusSearch: true,
       ...(domain.ids === null ? {} : { placeholder: t('ui.props.pickRefSearchAll') }),
@@ -1029,7 +1030,7 @@ export function setupPanels(deps: PanelsDeps) {
         openCalcFlowShared(
           {
             openMenu: (rows, onPickRow, title) => {
-              layers.openMenu({ rows, title, onPick: onPickRow, anchor: null, searchable: false, focusSearch: false })
+              layers.openMenu({ rows, title, onPick: onPickRow, anchor: null, width: MENU_WIDTHS.standard, searchable: false, focusSearch: false })
             },
             openAnchoredPopover: (anchorEl, build) => {
               layers.openPopover(
@@ -2124,6 +2125,7 @@ export function setupPanels(deps: PanelsDeps) {
           kind: 'menu',
           prefix: 'block/',
           anchor,
+          width: MENU_WIDTHS.standard,
           ...(trigger ? { trigger } : {}),
           title: t('menu.title.block'),
           target: { blockId, surface: 'record' },

@@ -24,12 +24,12 @@ import {
   hasList,
   identityColorCss,
   normalizeAlias,
-  primaryAliasOf,
   prop,
   removeAlias,
   removeList,
-  setPrimaryAlias,
+  reorderAliases,
   whereOf,
+  writeRename,
   type Block,
   type ClickMods,
   type Dangling,
@@ -40,6 +40,7 @@ import { t } from '../../core/infra/msg.ts'
 import { deferAliasGate } from '../../core/kb/alias-gate.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { hasTagPayload, setDragTag } from '../../view/dnd.ts'
+import { onCommitKeys } from './keys.ts'
 import type { Layers } from '../overlay/layers.ts'
 
 export interface ConfigSectionsCtx {
@@ -102,10 +103,12 @@ export function chipDel(title: string, onClick: () => void): HTMLButtonElement {
 }
 
 /**
- * **名字段内容**：别名行（主名星标／删除）＋ 添加表单。
+ * **名字段内容**：别名行（改名字／拖排序／删除）＋ 添加表单。
  *
  * 判据：地址与描述是两件事——名字全局唯一、有顺序（首个是主名）；写入必须
  * 走与正文同一条路（撤销、落盘、重画都在 `ctx.write` 后面）。
+ * 一格数据一格控件：名字＝输入框、顺序＝拖柄、存在＝删除；主名不是独立状态，
+ * 只是排在第一位，所以「设主名」就是拖到首行，不另造一个动作。
  * `root` 是宿主里**跨重画存活**的祖先：重画后把焦点放回输入框要靠它现查。
  */
 export function namesContent(ctx: ConfigSectionsCtx, root: HTMLElement): HTMLElement {
@@ -114,33 +117,81 @@ export function namesContent(ctx: ConfigSectionsCtx, root: HTMLElement): HTMLEle
   const b = ctx.block()
   if (!b) return box
   const toast = (text: string, kind: 'ok' | 'warn' | 'info' = 'info'): void => ctx.toast?.(text, kind)
-  const primary = primaryAliasOf(b)
+  const aliases = aliasesOf(b)
 
   const list = document.createElement('div')
   list.className = 'alias-list'
-  for (const name of aliasesOf(b)) {
+  /** 拖拽只在本次渲染的这一份列表里有效；宿主 id 挡住同屏的抽屉与弹窗互相吃 */
+  let dragging: { hostId: string; name: string } | null = null
+  for (const name of aliases) {
     const row = document.createElement('div')
     row.className = 'alias-row ui-row'
     row.dataset.aliasName = name
-    const isPrimary = name === primary
-    if (isPrimary) row.dataset.primary = '1'
+    if (name === aliases[0]) row.dataset.primary = '1'
 
-    const mark = document.createElement('button')
-    mark.type = 'button'
-    mark.className = 'alias-primary'
-    mark.dataset.aliasPrimary = '1'
-    mark.dataset.tip = t('ui.alias.primary')
-    mark.textContent = isPrimary ? '★' : '☆'
-    if (isPrimary) mark.dataset.active = '1'
-    else {
-      mark.addEventListener('click', () => ctx.write(() => setPrimaryAlias(b, name)))
+    const grip = document.createElement('button')
+    grip.type = 'button'
+    grip.className = 'alias-drag'
+    grip.draggable = true
+    grip.dataset.aliasDrag = '1'
+    grip.dataset.tip = t('ui.alias.drag')
+    grip.setAttribute('aria-label', t('ui.alias.drag'))
+    grip.textContent = '⠿'
+    grip.addEventListener('dragstart', (e) => {
+      dragging = { hostId: b.id, name }
+      row.dataset.dragging = '1'
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move'
+        e.dataTransfer.setData('text/plain', name)
+      }
+    })
+    grip.addEventListener('dragend', () => {
+      dragging = null
+      delete row.dataset.dragging
+    })
+    row.appendChild(grip)
+
+    const input = document.createElement('input')
+    input.className = 'alias-name ui-field'
+    input.value = name
+    input.dataset.aliasRename = '1'
+    input.spellcheck = false
+    input.setAttribute('aria-label', t('ui.alias.rename'))
+    input.dataset.tip = t('ui.alias.rename')
+    /** Enter 与 blur 都提交：settled 让一次改名只写一笔 */
+    let settled = false
+    const commit = (): void => {
+      if (settled) return
+      const next = input.value.trim()
+      if (next === '' || normalizeAlias(next) === normalizeAlias(name)) {
+        input.value = name
+        return
+      }
+      // 与「加别名」同一道闸：归属未核定 ⇒ 先问库，回来重放这次提交
+      if (deferAliasGate(ctx.kb, next, () => commit())) return
+      const state = ctx.kb.aliasState(next)
+      if (state.kind === 'owned' && state.id !== b.id) {
+        const holder = state.loaded ? ctx.kb.get(state.id) : undefined
+        if (holder) toast(t('ui.toast.nameTaken', { name: next, where: whereOf(holder) }), 'warn')
+        else toast(t('ui.toast.aliasUnloaded'), 'warn')
+        input.value = name
+        return
+      }
+      settled = true
+      // 提交是离散动作：先交出焦点，重画闸门才不会把这一笔记成「欠一次画」
+      input.blur()
+      ctx.write(() => writeRename(b, name, next))
     }
-    row.appendChild(mark)
-
-    const label = document.createElement('span')
-    label.className = 'alias-label ui-ellipsis ui-ellipsis-grow'
-    label.textContent = name
-    row.appendChild(label)
+    input.addEventListener('blur', commit)
+    onCommitKeys(input, {
+      commit,
+      cancel: () => {
+        input.value = name
+        input.blur()
+      },
+      stop: true,
+    })
+    row.appendChild(input)
 
     const removable = canRemoveAlias(b)
     const del = document.createElement('button')
@@ -159,6 +210,34 @@ export function namesContent(ctx: ConfigSectionsCtx, root: HTMLElement): HTMLEle
     })
     row.appendChild(del)
     list.appendChild(row)
+
+    if (aliases.length >= 2) {
+      // 悬停另一行 ⇒ 按指针在上半/下半把正在拖的那行挪到它前/后，实时预览落点
+      row.addEventListener('dragover', (e) => {
+        if (!dragging || dragging.hostId !== b.id || dragging.name === name) return
+        e.preventDefault()
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+        const moving = list.querySelector<HTMLElement>('.alias-row[data-dragging]')
+        if (!moving) return
+        const rect = row.getBoundingClientRect()
+        list.insertBefore(moving, e.clientY < rect.top + rect.height / 2 ? row : row.nextSibling)
+      })
+    }
+  }
+  // 落下＝按预览序整笔写回；reorderAliases 只许换序，集合不一致一个字节不写
+  if (aliases.length >= 2) {
+    list.addEventListener('dragover', (e) => {
+      if (dragging?.hostId === b.id) e.preventDefault()
+    })
+    list.addEventListener('drop', (e) => {
+      if (!dragging || dragging.hostId !== b.id) return
+      e.preventDefault()
+      const ordered = [...list.querySelectorAll<HTMLElement>('.alias-row[data-alias-name]')].map(
+        (el) => el.dataset.aliasName!,
+      )
+      dragging = null
+      ctx.write(() => reorderAliases(b, ordered))
+    })
   }
   box.appendChild(list)
 
@@ -187,6 +266,9 @@ export function namesContent(ctx: ConfigSectionsCtx, root: HTMLElement): HTMLEle
       else toast(t('ui.toast.aliasUnloaded'), 'warn')
       return
     }
+    // 加名是离散提交：先交出焦点，重画闸门才不会把这一笔记成「欠一次画」
+    // （焦点一直留在输入框 ⇒ focusout 不来 ⇒ 抽屉里模型写了、屏幕不刷）
+    input.blur()
     ctx.write(() => {
       addAlias(b, name)
       // 第一次得到名字 ⇒ 这一行默认显示名字（用户显式选过的显示模式不动）
@@ -197,22 +279,28 @@ export function namesContent(ctx: ConfigSectionsCtx, root: HTMLElement): HTMLEle
     // 重画后把焦点放回输入框：连着加第二个名字时不用再点一次
     root.querySelector<HTMLInputElement>('.alias-input')?.focus()
   }
+  // 与上面的别名行同一套语法：左槽占位（不放假拖柄）、输入框、右槽一枚 ＋
   const form = document.createElement('form')
-  form.className = 'alias-add'
+  form.className = 'alias-add ui-row'
   form.addEventListener('submit', (e) => {
     e.preventDefault()
     submitAlias(input.value.trim())
   })
+  const spacer = document.createElement('span')
+  spacer.className = 'alias-add-spacer'
+  spacer.setAttribute('aria-hidden', 'true')
   const input = document.createElement('input')
   input.className = 'alias-input ui-field'
   input.placeholder = t('ui.alias.add')
   input.spellcheck = false
   const add = document.createElement('button')
   add.type = 'submit'
-  add.className = 'alias-add-btn ui-btn'
-  // 输入框的占位已经说了「添加别名」，按钮只留动作（界面少字）
-  add.textContent = t('ui.alias.addShort')
-  form.append(input, add)
+  add.className = 'alias-add-btn'
+  add.dataset.tip = t('ui.alias.add')
+  add.setAttribute('aria-label', t('ui.alias.add'))
+  // 占位已经说了「添加别名」，右槽和上面的 × 同形：一枚图标，不再来一个文字按钮
+  add.textContent = '+'
+  form.append(spacer, input, add)
   box.appendChild(form)
   return box
 }
@@ -360,7 +448,8 @@ export function tagsContent(ctx: ConfigSectionsCtx): HTMLElement {
         e.preventDefault()
         if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
         const dragging = draggingOf()
-        if (!dragging || dragging === chip) return
+        if (!dragging) return
+        if (dragging === chip) return
         const mid = chip.getBoundingClientRect().left + chip.offsetWidth / 2
         chip.parentNode?.insertBefore(dragging, e.clientX < mid ? chip : chip.nextSibling)
       })

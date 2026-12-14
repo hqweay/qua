@@ -105,6 +105,27 @@ export class RenderOps {
   mounted = new Set<string>()
 
   /**
+   * 上一次渲染时每行的**外观输入签名**与**内容引用**：增量结构插入的判据。
+   * 只记非虚拟化单列（快路只在这档开）；签名变了 ⇒ 退回整页重画。
+   */
+  private rowMeta = new Map<string, string>()
+  private rowRefs = new Map<string, { content: unknown; props: unknown }>()
+
+  /**
+   * 这一行的渲染输入（决定 `.left`／编号／`data-has-children`／引述组尾／单块占位）。
+   * 内容与 props 引用另记在 `rowRefs`——那两格是就地改写的，只能按引用对账。
+   */
+  private rowKey(r: VisibleRow, single: boolean): string {
+    return `${r.depth}|${r.hasChildren ? 1 : 0}|${r.style ?? ''}|${r.headingLevel ?? 0}|${r.listDepth ?? 0}|${r.listNumber ?? 0}|${(r.listPath ?? []).join('.')}|${(this.ancestors.get(r.block.id) ?? []).join(',')}|${this.quoteTails.has(r.block.id) ? 1 : 0}|${single ? 1 : 0}`
+  }
+
+  private noteRowMeta(r: VisibleRow, single: boolean): void {
+    if (this.ed.layout !== 'column' || this.ed.virtualize) return
+    this.rowMeta.set(r.block.id, this.rowKey(r, single))
+    this.rowRefs.set(r.block.id, { content: r.block.content, props: r.block.props })
+  }
+
+  /**
    * 渲染探针（诊断用，不是产品状态）。
    *
    * `rows` 是**这一笔处理了多少行**（不是挂了多少 DOM）：虚拟化之后 DOM 只有窗口那几十个，
@@ -827,6 +848,8 @@ export class RenderOps {
      */
     if (this.ed.deferWhileComposing()) return
     this.probe.renderAllCalls++
+    this.rowMeta.clear()
+    this.rowRefs.clear()
     this.ed.embeds.disposeAll()
     /**
      * **同构重装**：旧 DOM 里能对上 id 的行**原样保留**，只搭新容器再把它们归位——
@@ -1159,6 +1182,7 @@ export class RenderOps {
         this.ed.container.appendChild(sec)
       }
       const rowEl = this.makeBlockEl(r, gutters.get(r.block.id), below.get(r.block.id), single)
+      this.noteRowMeta(r, single)
       sec.appendChild(rowEl)
       // 行表只收真行：占位节点没有 `data-block-id`（rebuildWith 随后会换回真行并登记）
       if (rowEl.dataset.blockId === r.block.id) this.ed.setRowEl(r.block.id, rowEl)
@@ -1228,12 +1252,13 @@ export class RenderOps {
     }
     // 单行重画也是「一批」：gutter 与块下行共用一份扫库结果
     const derive = this.deriveOf()
+    const single = hasSingleLiveBlock(this.ed.doc)
     this.ed.embeds.disposeRow(id)
     const nextEl = this.makeBlockEl(
       row,
       gutterFieldsFor([row.block], this.ed.store.blocks, derive).get(row.block.id),
       this.belowOf([row.block], derive).get(row.block.id),
-      hasSingleLiveBlock(this.ed.doc),
+      single,
     )
     /**
      * 打字只改 content，gutter 的输入（属性／结构／折叠／身份）一个没变。
@@ -1295,6 +1320,7 @@ export class RenderOps {
     this.forgetHeight(id)
     if (this.ed.virtualize) this.measureRows([id])
     this.repaintOverlays()
+    this.noteRowMeta(row, single)
   }
   /**
    * 点标题-正文气口建块：只往 DOM 里插新行，别的行（含根行）一帧都不离档。
@@ -1310,21 +1336,153 @@ export class RenderOps {
      */
     this.rebuildAncestors()
     const derive = this.deriveOf()
+    const single = hasSingleLiveBlock(this.ed.doc)
     const nextEl = this.makeBlockEl(
       row,
       gutterFieldsFor([row.block], this.ed.store.blocks, derive).get(id),
       this.belowOf([row.block], derive).get(id),
-      hasSingleLiveBlock(this.ed.doc),
+      single,
     )
     const anchorEl = this.ed.blockEl(afterId)
     if (!anchorEl) return false
     anchorEl.after(nextEl)
     this.ed.setRowEl(id, nextEl)
     this.mounted.add(id)
+    this.noteRowMeta(row, single)
     this.repaintOverlays()
     this.renderedDoc = this.ed.doc
     this.renderedFoldSig = this.foldSig()
     if (this.ed.virtualize) this.measureRows([id])
+    return true
+  }
+
+  /**
+   * **结构动作只增行／搬行**时的就地重排：没变的旧行一帧不离档（它们的 `.left`／
+   * `.blk-insert` 悬停淡入不重播），新行与「外观变了/换了位置的旧行」按行序插回 DOM。
+   *
+   * 判据（任一不满足 ⇒ `false`，调用方退回整个 `renderAll`）：
+   *   · 非虚拟化单列、无筛选、折叠态与上次一致；
+   *   · 旧 DOM 里的行一个没少（挨删的仍整页重画）；
+   *   · 没变的行相对序没变（两行互相换位要搬它们的节点——那也是重建）；
+   *   · 段根（depth 0）不新增、不改外观（要搭 `.sec` 壳或换行头，交给整页）。
+   */
+  rebuildAddedRows(): boolean {
+    if (this.ed.deferWhileComposing()) return true
+    if (this.ed.layout !== 'column' || this.ed.virtualize) return false
+    if (this.foldSig() !== this.renderedFoldSig) return false
+    if (this.eventsPresent() !== this.renderedWithEvents) return false
+    const rows = this.ed.rows()
+    if (rows.length === 0 || rows !== this.ed.rowsAll()) return false
+    this.rebuildAncestors()
+    const single = hasSingleLiveBlock(this.ed.doc)
+    const pos = new Map<string, number>()
+    for (let i = 0; i < rows.length; i++) {
+      const id = rows[i].block.id
+      if (pos.has(id)) return false
+      pos.set(id, i)
+    }
+    const oldById = new Map<string, HTMLElement>()
+    for (const el of this.ed.ownRowEls()) {
+      const id = el.dataset.blockId
+      if (!id || oldById.has(id)) return false
+      oldById.set(id, el)
+    }
+    /** 外观没变、留在原地不动的行（stable）／外观没变但正文得重画的行（refresh） */
+    const stable = new Set<string>()
+    const refresh = new Set<string>()
+    /** 外观变了或换了位置的旧行：重做这一行的 DOM 并按新行序归位 */
+    const restyled = new Set<string>()
+    for (const id of oldById.keys()) {
+      const i = pos.get(id)
+      if (i === undefined) return false
+      const r = rows[i]
+      const metaOk = this.rowMeta.get(id) === this.rowKey(r, single)
+      if (!metaOk) {
+        if (r.depth === 0) return false
+        restyled.add(id)
+        continue
+      }
+      const ref = this.rowRefs.get(id)
+      if (!ref || ref.content !== r.block.content || ref.props !== r.block.props) refresh.add(id)
+      else stable.add(id)
+    }
+    let last = -1
+    for (const id of oldById.keys()) {
+      if (!stable.has(id) && !refresh.has(id)) continue
+      const i = pos.get(id)
+      if (i === undefined || i < last) return false
+      last = i
+    }
+    const added = rows.filter((r) => !oldById.has(r.block.id))
+    if (added.length === 0 && restyled.size === 0 && refresh.size === 0) return false
+    for (const r of added) if (r.depth === 0) return false
+    const rebuilt = new Set([...restyled, ...added.map((r) => r.block.id)])
+    /**
+     * 先把每条待建行的落点算好、全部确认锚点在（任何失败都在动 DOM 之前返回）：
+     * 段由「段首根行」的 `.sec` 定；段内锚到下一个留下的行，没有就锚到槽尾的 `.sec-mount`。
+     */
+    type Slot = { r: VisibleRow; anchor: Node; parent: HTMLElement }
+    const slots: Slot[] = []
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]
+      if (!rebuilt.has(r.block.id)) continue
+      let rootIdx = -1
+      for (let j = i - 1; j >= 0; j--) {
+        if (rows[j].depth === 0) { rootIdx = j; break }
+      }
+      const rootEl = rootIdx < 0 ? null : this.ed.blockEl(rows[rootIdx].block.id)
+      const sec = rootEl?.parentElement ?? null
+      if (!sec || !sec.classList.contains('sec')) return false
+      let anchor: Node | null = null
+      for (let k = i + 1; k < rows.length; k++) {
+        const nr = rows[k]
+        if (nr.depth === 0) break
+        if (stable.has(nr.block.id) || refresh.has(nr.block.id)) {
+          anchor = this.ed.blockEl(nr.block.id)
+          if (!anchor) return false
+          break
+        }
+      }
+      if (!anchor) anchor = sec.querySelector(':scope > .sec-mount')
+      slots.push({ r, anchor: anchor ?? sec, parent: sec })
+      if (!anchor) continue
+    }
+    const derive = this.deriveOf()
+    const targetBlocks = slots.map((s) => s.r.block)
+    const gutters = gutterFieldsFor(targetBlocks, this.ed.store.blocks, derive)
+    const below = this.belowOf(targetBlocks, derive)
+    for (const id of restyled) {
+      this.ed.embeds.disposeRow(id)
+      oldById.get(id)?.remove()
+      this.ed.dropRowEl(id)
+      this.mounted.delete(id)
+      this.forgetHeight(id)
+    }
+    for (const { r, anchor, parent } of slots) {
+      const nextEl = this.makeBlockEl(r, gutters.get(r.block.id), below.get(r.block.id), single)
+      if (anchor.parentNode === parent) parent.insertBefore(nextEl, anchor)
+      else parent.appendChild(nextEl)
+      this.ed.setRowEl(r.block.id, nextEl)
+      this.mounted.add(r.block.id)
+      this.noteRowMeta(r, single)
+    }
+    /**
+     * 正文改了的旧行：只有内容引用变了（外观签名一致）才保留 `.left` 就地换正文；
+     * props 变了（换样式／搬属性）时整行重画——gutter 可能已经变了。
+     */
+    for (const id of refresh) {
+      const r = rows[pos.get(id)!]
+      const ref = this.rowRefs.get(id)
+      // 空对象与缺席、键序不同都不改变 gutter：按值比 props，值没变才留 `.left` 只换正文
+      const propsSame = Boolean(r && ref && JSON.stringify(ref.props ?? {}) === JSON.stringify(r.block.props ?? {}))
+      this.renderBlock(id, propsSame)
+    }
+    this.renderedDoc = this.ed.doc
+    this.renderedFoldSig = this.foldSig()
+    this.renderedWithEvents = this.eventsPresent()
+    this.repaintOverlays()
+    this.ed.events.mounted?.()
+    this.paintAnnoMarks()
     return true
   }
 

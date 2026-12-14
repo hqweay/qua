@@ -89,7 +89,7 @@ export const EMBED_HANDLERS: Record<string, Handler> = {
   'core.embed/paste-menu': (a, app) => {
     const at = S(a.blockId) || curBlock(app)
     if (!at) return false
-    app.showMenu({ kind: 'menu', prefix: 'embedPaste/', anchor: null, title: t('ui.embed.pasteTitle') })
+    app.showMenu({ kind: 'menu', prefix: 'embedPaste/', anchor: null, width: 260, title: t('ui.embed.pasteTitle') })
     return true
   },
 }

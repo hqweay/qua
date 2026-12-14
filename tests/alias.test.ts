@@ -34,6 +34,7 @@ import {
   removeAlias,
   removeList,
   renameAlias,
+  reorderAliases,
   setPrimaryAlias,
 } from '../src/core/index.ts'
 
@@ -173,6 +174,17 @@ test('setPrimaryAlias：移到首位；名字不存在 ⇒ false（不偷偷新�
   assert.deepEqual(aliasesOf(x), ['乙', '甲', '丙'], '只移动，不丢别的名字')
   assert.equal(setPrimaryAlias(x, '乙'), false, '已经是主名')
   assert.equal(setPrimaryAlias(x, '丁'), false)
+})
+
+test('reorderAliases：只换序；集合不一致整笔拒绝', () => {
+  const x = withAliases('x', ['甲', '乙', '丙'])
+  assert.equal(reorderAliases(x, ['丙', '甲', '乙']), true)
+  assert.deepEqual(aliasesOf(x), ['丙', '甲', '乙'], '首行即主名')
+  const before = aliasesOf(x)
+  assert.equal(reorderAliases(x, ['甲', '乙']), false, '少一个名字不许写')
+  assert.equal(reorderAliases(x, ['甲', '乙', '丁']), false, '换名不许写')
+  assert.equal(reorderAliases(x, ['甲', '甲', '乙']), false, '重复不许写')
+  assert.deepEqual(aliasesOf(x), before, '拒绝时一个字节没动')
 })
 
 test('renameAlias：保留位置；撞车时一个字节都不写', () => {

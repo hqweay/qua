@@ -57,7 +57,7 @@ export interface AutomationDeps {
    * 事务入口（装配层 runTx）：core runner 在这里开**一笔**事务包住全部步骤（真原子）；
    * op 进落盘队列、撤销记账（一次运行＝一步撤销）、按 changes 重画都由它收。
    */
-  tx: <R>(fn: (tx: KbTx) => R) => { ops: readonly Op[]; result: R }
+  tx: <R>(fn: (tx: KbTx) => R, opts?: { repaint?: boolean }) => { ops: readonly Op[]; result: R }
   /** 批量的撤销分组（整批一步撤销；每块仍是独立事务，失败互不牵连） */
   runGroup: <T>(fn: () => T) => T
   /** 重画一批块所在的行（目标块的样子变了） */
@@ -361,6 +361,8 @@ export function automationCommands(d: AutomationDeps) {
     if (!cur) return false
     const next = on ?? !cur.enabled
     let changed = false
+    // 只改身体读的 _automation：身体订阅 store 自己重画，行的 chrome 输入没变——
+    // 整行 replaceWith 会把行头那颗折叠键摘下重挂，hover 淡入从头播（读作闪）
     d.tx((tx) => {
       tx.patch(automationId, (b) => {
         const now = readAutomation(b)
@@ -368,8 +370,7 @@ export function automationCommands(d: AutomationDeps) {
         b.props = { ...(b.props ?? {}), _automation: { ...now, enabled: next } }
         changed = true
       })
-    })
-    if (changed) d.repaintBlocks([automationId])
+    }, { repaint: false })
     return changed
   }
 
@@ -502,12 +503,12 @@ export function automationCommands(d: AutomationDeps) {
         }
       }
     }
+    // 同 toggle：定义只被身体读，身体自己订阅重画，不摘整行
     d.tx((tx) => {
       tx.patch(automationId, (b) => {
         b.props = { ...(b.props ?? {}), _automation: canonicalAutomation(def) }
       })
-    })
-    d.repaintBlocks([automationId])
+    }, { repaint: false })
     return true
   }
 

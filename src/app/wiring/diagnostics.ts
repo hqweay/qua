@@ -480,7 +480,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
         rows.push({
           id: 'blank',
           label: t('ui.dbg.blank'),
-          hint: t('ui.dbg.blankHint'),
+          tip: t('ui.dbg.blankHint'),
           icon: 'lucide:eraser',
           group: 'dbg/3-data',
           command: 'dev.workspace/blank',
@@ -495,7 +495,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
         rows.push({
           id: 'recover',
           label: t('ui.dbg.recover'),
-          hint: t('ui.dbg.recoverHint'),
+          tip: t('ui.dbg.recoverHint'),
           icon: 'lucide:life-buoy',
           group: 'dbg/3-data',
           command: 'dev.workspace/reset',
@@ -508,6 +508,7 @@ export function setupDiagnostics(deps: DiagnosticsDeps) {
       // 同一颗按钮再点一次＝收起（toggle）
       trigger: stateMenuBtn,
       title: t('menu.title.debugMenu'),
+      width: BLOCK_MENU_WIDTH,
       searchable: false,
       focusSearch: false,
       onPick: (row) => {

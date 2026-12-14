@@ -19,7 +19,7 @@ import type { ViewHost } from '../../ui/query/query-view.ts'
 import type { MountArea } from '../../ui/chrome/mount-area.ts'
 import type { DockCardState, DockSlotEls } from '../../ui/dock/dock.ts'
 import { bindDockResize } from '../../ui/dock/dock-resize.ts'
-import type { Row, Layers } from '../../ui/overlay/layers.ts'
+import { MENU_WIDTHS, type Layers, type Row } from '../../ui/overlay/layers.ts'
 
 export interface DockMenusDeps {
   /* —— 来自 setupDocks 的返回（内部状态的家在那边，这里只消费）—— */
@@ -223,6 +223,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
       rows,
       anchor: null,
       title: t('ui.dock.pickShortcutTitle'),
+      width: MENU_WIDTHS.standard,
       searchable: true,
       focusSearch: true,
       emptyText: t('ui.dock.pickShortcutEmpty'),
@@ -260,6 +261,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
       rows,
       anchor,
       ...(trigger ? { trigger } : {}),
+      width: MENU_WIDTHS.standard,
       searchable: false,
       onPick: (row) => {
         switch (row.id) {
@@ -294,6 +296,7 @@ export function setupCardMenus(deps: DockMenusDeps) {
       rows: [{ id: 'trayNew', label: t('ui.dock.trayCreate') }],
       anchor,
       ...(trigger ? { trigger } : {}),
+      width: MENU_WIDTHS.compact,
       searchable: false,
       onPick: (row) => {
         if (row.id === 'trayNew') deps.createTrayFromTile(side, key)

@@ -14,7 +14,7 @@
  */
 import { REF_MARKER } from '../../core/relations/ref.ts'
 import { t } from '../../core/infra/msg.ts'
-import type { Layers } from '../../ui/overlay/layers.ts'
+import { MENU_WIDTHS, type Layers } from '../../ui/overlay/layers.ts'
 import { REF_NAME_ROW, refNameRows } from '../retrieval/ref-name-rows.ts'
 
 export interface RefNameOpts {
@@ -42,6 +42,7 @@ export function promptRefName(layers: Layers, opts: RefNameOpts): void {
     rows: refNameRows('', { base: opts.base }),
     anchor: opts.anchor,
     title: opts.base.trim() === '' ? t('ui.refName.title') : t('ui.refName.titleFor', { name: opts.base }),
+    width: MENU_WIDTHS.standard,
     searchable: true,
     focusSearch: true,
     placeholder: t('ui.refName.placeholder'),

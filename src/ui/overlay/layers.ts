@@ -15,6 +15,7 @@ import { DECL_BY_NAME, type CommandDecl } from '../../core/commands/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import { termsMatch } from '../../core/search/query.ts'
 import { renderIcon } from '../../view/icons.ts'
+import { sectionInfo } from '../../view/info.ts'
 import { SelectionBarOwner } from './selection-bar-owner.ts'
 import { captureFocus, type FocusReturn } from './focus-return.ts'
 import { placeBeside, placeNear } from '../../view/place.ts'
@@ -32,6 +33,12 @@ export interface Row {
    */
   parts?: { text: string; mark?: boolean }[]
   hint?: string
+  /**
+   * 解释型提示：行内只画一枚 ⓘ，全文走 `data-tip`（不占行宽）。
+   * 与 `hint` 分工：hint 是短值（当前态/计数/路径），tip 是长解释——
+   * 摊成行内第二列会与决定名互抢宽度双双截断，与面板面的 data-tip 形同种信息两种命运。
+   */
+  tip?: string
   /**
    * 不显示、只参与内置过滤的搜索文本（块的全部别名等）：显示名只是主名，
    * 按副别名找这一行时靠它命中。经 `onQuery` 自定义过滤的菜单不吃这一格。
@@ -930,7 +937,8 @@ export class Layers {
       } else if (r.icon !== undefined) { /* 空白但占位 */ }
       else ico.textContent = '·'
       const label = document.createElement('span')
-      label.className = 'layer-label ui-ellipsis ui-ellipsis-grow'
+      // 有 tip 时标签不占满剩余宽：ⓘ 贴在决定名后；占满会把它顶到状态列旁
+      label.className = r.tip ? 'layer-label ui-ellipsis' : 'layer-label ui-ellipsis ui-ellipsis-grow'
       if (r.parts && r.parts.length > 0) {
         for (const p of r.parts) {
           if (p.mark === true) {
@@ -949,7 +957,9 @@ export class Layers {
       // 右列不放命令名：机器名是给搜索召回的（title+name+keywords 进过滤），不是给眼睛的。
       // 「没有 hint」就留空——回落成 `r.command` 会让整列挂同一串 `core.*`（上一轮否掉的噪声）。
       hint.textContent = r.hint ?? ''
-      item.append(ico, label, hint)
+      item.append(ico, label)
+      if (r.tip) item.append(sectionInfo(r.tip))
+      item.append(hint)
       if (r.keyHint) {
         const key = document.createElement('span')
         key.className = 'layer-key'
@@ -1188,9 +1198,9 @@ export class Layers {
     this.clearHoverTimers()
     this.closeChild(parent)
     parent.el.style.display = ''
-    // 调用方显式给的宽就是这张表单要的宽（如视图选项 440）：夹回父菜单宽会把
-    // 面板顶出横向溢出；没给宽才沿子菜单档。视口夹取与根菜单同一条（place 只夹坐标不夹宽）
-    const width = Math.min(o.width ?? Math.min(parent.width, SUBMENU_WIDTH), window.innerWidth - 16)
+    // 表单子层与菜单子层同一条宽规：不超过父层（上限 SUBMENU_WIDTH），否则同级二级面一宽一窄；
+    // 需要窄宿主自适应的面板自己把 min-width 收进 100%。视口夹取与根菜单同一条（place 只夹坐标不夹宽）
+    const width = Math.min(parent.width, o.width ?? SUBMENU_WIDTH, window.innerWidth - 16)
     const level = this.makeLevel({
       rows: [],
       title: o.title,

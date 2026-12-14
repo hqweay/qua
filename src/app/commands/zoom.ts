@@ -72,7 +72,13 @@ export function zoomCommands(d: PageDeps): Pick<App, 'zoomTo' | 'zoomOut'> {
     d.refreshList()
     d.refreshTitle()
     d.saveNow()
-    d.focusFirstBlock()
+    /**
+     * **页不抢光标**：页是「去过的地方」。有保存位置时 `loadRoots` 已按它恢复
+     * （只滚没点也没有光标；有光标位才恢复）；第一次打开（未访问、无保存位置）时也不该
+     * 凭空造一个 —— 页根行是别名头下面的描述，落 offset 0 会贴着标题气口的 ＋，看起来像
+     * 光标停进了 ＋／空行。普通块（块标／块引用里的块）仍落到块本身：去那一块就是去编辑它。
+     */
+    if (!hasList(b, 'page')) d.focusFirstBlock()
   }
 
   return {

@@ -686,9 +686,9 @@ export const MSG = {
   /* 块配置（叫什么／露面／显示模式／标签／归属／脸）与别名（地址）：两个宿主共用 */
   'ui.blockConfig.title': '块配置',
   'ui.alias.title': '别名',
-  'ui.alias.primary': '主名',
+  'ui.alias.rename': '改别名（回车提交，Esc 取消）',
+  'ui.alias.drag': '拖动排序，第一个是主名',
   'ui.alias.add': '添加别名',
-  'ui.alias.addShort': '添加',
   'ui.alias.remove': '删除别名',
   'ui.alias.needOne': '列表里至少要有一个名字',
   'ui.alias.lists': '露面',

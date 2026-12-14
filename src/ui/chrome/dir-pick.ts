@@ -36,6 +36,8 @@ export interface DirOption {
   group?: string
   /** 行尾的次要信息（覆盖率之外的补充说明）；也参与搜索词法 */
   hint?: string
+  /** 长解释：行内走 ⓘ tip 不占行宽（与 Row.tip 同一通道合同） */
+  tip?: string
 }
 
 export interface DirPickRequest {
@@ -119,6 +121,7 @@ function dirRowsFor(o: DirPickRequest): (q: string) => Row[] {
           id: op.id,
           label: op.label,
           ...(hint ? { hint } : {}),
+          ...(op.tip ? { tip: op.tip } : {}),
           ...(op.group ? { group: op.group } : {}),
           ...(op.disabled ? { disabled: true } : {}),
           ...(op.id === o.current ? { keyHint: t('ui.view.current') } : {}),

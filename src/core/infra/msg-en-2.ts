@@ -2,9 +2,9 @@ import type { MsgId } from './msg.ts'
 export const EN2 = {
   'ui.blockConfig.title': 'Block config',
   'ui.alias.title': 'Alias',
-  'ui.alias.primary': 'Primary name',
+  'ui.alias.rename': 'Rename alias (Enter to commit, Esc to cancel)',
+  'ui.alias.drag': 'Drag to reorder — the first is the primary name',
   'ui.alias.add': 'Add alias',
-  'ui.alias.addShort': 'Add',
   'ui.alias.remove': 'Remove alias',
   'ui.alias.needOne': 'At least one name is required',
   'ui.alias.lists': 'Embeds',

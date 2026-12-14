@@ -21,7 +21,7 @@ import type { Row } from '../../ui/overlay/layers.ts'
 export type Run = <R>(fn: (tx: Tx) => R) => R
 
 /** 命令层的事务入口：多带回 op 数，装配层好判「零 op 不记撤销步」 */
-export type TxRun = <R>(fn: (tx: Tx) => R) => { ops: readonly Op[]; result: R }
+export type TxRun = <R>(fn: (tx: Tx) => R, opts?: { repaint?: boolean }) => { ops: readonly Op[]; result: R }
 
 export interface PageDeps {
   /** 读门面：块按 id/按名取数，页/标签/日记流是命名的清单 */

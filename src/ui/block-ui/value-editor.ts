@@ -625,7 +625,7 @@ export function makeCellEditor(
                       label: row.currentChoiceLabel ?? t('ui.props.choice.deleted'),
                     })
                   : (row.currentChoiceLabel ?? t('ui.props.choice.deleted')),
-                hint: row.currentChoiceDeleted
+                tip: row.currentChoiceDeleted
                   ? t('ui.props.choice.deletedTitle', { label: row.currentChoiceLabel ?? t('ui.props.choice.deleted') })
                   : t('ui.props.choice.unavailable'),
               },

@@ -47,7 +47,7 @@ import {
   Registry,
   type App,
 } from './core/commands/index.ts'
-import { Layers } from './ui/overlay/layers.ts'
+import { Layers, MENU_WIDTHS } from './ui/overlay/layers.ts'
 import { DockWindows } from './ui/dock/dock-windows.ts'
 import { LibraryCard } from './ui/cards/library-card.ts'
 import { SearchCard } from './ui/cards/search-card.ts'
@@ -1283,6 +1283,7 @@ function showLibraryMenu(lib: LibraryEntry, anchor: DOMRect, trigger: HTMLElemen
     ],
     anchor,
     trigger,
+    width: MENU_WIDTHS.compact,
     searchable: false,
     emptyText: t('ui.library.actionFailed'),
     onPick: (row) => {
@@ -1892,7 +1893,7 @@ const aiConfigBase = (): AiConfigDeps => ({
    */
   available: () => LIBRARY_BRIDGE?.aiProbe !== undefined,
   openMenu: (rows, onPick, title, keepOpen) => {
-    layers.openMenu({ rows, title, onPick, anchor: null, searchable: false, focusSearch: false, keepOpen })
+    layers.openMenu({ rows, title, onPick, anchor: null, width: MENU_WIDTHS.standard, searchable: false, focusSearch: false, keepOpen })
     return { setRows: (next) => layers.setRows(next) }
   },
   propertyDefs: () => kb.propDefs().map((d) => ({ id: d.id, label: displayNameOf(d) })),
@@ -4131,6 +4132,7 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
         anchor: null,
         trigger,
         title: t('ui.tabs.all', { n: tabs.length }),
+        width: MENU_WIDTHS.standard,
         searchable: true,
         focusSearch: false,
         placeholder: t('ui.tabs.search'),
@@ -4235,14 +4237,14 @@ function renderCenterTabs(tabs: readonly TabInfo[]): void {
  * `runTx` 的变体工厂：`recordUndo=false` 时 op/落盘/重画不变，只不把这一步记进撤销栈
  * （外部来源的写入与本地编辑步分开——机器接口的插入走它）。
  */
-const runTxWith = (recordUndo: boolean): TxRun => (fn) => {
+const runTxWith = (recordUndo: boolean): TxRun => (fn, opts) => {
   const sel = ed.sel
   const r = txRun(fn, mainEd)
   if (recordUndo && r.ops.length > 0) blocks.record(r.undo, sel, 'other', Date.now())
   if (structuralOf(r.ops)) {
     // 结构变化：行集合变了，按 id 换几行挂不上新行；保留锚点整页重画
     mainEd.reloadFromStore(true, undefined, true)
-  } else {
+  } else if (opts?.repaint !== false) {
     const changed = [...new Set(r.changes.filter((c) => c.kind === 'blocks').map((c) => c.id))]
     for (const id of changed) repaintBlock(id)
     // 汇总的宿主可能不在这些块里（祖先 / 沿传递型引用的宿主）：按依赖方向补一遍
@@ -5800,7 +5802,7 @@ const app: App = {
   ...automationCommands({
     kb,
     // 装配层 runTx：op 进落盘队列、撤销记账（一次运行＝一步撤销）、按 changes 重画
-    tx: (fn) => runTx(fn),
+    tx: (fn, opts) => runTx(fn, opts),
     // 批量共用一个撤销条目（每块仍是独立事务，失败互不牵连）
     runGroup: (fn) => app.runGroup(fn, 'other'),
     repaintBlocks: (ids) => {
@@ -6141,7 +6143,12 @@ function scheduleDerivedSurfaces(): void {
     surface.refreshIfShown()
   }, 60)
 }
-blocks.subscribe(() => scheduleDerivedSurfaces())
+blocks.subscribe(() => {
+  scheduleDerivedSurfaces()
+  // 别名改动（加／改名／拖到首位）走 store 写路径，不过编辑器的 change；
+  // tab 标题是 blockLabel 的派生投影，由同一宣布者这里补一次去抖刷新。
+  scheduleTabs()
+})
 
 ed.events = viewEvents(
   () => mainEd,

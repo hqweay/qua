@@ -3440,7 +3440,7 @@ await check('T9d 级联菜单：视图选项悬停即开展开表单层（点击
  * 修前：点「自定义本视图」只置面板本地编辑预览态（不写白名单）并直接重画轴面板，
  * 面板宿主的渲染签名没把这态算进去、账上「什么都没变」就早退——再点
  * 「按声明显示」只清本地预览标记、屏幕仍停在自定义编辑态（回不去）。
- * 几何同修：表单层显式宽 440 被父菜单宽（320）夹死，面板最小宽装不下就横向溢出条。
+ * 几何同修：二级层与父菜单同宽（320），面板最小宽在窄宿主里收进 100%，不顶出横向溢出条。
  * 断言钉结果：切回后跟随钮亮起、添加钮消失、声明钮回来，且预览全程不写白名单；
  * 落过白名单后再切回跟随，白名单要被删掉（持久态那条路也不能断）。
  */
@@ -3469,6 +3469,13 @@ await check('T9f 视图选项二级层：自定义预览可切回按声明显示
   assert(at >= 0, '块菜单应有「视图选项」行')
   await page.locator(`.layer:not(.layer-sub) .layer-item[data-index="${at}"]`).click()
   await page.waitForFunction(() => document.querySelectorAll('.layer-sub.layer-form').length === 1, null, { timeout: 3000 })
+  const layerWidths = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer')].map((el) => Math.round(el.getBoundingClientRect().width)),
+  )
+  assert(
+    layerWidths.length === 2 && Math.abs(layerWidths[1] - layerWidths[0]) <= 1,
+    `视图选项二级层应与父菜单同宽：${JSON.stringify(layerWidths)}`,
+  )
 
   const clickByText = async (text) => {
     const box = await page.evaluate((t) => {
@@ -5749,13 +5756,49 @@ await check('T39 显示名 = 主别名：改正文＝改描述；别名编辑器
   const NEW = '别名编辑器改的新名字'
   await page.locator(`.blk[data-block-id="${target.targetId}"] .blk-alias-name`).click()
   await page.waitForSelector('.block-config')
+  // 弹窗宿主有通用 `.popover button` 框：别名段的小键与添加行必须在弹窗里也复位对齐
+  const cfgRow = await page.evaluate(() => {
+    const box = (sel) => {
+      const r = document.querySelector(sel)?.getBoundingClientRect()
+      return r ? { x: Math.round(r.x), h: Math.round(r.height) } : null
+    }
+    return {
+      input: box('.block-config .alias-input'),
+      row: box('.block-config .alias-row .alias-name'),
+      borders: ['.alias-drag', '.alias-del', '.alias-add-btn'].map((s) => {
+        const el = document.querySelector(`.block-config ${s}`)
+        return el ? getComputedStyle(el).borderTopWidth : 'missing'
+      }),
+    }
+  })
+  assert(
+    cfgRow.input?.x === cfgRow.row?.x && cfgRow.input?.h === cfgRow.row?.h,
+    `弹窗添加行应与别名行同形：${JSON.stringify(cfgRow)}`,
+  )
+  assert(cfgRow.borders.every((b) => b === '0px'), `弹窗别名小键不应带框：${JSON.stringify(cfgRow.borders)}`)
   await page.fill('.block-config .alias-input', NEW)
   await page.press('.block-config .alias-input', 'Enter')
   await page.waitForTimeout(150)
   // 弹窗与面板同体（同一份名字段），数行数要收在弹窗作用域里
   assert(await page.locator(`.block-config .alias-row[data-alias-name="${NEW}"]`).count() === 1, `新别名应出现在别名列表里：${NEW}`)
-  // 点星标把它设成主名（不新增、只移动）——真实点击，顺带验证「点浮层内部不会被外面的 mousedown 关掉」
-  await page.locator(`.block-config .alias-row[data-alias-name="${NEW}"] .alias-primary`).click()
+  // 拖到首行＝设主名（真 HTML5 DnD）：顺序是数据，不再另造一个星标动作
+  const dragAliasFirst = (name) =>
+    page.evaluate((name) => {
+      const rows = [...document.querySelectorAll('.block-config .alias-row')]
+      const src = rows.find((r) => r.dataset.aliasName === name)
+      const dst = rows[0]
+      if (!src || !dst || src === dst) throw new Error('别名拖拽前置不成立')
+      const dt = new DataTransfer()
+      const ev = (type, el, y) =>
+        el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientY: y }))
+      const r = dst.getBoundingClientRect()
+      ev('dragstart', src.querySelector('.alias-drag'), r.top)
+      ev('dragover', dst, r.top + 2)
+      ev('drop', dst, r.top + 2)
+    }, name)
+  // 合成 dragstart 会绕过原生可拖判定，单独钉住「把手真的可拖」
+  assert(await page.locator('.block-config .alias-drag[draggable="true"]').count() >= 2, '别名拖柄必须真的可拖')
+  await dragAliasFirst(NEW)
   await page.waitForTimeout(150)
   const renamed = await page.evaluate((id) => {
     const b = window.__qua.allBlocks().find((x) => x.id === id)
@@ -5791,10 +5834,7 @@ await check('T39 显示名 = 主别名：改正文＝改描述；别名编辑器
   await page.fill('.block-config .alias-input', LIVE)
   await page.press('.block-config .alias-input', 'Enter')
   await page.waitForTimeout(150)
-  await page.evaluate((name) => {
-    const row = [...document.querySelectorAll('.block-config .alias-row')].find((r) => r.dataset.aliasName === name)
-    row?.querySelector('.alias-primary')?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  }, LIVE)
+  await dragAliasFirst(LIVE)
   await page.waitForTimeout(150)
   const liveLabel = await page.evaluate(
     (id) => document.querySelector(`.atom[data-atom-id="${id}"] .atom-label`)?.textContent ?? '',
@@ -42161,18 +42201,24 @@ await check('T341 引用继承的源级默认：目标页关 ⇒ 所有引用停
   await page.evaluate((t) => window.__qua.invoke('core.props/child-props-menu', { blockId: t }), fx.tgt)
   await page.waitForSelector('.layer-item[data-id="ref-display-inherit"]', { timeout: 3000 })
   const pickerState = await page.evaluate(() => ({
+    width: Math.round(document.querySelector('.layer')?.getBoundingClientRect().width ?? 0),
     first: document.querySelector('.layer-item')?.getAttribute('data-id') ?? '',
     group: document.querySelector('.layer-group')?.textContent ?? '',
     label: document.querySelector('.layer-item[data-id="ref-display-inherit"] .layer-label')?.textContent ?? '',
     hint: document.querySelector('.layer-item[data-id="ref-display-inherit"] .layer-hint')?.textContent ?? '',
+    tip:
+      document.querySelector('.layer-item[data-id="ref-display-inherit"] .ui-info')?.getAttribute('data-tip') ?? '',
     key: document.querySelector('.layer-item[data-id="ref-display-inherit"] .layer-key')?.textContent ?? '',
   }))
   assert(
-    pickerState.first === 'ref-display-inherit' &&
+    pickerState.width === 320 &&
+      pickerState.first === 'ref-display-inherit' &&
       pickerState.group === '引用继承' &&
       pickerState.label === '引用者继承显示' &&
+      pickerState.hint === '' &&
+      pickerState.tip === '引用本块的传递型引用：其子块继承属性显示与正文染色' &&
       pickerState.key === '关',
-    `子块显示菜单顶部应显示源块策略当前关：${JSON.stringify(pickerState)}`,
+    `子块显示菜单顶部应全显决定名、解释走ⓘ tip 不占行宽、状态列显当前关：${JSON.stringify(pickerState)}`,
   )
   await clickLayerRow('.layer-item[data-id="ref-display-inherit"]')
   const pickerOn = await page.evaluate(
@@ -42240,14 +42286,18 @@ await check('T341 引用继承的源级默认：目标页关 ⇒ 所有引用停
   // 同一策略在子块显示菜单顶部：引用块显示当前档，点开三态子菜单显式选（不在单行上盲点轮转）
   await page.evaluate((r) => window.__qua.invoke('core.props/child-props-menu', { blockId: r }), fx.ref)
   await page.waitForSelector('.layer:not(.layer-sub) .layer-item[data-id="ref-display-follow"]', { timeout: 3000 })
-  const followMenuBefore = await page.evaluate(() => ({
-    key:
-      document.querySelector('.layer:not(.layer-sub) .layer-item[data-id="ref-display-follow"] .layer-key')
-        ?.textContent ?? '',
-    group: document.querySelector('.layer:not(.layer-sub) .layer-group')?.textContent ?? '',
-  }))
+  const followMenuBefore = await page.evaluate(() => {
+    const labelEl = document.querySelector('.layer:not(.layer-sub) .layer-item[data-id="ref-display-follow"] .layer-label')
+    return {
+      key:
+        document.querySelector('.layer:not(.layer-sub) .layer-item[data-id="ref-display-follow"] .layer-key')
+          ?.textContent ?? '',
+      group: document.querySelector('.layer:not(.layer-sub) .layer-group')?.textContent ?? '',
+      labelCut: labelEl ? labelEl.scrollWidth - labelEl.clientWidth : -1,
+    }
+  })
   assert(
-    followMenuBefore.key === '强制开' && followMenuBefore.group === '引用继承',
+    followMenuBefore.key === '强制开' && followMenuBefore.group === '引用继承' && followMenuBefore.labelCut <= 1,
     `子块显示菜单顶部应显示引用覆盖当前强制开：${JSON.stringify(followMenuBefore)}`,
   )
   await clickLayerRow('.layer:not(.layer-sub) .layer-item[data-id="ref-display-follow"]')
@@ -49638,6 +49688,98 @@ await check('T514 有子块的块首尾：←/→ 跨到相邻行，父→子/�
 
   await ctx.close()
   return '父块首尾的 ←/→ 跨行、子块反向回父、Shift 文本扩选都保持'
+})
+
+await check('T515 别名编辑：抽屉 Enter 加名当场可见；行内改名保位＋撞名拒绝；拖柄改序换主名', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const pageId = await page.evaluate(() => window.__qua.pages()[0].id)
+  await openPropsDrawer(page, pageId)
+  const names = () => page.evaluate((id) => window.__qua.allBlocks().find((x) => x.id === id)?.aliases ?? [], pageId)
+
+  // ① 抽屉里 Enter 加名：模型写了，屏幕必须当场出现（重画闸门不许把离散提交欠着）
+  const ADD = '抽屉加的新名'
+  await page.fill('.props-drawer .prop-names .alias-input', ADD)
+  await page.press('.props-drawer .prop-names .alias-input', 'Enter')
+  await page.waitForTimeout(150)
+  const added = await names()
+  assert(added.includes(ADD), `抽屉加名应写进模型：${JSON.stringify(added)}`)
+  assert(
+    await page.locator(`.props-drawer .prop-names .alias-row[data-alias-name="${ADD}"]`).count() === 1,
+    `抽屉 Enter 加名后 UI 应当场出现：${ADD}`,
+  )
+
+  // 添加行＝一条空别名行：输入框与上面的行同 x 同高，右槽是 ＋ 不是文字按钮
+  const addRow = await page.evaluate(() => {
+    const box = (sel) => {
+      const r = document.querySelector(sel)?.getBoundingClientRect()
+      return r ? { x: Math.round(r.x), h: Math.round(r.height) } : null
+    }
+    return {
+      input: box('.props-drawer .prop-names .alias-input'),
+      row: box('.props-drawer .prop-names .alias-row .alias-name'),
+      plus: document.querySelector('.props-drawer .prop-names .alias-add-btn')?.textContent ?? '',
+    }
+  })
+  assert(
+    addRow.input?.x === addRow.row?.x && addRow.input?.h === addRow.row?.h,
+    `添加行应与别名行同形：${JSON.stringify(addRow)}`,
+  )
+  assert(addRow.plus === '+', `添加行右槽应是一枚 +：${JSON.stringify(addRow)}`)
+
+  // ② 行内改名保位：改首行，长度不变、主名跟着换
+  const before = await names()
+  const RENAMED = '改名后的首行'
+  const firstInput = page.locator('.props-drawer .prop-names .alias-row').first().locator('input[data-alias-rename]')
+  await firstInput.fill(RENAMED)
+  await firstInput.press('Enter')
+  await page.waitForTimeout(150)
+  const afterRename = await names()
+  assert(
+    afterRename[0] === RENAMED && afterRename.length === before.length,
+    `改名应原位替换：${JSON.stringify(afterRename)}`,
+  )
+
+  // ③ 撞别人的名字 ⇒ 提示并取回原值，模型一个字节不动
+  const taken = await page.evaluate(
+    (id) => window.__qua.allBlocks().find((x) => x.id !== id && (x.aliases?.length ?? 0) > 0)?.aliases?.[0] ?? '',
+    pageId,
+  )
+  assert(taken !== '', '前置：库里应有别的具名块')
+  await firstInput.fill(taken)
+  await firstInput.press('Enter')
+  await page.waitForTimeout(150)
+  assert(JSON.stringify(await names()) === JSON.stringify(afterRename), '撞名时模型不许变')
+  assert((await firstInput.inputValue()) === RENAMED, '撞名时输入框取回原值')
+
+  // ④ 拖柄把 ADD 拖到首行 ⇒ 主名换成 ADD（真 HTML5 DnD，与用户手势同一条落点）
+  assert(
+    await page.locator('.props-drawer .prop-names .alias-drag[draggable="true"]').count() >= 2,
+    '拖柄必须真的可拖（合成 dragstart 会绕过这一格）',
+  )
+  await page.evaluate((name) => {
+    const rows = [...document.querySelectorAll('.props-drawer .prop-names .alias-row')]
+    const src = rows.find((r) => r.dataset.aliasName === name)
+    const dst = rows[0]
+    if (!src || !dst || src === dst) throw new Error('别名拖拽前置不成立')
+    const dt = new DataTransfer()
+    const ev = (type, el, y) =>
+      el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientY: y }))
+    const r = dst.getBoundingClientRect()
+    ev('dragstart', src.querySelector('.alias-drag'), r.top)
+    ev('dragover', dst, r.top + 2)
+    ev('drop', dst, r.top + 2)
+  }, ADD)
+  await page.waitForTimeout(150)
+  assert((await names())[0] === ADD, `拖到首行应成为主名：${JSON.stringify(await names())}`)
+  // 顶部 tab 标题是 blockLabel 的派生投影：换主名后要跟着换字（store 写路径也要刷新）
+  const tabTitle = await page.evaluate(
+    () => document.querySelector('#center-tabs .center-tab[data-active="1"] .center-tab-title')?.textContent ?? '',
+  )
+  assert(tabTitle === ADD, `主名换人后顶部 tab 应实时跟字：${JSON.stringify(tabTitle)}`)
+
+  await ctx.close()
+  return '抽屉加名当场可见；行内改名保位、撞名拒绝；拖柄改序换主名＋顶部 tab 跟字'
 })
 
 
