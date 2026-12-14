@@ -2803,6 +2803,12 @@
   max-width: 60%;
   text-align: end;
 }
+/* 待填聚合行与值行同一高（20px ＝ `PROP_LINE_H`，估高按行数算） */
+.blk-props-line[data-props-density='list'] .blk-prop-more {
+  height: 20px;
+  align-items: center;
+  padding-inline-end: var(--props-mode-slot);
+}
 /* 多值的值容器是 flex：右对齐由 justify 管，`text-align` 对它不生效 */
 .blk-props-line[data-props-density='list'] .blk-prop-value.blk-prop-multi {
   justify-content: flex-end;

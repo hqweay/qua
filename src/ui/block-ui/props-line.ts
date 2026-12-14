@@ -223,14 +223,20 @@ export function renderPropsLine(
       into.appendChild(pair)
     }
     /**
-     * **待填的栏也画出来**：`list` 是「让我读完这块」，藏着没填的栏等于没读全
-     * （用户切过去会看到栏反而变少）。值位写「待填」，点它开面板去填。
+     * **待填不逐栏画行**：空值没有可投影的东西，画「名 · 待填」会让空栏的出现
+     * 取决于兄弟属性有没有值（单独时整格不出、有了兄弟就冒出一排空行）。
+     * 只收成一行聚合条数（与管理档同一个计数件），点它开面板去填——要逐栏填，
+     * 面板/管理档展开才是那一面。行数与 `belowFieldsRows` 同一份口径。
      */
-    for (const row of data.pendingRows) {
-      const pair = pairOf(blockId, row, deps, t('ui.props.pending'))
-      pair.classList.add('blk-prop--row', 'blk-prop--pending')
-      pair.dataset.propPending = '1'
-      into.appendChild(pair)
+    if (data.pending > 0) {
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'blk-prop-more'
+      btn.dataset.propPending = '1'
+      btn.textContent = t('ui.props.managePending', { n: data.pending })
+      btn.dataset.tip = t('ui.props.managePendingHint')
+      btn.addEventListener('click', () => deps.inspect(blockId))
+      into.appendChild(btn)
     }
     /*
      * **不摆「收起」按钮**：它会独占一行，而估高是按「行数 × 行高」算的——

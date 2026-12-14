@@ -27,21 +27,21 @@ test('summary 档恒 1 行（多出来的收进 +N）', () => {
   assert.equal(belowFieldsRows(fields(5), 'summary'), 1)
 })
 
-test('list 档＝一栏一行（行数＝有值的栏数 ＋ 待填的栏数）', () => {
+test('list 档＝一栏一行（行数＝有值的栏数 ＋ 待填聚合 1 行，不逐栏画空值）', () => {
   assert.equal(belowFieldsRows(fields(1), 'list'), 1)
   assert.equal(belowFieldsRows(fields(5), 'list'), 5)
-  // 读全档不许藏东西：声明了没填的栏照样占一行
-  assert.equal(belowFieldsRows(fields(3, 2), 'list'), 5)
+  // 空值不画行：2 条待填只多 1 行聚合条数，无论有没有兄弟属性在场都同数
+  assert.equal(belowFieldsRows(fields(3, 2), 'list'), 4)
   // 摘要档只多一行条数（`+N`），不因为待填而变高
   assert.equal(belowFieldsRows(fields(3, 2), 'summary'), 1)
 })
 
-test('只有待填也占行：显式要的栏没值时块下行仍在场（摘要 ＝ +N 那一行，清单 ＝ 逐条待填）', () => {
+test('只有待填也占行：显式要的栏没值时块下行仍在场（摘要 ＝ +N 那一行，清单 ＝ 那 1 行聚合）', () => {
   // 挂载闸与估高共用这份口径：一条有值的都没有时，整行不画就是把显式选择吞掉
   assert.equal(belowFieldsRows(fields(0, 1), 'summary'), 1)
   assert.equal(belowFieldsRows(fields(0, 3), 'summary'), 1)
-  assert.equal(belowFieldsRows(fields(0, 3), 'list'), 3)
-  assert.equal(belowFieldsRows(fields(0, 2), 'summary', true), 2)
+  assert.equal(belowFieldsRows(fields(0, 3), 'list'), 1)
+  assert.equal(belowFieldsRows(fields(0, 2), 'summary', true), 1)
 })
 
 test('constrain 按白名单下标重排（面板排的序就是行序，与表格列序同一份答案）', () => {

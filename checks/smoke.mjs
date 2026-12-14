@@ -39305,7 +39305,7 @@ await check('T311 块下属性：+N 就地展开／菜单三态覆盖；改默�
       const def = window.__qua.propDefs().find((d) => d.label === name)
       window.__qua.invoke('core.props/set-value', { blockId: b.id, propId: def.id, value: '值' + i })
     }
-    // 再声明一条**没填**的：读全档必须把它也画出来（摘要档只把它算进 +N）
+    // 再声明一条**没填**的：块下行不逐栏画空值（两档都只把它算进待填条数）
     window.__qua.invoke('core.props/create-def', { blockId: b.id, label: '备注', kind: 'text', target: 'own' })
     return b.id
   })
@@ -39358,10 +39358,10 @@ await check('T311 块下属性：+N 就地展开／菜单三态覆盖；改默�
   await page.waitForTimeout(350)
   const expanded = await read()
   assert(expanded.density === 'list', '+N 应就地展开：' + JSON.stringify(expanded))
-  assert(expanded.pairs === 5 && expanded.more === '', '四栏＋一条待填全画，没有 +N：' + JSON.stringify(expanded))
-  assert(expanded.pending === 1, '待填的栏在 list 档要画出来：' + JSON.stringify(expanded))
+  assert(expanded.pairs === 4 && expanded.more.includes('1'), '四栏有值全画、空栏只进聚合条数：' + JSON.stringify(expanded))
+  assert(expanded.pending === 0, '空值不逐栏画「待填」行：' + JSON.stringify(expanded))
   assert(!expanded.drawer, '+N 不该顺手打开属性抽屉：' + JSON.stringify(expanded))
-  assert(expanded.h > summary.h + 40, '五栏应明显高于一行：' + JSON.stringify({ s: summary.h, l: expanded.h }))
+  assert(expanded.h > summary.h + 40, '四栏应明显高于一行：' + JSON.stringify({ s: summary.h, l: expanded.h }))
 
   /**
    * ②b **`⋯` 不许压在值上**（真机报过：一栏一行时两者重叠）。
@@ -39400,7 +39400,7 @@ await check('T311 块下属性：+N 就地展开／菜单三态覆盖；改默�
   // ⑤ 「跟随默认」⇒ 覆盖被清掉，这块回到 list
   await pickMode('跟随默认')
   const followed = await read()
-  assert(followed.density === 'list' && followed.pairs === 5, '清除覆盖后应跟随默认（list）：' + JSON.stringify(followed))
+  assert(followed.density === 'list' && followed.pairs === 4, '清除覆盖后应跟随默认（list）：' + JSON.stringify(followed))
 
   // ⑥ 再把默认切回摘要 ⇒ 这块跟着回到一行（证明覆盖真的清掉了，不是被 list 顶住）
   await page.evaluate(() => window.__qua.invoke('core.settings/open'))
@@ -39411,7 +39411,7 @@ await check('T311 块下属性：+N 就地展开／菜单三态覆盖；改默�
   assert(again.density === 'summary' && again.pairs === 3 && again.more.includes('2'), '跟随默认的块应随默认档回到摘要：' + JSON.stringify(again))
 
   await ctx.close()
-  return `默认摘要 3+2 ⇒ +N 就地展开 5 栏 ⇒ 菜单「一行摘要」⇒ 默认切 list 不变 ⇒「跟随默认」⇒ 默认切回摘要跟着变`
+  return `默认摘要 3+2 ⇒ +N 就地展开 4 栏（空栏只进聚合条数）⇒ 菜单「一行摘要」⇒ 默认切 list 不变 ⇒「跟随默认」⇒ 默认切回摘要跟着变`
 })
 
 await check('T312 asset 属性值：外链渲染成真图、块下投影同形、编辑面有选文件入口', async () => {

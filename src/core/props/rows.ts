@@ -406,10 +406,9 @@ export interface BelowFields {
   /** 没值且可手填的行数（算不出数的派生行不算「待填」） */
   pending: number
   /**
-   * 没值且可手填的行本体（**只在「一栏一行」档用**）。
-   *
-   * 判据：`list` 是「让我读完这块」——藏着待填的栏等于没读全（用户切过去
-   * 发现栏反而变少）。摘要档仍只显示条数（`pending`），因为它要的是认出这块。
+   * 没值且可手填的行本体。块下行**不逐栏画它**（空值没有可投影的东西，
+   * 无论单独还是有兄弟属性在场都一样）——它只作 `pending` 的数源，并供
+   * 卡片白名单（`displayProps` 勾了的栏）与管理档展开时逐栏画待填行。
    *
    * ⚠️ 它不改变「没有任何有值属性就不出这一格」那条既有判据：块下空间是
    *    「有东西可看」才占的，全空的声明由 `+N`／面板承担。
@@ -434,8 +433,9 @@ export type PropsLineDensity = 'summary' | 'list'
  *    只在滚到底部时露出来。
  *
  * `summary` 恒 1 行（超出 `cap` 的收进 `+N`；只有待填时那一行大数字数本身）；
- * `list` 与「单块展开了」都是「一栏一行」＝ 有值行数 ＋ 待填行数（只有待填时
- * 照样占行，与块下行的挂载闸同一份口径）。
+ * `list` 与「单块展开了」都是「一栏一行」＝ 有值行数 ＋（有待填时 1 行聚合的
+ * `+N 项待填`）——空值不逐栏画行，无论有没有兄弟属性在场（只有待填时就只剩
+ * 那 1 行聚合，与块下行的挂载闸同一份口径）。
  */
 export function belowFieldsRows(
   fields: Pick<BelowFields, 'rows' | 'pendingRows'> | undefined,
@@ -444,8 +444,9 @@ export function belowFieldsRows(
 ): number {
   const n = fields?.rows.length ?? 0
   const pending = fields?.pendingRows?.length ?? 0
-  // 一栏一行时把**待填**也画出来（读全档不许藏东西）；摘要档只画一行
-  if (density === 'list' || expanded) return n + pending
+  // 一栏一行只画有值行；待填收成一行聚合条数（逐栏画「待填」会让空栏的出现
+  // 取决于兄弟有没有值——单独时整格不出、有了兄弟就冒出一排空行）
+  if (density === 'list' || expanded) return n + (pending > 0 ? 1 : 0)
   return n === 0 && pending === 0 ? 0 : 1
 }
 
