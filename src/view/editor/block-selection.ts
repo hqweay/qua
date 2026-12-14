@@ -374,11 +374,7 @@ export class BlockSelection {
     if (ni < 0 || ni >= ids.length) return true
     const next = this.blockRange(anchor, ids[ni]!)
     if (next.length === 0) return true
-    this.blockSel = { ids: next, anchor, origin: this.blockSel?.origin }
-    this.ed.sel = null
-    document.getSelection()?.removeAllRanges()
-    this.paintBlockSel()
-    this.ed.events.selChange?.()
+    this.enterBlockSelection(next, anchor, this.blockSel?.origin)
     return true
   }
 
@@ -396,10 +392,7 @@ export class BlockSelection {
     if (!sel) return false
     const ids = this.rowsBetween(sel.anchor, id)
     if (ids.length === 0) return false
-    this.blockSel = { ids, anchor: sel.anchor, origin: sel.origin }
-    this.ed.sel = null
-    document.getSelection()?.removeAllRanges()
-    this.ed.markCaret()
+    this.enterBlockSelection(ids, sel.anchor, sel.origin)
     if (drag) {
       this.mouseSel = { startId: sel.anchor, startX: drag.x, startY: drag.y, active: true }
       this.ed.container.classList.add('blocksel-drag')

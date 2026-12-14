@@ -3,8 +3,9 @@
  */
 
 import type { Block, Doc } from './model.ts'
-import { flatten, locate } from './tree.ts'
+import { flatten } from './tree.ts'
 import { plainLen } from './runs.ts'
+import { walkForest } from './walk.ts'
 export interface Sel {
   aBlock: string
   aOff: number
@@ -64,18 +65,16 @@ export function blockIdsOf(doc: Doc, sel: Sel): string[] {
   return all.slice(i, j + 1).map((b) => b.id)
 }
 
-/** 给一组块 id 去掉「祖先也在集合里」的后代，只留最上层根；顺序按文档序 */
+/** 给一组块 id 去掉「祖先也在集合里」的后代，只留最上层根；一趟 walkForest，按文档序 */
 export function topMostBlocks(doc: Doc, ids: readonly string[]): Block[] {
   const set = new Set(ids)
-  return flatten(doc).filter((b) => {
-    if (!set.has(b.id)) return false
-    let p = locate(doc, b.id)?.parent ?? null
-    while (p) {
-      if (set.has(p.id)) return false
-      p = locate(doc, p.id)?.parent ?? null
-    }
-    return true
+  const out: Block[] = []
+  walkForest(doc.roots, (b, ctx) => {
+    if (!set.has(b.id)) return
+    for (let i = 0; i < ctx.path.length - 1; i++) if (set.has(ctx.path[i]!.id)) return
+    out.push(b)
   })
+  return out
 }
 
 export function fromBlockSet(doc: Doc, ids: readonly string[]): Sel | null {
