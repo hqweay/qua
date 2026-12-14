@@ -4769,11 +4769,21 @@ export class BlockEditor {
     // **不清 undo**——undo 是 store 全局的，加载反链/查询视图不能清掉正文的撤销栈。
     this.sel = caret ? { aBlock: caret.blockId, aOff: caret.off, hBlock: caret.blockId, hOff: caret.off } : null
     /**
-     * **没有落点就要把 DOM 选区一起清掉**：换装载时 `renderAll` 会把旧行摘掉，浏览器会把
-     * 旧选区塌到 `#editor` 容器上（anchor = 容器、offset 0），Chrome 在那里画一条假光标竖线
-     * （页根描述行下方、标题气口 `＋` 附近）。模型已经没有光标了，DOM 上也不该留一条。
+     * **没有落点就要把本编辑器自己的 DOM 选区一起清掉**：换装载时 `renderAll` 会把旧行摘掉，
+     * 浏览器会把旧选区塌到 `#editor` 容器上（anchor = 容器、offset 0），Chrome 在那里画一条
+     * 假光标竖线（页根描述行下方、标题气口 `＋` 附近）。模型已经没有光标了，DOM 上也不该留一条。
+     * 但绝不能清别的编辑岛（挂载区／查询视图／露面身体）或浮层输入框里的选区：
+     * 它们重载时会把主编辑器里正在划的字整个抹掉。
      */
-    if (!caret) document.getSelection()?.removeAllRanges()
+    if (!caret) {
+      const domSel = document.getSelection()
+      const node = domSel?.anchorNode ?? null
+      if (domSel && node && this.container.contains(node)) {
+        const ownIsland = this.container.closest(`[${EDIT_ISLAND_ATTR}]`)
+        const anchorEl = node.nodeType === 1 ? (node as Element) : node.parentElement
+        if ((anchorEl?.closest(`[${EDIT_ISLAND_ATTR}]`) ?? null) === ownIsland) domSel.removeAllRanges()
+      }
+    }
     if (!(collapse && this.render.collapseToRoot())) this.renderAll()
     // 装载之后光标块不在这一屏里（刷新把结果重算了、落点不在新装载）⇒ 回源
     this.ensureCaretVisible()

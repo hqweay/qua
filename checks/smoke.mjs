@@ -12822,9 +12822,10 @@ await check(
 
     const rects = await page.evaluate((t) => {
       const el = (id) => document.querySelector(`.blk[data-block-id="${id}"]`)
+      const x = document.querySelector('#scroll').getBoundingClientRect().left + 8
       const r = (id) => {
         const b = el(id)?.getBoundingClientRect()
-        return b ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null
+        return b ? { x, y: b.top + b.height / 2 } : null
       }
       return { from: r(t.a), to: r(t.b) }
     }, made)
@@ -30881,7 +30882,13 @@ await check('T235 晋升为查询块：{text} spec 与手建逐字节同、落�
   await plantProbe(page, '晋升探针ABC')
   await page.evaluate(() => window.__qua.invoke('core.surface/open', { kind: 'utility', id: 'search' }, 'api'))
   await page.fill('.search-face-input', '晋升探针ABC')
-  await page.waitForFunction(() => document.querySelectorAll('#center-surface [data-search-row]').length > 0, null, { timeout: 3000 })
+  await page.waitForFunction(
+    () =>
+      document.querySelectorAll('#center-surface [data-search-row]').length > 0 &&
+      document.querySelector('.search-face-promote')?.disabled === false,
+    null,
+    { timeout: 3000 },
+  )
 
   await page.evaluate(() => document.querySelector('.search-face-promote').click())
   await page.waitForTimeout(300)
@@ -35733,10 +35740,10 @@ await check('T284 ⌥ 拖＝插引用：悬停按 ⌥ 即生效（普通拖仍�
 
   /* ---------- ③ 整组多选 + ⌥：N 枚引用、同笔事务、一次撤销 ---------- */
   const rb = await page.evaluate((ids) => {
-    const el = (id) => document.querySelector(`.blk[data-block-id="${id}"] .tx`)
+    const el = (id) => document.querySelector(`.blk[data-block-id="${id}"]`)
     const a = el(ids.b).getBoundingClientRect()
     const b = el(ids.c).getBoundingClientRect()
-    return { x: a.left + 2, from: a.top + a.height / 2, to: b.top + b.height / 2 }
+    return { x: document.querySelector('#scroll').getBoundingClientRect().left + 8, from: a.top + a.height / 2, to: b.top + b.height / 2 }
   }, ids)
   await page.mouse.move(rb.x, rb.from)
   await page.mouse.down()
