@@ -80,7 +80,7 @@ export interface TriggerDeps {
    * 加入（库态 `slashPins`）的才出现——斜杠没有「未整理列全部」的口径，那是面板的。
    * 查询词已在提供方滤过（按自动化名）；当前块不可运行的行带 hint 并置灰。
    */
-  slashAutomations?: (query: string) => readonly SlashAutomationEntry[]
+  slashAutomations: (query: string) => readonly SlashAutomationEntry[]
 }
 
 /** 斜杠里一条显式加入的手动自动化（提供方已滤过加入名单与查询词，源只管挂 pick） */
@@ -119,7 +119,7 @@ function slashRows(query: string, deps: TriggerDeps): Row[] {
     ...row,
     pick: { kind: 'command' as const, command: row.command ?? '', args: row.args },
   }))
-  const autos = (deps.slashAutomations?.(query) ?? []).map(
+  const autos = deps.slashAutomations(query).map(
     (e): Row => ({
       id: `slash/automation/${e.automationId}`,
       label: e.label,

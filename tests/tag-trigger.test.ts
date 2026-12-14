@@ -46,6 +46,7 @@ test('# 别名命中：标签行显别名并指向主名；实例行也用命中
     selfBlockId: () => null,
     refCount: () => 0,
     recentIds: () => [],
+    slashAutomations: () => [],
   })
 
   const rows = triggers.get('#')!.source('看番记录')

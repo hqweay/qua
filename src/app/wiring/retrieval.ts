@@ -81,6 +81,14 @@ export function setupRetrieval(deps: RetrievalDeps) {
     enabledAiRecipes(prefs().aiRecipes, prefs().aiMenuRecipes)
 
   /**
+   * 投影行的灰态说明拼法（四处消费者共用：面板普通/未固定、右键菜单级联、斜杠行）：
+   * 可运行 ⇒ 空串不占提示位；不可运行 ⇒ 说明为什么现在不能跑。
+   * 与运行前拦截的 toast 共用同一组文案 id——两个答案迟早会分叉的地方只留一份拼法。
+   */
+  const blockedHint = (e: AutomationEntry): string =>
+    e.reason ? t(`ui.automation.blocked.${e.reason}`, { name: e.title }) : ''
+
+  /**
    * **自动化的面板投影**（派生的动态命令，不是第二张命令表）：
    * 目标＝此刻聚焦的那一块；不适用灰掉并说明——发现性靠它，不是靠隐藏。
    * 灰行的 hint 与运行前拦截的 toast 共用同一组文案 id（两个答案不许分叉）。
@@ -108,7 +116,7 @@ export function setupRetrieval(deps: RetrievalDeps) {
       id: e.id,
       label: e.title,
       // 灰行的 hint 说的是「为什么现在不能跑」；可运行的行不占提示位
-      hint: e.reason ? t(`ui.automation.blocked.${e.reason}`, { name: e.title }) : '',
+      hint: blockedHint(e),
       icon: e.icon,
       order: curated ? i : undefined,
       group,
@@ -123,7 +131,7 @@ export function setupRetrieval(deps: RetrievalDeps) {
         rows.push({
           id: e.id,
           label: e.title,
-          hint: e.reason ? t(`ui.automation.blocked.${e.reason}`, { name: e.title }) : '',
+          hint: blockedHint(e),
           icon: e.icon,
           group,
           order: 500 + i,
@@ -173,7 +181,7 @@ export function setupRetrieval(deps: RetrievalDeps) {
       id: `automation/${e.automationId}`,
       label: e.title,
       icon: e.icon,
-      hint: e.reason ? t(`ui.automation.blocked.${e.reason}`, { name: e.title }) : '',
+      hint: blockedHint(e),
       ...(e.runnable
         ? targetIds
           ? { command: 'core.automation/run-targets', args: { automationId: e.automationId, targetIds } }
@@ -203,19 +211,19 @@ const slashAutomationEntries = (query: string): SlashAutomationEntry[] => {
   const pins = prefs().slashPins
   if (pins.length === 0) return []
   const editor = getEd()
+  // 斜杠必然在正文焦点里：目标就是光标块（回退到选区锚点那档在斜杠路径恒假，不留）
   const caretBlockId = editor.caretBlock() ?? undefined
-  const targetId = caretBlockId ?? editor.sel?.aBlock ?? undefined
   const selected = editor.bsel.selectedRootIds()
   const targetIds = selected.length > 1 ? selected : undefined
   const q = query.trim().toLowerCase()
-  return projectManualAutomations(kb, targetId, targetIds, caretBlockId, todayISO())
+  return projectManualAutomations(kb, caretBlockId, targetIds, caretBlockId, todayISO())
     .filter((e) => pins.includes(e.automationId))
     .filter((e) => q === '' || e.title.toLowerCase().includes(q))
     .map((e) => ({
       automationId: e.automationId,
       label: e.title,
       icon: e.icon,
-      ...(e.reason ? { hint: t(`ui.automation.blocked.${e.reason}`, { name: e.title }) } : {}),
+      hint: blockedHint(e),
       disabled: !e.runnable,
     }))
 }
