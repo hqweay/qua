@@ -16,6 +16,8 @@ import { dirPickButton, focusDirPick, type OpenDirMenu } from '../chrome/dir-pic
 export interface SortRowField {
   id: string
   label: string
+  /** 定义块的全部地址：目录里按副别名也要能搜到这一栏 */
+  names?: readonly string[]
   count?: number
   total?: number
 }
@@ -73,7 +75,11 @@ export function paintSortRows(
           trigger: btn,
           title: t('ui.view.opt.sort'),
           current: s.by,
-          options: colOptions.map((f) => ({ id: f.id, label: withCoverage(f.label, f.count, f.total) })),
+          options: colOptions.map((f) => ({
+            id: f.id,
+            label: withCoverage(f.label, f.count, f.total),
+            ...(f.names !== undefined ? { names: f.names } : {}),
+          })),
           onPick: (value) => {
             draft[i] = { ...s, by: value }
             repaint()
@@ -212,7 +218,11 @@ export function paintSortRows(
       openDirMenu({
         trigger: btn,
         title: t('ui.query.sortAdd'),
-        options: unused.map((f) => ({ id: f.id, label: withCoverage(f.label, f.count, f.total) })),
+        options: unused.map((f) => ({
+          id: f.id,
+          label: withCoverage(f.label, f.count, f.total),
+          ...(f.names !== undefined ? { names: f.names } : {}),
+        })),
         onPick: (value) => {
           draft.push({ by: value, dir: 'asc' })
           repaint()

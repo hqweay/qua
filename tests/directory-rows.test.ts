@@ -37,6 +37,30 @@ test('目录过滤：不搜正文——正文命中而名字不含不算命中',
   assert.deepEqual(filterDirectoryRows([bodyOnly], 'needle', find), [])
 })
 
+const aliased = (id: string, aliases: string[]): { block: Block; depth: number } => ({
+  block: mkBlock('', { id, props: { _aliases: aliases } }),
+  depth: 0,
+})
+
+test('目录过滤：副别名也能搜中（地址是全部别名，不是只有主名）', () => {
+  const rows = [aliased('p1', ['主名', '副别名']), aliased('p2', ['Project Plan', 'ai-notes'])]
+  assert.deepEqual(ids(filterDirectoryRows(rows, '副别', undefined)), ['p1'], '副别名子串命中')
+  assert.deepEqual(ids(filterDirectoryRows(rows, 'notes ai', undefined)), ['p2'], '多词在同一个副别名里全含')
+  assert.deepEqual(ids(filterDirectoryRows(rows, 'ＡＩ', undefined)), ['p2'], '全角查询经 NFKC 折叠后命中副别名')
+})
+
+test('目录过滤：多词不跨别名凑词；路径段命中看全名', () => {
+  const rows = [aliased('p1', ['项目', '计划表']), aliased('p2', ['其他', '组/子名'])]
+  assert.deepEqual(filterDirectoryRows(rows, '项目 计', undefined), [], '一个词在主名、一个在副名 ⇒ 不凑成一页')
+  assert.deepEqual(ids(filterDirectoryRows(rows, '组', undefined)), ['p2'], '命中落在全名的中间路径段')
+  assert.deepEqual(ids(filterDirectoryRows(rows, '子名', undefined)), ['p2'], '命中落在叶子')
+})
+
+test('目录排序：仍按主名排——副别名只管搜得到，不管排到哪', () => {
+  const rows = [aliased('z', ['Zulu', 'aaa']), aliased('a', ['Alpha', 'zzz'])]
+  assert.deepEqual(ids(sortDirectoryRows(rows, 'name')), ['a', 'z'], '排位看主名，不看副别名')
+})
+
 test('目录过滤：行对象原样穿过，多父块的多行不塌成一行', () => {
   const b = named('multi', 'Shared')
   const rows = [{ block: b, depth: 0 }, { block: b, depth: 1 }]

@@ -39,6 +39,7 @@ import {
   firstNonEmptyDerivedOf,
   displayTextOf,
   expandContexts,
+  aliasesOf,
   hasList,
   hasLiveChildren,
   isJournal,
@@ -2226,6 +2227,10 @@ export class MountArea {
       labelOfId: (id) => {
         const b = this.deps.kb.get(id)
         return b ? blockLabel(b, (x) => this.deps.kb.get(x)) : ''
+      },
+      namesOfId: (id) => {
+        const b = this.deps.kb.get(id)
+        return b ? aliasesOf(b) : []
       },
       isTagTarget: (id) => {
         const b = this.deps.kb.get(id)

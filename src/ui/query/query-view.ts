@@ -23,6 +23,7 @@
  */
 import {
   openActionOf,
+  aliasesOf,
   hasList,
   childrenRecords,
   evaluateQuerySpec,
@@ -2225,6 +2226,10 @@ export class ViewHost {
         table: fieldTableOf(this.deps.kb.roots()),
         fields,
         labelOfId,
+        namesOfId: (id) => {
+          const b = this.deps.kb.get(id)
+          return b ? aliasesOf(b) : []
+        },
         isTagTarget: (id) => {
           const b = this.deps.kb.get(id)
           return b !== undefined && hasList(b, 'tag')

@@ -14,6 +14,7 @@
  * 重画就是再调一次 `renderQuickFilter`，没有第二份渲染路径。
  */
 import { t, type MsgId } from '../../core/infra/msg.ts'
+import { matchingNameOf } from '../../core/search/name-match.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { inlineTagEl, paintTargetColor } from './target-token.ts'
 import {
@@ -253,11 +254,17 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
   if (deps.search === true) host.appendChild(term)
 
   const candidates = candidatesAll
+  // 当前查询词（group 画 chip 时读它补「命中的那个名字」；drawCandidates 每次刷新）
+  let queryNow = ''
+  /**
+   * 这一颗为什么能被搜中：显示名、辅层别名、全部地址（`names`）逐个名字判——
+   * 多词只在同一个名字里全含（与目录/⌘O 同一份词法）。返回命中的那个名字。
+   */
+  const matchOf = (c: QuickFilterCandidate, q: string): string | null =>
+    matchingNameOf([c.label, ...(c.also ?? []), ...(c.names ?? [])], q)
   const drawCandidates = (q: string): void => {
-    const hit = (label: string): boolean => q === '' || label.toLowerCase().includes(q.toLowerCase())
-    // 别名也要能搜中：一颗 chip 身份一份字（主名），辅层是「你写过的字」
-    const hitCand = (c: { label: string; also?: readonly string[] }): boolean =>
-      hit(c.label) || (c.also?.some((a) => hit(a)) ?? false)
+    queryNow = q
+    const hitCand = (c: QuickFilterCandidate): boolean => q === '' || matchOf(c, q) !== null
     const pages = candidates.pages.filter(hitCand)
     const tags = candidates.tags.filter(hitCand)
     const inlineTags = candidates.inlineTags.filter(hitCand)
@@ -325,6 +332,12 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
       state[col].some((a) => sameQuickFilterAtom(a, atom))
     for (const c of items) {
       const col = inColumn(c.atom, 'include') ? 'include' : inColumn(c.atom, 'remove') ? 'remove' : ''
+      // 按路径段命中的地址不在辅层叶子上：把命中的那个名字补进辅层（命中自证）
+      const matched = matchOf(c, queryNow)
+      const displayAlso = [
+        ...(c.also ?? []),
+        ...(matched !== null && matched !== c.label && !(c.also ?? []).includes(matched) ? [matched] : []),
+      ]
       const el = chip(
         c.atom,
         c.label,
@@ -340,11 +353,11 @@ export function renderQuickFilter(host: HTMLElement, deps: QuickFilterDeps): voi
           pressed: col !== '',
           tag: isTagAtom(c.atom),
           tagColor: deps.colorOf?.(c.atom),
-          also: c.also,
+          also: displayAlso.length > 0 ? displayAlso : undefined,
           ariaLabel:
             col === ''
               ? undefined
-              : `${c.label}${c.also !== undefined && c.also.length > 0 ? ` · ${c.also.join('、')}` : ''} · ${c.count} · ${t(col === 'include' ? 'ui.filter.include' : 'ui.filter.remove')}`,
+              : `${c.label}${displayAlso.length > 0 ? ` · ${displayAlso.join('、')}` : ''} · ${c.count} · ${t(col === 'include' ? 'ui.filter.include' : 'ui.filter.remove')}`,
         },
       )
       if (col !== '') el.dataset.on = col

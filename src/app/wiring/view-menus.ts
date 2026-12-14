@@ -29,6 +29,7 @@ import {
   fieldCoverageOfForest,
   filterOfSpec,
   fieldTableOf,
+  aliasesOf,
   hasList,
   hasViewOptions,
   isEmbedBlock,
@@ -219,7 +220,8 @@ function openSpecPopover(opts: {
        * `_tags` 不是定义：它按标签归属分组时的「选项」＝ 全部标签块（组名用显示名）。
        */
       choices: (propId) => {
-        if (propId === '_tags') return kb.tags().map((t) => ({ id: t.id, label: blockLabel(t, kbGet) }))
+        if (propId === '_tags')
+          return kb.tags().map((t) => ({ id: t.id, label: blockLabel(t, kbGet), names: aliasesOf(t) }))
         // 系统槽的选项域来自字段声明（`_callout` 的动态词表、`_lang` 的静态表、`_type` 的类型注册表）
         const system = systemFieldChoices(propId, kbGet)
         if (system !== undefined) return system
@@ -541,6 +543,10 @@ function viewMenuModel(
         labelOfId: (id) => {
           const b = kb.get(id)
           return b ? blockLabel(b, kbGet) : ''
+        },
+        namesOfId: (id) => {
+          const b = kb.get(id)
+          return b ? aliasesOf(b) : []
         },
         isTagTarget: (id) => {
           const b = kb.get(id)
@@ -867,13 +873,19 @@ function showChildPropsPicker(blockId: string): void {
   }
   const rows = () => {
     const all = [
-      ...kb.propDefs().map((d) => ({ id: d.id, label: propLabel(d) || blockLabel(d, kbGet) })),
-      ...enginePropDefs().map((d) => ({ id: d.id, label: propLabel(d) })),
+      ...kb.propDefs().map((d) => ({
+        id: d.id,
+        label: propLabel(d) || blockLabel(d, kbGet),
+        // 全部别名进不显示的搜索文本：内置过滤只认 label 时副别名永远搜不到
+        search: aliasesOf(d).join(' '),
+      })),
+      ...enginePropDefs().map((d) => ({ id: d.id, label: propLabel(d), search: '' })),
     ]
     all.sort((x, y) => x.label.localeCompare(y.label, collatorLocale()))
     const propRows = all.map((it) => ({
       id: `childprop/${it.id}`,
       label: it.label,
+      ...(it.search ? { search: it.search } : {}),
       keyHint: current.has(it.id) ? '✓' : undefined,
     }))
     /**

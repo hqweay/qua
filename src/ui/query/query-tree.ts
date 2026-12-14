@@ -53,7 +53,15 @@ import { pickOne } from '../chrome/pick-one.ts'
 import { dirPickButton, setDirPickLabel, type OpenDirMenu } from '../chrome/dir-pick.ts'
 
 /** 字段下拉的一项（与 `core/query/query-fields.ts` 的 `QueryFieldOption` 结构相同；`kind` 可缺省） */
-type FieldOption = { id: string; label: string; kind?: PropKind; count?: number; total?: number; open?: true }
+type FieldOption = {
+  id: string
+  label: string
+  names?: readonly string[]
+  kind?: PropKind
+  count?: number
+  total?: number
+  open?: true
+}
 
 export interface QueryTreeDeps {
   /** 当前条件（现读：可能被命令／撤销改过） */
@@ -62,7 +70,7 @@ export interface QueryTreeDeps {
   /** 字段词与选项值词是开放目录：装配层开可搜索菜单（句子行的词仍是同一套皮肤） */
   openDirMenu: OpenDirMenu
   /** `select` 属性的选项（值是选项块 id） */
-  choices?: (propId: string) => readonly { id: string; label: string }[]
+  choices?: (propId: string) => readonly { id: string; label: string; names?: readonly string[] }[]
   /** 写条件（一次事务／一轮撤销） */
   apply: (spec: QuerySpec) => void
   /** 应用之后把焦点交回正文（内联树用：这样 ⌘Z 仍落在编辑器上） */
@@ -731,6 +739,7 @@ export class QueryTree {
       value: f.id,
       label: withCoverage(f.label, f.count, f.total),
       system: isQueryableSystemProp(f.id),
+      ...(f.names !== undefined ? { names: f.names } : {}),
     }))
     if (row.field !== '' && !fields.some((f) => f.id === row.field)) {
       /**
@@ -778,7 +787,7 @@ export class QueryTree {
    * 系统问法不借它的名字。节空了就不画标头。
    */
   private fieldSelect(
-    options: readonly { value: string; label: string; system: boolean }[],
+    options: readonly { value: string; label: string; system: boolean; names?: readonly string[] }[],
     current: string,
     onChange: (next: string) => void,
   ): HTMLButtonElement {
@@ -794,6 +803,7 @@ export class QueryTree {
           options: options.map((o) => ({
             id: o.value,
             label: o.label,
+            ...(o.names !== undefined ? { names: o.names } : {}),
             group: o.system ? 'dir/2-system' : 'dir/1-props',
           })),
           onPick: (next) => {
@@ -867,7 +877,7 @@ export class QueryTree {
               ...(current !== '' && !options.some((c) => c.id === current)
                 ? [{ id: current, label: missingLabel }]
                 : []),
-              ...options.map((c) => ({ id: c.id, label: c.label })),
+              ...options.map((c) => ({ id: c.id, label: c.label, ...(c.names !== undefined ? { names: c.names } : {}) })),
             ],
             onPick: (next) => {
               row.value = next

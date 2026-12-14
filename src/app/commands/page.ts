@@ -181,6 +181,7 @@ export function pageCommands(d: PageDeps): Pick<
     ...pages().map((p) => ({
       id: p.id,
       title: d.pageTitle(p),
+      names: aliasesOf(p),
       icon: d.pageIcon(p),
       blocks: count(p),
       kind: 'page' as const,
@@ -188,6 +189,7 @@ export function pageCommands(d: PageDeps): Pick<
     ...d.kb.tags().map((tag) => ({
       id: tag.id,
       title: d.pageTitle(tag),
+      names: aliasesOf(tag),
       icon: d.pageIcon(tag),
       blocks: count(tag),
       kind: 'tag' as const,
@@ -395,6 +397,7 @@ export function pageCommands(d: PageDeps): Pick<
         .map((b) => ({
           id: `embed/${b.id}`,
           label: d.pageTitle(b).trim() === '' ? t('ui.embed.untitled') : d.pageTitle(b),
+          ...(aliasesOf(b).length > 0 ? { search: aliasesOf(b).join(' ') } : {}),
           icon: d.pageIcon(b),
           group: isEmbedBlock(b) ? 'embed/2' : 'embed/1',
           command: 'core.embed/insert',
@@ -448,6 +451,7 @@ export function pageCommands(d: PageDeps): Pick<
         return {
           id: `pick/${target.id}`,
           label,
+          ...(target.names !== undefined && target.names.length > 0 ? { search: target.names.join(' ') } : {}),
           hint: target.kind === 'page' ? t('ui.refPicker.blocks', { count: target.blocks }) : '',
           icon: target.icon,
           group: target.kind === 'page' ? 'pick/1' : 'pick/2',

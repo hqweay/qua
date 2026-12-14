@@ -13,6 +13,7 @@ import { COLOR_SLOTS, type ColorAxis, type ColorSlot } from '../../core/model/ru
 import { DECL_BY_NAME, type CommandDecl } from '../../core/commands/index.ts'
 // ⚠️ 三个收敛点之三：UI 组件的文案一律走 t
 import { t } from '../../core/infra/msg.ts'
+import { termsMatch } from '../../core/search/query.ts'
 import { renderIcon } from '../../view/icons.ts'
 import { SelectionBarOwner } from './selection-bar-owner.ts'
 import { captureFocus, type FocusReturn } from './focus-return.ts'
@@ -31,6 +32,11 @@ export interface Row {
    */
   parts?: { text: string; mark?: boolean }[]
   hint?: string
+  /**
+   * 不显示、只参与内置过滤的搜索文本（块的全部别名等）：显示名只是主名，
+   * 按副别名找这一行时靠它命中。经 `onQuery` 自定义过滤的菜单不吃这一格。
+   */
+  search?: string
   icon?: string
   /** 图标描边的 CSS 值（值图标配色）；只染图标，不染标签文字 */
   iconColor?: string
@@ -870,7 +876,12 @@ export class Layers {
       return
     }
     const s = q.trim().toLowerCase()
-    level.rows = s === '' ? level.allRows : level.allRows.filter((r) => `${r.label} ${r.hint ?? ''} ${r.command ?? ''}`.toLowerCase().includes(s))
+    // 词法与全站候选面同一份（`termsMatch`：空白切词、多词 AND）：整串子串会让
+    // 「项目 计」在任何内置过滤菜单上假零结果；`search` 是不显示的搜索名（别名）。
+    level.rows =
+      s === ''
+        ? level.allRows
+        : level.allRows.filter((r) => termsMatch(`${r.label} ${r.hint ?? ''} ${r.command ?? ''} ${r.search ?? ''}`, q))
     level.active = 0
     this.renderRows(level)
   }

@@ -92,7 +92,14 @@ export interface ViewAxesDeps {
   openDirMenu: OpenDirMenu
   /** 写成功后重画这一面（拥有者重画选项面板，派生栏重画镜头） */
   refresh: () => void
-  fields: () => readonly { id: string; label: string; kind?: string; count?: number; total?: number }[]
+  fields: () => readonly {
+    id: string
+    label: string
+    kind?: string
+    count?: number
+    total?: number
+    names?: readonly string[]
+  }[]
   records: () => readonly ViewRecord[]
   filterCandidates: () => readonly ViewRecord[]
   candidates?: () => QuickFilterCandidates
@@ -118,6 +125,7 @@ export interface ViewAxesInsert {
 interface PropRow {
   key: string
   label: string
+  names?: readonly string[]
 }
 
 export class ViewAxesPanel {
@@ -360,6 +368,7 @@ export class ViewAxesPanel {
         return {
           id: c.key,
           label: withCoverage(`${c.label}${multi}`, c.count, c.total),
+          ...(c.names !== undefined ? { names: c.names } : {}),
           ...(disabled ? { disabled: true } : {}),
         }
       }),
@@ -536,7 +545,7 @@ export class ViewAxesPanel {
           current: coverCurrent,
           options: [
             { id: '', label: t('ui.view.opt.coverAuto') },
-            ...assets.map((f) => ({ id: f.id, label: f.label })),
+            ...assets.map((f) => ({ id: f.id, label: f.label, ...(f.names !== undefined ? { names: f.names } : {}) })),
           ],
           onPick: (id) => {
             this.deps.write.cards?.({ coverProp: id })
@@ -693,7 +702,7 @@ export class ViewAxesPanel {
             trigger: btn,
             title: t('ui.view.opt.display'),
             current: key,
-            options: candidates.map((c) => ({ id: c.key, label: c.label })),
+            options: candidates.map((c) => ({ id: c.key, label: c.label, ...(c.names !== undefined ? { names: c.names } : {}) })),
             onPick: (picked) => {
               if (picked === key) return
               const cur = pickedNow()
@@ -807,7 +816,7 @@ export class ViewAxesPanel {
         this.deps.openDirMenu({
           trigger: btn,
           title: t('ui.view.opt.addDisplayField'),
-          options: unused.map((c) => ({ id: c.key, label: c.label })),
+          options: unused.map((c) => ({ id: c.key, label: c.label, ...(c.names !== undefined ? { names: c.names } : {}) })),
           onPick: (picked) => {
             writePicked([...pickedNow(), picked])
             focusGrip(picked)
@@ -836,7 +845,10 @@ export class ViewAxesPanel {
         : kind === 'cards'
           ? [{ key: TAGS_COLUMN, label: t('ui.props.tagsTitle') }, ...time]
           : time
-    return [...reserved, ...this.deps.fields().map((f) => ({ key: f.id, label: f.label }))]
+    return [
+      ...reserved,
+      ...this.deps.fields().map((f) => ({ key: f.id, label: f.label, ...(f.names !== undefined ? { names: f.names } : {}) })),
+    ]
   }
 
   /**

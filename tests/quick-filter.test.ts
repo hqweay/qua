@@ -147,6 +147,36 @@ test('候选：页候选只收带页露面的祖先；标签候选收行块的�
   assert(sameQuickFilterAtom(c.tags[0]!.atom, tagAtom('tag-x')), '标签候选的原子是标签块 id')
 })
 
+test('候选：页/标签候选带副别名（辅层显示＋全部地址搜索名）——主名之外也能搜中', () => {
+  const page = b('pg', '甲页', { props: { _aliases: ['甲页', 'Alias页', '组/子页'], _lists: ['page'] } })
+  const tag = b('tg', '人物', { props: { _aliases: ['人物', '角色'], _lists: ['tag'] } })
+  const c = quickFilterCandidates([row('r1', [page], [tag])])
+  assert.deepEqual(c.pages[0]?.also, ['Alias页', '子页'], '副别名叶子进辅层：搜角色/子页时认得出是哪颗')
+  assert.deepEqual(c.pages[0]?.names, ['甲页', 'Alias页', '组/子页'], '全部地址原串作搜索名（路径段也搜得到）')
+  assert.deepEqual(c.tags[0]?.also, ['角色'])
+  assert.deepEqual(c.tags[0]?.names, ['人物', '角色'])
+})
+
+test('候选：引用候选经 namesOfId 带目标的全部地址（辅层合并出现过的拼写）', () => {
+  const target = b('tgt', '报告', { props: { _aliases: ['报告', 'Report'] } })
+  const refRow: QuickFilterRow = {
+    block: b('r1', '', {
+      content: [
+        ...textRuns('见 '),
+        { id: 'run-1', t: 'ref', to: target.id, anchor: 'Report' },
+      ],
+    }),
+    path: [],
+    tags: [],
+  }
+  const c = quickFilterCandidates([refRow], {
+    labelOfId: (id) => (id === target.id ? '报告' : ''),
+    namesOfId: (id) => (id === target.id ? ['报告', 'Report'] : []),
+  })
+  assert.deepEqual(c.refs[0]?.names, ['报告', 'Report'])
+  assert.deepEqual(c.refs[0]?.also, ['Report'], 'anchor 拼写与副别名同名时只显一份')
+})
+
 test('引用候选：正文里的日期引用进 chips，投影/逆投影往返', () => {
   const day = b('day-1', '', { props: { _date: '2026-11-29' } })
   const refRow: QuickFilterRow = {

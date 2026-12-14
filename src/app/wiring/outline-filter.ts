@@ -25,6 +25,7 @@ import {
   filterDropAtom,
   filterNodeActive,
   hasChildrenViewBody,
+  aliasesOf,
   hasList,
   hasQueryBody,
   isQueryBlock,
@@ -223,6 +224,10 @@ export function setupOutlineFilter(deps: OutlineFilterDeps): OutlineFilter {
       table: fieldTableNow(),
       fields: queryFieldsOf(deps.kb.roots()),
       labelOfId,
+      namesOfId: (id) => {
+        const b = deps.kb.get(id)
+        return b ? aliasesOf(b) : []
+      },
       isTagTarget: (id) => {
         const b = deps.kb.get(id)
         return b !== undefined && hasList(b, 'tag')

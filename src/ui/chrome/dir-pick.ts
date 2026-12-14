@@ -16,14 +16,20 @@
  *     才不会被菜单拆掉（见 `ui/overlay/layers.ts` 的 openMenu）。
  */
 import { t } from '../../core/infra/msg.ts'
+import { matchingNameOf } from '../../core/search/name-match.ts'
 import { termsMatch } from '../../core/search/query.ts'
 import { renderIcon } from '../../view/icons.ts'
 import type { Layers, Row } from '../overlay/layers.ts'
 
-/** 目录里的一项：`id` 是要写回去的值（属性 id／分组键／选项 id…），不是显示名 */
+/** 目录里的一项：`id` 是要写回去的东西（属性 id／分组键／选项 id…），不是显示名 */
 export interface DirOption {
   id: string
   label: string
+  /**
+   * **搜索名**（不直接显示）：目标块的全部地址。显示名只是主名——
+   * 只认它等于副别名永远搜不到。逐个名字判（多词只在同一个名字里全含）。
+   */
+  names?: readonly string[]
   /** 不可选（已在用／多值禁拖…）：行留着并禁用，理由写在 `label` 里 */
   disabled?: boolean
   /** 分组 id（在 `ui/overlay/group-titles.ts` 登记，与菜单渲染同一份） */
@@ -87,20 +93,37 @@ export function openDirMenuAsChild(layers: Layers, o: DirPickRequest): void {
   })
 }
 
+/**
+ * 这一项是被哪个名字搜中的（搜索名的那一个）：显示名/说明命不中、
+ * 某个搜索名命中 ⇒ 返回它（行上要露面自证）；只命中显示面 ⇒ `null`。
+ */
+export function dirMatchedName(op: DirOption, query: string): string | null {
+  if (termsMatch(`${op.label} ${op.hint ?? ''}`, query)) return null
+  return matchingNameOf(op.names ?? [], query)
+}
+
 /** 目录候选 → 行（两处共用一份：搜索词法与「当前」徽标只有一份判据） */
 function dirRowsFor(o: DirPickRequest): (q: string) => Row[] {
   return (q: string): Row[] => {
     const query = q.trim()
     return o.options
-      .filter((op) => query === '' || termsMatch(`${op.label} ${op.hint ?? ''}`, query))
-      .map((op) => ({
-        id: op.id,
-        label: op.label,
-        ...(op.hint ? { hint: op.hint } : {}),
-        ...(op.group ? { group: op.group } : {}),
-        ...(op.disabled ? { disabled: true } : {}),
-        ...(op.id === o.current ? { keyHint: t('ui.view.current') } : {}),
-      }))
+      .filter((op) => query === '' || termsMatch(`${op.label} ${op.hint ?? ''}`, query) || dirMatchedName(op, query) !== null)
+      .map((op) => {
+        // 命中的搜索名不是显示名时露到行尾：行上若只剩主名，用户看不出为什么留下
+        const matched = query === '' ? null : dirMatchedName(op, query)
+        const hint =
+          matched !== null && matched.trim().toLowerCase() !== op.label.trim().toLowerCase()
+            ? (op.hint ? `${op.hint} · ${matched}` : matched)
+            : op.hint
+        return {
+          id: op.id,
+          label: op.label,
+          ...(hint ? { hint } : {}),
+          ...(op.group ? { group: op.group } : {}),
+          ...(op.disabled ? { disabled: true } : {}),
+          ...(op.id === o.current ? { keyHint: t('ui.view.current') } : {}),
+        }
+      })
   }
 }
 

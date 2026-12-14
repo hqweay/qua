@@ -20,7 +20,7 @@ export interface CalendarTimeValue {
 
 export interface CalendarTimeDeps {
   value: CalendarTimeValue
-  fields: readonly { id: string; label: string; kind?: string }[]
+  fields: readonly { id: string; label: string; kind?: string; names?: readonly string[] }[]
   apply: (next: CalendarTimeValue) => void
   /** 日期列是开放目录（用户定义的 date 字段会变长）：走可搜索目录，不走原生下拉 */
   openDirMenu: OpenDirMenu
@@ -54,7 +54,9 @@ export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): v
   const options = [
     { id: 'created', label: t('ui.query.sortKey.created') },
     { id: 'modified', label: t('ui.query.sortKey.modified') },
-    ...deps.fields.filter((f) => f.kind === 'date').map((f) => ({ id: f.id, label: f.label })),
+    ...deps.fields
+      .filter((f) => f.kind === 'date')
+      .map((f) => ({ id: f.id, label: f.label, ...(f.names !== undefined ? { names: f.names } : {}) })),
   ]
 
   const labelOf = (id: string): string => options.find((o) => o.id === id)?.label ?? id
@@ -69,7 +71,7 @@ export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): v
         trigger: btn,
         title: t('ui.calendar.start'),
         current: deps.value.dateBy,
-        options: options.map((o) => ({ id: o.id, label: o.label })),
+        options,
         onPick: (id) => deps.apply({ dateBy: id, endBy: deps.value.endBy, pointBy: deps.value.pointBy, mode }),
       })
     },
@@ -88,7 +90,7 @@ export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): v
         trigger: btn,
         title: t('ui.calendar.end'),
         current: deps.value.endBy ?? '',
-        options: endOptions.map((o) => ({ id: o.id, label: o.label })),
+        options: endOptions,
         onPick: (id) => {
           deps.apply({
             dateBy: deps.value.dateBy,
@@ -113,7 +115,7 @@ export function renderCalendarTime(host: HTMLElement, deps: CalendarTimeDeps): v
         trigger: btn,
         title: t('ui.calendar.point'),
         current: deps.value.pointBy ?? '',
-        options: [{ id: '', label: t('ui.calendar.pointNone') }, ...options].map((o) => ({ id: o.id, label: o.label })),
+        options: [{ id: '', label: t('ui.calendar.pointNone') }, ...options],
         onPick: (id) => {
           deps.apply({
             dateBy: deps.value.dateBy,

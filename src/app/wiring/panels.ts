@@ -9,6 +9,7 @@
 import { pickOne } from '../../ui/chrome/pick-one.ts'
 import { openDirMenu } from '../../ui/chrome/dir-pick.ts'
 import {
+  aliasesOf,
   blockLabel,
   buildAdjacency,
   allChoicesOf,
@@ -1830,6 +1831,7 @@ export function setupPanels(deps: PanelsDeps) {
         .map((def) => ({
           id: `selprop/${def.id}`,
           label: propLabelOf(def),
+          ...(aliasesOf(def).length > 0 ? { search: aliasesOf(def).join(' ') } : {}),
           hint: t(`ui.props.kind.${propKindOf(def)}`),
           icon: 'lucide:list-filter',
           group: 'viewSel/1-value',
@@ -1867,6 +1869,7 @@ export function setupPanels(deps: PanelsDeps) {
         .map(([propId, info]) => ({
           id: `selprop-clear/${propId}`,
           label: info.label,
+          search: aliasesOf(kb.get(propId)).join(' '),
           hint: String(info.n),
           icon: 'lucide:list-filter',
           group: 'viewSel/1-value',

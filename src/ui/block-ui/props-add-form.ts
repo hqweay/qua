@@ -17,6 +17,7 @@ import { dirPickButton, type DirOption, type OpenDirMenu } from '../chrome/dir-p
 import type { Block, FieldRow, PropKind } from '../../core/index.ts'
 import {
   PROP_KINDS,
+  aliasesOf,
   declaredFieldIds,
   displayNameOf,
   exclusiveTagOf,
@@ -200,6 +201,7 @@ export function buildAddForm(
     return {
       id: def.id,
       label: `${shownOf(def)} · ${defCatalogLabel(def)}${mark ? `（${mark}）` : ''}`,
+      names: aliasesOf(def),
       ...(disabled ? { disabled: true } : {}),
       group: groupOf(def) === 0 ? 'propdef/1-own' : 'propdef/2-global',
     }

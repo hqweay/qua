@@ -1108,6 +1108,8 @@ export function isDerivedGroupKey(key: string): boolean {
 export interface GroupChoice {
   key: string
   label: string
+  /** 定义块的全部地址（搜索名）：目录里按副别名也要能找到这一栏 */
+  names?: readonly string[]
   /** 这批结果里有多少块带着这一栏 */
   count: number
   /** 这批结果一共多少块（覆盖率分母） */
@@ -1128,7 +1130,7 @@ export function groupChoicesOf(
   records: readonly ViewRecord[],
   opts: {
     /** 属性定义（id → 显示名）；候选只认这里出现过的 id ＋ `_tags` */
-    fields: readonly { id: string; label: string }[]
+    fields: readonly { id: string; label: string; names?: readonly string[] }[]
     /** 多值解析（缺省只认 `_tags`） */
     cardinalityOf?: (propId: string) => 'one' | 'many'
   },
@@ -1141,11 +1143,16 @@ export function groupChoicesOf(
     .filter(([k, n]) => n > 0 && (k === '_tags' || opts.fields.some((f) => f.id === k)))
     .sort((a, b) => b[1] - a[1])
     .map(([key, count]) => {
-      const label =
-        key === '_tags'
-          ? t('ui.query.group.tagsKey')
-          : (opts.fields.find((f) => f.id === key)?.label ?? key.slice(-6))
-      return { key, label, count, total, multi: isMultiValueKey(key, opts.cardinalityOf) }
+      const field = opts.fields.find((f) => f.id === key)
+      const label = key === '_tags' ? t('ui.query.group.tagsKey') : (field?.label ?? key.slice(-6))
+      return {
+        key,
+        label,
+        ...(field?.names !== undefined ? { names: field.names } : {}),
+        count,
+        total,
+        multi: isMultiValueKey(key, opts.cardinalityOf),
+      }
     })
     // 「所在页」是结构常量，不依赖这批结果声明过什么 ⇒ 只要有结果就候选
     // （每行都有住处，覆盖率恒满）。排位跟覆盖率一起走：满覆盖与最高栏并列时排其后。

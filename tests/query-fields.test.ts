@@ -38,6 +38,15 @@ test('字段候选：属性定义在前（带 kind／基数），系统槽在后
   assert.deepEqual(fields[6], { id: '_lang', label: '代码语言', kind: 'select', open: true })
 })
 
+test('字段候选：names 带定义块的全部地址（副别名是搜索名，不只是主名）', () => {
+  const def = mkPropDef('状态', 'text', {}, 'p-status')
+  const withAlias: Block = { ...def, props: { ...(def.props ?? {}), _aliases: ['状态', 'status'] } }
+  const fields = queryFieldsOf([withAlias])
+  assert.deepEqual(fields.find((f) => f.id === 'p-status')?.names, ['状态', 'status'])
+  const bare = queryFieldsOf([def])
+  assert.equal(bare.find((f) => f.id === 'p-status')?.names, undefined, '无地址不产 names（缺席≠空数组）')
+})
+
 test('引擎属性不进下拉：值是毫秒，日期控件填进去对不上', () => {
   const fields = queryFieldsOf([])
   assert.ok(!fields.some((f) => f.id === 'core/created' || f.id === 'core/modified'))

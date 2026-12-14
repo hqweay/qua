@@ -25,6 +25,7 @@ import {
   sortDirectoryRows,
   type DirectorySort,
 } from '../../core/views/directory-rows.ts'
+import { matchedNameOf } from '../../core/search/match-source.ts'
 import { renderBlock, type BlockRenderCtx } from '../block-ui/block-renderers.ts'
 import { cardList, cardNote } from '../chrome/card-parts.ts'
 import type { DockCard } from '../dock/dock.ts'
@@ -219,7 +220,18 @@ export class BelongsTree {
         wrap.dataset.depth = String(row.depth)
         wrap.dataset.belongsId = row.block.id
         wrap.style.setProperty('--depth', String(row.depth))
-        wrap.appendChild(renderRow(row.block, ctx))
+        const rowEl = renderRow(row.block, ctx)
+        // 命中自证：按副别名筛进来、行上却只画主名 ⇒ 用户看不出为什么留下。
+        // 命中名挂在行尾（与 name-choice 的「别名 → 主名」同一句话，只是这里主名已在行上）。
+        const hit = this.query.trim() === '' ? null : matchedNameOf(row.block, this.query)
+        if (hit !== null && !hit.isPrimary) {
+          const alias = document.createElement('span')
+          alias.className = 'belongs-row-alias ui-ellipsis'
+          alias.textContent = hit.text
+          alias.title = t('ui.nameChoice.aliasOf', { alias: hit.text, name: blockLabel(row.block, this.deps.find) })
+          rowEl.appendChild(alias)
+        }
+        wrap.appendChild(rowEl)
         // 右键：块操作 + 这一行的归属边（parentId 只有页/标签树里的非根行有）
         wrap.addEventListener('contextmenu', (e) => {
           e.preventDefault()

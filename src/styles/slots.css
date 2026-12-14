@@ -635,6 +635,14 @@ button.ghost.wide {
 .belongs-row {
   padding-inline-start: calc(var(--ui-indent) * var(--depth, 0));
 }
+/* 按副别名筛中时行尾的命中名：行上画的是主名，命中的那个名字必须自己露面。
+   省略几何走 `.ui-ellipsis` 原语，这里只留着色与占比。 */
+.belongs-row-alias {
+  flex: none;
+  max-width: 45%;
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-2xs);
+}
 
 /* 过滤框没命中时的新建行：它是列表的最后一行，不是第二套表单 */
 .belongs-create {

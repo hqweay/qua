@@ -30,6 +30,16 @@ export interface SearchSourceText {
 }
 
 /**
+ * 目标块的**全部名字**（可搜文本）：副别名也是地址，按主名投影会让
+ * 「用副别名找带这个标签的块」永远落空——与目录的过滤同一个病。
+ * 无地址 ⇒ 退显示文本（日记日期等投影名仍是仅有的名字）。
+ */
+function allNamesTextOf(b: Block): string {
+  const aliases = aliasesOf(b)
+  return aliases.length > 0 ? aliases.join(' ') : displayTextOf(b).trim()
+}
+
+/**
  * 一块的检索文档。来源顺序固定（正文在最前，它是默认来路），空来源不产行。
  */
 export function searchSourcesOf(b: Block, get: FindBlock): SearchSourceText[] {
@@ -50,7 +60,7 @@ export function searchSourcesOf(b: Block, get: FindBlock): SearchSourceText[] {
   const seenTagNames = new Set<string>()
   const pushTagName = (t: Block | undefined): void => {
     if (!t || isDeleted(t)) return
-    const n = displayTextOf(t)
+    const n = allNamesTextOf(t)
     if (n.trim() === '' || seenTagNames.has(n)) return
     seenTagNames.add(n)
     tagNames.push(n)
@@ -82,7 +92,7 @@ export function searchSourcesOf(b: Block, get: FindBlock): SearchSourceText[] {
     } else if (r.t === 'ref' && r.flavor !== '#' && r.to) {
       const t = get(r.to)
       if (!t || isDeleted(t)) continue
-      const n = displayTextOf(t).trim()
+      const n = allNamesTextOf(t)
       if (n !== '') linkTexts.push(n)
     }
   }
@@ -178,7 +188,7 @@ export function propertySearchTextOf(
       if (typeof value !== 'string' || value === '') return null
       const target = find(value)
       if (!target || isDeleted(target)) return null
-      const name = displayTextOf(target).trim()
+      const name = allNamesTextOf(target)
       return name === '' ? null : name
     }
     default:

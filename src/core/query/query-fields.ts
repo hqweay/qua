@@ -24,11 +24,17 @@ import { isEngineProp, SYSTEM_FIELDS } from '../props/fields.ts'
 import { t } from '../infra/msg.ts'
 import type { PropKind } from '../props/props.ts'
 import type { Cardinality } from '../props/props.ts'
-import type { Block } from '../model/model.ts'
+import { aliasesOf, type Block } from '../model/model.ts'
 
 export interface QueryFieldOption {
   id: string
   label: string
+  /**
+   * 定义块的**全部地址**（原始别名序）：显示名只是主名，字段目录按名字搜时
+   * 副别名必须同样命中——搜索名与显示名是两格，混成一格就只剩主名能搜。
+   * 系统槽没有地址，不产这一格。
+   */
+  names?: readonly string[]
   kind: PropKind
   cardinality?: Cardinality
   /**
@@ -126,9 +132,11 @@ export function queryFieldsOf(forest: readonly Block[], coverage?: FieldCoverage
   for (const def of allPropDefs(forest)) {
     if (isEngineProp(def.id)) continue
     const card = cardinalityOf(def)
+    const aliases = aliasesOf(def)
     defs.push({
       id: def.id,
       label: labels.get(def.id) ?? def.id,
+      ...(aliases.length > 0 ? { names: aliases } : {}),
       kind: propKindOf(def),
       ...(card === 'many' ? { cardinality: card } : {}),
     })

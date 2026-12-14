@@ -6,7 +6,7 @@
  * 咬合变成显式的 deps 清单——一半来自 `setupDocks` 的返回（状态的家在那边），
  * 一半是装配层的活引用（换库/焦点切换会变的，一律现取，不传值）。
  */
-import { activeDockTab, blockLabel, centerDerivedOpenable, DERIVED_CARDS, dockKey, findDock, isCardCollapsed, isLeafEntry, UTILITY_FACES, walkForest, type DerivedCardId, type DockEntry, type UtilityFaceId } from '../../core/index.ts'
+import { activeDockTab, aliasesOf, blockLabel, centerDerivedOpenable, DERIVED_CARDS, dockKey, findDock, isCardCollapsed, isLeafEntry, UTILITY_FACES, walkForest, type DerivedCardId, type DockEntry, type UtilityFaceId } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { Registry } from '../../core/commands/index.ts'
 import type { MemoryKb } from '../../core/kb/memory.ts'
@@ -209,7 +209,15 @@ export function setupCardMenus(deps: DockMenusDeps) {
     const rows: Row[] = []
     walkForest(deps.store.blocks, (b) => {
       if (rows.length >= 300) return false
-      rows.push({ id: `shortcut-block/${b.id}`, label: blockLabel(b, (id) => deps.kb.get(id)), icon: 'lucide:list-tree' })
+      const aliases = aliasesOf(b)
+      rows.push({
+        id: `shortcut-block/${b.id}`,
+        label: blockLabel(b, (id) => deps.kb.get(id)),
+        // 副别名进搜索文本并露在行尾：整片森林里挑块时，认人靠的就是别名
+        ...(aliases.length > 0 ? { search: aliases.join(' ') } : {}),
+        ...(aliases.length > 1 ? { hint: aliases.slice(1).join('、') } : {}),
+        icon: 'lucide:list-tree',
+      })
     })
     deps.layers.openMenu({
       rows,

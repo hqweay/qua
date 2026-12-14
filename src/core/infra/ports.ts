@@ -250,6 +250,8 @@ export type ChildPropsFollowMode = 'follow' | 'on' | 'off'
 export interface RefPickerTarget {
   id: string
   title: string
+  /** 目标块的全部地址（搜索名）：引用选择器按副别名也要搜得到 */
+  names?: readonly string[]
   icon: string
   blocks: number
   kind: 'page' | 'tag'

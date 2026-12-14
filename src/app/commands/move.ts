@@ -16,7 +16,7 @@
  *    见 D2），「journal 天」是「改这件事发生在哪天」——那是另一件事，语义另议。
  *    把它们放进 target 会让「移动到…」变成两个动词混在一个入口里。
  */
-import { displayNameOf, hasList, iconOf, isJournal, type Block } from '../../core/index.ts'
+import { aliasesOf, displayNameOf, hasList, iconOf, isJournal, type Block } from '../../core/index.ts'
 import { t } from '../../core/infra/msg.ts'
 import type { App } from '../../core/infra/ports.ts'
 import type { Row } from '../../ui/overlay/layers.ts'
@@ -47,6 +47,7 @@ export function moveCommands(d: PageDeps): Pick<App, 'showMovePicker' | 'moveBlo
       return {
         id: `move/${c.id}`,
         label: hasList(c, 'tag') ? `#${displayNameOf(c)}` : d.pageTitle(c).trim() === '' ? t('ui.page.untitled') : d.pageTitle(c),
+        ...(aliasesOf(c).length > 0 ? { search: aliasesOf(c).join(' ') } : {}),
         // 不能去的地方**留在列表里并说明原因**（灰掉比「不出现」好：
         // 用户找得到它、也知道为什么不行，而不是以为这个目标不存在）
         hint: bad ?? '',

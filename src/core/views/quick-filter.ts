@@ -35,8 +35,8 @@
  *    「键是 id」纪律）⇒ 投影出去的节点可以直接求值；显示名一律现解析。
  *    标签**改名**不再影响任何存下来的条件或 chip。
  */
-import { displayTextOf } from '../identity/alias.ts'
-import { hasList, type Block } from '../model/model.ts'
+import { aliasLeaf, displayTextOf } from '../identity/alias.ts'
+import { aliasesOf, hasList, type Block } from '../model/model.ts'
 import { refRunsOf } from '../model/runs.ts'
 import { isEngineProp, systemFieldOf } from '../props/fields.ts'
 import { readField, type FieldTable, type PropKind } from '../props/props.ts'
@@ -360,12 +360,18 @@ export interface QuickFilterCandidate {
   /** 显示名（页／标签／引用目标／属性定义都由调用方现解析；主名） */
   label: string
   /**
-   * 这批记录里**实际出现过的其它拼写**（行内 run 的 `anchor`，如以别名指名插入的标签）。
-   *
-   * 身份只有一份（atom 的目标 id），故不拆成多颗 chip；辅层只解决识别——
-   * 「我写的是 #角色」要能在 `#人物` 这颗上认出来。改名跟随主名，辅层现算。
+   * 这颗 chip 的**其它拼写/别名**（行内 run 的 `anchor`，如以别名指名插入的标签；
+   * 以及目标块的副别名叶子）：身份只有一份（atom 的目标 id），故不拆成多颗 chip；
+   * 辅层只解决识别——「我写的是 #角色」要能在 `#人物` 这颗上认出来。
+   * 改名跟随主名，辅层现算。搜索按这一层＋`names` 命中，显示也画这一层。
    */
   also?: readonly string[]
+  /**
+   * 目标的**全部地址原串**（搜索名，不直接显示）：按路径段（`项目/计划` 的
+   * `项目`）也能搜中时，UI 把命中的那一个补进辅层显示。只给 `also`（叶子）
+   * 不够——路径段不在任何叶子上，搜到了却无从自证。
+   */
+  names?: readonly string[]
   /** 这一批记录里命中这个条件的行数 */
   count: number
 }
@@ -391,8 +397,10 @@ export interface QuickFilterCandidates {
  */
 export interface QuickFilterCandidateOptions {
   labelOfId?: (id: string) => string
+  /** 目标块的全部地址（引用/内联标签的搜索名）；不给 ⇒ 这两族只认显示名＋出现过的拼写 */
+  namesOfId?: (id: string) => readonly string[]
   isTagTarget?: (id: string) => boolean
-  fields?: { table: FieldTable; labelOf?: (id: string) => string }
+  fields?: { table: FieldTable; labelOf?: (id: string) => string; namesOfId?: (id: string) => readonly string[] }
 }
 
 /**
@@ -493,37 +501,61 @@ export function quickFilterCandidates(
     }
   }
 
+  /** 副别名的显示形（叶子）：进辅层显示，也参与搜索；去重、去掉与主名同形的 */
+  const secondaryLeaves = (aliases: readonly string[], label: string): string[] => {
+    const out: string[] = []
+    for (const a of aliases.slice(1)) {
+      const leaf = aliasLeaf(a)
+      if (leaf !== '' && leaf !== label && !out.includes(leaf)) out.push(leaf)
+    }
+    return out
+  }
+
   const blockOut = (
     m: Map<string, { block: Block; count: number }>,
     atomOf: (block: Block) => QuickFilterAtom,
   ): QuickFilterCandidate[] =>
     [...m.values()]
-      .map((acc) => ({
-        atom: atomOf(acc.block),
-        label: displayTextOf(acc.block) || acc.block.id.slice(-4),
-        count: acc.count,
-      }))
+      .map((acc) => {
+        const label = displayTextOf(acc.block) || acc.block.id.slice(-4)
+        const aliases = aliasesOf(acc.block)
+        const also = secondaryLeaves(aliases, label)
+        return {
+          atom: atomOf(acc.block),
+          label,
+          ...(also.length > 0 ? { also } : {}),
+          ...(aliases.length > 0 ? { names: aliases } : {}),
+          count: acc.count,
+        }
+      })
       .sort((a, b) => b.count - a.count)
 
   const plainOut = (
     m: Map<string, { label: string; count: number; also?: Set<string> }>,
     atomOf: (id: string) => QuickFilterAtom,
+    namesOfId?: (id: string) => readonly string[],
   ): QuickFilterCandidate[] =>
     [...m.entries()]
-      .map(([id, acc]) => ({
-        atom: atomOf(id),
-        label: acc.label,
-        ...(acc.also !== undefined && acc.also.size > 0 ? { also: [...acc.also] } : {}),
-        count: acc.count,
-      }))
+      .map(([id, acc]) => {
+        const names = namesOfId?.(id)
+        const also = new Set(acc.also ?? [])
+        if (names !== undefined) for (const leaf of secondaryLeaves(names, acc.label)) also.add(leaf)
+        return {
+          atom: atomOf(id),
+          label: acc.label,
+          ...(also.size > 0 ? { also: [...also] } : {}),
+          ...(names !== undefined && names.length > 0 ? { names } : {}),
+          count: acc.count,
+        }
+      })
       .sort((a, b) => b.count - a.count)
 
   return {
     pages: blockOut(pages, (b) => ({ up: { is: b.id } })),
     tags: blockOut(tags, (b) => ({ tag: b.id })),
-    inlineTags: plainOut(inlineTags, (to) => ({ ref: { to, kind: ['tagMention'] } })),
-    refs: plainOut(refs, (to) => ({ ref: { to, kind: ['inline'] } })),
-    fields: plainOut(fields, (id) => ({ prop: { id, empty: false } })),
+    inlineTags: plainOut(inlineTags, (to) => ({ ref: { to, kind: ['tagMention'] } }), opts.namesOfId),
+    refs: plainOut(refs, (to) => ({ ref: { to, kind: ['inline'] } }), opts.namesOfId),
+    fields: plainOut(fields, (id) => ({ prop: { id, empty: false } }), opts.fields?.namesOfId ?? opts.namesOfId),
   }
 }
 
@@ -539,26 +571,31 @@ export function viewQuickFilterCandidates(
   records: readonly QuickFilterRow[],
   opts: {
     table: FieldTable
-    fields: readonly { id: string; label: string; kind?: PropKind }[]
+    fields: readonly { id: string; label: string; kind?: PropKind; names?: readonly string[] }[]
     labelOfId: (id: string) => string
+    namesOfId?: (id: string) => readonly string[]
     isTagTarget?: (id: string) => boolean
   },
 ): QuickFilterCandidates {
   const kinds = new Map(opts.table.kinds)
   const labels = new Map<string, string>()
+  const names = new Map<string, readonly string[]>()
   for (const f of opts.fields) {
     if (isEngineProp(f.id)) continue
     const sys = systemFieldOf(f.id)
     if (sys !== undefined && sys.kind !== 'date') continue
     kinds.set(f.id, f.kind ?? sys?.kind ?? 'text')
     labels.set(f.id, f.label)
+    if (f.names !== undefined) names.set(f.id, f.names)
   }
   return quickFilterCandidates(records, {
     labelOfId: opts.labelOfId,
+    ...(opts.namesOfId !== undefined ? { namesOfId: opts.namesOfId } : {}),
     isTagTarget: opts.isTagTarget,
     fields: {
       table: { ...opts.table, kinds },
       labelOf: (id) => labels.get(id) ?? opts.labelOfId(id),
+      namesOfId: (id) => names.get(id) ?? opts.namesOfId?.(id) ?? [],
     },
   })
 }

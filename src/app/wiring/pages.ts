@@ -6,6 +6,7 @@
  */
 import {
   activeView,
+  aliasesOf,
   blockLabel,
   displayNameOf,
   FEED_INITIAL,
@@ -130,6 +131,8 @@ export type PagesDeps = {
 export type TabInfo = {
   id: string
   title: string
+  /** 块 tab 根块的全部地址（搜索名）：「全部页签」按副别名也要找得到 */
+  names?: readonly string[]
   active: boolean
   pinned: boolean
   /** 块页签指向的块（复制/右槽打开的目标）；表面页签没有根块，为 null */
@@ -259,14 +262,18 @@ export function setupPages(deps: PagesDeps) {
     return b ? blockLabel(b) : t('ui.page.untitled')
   }
   const listTabs = (): TabInfo[] =>
-    tabs.map((tab) => ({
-      id: tab.id,
-      title: tabTitle(tab),
-      active: tab.id === activeTabId,
-      pinned: tab.pinned === true,
-      blockId: tab.kind === 'block' ? tab.activeId : null,
-      feed: tab.kind === 'block' && tab.feed,
-    }))
+    tabs.map((tab) => {
+      const names = tab.kind === 'block' ? aliasesOf(kb.get(tab.activeId)) : []
+      return {
+        id: tab.id,
+        title: tabTitle(tab),
+        ...(names.length > 0 ? { names } : {}),
+        active: tab.id === activeTabId,
+        pinned: tab.pinned === true,
+        blockId: tab.kind === 'block' ? tab.activeId : null,
+        feed: tab.kind === 'block' && tab.feed,
+      }
+    })
   const emitTabs = (): void => {
     deps.onTabsChanged?.(listTabs())
   }
