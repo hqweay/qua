@@ -255,8 +255,8 @@ export function propsCommands(
     if (title === '') return ''
     // 归属还没问过库 ⇒ 问一次再重放（闸的语义见 `core/kb/alias-gate.ts`）
     if (deferAliasGate(d.kb, title, () => createPropRefTargetIn(blockId, propId, name))) return ''
-    // 名字归一个未装载的块 ⇒ 先装它再重放（ensure 会给目标补页露面，要见着那块本身）
-    if (deferUnloadedAlias(d.kb, title, () => createPropRefTargetIn(blockId, propId, name))) return ''
+    // 名字归一个未装载的块 ⇒ 先装它再重放（ensure 会给目标补页露面，要见着那块本身；只装块一行）
+    if (deferUnloadedAlias(d.kb, title, () => createPropRefTargetIn(blockId, propId, name), { light: true })) return ''
     const made: { id: string } = { id: '' }
     try {
       d.run((tx) => {

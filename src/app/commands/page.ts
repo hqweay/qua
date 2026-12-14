@@ -132,8 +132,8 @@ export function pageCommands(d: PageDeps): Pick<
     if (!host) return
     // 归属还没问过库 ⇒ 问一次再重放（闸的语义见 `core/kb/alias-gate.ts`）
     if (deferAliasGate(d.kb, tag, () => insertTagIn(tag, hostId))) return
-    // 名字归一个未装载的块 ⇒ 先装它再重放（补标签露面要见着那块本身）
-    if (deferUnloadedAlias(d.kb, tag, () => insertTagIn(tag, hostId))) return
+    // 名字归一个未装载的块 ⇒ 先装它再重放（补标签露面要见着那块本身；只装块一行）
+    if (deferUnloadedAlias(d.kb, tag, () => insertTagIn(tag, hostId), { light: true })) return
     // 这名字此刻有没有主：决定 toast 是「新建」还是「复用」（判据与 ensureTag 同一份）
     const wasTag = d.kb.findTag(tag) !== undefined
     const wasAddress = wasTag || d.kb.aliasState(tag).kind === 'owned'
@@ -259,8 +259,8 @@ export function pageCommands(d: PageDeps): Pick<
       const trimmed = name.trim()
       if (trimmed === '') return
       if (deferAliasGate(d.kb, trimmed, () => cmds.createTag(trimmed))) return
-      // 名字归一个未装载的块 ⇒ 先装它再重放（给它补标签露面要见着那块本身）
-      if (deferUnloadedAlias(d.kb, trimmed, () => cmds.createTag(trimmed))) return
+      // 名字归一个未装载的块 ⇒ 先装它再重放（给它补标签露面要见着那块本身；只装块一行）
+      if (deferUnloadedAlias(d.kb, trimmed, () => cmds.createTag(trimmed), { light: true })) return
       const wasTag = d.kb.findTag(trimmed) !== undefined
       const wasAddress = wasTag || d.kb.aliasState(trimmed).kind === 'owned'
       try {

@@ -206,6 +206,27 @@ test('⑤ 装载闸：归属已核定但未装载 ⇒ 装它再重放；已装�
   assert.equal(replays, 1)
 })
 
+test('⑤ light 档：优先单块轻装；世界没有轻装口时退回全量装载', async () => {
+  const calls: string[] = []
+  let loadedNow = false
+  const world = {
+    aliasState: () => (loadedNow ? { kind: 'owned' as const, id: 'x1', loaded: true } : { kind: 'owned' as const, id: 'x1', loaded: false }),
+    ensureLoaded: (_ids: readonly string[], then: () => void) => { calls.push('full'); loadedNow = true; then() },
+    ensureBlockLoaded: (_ids: readonly string[], then: () => void) => { calls.push('light'); loadedNow = true; then() },
+  }
+  let replays = 0
+  assert.equal(deferUnloadedAlias(world, '名', () => void (replays += 1), { light: true }), true)
+  assert.deepEqual(calls, ['light'], 'light 档只装块一行，不走全量')
+  assert.equal(replays, 1)
+
+  loadedNow = false
+  calls.length = 0
+  const noLight = { aliasState: world.aliasState, ensureLoaded: world.ensureLoaded }
+  assert.equal(deferUnloadedAlias(noLight, '名', () => void (replays += 1), { light: true }), true)
+  assert.deepEqual(calls, ['full'], '没有轻装口时退回全量（语义不变）')
+  assert.equal(replays, 2)
+})
+
 test('② 外部写入让名字事实过期：远端删／清块与改名都退回 unchecked', async () => {
   const { store } = worksetStore()
   const remoteId = 'remote-tag'

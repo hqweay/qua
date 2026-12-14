@@ -106,7 +106,7 @@ export class TriggerOps {
     if (named !== null) {
       // 归属还没问过库 ⇒ 问一次再重放（闸的语义见 `core/kb/alias-gate.ts`）
       if (deferAliasGate(this.ed.store, named, () => this.acceptTrigger(opts))) return true
-      if (deferUnloadedAlias(this.ed.store, named, () => this.acceptTrigger(opts))) return true
+      if (deferUnloadedAlias(this.ed.store, named, () => this.acceptTrigger(opts), { light: true })) return true
     }
     this.ed.beginUndoEntry()
     /** 这次是否往树上插了新块（记录）——真插了就整片重画（索引／块数要跟上） */

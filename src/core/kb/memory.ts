@@ -227,6 +227,11 @@ export class MemoryKb implements KbClient {
     this.store.ensureLoaded(ids, then)
   }
 
+  /** 单块轻装（只装块自己的行；转发给 store 的 bare 装载口） */
+  ensureBlockLoaded(ids: readonly string[], then: () => void): void {
+    this.store.ensureBlockLoaded(ids, then)
+  }
+
   allPaths(): readonly PathEntry[] {
     // 只收真的能用 `[[名字]]` 指到的（先序第一个认领者）；**走索引**，不逐块 `findByAlias`
     // （后者是 O(整库)，10,000 块时会退化成 O(n²)：实测 12.4s）

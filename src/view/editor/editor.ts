@@ -3127,8 +3127,8 @@ export class BlockEditor {
     if (!b) return false
     // 归属还没核定 ⇒ 先问一次库再重放（闸的语义见 `core/kb/alias-gate.ts`）
     if (deferAliasGate(this.store, name, () => this.addTag(blockId, name))) return true
-    // 名字归一个未装载的块 ⇒ 先装它再重放（补标签露面要见着那块本身）
-    if (deferUnloadedAlias(this.store, name, () => this.addTag(blockId, name))) return true
+    // 名字归一个未装载的块 ⇒ 先装它再重放（补标签露面要见着那块本身；只装块一行）
+    if (deferUnloadedAlias(this.store, name, () => this.addTag(blockId, name), { light: true })) return true
     // 快照取在**建标签**之前：撤销这次挂标签时，顺手建出的标签块也该一起回滚
     this.beginUndoEntry()
     // 建标签块（可能）＋写归属是同一笔：拆开就会留下「只有标签、没有归属」的半批。
@@ -4109,8 +4109,8 @@ export class BlockEditor {
     const label = (run.anchor ?? run.label ?? '').trim()
     // 归属还没核定 ⇒ 先问一次库再重放（要按名字新建那条路用得上；目标在回收站那条不需要）
     if (deferAliasGate(this.store, label, () => this.repairRef(runId))) return 'none'
-    // 名字归一个未装载的块 ⇒ 先装它再重放（ensure 那条路要补露面、见着目标本身）
-    if (deferUnloadedAlias(this.store, label, () => void this.repairRef(runId))) return 'none'
+    // 名字归一个未装载的块 ⇒ 先装它再重放（ensure 那条路要补露面、见着目标本身；只装块一行）
+    if (deferUnloadedAlias(this.store, label, () => void this.repairRef(runId), { light: true })) return 'none'
     this.beginUndoEntry()
     let mode: 'restored' | 'repointed' | 'none' = 'none'
     const ok = this.write((tx) => {

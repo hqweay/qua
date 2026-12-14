@@ -38,6 +38,7 @@ export function deferAliasGate(world: AliasGateWorld, name: string, replay: () =
 /** 带装载口的世界：`BlockStore` 与 `KbClient` 都天然满足（同一台 store 的两张脸） */
 export interface AliasLoadWorld extends AliasGateWorld {
   ensureLoaded?(ids: readonly string[], then: () => void): void
+  ensureBlockLoaded?(ids: readonly string[], then: () => void): void
 }
 
 /**
@@ -48,16 +49,27 @@ export interface AliasLoadWorld extends AliasGateWorld {
  * 已装载那条路走）——调用方不必为未装载再发明一套 id-only 的偏离路径；只有「写入只认 id、
  * 且已装载路径本来就不碰目标」的动作（如选区转引用）才适合绕过这一闸直接落 id。
  *
+ * `light`：只装块本身一行（单块轻装），不读子树首窗。只需要块本身的动作（补露面、改指向、
+ * 触发词落点）走它——读一页首窗（≤2000 行）只为给一块补露面，等待全花在用不上的行上；
+ * 要打开它、要子树／祖先链的（按名打开、成环检查）不走 light。
+ *
  * 装完仍没装进来（装载口缺席／读失败）⇒ 不重放：动作这次不做，别在原地打转。
  * 每次打开过程里每个名字只走这一趟（装进来之后它就是已装载块，闸自动放行）。
  */
-export function deferUnloadedAlias(world: AliasLoadWorld, name: string, replay: () => void): boolean {
+export function deferUnloadedAlias(
+  world: AliasLoadWorld,
+  name: string,
+  replay: () => void,
+  opts?: { light?: boolean },
+): boolean {
   if (name.trim() === '') return false
   const state = world.aliasState(name)
   if (state.kind !== 'owned' || state.loaded) return false
-  if (!world.ensureLoaded) return false
+  // light 优先单块轻装；世界没有轻装口时退回全量装载（语义不变，只是慢一截）
+  const load = opts?.light && world.ensureBlockLoaded ? world.ensureBlockLoaded : world.ensureLoaded
+  if (!load) return false
   // 方法调用保留接收者：两边的实现都靠 `this`（store 的事实表）
-  world.ensureLoaded([state.id], () => {
+  load.call(world, [state.id], () => {
     const now = world.aliasState(name)
     if (now.kind === 'owned' && !now.loaded) return
     replay()

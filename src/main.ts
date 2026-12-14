@@ -628,6 +628,36 @@ if (libraryClient) {
  * 不再是正文编辑器的私有选项。`ensureDocsLoaded` 是函数声明，这里拿引用即可。
  */
 blocks.setDocLoader(ensureDocsLoaded)
+/**
+ * 单块轻装：只读块自己的行（`client.blocks`）装进工作集并标 `childrenUnknown`。
+ * 给「只需要块本身」的动作（补露面／改指向／触发词落点）用——走 `ensureDocsLoaded`
+ * 要读整棵子树首窗（≤2000 行），等待全花在用不上的行上。与启动闭包预取同一条装载口。
+ */
+{
+  const pendingBare = new Map<string, Promise<void>>()
+  blocks.setBareLoader((ids, then) => {
+    const missing = ids.filter((id) => !blocks.isLoaded(id))
+    if (missing.length === 0 || !libraryClient || !workset) {
+      then()
+      return
+    }
+    const key = [...missing].sort().join(',')
+    const inflight = pendingBare.get(key)
+    if (inflight) {
+      void inflight.then(then)
+      return
+    }
+    const run = (async () => {
+      const r = await libraryClient.blocks(missing)
+      if (r.status === 'ok') {
+        workset!.loadBlocks(r.value)
+        workset!.markChildrenUnknown(blockRowIds(r.value))
+      } else console.warn('[bare-load] failed:', r.status === 'error' ? r.error : r.status)
+    })().finally(() => pendingBare.delete(key))
+    pendingBare.set(key, run)
+    void run.then(then)
+  })
+}
 
 /**
  * 种子库的**设备侧**演示配置：日记面板的演示栏 ＋ 左槽的演示收纳盘（`seedDock`）。

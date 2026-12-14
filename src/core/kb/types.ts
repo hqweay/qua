@@ -323,6 +323,11 @@ export interface KbClient {
    * 前者核定归属，后者把块装进来；整库模式恒同步回调（块本来就在内存里）。
    */
   ensureLoaded(ids: readonly string[], then: () => void): void
+  /**
+   * **单块轻装**：只把块自己的行装进来（不读子树）。补露面／改指向这类「只需要块本身」
+   * 的动作走这里；要打开、要子树的走 `ensureLoaded`。
+   */
+  ensureBlockLoaded(ids: readonly string[], then: () => void): void
   allPaths(): readonly PathEntry[]
 
   fieldsOf(id: string): readonly FieldRow[]

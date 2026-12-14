@@ -798,6 +798,29 @@ export class BlockStore {
     this.docLoader(ids, then)
   }
 
+  /**
+   * **单块轻装**：只把块自己的行装进来（`childrenUnknown`，不读子树首窗）。
+   *
+   * 给「只需要块本身」的动作用的（补露面、改指向）：读整棵子树首窗（≤2000 行）只为给
+   * 一块补个标签露面，是拿打开一页的成本付一次点查的钱。装进来的是裸块——要打开它、
+   * 要看它子块的入口仍走 `ensureLoaded` 的全量路，这里装的只是「块在场」这一格事实。
+   * 没有 loader（整库模式）时直接回调。
+   */
+  private bareLoader: ((ids: readonly string[], then: () => void) => void) | null = null
+
+  setBareLoader(fn: ((ids: readonly string[], then: () => void) => void) | null): void {
+    this.bareLoader = fn
+  }
+
+  ensureBlockLoaded(ids: readonly string[], then: () => void): void {
+    const missing = ids.filter((id) => !this.isLoaded(id))
+    if (missing.length === 0 || !this.bareLoader) {
+      then()
+      return
+    }
+    this.bareLoader(missing, then)
+  }
+
   /* ------------------------------------------------------------ 地址归属（全局，按名点查） */
 
   /**
