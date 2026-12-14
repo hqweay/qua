@@ -120,10 +120,27 @@ export function mentionCommands(d: MentionDeps): Pick<App, 'convertMention' | 'c
             /**
              * 一键默认：同名地址已经存在 ⇒ 指向它（**不改它的身份**——一个已经存在的
              * 标签不该因为被引用一次就变成页）；不存在 ⇒ 建页块。
+             *
+             * 已知归属但块未装载（部分装载）也算「已经存在」：引用只认 id，不必先把
+             * 目标装进内存——`aliasState` 已经核定到 id，按它落 ref 即可（label 快照
+             * 用选中的字，anchor 同字时 label 只在目标悬空的兜底里被读）。走
+             * `ensurePageInTx` 那条会抛 UnloadedAliasError：名字明明有主，却被当成
+             * 「稍后再试」拒掉，屏幕和库里都留着纯文本。
              */
             const existing = d.kb.resolveAlias(spot.text)
-            target = existing ?? ensurePageInTx(d.kb, spot.text, tx)
-            if (!existing && target) made.kind = 'page'
+            if (existing) {
+              target = existing
+            } else {
+              const state = d.kb.aliasState(spot.text)
+              if (state.kind === 'owned') {
+                // 占位块只供取 id 与 label（＝选中的字）；不入事务、不会落盘
+                target = mkBlock(spot.text)
+                target.id = state.id
+              } else {
+                target = ensurePageInTx(d.kb, spot.text, tx)
+                if (target) made.kind = 'page'
+              }
+            }
           }
           if (!target) return false
           // label 是目标的名字快照（dangling 兜底）；anchor 才是这一处要显示的字

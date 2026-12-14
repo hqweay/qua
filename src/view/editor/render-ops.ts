@@ -674,7 +674,7 @@ export class RenderOps {
        * 壳不一致时保留新鲜行：旧行在这一刻是**结构上错的**，焦点让位给正确形状。
        */
       if (fresh && fresh !== oldEl) {
-        if (this.sameRowChrome(oldEl, fresh)) {
+        if (this.sameRowChrome(oldEl, fresh) && this.sameRowText(oldEl, fresh)) {
           fresh.replaceWith(oldEl)
           this.ed.setRowEl(anchorId, oldEl)
           this.mounted.add(anchorId)
@@ -707,14 +707,32 @@ export class RenderOps {
    *
    * 只判**身体/管理档宿主**在不在（见 `ROW_CHROME_CLASSES`）：这些件出现/消失时，
    * 旧行是结构上错的。折叠键/行首头不算——它们变了也要把旧行留回来（里面的
-   * 编辑岛与焦点比一次装饰更新重要）。文本/属性内容也不在判据里：那些由
-   * `renderBlock` 的保留分支逐节点换。
+   * 编辑岛与焦点比一次装饰更新重要）。正文内容单独由 `sameRowText` 判。
    */
   private sameRowChrome(a: HTMLElement, b: HTMLElement): boolean {
     for (const cls of ROW_CHROME_CLASSES) {
       if ((a.querySelector(`.${cls}`) !== null) !== (b.querySelector(`.${cls}`) !== null)) return false
     }
     return true
+  }
+
+  /**
+   * **两行的正文是否一致**（锚点旧行能不能原样换回的判据之三）。
+   *
+   * 换回旧行的前提是「这一行自己没变，只是别处发生了结构变化」；若同批事务
+   * 改了锚点行自己的正文（划选转引用建页：宿主行文本变引用、且同笔插入新页
+   * 使整批成为结构变化），旧行换回等于把刚写好的内容盖掉——模型与屏幕分叉，
+   * 直到下一次整页重画才自愈（用户读到的是「转了但还是文本」）。
+   *
+   * 比 `.tx` 的 innerHTML：同一台渲染器画的同一份正文逐字节相同；正在输入的
+   * 那一行模型与 DOM 同步、组合期结构重载又被冻结在门外，这里比对不上时
+   * 留新鲜行、由 `restoreSel` 按模型选区重投影——多一次换行，不丢字。
+   */
+  private sameRowText(a: HTMLElement, b: HTMLElement): boolean {
+    const ta = a.querySelector<HTMLElement>(':scope > .tx')
+    const tb = b.querySelector<HTMLElement>(':scope > .tx')
+    if (!ta || !tb) return false
+    return ta.innerHTML === tb.innerHTML
   }
 
   /**

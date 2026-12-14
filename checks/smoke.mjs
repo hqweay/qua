@@ -32597,6 +32597,15 @@ await check('T263 选区转引用：同名地址复用、没有就新建页、�
   const aAfter = await contentOf('selection-ref-a')
   const aRef = aAfter.find((r) => r.t === 'ref')
   assert(aRef && aRef.to === beforeExist[0].id, `复用已有地址：${JSON.stringify({ aRef, target: beforeExist[0].id })}`)
+  // 屏幕当场跟上：模型对不等于画对——这一行要立刻画出引用 chip（不做任何聚焦/重开）
+  await page.waitForFunction(
+    (bid) => {
+      const row = document.querySelector(`#editor .blk[data-block-id="${bid}"]`)
+      return Boolean(row?.querySelector('.atom[data-ref-to]'))
+    },
+    'selection-ref-a',
+    { timeout: 3000 },
+  )
   const afterExist = await pagesWithAlias(EXIST)
   assert(
     afterExist.length === 1 && JSON.stringify(afterExist[0].lists) === JSON.stringify(beforeExist[0].lists),
@@ -32647,6 +32656,16 @@ await check('T263 选区转引用：同名地址复用、没有就新建页、�
   const bAfter = await contentOf('selection-ref-b')
   const bRef = bAfter.find((r) => r.t === 'ref')
   assert(bRef && bRef.to === created[0].id, `引用要指向新建的页：${JSON.stringify({ bRef, created })}`)
+  // 建页是结构事务 ⇒ 整页重画走锚点保留支：宿主行自己刚变了正文，不能把旧行换回
+  // （旧行为：模型已是 ref、屏幕还停在纯文本，刷新窗口才画出 chip）
+  // ⚠️ 用固定短等 + 一次读数钉「当场」：waitForFunction 轮询会等到后续某次重画把它救活，
+  //    断言就钉不住「点了没刷新」这件事本身（实测轮询版在未修代码上也能过）。
+  await page.waitForTimeout(400)
+  const bAtomNow = await page.evaluate((bid) => {
+    const row = document.querySelector(`#editor .blk[data-block-id="${bid}"]`)
+    return Boolean(row?.querySelector('.atom[data-ref-to]'))
+  }, 'selection-ref-b')
+  assert(bAtomNow, '建页转换后宿主行要当场画出引用 chip（模型已是 ref 时屏幕不许停在纯文本）')
   const toast = await page.evaluate(() =>
     [...document.querySelectorAll('.toast')].map((x) => x.textContent ?? '').join('|'),
   )

@@ -20,6 +20,7 @@ import {
 } from '../src/core/index.ts'
 import { MemoryKb } from '../src/core/kb/memory.ts'
 import { plainText, textRuns, type RefRun, type Run } from '../src/core/model/runs.ts'
+import { mentionCommands } from '../src/app/commands/mention.ts'
 
 const b = (id: string, text: string, extra: Partial<Block> = {}): Block => ({
   id,
@@ -198,4 +199,61 @@ test('等式：一处转换后，该条从提及消失、同时在引用出现�
   assert.deepEqual(inMentions(), ['src'], '一次撤销回到提及')
   assert.deepEqual(inRefs(), [], '一次撤销后引用栏空了')
   assert.equal(plainText(src.content), '和 设计 讨论一下')
+})
+
+/**
+ * **命令层·部分装载**：选中字正好是库里一个未装载块的名字时，转换不该被拒。
+ *
+ * 归属核定后（`aliasTargetId` 知道 id）引用只认 id——不必把目标装进内存，
+ * 也不必新建一个同名页。旧路径走 `ensurePageInTx` 抛 `UnloadedAliasError`，
+ * 只剩一句「稍后再试」的 warn，模型一个字节不动（用户读到「转引用没反应、刷新后还是文本」）。
+ */
+test('选区转引用：同名归未装载块 ⇒ 指向已知 id，不新建页、不拒写', async () => {
+  const host = b('host2', '说 远端页名 好')
+  const store = new BlockStore([host])
+  store.setWorkset([host], new Set([host.id]))
+  store.setAliasResolver(async () => new Map([['远端页名', 'remote-id']]))
+  const kb = new MemoryKb(store)
+  const toasts: string[] = []
+  const rootsBefore = store.blocks.length
+  const cmds = mentionCommands({
+    kb,
+    run: (fn) => kb.tx(fn),
+    toast: (text, kind) => void toasts.push(`${kind ?? ''}:${text}`),
+    selection: () => ({ blockId: host.id, start: 2, end: 6, text: '远端页名' }),
+    refreshList: () => undefined,
+    refreshEditor: () => undefined,
+    placeCaret: () => undefined,
+  })
+  cmds.convertSelectionToRef({})
+  // 未核定先问库、回来重放：等异步落定
+  await new Promise((r) => setTimeout(r, 30))
+  const ref = host.content.find((r) => r.t === 'ref') as RefRun | undefined
+  assert.ok(ref, `应写出一枚引用：${JSON.stringify(host.content)}`)
+  assert.equal(ref.to, 'remote-id', '指向归属已核定的那个 id')
+  assert.equal(ref.anchor, '远端页名', '选中的字留作 anchor')
+  assert.equal(store.blocks.length, rootsBefore, '不新建第二个同名身份')
+  assert.deepEqual(toasts, [], '核定到归属就直接转换，不拿「还没装载」拒人')
+})
+
+test('选区转引用：关联到已装载块（名与选中字不同）⇒ anchor 留选中字、label 是目标名', () => {
+  const host = b('host3', '说 现在 好')
+  const target = b('target-time2', '时间管理')
+  const store = new BlockStore([host, target])
+  const kb = new MemoryKb(store)
+  const cmds = mentionCommands({
+    kb,
+    run: (fn) => kb.tx(fn),
+    toast: () => undefined,
+    selection: () => ({ blockId: host.id, start: 2, end: 4, text: '现在' }),
+    refreshList: () => undefined,
+    refreshEditor: () => undefined,
+    placeCaret: () => undefined,
+  })
+  assert.equal(cmds.convertSelectionToRef({ to: target.id }), true)
+  const ref = host.content.find((r) => r.t === 'ref') as RefRun | undefined
+  assert.ok(ref, `应写出一枚引用：${JSON.stringify(host.content)}`)
+  assert.equal(ref.to, target.id)
+  assert.equal(ref.anchor, '现在')
+  assert.equal(ref.label, '时间管理')
 })
