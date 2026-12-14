@@ -7047,6 +7047,12 @@ await check('T257 块选区批量操作：Tab 整段缩进 / Shift+Tab 反缩进
       const r = document.querySelector(`.blk[data-block-id="${id}"] .tx`).getBoundingClientRect()
       return { x: r.left + 2, y: r.top + r.height / 2 }
     }, id)
+  // 块选区从正文外的空带起拖（正文起拖是文字选区）
+  const gutter = async (id) =>
+    page.evaluate((id) => {
+      const r = document.querySelector(`.blk[data-block-id="${id}"]`).getBoundingClientRect()
+      return { x: document.querySelector('#scroll').getBoundingClientRect().left + 8, y: r.top + r.height / 2 }
+    }, id)
   /** 父关系走编辑器 store（`blocks()` 投影没有父位） */
   const shape = () =>
     page.evaluate(({ a, b, c }) => {
@@ -7075,8 +7081,8 @@ await check('T257 块选区批量操作：Tab 整段缩进 / Shift+Tab 反缩进
     await page.mouse.up()
   }
 
-  // ① 拖选 A..C → Tab：三块整段缩进（进锚块子层、次序保持），选区保持
-  await drag(await rect(ids.a), await rect(ids.c))
+  // ① 左侧拖选 A..C → Tab：三块整段缩进（进锚块子层、次序保持），选区保持
+  await drag(await gutter(ids.a), await gutter(ids.c))
   await page.keyboard.press('Tab')
   await page.waitForTimeout(150)
   const ind = await shape()
@@ -7089,7 +7095,7 @@ await check('T257 块选区批量操作：Tab 整段缩进 / Shift+Tab 反缩进
   assert(back1.a?.parentId === ids.rootId && back1.b?.parentId === ids.rootId && back1.c?.parentId === ids.rootId, `一次撤销应回根层：${JSON.stringify(back1)}`)
 
   // ② 反缩进：缩进之后 Shift+Tab 回根层（逆序处理、次序保持）
-  await drag(await rect(ids.a), await rect(ids.c))
+  await drag(await gutter(ids.a), await gutter(ids.c))
   await page.keyboard.press('Tab')
   await page.waitForTimeout(150)
   await page.keyboard.press('Shift+Tab')
@@ -49347,6 +49353,92 @@ await check('T517 Esc 退出块选区 ⇒ 光标回到进来那一格，打字�
 
   await ctx.close()
   return 'Esc 进出块选区可逆：退出后光标回到原位，打字接着进模型'
+})
+
+await check('T518 跨块文字选区：Tab 缩进覆盖块、淡底画出作用域；同块划选仍只动一块', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.waitForTimeout(150)
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const anchor = ed.insert.insertBlockAfter(rootId, '锚锚锚锚')
+    const a = ed.insert.insertBlockAfter(anchor, '甲甲甲甲')
+    const b = ed.insert.insertBlockAfter(a, '乙乙乙乙')
+    const c = ed.insert.insertBlockAfter(b, '丙丙丙丙')
+    return { rootId, anchor, a, b, c }
+  })
+  await page.waitForFunction(
+    (x) => [x.a, x.b, x.c].every((id) => document.querySelector(`.blk[data-block-id="${id}"] .tx`)),
+    ids,
+    { timeout: 3000 },
+  )
+  const rect = async (id) =>
+    page.evaluate((id) => {
+      const r = document.querySelector(`.blk[data-block-id="${id}"] .tx`).getBoundingClientRect()
+      return { x: r.left + 2, y: r.top + r.height / 2 }
+    }, id)
+  const shape = () =>
+    page.evaluate((x) => {
+      const parent = (id) => {
+        for (const root of window.__qua.__editor.doc.roots) {
+          if (root.children.some((b) => b.id === id)) return root.id
+          for (const sub of root.children) if (sub.children.some((b) => b.id === id)) return sub.id
+        }
+        return ''
+      }
+      return {
+        count: window.__qua.snapshot().blockSelectionCount,
+        text: document.getSelection()?.toString() ?? '',
+        tint: [x.a, x.b, x.c].map((id) => document.querySelector(`.blk[data-block-id="${id}"]`)?.dataset.textselBlock ?? ''),
+        parents: [x.a, x.b, x.c].map(parent),
+        anchorKids: window.__qua.__editor.store.find(x.anchor)?.children.map((b) => b.id) ?? [],
+      }
+    }, ids)
+
+  // 正文里拖过三块 = 文字选区；作用域淡底由同一份派生画出
+  const [ra, rc] = await Promise.all([rect(ids.a), rect(ids.c)])
+  await page.mouse.move(ra.x, ra.y)
+  await page.mouse.down()
+  await page.mouse.move(rc.x, rc.y, { steps: 8 })
+  await page.mouse.up()
+  await page.waitForTimeout(120)
+  let s = await shape()
+  assert(s.count === 0, `正文划选不该建块选区：${JSON.stringify(s)}`)
+  assert(s.text.includes('甲') && s.text.includes('乙'), `应划到跨块文字：${JSON.stringify(s)}`)
+  assert(s.tint.every((v) => v === '1'), `覆盖的三行应画淡底：${JSON.stringify(s)}`)
+
+  // Tab：目标由「划到的块」派生，整段缩进且次序不变
+  await page.keyboard.press('Tab')
+  await page.waitForTimeout(180)
+  s = await shape()
+  assert(
+    s.parents.every((p) => p === ids.anchor) && JSON.stringify(s.anchorKids) === JSON.stringify([ids.a, ids.b, ids.c]),
+    `Tab 应把划到的三块整段缩进锚块子层且次序不变：${JSON.stringify(s)}`,
+  )
+  assert(s.text.includes('甲') && s.text.includes('乙'), `缩进后划选应还在，光标不跳走：${JSON.stringify(s)}`)
+  await page.evaluate(() => window.__qua.invoke('core.history/undo'))
+  await page.waitForTimeout(150)
+  s = await shape()
+  assert(s.parents.every((p) => p === ids.rootId), `一次撤销应回根层：${JSON.stringify(s)}`)
+
+  // 同块内划字不扩作用域：仍只缩进光标那一块
+  await page.evaluate((id) => window.__qua.focusBlock(id, 0), ids.b)
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.keyboard.press('Shift+ArrowRight')
+  await page.waitForTimeout(80)
+  const sameSel = await page.evaluate(() => document.getSelection()?.toString() ?? '')
+  assert(sameSel.length > 0 && !sameSel.includes('\n'), `前置：同块划字应只选到一块内：${sameSel}`)
+  await page.keyboard.press('Tab')
+  await page.waitForTimeout(150)
+  s = await shape()
+  assert(
+    s.parents[0] === ids.rootId && s.parents[2] === ids.rootId && s.parents[1] === ids.a,
+    `同块划选只缩进这一块（进它自己的前兄弟），不扩到邻块：${JSON.stringify(s)}`,
+  )
+
+  await ctx.close()
+  return '跨块划字 → Tab 整段缩进且淡底预告作用域；同块划选仍只动一块，撤销一步回原层'
 })
 
 const known = results.filter((r) => !r.ok && r.known)

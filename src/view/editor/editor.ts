@@ -2239,7 +2239,10 @@ export class BlockEditor {
       this.sel.hOff === s.hOff
     this.sel = s
     this.markCaret()
-    if (!same) this.events.selChange?.()
+    if (!same) {
+      this.bsel.paintTextCoverage()
+      this.events.selChange?.()
+    }
   }
 
   /**
@@ -2673,22 +2676,36 @@ export class BlockEditor {
   }
 
   /**
-   * 把**整段选区**（不只是光标）还原回 DOM。
+   * 把模型选区整段重新投回 DOM（含跨块 Range）。
    *
-   * 为什么需要它：改格式要重渲染那一行，重渲染会丢掉原生 Range；
-   * 原来只 `placeCaret` 还原**一个点** ⇒ 加粗后选区塌成光标，
-   * 「再点一次取消加粗」就做不到了，划选气泡也会立刻消失（它靠选区存在才在）。
-   * ⚠️ 只支持同一块内（跨块的 Range 要跨 `.tx` 节点，第 1 期不做）。
+   * 批量结构动作会重排行 DOM，原生 Range 随旧节点一起没掉；只按 `setSel` 的跨块
+   * 那档落一个末块光标，用户划的那一段就消失了。这里按归一化后的两端直接
+   * 建跨 `.tx` 的 Range——跨块选区本来就是浏览器的合法 Range。
    */
+  reprojectSel(): void {
+    const s = this.sel
+    if (!s || (s.aBlock === s.hBlock && s.aOff === s.hOff)) return
+    const r = normSel(this.doc, s)
+    const a = this.posAt(r.startBlock, r.startOff)
+    const h = this.posAt(r.endBlock, r.endOff)
+    if (!a || !h) return
+    const range = document.createRange()
+    range.setStart(a.node, a.off)
+    range.setEnd(h.node, h.off)
+    const sel = document.getSelection()
+    if (!sel) return
+    sel.removeAllRanges()
+    sel.addRange(range)
+    this.markCaret()
+    this.events.selChange?.()
+  }
+
   /**
    * **设置模型选区**（并尽量同步到 DOM）。
    *
    * 为什么要有公开入口：`⌘A` 是从 DOM 反推模型的，而**跨块删除**要从模型发起
    * （用户在块选区上按删除键时，DOM 选区已经被浏览器动过了）。
    * 给一个显式的设置点，测试与命令面都不用去手搓 Range。
-   *
-   * ⚠️ 跨块时 DOM 只画到**末块的光标**（原生跨块 Range 会跨 `.tx` 节点，
-   *    与「块内 Range」的假设冲突）；模型里的 `sel` 才是权威。
    */
   setSel(s: Sel | null): void {
     this.bsel.clearBlockSelection()

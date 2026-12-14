@@ -49,7 +49,7 @@ export const selectionOwns = (a: Record<string, unknown>, app: App): boolean => 
   return explicit === '' || app.ed.bsel.inBlockSelection(explicit)
 }
 
-export type CallTargets = { ids: string[]; from: 'explicit' | 'selection' | 'single' }
+export type CallTargets = { ids: string[]; from: 'explicit' | 'selection' | 'text' | 'single' }
 
 /**
  * **这一次调用作用于哪几块，以及这几块是怎么来的**。
@@ -65,17 +65,23 @@ export type CallTargets = { ids: string[]; from: 'explicit' | 'selection' | 'sin
  *
  * `caret`：没有显式目标也没有选区时退不退光标那一档。结构命令要（键位唯一的意图来源），
  * 导出类不要（命令面板不带目标 ＝ 当前页，退光标会把人正在写的那一块导出去）。
+ * `textCoverage`：跨块文字选区能不能当目标源。默认能——结构命令对着划到的块做；
+ * 导出类关掉——那是从命令面板发起的整页动作，不该被正在划的字改作用域。
  */
 export const targetsOfThisCall = (
   a: Record<string, unknown>,
   app: App,
-  opts?: { caret?: boolean },
+  opts?: { caret?: boolean; textCoverage?: boolean },
 ): CallTargets | null => {
   const explicit = targetIdsOf(a.targetIds)
   if (explicit.length > 0) return { ids: explicit, from: 'explicit' }
   if (selectionOwns(a, app)) {
     const sel = app.ed.bsel.selectedRootIds()
     return sel.length > 0 ? { ids: sel, from: 'selection' } : null
+  }
+  if (opts?.textCoverage !== false) {
+    const covered = app.ed.bsel.textCoverageIds()
+    if (covered.length > 0) return { ids: covered, from: 'text' }
   }
   if (opts?.caret === false) {
     const one = S(a.blockId)

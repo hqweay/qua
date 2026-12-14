@@ -3,7 +3,7 @@
  */
 
 import type { Block, Doc } from './model.ts'
-import { flatten } from './tree.ts'
+import { flatten, locate } from './tree.ts'
 import { plainLen } from './runs.ts'
 export interface Sel {
   aBlock: string
@@ -62,6 +62,20 @@ export function blockIdsOf(doc: Doc, sel: Sel): string[] {
   const same = i === j
   if (same && r.startOff === r.endOff) return []
   return all.slice(i, j + 1).map((b) => b.id)
+}
+
+/** 给一组块 id 去掉「祖先也在集合里」的后代，只留最上层根；顺序按文档序 */
+export function topMostBlocks(doc: Doc, ids: readonly string[]): Block[] {
+  const set = new Set(ids)
+  return flatten(doc).filter((b) => {
+    if (!set.has(b.id)) return false
+    let p = locate(doc, b.id)?.parent ?? null
+    while (p) {
+      if (set.has(p.id)) return false
+      p = locate(doc, p.id)?.parent ?? null
+    }
+    return true
+  })
 }
 
 export function fromBlockSet(doc: Doc, ids: readonly string[]): Sel | null {

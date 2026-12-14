@@ -5,7 +5,19 @@
  * 其余一律经 `ed`（doc／模型选区／渲染／事务）——它没有自己的不变量，
  * 「只选可见行」「删只删最上层根」都是编辑器口径的投影，不另立第二份。
  */
-import { flatten, hasBody, locate, pathTo, plainLen, runShiftTarget, walkForest, type Block } from '../../core/index.ts'
+import {
+  blockIdsOf,
+  flatten,
+  hasBody,
+  locate,
+  pathTo,
+  plainLen,
+  runShiftTarget,
+  topMostBlocks,
+  walkForest,
+  type Block,
+  type Sel,
+} from '../../core/index.ts'
 import type { BlockEditor } from './editor.ts'
 import { enterCodeBody } from './code-body.ts'
 import { offsetAtPoint } from './hit-paint.ts'
@@ -37,6 +49,7 @@ export type AdjacentMove = 'native' | 'moved' | 'stop'
 export class BlockSelection {
   blockSel: BlockSel | null = null
   mouseSel: { startId: string; startX: number; startY: number; active: boolean } | null = null
+  private coverageKey = ''
 
   constructor(private readonly ed: BlockEditor) {}
 
@@ -52,12 +65,23 @@ export class BlockSelection {
     return this.blockSel ? [...this.blockSel.ids] : []
   }
 
-  /**
-   * 拖拽用：选中块的**最上层根**（祖先也在选区里 ⇒ 只留祖先，避免父子被搬两次）。
+  /** 拖拽用：选中块的**最上层根**（祖先也在选区里 ⇒ 只留祖先，避免父子被搬两次）。
    * 这是「一次搬一组」的唯一清单；派生面（查询结果/镜像）的根不在选区里，天然排除。
    */
   selectedRootIds(): string[] {
     return this.blockSelRoots().map((b) => b.id)
+  }
+
+  /**
+   * 跨块文字选区覆盖的**最上层可见块**：结构命令的目标与画给用户的淡底共用这一份派生。
+   * 同块内选区返回空——那仍是单块缩进，不因为划了几个字就扩到别的块。
+   */
+  textCoverageIds(): string[] {
+    if (this.blockSel) return []
+    const sel = this.ed.sel
+    if (!sel || sel.aBlock === sel.hBlock) return []
+    const visible = new Set(this.visibleIds())
+    return topMostBlocks(this.ed.doc, blockIdsOf(this.ed.doc, sel).filter((id) => visible.has(id))).map((b) => b.id)
   }
 
   inBlockSelection(id: string): boolean {
@@ -578,16 +602,7 @@ export class BlockSelection {
 
   /** 选中块的**最上层根**（祖先也在选区内 ⇒ 只留祖先，避免删父又删子） */
   private blockSelRoots(): Block[] {
-    const set = new Set(this.blockSel?.ids ?? [])
-    return flatten(this.ed.doc).filter((b) => {
-      if (!set.has(b.id)) return false
-      let p = locate(this.ed.doc, b.id)?.parent ?? null
-      while (p) {
-        if (set.has(p.id)) return false
-        p = locate(this.ed.doc, p.id)?.parent ?? null
-      }
-      return true
-    })
+    return topMostBlocks(this.ed.doc, this.blockSel?.ids ?? [])
   }
 
   /** 删除选中的块（一次撤销；子树随块走；section 根不删） */
@@ -666,31 +681,50 @@ export class BlockSelection {
     return flatten(this.ed.doc).filter((b) => targetIds.has(b.id))
   }
 
+  /** 三支批量结构动作共用「只动最上层根」的归一；目标既可来自块选区，也可来自文字覆盖 */
+  private rootsOf(ids: readonly string[]): string[] {
+    return topMostBlocks(this.ed.doc, ids).map((b) => b.id)
+  }
+
+  /** 批量结构动作不吞划选：文字选区整段重投影，块选区照旧由 paintBlockSel 画 */
+  private afterStructural(saved: Sel | null): void {
+    if (saved) {
+      this.ed.sel = saved
+      this.ed.reprojectSel()
+    } else {
+      this.paintBlockSel()
+    }
+  }
+
   /**
    * 整组上移/下移一格：选区里的根必须是**同层相邻兄弟**（任务清单的常见形状）。
    * 跨父或不相邻的选区没有共同的「上一格」，拒绝而不是猜一个父——那会把块从各自的
    * 家里拽出来，是拖拽的语义。搬移复用 `moveBlocksTo` 的 run 管道（一笔事务、一次撤销）。
    */
-  moveSelectedBlocks(dir: -1 | 1): boolean {
-    const roots = this.blockSelRoots()
+  moveSelectedBlocks(dir: -1 | 1, ids = this.blockSel?.ids ?? []): boolean {
+    const roots = this.rootsOf(ids)
     if (roots.length === 0) return false
-    const ids = roots.map((b) => b.id)
-    const target = runShiftTarget(this.ed.doc, ids, dir)
+    const target = runShiftTarget(this.ed.doc, roots, dir)
     if (!target) return false
-    return this.ed.struct.moveBlocksTo(ids, target.targetId, target.zone)
+    const saved = this.ed.sel
+    const ok = this.ed.struct.moveBlocksTo(roots, target.targetId, target.zone)
+    if (ok) this.afterStructural(saved)
+    return ok
   }
 
   /** 批量缩进（Tab）：只动最上层根，子树随块走；一笔撤销；选区保持 */
-  indentSelectedBlocks(): boolean {
-    const ok = this.ed.struct.indentMany(this.blockSelRoots().map((b) => b.id))
-    if (ok) this.paintBlockSel()
+  indentSelectedBlocks(ids = this.blockSel?.ids ?? []): boolean {
+    const saved = this.ed.sel
+    const ok = this.ed.struct.indentMany(this.rootsOf(ids))
+    if (ok) this.afterStructural(saved)
     return ok
   }
 
   /** 批量反缩进（Shift+Tab）：同上，逆序处理保持原有次序 */
-  outdentSelectedBlocks(): boolean {
-    const ok = this.ed.struct.outdentMany(this.blockSelRoots().map((b) => b.id))
-    if (ok) this.paintBlockSel()
+  outdentSelectedBlocks(ids = this.blockSel?.ids ?? []): boolean {
+    const saved = this.ed.sel
+    const ok = this.ed.struct.outdentMany(this.rootsOf(ids))
+    if (ok) this.afterStructural(saved)
     return ok
   }
 
@@ -699,9 +733,24 @@ export class BlockSelection {
     return this.ed.clip.selectedOutlineText(this.blockSelRoots().map((b) => b.id))
   }
 
+  /** 跨块文字选区覆盖的结构作用域 → `data-textsel-block`；画层，不另存一份选区 */
+  paintTextCoverage(force = false): void {
+    const ids = this.textCoverageIds()
+    const key = ids.join(',')
+    if (!force && key === this.coverageKey) return
+    this.coverageKey = key
+    const covered = new Set(ids)
+    for (const el of this.ed.container.querySelectorAll<HTMLElement>('.blk')) {
+      const id = el.dataset.blockId
+      if (id && covered.has(id)) el.dataset.textselBlock = '1'
+      else delete el.dataset.textselBlock
+    }
+  }
+
   /** 把 `data-blocksel` 刷到当前挂载的 `.blk` 上（虚拟化下只染已挂载行） */
   /** 编辑器在每次重排收尾都要重染（渲染归编辑器，漆层归这里） */
   paintBlockSel(): void {
+    this.paintTextCoverage(true)
     const sel = new Set(this.blockSel?.ids ?? [])
     /** 先只盖章、摘旧片（写），再统一量几何（读），最后建片（写）——避免逐行读写交替触发重排 */
     const picks: { blk: HTMLElement; id: string; tx: HTMLElement }[] = []

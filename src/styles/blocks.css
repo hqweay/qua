@@ -4163,6 +4163,11 @@
   background: var(--ui-accent-soft);
   border-radius: var(--ui-radius-sm);
 }
+/* 跨块文字选区的作用域：字面上是高亮的字，行底只是告诉用户 Tab 会搬哪几块 */
+.blk[data-textsel-block='1'] {
+  background: var(--ui-textsel-block-bg);
+  border-radius: var(--ui-radius-sm);
+}
 /*
  * **选区态的行内拖拽面**：透明薄片盖住正文那一行，自己 draggable。
  * 为什么不在 `.tx` 上设 draggable：contenteditable 里的原生文本选择优先，浏览器不起拖（实测）。

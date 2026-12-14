@@ -141,6 +141,8 @@
   /* 强调与语义色 */
   --ui-accent: var(--c-accent);
   --ui-accent-soft: var(--c-accent-soft);
+  /* 跨块文字选区覆盖块的淡底：比块选区再轻一档，只预告「结构动作会动这几块」 */
+  --ui-textsel-block-bg: color-mix(in srgb, var(--ui-accent) 4%, transparent);
   /*
     年视图热力格的三档底色（第四档是 --ui-accent 本色）：
     格内要印计数，元素级 opacity 会连字一起压淡、且最常见的 level1（1–2 条）恰好最难读，

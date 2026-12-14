@@ -79,14 +79,14 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.editor/indent-block': (a, app) => {
     const ids = idsOfThisCall(a, app)
     if (!ids) return false
-    if (ids.length > 1) return app.ed.bsel.indentSelectedBlocks()
+    if (ids.length > 1) return app.ed.bsel.indentSelectedBlocks(ids)
     app.ed.struct.indent(ids[0]!)
     return true
   },
   'core.editor/outdent-block': (a, app) => {
     const ids = idsOfThisCall(a, app)
     if (!ids) return false
-    if (ids.length > 1) return app.ed.bsel.outdentSelectedBlocks()
+    if (ids.length > 1) return app.ed.bsel.outdentSelectedBlocks(ids)
     app.ed.struct.outdent(ids[0]!)
     return true
   },
@@ -98,14 +98,14 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.editor/move-block-up': (a, app) => {
     const ids = idsOfThisCall(a, app)
     if (!ids) return false
-    if (ids.length > 1) return app.ed.bsel.moveSelectedBlocks(-1)
+    if (ids.length > 1) return app.ed.bsel.moveSelectedBlocks(-1, ids)
     app.ed.struct.move(ids[0]!, -1)
     return true
   },
   'core.editor/move-block-down': (a, app) => {
     const ids = idsOfThisCall(a, app)
     if (!ids) return false
-    if (ids.length > 1) return app.ed.bsel.moveSelectedBlocks(1)
+    if (ids.length > 1) return app.ed.bsel.moveSelectedBlocks(1, ids)
     app.ed.struct.move(ids[0]!, 1)
     return true
   },
