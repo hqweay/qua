@@ -308,7 +308,7 @@ function appendModeButton(blockId: string, into: HTMLElement, deps: PropsLineDep
  * 抽出来的原因是命中区：值那一段可能是引用（`data-ref-to`），整对按钮让位给它——
  * 两条画法各写一遍，迟早有一条忘了让位，症状是「点值开面板了」。
  */
-function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps, pendingText?: string): HTMLElement {
+function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps): HTMLElement {
   const pair = document.createElement('button')
   pair.type = 'button'
   pair.className = 'blk-prop'
@@ -326,7 +326,7 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps, pendingText
    * 它必须**不换行**：这一行的行高是虚拟化估高的输入（268 的判据是「行数 × 行高」），
    * 一换行就多出一行没人算，滚动条会系统性偏小。
    */
-  const manyChips = row.cardinality === 'many' && pendingText === undefined && row.kind !== 'asset'
+  const manyChips = row.cardinality === 'many' && row.kind !== 'asset'
   /**
    * **进度值是「进度件＋分数」**，不是一句话：整段换成只读进度件，走与属性面板、
    * 表格格**同一份路由** `renderComputedValue`（条／环／点阵按配置画法分派）。
@@ -334,11 +334,11 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps, pendingText
    * 与「同一份画法」的注释自相矛盾。`ui-ellipsis` 让位给它自己的收缩分配
    * （分数不缩、百分比可省；环 20px 与条同高、不撑行高）。
    */
-  if (isProgressRow(row) && pendingText === undefined) {
+  if (isProgressRow(row)) {
     value.classList.remove('ui-ellipsis')
     value.classList.add('blk-prop-progress')
     value.appendChild(renderComputedValue(row))
-  } else if (row.kind === 'asset' && pendingText === undefined) {
+  } else if (row.kind === 'asset') {
     /**
      * **asset 值画成露面，不画裸 hash／裸链接**：这一行是「读值」的投影面，
      * 一枚 1em 高的行内缩略图不改变行高（估高按行数 × 定高，多一行就漏算）。
@@ -380,7 +380,7 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps, pendingText
     value.classList.add('blk-prop-multi')
     appendValueChips(value, row, deps)
   } else {
-    value.textContent = pendingText ?? fieldRowText(row, deps.refLabel)
+    value.textContent = fieldRowText(row, deps.refLabel)
     // 汇总待定（域还没装齐）：「—」呼吸提示在装，与空域的静态「—」分开（样式在 blocks.css）
     if (row.pending) {
       value.classList.add('prop-pending')
@@ -412,7 +412,6 @@ function pairOf(blockId: string, row: FieldRow, deps: PropsLineDeps, pendingText
     !manyChips &&
     row.kind === 'text' &&
     row.format === 'url' &&
-    pendingText === undefined &&
     row.value !== undefined &&
     row.value !== null &&
     row.value !== ''
