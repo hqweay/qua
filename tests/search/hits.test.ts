@@ -128,3 +128,24 @@ test('正文投影与行说法同源：片段拼回是正文投影的一段（�
   const plain = child.content.filter((r) => r.t === 'text').map((r) => r.v).join('')
   assert.ok(plain.includes(joined.replace('…', '')) || joined.includes('…'))
 })
+
+test('拼音命中：没有字面高亮，但带「拼音」标记；字面命中与扫描降级不标', () => {
+  const page = mkBlock('')
+  page.props = { ...page.props, _aliases: ['日本'] }
+  const kb = client([page])
+
+  const pinyin = describeHit(kb, { blockId: page.id, score: 0, source: 'alias' }, 'rb')
+  assert.ok(pinyin)
+  assert.equal(pinyin.byPinyin, true, '拼音/首字母命中要能解释自己')
+  assert.deepEqual(pinyin.parts, [{ text: '日本' }], '拼音命中没有字面对应，不硬标字')
+  assert.equal(pinyin.source, 'alias')
+
+  const literal = describeHit(kb, { blockId: page.id, score: 0, source: 'alias' }, '日本')
+  assert.ok(literal)
+  assert.equal(literal.byPinyin, undefined, '字面命中不是拼音命中')
+  assert.deepEqual(literal.parts.filter((p) => p.mark).map((p) => p.text), ['日本'])
+
+  const scan = describeHit(kb, { blockId: page.id, score: 0 }, 'rb')
+  assert.ok(scan)
+  assert.equal(scan.byPinyin, undefined, '扫描降级不认识拼音，不能贴拼音标记')
+})

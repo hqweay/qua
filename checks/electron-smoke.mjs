@@ -2200,10 +2200,48 @@ await check('E15 全文检索：索引建好后 ⌘K 可搜、拼音可搜、编
   assert(first.marks > 0, '片段里有高亮')
   await page.keyboard.press('Escape')
 
-  // ② 拼音前缀走 FTS（不是扫描：扫描不认识拼音）
-  const py = await page.evaluate(() => window.__qua.search.query('nei rong xun zhi', 20))
-  assert(py?.mode === 'fts', `拼音查询应当走 FTS：${JSON.stringify(py)}`)
-  assert((py?.hits ?? []).length > 0, `拼音应命中「内容寻址」：${JSON.stringify(py)}`)
+  // ② 拼音走 FTS（不是扫描：扫描不认识拼音）：音节、全拼、首字母、去空格分组都要能搜
+  for (const q of ['nei rong xun zhi', 'neirongxunzhi', 'nrxz', 'nei rong']) {
+    const py = await page.evaluate((text) => window.__qua.search.query(text, 20), q)
+    assert(py?.mode === 'fts', `拼音查询应当走 FTS：${q} ${JSON.stringify(py)}`)
+    assert((py?.hits ?? []).length > 0, `拼音应命中「内容寻址」：${q} ${JSON.stringify(py)}`)
+  }
+
+  /**
+   * 组合期预览：输入法还在候选窗里时（纯拼音组合串），结果就该出来——
+   * 这是「中文用户打拼音搜」的唯一真实入口。只验预览，不提交：注入器的提交落点
+   * 在系统版本间会漂，预览不是。
+   */
+  await page.evaluate(() => document.activeElement?.blur())
+  await page.waitForTimeout(100)
+  await page.keyboard.press('Meta+k')
+  await page.waitForSelector('.popover.search-overlay .search-face-input')
+  await page.waitForFunction(() => document.activeElement?.classList.contains('search-face-input'))
+  // 先清空：浮层可能带着上一次的词；不清就分不清「预览命中」与「旧结果还挂着」
+  await page.keyboard.press('Meta+a')
+  await page.keyboard.press('Backspace')
+  await page.waitForTimeout(200)
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('Input.imeSetComposition', { text: 'neirong', selectionStart: 7, selectionEnd: 7 })
+  await page.waitForFunction(
+    () => {
+      const rows = [...document.querySelectorAll('.popover.search-overlay .search-row')]
+      // 「拼音」徽标是查询路径的指纹：最近更新不带它，旧结果也不会凭空长出它
+      return rows.some(
+        (r) =>
+          r.querySelector('.search-row-pinyin') !== null &&
+          r.querySelector('.search-row-text')?.textContent?.includes('内容寻址'),
+      )
+    },
+    null,
+    { timeout: 5000 },
+  )
+  const composing = await page.evaluate(
+    () => document.querySelector('.popover.search-overlay .search-face-input')?.value ?? '',
+  )
+  assert(composing.includes('neirong'), `组合期不能改写输入框（预览只读）：${JSON.stringify(composing)}`)
+  await cdp.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 })
+  await page.keyboard.press('Escape')
 
   // ③ 编辑正文 ⇒ 同一批事务里写索引；下一次查询能搜到新词
   const target = await page.evaluate(() => {

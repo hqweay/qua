@@ -99,3 +99,35 @@ test('端到端：`chars : 笔记` 静默 0 —— 编译器的逐字 phrase 是
   )
   database.close()
 })
+
+test('端到端：拼音全拼/首字母/去空格/整段命中；词中前缀与多音字仍按已知边界', () => {
+  const database = db()
+  const a = mkBlock('日本旅行', { created: 1, modified: 1 })
+  const b = mkBlock('人口密度很大', { created: 2, modified: 2 })
+  const c = mkBlock('我喜欢你', { created: 3, modified: 3 })
+  const ws: StoredWorkspace = { blocks: [a, b, c], activeId: a.id, savedAt: 1 }
+  const tokens = new Map<string, TokenizedText>([
+    [ftsRowKey(a.id, 'content'), tokenize('日本旅行')],
+    [ftsRowKey(b.id, 'content'), tokenize('人口密度很大')],
+    [ftsRowKey(c.id, 'content'), tokenize('我喜欢你')],
+  ])
+  applyRowWrites(database, buildAllFtsWrites(ws, tokens).writes)
+
+  const q = (text: string) => {
+    const match = compileMatch(text)
+    assert.ok(match, `查询 ${text} 应当编译出表达式`)
+    return searchFts(database, match!, 20).map((h) => h.blockId)
+  }
+  for (const s of ['riben', 'rb', 'r b', 'ribenlvxing', 'riben lvxing', 'rblx', 'ｒｉｂｅｎ']) {
+    assert.ok(q(s).includes(a.id), `${s} 应命中「日本旅行」`)
+  }
+  for (const s of ['renkou', 'renkoumidu', 'renkou midu', 'rkmd']) {
+    assert.ok(q(s).includes(b.id), `${s} 应命中「人口密度很大」`)
+  }
+  for (const s of ['woxihuanni', 'wo xi huan ni', 'wxhn']) {
+    assert.ok(q(s).includes(c.id), `${s} 应命中「我喜欢你」`)
+  }
+  assert.ok(!q('rb').includes(b.id), 'rb 不该命中人口密度（它是 rkmd）')
+  assert.deepEqual(q('midu'), [], '词中多音节前缀仍不建 token；mi du 可以')
+  database.close()
+})

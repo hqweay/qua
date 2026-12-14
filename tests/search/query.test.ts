@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { cut } from 'jieba-wasm'
 import { pinyin } from 'pinyin-pro'
-import { charsOf, tokenizeText } from '../../src/core/search/tokenizer.ts'
+import { charsOf, isPinyinInput, tokenizeText } from '../../src/core/search/tokenizer.ts'
 import { compileMatch, highlightSnippet, markTerms, scanSearch, termsMatch } from '../../src/core/search/query.ts'
 import { mkBlock } from '../../src/core/model/model.ts'
 import { uuidv7Hex } from '../../src/core/model/ids.ts'
@@ -19,11 +19,23 @@ import { plainText, textRuns } from '../../src/core/model/runs.ts'
 
 const tok = (text: string) => tokenizeText(text, cut, pinyin as never)
 
-test('分词三列：CJK 逐字、拉丁整段、拼音每字一个音节', () => {
+test('分词三列：CJK 逐字、拉丁整段、拼音按音节/词/整段分组', () => {
   const t = tok('人口密度 CodeMirror 笔记')
   assert.match(t.seg, /人口密度/)
   assert.equal(t.chars, '人 口 密 度 CodeMirror 笔 记')
-  assert.match(t.pinyin, /^ren kou mi du bi ji$/)
+  // 音节在前、词级与整段的拼接/首字母在后：短语查询依赖这个顺序
+  assert.ok(t.pinyin.startsWith('ren kou mi du bi ji '), t.pinyin)
+  assert.ok(t.pinyin.includes('renkoumidu'), `词级全拼：${t.pinyin}`)
+  assert.ok(t.pinyin.includes('rkmd'), `词级首字母：${t.pinyin}`)
+  assert.ok(t.pinyin.includes('renkoumidubiji'), `整段全拼：${t.pinyin}`)
+  assert.ok(t.pinyin.includes('rkmdbj'), `整段首字母：${t.pinyin}`)
+})
+
+test('拼音列：ü 归一成 v；单字词不产词级 token；整段只加一次', () => {
+  assert.equal(tok('旅行').pinyin, 'lv xing lvxing lx')
+  assert.equal(tok('女生').pinyin, 'nv sheng nvsheng ns')
+  assert.equal(tok('日本旅行').pinyin, 'ri ben lv xing riben lvxing rb lx ribenlvxing rblx')
+  assert.equal(tok('我喜欢你').pinyin, 'wo xi huan ni xihuan xh woxihuanni wxhn')
 })
 
 test('空文本的三列都是空串（空块不进索引，不该留下空行）', () => {
@@ -52,8 +64,24 @@ test('compileMatch：多词之间是 AND，词内部是 OR', () => {
 test('compileMatch：纯拉丁输入额外走拼音，星号在引号外；与字面是 OR', () => {
   const m = compileMatch('bi ji')!
   assert.match(m, /pinyin : "bi ji"\*/)
+  assert.match(m, /pinyin : "biji"\*/, '去空格前缀也要有一支（riben 这种写法）')
   assert.doesNotMatch(m, /"\*"/, '星号不许写进引号里')
   assert.match(m, /\) OR \(pinyin/, '拼音必须与字面 OR（否则正文没有拉丁词时永远不命中）')
+})
+
+test('compileMatch：全角归一成半角；音节短语与去空格前缀共存', () => {
+  const full = compileMatch('ｒｉｂｅｎ')!
+  assert.match(full, /pinyin : "riben"\*/)
+  const spaced = compileMatch('ri ben')!
+  assert.match(spaced, /pinyin : "ri ben"\*/)
+  assert.match(spaced, /pinyin : "riben"\*/)
+})
+
+test('compileMatch：混合查询里的拉丁词也走拼音（日本 rb）', () => {
+  const m = compileMatch('日本 rb')!
+  assert.match(m, /seg : "日本"/)
+  assert.match(m, /pinyin : "rb"\*/)
+  assert.match(m, /\) AND \(/, '汉字与拉丁词仍是 AND')
 })
 
 test('compileMatch：空串/纯标点 ⇒ null（调用方给空结果，不查库）', () => {
@@ -127,11 +155,22 @@ test('高亮与内容投影同一口径：引用原子不进片段（不凭空�
 
 /* ------------------------------------------------------------ 候选面的词法 */
 
+test('isPinyinInput：只认纯拼音组合串（至少两个字母，全角先归一）', () => {
+  assert.equal(isPinyinInput('riben'), true)
+  assert.equal(isPinyinInput('ｒｉｂｅｎ'), true)
+  assert.equal(isPinyinInput("xi'an"), true)
+  assert.equal(isPinyinInput('r'), false, '单字母太宽，组合期不值得发查询')
+  assert.equal(isPinyinInput('ri ben'), false, '组合串里的空格不是音节分隔号')
+  assert.equal(isPinyinInput('日本'), false)
+  assert.equal(isPinyinInput('にほん'), false)
+})
+
 test('termsMatch：按空白切词、全部出现（AND）、大小写不敏感、词序无关', () => {
   assert.equal(termsMatch('项目计划表', '项目 计划'), true)
   assert.equal(termsMatch('项目计划表', '计划 项目'), true, '词序无关')
   assert.equal(termsMatch('项目计划表', '项目 预算'), false)
   assert.equal(termsMatch('Project Plan', 'plan project'), true)
+  assert.equal(termsMatch('Project Plan', 'ｐｌａｎ'), true, '全角查询先归一成半角')
   assert.equal(termsMatch('Project Plan', '  '), true, '空查询恒真')
 })
 

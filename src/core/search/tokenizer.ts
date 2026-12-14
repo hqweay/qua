@@ -22,15 +22,45 @@
  * 它是派生数据的版本，不是库版本：重建读的是当前森林，所以不需要动 `WORKSPACE_VERSION`
  * 或表结构，下次启动发现版本不一致会自己重铺。
  */
-export const FTS_TOKENIZER_VERSION = 'jieba-wasm@2.4.0+pinyin-pro@3.29.5:v3'
+export const FTS_TOKENIZER_VERSION = 'jieba-wasm@2.4.0+pinyin-pro@3.29.5:v4'
+
+/**
+ * 整段发音只索引前 N 个音节。
+ *
+ * 它服务名字／标题／短句，不服务长段落：前缀查询只从整段开头有收益，再长只是白白
+ * 把索引撑大。超出的部分仍由音节与词级 token 覆盖。
+ */
+export const PINYIN_WHOLE_MAX = 64
 
 export interface TokenizedText {
   /** 词级：空格分隔 */
   seg: string
   /** 单字／子串：CJK 逐字，拉丁／数字整段 */
   chars: string
-  /** 拼音：空格分隔的音节 */
+  /**
+   * 发音：按「音节 → 词级全拼 → 词级首字母 → 整段全拼 → 整段首字母」分组。
+   *
+   * 为什么一组 token 而不是只存音节：拼音没有规范空格。用户可能打 `ri ben`、
+   * `riben`、`r b`、`ribenlvxing`；它们都必须在同一列里找到前缀锚点。
+   * 语义仍是一条：**从这里开始的发音串**。
+   */
   pinyin: string
+}
+
+/** 音节切法固定在这里：换选项（v、去调、非中文）就是换索引口径，版本号必须一起动 */
+const PINYIN_OPTS: Record<string, unknown> = {
+  toneType: 'none',
+  type: 'array',
+  nonZh: 'removed',
+  // `ü` 统一成 `v`：键盘上的 lv/nv 才是用户实际会打的形状
+  v: true,
+}
+
+/** 一段文本的音节；按**词**调用而不是整段切片，生僻字缺音节时不会把后面的词错位 */
+function syllablesOf(text: string, pinyin: PinyinFn): string[] {
+  return pinyin(text, PINYIN_OPTS)
+    .map((x) => x.trim().toLowerCase())
+    .filter((x) => x !== '')
 }
 
 /** jieba 的 `cut(text, hmm)`；只依赖这一个函数，适配器可以在主线程或 worker 里 */
@@ -52,18 +82,47 @@ const LATIN_RUN = /[A-Za-z0-9_]+/g
 export function tokenizeText(text: string, cut: CutFn, pinyin: PinyinFn): TokenizedText {
   if (text.trim() === '') return { seg: '', chars: '', pinyin: '' }
 
-  const seg = cut(text, true)
+  const words = cut(text, true)
     .map((x) => x.trim())
     .filter((x) => x !== '')
-    .join(' ')
-
+  const seg = words.join(' ')
   const chars = charsOf(text)
-  const py = pinyin(text, { toneType: 'none', type: 'array', nonZh: 'removed' })
-    .map((x) => x.trim().toLowerCase())
-    .filter((x) => x !== '')
-    .join(' ')
 
-  return { seg, chars, pinyin: py }
+  /**
+   * 先按词收音节，再追加词级拼接与首字母。
+   *
+   * 词级 token 让「词从哪里开始」可查（`riben`、`lvxing`）；整段 token 让「整段从哪里开始」
+   * 可查（`ribenlvxing`、`woxihuanni`）——只做词级会漏掉跨词的长串。
+   * 顺序是契约：音节与每种 token 各自连续，才能用 FTS 的 phrase 查「相邻几个词」。
+   */
+  const syllables: string[] = []
+  const wordJoined: string[] = []
+  const wordInitials: string[] = []
+  for (const word of words) {
+    const own = syllablesOf(word, pinyin)
+    syllables.push(...own)
+    if (own.length >= 2) {
+      wordJoined.push(own.join(''))
+      wordInitials.push(own.map((s) => s[0]!).join(''))
+    }
+  }
+
+  const tokens = [...syllables, ...wordJoined, ...wordInitials]
+  /**
+   * 整段 token 只加一次，且不重复词级里已经存在的那一串（单词文本会完全重合）。
+   * 只索引前 `PINYIN_WHOLE_MAX` 个音节：长段落的前缀查询从开头之外没有收益。
+   */
+  if (words.length > 1) {
+    const whole = syllables.slice(0, PINYIN_WHOLE_MAX)
+    if (whole.length >= 2) {
+      const joined = whole.join('')
+      const initials = whole.map((s) => s[0]!).join('')
+      if (!wordJoined.includes(joined)) tokens.push(joined)
+      if (!wordInitials.includes(initials)) tokens.push(initials)
+    }
+  }
+
+  return { seg, chars, pinyin: tokens.join(' ') }
 }
 
 /**
@@ -106,6 +165,17 @@ export function hasHan(text: string): boolean {
 /** 取文本里的汉字串（拼音列只对汉字有意义；拉丁串由 seg／chars 两列负责） */
 export function hanRuns(text: string): string[] {
   return text.match(/\p{Script=Han}+/gu) ?? []
+}
+
+/**
+ * 纯拼音输入：只认 ASCII 字母与音节分隔号，至少两个字母。
+ *
+ * 组合串、输入框、候选面共用这一条：汉字/假名/韩文不是拼音，不该拿来预览检索；
+ * 一个字母太宽（任何中文词的音节前缀都可能命中），不值得在组合期发一枪。
+ */
+export function isPinyinInput(value: string): boolean {
+  const v = value.normalize('NFKC').trim()
+  return /^[A-Za-z']+$/.test(v) && (v.match(/[A-Za-z]/g)?.length ?? 0) >= 2
 }
 
 /** 断言用：这个文本里的拉丁串（与 `chars` 的整段保留同一口径） */

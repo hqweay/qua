@@ -46,8 +46,12 @@ function latinSegAlternative(run: string): string {
  * 一个空白分隔的词 → 一组 FTS 子句（OR 关系）。
  *
  * 返回 `''` 表示这个词没有可检索内容（全是标点）。
+ *
+ * `pinyinAlt` 只给**混合查询里的拉丁词**开：`日本 rb` 的 `rb` 也要能按发音命中。
+ * 纯拉丁查询不在每个词上各开一支——那会把「ri ben」退化成「任意 ri 与 ben」，
+ * 相邻语义交给 `compileMatch` 的整串分支。
  */
-function compileTerm(term: string): string {
+function compileTerm(term: string, pinyinAlt: boolean): string {
   const clauses: string[] = []
 
   // 汉字：整段／二字词级 OR 逐字 phrase
@@ -58,9 +62,14 @@ function compileTerm(term: string): string {
   }
 
   // 拉丁：原样前缀。英文词在 seg／chars 两列都有；拼音查询在下面单独加一支
-  for (const run of latinRuns(term)) {
+  const runs = latinRuns(term)
+  for (const run of runs) {
     clauses.push(latinSegAlternative(run))
     clauses.push(`chars : ${q(run)}*`)
+  }
+  if (pinyinAlt && runs.length > 0) {
+    clauses.push(`pinyin : ${q(runs.join(''))}*`)
+    if (runs.length > 1) clauses.push(`pinyin : ${q(runs.join(' '))}*`)
   }
 
   return clauses.length === 0 ? '' : `(${clauses.join(' OR ')})`
@@ -70,32 +79,42 @@ function compileTerm(term: string): string {
  * 用户输入 → `MATCH` 表达式；没有可检索词项 ⇒ `null`（调用方直接给空结果）。
  *
  * 多个空白分隔的词之间是 **AND**（「先搜到这些词都在的块」），每个词内部是 OR。
+ *
+ * 先做 NFKC：全角 `ｒｉｂｅｎ` 与半角 `riben` 是同一个输入；不做的话前者连表达式都编译
+ * 不出来（拉丁正则只认 ASCII）。归一化只作用于**查询**，不改正文。
  */
 export function compileMatch(input: string): string | null {
-  const raw = input.trim()
+  const raw = input.normalize('NFKC').trim()
   if (raw === '') return null
   const terms = raw.split(/\s+/).filter(Boolean)
+  const mixed = hasHan(raw)
   const clauses: string[] = []
   for (const term of terms) {
-    const c = compileTerm(term)
+    const c = compileTerm(term, mixed && !hasHan(term))
     if (c !== '') clauses.push(c)
   }
   if (clauses.length === 0) return null
   const literal = clauses.length === 1 ? clauses[0]! : clauses.map((c) => `(${c})`).join(' AND ')
 
   /**
-   * 纯拉丁输入**额外**走一支拼音：`"bi ji"*` 是「音节 bi 后面跟一个以 ji 开头的音节」。
-   * 星号必须在引号**外**，写进引号里会被当成字面星号。
+   * 纯拉丁输入：空格在拼音里不是规范分隔符，必须同时接受两种写法：
+   *   · `ri ben` ⇒ 音节短语 `"ri ben"*`（相邻音节）；
+   *   · `riben` / `riben lvxing` / `r b` ⇒ 去空格前缀 `"riben…"*`
+   *     （命中词级／整段的拼接与首字母 token）。
    *
-   * ⚠️ 拼音与字面是 **OR**，不是 AND：用户输入 `ren kou` 时，正文里既没有
-   * 「ren」这个词、也没有「kou」；若与字面条件 AND 起来，拼音这一支永远不会被看到。
-   * 反过来，英文查询仍由字面那一支命中（拼音列里没有英文字母）。
+   * 两条与字面是 **OR**：用户输入 `ren kou` 时正文里没有这两个拉丁词；
+   * 反过来英文查询仍由字面那一支命中（拼音列里没有英文字母）。
+   * 单个 chunk 时两条是同一个字符串，只留一条。
    */
-  if (!hasHan(raw)) {
-    const syllables = terms
+  if (!mixed) {
+    const chunks = terms
       .flatMap((term) => term.toLowerCase().match(/[a-z]+/g) ?? [])
       .filter((x) => x !== '')
-    if (syllables.length > 0) return `(${literal}) OR (pinyin : ${q(syllables.join(' '))}*)`
+    if (chunks.length > 0) {
+      const branches = [`(${literal})`, `(pinyin : ${q(chunks.join(' '))}*)`]
+      if (chunks.length > 1) branches.push(`(pinyin : ${q(chunks.join(''))}*)`)
+      return branches.join(' OR ')
+    }
   }
 
   return literal
@@ -109,11 +128,13 @@ export function compileMatch(input: string): string | null {
  */
 export function scanTerms(input: string): string[] {
   return input
+    .normalize('NFKC')
     .trim()
     .toLowerCase()
     .split(/\s+/)
     .filter(Boolean)
 }
+
 
 /**
  * 一段文本是否命中查询词：按空白切词、**全部出现**（AND）、大小写不敏感。

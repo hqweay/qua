@@ -287,9 +287,13 @@
   border-radius: var(--ui-radius-sm);
   color: var(--ui-text-tertiary);
 }
-.search-face-promote:hover {
+.search-face-promote:hover:not(:disabled) {
   background: var(--ui-accent-soft);
   color: var(--ui-text);
+}
+.search-face-promote:disabled {
+  opacity: var(--ui-quiet);
+  cursor: default;
 }
 /* 「展开为面板」：紧凑形态把当前词带进常驻 tab（与晋升同一档「小动作」） */
 .search-face-expand {
@@ -723,6 +727,12 @@
   padding-top: var(--ui-gap-1);
 }
 .search-row-via {
+  color: var(--ui-text-tertiary);
+  font-size: var(--ui-fs-xs);
+  white-space: nowrap;
+}
+/* 「拼音」说明的是命中方式，不是来路；与「经由」同档，但先于它读 */
+.search-row-pinyin {
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);
   white-space: nowrap;

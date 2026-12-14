@@ -8,6 +8,7 @@ import { blockLabel, summaryText, type Block } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { matchedNameOf, matchSourcesOf } from '../../core/search/match-source.ts'
 import { highlightSnippet, termsMatch } from '../../core/search/query.ts'
+import { hasHan } from '../../core/search/tokenizer.ts'
 import type { FtsSource } from '../../core/search/sources.ts'
 import type { SearchHit } from './service.ts'
 
@@ -28,6 +29,14 @@ export interface HitView {
    * 不这样做的话，同一个词在 web 与桌面端会得到两种「经由」——一份是答案，一份是空白。
    */
   source?: FtsSource
+  /**
+   * 这一行是**按发音**命中的（拼音全拼或首字母），字面文本里没有查询词。
+   *
+   * 判据只在 FTS 命中上成立：有索引来路、查询是纯拉丁、而字面来源里找不到它。
+   * 行里要据此标一个「拼音」——否则用户看到一条没有高亮的命中，会怀疑搜错了；
+   * 「晋升为查询块」也要据此拒绝：`{text}` 是字面谓词，转过去会静默漏结果。
+   */
+  byPinyin?: boolean
 }
 
 export function describeHit(
@@ -80,5 +89,16 @@ export function describeHit(
     .map((x) => blockLabel(x, kbGet))
     .filter((x) => x !== '')
   const hint = trail.length > 0 ? trail.join(' › ') : blockLabel(b, kbGet)
-  return { blockId: b.id, parts, hint, ...(source ? { source } : {}) }
+  /**
+   * 拼音命中：有索引来路、查询是纯拉丁、而字面行与来源文本都没有它。
+   * 扫描降级没有 `source`，不判——扫描本来就不认拼音，不能给它贴错标签。
+   */
+  const byPinyin =
+    hit.source !== undefined &&
+    term.trim() !== '' &&
+    !hasHan(term) &&
+    /[a-z]/i.test(term) &&
+    !hasLineHit &&
+    matches.length === 0
+  return { blockId: b.id, parts, hint, ...(source ? { source } : {}), ...(byPinyin ? { byPinyin: true } : {}) }
 }

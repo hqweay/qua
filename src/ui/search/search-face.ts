@@ -35,6 +35,7 @@ import { t, type MsgId } from '../../core/infra/msg.ts'
 import { DebouncedInput } from '../../core/infra/debounced-input.ts'
 import { isDeleted, isOwnEdit, openActionOf, type BlockStore, type OpenAction } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
+import { isPinyinInput } from '../../core/search/tokenizer.ts'
 import type { FtsSource } from '../../core/search/sources.ts'
 import type { SavedSearch } from '../../core/storage/prefs.ts'
 import type { BlockEditor, Run } from '../../view/editor/editor.ts'
@@ -71,6 +72,11 @@ export interface SearchFaceDeps {
   onChange: (kind: string) => void
   /** 引擎现取（索引状态会变）：ready ⇒ FTS，否则扫描降级。降级要在面上明说，不装没事 */
   query: (text: string, limit?: number) => Promise<SearchResult>
+  /**
+   * 这次查询会走索引还是扫描。组合期拼音预览只在索引可用时开：
+   * 扫描不认识拼音，预览会先给一屏「没有匹配」，比不出声更糟。
+   */
+  mode?: () => 'fts' | 'scan'
   /** 行怎么说（与 ⌘K 浮层同一份） */
   describe: (hit: SearchHit, term: string) => HitView | null
   /**
@@ -130,6 +136,8 @@ export class SearchFace {
   private readonly refreshBtn: HTMLButtonElement
   /** 「展开为面板」（只有紧凑形态有；其余形态是 null） */
   private readonly expandBtn: HTMLButtonElement | null
+  /** 「晋升为查询块」（tab 才有）：拼音命中时禁用——`{text}` 不认识拼音，转过去会漏 */
+  private promoteBtn: HTMLButtonElement | null = null
   private readonly bodyEl: HTMLElement
   private readonly listEl: HTMLElement
   /** 列表内容层：换列表时整层交叉淡化，旧层留一帧影子淡出（见 `crossFade`） */
@@ -188,6 +196,13 @@ export class SearchFace {
    * 空词与 Enter 不受它影响（见 `DebouncedInput`）。
    */
   private readonly debounce: DebouncedInput
+  /**
+   * 输入法组合期的**预览防抖**：只对纯 ASCII 组合串（拼音）发查询。
+   *
+   * 它故意与 `debounce` 分开：组合期不能写 `input.value`（会拆掉输入法的预编辑区），
+   * 所以预览走另一条只读路径——查归查，输入框与候选窗一个字节都不动。
+   */
+  private readonly previewDebounce: DebouncedInput
 
   constructor(deps: SearchFaceDeps) {
     this.deps = deps
@@ -196,6 +211,7 @@ export class SearchFace {
     // 同屏可有多台同类宿主（两个 tab 面/两面 + 第三个宿主）：基名只给第一个，其余派生
     const highlightKey = claimHighlightKey(chrome.highlightKey)
     this.debounce = new DebouncedInput((value) => this.setTerm(value), SEARCH_INPUT_DEBOUNCE_MS)
+    this.previewDebounce = new DebouncedInput((value) => this.previewTerm(value), SEARCH_INPUT_DEBOUNCE_MS)
     this.root = document.createElement('div')
     this.root.className = 'search-face'
 
@@ -206,8 +222,20 @@ export class SearchFace {
     this.input.className = 'search-face-input'
     this.input.placeholder = t('ui.search.placeholderBlock')
     this.input.spellcheck = false
-    this.input.addEventListener('input', () => {
-      this.debounce.input(this.input.value)
+    this.input.addEventListener('input', (e) => {
+      // 输入一变，任何在途结果都过期（组合期预览与上一次查询都不许晚一拍盖上来）
+      this.seq += 1
+      /**
+       * 组合期的 `input` 也是纯拼音时的一条来源：有的 IME 只发 input、不发 compositionupdate。
+       * 预览只读文本，不写 `input.value`；真正提交仍等 compositionend。
+       */
+      if ((e as InputEvent).isComposing === true) {
+        if (this.deps.mode?.() !== 'scan' && isPinyinInput(this.input.value)) this.previewDebounce.input(this.input.value)
+      } else {
+        // 正常输入接手指令：任何还没发的组合期预览都作废（否则它会晚一拍盖掉这次结果）
+        this.previewDebounce.cancel()
+        this.debounce.input(this.input.value)
+      }
       // 书签的点亮/可用不必等防抖：当前词一变就对
       this.syncSavedState()
       // 保存条同一条收放判据（有词让位给结果）也不等防抖：结果出来前它就该让开。
@@ -217,9 +245,26 @@ export class SearchFace {
       this.savedStrip.hidden = stripGone
       this.savedStrip.dataset.collapsed = stripGone || this.input.value !== '' ? '1' : ''
     })
-    // 输入法组合期不查：每敲一个拼音字母都发一次查询，而那时词还是中间态
-    this.input.addEventListener('compositionstart', () => this.debounce.compositionStart())
-    this.input.addEventListener('compositionend', () => this.debounce.compositionEnd(this.input.value))
+    this.input.addEventListener('compositionstart', () => {
+      // 组合开始：预览先停；提交防抖进入「组合期不推进」
+      this.previewDebounce.cancel()
+      // 已发出的旧查询（上一次输入的预览/提交）不许再画到这次组合上
+      this.seq += 1
+      this.debounce.compositionStart()
+    })
+    // 组合串就是拼音时**边打边搜**：只读组合文本，不碰输入框与候选窗
+    this.input.addEventListener('compositionupdate', (e) => {
+      const data = e.data ?? ''
+      if (this.deps.mode?.() !== 'scan' && isPinyinInput(data)) {
+        this.seq += 1
+        this.previewDebounce.input(data)
+      }
+    })
+    this.input.addEventListener('compositionend', () => {
+      // 中文落定：丢掉拼音预览，按提交后的真实值查一次
+      this.previewDebounce.cancel()
+      this.debounce.compositionEnd(this.input.value)
+    })
     /**
      * 搜索书签：**只做保存**，不弹第二层菜单。已保存的词用 chip 带切换，删除也在那里；
      * 搜索框里这一颗按钮只有一个动作，点下去就是“收进保存”。
@@ -231,6 +276,9 @@ export class SearchFace {
     this.savedBtn.addEventListener('click', () => this.saveCurrent())
 
     this.input.addEventListener('keydown', (e) => {
+      // 组合期按键归输入法：↑↓ 选候选、↵ 上屏、Esc 取消，一个都不许被搜索面抢走。
+      // `keyCode 229` 是部分 IME 表达「这次按键正在处理组合」的旧通道，标准字段之外也认它。
+      if (e.isComposing || e.keyCode === 229) return
       // Enter 立即查：别让「打完就按回车」看到的是旧列表
       if (e.key === 'Enter') this.debounce.flush()
       // `⌘/Ctrl + ↵` ＝ 在主编辑器打开；`⇧ + ↵` ＝ 右槽窗口打开（两个尺寸同一口径；
@@ -282,6 +330,7 @@ export class SearchFace {
         if (q !== '') this.deps.promote(q)
       })
     }
+    this.promoteBtn = promote
 
     /**
      * 「展开为面板」是**紧凑形态专属**：浮层是一次性快入口，要常驻就把词带进 tab。
@@ -491,6 +540,7 @@ export class SearchFace {
     if (this.disposed) return
     // 挂着的防抖会在卸载之后补发一枪（用户已经看不见这一屏了）
     this.debounce.cancel()
+    this.previewDebounce.cancel()
     this.pane.unmount()
     this.offStore?.()
     this.offStore = null
@@ -502,6 +552,7 @@ export class SearchFace {
     if (this.disposed) return
     // 已经按这个词查了（或别的口径已接手）⇒ 丢掉还挂着的防抖定时器，避免补发一枪
     this.debounce.cancel()
+    this.previewDebounce.cancel()
     if (this.input.value !== term) this.input.value = term
     this.syncSavedState()
     this.setQueryError(null)
@@ -516,6 +567,29 @@ export class SearchFace {
       .then((r) => {
         if (this.disposed || mine !== this.seq) return
         this.renderResults(r, q)
+      })
+      .catch(() => {
+        if (this.disposed || mine !== this.seq) return
+        this.failQuery(q)
+      })
+  }
+
+  /**
+   * 输入法组合期的**预览查询**：只查，不写输入框、不点亮书签、不给「创建页」。
+   *
+   * 组合串不是用户提交的词，所以它不能触发保存/创建这类有副作用的入口；它只回答
+   * 「按这串拼音现在有没有东西」，让用户在候选窗还开着的时候就看见结果。
+   */
+  private previewTerm(term: string): void {
+    if (this.disposed) return
+    const q = term.trim()
+    if (q === '') return
+    const mine = ++this.seq
+    void this.deps
+      .query(q, 50)
+      .then((r) => {
+        if (this.disposed || mine !== this.seq) return
+        this.renderResults(r, q, true)
       })
       .catch(() => {
         if (this.disposed || mine !== this.seq) return
@@ -589,6 +663,7 @@ export class SearchFace {
     if (this.disposed) return
     this.disposed = true
     this.debounce.dispose()
+    this.previewDebounce.dispose()
     this.offStore?.()
     this.offStore = null
     // 右列自己收尾：摘高亮 → 先 flush 最后一笔 → 交回活动编辑器 → 拆（见 `PreviewPane.dispose`）
@@ -699,6 +774,7 @@ export class SearchFace {
     this.clearStale()
     this.listLayer.replaceChildren()
     this.syncExpand()
+    this.syncPromote()
     this.pane.sync(q)
   }
 
@@ -720,6 +796,21 @@ export class SearchFace {
       keep,
     )
     this.syncExpand()
+    this.syncPromote()
+  }
+
+  /**
+   * 拼音命中的结果不能晋升为查询块：`{text}` 是作者文本子串，不认识拼音；
+   * 转过去会得到一份**静默为空**的查询。按钮禁用比事后解释便宜。
+   */
+  private syncPromote(): void {
+    const btn = this.promoteBtn
+    if (!btn) return
+    const pinyin = this.rows.some((v) => v.byPinyin === true)
+    btn.disabled = pinyin
+    const tip = pinyin ? t('ui.search.promotePinyin') : t('ui.search.promote')
+    btn.dataset.tip = tip
+    btn.setAttribute('aria-label', tip)
   }
 
   /**
@@ -918,10 +1009,22 @@ export class SearchFace {
     }
   }
 
-  /** 复用的行要跟着新结果改「经由」徽标（同一块换词后可能从正文命中变成名字命中） */
+  /** 复用的行要跟着新结果改「经由」与「拼音」徽标（同一块换词后可能从正文命中变成名字/发音命中） */
   private syncVia(row: HTMLElement, view: HitView): void {
     const tail = row.querySelector<HTMLElement>('.search-row-tail')
     if (!tail) return
+    // 拼音徽标：只说明「为什么命中」，与来路并列；换词后要能摘掉/补上
+    const py = tail.querySelector<HTMLElement>('.search-row-pinyin')
+    if (view.byPinyin !== true) {
+      py?.remove()
+    } else if (!py) {
+      const fresh = document.createElement('span')
+      fresh.className = 'search-row-pinyin'
+      fresh.textContent = t('ui.search.pinyin')
+      fresh.dataset.tip = t('ui.search.pinyinTip')
+      const before = tail.querySelector('.search-row-via') ?? tail.firstChild
+      tail.insertBefore(fresh, before)
+    }
     const want = view.source && view.source !== 'content'
       ? t('ui.search.via', { via: t(VIA_KEY[view.source]) })
       : null
@@ -934,7 +1037,8 @@ export class SearchFace {
       const fresh = document.createElement('span')
       fresh.className = 'search-row-via'
       fresh.textContent = want
-      tail.insertBefore(fresh, tail.firstChild)
+      const goto = tail.querySelector('.search-row-goto')
+      tail.insertBefore(fresh, goto)
     }
   }
   /** 空态：最近更新（模型直取；不是一次查询，没有「结果数」可说，也不存在降级） */
@@ -958,7 +1062,7 @@ export class SearchFace {
     this.paint(views, 'recents')
   }
 
-  private renderResults(r: SearchResult, q: string): void {
+  private renderResults(r: SearchResult, q: string, preview = false): void {
     this.setQueryError(null)
     // 降级要明说：只有索引 ready 才信 FTS；扫描只搜正文（行上也不会有「经由」可标）
     this.modeEl.hidden = r.mode !== 'scan'
@@ -968,13 +1072,13 @@ export class SearchFace {
     this.clearStale()
     const views = r.hits.map((hit) => this.deps.describe(hit, q)).filter((v): v is HitView => v !== null)
     if (views.length === 0) {
-      this.renderNoResults(q)
+      this.renderNoResults(q, !preview)
       return
     }
     this.paint(views, q)
   }
 
-  private renderNoResults(q: string): void {
+  private renderNoResults(q: string, allowCreate = true): void {
     this.setQueryError(null)
     this.queriedTerm = q
     this.frozen = new Set()
@@ -984,8 +1088,10 @@ export class SearchFace {
     this.listLayer.replaceChildren()
     this.listLayer.appendChild(this.emptyNote(t('ui.search.empty')))
     this.syncExpand()
+    this.syncPromote()
     // 创建入口沿引用浮层的先例：同名地址已经存在 ⇒ 不给（建第二个同名块是假话）
-    const exists = this.deps.kb.resolveAlias(q)
+    // 组合期的中间串不是提交的词，不能拿它建页。
+    const exists = !allowCreate || this.deps.kb.resolveAlias(q)
     if (!exists) {
       const create = document.createElement('button')
       create.type = 'button'
@@ -1016,6 +1122,14 @@ export class SearchFace {
 
     const tail = document.createElement('span')
     tail.className = 'search-row-tail'
+    // 拼音命中没有字面高亮：用一枚「拼音」说清它为什么在这里
+    if (view.byPinyin) {
+      const py = document.createElement('span')
+      py.className = 'search-row-pinyin'
+      py.textContent = t('ui.search.pinyin')
+      py.dataset.tip = t('ui.search.pinyinTip')
+      tail.appendChild(py)
+    }
     // 经由只标**非正文**的命中：正文是默认来路，逐行写「经由正文」是噪音
     if (view.source && view.source !== 'content') {
       const via = document.createElement('span')

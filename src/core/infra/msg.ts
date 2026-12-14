@@ -2702,7 +2702,10 @@ export const MSG = {
   'ui.search.via.asset': '文件名',
   /** 用户可见名「图内文字」：OCR 是行话，和「文件名」同档 */
   'ui.search.via.ocr': '图内文字',
+  'ui.search.pinyin': '拼音',
+  'ui.search.pinyinTip': '按拼音或首字母命中',
   'ui.search.promote': '晋升为查询块',
+  'ui.search.promotePinyin': '拼音命中不能转成查询条件（会漏结果）',
   'ui.search.copyRef': '复制引用',
   'ui.search.open': '打开',
   'ui.search.createPage': '新建页「{name}」',

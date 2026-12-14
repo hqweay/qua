@@ -1615,6 +1615,7 @@ const searchFaceDeps = (): SearchFaceDeps => {
     // 引擎现取：索引状态会变（ready 才信 FTS，否则扫描降级——面自己把降级说明白）。
     // 工作集模式下「扫描」由服务挡成显式空（不扫工作集给假结果）
     query: (text, limit) => (search ?? { query: async () => ({ hits: [], mode: 'scan' as const }) }).query(text, limit),
+    mode: () => (search ?? { mode: () => 'scan' as const }).mode(),
     // 行怎么说与 ⌘K 浮层同一份；OCR 文本取命中批次已预取的同一份缓存
     describe: (hit, term) => describeHit(kb, hit, term, (hash) => ocrTextCache.get(hash)),
     openBlock: (id, place) => app.openBlock(id, place ?? 'center'),

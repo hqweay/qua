@@ -117,7 +117,7 @@ const buildMs = performance.now() - t0
 db.exec('pragma wal_checkpoint(truncate)')
 const indexBytes = fileSize(file) - baseBytes
 
-const queries = ['市镇', '市镇 人口', '笔记', '笔记 应用', 'bi ji', '的']
+const queries = ['市镇', '市镇 人口', '笔记', '笔记 应用', 'bi ji', 'biji', 'bj', '的']
 console.log(`blocks=${N} build_ms=${Math.round(buildMs)} index_mb=${(indexBytes / 1024 / 1024).toFixed(1)}`)
 console.log('query                                hits     p50      p95')
 for (const q of queries) {
