@@ -43,7 +43,7 @@ test('命中解释走同一份投影：来路是「ocr」、片段是图内文�
   const b = imageBlock()
   const get = (id: string) => (id === b.id ? b : undefined)
   const hits = matchSourcesOf(get, b.id, '合同号', textOf)
-  assert.deepEqual(hits, [{ source: 'ocr', text: '合同号 123' }])
+  assert.deepEqual(hits, [{ source: 'ocr', text: '合同号 123', terms: ['合同号'] }])
   // 没有 OCR 文本时，正文不含词 ⇒ 没有来路
   assert.deepEqual(matchSourcesOf(get, b.id, '合同号'), [])
 })
