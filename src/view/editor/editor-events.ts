@@ -465,7 +465,7 @@ export interface EditorBridge {
    * 返回 true = 这次按下被块选区收尾接管（Shift+点击时块选区活着），事件层须
    * preventDefault 并压掉紧随的 click 导航；false = 照常走原生/pending。
    */
-  beginMouseSelect: (blockId: string, clientX: number, clientY: number, shiftKey: boolean, fromAtom?: boolean) => boolean
+  beginMouseSelect: (blockId: string, clientX: number, clientY: number, shiftKey: boolean, blockIntent?: boolean) => boolean
   updateMouseSelect: (clientX: number, clientY: number) => boolean
   endMouseSelect: () => void
   /** 是否可以跳过 mouseup 的文本选区同步（块选区激活时） */
@@ -1732,7 +1732,7 @@ export function bindEditorEvents(br: EditorBridge): () => void {
     /**
      * **从行容器 / 左侧 gutter 空白起拖 = 块选区**（与点击落光标同一片区域）。
      * 只接「直接点在行上」或裸 `.left` 空白；fold／grip／bullet 目标是它们自己的
-     * 子元素，不会进来。`fromAtom` 这一位在这里的含义是「起选位没有可写文本」——
+     * 子元素，不会进来。`blockIntent` 这一位在这里的含义是「起选位没有可写文本」——
      * 同一行内拖出距离也能起块选区，而不是等一个永远不会出现的原生选区。
      */
     const bareRow = target.closest<HTMLElement>('.blk[data-block-id]')

@@ -6367,7 +6367,7 @@ await check('T33 同块选区 + Enter ⇒ 先删选区、再在起点拆（一�
   return `正向/反向选 cdef + Enter ⇒ ab / ghij；一次撤销复原`
 })
 
-await check('T35 跨块拖拽选块 / Shift+拖拽选文本 / 多块菜单删除 + 一次撤销', async () => {
+await check('T35 正文拖过边界选跨块文字 / 左侧拖拽选块 / 多块菜单删除 + 一次撤销', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
   /**
@@ -6408,6 +6408,13 @@ await check('T35 跨块拖拽选块 / Shift+拖拽选文本 / 多块菜单删除
       const r = el.getBoundingClientRect()
       return { x: r.left + 2, y: r.top + r.height / 2 }
     }, id)
+  const gutterRect = async (id) =>
+    page.evaluate((id) => {
+      const el = document.querySelector(`.blk[data-block-id="${id}"]`)
+      if (!el) throw new Error(`gutterRect: block not rendered: ${id}`)
+      const r = el.getBoundingClientRect()
+      return { x: r.left + 4, y: r.top + r.height / 2 }
+    }, id)
   const [ra, rb, rc] = await Promise.all([rect(ids.a), rect(ids.b), rect(ids.c)])
   const state = () =>
     page.evaluate(() => ({
@@ -6432,10 +6439,21 @@ await check('T35 跨块拖拽选块 / Shift+拖拽选文本 / 多块菜单删除
   assert(inBlock.textSel.length > 0, `单块内拖应选到文本：${JSON.stringify(inBlock)}`)
   await page.keyboard.press('Escape')
 
-  // ② 拖过块边界 = 块选区（A..C，3 块；原生文本选区清空）
+  // ② 正文里拖过块边界 = 跨块文字选区（中途不再翻成块选区）
   await drag(ra, rc)
+  const crossed = await state()
+  assert(crossed.count === 0, `正文拖过块边界不应选块：${JSON.stringify(crossed)}`)
+  assert(
+    crossed.textSel.includes('AAAA') && crossed.textSel.includes('BBBB'),
+    `正文拖过块边界应选到跨块文字：${JSON.stringify(crossed)}`,
+  )
+  await page.keyboard.press('Escape')
+
+  // ②b 左侧空白起拖 = 块选区（多块菜单的入口不随默认翻转消失）
+  const [ga, gc] = await Promise.all([gutterRect(ids.a), gutterRect(ids.c)])
+  await drag(ga, gc)
   const blocks = await state()
-  assert(blocks.count === 3 && blocks.painted === 3, `A→C 应选 3 块：${JSON.stringify(blocks)}`)
+  assert(blocks.count === 3 && blocks.painted === 3, `左侧 A→C 应选 3 块：${JSON.stringify(blocks)}`)
   assert(blocks.textSel === '', `块选区时不应残留文本选区：${JSON.stringify(blocks.textSel)}`)
 
   // ③ 前置：单块菜单的每一行都有图标（顶层的四行子菜单入口 + 自动化 + 视图等）
@@ -6556,7 +6574,7 @@ await check('T35 跨块拖拽选块 / Shift+拖拽选文本 / 多块菜单删除
   const back = await state()
   assert(back.texts.includes('AAAA') && back.texts.includes('BBBB') && back.texts.includes('CCCC'), `一次撤销应复原三块：${JSON.stringify(back.texts)}`)
 
-  // ⑤ Shift+拖拽 = 跨块**文本**（我们的增量；块选区不激活）
+  // ⑤ Shift+拖拽仍是跨块**文本**（翻转后与默认同义；钉住这条旧入口不回退）
   // 删除/撤销之后 DOM 已重排 ⇒ 先 focus 再量；focus 可能带着滚动，等两帧让落点稳定
   await page.evaluate((id) => window.__qua.focusBlock(id, 0), ids.a)
   await page.waitForFunction(
@@ -21660,16 +21678,18 @@ await check('T406 拖选越过末行下方：选区夹在末行，不缩回起�
   assert(target, '第一页里应有可编辑的内容块')
 
   const geom = await page.evaluate(() => {
-    const rows = [...document.querySelectorAll('#editor .blk[data-block-id]')]
+    const rows = [...document.querySelectorAll('#editor .blk[data-block-id]')].filter((el) =>
+      el.querySelector('.tx')?.textContent?.trim(),
+    )
     const scroll = document.querySelector('#scroll')?.getBoundingClientRect()
     if (!scroll || rows.length < 2) return null
-    const tx0 = rows[0].querySelector(':scope > .tx')?.getBoundingClientRect()
+    const rFirst = rows[0].getBoundingClientRect()
     const txLast = rows[rows.length - 1].querySelector(':scope > .tx')?.getBoundingClientRect()
     const rLast = rows[rows.length - 1].getBoundingClientRect()
-    if (!tx0 || !txLast) return null
+    if (!txLast) return null
     return {
-      x: (tx0.left + tx0.right) / 2,
-      y0: (tx0.top + tx0.bottom) / 2,
+      x: scroll.left + 8,
+      y0: (rFirst.top + rFirst.bottom) / 2,
       yLast: (txLast.top + txLast.bottom) / 2,
       below: rLast.bottom + 80,
       rows: rows.length,
@@ -36094,13 +36114,13 @@ await check('T294 跨块备注：块选区拖过两块 → 一条备注带走全
   const fx = await noteFx(page, ['甲块有一句话', '乙块有一句话', '丙块有一句话'])
   await page.waitForTimeout(150)
 
-  const rect = (id) =>
+  const gutterRect = (id) =>
     page.evaluate((bid) => {
-      const el = document.querySelector(`.blk[data-block-id="${bid}"] .tx`)
+      const el = document.querySelector(`.blk[data-block-id="${bid}"]`)
       const r = el.getBoundingClientRect()
-      return { x: r.left + 2, y: r.top + r.height / 2 }
+      return { x: r.left + 4, y: r.top + r.height / 2 }
     }, id)
-  const [ra, rc] = await Promise.all([rect(fx.ids[0]), rect(fx.ids[2])])
+  const [ra, rc] = await Promise.all([gutterRect(fx.ids[0]), gutterRect(fx.ids[2])])
   await page.mouse.move(ra.x, ra.y)
   await page.mouse.down()
   await page.mouse.move(rc.x, rc.y, { steps: 8 })
@@ -45247,11 +45267,17 @@ await check('T390 块选区整组上移/下移 + 正文薄片拖拽 + 点薄片�
       const r = el.getBoundingClientRect()
       return { x: r.left + 2, y: r.top + r.height / 2 }
     }, id)
+  const gutterRect = async (id) =>
+    page.evaluate((id) => {
+      const el = document.querySelector(`.blk[data-block-id="${id}"]`)
+      const r = el.getBoundingClientRect()
+      return { x: r.left + 4, y: r.top + r.height / 2 }
+    }, id)
   const select = async (from, to) => {
     // 上一次搬完选区还在；不清掉就从选区内部起拖（薄片会接住，变成拖而不是重选）
     await page.evaluate(() => window.__qua.invoke('core.selection/clear'))
     await page.waitForTimeout(50)
-    const [rf, rt] = await Promise.all([rect(from), rect(to)])
+    const [rf, rt] = await Promise.all([gutterRect(from), gutterRect(to)])
     await page.mouse.move(rf.x, rf.y)
     await page.mouse.down()
     await page.mouse.move(rt.x, rt.y, { steps: 8 })
@@ -48719,7 +48745,7 @@ await check('T498 播放面抬头：记一笔在前、右槽开笔记列在最�
 /**
  * **T509：⇧↑/⇧↓ 在文本态永远是文本选区**——块边不自动升块。
  *
- * 块选区只能从显式入口进入（Esc／拖过块边界／Shift+点击／⌘A／⌘⇧A／岛界交回）；
+ * 块选区只能从显式入口进入（Esc／左侧空白拖／Shift+点击／⌘A／⌘⇧A／岛界交回）；
  * 进入之后 ⇧↑/⇧↓ 才在块之间沿锚的另一端收扩。这条钉住四个起点：
  * 首块开头/末尾、末块开头/末尾，⇧ 都只走文本，不产生块选区。
  */

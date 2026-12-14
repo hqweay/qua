@@ -4442,7 +4442,7 @@ export class BlockEditor {
       syncFromDom: (id, re) => this.syncFromDom(id, re),
       caretAtAtomEdge: (blockId, tx, x, y) => this.caretAtAtomEdge(blockId, tx, x, y),
       caretInsideAtom: (blockId, tx, x, y) => this.caretInsideAtom(blockId, tx, x, y),
-      beginMouseSelect: (id, x, y, shift, fromAtom) => this.bsel.beginMouseSelect(id, x, y, shift, fromAtom),
+      beginMouseSelect: (id, x, y, shift, blockIntent) => this.bsel.beginMouseSelect(id, x, y, shift, blockIntent),
       updateMouseSelect: (x, y) => this.bsel.updateMouseSelect(x, y),
       endMouseSelect: () => this.bsel.endMouseSelect(),
       hasBlockSelection: () => this.bsel.hasBlockSelection(),

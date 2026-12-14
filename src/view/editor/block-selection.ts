@@ -1,5 +1,5 @@
 /**
- * 块级选区：**跨块选中一段**（⌘A／Shift+↑↓／鼠标拖过块边界）。
+ * 块级选区：**跨块选中一段**（⌘A／Shift+↑↓／鼠标从正文外起拖）。
  *
  * 从 BlockEditor 拆出的协作对象：自有状态只有 `blockSel`／`mouseSel` 两个，
  * 其余一律经 `ed`（doc／模型选区／渲染／事务）——它没有自己的不变量，
@@ -34,7 +34,7 @@ export type AdjacentMove = 'native' | 'moved' | 'stop'
 
 export class BlockSelection {
   blockSel: BlockSel | null = null
-  mouseSel: { startId: string; startX: number; startY: number; fromAtom: boolean; active: boolean } | null = null
+  mouseSel: { startId: string; startX: number; startY: number; active: boolean } | null = null
 
   constructor(private readonly ed: BlockEditor) {}
 
@@ -343,7 +343,7 @@ export class BlockSelection {
     document.getSelection()?.removeAllRanges()
     this.ed.markCaret()
     if (drag) {
-      this.mouseSel = { startId: sel.anchor, startX: drag.x, startY: drag.y, fromAtom: true, active: true }
+      this.mouseSel = { startId: sel.anchor, startX: drag.x, startY: drag.y, active: true }
       this.ed.container.classList.add('blocksel-drag')
     }
     this.paintBlockSel()
@@ -484,34 +484,33 @@ export class BlockSelection {
   }
 
   /**
-   * 鼠标拖选的起点：**在 `.tx` 内按下**时调用。
-   * - Shift 且块选区活着：**收尾**——以锚延伸到点中行并接管这次点击（按住拖续接改端点）；
-   * - Shift 且没有块选区：清块选区，交给原生文本选择（**我们的增量**：纯文本编辑器的选区跨不了块）；
-   * - 否则进入 pending：**只有拖过块边界**才切成块选区（单块内拖仍是文本）。
+   * 鼠标拖选的起点。意图由**起手位置**决定，手势中途不再改判：
+   * - 正文里起手（`blockIntent=false`）：只清旧选区，选择交给浏览器原生——跨块也是文字；
+   * - 正文外／原子里起手（`blockIntent=true`）：原生选区起不进这些面，直接武装块选区拖；
+   * - Shift 且块选区活着：**收尾**——以锚延伸到点中行并接管这次点击（按住拖续接改端点）。
    *
    * Shift 的语义只有一句：把当前选区延伸到点中处。当前是文本（光标也算）就延伸文字，
    * 当前是整块区间就延伸块——不另设模式，`blockSel` 有没有就是全部判据。
    *
    * @returns 是否接管了这次点击（调用方据此 preventDefault 并压掉紧随的 click 导航）
    */
-  beginMouseSelect(id: string, x: number, y: number, shiftKey: boolean, fromAtom = false): boolean {
+  beginMouseSelect(id: string, x: number, y: number, shiftKey: boolean, blockIntent = false): boolean {
     const loc = locate(this.ed.doc, id)
     if (!loc || !rowSelectable(loc.block)) return false
     if (shiftKey && this.blockSel) return this.extendBlockSelectionTo(id, { x, y })
     this.clearBlockSelection()
     // 旧的原生文本选区必须先清掉：否则从选区里按下会触发浏览器的“拖拽选中文本”，
     // 后续 mousemove 变成 DnD、块选区永远起不来（本机探针复现）。
-    if (!shiftKey && !fromAtom) {
+    if (!shiftKey && !blockIntent) {
       document.getSelection()?.removeAllRanges()
       this.ed.sel = null
       this.ed.markCaret()
     }
     /**
-     * `fromAtom`：起选位在不可编辑的原子内部。原生选区**起不进** `contenteditable=false`
-     * 的盒子（实测：在 `.atom-label` 上拖选，`getSelection()` 始终空）⇒ 同一行内
-     * 也要能切成块选区，否则「一行只有一枚引用」就是鼠标的盲区。
+     * 原子内部／左侧空白起手没有可写文本，原生选区起不进 ⇒ 同一行内拖出阈值也直接成块选区，
+     * 否则「一行只有一枚引用」和左侧空带都是鼠标盲区。
      */
-    this.mouseSel = shiftKey ? null : { startId: id, startX: x, startY: y, fromAtom, active: false }
+    this.mouseSel = shiftKey || !blockIntent ? null : { startId: id, startX: x, startY: y, active: false }
     return false
   }
 
@@ -522,29 +521,18 @@ export class BlockSelection {
     const host: RowHost = { rows: () => this.ed.rows(), rowOf: (id) => this.ed.rowOf(id), rowEl: (id) => this.ed.blockEl(id) }
     const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-block-id]')
     const elId = el?.dataset.blockId
-    let hit = elId ? rowHitById(host, elId, 'selectable') : undefined
-    /**
-     * 从「行外/行内空白」起拖时，指针可以一直停在正文列之外（没有 `.blk` 命中）。
-     * 这时仍按**纵向对应行**扩展——用户拖的是这一条空带，不是某一行 DOM。
-     * 普通文本起手在**跨过块边界之前**不启用这条兜底（那里仍只认真实块命中）；
-     * 一旦区块选区已经激活，越界仍要按边缘行算，否则拖出末行就会缩回起点。
-     */
-    if (!hit && (d.fromAtom || d.active)) hit = rowHitByY(host, y, 'selectable')
-    const id = hit?.id
+    // 空带起手时指针可以一直在正文列之外：没有行命中也要按纵向对应行扩展，
+    // 否则拖出末行就缩回起点。
+    const hit = (elId ? rowHitById(host, elId, 'selectable') : undefined) ?? rowHitByY(host, y, 'selectable')
     if (!d.active) {
-      /**
-       * 普通文本起手：只有**拖过块边界**才切块选区（单块内是原生文本选择）。
-       * 原子起手：原生永远起不了选 ⇒ 同一行内移动超过阈值也切成块选区。
-       */
       const moved = Math.abs(x - d.startX) + Math.abs(y - d.startY) > 4
-      if (!id || (id === d.startId && !(d.fromAtom && moved))) return false
+      if (!moved || !hit) return false
       d.active = true
       this.ed.container.classList.add('blocksel-drag')
       this.ed.sel = null
       document.getSelection()?.removeAllRanges()
     }
-    const endId = id ?? d.startId
-    const ids = this.blockRange(d.startId, endId)
+    const ids = this.blockRange(d.startId, hit?.id ?? d.startId)
     if (ids.length) {
       this.blockSel = { ids, anchor: d.startId }
       this.paintBlockSel()
