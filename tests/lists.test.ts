@@ -103,7 +103,7 @@ test('身份判据看数据而不看列表值：有列表但没日期不算日�
   assert.equal(isQueryBlock(badQuery), false)
 })
 
-test('canWriteText：只拦日记／定义／只读类型；页、标签、查询的名字都是这一行，可写', () => {
+test('canWriteText：只拦日记／定义／只读类型；页、标签、查询的名字、分割线的说明都是这一行，可写', () => {
   const day: Block = { id: 'j', text: '', children: [], props: { _date: '2026-10-22' } }
   const def: Block = { id: 'd', text: '截止日', children: [], props: { _kind: 'date' } }
   const query: Block = { id: 'q', text: '待办', children: [], props: { _query: { where: { text: '待办' } } } }
@@ -111,10 +111,11 @@ test('canWriteText：只拦日记／定义／只读类型；页、标签、查�
   addList(tag, 'tag')
   const page = b()
   addList(page, 'page')
-  const divider: Block = { id: 'v', text: '', children: [], props: { _type: 'core/divider' } }
+  // 分割线的说明就是这一行的内容（它不是第二个槽）；可写 ≠ 可当段落用，后者由 `line` 管
+  const divider: Block = { id: 'v', text: '第二部分', children: [], props: { _type: 'core/divider' } }
 
-  for (const x of [day, def, divider]) assert.equal(canWriteText(x), false)
-  for (const x of [tag, page, query, b()]) assert.equal(canWriteText(x), true)
+  for (const x of [day, def]) assert.equal(canWriteText(x), false)
+  for (const x of [tag, page, query, divider, b()]) assert.equal(canWriteText(x), true)
 })
 
 

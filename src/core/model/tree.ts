@@ -32,7 +32,7 @@ import {
   type FoldState,
   type Located,
 } from './model.ts'
-import { canWriteText, MATH_TYPE, QUOTE_TYPE, typeDeclOf } from './types.ts'
+import { canWriteText, isLabelLine, MATH_TYPE, QUOTE_TYPE, typeDeclOf } from './types.ts'
 import { isEmptyContent, joinRuns, plainLen, sliceRuns, splitRuns, cloneRunsNewIds, textRuns, type Run } from './runs.ts'
 import { shiftAnnos, splitAnnos } from './annos.ts'
 import { walkForest } from './walk.ts'
@@ -939,12 +939,16 @@ export interface MergePlan {
  *   · 上行正文只读（日记投影／字段定义）或**露面行**（`.tx` 是 `display:none` 的空槽，
  *     并进去就是写进一个谁也看不见的格子）；
  *   · 两边都有身体：一份标题装不下两个身体，没有答案；
+ *   · **有一头声明了 `mergeable:false`**（分割线）：它的那一行是标签不是段落，
+ *     邻行的字并进来会静默造出一句从未被写过的标题；并出去会把一条线变成别的行的一部分；
  *   · 下行是上行的**首个子块**：让下行活下来会把它的祖先摘掉（移动成环）。
  */
 function pairMergePlan(doc: Doc, upper: Block, lower: Block): MergePlan | null {
   const upperLoc = locate(doc, upper.id)
   const lowerLoc = locate(doc, lower.id)
   if (!upperLoc || !lowerLoc) return null
+  // 两个方向共用一条：并进它、或被它并走，都是把「标签行」当成段落用。
+  if (isLabelLine(upper) || isLabelLine(lower)) return null
   if (!hasBody(lower)) {
     // 身份块不能当被并掉的那一头：并掉它＝删掉一个名字／一次露面
     if (hasIdentity(lower)) return null
@@ -1029,16 +1033,17 @@ export function mergeIntoPrev(doc: Doc, id: string): { kept: string; removed: st
 }
 
 /**
- * Backspace 在**没有正文的占位块**后面：删掉前一块，而不是什么都不发生。
+ * Backspace 在**空的分割线**后面：删掉前一块，而不是什么都不发生。
  *
  * 场景：用户插了一条分割线，光标落在它下面的空块里，按退格想删掉那条线。
- * 上面那条合并不成立（前一块没有可写的正文），于是什么都不发生 —— 而用户的意图
+ * 上面那条合并不成立（分割线不参与合并），于是什么都不发生 —— 而用户的意图
  * 明确得不能再明确：删掉刚插进来的那一块。
  *
  * 判据是**两块都空**，且前一块**声明了**「可以被邻块退格删掉」：
- *   · 前一块的正文真的是空的（不是「正文在别处」）；
+ *   · 前一块的正文真的是空的（不是「正文在别处」）；有说明的分割线不在此列——
+ *     那说明是用户写的字，删除要走显式的删块；
  *   · 当前块也是空的（非空时删前一块会把用户的字一起带走）；
- *   · 前一块的类型声明了 `deleteOnBackspace` —— 只有占位型块（分割线）该开。
+ *   · 前一块的类型声明了 `deleteOnBackspace` —— 只有空分割线该开。
  *     ⚠️ 「空 + 只读」不够：露面与查询块正好长这样，但它们删掉会丢掉一次露面/整个查询。
  *
  * ⚠️ **日记的日期行不在这一支**：它的正文恒空，但「内容」是 `_date` 的投影 ——
@@ -1077,11 +1082,12 @@ export function mergePrevShallow(doc: Doc, id: string): string | null {
 /**
  * 跨行替换：把 [fromId..toId]（文档序闭区间）替换为 lines；**替换区首块继承首块 id**。
  *
- * ⚠️ **首块必须能承载正文**。替换的语义是「把这一段换成这些行」，第一行要落进一个块里；
- *    如果首块是**没有正文的块**（类型声明 `text: 'readonly'`，例如分割线），
- *    写进去的字永远显示不出来 —— 线还是线，字在模型里却看不见。
+ * ⚠️ **首块必须是一段普通正文**。替换的语义是「把这一段换成这些行」，第一行要落进一个块里；
+ *    如果首块是**没有可编辑正文的块**（类型声明 `text: 'readonly'`）或**标签行**
+ *    （`line: 'label'`，例如分割线的说明），它不承载段落：只读行的字永远显示不出来；
+ *    标签行能把字显示出来，但线还是线、字进了说明 —— 用户看到的是「替换没生效」。
  *    ⇒ 那种情况下不拿首块当容器，改为**新造一块**：用户想替换的是这一段，
- *      不该因为段首恰好是一条线而被拒绝，也不该得到「替换了但看不见」。
+ *      不该因为段首恰好是一条线而被拒绝，也不该得到「替换了但看起来没替换」。
  *    ⚠️ 首块是身份块（页／标签／日记／定义／查询）时**照旧不换**：它的 id 承载身份，
  *      换掉等于造出一个新身份，那是另一件事（由调用方在更上层拦住）。
  */
@@ -1099,8 +1105,8 @@ export function replaceBlockRange(doc: Doc, fromId: string, toId: string, lines:
     const loc = locate(doc, all[k]!.id)
     if (loc && siblingsOf(doc, loc.parent) === list) removed.add(loc.block)
   }
-  // 不可写的首块不承载正文：另造一块，首块随这一整段一起被替换掉
-  const sink = canWriteText(first) ? first : mkBlock('')
+  // 不是段落行的首块不承载段落正文：另造一块，首块随这一整段一起被替换掉
+  const sink = canWriteText(first) && !isLabelLine(first) ? first : mkBlock('')
   const kept = lines.map((t, n) => (n === 0 ? (writeBlockContent(sink, textRuns(t)), sink) : mkBlock(t)))
   list.splice(idx, removed.size || j - i + 1, ...kept)
   return kept.map((b) => b.id)
@@ -1172,12 +1178,14 @@ export function blockSpanPlan(doc: Doc, startId: string, startOff: number, endId
   /**
    * **首块或末块不可写时，不能拿它当拼接的一端**。
    *
-   * 拼接是「首块前半 ＋ 末块后半」；没有正文的块（类型声明 `text: 'readonly'`，
-   * 例如分割线）两头都是空的，拼出来的结果就是把尾块的字塞进一条线里 —— 看不见。
+   * 拼接是「首块前半 ＋ 末块后半」；没有可编辑正文的块（`text: 'readonly'`）两头都是空的，
+   * 拼出来的结果就是把尾块的字塞进一个看不见的格子。**标签行**（`line: 'label'`，
+   * 例如分割线的说明）虽然显示得出来，但拼进去的字会把那条线读成一段正文 ——
+   * 它不再是标签，而用户只按了一次删除。
    * ⇒ 这种选区不当作跨块删除处理，交给调用方按「块选区删除」整块删掉：
    *   用户选中的那一段本来就是要没掉的，不需要拼。
    */
-  if (!canWriteText(head) || !canWriteText(tail)) return null
+  if (!canWriteText(head) || !canWriteText(tail) || isLabelLine(head) || isLabelLine(tail)) return null
 
   /**
    * 首块前半 ＋ 末块后半：原子的归属按切点自然分家（要么整枚在前半、要么整枚在后半）。

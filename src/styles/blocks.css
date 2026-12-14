@@ -781,32 +781,80 @@
   cursor: pointer;
 }
 /*
-  **分割线**：整条线就是这一块的内容，所以它住在 `.tx` 里（`.tx` 是块的正文槽契约）。
-  用 margin-block 让线落在行高正中；高度 ＋ 上下留白刚好等于**一个行盒**（`1lh`），
-  所以它不会把这一行撑高，也不破坏「块的垂直留白归容器」。
+  **分割线 ＝ 两段线夹一行说明**。说明就是这一行的正文（`content`），所以整行仍是
+  普通的 `.tx`；线由 `.tx` 的两枚伪元素画出来，**不进 DOM**——说明的 run 必须保持是
+  `.tx` 的直接子节点：读回、偏移、格式段的边（`runBoxAtCell`）都按这个前提写。
 
-  ⚠️ 留白按 `1lh`（＝字号 × 行高倍数）算，不按 `--ui-line-h`（行高下限）算：
-     后者在子块上比真实行盒高 3px，线会因此把这一块单独撑高，
-     块标（按 `1lh` 居中）就与线不在一条中线上了。
+  空说明时中间那格是零宽的光标锚 ⇒ 两段线首尾相接，读作一条完整的线；
+  悬停/聚焦时才让出气口（线段的 margin）并显示提示（见下一条规则）。
+
+  ⚠️ 垂直位置交给 flex 的 `align-items:center`，不再按 `1lh` 手算 `margin-block`：
+     行高仍是一个行盒，块标与线同一条中线，块的垂直留白仍归容器。
 */
-.blk .tx .divider-rule {
-  display: block;
+.blk[data-type='core/divider'] .tx {
+  display: flex;
+  align-items: center;
+  color: var(--ui-text-secondary);
+}
+.blk[data-type='core/divider'] .tx::before,
+.blk[data-type='core/divider'] .tx::after {
+  content: '';
+  flex: 1 1 0;
+  min-width: 0;
   height: var(--ui-sep);
-  margin-block: calc((1lh - var(--ui-sep)) / 2);
   background: var(--ui-border);
 }
+/* 有说明 / 悬停 / 光标在场 ⇒ 说明与线之间留一口气；空线静止态两段首尾相接 */
+.blk[data-type='core/divider']:not([data-divider-empty='1']) .tx::before,
+.blk[data-type='core/divider']:hover .tx::before,
+.blk[data-type='core/divider'][data-caret='1'] .tx::before {
+  margin-inline-end: var(--ui-gap-3);
+}
+.blk[data-type='core/divider']:not([data-divider-empty='1']) .tx::after,
+.blk[data-type='core/divider']:hover .tx::after,
+.blk[data-type='core/divider'][data-caret='1'] .tx::after {
+  margin-inline-start: var(--ui-gap-3);
+}
+/* 光标在场 ⇒ 说明按正文色读（次要色只属于阅读态） */
+.blk[data-type='core/divider'][data-caret='1'] .tx {
+  color: var(--ui-text);
+}
 /*
- * **分割线的块标默认完全不可见**：线本身就是这一行的全部，旁边再挂一个点会让人
+  空分割线的**提示 / 聚焦占位**：挂在零宽光标锚上（它在 flex 中段，提示就落在线的中间）。
+  静止不显示（空线就是一条线）；悬停显示「添加说明」；**聚焦时保留**，并把锚读成一小格
+  软底——只靠一根 1px 光标，点下去几乎看不出状态变了（实测报告：点了没有可见效果）。
+
+  ⚠️ 提示必须是 `::after`：`::before` 的内容排在零宽空格**前面**，光标会落到提示字后面
+  （与空块占位 `[data-caret] .tx[data-ph]::before { content:none }` 是同一条病）。
+  `::after` 让光标站在占位字**前面**，读作一个输入框的占位。
+*/
+.blk[data-type='core/divider'] .tx-caret-anchor[data-divider-hint]::after {
+  content: none;
+  color: var(--ui-text-tertiary);
+  pointer-events: none;
+}
+.blk[data-type='core/divider']:hover .tx-caret-anchor[data-divider-hint]::after,
+.blk[data-type='core/divider'][data-caret='1'] .tx-caret-anchor[data-divider-hint]::after {
+  content: attr(data-divider-hint);
+}
+.blk[data-type='core/divider'][data-caret='1'] .tx-caret-anchor[data-divider-hint] {
+  background: var(--ui-bg-hover);
+  border-radius: var(--ui-radius-sm);
+  padding-inline: var(--ui-gap-2);
+}
+/*
+ * **空分割线的块标默认完全不可见**：线本身就是这一行的全部，旁边再挂一个点会让人
  * 以为那是两条东西。悬停时仍给出拖拽把手 —— 它还得能被拖动、能被右键叫出块菜单，
  * 所以只是**视觉上隐藏**，元素与命中区都还在（不是 `display:none`）。
+ * 有说明的分割线是一行真实的字 ⇒ 块标按普通行给（身份标记/标签面都能看见）。
  */
-.blk[data-type='core/divider'] .marker::before {
+.blk[data-type='core/divider'][data-divider-empty='1'] .marker::before {
   opacity: 0;
 }
-.blk[data-type='core/divider'] .marker .grip {
+.blk[data-type='core/divider'][data-divider-empty='1'] .marker .grip {
   opacity: 0;
 }
-.blk[data-type='core/divider'] .marker:hover .grip {
+.blk[data-type='core/divider'][data-divider-empty='1'] .marker:hover .grip {
   opacity: var(--ui-soft);
 }
 /*

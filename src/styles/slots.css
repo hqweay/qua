@@ -527,11 +527,20 @@ body[data-dock-resizing='1'] * {
 .page-item .p-title {
   flex: 1;
 }
-/* 分割线在槽里的一行：壳仍是 `.page-item`，线自己撑满剩余宽度 */
+/* 分割线在槽里的一行：壳仍是 `.page-item`，两段线夹一行说明（说明是这一行的正文） */
+.page-item.divider-item {
+  gap: 0;
+}
 .page-item .divider-rule {
   flex: 1;
   height: var(--ui-sep);
   background: var(--ui-border);
+}
+.page-item .divider-caption {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding-inline: var(--ui-gap-3);
+  color: var(--ui-text-secondary);
 }
 .page-item .p-count {
   flex: 0 0 auto;

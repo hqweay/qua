@@ -26,7 +26,7 @@ import { aliasLeaf, primaryAliasOf } from '../identity/alias.ts'
 import { colorOfByFind, faceOfByFind } from '../identity/faces.ts'
 import { isJournal, journalDate, journalDateLabel } from '../identity/journal.ts'
 import { ACTIVE_VIEW_PROP, blockTypeOf, CALLOUT_PROP, codeTextOf, hasIdentity, hasList, ICON_PROP, isAutomationBlock, isQueryBlock, LANG_PROP, prop, assetSourceOf, VIEWS_PROP, type Block } from '../model/model.ts'
-import { ASSET_TYPE, CODE_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
+import { ASSET_TYPE, CODE_TYPE, DIVIDER_TYPE, isMathBlock, isQuoteContainer } from '../model/types.ts'
 import { isEmbedBlock, resolveEmbed } from '../views/embed.ts'
 import { calloutLabel, calloutTypesOf } from '../infra/callout.ts'
 import { tagIdsOf } from '../identity/tags.ts'
@@ -411,6 +411,9 @@ export function linePlaceholderOf(b: Block, bodyHidden: boolean, assetKind?: Ass
   if (isMathBlock(b)) {
     return bodyHidden ? (mathBodyOf(b).trim() || t('ui.math.untitled')) : t('ui.block.captionAdd')
   }
+  // 分割线的说明：说的是这条线、以及后面那一段是什么——与图片说明同族，不借「标题」
+  // （类型是线，不是标题；借「标题」会让人先期待一个层级）。
+  if (blockTypeOf(b) === DIVIDER_TYPE) return t('ui.block.captionAddDivider')
   const field = nameFieldOf(b, assetKind)
   if (field === null) return null
   if (bodyHidden) {

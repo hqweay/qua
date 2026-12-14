@@ -135,6 +135,20 @@ test('图片块/分割线/镜像：图片保说明，镜像只给源链接不展
   assert.match(linked, new RegExp(`\\[源页\\]\\(qua://${lib}/${source.id}\\)`))
 })
 
+test('分割线带说明：线照写，说明另起一行正文（字不丢；回读成线＋段落两块）', () => {
+  const line = mkBlock('第二部分', { props: { _type: DIVIDER_TYPE } })
+  const md = markdownOutlineOf(page('分隔', [line]))
+  assert.match(md, /^---$/m, `线还在：${JSON.stringify(md)}`)
+  assert.match(md, /第二部分/, '说明不能静默丢掉')
+  assert.ok(md.indexOf('第二部分') > md.indexOf('---'), '说明排在线后，读作「线 ＋ 一行正文」')
+
+  // 空的分割线不凭空补段落（空块不制造内容）：线之后不许再跟一行
+  const empty = mkBlock('', { props: { _type: DIVIDER_TYPE } })
+  const bare = markdownOutlineOf(page('分隔', [empty]))
+  assert.equal((bare.match(/^---$/gm) ?? []).length, 1)
+  assert.equal(bare.slice(bare.lastIndexOf('---') + 3).trim(), '', `空线不该多出正文：${JSON.stringify(bare)}`)
+})
+
 test('格式注册表：两个 id 都可用，未知 id 不硬塞', () => {
   const root = page('格式', [mkBlock('一行')])
   assert.equal(renderMarkdown('markdown-outline', root), markdownOutlineOf(root))

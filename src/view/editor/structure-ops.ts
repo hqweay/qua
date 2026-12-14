@@ -18,6 +18,7 @@ import {
   hasIdentity,
   hasLiveChildren,
   indentMove,
+  isLabelLine,
   isQuoteContainer,
   isEmbedBlock,
   removableBySplice,
@@ -101,7 +102,8 @@ export class StructOps {
      * 以及**有身体的块**（查询/自动化/代码/露面）——后者的那一行是它们的标题，
      * 正文（条件、代码文档、目标）在别的槽里。拆标题要么被内容闸拦下（前者），
      * 要么得到一个共享/搬走了身体的怪块（后者：`_code` 这类身体属性会随前半走）。
-     * 两种块同一条口径：Enter ＝ **在下方新建一块**，原行一个字节不动。
+     * **标签行**（分割线的说明）同理：它是整条线的标签，不是一段可拆的正文。
+     * 三种块同一条口径：Enter ＝ **在下方新建一块**，原行一个字节不动。
      * 落点走 `insertBlockAfter` 那一份（不在这里再算一遍兄弟位）。
      */
     // 引述抬头是行容器：Enter 在容器里落下一行（子块），不是在容器外插兄弟
@@ -109,7 +111,7 @@ export class StructOps {
       this.ed.insert.insertChild(id)
       return
     }
-    if (!canWriteText(loc.block) || hasBody(loc.block)) {
+    if (!canWriteText(loc.block) || hasBody(loc.block) || isLabelLine(loc.block)) {
       this.ed.insert.insertBlockAfter(id, '', { reuseBlank: false })
       return
     }

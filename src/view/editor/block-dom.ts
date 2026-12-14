@@ -359,8 +359,9 @@ import { applyMarkColor, makeRunEl, tagForMark } from './run-dom.ts'
  *
  * 只读有**两个来源**，但出口只有一个：
  *   · journal 的行是 `_date` 的只读投影，日期不是块的正文；
- *   · 类型声明 `text: 'readonly'` 的块（分割线这类）**没有可编辑的正文**。
- * 两者的理由不同（一个是「正文在别处」，一个是「没有正文」），后果相同：
+ *   · 类型声明 `text: 'readonly'` 的块：露面的空槽、引文抬头——那一行画的是
+ *     这一次露面／变体徽章，不是用户写的字。
+ * 两者的理由不同（一个是「正文在别处」，一个是「这一行不是正文」），后果相同：
  * 这一行不接受输入。
  *
  * ⚠️ 这条判据有**三个**消费者，必须只有一处定义：
@@ -534,7 +535,6 @@ export const TAG_CHIPS_SHOWN = 2
  * ⚠️ 名字走 `blockLabel`（现算）：标签块改名后 chip 上的字要跟着变，
  *    所以这里不存名字、只认 id。目标块不在 ⇒ 这条归属没有可显示的名字，跳过。
  * ⚠️ **没有标签且没有额外 chip 就不生成这个节点**（同 `.fold` 的口径，不是隐藏）：空槽是纯噪声。
- * ⚠️ 分割线没有正文槽，也不画标签槽。
  *
  * `extra` 是同一条槽里的**第二族** chip（引用数徽标）：由调用方现算好再递进来，
  * 排在标签之后。渲染层不认识「引用」是什么，只知道槽里多了一枚不可编辑的 chip。
@@ -947,6 +947,13 @@ export function makeBlockEl(
     single: boolean
     /** 空块占位（给了就盖过默认那两句；见 `ViewOpts.placeholder`） */
     placeholder?: string
+    /**
+     * **这一面接受打字**（`.tx` 落在编辑宿主里）：只有编辑器面传。
+     *
+     * 分割线的空态提示（悬停在光标锚上的「添加说明」）只属于可编辑面——
+     * 静态投影（卡片／槽／搜索结果）里那一行打不了字，挂提示就是一句点了没反应的话。
+     */
+    editable?: boolean
     ancestors?: readonly string[]
     /** 引述容器的变体与深度：抬头与其正文行共用一条竖线、同一档缩进 */
     quoteCtx?: QuoteCtx | null
@@ -1695,9 +1702,11 @@ export function makeBlockEl(
       return badge
     })() : null
   /**
-   * **没有正文的块**（分割线）：线放在 `.tx` **里面**，不另换一个元素替代 `.tx`。
-   * 编辑器里有一批路径按 `.tx` 认块（取文本、落光标、标 caret），换掉 `.tx`
-   * 等于让这一行在那些路径里「不存在」——静默失效，不报错。
+   * **分割线的说明也住在 `.tx` 里**：编辑器里有一批路径按 `.tx` 认块（取文本、
+   * 落光标、标 caret），换掉 `.tx` 等于让这一行在那些路径里「不存在」——静默失效。
+   * 线本身由 CSS 画在 `.tx` 两端的空隙上（`::before`/`::after`），**不进 DOM**：
+   * 正文的 run 必须保持是 `.tx` 的直接子节点——`runBoxAtCell`／`outsidePosOf`
+   * 那套格式段落点与偏移读数都按这个前提写（嵌一层容器它们就找不到盒）。
    */
   /** 露面行的身体（构建后不立即挂：它的落位要排在自己的 chrome 之后，见末尾） */
   let embedBodyEl: HTMLElement | null = null
@@ -1823,10 +1832,27 @@ export function makeBlockEl(
     const mount = opts[BODY_MOUNT.math]
     embedMount = bodyHidden || !mount ? null : () => mount(b, body)
   } else if (blockTypeOf(b) === DIVIDER_TYPE) {
-    const rule = document.createElement('span')
-    rule.className = 'divider-rule'
-    rule.setAttribute('aria-hidden', 'true')
-    tx.appendChild(rule)
+    /**
+     * **分割线：一条线，可带一句说明**。说明就是这一行的正文，走普通的内容路径
+     * （同一条读回、撤销、搜索、导出）；线由 CSS 画在 `.tx` 两端。
+     *
+     * 空的分割线不放 `<br>`，换成**零宽光标锚**：它是 flex 行里唯一的正文格，
+     * 光标因此落在线的正中；悬停时锚上用 CSS 显示「添加说明」，聚焦时隐藏
+     * （否则插入点会落在提示字后面）。静态投影（`editable` 不传）不挂提示——
+     * 那一面打不了字。锚仍要给：空行需要它承接 `placeCaret`（与 `fillBlockText`
+     * 的 `<br>` 是同一招，只是这里的行是居中的）。
+     */
+    if (isEmptyContent(b.content)) el.dataset.dividerEmpty = '1'
+    fill(tx)
+    if (isEmptyContent(b.content)) {
+      tx.textContent = ''
+      const anchor = makeCaretAnchor()
+      if (opts.editable) {
+        const ph = linePlaceholderOf(b, bodyHidden, assetNameKind)
+        if (ph !== null) anchor.dataset.dividerHint = ph
+      }
+      tx.appendChild(anchor)
+    }
   } else if (blockTypeOf(b) === QUOTE_TYPE) {
     // 行容器抬头：只画变体徽章，正文槽恒空（正文在子块里，每行一个可引用的块）
     el.dataset.quoteHead = '1'
@@ -1873,8 +1899,8 @@ export function makeBlockEl(
     if (isPropDefBlock(b)) tx.dataset.propDef = '1'
     /**
      * 占位文案只属于 **journal**：它的「正文」是 `_date` 的投影，投影要看得见。
-     * 类型不可写的块没有可显示的内容（分割线的线本身就是全部），不挂占位——
-     * 否则会在一条线旁边多出一行日期。属性定义的正文是定义名，已经画在行里了，也不挂。
+     * 类型不可写的块的行画的是别的东西（露面的空槽／引文徽章），不挂占位——
+     * 否则会在那一行旁边多出一行字。属性定义的正文是定义名，已经画在行里了，也不挂。
      */
     if (isReadonlyBlock(b)) {
       if (!isEmptyContent(b.content)) {
@@ -1887,6 +1913,9 @@ export function makeBlockEl(
       }
     }
   } else if (
+    // 分割线的空态提示挂在自己的光标锚上，不走 `data-ph`：`data-ph` 的 `::before`
+    // 与画线用的 `::before` 是同一个伪元素，两者会互相覆盖（线没了，或提示没了）。
+    blockTypeOf(b) !== DIVIDER_TYPE &&
     isEmptyContent(b.content) &&
     tx.dataset.ph === undefined &&
     (opts.placeholder || opts.single || (docRoot && el.dataset.alias !== '1'))

@@ -555,7 +555,18 @@ function itemWithChildren(children: Array<Paragraph | Code>, kids: MdBlock[], ct
 
 function specialNodes(b: Block, ctx: WriteCtx): MdBlock[] | null {
   const type = blockTypeOf(b)
-  if (type === DIVIDER_TYPE) return [{ type: 'thematicBreak' }, ...blockNodes(liveChildren(b), ctx)]
+  if (type === DIVIDER_TYPE) {
+    /**
+     * **说明是这一行的话，Markdown 的 hr 却没有文字槽** ⇒ 线照写，说明另起一行正文
+     * （字不丢；回读成「线 ＋ 段落」两块，形状变了）。与分割线子块「按同级续写」
+     * 同一条取舍：宁可丢形状，不生成回读时变成另一棵树、也不静默丢字。
+     */
+    const kids = blockNodes(liveChildren(b), ctx)
+    const caption = inlineToMdast(b.content, ctx)
+    return caption.length === 0
+      ? [{ type: 'thematicBreak' }, ...kids]
+      : [{ type: 'thematicBreak' }, paragraphOf(caption), ...kids]
+  }
   if (type === CODE_TYPE) {
     const title = inlineToMdast(b.content, ctx)
     const code: Code = { type: 'code', lang: langOf(b), value: codeTextOf(b) }

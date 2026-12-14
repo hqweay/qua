@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import {
   CODE_TYPE,
   DELETED_AT_PROP,
+  DIVIDER_TYPE,
   EMBED_TYPE,
   mergeIntoNextPlan,
   mergeIntoPrev,
@@ -38,6 +39,12 @@ const query = (name = ''): Block => {
 const embed = (target: string): Block => {
   const b = mkBlock('')
   b.props = { _type: EMBED_TYPE, _embed: { block: target, view: '' } }
+  return b
+}
+
+const divider = (caption = ''): Block => {
+  const b = mkBlock(caption)
+  b.props = { _type: DIVIDER_TYPE }
   return b
 }
 
@@ -89,6 +96,17 @@ test('查询块同样接得住：上一块的字进名字（名字就是那一�
   assert.ok(plan)
   assert.equal(plan.kept, q.id)
   assert.equal(plainText(plan.content), '前一格查询名')
+})
+
+test('分割线是标签行：邻行的字并不进来，说明也不并走（两个方向都不参与合并）', () => {
+  const above = mkBlock('上一行')
+  const line = divider('第二部分')
+  assert.equal(mergeIntoPrevPlan(doc(above, line), line.id), null, '上一行的字不能并进线的说明')
+  const below = mkBlock('下一行')
+  assert.equal(mergeIntoPrevPlan(doc(divider('第二部分'), below), below.id), null, '说明不能并进下一行（线会变没）')
+  const empty = divider()
+  assert.equal(mergeIntoPrevPlan(doc(above, empty), empty.id), null, '空的分割线也不接管上一行的字')
+  assert.equal(mergeIntoNextPlan(under(above, line), above.id), null, 'Delete 在线前一行行尾：保持两块')
 })
 
 test('露面块两边都不合并：行是隐藏空槽，写进去＝看不见', () => {

@@ -112,22 +112,33 @@ const journalRenderer: BlockRenderer = {
 }
 
 /**
- * 分割线：一条横线，没有图标也没有正文。
+ * 分割线：一条横线，可带一句说明（说明是这一行的正文，走 `content`）。
  *
- * 仍返回 `.page-item` 这层壳（槽里一行的对外契约），只是里面只放线 —— 换掉壳
- * 会让主题与冒烟按 `.page-item` 找这一行时落空。
+ * 仍返回 `.page-item` 这层壳（槽里一行的对外契约）——换掉壳会让主题与冒烟
+ * 按 `.page-item` 找这一行时落空。两段线夹说明；空说明时两段首尾相接，
+ * 仍读作一条完整的线（与编辑面同一条口径，只是这里没有悬停提示：打不了字）。
  */
 const dividerRenderer: BlockRenderer = {
   match: (b) => blockTypeOf(b) === DIVIDER_TYPE,
   render: (b, ctx) => {
     const row = document.createElement('button')
     row.type = 'button'
-    row.className = 'page-item'
+    row.className = 'page-item divider-item'
     if (ctx.isActive(b.id)) row.dataset.active = '1'
-    const rule = document.createElement('span')
-    rule.className = 'divider-rule'
-    rule.setAttribute('aria-hidden', 'true')
-    row.appendChild(rule)
+    const left = document.createElement('span')
+    left.className = 'divider-rule'
+    left.setAttribute('aria-hidden', 'true')
+    row.appendChild(left)
+    if (b.content.length > 0) {
+      const caption = document.createElement('span')
+      caption.className = 'divider-caption ui-ellipsis'
+      caption.textContent = blockLabel(b, ctx.find)
+      row.appendChild(caption)
+    }
+    const right = document.createElement('span')
+    right.className = 'divider-rule'
+    right.setAttribute('aria-hidden', 'true')
+    row.appendChild(right)
     bindRowClick(row, b, ctx)
     return row
   },

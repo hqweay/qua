@@ -258,6 +258,7 @@ export const EN4 = {
   'ui.block.caption': 'Title',
   'ui.block.captionAdd': 'Add a title',
   'ui.block.captionAddImage': 'Add a caption',
+  'ui.block.captionAddDivider': 'Add a caption',
   'ui.block.bookTitleAdd': 'Add a book title',
   'ui.block.videoTitleAdd': 'Add a video title',
   'ui.block.captionEdit': 'Edit title',

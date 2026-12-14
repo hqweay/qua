@@ -29,6 +29,8 @@ import {
   QUOTE_TYPE,
   TYPE_DECLS,
   canConvertBlockType,
+  canWriteText,
+  isLabelLine,
   mkBlock,
   prop,
   setBlockType,
@@ -51,11 +53,29 @@ test('引文是行容器（抬头只读，正文在子块）；代码块正文�
   assert.equal(canConvertBlockType(b), true)
 })
 
+test('分割线：一条线可带一句说明——说明是这一行的正文，不是第二个槽', () => {
+  const decl = TYPE_DECLS[DIVIDER_TYPE]
+  assert.equal(decl?.children, 'none')
+  assert.equal(decl?.text, 'editable', '说明就是这一行的话，走同一条内容写路径')
+  assert.equal(decl?.line, 'label', '说明是标签不是段落：不拆、不并、不当替换的落点')
+  assert.equal(decl?.deleteOnBackspace, true, '空的分割线仍可被下一块退格删掉（判据还要正文空）')
+
+  const empty = mkBlock('', { props: { _type: DIVIDER_TYPE } })
+  assert.equal(canWriteText(empty), true)
+  assert.equal(isLabelLine(empty), true)
+  assert.equal(linePlaceholderOf(empty, false), t('ui.block.captionAddDivider'), '空态措辞走「说明」这一族')
+
+  const named = mkBlock('第二部分', { props: { _type: DIVIDER_TYPE } })
+  assert.equal(blockLabel(named), '第二部分', '说明是呈现名：面包屑/搜索读出它，不是「无标题」')
+  assert.equal(linePlaceholderOf(named, false), t('ui.block.captionAddDivider'))
+})
+
 test('类型声明：untitledKey 要么声明、要么在通用回落名单里表态（新类型不许静默漏）', () => {
   // 通用回落名单：没有稳定类型词可铸造的类型，逐个写理由——
-  // outline：名字本就来自作者正文，没有类型信息可传；divider：纯装饰空块，提取即空壳；
+  // outline：名字本就来自作者正文，没有类型信息可传；divider：线本身是这一行，
+  // 说明是可选旁注——拿它当「提取出来的地址」是在给一条线起名；
   // embed：呈现名是源块名（派生），铸造它会冻结且撞名；quote：呈现名是变体表词汇（用户可改名表），
-  // 冻结进地址同样会过期。三者之外的类型必须声明 untitledKey。
+  // 冻结进地址同样会过期。名单之外的类型必须声明 untitledKey。
   const generic = new Set([DEFAULT_BLOCK_TYPE, DIVIDER_TYPE, EMBED_TYPE, QUOTE_TYPE])
   for (const decl of Object.values(TYPE_DECLS)) {
     if (generic.has(decl.id)) {
@@ -108,12 +128,12 @@ test('转回别的骨架会清掉语言，撤销仍是一步', () => {
   assert.equal(prop<string>(quote, '_callout'), undefined, '正文不解释引述类型')
 })
 
-test('换骨架准入：身份与只读正文不给转换', () => {
+test('换骨架准入：身份与不可写正文不给转换；分割线的说明可写 ⇒ 可转', () => {
   assert.equal(canConvertBlockType(mkBlock('正文')), true)
   assert.equal(canConvertBlockType(mkBlock('', { props: { _lists: ['page'], _aliases: ['页'] } })), false)
   assert.equal(canConvertBlockType(mkBlock('', { props: { _lists: ['tag'], _aliases: ['标签'] } })), false)
   assert.equal(canConvertBlockType(mkBlock('', { props: { _date: '2020-01-01' } })), false)
-  assert.equal(canConvertBlockType(mkBlock('', { props: { _type: 'core/divider' } })), false)
+  assert.equal(canConvertBlockType(mkBlock('第二部分', { props: { _type: 'core/divider' } })), true, '说明是这一行的话，转成正文时跟着过去')
 })
 
 

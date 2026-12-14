@@ -47,8 +47,8 @@ export interface TypeDecl {
   children: 'content' | 'none'
   /**
    * 正文可不可写。
-   * `editable` —— 正文是内容或名字，可编辑（普通块、页、标签）
-   * `readonly` —— 正文不是可编辑内容（纯装饰型块）
+   * `editable` —— 正文是内容或名字，可编辑（普通块、页、标签、分割线的说明）
+   * `readonly` —— 正文不是用户写的字（露面的空槽、引文抬头）
    */
   text: 'editable' | 'readonly'
   /**
@@ -56,6 +56,16 @@ export interface TypeDecl {
    * 只有代码块打开：它的正文是代码纯文本，不拆成行内 run；其余类型的正文是单行内容。
    */
   multiline?: boolean
+  /**
+   * **这一行的性质**：`paragraph`（缺省：一段普通正文，可拆、可并、可承载替换进来的段落）
+   * ｜`label`（整块的一条标签，例如分割线的说明）。
+   *
+   * 与 `text` 不是同一条：`text` 说「有没有可写的字」，这条说「这一行是不是一段段落」。
+   * 标签行**可写**却不参与段落级动作——Enter 拆它会把一条线拆成两条；邻行并进来会
+   * 静默造出一句没被写过的标签；拿它当替换/跨块删除的拼接端，会得到「线还在、字进了标签」。
+   * ⇒ 四个消费点读同一格：合并（`pairMergePlan`）、Enter 拆分、跨行替换的首块、跨块删除的两端。
+   */
+  line?: 'paragraph' | 'label'
   /**
    * **在紧跟其后的空块行首按退格时，允许把这一块删掉。**
    *
@@ -127,7 +137,24 @@ export function isMathBlock(b: Block): boolean {
  */
 export const TYPE_DECLS: Record<string, TypeDecl> = {
   [DEFAULT_BLOCK_TYPE]: { id: DEFAULT_BLOCK_TYPE, children: 'content', text: 'editable' },
-  [DIVIDER_TYPE]: { id: DIVIDER_TYPE, children: 'none', text: 'readonly', deleteOnBackspace: true },
+  /**
+   * **分割线**：一条线，可带一句说明——说明就是这一行的正文。
+   *
+   * 说明不是第二个槽，也不是 `_caption`：分割线本来没有正文，这是它的第一格字。
+   * 它说的是这条线、以及后面那一段是什么，所以措辞走「说明」不借「标题」——
+   * 这一块的身份还是线，不是标题。
+   * `children:'none'`：线不装东西（子块按同级续写，见复制/导出的降级）。
+   * `line:'label'`：说明是标签不是段落（四个消费点见字段说明）。
+   * `deleteOnBackspace`：空的分割线仍然可被下一块的退格删掉；有说明的不删
+   * （判据是正文空，不是类型——`prevPlaceholder` 读这一格）。
+   */
+  [DIVIDER_TYPE]: {
+    id: DIVIDER_TYPE,
+    children: 'none',
+    text: 'editable',
+    line: 'label',
+    deleteOnBackspace: true,
+  },
   /**
    * **露面块**（镜像／投影）：它自己不写正文、不能有子块。
    *
@@ -169,14 +196,22 @@ export function typeDeclOf(b: Block): TypeDecl {
 }
 
 /**
+ * **这一行是不是标签行**（缺省＝段落行）。四个消费点见 `TypeDecl.line`：
+ * 合并、Enter 拆分、跨行替换的首块、跨块删除的两端。
+ */
+export function isLabelLine(b: Block): boolean {
+  return typeDeclOf(b).line === 'label'
+}
+
+/**
  * **这一行的正文能不能写**（打字、拆块、合并、程序化整段替换共用这一条）。
  *
  * `content` 是**这一块在大纲里那一行**说的话：页/标签是描述，查询/自动化是名字，
  * 代码/露面是标题（代码文档在 `_code` 里）。
  *
  * 有两类块的正文不是用户写的字：字段定义的名字（改名走命令）与日记的日期投影；
- * 还有一类块**根本没有正文**（类型声明说 `text: 'readonly'`，例如分割线）。
- * 把别的块的正文并进它们，用户只按了一次退格，换来的是一次**静默改名**
+ * 还有一类块的行**不是可编辑的正文**（类型声明说 `text: 'readonly'`，例如露面的空槽、
+ * 引文抬头）。把别的块的正文并进它们，用户只按了一次退格，换来的是一次**静默改名**
  * （更糟的是往只读的日期行里塞字，而日期行的正文恒空是一条不变量）。
  * 所以要有一道判据挡在所有内容写路径前面 —— **一条**判据，不是每个调用点各判一次。
  *

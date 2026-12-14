@@ -126,3 +126,11 @@ test('blockSpanPlan：末块在首块左边（反向选区）⇒ null，由调�
   assert.equal(blockSpanPlan(doc, 'c', 2, 'a', 2), null)
   assert.equal(texts(doc).length, 5, '什么都没动')
 })
+
+test('blockSpanPlan：两端是标签行（分割线的说明）⇒ 不拼，交给块选区整块删', () => {
+  const v = mk('v', '第二部分')
+  v.props = { _type: 'core/divider' }
+  const doc: Doc = { roots: [v, mk('a', 'AAAA')] }
+  assert.equal(blockSpanPlan(doc, 'v', 2, 'a', 2), null, '说明不该和别的行后半拼成一句')
+  assert.equal(blockSpanPlan(doc, 'a', 0, 'v', 2), null, '另一头是标签行同样不拼')
+})

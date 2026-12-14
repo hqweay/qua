@@ -2271,6 +2271,8 @@ export const MSG = {
   'ui.block.captionAdd': '添加标题',
   /** 图片块的行是「说明」不是「标题」：它说的是这张图，不是这一块叫什么 */
   'ui.block.captionAddImage': '添加说明',
+  /** 分割线的说明：说的是这条线、以及后面那一段是什么——同一族措辞，不借「标题」 */
+  'ui.block.captionAddDivider': '添加说明',
   'ui.block.bookTitleAdd': '添加书名',
   'ui.block.videoTitleAdd': '添加视频标题',
   'ui.block.captionEdit': '编辑标题',

@@ -1228,13 +1228,15 @@ export class RenderOps {
        * 但 `--depth`／`data-depth`／引述上下文这些决定缩进与竖线的属性必须跟上。
        * 否则「先发生一次结构/装载变化、紧接着打字」时，旧行会带着上一拍的深度，
        * 表现为「输入文本时块错位」（反链面板里正在输入的那一行缩进跳掉）。
+       * `data-divider-empty` 同属这一类：它决定分割线的画法与块标显隐，而打字正是
+       * 「空 → 有说明」的那一刻（不跟上，线会一直按空态画）。
        */
       for (const prop of ['--depth', '--quote-depth', '--callout-c']) {
         const v = nextEl.style.getPropertyValue(prop)
         if (v) el.style.setProperty(prop, v)
         else el.style.removeProperty(prop)
       }
-      for (const k of ['data-depth', 'data-quote', 'data-callout', 'data-quote-line', 'data-quote-head']) {
+      for (const k of ['data-depth', 'data-quote', 'data-callout', 'data-quote-line', 'data-quote-head', 'data-divider-empty']) {
         const v = nextEl.getAttribute(k)
         if (v === null) el.removeAttribute(k)
         else el.setAttribute(k, v)
@@ -1362,6 +1364,8 @@ export class RenderOps {
         ),
       {
         single,
+        // 这一面接受打字：分割线的空态提示只挂在编辑面的光标锚上（静态投影不挂）。
+        editable: true,
         /**
          * **标题-正文气口**：只有画段边插入标记的编辑面（主编辑面）才给。
          * 离屏预量也走这个 wrapper ⇒ 量到的行高与真行一致（含那 16px）。

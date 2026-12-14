@@ -27,6 +27,14 @@ test('分割线声明了 deleteOnBackspace ⇒ 后面的空块行首退格删掉
   assert.deepEqual(prevPlaceholder(doc, doc.roots[1]!.id), { removed: divider.id })
 })
 
+test('有说明的分割线不是空占位 ⇒ 后面的空块行首退格不删它（说明是用户写的字）', () => {
+  const divider = mkBlock('第二部分')
+  setBlockType(divider, DIVIDER_TYPE)
+  const doc = widgetDoc(divider)
+
+  assert.equal(prevPlaceholder(doc, doc.roots[1]!.id), null, '删除有说明的线要走显式的删块，不藏在退格里')
+})
+
 test('露面块没有声明 deleteOnBackspace ⇒ 不被邻块退格删掉', () => {
   const embed = mkBlock('')
   setBlockType(embed, EMBED_TYPE)

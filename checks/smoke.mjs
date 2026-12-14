@@ -49049,6 +49049,116 @@ await check('T514 有子块的块首尾：←/→ 跨到相邻行，父→子/�
   return '父块首尾的 ←/→ 跨行、子块反向回父、Shift 文本扩选都保持'
 })
 
+
+/**
+ * **T516：分割线的说明可写，且点下去有可见的编辑态。**
+ *
+ * 实测报告过一次：「添加说明」点下去没有可见效果——提示一消失，只剩一根 1px 光标
+ * （甚至画不出来），看起来什么都没发生。这里钉四件：悬停有提示、聚焦有软底编辑格、
+ * 打的字真的进模型（不是只改 DOM）、Enter 是在下方新建一行而不是把线拆成两条。
+ */
+await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字进模型；Enter 在下方新建', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await openFirstPage(page)
+  const target = await pickLeaf(page)
+  assert(target, '前置：第一页里应有可编辑的内容块')
+
+  const made = await page.evaluate((tid) => {
+    const ed = window.__qua.__editor
+    ed.insert.insertDividerAfter(tid)
+    const find = (list) => {
+      for (const b of list) {
+        if (b.props?._type === 'core/divider') return b
+        const hit = find(b.children ?? [])
+        if (hit) return hit
+      }
+      return null
+    }
+    const d = find(ed.doc.roots)
+    return d ? { id: d.id } : null
+  }, target.id)
+  assert(made, '前置：分割线应插进模型')
+  const row = `.blk[data-block-id="${made.id}"]`
+  await page.waitForSelector(row)
+  const tx = page.locator(`${row} > .tx`)
+  const box = await tx.boundingBox()
+  assert(box && box.width > 100, `前置：线的行盒量得到：${JSON.stringify(box)}`)
+
+  const state = () =>
+    page.evaluate((id) => {
+      const blk = document.querySelector(`.blk[data-block-id="${id}"]`)
+      const a = blk?.querySelector('.tx-caret-anchor')
+      const ed = window.__qua.__editor
+      return {
+        empty: blk?.dataset.dividerEmpty ?? null,
+        caret: blk?.dataset.caret ?? null,
+        dot: blk ? getComputedStyle(blk.querySelector('.marker'), '::before').opacity : null,
+        hintAttr: a?.dataset.dividerHint ?? null,
+        hintContent: a ? getComputedStyle(a, '::after').content : null,
+        hintBg: a ? getComputedStyle(a).backgroundColor : null,
+        text: blk?.querySelector(':scope > .tx')?.textContent ?? null,
+        caretBlock: ed.sel?.aBlock ?? null,
+        modelText: (ed.store.find(id)?.content ?? [])
+          .filter((r) => r.t === 'text')
+          .map((r) => r.v)
+          .join(''),
+      }
+    }, made.id)
+
+  // 静止：一条完整的线（块标不挂、无提示）
+  let s = await state()
+  assert(s.empty === '1', `空线要标出空态：${JSON.stringify(s)}`)
+  assert(s.dot === '0', `空线的块标默认不可见：${JSON.stringify(s)}`)
+  assert(s.hintContent === 'none', `静止不显示提示（空线就是一条线）：${JSON.stringify(s)}`)
+
+  // 悬停：提示出现（不是常驻）
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.waitForTimeout(250)
+  s = await state()
+  assert(s.hintAttr && s.hintAttr.length > 0, `悬停提示的文案要在数据里：${JSON.stringify(s)}`)
+  assert(s.hintContent !== 'none' && s.hintContent !== '""', `悬停要显示提示：${JSON.stringify(s)}`)
+
+  // 点下去：有可见的编辑态（软底），光标进这一块
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await page.waitForTimeout(300)
+  s = await state()
+  assert(s.caret === '1' && s.caretBlock === made.id, `点击要落光标到这条线：${JSON.stringify(s)}`)
+  assert(s.hintBg !== 'rgba(0, 0, 0, 0)', `聚焦要给一个看得见的编辑格（只靠 1px 光标不够）：${JSON.stringify(s)}`)
+  assert(s.hintContent !== 'none', `聚焦时提示保留成占位（光标在它前面）：${JSON.stringify(s)}`)
+
+  // 打字：进模型、空态标记撤掉、块标按普通行给
+  await page.keyboard.type('第二部分')
+  await page.waitForTimeout(400)
+  s = await state()
+  assert(s.modelText === '第二部分', `打的字要进模型：${JSON.stringify(s)}`)
+  assert(s.empty === null, `有说明后不再是空线：${JSON.stringify(s)}`)
+  assert(s.dot !== '0', `有说明的线按普通行给块标：${JSON.stringify(s)}`)
+
+  // Enter：在下方新建一行，不把线拆成两条
+  const before = await page.evaluate(() => window.__qua.allBlocks().length)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(350)
+  const after = await page.evaluate((id) => {
+    const ed = window.__qua.__editor
+    const b = ed.store.find(id)
+    return {
+      total: window.__qua.allBlocks().length,
+      contentText: (b?.content ?? [])
+        .filter((r) => r.t === 'text')
+        .map((r) => r.v)
+        .join(''),
+      caret: ed.sel?.aBlock ?? null,
+    }
+  }, made.id)
+  assert(after.total === before + 1, `Enter 应新建一行：${JSON.stringify({ before, after })}`)
+  assert(after.contentText === '第二部分', `线本身不拆、说明留在原块：${JSON.stringify(after)}`)
+  assert(after.caret && after.caret !== made.id, `光标落到新行：${JSON.stringify(after)}`)
+
+  await ctx.close()
+  return '悬停提示 → 聚焦软底 → 打字进模型；Enter 在下方新建一行'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

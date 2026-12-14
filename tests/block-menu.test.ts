@@ -57,7 +57,9 @@ test('换骨架准入：身份块和只读正文不给入口，免得菜单里�
   assert.equal(ctxOf(page()).blockCanConvertType, false)
   assert.equal(ctxOf(tag()).blockCanConvertType, false)
   assert.equal(ctxOf(journal()).blockCanConvertType, false)
-  assert.equal(ctxOf(mkBlock('', { props: { _type: 'core/divider' } })).blockCanConvertType, false)
+  // 分割线的说明是可写的这一行 ⇒ 「转为正文/引文」是有意义的（说明跟着过去）；
+  // 它不是身份块，换骨架也不会丢掉一次露面/一个查询。
+  assert.equal(ctxOf(mkBlock('', { props: { _type: 'core/divider' } })).blockCanConvertType, true)
   assert.equal(ctxOf(mkBlock('', { props: { _type: 'core/quote' } })).blockCanConvertType, true)
 })
 

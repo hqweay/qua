@@ -578,14 +578,20 @@ export class InsertOps {
   }
 
   /**
-   * 插入一个**分割线**：它是「没有正文的块」。
+   * 插入一个**分割线**：用户要的是分隔，不是给这条线起名。
    *
-   * 为什么它不是 `insertBlockAfter`：这类块的 `.tx` 里没有可写正文，插进去之后
-   * 用户会看到「多了一行，但光标消失了」。所以插入动作自己负责在下面留一个空块当落点
-   * （判据与形状见 `insertTypedAfter`）。
+   * 为什么它不是 `insertBlockAfter`：插进去之后光标该落到**下面那一行**（写下一段），
+   * 不是落进说明格——`---` 打出来也一样。所以插入动作自己负责在下面留一个空块当落点
+   * （判据与形状见 `insertTypedAfter`）；说明由用户点线去写。
+   *
+   * 空行原地变线的那一支没有「下面那一行」：光标留在说明格里（不放会整个消失——
+   * 这一行刚换成线，选区旧位置已经不存在了）。要写在下面，↵ 即可。
    */
   insertDividerAfter(id: string): boolean {
-    return this.insertTypedAfter(id, DIVIDER_TYPE) !== null
+    const made = this.insertTypedAfter(id, DIVIDER_TYPE)
+    if (made === null) return false
+    if (made === id) this.ed.placeCaretAndFocus(id, 0)
+    return true
   }
 
   /**
@@ -738,7 +744,12 @@ export class InsertOps {
   }
 
   /**
-   * 插入一块**没有正文的块**（分割线／露面块），返回它的 id（原地改类型时就是 `id` 自己）。
+   * 插入一块**插入后不把光标留给自己**的块（分割线／露面／公式身体），返回它的 id
+   * （原地改类型时就是 `id` 自己）。
+   *
+   * 判据是**意图**不是可写性：用户按「插入分割线」要的是分隔，不是给这条线起名；
+   * 公式块要的是身体，代码块才走可写正文那一支（`insertEditableTypeAfter`）。
+   * 所以这里统一在下方补一个空块接光标——分割线的说明由用户点线去写。
    *
    * 分两支，判据是**插入点本身是不是一个空块**：
    *   · 空块 ⇒ 它**原地变成**这个类型（不新建）—— 用户在一行空白里要一个分隔线，
@@ -751,8 +762,6 @@ export class InsertOps {
    *
    * `decorate` 在同一次事务里给新块补属性（露面的指针、看法）——分开写会变成两条 op、
    * 两次撤销，而用户按的是一次「插入」。
-   *
-   * @param typeId 目标类型（必须声明 `text:'readonly'`；可写的类型不该走这条路）
    */
   private insertTypedAfter(
     id: string,
