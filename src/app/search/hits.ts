@@ -115,7 +115,7 @@ export function describeHit(
   const literalTerms = new Set(matches.flatMap((m) => m.terms))
   const missingLiteral = queryTerms.some((t) => !literalTerms.has(t))
   const byPinyin =
-    hit.source !== undefined &&
+    (hit.source !== undefined || hit.fts === true) &&
     queryTerms.length > 0 &&
     !hasHan(term) &&
     /[a-z]/i.test(term) &&

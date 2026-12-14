@@ -146,6 +146,10 @@ test('拼音命中：没有字面高亮，但带「拼音」标记；字面命�
   assert.equal(literal.byPinyin, undefined, '字面命中不是拼音命中')
   assert.deepEqual(literal.parts.filter((p) => p.mark).map((p) => p.text), ['日本'])
 
+  const multi = describeHit(kb, { blockId: page.id, score: 0, fts: true }, 'rb')
+  assert.ok(multi)
+  assert.equal(multi.byPinyin, true, '多组 FTS 计划没有 source，也仍是索引给的拼音命中')
+
   const scan = describeHit(kb, { blockId: page.id, score: 0 }, 'rb')
   assert.ok(scan)
   assert.equal(scan.byPinyin, undefined, '扫描降级不认识拼音，不能贴拼音标记')

@@ -29,6 +29,13 @@ export interface SearchHit {
    * 一块可以同时有多个来源命中——这里**按块去重**，保留分数最好的那一行的来路。
    */
   source?: FtsSource
+  /**
+   * 这一条来自索引（FTS），不是扫描降级。
+   *
+   * 多组计划（纯拉丁的「字面 OR 拼音」）不保留 `source` —— 来源无法归到单一行；
+   * 但「按发音命中」的判据仍要知道它是索引给的，而不是扫描降级（扫描不认拼音）。
+   */
+  fts?: true
 }
 
 export interface SearchResult {
@@ -253,6 +260,7 @@ export function createSearchService(deps: SearchDeps): SearchService {
           const hit: SearchHit = {
             blockId: h.blockId,
             score: typeof h.score === 'number' ? h.score : 0,
+            fts: true,
           }
           if (sourceReliable && typeof h.source === 'string' && FTS_SOURCES.includes(h.source as FtsSource)) {
             hit.source = h.source as FtsSource

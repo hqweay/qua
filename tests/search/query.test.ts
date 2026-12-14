@@ -35,7 +35,14 @@ test('拼音列：ü 归一成 v；单字词不产词级 token；整段只加一
   assert.equal(tok('旅行').pinyin, 'lv xing lvxing lx')
   assert.equal(tok('女生').pinyin, 'nv sheng nvsheng ns')
   assert.equal(tok('日本旅行').pinyin, 'ri ben lv xing riben lvxing rb lx ribenlvxing rblx')
-  assert.equal(tok('我喜欢你').pinyin, 'wo xi huan ni xihuan xh woxihuanni wxhn')
+  assert.equal(tok('我喜欢你').pinyin, 'wo xi huan ni xihuan xh woxihuanni wxhn woxihuan wxh xihuanni xhn')
+})
+
+test('拼音列：短语不在字段开头时，相邻 2–3 词的拼接与首字母仍可查（去空格写法）', () => {
+  const t = tok('正文提到内容寻址的办法。')
+  assert.ok(t.pinyin.includes('neirongxunzhi'), `跨词全拼：${t.pinyin}`)
+  assert.ok(t.pinyin.includes('nrxz'), `跨词首字母：${t.pinyin}`)
+  assert.ok(tok('人口密度').pinyin.includes('renkoumidu'))
 })
 
 test('空文本的三列都是空串（空块不进索引，不该留下空行）', () => {

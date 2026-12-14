@@ -22,7 +22,7 @@
  * 它是派生数据的版本，不是库版本：重建读的是当前森林，所以不需要动 `WORKSPACE_VERSION`
  * 或表结构，下次启动发现版本不一致会自己重铺。
  */
-export const FTS_TOKENIZER_VERSION = 'jieba-wasm@2.4.0+pinyin-pro@3.29.5:v5'
+export const FTS_TOKENIZER_VERSION = 'jieba-wasm@2.4.0+pinyin-pro@3.29.5:v6'
 
 /**
  * 整段发音只索引前 N 个音节。
@@ -98,8 +98,10 @@ export function tokenizeText(text: string, cut: CutFn, pinyin: PinyinFn): Tokeni
   const syllables: string[] = []
   const wordJoined: string[] = []
   const wordInitials: string[] = []
+  const ownWords: string[][] = []
   for (const word of words) {
     const own = syllablesOf(word, pinyin)
+    ownWords.push(own)
     syllables.push(...own)
     if (own.length >= 2) {
       wordJoined.push(own.join(''))
@@ -119,6 +121,28 @@ export function tokenizeText(text: string, cut: CutFn, pinyin: PinyinFn): Tokeni
       const initials = whole.map((s) => s[0]!).join('')
       if (!wordJoined.includes(joined)) tokens.push(joined)
       if (!wordInitials.includes(initials)) tokens.push(initials)
+    }
+  }
+  /**
+   * 跨词拼接 token：正文里一个短语不在字段开头时，整段 token 只覆盖开头那一截；
+   * 词级 token 又各自为政 ⇒ 连续拼音没有空格去查（`neirongxunzhi` / `nrxz`）会落空。
+   * 相邻 2–3 个词的拼接与首字母各补一份（音节总数封顶，避免长段落把索引撑大）。
+   */
+  const seen = new Set(tokens)
+  const push = (tok: string): void => {
+    if (!seen.has(tok)) {
+      seen.add(tok)
+      tokens.push(tok)
+    }
+  }
+  for (let i = 0; i < ownWords.length; i++) {
+    for (let span = 2; span <= 3 && i + span <= ownWords.length; span++) {
+      const win = ownWords.slice(i, i + span)
+      if (win.some((w) => w.length === 0)) continue
+      const flat = win.flat()
+      if (flat.length < 2 || flat.length > 32) continue
+      push(flat.join(''))
+      push(flat.map((s) => s[0]!).join(''))
     }
   }
 
