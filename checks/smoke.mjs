@@ -49441,6 +49441,81 @@ await check('T518 跨块文字选区：Tab 缩进覆盖块、淡底画出作用�
   return '跨块划字 → Tab 整段缩进且淡底预告作用域；同块划选仍只动一块，撤销一步回原层'
 })
 
+await check('T519 跨块划字 ⇄ 块选区：Esc 切换/退回同一段，扩展后仍回原文，结构写后不回退', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.waitForTimeout(150)
+  const ids = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const anchor = ed.insert.insertBlockAfter(rootId, '锚锚锚锚')
+    const a = ed.insert.insertBlockAfter(anchor, 'AAAA')
+    const b = ed.insert.insertBlockAfter(a, 'BBBB')
+    const c = ed.insert.insertBlockAfter(b, 'CCCC')
+    const d = ed.insert.insertBlockAfter(c, 'DDDD')
+    return { a, b, c, d }
+  })
+  await page.waitForFunction(
+    (x) => [x.a, x.b, x.c, x.d].every((id) => document.querySelector(`.blk[data-block-id="${id}"] .tx`)),
+    ids,
+    { timeout: 3000 },
+  )
+  const rect = async (id) =>
+    page.evaluate((id) => {
+      const r = document.querySelector(`.blk[data-block-id="${id}"] .tx`).getBoundingClientRect()
+      return { x: r.left + 2, y: r.top + r.height / 2 }
+    }, id)
+  const state = () =>
+    page.evaluate(() => ({
+      count: window.__qua.snapshot().blockSelectionCount,
+      text: document.getSelection()?.toString() ?? '',
+    }))
+  const drag = async (from, to) => {
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(to.x, to.y, { steps: 8 })
+    await page.mouse.up()
+  }
+
+  // ① 跨块划字 → Esc：切成同批块；再 Esc：原文整段回来
+  await drag(await rect(ids.a), await rect(ids.c))
+  await page.waitForTimeout(100)
+  const original = (await state()).text
+  assert(original.includes('AAAA') && original.includes('BBBB'), `前置应有跨块文字选区：${original}`)
+  await page.keyboard.press('Escape')
+  let s = await state()
+  assert(s.count === 3 && s.text === '', `Esc 应切成三块选区且清掉字高亮：${JSON.stringify(s)}`)
+  await page.keyboard.press('Escape')
+  s = await state()
+  assert(s.count === 0 && s.text === original, `再 Esc 应原样退回那段字：${JSON.stringify({ s, original })}`)
+
+  // ② 切成块选区后 Shift+↓ 扩展，退回时仍是**进来前**那段字，不是扩展后的范围
+  await drag(await rect(ids.a), await rect(ids.c))
+  await page.waitForTimeout(100)
+  const origin2 = (await state()).text
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Shift+ArrowDown')
+  await page.waitForTimeout(80)
+  s = await state()
+  assert(s.count === 4, `Shift+↓ 应扩到四块：${JSON.stringify(s)}`)
+  await page.keyboard.press('Escape')
+  s = await state()
+  assert(s.count === 0 && s.text === origin2, `扩展后退回仍是原文字选区：${JSON.stringify({ s, origin2 })}`)
+
+  // ③ 结构写消费来路：缩进后 Esc 不再退回旧文字
+  await drag(await rect(ids.a), await rect(ids.c))
+  await page.waitForTimeout(100)
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Tab')
+  await page.waitForTimeout(150)
+  await page.keyboard.press('Escape')
+  s = await state()
+  assert(s.count === 0 && s.text === '', `结构写后 Esc 不该回到过期文字：${JSON.stringify(s)}`)
+
+  await ctx.close()
+  return 'Esc 把跨块划字切成同批块并可原样退回；扩展不丢来路，结构写后不作废回退'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

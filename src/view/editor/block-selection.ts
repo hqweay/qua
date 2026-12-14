@@ -23,11 +23,13 @@ import { enterCodeBody } from './code-body.ts'
 import { offsetAtPoint } from './hit-paint.ts'
 import { rowHitById, rowHitByY, rowSelectable, type RowHost } from './row-hit.ts'
 
+/** 块选区从哪来：Esc 退出时要还原的那一格，或跨块划字的整段（`ed.sel` 在选区态为空，别处拿不到） */
+export type BlockSelOrigin = { kind: 'caret'; blockId: string; off: number } | { kind: 'text'; sel: Sel }
+
 export interface BlockSel {
   ids: string[]
   anchor: string
-  /** 进入块选区前那一格光标；Esc 退出时原样还回去（块选区态 `ed.sel` 为空，别处拿不到） */
-  caret?: { blockId: string; off: number }
+  origin?: BlockSelOrigin
 }
 
 /**
@@ -63,6 +65,18 @@ export class BlockSelection {
 
   blockSelectionIds(): string[] {
     return this.blockSel ? [...this.blockSel.ids] : []
+  }
+
+  /** 建块选区的唯一入口：正文里那条路也必须经它，来路才能被记住 */
+  private enterBlockSelection(ids: readonly string[], anchor: string, origin?: BlockSelOrigin): boolean {
+    if (ids.length === 0) return false
+    this.blockSel = { ids: [...ids], anchor, origin }
+    this.ed.sel = null
+    document.getSelection()?.removeAllRanges()
+    this.ed.markCaret()
+    this.paintBlockSel()
+    this.ed.events.selChange?.()
+    return true
   }
 
   /** 拖拽用：选中块的**最上层根**（祖先也在选区里 ⇒ 只留祖先，避免父子被搬两次）。
@@ -206,13 +220,7 @@ export class BlockSelection {
       if (r.depth <= base) break
       if (rowSelectable(r.block)) ids.push(r.block.id)
     }
-    this.blockSel = { ids, anchor: id }
-    this.ed.sel = null
-    document.getSelection()?.removeAllRanges()
-    this.ed.markCaret()
-    this.paintBlockSel()
-    this.ed.events.selChange?.()
-    return true
+    return this.enterBlockSelection(ids, id)
   }
 
   /** 全选块：与键盘、拖选共用同一份对象判据，只有不可操作投影不参与 */
@@ -221,14 +229,7 @@ export class BlockSelection {
       .rows()
       .filter((r) => rowSelectable(r.block))
       .map((r) => r.block.id)
-    if (ids.length === 0) return false
-    this.blockSel = { ids, anchor: ids[0]! }
-    this.ed.sel = null
-    document.getSelection()?.removeAllRanges()
-    this.ed.markCaret()
-    this.paintBlockSel()
-    this.ed.events.selChange?.()
-    return true
+    return this.enterBlockSelection(ids, ids[0]!)
   }
 
   /**
@@ -241,14 +242,22 @@ export class BlockSelection {
     if (this.blockSel) return false
     const id = this.ed.sel?.aBlock
     if (!id || !this.visibleIds().includes(id)) return false
-    const from = this.ed.sel ? { blockId: this.ed.sel.aBlock, off: this.ed.sel.aOff } : undefined
-    this.blockSel = { ids: [id], anchor: id, caret: from }
-    this.ed.sel = null
-    document.getSelection()?.removeAllRanges()
-    this.ed.markCaret()
-    this.paintBlockSel()
-    this.ed.events.selChange?.()
-    return true
+    const s = this.ed.sel!
+    return this.enterBlockSelection([id], id, { kind: 'caret', blockId: s.aBlock, off: s.aOff })
+  }
+
+  /** Esc 在跨块文字选区上：换成同一批块，并记住那段字；再按 Esc 原样还回去 */
+  selectBlocksFromText(): boolean {
+    if (this.blockSel) return false
+    const s = this.ed.sel
+    if (!s || s.aBlock === s.hBlock) return false
+    const ids = this.textCoverageIds()
+    return this.enterBlockSelection(ids, ids[0]!, { kind: 'text', sel: { ...s } })
+  }
+
+  /** Esc 的唯一「选中块」入口：跨块划字转成同批块，否则仍是折叠光标的整块选中 */
+  selectFromCurrentSelection(): boolean {
+    return this.selectBlocksFromText() || this.selectCurrentBlock()
   }
 
   clearBlockSelection(): void {
@@ -271,11 +280,16 @@ export class BlockSelection {
     if (!sel) return false
     this.blockSel = null
     this.paintBlockSel()
+    if (sel.origin?.kind === 'text') {
+      this.ed.sel = { ...sel.origin.sel }
+      this.ed.reprojectSel()
+      return true
+    }
     const at = (id: string, off: number) => {
       const b = locate(this.ed.doc, id)?.block
       return b ? { blockId: id, off: Math.min(off, plainLen(b.content)) } : null
     }
-    const target = (sel.caret && at(sel.caret.blockId, sel.caret.off)) || (sel.ids[0] && at(sel.ids[0], 0))
+    const target = (sel.origin?.kind === 'caret' && at(sel.origin.blockId, sel.origin.off)) || (sel.ids[0] && at(sel.ids[0], 0))
     if (target) this.ed.placeCaretAndFocus(target.blockId, target.off)
     else this.ed.events.selChange?.()
     return true
@@ -297,7 +311,7 @@ export class BlockSelection {
     const visible = new Set(this.visibleIds())
     const ids = sel.ids.filter((id) => visible.has(id))
     if (ids.length === sel.ids.length) return false
-    this.blockSel = ids.length === 0 ? null : { ids, anchor: visible.has(sel.anchor) ? sel.anchor : ids[0]!, caret: sel.caret }
+    this.blockSel = ids.length === 0 ? null : { ids, anchor: visible.has(sel.anchor) ? sel.anchor : ids[0]!, origin: sel.origin }
     this.paintBlockSel()
     this.ed.events.selChange?.()
     return true
@@ -309,13 +323,7 @@ export class BlockSelection {
     const valid = ids.filter((id) => visible.has(id))
     if (valid.length === 0) return false
     const a = anchor && valid.includes(anchor) ? anchor : valid[0]!
-    this.blockSel = { ids: valid, anchor: a }
-    this.ed.sel = null
-    document.getSelection()?.removeAllRanges()
-    this.ed.markCaret()
-    this.paintBlockSel()
-    this.ed.events.selChange?.()
-    return true
+    return this.enterBlockSelection(valid, a)
   }
 
   /** Enter：清块选区，光标落到**首个选中块**的 0 位，不建块 */
@@ -366,7 +374,7 @@ export class BlockSelection {
     if (ni < 0 || ni >= ids.length) return true
     const next = this.blockRange(anchor, ids[ni]!)
     if (next.length === 0) return true
-    this.blockSel = { ids: next, anchor }
+    this.blockSel = { ids: next, anchor, origin: this.blockSel?.origin }
     this.ed.sel = null
     document.getSelection()?.removeAllRanges()
     this.paintBlockSel()
@@ -388,7 +396,7 @@ export class BlockSelection {
     if (!sel) return false
     const ids = this.rowsBetween(sel.anchor, id)
     if (ids.length === 0) return false
-    this.blockSel = { ids, anchor: sel.anchor }
+    this.blockSel = { ids, anchor: sel.anchor, origin: sel.origin }
     this.ed.sel = null
     document.getSelection()?.removeAllRanges()
     this.ed.markCaret()
@@ -584,7 +592,7 @@ export class BlockSelection {
     }
     const ids = this.blockRange(d.startId, hit?.id ?? d.startId)
     if (ids.length) {
-      this.blockSel = { ids, anchor: d.startId }
+      this.blockSel = { ids, anchor: d.startId, origin: this.blockSel?.origin }
       this.paintBlockSel()
     }
     return true
@@ -607,6 +615,7 @@ export class BlockSelection {
 
   /** 删除选中的块（一次撤销；子树随块走；section 根不删） */
   deleteSelectedBlocks(): boolean {
+    this.consumeOrigin()
     return this.deleteBlocks(this.blockSel?.ids ?? [])
   }
 
@@ -681,6 +690,11 @@ export class BlockSelection {
     return flatten(this.ed.doc).filter((b) => targetIds.has(b.id))
   }
 
+  /** 结构写消费掉来路：字已经不在原处，再 Esc 不该退回一个过期选区 */
+  private consumeOrigin(): void {
+    if (this.blockSel?.origin) this.blockSel = { ...this.blockSel, origin: undefined }
+  }
+
   /** 三支批量结构动作共用「只动最上层根」的归一；目标既可来自块选区，也可来自文字覆盖 */
   private rootsOf(ids: readonly string[]): string[] {
     return topMostBlocks(this.ed.doc, ids).map((b) => b.id)
@@ -702,6 +716,7 @@ export class BlockSelection {
    * 家里拽出来，是拖拽的语义。搬移复用 `moveBlocksTo` 的 run 管道（一笔事务、一次撤销）。
    */
   moveSelectedBlocks(dir: -1 | 1, ids = this.blockSel?.ids ?? []): boolean {
+    this.consumeOrigin()
     const roots = this.rootsOf(ids)
     if (roots.length === 0) return false
     const target = runShiftTarget(this.ed.doc, roots, dir)
@@ -714,6 +729,7 @@ export class BlockSelection {
 
   /** 批量缩进（Tab）：只动最上层根，子树随块走；一笔撤销；选区保持 */
   indentSelectedBlocks(ids = this.blockSel?.ids ?? []): boolean {
+    this.consumeOrigin()
     const saved = this.ed.sel
     const ok = this.ed.struct.indentMany(this.rootsOf(ids))
     if (ok) this.afterStructural(saved)
@@ -722,6 +738,7 @@ export class BlockSelection {
 
   /** 批量反缩进（Shift+Tab）：同上，逆序处理保持原有次序 */
   outdentSelectedBlocks(ids = this.blockSel?.ids ?? []): boolean {
+    this.consumeOrigin()
     const saved = this.ed.sel
     const ok = this.ed.struct.outdentMany(this.rootsOf(ids))
     if (ok) this.afterStructural(saved)

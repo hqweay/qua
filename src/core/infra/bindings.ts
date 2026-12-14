@@ -157,7 +157,7 @@ export const BINDINGS: Binding[] = [
   //    而这条声明在 `axis-down` 之前 ⇒ 它比退档更优先。缺了它，宽屏里第一次 Esc 被
   //    这条接走（顺手建出一个块选区），第二次 Esc 又被「清空」接走 ⇒ 退档要按三次，
   //    而中途多出来的块选区还会让别处的 Esc 语义跟着漂（实测 T231）。
-  { command: 'core.selection/select-block', kind: 'keymap', key: 'escape', when: 'editorTextFocus && selectionEmpty && !blockSelection && !axisActive', layer: 'core' },
+  { command: 'core.selection/select-block', kind: 'keymap', key: 'escape', when: 'editorTextFocus && (selectionEmpty || textSelectionCrossesBlocks) && !blockSelection && !axisActive', layer: 'core' },
   { command: 'core.menu/slash', kind: 'keymap', key: 'mod+/', when: 'editorTextFocus', layer: 'core' },
   // 复制端定身份（粘贴端零打断）：块上 ⌘C＝多味复制（软内 ⌘V 贴成引用、软外贴出正文），
   // 划选 ⌘C 不在此列（键位不命中 ⇒ 原生复制文本）。⌘⇧C 两个身份档：划选＝块引＋静态锚文本，无划选＝只贴正文（复制份）。

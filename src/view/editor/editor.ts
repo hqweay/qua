@@ -4973,6 +4973,8 @@ export class BlockEditor {
       focus: 'editor',
       editorTextFocus: document.activeElement === this.container || this.container.contains(document.activeElement),
       selectionEmpty: s ? s.aBlock === s.hBlock && s.aOff === s.hOff : true,
+      /** 跨块划字：Esc 把它切成同批块（与 Tab 的结构作用域同一份派生） */
+      textSelectionCrossesBlocks: !this.bsel.hasBlockSelection() && Boolean(s && s.aBlock !== s.hBlock),
       selectionCount: s && !(s.aBlock === s.hBlock && s.aOff === s.hOff) ? (s.aBlock === s.hBlock ? 1 : 2) : 0,
       /** 选区能不能转引用（单块纯文本）：与命令执行时同一份判据 */
       selectionRef: this.selectionSpot() !== null,
