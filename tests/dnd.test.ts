@@ -8,7 +8,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BLOCK_MIME, TAG_MIME, clearDragBlock, clearDragTag, currentDraggedId, currentDraggedTagId, draggedBlockId, draggedTagHostId, draggedTagId, hasBlockPayload, hasTagPayload, isBlockId, resolveDropPlace, setDragBlock, setDragTag } from '../src/view/dnd.ts'
+import { BLOCK_MIME, CARD_MIME, TAB_MIME, TAG_MIME, clearDragBlock, clearDragTag, currentDraggedId, currentDraggedTagId, draggedBlockId, draggedTagHostId, draggedTagId, hasBlockPayload, hasInternalPayload, hasTagPayload, isBlockId, resolveDropPlace, setDragBlock, setDragTag } from '../src/view/dnd.ts'
 
 const ID = '0123456789abcdef0123456789abcdef'
 
@@ -65,13 +65,25 @@ test('setDragTag：载荷只有标签 id，宿主只住在悬停记忆里', () =
   assert.equal(draggedTagHostId(), 'host-1')
   assert.equal(dt.getData(TAG_MIME), ID)
   assert.equal(dt.getData('text/plain'), '任务', '外部应用只拿到可读名字')
-  assert.equal(dt.effectAllowed, 'copy', '挂标签不摘原块，语义是复制')
+  assert.equal(dt.effectAllowed, 'copyMove', '一次拖拽两种落点：同宿主重排是 move、跨块挂标签是 copy；只许 copy 时浏览器会在重排设 move 那刻撤销整次拖拽')
   assert.ok(hasTagPayload(dt))
   assert.equal(draggedTagId(dt), ID)
   assert.equal(hasBlockPayload(dt), false, '标签不是块，不能走搬块落点')
   clearDragTag()
   assert.equal(currentDraggedTagId(), null)
   assert.equal(draggedTagHostId(), null)
+})
+
+test('hasInternalPayload：四种自家 MIME 任一在场；外部纯文本与空载荷不算', () => {
+  for (const mime of [BLOCK_MIME, CARD_MIME, TAB_MIME, TAG_MIME]) {
+    const dt = fakeDt()
+    dt.setData(mime, 'x')
+    assert.ok(hasInternalPayload(dt), `${mime} 应算内部载荷`)
+  }
+  const external = fakeDt()
+  external.setData('text/plain', '一段外部文字')
+  assert.equal(hasInternalPayload(external), false, '纯文本拖入不是内部载荷，原生插入照常')
+  assert.equal(hasInternalPayload(null), false)
 })
 
 test('isBlockId：32 位十六进制（块 id 的形状，不查库）', () => {

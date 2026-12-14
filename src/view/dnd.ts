@@ -204,6 +204,11 @@ export function hasTagPayload(dt: DataTransfer | null): boolean {
   return dt?.types?.includes(TAG_MIME) ?? false
 }
 
+/** 内部载荷总判据：四种自家 MIME 任一在场（悬停期读 `types` 即可） */
+export function hasInternalPayload(dt: DataTransfer | null): boolean {
+  return hasBlockPayload(dt) || hasCardPayload(dt) || hasTabPayload(dt) || hasTagPayload(dt)
+}
+
 /**
  * 松手期：从载荷里读块 id。
  *

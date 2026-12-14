@@ -13,7 +13,7 @@
  *   1. **组合期（IME composing）不重渲染该块**——否则会打断输入法，`compositionend` 后才补渲染；
  *   2. **键位一个都不在这里处理**——全部交给绑定表，这里只碰「输入与拖拽」。
  */
-import { bindDropTarget, draggedTagHostId, dropHint, dropZone, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, type DropPlace } from '../dnd.ts'
+import { bindDropTarget, draggedTagHostId, dropHint, dropZone, hasInternalPayload, isRefDrag, noteDragRef, resolveDropPlace, setDragBlock, type DropPlace } from '../dnd.ts'
 import { clipboardAssetFiles } from '../clipboard-files.ts'
 import { EDIT_ISLAND_ATTR, inForeignIsland as foreignIsland } from './block-dom.ts'
 import { mdFromHtml, refsFromHtml, tagPayloadFromHtml } from './clipboard-flavor.ts'
@@ -1995,6 +1995,27 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       },
     }),
   )
+  /**
+   * **没被任何落点认领的内部拖拽，在编辑器面上必须吞掉**——落点拒绝只是「这次手势取消」，
+   * 不能降级。非可编辑面上拒绝的后果只是「不亮」；但编辑器是 contenteditable，`.tx` 是
+   * 平台原生插入口，无人认领的 `text/plain`（块 id／标签名）会被插进正文（真鼠标实测：
+   * 标签拖到同行正文松手，名字插进正文中间、归属却没动）。
+   * 判据只读事件本身：已被认领的落点在 `dragover`／`drop` 上都已 `preventDefault`
+   * （`bindDropTarget` 接受分支同节点先跑，内层认领已 `stopPropagation`），能走到这里
+   * 且仍未被 prevent 的就是残余；不重算 accept，不养第二份判据。注册在本文件两个
+   * `bindDropTarget` 之后，正是为了让同节点监听先读到认领结果。
+   * 外部纯文本与选区文本没有内部 MIME，照常走原生插入，不在这里。
+   */
+  on(c, 'dragover', (e: DragEvent) => {
+    if (e.defaultPrevented || !hasInternalPayload(e.dataTransfer)) return
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'
+  })
+  on(c, 'drop', (e: DragEvent) => {
+    if (e.defaultPrevented || !hasInternalPayload(e.dataTransfer)) return
+    e.preventDefault()
+    e.stopPropagation()
+  })
   on(c, 'dragend', () => br.endDrag())
 
   return () => {
