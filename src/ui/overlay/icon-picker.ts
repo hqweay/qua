@@ -35,6 +35,12 @@ export interface IconPickerOpts {
   /** 选了色（'' ＝ 摘）⇒ 不关浮层、就地更新选中态 */
   onColor?: (color: string) => void
   /**
+   * **标签的正文染色配置**（只给标签块的脸入口传）：两个开关行，点了不关浮层。
+   * `children` 是 `text` 的从属项——`text` 关时它置灰（没有染色就没有扩散）
+   * 但已存的值保留，重新开 `text` 时恢复。
+   */
+  dye?: { text: boolean; children: boolean; onChange: (patch: { dyeText?: boolean; dyeChildren?: boolean }) => void }
+  /**
    * 最近使用的图标值（最新在前）；给了才画那一行。**给函数**：选择器会在
    * 自定义色后整棵重画（让新色立刻出现在色行），getter 保证读到的是最新一份。
    */
@@ -166,6 +172,43 @@ export function renderIconPicker(host: HTMLElement, o: IconPickerOpts): void {
     colorRow.appendChild(custom)
     syncColor(o.color ?? '')
     box.appendChild(colorRow)
+
+    /* ---------------------------------------------------------- 染色行 */
+    // 标签配置：默认两项都关。开关就地生效不关浮层（与色点同一节奏）；
+    // 状态写回 o.dye 本身——自定义色确认会整面重画，重画读到的须是点过后的值。
+    if (o.dye) {
+      const dyeRow = document.createElement('div')
+      dyeRow.className = 'icon-picker-dye'
+      const mkDyeChip = (label: string): HTMLButtonElement => {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = 'icon-picker-dye-chip ui-btn'
+        b.textContent = label
+        dyeRow.appendChild(b)
+        return b
+      }
+      const textChip = mkDyeChip(t('ui.iconPicker.dyeText'))
+      const childrenChip = mkDyeChip(t('ui.iconPicker.dyeChildren'))
+      const syncDye = (): void => {
+        if (o.dye!.text) textChip.dataset.on = '1'
+        else delete textChip.dataset.on
+        if (o.dye!.children) childrenChip.dataset.on = '1'
+        else delete childrenChip.dataset.on
+        childrenChip.disabled = !o.dye!.text
+      }
+      textChip.addEventListener('click', () => {
+        o.dye!.text = !o.dye!.text
+        o.dye!.onChange({ dyeText: o.dye!.text })
+        syncDye()
+      })
+      childrenChip.addEventListener('click', () => {
+        o.dye!.children = !o.dye!.children
+        o.dye!.onChange({ dyeChildren: o.dye!.children })
+        syncDye()
+      })
+      syncDye()
+      box.appendChild(dyeRow)
+    }
   }
 
   /* ------------------------------------------------------------ tab 条 */

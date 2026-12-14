@@ -1976,7 +1976,11 @@ export function bindEditorEvents(br: EditorBridge): () => void {
       targetId: (e) => dropAt(e).targetId,
       accept: (_tagId, e) => {
         const at = dropAt(e)
-        return at.targetId !== null && at.targetId !== draggedTagHostId()
+        // 同宿主判的是指针所在的原行，不是 dropAt 改写后的落点行：
+        // 指针在宿主行下区时改写目标是下一行（多半是它的首个子块），
+        // 按改写后的 id 判会把同宿主重排当跨块挂标签挂到子块上。
+        const rawId = rowOf(e)?.dataset.blockId ?? null
+        return at.targetId !== null && rawId !== null && rawId !== draggedTagHostId()
       },
       effect: () => 'copy',
       hint: (tagId) => t('ui.dnd.tagToBlock', { name: br.tagLabel?.(tagId) ?? tagId }),

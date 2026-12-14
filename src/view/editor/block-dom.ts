@@ -21,8 +21,9 @@ import {
   calloutTypeOf,
   calloutTypesOf,
   choiceColorCss,
+  dyeSourceOfByFind,
   identityColorCss,
-  primaryColorOfByFind,
+  inheritedDyeColorOf,
   QUOTE_TYPE,
   DEFAULT_BLOCK_TYPE,
   DIVIDER_TYPE,
@@ -565,6 +566,10 @@ export function makeTagsEl(
   // 只有同宿主≥2 枚且有回调时才接前者那条「重排」落点。
   const reorderable = tags.length >= 2 && onReorder !== undefined
   const draggingOf = (): HTMLElement | null => el.querySelector<HTMLElement>('.tag-chip[data-dragging]')
+  // 预览挪的是被拖节点本身；取消（Esc／落到外面）没有重画来收口 ⇒ dragend 时按起拖位还原
+  let homeChip: HTMLElement | null = null
+  let homeNext: Node | null = null
+  let landed = false
   for (const tagId of shownTags) {
     const tag = find(tagId)!
     const chip = makeTaggedChip(b.id, tag, blockLabel(tag, find))
@@ -573,11 +578,16 @@ export function makeTagsEl(
     chip.draggable = true
     chip.addEventListener('dragstart', (e) => {
       chip.dataset.dragging = '1'
+      homeChip = chip
+      homeNext = chip.nextSibling
+      landed = false
       // 载荷只有标签 id；宿主 id 留在悬停记忆里，同宿主交给重排、跨宿主交给挂标签
       setDragTag(e.dataTransfer, tagId, b.id, blockLabel(tag, find))
     })
     chip.addEventListener('dragend', () => {
       delete chip.dataset.dragging
+      if (!landed && homeChip === chip && chip.parentNode) chip.parentNode.insertBefore(chip, homeNext)
+      if (homeChip === chip) homeChip = null
     })
     if (reorderable) {
       // 悬停在另一枚 chip 上 ⇒ 按指针在前半/后半决定预览落点（挪的是正在拖的那枚）
@@ -611,10 +621,18 @@ export function makeTagsEl(
   }
   // 落下＝按预览序并回全序整笔交回调；判负（集合不一致）由调用方不写，预览随重渲染复原
   if (reorderable) {
-    el.addEventListener('dragover', (e) => e.preventDefault())
+    el.addEventListener('dragover', (e) => {
+      e.preventDefault()
+      // 拖的是本槽的 chip 才由重排接管；外来的标签拖过本槽时放行给容器落点（跨块挂标签）
+      if (draggingOf()) e.stopPropagation()
+    })
     el.addEventListener('drop', (e) => {
       if (!hasTagPayload(e.dataTransfer)) return
+      // 不是本槽在拖（外来标签落到本行 chip 上）⇒ 不接、不拦，冒泡给容器落点挂标签
+      if (!draggingOf()) return
       e.preventDefault()
+      e.stopPropagation()
+      landed = true
       const order = [...el.querySelectorAll<HTMLElement>('.tag-chip[data-tag-id]')].map((c) => c.dataset.tagId!)
       const full = mergeTagOrder(tagIdsOf(b), order)
       if (full !== null) onReorder!(full)
@@ -1677,14 +1695,17 @@ export function makeBlockEl(
   const tx = document.createElement('span')
   tx.className = 'tx'
   /**
-   * **正文染色**：取色与块标内点同一份（`primaryColorOfByFind`——自己色 ＞
-   * 第一个有色标签），强度走 `text` 变体（与正文色混，保住小字对比）。
+   * **正文染色**：供色只认标签配置（`dyeSourceOfByFind`——归属序第一个
+   * 「配色＋开染色」的标签），强度走 `text` 变体（与正文色混，保住小字对比）；
+   * 祖先链里最近开了子块染色的先供色（`inheritedDyeColorOf`）并压过自己的
+   * 供色标签——级联开时整棵子树同色；没传 ancestors 的表面不继承。
    * 只写局部变量、不写 `color`：`color` 由 `.blk .tx` 一处规则读它，
    * 定义名／分割线那些「休息色」靠自己更高特异性的规则仍压得住；
    * 显式格式（ink mark）与行内原子各有自己的色，也不受继承牵连。
    * 没有可染的色就不写变量——回落与未染色前逐字节一致。
    */
-  const tintColor = primaryColorOfByFind(b, opts.find)
+  // 级联祖先优先于自己的供色标签：开了子块染色，整棵子树一个色，不混第二个标签色
+  const tintColor = inheritedDyeColorOf(opts.ancestors ?? [], opts.find) ?? dyeSourceOfByFind(b, opts.find)?.color
   if (tintColor !== undefined) tx.style.setProperty('--blk-tint', identityColorCss(tintColor, 'text'))
   /**
    * **「这一块是文档」角标**：只在主编辑面的父级大纲里画。

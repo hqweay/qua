@@ -124,7 +124,10 @@ export function setDragTag(dt: DataTransfer | null, tagId: string, hostId: strin
   if (!dt) return
   dt.setData(TAG_MIME, tagId)
   dt.setData(TEXT_MIME, label)
-  dt.effectAllowed = 'copy'
+  // 一次拖拽两种落点：同宿主重排是 move、拖到别的块是 copy——
+  // effectAllowed 只写 copy 时，浏览器会在同宿主 dragover 设 dropEffect='move' 那一刻
+  // 撤销整次拖拽（没有 drop 事件、只有 dragend），重排永远写不进模型。
+  dt.effectAllowed = 'copyMove'
 }
 
 /** 收掉这次的拖拽（`dragend`／`drop` 之后必须调，否则悬停期会读到脏值） */

@@ -97,6 +97,15 @@ export const TAGS_HANDLERS: Record<string, Handler> = {
     const color = a.color === undefined || a.color === null ? null : S(a.color)
     return app.setBlockColor(id, color)
   },
+  /** 设标签染色配置：`dyeText`/`dyeChildren` 缺省 ＝ 不动该项，`false` ＝ 关（删键）；非标签块拒绝 */
+  'core.block/set-dye': (a, app) => {
+    const id = S(a.blockId) || curBlock(app)
+    if (!id) return false
+    return app.setBlockDye(id, {
+      ...(typeof a.dyeText === 'boolean' ? { dyeText: a.dyeText } : {}),
+      ...(typeof a.dyeChildren === 'boolean' ? { dyeChildren: a.dyeChildren } : {}),
+    })
+  },
   /** 设脸：`icon` 缺省/空串 ＝ 摘图标（回落角色默认） */
   'core.block/set-icon': (a, app) => {
     const id = S(a.blockId) || curBlock(app)

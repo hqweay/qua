@@ -32,6 +32,8 @@
  */
 import {
   COLOR_PROP,
+  DYE_CHILDREN_PROP,
+  DYE_TEXT_PROP,
   ICON_PROP,
   blockTypeOf,
   hasList,
@@ -182,33 +184,59 @@ export function colorOfByFind(b: Block, find?: FindBlock): IdentityFaceColor {
 }
 
 /**
- * **正文染色的取色**：自己显式 `_color` > 归属序第一个带显式 `_color` 的标签。
+ * **正文染色的供色标签**：归属序里第一个「配了显式 `_color` 且开了染色」（`_dyeText===true`）的标签。
  *
- * 与块标内点（`identityDotColor(colorOf(...))`）是同一份答案的标量形——
- * 正文只能有一个色，「第一个有色标签」就是色环时内点那一格；两处各答一份
- * 会在多标签时分叉（点说红、字说蓝）。没给 `find` 时自己那一格仍成立：
- * 借色要查标签表，自有色不需要，别让没接 finder 的表面把自有色也吞掉。
+ * 与块标借色刻意分家：借色是无条件的身份回落（恰一色借、多色成环），染色是标签主人的
+ * 选择——默认关，没开任何标签时正文与无染色年代逐字节一致。块自己的 `_color` 不供色：
+ * 那只染它自己的块标，染色只认分类来源。
  */
-export function primaryColorOf(b: Block, byId: ReadonlyMap<string, Block>): string | undefined {
-  const own = prop<string>(b, COLOR_PROP)
-  if (own !== undefined && isColorValue(own)) return own
+export interface DyeSource {
+  /** 供色标签的 `_color` 原值（板 key ∪ hex） */
+  color: string
+  tagId: string
+  /** `_dyeChildren===true`：这一色要不要扩到挂它的块的整棵子树 */
+  cascade: boolean
+}
+
+export function dyeSourceOf(b: Block, byId: ReadonlyMap<string, Block>): DyeSource | undefined {
   for (const t of resolveTagIds(b, byId)) {
+    if (prop<boolean>(t, DYE_TEXT_PROP) !== true) continue
     const c = prop<string>(t, COLOR_PROP)
-    if (c !== undefined && isColorValue(c)) return c
+    if (c !== undefined && isColorValue(c)) {
+      return { color: c, tagId: t.id, cascade: prop<boolean>(t, DYE_CHILDREN_PROP) === true }
+    }
   }
   return undefined
 }
 
-export function primaryColorOfByFind(b: Block, find?: FindBlock): string | undefined {
-  const own = prop<string>(b, COLOR_PROP)
-  if (own !== undefined && isColorValue(own)) return own
+export function dyeSourceOfByFind(b: Block, find?: FindBlock): DyeSource | undefined {
   if (!find) return undefined
   const byId = new Map<string, Block>()
   for (const id of tagIdsOf(b)) {
     const t = find(id)
     if (t) byId.set(id, t)
   }
-  return primaryColorOf(b, byId)
+  return dyeSourceOf(b, byId)
+}
+
+/**
+ * **子树继承的供色**：从最近祖先往根走，最近的「供色标签开了级联」的祖先供色。
+ *
+ * 级联色只认祖先自己那枚供色标签（第一个开染色的标签）：它没开级联，这一位
+ * 祖先对子树不出色（继续往上找）；第二个标签的级联不单独生效——子树要么
+ * 继承祖先那一个色、要么不继承，不出现父一个色子一个色。
+ * 优先级合起来一句：有级联祖先时整棵子树同色（压过子块自己的供色标签），
+ * 没有级联祖先才看自己那枚供色标签。
+ */
+export function inheritedDyeColorOf(ancestorIds: readonly string[], find?: FindBlock): string | undefined {
+  if (!find) return undefined
+  for (let i = ancestorIds.length - 1; i >= 0; i--) {
+    const a = find(ancestorIds[i]!)
+    if (!a) continue
+    const src = dyeSourceOfByFind(a, find)
+    if (src?.cascade) return src.color
+  }
+  return undefined
 }
 
 /** 身份 token 的名字前缀（`tokens.css` 的 `--ui-identity-<key>[-soft]`；封闭集测试钉两表一一对应） */

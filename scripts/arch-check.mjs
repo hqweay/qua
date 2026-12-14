@@ -1774,7 +1774,7 @@ function commandDecls() {
     '_type', '_lang', '_callout', '_calloutTypes', '_code', '_math', '_asset', '_ref', '_w', '_align', '_icon', '_color', '_date', '_aliases', '_lists', '_display', '_query', '_views', '_activeView', '_defaultFilter', '_defaultDisplayProps', '_defaultShowPaths', '_defaultGroup',
     '_embed', '_kind', '_format', '_rollup', '_formula', '_target', '_targetProp', '_unit', '_fieldDefs', '_fieldHidden', '_exclusiveTo', '_choices', '_use', '_cardinality', '_ownProps', '_uiPosition', '_default',
     '_belongsTo', '_tags', '_mounts', '_conflicts', '_deletedAt', '_childProps', '_childPropsFollow', '_childPropsForRefs', '_annotates', '_cite', '_refTags', '_refView', '_refDomain', '_representative', '_automation',
-    '_style', '_start', '_docMode',
+    '_style', '_start', '_docMode', '_dyeText', '_dyeChildren',
   ])
   const hits = []
   const unionKeys = new Set()
@@ -2122,33 +2122,39 @@ function commandDecls() {
 
 {
   /**
-   * 卡片拖拽的 `dropEffect` 必须被载荷的 `effectAllowed` 允许。
+   * 拖拽的 `dropEffect` 必须被载荷的 `effectAllowed` 允许（卡片与标签两种载荷）。
    *
-   * 真事故：侧槽 tab 落点声明 `effect:'copy'`，而 `setDragCard` 只允许 `move`；
-   * 合成 `DragEvent` 探针照样绿，真鼠标拖拽却连 `drop` 都不触发（Chrome 的
-   * HTML5 DnD 协商：dropEffect 必须落在 effectAllowed 里）。静默失败，零报错。
-   * 判据是静态的：卡片载荷的 effectAllowed 与所有 `kind:'card'` 落点的 effect 都是字面量，
+   * 真事故两起同形：侧槽 tab 落点声明 `effect:'copy'` 而 `setDragCard` 只允许 `move`；
+   * 行尾标签重排在 dragover 里设 `dropEffect='move'` 而 `setDragTag` 只许 `copy`。
+   * 合成 `DragEvent` 探针照样绿，真鼠标拖拽却连 `drop` 都不触发（只有 dragend）——
+   * Chrome 的 HTML5 DnD 协商：dropEffect 必须落在 effectAllowed 里。静默失败，零报错。
+   * 判据是静态的：载荷的 effectAllowed 与落点的 effect（`bindDropTarget` 的声明、
+   * 或同函数里对 `hasTagPayload` 守卫的 `dataTransfer.dropEffect =` 字面量赋值）都是字面量，
    * 两条一比就知道哪一处会被浏览器拒掉；`effect` 是函数的落点留给运行时。
    */
   const dnd = tsFile(join(ROOT, 'src/view/dnd.ts'))
-  let allowed = null
-  const findAllowed = (n) => {
-    if (ts.isFunctionDeclaration(n) && n.name?.text === 'setDragCard') {
-      const inside = (m) => {
-        if (
-          ts.isBinaryExpression(m) &&
-          m.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-          ts.isPropertyAccessExpression(m.left) &&
-          m.left.name.text === 'effectAllowed' &&
-          isStrLike(m.right)
-        ) allowed = m.right.text
-        ts.forEachChild(m, inside)
+  const allowedOf = (fnName) => {
+    let allowed = null
+    const findAllowed = (n) => {
+      if (ts.isFunctionDeclaration(n) && n.name?.text === fnName) {
+        const inside = (m) => {
+          if (
+            ts.isBinaryExpression(m) &&
+            m.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            ts.isPropertyAccessExpression(m.left) &&
+            m.left.name.text === 'effectAllowed' &&
+            isStrLike(m.right)
+          ) allowed = m.right.text
+          ts.forEachChild(m, inside)
+        }
+        ts.forEachChild(n, inside)
       }
-      ts.forEachChild(n, inside)
+      ts.forEachChild(n, findAllowed)
     }
-    ts.forEachChild(n, findAllowed)
+    ts.forEachChild(dnd.sf, findAllowed)
+    return allowed
   }
-  ts.forEachChild(dnd.sf, findAllowed)
+  const allowedByKind = { card: allowedOf('setDragCard'), tag: allowedOf('setDragTag') }
 
   const PERMITS = {
     all: ['none', 'copy', 'copyMove', 'link', 'linkMove', 'move'],
@@ -2157,6 +2163,12 @@ function commandDecls() {
   }
   const hits = []
   let checked = 0
+  const reconcile = (where, kind, effectText, setter) => {
+    const allowed = allowedByKind[kind]
+    if (allowed === null || allowed === undefined) hits.push(`${where}  读不到 ${setter} 的 effectAllowed（规则本身失效）`)
+    else if (!(PERMITS[allowed] ?? []).includes(effectText))
+      hits.push(`${where}  ${kind} 落点 effect=${effectText} 不在载荷 effectAllowed=${allowed} 里，真拖不会 drop`)
+  }
   for (const f of srcFiles) {
     const { sf } = tsFile(f)
     const visit = (n) => {
@@ -2167,17 +2179,35 @@ function commandDecls() {
         )
         const kind = prop('kind')
         const kindText = kind && isStrLike(kind.initializer) ? kind.initializer.text : 'block'
-        if (kindText === 'card') {
+        if (kindText === 'card' || kindText === 'tag') {
           const effect = prop('effect')
           const effectText = effect ? (isStrLike(effect.initializer) ? effect.initializer.text : null) : 'move'
           // effect 是函数的落点：含义随悬停变，静态推不出，留给运行时协商
           if (effectText !== null) {
             checked++
-            const where = `${rel(f)}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`
-            if (allowed === null) hits.push(`${where}  读不到 setDragCard 的 effectAllowed（规则本身失效）`)
-            else if (!(PERMITS[allowed] ?? []).includes(effectText))
-              hits.push(`${where}  card 落点 effect=${effectText} 不在载荷 effectAllowed=${allowed} 里，真拖不会 drop`)
+            reconcile(`${rel(f)}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`, kindText, effectText, kindText === 'card' ? 'setDragCard' : 'setDragTag')
           }
+        }
+      }
+      // 手写 dragover（标签重排两面）：守护函数里出现 hasTagPayload 时，其中的 dropEffect 字面量赋值对 tag 载荷对账
+      if (ts.isFunctionLike(n)) {
+        let guarded = false
+        let assigned = null
+        const scan = (m) => {
+          if (ts.isCallExpression(m) && m.expression.getText(sf) === 'hasTagPayload') guarded = true
+          if (
+            ts.isBinaryExpression(m) &&
+            m.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+            ts.isPropertyAccessExpression(m.left) &&
+            m.left.name.text === 'dropEffect' &&
+            isStrLike(m.right)
+          ) assigned = m.right.text
+          ts.forEachChild(m, scan)
+        }
+        ts.forEachChild(n, scan)
+        if (guarded && assigned !== null) {
+          checked++
+          reconcile(`${rel(f)}:${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}`, 'tag', assigned, 'setDragTag')
         }
       }
       ts.forEachChild(n, visit)
@@ -2186,10 +2216,10 @@ function commandDecls() {
   }
   add({
     id: 41,
-    title: '卡片落点的 dropEffect 与载荷的 effectAllowed 对账（失配时真拖不 drop，合成事件照样绿）',
-    method: 'TypeScript AST 读 `setDragCard` 里 `effectAllowed` 的字面量，再扫所有 `bindDropTarget` 的 `kind:\'card\'` 落点，比 `effect` 是否被允许',
-    scope: `src/**/*.ts（卡片落点 ${checked} 处；effect 是函数的落点不在静态面）`,
-    whitelist: '`effect` 不是字面量（动态协商）与载荷 effectAllowed 不是字面量的落点不判；其它载荷种类不判',
+    title: '落点的 dropEffect 与载荷的 effectAllowed 对账（卡片＋标签；失配时真拖不 drop，合成事件照样绿）',
+    method: 'TypeScript AST 读 `setDragCard`／`setDragTag` 里 `effectAllowed` 的字面量，再扫 `bindDropTarget` 的 `kind:\'card\'|\'tag\'` 落点与 `hasTagPayload` 守卫函数里的 `dropEffect` 字面量赋值，逐条比是否被允许',
+    scope: `src/**/*.ts（落点 ${checked} 处；effect 是函数的落点不在静态面）`,
+    whitelist: '`effect` 不是字面量（动态协商）与载荷 effectAllowed 不是字面量的落点不判；block/tab 载荷不判',
     hits: hits.length,
     detail: hits,
     note: '这是 HTML5 DnD 的协商契约，不是写法偏好：改载荷或改落点都应先过这里；`copyMove` 这类等价写法照样过',

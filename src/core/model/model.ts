@@ -115,6 +115,18 @@ export function authoredTextOf(b: Block): string {
  */
 export const COLOR_PROP = '_color' as const
 
+/**
+ * **标签的正文染色配置**（住标签块上；缺席＝关，默认不启用）。
+ *
+ * `_dyeText` 开 ⇒ 挂了它的块，正文按它的 `_color` 染色（取第一个同时满足
+ * 「配了色＋开了染色」的归属标签）；`_dyeChildren` 开 ⇒ 染色范围从这一块
+ * 扩到它的整棵子树（最近的开启祖先供色）。只认恒真 `true` 落盘：
+ * 关＝删键，盘上不留一份说了等于没说的 false。
+ * 块自己的 `_color` 不染正文（那只染块标）——染色是分类的发言，不是身份的。
+ */
+export const DYE_TEXT_PROP = '_dyeText' as const
+export const DYE_CHILDREN_PROP = '_dyeChildren' as const
+
 /** 色板 key：红橙黄绿青蓝紫粉。样式层按同一组名字给 `--ui-identity-<name>` 对 */
 export const IDENTITY_COLORS = ['red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'purple', 'pink'] as const
 export type IdentityColorKey = (typeof IDENTITY_COLORS)[number]
@@ -542,6 +554,8 @@ export type SystemPropId =
   | typeof ASSET_ALIGN_PROP
   | typeof ICON_PROP
   | typeof COLOR_PROP
+  | typeof DYE_TEXT_PROP
+  | typeof DYE_CHILDREN_PROP
   | '_date'
   // 地址与露面（语义见文件顶部的「列表」说明；存储位在这里）
   | typeof ALIASES_PROP

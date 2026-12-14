@@ -76,6 +76,8 @@ export interface ConfigSectionsCtx {
   /* ---- 脸（弹窗头部用；面板的脸行只作入口，走自己的路） ---- */
   /** 脸的写（命令面：撤销与落盘都在那条路上）；给了才画脸位 */
   setFace?: (patch: { icon?: string; color?: string }) => void
+  /** 标签染色配置的写（命令面 `core.block/set-dye`：成员行连带重画都在那条路上）；缺省时开关走 `write` 直写 */
+  setDye?: (patch: { dyeText?: boolean; dyeChildren?: boolean }) => void
   /** 最近自定义色（设备态）——色行的快捷段（记账归 `setFace` 一侧） */
   recentColors?: () => readonly string[]
   /** 浮层装配（脸选择器内嵌用——弹窗已经占着 popover 位） */
@@ -319,6 +321,10 @@ export function tagsContent(ctx: ConfigSectionsCtx): HTMLElement {
   // 任意一枚都能拖去挂到别的块；同宿主的重排落点只在 ≥2 枚且有回调时接
   const reorderable = tags.length >= 2 && ctx.reorderTags !== undefined
   const draggingOf = (): HTMLElement | null => value.querySelector<HTMLElement>('.props-tag[data-dragging]')
+  // 预览挪的是被拖节点本身；取消没有重画来收口 ⇒ dragend 时按起拖位还原（与行尾面同一口径）
+  let homeChip: HTMLElement | null = null
+  let homeNext: Node | null = null
+  let landed = false
   for (const tag of tags) {
     const chip = document.createElement('span')
     chip.className = 'props-tag'
@@ -332,10 +338,15 @@ export function tagsContent(ctx: ConfigSectionsCtx): HTMLElement {
     chip.draggable = true
     chip.addEventListener('dragstart', (e) => {
       chip.dataset.dragging = '1'
+      homeChip = chip
+      homeNext = chip.nextSibling
+      landed = false
       setDragTag(e.dataTransfer, tag.id, hostId, displayNameOf(tag))
     })
     chip.addEventListener('dragend', () => {
       delete chip.dataset.dragging
+      if (!landed && homeChip === chip && chip.parentNode) chip.parentNode.insertBefore(chip, homeNext)
+      if (homeChip === chip) homeChip = null
     })
     if (reorderable) {
       // 悬停在另一枚 chip 上 ⇒ 按指针在前半/后半决定预览落点（挪的是正在拖的那枚）
@@ -370,7 +381,11 @@ export function tagsContent(ctx: ConfigSectionsCtx): HTMLElement {
     value.addEventListener('dragover', (e) => e.preventDefault())
     value.addEventListener('drop', (e) => {
       if (!hasTagPayload(e.dataTransfer)) return
+      // 外来的标签落进面板不是重排（序没变）：不接，交给外层落点处理
+      if (!draggingOf()) return
       e.preventDefault()
+      e.stopPropagation()
+      landed = true
       const ids = [...value.querySelectorAll<HTMLElement>('.props-tag[data-panel-tag-id]')].map(
         (el) => el.dataset.panelTagId!,
       )

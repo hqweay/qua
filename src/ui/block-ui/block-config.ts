@@ -16,6 +16,9 @@ import {
   aliasLeaf,
   displayNameOf,
   COLOR_PROP,
+  DYE_CHILDREN_PROP,
+  DYE_TEXT_PROP,
+  hasList,
   ICON_PROP,
   primaryAliasOf,
   prop,
@@ -121,6 +124,51 @@ export function renderBlockConfig(host: HTMLElement, deps: BlockConfigDeps): voi
       host.dataset.faceOpen = host.dataset.faceOpen === '1' ? '0' : '1'
       redraw()
     })
+    // **标签的染色开关摆在脸位旁边**（仅标签块）：不用展开脸面板就看得见能配；
+    // 与面板脸行、浮层选择器里同一对开关，读写同一份 `_dyeText`／`_dyeChildren`。
+    // 写走 ctx.write（关了删键），写完 redraw——开关态每次从盘上现读。
+    if (hasList(b, 'tag')) {
+      const writeDye = (patch: { dyeText?: boolean; dyeChildren?: boolean }): void => {
+        const cur = ctx.block()
+        if (!cur) return
+        // 命令面优先（成员行连带重画在那条路上）；没有接线时才走 write 直写
+        if (ctx.setDye) {
+          ctx.setDye(patch)
+          redraw()
+          return
+        }
+        ctx.write(() => {
+          const props = { ...(cur.props ?? {}) }
+          if (patch.dyeText !== undefined) {
+            if (patch.dyeText) props[DYE_TEXT_PROP] = true
+            else delete props[DYE_TEXT_PROP]
+          }
+          if (patch.dyeChildren !== undefined) {
+            if (patch.dyeChildren) props[DYE_CHILDREN_PROP] = true
+            else delete props[DYE_CHILDREN_PROP]
+          }
+          if (Object.keys(props).length === 0) delete cur.props
+          else cur.props = props
+        })
+        redraw()
+      }
+      const textOn = prop<boolean>(b, DYE_TEXT_PROP) === true
+      const mkDyeChip = (label: string, on: boolean, enabled: boolean, flip: () => void): HTMLButtonElement => {
+        const chip = document.createElement('button')
+        chip.type = 'button'
+        chip.className = 'props-dye-chip ui-btn'
+        chip.textContent = label
+        chip.setAttribute('aria-pressed', on ? 'true' : 'false')
+        chip.disabled = !enabled
+        chip.addEventListener('click', flip)
+        head.appendChild(chip)
+        return chip
+      }
+      mkDyeChip(t('ui.iconPicker.dyeText'), textOn, true, () => writeDye({ dyeText: !textOn }))
+      mkDyeChip(t('ui.iconPicker.dyeChildren'), prop<boolean>(b, DYE_CHILDREN_PROP) === true, textOn, () =>
+        writeDye({ dyeChildren: !(prop<boolean>(b, DYE_CHILDREN_PROP) === true) }),
+      )
+    }
   }
   host.appendChild(head)
   if (hasFaceEntry && host.dataset.faceOpen === '1') {

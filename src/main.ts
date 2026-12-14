@@ -3593,6 +3593,7 @@ const {
   blockName,
   addBlockRole,
   setBlockColor,
+  setBlockDye,
   setBlockIcon,
   setCalloutVariant,
   convertToQuote,
@@ -5064,6 +5065,7 @@ const app: App = {
   addBlockRole: (blockId, role) => addBlockRole(blockId, role),
   removeBlockRole: (blockId, role) => removeBlockRole(blockId, role),
   setBlockColor: (blockId, color) => setBlockColor(blockId, color),
+  setBlockDye: (blockId, patch) => setBlockDye(blockId, patch),
   setBlockIcon: (blockId, icon) => setBlockIcon(blockId, icon),
   blockText: (blockId) => {
     const b = kb.get(blockId)

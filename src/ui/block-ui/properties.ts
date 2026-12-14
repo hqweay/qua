@@ -33,6 +33,9 @@ import type { FieldRow, PropKind, QueryNode, ValueExpr } from '../../core/index.
 import type { PropCreateMode } from '../../core/infra/ports.ts'
 import {
   aliasesOf,
+  DYE_CHILDREN_PROP,
+  DYE_TEXT_PROP,
+  hasList,
   prop,
   refViewOf,
   valueListOf,
@@ -714,7 +717,60 @@ export class PropertiesPanel {
       btn.appendChild(dot)
     }
     btn.addEventListener('click', () => this.deps.pickFace?.(target, btn.getBoundingClientRect()))
-    return labeledRow('prop-face', t('ui.iconPicker.faceEntry'), btn, 'lucide:palette')
+    // 标签块把染色开关摆在脸行里（不用点开浮层才知道能配）——与浮层里的同一对开关
+    // 读写同一份配置；写走 cfg 的 write（与显示模式段同一条路），关了删键。
+    if (!hasList(target, 'tag')) return labeledRow('prop-face', t('ui.iconPicker.faceEntry'), btn, 'lucide:palette')
+    const ctx = this.cfg(target)
+    const writeDye = (patch: { dyeText?: boolean; dyeChildren?: boolean }): void => {
+      // 命令面优先（成员行连带重画在那条路上）；没有接线时才走 write 直写
+      if (ctx.setDye) {
+        ctx.setDye(patch)
+        return
+      }
+      ctx.write(() => {
+        const props = { ...(target.props ?? {}) }
+        if (patch.dyeText !== undefined) {
+          if (patch.dyeText) props[DYE_TEXT_PROP] = true
+          else delete props[DYE_TEXT_PROP]
+        }
+        if (patch.dyeChildren !== undefined) {
+          if (patch.dyeChildren) props[DYE_CHILDREN_PROP] = true
+          else delete props[DYE_CHILDREN_PROP]
+        }
+        if (Object.keys(props).length === 0) delete target.props
+        else target.props = props
+      })
+    }
+    const value = document.createElement('span')
+    value.className = 'prop-value prop-dye-value'
+    value.appendChild(btn)
+    const mkDyeChip = (label: string, on: boolean, enabled: boolean, flip: () => void): HTMLButtonElement => {
+      const chip = document.createElement('button')
+      chip.type = 'button'
+      chip.className = 'props-dye-chip ui-btn'
+      chip.textContent = label
+      chip.setAttribute('aria-pressed', on ? 'true' : 'false')
+      chip.disabled = !enabled
+      chip.addEventListener('click', () => {
+        flip()
+      })
+      value.appendChild(chip)
+      return chip
+    }
+    let textOn = prop<boolean>(target, DYE_TEXT_PROP) === true
+    let childrenOn = prop<boolean>(target, DYE_CHILDREN_PROP) === true
+    const textChip = mkDyeChip(t('ui.iconPicker.dyeText'), textOn, true, () => {
+      textOn = !textOn
+      textChip.setAttribute('aria-pressed', textOn ? 'true' : 'false')
+      childrenChip.disabled = !textOn
+      writeDye({ dyeText: textOn })
+    })
+    const childrenChip = mkDyeChip(t('ui.iconPicker.dyeChildren'), childrenOn, textOn, () => {
+      childrenOn = !childrenOn
+      childrenChip.setAttribute('aria-pressed', childrenOn ? 'true' : 'false')
+      writeDye({ dyeChildren: childrenOn })
+    })
+    return labeledRow('prop-face', t('ui.iconPicker.faceEntry'), value, 'lucide:palette')
   }
 
   /**

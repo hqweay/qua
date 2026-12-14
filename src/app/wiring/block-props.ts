@@ -56,6 +56,8 @@ import {
   writeBlockContent,
   tagMemberIds,
   COLOR_PROP,
+  DYE_CHILDREN_PROP,
+  DYE_TEXT_PROP,
   addAlias,
   addList,
   removeList,
@@ -242,6 +244,47 @@ function setBlockColor(blockId: string, color: string | null): boolean {
     if (Object.keys(props).length === 0) delete b.props
     else b.props = props
   })
+  repaintTagMembers(blockId)
+  return true
+}
+
+/**
+ * **标签外观变化后的重画范围**：成员行（chip／块标／正文染色都读这枚标签的色与配置）
+ * ＋成员的整棵子树（级联染色读的就是祖先的配置）。
+ * writeProps 只重画标签自己那一行——成员行不在它的通知里（`source===self` 跳过自己），
+ * 不顺着成员重画，子行会停在旧修订号的旧样子上（实测：父行已变色、子行还是旧色）。
+ */
+function repaintTagMembers(tagId: string): void {
+  for (const mid of tagMemberIds(tagId, ws.blocks)) {
+    repaintBlock(mid)
+    const mb = findInForest(ws.blocks, mid)
+    if (mb) for (const d of descendants(mb)) repaintBlock(d.id)
+  }
+}
+
+/**
+ * **设标签的正文染色配置**：patch 的每一项 `undefined` ＝ 不动、`true` ＝ 开、`false` ＝ 关（删键——
+ * 只认恒真落盘，关不留一份假状态）。非标签块拒绝：染色只认分类来源，挂在普通块上没有读者。
+ * 没真的改动 ⇒ 不产事务（与 set-color 的幂等摘色同口径）。
+ */
+function setBlockDye(blockId: string, patch: { dyeText?: boolean; dyeChildren?: boolean }): boolean {
+  const b = findInForest(ws.blocks, blockId)
+  if (!b || !hasList(b, 'tag')) return false
+  const curText = prop<boolean>(b, DYE_TEXT_PROP) === true
+  const curChildren = prop<boolean>(b, DYE_CHILDREN_PROP) === true
+  const nextText = patch.dyeText ?? curText
+  const nextChildren = patch.dyeChildren ?? curChildren
+  if (nextText === curText && nextChildren === curChildren) return false
+  writeProps(blockId, () => {
+    const props = { ...(b.props ?? {}) }
+    if (nextText) props[DYE_TEXT_PROP] = true
+    else delete props[DYE_TEXT_PROP]
+    if (nextChildren) props[DYE_CHILDREN_PROP] = true
+    else delete props[DYE_CHILDREN_PROP]
+    if (Object.keys(props).length === 0) delete b.props
+    else b.props = props
+  })
+  repaintTagMembers(blockId)
   return true
 }
 
@@ -657,6 +700,7 @@ const openPropsLineMenu = (blockId: string, anchor: DOMRect): void => {
     blockName,
     addBlockRole,
     setBlockColor,
+    setBlockDye,
     setBlockIcon,
     setCalloutVariant,
     removeBlockRole,

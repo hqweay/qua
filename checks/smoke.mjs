@@ -37146,7 +37146,16 @@ await check('T303 身份色：单色借色／多色环／chip 各染各色；摘
   assert(chips[0].bg !== chipBase.bg && chips[0].fg !== chipBase.fg, `第一枚 chip 应染甲的红（soft 底＋solid 字）：${JSON.stringify({ chips, base: chipBase })}`)
   assert(chips[1].fg !== chips[0].fg, `第二枚 chip 染乙的蓝——各染各的标签色：${JSON.stringify(chips)}`)
 
-  // 正文染色：取第一个有色标签的色（红），混过一档后计算色偏离正文色
+  // 正文染色默认关：标签配了色但没开染色 ⇒ 正文不染（染色是标签主人的选择）
+  const tintOff = await page.evaluate((blockId) => {
+    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)
+    return tx?.style.getPropertyValue('--blk-tint') ?? ''
+  }, info.blockId)
+  assert(tintOff === '', `未开染色的标签不应染正文：${JSON.stringify(tintOff)}`)
+  await page.evaluate((tagId) => window.__qua.invoke('core.block/set-dye', { blockId: tagId, dyeText: true }), info.tagA)
+  await page.waitForTimeout(200)
+
+  // 正文染色：取第一个开了染色的标签的色（红），混过一档后计算色偏离正文色
   const tinted = await page.evaluate((blockId) => {
     const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)
     const probe = document.createElement('span')
@@ -37186,6 +37195,117 @@ await check('T303 身份色：单色借色／多色环／chip 各染各色；摘
 
   await ctx.close()
   return '两个有色标签出色环、摘一个回落 solid 借色、chip 染各染各的标签色、正文按首个有色标签染色、全摘回落中性'
+})
+
+/**
+ * T303b 标签顺序与染色范围。
+ *
+ * 钉三件：① 拖源许可同时含 move 与 copy 由 arch-check [41] 静态对账钉住（同宿主重排设
+ * dropEffect='move'，源只许 copy 时 Chromium 直接撤销整次拖拽——真机实测只有 dragend 没有 drop）；
+ * ② 行尾 chip 合成拖拽落下后 `_tags` 序真翻转、正文染色跟着第一个供色标签走；
+ * ③ 子块染色：标签开 dyeChildren 时子行继承父块标签的色且压过子块自己的供色标签
+ * （子树同色）；关掉后子行回落自己挂的标签色、父行不变。级联开关变化当场重画成员子树。
+ */
+await check('T303b 标签拖拽重排写回模型序＋正文染色跟首标签走；子块染色可开关', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+
+  // 父块（当前屏子树里、带一个活子块的块）＋子块
+  const setup = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const walk = (bs) => {
+      for (const b of bs) {
+        const liveKids = (b.children ?? []).filter((c) => !c.props?._deletedAt)
+        if (
+          liveKids.length > 0 &&
+          b.id !== ed.doc.roots[0]?.id &&
+          !(b.props?._tags?.length) &&
+          document.querySelector(`.blk[data-block-id="${liveKids[0].id}"] > .tx`)
+        )
+          return { parent: b, child: liveKids[0] }
+        const hit = walk(b.children ?? [])
+        if (hit) return hit
+      }
+      return null
+    }
+    const hit = walk(ed.doc.roots)
+    if (!hit) return null
+    // 父块若收着，子行根本不上屏（继承断言会读到空）：先展开
+    const parentEl = document.querySelector(`.blk[data-block-id="${hit.parent.id}"]`)
+    if (parentEl?.dataset.collapsed === '1') ed.toggleCollapse(hit.parent.id)
+    window.__qua.focusBlock(hit.parent.id, 0)
+    window.__qua.invoke('core.editor/insert-tag', { tag: '级联标签' })
+    window.__qua.invoke('core.editor/insert-tag', { tag: '次序标签' })
+    const tagId = (name) => window.__qua.allBlocks().find((x) => x.aliases.includes(name))?.id ?? ''
+    return { parentId: hit.parent.id, childId: hit.child.id, tagA: tagId('级联标签'), tagB: tagId('次序标签') }
+  })
+  assert(setup?.tagA && setup?.tagB, `前置应找出父子块并建出两标签：${JSON.stringify(setup)}`)
+  await page.evaluate(async ({ tagA, tagB }) => {
+    await window.__qua.invoke('core.block/set-color', { blockId: tagA, color: 'green' })
+    await window.__qua.invoke('core.block/set-color', { blockId: tagB, color: 'blue' })
+    await window.__qua.invoke('core.block/set-dye', { blockId: tagA, dyeText: true, dyeChildren: true })
+    await window.__qua.invoke('core.block/set-dye', { blockId: tagB, dyeText: true })
+  }, setup)
+  await page.waitForTimeout(250)
+
+  const tintOf = (id) =>
+    page.evaluate((blockId) => document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)?.style.getPropertyValue('--blk-tint') ?? '', id)
+  const orderOf = () =>
+    page.evaluate((pid) => {
+      const b = window.__qua.__editor.store.find(pid)
+      return (b?.props?._tags ?? []).slice(-2)
+    }, setup.parentId)
+
+  // ③ 级联开：父行、子行同色（第一个供色标签绿）
+  const parentTint = await tintOf(setup.parentId)
+  const childTint = await tintOf(setup.childId)
+  assert(parentTint.includes('--ui-identity-green'), `父行应染级联标签的绿：${parentTint}`)
+  assert(childTint.includes('--ui-identity-green'), `子行应继承同色：${childTint}`)
+
+  // 级联开着时子块自己挂蓝标签也不抢色：子树同色（级联祖先压过子块自己的供色标签）
+  await page.evaluate((cid) => {
+    window.__qua.focusBlock(cid, 0)
+    window.__qua.invoke('core.editor/insert-tag', { tag: '次序标签' })
+  }, setup.childId)
+  await page.waitForTimeout(250)
+  const childTintSelf = await tintOf(setup.childId)
+  assert(childTintSelf.includes('--ui-identity-green'), `级联开时子行应保持父块的绿、不被自己挂的蓝标签抢走：${childTintSelf}`)
+
+  // ① 拖源许可（copyMove）的静态对账在 arch-check [41]（读 setDragTag 字面量 × 落点
+  // dropEffect 字面量）——合成 DataTransfer 在无头 Chrome 里不保留 effectAllowed 写入，
+  // 冒烟里读数恒 none、钉不住；这里只验落下后的行为（②）。
+
+  // ② 合成拖拽把次标签（蓝）拖到级联标签前面：模型序翻转，染色跟着第一个供色标签走
+  const before = await orderOf()
+  await page.evaluate((pid) => {
+    const chips = [...document.querySelectorAll(`.blk[data-block-id="${pid}"] .blk-tags .tag-chip[data-tag-id]`)]
+    const dt = new DataTransfer()
+    const target = chips[0].getBoundingClientRect()
+    // clientY 取行底区：dropAt 会把「这行后面」改写成下一行（子块）——同宿主落下绝不能顺着它挂到子块
+    const ev = (type, el, x) => new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: target.bottom - 1 })
+    chips[1].dispatchEvent(ev('dragstart', chips[1]))
+    chips[0].dispatchEvent(ev('dragover', chips[0], target.left + 1))
+    chips[0].dispatchEvent(ev('drop', chips[0], target.left + 1))
+    chips[1].dispatchEvent(ev('dragend', chips[1]))
+  }, setup.parentId)
+  await page.waitForTimeout(300)
+  const after = await orderOf()
+  assert(JSON.stringify(after) === JSON.stringify([...before].reverse()), `拖拽后 _tags 序应翻转：${JSON.stringify({ before, after })}`)
+  const flippedTint = await tintOf(setup.parentId)
+  assert(flippedTint.includes('--ui-identity-blue'), `重排后正文应取新第一位供色标签的蓝：${flippedTint}`)
+  const childTags = await page.evaluate((cid) => window.__qua.__editor.store.find(cid)?.props?._tags ?? [], setup.childId)
+  assert(JSON.stringify(childTags) === JSON.stringify([setup.tagB]), `同宿主重排不应把父块标签顺手挂到子块（只保留刚给子块挂的次序标签）：${JSON.stringify(childTags)}`)
+
+  // ③ 关掉级联：子行回落到自己挂的蓝标签供色（级联一关，压制解除），父行仍染
+  await page.evaluate((tagId) => window.__qua.invoke('core.block/set-dye', { blockId: tagId, dyeChildren: false }), setup.tagA)
+  await page.waitForTimeout(250)
+  const childTintOff = await tintOf(setup.childId)
+  assert(childTintOff.includes('--ui-identity-blue'), `关掉子块染色后子行应回落自己挂的蓝标签色：${childTintOff}`)
+  const parentTintStill = await tintOf(setup.parentId)
+  assert(parentTintStill.includes('--ui-identity-blue'), `关级联不影响父行自己的染色：${parentTintStill}`)
+
+  await ctx.close()
+  return '拖源许 copyMove、合成重排翻转模型序且染色跟首供色标签走、级联可开关'
 })
 
 /**

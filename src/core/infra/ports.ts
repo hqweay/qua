@@ -804,6 +804,13 @@ export interface App {
    */
   setBlockColor(blockId: string, color: string | null): boolean
   /**
+   * **设标签的正文染色配置**（`_dyeText`／`_dyeChildren`，住标签块上，只认 `true` 落盘）：
+   * patch 里 `undefined` ＝ 不动该项、`true` ＝ 开、`false` ＝ 关（删键）。
+   * 非标签块拒绝——染色配置只属于分类来源。
+   * @returns 真的改了才 `true`（没变化不产事务）
+   */
+  setBlockDye(blockId: string, patch: { dyeText?: boolean; dyeChildren?: boolean }): boolean
+  /**
    * **设脸**（`_icon`）：`null`/空串 ＝ 摘图标（回落角色默认）。值域只放宽不收紧：
    * `lucide:<name>` 或字面文本都收，读侧画不出的名字降级占位。
    */
