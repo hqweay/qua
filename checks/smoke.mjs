@@ -17749,7 +17749,7 @@ const seedPageRef = (page) =>
     return { blockId: b.id, target, runId: atom?.id ?? '' }
   })
 
-await check('T144 锚文本：右键详情浮层设一次 ⇒ 行内显示它；投影／边／提及都不变，且只产一条 upsert', async () => {
+await check('T144 锚文本：右键顶层改名设一次 ⇒ 行内显示它；投影／边／提及都不变，且只产一条 upsert', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
 
@@ -17767,21 +17767,31 @@ await check('T144 锚文本：右键详情浮层设一次 ⇒ 行内显示它；
   assert(before.anchor === undefined, `插入路径**不写** anchor（否则既有引用会冻在插入时刻）：${JSON.stringify(before)}`)
   assert(before.label.length > 0, '前置：引用应显示目标的现算名')
 
-  // 右键那枚引用 ⇒「查看详情」⇒ 浮层里有锚文本输入框（详情浮层是锚文本的入口面）
+  // 右键那枚引用 ⇒ 顶层「修改显示名…」⇒ 焦点直接落进预填并全选的输入框
   await page.evaluate((sel) => {
     document
       .querySelector(sel)
       ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 240, clientY: 160 }))
   }, `#editor [data-atom-id="${setup.runId}"]`)
   await page.waitForTimeout(150)
+  const menuRows = await page.evaluate(() =>
+    [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''),
+  )
+  assert(menuRows.includes('修改显示名…'), `改名入口应在右键第一层：${JSON.stringify(menuRows)}`)
   await page.evaluate(() => {
     ;[...document.querySelectorAll('.layer-item')]
-      .find((el) => el.textContent?.includes('查看详情'))
+      .find((el) => el.textContent?.includes('修改显示名…'))
       ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
   })
-  await page.waitForTimeout(200)
+  await page.waitForTimeout(220)
   const input = page.locator('.popover [data-anchor-input]')
-  assert((await input.count()) === 1, `详情浮层应有且只有一个锚文本输入框：${await page.locator('.popover').innerText()}`)
+  assert((await input.count()) === 1, `改名浮层应有且只有一个锚文本输入框：${await page.locator('.popover').innerText()}`)
+  const focused = await page.evaluate(() => {
+    const el = document.activeElement
+    return el instanceof HTMLInputElement && el.dataset.anchorInput !== undefined &&
+      el.selectionStart === 0 && el.selectionEnd === el.value.length
+  })
+  assert(focused, '右键改名应预填并全选、焦点在输入框')
   assert(
     (await input.getAttribute('placeholder')) === before.label,
     `占位应是目标**此刻**的名字（现算，不是快照）：${await input.getAttribute('placeholder')} ≠ ${before.label}`,
@@ -17789,6 +17799,7 @@ await check('T144 锚文本：右键详情浮层设一次 ⇒ 行内显示它；
   await input.fill('合同第三版')
   await input.press('Enter')
   await page.waitForTimeout(180)
+  assert((await page.locator('.popover').count()) === 0, '回车提交后应关掉改名浮层')
 
   const after = await page.evaluate(
     ({ id, runId }) => ({
@@ -17875,10 +17886,14 @@ await check('T145 锚文本：清空 ⇒ 回到现算名（空串＝删键，不
   return `清锚文本：键被删掉、行内回到现算名（${cleared.label}）`
 })
 
-await check('T145b 右键行内原子：引用/标签各有自己的菜单；变换收进「替换为…」，显示名走同一选择器', async () => {
+await check('T145b 右键行内原子：引用顶层改名，变换仍收在「替换为…」；chip 只摘归属', async () => {
   const { ctx, page } = await freshPage(browser, base)
   await openFirstPage(page)
   const setup = await seedPageRef(page)
+  const beforeLabel = await page.evaluate(
+    (id) => window.__qua.atoms().find((a) => a.id === id)?.label ?? '',
+    setup.runId,
+  )
 
   /** 右键一枚原子/一块 chip，返回菜单标题与行标签（同一份读法，两个用例共用） */
   const openMenuAt = (selector) =>
@@ -17903,55 +17918,33 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单；变
     await page.waitForTimeout(180)
   }
 
-  // ① 右键那枚引用 ⇒ **行内原子**菜单；变换收进「替换为…」，顶层只留动作
+  // ① 右键引用 ⇒ 仍是原来的行内原子菜单；改名提到第一层，结构变换留二级
   const refMenu = await openMenuAt(`#editor [data-atom-id="${setup.runId}"]`)
   assert(!refMenu.missing, '前置：引用的 DOM 应在编辑区里')
   assert(refMenu.title === '行内原子', `右键引用应开行内原子菜单：${JSON.stringify(refMenu)}`)
-  assert(refMenu.rows.includes('替换为…'), `引用菜单应有「替换为…」：${JSON.stringify(refMenu.rows)}`)
-  assert(refMenu.rows.includes('复制引用'), `引用菜单应能复制这一处：${JSON.stringify(refMenu.rows)}`)
-  assert(refMenu.rows.includes('删除引用'), `引用菜单应能删这一处：${JSON.stringify(refMenu.rows)}`)
-  assert(refMenu.rows.includes('查看详情'), `引用菜单应有「查看详情」（详情浮层入口，不再占⌥）：${JSON.stringify(refMenu.rows)}`)
-  assert(!refMenu.rows.includes('修改显示名…'), `变换行不该占顶层：${JSON.stringify(refMenu.rows)}`)
+  assert(refMenu.rows.includes('修改显示名…'), `改名入口应在第一层：${JSON.stringify(refMenu.rows)}`)
+  assert(refMenu.rows.includes('替换为…') && refMenu.rows.includes('查看详情'), `变换与详情各留其位：${JSON.stringify(refMenu.rows)}`)
+  assert(refMenu.rows.includes('复制引用') && refMenu.rows.includes('删除引用'), `复制/删除仍在菜单：${JSON.stringify(refMenu.rows)}`)
   assert(!refMenu.rows.includes('删除块'), `别让块菜单抢了这枚原子：${JSON.stringify(refMenu.rows)}`)
 
-  // ② 替换为… ⇒ 二级菜单；点「修改显示名…」⇒ 与插入时同一个显示名选择器
-  await pickMenuRow('替换为…')
-  const replaceRows = await page.evaluate(() =>
-    [...document.querySelectorAll('.layer-sub .layer-item .layer-label')].map((x) => x.textContent),
-  )
-  assert(
-    replaceRows.includes('镜像') && !replaceRows.includes('大纲表格'),
-    `替换为只列镜像（表格只是看法，不单独列）：${JSON.stringify(replaceRows)}`,
-  )
-  assert(
-    replaceRows.includes('文本') &&
-      replaceRows.includes('标记 *') &&
-      replaceRows.includes('修改显示名…') &&
-      replaceRows.includes('文本 + 标记'),
-    `替换为里应有文本／标记／显示名／文本+标记：${JSON.stringify(replaceRows)}`,
-  )
+  // ② 改名：预填现名、整段选中、焦点在内；Enter 提交并关面
   await pickMenuRow('修改显示名…')
   const picker = await page.evaluate(() => {
-    const input = document.querySelector('.layer-input')
+    const input = document.querySelector('.popover [data-anchor-input]')
     return {
       menus: document.querySelectorAll('.layer').length,
-      sub: document.querySelectorAll('.layer-sub').length,
+      popover: document.querySelector('.popover') !== null,
       focused: document.activeElement === input,
       value: input?.value ?? '',
-      rows: [...document.querySelectorAll('.layer-item .layer-label')].map((x) => x.textContent),
+      selected: input instanceof HTMLInputElement && input.selectionStart === 0 && input.selectionEnd === input.value.length,
     }
   })
-  assert(picker.menus === 1 && picker.sub === 0, `显示名选择器应是独立浮层（不做第三层）：${JSON.stringify(picker)}`)
-  assert(picker.focused && picker.value === '', `输入框应空并聚焦：${JSON.stringify(picker)}`)
-  assert(picker.rows[0] === '*' && picker.rows[1] === '用默认显示名', `选择器默认列 * 与默认名：${JSON.stringify(picker)}`)
-  await page.keyboard.type('右键写的名字')
-  await page.waitForTimeout(120)
-  const typedRow = await page.evaluate(() =>
-    [...document.querySelectorAll('.layer-item .layer-label')].map((x) => x.textContent),
-  )
-  assert(typedRow.length === 1 && typedRow[0] === '使用「右键写的名字」', `输入后只留「使用…」：${JSON.stringify(typedRow)}`)
-  await page.keyboard.press('Enter')
+  assert(picker.menus === 0 && picker.popover, `改名走独立单字段浮层，不叠二级菜单：${JSON.stringify(picker)}`)
+  assert(picker.focused && picker.selected && picker.value === beforeLabel, `预填现名并全选：${JSON.stringify(picker)}`)
+  await page.locator('.popover [data-anchor-input]').fill('右键写的名字')
+  await page.locator('.popover [data-anchor-input]').press('Enter')
   await page.waitForTimeout(180)
+  assert((await page.locator('.popover').count()) === 0, '改名提交后应关面')
   const written = await page.evaluate(
     ({ id, runId }) => {
       const el = document.querySelector(`#editor [data-atom-id="${runId}"]`)
@@ -17963,17 +17956,22 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单；变
     },
     { id: setup.blockId, runId: setup.runId },
   )
-  assert(written.anchor === '右键写的名字', `显示名选择器应写到同一枚 run：${JSON.stringify(written)}`)
-  assert(written.brackets === 0 && written.dom === '右键写的名字', `改名后是 alias，不应再包 [[ ]]：${JSON.stringify(written)}`)
+  assert(written.anchor === '右键写的名字', `改名应写到同一枚 run：${JSON.stringify(written)}`)
+  assert(written.brackets === 0 && written.dom === '右键写的名字', `改名后是 alias，不包 [[ ]]：${JSON.stringify(written)}`)
 
-  // ③ 已有锚文本时，「替换为…」里多一条「恢复默认显示名」；点了 ⇒ 键被删掉
+  // ③ 恢复默认仍在「替换为…」二级；改名行不再重复出现
   const anchoredMenu = await openMenuAt(`#editor [data-atom-id="${setup.runId}"]`)
   assert(anchoredMenu.rows.includes('替换为…'), `有锚文本时顶层仍是替换为…：${JSON.stringify(anchoredMenu.rows)}`)
   await pickMenuRow('替换为…')
-  const clearRows = await page.evaluate(() =>
+  const replaceRows = await page.evaluate(() =>
     [...document.querySelectorAll('.layer-sub .layer-item .layer-label')].map((x) => x.textContent),
   )
-  assert(clearRows.includes('恢复默认显示名'), `有锚文本时应给清除项：${JSON.stringify(clearRows)}`)
+  assert(
+    replaceRows.includes('镜像') && replaceRows.includes('文本') &&
+      replaceRows.includes('标记 *') && replaceRows.includes('文本 + 标记') &&
+      replaceRows.includes('恢复默认显示名') && !replaceRows.includes('修改显示名…'),
+    `二级保留变换、不再重复改名入口：${JSON.stringify(replaceRows)}`,
+  )
   await pickMenuRow('恢复默认显示名')
   const cleared = await page.evaluate(
     ({ id, runId }) => {
@@ -17991,7 +17989,6 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单；变
     return blockId
   }, setup.blockId)
   await page.waitForTimeout(180)
-  // ⚠️ 排除引用数徽标（`.tag-chip.ref-badge`——徽标复用 tag-chip 的样式，是另一个东西）
   const chipMenu = await openMenuAt(`.blk[data-block-id="${tagged}"] .blk-tags .tag-chip:not(.ref-badge)`)
   assert(!chipMenu.missing, '前置：加了标签后应画出 chip')
   assert(chipMenu.title === '行内原子', `右键 chip 也应开自己的菜单：${JSON.stringify(chipMenu)}`)
@@ -18009,7 +18006,71 @@ await check('T145b 右键行内原子：引用/标签各有自己的菜单；变
   assert(tagGone.chips === 0, `摘了归属后 chip 应消失：${JSON.stringify(tagGone)}`)
 
   await ctx.close()
-  return `右键引用 → 行内原子菜单（替换为… → 显示名选择器／恢复默认；复制引用；删除）；右键 chip → 摘归属（_tags 清零、chip 消失）`
+  return `右键引用 → 菜单顶层改名（预填全选、Enter 关面）、二级仍留变换/恢复默认；右键 chip → 摘归属（_tags 清零、chip 消失）`
+})
+
+await check('T145k 行内 # 提及：菜单不给改名，只给转引用；转后落进同一个预填改名面', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  const setup = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const hostId = window.__qua.blocks()[0].id
+    window.__qua.invoke('core.tags/add', { blockId: hostId, name: '只读提及标签' })
+    const tag = ed.store.blocks.find(
+      (x) => x.props?._lists?.includes('tag') && x.props?._aliases?.[0] === '只读提及标签',
+    )
+    window.__qua.focusBlock(hostId, 0)
+    const runId = ed.insert.insertRef({ to: tag.id, label: '只读提及标签', flavor: '#' })
+    return { hostId, runId, tagId: tag.id }
+  })
+  assert(setup.runId, '前置：应插入一枚 # 提及')
+
+  const openMenu = async () => {
+    await page.evaluate((runId) => {
+      const el = document.querySelector(`#editor [data-atom-id="${runId}"]`)
+      el?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 140 }))
+    }, setup.runId)
+    await page.waitForTimeout(180)
+    return page.evaluate(() =>
+      [...document.querySelectorAll('.layer-item .layer-label')].map((el) => el.textContent ?? ''),
+    )
+  }
+
+  const rows = await openMenu()
+  assert(!rows.includes('修改显示名…'), `# 提及不开放自定义锚文本：${JSON.stringify(rows)}`)
+  assert(rows.includes('转为可定制显示的引用'), `应给显式转引用出口：${JSON.stringify(rows)}`)
+  await page.evaluate(() => {
+    ;[...document.querySelectorAll('.layer-item')]
+      .find((el) => el.textContent?.includes('转为可定制显示的引用'))
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(300)
+
+  const converted = await page.evaluate(({ hostId, runId }) => {
+    const run = window.__qua.__editor.store.find(hostId)?.content.find((r) => r.id === runId)
+    const input = document.querySelector('.popover [data-anchor-input]')
+    return {
+      flavor: run?.flavor,
+      to: run?.to,
+      input: input?.value ?? '',
+      focused: document.activeElement === input,
+      selected: input instanceof HTMLInputElement && input.selectionStart === 0 && input.selectionEnd === input.value.length,
+    }
+  }, setup)
+  assert(converted.flavor === undefined && converted.to === setup.tagId, `应摘掉 # 并保留目标：${JSON.stringify(converted)}`)
+  assert(converted.focused && converted.selected && converted.input === '只读提及标签', `转后应落进预填全选的改名面：${JSON.stringify(converted)}`)
+
+  await page.locator('.popover [data-anchor-input]').fill('换个说法')
+  await page.locator('.popover [data-anchor-input]').press('Enter')
+  await page.waitForTimeout(180)
+  const renamed = await page.evaluate(({ hostId, runId }) => {
+    const run = window.__qua.__editor.store.find(hostId)?.content.find((r) => r.id === runId)
+    return { anchor: run?.anchor, dom: document.querySelector(`#editor [data-atom-id="${runId}"]`)?.textContent ?? '' }
+  }, setup)
+  assert(renamed.anchor === '换个说法' && renamed.dom.includes('换个说法'), `改名应落在同一枚：${JSON.stringify(renamed)}`)
+
+  await ctx.close()
+  return `# 提及菜单只读 → 转引用 → 同一个预填改名面直接改名，目标 id 不变`
 })
 
 await check('T145c 行内原子转文本：引用/行内标签/外链都能取消对象身份；外链可改文字与地址', async () => {

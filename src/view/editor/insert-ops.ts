@@ -963,6 +963,28 @@ export class InsertOps {
   }
 
   /**
+   * **`#` 提及 → 普通引用**：只摘掉 `flavor:'#'`，目标与 run id 都不变。
+   *
+   * 为什么不给 `#` 加自定义锚文本：`#` 是种类记号，后面必须是目标的名字；
+   * 想让这一处换个说法，先诚实变换成引用，再改它的显示名——两件事两步，
+   * 但每一步都说真话。正文边（反链、查询）不随这次变换改变。
+   */
+  mentionToRef(runId: string): boolean {
+    const hit = this.ed.findRun(runId)
+    if (!hit || hit.run.t !== 'ref' || hit.run.flavor !== '#' || !hit.run.to) return false
+    if (!this.ed.store.find(hit.run.to)) return false
+    const next = hit.block.content.map((r) => {
+      if (r.t !== 'ref' || r.id !== runId) return r
+      const plain: RefRun = { ...r }
+      delete plain.flavor
+      return plain
+    })
+    this.ed.beginUndoEntry()
+    this.ed.commitContent(hit.block.id, next, 'other')
+    return true
+  }
+
+  /**
    * **应用子块**：把引用目标的子块**复制**到宿主块下（最前面，挨着这一行）。
    *
    * 两档：

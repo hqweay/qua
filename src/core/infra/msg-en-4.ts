@@ -425,6 +425,7 @@ export const EN4 = {
   'ui.atomMenu.applyAsRefsHint': 'Pointers to the source children; follow the source',
   'ui.atomMenu.copyRef': 'Copy reference',
   'ui.atomMenu.editAnchor': 'Edit display name...',
+  'ui.atomMenu.mentionToRef': 'Convert to a customizable reference',
   'ui.atomMenu.editLink': 'Edit link...',
   'ui.atomMenu.fields': 'Configure properties...',
   'ui.atomMenu.toText': 'Convert to text',

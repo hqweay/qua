@@ -48,7 +48,6 @@ import {
 } from '../../ui/overlay/panels.ts'
 import { TAG_CHIPS_SHOWN } from '../../view/editor/block-dom.ts'
 import type { Layers, Row } from '../../ui/overlay/layers.ts'
-import { promptRefName } from './ref-name.ts'
 import type { MenuRequest, PanelKind } from '../../core/infra/ports.ts'
 import type { Registry } from '../../core/commands/index.ts'
 
@@ -393,6 +392,7 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
    * 但「命令只回答模型动作」这条是同一件事的边界）。写动作仍然全部走命令。
    */
   const ATOM_ROW_EDIT_ANCHOR = 'atom/edit-anchor'
+  const ATOM_ROW_MENTION_TO_REF = 'atom/mention-to-ref'
   const ATOM_ROW_EDIT_LINK = 'atom/edit-link'
   const ATOM_ROW_FIELDS = 'atom/fields'
   const ATOM_ROW_REMOVE_TAG_FIELDS = 'atom/remove-tag-fields'
@@ -445,6 +445,13 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       const targetBlock = target ? findInForest(deps.getWs().blocks, target) : undefined
       /** 目标是一条实例记录（带归属）⇒ 它的字段可以在这张卡里就地改 */
       const isObj = targetBlock !== undefined && tagIdsOf(targetBlock).length > 0
+      /**
+       * 改名是「这一枚显示成什么」，不是形态变换 ⇒ 提到第一层，与外链的「编辑链接…」同档。
+       * 实例的第二层是字段卡、提及的名字只读，都不在这一行。
+       */
+      if (!isMention && !isObj && writable) {
+        rows.push({ id: ATOM_ROW_EDIT_ANCHOR, label: t('ui.atomMenu.editAnchor'), icon: 'lucide:pencil' })
+      }
       if (target) {
         add('atom/open', t('ui.popover.openPage'), 'core.block/focus-block', { blockId: target }, 'lucide:arrow-up-right')
         add('atom/open-parent', t('ui.atomMenu.openInParent'), 'core.block/open-parent', { blockId: target }, 'lucide:corner-up-left')
@@ -491,6 +498,10 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
           'lucide:rotate-ccw',
         )
       }
+      /** `#` 不开放自定义锚文本；想换个说法先诚实转成普通引用，再进同一个改面。 */
+      if (isMention && writable && target) {
+        rows.push({ id: ATOM_ROW_MENTION_TO_REF, label: t('ui.atomMenu.mentionToRef'), icon: 'lucide:link' })
+      }
       const isPageRef = !isMention && !isObj
       if (isPageRef && writable) {
         /**
@@ -518,7 +529,6 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
             icon: 'lucide:asterisk',
           })
         }
-        replaceRows.push({ id: ATOM_ROW_EDIT_ANCHOR, label: t('ui.atomMenu.editAnchor'), icon: 'lucide:pencil' })
         if (target) {
           replaceRows.push({
             id: 'atom/to-text-alias',
@@ -649,20 +659,19 @@ export function setupAtomPopovers(deps: AtomPopoverDeps) {
       onPick: (row) => {
         if (row.id === ATOM_ROW_EDIT_ANCHOR) {
           if (run?.t !== 'ref') return
-          /**
-           * **与插入时的第二段同一个显示名选择器**：`*` / 用默认显示名 / 输入。
-           * 这是一次「值选择」，不是动作列表——菜单先收，再以独立浮层打开（不做第三层级联）。
-           * 默认行清掉 anchor（跟随目标改名）；`onAdopt('')` 就是这条路径。
-           */
-          const tgt = run.to ? findInForest(deps.getWs().blocks, run.to) : undefined
-          const base = tgt
-            ? blockLabel(tgt, (id) => findInForest(deps.getWs().blocks, id) ?? deps.getMainEd().store.find(id))
-            : (run.anchor ?? run.label ?? '')
-          promptRefName(deps.layers, {
-            base,
-            anchor: anchorOf(el)(),
-            onAdopt: (text) => void deps.getRegistry().invoke('core.editor/set-anchor', { atomId: run.id, text }, 'menu'),
-            onCancel: () => {},
+          // 同一个详情浮层的锚文本行，但焦点直接落进去并全选：用户是来改名字的
+          showAtomPopover(run, anchorOf(el), { focus: 'anchor', trigger: { el, key: run.id } })
+          return
+        }
+        if (row.id === ATOM_ROW_MENTION_TO_REF) {
+          if (run?.t !== 'ref') return
+          const id = run.id
+          void Promise.resolve(deps.getRegistry().invoke('core.editor/mention-to-ref', { atomId: id }, 'menu')).then(() => {
+            requestAnimationFrame(() => {
+              const live = document.querySelector<HTMLElement>(`[data-atom-id="${id}"]`) ?? el
+              const fresh = findRunOrNull(id)
+              if (fresh) showAtomPopover(fresh, anchorOf(live), { focus: 'anchor', trigger: { el: live, key: id } })
+            })
           })
           return
         }

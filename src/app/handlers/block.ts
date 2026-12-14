@@ -706,6 +706,8 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
   'core.editor/atom-to-text': (a, app) => app.ed.runToText(S(a.atomId)),
   /** 引用 → 目标文本 + 标记引用：文字留在原处，指向源的边也留着（一笔事务） */
   'core.editor/atom-to-text-alias': (a, app) => app.ed.insert.runToTextAlias(S(a.atomId)),
+  /** `#` 提及 → 普通引用：摘掉种类记号，显示名从此可以就地改 */
+  'core.editor/mention-to-ref': (a, app) => app.ed.insert.mentionToRef(S(a.atomId)),
   /**
    * **复制这一处引用**：文本味与载荷都带上**这一处的显示名**（anchor），
    * 贴回 Qua 还是同一处（目标＋显示名）；贴到外部得到眼前这段字。

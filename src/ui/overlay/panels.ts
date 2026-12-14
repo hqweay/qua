@@ -621,7 +621,12 @@ export function renderAssetSource(host: HTMLElement, deps: AssetSourceDeps): voi
  * 提交时机：回车（表单 submit）与失焦后值变了（change）。改一次是**一轮撤销**，
  * 所以不按每一次键入都写——那样撤销栈会被一次命名填成十几层。
  */
-function anchorRow(a: { id: string; anchor?: string }, resolvedLabel: string, deps: PanelDeps): HTMLElement {
+function anchorRow(
+  a: { id: string; anchor?: string },
+  resolvedLabel: string,
+  deps: PanelDeps,
+  onSubmit?: () => void,
+): HTMLElement {
   const box = document.createElement('form')
   box.className = 'popover-anchor'
   box.dataset.anchorFor = a.id
@@ -648,6 +653,7 @@ function anchorRow(a: { id: string; anchor?: string }, resolvedLabel: string, de
   box.addEventListener('submit', (e) => {
     e.preventDefault()
     commit()
+    onSubmit?.()
   })
   input.addEventListener('change', commit)
   box.append(input, submit, hint)
@@ -918,7 +924,7 @@ export function showAtomPopover(
        * ⚠️ 它是锚文本的**唯一**入口：正文流里的原子不可编辑（不可分契约），
        *    就地打字改不动它，也不该改得动。
        */
-      const anchorBox = a.flavor === '#' ? null : anchorRow(a, view.label, deps)
+      const anchorBox = a.flavor === '#' ? null : anchorRow(a, view.label, deps, opts?.focus === 'anchor' ? () => deps.closePopover() : undefined)
       if (opts?.focus === 'anchor' && anchorBox) focusEl = anchorBox.querySelector('input')
       const row = document.createElement('div')
       row.className = 'row'
