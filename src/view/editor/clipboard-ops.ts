@@ -23,7 +23,8 @@ import {
   inlineRunsOf,
   setBlockType,
   type ParsedBlock,
-  hasDescendant,
+  isDescendantOf,
+  locateAll,
   isDeleted,
   isFolded,
   flatten,
@@ -536,20 +537,21 @@ export class ClipboardOps {
   private moveClipboardRun(ids: readonly string[], targetId: string, zone: 'before' | 'after'): 'moved' | 'gone' | 'refused' {
     if (this.ed.structuralScope === 'roots') return 'refused'
     const forest: Doc = { roots: this.ed.store.blocks }
-    const tgt = locate(forest, targetId)
+    const byId = locateAll(forest)
+    const tgt = byId.get(targetId)
     if (!tgt) return 'refused'
     const parentId = tgt.parent?.id ?? null
     const live: Array<{ id: string; loc: Located }> = []
     for (const id of [...new Set(ids)]) {
       const b = this.ed.store.find(id)
       if (!b || isDeleted(b)) continue
-      const loc = locate(forest, id)
+      const loc = byId.get(id)
       if (loc) live.push({ id, loc })
     }
     if (live.length === 0) return 'gone'
     // 目标落在被搬的子树里（含目标就是被搬块自己）⇒ 拒：那会造环，与拖拽同一条守卫
     for (const { id } of live) {
-      if (id === targetId || hasDescendant(forest, id, targetId)) return 'refused'
+      if (id === targetId || isDescendantOf(targetId, id, byId)) return 'refused'
     }
     if (parentId !== null) {
       const parent = this.ed.store.find(parentId)
@@ -567,7 +569,7 @@ export class ClipboardOps {
       row === 'container'
       && Object.keys(tgt.block.props ?? {}).length === 0
       && typeDeclOf(host.loc.block).children !== 'none'
-      && !live.some(({ id }) => hasDescendant(forest, targetId, id))
+      && !live.some(({ id }) => isDescendantOf(id, targetId, byId))
     )
     const siteParent = takeOver ? parentId : row === 'container' ? targetId : parentId
     // 让位 ⇒ 用它自己的下标；退化到首子块 ⇒ 0；普通块 ⇒ 按 zone 插在前／后

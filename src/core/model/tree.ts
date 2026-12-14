@@ -72,6 +72,25 @@ export function locate(doc: Doc, id: string): Located | null {
   return found
 }
 
+/** 一趟走完整片森林建 id→落点表；批量拖拽/粘贴的守卫共用，不再按 id 逐个 `locate` */
+export function locateAll(doc: Doc): Map<string, Located> {
+  const out = new Map<string, Located>()
+  walkForest(doc.roots, (b, ctx) => {
+    out.set(b.id, { parent: ctx.parent, index: ctx.index, block: b })
+  })
+  return out
+}
+
+/** 沿父链判 child 是否在 ancestor 子树里；O(depth)，不逐块重走森林 */
+export function isDescendantOf(childId: string, ancestorId: string, byId: ReadonlyMap<string, Located>): boolean {
+  let p = byId.get(childId)?.parent?.id ?? null
+  while (p !== null) {
+    if (p === ancestorId) return true
+    p = byId.get(p)?.parent?.id ?? null
+  }
+  return false
+}
+
 export function siblingsOf(doc: Doc, parent: Block | null): Block[] {
   return parent ? parent.children : doc.roots
 }

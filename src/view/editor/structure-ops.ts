@@ -14,7 +14,8 @@ import {
   cloneSubtree,
   enterKind,
   flatten,
-  hasDescendant,
+  isDescendantOf,
+  locateAll,
   hasIdentity,
   hasLiveChildren,
   indentMove,
@@ -533,24 +534,28 @@ export class StructOps {
    * `structuralScope === 'roots'` 的同一道门：不能把块搬到本文档之外。
    */
   moveBlocksTo(ids: readonly string[], targetId: string | null, zone: 'before' | 'after' | 'inside'): boolean {
-    const roots = [...new Set(ids)].filter((id) => locate(this.ed.doc, id)?.parent !== null)
-    if (roots.length === 0) return false
     const snap = this.ed.doc
-    const locOf = new Map(roots.map((id) => [id, locate(snap, id)] as const))
+    const byId = locateAll(snap)
+    const roots = [...new Set(ids)].filter((id) => {
+      const loc = byId.get(id)
+      return loc === undefined || loc.parent !== null
+    })
+    if (roots.length === 0) return false
+    const locOf = new Map(roots.map((id) => [id, byId.get(id)] as const))
     if (locOf.size === 0) return false
     /**
      * **落点父块是段落**：先问一次「转为列表项并继续」，不静默塞进去。
      * `before/after` 的新父是目标的父；`inside` 的新父就是目标自己。
      */
-    const dropTarget = targetId === null ? (snap.roots[snap.roots.length - 1] ?? null) : (locate(snap, targetId)?.block ?? null)
-    const dropParent = targetId === null ? dropTarget : zone === 'inside' ? dropTarget : (locate(snap, targetId)?.parent ?? null)
+    const dropTarget = targetId === null ? (snap.roots[snap.roots.length - 1] ?? null) : (byId.get(targetId)?.block ?? null)
+    const dropParent = targetId === null ? dropTarget : zone === 'inside' ? dropTarget : (byId.get(targetId)?.parent ?? null)
     if (dropParent && styleOf(dropParent) === 'p' && this.ed.requestParagraphParent(dropParent, () => this.moveBlocksTo(ids, targetId, zone))) {
       return false
     }
     // 目标不能落在被拖的子树里（含选中的块自己）
     if (targetId !== null) {
       for (const id of roots) {
-        if (id === targetId || hasDescendant(snap, id, targetId)) return false
+        if (id === targetId || isDescendantOf(targetId, id, byId)) return false
       }
     }
     /** 目标父里，本批有几块**直接**子块（它们会先被摘走再追加回来） */
@@ -574,7 +579,7 @@ export class StructOps {
       parentId = root.id
       index = root.children.length - directChildren(parentId)
     } else {
-      const tgt = locate(snap, targetId)
+      const tgt = byId.get(targetId)
       if (!tgt) return false
       if (zone === 'inside') {
         if (typeDeclOf(tgt.block).children === 'none') return false
@@ -587,9 +592,9 @@ export class StructOps {
       }
     }
     // 目标父不能在被拖的子树里（与「目标落在被拖子树里」是同一件事的另一侧）
-    for (const id of roots) if (id === parentId || hasDescendant(snap, id, parentId)) return false
+    for (const id of roots) if (id === parentId || isDescendantOf(parentId, id, byId)) return false
     // 派生面：根不搬、落点必须在本文档里（与单块 `moveStaysInside` 同一条门）
-    if (this.ed.structuralScope === 'roots' && !locate(snap, parentId)) return false
+    if (this.ed.structuralScope === 'roots' && !byId.has(parentId)) return false
 
     this.ed.beginUndoEntry()
     this.ed.write((tx) => {

@@ -6788,13 +6788,13 @@ await check('T35b 多选块拖拽：拖组里任一行的块标，整组按原�
   assert(ids.a && ids.b && ids.c && ids.d, `前置：四个块都要建出来：${JSON.stringify(ids)}`)
   await page.waitForTimeout(150)
 
-  const rect = async (id) =>
+  // 块选区从正文外的空带起拖（正文起拖是文字选区）
+  const gutter = async (id) =>
     page.evaluate((id) => {
-      const el = document.querySelector(`.blk[data-block-id="${id}"] .tx`)
-      const r = el.getBoundingClientRect()
-      return { x: r.left + 2, y: r.top + r.height / 2 }
+      const r = document.querySelector(`.blk[data-block-id="${id}"]`).getBoundingClientRect()
+      return { x: document.querySelector('#scroll').getBoundingClientRect().left + 8, y: r.top + r.height / 2 }
     }, id)
-  const [ra, rc] = await Promise.all([rect(ids.a), rect(ids.c)])
+  const [ra, rc] = await Promise.all([gutter(ids.a), gutter(ids.c)])
 
   // 拖选 A..C（3 块）
   await page.mouse.move(ra.x, ra.y)
@@ -6850,7 +6850,7 @@ await check('T35b 多选块拖拽：拖组里任一行的块标，整组按原�
   //    先清旧选区：选区态下正文盖着拖拽薄片（从选区内起拖是**搬整组**，不是重选）。
   await page.evaluate(() => window.__qua.invoke('core.selection/clear'))
   await page.waitForTimeout(150)
-  const [rb2, rd2] = await Promise.all([rect(ids.b), rect(ids.d)])
+  const [rb2, rd2] = await Promise.all([gutter(ids.b), gutter(ids.d)])
   await page.mouse.move(rb2.x, rb2.y)
   await page.mouse.down()
   await page.mouse.move(rd2.x, rd2.y, { steps: 8 })
@@ -6901,7 +6901,7 @@ await check('T35b 多选块拖拽：拖组里任一行的块标，整组按原�
   }, ids.d)
   await page.evaluate(() => window.__qua.invoke('core.selection/clear'))
   await page.waitForTimeout(200)
-  const [ra3, rc3] = await Promise.all([rect(ids.a), rect(ids.c)])
+  const [ra3, rc3] = await Promise.all([gutter(ids.a), gutter(ids.c)])
   await page.mouse.move(ra3.x, ra3.y)
   await page.mouse.down()
   await page.mouse.move(rc3.x, rc3.y, { steps: 8 })
