@@ -35,6 +35,7 @@ import { t, type MsgId } from '../../core/infra/msg.ts'
 import { DebouncedInput } from '../../core/infra/debounced-input.ts'
 import { isDeleted, isOwnEdit, openActionOf, type BlockStore, type OpenAction } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
+import { faithfulTextPromotion } from '../../core/search/promotion.ts'
 import { isPinyinInput } from '../../core/search/tokenizer.ts'
 import type { FtsSource } from '../../core/search/sources.ts'
 import type { SavedSearch } from '../../core/storage/prefs.ts'
@@ -827,16 +828,7 @@ export class SearchFace {
   private syncPromote(): void {
     const btn = this.promoteBtn
     if (!btn) return
-    const term = this.term()
-    const single = term !== '' && term.trim().split(/\s+/).filter(Boolean).length === 1
-    const faithful =
-      single &&
-      term === this.queriedTerm &&
-      this.rows.every((v) => {
-        if (v.byPinyin === true) return false
-        const sources = v.sources ?? (v.source ? [v.source] : [])
-        return sources.length > 0 && sources.every((s) => s === 'content')
-      })
+    const faithful = faithfulTextPromotion(this.term(), this.queriedTerm, this.rows)
     btn.disabled = !faithful
     const tip = faithful ? t('ui.search.promote') : t('ui.search.promoteLossy')
     btn.dataset.tip = tip
