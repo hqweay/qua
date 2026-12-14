@@ -3554,6 +3554,61 @@ await check('T9f 视图选项二级层：自定义预览可切回按声明显示
 })
 
 /**
+ * T9g｜**块配置弹窗展开脸面板时外壳几何不变**：宽与左缘在收起/展开两态一致，高度在壳内长高。
+ *
+ * 修前：浮层按内容 shrink-to-fit，收起态 240px、点开脸选择器扩到 332px 且左缘左移（实测
+ * 240×336@x600 → 332×653@x554），整壳跳位。修后外壳宽出生即按最宽态钉住（332 地板），
+ * 展开只长高。断言量稳态几何（等动画走完再读），不钉动画本身——reduced-motion 下本就不播。
+ */
+await check('T9g 块配置弹窗：点开图标与颜色后外壳宽与左缘不变（只长高）', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await page.evaluate(() => window.__qua.quiet(true))
+  await page.evaluate(() => {
+    const pid = window.__qua.pages()[0].id
+    window.__qua.invoke('core.page/open', { pageId: pid })
+  })
+  await page.waitForTimeout(300)
+  const bid = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const made = ed.insert.insertBlockAfter(window.__qua.blocks()[0].id, '脸面板几何探针块')
+    window.__qua.invoke('core.tree/insert-child', { parentId: made, text: '子块' })
+    window.__qua.focusBlock(made, 0)
+    return made
+  })
+  await page.waitForTimeout(200)
+  await page.evaluate((id) => window.__qua.invoke('core.block/configure', { blockId: id }), bid)
+  await page.waitForSelector('.block-config .alias-face-btn', { timeout: 3000 })
+  await page.waitForTimeout(250)
+  const rect = () =>
+    page.evaluate(() => {
+      const r = document.querySelector('.popover.block-config')?.getBoundingClientRect()
+      return r ? { x: Math.round(r.x * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10 } : null
+    })
+  const before = await rect()
+  assert(before, '前置：块配置弹窗应已打开')
+  await page.click('.block-config .alias-face-btn')
+  await page.waitForSelector('.block-config .icon-picker', { timeout: 3000 })
+  await page.waitForTimeout(450)
+  const after = await rect()
+  assert(after, '展开后弹窗应还在')
+  assert(Math.abs(after.w - before.w) <= 1, `展开不应改外壳宽：收起 ${before.w} → 展开 ${after.w}`)
+  assert(Math.abs(after.x - before.x) <= 1, `展开不应移左缘：收起 x=${before.x} → 展开 x=${after.x}`)
+  assert(after.h > before.h + 100, `展开应只在壳内长高：收起 h=${before.h} → 展开 h=${after.h}`)
+  const gridBar = await page.evaluate(() => {
+    const grids = [...document.querySelectorAll('.block-config .icon-picker-grid')]
+    const main = grids.find((g) => getComputedStyle(g).overflowY === 'auto')
+    return main ? getComputedStyle(main).scrollbarWidth : 'missing'
+  })
+  assert(gridBar === 'none', `图标网格滚动条不应在展开时闪现（计算值须为 none）：${gridBar}`)
+  await page.click('.block-config .alias-face-btn')
+  await page.waitForTimeout(450)
+  const again = await rect()
+  assert(again && Math.abs(again.w - before.w) <= 1 && Math.abs(again.x - before.x) <= 1, `收起应回到原几何：${JSON.stringify(again)}`)
+  await ctx.close()
+  return `块配置弹窗：脸面板展开/收起外壳宽与左缘不变，只长高`
+})
+
+/**
  * T9e｜**菜单外点关闭**：几何判据归 Layers 一处——点在菜单栈外就关（含第一次右键命中的
  * 那个元素）；同一手势内再调同一触发仍是 toggle，不许「关了又开」。
  *

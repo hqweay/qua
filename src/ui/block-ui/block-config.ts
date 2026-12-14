@@ -121,6 +121,8 @@ export function renderBlockConfig(host: HTMLElement, deps: BlockConfigDeps): voi
     faceBtn.addEventListener('click', () => {
       host.dataset.faceOpen = host.dataset.faceOpen === '1' ? '0' : '1'
       redraw()
+      // 高度不做长高动画：外壳尺寸由落位系统实时重算（ResizeObserver＋夹高），
+      // 动画中途的盒高必然与全高内容溢出打架、闪一条滚动条；宽已钉住，高度瞬时跟随内容即可
     })
   }
   host.appendChild(head)

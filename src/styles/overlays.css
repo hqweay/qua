@@ -2101,7 +2101,12 @@
   overflow-x: hidden;
   /* 网格嵌在图标选择器浮层的滚动里：滚到边界不把滚动传给外层 */
   overscroll-behavior: contain;
-  scrollbar-width: thin;
+  /* 条不在场：原生覆盖式滚动条在挂载时亮起又被系统淡掉，读作闪烁；
+     网格由滚轮/方向键/搜索到达（与级联菜单列表同一判据） */
+  scrollbar-width: none;
+}
+.popover .icon-picker-grid::-webkit-scrollbar {
+  display: none;
 }
 .popover .icon-picker-recent {
   max-height: 38px; /* 一行：它只是快捷行 */
@@ -2185,6 +2190,14 @@
 }
 .popover .icon-picker button.icon-picker-swatch[data-on='1'] {
   box-shadow: 0 0 0 2px var(--ui-surface-raised), 0 0 0 3.5px var(--ui-text);
+}
+/* 块配置外壳宽在出生时就按最宽态钉住：脸选择器面宽 300px ＋ 面板内距/边框 ＋ 浮层内距/边框 ＝ 332。
+   按内容 shrink-to-fit 时收起态只有 min-width 240、点开脸面板扩到 332 还左移——外壳几何不随
+   内嵌子状态变（内容真更宽时 max-content 仍然生效，332 是地板不是天花板） */
+.popover.block-config {
+  width: max-content;
+  min-width: min(332px, calc(100vw - 16px));
+  max-width: min(380px, calc(100vw - 16px));
 }
 /* 块配置弹窗里的染色范围行：与属性面板共用 .prop-row，弹出壳只补密度 */
 .block-config .dye-scope {
