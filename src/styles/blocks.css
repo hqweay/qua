@@ -708,6 +708,10 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   outline: none;
+  /* 正文染色槽：渲染层按首色写 `--blk-tint`（已与正文色混过一档），
+     没写就回到正文色。只管这一条默认色——定义名／分割线／引述等带
+     休息色的行靠各自更高特异性的规则压过它，显式格式与原子自有色不吃继承。 */
+  color: var(--blk-tint, var(--ui-text));
 }
 /*
  * 宽屏下正文文字跟着容器一起拉满：正文里会内嵌看板/表格（`.blk-view-body` 是 `.tx`

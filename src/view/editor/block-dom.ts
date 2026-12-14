@@ -22,6 +22,7 @@ import {
   calloutTypesOf,
   choiceColorCss,
   identityColorCss,
+  primaryColorOfByFind,
   QUOTE_TYPE,
   DEFAULT_BLOCK_TYPE,
   DIVIDER_TYPE,
@@ -1668,6 +1669,16 @@ export function makeBlockEl(
   }
   const tx = document.createElement('span')
   tx.className = 'tx'
+  /**
+   * **正文染色**：取色与块标内点同一份（`primaryColorOfByFind`——自己色 ＞
+   * 第一个有色标签），强度走 `text` 变体（与正文色混，保住小字对比）。
+   * 只写局部变量、不写 `color`：`color` 由 `.blk .tx` 一处规则读它，
+   * 定义名／分割线那些「休息色」靠自己更高特异性的规则仍压得住；
+   * 显式格式（ink mark）与行内原子各有自己的色，也不受继承牵连。
+   * 没有可染的色就不写变量——回落与未染色前逐字节一致。
+   */
+  const tintColor = primaryColorOfByFind(b, opts.find)
+  if (tintColor !== undefined) tx.style.setProperty('--blk-tint', identityColorCss(tintColor, 'text'))
   /**
    * **「这一块是文档」角标**：只在主编辑面的父级大纲里画。
    *

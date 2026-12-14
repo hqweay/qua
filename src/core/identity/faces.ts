@@ -181,6 +181,36 @@ export function colorOfByFind(b: Block, find?: FindBlock): IdentityFaceColor {
   return colorOf(b, byId)
 }
 
+/**
+ * **正文染色的取色**：自己显式 `_color` > 归属序第一个带显式 `_color` 的标签。
+ *
+ * 与块标内点（`identityDotColor(colorOf(...))`）是同一份答案的标量形——
+ * 正文只能有一个色，「第一个有色标签」就是色环时内点那一格；两处各答一份
+ * 会在多标签时分叉（点说红、字说蓝）。没给 `find` 时自己那一格仍成立：
+ * 借色要查标签表，自有色不需要，别让没接 finder 的表面把自有色也吞掉。
+ */
+export function primaryColorOf(b: Block, byId: ReadonlyMap<string, Block>): string | undefined {
+  const own = prop<string>(b, COLOR_PROP)
+  if (own !== undefined && isColorValue(own)) return own
+  for (const t of resolveTagIds(b, byId)) {
+    const c = prop<string>(t, COLOR_PROP)
+    if (c !== undefined && isColorValue(c)) return c
+  }
+  return undefined
+}
+
+export function primaryColorOfByFind(b: Block, find?: FindBlock): string | undefined {
+  const own = prop<string>(b, COLOR_PROP)
+  if (own !== undefined && isColorValue(own)) return own
+  if (!find) return undefined
+  const byId = new Map<string, Block>()
+  for (const id of tagIdsOf(b)) {
+    const t = find(id)
+    if (t) byId.set(id, t)
+  }
+  return primaryColorOf(b, byId)
+}
+
 /** 身份 token 的名字前缀（`tokens.css` 的 `--ui-identity-<key>[-soft]`；封闭集测试钉两表一一对应） */
 const IDENTITY_VAR_PREFIX = '--ui-identity-'
 
@@ -213,13 +243,23 @@ const inkPairOf = (color: string): string => `light-dark(${color}, ${darkInkOf(c
  * 所以自定义色的 chip 底与内置色同一观感档，而不是「另一条规则」。
  * 登记过的代价：自定义色的可读性没有预调兜底（近白／近黑的极端色由下限与上限接住一半）。
  */
-export function identityColorCss(value: string, variant: 'solid' | 'soft' = 'solid'): string {
-  if (isHexColor(value)) {
-    const solid = inkPairOf(value)
-    if (variant === 'soft') return `color-mix(in srgb, ${solid} 15%, transparent)`
-    return solid
+/**
+ * **正文染色的身份色占比**（其余与正文色混）：实测（亮色板压白面）100% 时最坏的青只有
+ * 3.83:1、进不了小字 4.5:1 的门；70% 时最坏 ≈5.97:1，八色两两的色差仍 ≥10.7
+ * （最紧的橙/黄），分野不丢。混正文色还有一层免费的兜底——自定义近白色被
+ * 拉回可读区（身份色只管「哪一个」，可读性归正文色管）。
+ */
+export const TEXT_TINT_IDENTITY_PCT = 70
+
+export function identityColorCss(value: string, variant: 'solid' | 'soft' | 'text' = 'solid'): string {
+  const solid = isHexColor(value) ? inkPairOf(value) : `var(${IDENTITY_VAR_PREFIX}${value})`
+  if (variant === 'text') return `color-mix(in oklab, ${solid} ${TEXT_TINT_IDENTITY_PCT}%, var(--ui-text))`
+  if (variant === 'soft') {
+    return isHexColor(value)
+      ? `color-mix(in srgb, ${solid} 15%, transparent)`
+      : `var(${IDENTITY_VAR_PREFIX}${value}-soft)`
   }
-  return `var(${IDENTITY_VAR_PREFIX}${value}${variant === 'soft' ? '-soft' : ''})`
+  return solid
 }
 
 /**

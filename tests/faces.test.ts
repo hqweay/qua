@@ -13,7 +13,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { colorOf, faceOf, iconOf, mkTagBlock, tagsById, type Block } from '../src/core/index.ts'
+import {
+  colorOf,
+  faceOf,
+  iconOf,
+  mkTagBlock,
+  primaryColorOf,
+  primaryColorOfByFind,
+  tagsById,
+  type Block,
+} from '../src/core/index.ts'
 import { CODE_TYPE, MATH_TYPE } from '../src/core/model/types.ts'
 import { IDENTITY_COLORS, isColorValue } from '../src/core/model/model.ts'
 
@@ -138,6 +147,29 @@ test('colorOf：显式 _color 赢过借色；借色只一层（有色标签被�
   const byId = tagsById([t1, t2])
   // 标签乙自己显式配了 blue：它的脸是 blue，不叠加甲的 red
   assert.deepEqual(colorOf(t2, byId), { kind: 'solid', color: 'blue' })
+})
+
+test('primaryColorOf：正文染色取色——自己色赢过借色，借色取归属序第一个有色标签', () => {
+  const red = mkTagBlock('红')
+  red.props = { ...(red.props ?? {}), _color: 'red' }
+  const blue = mkTagBlock('蓝')
+  blue.props = { ...(blue.props ?? {}), _color: 'blue' }
+  const plain = mkTagBlock('无色')
+  const byId = tagsById([red, blue, plain])
+  // 无色标签在前不挡路：第一个「有色」标签上色
+  assert.equal(primaryColorOf(block({ _tags: [plain.id, blue.id] }), byId), 'blue')
+  // 两个有色标签：归属序第一个（与色环内点同一格）
+  assert.equal(primaryColorOf(block({ _tags: [red.id, blue.id] }), byId), 'red')
+  assert.equal(primaryColorOf(block({ _tags: [blue.id, red.id] }), byId), 'blue')
+  // 自己显式配色压过借色
+  assert.equal(primaryColorOf(block({ _color: 'green', _tags: [red.id] }), byId), 'green')
+  // 全无色／坏值 ⇒ 没有可染的色（渲染回落正文色，不是错误态）
+  assert.equal(primaryColorOf(block({ _tags: [plain.id] }), byId), undefined)
+  assert.equal(primaryColorOf(block({ _color: 'mauve', _tags: [plain.id] }), byId), undefined)
+  // 没给 finder 时自有色仍成立，借色档为空（静态面没有标签表可查）
+  assert.equal(primaryColorOfByFind(block({ _color: 'red' })), 'red')
+  assert.equal(primaryColorOfByFind(block({ _tags: [red.id] })), undefined)
+  assert.equal(primaryColorOfByFind(block({ _tags: [red.id] }), (id) => byId.get(id)), 'red')
 })
 
 test('色板是封闭集：8 色，判据与 model.ts 的 isColorValue 同一份', () => {

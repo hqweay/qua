@@ -732,7 +732,9 @@ export class RenderOps {
     const ta = a.querySelector<HTMLElement>(':scope > .tx')
     const tb = b.querySelector<HTMLElement>(':scope > .tx')
     if (!ta || !tb) return false
-    return ta.innerHTML === tb.innerHTML
+    // 正文染色住在 `.tx` 的行内变量上（不在 innerHTML 里）：标签序/色变了而字没变时，
+    // 只比 HTML 会把旧色留在屏上——style 一起比，不一致就留新鲜行。
+    return ta.innerHTML === tb.innerHTML && ta.getAttribute('style') === tb.getAttribute('style')
   }
 
   /**

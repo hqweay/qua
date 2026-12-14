@@ -37146,6 +37146,19 @@ await check('T303 身份色：单色借色／多色环／chip 各染各色；摘
   assert(chips[0].bg !== chipBase.bg && chips[0].fg !== chipBase.fg, `第一枚 chip 应染甲的红（soft 底＋solid 字）：${JSON.stringify({ chips, base: chipBase })}`)
   assert(chips[1].fg !== chips[0].fg, `第二枚 chip 染乙的蓝——各染各的标签色：${JSON.stringify(chips)}`)
 
+  // 正文染色：取第一个有色标签的色（红），混过一档后计算色偏离正文色
+  const tinted = await page.evaluate((blockId) => {
+    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)
+    const probe = document.createElement('span')
+    probe.style.color = 'var(--ui-text)'
+    document.body.appendChild(probe)
+    const text = getComputedStyle(probe).color
+    probe.remove()
+    return { v: tx?.style.getPropertyValue('--blk-tint') ?? '', c: tx ? getComputedStyle(tx).color : '' , text }
+  }, info.blockId)
+  assert(tinted.v.includes('--ui-identity-red') && !tinted.v.includes('--ui-identity-blue'), `正文应取第一个有色标签（红）染色：${JSON.stringify(tinted)}`)
+  assert(tinted.c !== tinted.text, `染色后正文计算色应偏离正文色：${JSON.stringify(tinted)}`)
+
   // ① 摘掉一个色 ⇒ 恰一个有色标签 ⇒ 借色（solid，不是环）
   await page.evaluate((tagB) => window.__qua.invoke('core.block/set-color', { blockId: tagB, color: '' }), info.tagB)
   await page.waitForTimeout(150)
@@ -37160,9 +37173,19 @@ await check('T303 身份色：单色借色／多色环／chip 各染各色；摘
   assert(plain.img === 'none' && plain.bg !== solid.bg, `全部摘色应回到中性：${JSON.stringify(plain)}`)
   const chipPlain = await chipOf()
   assert(chipPlain.bg === chipBase.bg && chipPlain.fg === chipBase.fg, `chip 应回落 accent 现状：${JSON.stringify({ plain: chipPlain, base: chipBase })}`)
+  const tintPlain = await page.evaluate((blockId) => {
+    const tx = document.querySelector(`.blk[data-block-id="${blockId}"] > .tx`)
+    const probe = document.createElement('span')
+    probe.style.color = 'var(--ui-text)'
+    document.body.appendChild(probe)
+    const text = getComputedStyle(probe).color
+    probe.remove()
+    return { v: tx?.style.getPropertyValue('--blk-tint') ?? '', c: tx ? getComputedStyle(tx).color : '', text }
+  }, info.blockId)
+  assert(tintPlain.v === '' && tintPlain.c === tintPlain.text, `全摘色后正文应回落正文色且不留染色变量：${JSON.stringify(tintPlain)}`)
 
   await ctx.close()
-  return '两个有色标签出色环、摘一个回落 solid 借色、chip 染各染各的标签色、全摘回落中性'
+  return '两个有色标签出色环、摘一个回落 solid 借色、chip 染各染各的标签色、正文按首个有色标签染色、全摘回落中性'
 })
 
 /**
