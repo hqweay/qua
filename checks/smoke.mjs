@@ -49307,6 +49307,48 @@ await check('T516 分割线的说明：悬停提示 → 聚焦软底 → 打字�
   return '悬停提示 → 聚焦软底 → 打字进模型；Enter 在下方新建一行'
 })
 
+await check('T517 Esc 退出块选区 ⇒ 光标回到进来那一格，打字接着进模型', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  await openFirstPage(page)
+  await page.waitForTimeout(150)
+  const id = await page.evaluate(() => {
+    const ed = window.__qua.__editor
+    const rootId = ed.doc.roots[0].id
+    const bid = ed.insert.insertBlockAfter(rootId, 'abcdef')
+    ed.placeCaret(bid, 3)
+    return bid
+  })
+  await page.waitForFunction((bid) => document.querySelector(`.blk[data-block-id="${bid}"] .tx`), id, { timeout: 3000 })
+  const state = () =>
+    page.evaluate(() => ({
+      count: window.__qua.snapshot().blockSelectionCount,
+      sel: window.__qua.snapshot().selection,
+      domSel: document.getSelection()?.toString() ?? '',
+      collapsed: document.getSelection()?.isCollapsed ?? false,
+    }))
+
+  let s = await state()
+  assert(s.count === 0 && s.sel?.aBlock === id && s.sel.aOff === 3, `前置光标应在第 3 位：${JSON.stringify(s)}`)
+
+  await page.keyboard.press('Escape')
+  s = await state()
+  assert(s.count === 1, `Esc 应选中当前块：${JSON.stringify(s)}`)
+  assert(s.domSel === '', `块选区态不应残留文字选区：${JSON.stringify(s)}`)
+
+  await page.keyboard.press('Escape')
+  s = await state()
+  assert(s.count === 0, `再 Esc 应退出块选区：${JSON.stringify(s)}`)
+  assert(s.sel?.aBlock === id && s.sel.aOff === 3, `光标应回到进来那一格：${JSON.stringify(s)}`)
+  assert(s.collapsed, `回来的应是折叠光标而不是文字选区：${JSON.stringify(s)}`)
+
+  await page.keyboard.type('X')
+  const typed = await page.evaluate((bid) => window.__qua.blocks().find((b) => b.id === bid)?.text ?? '', id)
+  assert(typed === 'abcXdef', `打字应落在原光标处：${typed}`)
+
+  await ctx.close()
+  return 'Esc 进出块选区可逆：退出后光标回到原位，打字接着进模型'
+})
+
 const known = results.filter((r) => !r.ok && r.known)
 const fail = results.filter((r) => !r.ok && !r.known).length
 

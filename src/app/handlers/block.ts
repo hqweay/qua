@@ -480,7 +480,7 @@ export const STRUCT_HANDLERS: Record<string, Handler> = {
    */
   'core.selection/clear': (_a, app) => {
     const had = app.ed.bsel.hasBlockSelection()
-    app.ed.bsel.clearBlockSelection()
+    app.ed.bsel.exitBlockSelection()
     return had
   },
   'core.selection/select-all-blocks': (_a, app) => app.ed.bsel.selectAllBlocks(),

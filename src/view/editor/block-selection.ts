@@ -14,6 +14,8 @@ import { rowHitById, rowHitByY, rowSelectable, type RowHost } from './row-hit.ts
 export interface BlockSel {
   ids: string[]
   anchor: string
+  /** 进入块选区前那一格光标；Esc 退出时原样还回去（块选区态 `ed.sel` 为空，别处拿不到） */
+  caret?: { blockId: string; off: number }
 }
 
 /**
@@ -215,7 +217,8 @@ export class BlockSelection {
     if (this.blockSel) return false
     const id = this.ed.sel?.aBlock
     if (!id || !this.visibleIds().includes(id)) return false
-    this.blockSel = { ids: [id], anchor: id }
+    const from = this.ed.sel ? { blockId: this.ed.sel.aBlock, off: this.ed.sel.aOff } : undefined
+    this.blockSel = { ids: [id], anchor: id, caret: from }
     this.ed.sel = null
     document.getSelection()?.removeAllRanges()
     this.ed.markCaret()
@@ -229,6 +232,29 @@ export class BlockSelection {
     this.blockSel = null
     this.paintBlockSel()
     this.ed.events.selChange?.()
+  }
+
+  /**
+   * `Esc`／菜单「取消块选择」的退出：把光标还给文本，不留一个没有 Range 的空壳。
+   *
+   * 从光标进来的（Esc 选当前块）回到原来那一格——两个 Esc 是一组可逆动作；
+   * 从拖动／⌘A 进来的没有原光标，落到首块的 0 位，与 Enter 的落点同档。
+   * 这里只做显式退出的策略；鼠标另起一次选区、点空白、跳块都走 `clearBlockSelection`，
+   * 它们自己会落新光标，别让「清选区」这一个入口替所有手势决定落点。
+   */
+  exitBlockSelection(): boolean {
+    const sel = this.blockSel
+    if (!sel) return false
+    this.blockSel = null
+    this.paintBlockSel()
+    const at = (id: string, off: number) => {
+      const b = locate(this.ed.doc, id)?.block
+      return b ? { blockId: id, off: Math.min(off, plainLen(b.content)) } : null
+    }
+    const target = (sel.caret && at(sel.caret.blockId, sel.caret.off)) || (sel.ids[0] && at(sel.ids[0], 0))
+    if (target) this.ed.placeCaretAndFocus(target.blockId, target.off)
+    else this.ed.events.selChange?.()
+    return true
   }
 
   /**
@@ -247,7 +273,7 @@ export class BlockSelection {
     const visible = new Set(this.visibleIds())
     const ids = sel.ids.filter((id) => visible.has(id))
     if (ids.length === sel.ids.length) return false
-    this.blockSel = ids.length === 0 ? null : { ids, anchor: visible.has(sel.anchor) ? sel.anchor : ids[0]! }
+    this.blockSel = ids.length === 0 ? null : { ids, anchor: visible.has(sel.anchor) ? sel.anchor : ids[0]!, caret: sel.caret }
     this.paintBlockSel()
     this.ed.events.selChange?.()
     return true
