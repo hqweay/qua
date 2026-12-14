@@ -641,7 +641,7 @@ export const EN4 = {
   'ui.search.pinyin': 'pinyin',
   'ui.search.pinyinTip': 'Matched by full pinyin or initials',
   'ui.search.promote': 'Promote to query block',
-  'ui.search.promotePinyin': 'Pinyin matches cannot become query conditions (results would be lost)',
+  'ui.search.promoteLossy': 'This search cannot become a query condition without losing results',
   'ui.search.copyRef': 'Copy reference',
   'ui.search.open': 'Open',
   'ui.search.createPage': 'New page "{name}"',

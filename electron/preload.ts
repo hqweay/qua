@@ -202,7 +202,7 @@ const qua = {
     ipcRenderer.invoke('qua:library/index-rank-taken', from, before, prefix, exceptId),
 
   /** 全文检索（match 由渲染层编译；主进程只做参数绑定与 bm25 排序） */
-  search: (match: string, limit: number, offset = 0): Promise<unknown> =>
+  search: (match: string | string[][], limit: number, offset = 0): Promise<unknown> =>
     ipcRenderer.invoke('qua:search/query', match, limit, offset),
 
   /** 每库设置（窗口 bounds／槽布局／折叠态） */

@@ -18,9 +18,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cut } from 'jieba-wasm'
 import { pinyin } from 'pinyin-pro'
-import { applyRowWrites, openLibraryDb, searchFts } from '../electron/library/sqlite.ts'
+import { applyRowWrites, openLibraryDb, searchFtsPlan } from '../electron/library/sqlite.ts'
 import { tokenizeText } from '../src/core/search/tokenizer.ts'
-import { compileMatch } from '../src/core/search/query.ts'
+import { compilePlan } from '../src/core/search/query.ts'
 
 const N = Math.max(1, Math.trunc(Number(process.env.QUA_FTS_N ?? 100_000)) || 100_000)
 const BATCH = 2000
@@ -121,15 +121,15 @@ const queries = ['市镇', '市镇 人口', '笔记', '笔记 应用', 'bi ji', 
 console.log(`blocks=${N} build_ms=${Math.round(buildMs)} index_mb=${(indexBytes / 1024 / 1024).toFixed(1)}`)
 console.log('query                                hits     p50      p95')
 for (const q of queries) {
-  const match = compileMatch(q)
-  if (!match) continue
-  const count = searchFts(db, match, 200).length
+  const plan = compilePlan(q)
+  if (!plan) continue
+  const count = searchFtsPlan(db, plan.groups, 200).length
   // warm 稳态：先跑 8 次预热，再采样 40 次（与报告口径一致）
-  for (let i = 0; i < 8; i++) searchFts(db, match, 20)
+  for (let i = 0; i < 8; i++) searchFtsPlan(db, plan.groups, 20)
   const samples = []
   for (let i = 0; i < 40; i++) {
     const s = performance.now()
-    searchFts(db, match, 20)
+    searchFtsPlan(db, plan.groups, 20)
     samples.push(performance.now() - s)
   }
   samples.sort((a, b) => a - b)

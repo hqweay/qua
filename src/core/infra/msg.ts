@@ -2711,7 +2711,7 @@ export const MSG = {
   'ui.search.pinyin': '拼音',
   'ui.search.pinyinTip': '按拼音或首字母命中',
   'ui.search.promote': '晋升为查询块',
-  'ui.search.promotePinyin': '拼音命中不能转成查询条件（会漏结果）',
+  'ui.search.promoteLossy': '这次检索不能原样转成查询条件（会漏结果）',
   'ui.search.copyRef': '复制引用',
   'ui.search.open': '打开',
   'ui.search.createPage': '新建页「{name}」',

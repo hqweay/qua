@@ -2301,6 +2301,13 @@ await check('E15 全文检索：索引建好后 ⌘K 可搜、拼音可搜、编
     return r?.mode === 'fts' && (r?.hits ?? []).some((h) => h.blockId === target) ? r : null
   }, 10000)
   assert(byValue, `属性值应命中使用块：${JSON.stringify(await page.evaluate((text) => window.__qua.search.query(text, 5), propValue))}`)
+
+  // 正文＋属性跨来源 AND：一个词在正文、另一个在属性里，块级检索必须命中同一块
+  const crossSource = await page.evaluate((text) => window.__qua.search.query(text, 5), `${unique} ${propValue}`)
+  assert(
+    crossSource?.mode === 'fts' && (crossSource?.hits ?? []).some((h) => h.blockId === target),
+    `正文＋属性两个词分别在两行，块级 AND 应命中：${JSON.stringify(crossSource)}`,
+  )
   const byName = await page.evaluate((text) => window.__qua.search.query(text, 5), propLabel)
   assert(!(byName?.hits ?? []).some((h) => h.blockId === target), '属性名本身不把使用块带出来')
 

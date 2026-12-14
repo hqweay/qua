@@ -726,12 +726,8 @@
   gap: var(--ui-gap-1);
   padding-top: var(--ui-gap-1);
 }
-.search-row-via {
-  color: var(--ui-text-tertiary);
-  font-size: var(--ui-fs-xs);
-  white-space: nowrap;
-}
-/* 「拼音」说明的是命中方式，不是来路；与「经由」同档，但先于它读 */
+/* 「拼音」说明的是命中方式，不是来路；与「经由」同一档、先于它读 */
+.search-row-via,
 .search-row-pinyin {
   color: var(--ui-text-tertiary);
   font-size: var(--ui-fs-xs);

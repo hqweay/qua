@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Block } from '../../src/core/index.ts'
 import { CODE_TYPE, mkBlock } from '../../src/core/index.ts'
+import { mkPropDef } from '../../src/core/props/props.ts'
 import { describeHit } from '../../src/app/search/hits.ts'
 import type { KbClient } from '../../src/core/kb/types.ts'
 
@@ -148,4 +149,17 @@ test('拼音命中：没有字面高亮，但带「拼音」标记；字面命�
   const scan = describeHit(kb, { blockId: page.id, score: 0 }, 'rb')
   assert.ok(scan)
   assert.equal(scan.byPinyin, undefined, '扫描降级不认识拼音，不能贴拼音标记')
+})
+
+
+test('跨来源命中：正文与属性各含一个词，来源清单两个都说，片段仍可高亮', () => {
+  const def = mkPropDef('类型', 'text')
+  const b = mkBlock('今天天气很好', { props: { [def.id]: '游玩' } })
+  const kb = client([def, b])
+  const view = describeHit(kb, { blockId: b.id, score: 0 }, '天气 游玩')
+  assert.ok(view)
+  assert.deepEqual(view.sources, ['content', 'prop'], '两个来源都贡献了这次命中')
+  assert.equal(view.source, 'content', '主来源是正文（片段从它取）')
+  assert.deepEqual(view.parts.filter((p) => p.mark).map((p) => p.text), ['天气'])
+  assert.equal(view.byPinyin, undefined, '两个词都在字面里找到了，不是拼音命中')
 })

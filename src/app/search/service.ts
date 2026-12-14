@@ -10,7 +10,7 @@ import type { Block } from '../../core/model/model.ts'
 import { findInForest } from '../../core/model/tree.ts'
 import type { RowWrite } from '../../core/storage/db-rows.ts'
 import type { FtsState } from '../../core/storage/fts-port.ts'
-import { compileMatch, scanSearch } from '../../core/search/query.ts'
+import { compilePlan, scanSearch } from '../../core/search/query.ts'
 import { FTS_TOKENIZER_VERSION } from '../../core/search/tokenizer.ts'
 import { FTS_SOURCES, type FtsSource } from '../../core/search/sources.ts'
 import { SearchIndexer, type SearchSnapshot, type TokenizeMany } from './indexer.ts'
@@ -39,7 +39,7 @@ export interface SearchResult {
 /** 只取搜索需要的那一格桥面（`LibraryBridge` 的子集，测试可以只实现它） */
 export interface SearchBridge {
   save(writes: unknown[], opts?: { replace?: boolean; oplog?: unknown[]; derived?: boolean }): Promise<unknown>
-  search?(match: string, limit: number, offset?: number): Promise<unknown>
+  search?(match: string | readonly (readonly string[])[], limit: number, offset?: number): Promise<unknown>
 }
 
 export interface SearchService {
@@ -216,10 +216,12 @@ export function createSearchService(deps: SearchDeps): SearchService {
         if (bridge && canFts) start()
         return scan(text, n)
       }
-      const match = compileMatch(text)
-      if (!match) return { hits: [], mode: 'fts' }
+      const plan = compilePlan(text)
+      if (!plan) return { hits: [], mode: 'fts' }
+      // 单组单表达式才保留索引给出来源；多词/拼音可能跨来源行，来源交给 describeHit 现算
+      const sourceReliable = plan.groups.length === 1 && plan.groups[0]!.length === 1
       try {
-        const reply = (await bridge.search(match, n)) as
+        const reply = (await bridge.search(plan.groups, n)) as
           | { status?: string; hits?: { blockId?: unknown; source?: unknown; score?: unknown }[] }
           | null
         if (!reply || reply.status !== 'ok' || !Array.isArray(reply.hits)) return scan(text, n)
@@ -252,7 +254,7 @@ export function createSearchService(deps: SearchDeps): SearchService {
             blockId: h.blockId,
             score: typeof h.score === 'number' ? h.score : 0,
           }
-          if (typeof h.source === 'string' && FTS_SOURCES.includes(h.source as FtsSource)) {
+          if (sourceReliable && typeof h.source === 'string' && FTS_SOURCES.includes(h.source as FtsSource)) {
             hit.source = h.source as FtsSource
           }
           // 一块多来源命中只留一行：分数最好的赢（并列时先到的赢）

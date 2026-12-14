@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import { cut } from 'jieba-wasm'
 import { pinyin } from 'pinyin-pro'
 import { charsOf, isPinyinInput, tokenizeText } from '../../src/core/search/tokenizer.ts'
-import { compileMatch, highlightSnippet, markTerms, scanSearch, termsMatch } from '../../src/core/search/query.ts'
+import { compileMatch, compilePlan, highlightSnippet, markTerms, scanSearch, termsMatch } from '../../src/core/search/query.ts'
 import { mkBlock } from '../../src/core/model/model.ts'
 import { uuidv7Hex } from '../../src/core/model/ids.ts'
 import { mkTagBlock } from '../../src/core/identity/tags.ts'
@@ -44,6 +44,27 @@ test('空文本的三列都是空串（空块不进索引，不该留下空行�
 
 test('charsOf：标点被丢掉，但两侧的字仍在（过匹配的已知代价，靠原文子串收敛）', () => {
   assert.equal(charsOf('笔记，应用。'), '笔 记 应 用')
+})
+
+test('compilePlan：多词是跨来源 AND 的组；纯拉丁短语/去空格是单行组', () => {
+  const multi = compilePlan('天气 游玩')!
+  assert.equal(multi.groups.length, 1, '两个中文词只有一组')
+  assert.equal(multi.groups[0]!.length, 2, '每个词各是一条行级表达式（可以落在不同来源行）')
+
+  const py = compilePlan('bi ji')!
+  assert.equal(py.groups[0]!.length, 2, '词级 AND 组')
+  assert.ok(
+    py.groups.some((g) => g.length === 1 && g[0]!.includes('pinyin : "bi ji"')),
+    '音节短语是单行组',
+  )
+  assert.ok(
+    py.groups.some((g) => g.length === 1 && g[0]!.includes('pinyin : "biji"')),
+    '去空格前缀是单行组',
+  )
+
+  const one = compilePlan('笔记')!
+  assert.equal(one.groups.length, 1, '单词没有额外的拼音组')
+  assert.equal(one.groups[0]!.length, 1)
 })
 
 test('compileMatch：CJK 同时产 seg 与 chars phrase（缺一个就漏或静默 0）', () => {

@@ -26,7 +26,7 @@ function forest(): Block[] {
 }
 
 function bridgeOf(
-  search?: (match: string, limit: number) => Promise<unknown>,
+  search?: (match: string | readonly (readonly string[])[], limit: number) => Promise<unknown>,
   saves: unknown[][] = [],
 ): SearchBridge {
   return {
@@ -49,7 +49,7 @@ test('没有库面（web）⇒ 扫描；命中与查询口径一致', async () =
 
 test('索引 ready ⇒ 走 FTS；结果按模型过滤（索引里还有刚软删的块也不给）', async () => {
   const blocks = forest()
-  const calls: string[] = []
+  const calls: (string | readonly (readonly string[])[])[] = []
   const bridge = bridgeOf(async (match) => {
     calls.push(match)
     return { status: 'ok', hits: [{ blockId: blocks[2]!.id, score: 0.1 }, { blockId: blocks[0]!.id, score: 0.2 }] }
@@ -64,7 +64,7 @@ test('索引 ready ⇒ 走 FTS；结果按模型过滤（索引里还有刚软�
   const r = await svc.query('笔记')
   assert.equal(r.mode, 'fts')
   assert.deepEqual(r.hits.map((h) => h.blockId), [blocks[0]!.id], '软删块被过滤')
-  assert.match(calls[0]!, /chars : "笔 记"/)
+  assert.match((calls[0] as string[][])[0]![0]!, /chars : "笔 记"/)
 })
 
 test('FTS 查询失败/主进程报错 ⇒ 当场扫描，不把空结果冒充成功', async () => {
@@ -156,4 +156,22 @@ test('命中带来源：一块多来源命中去重成一行，留分数最好�
   const scanned = await scanSvc.query('笔记')
   assert.equal(scanned.mode, 'scan')
   assert.equal(scanned.hits[0]!.source, undefined, '扫描只搜正文，没有「经由」可言')
+})
+
+test('多词查询走块级计划：bridge 收到每组表达式，来源不归因到单一行', async () => {
+  const blocks = forest()
+  let seen: unknown
+  const svc = createSearchService({
+    bridge: bridgeOf(async (match) => {
+      seen = match
+      return { status: 'ok', hits: [{ blockId: blocks[0]!.id, source: 'content', score: 0.1 }] }
+    }),
+    forest: () => blocks,
+    snapshot: { map: new Map(), state: 'ready', rowidSeq: 0, tokenizer: FTS_TOKENIZER_VERSION },
+    tokenizer: tokenizeManyWith(tokenize),
+  })
+  const r = await svc.query('虎鲸 笔记')
+  assert.ok(Array.isArray(seen), 'bridge 收到的是块级计划，不是一条 AND 字符串')
+  assert.equal((seen as string[][])[0]!.length, 2, '两个词各是一条行级表达式')
+  assert.equal(r.hits[0]!.source, undefined, '多词可跨来源，服务不把来源归到单一行')
 })

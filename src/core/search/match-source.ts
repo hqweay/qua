@@ -29,10 +29,52 @@ import { sourceTextsOf } from './rows.ts'
 import { parseFtsRowKey, type FtsSource } from './sources.ts'
 import { scanTerms } from './query.ts'
 
+/** 按 id 找块：`kb.get` 走索引表（O(1)），不要传「遍历森林」的实现 */
+export type FindBlock = (id: string) => Block | undefined
+
 export interface MatchSource {
   source: FtsSource
-  /** 那个来源里含这个词的那一段文本（已按来源拼好，可直接显示或再截） */
+  /** 那个来源里含查询词的文本（已按来源拼好，可直接显示或再截） */
   text: string
+  /** 这一段文本里**具体命中了哪几个查询词**（多词可以分散在多个来源） */
+  terms: string[]
+}
+
+/**
+ * 一块的命中来路（**按来源的固定顺序**：正文在最前，它是默认来路）。
+ *
+ * @param find 按 id 找块（读门面）
+ * @param blockId 被查的那一块
+ * @param term 查询词。按空白切成多个词；**一个来源只要含其中任意一个词就返回**，
+ *   并在 `terms` 里说清它含的是哪几个。
+ *
+ * 为什么不是「全部词都在这个来源里才算」：一块的可搜文本按来源拆成多行，正文与属性/
+ * 标签各含一个词时，块级 AND 成立，但没有任何单行含全部词。若这里继续要求全含，
+ * 跨来源命中的行就没有可显示/可高亮的片段。块级是否命中由检索层回答；这里只回答
+ * 「哪些来源贡献了哪几个词」。
+ */
+export function matchSourcesOf(
+  find: FindBlock,
+  blockId: string,
+  term: string,
+  ocrTextOf?: (hash: string) => string | undefined,
+): MatchSource[] {
+  const terms = term
+    .trim()
+    .split(/\s+/)
+    .map((x) => x.toLowerCase())
+    .filter(Boolean)
+  if (terms.length === 0) return []
+  const out: MatchSource[] = []
+  for (const row of sourceTextsOf([blockId], find, ocrTextOf)) {
+    const parsed = parseFtsRowKey(row.key)
+    if (!parsed || parsed.blockId !== blockId) continue
+    const low = row.text.toLowerCase()
+    const hit = terms.filter((t) => low.includes(t))
+    if (hit.length === 0) continue
+    out.push({ source: parsed.source, text: row.text, terms: hit })
+  }
+  return out
 }
 
 /**
@@ -93,36 +135,4 @@ export function matchedNameOf(b: Block, term: string): MatchedName | null {
   return { text: hit(leaf) ? leaf : alias.trim(), isPrimary: false }
 }
 
-/** 按 id 找块：`kb.get` 走索引表（O(1)），不要传「遍历森林」的实现 */
-export type FindBlock = (id: string) => Block | undefined
 
-/**
- * 一块的命中来路（**按来源的固定顺序**：正文在最前，它是默认来路）。
- *
- * @param find 按 id 找块（读门面）
- * @param blockId 被查的那一块
- * @param term 查询词。按空白切成多个词，要求**全部**出现才算这个来源命中——
- *   与查询的 AND 语义一致；否则「经由」会指向一个只含半个词的地方。
- */
-export function matchSourcesOf(
-  find: FindBlock,
-  blockId: string,
-  term: string,
-  ocrTextOf?: (hash: string) => string | undefined,
-): MatchSource[] {
-  const terms = term
-    .trim()
-    .split(/\s+/)
-    .map((x) => x.toLowerCase())
-    .filter(Boolean)
-  if (terms.length === 0) return []
-  const out: MatchSource[] = []
-  for (const row of sourceTextsOf([blockId], find, ocrTextOf)) {
-    const parsed = parseFtsRowKey(row.key)
-    if (!parsed || parsed.blockId !== blockId) continue
-    const low = row.text.toLowerCase()
-    if (!terms.every((t) => low.includes(t))) continue
-    out.push({ source: parsed.source, text: row.text })
-  }
-  return out
-}

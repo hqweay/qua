@@ -121,6 +121,21 @@ const VIA_KEY: Record<FtsSource, MsgId> = {
   ocr: 'ui.search.via.ocr',
 }
 
+/**
+ * 行尾「经由」：一个来源只说一个，多来源按贡献顺序连起来。
+ *
+ * 正文是默认来路，单独命中时不写；多词跨来源（正文·属性）必须两个都说，
+ * 否则用户会以为「经由正文」解释了整条命中。
+ */
+function viaTextOf(view: HitView): string | null {
+  const sources = view.sources ?? (view.source ? [view.source] : [])
+  const nonContent = sources.filter((s) => s !== 'content')
+  if (sources.length > 1) {
+    return t('ui.search.via', { via: sources.map((s) => t(VIA_KEY[s])).join('·') })
+  }
+  return nonContent.length === 1 ? t('ui.search.via', { via: t(VIA_KEY[nonContent[0]!]) }) : null
+}
+
 export class SearchFace {
   readonly root: HTMLElement
   private readonly deps: SearchFaceDeps
@@ -136,7 +151,7 @@ export class SearchFace {
   private readonly refreshBtn: HTMLButtonElement
   /** 「展开为面板」（只有紧凑形态有；其余形态是 null） */
   private readonly expandBtn: HTMLButtonElement | null
-  /** 「晋升为查询块」（tab 才有）：拼音命中时禁用——`{text}` 不认识拼音，转过去会漏 */
+  /** 「晋升为查询块」（tab 才有）：只有能被 `{text}` 忠实表达的检索才可用（单词、纯内容、非拼音） */
   private promoteBtn: HTMLButtonElement | null = null
   private readonly bodyEl: HTMLElement
   private readonly listEl: HTMLElement
@@ -244,6 +259,8 @@ export class SearchFace {
       const stripGone = this.deps.savedSearches().length === 0
       this.savedStrip.hidden = stripGone
       this.savedStrip.dataset.collapsed = stripGone || this.input.value !== '' ? '1' : ''
+      // 输入一变，旧结果就不再是「这一次查询」：晋升入口先关，等新结果回来再判
+      this.syncPromote()
     })
     this.input.addEventListener('compositionstart', () => {
       // 组合开始：预览先停；提交防抖进入「组合期不推进」
@@ -555,6 +572,7 @@ export class SearchFace {
     this.previewDebounce.cancel()
     if (this.input.value !== term) this.input.value = term
     this.syncSavedState()
+    this.syncPromote()
     this.setQueryError(null)
     const q = term.trim()
     const mine = ++this.seq
@@ -800,15 +818,27 @@ export class SearchFace {
   }
 
   /**
-   * 拼音命中的结果不能晋升为查询块：`{text}` 是作者文本子串，不认识拼音；
-   * 转过去会得到一份**静默为空**的查询。按钮禁用比事后解释便宜。
+   * 只有能被 `{text}` 忠实表达的检索才可晋升：
+   *   · 一个词（多词是 AND，`{text}` 只认一整段子串）；
+   *   · 结果来自**正文**（别名/标签/属性/图内文字都不在 `authoredTextOf` 里）；
+   *   · 没有拼音命中（`{text}` 不认识发音）。
+   * 任何一条不满足，晋升后的查询块都会**静默漏结果**；禁用比事后解释便宜。
    */
   private syncPromote(): void {
     const btn = this.promoteBtn
     if (!btn) return
-    const pinyin = this.rows.some((v) => v.byPinyin === true)
-    btn.disabled = pinyin
-    const tip = pinyin ? t('ui.search.promotePinyin') : t('ui.search.promote')
+    const term = this.term()
+    const single = term !== '' && term.trim().split(/\s+/).filter(Boolean).length === 1
+    const faithful =
+      single &&
+      term === this.queriedTerm &&
+      this.rows.every((v) => {
+        if (v.byPinyin === true) return false
+        const sources = v.sources ?? (v.source ? [v.source] : [])
+        return sources.length > 0 && sources.every((s) => s === 'content')
+      })
+    btn.disabled = !faithful
+    const tip = faithful ? t('ui.search.promote') : t('ui.search.promoteLossy')
     btn.dataset.tip = tip
     btn.setAttribute('aria-label', tip)
   }
@@ -1025,9 +1055,7 @@ export class SearchFace {
       const before = tail.querySelector('.search-row-via') ?? tail.firstChild
       tail.insertBefore(fresh, before)
     }
-    const want = view.source && view.source !== 'content'
-      ? t('ui.search.via', { via: t(VIA_KEY[view.source]) })
-      : null
+    const want = viaTextOf(view)
     const via = tail.querySelector<HTMLElement>('.search-row-via')
     if (want === null) {
       via?.remove()
@@ -1130,11 +1158,12 @@ export class SearchFace {
       py.dataset.tip = t('ui.search.pinyinTip')
       tail.appendChild(py)
     }
-    // 经由只标**非正文**的命中：正文是默认来路，逐行写「经由正文」是噪音
-    if (view.source && view.source !== 'content') {
+    // 经由只标**非正文**或**多来源**的命中：正文单独命中是默认来路，逐行写是噪音
+    const viaText = viaTextOf(view)
+    if (viaText !== null) {
       const via = document.createElement('span')
       via.className = 'search-row-via'
-      via.textContent = t('ui.search.via', { via: t(VIA_KEY[view.source]) })
+      via.textContent = viaText
       tail.appendChild(via)
     }
     const go = document.createElement('button')

@@ -64,7 +64,7 @@ import {
 import { LIBRARY_ID_SETTING } from '../sync/meta.ts'
 import { findLibraryDirsById, hasLibraryManifest, libraryDir, loadRegistry, markOpened, removeLibrary, saveRegistry, type RegistryIo } from './registry.ts'
 import { openSession, readAliasTargets, readAssetRefBlocks, readBlocks, readCatalog, readCandidates, readDependentIds, readDoc, readDocWindow, readFtsMap, readIdentity, readIndexChildren, readIndexFollowing, readIndexRankTaken, readIndexRows, readRelations, readRoots, readSubtreeIds, readSyncBlocks, readSyncOrder, readSyncRoots, readTree, saveContent, type OpenFailure, type RepoSession } from './session.ts'
-import { hasContent, readSeq, searchFts, snapshotLibrary, type RowWrite } from './sqlite.ts'
+import { hasContent, isSearchPlan, readSeq, searchFts, searchFtsPlan, snapshotLibrary, type RowWrite } from './sqlite.ts'
 import type { OcrCommitRow } from '../../src/core/ocr/gate.ts'
 import { readMeta } from './meta.ts'
 import { META_KEYS, libraryId as mintLibraryId } from '../../src/core/identity/library.ts'
@@ -1068,11 +1068,16 @@ export class LibraryManager {
     ipcMain.handle('qua:search/query', (e, match: unknown, limit: unknown, offset: unknown) => {
       const s = sessionOf(e)
       if (!s) return { status: 'no-library' }
-      if (typeof match !== 'string' || match.length === 0 || match.length > 4096) {
-        return { status: 'bad-args' }
-      }
+      /**
+       * 两种形状都是**数据**：单条 `MATCH`（单行诊断）或块级计划（多词可跨来源行）。
+       * 计划要进 SQL 前先校验规模；表达式本身只做参数绑定。
+       */
+      const single = typeof match === 'string' && match.length > 0 && match.length <= 4096
+      if (!single && !isSearchPlan(match)) return { status: 'bad-args' }
       try {
-        const hits = searchFts(s.db, match, Number(limit) || 50, Number(offset) || 0)
+        const n = Number(limit) || 50
+        const off = Number(offset) || 0
+        const hits = single ? searchFts(s.db, match as string, n, off) : searchFtsPlan(s.db, match as string[][], n, off)
         return { status: 'ok', hits }
       } catch (err) {
         return { status: 'error', error: String(err) }

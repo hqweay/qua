@@ -15,11 +15,13 @@ import { join } from 'node:path'
 import { cut } from 'jieba-wasm'
 import { pinyin } from 'pinyin-pro'
 import { mkBlock } from '../../src/core/model/model.ts'
+import { mkPropDef } from '../../src/core/props/props.ts'
+import { mkTagBlock } from '../../src/core/identity/tags.ts'
 import type { StoredWorkspace } from '../../src/core/storage/db-rows.ts'
-import { applyRowWrites, openLibraryDb, searchFts } from '../../electron/library/sqlite.ts'
-import { buildAllFtsWrites } from '../../src/core/search/rows.ts'
+import { applyRowWrites, openLibraryDb, searchFts, searchFtsPlan } from '../../electron/library/sqlite.ts'
+import { buildAllFtsWrites, ftsSourceTexts } from '../../src/core/search/rows.ts'
 import { ftsRowKey } from '../../src/core/search/sources.ts'
-import { compileMatch } from '../../src/core/search/query.ts'
+import { compileMatch, compilePlan } from '../../src/core/search/query.ts'
 import { tokenizeText, type TokenizedText } from '../../src/core/search/tokenizer.ts'
 
 const dirs: string[] = []
@@ -129,5 +131,36 @@ test('端到端：拼音全拼/首字母/去空格/整段命中；词中前缀�
   }
   assert.ok(!q('rb').includes(b.id), 'rb 不该命中人口密度（它是 rkmd）')
   assert.deepEqual(q('midu'), [], '词中多音节前缀仍不建 token；mi du 可以')
+  database.close()
+})
+
+
+test('跨来源 AND：正文与属性/标签各含一个词，同一块也要命中（不能要求同一行）', () => {
+  const database = db()
+  const def = mkPropDef('类型', 'text')
+  const tag = mkTagBlock('游玩')
+  const propBlock = mkBlock('今天天气很好的', { props: { [def.id]: '游玩' } })
+  const tagBlock = mkBlock('今天天气很好的', { props: { _tags: [tag.id] } })
+  const weatherOnly = mkBlock('今天天气很好的')
+  const ws: StoredWorkspace = {
+    blocks: [def, tag, propBlock, tagBlock, weatherOnly],
+    activeId: '',
+    savedAt: 1,
+  }
+  const ids = new Set([propBlock.id, tagBlock.id, weatherOnly.id])
+  const texts = ftsSourceTexts(ws, ids)
+  const tokens = new Map<string, TokenizedText>(texts.map((x) => [x.key, tokenize(x.text)]))
+  applyRowWrites(database, buildAllFtsWrites(ws, tokens).writes)
+
+  const plan = compilePlan('天气 游玩')!
+  const hits = searchFtsPlan(database, plan.groups, 20)
+  assert.ok(hits.some((h) => h.blockId === propBlock.id), '正文 天气 ＋ 属性 游玩：同一块要命中')
+  assert.ok(hits.some((h) => h.blockId === tagBlock.id), '正文 天气 ＋ 标签 游玩：同一块要命中')
+  assert.ok(!hits.some((h) => h.blockId === weatherOnly.id), '只有 天气 没有 游玩：不许命中')
+  assert.equal(hits.find((h) => h.blockId === propBlock.id)?.source, undefined, '跨来源不归因到单一行')
+
+  const single = searchFtsPlan(database, compilePlan('天气')!.groups, 20)
+  assert.equal(single.length, 3, '单词查询仍是三块都命中')
+  assert.ok(single.every((h) => h.source !== undefined), '单词查询保留来源')
   database.close()
 })

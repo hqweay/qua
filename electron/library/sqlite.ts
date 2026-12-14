@@ -288,8 +288,8 @@ export function readContentRows(db: Db): {
 
 export interface FtsHit {
   blockId: string
-  /** 这一行命中来自哪个来源（正文／地址／标签／属性／链接；行按来源独立） */
-  source: string
+  /** 这一行命中来自哪个来源；跨来源的多词命中无法归到单一来源，省略 */
+  source?: string
   /** BM25 越小越相关；只用于排序，不是稳定分数 */
   score: number
 }
@@ -322,6 +322,128 @@ export function searchFts(db: Db, match: string, limit: number, offset = 0, sour
     )
     .all(...(source !== undefined ? [match, source, n, off] : [match, n, off])) as unknown as FtsHit[]
   return rows
+}
+
+/**
+ * 检索计划的主进程形状：OR 组，每组是一串要同时成立的 `MATCH` 表达式。
+ *
+ * 它只是**数据**：表达式由渲染层编译，主进程把它们绑定进固定 SQL，不认识块语义。
+ * 但它是来自渲染层的输入，必须在进 SQL 前校验形状与规模（表达式数量有上限）。
+ */
+export function isSearchPlan(value: unknown): value is string[][] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 8) return false
+  let count = 0
+  for (const group of value) {
+    if (!Array.isArray(group) || group.length === 0 || group.length > 8) return false
+    for (const term of group) {
+      if (typeof term !== 'string' || term.trim() === '' || term.length > 4096) return false
+      count += 1
+    }
+  }
+  return count <= 32
+}
+
+/**
+ * 块级检索：**每个词各自命中某一行**，而不是要求所有词落在同一行。
+ *
+ * 为什么不能把计划拼成一条 `MATCH`：FTS5 的 `MATCH` 以行为单位。正文「今天天气很好」
+ * 与属性「类型：游玩」在同一块里是两行；`天气 游玩` 拼成一条表达式会要求同一行里
+ * 两个字都有，于是这一块静默搜不到。这里按组求交：
+ *   · 先对组内每个表达式求命中块集合，`intersect` 出**同时命中的所有词**的块（无 top-N 截断）；
+ *   · 再对候选块逐词取最好的 bm25，求和作为这一组的分数（跨来源时无法归到单一来源行）。
+ * 组与组之间是 OR：取每块最好的那一组。
+ *
+ * 单表达式组走 `searchFts`（保留来源与原生排序）；只有真正需要跨行 AND 时才走交集路径。
+ */
+export function searchFtsPlan(
+  db: Db,
+  groups: readonly (readonly string[])[],
+  limit: number,
+  offset = 0,
+): FtsHit[] {
+  const n = Math.max(0, Math.min(200, Math.trunc(limit)))
+  const off = Math.max(0, Math.trunc(offset))
+  if (n === 0 || !isSearchPlan(groups)) return []
+  const plan = groups as string[][]
+  // 单组单表达式：行级语义与块级语义相同，保留来源与 `order by rank`
+  if (plan.length === 1 && plan[0]!.length === 1) return searchFts(db, plan[0]![0]!, n, off)
+
+  const merged = new Map<string, { score: number; source?: string }>()
+  const keep = (blockId: string, score: number, source?: string): void => {
+    const cur = merged.get(blockId)
+    if (!cur || score < cur.score) {
+      const nextSource = source ?? cur?.source
+      merged.set(blockId, { score, ...(nextSource !== undefined ? { source: nextSource } : {}) })
+      return
+    }
+    if (cur.source === undefined && source !== undefined) cur.source = source
+  }
+
+  const fts = DB_TABLES.blockFts
+  const map = DB_TABLES.blockFtsMap
+  // 单表达式组的 top-N 足够：它后面的块不可能进入合并后的前 N（每块至少被更好的 N 块压着）
+  const top = Math.min(200, n + off)
+  for (const group of plan) {
+    const terms = group.filter((x) => x.trim() !== '')
+    if (terms.length === 0) continue
+    if (terms.length === 1) {
+      for (const hit of searchFts(db, terms[0]!, top, 0)) keep(hit.blockId, hit.score, hit.source)
+      continue
+    }
+
+    /**
+     * 每个词单独取「块 → 最好的一行 bm25」，再在内存里按块求交。
+     *
+     * 为什么不写成 SQL 的 `intersect` + CTE 再取分：`bm25()` 只能在**直接带 `MATCH` 的
+     * 查询**里求值，套进 CTE 再聚合会报「unable to use function bm25 in the requested
+     * context」。逐词取全量、内存求交是同一语义，且少一遍候选表扫描；代价是一次
+     * 常见词会带回它的全部命中行（100k 量级实测仍在可接受范围）。
+     */
+    const termScores = (term: string): Map<string, { score: number; source?: string }> => {
+      const rows = db
+        .prepare(
+          `select m.block_id as blockId, m.source as source, bm25(${fts}) as score
+             from ${fts} join ${map} m on m.fts_rowid = ${fts}.rowid
+            where ${fts} match ?`,
+        )
+        .all(term) as unknown as { blockId: string; source: string; score: number }[]
+      const out = new Map<string, { score: number; source?: string }>()
+      for (const row of rows) {
+        const cur = out.get(row.blockId)
+        if (!cur || row.score < cur.score) out.set(row.blockId, { score: row.score, source: row.source })
+      }
+      return out
+    }
+
+    const maps = terms.map(termScores)
+    let smallest = maps[0]!
+    for (const m of maps) if (m.size < smallest.size) smallest = m
+    if (smallest.size === 0) continue
+    for (const [blockId, base] of smallest) {
+      let score = base.score
+      let ok = true
+      for (const m of maps) {
+        if (m === smallest) continue
+        const hit = m.get(blockId)
+        if (!hit) {
+          ok = false
+          break
+        }
+        score += hit.score
+      }
+      // 跨来源的多词命中不归因到某一个来源行：渲染层按同一份投影现算「经由」
+      if (ok) keep(blockId, score)
+    }
+  }
+
+  return [...merged.entries()]
+    .sort((a, b) => a[1].score - b[1].score)
+    .slice(off, off + n)
+    .map(([blockId, x]) => ({
+      blockId,
+      score: x.score,
+      ...(x.source !== undefined ? { source: x.source } : {}),
+    }))
 }
 
 /**

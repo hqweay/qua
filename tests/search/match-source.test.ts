@@ -11,6 +11,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkBlock, type Block } from '../../src/core/index.ts'
+import { mkPropDef } from '../../src/core/props/props.ts'
 import { matchSourcesOf, type FindBlock } from '../../src/core/search/match-source.ts'
 
 /** 一棵小树 + 按 id 查表（模拟读门面的 `kb.get`） */
@@ -62,10 +63,24 @@ test('锚文本与文件名快照各自成来源（「经由锚文本 / 文件�
   assert.deepEqual(matchSourcesOf(find, b.id, '封面图').map((x) => x.source), ['asset'])
 })
 
-test('多个词要求全部出现（与查询的 AND 语义一致）：只含半个词的来源不算命中', () => {
+test('多词只含一个的来源照样列出：块级 AND 由检索层判，来源只说自己命中了哪些词', () => {
   const b = mkBlock('这里只有甲词')
   const found = matchSourcesOf(forestOf([b]), b.id, '甲词 乙词')
-  assert.deepEqual(found, [], '只含甲词的来源不该被说成「命中」')
+  assert.deepEqual(
+    found.map((x) => [x.source, x.terms]),
+    [['content', ['甲词']]],
+    '来源可以只贡献一部分词；不能因此把这一行丢成「没有来路」',
+  )
+})
+
+test('正文与属性各含一个词：两个来源都贡献，并各自说清命中的词', () => {
+  const def = mkPropDef('类型', 'text')
+  const b = mkBlock('今天天气很好', { props: { [def.id]: '游玩' } })
+  const found = matchSourcesOf(forestOf([def, b]), b.id, '天气 游玩')
+  assert.deepEqual(
+    found.map((x) => [x.source, x.terms]),
+    [['content', ['天气']], ['prop', ['游玩']]],
+  )
 })
 
 test('空词 ⇒ 没有来路可言（最近更新不是一次查询）', () => {

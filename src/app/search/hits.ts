@@ -7,7 +7,7 @@
 import { blockLabel, summaryText, type Block } from '../../core/index.ts'
 import type { KbClient } from '../../core/kb/types.ts'
 import { matchedNameOf, matchSourcesOf } from '../../core/search/match-source.ts'
-import { highlightSnippet, termsMatch } from '../../core/search/query.ts'
+import { highlightSnippet, scanTerms, termsMatch } from '../../core/search/query.ts'
 import { hasHan } from '../../core/search/tokenizer.ts'
 import type { FtsSource } from '../../core/search/sources.ts'
 import type { SearchHit } from './service.ts'
@@ -29,6 +29,13 @@ export interface HitView {
    * 不这样做的话，同一个词在 web 与桌面端会得到两种「经由」——一份是答案，一份是空白。
    */
   source?: FtsSource
+  /**
+   * 贡献了这次命中的**全部来源**（正文、别名、属性…，按来源顺序）。
+   *
+   * 多词可以分散在不同来源行：正文含「天气」、属性含「游玩」，块级 AND 成立但没有任何
+   * 单行含全部词。行尾「经由」按这份清单说话，而不是只报第一个来源。
+   */
+  sources?: FtsSource[]
   /**
    * 这一行是**按发音**命中的（拼音全拼或首字母），字面文本里没有查询词。
    *
@@ -69,7 +76,17 @@ export function describeHit(
    */
   const needSourceText = term.trim() !== '' && (hit.source === undefined || !hasLineHit)
   const matches = needSourceText ? matchSourcesOf((id) => kb.get(id), b.id, term, ocrTextOf) : []
-  const source = hit.source ?? matches[0]?.source
+  /**
+   * 来源清单：索引直给的来源优先，其后是可搜文本里确实含词的来源。
+   * 多词跨来源时没有单一来源能代表整次命中——清单交给渲染层拼「经由正文·属性」。
+   */
+  const sources: FtsSource[] = []
+  const addSource = (s: FtsSource | undefined): void => {
+    if (s !== undefined && !sources.includes(s)) sources.push(s)
+  }
+  addSource(hit.source)
+  for (const m of matches) addSource(m.source)
+  const source = sources[0]
   const sourceText = matches.find((x) => x.source === source)?.text ?? matches[0]?.text
   // 别名命中 ⇒ 行显**命中的名字**（高亮落在它上面），不是不含词的正文片段——
   // 用户搜的是这个名字，正文里没有它；「住哪」一栏仍给主名（块名的唯一现算处）。
@@ -90,15 +107,26 @@ export function describeHit(
     .filter((x) => x !== '')
   const hint = trail.length > 0 ? trail.join(' › ') : blockLabel(b, kbGet)
   /**
-   * 拼音命中：有索引来路、查询是纯拉丁、而字面行与来源文本都没有它。
+   * 拼音命中：有索引来路、查询是纯拉丁，而**至少一个查询词**没有任何来源在字面里含它。
+   * 多词可以一个走字面、一个走拼音；只要缺词的来源不是「读不到」，缺的那个就是拼音命中的。
    * 扫描降级没有 `source`，不判——扫描本来就不认拼音，不能给它贴错标签。
    */
+  const queryTerms = scanTerms(term)
+  const literalTerms = new Set(matches.flatMap((m) => m.terms))
+  const missingLiteral = queryTerms.some((t) => !literalTerms.has(t))
   const byPinyin =
     hit.source !== undefined &&
-    term.trim() !== '' &&
+    queryTerms.length > 0 &&
     !hasHan(term) &&
     /[a-z]/i.test(term) &&
     !hasLineHit &&
-    matches.length === 0
-  return { blockId: b.id, parts, hint, ...(source ? { source } : {}), ...(byPinyin ? { byPinyin: true } : {}) }
+    missingLiteral
+  return {
+    blockId: b.id,
+    parts,
+    hint,
+    ...(source ? { source } : {}),
+    ...(sources.length > 0 ? { sources } : {}),
+    ...(byPinyin ? { byPinyin: true } : {}),
+  }
 }

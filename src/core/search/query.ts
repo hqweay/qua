@@ -49,7 +49,7 @@ function latinSegAlternative(run: string): string {
  *
  * `pinyinAlt` 只给**混合查询里的拉丁词**开：`日本 rb` 的 `rb` 也要能按发音命中。
  * 纯拉丁查询不在每个词上各开一支——那会把「ri ben」退化成「任意 ri 与 ben」，
- * 相邻语义交给 `compileMatch` 的整串分支。
+ * 相邻语义交给 `compilePlan` 的整串分支。
  */
 function compileTerm(term: string, pinyinAlt: boolean): string {
   const clauses: string[] = []
@@ -76,14 +76,28 @@ function compileTerm(term: string, pinyinAlt: boolean): string {
 }
 
 /**
- * 用户输入 → `MATCH` 表达式；没有可检索词项 ⇒ `null`（调用方直接给空结果）。
+ * 块级检索计划：**OR 组**，每组是一串要**同时成立**的行级 `MATCH` 表达式。
  *
- * 多个空白分隔的词之间是 **AND**（「先搜到这些词都在的块」），每个词内部是 OR。
+ * 为什么不是一条 `MATCH`：一块的可搜文本按来源拆成多行（正文／别名／标签／属性／链接…），
+ * 而 FTS5 的 `MATCH` 只在一行里求值。`天气 游玩` 若塞进一条表达式，就变成「同一行里
+ * 两个字都要有」——正文只有 天气、属性只有 游玩 的块会被静默漏掉。块级语义是
+ * 「每个词各自在某一来源行里命中」，只能由每个词一条表达式、再按块取交集来表达。
+ *
+ * 一个表达式内部仍是行级 OR（字面／逐字／拼音）；纯拉丁查询的「音节短语」与
+ * 「去空格前缀」各自是**单表达式组**，与前面的词级 AND 组 OR 起来。
+ */
+export interface SearchPlan {
+  /** OR 组；组内每项都必须至少命中该块的一行 */
+  groups: string[][]
+}
+
+/**
+ * 用户输入 → 块级检索计划；没有可检索词项 ⇒ `null`（调用方直接给空结果）。
  *
  * 先做 NFKC：全角 `ｒｉｂｅｎ` 与半角 `riben` 是同一个输入；不做的话前者连表达式都编译
  * 不出来（拉丁正则只认 ASCII）。归一化只作用于**查询**，不改正文。
  */
-export function compileMatch(input: string): string | null {
+export function compilePlan(input: string): SearchPlan | null {
   const raw = input.normalize('NFKC').trim()
   if (raw === '') return null
   const terms = raw.split(/\s+/).filter(Boolean)
@@ -94,30 +108,45 @@ export function compileMatch(input: string): string | null {
     if (c !== '') clauses.push(c)
   }
   if (clauses.length === 0) return null
-  const literal = clauses.length === 1 ? clauses[0]! : clauses.map((c) => `(${c})`).join(' AND ')
+
+  // 词级 AND：每个词一条行级表达式；词与词可以落在不同的来源行
+  const groups: string[][] = [clauses]
 
   /**
    * 纯拉丁输入：空格在拼音里不是规范分隔符，必须同时接受两种写法：
-   *   · `ri ben` ⇒ 音节短语 `"ri ben"*`（相邻音节）；
+   *   · `ri ben` ⇒ 音节短语 `"ri ben"*`（相邻音节，单行）；
    *   · `riben` / `riben lvxing` / `r b` ⇒ 去空格前缀 `"riben…"*`
-   *     （命中词级／整段的拼接与首字母 token）。
+   *     （命中词级／整段的拼接与首字母 token，单行）。
    *
-   * 两条与字面是 **OR**：用户输入 `ren kou` 时正文里没有这两个拉丁词；
-   * 反过来英文查询仍由字面那一支命中（拼音列里没有英文字母）。
-   * 单个 chunk 时两条是同一个字符串，只留一条。
+   * 单 chunk 时两者是同一个字符串，只留一条。
    */
   if (!mixed) {
     const chunks = terms
       .flatMap((term) => term.toLowerCase().match(/[a-z]+/g) ?? [])
       .filter((x) => x !== '')
     if (chunks.length > 0) {
-      const branches = [`(${literal})`, `(pinyin : ${q(chunks.join(' '))}*)`]
-      if (chunks.length > 1) branches.push(`(pinyin : ${q(chunks.join(''))}*)`)
-      return branches.join(' OR ')
+      groups.push([`pinyin : ${q(chunks.join(' '))}*`])
+      if (chunks.length > 1) groups.push([`pinyin : ${q(chunks.join(''))}*`])
     }
   }
 
-  return literal
+  return { groups }
+}
+
+/**
+ * 单行 `MATCH` 的渲染：把计划摊成一条表达式。
+ *
+ * ⚠️ 它只保留「组内 AND、组间 OR」的**行级**形状，多词跨来源的 AND 表达不出来；
+ * 生产查询必须用 `compilePlan` 走块级求值。保留它是因为单测／性能脚本与单个来源的
+ * 现场诊断需要一条可读的表达式，且它必须与计划的词面完全同源（由计划反向拼出）。
+ */
+export function compileMatch(input: string): string | null {
+  const plan = compilePlan(input)
+  if (!plan) return null
+  return plan.groups
+    .map((group) => (group.length === 1 ? group[0]! : group.map((c) => `(${c})`).join(' AND ')))
+    .map((group) => `(${group})`)
+    .join(' OR ')
 }
 
 /**
