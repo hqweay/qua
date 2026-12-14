@@ -128,7 +128,7 @@ export interface FieldRow {
    * 时长自动档（`duration`）在场时缺席：量级已换算，后缀只会重复或说谎。
    */
   unit?: string
-  /** 有值 ⇔ 不是「待填」 */
+  /** 有值；算不出数的派生行也是 false，但它不是「待填」（待填只指可手填的空格） */
   filled: boolean
   /** 定义块（缺失＝悬空定义，仍显示值） */
   def?: Block
@@ -370,7 +370,7 @@ function fieldRowOf(
     // 派生（汇总／公式）与普通属性同一条可见性：**有值才算 filled**。
     // 此前按「声明过」判 filled，块下行给每条空公式/空域汇总都占一行空环加横杠，
     // 而普通属性没值是隐藏的（只进 +N 待填计数）——投影面没有值就没有可投影的东西。
-    // 面板是管理面不受影响：待填行照常列出并标 pending（fields-section 读同一格）。
+    // 面板是管理面不受影响：算不出数的派生行画「—」（fields-section 读同一格）。
     filled: engine ? true : rollup || formula ? hasReadValue(read?.value) : hasValue(block, propId),
     def,
     sources,
@@ -403,10 +403,10 @@ function fieldRowOf(
 export interface BelowFields {
   /** 要画出来的行（有值、未上 gutter），顺序与面板一致 */
   rows: FieldRow[]
-  /** 没值但声明过的行数（面板里能看到「待填」） */
+  /** 没值且可手填的行数（算不出数的派生行不算「待填」） */
   pending: number
   /**
-   * 没值但声明过的行本体（**只在「一栏一行」档用**）。
+   * 没值且可手填的行本体（**只在「一栏一行」档用**）。
    *
    * 判据：`list` 是「让我读完这块」——藏着待填的栏等于没读全（用户切过去
    * 发现栏反而变少）。摘要档仍只显示条数（`pending`），因为它要的是认出这块。
@@ -555,8 +555,10 @@ export function belowFieldsFor(
     for (const row of rows.values()) {
       if (!rowVisibleIn(block, row, wanted)) continue
       if (scope.includeGutter !== true && isGutterRow(row)) continue
+      // 派生行（`_formula`／`_rollup`）没有「待填」态：值读不出就是算不出（面板画「—」），
+      // 不能进 `pendingRows`／`+N 项待填`——那会让块下行提示一个用户无法填的空格。
       if (row.filled) visible.push(row)
-      else waiting.push(row)
+      else if (row.formula !== true && row.rollup !== true) waiting.push(row)
     }
     // 没有任何有值属性就不出这一格；只有**显式要的栏**或「只剩待填也要」留下痕迹
     if (visible.length > 0 || (waiting.length > 0 && (scope.wanted !== undefined || scope.keepPending === true))) {
@@ -623,7 +625,7 @@ export function manageFieldsOf(rows: readonly FieldRow[]): Pick<BelowFields, 'ro
   for (const row of rows) {
     if (isGutterRow(row)) continue
     if (row.filled) visible.push(row)
-    else waiting.push(row)
+    else if (row.formula !== true && row.rollup !== true) waiting.push(row)
   }
   return { rows: visible, pending: waiting.length, pendingRows: waiting }
 }

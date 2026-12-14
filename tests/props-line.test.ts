@@ -21,10 +21,14 @@ import {
   enginePropText,
   fieldRows,
   fieldRowsWithParent,
+  FORMULA_PROP,
   gutterFieldsFor,
   mkPropDef,
   moveDeclaredField,
   planManageFields,
+  ROLLUP_PROP,
+  rollupEvaluatorOf,
+  rowDeriveOf,
   setFieldHidden,
   type FieldRow,
 } from '../src/core/index.ts'
@@ -72,6 +76,36 @@ test('块下属性行：有值才画；块标图标上的不重复；空值只�
   assert.ok(got, '有值 ⇒ 这一行存在')
   assert.deepEqual(labels(got.rows), ['作者', '钉住'], '作者（文本）与钉住（block-left 但画不出图标）都在；状态有图标、备注没值')
   assert.equal(got.pending, 1, '备注声明了但没填 ⇒ 记 1 条待填，不占这一行的额度')
+})
+
+test('块下属性行：计算属性算不出数不算「待填」（其他属性有值时也不进 pending）', () => {
+  const defNote = mkPropDef('备注', 'text', {}, 'def-note')
+  const defCalcMissing = mkPropDef('计算空', 'number', {
+    [FORMULA_PROP]: { op: '+', left: { from: 'prop', prop: 'missing' }, right: { from: 'lit', value: 1 } },
+  }, 'def-calc-missing')
+  const defCalcOk = mkPropDef('计算有值', 'number', {
+    [FORMULA_PROP]: { op: '+', left: { from: 'lit', value: 1 }, right: { from: 'lit', value: 2 } },
+  }, 'def-calc-ok')
+  const defRatio = mkPropDef('进度', 'number', {
+    [ROLLUP_PROP]: {
+      domain: { kind: 'children' },
+      measure: { kind: 'ratio', numerator: { kind: 'count' }, denominator: { kind: 'count' } },
+    },
+  }, 'def-ratio')
+  const t = tag('tag-calc', '任务', [defCalcMissing.id, defNote.id, defCalcOk.id, defRatio.id])
+  const b = blk('b1', '任务', { _tags: [t.id], 'def-note': '有值' })
+  const forest = [t, defNote, defCalcMissing, defCalcOk, defRatio, b]
+  const derive = rowDeriveOf(forest)
+  derive.fields.evaluateRollup = rollupEvaluatorOf(forest, derive.fields)
+
+  const got = belowFieldsFor([b], forest, undefined, undefined, {}, derive).get(b.id)!
+  assert.deepEqual(labels(got.rows), ['备注', '计算有值'], '算不出数的公式／空域汇总不进块下行；有值的照常')
+  assert.equal(got.pending, 0, '计算属性没有「待填」态 ⇒ 不进 +N')
+  assert.deepEqual(got.pendingRows, [])
+
+  const plan = planManageFields(fieldRows(b, forest, derive), false)!
+  assert.deepEqual(labels(plan.rows), ['备注', '计算有值'])
+  assert.equal(plan.pendingTotal, 0, '管理档也不把计算属性数进「待填」')
 })
 
 test('块下属性行：一个值都没有 ⇒ 不出这一行（不靠空行表达 schema）', () => {
