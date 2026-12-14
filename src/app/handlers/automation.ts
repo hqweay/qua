@@ -28,6 +28,12 @@ export const AUTOMATION_HANDLERS: Record<string, Handler> = {
     if (automationId === '') return false
     return app.setAutomationPinned(automationId, a.on !== false)
   },
+  /** 加入/移出斜杠菜单：库态偏好，跟库同步；不写块、不入撤销栈 */
+  'core.automation/slash-pin': (a, app) => {
+    const automationId = S(a.automationId)
+    if (automationId === '') return false
+    return app.setAutomationSlashPinned(automationId, a.on !== false)
+  },
   /**
    * 手动链目标：显式 `blockId` 优先（菜单/面板给的）；没有就看块选区——
    * 多选走 `run-targets`（整批一步撤销），单选/无选区仍走当前块。

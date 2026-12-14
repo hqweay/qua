@@ -138,6 +138,13 @@ export interface Prefs {
    */
   palettePins: string[]
   /**
+   * **斜杠菜单里显式加入的手动自动化 id**，按加入先后排序（库态，与 `palettePins` 同层）。
+   *
+   * 与面板固定不同口径：面板空名单＝未整理、列全部；斜杠是打字路径，
+   * 空名单就一条不列——显式加入才出现，没加入的手动自动化只在面板／右键菜单里可达。
+   */
+  slashPins: string[]
+  /**
    * **已保存的筛选预设**（库态）：名字 ＋ 条件树。条件按块 id 引用，跟着库走；
    * 不是块内容、不进撤销栈，也不是「这一台机器」的偏好。
    */
@@ -406,6 +413,7 @@ export const DEFAULT_PREFS: Prefs = {
   feedLayout: 'column',
   journalMounts: [],
   palettePins: [],
+  slashPins: [],
   filterPresets: [],
   savedSearches: [],
   mountViews: {},
@@ -633,6 +641,11 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     ? [...new Set(p.palettePins.filter((id): id is string => typeof id === 'string' && id !== ''))]
     : []
 
+  // 斜杠显式加入：与面板固定同一套收法（库态 id 列表、去重保序）
+  const slashPins = Array.isArray(p.slashPins)
+    ? [...new Set(p.slashPins.filter((id): id is string => typeof id === 'string' && id !== ''))]
+    : []
+
   // 已保存筛选：名字/条件都要完整；条件过 `isQueryNode` 后 canonical 化，坏项整条丢掉
   const filterPresets: FilterPreset[] = []
   if (Array.isArray(p.filterPresets)) {
@@ -736,6 +749,7 @@ export function normalizePrefs(raw: Partial<Prefs> | undefined): Prefs {
     recentColors,
     recentMentions,
     palettePins,
+    slashPins,
     filterPresets,
     savedSearches,
     // 阅读进度：键是块 id，值是「第几页＋页内比例」；坏格丢掉（那一本回到第一页，不猜位置）

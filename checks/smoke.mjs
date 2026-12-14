@@ -24816,6 +24816,89 @@ await check('M3g AI 整理：存成规则后按运行时目标执行', async () 
 })
 
 /**
+ * **斜杠显式自动化**：手动自动化只有在身体上亲手「加入斜杠菜单」（库态 slashPins）
+ * 才出现在 `/` 里——没加入的一条不列（不学面板「空名单列全部」）；
+ * 加入后选中即对当前块运行（与面板/右键菜单同一条手动链），未加入的规则在斜杠里不可见。
+ */
+await check('斜杠显式自动化：未加入不出现、加入后选中即对当前块运行', async () => {
+  const { ctx, page } = await freshPage(browser, base)
+  const ids = await page.evaluate(() => {
+    const hex = (n) => n.toString(16).padStart(32, '0')
+    const ruleId = hex(0xa3d002)
+    const mk = (id, content, props = {}) => ({ id, content, children: [], created: 1, modified: 1, props })
+    window.__qua.forceForest((forest) => {
+      forest.push(
+        mk(ruleId, [{ t: 'text', v: '探针斜杠规则' }], {
+          _automation: {
+            enabled: true,
+            triggers: ['manual'],
+            branches: [{ steps: [{ cmd: 'core.editor/insert-text', args: { text: '探针插入' } }] }],
+          },
+        }),
+      )
+    })
+    return { ruleId }
+  })
+  await page.waitForTimeout(400)
+  // 在一块普通块里打斜杠查询：未加入前搜不到规则名（显式登记口径的反面）
+  const hostId = await page.evaluate(() => {
+    const bs = window.__qua.blocks().filter((b) => !(b.text ?? '').includes('探针斜杠规则'))
+    const id = bs[bs.length - 1].id
+    window.__qua.focusBlock(id, 0)
+    return id
+  })
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('/探针斜杠')
+  await page.waitForTimeout(400)
+  const beforeRows = await page.locator('.layer .layer-item').allInnerTexts()
+  assert(
+    !beforeRows.some((t) => t.includes('探针斜杠规则')),
+    `未加入斜杠前不该出现：${JSON.stringify(beforeRows)}`,
+  )
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+  // 打开规则定义页，在身体上点「加入斜杠菜单」
+  await page.evaluate((id) => window.__qua.invoke('core.page/open', { pageId: id }), ids.ruleId)
+  await page.waitForTimeout(600)
+  const rowSel = `#editor .blk[data-block-id="${ids.ruleId}"]`
+  await page.locator(`${rowSel} .blk-auto-pin[aria-label="加入斜杠菜单"]`).click()
+  await page.waitForTimeout(300)
+  // 加入后同一颗按钮的文案切成「从斜杠菜单移除」且按下态（按原标签查会查空）
+  const pinState = await page.evaluate(
+    (sel) =>
+      [...document.querySelectorAll(`${sel} .blk-auto-pin`)].map((b) => ({
+        label: b.getAttribute('aria-label') ?? '',
+        pressed: b.getAttribute('aria-pressed') ?? '',
+      })),
+    rowSel,
+  )
+  assert(
+    pinState.some((b) => b.label === '从斜杠菜单移除' && b.pressed === 'true'),
+    `点加入后开关应切到移除文案并按下：${JSON.stringify(pinState)}`,
+  )
+  await page.waitForTimeout(300)
+  // 再打斜杠：行出现，选中即对当前块运行（插入文本落笔）
+  await page.evaluate((id) => {
+    window.__qua.invoke('core.page/open', { pageId: id })
+    window.__qua.focusBlock(id, 0)
+  }, hostId)
+  await page.waitForTimeout(500)
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('/探针斜杠')
+  await page.waitForTimeout(400)
+  const rows = await page.locator('.layer .layer-item').allInnerTexts()
+  assert(rows.some((t) => t.includes('探针斜杠规则')), `加入后斜杠应出现该规则：${JSON.stringify(rows)}`)
+  await page.keyboard.press('Enter')
+  await page.waitForTimeout(600)
+  const hit = await page.evaluate(() => window.__qua.blocks().some((b) => (b.text ?? '').includes('探针插入')))
+  assert(hit, '选中斜杠里的自动化后，文本步骤应已对当前块执行并落笔')
+  await ctx.close()
+  return '未加入的自动化在斜杠里不可见；加入后出现且选中即运行、步骤落到当前块'
+})
+
+/**
  * **M3h 已有值默认保留**：审阅面把「现状 → 提案」摆出来；已有且不同时默认不勾，
  * 用户勾选才覆盖，撤销后回到原图标。
  */

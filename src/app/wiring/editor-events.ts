@@ -371,6 +371,10 @@ export function createEditorEvents(deps: EditorEventsDeps) {
       onPin: (on) => {
         void getRegistry().invoke('core.automation/pin', { automationId: block.id, on }, 'ui')
       },
+      slashPinned: () => prefs().slashPins.includes(block.id),
+      onSlashPin: (on) => {
+        void getRegistry().invoke('core.automation/slash-pin', { automationId: block.id, on }, 'ui')
+      },
       // 键位格读值走设置页同一份清单（keymapSettingsRows）：身体显的与设置页列的是同一个生效键，不另算一份
       keyHint: () => {
         const id = actionIdOf('core.automation/run', { automationId: block.id })

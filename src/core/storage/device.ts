@@ -62,6 +62,8 @@ export interface LibraryState {
   journalMounts: Prefs['journalMounts']
   /** 命令面板固定（常用）的手动自动化 id；引用库对象，跟库走 */
   palettePins: Prefs['palettePins']
+  /** 斜杠菜单显式加入的手动自动化 id；引用库对象，跟库走 */
+  slashPins: Prefs['slashPins']
   /** 已保存筛选预设（条件引用库对象，跟库走） */
   filterPresets: Prefs['filterPresets']
   /** 保存的搜索（搜索词的库级书签，跟库走） */
@@ -229,6 +231,7 @@ export function createDeviceStore(port: StoragePort, library?: LibrarySettingsPo
           pageMode: state.prefs.pageMode,
           journalMounts: state.prefs.journalMounts,
           palettePins: state.prefs.palettePins,
+          slashPins: state.prefs.slashPins,
           filterPresets: state.prefs.filterPresets,
           savedSearches: state.prefs.savedSearches,
           keys: state.prefs.libraryKeys,
@@ -266,6 +269,7 @@ function mergeLibraryState(prefsRaw: Partial<Prefs> | undefined, lib: Partial<Li
       pageMode: lib?.pageMode as Prefs['pageMode'] | undefined,
       journalMounts: lib?.journalMounts as Prefs['journalMounts'] | undefined,
       palettePins: lib?.palettePins as Prefs['palettePins'] | undefined,
+      slashPins: lib?.slashPins as Prefs['slashPins'] | undefined,
       filterPresets: lib?.filterPresets as Prefs['filterPresets'] | undefined,
       savedSearches: lib?.savedSearches as Prefs['savedSearches'] | undefined,
       libraryKeys: lib?.keys as Prefs['libraryKeys'] | undefined,

@@ -5617,6 +5617,14 @@ const app: App = {
     scheduleDeviceSave()
     return true
   },
+  setAutomationSlashPinned: (automationId, on) => {
+    const p = prefs()
+    const has = p.slashPins.includes(automationId)
+    if (has === on) return false
+    p.slashPins = on ? [...p.slashPins, automationId] : p.slashPins.filter((id) => id !== automationId)
+    scheduleDeviceSave()
+    return true
+  },
   showPopover: (render, anchor) => layers.openPopover(render, anchor),
   closeLayers: () => {
     triggerState.triggerCh = null

@@ -266,6 +266,7 @@ export const EN3 = {
   'cmd.automation.create': 'New automation...',
   'cmd.automation.menu': 'My automations...',
   'cmd.automation.pin': 'Pin to command palette',
+  'cmd.automation.slashPin': 'Add to / remove from slash menu',
   'cmd.automation.run': 'Run automation',
   'cmd.automation.runBatch': 'Run automations in batch',
   'cmd.automation.toggle': 'Enable / disable automation',

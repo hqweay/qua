@@ -8,7 +8,13 @@
  * 森林与 registry 都是**现取**的：换库之后这里必须看到新库；装配顺序晚于本片的也照此办理。
  */
 import { paletteRows, rowsFromBindings, type PickMods, type Row, type RowPick } from '../../ui/overlay/layers.ts'
-import { createTriggers, memberRows, type MemberTagRef, type TriggerDeps } from '../../app/retrieval/triggers.ts'
+import {
+  createTriggers,
+  memberRows,
+  type MemberTagRef,
+  type SlashAutomationEntry,
+  type TriggerDeps,
+} from '../../app/retrieval/triggers.ts'
 import { pagePickerRows } from '../../app/retrieval/mention-rows.ts'
 import { selectionRefRows } from '../../app/retrieval/selection-ref-rows.ts'
 import { resolveBindings, type Binding } from '../../core/infra/bindings.ts'
@@ -184,7 +190,37 @@ export function setupRetrieval(deps: RetrievalDeps) {
     return rows
   }
 
-  const openAutomationMenu = (blockId: string): void => {
+  /**
+ * **斜杠菜单的显式自动化行**：只有用户在自动化身体上亲手加入（库态 `slashPins`）
+ * 的手动自动化才出现——没加入的一条不列（不学面板「空名单列全部」：斜杠是打字路径，
+ * 全量铺开等于把库里的规则名全倒进正文输入流）。可运行性与面板/右键菜单共用
+ * `projectManualAutomations` 一份投影：不可运行的保留灰态行并说明原因，
+ * 名单里有的规则停用后不该无声消失（与面板同一条发现性口径）。
+ * 查询按规则名子串滤（空查询列全部已加入项）；目标＝正在打字的块，选中后由
+ * `core.automation/run` 的 handler 按当前块/块选区解析，不在这里预先算。
+ */
+const slashAutomationEntries = (query: string): SlashAutomationEntry[] => {
+  const pins = prefs().slashPins
+  if (pins.length === 0) return []
+  const editor = getEd()
+  const caretBlockId = editor.caretBlock() ?? undefined
+  const targetId = caretBlockId ?? editor.sel?.aBlock ?? undefined
+  const selected = editor.bsel.selectedRootIds()
+  const targetIds = selected.length > 1 ? selected : undefined
+  const q = query.trim().toLowerCase()
+  return projectManualAutomations(kb, targetId, targetIds, caretBlockId, todayISO())
+    .filter((e) => pins.includes(e.automationId))
+    .filter((e) => q === '' || e.title.toLowerCase().includes(q))
+    .map((e) => ({
+      automationId: e.automationId,
+      label: e.title,
+      icon: e.icon,
+      ...(e.reason ? { hint: t(`ui.automation.blocked.${e.reason}`, { name: e.title }) } : {}),
+      disabled: !e.runnable,
+    }))
+}
+
+const openAutomationMenu = (blockId: string): void => {
     if (blockId === '' || !kb.get(blockId)) return
     layers.openMenu({
       rows: automationRows(blockId),
@@ -242,6 +278,8 @@ const triggerDeps: TriggerDeps = {
   refCount: (id) => inboundRefCount(getEd().store.index, id),
   // `@` 候选的「最近选中」排序信号（设备态选择历史；不是最近修改）
   recentIds: () => prefs().recentMentions ?? [],
+  // 斜杠尾部的显式自动化行（名单与投影现算：换库/增删规则后这里必须看到新库）
+  slashAutomations: (q) => slashAutomationEntries(q),
 }
 
 const triggers = createTriggers(triggerDeps)

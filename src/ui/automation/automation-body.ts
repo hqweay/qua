@@ -120,6 +120,9 @@ export interface AutomationBodyDeps {
   /** 是否已固定到命令面板（库态偏好：跟库走；身体只读，写走 onPin） */
   pinned(): boolean
   onPin(on: boolean): void
+  /** 是否已显式加入斜杠菜单（库态偏好：跟库走；身体只读，写走 onSlashPin） */
+  slashPinned(): boolean
+  onSlashPin(on: boolean): void
   /** 当前生效的快捷键（canonical 形；未绑=null）——键位覆盖住设置页，身体只读投影、点击深链过去改，不在这里捕获 */
   keyHint(): string | null
   /** 点键位格：去设置·快捷键页（装配层带查询词＋目标行深链过去） */
@@ -356,6 +359,26 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
       deps.onPin(!pinned)
       render()
     })
+    // 加入斜杠菜单：显式登记才出现在 `/` 里（与面板固定同一排版、一枚开关一行不占地）；
+    // 图标恒为斜杠、按下态靠 accent 色（.blk-auto-pin[aria-pressed]），没有 pin/pin-off 两副脸
+    const slashPinned = deps.slashPinned()
+    const slashPin = document.createElement('button')
+    slashPin.type = 'button'
+    slashPin.className = 'blk-auto-pin'
+    slashPin.setAttribute('aria-pressed', slashPinned ? 'true' : 'false')
+    const slashTip = manual
+      ? slashPinned
+        ? t('ui.automation.removeFromSlash')
+        : t('ui.automation.addToSlash')
+      : t('ui.automation.slashNeedsManual')
+    slashPin.dataset.tip = slashTip
+    slashPin.setAttribute('aria-label', slashTip)
+    slashPin.disabled = !manual
+    renderIcon(slashPin, 'lucide:slash', 'slash')
+    slashPin.addEventListener('click', () => {
+      deps.onSlashPin(!slashPinned)
+      render()
+    })
     // 快捷键格：与 pin 同属「到达方式」——读态显当前 chord，点它深链到设置页捕获（不在身体里绑，见 deps.keyHint 注）
     const chord = deps.keyHint()
     const keyBtn = document.createElement('button')
@@ -371,7 +394,7 @@ export function createAutomationBody(deps: AutomationBodyDeps): AutomationBody {
     keyBtn.setAttribute('aria-label', keyTip)
     keyBtn.disabled = !manual
     keyBtn.addEventListener('click', () => deps.onOpenKeySettings())
-    head.append(toggle, run, pin, keyBtn)
+    head.append(toggle, run, pin, slashPin, keyBtn)
     root.appendChild(head)
 
     // 坏形状：一句话指到定义（修复面＝打开那一块改 `_automation`；不静默消失）

@@ -1330,6 +1330,14 @@ export interface App {
    * 不写块、不入撤销栈；写的是 `LibraryState.palettePins`。
    */
   setAutomationPinned(automationId: string, on: boolean): boolean
+  /**
+   * 把一条手动自动化显式加入／移出**斜杠菜单**。
+   *
+   * 库态（跟库同步），与面板固定同一层：写的是 `LibraryState.slashPins`。
+   * 斜杠只列加入过的（空名单一条不列）；手动触发仍是准入——没手动触发的自动化
+   * 不进任何手动投影，加入也没有意义（身体上的开关在那种定义下置灰）。
+   */
+  setAutomationSlashPinned(automationId: string, on: boolean): boolean
   /** 打开**视图选项**面板（四轴一个面；块菜单入口与抬头「选项」共用这一台） */
   showViewOptions(owner: ViewOwnerRef): void
   /** 打开**条件构建器**（一个浮层；草稿改在本地，点「应用」才写一次） */

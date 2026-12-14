@@ -40,6 +40,8 @@ const GROUP_TITLES: Record<string, string> = {
   'codeLang/1': t('menu.group.language'),
   'slash/1-structure': t('menu.group.structure'),
   'slash/2-inline': t('menu.group.inlineAtom'),
+  // 斜杠尾部的「我显式加入的手动自动化」组：与命令面板自动化组（palette/我的自动化）同一词
+  'slash/3-automation': t('menu.cat.automation'),
   'sel/1-mark': t('menu.group.mark'),
   'sel/2-ref': t('menu.group.ref'),
   'sel/2-convert': t('menu.group.convert'),

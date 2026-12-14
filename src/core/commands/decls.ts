@@ -459,6 +459,8 @@ export const COMMANDS: CommandDecl[] = [
   { name: 'core.automation/menu', title: t('cmd.automation.menu'), capability: 'read', undoable: false, version: '1.0', category: t('menu.cat.automation'), hidden: true, actsOn: 'block' },
   /** 固定/取消固定到命令面板：库态偏好（跟库走），不写块、不可撤销 */
   { name: 'core.automation/pin', title: t('cmd.automation.pin'), capability: 'write', undoable: false, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, on: { type: 'boolean' } }, hidden: true },
+  /** 加入/移出斜杠菜单：库态偏好（跟库走），不写块、不可撤销；斜杠只列加入过的手动自动化 */
+  { name: 'core.automation/slash-pin', title: t('cmd.automation.slashPin'), capability: 'write', undoable: false, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, on: { type: 'boolean' } }, hidden: true },
   { name: 'core.automation/run', title: t('cmd.automation.run'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId'], automationId: { type: 'string', ref: 'block' }, blockId: { type: 'string', ref: 'block' } }, hidden: true },
   /** 显式目标集（多选）：selectedRootIds 去重父子后逐块选分支，整批一步撤销 */
   { name: 'core.automation/run-targets', title: t('cmd.automation.run'), capability: 'write', undoable: true, version: '1.0', category: t('menu.cat.automation'), args: { required: ['automationId', 'targetIds'], automationId: { type: 'string', ref: 'block' }, targetIds: { type: 'array' } }, hidden: true },

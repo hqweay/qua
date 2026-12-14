@@ -75,6 +75,22 @@ export interface TriggerDeps {
    * 「为什么这一行在这里」，最近使用只回答「同一档里先看谁」。
    */
   recentIds: () => readonly string[]
+  /**
+   * **显式加入斜杠菜单的手动自动化**（装配层现算）：只有用户在自动化身体上亲手
+   * 加入（库态 `slashPins`）的才出现——斜杠没有「未整理列全部」的口径，那是面板的。
+   * 查询词已在提供方滤过（按自动化名）；当前块不可运行的行带 hint 并置灰。
+   */
+  slashAutomations?: (query: string) => readonly SlashAutomationEntry[]
+}
+
+/** 斜杠里一条显式加入的手动自动化（提供方已滤过加入名单与查询词，源只管挂 pick） */
+export interface SlashAutomationEntry {
+  automationId: string
+  label: string
+  icon: string
+  /** 不可运行的原因（灰态说明；可运行 ⇒ 缺省，与面板/右键菜单同一组文案 id） */
+  hint?: string
+  disabled?: boolean
 }
 
 export interface Trigger {
@@ -90,16 +106,32 @@ export interface Trigger {
 /* ------------------------------------------------------------ 斜杠（命令源）*/
 
 /**
- * 把现有斜杠菜单原样搬进来：候选仍是 `resolveBindings('slash', …)` 的渲染结果。
- * 行为一个字都没变——变的是「谁来触发它」（现在也由触发表驱动，与 `#`／`@` 同一条路）。
+ * 斜杠候选 ＝ 静态绑定行 ＋ 显式加入的手动自动化行（尾部一组）。
+ *
+ * 自动化行与绑定行同一条 pick 路：先抹 `/查询词`，再以 `slash` 上下文 invoke
+ * `core.automation/run`——目标解析（当前块／块选区）与光标快照都在命令 handler 里，
+ * 源不预先算目标（算了也是第二份答案）。加入名单与可运行性由装配层提供方现算。
  */
 function slashRows(query: string, deps: TriggerDeps): Row[] {
-  return rowsFromBindings(resolveBindings('slash', deps.ctx(), { query }), deps.keyHints(), { showKeywords: true }).map(
-    (row) => ({
-      ...row,
-      pick: { kind: 'command' as const, command: row.command ?? '', args: row.args },
+  const bound = rowsFromBindings(resolveBindings('slash', deps.ctx(), { query }), deps.keyHints(), {
+    showKeywords: true,
+  }).map((row) => ({
+    ...row,
+    pick: { kind: 'command' as const, command: row.command ?? '', args: row.args },
+  }))
+  const autos = (deps.slashAutomations?.(query) ?? []).map(
+    (e): Row => ({
+      id: `slash/automation/${e.automationId}`,
+      label: e.label,
+      hint: e.hint ?? '',
+      icon: e.icon,
+      group: 'slash/3-automation',
+      command: 'core.automation/run',
+      disabled: e.disabled === true,
+      pick: { kind: 'command', command: 'core.automation/run', args: { automationId: e.automationId } },
     }),
   )
+  return [...bound, ...autos]
 }
 
 /* ------------------------------------------------------------ 标签（`#` 源）*/
