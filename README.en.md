@@ -130,10 +130,10 @@ Switching views never rearranges content, and changing a view never touches data
 | `⌘P` / `⌘K` | command palette / global search |
 | `⌘T` / `⌘⇧R` | back to today's journal / review the last three days |
 | `⌘⌥1` / `⌘⌥2` | toggle the left / right dock |
-| `⌘⌥[` / `⌘⌥]` | collapse / expand all cards in the left / right dock (same action as the slot-head button) |
+| `⌘⌥⇧1` / `⌘⌥⇧2` | collapse / expand all cards in the left / right dock (same action as the slot-head button) |
 | `⌘⇧O` | toggle document mode for the focused root |
 | `⌘⇧L` / `⌘,` | toggle theme / Settings |
-| `⌘⇧?` | binding table |
+| `⌘⇧/` | binding table |
 | `⇧⌘B` | open the current book in the right dock (reader) |
 | `⌘[` / `⌘]` | back / forward (tab history) |
 | `F12` / `⌥⌘I` | developer tools (also in packaged builds) |

@@ -135,8 +135,8 @@ export const SEED_EN: Record<string, string> = {
     '⌘Z steps back: splitting, merging, formatting, and dragging are all undoable.',
   '⌘T 回到今日日记；编辑器失焦时 ⌘⌥← / ⌘⌥→ 翻日。':
     '⌘T returns to today\'s journal; when the editor is unfocused, ⌘⌥← / ⌘⌥→ flip through days.',
-  '⌘⇧? 查看全部键位——每条命令的键位与生效条件都列在里面。':
-    '⌘⇧? shows all keybindings — every command lists its shortcut and when it applies.',
+  '⌘⇧/ 查看全部键位——每条命令的键位与生效条件都列在里面。':
+    '⌘⇧/ shows all keybindings — every command lists its shortcut and when it applies.',
 
   /* ---------------------------------------------------- 过去几天：像一份真实的日记 */
   '读《卡片盒笔记法》摘了两段：': 'Two passages from How to Take Smart Notes:',

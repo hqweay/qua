@@ -210,3 +210,39 @@ test('真机 ⌥ 字符翻译：eventKeyId 按物理键认字符，alt＋字符�
   const synthetic = ({ key: 'v', code: '', metaKey: true, ctrlKey: false, altKey: true, shiftKey: false }) as KeyboardEvent
   assert.equal(eventKeyId(synthetic, true), 'mod+alt+v')
 })
+
+test('Shift 翻过的字符落回基键：⌘⇧[ / ⌘⇧? 按物理键命中（含非 mac），不带 ⇧ 的同键仍是另一条和弦', () => {
+  setUserKeys({})
+  setLibraryKeys({})
+  // 真机形状：⌘⇧[ 的 e.key 是 '{'（合成事件直接给 '[' 会掩盖这条）；非 mac 同理
+  const ev = (key: string, code: string, mods: Partial<KeyboardEvent> = {}) =>
+    ({ key, code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods }) as KeyboardEvent
+  assert.equal(eventKeyId(ev('{', 'BracketLeft', { metaKey: true, shiftKey: true }), true), 'mod+shift+[')
+  assert.equal(
+    resolveKey(ev('{', 'BracketLeft', { metaKey: true, shiftKey: true }), ctx({ editorTextFocus: false }), true).hit?.command,
+    'core.tab/prev',
+    '页签上一个：⌘⇧[ 的字符是 {，仍须命中物理键位',
+  )
+  assert.equal(eventKeyId(ev('{', 'BracketLeft', { ctrlKey: true, shiftKey: true }), false), 'mod+shift+[')
+
+  // 同一条归一：表里 `?` 与 `/` 是一个和弦（显示走 canonKey，只留一种写法）
+  assert.equal(canonKey('mod+shift+?'), canonKey('mod+shift+/'))
+  assert.equal(
+    resolveKey(ev('?', 'Slash', { metaKey: true, shiftKey: true }), ctx({ editorTextFocus: false }), true).hit?.command,
+    'core/bindings/list',
+  )
+
+  // ⇧＋数字同理：槽头折卡（⌘⌥⇧1）在真机上 e.key 是 '!'
+  assert.equal(eventKeyId(ev('!', 'Digit1', { metaKey: true, altKey: true, shiftKey: true }), true), 'mod+alt+shift+1')
+  assert.equal(
+    resolveKey(ev('!', 'Digit1', { metaKey: true, altKey: true, shiftKey: true }), ctx(), true).hit?.command,
+    'core.dock/fold-all-left',
+  )
+
+  // 不带 ⇧ 的同键不串味：⌘[ 不是页签切换
+  assert.equal(eventKeyId(ev('[', 'BracketLeft', { metaKey: true }), true), 'mod+[')
+  assert.notEqual(
+    resolveKey(ev('[', 'BracketLeft', { metaKey: true }), ctx({ editorTextFocus: false }), true).hit?.command,
+    'core.tab/prev',
+  )
+})

@@ -178,15 +178,12 @@ export const BINDINGS: Binding[] = [
   { command: 'core.dock/toggle-left', kind: 'keymap', key: 'mod+alt+1', when: '', layer: 'core' },
   { command: 'core.dock/toggle-right', kind: 'keymap', key: 'mod+alt+2', when: '', layer: 'core' },
   /**
-   * 槽头「收起所有卡」的同一动作（键位不另起一套语义，只给常驻按钮一条键盘路）。
-   *
-   * 槽的第二个动作仍要能按**侧**选，而数字位已被开关占了：`⇧`＋数字在字符层会变成
-   * `!`／`@`（非 mac 没有物理键回退），同一键位在两种平台上必有一边失效。
-   * 所以侧由方括号承担（`[` 左、`]` 右）——它们不与 `⌘[`／`⌘]` 的导航冲突（多一个 ⌥），
-   * 也不占字母位（字母位留给库态可配键，如自动化）。
+   * 槽的第二个动作：**同一个数字，多一个 ⇧**——数字选侧（1 左／2 右），⇧ 表示只动
+   * 这一侧的卡片、不动槽本身；`⌘⌥1/2` 仍是槽的开关。一条轴一个符号，按键位按侧扩展。
+   * （⇧＋数字在事件里翻成 `!`／`@`，由 `canonKey` 落回基键，两种平台是同一份键位。）
    */
-  { command: 'core.dock/fold-all-left', kind: 'keymap', key: 'mod+alt+[', when: '', layer: 'core' },
-  { command: 'core.dock/fold-all-right', kind: 'keymap', key: 'mod+alt+]', when: '', layer: 'core' },
+  { command: 'core.dock/fold-all-left', kind: 'keymap', key: 'mod+alt+shift+1', when: '', layer: 'core' },
+  { command: 'core.dock/fold-all-right', kind: 'keymap', key: 'mod+alt+shift+2', when: '', layer: 'core' },
   // 上方插入：⇧⌘↵。Enter 家族四键各归其位——↵ 拆块（下方续）、⇧↵ 新建子块（下方进一层）、
   // ⌘↵ 切换待办、⇧⌘↵ 上方插入；⇧ 系都是结构插入，方向由剩余修饰键区分。原占用者档位轴进档退到命令面板
   // （键位只是加速器，面板照常可达）；退档不受影响（Esc 的绑定在键位段末尾——
@@ -200,7 +197,7 @@ export const BINDINGS: Binding[] = [
   // 复盘＝带参的日记流（同 spec 换 days＋排列）：三天 / 本周
   { command: 'core.journal/review', kind: 'keymap', key: 'mod+shift+r', args: { days: 3 }, when: '!editorTextFocus', layer: 'core' },
   { command: 'core.journal/review', kind: 'keymap', key: 'mod+alt+shift+r', args: { days: 7 }, when: '!editorTextFocus', layer: 'core' },
-  { command: 'core/bindings/list', kind: 'keymap', key: 'mod+shift+?', when: '', layer: 'core' },
+  { command: 'core/bindings/list', kind: 'keymap', key: 'mod+shift+/', when: '', layer: 'core' },
   // 粘贴为镜像：看法轴的键位（同一块贴成块位置的露面）。原占用者虚拟化开关退到命令面板
   // （键位只是加速器，面板照常可达）；调试开关不占 ⌘⇧V 这样的黄金位。
   { command: 'core.embed/paste', kind: 'keymap', key: 'mod+shift+v', when: 'blockFocused', args: { view: 'mirror' }, layer: 'core' },
@@ -697,12 +694,51 @@ export function validateUserKey(raw: string): { ok: true; key: string } | { ok: 
 
 const MOD_ORDER = ['mod', 'ctrl', 'meta', 'alt', 'shift']
 
-/** 归一化绑定键（把修饰键排成固定顺序，便于字符串比较） */
+/**
+ * 归一化绑定键（把修饰键排成固定顺序，便于字符串比较）。
+ *
+ * 键的身份是「**基键 ＋ 修饰键**」，不是「按出来的那个字符」：同一个物理键在
+ * Shift／Alt 下会翻成另一个字符（`[` → `{`、`/` → `?`、`1` → `!`，mac 上 `⌥V` → `√`）。
+ * 键位表写基键（`mod+shift+[`），而 `e.key` 给翻过的字符 ⇒ 两边都落回基键再比，
+ * 否则「按 Ctrl/⌘+Shift+[」这类组合永远对不上（页签前后切换就这样静默死了）。
+ * 字母不在此列：字母区认布局逻辑键（Dvorak／AZERTY 的 ⌘B 是用户看见的那个 B）。
+ */
 export function canonKey(k: string): string {
   const parts = k.toLowerCase().split('+').filter(Boolean)
   const mods = MOD_ORDER.filter((m) => parts.includes(m))
-  const rest = parts.filter((p) => !MOD_ORDER.includes(p))
+  const rest = parts.filter((p) => !MOD_ORDER.includes(p)).map((p) => (p.length === 1 ? SHIFT_BASE[p] ?? p : p))
   return [...mods, ...rest].join('+')
+}
+
+/**
+ * Shift 把同一物理键翻成另一个字符（US 口径）。落回基键时**保留 shift 位**：
+ * `⌘⇧[` 与 `⌘[` 仍是两条不同的和弦，只是不再因为字符长相不同而认错。
+ *
+ * `+` 也在表里：它既是和弦分隔符又是字符，先落回 `=`，否则事件 id 在 join／split
+ * 之间会把键本身吃掉（`mod+shift++` 拆出来只剩 `mod+shift`）。
+ */
+const SHIFT_BASE: Record<string, string> = {
+  '~': '`',
+  '!': '1',
+  '@': '2',
+  '#': '3',
+  $: '4',
+  '%': '5',
+  '^': '6',
+  '&': '7',
+  '*': '8',
+  '(': '9',
+  ')': '0',
+  _: '-',
+  '+': '=',
+  '{': '[',
+  '}': ']',
+  '|': '\\',
+  ':': ';',
+  '"': "'",
+  '<': ',',
+  '>': '.',
+  '?': '/',
 }
 
 const KEY_ALIAS: Record<string, string> = {
@@ -752,11 +788,17 @@ export function eventKeyId(e: KeyboardEvent, isMac: boolean): string {
   let k = e.key.toLowerCase()
   k = KEY_ALIAS[k] ?? k
   /**
-   * macOS 下 Alt 是字符翻译层，不是纯修饰键：⌥V 的 e.key 是 '√'、⌥1 是 '¡'，
-   * 只认 e.key 时一切 alt＋字符组合在真机上永不命中（合成事件直接给 key:'v'，测不出来）。
-   * Alt 按住时改认物理键 e.code；两者一致就没变。只在 mac 生效 —— 其它平台 Alt 不吞字符，
-   * e.key 是布局逻辑键，保持原样（非美式布局下 alt 组合认逻辑字符，不认美式物理位）。
+   * **两级字符翻译**都收在这里，事件 id 出来的永远是「基键 ＋ 修饰键」：
+   *
+   * ① Shift 是**所有平台**的字符层：`⌘⇧[` 的 `e.key` 是 `{`、`⌘⇧?` 是 `?`、
+   *    `⌘⇧1` 是 `!`。落回基键（`[`／`/`／`1`），shift 位仍留在 id 里。
+   *    不落回的话，表里写 `mod+shift+[` 的绑定在真机上永远不命中（页签前后切换
+   *    就这样静默死了：注释写着 ⌘⇧[，实际按不出来）。
+   * ② macOS 的 Alt 也是字符翻译层（不是纯修饰键）：⌥V 的 e.key 是 '√'、⌥1 是 '¡'。
+   *    这一类**不在 Shift 表里**（符号是排版变体），只能按物理键 e.code 认。
+   *    只在 mac 生效 —— 其它平台 Alt 不吞字符，e.key 已是布局逻辑键。
    */
+  k = k.length === 1 ? SHIFT_BASE[k] ?? k : k
   if (isMac && e.altKey) {
     const fromCode = charOfCode(e.code)
     if (fromCode !== undefined && fromCode !== k) k = fromCode
@@ -779,7 +821,8 @@ export function keyLabel(key: string, isMac = /Mac|iPhone|iPad/.test(navigator.p
     right: '→',
     space: '␣',
   }
-  return key
+  // 先归一再显示：同一个和弦只有一种写法（`mod+shift+?` 与 `mod+shift+/` 等价，显示 ⌘⇧/）
+  return canonKey(key)
     .split('+')
     .map((p) => {
       if (p === 'mod') return isMac ? '⌘' : 'Ctrl+'
